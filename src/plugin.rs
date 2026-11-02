@@ -266,6 +266,10 @@ impl PluginHost {
             "context": s.context_ratio(),
             "mcp_pending": s.mcp_pending(),
             "pending": st.transcript.pending.len(),
+            // 답을 기다리는 다른 세션 수, 세션 이름, 곁 창
+            "waiting_others": st.sessions.waiting_others(&st.session_id).len(),
+            "session_title": st.sessions.get(&st.session_id).and_then(|i| i.title.clone()),
+            "side_open": st.side_open,
             // 맨 앞에 기다리는 것: "permission", "plan"(계획 승인), "question". 없으면 nil
             "ask_kind": st.transcript.pending.first().map(|a| match a {
                 crate::model::Ask::Permission(_) if a.is_plan() => "plan",
@@ -663,7 +667,11 @@ mod tests {
                 t if t.starts_with("<C-") => KeyEvent::new(KeyCode::Char(t.chars().nth(3).unwrap()), KeyModifiers::CONTROL),
                 t => KeyEvent::new(KeyCode::Char(t.chars().next().unwrap()), KeyModifiers::NONE),
             };
-            // app.rs와 같은 순서: 답 창이 먼저, 그다음 플러그인
+            // app.rs와 같은 순서: 고르기 창, 답 창, 그다음 플러그인
+            if let Some(e) = st.picker_key(&ev) {
+                effects.extend(e);
+                continue;
+            }
             match st.ask_key(&ev) {
                 Some(e) => effects.extend(e),
                 None => effects.extend(h.on_key(&ev, st)),
@@ -777,6 +785,28 @@ mod tests {
         assert_eq!(st.focus, Focus::Transcript, "Esc는 답 창에 오기 전 영역(NORMAL의 대화 창)으로");
         press(&mut h, &mut st, "<leader>a");
         assert_eq!(st.focus, Focus::Permission, "Space a로 답 창에");
+    }
+
+    #[test]
+    fn nvim_session_keys_and_statusline() {
+        use crate::sessions::tests::{info, perm};
+        let mut h = nvim();
+        let mut st = state();
+        h.start(&mut st);
+        let mut other = info("other", porchr_proto::SessionState::AwaitingPermission, 2, 2);
+        other.pending_permissions.push(perm("r"));
+        st.sessions.set_all(vec![info("s", porchr_proto::SessionState::Idle, 1, 1), other]);
+        let line = h.statusline(&mut st).expect("상태줄");
+        assert!(line.contains("다른 세션 대기 1 (Space j)"), "{line}");
+        assert_eq!(press(&mut h, &mut st, "<leader>j"), vec![Effect::SwitchSession("other".into())]);
+        press(&mut h, &mut st, "<leader>,");
+        assert!(st.picker.is_some(), "Space , 세션 고르기");
+        press(&mut h, &mut st, "jk");
+        assert_eq!(st.picker.as_ref().unwrap().filter.text(), "jk", "고르기 창이 열려 있으면 j/k도 거르기 글자다");
+        press(&mut h, &mut st, "<Esc>");
+        press(&mut h, &mut st, "<leader>e");
+        assert!(st.side_open, "Space e 곁 창");
+        assert!(h.hints().iter().any(|x| x == "Space , 세션 고르기"), "{:?}", h.hints());
     }
 
     #[test]

@@ -5,6 +5,7 @@ use crate::ask::{AskState, Outcome, SETTLE};
 use crate::input::TextInput;
 use crate::keymap::{default_key, Action, Focus, KeyResult};
 use crate::model::{Ask, Transcript};
+use crate::sessions::{Picker, PickerOutcome, Sessions};
 use porchr_proto::{ElicitationAction, ElicitationValue, PermissionOptionKind, RawEvent};
 use ratatui::crossterm::event::KeyEvent;
 use std::collections::BTreeMap;
@@ -30,6 +31,8 @@ pub enum Effect {
     RespondQuestion { request_id: String, action: ElicitationAction, content: BTreeMap<String, ElicitationValue> },
     Cancel,
     NewSession,
+    /// 다른 세션으로 바꾼다 (고르기 창, 답 대기 세션으로 이동)
+    SwitchSession(String),
     /// 코어가 없으면 띄우고 다시 붙는다
     Reconnect,
     Quit,
@@ -64,6 +67,14 @@ pub struct UiState {
     pub ask: Option<AskState>,
     /// 답 창이 뜬 뒤 확정을 받지 않는 시간 (시험은 0)
     pub ask_settle: Duration,
+    /// 모든 세션 (고르기 창, 곁 창, 다른 세션의 답 대기)
+    pub sessions: Sessions,
+    /// 세션 고르기 창 (열려 있으면 모든 키를 먼저 받는다)
+    pub picker: Option<Picker>,
+    /// 곁 창(세션 목록)을 폈나. 폭이 좁으면 펴지 않고 고르기 창을 띄운다
+    pub side_open: bool,
+    /// 마지막으로 그린 화면 폭 (view가 적는다)
+    pub screen_width: u16,
     /// 그린 Markdown (블록 위치 → 글 길이, 폭, 줄). 글이 길어지거나 폭이 바뀌면 다시 그린다 (view.rs)
     pub md_cache: std::collections::HashMap<usize, (usize, usize, Vec<ratatui::text::Line<'static>>)>,
     /// 플러그인이 채운다: 모드 이름, 커서 모양, 상태줄, 바닥 줄 안내
@@ -91,6 +102,10 @@ impl UiState {
             ask: None,
             ask_settle: SETTLE,
             md_cache: Default::default(),
+            sessions: Sessions::default(),
+            picker: None,
+            side_open: false,
+            screen_width: u16::MAX,
             mode_label: None,
             cursor_shape: CursorShape::Default,
             plugin_status: None,
@@ -124,6 +139,42 @@ impl UiState {
             return;
         }
         self.ask = first.map(|a| AskState::new(a, self.ask_settle));
+    }
+
+    /// 세션을 바꿀 때: 새 세션의 상태로 시작하고, 세션과 상관없는 것(세션 목록, 곁 창, 버전 경고, 연결)은 그대로 가져간다
+    pub fn for_session(&mut self, info: &porchr_proto::SessionInfo) -> UiState {
+        let mut st = UiState::new(info.session_id.clone(), info.cwd.clone(), info.permission_mode.clone());
+        st.transcript.status.state = Some(info.state);
+        st.sessions = std::mem::take(&mut self.sessions);
+        st.side_open = self.side_open;
+        st.screen_width = self.screen_width;
+        st.compat = self.compat.clone();
+        st.connected = self.connected;
+        st.ask_settle = self.ask_settle;
+        st
+    }
+
+    /// 고르기 창이 열려 있으면 먼저 받는 키 (모든 키)
+    pub fn picker_key(&mut self, key: &KeyEvent) -> Option<Vec<Effect>> {
+        let picker = self.picker.as_mut()?;
+        let rows = picker.rows(&self.sessions);
+        let ids: Vec<String> = rows.iter().map(|i| i.session_id.clone()).collect();
+        match picker.key(key, ids.len()) {
+            PickerOutcome::Close => self.picker = None,
+            PickerOutcome::Select(i) => {
+                self.picker = None;
+                if ids[i] != self.session_id {
+                    return Some(vec![Effect::SwitchSession(ids[i].clone())]);
+                }
+            }
+            PickerOutcome::Handled => {}
+        }
+        Some(vec![])
+    }
+
+    /// 다음으로 답을 기다리는 다른 세션
+    fn next_waiting(&self) -> Option<String> {
+        self.sessions.waiting_others(&self.session_id).first().map(|i| i.session_id.clone())
     }
 
     /// 답 창이 포커스를 가졌을 때 먼저 받는 키 (플러그인 키맵보다 먼저). 쓰지 않는 키면 None
@@ -273,6 +324,22 @@ impl UiState {
                     self.set_focus(Focus::Permission);
                 }
             }
+            Action::SessionPick => {
+                self.picker = Some(Picker::default());
+            }
+            Action::SideToggle => {
+                if !self.side_open && self.screen_width < crate::view::SIDE_MIN_WIDTH {
+                    // 좁으면 곁 창 대신 고르기 창 (ADR-0015)
+                    self.picker = Some(Picker::default());
+                    self.notify(format!("화면이 좁아서({}칸) 곁 창 대신 고르기 창을 띄웠다", self.screen_width));
+                } else {
+                    self.side_open = !self.side_open;
+                }
+            }
+            Action::SessionNextWaiting => match self.next_waiting() {
+                Some(id) => return Some(Effect::SwitchSession(id)),
+                None => self.notify("답을 기다리는 다른 세션이 없다"),
+            },
             Action::Cancel => return Some(Effect::Cancel),
             Action::NewSession => return Some(Effect::NewSession),
             Action::Reconnect => return Some(Effect::Reconnect),
@@ -296,7 +363,7 @@ mod tests {
     }
     fn typing(s: &mut UiState, text: &str) {
         for c in text.chars() {
-            s.handle_key(&key(KeyCode::Char(c)));
+            press(s, key(KeyCode::Char(c)));
         }
     }
     fn fresh() -> UiState {
@@ -325,8 +392,11 @@ mod tests {
         assert_eq!(s.handle_key(&ctrl('x')), Some(Effect::Cancel));
     }
 
-    /// app.rs와 같은 순서: 답 창이 먼저, 아니면 내장 키맵
+    /// app.rs와 같은 순서: 고르기 창, 답 창, 내장 키맵
     fn press(s: &mut UiState, k: KeyEvent) -> Vec<Effect> {
+        if let Some(e) = s.picker_key(&k) {
+            return e;
+        }
         match s.ask_key(&k) {
             Some(e) => e,
             None => s.handle_key(&k).into_iter().collect(),
@@ -360,6 +430,26 @@ mod tests {
         press(&mut s, key(KeyCode::Esc));
         assert_eq!(s.focus, Focus::Input, "Esc로 원래 영역에");
         assert_eq!(s.input.text(), "쓰는 중");
+    }
+
+    #[test]
+    fn keys_for_sessions() {
+        use crate::sessions::tests::{info, perm};
+        let mut s = fresh();
+        assert_eq!(press(&mut s, ctrl('g')), vec![], "답 대기 세션이 없으면 알리기만");
+        assert!(s.notice.is_some());
+        let mut other = info("other", porchr_proto::SessionState::AwaitingPermission, 2, 2);
+        other.pending_permissions.push(perm("r"));
+        s.sessions.set_all(vec![info("s", porchr_proto::SessionState::Idle, 1, 1), other]);
+        assert_eq!(press(&mut s, ctrl('g')), vec![Effect::SwitchSession("other".into())], "Ctrl+G 답 대기 세션으로");
+        press(&mut s, ctrl('o'));
+        assert!(s.picker.is_some(), "Ctrl+O 고르기 창");
+        typing(&mut s, "x");
+        assert!(s.input.is_empty(), "고르기 창이 열려 있으면 글자는 거르기에 간다");
+        press(&mut s, key(KeyCode::Esc));
+        assert!(s.picker.is_none());
+        press(&mut s, ctrl('t'));
+        assert!(s.side_open, "Ctrl+T 곁 창");
     }
 
     #[test]

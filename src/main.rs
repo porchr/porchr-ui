@@ -11,6 +11,7 @@ mod keymap;
 mod markdown;
 mod model;
 mod plugin;
+mod sessions;
 mod state;
 mod ui_config;
 mod view;
@@ -72,7 +73,8 @@ async fn main() -> Result<()> {
     };
     // 구독이 줄여 쓴 id를 풀어 준다. 지난 이벤트는 알림 채널에 쌓여 있다가 루프에서 그려진다
     let sub = App::subscribe(&client, &session).await?;
-    let info = App::session_info(&client, &sub.session_id).await?;
+    let all = App::session_list(&client).await?;
+    let info = all.iter().find(|i| i.session_id == sub.session_id).cloned().ok_or_else(|| anyhow::anyhow!("세션이 없다: {}", sub.session_id))?;
     // 플러그인: 찾지 못하거나 읽지 못하면 내장 키맵으로 돌고 이유를 알린다 (ADR-0007, ADR-0011)
     let found = discover::discover(&discover::Request {
         no_plugins: args.no_plugins,
@@ -92,7 +94,7 @@ async fn main() -> Result<()> {
             }
         }
     };
-    let mut app = App::new(client, paths.clone(), &info, args.permission_mode, plugin);
+    let mut app = App::new(client, paths.clone(), &info, all, args.permission_mode, plugin);
     // 알림은 하나만 보인다. 중요한 것(버전 경고)이 마지막에 남게 한다
     for n in notices {
         app.state.notify(n);

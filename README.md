@@ -18,7 +18,7 @@ porchr 코어에 붙어서 모든 에이전트(Claude Code, Codex, Grok 등)의 
   - 패널
   - 터미널 패인: lazygit 같은 TUI를 띄운다
 
-## 지금 상태 (P1 단계 2, 2026-11-02)
+## 지금 상태 (P1 단계 3, 2026-11-02)
 
 P0 UI를 파일마다 읽고 고쳐서 옮겼다. 이벤트는 새 공개 프로토콜(ADR-0012·0014, 프로토콜 1)로 받는다.
 
@@ -28,6 +28,8 @@ P0 UI를 파일마다 읽고 고쳐서 옮겼다. 이벤트는 새 공개 프로
 - **플러그인 찾기:** `--no-plugins`면 내장 키맵만. 설정의 `[ui] plugins`(이름 또는 경로)가 있으면 그 목록, 없으면 `~/.local/share/porchr/plugins/porchr-nvim`(설치돼 있을 때). `--plugin <폴더|.lua>`를 주면 기본 플러그인 대신 그것을(설정 목록 뒤에) 읽는다. 매니페스트 `porchr-plugin.toml`의 `api`가 1이 아니면 알리고 건너뛴다. porchr-ui는 `~/.config`에 쓰지 않는다
 - **답 창 (단계 1):** 권한 요청·에이전트의 질문(`AskUserQuestion`)·계획 승인(`ExitPlanMode`)에 답한다. ↑↓·Ctrl+N/P·숫자·Enter·Esc, 질문은 ←→, 여러 개 고르기는 Space, 계획은 PgUp/PgDn. 글자 키는 답이 아니고(한글 상태의 ㅛ/ㅜ+Enter가 답이 되지 않게 글자 바로 뒤 Enter는 무시), 막 뜬 창은 0.3초 동안 확정을 받지 않는다. 답 창의 키는 플러그인 키맵보다 먼저다. 설계: `../porchr-meta/docs/p1-plan.md` 13장, 코드: `src/ask.rs`
 - **Markdown (단계 2):** 에이전트 글·생각·계획 글을 Markdown으로 그린다 (제목, 목록, 코드 블록, 표, 인용, 링크). 파서는 `pulldown-cmark`, 그리기는 `src/markdown.rs`. 스트리밍 중에는 메시지 전체를 다시 그린다. 구문 강조는 아직 없다. 설계: `p1-plan.md` 14장
+- **여러 세션 (단계 3):** Ctrl+O 세션 고르기 창(답 대기 → 도는 중 → 최근, 글로 거르기), Ctrl+T 곁 창(세션 목록, 100칸보다 좁으면 고르기 창), Ctrl+G 답을 기다리는 다른 세션으로. 머리줄에 "다른 세션 답 대기 n". 새 권한 요청·질문은 `[ui] notify`(`bell` 기본 / `osc9` / `osc777` / `off`)와 `[ui] notify_scope`(`this` 기본 / `all`)로 알린다. 설계: `p1-plan.md` 15장, 코드: `src/sessions.rs`
+- **기본 키 (내장 키맵):** Enter 보내기, Alt·Shift+Enter 줄바꿈, Tab 영역, Ctrl+C 입력 지우기, Ctrl+X 턴 멈추기, Ctrl+O 세션 고르기, Ctrl+T 곁 창, Ctrl+G 답 대기 세션으로, Ctrl+N 새 세션, Ctrl+R 코어 다시 붙기, Ctrl+Q 나가기. 사용자 tmux가 prefix 없이 잡는 키(Ctrl+h/j/k/l, Ctrl+\\, Ctrl+Shift+h/l/c)는 쓰지 않는다
 
 ## 하지 않는 것
 

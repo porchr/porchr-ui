@@ -1,6 +1,8 @@
 //! 키 → 동작 (내장 키맵). 동작마다 이름이 있어서 Lua 플러그인(porchr-nvim)이 키를 다시 묶는다 (ADR-0007).
 //! 플러그인이 없거나 고장 나면 이 키맵으로 돈다 (ADR-0011).
 //! 키 제약: F키를 쓰지 않는다. Option+숫자는 AeroSpace가 쓴다. Ctrl+C는 입력 지우기일 뿐 중단이 아니다 (불만 ④).
+//! 사용자 tmux가 prefix 없이 잡는 키(Ctrl+h/j/k/l, Ctrl+\, Ctrl+Shift+h/l/c)와 prefix(Ctrl+B)는 쓰지 않는다 (ADR-0015).
+//! 입력창의 Ctrl+J(줄바꿈)는 사용자 tmux에서는 오지 않지만 Alt+Enter·Shift+Enter가 있다.
 //! 답 창(권한 요청·질문)의 키는 ask.rs가 플러그인 키맵보다 먼저 받는다. 여기 `Focus::Permission`은 답 창이 쓰지 않은 키다.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -39,6 +41,9 @@ pub enum Action {
     PermissionAllow,
     PermissionDeny,
     AskFocus,
+    SessionPick,
+    SideToggle,
+    SessionNextWaiting,
     Cancel,
     NewSession,
     Reconnect,
@@ -46,7 +51,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 29] = [
+    pub const ALL: [Action; 32] = [
         Action::Submit,
         Action::Newline,
         Action::ClearInput,
@@ -72,6 +77,9 @@ impl Action {
         Action::PermissionAllow,
         Action::PermissionDeny,
         Action::AskFocus,
+        Action::SessionPick,
+        Action::SideToggle,
+        Action::SessionNextWaiting,
         Action::Cancel,
         Action::NewSession,
         Action::Reconnect,
@@ -105,6 +113,9 @@ impl Action {
             Action::PermissionAllow => "permission.allow",
             Action::PermissionDeny => "permission.deny",
             Action::AskFocus => "ask.focus",
+            Action::SessionPick => "session.pick",
+            Action::SideToggle => "side.toggle",
+            Action::SessionNextWaiting => "session.next_waiting",
             Action::Cancel => "agent.cancel",
             Action::NewSession => "session.new",
             Action::Reconnect => "core.reconnect",
@@ -144,6 +155,9 @@ impl Action {
             Action::PermissionAllow => "허용",
             Action::PermissionDeny => "거절",
             Action::AskFocus => "답 창으로",
+            Action::SessionPick => "세션 고르기",
+            Action::SideToggle => "곁 창",
+            Action::SessionNextWaiting => "답 대기 세션으로",
             Action::Cancel => "턴 멈추기",
             Action::NewSession => "새 세션",
             Action::Reconnect => "다시 붙기",
@@ -171,6 +185,9 @@ pub fn default_key(focus: Focus, key: &KeyEvent) -> KeyResult {
         K::Char('x') if ctrl => return A(Action::Cancel),
         K::Char('n') if ctrl => return A(Action::NewSession),
         K::Char('r') if ctrl => return A(Action::Reconnect),
+        K::Char('o') if ctrl => return A(Action::SessionPick),
+        K::Char('t') if ctrl => return A(Action::SideToggle),
+        K::Char('g') if ctrl => return A(Action::SessionNextWaiting),
         K::Char('c') if ctrl => return A(Action::ClearInput),
         K::Tab => return A(Action::FocusNext),
         K::BackTab => return A(Action::FocusPrev),

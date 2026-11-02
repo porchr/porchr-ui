@@ -187,6 +187,54 @@ has '```' && fail '코드 울타리(백틱 셋)는 보이지 않아야 한다'
 pass "Markdown: 제목·목록·코드 블록·표·인용 (스트리밍 조각 그대로 다시 그림)"
 keys C-q; wait_for "\[ui 끝남\]"
 
+# --- 여러 세션 (단계 3): 다른 세션의 답 대기, Ctrl+G, Ctrl+O 고르기 창, 벨 ---
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/permission_stdio.jsonl" PORCHR_FAKE_DELAY=0.002
+SA="$("$BIN" new --cwd "$SANDBOX")"
+SB="$("$BIN" new --cwd "$SANDBOX")"
+"$BIN" prompt "$SA" "A 세션 작업: target.txt를 allowed로" --wait > /dev/null &
+for _ in $(seq 1 100); do "$BIN" allow "$SA" > /dev/null 2>&1 && break; sleep 0.05; done; wait
+ui "$SA" --no-plugins
+wait_for "A 세션 작업" || fail "머리줄에 세션 이름(첫 질문)이 보여야 한다"
+"$BIN" prompt "$SB" "B 세션 작업: target.txt를 allowed로" --wait > /dev/null &
+PB=$!
+wait_for "다른 세션 답 대기 1 (Ctrl+G)" || fail "다른 세션이 권한을 기다리면 머리줄에 보여야 한다"
+has "다른 세션이 답을 기다린다" || fail "알림 줄로도 알려야 한다"
+keys C-g
+wait_for "B 세션 작업" || fail "Ctrl+G로 답을 기다리는 세션으로 가야 한다"
+wait_for "❯ 1. 허용" || fail "간 세션의 답 창이 보여야 한다"
+settle; keys Enter
+wait "$PB" || fail "B의 턴이 끝나야 한다"
+has "다른 세션 답 대기" && fail "답하면 대기 표시가 없어져야 한다"
+keys C-o; wait_for "세션 고르기 (" || fail "Ctrl+O로 고르기 창"
+has "│지" && fail "고르기 창 테두리 밖에 넓은 글자 반쪽이 남으면 안 된다"
+text "A 세션"; wait_for "❯ ·  A 세션 작업" || fail "이름으로 걸러야 한다"
+keys Enter
+wait_for "porchr · ${SA:0:8} A 세션" || fail "Enter로 그 세션으로 바꿔야 한다"
+pass "여러 세션: 다른 세션 답 대기 표시 → Ctrl+G로 가서 답하기, Ctrl+O 고르기 창에서 이름으로 거르기"
+keys C-t; wait_for "세션 (Ctrl+O 고르기)" || fail "100칸이면 Ctrl+T로 곁 창을 편다"
+has "B 세션 작업" || fail "곁 창에 다른 세션이 보여야 한다"
+keys C-t; sleep 0.3
+has "세션 (Ctrl+O 고르기)" && fail "Ctrl+T로 곁 창을 접는다"
+"${TM[@]}" resize-window -t ui -x 80 -y 34 >/dev/null 2>&1
+keys C-t; wait_for "곁 창 대신 고르기 창을 띄웠다" || fail "80칸이면 곁 창 대신 고르기 창"
+has "세션 고르기 (" || fail "고르기 창이 떠야 한다"
+keys Escape
+"${TM[@]}" resize-window -t ui -x 100 -y 34 >/dev/null 2>&1
+pass "곁 창: Ctrl+T (100칸 이상), 좁으면 고르기 창"
+# 벨: UI 창이 뒤에 있을 때 그 세션에 권한 요청이 오면 tmux 창에 벨 표시가 붙는다 (p1-plan 6장 단계 3)
+"${TM[@]}" new-window -d -t ui:1 "sleep 60"
+"${TM[@]}" select-window -t ui:1
+"$BIN" prompt "$SA" "이번엔 target.txt 내용을 denied로" --wait > /dev/null &
+PA=$!
+for _ in $(seq 1 50); do [ "$("${TM[@]}" display -p -t ui:0 '#{window_bell_flag}')" = 1 ] && break; sleep 0.1; done
+[ "$("${TM[@]}" display -p -t ui:0 '#{window_bell_flag}')" = 1 ] || fail "뒤에 있는 UI 창에 벨 표시가 붙어야 한다"
+"${TM[@]}" select-window -t ui:0
+settle; keys 3
+wait "$PA" || fail "A의 턴이 끝나야 한다"
+pass "벨: 뒤에 있는 UI 창에 새 권한 요청이 오면 tmux 창 목록에 벨 표시 (기본 [ui] notify = bell)"
+keys C-q; wait_for "\[ui 끝남\]"
+
 # --- 사용자 tmux와 비슷한 설정에서 답 창 키 (p1-plan 6장 바깥 키) ---
 # 사용자 설정 파일은 읽지 않는다. 키에 닿는 옵션만 같게 둔 설정으로 따로 서버를 띄운다
 cat > "$TMP/tmux-ext.conf" <<'CONF'

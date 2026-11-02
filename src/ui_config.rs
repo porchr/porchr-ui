@@ -6,6 +6,10 @@
 //! # 켤 플러그인. 설치한 플러그인 이름이거나 경로(플러그인 폴더 또는 .lua). 비워 두면 내장 키맵만 쓴다.
 //! # 이 키가 없으면 설치된 기본 플러그인(porchr-nvim)을 켠다
 //! plugins = ["porchr-nvim"]
+//! # 새 권한 요청·질문을 알리는 방법: "bell"(기본, tmux 창 목록에 표시), "osc9", "osc777"(데스크톱 알림), "off"
+//! notify = "bell"
+//! # 어느 세션의 것을 알리나: "this"(기본, 이 UI가 보는 세션), "all"(모든 세션)
+//! notify_scope = "this"
 //! ```
 
 use anyhow::{Context, Result};
@@ -22,17 +26,42 @@ struct File {
 #[serde(deny_unknown_fields)]
 struct UiSection {
     plugins: Option<Vec<String>>,
+    notify: Option<String>,
+    notify_scope: Option<String>,
+}
+
+fn read(config: &Path) -> Result<UiSection> {
+    let text = match std::fs::read_to_string(config) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(UiSection::default()),
+        Err(e) => return Err(e).with_context(|| format!("{} 를 열 수 없다", config.display())),
+    };
+    let file: File = toml::from_str(&text).with_context(|| format!("{} 를 읽을 수 없다", config.display()))?;
+    Ok(file.ui)
+}
+
+/// `[ui] notify`, `[ui] notify_scope`. 모르는 값은 오류로 알린다 (부르는 쪽은 기본값으로 돈다)
+pub fn notifier(config: &Path) -> Result<crate::sessions::Notifier> {
+    use crate::sessions::{Notifier, NotifyMode, NotifyScope};
+    let ui = read(config)?;
+    let mode = match ui.notify.as_deref() {
+        None | Some("bell") => NotifyMode::Bell,
+        Some("osc9") => NotifyMode::Osc9,
+        Some("osc777") => NotifyMode::Osc777,
+        Some("off") => NotifyMode::Off,
+        Some(other) => anyhow::bail!("[ui] notify는 bell, osc9, osc777, off 중 하나다: {other}"),
+    };
+    let scope = match ui.notify_scope.as_deref() {
+        None | Some("this") => NotifyScope::This,
+        Some("all") => NotifyScope::All,
+        Some(other) => anyhow::bail!("[ui] notify_scope는 this나 all이다: {other}"),
+    };
+    Ok(Notifier { mode, scope, in_tmux: std::env::var_os("TMUX").is_some() })
 }
 
 /// `[ui] plugins`. 설정 파일이 없거나 키가 없으면 None (기본 플러그인을 켠다)
 pub fn plugin_entries(config: &Path) -> Result<Option<Vec<String>>> {
-    let text = match std::fs::read_to_string(config) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e).with_context(|| format!("{} 를 열 수 없다", config.display())),
-    };
-    let file: File = toml::from_str(&text).with_context(|| format!("{} 를 읽을 수 없다", config.display()))?;
-    Ok(file.ui.plugins)
+    Ok(read(config)?.plugins)
 }
 
 /// 경로를 푼다. `~/`는 HOME으로, 상대 경로는 `base`(설정 파일이 있는 폴더) 기준으로
@@ -68,6 +97,12 @@ mod tests {
         std::fs::write(&f, "[ui]\nplugin = []\n").unwrap();
         assert!(plugin_entries(&f).is_err(), "오타는 오류로 알린다");
         assert_eq!(plugin_entries(&dir.join("없음.toml")).unwrap(), None);
+        std::fs::write(&f, "[ui]\nnotify = \"osc777\"\nnotify_scope = \"all\"\n").unwrap();
+        let n = notifier(&f).unwrap();
+        assert_eq!((n.mode, n.scope), (crate::sessions::NotifyMode::Osc777, crate::sessions::NotifyScope::All));
+        std::fs::write(&f, "[ui]\nnotify = \"loud\"\n").unwrap();
+        assert!(notifier(&f).is_err());
+        assert_eq!(notifier(&dir.join("없음.toml")).unwrap().mode, crate::sessions::NotifyMode::Bell, "기본은 벨");
         assert_eq!(expand("nvim/init.lua", &dir), dir.join("nvim/init.lua"));
         assert_eq!(expand("/abs/x.lua", &dir), PathBuf::from("/abs/x.lua"));
         std::fs::remove_dir_all(&dir).ok();

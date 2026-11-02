@@ -1,7 +1,9 @@
 //! UI 상태 + 코어 연결. state.rs가 낸 일(Effect)을 코어 호출로 바꾼다.
 
 use crate::plugin::PluginHost;
+use crate::sessions::Notifier;
 use crate::state::{CompatWarning, Effect, UiState};
+use std::io::Write;
 use anyhow::Result;
 use porchr_client::mux::MuxClient;
 use porchr_client::paths::Paths;
@@ -34,6 +36,8 @@ pub struct App {
     new_session_mode: Option<String>,
     /// Lua 플러그인 (없으면 내장 키맵)
     plugin: Option<PluginHost>,
+    /// 새 권한 요청·질문 알림 (`[ui] notify`)
+    notifier: Notifier,
 }
 
 impl App {
@@ -41,21 +45,34 @@ impl App {
         client: Arc<MuxClient>,
         paths: Paths,
         info: &SessionInfo,
+        all: Vec<SessionInfo>,
         new_session_mode: Option<String>,
         mut plugin: Option<PluginHost>,
     ) -> Self {
         let mut state = UiState::new(info.session_id.clone(), info.cwd.clone(), info.permission_mode.clone());
         state.transcript.status.state = Some(info.state);
+        state.sessions.set_all(all);
         if let Some(p) = plugin.as_mut() {
             p.start(&mut state);
             state.notify(format!("플러그인: {}", p.loaded.join(", ")));
         }
-        Self { client, paths, state, new_session_mode, plugin }
+        let notifier = match crate::ui_config::notifier(&paths.config) {
+            Ok(n) => n,
+            Err(e) => {
+                state.notify(format!("알림 설정을 읽지 못해 벨로 알린다: {e:#}"));
+                Notifier { in_tmux: std::env::var_os("TMUX").is_some(), ..Default::default() }
+            }
+        };
+        Self { client, paths, state, new_session_mode, plugin, notifier }
     }
 
     /// 키 하나. 답 창이 포커스를 가졌으면 답 창이 먼저 (플러그인 키맵보다 먼저, p0-prototype 9장).
     /// 그다음 플러그인이 있으면 플러그인 키맵, 없으면 내장 키맵
     pub fn handle_key(&mut self, key: &ratatui::crossterm::event::KeyEvent) -> Vec<Effect> {
+        // 고르기 창이 열려 있으면 모든 키를 먼저 받는다
+        if let Some(effects) = self.state.picker_key(key) {
+            return effects;
+        }
         if let Some(effects) = self.state.ask_key(key) {
             return effects;
         }
@@ -107,8 +124,12 @@ impl App {
         client.call_as(method::EVENTS_SUBSCRIBE, SubscribeParams { session_id: session.into(), after_seq: Some(0) }).await
     }
 
+    pub async fn session_list(client: &MuxClient) -> Result<Vec<SessionInfo>> {
+        client.call_as(method::SESSION_LIST, json!({})).await
+    }
+
     pub async fn session_info(client: &MuxClient, session_id: &str) -> Result<SessionInfo> {
-        let list: Vec<SessionInfo> = client.call_as(method::SESSION_LIST, json!({})).await?;
+        let list = Self::session_list(client).await?;
         list.into_iter().find(|i| i.session_id == session_id).ok_or_else(|| anyhow::anyhow!("세션이 없다: {session_id}"))
     }
 
@@ -129,6 +150,10 @@ impl App {
         client
             .call(method::EVENTS_SUBSCRIBE, SubscribeParams { session_id: self.state.session_id.clone(), after_seq: Some(after) })
             .await?;
+        // 끊긴 동안 바뀐 세션 목록 (그동안 생긴 답 대기는 알리지 않는다)
+        if let Ok(list) = Self::session_list(&client).await {
+            self.state.sessions.set_all(list);
+        }
         self.client = client;
         self.state.connected = true;
         self.state.notify(format!("코어에 다시 붙었다 (seq {after} 다음부터 이어받는다)"));
@@ -139,6 +164,23 @@ impl App {
     /// 코어 알림. 플러그인의 이벤트 함수가 동작을 부르면 그 일을 돌려준다.
     /// 이벤트는 RawEvent로 받는다: 모르는 종류(더 새 코어)도 seq는 기억하고 플러그인에는 넘긴다 (ADR-0012)
     pub fn on_notification(&mut self, n: Notification) -> Vec<Effect> {
+        if n.method == notify::SESSIONS_CHANGED {
+            if let Ok(info) = serde_json::from_value::<SessionInfo>(n.params) {
+                for w in self.state.sessions.update(info) {
+                    if self.notifier.wants(&w, &self.state.session_id) {
+                        if let Some(seq) = self.notifier.sequence(&w) {
+                            let mut out = std::io::stdout();
+                            let _ = out.write_all(seq.as_bytes());
+                            let _ = out.flush();
+                        }
+                    }
+                    if w.session_id != self.state.session_id {
+                        self.state.notify(format!("다른 세션이 답을 기다린다: {} · {} (Ctrl+G로 간다)", w.label, w.what));
+                    }
+                }
+            }
+            return vec![];
+        }
         if n.method != notify::EVENT {
             return vec![];
         }
@@ -208,6 +250,11 @@ impl App {
                     self.state.notify(format!("새 세션을 만들지 못했다: {e:#}"));
                 }
             }
+            Effect::SwitchSession(id) => {
+                if let Err(e) = self.switch_session(&id).await {
+                    self.state.notify(format!("세션을 바꾸지 못했다: {e:#}"));
+                }
+            }
             Effect::Quit | Effect::Reconnect => unreachable!(),
         }
         Flow::Continue
@@ -216,17 +263,32 @@ impl App {
     async fn switch_to_new_session(&mut self) -> Result<()> {
         let old = self.state.session_id.clone();
         let id = Self::create(&self.client, &self.state.cwd, self.new_session_mode.clone()).await?;
-        let _ = self.client.call(method::EVENTS_UNSUBSCRIBE, SessionRef { session_id: old.clone() }).await;
-        let info = Self::session_info(&self.client, &id).await?;
-        let mut state = UiState::new(info.session_id.clone(), info.cwd.clone(), info.permission_mode.clone());
-        state.transcript.status.state = Some(info.state);
-        state.compat = self.state.compat.clone();
-        state.notify(format!("새 세션 {} (이전 세션 {}은 그대로 남는다)", short_id(&id), short_id(&old)));
+        self.attach(&id).await?;
+        self.state.notify(format!("새 세션 {} (이전 세션 {}은 그대로 남는다)", short_id(&id), short_id(&old)));
+        Ok(())
+    }
+
+    /// 다른 세션으로 바꾼다 (고르기 창, 답 대기 세션으로 이동). 이전 세션의 에이전트는 그대로 돈다
+    async fn switch_session(&mut self, id: &str) -> Result<()> {
+        let old = self.state.session_id.clone();
+        self.attach(id).await?;
+        let name = self.state.sessions.get(id).map(crate::sessions::label).unwrap_or_else(|| short_id(id));
+        self.state.notify(format!("세션 {name} (이전 세션 {}은 그대로 돈다)", short_id(&old)));
+        Ok(())
+    }
+
+    /// 지금 세션의 구독을 끊고 `id`를 처음부터 받는다
+    async fn attach(&mut self, id: &str) -> Result<()> {
+        let old = self.state.session_id.clone();
+        let info = Self::session_info(&self.client, id).await?;
+        let _ = self.client.call(method::EVENTS_UNSUBSCRIBE, SessionRef { session_id: old }).await;
+        let mut state = self.state.for_session(&info);
+        state.sessions.update(info.clone());
         self.state = state;
         if let Some(p) = self.plugin.as_mut() {
             p.start(&mut self.state);
         }
-        Self::subscribe(&self.client, &id).await?;
+        Self::subscribe(&self.client, id).await?;
         Ok(())
     }
 }
