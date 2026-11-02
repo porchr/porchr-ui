@@ -3,10 +3,12 @@
 //! 설계: porchr-meta/docs/p1-plan.md, ADR-0007(Lua 플러그인), ADR-0014(이벤트 모양), ADR-0015(화면)
 
 mod app;
+mod ask;
 mod describe;
 mod discover;
 mod input;
 mod keymap;
+mod markdown;
 mod model;
 mod plugin;
 mod state;
@@ -154,7 +156,11 @@ async fn run(terminal: &mut DefaultTerminal, app: &mut App, first: mpsc::Receive
                         return Ok(());
                     }
                 }
-                TermEvent::Paste(text) if app.state.focus == keymap::Focus::Input => app.state.input.insert_str(&text),
+                TermEvent::Paste(text) => {
+                    if !app.state.ask_paste(&text) && app.state.focus == keymap::Focus::Input {
+                        app.state.input.insert_str(&text);
+                    }
+                }
                 _ => {} // 크기 바뀜 등: 다시 그린다
             },
             n = recv_or_wait(&mut notes) => match n {

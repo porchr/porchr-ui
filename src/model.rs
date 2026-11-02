@@ -10,16 +10,19 @@
 //! | `agent_thought_chunk` | 접힌 생각 블록 (`messageId`로 모으는 것은 같다) |
 //! | `tool_call` / `tool_call_update` | 도구 블록 (제목, 상태, diff 요약, 결과 첫 줄) |
 //! | `plan` | 계획 블록 (할 일마다 상태 표시) |
-//! | `permission_request` / `permission_resolved` | 권한 블록 + 기다리는 요청 목록 (권한 창) |
+//! | `permission_request` / `permission_resolved` | 권한 블록 + 기다리는 요청 목록 (답 창) |
+//! | `elicitation_request` / `elicitation_resolved` | 질문 블록 + 기다리는 요청 목록 (답 창) |
 //! | `turn_ended`, `error` | 턴 끝 줄, 오류 블록 |
 //! | `session_state`, `usage_update`, `rate_limit` | 블록 없이 상태줄 |
 //! | `available_commands_update` | 블록 없이 목록만 (자동완성은 단계 4) |
 
 use porchr_proto::{
-    AvailableCommand, ContentBlock, ContentChunk, Decision, Diff, EventBody, McpServerStatus, PendingPermission, PlanEntry,
-    RateLimit, RawEvent, SessionState, ToolCallContent, ToolCallStatus, ToolKind, UsageUpdate,
+    AvailableCommand, ContentBlock, ContentChunk, Decision, Diff, ElicitationAction, ElicitationProperty, ElicitationRequest,
+    ElicitationValue, EventBody, McpServerStatus, PendingPermission, PlanEntry, RateLimit, RawEvent, SessionState, ToolCallContent,
+    ToolCallStatus, ToolKind, UsageUpdate,
 };
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
@@ -45,6 +48,8 @@ pub enum Item {
         entries: Vec<PlanEntry>,
     },
     Permission(PermissionItem),
+    /// 에이전트의 질문 (`elicitation_request`)과 답
+    Question(QuestionItem),
     TurnEnd {
         stop_reason: String,
         is_error: bool,
@@ -107,6 +112,65 @@ pub struct PermissionItem {
     pub message: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuestionItem {
+    pub request: ElicitationRequest,
+    pub action: Option<ElicitationAction>,
+    pub content: Option<BTreeMap<String, ElicitationValue>>,
+    pub by: Option<String>,
+    pub message: Option<String>,
+}
+
+/// 사용자의 답을 기다리는 것: 권한 요청이나 에이전트의 질문. 답 창은 맨 앞의 것을 보여 준다
+#[derive(Debug, Clone, PartialEq)]
+pub enum Ask {
+    Permission(PendingPermission),
+    Question(ElicitationRequest),
+}
+
+impl Ask {
+    pub fn request_id(&self) -> &str {
+        match self {
+            Ask::Permission(p) => &p.request_id,
+            Ask::Question(q) => &q.request_id,
+        }
+    }
+
+    pub fn permission(&self) -> Option<&PendingPermission> {
+        match self {
+            Ask::Permission(p) => Some(p),
+            Ask::Question(_) => None,
+        }
+    }
+
+    /// 계획 승인 요청인가 (Claude `ExitPlanMode`)
+    pub fn is_plan(&self) -> bool {
+        self.permission().is_some_and(|p| p.tool_call.name.as_deref() == Some("ExitPlanMode"))
+    }
+}
+
+/// 질문의 칸들. 속성 이름의 숫자 순서 (q1, q2, …, q10)
+pub fn question_fields(q: &ElicitationRequest) -> Vec<(&String, &ElicitationProperty)> {
+    let mut v: Vec<(&String, &ElicitationProperty)> = q.requested_schema.properties.iter().collect();
+    v.sort_by_key(|(k, _)| (k.len(), (*k).clone()));
+    v
+}
+
+/// 권한 요청의 글 내용 (계획 승인이면 계획 글)
+pub fn permission_text(p: &PendingPermission) -> Option<String> {
+    let texts: Vec<&str> = p
+        .tool_call
+        .content
+        .iter()
+        .flatten()
+        .filter_map(|c| match c {
+            ToolCallContent::Content { content: ContentBlock::Text(t) } => Some(t.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    (!texts.is_empty()).then(|| texts.join("\n"))
+}
+
 impl Item {
     /// 접고 펼 수 있는 블록이면 바꾸고 true
     pub fn toggle(&mut self) -> bool {
@@ -151,8 +215,8 @@ impl Status {
 pub struct Transcript {
     pub items: Vec<Item>,
     pub status: Status,
-    /// 답을 기다리는 권한 요청 (온 순서)
-    pub pending: Vec<PendingPermission>,
+    /// 답을 기다리는 권한 요청과 질문 (온 순서)
+    pub pending: Vec<Ask>,
     /// 쓸 수 있는 슬래시 명령 (자동완성에 쓴다, 단계 4)
     pub commands: Vec<AvailableCommand>,
     pub last_seq: u64,
@@ -331,7 +395,24 @@ impl Transcript {
                     by: None,
                     message: None,
                 }));
-                self.pending.push(request);
+                self.pending.push(Ask::Permission(request));
+            }
+            EventBody::ElicitationRequest(q) => {
+                self.items.push(Item::Question(QuestionItem { request: q.clone(), action: None, content: None, by: None, message: None }));
+                self.pending.push(Ask::Question(q.clone()));
+            }
+            EventBody::ElicitationResolved(r) => {
+                let found = self.items.iter_mut().rev().find_map(|i| match i {
+                    Item::Question(q) if q.request.request_id == r.request_id => Some(q),
+                    _ => None,
+                });
+                if let Some(q) = found {
+                    q.action = Some(r.action);
+                    q.content = r.content.clone();
+                    q.by = Some(r.by.clone());
+                    q.message = r.message.clone();
+                }
+                self.pending.retain(|p| p.request_id() != r.request_id);
             }
             EventBody::PermissionResolved(r) => {
                 let found = self.items.iter_mut().rev().find_map(|i| match i {
@@ -344,7 +425,7 @@ impl Transcript {
                     p.by = Some(r.by.clone());
                     p.message = r.message.clone();
                 }
-                self.pending.retain(|p| p.request_id != r.request_id);
+                self.pending.retain(|p| p.request_id() != r.request_id);
             }
             EventBody::TurnEnded(t) => self.items.push(Item::TurnEnd { stop_reason: t.stop_reason.clone(), is_error: t.is_error }),
             EventBody::Error(e) => self.items.push(Item::Error { message: e.message.clone() }),
@@ -531,8 +612,9 @@ pub mod tests {
             t.apply(ev);
         }
         assert_eq!(t.pending.len(), 1);
-        assert_eq!(t.pending[0].tool_call.name.as_deref(), Some("Write"));
-        assert_eq!(t.pending[0].options.len(), 3, "답 목록을 갖고 있다 (선택 위젯은 단계 1)");
+        let p = t.pending[0].permission().unwrap();
+        assert_eq!(p.tool_call.name.as_deref(), Some("Write"));
+        assert_eq!(p.options.len(), 3, "답 목록을 갖고 있다");
         for ev in &evs[first_req + 1..] {
             t.apply(ev);
         }

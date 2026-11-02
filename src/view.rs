@@ -1,11 +1,14 @@
 //! 그리기. 블록은 평문으로 그린다 (Markdown은 단계 2). 색은 터미널 테마의 ANSI 색을 써서 사용자 테마를 따른다.
 
+use crate::ask::{AskState, Row, TextPurpose};
 use crate::describe::{first_line, shorten, ToolView};
 use crate::keymap::Focus;
-use crate::model::{Item, PermissionItem, Status, ToolItem};
+use crate::model::{permission_text, question_fields, Ask, Item, PermissionItem, QuestionItem, Status, ToolItem};
 use crate::state::UiState;
 use crate::wrap::{str_width, wrap};
-use porchr_proto::{Decision, PermissionOptionKind, PlanEntryStatus, SessionState, ToolCallStatus, ToolCallUpdate};
+use porchr_proto::{
+    Decision, ElicitationAction, ElicitationProperty, PermissionOptionKind, PlanEntryStatus, SessionState, ToolCallStatus, ToolCallUpdate,
+};
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -21,12 +24,15 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     let inner_w = area.width.saturating_sub(2) as usize;
     let (input_lines, (crow, ccol)) = s.input.layout(inner_w.max(2));
     let input_h = input_lines.len().clamp(1, INPUT_MAX_LINES) as u16 + 2;
-    let perm_h = if s.transcript.pending.is_empty() { 0 } else { 5 };
     let status_h = if s.plugin_status.is_some() { 1 } else { 0 };
+    // 답 창: 내용만큼, 화면의 60%까지 (대화 창이 3줄은 남게)
+    let ask = ask_view(s, area.width.saturating_sub(4) as usize);
+    let ask_max = ((area.height as usize * 6) / 10).max(8).min((area.height as usize).saturating_sub(input_h as usize + status_h as usize + 5));
+    let ask_h = ask.as_ref().map(|v| (v.body.len() + v.rest.len() + 2).min(ask_max)).unwrap_or(0) as u16;
     let [header, body, perm, input, status, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
-        Constraint::Length(perm_h),
+        Constraint::Length(ask_h),
         Constraint::Length(input_h),
         Constraint::Length(status_h),
         Constraint::Length(1),
@@ -38,8 +44,8 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     }
     draw_header(f, header, s);
     draw_transcript(f, body, s);
-    if perm_h > 0 {
-        draw_permission(f, perm, s);
+    if let Some(v) = ask {
+        draw_ask(f, perm, s, v);
     }
     draw_input(f, input, s, &input_lines, crow, ccol);
     draw_footer(f, footer, s);
@@ -181,21 +187,207 @@ fn permission_detail(t: &ToolCallUpdate) -> String {
     ToolView { diffs: &diffs, ..tool_view(t) }.detail()
 }
 
-fn draw_permission(f: &mut Frame, area: Rect, s: &UiState) {
-    let Some(p) = s.transcript.pending.first() else { return };
+/// 답 창의 내용. 본문(계획 글 등)은 높이가 모자라면 줄여서 넘기며 본다
+struct AskView {
+    title: String,
+    body: Vec<Line<'static>>,
+    /// 답 줄, 쓰기 칸, 안내
+    rest: Vec<Line<'static>>,
+    /// 쓰기 칸의 커서 (rest 안의 줄, 칸)
+    cursor: Option<(usize, usize)>,
+}
+
+fn ask_style(selected: bool) -> Style {
+    if selected {
+        Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD)
+    } else {
+        Style::new()
+    }
+}
+
+/// 답 줄 하나의 이름과 설명
+fn row_text(ask: &Ask, st: &AskState, row: Row) -> (String, Option<String>) {
+    let field = st.field(ask).map(|(_, p)| p);
+    match (ask, row) {
+        (Ask::Permission(p), Row::Option(i)) => (p.options[i].name.clone(), None),
+        (Ask::Permission(_), Row::RejectWithMessage(_)) => ("거절하고 할 말 쓰기…".into(), None),
+        (_, Row::Choice(i)) => {
+            let o = field.map(|p| &p.options()[i]);
+            (o.map(|o| o.title.clone()).unwrap_or_default(), o.and_then(|o| o.description.clone()))
+        }
+        (_, Row::Other) => ("직접 쓰기…".into(), None),
+        (_, Row::Write) => match field {
+            Some(ElicitationProperty::Number(n)) => ("수 쓰기…".into(), number_range(n.minimum, n.maximum)),
+            _ => ("답 쓰기…".into(), None),
+        },
+        (_, Row::Skip) => ("건너뛰기".into(), None),
+        (_, Row::Decline) => ("답하지 않기".into(), Some("질문을 닫는다".into())),
+        _ => ("?".into(), None),
+    }
+}
+
+fn number_range(min: Option<f64>, max: Option<f64>) -> Option<String> {
+    let d = |v: f64| porchr_proto::ElicitationValue::Number(v).display();
+    match (min, max) {
+        (Some(a), Some(b)) => Some(format!("{}~{}", d(a), d(b))),
+        (Some(a), None) => Some(format!("{} 이상", d(a))),
+        (None, Some(b)) => Some(format!("{} 이하", d(b))),
+        _ => None,
+    }
+}
+
+fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
+    let ask = s.transcript.pending.first()?;
+    let st = s.ask.as_ref()?;
+    let focused = s.focus == Focus::Permission;
+    let width = width.max(8);
+    let more = if s.transcript.pending.len() > 1 { format!(" (+{}개 더)", s.transcript.pending.len() - 1) } else { String::new() };
+    let mut body = vec![];
+    let title = match ask {
+        Ask::Permission(p) if ask.is_plan() => {
+            body.push(Line::styled("Claude가 계획을 승인받으려 한다", Style::new().add_modifier(Modifier::BOLD)));
+            let plan = permission_text(p).unwrap_or_default();
+            body.extend(crate::markdown::render(&plan, width, Style::new()));
+            format!(" 계획 승인{more} ")
+        }
+        Ask::Permission(p) => {
+            body.extend(prefixed("", &permission_title(&p.tool_call, &s.cwd), width, Style::new(), Style::new().add_modifier(Modifier::BOLD)));
+            let detail = permission_detail(&p.tool_call);
+            let mut d = styled_lines(&detail, width, dim());
+            if d.len() > 4 {
+                let extra = d.len() - 3;
+                d.truncate(3);
+                d.push(Line::styled(format!("… ({extra}줄 더, 대화 창의 도구 블록에서 펼친다)"), dim()));
+            }
+            if !detail.is_empty() {
+                body.extend(d);
+            }
+            format!(" 권한 요청{more} ")
+        }
+        Ask::Question(q) => {
+            let n = q.requested_schema.properties.len();
+            if let Some((_, prop)) = st.field(ask) {
+                let head = match prop.title() {
+                    Some(t) if n > 1 => format!("질문 {}/{n} · {t}", st.question + 1),
+                    Some(t) => t.to_string(),
+                    None if n > 1 => format!("질문 {}/{n}", st.question + 1),
+                    None => "질문".into(),
+                };
+                body.push(Line::styled(head, Style::new().fg(Color::Magenta)));
+                body.extend(prefixed("", prop.description().unwrap_or(""), width, Style::new(), Style::new().add_modifier(Modifier::BOLD)));
+                if let Some(hint) = prop.meta().and_then(|m| m.pointer("/porchr/hint")).and_then(|h| h.as_str()) {
+                    body.extend(styled_lines(hint, width, dim()));
+                }
+                if matches!(prop, ElicitationProperty::Array(_)) {
+                    body.push(Line::styled("여러 개 고를 수 있다", dim()));
+                }
+            }
+            format!(" Claude의 질문{more} ")
+        }
+    };
+    let mut rest = vec![Line::raw("")];
+    let multi = matches!(st.field(ask), Some((_, ElicitationProperty::Array(_))));
+    let rows = st.rows(ask);
+    for (i, &row) in rows.iter().enumerate() {
+        let selected = i == st.cursor && st.text.is_none();
+        let mark = if selected && focused { "❯ " } else { "  " };
+        let check = match row {
+            Row::Choice(j) if multi => if st.checked.contains(&j) { "[x] " } else { "[ ] " },
+            _ => "",
+        };
+        let (label, desc) = row_text(ask, st, row);
+        let head = format!("{mark}{}. {check}", i + 1);
+        let text = match &desc {
+            Some(d) => format!("{label}  {d}"),
+            None => label.clone(),
+        };
+        let lines = prefixed(&head, &text, width, ask_style(selected), ask_style(selected));
+        // 설명은 흐리게: 첫 줄의 이름 뒤를 나눠 그리지 않고, 설명만 있는 줄은 통째로 흐리게
+        for (k, mut l) in lines.into_iter().enumerate() {
+            if k > 0 && desc.is_some() && !selected {
+                l = l.style(dim());
+            }
+            rest.push(l);
+        }
+    }
+    let mut cursor = None;
+    if let Some(entry) = &st.text {
+        let label = match entry.purpose {
+            TextPurpose::RejectMessage(_) => "거절 이유 (에이전트에게 보여 준다)",
+            TextPurpose::Other => "직접 쓴 답",
+            TextPurpose::Answer => "답",
+        };
+        rest.push(Line::styled(format!("{label} · Enter 보내기 · Esc 그만두기"), dim()));
+        let (lines, (crow, ccol)) = entry.input.layout(width.saturating_sub(2).max(2));
+        let start = rest.len();
+        for (k, l) in lines.iter().enumerate() {
+            let head = if k == 0 { "› " } else { "  " };
+            rest.push(Line::from(vec![Span::styled(head, Style::new().fg(Color::Magenta)), Span::raw(l.clone())]));
+        }
+        cursor = Some((start + crow, 2 + ccol));
+    }
+    if let Some(w) = &st.warning {
+        rest.extend(styled_lines(w, width, Style::new().fg(Color::Yellow)));
+    }
+    let hint = if !focused {
+        "Tab으로 와서 답한다 (요청은 기다린다)".to_string()
+    } else if st.text.is_some() {
+        "글을 쓰고 Enter · Esc 줄 고르기로".to_string()
+    } else {
+        let mut h = vec![format!("↑↓ 고르기 · 1~{} 바로 답", rows.len().min(9))];
+        if multi {
+            h.push("Space 체크 · Enter 다음".into());
+        } else {
+            h.push("Enter 확정".into());
+        }
+        if AskState::question_count(ask) > 1 {
+            h.push("←→ 질문".into());
+        }
+        if ask.is_plan() {
+            h.push("PgUp/PgDn 계획".into());
+        }
+        h.push("Esc 나가기 (요청은 기다린다)".into());
+        h.join(" · ")
+    };
+    rest.extend(styled_lines(&hint, width, Style::new().fg(Color::Magenta)));
+    Some(AskView { title, body, rest, cursor })
+}
+
+fn draw_ask(f: &mut Frame, area: Rect, s: &mut UiState, v: AskView) {
     let focused = s.focus == Focus::Permission;
     let border = if focused { Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD) } else { Style::new().fg(Color::Magenta) };
-    let more = if s.transcript.pending.len() > 1 { format!(" (+{}개 더)", s.transcript.pending.len() - 1) } else { String::new() };
-    let panel = Panel::bordered().title(format!(" 권한 요청{more} ")).border_style(border).padding(Padding::horizontal(1));
-    let inner_w = area.width.saturating_sub(4) as usize;
-    // 단계 0은 y/n만 받는다. 고를 수 있는 답(p.options)은 단계 1 선택 위젯이 쓴다
-    let hint = if focused { "y 허용 · n 거절 · Esc 입력창으로 (요청은 기다린다)" } else { "Tab으로 와서 y/n으로 답한다" };
-    let lines = vec![
-        Line::styled(truncate(&permission_title(&p.tool_call, &s.cwd), inner_w), Style::new().add_modifier(Modifier::BOLD)),
-        Line::styled(truncate(&permission_detail(&p.tool_call), inner_w), dim()),
-        Line::styled(hint, Style::new().fg(Color::Magenta)),
-    ];
+    let panel = Panel::bordered().title(v.title.clone()).border_style(border).padding(Padding::horizontal(1));
+    let inner_h = area.height.saturating_sub(2) as usize;
+    // 본문은 남는 높이만큼. 넘치면 넘기며 본다 (PgUp/PgDn)
+    let body_h = inner_h.saturating_sub(v.rest.len()).min(v.body.len());
+    let max_scroll = v.body.len().saturating_sub(body_h);
+    let scroll = match s.ask.as_mut() {
+        Some(st) => {
+            st.body_scroll = st.body_scroll.min(max_scroll);
+            st.body_scroll
+        }
+        None => 0,
+    };
+    let mut lines: Vec<Line> = v.body.into_iter().skip(scroll).take(body_h).collect();
+    if max_scroll > 0 && body_h > 0 {
+        let shown_end = scroll + body_h;
+        if let Some(last) = lines.last_mut() {
+            *last = Line::styled(format!("… {shown_end}/{}줄 (PgDn 더 보기)", shown_end + max_scroll - scroll), dim());
+        }
+    }
+    let rest_start = lines.len();
+    lines.extend(v.rest);
+    let lines: Vec<Line> = lines.into_iter().take(inner_h).collect();
     f.render_widget(Paragraph::new(lines).block(panel), area);
+    if focused {
+        if let Some((row, col)) = v.cursor {
+            let y = rest_start + row;
+            if y < inner_h {
+                // 한글 조합 중인 글자는 터미널이 이 자리에 그린다
+                f.set_cursor_position(Position::new(area.x + 2 + col as u16, area.y + 1 + y as u16));
+            }
+        }
+    }
 }
 
 /// 바닥 줄 안내. 폭이 모자라면 중요한 것부터 넣고, 보여 줄 때는 원래 순서로 둔다
@@ -236,6 +428,10 @@ fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
             fit_hints(&[(0, "코어와 연결 끊김"), (2, "1초마다 다시 붙어 본다"), (1, "Ctrl+R 코어를 띄우고 붙기"), (1, "Ctrl+Q 나가기")], area.width as usize),
             Style::new().fg(Color::Red),
         ),
+        None if s.focus == Focus::Permission => Line::styled(
+            fit_hints(&[(0, "답 창: ↑↓·숫자·Enter"), (1, "Esc 나가기"), (2, "Tab 다른 곳으로"), (3, "Ctrl+X 멈추기"), (1, "Ctrl+Q 나가기")], area.width as usize),
+            dim(),
+        ),
         None if s.hints.is_some() => {
             // 플러그인 모드: 이 모드에 묶인 키를 정의한 순서대로 보여 준다
             let hints = s.hints.as_ref().expect("있다");
@@ -263,7 +459,7 @@ fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
                     (4, "Ctrl+X 멈추기"),
                     (1, "Ctrl+Q 나가기"),
                 ],
-                Focus::Permission => &[(0, "y 허용"), (0, "n 거절"), (1, "Tab 다른 곳으로"), (2, "Ctrl+X 멈추기")],
+                Focus::Permission => &[(0, "↑↓ 고르기"), (0, "Enter 확정"), (1, "Esc 나가기"), (1, "Tab 다른 곳으로"), (2, "Ctrl+X 멈추기")],
             };
             Line::styled(fit_hints(items, area.width as usize), dim())
         }
@@ -382,6 +578,36 @@ fn permission_lines(p: &PermissionItem, width: usize, cwd: &str) -> Vec<Line<'st
         Some(Decision::Unknown) => (format!("  → 끝남 ({who}){why}"), dim()),
     };
     v.extend(styled_lines(&text, width, style));
+    // 계획 승인이면 계획 글을 대화에 남긴다
+    if p.request.tool_call.name.as_deref() == Some("ExitPlanMode") {
+        if let Some(plan) = permission_text(&p.request) {
+            v.extend(crate::markdown::render(&plan, width.saturating_sub(2), Style::new()).into_iter().map(|l| {
+                let mut spans = vec![Span::raw("  ")];
+                spans.extend(l.spans);
+                Line::from(spans)
+            }));
+        }
+    }
+    v
+}
+
+fn question_lines(q: &QuestionItem, width: usize) -> Vec<Line<'static>> {
+    let mut v = prefixed("? ", &format!("질문 · {}", q.request.message), width, Style::new().fg(Color::Magenta), Style::new().fg(Color::Magenta));
+    let who = q.by.clone().unwrap_or_default();
+    let why = q.message.clone().map(|m| format!(" {m}")).unwrap_or_default();
+    match q.action {
+        None => v.push(Line::styled("  기다리는 중", Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD))),
+        Some(ElicitationAction::Accept) => {
+            for (key, prop) in question_fields(&q.request) {
+                let label = prop.title().map(String::from).unwrap_or_else(|| key.clone());
+                let answer = q.content.as_ref().and_then(|c| c.get(key)).map(|a| a.display()).unwrap_or_else(|| "(건너뜀)".into());
+                v.extend(prefixed("  ", &format!("{label}: {answer}"), width, Style::new(), Style::new().fg(Color::Green)));
+            }
+            v.push(Line::styled(format!("  → 답함 ({who})"), dim()));
+        }
+        Some(ElicitationAction::Decline) => v.push(Line::styled(format!("  → 답하지 않음 ({who})"), Style::new().fg(Color::Red))),
+        Some(ElicitationAction::Cancel | ElicitationAction::Unknown) => v.push(Line::styled(format!("  → 닫힘 ({who}){why}"), dim())),
+    }
     v
 }
 
@@ -416,6 +642,7 @@ fn item_lines(item: &Item, width: usize, cwd: &str) -> Vec<Line<'static>> {
             v
         }
         Item::Permission(p) => permission_lines(p, width, cwd),
+        Item::Question(q) => question_lines(q, width),
         Item::TurnEnd { stop_reason, is_error } => match stop_reason.as_str() {
             "end_turn" if !is_error => vec![Line::styled("── 턴 끝 ──", dim())],
             "cancelled" => vec![Line::styled("── 중단됨 ──", Style::new().fg(Color::Yellow))],
@@ -511,12 +738,73 @@ mod tests {
     fn permission_bar_and_tool_summary() {
         let mut s = state_with("permission", true);
         let scr = screen(&mut s, 100, 30);
-        assert!(scr.contains("권한 요청"), "{scr}");
-        assert!(scr.contains("y 허용 · n 거절"), "{scr}");
+        assert!(scr.contains("┌ 권한 요청 "), "{scr}");
+        assert!(scr.contains("❯ 1. 허용"), "처음 선택은 허용\n{scr}");
+        assert!(scr.contains("2. 이번 세션 동안 편집은 묻지 않기"), "무엇을 묻지 않게 되는지\n{scr}");
+        assert!(scr.contains("3. 거절") && scr.contains("4. 거절하고 할 말 쓰기…"), "{scr}");
+        assert!(scr.contains("↑↓ 고르기 · 1~4 바로 답 · Enter 확정"), "{scr}");
         assert!(scr.contains("Write target.txt"), "작업 폴더 경로는 줄인다\n{scr}");
         assert!(scr.contains("쓸 내용: allowed"), "무엇을 하려는지 보여 준다\n{scr}");
         assert!(scr.contains("새 내용 1줄"), "Write 블록에 diff 요약\n{scr}");
         assert!(scr.contains("awaiting_permission"), "{scr}");
+    }
+
+    #[test]
+    fn reject_with_message_has_a_text_line_with_cursor() {
+        let mut s = state_with("permission", true);
+        s.ask.as_mut().unwrap().settle = std::time::Duration::ZERO;
+        let k = |c| ratatui::crossterm::event::KeyEvent::new(ratatui::crossterm::event::KeyCode::Char(c), ratatui::crossterm::event::KeyModifiers::NONE);
+        s.ask_key(&k('4'));
+        for c in "다른 파일로".chars() {
+            s.ask_key(&k(c));
+        }
+        let mut t = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        let scr = screen(&mut s, 100, 30);
+        assert!(scr.contains("거절 이유 (에이전트에게 보여 준다)"), "{scr}");
+        assert!(scr.contains("› 다른 파일로"), "{scr}");
+        let row = scr.lines().position(|l| l.contains("› 다른 파일로")).unwrap() as u16;
+        let pos = t.get_cursor_position().unwrap();
+        assert_eq!(pos.y, row, "커서가 쓰기 칸에 있어야 한다 (한글 조합 자리)");
+        assert_eq!(pos.x, 4 + str_width("다른 파일로") as u16, "{pos:?}");
+    }
+
+    #[test]
+    fn plan_approval_window_shows_the_plan() {
+        let mut s = state_with("plan", true);
+        let scr = screen(&mut s, 100, 40);
+        assert!(scr.contains("┌ 계획 승인 "), "{scr}");
+        assert!(scr.contains("Claude가 계획을 승인받으려 한다"), "{scr}");
+        assert!(scr.contains("hello.txt 생성"), "계획 글이 보여야 한다\n{scr}");
+        assert!(scr.contains("❯ 1. 승인 (편집은 물어본다)"), "{scr}");
+        assert!(scr.contains("2. 승인하고 이번 세션 동안 편집은 묻지 않기"), "{scr}");
+        assert!(scr.contains("3. 거절 (계획을 이어 간다)"), "{scr}");
+        assert!(scr.contains("PgUp/PgDn 계획"), "{scr}");
+        // 낮은 화면에서는 계획을 줄이고 넘기며 본다. 답 줄은 늘 보인다
+        let scr = screen(&mut s, 100, 22);
+        assert!(scr.contains("PgDn 더 보기"), "{scr}");
+        assert!(scr.contains("3. 거절 (계획을 이어 간다)"), "{scr}");
+        // 끝난 뒤 대화에는 계획 글이 남는다
+        let mut s = state_with("plan", false);
+        let scr = screen(&mut s, 100, 80);
+        assert!(scr.contains("→ 승인하고 이번 세션 동안 편집은 묻지 않기 (porchr-cli)"), "{scr}");
+        assert!(scr.contains("hello.txt 생성"), "{scr}");
+        assert!(scr.contains("권한 default"), "승인 뒤 바뀐 권한 모드가 머리줄에\n{scr}");
+    }
+
+    #[test]
+    fn question_window_and_answer_block() {
+        let mut s = state_with("question", true);
+        let scr = screen(&mut s, 100, 30);
+        assert!(scr.contains("┌ Claude의 질문 "), "{scr}");
+        assert!(scr.contains("색상") && scr.contains("좋아하는 색은 무엇인가요?"), "{scr}");
+        assert!(scr.contains("❯ 1. 빨강  빨간색"), "{scr}");
+        assert!(scr.contains("3. 직접 쓰기…") && scr.contains("4. 건너뛰기") && scr.contains("5. 답하지 않기"), "{scr}");
+        assert!(scr.contains("? 질문 · 좋아하는 색은 무엇인가요?") && scr.contains("기다리는 중"), "대화에 질문 블록\n{scr}");
+        let mut s = state_with("question", false);
+        let scr = screen(&mut s, 100, 30);
+        assert!(scr.contains("색상: 빨강") && scr.contains("→ 답함 (porchr-cli)"), "{scr}");
+        assert!(!scr.contains("┌ Claude의 질문"), "답하면 답 창이 닫힌다\n{scr}");
     }
 
     #[test]
@@ -526,7 +814,7 @@ mod tests {
         assert!(scr.contains("✓ Read target.txt"), "{scr}");
         assert!(scr.contains("→ 1\tbefore") || scr.contains("→ 1"), "결과 첫 줄\n{scr}");
         assert!(scr.contains("✗ Write target.txt"), "거절된 도구는 실패로\n{scr}");
-        assert!(scr.contains("→ 허용 (porchr-cli)"), "{scr}");
+        assert!(scr.contains("→ 허용 (porchr-cli)") || scr.contains("→ 이번 세션 동안"), "{scr}");
         assert!(scr.contains("→ 거절 (porchr-cli) 그건 안 돼"), "{scr}");
         // 펼치면 diff가 보인다
         let write = s.transcript.items.iter().position(|i| matches!(i, Item::Tool(t) if t.name.as_deref() == Some("Write"))).unwrap();

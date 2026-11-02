@@ -7,8 +7,8 @@ use porchr_client::mux::MuxClient;
 use porchr_client::paths::Paths;
 use porchr_client::Compat;
 use porchr_proto::rpc::{
-    method, notify, CreateParams, CreateResult, Notification, PermissionRespondParams, PromptParams, SessionRef,
-    SubscribeParams, SubscribeResult,
+    method, notify, CreateParams, CreateResult, ElicitationRespondParams, Notification, PermissionRespondParams, PromptParams,
+    SessionRef, SubscribeParams, SubscribeResult,
 };
 use porchr_proto::{RawEvent, SessionInfo};
 use serde_json::json;
@@ -53,8 +53,12 @@ impl App {
         Self { client, paths, state, new_session_mode, plugin }
     }
 
-    /// 키 하나. 플러그인이 있으면 플러그인 키맵이 먼저, 없으면 내장 키맵
+    /// 키 하나. 답 창이 포커스를 가졌으면 답 창이 먼저 (플러그인 키맵보다 먼저, p0-prototype 9장).
+    /// 그다음 플러그인이 있으면 플러그인 키맵, 없으면 내장 키맵
     pub fn handle_key(&mut self, key: &ratatui::crossterm::event::KeyEvent) -> Vec<Effect> {
+        if let Some(effects) = self.state.ask_key(key) {
+            return effects;
+        }
         match self.plugin.as_mut() {
             Some(p) => p.on_key(key, &mut self.state),
             None => self.state.handle_key(key).into_iter().collect(),
@@ -170,16 +174,28 @@ impl App {
                     Err(e) => self.state.notify(format!("보내지 못했다: {e:#}")),
                 }
             }
-            Effect::Respond { request_id, decision } => {
+            Effect::RespondPermission { request_id, option_id, message } => {
                 let params = PermissionRespondParams {
                     session_id: sid,
                     request_id: Some(request_id),
-                    option_id: None,
-                    decision: Some(decision),
-                    message: None,
+                    option_id: Some(option_id),
+                    decision: None,
+                    message,
                     by: Some(CLIENT_NAME.into()),
                 };
                 if let Err(e) = self.client.call(method::SESSION_PERMISSION_RESPOND, params).await {
+                    self.state.notify(format!("답하지 못했다: {e:#}"));
+                }
+            }
+            Effect::RespondQuestion { request_id, action, content } => {
+                let params = ElicitationRespondParams {
+                    session_id: sid,
+                    request_id: Some(request_id),
+                    action,
+                    content: Some(content),
+                    by: Some(CLIENT_NAME.into()),
+                };
+                if let Err(e) = self.client.call(method::SESSION_ELICITATION_RESPOND, params).await {
                     self.state.notify(format!("답하지 못했다: {e:#}"));
                 }
             }

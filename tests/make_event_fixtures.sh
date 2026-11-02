@@ -57,3 +57,17 @@ S="$("$BIN" new --cwd "$SANDBOX")"
 sleep 0.7; "$BIN" cancel "$S" >/dev/null; wait
 "$BIN" prompt "$S" "'ok'라고만 답해." --wait >/dev/null
 copy "$S" interrupt 00000000-0000-4000-8000-000000000003
+
+"$BIN" stop >/dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/ask_user_question.jsonl" PORCHR_FAKE_DELAY=0.001
+S="$("$BIN" new --cwd "$SANDBOX")"
+"$BIN" prompt "$S" "AskUserQuestion 도구로 나에게 좋아하는 색을 하나 물어봐." --wait >/dev/null &
+for _ in $(seq 1 100); do "$BIN" answer "$S" 빨강 >/dev/null 2>&1 && break; sleep 0.05; done; wait
+copy "$S" question 00000000-0000-4000-8000-000000000004
+
+"$BIN" stop >/dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/exit_plan_mode.jsonl"
+S="$("$BIN" new --cwd "$SANDBOX")"
+"$BIN" prompt "$S" "hello.txt를 만드는 계획을 세우고 ExitPlanMode로 승인을 받아." --wait >/dev/null &
+answer allow "$S" --for-session; answer allow "$S"; wait
+copy "$S" plan 00000000-0000-4000-8000-000000000005

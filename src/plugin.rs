@@ -266,6 +266,12 @@ impl PluginHost {
             "context": s.context_ratio(),
             "mcp_pending": s.mcp_pending(),
             "pending": st.transcript.pending.len(),
+            // 맨 앞에 기다리는 것: "permission", "plan"(계획 승인), "question". 없으면 nil
+            "ask_kind": st.transcript.pending.first().map(|a| match a {
+                crate::model::Ask::Permission(_) if a.is_plan() => "plan",
+                crate::model::Ask::Permission(_) => "permission",
+                crate::model::Ask::Question(_) => "question",
+            }),
             "input": st.input.text(),
             "connected": st.connected,
             "compat": st.compat.as_ref().map(|c| c.message.clone()),
@@ -657,7 +663,11 @@ mod tests {
                 t if t.starts_with("<C-") => KeyEvent::new(KeyCode::Char(t.chars().nth(3).unwrap()), KeyModifiers::CONTROL),
                 t => KeyEvent::new(KeyCode::Char(t.chars().next().unwrap()), KeyModifiers::NONE),
             };
-            effects.extend(h.on_key(&ev, st));
+            // app.rs와 같은 순서: 답 창이 먼저, 그다음 플러그인
+            match st.ask_key(&ev) {
+                Some(e) => effects.extend(e),
+                None => effects.extend(h.on_key(&ev, st)),
+            }
         }
         effects
     }
@@ -739,12 +749,13 @@ mod tests {
         let mut st = state();
         h.start(&mut st);
         assert_eq!(press(&mut h, &mut st, "<leader>c"), vec![Effect::Cancel]);
-        assert!(press(&mut h, &mut st, "y").is_empty(), "기다리는 요청이 없으면 y는 아무것도 안 한다");
+        assert!(press(&mut h, &mut st, "y").is_empty(), "y는 묶지 않았다");
         assert_eq!(press(&mut h, &mut st, "<C-x>"), vec![Effect::Cancel], "묶지 않은 키는 기본 키맵으로");
         press(&mut h, &mut st, "<Tab>");
         assert_eq!(st.focus, Focus::Input, "Tab도 기본 키맵");
 
         let mut st = UiState::new("s".into(), "/".into(), None);
+        st.ask_settle = std::time::Duration::ZERO;
         h.start(&mut st);
         for ev in fixture("permission") {
             let stop = ev.kind == "permission_request";
@@ -753,7 +764,19 @@ mod tests {
                 break;
             }
         }
-        assert!(matches!(press(&mut h, &mut st, "y").as_slice(), [Effect::Respond { decision: porchr_proto::Decision::Allow, .. }]));
+        assert_eq!(st.focus, Focus::Permission, "NORMAL에서 입력이 비어 있으면 답 창으로");
+        let line = h.statusline(&mut st).expect("상태줄");
+        assert!(line.contains("권한 대기 1 (Tab)"), "{line}");
+        assert!(press(&mut h, &mut st, "y").is_empty(), "y는 답이 아니다");
+        assert!(press(&mut h, &mut st, "<CR>").is_empty(), "글자 바로 뒤 Enter는 무시 (플러그인의 <CR> 묶음보다 답 창이 먼저)");
+        press(&mut h, &mut st, "j");
+        assert_eq!(st.ask.as_ref().unwrap().cursor, 1, "답 창에서 j는 답 줄 이동");
+        assert!(matches!(press(&mut h, &mut st, "<CR>").as_slice(), [Effect::RespondPermission { option_id, .. }] if option_id == "allow_session"));
+        assert!(matches!(press(&mut h, &mut st, "1").as_slice(), [Effect::RespondPermission { option_id, .. }] if option_id == "allow"));
+        press(&mut h, &mut st, "<Esc>");
+        assert_eq!(st.focus, Focus::Transcript, "Esc는 답 창에 오기 전 영역(NORMAL의 대화 창)으로");
+        press(&mut h, &mut st, "<leader>a");
+        assert_eq!(st.focus, Focus::Permission, "Space a로 답 창에");
     }
 
     #[test]

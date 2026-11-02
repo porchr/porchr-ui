@@ -2,7 +2,8 @@
 # porchr-ui를 tmux 안에 실제로 띄우고 키를 보내 본다 (가짜 claude, 사용량 없음). P0 ui_tmux.sh를 옮긴 것이다.
 # 사용자의 tmux 서버·설정은 건드리지 않는다: 따로 소켓(-L)을 쓰고 설정 파일은 읽지 않는다(-f /dev/null).
 # 코어는 옆 저장소(../porchr)의 바이너리를, 기본 플러그인은 옆 저장소(../porchr-nvim)를 시험용 데이터 폴더에 깔아서 쓴다.
-# 확인: S1·S2(UI로), S3(y/n), S4(Ctrl+X), S5(UI를 껐다 켜도 기록과 에이전트가 남음), Ctrl+C는 입력만 지움, 블록 이동, 새 세션,
+# 확인: S1·S2(UI로), S3(답 창: ↑↓·숫자·Enter, 거절 이유, 글자+Enter 막기), 질문(AskUserQuestion), 계획 승인(ExitPlanMode),
+#       사용자 tmux와 비슷한 설정의 tmux에서 답 창 키(↑↓·Ctrl+N/P·숫자·Enter·Esc, p1-plan 6장), S4(Ctrl+X), S5(UI를 껐다 켜도 기록과 에이전트가 남음), Ctrl+C는 입력만 지움, 블록 이동, 새 세션,
 #       코어가 다시 뜨면 저절로 다시 붙기, Ctrl+R, 턴 도중 코어가 죽었을 때, S8(porchr-nvim), S9(한글 자모),
 #       플러그인 찾기(설치된 기본 플러그인, --no-plugins, [ui] plugins, API 버전이 다른 플러그인, --plugin)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
@@ -23,7 +24,16 @@ export PORCHR_CLAUDE_BIN="$CORE/tests/fake_claude.py"
 export PATH="$CORE/target/debug:$PATH"
 TM=(tmux -u -L "porchr-uitest-$$" -f /dev/null)
 
-cleanup() { "${TM[@]}" kill-server >/dev/null 2>&1 || true; "$BIN" stop >/dev/null 2>&1 || true; }
+TM_DEFAULT=("${TM[@]}")
+TM_EXT=(tmux -u -L "porchr-uitest-ext-$$" -f "$TMP/tmux-ext.conf")
+# tmux는 -L 서버를 끝내도 소켓 파일을 남긴다. 시험 서버의 것만 지운다
+TMUX_SOCK_DIR="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)"
+cleanup() {
+  "${TM_DEFAULT[@]}" kill-server >/dev/null 2>&1 || true
+  "${TM_EXT[@]}" kill-server >/dev/null 2>&1 || true
+  rm -f "$TMUX_SOCK_DIR/porchr-uitest-$$" "$TMUX_SOCK_DIR/porchr-uitest-ext-$$"
+  "$BIN" stop >/dev/null 2>&1 || true
+}
 trap cleanup EXIT
 screen() { "${TM[@]}" capture-pane -t ui -p 2>/dev/null || echo "(UI 없음)"; }
 fail() { echo "FAIL: $*"; echo "--- 화면"; screen; echo "--- core.log"; tail -5 "$TMP/state/logs/core.log" 2>/dev/null; exit 1; }
@@ -89,28 +99,107 @@ wait_for "^  바나나" || fail "다시 켜면 그동안의 기록이 보여야 
 pass "S5 UI를 꺼도 에이전트는 돌고, 다시 켜면(앞 8글자로) 기록이 그대로 보인다"
 keys C-q; wait_for "\[ui 끝남\]"
 
-# --- 권한: y 허용, n 거절 ---
+# --- 권한: 답 창 (↑↓·숫자·Enter, 거절 이유, 글자+Enter 막기) ---
+# 답 창은 뜬 뒤 0.3초 동안 확정을 받지 않는다 (ask.rs SETTLE). 그래서 창이 뜨면 조금 기다렸다가 누른다
+settle() { sleep 0.4; }
 "$BIN" stop > /dev/null
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/permission_stdio.jsonl"
 SID2="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SID2" --no-plugins
 text "target.txt 파일의 내용을 정확히 allowed 한 단어로 바꿔줘."; keys Enter
-wait_for "y 허용 · n 거절" || fail "권한 창이 떠야 한다"
+wait_for "❯ 1. 허용" || fail "답 창이 떠야 한다 (처음 선택은 허용)"
 has "쓸 내용: allowed" || fail "무엇을 쓰려는지 보여야 한다"
+has "2. 이번 세션 동안 편집은 묻지 않기" || fail "세션 동안 답에 무엇을 묻지 않는지 보여야 한다"
 has "awaiting_permission" || fail "상태줄이 awaiting_permission이어야 한다"
 has "새 내용 1줄" || fail "Write 도구 블록에 diff 요약이 보여야 한다"
-keys y
-wait_for "→ 허용 (porchr-ui)" || fail "y로 허용해야 한다"
+settle
+text "ㅛ"; keys Enter; sleep 0.3
+has "글자 키는 답이 아니다" || fail "한글 ㅛ+Enter는 답이 되지 않고 안내해야 한다"
+has "기다리는 중" || fail "ㅛ+Enter로 답하면 안 된다"
+keys Enter
+wait_for "→ 허용 (porchr-ui)" || fail "Enter로 처음 선택(허용)을 골라야 한다"
 wait_for "── 턴 끝 ──" || fail "허용 뒤 턴이 끝나야 한다"
 has "✓ Write" || fail "허용한 도구는 끝난 표시(✓)여야 한다"
 text "이번엔 target.txt 내용을 denied 한 단어로 바꿔줘."; keys Enter
-wait_for "쓸 내용: denied" || fail "두 번째 권한 창이 떠야 한다"
-keys n
-wait_for "→ 거절 (porchr-ui)" || fail "n으로 거절해야 한다"
+wait_for "쓸 내용: denied" || fail "두 번째 답 창이 떠야 한다"
+settle
+keys 4; wait_for "거절 이유" || fail "4로 거절 이유 쓰기"
+text "다른 파일로 해"; keys Enter
+wait_for "→ 거절 (porchr-ui) 다른 파일로 해" || fail "거절 이유가 같이 가야 한다"
 wait_count "── 턴 끝 ──" 2 || fail "거절 뒤 턴이 끝나야 한다"
 has "✗ Write" || fail "거절된 도구는 실패 표시(✗)여야 한다"
-pass "S3 권한 창에서 y 허용 · n 거절, 도구 블록에 상태와 diff 요약"
+grep -q '"behavior":"deny","message":"다른 파일로 해"' "$TMP/state/sessions/$SID2/raw.jsonl" || fail "claude에 거절 이유를 보내야 한다"
+pass "S3 답 창: Enter 허용, 4 거절하고 이유 쓰기, 한글 ㅛ+Enter는 답이 아님. 도구 블록에 상태와 diff 요약"
 keys C-q; wait_for "\[ui 끝남\]"
+
+# --- 질문 (AskUserQuestion) ---
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/ask_user_question.jsonl"
+SIDQ="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SIDQ" --no-plugins
+text "좋아하는 색을 물어봐"; keys Enter
+wait_for "Claude의 질문" || fail "질문 창이 떠야 한다"
+has "1. 빨강  빨간색" || fail "답과 설명이 보여야 한다"
+has "3. 직접 쓰기…" || fail "직접 쓰기가 있어야 한다"
+settle
+keys Down; keys Enter
+wait_for "색상: 파랑" || fail "↓ Enter로 파랑을 골라야 한다"
+has "→ 답함 (porchr-ui)" || fail "누가 답했는지 보여야 한다"
+wait_for "── 턴 끝 ──" || fail "답한 뒤 턴이 끝나야 한다"
+grep -q '"answers":{"좋아하는 색은 무엇인가요?":"파랑"}' "$TMP/state/sessions/$SIDQ/raw.jsonl" || fail "claude에 answers를 보내야 한다"
+pass "질문: 답 창에서 고르면 claude에 answers로 가고, 대화에 질문과 답이 남는다"
+keys C-q; wait_for "\[ui 끝남\]"
+
+# --- 계획 승인 (ExitPlanMode) ---
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/exit_plan_mode.jsonl"
+SIDP="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SIDP" --no-plugins
+text "계획을 세워"; keys Enter
+wait_for "계획 승인" || fail "계획 승인 창이 떠야 한다"
+has "hello.txt 생성" || fail "계획 글이 보여야 한다"
+settle
+keys 2
+wait_for "→ 승인하고 이번 세션 동안 편집은 묻지 않기 (porchr-ui)" || fail "2로 승인 + 편집은 묻지 않기"
+grep -q '"updatedPermissions":\[{"destination":"session","mode":"acceptEdits","type":"setMode"}\]' "$TMP/state/sessions/$SIDP/raw.jsonl" || fail "setMode acceptEdits를 실어야 한다"
+wait_for "쓸 내용: hi" || fail "녹화의 Write 권한 요청이 떠야 한다"
+settle
+keys 1
+wait_for "── 턴 끝 ──" || fail "턴이 끝나야 한다"
+pass "계획 승인: 계획 글, 2 = 승인하고 편집은 묻지 않기(setMode acceptEdits)"
+keys C-q; wait_for "\[ui 끝남\]"
+
+# --- 사용자 tmux와 비슷한 설정에서 답 창 키 (p1-plan 6장 바깥 키) ---
+# 사용자 설정 파일은 읽지 않는다. 키에 닿는 옵션만 같게 둔 설정으로 따로 서버를 띄운다
+cat > "$TMP/tmux-ext.conf" <<'CONF'
+set -g default-terminal "xterm-256color"
+set -s extended-keys on
+set -as terminal-features ",xterm*:extkeys"
+set -s escape-time 10
+set -g allow-passthrough all
+CONF
+TM=("${TM_EXT[@]}")
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/permission_stdio.jsonl"
+SIDX="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SIDX" --no-plugins
+text "target.txt 파일의 내용을 정확히 allowed 한 단어로 바꿔줘."; keys Enter
+wait_for "❯ 1. 허용" || fail "답 창이 떠야 한다"
+settle
+keys Down; wait_for "❯ 2. 이번 세션" || fail "↓"
+keys Up; wait_for "❯ 1. 허용" || fail "↑"
+keys C-n; wait_for "❯ 2. 이번 세션" || fail "Ctrl+N"
+keys C-n; wait_for "❯ 3. 거절" || fail "Ctrl+N 두 번"
+keys C-p; wait_for "❯ 2. 이번 세션" || fail "Ctrl+P"
+keys Escape; wait_for "Enter 보내기" || fail "Esc로 답 창에서 나와 입력창으로 가야 한다 (escape-time 10)"
+has "Tab으로 와서 답한다" || fail "나와도 요청은 기다린다"
+keys Tab; keys Tab; wait_for "❯ 2. 이번 세션" || fail "Tab으로 답 창에 돌아오면 고른 줄이 그대로"
+keys 1
+wait_for "→ 허용 (porchr-ui)" || fail "숫자 1로 바로 허용"
+pass "사용자 tmux와 같은 키 설정(extended-keys, escape-time 10): ↑↓·Ctrl+N/P·Esc·Tab·숫자"
+keys C-q; wait_for "\[ui 끝남\]"
+"${TM[@]}" kill-server >/dev/null 2>&1 || true
+TM=("${TM_DEFAULT[@]}")
 
 # --- 중단, 새 세션 ---
 "$BIN" stop > /dev/null
@@ -205,6 +294,21 @@ pass "S8 기본 플러그인 찾기 + porchr-nvim: NORMAL/INSERT, j/k/gg/G, 상�
 keys Space; text "q"
 wait_for "\[ui 끝남\]" || fail "Space q로 나가야 한다"
 pass "S8 leader 키 (Space q 나가기)"
+
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/permission_stdio.jsonl"
+SIDN="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SIDN"
+wait_for " NORMAL │" || fail "porchr-nvim이 켜져야 한다"
+text "i"; text "target.txt를 allowed로 바꿔줘."; keys Enter; keys Escape
+wait_for "❯ 1. 허용" || fail "답 창이 떠야 한다"
+wait_for "권한 대기 1 (Tab)" || fail "porchr-nvim 상태줄에 권한 대기"
+settle
+text "j"; wait_for "❯ 2. 이번 세션" || fail "답 창에서 j는 답 줄 이동"
+keys Enter
+wait_for "→ 이번 세션 동안 편집은 묻지 않기 (porchr-ui)" || fail "porchr-nvim에서도 Enter는 블록 접기가 아니라 답 (답 창이 먼저)"
+pass "porchr-nvim + 답 창: j로 줄 이동, Enter로 답 (플러그인 키맵보다 답 창이 먼저)"
+keys Space; text "q"; wait_for "\[ui 끝남\]"
 
 ui "$SID6" --no-plugins
 has " NORMAL │" && fail "--no-plugins면 상태줄이 없어야 한다"

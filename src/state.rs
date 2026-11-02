@@ -1,11 +1,13 @@
 //! 화면과 상관없는 UI 상태. 키를 받으면 상태를 바꾸고, 코어에 보낼 일(Effect)이 있으면 돌려준다.
 //! 코어 호출은 app.rs가 한다. 그래서 이 파일은 코어 없이 시험할 수 있다.
 
+use crate::ask::{AskState, Outcome, SETTLE};
 use crate::input::TextInput;
 use crate::keymap::{default_key, Action, Focus, KeyResult};
-use crate::model::Transcript;
-use porchr_proto::{Decision, RawEvent};
+use crate::model::{Ask, Transcript};
+use porchr_proto::{ElicitationAction, ElicitationValue, PermissionOptionKind, RawEvent};
 use ratatui::crossterm::event::KeyEvent;
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 const NOTICE_TTL: Duration = Duration::from_secs(5);
@@ -22,8 +24,10 @@ pub enum CursorShape {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     Prompt(String),
-    /// 권한 요청에 답한다. 단계 0은 y/n이라 allow/deny만 보낸다 (고를 수 있는 답은 요청에 들어 있다)
-    Respond { request_id: String, decision: Decision },
+    /// 권한 요청에 답한다 (고른 답, 거절이면 에이전트에게 보여 줄 말)
+    RespondPermission { request_id: String, option_id: String, message: Option<String> },
+    /// 에이전트의 질문에 답한다
+    RespondQuestion { request_id: String, action: ElicitationAction, content: BTreeMap<String, ElicitationValue> },
     Cancel,
     NewSession,
     /// 코어가 없으면 띄우고 다시 붙는다
@@ -54,8 +58,12 @@ pub struct UiState {
     pub notice: Option<(String, Instant)>,
     pub connected: bool,
     pub compat: Option<CompatWarning>,
-    /// 권한 창으로 옮기기 전의 영역. 답하고 나면 여기로 돌아간다
+    /// 답 창으로 옮기기 전의 영역. 답하고 나면 여기로 돌아간다
     prev_focus: Focus,
+    /// 답 창 (맨 앞의 권한 요청·질문). 없으면 기다리는 것이 없다
+    pub ask: Option<AskState>,
+    /// 답 창이 뜬 뒤 확정을 받지 않는 시간 (시험은 0)
+    pub ask_settle: Duration,
     /// 플러그인이 채운다: 모드 이름, 커서 모양, 상태줄, 바닥 줄 안내
     pub mode_label: Option<String>,
     pub cursor_shape: CursorShape,
@@ -78,6 +86,8 @@ impl UiState {
             connected: true,
             compat: None,
             prev_focus: Focus::Input,
+            ask: None,
+            ask_settle: SETTLE,
             mode_label: None,
             cursor_shape: CursorShape::Default,
             plugin_status: None,
@@ -92,7 +102,7 @@ impl UiState {
             return false;
         }
         let has_pending = !self.transcript.pending.is_empty();
-        // 권한 요청이 새로 오면, 입력창이 비어 있을 때만 그쪽으로 옮긴다. 쓰던 글자가 답(y/n)으로 새지 않게
+        // 권한 요청·질문이 새로 오면, 입력창이 비어 있을 때만 답 창으로 옮긴다. 쓰던 글이 끊기지 않게
         if !had_pending && has_pending && self.input.is_empty() && self.focus != Focus::Permission {
             self.prev_focus = self.focus;
             self.focus = Focus::Permission;
@@ -100,8 +110,42 @@ impl UiState {
         if !has_pending && self.focus == Focus::Permission {
             self.focus = self.prev_focus;
         }
+        self.sync_ask();
         true
     }
+
+    /// 맨 앞 요청이 바뀌었으면 답 창을 새로 만든다
+    fn sync_ask(&mut self) {
+        let first = self.transcript.pending.first();
+        if first.map(Ask::request_id) == self.ask.as_ref().map(|a| a.request_id.as_str()) {
+            return;
+        }
+        self.ask = first.map(|a| AskState::new(a, self.ask_settle));
+    }
+
+    /// 답 창이 포커스를 가졌을 때 먼저 받는 키 (플러그인 키맵보다 먼저). 쓰지 않는 키면 None
+    pub fn ask_key(&mut self, key: &KeyEvent) -> Option<Vec<Effect>> {
+        if self.focus != Focus::Permission {
+            return None;
+        }
+        let ask = self.transcript.pending.first()?.clone();
+        let st = self.ask.as_mut()?;
+        match st.key(&ask, key) {
+            Outcome::NotHandled => None,
+            Outcome::Handled => Some(vec![]),
+            Outcome::Effect(e) => Some(vec![e]),
+            Outcome::Leave => {
+                self.focus = if self.prev_focus == Focus::Permission { Focus::Input } else { self.prev_focus };
+                Some(vec![])
+            }
+        }
+    }
+
+    /// 답 창에 글을 쓰는 중이면 붙여 넣는다
+    pub fn ask_paste(&mut self, text: &str) -> bool {
+        self.focus == Focus::Permission && self.ask.as_mut().is_some_and(|a| a.paste(text))
+    }
+
 
     pub fn in_turn(&self) -> bool {
         self.transcript.status.state.map(|s| s.in_turn()).unwrap_or(false)
@@ -126,6 +170,13 @@ impl UiState {
                 None
             }
             KeyResult::None => None,
+        }
+    }
+
+    /// 답 창 안에서 줄을 옮긴다 (플러그인의 j/k = block.next/prev가 여기로 온다)
+    fn ask_move(&mut self, delta: isize) {
+        if let (Some(ask), Some(st)) = (self.transcript.pending.first(), self.ask.as_mut()) {
+            st.move_cursor(ask, delta);
         }
     }
 
@@ -189,6 +240,8 @@ impl UiState {
                 self.set_focus(order[next]);
             }
             Action::FocusInput => self.set_focus(Focus::Input),
+            Action::BlockNext if self.focus == Focus::Permission => self.ask_move(1),
+            Action::BlockPrev if self.focus == Focus::Permission => self.ask_move(-1),
             Action::BlockNext => self.select(sel + 1),
             Action::BlockPrev => self.select(sel - 1),
             Action::BlockFirst => self.select(0),
@@ -200,10 +253,22 @@ impl UiState {
                     item.toggle();
                 }
             }
+            // 답 창을 거치지 않고 바로 답하는 동작 (플러그인용). 맨 앞 요청이 권한 요청일 때만
             Action::PermissionAllow | Action::PermissionDeny => {
-                let p = self.transcript.pending.first()?;
-                let decision = if a == Action::PermissionAllow { Decision::Allow } else { Decision::Deny };
-                return Some(Effect::Respond { request_id: p.request_id.clone(), decision });
+                let p = self.transcript.pending.first()?.permission()?;
+                let want = |k: PermissionOptionKind| if a == Action::PermissionAllow { k == PermissionOptionKind::AllowOnce } else { k == PermissionOptionKind::RejectOnce };
+                let fallback = if a == Action::PermissionAllow { "allow" } else { "reject" };
+                let option_id = p.options.iter().find(|o| want(o.kind)).map(|o| o.option_id.clone()).unwrap_or_else(|| fallback.into());
+                return Some(Effect::RespondPermission { request_id: p.request_id.clone(), option_id, message: None });
+            }
+            Action::AskFocus => {
+                if self.transcript.pending.is_empty() {
+                    self.notify("답을 기다리는 요청이 없다");
+                } else if self.focus != Focus::Permission {
+                    // 답 창에서 Esc를 누르면 여기로 돌아온다 (Tab으로 들어오면 처음 자리로)
+                    self.prev_focus = self.focus;
+                    self.set_focus(Focus::Permission);
+                }
             }
             Action::Cancel => return Some(Effect::Cancel),
             Action::NewSession => return Some(Effect::NewSession),
@@ -231,6 +296,11 @@ mod tests {
             s.handle_key(&key(KeyCode::Char(c)));
         }
     }
+    fn fresh() -> UiState {
+        let mut s = UiState::new("s".into(), "/".into(), None);
+        s.ask_settle = Duration::ZERO;
+        s
+    }
     fn up_to_first_permission(s: &mut UiState) {
         for ev in fixture("permission") {
             let stop = ev.kind == "permission_request";
@@ -252,30 +322,59 @@ mod tests {
         assert_eq!(s.handle_key(&ctrl('x')), Some(Effect::Cancel));
     }
 
+    /// app.rs와 같은 순서: 답 창이 먼저, 아니면 내장 키맵
+    fn press(s: &mut UiState, k: KeyEvent) -> Vec<Effect> {
+        match s.ask_key(&k) {
+            Some(e) => e,
+            None => s.handle_key(&k).into_iter().collect(),
+        }
+    }
+
     #[test]
     fn permission_takes_focus_only_when_input_is_empty() {
-        let mut s = UiState::new("s".into(), "/".into(), None);
+        let mut s = fresh();
         up_to_first_permission(&mut s);
         assert_eq!(s.focus, Focus::Permission);
-        typing(&mut s, "abc");
-        assert!(s.input.is_empty(), "권한 창에서는 다른 글자를 받지 않는다");
-        let e = s.handle_key(&key(KeyCode::Char('ㅛ')));
-        assert!(matches!(e, Some(Effect::Respond { decision: Decision::Allow, .. })), "한글 입력 상태의 ㅛ도 허용");
+        for c in "abcyㅛ".chars() {
+            assert!(press(&mut s, key(KeyCode::Char(c))).is_empty(), "글자는 답이 아니다 (y·ㅛ도)");
+        }
+        assert!(s.input.is_empty(), "답 창에서는 글자를 입력창에 넣지 않는다");
+        assert!(press(&mut s, key(KeyCode::Enter)).is_empty(), "글자 바로 뒤 Enter는 무시");
+        let e = press(&mut s, key(KeyCode::Down));
+        assert!(e.is_empty());
+        let e = press(&mut s, key(KeyCode::Enter));
+        assert!(matches!(&e[..], [Effect::RespondPermission { option_id, .. }] if option_id == "allow_session"), "{e:?}");
 
-        let mut s = UiState::new("s".into(), "/".into(), None);
+        let mut s = fresh();
         typing(&mut s, "쓰는 중");
         up_to_first_permission(&mut s);
         assert_eq!(s.focus, Focus::Input, "쓰던 글이 있으면 포커스를 뺏지 않는다");
-        s.handle_key(&key(KeyCode::Tab));
-        s.handle_key(&key(KeyCode::Tab));
+        press(&mut s, key(KeyCode::Tab));
+        press(&mut s, key(KeyCode::Tab));
         assert_eq!(s.focus, Focus::Permission);
-        assert!(matches!(s.handle_key(&key(KeyCode::Char('n'))), Some(Effect::Respond { decision: Decision::Deny, .. })));
-        assert!(matches!(s.handle_key(&key(KeyCode::Char('ㅜ'))), Some(Effect::Respond { decision: Decision::Deny, .. })));
+        let e = press(&mut s, key(KeyCode::Char('3')));
+        assert!(matches!(&e[..], [Effect::RespondPermission { option_id, .. }] if option_id == "reject"), "{e:?}");
+        press(&mut s, key(KeyCode::Esc));
+        assert_eq!(s.focus, Focus::Input, "Esc로 원래 영역에");
+        assert_eq!(s.input.text(), "쓰는 중");
+    }
+
+    #[test]
+    fn block_moves_become_row_moves_in_the_ask_window() {
+        let mut s = fresh();
+        up_to_first_permission(&mut s);
+        s.handle(Action::BlockNext);
+        s.handle(Action::BlockNext);
+        assert_eq!(s.ask.as_ref().unwrap().cursor, 2, "j/k(block.next/prev)도 답 창에서는 줄 이동");
+        assert!(matches!(s.handle(Action::PermissionDeny), Some(Effect::RespondPermission { option_id, .. }) if option_id == "reject"));
+        s.handle(Action::FocusInput);
+        s.handle(Action::AskFocus);
+        assert_eq!(s.focus, Focus::Permission);
     }
 
     #[test]
     fn focus_returns_after_permission_resolved() {
-        let mut s = UiState::new("s".into(), "/".into(), None);
+        let mut s = fresh();
         let evs = fixture("permission");
         let resolved = evs.iter().position(|e| e.kind == "permission_resolved").unwrap();
         for ev in &evs[..resolved] {
@@ -289,9 +388,9 @@ mod tests {
 
     #[test]
     fn submit_is_refused_while_turn_runs() {
-        let mut s = UiState::new("s".into(), "/".into(), None);
+        let mut s = fresh();
         up_to_first_permission(&mut s);
-        s.handle_key(&key(KeyCode::Esc));
+        press(&mut s, key(KeyCode::Esc));
         typing(&mut s, "다음 질문");
         assert_eq!(s.handle_key(&key(KeyCode::Enter)), None);
         assert!(s.notice.is_some());

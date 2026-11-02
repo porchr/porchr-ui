@@ -1,7 +1,7 @@
 //! 키 → 동작 (내장 키맵). 동작마다 이름이 있어서 Lua 플러그인(porchr-nvim)이 키를 다시 묶는다 (ADR-0007).
 //! 플러그인이 없거나 고장 나면 이 키맵으로 돈다 (ADR-0011).
 //! 키 제약: F키를 쓰지 않는다. Option+숫자는 AeroSpace가 쓴다. Ctrl+C는 입력 지우기일 뿐 중단이 아니다 (불만 ④).
-//! 권한 창은 단계 0에서 P0처럼 y/n으로 답한다. 선택 위젯(↑↓·숫자·Enter)은 단계 1 (p1-plan F2).
+//! 답 창(권한 요청·질문)의 키는 ask.rs가 플러그인 키맵보다 먼저 받는다. 여기 `Focus::Permission`은 답 창이 쓰지 않은 키다.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -38,6 +38,7 @@ pub enum Action {
     BlockToggle,
     PermissionAllow,
     PermissionDeny,
+    AskFocus,
     Cancel,
     NewSession,
     Reconnect,
@@ -45,7 +46,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 28] = [
+    pub const ALL: [Action; 29] = [
         Action::Submit,
         Action::Newline,
         Action::ClearInput,
@@ -70,6 +71,7 @@ impl Action {
         Action::BlockToggle,
         Action::PermissionAllow,
         Action::PermissionDeny,
+        Action::AskFocus,
         Action::Cancel,
         Action::NewSession,
         Action::Reconnect,
@@ -102,6 +104,7 @@ impl Action {
             Action::BlockToggle => "block.toggle",
             Action::PermissionAllow => "permission.allow",
             Action::PermissionDeny => "permission.deny",
+            Action::AskFocus => "ask.focus",
             Action::Cancel => "agent.cancel",
             Action::NewSession => "session.new",
             Action::Reconnect => "core.reconnect",
@@ -140,6 +143,7 @@ impl Action {
             Action::BlockToggle => "펼치기/접기",
             Action::PermissionAllow => "허용",
             Action::PermissionDeny => "거절",
+            Action::AskFocus => "답 창으로",
             Action::Cancel => "턴 멈추기",
             Action::NewSession => "새 세션",
             Action::Reconnect => "다시 붙기",
@@ -203,13 +207,8 @@ pub fn default_key(focus: Focus, key: &KeyEvent) -> KeyResult {
             K::Esc => A(Action::FocusInput),
             _ => KeyResult::None,
         },
-        // 한글 입력 상태의 y·n은 ㅛ·ㅜ로 들어온다. 다른 글자는 무시한다 (실수로 답하지 않게)
-        Focus::Permission => match key.code {
-            K::Char('y' | 'Y' | 'ㅛ') => A(Action::PermissionAllow),
-            K::Char('n' | 'N' | 'ㅜ') => A(Action::PermissionDeny),
-            K::Esc => A(Action::FocusInput),
-            _ => KeyResult::None,
-        },
+        // 답 창이 쓰지 않은 키. 글자는 무시한다 (실수로 답하지 않게, y/n·ㅛ/ㅜ도 답이 아니다)
+        Focus::Permission => KeyResult::None,
     }
 }
 
