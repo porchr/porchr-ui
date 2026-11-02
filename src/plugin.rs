@@ -1,0 +1,818 @@
+//! Lua 플러그인 호스트 (ADR-0007). porchr-ui 안에 Lua 5.4를 내장한다. 플러그인은 UI의 API만 쓰고 코어에 직접 붙지 않는다.
+//! 어떤 플러그인을 읽을지는 discover.rs가 정한다 (매니페스트, API 버전, 기본 플러그인).
+//!
+//! 플러그인 API 1 (`porchr` 전역 표). P3까지 바뀔 수 있다:
+//! - `porchr.opt.leader` (기본 " "), `porchr.opt.hangul_keys` (기본 false: 입력을 받지 않는 모드에서 한글 자모를 QWERTY 자리로)
+//! - `porchr.mode.define(name, {label, input, focus = "input"|"transcript", cursor = "bar"|"block"})`, `porchr.mode.set(name)`
+//! - `porchr.keymap.set(mode, keys, target, desc?)`: keys는 vim 표기("gg", "<leader>c", "<C-d>", "<Esc>", "<CR>").
+//!   target은 동작 이름("block.next"), "mode.<이름>", 또는 Lua 함수
+//! - `porchr.statusline(fn(state) -> string)`: state 표는 [`PluginHost::push_state`]
+//! - `porchr.on(kind | "*", fn(event))`: event는 코어가 보낸 모양 그대로다 (`{seq, sessionId, ts, kind, payload}`, camelCase,
+//!   ADR-0014). porchr-ui가 모르는 종류도 넘긴다
+//! - `porchr.action(name)`, `porchr.notify(msg)`, `porchr.state()`
+//!
+//! 플러그인이 묶지 않은 키는 내장 키맵으로 넘어간다. 입력을 받지 않는 모드(normal)에서는 글자를 입력창에 넣지 않는다.
+//! 플러그인 오류는 알림으로 보여 주고 UI는 계속 돈다. 읽다가 오류가 나면 플러그인 없이(내장 키맵으로) 돈다.
+
+use crate::discover::PluginSource;
+use crate::keymap::{default_key, Action, Focus, KeyResult};
+use crate::state::{CursorShape, Effect, UiState};
+use anyhow::{anyhow, Context, Result};
+use mlua::{Function, Lua, LuaSerdeExt, RegistryKey, SerializeOptions, Table, Value as LuaValue};
+use porchr_proto::RawEvent;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use serde_json::json;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+#[derive(Debug, Clone)]
+pub struct ModeDef {
+    pub name: String,
+    pub label: String,
+    /// 묶이지 않은 글자를 입력창에 넣는가
+    pub input: bool,
+    pub focus: Option<Focus>,
+    pub cursor: CursorShape,
+}
+
+enum Binding {
+    Action(Action),
+    Mode(String),
+    Lua(RegistryKey),
+}
+
+struct Mapping {
+    mode: String,
+    keys: Vec<String>,
+    binding: Binding,
+    desc: Option<String>,
+}
+
+#[derive(Default)]
+struct Registry {
+    modes: Vec<ModeDef>,
+    maps: Vec<Mapping>,
+    statusline: Option<RegistryKey>,
+    handlers: Vec<(String, RegistryKey)>,
+}
+
+/// Lua 함수가 부른 일. Lua를 부른 뒤에 Rust가 꺼내서 한다 (Lua 안에서 UI 상태를 직접 건드리지 않게)
+enum Cmd {
+    Action(Action),
+    Mode(String),
+    Notify(String),
+}
+
+enum Run {
+    Action(Action),
+    Mode(String),
+    Lua(Option<Function>),
+}
+
+pub struct PluginHost {
+    lua: Lua,
+    reg: Rc<RefCell<Registry>>,
+    cmds: Rc<RefCell<Vec<Cmd>>>,
+    mode: Option<String>,
+    leader: String,
+    hangul_keys: bool,
+    pending_keys: Vec<String>,
+    statusline_broken: bool,
+    /// 읽은 플러그인 이름 (알림용)
+    pub loaded: Vec<String>,
+}
+
+fn rt(msg: impl Into<String>) -> mlua::Error {
+    mlua::Error::RuntimeError(msg.into())
+}
+
+fn lua_err(e: mlua::Error) -> anyhow::Error {
+    anyhow!("{e}")
+}
+
+impl PluginHost {
+    /// 플러그인들을 한 Lua 상태에 차례로 읽는다. 하나라도 오류가 나면 전부 버린다 (반쯤 등록된 키맵이 남지 않게)
+    pub fn load(sources: &[PluginSource]) -> Result<Self> {
+        let lua = Lua::new();
+        let reg = Rc::new(RefCell::new(Registry::default()));
+        let cmds = Rc::new(RefCell::new(Vec::new()));
+        install_api(&lua, &reg, &cmds).map_err(lua_err)?;
+        for s in sources {
+            let p = &s.entry;
+            let src = std::fs::read_to_string(p).with_context(|| format!("플러그인을 읽을 수 없다: {}", p.display()))?;
+            lua.load(&src).set_name(p.display().to_string()).exec().map_err(|e| anyhow!("{} ({}): {e}", s.label, p.display()))?;
+        }
+        let porchr: Table = lua.globals().get("porchr").map_err(lua_err)?;
+        let opt: Table = porchr.get("opt").map_err(lua_err)?;
+        let leader_raw: String = opt.get("leader").unwrap_or_else(|_| " ".into());
+        let leader = parse_keys(&leader_raw).ok().and_then(|v| v.into_iter().next()).unwrap_or_else(|| "<Space>".into());
+        let hangul_keys: bool = opt.get("hangul_keys").unwrap_or(false);
+        // 읽는 동안 mode.set을 불렀으면 그것이 첫 모드, 아니면 처음 정의한 모드
+        let start = cmds
+            .borrow_mut()
+            .drain(..)
+            .filter_map(|c| if let Cmd::Mode(m) = c { Some(m) } else { None })
+            .next_back()
+            .or_else(|| reg.borrow().modes.first().map(|m| m.name.clone()));
+        let loaded = sources.iter().map(|s| s.label.clone()).collect();
+        Ok(Self { lua, reg, cmds, mode: start, leader, hangul_keys, pending_keys: vec![], statusline_broken: false, loaded })
+    }
+
+    /// 첫 모드로 들어간다
+    pub fn start(&mut self, st: &mut UiState) {
+        if let Some(m) = self.mode.clone() {
+            self.set_mode(&m, st);
+        }
+    }
+
+    fn current_mode(&self) -> Option<ModeDef> {
+        let name = self.mode.as_ref()?;
+        self.reg.borrow().modes.iter().find(|m| &m.name == name).cloned()
+    }
+
+    fn set_mode(&mut self, name: &str, st: &mut UiState) {
+        let Some(m) = self.reg.borrow().modes.iter().find(|m| m.name == name).cloned() else {
+            st.notify(format!("플러그인 오류: 모르는 모드 {name}"));
+            return;
+        };
+        self.mode = Some(m.name.clone());
+        self.pending_keys.clear();
+        st.mode_label = Some(m.label.clone());
+        st.cursor_shape = m.cursor;
+        if let Some(f) = m.focus {
+            if st.focus != Focus::Permission {
+                st.set_focus(f);
+            }
+        }
+    }
+
+    /// 버퍼의 키들과 맞는 묶음: (딱 맞는 것의 위치, 더 긴 것의 앞부분인가)
+    fn lookup(&self, mode: &str, buf: &[String]) -> (Option<usize>, bool) {
+        let r = self.reg.borrow();
+        let mut exact = None;
+        let mut prefix = false;
+        for (i, mp) in r.maps.iter().enumerate() {
+            if mp.mode != mode || mp.keys.len() < buf.len() {
+                continue;
+            }
+            let same = buf.iter().zip(&mp.keys).all(|(b, k)| k == b || (k == "<leader>" && *b == self.leader));
+            if !same {
+                continue;
+            }
+            if mp.keys.len() == buf.len() {
+                exact = Some(i);
+            } else {
+                prefix = true;
+            }
+        }
+        (exact, prefix)
+    }
+
+    pub fn on_key(&mut self, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
+        let Some(mode) = self.current_mode() else { return st.handle_key(key).into_iter().collect() };
+        let mut tok = key_token(key);
+        if self.hangul_keys && !mode.input {
+            tok = hangul_to_qwerty(&tok);
+        }
+        self.pending_keys.push(tok);
+        let buf = self.pending_keys.clone();
+        let (exact, prefix) = self.lookup(&mode.name, &buf);
+        if prefix {
+            return vec![]; // 더 눌러야 한다 (gg의 첫 g 등)
+        }
+        self.pending_keys.clear();
+        if let Some(i) = exact {
+            return self.run_binding(i, st);
+        }
+        if buf.len() > 1 {
+            // 앞부분이 딱 맞는 묶음이 있었으면 그것을 한다. 그리고 마지막 키는 혼자 다시 처리한다
+            // (실수로 누른 g 다음의 j가 사라지지 않게. vim은 버리지만 여기서는 덜 헷갈리는 쪽을 골랐다)
+            let (head, _) = self.lookup(&mode.name, &buf[..buf.len() - 1]);
+            let mut effects = match head {
+                Some(i) => self.run_binding(i, st),
+                None => vec![],
+            };
+            effects.extend(self.on_key(key, st));
+            return effects;
+        }
+        // 묶이지 않은 키는 기본 키맵으로. 입력을 받지 않는 모드에서는 글자를 넣지 않는다
+        match default_key(st.focus, key) {
+            KeyResult::Action(a) => st.handle(a).into_iter().collect(),
+            KeyResult::Char(c) if mode.input => {
+                st.input.insert_char(c);
+                vec![]
+            }
+            _ => vec![],
+        }
+    }
+
+    fn run_binding(&mut self, i: usize, st: &mut UiState) -> Vec<Effect> {
+        // Lua를 부르기 전에 빌린 것을 놓는다 (Lua 안에서 keymap.set을 부를 수 있다)
+        let run = {
+            let r = self.reg.borrow();
+            match &r.maps[i].binding {
+                Binding::Action(a) => Run::Action(*a),
+                Binding::Mode(m) => Run::Mode(m.clone()),
+                Binding::Lua(k) => Run::Lua(self.lua.registry_value::<Function>(k).ok()),
+            }
+        };
+        match run {
+            Run::Action(a) => st.handle(a).into_iter().collect(),
+            Run::Mode(m) => {
+                self.set_mode(&m, st);
+                vec![]
+            }
+            Run::Lua(Some(f)) => {
+                self.push_state(st);
+                if let Err(e) = f.call::<()>(()) {
+                    st.notify(format!("플러그인 오류: {e}"));
+                }
+                self.drain(st)
+            }
+            Run::Lua(None) => vec![],
+        }
+    }
+
+    /// Lua가 쌓아 둔 일을 한다
+    fn drain(&mut self, st: &mut UiState) -> Vec<Effect> {
+        let cmds: Vec<Cmd> = self.cmds.borrow_mut().drain(..).collect();
+        let mut effects = vec![];
+        for c in cmds {
+            match c {
+                Cmd::Action(a) => effects.extend(st.handle(a)),
+                Cmd::Mode(m) => self.set_mode(&m, st),
+                Cmd::Notify(m) => st.notify(m),
+            }
+        }
+        effects
+    }
+
+    /// `porchr.state()`(와 상태줄 함수의 인자)가 돌려줄 표를 넣어 둔다. JSON null은 Lua nil이 된다.
+    /// 이 표는 UI API라 Lua식 snake_case다 (코어 이벤트는 통신 모양 그대로 camelCase)
+    fn push_state(&self, st: &UiState) {
+        let s = &st.transcript.status;
+        let snap = json!({
+            "mode": self.mode,
+            "mode_label": st.mode_label,
+            "focus": match st.focus { Focus::Input => "input", Focus::Transcript => "transcript", Focus::Permission => "permission" },
+            "session_id": st.session_id,
+            "session_state": s.state.map(|x| x.name()),
+            "in_turn": st.in_turn(),
+            "model": s.model,
+            "login": s.login,
+            "permission_mode": s.permission_mode.clone().or_else(|| st.requested_mode.clone()),
+            "agent_version": s.agent_version,
+            "rate_limit": s.rate_limit.as_ref().map(|u| json!({"five_hour": u.five_hour, "seven_day": u.seven_day})),
+            "context": s.context_ratio(),
+            "mcp_pending": s.mcp_pending(),
+            "pending": st.transcript.pending.len(),
+            "input": st.input.text(),
+            "connected": st.connected,
+            "compat": st.compat.as_ref().map(|c| c.message.clone()),
+        });
+        if let Ok(v) = self.to_lua(&snap) {
+            if let Ok(p) = self.lua.globals().get::<Table>("porchr") {
+                let _ = p.set("_state", v);
+            }
+        }
+    }
+
+    fn to_lua(&self, v: &serde_json::Value) -> mlua::Result<LuaValue> {
+        self.lua.to_value_with(v, SerializeOptions::new().serialize_none_to_null(false).serialize_unit_to_null(false))
+    }
+
+    /// 코어 이벤트를 `porchr.on`으로 등록한 함수들에 넘긴다. 받은 모양 그대로 넘긴다 (모르는 종류도)
+    pub fn on_event(&mut self, ev: &RawEvent, st: &mut UiState) -> Vec<Effect> {
+        let kind = ev.kind.as_str();
+        let funcs: Vec<Function> = {
+            let r = self.reg.borrow();
+            r.handlers
+                .iter()
+                .filter(|(k, _)| k == kind || k == "*")
+                .filter_map(|(_, key)| self.lua.registry_value::<Function>(key).ok())
+                .collect()
+        };
+        if funcs.is_empty() {
+            return vec![];
+        }
+        self.push_state(st);
+        let Ok(arg) = serde_json::to_value(ev).map_err(|_| ()).and_then(|v| self.to_lua(&v).map_err(|_| ())) else { return vec![] };
+        for f in funcs {
+            if let Err(e) = f.call::<()>(arg.clone()) {
+                st.notify(format!("플러그인 오류 ({kind}): {e}"));
+            }
+        }
+        self.drain(st)
+    }
+
+    /// 플러그인 상태줄. 오류가 나면 알리고 그 뒤로는 그리지 않는다
+    pub fn statusline(&mut self, st: &mut UiState) -> Option<String> {
+        if self.statusline_broken {
+            return None;
+        }
+        let f = {
+            let r = self.reg.borrow();
+            r.statusline.as_ref().and_then(|k| self.lua.registry_value::<Function>(k).ok())
+        }?;
+        self.push_state(st);
+        let arg = self.lua.globals().get::<Table>("porchr").and_then(|p| p.get::<LuaValue>("_state")).unwrap_or(LuaValue::Nil);
+        match f.call::<String>(arg) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                self.statusline_broken = true;
+                st.notify(format!("플러그인 상태줄 오류 (끈다): {e}"));
+                None
+            }
+        }
+    }
+
+    /// 지금 모드에 묶인 키를 정의한 순서대로: "j 아래 블록" 같은 안내
+    pub fn hints(&self) -> Vec<String> {
+        let Some(mode) = &self.mode else { return vec![] };
+        let r = self.reg.borrow();
+        r.maps
+            .iter()
+            .filter(|m| &m.mode == mode)
+            .map(|m| {
+                let label = m.desc.clone().unwrap_or_else(|| match &m.binding {
+                    Binding::Action(a) => a.label().to_string(),
+                    Binding::Mode(name) => r.modes.iter().find(|x| &x.name == name).map(|x| x.label.clone()).unwrap_or_else(|| name.clone()),
+                    Binding::Lua(_) => "함수".into(),
+                });
+                format!("{} {label}", display_keys(&m.keys, &self.leader))
+            })
+            .collect()
+    }
+}
+
+fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd>>>) -> mlua::Result<()> {
+    let porchr = lua.create_table()?;
+    let opt = lua.create_table()?;
+    opt.set("leader", " ")?;
+    opt.set("hangul_keys", false)?;
+    porchr.set("opt", opt)?;
+
+    let mode = lua.create_table()?;
+    {
+        let reg = reg.clone();
+        mode.set(
+            "define",
+            lua.create_function(move |_, (name, opts): (String, Option<Table>)| {
+                let get_s = |k: &str| -> mlua::Result<Option<String>> { opts.as_ref().map(|o| o.get::<Option<String>>(k)).transpose().map(Option::flatten) };
+                let label = get_s("label")?.unwrap_or_else(|| name.to_uppercase());
+                let input = opts.as_ref().map(|o| o.get::<Option<bool>>("input")).transpose()?.flatten().unwrap_or(false);
+                let focus = match get_s("focus")?.as_deref() {
+                    None => None,
+                    Some("input") => Some(Focus::Input),
+                    Some("transcript") => Some(Focus::Transcript),
+                    Some(other) => return Err(rt(format!("focus는 input 또는 transcript다: {other}"))),
+                };
+                let cursor = match get_s("cursor")?.as_deref() {
+                    None => CursorShape::Default,
+                    Some("bar") => CursorShape::Bar,
+                    Some("block") => CursorShape::Block,
+                    Some(other) => return Err(rt(format!("cursor는 bar 또는 block이다: {other}"))),
+                };
+                let mut r = reg.borrow_mut();
+                r.modes.retain(|m| m.name != name);
+                r.modes.push(ModeDef { name, label, input, focus, cursor });
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let reg = reg.clone();
+        let cmds = cmds.clone();
+        mode.set(
+            "set",
+            lua.create_function(move |_, name: String| {
+                if !reg.borrow().modes.iter().any(|m| m.name == name) {
+                    return Err(rt(format!("모르는 모드: {name}")));
+                }
+                cmds.borrow_mut().push(Cmd::Mode(name));
+                Ok(())
+            })?,
+        )?;
+    }
+    porchr.set("mode", mode)?;
+
+    let keymap = lua.create_table()?;
+    {
+        let reg = reg.clone();
+        keymap.set(
+            "set",
+            lua.create_function(move |lua, (mode, keys, target, desc): (String, String, LuaValue, Option<String>)| {
+                let binding = match target {
+                    LuaValue::String(s) => {
+                        let s = s.to_string_lossy();
+                        match s.strip_prefix("mode.") {
+                            Some(m) => Binding::Mode(m.to_string()),
+                            None => Binding::Action(Action::from_name(&s).ok_or_else(|| rt(format!("모르는 동작: {s}")))?),
+                        }
+                    }
+                    LuaValue::Function(f) => Binding::Lua(lua.create_registry_value(f)?),
+                    _ => return Err(rt("세 번째 인자는 동작 이름이나 함수다")),
+                };
+                let keys = parse_keys(&keys).map_err(rt)?;
+                if keys.is_empty() {
+                    return Err(rt("키가 비어 있다"));
+                }
+                let mut r = reg.borrow_mut();
+                r.maps.retain(|m| !(m.mode == mode && m.keys == keys));
+                r.maps.push(Mapping { mode, keys, binding, desc });
+                Ok(())
+            })?,
+        )?;
+    }
+    porchr.set("keymap", keymap)?;
+
+    {
+        let reg = reg.clone();
+        porchr.set(
+            "statusline",
+            lua.create_function(move |lua, f: Function| {
+                reg.borrow_mut().statusline = Some(lua.create_registry_value(f)?);
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let reg = reg.clone();
+        porchr.set(
+            "on",
+            lua.create_function(move |lua, (kind, f): (String, Function)| {
+                reg.borrow_mut().handlers.push((kind, lua.create_registry_value(f)?));
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let cmds = cmds.clone();
+        porchr.set(
+            "action",
+            lua.create_function(move |_, name: String| {
+                let a = Action::from_name(&name).ok_or_else(|| rt(format!("모르는 동작: {name}")))?;
+                cmds.borrow_mut().push(Cmd::Action(a));
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let cmds = cmds.clone();
+        porchr.set(
+            "notify",
+            lua.create_function(move |_, msg: String| {
+                cmds.borrow_mut().push(Cmd::Notify(msg));
+                Ok(())
+            })?,
+        )?;
+    }
+    porchr.set("state", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_state"))?)?;
+    lua.globals().set("porchr", porchr)?;
+    Ok(())
+}
+
+/// 키 하나를 vim 표기로: "j", "G", "<Space>", "<CR>", "<Esc>", "<C-d>", "<A-CR>", "<S-Tab>"
+pub fn key_token(k: &KeyEvent) -> String {
+    let c = k.modifiers.contains(KeyModifiers::CONTROL);
+    let a = k.modifiers.contains(KeyModifiers::ALT);
+    let s = k.modifiers.contains(KeyModifiers::SHIFT);
+    let name = match k.code {
+        KeyCode::Char(' ') => "Space".to_string(),
+        KeyCode::Char(ch) if !c && !a => return ch.to_string(),
+        KeyCode::Char(ch) => ch.to_lowercase().to_string(),
+        KeyCode::Enter => "CR".into(),
+        KeyCode::Esc => "Esc".into(),
+        KeyCode::Tab => "Tab".into(),
+        KeyCode::BackTab => return compose(c, a, true, "Tab"),
+        KeyCode::Backspace => "BS".into(),
+        KeyCode::Up => "Up".into(),
+        KeyCode::Down => "Down".into(),
+        KeyCode::Left => "Left".into(),
+        KeyCode::Right => "Right".into(),
+        KeyCode::Home => "Home".into(),
+        KeyCode::End => "End".into(),
+        KeyCode::PageUp => "PageUp".into(),
+        KeyCode::PageDown => "PageDown".into(),
+        KeyCode::Delete => "Del".into(),
+        _ => "?".into(),
+    };
+    compose(c, a, s && name.chars().count() > 1, &name)
+}
+
+fn compose(c: bool, a: bool, s: bool, name: &str) -> String {
+    let mut m = String::new();
+    if c {
+        m.push_str("C-");
+    }
+    if a {
+        m.push_str("A-");
+    }
+    if s {
+        m.push_str("S-");
+    }
+    format!("<{m}{name}>")
+}
+
+/// "gg" → ["g","g"], "<leader>c" → ["<leader>","c"], "<c-d>" → ["<C-d>"], " " → ["<Space>"]
+pub fn parse_keys(s: &str) -> Result<Vec<String>, String> {
+    let mut out = vec![];
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '<' {
+            if let Some(end) = chars[i + 1..].iter().position(|&c| c == '>') {
+                let inner: String = chars[i + 1..i + 1 + end].iter().collect();
+                if !inner.is_empty() {
+                    out.push(normalize_named(&inner)?);
+                    i += end + 2;
+                    continue;
+                }
+            }
+        }
+        out.push(if ch == ' ' { "<Space>".into() } else { ch.to_string() });
+        i += 1;
+    }
+    Ok(out)
+}
+
+fn normalize_named(inner: &str) -> Result<String, String> {
+    if inner.eq_ignore_ascii_case("leader") {
+        return Ok("<leader>".into());
+    }
+    let parts: Vec<&str> = inner.split('-').collect();
+    let (mods, key) = parts.split_at(parts.len() - 1);
+    let (mut c, mut a, mut s) = (false, false, false);
+    for m in mods {
+        match m.to_ascii_lowercase().as_str() {
+            "c" => c = true,
+            "a" | "m" => a = true,
+            "s" => s = true,
+            other => return Err(format!("모르는 수식키: {other} (<{inner}>)")),
+        }
+    }
+    let key = key[0];
+    let name = match key.to_ascii_lowercase().as_str() {
+        "cr" | "enter" | "return" => "CR".to_string(),
+        "esc" => "Esc".into(),
+        "space" => "Space".into(),
+        "tab" => "Tab".into(),
+        "bs" | "backspace" => "BS".into(),
+        "up" => "Up".into(),
+        "down" => "Down".into(),
+        "left" => "Left".into(),
+        "right" => "Right".into(),
+        "home" => "Home".into(),
+        "end" => "End".into(),
+        "pageup" => "PageUp".into(),
+        "pagedown" => "PageDown".into(),
+        "del" | "delete" => "Del".into(),
+        _ if key.chars().count() == 1 => {
+            let ch = key.chars().next().expect("한 글자");
+            if !c && !a {
+                return Ok(if s { ch.to_uppercase().to_string() } else { ch.to_string() });
+            }
+            return Ok(compose(c, a, false, &ch.to_lowercase().to_string()));
+        }
+        _ => return Err(format!("모르는 키 이름: <{inner}>")),
+    };
+    Ok(compose(c, a, s, &name))
+}
+
+/// 안내에 보여 줄 키 표기: "<leader>c" → "Space c", "<C-d>" → "Ctrl+d", "<CR>" → "Enter"
+fn display_keys(keys: &[String], leader: &str) -> String {
+    let show = |k: &str| -> String {
+        let k = if k == "<leader>" { leader } else { k };
+        match k {
+            "<Space>" => "Space".into(),
+            "<CR>" => "Enter".into(),
+            "<Esc>" => "Esc".into(),
+            _ if k.starts_with("<C-") => format!("Ctrl+{}", &k[3..k.len() - 1]),
+            _ if k.starts_with("<A-") => format!("Alt+{}", &k[3..k.len() - 1]),
+            _ if k.starts_with('<') => k[1..k.len() - 1].to_string(),
+            _ => k.to_string(),
+        }
+    };
+    let mut out = String::new();
+    for (i, k) in keys.iter().enumerate() {
+        let d = show(k);
+        if i > 0 && (d.chars().count() > 1 || out.chars().last().is_some_and(|_| keys[i - 1].starts_with('<'))) {
+            out.push(' ');
+        }
+        out.push_str(&d);
+    }
+    out
+}
+
+/// 두벌식 자판에서 한글 자모 → 같은 자리의 영문 키 (입력을 받지 않는 모드에서만 쓴다: S9).
+/// 한계: Shift가 사라지는 자리가 있다 (G와 g가 둘 다 ㅎ). 조합 중이라 늦게 오는 글자는 여기서 못 푼다
+fn hangul_to_qwerty(tok: &str) -> String {
+    const TABLE: &[(char, char)] = &[
+        ('ㅂ', 'q'), ('ㅈ', 'w'), ('ㄷ', 'e'), ('ㄱ', 'r'), ('ㅅ', 't'), ('ㅛ', 'y'), ('ㅕ', 'u'), ('ㅑ', 'i'), ('ㅐ', 'o'), ('ㅔ', 'p'),
+        ('ㅁ', 'a'), ('ㄴ', 's'), ('ㅇ', 'd'), ('ㄹ', 'f'), ('ㅎ', 'g'), ('ㅗ', 'h'), ('ㅓ', 'j'), ('ㅏ', 'k'), ('ㅣ', 'l'),
+        ('ㅋ', 'z'), ('ㅌ', 'x'), ('ㅊ', 'c'), ('ㅍ', 'v'), ('ㅠ', 'b'), ('ㅜ', 'n'), ('ㅡ', 'm'),
+        ('ㅃ', 'Q'), ('ㅉ', 'W'), ('ㄸ', 'E'), ('ㄲ', 'R'), ('ㅆ', 'T'), ('ㅒ', 'O'), ('ㅖ', 'P'),
+    ];
+    let mut it = tok.chars();
+    match (it.next(), it.next()) {
+        (Some(c), None) => TABLE.iter().find(|(h, _)| *h == c).map(|(_, q)| q.to_string()).unwrap_or_else(|| tok.to_string()),
+        _ => tok.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::tests::fixture;
+    use std::path::PathBuf;
+
+    /// 기본 플러그인은 옆 저장소(묶음 폴더의 porchr-nvim)에 있다. 다른 곳이면 PORCHR_NVIM_DIR로 알려 준다
+    fn nvim_dir() -> PathBuf {
+        match std::env::var_os("PORCHR_NVIM_DIR") {
+            Some(d) => PathBuf::from(d),
+            None => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../porchr-nvim")),
+        }
+    }
+    fn nvim() -> PluginHost {
+        let entry = nvim_dir().join("init.lua");
+        assert!(entry.is_file(), "porchr-nvim이 없다: {} (PORCHR_NVIM_DIR로 위치를 알려 준다)", entry.display());
+        PluginHost::load(&[PluginSource { label: "porchr-nvim".into(), entry }]).expect("porchr-nvim을 읽어야 한다")
+    }
+    fn plugin_src(src: &str) -> Result<PluginHost> {
+        let dir = std::env::temp_dir().join(format!("porchr-plugin-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join(format!("p{}.lua", src.len()));
+        std::fs::write(&p, src).unwrap();
+        PluginHost::load(&[PluginSource { label: "시험".into(), entry: p }])
+    }
+    fn press(h: &mut PluginHost, st: &mut UiState, keys: &str) -> Vec<Effect> {
+        let mut effects = vec![];
+        for tok in parse_keys(keys).unwrap() {
+            let ev = match tok.as_str() {
+                "<Esc>" => KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+                "<CR>" => KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+                "<Space>" | "<leader>" => KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE),
+                "<Tab>" => KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
+                t if t.starts_with("<C-") => KeyEvent::new(KeyCode::Char(t.chars().nth(3).unwrap()), KeyModifiers::CONTROL),
+                t => KeyEvent::new(KeyCode::Char(t.chars().next().unwrap()), KeyModifiers::NONE),
+            };
+            effects.extend(h.on_key(&ev, st));
+        }
+        effects
+    }
+    fn state() -> UiState {
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        for ev in fixture("permission") {
+            st.apply_event(&ev);
+        }
+        st
+    }
+
+    #[test]
+    fn key_notation() {
+        assert_eq!(parse_keys("gg").unwrap(), vec!["g", "g"]);
+        assert_eq!(parse_keys("<leader>c").unwrap(), vec!["<leader>", "c"]);
+        assert_eq!(parse_keys("<c-d><ESC><cr> ").unwrap(), vec!["<C-d>", "<Esc>", "<CR>", "<Space>"]);
+        assert_eq!(parse_keys("<S-g>").unwrap(), vec!["G"]);
+        assert!(parse_keys("<X-y>").is_err());
+        let k = |c, m| key_token(&KeyEvent::new(c, m));
+        assert_eq!(k(KeyCode::Char('G'), KeyModifiers::SHIFT), "G");
+        assert_eq!(k(KeyCode::Char('d'), KeyModifiers::CONTROL), "<C-d>");
+        assert_eq!(k(KeyCode::Enter, KeyModifiers::ALT), "<A-CR>");
+        assert_eq!(k(KeyCode::Char(' '), KeyModifiers::NONE), "<Space>");
+        assert_eq!(display_keys(&parse_keys("<leader>c").unwrap(), "<Space>"), "Space c");
+        assert_eq!(display_keys(&parse_keys("gg").unwrap(), "<Space>"), "gg");
+    }
+
+    #[test]
+    fn nvim_modes_and_navigation() {
+        let mut h = nvim();
+        let mut st = state();
+        h.start(&mut st);
+        assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
+        assert_eq!(st.focus, Focus::Transcript);
+        assert_eq!(st.cursor_shape, CursorShape::Block);
+        let last = st.transcript.items.len() - 1;
+        assert_eq!(st.selected, last);
+        press(&mut h, &mut st, "k");
+        assert_eq!(st.selected, last - 1);
+        press(&mut h, &mut st, "gg");
+        assert_eq!(st.selected, 0);
+        press(&mut h, &mut st, "G");
+        assert_eq!(st.selected, last);
+        press(&mut h, &mut st, "xqw");
+        assert!(st.input.is_empty(), "normal에서는 글자를 넣지 않는다");
+        st.selected = 3;
+        press(&mut h, &mut st, "gj");
+        assert_eq!(st.selected, 4, "맞는 묶음이 없으면 마지막 키(j)를 혼자 다시 처리한다");
+        press(&mut h, &mut st, "zi");
+        assert_eq!(st.mode_label.as_deref(), Some("INSERT"), "za의 앞부분 z 다음의 i도 사라지지 않는다");
+        press(&mut h, &mut st, "<Esc>");
+        press(&mut h, &mut st, "i");
+        assert_eq!((st.mode_label.as_deref(), st.focus, st.cursor_shape), (Some("INSERT"), Focus::Input, CursorShape::Bar));
+        press(&mut h, &mut st, "hello ㅓ");
+        assert_eq!(st.input.text(), "hello ㅓ", "insert에서는 한글 자모도 글자 그대로");
+        let e = press(&mut h, &mut st, "<CR>");
+        assert_eq!(e, vec![Effect::Prompt("hello ㅓ".into())]);
+        press(&mut h, &mut st, "<Esc>");
+        assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
+    }
+
+    #[test]
+    fn nvim_hangul_keys_in_normal_mode() {
+        let mut h = nvim();
+        let mut st = state();
+        h.start(&mut st);
+        st.selected = 0;
+        press(&mut h, &mut st, "ㅓ"); // j 자리
+        assert_eq!(st.selected, 1);
+        press(&mut h, &mut st, "ㅏ"); // k 자리
+        assert_eq!(st.selected, 0);
+        press(&mut h, &mut st, "ㅑ"); // i 자리
+        assert_eq!(st.mode_label.as_deref(), Some("INSERT"));
+    }
+
+    #[test]
+    fn nvim_leader_permission_and_defaults() {
+        let mut h = nvim();
+        let mut st = state();
+        h.start(&mut st);
+        assert_eq!(press(&mut h, &mut st, "<leader>c"), vec![Effect::Cancel]);
+        assert!(press(&mut h, &mut st, "y").is_empty(), "기다리는 요청이 없으면 y는 아무것도 안 한다");
+        assert_eq!(press(&mut h, &mut st, "<C-x>"), vec![Effect::Cancel], "묶지 않은 키는 기본 키맵으로");
+        press(&mut h, &mut st, "<Tab>");
+        assert_eq!(st.focus, Focus::Input, "Tab도 기본 키맵");
+
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        for ev in fixture("permission") {
+            let stop = ev.kind == "permission_request";
+            st.apply_event(&ev);
+            if stop {
+                break;
+            }
+        }
+        assert!(matches!(press(&mut h, &mut st, "y").as_slice(), [Effect::Respond { decision: porchr_proto::Decision::Allow, .. }]));
+    }
+
+    #[test]
+    fn nvim_statusline_hints_and_events() {
+        let mut h = nvim();
+        let mut st = state();
+        h.start(&mut st);
+        let line = h.statusline(&mut st).expect("상태줄");
+        assert!(line.contains("NORMAL") && line.contains("idle") && line.contains("구독"), "{line}");
+        assert!(line.contains("문맥 3%") && line.contains("5h 4% 7d 9%"), "{line}");
+        let hints = h.hints();
+        assert!(hints.iter().any(|x| x == "j 아래 블록"), "{hints:?}");
+        assert!(hints.iter().any(|x| x == "Space c 턴 멈추기"), "{hints:?}");
+        // 이벤트는 통신 모양(camelCase) 그대로 플러그인에 간다
+        let end = fixture("interrupt").into_iter().find(|e| e.kind == "turn_ended" && e.payload["stopReason"] == "cancelled").unwrap();
+        h.on_event(&end, &mut st);
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("멈췄다")), "{:?}", st.notice);
+    }
+
+    #[test]
+    fn unknown_event_kinds_reach_plugins() {
+        let mut h = plugin_src("porchr.on('board_update', function(ev) porchr.notify('보드 ' .. ev.payload.title) end)").unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        let ev = RawEvent { seq: 1, session_id: "s".into(), ts: 0, kind: "board_update".into(), payload: json!({"title": "결정"}) };
+        st.apply_event(&ev);
+        h.on_event(&ev, &mut st);
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m == "보드 결정"), "{:?}", st.notice);
+    }
+
+    #[test]
+    fn mcp_pending_in_nvim_statusline() {
+        let mut h = nvim();
+        let mut st = state();
+        h.start(&mut st);
+        let ev = crate::model::tests::raw(
+            st.transcript.last_seq + 1,
+            porchr_proto::EventBody::SessionState(porchr_proto::SessionStatePatch {
+                mcp_servers: Some(vec![porchr_proto::McpServerStatus { name: "a".into(), status: "pending".into() }]),
+                ..Default::default()
+            }),
+        );
+        st.apply_event(&ev);
+        let line = h.statusline(&mut st).expect("상태줄");
+        assert!(line.contains("MCP 연결 중 1"), "{line}");
+    }
+
+    #[test]
+    fn plugin_errors_do_not_crash() {
+        assert!(plugin_src("porchr.keymap.set('n', 'j', 'no.such.action')").is_err(), "모르는 동작은 읽을 때 오류");
+        assert!(plugin_src("this is not lua").is_err());
+        let mut h = plugin_src(
+            "porchr.mode.define('n', {}) porchr.keymap.set('n', 'x', function() error('일부러') end) porchr.statusline(function() return nil + 1 end)",
+        )
+        .unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        press(&mut h, &mut st, "x");
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("플러그인 오류") && m.contains("일부러")));
+        assert!(h.statusline(&mut st).is_none());
+        assert!(h.statusline(&mut st).is_none(), "고장 난 상태줄은 다시 부르지 않는다");
+    }
+}

@@ -18,6 +18,16 @@ porchr 코어에 붙어서 모든 에이전트(Claude Code, Codex, Grok 등)의 
   - 패널
   - 터미널 패인: lazygit 같은 TUI를 띄운다
 
+## 지금 상태 (P1 단계 0, 2026-11-02)
+
+P0 UI를 파일마다 읽고 고쳐서 옮겼다. 이벤트는 새 공개 프로토콜(ADR-0012·0014, 프로토콜 1)로 받는다.
+
+- **빌드·시험:** 묶음 폴더에서 `../porchr`(코어)와 `../porchr-nvim`(기본 플러그인)이 옆에 있어야 한다. `cargo build && cargo test`, 화면 시험은 `bash tests/ui_tmux.sh`(따로 띄운 tmux 서버, 가짜 claude). 시험용 이벤트 녹화는 `bash tests/make_event_fixtures.sh`로 다시 만든다
+- **코어 crate:** `porchr-proto`·`porchr-client`를 경로로 붙인다. GitHub에 올린 뒤에는 git 의존 + `.cargo/config.toml`의 `[patch]`로 바꾼다 (ADR-0011)
+- **버전:** 붙을 때마다 `core.hello`를 보내고, 프로토콜이 다르면 머리줄과 알림으로 알리고 계속 돈다
+- **플러그인 찾기:** `--no-plugins`면 내장 키맵만. 설정의 `[ui] plugins`(이름 또는 경로)가 있으면 그 목록, 없으면 `~/.local/share/porchr/plugins/porchr-nvim`(설치돼 있을 때). `--plugin <폴더|.lua>`를 주면 기본 플러그인 대신 그것을(설정 목록 뒤에) 읽는다. 매니페스트 `porchr-plugin.toml`의 `api`가 1이 아니면 알리고 건너뛴다. porchr-ui는 `~/.config`에 쓰지 않는다
+- 권한 창은 아직 y/n이다. 선택 위젯은 단계 1
+
 ## 하지 않는 것
 
 - 에이전트 프로세스 소유 (코어가 맡는다. UI를 꺼도 에이전트는 계속 돈다)

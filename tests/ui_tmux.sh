@@ -1,0 +1,251 @@
+#!/bin/bash
+# porchr-ui를 tmux 안에 실제로 띄우고 키를 보내 본다 (가짜 claude, 사용량 없음). P0 ui_tmux.sh를 옮긴 것이다.
+# 사용자의 tmux 서버·설정은 건드리지 않는다: 따로 소켓(-L)을 쓰고 설정 파일은 읽지 않는다(-f /dev/null).
+# 코어는 옆 저장소(../porchr)의 바이너리를, 기본 플러그인은 옆 저장소(../porchr-nvim)를 시험용 데이터 폴더에 깔아서 쓴다.
+# 확인: S1·S2(UI로), S3(y/n), S4(Ctrl+X), S5(UI를 껐다 켜도 기록과 에이전트가 남음), Ctrl+C는 입력만 지움, 블록 이동, 새 세션,
+#       코어가 다시 뜨면 저절로 다시 붙기, Ctrl+R, 턴 도중 코어가 죽었을 때, S8(porchr-nvim), S9(한글 자모),
+#       플러그인 찾기(설치된 기본 플러그인, --no-plugins, [ui] plugins, API 버전이 다른 플러그인, --plugin)
+# 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
+set -euo pipefail
+UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CORE="$(cd "$UI_ROOT/../porchr" && pwd)"
+NVIM="$(cd "$UI_ROOT/../porchr-nvim" && pwd)"
+BIN="$CORE/target/debug/porchr"
+UI="$UI_ROOT/target/debug/porchr-ui"
+[ -x "$BIN" ] || { echo "코어 바이너리가 없다: $BIN (../porchr에서 cargo build)"; exit 1; }
+[ -x "$UI" ] || { echo "porchr-ui 바이너리가 없다: $UI (cargo build)"; exit 1; }
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/porchr-uitest.XXXXXX")"
+SANDBOX="$TMP/sandbox"; mkdir -p "$SANDBOX"
+export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+export PORCHR_SOCKET="$TMP/core.sock" PORCHR_STATE_DIR="$TMP/state" PORCHR_CONFIG="$TMP/config.toml" PORCHR_DATA_DIR="$TMP/data"
+export PORCHR_CLAUDE_BIN="$CORE/tests/fake_claude.py"
+# UI가 코어를 띄울 때(Ctrl+R) 같은 폴더에 porchr가 없으면 PATH에서 찾는다. 개발 중에는 저장소가 달라서 PATH 앞에 둔다
+export PATH="$CORE/target/debug:$PATH"
+TM=(tmux -u -L "porchr-uitest-$$" -f /dev/null)
+
+cleanup() { "${TM[@]}" kill-server >/dev/null 2>&1 || true; "$BIN" stop >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+screen() { "${TM[@]}" capture-pane -t ui -p 2>/dev/null || echo "(UI 없음)"; }
+fail() { echo "FAIL: $*"; echo "--- 화면"; screen; echo "--- core.log"; tail -5 "$TMP/state/logs/core.log" 2>/dev/null; exit 1; }
+pass() { echo "  ok  $*"; }
+has() { local s; s="$(screen)"; grep -q -- "$1" <<<"$s"; }
+count() { local s; s="$(screen)"; grep -c -- "$1" <<<"$s" || true; }
+wait_for() { for _ in $(seq 1 100); do has "$1" && return 0; sleep 0.1; done; return 1; }
+wait_count() { for _ in $(seq 1 100); do [ "$(count "$1")" -ge "$2" ] && return 0; sleep 0.1; done; return 1; }
+keys() { "${TM[@]}" send-keys -t ui "$@"; }
+text() { "${TM[@]}" send-keys -t ui -l "$1"; }
+# UI가 끝나도 화면을 읽을 수 있게 끝난 뒤 잠깐 남겨 둔다
+ui() {
+  "${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
+  "${TM[@]}" new-session -d -s ui -x 100 -y 34 \
+    "env PATH='$PATH' PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' '$UI' $*; echo '[ui 끝남]'; sleep 60"
+  wait_for "입력" || fail "UI가 떠야 한다"
+}
+
+echo "임시 폴더: $TMP"
+
+# 기본 플러그인을 설치 스크립트처럼 데이터 폴더에 깐다 (ADR-0011). 그래서 아래 P0 시험들은 --no-plugins로 내장 키맵을 쓴다
+mkdir -p "$PORCHR_DATA_DIR/plugins/porchr-nvim"
+cp "$NVIM/porchr-plugin.toml" "$NVIM/init.lua" "$PORCHR_DATA_DIR/plugins/porchr-nvim/"
+
+# --- 여러 턴, 입력창, 블록 이동, 나가기와 다시 켜기 ---
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+SID="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SID" --no-plugins
+has " NORMAL │" && fail "--no-plugins면 설치된 기본 플러그인도 켜지 않는다"
+text "암호는 '바나나'야. 'ok'라고만 답해."; keys Enter
+wait_for "── 턴 끝 ──" || fail "턴 1이 끝나야 한다"
+has "› 암호는 '바나나'야. 'ok'라고만 답해." || fail "보낸 질문이 한글 그대로 보여야 한다"
+has "^  ok" || fail "답 ok가 보여야 한다"
+has "구독" || fail "상태줄에 구독 로그인이 보여야 한다"
+has "문맥 2%" || fail "상태줄에 문맥 사용량(usage_update)이 보여야 한다"
+has "5h 4% 7d 9%" || fail "상태줄에 5시간·7일 사용률(rate_limit)이 보여야 한다"
+text "암호가 뭐였지? 단어 하나로만 답해."; keys Enter
+wait_count "── 턴 끝 ──" 2 || fail "턴 2가 끝나야 한다"
+has "^  바나나" || fail "답 바나나가 보여야 한다"
+pass "S1·S2 UI에서 질문 → 답이 그려지고, 둘째 턴도 앞 대화를 기억. 상태줄에 문맥·사용률"
+
+text "첫 줄"; keys M-Enter; text "둘째 줄"
+wait_for "│둘째 줄" || fail "Alt+Enter로 줄을 바꿔야 한다"
+keys C-c; sleep 0.3
+has "첫 줄" && fail "Ctrl+C는 입력을 지워야 한다"
+LS="$("$BIN" ls)"; grep "$SID" <<<"$LS" | grep -q " idle " || fail "Ctrl+C가 에이전트에 닿으면 안 된다: $LS"
+pass "Alt+Enter 줄바꿈, Ctrl+C는 입력만 지우고 에이전트는 그대로 (불만 ④)"
+
+keys Tab; wait_for "↑↓ 블록" || fail "Tab으로 대화 창에 가야 한다"
+has "▌ ── 턴 끝 ──" || fail "대화 창에 들어가면 마지막 블록이 골라져야 한다"
+keys Up; keys Up; sleep 0.2
+has "▌ › 암호가 뭐였지?" || fail "↑로 블록을 옮겨야 한다"
+keys Escape; wait_for "Enter 보내기" || fail "Esc로 입력창에 돌아와야 한다"
+pass "Tab·↑↓·Esc로 대화 창의 블록을 오간다"
+
+keys C-q
+wait_for "\[ui 끝남\]" || fail "Ctrl+Q로 UI가 끝나야 한다"
+has "에이전트는 코어에서 계속 돈다" || fail "나갈 때 안내가 보여야 한다"
+LS="$("$BIN" ls)"; grep "$SID" <<<"$LS" | grep -q " idle " || fail "UI를 꺼도 세션은 살아 있어야 한다: $LS"
+grep -q "세션 $SID: 에이전트 끝남" "$TMP/state/logs/core.log" && fail "UI를 꺼도 claude 프로세스는 돌아야 한다"
+ui "${SID:0:8}" --no-plugins
+wait_for "^  바나나" || fail "다시 켜면 그동안의 기록이 보여야 한다"
+pass "S5 UI를 꺼도 에이전트는 돌고, 다시 켜면(앞 8글자로) 기록이 그대로 보인다"
+keys C-q; wait_for "\[ui 끝남\]"
+
+# --- 권한: y 허용, n 거절 ---
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/permission_stdio.jsonl"
+SID2="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SID2" --no-plugins
+text "target.txt 파일의 내용을 정확히 allowed 한 단어로 바꿔줘."; keys Enter
+wait_for "y 허용 · n 거절" || fail "권한 창이 떠야 한다"
+has "쓸 내용: allowed" || fail "무엇을 쓰려는지 보여야 한다"
+has "awaiting_permission" || fail "상태줄이 awaiting_permission이어야 한다"
+has "새 내용 1줄" || fail "Write 도구 블록에 diff 요약이 보여야 한다"
+keys y
+wait_for "→ 허용 (porchr-ui)" || fail "y로 허용해야 한다"
+wait_for "── 턴 끝 ──" || fail "허용 뒤 턴이 끝나야 한다"
+has "✓ Write" || fail "허용한 도구는 끝난 표시(✓)여야 한다"
+text "이번엔 target.txt 내용을 denied 한 단어로 바꿔줘."; keys Enter
+wait_for "쓸 내용: denied" || fail "두 번째 권한 창이 떠야 한다"
+keys n
+wait_for "→ 거절 (porchr-ui)" || fail "n으로 거절해야 한다"
+wait_count "── 턴 끝 ──" 2 || fail "거절 뒤 턴이 끝나야 한다"
+has "✗ Write" || fail "거절된 도구는 실패 표시(✗)여야 한다"
+pass "S3 권한 창에서 y 허용 · n 거절, 도구 블록에 상태와 diff 요약"
+keys C-q; wait_for "\[ui 끝남\]"
+
+# --- 중단, 새 세션 ---
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/interrupt.jsonl" PORCHR_FAKE_DELAY=0.05
+SID3="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SID3" --no-plugins
+text "1부터 400까지 숫자를 한 줄에 하나씩 써줘."; keys Enter
+wait_for "턴 도는 중" || fail "입력창 제목이 턴 도는 중이어야 한다"
+text "기다리는 동안 쓴 글"; keys Enter; sleep 0.2
+has "턴이 도는 중이다" || fail "턴 중에 보내면 안내해야 한다"
+has "기다리는 동안 쓴 글" || fail "보내지 못한 글은 입력창에 남아야 한다"
+keys C-x
+wait_for "── 중단됨 ──" || fail "Ctrl+X로 턴이 멈춰야 한다"
+keys C-c; text "'ok'라고만 답해."; keys Enter
+wait_for "── 턴 끝 ──" || fail "중단 뒤 다음 턴이 돌아야 한다"
+pass "S4 Ctrl+X로 멈추고, 같은 세션에서 다음 턴"
+keys C-n
+wait_for "새 세션" || fail "Ctrl+N으로 새 세션을 만들어야 한다"
+has "${SID3:0:8}" && ! has "이전 세션 ${SID3:0:8}" && fail "헤더가 새 세션으로 바뀌어야 한다"
+[ "$("$BIN" ls | wc -l | tr -d ' ')" -ge 2 ] || fail "세션이 하나 늘어야 한다"
+pass "Ctrl+N 새 세션 (이전 세션은 남는다)"
+keys C-q; wait_for "\[ui 끝남\]"
+
+# --- 코어가 다시 뜨면 UI가 저절로 다시 붙는다 ---
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002 PORCHR_FAKE_ARGV_LOG="$TMP/argv4.log"
+SID4="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SID4" --no-plugins
+text "암호는 '바나나'야. 'ok'라고만 답해."; keys Enter
+wait_for "── 턴 끝 ──" || fail "턴 1이 끝나야 한다"
+"$BIN" stop > /dev/null
+wait_for "코어와 연결 끊김" || fail "코어가 꺼지면 UI가 알려야 한다"
+text "끊긴 동안 쓴 글"; keys Enter; sleep 0.2
+has "끊긴 동안 쓴 글" || fail "끊긴 동안 보낸 글은 입력창에 남아야 한다"
+keys C-c
+sleep 1.5
+has "코어에 다시 붙었다" && fail "사용자가 끈 코어를 UI가 혼자 되살리면 안 된다"
+"$BIN" ls > /dev/null        # 다른 클라이언트가 코어를 다시 띄운다
+wait_for "코어에 다시 붙었다" || fail "코어가 다시 뜨면 UI가 저절로 다시 붙어야 한다"
+has "프로토콜 다름" && fail "같은 프로토콜이면 버전 경고가 없어야 한다"
+text "암호가 뭐였지? 단어 하나로만 답해."; keys Enter
+wait_count "── 턴 끝 ──" 2 || fail "다시 붙은 뒤 질문이 돌아야 한다"
+sed -n 2p "$TMP/argv4.log" | grep -q -- '"--resume"' || fail "코어가 다시 뜬 뒤에는 --resume으로 이어가야 한다"
+pass "코어를 껐다 켜면 UI가 저절로 다시 붙고(혼자 되살리지는 않음, core.hello로 버전 확인), 다음 질문은 --resume"
+
+"$BIN" stop > /dev/null
+wait_for "코어와 연결 끊김" || fail "코어가 꺼지면 UI가 알려야 한다"
+keys C-r
+wait_for "코어에 다시 붙었다" || fail "Ctrl+R로 코어를 띄우고 붙어야 한다"
+STATUS="$("$BIN" status)"; grep -q "실행 중" <<<"$STATUS" || fail "Ctrl+R이 코어를 띄워야 한다"
+pass "Ctrl+R: 코어가 없으면 띄우고 다시 붙는다"
+keys C-q; wait_for "\[ui 끝남\]"
+
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/interrupt.jsonl" PORCHR_FAKE_DELAY=0.05
+SID5="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SID5" --no-plugins
+text "1부터 400까지 숫자를 한 줄에 하나씩 써줘."; keys Enter
+wait_for "턴 도는 중" || fail "턴이 돌아야 한다"
+CORE_PID="$(grep '코어 시작' "$TMP/state/logs/core.log" | tail -1 | grep -o 'pid [0-9]*' | grep -o '[0-9]*$')"
+kill -9 "$CORE_PID"
+wait_for "코어와 연결 끊김" || fail "코어가 죽으면 UI가 알려야 한다"
+"$BIN" ls > /dev/null
+wait_for "── 코어가 다시 떠서 턴이 끊겼다 ──" || fail "다시 뜬 코어가 끊긴 턴을 닫고 UI에 보여야 한다"
+has "running" && fail "상태가 running으로 남으면 안 된다"
+LS="$("$BIN" ls)"; grep "$SID5" <<<"$LS" | grep -q " exited " || fail "세션은 exited여야 한다: $LS"
+pass "턴 도중 코어가 죽어도(kill -9) 다시 뜬 코어가 턴을 닫고(core_restarted), UI는 저절로 맞춰진다"
+keys C-q; wait_for "\[ui 끝남\]"
+
+# --- porchr-nvim 플러그인 (S8), 한글 자모 (S9): 설정이 없으니 설치된 기본 플러그인을 찾아서 켠다 ---
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+SID6="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SID6"
+wait_for " NORMAL │" || fail "설치된 porchr-nvim이 켜져서 상태줄이 NORMAL로 떠야 한다"
+has "플러그인: porchr-nvim 0.1.0" || fail "매니페스트의 이름과 버전을 알려야 한다"
+wait_for "j 아래 블록" || fail "바닥 줄에 이 모드의 키가 보여야 한다 (시작 알림이 사라진 뒤)"
+text "xq"; sleep 0.2
+has "│xq" && fail "NORMAL에서는 글자가 입력창에 들어가면 안 된다"
+text "i"; wait_for " INSERT │" || fail "i로 INSERT가 되어야 한다"
+text "암호는 '바나나'야. 'ok'라고만 답해."; keys Enter
+wait_for "── 턴 끝 ──" || fail "INSERT에서 Enter로 보내야 한다"
+wait_for "│ 구독 │" || fail "상태줄에 구독 로그인이 보여야 한다"
+has "│ 문맥 2% │" || fail "플러그인 상태줄에 문맥 사용량이 보여야 한다"
+keys Escape; wait_for " NORMAL │" || fail "Esc로 NORMAL이 되어야 한다"
+has "▌ ── 턴 끝 ──" || fail "NORMAL로 오면 마지막 블록이 골라져야 한다"
+text "k"; wait_for "▌ ok" || fail "k로 위 블록"
+text "ㅏ"; wait_for "▌ › 암호는" || fail "한글 입력 상태의 ㅏ도 k로 먹어야 한다 (S9)"
+text "G"; wait_for "▌ ── 턴 끝 ──" || fail "G로 마지막 블록"
+text "gg"; wait_for "▌ › 암호는" || fail "gg로 처음 블록"
+pass "S8 기본 플러그인 찾기 + porchr-nvim: NORMAL/INSERT, j/k/gg/G, 상태줄, 모드별 안내 / S9 한글 자모 ㅏ→k"
+keys Space; text "q"
+wait_for "\[ui 끝남\]" || fail "Space q로 나가야 한다"
+pass "S8 leader 키 (Space q 나가기)"
+
+ui "$SID6" --no-plugins
+has " NORMAL │" && fail "--no-plugins면 상태줄이 없어야 한다"
+has "Enter 보내기" || fail "플러그인 없이는 기본 키맵 안내"
+keys C-q; wait_for "\[ui 끝남\]"
+printf '[ui]\nplugins = []\n' > "$PORCHR_CONFIG"
+ui "$SID6"
+has " NORMAL │" && fail "[ui] plugins = [] 이면 기본 플러그인도 켜지 않는다"
+has "Enter 보내기" || fail "빈 목록이면 기본 키맵"
+keys C-q; wait_for "\[ui 끝남\]"
+printf '[ui]\nplugins = ["porchr-nvim"]\n' > "$PORCHR_CONFIG"
+ui "$SID6"
+wait_for " NORMAL │" || fail "[ui] plugins의 이름은 설치 폴더에서 찾는다"
+keys Space; text "q"; wait_for "\[ui 끝남\]"
+pass "플러그인 찾기: --no-plugins, [ui] plugins = [] (끄기), [ui] plugins = [\"porchr-nvim\"] (이름)"
+
+mkdir -p "$PORCHR_DATA_DIR/plugins/future"
+printf 'name = "future"\nversion = "9.0.0"\napi = 2\nentry = "init.lua"\n' > "$PORCHR_DATA_DIR/plugins/future/porchr-plugin.toml"
+printf 'porchr.mode.define("x", {label = "FUTURE"})\n' > "$PORCHR_DATA_DIR/plugins/future/init.lua"
+printf '[ui]\nplugins = ["future"]\n' > "$PORCHR_CONFIG"
+ui "$SID6"
+wait_for "플러그인 API 2용이라 건너뛴다" || fail "API 버전이 다른 플러그인은 알리고 건너뛰어야 한다"
+has "FUTURE" && fail "건너뛴 플러그인은 읽지 않아야 한다"
+wait_for "Enter 보내기" || fail "건너뛰면 기본 키맵이어야 한다 (알림이 사라진 뒤)"
+keys C-q; wait_for "\[ui 끝남\]"
+rm "$PORCHR_CONFIG"
+pass "플러그인 API 버전이 다르면 알리고 건너뛴다 (기본 키맵으로 돈다)"
+
+printf 'porchr.keymap.set("normal", "j", "no.such.action")\n' > "$TMP/bad.lua"
+ui "$SID6" --plugin "'$TMP/bad.lua'"
+wait_for "플러그인을 읽지 못해 기본 키맵으로 돈다" || fail "고장 난 플러그인이면 알리고 기본 키맵으로 돌아야 한다"
+wait_for "Enter 보내기" || fail "기본 키맵이어야 한다 (알림이 사라진 뒤)"
+keys C-q; wait_for "\[ui 끝남\]"
+rm -r "$PORCHR_DATA_DIR/plugins/porchr-nvim"
+ui "$SID6" --plugin "'$NVIM'"
+wait_for " NORMAL │" || fail "--plugin <폴더>로 설치하지 않은 플러그인도 읽어야 한다 (P0 플래그)"
+keys Space; text "q"; wait_for "\[ui 끝남\]"
+ui "$SID6"
+has " NORMAL │" && fail "기본 플러그인이 설치되어 있지 않으면 내장 키맵"
+has "Enter 보내기" || fail "기본 플러그인이 없으면 기본 키맵 안내"
+keys C-q; wait_for "\[ui 끝남\]"
+pass "S8 고장 난 플러그인은 알리고 기본 키맵, --plugin <폴더>, 기본 플러그인이 없으면 내장 키맵"
+
+echo "PASS"
