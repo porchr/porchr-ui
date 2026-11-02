@@ -71,3 +71,9 @@ S="$("$BIN" new --cwd "$SANDBOX")"
 "$BIN" prompt "$S" "hello.txt를 만드는 계획을 세우고 ExitPlanMode로 승인을 받아." --wait >/dev/null &
 answer allow "$S" --for-session; answer allow "$S"; wait
 copy "$S" plan 00000000-0000-4000-8000-000000000005
+
+"$BIN" stop >/dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/markdown.jsonl" PORCHR_FAKE_DELAY=0.001
+S="$("$BIN" new --cwd "$SANDBOX")"
+"$BIN" prompt "$S" "Markdown으로만 답해." --wait >/dev/null
+copy "$S" markdown 00000000-0000-4000-8000-000000000006

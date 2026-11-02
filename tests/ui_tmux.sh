@@ -169,6 +169,24 @@ wait_for "── 턴 끝 ──" || fail "턴이 끝나야 한다"
 pass "계획 승인: 계획 글, 2 = 승인하고 편집은 묻지 않기(setMode acceptEdits)"
 keys C-q; wait_for "\[ui 끝남\]"
 
+# --- Markdown (단계 2): 실제 claude 녹화의 스트리밍 조각 그대로 ---
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/markdown.jsonl" PORCHR_FAKE_DELAY=0.02
+SIDM="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SIDM" --no-plugins
+text "Markdown으로만 답해."; keys Enter
+wait_for "── 턴 끝 ──" || fail "턴이 끝나야 한다"
+has "^  정리" || fail "제목은 # 없이"
+has "• 첫 번째 항목" || fail "글머리 목록"
+has "╭ rust" || fail "코드 블록 언어"
+has "│ fn main() {" || fail "코드 블록 막대"
+has "철수 │ 개발   │ 진행 중" || fail "표는 열을 맞춘다"
+has "▎ 짧고 분명하게" || fail "인용"
+has '\*\*' && fail "** 는 보이지 않아야 한다"
+has '```' && fail '코드 울타리(백틱 셋)는 보이지 않아야 한다'
+pass "Markdown: 제목·목록·코드 블록·표·인용 (스트리밍 조각 그대로 다시 그림)"
+keys C-q; wait_for "\[ui 끝남\]"
+
 # --- 사용자 tmux와 비슷한 설정에서 답 창 키 (p1-plan 6장 바깥 키) ---
 # 사용자 설정 파일은 읽지 않는다. 키에 닿는 옵션만 같게 둔 설정으로 따로 서버를 띄운다
 cat > "$TMP/tmux-ext.conf" <<'CONF'

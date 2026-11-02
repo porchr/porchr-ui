@@ -64,6 +64,8 @@ pub struct UiState {
     pub ask: Option<AskState>,
     /// 답 창이 뜬 뒤 확정을 받지 않는 시간 (시험은 0)
     pub ask_settle: Duration,
+    /// 그린 Markdown (블록 위치 → 글 길이, 폭, 줄). 글이 길어지거나 폭이 바뀌면 다시 그린다 (view.rs)
+    pub md_cache: std::collections::HashMap<usize, (usize, usize, Vec<ratatui::text::Line<'static>>)>,
     /// 플러그인이 채운다: 모드 이름, 커서 모양, 상태줄, 바닥 줄 안내
     pub mode_label: Option<String>,
     pub cursor_shape: CursorShape,
@@ -88,6 +90,7 @@ impl UiState {
             prev_focus: Focus::Input,
             ask: None,
             ask_settle: SETTLE,
+            md_cache: Default::default(),
             mode_label: None,
             cursor_shape: CursorShape::Default,
             plugin_status: None,

@@ -1,4 +1,4 @@
-//! 그리기. 블록은 평문으로 그린다 (Markdown은 단계 2). 색은 터미널 테마의 ANSI 색을 써서 사용자 테마를 따른다.
+//! 그리기. 에이전트 글과 생각은 Markdown으로 그린다 (markdown.rs, 단계 2). 색은 터미널 테마의 ANSI 색을 써서 사용자 테마를 따른다.
 
 use crate::ask::{AskState, Row, TextPurpose};
 use crate::describe::{first_line, shorten, ToolView};
@@ -136,7 +136,20 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
         }
         let start = lines.len();
         let selected = focused && i == s.selected;
-        for l in item_lines(item, width.max(4), &s.cwd) {
+        let w = width.max(4);
+        let item_ls = match item {
+            // 에이전트 글은 Markdown. 스트리밍 중에는 글이 길어질 때만 다시 그린다
+            Item::Agent { text, .. } => match s.md_cache.get(&i) {
+                Some((len, cw, ls)) if *len == text.len() && *cw == w => ls.clone(),
+                _ => {
+                    let ls = crate::markdown::render(text, w, Style::new());
+                    s.md_cache.insert(i, (text.len(), w, ls.clone()));
+                    ls
+                }
+            },
+            _ => item_lines(item, w, &s.cwd),
+        };
+        for l in item_ls {
             let gutter = if selected { Span::styled("▌ ", Style::new().fg(Color::Blue)) } else { Span::raw("  ") };
             let mut spans = vec![gutter];
             spans.extend(l.spans);
@@ -616,14 +629,14 @@ fn item_lines(item: &Item, width: usize, cwd: &str) -> Vec<Line<'static>> {
         Item::User { text, .. } => {
             prefixed("› ", text, width, Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD), Style::new().fg(Color::Cyan))
         }
-        Item::Agent { text, .. } => styled_lines(text, width, Style::new()),
+        Item::Agent { text, .. } => crate::markdown::render(text, width, Style::new()),
         Item::Thought { text, collapsed, .. } => {
             let style = dim().add_modifier(Modifier::ITALIC);
             if *collapsed {
                 vec![Line::styled(format!("▸ 생각 ({}자)", text.chars().count()), style)]
             } else {
                 let mut v = vec![Line::styled("▾ 생각", style)];
-                v.extend(styled_lines(text, width, style));
+                v.extend(crate::markdown::render(text, width, style));
                 v
             }
         }
@@ -805,6 +818,56 @@ mod tests {
         let scr = screen(&mut s, 100, 30);
         assert!(scr.contains("색상: 빨강") && scr.contains("→ 답함 (porchr-cli)"), "{scr}");
         assert!(!scr.contains("┌ Claude의 질문"), "답하면 답 창이 닫힌다\n{scr}");
+    }
+
+    #[test]
+    fn markdown_message_from_recording() {
+        let mut s = state_with("markdown", false);
+        let scr = screen(&mut s, 100, 70);
+        for want in [
+            "  정리",
+            "이 문서는 마크다운 렌더링을 확인하려고",
+            "• 첫 번째 항목",
+            "  ◦ 안쪽 항목 A",
+            "1. 프로젝트를 만듭니다.",
+            "╭ rust",
+            "│ fn main() {",
+            "│     println!(\"안녕하세요, 러스트!\");",
+            "이름 │ 역할   │ 상태",
+            "─────┼────────┼────────",
+            "철수 │ 개발   │ 진행 중",
+            "▎ 짧고 분명하게 쓰는 것이 가장 좋습니다.",
+        ] {
+            assert!(scr.contains(want), "{want:?}가 보여야 한다\n{scr}");
+        }
+        for gone in ["# 정리", "**", "```", "| ---"] {
+            assert!(!scr.contains(gone), "{gone:?}는 보이지 않아야 한다\n{scr}");
+        }
+        let agent = s.transcript.items.iter().position(|i| matches!(i, Item::Agent { .. })).unwrap();
+        let bold = s.md_cache[&agent].2.iter().flat_map(|l| l.spans.iter()).find(|sp| sp.content.contains("마크다운 렌더링")).unwrap().style;
+        assert!(bold.add_modifier.contains(Modifier::BOLD), "조각 경계에서 잘린 **도 굵게");
+    }
+
+    #[test]
+    fn markdown_redraws_while_streaming_and_on_resize() {
+        let mut s = UiState::new("s".into(), CWD.into(), None);
+        let mut saw_open_bold = false;
+        for ev in fixture("markdown") {
+            s.apply_event(&ev);
+            for w in [40u16, 100] {
+                let scr = screen(&mut s, w, 30);
+                for line in scr.lines() {
+                    assert!(UnicodeWidthStr::width(line) <= w as usize, "{w}칸을 넘은 줄: {line}");
+                }
+                saw_open_bold |= scr.contains("래 코드를 **");
+            }
+        }
+        assert!(saw_open_bold, "닫히기 전의 **는 그대로 보였다가, 닫히면 굵게 다시 그린다");
+        let agent = s.transcript.items.iter().position(|i| matches!(i, Item::Agent { .. })).unwrap();
+        screen(&mut s, 100, 30);
+        let wide = s.md_cache[&agent].2.len();
+        screen(&mut s, 40, 30);
+        assert!(s.md_cache[&agent].2.len() > wide, "폭이 바뀌면 다시 나눈다");
     }
 
     #[test]
