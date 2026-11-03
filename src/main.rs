@@ -217,7 +217,8 @@ async fn run(
                 None => {
                     notes = None;
                     app.state.connected = false;
-                    app.state.notify("코어와 연결이 끊겼다. 1초마다 다시 붙어 본다");
+                    let hint = app.state.hint(keymap::Action::Reconnect, "코어를 띄우고 붙기");
+                    app.state.notify(format!("코어와 연결이 끊겼다. 1초마다 다시 붙어 본다{hint}"));
                 }
             },
             _ = retry.tick(), if !app.state.connected => {
