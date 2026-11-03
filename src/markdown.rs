@@ -4,18 +4,21 @@
 //!   같은 글·폭이면 view.rs가 캐시를 쓴다
 //! - 색은 터미널 테마의 ANSI 색만 쓴다. 제목은 굵게(H1은 밑줄도), 인라인 코드는 노랑, 코드 블록은 왼쪽 막대, 인용은 막대 + 흐리게
 //! - 줄바꿈 하나(soft break)도 줄을 바꾼다. 에이전트는 숫자 목록 같은 것을 줄마다 쓰는데, CommonMark대로 이으면 한 줄로 붙는다
-//! - 표가 폭보다 넓으면 행마다 "머리: 값"으로 세로로 푼다
+//! - 표가 폭보다 넓으면 행마다 "머리: 값"으로 세로로 푼다. 칸 안의 굵게·인라인 코드 같은 스타일은 그대로 둔다
+//! - 한글·한자·가나 옆의 `*` 강조는 CommonMark보다 너그럽게 받는다 (`cjk_friendly`)
 //! - 구문 강조는 하지 않는다 (0.1.0 뒤)
 
 use crate::wrap::{char_width, str_width, wrap_spans};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+use std::borrow::Cow;
 
 pub fn render(text: &str, width: usize, base: Style) -> Vec<Line<'static>> {
     let mut r = Renderer::new(width.max(4), base);
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    for ev in Parser::new_ext(text, opts) {
+    let text = cjk_friendly(text);
+    for ev in Parser::new_ext(&text, opts) {
         r.event(ev);
     }
     r.finish()
@@ -23,6 +26,78 @@ pub fn render(text: &str, width: usize, base: Style) -> Vec<Line<'static>> {
 
 fn dim() -> Style {
     Style::new().fg(Color::DarkGray)
+}
+
+/// 파서에 넘기기 전에 끼워 넣고, 그릴 때 빼는 문장부호 (U+2E2E, 거꾸로 된 물음표. 글에 있으면 같이 빠진다)
+const JOINER: char = '\u{2E2E}';
+
+/// 한중일 글자 옆의 `*`를 강조로 받게 한다 (markdown-it·remark의 cjk-friendly와 같은 뜻).
+///
+/// CommonMark는 문장부호 바로 뒤에서 닫는 `**`가 글자 앞에 오면 닫지 않는다. 그래서 `**굵게(설명)**을`의
+/// `**`가 글자 그대로 보인다. 조사가 붙는 한국어에서 흔하다. 문장부호와 한중일 글자 사이에 낀 `*` 묶음이면
+/// 글자 쪽에 문장부호 하나(`JOINER`)를 끼워서 양쪽 다 문장부호가 되게 한다. 그러면 열 수도 닫을 수도 있다
+fn cjk_friendly(text: &str) -> Cow<'_, str> {
+    if !text.contains('*') {
+        return Cow::Borrowed(text);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] != '*' {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && chars[i] == '*' {
+            i += 1;
+        }
+        let prev = start.checked_sub(1).map(|j| chars[j]);
+        let next = chars.get(i).copied();
+        let (before, after) = match (prev, next) {
+            (Some(p), Some(n)) => (is_cjk(p) && is_punct(n), is_punct(p) && is_cjk(n)),
+            _ => (false, false),
+        };
+        if before {
+            out.push(JOINER);
+        }
+        out.extend(&chars[start..i]);
+        if after {
+            out.push(JOINER);
+        }
+    }
+    Cow::Owned(out)
+}
+
+fn is_cjk(c: char) -> bool {
+    matches!(c as u32,
+        0x1100..=0x11FF | 0x3040..=0x30FF | 0x3130..=0x318F | 0x31F0..=0x31FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF
+        | 0xA960..=0xA97F | 0xAC00..=0xD7FF | 0xF900..=0xFAFF | 0xFF66..=0xFF9F | 0x20000..=0x3134F)
+}
+
+/// CommonMark의 문장부호에 가깝게: ASCII 문장부호, 그 밖에는 글자·숫자·공백·제어 문자가 아닌 것
+fn is_punct(c: char) -> bool {
+    if c.is_ascii() {
+        return c.is_ascii_punctuation();
+    }
+    !c.is_alphanumeric() && !c.is_whitespace() && !c.is_control()
+}
+
+/// 끼워 넣은 `JOINER`를 뺀다
+fn clean(t: &str) -> Cow<'_, str> {
+    if t.contains(JOINER) {
+        Cow::Owned(t.replace(JOINER, ""))
+    } else {
+        Cow::Borrowed(t)
+    }
+}
+
+/// 표 칸 하나: 스타일이 붙은 글 조각들
+type Cell = Vec<(String, Style)>;
+
+fn cell_width(c: &Cell) -> usize {
+    c.iter().map(|(t, _)| str_width(t)).sum()
 }
 
 struct ListState {
@@ -34,10 +109,10 @@ struct ListState {
 
 struct TableState {
     aligns: Vec<Alignment>,
-    head: Vec<String>,
-    rows: Vec<Vec<String>>,
-    row: Vec<String>,
-    cell: String,
+    head: Vec<Cell>,
+    rows: Vec<Vec<Cell>>,
+    row: Vec<Cell>,
+    cell: Cell,
     in_head: bool,
 }
 
@@ -49,7 +124,8 @@ struct Renderer {
     inline: Vec<(String, Style)>,
     styles: Vec<Style>,
     lists: Vec<ListState>,
-    quote: usize,
+    /// 열린 인용마다, 그 인용이 시작할 때 열려 있던 목록 수 (줄 앞 막대를 겹친 순서대로 붙이려고)
+    quotes: Vec<usize>,
     /// 다음에 내보내는 줄이 목록 항목의 첫 줄인가 (표시를 붙인다)
     item_first: bool,
     need_blank: bool,
@@ -69,7 +145,7 @@ impl Renderer {
             inline: vec![],
             styles: vec![],
             lists: vec![],
-            quote: 0,
+            quotes: vec![],
             item_first: false,
             need_blank: false,
             code: None,
@@ -89,7 +165,7 @@ impl Renderer {
 
     fn text(&mut self, t: &str, style: Style) {
         if let Some(tb) = self.table.as_mut() {
-            tb.cell.push_str(&t.replace('\n', " "));
+            tb.cell.push((t.replace('\n', " "), style));
             return;
         }
         self.inline.push((t.to_string(), style));
@@ -104,18 +180,20 @@ impl Renderer {
         self.need_blank = false;
     }
 
-    /// 줄 앞에 붙는 것: 인용 막대, 목록 들여쓰기·표시. (첫 줄, 다음 줄)
+    /// 줄 앞에 붙는 것: 인용 막대, 목록 들여쓰기·표시를 겹친 순서대로. (첫 줄, 다음 줄)
+    /// 목록 항목 안의 인용은 들여쓰기 다음에 막대, 인용 안의 목록은 막대 다음에 들여쓰기
     fn prefixes(&mut self, take_marker: bool) -> (Vec<Span<'static>>, Vec<Span<'static>>) {
         let mut first: Vec<Span<'static>> = vec![];
         let mut cont: Vec<Span<'static>> = vec![];
-        for _ in 0..self.quote {
-            first.push(Span::styled("▎ ", dim()));
-            cont.push(Span::styled("▎ ", dim()));
-        }
         let n = self.lists.len();
-        for (i, l) in self.lists.iter().enumerate() {
+        for depth in 0..=n {
+            for _ in self.quotes.iter().filter(|&&q| q == depth) {
+                first.push(Span::styled("▎ ", dim()));
+                cont.push(Span::styled("▎ ", dim()));
+            }
+            let Some(l) = self.lists.get(depth) else { continue };
             let pad = " ".repeat(str_width(&l.marker));
-            if i + 1 == n && take_marker && self.item_first {
+            if depth + 1 == n && take_marker && self.item_first {
                 first.push(Span::styled(l.marker.clone(), self.base.fg(Color::DarkGray)));
             } else {
                 first.push(Span::raw(pad.clone()));
@@ -143,7 +221,7 @@ impl Renderer {
         if let Some((_, body)) = self.code.as_mut() {
             match ev {
                 Event::Text(t) => {
-                    body.push_str(&t);
+                    body.push_str(&clean(&t));
                     return;
                 }
                 Event::End(TagEnd::CodeBlock) => {}
@@ -153,10 +231,10 @@ impl Renderer {
         match ev {
             Event::Start(tag) => self.start(tag),
             Event::End(tag) => self.end(tag),
-            Event::Text(t) => self.text(&t, self.style()),
-            Event::Code(t) => self.text(&t, self.style().fg(Color::Yellow)),
-            Event::InlineMath(t) | Event::DisplayMath(t) => self.text(&t, self.style().fg(Color::Yellow)),
-            Event::Html(t) | Event::InlineHtml(t) => self.text(&t, dim()),
+            Event::Text(t) => self.text(&clean(&t), self.style()),
+            Event::Code(t) => self.text(&clean(&t), self.style().fg(Color::Yellow)),
+            Event::InlineMath(t) | Event::DisplayMath(t) => self.text(&clean(&t), self.style().fg(Color::Yellow)),
+            Event::Html(t) | Event::InlineHtml(t) => self.text(&clean(&t), dim()),
             Event::SoftBreak | Event::HardBreak => self.text("\n", self.style()),
             Event::Rule => {
                 self.flush();
@@ -187,7 +265,7 @@ impl Renderer {
             Tag::BlockQuote(_) => {
                 self.flush();
                 self.begin_block();
-                self.quote += 1;
+                self.quotes.push(self.lists.len());
                 self.push_style(|s| s.fg(Color::DarkGray));
             }
             Tag::CodeBlock(kind) => {
@@ -226,7 +304,7 @@ impl Renderer {
             }
             Tag::Table(aligns) => {
                 self.flush();
-                self.table = Some(TableState { aligns, head: vec![], rows: vec![], row: vec![], cell: String::new(), in_head: false });
+                self.table = Some(TableState { aligns, head: vec![], rows: vec![], row: vec![], cell: vec![], in_head: false });
             }
             Tag::TableHead => {
                 if let Some(t) = self.table.as_mut() {
@@ -248,7 +326,7 @@ impl Renderer {
             Tag::Strong => self.push_style(|s| s.add_modifier(Modifier::BOLD)),
             Tag::Strikethrough => self.push_style(|s| s.add_modifier(Modifier::CROSSED_OUT)),
             Tag::Link { dest_url, .. } => {
-                self.links.push((self.inline.len(), dest_url.to_string()));
+                self.links.push((self.inline.len(), clean(&dest_url).into_owned()));
                 self.push_style(|s| s.add_modifier(Modifier::UNDERLINED));
             }
             Tag::Image { .. } => self.text("[이미지: ", dim()),
@@ -269,7 +347,7 @@ impl Renderer {
             }
             TagEnd::BlockQuote(_) => {
                 self.flush();
-                self.quote = self.quote.saturating_sub(1);
+                self.quotes.pop();
                 self.styles.pop();
                 self.need_blank = true;
             }
@@ -313,7 +391,15 @@ impl Renderer {
             }
             TagEnd::TableCell => {
                 if let Some(t) = self.table.as_mut() {
-                    let cell = std::mem::take(&mut t.cell).trim().to_string();
+                    let mut cell = std::mem::take(&mut t.cell);
+                    // 칸 앞뒤 공백을 뺀다 (첫 조각의 앞, 마지막 조각의 뒤)
+                    if let Some((s, _)) = cell.first_mut() {
+                        *s = s.trim_start().to_string();
+                    }
+                    if let Some((s, _)) = cell.last_mut() {
+                        *s = s.trim_end().to_string();
+                    }
+                    cell.retain(|(s, _)| !s.is_empty());
                     t.row.push(cell);
                 }
             }
@@ -379,38 +465,46 @@ impl Renderer {
         if ncol == 0 {
             return;
         }
-        let cell = |row: &Vec<String>, c: usize| row.get(c).cloned().unwrap_or_default();
+        let empty = Cell::new();
+        let cell = |row: &'_ Vec<Cell>, c: usize| -> Cell { row.get(c).unwrap_or(&empty).clone() };
         let widths: Vec<usize> = (0..ncol)
-            .map(|c| t.rows.iter().chain(std::iter::once(&t.head)).map(|r| str_width(&cell(r, c))).max().unwrap_or(0).max(1))
+            .map(|c| t.rows.iter().chain(std::iter::once(&t.head)).map(|r| cell_width(&cell(r, c))).max().unwrap_or(0).max(1))
             .collect();
         let total = widths.iter().sum::<usize>() + 3 * (ncol - 1);
         let bold = self.base.add_modifier(Modifier::BOLD);
+        // 머리 칸은 칸 안의 스타일에 굵게를 더한다
+        let head: Vec<Cell> = t.head.iter().map(|c| c.iter().map(|(s, st)| (s.clone(), st.add_modifier(Modifier::BOLD))).collect()).collect();
         if total <= avail {
-            let pad = |s: &str, w: usize, a: Alignment| {
-                let gap = w.saturating_sub(str_width(s));
-                match a {
-                    Alignment::Right => format!("{}{s}", " ".repeat(gap)),
-                    Alignment::Center => format!("{}{s}{}", " ".repeat(gap / 2), " ".repeat(gap - gap / 2)),
-                    _ => format!("{s}{}", " ".repeat(gap)),
-                }
-            };
-            let row_line = |row: &Vec<String>, style: Style| {
+            let base = self.base;
+            let row_line = |row: &Vec<Cell>| {
                 let mut spans = cont.clone();
                 for (c, w) in widths.iter().enumerate() {
                     if c > 0 {
                         spans.push(Span::styled(" │ ", dim()));
                     }
-                    let a = t.aligns.get(c).copied().unwrap_or(Alignment::None);
-                    spans.push(Span::styled(pad(&cell(row, c), *w, a), style));
+                    let segs = cell(row, c);
+                    let gap = w.saturating_sub(cell_width(&segs));
+                    let (left, right) = match t.aligns.get(c).copied().unwrap_or(Alignment::None) {
+                        Alignment::Right => (gap, 0),
+                        Alignment::Center => (gap / 2, gap - gap / 2),
+                        _ => (0, gap),
+                    };
+                    if left > 0 {
+                        spans.push(Span::styled(" ".repeat(left), base));
+                    }
+                    spans.extend(segs.into_iter().map(|(s, st)| Span::styled(s, st)));
+                    if right > 0 {
+                        spans.push(Span::styled(" ".repeat(right), base));
+                    }
                 }
                 Line::from(spans)
             };
-            self.out.push(row_line(&t.head, bold));
+            self.out.push(row_line(&head));
             let mut sep = cont.clone();
             sep.push(Span::styled(widths.iter().map(|w| "─".repeat(*w)).collect::<Vec<_>>().join("─┼─"), dim()));
             self.out.push(Line::from(sep));
             for r in &t.rows {
-                self.out.push(row_line(r, self.base));
+                self.out.push(row_line(r));
             }
             return;
         }
@@ -420,8 +514,9 @@ impl Renderer {
                 self.out.push(Line::from(cont.clone()));
             }
             for c in 0..ncol {
-                let head = cell(&t.head, c);
-                let segs = vec![(format!("{head}: "), bold), (cell(r, c), self.base)];
+                let mut segs = cell(&head, c);
+                segs.push((": ".into(), bold));
+                segs.extend(cell(r, c));
                 self.out.extend(wrap_spans(&segs, self.width, cont.clone(), cont.clone()));
             }
         }
@@ -519,6 +614,49 @@ mod tests {
         assert_eq!(p[0], "문서 (https://a.b) 와 https://c.d");
         assert!(p.contains(&"• [x] 끝".to_string()) && p.contains(&"• [ ] 아직".to_string()), "{p:?}");
         assert!(p.last().unwrap().starts_with("───"));
+    }
+
+    #[test]
+    fn emphasis_next_to_cjk_and_punctuation() {
+        // 닫는 ** 앞이 문장부호, 뒤가 한글 (CommonMark로는 닫히지 않는다)
+        let l = md("**2번(승인하고 편집은 묻지 않기)**을 고르면", 60);
+        assert_eq!(plain(&l), vec!["2번(승인하고 편집은 묻지 않기)을 고르면"]);
+        assert!(style_of(&l, "승인하고").unwrap().add_modifier.contains(Modifier::BOLD));
+        assert!(!style_of(&l, "고르면").unwrap().add_modifier.contains(Modifier::BOLD));
+        // 여는 ** 앞이 한글, 뒤가 문장부호
+        let l = md("이건**\"인용\"**이다, 저건*(기울임)*이다", 60);
+        assert_eq!(plain(&l), vec!["이건\"인용\"이다, 저건(기울임)이다"]);
+        assert!(style_of(&l, "인용").unwrap().add_modifier.contains(Modifier::BOLD));
+        assert!(style_of(&l, "기울임").unwrap().add_modifier.contains(Modifier::ITALIC));
+        // 코드 안은 그대로, 끼운 문자는 어디에도 남지 않는다
+        let p = plain(&md("`a)**을` 그리고\n\n```\nx)**을\n```", 60));
+        assert_eq!(p[0], "a)**을 그리고");
+        assert!(p.contains(&"│ x)**을".to_string()), "{p:?}");
+        assert!(!p.concat().contains(JOINER));
+        // 원래 되던 것은 그대로
+        assert_eq!(plain(&md("2 * 3 * 4, a**b**c, (참고)**굵게**", 60)), vec!["2 * 3 * 4, abc, (참고)굵게"]);
+    }
+
+    #[test]
+    fn quotes_inside_lists_and_lists_inside_quotes() {
+        let p = plain(&md("1. 하나\n2. 이렇게 보낸다\n   > 인용 글\n\n> - 안쪽 항목", 40));
+        assert!(p.contains(&"   ▎ 인용 글".to_string()), "목록 항목 안의 인용은 들여쓰기 다음에 막대: {p:?}");
+        assert!(p.contains(&"▎ • 안쪽 항목".to_string()), "인용 안의 목록은 막대 다음에 표시: {p:?}");
+    }
+
+    #[test]
+    fn table_cells_keep_inline_styles() {
+        let t = "| 요소 | 기대 |\n|---|---|\n| **굵게** / *기울임* | `코드` |";
+        let l = md(t, 40);
+        assert_eq!(plain(&l), vec!["요소          │ 기대", "──────────────┼─────", "굵게 / 기울임 │ 코드"]);
+        assert!(style_of(&l, "요소").unwrap().add_modifier.contains(Modifier::BOLD), "머리는 굵게");
+        assert!(style_of(&l, "굵게").unwrap().add_modifier.contains(Modifier::BOLD));
+        assert!(style_of(&l, "기울임").unwrap().add_modifier.contains(Modifier::ITALIC));
+        assert_eq!(style_of(&l, "코드").unwrap().fg, Some(Color::Yellow));
+        // 좁아서 세로로 풀 때도
+        let l = md(t, 10);
+        assert!(style_of(&l, "기울임").unwrap().add_modifier.contains(Modifier::ITALIC));
+        assert_eq!(style_of(&l, "코드").unwrap().fg, Some(Color::Yellow));
     }
 
     #[test]
