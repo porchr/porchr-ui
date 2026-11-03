@@ -8,19 +8,29 @@
 //! - `porchr.opt.timeoutlen` (기본 300, ms): 여러 키 묶음의 앞 키를 누르고 이만큼 지나면 which-key 창을 띄운다.
 //!   창이 뜬 뒤에는 시간 제한 없이 다음 키를 기다린다. Esc는 그만두기, BS는 한 키 뒤로
 //! - `porchr.opt.hintline` (기본 true): false면 바닥 안내 줄을 그리지 않는다 (키 안내는 which-key 창과 키맵 목록이 맡는다)
-//! - `porchr.mode.define(name, {label, input, focus = "input"|"transcript", cursor = "bar"|"block"})`, `porchr.mode.set(name)`
-//! - `porchr.keymap.set(mode, keys, target, desc?)`: keys는 vim 표기("gg", "<leader>c", "<C-d>", "<Esc>", "<CR>").
-//!   target은 동작 이름("block.next"), "mode.<이름>", 또는 Lua 함수. desc는 which-key 창과 키맵 목록에 보인다
+//! - `porchr.opt.tree_width` (기본 32, 16~80), `porchr.opt.tree_open` (기본 false: true면 처음 띄울 때 세션 트리를 열어 둔다. 트리로 가지는 않는다)
+//! - `porchr.mode.define(name, {label, input, focus = "input"|"transcript"|"tree", cursor = "bar"|"block"})`, `porchr.mode.set(name)`
+//! - `porchr.keymap.set(mode, keys, target, opts?)`: keys는 vim 표기("gg", "<leader>c", "<C-d>", "<Esc>", "<CR>").
+//!   target은 동작 이름("block.next"), "mode.<이름>", 또는 Lua 함수. opts는 설명 글이나 표 `{ desc = "…", win = "tree" }`
+//!   (nvim `vim.keymap.set`의 opts 모양). desc는 which-key 창과 키맵 목록에 보인다.
+//!   **창 전용 키맵** (`win` = "input"|"transcript"|"permission"|"tree"): 그 창에 있을 때 먼저 찾는다. 그 창 전용 묶음 중에
+//!   지금 누른 키로 시작하는 것이 있으면 보통 묶음은 보지 않는다 (nvim buffer-local + nowait, neo-tree `window.mappings`).
+//!   P3 패널 API의 "그 창의 키"가 이것이다 (ADR-0016)
 //! - `porchr.keymap.group(prefix, name)`: which-key 창에 보일 묶음 이름 (`porchr.keymap.group("<leader>q", "나가기")`)
 //! - `porchr.agentline(fn(state) -> string?)`: 대화 맨 아래 에이전트 줄의 문구를 바꾼다. nil이나 빈 글이면 줄을 숨긴다.
 //!   부르지 않으면 porchr-ui 기본 모양 (턴 진행, 답 대기, 다른 세션 답 대기, MCP 연결 중). state 표는 [`PluginHost::push_state`].
 //!   API 1의 `porchr.statusline`(아래 상태줄)은 없앴다 (ADR-0017)
 //! - `porchr.on(kind | "*", fn(event))`: event는 코어가 보낸 모양 그대로다 (`{seq, sessionId, ts, kind, payload}`, camelCase,
 //!   ADR-0014). porchr-ui가 모르는 종류도 넘긴다
-//! - `porchr.action(name)`, `porchr.notify(msg)`, `porchr.state()`
+//! - `porchr.action(name)`, `porchr.notify(msg)`, `porchr.state()`, `porchr.sessions()` (세션 목록, 읽기만, 만든 순서:
+//!   `{session_id, title, cwd, agent, state, waiting, created_ts, updated_ts, current}`)
 //! - 동작 이름 목록은 keymap.rs `Action::name`. API 2에서 더한 것: `keymap.list`, `notify.history`, `session.prev`,
 //!   `session.next`, `session.other`, `input.toggle`, `input.open`(입력창을 열고 글을 받는 첫 모드로),
-//!   `window.left`·`window.down`·`window.up`·`window.right`(가장자리면 tmux 패인으로)
+//!   `window.left`·`window.down`·`window.up`·`window.right`(가장자리면 tmux 패인으로. 트리가 열려 있으면 왼쪽은 트리).
+//!   묶음 C: `tree.toggle`(API 2 첫판의 `side.toggle`. 열면 트리로 간다), 트리 안 동작 `tree.down`·`tree.up`·`tree.first`·
+//!   `tree.last`·`tree.open`(세션으로 / 폴더 접기·펴기 / 고르기 중이면 고르기·풀기)·`tree.new`(커서 폴더에 새 세션)·
+//!   `tree.delete`(확인 창 뒤 휴지통으로)·`tree.select`(여러 개 고르기)·`tree.cancel`, `session.delete`(지금 세션 지우기).
+//!   트리 안 동작은 트리에 있을 때만 먹는다. state 표: `focus`에 "tree", `tree_open`, `tree_selected`(고르기 중이면 고른 수)
 //!
 //! 플러그인이 묶지 않은 키는 내장 키맵으로 넘어간다 (`builtin_keys = false`면 입력창 글 편집 키만).
 //! 입력을 받지 않는 모드(normal)에서는 글자를 입력창에 넣지 않는다.
@@ -64,6 +74,8 @@ struct Mapping {
     keys: Vec<String>,
     binding: Binding,
     desc: Option<String>,
+    /// 창 전용 키맵이면 그 창 (`{ win = "tree" }`). 그 창에 있을 때 보통 키맵보다 먼저 찾는다
+    win: Option<Focus>,
 }
 
 #[derive(Default)]
@@ -105,6 +117,10 @@ pub struct PluginHost {
     /// 첫 앞 키를 누른 때 (which-key 창을 띄울 때를 잰다)
     pending_since: Option<Instant>,
     agentline_broken: bool,
+    /// `porchr.opt.tree_width`, `porchr.opt.tree_open` (처음 한 번만 연다)
+    tree_width: u16,
+    tree_open: bool,
+    started: bool,
     /// 읽은 플러그인 이름 (알림용)
     pub loaded: Vec<String>,
 }
@@ -137,6 +153,8 @@ impl PluginHost {
         let builtin_keys: bool = opt.get("builtin_keys").unwrap_or(true);
         let hintline: bool = opt.get("hintline").unwrap_or(true);
         let timeoutlen = Duration::from_millis(opt.get::<Option<u64>>("timeoutlen").ok().flatten().unwrap_or(TIMEOUTLEN_MS));
+        let tree_width = opt.get::<Option<u16>>("tree_width").ok().flatten().unwrap_or(crate::tree::DEFAULT_WIDTH).clamp(16, 80);
+        let tree_open: bool = opt.get("tree_open").unwrap_or(false);
         // 읽는 동안 mode.set을 불렀으면 그것이 첫 모드, 아니면 처음 정의한 모드
         let start = cmds
             .borrow_mut()
@@ -158,6 +176,9 @@ impl PluginHost {
             pending_keys: vec![],
             pending_since: None,
             agentline_broken: false,
+            tree_width,
+            tree_open,
+            started: false,
             loaded,
         })
     }
@@ -165,6 +186,14 @@ impl PluginHost {
     /// 첫 모드로 들어간다. 안내 문구의 키와 키맵 목록도 채운다
     pub fn start(&mut self, st: &mut UiState) {
         st.footer = self.hintline;
+        st.tree.width = self.tree_width;
+        if !self.started {
+            // 세션을 바꿀 때마다 다시 열지 않는다 (트리는 세션을 바꿔도 그대로 간다)
+            self.started = true;
+            if self.tree_open {
+                st.open_tree();
+            }
+        }
         self.sync_keys(st);
         if let Some(m) = self.mode.clone() {
             self.set_mode(&m, st);
@@ -183,7 +212,11 @@ impl PluginHost {
             if let Binding::Action(a) = m.binding {
                 names.entry(a).or_insert_with(|| keys.clone());
             }
-            rows.push(ListRow::new([mode_label(&m.mode), keys, self.describe(&r, m)]));
+            let place = match m.win {
+                Some(w) => format!("{} · {}", mode_label(&m.mode), w.label()),
+                None => mode_label(&m.mode),
+            };
+            rows.push(ListRow::new([place, keys, self.describe(&r, m)]));
         }
         if self.builtin_keys {
             // 묶지 않은 동작은 내장 키가 그대로 먹는다
@@ -216,12 +249,12 @@ impl PluginHost {
     /// 시간이 됐으면 which-key 창을 띄운다
     pub fn on_deadline(&mut self, st: &mut UiState) {
         if self.deadline(st).is_some_and(|d| Instant::now() >= d) {
-            st.which_key = self.which_key();
+            st.which_key = self.which_key(st.focus);
         }
     }
 
     /// 지금 누른 앞 키 다음에 누를 수 있는 키들 (키 순서)
-    fn which_key(&self) -> Option<WhichKey> {
+    fn which_key(&self, win: Focus) -> Option<WhichKey> {
         let mode = self.mode.as_ref()?;
         let buf = &self.pending_keys;
         if buf.is_empty() {
@@ -230,7 +263,9 @@ impl PluginHost {
         let r = self.reg.borrow();
         let same = |a: &[String], b: &[String]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x == y || (x == "<leader>" && *y == self.leader) || (y == "<leader>" && *x == self.leader));
         let mut entries: Vec<(String, WhichEntry)> = vec![];
-        for m in r.maps.iter().filter(|m| &m.mode == mode && m.keys.len() > buf.len() && same(&m.keys[..buf.len()], buf)) {
+        // 창 전용 묶음이 이 앞 키를 쓰면 그것만 보인다 (lookup과 같다)
+        let scope = self.scope_for(&r, mode, win, buf);
+        for m in r.maps.iter().filter(|m| &m.mode == mode && m.win == scope && m.keys.len() > buf.len() && same(&m.keys[..buf.len()], buf)) {
             let next = &m.keys[buf.len()];
             let token = if next == "<leader>" { self.leader.clone() } else { next.clone() };
             if entries.iter().any(|(t, _)| *t == token) {
@@ -279,13 +314,25 @@ impl PluginHost {
         }
     }
 
+    /// 이 키들을 어느 키맵에서 찾나: 지금 창 전용 묶음 중에 맞는 것(딱 맞거나 앞부분)이 있으면 그 창, 없으면 보통 키맵(None).
+    /// 그래서 창 전용 묶음은 같은 키로 시작하는 보통 묶음을 가린다 (nvim buffer-local + nowait, neo-tree와 같다)
+    fn scope_for(&self, r: &Registry, mode: &str, win: Focus, buf: &[String]) -> Option<Focus> {
+        let hit = r.maps.iter().any(|mp| mp.mode == mode && mp.win == Some(win) && mp.keys.len() >= buf.len() && self.starts_with(&mp.keys, buf));
+        hit.then_some(win)
+    }
+
+    fn starts_with(&self, keys: &[String], buf: &[String]) -> bool {
+        buf.iter().zip(keys).all(|(b, k)| k == b || (k == "<leader>" && *b == self.leader))
+    }
+
     /// 버퍼의 키들과 맞는 묶음: (딱 맞는 것의 위치, 더 긴 것의 앞부분인가)
-    fn lookup(&self, mode: &str, buf: &[String]) -> (Option<usize>, bool) {
+    fn lookup(&self, mode: &str, win: Focus, buf: &[String]) -> (Option<usize>, bool) {
         let r = self.reg.borrow();
+        let scope = self.scope_for(&r, mode, win, buf);
         let mut exact = None;
         let mut prefix = false;
         for (i, mp) in r.maps.iter().enumerate() {
-            if mp.mode != mode || mp.keys.len() < buf.len() {
+            if mp.mode != mode || mp.win != scope || mp.keys.len() < buf.len() {
                 continue;
             }
             let same = buf.iter().zip(&mp.keys).all(|(b, k)| k == b || (k == "<leader>" && *b == self.leader));
@@ -319,7 +366,7 @@ impl PluginHost {
                     if self.pending_keys.is_empty() {
                         self.clear_pending(st);
                     } else if st.which_key.is_some() {
-                        st.which_key = self.which_key();
+                        st.which_key = self.which_key(st.focus);
                     }
                     return vec![];
                 }
@@ -328,12 +375,12 @@ impl PluginHost {
         }
         self.pending_keys.push(tok);
         let buf = self.pending_keys.clone();
-        let (exact, prefix) = self.lookup(&mode.name, &buf);
+        let (exact, prefix) = self.lookup(&mode.name, st.focus, &buf);
         if prefix {
             // 더 눌러야 한다 (gg의 첫 g, Space 다음 등). which-key 창이 떠 있으면 바로 고친다
             self.pending_since.get_or_insert_with(Instant::now);
             if st.which_key.is_some() {
-                st.which_key = self.which_key();
+                st.which_key = self.which_key(st.focus);
             }
             return vec![];
         }
@@ -344,7 +391,7 @@ impl PluginHost {
         if buf.len() > 1 {
             // 앞부분이 딱 맞는 묶음이 있었으면 그것을 한다. 그리고 마지막 키는 혼자 다시 처리한다
             // (실수로 누른 g 다음의 j가 사라지지 않게. vim은 버리지만 여기서는 덜 헷갈리는 쪽을 골랐다)
-            let (head, _) = self.lookup(&mode.name, &buf[..buf.len() - 1]);
+            let (head, _) = self.lookup(&mode.name, st.focus, &buf[..buf.len() - 1]);
             let mut effects = match head {
                 Some(i) => self.run_binding(i, st),
                 None => vec![],
@@ -426,7 +473,7 @@ impl PluginHost {
         let snap = json!({
             "mode": self.mode,
             "mode_label": st.mode_label,
-            "focus": match st.focus { Focus::Input => "input", Focus::Transcript => "transcript", Focus::Permission => "permission" },
+            "focus": st.focus.name(),
             "session_id": st.session_id,
             "session_state": s.state.map(|x| x.name()),
             "in_turn": st.in_turn(),
@@ -441,7 +488,9 @@ impl PluginHost {
             // 답을 기다리는 다른 세션 수, 세션 이름, 곁 창
             "waiting_others": st.sessions.waiting_others(&st.session_id).len(),
             "session_title": st.sessions.get(&st.session_id).and_then(|i| i.title.clone()),
-            "side_open": st.side_open,
+            // 세션 트리: 열렸나, 여러 개 고르기 중이면 고른 수 (아니면 nil)
+            "tree_open": st.tree.open,
+            "tree_selected": st.tree.select_status(&st.sessions).map(|(n, _)| n),
             // 맨 앞에 기다리는 것: "permission", "plan"(계획 승인), "question". 없으면 nil
             "ask_kind": st.transcript.pending.first().map(|a| match a {
                 crate::model::Ask::Permission(_) if a.is_plan() => "plan",
@@ -458,9 +507,31 @@ impl PluginHost {
             "connected": st.connected,
             "compat": st.compat.as_ref().map(|c| c.message.clone()),
         });
-        if let Ok(v) = self.to_lua(&snap) {
-            if let Ok(p) = self.lua.globals().get::<Table>("porchr") {
+        // porchr.sessions(): 세션 목록 (읽기만, 만든 순서). P3 패널 API에서도 같은 이름으로 쓴다 (ADR-0016)
+        let mut list: Vec<&porchr_proto::SessionInfo> = st.sessions.list.iter().collect();
+        list.sort_by_key(|i| i.created_ts);
+        let sessions: Vec<serde_json::Value> = list
+            .into_iter()
+            .map(|i| {
+                json!({
+                    "session_id": i.session_id,
+                    "title": i.title,
+                    "cwd": i.cwd,
+                    "agent": i.agent,
+                    "state": i.state.name(),
+                    "waiting": i.waiting(),
+                    "created_ts": i.created_ts,
+                    "updated_ts": i.updated_ts,
+                    "current": i.session_id == st.session_id,
+                })
+            })
+            .collect();
+        if let Ok(p) = self.lua.globals().get::<Table>("porchr") {
+            if let Ok(v) = self.to_lua(&snap) {
                 let _ = p.set("_state", v);
+            }
+            if let Ok(v) = self.to_lua(&serde_json::Value::Array(sessions)) {
+                let _ = p.set("_sessions", v);
             }
         }
     }
@@ -515,11 +586,13 @@ impl PluginHost {
         }
     }
 
-    /// 지금 모드에 묶인 키를 정의한 순서대로: "j 아래 블록" 같은 안내
-    pub fn hints(&self) -> Vec<String> {
+    /// 지금 모드에 묶인 키를 정의한 순서대로: "j 아래 블록" 같은 안내 (지금 창 전용 묶음이 먼저)
+    pub fn hints(&self, win: Focus) -> Vec<String> {
         let Some(mode) = &self.mode else { return vec![] };
         let r = self.reg.borrow();
-        r.maps.iter().filter(|m| &m.mode == mode).map(|m| format!("{} {}", display_keys(&m.keys, &self.leader), self.describe(&r, m))).collect()
+        let line = |m: &Mapping| format!("{} {}", display_keys(&m.keys, &self.leader), self.describe(&r, m));
+        let local = r.maps.iter().filter(|m| &m.mode == mode && m.win == Some(win)).map(line);
+        local.chain(r.maps.iter().filter(|m| &m.mode == mode && m.win.is_none()).map(line)).collect()
     }
 }
 
@@ -531,6 +604,8 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("builtin_keys", true)?;
     opt.set("hintline", true)?;
     opt.set("timeoutlen", TIMEOUTLEN_MS)?;
+    opt.set("tree_width", crate::tree::DEFAULT_WIDTH)?;
+    opt.set("tree_open", false)?;
     porchr.set("opt", opt)?;
 
     let mode = lua.create_table()?;
@@ -546,7 +621,8 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                     None => None,
                     Some("input") => Some(Focus::Input),
                     Some("transcript") => Some(Focus::Transcript),
-                    Some(other) => return Err(rt(format!("focus는 input 또는 transcript다: {other}"))),
+                    Some("tree") => Some(Focus::Tree),
+                    Some(other) => return Err(rt(format!("focus는 input, transcript, tree 중 하나다: {other}"))),
                 };
                 let cursor = match get_s("cursor")?.as_deref() {
                     None => CursorShape::Default,
@@ -582,7 +658,21 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
         let reg = reg.clone();
         keymap.set(
             "set",
-            lua.create_function(move |lua, (mode, keys, target, desc): (String, String, LuaValue, Option<String>)| {
+            lua.create_function(move |lua, (mode, keys, target, opts): (String, String, LuaValue, LuaValue)| {
+                // 네 번째 인자: 설명 글, 또는 표 { desc = "…", win = "tree" } (nvim vim.keymap.set의 opts와 같은 모양)
+                let (desc, win) = match opts {
+                    LuaValue::Nil => (None, None),
+                    LuaValue::String(s) => (Some(s.to_string_lossy()), None),
+                    LuaValue::Table(t) => {
+                        let desc: Option<String> = t.get("desc")?;
+                        let win = match t.get::<Option<String>>("win")? {
+                            None => None,
+                            Some(w) => Some(Focus::from_name(&w).ok_or_else(|| rt(format!("win은 input, transcript, permission, tree 중 하나다: {w}")))?),
+                        };
+                        (desc, win)
+                    }
+                    _ => return Err(rt("네 번째 인자는 설명 글이나 표({ desc, win })다")),
+                };
                 let binding = match target {
                     LuaValue::String(s) => {
                         let s = s.to_string_lossy();
@@ -599,8 +689,8 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                     return Err(rt("키가 비어 있다"));
                 }
                 let mut r = reg.borrow_mut();
-                r.maps.retain(|m| !(m.mode == mode && m.keys == keys));
-                r.maps.push(Mapping { mode, keys, binding, desc });
+                r.maps.retain(|m| !(m.mode == mode && m.keys == keys && m.win == win));
+                r.maps.push(Mapping { mode, keys, binding, desc, win });
                 r.changed = true;
                 Ok(())
             })?,
@@ -666,6 +756,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
         )?;
     }
     porchr.set("state", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_state"))?)?;
+    porchr.set("sessions", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_sessions"))?)?;
     lua.globals().set("porchr", porchr)?;
     Ok(())
 }
@@ -1065,8 +1156,9 @@ mod tests {
         assert_eq!(st.picker.as_ref().unwrap().filter.text(), "jk", "고르기 창이 열려 있으면 j/k도 거르기 글자다");
         press(&mut h, &mut st, "<Esc>");
         press(&mut h, &mut st, "<leader>e");
-        assert!(st.side_open, "Space e 곁 창");
-        let hints = h.hints();
+        assert!(st.tree.open && st.focus == Focus::Tree, "Space e 세션 트리 (열면 트리로)");
+        let hints = h.hints(st.focus);
+        assert_eq!(hints.first().map(String::as_str), Some("j 아래"), "트리에 있으면 트리 전용 키가 먼저: {hints:?}");
         assert!(hints.iter().any(|x| x == "Space , 세션 고르기"), "{hints:?}");
         assert!(hints.iter().any(|x| x == "Space ac 턴 멈추기"), "{hints:?}");
         // 이벤트는 통신 모양(camelCase) 그대로 플러그인에 간다
@@ -1142,7 +1234,7 @@ mod tests {
         let find = |k: &str| wk.entries.iter().find(|e| e.key == k).map(|e| (e.label.clone(), e.group));
         assert_eq!(find("q"), Some(("나가기".into(), true)));
         assert_eq!(find("a"), Some(("에이전트".into(), true)));
-        assert_eq!(find("e"), Some(("세션 목록".into(), false)));
+        assert_eq!(find("e"), Some(("세션 트리".into(), false)));
         assert_eq!(find(","), Some(("세션 고르기".into(), false)));
         assert!(h.deadline(&st).is_none(), "창이 뜬 뒤에는 시간 제한 없이 기다린다");
         press(&mut h, &mut st, "a");
@@ -1178,7 +1270,7 @@ mod tests {
         assert!(press(&mut h, &mut st, "<leader>bb").is_empty(), "바로 전 세션이 없으면 알리기만");
         st.prev_session = Some("other".into());
         assert_eq!(press(&mut h, &mut st, "<leader>bb"), vec![Effect::SwitchSession("other".into())]);
-        assert_eq!(press(&mut h, &mut st, "<leader>fn"), vec![Effect::NewSession]);
+        assert_eq!(press(&mut h, &mut st, "<leader>fn"), vec![Effect::NewSession(None)]);
     }
 
     #[test]
@@ -1216,5 +1308,103 @@ mod tests {
         assert!(st.keymap_rows.iter().any(|r| r.cells[0] == "내장 · 어디서나"), "키맵 목록에 내장 키도");
         press(&mut h, &mut st, "<leader>");
         assert_eq!(which_key_now(&mut h, &mut st).entries, vec![WhichEntry { key: "x".into(), label: "끝".into(), group: false }]);
+    }
+
+    /// 두 폴더에 세션 넷: /w/a(s, a2), /w/b(b1, b2). 지금 세션은 s
+    fn tree_state() -> UiState {
+        use crate::sessions::tests::info;
+        let mut st = state();
+        st.ask_settle = Duration::ZERO;
+        let at = |id: &str, cwd: &str, created: u64| porchr_proto::SessionInfo { cwd: cwd.into(), ..info(id, porchr_proto::SessionState::Idle, created, created) };
+        st.sessions.set_all(vec![at("s", "/w/a", 1), at("b1", "/w/b", 2), at("a2", "/w/a", 3), at("b2", "/w/b", 4)]);
+        st
+    }
+
+    fn tree_cursor(st: &UiState) -> String {
+        let rows = st.tree.rows(&st.sessions);
+        match &rows[st.tree.cursor_index(&rows)].key {
+            crate::tree::Key::Folder(c) => format!("[{c}]"),
+            crate::tree::Key::Session(id) => id.clone(),
+        }
+    }
+
+    #[test]
+    fn nvim_session_tree_keys() {
+        let mut h = nvim();
+        let mut st = tree_state();
+        h.start(&mut st);
+        assert_eq!(press(&mut h, &mut st, "<C-h>"), vec![Effect::TmuxPane('L')], "트리가 닫혀 있으면 왼쪽은 tmux");
+        press(&mut h, &mut st, "<leader>e");
+        assert_eq!((st.focus, tree_cursor(&st)), (Focus::Tree, "s".into()), "열면 트리로, 커서는 지금 세션");
+        let before = st.selected;
+        press(&mut h, &mut st, "k");
+        assert_eq!(tree_cursor(&st), "a2", "트리에서 j/k는 블록이 아니라 트리 줄 (최근에 만든 것이 위)");
+        assert_eq!(st.selected, before, "대화 블록은 그대로");
+        press(&mut h, &mut st, "gg");
+        assert_eq!(tree_cursor(&st), "[/w/a]");
+        press(&mut h, &mut st, "G");
+        assert_eq!(tree_cursor(&st), "b1");
+        // which-key: 트리 전용 g 묶음만 보인다 (보통 키맵의 gg '처음'은 가려진다)
+        press(&mut h, &mut st, "g");
+        let wk = which_key_now(&mut h, &mut st);
+        assert_eq!(wk.entries.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(), vec!["맨 위"], "{wk:?}");
+        press(&mut h, &mut st, "<Esc>");
+        // Enter: 그 세션으로 가고 포커스는 대화 쪽 (트리는 열린 채)
+        assert_eq!(press(&mut h, &mut st, "<CR>"), vec![Effect::SwitchSession("b1".into())]);
+        assert_eq!(st.focus, Focus::Input, "트리에 오기 전 창으로");
+        assert!(st.tree.open);
+        press(&mut h, &mut st, "<C-h>");
+        assert_eq!(st.focus, Focus::Tree, "Ctrl+h로 트리에 들어간다");
+        assert_eq!(press(&mut h, &mut st, "a"), vec![Effect::NewSession(Some("/w/b".into()))], "a는 커서가 있는 폴더에 새 세션 (INSERT가 아니다)");
+        assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
+        // d → 확인 창 → n 그만, d → y 지우기
+        assert!(press(&mut h, &mut st, "d").is_empty());
+        assert!(st.confirm.as_ref().is_some_and(|c| c.title.contains("1개")));
+        assert!(press(&mut h, &mut st, "j").is_empty() && st.confirm.is_some(), "확인 창은 다른 키를 먹고 기다린다");
+        press(&mut h, &mut st, "n");
+        assert!(st.confirm.is_none());
+        press(&mut h, &mut st, "d");
+        assert_eq!(press(&mut h, &mut st, "y"), vec![Effect::DeleteSessions(vec!["b1".into()])]);
+        // V gg d Enter: 커서부터 맨 위까지 (폴더 줄은 빼고), Enter도 확인
+        press(&mut h, &mut st, "Vgg");
+        assert_eq!(st.tree.select_status(&st.sessions), Some((4, true)));
+        press(&mut h, &mut st, "d");
+        assert_eq!(press(&mut h, &mut st, "<CR>"), vec![Effect::DeleteSessions(vec!["a2".into(), "s".into(), "b2".into(), "b1".into()])]);
+        assert!(st.tree.select.is_none(), "지우면 고르기는 끝난다");
+        // V로 고르다가 Esc
+        press(&mut h, &mut st, "Vj<Esc>");
+        assert!(st.tree.select.is_none());
+        // Ctrl+l 대화 쪽으로, q 닫기, Ctrl+j/k는 tmux (트리는 위아래 끝까지)
+        assert_eq!(press(&mut h, &mut st, "<C-j>"), vec![Effect::TmuxPane('D')]);
+        press(&mut h, &mut st, "<C-l>");
+        assert_eq!(st.focus, Focus::Input);
+        press(&mut h, &mut st, "<C-h>q");
+        assert!(!st.tree.open && st.focus == Focus::Input, "q로 닫으면 오기 전 창으로");
+        // Space bd: 지금 세션 지우기
+        press(&mut h, &mut st, "<leader>bd");
+        assert_eq!(press(&mut h, &mut st, "y"), vec![Effect::DeleteSessions(vec!["s".into()])]);
+        press(&mut h, &mut st, "<leader>sk");
+        assert!(st.list.as_ref().unwrap().rows.iter().any(|r| r.cells == ["NORMAL · 트리", "d", "지우기 (휴지통으로)"]));
+    }
+
+    #[test]
+    fn tree_options_sessions_api_and_window_keymaps() {
+        let src = "porchr.opt.tree_open = true porchr.opt.tree_width = 40 porchr.mode.define('n', {}) \
+                   porchr.keymap.set('n', 'x', function() local ss = porchr.sessions() porchr.notify(#ss .. ' ' .. ss[1].session_id .. ' ' .. tostring(ss[1].current) .. ' ' .. porchr.state().focus) end) \
+                   porchr.keymap.set('n', 'x', 'tree.down', { win = 'tree' })";
+        let mut h = plugin_src(src).unwrap();
+        let mut st = tree_state();
+        h.start(&mut st);
+        assert!(st.tree.open && st.tree.width == 40 && st.focus == Focus::Input, "tree_open은 열기만 하고 트리로 가지 않는다");
+        press(&mut h, &mut st, "x");
+        assert_eq!(st.notice.as_ref().map(|(m, _)| m.as_str()), Some("4 s true input"), "porchr.sessions(): 만든 순서");
+        h.start(&mut st);
+        st.tree.open = false;
+        h.start(&mut st);
+        assert!(!st.tree.open, "tree_open은 처음 한 번만 (세션을 바꿀 때마다 다시 열지 않는다)");
+        st.handle(Action::TreeToggle);
+        press(&mut h, &mut st, "x");
+        assert_eq!(tree_cursor(&st), "[/w/b]", "트리에서는 창 전용 묶음(tree.down)이 먼저 (s 다음 줄)");
+        assert!(plugin_src("porchr.keymap.set('n', 'x', 'quit', { win = 'side' })").is_err(), "모르는 창");
     }
 }

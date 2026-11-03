@@ -16,20 +16,18 @@ use ratatui::widgets::{Block as Panel, Clear, Padding, Paragraph};
 use ratatui::Frame;
 
 const INPUT_MAX_LINES: usize = 6;
-/// 곁 창(세션 목록)을 펼 수 있는 가장 좁은 화면 폭. 더 좁으면 곁 창 대신 고르기 창을 띄운다 (ADR-0015)
+/// 세션 트리를 옆에 붙일 수 있는 가장 좁은 화면 폭. 더 좁으면 트리는 왼쪽에 떠 있는 창으로 뜬다 (ADR-0017)
 pub const SIDE_MIN_WIDTH: u16 = 100;
-/// 곁 창 폭 (왼쪽, 위 끝부터 아래 끝까지. ADR-0017)
-const SIDE_WIDTH: u16 = 32;
 /// 펼친 도구 블록에서 보여 줄 결과·diff 줄 수
 const EXPANDED_MAX_LINES: usize = 30;
 
-/// 화면: [곁 창 | 머리줄 / 대화(+맨 아래 에이전트 줄) / 답 창 / 입력창 / 바닥 안내 줄]. 아래 상태줄은 없다 (ADR-0017)
+/// 화면: [세션 트리 | 머리줄 / 대화(+맨 아래 에이전트 줄) / 답 창 / 입력창 / 바닥 안내 줄]. 아래 상태줄은 없다 (ADR-0017)
 pub fn draw(f: &mut Frame, s: &mut UiState) {
     let full = f.area();
     s.screen_width = full.width;
-    let area = if s.side_open && full.width >= SIDE_MIN_WIDTH {
-        let [side, main] = Layout::horizontal([Constraint::Length(SIDE_WIDTH), Constraint::Min(40)]).areas(full);
-        draw_side(f, side, s);
+    let area = if s.tree_visible() && !s.tree_floating() {
+        let [side, main] = Layout::horizontal([Constraint::Length(s.tree.width), Constraint::Min(40)]).areas(full);
+        draw_tree(f, side, s);
         main
     } else {
         full
@@ -71,14 +69,133 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     if s.footer {
         draw_footer(f, footer, s);
     }
-    // 떠 있는 창: which-key(아래 오른쪽) → 고르기·목록 창(가운데) → 알림(위 오른쪽)
+    // 떠 있는 창: 트리(좁을 때, 왼쪽) → which-key(아래 오른쪽) → 고르기·목록 창(가운데) → 확인 창 → 알림(위 오른쪽)
+    if s.tree_visible() && s.tree_floating() {
+        let rect = Rect { width: s.tree.width.min(full.width.saturating_sub(4)).max(16).min(full.width), ..full };
+        clear_rect(f, full, rect);
+        draw_tree(f, rect, s);
+    }
     let above_footer = Rect { height: full.height.saturating_sub(footer_h), ..full };
     draw_which_key(f, above_footer, s);
     if s.picker.is_some() {
         draw_picker(f, full, s);
     }
     draw_list(f, full, s);
+    draw_confirm(f, full, s);
     draw_notices(f, full, s);
+}
+
+/// 확인 창 (가운데)
+fn draw_confirm(f: &mut Frame, area: Rect, s: &UiState) {
+    let Some(c) = &s.confirm else { return };
+    let w = area.width.saturating_sub(4).clamp(20, 64);
+    let inner_w = w.saturating_sub(4) as usize;
+    let mut lines: Vec<Line> = c.lines.iter().map(|l| Line::raw(truncate(l, inner_w))).collect();
+    lines.push(Line::raw(""));
+    lines.push(Line::styled(truncate("y·Enter 지우기 · n·Esc 그만두기", inner_w), Style::new().fg(Color::Cyan)));
+    let h = (lines.len() as u16 + 2).min(area.height);
+    let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
+    clear_rect(f, area, rect);
+    let panel = Panel::bordered()
+        .title(c.title.clone())
+        .border_style(Style::new().fg(Color::Red).add_modifier(Modifier::BOLD))
+        .padding(Padding::horizontal(1));
+    f.render_widget(Paragraph::new(lines).block(panel), rect);
+}
+
+/// 왼쪽 끝을 잘라 폭에 맞춘다 (긴 폴더 경로는 뒤쪽이 중요하다)
+fn truncate_left(s: &str, width: usize) -> String {
+    if str_width(s) <= width {
+        return s.to_string();
+    }
+    let mut out: Vec<char> = vec![];
+    let mut w = 1; // "…"
+    for ch in s.chars().rev() {
+        let cw = str_width(&ch.to_string());
+        if w + cw > width {
+            break;
+        }
+        w += cw;
+        out.push(ch);
+    }
+    out.reverse();
+    format!("…{}", out.into_iter().collect::<String>())
+}
+
+/// 세션 트리: 폴더 줄과 세션 줄 (tree.rs). 커서 줄은 ❯, 고른 줄은 ●
+fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
+    use crate::keymap::Action;
+    let focused = s.focus == Focus::Tree;
+    let rows = s.tree.rows(&s.sessions);
+    let cursor = s.tree.cursor_index(&rows);
+    let h = area.height.saturating_sub(2) as usize;
+    let w = area.width.saturating_sub(2) as usize;
+    // 커서 줄이 보이게 넘긴다
+    let mut top = s.tree.top.min(rows.len().saturating_sub(h));
+    if cursor < top {
+        top = cursor;
+    } else if h > 0 && cursor >= top + h {
+        top = cursor + 1 - h;
+    }
+    let select = s.tree.select_status(&s.sessions);
+    let mut lines: Vec<Line> = vec![];
+    if rows.is_empty() {
+        lines.push(Line::styled("  세션이 없다", dim()));
+    }
+    for (i, row) in rows.iter().enumerate().skip(top).take(h) {
+        let here = i == cursor;
+        let picked = s.tree.is_selected(&rows, i);
+        let mut spans = vec![
+            Span::styled(if here { "❯" } else { " " }, if focused { Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD) } else { dim() }),
+            Span::styled(if picked { "●" } else { " " }, Style::new().fg(Color::Green).add_modifier(Modifier::BOLD)),
+        ];
+        let strong = |st: Style| if here && focused { st.add_modifier(Modifier::BOLD) } else { st };
+        match row.session {
+            None => {
+                let arrow = if row.collapsed { "▸ " } else { "▾ " };
+                let count = format!(" ({})", row.count);
+                let wait = if row.collapsed && row.waiting > 0 { format!(" ?{}", row.waiting) } else { String::new() };
+                let room = w.saturating_sub(2 + 2 + str_width(&count) + str_width(&wait)).max(4);
+                spans.push(Span::styled(arrow, dim()));
+                spans.push(Span::styled(truncate_left(&home_short(row.cwd), room), strong(Style::new().fg(Color::Blue))));
+                spans.push(Span::styled(count, dim()));
+                spans.push(Span::styled(wait, Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD)));
+            }
+            Some(i) => {
+                let (mark, mark_style) = state_mark(i);
+                let current = i.session_id == s.session_id;
+                let name_style = if picked {
+                    Style::new().fg(Color::Green)
+                } else if current {
+                    Style::new().fg(Color::Cyan)
+                } else {
+                    Style::new()
+                };
+                let room = w.saturating_sub(2 + 2 + 3).max(4);
+                spans.push(Span::raw("  "));
+                spans.push(Span::styled(format!("{mark:<3}"), mark_style));
+                spans.push(Span::styled(truncate(&crate::sessions::label(i), room), strong(name_style)));
+            }
+        }
+        lines.push(Line::from(spans));
+    }
+    let (title, border) = match select {
+        Some((n, _)) => (format!(" 고르기 {n}개 "), Style::new().fg(Color::Green).add_modifier(Modifier::BOLD)),
+        None => (format!(" 세션 {}개 ", s.sessions.list.len()), if focused { Style::new().fg(Color::Cyan) } else { dim() }),
+    };
+    let mut panel = Panel::bordered().title(title).border_style(border);
+    if select.is_some() {
+        // 고르기 중에는 쓸 키를 아래 테두리에 (지금 키맵에서 찾는다)
+        let hint: Vec<String> = [(Action::TreeOpen, "고르기/풀기"), (Action::TreeDelete, "지우기"), (Action::TreeCancel, "그만")]
+            .iter()
+            .filter_map(|(a, v)| s.key_name(*a).map(|k| format!("{k} {v}")))
+            .collect();
+        if !hint.is_empty() {
+            panel = panel.title_bottom(Line::styled(truncate(&format!(" {} ", hint.join(" · ")), w), Style::new().fg(Color::Green)));
+        }
+    }
+    s.tree.top = top;
+    f.render_widget(Paragraph::new(lines).block(panel), area);
 }
 
 /// "12초", "3분 5초"
@@ -351,18 +468,6 @@ fn session_line(i: &porchr_proto::SessionInfo, current: bool, selected: bool, wi
         spans.push(Span::styled(truncate(&tail, left), dim()));
     }
     Line::from(spans)
-}
-
-/// 곁 창: 세션 목록 (답 대기 → 턴 도는 중 → 최근)
-fn draw_side(f: &mut Frame, area: Rect, s: &UiState) {
-    let title = match s.key_name(crate::keymap::Action::SessionPick) {
-        Some(k) => format!(" 세션 ({k} 고르기) "),
-        None => " 세션 ".into(),
-    };
-    let panel = Panel::bordered().title(title).border_style(dim());
-    let w = area.width.saturating_sub(2) as usize;
-    let lines: Vec<Line> = s.sessions.ordered().into_iter().map(|i| session_line(i, i.session_id == s.session_id, false, w, false)).collect();
-    f.render_widget(Paragraph::new(lines).block(panel), area);
 }
 
 /// 세션 고르기 창 (가운데 오버레이)
@@ -821,7 +926,7 @@ fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
                     (3, "Ctrl+X 멈추기"),
                     (6, "Ctrl+O 세션"),
                     (7, "Ctrl+N 새 세션"),
-                    (8, "Ctrl+T 곁 창"),
+                    (8, "Ctrl+T 세션 트리"),
                     (1, "Ctrl+Q 나가기"),
                 ],
                 Focus::Transcript => &[
@@ -833,6 +938,7 @@ fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
                     (1, "Ctrl+Q 나가기"),
                 ],
                 Focus::Permission => &[(0, "↑↓ 고르기"), (0, "Enter 확정"), (1, "Esc 나가기"), (1, "Tab 다른 곳으로"), (2, "Ctrl+X 멈추기")],
+                Focus::Tree => &[(0, "↑↓ 고르기"), (0, "Enter 열기"), (2, "Del 지우기"), (1, "Esc 입력창"), (3, "Ctrl+T 닫기"), (1, "Ctrl+Q 나가기")],
             };
             Line::styled(fit_hints(items, area.width as usize), dim())
         }
@@ -1320,21 +1426,58 @@ mod tests {
         let k = |c| ratatui::crossterm::event::KeyEvent::new(c, ratatui::crossterm::event::KeyModifiers::NONE);
         assert_eq!(s.picker_key(&k(ratatui::crossterm::event::KeyCode::Enter)), Some(vec![crate::state::Effect::SwitchSession("bbbbbbbb-2".into())]));
         assert!(s.picker.is_none(), "고르면 닫힌다");
-        // 곁 창: 넓으면 펴고, 좁으면 고르기 창
-        s.handle(crate::keymap::Action::SideToggle);
+    }
+
+    #[test]
+    fn session_tree_docked_floating_select_and_confirm() {
+        use crate::keymap::Action;
+        let mut s = state_with("multiturn", false);
+        with_sessions(&mut s);
+        // 넓으면 왼쪽에 붙는다: 화면 맨 위부터 맨 아래까지, 머리줄은 오른쪽 칸 안
+        s.handle(Action::TreeToggle);
+        assert_eq!(s.focus, Focus::Tree);
         let scr = screen(&mut s, 120, 20);
-        assert!(scr.contains("세션 (Ctrl+O 고르기)") && scr.contains("다른 일"), "{scr}");
         let lines: Vec<&str> = scr.lines().collect();
-        assert!(lines[0].starts_with("┌ 세션 (Ctrl+O 고르기)"), "곁 창은 왼쪽, 화면 맨 위부터
-{scr}");
-        assert!(lines[19].starts_with("└"), "화면 맨 아래까지
-{scr}");
-        assert!(lines[0].contains("porchr · 9da9b80e"), "머리줄은 오른쪽 칸 안
-{scr}");
-        s.handle(crate::keymap::Action::SideToggle);
+        assert!(lines[0].starts_with("┌ 세션 3개"), "트리는 왼쪽, 화면 맨 위부터\n{scr}");
+        assert!(lines[19].starts_with("└"), "화면 맨 아래까지\n{scr}");
+        assert!(lines[0].contains("porchr · 9da9b80e"), "머리줄은 오른쪽 칸 안\n{scr}");
+        assert!(lines[1].starts_with("│  ▾ /w (3)"), "폴더 줄\n{scr}");
+        assert!(lines[2].starts_with("│    ▶  세션 cccccccc-3"), "폴더 안은 최근에 만든 것이 위\n{scr}");
+        assert!(lines[3].starts_with("│    ?1 다른 일"), "답 대기 표시\n{scr}");
+        assert!(lines[4].starts_with("│❯   ·  지금 세션 이름"), "커서는 지금 세션\n{scr}");
+        for line in scr.lines() {
+            assert!(UnicodeWidthStr::width(line) <= 120, "넘친 줄: {line}");
+        }
+        // 여러 개 고르기: 제목과 아래 테두리의 키
+        s.key_names.insert(Action::TreeOpen, "Enter".into());
+        s.key_names.insert(Action::TreeDelete, "d".into());
+        s.handle(Action::TreeSelect);
+        s.handle(Action::TreeUp);
+        let scr = screen(&mut s, 120, 20);
+        let lines: Vec<&str> = scr.lines().collect();
+        assert!(lines[0].starts_with("┌ 고르기 2개"), "{scr}");
+        assert!(lines[3].starts_with("│❯●  ?1 다른 일") && lines[4].starts_with("│ ●  ·  지금 세션 이름"), "{scr}");
+        assert!(lines[19].starts_with("└ Enter 고르기/풀기 · d 지우기"), "{scr}");
+        // 지우기 확인 창
+        assert_eq!(s.handle(Action::TreeDelete), None);
+        let scr = screen(&mut s, 120, 20);
+        assert!(scr.contains("세션 2개 지우기") && scr.contains("· 다른 일") && scr.contains("· 지금 세션 이름 (지금 세션)"), "{scr}");
+        assert!(scr.contains("y·Enter 지우기 · n·Esc 그만두기"), "{scr}");
+        let k = |c| ratatui::crossterm::event::KeyEvent::new(c, ratatui::crossterm::event::KeyModifiers::NONE);
+        assert_eq!(s.overlay_key(&k(ratatui::crossterm::event::KeyCode::Esc)), Some(vec![]));
+        assert!(s.confirm.is_none() && s.tree.select.is_some(), "그만두면 고른 것은 그대로");
+        s.handle(Action::TreeCancel);
+        // 좁으면 떠 있는 창: 트리에 있을 때만 보이고, 나가면 닫힌다
+        s.handle(Action::TreeToggle);
+        assert!(!s.tree.open);
         screen(&mut s, 80, 20);
-        s.handle(crate::keymap::Action::SideToggle);
-        assert!(!s.side_open && s.picker.is_some(), "80칸이면 곁 창 대신 고르기 창");
+        s.handle(Action::TreeToggle);
+        let scr = screen(&mut s, 80, 20);
+        assert!(scr.lines().next().unwrap().starts_with("┌ 세션 3개"), "{scr}");
+        assert!(scr.lines().nth(1).unwrap().contains("│  ▾ /w (3)"), "{scr}");
+        assert_eq!(s.handle(Action::WindowRight), None);
+        assert!(!s.tree.open && s.focus != Focus::Tree, "떠 있는 트리는 나가면 닫힌다");
+        assert!(!screen(&mut s, 80, 20).contains("세션 3개"));
     }
 
     #[test]

@@ -5,7 +5,8 @@
 # 확인: S1·S2(UI로), S3(답 창: ↑↓·숫자·Enter, 거절 이유, 글자+Enter 막기), 질문(AskUserQuestion), 계획 승인(ExitPlanMode),
 #       사용자 tmux와 비슷한 설정의 tmux에서 답 창 키(↑↓·Ctrl+N/P·숫자·Enter·Esc, p1-plan 6장), S4(Ctrl+X), S5(UI를 껐다 켜도 기록과 에이전트가 남음), Ctrl+C는 입력만 지움, 블록 이동, 새 세션,
 #       코어가 다시 뜨면 저절로 다시 붙기, Ctrl+R, 턴 도중 코어가 죽었을 때, S8(porchr-nvim), S9(한글 자모),
-#       플러그인 찾기(설치된 기본 플러그인, --no-plugins, [ui] plugins, API 버전이 다른 플러그인, --plugin)
+#       플러그인 찾기(설치된 기본 플러그인, --no-plugins, [ui] plugins, API 버전이 다른 플러그인, --plugin),
+#       창 이동(is_vim 흉내), 입력창 숨기기, 세션 트리(묶음 C: 트리 키, 지우기 확인 창, 다른 곳에서 지운 세션, 좁은 화면)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -213,16 +214,18 @@ text "A 세션"; wait_for "❯ ·  A 세션 작업" || fail "이름으로 걸러
 keys Enter
 wait_for "porchr · ${SA:0:8} A 세션" || fail "Enter로 그 세션으로 바꿔야 한다"
 pass "여러 세션: 다른 세션 답 대기 표시 → Ctrl+G로 가서 답하기, Ctrl+O 고르기 창에서 이름으로 거르기"
-keys C-t; wait_for "세션 (Ctrl+O 고르기)" || fail "100칸이면 Ctrl+T로 곁 창을 편다"
-has "B 세션 작업" || fail "곁 창에 다른 세션이 보여야 한다"
+keys C-t; wait_for "^┌ 세션 [0-9]*개" || fail "100칸이면 Ctrl+T로 세션 트리를 왼쪽 위 끝에 편다"
+has "B 세션 작업" || fail "트리에 다른 세션이 보여야 한다"
+keys Up; keys Enter; wait_for "porchr · ${SB:0:8}" || fail "내장 키맵: 트리에서 ↑ Enter로 그 세션으로 (B는 A 뒤에 만들어서 위)"
 keys C-t; sleep 0.3
-has "세션 (Ctrl+O 고르기)" && fail "Ctrl+T로 곁 창을 접는다"
+has "┌ 세션 [0-9]*개" && fail "Enter 뒤에는 대화 쪽에 있다. 열린 트리를 Ctrl+T로 닫는다"
 "${TM[@]}" resize-window -t ui -x 80 -y 34 >/dev/null 2>&1
-keys C-t; wait_for "화면이 좁아서(80칸)" || fail "80칸이면 곁 창 대신 고르기 창 (알림 창에 이유)"
-has "세션 고르기 (" || fail "고르기 창이 떠야 한다"
-keys Escape
+keys C-t; wait_for "^┌ 세션 [0-9]*개" || fail "80칸이면 트리는 떠 있는 창으로"
+keys Down; keys Enter; wait_for "porchr · ${SA:0:8}" || fail "떠 있는 트리에서 ↓ Enter로 A로 돌아간다"
+sleep 0.3
+has "┌ 세션 [0-9]*개" && fail "떠 있는 트리는 세션을 열면(나가면) 닫힌다"
 "${TM[@]}" resize-window -t ui -x 100 -y 34 >/dev/null 2>&1
-pass "곁 창: Ctrl+T (100칸 이상), 좁으면 고르기 창"
+pass "세션 트리 (내장 키맵): Ctrl+T, ↑ Enter로 바꾸기, 좁으면 떠 있는 창"
 # 벨: UI 창이 뒤에 있을 때 그 세션에 권한 요청이 오면 tmux 창에 벨 표시가 붙는다 (p1-plan 6장 단계 3)
 "${TM[@]}" new-window -d -t ui:1 "sleep 60"
 "${TM[@]}" select-window -t ui:1
@@ -504,5 +507,60 @@ has "┌ 입력" && fail "[ui] input = \"hide\"면 입력창 없이 시작한다
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 rm "$PORCHR_CONFIG"
 pass "입력창 숨기기: --input hide, [ui] input = \"hide\""
+
+# --- 세션 트리 (묶음 C): Space e, 트리 안 키(j k gg G Enter a d V), Ctrl+h로 들어가기, 지우기 확인 창, 다른 곳에서 지운 지금 세션, 좁은 화면 ---
+"$BIN" stop > /dev/null
+# 앞 구역의 세션이 섞이지 않게 상태 폴더를 따로 쓴다
+export PORCHR_STATE_DIR="$TMP/state-tree"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+mkdir -p "$SANDBOX/other"
+T1="$("$BIN" new --cwd "$SANDBOX")"
+T2="$("$BIN" new --cwd "$SANDBOX")"
+T3="$("$BIN" new --cwd "$SANDBOX/other")"
+"$BIN" prompt "$T1" "첫째 세션" --wait > /dev/null
+"$BIN" prompt "$T2" "둘째 세션" --wait > /dev/null
+"$BIN" prompt "$T3" "셋째 세션" --wait > /dev/null
+ui "$T1" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+keys Space; text "e"; wait_for "┌ 세션 3개" || fail "Space e로 세션 트리 (왼쪽 위 끝)"
+has "│❯   ·  첫째 세션" || fail "커서는 지금 세션"
+has "│  ▾ .*sandbox (2)" || fail "폴더마다 묶는다"
+has "│  ▾ .*sandbox/other (1)" || fail "다른 폴더"
+text "k"; wait_for "│❯   ·  둘째 세션" || fail "트리에서 k는 위 줄 (최근에 만든 것이 위)"
+keys Enter; wait_for "porchr · ${T2:0:8}" || fail "Enter로 그 세션으로"
+has "┌ 세션 3개" || fail "트리는 열린 채"
+keys C-h; text "G"; wait_for "│❯   ·  셋째 세션" || fail "Ctrl+h로 트리에 들어가서 G로 맨 아래"
+text "a"; wait_for "┌ 세션 4개" || fail "a로 커서 폴더에 새 세션"
+has "│  ▾ .*sandbox/other (2)" || fail "새 세션은 커서가 있던 폴더(other)에"
+NEW="$("$BIN" ls | grep -v -e "$T1" -e "$T2" -e "$T3" | grep sandbox/other | cut -d' ' -f1)"
+[ -n "$NEW" ] || fail "새 세션이 코어 목록에 있어야 한다: $("$BIN" ls)"
+wait_for "porchr · ${NEW:0:8}" || fail "새 세션으로 간다"
+text "d"; wait_for "세션 1개 지우기" || fail "d로 확인 창"
+has "· 셋째 세션" || fail "확인 창에 지울 세션 이름"
+text "n"; sleep 0.2
+has "세션 1개 지우기" && fail "n으로 그만둔다"
+text "d"; wait_for "세션 1개 지우기"; text "y"
+wait_for "세션 1개를 휴지통으로 옮겼다" || fail "y로 지운다"
+[ -d "$PORCHR_STATE_DIR/trash/$T3" ] || fail "휴지통에 옮겨야 한다"
+"$BIN" ls | grep -q "$T3" && fail "코어 목록에서 빠져야 한다"
+text "ggVjj"; wait_for "┌ 고르기 2개" || fail "V로 범위를 고른다 (폴더 줄은 빼고)"
+text "d"; wait_for "세션 2개 지우기" || fail "고른 것을 지우는 확인 창"
+keys Enter; wait_for "세션 2개를 휴지통으로 옮겼다" || fail "Enter도 예"
+[ -d "$PORCHR_STATE_DIR/trash/$T1" ] && [ -d "$PORCHR_STATE_DIR/trash/$T2" ] || fail "둘 다 휴지통에"
+wait_for "┌ 세션 1개" || fail "트리에 하나만 남는다"
+pass "세션 트리: Space e, k/G, Enter로 바꾸기, Ctrl+h, a 새 세션(커서 폴더), d·n·y, V 여러 개 지우기(Enter 확인)"
+"$BIN" rm "$NEW" > /dev/null || fail "porchr rm이 돼야 한다"
+wait_for "다른 곳에서 지워져서" || fail "보던 세션이 다른 곳에서 지워지면 알린다"
+wait_for "┌ 세션 1개" || fail "남은 세션이 없으면 같은 폴더에 새 세션을 만든다"
+"$BIN" ls | grep -q "sandbox/other" || fail "새 세션은 지운 세션의 폴더에"
+pass "보던 세션을 다른 곳(porchr rm)에서 지우면 다른 세션으로 (남은 게 없으면 새 세션)"
+"${TM[@]}" resize-window -t ui -x 80 -y 30; sleep 0.3
+keys Escape; keys C-l; sleep 0.2
+has "┌ 세션" && fail "좁으면 트리에서 나갈 때 떠 있는 트리를 닫는다"
+keys Space; text "e"; wait_for "┌ 세션 1개" || fail "좁은 화면에서도 Space e로 (떠 있는) 트리"
+keys C-l; sleep 0.3
+has "┌ 세션" && fail "떠 있는 트리는 나가면 닫힌다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+pass "좁은 화면(80칸): 트리는 떠 있는 창, 나가면 닫힌다"
 
 echo "PASS"

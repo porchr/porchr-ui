@@ -14,6 +14,7 @@ mod model;
 mod overlay;
 mod plugin;
 mod sessions;
+mod tree;
 mod state;
 mod ui_config;
 mod view;

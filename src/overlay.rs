@@ -1,9 +1,42 @@
 //! 떠 있는 창의 내용 (그리기는 view.rs):
 //! - 목록 창: 키맵 목록(`keymap.list`), 지난 알림(`notify.history`). 고르기 창과 같은 모양이고 글로 거른다
 //! - which-key 창: 여러 키 묶음의 앞 키(leader 등)를 누르고 `timeoutlen`이 지나면 다음에 누를 수 있는 키를 보여 준다 (plugin.rs가 채운다)
+//! - 확인 창: 되돌리기 어려운 일(세션 지우기) 앞에서 묻는다. `y`·Enter 예, `n`·Esc·`q` 아니오 (`ui-overhaul.md` 12장 4번)
 
 use crate::sessions::{Picker, PickerOutcome};
-use ratatui::crossterm::event::KeyEvent;
+use crate::state::Effect;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+/// 확인 창
+#[derive(Debug, Clone, PartialEq)]
+pub struct Confirm {
+    pub title: String,
+    pub lines: Vec<String>,
+    /// 예를 고르면 할 일
+    pub yes: Vec<Effect>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum ConfirmOutcome {
+    Yes,
+    No,
+    /// 다른 키: 창은 그대로 (모든 키를 먼저 받는다)
+    Wait,
+}
+
+impl Confirm {
+    /// 한글 상태의 ㅛ·ㅜ도 y·n으로 받는다
+    pub fn key(key: &KeyEvent) -> ConfirmOutcome {
+        if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+            return ConfirmOutcome::Wait;
+        }
+        match key.code {
+            KeyCode::Enter | KeyCode::Char('y' | 'Y' | 'ㅛ') => ConfirmOutcome::Yes,
+            KeyCode::Esc | KeyCode::Char('n' | 'N' | 'ㅜ' | 'q' | 'ㅂ') => ConfirmOutcome::No,
+            _ => ConfirmOutcome::Wait,
+        }
+    }
+}
 
 /// 목록 창의 한 줄. 마지막 칸은 폭이 모자라면 다음 줄로 감싼다
 #[derive(Debug, Clone, PartialEq)]

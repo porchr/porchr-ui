@@ -9,8 +9,8 @@ use porchr_client::mux::MuxClient;
 use porchr_client::paths::Paths;
 use porchr_client::Compat;
 use porchr_proto::rpc::{
-    method, notify, CreateParams, CreateResult, ElicitationRespondParams, Notification, PermissionRespondParams, PromptParams,
-    SessionRef, SubscribeParams, SubscribeResult,
+    method, notify, CreateParams, CreateResult, DeleteResult, ElicitationRespondParams, Notification, PermissionRespondParams,
+    PromptParams, SessionRef, SessionRemoved, SubscribeParams, SubscribeResult,
 };
 use porchr_proto::{RawEvent, SessionInfo};
 use serde_json::json;
@@ -97,7 +97,7 @@ impl App {
     pub fn prepare_draw(&mut self) {
         if let Some(p) = self.plugin.as_mut() {
             self.state.agentline = p.agentline(&mut self.state);
-            self.state.hints = Some(p.hints());
+            self.state.hints = Some(p.hints(self.state.focus));
         }
     }
 
@@ -183,6 +183,15 @@ impl App {
     /// 코어 알림. 플러그인의 이벤트 함수가 동작을 부르면 그 일을 돌려준다.
     /// 이벤트는 RawEvent로 받는다: 모르는 종류(더 새 코어)도 seq는 기억하고 플러그인에는 넘긴다 (ADR-0012)
     pub fn on_notification(&mut self, n: Notification) -> Vec<Effect> {
+        if n.method == notify::SESSIONS_REMOVED {
+            let Ok(r) = serde_json::from_value::<SessionRemoved>(n.params) else { return vec![] };
+            self.state.remove_session(&r.session_id);
+            if r.session_id == self.state.session_id {
+                // 다른 곳(다른 UI, porchr rm)에서 지웠다. 이 UI가 지웠으면 이미 다른 세션으로 옮겨 있다
+                return vec![Effect::LeaveRemoved];
+            }
+            return vec![];
+        }
         if n.method == notify::SESSIONS_CHANGED {
             if let Ok(info) = serde_json::from_value::<SessionInfo>(n.params) {
                 for w in self.state.sessions.update(info) {
@@ -270,9 +279,17 @@ impl App {
                 Ok(_) => self.state.notify("멈추라고 보냈다"),
                 Err(e) => self.state.notify(format!("멈추지 못했다: {e:#}")),
             },
-            Effect::NewSession => {
-                if let Err(e) = self.switch_to_new_session().await {
+            Effect::NewSession(cwd) => {
+                if let Err(e) = self.switch_to_new_session(cwd).await {
                     self.state.notify(format!("새 세션을 만들지 못했다: {e:#}"));
+                }
+            }
+            Effect::DeleteSessions(ids) => self.delete_sessions(ids).await,
+            Effect::LeaveRemoved => {
+                let old = short_id(&self.state.session_id);
+                match self.leave_removed().await {
+                    Ok(to) => self.state.notify(format!("보던 세션 {old}이 다른 곳에서 지워져서 {to}(으)로 옮겼다")),
+                    Err(e) => self.state.notify(format!("보던 세션 {old}이 지워졌는데 다른 세션으로 옮기지 못했다: {e:#}")),
                 }
             }
             Effect::SwitchSession(id) => {
@@ -285,12 +302,62 @@ impl App {
         Flow::Continue
     }
 
-    async fn switch_to_new_session(&mut self) -> Result<()> {
+    async fn switch_to_new_session(&mut self, cwd: Option<String>) -> Result<()> {
         let old = self.state.session_id.clone();
-        let id = Self::create(&self.client, &self.state.cwd, self.new_session_mode.clone()).await?;
+        let cwd = cwd.unwrap_or_else(|| self.state.cwd.clone());
+        let id = Self::create(&self.client, &cwd, self.new_session_mode.clone()).await?;
         self.attach(&id).await?;
         self.state.notify(format!("새 세션 {} (이전 세션 {}은 그대로 남는다)", short_id(&id), short_id(&old)));
         Ok(())
+    }
+
+    /// 세션들을 지운다 (확인 창에서 예). 지금 세션이 들어 있으면 다른 세션으로 간다
+    async fn delete_sessions(&mut self, ids: Vec<String>) {
+        let mut done = 0;
+        let mut errors = vec![];
+        let mut trash = None;
+        let mut current_gone = false;
+        for id in ids {
+            match self.client.call_as::<_, DeleteResult>(method::SESSION_DELETE, SessionRef { session_id: id.clone() }).await {
+                Ok(r) => {
+                    done += 1;
+                    current_gone |= r.session_id == self.state.session_id;
+                    self.state.remove_session(&r.session_id);
+                    trash = std::path::Path::new(&r.trash_path).parent().map(|p| p.display().to_string());
+                }
+                Err(e) => errors.push(format!("{}: {e:#}", short_id(&id))),
+            }
+        }
+        let mut msg = match (done, trash) {
+            (0, _) => String::new(),
+            (n, Some(t)) => format!("세션 {n}개를 휴지통으로 옮겼다 ({t})"),
+            (n, None) => format!("세션 {n}개를 지웠다"),
+        };
+        if current_gone {
+            match self.leave_removed().await {
+                Ok(to) => msg.push_str(&format!(" · 지금 세션을 지워서 {to}(으)로 옮겼다")),
+                Err(e) => msg.push_str(&format!(" · 다른 세션으로 옮기지 못했다: {e:#}")),
+            }
+        }
+        if !errors.is_empty() {
+            // 옛 코어는 session.delete를 모른다 ("모르는 메서드")
+            msg = format!("{msg}{}지우지 못했다: {}", if msg.is_empty() { "" } else { " · " }, errors.join(", "));
+        }
+        self.state.notify(msg);
+    }
+
+    /// 지금 세션이 지워졌다: 바로 전 세션 → 가장 최근 세션 → 같은 폴더에 새 세션 (12장 6번). 돌려주는 값: 간 세션 이름
+    async fn leave_removed(&mut self) -> Result<String> {
+        let gone = self.state.session_id.clone();
+        let id = match self.state.next_after_removal() {
+            Some(id) => id,
+            None => Self::create(&self.client, &self.state.cwd, self.new_session_mode.clone()).await?,
+        };
+        self.attach(&id).await?;
+        if self.state.prev_session.as_deref() == Some(gone.as_str()) {
+            self.state.prev_session = None;
+        }
+        Ok(self.state.sessions.get(&id).map(crate::sessions::label).unwrap_or_else(|| format!("새 세션 {}", short_id(&id))))
     }
 
     /// 다른 세션으로 바꾼다 (고르기 창, 답 대기 세션으로 이동). 이전 세션의 에이전트는 그대로 돈다

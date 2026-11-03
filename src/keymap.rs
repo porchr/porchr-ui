@@ -7,6 +7,7 @@
 //! (ADR-0015). 플러그인은 normal 계열 모드에 Ctrl+h/j/k/l을 묶는다 (ADR-0017, 사용자 tmux `is_vim`에 porchr-ui).
 //! 입력창의 Ctrl+J(줄바꿈)는 사용자 tmux에서는 오지 않지만 Alt+Enter·Shift+Enter가 있다.
 //! 답 창(권한 요청·질문)의 키는 ask.rs가 플러그인 키맵보다 먼저 받는다. 여기 `Focus::Permission`은 답 창이 쓰지 않은 키다.
+//! 세션 트리(`Focus::Tree`, 묶음 C)의 내장 키는 ↑↓ Home End Enter Del Esc뿐이다 (여러 개 고르기는 플러그인 키맵으로).
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -15,6 +16,34 @@ pub enum Focus {
     Input,
     Transcript,
     Permission,
+    /// 세션 트리 (왼쪽, 묶음 C)
+    Tree,
+}
+
+impl Focus {
+    /// 플러그인 API에서 쓰는 이름 (`porchr.state().focus`, 창 전용 키맵의 `win`)
+    pub fn name(self) -> &'static str {
+        match self {
+            Focus::Input => "input",
+            Focus::Transcript => "transcript",
+            Focus::Permission => "permission",
+            Focus::Tree => "tree",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Focus> {
+        [Focus::Input, Focus::Transcript, Focus::Permission, Focus::Tree].into_iter().find(|f| f.name() == name)
+    }
+
+    /// 키맵 목록에 보일 이름
+    pub fn label(self) -> &'static str {
+        match self {
+            Focus::Input => "입력창",
+            Focus::Transcript => "대화 창",
+            Focus::Permission => "답 창",
+            Focus::Tree => "트리",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -45,7 +74,17 @@ pub enum Action {
     PermissionDeny,
     AskFocus,
     SessionPick,
-    SideToggle,
+    TreeToggle,
+    TreeDown,
+    TreeUp,
+    TreeFirst,
+    TreeLast,
+    TreeOpen,
+    TreeNew,
+    TreeDelete,
+    TreeSelect,
+    TreeCancel,
+    SessionDelete,
     SessionNextWaiting,
     SessionPrev,
     SessionNext,
@@ -92,7 +131,17 @@ impl Action {
         Action::PermissionDeny,
         Action::AskFocus,
         Action::SessionPick,
-        Action::SideToggle,
+        Action::TreeToggle,
+        Action::TreeDown,
+        Action::TreeUp,
+        Action::TreeFirst,
+        Action::TreeLast,
+        Action::TreeOpen,
+        Action::TreeNew,
+        Action::TreeDelete,
+        Action::TreeSelect,
+        Action::TreeCancel,
+        Action::SessionDelete,
         Action::SessionNextWaiting,
         Action::SessionPrev,
         Action::SessionNext,
@@ -139,7 +188,17 @@ impl Action {
             Action::PermissionDeny => "permission.deny",
             Action::AskFocus => "ask.focus",
             Action::SessionPick => "session.pick",
-            Action::SideToggle => "side.toggle",
+            Action::TreeToggle => "tree.toggle",
+            Action::TreeDown => "tree.down",
+            Action::TreeUp => "tree.up",
+            Action::TreeFirst => "tree.first",
+            Action::TreeLast => "tree.last",
+            Action::TreeOpen => "tree.open",
+            Action::TreeNew => "tree.new",
+            Action::TreeDelete => "tree.delete",
+            Action::TreeSelect => "tree.select",
+            Action::TreeCancel => "tree.cancel",
+            Action::SessionDelete => "session.delete",
             Action::SessionNextWaiting => "session.next_waiting",
             Action::SessionPrev => "session.prev",
             Action::SessionNext => "session.next",
@@ -192,7 +251,17 @@ impl Action {
             Action::PermissionDeny => "거절",
             Action::AskFocus => "답 창으로",
             Action::SessionPick => "세션 고르기",
-            Action::SideToggle => "곁 창",
+            Action::TreeToggle => "세션 트리",
+            Action::TreeDown => "아래",
+            Action::TreeUp => "위",
+            Action::TreeFirst => "맨 위",
+            Action::TreeLast => "맨 아래",
+            Action::TreeOpen => "열기 · 폴더 접기/펴기",
+            Action::TreeNew => "새 세션 (이 폴더)",
+            Action::TreeDelete => "지우기",
+            Action::TreeSelect => "여러 개 고르기",
+            Action::TreeCancel => "고르기 그만",
+            Action::SessionDelete => "세션 지우기",
             Action::SessionNextWaiting => "답 대기 세션으로",
             Action::SessionPrev => "이전 세션",
             Action::SessionNext => "다음 세션",
@@ -220,7 +289,7 @@ pub const BUILTIN: &[(&str, &str, Action)] = &[
     ("어디서나", "Ctrl+N", Action::NewSession),
     ("어디서나", "Ctrl+R", Action::Reconnect),
     ("어디서나", "Ctrl+O", Action::SessionPick),
-    ("어디서나", "Ctrl+T", Action::SideToggle),
+    ("어디서나", "Ctrl+T", Action::TreeToggle),
     ("어디서나", "Ctrl+G", Action::SessionNextWaiting),
     ("어디서나", "Ctrl+C", Action::ClearInput),
     ("어디서나", "Tab", Action::FocusNext),
@@ -251,6 +320,13 @@ pub const BUILTIN: &[(&str, &str, Action)] = &[
     ("대화 창", "Enter", Action::BlockToggle),
     ("대화 창", "Space", Action::BlockToggle),
     ("대화 창", "Esc", Action::FocusInput),
+    ("트리", "↑", Action::TreeUp),
+    ("트리", "↓", Action::TreeDown),
+    ("트리", "Home", Action::TreeFirst),
+    ("트리", "End", Action::TreeLast),
+    ("트리", "Enter", Action::TreeOpen),
+    ("트리", "Del", Action::TreeDelete),
+    ("트리", "Esc", Action::FocusInput),
 ];
 
 /// 안내 문구에 쓰는 내장 키 이름: "Ctrl+X" (전역 키만, 처음 것)
@@ -288,7 +364,7 @@ pub fn default_key(focus: Focus, key: &KeyEvent, global: bool) -> KeyResult {
             K::Char('n') if ctrl => return A(Action::NewSession),
             K::Char('r') if ctrl => return A(Action::Reconnect),
             K::Char('o') if ctrl => return A(Action::SessionPick),
-            K::Char('t') if ctrl => return A(Action::SideToggle),
+            K::Char('t') if ctrl => return A(Action::TreeToggle),
             K::Char('g') if ctrl => return A(Action::SessionNextWaiting),
             K::Char('c') if ctrl => return A(Action::ClearInput),
             K::Tab => return A(Action::FocusNext),
@@ -327,6 +403,17 @@ pub fn default_key(focus: Focus, key: &KeyEvent, global: bool) -> KeyResult {
             K::PageUp => A(Action::BlockPageUp),
             K::PageDown => A(Action::BlockPageDown),
             K::Enter | K::Char(' ') => A(Action::BlockToggle),
+            K::Esc => A(Action::FocusInput),
+            _ => KeyResult::None,
+        },
+        Focus::Tree if !global => KeyResult::None,
+        Focus::Tree => match key.code {
+            K::Up => A(Action::TreeUp),
+            K::Down => A(Action::TreeDown),
+            K::Home => A(Action::TreeFirst),
+            K::End => A(Action::TreeLast),
+            K::Enter => A(Action::TreeOpen),
+            K::Delete => A(Action::TreeDelete),
             K::Esc => A(Action::FocusInput),
             _ => KeyResult::None,
         },

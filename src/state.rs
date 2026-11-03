@@ -5,8 +5,9 @@ use crate::ask::{AskState, Outcome, SETTLE};
 use crate::input::TextInput;
 use crate::keymap::{default_key, Action, Focus, KeyResult};
 use crate::model::{Ask, Transcript};
-use crate::overlay::{ListRow, ListView, WhichKey};
+use crate::overlay::{Confirm, ConfirmOutcome, ListRow, ListView, WhichKey};
 use crate::sessions::{Picker, PickerOutcome, Sessions};
+use crate::tree::{Tree, TreeOut};
 use porchr_proto::{ElicitationAction, ElicitationValue, PermissionOptionKind, RawEvent};
 use ratatui::crossterm::event::KeyEvent;
 use std::collections::{BTreeMap, HashMap};
@@ -34,9 +35,14 @@ pub enum Effect {
     /// 에이전트의 질문에 답한다
     RespondQuestion { request_id: String, action: ElicitationAction, content: BTreeMap<String, ElicitationValue> },
     Cancel,
-    NewSession,
+    /// 새 세션을 만들고 그리로 간다. 폴더가 없으면 지금 세션의 폴더
+    NewSession(Option<String>),
     /// 다른 세션으로 바꾼다 (고르기 창, 답 대기 세션으로 이동)
     SwitchSession(String),
+    /// 세션들을 지운다 (`session.delete`). 지금 세션이 들어 있으면 다른 세션으로 간다
+    DeleteSessions(Vec<String>),
+    /// 지금 보던 세션이 (다른 곳에서) 지워졌다: 바로 전 세션 → 가장 최근 세션 → 새 세션으로 간다
+    LeaveRemoved,
     /// 코어가 없으면 띄우고 다시 붙는다
     Reconnect,
     /// porchr-ui 가장자리에서 더 가면 tmux 패인으로 (`tmux select-pane -L/-D/-U/-R`, ADR-0017)
@@ -77,8 +83,12 @@ pub struct UiState {
     pub sessions: Sessions,
     /// 세션 고르기 창 (열려 있으면 모든 키를 먼저 받는다)
     pub picker: Option<Picker>,
-    /// 곁 창(세션 목록)을 폈나. 폭이 좁으면 펴지 않고 고르기 창을 띄운다
-    pub side_open: bool,
+    /// 세션 트리 (왼쪽, tree.rs). 화면이 좁으면 떠 있는 창으로 뜬다
+    pub tree: Tree,
+    /// 트리에서 오른쪽(Ctrl+l)으로 나갈 때 돌아갈 창 (트리에 들어오기 전 창)
+    tree_return: Focus,
+    /// 확인 창 (열려 있으면 모든 키를 먼저 받는다)
+    pub confirm: Option<Confirm>,
     /// 마지막으로 그린 화면 폭 (view가 적는다)
     pub screen_width: u16,
     /// 그린 Markdown (블록 위치 → 글 길이, 폭, 줄). 글이 길어지거나 폭이 바뀌면 다시 그린다 (view.rs)
@@ -127,7 +137,9 @@ impl UiState {
             md_cache: Default::default(),
             sessions: Sessions::default(),
             picker: None,
-            side_open: false,
+            tree: Tree::default(),
+            tree_return: Focus::Input,
+            confirm: None,
             screen_width: u16::MAX,
             mode_label: None,
             cursor_shape: CursorShape::Default,
@@ -167,7 +179,7 @@ impl UiState {
             self.focus = Focus::Permission;
         }
         if !has_pending && self.focus == Focus::Permission {
-            self.focus = self.prev_focus;
+            self.focus = self.usable(self.prev_focus);
         }
         self.sync_ask();
         true
@@ -187,7 +199,8 @@ impl UiState {
         let mut st = UiState::new(info.session_id.clone(), info.cwd.clone(), info.permission_mode.clone());
         st.transcript.status.state = Some(info.state);
         st.sessions = std::mem::take(&mut self.sessions);
-        st.side_open = self.side_open;
+        st.tree = std::mem::take(&mut self.tree);
+        st.tree.cancel();
         st.screen_width = self.screen_width;
         st.compat = self.compat.clone();
         st.connected = self.connected;
@@ -201,12 +214,31 @@ impl UiState {
         if !st.input_shown {
             st.focus = Focus::Transcript;
         }
+        // 트리에서 ]b·지우기 등으로 바꿨으면 트리에 남는다 (Enter로 열면 tree.open이 먼저 대화 쪽으로 옮겨 둔다).
+        // 커서는 그대로 둔다: 지운 뒤에는 지운 자리 가까이에 있어야 이어서 지우기 편하다
+        if self.focus == Focus::Tree && st.tree.open {
+            st.tree_return = st.focus;
+            st.focus = Focus::Tree;
+        }
         st.prev_session = Some(self.session_id.clone()).filter(|old| *old != info.session_id).or_else(|| self.prev_session.take());
         st
     }
 
-    /// 떠 있는 창(고르기 창, 목록 창)이 열려 있으면 먼저 받는 키 (모든 키)
+    /// 떠 있는 창(확인 창, 목록 창, 고르기 창)이 열려 있으면 먼저 받는 키 (모든 키)
     pub fn overlay_key(&mut self, key: &KeyEvent) -> Option<Vec<Effect>> {
+        if self.confirm.is_some() {
+            return Some(match Confirm::key(key) {
+                ConfirmOutcome::Yes => {
+                    self.tree.cancel();
+                    self.confirm.take().map(|c| c.yes).unwrap_or_default()
+                }
+                ConfirmOutcome::No => {
+                    self.confirm = None;
+                    vec![]
+                }
+                ConfirmOutcome::Wait => vec![],
+            });
+        }
         if let Some(l) = self.list.as_mut() {
             if l.key(key) {
                 self.list = None;
@@ -251,7 +283,8 @@ impl UiState {
             Outcome::Handled => Some(vec![]),
             Outcome::Effect(e) => Some(vec![e]),
             Outcome::Leave => {
-                self.focus = if self.prev_focus == Focus::Permission { Focus::Input } else { self.prev_focus };
+                let back = if self.prev_focus == Focus::Permission { Focus::Input } else { self.prev_focus };
+                self.focus = self.usable(back);
                 Some(vec![])
             }
         }
@@ -342,7 +375,108 @@ impl UiState {
         if !self.transcript.pending.is_empty() {
             v.push(Focus::Permission);
         }
+        if self.tree.open {
+            v.push(Focus::Tree);
+        }
         v
+    }
+
+    /// 돌아가려는 창이 지금 없으면 대화 창 (트리를 닫았거나, 입력창을 껐거나, 답 창이 없어졌을 때)
+    fn usable(&self, f: Focus) -> Focus {
+        match f {
+            Focus::Tree if !self.tree.open => Focus::Transcript,
+            Focus::Input if !self.input_shown => Focus::Transcript,
+            Focus::Permission if self.transcript.pending.is_empty() => Focus::Transcript,
+            f => f,
+        }
+    }
+
+    /// 트리가 떠 있는 창인가 (화면이 좁을 때, ADR-0017)
+    pub fn tree_floating(&self) -> bool {
+        self.tree.open && self.screen_width < crate::view::SIDE_MIN_WIDTH
+    }
+
+    /// 트리를 그리나. 떠 있는 창이면 트리에 있을 때만 보인다
+    pub fn tree_visible(&self) -> bool {
+        self.tree.open && (!self.tree_floating() || self.focus == Focus::Tree)
+    }
+
+    /// 트리를 열고 지금 세션에 커서를 둔다 (neo-tree가 지금 파일을 보여 주는 것처럼)
+    pub fn open_tree(&mut self) {
+        self.tree.open = true;
+        self.tree.reveal(&self.sessions, &self.session_id);
+    }
+
+    /// 트리에서 대화 쪽(들어오기 전 창)으로 나간다
+    fn leave_tree(&mut self) {
+        let back = self.usable(if self.tree_return == Focus::Tree { Focus::Transcript } else { self.tree_return });
+        self.set_focus(back);
+    }
+
+    /// 세션이 지워졌다: 목록과 트리에서 뺀다
+    pub fn remove_session(&mut self, id: &str) {
+        self.tree.removed(&self.sessions, id);
+        self.sessions.list.retain(|i| i.session_id != id);
+        if self.prev_session.as_deref() == Some(id) {
+            self.prev_session = None;
+        }
+    }
+
+    /// 지금 세션이 지워진 뒤 갈 세션: 바로 전 세션 → 가장 최근에 움직인 세션. 없으면 None (새 세션을 만든다)
+    pub fn next_after_removal(&self) -> Option<String> {
+        let alive = |id: &str| id != self.session_id && self.sessions.get(id).is_some();
+        if let Some(p) = self.prev_session.as_deref().filter(|p| alive(p)) {
+            return Some(p.to_string());
+        }
+        self.sessions
+            .list
+            .iter()
+            .filter(|i| alive(&i.session_id))
+            .max_by_key(|i| i.updated_ts.unwrap_or(i.created_ts))
+            .map(|i| i.session_id.clone())
+    }
+
+    /// 지우기 확인 창을 띄운다
+    fn confirm_delete(&mut self, ids: Vec<String>) {
+        let names: Vec<String> = ids
+            .iter()
+            .map(|id| match self.sessions.get(id) {
+                Some(i) => {
+                    let now = if *id == self.session_id { " (지금 세션)" } else { "" };
+                    let busy = if i.state.in_turn() { " · 턴 도는 중" } else { "" };
+                    format!("{}{now}{busy}", crate::sessions::label(i))
+                }
+                None => crate::sessions::short(id),
+            })
+            .collect();
+        let mut lines: Vec<String> = names.iter().take(6).map(|n| format!("· {n}")).collect();
+        if names.len() > 6 {
+            lines.push(format!("· … 외 {}개", names.len() - 6));
+        }
+        lines.push(String::new());
+        lines.push("돌던 에이전트는 멈추고 기록은 휴지통(상태 폴더의 trash/)으로 옮긴다".into());
+        self.confirm = Some(Confirm { title: format!(" 세션 {}개 지우기 ", ids.len()), lines, yes: vec![Effect::DeleteSessions(ids)] });
+    }
+
+    /// 트리 동작의 결과
+    fn tree_out(&mut self, out: TreeOut) -> Option<Effect> {
+        match out {
+            TreeOut::None => None,
+            TreeOut::Open(id) => {
+                // 대화 쪽으로 먼저 옮겨 둔다 (neo-tree처럼 연 세션으로 간다. 트리는 열린 채, 떠 있는 창이면 닫힌다)
+                self.leave_tree();
+                (id != self.session_id).then_some(Effect::SwitchSession(id))
+            }
+            TreeOut::New(cwd) => Some(Effect::NewSession(Some(cwd))),
+            TreeOut::Delete(ids) => {
+                self.confirm_delete(ids);
+                None
+            }
+            TreeOut::Notify(m) => {
+                self.notify(m);
+                None
+            }
+        }
     }
 
     /// 입력창을 그리나. 켜 두었어도 답 창(권한 요청·질문·계획 승인)이 뜨면 숨긴다.
@@ -351,7 +485,7 @@ impl UiState {
         self.input_shown && (self.transcript.pending.is_empty() || self.focus == Focus::Input)
     }
 
-    /// 위에서 아래로 놓인 창들 (porchr-ui 안 창 이동, ADR-0017). 세션 트리(왼쪽)는 묶음 C에서 더한다
+    /// 위에서 아래로 놓인 창들 (porchr-ui 안 창 이동, ADR-0017). 세션 트리는 그 왼쪽에 위아래 끝까지 있다
     fn window_column(&self) -> Vec<Focus> {
         let mut v = vec![Focus::Transcript];
         if !self.transcript.pending.is_empty() {
@@ -365,6 +499,23 @@ impl UiState {
 
     /// Ctrl+h/j/k/l: porchr-ui 안 옆 창으로. 가장자리면 tmux 패인으로 넘긴다
     fn window_move(&mut self, a: Action) -> Option<Effect> {
+        if self.focus == Focus::Tree {
+            // 트리는 위아래 끝까지 닿아서 위·아래·왼쪽은 tmux 패인이다
+            if a == Action::WindowRight {
+                self.leave_tree();
+                return None;
+            }
+        } else if a == Action::WindowLeft && self.tree.open {
+            self.set_focus(Focus::Tree);
+            return None;
+        }
+        if self.focus == Focus::Tree {
+            return Some(Effect::TmuxPane(match a {
+                Action::WindowLeft => 'L',
+                Action::WindowDown => 'D',
+                _ => 'U',
+            }));
+        }
         let col = self.window_column();
         let i = col.iter().position(|f| *f == self.focus).unwrap_or(0);
         let target = match a {
@@ -407,6 +558,16 @@ impl UiState {
         if f == Focus::Transcript && self.focus != Focus::Transcript {
             // 대화 창에 들어오면 마지막 블록부터
             self.selected = self.transcript.items.len().saturating_sub(1);
+        }
+        if f == Focus::Tree && self.focus != Focus::Tree {
+            self.tree_return = self.focus;
+            if !self.tree.open {
+                self.open_tree();
+            }
+        }
+        if f != Focus::Tree && self.focus == Focus::Tree && self.tree_floating() {
+            // 떠 있는 트리는 나가면 닫는다 (neo-tree float와 같다)
+            self.tree.open = false;
         }
         self.focus = f;
     }
@@ -500,15 +661,50 @@ impl UiState {
             Action::SessionPick => {
                 self.picker = Some(Picker::default());
             }
-            Action::SideToggle => {
-                if !self.side_open && self.screen_width < crate::view::SIDE_MIN_WIDTH {
-                    // 좁으면 곁 창 대신 고르기 창 (ADR-0015)
-                    self.picker = Some(Picker::default());
-                    self.notify(format!("화면이 좁아서({}칸) 곁 창 대신 고르기 창을 띄웠다", self.screen_width));
+            // 열면 트리로 간다. 열려 있으면 닫는다 (neo-tree 토글). 떠 있는 트리가 숨어 있으면(다른 창에 있으면) 다시 보인다
+            Action::TreeToggle => {
+                if !self.tree.open {
+                    self.open_tree();
+                    self.set_focus(Focus::Tree);
+                } else if self.focus == Focus::Tree {
+                    self.leave_tree();
+                    self.tree.open = false;
+                } else if self.tree_floating() {
+                    self.set_focus(Focus::Tree);
                 } else {
-                    self.side_open = !self.side_open;
+                    self.tree.open = false;
                 }
             }
+            // 트리 안 동작은 트리에 있을 때만 (다른 창에서 tree.down 등을 불러도 커서가 몰래 움직이지 않게)
+            Action::TreeDown
+            | Action::TreeUp
+            | Action::TreeFirst
+            | Action::TreeLast
+            | Action::TreeOpen
+            | Action::TreeNew
+            | Action::TreeDelete
+            | Action::TreeSelect
+            | Action::TreeCancel
+                if self.focus != Focus::Tree => {}
+            Action::TreeDown => self.tree.step(&self.sessions, 1),
+            Action::TreeUp => self.tree.step(&self.sessions, -1),
+            Action::TreeFirst => self.tree.first(&self.sessions),
+            Action::TreeLast => self.tree.last(&self.sessions),
+            Action::TreeOpen => {
+                let out = self.tree.open_row(&self.sessions);
+                return self.tree_out(out);
+            }
+            Action::TreeNew => {
+                let out = self.tree.new_here(&self.sessions);
+                return self.tree_out(out);
+            }
+            Action::TreeDelete => {
+                let out = self.tree.delete(&self.sessions);
+                return self.tree_out(out);
+            }
+            Action::TreeSelect => self.tree.select(),
+            Action::TreeCancel => self.tree.cancel(),
+            Action::SessionDelete => self.confirm_delete(vec![self.session_id.clone()]),
             Action::SessionNextWaiting => match self.next_waiting() {
                 Some(id) => return Some(Effect::SwitchSession(id)),
                 None => self.notify("답을 기다리는 다른 세션이 없다"),
@@ -540,7 +736,7 @@ impl UiState {
             }
             Action::WindowLeft | Action::WindowDown | Action::WindowUp | Action::WindowRight => return self.window_move(a),
             Action::Cancel => return Some(Effect::Cancel),
-            Action::NewSession => return Some(Effect::NewSession),
+            Action::NewSession => return Some(Effect::NewSession(None)),
             Action::Reconnect => return Some(Effect::Reconnect),
             Action::Quit => return Some(Effect::Quit),
         }
@@ -648,7 +844,7 @@ mod tests {
         press(&mut s, key(KeyCode::Esc));
         assert!(s.picker.is_none());
         press(&mut s, ctrl('t'));
-        assert!(s.side_open, "Ctrl+T 곁 창");
+        assert!(s.tree.open && s.focus == Focus::Tree, "Ctrl+T 세션 트리 (열면 트리로)");
     }
 
     #[test]
@@ -731,5 +927,55 @@ mod tests {
         s.selected = tool;
         s.handle_key(&key(KeyCode::Enter));
         assert!(matches!(&s.transcript.items[tool], crate::model::Item::Tool(t) if !t.collapsed));
+    }
+
+    #[test]
+    fn where_to_go_after_the_current_session_is_removed() {
+        use crate::sessions::tests::info;
+        use porchr_proto::SessionState::Idle;
+        let mut s = fresh();
+        s.sessions.set_all(vec![info("s", Idle, 1, 1), info("old", Idle, 2, 50), info("recent", Idle, 3, 90), info("prev", Idle, 4, 10)]);
+        s.prev_session = Some("prev".into());
+        assert_eq!(s.next_after_removal().as_deref(), Some("prev"), "바로 전 세션이 먼저");
+        s.remove_session("prev");
+        assert_eq!(s.prev_session, None, "지운 세션은 바로 전 세션에서도 뺀다");
+        assert_eq!(s.next_after_removal().as_deref(), Some("recent"), "그다음은 가장 최근에 움직인 세션");
+        s.remove_session("recent");
+        s.remove_session("old");
+        assert_eq!(s.next_after_removal(), None, "남은 것이 없으면 새 세션");
+    }
+
+    #[test]
+    fn builtin_tree_keys_and_focus_returns() {
+        use crate::sessions::tests::info;
+        use porchr_proto::SessionState::Idle;
+        let mut s = fresh();
+        s.sessions.set_all(vec![info("s", Idle, 1, 1), info("t", Idle, 2, 2)]);
+        press(&mut s, ctrl('t'));
+        assert_eq!(s.focus, Focus::Tree);
+        // 줄: [/w], t, s (최근에 만든 것이 위). 커서는 지금 세션 s
+        press(&mut s, key(KeyCode::Up));
+        assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::SwitchSession("t".into())], "Enter 그 세션으로");
+        assert_eq!(s.focus, Focus::Input, "트리에 오기 전 창으로");
+        press(&mut s, key(KeyCode::BackTab));
+        assert_eq!(s.focus, Focus::Tree, "Tab 순서에 트리가 들어 있다 (입력창 → 대화 → 트리)");
+        assert!(press(&mut s, key(KeyCode::Delete)).is_empty());
+        assert!(s.confirm.is_some(), "Del은 확인 창");
+        assert!(press(&mut s, key(KeyCode::Char('ㅜ'))).is_empty() && s.confirm.is_none(), "한글 상태의 ㅜ도 아니오");
+        press(&mut s, key(KeyCode::Delete));
+        assert_eq!(press(&mut s, key(KeyCode::Char('ㅛ'))), vec![Effect::DeleteSessions(vec!["t".into()])], "ㅛ도 예");
+        press(&mut s, key(KeyCode::Esc));
+        assert_eq!(s.focus, Focus::Input, "트리의 Esc는 입력창");
+        // 답 창에서 Esc로 돌아갈 창이 트리인데 그사이 트리를 닫았으면 대화 창으로
+        assert_eq!(s.handle(Action::WindowLeft), None, "트리가 열려 있으면 왼쪽은 트리");
+        assert_eq!(s.focus, Focus::Tree);
+        up_to_first_permission(&mut s);
+        assert_eq!(s.focus, Focus::Permission);
+        s.tree.open = false;
+        press(&mut s, key(KeyCode::Esc));
+        assert_eq!(s.focus, Focus::Transcript);
+        // 트리 동작은 트리에 있을 때만
+        s.handle(Action::TreeDelete);
+        assert!(s.confirm.is_none());
     }
 }
