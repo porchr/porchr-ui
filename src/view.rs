@@ -16,63 +16,139 @@ use ratatui::widgets::{Block as Panel, Clear, Padding, Paragraph};
 use ratatui::Frame;
 
 const INPUT_MAX_LINES: usize = 6;
-/// 곁 창을 펼 수 있는 가장 좁은 화면 폭. 더 좁으면 곁 창 대신 고르기 창을 띄운다 (ADR-0015)
+/// 곁 창(세션 목록)을 펼 수 있는 가장 좁은 화면 폭. 더 좁으면 곁 창 대신 고르기 창을 띄운다 (ADR-0015)
 pub const SIDE_MIN_WIDTH: u16 = 100;
-const SIDE_WIDTH: u16 = 34;
+/// 곁 창 폭 (왼쪽, 위 끝부터 아래 끝까지. ADR-0017)
+const SIDE_WIDTH: u16 = 32;
 /// 펼친 도구 블록에서 보여 줄 결과·diff 줄 수
 const EXPANDED_MAX_LINES: usize = 30;
 
+/// 화면: [곁 창 | 머리줄 / 대화(+맨 아래 에이전트 줄) / 답 창 / 입력창 / 바닥 안내 줄]. 아래 상태줄은 없다 (ADR-0017)
 pub fn draw(f: &mut Frame, s: &mut UiState) {
-    let area = f.area();
-    s.screen_width = area.width;
+    let full = f.area();
+    s.screen_width = full.width;
+    let area = if s.side_open && full.width >= SIDE_MIN_WIDTH {
+        let [side, main] = Layout::horizontal([Constraint::Length(SIDE_WIDTH), Constraint::Min(40)]).areas(full);
+        draw_side(f, side, s);
+        main
+    } else {
+        full
+    };
     let inner_w = area.width.saturating_sub(2) as usize;
+    let show_input = s.input_visible();
     let (input_lines, (crow, ccol)) = s.input.layout(inner_w.max(2));
-    let input_h = input_lines.len().clamp(1, INPUT_MAX_LINES) as u16 + 2;
-    let status_h = if s.plugin_status.is_some() { 1 } else { 0 };
+    let input_h = if show_input { input_lines.len().clamp(1, INPUT_MAX_LINES) as u16 + 2 } else { 0 };
     let footer_h = if s.footer { 1 } else { 0 };
     // 답 창: 내용만큼, 화면의 60%까지 (대화 창이 3줄은 남게)
     let ask = ask_view(s, area.width.saturating_sub(4) as usize);
-    let ask_max = ((area.height as usize * 6) / 10)
-        .max(8)
-        .min((area.height as usize).saturating_sub(input_h as usize + status_h as usize + footer_h as usize + 4));
+    let ask_max = ((area.height as usize * 6) / 10).max(8).min((area.height as usize).saturating_sub(input_h as usize + footer_h as usize + 4));
     let ask_h = ask.as_ref().map(|v| (v.body.len() + v.rest.len() + 2).min(ask_max)).unwrap_or(0) as u16;
-    let [header, body, perm, input, status, footer] = Layout::vertical([
+    let [header, body, perm, input, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
         Constraint::Length(ask_h),
         Constraint::Length(input_h),
-        Constraint::Length(status_h),
         Constraint::Length(footer_h),
     ])
     .areas(area);
-    if let Some(line) = &s.plugin_status {
-        // 플러그인이 그린 상태줄 (vim의 statusline처럼 반전해서 그린다)
-        f.render_widget(Paragraph::new(truncate(line, status.width as usize)).style(Style::new().add_modifier(Modifier::REVERSED)), status);
-    }
     draw_header(f, header, s);
-    let body = if s.side_open && area.width >= SIDE_MIN_WIDTH {
-        let [main, side] = Layout::horizontal([Constraint::Min(40), Constraint::Length(SIDE_WIDTH)]).areas(body);
-        draw_side(f, side, s);
-        main
-    } else {
-        body
+    // 에이전트 줄: 대화 맨 아래 한 줄 (Claude Code가 진행 상태를 보여 주는 자리)
+    let body = match agent_line(s) {
+        Some(line) => {
+            let [rest, bottom] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(body);
+            f.render_widget(Paragraph::new(line), bottom);
+            rest
+        }
+        None => body,
     };
     draw_transcript(f, body, s);
     if let Some(v) = ask {
         draw_ask(f, perm, s, v);
     }
-    draw_input(f, input, s, &input_lines, crow, ccol);
+    if show_input {
+        draw_input(f, input, s, &input_lines, crow, ccol);
+    }
     if s.footer {
         draw_footer(f, footer, s);
     }
     // 떠 있는 창: which-key(아래 오른쪽) → 고르기·목록 창(가운데) → 알림(위 오른쪽)
-    let above_footer = Rect { height: area.height.saturating_sub(footer_h), ..area };
+    let above_footer = Rect { height: full.height.saturating_sub(footer_h), ..full };
     draw_which_key(f, above_footer, s);
     if s.picker.is_some() {
-        draw_picker(f, area, s);
+        draw_picker(f, full, s);
     }
-    draw_list(f, area, s);
-    draw_notices(f, area, s);
+    draw_list(f, full, s);
+    draw_notices(f, full, s);
+}
+
+/// "12초", "3분 5초"
+fn secs(n: u64) -> String {
+    if n < 60 {
+        format!("{n}초")
+    } else {
+        format!("{}분 {}초", n / 60, n % 60)
+    }
+}
+
+/// 에이전트 줄: 턴 진행(생각 중·경과·도는 도구·멈추기 키), 답 대기, 다른 세션 답 대기, MCP 연결 중(턴 동안만).
+/// 입력창이 숨었으면 맨 앞에 모드. 보여 줄 것이 없으면(idle) None. 플러그인이 `porchr.agentline`으로 문구를 바꿀 수 있다
+fn agent_line(s: &UiState) -> Option<Line<'static>> {
+    use crate::keymap::Action;
+    if let Some(over) = &s.agentline {
+        return over.as_ref().map(|t| Line::from(vec![Span::raw("  "), Span::styled(t.clone(), Style::new().fg(Color::Yellow))]));
+    }
+    let mut parts: Vec<Vec<Span<'static>>> = vec![];
+    let key = |a: Action, verb: &str| s.key_name(a).map(|k| Span::styled(format!("{k} {verb}"), dim()));
+    if let Some(ask) = s.transcript.pending.first() {
+        let what = match ask {
+            crate::model::Ask::Permission(_) if ask.is_plan() => "계획 승인 대기",
+            crate::model::Ask::Permission(_) => "권한 대기",
+            crate::model::Ask::Question(_) => "질문 대기",
+        };
+        parts.push(vec![Span::styled(format!("◆ {what} {}", s.transcript.pending.len()), Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD))]);
+        if s.focus != Focus::Permission {
+            parts.extend(key(Action::AskFocus, "답 창으로").map(|k| vec![k]));
+        }
+    } else if s.in_turn() {
+        let tool = s.running_tool();
+        let doing = match s.transcript.items.last() {
+            _ if tool.is_some() => "도구 실행 중",
+            Some(Item::Agent { open: true, .. }) => "답 쓰는 중",
+            _ => "생각 중",
+        };
+        let elapsed = s.turn_seconds().map(|n| format!(" {}", secs(n))).unwrap_or_default();
+        parts.push(vec![Span::styled(format!("✻ {doing}…{elapsed}"), Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD))]);
+        if let Some(t) = tool {
+            parts.push(vec![Span::styled(t, Style::new().fg(Color::Yellow))]);
+        }
+        parts.extend(key(Action::Cancel, "멈추기").map(|k| vec![k]));
+    }
+    let others = s.sessions.waiting_others(&s.session_id).len();
+    if others > 0 {
+        parts.push(vec![Span::styled(format!("다른 세션 답 대기 {others}"), Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD))]);
+        parts.extend(key(Action::SessionNextWaiting, "가기").map(|k| vec![k]));
+    }
+    // MCP 연결 상태는 턴을 시작할 때 온다. 턴이 끝난 뒤의 "연결 중"은 낡은 값이라 보이지 않는다
+    let mcp = s.transcript.status.mcp_pending();
+    if mcp > 0 && s.in_turn() {
+        parts.push(vec![Span::styled(format!("MCP 연결 중 {mcp}"), Style::new().fg(Color::Yellow))]);
+    }
+    if !s.input_visible() {
+        if let Some(m) = &s.mode_label {
+            parts.insert(0, vec![Span::styled(m.clone(), Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD))]);
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let mut spans = vec![Span::raw("  ")];
+    for (i, p) in parts.into_iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::styled(" · ", dim()));
+        }
+        spans.extend(p);
+    }
+    Some(Line::from(spans))
 }
 
 /// 떠 있는 창 자리를 지운다. 양옆 한 칸도 지운다: 밑의 넓은 글자(한글)가 테두리에 반쯤 걸리면 반쪽이 남는다
@@ -329,7 +405,8 @@ fn pct(v: Option<f64>) -> String {
     v.map(|x| format!("{:.0}%", x * 100.0)).unwrap_or_else(|| "?".into())
 }
 
-/// 머리줄 (내장 상태줄): 세션, 상태, 모델, 로그인, 권한 모드, 문맥, 사용률, MCP 연결 중, 연결·버전 문제
+/// 머리줄: 세션, 상태, 모델, 로그인, 권한 모드, 문맥, 사용률, 연결·버전 문제.
+/// 턴 진행·답 대기·다른 세션 답 대기·MCP 연결 중은 에이전트 줄에 있다 (ADR-0017)
 fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
     let st = &s.transcript.status;
     let sep = || Span::styled(" · ", dim());
@@ -346,13 +423,6 @@ fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
     };
     spans.push(sep());
     spans.push(Span::styled(state.name(), Style::new().fg(state_color).add_modifier(Modifier::BOLD)));
-    // 다른 세션의 답 대기는 잘리지 않게 앞에 둔다
-    let others = s.sessions.waiting_others(&s.session_id).len();
-    if others > 0 {
-        spans.push(sep());
-        let key = s.key_name(crate::keymap::Action::SessionNextWaiting).map(|k| format!(" ({k})")).unwrap_or_default();
-        spans.push(Span::styled(format!("다른 세션 답 대기 {others}{key}"), Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD)));
-    }
     if let Some(m) = &st.model {
         spans.push(sep());
         spans.push(Span::raw(m.clone()));
@@ -390,7 +460,7 @@ fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
-/// 문맥 사용량, 5시간·7일 사용률, MCP 연결 중
+/// 문맥 사용량, 5시간·7일 사용률
 fn status_extras(st: &Status) -> Vec<(String, Style)> {
     let mut v = vec![];
     if let Some(r) = st.context_ratio() {
@@ -399,10 +469,6 @@ fn status_extras(st: &Status) -> Vec<(String, Style)> {
     }
     if let Some(u) = &st.rate_limit {
         v.push((format!("5h {} 7d {}", pct(u.five_hour), pct(u.seven_day)), Style::new()));
-    }
-    let waiting = st.mcp_pending();
-    if waiting > 0 {
-        v.push((format!("MCP 연결 중 {waiting}"), Style::new().fg(Color::Yellow)));
     }
     v
 }
@@ -710,7 +776,7 @@ fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[String], crow: us
     let focused = s.focus == Focus::Input;
     let border = if focused { Style::new().fg(Color::Cyan) } else { dim() };
     let mode = s.mode_label.as_ref().map(|m| format!(" · {m}")).unwrap_or_default();
-    let title = if s.in_turn() { format!(" 입력{mode} · 턴 도는 중{} ", s.hint(crate::keymap::Action::Cancel, "멈추기")) } else { format!(" 입력{mode} ") };
+    let title = format!(" 입력{mode} ");
     let visible_h = (area.height.saturating_sub(2)) as usize;
     let top = crow.saturating_sub(visible_h.saturating_sub(1));
     let shown: Vec<Line> = lines.iter().skip(top).take(visible_h).map(|l| Line::raw(l.clone())).collect();
@@ -1030,15 +1096,70 @@ mod tests {
     }
 
     #[test]
-    fn mcp_pending_and_compat_warning_in_header() {
+    fn compat_warning_in_header_and_mcp_in_agent_line_only_during_turn() {
         let mut s = state_with("multiturn", false);
         let srv = |n: &str, st: &str| McpServerStatus { name: n.into(), status: st.into() };
         push(&mut s, EventBody::SessionState(SessionStatePatch { mcp_servers: Some(vec![srv("a", "pending"), srv("b", "connected")]), ..Default::default() }));
         s.compat = Some(CompatWarning { tag: "[프로토콜 다름: 코어 2 · UI 1]".into(), message: "올린다".into() });
         let scr = screen(&mut s, 140, 10);
         let header = scr.lines().next().unwrap();
-        assert!(header.contains("MCP 연결 중 1"), "{header}");
         assert!(header.contains("[프로토콜 다름: 코어 2 · UI 1]"), "{header}");
+        assert!(!scr.contains("MCP 연결 중"), "턴이 끝난 뒤의 MCP 연결 중은 낡은 값이라 안 보인다\n{scr}");
+        push(&mut s, EventBody::SessionState(SessionStatePatch::state(SessionState::Running)));
+        let scr = screen(&mut s, 140, 10);
+        assert!(scr.contains("MCP 연결 중 1"), "턴 동안은 에이전트 줄에\n{scr}");
+        assert!(!scr.lines().next().unwrap().contains("MCP"), "머리줄에는 없다\n{scr}");
+    }
+
+    #[test]
+    fn agent_line_shows_turn_progress_and_waits() {
+        use crate::keymap::Action;
+        let mut s = state_with("multiturn", false);
+        let scr = screen(&mut s, 100, 14);
+        assert!(!scr.contains('✻') && !scr.contains('◆'), "idle이면 에이전트 줄이 없다\n{scr}");
+        let mut ev = raw(s.transcript.last_seq + 1, EventBody::SessionState(SessionStatePatch::state(SessionState::Running)));
+        ev.ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 - 75_000;
+        s.apply_event(&ev);
+        let scr = screen(&mut s, 100, 14);
+        let line = scr.lines().find(|l| l.contains('✻')).expect(&scr);
+        assert!(line.contains("✻ 생각 중… 1분 15초") && line.contains("Ctrl+X 멈추기"), "{line}");
+        let input_top = scr.lines().position(|l| l.starts_with("┌ 입력")).unwrap();
+        assert_eq!(scr.lines().position(|l| l.contains('✻')), Some(input_top - 1), "대화 맨 아래 (입력창 바로 위)\n{scr}");
+        // 다른 세션 답 대기도 에이전트 줄에, 플러그인 키로 안내
+        with_sessions(&mut s);
+        s.key_names.insert(Action::SessionNextWaiting, "Space aj".into());
+        let scr = screen(&mut s, 160, 14);
+        assert!(scr.contains("다른 세션 답 대기 1 · Space aj 가기"), "{scr}");
+        assert!(!scr.lines().next().unwrap().contains("다른 세션"), "머리줄에서는 뺐다\n{scr}");
+        // 도는 도구
+        let mut s = state_with("permission", true);
+        let scr = screen(&mut s, 100, 30);
+        assert!(scr.contains("◆ 권한 대기 1"), "답 대기\n{scr}");
+        assert!(!scr.contains("Tab 답 창으로"), "답 창에 있으면 답 창 키는 안내하지 않는다\n{scr}");
+        s.agentline = Some(Some("플러그인 문구".into()));
+        assert!(screen(&mut s, 100, 30).contains("  플러그인 문구"), "플러그인이 문구를 바꾼다");
+        s.agentline = Some(None);
+        assert!(!screen(&mut s, 100, 30).contains('◆'), "플러그인이 nil을 주면 숨긴다");
+    }
+
+    #[test]
+    fn input_hides_while_ask_window_is_up_and_mode_moves_to_agent_line() {
+        let mut s = state_with("permission", true);
+        s.mode_label = Some("NORMAL".into());
+        assert_eq!(s.focus, Focus::Permission);
+        let scr = screen(&mut s, 100, 30);
+        assert!(!scr.contains("┌ 입력"), "답 창이 뜨면 입력창을 숨긴다\n{scr}");
+        assert!(scr.contains("  NORMAL · ◆ 권한 대기 1"), "숨었을 때 모드는 에이전트 줄 맨 앞\n{scr}");
+        s.handle(crate::keymap::Action::FocusInput);
+        let scr = screen(&mut s, 100, 30);
+        assert!(scr.contains("┌ 입력 · NORMAL"), "입력창에 가면 보인다\n{scr}");
+        // 꺼 둔 입력창
+        let mut s = state_with("multiturn", false);
+        s.mode_label = Some("NORMAL".into());
+        s.handle(crate::keymap::Action::InputToggle);
+        let scr = screen(&mut s, 100, 14);
+        assert!(!scr.contains("┌ 입력"), "{scr}");
+        assert!(scr.lines().nth(12).unwrap().contains("NORMAL"), "idle이어도 모드는 대화 맨 아래 에이전트 줄에 (바닥 안내 줄 위)\n{scr}");
     }
 
     #[test]
@@ -1175,13 +1296,12 @@ mod tests {
     }
 
     #[test]
-    fn header_shows_title_and_other_sessions_waiting() {
+    fn header_shows_title() {
         let mut s = state_with("multiturn", false);
         with_sessions(&mut s);
         let scr = screen(&mut s, 160, 10);
         let header = scr.lines().next().unwrap();
         assert!(header.contains("9da9b80e 지금 세션 이름"), "{header}");
-        assert!(header.contains("다른 세션 답 대기 1 (Ctrl+G)"), "{header}");
     }
 
     #[test]
@@ -1204,6 +1324,13 @@ mod tests {
         s.handle(crate::keymap::Action::SideToggle);
         let scr = screen(&mut s, 120, 20);
         assert!(scr.contains("세션 (Ctrl+O 고르기)") && scr.contains("다른 일"), "{scr}");
+        let lines: Vec<&str> = scr.lines().collect();
+        assert!(lines[0].starts_with("┌ 세션 (Ctrl+O 고르기)"), "곁 창은 왼쪽, 화면 맨 위부터
+{scr}");
+        assert!(lines[19].starts_with("└"), "화면 맨 아래까지
+{scr}");
+        assert!(lines[0].contains("porchr · 9da9b80e"), "머리줄은 오른쪽 칸 안
+{scr}");
         s.handle(crate::keymap::Action::SideToggle);
         screen(&mut s, 80, 20);
         s.handle(crate::keymap::Action::SideToggle);

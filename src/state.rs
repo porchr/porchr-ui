@@ -39,6 +39,8 @@ pub enum Effect {
     SwitchSession(String),
     /// 코어가 없으면 띄우고 다시 붙는다
     Reconnect,
+    /// porchr-ui 가장자리에서 더 가면 tmux 패인으로 (`tmux select-pane -L/-D/-U/-R`, ADR-0017)
+    TmuxPane(char),
     Quit,
 }
 
@@ -81,11 +83,14 @@ pub struct UiState {
     pub screen_width: u16,
     /// 그린 Markdown (블록 위치 → 글 길이, 폭, 줄). 글이 길어지거나 폭이 바뀌면 다시 그린다 (view.rs)
     pub md_cache: std::collections::HashMap<usize, (usize, usize, Vec<ratatui::text::Line<'static>>)>,
-    /// 플러그인이 채운다: 모드 이름, 커서 모양, 상태줄, 바닥 줄 안내
+    /// 플러그인이 채운다: 모드 이름, 커서 모양, 바닥 줄 안내
     pub mode_label: Option<String>,
     pub cursor_shape: CursorShape,
-    pub plugin_status: Option<String>,
     pub hints: Option<Vec<String>>,
+    /// 플러그인의 에이전트 줄 (`porchr.agentline`): None이면 porchr-ui 기본 모양, Some(None)이면 숨김
+    pub agentline: Option<Option<String>>,
+    /// 입력창을 켜 두었나 (`[ui] input`, `--input`, `input.toggle`). 답 창이 뜨면 켜 두었어도 숨는다 (`input_visible`)
+    pub input_shown: bool,
     /// 바닥 안내 줄을 그리나 (플러그인이 `porchr.opt.hintline = false`로 끈다. 내장 키맵일 때는 늘 그린다)
     pub footer: bool,
     /// 지난 알림 (오래된 것부터). 알림 창은 이 중 NOTICE_TTL 안의 것을 보여 준다
@@ -126,8 +131,9 @@ impl UiState {
             screen_width: u16::MAX,
             mode_label: None,
             cursor_shape: CursorShape::Default,
-            plugin_status: None,
             hints: None,
+            agentline: None,
+            input_shown: true,
             footer: true,
             history: vec![],
             list: None,
@@ -191,6 +197,10 @@ impl UiState {
         st.footer = self.footer;
         st.key_names = std::mem::take(&mut self.key_names);
         st.keymap_rows = std::mem::take(&mut self.keymap_rows);
+        st.input_shown = self.input_shown;
+        if !st.input_shown {
+            st.focus = Focus::Transcript;
+        }
         st.prev_session = Some(self.session_id.clone()).filter(|old| *old != info.session_id).or_else(|| self.prev_session.take());
         st
     }
@@ -324,11 +334,73 @@ impl UiState {
     }
 
     fn focus_order(&self) -> Vec<Focus> {
-        let mut v = vec![Focus::Input, Focus::Transcript];
+        let mut v = vec![];
+        if self.input_shown {
+            v.push(Focus::Input);
+        }
+        v.push(Focus::Transcript);
         if !self.transcript.pending.is_empty() {
             v.push(Focus::Permission);
         }
         v
+    }
+
+    /// 입력창을 그리나. 켜 두었어도 답 창(권한 요청·질문·계획 승인)이 뜨면 숨긴다.
+    /// 입력창에 있는 동안(INSERT로 쓰는 중)은 둔다: 쓰던 글이 손 밑에서 사라지지 않게. Esc 등으로 나가면 숨는다 (ADR-0017)
+    pub fn input_visible(&self) -> bool {
+        self.input_shown && (self.transcript.pending.is_empty() || self.focus == Focus::Input)
+    }
+
+    /// 위에서 아래로 놓인 창들 (porchr-ui 안 창 이동, ADR-0017). 세션 트리(왼쪽)는 묶음 C에서 더한다
+    fn window_column(&self) -> Vec<Focus> {
+        let mut v = vec![Focus::Transcript];
+        if !self.transcript.pending.is_empty() {
+            v.push(Focus::Permission);
+        }
+        if self.input_shown {
+            v.push(Focus::Input);
+        }
+        v
+    }
+
+    /// Ctrl+h/j/k/l: porchr-ui 안 옆 창으로. 가장자리면 tmux 패인으로 넘긴다
+    fn window_move(&mut self, a: Action) -> Option<Effect> {
+        let col = self.window_column();
+        let i = col.iter().position(|f| *f == self.focus).unwrap_or(0);
+        let target = match a {
+            Action::WindowUp if i > 0 => Some(col[i - 1]),
+            Action::WindowDown if i + 1 < col.len() => Some(col[i + 1]),
+            _ => None,
+        };
+        match target {
+            Some(Focus::Permission) => {
+                self.prev_focus = self.focus;
+                self.set_focus(Focus::Permission);
+                None
+            }
+            Some(f) => {
+                self.set_focus(f);
+                None
+            }
+            None => Some(Effect::TmuxPane(match a {
+                Action::WindowLeft => 'L',
+                Action::WindowDown => 'D',
+                Action::WindowUp => 'U',
+                _ => 'R',
+            })),
+        }
+    }
+
+    /// 턴이 몇 초째 도나 (턴이 아니면 None)
+    pub fn turn_seconds(&self) -> Option<u64> {
+        let start = self.transcript.status.turn_started.filter(|_| self.in_turn())?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(start);
+        Some(now.saturating_sub(start) / 1000)
+    }
+
+    /// 지금 도는 도구의 짧은 제목
+    pub fn running_tool(&self) -> Option<String> {
+        self.transcript.running_tool().map(|t| crate::describe::shorten(&t.title, &self.cwd))
     }
 
     pub fn set_focus(&mut self, f: Focus) {
@@ -382,9 +454,21 @@ impl UiState {
                 let next = if a == Action::FocusNext { (i + 1) % order.len() } else { (i + order.len() - 1) % order.len() };
                 self.set_focus(order[next]);
             }
-            Action::FocusInput => self.set_focus(Focus::Input),
+            Action::FocusInput => {
+                self.input_shown = true;
+                self.set_focus(Focus::Input);
+            }
             Action::BlockNext if self.focus == Focus::Permission => self.ask_move(1),
             Action::BlockPrev if self.focus == Focus::Permission => self.ask_move(-1),
+            // 블록 동작은 대화 창에서만 (입력창에 있을 때 j/k·Enter가 보이지 않는 블록을 건드리지 않게)
+            Action::BlockNext
+            | Action::BlockPrev
+            | Action::BlockFirst
+            | Action::BlockLast
+            | Action::BlockPageUp
+            | Action::BlockPageDown
+            | Action::BlockToggle
+                if self.focus != Focus::Transcript => {}
             Action::BlockNext => self.select(sel + 1),
             Action::BlockPrev => self.select(sel - 1),
             Action::BlockFirst => self.select(0),
@@ -441,6 +525,20 @@ impl UiState {
                 self.list = Some(ListView::new(format!(" 키맵 ({}개) ", self.keymap_rows.len()), self.keymap_rows.clone(), "맞는 키가 없다"));
             }
             Action::NotifyHistory => self.list = Some(self.history_list()),
+            Action::InputToggle => {
+                self.input_shown = !self.input_shown;
+                if self.input_shown {
+                    self.set_focus(Focus::Input);
+                } else if self.focus == Focus::Input {
+                    self.set_focus(Focus::Transcript);
+                }
+            }
+            // 글을 받는 모드로 바꾸는 일은 플러그인 호스트가 한다 (plugin.rs)
+            Action::InputOpen => {
+                self.input_shown = true;
+                self.set_focus(Focus::Input);
+            }
+            Action::WindowLeft | Action::WindowDown | Action::WindowUp | Action::WindowRight => return self.window_move(a),
             Action::Cancel => return Some(Effect::Cancel),
             Action::NewSession => return Some(Effect::NewSession),
             Action::Reconnect => return Some(Effect::Reconnect),

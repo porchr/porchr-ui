@@ -13,12 +13,12 @@
 //! | `permission_request` / `permission_resolved` | 권한 블록 + 기다리는 요청 목록 (답 창) |
 //! | `elicitation_request` / `elicitation_resolved` | 질문 블록 + 기다리는 요청 목록 (답 창) |
 //! | `turn_ended`, `error` | 턴 끝 줄, 오류 블록 |
-//! | `session_state`, `usage_update`, `rate_limit` | 블록 없이 상태줄 |
+//! | `session_state`, `usage_update`, `rate_limit` | 블록 없이 머리줄·에이전트 줄 |
 //! | `available_commands_update` | 블록 없이 목록만 (자동완성은 단계 4) |
 
 use porchr_proto::{
     AvailableCommand, ContentBlock, ContentChunk, Decision, Diff, ElicitationAction, ElicitationProperty, ElicitationRequest,
-    ElicitationValue, EventBody, McpServerStatus, PendingPermission, PlanEntry, RateLimit, RawEvent, SessionState, ToolCallContent,
+    ElicitationValue, EventBody, McpServerStatus, PendingPermission, PlanEntry, RateLimit, RawEvent, SessionState, SessionStatePatch, ToolCallContent,
     ToolCallStatus, ToolKind, UsageUpdate,
 };
 use serde_json::Value;
@@ -197,6 +197,8 @@ pub struct Status {
     pub rate_limit: Option<RateLimit>,
     /// 문맥 창 사용량 (`usage_update`)
     pub context: Option<UsageUpdate>,
+    /// 지금 턴이 시작된 때 (코어 이벤트 시각, 유닉스 밀리초). 턴이 아니면 None. 다시 붙어도 이벤트 시각이라 맞다
+    pub turn_started: Option<u64>,
 }
 
 impl Status {
@@ -230,10 +232,27 @@ impl Transcript {
             return false;
         }
         self.last_seq = ev.seq;
-        if let Some(ev) = ev.typed() {
-            self.apply_body(&ev.body);
+        if let Some(t) = ev.typed() {
+            if let EventBody::SessionState(SessionStatePatch { state: Some(s), .. }) = &t.body {
+                let was = self.status.state.is_some_and(|x| x.in_turn());
+                if !s.in_turn() {
+                    self.status.turn_started = None;
+                } else if !was || self.status.turn_started.is_none() {
+                    // 처음부터 다시 받을 때는 지금 상태(running)가 미리 들어 있어도 첫 시작 이벤트에서 잰다
+                    self.status.turn_started = Some(ev.ts);
+                }
+            }
+            self.apply_body(&t.body);
         }
         true
+    }
+
+    /// 지금 턴에서 도는 도구 (마지막 것)
+    pub fn running_tool(&self) -> Option<&ToolItem> {
+        self.current_turn_rev().find_map(|i| match &self.items[i] {
+            Item::Tool(t) if matches!(t.status, ToolCallStatus::Pending | ToolCallStatus::InProgress) => Some(t),
+            _ => None,
+        })
     }
 
     pub fn apply_body(&mut self, body: &EventBody) {
@@ -448,7 +467,7 @@ impl Transcript {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use porchr_proto::{Plan, PlanEntryPriority, PlanEntryStatus, SessionStatePatch, ToolCall, ToolCallUpdate};
+    use porchr_proto::{Plan, PlanEntryPriority, PlanEntryStatus, ToolCall, ToolCallUpdate};
 
     /// fixtures/events/<name>.jsonl (tests/make_event_fixtures.sh가 만든 공통 이벤트 녹화, 통신 모양 그대로)
     pub fn fixture(name: &str) -> Vec<RawEvent> {

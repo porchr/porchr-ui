@@ -12,12 +12,15 @@
 //! - `porchr.keymap.set(mode, keys, target, desc?)`: keys는 vim 표기("gg", "<leader>c", "<C-d>", "<Esc>", "<CR>").
 //!   target은 동작 이름("block.next"), "mode.<이름>", 또는 Lua 함수. desc는 which-key 창과 키맵 목록에 보인다
 //! - `porchr.keymap.group(prefix, name)`: which-key 창에 보일 묶음 이름 (`porchr.keymap.group("<leader>q", "나가기")`)
-//! - `porchr.statusline(fn(state) -> string)`: state 표는 [`PluginHost::push_state`]
+//! - `porchr.agentline(fn(state) -> string?)`: 대화 맨 아래 에이전트 줄의 문구를 바꾼다. nil이나 빈 글이면 줄을 숨긴다.
+//!   부르지 않으면 porchr-ui 기본 모양 (턴 진행, 답 대기, 다른 세션 답 대기, MCP 연결 중). state 표는 [`PluginHost::push_state`].
+//!   API 1의 `porchr.statusline`(아래 상태줄)은 없앴다 (ADR-0017)
 //! - `porchr.on(kind | "*", fn(event))`: event는 코어가 보낸 모양 그대로다 (`{seq, sessionId, ts, kind, payload}`, camelCase,
 //!   ADR-0014). porchr-ui가 모르는 종류도 넘긴다
 //! - `porchr.action(name)`, `porchr.notify(msg)`, `porchr.state()`
 //! - 동작 이름 목록은 keymap.rs `Action::name`. API 2에서 더한 것: `keymap.list`, `notify.history`, `session.prev`,
-//!   `session.next`, `session.other`
+//!   `session.next`, `session.other`, `input.toggle`, `input.open`(입력창을 열고 글을 받는 첫 모드로),
+//!   `window.left`·`window.down`·`window.up`·`window.right`(가장자리면 tmux 패인으로)
 //!
 //! 플러그인이 묶지 않은 키는 내장 키맵으로 넘어간다 (`builtin_keys = false`면 입력창 글 편집 키만).
 //! 입력을 받지 않는 모드(normal)에서는 글자를 입력창에 넣지 않는다.
@@ -69,7 +72,7 @@ struct Registry {
     maps: Vec<Mapping>,
     /// which-key 묶음 이름 (앞 키들, 이름)
     groups: Vec<(Vec<String>, String)>,
-    statusline: Option<RegistryKey>,
+    agentline: Option<RegistryKey>,
     handlers: Vec<(String, RegistryKey)>,
     /// 키맵이 바뀌었다 (안내 문구와 키맵 목록을 다시 만든다)
     changed: bool,
@@ -101,7 +104,7 @@ pub struct PluginHost {
     pending_keys: Vec<String>,
     /// 첫 앞 키를 누른 때 (which-key 창을 띄울 때를 잰다)
     pending_since: Option<Instant>,
-    statusline_broken: bool,
+    agentline_broken: bool,
     /// 읽은 플러그인 이름 (알림용)
     pub loaded: Vec<String>,
 }
@@ -154,7 +157,7 @@ impl PluginHost {
             timeoutlen,
             pending_keys: vec![],
             pending_since: None,
-            statusline_broken: false,
+            agentline_broken: false,
             loaded,
         })
     }
@@ -351,7 +354,7 @@ impl PluginHost {
         }
         // 묶이지 않은 키는 기본 키맵으로. 입력을 받지 않는 모드에서는 글자를 넣지 않는다
         match default_key(st.focus, key, self.builtin_keys) {
-            KeyResult::Action(a) => st.handle(a).into_iter().collect(),
+            KeyResult::Action(a) => self.act(a, st),
             KeyResult::Char(c) if mode.input => {
                 st.input.insert_char(c);
                 vec![]
@@ -371,7 +374,7 @@ impl PluginHost {
             }
         };
         match run {
-            Run::Action(a) => st.handle(a).into_iter().collect(),
+            Run::Action(a) => self.act(a, st),
             Run::Mode(m) => {
                 self.set_mode(&m, st);
                 vec![]
@@ -387,6 +390,18 @@ impl PluginHost {
         }
     }
 
+    /// 동작 하나. `input.open`은 입력창을 열고 글을 받는 첫 모드(`input = true`)로 바꾼다
+    fn act(&mut self, a: Action, st: &mut UiState) -> Vec<Effect> {
+        let effects: Vec<Effect> = st.handle(a).into_iter().collect();
+        if a == Action::InputOpen {
+            let insert = self.reg.borrow().modes.iter().find(|m| m.input).map(|m| m.name.clone());
+            if let Some(m) = insert {
+                self.set_mode(&m, st);
+            }
+        }
+        effects
+    }
+
     /// Lua가 쌓아 둔 일을 한다
     fn drain(&mut self, st: &mut UiState) -> Vec<Effect> {
         if self.reg.borrow().changed {
@@ -396,7 +411,7 @@ impl PluginHost {
         let mut effects = vec![];
         for c in cmds {
             match c {
-                Cmd::Action(a) => effects.extend(st.handle(a)),
+                Cmd::Action(a) => effects.extend(self.act(a, st)),
                 Cmd::Mode(m) => self.set_mode(&m, st),
                 Cmd::Notify(m) => st.notify(m),
             }
@@ -404,7 +419,7 @@ impl PluginHost {
         effects
     }
 
-    /// `porchr.state()`(와 상태줄 함수의 인자)가 돌려줄 표를 넣어 둔다. JSON null은 Lua nil이 된다.
+    /// `porchr.state()`(와 에이전트 줄 함수의 인자)가 돌려줄 표를 넣어 둔다. JSON null은 Lua nil이 된다.
     /// 이 표는 UI API라 Lua식 snake_case다 (코어 이벤트는 통신 모양 그대로 camelCase)
     fn push_state(&self, st: &UiState) {
         let s = &st.transcript.status;
@@ -434,6 +449,12 @@ impl PluginHost {
                 crate::model::Ask::Question(_) => "question",
             }),
             "input": st.input.text(),
+            // 입력창을 켜 두었나, 지금 보이나 (답 창이 뜨면 숨는다)
+            "input_shown": st.input_shown,
+            "input_visible": st.input_visible(),
+            // 턴이 몇 초째인가, 지금 도는 도구의 제목 (턴이 아니면 nil)
+            "turn_seconds": st.turn_seconds(),
+            "running_tool": st.running_tool(),
             "connected": st.connected,
             "compat": st.compat.as_ref().map(|c| c.message.clone()),
         });
@@ -472,22 +493,23 @@ impl PluginHost {
         self.drain(st)
     }
 
-    /// 플러그인 상태줄. 오류가 나면 알리고 그 뒤로는 그리지 않는다
-    pub fn statusline(&mut self, st: &mut UiState) -> Option<String> {
-        if self.statusline_broken {
+    /// 플러그인 에이전트 줄 (`porchr.agentline`). None: 함수가 없거나 고장 나서 기본 모양, Some(None): 숨김.
+    /// 오류가 나면 알리고 그 뒤로는 부르지 않는다
+    pub fn agentline(&mut self, st: &mut UiState) -> Option<Option<String>> {
+        if self.agentline_broken {
             return None;
         }
         let f = {
             let r = self.reg.borrow();
-            r.statusline.as_ref().and_then(|k| self.lua.registry_value::<Function>(k).ok())
+            r.agentline.as_ref().and_then(|k| self.lua.registry_value::<Function>(k).ok())
         }?;
         self.push_state(st);
         let arg = self.lua.globals().get::<Table>("porchr").and_then(|p| p.get::<LuaValue>("_state")).unwrap_or(LuaValue::Nil);
-        match f.call::<String>(arg) {
-            Ok(s) => Some(s),
+        match f.call::<Option<String>>(arg) {
+            Ok(s) => Some(s.filter(|s| !s.is_empty())),
             Err(e) => {
-                self.statusline_broken = true;
-                st.notify(format!("플러그인 상태줄 오류 (끈다): {e}"));
+                self.agentline_broken = true;
+                st.notify(format!("플러그인 에이전트 줄 오류 (기본 모양으로 돌아간다): {e}"));
                 None
             }
         }
@@ -605,9 +627,9 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     {
         let reg = reg.clone();
         porchr.set(
-            "statusline",
+            "agentline",
             lua.create_function(move |lua, f: Function| {
-                reg.borrow_mut().statusline = Some(lua.create_registry_value(f)?);
+                reg.borrow_mut().agentline = Some(lua.create_registry_value(f)?);
                 Ok(())
             })?,
         )?;
@@ -876,8 +898,10 @@ mod tests {
         let mut st = state();
         h.start(&mut st);
         assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
-        assert_eq!(st.focus, Focus::Transcript);
+        assert_eq!(st.focus, Focus::Input, "NORMAL은 창을 옮기지 않는다: 입력창에서 시작한다");
         assert_eq!(st.cursor_shape, CursorShape::Block);
+        press(&mut h, &mut st, "<C-k>");
+        assert_eq!(st.focus, Focus::Transcript, "Ctrl+k 위 창(대화)");
         let last = st.transcript.items.len() - 1;
         assert_eq!(st.selected, last);
         press(&mut h, &mut st, "k");
@@ -891,17 +915,25 @@ mod tests {
         st.selected = 3;
         press(&mut h, &mut st, "gj");
         assert_eq!(st.selected, 4, "맞는 묶음이 없으면 마지막 키(j)를 혼자 다시 처리한다");
-        press(&mut h, &mut st, "zi");
-        assert_eq!(st.mode_label.as_deref(), Some("INSERT"), "za의 앞부분 z 다음의 i도 사라지지 않는다");
-        press(&mut h, &mut st, "<Esc>");
+        press(&mut h, &mut st, "zk");
+        assert_eq!(st.selected, 3, "za의 앞부분 z 다음의 k도 사라지지 않는다");
+        press(&mut h, &mut st, "ia");
+        assert_eq!(st.mode_label.as_deref(), Some("NORMAL"), "본문에서 i·a는 아무것도 하지 않는다");
+        press(&mut h, &mut st, "<C-j>");
+        assert_eq!(st.focus, Focus::Input, "Ctrl+j 아래 창(입력창)");
+        press(&mut h, &mut st, "jk<CR>");
+        assert_eq!(st.selected, 3, "입력창에서 블록 동작은 대화를 건드리지 않는다");
         press(&mut h, &mut st, "i");
         assert_eq!((st.mode_label.as_deref(), st.focus, st.cursor_shape), (Some("INSERT"), Focus::Input, CursorShape::Bar));
-        press(&mut h, &mut st, "hello ㅓ");
-        assert_eq!(st.input.text(), "hello ㅓ", "insert에서는 한글 자모도 글자 그대로");
+        press(&mut h, &mut st, "hello ㅓ!");
+        h.on_key(&KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL), &mut st);
+        assert_eq!(st.input.text(), "hello ㅓ", "insert에서는 한글 자모도 글자 그대로, Ctrl+h는 지우기");
+        assert!(press(&mut h, &mut st, "<C-k>").is_empty() && st.focus == Focus::Input, "INSERT에서 Ctrl+k는 창 이동이 아니다");
         let e = press(&mut h, &mut st, "<CR>");
         assert_eq!(e, vec![Effect::Prompt("hello ㅓ".into())]);
         press(&mut h, &mut st, "<Esc>");
-        assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
+        assert_eq!((st.mode_label.as_deref(), st.focus), (Some("NORMAL"), Focus::Input), "Esc 뒤에도 입력창에 남는다");
+        assert_eq!(press(&mut h, &mut st, "<CR>"), vec![Effect::Prompt("hello ㅓ".into())], "입력창 normal에서 Enter는 보내기");
     }
 
     #[test]
@@ -909,13 +941,64 @@ mod tests {
         let mut h = nvim();
         let mut st = state();
         h.start(&mut st);
+        press(&mut h, &mut st, "<C-k>");
         st.selected = 0;
         press(&mut h, &mut st, "ㅓ"); // j 자리
         assert_eq!(st.selected, 1);
         press(&mut h, &mut st, "ㅏ"); // k 자리
         assert_eq!(st.selected, 0);
-        press(&mut h, &mut st, "ㅑ"); // i 자리
+        press(&mut h, &mut st, "<C-j>ㅑ"); // i 자리
         assert_eq!(st.mode_label.as_deref(), Some("INSERT"));
+    }
+
+    #[test]
+    fn nvim_window_moves_and_tmux_edges() {
+        let mut h = nvim();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        st.ask_settle = std::time::Duration::ZERO;
+        h.start(&mut st);
+        assert_eq!(press(&mut h, &mut st, "<C-j>"), vec![Effect::TmuxPane('D')], "입력창 아래는 tmux 패인");
+        assert_eq!(press(&mut h, &mut st, "<C-h>"), vec![Effect::TmuxPane('L')], "왼쪽(세션 트리는 묶음 C)은 tmux 패인");
+        assert_eq!(press(&mut h, &mut st, "<C-l>"), vec![Effect::TmuxPane('R')]);
+        assert!(press(&mut h, &mut st, "<C-k>").is_empty());
+        assert_eq!(press(&mut h, &mut st, "<C-k>"), vec![Effect::TmuxPane('U')], "대화 창 위는 tmux 패인");
+        for ev in fixture("permission") {
+            let stop = ev.kind == "permission_request";
+            st.apply_event(&ev);
+            if stop {
+                break;
+            }
+        }
+        assert_eq!(st.focus, Focus::Permission, "입력이 비어 있으면 답 창으로");
+        assert!(!st.input_visible(), "답 창이 뜨면 입력창을 숨긴다");
+        press(&mut h, &mut st, "<C-k>");
+        assert_eq!(st.focus, Focus::Transcript);
+        press(&mut h, &mut st, "<C-j>");
+        assert_eq!(st.focus, Focus::Permission, "대화 아래는 답 창");
+        press(&mut h, &mut st, "<C-j>");
+        assert_eq!(st.focus, Focus::Input, "답 창 아래는 (숨었어도 켜 둔) 입력창");
+        assert!(st.input_visible(), "입력창에 있는 동안은 보인다");
+        press(&mut h, &mut st, "<C-k>");
+        assert_eq!(st.focus, Focus::Permission);
+        assert!(!st.input_visible(), "입력창을 떠나면 다시 숨는다");
+        press(&mut h, &mut st, "<Esc>");
+        assert_eq!(st.focus, Focus::Input, "Esc는 답 창에 오기 전 창으로");
+    }
+
+    #[test]
+    fn nvim_input_toggle_and_open() {
+        let mut h = nvim();
+        let mut st = state();
+        h.start(&mut st);
+        press(&mut h, &mut st, "<leader>ui");
+        assert!(!st.input_shown && st.focus == Focus::Transcript, "Space ui로 끄면 대화 창으로");
+        assert_eq!(press(&mut h, &mut st, "<C-j>"), vec![Effect::TmuxPane('D')], "입력창이 꺼져 있으면 대화 아래는 tmux");
+        press(&mut h, &mut st, "<leader>ui");
+        assert!(st.input_shown && st.focus == Focus::Input, "다시 켜면 입력창으로");
+        assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
+        press(&mut h, &mut st, "<leader>ui");
+        h.act(Action::InputOpen, &mut st);
+        assert_eq!((st.input_shown, st.focus, st.mode_label.as_deref()), (true, Focus::Input, Some("INSERT")), "input.open은 열고 INSERT로");
     }
 
     #[test]
@@ -927,7 +1010,7 @@ mod tests {
         assert!(press(&mut h, &mut st, "y").is_empty(), "y는 묶지 않았다");
         assert!(press(&mut h, &mut st, "<C-x>").is_empty(), "builtin_keys = false: 내장 전역 키(Ctrl+X)는 꺼진다");
         press(&mut h, &mut st, "<Tab>");
-        assert_eq!(st.focus, Focus::Transcript, "Tab(내장 영역 바꾸기)도 꺼진다");
+        assert_eq!(st.focus, Focus::Input, "Tab(내장 영역 바꾸기)도 꺼진다");
         assert_eq!(st.key_name(Action::Cancel), Some("Space ac"), "안내 문구는 플러그인이 묶은 키를 쓴다");
         assert_eq!(st.key_name(Action::FocusNext), None, "묶지 않은 동작은 안내하지 않는다");
         // INSERT의 입력창 글 편집 키는 남는다
@@ -949,8 +1032,7 @@ mod tests {
             }
         }
         assert_eq!(st.focus, Focus::Permission, "NORMAL에서 입력이 비어 있으면 답 창으로");
-        let line = h.statusline(&mut st).expect("상태줄");
-        assert!(line.contains("권한 대기 1 (Space aa)"), "{line}");
+        assert!(h.agentline(&mut st).is_none(), "porchr-nvim은 에이전트 줄을 바꾸지 않는다 (porchr-ui 기본 모양)");
         assert!(press(&mut h, &mut st, "y").is_empty(), "y는 답이 아니다");
         assert!(press(&mut h, &mut st, "<CR>").is_empty(), "글자 바로 뒤 Enter는 무시 (플러그인의 <CR> 묶음보다 답 창이 먼저)");
         press(&mut h, &mut st, "j");
@@ -958,13 +1040,13 @@ mod tests {
         assert!(matches!(press(&mut h, &mut st, "<CR>").as_slice(), [Effect::RespondPermission { option_id, .. }] if option_id == "allow_session"));
         assert!(matches!(press(&mut h, &mut st, "1").as_slice(), [Effect::RespondPermission { option_id, .. }] if option_id == "allow"));
         press(&mut h, &mut st, "<Esc>");
-        assert_eq!(st.focus, Focus::Transcript, "Esc는 답 창에 오기 전 영역(NORMAL의 대화 창)으로");
+        assert_eq!(st.focus, Focus::Input, "Esc는 답 창에 오기 전 창(입력창)으로");
         press(&mut h, &mut st, "<leader>aa");
-        assert_eq!(st.focus, Focus::Permission, "Space a로 답 창에");
+        assert_eq!(st.focus, Focus::Permission, "Space aa로 답 창에");
     }
 
     #[test]
-    fn nvim_session_keys_and_statusline() {
+    fn nvim_session_keys_and_hints() {
         use crate::sessions::tests::{info, perm};
         let mut h = nvim();
         let mut st = state();
@@ -972,8 +1054,6 @@ mod tests {
         let mut other = info("other", porchr_proto::SessionState::AwaitingPermission, 2, 2);
         other.pending_permissions.push(perm("r"));
         st.sessions.set_all(vec![info("s", porchr_proto::SessionState::Idle, 1, 1), other]);
-        let line = h.statusline(&mut st).expect("상태줄");
-        assert!(line.contains("다른 세션 대기 1 (Space aj)"), "{line}");
         assert_eq!(press(&mut h, &mut st, "<leader>aj"), vec![Effect::SwitchSession("other".into())]);
         press(&mut h, &mut st, "<leader>,");
         assert!(st.picker.is_some(), "Space , 세션 고르기");
@@ -982,19 +1062,8 @@ mod tests {
         press(&mut h, &mut st, "<Esc>");
         press(&mut h, &mut st, "<leader>e");
         assert!(st.side_open, "Space e 곁 창");
-        assert!(h.hints().iter().any(|x| x == "Space , 세션 고르기"), "{:?}", h.hints());
-    }
-
-    #[test]
-    fn nvim_statusline_hints_and_events() {
-        let mut h = nvim();
-        let mut st = state();
-        h.start(&mut st);
-        let line = h.statusline(&mut st).expect("상태줄");
-        assert!(line.contains("NORMAL") && line.contains("idle") && line.contains("구독"), "{line}");
-        assert!(line.contains("문맥 3%") && line.contains("5h 4% 7d 9%"), "{line}");
         let hints = h.hints();
-        assert!(hints.iter().any(|x| x == "j 아래 블록"), "{hints:?}");
+        assert!(hints.iter().any(|x| x == "Space , 세션 고르기"), "{hints:?}");
         assert!(hints.iter().any(|x| x == "Space ac 턴 멈추기"), "{hints:?}");
         // 이벤트는 통신 모양(camelCase) 그대로 플러그인에 간다
         let end = fixture("interrupt").into_iter().find(|e| e.kind == "turn_ended" && e.payload["stopReason"] == "cancelled").unwrap();
@@ -1013,36 +1082,37 @@ mod tests {
     }
 
     #[test]
-    fn mcp_pending_in_nvim_statusline() {
-        let mut h = nvim();
+    fn agentline_override_and_state() {
+        let mut h = plugin_src(
+            "porchr.agentline(function(s) if s.in_turn then return 'T ' .. tostring(s.turn_seconds) .. ' ' .. tostring(s.running_tool) else return nil end end)",
+        )
+        .unwrap();
         let mut st = state();
         h.start(&mut st);
-        let ev = crate::model::tests::raw(
-            st.transcript.last_seq + 1,
-            porchr_proto::EventBody::SessionState(porchr_proto::SessionStatePatch {
-                mcp_servers: Some(vec![porchr_proto::McpServerStatus { name: "a".into(), status: "pending".into() }]),
-                ..Default::default()
-            }),
-        );
+        assert_eq!(h.agentline(&mut st), Some(None), "nil이면 줄을 숨긴다");
+        let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 - 3_000;
+        let mut ev = crate::model::tests::raw(st.transcript.last_seq + 1, porchr_proto::EventBody::SessionState(porchr_proto::SessionStatePatch::state(porchr_proto::SessionState::Running)));
+        ev.ts = ts;
         st.apply_event(&ev);
-        let line = h.statusline(&mut st).expect("상태줄");
-        assert!(line.contains("MCP 연결 중 1"), "{line}");
+        assert_eq!(h.agentline(&mut st), Some(Some("T 3 nil".into())), "턴 몇 초째인지 (이벤트 시각으로 잰다)");
     }
 
     #[test]
     fn plugin_errors_do_not_crash() {
         assert!(plugin_src("porchr.keymap.set('n', 'j', 'no.such.action')").is_err(), "모르는 동작은 읽을 때 오류");
         assert!(plugin_src("this is not lua").is_err());
+        assert!(plugin_src("porchr.statusline(function() return '' end)").is_err(), "API 1의 statusline은 없다");
         let mut h = plugin_src(
-            "porchr.mode.define('n', {}) porchr.keymap.set('n', 'x', function() error('일부러') end) porchr.statusline(function() return nil + 1 end)",
+            "porchr.mode.define('n', {}) porchr.keymap.set('n', 'x', function() error('일부러') end) porchr.agentline(function() return nil + 1 end)",
         )
         .unwrap();
         let mut st = UiState::new("s".into(), "/".into(), None);
         h.start(&mut st);
         press(&mut h, &mut st, "x");
         assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("플러그인 오류") && m.contains("일부러")));
-        assert!(h.statusline(&mut st).is_none());
-        assert!(h.statusline(&mut st).is_none(), "고장 난 상태줄은 다시 부르지 않는다");
+        assert!(h.agentline(&mut st).is_none(), "고장 나면 기본 모양");
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("에이전트 줄 오류")));
+        assert!(h.agentline(&mut st).is_none(), "고장 난 에이전트 줄은 다시 부르지 않는다");
     }
 
     /// 시간이 지난 것으로 치고 which-key 창을 띄운다

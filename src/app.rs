@@ -93,10 +93,10 @@ impl App {
         }
     }
 
-    /// 그리기 전에 플러그인의 상태줄과 안내를 채운다
+    /// 그리기 전에 플러그인의 에이전트 줄과 안내를 채운다
     pub fn prepare_draw(&mut self) {
         if let Some(p) = self.plugin.as_mut() {
-            self.state.plugin_status = p.statusline(&mut self.state);
+            self.state.agentline = p.agentline(&mut self.state);
             self.state.hints = Some(p.hints());
         }
     }
@@ -119,6 +119,14 @@ impl App {
                 tag: "[코어 버전 모름]".into(),
                 message: format!("코어의 프로토콜 버전을 확인하지 못했다 (core.hello). 옛 코어일 수 있다: {e:#}"),
             }),
+        }
+    }
+
+    /// 입력창을 켜 두나 (`--input`, `[ui] input`). 숨기면 대화 창에서 시작한다
+    pub fn set_input_shown(&mut self, shown: bool) {
+        self.state.input_shown = shown;
+        if !shown && self.state.focus == crate::keymap::Focus::Input {
+            self.state.set_focus(crate::keymap::Focus::Transcript);
         }
     }
 
@@ -214,6 +222,10 @@ impl App {
         match e {
             Effect::Quit => return Flow::Quit,
             Effect::Reconnect => return Flow::Reconnect,
+            Effect::TmuxPane(dir) => {
+                tmux_select_pane(dir);
+                return Flow::Continue;
+            }
             _ if !self.state.connected => {
                 let hint = self.state.hint(crate::keymap::Action::Reconnect, "코어를 띄우고 붙기");
                 self.state.notify(format!("코어와 연결이 끊겼다. 다시 붙으면 보낸다{hint}"));
@@ -268,7 +280,7 @@ impl App {
                     self.state.notify(format!("세션을 바꾸지 못했다: {e:#}"));
                 }
             }
-            Effect::Quit | Effect::Reconnect => unreachable!(),
+            Effect::Quit | Effect::Reconnect | Effect::TmuxPane(_) => unreachable!(),
         }
         Flow::Continue
     }
@@ -304,6 +316,21 @@ impl App {
         Self::subscribe(&self.client, id).await?;
         Ok(())
     }
+}
+
+/// porchr-ui 가장자리에서 tmux 패인으로 넘어간다 (vim-tmux-navigator와 같다, ADR-0017). tmux 안이 아니면 아무것도 하지 않는다.
+/// 사용자 tmux가 이 패인에 Ctrl+h/j/k/l을 넘기려면 `is_vim`에 porchr-ui가 있어야 한다
+fn tmux_select_pane(dir: char) {
+    if std::env::var_os("TMUX").is_none() {
+        return;
+    }
+    let mut cmd = std::process::Command::new("tmux");
+    cmd.arg("select-pane");
+    if let Some(pane) = std::env::var_os("TMUX_PANE") {
+        cmd.arg("-t").arg(pane);
+    }
+    cmd.arg(format!("-{dir}"));
+    let _ = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
 }
 
 /// 세션 id 앞 8글자

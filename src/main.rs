@@ -57,6 +57,9 @@ struct Args {
     /// 플러그인을 하나도 읽지 않는다 (내장 키맵만)
     #[arg(long)]
     no_plugins: bool,
+    /// 입력창을 켜 둘지 (show/hide). 안 주면 설정의 [ui] input, 그것도 없으면 show
+    #[arg(long, value_parser = ["show", "hide"])]
+    input: Option<String>,
 }
 
 #[tokio::main]
@@ -102,6 +105,15 @@ async fn main() -> Result<()> {
         app.state.notify(n);
     }
     app.set_compat(compat);
+    // 입력창: --input이 먼저, 그다음 설정 [ui] input, 기본은 켜 둔다
+    let shown = match args.input.as_deref() {
+        Some(v) => ui_config::parse_input(Some(v)).ok().flatten(),
+        None => ui_config::input_shown(&paths.config).unwrap_or_else(|e| {
+            app.state.notify(format!("입력창 설정을 읽지 못해 켜 둔다: {e:#}"));
+            None
+        }),
+    };
+    app.set_input_shown(shown.unwrap_or(true));
 
     let mut terminal = ratatui::init();
     let mut out = std::io::stdout();

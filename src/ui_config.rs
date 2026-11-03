@@ -10,6 +10,8 @@
 //! notify = "bell"
 //! # 어느 세션의 것을 알리나: "this"(기본, 이 UI가 보는 세션), "all"(모든 세션)
 //! notify_scope = "this"
+//! # 입력창: "show"(기본) / "hide". 숨겨도 `input.toggle`(porchr-nvim: Space ui)로 띄운다. `porchr ui --input`이 먼저다
+//! input = "show"
 //! ```
 
 use anyhow::{Context, Result};
@@ -28,6 +30,7 @@ struct UiSection {
     plugins: Option<Vec<String>>,
     notify: Option<String>,
     notify_scope: Option<String>,
+    input: Option<String>,
 }
 
 fn read(config: &Path) -> Result<UiSection> {
@@ -57,6 +60,21 @@ pub fn notifier(config: &Path) -> Result<crate::sessions::Notifier> {
         Some(other) => anyhow::bail!("[ui] notify_scope는 this나 all이다: {other}"),
     };
     Ok(Notifier { mode, scope, in_tmux: std::env::var_os("TMUX").is_some() })
+}
+
+/// `[ui] input`: 입력창을 켜 두나 (없으면 None)
+pub fn input_shown(config: &Path) -> Result<Option<bool>> {
+    parse_input(read(config)?.input.as_deref())
+}
+
+/// "show" → true, "hide" → false (설정과 `--input`이 같이 쓴다)
+pub fn parse_input(v: Option<&str>) -> Result<Option<bool>> {
+    match v {
+        None => Ok(None),
+        Some("show") => Ok(Some(true)),
+        Some("hide") => Ok(Some(false)),
+        Some(other) => anyhow::bail!("입력창은 show나 hide다: {other}"),
+    }
 }
 
 /// `[ui] plugins`. 설정 파일이 없거나 키가 없으면 None (기본 플러그인을 켠다)
@@ -103,6 +121,11 @@ mod tests {
         std::fs::write(&f, "[ui]\nnotify = \"loud\"\n").unwrap();
         assert!(notifier(&f).is_err());
         assert_eq!(notifier(&dir.join("없음.toml")).unwrap().mode, crate::sessions::NotifyMode::Bell, "기본은 벨");
+        std::fs::write(&f, "[ui]\ninput = \"hide\"\n").unwrap();
+        assert_eq!(input_shown(&f).unwrap(), Some(false));
+        std::fs::write(&f, "[ui]\ninput = \"off\"\n").unwrap();
+        assert!(input_shown(&f).is_err());
+        assert_eq!(input_shown(&dir.join("없음.toml")).unwrap(), None);
         assert_eq!(expand("nvim/init.lua", &dir), dir.join("nvim/init.lua"));
         assert_eq!(expand("/abs/x.lua", &dir), PathBuf::from("/abs/x.lua"));
         std::fs::remove_dir_all(&dir).ok();

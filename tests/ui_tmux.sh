@@ -31,7 +31,8 @@ TMUX_SOCK_DIR="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)"
 cleanup() {
   "${TM_DEFAULT[@]}" kill-server >/dev/null 2>&1 || true
   "${TM_EXT[@]}" kill-server >/dev/null 2>&1 || true
-  rm -f "$TMUX_SOCK_DIR/porchr-uitest-$$" "$TMUX_SOCK_DIR/porchr-uitest-ext-$$"
+  tmux -L "porchr-uitest-nav-$$" kill-server >/dev/null 2>&1 || true
+  rm -f "$TMUX_SOCK_DIR/porchr-uitest-$$" "$TMUX_SOCK_DIR/porchr-uitest-ext-$$" "$TMUX_SOCK_DIR/porchr-uitest-nav-$$"
   "$BIN" stop >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -49,7 +50,7 @@ ui() {
   "${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
   "${TM[@]}" new-session -d -s ui -x 100 -y 34 \
     "env PATH='$PATH' PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' '$UI' $*; echo '[ui 끝남]'; sleep 60"
-  wait_for "입력" || fail "UI가 떠야 한다"
+  wait_for "^porchr · " || fail "UI가 떠야 한다 (머리줄)"
 }
 
 echo "임시 폴더: $TMP"
@@ -62,7 +63,7 @@ cp "$NVIM/porchr-plugin.toml" "$NVIM/init.lua" "$PORCHR_DATA_DIR/plugins/porchr-
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 SID="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SID" --no-plugins
-has " NORMAL │" && fail "--no-plugins면 설치된 기본 플러그인도 켜지 않는다"
+has "· NORMAL" && fail "--no-plugins면 설치된 기본 플러그인도 켜지 않는다"
 text "암호는 '바나나'야. 'ok'라고만 답해."; keys Enter
 wait_for "── 턴 끝 ──" || fail "턴 1이 끝나야 한다"
 has "› 암호는 '바나나'야. 'ok'라고만 답해." || fail "보낸 질문이 한글 그대로 보여야 한다"
@@ -198,7 +199,7 @@ ui "$SA" --no-plugins
 wait_for "A 세션 작업" || fail "머리줄에 세션 이름(첫 질문)이 보여야 한다"
 "$BIN" prompt "$SB" "B 세션 작업: target.txt를 allowed로" --wait > /dev/null &
 PB=$!
-wait_for "다른 세션 답 대기 1 (Ctrl+G)" || fail "다른 세션이 권한을 기다리면 머리줄에 보여야 한다"
+wait_for "다른 세션 답 대기 1 · Ctrl+G 가기" || fail "다른 세션이 권한을 기다리면 에이전트 줄에 보여야 한다"
 has "다른 세션이 답을 기다린다" || fail "알림 줄로도 알려야 한다"
 keys C-g
 wait_for "B 세션 작업" || fail "Ctrl+G로 답을 기다리는 세션으로 가야 한다"
@@ -273,7 +274,7 @@ export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/interrupt.jsonl" PORCHR_FAKE_D
 SID3="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SID3" --no-plugins
 text "1부터 400까지 숫자를 한 줄에 하나씩 써줘."; keys Enter
-wait_for "턴 도는 중" || fail "입력창 제목이 턴 도는 중이어야 한다"
+wait_for "✻ " || fail "에이전트 줄에 턴 진행(✻)이 보여야 한다"
 text "기다리는 동안 쓴 글"; keys Enter; sleep 0.2
 has "턴이 도는 중이다" || fail "턴 중에 보내면 안내해야 한다"
 has "기다리는 동안 쓴 글" || fail "보내지 못한 글은 입력창에 남아야 한다"
@@ -324,7 +325,7 @@ export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/interrupt.jsonl" PORCHR_FAKE_D
 SID5="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SID5" --no-plugins
 text "1부터 400까지 숫자를 한 줄에 하나씩 써줘."; keys Enter
-wait_for "턴 도는 중" || fail "턴이 돌아야 한다"
+wait_for "✻ " || fail "턴이 돌아야 한다 (에이전트 줄)"
 CORE_PID="$(grep '코어 시작' "$TMP/state/logs/core.log" | tail -1 | grep -o 'pid [0-9]*' | grep -o '[0-9]*$')"
 kill -9 "$CORE_PID"
 wait_for "코어와 연결 끊김" || fail "코어가 죽으면 UI가 알려야 한다"
@@ -340,7 +341,7 @@ keys C-q; wait_for "\[ui 끝남\]"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 SID6="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SID6"
-wait_for " NORMAL │" || fail "설치된 porchr-nvim이 켜져서 상태줄이 NORMAL로 떠야 한다"
+wait_for "입력 · NORMAL" || fail "설치된 porchr-nvim이 켜져서 입력창 제목이 NORMAL로 떠야 한다"
 has "플러그인: porchr-nvim 0.1.0" || fail "매니페스트의 이름과 버전을 알려야 한다"
 has "Enter 보내기" && fail "porchr-nvim은 바닥 안내 줄을 끈다 (hintline = false)"
 keys Space; wait_for "q → +나가기" || fail "Space를 누르고 잠깐 있으면 which-key 창이 떠야 한다"
@@ -358,18 +359,26 @@ keys Escape; sleep 0.2
 pass "porchr-nvim: which-key 창(Space, 묶음 이름, Esc), Ctrl+Q 꺼짐, Space sk 키맵 목록"
 text "xq"; sleep 0.2
 has "│xq" && fail "NORMAL에서는 글자가 입력창에 들어가면 안 된다"
-text "i"; wait_for " INSERT │" || fail "i로 INSERT가 되어야 한다"
+text "i"; wait_for "입력 · INSERT" || fail "입력창에서 i로 INSERT가 되어야 한다"
 text "암호는 '바나나'야. 'ok'라고만 답해."; keys Enter
 wait_for "── 턴 끝 ──" || fail "INSERT에서 Enter로 보내야 한다"
-wait_for "│ 구독 │" || fail "상태줄에 구독 로그인이 보여야 한다"
-has "│ 문맥 2% │" || fail "플러그인 상태줄에 문맥 사용량이 보여야 한다"
-keys Escape; wait_for " NORMAL │" || fail "Esc로 NORMAL이 되어야 한다"
-has "▌ ── 턴 끝 ──" || fail "NORMAL로 오면 마지막 블록이 골라져야 한다"
+wait_for "· 구독 ·" || fail "머리줄에 구독 로그인이 보여야 한다"
+has "문맥 2%" || fail "머리줄에 문맥 사용량이 보여야 한다"
+has " NORMAL │" && fail "아래 상태줄은 없앴다"
+keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL이 되어야 한다 (입력창에 남는다)"
+keys C-k; wait_for "▌ ── 턴 끝 ──" || fail "Ctrl+k로 대화 창에 가면 마지막 블록이 골라져야 한다"
+text "i"; sleep 0.2
+has "입력 · INSERT" && fail "본문에서 i는 아무것도 하지 않는다"
 text "k"; wait_for "▌ ok" || fail "k로 위 블록"
 text "ㅏ"; wait_for "▌ › 암호는" || fail "한글 입력 상태의 ㅏ도 k로 먹어야 한다 (S9)"
 text "G"; wait_for "▌ ── 턴 끝 ──" || fail "G로 마지막 블록"
 text "gg"; wait_for "▌ › 암호는" || fail "gg로 처음 블록"
-pass "S8 기본 플러그인 찾기 + porchr-nvim: NORMAL/INSERT, j/k/gg/G, 상태줄 / S9 한글 자모 ㅏ→k"
+pass "S8 기본 플러그인 찾기 + porchr-nvim: NORMAL/INSERT, Ctrl+k, j/k/gg/G, 본문 i 없음 / S9 한글 자모 ㅏ→k"
+keys Space; text "ui"; sleep 0.3
+has "┌ 입력" && fail "Space ui로 입력창을 끈다"
+has "  NORMAL" || fail "입력창이 꺼지면 모드는 에이전트 줄에"
+keys Space; text "ui"; wait_for "┌ 입력 · NORMAL" || fail "Space ui로 다시 켠다"
+pass "porchr-nvim: Space ui 입력창 켜기/끄기, 꺼지면 모드는 에이전트 줄"
 keys Space; text "n"; wait_for "지난 알림 (" || fail "Space n 지난 알림"
 has "플러그인: porchr-nvim" || fail "지난 알림에 시작 알림이 남아 있어야 한다"
 keys Escape; sleep 0.2
@@ -381,29 +390,31 @@ pass "S8 leader 키 (Space n 지난 알림, Space ㅂㅂ = Space qq 나가기)"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/permission_stdio.jsonl"
 SIDN="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SIDN"
-wait_for " NORMAL │" || fail "porchr-nvim이 켜져야 한다"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
 text "i"; text "target.txt를 allowed로 바꿔줘."; keys Enter; keys Escape
 wait_for "❯ 1. 허용" || fail "답 창이 떠야 한다"
-wait_for "권한 대기 1 (Space aa)" || fail "porchr-nvim 상태줄에 권한 대기"
+wait_for "◆ 권한 대기 1" || fail "에이전트 줄에 권한 대기"
+has "┌ 입력" && fail "답 창이 뜨면 입력창을 숨긴다"
 settle
 text "j"; wait_for "❯ 2. 이번 세션" || fail "답 창에서 j는 답 줄 이동"
 keys Enter
 wait_for "→ 이번 세션 동안 편집은 묻지 않기 (porchr-ui)" || fail "porchr-nvim에서도 Enter는 블록 접기가 아니라 답 (답 창이 먼저)"
-pass "porchr-nvim + 답 창: j로 줄 이동, Enter로 답 (플러그인 키맵보다 답 창이 먼저)"
+wait_for "┌ 입력 · NORMAL" || fail "답하면 입력창이 돌아온다"
+pass "porchr-nvim + 답 창: j로 줄 이동, Enter로 답 (플러그인 키맵보다 답 창이 먼저), 답 창 동안 입력창 숨김"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 
 ui "$SID6" --no-plugins
-has " NORMAL │" && fail "--no-plugins면 상태줄이 없어야 한다"
+has "· NORMAL" && fail "--no-plugins면 모드가 없어야 한다"
 has "Enter 보내기" || fail "플러그인 없이는 기본 키맵 안내"
 keys C-q; wait_for "\[ui 끝남\]"
 printf '[ui]\nplugins = []\n' > "$PORCHR_CONFIG"
 ui "$SID6"
-has " NORMAL │" && fail "[ui] plugins = [] 이면 기본 플러그인도 켜지 않는다"
+has "· NORMAL" && fail "[ui] plugins = [] 이면 기본 플러그인도 켜지 않는다"
 has "Enter 보내기" || fail "빈 목록이면 기본 키맵"
 keys C-q; wait_for "\[ui 끝남\]"
 printf '[ui]\nplugins = ["porchr-nvim"]\n' > "$PORCHR_CONFIG"
 ui "$SID6"
-wait_for " NORMAL │" || fail "[ui] plugins의 이름은 설치 폴더에서 찾는다"
+wait_for "입력 · NORMAL" || fail "[ui] plugins의 이름은 설치 폴더에서 찾는다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 pass "플러그인 찾기: --no-plugins, [ui] plugins = [] (끄기), [ui] plugins = [\"porchr-nvim\"] (이름)"
 
@@ -426,12 +437,71 @@ wait_for "Enter 보내기" || fail "기본 키맵이어야 한다 (알림이 사
 keys C-q; wait_for "\[ui 끝남\]"
 rm -r "$PORCHR_DATA_DIR/plugins/porchr-nvim"
 ui "$SID6" --plugin "'$NVIM'"
-wait_for " NORMAL │" || fail "--plugin <폴더>로 설치하지 않은 플러그인도 읽어야 한다 (P0 플래그)"
+wait_for "입력 · NORMAL" || fail "--plugin <폴더>로 설치하지 않은 플러그인도 읽어야 한다 (P0 플래그)"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 ui "$SID6"
-has " NORMAL │" && fail "기본 플러그인이 설치되어 있지 않으면 내장 키맵"
+has "· NORMAL" && fail "기본 플러그인이 설치되어 있지 않으면 내장 키맵"
 has "Enter 보내기" || fail "기본 플러그인이 없으면 기본 키맵 안내"
 keys C-q; wait_for "\[ui 끝남\]"
 pass "S8 고장 난 플러그인은 알리고 기본 키맵, --plugin <폴더>, 기본 플러그인이 없으면 내장 키맵"
+
+# --- 창 이동과 tmux 넘기기 (ADR-0017): 사용자 tmux의 is_vim 흉내 ---
+# send-keys는 tmux 키 묶음을 거치지 않는다. 그래서 둘을 따로 본다: is_vim이 porchr-ui 패인에서 참인지,
+# porchr-ui가 가장자리에서 tmux select-pane을 불러 옆 패인으로 넘기는지
+cat > "$TMP/tmux-nav.conf" <<'CONF'
+set -s escape-time 10
+is_vim="ps -o state= -o comm= -t '#{pane_tty}' | grep -iqE '^[^TXZ ]+ +(\\S+\\/)?g?(view|l?n?vim?x?|fzf|porchr-ui)(diff)?$'"
+bind -n C-h if-shell "$is_vim" "send-keys C-h" "select-pane -L"
+bind -n C-j if-shell "$is_vim" "send-keys C-j" "select-pane -D"
+bind -n C-k if-shell "$is_vim" "send-keys C-k" "select-pane -U"
+bind -n C-l if-shell "$is_vim" "send-keys C-l" "select-pane -R"
+CONF
+TM_NAV=(tmux -u -L "porchr-uitest-nav-$$" -f "$TMP/tmux-nav.conf")
+TM=("${TM_NAV[@]}")
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+cp -r "$NVIM" "$TMP/nvim-copy"
+SID7="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SID7" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+"${TM[@]}" split-window -v -d -t ui "sleep 120"
+active() { "${TM[@]}" display -p -t ui '#{pane_index}'; }
+UI_TTY="$("${TM[@]}" display -p -t ui:0.0 '#{pane_tty}')"
+ps -o state= -o comm= -t "$UI_TTY" | grep -iqE '^[^TXZ ]+ +(\S+\/)?g?(view|l?n?vim?x?|fzf|porchr-ui)(diff)?$' || fail "is_vim이 porchr-ui 패인에서 참이어야 한다"
+SLEEP_TTY="$("${TM[@]}" display -p -t ui:0.1 '#{pane_tty}')"
+ps -o state= -o comm= -t "$SLEEP_TTY" | grep -iqE '^[^TXZ ]+ +(\S+\/)?g?(view|l?n?vim?x?|fzf|porchr-ui)(diff)?$' && fail "is_vim이 다른 패인에서는 거짓이어야 한다"
+[ "$(active)" = 0 ] || fail "처음에는 porchr-ui 패인"
+keys i; text "안녕"; keys Enter; wait_for "── 턴 끝 ──" || fail "턴이 끝나야 한다"
+keys Escape; keys C-k; wait_for "▌ ── 턴 끝 ──" || fail "Ctrl+k로 대화 창"
+[ "$(active)" = 0 ] || fail "porchr-ui 안에서 옮겼으면 tmux 패인은 그대로"
+keys C-j; sleep 0.3
+[ "$(active)" = 0 ] || fail "대화 창에서 Ctrl+j는 porchr-ui 안 입력창으로"
+has "┌ 입력 · NORMAL" || fail "입력창에 와야 한다"
+keys C-j
+for _ in $(seq 1 30); do [ "$(active)" = 1 ] && break; sleep 0.1; done
+[ "$(active)" = 1 ] || fail "입력창(맨 아래)에서 Ctrl+j는 tmux 아래 패인으로 넘겨야 한다"
+"${TM[@]}" select-pane -t ui:0.0
+keys i; keys C-k; sleep 0.3
+[ "$(active)" = 0 ] || fail "INSERT에서 Ctrl+k는 tmux로 넘기지 않는다"
+has "입력 · INSERT" || fail "INSERT 그대로"
+keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]"
+"${TM[@]}" kill-server >/dev/null 2>&1 || true
+rm -f "$TMUX_SOCK_DIR/porchr-uitest-nav-$$"
+TM=("${TM_DEFAULT[@]}")
+pass "창 이동: is_vim이 porchr-ui 패인에서 참, Ctrl+j 대화 → 입력창 → (가장자리) tmux 아래 패인, INSERT에서는 넘기지 않음"
+
+ui "$SID7" --plugin "'$TMP/nvim-copy'" --input hide
+sleep 0.5
+has "┌ 입력" && fail "--input hide면 입력창 없이 시작한다"
+has "  NORMAL" || fail "입력창이 없으면 모드는 에이전트 줄에"
+keys Space; text "ui"; wait_for "┌ 입력 · NORMAL" || fail "Space ui로 띄운다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf '[ui]\ninput = "hide"\n' > "$PORCHR_CONFIG"
+ui "$SID7" --plugin "'$TMP/nvim-copy'"
+sleep 0.5
+has "┌ 입력" && fail "[ui] input = \"hide\"면 입력창 없이 시작한다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+rm "$PORCHR_CONFIG"
+pass "입력창 숨기기: --input hide, [ui] input = \"hide\""
 
 echo "PASS"
