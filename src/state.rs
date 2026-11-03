@@ -5,13 +5,17 @@ use crate::ask::{AskState, Outcome, SETTLE};
 use crate::input::TextInput;
 use crate::keymap::{default_key, Action, Focus, KeyResult};
 use crate::model::{Ask, Transcript};
+use crate::overlay::{ListRow, ListView, WhichKey};
 use crate::sessions::{Picker, PickerOutcome, Sessions};
 use porchr_proto::{ElicitationAction, ElicitationValue, PermissionOptionKind, RawEvent};
 use ratatui::crossterm::event::KeyEvent;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
-const NOTICE_TTL: Duration = Duration::from_secs(5);
+/// 알림 창에 떠 있는 시간
+pub const NOTICE_TTL: Duration = Duration::from_secs(5);
+/// 지난 알림을 몇 개까지 기억하나
+const HISTORY_MAX: usize = 200;
 
 /// 커서 모양 (플러그인 모드가 정한다: insert는 막대, normal은 블록)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -82,6 +86,20 @@ pub struct UiState {
     pub cursor_shape: CursorShape,
     pub plugin_status: Option<String>,
     pub hints: Option<Vec<String>>,
+    /// 바닥 안내 줄을 그리나 (플러그인이 `porchr.opt.hintline = false`로 끈다. 내장 키맵일 때는 늘 그린다)
+    pub footer: bool,
+    /// 지난 알림 (오래된 것부터). 알림 창은 이 중 NOTICE_TTL 안의 것을 보여 준다
+    pub history: Vec<(String, Instant)>,
+    /// 목록 창 (키맵 목록, 지난 알림). 열려 있으면 모든 키를 먼저 받는다
+    pub list: Option<ListView>,
+    /// which-key 창 (플러그인이 채운다)
+    pub which_key: Option<WhichKey>,
+    /// 안내 문구에 보여 줄 동작의 키 ("Ctrl+X", "Space ac"). 내장 키맵이면 내장 키, 플러그인이면 플러그인이 묶은 키
+    pub key_names: HashMap<Action, String>,
+    /// 키맵 목록 창의 줄 (모드, 키, 설명)
+    pub keymap_rows: Vec<ListRow>,
+    /// 바로 전에 보던 세션 (`session.other`)
+    pub prev_session: Option<String>,
 }
 
 impl UiState {
@@ -110,7 +128,24 @@ impl UiState {
             cursor_shape: CursorShape::Default,
             plugin_status: None,
             hints: None,
+            footer: true,
+            history: vec![],
+            list: None,
+            which_key: None,
+            key_names: crate::keymap::builtin_key_names().into_iter().collect(),
+            keymap_rows: crate::keymap::BUILTIN.iter().map(|(place, key, a)| ListRow::new([*place, *key, a.label()])).collect(),
+            prev_session: None,
         }
+    }
+
+    /// 안내 문구에 보여 줄 키 (묶이지 않았으면 None)
+    pub fn key_name(&self, a: Action) -> Option<&str> {
+        self.key_names.get(&a).map(String::as_str)
+    }
+
+    /// 안내 문구 꼬리: " (Ctrl+X 멈추기)". 키가 묶이지 않았으면 빈 글
+    pub fn hint(&self, a: Action, label: &str) -> String {
+        self.key_name(a).map(|k| format!(" ({k} {label})")).unwrap_or_default()
     }
 
     /// 이벤트 하나를 반영한다. 새 이벤트면 true (이미 본 seq면 false)
@@ -151,7 +186,24 @@ impl UiState {
         st.compat = self.compat.clone();
         st.connected = self.connected;
         st.ask_settle = self.ask_settle;
+        st.history = std::mem::take(&mut self.history);
+        st.notice = self.notice.take();
+        st.footer = self.footer;
+        st.key_names = std::mem::take(&mut self.key_names);
+        st.keymap_rows = std::mem::take(&mut self.keymap_rows);
+        st.prev_session = Some(self.session_id.clone()).filter(|old| *old != info.session_id).or_else(|| self.prev_session.take());
         st
+    }
+
+    /// 떠 있는 창(고르기 창, 목록 창)이 열려 있으면 먼저 받는 키 (모든 키)
+    pub fn overlay_key(&mut self, key: &KeyEvent) -> Option<Vec<Effect>> {
+        if let Some(l) = self.list.as_mut() {
+            if l.key(key) {
+                self.list = None;
+            }
+            return Some(vec![]);
+        }
+        self.picker_key(key)
     }
 
     /// 고르기 창이 열려 있으면 먼저 받는 키 (모든 키)
@@ -205,8 +257,44 @@ impl UiState {
         self.transcript.status.state.map(|s| s.in_turn()).unwrap_or(false)
     }
 
+    /// 알림: 알림 창에 잠깐 뜨고 지난 알림(`notify.history`)에 남는다
     pub fn notify(&mut self, msg: impl Into<String>) {
-        self.notice = Some((msg.into(), Instant::now()));
+        let msg = msg.into();
+        let now = Instant::now();
+        self.history.push((msg.clone(), now));
+        if self.history.len() > HISTORY_MAX {
+            self.history.remove(0);
+        }
+        self.notice = Some((msg, now));
+    }
+
+    /// 알림 창에 보일 알림 (새것부터, 몇 개까지)
+    pub fn live_notices(&self, max: usize) -> Vec<&str> {
+        self.history.iter().rev().filter(|(_, t)| t.elapsed() <= NOTICE_TTL).take(max).map(|(m, _)| m.as_str()).collect()
+    }
+
+    /// 만든 순서로 놓은 세션에서 지금 세션의 앞(-1)·뒤(+1) 세션. 끝에서는 반대쪽 끝으로 돈다
+    fn session_step(&self, d: isize) -> Option<String> {
+        let mut v: Vec<&porchr_proto::SessionInfo> = self.sessions.list.iter().collect();
+        v.sort_by_key(|i| i.created_ts);
+        let n = v.len() as isize;
+        let i = v.iter().position(|i| i.session_id == self.session_id)? as isize;
+        let j = (i + d).rem_euclid(n) as usize;
+        Some(v[j].session_id.clone()).filter(|id| *id != self.session_id)
+    }
+
+    fn history_list(&self) -> ListView {
+        let rows = self
+            .history
+            .iter()
+            .rev()
+            .map(|(m, t)| {
+                let s = t.elapsed().as_secs();
+                let age = if s < 60 { format!("{s}초 전") } else if s < 3600 { format!("{}분 전", s / 60) } else { format!("{}시간 전", s / 3600) };
+                ListRow::new([age, m.clone()])
+            })
+            .collect();
+        ListView::new(format!(" 지난 알림 ({}개) ", self.history.len()), rows, "지난 알림이 없다")
     }
 
     /// 시간이 지난 알림을 지운다
@@ -216,8 +304,9 @@ impl UiState {
         }
     }
 
+    /// 내장 키맵으로 키 하나 (플러그인이 없을 때)
     pub fn handle_key(&mut self, key: &KeyEvent) -> Option<Effect> {
-        match default_key(self.focus, key) {
+        match default_key(self.focus, key, true) {
             KeyResult::Action(a) => self.handle(a),
             KeyResult::Char(c) => {
                 self.input.insert_char(c);
@@ -266,7 +355,7 @@ impl UiState {
                     return None;
                 }
                 if self.in_turn() {
-                    self.notify("턴이 도는 중이다. 끝난 뒤에 보낸다 (Ctrl+X로 멈출 수 있다)");
+                    self.notify(format!("턴이 도는 중이다. 끝난 뒤에 보낸다{}", self.hint(Action::Cancel, "멈추기")));
                     return None;
                 }
                 // 입력창은 코어가 받았을 때 비운다 (app.rs)
@@ -340,6 +429,18 @@ impl UiState {
                 Some(id) => return Some(Effect::SwitchSession(id)),
                 None => self.notify("답을 기다리는 다른 세션이 없다"),
             },
+            Action::SessionPrev | Action::SessionNext => match self.session_step(if a == Action::SessionPrev { -1 } else { 1 }) {
+                Some(id) => return Some(Effect::SwitchSession(id)),
+                None => self.notify("다른 세션이 없다"),
+            },
+            Action::SessionOther => match self.prev_session.clone().filter(|id| self.sessions.get(id).is_some()) {
+                Some(id) => return Some(Effect::SwitchSession(id)),
+                None => self.notify("바로 전에 보던 세션이 없다"),
+            },
+            Action::KeymapList => {
+                self.list = Some(ListView::new(format!(" 키맵 ({}개) ", self.keymap_rows.len()), self.keymap_rows.clone(), "맞는 키가 없다"));
+            }
+            Action::NotifyHistory => self.list = Some(self.history_list()),
             Action::Cancel => return Some(Effect::Cancel),
             Action::NewSession => return Some(Effect::NewSession),
             Action::Reconnect => return Some(Effect::Reconnect),
@@ -392,9 +493,9 @@ mod tests {
         assert_eq!(s.handle_key(&ctrl('x')), Some(Effect::Cancel));
     }
 
-    /// app.rs와 같은 순서: 고르기 창, 답 창, 내장 키맵
+    /// app.rs와 같은 순서: 떠 있는 창(고르기·목록), 답 창, 내장 키맵
     fn press(s: &mut UiState, k: KeyEvent) -> Vec<Effect> {
-        if let Some(e) = s.picker_key(&k) {
+        if let Some(e) = s.overlay_key(&k) {
             return e;
         }
         match s.ask_key(&k) {
@@ -450,6 +551,32 @@ mod tests {
         assert!(s.picker.is_none());
         press(&mut s, ctrl('t'));
         assert!(s.side_open, "Ctrl+T 곁 창");
+    }
+
+    #[test]
+    fn builtin_keymap_list_history_and_session_switch() {
+        use crate::sessions::tests::info;
+        let mut s = fresh();
+        assert_eq!(s.key_name(Action::Cancel), Some("Ctrl+X"), "내장 키맵이면 내장 키로 안내");
+        assert_eq!(s.hint(Action::Quit, "나가기"), " (Ctrl+Q 나가기)");
+        s.handle(Action::KeymapList);
+        assert!(s.list.as_ref().unwrap().rows.iter().any(|r| r.cells == ["어디서나", "Ctrl+Q", "나가기"]));
+        typing(&mut s, "x");
+        assert!(s.input.is_empty(), "목록 창이 열려 있으면 글자는 거르기에 간다");
+        press(&mut s, key(KeyCode::Esc));
+        assert!(s.list.is_none());
+        for i in 0..250 {
+            s.notify(format!("알림 {i}"));
+        }
+        assert_eq!(s.history.len(), 200, "지난 알림은 200개까지");
+        assert_eq!(s.live_notices(3), vec!["알림 249", "알림 248", "알림 247"], "알림 창은 새것 세 개");
+        // 세션을 바꾸면 바로 전 세션과 알림을 가져간다
+        s.sessions.set_all(vec![info("s", porchr_proto::SessionState::Idle, 1, 1), info("t", porchr_proto::SessionState::Idle, 2, 2)]);
+        let t = s.sessions.get("t").unwrap().clone();
+        let next = s.for_session(&t);
+        assert_eq!(next.prev_session.as_deref(), Some("s"));
+        assert_eq!(next.history.len(), 200);
+        assert_eq!(next.key_name(Action::Cancel), Some("Ctrl+X"));
     }
 
     #[test]

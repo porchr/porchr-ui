@@ -11,6 +11,7 @@ mod keylog;
 mod keymap;
 mod markdown;
 mod model;
+mod overlay;
 mod plugin;
 mod sessions;
 mod state;
@@ -167,7 +168,10 @@ async fn run(
             };
             let _ = execute!(std::io::stdout(), style);
         }
+        let deadline = app.deadline();
         tokio::select! {
+            // which-key 창을 띄울 때
+            _ = sleep_until(deadline) => app.on_deadline(),
             Some(ev) = key_rx.recv() => {
                 keylog.event(&ev, &app.state.focus);
                 match ev {
@@ -227,6 +231,14 @@ async fn apply(app: &mut App, effects: Vec<Effect>, notes: &mut Option<mpsc::Rec
         }
     }
     false
+}
+
+/// 때가 있으면 그때까지, 없으면 영영 기다린다
+async fn sleep_until(t: Option<std::time::Instant>) {
+    match t {
+        Some(t) => tokio::time::sleep_until(tokio::time::Instant::from_std(t)).await,
+        None => std::future::pending().await,
+    }
 }
 
 /// 채널이 있으면 다음 알림(닫히면 None), 없으면 영영 기다린다

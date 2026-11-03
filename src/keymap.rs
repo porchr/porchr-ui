@@ -1,7 +1,10 @@
 //! 키 → 동작 (내장 키맵). 동작마다 이름이 있어서 Lua 플러그인(porchr-nvim)이 키를 다시 묶는다 (ADR-0007).
-//! 플러그인이 없거나 고장 나면 이 키맵으로 돈다 (ADR-0011).
+//! 플러그인이 없거나 고장 나면 이 키맵으로 돈다 (ADR-0011). 모드 없는 최소판이다 (ADR-0016).
+//! 플러그인이 `porchr.opt.builtin_keys = false`로 끄면 전역 키(Ctrl+Q 등, Tab)와 대화 창 기본 키는 쓰지 않는다.
+//! 입력창 글 편집 키(Enter 보내기, Alt·Shift+Enter, BS, 화살표, Ctrl+W/A/E)는 그래도 남는다 (vim 편집 엔진 전까지).
 //! 키 제약: F키를 쓰지 않는다. Option+숫자는 AeroSpace가 쓴다. Ctrl+C는 입력 지우기일 뿐 중단이 아니다 (불만 ④).
-//! 사용자 tmux가 prefix 없이 잡는 키(Ctrl+h/j/k/l, Ctrl+\, Ctrl+Shift+h/l/c)와 prefix(Ctrl+B)는 쓰지 않는다 (ADR-0015).
+//! 내장 키맵은 사용자 tmux가 prefix 없이 잡는 키(Ctrl+h/j/k/l, Ctrl+\, Ctrl+Shift+h/l/c)와 prefix(Ctrl+B)를 쓰지 않는다
+//! (ADR-0015). 플러그인은 normal 계열 모드에 Ctrl+h/j/k/l을 묶는다 (ADR-0017, 사용자 tmux `is_vim`에 porchr-ui).
 //! 입력창의 Ctrl+J(줄바꿈)는 사용자 tmux에서는 오지 않지만 Alt+Enter·Shift+Enter가 있다.
 //! 답 창(권한 요청·질문)의 키는 ask.rs가 플러그인 키맵보다 먼저 받는다. 여기 `Focus::Permission`은 답 창이 쓰지 않은 키다.
 
@@ -14,7 +17,7 @@ pub enum Focus {
     Permission,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Action {
     Submit,
     Newline,
@@ -44,6 +47,11 @@ pub enum Action {
     SessionPick,
     SideToggle,
     SessionNextWaiting,
+    SessionPrev,
+    SessionNext,
+    SessionOther,
+    KeymapList,
+    NotifyHistory,
     Cancel,
     NewSession,
     Reconnect,
@@ -51,7 +59,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 32] = [
+    pub const ALL: &'static [Action] = &[
         Action::Submit,
         Action::Newline,
         Action::ClearInput,
@@ -80,6 +88,11 @@ impl Action {
         Action::SessionPick,
         Action::SideToggle,
         Action::SessionNextWaiting,
+        Action::SessionPrev,
+        Action::SessionNext,
+        Action::SessionOther,
+        Action::KeymapList,
+        Action::NotifyHistory,
         Action::Cancel,
         Action::NewSession,
         Action::Reconnect,
@@ -116,6 +129,11 @@ impl Action {
             Action::SessionPick => "session.pick",
             Action::SideToggle => "side.toggle",
             Action::SessionNextWaiting => "session.next_waiting",
+            Action::SessionPrev => "session.prev",
+            Action::SessionNext => "session.next",
+            Action::SessionOther => "session.other",
+            Action::KeymapList => "keymap.list",
+            Action::NotifyHistory => "notify.history",
             Action::Cancel => "agent.cancel",
             Action::NewSession => "session.new",
             Action::Reconnect => "core.reconnect",
@@ -127,7 +145,7 @@ impl Action {
         Self::ALL.iter().copied().find(|a| a.name() == name)
     }
 
-    /// 바닥 줄 안내에 쓰는 짧은 이름
+    /// 안내(which-key 창, 키맵 목록, 바닥 줄)에 쓰는 짧은 이름. 플러그인이 desc를 주면 그것을 쓴다
     pub fn label(self) -> &'static str {
         match self {
             Action::Submit => "보내기",
@@ -158,12 +176,69 @@ impl Action {
             Action::SessionPick => "세션 고르기",
             Action::SideToggle => "곁 창",
             Action::SessionNextWaiting => "답 대기 세션으로",
+            Action::SessionPrev => "이전 세션",
+            Action::SessionNext => "다음 세션",
+            Action::SessionOther => "바로 전 세션",
+            Action::KeymapList => "키맵 목록",
+            Action::NotifyHistory => "지난 알림",
             Action::Cancel => "턴 멈추기",
             Action::NewSession => "새 세션",
             Action::Reconnect => "다시 붙기",
             Action::Quit => "나가기",
         }
     }
+}
+
+/// 내장 키맵 표: (어디서, 키, 동작). 키맵 목록과 안내 문구가 쓴다. `default_key`와 맞춰 둔다
+pub const BUILTIN: &[(&str, &str, Action)] = &[
+    ("어디서나", "Ctrl+Q", Action::Quit),
+    ("어디서나", "Ctrl+X", Action::Cancel),
+    ("어디서나", "Ctrl+N", Action::NewSession),
+    ("어디서나", "Ctrl+R", Action::Reconnect),
+    ("어디서나", "Ctrl+O", Action::SessionPick),
+    ("어디서나", "Ctrl+T", Action::SideToggle),
+    ("어디서나", "Ctrl+G", Action::SessionNextWaiting),
+    ("어디서나", "Ctrl+C", Action::ClearInput),
+    ("어디서나", "Tab", Action::FocusNext),
+    ("어디서나", "Shift+Tab", Action::FocusPrev),
+    ("입력창", "Enter", Action::Submit),
+    ("입력창", "Alt+Enter", Action::Newline),
+    ("입력창", "Shift+Enter", Action::Newline),
+    ("입력창", "Ctrl+J", Action::Newline),
+    ("입력창", "BS", Action::Backspace),
+    ("입력창", "Alt+BS", Action::DeleteWordBack),
+    ("입력창", "Ctrl+W", Action::DeleteWordBack),
+    ("입력창", "Del", Action::Delete),
+    ("입력창", "←", Action::Left),
+    ("입력창", "→", Action::Right),
+    ("입력창", "Home", Action::Home),
+    ("입력창", "Ctrl+A", Action::Home),
+    ("입력창", "End", Action::End),
+    ("입력창", "Ctrl+E", Action::End),
+    ("입력창", "↑", Action::Up),
+    ("입력창", "↓", Action::Down),
+    ("대화 창", "↑", Action::BlockPrev),
+    ("대화 창", "↓", Action::BlockNext),
+    ("대화 창", "Home", Action::BlockFirst),
+    ("대화 창", "End", Action::BlockLast),
+    ("대화 창", "PgUp", Action::BlockPageUp),
+    ("대화 창", "PgDn", Action::BlockPageDown),
+    ("대화 창", "Enter", Action::BlockToggle),
+    ("대화 창", "Space", Action::BlockToggle),
+    ("대화 창", "Esc", Action::FocusInput),
+];
+
+/// 안내 문구에 쓰는 내장 키 이름: "Ctrl+X" (전역 키만, 처음 것)
+pub fn builtin_key_names() -> Vec<(Action, String)> {
+    let mut v: Vec<(Action, String)> = vec![];
+    for (place, key, a) in BUILTIN {
+        if *place == "어디서나" && !v.iter().any(|(x, _)| x == a) {
+            v.push((*a, key.to_string()));
+        }
+    }
+    // 답 창은 Tab으로 돌아서 간다
+    v.push((Action::AskFocus, "Tab".into()));
+    v
 }
 
 pub enum KeyResult {
@@ -173,25 +248,28 @@ pub enum KeyResult {
     None,
 }
 
-pub fn default_key(focus: Focus, key: &KeyEvent) -> KeyResult {
+/// 내장 키맵. `global`이 false면(플러그인이 builtin_keys를 껐을 때) 입력창 글 편집 키만 쓴다
+pub fn default_key(focus: Focus, key: &KeyEvent, global: bool) -> KeyResult {
     use KeyCode as K;
     use KeyResult::Action as A;
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
     let shift = key.modifiers.contains(KeyModifiers::SHIFT);
     // 어디서나
-    match key.code {
-        K::Char('q') if ctrl => return A(Action::Quit),
-        K::Char('x') if ctrl => return A(Action::Cancel),
-        K::Char('n') if ctrl => return A(Action::NewSession),
-        K::Char('r') if ctrl => return A(Action::Reconnect),
-        K::Char('o') if ctrl => return A(Action::SessionPick),
-        K::Char('t') if ctrl => return A(Action::SideToggle),
-        K::Char('g') if ctrl => return A(Action::SessionNextWaiting),
-        K::Char('c') if ctrl => return A(Action::ClearInput),
-        K::Tab => return A(Action::FocusNext),
-        K::BackTab => return A(Action::FocusPrev),
-        _ => {}
+    if global {
+        match key.code {
+            K::Char('q') if ctrl => return A(Action::Quit),
+            K::Char('x') if ctrl => return A(Action::Cancel),
+            K::Char('n') if ctrl => return A(Action::NewSession),
+            K::Char('r') if ctrl => return A(Action::Reconnect),
+            K::Char('o') if ctrl => return A(Action::SessionPick),
+            K::Char('t') if ctrl => return A(Action::SideToggle),
+            K::Char('g') if ctrl => return A(Action::SessionNextWaiting),
+            K::Char('c') if ctrl => return A(Action::ClearInput),
+            K::Tab => return A(Action::FocusNext),
+            K::BackTab => return A(Action::FocusPrev),
+            _ => {}
+        }
     }
     match focus {
         Focus::Input => match key.code {
@@ -213,6 +291,7 @@ pub fn default_key(focus: Focus, key: &KeyEvent) -> KeyResult {
             K::Char(c) if !ctrl && !alt => KeyResult::Char(c),
             _ => KeyResult::None,
         },
+        Focus::Transcript if !global => KeyResult::None,
         Focus::Transcript => match key.code {
             K::Up => A(Action::BlockPrev),
             K::Down => A(Action::BlockNext),
@@ -235,8 +314,19 @@ mod tests {
 
     #[test]
     fn names_roundtrip() {
-        for a in Action::ALL {
+        for &a in Action::ALL {
             assert_eq!(Action::from_name(a.name()), Some(a));
         }
+    }
+
+    #[test]
+    fn builtin_keys_off_keeps_only_input_editing() {
+        let k = |c, m| KeyEvent::new(c, m);
+        assert!(matches!(default_key(Focus::Input, &k(KeyCode::Char('q'), KeyModifiers::CONTROL), false), KeyResult::None));
+        assert!(matches!(default_key(Focus::Input, &k(KeyCode::Tab, KeyModifiers::NONE), false), KeyResult::None));
+        assert!(matches!(default_key(Focus::Transcript, &k(KeyCode::Up, KeyModifiers::NONE), false), KeyResult::None));
+        assert!(matches!(default_key(Focus::Input, &k(KeyCode::Enter, KeyModifiers::NONE), false), KeyResult::Action(Action::Submit)));
+        assert!(matches!(default_key(Focus::Input, &k(KeyCode::Backspace, KeyModifiers::NONE), false), KeyResult::Action(Action::Backspace)));
+        assert!(matches!(default_key(Focus::Input, &k(KeyCode::Char('q'), KeyModifiers::CONTROL), true), KeyResult::Action(Action::Quit)));
     }
 }

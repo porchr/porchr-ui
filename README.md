@@ -18,19 +18,20 @@ porchr 코어에 붙어서 모든 에이전트(Claude Code, Codex, Grok 등)의 
   - 패널
   - 터미널 패인: lazygit 같은 TUI를 띄운다
 
-## 지금 상태 (P1 단계 3, 2026-11-02)
+## 지금 상태 (P1 단계 4 묶음 A, 2026-11-03)
 
 P0 UI를 파일마다 읽고 고쳐서 옮겼다. 이벤트는 새 공개 프로토콜(ADR-0012·0014, 프로토콜 1)로 받는다.
 
 - **빌드·시험:** 묶음 폴더에서 `../porchr`(코어)와 `../porchr-nvim`(기본 플러그인)이 옆에 있어야 한다. `cargo build && cargo test`, 화면 시험은 `bash tests/ui_tmux.sh`(따로 띄운 tmux 서버, 가짜 claude). 시험용 이벤트 녹화는 `bash tests/make_event_fixtures.sh`로 다시 만든다
 - **코어 crate:** `porchr-proto`·`porchr-client`를 경로로 붙인다. GitHub에 올린 뒤에는 git 의존 + `.cargo/config.toml`의 `[patch]`로 바꾼다 (ADR-0011)
 - **버전:** 붙을 때마다 `core.hello`를 보내고, 프로토콜이 다르면 머리줄과 알림으로 알리고 계속 돈다
-- **플러그인 찾기:** `--no-plugins`면 내장 키맵만. 설정의 `[ui] plugins`(이름 또는 경로)가 있으면 그 목록, 없으면 `~/.local/share/porchr/plugins/porchr-nvim`(설치돼 있을 때). `--plugin <폴더|.lua>`를 주면 기본 플러그인 대신 그것을(설정 목록 뒤에) 읽는다. 매니페스트 `porchr-plugin.toml`의 `api`가 1이 아니면 알리고 건너뛴다. porchr-ui는 `~/.config`에 쓰지 않는다
+- **플러그인 찾기:** `--no-plugins`면 내장 키맵만. 설정의 `[ui] plugins`(이름 또는 경로)가 있으면 그 목록, 없으면 `~/.local/share/porchr/plugins/porchr-nvim`(설치돼 있을 때). `--plugin <폴더|.lua>`를 주면 기본 플러그인 대신 그것을(설정 목록 뒤에) 읽는다. 매니페스트 `porchr-plugin.toml`의 `api`가 2가 아니면 알리고 건너뛴다. porchr-ui는 `~/.config`에 쓰지 않는다
 - **답 창 (단계 1):** 권한 요청·에이전트의 질문(`AskUserQuestion`)·계획 승인(`ExitPlanMode`)에 답한다. ↑↓·Ctrl+N/P·숫자·Enter·Esc, 질문은 ←→, 여러 개 고르기는 Space, 계획은 PgUp/PgDn. 글자 키는 답이 아니고(한글 상태의 ㅛ/ㅜ+Enter가 답이 되지 않게 글자 바로 뒤 Enter는 무시), 막 뜬 창은 0.3초 동안 확정을 받지 않는다. 답 창의 키는 플러그인 키맵보다 먼저다. 설계: `../porchr-meta/docs/p1-plan.md` 13장, 코드: `src/ask.rs`. **답 창은 영문 상태로 쓴다** (사용자 결정, 2026-11-03): Ghostty+tmux에서 한글 상태의 Ctrl+N/P는 Ctrl이 빠진 `ㅜ`/`ㅔ`로 와서 줄이 움직이지 않는다 (`../porchr-meta/docs/sessions/2026-11-03-ghostty-check-1-5.md`)
 - **키 기록 (진단용, 2026-11-03):** `PORCHR_UI_KEYLOG=<파일>`을 주면 받은 터미널 이벤트를 그때의 포커스와 함께 그 파일에 한 줄씩 적는다. 터미널·IME·tmux를 거쳐 키가 어떤 모양으로 오는지 볼 때 쓴다. 친 글자가 그대로 남으니 진단할 때만 켠다. 코드: `src/keylog.rs`
 - **Markdown (단계 2):** 에이전트 글·생각·계획 글을 Markdown으로 그린다 (제목, 목록, 코드 블록, 표, 인용, 링크). 파서는 `pulldown-cmark`, 그리기는 `src/markdown.rs`. 스트리밍 중에는 메시지 전체를 다시 그린다. 한글 옆의 `*` 강조는 CommonMark보다 너그럽게 받는다(`**굵게(설명)**을`도 굵게, `cjk_friendly`). 표 칸 안의 굵게·기울임·인라인 코드도 그대로 그린다. 구문 강조는 아직 없다. 설계: `p1-plan.md` 14장
 - **여러 세션 (단계 3):** Ctrl+O 세션 고르기 창(답 대기 → 도는 중 → 최근, 글로 거르기), Ctrl+T 곁 창(세션 목록, 100칸보다 좁으면 고르기 창), Ctrl+G 답을 기다리는 다른 세션으로. 머리줄에 "다른 세션 답 대기 n". 새 권한 요청·질문은 `[ui] notify`(`bell` 기본 / `osc9` / `osc777` / `off`)와 `[ui] notify_scope`(`this` 기본 / `all`)로 알린다. 설계: `p1-plan.md` 15장, 코드: `src/sessions.rs`
-- **기본 키 (내장 키맵):** Enter 보내기, Alt·Shift+Enter 줄바꿈, Tab 영역, Ctrl+C 입력 지우기, Ctrl+X 턴 멈추기, Ctrl+O 세션 고르기, Ctrl+T 곁 창, Ctrl+G 답 대기 세션으로, Ctrl+N 새 세션, Ctrl+R 코어 다시 붙기, Ctrl+Q 나가기. 사용자 tmux가 prefix 없이 잡는 키(Ctrl+h/j/k/l, Ctrl+\\, Ctrl+Shift+h/l/c)는 쓰지 않는다
+- **키 체계 (단계 4 묶음 A, 2026-11-03, ADR-0016):** 플러그인 API 2 (API 1과 호환하지 않는다). 동작은 porchr-ui가 갖고 키는 플러그인이 묶는다. 플러그인이 `porchr.opt.builtin_keys = false`로 내장 전역 키(Ctrl+Q 등, Tab)와 대화 창 기본 키를 끈다 (입력창 글 편집 키는 남는다). **which-key 창:** 여러 키 묶음의 앞 키(Space 등)를 누르고 `timeoutlen`(기본 300ms)이 지나면 아래 오른쪽에 다음 키와 설명이 뜬다. 묶음 이름은 `porchr.keymap.group`, Esc 그만두기, BS 한 키 뒤로. **키맵 목록**(`keymap.list`): 모드·키·설명, 글로 거른다. **알림 창:** 오른쪽 위에 5초 떠 있다가 사라지고, 지난 알림 200개는 `notify.history`로 본다. 바닥 안내 줄은 플러그인이 `hintline = false`로 끈다 (내장 키맵일 때는 남는다). 안내 문구의 키("Ctrl+X 멈추기")는 지금 키맵에서 찾는다. `session.prev`·`session.next`(만든 순서, 끝에서 돈다)·`session.other`(바로 전 세션). 코드: `src/plugin.rs`, `src/overlay.rs`, 설계: `../porchr-meta/docs/ui-overhaul.md`
+- **기본 키 (내장 키맵):** Enter 보내기, Alt·Shift+Enter 줄바꿈, Tab 영역, Ctrl+C 입력 지우기, Ctrl+X 턴 멈추기, Ctrl+O 세션 고르기, Ctrl+T 곁 창, Ctrl+G 답 대기 세션으로, Ctrl+N 새 세션, Ctrl+R 코어 다시 붙기, Ctrl+Q 나가기. 사용자 tmux가 prefix 없이 잡는 키(Ctrl+h/j/k/l, Ctrl+\\, Ctrl+Shift+h/l/c)는 쓰지 않는다. 플러그인이 없거나 고장 났을 때 쓰는 모드 없는 최소판이다 (ADR-0016)
 
 ## 하지 않는 것
 

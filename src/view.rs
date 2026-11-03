@@ -29,9 +29,12 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     let (input_lines, (crow, ccol)) = s.input.layout(inner_w.max(2));
     let input_h = input_lines.len().clamp(1, INPUT_MAX_LINES) as u16 + 2;
     let status_h = if s.plugin_status.is_some() { 1 } else { 0 };
+    let footer_h = if s.footer { 1 } else { 0 };
     // 답 창: 내용만큼, 화면의 60%까지 (대화 창이 3줄은 남게)
     let ask = ask_view(s, area.width.saturating_sub(4) as usize);
-    let ask_max = ((area.height as usize * 6) / 10).max(8).min((area.height as usize).saturating_sub(input_h as usize + status_h as usize + 5));
+    let ask_max = ((area.height as usize * 6) / 10)
+        .max(8)
+        .min((area.height as usize).saturating_sub(input_h as usize + status_h as usize + footer_h as usize + 4));
     let ask_h = ask.as_ref().map(|v| (v.body.len() + v.rest.len() + 2).min(ask_max)).unwrap_or(0) as u16;
     let [header, body, perm, input, status, footer] = Layout::vertical([
         Constraint::Length(1),
@@ -39,7 +42,7 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
         Constraint::Length(ask_h),
         Constraint::Length(input_h),
         Constraint::Length(status_h),
-        Constraint::Length(1),
+        Constraint::Length(footer_h),
     ])
     .areas(area);
     if let Some(line) = &s.plugin_status {
@@ -59,10 +62,178 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
         draw_ask(f, perm, s, v);
     }
     draw_input(f, input, s, &input_lines, crow, ccol);
-    draw_footer(f, footer, s);
+    if s.footer {
+        draw_footer(f, footer, s);
+    }
+    // 떠 있는 창: which-key(아래 오른쪽) → 고르기·목록 창(가운데) → 알림(위 오른쪽)
+    let above_footer = Rect { height: area.height.saturating_sub(footer_h), ..area };
+    draw_which_key(f, above_footer, s);
     if s.picker.is_some() {
         draw_picker(f, area, s);
     }
+    draw_list(f, area, s);
+    draw_notices(f, area, s);
+}
+
+/// 떠 있는 창 자리를 지운다. 양옆 한 칸도 지운다: 밑의 넓은 글자(한글)가 테두리에 반쯤 걸리면 반쪽이 남는다
+fn clear_rect(f: &mut Frame, area: Rect, rect: Rect) {
+    let left = rect.x.saturating_sub(1).max(area.x);
+    let right = (rect.x + rect.width + 1).min(area.x + area.width);
+    f.render_widget(Clear, Rect { x: left, y: rect.y, width: right - left, height: rect.height });
+}
+
+/// 알림 창: 오른쪽 위, 머리줄 아래. 새것이 위에, 몇 초 뒤 사라진다 (지난 알림은 `notify.history`)
+fn draw_notices(f: &mut Frame, area: Rect, s: &UiState) {
+    let notices = s.live_notices(3);
+    if notices.is_empty() || area.height < 6 || area.width < 24 {
+        return;
+    }
+    let max_w = ((area.width as usize * 2) / 3).max(30).min(area.width as usize - 2);
+    let mut y = area.y + 1;
+    for msg in notices {
+        let inner = (str_width(msg) + 2).min(max_w - 2).max(10);
+        let mut lines = wrap(msg, inner - 2);
+        if lines.len() > 4 {
+            lines.truncate(4);
+            if let Some(l) = lines.last_mut() {
+                *l = truncate(&format!("{l}…"), inner - 2);
+            }
+        }
+        let h = lines.len() as u16 + 2;
+        if y + h > area.y + area.height {
+            break;
+        }
+        let w = inner as u16 + 2;
+        let rect = Rect { x: area.x + area.width - w - 1, y, width: w, height: h };
+        clear_rect(f, area, rect);
+        let panel = Panel::bordered().border_style(Style::new().fg(Color::Yellow)).padding(Padding::horizontal(1));
+        let text: Vec<Line> = lines.into_iter().map(|l| Line::styled(l, Style::new().fg(Color::Yellow))).collect();
+        f.render_widget(Paragraph::new(text).block(panel), rect);
+        y += h;
+    }
+}
+
+/// which-key 창: 아래 오른쪽. 다음에 누를 수 있는 키와 설명, 묶음은 +이름. 높이가 모자라면 여러 칸으로 나눈다
+fn draw_which_key(f: &mut Frame, area: Rect, s: &UiState) {
+    let Some(wk) = &s.which_key else { return };
+    if area.height < 5 || area.width < 20 {
+        return;
+    }
+    let key_w = wk.entries.iter().map(|e| str_width(&e.key)).max().unwrap_or(1);
+    let cell = |e: &crate::overlay::WhichEntry| -> Vec<Span<'static>> {
+        let label = if e.group { format!("+{}", e.label) } else { e.label.clone() };
+        let style = if e.group { Style::new().fg(Color::Blue) } else { Style::new() };
+        vec![
+            Span::styled(format!("{}{}", e.key, " ".repeat(key_w - str_width(&e.key))), Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+            Span::styled(" → ", dim()),
+            Span::styled(label, style),
+        ]
+    };
+    let cell_w = wk.entries.iter().map(|e| key_w + 3 + str_width(&e.label) + usize::from(e.group)).max().unwrap_or(10).min(40);
+    let max_rows = (area.height as usize).saturating_sub(4).max(1);
+    let n = wk.entries.len().max(1);
+    let max_cols = ((area.width as usize).saturating_sub(4) / (cell_w + 2)).max(1);
+    let cols = n.div_ceil(max_rows).clamp(1, max_cols);
+    let rows = n.div_ceil(cols);
+    let bottom = " Esc 그만두기 · BS 뒤로 ";
+    let w = ((cell_w + 2) * cols + 2).max(str_width(&wk.prefix) + 6).max(str_width(bottom) + 2).min(area.width as usize) as u16;
+    let h = (rows.min(max_rows) + 2) as u16;
+    let rect = Rect { x: area.x + area.width - w, y: area.y + area.height - h, width: w, height: h };
+    clear_rect(f, area, rect);
+    let mut lines = vec![];
+    for r in 0..rows.min(max_rows) {
+        let mut spans = vec![Span::raw(" ")];
+        for c in 0..cols {
+            let Some(e) = wk.entries.get(c * rows + r) else { break };
+            let cs = cell(e);
+            let used: usize = cs.iter().map(|sp| str_width(&sp.content)).sum();
+            spans.extend(cs);
+            spans.push(Span::raw(" ".repeat((cell_w + 2).saturating_sub(used))));
+        }
+        lines.push(Line::from(spans));
+    }
+    if wk.entries.is_empty() {
+        lines.push(Line::styled(" 묶인 키가 없다", dim()));
+    }
+    let panel = Panel::bordered().title(format!(" {} ", wk.prefix)).title_bottom(bottom).border_style(Style::new().fg(Color::Cyan));
+    f.render_widget(Paragraph::new(lines).block(panel), rect);
+}
+
+/// 목록 창 (키맵 목록, 지난 알림): 가운데. 칸은 맞춰 그리고 마지막 칸은 줄을 넘겨 감싼다
+fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
+    let Some(l) = s.list.as_mut() else { return };
+    let w = area.width.saturating_sub(4).clamp(20, 110);
+    let h = area.height.saturating_sub(4).max(6).min(area.height);
+    let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
+    clear_rect(f, area, rect);
+    let inner_w = w.saturating_sub(4) as usize;
+    let list_h = h.saturating_sub(5) as usize;
+    let rows: Vec<crate::overlay::ListRow> = l.visible().into_iter().cloned().collect();
+    let ncols = rows.iter().map(|r| r.cells.len()).max().unwrap_or(1);
+    // 마지막 칸 앞의 칸 폭 (화면의 절반까지)
+    let mut widths: Vec<usize> = (0..ncols.saturating_sub(1)).map(|c| rows.iter().filter_map(|r| r.cells.get(c)).map(|x| str_width(x)).max().unwrap_or(0)).collect();
+    let mut budget = inner_w / 2;
+    for wd in widths.iter_mut() {
+        *wd = (*wd).min(budget.saturating_sub(2)).min(24);
+        budget = budget.saturating_sub(*wd + 2);
+    }
+    let lead: usize = 2 + widths.iter().map(|w| w + 2).sum::<usize>();
+    let last_w = inner_w.saturating_sub(lead).max(8);
+    let cursor = l.picker.cursor.min(rows.len().saturating_sub(1));
+    // 줄마다 그린 모양 (여러 줄일 수 있다)
+    let render = |i: usize, r: &crate::overlay::ListRow| -> Vec<Line<'static>> {
+        let selected = i == cursor;
+        let mark = if selected { Span::styled("❯ ", Style::new().fg(Color::Magenta)) } else { Span::raw("  ") };
+        let mut head = vec![mark];
+        for (c, wd) in widths.iter().enumerate() {
+            let text = truncate(r.cells.get(c).map(String::as_str).unwrap_or(""), *wd);
+            let pad = wd.saturating_sub(str_width(&text));
+            let style = if c == 0 { dim() } else { Style::new().fg(Color::Cyan) };
+            head.push(Span::styled(format!("{text}{}  ", " ".repeat(pad)), style));
+        }
+        let last = r.cells.get(ncols - 1).filter(|_| ncols > 0).cloned().unwrap_or_default();
+        let style = if selected { Style::new().add_modifier(Modifier::BOLD) } else { Style::new() };
+        wrap(&last, last_w)
+            .into_iter()
+            .enumerate()
+            .map(|(k, t)| {
+                let mut spans = if k == 0 { head.clone() } else { vec![Span::raw(" ".repeat(lead))] };
+                spans.push(Span::styled(t, style));
+                Line::from(spans)
+            })
+            .collect()
+    };
+    // 커서 줄이 보이게 맨 위 줄을 고친다
+    l.top = l.top.min(cursor);
+    loop {
+        let used: usize = rows.iter().enumerate().skip(l.top).take(cursor + 1 - l.top).map(|(i, r)| render(i, r).len()).sum();
+        if used <= list_h || l.top >= cursor {
+            break;
+        }
+        l.top += 1;
+    }
+    let panel = Panel::bordered().title(l.title.clone()).border_style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)).padding(Padding::horizontal(1));
+    let filter = l.picker.filter.text().to_string();
+    let mut lines = vec![Line::from(vec![Span::styled("거르기 › ", Style::new().fg(Color::Cyan)), Span::raw(filter.clone())])];
+    if rows.is_empty() {
+        lines.push(Line::styled(format!("  {}", l.empty), dim()));
+    }
+    let mut body = vec![];
+    for (i, r) in rows.iter().enumerate().skip(l.top) {
+        body.extend(render(i, r));
+        if body.len() >= list_h {
+            break;
+        }
+    }
+    body.truncate(list_h);
+    lines.extend(body);
+    while lines.len() < list_h + 1 {
+        lines.push(Line::raw(""));
+    }
+    lines.push(Line::raw(""));
+    lines.push(Line::styled(truncate(&format!("↑↓ 고르기 · 글자로 거르기 · Esc 닫기 · {}/{}", if rows.is_empty() { 0 } else { cursor + 1 }, rows.len()), inner_w), Style::new().fg(Color::Cyan)));
+    f.render_widget(Paragraph::new(lines).block(panel), rect);
+    f.set_cursor_position(Position::new(rect.x + 2 + 9 + str_width(&filter) as u16, rect.y + 1));
 }
 
 /// 세션 한 줄의 상태 표시 (글자, 색)
@@ -108,7 +279,11 @@ fn session_line(i: &porchr_proto::SessionInfo, current: bool, selected: bool, wi
 
 /// 곁 창: 세션 목록 (답 대기 → 턴 도는 중 → 최근)
 fn draw_side(f: &mut Frame, area: Rect, s: &UiState) {
-    let panel = Panel::bordered().title(" 세션 (Ctrl+O 고르기) ").border_style(dim());
+    let title = match s.key_name(crate::keymap::Action::SessionPick) {
+        Some(k) => format!(" 세션 ({k} 고르기) "),
+        None => " 세션 ".into(),
+    };
+    let panel = Panel::bordered().title(title).border_style(dim());
     let w = area.width.saturating_sub(2) as usize;
     let lines: Vec<Line> = s.sessions.ordered().into_iter().map(|i| session_line(i, i.session_id == s.session_id, false, w, false)).collect();
     f.render_widget(Paragraph::new(lines).block(panel), area);
@@ -122,10 +297,7 @@ fn draw_picker(f: &mut Frame, area: Rect, s: &UiState) {
     let list_h = (rows.len().max(1) as u16).min(area.height.saturating_sub(8).max(3));
     let h = (list_h + 5).min(area.height);
     let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
-    // 양옆 한 칸도 지운다: 밑의 넓은 글자(한글)가 테두리에 반쯤 걸리면 반쪽이 남는다
-    let left = rect.x.saturating_sub(1).max(area.x);
-    let right = (rect.x + rect.width + 1).min(area.x + area.width);
-    f.render_widget(Clear, Rect { x: left, y: rect.y, width: right - left, height: rect.height });
+    clear_rect(f, area, rect);
     let panel = Panel::bordered()
         .title(format!(" 세션 고르기 ({}개) ", s.sessions.list.len()))
         .border_style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD))
@@ -178,7 +350,8 @@ fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
     let others = s.sessions.waiting_others(&s.session_id).len();
     if others > 0 {
         spans.push(sep());
-        spans.push(Span::styled(format!("다른 세션 답 대기 {others} (Ctrl+G)"), Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD)));
+        let key = s.key_name(crate::keymap::Action::SessionNextWaiting).map(|k| format!(" ({k})")).unwrap_or_default();
+        spans.push(Span::styled(format!("다른 세션 답 대기 {others}{key}"), Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD)));
     }
     if let Some(m) = &st.model {
         spans.push(sep());
@@ -241,7 +414,8 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     let mut lines: Vec<Line<'static>> = Vec::new();
     let mut ranges = Vec::new();
     if s.transcript.items.is_empty() {
-        lines.push(Line::styled("  질문을 입력하고 Enter. Tab으로 입력창 ↔ 대화 창을 오간다.", dim()));
+        let keys = format!("{}{}", s.hint(crate::keymap::Action::FocusNext, "입력창 ↔ 대화 창"), s.hint(crate::keymap::Action::KeymapList, "모든 키"));
+        lines.push(Line::styled(format!("  질문을 입력하고 Enter.{keys}"), dim()));
     }
     for (i, item) in s.transcript.items.iter().enumerate() {
         if i > 0 {
@@ -456,7 +630,7 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
         rest.extend(styled_lines(w, width, Style::new().fg(Color::Yellow)));
     }
     let hint = if !focused {
-        "Tab으로 와서 답한다 (요청은 기다린다)".to_string()
+        format!("요청은 기다린다{}", s.hint(crate::keymap::Action::AskFocus, "답 창으로"))
     } else if st.text.is_some() {
         "글을 쓰고 Enter · Esc 줄 고르기로".to_string()
     } else {
@@ -536,7 +710,7 @@ fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[String], crow: us
     let focused = s.focus == Focus::Input;
     let border = if focused { Style::new().fg(Color::Cyan) } else { dim() };
     let mode = s.mode_label.as_ref().map(|m| format!(" · {m}")).unwrap_or_default();
-    let title = if s.in_turn() { format!(" 입력{mode} · 턴 도는 중 (Ctrl+X 멈추기) ") } else { format!(" 입력{mode} ") };
+    let title = if s.in_turn() { format!(" 입력{mode} · 턴 도는 중{} ", s.hint(crate::keymap::Action::Cancel, "멈추기")) } else { format!(" 입력{mode} ") };
     let visible_h = (area.height.saturating_sub(2)) as usize;
     let top = crow.saturating_sub(visible_h.saturating_sub(1));
     let shown: Vec<Line> = lines.iter().skip(top).take(visible_h).map(|l| Line::raw(l.clone())).collect();
@@ -547,25 +721,30 @@ fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[String], crow: us
     }
 }
 
+/// 바닥 안내 줄 (알림은 알림 창에 뜬다)
 fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
-    let line = match &s.notice {
-        Some((msg, _)) => Line::styled(msg.clone(), Style::new().fg(Color::Yellow)),
-        None if !s.connected => Line::styled(
+    let line = match () {
+        _ if !s.connected => Line::styled(
             fit_hints(&[(0, "코어와 연결 끊김"), (2, "1초마다 다시 붙어 본다"), (1, "Ctrl+R 코어를 띄우고 붙기"), (1, "Ctrl+Q 나가기")], area.width as usize),
             Style::new().fg(Color::Red),
         ),
-        None if s.focus == Focus::Permission => Line::styled(
+        _ if s.focus == Focus::Permission && s.hints.is_none() => Line::styled(
             fit_hints(&[(0, "답 창: ↑↓·숫자·Enter"), (1, "Esc 나가기"), (2, "Tab 다른 곳으로"), (3, "Ctrl+X 멈추기"), (1, "Ctrl+Q 나가기")], area.width as usize),
             dim(),
         ),
-        None if s.hints.is_some() => {
+        _ if s.hints.is_some() => {
             // 플러그인 모드: 이 모드에 묶인 키를 정의한 순서대로 보여 준다
             let hints = s.hints.as_ref().expect("있다");
             let mut items: Vec<(u8, &str)> = hints.iter().enumerate().map(|(i, h)| (i.min(200) as u8, h.as_str())).collect();
-            items.push((0, "Ctrl+Q 나가기"));
+            let quit = s.key_name(crate::keymap::Action::Quit).map(|k| format!("{k} 나가기"));
+            if let Some(q) = &quit {
+                if !hints.iter().any(|h| h == q) {
+                    items.push((0, q));
+                }
+            }
             Line::styled(fit_hints(&items, area.width as usize), dim())
         }
-        None => {
+        _ => {
             // (중요도, 안내). 숫자가 작을수록 먼저 넣는다
             let items: &[(u8, &str)] = match s.focus {
                 Focus::Input => &[
@@ -1068,6 +1247,54 @@ mod tests {
             let scr = screen(&mut s, w, 20);
             let footer = scr.lines().last().unwrap();
             assert!(footer.contains("Enter 보내기") && footer.contains("Ctrl+Q 나가기"), "{w}칸: {footer}");
+        }
+    }
+
+    #[test]
+    fn notices_float_top_right_and_footer_keeps_hints() {
+        let mut s = state_with("multiturn", false);
+        s.notify("첫 알림");
+        s.notify("둘째 알림은 조금 길다");
+        let scr = screen(&mut s, 100, 20);
+        let lines: Vec<&str> = scr.lines().collect();
+        let second = lines.iter().position(|l| l.contains("둘째 알림은 조금 길다")).expect(&scr);
+        let first = lines.iter().position(|l| l.contains("첫 알림")).expect(&scr);
+        assert!(second < first, "새 알림이 위에\n{scr}");
+        assert_eq!(second, 2, "머리줄 아래 테두리 다음 줄\n{scr}");
+        assert!(lines[second].trim_end().ends_with('│'), "오른쪽 끝에 붙는다\n{scr}");
+        assert!(lines.last().unwrap().contains("Enter 보내기"), "알림이 떠도 바닥 줄은 안내를 보여 준다\n{scr}");
+        s.history.iter_mut().for_each(|(_, t)| *t -= crate::state::NOTICE_TTL * 2);
+        let scr = screen(&mut s, 100, 20);
+        assert!(!scr.contains("첫 알림"), "시간이 지나면 사라진다\n{scr}");
+        s.footer = false;
+        let scr = screen(&mut s, 100, 20);
+        assert!(!scr.contains("Enter 보내기"), "바닥 줄을 끄면 안 보인다\n{scr}");
+        assert!(scr.lines().nth(19).unwrap().starts_with('└'), "그 줄만큼 입력창이 내려온다\n{scr}");
+    }
+
+    #[test]
+    fn which_key_and_list_windows() {
+        use crate::overlay::{ListRow, ListView, WhichEntry, WhichKey};
+        let mut s = state_with("multiturn", false);
+        let e = |k: &str, l: &str, g| WhichEntry { key: k.into(), label: l.into(), group: g };
+        s.which_key = Some(WhichKey { prefix: "Space".into(), entries: vec![e(",", "세션 고르기", false), e("a", "에이전트", true), e("q", "나가기", true)] });
+        let scr = screen(&mut s, 100, 20);
+        assert!(scr.contains("┌ Space "), "{scr}");
+        assert!(scr.contains(", → 세션 고르기") && scr.contains("a → +에이전트") && scr.contains("q → +나가기"), "{scr}");
+        // 낮은 화면에서는 여러 칸으로
+        let many: Vec<WhichEntry> = (b'a'..=b'p').map(|c| e(&(c as char).to_string(), "동작", false)).collect();
+        s.which_key = Some(WhichKey { prefix: "Space".into(), entries: many });
+        let scr = screen(&mut s, 100, 12);
+        let row = scr.lines().find(|l| l.contains("a → 동작")).expect(&scr);
+        assert!(row.matches("→ 동작").count() >= 2, "한 줄에 여러 칸\n{scr}");
+        s.which_key = None;
+        let rows = vec![ListRow::new(["NORMAL", "Space qq", "나가기"]), ListRow::new(["", "", &"아주 긴 알림 ".repeat(20)])];
+        s.list = Some(ListView::new(" 키맵 (2개) ", rows, "없음"));
+        let scr = screen(&mut s, 80, 20);
+        assert!(scr.contains("키맵 (2개)") && scr.contains("❯ NORMAL  Space qq  나가기"), "{scr}");
+        assert!(scr.matches("아주 긴 알림").count() > 10, "마지막 칸은 감싼다\n{scr}");
+        for line in scr.lines() {
+            assert!(UnicodeWidthStr::width(line) <= 80, "넘친 줄: {line}");
         }
     }
 

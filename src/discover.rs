@@ -17,7 +17,7 @@ use serde::Deserialize;
 use std::path::{Component, Path, PathBuf};
 
 /// 이 porchr-ui가 아는 플러그인 API 버전. API는 P3까지 바뀔 수 있다 (ADR-0007)
-pub const PLUGIN_API: u32 = 1;
+pub const PLUGIN_API: u32 = 2;
 pub const MANIFEST: &str = "porchr-plugin.toml";
 /// 설치하면 켜진 채로 깔리는 기본 플러그인 (ADR-0011)
 pub const DEFAULT_PLUGIN: &str = "porchr-nvim";
@@ -213,7 +213,7 @@ mod tests {
         let t = tmp("default");
         assert!(run(&t.0, false, &[]).plugins.is_empty(), "설치되지 않았으면 내장 키맵, 알림도 없다");
         assert!(run(&t.0, false, &[]).notices.is_empty());
-        install(&t.0, "porchr-nvim", 1);
+        install(&t.0, "porchr-nvim", PLUGIN_API);
         let f = run(&t.0, false, &[]);
         assert_eq!(labels(&f), vec!["porchr-nvim 0.1.0"]);
         assert_eq!(f.plugins[0].entry, t.0.join("plugins/porchr-nvim/init.lua"));
@@ -226,8 +226,8 @@ mod tests {
     #[test]
     fn config_list_names_and_paths() {
         let t = tmp("config");
-        install(&t.0, "porchr-nvim", 1);
-        let other = install(&t.0, "other", 1);
+        install(&t.0, "porchr-nvim", PLUGIN_API);
+        let other = install(&t.0, "other", PLUGIN_API);
         let lua = t.0.join("mine.lua");
         std::fs::write(&lua, "-- 내 것").unwrap();
         std::fs::write(t.0.join("config.toml"), "[ui]\nplugins = []\n").unwrap();
@@ -242,20 +242,20 @@ mod tests {
     #[test]
     fn api_mismatch_is_skipped_with_notice() {
         let t = tmp("api");
-        install(&t.0, "porchr-nvim", 2);
+        install(&t.0, "porchr-nvim", 3);
         let f = run(&t.0, false, &[]);
         assert!(f.plugins.is_empty());
-        assert!(f.notices[0].contains("API 2") && f.notices[0].contains("API 1"), "{:?}", f.notices);
+        assert!(f.notices[0].contains("API 3") && f.notices[0].contains("API 2"), "{:?}", f.notices);
         // --plugin으로 시작 파일을 직접 줘도 옆의 매니페스트를 본다
         let f = run(&t.0, false, &[t.0.join("plugins/porchr-nvim/init.lua")]);
         assert!(f.plugins.is_empty(), "{:?}", f.plugins);
-        assert!(f.notices[0].contains("API 2"));
+        assert!(f.notices[0].contains("API 3"));
     }
 
     #[test]
     fn cli_plugin_replaces_default_and_adds_to_config() {
         let t = tmp("cli");
-        install(&t.0, "porchr-nvim", 1);
+        install(&t.0, "porchr-nvim", PLUGIN_API);
         let lua = t.0.join("x.lua");
         std::fs::write(&lua, "-- x").unwrap();
         let f = run(&t.0, false, std::slice::from_ref(&lua));
@@ -277,9 +277,9 @@ mod tests {
         assert!(run(&t.0, false, &[]).notices[0].contains("매니페스트"), "매니페스트가 없다");
         std::fs::write(dir.join(MANIFEST), "name = \"porchr-nvim\"\n").unwrap();
         assert!(run(&t.0, false, &[]).notices[0].contains("잘못"), "필수 필드가 없다");
-        std::fs::write(dir.join(MANIFEST), "name = \"porchr-nvim\"\nversion = \"1\"\napi = 1\nentry = \"../x.lua\"\n").unwrap();
+        std::fs::write(dir.join(MANIFEST), "name = \"porchr-nvim\"\nversion = \"1\"\napi = 2\nentry = \"../x.lua\"\n").unwrap();
         assert!(run(&t.0, false, &[]).notices[0].contains("상대 경로"));
-        std::fs::write(dir.join(MANIFEST), "name = \"porchr-nvim\"\nversion = \"1\"\napi = 1\n").unwrap();
+        std::fs::write(dir.join(MANIFEST), "name = \"porchr-nvim\"\nversion = \"1\"\napi = 2\n").unwrap();
         assert!(run(&t.0, false, &[]).notices[0].contains("시작 파일"), "entry 기본값 init.lua가 없다");
         std::fs::write(t.0.join("config.toml"), "[ui]\nplugin = []\n").unwrap();
         std::fs::write(dir.join("init.lua"), "").unwrap();

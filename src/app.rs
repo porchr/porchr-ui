@@ -69,8 +69,8 @@ impl App {
     /// 키 하나. 답 창이 포커스를 가졌으면 답 창이 먼저 (플러그인 키맵보다 먼저, p0-prototype 9장).
     /// 그다음 플러그인이 있으면 플러그인 키맵, 없으면 내장 키맵
     pub fn handle_key(&mut self, key: &ratatui::crossterm::event::KeyEvent) -> Vec<Effect> {
-        // 고르기 창이 열려 있으면 모든 키를 먼저 받는다
-        if let Some(effects) = self.state.picker_key(key) {
+        // 떠 있는 창(고르기 창, 목록 창)이 열려 있으면 모든 키를 먼저 받는다
+        if let Some(effects) = self.state.overlay_key(key) {
             return effects;
         }
         if let Some(effects) = self.state.ask_key(key) {
@@ -79,6 +79,17 @@ impl App {
         match self.plugin.as_mut() {
             Some(p) => p.on_key(key, &mut self.state),
             None => self.state.handle_key(key).into_iter().collect(),
+        }
+    }
+
+    /// 다음에 깨어나야 할 때 (which-key 창)
+    pub fn deadline(&self) -> Option<std::time::Instant> {
+        self.plugin.as_ref()?.deadline(&self.state)
+    }
+
+    pub fn on_deadline(&mut self) {
+        if let Some(p) = self.plugin.as_mut() {
+            p.on_deadline(&mut self.state);
         }
     }
 
@@ -175,7 +186,8 @@ impl App {
                         }
                     }
                     if w.session_id != self.state.session_id {
-                        self.state.notify(format!("다른 세션이 답을 기다린다: {} · {} (Ctrl+G로 간다)", w.label, w.what));
+                        let hint = self.state.hint(crate::keymap::Action::SessionNextWaiting, "가기");
+                        self.state.notify(format!("다른 세션이 답을 기다린다: {} · {}{hint}", w.label, w.what));
                     }
                 }
             }
@@ -203,7 +215,8 @@ impl App {
             Effect::Quit => return Flow::Quit,
             Effect::Reconnect => return Flow::Reconnect,
             _ if !self.state.connected => {
-                self.state.notify("코어와 연결이 끊겼다. 다시 붙으면 보낸다 (Ctrl+R: 코어를 띄우고 붙기)");
+                let hint = self.state.hint(crate::keymap::Action::Reconnect, "코어를 띄우고 붙기");
+                self.state.notify(format!("코어와 연결이 끊겼다. 다시 붙으면 보낸다{hint}"));
                 return Flow::Continue;
             }
             _ => {}
