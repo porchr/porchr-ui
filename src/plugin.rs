@@ -933,6 +933,10 @@ mod tests {
         assert_eq!(e, vec![Effect::Prompt("hello ㅓ".into())]);
         press(&mut h, &mut st, "<Esc>");
         assert_eq!((st.mode_label.as_deref(), st.focus), (Some("NORMAL"), Focus::Input), "Esc 뒤에도 입력창에 남는다");
+        press(&mut h, &mut st, "i");
+        assert!(press(&mut h, &mut st, "<C-c>").is_empty());
+        assert_eq!((st.mode_label.as_deref(), st.focus), (Some("NORMAL"), Focus::Input), "INSERT의 Ctrl+C도 NORMAL로");
+        assert_eq!(st.input.text(), "hello ㅓ", "쓰던 글은 그대로");
         assert_eq!(press(&mut h, &mut st, "<CR>"), vec![Effect::Prompt("hello ㅓ".into())], "입력창 normal에서 Enter는 보내기");
     }
 

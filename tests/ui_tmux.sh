@@ -484,7 +484,8 @@ for _ in $(seq 1 30); do [ "$(active)" = 1 ] && break; sleep 0.1; done
 keys i; keys C-k; sleep 0.3
 [ "$(active)" = 0 ] || fail "INSERT에서 Ctrl+k는 tmux로 넘기지 않는다"
 has "입력 · INSERT" || fail "INSERT 그대로"
-keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]"
+keys C-c; wait_for "입력 · NORMAL" || fail "INSERT의 Ctrl+C는 NORMAL로"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "${TM[@]}" kill-server >/dev/null 2>&1 || true
 rm -f "$TMUX_SOCK_DIR/porchr-uitest-nav-$$"
 TM=("${TM_DEFAULT[@]}")
