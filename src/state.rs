@@ -580,7 +580,14 @@ impl UiState {
     }
 
     pub fn handle(&mut self, a: Action) -> Option<Effect> {
+        self.handle_n(a, None)
+    }
+
+    /// 숫자 접두(vim count)와 함께. 세는 동작만 쓴다: 줄·블록 이동은 그만큼 움직이고, 처음·끝(`gg`·`G`)은 그 번째 줄로 간다.
+    /// 다른 동작은 한 번만 한다 (`3 Space fn`이 세션을 셋 만들지 않게)
+    pub fn handle_n(&mut self, a: Action, count: Option<usize>) -> Option<Effect> {
         let sel = self.selected as isize;
+        let n = count.unwrap_or(1).max(1) as isize;
         match a {
             Action::Submit => {
                 let text = self.input.text().trim();
@@ -619,8 +626,8 @@ impl UiState {
                 self.input_shown = true;
                 self.set_focus(Focus::Input);
             }
-            Action::BlockNext if self.focus == Focus::Permission => self.ask_move(1),
-            Action::BlockPrev if self.focus == Focus::Permission => self.ask_move(-1),
+            Action::BlockNext if self.focus == Focus::Permission => self.ask_move(n),
+            Action::BlockPrev if self.focus == Focus::Permission => self.ask_move(-n),
             // 블록 동작은 대화 창에서만 (입력창에 있을 때 j/k·Enter가 보이지 않는 블록을 건드리지 않게)
             Action::BlockNext
             | Action::BlockPrev
@@ -630,8 +637,9 @@ impl UiState {
             | Action::BlockPageDown
             | Action::BlockToggle
                 if self.focus != Focus::Transcript => {}
-            Action::BlockNext => self.select(sel + 1),
-            Action::BlockPrev => self.select(sel - 1),
+            Action::BlockNext => self.select(sel + n),
+            Action::BlockPrev => self.select(sel - n),
+            Action::BlockFirst | Action::BlockLast if count.is_some() => self.select(n - 1),
             Action::BlockFirst => self.select(0),
             Action::BlockLast => self.select(isize::MAX),
             Action::BlockPageUp => self.select(sel - 5),
@@ -685,11 +693,19 @@ impl UiState {
             | Action::TreeDelete
             | Action::TreeSelect
             | Action::TreeCancel
+            | Action::TreePrevFolder
+            | Action::TreeNextFolder
                 if self.focus != Focus::Tree => {}
-            Action::TreeDown => self.tree.step(&self.sessions, 1),
-            Action::TreeUp => self.tree.step(&self.sessions, -1),
+            Action::TreeDown => self.tree.step(&self.sessions, n),
+            Action::TreeUp => self.tree.step(&self.sessions, -n),
+            Action::TreeFirst | Action::TreeLast if count.is_some() => self.tree.goto(&self.sessions, n as usize - 1),
             Action::TreeFirst => self.tree.first(&self.sessions),
             Action::TreeLast => self.tree.last(&self.sessions),
+            Action::TreePrevFolder | Action::TreeNextFolder => {
+                for _ in 0..n {
+                    self.tree.folder_step(&self.sessions, a == Action::TreeNextFolder);
+                }
+            }
             Action::TreeOpen => {
                 let out = self.tree.open_row(&self.sessions);
                 return self.tree_out(out);
@@ -717,6 +733,12 @@ impl UiState {
                 Some(id) => return Some(Effect::SwitchSession(id)),
                 None => self.notify("바로 전에 보던 세션이 없다"),
             },
+            // 내장 키맵: 지금 창의 내장 키 (플러그인이면 plugin.rs가 그 창 전용 키맵으로 바꿔 띄운다)
+            Action::KeymapWindow => {
+                let place = self.focus.label();
+                let rows: Vec<ListRow> = crate::keymap::BUILTIN.iter().filter(|(p, _, _)| *p == place).map(|(_, k, a)| ListRow::new([*k, a.label()])).collect();
+                self.list = Some(ListView::new(format!(" {place} 키 "), rows, "이 창에만 쓰는 키가 없다"));
+            }
             Action::KeymapList => {
                 self.list = Some(ListView::new(format!(" 키맵 ({}개) ", self.keymap_rows.len()), self.keymap_rows.clone(), "맞는 키가 없다"));
             }

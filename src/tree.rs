@@ -149,6 +149,29 @@ impl Tree {
         self.move_to(&rows, rows.len().saturating_sub(1));
     }
 
+    /// `n`번째 줄로 (0부터, 넘치면 끝 줄). vim의 `{count}G`
+    pub fn goto(&mut self, sessions: &Sessions, n: usize) {
+        let rows = self.rows(sessions);
+        self.move_to(&rows, n.min(rows.len().saturating_sub(1)));
+    }
+
+    /// `}`: 다음 폴더 줄로 (없으면 끝 줄). `{`: 세션 줄이면 그 폴더 줄로, 폴더 줄이면 앞 폴더 줄로 (없으면 맨 위).
+    /// vim의 문단 이동과 같은 뜻이다 (폴더 하나가 문단 하나)
+    pub fn folder_step(&mut self, sessions: &Sessions, forward: bool) {
+        let rows = self.rows(sessions);
+        if rows.is_empty() {
+            return;
+        }
+        let at = self.cursor_index(&rows);
+        let is_folder = |r: &Row| matches!(r.key, Key::Folder(_));
+        let to = if forward {
+            rows.iter().enumerate().skip(at + 1).find(|(_, r)| is_folder(r)).map(|(i, _)| i).unwrap_or(rows.len() - 1)
+        } else {
+            rows[..at].iter().rposition(is_folder).unwrap_or(0)
+        };
+        self.move_to(&rows, to);
+    }
+
     /// 범위 (시작, 끝) 자리. 범위가 없거나 시작 줄이 없어졌으면 None
     fn range(&self, rows: &[Row]) -> Option<(usize, usize)> {
         let anchor = self.select.as_ref()?.anchor.as_ref()?;
@@ -370,6 +393,29 @@ mod tests {
         assert_eq!(cursor(&t, &s), "b2", "끝에서 멈춘다");
         t.first(&s);
         assert_eq!(cursor(&t, &s), "[/w/a]");
+    }
+
+    #[test]
+    fn folder_moves_and_goto() {
+        let s = sessions();
+        let mut t = Tree::default();
+        t.reveal(&s, "a2");
+        t.folder_step(&s, false);
+        assert_eq!(cursor(&t, &s), "[/w/a]", "{{ 세션 줄이면 그 폴더 줄로");
+        t.folder_step(&s, true);
+        assert_eq!(cursor(&t, &s), "[/w/b]", "}} 다음 폴더 줄로");
+        t.folder_step(&s, true);
+        assert_eq!(cursor(&t, &s), "b1", "다음 폴더가 없으면 끝 줄로");
+        t.folder_step(&s, false);
+        assert_eq!(cursor(&t, &s), "[/w/b]");
+        t.folder_step(&s, false);
+        assert_eq!(cursor(&t, &s), "[/w/a]", "폴더 줄이면 앞 폴더 줄로");
+        t.folder_step(&s, false);
+        assert_eq!(cursor(&t, &s), "[/w/a]", "맨 위에서 멈춘다");
+        t.goto(&s, 2);
+        assert_eq!(cursor(&t, &s), "a2");
+        t.goto(&s, 99);
+        assert_eq!(cursor(&t, &s), "b1", "넘치면 끝 줄");
     }
 
     #[test]

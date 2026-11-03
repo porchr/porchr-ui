@@ -11,8 +11,9 @@
 //! - `porchr.opt.tree_width` (기본 32, 16~80), `porchr.opt.tree_open` (기본 false: true면 처음 띄울 때 세션 트리를 열어 둔다. 트리로 가지는 않는다)
 //! - `porchr.mode.define(name, {label, input, focus = "input"|"transcript"|"tree", cursor = "bar"|"block"})`, `porchr.mode.set(name)`
 //! - `porchr.keymap.set(mode, keys, target, opts?)`: keys는 vim 표기("gg", "<leader>c", "<C-d>", "<Esc>", "<CR>").
-//!   target은 동작 이름("block.next"), "mode.<이름>", 또는 Lua 함수. opts는 설명 글이나 표 `{ desc = "…", win = "tree" }`
-//!   (nvim `vim.keymap.set`의 opts 모양). desc는 which-key 창과 키맵 목록에 보인다.
+//!   target은 동작 이름("block.next"), "mode.<이름>", 또는 Lua 함수. opts는 설명 글이나 표 `{ desc = "…", win = "tree", hidden = true }`
+//!   (nvim `vim.keymap.set`의 opts 모양). desc는 which-key 창과 키맵 목록에 보인다. `hidden`이면 which-key 창과 창 도움말
+//!   (`keymap.window`)에서 뺀다 (기본 vim 이동처럼 다 아는 키. 전체 키맵 목록에는 남는다).
 //!   **창 전용 키맵** (`win` = "input"|"transcript"|"permission"|"tree"): 그 창에 있을 때 먼저 찾는다. 그 창 전용 묶음 중에
 //!   지금 누른 키로 시작하는 것이 있으면 보통 묶음은 보지 않는다 (nvim buffer-local + nowait, neo-tree `window.mappings`).
 //!   P3 패널 API의 "그 창의 키"가 이것이다 (ADR-0016)
@@ -22,6 +23,10 @@
 //!   API 1의 `porchr.statusline`(아래 상태줄)은 없앴다 (ADR-0017)
 //! - `porchr.on(kind | "*", fn(event))`: event는 코어가 보낸 모양 그대로다 (`{seq, sessionId, ts, kind, payload}`, camelCase,
 //!   ADR-0014). porchr-ui가 모르는 종류도 넘긴다
+//! - **숫자 접두** (vim count, `3j`·`2}`·`5G`): 입력을 받지 않는 모드에서 앞 키를 기다리지 않을 때 숫자를 센다 (0은 세기 시작한 뒤에만).
+//!   그 숫자를 이 창·모드에 묶었으면 묶은 쪽이 먼저다. Esc는 센 숫자를 버린다. 세는 동작만 쓴다: `block.next/prev`, `tree.down/up`,
+//!   `tree.prev_folder/next_folder`는 그만큼 움직이고, `block.first/last`·`tree.first/last`는 그 번째로 간다. 다른 동작은 한 번만 한다.
+//!   Lua 함수는 `porchr.state().count`로 받는다 (없으면 nil)
 //! - `porchr.action(name)`, `porchr.notify(msg)`, `porchr.state()`, `porchr.sessions()` (세션 목록, 읽기만, 만든 순서:
 //!   `{session_id, title, cwd, agent, state, waiting, created_ts, updated_ts, current}`)
 //! - 동작 이름 목록은 keymap.rs `Action::name`. API 2에서 더한 것: `keymap.list`, `notify.history`, `session.prev`,
@@ -29,7 +34,8 @@
 //!   `window.left`·`window.down`·`window.up`·`window.right`(가장자리면 tmux 패인으로. 트리가 열려 있으면 왼쪽은 트리).
 //!   묶음 C: `tree.toggle`(API 2 첫판의 `side.toggle`. 열면 트리로 간다), 트리 안 동작 `tree.down`·`tree.up`·`tree.first`·
 //!   `tree.last`·`tree.open`(세션으로 / 폴더 접기·펴기 / 고르기 중이면 고르기·풀기)·`tree.new`(커서 폴더에 새 세션)·
-//!   `tree.delete`(확인 창 뒤 휴지통으로)·`tree.select`(여러 개 고르기)·`tree.cancel`, `session.delete`(지금 세션 지우기).
+//!   `tree.delete`(확인 창 뒤 휴지통으로)·`tree.select`(여러 개 고르기)·`tree.cancel`·`tree.prev_folder`·`tree.next_folder`
+//!   (`{` `}`: 폴더 하나가 문단 하나), `session.delete`(지금 세션 지우기), `keymap.window`(지금 창 전용 키 도움말, 숨긴 것은 빼고).
 //!   트리 안 동작은 트리에 있을 때만 먹는다. state 표: `focus`에 "tree", `tree_open`, `tree_selected`(고르기 중이면 고른 수)
 //!
 //! 플러그인이 묶지 않은 키는 내장 키맵으로 넘어간다 (`builtin_keys = false`면 입력창 글 편집 키만).
@@ -76,6 +82,8 @@ struct Mapping {
     desc: Option<String>,
     /// 창 전용 키맵이면 그 창 (`{ win = "tree" }`). 그 창에 있을 때 보통 키맵보다 먼저 찾는다
     win: Option<Focus>,
+    /// which-key 창과 창 도움말(`keymap.window`)에 보이지 않는다 (`{ hidden = true }`, which-key와 같은 이름). 키맵 목록에는 보인다
+    hidden: bool,
 }
 
 #[derive(Default)]
@@ -116,6 +124,10 @@ pub struct PluginHost {
     pending_keys: Vec<String>,
     /// 첫 앞 키를 누른 때 (which-key 창을 띄울 때를 잰다)
     pending_since: Option<Instant>,
+    /// 숫자 접두 (vim count: `3j`). 입력을 받지 않는 모드에서 센다
+    count: Option<usize>,
+    /// 지금 부르는 Lua 함수에 넘길 숫자 접두 (`porchr.state().count`)
+    call_count: Option<usize>,
     agentline_broken: bool,
     /// `porchr.opt.tree_width`, `porchr.opt.tree_open` (처음 한 번만 연다)
     tree_width: u16,
@@ -175,6 +187,8 @@ impl PluginHost {
             timeoutlen,
             pending_keys: vec![],
             pending_since: None,
+            count: None,
+            call_count: None,
             agentline_broken: false,
             tree_width,
             tree_open,
@@ -265,7 +279,7 @@ impl PluginHost {
         let mut entries: Vec<(String, WhichEntry)> = vec![];
         // 창 전용 묶음이 이 앞 키를 쓰면 그것만 보인다 (lookup과 같다)
         let scope = self.scope_for(&r, mode, win, buf);
-        for m in r.maps.iter().filter(|m| &m.mode == mode && m.win == scope && m.keys.len() > buf.len() && same(&m.keys[..buf.len()], buf)) {
+        for m in r.maps.iter().filter(|m| &m.mode == mode && m.win == scope && !m.hidden && m.keys.len() > buf.len() && same(&m.keys[..buf.len()], buf)) {
             let next = &m.keys[buf.len()];
             let token = if next == "<leader>" { self.leader.clone() } else { next.clone() };
             if entries.iter().any(|(t, _)| *t == token) {
@@ -283,11 +297,16 @@ impl PluginHost {
         }
         // 소문자 → 대문자 → 기호·특수 키 순 (같은 글자는 소문자 먼저)
         entries.sort_by_key(|(t, _)| (t.starts_with('<'), t.to_lowercase(), t.chars().next().is_some_and(char::is_uppercase)));
+        if entries.is_empty() {
+            // 다음 키가 모두 숨긴 것이면 창을 띄우지 않는다
+            return None;
+        }
         Some(WhichKey { prefix: display_keys(buf, &self.leader), entries: entries.into_iter().map(|(_, e)| e).collect() })
     }
 
-    /// 기다리던 앞 키를 버린다
+    /// 기다리던 앞 키와 숫자 접두를 버린다
     fn clear_pending(&mut self, st: &mut UiState) {
+        self.count = None;
         self.pending_keys.clear();
         self.pending_since = None;
         st.which_key = None;
@@ -354,6 +373,24 @@ impl PluginHost {
         if self.hangul_keys && !mode.input {
             tok = hangul_to_qwerty(&tok);
         }
+        // 숫자 접두 (vim count): 입력을 받지 않는 모드에서, 앞 키를 기다리지 않을 때. 0은 세기 시작한 뒤에만 숫자다.
+        // 플러그인이 그 숫자를 이 창·모드에 묶었으면 묶은 쪽이 먼저다
+        if !mode.input && self.pending_keys.is_empty() {
+            let mut chars = tok.chars();
+            let digit = match (chars.next(), chars.next()) {
+                (Some(c), None) => c.to_digit(10),
+                _ => None,
+            };
+            if let Some(d) = digit.filter(|d| *d > 0 || self.count.is_some()) {
+                if self.lookup(&mode.name, st.focus, std::slice::from_ref(&tok)) == (None, false) {
+                    self.count = Some((self.count.unwrap_or(0) * 10 + d as usize).min(9999));
+                    return vec![];
+                }
+            }
+            if tok == "<Esc>" && self.count.take().is_some() {
+                return vec![];
+            }
+        }
         if !self.pending_keys.is_empty() {
             // 앞 키를 기다리는 중: Esc는 그만두기, BS는 한 키 뒤로 (which-key와 같다)
             match tok.as_str() {
@@ -384,16 +421,17 @@ impl PluginHost {
             }
             return vec![];
         }
+        let count = self.count.take();
         self.clear_pending(st);
         if let Some(i) = exact {
-            return self.run_binding(i, st);
+            return self.run_binding(i, st, count);
         }
         if buf.len() > 1 {
             // 앞부분이 딱 맞는 묶음이 있었으면 그것을 한다. 그리고 마지막 키는 혼자 다시 처리한다
             // (실수로 누른 g 다음의 j가 사라지지 않게. vim은 버리지만 여기서는 덜 헷갈리는 쪽을 골랐다)
             let (head, _) = self.lookup(&mode.name, st.focus, &buf[..buf.len() - 1]);
             let mut effects = match head {
-                Some(i) => self.run_binding(i, st),
+                Some(i) => self.run_binding(i, st, count),
                 None => vec![],
             };
             effects.extend(self.on_key(key, st));
@@ -401,7 +439,7 @@ impl PluginHost {
         }
         // 묶이지 않은 키는 기본 키맵으로. 입력을 받지 않는 모드에서는 글자를 넣지 않는다
         match default_key(st.focus, key, self.builtin_keys) {
-            KeyResult::Action(a) => self.act(a, st),
+            KeyResult::Action(a) => self.act(a, st, None),
             KeyResult::Char(c) if mode.input => {
                 st.input.insert_char(c);
                 vec![]
@@ -410,7 +448,7 @@ impl PluginHost {
         }
     }
 
-    fn run_binding(&mut self, i: usize, st: &mut UiState) -> Vec<Effect> {
+    fn run_binding(&mut self, i: usize, st: &mut UiState, count: Option<usize>) -> Vec<Effect> {
         // Lua를 부르기 전에 빌린 것을 놓는다 (Lua 안에서 keymap.set을 부를 수 있다)
         let run = {
             let r = self.reg.borrow();
@@ -421,13 +459,15 @@ impl PluginHost {
             }
         };
         match run {
-            Run::Action(a) => self.act(a, st),
+            Run::Action(a) => self.act(a, st, count),
             Run::Mode(m) => {
                 self.set_mode(&m, st);
                 vec![]
             }
             Run::Lua(Some(f)) => {
+                self.call_count = count;
                 self.push_state(st);
+                self.call_count = None;
                 if let Err(e) = f.call::<()>(()) {
                     st.notify(format!("플러그인 오류: {e}"));
                 }
@@ -437,9 +477,14 @@ impl PluginHost {
         }
     }
 
-    /// 동작 하나. `input.open`은 입력창을 열고 글을 받는 첫 모드(`input = true`)로 바꾼다
-    fn act(&mut self, a: Action, st: &mut UiState) -> Vec<Effect> {
-        let effects: Vec<Effect> = st.handle(a).into_iter().collect();
+    /// 동작 하나. `input.open`은 입력창을 열고 글을 받는 첫 모드(`input = true`)로 바꾼다.
+    /// `keymap.window`는 지금 창 전용 키맵을 도움말 창으로 띄운다 (숨긴 것은 빼고)
+    fn act(&mut self, a: Action, st: &mut UiState, count: Option<usize>) -> Vec<Effect> {
+        if a == Action::KeymapWindow {
+            st.list = Some(self.window_help(st));
+            return vec![];
+        }
+        let effects: Vec<Effect> = st.handle_n(a, count).into_iter().collect();
         if a == Action::InputOpen {
             let insert = self.reg.borrow().modes.iter().find(|m| m.input).map(|m| m.name.clone());
             if let Some(m) = insert {
@@ -458,12 +503,28 @@ impl PluginHost {
         let mut effects = vec![];
         for c in cmds {
             match c {
-                Cmd::Action(a) => effects.extend(self.act(a, st)),
+                Cmd::Action(a) => effects.extend(self.act(a, st, None)),
                 Cmd::Mode(m) => self.set_mode(&m, st),
                 Cmd::Notify(m) => st.notify(m),
             }
         }
         effects
+    }
+
+    /// 창 도움말: 지금 모드에서 지금 창에만 묶인 키 (숨긴 것 빼고, 정의한 순서). 맨 끝에 전체 키 목록 키
+    fn window_help(&self, st: &UiState) -> crate::overlay::ListView {
+        let r = self.reg.borrow();
+        let mode = self.mode.clone().unwrap_or_default();
+        let mut rows: Vec<ListRow> = r
+            .maps
+            .iter()
+            .filter(|m| m.mode == mode && m.win == Some(st.focus) && !m.hidden)
+            .map(|m| ListRow::new([display_keys(&m.keys, &self.leader), self.describe(&r, m)]))
+            .collect();
+        if let (false, Some(k)) = (rows.is_empty(), st.key_name(Action::KeymapList)) {
+            rows.push(ListRow::new([k.to_string(), "모든 키 보기".to_string()]));
+        }
+        crate::overlay::ListView::new(format!(" {} 키 ", st.focus.label()), rows, "이 창에만 쓰는 키가 없다")
     }
 
     /// `porchr.state()`(와 에이전트 줄 함수의 인자)가 돌려줄 표를 넣어 둔다. JSON null은 Lua nil이 된다.
@@ -505,6 +566,8 @@ impl PluginHost {
             "turn_seconds": st.turn_seconds(),
             "running_tool": st.running_tool(),
             "connected": st.connected,
+            // 숫자 접두 (vim의 v:count). Lua 함수를 부를 때만 있고, 없으면 nil
+            "count": self.call_count,
             "compat": st.compat.as_ref().map(|c| c.message.clone()),
         });
         // porchr.sessions(): 세션 목록 (읽기만, 만든 순서). P3 패널 API에서도 같은 이름으로 쓴다 (ADR-0016)
@@ -659,12 +722,14 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
         keymap.set(
             "set",
             lua.create_function(move |lua, (mode, keys, target, opts): (String, String, LuaValue, LuaValue)| {
-                // 네 번째 인자: 설명 글, 또는 표 { desc = "…", win = "tree" } (nvim vim.keymap.set의 opts와 같은 모양)
+                // 네 번째 인자: 설명 글, 또는 표 { desc = "…", win = "tree", hidden = true } (nvim vim.keymap.set의 opts와 같은 모양)
+                let mut hidden = false;
                 let (desc, win) = match opts {
                     LuaValue::Nil => (None, None),
                     LuaValue::String(s) => (Some(s.to_string_lossy()), None),
                     LuaValue::Table(t) => {
                         let desc: Option<String> = t.get("desc")?;
+                        hidden = t.get::<Option<bool>>("hidden")?.unwrap_or(false);
                         let win = match t.get::<Option<String>>("win")? {
                             None => None,
                             Some(w) => Some(Focus::from_name(&w).ok_or_else(|| rt(format!("win은 input, transcript, permission, tree 중 하나다: {w}")))?),
@@ -690,7 +755,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                 }
                 let mut r = reg.borrow_mut();
                 r.maps.retain(|m| !(m.mode == mode && m.keys == keys && m.win == win));
-                r.maps.push(Mapping { mode, keys, binding, desc, win });
+                r.maps.push(Mapping { mode, keys, binding, desc, win, hidden });
                 r.changed = true;
                 Ok(())
             })?,
@@ -1092,7 +1157,7 @@ mod tests {
         assert!(st.input_shown && st.focus == Focus::Input, "다시 켜면 입력창으로");
         assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
         press(&mut h, &mut st, "<leader>ui");
-        h.act(Action::InputOpen, &mut st);
+        h.act(Action::InputOpen, &mut st, None);
         assert_eq!((st.input_shown, st.focus, st.mode_label.as_deref()), (true, Focus::Input, Some("INSERT")), "input.open은 열고 INSERT로");
     }
 
@@ -1344,10 +1409,11 @@ mod tests {
         assert_eq!(tree_cursor(&st), "[/w/a]");
         press(&mut h, &mut st, "G");
         assert_eq!(tree_cursor(&st), "b1");
-        // which-key: 트리 전용 g 묶음만 보인다 (보통 키맵의 gg '처음'은 가려진다)
+        // which-key: 트리에서 g 다음은 트리 전용 gg(숨김)뿐이라 창을 띄우지 않는다 (보통 키맵의 gg '처음'은 가려진다)
         press(&mut h, &mut st, "g");
-        let wk = which_key_now(&mut h, &mut st);
-        assert_eq!(wk.entries.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(), vec!["맨 위"], "{wk:?}");
+        h.pending_since = Some(Instant::now() - Duration::from_secs(1));
+        h.on_deadline(&mut st);
+        assert!(st.which_key.is_none(), "{:?}", st.which_key);
         press(&mut h, &mut st, "<Esc>");
         // Enter: 그 세션으로 가고 포커스는 대화 쪽 (트리는 열린 채)
         assert_eq!(press(&mut h, &mut st, "<CR>"), vec![Effect::SwitchSession("b1".into())]);
@@ -1384,7 +1450,73 @@ mod tests {
         press(&mut h, &mut st, "<leader>bd");
         assert_eq!(press(&mut h, &mut st, "y"), vec![Effect::DeleteSessions(vec!["s".into()])]);
         press(&mut h, &mut st, "<leader>sk");
-        assert!(st.list.as_ref().unwrap().rows.iter().any(|r| r.cells == ["NORMAL · 트리", "d", "지우기 (휴지통으로)"]));
+        assert!(st.list.as_ref().unwrap().rows.iter().any(|r| r.cells == ["NORMAL · 트리", "j", "아래"]), "숨긴 키도 전체 키맵 목록에는 있다");
+    }
+
+    #[test]
+    fn nvim_tree_counts_arrows_folders_and_help() {
+        let mut h = nvim();
+        let mut st = tree_state();
+        h.start(&mut st);
+        press(&mut h, &mut st, "<leader>e");
+        // 줄: [/w/a] a2 s [/w/b] b2 b1
+        press(&mut h, &mut st, "gg3j");
+        assert_eq!(tree_cursor(&st), "[/w/b]", "3j는 세 줄 아래");
+        press(&mut h, &mut st, "2k");
+        assert_eq!(tree_cursor(&st), "a2");
+        h.on_key(&KeyEvent::new(KeyCode::Down, KeyModifiers::NONE), &mut st);
+        assert_eq!(tree_cursor(&st), "s", "화살표 ↓도 줄 이동");
+        h.on_key(&KeyEvent::new(KeyCode::Up, KeyModifiers::NONE), &mut st);
+        assert_eq!(tree_cursor(&st), "a2", "↑");
+        press(&mut h, &mut st, "}");
+        assert_eq!(tree_cursor(&st), "[/w/b]", "}} 다음 폴더");
+        press(&mut h, &mut st, "{");
+        assert_eq!(tree_cursor(&st), "[/w/a]", "{{ 앞 폴더");
+        press(&mut h, &mut st, "2}");
+        assert_eq!(tree_cursor(&st), "b1", "2}}: 다음 폴더 → (더 없으면) 끝 줄");
+        press(&mut h, &mut st, "5G");
+        assert_eq!(tree_cursor(&st), "b2", "5G는 다섯째 줄");
+        press(&mut h, &mut st, "1gg");
+        assert_eq!(tree_cursor(&st), "[/w/a]", "1gg는 첫째 줄");
+        press(&mut h, &mut st, "10j");
+        assert_eq!(tree_cursor(&st), "b1", "두 자리 수 (넘치면 끝에서 멈춘다)");
+        press(&mut h, &mut st, "3<Esc>j");
+        assert_eq!(tree_cursor(&st), "b1", "Esc는 숫자 접두를 버린다 (고르기 그만이 아니라)");
+        press(&mut h, &mut st, "0k");
+        assert_eq!(tree_cursor(&st), "b2", "0으로 시작하면 숫자 접두가 아니다");
+        assert_eq!(press(&mut h, &mut st, "3a"), vec![Effect::NewSession(Some("/w/b".into()))], "세지 않는 동작은 한 번만");
+        // ? 이 창의 키: 숨긴 기본 이동(j k gg G { } ↑↓)은 빼고, 맨 끝에 모든 키
+        press(&mut h, &mut st, "?");
+        let l = st.list.as_ref().expect("? 도움말");
+        assert_eq!(l.title, " 트리 키 ");
+        let keys: Vec<&str> = l.rows.iter().map(|r| r.cells[0].as_str()).collect();
+        assert_eq!(keys, vec!["Enter", "a", "d", "V", "Esc", "q", "?", "Space sk"], "{:?}", l.rows);
+        press(&mut h, &mut st, "<Esc>");
+        assert!(st.list.is_none());
+        // 대화 창에서도 숫자 접두: 블록 이동
+        press(&mut h, &mut st, "<C-l><C-k>");
+        assert_eq!(st.focus, Focus::Transcript);
+        press(&mut h, &mut st, "gg2j");
+        assert_eq!(st.selected, 2);
+        press(&mut h, &mut st, "3G");
+        assert_eq!(st.selected, 2, "3G는 셋째 블록");
+        // INSERT에서는 숫자가 글자다
+        press(&mut h, &mut st, "<C-j>i12<Esc>");
+        assert_eq!(st.input.text(), "12");
+    }
+
+    #[test]
+    fn lua_functions_get_the_count() {
+        let mut h = plugin_src("porchr.mode.define('n', {}) porchr.keymap.set('n', 'x', function() porchr.notify('n=' .. tostring(porchr.state().count)) end)").unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        press(&mut h, &mut st, "x");
+        assert_eq!(st.notice.as_ref().map(|(m, _)| m.as_str()), Some("n=nil"));
+        press(&mut h, &mut st, "12x");
+        assert_eq!(st.notice.as_ref().map(|(m, _)| m.as_str()), Some("n=12"));
+        let mut h = plugin_src("porchr.mode.define('n', {}) porchr.keymap.set('n', '1', 'quit')").unwrap();
+        h.start(&mut st);
+        assert_eq!(press(&mut h, &mut st, "1"), vec![Effect::Quit], "숫자를 묶었으면 숫자 접두보다 묶은 쪽이 먼저");
     }
 
     #[test]

@@ -43,6 +43,7 @@ P0 UI를 파일마다 읽고 고쳐서 옮겼다. 이벤트는 새 공개 프로
   - **지우기:** 확인 창(`y`·Enter 예, `n`·Esc·`q` 아니오, 한글 ㅛ·ㅜ도) 뒤에 코어 `session.delete`. 에이전트를 멈추고 기록은 상태 폴더의 `trash/<id>/`로 옮긴다. 보던 세션이 지워지면(다른 UI나 `porchr rm`이 지워도) 바로 전 세션 → 가장 최근 세션 → 없으면 같은 폴더에 새 세션으로 간다
   - 트리 코드는 `src/tree.rs` 한 파일이다. 받는 것은 세션 목록, 내놓는 것은 동작 결과와 그릴 줄뿐이다. P3에 패널 API로 Lua 플러그인(따로 저장소)으로 옮긴다 (ADR-0016)
   - 내장 키맵: Ctrl+T 열기/닫기, 트리에서 ↑↓ Home End Enter Del, Esc 입력창 (여러 개 고르기는 플러그인 키맵으로)
+  - 묶음 C 뒤 더함 (사용자 요청, 2026-11-03): **숫자 접두**(vim count, `3j`·`2}`·`5G`, 키 처리기가 센다), `tree.prev_folder`·`tree.next_folder`(폴더 단위 이동), `keymap.window`(지금 창 전용 키 도움말), 키맵 옵션 `hidden`(which-key와 도움말에서 뺀다). 턴이 도는 세션을 지우면 코어가 먼저 턴을 멈춘다 (실제 claude로 4.2초 → 0.9초)
 - **기본 키 (내장 키맵):** Enter 보내기, Alt·Shift+Enter 줄바꿈, Tab 영역, Ctrl+C 입력 지우기, Ctrl+X 턴 멈추기, Ctrl+O 세션 고르기, Ctrl+T 세션 트리, Ctrl+G 답 대기 세션으로, Ctrl+N 새 세션, Ctrl+R 코어 다시 붙기, Ctrl+Q 나가기. 사용자 tmux가 prefix 없이 잡는 키(Ctrl+h/j/k/l, Ctrl+\\, Ctrl+Shift+h/l/c)는 쓰지 않는다. 플러그인이 없거나 고장 났을 때 쓰는 모드 없는 최소판이다 (ADR-0016)
 
 ## 하지 않는 것
