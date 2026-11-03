@@ -7,6 +7,7 @@ mod ask;
 mod describe;
 mod discover;
 mod input;
+mod keylog;
 mod keymap;
 mod markdown;
 mod model;
@@ -109,7 +110,18 @@ async fn main() -> Result<()> {
     if enhanced {
         let _ = execute!(out, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES));
     }
-    let result = run(&mut terminal, &mut app, notes).await;
+    let (mut keylog, keylog_err) = keylog::KeyLog::from_env();
+    if let Some(e) = keylog_err {
+        app.state.notify(e);
+    }
+    let env = |k: &str| std::env::var(k).unwrap_or_default();
+    keylog.line(&format!(
+        "start enhanced={enhanced} TERM={} TERM_PROGRAM={} TMUX={}",
+        env("TERM"),
+        env("TERM_PROGRAM"),
+        !env("TMUX").is_empty()
+    ));
+    let result = run(&mut terminal, &mut app, notes, &mut keylog).await;
     if enhanced {
         let _ = execute!(out, PopKeyboardEnhancementFlags);
     }
@@ -123,7 +135,12 @@ async fn main() -> Result<()> {
     result
 }
 
-async fn run(terminal: &mut DefaultTerminal, app: &mut App, first: mpsc::Receiver<Notification>) -> Result<()> {
+async fn run(
+    terminal: &mut DefaultTerminal,
+    app: &mut App,
+    first: mpsc::Receiver<Notification>,
+    keylog: &mut keylog::KeyLog,
+) -> Result<()> {
     let (key_tx, mut key_rx) = mpsc::channel::<TermEvent>(64);
     std::thread::spawn(move || {
         while let Ok(ev) = event::read() {
@@ -151,20 +168,23 @@ async fn run(terminal: &mut DefaultTerminal, app: &mut App, first: mpsc::Receive
             let _ = execute!(std::io::stdout(), style);
         }
         tokio::select! {
-            Some(ev) = key_rx.recv() => match ev {
-                TermEvent::Key(k) if k.kind != KeyEventKind::Release => {
-                    let effects = app.handle_key(&k);
-                    if apply(app, effects, &mut notes).await {
-                        return Ok(());
+            Some(ev) = key_rx.recv() => {
+                keylog.event(&ev, &app.state.focus);
+                match ev {
+                    TermEvent::Key(k) if k.kind != KeyEventKind::Release => {
+                        let effects = app.handle_key(&k);
+                        if apply(app, effects, &mut notes).await {
+                            return Ok(());
+                        }
                     }
-                }
-                TermEvent::Paste(text) => {
-                    if !app.state.ask_paste(&text) && app.state.focus == keymap::Focus::Input {
-                        app.state.input.insert_str(&text);
+                    TermEvent::Paste(text) => {
+                        if !app.state.ask_paste(&text) && app.state.focus == keymap::Focus::Input {
+                            app.state.input.insert_str(&text);
+                        }
                     }
+                    _ => {} // 크기 바뀜 등: 다시 그린다
                 }
-                _ => {} // 크기 바뀜 등: 다시 그린다
-            },
+            }
             n = recv_or_wait(&mut notes) => match n {
                 Some(n) => {
                     let mut effects = app.on_notification(n);
