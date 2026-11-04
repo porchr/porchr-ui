@@ -10,7 +10,7 @@
 #       입력창 vim 편집(묶음 D-1: 이동·연산자·showcmd·실행 취소·visual·붙이기),
 #       본문 읽기 전용 버퍼(묶음 D-2: 글자 커서, { } 블록, yy·V·Y 복사, 감긴 문단은 한 줄, 읽기 전용),
 #       찾기·턴 점프·마크·$EDITOR(묶음 D-3: / 찾기 줄, n W, Esc 칠하기 끄기, [[ ]], m ' '', Ctrl+G로 화면 넘기기·:cq),
-#       테마·아이콘(묶음 E: [ui] theme·icons, 24비트 바탕, nerd 글리프, Space uC 미리 보기·되돌리기·정하기)
+#       테마·아이콘(묶음 E: [ui] theme·icons, 24비트 바탕, nerd 글리프, Space uC 미리 보기·되돌리기·정하기, 도는 아이콘·에이전트 줄 아래 한 줄)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -49,6 +49,8 @@ pass() { echo "  ok  $*"; }
 has() { local s; s="$(screen)"; grep -q -- "$1" <<<"$s"; }
 count() { local s; s="$(screen)"; grep -c -- "$1" <<<"$s" || true; }
 wait_for() { for _ in $(seq 1 100); do has "$1" && return 0; sleep 0.1; done; return 1; }
+# 에이전트 줄의 도는 아이콘 (아무 칸이나) + 하는 일 ("생각 중…", "답 쓰는 중…", "도구 실행 중…")
+SPIN='^  [·✢✳✶✻✽] .*중…'
 wait_count() { for _ in $(seq 1 100); do [ "$(count "$1")" -ge "$2" ] && return 0; sleep 0.1; done; return 1; }
 # 터미널 커서의 줄 (0부터), 글이 처음 보이는 화면 줄 (1부터)
 cur_y() { "${TM[@]}" display -p -t ui '#{cursor_y}'; }
@@ -286,7 +288,14 @@ export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/interrupt.jsonl" PORCHR_FAKE_D
 SID3="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SID3" --no-plugins
 text "1부터 400까지 숫자를 한 줄에 하나씩 써줘."; keys Enter
-wait_for "✻ " || fail "에이전트 줄에 턴 진행(✻)이 보여야 한다"
+wait_for "$SPIN" || fail "에이전트 줄에 턴 진행(도는 아이콘)이 보여야 한다"
+# 도는 아이콘은 120ms마다 칸이 바뀐다 (Claude Code와 같은 · ✢ ✳ ✶ ✻ ✽). 1초 동안 두 가지 넘는 칸이 보여야 한다
+samples="$(for _ in 1 2 3 4 5 6 7 8 9 10; do screen | grep "$SPIN" | head -1 | awk '{print $1}'; sleep 0.1; done)"
+# 바이트로 견준다 (UTF-8 정렬 규칙에서는 이 기호들이 모두 같은 글자로 묶인다)
+frames="$(LC_ALL=C sort -u <<<"$samples" | wc -l | tr -d ' ')"
+[ "$frames" -ge 3 ] || fail "도는 아이콘이 돌아야 한다 (1초 동안 본 칸: ${frames}가지: $(tr '\n' ' ' <<<"$samples"))"
+agent_row=$(line_of "$SPIN"); input_row=$(line_of "┌ 입력")
+[ $(( input_row - agent_row )) = 2 ] || fail "에이전트 줄과 입력창 사이를 한 줄 띄운다 (에이전트 줄 ${agent_row}, 입력창 ${input_row})"
 text "기다리는 동안 쓴 글"; keys Enter; sleep 0.2
 has "턴이 도는 중이다" || fail "턴 중에 보내면 안내해야 한다"
 has "기다리는 동안 쓴 글" || fail "보내지 못한 글은 입력창에 남아야 한다"
@@ -294,7 +303,7 @@ keys C-x
 wait_for "── 중단됨 ──" || fail "Ctrl+X로 턴이 멈춰야 한다"
 keys C-c; text "'ok'라고만 답해."; keys Enter
 wait_for "── 턴 끝 ──" || fail "중단 뒤 다음 턴이 돌아야 한다"
-pass "S4 Ctrl+X로 멈추고, 같은 세션에서 다음 턴"
+pass "S4 Ctrl+X로 멈추고, 같은 세션에서 다음 턴. 에이전트 줄의 도는 아이콘(1초에 3칸 넘게), 입력창과 한 줄 띄움"
 keys C-n
 wait_for "새 세션" || fail "Ctrl+N으로 새 세션을 만들어야 한다"
 has "${SID3:0:8}" && ! has "이전 세션 ${SID3:0:8}" && fail "헤더가 새 세션으로 바뀌어야 한다"
@@ -337,7 +346,7 @@ export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/interrupt.jsonl" PORCHR_FAKE_D
 SID5="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SID5" --no-plugins
 text "1부터 400까지 숫자를 한 줄에 하나씩 써줘."; keys Enter
-wait_for "✻ " || fail "턴이 돌아야 한다 (에이전트 줄)"
+wait_for "$SPIN" || fail "턴이 돌아야 한다 (에이전트 줄)"
 CORE_PID="$(grep '코어 시작' "$TMP/state/logs/core.log" | tail -1 | grep -o 'pid [0-9]*' | grep -o '[0-9]*$')"
 kill -9 "$CORE_PID"
 wait_for "코어와 연결 끊김" || fail "코어가 죽으면 UI가 알려야 한다"

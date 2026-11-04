@@ -5,9 +5,25 @@
 //! nerd 글리프는 모두 Private Use Area라 한 칸으로 센다 (unicode-width). 아이콘 뒤에는 늘 빈칸을 둔다
 //! (글꼴에 따라 글리프가 한 칸보다 조금 넓게 그려져도 다음 글자를 덮지 않게).
 //! 커서 ❯, 블록 막대 ▌, 구분선, 표·코드 틀, 생각 블록 ▸ ▾, 계획 항목은 두 세트가 같다.
+//!
+//! **도는 아이콘** (에이전트 줄의 턴 진행, 트리·고르기 창의 도는 세션): 두 세트 모두 Claude Code와 같은 글리프 애니메이션
+//! `· ✢ ✳ ✶ ✻ ✽`(갔다가 돌아온다, 120ms마다)이다 (사용자 요청 2026-11-04). 지금 칸은 시각으로 정하고(`spinner`),
+//! 도는 것이 보이는 동안 porchr-ui가 다음 칸 때에 깨어나 다시 그린다 (`spinner_deadline`, `UiState::spinning`)
 
 use porchr_proto::ToolKind;
 use std::cell::Cell;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+/// 도는 아이콘의 칸 (Claude Code의 macOS 글리프). 갔다가 돌아온다
+const SPINNER: &[&str] = &["·", "✢", "✳", "✶", "✻", "✽", "✽", "✻", "✶", "✳", "✢", "·"];
+/// 한 칸의 시간 (Claude Code와 같다)
+const SPINNER_STEP: Duration = Duration::from_millis(120);
+/// 시험은 한 칸(✻)에 멈춰 둔다 (그린 화면이 시각에 따라 바뀌지 않게)
+#[cfg(test)]
+const FROZEN_DEFAULT: Option<usize> = Some(4);
+#[cfg(not(test))]
+const FROZEN_DEFAULT: Option<usize> = None;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
@@ -19,7 +35,7 @@ pub enum Icon {
     /// 트리 폴더 (접힘 ▸ / 펼침 ▾ 뒤에 붙는다. plain에는 없다)
     FolderClosed,
     FolderOpen,
-    /// 트리 여러 개 고르기에서 고른 줄
+    /// 트리 여러 개 고르기에서 고른 줄 (SessionRunning은 도는 아이콘)
     Picked,
     /// 도구 상태
     ToolRunning,
@@ -41,7 +57,7 @@ impl Icon {
     fn plain(self) -> &'static str {
         match self {
             Icon::SessionIdle => "·",
-            Icon::SessionRunning => "▶",
+            Icon::SessionRunning | Icon::AgentBusy => spinner(),
             Icon::SessionWaiting => "?",
             Icon::SessionExited => "○",
             Icon::FolderClosed | Icon::FolderOpen => "",
@@ -55,7 +71,6 @@ impl Icon {
             Icon::Permission => "⚑",
             Icon::Question => "?",
             Icon::Error => "!",
-            Icon::AgentBusy => "✻",
             Icon::AgentWaiting => "◆",
         }
     }
@@ -63,10 +78,11 @@ impl Icon {
     /// Nerd Fonts v3 (이름은 nf-…). 2026-11-04 CaskaydiaCove Nerd Font에 다 있는 것을 확인했다
     fn nerd(self) -> &'static str {
         match self {
-            Icon::SessionIdle => "\u{f111}",    // nf-fa-circle
-            Icon::SessionRunning => "\u{f04b}", // nf-fa-play
+            // 쉼·끝남은 작은 점 (nf-fa-circle의 절반 크기, 사용자 요청 2026-11-04)
+            Icon::SessionIdle => "\u{f444}",    // nf-oct-dot_fill
+            Icon::SessionRunning | Icon::AgentBusy => spinner(),
             Icon::SessionWaiting => "\u{f059}", // nf-fa-question_circle
-            Icon::SessionExited => "\u{f10c}",  // nf-fa-circle_o
+            Icon::SessionExited => "\u{f4c3}",  // nf-oct-dot
             Icon::FolderClosed => "\u{e5ff}",   // nf-custom-folder (neo-tree 기본)
             Icon::FolderOpen => "\u{e5fe}",     // nf-custom-folder_open
             Icon::Picked => "\u{f00c}",         // nf-fa-check
@@ -79,7 +95,6 @@ impl Icon {
             Icon::Permission => "\u{f023}",     // nf-fa-lock
             Icon::Question => "\u{f059}",       // nf-fa-question_circle
             Icon::Error => "\u{f071}",          // nf-fa-exclamation_triangle
-            Icon::AgentBusy => "\u{f110}",      // nf-fa-spinner
             Icon::AgentWaiting => "\u{f0f3}",   // nf-fa-bell
         }
     }
@@ -87,6 +102,32 @@ impl Icon {
 
 thread_local! {
     static NERD: Cell<bool> = const { Cell::new(false) };
+    /// 도는 아이콘을 한 칸에 멈춰 둔다 (시험)
+    static FROZEN: Cell<Option<usize>> = const { Cell::new(FROZEN_DEFAULT) };
+}
+
+/// 도는 아이콘이 시작한 때 (모든 도는 아이콘이 같은 칸을 보인다)
+fn start() -> Instant {
+    static START: OnceLock<Instant> = OnceLock::new();
+    *START.get_or_init(Instant::now)
+}
+
+/// 도는 아이콘의 지금 칸
+pub fn spinner() -> &'static str {
+    let i = FROZEN.with(|f| f.get()).unwrap_or_else(|| (start().elapsed().as_millis() / SPINNER_STEP.as_millis()) as usize);
+    SPINNER[i % SPINNER.len()]
+}
+
+/// 도는 아이콘의 다음 칸 때 (그때 다시 그린다)
+pub fn spinner_deadline() -> Instant {
+    let step = SPINNER_STEP.as_millis();
+    let next = (start().elapsed().as_millis() / step + 1) * step;
+    start() + Duration::from_millis(next as u64)
+}
+
+#[cfg(test)]
+pub fn freeze_spinner(at: Option<usize>) {
+    FROZEN.with(|f| f.set(at));
 }
 
 /// `[ui] icons`, `porchr.opt.icons`의 값: "nerd" → true, "plain" → false
@@ -167,6 +208,25 @@ mod tests {
         Icon::AgentBusy,
         Icon::AgentWaiting,
     ];
+
+    #[test]
+    fn spinner_turns_like_claude_code() {
+        assert_eq!(get(Icon::AgentBusy), "✻", "시험에서는 ✻에 멈춰 있다");
+        assert_eq!(get(Icon::SessionRunning), get(Icon::AgentBusy), "트리의 도는 세션도 같은 아이콘");
+        set_nerd(true);
+        assert_eq!(get(Icon::SessionRunning), "✻", "nerd도 같은 애니메이션");
+        set_nerd(false);
+        let frames: Vec<&str> = (0..SPINNER.len()).map(|i| {
+            freeze_spinner(Some(i));
+            spinner()
+        }).collect();
+        assert_eq!(frames.join(""), "·✢✳✶✻✽✽✻✶✳✢·");
+        freeze_spinner(None);
+        let d = spinner_deadline();
+        assert!(d > Instant::now() && d <= Instant::now() + SPINNER_STEP, "다음 칸은 120ms 안");
+        assert!(SPINNER.contains(&spinner()));
+        freeze_spinner(FROZEN_DEFAULT);
+    }
 
     #[test]
     fn every_icon_is_one_cell() {

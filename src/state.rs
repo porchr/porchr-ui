@@ -637,6 +637,15 @@ impl UiState {
         self.transcript.status.state.map(|s| s.in_turn()).unwrap_or(false)
     }
 
+    /// 도는 아이콘이 화면에 있나 (있으면 다음 칸 때 다시 그린다, icons.rs): 에이전트 줄의 턴 진행,
+    /// 트리·고르기 창의 도는 세션 (답을 기다리는 세션은 `?n`이라 돌지 않는다)
+    pub fn spinning(&self) -> bool {
+        let agent = self.agentline.is_none() && self.transcript.pending.is_empty() && self.in_turn();
+        let listed = (self.tree_visible() || self.picker.is_some())
+            && self.sessions.list.iter().any(|i| i.waiting() == 0 && matches!(i.state, porchr_proto::SessionState::Running | porchr_proto::SessionState::AwaitingPermission));
+        agent || listed
+    }
+
     /// 알림: 알림 창에 잠깐 뜨고 지난 알림(`notify.history`)에 남는다
     pub fn notify(&mut self, msg: impl Into<String>) {
         let msg = msg.into();

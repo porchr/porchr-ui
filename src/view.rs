@@ -29,6 +29,8 @@ const INPUT_SCROLLOFF: usize = 4;
 pub const SIDE_MIN_WIDTH: u16 = 100;
 /// 펼친 도구 블록에서 보여 줄 결과·diff 줄 수
 const EXPANDED_MAX_LINES: usize = 30;
+/// 대화 창이 이만큼 높아야 에이전트 줄 아래를 한 줄 띄운다
+const AGENT_GAP_MIN_HEIGHT: u16 = 6;
 
 /// 입력창의 scrolloff: 보이는 줄이 적으면 줄인다 (커서가 가운데보다 안쪽에 묶이지 않게)
 pub fn input_scrolloff(rows: usize) -> usize {
@@ -74,10 +76,12 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     ])
     .areas(area);
     draw_header(f, header, s);
-    // 에이전트 줄: 대화 맨 아래 한 줄 (Claude Code가 진행 상태를 보여 주는 자리)
+    // 에이전트 줄: 대화 맨 아래 한 줄 (Claude Code가 진행 상태를 보여 주는 자리). 아래 창(입력창·답 창)과는 한 줄 띄운다
+    // (Claude Code와 같다, 사용자 요청 2026-11-04). 대화 창이 아주 낮으면 띄우지 않는다
     let body = match agent_line(s) {
         Some(line) => {
-            let [rest, bottom] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(body);
+            let gap = if body.height >= AGENT_GAP_MIN_HEIGHT { 1 } else { 0 };
+            let [rest, bottom, _] = Layout::vertical([Constraint::Min(1), Constraint::Length(1), Constraint::Length(gap)]).areas(body);
             f.render_widget(Paragraph::new(line), bottom);
             rest
         }
@@ -1524,7 +1528,13 @@ mod tests {
         let line = scr.lines().find(|l| l.contains('✻')).expect(&scr);
         assert!(line.contains("✻ 생각 중… 1분 15초") && line.contains("Ctrl+X 멈추기"), "{line}");
         let input_top = scr.lines().position(|l| l.starts_with("┌ 입력")).unwrap();
-        assert_eq!(scr.lines().position(|l| l.contains('✻')), Some(input_top - 1), "대화 맨 아래 (입력창 바로 위)\n{scr}");
+        assert_eq!(scr.lines().position(|l| l.contains('✻')), Some(input_top - 2), "대화 맨 아래, 입력창과 한 줄 띄운다\n{scr}");
+        assert!(scr.lines().nth(input_top - 1).unwrap().trim().is_empty(), "띄운 줄은 비어 있다\n{scr}");
+        assert!(s.spinning(), "턴 중에는 도는 아이콘이 있다 (다시 그린다)");
+        // 대화 창이 아주 낮으면 띄우지 않는다
+        let scr = screen(&mut s, 100, 9);
+        let input_top = scr.lines().position(|l| l.starts_with("┌ 입력")).unwrap();
+        assert_eq!(scr.lines().position(|l| l.contains('✻')), Some(input_top - 1), "낮은 화면\n{scr}");
         // 다른 세션 답 대기도 에이전트 줄에, 플러그인 키로 안내
         with_sessions(&mut s);
         s.key_names.insert(Action::SessionNextWaiting, "Space aj".into());
@@ -1559,7 +1569,8 @@ mod tests {
         s.handle(crate::keymap::Action::InputToggle);
         let scr = screen(&mut s, 100, 14);
         assert!(!scr.contains("┌ 입력"), "{scr}");
-        assert!(scr.lines().nth(11).unwrap().contains("NORMAL"), "idle이어도 모드는 대화 맨 아래 에이전트 줄에 (머리줄·바닥 안내 줄 위)\n{scr}");
+        assert!(scr.lines().nth(10).unwrap().contains("NORMAL"), "idle이어도 모드는 대화 맨 아래 에이전트 줄에 (한 줄 띄우고 머리줄·바닥 안내 줄)\n{scr}");
+        assert!(!s.spinning(), "idle이면 돌지 않는다");
     }
 
     #[test]
@@ -1762,7 +1773,8 @@ mod tests {
         assert!(scr.contains("\u{f252} \u{f040} Write"), "도구 블록: 상태 + 종류(고치기)\n{scr}");
         assert!(scr.contains("\u{f007} "), "사용자 글 머리표\n{scr}");
         assert!(scr.contains("▾ \u{e5fe} /w (3)"), "트리 폴더 아이콘\n{scr}");
-        assert!(scr.contains("\u{f04b}  세션 cccccccc-3") && scr.contains("\u{f059}1 다른 일"), "세션 상태\n{scr}");
+        assert!(scr.contains("✻  세션 cccccccc-3") && scr.contains("\u{f059}1 다른 일"), "세션 상태: 도는 세션은 에이전트 줄과 같은 도는 아이콘\n{scr}");
+        assert!(scr.contains("\u{f444}  지금 세션 이름"), "쉬는 세션은 작은 점 (nf-oct-dot_fill)\n{scr}");
         for line in scr.lines() {
             assert!(UnicodeWidthStr::width(line) <= 120, "넘친 줄: {line}");
         }
@@ -1916,7 +1928,7 @@ mod tests {
         for line in scr.lines() {
             assert!(UnicodeWidthStr::width(line) <= 100, "넘친 줄: {line}");
         }
-        let rows: Vec<&str> = scr.lines().filter(|l| l.contains("?1") || l.contains("▶") || l.contains("(지금)")).collect();
+        let rows: Vec<&str> = scr.lines().filter(|l| l.contains("?1") || l.contains("✻") || l.contains("(지금)")).collect();
         assert!(rows[0].contains("❯ ?1") && rows[0].contains("다른 일"), "답 대기가 맨 위, 처음 선택: {rows:?}");
         assert!(rows.iter().any(|r| r.contains("지금 세션 이름 (지금)")), "{rows:?}");
         let k = |c| ratatui::crossterm::event::KeyEvent::new(c, ratatui::crossterm::event::KeyModifiers::NONE);
@@ -1932,6 +1944,7 @@ mod tests {
         // 넓으면 왼쪽에 붙는다: 화면 맨 위부터 맨 아래까지, 머리줄은 오른쪽 칸 안
         s.handle(Action::TreeToggle);
         assert_eq!(s.focus, Focus::Tree);
+        assert!(s.spinning(), "트리에 도는 세션이 보이면 도는 아이콘 때문에 다시 그린다 (idle 세션이어도)");
         let scr = screen(&mut s, 120, 20);
         let lines: Vec<&str> = scr.lines().collect();
         assert!(lines[0].starts_with("┌ 세션 3개"), "트리는 왼쪽, 화면 맨 위부터\n{scr}");
@@ -1939,7 +1952,7 @@ mod tests {
         assert!(lines[18].contains("porchr · 9da9b80e"), "머리줄은 오른쪽 칸 안, 입력창 아래 (바닥 안내 줄 위)\n{scr}");
         assert!(lines[17].contains("└"), "머리줄 바로 위는 입력창 아래 테두리\n{scr}");
         assert!(lines[1].starts_with("│  ▾ /w (3)"), "폴더 줄\n{scr}");
-        assert!(lines[2].starts_with("│    ▶  세션 cccccccc-3"), "폴더 안은 최근에 만든 것이 위\n{scr}");
+        assert!(lines[2].starts_with("│    ✻  세션 cccccccc-3"), "폴더 안은 최근에 만든 것이 위 (도는 세션은 도는 아이콘)\n{scr}");
         assert!(lines[3].starts_with("│    ?1 다른 일"), "답 대기 표시\n{scr}");
         assert!(lines[4].starts_with("│❯   ·  지금 세션 이름"), "커서는 지금 세션\n{scr}");
         for line in scr.lines() {
