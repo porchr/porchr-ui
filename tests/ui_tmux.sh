@@ -78,6 +78,7 @@ ui "$SID" --no-plugins
 has "· NORMAL" && fail "--no-plugins면 설치된 기본 플러그인도 켜지 않는다"
 text "암호는 '바나나'야. 'ok'라고만 답해."; keys Enter
 wait_for "── 턴 끝 ──" || fail "턴 1이 끝나야 한다"
+[ -z "$(screen | sed -n "$(( $(line_of "┌ 입력") - 1 ))p" | tr -d ' ')" ] || fail "idle이어도 대화 창과 입력창 사이는 한 줄 띄운다"
 has "› 암호는 '바나나'야. 'ok'라고만 답해." || fail "보낸 질문이 한글 그대로 보여야 한다"
 has "^  ok" || fail "답 ok가 보여야 한다"
 has "구독" || fail "상태줄에 구독 로그인이 보여야 한다"
@@ -295,7 +296,7 @@ samples="$(for _ in 1 2 3 4 5 6 7 8 9 10; do screen | grep "$SPIN" | head -1 | a
 frames="$(LC_ALL=C sort -u <<<"$samples" | wc -l | tr -d ' ')"
 [ "$frames" -ge 3 ] || fail "도는 아이콘이 돌아야 한다 (1초 동안 본 칸: ${frames}가지: $(tr '\n' ' ' <<<"$samples"))"
 agent_row=$(line_of "$SPIN"); input_row=$(line_of "┌ 입력")
-[ $(( input_row - agent_row )) = 2 ] || fail "에이전트 줄과 입력창 사이를 한 줄 띄운다 (에이전트 줄 ${agent_row}, 입력창 ${input_row})"
+[ $(( input_row - agent_row )) = 2 ] || fail "에이전트 줄(대화 창 맨 아래)과 입력창 사이는 한 줄 (에이전트 줄 ${agent_row}, 입력창 ${input_row})"
 text "기다리는 동안 쓴 글"; keys Enter; sleep 0.2
 has "턴이 도는 중이다" || fail "턴 중에 보내면 안내해야 한다"
 has "기다리는 동안 쓴 글" || fail "보내지 못한 글은 입력창에 남아야 한다"
@@ -303,7 +304,7 @@ keys C-x
 wait_for "── 중단됨 ──" || fail "Ctrl+X로 턴이 멈춰야 한다"
 keys C-c; text "'ok'라고만 답해."; keys Enter
 wait_for "── 턴 끝 ──" || fail "중단 뒤 다음 턴이 돌아야 한다"
-pass "S4 Ctrl+X로 멈추고, 같은 세션에서 다음 턴. 에이전트 줄의 도는 아이콘(1초에 3칸 넘게), 입력창과 한 줄 띄움"
+pass "S4 Ctrl+X로 멈추고, 같은 세션에서 다음 턴. 에이전트 줄의 도는 아이콘(1초에 3칸 넘게), 대화 창과 입력창 사이 한 줄"
 keys C-n
 wait_for "새 세션" || fail "Ctrl+N으로 새 세션을 만들어야 한다"
 has "${SID3:0:8}" && ! has "이전 세션 ${SID3:0:8}" && fail "헤더가 새 세션으로 바뀌어야 한다"

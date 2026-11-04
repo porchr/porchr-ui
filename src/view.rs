@@ -29,8 +29,8 @@ const INPUT_SCROLLOFF: usize = 4;
 pub const SIDE_MIN_WIDTH: u16 = 100;
 /// 펼친 도구 블록에서 보여 줄 결과·diff 줄 수
 const EXPANDED_MAX_LINES: usize = 30;
-/// 대화 창이 이만큼 높아야 에이전트 줄 아래를 한 줄 띄운다
-const AGENT_GAP_MIN_HEIGHT: u16 = 6;
+/// 대화 창이 이만큼 높아야 아래 창(입력창·답 창)과 한 줄 띄운다
+const TRANSCRIPT_GAP_MIN_HEIGHT: u16 = 6;
 
 /// 입력창의 scrolloff: 보이는 줄이 적으면 줄인다 (커서가 가운데보다 안쪽에 묶이지 않게)
 pub fn input_scrolloff(rows: usize) -> usize {
@@ -67,8 +67,12 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     let ask = ask_view(s, area.width.saturating_sub(4) as usize);
     let ask_max = ((area.height as usize * 6) / 10).max(8).min((area.height as usize).saturating_sub(input_h as usize + footer_h as usize + 4));
     let ask_h = ask.as_ref().map(|v| (v.body.len() + v.rest.len() + 2).min(ask_max)).unwrap_or(0) as u16;
-    let [body, perm, input, header, footer] = Layout::vertical([
+    // 대화 창과 아래 창(입력창·답 창) 사이는 늘 한 줄 띄운다 (사용자 요청 2026-11-04). 대화 창이 아주 낮아지면 띄우지 않는다
+    let below = ask_h + input_h + 1 + footer_h;
+    let gap = if (ask_h > 0 || input_h > 0) && area.height.saturating_sub(below) > TRANSCRIPT_GAP_MIN_HEIGHT { 1 } else { 0 };
+    let [body, _gap, perm, input, header, footer] = Layout::vertical([
         Constraint::Min(3),
+        Constraint::Length(gap),
         Constraint::Length(ask_h),
         Constraint::Length(input_h),
         Constraint::Length(1),
@@ -76,12 +80,10 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     ])
     .areas(area);
     draw_header(f, header, s);
-    // 에이전트 줄: 대화 맨 아래 한 줄 (Claude Code가 진행 상태를 보여 주는 자리). 아래 창(입력창·답 창)과는 한 줄 띄운다
-    // (Claude Code와 같다, 사용자 요청 2026-11-04). 대화 창이 아주 낮으면 띄우지 않는다
+    // 에이전트 줄: 대화 맨 아래 한 줄 (Claude Code가 진행 상태를 보여 주는 자리)
     let body = match agent_line(s) {
         Some(line) => {
-            let gap = if body.height >= AGENT_GAP_MIN_HEIGHT { 1 } else { 0 };
-            let [rest, bottom, _] = Layout::vertical([Constraint::Min(1), Constraint::Length(1), Constraint::Length(gap)]).areas(body);
+            let [rest, bottom] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(body);
             f.render_widget(Paragraph::new(line), bottom);
             rest
         }
@@ -1528,8 +1530,14 @@ mod tests {
         let line = scr.lines().find(|l| l.contains('✻')).expect(&scr);
         assert!(line.contains("✻ 생각 중… 1분 15초") && line.contains("Ctrl+X 멈추기"), "{line}");
         let input_top = scr.lines().position(|l| l.starts_with("┌ 입력")).unwrap();
-        assert_eq!(scr.lines().position(|l| l.contains('✻')), Some(input_top - 2), "대화 맨 아래, 입력창과 한 줄 띄운다\n{scr}");
+        assert_eq!(scr.lines().position(|l| l.contains('✻')), Some(input_top - 2), "대화 창 맨 아래, 대화 창과 입력창 사이는 한 줄\n{scr}");
         assert!(scr.lines().nth(input_top - 1).unwrap().trim().is_empty(), "띄운 줄은 비어 있다\n{scr}");
+        // idle이어도 대화 창과 입력창 사이는 한 줄
+        let mut idle = state_with("multiturn", false);
+        let scr = screen(&mut idle, 100, 14);
+        let input_top = scr.lines().position(|l| l.starts_with("┌ 입력")).unwrap();
+        assert!(scr.lines().nth(input_top - 1).unwrap().trim().is_empty(), "idle: 입력창 바로 위는 빈 줄\n{scr}");
+        assert!(scr.lines().nth(input_top - 2).unwrap().contains("── 턴 끝 ──"), "idle: 그 위가 대화 마지막 줄\n{scr}");
         assert!(s.spinning(), "턴 중에는 도는 아이콘이 있다 (다시 그린다)");
         // 대화 창이 아주 낮으면 띄우지 않는다
         let scr = screen(&mut s, 100, 9);
@@ -1569,7 +1577,7 @@ mod tests {
         s.handle(crate::keymap::Action::InputToggle);
         let scr = screen(&mut s, 100, 14);
         assert!(!scr.contains("┌ 입력"), "{scr}");
-        assert!(scr.lines().nth(10).unwrap().contains("NORMAL"), "idle이어도 모드는 대화 맨 아래 에이전트 줄에 (한 줄 띄우고 머리줄·바닥 안내 줄)\n{scr}");
+        assert!(scr.lines().nth(11).unwrap().contains("NORMAL"), "idle이어도 모드는 대화 맨 아래 에이전트 줄에 (머리줄·바닥 안내 줄 위. 아래 창이 없으면 띄우지 않는다)\n{scr}");
         assert!(!s.spinning(), "idle이면 돌지 않는다");
     }
 
@@ -1845,7 +1853,8 @@ mod tests {
         s.footer = false;
         s.vi_normal = true;
         s.cursor_shape = crate::state::CursorShape::Block;
-        let mut t = Terminal::new(TestBackend::new(40, 20)).unwrap();
+        // 대화 창 16줄 (짝수라야 위로 h줄 간 곳이 블록 줄이다): 입력창 3, 대화 창과 입력창 사이 1, 머리줄 1
+        let mut t = Terminal::new(TestBackend::new(40, 21)).unwrap();
         t.draw(|f| draw(f, &mut s)).unwrap();
         s.set_focus(Focus::Transcript);
         t.draw(|f| draw(f, &mut s)).unwrap();
