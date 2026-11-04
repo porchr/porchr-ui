@@ -125,6 +125,8 @@ pub enum Action {
     MarkJumpLine,
     /// 입력창 글을 `$EDITOR`로 편집한다 (묶음 D-3, Claude Code의 Ctrl+G)
     EditorOpen,
+    /// 테마를 미리 보며 고른다 (묶음 E, LazyVim Colorscheme with Preview)
+    ThemePick,
     /// vim 편집 (묶음 D, edit.rs). 입력창에서 먹는다. 대화 창(읽기 전용 버퍼, 묶음 D-2)은 이동·고르기·복사만
     Motion(Motion),
     TextObj(TextObj),
@@ -225,6 +227,7 @@ impl Action {
         Action::MarkJump,
         Action::MarkJumpLine,
         Action::EditorOpen,
+        Action::ThemePick,
     ];
 
     pub fn name(self) -> &'static str {
@@ -299,6 +302,7 @@ impl Action {
             Action::MarkJump => "mark.jump",
             Action::MarkJumpLine => "mark.jump_line",
             Action::EditorOpen => "editor.open",
+            Action::ThemePick => "theme.pick",
             Action::Motion(m) => m.name(),
             Action::TextObj(o) => o.name(),
             Action::Op(o) => o.name(),
@@ -383,6 +387,7 @@ impl Action {
             Action::MarkJump => "마크로 (그 글자)",
             Action::MarkJumpLine => "마크로 (그 줄)",
             Action::EditorOpen => "에디터로 편집",
+            Action::ThemePick => "테마 고르기",
             Action::Motion(m) => m.label(),
             Action::TextObj(o) => o.label(),
             Action::Op(o) => o.label(),

@@ -1,5 +1,6 @@
 //! 떠 있는 창의 내용 (그리기는 view.rs):
-//! - 목록 창: 키맵 목록(`keymap.list`), 지난 알림(`notify.history`). 고르기 창과 같은 모양이고 글로 거른다
+//! - 목록 창: 키맵 목록(`keymap.list`), 지난 알림(`notify.history`), 테마 고르기(`theme.pick`, 커서를 옮기면 미리 본다).
+//!   고르기 창과 같은 모양이고 글로 거른다
 //! - which-key 창: 여러 키 묶음의 앞 키(leader 등)를 누르고 `timeoutlen`이 지나면 다음에 누를 수 있는 키를 보여 준다 (plugin.rs가 채운다)
 //! - 확인 창: 되돌리기 어려운 일(세션 지우기) 앞에서 묻는다. `y`·Enter 예, `n`·Esc·`q` 아니오 (`ui-overhaul.md` 12장 4번)
 
@@ -50,10 +51,23 @@ impl ListRow {
     }
 }
 
+/// 목록 창이 무엇을 보여 주나
+#[derive(Debug, Clone, PartialEq)]
+pub enum ListKind {
+    /// 보기만 한다 (Enter도 닫기만)
+    Plain,
+    /// 테마 고르기: 커서 줄의 테마를 바로 입혀 본다. Enter는 그대로 두고, Esc는 `before`로 되돌린다.
+    /// 줄의 둘째 칸이 테마 이름이다
+    Theme { before: String },
+}
+
 #[derive(Debug)]
 pub struct ListView {
     pub title: String,
     pub rows: Vec<ListRow>,
+    pub kind: ListKind,
+    /// 아래 안내 줄 (뒤에 `k/n`이 붙는다)
+    pub hint: String,
     /// 거르기 글과 커서 (고르기 창과 같은 키)
     pub picker: Picker,
     /// 맨 위에 보이는 줄 (view가 커서가 보이게 고친다)
@@ -64,7 +78,7 @@ pub struct ListView {
 
 impl ListView {
     pub fn new(title: impl Into<String>, rows: Vec<ListRow>, empty: impl Into<String>) -> Self {
-        Self { title: title.into(), rows, picker: Picker::default(), top: 0, empty: empty.into() }
+        Self { title: title.into(), rows, kind: ListKind::Plain, hint: "↑↓ 고르기 · 글자로 거르기 · Esc 닫기".into(), picker: Picker::default(), top: 0, empty: empty.into() }
     }
 
     /// 걸러진 줄: 칸 중 하나에 거르는 글이 들어 있다 (대소문자 무시)
@@ -73,15 +87,22 @@ impl ListView {
         self.rows.iter().filter(|r| f.is_empty() || r.cells.join(" ").to_lowercase().contains(&f)).collect()
     }
 
-    /// 키 하나. 닫아야 하면 true (Esc, Enter)
-    pub fn key(&mut self, key: &KeyEvent) -> bool {
+    /// 키 하나. Esc는 `Close`, Enter는 `Select`(걸러진 줄의 위치), 나머지는 `Handled`
+    pub fn key(&mut self, key: &KeyEvent) -> PickerOutcome {
         let n = self.visible().len();
         let before = self.picker.filter.text().to_string();
         let out = self.picker.key(key, n);
         if self.picker.filter.text() != before {
             self.top = 0;
         }
-        matches!(out, PickerOutcome::Close | PickerOutcome::Select(_))
+        out
+    }
+
+    /// 커서가 있는 줄 (걸러진 줄이 없으면 None)
+    pub fn cursor_row(&self) -> Option<&ListRow> {
+        let v = self.visible();
+        let i = self.picker.cursor.min(v.len().checked_sub(1)?);
+        v.get(i).copied()
     }
 }
 
@@ -114,11 +135,16 @@ mod tests {
         let k = |c| KeyEvent::new(c, KeyModifiers::NONE);
         assert_eq!(l.visible().len(), 2);
         for c in "나가".chars() {
-            assert!(!l.key(&k(KeyCode::Char(c))));
+                assert_eq!(l.key(&k(KeyCode::Char(c))), PickerOutcome::Handled);
         }
         assert_eq!(l.visible().len(), 1);
         assert_eq!(l.visible()[0].cells[1], "Space qq");
-        assert!(l.key(&k(KeyCode::Esc)), "Esc로 닫는다");
-        assert!(l.key(&k(KeyCode::Enter)), "Enter도 닫는다");
+        assert_eq!(l.cursor_row().unwrap().cells[1], "Space qq");
+        assert_eq!(l.key(&k(KeyCode::Esc)), PickerOutcome::Close, "Esc로 닫는다");
+        assert_eq!(l.key(&k(KeyCode::Enter)), PickerOutcome::Select(0), "Enter도 닫는다");
+        for c in "없는 글".chars() {
+            l.key(&k(KeyCode::Char(c)));
+        }
+        assert!(l.cursor_row().is_none());
     }
 }

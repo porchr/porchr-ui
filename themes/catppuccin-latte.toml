@@ -1,0 +1,63 @@
+# porchr 내장 테마: catppuccin-latte
+# 색은 Catppuccin (https://github.com/catppuccin/catppuccin, MIT) 팔레트다. 이름표 목록은 porchr-ui src/theme.rs
+# 이 파일을 ~/.config/porchr/themes/에 복사해 고치면 같은 이름의 내장 테마 대신 쓴다
+name = "catppuccin-latte"
+background = "light"
+
+[palette]
+rosewater = "#dc8a78"
+flamingo = "#dd7878"
+pink = "#ea76cb"
+mauve = "#8839ef"
+red = "#d20f39"
+maroon = "#e64553"
+peach = "#fe640b"
+yellow = "#df8e1d"
+green = "#40a02b"
+teal = "#179299"
+sky = "#04a5e5"
+sapphire = "#209fb5"
+blue = "#1e66f5"
+lavender = "#7287fd"
+text = "#4c4f69"
+subtext1 = "#5c5f77"
+subtext0 = "#6c6f85"
+overlay2 = "#7c7f93"
+overlay1 = "#8c8fa1"
+overlay0 = "#9ca0b0"
+surface2 = "#acb0be"
+surface1 = "#bcc0cc"
+surface0 = "#ccd0da"
+base = "#eff1f5"
+mantle = "#e6e9ef"
+crust = "#dce0e8"
+
+[hl]
+# 기본 이름표 (부품 이름표는 적지 않으면 이것들을 따라간다)
+Normal = { fg = "text", bg = "base" }
+NormalFloat = { fg = "text", bg = "mantle" }
+Dim = { fg = "overlay1" }
+Accent = { fg = "blue" }
+Attention = { fg = "mauve" }
+Ok = { fg = "green" }
+Warn = { fg = "yellow" }
+Error = { fg = "red" }
+Info = { fg = "lavender" }
+Visual = { bg = "surface1" }
+# Search·CurSearch·Yank는 catppuccin/nvim의 Search·CurSearch·IncSearch와 같은 색 (sky를 base에 섞은 것)
+Search = { fg = "text", bg = "#a9daf0" }
+CurSearch = { fg = "mantle", bg = "red" }
+Yank = { fg = "mantle", bg = "#1cade7" }
+
+# 부품 이름표
+HeaderTitle = { fg = "mauve", bold = true }
+UserPrompt = { fg = "sapphire" }
+TreeFolder = { fg = "blue" }
+WinBorderNC = { fg = "surface2" }
+MdH1 = { fg = "red", bold = true, underline = true }
+MdH2 = { fg = "peach", bold = true }
+MdH3 = { fg = "yellow", bold = true, italic = true }
+MdCode = { fg = "teal" }
+MdQuote = { fg = "subtext0" }
+MdDeco = { fg = "overlay0" }
+MdLink = { fg = "lavender", underline = true }

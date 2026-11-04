@@ -2,7 +2,8 @@
 //!
 //! - 스트리밍 중에는 메시지 전체를 다시 그린다 (닫히지 않은 `**`는 닫힐 때까지 글자 그대로, 닫히지 않은 코드 블록은 끝까지 코드).
 //!   같은 글·폭이면 view.rs가 캐시를 쓴다
-//! - 색은 터미널 테마의 ANSI 색만 쓴다. 제목은 굵게(H1은 밑줄도), 인라인 코드는 노랑, 코드 블록은 왼쪽 막대, 인용은 막대 + 흐리게
+//! - 색은 이름표(theme.rs `Md…`)로 칠한다. terminal 테마에서는 제목은 굵게(H1은 밑줄도), 인라인 코드는 노랑, 코드 블록은 왼쪽 막대,
+//!   인용은 막대 + 흐리게
 //! - 줄바꿈 하나(soft break)도 줄을 바꾼다. 에이전트는 숫자 목록 같은 것을 줄마다 쓰는데, CommonMark대로 이으면 한 줄로 붙는다
 //! - 표가 폭보다 넓으면 행마다 "머리: 값"으로 세로로 푼다. 칸 안의 굵게·인라인 코드 같은 스타일은 그대로 둔다
 //! - 한글·한자·가나 옆의 `*` 강조는 CommonMark보다 너그럽게 받는다 (`cjk_friendly`)
@@ -10,7 +11,8 @@
 
 use crate::wrap::{char_width, str_width, wrap_spans, ScreenRow};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
-use ratatui::style::{Color, Modifier, Style};
+use crate::theme::{hl, Hl};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::borrow::Cow;
 
@@ -30,8 +32,9 @@ pub fn render_rows(text: &str, width: usize, base: Style) -> Vec<ScreenRow> {
     r.finish()
 }
 
+/// 장식 (인용·코드 막대, 목록 표시, 구분선, 표 선)
 fn dim() -> Style {
-    Style::new().fg(Color::DarkGray)
+    hl(Hl::MdDeco)
 }
 
 fn spans_width(v: &[Span]) -> usize {
@@ -208,7 +211,7 @@ impl Renderer {
             let Some(l) = self.lists.get(depth) else { continue };
             let pad = " ".repeat(str_width(&l.marker));
             if depth + 1 == n && take_marker && self.item_first {
-                first.push(Span::styled(l.marker.clone(), self.base.fg(Color::DarkGray)));
+                first.push(Span::styled(l.marker.clone(), self.base.patch(dim())));
                 marker_w = str_width(&l.marker);
             } else {
                 first.push(Span::raw(pad.clone()));
@@ -248,8 +251,8 @@ impl Renderer {
             Event::Start(tag) => self.start(tag),
             Event::End(tag) => self.end(tag),
             Event::Text(t) => self.text(&clean(&t), self.style()),
-            Event::Code(t) => self.text(&clean(&t), self.style().fg(Color::Yellow)),
-            Event::InlineMath(t) | Event::DisplayMath(t) => self.text(&clean(&t), self.style().fg(Color::Yellow)),
+            Event::Code(t) => self.text(&clean(&t), self.style().patch(hl(Hl::MdCode))),
+            Event::InlineMath(t) | Event::DisplayMath(t) => self.text(&clean(&t), self.style().patch(hl(Hl::MdCode))),
             Event::Html(t) | Event::InlineHtml(t) => self.text(&clean(&t), dim()),
             Event::SoftBreak | Event::HardBreak => self.text("\n", self.style()),
             Event::Rule => {
@@ -273,16 +276,16 @@ impl Renderer {
             Tag::Heading { level, .. } => {
                 self.flush();
                 self.push_style(|s| match level {
-                    HeadingLevel::H1 => s.add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
-                    HeadingLevel::H2 => s.add_modifier(Modifier::BOLD),
-                    _ => s.add_modifier(Modifier::BOLD | Modifier::ITALIC),
+                    HeadingLevel::H1 => s.patch(hl(Hl::MdH1)),
+                    HeadingLevel::H2 => s.patch(hl(Hl::MdH2)),
+                    _ => s.patch(hl(Hl::MdH3)),
                 });
             }
             Tag::BlockQuote(_) => {
                 self.flush();
                 self.begin_block();
                 self.quotes.push(self.lists.len());
-                self.push_style(|s| s.fg(Color::DarkGray));
+                self.push_style(|s| s.patch(hl(Hl::MdQuote)));
             }
             Tag::CodeBlock(kind) => {
                 self.flush();
@@ -343,7 +346,7 @@ impl Renderer {
             Tag::Strikethrough => self.push_style(|s| s.add_modifier(Modifier::CROSSED_OUT)),
             Tag::Link { dest_url, .. } => {
                 self.links.push((self.inline.len(), clean(&dest_url).into_owned()));
-                self.push_style(|s| s.add_modifier(Modifier::UNDERLINED));
+                self.push_style(|s| s.patch(hl(Hl::MdLink)));
             }
             Tag::Image { .. } => self.text("[이미지: ", dim()),
             _ => {}
@@ -467,7 +470,7 @@ impl Renderer {
             for (k, p) in pieces.into_iter().enumerate() {
                 let mut spans = cont.clone();
                 spans.push(Span::styled("│ ", dim()));
-                spans.push(Span::styled(p, self.base));
+                spans.push(Span::styled(p, self.base.patch(hl(Hl::MdCodeBlock))));
                 // 넘쳐서 나눈 조각은 글자 단위라 버린 글이 없다
                 let line = Line::from(spans);
                 self.out.push(if k == 0 { ScreenRow::new(line, used + 2) } else { ScreenRow::cont(line, used + 2, "") });
@@ -559,6 +562,7 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::style::Color;
 
     fn plain(lines: &[Line]) -> Vec<String> {
         lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>().trim_end().to_string()).collect()

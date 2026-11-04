@@ -9,7 +9,8 @@
 #       창 이동(is_vim 흉내), 입력창 숨기기, 세션 트리(묶음 C: 트리 키, 지우기 확인 창, 다른 곳에서 지운 세션, 좁은 화면),
 #       입력창 vim 편집(묶음 D-1: 이동·연산자·showcmd·실행 취소·visual·붙이기),
 #       본문 읽기 전용 버퍼(묶음 D-2: 글자 커서, { } 블록, yy·V·Y 복사, 감긴 문단은 한 줄, 읽기 전용),
-#       찾기·턴 점프·마크·$EDITOR(묶음 D-3: / 찾기 줄, n W, Esc 칠하기 끄기, [[ ]], m ' '', Ctrl+G로 화면 넘기기·:cq)
+#       찾기·턴 점프·마크·$EDITOR(묶음 D-3: / 찾기 줄, n W, Esc 칠하기 끄기, [[ ]], m ' '', Ctrl+G로 화면 넘기기·:cq),
+#       테마·아이콘(묶음 E: [ui] theme·icons, 24비트 바탕, nerd 글리프, Space uC 미리 보기·되돌리기·정하기)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -694,5 +695,33 @@ wait_for "에디터가 1(으)로 끝나서" || fail ":cq처럼 0이 아니면 �
 has "│원래 글" || fail "입력창 글은 그대로"
 pass "\$EDITOR: Ctrl+G로 화면·키를 넘겨주고, 끝나면 입력창 글을 바꾼다 (u로 되돌림), 0이 아니면 그대로"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
+
+# --- 테마·아이콘 (묶음 E): [ui] theme·icons, 24비트 색 바탕, nerd 글리프, Space uC 미리 보기·Esc 되돌리기·Enter 정하기 ---
+# 색은 tmux가 기억한 칸 속성(capture-pane -e)의 24비트 바탕색 코드로 본다 (latte base #eff1f5, mocha base #1e1e2e)
+sgr() { "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null; }
+LATTE='48;2;239;241;245'; MOCHA='48;2;30;30;46'
+printf '[ui]\ntheme = "catppuccin-latte"\nicons = "nerd"\n' > "$PORCHR_CONFIG"
+ui "$SIDB" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+sgr | grep -q "$LATTE" || fail "[ui] theme = catppuccin-latte: 화면 바탕이 latte base"
+# nf-fa-user (U+F007). macOS의 bash 3.2는 $'\u…'를 몰라서 UTF-8 바이트로 적는다
+USER_ICON="$(printf '\357\200\207')"
+keys C-k; text "gg"; wait_for "$USER_ICON Markdown으로만" || fail "[ui] icons = nerd: 사용자 글 머리표가 nerd 글리프 (대화 맨 위)"
+keys C-j
+keys Space; text "uC"; wait_for "테마 고르기 (3개)" || fail "Space uC로 테마 고르기 창"
+has "catppuccin-latte .*지금 테마" || fail "지금 테마 표시"
+keys C-n; sleep 0.3
+sgr | grep -q "$MOCHA" || fail "Ctrl+N으로 커서를 옮기면 바로 mocha로 미리 본다"
+sgr | grep -q "$LATTE" && fail "미리 보기 동안 latte 바탕은 없다"
+keys Escape; sleep 0.3
+has "테마 고르기" && fail "Esc로 닫는다"
+sgr | grep -q "$LATTE" || fail "Esc는 원래 테마(latte)로 되돌린다"
+keys Space; text "uC"; wait_for "테마 고르기" || fail "다시 Space uC"
+text "terminal"; sleep 0.3; keys Enter
+wait_for 'theme = "terminal"' || fail "Enter로 정하면 설정 파일에 적는 법을 알린다"
+sgr | grep -q '48;2;' && fail "terminal 테마는 바탕을 칠하지 않는다 (24비트 색이 없다)"
+pass "테마·아이콘: [ui] theme latte 바탕, [ui] icons nerd 글리프, Space uC 미리 보기(Ctrl+N mocha), Esc 되돌리기, 거르고 Enter로 terminal"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+rm -f "$PORCHR_CONFIG"
 
 echo "PASS"

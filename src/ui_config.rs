@@ -12,6 +12,11 @@
 //! notify_scope = "this"
 //! # 입력창: "show"(기본) / "hide". 숨겨도 `input.toggle`(porchr-nvim: Space ui)로 띄운다. `porchr ui --input`이 먼저다
 //! input = "show"
+//! # 테마: 내장 "terminal"(기본, 터미널 색), "catppuccin-mocha", "catppuccin-latte", 또는 themes/ 폴더의 테마 이름 (theme.rs).
+//! # 플러그인의 porchr.opt.theme보다 먼저다. theme.pick(porchr-nvim: Space uC)으로 미리 보며 고를 수 있다
+//! theme = "terminal"
+//! # 아이콘: "plain"(기본) / "nerd"(Nerd Font가 깔린 터미널에서. 글꼴은 터미널이 정한다) (icons.rs)
+//! icons = "plain"
 //! ```
 
 use anyhow::{Context, Result};
@@ -31,6 +36,8 @@ struct UiSection {
     notify: Option<String>,
     notify_scope: Option<String>,
     input: Option<String>,
+    theme: Option<String>,
+    icons: Option<String>,
 }
 
 fn read(config: &Path) -> Result<UiSection> {
@@ -74,6 +81,19 @@ pub fn parse_input(v: Option<&str>) -> Result<Option<bool>> {
         Some("show") => Ok(Some(true)),
         Some("hide") => Ok(Some(false)),
         Some(other) => anyhow::bail!("입력창은 show나 hide다: {other}"),
+    }
+}
+
+/// `[ui] theme` (없으면 None)
+pub fn theme(config: &Path) -> Result<Option<String>> {
+    Ok(read(config)?.theme)
+}
+
+/// `[ui] icons`: nerd면 true (없으면 None)
+pub fn icons(config: &Path) -> Result<Option<bool>> {
+    match read(config)?.icons.as_deref() {
+        None => Ok(None),
+        Some(v) => crate::icons::parse(v).map(Some).ok_or_else(|| anyhow::anyhow!("[ui] icons는 nerd나 plain이다: {v}")),
     }
 }
 
@@ -126,6 +146,11 @@ mod tests {
         std::fs::write(&f, "[ui]\ninput = \"off\"\n").unwrap();
         assert!(input_shown(&f).is_err());
         assert_eq!(input_shown(&dir.join("없음.toml")).unwrap(), None);
+        std::fs::write(&f, "[ui]\ntheme = \"catppuccin-latte\"\nicons = \"nerd\"\n").unwrap();
+        assert_eq!((theme(&f).unwrap().as_deref(), icons(&f).unwrap()), (Some("catppuccin-latte"), Some(true)));
+        std::fs::write(&f, "[ui]\nicons = \"emoji\"\n").unwrap();
+        assert!(icons(&f).is_err());
+        assert_eq!((theme(&dir.join("없음.toml")).unwrap(), icons(&dir.join("없음.toml")).unwrap()), (None, None));
         assert_eq!(expand("nvim/init.lua", &dir), dir.join("nvim/init.lua"));
         assert_eq!(expand("/abs/x.lua", &dir), PathBuf::from("/abs/x.lua"));
         std::fs::remove_dir_all(&dir).ok();

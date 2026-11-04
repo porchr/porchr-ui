@@ -10,6 +10,7 @@ mod describe;
 mod discover;
 mod edit;
 mod editor;
+mod icons;
 mod input;
 mod jump;
 mod keylog;
@@ -20,6 +21,7 @@ mod overlay;
 mod plugin;
 mod search;
 mod sessions;
+mod theme;
 mod tree;
 mod state;
 mod ui_config;
@@ -108,7 +110,15 @@ async fn main() -> Result<()> {
             }
         }
     };
+    // 테마·아이콘 (묶음 E): 설정 파일 [ui]가 먼저, 그다음 플러그인 porchr.opt, 기본은 terminal·plain
+    let look = choose_look(&paths, if plugin.is_some() { &found.plugins } else { &[] }, plugin.as_ref(), &mut notices);
     let mut app = App::new(client, paths.clone(), &info, all, args.permission_mode, plugin);
+    let (catalog, theme_name, nerd) = look;
+    icons::set_nerd(nerd);
+    app.state.themes = std::sync::Arc::new(catalog);
+    if !app.state.set_theme(&theme_name) {
+        notices.push(format!("테마 {theme_name}이(가) 없어서 terminal로 돈다"));
+    }
     // 알림은 하나만 보인다. 중요한 것(버전 경고)이 마지막에 남게 한다
     for n in notices {
         app.state.notify(n);
@@ -155,6 +165,40 @@ async fn main() -> Result<()> {
         println!("porchr-ui를 닫았다. 세션 {id}의 에이전트는 코어에서 계속 돈다 (다시 보기: porchr ui {id})");
     }
     result
+}
+
+/// 쓸 수 있는 테마들과 처음 테마 이름, nerd 아이콘을 켤지. 알릴 것은 `notices`에 넣는다
+fn choose_look(
+    paths: &Paths,
+    plugins: &[discover::PluginSource],
+    plugin: Option<&PluginHost>,
+    notices: &mut Vec<String>,
+) -> (theme::Catalog, String, bool) {
+    let (catalog, warns) = theme::Catalog::load(&theme::plugin_theme_dirs(plugins), &theme::user_dir(&paths.config));
+    notices.extend(warns);
+    let theme = match ui_config::theme(&paths.config) {
+        Ok(t) => t,
+        Err(e) => {
+            notices.push(format!("테마 설정을 읽지 못했다: {e:#}"));
+            None
+        }
+    };
+    let theme = theme.or_else(|| plugin.and_then(|p| p.theme.clone())).unwrap_or_else(|| theme::TERMINAL.into());
+    let nerd = match ui_config::icons(&paths.config) {
+        Ok(Some(v)) => v,
+        Ok(None) => match plugin.and_then(|p| p.icons.as_deref()) {
+            None => false,
+            Some(v) => icons::parse(v).unwrap_or_else(|| {
+                notices.push(format!("porchr.opt.icons는 nerd나 plain이다: {v}"));
+                false
+            }),
+        },
+        Err(e) => {
+            notices.push(format!("아이콘 설정을 읽지 못해 plain으로 돈다: {e:#}"));
+            false
+        }
+    };
+    (catalog, theme, nerd)
 }
 
 /// 터미널 키를 읽는 스레드. `$EDITOR`가 도는 동안은 멈춘다 (멈추지 않으면 에디터에 갈 키를 가로챈다)

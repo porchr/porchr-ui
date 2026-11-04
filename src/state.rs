@@ -7,7 +7,7 @@ use crate::edit::{Cmd, Motion, Operator, Register, TextObj, VisualKind};
 use crate::input::TextInput;
 use crate::keymap::{default_key, Action, Focus, KeyResult};
 use crate::model::{Ask, Transcript};
-use crate::overlay::{Confirm, ConfirmOutcome, ListRow, ListView, WhichKey};
+use crate::overlay::{Confirm, ConfirmOutcome, ListKind, ListRow, ListView, WhichKey};
 use crate::sessions::{Picker, PickerOutcome, Sessions};
 use crate::tree::{Tree, TreeOut};
 use porchr_proto::{ElicitationAction, ElicitationValue, PermissionOptionKind, RawEvent};
@@ -170,6 +170,8 @@ pub struct UiState {
     pub other_marks: HashMap<String, crate::jump::Marks>,
     /// 대화 창 글의 폭 (view가 적는다. 찾기가 접힌 블록을 편 모양으로 그려 볼 때)
     pub body_width: usize,
+    /// 쓸 수 있는 테마 (묶음 E, theme.rs). 지금 테마는 `theme::current()`
+    pub themes: std::sync::Arc<crate::theme::Catalog>,
 }
 
 impl UiState {
@@ -228,6 +230,7 @@ impl UiState {
             marks: Default::default(),
             other_marks: HashMap::new(),
             body_width: 0,
+            themes: Default::default(),
         }
     }
 
@@ -526,6 +529,7 @@ impl UiState {
         st.last_search = self.last_search.take();
         st.search_history = std::mem::take(&mut self.search_history);
         st.hl_on = self.hl_on;
+        st.themes = self.themes.clone();
         let mut other = std::mem::take(&mut self.other_marks);
         other.insert(self.session_id.clone(), std::mem::take(&mut self.marks));
         st.marks = other.remove(&info.session_id).unwrap_or_default();
@@ -552,8 +556,29 @@ impl UiState {
             });
         }
         if let Some(l) = self.list.as_mut() {
-            if l.key(key) {
-                self.list = None;
+            let out = l.key(key);
+            let picked = l.cursor_row().and_then(|r| r.cells.get(1).cloned());
+            let kind = l.kind.clone();
+            match (out, kind) {
+                (PickerOutcome::Handled, ListKind::Plain) => {}
+                (_, ListKind::Plain) => self.list = None,
+                // 테마 고르기: 커서를 옮기면 바로 입혀 본다 (거르는 글이 바뀌어 커서 줄이 바뀔 때도)
+                (PickerOutcome::Handled, ListKind::Theme { .. }) => {
+                    if let Some(n) = picked {
+                        self.set_theme(&n);
+                    }
+                }
+                (PickerOutcome::Close, ListKind::Theme { before }) => {
+                    self.list = None;
+                    self.set_theme(&before);
+                }
+                (PickerOutcome::Select(_), ListKind::Theme { before }) => {
+                    self.list = None;
+                    if let Some(n) = picked.filter(|n| *n != before) {
+                        self.set_theme(&n);
+                        self.notify(format!("테마 {n}. 이 창을 닫을 때까지 간다. 늘 쓰려면 설정 파일에 [ui] theme = \"{n}\""));
+                    }
+                }
             }
             return Some(vec![]);
         }
@@ -636,6 +661,44 @@ impl UiState {
         let i = v.iter().position(|i| i.session_id == self.session_id)? as isize;
         let j = (i + d).rem_euclid(n) as usize;
         Some(v[j].session_id.clone()).filter(|id| *id != self.session_id)
+    }
+
+    /// 테마를 바꾼다 (그린 Markdown 캐시도 비운다). 없는 이름이면 알리고 false
+    pub fn set_theme(&mut self, name: &str) -> bool {
+        let Some(e) = self.themes.get(name) else {
+            self.notify(format!("테마 {name}이(가) 없다 (고르기: theme.pick)"));
+            return false;
+        };
+        crate::theme::set_current(e.theme.clone());
+        self.md_cache.clear();
+        true
+    }
+
+    /// 테마 고르기 창 (`theme.pick`): 내장·플러그인·사용자 테마. 커서는 지금 테마에서 시작한다
+    fn theme_list(&self) -> ListView {
+        let now = crate::theme::current().name.clone();
+        let rows: Vec<ListRow> = self
+            .themes
+            .entries
+            .iter()
+            .map(|e| {
+                let mut desc = match (e.theme.name.as_str(), e.theme.background.as_deref()) {
+                    (crate::theme::TERMINAL, _) => "터미널 색을 따른다 (ANSI 16색)".to_string(),
+                    (_, Some("dark")) => "어두운 바탕".into(),
+                    (_, Some("light")) => "밝은 바탕".into(),
+                    (_, other) => other.unwrap_or("").to_string(),
+                };
+                if e.theme.name == now {
+                    desc = format!("{desc} · 지금 테마").trim_start_matches(" · ").to_string();
+                }
+                ListRow::new([e.source.label(), e.theme.name.clone(), desc])
+            })
+            .collect();
+        let mut l = ListView::new(format!(" 테마 고르기 ({}개) ", rows.len()), rows, "맞는 테마가 없다");
+        l.picker.cursor = self.themes.entries.iter().position(|e| e.theme.name == now).unwrap_or(0);
+        l.hint = "↑↓ 미리 보기 · Enter 정하기 · Esc 되돌리기 · 글자로 거르기".into();
+        l.kind = ListKind::Theme { before: now };
+        l
     }
 
     fn history_list(&self) -> ListView {
@@ -1090,6 +1153,7 @@ impl UiState {
                 self.list = Some(ListView::new(format!(" 키맵 ({}개) ", self.keymap_rows.len()), self.keymap_rows.clone(), "맞는 키가 없다"));
             }
             Action::NotifyHistory => self.list = Some(self.history_list()),
+            Action::ThemePick => self.list = Some(self.theme_list()),
             Action::InputToggle => {
                 self.input_shown = !self.input_shown;
                 if self.input_shown {
@@ -1203,6 +1267,47 @@ mod tests {
         press(&mut s, key(KeyCode::Esc));
         assert_eq!(s.focus, Focus::Input, "Esc로 원래 영역에");
         assert_eq!(s.input.text(), "쓰는 중");
+    }
+
+    #[test]
+    fn theme_pick_previews_keeps_and_reverts() {
+        use crate::theme::{current, TERMINAL};
+        let mut s = fresh();
+        s.md_cache.insert(0, (1, 1, vec![]));
+        s.handle(Action::ThemePick);
+        let l = s.list.as_ref().expect("테마 고르기 창");
+        assert_eq!(l.rows.iter().map(|r| r.cells[1].as_str()).collect::<Vec<_>>(), ["terminal", "catppuccin-latte", "catppuccin-mocha"]);
+        assert_eq!(l.rows[0].cells[2], "터미널 색을 따른다 (ANSI 16색) · 지금 테마");
+        assert_eq!((l.rows[1].cells[0].as_str(), l.rows[1].cells[2].as_str()), ("내장", "밝은 바탕"));
+        assert_eq!(l.picker.cursor, 0, "커서는 지금 테마에서");
+        // ↓: 커서 줄의 테마를 바로 입혀 본다 (그린 Markdown은 다시 그린다)
+        press(&mut s, key(KeyCode::Down));
+        assert_eq!(current().name, "catppuccin-latte");
+        assert!(s.md_cache.is_empty());
+        press(&mut s, key(KeyCode::Down));
+        assert_eq!(current().name, "catppuccin-mocha");
+        // Esc: 원래 테마로
+        press(&mut s, key(KeyCode::Esc));
+        assert!(s.list.is_none());
+        assert_eq!(current().name, TERMINAL);
+        // 글자로 거르면 걸러진 첫 줄을 입혀 보고, Enter로 정하면 알린다
+        s.handle(Action::ThemePick);
+        typing(&mut s, "mocha");
+        assert_eq!(current().name, "catppuccin-mocha");
+        press(&mut s, key(KeyCode::Enter));
+        assert!(s.list.is_none());
+        assert_eq!(current().name, "catppuccin-mocha");
+        assert!(s.notice.as_ref().is_some_and(|(n, _)| n.contains("[ui] theme = \"catppuccin-mocha\"")), "{:?}", s.notice);
+        // 다시 열면 커서는 지금 테마. 그대로 Enter는 알리지 않는다
+        s.handle(Action::ThemePick);
+        assert_eq!(s.list.as_ref().unwrap().picker.cursor, 2);
+        s.notice = None;
+        press(&mut s, key(KeyCode::Enter));
+        assert!(s.notice.is_none());
+        // 세션을 바꿔도 테마 목록은 따라간다
+        let st = s.for_session(&crate::sessions::tests::info("t", porchr_proto::SessionState::Idle, 2, 2));
+        assert_eq!(st.themes.entries.len(), 3);
+        crate::theme::set_current(std::sync::Arc::new(crate::theme::Theme::terminal()));
     }
 
     #[test]

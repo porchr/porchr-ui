@@ -69,6 +69,14 @@
 //!     `timeoutlen`이 지나면 which-key 창에 마크 목록. 마크는 세션마다, porchr-ui를 끄면 사라진다
 //!   - `editor.open`: 입력창 글을 `$VISUAL`·`$EDITOR`(없으면 nvim, vi)로 편집한다. 0으로 끝나면 입력창 글을 바꾼다 (실행 취소 한 번, 보내지 않는다)
 //!   - state 표: `search`(`{pattern, backward, index, total}`, 칠하기를 끄면 nil), `cmdline`(찾기 줄이 열렸나)
+//! - **테마·아이콘** (묶음 E, theme.rs·icons.rs, `ui-overhaul.md` 16장):
+//!   - `porchr.opt.theme` (기본 "terminal"), `porchr.opt.icons` (기본 "plain" | "nerd"): 플러그인이 정하는 기본값.
+//!     설정 파일 `[ui] theme`·`[ui] icons`가 먼저다
+//!   - 동작 `theme.pick`: 테마 고르기 창. 커서를 옮기면 화면 전체가 그 테마로 바뀐다 (미리 보기). Enter 정하기, Esc 되돌리기.
+//!     고른 테마는 이 porchr-ui가 꺼질 때까지 간다
+//!   - 플러그인 폴더(매니페스트가 있는 폴더)의 `themes/*.toml`을 테마로 읽는다. 이름표 이름(`Normal`, `Search`, `TreeFolder` …)은
+//!     theme.rs `Hl`이고 플러그인 API에 든다 (P3 패널 API도 같은 이름을 쓴다)
+//!   - state 표: `theme`(지금 테마 이름), `icons`("plain" | "nerd")
 //! - `porchr.action(name)`, `porchr.notify(msg)`, `porchr.state()`, `porchr.sessions()` (세션 목록, 읽기만, 만든 순서:
 //!   `{session_id, title, cwd, agent, state, waiting, created_ts, updated_ts, current}`)
 //! - 동작 이름 목록은 keymap.rs `Action::name`. API 2에서 더한 것: `keymap.list`, `notify.history`, `session.prev`,
@@ -220,6 +228,9 @@ pub struct PluginHost {
     started: bool,
     /// 읽은 플러그인 이름 (알림용)
     pub loaded: Vec<String>,
+    /// `porchr.opt.theme`, `porchr.opt.icons` (main.rs가 설정 파일 다음으로 본다)
+    pub theme: Option<String>,
+    pub icons: Option<String>,
 }
 
 fn rt(msg: impl Into<String>) -> mlua::Error {
@@ -253,6 +264,8 @@ impl PluginHost {
         let tree_width = opt.get::<Option<u16>>("tree_width").ok().flatten().unwrap_or(crate::tree::DEFAULT_WIDTH).clamp(16, 80);
         let tree_open: bool = opt.get("tree_open").unwrap_or(false);
         let clipboard = opt.get::<Option<String>>("clipboard").ok().flatten().is_some_and(|c| c.split(',').any(|x| x.trim() == "unnamedplus"));
+        let theme = opt.get::<Option<String>>("theme").ok().flatten().filter(|t| !t.is_empty());
+        let icons = opt.get::<Option<String>>("icons").ok().flatten().filter(|t| !t.is_empty());
         let d = crate::search::Opts::default();
         let flag = |k: &str, def: bool| opt.get::<Option<bool>>(k).ok().flatten().unwrap_or(def);
         let search_opts = crate::search::Opts {
@@ -295,6 +308,8 @@ impl PluginHost {
             tree_open,
             started: false,
             loaded,
+            theme,
+            icons,
         })
     }
 
@@ -849,6 +864,9 @@ impl PluginHost {
             "turn_seconds": st.turn_seconds(),
             "running_tool": st.running_tool(),
             "connected": st.connected,
+            // 지금 테마 이름, 아이콘 세트 (묶음 E)
+            "theme": crate::theme::current().name.clone(),
+            "icons": crate::icons::name(),
             // 숫자 접두 (vim의 v:count). Lua 함수를 부를 때만 있고, 없으면 nil
             "count": self.call_count,
             // 입력창 visual 고르기: "char" | "line" (아니면 nil), 기다리는 연산자: "op.delete" 등 (아니면 nil)
@@ -967,6 +985,8 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("tree_width", crate::tree::DEFAULT_WIDTH)?;
     opt.set("tree_open", false)?;
     opt.set("clipboard", "")?;
+    opt.set("theme", crate::theme::TERMINAL)?;
+    opt.set("icons", "plain")?;
     let d = crate::search::Opts::default();
     opt.set("ignorecase", d.ignorecase)?;
     opt.set("smartcase", d.smartcase)?;
@@ -2188,6 +2208,30 @@ mod tests {
         // INSERT에서는 숫자가 글자다
         press(&mut h, &mut st, "<C-j>i12<Esc>");
         assert_eq!(st.input.text(), "12");
+    }
+
+    #[test]
+    fn nvim_theme_pick_and_look_options() {
+        let mut h = nvim();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        assert_eq!((h.theme.as_deref(), h.icons.as_deref()), (Some("terminal"), Some("plain")), "porchr-nvim은 정하지 않는다 (기본값 그대로)");
+        press(&mut h, &mut st, "<leader>uC");
+        assert!(st.list.as_ref().is_some_and(|l| matches!(l.kind, crate::overlay::ListKind::Theme { .. })), "Space uC 테마 고르기");
+        press(&mut h, &mut st, "<C-n>");
+        assert_eq!(crate::theme::current().name, "catppuccin-latte", "Ctrl+N으로 미리 보기");
+        press(&mut h, &mut st, "<Esc>");
+        assert!(st.list.is_none());
+        assert_eq!(crate::theme::current().name, "terminal", "Esc는 되돌린다");
+        assert!(st.keymap_rows.iter().any(|r| r.cells.iter().any(|c| c == "Space uC")), "키맵 목록에도");
+        // 플러그인이 정하는 기본값, state 표
+        let mut h = plugin_src("porchr.opt.theme = 'catppuccin-mocha' porchr.opt.icons = 'nerd' porchr.mode.define('n', {}) \
+            porchr.keymap.set('n', 'x', function() local s = porchr.state() porchr.notify(s.theme .. ' ' .. s.icons) end)")
+        .unwrap();
+        assert_eq!((h.theme.as_deref(), h.icons.as_deref()), (Some("catppuccin-mocha"), Some("nerd")));
+        h.start(&mut st);
+        press(&mut h, &mut st, "x");
+        assert_eq!(st.notice.as_ref().map(|(m, _)| m.as_str()), Some("terminal plain"), "state 표의 theme·icons는 지금 것");
     }
 
     #[test]
