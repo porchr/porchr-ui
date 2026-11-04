@@ -72,6 +72,8 @@ pub enum Action {
     BlockPageUp,
     BlockPageDown,
     BlockToggle,
+    /// 커서가 있는 블록의 원문(에이전트 글은 Markdown, 도구는 명령과 결과 전체)을 복사한다 (묶음 D-2, 대화 창에서만)
+    BlockYank,
     PermissionAllow,
     PermissionDeny,
     AskFocus,
@@ -106,7 +108,7 @@ pub enum Action {
     NewSession,
     Reconnect,
     Quit,
-    /// vim 편집 (묶음 D, edit.rs). 입력창에 있을 때만 먹는다
+    /// vim 편집 (묶음 D, edit.rs). 입력창에서 먹는다. 대화 창(읽기 전용 버퍼, 묶음 D-2)은 이동·고르기·복사만
     Motion(Motion),
     TextObj(TextObj),
     Op(Operator),
@@ -153,6 +155,7 @@ impl Action {
         Action::BlockPageUp,
         Action::BlockPageDown,
         Action::BlockToggle,
+        Action::BlockYank,
         Action::PermissionAllow,
         Action::PermissionDeny,
         Action::AskFocus,
@@ -213,6 +216,7 @@ impl Action {
             Action::BlockPageUp => "block.page_up",
             Action::BlockPageDown => "block.page_down",
             Action::BlockToggle => "block.toggle",
+            Action::BlockYank => "block.yank",
             Action::PermissionAllow => "permission.allow",
             Action::PermissionDeny => "permission.deny",
             Action::AskFocus => "ask.focus",
@@ -283,6 +287,7 @@ impl Action {
             Action::BlockPageUp => "위로 5",
             Action::BlockPageDown => "아래로 5",
             Action::BlockToggle => "펼치기/접기",
+            Action::BlockYank => "블록 원문 복사",
             Action::PermissionAllow => "허용",
             Action::PermissionDeny => "거절",
             Action::AskFocus => "답 창으로",

@@ -7,7 +7,8 @@
 #       코어가 다시 뜨면 저절로 다시 붙기, Ctrl+R, 턴 도중 코어가 죽었을 때, S8(porchr-nvim), S9(한글 자모),
 #       플러그인 찾기(설치된 기본 플러그인, --no-plugins, [ui] plugins, API 버전이 다른 플러그인, --plugin),
 #       창 이동(is_vim 흉내), 입력창 숨기기, 세션 트리(묶음 C: 트리 키, 지우기 확인 창, 다른 곳에서 지운 세션, 좁은 화면),
-#       입력창 vim 편집(묶음 D-1: 이동·연산자·showcmd·실행 취소·visual·붙이기)
+#       입력창 vim 편집(묶음 D-1: 이동·연산자·showcmd·실행 취소·visual·붙이기),
+#       본문 읽기 전용 버퍼(묶음 D-2: 글자 커서, { } 블록, yy·V·Y 복사, 감긴 문단은 한 줄, 읽기 전용)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -47,6 +48,9 @@ has() { local s; s="$(screen)"; grep -q -- "$1" <<<"$s"; }
 count() { local s; s="$(screen)"; grep -c -- "$1" <<<"$s" || true; }
 wait_for() { for _ in $(seq 1 100); do has "$1" && return 0; sleep 0.1; done; return 1; }
 wait_count() { for _ in $(seq 1 100); do [ "$(count "$1")" -ge "$2" ] && return 0; sleep 0.1; done; return 1; }
+# 터미널 커서의 줄 (0부터), 글이 처음 보이는 화면 줄 (1부터)
+cur_y() { "${TM[@]}" display -p -t ui '#{cursor_y}'; }
+line_of() { screen | grep -n -- "$1" | head -1 | cut -d: -f1; }
 keys() { "${TM[@]}" send-keys -t ui "$@"; }
 text() { "${TM[@]}" send-keys -t ui -l "$1"; }
 # UI가 끝나도 화면을 읽을 수 있게 끝난 뒤 잠깐 남겨 둔다
@@ -378,14 +382,14 @@ wait_for "· 구독 ·" || fail "머리줄에 구독 로그인이 보여야 한�
 has "문맥 2%" || fail "머리줄에 문맥 사용량이 보여야 한다"
 has " NORMAL │" && fail "아래 상태줄은 없앴다"
 keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL이 되어야 한다 (입력창에 남는다)"
-keys C-k; wait_for "▌ ── 턴 끝 ──" || fail "Ctrl+k로 대화 창에 가면 마지막 블록이 골라져야 한다"
+keys C-k; wait_for "▌ ── 턴 끝 ──" || fail "Ctrl+k로 대화 창에 가면 커서가 맨 아래 줄 (마지막 블록)"
 text "i"; sleep 0.2
 has "입력 · INSERT" && fail "본문에서 i는 아무것도 하지 않는다"
-text "k"; wait_for "▌ ok" || fail "k로 위 블록"
-text "ㅏ"; wait_for "▌ › 암호는" || fail "한글 입력 상태의 ㅏ도 k로 먹어야 한다 (S9)"
-text "G"; wait_for "▌ ── 턴 끝 ──" || fail "G로 마지막 블록"
-text "gg"; wait_for "▌ › 암호는" || fail "gg로 처음 블록"
-pass "S8 기본 플러그인 찾기 + porchr-nvim: NORMAL/INSERT, Ctrl+k, j/k/gg/G, 본문 i 없음 / S9 한글 자모 ㅏ→k"
+text "{"; wait_for "▌ ok" || fail "{로 앞 블록"
+text "gg"; wait_for "▌ › 암호는" || fail "gg로 맨 위 줄"
+text "ㅓㅓ"; wait_for "▌ ok" || fail "한글 입력 상태의 ㅓ도 j로 먹어야 한다 (S9, 화면 줄 이동)"
+text "G"; wait_for "▌ ── 턴 끝 ──" || fail "G로 맨 아래 줄"
+pass "S8 기본 플러그인 찾기 + porchr-nvim: NORMAL/INSERT, Ctrl+k, { gg j G (본문 글자 커서), 본문 i 없음 / S9 한글 자모 ㅓ→j"
 keys Space; text "ui"; sleep 0.3
 has "┌ 입력" && fail "Space ui로 입력창을 끈다"
 has "  NORMAL" || fail "입력창이 꺼지면 모드는 에이전트 줄에"
@@ -609,6 +613,47 @@ text "A"; keys M-Enter; keys M-Enter; text "둘째 문단"; keys Escape
 text "gg}"; text "dd"; wait_for "│ baz *│" || fail "} 다음 빈 줄로 가서 dd"
 has "│둘째 문단" || fail "빈 줄 하나만 지운다"
 pass "입력창 vim 편집: 0 w dw u, d·d2 showcmd, Esc 그만두기, ciw, yy p, dd, v e d, \$ p, ㅕ, 대화 창에서는 먹지 않음, 머리줄은 입력창 아래, } dd"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+
+# --- 본문 읽기 전용 버퍼 (묶음 D-2): 글자 커서, { } 블록, yy·V·Y 복사(입력창에 P로 붙여 확인), 감긴 문단은 한 줄, 읽기 전용 ---
+# 대화가 화면에 다 들어가서(스크롤 없음) 화면 줄 번호가 본문 줄 번호와 같다
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/markdown.jsonl" PORCHR_FAKE_DELAY=0.002
+SIDB="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SIDB" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+text "iMarkdown으로만 답해."; keys Enter
+wait_for "── 턴 끝 ──" || fail "턴이 끝나야 한다"
+keys Escape; keys C-k; wait_for "▌ ── 턴 끝 ──" || fail "대화 창에 들어가면 커서는 맨 아래 줄 (그 블록에 ▌)"
+[ "$(cur_y)" = "$(( $(line_of "▌ ── 턴 끝 ──") - 1 ))" ] || fail "글자 커서가 맨 아래 줄에 있어야 한다 (커서 줄 $(cur_y))"
+text "{"; wait_for "▌ 정리" || fail "{로 앞 블록(에이전트 글) 처음"
+row() { echo $(( $(line_of "$1") - 1 )); }
+clear_input() { text "ggdG"; sleep 0.2; }
+# 화면에서 감긴 문단: yy → 입력창 P → \$가 둘째 화면 줄로 가면 한 글 줄이다
+text "gg$(row "이 문서는")jyy"; keys C-j; text "P\$"
+wait_for "│이 문서는 마크다운" || fail "yy로 복사한 문단을 입력창에 붙인다 (블록 여백 없이)"
+top=$(line_of "┌ 입력")
+[ "$(cur_y)" = "$(( top + 1 ))" ] || fail "화면에서 감긴 문단은 한 글 줄로 복사된다 (\$가 입력창 둘째 화면 줄로 가야 한다, 커서 줄 $(cur_y))"
+clear_input
+keys C-k; text "gg$(row "• 첫 번째")jyy"; keys C-j; text "P"
+wait_for "│• 첫 번째 항목" || fail "목록 표시는 글로 남는다"
+clear_input
+keys C-k; text "gg$(row "│ fn main")jyy"; keys C-j; text "P"
+wait_for "│fn main() {" || fail "코드 막대는 장식이라 빠진다"
+clear_input
+keys C-k; text "gg$(row "1. 프로젝트")jV"; wait_for "입력 · V-LINE" || fail "대화 창에서 V로 줄 고르기 (모드는 입력창 제목에)"
+text "jy"; wait_for "입력 · NORMAL" || fail "y 뒤 NORMAL"
+keys C-j; text "P"; wait_for "│2. 코드를 실행합니다." || fail "V j y로 두 줄"
+has "│1. 프로젝트를 만듭니다." || fail "V j y: 첫 줄도"
+clear_input
+keys C-k; text "Y"; wait_for "블록 원문을 복사했다" || fail "Y 알림"
+keys C-j; text "P"; wait_for "│# 정리" || fail "Y는 블록 원문 (Markdown 그대로)"
+has '이 문서는 \*\*마크다운 렌더링\*\*을' || fail "Y: 굵게 표시(**)도 원문 그대로"
+clear_input
+keys C-k; text "xpdduio"; sleep 0.3
+has "입력 · NORMAL" || fail "본문에서 편집 키는 아무것도 하지 않는다 (INSERT로도 가지 않는다)"
+has "▌ 정리" || fail "본문 글은 그대로"
+pass "본문 읽기 전용 버퍼: 맨 아래 줄에서 시작, { 블록, j 화면 줄, yy(감긴 문단은 한 줄·목록 표시는 글·코드 막대는 빠짐), V j y, Y 원문, 편집 키 없음"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 
 echo "PASS"

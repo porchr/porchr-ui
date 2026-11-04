@@ -8,13 +8,19 @@
 //! - 한글·한자·가나 옆의 `*` 강조는 CommonMark보다 너그럽게 받는다 (`cjk_friendly`)
 //! - 구문 강조는 하지 않는다 (0.1.0 뒤)
 
-use crate::wrap::{char_width, str_width, wrap_spans};
+use crate::wrap::{char_width, str_width, wrap_spans, ScreenRow};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::borrow::Cow;
 
 pub fn render(text: &str, width: usize, base: Style) -> Vec<Line<'static>> {
+    render_rows(text, width, base).into_iter().map(|r| r.line).collect()
+}
+
+/// `render`와 같고, 줄마다 장식 폭과 감긴 줄 정보를 같이 낸다 (본문 버퍼, 묶음 D-2).
+/// 장식: 인용 막대, 코드 막대, 목록 들여쓰기, 감긴 줄 들여쓰기. 목록 표시(`•` `1.`)는 글로 친다 (사용자 결정 2026-11-04)
+pub fn render_rows(text: &str, width: usize, base: Style) -> Vec<ScreenRow> {
     let mut r = Renderer::new(width.max(4), base);
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let text = cjk_friendly(text);
@@ -26,6 +32,10 @@ pub fn render(text: &str, width: usize, base: Style) -> Vec<Line<'static>> {
 
 fn dim() -> Style {
     Style::new().fg(Color::DarkGray)
+}
+
+fn spans_width(v: &[Span]) -> usize {
+    v.iter().map(|s| str_width(&s.content)).sum()
 }
 
 /// 파서에 넘기기 전에 끼워 넣고, 그릴 때 빼는 문장부호 (U+2E2E, 거꾸로 된 물음표. 글에 있으면 같이 빠진다)
@@ -119,7 +129,7 @@ struct TableState {
 struct Renderer {
     width: usize,
     base: Style,
-    out: Vec<Line<'static>>,
+    out: Vec<ScreenRow>,
     /// 지금 블록에 흘러 들어온 글
     inline: Vec<(String, Style)>,
     styles: Vec<Style>,
@@ -174,27 +184,32 @@ impl Renderer {
     /// 블록 앞의 빈 줄
     fn begin_block(&mut self) {
         if self.need_blank && !self.out.is_empty() {
-            let (_, cont) = self.prefixes(false);
-            self.out.push(Line::from(cont));
+            let (_, _, cont) = self.prefixes(false);
+            let w = spans_width(&cont);
+            self.out.push(ScreenRow::new(Line::from(cont), w));
         }
         self.need_blank = false;
     }
 
-    /// 줄 앞에 붙는 것: 인용 막대, 목록 들여쓰기·표시를 겹친 순서대로. (첫 줄, 다음 줄)
-    /// 목록 항목 안의 인용은 들여쓰기 다음에 막대, 인용 안의 목록은 막대 다음에 들여쓰기
-    fn prefixes(&mut self, take_marker: bool) -> (Vec<Span<'static>>, Vec<Span<'static>>) {
+    /// 줄 앞에 붙는 것: 인용 막대, 목록 들여쓰기·표시를 겹친 순서대로. (첫 줄, 첫 줄의 장식 폭, 다음 줄)
+    /// 목록 항목 안의 인용은 들여쓰기 다음에 막대, 인용 안의 목록은 막대 다음에 들여쓰기.
+    /// 목록 표시가 맨 뒤에 있으면 글로 친다 (장식 폭에 넣지 않는다. 복사하면 목록 모양이 남는다)
+    fn prefixes(&mut self, take_marker: bool) -> (Vec<Span<'static>>, usize, Vec<Span<'static>>) {
         let mut first: Vec<Span<'static>> = vec![];
         let mut cont: Vec<Span<'static>> = vec![];
+        let mut marker_w = 0;
         let n = self.lists.len();
         for depth in 0..=n {
             for _ in self.quotes.iter().filter(|&&q| q == depth) {
                 first.push(Span::styled("▎ ", dim()));
                 cont.push(Span::styled("▎ ", dim()));
+                marker_w = 0;
             }
             let Some(l) = self.lists.get(depth) else { continue };
             let pad = " ".repeat(str_width(&l.marker));
             if depth + 1 == n && take_marker && self.item_first {
                 first.push(Span::styled(l.marker.clone(), self.base.fg(Color::DarkGray)));
+                marker_w = str_width(&l.marker);
             } else {
                 first.push(Span::raw(pad.clone()));
             }
@@ -203,7 +218,8 @@ impl Renderer {
         if take_marker {
             self.item_first = false;
         }
-        (first, cont)
+        let deco = spans_width(&first) - marker_w;
+        (first, deco, cont)
     }
 
     fn flush(&mut self) {
@@ -213,8 +229,8 @@ impl Renderer {
         }
         self.begin_block();
         let segs = std::mem::take(&mut self.inline);
-        let (first, cont) = self.prefixes(true);
-        self.out.extend(wrap_spans(&segs, self.width, first, cont));
+        let (first, deco, cont) = self.prefixes(true);
+        self.out.extend(wrap_spans(&segs, self.width, first, deco, cont));
     }
 
     fn event(&mut self, ev: Event) {
@@ -239,11 +255,11 @@ impl Renderer {
             Event::Rule => {
                 self.flush();
                 self.begin_block();
-                let (_, cont) = self.prefixes(false);
-                let used: usize = cont.iter().map(|s| str_width(&s.content)).sum();
+                let (_, _, cont) = self.prefixes(false);
+                let used = spans_width(&cont);
                 let mut spans = cont;
                 spans.push(Span::styled("─".repeat(self.width.saturating_sub(used).max(1)), dim()));
-                self.out.push(Line::from(spans));
+                self.out.push(ScreenRow::new(Line::from(spans), used));
                 self.need_blank = true;
             }
             Event::TaskListMarker(done) => self.text(if done { "[x] " } else { "[ ] " }, self.style()),
@@ -423,13 +439,14 @@ impl Renderer {
     /// 코드 블록: 언어 이름 한 줄, 코드는 왼쪽 막대. 넘치는 줄은 글자 단위로 나눈다
     fn code_block(&mut self, lang: &str, body: &str) {
         self.begin_block();
-        let (_, cont) = self.prefixes(false);
-        let used: usize = cont.iter().map(|s| str_width(&s.content)).sum();
+        let (_, _, cont) = self.prefixes(false);
+        let used = spans_width(&cont);
         let avail = self.width.saturating_sub(used + 2).max(1);
         if !lang.is_empty() {
             let mut spans = cont.clone();
-            spans.push(Span::styled(format!("╭ {lang}"), dim()));
-            self.out.push(Line::from(spans));
+            spans.push(Span::styled("╭ ", dim()));
+            spans.push(Span::styled(lang.to_string(), dim()));
+            self.out.push(ScreenRow::new(Line::from(spans), used + 2));
         }
         let body = body.strip_suffix('\n').unwrap_or(body);
         for raw in body.split('\n') {
@@ -447,19 +464,21 @@ impl Renderer {
                 w += cw;
             }
             pieces.push(piece);
-            for p in pieces {
+            for (k, p) in pieces.into_iter().enumerate() {
                 let mut spans = cont.clone();
                 spans.push(Span::styled("│ ", dim()));
                 spans.push(Span::styled(p, self.base));
-                self.out.push(Line::from(spans));
+                // 넘쳐서 나눈 조각은 글자 단위라 버린 글이 없다
+                let line = Line::from(spans);
+                self.out.push(if k == 0 { ScreenRow::new(line, used + 2) } else { ScreenRow::cont(line, used + 2, "") });
             }
         }
     }
 
     fn table_block(&mut self, t: TableState) {
         self.begin_block();
-        let (_, cont) = self.prefixes(false);
-        let used: usize = cont.iter().map(|s| str_width(&s.content)).sum();
+        let (_, _, cont) = self.prefixes(false);
+        let used = spans_width(&cont);
         let avail = self.width.saturating_sub(used);
         let ncol = t.rows.iter().map(Vec::len).chain(std::iter::once(t.head.len())).max().unwrap_or(0);
         if ncol == 0 {
@@ -499,30 +518,30 @@ impl Renderer {
                 }
                 Line::from(spans)
             };
-            self.out.push(row_line(&head));
+            self.out.push(ScreenRow::new(row_line(&head), used));
             let mut sep = cont.clone();
             sep.push(Span::styled(widths.iter().map(|w| "─".repeat(*w)).collect::<Vec<_>>().join("─┼─"), dim()));
-            self.out.push(Line::from(sep));
+            self.out.push(ScreenRow::new(Line::from(sep), used));
             for r in &t.rows {
-                self.out.push(row_line(r));
+                self.out.push(ScreenRow::new(row_line(r), used));
             }
             return;
         }
         // 넓으면 행마다 "머리: 값"
         for (i, r) in t.rows.iter().enumerate() {
             if i > 0 {
-                self.out.push(Line::from(cont.clone()));
+                self.out.push(ScreenRow::new(Line::from(cont.clone()), used));
             }
             for c in 0..ncol {
                 let mut segs = cell(&head, c);
                 segs.push((": ".into(), bold));
                 segs.extend(cell(r, c));
-                self.out.extend(wrap_spans(&segs, self.width, cont.clone(), cont.clone()));
+                self.out.extend(wrap_spans(&segs, self.width, cont.clone(), used, cont.clone()));
             }
         }
     }
 
-    fn finish(mut self) -> Vec<Line<'static>> {
+    fn finish(mut self) -> Vec<ScreenRow> {
         if let Some((lang, body)) = self.code.take() {
             self.code_block(&lang, &body);
         }
@@ -531,7 +550,7 @@ impl Renderer {
         }
         self.flush();
         if self.out.is_empty() {
-            self.out.push(Line::raw(""));
+            self.out.push(ScreenRow::plain(Line::raw("")));
         }
         self.out
     }
@@ -657,6 +676,19 @@ mod tests {
         let l = md(t, 10);
         assert!(style_of(&l, "기울임").unwrap().add_modifier.contains(Modifier::ITALIC));
         assert_eq!(style_of(&l, "코드").unwrap().fg, Some(Color::Yellow));
+    }
+
+    /// 본문 버퍼(묶음 D-2)가 쓰는 장식 폭: 인용·코드 막대와 감긴 줄 들여쓰기는 장식, 목록 표시는 글
+    #[test]
+    fn rows_mark_decoration_and_keep_list_markers() {
+        let rows = render_rows("- 하나는 길어서 감긴다\n\n> 인용\n\n```\nls -la\n```", 12, Style::new());
+        let got: Vec<(String, usize, Option<String>)> = rows.iter().map(|r| (r.content(), r.deco, r.joint.clone())).collect();
+        assert_eq!(got[0], ("• 하나는".into(), 0, None), "목록 표시는 글 (장식 폭 0)");
+        assert_eq!(got[1], ("길어서".into(), 2, Some(" ".into())), "감긴 줄의 들여쓰기는 장식");
+        assert!(got.contains(&("인용".into(), 2, None)), "인용 막대는 장식: {got:?}");
+        assert!(got.contains(&("ls -la".into(), 2, None)), "코드 막대는 장식: {got:?}");
+        let nested = render_rows("1. 첫째\n   - 안쪽", 40, Style::new());
+        assert_eq!((nested[1].content(), nested[1].deco), ("◦ 안쪽".into(), 3), "안쪽 목록: 바깥 들여쓰기만 장식");
     }
 
     #[test]

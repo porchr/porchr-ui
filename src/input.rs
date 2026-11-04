@@ -53,6 +53,24 @@ impl TextInput {
         self.cursor
     }
 
+    /// 읽기 전용 버퍼(본문, body.rs)가 글을 통째로 바꾼다: 커서와 고르기 시작 자리도 같이 (실행 취소 기록은 쓰지 않는다)
+    pub fn reset_view(&mut self, text: String, cursor: usize, visual: Option<(usize, VisualKind)>) {
+        self.text = text;
+        self.cursor = cursor.min(self.text.len());
+        self.visual = visual.map(|(a, k)| (a.min(self.text.len()), k));
+    }
+
+    /// 커서를 옮긴다 (글자 경계여야 한다). 세로 이동의 열은 잊는다
+    pub fn set_cursor(&mut self, p: usize) {
+        self.cursor = p.min(self.text.len());
+        self.want_col = None;
+    }
+
+    /// visual 고르기의 시작 자리와 종류
+    pub fn visual_anchor(&self) -> Option<(usize, VisualKind)> {
+        self.visual
+    }
+
     pub fn insert_char(&mut self, c: char) {
         self.text.insert(self.cursor, c);
         self.cursor += c.len_utf8();

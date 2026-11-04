@@ -4,6 +4,7 @@
 
 mod app;
 mod ask;
+mod body;
 mod clipboard;
 mod describe;
 mod discover;

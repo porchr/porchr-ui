@@ -45,6 +45,14 @@
 //!     `edit.undo/redo`, `visual.swap`(visual에서 o)
 //!   - 입력창 normal·visual에서 묶이지 않은 화살표·Home·End는 이동, Del은 x, BS는 h다. 다른 글 편집 기본 키는 먹지 않는다. visual의 Enter는 보내지 않는다
 //!   - state 표: `visual`("char"|"line"|nil), `operator`(기다리는 연산자 이름|nil). 누르는 중인 키(연산자, 숫자)는 입력창 제목에 보인다 (showcmd)
+//! - **본문(대화 창) 읽기 전용 버퍼** (묶음 D-2, body.rs): 대화 창에 글자 커서가 있다 (글을 받지 않는 모드에서만. 내장 키맵은 블록 단위 그대로).
+//!   - 대화 창에서도 먹는 편집 동작: `motion.*`(`motion.up/down`과 숫자 없는 `first_line/last_line`은 화면 줄 단위), `textobj.*`(visual·연산자 뒤),
+//!     `op.yank`(연산자 대기·visual), `visual.swap`, `scroll.half_down/half_up`. 나머지(`op.delete/change`, `edit.*`)는 아무것도 안 한다 (visual의 d도 고르기를 남긴다)
+//!   - `mode.define`의 `visual`은 지금 창(입력창이나 대화 창)에서 고르기를 시작한다. state 표 `visual`도 지금 창의 고르기
+//!   - 블록 동작: `block.next/prev`는 커서를 앞·다음 블록 처음으로 (`prev`는 블록 가운데면 먼저 그 블록 처음), `block.toggle`은 커서 블록,
+//!     새 동작 `block.yank`: 커서 블록의 원문을 복사한다 (에이전트 글·생각은 Markdown, 사용자 글은 보낸 글, 도구는 명령·diff·결과 전체, 계획은 항목)
+//!   - 복사한 글은 화면에 보이는 글에서 줄 앞 장식(블록 머리표, 인용·코드 막대, 감긴 줄 들여쓰기)을 빼고 감긴 줄은 이은 것이다. 목록 표시는 남긴다
+//!   - 묶이지 않은 화살표·Home·End·BS는 이동이다 (`builtin_keys = false`일 때. 입력창과 같다)
 //! - `porchr.action(name)`, `porchr.notify(msg)`, `porchr.state()`, `porchr.sessions()` (세션 목록, 읽기만, 만든 순서:
 //!   `{session_id, title, cwd, agent, state, waiting, created_ts, updated_ts, current}`)
 //! - 동작 이름 목록은 keymap.rs `Action::name`. API 2에서 더한 것: `keymap.list`, `notify.history`, `session.prev`,
@@ -437,9 +445,9 @@ impl PluginHost {
                 if old.as_ref().and_then(|o| o.visual).is_none() {
                     self.visual_return = old.map(|o| o.name);
                 }
-                st.input.visual_start(kind);
+                st.visual_start(kind);
             }
-            None => st.input.visual_stop(),
+            None => st.visual_stop(),
         }
         if !m.input {
             st.input.clamp_normal();
@@ -594,6 +602,16 @@ impl PluginHost {
         if self.op.take().is_some() {
             return vec![];
         }
+        // 대화 창 normal·visual: 묶이지 않은 화살표·Home·End·BS도 이동이다 (입력창과 같다, 내장 전역 키를 끈 플러그인일 때)
+        if !mode.input && st.focus == Focus::Transcript && !self.builtin_keys {
+            return match default_key(Focus::Input, key, false) {
+                KeyResult::Action(a) => match normal_fallback(a) {
+                    Some(m @ Action::Motion(_)) => self.act(m, st, count),
+                    _ => vec![],
+                },
+                _ => vec![],
+            };
+        }
         // 묶이지 않은 키는 기본 키맵으로. 입력을 받지 않는 모드에서는 글자를 넣지 않는다
         match default_key(st.focus, key, self.builtin_keys) {
             KeyResult::Action(a) if !mode.input && st.focus == Focus::Input => match normal_fallback(a) {
@@ -665,17 +683,20 @@ impl PluginHost {
             st.list = Some(self.window_help(st));
             return vec![];
         }
+        // 연산자를 쓸 수 있는 곳: 입력창, 대화 창의 복사(y. 본문은 읽기 전용)
+        let op_here = |op: Operator| st.focus == Focus::Input || (st.focus == Focus::Transcript && op == Operator::Yank);
         if let Action::Op(op) = a {
-            // 연산자: visual이면 고른 범위에 바로(아래 handle_n), 아니면 이동을 기다린다 (입력창에서만)
-            if st.input.visual().is_none() {
-                if st.focus == Focus::Input {
+            // 연산자: visual이면 고른 범위에 바로(아래 handle_n), 아니면 이동을 기다린다
+            if st.visual().is_none() {
+                if op_here(op) {
                     let keys = if keys.is_empty() { op.name().trim_start_matches("op.")[..1].to_string() } else { keys };
                     self.op = Some(PendingOp { op, count, keys });
                 }
                 return vec![];
             }
         }
-        let visual_op = matches!(a, Action::Op(_)) && st.input.visual().is_some() && st.focus == Focus::Input;
+        // 대화 창 visual의 d·c는 아무것도 하지 않고 고르기도 그대로 둔다
+        let visual_op = matches!(a, Action::Op(op) if op_here(op)) && st.visual().is_some();
         let effects: Vec<Effect> = st.handle_n(a, count).into_iter().collect();
         if a == Action::InputOpen {
             self.enter_insert(st);
@@ -761,7 +782,7 @@ impl PluginHost {
             // 숫자 접두 (vim의 v:count). Lua 함수를 부를 때만 있고, 없으면 nil
             "count": self.call_count,
             // 입력창 visual 고르기: "char" | "line" (아니면 nil), 기다리는 연산자: "op.delete" 등 (아니면 nil)
-            "visual": st.input.visual().map(|k| match k {
+            "visual": st.visual().map(|k| match k {
                 VisualKind::Char => "char",
                 VisualKind::Line => "line",
             }),
@@ -1295,19 +1316,16 @@ mod tests {
         assert_eq!(st.focus, Focus::Transcript, "Ctrl+k 위 창(대화)");
         let last = st.transcript.items.len() - 1;
         assert_eq!(st.selected, last);
-        press(&mut h, &mut st, "k");
+        // 그리기 전(본문 버퍼가 없을 때)에도 { }는 블록을 옮긴다. 글자 커서 이동은 nvim_transcript_body
+        press(&mut h, &mut st, "{");
         assert_eq!(st.selected, last - 1);
-        press(&mut h, &mut st, "gg");
-        assert_eq!(st.selected, 0);
-        press(&mut h, &mut st, "G");
-        assert_eq!(st.selected, last);
         press(&mut h, &mut st, "xqw");
         assert!(st.input.is_empty(), "normal에서는 글자를 넣지 않는다");
         st.selected = 3;
-        press(&mut h, &mut st, "gj");
-        assert_eq!(st.selected, 4, "맞는 묶음이 없으면 마지막 키(j)를 혼자 다시 처리한다");
-        press(&mut h, &mut st, "zk");
-        assert_eq!(st.selected, 3, "za의 앞부분 z 다음의 k도 사라지지 않는다");
+        press(&mut h, &mut st, "g}");
+        assert_eq!(st.selected, 4, "맞는 묶음이 없으면 마지막 키(}})를 혼자 다시 처리한다");
+        press(&mut h, &mut st, "z{");
+        assert_eq!(st.selected, 3, "za의 앞부분 z 다음의 {{도 사라지지 않는다");
         press(&mut h, &mut st, "ia");
         assert_eq!(st.mode_label.as_deref(), Some("NORMAL"), "본문에서 i·a는 아무것도 하지 않는다");
         press(&mut h, &mut st, "<C-j>");
@@ -1425,9 +1443,9 @@ mod tests {
         assert_eq!(st.input.text(), "next\n");
         press(&mut h, &mut st, "ㅕ");
         assert_eq!(st.input.text(), "[]\nnext\n");
-        // 대화 창에서는 편집 키가 입력창을 건드리지 않는다
-        press(&mut h, &mut st, "<C-k>ddxp");
-        assert_eq!((st.focus, st.input.text()), (Focus::Transcript, "[]\nnext\n"));
+        // 대화 창에서는 편집 키가 입력창을 건드리지 않는다 (본문은 읽기 전용)
+        press(&mut h, &mut st, "<C-k>ddxpuiao");
+        assert_eq!((st.focus, st.input.text(), st.mode_label.as_deref()), (Focus::Transcript, "[]\nnext\n", Some("NORMAL")));
         // 보내면 실행 취소 기록도 비운다
         press(&mut h, &mut st, "<C-j>");
         st.input.clear();
@@ -1435,17 +1453,93 @@ mod tests {
         assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("되돌릴 것이 없다")));
     }
 
+    /// 대화 창의 읽기 전용 버퍼 (묶음 D-2): 글자 커서, 화면 줄 j k, 블록 { }, 복사 y·V·v, 블록 원문 Y, 읽기 전용
+    #[test]
+    fn nvim_transcript_body() {
+        use crate::model::Item;
+        let mut h = nvim();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        let md = "첫 문단은 화면 폭보다 길어서 다음 화면 줄로 감긴다. 그래도 복사하면 한 줄로 들어간다 lorem ipsum dolor\n\n- 하나\n- 둘\n\n```sh\nls -la\n```";
+        st.transcript.items = vec![
+            Item::User { text: "질문".into(), message_id: None },
+            Item::Agent { text: md.into(), message_id: None, open: false },
+            Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false },
+        ];
+        h.start(&mut st);
+        crate::view::screen(&mut st, 60, 30);
+        let at = |st: &UiState| st.body.text()[st.body.cursor()..].to_string();
+        let row = |st: &UiState| st.body.row_of(st.body.cursor());
+        let row_starting = |st: &UiState, s: &str| st.body.rows.iter().position(|r| st.body.text()[r.start..].starts_with(s)).unwrap();
+        press(&mut h, &mut st, "<C-k>");
+        assert!(at(&st).starts_with("── 턴 끝"), "들어가면 맨 아래 줄: {}", at(&st));
+        assert_eq!(st.selected, 2);
+        press(&mut h, &mut st, "{");
+        assert!(at(&st).starts_with("첫 문단") && st.selected == 1, "{{는 앞 블록 처음");
+        let scr = crate::view::screen(&mut st, 60, 30);
+        assert!(scr.contains("▌ 첫 문단"), "커서가 있는 블록에 ▌\n{scr}");
+        // yy: 화면에서 감긴 문단도 한 줄로 (시스템 클립보드에도)
+        let first = "첫 문단은 화면 폭보다 길어서 다음 화면 줄로 감긴다. 그래도 복사하면 한 줄로 들어간다 lorem ipsum dolor";
+        assert_eq!(press(&mut h, &mut st, "yy"), vec![Effect::Copy(format!("{first}\n"))]);
+        assert!(st.body.flash.is_some(), "복사한 곳을 잠깐 칠한다");
+        // j는 화면 줄: 같은 문단의 감긴 둘째 화면 줄
+        let r0 = row(&st);
+        press(&mut h, &mut st, "j");
+        assert_eq!((row(&st), st.selected), (r0 + 1, 1));
+        assert!(first.contains(at(&st).split('\n').next().unwrap()), "감긴 문단 안");
+        // 목록 표시는 글로 남는다, 코드 막대는 장식이라 빠진다
+        let list = row_starting(&st, "• 하나");
+        press(&mut h, &mut st, &format!("gg{list}j"));
+        assert_eq!(press(&mut h, &mut st, "Vjy"), vec![Effect::Copy("• 하나\n• 둘\n".into())]);
+        assert_eq!(st.mode_label.as_deref(), Some("NORMAL"), "visual y 뒤 NORMAL");
+        let code = row_starting(&st, "ls -la");
+        press(&mut h, &mut st, &format!("gg{code}j"));
+        assert_eq!(press(&mut h, &mut st, "yy"), vec![Effect::Copy("ls -la\n".into())]);
+        assert_eq!(press(&mut h, &mut st, "wye"), vec![Effect::Copy("-la".into())], "w e: 단어 이동과 y + 이동 (-는 따로 한 단어, vim과 같다)");
+        assert_eq!(press(&mut h, &mut st, "0viwy"), vec![Effect::Copy("ls".into())]);
+        // 읽기 전용: visual의 d는 아무것도 하지 않고 고르기도 남는다. i a o p x u도
+        press(&mut h, &mut st, "vd");
+        assert_eq!(st.mode_label.as_deref(), Some("VISUAL"));
+        press(&mut h, &mut st, "<Esc>iaopxu");
+        assert_eq!((st.mode_label.as_deref(), st.focus), (Some("NORMAL"), Focus::Transcript));
+        assert!(st.input.is_empty() && st.notice.is_none(), "본문에서 u는 '되돌릴 것이 없다'도 띄우지 않는다");
+        // Y: 블록 원문 (Markdown 그대로)
+        let e = press(&mut h, &mut st, "Y");
+        assert_eq!(e, vec![Effect::Copy(format!("{md}\n"))]);
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("블록 원문")));
+        // } 다음 블록, 숫자 접두 2{
+        press(&mut h, &mut st, "}");
+        assert_eq!(st.selected, 2);
+        press(&mut h, &mut st, "2{");
+        assert_eq!(st.selected, 0);
+        // visual에서 }는 고른 범위를 블록 단위로 늘린다
+        press(&mut h, &mut st, "v}");
+        assert!(st.body.visual_range().is_some_and(|(a, b, _)| a == 0 && st.body.text()[a..b].contains("질문\n\n첫")));
+        press(&mut h, &mut st, "<Esc>");
+        // 글이 바뀌어도(스트리밍) 커서는 같은 글자에
+        press(&mut h, &mut st, "w");
+        let before = at(&st);
+        if let Item::Agent { text, .. } = &mut st.transcript.items[1] {
+            text.push_str("\n\n더 온 글");
+        }
+        crate::view::screen(&mut st, 60, 30);
+        let head = |t: &str| t.chars().take(12).collect::<String>();
+        assert_eq!(head(&at(&st)), head(&before), "글이 늘어도 같은 글자에 남는다");
+        assert!(before.starts_with("문단은"), "{before}");
+    }
+
     #[test]
     fn nvim_hangul_keys_in_normal_mode() {
         let mut h = nvim();
         let mut st = state();
         h.start(&mut st);
-        press(&mut h, &mut st, "<C-k>");
-        st.selected = 0;
+        crate::view::screen(&mut st, 80, 30);
+        press(&mut h, &mut st, "<C-k>ㅎㅎ"); // gg
+        let row = |st: &UiState| st.body.row_of(st.body.cursor());
+        assert_eq!(row(&st), 0);
         press(&mut h, &mut st, "ㅓ"); // j 자리
-        assert_eq!(st.selected, 1);
+        assert_eq!(row(&st), 1);
         press(&mut h, &mut st, "ㅏ"); // k 자리
-        assert_eq!(st.selected, 0);
+        assert_eq!(row(&st), 0);
         press(&mut h, &mut st, "<C-j>ㅑ"); // i 자리
         assert_eq!(st.mode_label.as_deref(), Some("INSERT"));
     }
@@ -1838,13 +1932,14 @@ mod tests {
         assert_eq!(keys, vec!["Enter", "a", "d", "V", "Esc", "q", "?", "Space sk"], "{:?}", l.rows);
         press(&mut h, &mut st, "<Esc>");
         assert!(st.list.is_none());
-        // 대화 창에서도 숫자 접두: 블록 이동
+        // 대화 창에서도 숫자 접두: 화면 줄 이동, 블록 이동
+        crate::view::screen(&mut st, 120, 40);
         press(&mut h, &mut st, "<C-l><C-k>");
         assert_eq!(st.focus, Focus::Transcript);
-        press(&mut h, &mut st, "gg2j");
-        assert_eq!(st.selected, 2);
-        press(&mut h, &mut st, "3G");
-        assert_eq!(st.selected, 2, "3G는 셋째 블록");
+        press(&mut h, &mut st, "gg3j");
+        assert_eq!(st.body.row_of(st.body.cursor()), 3);
+        press(&mut h, &mut st, "gg2}");
+        assert_eq!(st.selected, 2, "2}}는 둘째 다음 블록");
         // INSERT에서는 숫자가 글자다
         press(&mut h, &mut st, "<C-j>i12<Esc>");
         assert_eq!(st.input.text(), "12");

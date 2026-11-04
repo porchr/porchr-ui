@@ -83,12 +83,17 @@ impl App {
         }
     }
 
-    /// 다음에 깨어나야 할 때 (which-key 창)
+    /// 다음에 깨어나야 할 때 (which-key 창, 본문에서 복사한 곳 칠하기가 끝날 때)
     pub fn deadline(&self) -> Option<std::time::Instant> {
-        self.plugin.as_ref()?.deadline(&self.state)
+        let plugin = self.plugin.as_ref().and_then(|p| p.deadline(&self.state));
+        match (plugin, self.state.body.flash_deadline()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     pub fn on_deadline(&mut self) {
+        self.state.body.clear_expired_flash();
         if let Some(p) = self.plugin.as_mut() {
             p.on_deadline(&mut self.state);
         }

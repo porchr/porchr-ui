@@ -1,0 +1,518 @@
+//! 본문(대화 창) 읽기 전용 버퍼 (묶음 D-2, ADR-0016, `ui-overhaul.md` 5장 R7·14장).
+//!
+//! - 글은 화면에 보이는 글에서 줄 앞 장식(블록 머리표 `›` `✓`, 인용·코드 막대, 감긴 줄 들여쓰기)을 빼고, 화면 폭 때문에
+//!   감긴 줄은 다시 이은 것이다 (view.rs가 블록마다 그린 줄로 만든다). 그래서 문단을 `yy`·`V y`로 복사하면 한 줄로 들어간다.
+//!   목록 표시(`•` `1.`)는 글로 남긴다 (사용자 결정 2026-11-04). 블록 사이에는 빈 줄 하나
+//! - 커서·고르기·복사는 입력창과 같은 엔진(input.rs `TextInput`, edit.rs)을 쓴다. 글은 고치지 않는다
+//! - `j` `k`는 화면 줄 단위다 (LazyVim이 j/k를 gj/gk로 묶는 것과 같다). 숫자 없는 `gg` `G`도 맨 위·맨 아래 화면 줄.
+//!   다른 이동(`w b e 0 ^ $`, 숫자 붙은 `gg` `G`)과 연산자 범위(`yj` `yy`)는 글 줄 단위 (edit.rs 그대로, nvim과 같다)
+//! - 커서는 (블록, 블록 안 위치)로 기억해서, 글이 흘러 들어오거나 블록을 접거나 폭이 바뀌어도 같은 글자에 있다.
+//!   처음에는 맨 아래 줄에 있고, 커서가 맨 아래 화면 줄이면 새 글을 따라간다 (고르는 중이 아닐 때. 대화 창 밖에서도)
+
+use crate::edit::{self, Motion, Operator, Register, TextObj, VisualKind};
+use crate::input::TextInput;
+use crate::wrap::{char_width, str_width};
+use std::time::{Duration, Instant};
+
+/// 복사한 곳을 칠해 두는 시간 (LazyVim `vim.highlight.on_yank`)
+pub const FLASH: Duration = Duration::from_millis(300);
+
+/// 화면 한 줄이 버퍼 글의 어디인가
+#[derive(Debug, Clone, PartialEq)]
+pub struct BodyRow {
+    /// 이 화면 줄의 글 `[start, end)` (장식을 뺀 글)
+    pub start: usize,
+    pub end: usize,
+    /// 줄 앞 장식의 폭 (블록 여백 2칸 포함). 화면 열 = deco + 글의 폭
+    pub deco: usize,
+    /// 어느 블록인가 (블록 뒤의 빈 줄은 앞 블록)
+    pub item: usize,
+}
+
+/// 본문 버퍼를 만든다 (view.rs). 화면 줄을 위에서부터 차례로 넣는다
+#[derive(Debug, Default)]
+pub struct BodyBuilder {
+    text: String,
+    rows: Vec<BodyRow>,
+    item_start: Vec<usize>,
+}
+
+impl BodyBuilder {
+    /// 화면 줄 하나. `joint`가 있으면 앞 줄에서 감겨 넘어온 줄이라 버린 글로 앞 줄에 잇는다. 없으면 새 줄
+    pub fn row(&mut self, content: &str, deco: usize, joint: Option<&str>, item: usize) {
+        match joint {
+            Some(j) if !self.rows.is_empty() => self.text.push_str(j),
+            _ if !self.rows.is_empty() => self.text.push('\n'),
+            _ => {}
+        }
+        while self.item_start.len() <= item {
+            self.item_start.push(self.text.len());
+        }
+        let start = self.text.len();
+        self.text.push_str(content);
+        self.rows.push(BodyRow { start, end: self.text.len(), deco, item });
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Body {
+    buf: TextInput,
+    pub rows: Vec<BodyRow>,
+    /// 블록 i의 글이 시작하는 곳
+    item_start: Vec<usize>,
+    /// `j` `k`가 지키는 화면 열 (장식 포함). None이면 지금 커서의 열
+    want: Option<usize>,
+    /// 아직 그리지 않은 블록으로 가라고 했다 (다음에 다시 만들 때 그 블록 처음으로)
+    pending_item: Option<usize>,
+    /// 복사한 곳 `[s, e)`과 복사한 때. `FLASH` 동안 칠한다
+    pub flash: Option<(usize, usize, Instant)>,
+}
+
+impl Body {
+    pub fn text(&self) -> &str {
+        self.buf.text()
+    }
+
+    pub fn cursor(&self) -> usize {
+        self.buf.cursor()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// p가 있는 화면 줄
+    pub fn row_of(&self, p: usize) -> usize {
+        self.rows.partition_point(|r| r.start <= p).saturating_sub(1)
+    }
+
+    /// p가 있는 블록
+    pub fn item_of(&self, p: usize) -> usize {
+        self.item_start.partition_point(|s| *s <= p).saturating_sub(1)
+    }
+
+    /// 블록 i의 글 `[s, e)` (뒤의 빈 줄은 빼고)
+    pub fn item_range(&self, i: usize) -> Option<(usize, usize)> {
+        let s = *self.item_start.get(i)?;
+        let e = self.item_start.get(i + 1).map(|n| n - 2).unwrap_or(self.text().len());
+        Some((s, e.max(s)))
+    }
+
+    /// p의 화면 열 (장식 포함)
+    pub fn col_of(&self, p: usize) -> usize {
+        let Some(r) = self.rows.get(self.row_of(p)) else { return 0 };
+        r.deco + str_width(&self.text()[r.start..p.max(r.start)])
+    }
+
+    /// 화면 줄 r에서 화면 열 col을 덮는 글자 (줄이 짧으면 끝 글자, 빈 줄이면 그 자리)
+    fn pos_in_row(&self, r: usize, col: usize) -> usize {
+        let row = &self.rows[r];
+        let mut w = row.deco;
+        let mut last = row.start;
+        for (i, c) in self.text()[row.start..row.end].char_indices() {
+            let cw = char_width(c);
+            last = row.start + i;
+            if w + cw > col {
+                return last;
+            }
+            w += cw;
+        }
+        last
+    }
+
+    fn set_row(&mut self, r: usize, want: usize) {
+        let p = self.pos_in_row(r, want);
+        self.buf.set_cursor(p);
+        self.want = Some(want);
+    }
+
+    /// 이동. `j` `k`(숫자 없는 `gg` `G`도)는 화면 줄, 나머지는 edit.rs 그대로
+    pub fn motion(&mut self, m: Motion, count: Option<usize>) {
+        if self.rows.is_empty() {
+            return;
+        }
+        let n = count.unwrap_or(1).max(1);
+        let (r, last) = (self.row_of(self.cursor()), self.rows.len() - 1);
+        let target = match (m, count) {
+            (Motion::Down, _) => Some((r + n).min(last)),
+            (Motion::Up, _) => Some(r.saturating_sub(n)),
+            (Motion::FirstLine, None) => Some(0),
+            (Motion::LastLine, None) => Some(last),
+            _ => None,
+        };
+        match target {
+            Some(t) => {
+                let want = self.want.unwrap_or_else(|| self.col_of(self.cursor()));
+                self.set_row(t, want);
+            }
+            None => {
+                self.buf.motion(m, count, true);
+                self.want = (m == Motion::LineEnd).then_some(usize::MAX);
+            }
+        }
+    }
+
+    /// `Ctrl+d` `Ctrl+u`: 보이는 곳(`top`)과 커서를 반 화면씩 (vim과 같다. scrolloff는 그리기가 맞춘다)
+    pub fn half_page(&mut self, down: bool, height: usize, top: &mut usize) {
+        if self.rows.is_empty() {
+            return;
+        }
+        let h = height.max(1);
+        let half = (h / 2).max(1);
+        let (r, last) = (self.row_of(self.cursor()), self.rows.len() - 1);
+        let t = if down {
+            *top = (*top + half).min(self.rows.len().saturating_sub(h));
+            (r + half).min(last)
+        } else {
+            *top = top.saturating_sub(half);
+            r.saturating_sub(half)
+        };
+        let want = self.want.unwrap_or_else(|| self.col_of(self.cursor()));
+        self.set_row(t, want);
+    }
+
+    /// 블록 처음으로. 아직 그리지 않은 블록이면 다음에 다시 만들 때
+    pub fn goto_item(&mut self, i: usize) {
+        match self.item_start.get(i) {
+            Some(&p) => {
+                self.buf.set_cursor(p);
+                self.want = None;
+            }
+            None => self.pending_item = Some(i),
+        }
+    }
+
+    /// `{` `}`: 앞·다음 블록 처음으로 (n번). `{`는 블록 가운데면 먼저 그 블록 처음으로 (vim 문단 이동처럼). 간 블록을 돌려준다
+    pub fn block_step(&mut self, next: bool, n: usize) -> usize {
+        if self.item_start.is_empty() {
+            return 0;
+        }
+        let cur = self.cursor();
+        let i = self.item_of(cur);
+        let last = self.item_start.len() - 1;
+        let t = if next {
+            (i + n).min(last)
+        } else {
+            let n = if cur > self.item_start[i] { n - 1 } else { n };
+            i.saturating_sub(n)
+        };
+        self.goto_item(t);
+        t
+    }
+
+    /// 대화 창에 들어올 때 (그때까지 맨 아래를 보이고 있었다): 기억한 커서가 화면을 움직이지 않고 보이면 그대로,
+    /// 아니면 맨 아래 줄 처음으로
+    pub fn enter(&mut self, height: usize, scrolloff: usize) {
+        if self.rows.is_empty() {
+            return;
+        }
+        let first = self.rows.len().saturating_sub(height);
+        if first > 0 && self.row_of(self.cursor()) < first + scrolloff {
+            let p = self.rows[self.rows.len() - 1].start;
+            self.buf.set_cursor(p);
+            self.want = None;
+        }
+    }
+
+    /// 커서 줄이 보이게 맨 위 줄을 정한다 (vim `scrolloff`: 커서 위아래에 늘 몇 줄을 남긴다)
+    pub fn scroll_for_cursor(&self, top: usize, height: usize, scrolloff: usize) -> usize {
+        let r = self.row_of(self.cursor());
+        let h = height.max(1);
+        let mut top = top;
+        if r < top + scrolloff {
+            top = r.saturating_sub(scrolloff);
+        }
+        if r + scrolloff >= top + h {
+            top = r + scrolloff + 1 - h;
+        }
+        top.min(self.rows.len().saturating_sub(h))
+    }
+
+    // ---- visual ----
+
+    pub fn visual_start(&mut self, kind: VisualKind) {
+        self.buf.visual_start(kind);
+    }
+
+    pub fn visual_stop(&mut self) {
+        self.buf.visual_stop();
+    }
+
+    pub fn visual(&self) -> Option<VisualKind> {
+        self.buf.visual()
+    }
+
+    pub fn visual_swap(&mut self) {
+        self.buf.visual_swap();
+        self.want = None;
+    }
+
+    pub fn visual_textobj(&mut self, obj: TextObj, count: Option<usize>) {
+        self.buf.visual_textobj(obj, count);
+        self.want = None;
+    }
+
+    /// 고른 범위 `[s, e)`와 줄 단위인가 (줄 단위면 e는 끝 줄의 줄 끝)
+    pub fn visual_range(&self) -> Option<(usize, usize, bool)> {
+        self.buf.visual_range()
+    }
+
+    // ---- 복사 (y) ----
+
+    fn flash_on(&mut self, s: usize, e: usize) {
+        if e > s {
+            self.flash = Some((s, e, Instant::now()));
+        }
+    }
+
+    /// `y` + 이동 (`yw`, `y$`, `yj`는 두 글 줄)
+    pub fn yank_motion(&mut self, m: Motion, count: Option<usize>) -> Option<Register> {
+        if let Some((s, e, _)) = edit::op_range(self.text(), self.cursor(), m, count, Operator::Yank, 0) {
+            self.flash_on(s, e);
+        }
+        self.want = None;
+        self.buf.op_motion(Operator::Yank, m, count).0
+    }
+
+    /// `y` + 텍스트 객체 (`yiw`)
+    pub fn yank_textobj(&mut self, obj: TextObj, count: Option<usize>) -> Option<Register> {
+        if let Some((s, e)) = edit::textobj(self.text(), self.cursor(), obj, count.unwrap_or(1)) {
+            self.flash_on(s, e);
+        }
+        self.want = None;
+        self.buf.op_textobj(Operator::Yank, obj, count).0
+    }
+
+    /// `yy`: 지금 글 줄부터 count줄 (감긴 문단은 통째로 한 줄)
+    pub fn yank_lines(&mut self, count: Option<usize>) -> Option<Register> {
+        let t = self.text();
+        let a = edit::line_of(t, self.cursor());
+        let b = (a + count.unwrap_or(1).max(1) - 1).min(edit::line_count(t) - 1);
+        let (s, e, _) = edit::lines_range(t, a, b);
+        self.flash_on(s, e);
+        self.buf.op_lines(Operator::Yank, count).0
+    }
+
+    /// visual에서 `y`. 고르기는 끝나고 커서는 고른 범위 처음으로
+    pub fn yank_visual(&mut self) -> Option<Register> {
+        if let Some((s, e, _)) = self.buf.visual_range() {
+            self.flash_on(s, e);
+        }
+        self.want = None;
+        self.buf.op_visual(Operator::Yank).0
+    }
+
+    /// 블록 원문 복사(`block.yank`)를 칠한다
+    pub fn flash_item(&mut self, i: usize) {
+        if let Some((s, e)) = self.item_range(i) {
+            self.flash_on(s, e);
+        }
+    }
+
+    /// 칠하기가 끝나는 때 (그때 다시 그린다)
+    pub fn flash_deadline(&self) -> Option<Instant> {
+        self.flash.map(|(_, _, t)| t + FLASH)
+    }
+
+    pub fn clear_expired_flash(&mut self) {
+        if self.flash.is_some_and(|(_, _, t)| t.elapsed() >= FLASH) {
+            self.flash = None;
+        }
+    }
+
+    /// 화면 줄 r에서 범위 `[a, b)`가 덮는 화면 열 `[from, to)`. 줄 끝(줄바꿈, 감긴 자리)까지 들면 빈칸 하나를 더한다 (vim과 같다)
+    pub fn cols(&self, r: usize, a: usize, b: usize) -> Option<(usize, usize)> {
+        let row = self.rows.get(r)?;
+        let t = self.text();
+        let w = |x: usize| row.deco + str_width(&t[row.start..x]);
+        let (s, e) = (a.max(row.start), b.min(row.end));
+        let mut range = (s < e).then(|| (w(s), w(e)));
+        if b > row.end && a <= row.end {
+            let c = w(row.end);
+            range = Some((range.map(|x| x.0).unwrap_or(c), c + 1));
+        }
+        range
+    }
+
+    // ---- 다시 만들기 ----
+
+    /// 위치 → (블록, 블록 안 위치)
+    fn anchor(&self, p: usize) -> (usize, usize) {
+        if self.item_start.is_empty() {
+            return (0, p);
+        }
+        let i = self.item_of(p);
+        (i, p - self.item_start[i])
+    }
+
+    /// (블록, 블록 안 위치) → 새 글의 위치 (블록이 줄었으면 그 블록 끝으로, 없어졌으면 글 끝으로)
+    fn resolve(item_start: &[usize], text: &str, (i, off): (usize, usize)) -> usize {
+        let mut p = match item_start.get(i) {
+            None if item_start.is_empty() => off.min(text.len()),
+            None => text.len(),
+            Some(&s) => (s + off).min(item_start.get(i + 1).map(|n| n - 1).unwrap_or(text.len())),
+        };
+        while !text.is_char_boundary(p) {
+            p -= 1;
+        }
+        p
+    }
+
+    /// 새로 그린 줄로 다시 만든다 (그릴 때마다). 커서·고르기·칠하기는 같은 글자에 남는다.
+    /// 처음 만들 때는 맨 아래 줄로. `follow`면 커서가 맨 아래 화면 줄일 때 새 맨 아래 줄로 따라간다 (고르는 중이 아닐 때)
+    pub fn rebuild(&mut self, b: BodyBuilder, follow: bool) {
+        let cur = self.cursor();
+        let anchor = self.anchor(cur);
+        let vis = self.buf.visual_anchor().map(|(a, k)| (self.anchor(a), k));
+        let flash = self.flash.map(|(s, e, t)| (self.anchor(s), self.anchor(e), t));
+        let on_last = !self.rows.is_empty() && self.row_of(cur) + 1 == self.rows.len();
+        let BodyBuilder { text, rows, item_start } = b;
+        let mut p = Self::resolve(&item_start, &text, anchor);
+        let mut goto_last = (follow && on_last && vis.is_none()) || self.rows.is_empty();
+        if let Some(i) = self.pending_item.take() {
+            match item_start.get(i) {
+                Some(&s) => p = s,
+                None => self.pending_item = Some(i),
+            }
+            goto_last = false;
+        }
+        let vis = vis.map(|(a, k)| (Self::resolve(&item_start, &text, a), k));
+        self.flash = flash.map(|(s, e, t)| (Self::resolve(&item_start, &text, s), Self::resolve(&item_start, &text, e), t));
+        p = edit::clamp_normal(&text, p);
+        self.buf.reset_view(text, p, vis);
+        self.rows = rows;
+        self.item_start = item_start;
+        // 맨 아래 줄이 바뀌었을 때만 따라간다 (열은 사용자가 정한 열, 없으면 줄 처음)
+        let last = self.rows.len().wrapping_sub(1);
+        if goto_last && !self.rows.is_empty() && self.row_of(self.cursor()) != last {
+            let p = self.pos_in_row(last, self.want.unwrap_or(0));
+            self.buf.set_cursor(p);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 블록 둘: 첫 블록은 감긴 문단(두 화면 줄)과 짧은 줄, 둘째 블록은 한 줄
+    fn sample() -> Body {
+        let mut b = BodyBuilder::default();
+        b.row("hello wide", 4, None, 0);
+        b.row("world", 4, Some(" "), 0);
+        b.row("둘째 줄", 4, None, 0);
+        b.row("", 0, None, 0);
+        b.row("── 턴 끝 ──", 2, None, 1);
+        let mut body = Body::default();
+        body.rebuild(b, false);
+        assert_eq!(body.row_of(body.cursor()), 4, "처음에는 맨 아래 줄");
+        body.buf.set_cursor(0);
+        body
+    }
+
+    #[test]
+    fn text_joins_wrapped_rows_and_rows_map_back() {
+        let b = sample();
+        assert_eq!(b.text(), "hello wide world\n둘째 줄\n\n── 턴 끝 ──");
+        assert_eq!(b.rows.len(), 5);
+        assert_eq!((b.row_of(11), b.col_of(11)), (1, 4), "감긴 줄의 첫 글자는 둘째 화면 줄의 장식 다음");
+        assert_eq!(b.item_of(b.text().find("──").unwrap()), 1);
+        assert_eq!(b.item_range(0), Some((0, b.text().find("\n\n").unwrap())));
+    }
+
+    #[test]
+    fn j_k_move_screen_rows_keeping_the_column() {
+        let mut b = sample();
+        b.motion(Motion::WordNext, None);
+        assert_eq!(b.cursor(), 6, "w");
+        b.motion(Motion::Down, None);
+        assert_eq!((b.row_of(b.cursor()), &b.text()[b.cursor()..b.cursor() + 1]), (1, "d"), "j는 감긴 다음 화면 줄로 (짧으면 끝 글자)");
+        b.motion(Motion::Down, None);
+        assert_eq!(b.row_of(b.cursor()), 2);
+        assert!(b.text()[b.cursor()..].starts_with('줄'), "화면 열 10을 지킨다: 한글은 2칸이라 열 9~10의 '줄'");
+        b.motion(Motion::LastLine, None);
+        assert_eq!(b.row_of(b.cursor()), 4, "G는 맨 아래 화면 줄");
+        b.motion(Motion::FirstLine, None);
+        assert_eq!(b.row_of(b.cursor()), 0);
+        b.motion(Motion::LineEnd, None);
+        assert_eq!(&b.text()[b.cursor()..], "d\n둘째 줄\n\n── 턴 끝 ──", "$는 글 줄 끝 (감긴 문단의 끝)");
+    }
+
+    #[test]
+    fn yank_copies_joined_text_and_flashes() {
+        let mut b = sample();
+        let r = b.yank_lines(None).unwrap();
+        assert_eq!((r.text.as_str(), r.linewise), ("hello wide world\n", true), "yy는 감긴 문단을 한 줄로");
+        assert!(b.flash.is_some());
+        b.motion(Motion::Down, None);
+        b.motion(Motion::Down, None);
+        let r = b.yank_motion(Motion::WordEnd, None).unwrap();
+        assert_eq!(r.text, "둘째");
+        b.visual_start(VisualKind::Line);
+        b.motion(Motion::Up, None);
+        let r = b.yank_visual().unwrap();
+        assert_eq!(r.text, "hello wide world\n둘째 줄\n");
+        assert_eq!((b.visual(), edit::line_of(b.text(), b.cursor())), (None, 0), "고르기는 끝나고 커서는 고른 첫 줄로");
+    }
+
+    #[test]
+    fn anchor_survives_rewrap_and_growth_and_follows_at_bottom() {
+        let mut b = sample();
+        let world = b.text().find("world").unwrap();
+        b.buf.set_cursor(world);
+        // 폭이 넓어져 감긴 줄이 하나로, 앞 블록이 길어진 것과 상관없이 같은 글자
+        let mut nb = BodyBuilder::default();
+        nb.row("hello wide world", 4, None, 0);
+        nb.row("둘째 줄", 4, None, 0);
+        nb.row("", 0, None, 0);
+        nb.row("── 턴 끝 ──", 2, None, 1);
+        b.rebuild(nb, true);
+        assert_eq!(&b.text()[b.cursor()..b.cursor() + 5], "world");
+        // 맨 아래 줄에 있으면 새 줄을 따라간다
+        b.motion(Motion::LastLine, None);
+        let mut nb = BodyBuilder::default();
+        nb.row("hello wide world", 4, None, 0);
+        nb.row("", 0, None, 0);
+        nb.row("── 턴 끝 ──", 2, None, 1);
+        nb.row("", 0, None, 1);
+        nb.row("› 새 질문", 4, None, 2);
+        b.rebuild(nb, true);
+        assert_eq!(b.row_of(b.cursor()), 4, "맨 아래를 따라간다");
+        b.motion(Motion::Up, None);
+        let mut nb = BodyBuilder::default();
+        nb.row("hello wide world", 4, None, 0);
+        nb.row("", 0, None, 0);
+        nb.row("── 턴 끝 ──", 2, None, 1);
+        nb.row("", 0, None, 1);
+        nb.row("› 새 질문", 4, None, 2);
+        nb.row("답", 4, None, 3);
+        b.rebuild(nb, true);
+        assert_eq!(b.row_of(b.cursor()), 3, "맨 아래가 아니면 그대로");
+    }
+
+    #[test]
+    fn blocks_and_entering() {
+        let mut b = sample();
+        assert_eq!(b.block_step(true, 1), 1);
+        assert_eq!(b.cursor(), b.text().find("──").unwrap());
+        b.motion(Motion::Right, None);
+        assert_eq!(b.block_step(false, 1), 1, "{{는 블록 가운데면 먼저 그 블록 처음으로");
+        assert_eq!(b.block_step(false, 1), 0);
+        // 화면 2줄: 맨 아래 2줄만 보이던 화면에 커서(첫 줄)가 없으니 맨 아래 줄로
+        b.enter(2, 0);
+        assert_eq!(b.row_of(b.cursor()), 4);
+        b.goto_item(7);
+        assert_eq!(b.pending_item, Some(7), "아직 없는 블록은 다음에");
+    }
+
+    #[test]
+    fn selection_columns_include_the_line_end_cell() {
+        let mut b = sample();
+        b.visual_start(VisualKind::Char);
+        b.motion(Motion::Down, None);
+        let (s, e, _) = b.visual_range().unwrap();
+        assert_eq!(b.cols(0, s, e), Some((4, 15)), "첫 화면 줄 끝까지 + 감긴 자리 빈칸 하나");
+        assert_eq!(b.cols(1, s, e), Some((4, 5)));
+        assert_eq!(b.cols(4, s, e), None);
+    }
+}

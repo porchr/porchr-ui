@@ -2,7 +2,8 @@
 //! 코어 호출은 app.rs가 한다. 그래서 이 파일은 코어 없이 시험할 수 있다.
 
 use crate::ask::{AskState, Outcome, SETTLE};
-use crate::edit::{Cmd, Motion, Operator, Register, TextObj};
+use crate::body::Body;
+use crate::edit::{Cmd, Motion, Operator, Register, TextObj, VisualKind};
 use crate::input::TextInput;
 use crate::keymap::{default_key, Action, Focus, KeyResult};
 use crate::model::{Ask, Transcript};
@@ -79,9 +80,14 @@ pub struct UiState {
     pub transcript: Transcript,
     pub input: TextInput,
     pub focus: Focus,
+    /// 대화 창에서 고른 블록. 플러그인의 글자 커서 모드(normal·visual)에서는 본문 커서가 있는 블록이다
     pub selected: usize,
     /// 대화 창 맨 위 줄 (view가 정한다)
     pub scroll: usize,
+    /// 본문(대화 창) 읽기 전용 버퍼 (묶음 D-2, body.rs). 그릴 때마다 view가 다시 만든다
+    pub body: Body,
+    /// 대화 창에 보이는 줄 수 (view가 적는다. Ctrl+d·Ctrl+u와 들어올 때 커서 자리가 쓴다)
+    pub body_height: usize,
     pub notice: Option<(String, Instant)>,
     pub connected: bool,
     pub compat: Option<CompatWarning>,
@@ -104,7 +110,7 @@ pub struct UiState {
     /// 마지막으로 그린 화면 폭 (view가 적는다)
     pub screen_width: u16,
     /// 그린 Markdown (블록 위치 → 글 길이, 폭, 줄). 글이 길어지거나 폭이 바뀌면 다시 그린다 (view.rs)
-    pub md_cache: std::collections::HashMap<usize, (usize, usize, Vec<ratatui::text::Line<'static>>)>,
+    pub md_cache: std::collections::HashMap<usize, (usize, usize, Vec<crate::wrap::ScreenRow>)>,
     /// 플러그인이 채운다: 모드 이름, 커서 모양, 바닥 줄 안내
     pub mode_label: Option<String>,
     pub cursor_shape: CursorShape,
@@ -157,6 +163,8 @@ impl UiState {
             focus: Focus::Input,
             selected: 0,
             scroll: 0,
+            body: Body::default(),
+            body_height: 0,
             notice: None,
             connected: true,
             compat: None,
@@ -224,6 +232,16 @@ impl UiState {
 
     /// 연산자 + 이동·텍스트 객체·줄 (플러그인 호스트가 연산자 대기 뒤에 부른다). 입력창에 있을 때만
     pub fn operate(&mut self, op: Operator, target: OpTarget, count: Option<usize>) -> Option<Effect> {
+        // 본문은 읽기 전용: 복사(y)만
+        if self.focus == Focus::Transcript && op == Operator::Yank {
+            let reg = match target {
+                OpTarget::Motion(m) => self.body.yank_motion(m, count),
+                OpTarget::TextObj(o) => self.body.yank_textobj(o, count),
+                OpTarget::Lines => self.body.yank_lines(count),
+            };
+            self.sync_selected();
+            return self.yanked(reg);
+        }
         if self.focus != Focus::Input {
             return None;
         }
@@ -234,6 +252,73 @@ impl UiState {
         };
         self.enter_insert = insert;
         self.yanked(reg)
+    }
+
+    /// 지금 창의 visual 고르기 (입력창이나 대화 창)
+    pub fn visual(&self) -> Option<VisualKind> {
+        match self.focus {
+            Focus::Transcript => self.body.visual(),
+            _ => self.input.visual(),
+        }
+    }
+
+    /// visual 고르기를 지금 창에서 시작한다 (이미 고르는 중이면 종류만 바꾼다: v ↔ V)
+    pub fn visual_start(&mut self, kind: VisualKind) {
+        match self.focus {
+            Focus::Transcript => self.body.visual_start(kind),
+            _ => self.input.visual_start(kind),
+        }
+    }
+
+    pub fn visual_stop(&mut self) {
+        self.input.visual_stop();
+        self.body.visual_stop();
+    }
+
+    /// 본문 글자 커서를 쓰는가: 대화 창에 있고 플러그인의 글을 받지 않는 모드(normal·visual)일 때.
+    /// 내장 키맵(모드 없음)은 전처럼 블록 단위로만 움직인다 (ADR-0016)
+    pub fn body_cursor(&self) -> bool {
+        self.focus == Focus::Transcript && self.vi_normal
+    }
+
+    /// 고른 블록을 본문 커서가 있는 블록으로 맞춘다
+    pub fn sync_selected(&mut self) {
+        if self.body_cursor() && !self.body.is_empty() {
+            self.selected = self.body.item_of(self.body.cursor());
+        }
+    }
+
+    /// 본문(대화 창) 읽기 전용 버퍼의 편집 동작: 이동·고르기·복사·반 화면만. 나머지(i a o p x d c u 등)는 아무것도 안 한다
+    fn body_edit(&mut self, a: Action, count: Option<usize>) -> Option<Effect> {
+        let mut effect = None;
+        match a {
+            Action::Motion(m) => self.body.motion(m, count),
+            Action::TextObj(o) if self.body.visual().is_some() => self.body.visual_textobj(o, count),
+            Action::Op(Operator::Yank) if self.body.visual().is_some() => {
+                let reg = self.body.yank_visual();
+                effect = self.yanked(reg);
+            }
+            Action::Edit(Cmd::VisualSwap) => self.body.visual_swap(),
+            Action::Edit(c @ (Cmd::HalfPageDown | Cmd::HalfPageUp)) => {
+                let mut top = self.scroll;
+                self.body.half_page(c == Cmd::HalfPageDown, self.body_height, &mut top);
+                self.scroll = top;
+            }
+            _ => {}
+        }
+        self.sync_selected();
+        effect
+    }
+
+    /// 블록 원문 복사 (`block.yank`): 에이전트 글은 Markdown, 사용자 글은 보낸 글, 도구는 명령·결과 전체. 그 밖의 블록은 보이는 글
+    fn block_yank(&mut self) -> Option<Effect> {
+        let item = self.transcript.items.get(self.selected)?;
+        let text = crate::view::item_source(item, &self.cwd).or_else(|| self.body.item_range(self.selected).map(|(s, e)| self.body.text()[s..e].to_string()))?;
+        let text = text.trim_end_matches('\n').to_string();
+        let n = text.lines().count().max(1);
+        self.body.flash_item(self.selected);
+        self.notify(format!("블록 원문을 복사했다 ({n}줄)"));
+        self.yanked(Some(Register { text: format!("{text}\n"), linewise: true }))
     }
 
     /// 지우거나 복사한 글을 레지스터에 (클립보드를 쓰면 클립보드에도)
@@ -721,8 +806,12 @@ impl UiState {
 
     pub fn set_focus(&mut self, f: Focus) {
         if f == Focus::Transcript && self.focus != Focus::Transcript {
-            // 대화 창에 들어오면 마지막 블록부터
+            // 대화 창에 들어오면 마지막 블록부터. 본문 커서는 기억한 자리가 지금 화면에 보이면 그대로, 아니면 맨 아래 줄
             self.selected = self.transcript.items.len().saturating_sub(1);
+            if self.vi_normal && !self.body.is_empty() {
+                self.body.enter(self.body_height, crate::view::input_scrolloff(self.body_height));
+                self.selected = self.body.item_of(self.body.cursor());
+            }
         }
         if f == Focus::Tree && self.focus != Focus::Tree {
             self.tree_return = self.focus;
@@ -741,6 +830,9 @@ impl UiState {
         let n = self.transcript.items.len();
         if n > 0 {
             self.selected = i.clamp(0, n as isize - 1) as usize;
+            if self.body_cursor() {
+                self.body.goto_item(self.selected);
+            }
         }
     }
 
@@ -791,7 +883,8 @@ impl UiState {
                 self.input_shown = true;
                 self.set_focus(Focus::Input);
             }
-            // vim 편집은 입력창에 있을 때만 (묶음 D-2에서 본문 읽기 전용 버퍼가 더해진다)
+            // 대화 창은 읽기 전용 버퍼 (묶음 D-2): 이동·고르기·복사만. 다른 창에서 vim 편집은 먹지 않는다
+            a if a.is_edit() && self.focus == Focus::Transcript => return self.body_edit(a, count),
             a if a.is_edit() && self.focus != Focus::Input => {}
             Action::Motion(m) => self.input.motion(m, count, self.vi_normal),
             // 텍스트 객체·연산자가 혼자 오면 visual에서만 (연산자 대기는 플러그인 호스트가 한다)
@@ -818,7 +911,12 @@ impl UiState {
             | Action::BlockPageUp
             | Action::BlockPageDown
             | Action::BlockToggle
+            | Action::BlockYank
                 if self.focus != Focus::Transcript => {}
+            // 글자 커서 모드: 커서를 블록 처음으로. `{`는 블록 가운데면 먼저 그 블록 처음으로 (vim 문단 이동처럼)
+            Action::BlockNext | Action::BlockPrev if self.body_cursor() && !self.body.is_empty() => {
+                self.selected = self.body.block_step(a == Action::BlockNext, n as usize);
+            }
             Action::BlockNext => self.select(sel + n),
             Action::BlockPrev => self.select(sel - n),
             Action::BlockFirst | Action::BlockLast if count.is_some() => self.select(n - 1),
@@ -828,9 +926,13 @@ impl UiState {
             Action::BlockPageDown => self.select(sel + 5),
             Action::BlockToggle => {
                 if let Some(item) = self.transcript.items.get_mut(self.selected) {
-                    item.toggle();
+                    if item.toggle() && self.body_cursor() {
+                        // 블록 글이 바뀌니 커서는 그 블록 처음으로
+                        self.body.goto_item(self.selected);
+                    }
                 }
             }
+            Action::BlockYank => return self.block_yank(),
             // 답 창을 거치지 않고 바로 답하는 동작 (플러그인용). 맨 앞 요청이 권한 요청일 때만
             Action::PermissionAllow | Action::PermissionDeny => {
                 let p = self.transcript.pending.first()?.permission()?;
