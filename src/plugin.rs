@@ -2385,6 +2385,21 @@ mod tests {
     }
 
     #[test]
+    fn nvim_slash_only_at_input_start_and_again_after_sending() {
+        let mut h = nvim();
+        let mut st = compl_state();
+        h.start(&mut st);
+        // 글 가운데의 /는 명령이 아니다 (claude는 맨 앞의 /만 명령으로 돌린다. 실제 claude로 확인, ui-overhaul 17장)
+        press(&mut h, &mut st, "ixx /co");
+        assert_eq!(st.completion.as_ref().map(|m| m.kind), None, "co로 시작하는 낱말이 없어서 메뉴가 없다");
+        assert_eq!(press(&mut h, &mut st, "<CR>"), vec![Effect::Prompt("xx /co".into())]);
+        // 보내면 코어가 받은 뒤 입력창을 비운다 (app.rs). 그다음 맨 앞 /는 다시 명령
+        st.input.clear();
+        press(&mut h, &mut st, "/co");
+        assert_eq!(labels(&st), vec!["compact", "context"]);
+    }
+
+    #[test]
     fn nvim_word_completion_no_preselect_enter_sends() {
         let mut h = nvim();
         let mut st = compl_state();
@@ -2438,7 +2453,9 @@ mod tests {
         assert_eq!(st.completion.as_ref().unwrap().selected, None);
         press(&mut h, &mut st, "<C-e><C-Space>");
         assert!(st.completion.is_some());
-        // 열린 메뉴에서 Ctrl+Space는 설명 창 (낱말에는 설명이 없어서 할 일이 없다 → 원래 키 = 아무것도 아님)
+        // 열린 메뉴에서 Ctrl+Space는 닫기 (열기·닫기를 오간다, 사용자 요청 2026-11-04)
+        press(&mut h, &mut st, "<C-Space>");
+        assert!(st.completion.is_none());
         press(&mut h, &mut st, "<C-Space>");
         assert!(st.completion.is_some());
         // auto_show = false면 쓰는 대로 띄우지 않는다. 슬래시 명령은 그대로 뜬다

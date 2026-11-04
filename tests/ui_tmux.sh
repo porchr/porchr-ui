@@ -761,6 +761,9 @@ has "compact *기록" && fail "Ctrl+E로 닫는다"
 keys BSpace BSpace; text "c"; sleep 0.2
 has "compact *기록" && fail "한 글자는 띄우지 않는다"
 keys C-Space; wait_for "compact *기록" || fail "Ctrl+Space로 연다"
+keys C-Space; sleep 0.2
+has "compact *기록" && fail "열린 메뉴에서 Ctrl+Space는 닫는다"
+keys C-Space; wait_for "compact *기록" || fail "Ctrl+Space로 다시 연다"
 keys C-n; wait_for "│compact" || fail "Ctrl+N으로 고르면 미리 넣는다"
 keys Enter; sleep 0.3
 has "compact *기록" && fail "고른 줄이 있으면 Enter는 넣고 닫는다"
