@@ -108,6 +108,23 @@ pub enum Action {
     NewSession,
     Reconnect,
     Quit,
+    /// 찾기 (묶음 D-3, search.rs): 지금 창(대화 창·입력창)의 글. `/` `?`는 찾기 줄(머리줄 자리)을 연다
+    SearchForward,
+    SearchBackward,
+    SearchNext,
+    SearchPrev,
+    SearchWordForward,
+    SearchWordBackward,
+    SearchClear,
+    /// 턴 점프 (묶음 D-3, 대화 창): 앞·다음 사용자 질문 블록
+    TurnNext,
+    TurnPrev,
+    /// 마크 (묶음 D-3, 대화 창). 키 처리기가 글자 하나를 더 받는다 (`ma`, `'a`, `` `a ``)
+    MarkSet,
+    MarkJump,
+    MarkJumpLine,
+    /// 입력창 글을 `$EDITOR`로 편집한다 (묶음 D-3, Claude Code의 Ctrl+G)
+    EditorOpen,
     /// vim 편집 (묶음 D, edit.rs). 입력창에서 먹는다. 대화 창(읽기 전용 버퍼, 묶음 D-2)은 이동·고르기·복사만
     Motion(Motion),
     TextObj(TextObj),
@@ -125,6 +142,11 @@ impl Action {
             .chain(TextObj::ALL.iter().map(|o| Action::TextObj(*o)))
             .chain(Operator::ALL.iter().map(|o| Action::Op(*o)))
             .chain(Cmd::ALL.iter().map(|c| Action::Edit(*c)))
+    }
+
+    /// 글자 하나를 더 받는 동작인가 (마크: `ma` `'a`). 키 처리기(plugin.rs)가 다음 키를 기다린다
+    pub fn takes_char(self) -> bool {
+        matches!(self, Action::MarkSet | Action::MarkJump | Action::MarkJumpLine)
     }
 
     /// 입력창 vim 편집 동작인가
@@ -190,6 +212,19 @@ impl Action {
         Action::NewSession,
         Action::Reconnect,
         Action::Quit,
+        Action::SearchForward,
+        Action::SearchBackward,
+        Action::SearchNext,
+        Action::SearchPrev,
+        Action::SearchWordForward,
+        Action::SearchWordBackward,
+        Action::SearchClear,
+        Action::TurnNext,
+        Action::TurnPrev,
+        Action::MarkSet,
+        Action::MarkJump,
+        Action::MarkJumpLine,
+        Action::EditorOpen,
     ];
 
     pub fn name(self) -> &'static str {
@@ -251,6 +286,19 @@ impl Action {
             Action::NewSession => "session.new",
             Action::Reconnect => "core.reconnect",
             Action::Quit => "quit",
+            Action::SearchForward => "search.forward",
+            Action::SearchBackward => "search.backward",
+            Action::SearchNext => "search.next",
+            Action::SearchPrev => "search.prev",
+            Action::SearchWordForward => "search.word_forward",
+            Action::SearchWordBackward => "search.word_backward",
+            Action::SearchClear => "search.clear",
+            Action::TurnNext => "turn.next",
+            Action::TurnPrev => "turn.prev",
+            Action::MarkSet => "mark.set",
+            Action::MarkJump => "mark.jump",
+            Action::MarkJumpLine => "mark.jump_line",
+            Action::EditorOpen => "editor.open",
             Action::Motion(m) => m.name(),
             Action::TextObj(o) => o.name(),
             Action::Op(o) => o.name(),
@@ -322,6 +370,19 @@ impl Action {
             Action::NewSession => "새 세션",
             Action::Reconnect => "다시 붙기",
             Action::Quit => "나가기",
+            Action::SearchForward => "찾기",
+            Action::SearchBackward => "뒤로 찾기",
+            Action::SearchNext => "다음 찾은 곳",
+            Action::SearchPrev => "앞 찾은 곳",
+            Action::SearchWordForward => "커서 낱말 찾기",
+            Action::SearchWordBackward => "커서 낱말 뒤로 찾기",
+            Action::SearchClear => "찾은 곳 칠하기 끄기",
+            Action::TurnNext => "다음 턴",
+            Action::TurnPrev => "앞 턴",
+            Action::MarkSet => "마크 두기",
+            Action::MarkJump => "마크로 (그 글자)",
+            Action::MarkJumpLine => "마크로 (그 줄)",
+            Action::EditorOpen => "에디터로 편집",
             Action::Motion(m) => m.label(),
             Action::TextObj(o) => o.label(),
             Action::Op(o) => o.label(),

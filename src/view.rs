@@ -6,6 +6,7 @@ use crate::keymap::Focus;
 use crate::model::{permission_text, question_fields, Ask, Item, PermissionItem, QuestionItem, Status, ToolItem};
 use crate::state::UiState;
 use crate::body::{BodyBuilder, FLASH};
+use crate::input::Mark;
 use crate::wrap::{str_width, wrap, wrap_joints, ScreenRow};
 use porchr_proto::{
     Decision, ElicitationAction, ElicitationProperty, PermissionOptionKind, PlanEntryStatus, SessionState, ToolCallStatus, ToolCallUpdate,
@@ -44,7 +45,10 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     };
     let inner_w = area.width.saturating_sub(2) as usize;
     let show_input = s.input_visible();
-    let (input_lines, (crow, ccol)) = s.input.layout_marked(inner_w.max(2));
+    // 찾은 곳 칠하기 (hlsearch, 치는 동안은 incsearch): 입력창 글은 짧아서 다 찾는다
+    let hl = s.hl_pattern();
+    let input_found = hl.as_ref().map(|p| crate::search::find_all(s.input.text(), p)).unwrap_or_default();
+    let (input_lines, (crow, ccol)) = s.input.layout_hl(inner_w.max(2), &input_found);
     // 입력창 줄 수: 머리줄 1줄과 테두리 2줄을 빼고 화면의 50%까지
     let input_rows_max = (full.height as usize * INPUT_AREA_MAX_PERCENT / 100).saturating_sub(3).max(1);
     let input_rows = input_lines.len().clamp(1, input_rows_max);
@@ -82,6 +86,10 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     }
     if s.footer {
         draw_footer(f, footer, s);
+    }
+    // 찾기 줄은 머리줄 자리에 (vim 명령줄 자리, LazyVim noice bottom_search). 터미널 커서도 여기로 (한글 조합 글자가 여기에 그려진다)
+    if s.cmdline.is_some() {
+        draw_cmdline(f, header, s);
     }
     // 떠 있는 창: 트리(좁을 때, 왼쪽) → which-key(아래 오른쪽) → 고르기·목록 창(가운데) → 확인 창 → 알림(위 오른쪽)
     if s.tree_visible() && s.tree_floating() {
@@ -569,14 +577,66 @@ fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
         spans.push(Span::raw("  "));
         spans.push(Span::styled("[코어와 연결 끊김]", Style::new().fg(Color::Red).add_modifier(Modifier::BOLD)));
     }
+    // 찾은 결과는 오른쪽 끝 (nvim의 `/글  W [1/12]`). 칠하기를 끄면 사라진다
+    let found = search_info(s);
+    let found_w: usize = found.iter().map(|sp| str_width(&sp.content)).sum();
     if let Some(t) = s.sessions.get(&s.session_id).and_then(|i| i.title.clone()) {
-        let used: usize = spans.iter().map(|sp| str_width(&sp.content)).sum();
+        let used: usize = spans.iter().map(|sp| str_width(&sp.content)).sum::<usize>() + found_w;
         let room = (area.width as usize).saturating_sub(used + 1).min(30);
         if room >= 6 {
             spans.insert(title_at, Span::styled(format!(" {}", truncate(&t, room)), dim()));
         }
     }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
+    if found_w > 0 && (found_w as u16) < area.width {
+        let rect = Rect { x: area.x + area.width - found_w as u16, width: found_w as u16, ..area };
+        f.render_widget(Paragraph::new(Line::from(found)), rect);
+    }
+}
+
+/// 머리줄 오른쪽의 찾은 결과: ` /글 W [3/12]` (돌았으면 W, nvim과 같다)
+fn search_info(s: &UiState) -> Vec<Span<'static>> {
+    let (Some(f), Some(l), true) = (s.found, &s.last_search, s.hl_on) else { return vec![] };
+    let prompt = if l.backward { '?' } else { '/' };
+    let mut v = vec![Span::raw("  "), Span::styled(format!("{prompt}{}", truncate(&l.pattern.display(), 24)), dim()), Span::raw(" ")];
+    if f.wrapped {
+        v.push(Span::styled("W ", Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD)));
+    }
+    v.push(Span::raw(format!("[{}/{}]", f.index, f.total)));
+    v
+}
+
+/// 찾기 줄 (`/글`, 머리줄 자리). 오른쪽은 치는 동안 찾은 결과
+fn draw_cmdline(f: &mut Frame, area: Rect, s: &UiState) {
+    let Some(cl) = &s.cmdline else { return };
+    let text = cl.input.text();
+    let right = match (cl.found, text.is_empty() || !s.search_opts.incsearch) {
+        (_, true) => String::new(),
+        (Some(x), _) => format!(" {}[{}/{}] ", if x.wrapped { "W " } else { "" }, x.index, x.total),
+        (None, _) => " [없음] ".into(),
+    };
+    let width = area.width as usize;
+    let room = width.saturating_sub(str_width(&right) + 2).max(1);
+    // 커서 앞 글이 칸을 넘으면 앞을 잘라 커서가 보이게 한다
+    let before = &text[..cl.input.cursor()];
+    let mut shown_from = 0;
+    while str_width(&text[shown_from..cl.input.cursor()]) >= room && shown_from < before.len() {
+        shown_from = crate::edit::next(text, shown_from);
+    }
+    let shown = truncate(&text[shown_from..], room);
+    let right_style = if cl.found.is_none() { Style::new().fg(Color::Red) } else { dim() };
+    let used = 1 + str_width(&shown);
+    let pad = width.saturating_sub(used + str_width(&right));
+    let line = Line::from(vec![
+        Span::styled(cl.prompt().to_string(), Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::raw(shown),
+        Span::raw(" ".repeat(pad)),
+        Span::styled(right, right_style),
+    ]);
+    f.render_widget(Clear, area);
+    f.render_widget(Paragraph::new(line), area);
+    let col = 1 + str_width(&text[shown_from..cl.input.cursor()]);
+    f.set_cursor_position(Position::new(area.x + (col as u16).min(area.width.saturating_sub(1)), area.y));
 }
 
 /// 문맥 사용량, 5시간·7일 사용률
@@ -633,11 +693,33 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize
     (out, ranges)
 }
 
+/// 본문 버퍼를 지금 대화 기록으로 다시 만든다 (찾기·마크가 접힌 블록을 펴고 바로 커서를 옮길 때, jump.rs). 그린 적이 없으면 하지 않는다
+pub fn rebuild_body(s: &mut UiState) {
+    if s.body_width > 0 {
+        let w = s.body_width;
+        let _ = transcript_rows(s, w);
+    }
+}
+
+/// 블록 하나의 본문 글 (펴진 모양). 찾기가 접힌 블록 안을 찾을 때 쓴다: 펴면 본문 버퍼에 이 글이 그대로 들어간다
+pub fn expanded_text(item: &Item, width: usize, cwd: &str) -> String {
+    let mut it = item.clone();
+    if it.collapsed() {
+        it.toggle();
+    }
+    let mut b = BodyBuilder::default();
+    for r in item_lines(&it, width, cwd) {
+        b.row(&r.content(), r.deco + 2, r.joint.as_deref(), 0);
+    }
+    b.into_text()
+}
+
 fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     let width = area.width.saturating_sub(2) as usize;
     let focused = s.focus == Focus::Transcript;
     let h = area.height as usize;
     s.body_height = h;
+    s.body_width = width.max(4);
     let (rows, ranges) = transcript_rows(s, width.max(4));
     if rows.is_empty() {
         let keys = format!("{}{}", s.hint(crate::keymap::Action::FocusNext, "입력창 ↔ 대화 창"), s.hint(crate::keymap::Action::KeymapList, "모든 키"));
@@ -668,6 +750,12 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     let visual = if focused { s.body.visual_range().map(|(a, b, line)| (a, if line { b + 1 } else { b })) } else { None };
     let flash = s.body.flash.filter(|(_, _, t)| t.elapsed() < FLASH).map(|(a, b, _)| (a, b));
     let flash_style = Style::new().bg(Color::Yellow).fg(Color::Black);
+    // 찾은 곳 (보이는 곳만 찾는다). 커서가 처음에 있는 것은 CurSearch
+    let found: Vec<(usize, usize)> = match (s.hl_pattern(), s.body.visible_range(s.scroll, h)) {
+        (Some(p), Some((a, b))) => crate::search::find_in(s.body.text(), a, b, &p),
+        _ => vec![],
+    };
+    let cur_found = if focused && cursor { found.iter().find(|(a, _)| *a == s.body.cursor()).copied() } else { None };
     let visible: Vec<Line> = rows
         .into_iter()
         .enumerate()
@@ -682,6 +770,12 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
             let mut spans = vec![gutter];
             spans.extend(row.line.spans);
             let mut line = Line::from(spans);
+            for &(a, b) in &found {
+                let style = if Some((a, b)) == cur_found { CUR_SEARCH } else { SEARCH };
+                if let Some(cols) = s.body.cols(ri, a, b) {
+                    line = paint(line, cols, style);
+                }
+            }
             for (range, style) in [(flash, flash_style), (visual, Style::new().add_modifier(Modifier::REVERSED))] {
                 if let Some(cols) = range.and_then(|(a, b)| s.body.cols(ri, a, b)) {
                     line = paint(line, cols, style);
@@ -944,6 +1038,11 @@ fn fit_hints(items: &[(u8, &str)], width: usize) -> String {
     items.iter().zip(chosen).filter(|(_, c)| *c).map(|((_, s), _)| *s).collect::<Vec<_>>().join(" · ")
 }
 
+/// 찾은 곳 (nvim `Search`): 노란 바탕
+const SEARCH: Style = Style::new().bg(Color::Yellow).fg(Color::Black);
+/// 커서가 있는 찾은 곳 (nvim `CurSearch`): 밝은 빨강 바탕
+const CUR_SEARCH: Style = Style::new().bg(Color::LightRed).fg(Color::Black);
+
 /// 입력창. 제목에 모드와 누르는 중인 키(vim showcmd: `d2`), visual로 고른 글은 뒤집어 칠한다
 fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::MarkedLine], (crow, ccol): (usize, usize), top: usize) {
     let focused = s.focus == Focus::Input;
@@ -956,7 +1055,21 @@ fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::Mar
         .iter()
         .skip(top)
         .take(visible_h)
-        .map(|l| Line::from(l.iter().map(|(t, m)| if *m { Span::styled(t.clone(), Style::new().add_modifier(Modifier::REVERSED)) } else { Span::raw(t.clone()) }).collect::<Vec<_>>()))
+        .map(|l| {
+            Line::from(
+                l.iter()
+                    .map(|(t, m)| {
+                        let style = match m {
+                            Mark::Visual => Style::new().add_modifier(Modifier::REVERSED),
+                            Mark::CurSearch if focused => CUR_SEARCH,
+                            Mark::Search | Mark::CurSearch => SEARCH,
+                            Mark::None => Style::new(),
+                        };
+                        Span::styled(t.clone(), style)
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
         .collect();
     f.render_widget(Paragraph::new(shown).block(Panel::bordered().title(title).border_style(border)), area);
     if focused {

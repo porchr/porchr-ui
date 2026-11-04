@@ -26,6 +26,8 @@ pub enum Flow {
     Quit,
     /// 코어가 없으면 띄우고 다시 붙는다
     Reconnect,
+    /// 입력창 글을 `$EDITOR`로 편집한다 (main.rs가 화면을 넘겨준다)
+    Editor,
 }
 
 pub struct App {
@@ -237,6 +239,7 @@ impl App {
         match e {
             Effect::Quit => return Flow::Quit,
             Effect::Reconnect => return Flow::Reconnect,
+            Effect::OpenEditor => return Flow::Editor,
             Effect::TmuxPane(dir) => {
                 tmux_select_pane(dir);
                 return Flow::Continue;
@@ -307,7 +310,7 @@ impl App {
                     self.state.notify(format!("세션을 바꾸지 못했다: {e:#}"));
                 }
             }
-            Effect::Quit | Effect::Reconnect | Effect::TmuxPane(_) | Effect::Copy(_) => unreachable!(),
+            Effect::Quit | Effect::Reconnect | Effect::OpenEditor | Effect::TmuxPane(_) | Effect::Copy(_) => unreachable!(),
         }
         Flow::Continue
     }

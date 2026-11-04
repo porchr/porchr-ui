@@ -53,6 +53,22 @@
 //!     새 동작 `block.yank`: 커서 블록의 원문을 복사한다 (에이전트 글·생각은 Markdown, 사용자 글은 보낸 글, 도구는 명령·diff·결과 전체, 계획은 항목)
 //!   - 복사한 글은 화면에 보이는 글에서 줄 앞 장식(블록 머리표, 인용·코드 막대, 감긴 줄 들여쓰기)을 빼고 감긴 줄은 이은 것이다. 목록 표시는 남긴다
 //!   - 묶이지 않은 화살표·Home·End·BS는 이동이다 (`builtin_keys = false`일 때. 입력창과 같다)
+//! - **찾기·턴 점프·마크·`$EDITOR`** (묶음 D-3, search.rs·jump.rs·editor.rs, `ui-overhaul.md` 15장):
+//!   - 찾기는 지금 창(대화 창의 글자 커서 모드, 입력창)의 글을 찾는다. 글자 그대로 찾는다 (정규식이 아니다).
+//!     `search.forward`·`search.backward`(`/` `?`: 머리줄 자리에 찾기 줄을 연다. 숫자 접두면 그 번째),
+//!     `search.next`·`search.prev`(`n` `N`: 마지막으로 찾은 것을 같은·반대 쪽으로), `search.word_forward`·`search.word_backward`
+//!     (`*` `#`: 커서 낱말을 낱말 통째로), `search.clear`(찾은 곳 칠하기 끄기, nvim `:noh`). 끝에서 돌았으면 머리줄에 `W [1/12]`.
+//!     대화 창에서는 접힌 블록(생각·도구)도 편 모양으로 찾고, 찾은 곳이 접힌 블록이면 편다 (vim `foldopen`)
+//!   - 찾기 줄은 porchr-ui가 받는다 (키맵을 보지 않는다): 글자, BS(빈 줄이면 그만), Ctrl+W·Ctrl+U, ←→ Home End, ↑↓·Ctrl+P/N 지난 찾기,
+//!     Enter 찾기(빈 글이면 마지막 것), Esc·Ctrl+C 그만(원래 자리로). 한글 자모를 영문 자리로 바꾸지 않는다
+//!   - 옵션 `porchr.opt.ignorecase`·`smartcase`(기본 false, nvim과 같다), `hlsearch`·`incsearch`·`wrapscan`(기본 true)
+//!   - `turn.next`·`turn.prev`(`]]` `[[`, 대화 창): 다음·앞 턴 처음(사용자 질문 블록). `turn.prev`는 턴 가운데면 그 턴 처음, 더 없으면 맨 위·맨 아래 줄
+//!   - **글자 하나를 더 받는 동작** `mark.set`(`m{a-z}`), `mark.jump`(`` `{a-z} ``: 그 글자로), `mark.jump_line`(`'{a-z}`: 그 줄 첫 글자로):
+//!     키 처리기가 다음 키 하나를 받는다 (Esc나 글자가 아닌 키는 그만두기, showcmd에 보인다, 한글 자모는 영문 자리로). 대화 창 글자 커서 모드에서만.
+//!     `''`·``` `` ```는 뛰기 전 자리 (뛰기 = `/ ? n N * #`, `gg` `G`, `block.next/prev`, `turn.*`, 마크로 가기). 마크로 가는 키를 누르고
+//!     `timeoutlen`이 지나면 which-key 창에 마크 목록. 마크는 세션마다, porchr-ui를 끄면 사라진다
+//!   - `editor.open`: 입력창 글을 `$VISUAL`·`$EDITOR`(없으면 nvim, vi)로 편집한다. 0으로 끝나면 입력창 글을 바꾼다 (실행 취소 한 번, 보내지 않는다)
+//!   - state 표: `search`(`{pattern, backward, index, total}`, 칠하기를 끄면 nil), `cmdline`(찾기 줄이 열렸나)
 //! - `porchr.action(name)`, `porchr.notify(msg)`, `porchr.state()`, `porchr.sessions()` (세션 목록, 읽기만, 만든 순서:
 //!   `{session_id, title, cwd, agent, state, waiting, created_ts, updated_ts, current}`)
 //! - 동작 이름 목록은 keymap.rs `Action::name`. API 2에서 더한 것: `keymap.list`, `notify.history`, `session.prev`,
@@ -96,6 +112,14 @@ pub struct ModeDef {
     pub cursor: CursorShape,
     /// visual 모드 (`visual = "char" | "line"`): 들어가면 입력창에서 고르기를 시작하고, 나가면 끝낸다
     pub visual: Option<VisualKind>,
+}
+
+/// 글자 하나를 기다리는 동작 (`m` 다음 `a`, vim의 `m{a-z}` `'{a-z}`)
+#[derive(Debug, Clone)]
+struct CharWait {
+    action: Action,
+    /// 누른 키 (showcmd)
+    keys: String,
 }
 
 /// 연산자 뒤 이동을 기다리는 중 (nvim operator-pending)
@@ -179,6 +203,10 @@ pub struct PluginHost {
     call_count: Option<usize>,
     /// 연산자 뒤 이동을 기다리는 중 (`d` 다음)
     op: Option<PendingOp>,
+    /// 글자 하나를 기다리는 중 (`m` 다음)
+    char_wait: Option<CharWait>,
+    /// 찾기 옵션 (`porchr.opt.ignorecase` 등)
+    search_opts: crate::search::Opts,
     /// 지금 실행하는 묶음의 키 (연산자 대기의 showcmd)
     binding_keys: String,
     /// visual 모드에 들어오기 전 모드 (visual에서 연산자를 쓰고 돌아갈 곳)
@@ -225,6 +253,15 @@ impl PluginHost {
         let tree_width = opt.get::<Option<u16>>("tree_width").ok().flatten().unwrap_or(crate::tree::DEFAULT_WIDTH).clamp(16, 80);
         let tree_open: bool = opt.get("tree_open").unwrap_or(false);
         let clipboard = opt.get::<Option<String>>("clipboard").ok().flatten().is_some_and(|c| c.split(',').any(|x| x.trim() == "unnamedplus"));
+        let d = crate::search::Opts::default();
+        let flag = |k: &str, def: bool| opt.get::<Option<bool>>(k).ok().flatten().unwrap_or(def);
+        let search_opts = crate::search::Opts {
+            ignorecase: flag("ignorecase", d.ignorecase),
+            smartcase: flag("smartcase", d.smartcase),
+            hlsearch: flag("hlsearch", d.hlsearch),
+            incsearch: flag("incsearch", d.incsearch),
+            wrapscan: flag("wrapscan", d.wrapscan),
+        };
         // 읽는 동안 mode.set을 불렀으면 그것이 첫 모드, 아니면 처음 정의한 모드
         let start = cmds
             .borrow_mut()
@@ -248,6 +285,8 @@ impl PluginHost {
             count: None,
             call_count: None,
             op: None,
+            char_wait: None,
+            search_opts,
             binding_keys: String::new(),
             visual_return: None,
             clipboard,
@@ -263,6 +302,7 @@ impl PluginHost {
     pub fn start(&mut self, st: &mut UiState) {
         st.footer = self.hintline;
         st.clipboard = self.clipboard;
+        st.search_opts = self.search_opts;
         st.tree.width = self.tree_width;
         if !self.started {
             // 세션을 바꿀 때마다 다시 열지 않는다 (트리는 세션을 바꿔도 그대로 간다)
@@ -346,10 +386,16 @@ impl PluginHost {
         self.pending_since.map(|t| t + self.timeoutlen)
     }
 
-    /// 시간이 됐으면 which-key 창을 띄운다
+    /// 시간이 됐으면 which-key 창을 띄운다. 마크 글자를 기다리면(`'` `` ` ``) 마크 목록 (LazyVim which-key의 marks).
+    /// 띄울 것이 없어도(다음 키가 모두 숨긴 것) 한 번만 본다
     pub fn on_deadline(&mut self, st: &mut UiState) {
         if self.deadline(st).is_some_and(|d| Instant::now() >= d) {
-            st.which_key = self.which_key(st.focus);
+            st.which_key = match &self.char_wait {
+                Some(w) if w.action != Action::MarkSet => st.marks_which_key(&w.keys),
+                Some(_) => None,
+                None => self.which_key(st.focus),
+            };
+            self.pending_since = None;
         }
     }
 
@@ -393,6 +439,7 @@ impl PluginHost {
     /// 기다리던 앞 키와 숫자 접두를 버린다 (기다리는 연산자는 남는다)
     fn clear_pending(&mut self, st: &mut UiState) {
         self.count = None;
+        self.char_wait = None;
         self.pending_keys.clear();
         self.pending_since = None;
         st.which_key = None;
@@ -404,6 +451,9 @@ impl PluginHost {
         let mut s = self.op.as_ref().map(|o| o.keys.clone()).unwrap_or_default();
         if let Some(c) = self.count {
             s.push_str(&c.to_string());
+        }
+        if let Some(w) = &self.char_wait {
+            s.push_str(&w.keys);
         }
         // leader 묶음은 which-key 창이 보여 준다
         if self.pending_keys.first().is_some_and(|k| *k != self.leader) {
@@ -530,6 +580,16 @@ impl PluginHost {
         let mut tok = key_token(key);
         if self.hangul_keys && !mode.input {
             tok = hangul_to_qwerty(&tok);
+        }
+        // 글자 하나를 기다리는 중 (`m` 다음): 글자면 그 동작, Esc나 다른 키는 그만두기
+        if let Some(w) = self.char_wait.take() {
+            self.pending_since = None;
+            st.which_key = None;
+            let mut chars = tok.chars();
+            if let (Some(c), None) = (chars.next(), chars.next()) {
+                st.mark_char(w.action, c);
+            }
+            return vec![];
         }
         // 숫자 접두 (vim count): 입력을 받지 않는 모드에서, 앞 키를 기다리지 않을 때. 0은 세기 시작한 뒤에만 숫자다.
         // 플러그인이 그 숫자를 이 창·모드에 묶었으면 묶은 쪽이 먼저다
@@ -683,6 +743,16 @@ impl PluginHost {
             st.list = Some(self.window_help(st));
             return vec![];
         }
+        // 글자 하나를 더 받는 동작 (마크): 다음 키를 기다린다. 마크로 가기는 기다리면 마크 목록. 마크는 대화 창만 되지만
+        // 입력창에서도 글자를 먹는다 (vim처럼 `ma`의 a가 INSERT로 가지 않게)
+        if a.takes_char() {
+            if matches!(st.focus, Focus::Transcript | Focus::Input) {
+                let keys = if keys.is_empty() { a.name().to_string() } else { keys };
+                self.char_wait = Some(CharWait { action: a, keys });
+                self.pending_since = Some(Instant::now());
+            }
+            return vec![];
+        }
         // 연산자를 쓸 수 있는 곳: 입력창, 대화 창의 복사(y. 본문은 읽기 전용)
         let op_here = |op: Operator| st.focus == Focus::Input || (st.focus == Focus::Transcript && op == Operator::Yank);
         if let Action::Op(op) = a {
@@ -787,6 +857,14 @@ impl PluginHost {
                 VisualKind::Line => "line",
             }),
             "operator": self.op.as_ref().map(|o| o.op.name()),
+            // 마지막으로 찾은 것 (칠하기를 끄면 nil): 보이는 글(`*`이면 \<낱말\>), 뒤로 찾았나, 몇 번째·모두 몇 개 (마지막 찾기 결과)
+            "search": st.last_search.as_ref().filter(|_| st.hl_on).map(|l| json!({
+                "pattern": l.pattern.display(),
+                "backward": l.backward,
+                "index": st.found.map(|f| f.index),
+                "total": st.found.map(|f| f.total),
+            })),
+            "cmdline": st.cmdline.is_some(),
             "compat": st.compat.as_ref().map(|c| c.message.clone()),
         });
         // porchr.sessions(): 세션 목록 (읽기만, 만든 순서). P3 패널 API에서도 같은 이름으로 쓴다 (ADR-0016)
@@ -889,6 +967,12 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("tree_width", crate::tree::DEFAULT_WIDTH)?;
     opt.set("tree_open", false)?;
     opt.set("clipboard", "")?;
+    let d = crate::search::Opts::default();
+    opt.set("ignorecase", d.ignorecase)?;
+    opt.set("smartcase", d.smartcase)?;
+    opt.set("hlsearch", d.hlsearch)?;
+    opt.set("incsearch", d.incsearch)?;
+    opt.set("wrapscan", d.wrapscan)?;
     porchr.set("opt", opt)?;
 
     let mode = lua.create_table()?;
@@ -1525,6 +1609,167 @@ mod tests {
         let head = |t: &str| t.chars().take(12).collect::<String>();
         assert_eq!(head(&at(&st)), head(&before), "글이 늘어도 같은 글자에 남는다");
         assert!(before.starts_with("문단은"), "{before}");
+    }
+
+    /// 찾기·턴 점프·마크·$EDITOR (묶음 D-3): / ? n N * #, 접힌 블록 펴기, 찾기 줄, ]] [[, m ' ` '', Ctrl+G
+    #[test]
+    fn nvim_search_turns_and_marks() {
+        use crate::model::{Item, ToolItem};
+        let mut h = nvim();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        let agent = |t: &str| Item::Agent { text: t.into(), message_id: None, open: false };
+        let user = |t: &str| Item::User { text: t.into(), message_id: None };
+        let end = || Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false };
+        st.transcript.items = vec![
+            user("첫 질문 alpha"),
+            agent("답 하나 Alpha beta"),
+            Item::Tool(ToolItem {
+                id: "t1".into(),
+                title: "Bash".into(),
+                name: Some("Bash".into()),
+                kind: None,
+                status: porchr_proto::ToolCallStatus::Completed,
+                raw_input: Some(json!({"command": "grep needle"})),
+                diffs: vec![],
+                output: Some("found needle here".into()),
+                collapsed: true,
+            }),
+            end(),
+            user("둘째 질문"),
+            agent("alpha again"),
+            end(),
+        ];
+        h.start(&mut st);
+        crate::view::screen(&mut st, 60, 30);
+        let at = |st: &UiState| st.body.text()[st.body.cursor()..].to_string();
+        let item = |st: &UiState| st.body.item_of(st.body.cursor());
+        press(&mut h, &mut st, "<C-k>");
+        let bottom = st.body.cursor();
+        assert_eq!(item(&st), 6, "들어가면 맨 아래 줄");
+        // 치는 동안 따라간다 (smartcase: 소문자만이라 Alpha도). Esc는 원래 자리로
+        press(&mut h, &mut st, "/alp");
+        assert!(st.cmdline.is_some());
+        assert_eq!((item(&st), at(&st).starts_with("alpha")), (0, true), "끝에서 처음으로 돌아 첫 alpha");
+        let scr = crate::view::screen(&mut st, 60, 30);
+        assert!(scr.contains("/alp") && scr.contains("W [1/3]"), "찾기 줄은 머리줄 자리, 오른쪽에 결과\n{scr}");
+        assert_eq!(st.shown_cursor(), CursorShape::Bar);
+        press(&mut h, &mut st, "<Esc>");
+        assert_eq!((st.cmdline.is_none(), st.body.cursor(), st.hl_on), (true, bottom, false), "Esc는 원래 자리로, 칠하기도 그대로");
+        // Enter로 찾고 n N, 머리줄 오른쪽에 결과
+        press(&mut h, &mut st, "/alpha<CR>");
+        assert_eq!((item(&st), st.found.map(|f| (f.index, f.total, f.wrapped))), (0, Some((1, 3, true))));
+        let scr = crate::view::screen(&mut st, 60, 30);
+        assert!(scr.contains("/alpha W [1/3]"), "{scr}");
+        press(&mut h, &mut st, "n");
+        assert!(item(&st) == 1 && at(&st).starts_with("Alpha"), "대소문자를 가리지 않는다");
+        press(&mut h, &mut st, "n");
+        assert_eq!(item(&st), 5);
+        press(&mut h, &mut st, "N");
+        assert_eq!(item(&st), 1);
+        press(&mut h, &mut st, "2n");
+        assert_eq!((item(&st), st.found.map(|f| f.wrapped)), (0, Some(true)), "숫자 접두, 끝에서 돌았다");
+        // 접힌 도구 블록 안도 찾고, 찾으면 편다
+        assert!(st.transcript.items[2].collapsed());
+        press(&mut h, &mut st, "/needle<CR>");
+        assert!(!st.transcript.items[2].collapsed(), "찾은 곳이 접힌 블록이면 편다");
+        assert!(at(&st).starts_with("needle\n"), "펼친 명령 줄의 needle: {}", at(&st));
+        let scr = crate::view::screen(&mut st, 60, 30);
+        assert!(scr.contains("$ grep needle") && scr.contains("found needle here"), "{scr}");
+        // 칠하기: 커서가 있는 찾은 곳은 CurSearch, 나머지는 Search
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 30)).unwrap();
+        t.draw(|f| crate::view::draw(f, &mut st)).unwrap();
+        let buf = t.backend().buffer().clone();
+        let bgs: Vec<ratatui::style::Color> = buf.content().iter().filter(|c| c.symbol() == "n" && c.bg != ratatui::style::Color::Reset).map(|c| c.bg).collect();
+        assert!(bgs.contains(&ratatui::style::Color::LightRed) && bgs.contains(&ratatui::style::Color::Yellow), "{bgs:?}");
+        // 치는 동안 편 블록은 그만두면 다시 접는다
+        st.transcript.items[2].toggle();
+        crate::view::screen(&mut st, 60, 30);
+        press(&mut h, &mut st, "gg/here");
+        assert!(!st.transcript.items[2].collapsed());
+        press(&mut h, &mut st, "<Esc>");
+        assert!(st.transcript.items[2].collapsed(), "그만두면 다시 접는다");
+        // normal Esc는 칠하기 끄기 (LazyVim :noh), n은 다시 켠다
+        assert!(st.hl_on);
+        press(&mut h, &mut st, "<Esc>");
+        assert!(!st.hl_on && st.found.is_none());
+        assert!(!crate::view::screen(&mut st, 60, 30).contains("[1/"), "칠하기를 끄면 결과도 사라진다");
+        // * #: 커서 낱말 통째로 (첫 질문의 alpha에서)
+        press(&mut h, &mut st, "gg$*");
+        assert!(item(&st) == 1 && at(&st).starts_with("Alpha"), "*: {}", at(&st));
+        assert_eq!(st.last_search.as_ref().map(|l| l.pattern.display()), Some("\\<alpha\\>".into()));
+        press(&mut h, &mut st, "#");
+        assert_eq!(item(&st), 0);
+        // 못 찾으면 알린다
+        press(&mut h, &mut st, "/없는글<CR>");
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("못 찾았다: 없는글")), "찾기 줄은 한글을 그대로 받는다");
+        // 지난 찾기: ↑
+        press(&mut h, &mut st, "/");
+        st.cmdline_key(&KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(st.cmdline.as_ref().map(|c| c.input.text().to_string()), Some("없는글".into()));
+        st.cmdline_key(&KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(st.cmdline.as_ref().map(|c| c.input.text().to_string()), Some("Alpha".into()), "#의 낱말도 지난 찾기에");
+        press(&mut h, &mut st, "<Esc>");
+        // 턴 점프: [[ 는 턴 가운데면 그 턴 처음, 더 없으면 맨 위. ]] 더 없으면 맨 아래
+        press(&mut h, &mut st, "G[[");
+        assert!(item(&st) == 4 && at(&st).starts_with("둘째 질문"));
+        press(&mut h, &mut st, "[[");
+        assert_eq!((item(&st), st.body.cursor()), (0, 0));
+        press(&mut h, &mut st, "]]");
+        assert_eq!(item(&st), 4);
+        press(&mut h, &mut st, "]]");
+        assert_eq!(st.body.row_of(st.body.cursor()) + 1, st.body.rows.len(), "더 없으면 맨 아래 줄");
+        press(&mut h, &mut st, "2[[");
+        assert_eq!(item(&st), 0, "숫자 접두");
+        // 마크: ma 두고 'a 가기, '' 뛰기 전 자리
+        press(&mut h, &mut st, "wma");
+        let a = st.body.cursor();
+        press(&mut h, &mut st, "G");
+        let g = st.body.cursor();
+        press(&mut h, &mut st, "`a");
+        assert_eq!(st.body.cursor(), a, "`a는 그 글자로");
+        press(&mut h, &mut st, "``");
+        assert_eq!(st.body.cursor(), g, "``는 뛰기 전 자리 그 글자 (G 뒤)");
+        press(&mut h, &mut st, "''");
+        assert_eq!(st.body.cursor(), 0, "''는 뛰기 전 자리의 줄 첫 글자 (`a 자리의 줄)");
+        press(&mut h, &mut st, "G'a");
+        assert_eq!(st.body.cursor(), 0, "'a는 그 줄 첫 글자로");
+        assert_eq!(st.showcmd, None);
+        press(&mut h, &mut st, "'");
+        assert_eq!(st.showcmd.as_deref(), Some("'"), "글자를 기다리는 동안 showcmd");
+        let wk = st.marks_which_key("'").unwrap();
+        assert_eq!(wk.entries.iter().map(|e| e.key.as_str()).collect::<Vec<_>>(), vec!["'", "a"], "which-key 마크 목록");
+        assert!(wk.entries[1].label.contains("첫 질문"), "{:?}", wk.entries);
+        press(&mut h, &mut st, "z");
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("마크 z가 없다")));
+        // 한글 상태: ㅡㅁ = ma, 글이 흘러 들어와도 마크는 같은 글자
+        press(&mut h, &mut st, "]]ㅡㅁ");
+        assert!(at(&st).starts_with("둘째 질문"));
+        if let Item::Agent { text, .. } = &mut st.transcript.items[1] {
+            text.push_str("\n\n더 흘러 들어온 글");
+        }
+        st.transcript.items.push(user("새 질문"));
+        crate::view::screen(&mut st, 60, 30);
+        press(&mut h, &mut st, "gg`a");
+        assert!(at(&st).starts_with("둘째 질문"), "앞 블록이 길어지고 블록이 늘어도 같은 글자: {}", at(&st));
+        // 입력창: / 찾기, n, 칠하기
+        press(&mut h, &mut st, "<C-j>ifoo bar foo<Esc>0");
+        press(&mut h, &mut st, "/foo<CR>");
+        assert_eq!(st.input.cursor(), 8, "입력창 글을 찾는다");
+        press(&mut h, &mut st, "n");
+        assert_eq!(st.input.cursor(), 0);
+        // 입력창·대화 창 밖(트리)에서는 아무것도 안 한다. 마크는 대화 창만
+        press(&mut h, &mut st, "ma");
+        assert_eq!((st.input.text(), st.mode_label.as_deref()), ("foo bar foo", Some("NORMAL")), "입력창에서 ma의 a는 INSERT가 아니다");
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("대화 창에서만")));
+        // Ctrl+G: $EDITOR. 돌아오면 글을 바꾼다 (실행 취소 한 번)
+        assert_eq!(press(&mut h, &mut st, "<C-g>"), vec![Effect::OpenEditor]);
+        st.set_input_from_editor("고친 글".into());
+        assert_eq!((st.input.text(), st.focus), ("고친 글", Focus::Input));
+        press(&mut h, &mut st, "u");
+        assert_eq!(st.input.text(), "foo bar foo");
+        press(&mut h, &mut st, "<C-k><C-g>");
+        st.set_input_from_editor("대화 창에서".into());
+        assert_eq!((st.input.text(), st.focus), ("대화 창에서", Focus::Input), "대화 창에서 열어도 입력창으로 간다");
     }
 
     #[test]

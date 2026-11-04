@@ -399,6 +399,11 @@ fn class(c: char, big: bool) -> u8 {
     }
 }
 
+/// 낱말 갈래 (찾기 `*` `#`의 낱말 경계, search.rs): 0 공백, 1 기호, 2 영문·숫자·`_`, 3 한글, 4 한자·가나
+pub fn word_class(c: char) -> u8 {
+    class(c, false)
+}
+
 fn class_at(t: &str, p: usize, big: bool) -> u8 {
     char_at(t, p).map(|c| class(c, big)).unwrap_or(0)
 }

@@ -52,6 +52,11 @@ impl BodyBuilder {
         self.text.push_str(content);
         self.rows.push(BodyRow { start, end: self.text.len(), deco, item });
     }
+
+    /// 만든 글 (블록 하나만 넣었으면 그 블록의 글: 찾기가 접힌 블록을 편 모양으로 찾을 때, view.rs `expanded_text`)
+    pub fn into_text(self) -> String {
+        self.text
+    }
 }
 
 #[derive(Debug, Default)]
@@ -96,6 +101,36 @@ impl Body {
         let s = *self.item_start.get(i)?;
         let e = self.item_start.get(i + 1).map(|n| n - 2).unwrap_or(self.text().len());
         Some((s, e.max(s)))
+    }
+
+    /// 블록 i의 글이 시작하는 곳
+    pub fn item_start(&self, i: usize) -> Option<usize> {
+        self.item_start.get(i).copied()
+    }
+
+    /// 커서를 p로 (찾기·마크로 뛸 때). normal 커서로 맞추고 `j` `k`의 열은 잊는다
+    pub fn jump_to(&mut self, p: usize) {
+        let p = edit::clamp_normal(self.text(), p.min(self.text().len()));
+        self.buf.set_cursor(p);
+        self.want = None;
+        self.pending_item = None;
+    }
+
+    /// 위치 → (블록, 블록 안 위치). 마크와 찾기의 시작 자리 (글이 흘러 들어오거나 접고 펴도 같은 글자)
+    pub fn anchor_of(&self, p: usize) -> (usize, usize) {
+        self.anchor(p)
+    }
+
+    /// (블록, 블록 안 위치) → 지금 글의 위치 (블록이 줄었으면 그 블록 끝으로)
+    pub fn pos_of(&self, a: (usize, usize)) -> usize {
+        Self::resolve(&self.item_start, self.text(), a)
+    }
+
+    /// 화면 줄 `[top, top + h)`가 덮는 글 `[s, e)` (찾은 곳 칠하기는 보이는 곳만 찾는다)
+    pub fn visible_range(&self, top: usize, h: usize) -> Option<(usize, usize)> {
+        let first = self.rows.get(top)?;
+        let last = self.rows.get((top + h).min(self.rows.len()).saturating_sub(1))?;
+        Some((first.start, last.end))
     }
 
     /// p의 화면 열 (장식 포함)

@@ -172,6 +172,11 @@ pub fn permission_text(p: &PendingPermission) -> Option<String> {
 }
 
 impl Item {
+    /// 접힌 블록인가 (생각·도구는 처음에 접혀 있다)
+    pub fn collapsed(&self) -> bool {
+        matches!(self, Item::Thought { collapsed: true, .. } | Item::Tool(ToolItem { collapsed: true, .. }))
+    }
+
     /// 접고 펼 수 있는 블록이면 바꾸고 true
     pub fn toggle(&mut self) -> bool {
         match self {

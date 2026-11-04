@@ -44,9 +44,10 @@ P0 UI를 파일마다 읽고 고쳐서 옮겼다. 이벤트는 새 공개 프로
   - 트리 코드는 `src/tree.rs` 한 파일이다. 받는 것은 세션 목록, 내놓는 것은 동작 결과와 그릴 줄뿐이다. P3에 패널 API로 Lua 플러그인(따로 저장소)으로 옮긴다 (ADR-0016)
   - 내장 키맵: Ctrl+T 열기/닫기, 트리에서 ↑↓ Home End Enter Del, Esc 입력창 (여러 개 고르기는 플러그인 키맵으로)
   - 묶음 C 뒤 더함 (사용자 요청, 2026-11-03): **숫자 접두**(vim count, `3j`·`2}`·`5G`, 키 처리기가 센다), `tree.prev_folder`·`tree.next_folder`(폴더 단위 이동), `keymap.window`(지금 창 전용 키 도움말), 키맵 옵션 `hidden`(which-key와 도움말에서 뺀다). 턴이 도는 세션을 지우면 코어가 먼저 턴을 멈춘다 (실제 claude로 4.2초 → 0.9초)
-- **vim 편집 (단계 4 묶음 D, 2026-11-04, ADR-0016, `../porchr-meta/docs/ui-overhaul.md` 13·14장):** 엔진은 여기(Rust)에 있고 키는 플러그인이 묶는다. 글을 받지 않는 플러그인 모드(normal·visual)에서만 쓴다
+- **vim 편집 (단계 4 묶음 D, 2026-11-04, ADR-0016, `../porchr-meta/docs/ui-overhaul.md` 13·14·15장):** 엔진은 여기(Rust)에 있고 키는 플러그인이 묶는다. 글을 받지 않는 플러그인 모드(normal·visual)에서만 쓴다
   - **입력창 (D-1):** 이동 `motion.*`, 연산자 `op.delete/change/yank` + 이동·텍스트 객체(연산자 대기, 숫자 접두 곱하기), 붙이기·실행 취소·visual, 시스템 클립보드(`porchr.opt.clipboard = "unnamedplus"`: 이 컴퓨터면 pbcopy·pbpaste, SSH면 OSC 52). 코드: `src/edit.rs`(순수 함수), `src/input.rs`, `src/clipboard.rs`
   - **본문 읽기 전용 버퍼 (D-2):** 대화 창에 글자 커서. 글은 화면에 보이는 글에서 줄 앞 장식(블록 머리표, 인용·코드 막대, 감긴 줄 들여쓰기)을 빼고 화면 폭 때문에 감긴 줄을 다시 이은 것이라, 문단을 `yy`로 복사하면 한 줄로 들어간다 (목록 표시는 남긴다). 이동·고르기·`y`만 먹고 글은 못 고친다. `j` `k`는 화면 줄 단위. 커서는 (블록, 블록 안 위치)로 기억해서 스트리밍·접기·폭 바뀜에도 같은 글자에 있고, 맨 아래 줄이면 새 글을 따라간다. 처음 들어가면 맨 아래 줄. `block.next/prev`는 블록 처음으로, `block.yank`는 블록 원문(Markdown) 복사. 복사한 곳은 300ms 노랗다. 내장 키맵은 전처럼 블록 단위. 코드: `src/body.rs`, 줄마다 장식 폭·감긴 정보는 `src/wrap.rs` `ScreenRow`
+  - **찾기·턴 점프·마크·`$EDITOR` (D-3):** `search.*`(`/` `?` `n` `N` `*` `#`, 지금 창의 글을 글자 그대로 찾는다. 찾기 줄은 머리줄 자리, 치는 동안 따라가고 찾은 곳을 칠한다, 대화 창에서는 접힌 블록도 찾아서 편다, 옵션 `ignorecase`·`smartcase`·`hlsearch`·`incsearch`·`wrapscan`), `turn.next/prev`(앞·다음 사용자 질문 블록), `mark.*`(키 처리기가 글자 하나를 더 받는다. a~z와 뛰기 전 자리 `'`, (블록, 블록 안 위치)로 기억, 세션마다), `editor.open`(입력창 글을 `$VISUAL`·`$EDITOR`로. 화면과 키 읽기를 넘겨주고 그동안 코어 알림은 계속 받는다). 코드: `src/search.rs`(찾기 엔진·찾기 줄), `src/jump.rs`, `src/editor.rs`, 화면 넘기기는 `src/main.rs` `external_editor`
 - **기본 키 (내장 키맵):** Enter 보내기, Alt·Shift+Enter 줄바꿈, Tab 영역, Ctrl+C 입력 지우기, Ctrl+X 턴 멈추기, Ctrl+O 세션 고르기, Ctrl+T 세션 트리, Ctrl+G 답 대기 세션으로, Ctrl+N 새 세션, Ctrl+R 코어 다시 붙기, Ctrl+Q 나가기. 사용자 tmux가 prefix 없이 잡는 키(Ctrl+h/j/k/l, Ctrl+\\, Ctrl+Shift+h/l/c)는 쓰지 않는다. 플러그인이 없거나 고장 났을 때 쓰는 모드 없는 최소판이다 (ADR-0016)
 
 ## 하지 않는 것

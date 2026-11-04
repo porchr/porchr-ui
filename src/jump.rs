@@ -1,0 +1,507 @@
+//! 찾기·턴 점프·마크 (묶음 D-3, 단계 4 F7ⓐ·F8, `ui-overhaul.md` 15장). 찾기는 지금 창(대화 창·입력창)의 글에서,
+//! 턴 점프와 마크는 대화 창(본문 버퍼, body.rs)에서만 한다.
+//!
+//! - 대화 창에서는 **접힌 블록(생각·도구)도 편 모양으로 찾는다.** 찾은 곳이 접힌 블록이면 편다 (vim `foldopen`의 search).
+//!   펼친 도구 결과의 `… (N줄 더)` 뒤는 화면에 없어서 못 찾는다
+//! - 치는 동안(incsearch) 커서가 찾은 곳으로 따라가고, 그 때문에 편 블록은 다른 곳으로 가거나 그만두면 다시 접는다
+//! - 뛰기(vim jump): `/ ? n N * #`, `gg` `G`, `{ }`, `[[ ]]`, 마크로 가기. 뛰기 전 자리는 마크 `'`(`''`로 돌아간다)
+//! - 마크는 (블록, 블록 안 위치)로 기억해서 글이 흘러 들어오거나 접고 펴도 같은 글자에 있다. 세션마다 따로,
+//!   porchr-ui를 끄면 사라진다
+
+use crate::edit::{self, Motion};
+use crate::keymap::{Action, Focus};
+use crate::model::Item;
+use crate::overlay::{WhichEntry, WhichKey};
+use crate::search::{self, Cmdline, Found, LastSearch, Origin, Pattern};
+use crate::state::{Effect, UiState};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::collections::BTreeMap;
+
+/// 대화 창의 마크 하나
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BodyMark {
+    pub item: usize,
+    pub off: usize,
+    /// 둘 때 그 블록이 펴져 있었다 (접힌 뒤에 가면 다시 편다)
+    pub open: bool,
+}
+
+/// 한 세션의 마크: a~z와 뛰기 전 자리(`'`)
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Marks {
+    pub letters: BTreeMap<char, BodyMark>,
+    pub context: Option<BodyMark>,
+}
+
+/// 찾지 못한 까닭
+enum Miss {
+    /// 찾은 곳이 하나도 없다
+    None,
+    /// `wrapscan`이 꺼져 있어 끝(처음)에서 멈췄다
+    Edge,
+}
+
+impl UiState {
+    /// 찾기를 할 수 있는 창이면 지금 자리 (대화 창은 글자 커서 모드일 때만)
+    fn search_origin(&self) -> Option<Origin> {
+        match self.focus {
+            Focus::Transcript if self.body_cursor() && !self.body.is_empty() => {
+                Some(Origin::Transcript { anchor: self.body.anchor_of(self.body.cursor()), scroll: self.scroll })
+            }
+            Focus::Input => Some(Origin::Input { cursor: self.input.cursor(), top: self.input_top }),
+            _ => None,
+        }
+    }
+
+    fn restore_origin(&mut self, o: Origin) {
+        match o {
+            Origin::Transcript { anchor, scroll } => {
+                let p = self.body.pos_of(anchor);
+                self.body.jump_to(p);
+                self.scroll = scroll;
+                self.sync_selected();
+            }
+            Origin::Input { cursor, top } => {
+                self.input.set_cursor(cursor);
+                self.input_top = top;
+            }
+        }
+    }
+
+    /// 대화 창에서 찾은 곳들: (블록, 블록 안 처음, 끝), 앞에서부터. 접힌 블록은 편 모양으로 찾는다
+    fn transcript_matches(&self, p: &Pattern) -> Vec<(usize, usize, usize)> {
+        let w = self.body_width.max(4);
+        let mut out = vec![];
+        for (i, item) in self.transcript.items.iter().enumerate() {
+            let owned;
+            let text: &str = match (item.collapsed(), self.body.item_range(i)) {
+                (false, Some((s, e))) => &self.body.text()[s..e],
+                _ => {
+                    owned = crate::view::expanded_text(item, w, &self.cwd);
+                    &owned
+                }
+            };
+            out.extend(search::find_all(text, p).into_iter().map(|(s, e)| (i, s, e)));
+        }
+        out
+    }
+
+    /// 블록 안 위치로 커서를 옮긴다. 접힌 블록이면 펴고 본문을 다시 만든다. 편 블록을 돌려준다
+    fn goto_in_item(&mut self, item: usize, off: usize, open: bool) -> Option<usize> {
+        let mut opened = None;
+        if open && self.transcript.items.get(item).is_some_and(Item::collapsed) {
+            self.transcript.items[item].toggle();
+            crate::view::rebuild_body(self);
+            opened = Some(item);
+        }
+        let p = self.body.pos_of((item, off));
+        self.body.jump_to(p);
+        self.sync_selected();
+        opened
+    }
+
+    /// 펴 두었던 블록을 다시 접는다
+    fn refold(&mut self, item: usize) {
+        if let Some(it) = self.transcript.items.get_mut(item) {
+            if !it.collapsed() && it.toggle() {
+                crate::view::rebuild_body(self);
+            }
+        }
+    }
+
+    /// count번째 찾은 곳으로 (`from`이 없으면 지금 커서에서). (결과, 편 블록)
+    fn search_go(&mut self, p: &Pattern, forward: bool, count: usize, from: Option<Origin>) -> Result<(Found, Option<usize>), Miss> {
+        let wrap = self.search_opts.wrapscan;
+        let from = from.or_else(|| self.search_origin()).ok_or(Miss::None)?;
+        match from {
+            Origin::Transcript { anchor, .. } => {
+                let ms = self.transcript_matches(p);
+                let keys: Vec<(usize, usize)> = ms.iter().map(|m| (m.0, m.1)).collect();
+                let (i, wrapped) = step(&keys, anchor, forward, wrap, count)?;
+                let opened = self.goto_in_item(ms[i].0, ms[i].1, true);
+                Ok((Found { index: i + 1, total: keys.len(), wrapped }, opened))
+            }
+            Origin::Input { cursor, .. } => {
+                let keys: Vec<usize> = search::find_all(self.input.text(), p).into_iter().map(|(s, _)| s).collect();
+                let (i, wrapped) = step(&keys, cursor, forward, wrap, count)?;
+                self.input.set_cursor(keys[i]);
+                if self.vi_normal {
+                    self.input.clamp_normal();
+                }
+                Ok((Found { index: i + 1, total: keys.len(), wrapped }, None))
+            }
+        }
+    }
+
+    /// 찾은 곳으로 뛴다: 뛰기 전 자리를 기억하고(대화 창), 못 찾으면 알린다
+    fn search_jump(&mut self, p: &Pattern, forward: bool, count: Option<usize>, from: Option<Origin>) {
+        let here = (self.focus == Focus::Transcript && self.body_cursor() && !self.body.is_empty()).then(|| self.mark_here());
+        match self.search_go(p, forward, count.unwrap_or(1).max(1), from) {
+            Ok((f, _)) => {
+                self.found = Some(f);
+                if let Some(m) = here {
+                    self.marks.context = Some(m);
+                }
+            }
+            Err(miss) => {
+                self.found = None;
+                let msg = match (miss, forward) {
+                    (Miss::None, _) => format!("못 찾았다: {}", p.display()),
+                    (Miss::Edge, true) => format!("끝까지 찾았다 (wrapscan이 꺼져 처음으로 돌지 않는다): {}", p.display()),
+                    (Miss::Edge, false) => format!("처음까지 찾았다 (wrapscan이 꺼져 끝으로 돌지 않는다): {}", p.display()),
+                };
+                self.notify(msg);
+            }
+        }
+    }
+
+    /// `/` `?`: 찾기 줄(머리줄 자리)을 연다
+    pub(crate) fn search_open(&mut self, backward: bool, count: Option<usize>) {
+        if let Some(o) = self.search_origin() {
+            self.cmdline = Some(Cmdline::new(backward, o, count));
+            self.which_key = None;
+        }
+    }
+
+    /// `n` `N`: 마지막으로 찾은 것을 같은 쪽(`n`)·반대쪽(`N`)으로
+    pub(crate) fn search_repeat(&mut self, same: bool, count: Option<usize>) {
+        if self.search_origin().is_none() {
+            return;
+        }
+        let Some(l) = self.last_search.clone() else {
+            self.notify("찾은 글이 없다 (/로 찾는다)");
+            return;
+        };
+        self.hl_on = self.search_opts.hlsearch;
+        self.search_jump(&l.pattern, same != l.backward, count, None);
+    }
+
+    /// `*` `#`: 커서 낱말을 낱말 통째로 찾는다 (낱말 처음에서 앞·뒤로)
+    pub(crate) fn search_word(&mut self, backward: bool, count: Option<usize>) {
+        let Some(origin) = self.search_origin() else { return };
+        let (text, cursor) = match origin {
+            Origin::Transcript { .. } => (self.body.text(), self.body.cursor()),
+            Origin::Input { .. } => (self.input.text(), self.input.cursor()),
+        };
+        let Some((s, e, keyword)) = search::word_under(text, cursor) else {
+            self.notify("커서 아래에 낱말이 없다");
+            return;
+        };
+        let word = text[s..e].to_string();
+        let from = match origin {
+            Origin::Transcript { scroll, .. } => Origin::Transcript { anchor: self.body.anchor_of(s), scroll },
+            Origin::Input { top, .. } => Origin::Input { cursor: s, top },
+        };
+        let p = Pattern::word(&word, keyword, self.search_opts);
+        search::remember(&mut self.search_history, &word);
+        self.last_search = Some(LastSearch { pattern: p.clone(), backward });
+        self.hl_on = self.search_opts.hlsearch;
+        // 낱말 처음에서 찾는다 (#이 지금 낱말이 아니라 앞의 것으로 가게). 뛰기 전 자리는 커서 자리 그대로
+        self.search_jump(&p, !backward, count, Some(from));
+    }
+
+    /// `search.clear` (LazyVim의 Esc = `:noh`): 찾은 곳 칠하기를 끈다. 다음 찾기나 `n`에서 다시 켜진다
+    pub(crate) fn search_clear(&mut self) {
+        self.hl_on = false;
+        self.found = None;
+    }
+
+    /// 지금 칠할 찾는 글: 찾기 줄에 치는 중이면 그 글(incsearch), 아니면 마지막으로 찾은 것 (hlsearch)
+    pub fn hl_pattern(&self) -> Option<Pattern> {
+        if let Some(cl) = &self.cmdline {
+            if self.search_opts.incsearch && !cl.input.is_empty() {
+                return Some(Pattern::typed(cl.input.text(), self.search_opts));
+            }
+        }
+        if self.hl_on && self.search_opts.hlsearch {
+            return self.last_search.as_ref().map(|l| l.pattern.clone());
+        }
+        None
+    }
+
+    // ---- 찾기 줄 ----
+
+    /// 찾기 줄이 열려 있으면 먼저 받는 키 (모든 키). 글자는 그대로 받는다 (한글 자모를 영문 자리로 바꾸지 않는다)
+    pub fn cmdline_key(&mut self, key: &KeyEvent) -> Option<Vec<Effect>> {
+        let cl = self.cmdline.as_mut()?;
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let before = cl.input.text().to_string();
+        match key.code {
+            KeyCode::Esc => {
+                self.cmdline_cancel();
+                return Some(vec![]);
+            }
+            KeyCode::Char('c') if ctrl => {
+                self.cmdline_cancel();
+                return Some(vec![]);
+            }
+            KeyCode::Enter => {
+                self.cmdline_confirm();
+                return Some(vec![]);
+            }
+            // 빈 찾기 줄에서 BS는 그만두기 (vim과 같다)
+            KeyCode::Backspace | KeyCode::Char('h') if (key.code == KeyCode::Backspace || ctrl) && cl.input.is_empty() => {
+                self.cmdline_cancel();
+                return Some(vec![]);
+            }
+            KeyCode::Backspace if alt => cl.input.delete_word_back(),
+            KeyCode::Char('w') if ctrl => cl.input.delete_word_back(),
+            KeyCode::Backspace => cl.input.backspace(),
+            KeyCode::Char('h') if ctrl => cl.input.backspace(),
+            KeyCode::Char('u') if ctrl => cl.input.delete_to_start(),
+            KeyCode::Delete => cl.input.delete(),
+            KeyCode::Left => cl.input.left(),
+            KeyCode::Right => cl.input.right(),
+            KeyCode::Home => cl.input.home(),
+            KeyCode::Char('b') if ctrl => cl.input.home(),
+            KeyCode::End => cl.input.end(),
+            KeyCode::Char('e') if ctrl => cl.input.end(),
+            KeyCode::Up => self.cmdline_history(true),
+            KeyCode::Char('p') if ctrl => self.cmdline_history(true),
+            KeyCode::Down => self.cmdline_history(false),
+            KeyCode::Char('n') if ctrl => self.cmdline_history(false),
+            KeyCode::Char(c) if !ctrl && !alt => cl.input.insert_char(c),
+            _ => {}
+        }
+        if self.cmdline.as_ref().is_some_and(|cl| cl.input.text() != before) {
+            self.incsearch();
+        }
+        Some(vec![])
+    }
+
+    /// 찾기 줄에 붙여넣기 (줄바꿈은 빈칸으로)
+    pub fn cmdline_paste(&mut self, text: &str) -> bool {
+        let Some(cl) = self.cmdline.as_mut() else { return false };
+        cl.input.insert_str(&text.replace(['\r', '\n'], " "));
+        self.incsearch();
+        true
+    }
+
+    /// ↑↓: 지난 찾기 (최근 것부터). 맨 아래로 내려오면 치던 글
+    fn cmdline_history(&mut self, older: bool) {
+        let Some(cl) = self.cmdline.as_mut() else { return };
+        let n = self.search_history.len();
+        if n == 0 {
+            return;
+        }
+        let next = match (cl.hist.as_ref().map(|(i, _)| *i), older) {
+            (None, true) => Some(n - 1),
+            (None, false) => return,
+            (Some(i), true) => Some(i.saturating_sub(1)),
+            (Some(i), false) if i + 1 < n => Some(i + 1),
+            (Some(_), false) => None,
+        };
+        match next {
+            Some(i) => {
+                let typed = cl.hist.take().map(|(_, t)| t).unwrap_or_else(|| cl.input.text().to_string());
+                cl.input.set_text(&self.search_history[i]);
+                cl.hist = Some((i, typed));
+            }
+            None => {
+                if let Some((_, typed)) = cl.hist.take() {
+                    cl.input.set_text(&typed);
+                }
+            }
+        }
+    }
+
+    /// 치는 동안: 원래 자리에서 다시 찾아 커서를 옮긴다 (incsearch)
+    fn incsearch(&mut self) {
+        let Some(cl) = self.cmdline.as_ref() else { return };
+        let (origin, text, backward, count, opened) = (cl.origin, cl.input.text().to_string(), cl.backward, cl.count, cl.opened);
+        if !self.search_opts.incsearch {
+            return;
+        }
+        if let Some(i) = opened {
+            self.refold(i);
+        }
+        self.restore_origin(origin);
+        let mut found = None;
+        let mut new_opened = None;
+        if !text.is_empty() {
+            let p = Pattern::typed(&text, self.search_opts);
+            if let Ok((f, o)) = self.search_go(&p, !backward, count.unwrap_or(1).max(1), Some(origin)) {
+                found = Some(f);
+                new_opened = o;
+            }
+        }
+        if let Some(cl) = self.cmdline.as_mut() {
+            cl.found = found;
+            cl.opened = new_opened;
+        }
+    }
+
+    /// Esc: 원래 자리로 (치는 동안 편 블록은 다시 접는다)
+    fn cmdline_cancel(&mut self) {
+        let Some(cl) = self.cmdline.take() else { return };
+        if let Some(i) = cl.opened {
+            self.refold(i);
+        }
+        self.restore_origin(cl.origin);
+    }
+
+    /// Enter: 찾는다. 빈 글이면 마지막으로 찾은 것을 이 쪽으로 (vim `/<CR>`)
+    fn cmdline_confirm(&mut self) {
+        let Some(cl) = self.cmdline.take() else { return };
+        if let Some(i) = cl.opened {
+            self.refold(i);
+        }
+        self.restore_origin(cl.origin);
+        let text = cl.input.text();
+        let pattern = if text.is_empty() {
+            match &self.last_search {
+                Some(l) => l.pattern.clone(),
+                None => {
+                    self.notify("찾을 글이 없다");
+                    return;
+                }
+            }
+        } else {
+            search::remember(&mut self.search_history, text);
+            Pattern::typed(text, self.search_opts)
+        };
+        self.last_search = Some(LastSearch { pattern: pattern.clone(), backward: cl.backward });
+        self.hl_on = self.search_opts.hlsearch;
+        self.search_jump(&pattern, !cl.backward, cl.count, Some(cl.origin));
+    }
+
+    // ---- 턴 점프 ----
+
+    /// `]]` `[[`: 다음·앞 턴 처음 (사용자 질문 블록). `[[`는 턴 가운데면 먼저 그 턴 처음으로.
+    /// 더 없으면 맨 아래·맨 위 줄로 (vim `]]`가 파일 끝으로 가는 것과 같다)
+    pub(crate) fn turn_step(&mut self, next: bool, n: usize) {
+        if self.focus != Focus::Transcript {
+            return;
+        }
+        let users: Vec<usize> = self.transcript.items.iter().enumerate().filter(|(_, it)| matches!(it, Item::User { .. })).map(|(i, _)| i).collect();
+        let n = n.max(1);
+        if self.body_cursor() && !self.body.is_empty() {
+            let cur = self.body.cursor();
+            let ci = self.body.item_of(cur);
+            let at_start = self.body.item_start(ci) == Some(cur);
+            let target = if next {
+                users.iter().copied().filter(|u| *u > ci).nth(n - 1)
+            } else {
+                users.iter().rev().copied().filter(|u| *u < ci || (*u == ci && !at_start)).nth(n - 1)
+            };
+            self.body_jump(|s| match target {
+                Some(u) => s.body.goto_item(u),
+                None => s.body.motion(if next { Motion::LastLine } else { Motion::FirstLine }, None),
+            });
+            self.sync_selected();
+        } else {
+            // 내장 키맵(블록 단위)
+            let sel = self.selected;
+            let target = if next { users.iter().copied().filter(|u| *u > sel).nth(n - 1) } else { users.iter().rev().copied().filter(|u| *u < sel).nth(n - 1) };
+            if let Some(u) = target {
+                self.selected = u;
+            }
+        }
+    }
+
+    // ---- 마크 ----
+
+    /// 지금 커서 자리의 마크
+    pub(crate) fn mark_here(&self) -> BodyMark {
+        let (item, off) = self.body.anchor_of(self.body.cursor());
+        BodyMark { item, off, open: !self.transcript.items.get(item).is_some_and(Item::collapsed) }
+    }
+
+    /// 뛰기: 뛰기 전 자리를 마크 `'`로 (자리가 바뀌었을 때만)
+    pub(crate) fn body_jump(&mut self, f: impl FnOnce(&mut Self)) {
+        if !self.body_cursor() || self.body.is_empty() {
+            f(self);
+            return;
+        }
+        let here = self.mark_here();
+        f(self);
+        if self.body.anchor_of(self.body.cursor()) != (here.item, here.off) {
+            self.marks.context = Some(here);
+        }
+    }
+
+    /// 글자 하나를 받는 마크 동작 (`ma`, `'a`, `` `a ``, `''`). 대화 창의 글자 커서 모드에서만 된다
+    pub fn mark_char(&mut self, a: Action, c: char) {
+        if !self.body_cursor() {
+            self.notify("마크는 대화 창에서만 쓴다");
+            return;
+        }
+        if self.body.is_empty() {
+            return;
+        }
+        let here = self.mark_here();
+        match a {
+            Action::MarkSet => match c {
+                'a'..='z' => {
+                    self.marks.letters.insert(c, here);
+                }
+                '\'' | '`' => self.marks.context = Some(here),
+                _ => self.notify(format!("마크는 a~z만 된다: {c}")),
+            },
+            Action::MarkJump | Action::MarkJumpLine => {
+                let target = match c {
+                    'a'..='z' => self.marks.letters.get(&c).copied(),
+                    '\'' | '`' => self.marks.context,
+                    _ => {
+                        self.notify(format!("마크는 a~z만 된다: {c}"));
+                        return;
+                    }
+                };
+                let Some(m) = target else {
+                    self.notify(format!("마크 {c}가 없다"));
+                    return;
+                };
+                self.goto_in_item(m.item, m.off, m.open);
+                if a == Action::MarkJumpLine {
+                    let t = self.body.text();
+                    let p = edit::first_nonblank(t, edit::line_start(t, self.body.cursor()));
+                    self.body.jump_to(p);
+                    self.sync_selected();
+                }
+                self.marks.context = Some(here);
+            }
+            _ => {}
+        }
+    }
+
+    /// `'`·`` ` ``를 누르고 기다리면 which-key 창에 마크 목록 (LazyVim which-key의 marks)
+    pub fn marks_which_key(&self, prefix: &str) -> Option<WhichKey> {
+        if !self.body_cursor() || self.body.is_empty() {
+            return None;
+        }
+        let t = self.body.text();
+        let line = |m: &BodyMark| -> String {
+            let p = self.body.pos_of((m.item, m.off));
+            let s: String = t[edit::line_start(t, p)..edit::line_end(t, p)].trim().chars().take(40).collect();
+            if s.is_empty() {
+                "(빈 줄)".into()
+            } else {
+                s
+            }
+        };
+        let mut entries: Vec<WhichEntry> = vec![];
+        if let Some(m) = &self.marks.context {
+            entries.push(WhichEntry { key: "'".into(), label: format!("뛰기 전 · {}", line(m)), group: false });
+        }
+        for (c, m) in &self.marks.letters {
+            entries.push(WhichEntry { key: c.to_string(), label: line(m), group: false });
+        }
+        (!entries.is_empty()).then(|| WhichKey { prefix: prefix.to_string(), entries })
+    }
+}
+
+/// count번 찾은 곳을 옮겨 간다. (번호, 한 번이라도 돌았나)
+fn step<K: Ord + Copy>(keys: &[K], from: K, forward: bool, wrap: bool, count: usize) -> Result<(usize, bool), Miss> {
+    if keys.is_empty() {
+        return Err(Miss::None);
+    }
+    let (mut cur, mut idx, mut wrapped) = (from, 0, false);
+    for _ in 0..count {
+        let (i, w) = search::pick(keys, cur, forward, wrap).ok_or(Miss::Edge)?;
+        wrapped |= w;
+        idx = i;
+        cur = keys[i];
+    }
+    Ok((idx, wrapped))
+}

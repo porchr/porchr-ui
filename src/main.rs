@@ -9,13 +9,16 @@ mod clipboard;
 mod describe;
 mod discover;
 mod edit;
+mod editor;
 mod input;
+mod jump;
 mod keylog;
 mod keymap;
 mod markdown;
 mod model;
 mod overlay;
 mod plugin;
+mod search;
 mod sessions;
 mod tree;
 mod state;
@@ -40,6 +43,8 @@ use ratatui::crossterm::terminal::supports_keyboard_enhancement;
 use ratatui::DefaultTerminal;
 use state::{CursorShape, Effect};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
@@ -138,7 +143,7 @@ async fn main() -> Result<()> {
         env("TERM_PROGRAM"),
         !env("TMUX").is_empty()
     ));
-    let result = run(&mut terminal, &mut app, notes, &mut keylog).await;
+    let result = run(&mut terminal, &mut app, notes, &mut keylog, enhanced).await;
     if enhanced {
         let _ = execute!(out, PopKeyboardEnhancementFlags);
     }
@@ -152,20 +157,67 @@ async fn main() -> Result<()> {
     result
 }
 
+/// 터미널 키를 읽는 스레드. `$EDITOR`가 도는 동안은 멈춘다 (멈추지 않으면 에디터에 갈 키를 가로챈다)
+struct KeyReader {
+    paused: Arc<AtomicBool>,
+    /// 멈춘 것을 스레드가 확인했다
+    idle: Arc<AtomicBool>,
+}
+
+impl KeyReader {
+    fn spawn(tx: mpsc::Sender<TermEvent>) -> Self {
+        let paused = Arc::new(AtomicBool::new(false));
+        let idle = Arc::new(AtomicBool::new(false));
+        let (p, i) = (paused.clone(), idle.clone());
+        std::thread::spawn(move || loop {
+            if p.load(Ordering::SeqCst) {
+                i.store(true, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+            match event::poll(Duration::from_millis(50)) {
+                Ok(true) => match event::read() {
+                    Ok(ev) => {
+                        if tx.blocking_send(ev).is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                },
+                Ok(false) => {}
+                Err(_) => break,
+            }
+        });
+        Self { paused, idle }
+    }
+
+    /// 멈추고, 스레드가 읽기를 멈출 때까지 기다린다 (길어야 poll 한 번)
+    async fn pause(&self) {
+        self.idle.store(false, Ordering::SeqCst);
+        self.paused.store(true, Ordering::SeqCst);
+        for _ in 0..100 {
+            if self.idle.load(Ordering::SeqCst) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    fn resume(&self) {
+        self.idle.store(false, Ordering::SeqCst);
+        self.paused.store(false, Ordering::SeqCst);
+    }
+}
+
 async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
     first: mpsc::Receiver<Notification>,
     keylog: &mut keylog::KeyLog,
+    enhanced: bool,
 ) -> Result<()> {
     let (key_tx, mut key_rx) = mpsc::channel::<TermEvent>(64);
-    std::thread::spawn(move || {
-        while let Ok(ev) = event::read() {
-            if key_tx.blocking_send(ev).is_err() {
-                break;
-            }
-        }
-    });
+    let reader = KeyReader::spawn(key_tx);
     // 연결이 끊기면 None. 다시 붙으면 새 채널로 바꾼다
     let mut notes: Option<mpsc::Receiver<Notification>> = Some(first);
     let mut tick = tokio::time::interval(Duration::from_millis(500));
@@ -175,8 +227,8 @@ async fn run(
     loop {
         app.prepare_draw();
         terminal.draw(|f| view::draw(f, &mut app.state))?;
-        if app.state.cursor_shape != cursor {
-            cursor = app.state.cursor_shape;
+        if app.state.shown_cursor() != cursor {
+            cursor = app.state.shown_cursor();
             let style = match cursor {
                 CursorShape::Default => SetCursorStyle::DefaultUserShape,
                 CursorShape::Bar => SetCursorStyle::SteadyBar,
@@ -193,12 +245,17 @@ async fn run(
                 match ev {
                     TermEvent::Key(k) if k.kind != KeyEventKind::Release => {
                         let effects = app.handle_key(&k);
-                        if apply(app, effects, &mut notes).await {
-                            return Ok(());
+                        match apply(app, effects, &mut notes).await {
+                            After::Quit => return Ok(()),
+                            After::Editor => {
+                                external_editor(terminal, app, &mut notes, &reader, enhanced).await?;
+                                cursor = CursorShape::Default;
+                            }
+                            After::Continue => {}
                         }
                     }
                     TermEvent::Paste(text) => {
-                        if !app.state.ask_paste(&text) && app.state.focus == keymap::Focus::Input {
+                        if !app.state.cmdline_paste(&text) && !app.state.ask_paste(&text) && app.state.focus == keymap::Focus::Input {
                             app.state.paste(&text);
                         }
                     }
@@ -214,7 +271,7 @@ async fn run(
                             effects.extend(app.on_notification(n));
                         }
                     }
-                    if apply(app, effects, &mut notes).await {
+                    if let After::Quit = apply(app, effects, &mut notes).await {
                         return Ok(());
                     }
                 }
@@ -235,19 +292,98 @@ async fn run(
     }
 }
 
-/// 일들을 차례로 한다. 나가야 하면 true
-async fn apply(app: &mut App, effects: Vec<Effect>, notes: &mut Option<mpsc::Receiver<Notification>>) -> bool {
+/// 일들을 한 뒤에 루프가 할 일
+enum After {
+    Continue,
+    Quit,
+    /// 입력창 글을 `$EDITOR`로
+    Editor,
+}
+
+/// 일들을 차례로 한다
+async fn apply(app: &mut App, effects: Vec<Effect>, notes: &mut Option<mpsc::Receiver<Notification>>) -> After {
+    let mut editor = false;
     for e in effects {
         match app.run_effect(e).await {
             Flow::Continue => {}
-            Flow::Quit => return true,
+            Flow::Quit => return After::Quit,
+            Flow::Editor => editor = true,
             Flow::Reconnect => match app.reconnect(true).await {
                 Ok(rx) => *notes = Some(rx),
                 Err(e) => app.state.notify(format!("다시 붙지 못했다: {e:#}")),
             },
         }
     }
-    false
+    if editor {
+        After::Editor
+    } else {
+        After::Continue
+    }
+}
+
+/// 입력창 글을 `$EDITOR`로 편집한다 (묶음 D-3, editor.rs). 화면을 에디터에 넘겨주고(키 읽기도 멈춘다), 끝나면 되찾는다.
+/// 그동안 코어 알림은 계속 받아 상태에 넣는다 (그리지는 않는다. 새 답 대기는 `[ui] notify` 알림으로 알린다)
+async fn external_editor(
+    terminal: &mut DefaultTerminal,
+    app: &mut App,
+    notes: &mut Option<mpsc::Receiver<Notification>>,
+    reader: &KeyReader,
+    enhanced: bool,
+) -> Result<()> {
+    let editor = editor::command();
+    let path = editor::temp_path(&app.state.session_id);
+    if let Err(e) = std::fs::write(&path, app.state.input.text()) {
+        app.state.notify(format!("임시 파일을 쓰지 못했다 ({}): {e}", path.display()));
+        return Ok(());
+    }
+    reader.pause().await;
+    let mut out = std::io::stdout();
+    if enhanced {
+        let _ = execute!(out, PopKeyboardEnhancementFlags);
+    }
+    let _ = execute!(out, DisableBracketedPaste, SetCursorStyle::DefaultUserShape);
+    ratatui::restore();
+    let status = match editor::shell_command(&editor, &path).kill_on_drop(true).spawn() {
+        Ok(mut child) => {
+            let mut later = vec![];
+            let status = loop {
+                tokio::select! {
+                    s = child.wait() => break s,
+                    n = recv_or_wait(notes) => match n {
+                        Some(n) => later.extend(app.on_notification(n)),
+                        None => {
+                            *notes = None;
+                            app.state.connected = false;
+                        }
+                    },
+                }
+            };
+            Some((status, later))
+        }
+        Err(e) => {
+            app.state.notify(format!("에디터를 띄우지 못했다 ({editor}): {e}"));
+            None
+        }
+    };
+    ratatui::crossterm::terminal::enable_raw_mode()?;
+    execute!(out, ratatui::crossterm::terminal::EnterAlternateScreen, EnableBracketedPaste)?;
+    if enhanced {
+        let _ = execute!(out, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES));
+    }
+    terminal.clear()?;
+    reader.resume();
+    let text = std::fs::read_to_string(&path);
+    let _ = std::fs::remove_file(&path);
+    let Some((status, later)) = status else { return Ok(()) };
+    match (status, text) {
+        (Err(e), _) => app.state.notify(format!("에디터를 기다리지 못했다 ({editor}): {e}")),
+        (Ok(s), _) if !s.success() => app.state.notify(editor::failed(&editor, s.code())),
+        (Ok(_), Ok(t)) => app.state.set_input_from_editor(editor::finish(t)),
+        (Ok(_), Err(e)) => app.state.notify(format!("고친 글을 읽지 못했다 ({}): {e}", path.display())),
+    }
+    // 에디터가 도는 동안 생긴 일 (다른 곳에서 지운 세션 등)
+    let _ = apply(app, later, notes).await;
+    Ok(())
 }
 
 /// 때가 있으면 그때까지, 없으면 영영 기다린다

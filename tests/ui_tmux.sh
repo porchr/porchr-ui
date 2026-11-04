@@ -8,7 +8,8 @@
 #       플러그인 찾기(설치된 기본 플러그인, --no-plugins, [ui] plugins, API 버전이 다른 플러그인, --plugin),
 #       창 이동(is_vim 흉내), 입력창 숨기기, 세션 트리(묶음 C: 트리 키, 지우기 확인 창, 다른 곳에서 지운 세션, 좁은 화면),
 #       입력창 vim 편집(묶음 D-1: 이동·연산자·showcmd·실행 취소·visual·붙이기),
-#       본문 읽기 전용 버퍼(묶음 D-2: 글자 커서, { } 블록, yy·V·Y 복사, 감긴 문단은 한 줄, 읽기 전용)
+#       본문 읽기 전용 버퍼(묶음 D-2: 글자 커서, { } 블록, yy·V·Y 복사, 감긴 문단은 한 줄, 읽기 전용),
+#       찾기·턴 점프·마크·$EDITOR(묶음 D-3: / 찾기 줄, n W, Esc 칠하기 끄기, [[ ]], m ' '', Ctrl+G로 화면 넘기기·:cq)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -57,7 +58,7 @@ text() { "${TM[@]}" send-keys -t ui -l "$1"; }
 ui() {
   "${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
   "${TM[@]}" new-session -d -s ui -x 100 -y 34 \
-    "env PATH='$PATH' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' '$UI' $*; echo '[ui 끝남]'; sleep 60"
+    "env PATH='$PATH' VISUAL='$TMP/fake-editor.sh' EDITOR='$TMP/fake-editor.sh' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' '$UI' $*; echo '[ui 끝남]'; sleep 60"
   wait_for "^porchr · " || fail "UI가 떠야 한다 (머리줄)"
 }
 
@@ -654,6 +655,44 @@ keys C-k; text "xpdduio"; sleep 0.3
 has "입력 · NORMAL" || fail "본문에서 편집 키는 아무것도 하지 않는다 (INSERT로도 가지 않는다)"
 has "▌ 정리" || fail "본문 글은 그대로"
 pass "본문 읽기 전용 버퍼: 맨 아래 줄에서 시작, { 블록, j 화면 줄, yy(감긴 문단은 한 줄·목록 표시는 글·코드 막대는 빠짐), V j y, Y 원문, 편집 키 없음"
+
+# --- 찾기·턴 점프·마크 (묶음 D-3). 같은 대화에서 이어서 ---
+text "gg/항목"; wait_for "^/항목" || fail "/로 찾기 줄이 머리줄 자리(맨 아래 줄)에"
+[ "$(cur_y)" = "33" ] || fail "터미널 커서가 찾기 줄에 있어야 한다 (한글 조합 글자가 여기에 그려진다, 커서 줄 $(cur_y))"
+wait_for "\[1/5\]" || fail "치는 동안 찾은 결과"
+keys Escape; sleep 0.2; wait_for "^porchr · " || fail "Esc로 찾기 줄을 닫고 머리줄로"
+text "/항목"; keys Enter; wait_for "/항목 \[1/5\]" || fail "Enter로 찾고 머리줄 오른쪽에 결과"
+text "3n"; wait_for "/항목 \[4/5\]" || fail "3n"
+[ "$(cur_y)" = "$(( $(line_of "안쪽 항목 B") - 1 ))" ] || fail "커서가 넷째 찾은 곳 줄에 (커서 줄 $(cur_y))"
+text "nn"; wait_for "W \[1/5\]" || fail "끝에서 처음으로 돌면 W (nvim과 같다)"
+keys Escape; sleep 0.3; has "\[1/5\]" && fail "normal Esc로 칠하기와 결과를 끈다"
+text "G[["; wait_for "▌ › Markdown으로만" || fail "[[로 턴 처음 (사용자 질문)"
+text "]]"; wait_for "▌ ── 턴 끝 ──" || fail "]]는 다음 턴이 없으면 맨 아래 줄"
+text "[[}ma"; text "G'a"; wait_for "▌ 정리" || fail "ma 뒤 'a로 마크 줄"
+text "''"; wait_for "▌ ── 턴 끝 ──" || fail "''로 뛰기 전 자리"
+pass "찾기·턴 점프·마크: / 찾기 줄(맨 아래 줄, 커서), 치는 동안 [1/5], Esc, Enter, 3n, W, Esc 칠하기 끄기, [[ ]], ma 'a ''"
+
+# --- $EDITOR (묶음 D-3): 화면과 키를 에디터에 넘겨준다. 가짜 에디터는 터미널에서 한 줄을 읽어 덧붙인다 (cancel이면 1로 끝난다) ---
+cat > "$TMP/fake-editor.sh" <<'SH'
+#!/bin/sh
+printf 'EDITOR-OPEN\n'
+IFS= read -r line
+[ "$line" = cancel ] && exit 1
+printf '%s\n%s\n' "$(cat "$1")" "$line" > "$1"
+SH
+chmod +x "$TMP/fake-editor.sh"
+keys C-j; text "i원래 글"; keys Escape; sleep 0.2; keys C-g
+wait_for "EDITOR-OPEN" || fail "Ctrl+G로 에디터에 화면을 넘겨준다"
+text "에디터에서 쓴 글"; keys Enter
+wait_for "│에디터에서 쓴 글" || fail "에디터가 끝나면 입력창 글이 바뀐다 (키가 porchr-ui가 아니라 에디터로 갔다)"
+has "│원래 글" || fail "에디터는 입력창 글을 받았다"
+has "── 턴 끝 ──" || fail "돌아오면 다시 그린다"
+text "u"; sleep 0.3; has "│에디터에서 쓴 글" && fail "u로 되돌린다 (실행 취소 한 번)"
+keys C-g; wait_for "EDITOR-OPEN" || fail "다시 Ctrl+G"
+text "cancel"; keys Enter
+wait_for "에디터가 1(으)로 끝나서" || fail ":cq처럼 0이 아니면 그대로 두고 알린다"
+has "│원래 글" || fail "입력창 글은 그대로"
+pass "\$EDITOR: Ctrl+G로 화면·키를 넘겨주고, 끝나면 입력창 글을 바꾼다 (u로 되돌림), 0이 아니면 그대로"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 
 echo "PASS"

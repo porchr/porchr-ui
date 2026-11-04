@@ -51,6 +51,8 @@ pub enum Effect {
     TmuxPane(char),
     /// 시스템 클립보드에 넣는다 (y d c x, `porchr.opt.clipboard = "unnamedplus"`일 때. app.rs가 pbcopy나 OSC 52로)
     Copy(String),
+    /// 입력창 글을 `$EDITOR`로 편집한다 (묶음 D-3). main.rs가 화면을 넘겨주고, 끝나면 `set_input_from_editor`
+    OpenEditor,
     Quit,
 }
 
@@ -150,6 +152,24 @@ pub struct UiState {
     pub input_rows: usize,
     /// 입력창 글의 화면 줄 수 (view가 적는다)
     pub input_total: usize,
+    /// 찾기 (묶음 D-3, search.rs·jump.rs): 옵션 (`porchr.opt.ignorecase` 등)
+    pub search_opts: crate::search::Opts,
+    /// 마지막으로 찾은 것 (`n` `N`). 세션을 바꿔도 남는다 (vim처럼 하나)
+    pub last_search: Option<crate::search::LastSearch>,
+    /// 찾은 곳을 칠하나 (찾으면 켜지고 `search.clear`로 끈다)
+    pub hl_on: bool,
+    /// 마지막 찾기 결과 (머리줄 오른쪽 `[3/12]`)
+    pub found: Option<crate::search::Found>,
+    /// 찾기 줄 (머리줄 자리). 열려 있으면 모든 키를 먼저 받는다
+    pub cmdline: Option<crate::search::Cmdline>,
+    /// 지난 찾기 (찾기 줄의 ↑↓)
+    pub search_history: Vec<String>,
+    /// 대화 창 마크 (a~z, 뛰기 전 자리)
+    pub marks: crate::jump::Marks,
+    /// 다른 세션의 마크 (세션을 바꿨다가 돌아오면 되살린다)
+    pub other_marks: HashMap<String, crate::jump::Marks>,
+    /// 대화 창 글의 폭 (view가 적는다. 찾기가 접힌 블록을 편 모양으로 그려 볼 때)
+    pub body_width: usize,
 }
 
 impl UiState {
@@ -199,7 +219,35 @@ impl UiState {
             input_top: 0,
             input_rows: 1,
             input_total: 1,
+            search_opts: crate::search::Opts::default(),
+            last_search: None,
+            hl_on: false,
+            found: None,
+            cmdline: None,
+            search_history: vec![],
+            marks: Default::default(),
+            other_marks: HashMap::new(),
+            body_width: 0,
         }
+    }
+
+    /// 터미널 커서 모양: 찾기 줄에 치는 동안은 막대 (nvim 명령줄과 같다)
+    pub fn shown_cursor(&self) -> CursorShape {
+        if self.cmdline.is_some() {
+            CursorShape::Bar
+        } else {
+            self.cursor_shape
+        }
+    }
+
+    /// `$EDITOR`로 고친 글을 입력창에 (실행 취소 한 번, 보내지 않는다). 입력창이 숨어 있으면 열고 입력창으로 간다
+    pub fn set_input_from_editor(&mut self, text: String) {
+        self.input_shown = true;
+        self.visual_stop();
+        if self.focus != Focus::Input {
+            self.set_focus(Focus::Input);
+        }
+        self.input.replace_all(text, self.vi_normal);
     }
 
     /// 입력창 맨 위 화면 줄을 정한다 (vim `scrolloff`): 커서 위·아래에 늘 몇 줄을 남기고, 끝에서는 빈 줄 없이 채운다.
@@ -292,6 +340,8 @@ impl UiState {
     fn body_edit(&mut self, a: Action, count: Option<usize>) -> Option<Effect> {
         let mut effect = None;
         match a {
+            // gg G는 뛰기 (뛰기 전 자리를 마크 '로)
+            Action::Motion(m @ (Motion::FirstLine | Motion::LastLine)) => self.body_jump(|s| s.body.motion(m, count)),
             Action::Motion(m) => self.body.motion(m, count),
             Action::TextObj(o) if self.body.visual().is_some() => self.body.visual_textobj(o, count),
             Action::Op(Operator::Yank) if self.body.visual().is_some() => {
@@ -471,11 +521,23 @@ impl UiState {
             st.focus = Focus::Tree;
         }
         st.prev_session = Some(self.session_id.clone()).filter(|old| *old != info.session_id).or_else(|| self.prev_session.take());
+        // 찾기는 vim처럼 하나 (마지막으로 찾은 것, 지난 찾기, 칠하기). 마크는 세션마다
+        st.search_opts = self.search_opts;
+        st.last_search = self.last_search.take();
+        st.search_history = std::mem::take(&mut self.search_history);
+        st.hl_on = self.hl_on;
+        let mut other = std::mem::take(&mut self.other_marks);
+        other.insert(self.session_id.clone(), std::mem::take(&mut self.marks));
+        st.marks = other.remove(&info.session_id).unwrap_or_default();
+        st.other_marks = other;
         st
     }
 
     /// 떠 있는 창(확인 창, 목록 창, 고르기 창)이 열려 있으면 먼저 받는 키 (모든 키)
     pub fn overlay_key(&mut self, key: &KeyEvent) -> Option<Vec<Effect>> {
+        if let Some(effects) = self.cmdline_key(key) {
+            return Some(effects);
+        }
         if self.confirm.is_some() {
             return Some(match Confirm::key(key) {
                 ConfirmOutcome::Yes => {
@@ -670,6 +732,7 @@ impl UiState {
         if self.prev_session.as_deref() == Some(id) {
             self.prev_session = None;
         }
+        self.other_marks.remove(id);
     }
 
     /// 지금 세션이 지워진 뒤 갈 세션: 바로 전 세션 → 가장 최근에 움직인 세션. 없으면 None (새 세션을 만든다)
@@ -915,7 +978,7 @@ impl UiState {
                 if self.focus != Focus::Transcript => {}
             // 글자 커서 모드: 커서를 블록 처음으로. `{`는 블록 가운데면 먼저 그 블록 처음으로 (vim 문단 이동처럼)
             Action::BlockNext | Action::BlockPrev if self.body_cursor() && !self.body.is_empty() => {
-                self.selected = self.body.block_step(a == Action::BlockNext, n as usize);
+                self.body_jump(|s| s.selected = s.body.block_step(a == Action::BlockNext, n as usize));
             }
             Action::BlockNext => self.select(sel + n),
             Action::BlockPrev => self.select(sel - n),
@@ -1045,6 +1108,15 @@ impl UiState {
             Action::NewSession => return Some(Effect::NewSession(None)),
             Action::Reconnect => return Some(Effect::Reconnect),
             Action::Quit => return Some(Effect::Quit),
+            // 찾기·턴 점프·마크 (묶음 D-3, jump.rs)
+            Action::SearchForward | Action::SearchBackward => self.search_open(a == Action::SearchBackward, count),
+            Action::SearchNext | Action::SearchPrev => self.search_repeat(a == Action::SearchNext, count),
+            Action::SearchWordForward | Action::SearchWordBackward => self.search_word(a == Action::SearchWordBackward, count),
+            Action::SearchClear => self.search_clear(),
+            Action::TurnNext | Action::TurnPrev => self.turn_step(a == Action::TurnNext, n as usize),
+            // 글자 하나를 받는 동작: 키 처리기(plugin.rs)가 다음 키와 함께 `mark_char`를 부른다
+            Action::MarkSet | Action::MarkJump | Action::MarkJumpLine => {}
+            Action::EditorOpen => return Some(Effect::OpenEditor),
         }
         None
     }

@@ -6,8 +6,21 @@
 use crate::edit::{self, Motion, Operator, Register, TextObj, VisualKind};
 use crate::wrap::char_width;
 
-/// 화면 한 줄: (글, visual로 고른 것인가) 조각들
-pub type MarkedLine = Vec<(String, bool)>;
+/// 화면 칸을 칠하는 까닭. 겹치면 뒤의 것이 이긴다 (visual > 지금 찾은 곳 > 찾은 곳)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, PartialOrd, Ord)]
+pub enum Mark {
+    #[default]
+    None,
+    /// 찾은 곳 (hlsearch)
+    Search,
+    /// 커서가 있는 찾은 곳 (nvim `CurSearch`)
+    CurSearch,
+    /// visual로 고른 곳
+    Visual,
+}
+
+/// 화면 한 줄: (글, 칠하는 까닭) 조각들
+pub type MarkedLine = Vec<(String, Mark)>;
 
 /// 실행 취소 기록을 몇 개까지 두나
 const UNDO_MAX: usize = 200;
@@ -399,6 +412,36 @@ impl TextInput {
         self.cursor = edit::first_nonblank(&self.text, edit::line_start(&self.text, self.cursor));
     }
 
+    /// 글을 통째로 바꾼다 (`$EDITOR`로 고친 글, 묶음 D-3). 실행 취소 한 번으로 되돌린다 (INSERT 중이면 그 INSERT에 든다).
+    /// 커서는 글 끝 (`normal`이면 마지막 글자 위). 같은 글이면 아무것도 하지 않는다
+    pub fn replace_all(&mut self, text: String, normal: bool) {
+        if text == self.text {
+            return;
+        }
+        if self.insert_snap.is_none() {
+            self.save();
+        }
+        self.text = text;
+        self.cursor = self.text.len();
+        self.want_col = None;
+        self.visual = None;
+        if normal {
+            self.clamp_normal();
+        }
+    }
+
+    /// 한 줄 편집기(찾기 줄)의 Ctrl+U: 커서 앞의 글을 지운다
+    pub fn delete_to_start(&mut self) {
+        self.text.replace_range(..self.cursor, "");
+        self.cursor = 0;
+    }
+
+    /// 글을 바꾸고 커서를 끝으로 (찾기 줄의 지난 찾기 보기. 실행 취소 기록은 쓰지 않는다)
+    pub fn set_text(&mut self, text: &str) {
+        self.text = text.to_string();
+        self.cursor = self.text.len();
+    }
+
     /// normal 모드에서 붙여넣기(터미널 붙여넣기): 커서 뒤에 (실행 취소 한 번)
     pub fn paste_text_normal(&mut self, text: &str) {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
@@ -480,12 +523,28 @@ impl TextInput {
     /// `layout`과 같고, 줄마다 (글, visual로 고른 것인가) 조각으로 낸다.
     /// 고른 범위에 든 줄바꿈은 줄 끝의 빈칸 하나로 보인다 (vim과 같다)
     pub fn layout_marked(&self, width: usize) -> (Vec<MarkedLine>, (usize, usize)) {
+        self.layout_hl(width, &[])
+    }
+
+    /// `layout_marked`에 찾은 곳 `[s, e)`들도 칠한다 (hlsearch). 커서가 처음에 있는 찾은 곳은 `CurSearch`
+    pub fn layout_hl(&self, width: usize, found: &[(usize, usize)]) -> (Vec<MarkedLine>, (usize, usize)) {
         let width = width.max(2);
         // 줄 단위면 끝 줄의 줄바꿈까지 고른 것으로 친다
         let sel = self.visual_range().map(|(s, e, linewise)| (s, if linewise { e + 1 } else { e }));
-        let marked = |i: usize| sel.is_some_and(|(a, b)| i >= a && i < b);
+        let cursor = self.cursor;
+        let marked = |i: usize| -> Mark {
+            if sel.is_some_and(|(a, b)| i >= a && i < b) {
+                return Mark::Visual;
+            }
+            let k = found.partition_point(|(_, e)| *e <= i);
+            match found.get(k) {
+                Some(&(s, _)) if s <= i && s == cursor => Mark::CurSearch,
+                Some(&(s, _)) if s <= i => Mark::Search,
+                _ => Mark::None,
+            }
+        };
         let mut lines: Vec<MarkedLine> = vec![vec![]];
-        let push = |lines: &mut Vec<MarkedLine>, ch: char, mark: bool| {
+        let push = |lines: &mut Vec<MarkedLine>, ch: char, mark: Mark| {
             let line = lines.last_mut().expect("줄이 있다");
             match line.last_mut() {
                 Some((s, m)) if *m == mark => s.push(ch),
@@ -499,8 +558,8 @@ impl TextInput {
                 if i == self.cursor {
                     cur = (lines.len() - 1, col);
                 }
-                if marked(i) && col < width {
-                    push(&mut lines, ' ', true);
+                if marked(i) == Mark::Visual && col < width {
+                    push(&mut lines, ' ', Mark::Visual);
                 }
                 lines.push(vec![]);
                 col = 0;
@@ -587,13 +646,18 @@ mod tests {
         t.visual_start(VisualKind::Char);
         t.motion(Motion::Down, None, true);
         let (lines, _) = t.layout_marked(10);
-        let marks = |l: &Vec<(String, bool)>| l.iter().map(|(s, m)| format!("{}{s}", if *m { "+" } else { "-" })).collect::<Vec<_>>().join("");
+        let marks = |l: &MarkedLine| l.iter().map(|(s, m)| format!("{}{s}", if *m == Mark::Visual { "+" } else { "-" })).collect::<Vec<_>>().join("");
         assert_eq!(marks(&lines[0]), "-a+b ", "고른 줄바꿈은 줄 끝 빈칸으로");
         assert_eq!(marks(&lines[1]), "+cd");
         t.visual_start(VisualKind::Line);
         assert_eq!(t.visual_range(), Some((0, 5, true)));
         t.visual_stop();
-        assert!(t.layout_marked(10).0.iter().flatten().all(|(_, m)| !m));
+        assert!(t.layout_marked(10).0.iter().flatten().all(|(_, m)| *m == Mark::None));
+        // 찾은 곳: 커서가 처음에 있으면 CurSearch
+        t.cursor = 3;
+        let (lines, _) = t.layout_hl(10, &[(0, 1), (3, 5)]);
+        assert_eq!(lines[0], vec![("a".to_string(), Mark::Search), ("b".to_string(), Mark::None)]);
+        assert_eq!(lines[1], vec![("cd".to_string(), Mark::CurSearch)]);
     }
 
     #[test]
@@ -618,6 +682,17 @@ mod tests {
         t.cursor = t.text().len() - 1;
         t.paste(&Register { text: "end\n".into(), linewise: true }, true, 1);
         assert_eq!(t.text(), "ox\nL\nL\nyne two\nend", "끝 줄 아래에도");
+    }
+
+    #[test]
+    fn replace_all_is_one_undo() {
+        let mut t = typed("old");
+        t.replace_all("new\ntext".into(), true);
+        assert_eq!((t.text(), t.cursor), ("new\ntext", 7), "normal이면 마지막 글자 위");
+        assert!(t.undo());
+        assert_eq!(t.text(), "old");
+        t.replace_all("old".into(), false);
+        assert!(!t.undo(), "같은 글이면 기록을 남기지 않는다");
     }
 
     #[test]
