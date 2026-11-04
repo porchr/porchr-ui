@@ -172,6 +172,14 @@ pub struct UiState {
     pub body_width: usize,
     /// 쓸 수 있는 테마 (묶음 E, theme.rs). 지금 테마는 `theme::current()`
     pub themes: std::sync::Arc<crate::theme::Catalog>,
+    /// 자동완성 메뉴 (단계 4 F5, complete.rs). 열려 있으면 `win = "completion"` 키맵을 먼저 찾는다
+    pub completion: Option<crate::complete::Menu>,
+    /// 자동완성 옵션 (`porchr.opt.completion`)
+    pub completion_opts: crate::complete::Opts,
+    /// 자동완성이 마지막으로 본 입력 (글, 커서). 다르면 사용자가 고친 것이다
+    pub compl_seen: (String, usize),
+    /// 본문·보낸 글의 낱말 (세션 글이 바뀔 때만 다시 만든다)
+    pub compl_index: Option<crate::complete::WordIndex>,
 }
 
 impl UiState {
@@ -231,6 +239,10 @@ impl UiState {
             other_marks: HashMap::new(),
             body_width: 0,
             themes: Default::default(),
+            completion: None,
+            completion_opts: Default::default(),
+            compl_seen: Default::default(),
+            compl_index: None,
         }
     }
 
@@ -530,6 +542,7 @@ impl UiState {
         st.search_history = std::mem::take(&mut self.search_history);
         st.hl_on = self.hl_on;
         st.themes = self.themes.clone();
+        st.completion_opts = self.completion_opts;
         let mut other = std::mem::take(&mut self.other_marks);
         other.insert(self.session_id.clone(), std::mem::take(&mut self.marks));
         st.marks = other.remove(&info.session_id).unwrap_or_default();
@@ -731,8 +744,24 @@ impl UiState {
         }
     }
 
-    /// 내장 키맵으로 키 하나 (플러그인이 없을 때)
+    /// 내장 키맵으로 키 하나 (플러그인이 없을 때). 자동완성 메뉴가 열려 있으면 ↑↓·Enter·Esc는 메뉴 것
+    /// (Enter는 고른 줄이 있을 때만. 없으면 보내기)
     pub fn handle_key(&mut self, key: &KeyEvent) -> Option<Effect> {
+        if self.completion.is_some() && key.modifiers.is_empty() {
+            use crate::complete::Compl;
+            use ratatui::crossterm::event::KeyCode as K;
+            let c = match key.code {
+                K::Up => Some(Compl::Prev),
+                K::Down => Some(Compl::Next),
+                K::Enter => Some(Compl::Accept),
+                K::Esc => Some(Compl::Hide),
+                _ => None,
+            };
+            if let Some(c) = c.filter(|c| self.completion_applies(*c)) {
+                self.completion_action(c);
+                return None;
+            }
+        }
         match default_key(self.focus, key, true) {
             KeyResult::Action(a) => self.handle(a),
             KeyResult::Char(c) => {
@@ -991,6 +1020,7 @@ impl UiState {
                     return None;
                 }
                 // 입력창은 코어가 받았을 때 비운다 (app.rs)
+                self.completion = None;
                 return Some(Effect::Prompt(text.to_string()));
             }
             Action::Newline => self.input.insert_char('\n'),
@@ -1163,6 +1193,7 @@ impl UiState {
             }
             Action::NotifyHistory => self.list = Some(self.history_list()),
             Action::ThemePick => self.list = Some(self.theme_list()),
+            Action::Compl(c) => self.completion_action(c),
             Action::InputToggle => {
                 self.input_shown = !self.input_shown;
                 if self.input_shown {

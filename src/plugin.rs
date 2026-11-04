@@ -77,6 +77,18 @@
 //!   - 플러그인 폴더(매니페스트가 있는 폴더)의 `themes/*.toml`을 테마로 읽는다. 이름표 이름(`Normal`, `Search`, `TreeFolder` …)은
 //!     theme.rs `Hl`이고 플러그인 API에 든다 (P3 패널 API도 같은 이름을 쓴다)
 //!   - state 표: `theme`(지금 테마 이름), `icons`("plain" | "nerd")
+//! - **자동완성** (단계 4 F5, complete.rs, `ui-overhaul.md` 17장. blink.cmp를 따른다):
+//!   - 슬래시 명령(입력 맨 앞 `/` + 첫 낱말 안, 첫 줄을 미리 고른다)과 낱말(입력창 > 보낸 글 > 본문, 미리 고르지 않는다)
+//!   - 옵션 `porchr.opt.completion = { auto_show = true, min_length = 2, docs = true }`: 낱말 메뉴를 쓰는 대로 띄우나, 몇 글자부터,
+//!     슬래시 명령 설명 창 (고른 줄에 200ms 머무르면)
+//!   - 동작 `completion.show`(열기) `.hide`(닫기, 넣은 글은 둔다) `.next` `.prev`(고른 글을 미리 넣는다) `.accept`(고른 줄 넣기)
+//!     `.select_and_accept`(고른 줄이 없으면 첫 줄) `.docs`(설명 창 켜기/끄기) `.docs_down` `.docs_up`. 슬래시 명령은 `/이름 `까지 넣고 보내지 않는다
+//!   - **`win = "completion"`**: 메뉴가 열려 있을 때만 먹는 키 (blink.cmp keymap, 키 하나만). 다른 키맵보다 먼저 찾는다.
+//!     자동완성 동작이 할 일이 없으면(고른 줄 없이 `accept`, 설명 창이 없는데 `docs_down` 등) 그 키를 원래대로 처리한다
+//!     (blink `fallback`: 고른 줄이 없으면 Enter는 보내기). 보통 키맵에 묶은 자동완성 동작도 할 일이 없으면 같다
+//!   - state 표 `completion`: `{kind = "slash"|"word", selected(1부터|nil), total, item}`, 닫혀 있으면 nil
+//!   - `porchr.commands()`: 슬래시 명령 목록 (읽기만, `{name, description, hint, aliases}`)
+//!   - 이름표: `Pmenu` `PmenuSel` `PmenuMatch` `PmenuExtra` `PmenuBorder` `ComplHint`(입력창의 인자 힌트)
 //! - `porchr.action(name)`, `porchr.notify(msg)`, `porchr.state()`, `porchr.sessions()` (세션 목록, 읽기만, 만든 순서:
 //!   `{session_id, title, cwd, agent, state, waiting, created_ts, updated_ts, current}`)
 //! - 동작 이름 목록은 keymap.rs `Action::name`. API 2에서 더한 것: `keymap.list`, `notify.history`, `session.prev`,
@@ -165,6 +177,8 @@ struct Mapping {
     win: Option<Focus>,
     /// which-key 창과 창 도움말(`keymap.window`)에 보이지 않는다 (`{ hidden = true }`, which-key와 같은 이름). 키맵 목록에는 보인다
     hidden: bool,
+    /// 자동완성 메뉴가 열려 있을 때만 먹는 키 (`{ win = "completion" }`, blink.cmp keymap). 키 하나짜리만 된다
+    menu: bool,
 }
 
 #[derive(Default)]
@@ -215,6 +229,9 @@ pub struct PluginHost {
     char_wait: Option<CharWait>,
     /// 찾기 옵션 (`porchr.opt.ignorecase` 등)
     search_opts: crate::search::Opts,
+    completion_opts: crate::complete::Opts,
+    /// `porchr.commands()`에 마지막으로 넣은 목록
+    pushed_commands: RefCell<Option<Vec<porchr_proto::AvailableCommand>>>,
     /// 지금 실행하는 묶음의 키 (연산자 대기의 showcmd)
     binding_keys: String,
     /// visual 모드에 들어오기 전 모드 (visual에서 연산자를 쓰고 돌아갈 곳)
@@ -275,6 +292,17 @@ impl PluginHost {
             incsearch: flag("incsearch", d.incsearch),
             wrapscan: flag("wrapscan", d.wrapscan),
         };
+        let completion_opts = {
+            let d = crate::complete::Opts::default();
+            match opt.get::<Option<Table>>("completion").ok().flatten() {
+                Some(t) => crate::complete::Opts {
+                    auto_show: t.get::<Option<bool>>("auto_show").ok().flatten().unwrap_or(d.auto_show),
+                    min_length: t.get::<Option<usize>>("min_length").ok().flatten().unwrap_or(d.min_length).clamp(1, 10),
+                    docs: t.get::<Option<bool>>("docs").ok().flatten().unwrap_or(d.docs),
+                },
+                None => d,
+            }
+        };
         // 읽는 동안 mode.set을 불렀으면 그것이 첫 모드, 아니면 처음 정의한 모드
         let start = cmds
             .borrow_mut()
@@ -300,6 +328,8 @@ impl PluginHost {
             op: None,
             char_wait: None,
             search_opts,
+            completion_opts,
+            pushed_commands: RefCell::new(None),
             binding_keys: String::new(),
             visual_return: None,
             clipboard,
@@ -318,6 +348,7 @@ impl PluginHost {
         st.footer = self.hintline;
         st.clipboard = self.clipboard;
         st.search_opts = self.search_opts;
+        st.completion_opts = self.completion_opts;
         st.tree.width = self.tree_width;
         if !self.started {
             // 세션을 바꿀 때마다 다시 열지 않는다 (트리는 세션을 바꿔도 그대로 간다)
@@ -346,6 +377,7 @@ impl PluginHost {
         struct Row {
             modes: Vec<String>,
             win: Option<Focus>,
+            menu: bool,
             keys: String,
             desc: String,
             hidden: bool,
@@ -357,9 +389,9 @@ impl PluginHost {
                 names.entry(a).or_insert_with(|| keys.clone());
             }
             let desc = self.describe(&r, m);
-            match merged.iter_mut().find(|row| row.win == m.win && row.keys == keys && row.desc == desc) {
+            match merged.iter_mut().find(|row| row.win == m.win && row.menu == m.menu && row.keys == keys && row.desc == desc) {
                 Some(row) => row.modes.push(mode_label(&m.mode)),
-                None => merged.push(Row { modes: vec![mode_label(&m.mode)], win: m.win, keys, desc, hidden: m.hidden }),
+                None => merged.push(Row { modes: vec![mode_label(&m.mode)], win: m.win, menu: m.menu, keys, desc, hidden: m.hidden }),
             }
         }
         merged.sort_by_key(|row| row.hidden);
@@ -368,6 +400,7 @@ impl PluginHost {
             .map(|row| {
                 let place = match row.win {
                     Some(w) => format!("{} · {}", row.modes.join("·"), w.label()),
+                    None if row.menu => format!("{} · 자동완성", row.modes.join("·")),
                     None => row.modes.join("·"),
                 };
                 ListRow::new([place, row.keys, row.desc])
@@ -426,7 +459,7 @@ impl PluginHost {
         let mut entries: Vec<(String, WhichEntry)> = vec![];
         // 창 전용 묶음이 이 앞 키를 쓰면 그것만 보인다 (lookup과 같다)
         let scope = self.scope_for(&r, mode, win, buf);
-        for m in r.maps.iter().filter(|m| &m.mode == mode && m.win == scope && !m.hidden && m.keys.len() > buf.len() && same(&m.keys[..buf.len()], buf)) {
+        for m in r.maps.iter().filter(|m| !m.menu && &m.mode == mode && m.win == scope && !m.hidden && m.keys.len() > buf.len() && same(&m.keys[..buf.len()], buf)) {
             let next = &m.keys[buf.len()];
             let token = if next == "<leader>" { self.leader.clone() } else { next.clone() };
             if entries.iter().any(|(t, _)| *t == token) {
@@ -557,7 +590,7 @@ impl PluginHost {
         let mut exact = None;
         let mut prefix = false;
         for (i, mp) in r.maps.iter().enumerate() {
-            if mp.mode != mode || mp.win != scope || mp.keys.len() < buf.len() {
+            if mp.menu || mp.mode != mode || mp.win != scope || mp.keys.len() < buf.len() {
                 continue;
             }
             let same = buf.iter().zip(&mp.keys).all(|(b, k)| k == b || (k == "<leader>" && *b == self.leader));
@@ -606,6 +639,14 @@ impl PluginHost {
             }
             return vec![];
         }
+        // 자동완성 메뉴가 열려 있으면 `win = "completion"` 키를 먼저 찾는다. 그 동작이 지금 할 일이 없으면
+        // (고른 줄 없이 Enter 등) 키를 원래대로 처리한다 (blink.cmp `fallback`)
+        if mode.input && st.completion.is_some() && self.pending_keys.is_empty() && self.op.is_none() {
+            let hit = self.reg.borrow().maps.iter().position(|m| m.menu && m.mode == mode.name && m.keys.len() == 1 && m.keys[0] == tok);
+            if let Some(i) = hit.filter(|i| !self.compl_falls(*i, st)) {
+                return self.run_binding(i, st, None);
+            }
+        }
         // 숫자 접두 (vim count): 입력을 받지 않는 모드에서, 앞 키를 기다리지 않을 때. 0은 세기 시작한 뒤에만 숫자다.
         // 플러그인이 그 숫자를 이 창·모드에 묶었으면 묶은 쪽이 먼저다
         if !mode.input && self.pending_keys.is_empty() {
@@ -648,7 +689,11 @@ impl PluginHost {
         }
         self.pending_keys.push(tok);
         let buf = self.pending_keys.clone();
-        let (exact, prefix) = self.lookup_now(&mode.name, st.focus, &buf);
+        let (mut exact, prefix) = self.lookup_now(&mode.name, st.focus, &buf);
+        // 할 일이 없는 자동완성 동작은 묶이지 않은 것처럼 (메뉴가 닫혔을 때 Ctrl+N 등)
+        if exact.is_some_and(|i| self.compl_falls(i, st)) {
+            exact = None;
+        }
         if prefix {
             // 더 눌러야 한다 (gg의 첫 g, Space 다음 등). which-key 창이 떠 있으면 바로 고친다
             self.pending_since.get_or_insert_with(Instant::now);
@@ -702,6 +747,11 @@ impl PluginHost {
             }
             _ => vec![],
         }
+    }
+
+    /// 이 묶음이 지금 할 일이 없는 자동완성 동작인가 (그러면 키를 원래대로 처리한다)
+    fn compl_falls(&self, i: usize, st: &UiState) -> bool {
+        matches!(self.reg.borrow().maps[i].binding, Binding::Action(Action::Compl(c)) if !st.completion_applies(c))
     }
 
     fn run_binding(&mut self, i: usize, st: &mut UiState, count: Option<usize>) -> Vec<Effect> {
@@ -883,6 +933,8 @@ impl PluginHost {
                 "total": st.found.map(|f| f.total),
             })),
             "cmdline": st.cmdline.is_some(),
+            // 자동완성 메뉴 (F5): {kind = "slash"|"word", selected(1부터, 고른 줄이 없으면 nil), total, item}. 닫혀 있으면 nil
+            "completion": st.completion_state(),
             "compat": st.compat.as_ref().map(|c| c.message.clone()),
         });
         // porchr.sessions(): 세션 목록 (읽기만, 만든 순서). P3 패널 API에서도 같은 이름으로 쓴다 (ADR-0016)
@@ -910,6 +962,19 @@ impl PluginHost {
             }
             if let Ok(v) = self.to_lua(&serde_json::Value::Array(sessions)) {
                 let _ = p.set("_sessions", v);
+            }
+            // porchr.commands(): 슬래시 명령 목록. 바뀌었을 때만 Lua 표를 다시 만든다 (88개쯤이고 설명이 길다)
+            if self.pushed_commands.borrow().as_ref() != Some(&st.transcript.commands) {
+                let cmds: Vec<serde_json::Value> = st
+                    .transcript
+                    .commands
+                    .iter()
+                    .map(|c| json!({"name": c.name, "description": c.description, "hint": c.hint(), "aliases": c.aliases()}))
+                    .collect();
+                if let Ok(v) = self.to_lua(&serde_json::Value::Array(cmds)) {
+                    let _ = p.set("_commands", v);
+                    *self.pushed_commands.borrow_mut() = Some(st.transcript.commands.clone());
+                }
             }
         }
     }
@@ -993,6 +1058,12 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("hlsearch", d.hlsearch)?;
     opt.set("incsearch", d.incsearch)?;
     opt.set("wrapscan", d.wrapscan)?;
+    let c = crate::complete::Opts::default();
+    let completion = lua.create_table()?;
+    completion.set("auto_show", c.auto_show)?;
+    completion.set("min_length", c.min_length)?;
+    completion.set("docs", c.docs)?;
+    opt.set("completion", completion)?;
     porchr.set("opt", opt)?;
 
     let mode = lua.create_table()?;
@@ -1066,6 +1137,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                 };
                 // 네 번째 인자: 설명 글, 또는 표 { desc = "…", win = "tree", hidden = true } (nvim vim.keymap.set의 opts와 같은 모양)
                 let mut hidden = false;
+                let mut menu = false;
                 let (desc, win) = match opts {
                     LuaValue::Nil => (None, None),
                     LuaValue::String(s) => (Some(s.to_string_lossy()), None),
@@ -1074,7 +1146,11 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                         hidden = t.get::<Option<bool>>("hidden")?.unwrap_or(false);
                         let win = match t.get::<Option<String>>("win")? {
                             None => None,
-                            Some(w) => Some(Focus::from_name(&w).ok_or_else(|| rt(format!("win은 input, transcript, permission, tree 중 하나다: {w}")))?),
+                            Some(w) if w == "completion" => {
+                                menu = true;
+                                None
+                            }
+                            Some(w) => Some(Focus::from_name(&w).ok_or_else(|| rt(format!("win은 input, transcript, permission, tree, completion 중 하나다: {w}")))?),
                         };
                         (desc, win)
                     }
@@ -1083,6 +1159,9 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                 let keys = parse_keys(&keys).map_err(rt)?;
                 if keys.is_empty() {
                     return Err(rt("키가 비어 있다"));
+                }
+                if menu && keys.len() > 1 {
+                    return Err(rt("자동완성 키(win = \"completion\")는 키 하나만 묶는다"));
                 }
                 for mode in modes {
                     let binding = match &target {
@@ -1097,8 +1176,8 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                         _ => return Err(rt("세 번째 인자는 동작 이름이나 함수다")),
                     };
                     let mut r = reg.borrow_mut();
-                    r.maps.retain(|m| !(m.mode == mode && m.keys == keys && m.win == win));
-                    r.maps.push(Mapping { mode, keys: keys.clone(), binding, desc: desc.clone(), win, hidden });
+                    r.maps.retain(|m| !(m.mode == mode && m.keys == keys && m.win == win && m.menu == menu));
+                    r.maps.push(Mapping { mode, keys: keys.clone(), binding, desc: desc.clone(), win, hidden, menu });
                     r.changed = true;
                 }
                 Ok(())
@@ -1166,6 +1245,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     }
     porchr.set("state", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_state"))?)?;
     porchr.set("sessions", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_sessions"))?)?;
+    porchr.set("commands", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_commands"))?)?;
     lua.globals().set("porchr", porchr)?;
     Ok(())
 }
@@ -1369,18 +1449,22 @@ mod tests {
                 "<Space>" | "<leader>" => KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE),
                 "<Tab>" => KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
                 "<BS>" => KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
+                "<Up>" => KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
+                "<Down>" => KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
+                "<C-Space>" => KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL),
                 t if t.starts_with("<C-") => KeyEvent::new(KeyCode::Char(t.chars().nth(3).unwrap()), KeyModifiers::CONTROL),
                 t => KeyEvent::new(KeyCode::Char(t.chars().next().unwrap()), KeyModifiers::NONE),
             };
-            // app.rs와 같은 순서: 떠 있는 창(고르기·목록), 답 창, 그다음 플러그인
+            // app.rs와 같은 순서: 떠 있는 창(고르기·목록), 답 창, 그다음 플러그인. 키 뒤에 자동완성을 다시 거른다
             if let Some(e) = st.overlay_key(&ev) {
                 effects.extend(e);
-                continue;
+            } else {
+                match st.ask_key(&ev) {
+                    Some(e) => effects.extend(e),
+                    None => effects.extend(h.on_key(&ev, st)),
+                }
             }
-            match st.ask_key(&ev) {
-                Some(e) => effects.extend(e),
-                None => effects.extend(h.on_key(&ev, st)),
-            }
+            st.completion_refresh();
         }
         effects
     }
@@ -2232,6 +2316,190 @@ mod tests {
         h.start(&mut st);
         press(&mut h, &mut st, "x");
         assert_eq!(st.notice.as_ref().map(|(m, _)| m.as_str()), Some("terminal plain"), "state 표의 theme·icons는 지금 것");
+    }
+
+    fn compl_state() -> UiState {
+        use porchr_proto::{AvailableCommand, AvailableCommandInput};
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        let cmd = |n: &str, h: Option<&str>, a: &[&str]| {
+            AvailableCommand { name: n.into(), description: format!("{n} 설명"), input: h.map(|h| AvailableCommandInput { hint: h.into() }), meta: None }
+                .with_aliases(a.iter().map(|x| x.to_string()).collect())
+        };
+        st.transcript.commands = vec![cmd("compact", Some("<지시>"), &[]), cmd("context", None, &[]), cmd("clear", None, &["reset", "new"])];
+        st.transcript.items.push(crate::model::Item::User { text: "porchr 설정을 바꾼다".into(), message_id: None });
+        st.transcript.items.push(crate::model::Item::Agent { text: "porchr-ui 세션을 지운다. porcupine 세션을 지운다".into(), message_id: None, open: false });
+        st.transcript.last_seq = 2;
+        st
+    }
+
+    fn labels(st: &UiState) -> Vec<String> {
+        st.completion.as_ref().map(|m| m.entries.iter().map(|e| e.label.clone()).collect()).unwrap_or_default()
+    }
+
+    #[test]
+    fn nvim_slash_completion_enter_inserts_then_sends() {
+        let mut h = nvim();
+        let mut st = compl_state();
+        h.start(&mut st);
+        press(&mut h, &mut st, "i/co");
+        assert_eq!(labels(&st), vec!["compact", "context"]);
+        assert_eq!(st.completion.as_ref().unwrap().selected, Some(0), "슬래시 명령은 첫 줄을 미리 고른다");
+        assert_eq!(st.completion_state().unwrap()["kind"], "slash");
+        // Enter: 넣기만 하고 보내지 않는다. 인자 힌트가 보인다
+        assert!(press(&mut h, &mut st, "<CR>").is_empty());
+        assert_eq!(st.input.text(), "/compact ");
+        assert!(st.completion.is_none());
+        assert_eq!(st.command_hint(), Some("<지시>"));
+        assert_eq!(press(&mut h, &mut st, "<CR>"), vec![Effect::Prompt("/compact".into())]);
+    }
+
+    #[test]
+    fn nvim_slash_cycle_preview_hide_and_alias() {
+        let mut h = nvim();
+        let mut st = compl_state();
+        h.start(&mut st);
+        press(&mut h, &mut st, "i/c");
+        assert_eq!(labels(&st), vec!["clear", "compact", "context"]);
+        // Ctrl+N·↓는 다음 줄, 고른 글을 미리 넣는다 (auto_insert). 미리 넣은 글로 다시 거르지 않는다
+        press(&mut h, &mut st, "<C-n>");
+        assert_eq!(st.input.text(), "/compact");
+        assert_eq!(labels(&st).len(), 3);
+        press(&mut h, &mut st, "<Down><Down>");
+        assert_eq!(st.input.text(), "/clear", "끝에서 돈다");
+        press(&mut h, &mut st, "<Up>");
+        assert_eq!(st.input.text(), "/context");
+        // Ctrl+E: 닫고 넣은 글은 둔다
+        press(&mut h, &mut st, "<C-e>");
+        assert!(st.completion.is_none());
+        assert_eq!(st.input.text(), "/context");
+        // 다시 치면 다시 거른다. 별칭으로도 찾는다
+        press(&mut h, &mut st, "<BS><BS><BS><BS><BS><BS><BS>res");
+        assert_eq!(st.input.text(), "/res");
+        assert_eq!(labels(&st), vec!["clear"]);
+        press(&mut h, &mut st, "<C-y>");
+        assert_eq!(st.input.text(), "/clear ");
+        assert_eq!(st.command_hint(), None, "힌트 없는 명령");
+        // 빈칸 뒤(인자 자리)는 슬래시 메뉴가 아니다
+        press(&mut h, &mut st, "x");
+        assert!(st.completion.is_none());
+    }
+
+    #[test]
+    fn nvim_word_completion_no_preselect_enter_sends() {
+        let mut h = nvim();
+        let mut st = compl_state();
+        h.start(&mut st);
+        press(&mut h, &mut st, "ip");
+        assert!(st.completion.is_none(), "한 글자는 띄우지 않는다 (min_length 2)");
+        press(&mut h, &mut st, "o");
+        // 보낸 글(기록)이 본문보다 먼저, 본문 안에서는 최근 것이 먼저
+        assert_eq!(labels(&st), vec!["porchr", "porcupine"]);
+        assert_eq!(st.completion.as_ref().unwrap().selected, None, "낱말은 미리 고르지 않는다");
+        // 고른 줄이 없으면 Enter는 원래대로 보내기 (blink fallback)
+        assert_eq!(press(&mut h, &mut st, "<CR>"), vec![Effect::Prompt("po".into())]);
+        assert!(st.completion.is_none(), "보내면 닫는다");
+    }
+
+    #[test]
+    fn nvim_word_completion_select_accept_and_esc() {
+        let mut h = nvim();
+        let mut st = compl_state();
+        h.start(&mut st);
+        st.input.set_text("설정 porc");
+        st.completion_refresh();
+        press(&mut h, &mut st, "A");
+        assert!(st.completion.is_none(), "커서만 옮겨서는 띄우지 않는다");
+        press(&mut h, &mut st, "h");
+        assert_eq!(labels(&st), vec!["porchr"], "친 글보다 긴 것만");
+        press(&mut h, &mut st, "<C-n>");
+        assert_eq!(st.input.text(), "설정 porchr");
+        assert!(press(&mut h, &mut st, "<CR>").is_empty(), "고른 줄이 있으면 Enter는 넣기");
+        assert!(st.completion.is_none());
+        assert_eq!(st.input.text(), "설정 porchr");
+        // 한글 낱말: 입력창 낱말도 후보 (지금 치는 낱말은 뺀다). 세 글자 이상만 모은다
+        press(&mut h, &mut st, " 세션");
+        assert_eq!(labels(&st), vec!["세션을"]);
+        // Esc는 닫고 NORMAL로
+        press(&mut h, &mut st, "<Esc>");
+        assert!(st.completion.is_none());
+        assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
+    }
+
+    #[test]
+    fn nvim_completion_opens_by_hand_and_options() {
+        let mut h = nvim();
+        let mut st = compl_state();
+        h.start(&mut st);
+        press(&mut h, &mut st, "ip");
+        assert!(st.completion.is_none());
+        // Ctrl+N·Ctrl+Space는 닫힌 메뉴를 연다 (한 글자여도)
+        press(&mut h, &mut st, "<C-n>");
+        assert_eq!(labels(&st), vec!["porchr", "porcupine"]);
+        assert_eq!(st.completion.as_ref().unwrap().selected, None);
+        press(&mut h, &mut st, "<C-e><C-Space>");
+        assert!(st.completion.is_some());
+        // 열린 메뉴에서 Ctrl+Space는 설명 창 (낱말에는 설명이 없어서 할 일이 없다 → 원래 키 = 아무것도 아님)
+        press(&mut h, &mut st, "<C-Space>");
+        assert!(st.completion.is_some());
+        // auto_show = false면 쓰는 대로 띄우지 않는다. 슬래시 명령은 그대로 뜬다
+        let mut h2 = plugin_src("porchr.mode.define('i', { input = true }); porchr.opt.completion.auto_show = false").unwrap();
+        let mut st2 = compl_state();
+        h2.start(&mut st2);
+        press(&mut h2, &mut st2, "por");
+        assert!(st2.completion.is_none());
+        st2.input.clear();
+        press(&mut h2, &mut st2, "/co");
+        assert_eq!(labels(&st2), vec!["compact", "context"]);
+    }
+
+    #[test]
+    fn completion_api_commands_state_and_menu_keymap_rows() {
+        let src = "porchr.mode.define('i', { input = true })
+                   porchr.keymap.set('i', '<C-j>', 'completion.next', { win = 'completion', desc = '다음' })
+                   porchr.keymap.set('i', '<C-k>', function()
+                     local s = porchr.state()
+                     porchr.notify(#porchr.commands() .. ' ' .. porchr.commands()[1].name .. ' ' .. (porchr.commands()[1].hint or '-')
+                       .. ' ' .. (s.completion and s.completion.kind or 'nil') .. ' ' .. tostring(s.completion and s.completion.selected))
+                   end, { win = 'completion' })";
+        let mut h = plugin_src(src).unwrap();
+        let mut st = compl_state();
+        h.start(&mut st);
+        press(&mut h, &mut st, "/co<C-j><C-k>");
+        assert_eq!(st.input.text(), "/context");
+        assert_eq!(st.notice.as_ref().map(|n| n.0.as_str()), Some("3 compact <지시> slash 2"));
+        assert!(st.keymap_rows.iter().any(|r| r.cells[0] == "I · 자동완성" && r.cells[1] == "Ctrl+j"), "{:?}", st.keymap_rows.iter().map(|r| r.cells.clone()).collect::<Vec<_>>());
+        // 메뉴가 닫혀 있으면 win = "completion" 키는 먹지 않는다
+        st.input.clear();
+        press(&mut h, &mut st, "<C-k>");
+        assert_eq!(st.notice.as_ref().map(|n| n.0.as_str()), Some("3 compact <지시> slash 2"));
+        assert!(plugin_src("porchr.keymap.set('i', 'ab', 'completion.next', { win = 'completion' })").is_err(), "키 하나만");
+    }
+
+    #[test]
+    fn builtin_keys_drive_completion_without_plugin() {
+        let mut st = compl_state();
+        let key = |c| KeyEvent::new(c, KeyModifiers::NONE);
+        for c in "/co".chars() {
+            st.handle_key(&key(KeyCode::Char(c)));
+            st.completion_refresh();
+        }
+        assert_eq!(labels(&st), vec!["compact", "context"]);
+        st.handle_key(&key(KeyCode::Down));
+        st.completion_refresh();
+        assert_eq!(st.input.text(), "/context");
+        assert_eq!(st.handle_key(&key(KeyCode::Enter)), None);
+        st.completion_refresh();
+        assert_eq!(st.input.text(), "/context ");
+        assert_eq!(st.handle_key(&key(KeyCode::Enter)), Some(Effect::Prompt("/context".into())));
+        // Esc는 닫기
+        st.input.clear();
+        for c in "/c".chars() {
+            st.handle_key(&key(KeyCode::Char(c)));
+            st.completion_refresh();
+        }
+        st.handle_key(&key(KeyCode::Esc));
+        st.completion_refresh();
+        assert!(st.completion.is_none());
     }
 
     #[test]

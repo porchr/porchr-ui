@@ -430,6 +430,15 @@ impl TextInput {
         }
     }
 
+    /// 자동완성: start..end를 글로 바꾸고 커서를 그 뒤로 둔다 (INSERT 중이면 실행 취소 한 번에 든다)
+    pub fn replace_range(&mut self, start: usize, end: usize, with: &str) {
+        let end = end.min(self.text.len());
+        let start = start.min(end);
+        self.text.replace_range(start..end, with);
+        self.cursor = start + with.len();
+        self.want_col = None;
+    }
+
     /// 한 줄 편집기(찾기 줄)의 Ctrl+U: 커서 앞의 글을 지운다
     pub fn delete_to_start(&mut self) {
         self.text.replace_range(..self.cursor, "");

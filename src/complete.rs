@@ -1,0 +1,660 @@
+//! 입력창 자동완성 (P1 단계 4 F5, `porchr-meta/docs/ui-overhaul.md` 17장). blink.cmp(LazyVim)를 따른다.
+//! 엔진(무엇을 띄우고 무엇을 넣나)은 porchr-ui, 키는 플러그인이 묶는다 (ADR-0016).
+//!
+//! - **슬래시 명령:** 입력 글 맨 앞이 `/`이고 커서가 첫 낱말 안에 있으면 뜬다. 목록은 코어가 낸
+//!   `available_commands_update`(설명·인자 힌트·별칭). 이름과 별칭으로 맞춘다 (앞부분 > 가운데 > 띄엄띄엄).
+//!   첫 줄을 미리 고른다. 고르면 `/이름 `까지 넣고 보내지 않는다. 인자 힌트는 입력창에 흐리게 ([`UiState::command_hint`])
+//! - **낱말:** 커서 앞 낱말(edit.rs 낱말 갈래: 영문·숫자·`_`, 한글, 한자·가나)의 앞부분으로 맞춘다 (대소문자 무시).
+//!   출처는 입력창 > 이 세션에서 보낸 글 > 본문, 같은 출처면 최근 것이 먼저. 세 글자 이상인 낱말만 모은다.
+//!   쓰는 대로 뜨고(`auto_show`, `min_length` 글자부터), 미리 고르지 않는다 (고른 줄이 없으면 Enter는 보내기)
+//! - 줄을 옮기면 고른 글을 미리 넣는다 (blink `auto_insert`). 메뉴가 열려 있는 동안 쓰면 다시 거른다
+//! - 동작(`completion.*`)이 할 일이 없으면(고른 줄 없이 accept 등) 키 처리기가 그 키를 원래대로 처리한다 (blink `fallback`)
+
+use crate::edit::{char_at, prev, word_class};
+use crate::keymap::Focus;
+use crate::model::Item as TItem;
+use crate::state::UiState;
+use porchr_proto::AvailableCommand;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+/// 메뉴에 보이는 줄 수 (blink `max_height`)
+pub const MAX_ROWS: usize = 10;
+/// 후보를 몇 개까지 두나
+const MAX_ITEMS: usize = 200;
+/// 낱말로 모으는 가장 짧은 길이 (글자)
+const MIN_WORD_CHARS: usize = 3;
+/// 고른 줄이 이만큼 머무르면 설명 창을 띄운다 (LazyVim `auto_show_delay_ms`)
+pub const DOCS_DELAY: Duration = Duration::from_millis(200);
+
+/// 자동완성 동작 (`completion.*`). 플러그인이 묶는다
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Compl {
+    Show,
+    Hide,
+    Next,
+    Prev,
+    Accept,
+    SelectAccept,
+    Docs,
+    DocsDown,
+    DocsUp,
+}
+
+impl Compl {
+    pub const ALL: &'static [Compl] =
+        &[Compl::Show, Compl::Hide, Compl::Next, Compl::Prev, Compl::Accept, Compl::SelectAccept, Compl::Docs, Compl::DocsDown, Compl::DocsUp];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Compl::Show => "completion.show",
+            Compl::Hide => "completion.hide",
+            Compl::Next => "completion.next",
+            Compl::Prev => "completion.prev",
+            Compl::Accept => "completion.accept",
+            Compl::SelectAccept => "completion.select_and_accept",
+            Compl::Docs => "completion.docs",
+            Compl::DocsDown => "completion.docs_down",
+            Compl::DocsUp => "completion.docs_up",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Compl::Show => "자동완성 열기",
+            Compl::Hide => "자동완성 닫기",
+            Compl::Next => "다음 후보",
+            Compl::Prev => "앞 후보",
+            Compl::Accept => "고른 후보 넣기",
+            Compl::SelectAccept => "고르고 넣기",
+            Compl::Docs => "설명 창 켜기/끄기",
+            Compl::DocsDown => "설명 아래로",
+            Compl::DocsUp => "설명 위로",
+        }
+    }
+}
+
+/// 옵션 (`porchr.opt.completion`)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Opts {
+    /// 낱말 메뉴를 쓰는 대로 띄운다 (false면 `completion.show`로만. 슬래시 명령은 늘 뜬다)
+    pub auto_show: bool,
+    /// 낱말 메뉴를 띄우는 앞부분 길이 (글자)
+    pub min_length: usize,
+    /// 설명 창 (슬래시 명령)
+    pub docs: bool,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Self { auto_show: true, min_length: 2, docs: true }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Slash,
+    Word,
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Slash => "slash",
+            Kind::Word => "word",
+        }
+    }
+}
+
+/// 낱말의 출처 (앞이 먼저)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Source {
+    Input,
+    History,
+    Body,
+}
+
+impl Source {
+    pub fn label(self) -> &'static str {
+        match self {
+            Source::Input => "입력",
+            Source::History => "기록",
+            Source::Body => "본문",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    /// 낱말, 또는 슬래시 명령 이름 (`/` 없이)
+    pub label: String,
+    /// 친 글과 맞은 글자 자리 (label 안의 글자 번호, 칠하기)
+    pub matched: Vec<usize>,
+    pub source: Option<Source>,
+    /// 슬래시 명령: 인자 힌트, 설명, 별칭, 별칭으로 맞았으면 그 별칭
+    pub hint: Option<String>,
+    pub desc: String,
+    pub aliases: Vec<String>,
+    pub via_alias: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Menu {
+    pub kind: Kind,
+    pub entries: Vec<Entry>,
+    pub selected: Option<usize>,
+    /// 보이는 첫 줄
+    pub top: usize,
+    /// 바꿀 글의 시작 (바이트). 슬래시는 0 (`/` 포함)
+    pub start: usize,
+    /// `completion.show`로 열었다 (낱말 길이 제한을 보지 않는다)
+    pub manual: bool,
+    pub docs: bool,
+    pub docs_scroll: usize,
+    pub selected_at: Instant,
+}
+
+impl Menu {
+    pub fn current(&self) -> Option<&Entry> {
+        self.selected.and_then(|i| self.entries.get(i))
+    }
+
+    /// 설명 창이 보이나 (슬래시 명령을 골랐고, 고른 줄에 잠시 머물렀다)
+    pub fn docs_visible(&self) -> bool {
+        self.docs && self.kind == Kind::Slash && self.current().is_some() && self.selected_at.elapsed() >= DOCS_DELAY
+    }
+
+    /// 설명 창을 띄울 때 (app.rs가 그때 깨어나 다시 그린다)
+    pub fn docs_deadline(&self) -> Option<Instant> {
+        (self.docs && self.kind == Kind::Slash && self.current().is_some() && self.selected_at.elapsed() < DOCS_DELAY)
+            .then(|| self.selected_at + DOCS_DELAY)
+    }
+
+    fn select(&mut self, i: Option<usize>) {
+        self.selected = i;
+        self.docs_scroll = 0;
+        self.selected_at = Instant::now();
+        if let Some(i) = i {
+            if i < self.top {
+                self.top = i;
+            } else if i >= self.top + MAX_ROWS {
+                self.top = i + 1 - MAX_ROWS;
+            }
+        }
+    }
+}
+
+/// 커서 자리의 자동완성 맥락
+#[derive(Debug, Clone, PartialEq)]
+pub enum Context {
+    /// `/` 뒤에 친 글
+    Slash(String),
+    /// 커서 앞 낱말 (시작 바이트, 글). 낱말이 없으면 빈 글
+    Word(usize, String),
+}
+
+pub fn context(text: &str, cursor: usize) -> Context {
+    let before = &text[..cursor];
+    if let Some(q) = before.strip_prefix('/') {
+        if !q.chars().any(char::is_whitespace) {
+            return Context::Slash(q.to_string());
+        }
+    }
+    Context::Word(keyword_start(text, cursor), before[keyword_start(text, cursor)..].to_string())
+}
+
+fn is_word(c: char) -> bool {
+    matches!(word_class(c), 2..=4)
+}
+
+/// 커서 앞 낱말의 시작: 커서 바로 앞 글자와 같은 갈래가 이어지는 곳까지
+fn keyword_start(text: &str, cursor: usize) -> usize {
+    if cursor == 0 {
+        return 0;
+    }
+    let Some(c) = char_at(text, prev(text, cursor)) else { return cursor };
+    if !is_word(c) {
+        return cursor;
+    }
+    let class = word_class(c);
+    let mut p = cursor;
+    while p > 0 {
+        let q = prev(text, p);
+        match char_at(text, q) {
+            Some(d) if word_class(d) == class => p = q,
+            _ => break,
+        }
+    }
+    p
+}
+
+/// 글의 낱말들 (같은 갈래가 이어진 것, 세 글자 이상, 숫자만인 것은 뺀다). 바이트 위치와 같이
+fn words(text: &str) -> Vec<(usize, &str)> {
+    fn push<'a>(out: &mut Vec<(usize, &'a str)>, text: &'a str, s: usize, e: usize) {
+        let w = &text[s..e];
+        if w.chars().count() >= MIN_WORD_CHARS && !w.chars().all(|c| c.is_ascii_digit()) {
+            out.push((s, w));
+        }
+    }
+    let mut out = vec![];
+    let mut run: Option<(usize, u8)> = None;
+    for (i, c) in text.char_indices() {
+        let class = if is_word(c) { word_class(c) } else { 0 };
+        if run.map(|r| r.1) == Some(class) {
+            continue;
+        }
+        if let Some((s, _)) = run.take() {
+            push(&mut out, text, s, i);
+        }
+        if class != 0 {
+            run = Some((i, class));
+        }
+    }
+    if let Some((s, _)) = run {
+        push(&mut out, text, s, text.len());
+    }
+    out
+}
+
+/// 본문·보낸 글의 낱말 (세션 글이 바뀔 때만 다시 만든다)
+#[derive(Debug, Default, Clone)]
+pub struct WordIndex {
+    /// 만든 때의 transcript `last_seq`
+    seq: u64,
+    /// 낱말 → (출처, 최근 자리: 클수록 최근)
+    words: HashMap<String, (Source, usize)>,
+}
+
+impl WordIndex {
+    fn build(items: &[TItem], seq: u64) -> Self {
+        let mut words: HashMap<String, (Source, usize)> = HashMap::new();
+        let mut n = 0usize;
+        let mut add = |text: &str, src: Source, words: &mut HashMap<String, (Source, usize)>| {
+            for (_, w) in self::words(text) {
+                n += 1;
+                let e = words.entry(w.to_string()).or_insert((src, n));
+                e.0 = e.0.min(src);
+                e.1 = n;
+            }
+        };
+        for it in items {
+            match it {
+                TItem::User { text, .. } => add(text, Source::History, &mut words),
+                TItem::Agent { text, .. } | TItem::Thought { text, .. } => add(text, Source::Body, &mut words),
+                TItem::Tool(t) => {
+                    add(&t.title, Source::Body, &mut words);
+                    if let Some(o) = &t.output {
+                        add(o, Source::Body, &mut words);
+                    }
+                }
+                TItem::Plan { entries } => {
+                    for e in entries {
+                        add(&e.content, Source::Body, &mut words);
+                    }
+                }
+                TItem::Error { message } => add(message, Source::Body, &mut words),
+                _ => {}
+            }
+        }
+        Self { seq, words }
+    }
+}
+
+/// 낱말 후보: 앞부분이 맞는 것 (대소문자 무시), 친 글보다 긴 것. 입력창 > 보낸 글 > 본문, 같은 출처면 최근 것
+fn word_entries(index: &WordIndex, input: &str, skip: (usize, usize), prefix: &str) -> Vec<Entry> {
+    let lower = prefix.to_lowercase();
+    let plen = prefix.chars().count();
+    let mut found: HashMap<&str, (Source, usize)> = HashMap::new();
+    for (i, (pos, w)) in words(input).into_iter().enumerate() {
+        // 지금 치는 낱말은 뺀다
+        if pos == skip.0 {
+            continue;
+        }
+        found.insert(w, (Source::Input, i));
+    }
+    for (w, (src, n)) in &index.words {
+        found.entry(w.as_str()).or_insert((*src, *n));
+    }
+    let mut v: Vec<(&str, Source, usize)> = found
+        .into_iter()
+        .filter(|(w, _)| w.chars().count() > plen && w.to_lowercase().starts_with(&lower))
+        .map(|(w, (s, n))| (w, s, n))
+        .collect();
+    v.sort_by(|a, b| a.1.cmp(&b.1).then(b.2.cmp(&a.2)).then(a.0.cmp(b.0)));
+    v.truncate(MAX_ITEMS);
+    v.into_iter()
+        .map(|(w, s, _)| Entry {
+            label: w.to_string(),
+            matched: (0..plen).collect(),
+            source: Some(s),
+            hint: None,
+            desc: String::new(),
+            aliases: vec![],
+            via_alias: None,
+        })
+        .collect()
+}
+
+/// 이름 하나와 친 글 맞추기: (등급, 맞은 글자 자리). 0 앞부분, 1 가운데, 2 띄엄띄엄
+fn score(name: &str, q: &str) -> Option<(u8, Vec<usize>)> {
+    let lname: Vec<char> = name.to_lowercase().chars().collect();
+    let lq: Vec<char> = q.to_lowercase().chars().collect();
+    if lq.is_empty() {
+        return Some((0, vec![]));
+    }
+    if lname.starts_with(&lq) {
+        return Some((0, (0..lq.len()).collect()));
+    }
+    if let Some(p) = lname.windows(lq.len()).position(|w| w == lq.as_slice()) {
+        return Some((1, (p..p + lq.len()).collect()));
+    }
+    let mut at = vec![];
+    let mut i = 0;
+    for (j, c) in lname.iter().enumerate() {
+        if i < lq.len() && *c == lq[i] {
+            at.push(j);
+            i += 1;
+        }
+    }
+    (i == lq.len()).then_some((2, at))
+}
+
+fn slash_entries(commands: &[AvailableCommand], q: &str) -> Vec<Entry> {
+    let mut v: Vec<(u8, Entry)> = commands
+        .iter()
+        .filter_map(|c| {
+            let aliases: Vec<String> = c.aliases().into_iter().map(String::from).collect();
+            let by_name = score(&c.name, q).map(|(t, m)| (t, m, None));
+            let by_alias = aliases.iter().filter_map(|a| score(a, q).map(|(t, _)| (t, vec![], Some(a.clone())))).min_by_key(|x| x.0);
+            let (tier, matched, via_alias) = match (by_name, by_alias) {
+                (Some(n), Some(a)) if a.0 < n.0 => a,
+                (Some(n), _) => n,
+                (None, Some(a)) => a,
+                (None, None) => return None,
+            };
+            Some((
+                tier,
+                Entry {
+                    label: c.name.clone(),
+                    matched,
+                    source: None,
+                    hint: c.hint().map(String::from),
+                    desc: c.description.clone(),
+                    aliases,
+                    via_alias,
+                },
+            ))
+        })
+        .collect();
+    v.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.label.cmp(&b.1.label)));
+    v.truncate(MAX_ITEMS);
+    v.into_iter().map(|(_, e)| e).collect()
+}
+
+impl UiState {
+    /// 자동완성을 쓸 수 있는 때: 입력창에서 글을 받는 모드이고, 떠 있는 창이 없다
+    fn completion_allowed(&self) -> bool {
+        self.focus == Focus::Input
+            && !self.vi_normal
+            && self.input_visible()
+            && self.input.visual().is_none()
+            && self.cmdline.is_none()
+            && self.picker.is_none()
+            && self.list.is_none()
+            && self.confirm.is_none()
+    }
+
+    /// 키 하나(나 붙여넣기)를 처리한 뒤 (app.rs): 글이 바뀌었으면 메뉴를 다시 만든다. 커서만 옮겼으면 닫는다.
+    /// 자동완성 동작이 넣은 글은 `compl_seen`을 미리 맞춰 두어서 여기서 다시 만들지 않는다
+    pub fn completion_refresh(&mut self) {
+        let now = (self.input.text().to_string(), self.input.cursor());
+        if !self.completion_allowed() {
+            self.completion = None;
+            self.compl_seen = now;
+            return;
+        }
+        if self.compl_seen == now {
+            return;
+        }
+        let text_changed = self.compl_seen.0 != now.0;
+        self.compl_seen = now;
+        if !text_changed {
+            self.completion = None;
+            return;
+        }
+        // 열려 있던 메뉴는 쓰는 동안 낱말 길이를 보지 않고 다시 거른다 (blink와 같다)
+        let open = self.completion.is_some();
+        let manual = self.completion.as_ref().is_some_and(|m| m.manual);
+        self.completion = self.build_menu(open, manual);
+    }
+
+    /// 메뉴를 닫고 지금 입력을 본 것으로 둔다 (붙여넣기 뒤)
+    pub fn completion_quiet(&mut self) {
+        self.completion = None;
+        self.compl_seen = (self.input.text().to_string(), self.input.cursor());
+    }
+
+    /// 지금 맥락으로 메뉴를 만든다. `open`이면 낱말 길이·auto_show를 보지 않는다 (손으로 열었거나 이미 열려 있다)
+    fn build_menu(&mut self, open: bool, manual: bool) -> Option<Menu> {
+        let text = self.input.text().to_string();
+        let cursor = self.input.cursor();
+        let (kind, start, entries) = match context(&text, cursor) {
+            Context::Slash(q) => (Kind::Slash, 0, slash_entries(&self.transcript.commands, &q)),
+            Context::Word(start, prefix) => {
+                let n = prefix.chars().count();
+                if !open && (!self.completion_opts.auto_show || n < self.completion_opts.min_length.max(1)) {
+                    return None;
+                }
+                if !manual && n == 0 {
+                    return None;
+                }
+                if self.compl_index.as_ref().is_none_or(|w| w.seq != self.transcript.last_seq) {
+                    self.compl_index = Some(WordIndex::build(&self.transcript.items, self.transcript.last_seq));
+                }
+                let index = self.compl_index.as_ref().expect("방금 만들었다");
+                let skip = (start, cursor);
+                (Kind::Word, start, word_entries(index, &text, skip, &prefix))
+            }
+        };
+        if entries.is_empty() {
+            return None;
+        }
+        let mut m = Menu {
+            kind,
+            entries,
+            selected: None,
+            top: 0,
+            start,
+            manual,
+            docs: self.completion_opts.docs,
+            docs_scroll: 0,
+            selected_at: Instant::now(),
+        };
+        // 슬래시 명령만 첫 줄을 미리 고른다 (사용자 결정 2026-11-04: 낱말은 Enter가 보내기로 가게)
+        if kind == Kind::Slash {
+            m.select(Some(0));
+        }
+        Some(m)
+    }
+
+    /// 그 동작이 지금 할 일이 있나. 없으면 키 처리기가 그 키를 원래대로 처리한다 (blink `fallback`)
+    pub fn completion_applies(&self, c: Compl) -> bool {
+        match (&self.completion, c) {
+            (None, Compl::Show) => self.completion_allowed(),
+            (None, _) => false,
+            (Some(_), Compl::Show) => false,
+            (Some(m), Compl::Accept) => m.selected.is_some(),
+            (Some(m), Compl::DocsDown | Compl::DocsUp) => m.docs_visible(),
+            (Some(m), Compl::Docs) => m.kind == Kind::Slash,
+            (Some(_), _) => true,
+        }
+    }
+
+    pub fn completion_action(&mut self, c: Compl) {
+        match c {
+            Compl::Show => {
+                if self.completion.is_none() && self.completion_allowed() {
+                    self.completion = self.build_menu(true, true);
+                    self.compl_seen = (self.input.text().to_string(), self.input.cursor());
+                }
+            }
+            Compl::Hide => self.completion = None,
+            Compl::Next | Compl::Prev => {
+                let Some(m) = self.completion.as_mut() else { return };
+                let n = m.entries.len();
+                let i = match (m.selected, c) {
+                    (None, Compl::Next) => 0,
+                    (None, _) => n - 1,
+                    (Some(i), Compl::Next) => (i + 1) % n,
+                    (Some(i), _) => (i + n - 1) % n,
+                };
+                m.select(Some(i));
+                self.preview();
+            }
+            Compl::Accept | Compl::SelectAccept => {
+                let Some(m) = self.completion.as_ref() else { return };
+                let i = match (m.selected, c) {
+                    (Some(i), _) => i,
+                    (None, Compl::SelectAccept) => 0,
+                    (None, _) => return,
+                };
+                self.accept(i);
+            }
+            Compl::Docs => {
+                if let Some(m) = self.completion.as_mut() {
+                    m.docs = !m.docs;
+                    m.selected_at = Instant::now() - DOCS_DELAY;
+                }
+            }
+            Compl::DocsDown => {
+                if let Some(m) = self.completion.as_mut() {
+                    m.docs_scroll += 4;
+                }
+            }
+            Compl::DocsUp => {
+                if let Some(m) = self.completion.as_mut() {
+                    m.docs_scroll = m.docs_scroll.saturating_sub(4);
+                }
+            }
+        }
+    }
+
+    /// 바꿀 자리 (start..커서)를 글로 바꾼다. 자동완성이 넣은 글은 다시 거르지 않게 본 것으로 둔다
+    fn replace_keyword(&mut self, start: usize, end: usize, with: &str) {
+        self.input.replace_range(start, end, with);
+        self.compl_seen = (self.input.text().to_string(), self.input.cursor());
+    }
+
+    /// 고른 줄을 미리 넣는다 (blink `auto_insert`). 슬래시 명령은 이름까지 (빈칸은 넣을 때)
+    fn preview(&mut self) {
+        let Some(m) = self.completion.as_ref() else { return };
+        let Some(e) = m.current() else { return };
+        let with = match m.kind {
+            Kind::Slash => format!("/{}", e.label),
+            Kind::Word => e.label.clone(),
+        };
+        let start = m.start;
+        let end = self.input.cursor().max(start);
+        self.replace_keyword(start, end, &with);
+    }
+
+    /// 넣고 닫는다. 슬래시 명령은 `/이름 `까지 (뒤에 빈칸이 이미 있으면 더 넣지 않는다). 보내지 않는다
+    fn accept(&mut self, i: usize) {
+        let Some(m) = self.completion.take() else { return };
+        let Some(e) = m.entries.get(i) else { return };
+        let text = self.input.text().to_string();
+        let cursor = self.input.cursor();
+        match m.kind {
+            Kind::Slash => {
+                // 첫 낱말 전체를 바꾼다 (커서가 낱말 가운데 있어도)
+                let end = text[cursor..].find(char::is_whitespace).map(|p| cursor + p).unwrap_or(text.len());
+                let space = if text[end..].starts_with(char::is_whitespace) { "" } else { " " };
+                let with = format!("/{}{space}", e.label);
+                self.replace_keyword(0, end, &with);
+                if !space.is_empty() {
+                    return;
+                }
+                // 빈칸이 이미 있으면 그 뒤로
+                let after = self.input.cursor() + text[end..].chars().next().map(char::len_utf8).unwrap_or(0);
+                self.input.set_cursor(after);
+                self.compl_seen = (self.input.text().to_string(), self.input.cursor());
+            }
+            Kind::Word => {
+                let label = e.label.clone();
+                self.replace_keyword(m.start, cursor.max(m.start), &label);
+            }
+        }
+    }
+
+    /// 입력창에 흐리게 보일 인자 힌트: `/이름 ` 뒤에 아직 아무것도 치지 않았을 때 (커서는 글 끝)
+    pub fn command_hint(&self) -> Option<&str> {
+        let text = self.input.text();
+        if self.focus != Focus::Input || self.input.cursor() != text.len() {
+            return None;
+        }
+        let rest = text.strip_prefix('/')?;
+        let (name, args) = rest.split_once(char::is_whitespace)?;
+        if name.is_empty() || !args.chars().all(char::is_whitespace) || args.contains('\n') {
+            return None;
+        }
+        self.transcript.commands.iter().find(|c| c.name == name || c.aliases().contains(&name)).and_then(|c| c.hint())
+    }
+
+    /// 플러그인 state 표의 `completion`
+    pub fn completion_state(&self) -> Option<serde_json::Value> {
+        self.completion.as_ref().map(|m| {
+            serde_json::json!({
+                "kind": m.kind.name(),
+                "selected": m.selected.map(|i| i + 1),
+                "total": m.entries.len(),
+                "item": m.current().map(|e| e.label.clone()),
+            })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use porchr_proto::AvailableCommandInput;
+
+    #[test]
+    fn context_slash_only_at_start_in_first_word() {
+        assert_eq!(context("/co", 3), Context::Slash("co".into()));
+        assert_eq!(context("/", 1), Context::Slash("".into()));
+        assert_eq!(context("/compact 짧게", 9), Context::Word(9, "".into()));
+        assert_eq!(context(" /co", 4), Context::Word(2, "co".into()));
+        assert_eq!(context("세션을 por", "세션을 por".len()), Context::Word("세션을 ".len(), "por".into()));
+        assert_eq!(context("abc한글", "abc한글".len()), Context::Word(3, "한글".into()), "갈래가 다르면 다른 낱말");
+        assert_eq!(context("porchr-ui", 9), Context::Word(7, "ui".into()));
+    }
+
+    #[test]
+    fn words_split_by_class_and_skip_short_and_numbers() {
+        let w: Vec<&str> = words("porchr-ui 세션을 지운다 2026 ab x_y_z 漢字テスト").into_iter().map(|(_, w)| w).collect();
+        assert_eq!(w, vec!["porchr", "세션을", "지운다", "x_y_z", "漢字テスト"]);
+    }
+
+    fn cmd(name: &str, hint: Option<&str>, aliases: &[&str]) -> AvailableCommand {
+        AvailableCommand {
+            name: name.into(),
+            description: format!("{name} 설명"),
+            input: hint.map(|h| AvailableCommandInput { hint: h.into() }),
+            meta: None,
+        }
+        .with_aliases(aliases.iter().map(|a| a.to_string()).collect())
+    }
+
+    #[test]
+    fn slash_prefix_then_substring_then_fuzzy_and_aliases() {
+        let cmds = vec![cmd("compact", Some("<지시>"), &[]), cmd("context", None, &[]), cmd("clear", None, &["reset", "new"]), cmd("code-review", None, &[])];
+        let names = |q: &str| slash_entries(&cmds, q).into_iter().map(|e| e.label).collect::<Vec<_>>();
+        assert_eq!(names("co"), vec!["code-review", "compact", "context"]);
+        assert_eq!(names("text"), vec!["context"]);
+        assert_eq!(names("cpt"), vec!["compact"], "띄엄띄엄");
+        assert_eq!(names("res"), vec!["clear"], "별칭으로");
+        assert_eq!(slash_entries(&cmds, "res")[0].via_alias.as_deref(), Some("reset"));
+        assert_eq!(names("").len(), 4);
+        assert_eq!(slash_entries(&cmds, "rev")[0].matched, vec![5, 6, 7]);
+    }
+}

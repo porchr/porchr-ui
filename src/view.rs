@@ -95,6 +95,11 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     }
     if show_input {
         draw_input(f, input, s, &input_lines, (crow, ccol), input_top);
+        // 자동완성 창은 커서 줄 위에 (입력창이 아래에 있어서). 다른 떠 있는 창보다 아래 층
+        if s.focus == Focus::Input && crow >= input_top {
+            let cursor = Position::new(input.x + 1 + ccol as u16, input.y + 1 + (crow - input_top) as u16);
+            draw_completion(f, full, s, cursor, input);
+        }
     }
     if s.footer {
         draw_footer(f, footer, s);
@@ -1089,10 +1094,163 @@ fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::Mar
         })
         .collect();
     f.render_widget(Paragraph::new(shown).block(Panel::bordered().title(title).border_style(border)), area);
+    // 인자 힌트: `/compact ` 뒤에 아직 아무것도 치지 않았으면 커서 자리부터 흐리게 (Claude Code와 같다)
+    if let (true, Some(hint)) = (focused && crow >= top && crow - top < visible_h, s.command_hint()) {
+        let x = area.x + 1 + ccol as u16;
+        let right = area.x + area.width.saturating_sub(1);
+        if x < right {
+            let w = (right - x) as usize;
+            let rect = Rect { x, y: area.y + 1 + (crow - top) as u16, width: w as u16, height: 1 };
+            f.render_widget(Paragraph::new(Line::styled(truncate(hint, w), hl(Hl::ComplHint))), rect);
+        }
+    }
     if focused {
         // 한글 조합 중인 글자는 터미널이 이 자리에 그린다
         f.set_cursor_position(Position::new(area.x + 1 + ccol as u16, area.y + 1 + (crow - top) as u16));
     }
+}
+
+/// 자동완성 창 (blink.cmp 모양): 바꿀 낱말의 첫 글자와 줄을 맞춰 커서 줄 위에, 자리가 없으면 아래에. 최대 10줄.
+/// 슬래시 명령은 `/이름  인자 힌트  설명`, 낱말은 `낱말  출처`. 고른 슬래시 명령의 설명 창은 오른쪽(없으면 왼쪽·위)에
+fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, input: Rect) {
+    use crate::complete::{Kind, MAX_ROWS};
+    let Some(m) = &s.completion else { return };
+    if area.width < 20 || area.height < 6 {
+        return;
+    }
+    let max_inner = (area.width as usize).saturating_sub(4).min(90);
+    // 칸 폭: 이름(별칭 포함) · 힌트 · 설명(남는 것)
+    let alias = |e: &crate::complete::Entry| e.via_alias.as_ref().map(|a| format!(" ({a})")).unwrap_or_default();
+    let label_w = m.entries.iter().map(|e| str_width(&e.label) + str_width(&alias(e)) + usize::from(m.kind == Kind::Slash)).max().unwrap_or(1).min(32);
+    let (hint_w, extra_w) = match m.kind {
+        Kind::Slash => {
+            let hint_w = m.entries.iter().filter_map(|e| e.hint.as_deref()).map(str_width).max().unwrap_or(0).min(22);
+            let desc_w = m.entries.iter().map(|e| str_width(e.desc.lines().next().unwrap_or(""))).max().unwrap_or(0);
+            let used = 1 + label_w + if hint_w > 0 { 2 + hint_w } else { 0 } + 2 + 1;
+            (hint_w, desc_w.min(max_inner.saturating_sub(used)).min(48))
+        }
+        Kind::Word => (0, 4),
+    };
+    let inner = (1 + label_w + if hint_w > 0 { 2 + hint_w } else { 0 } + if extra_w > 0 { 2 + extra_w } else { 0 } + 1).min(max_inner).max(8);
+    let rows = m.entries.len().min(MAX_ROWS);
+    let (w, h) = (inner as u16 + 2, rows as u16 + 2);
+    // 이름 첫 글자를 바꿀 낱말 첫 글자에 맞춘다 (테두리 한 칸, 빈칸 한 칸, 슬래시는 `/`부터)
+    let keyword_w = str_width(s.input.text().get(m.start..s.input.cursor().max(m.start)).unwrap_or(""));
+    let anchor = cursor.x.saturating_sub(keyword_w as u16);
+    let x = anchor.saturating_sub(2).max(area.x).min((area.x + area.width).saturating_sub(w));
+    // 커서가 입력창 첫 줄이면 입력창 테두리(제목: 모드) 위에 둔다. 아래 줄이면 바로 위 줄들을 덮는다 (blink와 같다)
+    let bottom = if cursor.y == input.y + 1 { input.y } else { cursor.y };
+    let y = if bottom >= area.y + h { bottom - h } else { (cursor.y + 1).min((area.y + area.height).saturating_sub(h)) };
+    let rect = Rect { x, y, width: w, height: h };
+    clear_rect(f, area, rect);
+    let mut lines = vec![];
+    for (i, e) in m.entries.iter().enumerate().skip(m.top).take(rows) {
+        let sel = m.selected == Some(i);
+        let pick = |st: Style| if sel { hl(Hl::Pmenu).patch(hl(Hl::PmenuSel)).patch(st) } else { hl(Hl::Pmenu).patch(st) };
+        let mut spans = vec![Span::styled(" ", pick(Style::new()))];
+        let mut used = 1;
+        if m.kind == Kind::Slash {
+            spans.push(Span::styled("/", pick(Style::new())));
+            used += 1;
+        }
+        for (j, c) in e.label.chars().enumerate() {
+            let st = if e.matched.contains(&j) { hl(Hl::PmenuMatch) } else { Style::new() };
+            spans.push(Span::styled(c.to_string(), pick(st)));
+        }
+        used += str_width(&e.label);
+        let a = alias(e);
+        if !a.is_empty() {
+            spans.push(Span::styled(a.clone(), pick(hl(Hl::PmenuExtra))));
+            used += str_width(&a);
+        }
+        let pad = |used: &mut usize, to: usize, spans: &mut Vec<Span<'static>>| {
+            if *used < to {
+                spans.push(Span::styled(" ".repeat(to - *used), pick(Style::new())));
+                *used = to;
+            }
+        };
+        let extra = match m.kind {
+            Kind::Slash => e.desc.lines().next().unwrap_or("").to_string(),
+            Kind::Word => e.source.map(|s| s.label().to_string()).unwrap_or_default(),
+        };
+        if hint_w > 0 {
+            pad(&mut used, 1 + label_w + 2, &mut spans);
+            let hint = truncate(e.hint.as_deref().unwrap_or(""), hint_w);
+            used += str_width(&hint);
+            spans.push(Span::styled(hint, pick(hl(Hl::PmenuExtra))));
+        }
+        if extra_w > 0 && inner > used + 2 {
+            let col = 1 + label_w + if hint_w > 0 { 2 + hint_w } else { 0 } + 2;
+            pad(&mut used, col.min(inner), &mut spans);
+            let room = inner.saturating_sub(used + 1);
+            let t = truncate(&extra, room);
+            used += str_width(&t);
+            spans.push(Span::styled(t, pick(hl(Hl::PmenuExtra))));
+        }
+        pad(&mut used, inner, &mut spans);
+        lines.push(Line::from(spans));
+    }
+    let count = match m.selected {
+        Some(i) => format!(" {}/{} ", i + 1, m.entries.len()),
+        None => format!(" {} ", m.entries.len()),
+    };
+    let panel = Panel::bordered().border_style(hl(Hl::PmenuBorder)).title_bottom(Line::from(count).right_aligned()).style(hl(Hl::Pmenu));
+    f.render_widget(Paragraph::new(lines).block(panel), rect);
+    if m.docs_visible() {
+        if let Some(e) = m.current() {
+            draw_completion_docs(f, area, rect, e, m.docs_scroll);
+        }
+    }
+}
+
+/// 슬래시 명령 설명 창: 설명 전체, 인자 힌트, 별칭. 자동완성 창 오른쪽(자리가 없으면 왼쪽, 그다음 위)에 아래를 맞춘다
+fn draw_completion_docs(f: &mut Frame, area: Rect, menu: Rect, e: &crate::complete::Entry, scroll: usize) {
+    // 떠 있는 창은 양옆 한 칸을 지우니(clear_rect) 자동완성 창과 한 칸 띄운다
+    let room_right = (area.x + area.width).saturating_sub(menu.x + menu.width + 1) as usize;
+    let room_left = menu.x.saturating_sub(area.x + 1) as usize;
+    let w = 50usize.min((area.width as usize).saturating_sub(2));
+    let (x, w) = if room_right >= 26 {
+        (menu.x + menu.width + 1, w.min(room_right))
+    } else if room_left >= 26 {
+        let w = w.min(room_left);
+        (menu.x - 1 - w as u16, w)
+    } else {
+        (menu.x, w.min((area.x + area.width - menu.x) as usize))
+    };
+    let inner = w.saturating_sub(4).max(8);
+    let mut text: Vec<Line> = vec![];
+    let desc = if e.desc.is_empty() { "(설명 없음)" } else { e.desc.as_str() };
+    for l in desc.lines() {
+        text.extend(wrap(l, inner).into_iter().map(|t| Line::styled(t, hl(Hl::Pmenu))));
+    }
+    if let Some(h) = &e.hint {
+        text.push(Line::raw(""));
+        text.extend(wrap(&format!("인자: {h}"), inner).into_iter().map(|t| Line::styled(t, hl(Hl::PmenuExtra))));
+    }
+    if !e.aliases.is_empty() {
+        text.extend(wrap(&format!("다른 이름: {}", e.aliases.join(", ")), inner).into_iter().map(|t| Line::styled(t, hl(Hl::PmenuExtra))));
+    }
+    let max_h = 14usize.min((area.height as usize).saturating_sub(2));
+    let body_h = text.len().min(max_h.saturating_sub(2)).max(1);
+    let scroll = scroll.min(text.len().saturating_sub(body_h));
+    let h = body_h as u16 + 2;
+    let (x, y) = if room_right >= 26 || room_left >= 26 {
+        (x, (menu.y + menu.height).saturating_sub(h).max(area.y))
+    } else if menu.y >= area.y + h {
+        (x, menu.y - h)
+    } else {
+        return;
+    };
+    let rect = Rect { x, y, width: w as u16, height: h };
+    clear_rect(f, area, rect);
+    let more = if text.len() > body_h { format!(" {}/{} ", scroll + body_h, text.len()) } else { String::new() };
+    let panel = Panel::bordered()
+        .border_style(hl(Hl::PmenuBorder))
+        .title(format!(" /{} ", e.label))
+        .title_bottom(Line::from(more).right_aligned())
+        .padding(Padding::horizontal(1))
+        .style(hl(Hl::Pmenu));
+    f.render_widget(Paragraph::new(text.into_iter().skip(scroll).take(body_h).collect::<Vec<_>>()).block(panel), rect);
 }
 
 /// 바닥 안내 줄 (알림은 알림 창에 뜬다)
@@ -2095,6 +2253,55 @@ mod tests {
         assert!(scr.contains("── 중단됨 ──"), "{scr}");
         for line in scr.lines() {
             assert!(UnicodeWidthStr::width(line) <= 40, "넘친 줄: {line}");
+        }
+    }
+
+    #[test]
+    fn completion_menu_docs_and_hint() {
+        use porchr_proto::{AvailableCommand, AvailableCommandInput};
+        let mut s = UiState::new("s".into(), CWD.into(), None);
+        let long = "Free up context by summarizing the conversation so far. ".repeat(3);
+        s.transcript.commands = vec![
+            AvailableCommand { name: "compact".into(), description: long, input: Some(AvailableCommandInput { hint: "<지시>".into() }), meta: None },
+            AvailableCommand::named("context").with_aliases(vec!["ctx".into()]),
+        ];
+        for c in "/co".chars() {
+            s.input.insert_char(c);
+        }
+        s.completion_refresh();
+        // 설명 창은 고른 줄에 잠깐 머문 뒤에
+        let scr = screen(&mut s, 100, 24);
+        assert!(scr.contains("/compact") && scr.contains("<지시>") && scr.contains("/context") && scr.contains("1/2"), "{scr}");
+        assert!(!scr.contains(" /compact ─"), "설명 창은 아직\n{scr}");
+        s.completion.as_mut().unwrap().selected_at -= crate::complete::DOCS_DELAY;
+        let scr = screen(&mut s, 100, 24);
+        assert!(scr.contains("/compact ─") && scr.contains("인자: <지시>"), "설명 창\n{scr}");
+        // 메뉴는 커서 줄 위에, 이름 첫 글자는 입력창의 / 와 같은 열
+        let lines: Vec<&str> = scr.lines().collect();
+        let input_row = lines.iter().position(|l| l.contains("│/co")).expect("입력창");
+        let menu_row = lines.iter().position(|l| l.contains("/compact") && l.contains("<지시>")).unwrap();
+        assert!(menu_row < input_row, "{scr}");
+        let col = |l: &str, pat: &str| UnicodeWidthStr::width(&l[..l.find(pat).unwrap()]);
+        // 화면 왼쪽 끝이라 한 칸 어긋난다 (창이 화면 밖으로 나가지 않게)
+        assert!(col(lines[menu_row], "/compact").abs_diff(col(lines[input_row], "/co")) <= 1, "{scr}");
+        // 넣은 뒤 인자 힌트가 입력창에 흐리게
+        s.completion_action(crate::complete::Compl::Accept);
+        let scr = screen(&mut s, 100, 24);
+        assert!(scr.contains("│/compact <지시>"), "{scr}");
+        for line in screen(&mut s, 30, 12).lines() {
+            assert!(UnicodeWidthStr::width(line) <= 30, "넘친 줄: {line}");
+        }
+        // 좁은 화면에서도 넘치지 않는다
+        s.input.clear();
+        for c in "/c".chars() {
+            s.input.insert_char(c);
+        }
+        s.completion_refresh();
+        s.completion.as_mut().unwrap().selected_at -= crate::complete::DOCS_DELAY;
+        for (w, h) in [(30, 12), (50, 16), (24, 8)] {
+            for line in screen(&mut s, w, h).lines() {
+                assert!(UnicodeWidthStr::width(line) <= w as usize, "{w}x{h} 넘친 줄: {line}");
+            }
         }
     }
 

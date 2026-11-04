@@ -10,6 +10,7 @@
 //! 답 창(권한 요청·질문)의 키는 ask.rs가 플러그인 키맵보다 먼저 받는다. 여기 `Focus::Permission`은 답 창이 쓰지 않은 키다.
 //! 세션 트리(`Focus::Tree`, 묶음 C)의 내장 키는 ↑↓ Home End Enter Del Esc뿐이다 (여러 개 고르기는 플러그인 키맵으로).
 
+use crate::complete::Compl;
 use crate::edit::{Cmd, Motion, Operator, TextObj};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -132,6 +133,8 @@ pub enum Action {
     TextObj(TextObj),
     Op(Operator),
     Edit(Cmd),
+    /// 입력창 자동완성 (단계 4 F5, complete.rs)
+    Compl(Compl),
 }
 
 impl Action {
@@ -144,6 +147,7 @@ impl Action {
             .chain(TextObj::ALL.iter().map(|o| Action::TextObj(*o)))
             .chain(Operator::ALL.iter().map(|o| Action::Op(*o)))
             .chain(Cmd::ALL.iter().map(|c| Action::Edit(*c)))
+            .chain(Compl::ALL.iter().map(|c| Action::Compl(*c)))
     }
 
     /// 글자 하나를 더 받는 동작인가 (마크: `ma` `'a`). 키 처리기(plugin.rs)가 다음 키를 기다린다
@@ -307,6 +311,7 @@ impl Action {
             Action::TextObj(o) => o.name(),
             Action::Op(o) => o.name(),
             Action::Edit(c) => c.name(),
+            Action::Compl(c) => c.name(),
         }
     }
 
@@ -392,6 +397,7 @@ impl Action {
             Action::TextObj(o) => o.label(),
             Action::Op(o) => o.label(),
             Action::Edit(c) => c.label(),
+            Action::Compl(c) => c.label(),
         }
     }
 }
@@ -425,6 +431,10 @@ pub const BUILTIN: &[(&str, &str, Action)] = &[
     ("입력창", "Ctrl+E", Action::End),
     ("입력창", "↑", Action::Up),
     ("입력창", "↓", Action::Down),
+    ("자동완성", "↑", Action::Compl(Compl::Prev)),
+    ("자동완성", "↓", Action::Compl(Compl::Next)),
+    ("자동완성", "Enter", Action::Compl(Compl::Accept)),
+    ("자동완성", "Esc", Action::Compl(Compl::Hide)),
     ("대화 창", "↑", Action::BlockPrev),
     ("대화 창", "↓", Action::BlockNext),
     ("대화 창", "Home", Action::BlockFirst),

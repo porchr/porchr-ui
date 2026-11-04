@@ -10,7 +10,8 @@
 #       입력창 vim 편집(묶음 D-1: 이동·연산자·showcmd·실행 취소·visual·붙이기),
 #       본문 읽기 전용 버퍼(묶음 D-2: 글자 커서, { } 블록, yy·V·Y 복사, 감긴 문단은 한 줄, 읽기 전용),
 #       찾기·턴 점프·마크·$EDITOR(묶음 D-3: / 찾기 줄, n W, Esc 칠하기 끄기, [[ ]], m ' '', Ctrl+G로 화면 넘기기·:cq),
-#       테마·아이콘(묶음 E: [ui] theme·icons, 24비트 바탕, nerd 글리프, Space uC 미리 보기·되돌리기·정하기, 도는 아이콘·에이전트 줄 아래 한 줄)
+#       테마·아이콘(묶음 E: [ui] theme·icons, 24비트 바탕, nerd 글리프, Space uC 미리 보기·되돌리기·정하기, 도는 아이콘·에이전트 줄 아래 한 줄),
+#       자동완성(단계 4 F5: 슬래시 명령 설명·인자 힌트·설명 창, 첫 질문 전 기억한 목록, 낱말, blink.cmp 키)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -733,5 +734,39 @@ sgr | grep -q '48;2;' && fail "terminal 테마는 바탕을 칠하지 않는다 
 pass "테마·아이콘: [ui] theme latte 바탕, [ui] icons nerd 글리프, Space uC 미리 보기(Ctrl+N mocha), Esc 되돌리기, 거르고 Enter로 terminal"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 rm -f "$PORCHR_CONFIG"
+
+# --- 자동완성 (단계 4 F5): 슬래시 명령(initialize의 설명·인자 힌트, 새 세션은 첫 질문 전에도), 낱말 (porchr-nvim, blink.cmp 키) ---
+# 앞의 시험에서 가짜 claude가 initialize에 답했으니 코어가 명령 목록을 기억하고 있다 (상태 폴더의 commands.json)
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl"
+SIDC="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SIDC" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (자동완성)"
+text "i/comp"; wait_for "/compact .*Free up context" || fail "첫 질문 전에도 슬래시 명령 메뉴에 설명이 보여야 한다 (기억한 목록)"
+has "<optional custom" || fail "메뉴에 인자 힌트 칸"
+has "/computer-use" || fail "앞부분이 맞는 명령이 같이 보인다"
+wait_for "┌ /compact ─" || fail "고른 줄에 잠깐 머물면 설명 창"
+has "인자: <optional custom" || fail "설명 창에 인자 힌트"
+has "┌ 입력 · INSERT" || fail "커서가 입력창 첫 줄이면 메뉴는 입력창 테두리(제목) 위에"
+keys C-n; wait_for "│/computer-use" || fail "Ctrl+N으로 다음 줄, 고른 글을 미리 넣는다"
+keys C-p; wait_for "│/compact" || fail "Ctrl+P로 앞 줄"
+keys Enter; wait_for "│/compact <optional custom summarization instructions>" || fail "Enter는 /이름 까지 넣고 인자 힌트를 흐리게 보인다 (보내지 않는다)"
+has "── 턴 끝 ──" && fail "Enter 한 번으로는 보내지 않는다"
+keys Enter; wait_for "── 턴 끝 ──" || fail "Enter를 한 번 더 누르면 보낸다"
+has "› /compact" || fail "보낸 글은 /compact"
+pass "자동완성 슬래시 명령: 첫 질문 전에도 설명·인자 힌트, 설명 창, Ctrl+N/P 미리 넣기, Enter는 넣기만 → 다시 Enter로 보내기"
+text "co"; wait_for "compact *기록" || fail "낱말 메뉴: 보낸 글의 낱말이 두 글자부터 쓰는 대로 뜬다"
+keys C-e; sleep 0.2
+has "compact *기록" && fail "Ctrl+E로 닫는다"
+keys BSpace BSpace; text "c"; sleep 0.2
+has "compact *기록" && fail "한 글자는 띄우지 않는다"
+keys C-Space; wait_for "compact *기록" || fail "Ctrl+Space로 연다"
+keys C-n; wait_for "│compact" || fail "Ctrl+N으로 고르면 미리 넣는다"
+keys Enter; sleep 0.3
+has "compact *기록" && fail "고른 줄이 있으면 Enter는 넣고 닫는다"
+[ "$(count '── 턴 끝 ──')" -ge 2 ] && fail "고른 줄이 있으면 Enter는 보내지 않는다"
+keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL"
+pass "자동완성 낱말: 쓰는 대로(두 글자부터), Ctrl+E 닫기, Ctrl+Space 열기, Ctrl+N 미리 넣기, Enter 넣기, Esc NORMAL"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
 
 echo "PASS"

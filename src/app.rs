@@ -73,6 +73,13 @@ impl App {
     /// 그다음 플러그인이 있으면 플러그인 키맵, 없으면 내장 키맵
     pub fn handle_key(&mut self, key: &ratatui::crossterm::event::KeyEvent) -> Vec<Effect> {
         // 떠 있는 창(고르기 창, 목록 창)이 열려 있으면 모든 키를 먼저 받는다
+        let effects = self.handle_key_inner(key);
+        // 글이 바뀌었으면 자동완성 메뉴를 다시 만든다 (complete.rs)
+        self.state.completion_refresh();
+        effects
+    }
+
+    fn handle_key_inner(&mut self, key: &ratatui::crossterm::event::KeyEvent) -> Vec<Effect> {
         if let Some(effects) = self.state.overlay_key(key) {
             return effects;
         }
@@ -89,7 +96,8 @@ impl App {
     pub fn deadline(&self) -> Option<std::time::Instant> {
         let plugin = self.plugin.as_ref().and_then(|p| p.deadline(&self.state));
         let spin = self.state.spinning().then(crate::icons::spinner_deadline);
-        [plugin, self.state.body.flash_deadline(), spin].into_iter().flatten().min()
+        let docs = self.state.completion.as_ref().and_then(|m| m.docs_deadline());
+        [plugin, self.state.body.flash_deadline(), spin, docs].into_iter().flatten().min()
     }
 
     pub fn on_deadline(&mut self) {

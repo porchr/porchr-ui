@@ -226,6 +226,20 @@ groups! {
     CmdlinePrompt = link_bold(Hl::Accent);
     /// 찾기 줄 [없음]
     NotFound = link(Hl::Error);
+
+    // ── 자동완성 (단계 4 F5, nvim·blink.cmp와 같은 이름) ──
+    /// 자동완성 창과 설명 창의 글·바탕
+    Pmenu = link(Hl::NormalFloat);
+    /// 고른 줄
+    PmenuSel = link(Hl::Visual);
+    /// 친 글과 맞은 글자
+    PmenuMatch = link_bold(Hl::Accent);
+    /// 인자 힌트·설명·출처 (흐린 칸)
+    PmenuExtra = link(Hl::Dim);
+    /// 자동완성 창·설명 창 테두리
+    PmenuBorder = link(Hl::FloatBorder);
+    /// 입력창의 인자 힌트 (`/compact ` 뒤에 흐리게, Claude Code와 같다)
+    ComplHint = link(Hl::Dim);
 }
 
 impl Hl {

@@ -6,6 +6,7 @@ mod app;
 mod ask;
 mod body;
 mod clipboard;
+mod complete;
 mod describe;
 mod discover;
 mod edit;
@@ -301,6 +302,8 @@ async fn run(
                     TermEvent::Paste(text) => {
                         if !app.state.cmdline_paste(&text) && !app.state.ask_paste(&text) && app.state.focus == keymap::Focus::Input {
                             app.state.paste(&text);
+                            // 붙여 넣은 글로는 자동완성 메뉴를 띄우지 않는다
+                            app.state.completion_quiet();
                         }
                     }
                     _ => {} // 크기 바뀜 등: 다시 그린다
