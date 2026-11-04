@@ -4,8 +4,10 @@
 
 mod app;
 mod ask;
+mod clipboard;
 mod describe;
 mod discover;
+mod edit;
 mod input;
 mod keylog;
 mod keymap;
@@ -196,7 +198,7 @@ async fn run(
                     }
                     TermEvent::Paste(text) => {
                         if !app.state.ask_paste(&text) && app.state.focus == keymap::Focus::Input {
-                            app.state.input.insert_str(&text);
+                            app.state.paste(&text);
                         }
                     }
                     _ => {} // 크기 바뀜 등: 다시 그린다

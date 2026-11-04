@@ -52,6 +52,7 @@ impl App {
         let mut state = UiState::new(info.session_id.clone(), info.cwd.clone(), info.permission_mode.clone());
         state.transcript.status.state = Some(info.state);
         state.sessions.set_all(all);
+        state.clip_read = Some(crate::clipboard::read);
         if let Some(p) = plugin.as_mut() {
             p.start(&mut state);
             state.notify(format!("플러그인: {}", p.loaded.join(", ")));
@@ -235,6 +236,10 @@ impl App {
                 tmux_select_pane(dir);
                 return Flow::Continue;
             }
+            Effect::Copy(text) => {
+                crate::clipboard::copy(&text);
+                return Flow::Continue;
+            }
             _ if !self.state.connected => {
                 let hint = self.state.hint(crate::keymap::Action::Reconnect, "코어를 띄우고 붙기");
                 self.state.notify(format!("코어와 연결이 끊겼다. 다시 붙으면 보낸다{hint}"));
@@ -297,7 +302,7 @@ impl App {
                     self.state.notify(format!("세션을 바꾸지 못했다: {e:#}"));
                 }
             }
-            Effect::Quit | Effect::Reconnect | Effect::TmuxPane(_) => unreachable!(),
+            Effect::Quit | Effect::Reconnect | Effect::TmuxPane(_) | Effect::Copy(_) => unreachable!(),
         }
         Flow::Continue
     }

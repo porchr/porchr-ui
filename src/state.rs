@@ -2,6 +2,7 @@
 //! 코어 호출은 app.rs가 한다. 그래서 이 파일은 코어 없이 시험할 수 있다.
 
 use crate::ask::{AskState, Outcome, SETTLE};
+use crate::edit::{Cmd, Motion, Operator, Register, TextObj};
 use crate::input::TextInput;
 use crate::keymap::{default_key, Action, Focus, KeyResult};
 use crate::model::{Ask, Transcript};
@@ -47,7 +48,18 @@ pub enum Effect {
     Reconnect,
     /// porchr-ui 가장자리에서 더 가면 tmux 패인으로 (`tmux select-pane -L/-D/-U/-R`, ADR-0017)
     TmuxPane(char),
+    /// 시스템 클립보드에 넣는다 (y d c x, `porchr.opt.clipboard = "unnamedplus"`일 때. app.rs가 pbcopy나 OSC 52로)
+    Copy(String),
     Quit,
+}
+
+/// 연산자가 다룰 곳 (연산자 뒤에 누른 키)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpTarget {
+    Motion(Motion),
+    TextObj(TextObj),
+    /// 연산자를 두 번 (`dd` `cc` `yy`): 지금 줄부터 count줄
+    Lines,
 }
 
 /// 코어와 프로토콜 버전이 맞지 않을 때 (ADR-0012). 알리고 계속 돈다
@@ -115,6 +127,18 @@ pub struct UiState {
     pub keymap_rows: Vec<ListRow>,
     /// 바로 전에 보던 세션 (`session.other`)
     pub prev_session: Option<String>,
+    /// 이름 없는 레지스터 (y d c x가 넣고 p가 꺼낸다)
+    pub register: Register,
+    /// y d c x를 시스템 클립보드에도 넣고, p는 시스템 클립보드에서 꺼낸다 (`porchr.opt.clipboard = "unnamedplus"`, LazyVim과 같다)
+    pub clipboard: bool,
+    /// 시스템 클립보드 읽기 (app.rs가 채운다. 시험에는 없다)
+    pub clip_read: Option<fn() -> Option<String>>,
+    /// 지금 모드가 글을 받지 않는다 (normal·visual): 입력창 커서를 줄 끝 너머에 두지 않는다
+    pub vi_normal: bool,
+    /// 편집 동작이 INSERT로 가자고 했다 (a, o, cc 등). 플러그인 호스트가 보고 모드를 바꾼다
+    pub enter_insert: bool,
+    /// 누르는 중인 키 (vim showcmd: 연산자, 숫자 접두). 입력창 제목에 보인다
+    pub showcmd: Option<String>,
 }
 
 impl UiState {
@@ -153,7 +177,101 @@ impl UiState {
             key_names: crate::keymap::builtin_key_names().into_iter().collect(),
             keymap_rows: crate::keymap::BUILTIN.iter().map(|(place, key, a)| ListRow::new([*place, *key, a.label()])).collect(),
             prev_session: None,
+            register: Register::default(),
+            clipboard: false,
+            clip_read: None,
+            vi_normal: false,
+            enter_insert: false,
+            showcmd: None,
         }
+    }
+
+    /// 터미널 붙여넣기: 입력창에 (normal이면 커서 뒤에, 실행 취소 한 번)
+    pub fn paste(&mut self, text: &str) {
+        if self.vi_normal {
+            self.input.paste_text_normal(text);
+        } else {
+            self.input.insert_str(text);
+        }
+    }
+
+    /// 연산자 + 이동·텍스트 객체·줄 (플러그인 호스트가 연산자 대기 뒤에 부른다). 입력창에 있을 때만
+    pub fn operate(&mut self, op: Operator, target: OpTarget, count: Option<usize>) -> Option<Effect> {
+        if self.focus != Focus::Input {
+            return None;
+        }
+        let (reg, insert) = match target {
+            OpTarget::Motion(m) => self.input.op_motion(op, m, count),
+            OpTarget::TextObj(o) => self.input.op_textobj(op, o, count),
+            OpTarget::Lines => self.input.op_lines(op, count),
+        };
+        self.enter_insert = insert;
+        self.yanked(reg)
+    }
+
+    /// 지우거나 복사한 글을 레지스터에 (클립보드를 쓰면 클립보드에도)
+    fn yanked(&mut self, reg: Option<Register>) -> Option<Effect> {
+        let reg = reg?;
+        let text = reg.text.clone();
+        self.register = reg;
+        self.clipboard.then_some(Effect::Copy(text))
+    }
+
+    /// `p`가 붙일 것: 시스템 클립보드가 마지막으로 넣은 것과 다르면 클립보드 (다른 앱에서 복사한 것), 아니면 레지스터
+    fn paste_source(&self) -> Register {
+        if self.clipboard {
+            if let Some(t) = self.clip_read.and_then(|read| read()) {
+                if !t.is_empty() && t != self.register.text {
+                    return Register::from_clipboard(t);
+                }
+            }
+        }
+        self.register.clone()
+    }
+
+    /// 연산자가 아닌 편집 명령 (x, p, u, o, a 등)
+    fn edit_cmd(&mut self, c: Cmd, count: Option<usize>) -> Option<Effect> {
+        let n = count.unwrap_or(1).max(1);
+        match c {
+            Cmd::Insert => self.enter_insert = true,
+            Cmd::Append => {
+                self.input.append_pos();
+                self.enter_insert = true;
+            }
+            Cmd::AppendEnd => {
+                self.input.line_end_pos();
+                self.enter_insert = true;
+            }
+            Cmd::InsertStart => {
+                self.input.first_char_pos();
+                self.enter_insert = true;
+            }
+            Cmd::OpenBelow | Cmd::OpenAbove => {
+                self.input.open_line(c == Cmd::OpenBelow);
+                self.enter_insert = true;
+            }
+            Cmd::DeleteChar => return self.operate(Operator::Delete, OpTarget::Motion(Motion::Right), count),
+            Cmd::DeleteCharBack => return self.operate(Operator::Delete, OpTarget::Motion(Motion::Left), count),
+            Cmd::DeleteToEnd => return self.operate(Operator::Delete, OpTarget::Motion(Motion::LineEnd), count),
+            Cmd::ChangeToEnd => return self.operate(Operator::Change, OpTarget::Motion(Motion::LineEnd), count),
+            Cmd::PasteAfter | Cmd::PasteBefore => {
+                let reg = self.paste_source();
+                self.input.paste(&reg, c == Cmd::PasteAfter, n);
+            }
+            Cmd::Undo | Cmd::Redo => {
+                for i in 0..n {
+                    let done = if c == Cmd::Undo { self.input.undo() } else { self.input.redo() };
+                    if !done {
+                        if i == 0 {
+                            self.notify(if c == Cmd::Undo { "더 되돌릴 것이 없다" } else { "다시 할 것이 없다" });
+                        }
+                        break;
+                    }
+                }
+            }
+            Cmd::VisualSwap => self.input.visual_swap(),
+        }
+        None
     }
 
     /// 안내 문구에 보여 줄 키 (묶이지 않았으면 None)
@@ -626,6 +744,23 @@ impl UiState {
                 self.input_shown = true;
                 self.set_focus(Focus::Input);
             }
+            // vim 편집은 입력창에 있을 때만 (묶음 D-2에서 본문 읽기 전용 버퍼가 더해진다)
+            a if a.is_edit() && self.focus != Focus::Input => {}
+            Action::Motion(m) => self.input.motion(m, count, self.vi_normal),
+            // 텍스트 객체·연산자가 혼자 오면 visual에서만 (연산자 대기는 플러그인 호스트가 한다)
+            Action::TextObj(o) => {
+                if self.input.visual().is_some() {
+                    self.input.visual_textobj(o, count);
+                }
+            }
+            Action::Op(op) => {
+                if self.input.visual().is_some() {
+                    let (reg, insert) = self.input.op_visual(op);
+                    self.enter_insert = insert;
+                    return self.yanked(reg);
+                }
+            }
+            Action::Edit(c) => return self.edit_cmd(c, count),
             Action::BlockNext if self.focus == Focus::Permission => self.ask_move(n),
             Action::BlockPrev if self.focus == Focus::Permission => self.ask_move(-n),
             // 블록 동작은 대화 창에서만 (입력창에 있을 때 j/k·Enter가 보이지 않는 블록을 건드리지 않게)

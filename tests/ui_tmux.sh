@@ -6,7 +6,8 @@
 #       사용자 tmux와 비슷한 설정의 tmux에서 답 창 키(↑↓·Ctrl+N/P·숫자·Enter·Esc, p1-plan 6장), S4(Ctrl+X), S5(UI를 껐다 켜도 기록과 에이전트가 남음), Ctrl+C는 입력만 지움, 블록 이동, 새 세션,
 #       코어가 다시 뜨면 저절로 다시 붙기, Ctrl+R, 턴 도중 코어가 죽었을 때, S8(porchr-nvim), S9(한글 자모),
 #       플러그인 찾기(설치된 기본 플러그인, --no-plugins, [ui] plugins, API 버전이 다른 플러그인, --plugin),
-#       창 이동(is_vim 흉내), 입력창 숨기기, 세션 트리(묶음 C: 트리 키, 지우기 확인 창, 다른 곳에서 지운 세션, 좁은 화면)
+#       창 이동(is_vim 흉내), 입력창 숨기기, 세션 트리(묶음 C: 트리 키, 지우기 확인 창, 다른 곳에서 지운 세션, 좁은 화면),
+#       입력창 vim 편집(묶음 D-1: 이동·연산자·showcmd·실행 취소·visual·붙이기)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -21,6 +22,8 @@ SANDBOX="$TMP/sandbox"; mkdir -p "$SANDBOX"
 export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
 export PORCHR_SOCKET="$TMP/core.sock" PORCHR_STATE_DIR="$TMP/state" PORCHR_CONFIG="$TMP/config.toml" PORCHR_DATA_DIR="$TMP/data"
 export PORCHR_CLAUDE_BIN="$CORE/tests/fake_claude.py"
+# y d c x가 사용자의 시스템 클립보드를 덮지 않게 (porchr-nvim은 clipboard = "unnamedplus")
+export PORCHR_UI_CLIPBOARD=off
 # UI가 코어를 띄울 때(Ctrl+R) 같은 폴더에 porchr가 없으면 PATH에서 찾는다. 개발 중에는 저장소가 달라서 PATH 앞에 둔다
 export PATH="$CORE/target/debug:$PATH"
 TM=(tmux -u -L "porchr-uitest-$$" -f /dev/null)
@@ -50,7 +53,7 @@ text() { "${TM[@]}" send-keys -t ui -l "$1"; }
 ui() {
   "${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
   "${TM[@]}" new-session -d -s ui -x 100 -y 34 \
-    "env PATH='$PATH' PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' '$UI' $*; echo '[ui 끝남]'; sleep 60"
+    "env PATH='$PATH' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' '$UI' $*; echo '[ui 끝남]'; sleep 60"
   wait_for "^porchr · " || fail "UI가 떠야 한다 (머리줄)"
 }
 
@@ -355,9 +358,15 @@ has "┌ Space" && fail "Esc로 which-key 창을 닫는다"
 keys C-q; sleep 0.3
 has "\[ui 끝남\]" && fail "porchr-nvim은 내장 전역 키(Ctrl+Q)를 끈다 (builtin_keys = false)"
 keys Space; text "sk"; wait_for "키맵 (" || fail "Space sk 키맵 목록"
-has "Space ac  턴 멈추기" || fail "키맵 목록에 Space ac"
+has "NORMAL·VISUAL·V-LINE  *h  *왼쪽" && fail "숨긴 기본 이동은 목록 뒤로 간다"
 text "나가"; wait_for "Space qq  나가기" || fail "키맵 목록을 글로 거른다"
 has "Space ac" && fail "거르면 맞지 않는 줄은 빠진다"
+keys Escape; sleep 0.2
+keys Space; text "sk"; wait_for "키맵 (" || fail "Space sk 키맵 목록 (다시)"
+text "멈추"; wait_for "Space ac  턴 멈추기" || fail "키맵 목록에 Space ac"
+keys Escape; sleep 0.2
+keys Space; text "sk"; wait_for "키맵 (" || fail "Space sk 키맵 목록 (또)"
+text "다음"; wait_for "NORMAL·VISUAL·V-LINE  *w  *다음 단어" || fail "같은 키·동작은 모드를 한 줄로 합친다"
 keys Escape; sleep 0.2
 pass "porchr-nvim: which-key 창(Space, 묶음 이름, Esc), Ctrl+Q 꺼짐, Space sk 키맵 목록"
 text "xq"; sleep 0.2
@@ -573,5 +582,29 @@ keys C-l; sleep 0.3
 has "┌ 세션" && fail "떠 있는 트리는 나가면 닫힌다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 pass "좁은 화면(80칸): 트리는 떠 있는 창, 나가면 닫힌다"
+
+# --- 입력창 vim 편집 (묶음 D-1) ---
+SIDV="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SIDV" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+text "ifoo bar baz"; keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL"
+text "0wdw"; wait_for "│foo baz " || fail "0 w dw: 단어 하나를 지운다"
+text "u"; wait_for "│foo bar baz" || fail "u 실행 취소"
+text "d"; wait_for "입력 · NORMAL · d " || fail "연산자를 기다리는 동안 입력창 제목에 d (showcmd)"
+text "2"; wait_for "입력 · NORMAL · d2 " || fail "숫자 접두도 showcmd에"
+keys Escape; wait_for "┌ 입력 · NORMAL ─" || fail "Esc로 연산자를 그만둔다"
+text "ciwqux"; keys Escape; wait_for "│foo qux baz" || fail "ciw로 바꾸기"
+text "u"; wait_for "│foo bar baz" || fail "ciw + 입력은 실행 취소 한 번"
+text "yyp"; wait_count "│foo bar baz" 2 || fail "yy p로 줄을 복사해 아래에 붙인다"
+text "dd"; sleep 0.2; [ "$(count "│foo bar baz")" = 1 ] || fail "dd로 줄을 지운다"
+text "0vee"; wait_for "입력 · VISUAL" || fail "v로 visual"
+text "d"; wait_for "│ baz" || fail "visual에서 d는 고른 것을 지운다"
+has "입력 · NORMAL" || fail "visual에서 연산자를 쓰면 NORMAL로"
+text "\$p"; wait_for "│ bazfoo bar" || fail "\$ p: 지운 글을 줄 끝 뒤에 붙인다"
+text "ㅕ"; wait_for "│ baz " || fail "한글 상태의 ㅕ도 u (실행 취소)"
+keys C-k; text "dd"; keys C-j; sleep 0.2
+has "│ baz " || fail "대화 창의 dd는 입력창을 건드리지 않는다"
+pass "입력창 vim 편집: 0 w dw u, d·d2 showcmd, Esc 그만두기, ciw, yy p, dd, v e d, \$ p, ㅕ, 대화 창에서는 먹지 않음"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
 
 echo "PASS"

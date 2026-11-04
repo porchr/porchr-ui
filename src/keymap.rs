@@ -1,7 +1,8 @@
 //! 키 → 동작 (내장 키맵). 동작마다 이름이 있어서 Lua 플러그인(porchr-nvim)이 키를 다시 묶는다 (ADR-0007).
 //! 플러그인이 없거나 고장 나면 이 키맵으로 돈다 (ADR-0011). 모드 없는 최소판이다 (ADR-0016).
 //! 플러그인이 `porchr.opt.builtin_keys = false`로 끄면 전역 키(Ctrl+Q 등, Tab)와 대화 창 기본 키는 쓰지 않는다.
-//! 입력창 글 편집 키(Enter 보내기, Alt·Shift+Enter, BS, 화살표, Ctrl+W/A/E)는 그래도 남는다 (vim 편집 엔진 전까지).
+//! 입력창 글 편집 키(Enter 보내기, Alt·Shift+Enter, BS, 화살표, Ctrl+W/A/E)는 그래도 남는다 (INSERT 같은 글을 받는 모드에서.
+//! normal·visual에서는 화살표 등이 vim 이동이 된다: plugin.rs `normal_fallback`). vim 편집 동작(이동·연산자·편집)은 내장 키맵에 묶지 않는다.
 //! 키 제약: F키를 쓰지 않는다. Option+숫자는 AeroSpace가 쓴다. Ctrl+C는 입력 지우기일 뿐 중단이 아니다 (불만 ④).
 //! 내장 키맵은 사용자 tmux가 prefix 없이 잡는 키(Ctrl+h/j/k/l, Ctrl+\, Ctrl+Shift+h/l/c)와 prefix(Ctrl+B)를 쓰지 않는다
 //! (ADR-0015). 플러그인은 normal 계열 모드에 Ctrl+h/j/k/l을 묶는다 (ADR-0017, 사용자 tmux `is_vim`에 porchr-ui).
@@ -9,6 +10,7 @@
 //! 답 창(권한 요청·질문)의 키는 ask.rs가 플러그인 키맵보다 먼저 받는다. 여기 `Focus::Permission`은 답 창이 쓰지 않은 키다.
 //! 세션 트리(`Focus::Tree`, 묶음 C)의 내장 키는 ↑↓ Home End Enter Del Esc뿐이다 (여러 개 고르기는 플러그인 키맵으로).
 
+use crate::edit::{Cmd, Motion, Operator, TextObj};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,9 +106,30 @@ pub enum Action {
     NewSession,
     Reconnect,
     Quit,
+    /// vim 편집 (묶음 D, edit.rs). 입력창에 있을 때만 먹는다
+    Motion(Motion),
+    TextObj(TextObj),
+    Op(Operator),
+    Edit(Cmd),
 }
 
 impl Action {
+    /// 모든 동작 (편집 동작 포함)
+    pub fn all() -> impl Iterator<Item = Action> {
+        Self::ALL
+            .iter()
+            .copied()
+            .chain(Motion::ALL.iter().map(|m| Action::Motion(*m)))
+            .chain(TextObj::ALL.iter().map(|o| Action::TextObj(*o)))
+            .chain(Operator::ALL.iter().map(|o| Action::Op(*o)))
+            .chain(Cmd::ALL.iter().map(|c| Action::Edit(*c)))
+    }
+
+    /// 입력창 vim 편집 동작인가
+    pub fn is_edit(self) -> bool {
+        matches!(self, Action::Motion(_) | Action::TextObj(_) | Action::Op(_) | Action::Edit(_))
+    }
+
     pub const ALL: &'static [Action] = &[
         Action::Submit,
         Action::Newline,
@@ -224,11 +247,15 @@ impl Action {
             Action::NewSession => "session.new",
             Action::Reconnect => "core.reconnect",
             Action::Quit => "quit",
+            Action::Motion(m) => m.name(),
+            Action::TextObj(o) => o.name(),
+            Action::Op(o) => o.name(),
+            Action::Edit(c) => c.name(),
         }
     }
 
     pub fn from_name(name: &str) -> Option<Action> {
-        Self::ALL.iter().copied().find(|a| a.name() == name)
+        Self::all().find(|a| a.name() == name)
     }
 
     /// 안내(which-key 창, 키맵 목록, 바닥 줄)에 쓰는 짧은 이름. 플러그인이 desc를 주면 그것을 쓴다
@@ -290,6 +317,10 @@ impl Action {
             Action::NewSession => "새 세션",
             Action::Reconnect => "다시 붙기",
             Action::Quit => "나가기",
+            Action::Motion(m) => m.label(),
+            Action::TextObj(o) => o.label(),
+            Action::Op(o) => o.label(),
+            Action::Edit(c) => c.label(),
         }
     }
 }
@@ -440,9 +471,10 @@ mod tests {
 
     #[test]
     fn names_roundtrip() {
-        for &a in Action::ALL {
+        for a in Action::all() {
             assert_eq!(Action::from_name(a.name()), Some(a));
         }
+        assert_eq!(Action::from_name("motion.WORD_next"), Some(Action::Motion(Motion::BigWordNext)));
     }
 
     #[test]

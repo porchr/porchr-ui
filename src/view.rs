@@ -34,7 +34,7 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     };
     let inner_w = area.width.saturating_sub(2) as usize;
     let show_input = s.input_visible();
-    let (input_lines, (crow, ccol)) = s.input.layout(inner_w.max(2));
+    let (input_lines, (crow, ccol)) = s.input.layout_marked(inner_w.max(2));
     let input_h = if show_input { input_lines.len().clamp(1, INPUT_MAX_LINES) as u16 + 2 } else { 0 };
     let footer_h = if s.footer { 1 } else { 0 };
     // 답 창: 내용만큼, 화면의 60%까지 (대화 창이 3줄은 남게)
@@ -877,14 +877,21 @@ fn fit_hints(items: &[(u8, &str)], width: usize) -> String {
     items.iter().zip(chosen).filter(|(_, c)| *c).map(|((_, s), _)| *s).collect::<Vec<_>>().join(" · ")
 }
 
-fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[String], crow: usize, ccol: usize) {
+/// 입력창. 제목에 모드와 누르는 중인 키(vim showcmd: `d2`), visual로 고른 글은 뒤집어 칠한다
+fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::MarkedLine], crow: usize, ccol: usize) {
     let focused = s.focus == Focus::Input;
     let border = if focused { Style::new().fg(Color::Cyan) } else { dim() };
     let mode = s.mode_label.as_ref().map(|m| format!(" · {m}")).unwrap_or_default();
-    let title = format!(" 입력{mode} ");
+    let showcmd = s.showcmd.as_ref().filter(|_| focused).map(|k| format!(" · {k}")).unwrap_or_default();
+    let title = format!(" 입력{mode}{showcmd} ");
     let visible_h = (area.height.saturating_sub(2)) as usize;
     let top = crow.saturating_sub(visible_h.saturating_sub(1));
-    let shown: Vec<Line> = lines.iter().skip(top).take(visible_h).map(|l| Line::raw(l.clone())).collect();
+    let shown: Vec<Line> = lines
+        .iter()
+        .skip(top)
+        .take(visible_h)
+        .map(|l| Line::from(l.iter().map(|(t, m)| if *m { Span::styled(t.clone(), Style::new().add_modifier(Modifier::REVERSED)) } else { Span::raw(t.clone()) }).collect::<Vec<_>>()))
+        .collect();
     f.render_widget(Paragraph::new(shown).block(Panel::bordered().title(title).border_style(border)), area);
     if focused {
         // 한글 조합 중인 글자는 터미널이 이 자리에 그린다
