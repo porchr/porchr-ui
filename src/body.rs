@@ -249,6 +249,24 @@ impl Body {
         }
     }
 
+    /// 대화 창에 들어올 때 (맨 아래가 아닌 곳을 보이고 있었다): 보이는 곳(`top`부터 `height`줄)은 그대로 두고,
+    /// 커서가 그 밖이거나 scrolloff 안쪽이 아니면 보이는 곳 안으로 옮긴다 (그러면 `scroll_for_cursor`가 화면을 움직이지 않는다)
+    pub fn enter_view(&mut self, top: usize, height: usize, scrolloff: usize) {
+        if self.rows.is_empty() {
+            return;
+        }
+        let last = self.rows.len() - 1;
+        let r = self.row_of(self.cursor());
+        let lo = if top == 0 { 0 } else { (top + scrolloff).min(last) };
+        let bottom = top + height.max(1) - 1;
+        let hi = if bottom >= last { last } else { bottom.saturating_sub(scrolloff).max(lo) };
+        let t = r.clamp(lo, hi);
+        if t != r {
+            self.buf.set_cursor(self.rows[t].start);
+            self.want = None;
+        }
+    }
+
     /// 커서 줄이 보이게 맨 위 줄을 정한다 (vim `scrolloff`: 커서 위아래에 늘 몇 줄을 남긴다)
     pub fn scroll_for_cursor(&self, top: usize, height: usize, scrolloff: usize) -> usize {
         let r = self.row_of(self.cursor());

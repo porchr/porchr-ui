@@ -122,8 +122,12 @@ pub struct UiState {
     pub(crate) board_return: Focus,
     /// 보드 더하기·고치기 창 (열려 있으면 모든 키를 먼저 받는다)
     pub board_edit: Option<crate::board::BoardEdit>,
-    /// 보드의 미리 보기(`board.preview`): 대화 창이 보여 줄 블록. 보드를 나가면 지운다
+    /// 보드의 미리 보기(`board.preview`): 대화 창이 보여 줄 블록 (막대). 보드를 나가도(입력창으로 가도) 남는다.
+    /// 대화 창에 들어가면(커서가 그 블록으로) 또는 보내면 지운다
     pub peek: Option<usize>,
+    /// 대화 창에 있지 않을 때 맨 아래를 따라가나. 대화 창(또는 미리 보기)이 맨 아래가 아닌 곳을 보고 있었으면 false:
+    /// 입력창으로 가도 그 자리를 지킨다 (nvim 창처럼, 사용자 요청 2026-11-05). 보내면 다시 따라간다
+    pub body_follow: bool,
     /// 확인 창 (열려 있으면 모든 키를 먼저 받는다)
     pub confirm: Option<Confirm>,
     /// 마지막으로 그린 화면 폭 (view가 적는다)
@@ -231,6 +235,7 @@ impl UiState {
             board_return: Focus::Input,
             board_edit: None,
             peek: None,
+            body_follow: true,
             confirm: None,
             screen_width: u16::MAX,
             mode_label: None,
@@ -1030,11 +1035,28 @@ impl UiState {
 
     pub fn set_focus(&mut self, f: Focus) {
         if f == Focus::Transcript && self.focus != Focus::Transcript {
-            // 대화 창에 들어오면 마지막 블록부터. 본문 커서는 기억한 자리가 지금 화면에 보이면 그대로, 아니면 맨 아래 줄
-            self.selected = self.transcript.items.len().saturating_sub(1);
-            if self.vi_normal && !self.body.is_empty() {
-                self.body.enter(self.body_height, crate::view::input_scrolloff(self.body_height));
-                self.selected = self.body.item_of(self.body.cursor());
+            let so = crate::view::input_scrolloff(self.body_height);
+            if let Some(i) = self.peek.take().filter(|i| *i < self.transcript.items.len()) {
+                // 보드에서 미리 보던 블록으로 (대화 창이 그 블록을 보이고 있었다)
+                self.selected = i;
+                if self.vi_normal && !self.body.is_empty() {
+                    self.body.goto_item(i);
+                }
+            } else if !self.body_follow && !self.body.is_empty() {
+                // 맨 아래가 아닌 곳을 보이고 있었다: 보이는 곳은 그대로, 커서는 보이는 곳 안으로
+                if self.vi_normal {
+                    self.body.enter_view(self.scroll, self.body_height, so);
+                    self.selected = self.body.item_of(self.body.cursor());
+                } else {
+                    self.selected = self.body.rows.get(self.scroll).map(|r| r.item).unwrap_or(self.transcript.items.len().saturating_sub(1));
+                }
+            } else {
+                // 대화 창에 들어오면 마지막 블록부터. 본문 커서는 기억한 자리가 지금 화면에 보이면 그대로, 아니면 맨 아래 줄
+                self.selected = self.transcript.items.len().saturating_sub(1);
+                if self.vi_normal && !self.body.is_empty() {
+                    self.body.enter(self.body_height, so);
+                    self.selected = self.body.item_of(self.body.cursor());
+                }
             }
         }
         if f == Focus::Tree && self.focus != Focus::Tree {
@@ -1052,8 +1074,7 @@ impl UiState {
             self.board_pane.open = true;
         }
         if f != Focus::Board && self.focus == Focus::Board {
-            // 미리 보기는 보드에 있는 동안만. 떠 있는 보드는 나가면 닫는다
-            self.peek = None;
+            // 떠 있는 보드는 나가면 닫는다. 미리 보기는 남는다 (보드를 보며 입력창에 쓸 때 대화 창이 그 블록에 있게)
             if self.board_floating() {
                 self.board_pane.open = false;
             }
@@ -1093,6 +1114,9 @@ impl UiState {
                 // 입력창은 코어가 받았을 때 비운다 (app.rs)
                 self.completion = None;
                 self.compl_ghost = None;
+                // 보내면 대화 창은 다시 맨 아래(새 답)를 따라간다
+                self.body_follow = true;
+                self.peek = None;
                 return Some(Effect::Prompt(text.to_string()));
             }
             Action::Newline => self.input.insert_char('\n'),
@@ -1256,7 +1280,9 @@ impl UiState {
             | Action::BoardEdit
             | Action::BoardDone
             | Action::BoardDelete
-            | Action::BoardFold => return self.board_action(a, count),
+            | Action::BoardFold
+            | Action::BoardHalfDown
+            | Action::BoardHalfUp => return self.board_action(a, count),
             Action::SessionDelete => self.confirm_delete(vec![self.session_id.clone()]),
             Action::SessionNextWaiting => match self.next_waiting() {
                 Some(id) => return Some(Effect::SwitchSession(id)),

@@ -82,6 +82,7 @@ impl UiState {
                 }
             }
             Action::BoardFold => pane.fold(&board),
+            Action::BoardHalfDown | Action::BoardHalfUp => pane.half_page(&board, a == Action::BoardHalfDown),
             Action::BoardOpen => match pane.open_row(&board) {
                 BoardOut::Jump(seq) => self.board_jump(seq),
                 BoardOut::Notify(m) => self.notify(m),
@@ -131,6 +132,8 @@ impl UiState {
             self.notify(format!("원래 메시지를 찾지 못했다 (seq {seq})"));
             return;
         };
+        // 전에 미리 보던 블록이 아니라 지금 커서 자리에서 뛴다 (뛰기 전 자리가 맞게)
+        self.peek = None;
         self.set_focus(Focus::Transcript);
         self.body_jump(|s| {
             s.selected = i;

@@ -843,6 +843,21 @@ keys Enter; wait_for "· 첫 질문 *#1│" || fail "블록에서 더한 항목�
 text "jVk"; keys Space; text "ma"; wait_for "┌ 보드 + 메모 " || fail "visual에서 Space ma"
 keys Escape; wait_for "입력 · NORMAL" || fail "visual에서 더하면 NORMAL로 (Esc로 창은 그만)"
 pass "맥락 보드: Space ma 지금 블록(첫 줄, 그 턴), visual에서도 (NORMAL로)"
+# 보드에서 고른 메시지를 보며 입력창에 쓴다: p·Enter 뒤 입력창으로 가도 대화 창이 맨 아래로 가지 않는다 (사용자 요청 2026-11-05)
+"${TM[@]}" resize-window -t ui -x 100 -y 14; sleep 0.3
+text "G"; keys C-j; sleep 0.3
+has "› 첫 질문" && fail "낮은 화면이면 첫 질문은 위로 넘어가 있다 (맨 아래를 따라간다)"
+keys C-l; text "G"; wait_for "│❯ · 첫 질문" || fail "보드 맨 아래는 Space ma로 더한 메모"
+text "p"; wait_for "▌ › 첫 질문" || fail "p로 첫 질문 블록을 미리 본다"
+keys C-h; text "i"; text "보며 쓰기"; wait_for "│보며 쓰기" || fail "Ctrl+h로 입력창에 가서 쓴다"
+has "▌ › 첫 질문" || fail "입력창에서 써도 미리 본 블록이 그대로 보인다"
+keys Escape; text "dd"; keys C-l; keys Enter; sleep 0.3; keys C-j; sleep 0.3
+has "› 첫 질문" || fail "Enter로 원래 메시지에 간 뒤 입력창으로 가도 그 자리를 지킨다"
+keys C-l; text "gg"; keys C-d; wait_for "│❯ · 첫 질문" || fail "보드 Ctrl+d 반 화면 아래"
+keys C-u; wait_for "│❯▾ 결정 1" || fail "보드 Ctrl+u 반 화면 위"
+keys C-h; text "G"; sleep 0.2
+"${TM[@]}" resize-window -t ui -x 100 -y 34; sleep 0.3
+pass "맥락 보드: p·Enter 뒤 입력창에서 써도 대화 창이 그 메시지에 남는다, 보드 Ctrl+d·Ctrl+u"
 # board.md를 직접 고치면 (nvim처럼) 1초쯤 뒤 보드가 바뀐다
 BOARD_M="$("$BIN" board "$SIDM" --path)"
 python3 -I -c 'import sys; p=sys.argv[1]; s=open(p).read().replace("## 할 일\n", "## 할 일\n\n- [ ] 밖에서 더한 일\n"); open(p,"w").write(s)' "$BOARD_M"

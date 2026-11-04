@@ -236,6 +236,8 @@ fn draw_board(f: &mut Frame, area: Rect, s: &mut UiState) {
         top = (last + 1 - h).min(first);
     }
     s.board_pane.top = top;
+    s.board_pane.height = h;
+    s.board_pane.lines = out.iter().map(|(_, r)| *r).collect();
     let lines: Vec<Line> = out.into_iter().skip(top).take(h).map(|(l, _)| l).collect();
     let title = format!(" 맥락 보드 {} ", board.items.len());
     f.render_widget(Paragraph::new(lines).block(Panel::bordered().title(title).border_style(border)), area);
@@ -926,14 +928,20 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
             }
         }
         s.scroll = s.scroll.min(max_scroll);
-    } else if let Some(&(start, _)) = s.peek.filter(|_| s.focus == Focus::Board).and_then(|i| ranges.get(i)) {
-        // 보드의 미리 보기: 그 블록이 위쪽에 보이게 (앞 몇 줄을 남긴다)
+    } else if let Some(&(start, _)) = s.peek.and_then(|i| ranges.get(i)) {
+        // 보드의 미리 보기: 그 블록이 위쪽에 보이게 (앞 몇 줄을 남긴다). 입력창으로 가도 남는다
         s.scroll = start.saturating_sub(input_scrolloff(h)).min(max_scroll);
-    } else {
-        // 입력 중에는 늘 맨 아래를 보여 준다
+    } else if s.body_follow {
+        // 입력 중에는 맨 아래(새 글)를 보여 준다
         s.scroll = max_scroll;
+    } else {
+        // 대화 창에서 맨 아래가 아닌 곳을 보다 나왔다: 그 자리를 지킨다 (보내면 다시 맨 아래)
+        s.scroll = s.scroll.min(max_scroll);
     }
-    let peek = s.peek.filter(|_| s.focus == Focus::Board);
+    if focused || s.peek.is_some() {
+        s.body_follow = s.scroll >= max_scroll;
+    }
+    let peek = if focused { None } else { s.peek };
     // 고른 범위(뒤집기)와 방금 복사한 곳(잠깐 노랑)
     let visual = if focused { s.body.visual_range().map(|(a, b, line)| (a, if line { b + 1 } else { b })) } else { None };
     let flash = s.body.flash.filter(|(_, _, t)| t.elapsed() < FLASH).map(|(a, b, _)| (a, b));
@@ -2609,5 +2617,41 @@ mod tests {
         let scr = screen(&mut s, 100, 40);
         assert!(scr.contains("✓ 보드 + 결정: 시험은 pytest로"), "{scr}");
         assert!(!scr.contains("더했다: b1"), "결과 줄이 없다\n{scr}");
+    }
+
+    #[test]
+    fn board_jump_or_preview_keeps_the_view_while_typing() {
+        use crate::board::tests::item;
+        use crate::keymap::Action;
+        use porchr_proto::{Board, BoardKind};
+        let mut s = state_with("multiturn", false);
+        s.set_board(Board { items: vec![item("b1", BoardKind::Decision, "암호는 바나나", false, Some(s.transcript.seqs[0]))] });
+        // 낮은 화면: 대화가 넘쳐서 맨 아래(둘째 턴)만 보인다
+        let first = "› 암호는 '바나나'야";
+        assert!(!screen(&mut s, 140, 12).contains(first));
+        // p로 미리 보고 입력창으로 가서 써도 그 블록이 그대로 보인다 (막대도)
+        s.handle(Action::BoardToggle);
+        s.handle(Action::BoardDown);
+        s.handle(Action::BoardPreview);
+        assert!(screen(&mut s, 140, 12).contains(&format!("▌ {first}")));
+        s.handle(Action::WindowLeft);
+        assert_eq!(s.focus, Focus::Input);
+        s.input.insert_str("보드를 보며 쓰는 중");
+        let scr = screen(&mut s, 140, 12);
+        assert!(scr.contains(&format!("▌ {first}")) && scr.contains("보드를 보며 쓰는 중"), "입력창으로 가도 미리 본 블록에 남는다\n{scr}");
+        // 대화 창에 들어가면 그 블록으로 (미리 보기는 끝)
+        s.set_focus(Focus::Transcript);
+        assert_eq!((s.selected, s.peek), (0, None));
+        // Enter로 원래 메시지에 간 뒤 입력창으로 가도 그 자리를 지킨다
+        s.set_focus(Focus::Board);
+        s.handle(Action::BoardOpen);
+        screen(&mut s, 140, 12);
+        s.set_focus(Focus::Input);
+        let scr = screen(&mut s, 140, 12);
+        assert!(scr.contains(first) && !s.body_follow, "Enter 뒤 입력창으로 가도 화면이 맨 아래로 가지 않는다\n{scr}");
+        // 보내면 다시 맨 아래 (새 답을 따라간다)
+        assert!(matches!(s.handle(Action::Submit), Some(crate::state::Effect::Prompt(_))));
+        let scr = screen(&mut s, 140, 12);
+        assert!(!scr.contains(first) && s.body_follow, "보내면 맨 아래로\n{scr}");
     }
 }
