@@ -204,6 +204,24 @@ groups! {
     /// 지금 세션 이름 (트리, 고르기 창의 "(지금)")
     TreeCurrent = link(Hl::Accent);
 
+    // ── 맥락 보드 (단계 5-2) ──
+    /// 칸 제목 (결정 3, 할 일 2/5)
+    BoardSection = link_bold(Hl::Info);
+    /// 항목 머리표: 결정, 정할 것, 할 일, 메모
+    BoardDecision = link(Hl::Ok);
+    BoardQuestion = link(Hl::Attention);
+    BoardTodo = link(Hl::Warn);
+    BoardNote = link(Hl::Dim);
+    /// 끝난 항목 (머리표와 글)
+    BoardDone = link(Hl::Dim);
+    /// 항목의 자세히, 오른쪽 턴 번호(#4)
+    BoardDetail = link(Hl::Dim);
+    BoardTurn = link(Hl::Dim);
+    /// 커서 ❯
+    BoardCursor = link_bold(Hl::Attention);
+    /// 대화 창의 보드 도구 호출 한 줄 (`보드 + 결정: …`)
+    BoardTool = link(Hl::Info);
+
     // ── 떠 있는 창 ──
     /// which-key·목록·고르기 창 테두리 (목록·고르기 창은 굵게)
     FloatBorder = link(Hl::Accent);

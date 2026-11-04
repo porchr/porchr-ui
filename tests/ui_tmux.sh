@@ -11,7 +11,8 @@
 #       본문 읽기 전용 버퍼(묶음 D-2: 글자 커서, { } 블록, yy·V·Y 복사, 감긴 문단은 한 줄, 읽기 전용),
 #       찾기·턴 점프·마크·$EDITOR(묶음 D-3: / 찾기 줄, n W, Esc 칠하기 끄기, [[ ]], m ' '', Ctrl+G로 화면 넘기기·:cq),
 #       테마·아이콘(묶음 E: [ui] theme·icons, 24비트 바탕, nerd 글리프, Space uC 미리 보기·되돌리기·정하기, 도는 아이콘·에이전트 줄 아래 한 줄),
-#       자동완성(단계 4 F5: 슬래시 명령 설명·인자 힌트·설명 창, 첫 질문 전 기억한 목록, 글 가운데 스킬, 흐린 낱말·다음 질문 추천과 Tab, blink.cmp 키)
+#       자동완성(단계 4 F5: 슬래시 명령 설명·인자 힌트·설명 창, 첫 질문 전 기억한 목록, 글 가운데 스킬, 흐린 낱말·다음 질문 추천과 Tab, blink.cmp 키),
+#       맥락 보드(단계 5-2: Space mm 오른쪽 보드, Enter 원래 메시지로·p 미리 보기, a r x d, Space ma, board.md 직접 고치기, 좁은 화면, 내장 Ctrl+P)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -784,5 +785,85 @@ keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL (글 가운데 �
 pass "자동완성 글 가운데 /: 스킬만, Enter로 넣기"
 pass "자동완성 낱말: 흐린 글(두 글자부터) Tab으로 받기, Ctrl+Space 창 열고 닫기, Ctrl+N 미리 넣기, Enter 넣기, Esc NORMAL"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
+
+# --- 맥락 보드 (단계 5-2, ADR-0020): Space mm 오른쪽 보드, 보드 줄·턴, j k G { } ? Enter(원래 메시지로) p(미리 보기),
+#     a(더하기 창, 한글) r(고치기·Tab 칸) x d, Space ma(블록·visual), board.md를 직접 고치면 바로, 대화의 보드 도구는 한 줄, 좁은 화면, 내장 Ctrl+P ---
+"$BIN" stop > /dev/null
+export PORCHR_STATE_DIR="$TMP/state-board"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+unset PORCHR_FAKE_SUGGESTION
+# 가짜 claude가 첫 턴 앞에 porchr MCP 보드 도구를 부른다 (코어가 띄울 때의 환경이라 코어보다 먼저 둔다)
+export PORCHR_FAKE_MCP_CALLS='[{"name":"board_add","arguments":{"kind":"decision","text":"로그는 JSON 줄로 한다"}},{"name":"board_add","arguments":{"kind":"question","text":"CI를 붙일지"}}]'
+SIDM="$("$BIN" new --cwd "$SANDBOX")"
+"$BIN" prompt "$SIDM" "첫 질문" --wait > /dev/null
+"$BIN" prompt "$SIDM" "둘째 질문" --wait > /dev/null
+ui "$SIDM" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (맥락 보드)"
+wait_for "✓ 보드 + 결정: 로그는 JSON 줄로 한다" || fail "대화에 보드 도구 호출이 한 줄로 보여야 한다"
+has "더했다: b1" && fail "보드 도구 호출은 접혀 있으면 결과 줄이 없다"
+keys Space; text "mm"; wait_for "┌ 맥락 보드 2 " || fail "Space mm으로 맥락 보드"
+[ "$(line_of '┌ 맥락 보드')" = 1 ] || fail "보드는 화면 맨 위부터"
+screen | sed -n 1p | grep -q "^ .*┌ 맥락 보드" || fail "보드는 오른쪽 (왼쪽에는 대화)"
+has "│❯▾ 결정 1" || fail "열면 커서는 맨 위 칸 제목"
+has "◆ 로그는 JSON 줄로 한다 *#1│" || fail "결정 항목, 오른쪽에 턴 (#1)"
+has "? CI를 붙일지 *#1│" || fail "정할 것 항목"
+has "▾ 할 일 0/0" || fail "빈 칸도 보인다 (할 일은 끝난 수/모두)"
+text "?"; wait_for " 맥락 보드 키 " || fail "? 보드 키 도움말"
+has "원래 메시지로" || fail "도움말에 Enter 원래 메시지로"
+keys Escape; sleep 0.2
+text "j"; wait_for "│❯ ◆ 로그는 JSON" || fail "j로 보드 줄 이동"
+keys Enter; wait_for "▌ ✓ 보드 + 결정: 로그는 JSON 줄로 한다" || fail "Enter는 원래 메시지(그 도구 호출 블록)로"
+has "┌ 맥락 보드 2 " || fail "보드는 열린 채 (붙은 창)"
+keys C-l; text "jj"; wait_for "│❯ ? CI를 붙일지" || fail "Ctrl+l로 보드에 돌아와 j"
+text "p"; wait_for "▌ ✓ 보드 + 정할 것: CI를 붙일지" || fail "p는 대화 창을 그 블록으로 옮긴다 (막대)"
+text "x"; wait_for "✓ CI를 붙일지" || fail "x 끝 표시 (정할 것)"
+has "▾ 정할 것 1/1" || fail "정할 것 칸에 정해진 수"
+"$BIN" board "$SIDM" | grep -q "\[x\] CI를 붙일지" || fail "끝 표시는 board.md에 들어간다: $("$BIN" board "$SIDM")"
+text "G"; wait_for "│❯▾ 메모 0" || fail "G 맨 아래 (빈 메모 칸 제목)"
+text "a"; wait_for "┌ 보드 + 메모 " || fail "a로 커서 칸(메모)에 더하기 창"
+text "손으로 더한 메모"; wait_for "│ 손으로 더한 메모" || fail "더하기 창에 한글로 쓴다"
+keys Enter; wait_for "· 손으로 더한 메모" || fail "Enter로 더하면 보드에 보인다"
+has "┌ 보드 + 메모" && fail "더하면 창이 닫힌다"
+"$BIN" board "$SIDM" | grep -q "손으로 더한 메모" || fail "UI에서 더한 항목이 board.md에: $("$BIN" board "$SIDM")"
+has "│❯ · 손으로 더한 메모" || fail "더한 항목에 커서"
+text "r"; wait_for "┌ 보드 b3 고치기 · 메모 " || fail "r 고치기 창 (지금 글로 시작)"
+keys Tab; wait_for "┌ 보드 b3 고치기 · 결정 " || fail "Tab으로 칸을 바꾼다 (메모 → 결정)"
+text "!"; keys Enter; wait_for "◆ 손으로 더한 메모!" || fail "고친 글과 칸 (결정)"
+has "▾ 결정 2" || fail "결정 칸으로 옮겼다"
+text "d"; wait_for "보드 항목 지우기" || fail "d 확인 창"
+has "· 결정: 손으로 더한 메모!" || fail "확인 창에 지울 항목"
+text "y"; sleep 0.5
+has "손으로 더한 메모!" && fail "y로 지운다"
+"$BIN" board "$SIDM" | grep -q "손으로 더한 메모" && fail "board.md에서도 지운다"
+pass "맥락 보드: Space mm 오른쪽, 칸·턴, ? 도움말, Enter 원래 메시지로, Ctrl+l, p 미리 보기, x 끝 표시, G·a 더하기(한글), r 고치기(Tab 칸), d·y 지우기"
+# Space ma: 대화 창의 지금 블록 (원래 메시지는 그 블록). gg = 맨 위 블록(첫 질문)
+keys C-h; text "gg"; keys Space; text "ma"; wait_for "┌ 보드 + 메모 " || fail "Space ma로 지금 블록을 더하는 창"
+has "│ 첫 질문" || fail "블록의 첫 줄을 미리 채운다"
+keys Enter; wait_for "· 첫 질문 *#1│" || fail "블록에서 더한 항목은 그 턴"
+text "jVk"; keys Space; text "ma"; wait_for "┌ 보드 + 메모 " || fail "visual에서 Space ma"
+keys Escape; wait_for "입력 · NORMAL" || fail "visual에서 더하면 NORMAL로 (Esc로 창은 그만)"
+pass "맥락 보드: Space ma 지금 블록(첫 줄, 그 턴), visual에서도 (NORMAL로)"
+# board.md를 직접 고치면 (nvim처럼) 1초쯤 뒤 보드가 바뀐다
+BOARD_M="$("$BIN" board "$SIDM" --path)"
+python3 -I -c 'import sys; p=sys.argv[1]; s=open(p).read().replace("## 할 일\n", "## 할 일\n\n- [ ] 밖에서 더한 일\n"); open(p,"w").write(s)' "$BOARD_M"
+wait_for "○ 밖에서 더한 일" || fail "board.md를 직접 고치면 보드가 바뀐다 (board.changed)"
+has "▾ 할 일 0/1" || fail "할 일 칸 수"
+pass "맥락 보드: board.md를 직접 고치면 바로 보인다"
+# 좁은 화면(80칸): 오른쪽에 떠 있는 창, 나가면 닫힌다
+"${TM[@]}" resize-window -t ui -x 80 -y 30; sleep 0.3
+has "┌ 맥락 보드" && fail "좁으면 보드에 있지 않을 때는 보드가 숨는다"
+keys Space; text "mm"; wait_for "┌ 맥락 보드 4 " || fail "좁은 화면에서도 Space mm으로 (떠 있는) 보드"
+keys C-h; sleep 0.3
+has "┌ 맥락 보드" && fail "떠 있는 보드는 나가면 닫힌다"
+pass "맥락 보드: 좁은 화면(80칸)에서는 오른쪽에 떠 있는 창, 나가면 닫힌다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+# 내장 키맵 (플러그인 없이): Ctrl+P 열기, ↓ Enter 원래 메시지로
+ui "$SIDM" --no-plugins
+keys C-p; wait_for "┌ 맥락 보드 4 " || fail "내장 키맵 Ctrl+P로 보드"
+has "Enter 원래 메시지로" || fail "보드의 바닥 안내 줄"
+keys Down; keys Enter; wait_for "▌ ✓ 보드 + 결정: 로그는 JSON 줄로 한다" || fail "내장 키맵 ↓ Enter로 원래 메시지"
+pass "맥락 보드: 내장 키맵 Ctrl+P, ↓ Enter"
+keys C-q; wait_for "\[ui 끝남\]"
+unset PORCHR_FAKE_MCP_CALLS
 
 echo "PASS"

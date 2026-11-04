@@ -230,6 +230,8 @@ pub struct Transcript {
     /// 다음 질문 추천 (`prompt_suggestion`). 사용자 글이 오거나 턴이 시작되면 지운다
     pub suggestion: Option<String>,
     pub last_seq: u64,
+    /// 블록마다 그 블록을 만든 이벤트의 seq (`items`와 같은 길이, 오름차순). 맥락 보드의 원래 메시지(seq) → 블록 (단계 5-2)
+    pub seqs: Vec<u64>,
 }
 
 impl Transcript {
@@ -252,7 +254,24 @@ impl Transcript {
             }
             self.apply_body(&t.body);
         }
+        // 이 이벤트가 만든 블록 (블록은 뒤에 붙기만 한다)
+        while self.seqs.len() < self.items.len() {
+            self.seqs.push(ev.seq);
+        }
         true
+    }
+
+    /// 이 seq의 이벤트가 든 블록: 그 seq 이하에서 시작한 마지막 블록. 아직 받지 않은 seq거나 첫 블록보다 앞이면 None
+    pub fn item_at_seq(&self, seq: u64) -> Option<usize> {
+        if seq > self.last_seq {
+            return None;
+        }
+        self.seqs.partition_point(|s| *s <= seq).checked_sub(1)
+    }
+
+    /// 블록 i가 몇 번째 턴인가 (1부터, 그 블록까지의 사용자 질문 수). 첫 질문 앞이면 0
+    pub fn turn_of(&self, i: usize) -> usize {
+        self.items.iter().take(i + 1).filter(|x| matches!(x, Item::User { .. })).count()
     }
 
     /// 지금 턴에서 도는 도구 (마지막 것)

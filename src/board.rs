@@ -1,0 +1,459 @@
+//! 맥락 보드 창 (P1 단계 5-2, ADR-0020, `context-board.md` 3장 Q4·8장). 오른쪽, 화면 위 끝부터 아래 끝까지 (폭 36칸).
+//! 칸 넷(결정·정할 것·할 일·메모)을 늘 보이고, 칸 안은 파일 순서에서 끝난 항목만 칸 맨 아래로 내린다.
+//!
+//! **경계 (ADR-0016 1단계, tree.rs와 같다):** 받는 것은 보드(`&Board`)뿐이고, 내놓는 것은 동작의 결과([`BoardOut`])와
+//! 그릴 줄([`Row`])이다. 다른 UI 상태는 건드리지 않는다. 코어 호출·대화 창 옮기기는 board_state.rs가 한다.
+//! P3에 패널 API가 생기면 이 파일을 Lua 플러그인으로 옮긴다. 키는 플러그인이 창 전용 키맵(`win = "board"`)으로 묶는다.
+//! 동작 이름은 `board.*` (keymap.rs).
+//!
+//! 더하기·고치기 창([`BoardEdit`]): 첫 줄이 글, 다음 줄부터가 자세히. Tab·Shift+Tab으로 칸을 바꾼다.
+
+use crate::input::TextInput;
+use porchr_proto::{Board, BoardItem, BoardKind};
+use std::collections::HashSet;
+
+/// 보드 폭 기본값 (`porchr.opt.board_width`)
+pub const DEFAULT_WIDTH: u16 = 36;
+/// 대화 칸이 이만큼은 남아야 보드를 붙인다. 모자라면 오른쪽에 떠 있는 창 (ADR-0020)
+pub const MAIN_MIN_WIDTH: u16 = 60;
+/// 대화 창에서 블록을 더할 때 미리 채우는 글의 길이 (글자)
+pub const BLOCK_TEXT_MAX: usize = 200;
+/// visual로 고른 글을 더할 때 미리 채우는 글의 길이 (글자)
+pub const SELECTION_TEXT_MAX: usize = 1000;
+
+/// 줄을 가리키는 열쇠. 커서는 자리(번호)가 아니라 이것을 따라간다: 보드가 바뀌어도(Claude가 더해도) 커서가 튀지 않는다
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Key {
+    Section(BoardKind),
+    Item(String),
+}
+
+/// 그릴 줄 하나 (칸 제목이나 항목)
+#[derive(Debug, Clone)]
+pub struct Row<'a> {
+    pub key: Key,
+    pub kind: BoardKind,
+    pub item: Option<&'a BoardItem>,
+    /// 칸 제목 줄: 항목 수, 끝난 수, 접혔나
+    pub count: usize,
+    pub done: usize,
+    pub collapsed: bool,
+}
+
+/// 동작의 결과. board_state.rs가 받아서 대화 창 옮기기·확인 창·코어 호출로 바꾼다
+#[derive(Debug, Clone, PartialEq)]
+pub enum BoardOut {
+    None,
+    /// 원래 메시지(이벤트 seq)로 간다
+    Jump(u64),
+    Notify(String),
+}
+
+/// 이 칸에 드는 항목인가. 이 버전이 모르는 칸(더 새 코어)은 메모로 보인다
+fn in_section(i: &BoardItem, kind: BoardKind) -> bool {
+    i.kind == kind || (kind == BoardKind::Note && i.kind == BoardKind::Unknown)
+}
+
+#[derive(Debug, Clone)]
+pub struct BoardPane {
+    pub open: bool,
+    pub width: u16,
+    cursor: Option<Key>,
+    /// 커서 줄의 자리. 커서의 줄이 없어지면(지움) 이 자리 가까이로 간다
+    cursor_at: usize,
+    collapsed: HashSet<BoardKind>,
+    /// 맨 위에 보이는 화면 줄 (view가 커서가 보이게 고친다)
+    pub top: usize,
+}
+
+impl Default for BoardPane {
+    fn default() -> Self {
+        Self { open: false, width: DEFAULT_WIDTH, cursor: None, cursor_at: 0, collapsed: HashSet::new(), top: 0 }
+    }
+}
+
+impl BoardPane {
+    /// 줄들: 칸 넷(늘 보인다) → 그 안의 항목 (안 끝난 것 먼저, 그다음 끝난 것. 각각 파일 순서). 접은 칸은 제목 줄만
+    pub fn rows<'a>(&self, board: &'a Board) -> Vec<Row<'a>> {
+        let mut rows = vec![];
+        for kind in BoardKind::ALL {
+            let items: Vec<&BoardItem> = board.items.iter().filter(|i| in_section(i, kind)).collect();
+            let collapsed = self.collapsed.contains(&kind);
+            rows.push(Row {
+                key: Key::Section(kind),
+                kind,
+                item: None,
+                count: items.len(),
+                done: items.iter().filter(|i| i.done).count(),
+                collapsed,
+            });
+            if !collapsed {
+                for i in items.iter().filter(|i| !i.done).chain(items.iter().filter(|i| i.done)) {
+                    rows.push(Row { key: Key::Item(i.id.clone()), kind, item: Some(i), count: 0, done: 0, collapsed: false });
+                }
+            }
+        }
+        rows
+    }
+
+    /// 커서 줄의 자리
+    pub fn cursor_index(&self, rows: &[Row]) -> usize {
+        if rows.is_empty() {
+            return 0;
+        }
+        self.cursor.as_ref().and_then(|k| rows.iter().position(|r| &r.key == k)).unwrap_or(self.cursor_at.min(rows.len() - 1))
+    }
+
+    fn move_to(&mut self, rows: &[Row], i: usize) {
+        if let Some(r) = rows.get(i) {
+            self.cursor = Some(r.key.clone());
+            self.cursor_at = i;
+        }
+    }
+
+    /// 보드가 바뀐 뒤: 커서 줄이 없어졌으면 그 자리에 올라온 줄을 커서로 삼는다 (다음에 또 바뀌어도 그 줄을 따라가게)
+    pub fn settle(&mut self, board: &Board) {
+        let rows = self.rows(board);
+        let at = self.cursor_index(&rows);
+        self.move_to(&rows, at);
+    }
+
+    /// 커서를 이 항목에 둔다 (더한 항목). 접힌 칸이면 편다
+    pub fn reveal(&mut self, board: &Board, id: &str) {
+        if let Some(i) = board.get(id) {
+            let kind = if i.kind == BoardKind::Unknown { BoardKind::Note } else { i.kind };
+            self.collapsed.remove(&kind);
+        }
+        self.cursor = Some(Key::Item(id.to_string()));
+        let rows = self.rows(board);
+        if let Some(at) = rows.iter().position(|r| r.key == Key::Item(id.to_string())) {
+            self.cursor_at = at;
+        }
+    }
+
+    /// 커서를 `d`만큼 옮긴다 (끝에서 멈춘다)
+    pub fn step(&mut self, board: &Board, d: isize) {
+        let rows = self.rows(board);
+        if rows.is_empty() {
+            return;
+        }
+        let at = (self.cursor_index(&rows) as isize + d).clamp(0, rows.len() as isize - 1) as usize;
+        self.move_to(&rows, at);
+    }
+
+    pub fn first(&mut self, board: &Board) {
+        let rows = self.rows(board);
+        self.move_to(&rows, 0);
+    }
+
+    pub fn last(&mut self, board: &Board) {
+        let rows = self.rows(board);
+        self.move_to(&rows, rows.len().saturating_sub(1));
+    }
+
+    /// `n`번째 줄로 (0부터, 넘치면 끝 줄). vim의 `{count}G`
+    pub fn goto(&mut self, board: &Board, n: usize) {
+        let rows = self.rows(board);
+        self.move_to(&rows, n.min(rows.len().saturating_sub(1)));
+    }
+
+    /// `}`: 다음 칸 제목으로 (없으면 끝 줄). `{`: 항목이면 그 칸 제목으로, 제목이면 앞 칸 제목으로 (트리의 폴더 이동과 같다)
+    pub fn section_step(&mut self, board: &Board, forward: bool) {
+        let rows = self.rows(board);
+        if rows.is_empty() {
+            return;
+        }
+        let at = self.cursor_index(&rows);
+        let is_section = |r: &Row| matches!(r.key, Key::Section(_));
+        let to = if forward {
+            rows.iter().enumerate().skip(at + 1).find(|(_, r)| is_section(r)).map(|(i, _)| i).unwrap_or(rows.len() - 1)
+        } else {
+            rows[..at].iter().rposition(is_section).unwrap_or(0)
+        };
+        self.move_to(&rows, to);
+    }
+
+    /// 커서 줄의 항목 (칸 제목이면 None)
+    pub fn cursor_item<'a>(&self, board: &'a Board) -> Option<&'a BoardItem> {
+        let rows = self.rows(board);
+        rows.get(self.cursor_index(&rows)).and_then(|r| r.item)
+    }
+
+    /// 커서가 있는 칸 (더하기가 쓸 칸)
+    pub fn cursor_kind(&self, board: &Board) -> BoardKind {
+        let rows = self.rows(board);
+        rows.get(self.cursor_index(&rows)).map(|r| r.kind).unwrap_or(BoardKind::Note)
+    }
+
+    /// Enter: 항목이면 원래 메시지로, 칸 제목이면 접거나 편다
+    pub fn open_row(&mut self, board: &Board) -> BoardOut {
+        let rows = self.rows(board);
+        let Some(row) = rows.get(self.cursor_index(&rows)) else { return BoardOut::None };
+        match (row.item, row.kind) {
+            (Some(i), _) => match i.seq {
+                Some(seq) => BoardOut::Jump(seq),
+                None => BoardOut::Notify("이 항목은 원래 메시지가 없다 (손으로 더한 항목)".into()),
+            },
+            (None, kind) => {
+                self.toggle_section(kind);
+                BoardOut::None
+            }
+        }
+    }
+
+    /// `za`: 커서가 있는 칸을 접거나 편다. 접힌 칸 안에 있던 커서는 그 칸 제목으로
+    pub fn fold(&mut self, board: &Board) {
+        let kind = self.cursor_kind(board);
+        self.toggle_section(kind);
+    }
+
+    fn toggle_section(&mut self, kind: BoardKind) {
+        if !self.collapsed.remove(&kind) {
+            self.collapsed.insert(kind);
+            if matches!(self.cursor, Some(Key::Item(_))) {
+                self.cursor = Some(Key::Section(kind));
+            }
+        }
+    }
+}
+
+/// 다음·앞 칸 (더하기·고치기 창의 Tab·Shift+Tab)
+pub fn cycle_kind(k: BoardKind, forward: bool) -> BoardKind {
+    let all = BoardKind::ALL;
+    let i = all.iter().position(|x| *x == k).unwrap_or(all.len() - 1);
+    let n = all.len();
+    all[if forward { (i + 1) % n } else { (i + n - 1) % n }]
+}
+
+/// 미리 채울 글: 줄바꿈과 겹친 빈칸을 빈칸 하나로, 앞뒤 빈칸을 빼고, `max`글자까지 (넘치면 …)
+pub fn one_line(s: &str, max: usize) -> String {
+    let joined = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if joined.chars().count() <= max {
+        return joined;
+    }
+    let mut out: String = joined.chars().take(max).collect();
+    out.push('…');
+    out
+}
+
+/// 더하기·고치기 창이 무엇을 하나
+#[derive(Debug, Clone, PartialEq)]
+pub enum EditTarget {
+    /// 새 항목. 대화 창에서 더하면 그 블록의 첫 이벤트 seq
+    Add { seq: Option<u64> },
+    /// 이 항목을 고친다 (처음 글·자세히·칸: 바뀐 것만 보낸다)
+    Edit { id: String, text: String, detail: Option<String>, kind: BoardKind },
+}
+
+/// 더하기·고치기 창 (가운데 떠 있는 창). 열려 있으면 모든 키를 먼저 받는다
+#[derive(Debug, Clone)]
+pub struct BoardEdit {
+    pub target: EditTarget,
+    pub kind: BoardKind,
+    pub input: TextInput,
+}
+
+/// 창에서 Enter를 눌렀을 때 낼 것
+#[derive(Debug, Clone, PartialEq)]
+pub enum EditSubmit {
+    Add { kind: BoardKind, text: String, detail: Option<String>, seq: Option<u64> },
+    /// 바뀐 것만 Some. detail의 빈 글은 자세히 지우기
+    Update { id: String, kind: Option<BoardKind>, text: Option<String>, detail: Option<String> },
+    /// 바뀐 것이 없다 (창만 닫는다)
+    Nothing,
+}
+
+impl BoardEdit {
+    pub fn add(kind: BoardKind, text: &str, seq: Option<u64>) -> Self {
+        let mut input = TextInput::default();
+        input.set_text(text);
+        Self { target: EditTarget::Add { seq }, kind, input }
+    }
+
+    /// 고치기: 첫 줄에 글, 자세히가 있으면 다음 줄부터
+    pub fn edit(item: &BoardItem) -> Self {
+        let mut input = TextInput::default();
+        let body = match &item.detail {
+            Some(d) => format!("{}\n{d}", item.text),
+            None => item.text.clone(),
+        };
+        input.set_text(&body);
+        let kind = if item.kind == BoardKind::Unknown { BoardKind::Note } else { item.kind };
+        Self { target: EditTarget::Edit { id: item.id.clone(), text: item.text.clone(), detail: item.detail.clone(), kind }, kind, input }
+    }
+
+    /// 글을 (한 줄 글, 자세히)로 나눈다. 글이 비면 None
+    fn split(&self) -> Option<(String, Option<String>)> {
+        let t = self.input.text();
+        let (head, rest) = t.split_once('\n').unwrap_or((t, ""));
+        let text = head.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            return None;
+        }
+        let lines: Vec<&str> = rest.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        Some((text, (!lines.is_empty()).then(|| lines.join("\n"))))
+    }
+
+    /// Enter. 글이 비었으면 Err(알릴 말): 창은 그대로
+    pub fn submit(&self) -> Result<EditSubmit, &'static str> {
+        let Some((text, detail)) = self.split() else {
+            return Err(match self.target {
+                EditTarget::Add { .. } => "글이 비었다 (그만두려면 Esc)",
+                EditTarget::Edit { .. } => "글이 비었다 (지우려면 Esc 뒤에 d)",
+            });
+        };
+        Ok(match &self.target {
+            EditTarget::Add { seq } => EditSubmit::Add { kind: self.kind, text, detail, seq: *seq },
+            EditTarget::Edit { id, text: old_text, detail: old_detail, kind: old_kind } => {
+                let kind = (self.kind != *old_kind).then_some(self.kind);
+                let new_text = (text != *old_text).then_some(text);
+                let new_detail = (detail != *old_detail).then(|| detail.unwrap_or_default());
+                if kind.is_none() && new_text.is_none() && new_detail.is_none() {
+                    EditSubmit::Nothing
+                } else {
+                    EditSubmit::Update { id: id.clone(), kind, text: new_text, detail: new_detail }
+                }
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    pub fn item(id: &str, kind: BoardKind, text: &str, done: bool, seq: Option<u64>) -> BoardItem {
+        BoardItem { id: id.into(), kind, text: text.into(), detail: None, done, seq }
+    }
+
+    fn board() -> Board {
+        Board {
+            items: vec![
+                item("b1", BoardKind::Decision, "권한은 settings.json", false, Some(10)),
+                item("b2", BoardKind::Todo, "문서 읽기", true, Some(12)),
+                item("b3", BoardKind::Todo, "MCP 붙이기", false, Some(20)),
+                item("b4", BoardKind::Question, "보드를 프로젝트마다?", false, None),
+                item("b5", BoardKind::Unknown, "새 코어의 칸", false, None),
+            ],
+        }
+    }
+
+    fn keys(p: &BoardPane, b: &Board) -> Vec<String> {
+        p.rows(b)
+            .iter()
+            .map(|r| match &r.key {
+                Key::Section(k) => format!("[{}]", k.title()),
+                Key::Item(id) => id.clone(),
+            })
+            .collect()
+    }
+
+    fn cursor(p: &BoardPane, b: &Board) -> String {
+        keys(p, b)[p.cursor_index(&p.rows(b))].clone()
+    }
+
+    #[test]
+    fn rows_keep_four_sections_and_sink_done_items() {
+        let b = board();
+        let p = BoardPane::default();
+        assert_eq!(keys(&p, &b), vec!["[결정]", "b1", "[정할 것]", "b4", "[할 일]", "b3", "b2", "[메모]", "b5"], "끝난 할 일은 칸 맨 아래, 모르는 칸은 메모");
+        let rows = p.rows(&b);
+        assert_eq!((rows[4].count, rows[4].done), (2, 1), "할 일 칸 제목: 2개 중 1개 끝");
+        let empty = Board::default();
+        assert_eq!(keys(&p, &empty), vec!["[결정]", "[정할 것]", "[할 일]", "[메모]"], "빈 보드도 칸 넷");
+    }
+
+    #[test]
+    fn cursor_follows_the_item_and_moves() {
+        let mut b = board();
+        let mut p = BoardPane::default();
+        assert_eq!(cursor(&p, &b), "[결정]", "처음은 맨 위");
+        p.step(&b, 3);
+        assert_eq!(cursor(&p, &b), "b4");
+        // Claude가 결정을 더해도 커서는 b4에 남는다
+        b.items.insert(1, item("b6", BoardKind::Decision, "새 결정", false, Some(30)));
+        p.settle(&b);
+        assert_eq!(cursor(&p, &b), "b4");
+        // b4가 지워지면 그 자리에 올라온 줄로 (그리고 그 줄을 따라간다)
+        b.items.retain(|i| i.id != "b4");
+        p.settle(&b);
+        assert_eq!(cursor(&p, &b), "[할 일]");
+        p.section_step(&b, true);
+        assert_eq!(cursor(&p, &b), "[메모]", "}} 다음 칸");
+        p.section_step(&b, true);
+        assert_eq!(cursor(&p, &b), "b5", "다음 칸이 없으면 끝 줄");
+        p.section_step(&b, false);
+        assert_eq!(cursor(&p, &b), "[메모]", "{{ 항목이면 그 칸 제목");
+        p.section_step(&b, false);
+        assert_eq!(cursor(&p, &b), "[할 일]", "{{ 제목이면 앞 칸");
+        p.goto(&b, 1);
+        assert_eq!(cursor(&p, &b), "b1");
+        p.last(&b);
+        assert_eq!(cursor(&p, &b), "b5");
+        p.step(&b, 9);
+        assert_eq!(cursor(&p, &b), "b5", "끝에서 멈춘다");
+        p.first(&b);
+        assert_eq!(cursor(&p, &b), "[결정]");
+    }
+
+    #[test]
+    fn enter_jumps_or_folds_and_reveal_unfolds() {
+        let b = board();
+        let mut p = BoardPane::default();
+        p.step(&b, 1);
+        assert_eq!(p.open_row(&b), BoardOut::Jump(10), "항목의 Enter는 원래 메시지로");
+        p.step(&b, 2);
+        assert_eq!(cursor(&p, &b), "b4");
+        assert!(matches!(p.open_row(&b), BoardOut::Notify(_)), "손으로 더한 항목은 원래 메시지가 없다");
+        assert_eq!(p.cursor_kind(&b), BoardKind::Question);
+        // za: 칸을 접으면 커서는 칸 제목으로, Enter로 편다
+        p.fold(&b);
+        assert_eq!(keys(&p, &b), vec!["[결정]", "b1", "[정할 것]", "[할 일]", "b3", "b2", "[메모]", "b5"]);
+        assert_eq!(cursor(&p, &b), "[정할 것]");
+        assert_eq!(p.open_row(&b), BoardOut::None);
+        assert_eq!(keys(&p, &b).len(), 9, "제목 줄 Enter는 펴기");
+        // 접힌 칸의 항목을 보이면(더한 항목) 편다
+        p.fold(&b);
+        p.reveal(&b, "b4");
+        assert_eq!(cursor(&p, &b), "b4");
+        assert!(p.cursor_item(&b).is_some_and(|i| i.text == "보드를 프로젝트마다?"));
+        // 아직 보드에 없는 항목도 커서로 삼는다 (board.changed가 뒤에 온다)
+        p.reveal(&b, "b9");
+        let mut later = b.clone();
+        later.items.push(item("b9", BoardKind::Note, "곧 온다", false, None));
+        assert_eq!(cursor(&p, &later), "b9");
+    }
+
+    #[test]
+    fn edit_box_splits_text_and_detail_and_sends_only_changes() {
+        let mut e = BoardEdit::add(BoardKind::Note, "  첫 줄\n  자세히 1 \n\n 자세히 2", Some(7));
+        assert_eq!(
+            e.submit(),
+            Ok(EditSubmit::Add { kind: BoardKind::Note, text: "첫 줄".into(), detail: Some("자세히 1\n자세히 2".into()), seq: Some(7) })
+        );
+        e.kind = cycle_kind(e.kind, true);
+        assert_eq!(e.kind, BoardKind::Decision, "메모 다음은 (돌아서) 결정");
+        assert_eq!(cycle_kind(BoardKind::Decision, false), BoardKind::Note);
+        e.input.set_text("\n자세히만");
+        assert!(e.submit().is_err(), "글이 비면 낼 수 없다");
+
+        let mut it = item("b3", BoardKind::Question, "CI를 붙일지", false, Some(5));
+        it.detail = Some("GitHub Actions?".into());
+        let mut e = BoardEdit::edit(&it);
+        assert_eq!(e.input.text(), "CI를 붙일지\nGitHub Actions?");
+        assert_eq!(e.submit(), Ok(EditSubmit::Nothing), "그대로면 보내지 않는다");
+        e.kind = BoardKind::Decision;
+        e.input.set_text("CI는 GitHub Actions로");
+        assert_eq!(
+            e.submit(),
+            Ok(EditSubmit::Update { id: "b3".into(), kind: Some(BoardKind::Decision), text: Some("CI는 GitHub Actions로".into()), detail: Some(String::new()) }),
+            "자세히를 지우면 빈 글을 보낸다"
+        );
+    }
+
+    #[test]
+    fn one_line_joins_and_cuts() {
+        assert_eq!(one_line("  a\n b  c ", 10), "a b c");
+        assert_eq!(one_line("가나다라마", 3), "가나다…");
+    }
+}

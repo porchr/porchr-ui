@@ -9,8 +9,9 @@ use porchr_client::mux::MuxClient;
 use porchr_client::paths::Paths;
 use porchr_client::Compat;
 use porchr_proto::rpc::{
-    method, notify, CreateParams, CreateResult, DeleteResult, ElicitationRespondParams, Notification, PermissionRespondParams,
-    PromptParams, SessionRef, SessionRemoved, SubscribeParams, SubscribeResult,
+    method, notify, BoardAddParams, BoardChanged, BoardItemResult, BoardRemoveParams, BoardResult, BoardUpdateParams, CreateParams,
+    CreateResult, DeleteResult, ElicitationRespondParams, Notification, PermissionRespondParams, PromptParams, SessionRef,
+    SessionRemoved, SubscribeParams, SubscribeResult,
 };
 use porchr_proto::{RawEvent, SessionInfo};
 use serde_json::json;
@@ -191,12 +192,39 @@ impl App {
         self.state.connected = true;
         self.state.notify(format!("코어에 다시 붙었다 (seq {after} 다음부터 이어받는다)"));
         self.set_compat(compat);
+        // 끊긴 동안 바뀐 보드
+        self.load_board().await;
         Ok(rx)
+    }
+
+    /// 지금 세션의 맥락 보드를 읽는다 (붙을 때, 세션을 바꿀 때, 다시 붙을 때). 옛 코어는 `board.get`을 모른다
+    pub async fn load_board(&mut self) {
+        let sid = self.state.session_id.clone();
+        match self.client.call_as::<_, BoardResult>(method::BOARD_GET, SessionRef { session_id: sid }).await {
+            Ok(r) if r.session_id == self.state.session_id => self.state.set_board(r.board),
+            Ok(_) => {}
+            Err(e) => {
+                let msg = format!("맥락 보드를 읽지 못했다 (옛 코어일 수 있다): {e:#}");
+                if self.state.board_pane.open {
+                    self.state.notify(msg.clone());
+                }
+                self.state.board_err = Some(msg);
+            }
+        }
     }
 
     /// 코어 알림. 플러그인의 이벤트 함수가 동작을 부르면 그 일을 돌려준다.
     /// 이벤트는 RawEvent로 받는다: 모르는 종류(더 새 코어)도 seq는 기억하고 플러그인에는 넘긴다 (ADR-0012)
     pub fn on_notification(&mut self, n: Notification) -> Vec<Effect> {
+        if n.method == notify::BOARD_CHANGED {
+            // 모든 연결에 온다 (다른 세션의 보드도). 지금 세션 것만 받는다
+            if let Ok(c) = serde_json::from_value::<BoardChanged>(n.params) {
+                if c.session_id == self.state.session_id {
+                    self.state.set_board(c.board);
+                }
+            }
+            return vec![];
+        }
         if n.method == notify::SESSIONS_REMOVED {
             let Ok(r) = serde_json::from_value::<SessionRemoved>(n.params) else { return vec![] };
             self.state.remove_session(&r.session_id);
@@ -316,6 +344,33 @@ impl App {
                     self.state.notify(format!("세션을 바꾸지 못했다: {e:#}"));
                 }
             }
+            Effect::BoardAdd { kind, text, detail, seq } => {
+                let params = BoardAddParams { session_id: sid, kind, text, detail, seq, tool_call_id: None, by: Some(CLIENT_NAME.into()) };
+                match self.client.call_as::<_, BoardItemResult>(method::BOARD_ADD, params).await {
+                    Ok(r) => {
+                        // 더한 항목에 커서를 둔다 (보드는 뒤따라 오는 board.changed로 바뀐다)
+                        if let Some(b) = self.state.board.as_ref() {
+                            self.state.board_pane.reveal(b, &r.item.id);
+                        }
+                        if !self.state.board_visible() {
+                            self.state.notify(format!("보드 + {}: {} ({})", r.item.kind.title(), r.item.text, r.item.id));
+                        }
+                    }
+                    Err(e) => self.state.notify(format!("보드에 더하지 못했다: {e:#}")),
+                }
+            }
+            Effect::BoardUpdate { id, kind, text, detail, done } => {
+                let params = BoardUpdateParams { session_id: sid, id, kind, text, detail, done, tool_call_id: None, by: Some(CLIENT_NAME.into()) };
+                if let Err(e) = self.client.call(method::BOARD_UPDATE, params).await {
+                    self.state.notify(format!("보드를 고치지 못했다: {e:#}"));
+                }
+            }
+            Effect::BoardRemove(id) => {
+                let params = BoardRemoveParams { session_id: sid, id, by: Some(CLIENT_NAME.into()) };
+                if let Err(e) = self.client.call(method::BOARD_REMOVE, params).await {
+                    self.state.notify(format!("보드에서 지우지 못했다: {e:#}"));
+                }
+            }
             Effect::Quit | Effect::Reconnect | Effect::OpenEditor | Effect::TmuxPane(_) | Effect::Copy(_) => unreachable!(),
         }
         Flow::Continue
@@ -400,6 +455,7 @@ impl App {
             p.start(&mut self.state);
         }
         Self::subscribe(&self.client, id).await?;
+        self.load_board().await;
         Ok(())
     }
 }

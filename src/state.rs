@@ -53,6 +53,12 @@ pub enum Effect {
     Copy(String),
     /// 입력창 글을 `$EDITOR`로 편집한다 (묶음 D-3). main.rs가 화면을 넘겨주고, 끝나면 `set_input_from_editor`
     OpenEditor,
+    /// 맥락 보드 (단계 5-2): 코어 `board.add` (UI에서 블록을 더하면 그 블록의 첫 이벤트 seq)
+    BoardAdd { kind: porchr_proto::BoardKind, text: String, detail: Option<String>, seq: Option<u64> },
+    /// `board.update`: 준 것만 바꾼다 (detail의 빈 글은 자세히 지우기)
+    BoardUpdate { id: String, kind: Option<porchr_proto::BoardKind>, text: Option<String>, detail: Option<String>, done: Option<bool> },
+    /// `board.remove` (확인 창에서 예)
+    BoardRemove(String),
     Quit,
 }
 
@@ -107,6 +113,17 @@ pub struct UiState {
     pub tree: Tree,
     /// 트리에서 오른쪽(Ctrl+l)으로 나갈 때 돌아갈 창 (트리에 들어오기 전 창)
     tree_return: Focus,
+    /// 맥락 보드 (단계 5-2, board.rs·board_state.rs): 코어가 보낸 보드 (아직 못 읽었으면 None), 읽지 못한 까닭
+    pub board: Option<porchr_proto::Board>,
+    pub board_err: Option<String>,
+    /// 보드 창 (오른쪽, 좁으면 떠 있는 창). 세션을 바꿔도 열림·폭·접은 칸은 그대로 간다
+    pub board_pane: crate::board::BoardPane,
+    /// 보드에서 왼쪽(Ctrl+h)으로 나갈 때 돌아갈 창
+    pub(crate) board_return: Focus,
+    /// 보드 더하기·고치기 창 (열려 있으면 모든 키를 먼저 받는다)
+    pub board_edit: Option<crate::board::BoardEdit>,
+    /// 보드의 미리 보기(`board.preview`): 대화 창이 보여 줄 블록. 보드를 나가면 지운다
+    pub peek: Option<usize>,
     /// 확인 창 (열려 있으면 모든 키를 먼저 받는다)
     pub confirm: Option<Confirm>,
     /// 마지막으로 그린 화면 폭 (view가 적는다)
@@ -208,6 +225,12 @@ impl UiState {
             picker: None,
             tree: Tree::default(),
             tree_return: Focus::Input,
+            board: None,
+            board_err: None,
+            board_pane: Default::default(),
+            board_return: Focus::Input,
+            board_edit: None,
+            peek: None,
             confirm: None,
             screen_width: u16::MAX,
             mode_label: None,
@@ -251,7 +274,7 @@ impl UiState {
 
     /// 터미널 커서 모양: 찾기 줄에 치는 동안은 막대 (nvim 명령줄과 같다)
     pub fn shown_cursor(&self) -> CursorShape {
-        if self.cmdline.is_some() {
+        if self.cmdline.is_some() || self.board_edit.is_some() {
             CursorShape::Bar
         } else {
             self.cursor_shape
@@ -519,6 +542,8 @@ impl UiState {
         st.sessions = std::mem::take(&mut self.sessions);
         st.tree = std::mem::take(&mut self.tree);
         st.tree.cancel();
+        // 보드 창(열림·폭·접은 칸)은 그대로, 보드 내용은 새 세션 것을 코어에서 읽는다 (app.rs)
+        st.board_pane = std::mem::take(&mut self.board_pane);
         st.screen_width = self.screen_width;
         st.compat = self.compat.clone();
         st.connected = self.connected;
@@ -538,6 +563,10 @@ impl UiState {
             st.tree_return = st.focus;
             st.focus = Focus::Tree;
         }
+        if self.focus == Focus::Board && st.board_pane.open {
+            st.board_return = st.focus;
+            st.focus = Focus::Board;
+        }
         st.prev_session = Some(self.session_id.clone()).filter(|old| *old != info.session_id).or_else(|| self.prev_session.take());
         // 찾기는 vim처럼 하나 (마지막으로 찾은 것, 지난 찾기, 칠하기). 마크는 세션마다
         st.search_opts = self.search_opts;
@@ -556,6 +585,9 @@ impl UiState {
     /// 떠 있는 창(확인 창, 목록 창, 고르기 창)이 열려 있으면 먼저 받는 키 (모든 키)
     pub fn overlay_key(&mut self, key: &KeyEvent) -> Option<Vec<Effect>> {
         if let Some(effects) = self.cmdline_key(key) {
+            return Some(effects);
+        }
+        if let Some(effects) = self.board_edit_key(key) {
             return Some(effects);
         }
         if self.confirm.is_some() {
@@ -799,13 +831,17 @@ impl UiState {
         if self.tree.open {
             v.push(Focus::Tree);
         }
+        if self.board_pane.open {
+            v.push(Focus::Board);
+        }
         v
     }
 
     /// 돌아가려는 창이 지금 없으면 대화 창 (트리를 닫았거나, 입력창을 껐거나, 답 창이 없어졌을 때)
-    fn usable(&self, f: Focus) -> Focus {
+    pub(crate) fn usable(&self, f: Focus) -> Focus {
         match f {
             Focus::Tree if !self.tree.open => Focus::Transcript,
+            Focus::Board if !self.board_pane.open => Focus::Transcript,
             Focus::Input if !self.input_shown => Focus::Transcript,
             Focus::Permission if self.transcript.pending.is_empty() => Focus::Transcript,
             f => f,
@@ -921,6 +957,22 @@ impl UiState {
 
     /// Ctrl+h/j/k/l: porchr-ui 안 옆 창으로. 가장자리면 tmux 패인으로 넘긴다
     fn window_move(&mut self, a: Action) -> Option<Effect> {
+        // 맥락 보드는 오른쪽 위아래 끝까지 닿아서 위·아래·오른쪽은 tmux 패인이다 (ADR-0020)
+        if self.focus == Focus::Board {
+            if a == Action::WindowLeft {
+                self.leave_board();
+                return None;
+            }
+            return Some(Effect::TmuxPane(match a {
+                Action::WindowDown => 'D',
+                Action::WindowUp => 'U',
+                _ => 'R',
+            }));
+        }
+        if a == Action::WindowRight && self.board_pane.open && self.focus != Focus::Tree {
+            self.set_focus(Focus::Board);
+            return None;
+        }
         if self.focus == Focus::Tree {
             // 트리는 위아래 끝까지 닿아서 위·아래·왼쪽은 tmux 패인이다
             if a == Action::WindowRight {
@@ -994,6 +1046,17 @@ impl UiState {
         if f != Focus::Tree && self.focus == Focus::Tree && self.tree_floating() {
             // 떠 있는 트리는 나가면 닫는다 (neo-tree float와 같다)
             self.tree.open = false;
+        }
+        if f == Focus::Board && self.focus != Focus::Board {
+            self.board_return = self.focus;
+            self.board_pane.open = true;
+        }
+        if f != Focus::Board && self.focus == Focus::Board {
+            // 미리 보기는 보드에 있는 동안만. 떠 있는 보드는 나가면 닫는다
+            self.peek = None;
+            if self.board_floating() {
+                self.board_pane.open = false;
+            }
         }
         self.focus = f;
     }
@@ -1178,6 +1241,22 @@ impl UiState {
             }
             Action::TreeSelect => self.tree.select(),
             Action::TreeCancel => self.tree.cancel(),
+            // 맥락 보드 (board_state.rs). 보드 안 동작은 보드에 있을 때만 먹는다
+            Action::BoardToggle
+            | Action::BoardAddBlock
+            | Action::BoardDown
+            | Action::BoardUp
+            | Action::BoardFirst
+            | Action::BoardLast
+            | Action::BoardPrevSection
+            | Action::BoardNextSection
+            | Action::BoardOpen
+            | Action::BoardPreview
+            | Action::BoardAdd
+            | Action::BoardEdit
+            | Action::BoardDone
+            | Action::BoardDelete
+            | Action::BoardFold => return self.board_action(a, count),
             Action::SessionDelete => self.confirm_delete(vec![self.session_id.clone()]),
             Action::SessionNextWaiting => match self.next_waiting() {
                 Some(id) => return Some(Effect::SwitchSession(id)),

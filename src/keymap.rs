@@ -9,6 +9,7 @@
 //! 입력창의 Ctrl+J(줄바꿈)는 사용자 tmux에서는 오지 않지만 Alt+Enter·Shift+Enter가 있다.
 //! 답 창(권한 요청·질문)의 키는 ask.rs가 플러그인 키맵보다 먼저 받는다. 여기 `Focus::Permission`은 답 창이 쓰지 않은 키다.
 //! 세션 트리(`Focus::Tree`, 묶음 C)의 내장 키는 ↑↓ Home End Enter Del Esc뿐이다 (여러 개 고르기는 플러그인 키맵으로).
+//! 맥락 보드(`Focus::Board`, 단계 5-2)도 같다: Ctrl+P 열기/닫기, 보드에서 ↑↓ Home End Enter Del Esc (더하기·고치기는 플러그인 키맵으로).
 
 use crate::complete::Compl;
 use crate::edit::{Cmd, Motion, Operator, TextObj};
@@ -21,6 +22,8 @@ pub enum Focus {
     Permission,
     /// 세션 트리 (왼쪽, 묶음 C)
     Tree,
+    /// 맥락 보드 (오른쪽, 단계 5-2)
+    Board,
 }
 
 impl Focus {
@@ -31,11 +34,12 @@ impl Focus {
             Focus::Transcript => "transcript",
             Focus::Permission => "permission",
             Focus::Tree => "tree",
+            Focus::Board => "board",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Focus> {
-        [Focus::Input, Focus::Transcript, Focus::Permission, Focus::Tree].into_iter().find(|f| f.name() == name)
+        [Focus::Input, Focus::Transcript, Focus::Permission, Focus::Tree, Focus::Board].into_iter().find(|f| f.name() == name)
     }
 
     /// 키맵 목록에 보일 이름
@@ -45,6 +49,7 @@ impl Focus {
             Focus::Transcript => "대화 창",
             Focus::Permission => "답 창",
             Focus::Tree => "트리",
+            Focus::Board => "맥락 보드",
         }
     }
 }
@@ -91,6 +96,23 @@ pub enum Action {
     TreeCancel,
     TreePrevFolder,
     TreeNextFolder,
+    /// 맥락 보드 (단계 5-2, board.rs): 열기/닫기(열면 보드로), 대화 창의 지금 블록(visual이면 고른 글)을 보드에
+    BoardToggle,
+    BoardAddBlock,
+    /// 보드 안 동작 (보드에 있을 때만 먹는다)
+    BoardDown,
+    BoardUp,
+    BoardFirst,
+    BoardLast,
+    BoardPrevSection,
+    BoardNextSection,
+    BoardOpen,
+    BoardPreview,
+    BoardAdd,
+    BoardEdit,
+    BoardDone,
+    BoardDelete,
+    BoardFold,
     SessionDelete,
     SessionNextWaiting,
     SessionPrev,
@@ -200,6 +222,21 @@ impl Action {
         Action::TreeCancel,
         Action::TreePrevFolder,
         Action::TreeNextFolder,
+        Action::BoardToggle,
+        Action::BoardAddBlock,
+        Action::BoardDown,
+        Action::BoardUp,
+        Action::BoardFirst,
+        Action::BoardLast,
+        Action::BoardPrevSection,
+        Action::BoardNextSection,
+        Action::BoardOpen,
+        Action::BoardPreview,
+        Action::BoardAdd,
+        Action::BoardEdit,
+        Action::BoardDone,
+        Action::BoardDelete,
+        Action::BoardFold,
         Action::SessionDelete,
         Action::SessionNextWaiting,
         Action::SessionPrev,
@@ -275,6 +312,21 @@ impl Action {
             Action::TreeCancel => "tree.cancel",
             Action::TreePrevFolder => "tree.prev_folder",
             Action::TreeNextFolder => "tree.next_folder",
+            Action::BoardToggle => "board.toggle",
+            Action::BoardAddBlock => "board.add_block",
+            Action::BoardDown => "board.down",
+            Action::BoardUp => "board.up",
+            Action::BoardFirst => "board.first",
+            Action::BoardLast => "board.last",
+            Action::BoardPrevSection => "board.prev_section",
+            Action::BoardNextSection => "board.next_section",
+            Action::BoardOpen => "board.open",
+            Action::BoardPreview => "board.preview",
+            Action::BoardAdd => "board.add",
+            Action::BoardEdit => "board.edit",
+            Action::BoardDone => "board.done",
+            Action::BoardDelete => "board.delete",
+            Action::BoardFold => "board.fold",
             Action::SessionDelete => "session.delete",
             Action::SessionNextWaiting => "session.next_waiting",
             Action::SessionPrev => "session.prev",
@@ -361,6 +413,21 @@ impl Action {
             Action::TreeCancel => "고르기 그만",
             Action::TreePrevFolder => "앞 폴더",
             Action::TreeNextFolder => "다음 폴더",
+            Action::BoardToggle => "맥락 보드",
+            Action::BoardAddBlock => "지금 블록을 보드에",
+            Action::BoardDown => "아래",
+            Action::BoardUp => "위",
+            Action::BoardFirst => "맨 위",
+            Action::BoardLast => "맨 아래",
+            Action::BoardPrevSection => "앞 칸",
+            Action::BoardNextSection => "다음 칸",
+            Action::BoardOpen => "원래 메시지로 · 칸 접기/펴기",
+            Action::BoardPreview => "미리 보기 (대화 창만 옮긴다)",
+            Action::BoardAdd => "더하기 (이 칸에)",
+            Action::BoardEdit => "고치기",
+            Action::BoardDone => "끝 표시",
+            Action::BoardDelete => "지우기",
+            Action::BoardFold => "칸 접기/펴기",
             Action::SessionDelete => "세션 지우기",
             Action::SessionNextWaiting => "답 대기 세션으로",
             Action::SessionPrev => "이전 세션",
@@ -410,6 +477,7 @@ pub const BUILTIN: &[(&str, &str, Action)] = &[
     ("어디서나", "Ctrl+R", Action::Reconnect),
     ("어디서나", "Ctrl+O", Action::SessionPick),
     ("어디서나", "Ctrl+T", Action::TreeToggle),
+    ("어디서나", "Ctrl+P", Action::BoardToggle),
     ("어디서나", "Ctrl+G", Action::SessionNextWaiting),
     ("어디서나", "Ctrl+C", Action::ClearInput),
     ("어디서나", "Tab", Action::FocusNext),
@@ -452,6 +520,13 @@ pub const BUILTIN: &[(&str, &str, Action)] = &[
     ("트리", "Enter", Action::TreeOpen),
     ("트리", "Del", Action::TreeDelete),
     ("트리", "Esc", Action::FocusInput),
+    ("맥락 보드", "↑", Action::BoardUp),
+    ("맥락 보드", "↓", Action::BoardDown),
+    ("맥락 보드", "Home", Action::BoardFirst),
+    ("맥락 보드", "End", Action::BoardLast),
+    ("맥락 보드", "Enter", Action::BoardOpen),
+    ("맥락 보드", "Del", Action::BoardDelete),
+    ("맥락 보드", "Esc", Action::FocusInput),
 ];
 
 /// 안내 문구에 쓰는 내장 키 이름: "Ctrl+X" (전역 키만, 처음 것)
@@ -490,6 +565,7 @@ pub fn default_key(focus: Focus, key: &KeyEvent, global: bool) -> KeyResult {
             K::Char('r') if ctrl => return A(Action::Reconnect),
             K::Char('o') if ctrl => return A(Action::SessionPick),
             K::Char('t') if ctrl => return A(Action::TreeToggle),
+            K::Char('p') if ctrl => return A(Action::BoardToggle),
             K::Char('g') if ctrl => return A(Action::SessionNextWaiting),
             K::Char('c') if ctrl => return A(Action::ClearInput),
             K::Tab => return A(Action::FocusNext),
@@ -539,6 +615,17 @@ pub fn default_key(focus: Focus, key: &KeyEvent, global: bool) -> KeyResult {
             K::End => A(Action::TreeLast),
             K::Enter => A(Action::TreeOpen),
             K::Delete => A(Action::TreeDelete),
+            K::Esc => A(Action::FocusInput),
+            _ => KeyResult::None,
+        },
+        Focus::Board if !global => KeyResult::None,
+        Focus::Board => match key.code {
+            K::Up => A(Action::BoardUp),
+            K::Down => A(Action::BoardDown),
+            K::Home => A(Action::BoardFirst),
+            K::End => A(Action::BoardLast),
+            K::Enter => A(Action::BoardOpen),
+            K::Delete => A(Action::BoardDelete),
             K::Esc => A(Action::FocusInput),
             _ => KeyResult::None,
         },

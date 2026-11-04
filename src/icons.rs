@@ -51,6 +51,12 @@ pub enum Icon {
     /// 에이전트 줄: 턴 진행, 답 대기
     AgentBusy,
     AgentWaiting,
+    /// 맥락 보드 항목 (단계 5-2): 결정, 정할 것, 할 일, 끝난 것(할 일·정할 것), 메모
+    BoardDecision,
+    BoardQuestion,
+    BoardTodo,
+    BoardDone,
+    BoardNote,
 }
 
 impl Icon {
@@ -72,6 +78,11 @@ impl Icon {
             Icon::Question => "?",
             Icon::Error => "!",
             Icon::AgentWaiting => "◆",
+            Icon::BoardDecision => "◆",
+            Icon::BoardQuestion => "?",
+            Icon::BoardTodo => "○",
+            Icon::BoardDone => "✓",
+            Icon::BoardNote => "·",
         }
     }
 
@@ -96,6 +107,12 @@ impl Icon {
             Icon::Question => "\u{f059}",       // nf-fa-question_circle
             Icon::Error => "\u{f071}",          // nf-fa-exclamation_triangle
             Icon::AgentWaiting => "\u{f0f3}",   // nf-fa-bell
+            // 맥락 보드 (2026-11-05 CaskaydiaCove Nerd Font cmap에 있는 것을 확인했다)
+            Icon::BoardDecision => "\u{f02e}",  // nf-fa-bookmark
+            Icon::BoardQuestion => "\u{f059}",  // nf-fa-question_circle
+            Icon::BoardTodo => "\u{f096}",      // nf-fa-square_o
+            Icon::BoardDone => "\u{f046}",      // nf-fa-check_square_o
+            Icon::BoardNote => "\u{f24a}",      // nf-fa-sticky_note_o
         }
     }
 }
@@ -207,6 +224,11 @@ mod tests {
         Icon::Error,
         Icon::AgentBusy,
         Icon::AgentWaiting,
+        Icon::BoardDecision,
+        Icon::BoardQuestion,
+        Icon::BoardTodo,
+        Icon::BoardDone,
+        Icon::BoardNote,
     ];
 
     #[test]

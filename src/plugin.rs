@@ -9,9 +9,10 @@
 //!   창이 뜬 뒤에는 시간 제한 없이 다음 키를 기다린다. Esc는 그만두기, BS는 한 키 뒤로
 //! - `porchr.opt.hintline` (기본 true): false면 바닥 안내 줄을 그리지 않는다 (키 안내는 which-key 창과 키맵 목록이 맡는다)
 //! - `porchr.opt.tree_width` (기본 32, 16~80), `porchr.opt.tree_open` (기본 false: true면 처음 띄울 때 세션 트리를 열어 둔다. 트리로 가지는 않는다)
+//! - `porchr.opt.board_width` (기본 36, 24~80), `porchr.opt.board_open` (기본 false: true면 처음 띄울 때 맥락 보드를 열어 둔다)
 //! - `porchr.opt.clipboard` (기본 ""): "unnamedplus"면 y d c x를 시스템 클립보드에도 넣고 p는 시스템 클립보드에서 꺼낸다
 //!   (nvim `clipboard=unnamedplus`, clipboard.rs)
-//! - `porchr.mode.define(name, {label, input, focus = "input"|"transcript"|"tree", cursor = "bar"|"block", visual = "char"|"line"})`,
+//! - `porchr.mode.define(name, {label, input, focus = "input"|"transcript"|"tree"|"board", cursor = "bar"|"block", visual = "char"|"line"})`,
 //!   `porchr.mode.set(name)`. `visual` 모드(글을 받지 않는다)에 들어가면 입력창에서 고르기를 시작하고(v ↔ V는 시작 자리를 지킨다),
 //!   나가면 끝낸다. 글을 받지 않는 모드에서 받는 모드로 가면 INSERT 하나가 시작된다 (실행 취소 한 번, 나올 때 커서는 한 칸 왼쪽)
 //! - `porchr.keymap.set(mode, keys, target, opts?)`: mode는 모드 이름이나 이름들의 표(`{ "normal", "visual" }`).
@@ -19,7 +20,7 @@
 //!   target은 동작 이름("block.next"), "mode.<이름>", 또는 Lua 함수. opts는 설명 글이나 표 `{ desc = "…", win = "tree", hidden = true }`
 //!   (nvim `vim.keymap.set`의 opts 모양). desc는 which-key 창과 키맵 목록에 보인다. `hidden`이면 which-key 창과 창 도움말
 //!   (`keymap.window`)에서 뺀다 (기본 vim 이동처럼 다 아는 키. 전체 키맵 목록에는 남는다).
-//!   **창 전용 키맵** (`win` = "input"|"transcript"|"permission"|"tree"): 그 창에 있을 때 먼저 찾는다. 그 창 전용 묶음 중에
+//!   **창 전용 키맵** (`win` = "input"|"transcript"|"permission"|"tree"|"board"): 그 창에 있을 때 먼저 찾는다. 그 창 전용 묶음 중에
 //!   지금 누른 키로 시작하는 것이 있으면 보통 묶음은 보지 않는다 (nvim buffer-local + nowait, neo-tree `window.mappings`).
 //!   P3 패널 API의 "그 창의 키"가 이것이다 (ADR-0016)
 //! - `porchr.keymap.group(prefix, name)`: which-key 창에 보일 묶음 이름 (`porchr.keymap.group("<leader>q", "나가기")`)
@@ -103,6 +104,19 @@
 //!   `tree.delete`(확인 창 뒤 휴지통으로)·`tree.select`(여러 개 고르기)·`tree.cancel`·`tree.prev_folder`·`tree.next_folder`
 //!   (`{` `}`: 폴더 하나가 문단 하나), `session.delete`(지금 세션 지우기), `keymap.window`(지금 창 전용 키 도움말, 숨긴 것은 빼고).
 //!   트리 안 동작은 트리에 있을 때만 먹는다. state 표: `focus`에 "tree", `tree_open`, `tree_selected`(고르기 중이면 고른 수)
+//! - **맥락 보드** (단계 5-2, board.rs·board_state.rs, ADR-0020, `context-board.md` 9장): 오른쪽 위아래 끝까지 (트리 + 보드 + 대화 60칸이
+//!   안 들어가면 오른쪽에 떠 있는 창, 나가면 닫힌다). 보드 내용은 코어의 `board.md`이고 `board.changed`로 바로 바뀐다.
+//!   - `board.toggle`(열면 보드로, 열려 있으면 닫기), `board.add_block`(대화 창의 지금 블록, visual이면 고른 글을 미리 채운 더하기 창.
+//!     원래 메시지는 그 블록의 첫 이벤트. 플러그인이 visual을 끝낸다)
+//!   - 보드 안 동작 (보드에 있을 때만): `board.down`·`board.up`·`board.first`·`board.last`·`board.prev_section`·`board.next_section`
+//!     (숫자 접두), `board.open`(항목이면 원래 메시지로: 대화 창의 그 블록 처음, 뛰기 전 자리는 마크 `'`. 칸 제목이면 접기·펴기),
+//!     `board.preview`(대화 창만 그 블록으로 옮기고 보드에 남는다), `board.add`(커서 칸에), `board.edit`, `board.done`(할 일·정할 것),
+//!     `board.delete`(확인 창), `board.fold`(커서 칸 접기·펴기)
+//!   - 더하기·고치기 창은 porchr-ui가 받는다 (키맵을 보지 않는다): 첫 줄이 글, Alt·Shift+Enter로 다음 줄부터 자세히, Tab·Shift+Tab 칸,
+//!     Enter 저장, Esc·Ctrl+C 그만. 창 이동 Ctrl+h는 보드에서 대화 쪽으로, 대화 쪽에서 Ctrl+l은 보드로 (보드의 위·아래·오른쪽은 tmux 패인)
+//!   - state 표: `focus`에 "board", `board_open`, `board_count`(못 읽었으면 nil). `porchr.board()`: 항목 목록
+//!     (읽기만, `{id, kind = "decision"|"question"|"todo"|"note", text, detail, done, seq}`)
+//!   - 이름표: `BoardSection` `BoardDecision` `BoardQuestion` `BoardTodo` `BoardNote` `BoardDone` `BoardDetail` `BoardTurn` `BoardCursor` `BoardTool`
 //!
 //! 플러그인이 묶지 않은 키는 내장 키맵으로 넘어간다 (`builtin_keys = false`면 입력창 글 편집 키만).
 //! 입력을 받지 않는 모드(normal)에서는 글자를 입력창에 넣지 않는다.
@@ -246,6 +260,9 @@ pub struct PluginHost {
     /// `porchr.opt.tree_width`, `porchr.opt.tree_open` (처음 한 번만 연다)
     tree_width: u16,
     tree_open: bool,
+    /// `porchr.opt.board_width`, `porchr.opt.board_open` (맥락 보드, 처음 한 번만 연다)
+    board_width: u16,
+    board_open: bool,
     started: bool,
     /// 읽은 플러그인 이름 (알림용)
     pub loaded: Vec<String>,
@@ -284,6 +301,8 @@ impl PluginHost {
         let timeoutlen = Duration::from_millis(opt.get::<Option<u64>>("timeoutlen").ok().flatten().unwrap_or(TIMEOUTLEN_MS));
         let tree_width = opt.get::<Option<u16>>("tree_width").ok().flatten().unwrap_or(crate::tree::DEFAULT_WIDTH).clamp(16, 80);
         let tree_open: bool = opt.get("tree_open").unwrap_or(false);
+        let board_width = opt.get::<Option<u16>>("board_width").ok().flatten().unwrap_or(crate::board::DEFAULT_WIDTH).clamp(24, 80);
+        let board_open: bool = opt.get("board_open").unwrap_or(false);
         let clipboard = opt.get::<Option<String>>("clipboard").ok().flatten().is_some_and(|c| c.split(',').any(|x| x.trim() == "unnamedplus"));
         let theme = opt.get::<Option<String>>("theme").ok().flatten().filter(|t| !t.is_empty());
         let icons = opt.get::<Option<String>>("icons").ok().flatten().filter(|t| !t.is_empty());
@@ -341,6 +360,8 @@ impl PluginHost {
             agentline_broken: false,
             tree_width,
             tree_open,
+            board_width,
+            board_open,
             started: false,
             loaded,
             theme,
@@ -355,11 +376,15 @@ impl PluginHost {
         st.search_opts = self.search_opts;
         st.completion_opts = self.completion_opts;
         st.tree.width = self.tree_width;
+        st.board_pane.width = self.board_width;
         if !self.started {
-            // 세션을 바꿀 때마다 다시 열지 않는다 (트리는 세션을 바꿔도 그대로 간다)
+            // 세션을 바꿀 때마다 다시 열지 않는다 (트리·보드는 세션을 바꿔도 그대로 간다)
             self.started = true;
             if self.tree_open {
                 st.open_tree();
+            }
+            if self.board_open {
+                st.board_pane.open = true;
             }
         }
         self.sync_keys(st);
@@ -905,6 +930,9 @@ impl PluginHost {
             // 세션 트리: 열렸나, 여러 개 고르기 중이면 고른 수 (아니면 nil)
             "tree_open": st.tree.open,
             "tree_selected": st.tree.select_status(&st.sessions).map(|(n, _)| n),
+            // 맥락 보드: 열렸나, 항목 수 (아직 읽지 못했으면 nil)
+            "board_open": st.board_pane.open,
+            "board_count": st.board.as_ref().map(|b| b.items.len()),
             // 맨 앞에 기다리는 것: "permission", "plan"(계획 승인), "question". 없으면 nil
             "ask_kind": st.transcript.pending.first().map(|a| match a {
                 crate::model::Ask::Permission(_) if a.is_plan() => "plan",
@@ -969,6 +997,16 @@ impl PluginHost {
             }
             if let Ok(v) = self.to_lua(&serde_json::Value::Array(sessions)) {
                 let _ = p.set("_sessions", v);
+            }
+            // porchr.board(): 지금 세션의 맥락 보드 항목 (읽기만, 칸 순서). P3 패널 API에서도 같은 이름 (ADR-0016)
+            let board: Vec<serde_json::Value> = st
+                .board
+                .iter()
+                .flat_map(|b| b.items.iter())
+                .map(|i| json!({"id": i.id, "kind": i.kind.name(), "text": i.text, "detail": i.detail, "done": i.done, "seq": i.seq}))
+                .collect();
+            if let Ok(v) = self.to_lua(&serde_json::Value::Array(board)) {
+                let _ = p.set("_board", v);
             }
             // porchr.commands(): 슬래시 명령 목록. 바뀌었을 때만 Lua 표를 다시 만든다 (88개쯤이고 설명이 길다)
             if self.pushed_commands.borrow().as_ref() != Some(&st.transcript.commands) {
@@ -1056,6 +1094,8 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("timeoutlen", TIMEOUTLEN_MS)?;
     opt.set("tree_width", crate::tree::DEFAULT_WIDTH)?;
     opt.set("tree_open", false)?;
+    opt.set("board_width", crate::board::DEFAULT_WIDTH)?;
+    opt.set("board_open", false)?;
     opt.set("clipboard", "")?;
     opt.set("theme", crate::theme::TERMINAL)?;
     opt.set("icons", "plain")?;
@@ -1088,7 +1128,8 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                     Some("input") => Some(Focus::Input),
                     Some("transcript") => Some(Focus::Transcript),
                     Some("tree") => Some(Focus::Tree),
-                    Some(other) => return Err(rt(format!("focus는 input, transcript, tree 중 하나다: {other}"))),
+                    Some("board") => Some(Focus::Board),
+                    Some(other) => return Err(rt(format!("focus는 input, transcript, tree, board 중 하나다: {other}"))),
                 };
                 let cursor = match get_s("cursor")?.as_deref() {
                     None => CursorShape::Default,
@@ -1158,7 +1199,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                                 menu = true;
                                 None
                             }
-                            Some(w) => Some(Focus::from_name(&w).ok_or_else(|| rt(format!("win은 input, transcript, permission, tree, completion 중 하나다: {w}")))?),
+                            Some(w) => Some(Focus::from_name(&w).ok_or_else(|| rt(format!("win은 input, transcript, permission, tree, board, completion 중 하나다: {w}")))?),
                         };
                         (desc, win)
                     }
@@ -1254,6 +1295,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     porchr.set("state", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_state"))?)?;
     porchr.set("sessions", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_sessions"))?)?;
     porchr.set("commands", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_commands"))?)?;
+    porchr.set("board", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_board"))?)?;
     lua.globals().set("porchr", porchr)?;
     Ok(())
 }
@@ -2169,6 +2211,63 @@ mod tests {
         assert!(st.keymap_rows.iter().any(|r| r.cells[0] == "내장 · 어디서나"), "키맵 목록에 내장 키도");
         press(&mut h, &mut st, "<leader>");
         assert_eq!(which_key_now(&mut h, &mut st).entries, vec![WhichEntry { key: "x".into(), label: "끝".into(), group: false }]);
+    }
+
+    #[test]
+    fn nvim_context_board_keys() {
+        use crate::board::tests::item;
+        use porchr_proto::{Board, BoardKind};
+        let mut h = nvim();
+        let mut st = state();
+        st.screen_width = 140;
+        h.start(&mut st);
+        let users: Vec<usize> = st.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, crate::model::Item::User { .. })).map(|(i, _)| i).collect();
+        st.set_board(Board { items: vec![item("b1", BoardKind::Decision, "결정", false, Some(st.transcript.seqs[users[0]])), item("b2", BoardKind::Todo, "할 일", false, None)] });
+        press(&mut h, &mut st, "<leader>mm");
+        assert_eq!(st.focus, Focus::Board, "Space mm 열면 보드로");
+        let rows = |st: &UiState| st.board_pane.cursor_index(&st.board_pane.rows(st.board.as_ref().unwrap()));
+        press(&mut h, &mut st, "j");
+        assert_eq!(rows(&st), 1, "보드에서 j는 보드 줄 (블록이 아니다)");
+        press(&mut h, &mut st, "G");
+        assert_eq!(rows(&st), 5, "G 맨 아래 (칸 넷 + 항목 둘, 끝은 빈 메모 칸 제목)");
+        press(&mut h, &mut st, "{");
+        assert_eq!(rows(&st), 3, "{{ 칸 제목이면 앞 칸 제목");
+        press(&mut h, &mut st, "j");
+        assert_eq!(press(&mut h, &mut st, "x"), vec![Effect::BoardUpdate { id: "b2".into(), kind: None, text: None, detail: None, done: Some(true) }]);
+        assert!(press(&mut h, &mut st, "d").is_empty() && st.confirm.is_some(), "d 확인 창");
+        assert_eq!(press(&mut h, &mut st, "y"), vec![Effect::BoardRemove("b2".into())]);
+        // a: 더하기 창은 키맵보다 먼저 받는다 (j도 글자다). 한글 그대로
+        press(&mut h, &mut st, "a");
+        assert!(st.board_edit.is_some());
+        press(&mut h, &mut st, "jk");
+        for c in "한글".chars() {
+            st.board_edit_key(&KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        assert_eq!(press(&mut h, &mut st, "<CR>"), vec![Effect::BoardAdd { kind: BoardKind::Todo, text: "jk한글".into(), detail: None, seq: None }]);
+        assert_eq!(st.mode_label.as_deref(), Some("NORMAL"), "a는 INSERT로 가지 않는다");
+        // ? 이 창의 키
+        press(&mut h, &mut st, "?");
+        assert!(st.list.as_ref().is_some_and(|l| l.title.contains("맥락 보드 키") && l.rows.iter().any(|r| r.cells[1].contains("원래 메시지로"))));
+        press(&mut h, &mut st, "<Esc>");
+        // Enter: 원래 메시지로 (대화 창의 그 블록), Ctrl+l로 다시 보드
+        press(&mut h, &mut st, "gg");
+        press(&mut h, &mut st, "j");
+        press(&mut h, &mut st, "<CR>");
+        assert_eq!((st.focus, st.selected), (Focus::Transcript, users[0]), "Enter는 원래 메시지 블록으로");
+        press(&mut h, &mut st, "<C-l>");
+        assert_eq!(st.focus, Focus::Board, "Ctrl+l 보드로");
+        press(&mut h, &mut st, "<C-h>");
+        assert_eq!(st.focus, Focus::Transcript, "Ctrl+h 대화 쪽으로");
+        // Space ma: 지금 블록을 더하는 창 (원래 메시지는 그 블록). visual이면 고른 글을 넣고 NORMAL로
+        press(&mut h, &mut st, "<leader>ma");
+        let e = st.board_edit.take().expect("Space ma 더하기 창");
+        assert_eq!(e.target, crate::board::EditTarget::Add { seq: Some(st.transcript.seqs[st.selected]) });
+        press(&mut h, &mut st, "q");
+        assert!(st.board_pane.open, "보드 밖의 q는 보드를 닫지 않는다");
+        press(&mut h, &mut st, "<leader>mm");
+        assert!(!st.board_pane.open, "다른 창에서 Space mm은 닫기");
+        let snap = { h.push_state(&st); h.lua.load("local s = porchr.state() return tostring(s.board_open) .. ' ' .. tostring(s.board_count) .. ' ' .. porchr.board()[1].kind").eval::<String>().unwrap() };
+        assert_eq!(snap, "false 2 decision", "state 표와 porchr.board()");
     }
 
     /// 두 폴더에 세션 넷: /w/a(s, a2), /w/b(b1, b2). 지금 세션은 s

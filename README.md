@@ -8,7 +8,7 @@ porchr 코어에 붙어서 모든 에이전트(Claude Code, Codex, Grok 등)의 
 
 - **통합 렌더러:** 공통 형식(ACP `session/update` 기반)의 이벤트 종류마다 블록 하나로 그린다. 메시지는 스트리밍 Markdown, 생각은 접는 블록, 도구 호출은 카드, 파일 변경은 diff, 계획, 권한 확인
 - **키보드로 전부:** 영역 이동, 대화 기록을 블록 단위로 이동, `/` 검색, 턴 점프, 마크
-- **핵심 맥락 창:** 코어의 이벤트 저장소를 바탕으로 핵심 결정과 불만 같은 맥락을 옆 창에 모은다. 항목을 고르면 원래 메시지로 간다
+- **맥락 보드:** 결정·정할 것·할 일·메모를 오른쪽 창에 모은다. Claude가 porchr MCP 도구로 적고, 사람도 고친다. 항목을 고르면 원래 메시지로 간다 (단계 5, ADR-0020)
 - **자동완성:** 대화, 입력 기록, 입력 중인 글에 나온 단어
 - **에이전트 표정:** 마당의 동물(고양이, 강아지, 새)이 에이전트 상태(생각 중, 작업 중, 실패, 권한 요청, 완료)를 표정으로 보여준다. kitty 그래픽 애니메이션 (Ghostty 1.4 이상)
 - **native 모드 세션:** 터미널 위젯으로 에이전트의 원래 TUI를 보여준다
@@ -18,7 +18,7 @@ porchr 코어에 붙어서 모든 에이전트(Claude Code, Codex, Grok 등)의 
   - 패널
   - 터미널 패인: lazygit 같은 TUI를 띄운다
 
-## 지금 상태 (P1 단계 4 묶음 A~E, F5 자동완성, 2026-11-04)
+## 지금 상태 (P1 단계 4 묶음 A~E, F5 자동완성, 단계 5 맥락 보드, 2026-11-05)
 
 P0 UI를 파일마다 읽고 고쳐서 옮겼다. 이벤트는 새 공개 프로토콜(ADR-0012·0014, 프로토콜 1)로 받는다.
 
@@ -48,12 +48,19 @@ P0 UI를 파일마다 읽고 고쳐서 옮겼다. 이벤트는 새 공개 프로
   - **입력창 (D-1):** 이동 `motion.*`, 연산자 `op.delete/change/yank` + 이동·텍스트 객체(연산자 대기, 숫자 접두 곱하기), 붙이기·실행 취소·visual, 시스템 클립보드(`porchr.opt.clipboard = "unnamedplus"`: 이 컴퓨터면 pbcopy·pbpaste, SSH면 OSC 52). 코드: `src/edit.rs`(순수 함수), `src/input.rs`, `src/clipboard.rs`
   - **본문 읽기 전용 버퍼 (D-2):** 대화 창에 글자 커서. 글은 화면에 보이는 글에서 줄 앞 장식(블록 머리표, 인용·코드 막대, 감긴 줄 들여쓰기)을 빼고 화면 폭 때문에 감긴 줄을 다시 이은 것이라, 문단을 `yy`로 복사하면 한 줄로 들어간다 (목록 표시는 남긴다). 이동·고르기·`y`만 먹고 글은 못 고친다. `j` `k`는 화면 줄 단위. 커서는 (블록, 블록 안 위치)로 기억해서 스트리밍·접기·폭 바뀜에도 같은 글자에 있고, 맨 아래 줄이면 새 글을 따라간다. 처음 들어가면 맨 아래 줄. `block.next/prev`는 블록 처음으로, `block.yank`는 블록 원문(Markdown) 복사. 복사한 곳은 300ms 노랗다. 내장 키맵은 전처럼 블록 단위. 코드: `src/body.rs`, 줄마다 장식 폭·감긴 정보는 `src/wrap.rs` `ScreenRow`
   - **찾기·턴 점프·마크·`$EDITOR` (D-3):** `search.*`(`/` `?` `n` `N` `*` `#`, 지금 창의 글을 글자 그대로 찾는다. 찾기 줄은 머리줄 자리, 치는 동안 따라가고 찾은 곳을 칠한다, 대화 창에서는 접힌 블록도 찾아서 편다, 옵션 `ignorecase`·`smartcase`·`hlsearch`·`incsearch`·`wrapscan`), `turn.next/prev`(앞·다음 사용자 질문 블록), `mark.*`(키 처리기가 글자 하나를 더 받는다. a~z와 뛰기 전 자리 `'`, (블록, 블록 안 위치)로 기억, 세션마다), `editor.open`(입력창 글을 `$VISUAL`·`$EDITOR`로. 화면과 키 읽기를 넘겨주고 그동안 코어 알림은 계속 받는다). 코드: `src/search.rs`(찾기 엔진·찾기 줄), `src/jump.rs`, `src/editor.rs`, 화면 넘기기는 `src/main.rs` `external_editor`
-- **테마·아이콘 (단계 4 묶음 E, 2026-11-04, ADR-0016, `../porchr-meta/docs/ui-overhaul.md` 16장):** 색을 쓰는 곳마다 **이름표**(nvim highlight group 같은 것)가 있다. 기본 이름표 13개(`Normal` `NormalFloat` `Dim` `Accent` `Attention` `Ok` `Warn` `Error` `Info` `Visual` `Search` `CurSearch` `Yank`)가 바탕 색이고, 부품 이름표 59개(`TreeFolder`, `MdCode`, `AgentBusy` …)는 기본값으로 기본 이름표를 따라간다. 목록과 테마 파일 모양은 `src/theme.rs` 맨 위 주석
+- **테마·아이콘 (단계 4 묶음 E, 2026-11-04, ADR-0016, `../porchr-meta/docs/ui-overhaul.md` 16장):** 색을 쓰는 곳마다 **이름표**(nvim highlight group 같은 것)가 있다. 기본 이름표 13개(`Normal` `NormalFloat` `Dim` `Accent` `Attention` `Ok` `Warn` `Error` `Info` `Visual` `Search` `CurSearch` `Yank`)가 바탕 색이고, 부품 이름표 69개(`TreeFolder`, `MdCode`, `AgentBusy`, `BoardSection` …)는 기본값으로 기본 이름표를 따라간다. 목록과 테마 파일 모양은 `src/theme.rs` 맨 위 주석
   - **테마:** 내장은 `terminal`(기본, 터미널의 ANSI 16색이라 Ghostty 테마를 따른다), `catppuccin-mocha`, `catppuccin-latte`(24비트 색, 화면 전체를 `Normal` 바탕으로 칠한다). 테마 파일(TOML)은 `~/.config/porchr/themes/*.toml`(설정 파일 옆, 읽기만 한다)과 플러그인 폴더의 `themes/*.toml`에서도 읽는다. 이름이 같으면 사용자 → 플러그인 → 내장 순으로 이긴다. 예: `themes/catppuccin-mocha.toml`
   - **고르기:** `[ui] theme` > 플러그인 `porchr.opt.theme` > `terminal`. 동작 `theme.pick`(porchr-nvim `Space uC`)은 커서를 옮기면 화면 전체가 그 테마로 바뀐다(미리 보기). Enter 정하기, Esc 되돌리기. 고른 것은 이 porchr-ui를 닫을 때까지 간다 (porchr는 `~/.config`에 쓰지 않는다)
   - **아이콘:** `[ui] icons = "plain"`(기본, 어느 글꼴에나 있는 글리프) `| "nerd"`(Nerd Font 글리프: 세션 상태, 트리 폴더, 도구 상태 + 종류, 블록 머리표, 에이전트 줄) > `porchr.opt.icons`. 글꼴은 터미널이 정한다. **도는 아이콘**(에이전트 줄의 턴 진행, 트리·고르기 창의 도는 세션)은 두 세트 모두 Claude Code와 같은 `· ✢ ✳ ✶ ✻ ✽` 애니메이션(120ms)이고, 보이는 동안 다음 칸 때 다시 그린다. 코드: `src/icons.rs`
 - **자동완성 (단계 4 F5, 2026-11-04, `../porchr-meta/docs/ui-overhaul.md` 17장, blink.cmp를 따른다):** `/`에서 슬래시 명령 창(코어가 낸 목록: 설명·인자 힌트·별칭, 첫 줄을 미리 고른다, 설명 창. 글 가운데는 스킬만). 슬래시 명령을 고르면 `/이름 `까지 넣고 인자 힌트를 흐리게 보인다 (보내지 않는다). 낱말(입력창 > 이 세션에서 보낸 글 > 본문)은 첫 후보의 남은 글자를 흐리게, 빈 입력창에는 다음 질문 추천(`prompt_suggestion`)을 흐리게 보이고 `completion.accept_ghost`(porchr-nvim·내장 `Tab`)로 받는다. 낱말 창은 손으로 열 때만. 엔진은 `src/complete.rs`, 키는 플러그인이 묶는다 (`completion.*`, `{ win = "completion" }`. API는 `src/plugin.rs` 맨 위 주석)
-- **기본 키 (내장 키맵):** Enter 보내기, Alt·Shift+Enter 줄바꿈, Tab 영역, Ctrl+C 입력 지우기, Ctrl+X 턴 멈추기, Ctrl+O 세션 고르기, Ctrl+T 세션 트리, Ctrl+G 답 대기 세션으로, Ctrl+N 새 세션, Ctrl+R 코어 다시 붙기, Ctrl+Q 나가기. 자동완성 메뉴가 열려 있으면 ↑↓ 고르기, Enter 넣기(고른 줄이 있을 때), Esc 닫기. 흐린 글이 있으면 Tab은 받기. 사용자 tmux가 prefix 없이 잡는 키(Ctrl+h/j/k/l, Ctrl+\\, Ctrl+Shift+h/l/c)는 쓰지 않는다. 플러그인이 없거나 고장 났을 때 쓰는 모드 없는 최소판이다 (ADR-0016)
+- **맥락 보드 (단계 5-2, 2026-11-05, ADR-0020, `../porchr-meta/docs/context-board.md` 9장):** 오른쪽, 화면 위 끝부터 아래 끝까지 (기본 36칸, `porchr.opt.board_width`). 붙은 트리 + 보드 + 대화 60칸이 안 들어가면 오른쪽에 떠 있는 창으로 뜨고 나가면 닫힌다. 내용은 코어의 세션별 `board.md`(5-1)이고, Claude(porchr MCP 도구)·다른 UI·nvim이 고치면 `board.changed`로 바로 바뀐다. 커서는 항목을 따라간다
+  - 줄: 칸 넷은 늘 보인다 (`▾ 결정 3`, 할 일은 `2/5` 끝난 수/모두). 항목은 머리표(◆ 결정, ? 정할 것, ○ 할 일, ✓ 끝남, · 메모) + 글(감싼다) + 오른쪽 `#턴`(원래 메시지의 턴), 자세히는 아래에 흐리게 3줄까지. 끝난 항목은 칸 맨 아래에 흐리게
+  - 동작: `board.toggle`(열면 보드로), `board.add_block`(대화 창의 지금 블록, visual이면 고른 글을 채운 더하기 창. 원래 메시지는 그 블록), 보드 안 `board.down/up/first/last/prev_section/next_section`, `board.open`(항목이면 원래 메시지로: 대화 창의 그 블록, 뛰기 전 자리는 마크 `'`. 칸 제목이면 접기·펴기), `board.preview`(대화 창만 옮긴다), `board.add`(커서 칸에)·`board.edit`·`board.done`(할 일·정할 것)·`board.delete`(확인 창)·`board.fold`
+  - 더하기·고치기 창 (가운데 위쪽): 첫 줄이 글, Alt·Shift+Enter로 다음 줄부터 자세히, Tab·Shift+Tab 칸 바꾸기, Enter 저장, Esc 그만. 키맵을 보지 않고 porchr-ui가 받는다
+  - 창 이동: 대화 쪽에서 `window.right`는 보드로, 보드에서 `window.left`는 들어오기 전 창으로. 보드의 위·아래·오른쪽은 tmux 패인. 보드가 붙어 있으면 알림 창은 그 왼쪽에 뜬다
+  - 대화의 보드 도구 호출(`mcp__porchr__board_*`)은 접혀 있으면 결과 줄 없이 한 줄 (`✓ 보드 + 결정: …`)
+  - 내장 키맵: Ctrl+P 열기/닫기, 보드에서 ↑↓ Home End Enter Del Esc (더하기·고치기는 플러그인 키맵으로). 코드: `src/board.rs`(창, P3에 Lua로 옮길 경계), `src/board_state.rs`, 그리기는 `src/view.rs`
+- **기본 키 (내장 키맵):** Enter 보내기, Alt·Shift+Enter 줄바꿈, Tab 영역, Ctrl+C 입력 지우기, Ctrl+X 턴 멈추기, Ctrl+O 세션 고르기, Ctrl+T 세션 트리, Ctrl+P 맥락 보드, Ctrl+G 답 대기 세션으로, Ctrl+N 새 세션, Ctrl+R 코어 다시 붙기, Ctrl+Q 나가기. 자동완성 메뉴가 열려 있으면 ↑↓ 고르기, Enter 넣기(고른 줄이 있을 때), Esc 닫기. 흐린 글이 있으면 Tab은 받기. 사용자 tmux가 prefix 없이 잡는 키(Ctrl+h/j/k/l, Ctrl+\\, Ctrl+Shift+h/l/c)는 쓰지 않는다. 플러그인이 없거나 고장 났을 때 쓰는 모드 없는 최소판이다 (ADR-0016)
 
 ## 하지 않는 것
 

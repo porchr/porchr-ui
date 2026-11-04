@@ -31,13 +31,15 @@ pub const SIDE_MIN_WIDTH: u16 = 100;
 const EXPANDED_MAX_LINES: usize = 30;
 /// 대화 창이 이만큼 높아야 아래 창(입력창·답 창)과 한 줄 띄운다
 const TRANSCRIPT_GAP_MIN_HEIGHT: u16 = 6;
+/// porchr 맥락 보드 MCP 도구 이름의 앞 (대화 창에서 한 줄로 그린다, ADR-0020)
+const BOARD_TOOL_PREFIX: &str = "mcp__porchr__board_";
 
 /// 입력창의 scrolloff: 보이는 줄이 적으면 줄인다 (커서가 가운데보다 안쪽에 묶이지 않게)
 pub fn input_scrolloff(rows: usize) -> usize {
     INPUT_SCROLLOFF.min(rows.saturating_sub(1) / 2)
 }
 
-/// 화면: [세션 트리 | 대화(+맨 아래 에이전트 줄) / 답 창 / 입력창 / 머리줄 / 바닥 안내 줄].
+/// 화면: [세션 트리 | 대화(+맨 아래 에이전트 줄) / 답 창 / 입력창 / 머리줄 / 바닥 안내 줄 | 맥락 보드].
 /// 머리줄은 입력창 아래에 둔다 (ADR-0019). 입력창 + 머리줄은 화면 세로의 50%까지 자란다. 플러그인 상태줄은 없다 (ADR-0017)
 pub fn draw(f: &mut Frame, s: &mut UiState) {
     let full = f.area();
@@ -50,6 +52,18 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
         main
     } else {
         full
+    };
+    // 맥락 보드: 오른쪽 위아래 끝까지 (ADR-0020). 트리 + 보드 + 대화 60칸이 안 들어가면 떠 있는 창 (아래).
+    // 알림 창은 붙은 보드를 가리지 않게 그 왼쪽(대화 칸 오른쪽 위)에 뜬다
+    let mut notice_area = full;
+    let area = if s.board_visible() && !s.board_floating() {
+        let w = s.board_pane.width.min(area.width.saturating_sub(20));
+        let [main, side] = Layout::horizontal([Constraint::Min(20), Constraint::Length(w)]).areas(area);
+        draw_board(f, side, s);
+        notice_area.width = full.width.saturating_sub(w);
+        main
+    } else {
+        area
     };
     let inner_w = area.width.saturating_sub(2) as usize;
     let show_input = s.input_visible();
@@ -114,6 +128,12 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
         clear_rect(f, full, rect);
         draw_tree(f, rect, s);
     }
+    if s.board_visible() && s.board_floating() {
+        let w = s.board_pane.width.min(full.width.saturating_sub(4)).max(20).min(full.width);
+        let rect = Rect { x: full.x + full.width - w, width: w, ..full };
+        clear_rect(f, full, rect);
+        draw_board(f, rect, s);
+    }
     let above_footer = Rect { height: full.height.saturating_sub(footer_h), ..full };
     draw_which_key(f, above_footer, s);
     if s.picker.is_some() {
@@ -121,7 +141,144 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     }
     draw_list(f, full, s);
     draw_confirm(f, full, s);
-    draw_notices(f, full, s);
+    draw_board_edit(f, full, s);
+    draw_notices(f, notice_area, s);
+}
+
+/// 맥락 보드 (board.rs): 칸 제목(▾ 결정 3) 넷과 항목(머리표, 글은 감싼다, 오른쪽에 턴 #n, 아래에 자세히 3줄까지).
+/// 끝난 항목은 흐리게, 자세히는 접는다. 커서 줄은 ❯
+fn draw_board(f: &mut Frame, area: Rect, s: &mut UiState) {
+    use crate::keymap::Action;
+    use porchr_proto::BoardKind;
+    let focused = s.focus == Focus::Board;
+    let h = area.height.saturating_sub(2) as usize;
+    let w = area.width.saturating_sub(2) as usize;
+    let border = if focused { hl(Hl::WinBorder) } else { hl(Hl::WinBorderNC) };
+    let Some(board) = s.board.clone() else {
+        let msg = s.board_err.clone().unwrap_or_else(|| "보드를 읽는 중…".into());
+        let lines: Vec<Line> = wrap(&msg, w.saturating_sub(2).max(4)).into_iter().map(|l| Line::styled(format!(" {l}"), dim())).collect();
+        f.render_widget(Paragraph::new(lines).block(Panel::bordered().title(" 맥락 보드 ").border_style(border)), area);
+        return;
+    };
+    let rows = s.board_pane.rows(&board);
+    let cursor = s.board_pane.cursor_index(&rows);
+    // 화면 줄과 그 줄이 든 보드 줄 (usize::MAX는 안내)
+    let mut out: Vec<(Line<'static>, usize)> = vec![];
+    for (ri, row) in rows.iter().enumerate() {
+        let here = ri == cursor;
+        let mark = Span::styled(if here { "❯" } else { " " }, if focused { hl(Hl::BoardCursor) } else { dim() });
+        let strong = |st: Style| if here && focused { st.add_modifier(Modifier::BOLD) } else { st };
+        let Some(item) = row.item else {
+            let arrow = if row.collapsed { "▸ " } else { "▾ " };
+            // 할 일은 끝난 수/모두, 정할 것은 정해진 것이 있을 때만
+            let count = match row.kind {
+                BoardKind::Todo => format!(" {}/{}", row.done, row.count),
+                BoardKind::Question if row.done > 0 => format!(" {}/{}", row.done, row.count),
+                _ => format!(" {}", row.count),
+            };
+            let style = if row.count > 0 { hl(Hl::BoardSection) } else { dim() };
+            out.push((Line::from(vec![mark, Span::styled(arrow, dim()), Span::styled(row.kind.title(), strong(style)), Span::styled(count, dim())]), ri));
+            continue;
+        };
+        let (icon, icon_hl) = match (item.done, row.kind) {
+            (true, _) => (Icon::BoardDone, Hl::BoardDone),
+            (_, BoardKind::Decision) => (Icon::BoardDecision, Hl::BoardDecision),
+            (_, BoardKind::Question) => (Icon::BoardQuestion, Hl::BoardQuestion),
+            (_, BoardKind::Todo) => (Icon::BoardTodo, Hl::BoardTodo),
+            _ => (Icon::BoardNote, Hl::BoardNote),
+        };
+        let text_style = strong(if item.done { hl(Hl::BoardDone) } else { Style::new() });
+        // 원래 메시지의 턴 (#4). 첫 질문 앞이거나 아직 받지 않은 이벤트면 없다
+        let turn = item.seq.and_then(|q| s.transcript.item_at_seq(q)).map(|i| s.transcript.turn_of(i)).filter(|n| *n > 0).map(|n| format!("#{n}"));
+        let turn_w = turn.as_ref().map(|t| str_width(t) + 1).unwrap_or(0);
+        let room = w.saturating_sub(4 + turn_w).max(4);
+        for (k, l) in wrap(&item.text, room).into_iter().enumerate() {
+            let mut spans = if k == 0 {
+                vec![mark.clone(), Span::raw(" "), Span::styled(icons::get(icon), hl(icon_hl)), Span::raw(" ")]
+            } else {
+                vec![Span::raw("    ")]
+            };
+            let lw = str_width(&l);
+            spans.push(Span::styled(l, text_style));
+            if let (0, Some(t)) = (k, &turn) {
+                spans.push(Span::raw(" ".repeat(w.saturating_sub(4 + lw + str_width(t)))));
+                spans.push(Span::styled(t.clone(), hl(Hl::BoardTurn)));
+            }
+            out.push((Line::from(spans), ri));
+        }
+        if let Some(d) = item.detail.as_deref().filter(|_| !item.done) {
+            let mut lines: Vec<String> = d.lines().flat_map(|l| wrap(l, w.saturating_sub(4).max(4))).collect();
+            if lines.len() > 3 {
+                lines.truncate(3);
+                if let Some(l) = lines.last_mut() {
+                    *l = truncate(&format!("{l}…"), w.saturating_sub(4));
+                }
+            }
+            for l in lines {
+                out.push((Line::from(vec![Span::raw("    "), Span::styled(l, hl(Hl::BoardDetail))]), ri));
+            }
+        }
+    }
+    if board.items.is_empty() {
+        let add = s.key_name(Action::BoardAdd).map(|k| format!(" · {k} 더하기")).unwrap_or_default();
+        out.push((Line::raw(""), usize::MAX));
+        for l in wrap(&format!("비어 있다. Claude가 결정·정할 것·할 일을 적는다{add}"), w.saturating_sub(2).max(4)) {
+            out.push((Line::styled(format!(" {l}"), dim()), usize::MAX));
+        }
+    }
+    // 커서 줄(감긴 줄과 자세히까지)이 보이게 넘긴다
+    let first = out.iter().position(|(_, r)| *r == cursor).unwrap_or(0);
+    let last = out.iter().rposition(|(_, r)| *r == cursor).unwrap_or(first);
+    let mut top = s.board_pane.top.min(out.len().saturating_sub(h));
+    if first < top {
+        top = first;
+    } else if h > 0 && last >= top + h {
+        top = (last + 1 - h).min(first);
+    }
+    s.board_pane.top = top;
+    let lines: Vec<Line> = out.into_iter().skip(top).take(h).map(|(l, _)| l).collect();
+    let title = format!(" 맥락 보드 {} ", board.items.len());
+    f.render_widget(Paragraph::new(lines).block(Panel::bordered().title(title).border_style(border)), area);
+}
+
+/// 보드 더하기·고치기 창 (가운데 위쪽). 첫 줄이 글, 다음 줄부터 자세히(흐리게). 터미널 커서도 여기 (한글 조합 글자가 여기에 그려진다)
+fn draw_board_edit(f: &mut Frame, area: Rect, s: &UiState) {
+    let Some(e) = &s.board_edit else { return };
+    let w = area.width.saturating_sub(4).clamp(24, 72).min(area.width);
+    let inner_w = (w.saturating_sub(4) as usize).max(2);
+    let (lines, (crow, ccol)) = e.input.layout(inner_w);
+    // 첫 글 줄이 화면 몇 줄인가 (그 아래는 자세히)
+    let head_rows = {
+        let mut t = crate::input::TextInput::default();
+        t.set_text(e.input.text().split('\n').next().unwrap_or(""));
+        t.layout(inner_w).0.len().max(1)
+    };
+    let max_rows = (area.height as usize).saturating_sub(6).clamp(1, 10);
+    let rows = lines.len().clamp(1, max_rows);
+    let top = (crow + 1).saturating_sub(rows);
+    let h = rows as u16 + 2;
+    let rect = Rect { x: area.x + area.width.saturating_sub(w) / 2, y: area.y + area.height.saturating_sub(h) / 3, width: w, height: h };
+    clear_rect(f, area, rect);
+    let title = match &e.target {
+        crate::board::EditTarget::Add { .. } => format!(" 보드 + {} ", e.kind.title()),
+        crate::board::EditTarget::Edit { id, .. } => format!(" 보드 {id} 고치기 · {} ", e.kind.title()),
+    };
+    let hint = truncate(" Enter 저장 · Tab 칸 · Alt+Enter 자세히 · Esc 그만 ", w.saturating_sub(2) as usize);
+    let text: Vec<Line> = lines
+        .into_iter()
+        .enumerate()
+        .skip(top)
+        .take(rows)
+        .map(|(i, l)| if i < head_rows { Line::raw(l) } else { Line::styled(l, hl(Hl::BoardDetail)) })
+        .collect();
+    let panel = Panel::bordered()
+        .title(title)
+        .title_bottom(Line::styled(hint, hl(Hl::FloatHint)))
+        .border_style(hl(Hl::FloatBorder).add_modifier(Modifier::BOLD))
+        .padding(Padding::horizontal(1));
+    f.render_widget(Paragraph::new(text).block(panel), rect);
+    let x = rect.x + 2 + (ccol as u16).min(inner_w as u16);
+    f.set_cursor_position(Position::new(x.min(rect.x + w.saturating_sub(2)), rect.y + 1 + (crow - top) as u16));
 }
 
 /// 확인 창 (가운데)
@@ -769,10 +926,14 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
             }
         }
         s.scroll = s.scroll.min(max_scroll);
+    } else if let Some(&(start, _)) = s.peek.filter(|_| s.focus == Focus::Board).and_then(|i| ranges.get(i)) {
+        // 보드의 미리 보기: 그 블록이 위쪽에 보이게 (앞 몇 줄을 남긴다)
+        s.scroll = start.saturating_sub(input_scrolloff(h)).min(max_scroll);
     } else {
         // 입력 중에는 늘 맨 아래를 보여 준다
         s.scroll = max_scroll;
     }
+    let peek = s.peek.filter(|_| s.focus == Focus::Board);
     // 고른 범위(뒤집기)와 방금 복사한 곳(잠깐 노랑)
     let visual = if focused { s.body.visual_range().map(|(a, b, line)| (a, if line { b + 1 } else { b })) } else { None };
     let flash = s.body.flash.filter(|(_, _, t)| t.elapsed() < FLASH).map(|(a, b, _)| (a, b));
@@ -791,7 +952,7 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
         .map(|(ri, (row, item))| {
             let gutter = match item {
                 None => Span::raw(""),
-                Some(i) if focused && i == s.selected => Span::styled("▌ ", hl(Hl::BlockBar)),
+                Some(i) if (focused && i == s.selected) || peek == Some(i) => Span::styled("▌ ", hl(Hl::BlockBar)),
                 Some(_) => Span::raw("  "),
             };
             let mut spans = vec![gutter];
@@ -1310,6 +1471,7 @@ fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
                 ],
                 Focus::Permission => &[(0, "↑↓ 고르기"), (0, "Enter 확정"), (1, "Esc 나가기"), (1, "Tab 다른 곳으로"), (2, "Ctrl+X 멈추기")],
                 Focus::Tree => &[(0, "↑↓ 고르기"), (0, "Enter 열기"), (2, "Del 지우기"), (1, "Esc 입력창"), (3, "Ctrl+T 닫기"), (1, "Ctrl+Q 나가기")],
+                Focus::Board => &[(0, "↑↓ 고르기"), (0, "Enter 원래 메시지로"), (2, "Del 지우기"), (1, "Esc 입력창"), (3, "Ctrl+P 닫기"), (1, "Ctrl+Q 나가기")],
             };
             Line::styled(fit_hints(items, area.width as usize), dim())
         }
@@ -1382,6 +1544,16 @@ fn tool_lines(t: &ToolItem, width: usize, cwd: &str) -> Vec<ScreenRow> {
         Some(k) => format!("{} {k} ", icons::get(icon)),
         None => format!("{} ", icons::get(icon)),
     };
+    // porchr 맥락 보드 도구 (`보드 + 결정: …`, 코어가 붙인 제목): 접혀 있으면 결과 줄 없이 한 줄 (실패면 오류 첫 줄). 펴면 다른 도구처럼
+    if t.collapsed && t.name.as_deref().is_some_and(|n| n.starts_with(BOARD_TOOL_PREFIX)) {
+        let mut v = prefixed_rows(&head, &t.title, width, hl(status_hl), hl(Hl::BoardTool));
+        if t.status == ToolCallStatus::Failed {
+            if let Some(first) = t.output.as_deref().and_then(first_line) {
+                v.extend(prefixed_rows("  → ", &truncate(first, width.saturating_sub(4)), width, hl(Hl::ToolOutput), hl(Hl::ToolFailed)));
+            }
+        }
+        return v;
+    }
     let tv = ToolView { name: t.name.as_deref(), kind: t.kind, raw_input: t.raw_input.as_ref(), diffs: &t.diffs };
     let mut v = prefixed_rows(&head, &shorten(&t.title, cwd), width, hl(status_hl), hl(Hl::ToolTitle));
     let out = hl(Hl::ToolOutput);
@@ -2346,5 +2518,96 @@ mod tests {
         s.handle(crate::keymap::Action::BlockFirst);
         let scr = screen(&mut s, 80, 12);
         assert!(scr.contains("▌ › target.txt"), "첫 블록이 보여야 한다\n{scr}");
+    }
+
+    #[test]
+    fn context_board_docked_floating_rows_and_edit_box() {
+        use crate::board::tests::item;
+        use crate::keymap::Action;
+        use porchr_proto::{Board, BoardKind, ToolCall, ToolCallStatus};
+        let mut s = state_with("multiturn", false);
+        // 둘째 턴의 사용자 블록에 결정 하나, 자세히 있는 할 일 하나, 끝난 할 일, 손으로 더한 메모
+        let second = s.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, Item::User { .. })).nth(1).map(|(i, _)| i).unwrap();
+        let mut todo = item("b2", BoardKind::Todo, "MCP 서버 붙이기", false, None);
+        todo.detail = Some("stdio로 코어 소켓에".into());
+        s.set_board(Board {
+            items: vec![
+                item("b1", BoardKind::Decision, "권한 모드는 settings.json을 따른다", false, Some(s.transcript.seqs[second])),
+                todo,
+                item("b3", BoardKind::Todo, "문서 읽기", true, Some(s.transcript.seqs[0])),
+                item("b4", BoardKind::Note, "손으로 더한 메모", false, None),
+            ],
+        });
+        s.handle(Action::BoardToggle);
+        let scr = screen(&mut s, 140, 24);
+        let lines: Vec<&str> = scr.lines().collect();
+        // 화면 104칸 뒤 (보드 자리). 넓은 글자는 두 칸
+        let right = |l: &str| {
+            let mut w = 0;
+            l.chars().skip_while(|c| {
+                let skip = w < 140 - 36;
+                w += UnicodeWidthStr::width(c.to_string().as_str());
+                skip
+            }).collect::<String>()
+        };
+        assert!(right(lines[0]).starts_with("┌ 맥락 보드 4 "), "보드는 오른쪽, 화면 맨 위부터\n{scr}");
+        assert!(right(lines[23]).starts_with("└"), "화면 맨 아래까지\n{scr}");
+        assert!(right(lines[1]).starts_with("│❯▾ 결정 1"), "커서는 맨 위 칸 제목\n{scr}");
+        assert!(right(lines[2]).starts_with("│  ◆ 권한 모드는 settings.json을") && right(lines[2]).contains("#2"), "결정 머리표, 오른쪽에 턴\n{scr}");
+        assert!(right(lines[3]).starts_with("│    따른다"), "긴 글은 감싼다\n{scr}");
+        assert!(right(lines[4]).starts_with("│ ▾ 정할 것 0"), "빈 칸도 보인다\n{scr}");
+        assert!(right(lines[5]).starts_with("│ ▾ 할 일 1/2"), "할 일은 끝난 수/모두\n{scr}");
+        assert!(right(lines[6]).starts_with("│  ○ MCP 서버 붙이기") && right(lines[7]).starts_with("│    stdio로 코어 소켓에"), "자세히는 아래에\n{scr}");
+        assert!(right(lines[8]).starts_with("│  ✓ 문서 읽기") && right(lines[8]).contains("#1"), "끝난 것은 칸 맨 아래\n{scr}");
+        assert!(right(lines[10]).starts_with("│  · 손으로 더한 메모") && !right(lines[10]).contains('#'), "손으로 더한 것은 턴이 없다\n{scr}");
+        assert!(lines[22].starts_with("porchr · 9da9b80e"), "머리줄은 가운데 칸 안\n{scr}");
+        for line in scr.lines() {
+            assert!(UnicodeWidthStr::width(line) <= 140, "넘친 줄: {line}");
+        }
+        // p: 대화 창을 그 블록으로 (막대), 보드에 남는다
+        s.handle(Action::BoardDown);
+        s.handle(Action::BoardPreview);
+        let scr = screen(&mut s, 140, 24);
+        assert!(scr.contains("▌ › 암호가 뭐였지?"), "미리 보기 블록에 막대\n{scr}");
+        assert_eq!(s.focus, Focus::Board);
+        // a: 더하기 창 (가운데 위쪽, 커서 칸)
+        s.handle(Action::BoardAdd);
+        s.board_edit.as_mut().unwrap().input.set_text("새 결정\n자세히 줄");
+        let scr = screen(&mut s, 140, 24);
+        assert!(scr.contains("┌ 보드 + 결정 ") && scr.contains("│ 새 결정") && scr.contains("│ 자세히 줄"), "{scr}");
+        assert!(scr.contains("Enter 저장 · Tab 칸"), "{scr}");
+        s.board_edit = None;
+        // 트리 + 보드 + 60칸이 안 들어가면 오른쪽에 떠 있는 창. 보드에 있을 때만 보이고 나가면 닫힌다
+        s.tree.open = true;
+        let scr = screen(&mut s, 120, 24);
+        assert!(s.board_floating(), "32 + 36 + 60 > 120");
+        assert!(scr.lines().next().unwrap().contains("┌ 맥락 보드 4"), "{scr}");
+        s.handle(Action::WindowLeft);
+        assert!(!s.board_pane.open);
+        assert!(!screen(&mut s, 120, 24).contains("맥락 보드"));
+        // 보드를 읽지 못했으면 까닭을 보인다
+        s.tree.open = false;
+        s.board = None;
+        s.board_err = Some("맥락 보드를 읽지 못했다".into());
+        s.handle(Action::BoardToggle);
+        assert!(screen(&mut s, 140, 24).contains("맥락 보드를 읽지 못했다"));
+        // 대화의 보드 도구 호출은 결과 줄 없이 한 줄 (펴면 다른 도구처럼)
+        let mut s = state_with("multiturn", false);
+        let tc = ToolCall {
+            tool_call_id: "toolu_b".into(),
+            title: "보드 + 결정: 시험은 pytest로".into(),
+            name: Some("mcp__porchr__board_add".into()),
+            kind: None,
+            status: Some(ToolCallStatus::Completed),
+            content: vec![porchr_proto::ToolCallContent::Content { content: porchr_proto::ContentBlock::text("더했다: b1 (decision)") }],
+            locations: vec![],
+            raw_input: None,
+            raw_output: None,
+            meta: None,
+        };
+        push(&mut s, EventBody::ToolCall(tc));
+        let scr = screen(&mut s, 100, 40);
+        assert!(scr.contains("✓ 보드 + 결정: 시험은 pytest로"), "{scr}");
+        assert!(!scr.contains("더했다: b1"), "결과 줄이 없다\n{scr}");
     }
 }

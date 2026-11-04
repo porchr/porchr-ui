@@ -1,0 +1,358 @@
+//! 맥락 보드 창과 나머지 UI 상태를 잇는다 (단계 5-2, ADR-0020). 창 자체(줄, 커서, 접기)는 board.rs, 그리기는 view.rs.
+//! 여기서 하는 것: 열기·닫기·포커스, 보드 동작(`board.*`) → 코어에 보낼 일(Effect)·확인 창·대화 창 옮기기,
+//! 원래 메시지로 가기(Enter)와 미리 보기(`p`), 더하기·고치기 창의 키, 대화 창에서 지금 블록을 보드에 더하기.
+
+use crate::board::{one_line, BoardEdit, BoardOut, EditSubmit, BLOCK_TEXT_MAX, SELECTION_TEXT_MAX};
+use crate::keymap::{Action, Focus};
+use crate::overlay::Confirm;
+use crate::state::{Effect, UiState};
+use porchr_proto::{Board, BoardKind};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+impl UiState {
+    /// 코어가 보낸 보드 (`board.get`, `board.changed`). 커서는 항목을 따라간다
+    pub fn set_board(&mut self, board: Board) {
+        self.board_pane.settle(&board);
+        self.board = Some(board);
+        self.board_err = None;
+    }
+
+    /// 보드가 떠 있는 창인가: 붙은 트리 + 보드 + 대화 칸(60)이 화면에 안 들어가면 (ADR-0020)
+    pub fn board_floating(&self) -> bool {
+        let tree = if self.tree.open && !self.tree_floating() { self.tree.width } else { 0 };
+        self.board_pane.open && self.screen_width < tree + self.board_pane.width + crate::board::MAIN_MIN_WIDTH
+    }
+
+    /// 보드를 그리나. 떠 있는 창이면 보드에 있을 때만 보인다
+    pub fn board_visible(&self) -> bool {
+        self.board_pane.open && (!self.board_floating() || self.focus == Focus::Board)
+    }
+
+    /// 보드에서 대화 쪽(들어오기 전 창)으로 나간다. 보드는 위아래 끝까지 닿아서 왼쪽은 늘 대화 쪽이다
+    pub(crate) fn leave_board(&mut self) {
+        let back = if matches!(self.board_return, Focus::Board | Focus::Tree) { Focus::Transcript } else { self.board_return };
+        let back = self.usable(back);
+        self.set_focus(back);
+    }
+
+    /// `board.toggle`: 열면 보드로 간다. 열려 있으면 닫는다 (트리와 같다)
+    fn board_toggle(&mut self) {
+        if !self.board_pane.open {
+            self.board_pane.open = true;
+            self.set_focus(Focus::Board);
+        } else if self.focus == Focus::Board {
+            self.leave_board();
+            self.board_pane.open = false;
+        } else if self.board_floating() {
+            self.set_focus(Focus::Board);
+        } else {
+            self.board_pane.open = false;
+        }
+    }
+
+    /// 보드 동작. 보드 안 동작은 보드에 있을 때만 먹는다 (다른 창에서 불러도 커서가 몰래 움직이지 않게)
+    pub(crate) fn board_action(&mut self, a: Action, count: Option<usize>) -> Option<Effect> {
+        let n = count.unwrap_or(1).max(1);
+        match a {
+            Action::BoardToggle => {
+                self.board_toggle();
+                return None;
+            }
+            Action::BoardAddBlock => {
+                self.board_add_block();
+                return None;
+            }
+            _ if self.focus != Focus::Board => return None,
+            _ => {}
+        }
+        let Some(board) = self.board.clone() else {
+            self.notify(self.board_err.clone().unwrap_or_else(|| "보드를 아직 읽지 못했다".into()));
+            return None;
+        };
+        let pane = &mut self.board_pane;
+        match a {
+            Action::BoardDown => pane.step(&board, n as isize),
+            Action::BoardUp => pane.step(&board, -(n as isize)),
+            Action::BoardFirst | Action::BoardLast if count.is_some() => pane.goto(&board, n - 1),
+            Action::BoardFirst => pane.first(&board),
+            Action::BoardLast => pane.last(&board),
+            Action::BoardPrevSection | Action::BoardNextSection => {
+                for _ in 0..n {
+                    pane.section_step(&board, a == Action::BoardNextSection);
+                }
+            }
+            Action::BoardFold => pane.fold(&board),
+            Action::BoardOpen => match pane.open_row(&board) {
+                BoardOut::Jump(seq) => self.board_jump(seq),
+                BoardOut::Notify(m) => self.notify(m),
+                BoardOut::None => {}
+            },
+            Action::BoardPreview => match pane.cursor_item(&board).map(|i| i.seq) {
+                Some(Some(seq)) => match self.transcript.item_at_seq(seq) {
+                    Some(i) => self.peek = Some(i),
+                    None => self.notify(format!("원래 메시지를 찾지 못했다 (seq {seq})")),
+                },
+                Some(None) => self.notify("이 항목은 원래 메시지가 없다 (손으로 더한 항목)"),
+                None => self.notify("칸 제목이다 (항목에서 미리 본다)"),
+            },
+            Action::BoardAdd => {
+                let kind = pane.cursor_kind(&board);
+                self.board_edit = Some(BoardEdit::add(kind, "", None));
+            }
+            Action::BoardEdit => match pane.cursor_item(&board) {
+                Some(i) => self.board_edit = Some(BoardEdit::edit(i)),
+                None => self.notify("칸 제목은 고치지 않는다 (항목에서)"),
+            },
+            Action::BoardDone => match pane.cursor_item(&board) {
+                Some(i) if i.kind.has_checkbox() => {
+                    return Some(Effect::BoardUpdate { id: i.id.clone(), kind: None, text: None, detail: None, done: Some(!i.done) });
+                }
+                Some(_) => self.notify("끝 표시는 할 일·정할 것에만 한다"),
+                None => self.notify("칸 제목이다 (항목에서)"),
+            },
+            Action::BoardDelete => match pane.cursor_item(&board) {
+                Some(i) => {
+                    self.confirm = Some(Confirm {
+                        title: " 보드 항목 지우기 ".into(),
+                        lines: vec![format!("· {}: {}", i.kind.title(), i.text), String::new(), "board.md에서 지운다".into()],
+                        yes: vec![Effect::BoardRemove(i.id.clone())],
+                    });
+                }
+                None => self.notify("칸 제목은 지우지 않는다 (항목에서)"),
+            },
+            _ => {}
+        }
+        None
+    }
+
+    /// 원래 메시지로: 대화 창으로 가서 그 블록 처음에 커서를 둔다 (뛰기 전 자리는 마크 `'`에)
+    fn board_jump(&mut self, seq: u64) {
+        let Some(i) = self.transcript.item_at_seq(seq) else {
+            self.notify(format!("원래 메시지를 찾지 못했다 (seq {seq})"));
+            return;
+        };
+        self.set_focus(Focus::Transcript);
+        self.body_jump(|s| {
+            s.selected = i;
+            if s.body_cursor() {
+                s.body.goto_item(i);
+            }
+        });
+    }
+
+    /// 대화 창의 지금 블록(visual이면 고른 글)을 보드에 더하는 창을 연다. 칸은 메모부터 (Tab으로 바꾼다).
+    /// 원래 메시지는 그 블록의 첫 이벤트
+    fn board_add_block(&mut self) {
+        if self.focus != Focus::Transcript || self.transcript.items.is_empty() {
+            self.notify("대화 창에서 쓴다 (지금 블록이나 고른 글을 보드에)");
+            return;
+        }
+        // 고른 범위는 [a, b) (줄 단위면 끝 줄의 줄 끝까지)
+        let picked = self
+            .body
+            .visual_range()
+            .filter(|_| self.body_cursor())
+            .map(|(a, b, _)| (one_line(&self.body.text()[a..b], SELECTION_TEXT_MAX), self.body.item_of(a)));
+        let (text, item) = match picked {
+            Some(p) => p,
+            None => {
+                let i = self.selected.min(self.transcript.items.len() - 1);
+                let shown = self.body.item_range(i).map(|(s, e)| self.body.text()[s..e].to_string());
+                let src = shown.or_else(|| crate::view::item_source(&self.transcript.items[i], &self.cwd)).unwrap_or_default();
+                let first = src.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+                (one_line(first, BLOCK_TEXT_MAX), i)
+            }
+        };
+        let seq = self.transcript.seqs.get(item).copied();
+        self.board_edit = Some(BoardEdit::add(BoardKind::Note, &text, seq));
+    }
+
+    /// 더하기·고치기 창이 열려 있으면 먼저 받는 키 (모든 키)
+    pub fn board_edit_key(&mut self, key: &KeyEvent) -> Option<Vec<Effect>> {
+        let e = self.board_edit.as_mut()?;
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        let input = &mut e.input;
+        match key.code {
+            KeyCode::Esc => self.board_edit = None,
+            KeyCode::Char('c') if ctrl => self.board_edit = None,
+            KeyCode::Enter if alt || shift => input.insert_char('\n'),
+            KeyCode::Char('j') if ctrl => input.insert_char('\n'),
+            KeyCode::Enter => {
+                return Some(match e.submit() {
+                    Ok(s) => {
+                        self.board_edit = None;
+                        match s {
+                            EditSubmit::Add { kind, text, detail, seq } => vec![Effect::BoardAdd { kind, text, detail, seq }],
+                            EditSubmit::Update { id, kind, text, detail } => vec![Effect::BoardUpdate { id, kind, text, detail, done: None }],
+                            EditSubmit::Nothing => vec![],
+                        }
+                    }
+                    Err(m) => {
+                        self.notify(m);
+                        vec![]
+                    }
+                });
+            }
+            KeyCode::Tab => e.kind = crate::board::cycle_kind(e.kind, true),
+            KeyCode::BackTab => e.kind = crate::board::cycle_kind(e.kind, false),
+            KeyCode::Backspace if alt => input.delete_word_back(),
+            KeyCode::Char('w') if ctrl => input.delete_word_back(),
+            KeyCode::Char('u') if ctrl => input.delete_to_start(),
+            KeyCode::Backspace => input.backspace(),
+            KeyCode::Char('h') if ctrl => input.backspace(),
+            KeyCode::Delete => input.delete(),
+            KeyCode::Left => input.left(),
+            KeyCode::Right => input.right(),
+            KeyCode::Up => {
+                input.up();
+            }
+            KeyCode::Down => {
+                input.down();
+            }
+            KeyCode::Home => input.home(),
+            KeyCode::Char('a') if ctrl => input.home(),
+            KeyCode::End => input.end(),
+            KeyCode::Char('e') if ctrl => input.end(),
+            KeyCode::Char(c) if !ctrl && !alt => input.insert_char(c),
+            _ => {}
+        }
+        Some(vec![])
+    }
+
+    /// 더하기·고치기 창에 쓰는 중이면 붙여 넣는다
+    pub fn board_edit_paste(&mut self, text: &str) -> bool {
+        let Some(e) = self.board_edit.as_mut() else { return false };
+        e.input.insert_str(text);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::board::tests::item;
+    use crate::keymap::{Action, Focus};
+    use crate::model::tests::{fixture, raw};
+    use crate::state::{Effect, UiState};
+    use porchr_proto::{Board, BoardKind, ContentChunk, EventBody};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn key(c: KeyCode) -> KeyEvent {
+        KeyEvent::new(c, KeyModifiers::NONE)
+    }
+
+    fn state() -> UiState {
+        let mut s = UiState::new("s".into(), "/w".into(), None);
+        for ev in fixture("multiturn") {
+            s.apply_event(&ev);
+        }
+        s
+    }
+
+    #[test]
+    fn toggle_moves_focus_and_window_keys_go_around() {
+        let mut s = state();
+        s.screen_width = 140;
+        s.handle(Action::BoardToggle);
+        assert!(s.board_pane.open && s.focus == Focus::Board, "열면 보드로");
+        assert_eq!(s.handle(Action::WindowRight), Some(Effect::TmuxPane('R')), "보드 오른쪽은 tmux 패인");
+        assert_eq!(s.handle(Action::WindowUp), Some(Effect::TmuxPane('U')));
+        assert_eq!(s.handle(Action::WindowLeft), None);
+        assert_eq!(s.focus, Focus::Input, "Ctrl+h는 보드에 오기 전 창으로");
+        assert_eq!(s.handle(Action::WindowRight), None);
+        assert_eq!(s.focus, Focus::Board, "Ctrl+l로 보드에");
+        s.handle(Action::BoardToggle);
+        assert!(!s.board_pane.open && s.focus == Focus::Input, "보드에서 닫으면 오기 전 창으로");
+        // 좁으면 떠 있는 창: 나가면 닫힌다
+        s.screen_width = 90;
+        s.tree.open = true;
+        s.handle(Action::BoardToggle);
+        assert!(s.board_floating() && s.board_visible());
+        s.handle(Action::WindowLeft);
+        assert!(!s.board_pane.open && !s.board_visible(), "떠 있는 보드는 나가면 닫힌다");
+        // 트리가 붙어 있으면 트리 + 보드 + 60칸이 들어가야 붙는다
+        s.screen_width = 120;
+        s.board_pane.open = true;
+        assert!(!s.tree_floating() && s.board_floating(), "32 + 36 + 60 > 120");
+        s.tree.open = false;
+        assert!(!s.board_floating(), "트리가 없으면 36 + 60 ≤ 120");
+    }
+
+    #[test]
+    fn enter_jumps_to_the_original_block_and_preview_stays() {
+        let mut s = state();
+        s.screen_width = 140;
+        // 둘째 사용자 질문 블록의 seq
+        let users: Vec<usize> = s.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, crate::model::Item::User { .. })).map(|(i, _)| i).collect();
+        let second = users[1];
+        let seq = s.transcript.seqs[second];
+        s.set_board(Board { items: vec![item("b1", BoardKind::Decision, "암호는 바나나", false, Some(seq)), item("b2", BoardKind::Todo, "손으로", false, None)] });
+        s.handle(Action::BoardToggle);
+        s.handle(Action::BoardDown);
+        s.handle(Action::BoardPreview);
+        assert_eq!((s.peek, s.focus), (Some(second), Focus::Board), "p는 대화 창만 옮기고 보드에 남는다");
+        s.handle(Action::BoardOpen);
+        assert_eq!((s.focus, s.selected, s.peek), (Focus::Transcript, second, None), "Enter는 대화 창의 그 블록으로");
+        assert_eq!(s.transcript.turn_of(second), 2);
+        // 붙어 있는 보드를 다른 창에서 토글하면 닫는다 (트리와 같다)
+        s.handle(Action::BoardToggle);
+        assert!(!s.board_pane.open && s.focus == Focus::Transcript);
+    }
+
+    #[test]
+    fn board_keys_make_effects_and_edit_box_takes_keys() {
+        let mut s = state();
+        s.screen_width = 140;
+        s.set_board(Board { items: vec![item("b1", BoardKind::Todo, "할 것", false, Some(3)), item("b2", BoardKind::Note, "메모", false, None)] });
+        s.handle(Action::BoardDown);
+        assert_eq!(s.board_pane.cursor_index(&s.board_pane.rows(s.board.as_ref().unwrap())), 0, "보드 밖에서는 보드 동작을 먹지 않는다");
+        s.handle(Action::BoardToggle);
+        // 할 일 칸: 결정(0) 정할 것(1) 할 일(2) b1(3)
+        s.handle_n(Action::BoardDown, Some(3));
+        assert_eq!(s.handle(Action::BoardDone), Some(Effect::BoardUpdate { id: "b1".into(), kind: None, text: None, detail: None, done: Some(true) }));
+        assert_eq!(s.handle(Action::BoardDelete), None);
+        assert!(s.confirm.as_ref().is_some_and(|c| c.yes == vec![Effect::BoardRemove("b1".into())]), "지우기는 확인 창");
+        s.confirm = None;
+        s.handle(Action::BoardNextSection);
+        s.handle(Action::BoardDown);
+        assert_eq!(s.handle(Action::BoardDone), None, "메모는 끝 표시가 없다");
+        // a: 커서 칸(메모)에 더하기 창. 글자·Tab(칸 바꾸기)·Alt+Enter(자세히)·Enter
+        s.handle(Action::BoardAdd);
+        for c in "새 일".chars() {
+            assert_eq!(s.board_edit_key(&key(KeyCode::Char(c))), Some(vec![]));
+        }
+        s.board_edit_key(&key(KeyCode::Tab));
+        s.board_edit_key(&KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
+        s.board_edit_paste("자세히");
+        assert_eq!(
+            s.board_edit_key(&key(KeyCode::Enter)),
+            Some(vec![Effect::BoardAdd { kind: BoardKind::Decision, text: "새 일".into(), detail: Some("자세히".into()), seq: None }])
+        );
+        assert!(s.board_edit.is_none());
+        // r: 고치기 창은 지금 글로 시작한다. Esc는 그만두기
+        s.handle(Action::BoardEdit);
+        assert_eq!(s.board_edit.as_ref().unwrap().input.text(), "메모");
+        s.board_edit_key(&key(KeyCode::Esc));
+        assert!(s.board_edit.is_none());
+        assert!(s.board_edit_key(&key(KeyCode::Char('x'))).is_none(), "창이 닫혀 있으면 키를 먹지 않는다");
+    }
+
+    #[test]
+    fn add_block_prefills_from_the_current_block_with_its_seq() {
+        let mut s = state();
+        let n = s.transcript.items.len();
+        s.handle(Action::BoardAddBlock);
+        assert!(s.board_edit.is_none(), "대화 창에서만");
+        s.set_focus(Focus::Transcript);
+        // 그리지 않았으면 본문 버퍼가 없어서 블록 원문의 첫 줄
+        let seq = s.transcript.last_seq + 1;
+        s.apply_event(&raw(seq, EventBody::UserMessageChunk(ContentChunk::text("첫 줄 질문\n둘째 줄", None))));
+        s.selected = n;
+        s.handle(Action::BoardAddBlock);
+        let e = s.board_edit.as_ref().expect("더하기 창");
+        assert_eq!(e.input.text(), "첫 줄 질문");
+        assert_eq!(e.kind, BoardKind::Note, "칸은 메모부터");
+        assert_eq!(e.target, crate::board::EditTarget::Add { seq: Some(seq) }, "원래 메시지는 그 블록의 첫 이벤트");
+    }
+}

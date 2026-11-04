@@ -4,6 +4,8 @@
 
 mod app;
 mod ask;
+mod board;
+mod board_state;
 mod body;
 mod clipboard;
 mod complete;
@@ -134,6 +136,8 @@ async fn main() -> Result<()> {
         }),
     };
     app.set_input_shown(shown.unwrap_or(true));
+    // 맥락 보드 (단계 5-2). 창을 열지 않아도 읽어 둔다 (Space mm을 누르면 바로 보이게)
+    app.load_board().await;
 
     let mut terminal = ratatui::init();
     let mut out = std::io::stdout();
@@ -300,7 +304,7 @@ async fn run(
                         }
                     }
                     TermEvent::Paste(text) => {
-                        if !app.state.cmdline_paste(&text) && !app.state.ask_paste(&text) && app.state.focus == keymap::Focus::Input {
+                        if !app.state.cmdline_paste(&text) && !app.state.board_edit_paste(&text) && !app.state.ask_paste(&text) && app.state.focus == keymap::Focus::Input {
                             app.state.paste(&text);
                             // 붙여 넣은 글로는 자동완성 메뉴를 띄우지 않는다
                             app.state.completion_quiet();
