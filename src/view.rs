@@ -1194,7 +1194,11 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
         Some(i) => format!(" {}/{} ", i + 1, m.entries.len()),
         None => format!(" {} ", m.entries.len()),
     };
-    let panel = Panel::bordered().border_style(hl(Hl::PmenuBorder)).title_bottom(Line::from(count).right_aligned()).style(hl(Hl::Pmenu));
+    let mut panel = Panel::bordered().border_style(hl(Hl::PmenuBorder)).title_bottom(Line::from(count).right_aligned()).style(hl(Hl::Pmenu));
+    // 글 가운데는 스킬만 보인다 (내장 명령은 글 맨 앞에서만 돈다)
+    if m.mid && m.entries.iter().all(|e| e.skill) {
+        panel = panel.title_bottom(Line::from(" 스킬 ").left_aligned());
+    }
     f.render_widget(Paragraph::new(lines).block(panel), rect);
     if m.docs_visible() {
         if let Some(e) = m.current() {

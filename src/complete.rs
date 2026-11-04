@@ -1,9 +1,11 @@
 //! 입력창 자동완성 (P1 단계 4 F5, `porchr-meta/docs/ui-overhaul.md` 17장). blink.cmp(LazyVim)를 따른다.
 //! 엔진(무엇을 띄우고 무엇을 넣나)은 porchr-ui, 키는 플러그인이 묶는다 (ADR-0016).
 //!
-//! - **슬래시 명령:** 입력 글 맨 앞이 `/`이고 커서가 첫 낱말 안에 있으면 뜬다. 목록은 코어가 낸
-//!   `available_commands_update`(설명·인자 힌트·별칭). 이름과 별칭으로 맞춘다 (앞부분 > 가운데 > 띄엄띄엄).
-//!   첫 줄을 미리 고른다. 고르면 `/이름 `까지 넣고 보내지 않는다. 인자 힌트는 입력창에 흐리게 ([`UiState::command_hint`])
+//! - **슬래시 명령:** 커서 앞 낱말이 `/`로 시작하면 뜬다 (`/`는 글 맨 앞이나 빈칸·줄바꿈 뒤, `/` 뒤에 또 `/`가 있으면 경로라 뜨지 않는다).
+//!   목록은 코어가 낸 `available_commands_update`(설명·인자 힌트·별칭·스킬 표시). 이름과 별칭으로 맞춘다 (앞부분 > 가운데 > 띄엄띄엄).
+//!   **글 가운데에서는 스킬만** 보인다: claude는 글 맨 앞의 `/명령`만 명령으로 돌리고, 글 가운데 `/스킬`은 모델이 Skill 도구로
+//!   쓴다. 글 가운데 내장 명령(`/color` 등)은 모델이 돌릴 수 없다 (실제 claude로 확인 2026-11-04). 스킬 표시가 없는 목록이면 다 보인다.
+//!   첫 줄을 미리 고른다. 고르면 `/이름 `까지 넣고 보내지 않는다. 인자 힌트는 입력창에 흐리게 ([`UiState::command_hint`], 맨 앞만)
 //! - **낱말:** 커서 앞 낱말(edit.rs 낱말 갈래: 영문·숫자·`_`, 한글, 한자·가나)의 앞부분으로 맞춘다 (대소문자 무시).
 //!   출처는 입력창 > 이 세션에서 보낸 글 > 본문, 같은 출처면 최근 것이 먼저. 세 글자 이상인 낱말만 모은다.
 //!   쓰는 대로 뜨고(`auto_show`, `min_length` 글자부터), 미리 고르지 않는다 (고른 줄이 없으면 Enter는 보내기)
@@ -136,6 +138,8 @@ pub struct Entry {
     pub desc: String,
     pub aliases: Vec<String>,
     pub via_alias: Option<String>,
+    /// 스킬인가 (글 가운데 `/이름`도 모델이 쓴다)
+    pub skill: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -149,6 +153,8 @@ pub struct Menu {
     pub start: usize,
     /// `completion.show`로 열었다 (낱말 길이 제한을 보지 않는다)
     pub manual: bool,
+    /// 글 가운데의 슬래시 명령 (스킬만 보인다)
+    pub mid: bool,
     pub docs: bool,
     pub docs_scroll: usize,
     pub selected_at: Instant,
@@ -187,17 +193,19 @@ impl Menu {
 /// 커서 자리의 자동완성 맥락
 #[derive(Debug, Clone, PartialEq)]
 pub enum Context {
-    /// `/` 뒤에 친 글
-    Slash(String),
+    /// `/` 뒤에 친 글: `/`의 자리(바이트), 친 글, 글 가운데인가
+    Slash { start: usize, query: String, mid: bool },
     /// 커서 앞 낱말 (시작 바이트, 글). 낱말이 없으면 빈 글
     Word(usize, String),
 }
 
 pub fn context(text: &str, cursor: usize) -> Context {
     let before = &text[..cursor];
-    if let Some(q) = before.strip_prefix('/') {
-        if !q.chars().any(char::is_whitespace) {
-            return Context::Slash(q.to_string());
+    // 커서 앞 낱말 (빈칸·줄바꿈 뒤부터)
+    let tok_start = before.char_indices().rev().find(|(_, c)| c.is_whitespace()).map(|(i, c)| i + c.len_utf8()).unwrap_or(0);
+    if let Some(q) = before[tok_start..].strip_prefix('/') {
+        if !q.contains('/') {
+            return Context::Slash { start: tok_start, query: q.to_string(), mid: tok_start > 0 };
         }
     }
     Context::Word(keyword_start(text, cursor), before[keyword_start(text, cursor)..].to_string())
@@ -331,6 +339,7 @@ fn word_entries(index: &WordIndex, input: &str, skip: (usize, usize), prefix: &s
             desc: String::new(),
             aliases: vec![],
             via_alias: None,
+            skill: false,
         })
         .collect()
 }
@@ -359,9 +368,12 @@ fn score(name: &str, q: &str) -> Option<(u8, Vec<usize>)> {
     (i == lq.len()).then_some((2, at))
 }
 
-fn slash_entries(commands: &[AvailableCommand], q: &str) -> Vec<Entry> {
+fn slash_entries(commands: &[AvailableCommand], q: &str, mid: bool) -> Vec<Entry> {
+    // 글 가운데는 스킬만 (스킬 표시가 하나도 없는 목록이면, 예: 옛 코어, 다 보인다)
+    let skills_only = mid && commands.iter().any(AvailableCommand::is_skill);
     let mut v: Vec<(u8, Entry)> = commands
         .iter()
+        .filter(|c| !skills_only || c.is_skill())
         .filter_map(|c| {
             let aliases: Vec<String> = c.aliases().into_iter().map(String::from).collect();
             let by_name = score(&c.name, q).map(|(t, m)| (t, m, None));
@@ -382,6 +394,7 @@ fn slash_entries(commands: &[AvailableCommand], q: &str) -> Vec<Entry> {
                     desc: c.description.clone(),
                     aliases,
                     via_alias,
+                    skill: c.is_skill(),
                 },
             ))
         })
@@ -438,8 +451,8 @@ impl UiState {
     fn build_menu(&mut self, open: bool, manual: bool) -> Option<Menu> {
         let text = self.input.text().to_string();
         let cursor = self.input.cursor();
-        let (kind, start, entries) = match context(&text, cursor) {
-            Context::Slash(q) => (Kind::Slash, 0, slash_entries(&self.transcript.commands, &q)),
+        let (kind, start, mid, entries) = match context(&text, cursor) {
+            Context::Slash { start, query, mid } => (Kind::Slash, start, mid, slash_entries(&self.transcript.commands, &query, mid)),
             Context::Word(start, prefix) => {
                 let n = prefix.chars().count();
                 if !open && (!self.completion_opts.auto_show || n < self.completion_opts.min_length.max(1)) {
@@ -453,7 +466,7 @@ impl UiState {
                 }
                 let index = self.compl_index.as_ref().expect("방금 만들었다");
                 let skip = (start, cursor);
-                (Kind::Word, start, word_entries(index, &text, skip, &prefix))
+                (Kind::Word, start, false, word_entries(index, &text, skip, &prefix))
             }
         };
         if entries.is_empty() {
@@ -466,6 +479,7 @@ impl UiState {
             top: 0,
             start,
             manual,
+            mid,
             docs: self.completion_opts.docs,
             docs_scroll: 0,
             selected_at: Instant::now(),
@@ -566,11 +580,11 @@ impl UiState {
         let cursor = self.input.cursor();
         match m.kind {
             Kind::Slash => {
-                // 첫 낱말 전체를 바꾼다 (커서가 낱말 가운데 있어도)
+                // `/`부터 그 낱말 끝까지 바꾼다 (커서가 낱말 가운데 있어도)
                 let end = text[cursor..].find(char::is_whitespace).map(|p| cursor + p).unwrap_or(text.len());
                 let space = if text[end..].starts_with(char::is_whitespace) { "" } else { " " };
                 let with = format!("/{}{space}", e.label);
-                self.replace_keyword(0, end, &with);
+                self.replace_keyword(m.start, end, &with);
                 if !space.is_empty() {
                     return;
                 }
@@ -620,10 +634,17 @@ mod tests {
 
     #[test]
     fn context_slash_only_at_start_in_first_word() {
-        assert_eq!(context("/co", 3), Context::Slash("co".into()));
-        assert_eq!(context("/", 1), Context::Slash("".into()));
+        let slash = |start, q: &str, mid| Context::Slash { start, query: q.into(), mid };
+        assert_eq!(context("/co", 3), slash(0, "co", false));
+        assert_eq!(context("/", 1), slash(0, "", false));
         assert_eq!(context("/compact 짧게", 9), Context::Word(9, "".into()));
-        assert_eq!(context(" /co", 4), Context::Word(2, "co".into()));
+        // 글 가운데: 빈칸·줄바꿈 뒤의 /
+        assert_eq!(context(" /co", 4), slash(1, "co", true));
+        assert_eq!(context("이건 /tdd", "이건 /tdd".len()), slash("이건 ".len(), "tdd", true));
+        assert_eq!(context("a\n/co", 5), slash(2, "co", true));
+        // 경로는 아니다
+        assert_eq!(context("src/co", 6), Context::Word(4, "co".into()));
+        assert_eq!(context("x /Users/co", 11), Context::Word(9, "co".into()));
         assert_eq!(context("세션을 por", "세션을 por".len()), Context::Word("세션을 ".len(), "por".into()));
         assert_eq!(context("abc한글", "abc한글".len()), Context::Word(3, "한글".into()), "갈래가 다르면 다른 낱말");
         assert_eq!(context("porchr-ui", 9), Context::Word(7, "ui".into()));
@@ -648,13 +669,20 @@ mod tests {
     #[test]
     fn slash_prefix_then_substring_then_fuzzy_and_aliases() {
         let cmds = vec![cmd("compact", Some("<지시>"), &[]), cmd("context", None, &[]), cmd("clear", None, &["reset", "new"]), cmd("code-review", None, &[])];
-        let names = |q: &str| slash_entries(&cmds, q).into_iter().map(|e| e.label).collect::<Vec<_>>();
+        let names = |q: &str| slash_entries(&cmds, q, false).into_iter().map(|e| e.label).collect::<Vec<_>>();
         assert_eq!(names("co"), vec!["code-review", "compact", "context"]);
         assert_eq!(names("text"), vec!["context"]);
         assert_eq!(names("cpt"), vec!["compact"], "띄엄띄엄");
         assert_eq!(names("res"), vec!["clear"], "별칭으로");
-        assert_eq!(slash_entries(&cmds, "res")[0].via_alias.as_deref(), Some("reset"));
+        assert_eq!(slash_entries(&cmds, "res", false)[0].via_alias.as_deref(), Some("reset"));
         assert_eq!(names("").len(), 4);
-        assert_eq!(slash_entries(&cmds, "rev")[0].matched, vec![5, 6, 7]);
+        assert_eq!(slash_entries(&cmds, "rev", false)[0].matched, vec![5, 6, 7]);
+        // 글 가운데: 스킬 표시가 없으면 다, 있으면 스킬만
+        assert_eq!(slash_entries(&cmds, "co", true).len(), 3);
+        let mut cmds = cmds;
+        cmds[3] = cmds[3].clone().with_skill(true);
+        let mid = |q: &str| slash_entries(&cmds, q, true).into_iter().map(|e| e.label).collect::<Vec<_>>();
+        assert_eq!(mid("co"), vec!["code-review"]);
+        assert_eq!(slash_entries(&cmds, "co", false).len(), 3, "맨 앞은 다");
     }
 }

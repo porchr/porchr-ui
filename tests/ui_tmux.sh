@@ -769,6 +769,12 @@ keys Enter; sleep 0.3
 has "compact *기록" && fail "고른 줄이 있으면 Enter는 넣고 닫는다"
 [ "$(count '── 턴 끝 ──')" -ge 2 ] && fail "고른 줄이 있으면 Enter는 보내지 않는다"
 keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL"
+text "cc"; text "xx /comp"; wait_for "/computer-use" || fail "글 가운데 /: 스킬 메뉴 (가짜 claude의 init에 스킬 52개)"
+has "/compact .*Free up" && fail "글 가운데에서는 내장 명령(compact)을 보이지 않는다"
+has "└ 스킬 " || fail "글 가운데 메뉴 아래 테두리에 스킬 표시"
+keys Enter; wait_for "│xx /computer-use " || fail "글 가운데에서도 Enter는 /이름 까지 넣기"
+keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL (글 가운데 뒤)"
+pass "자동완성 글 가운데 /: 스킬만, Enter로 넣기"
 pass "자동완성 낱말: 쓰는 대로(두 글자부터), Ctrl+E 닫기, Ctrl+Space 열기, Ctrl+N 미리 넣기, Enter 넣기, Esc NORMAL"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 

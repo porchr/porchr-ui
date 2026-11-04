@@ -78,7 +78,8 @@
 //!     theme.rs `Hl`이고 플러그인 API에 든다 (P3 패널 API도 같은 이름을 쓴다)
 //!   - state 표: `theme`(지금 테마 이름), `icons`("plain" | "nerd")
 //! - **자동완성** (단계 4 F5, complete.rs, `ui-overhaul.md` 17장. blink.cmp를 따른다):
-//!   - 슬래시 명령(입력 맨 앞 `/` + 첫 낱말 안, 첫 줄을 미리 고른다)과 낱말(입력창 > 보낸 글 > 본문, 미리 고르지 않는다)
+//!   - 슬래시 명령(커서 앞 낱말이 `/`로 시작: 글 맨 앞이면 모든 명령, 글 가운데면 스킬만. 첫 줄을 미리 고른다)과
+//!     낱말(입력창 > 보낸 글 > 본문, 미리 고르지 않는다)
 //!   - 옵션 `porchr.opt.completion = { auto_show = true, min_length = 2, docs = true }`: 낱말 메뉴를 쓰는 대로 띄우나, 몇 글자부터,
 //!     슬래시 명령 설명 창 (고른 줄에 200ms 머무르면)
 //!   - 동작 `completion.show`(열기) `.hide`(닫기, 넣은 글은 둔다) `.next` `.prev`(고른 글을 미리 넣는다) `.accept`(고른 줄 넣기)
@@ -87,7 +88,7 @@
 //!     자동완성 동작이 할 일이 없으면(고른 줄 없이 `accept`, 설명 창이 없는데 `docs_down` 등) 그 키를 원래대로 처리한다
 //!     (blink `fallback`: 고른 줄이 없으면 Enter는 보내기). 보통 키맵에 묶은 자동완성 동작도 할 일이 없으면 같다
 //!   - state 표 `completion`: `{kind = "slash"|"word", selected(1부터|nil), total, item}`, 닫혀 있으면 nil
-//!   - `porchr.commands()`: 슬래시 명령 목록 (읽기만, `{name, description, hint, aliases}`)
+//!   - `porchr.commands()`: 슬래시 명령 목록 (읽기만, `{name, description, hint, aliases, skill}`). 글 가운데 `/`에서는 `skill`인 것만 메뉴에 보인다
 //!   - 이름표: `Pmenu` `PmenuSel` `PmenuMatch` `PmenuExtra` `PmenuBorder` `ComplHint`(입력창의 인자 힌트)
 //! - `porchr.action(name)`, `porchr.notify(msg)`, `porchr.state()`, `porchr.sessions()` (세션 목록, 읽기만, 만든 순서:
 //!   `{session_id, title, cwd, agent, state, waiting, created_ts, updated_ts, current}`)
@@ -969,7 +970,7 @@ impl PluginHost {
                     .transcript
                     .commands
                     .iter()
-                    .map(|c| json!({"name": c.name, "description": c.description, "hint": c.hint(), "aliases": c.aliases()}))
+                    .map(|c| json!({"name": c.name, "description": c.description, "hint": c.hint(), "aliases": c.aliases(), "skill": c.is_skill()}))
                     .collect();
                 if let Ok(v) = self.to_lua(&serde_json::Value::Array(cmds)) {
                     let _ = p.set("_commands", v);
@@ -2325,7 +2326,8 @@ mod tests {
             AvailableCommand { name: n.into(), description: format!("{n} 설명"), input: h.map(|h| AvailableCommandInput { hint: h.into() }), meta: None }
                 .with_aliases(a.iter().map(|x| x.to_string()).collect())
         };
-        st.transcript.commands = vec![cmd("compact", Some("<지시>"), &[]), cmd("context", None, &[]), cmd("clear", None, &["reset", "new"])];
+        st.transcript.commands =
+            vec![cmd("compact", Some("<지시>"), &[]), cmd("context", None, &[]), cmd("clear", None, &["reset", "new"]), cmd("tdd", None, &[]).with_skill(true)];
         st.transcript.items.push(crate::model::Item::User { text: "porchr 설정을 바꾼다".into(), message_id: None });
         st.transcript.items.push(crate::model::Item::Agent { text: "porchr-ui 세션을 지운다. porcupine 세션을 지운다".into(), message_id: None, open: false });
         st.transcript.last_seq = 2;
@@ -2385,14 +2387,21 @@ mod tests {
     }
 
     #[test]
-    fn nvim_slash_only_at_input_start_and_again_after_sending() {
+    fn nvim_slash_mid_text_shows_skills_and_again_after_sending() {
         let mut h = nvim();
         let mut st = compl_state();
         h.start(&mut st);
-        // 글 가운데의 /는 명령이 아니다 (claude는 맨 앞의 /만 명령으로 돌린다. 실제 claude로 확인, ui-overhaul 17장)
+        // 글 가운데의 /는 스킬만 (claude는 맨 앞의 /만 명령으로 돌리고, 글 가운데 /스킬은 모델이 쓴다. 실제 claude로 확인, ui-overhaul 17장)
         press(&mut h, &mut st, "ixx /co");
-        assert_eq!(st.completion.as_ref().map(|m| m.kind), None, "co로 시작하는 낱말이 없어서 메뉴가 없다");
-        assert_eq!(press(&mut h, &mut st, "<CR>"), vec![Effect::Prompt("xx /co".into())]);
+        assert!(st.completion.is_none(), "co로 시작하는 스킬이 없다 (compact·context는 맨 앞에서만)");
+        press(&mut h, &mut st, "<BS><BS>t");
+        assert_eq!(labels(&st), vec!["tdd"]);
+        assert!(st.completion.as_ref().unwrap().mid);
+        assert!(press(&mut h, &mut st, "<CR>").is_empty(), "Enter는 넣기만");
+        assert_eq!(st.input.text(), "xx /tdd ");
+        assert_eq!(st.command_hint(), None, "인자 힌트는 맨 앞만");
+        press(&mut h, &mut st, "로 해 줘");
+        assert_eq!(press(&mut h, &mut st, "<CR>"), vec![Effect::Prompt("xx /tdd 로 해 줘".into())]);
         // 보내면 코어가 받은 뒤 입력창을 비운다 (app.rs). 그다음 맨 앞 /는 다시 명령
         st.input.clear();
         press(&mut h, &mut st, "/co");
@@ -2483,12 +2492,12 @@ mod tests {
         h.start(&mut st);
         press(&mut h, &mut st, "/co<C-j><C-k>");
         assert_eq!(st.input.text(), "/context");
-        assert_eq!(st.notice.as_ref().map(|n| n.0.as_str()), Some("3 compact <지시> slash 2"));
+        assert_eq!(st.notice.as_ref().map(|n| n.0.as_str()), Some("4 compact <지시> slash 2"));
         assert!(st.keymap_rows.iter().any(|r| r.cells[0] == "I · 자동완성" && r.cells[1] == "Ctrl+j"), "{:?}", st.keymap_rows.iter().map(|r| r.cells.clone()).collect::<Vec<_>>());
         // 메뉴가 닫혀 있으면 win = "completion" 키는 먹지 않는다
         st.input.clear();
         press(&mut h, &mut st, "<C-k>");
-        assert_eq!(st.notice.as_ref().map(|n| n.0.as_str()), Some("3 compact <지시> slash 2"));
+        assert_eq!(st.notice.as_ref().map(|n| n.0.as_str()), Some("4 compact <지시> slash 2"));
         assert!(plugin_src("porchr.keymap.set('i', 'ab', 'completion.next', { win = 'completion' })").is_err(), "키 하나만");
     }
 
