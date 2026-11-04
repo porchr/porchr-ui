@@ -34,7 +34,9 @@
 //!   Lua 함수는 `porchr.state().count`로 받는다 (없으면 nil)
 //! - **입력창 vim 편집** (묶음 D-1, edit.rs·input.rs. ADR-0016: 엔진은 porchr-ui, 키는 플러그인). 편집 동작은 입력창에 있을 때만 먹는다:
 //!   - 이동 `motion.left/right/up/down`, `motion.word_next/word_prev/word_end`, `motion.WORD_next/WORD_prev/WORD_end`,
-//!     `motion.line_start/first_char/line_end`, `motion.first_line/last_line`(숫자면 그 줄). 단어는 nvim처럼 글자 갈래로 나눈다 (한글은 영문과 다른 단어)
+//!     `motion.line_start/first_char/line_end`, `motion.first_line/last_line`(숫자면 그 줄), `motion.paragraph_prev/next`(`{` `}`: 앞·다음 빈 줄).
+//!     단어는 nvim처럼 글자 갈래로 나눈다 (한글은 영문과 다른 단어). `scroll.half_down/half_up`(Ctrl+d·Ctrl+u: 보이는 곳과 커서를 반 화면씩.
+//!     입력창은 커서 위아래에 4줄을 남기고 스크롤한다, vim `scrolloff`)
 //!   - 연산자 `op.delete/change/yank`: 누르면 다음 키를 기다린다 (nvim operator-pending). 그동안 **`operator` 키맵**(nvim omap,
 //!     텍스트 객체 `textobj.inner_word`·`textobj.a_word`를 묶는다)을 먼저 찾고, 없으면 지금 모드의 이동 키를 쓴다.
 //!     같은 연산자를 다시 누르면 줄 단위(dd), 숫자 접두는 곱한다(2d3w), Esc나 이동이 아닌 키는 그만두기. visual에서는 고른 범위에 바로 하고 visual 앞 모드로

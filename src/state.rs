@@ -139,6 +139,11 @@ pub struct UiState {
     pub enter_insert: bool,
     /// 누르는 중인 키 (vim showcmd: 연산자, 숫자 접두). 입력창 제목에 보인다
     pub showcmd: Option<String>,
+    /// 입력창 맨 위에 보이는 화면 줄과 보이는 줄 수 (view가 적는다. Ctrl+d·Ctrl+u가 쓴다)
+    pub input_top: usize,
+    pub input_rows: usize,
+    /// 입력창 글의 화면 줄 수 (view가 적는다)
+    pub input_total: usize,
 }
 
 impl UiState {
@@ -183,7 +188,29 @@ impl UiState {
             vi_normal: false,
             enter_insert: false,
             showcmd: None,
+            input_top: 0,
+            input_rows: 1,
+            input_total: 1,
         }
+    }
+
+    /// 입력창 맨 위 화면 줄을 정한다 (vim `scrolloff`): 커서 위·아래에 늘 몇 줄을 남기고, 끝에서는 빈 줄 없이 채운다.
+    /// 커서가 그 안에 있으면 움직이지 않는다 (위로 갈 때와 아래로 갈 때가 같다)
+    pub fn input_scroll(&mut self, crow: usize, rows: usize, total: usize) -> usize {
+        let rows = rows.max(1);
+        let so = crate::view::input_scrolloff(rows);
+        let mut top = self.input_top;
+        if crow < top + so {
+            top = crow.saturating_sub(so);
+        }
+        if crow + so >= top + rows {
+            top = crow + so + 1 - rows;
+        }
+        top = top.min(total.saturating_sub(rows));
+        self.input_top = top;
+        self.input_rows = rows;
+        self.input_total = total;
+        top
     }
 
     /// 터미널 붙여넣기: 입력창에 (normal이면 커서 뒤에, 실행 취소 한 번)
@@ -270,6 +297,26 @@ impl UiState {
                 }
             }
             Cmd::VisualSwap => self.input.visual_swap(),
+            // 반 화면: 보이는 곳을 옮기고 커서도 같은 줄 수만큼 (vim Ctrl+d·Ctrl+u). 커서가 scrolloff 밖이면 안쪽으로 맞춘다.
+            // 줄은 글 줄로 센다 (긴 줄이 감겨 있으면 화면 줄과 조금 다르다. 그리기가 다시 맞춘다)
+            Cmd::HalfPageDown | Cmd::HalfPageUp => {
+                let (rows, total) = (self.input_rows.max(1), self.input_total);
+                let half = (rows / 2).max(1);
+                let so = crate::view::input_scrolloff(rows);
+                let line = crate::edit::line_of(self.input.text(), self.input.cursor());
+                let target = if c == Cmd::HalfPageDown {
+                    self.input_top = (self.input_top + half).min(total.saturating_sub(rows));
+                    (line + half).max(if self.input_top > 0 { self.input_top + so } else { 0 })
+                } else {
+                    self.input_top = self.input_top.saturating_sub(half);
+                    let t = line.saturating_sub(half);
+                    if self.input_top + rows < total { t.min(self.input_top + rows - 1 - so) } else { t }
+                };
+                let m = if target > line { Motion::Down } else { Motion::Up };
+                if target != line {
+                    self.input.motion(m, Some(target.abs_diff(line)), self.vi_normal);
+                }
+            }
         }
         None
     }

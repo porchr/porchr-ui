@@ -49,7 +49,6 @@ impl TextInput {
         *self = TextInput::default();
     }
 
-    #[cfg(test)]
     pub fn cursor(&self) -> usize {
         self.cursor
     }

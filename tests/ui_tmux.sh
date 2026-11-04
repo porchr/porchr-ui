@@ -604,7 +604,11 @@ text "\$p"; wait_for "│ bazfoo bar" || fail "\$ p: 지운 글을 줄 끝 뒤�
 text "ㅕ"; wait_for "│ baz " || fail "한글 상태의 ㅕ도 u (실행 취소)"
 keys C-k; text "dd"; keys C-j; sleep 0.2
 has "│ baz " || fail "대화 창의 dd는 입력창을 건드리지 않는다"
-pass "입력창 vim 편집: 0 w dw u, d·d2 showcmd, Esc 그만두기, ciw, yy p, dd, v e d, \$ p, ㅕ, 대화 창에서는 먹지 않음"
+screen | grep -A1 "^└" | tail -1 | grep -q "^porchr · " || fail "머리줄은 입력창 바로 아래 (ADR-0019)"
+text "A"; keys M-Enter; keys M-Enter; text "둘째 문단"; keys Escape
+text "gg}"; text "dd"; wait_for "│ baz *│" || fail "} 다음 빈 줄로 가서 dd"
+has "│둘째 문단" || fail "빈 줄 하나만 지운다"
+pass "입력창 vim 편집: 0 w dw u, d·d2 showcmd, Esc 그만두기, ciw, yy p, dd, v e d, \$ p, ㅕ, 대화 창에서는 먹지 않음, 머리줄은 입력창 아래, } dd"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 
 echo "PASS"

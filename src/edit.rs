@@ -26,6 +26,9 @@ pub enum Motion {
     LineEnd,
     FirstLine,
     LastLine,
+    /// `{` `}`: 앞·다음 빈 줄 (문단 경계)
+    ParagraphPrev,
+    ParagraphNext,
 }
 
 /// 연산자와 쓸 때 범위를 어떻게 잡나 (`:h exclusive`, `:h linewise`)
@@ -56,6 +59,8 @@ impl Motion {
         Motion::LineEnd,
         Motion::FirstLine,
         Motion::LastLine,
+        Motion::ParagraphPrev,
+        Motion::ParagraphNext,
     ];
 
     pub fn kind(self) -> Kind {
@@ -88,6 +93,8 @@ impl Motion {
             Motion::LineEnd => "motion.line_end",
             Motion::FirstLine => "motion.first_line",
             Motion::LastLine => "motion.last_line",
+            Motion::ParagraphPrev => "motion.paragraph_prev",
+            Motion::ParagraphNext => "motion.paragraph_next",
         }
     }
 
@@ -108,6 +115,8 @@ impl Motion {
             Motion::LineEnd => "줄 끝",
             Motion::FirstLine => "첫 줄 (숫자면 그 줄)",
             Motion::LastLine => "끝 줄 (숫자면 그 줄)",
+            Motion::ParagraphPrev => "앞 빈 줄 (문단)",
+            Motion::ParagraphNext => "다음 빈 줄 (문단)",
         }
     }
 }
@@ -191,6 +200,9 @@ pub enum Cmd {
     Redo,
     /// visual에서 `o`: 고른 범위의 다른 끝으로
     VisualSwap,
+    /// `Ctrl+d` `Ctrl+u`: 반 화면 아래·위 (보이는 곳과 커서를 같이)
+    HalfPageDown,
+    HalfPageUp,
 }
 
 impl Cmd {
@@ -210,6 +222,8 @@ impl Cmd {
         Cmd::Undo,
         Cmd::Redo,
         Cmd::VisualSwap,
+        Cmd::HalfPageDown,
+        Cmd::HalfPageUp,
     ];
 
     pub fn name(self) -> &'static str {
@@ -229,6 +243,8 @@ impl Cmd {
             Cmd::Undo => "edit.undo",
             Cmd::Redo => "edit.redo",
             Cmd::VisualSwap => "visual.swap",
+            Cmd::HalfPageDown => "scroll.half_down",
+            Cmd::HalfPageUp => "scroll.half_up",
         }
     }
 
@@ -249,6 +265,8 @@ impl Cmd {
             Cmd::Undo => "실행 취소",
             Cmd::Redo => "다시 하기",
             Cmd::VisualSwap => "고른 범위의 다른 끝으로",
+            Cmd::HalfPageDown => "반 화면 아래",
+            Cmd::HalfPageUp => "반 화면 위",
         }
     }
 }
@@ -388,6 +406,45 @@ fn class_at(t: &str, p: usize, big: bool) -> u8 {
 /// 빈 줄의 자리인가 (p가 '\n'이고 그 줄에 다른 글자가 없다)
 fn empty_line_at(t: &str, p: usize) -> bool {
     char_at(t, p) == Some('\n') && line_start(t, p) == p
+}
+
+/// 빈 줄인가 (공백만 있는 줄은 빈 줄이 아니다: vim 문단과 같다)
+fn line_empty(t: &str, l: usize) -> bool {
+    let ls = nth_line_start(t, l);
+    line_end(t, ls) == ls
+}
+
+/// `}`: 다음 빈 줄의 처음 (지금 빈 줄 위면 그 빈 줄들을 지나서). 없으면 글 끝
+fn paragraph_next(t: &str, p: usize) -> usize {
+    let last = line_count(t) - 1;
+    let mut l = line_of(t, p);
+    while l <= last && line_empty(t, l) {
+        l += 1;
+    }
+    while l <= last && !line_empty(t, l) {
+        l += 1;
+    }
+    if l > last {
+        t.len()
+    } else {
+        nth_line_start(t, l)
+    }
+}
+
+/// `{`: 앞 빈 줄의 처음. 없으면 글 처음
+fn paragraph_prev(t: &str, p: usize) -> usize {
+    let mut l = line_of(t, p) as isize;
+    while l >= 0 && line_empty(t, l as usize) {
+        l -= 1;
+    }
+    while l >= 0 && !line_empty(t, l as usize) {
+        l -= 1;
+    }
+    if l < 0 {
+        0
+    } else {
+        nth_line_start(t, l as usize)
+    }
 }
 
 /// `w`: 다음 단어의 처음. 빈 줄에서도 멈춘다. 다음 단어가 없으면 글 끝
@@ -549,6 +606,8 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize) -
                 ls
             }
         }
+        Motion::ParagraphNext => repeat(&|q| paragraph_next(t, q)),
+        Motion::ParagraphPrev => repeat(&|q| paragraph_prev(t, q)),
         Motion::FirstLine => to_line(count.map(|c| c.max(1) - 1).unwrap_or(0).min(last)),
         Motion::LastLine => to_line(count.map(|c| c.max(1) - 1).unwrap_or(last).min(last)),
     };
@@ -731,6 +790,21 @@ mod tests {
         assert_eq!(mv("  fo|o", Motion::LineStart, None), "|  foo");
         assert_eq!(mv("|foo\nbar", Motion::LineEnd, None), "fo|o\nbar");
         assert_eq!(mv("|foo\nbar", Motion::LineEnd, Some(2)), "foo\nba|r");
+    }
+
+    #[test]
+    fn paragraphs() {
+        let t = "a\nb\n\n\nc\n  \nd";
+        let at_ = |p: usize| show(t, p);
+        let next = |p| motion(t, p, Motion::ParagraphNext, None, 0).unwrap();
+        let prev = |p| motion(t, p, Motion::ParagraphPrev, None, 0).unwrap();
+        assert_eq!(at_(next(0)), "a\nb\n|\n\nc\n  \nd", "}} 다음 빈 줄");
+        assert_eq!(at_(next(4)), "a\nb\n\n\nc\n  \nd|", "빈 줄들을 지나 다음 문단, 공백만 있는 줄은 빈 줄이 아니다 → 글 끝");
+        assert_eq!(at_(prev(t.len())), "a\nb\n\n|\nc\n  \nd");
+        assert_eq!(at_(prev(2)), "|a\nb\n\n\nc\n  \nd", "앞 빈 줄이 없으면 글 처음");
+        assert_eq!(motion(t, 0, Motion::ParagraphNext, Some(2), 0).map(at_), Some("a\nb\n\n\nc\n  \nd|".into()));
+        let (t2, p) = at("|a\nb\n\nc");
+        assert_eq!(op_range(&t2, p, Motion::ParagraphNext, None, Operator::Delete, 0).map(|(s, e, l)| (t2[s..e].to_string(), l)), Some(("a\nb".into(), true)), "줄 처음에서 d}}는 줄 단위");
     }
 
     #[test]

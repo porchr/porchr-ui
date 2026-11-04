@@ -15,13 +15,22 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block as Panel, Clear, Padding, Paragraph};
 use ratatui::Frame;
 
-const INPUT_MAX_LINES: usize = 6;
+/// 입력창과 그 아래 머리줄을 합친 높이는 화면 세로의 이만큼(%)까지 (사용자 요청 2026-11-04, ADR-0019)
+const INPUT_AREA_MAX_PERCENT: usize = 50;
+/// 입력창이 스크롤될 때 커서 위·아래에 늘 남기는 줄 수 (vim `scrolloff`, 사용자 요청 2026-11-04)
+const INPUT_SCROLLOFF: usize = 4;
 /// 세션 트리를 옆에 붙일 수 있는 가장 좁은 화면 폭. 더 좁으면 트리는 왼쪽에 떠 있는 창으로 뜬다 (ADR-0017)
 pub const SIDE_MIN_WIDTH: u16 = 100;
 /// 펼친 도구 블록에서 보여 줄 결과·diff 줄 수
 const EXPANDED_MAX_LINES: usize = 30;
 
-/// 화면: [세션 트리 | 머리줄 / 대화(+맨 아래 에이전트 줄) / 답 창 / 입력창 / 바닥 안내 줄]. 아래 상태줄은 없다 (ADR-0017)
+/// 입력창의 scrolloff: 보이는 줄이 적으면 줄인다 (커서가 가운데보다 안쪽에 묶이지 않게)
+pub fn input_scrolloff(rows: usize) -> usize {
+    INPUT_SCROLLOFF.min(rows.saturating_sub(1) / 2)
+}
+
+/// 화면: [세션 트리 | 대화(+맨 아래 에이전트 줄) / 답 창 / 입력창 / 머리줄 / 바닥 안내 줄].
+/// 머리줄은 입력창 아래에 둔다 (ADR-0019). 입력창 + 머리줄은 화면 세로의 50%까지 자란다. 플러그인 상태줄은 없다 (ADR-0017)
 pub fn draw(f: &mut Frame, s: &mut UiState) {
     let full = f.area();
     s.screen_width = full.width;
@@ -35,17 +44,21 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     let inner_w = area.width.saturating_sub(2) as usize;
     let show_input = s.input_visible();
     let (input_lines, (crow, ccol)) = s.input.layout_marked(inner_w.max(2));
-    let input_h = if show_input { input_lines.len().clamp(1, INPUT_MAX_LINES) as u16 + 2 } else { 0 };
+    // 입력창 줄 수: 머리줄 1줄과 테두리 2줄을 빼고 화면의 50%까지
+    let input_rows_max = (full.height as usize * INPUT_AREA_MAX_PERCENT / 100).saturating_sub(3).max(1);
+    let input_rows = input_lines.len().clamp(1, input_rows_max);
+    let input_h = if show_input { input_rows as u16 + 2 } else { 0 };
+    let input_top = s.input_scroll(crow, input_rows, input_lines.len());
     let footer_h = if s.footer { 1 } else { 0 };
     // 답 창: 내용만큼, 화면의 60%까지 (대화 창이 3줄은 남게)
     let ask = ask_view(s, area.width.saturating_sub(4) as usize);
     let ask_max = ((area.height as usize * 6) / 10).max(8).min((area.height as usize).saturating_sub(input_h as usize + footer_h as usize + 4));
     let ask_h = ask.as_ref().map(|v| (v.body.len() + v.rest.len() + 2).min(ask_max)).unwrap_or(0) as u16;
-    let [header, body, perm, input, footer] = Layout::vertical([
-        Constraint::Length(1),
+    let [body, perm, input, header, footer] = Layout::vertical([
         Constraint::Min(3),
         Constraint::Length(ask_h),
         Constraint::Length(input_h),
+        Constraint::Length(1),
         Constraint::Length(footer_h),
     ])
     .areas(area);
@@ -64,7 +77,7 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
         draw_ask(f, perm, s, v);
     }
     if show_input {
-        draw_input(f, input, s, &input_lines, crow, ccol);
+        draw_input(f, input, s, &input_lines, (crow, ccol), input_top);
     }
     if s.footer {
         draw_footer(f, footer, s);
@@ -878,14 +891,13 @@ fn fit_hints(items: &[(u8, &str)], width: usize) -> String {
 }
 
 /// 입력창. 제목에 모드와 누르는 중인 키(vim showcmd: `d2`), visual로 고른 글은 뒤집어 칠한다
-fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::MarkedLine], crow: usize, ccol: usize) {
+fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::MarkedLine], (crow, ccol): (usize, usize), top: usize) {
     let focused = s.focus == Focus::Input;
     let border = if focused { Style::new().fg(Color::Cyan) } else { dim() };
     let mode = s.mode_label.as_ref().map(|m| format!(" · {m}")).unwrap_or_default();
     let showcmd = s.showcmd.as_ref().filter(|_| focused).map(|k| format!(" · {k}")).unwrap_or_default();
     let title = format!(" 입력{mode}{showcmd} ");
     let visible_h = (area.height.saturating_sub(2)) as usize;
-    let top = crow.saturating_sub(visible_h.saturating_sub(1));
     let shown: Vec<Line> = lines
         .iter()
         .skip(top)
@@ -1215,7 +1227,7 @@ mod tests {
         push(&mut s, EventBody::SessionState(SessionStatePatch { mcp_servers: Some(vec![srv("a", "pending"), srv("b", "connected")]), ..Default::default() }));
         s.compat = Some(CompatWarning { tag: "[프로토콜 다름: 코어 2 · UI 1]".into(), message: "올린다".into() });
         let scr = screen(&mut s, 140, 10);
-        let header = scr.lines().next().unwrap();
+        let header = scr.lines().find(|l| l.starts_with("porchr · ")).expect(&scr);
         assert!(header.contains("[프로토콜 다름: 코어 2 · UI 1]"), "{header}");
         assert!(!scr.contains("MCP 연결 중"), "턴이 끝난 뒤의 MCP 연결 중은 낡은 값이라 안 보인다\n{scr}");
         push(&mut s, EventBody::SessionState(SessionStatePatch::state(SessionState::Running)));
@@ -1272,7 +1284,7 @@ mod tests {
         s.handle(crate::keymap::Action::InputToggle);
         let scr = screen(&mut s, 100, 14);
         assert!(!scr.contains("┌ 입력"), "{scr}");
-        assert!(scr.lines().nth(12).unwrap().contains("NORMAL"), "idle이어도 모드는 대화 맨 아래 에이전트 줄에 (바닥 안내 줄 위)\n{scr}");
+        assert!(scr.lines().nth(11).unwrap().contains("NORMAL"), "idle이어도 모드는 대화 맨 아래 에이전트 줄에 (머리줄·바닥 안내 줄 위)\n{scr}");
     }
 
     #[test]
@@ -1409,11 +1421,64 @@ mod tests {
     }
 
     #[test]
+    fn input_area_grows_to_half_and_scrolls_with_scrolloff() {
+        let mut s = state_with("multiturn", false);
+        s.footer = false;
+        let text: String = (0..40).map(|i| format!("줄{i}")).collect::<Vec<_>>().join("\n");
+        s.input.insert_str(&text);
+        // 높이 30: 입력창 + 머리줄은 15줄까지 → 입력창 안 12줄 (테두리 2, 머리줄 1)
+        let scr = screen(&mut s, 100, 30);
+        let lines: Vec<&str> = scr.lines().collect();
+        assert!(lines[15].starts_with("┌ 입력"), "입력창 위 테두리는 화면 절반에서\n{scr}");
+        assert_eq!(s.input_rows, 12);
+        assert!(lines[28].starts_with("└") && lines[29].starts_with("porchr · "), "{scr}");
+        assert!(lines[27].contains("│줄39"), "커서(끝 줄)가 보인다\n{scr}");
+        // 위로 가면: 커서가 위 가장자리에서 4줄 안쪽에 닿을 때까지 보이는 곳은 그대로다
+        let top0 = s.input_top;
+        for _ in 0..7 {
+            s.input.up();
+        }
+        screen(&mut s, 100, 30);
+        assert_eq!(s.input_top, top0, "커서가 보이는 곳 가운데에 있으면 움직이지 않는다");
+        s.input.up();
+        screen(&mut s, 100, 30);
+        assert_eq!(s.input_top, top0 - 1, "위에서 4줄 안쪽을 넘으면 한 줄씩 따라 올라간다");
+        assert_eq!(31 - s.input_top, 4, "커서(줄31) 위에 4줄");
+        // 아래로 갈 때도 같다
+        for _ in 0..3 {
+            s.input.down();
+        }
+        screen(&mut s, 100, 30);
+        assert_eq!(s.input_top, top0 - 1, "아래로 갈 때도 가운데에서는 움직이지 않는다");
+        // Ctrl+d·Ctrl+u: 반 화면(6줄)씩 보이는 곳과 커서를 같이
+        s.input.clear();
+        s.input.insert_str(&text);
+        for _ in 0..39 {
+            s.input.up();
+        }
+        screen(&mut s, 100, 30);
+        assert_eq!(s.input_top, 0);
+        s.vi_normal = true;
+        s.handle(crate::keymap::Action::Edit(crate::edit::Cmd::HalfPageDown));
+        screen(&mut s, 100, 30);
+        let at = |s: &UiState| (s.input_top, crate::edit::line_of(s.input.text(), s.input.cursor()));
+        assert_eq!(at(&s), (6, 10), "보이는 곳은 6줄 내려가고, 커서는 위 가장자리 4줄 안쪽으로");
+        s.handle(crate::keymap::Action::Edit(crate::edit::Cmd::HalfPageUp));
+        screen(&mut s, 100, 30);
+        assert_eq!(at(&s), (0, 4), "Ctrl+u는 거꾸로 (vim과 같다)");
+        for _ in 0..6 {
+            s.handle(crate::keymap::Action::Edit(crate::edit::Cmd::HalfPageDown));
+            screen(&mut s, 100, 30);
+        }
+        assert_eq!(at(&s), (28, 39), "끝에서는 더 내려가지 않고 커서만 끝 줄로");
+    }
+
+    #[test]
     fn header_shows_title() {
         let mut s = state_with("multiturn", false);
         with_sessions(&mut s);
         let scr = screen(&mut s, 160, 10);
-        let header = scr.lines().next().unwrap();
+        let header = scr.lines().find(|l| l.starts_with("porchr · ")).expect(&scr);
         assert!(header.contains("9da9b80e 지금 세션 이름"), "{header}");
     }
 
@@ -1447,7 +1512,8 @@ mod tests {
         let lines: Vec<&str> = scr.lines().collect();
         assert!(lines[0].starts_with("┌ 세션 3개"), "트리는 왼쪽, 화면 맨 위부터\n{scr}");
         assert!(lines[19].starts_with("└"), "화면 맨 아래까지\n{scr}");
-        assert!(lines[0].contains("porchr · 9da9b80e"), "머리줄은 오른쪽 칸 안\n{scr}");
+        assert!(lines[18].contains("porchr · 9da9b80e"), "머리줄은 오른쪽 칸 안, 입력창 아래 (바닥 안내 줄 위)\n{scr}");
+        assert!(lines[17].contains("└"), "머리줄 바로 위는 입력창 아래 테두리\n{scr}");
         assert!(lines[1].starts_with("│  ▾ /w (3)"), "폴더 줄\n{scr}");
         assert!(lines[2].starts_with("│    ▶  세션 cccccccc-3"), "폴더 안은 최근에 만든 것이 위\n{scr}");
         assert!(lines[3].starts_with("│    ?1 다른 일"), "답 대기 표시\n{scr}");
@@ -1546,7 +1612,8 @@ mod tests {
         s.footer = false;
         let scr = screen(&mut s, 100, 20);
         assert!(!scr.contains("Enter 보내기"), "바닥 줄을 끄면 안 보인다\n{scr}");
-        assert!(scr.lines().nth(19).unwrap().starts_with('└'), "그 줄만큼 입력창이 내려온다\n{scr}");
+        assert!(scr.lines().nth(18).unwrap().starts_with('└'), "그 줄만큼 입력창이 내려온다\n{scr}");
+        assert!(scr.lines().nth(19).unwrap().starts_with("porchr · "), "머리줄은 입력창 아래, 맨 아래 줄 (ADR-0019)\n{scr}");
     }
 
     #[test]
