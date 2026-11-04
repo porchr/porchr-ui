@@ -9,7 +9,8 @@ use porchr_client::mux::MuxClient;
 use porchr_client::paths::Paths;
 use porchr_client::Compat;
 use porchr_proto::rpc::{
-    method, notify, BoardAddParams, BoardChanged, BoardItemResult, BoardRemoveParams, BoardResult, BoardUpdateParams, CreateParams,
+    method, notify, BoardAddParams, BoardChanged, BoardItemResult, BoardRemoveParams, BoardResult, BoardSectionAddParams,
+    BoardSectionRemoveParams, BoardSectionResult, BoardSectionUpdateParams, BoardUpdateParams, CreateParams,
     CreateResult, DeleteResult, ElicitationRespondParams, Notification, PermissionRespondParams, PromptParams, SessionRef,
     SessionRemoved, SubscribeParams, SubscribeResult,
 };
@@ -369,6 +370,33 @@ impl App {
                 let params = BoardRemoveParams { session_id: sid, id, by: Some(CLIENT_NAME.into()) };
                 if let Err(e) = self.client.call(method::BOARD_REMOVE, params).await {
                     self.state.notify(format!("보드에서 지우지 못했다: {e:#}"));
+                }
+            }
+            Effect::BoardSectionAdd { name, desc } => {
+                let params = BoardSectionAddParams { session_id: sid, name, desc, by: Some(CLIENT_NAME.into()) };
+                match self.client.call_as::<_, BoardSectionResult>(method::BOARD_SECTION_ADD, params).await {
+                    Ok(r) => {
+                        self.state.board_pane.reveal_section(r.section.kind.clone());
+                        self.state.notify(format!("칸 {}을(를) 더했다 (이 세션만. 모든 세션은 설정 파일 [board] sections)", r.section.title));
+                    }
+                    Err(e) => self.state.notify(format!("칸을 더하지 못했다: {e:#}")),
+                }
+            }
+            Effect::BoardSectionUpdate { name, new_name, desc } => {
+                let params = BoardSectionUpdateParams { session_id: sid, name, new_name, desc, by: Some(CLIENT_NAME.into()) };
+                match self.client.call_as::<_, BoardSectionResult>(method::BOARD_SECTION_UPDATE, params).await {
+                    Ok(r) => self.state.board_pane.reveal_section(r.section.kind.clone()),
+                    Err(e) => self.state.notify(format!("칸을 고치지 못했다: {e:#}")),
+                }
+            }
+            Effect::BoardSectionRemove(name) => {
+                let params = BoardSectionRemoveParams { session_id: sid, name, by: Some(CLIENT_NAME.into()) };
+                match self.client.call_as::<_, BoardSectionResult>(method::BOARD_SECTION_REMOVE, params).await {
+                    Ok(r) => match r.moved.unwrap_or(0) {
+                        0 => self.state.notify(format!("칸 {}을(를) 지웠다", r.section.title)),
+                        n => self.state.notify(format!("칸 {}을(를) 지웠다 (항목 {n}개는 메모로)", r.section.title)),
+                    },
+                    Err(e) => self.state.notify(format!("칸을 지우지 못했다: {e:#}")),
                 }
             }
             Effect::Quit | Effect::Reconnect | Effect::OpenEditor | Effect::TmuxPane(_) | Effect::Copy(_) => unreachable!(),

@@ -177,14 +177,17 @@ fn draw_board(f: &mut Frame, area: Rect, s: &mut UiState) {
                 _ => format!(" {}", row.count),
             };
             let style = if row.count > 0 { hl(Hl::BoardSection) } else { dim() };
-            out.push((Line::from(vec![mark, Span::styled(arrow, dim()), Span::styled(row.kind.title(), strong(style)), Span::styled(count, dim())]), ri));
+            let title = row.section.as_ref().map(|s| s.title.clone()).unwrap_or_else(|| row.kind.title().to_string());
+            let room = w.saturating_sub(3 + str_width(&count)).max(4);
+            out.push((Line::from(vec![mark, Span::styled(arrow, dim()), Span::styled(truncate(&title, room), strong(style)), Span::styled(count, dim())]), ri));
             continue;
         };
-        let (icon, icon_hl) = match (item.done, row.kind) {
+        let (icon, icon_hl) = match (item.done, &row.kind) {
             (true, _) => (Icon::BoardDone, Hl::BoardDone),
             (_, BoardKind::Decision) => (Icon::BoardDecision, Hl::BoardDecision),
             (_, BoardKind::Question) => (Icon::BoardQuestion, Hl::BoardQuestion),
             (_, BoardKind::Todo) => (Icon::BoardTodo, Hl::BoardTodo),
+            (_, BoardKind::Custom(_)) => (Icon::BoardCustom, Hl::BoardCustom),
             _ => (Icon::BoardNote, Hl::BoardNote),
         };
         let text_style = strong(if item.done { hl(Hl::BoardDone) } else { Style::new() });
@@ -264,8 +267,14 @@ fn draw_board_edit(f: &mut Frame, area: Rect, s: &UiState) {
     let title = match &e.target {
         crate::board::EditTarget::Add { .. } => format!(" 보드 + {} ", e.kind.title()),
         crate::board::EditTarget::Edit { id, .. } => format!(" 보드 {id} 고치기 · {} ", e.kind.title()),
+        crate::board::EditTarget::SectionAdd => " 칸 더하기 (이 세션) ".to_string(),
+        crate::board::EditTarget::SectionEdit { name, .. } => format!(" 칸 {name} 고치기 "),
     };
-    let hint = truncate(" Enter 저장 · Tab 칸 · Alt+Enter 자세히 · Esc 그만 ", w.saturating_sub(2) as usize);
+    let hint = match e.target.is_section() {
+        true => " Enter 저장 · Alt+Enter 설명 · Esc 그만 ",
+        false => " Enter 저장 · Tab 칸 · Alt+Enter 자세히 · Esc 그만 ",
+    };
+    let hint = truncate(hint, w.saturating_sub(2) as usize);
     let text: Vec<Line> = lines
         .into_iter()
         .enumerate()
@@ -2545,6 +2554,7 @@ mod tests {
                 item("b3", BoardKind::Todo, "문서 읽기", true, Some(s.transcript.seqs[0])),
                 item("b4", BoardKind::Note, "손으로 더한 메모", false, None),
             ],
+            ..Default::default()
         });
         s.handle(Action::BoardToggle);
         let scr = screen(&mut s, 140, 24);
@@ -2625,7 +2635,7 @@ mod tests {
         use crate::keymap::Action;
         use porchr_proto::{Board, BoardKind};
         let mut s = state_with("multiturn", false);
-        s.set_board(Board { items: vec![item("b1", BoardKind::Decision, "암호는 바나나", false, Some(s.transcript.seqs[0]))] });
+        s.set_board(Board { items: vec![item("b1", BoardKind::Decision, "암호는 바나나", false, Some(s.transcript.seqs[0]))], ..Default::default() });
         // 낮은 화면: 대화가 넘쳐서 맨 아래(둘째 턴)만 보인다
         let first = "› 암호는 '바나나'야";
         assert!(!screen(&mut s, 140, 12).contains(first));

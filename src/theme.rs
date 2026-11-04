@@ -212,6 +212,8 @@ groups! {
     BoardQuestion = link(Hl::Attention);
     BoardTodo = link(Hl::Warn);
     BoardNote = link(Hl::Dim);
+    /// 사용자 칸의 항목 머리표 (ADR-0021)
+    BoardCustom = link(Hl::Info);
     /// 끝난 항목 (머리표와 글)
     BoardDone = link(Hl::Dim);
     /// 항목의 자세히, 오른쪽 턴 번호(#4)

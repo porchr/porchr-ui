@@ -59,6 +59,10 @@ pub enum Effect {
     BoardUpdate { id: String, kind: Option<porchr_proto::BoardKind>, text: Option<String>, detail: Option<String>, done: Option<bool> },
     /// `board.remove` (확인 창에서 예)
     BoardRemove(String),
+    /// 이 세션의 칸 (ADR-0021): `board.section_add`, `board.section_update`(준 것만, desc의 빈 글은 설명 지우기), `board.section_remove`
+    BoardSectionAdd { name: String, desc: Option<String> },
+    BoardSectionUpdate { name: String, new_name: Option<String>, desc: Option<String> },
+    BoardSectionRemove(String),
     Quit,
 }
 
@@ -1282,7 +1286,9 @@ impl UiState {
             | Action::BoardDelete
             | Action::BoardFold
             | Action::BoardHalfDown
-            | Action::BoardHalfUp => return self.board_action(a, count),
+            | Action::BoardHalfUp
+            | Action::BoardSectionAdd
+            | Action::BoardInfo => return self.board_action(a, count),
             Action::SessionDelete => self.confirm_delete(vec![self.session_id.clone()]),
             Action::SessionNextWaiting => match self.next_waiting() {
                 Some(id) => return Some(Effect::SwitchSession(id)),

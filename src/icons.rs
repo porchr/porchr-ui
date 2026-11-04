@@ -57,6 +57,8 @@ pub enum Icon {
     BoardTodo,
     BoardDone,
     BoardNote,
+    /// 사용자 칸의 항목 (ADR-0021)
+    BoardCustom,
 }
 
 impl Icon {
@@ -83,6 +85,7 @@ impl Icon {
             Icon::BoardTodo => "○",
             Icon::BoardDone => "✓",
             Icon::BoardNote => "·",
+            Icon::BoardCustom => "▪",
         }
     }
 
@@ -113,6 +116,7 @@ impl Icon {
             Icon::BoardTodo => "\u{f096}",      // nf-fa-square_o
             Icon::BoardDone => "\u{f046}",      // nf-fa-check_square_o
             Icon::BoardNote => "\u{f24a}",      // nf-fa-sticky_note_o
+            Icon::BoardCustom => "\u{f02b}",    // nf-fa-tag
         }
     }
 }
@@ -229,6 +233,7 @@ mod tests {
         Icon::BoardTodo,
         Icon::BoardDone,
         Icon::BoardNote,
+        Icon::BoardCustom,
     ];
 
     #[test]

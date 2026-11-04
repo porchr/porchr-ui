@@ -864,17 +864,33 @@ python3 -I -c 'import sys; p=sys.argv[1]; s=open(p).read().replace("## 할 일\n
 wait_for "○ 밖에서 더한 일" || fail "board.md를 직접 고치면 보드가 바뀐다 (board.changed)"
 has "▾ 할 일 0/1" || fail "할 일 칸 수"
 pass "맥락 보드: board.md를 직접 고치면 바로 보인다"
+# 사용자 칸 (ADR-0021): A로 이 세션에 칸 더하기(이름 + Alt+Enter 설명), 그 칸에 a, K 정보, 설정 파일 [board] sections는 코어를 다시 띄우지 않아도
+keys C-l; text "A"; wait_for "┌ 칸 더하기 (이 세션) " || fail "A로 칸 더하기 창"
+text "위험"; keys M-Enter; text "깨질 수 있는 것"; keys Enter
+wait_for "│❯▾ 위험 0" || fail "더한 칸이 보드에 (커서는 그 칸 제목)"
+grep -q "^## 위험$" "$BOARD_M" && grep -q "^<!-- 설명: 깨질 수 있는 것 -->$" "$BOARD_M" || fail "세션 칸은 board.md 제목과 설명 줄: $(cat "$BOARD_M")"
+text "a"; wait_for "┌ 보드 + 위험 " || fail "칸 제목에서 a는 그 칸에 더한다"
+text "소켓 경로 길이"; keys Enter; wait_for "▪ 소켓 경로 길이" || fail "사용자 칸 항목은 ▪"
+text "K"; wait_for "b[0-9]* · 위험 · 손으로 더한 항목" || fail "K 항목 정보"
+printf '[board]\nsections = [{ name = "요구사항", desc = "사용자가 요구한 기능" }]\n' > "$PORCHR_CONFIG"
+wait_for "▾ 요구사항 0" || fail "설정 파일 칸은 코어를 다시 띄우지 않아도 모든 세션 보드에"
+[ "$(line_of '▾ 요구사항')" -lt "$(line_of '▾ 위험')" ] || fail "설정 칸이 세션 칸보다 앞"
+rm -f "$PORCHR_CONFIG"
+wait_for_gone() { for _ in $(seq 1 100); do has "$1" || return 0; sleep 0.1; done; return 1; }
+wait_for_gone "▾ 요구사항" || fail "설정에서 빼면 빈 칸은 사라진다"
+keys C-h; sleep 0.2
+pass "맥락 보드 사용자 칸: A 칸 더하기(설명), 그 칸에 a(▪), K 정보, 설정 파일 칸은 바로 생기고 빼면 사라진다"
 # 좁은 화면(80칸): 오른쪽에 떠 있는 창, 나가면 닫힌다
 "${TM[@]}" resize-window -t ui -x 80 -y 30; sleep 0.3
 has "┌ 맥락 보드" && fail "좁으면 보드에 있지 않을 때는 보드가 숨는다"
-keys Space; text "mm"; wait_for "┌ 맥락 보드 4 " || fail "좁은 화면에서도 Space mm으로 (떠 있는) 보드"
+keys Space; text "mm"; wait_for "┌ 맥락 보드 5 " || fail "좁은 화면에서도 Space mm으로 (떠 있는) 보드"
 keys C-h; sleep 0.3
 has "┌ 맥락 보드" && fail "떠 있는 보드는 나가면 닫힌다"
 pass "맥락 보드: 좁은 화면(80칸)에서는 오른쪽에 떠 있는 창, 나가면 닫힌다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 # 내장 키맵 (플러그인 없이): Ctrl+P 열기, ↓ Enter 원래 메시지로
 ui "$SIDM" --no-plugins
-keys C-p; wait_for "┌ 맥락 보드 4 " || fail "내장 키맵 Ctrl+P로 보드"
+keys C-p; wait_for "┌ 맥락 보드 5 " || fail "내장 키맵 Ctrl+P로 보드"
 has "Enter 원래 메시지로" || fail "보드의 바닥 안내 줄"
 keys Down; keys Enter; wait_for "▌ ✓ 보드 + 결정: 로그는 JSON 줄로 한다" || fail "내장 키맵 ↓ Enter로 원래 메시지"
 pass "맥락 보드: 내장 키맵 Ctrl+P, ↓ Enter"

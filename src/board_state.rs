@@ -6,8 +6,13 @@ use crate::board::{one_line, BoardEdit, BoardOut, EditSubmit, BLOCK_TEXT_MAX, SE
 use crate::keymap::{Action, Focus};
 use crate::overlay::Confirm;
 use crate::state::{Effect, UiState};
-use porchr_proto::{Board, BoardKind};
+use porchr_proto::{Board, BoardKind, SectionSource};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+/// 보드의 칸 (더하기·고치기 창의 Tab이 돈다)
+fn kinds(board: &Board) -> Vec<BoardKind> {
+    crate::board::sections(board).into_iter().map(|s| s.kind).collect()
+}
 
 impl UiState {
     /// 코어가 보낸 보드 (`board.get`, `board.changed`). 커서는 항목을 따라간다
@@ -98,29 +103,73 @@ impl UiState {
             },
             Action::BoardAdd => {
                 let kind = pane.cursor_kind(&board);
-                self.board_edit = Some(BoardEdit::add(kind, "", None));
+                self.board_edit = Some(BoardEdit::add(kind, kinds(&board), "", None));
             }
-            Action::BoardEdit => match pane.cursor_item(&board) {
-                Some(i) => self.board_edit = Some(BoardEdit::edit(i)),
-                None => self.notify("칸 제목은 고치지 않는다 (항목에서)"),
+            Action::BoardSectionAdd => self.board_edit = Some(BoardEdit::section_add()),
+            Action::BoardEdit => match (pane.cursor_item(&board), pane.cursor_section(&board)) {
+                (Some(i), _) => self.board_edit = Some(BoardEdit::edit(i, kinds(&board))),
+                (None, Some(sec)) => match sec.source {
+                    SectionSource::Builtin => self.notify("기본 칸은 이름을 바꾸지 않는다"),
+                    SectionSource::Config => self.notify(format!("{}: 설정 파일의 칸이다 (설정 파일 [board] sections에서 고친다)", sec.title)),
+                    _ => self.board_edit = Some(BoardEdit::section_edit(&sec)),
+                },
+                (None, None) => {}
             },
             Action::BoardDone => match pane.cursor_item(&board) {
-                Some(i) if i.kind.has_checkbox() => {
+                // 사용자 칸은 끝 표시를 늘 쓸 수 있다 (ADR-0021)
+                Some(i) if i.kind.has_checkbox() || i.kind.is_custom() => {
                     return Some(Effect::BoardUpdate { id: i.id.clone(), kind: None, text: None, detail: None, done: Some(!i.done) });
                 }
-                Some(_) => self.notify("끝 표시는 할 일·정할 것에만 한다"),
+                Some(_) => self.notify("끝 표시는 할 일·정할 것·사용자 칸에만 한다"),
                 None => self.notify("칸 제목이다 (항목에서)"),
             },
-            Action::BoardDelete => match pane.cursor_item(&board) {
-                Some(i) => {
+            Action::BoardDelete => match (pane.cursor_item(&board), pane.cursor_section(&board)) {
+                (Some(i), _) => {
                     self.confirm = Some(Confirm {
                         title: " 보드 항목 지우기 ".into(),
                         lines: vec![format!("· {}: {}", i.kind.title(), i.text), String::new(), "board.md에서 지운다".into()],
                         yes: vec![Effect::BoardRemove(i.id.clone())],
                     });
                 }
-                None => self.notify("칸 제목은 지우지 않는다 (항목에서)"),
+                (None, Some(sec)) => match sec.source {
+                    SectionSource::Builtin => self.notify("기본 칸은 지우지 않는다"),
+                    SectionSource::Config => self.notify(format!("{}: 설정 파일의 칸이다 (설정 파일 [board] sections에서 뺀다)", sec.title)),
+                    _ => {
+                        let n = board.of_kind(&sec.kind).count();
+                        let what = if n > 0 { format!("항목 {n}개는 메모로 옮긴다") } else { "빈 칸이다".into() };
+                        self.confirm = Some(Confirm {
+                            title: " 보드 칸 지우기 ".into(),
+                            lines: vec![format!("· 칸: {}", sec.title), String::new(), what],
+                            yes: vec![Effect::BoardSectionRemove(sec.kind.name().to_string())],
+                        });
+                    }
+                },
+                (None, None) => {}
             },
+            Action::BoardInfo => {
+                let msg = match (pane.cursor_item(&board), pane.cursor_section(&board)) {
+                    (Some(i), _) => {
+                        let at = i.seq.map(|q| match self.transcript.item_at_seq(q).map(|b| self.transcript.turn_of(b)).filter(|n| *n > 0) {
+                            Some(t) => format!("원래 메시지 seq {q} (턴 {t})"),
+                            None => format!("원래 메시지 seq {q}"),
+                        });
+                        format!("{} · {}{}", i.id, i.kind.title(), at.map(|a| format!(" · {a}")).unwrap_or_else(|| " · 손으로 더한 항목".into()))
+                    }
+                    (None, Some(sec)) => {
+                        let from = match sec.source {
+                            SectionSource::Builtin => "기본 칸",
+                            SectionSource::Config => "설정 파일의 칸 (모든 세션)",
+                            _ => "이 세션의 칸",
+                        };
+                        match &sec.desc {
+                            Some(d) => format!("{}: {from} · {d}", sec.title),
+                            None => format!("{}: {from}", sec.title),
+                        }
+                    }
+                    (None, None) => return None,
+                };
+                self.notify(msg);
+            }
             _ => {}
         }
         None
@@ -167,7 +216,8 @@ impl UiState {
             }
         };
         let seq = self.transcript.seqs.get(item).copied();
-        self.board_edit = Some(BoardEdit::add(BoardKind::Note, &text, seq));
+        let kinds = self.board.as_ref().map(kinds).unwrap_or_else(|| BoardKind::ALL.to_vec());
+        self.board_edit = Some(BoardEdit::add(BoardKind::Note, kinds, &text, seq));
     }
 
     /// 더하기·고치기 창이 열려 있으면 먼저 받는 키 (모든 키)
@@ -189,6 +239,8 @@ impl UiState {
                         match s {
                             EditSubmit::Add { kind, text, detail, seq } => vec![Effect::BoardAdd { kind, text, detail, seq }],
                             EditSubmit::Update { id, kind, text, detail } => vec![Effect::BoardUpdate { id, kind, text, detail, done: None }],
+                            EditSubmit::SectionAdd { name, desc } => vec![Effect::BoardSectionAdd { name, desc }],
+                            EditSubmit::SectionUpdate { name, new_name, desc } => vec![Effect::BoardSectionUpdate { name, new_name, desc }],
                             EditSubmit::Nothing => vec![],
                         }
                     }
@@ -198,8 +250,8 @@ impl UiState {
                     }
                 });
             }
-            KeyCode::Tab => e.kind = crate::board::cycle_kind(e.kind, true),
-            KeyCode::BackTab => e.kind = crate::board::cycle_kind(e.kind, false),
+            KeyCode::Tab => e.cycle(true),
+            KeyCode::BackTab => e.cycle(false),
             KeyCode::Backspace if alt => input.delete_word_back(),
             KeyCode::Char('w') if ctrl => input.delete_word_back(),
             KeyCode::Char('u') if ctrl => input.delete_to_start(),
@@ -290,7 +342,7 @@ mod tests {
         let users: Vec<usize> = s.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, crate::model::Item::User { .. })).map(|(i, _)| i).collect();
         let second = users[1];
         let seq = s.transcript.seqs[second];
-        s.set_board(Board { items: vec![item("b1", BoardKind::Decision, "암호는 바나나", false, Some(seq)), item("b2", BoardKind::Todo, "손으로", false, None)] });
+        s.set_board(Board { items: vec![item("b1", BoardKind::Decision, "암호는 바나나", false, Some(seq)), item("b2", BoardKind::Todo, "손으로", false, None)], ..Default::default() });
         s.handle(Action::BoardToggle);
         s.handle(Action::BoardDown);
         s.handle(Action::BoardPreview);
@@ -307,7 +359,7 @@ mod tests {
     fn board_keys_make_effects_and_edit_box_takes_keys() {
         let mut s = state();
         s.screen_width = 140;
-        s.set_board(Board { items: vec![item("b1", BoardKind::Todo, "할 것", false, Some(3)), item("b2", BoardKind::Note, "메모", false, None)] });
+        s.set_board(Board { items: vec![item("b1", BoardKind::Todo, "할 것", false, Some(3)), item("b2", BoardKind::Note, "메모", false, None)], ..Default::default() });
         s.handle(Action::BoardDown);
         assert_eq!(s.board_pane.cursor_index(&s.board_pane.rows(s.board.as_ref().unwrap())), 0, "보드 밖에서는 보드 동작을 먹지 않는다");
         s.handle(Action::BoardToggle);
@@ -357,5 +409,49 @@ mod tests {
         assert_eq!(e.input.text(), "첫 줄 질문");
         assert_eq!(e.kind, BoardKind::Note, "칸은 메모부터");
         assert_eq!(e.target, crate::board::EditTarget::Add { seq: Some(seq) }, "원래 메시지는 그 블록의 첫 이벤트");
+    }
+
+    #[test]
+    fn user_section_keys() {
+        use porchr_proto::{BoardSection, SectionSource};
+        let mut s = state();
+        s.screen_width = 140;
+        let req = BoardKind::Custom("요구사항".into());
+        let risk = BoardKind::Custom("위험".into());
+        let mut sections: Vec<BoardSection> = BoardKind::ALL.into_iter().map(BoardSection::builtin).collect();
+        sections.push(BoardSection { kind: req.clone(), title: "요구사항".into(), desc: Some("요구한 것".into()), source: SectionSource::Config });
+        sections.push(BoardSection { kind: risk.clone(), title: "위험".into(), desc: None, source: SectionSource::Session });
+        s.set_board(Board { items: vec![item("b1", risk.clone(), "소켓 길이", false, None)], sections });
+        s.handle(Action::BoardToggle);
+        // A: 칸 더하기 창
+        s.handle(Action::BoardSectionAdd);
+        assert!(s.board_edit.as_ref().is_some_and(|e| e.target == crate::board::EditTarget::SectionAdd));
+        for c in "일정".chars() {
+            s.board_edit_key(&key(KeyCode::Char(c)));
+        }
+        assert_eq!(s.board_edit_key(&key(KeyCode::Enter)), Some(vec![Effect::BoardSectionAdd { name: "일정".into(), desc: None }]));
+        // 기본 칸 제목: r·d는 알리기만
+        s.handle(Action::BoardFirst);
+        assert_eq!((s.handle(Action::BoardEdit), s.board_edit.is_none()), (None, true));
+        s.handle(Action::BoardDelete);
+        assert!(s.confirm.is_none() && s.notice.as_ref().is_some_and(|(n, _)| n.contains("기본 칸")));
+        // 설정 칸 제목: 설정 파일에서 고친다. K는 출처와 설명
+        s.handle_n(Action::BoardDown, Some(4));
+        s.handle(Action::BoardEdit);
+        assert!(s.board_edit.is_none() && s.notice.as_ref().is_some_and(|(n, _)| n.contains("설정 파일")));
+        s.handle(Action::BoardInfo);
+        assert!(s.notice.as_ref().is_some_and(|(n, _)| n == "요구사항: 설정 파일의 칸 (모든 세션) · 요구한 것"), "{:?}", s.notice);
+        // 세션 칸 제목: r 고치기 창, d 확인 창(항목은 메모로)
+        s.handle(Action::BoardNextSection);
+        s.handle(Action::BoardEdit);
+        assert!(s.board_edit.as_ref().is_some_and(|e| matches!(&e.target, crate::board::EditTarget::SectionEdit { name, .. } if name == "위험")));
+        s.board_edit = None;
+        s.handle(Action::BoardDelete);
+        let c = s.confirm.take().expect("칸 지우기 확인 창");
+        assert!(c.lines.iter().any(|l| l == "항목 1개는 메모로 옮긴다"), "{:?}", c.lines);
+        assert_eq!(c.yes, vec![Effect::BoardSectionRemove("위험".into())]);
+        // 사용자 칸의 항목은 끝 표시를 쓸 수 있다
+        s.handle(Action::BoardDown);
+        assert_eq!(s.handle(Action::BoardDone), Some(Effect::BoardUpdate { id: "b1".into(), kind: None, text: None, detail: None, done: Some(true) }));
     }
 }

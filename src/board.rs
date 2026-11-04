@@ -1,5 +1,5 @@
 //! 맥락 보드 창 (P1 단계 5-2, ADR-0020, `context-board.md` 3장 Q4·8장). 오른쪽, 화면 위 끝부터 아래 끝까지 (폭 36칸).
-//! 칸 넷(결정·정할 것·할 일·메모)을 늘 보이고, 칸 안은 파일 순서에서 끝난 항목만 칸 맨 아래로 내린다.
+//! 칸(기본 넷 결정·정할 것·할 일·메모 + 사용자 칸, ADR-0021)을 늘 보이고, 칸 안은 파일 순서에서 끝난 항목만 칸 맨 아래로 내린다.
 //!
 //! **경계 (ADR-0016 1단계, tree.rs와 같다):** 받는 것은 보드(`&Board`)뿐이고, 내놓는 것은 동작의 결과([`BoardOut`])와
 //! 그릴 줄([`Row`])이다. 다른 UI 상태는 건드리지 않는다. 코어 호출·대화 창 옮기기는 board_state.rs가 한다.
@@ -9,7 +9,7 @@
 //! 더하기·고치기 창([`BoardEdit`]): 첫 줄이 글, 다음 줄부터가 자세히. Tab·Shift+Tab으로 칸을 바꾼다.
 
 use crate::input::TextInput;
-use porchr_proto::{Board, BoardItem, BoardKind};
+use porchr_proto::{Board, BoardItem, BoardKind, BoardSection, SectionSource};
 use std::collections::HashSet;
 
 /// 보드 폭 기본값 (`porchr.opt.board_width`)
@@ -34,6 +34,8 @@ pub struct Row<'a> {
     pub key: Key,
     pub kind: BoardKind,
     pub item: Option<&'a BoardItem>,
+    /// 칸 제목 줄이면 그 칸 (제목, 설명, 출처)
+    pub section: Option<BoardSection>,
     /// 칸 제목 줄: 항목 수, 끝난 수, 접혔나
     pub count: usize,
     pub done: usize,
@@ -49,9 +51,15 @@ pub enum BoardOut {
     Notify(String),
 }
 
-/// 이 칸에 드는 항목인가. 이 버전이 모르는 칸(더 새 코어)은 메모로 보인다
-fn in_section(i: &BoardItem, kind: BoardKind) -> bool {
-    i.kind == kind || (kind == BoardKind::Note && i.kind == BoardKind::Unknown)
+/// 보드의 칸들 (기본 넷 → 설정 칸 → 세션 칸, ADR-0021). 옛 코어면 기본 넷. 칸이 없는 항목이 있으면 그 칸을 뒤에 더한다
+pub fn sections(board: &Board) -> Vec<BoardSection> {
+    let mut secs = board.sections();
+    for it in &board.items {
+        if !secs.iter().any(|s| s.kind == it.kind) {
+            secs.push(BoardSection { title: it.kind.title().to_string(), kind: it.kind.clone(), desc: None, source: SectionSource::Session });
+        }
+    }
+    secs
 }
 
 #[derive(Debug, Clone)]
@@ -76,23 +84,25 @@ impl Default for BoardPane {
 }
 
 impl BoardPane {
-    /// 줄들: 칸 넷(늘 보인다) → 그 안의 항목 (안 끝난 것 먼저, 그다음 끝난 것. 각각 파일 순서). 접은 칸은 제목 줄만
+    /// 줄들: 칸(늘 보인다) → 그 안의 항목 (안 끝난 것 먼저, 그다음 끝난 것. 각각 파일 순서). 접은 칸은 제목 줄만
     pub fn rows<'a>(&self, board: &'a Board) -> Vec<Row<'a>> {
         let mut rows = vec![];
-        for kind in BoardKind::ALL {
-            let items: Vec<&BoardItem> = board.items.iter().filter(|i| in_section(i, kind)).collect();
+        for sec in sections(board) {
+            let kind = sec.kind.clone();
+            let items: Vec<&BoardItem> = board.items.iter().filter(|i| i.kind == kind).collect();
             let collapsed = self.collapsed.contains(&kind);
             rows.push(Row {
-                key: Key::Section(kind),
-                kind,
+                key: Key::Section(kind.clone()),
+                kind: kind.clone(),
                 item: None,
+                section: Some(sec),
                 count: items.len(),
                 done: items.iter().filter(|i| i.done).count(),
                 collapsed,
             });
             if !collapsed {
                 for i in items.iter().filter(|i| !i.done).chain(items.iter().filter(|i| i.done)) {
-                    rows.push(Row { key: Key::Item(i.id.clone()), kind, item: Some(i), count: 0, done: 0, collapsed: false });
+                    rows.push(Row { key: Key::Item(i.id.clone()), kind: kind.clone(), item: Some(i), section: None, count: 0, done: 0, collapsed: false });
                 }
             }
         }
@@ -124,14 +134,18 @@ impl BoardPane {
     /// 커서를 이 항목에 둔다 (더한 항목). 접힌 칸이면 편다
     pub fn reveal(&mut self, board: &Board, id: &str) {
         if let Some(i) = board.get(id) {
-            let kind = if i.kind == BoardKind::Unknown { BoardKind::Note } else { i.kind };
-            self.collapsed.remove(&kind);
+            self.collapsed.remove(&i.kind);
         }
         self.cursor = Some(Key::Item(id.to_string()));
         let rows = self.rows(board);
         if let Some(at) = rows.iter().position(|r| r.key == Key::Item(id.to_string())) {
             self.cursor_at = at;
         }
+    }
+
+    /// 커서를 이 칸 제목에 둔다 (더한 칸)
+    pub fn reveal_section(&mut self, kind: BoardKind) {
+        self.cursor = Some(Key::Section(kind));
     }
 
     /// 커서를 `d`만큼 옮긴다 (끝에서 멈춘다)
@@ -210,22 +224,29 @@ impl BoardPane {
         rows.get(self.cursor_index(&rows)).and_then(|r| r.item)
     }
 
+    /// 커서 줄이 칸 제목이면 그 칸
+    pub fn cursor_section(&self, board: &Board) -> Option<BoardSection> {
+        let rows = self.rows(board);
+        rows.get(self.cursor_index(&rows)).and_then(|r| r.section.clone())
+    }
+
     /// 커서가 있는 칸 (더하기가 쓸 칸)
     pub fn cursor_kind(&self, board: &Board) -> BoardKind {
         let rows = self.rows(board);
-        rows.get(self.cursor_index(&rows)).map(|r| r.kind).unwrap_or(BoardKind::Note)
+        rows.get(self.cursor_index(&rows)).map(|r| r.kind.clone()).unwrap_or(BoardKind::Note)
     }
 
     /// Enter: 항목이면 원래 메시지로, 칸 제목이면 접거나 편다
     pub fn open_row(&mut self, board: &Board) -> BoardOut {
         let rows = self.rows(board);
         let Some(row) = rows.get(self.cursor_index(&rows)) else { return BoardOut::None };
-        match (row.item, row.kind) {
-            (Some(i), _) => match i.seq {
+        match row.item {
+            Some(i) => match i.seq {
                 Some(seq) => BoardOut::Jump(seq),
                 None => BoardOut::Notify("이 항목은 원래 메시지가 없다 (손으로 더한 항목)".into()),
             },
-            (None, kind) => {
+            None => {
+                let kind = row.kind.clone();
                 self.toggle_section(kind);
                 BoardOut::None
             }
@@ -240,7 +261,7 @@ impl BoardPane {
 
     fn toggle_section(&mut self, kind: BoardKind) {
         if !self.collapsed.remove(&kind) {
-            self.collapsed.insert(kind);
+            self.collapsed.insert(kind.clone());
             if matches!(self.cursor, Some(Key::Item(_))) {
                 self.cursor = Some(Key::Section(kind));
             }
@@ -248,12 +269,14 @@ impl BoardPane {
     }
 }
 
-/// 다음·앞 칸 (더하기·고치기 창의 Tab·Shift+Tab)
-pub fn cycle_kind(k: BoardKind, forward: bool) -> BoardKind {
-    let all = BoardKind::ALL;
-    let i = all.iter().position(|x| *x == k).unwrap_or(all.len() - 1);
-    let n = all.len();
-    all[if forward { (i + 1) % n } else { (i + n - 1) % n }]
+/// 다음·앞 칸 (더하기·고치기 창의 Tab·Shift+Tab): 보드의 칸을 돈다 (사용자 칸까지)
+pub fn cycle_kind(kinds: &[BoardKind], k: &BoardKind, forward: bool) -> BoardKind {
+    if kinds.is_empty() {
+        return k.clone();
+    }
+    let n = kinds.len();
+    let i = kinds.iter().position(|x| x == k).unwrap_or(n - 1);
+    kinds[if forward { (i + 1) % n } else { (i + n - 1) % n }].clone()
 }
 
 /// 미리 채울 글: 줄바꿈과 겹친 빈칸을 빈칸 하나로, 앞뒤 빈칸을 빼고, `max`글자까지 (넘치면 …)
@@ -274,6 +297,17 @@ pub enum EditTarget {
     Add { seq: Option<u64> },
     /// 이 항목을 고친다 (처음 글·자세히·칸: 바뀐 것만 보낸다)
     Edit { id: String, text: String, detail: Option<String>, kind: BoardKind },
+    /// 이 세션에 칸을 더한다 (첫 줄 이름, 다음 줄 설명, ADR-0021)
+    SectionAdd,
+    /// 이 세션의 칸 이름·설명을 고친다
+    SectionEdit { name: String, desc: Option<String> },
+}
+
+impl EditTarget {
+    /// 칸을 다루는 창인가 (Tab으로 칸을 바꾸지 않는다)
+    pub fn is_section(&self) -> bool {
+        matches!(self, Self::SectionAdd | Self::SectionEdit { .. })
+    }
 }
 
 /// 더하기·고치기 창 (가운데 떠 있는 창). 열려 있으면 모든 키를 먼저 받는다
@@ -281,6 +315,8 @@ pub enum EditTarget {
 pub struct BoardEdit {
     pub target: EditTarget,
     pub kind: BoardKind,
+    /// Tab으로 도는 칸들 (창을 열 때의 보드 칸)
+    pub kinds: Vec<BoardKind>,
     pub input: TextInput,
 }
 
@@ -290,27 +326,53 @@ pub enum EditSubmit {
     Add { kind: BoardKind, text: String, detail: Option<String>, seq: Option<u64> },
     /// 바뀐 것만 Some. detail의 빈 글은 자세히 지우기
     Update { id: String, kind: Option<BoardKind>, text: Option<String>, detail: Option<String> },
+    SectionAdd { name: String, desc: Option<String> },
+    /// 바뀐 것만 Some. desc의 빈 글은 설명 지우기
+    SectionUpdate { name: String, new_name: Option<String>, desc: Option<String> },
     /// 바뀐 것이 없다 (창만 닫는다)
     Nothing,
 }
 
 impl BoardEdit {
-    pub fn add(kind: BoardKind, text: &str, seq: Option<u64>) -> Self {
+    pub fn add(kind: BoardKind, kinds: Vec<BoardKind>, text: &str, seq: Option<u64>) -> Self {
         let mut input = TextInput::default();
         input.set_text(text);
-        Self { target: EditTarget::Add { seq }, kind, input }
+        Self { target: EditTarget::Add { seq }, kind, kinds, input }
     }
 
     /// 고치기: 첫 줄에 글, 자세히가 있으면 다음 줄부터
-    pub fn edit(item: &BoardItem) -> Self {
+    pub fn edit(item: &BoardItem, kinds: Vec<BoardKind>) -> Self {
         let mut input = TextInput::default();
         let body = match &item.detail {
             Some(d) => format!("{}\n{d}", item.text),
             None => item.text.clone(),
         };
         input.set_text(&body);
-        let kind = if item.kind == BoardKind::Unknown { BoardKind::Note } else { item.kind };
-        Self { target: EditTarget::Edit { id: item.id.clone(), text: item.text.clone(), detail: item.detail.clone(), kind }, kind, input }
+        let kind = item.kind.clone();
+        Self { target: EditTarget::Edit { id: item.id.clone(), text: item.text.clone(), detail: item.detail.clone(), kind: kind.clone() }, kind, kinds, input }
+    }
+
+    /// 칸 더하기: 첫 줄 이름, 다음 줄 설명
+    pub fn section_add() -> Self {
+        Self { target: EditTarget::SectionAdd, kind: BoardKind::Note, kinds: vec![], input: TextInput::default() }
+    }
+
+    /// 칸 고치기 (이 세션의 칸)
+    pub fn section_edit(sec: &BoardSection) -> Self {
+        let mut input = TextInput::default();
+        let body = match &sec.desc {
+            Some(d) => format!("{}\n{d}", sec.title),
+            None => sec.title.clone(),
+        };
+        input.set_text(&body);
+        Self { target: EditTarget::SectionEdit { name: sec.kind.name().to_string(), desc: sec.desc.clone() }, kind: sec.kind.clone(), kinds: vec![], input }
+    }
+
+    /// Tab·Shift+Tab: 칸 바꾸기 (항목 창만)
+    pub fn cycle(&mut self, forward: bool) {
+        if !self.target.is_section() {
+            self.kind = cycle_kind(&self.kinds, &self.kind, forward);
+        }
     }
 
     /// 글을 (한 줄 글, 자세히)로 나눈다. 글이 비면 None
@@ -331,18 +393,31 @@ impl BoardEdit {
             return Err(match self.target {
                 EditTarget::Add { .. } => "글이 비었다 (그만두려면 Esc)",
                 EditTarget::Edit { .. } => "글이 비었다 (지우려면 Esc 뒤에 d)",
+                EditTarget::SectionAdd | EditTarget::SectionEdit { .. } => "칸 이름이 비었다 (그만두려면 Esc)",
             });
         };
         Ok(match &self.target {
-            EditTarget::Add { seq } => EditSubmit::Add { kind: self.kind, text, detail, seq: *seq },
+            EditTarget::Add { seq } => EditSubmit::Add { kind: self.kind.clone(), text, detail, seq: *seq },
             EditTarget::Edit { id, text: old_text, detail: old_detail, kind: old_kind } => {
-                let kind = (self.kind != *old_kind).then_some(self.kind);
+                let kind = (self.kind != *old_kind).then(|| self.kind.clone());
                 let new_text = (text != *old_text).then_some(text);
                 let new_detail = (detail != *old_detail).then(|| detail.unwrap_or_default());
                 if kind.is_none() && new_text.is_none() && new_detail.is_none() {
                     EditSubmit::Nothing
                 } else {
                     EditSubmit::Update { id: id.clone(), kind, text: new_text, detail: new_detail }
+                }
+            }
+            // 설명은 한 줄 (여러 줄이면 이어 붙인다)
+            EditTarget::SectionAdd => EditSubmit::SectionAdd { name: text, desc: detail.map(|d| one_line(&d, usize::MAX)) },
+            EditTarget::SectionEdit { name, desc: old_desc } => {
+                let desc = detail.map(|d| one_line(&d, usize::MAX));
+                let new_name = (text != *name).then_some(text);
+                let new_desc = (desc != *old_desc).then(|| desc.unwrap_or_default());
+                if new_name.is_none() && new_desc.is_none() {
+                    EditSubmit::Nothing
+                } else {
+                    EditSubmit::SectionUpdate { name: name.clone(), new_name, desc: new_desc }
                 }
             }
         })
@@ -364,8 +439,9 @@ pub mod tests {
                 item("b2", BoardKind::Todo, "문서 읽기", true, Some(12)),
                 item("b3", BoardKind::Todo, "MCP 붙이기", false, Some(20)),
                 item("b4", BoardKind::Question, "보드를 프로젝트마다?", false, None),
-                item("b5", BoardKind::Unknown, "새 코어의 칸", false, None),
+                item("b5", BoardKind::Note, "메모 하나", false, None),
             ],
+            ..Default::default()
         }
     }
 
@@ -387,7 +463,7 @@ pub mod tests {
     fn rows_keep_four_sections_and_sink_done_items() {
         let b = board();
         let p = BoardPane::default();
-        assert_eq!(keys(&p, &b), vec!["[결정]", "b1", "[정할 것]", "b4", "[할 일]", "b3", "b2", "[메모]", "b5"], "끝난 할 일은 칸 맨 아래, 모르는 칸은 메모");
+        assert_eq!(keys(&p, &b), vec!["[결정]", "b1", "[정할 것]", "b4", "[할 일]", "b3", "b2", "[메모]", "b5"], "끝난 할 일은 칸 맨 아래 (옛 코어처럼 칸 목록이 없으면 기본 넷)");
         let rows = p.rows(&b);
         assert_eq!((rows[4].count, rows[4].done), (2, 1), "할 일 칸 제목: 2개 중 1개 끝");
         let empty = Board::default();
@@ -429,7 +505,7 @@ pub mod tests {
 
     #[test]
     fn half_page_moves_by_screen_lines() {
-        let b = Board { items: (1..=20).map(|n| item(&format!("b{n}"), BoardKind::Note, "메모", false, None)).collect() };
+        let b = Board { items: (1..=20).map(|n| item(&format!("b{n}"), BoardKind::Note, "메모", false, None)).collect(), ..Default::default() };
         let mut p = BoardPane::default();
         p.half_page(&b, true);
         assert_eq!(cursor(&p, &b), "b2", "그린 적이 없으면 다섯 줄 (빈 칸 제목 셋, 메모 제목, b1 다음)");
@@ -481,20 +557,20 @@ pub mod tests {
 
     #[test]
     fn edit_box_splits_text_and_detail_and_sends_only_changes() {
-        let mut e = BoardEdit::add(BoardKind::Note, "  첫 줄\n  자세히 1 \n\n 자세히 2", Some(7));
+        let mut e = BoardEdit::add(BoardKind::Note, BoardKind::ALL.to_vec(), "  첫 줄\n  자세히 1 \n\n 자세히 2", Some(7));
         assert_eq!(
             e.submit(),
             Ok(EditSubmit::Add { kind: BoardKind::Note, text: "첫 줄".into(), detail: Some("자세히 1\n자세히 2".into()), seq: Some(7) })
         );
-        e.kind = cycle_kind(e.kind, true);
+        e.cycle(true);
         assert_eq!(e.kind, BoardKind::Decision, "메모 다음은 (돌아서) 결정");
-        assert_eq!(cycle_kind(BoardKind::Decision, false), BoardKind::Note);
+        assert_eq!(cycle_kind(&BoardKind::ALL, &BoardKind::Decision, false), BoardKind::Note);
         e.input.set_text("\n자세히만");
         assert!(e.submit().is_err(), "글이 비면 낼 수 없다");
 
         let mut it = item("b3", BoardKind::Question, "CI를 붙일지", false, Some(5));
         it.detail = Some("GitHub Actions?".into());
-        let mut e = BoardEdit::edit(&it);
+        let mut e = BoardEdit::edit(&it, BoardKind::ALL.to_vec());
         assert_eq!(e.input.text(), "CI를 붙일지\nGitHub Actions?");
         assert_eq!(e.submit(), Ok(EditSubmit::Nothing), "그대로면 보내지 않는다");
         e.kind = BoardKind::Decision;
@@ -504,6 +580,40 @@ pub mod tests {
             Ok(EditSubmit::Update { id: "b3".into(), kind: Some(BoardKind::Decision), text: Some("CI는 GitHub Actions로".into()), detail: Some(String::new()) }),
             "자세히를 지우면 빈 글을 보낸다"
         );
+    }
+
+    #[test]
+    fn user_sections_rows_cycle_and_section_box() {
+        let req = BoardKind::Custom("요구사항".into());
+        let risk = BoardKind::Custom("위험".into());
+        let mut secs: Vec<BoardSection> = BoardKind::ALL.into_iter().map(BoardSection::builtin).collect();
+        secs.push(BoardSection { kind: req.clone(), title: "요구사항".into(), desc: Some("요구한 것".into()), source: SectionSource::Config });
+        secs.push(BoardSection { kind: risk.clone(), title: "위험".into(), desc: None, source: SectionSource::Session });
+        let b = Board {
+            items: vec![item("b1", req.clone(), "한글 입력", false, None), item("b2", BoardKind::Custom("고아".into()), "칸 없는 항목", false, None)],
+            sections: secs,
+        };
+        let mut p = BoardPane::default();
+        assert_eq!(keys(&p, &b), vec!["[결정]", "[정할 것]", "[할 일]", "[메모]", "[요구사항]", "b1", "[위험]", "[고아]", "b2"], "기본 넷 → 설정 칸 → 세션 칸, 칸이 없는 항목도 잃지 않는다");
+        p.goto(&b, 6);
+        assert_eq!(p.cursor_section(&b).map(|s| s.source), Some(SectionSource::Session));
+        assert_eq!(p.cursor_kind(&b), risk, "a는 커서 칸(사용자 칸)에 더한다");
+        // Tab은 사용자 칸까지 돈다
+        let kinds: Vec<BoardKind> = sections(&b).into_iter().map(|s| s.kind).collect();
+        let mut e = BoardEdit::add(BoardKind::Note, kinds, "", None);
+        e.cycle(true);
+        assert_eq!(e.kind, req);
+        // 칸 더하기 창: 첫 줄 이름, 다음 줄 설명 (Tab은 칸을 바꾸지 않는다)
+        let mut e = BoardEdit::section_add();
+        e.input.set_text("일정\n언제까지 할지\n둘째 줄");
+        e.cycle(true);
+        assert_eq!(e.submit(), Ok(EditSubmit::SectionAdd { name: "일정".into(), desc: Some("언제까지 할지 둘째 줄".into()) }));
+        // 칸 고치기 창: 바뀐 것만
+        let sec = sections(&b)[5].clone();
+        let mut e = BoardEdit::section_edit(&sec);
+        assert_eq!((e.input.text(), e.submit()), ("위험", Ok(EditSubmit::Nothing)));
+        e.input.set_text("리스크\n깨질 수 있는 것");
+        assert_eq!(e.submit(), Ok(EditSubmit::SectionUpdate { name: "위험".into(), new_name: Some("리스크".into()), desc: Some("깨질 수 있는 것".into()) }));
     }
 
     #[test]

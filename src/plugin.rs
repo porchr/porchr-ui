@@ -113,13 +113,17 @@
 //!     `board.preview`(대화 창만 그 블록으로 옮기고 보드에 남는다. 입력창으로 가도 남고, 대화 창에 들어가면 그 블록으로),
 //!     `board.add`(커서 칸에), `board.edit`, `board.done`(할 일·정할 것), `board.delete`(확인 창), `board.fold`(커서 칸 접기·펴기),
 //!     `board.half_down`·`board.half_up`(반 화면: 보이는 곳과 커서를 같이)
+//!   - **사용자 칸 (ADR-0021):** 칸은 기본 넷 → 설정 칸(설정 파일 `[board] sections`, 모든 세션) → 세션 칸(board.md 제목, 이 세션만).
+//!     `board.section_add`(이 세션에 칸 더하기 창: 첫 줄 이름, 다음 줄 설명), 세션 칸 제목에서 `board.edit`(이름·설명)·`board.delete`
+//!     (칸 지우기, 항목은 메모로). 기본·설정 칸 제목에서는 알리기만. `board.info`(칸의 출처·설명, 항목의 id·원래 메시지).
+//!     사용자 칸의 항목은 `board.done`을 쓸 수 있다. 더하기·고치기 창의 Tab은 사용자 칸까지 돈다
 //!   - 대화 창은 맨 아래가 아닌 곳을 보이고 있었으면(보드의 Enter·`p` 뒤, 대화 창에서 위로 간 뒤) 입력창으로 가도 그 자리를 지킨다.
 //!     보내면(`prompt.submit`) 다시 맨 아래를 따라간다
 //!   - 더하기·고치기 창은 porchr-ui가 받는다 (키맵을 보지 않는다): 첫 줄이 글, Alt·Shift+Enter로 다음 줄부터 자세히, Tab·Shift+Tab 칸,
 //!     Enter 저장, Esc·Ctrl+C 그만. 창 이동 Ctrl+h는 보드에서 대화 쪽으로, 대화 쪽에서 Ctrl+l은 보드로 (보드의 위·아래·오른쪽은 tmux 패인)
 //!   - state 표: `focus`에 "board", `board_open`, `board_count`(못 읽었으면 nil). `porchr.board()`: 항목 목록
-//!     (읽기만, `{id, kind = "decision"|"question"|"todo"|"note", text, detail, done, seq}`)
-//!   - 이름표: `BoardSection` `BoardDecision` `BoardQuestion` `BoardTodo` `BoardNote` `BoardDone` `BoardDetail` `BoardTurn` `BoardCursor` `BoardTool`
+//!     (읽기만, `{id, kind = "decision"|"question"|"todo"|"note"|사용자 칸 이름, text, detail, done, seq}`)
+//!   - 이름표: `BoardSection` `BoardDecision` `BoardQuestion` `BoardTodo` `BoardNote` `BoardCustom` `BoardDone` `BoardDetail` `BoardTurn` `BoardCursor` `BoardTool`
 //!
 //! 플러그인이 묶지 않은 키는 내장 키맵으로 넘어간다 (`builtin_keys = false`면 입력창 글 편집 키만).
 //! 입력을 받지 않는 모드(normal)에서는 글자를 입력창에 넣지 않는다.
@@ -2225,7 +2229,7 @@ mod tests {
         st.screen_width = 140;
         h.start(&mut st);
         let users: Vec<usize> = st.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, crate::model::Item::User { .. })).map(|(i, _)| i).collect();
-        st.set_board(Board { items: vec![item("b1", BoardKind::Decision, "결정", false, Some(st.transcript.seqs[users[0]])), item("b2", BoardKind::Todo, "할 일", false, None)] });
+        st.set_board(Board { items: vec![item("b1", BoardKind::Decision, "결정", false, Some(st.transcript.seqs[users[0]])), item("b2", BoardKind::Todo, "할 일", false, None)], ..Default::default() });
         press(&mut h, &mut st, "<leader>mm");
         assert_eq!(st.focus, Focus::Board, "Space mm 열면 보드로");
         let rows = |st: &UiState| st.board_pane.cursor_index(&st.board_pane.rows(st.board.as_ref().unwrap()));
