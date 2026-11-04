@@ -180,6 +180,8 @@ pub struct UiState {
     pub compl_seen: (String, usize),
     /// 본문·보낸 글의 낱말 (세션 글이 바뀔 때만 다시 만든다)
     pub compl_index: Option<crate::complete::WordIndex>,
+    /// 흐린 낱말 (첫 후보의 남은 글자, Tab으로 받는다)
+    pub compl_ghost: Option<crate::complete::WordGhost>,
 }
 
 impl UiState {
@@ -243,6 +245,7 @@ impl UiState {
             completion_opts: Default::default(),
             compl_seen: Default::default(),
             compl_index: None,
+            compl_ghost: None,
         }
     }
 
@@ -745,8 +748,13 @@ impl UiState {
     }
 
     /// 내장 키맵으로 키 하나 (플러그인이 없을 때). 자동완성 메뉴가 열려 있으면 ↑↓·Enter·Esc는 메뉴 것
-    /// (Enter는 고른 줄이 있을 때만. 없으면 보내기)
+    /// (Enter는 고른 줄이 있을 때만. 없으면 보내기). 흐린 글이 있으면 Tab은 받기
     pub fn handle_key(&mut self, key: &KeyEvent) -> Option<Effect> {
+        // 흐린 글이 있으면 Tab은 받기 (없으면 다음 영역)
+        if key.code == ratatui::crossterm::event::KeyCode::Tab && self.completion_applies(crate::complete::Compl::AcceptGhost) {
+            self.completion_action(crate::complete::Compl::AcceptGhost);
+            return None;
+        }
         if self.completion.is_some() && key.modifiers.is_empty() {
             use crate::complete::Compl;
             use ratatui::crossterm::event::KeyCode as K;
@@ -1021,6 +1029,7 @@ impl UiState {
                 }
                 // 입력창은 코어가 받았을 때 비운다 (app.rs)
                 self.completion = None;
+                self.compl_ghost = None;
                 return Some(Effect::Prompt(text.to_string()));
             }
             Action::Newline => self.input.insert_char('\n'),

@@ -238,7 +238,7 @@ groups! {
     PmenuExtra = link(Hl::Dim);
     /// 자동완성 창·설명 창 테두리
     PmenuBorder = link(Hl::FloatBorder);
-    /// 입력창의 인자 힌트 (`/compact ` 뒤에 흐리게, Claude Code와 같다)
+    /// 입력창의 흐린 글: 인자 힌트(`/compact ` 뒤), 낱말의 남은 글자, 다음 질문 추천 (Claude Code와 같다)
     ComplHint = link(Hl::Dim);
 }
 

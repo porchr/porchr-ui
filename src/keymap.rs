@@ -435,6 +435,7 @@ pub const BUILTIN: &[(&str, &str, Action)] = &[
     ("자동완성", "↓", Action::Compl(Compl::Next)),
     ("자동완성", "Enter", Action::Compl(Compl::Accept)),
     ("자동완성", "Esc", Action::Compl(Compl::Hide)),
+    ("자동완성", "Tab", Action::Compl(Compl::AcceptGhost)),
     ("대화 창", "↑", Action::BlockPrev),
     ("대화 창", "↓", Action::BlockNext),
     ("대화 창", "Home", Action::BlockFirst),

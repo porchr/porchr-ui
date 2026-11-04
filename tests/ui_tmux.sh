@@ -11,7 +11,7 @@
 #       본문 읽기 전용 버퍼(묶음 D-2: 글자 커서, { } 블록, yy·V·Y 복사, 감긴 문단은 한 줄, 읽기 전용),
 #       찾기·턴 점프·마크·$EDITOR(묶음 D-3: / 찾기 줄, n W, Esc 칠하기 끄기, [[ ]], m ' '', Ctrl+G로 화면 넘기기·:cq),
 #       테마·아이콘(묶음 E: [ui] theme·icons, 24비트 바탕, nerd 글리프, Space uC 미리 보기·되돌리기·정하기, 도는 아이콘·에이전트 줄 아래 한 줄),
-#       자동완성(단계 4 F5: 슬래시 명령 설명·인자 힌트·설명 창, 첫 질문 전 기억한 목록, 낱말, blink.cmp 키)
+#       자동완성(단계 4 F5: 슬래시 명령 설명·인자 힌트·설명 창, 첫 질문 전 기억한 목록, 글 가운데 스킬, 흐린 낱말·다음 질문 추천과 Tab, blink.cmp 키)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -739,6 +739,8 @@ rm -f "$PORCHR_CONFIG"
 # 앞의 시험에서 가짜 claude가 initialize에 답했으니 코어가 명령 목록을 기억하고 있다 (상태 폴더의 commands.json)
 "$BIN" stop > /dev/null
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl"
+# 가짜 claude는 --prompt-suggestions로 띄우면 턴 끝마다 이 글로 다음 질문 추천을 낸다
+export PORCHR_FAKE_SUGGESTION="다음엔 시험을 돌려 줘"
 SIDC="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SIDC" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (자동완성)"
@@ -755,12 +757,17 @@ has "── 턴 끝 ──" && fail "Enter 한 번으로는 보내지 않는다"
 keys Enter; wait_for "── 턴 끝 ──" || fail "Enter를 한 번 더 누르면 보낸다"
 has "› /compact" || fail "보낸 글은 /compact"
 pass "자동완성 슬래시 명령: 첫 질문 전에도 설명·인자 힌트, 설명 창, Ctrl+N/P 미리 넣기, Enter는 넣기만 → 다시 Enter로 보내기"
-text "co"; wait_for "compact *기록" || fail "낱말 메뉴: 보낸 글의 낱말이 두 글자부터 쓰는 대로 뜬다"
-keys C-e; sleep 0.2
-has "compact *기록" && fail "Ctrl+E로 닫는다"
-keys BSpace BSpace; text "c"; sleep 0.2
-has "compact *기록" && fail "한 글자는 띄우지 않는다"
-keys C-Space; wait_for "compact *기록" || fail "Ctrl+Space로 연다"
+wait_for "│다음엔 시험을 돌려 줘" || fail "턴이 끝나면 다음 질문 추천이 빈 입력창에 흐리게 (--prompt-suggestions)"
+keys Tab; text "!"; wait_for "│다음엔 시험을 돌려 줘!" || fail "Tab으로 다음 질문 추천을 넣는다 (보내지 않는다)"
+[ "$(count '── 턴 끝 ──')" -ge 2 ] && fail "Tab은 보내지 않는다"
+keys Escape; text "cc"; sleep 0.2
+pass "다음 질문 추천: 턴 끝 뒤 빈 입력창에 흐리게, Tab으로 넣기"
+text "co"; wait_for "│compact" || fail "낱말: 보낸 글의 첫 후보를 두 글자부터 커서 뒤에 흐리게"
+has "compact *기록" && fail "낱말 창은 쓰는 대로 뜨지 않는다 (손으로 열 때만)"
+keys Tab; text "!"; wait_for "│compact!" || fail "Tab으로 흐린 낱말을 받는다"
+keys BSpace BSpace BSpace BSpace BSpace BSpace BSpace BSpace; text "c"; sleep 0.2
+has "│compact" && fail "한 글자는 흐린 글을 띄우지 않는다"
+keys C-Space; wait_for "compact *기록" || fail "Ctrl+Space로 낱말 창을 연다"
 keys C-Space; sleep 0.2
 has "compact *기록" && fail "열린 메뉴에서 Ctrl+Space는 닫는다"
 keys C-Space; wait_for "compact *기록" || fail "Ctrl+Space로 다시 연다"
@@ -775,7 +782,7 @@ has "└ 스킬 " || fail "글 가운데 메뉴 아래 테두리에 스킬 표�
 keys Enter; wait_for "│xx /computer-use " || fail "글 가운데에서도 Enter는 /이름 까지 넣기"
 keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL (글 가운데 뒤)"
 pass "자동완성 글 가운데 /: 스킬만, Enter로 넣기"
-pass "자동완성 낱말: 쓰는 대로(두 글자부터), Ctrl+E 닫기, Ctrl+Space 열기, Ctrl+N 미리 넣기, Enter 넣기, Esc NORMAL"
+pass "자동완성 낱말: 흐린 글(두 글자부터) Tab으로 받기, Ctrl+Space 창 열고 닫기, Ctrl+N 미리 넣기, Enter 넣기, Esc NORMAL"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 
 echo "PASS"

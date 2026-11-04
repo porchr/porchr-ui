@@ -14,7 +14,8 @@
 //! | `elicitation_request` / `elicitation_resolved` | 질문 블록 + 기다리는 요청 목록 (답 창) |
 //! | `turn_ended`, `error` | 턴 끝 줄, 오류 블록 |
 //! | `session_state`, `usage_update`, `rate_limit` | 블록 없이 머리줄·에이전트 줄 |
-//! | `available_commands_update` | 블록 없이 목록만 (자동완성은 단계 4) |
+//! | `available_commands_update` | 블록 없이 목록만 (자동완성, complete.rs) |
+//! | `prompt_suggestion` | 블록 없이 다음 질문 추천만 (입력창에 흐리게, 다음 턴이 시작되면 지운다) |
 
 use porchr_proto::{
     AvailableCommand, ContentBlock, ContentChunk, Decision, Diff, ElicitationAction, ElicitationProperty, ElicitationRequest,
@@ -226,6 +227,8 @@ pub struct Transcript {
     pub pending: Vec<Ask>,
     /// 쓸 수 있는 슬래시 명령 (자동완성에 쓴다, 단계 4)
     pub commands: Vec<AvailableCommand>,
+    /// 다음 질문 추천 (`prompt_suggestion`). 사용자 글이 오거나 턴이 시작되면 지운다
+    pub suggestion: Option<String>,
     pub last_seq: u64,
 }
 
@@ -272,6 +275,9 @@ impl Transcript {
             }
             // 상태 이벤트는 흘러 들어오던 글을 끊지 않는다
             EventBody::SessionState(p) => {
+                if p.state.is_some_and(|x| x.in_turn()) {
+                    self.suggestion = None;
+                }
                 let s = &mut self.status;
                 if p.state.is_some() {
                     s.state = p.state;
@@ -298,6 +304,7 @@ impl Transcript {
             EventBody::RateLimit(r) => self.status.rate_limit = Some(r.clone()),
             EventBody::UsageUpdate(u) => self.status.context = Some(u.clone()),
             EventBody::AvailableCommandsUpdate(c) => self.commands = c.available_commands.clone(),
+            EventBody::PromptSuggestion(p) => self.suggestion = Some(p.suggestion.clone()),
             other => {
                 self.close(true, true);
                 self.apply_content(other);
@@ -359,6 +366,7 @@ impl Transcript {
     fn apply_content(&mut self, body: &EventBody) {
         match body {
             EventBody::UserMessageChunk(c) => {
+                self.suggestion = None;
                 let Some(text) = c.as_text() else { return };
                 match self.items.last_mut() {
                     Some(Item::User { text: t, message_id }) if message_id.is_some() && *message_id == c.message_id => t.push_str(text),

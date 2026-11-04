@@ -80,16 +80,19 @@
 //! - **자동완성** (단계 4 F5, complete.rs, `ui-overhaul.md` 17장. blink.cmp를 따른다):
 //!   - 슬래시 명령(커서 앞 낱말이 `/`로 시작: 글 맨 앞이면 모든 명령, 글 가운데면 스킬만. 첫 줄을 미리 고른다)과
 //!     낱말(입력창 > 보낸 글 > 본문, 미리 고르지 않는다)
-//!   - 옵션 `porchr.opt.completion = { auto_show = true, min_length = 2, docs = true }`: 낱말 메뉴를 쓰는 대로 띄우나, 몇 글자부터,
-//!     슬래시 명령 설명 창 (고른 줄에 200ms 머무르면)
-//!   - 동작 `completion.show`(열기) `.hide`(닫기, 넣은 글은 둔다) `.next` `.prev`(고른 글을 미리 넣는다) `.accept`(고른 줄 넣기)
+//!   - 옵션 `porchr.opt.completion = { ghost = true, auto_show = false, min_length = 2, docs = true }`: 첫 낱말 후보를 흐리게 보이나,
+//!     낱말 메뉴를 쓰는 대로 띄우나(기본은 손으로 열 때만), 몇 글자부터, 슬래시 명령 설명 창 (고른 줄에 200ms 머무르면)
+//!   - **흐린 글** (사용자 결정 2026-11-04): 낱말의 첫 후보 남은 글자(커서가 줄 끝일 때), 다음 질문 추천(코어의 `prompt_suggestion`,
+//!     입력창이 비었고 턴이 아닐 때), 슬래시 명령 인자 힌트. `completion.accept_ghost`로 받는다 (인자 힌트는 받을 것이 아니다).
+//!     흐린 글이 없으면 할 일이 없어서 원래 키로. state 표 `ghost = {kind = "hint"|"word"|"suggestion", text}`
+//!   - 동작 `completion.accept_ghost`(흐린 글 받기), `completion.show`(열기) `.hide`(닫기, 넣은 글은 둔다) `.next` `.prev`(고른 글을 미리 넣는다) `.accept`(고른 줄 넣기)
 //!     `.select_and_accept`(고른 줄이 없으면 첫 줄) `.docs`(설명 창 켜기/끄기) `.docs_down` `.docs_up`. 슬래시 명령은 `/이름 `까지 넣고 보내지 않는다
 //!   - **`win = "completion"`**: 메뉴가 열려 있을 때만 먹는 키 (blink.cmp keymap, 키 하나만). 다른 키맵보다 먼저 찾는다.
 //!     자동완성 동작이 할 일이 없으면(고른 줄 없이 `accept`, 설명 창이 없는데 `docs_down` 등) 그 키를 원래대로 처리한다
 //!     (blink `fallback`: 고른 줄이 없으면 Enter는 보내기). 보통 키맵에 묶은 자동완성 동작도 할 일이 없으면 같다
 //!   - state 표 `completion`: `{kind = "slash"|"word", selected(1부터|nil), total, item}`, 닫혀 있으면 nil
 //!   - `porchr.commands()`: 슬래시 명령 목록 (읽기만, `{name, description, hint, aliases, skill}`). 글 가운데 `/`에서는 `skill`인 것만 메뉴에 보인다
-//!   - 이름표: `Pmenu` `PmenuSel` `PmenuMatch` `PmenuExtra` `PmenuBorder` `ComplHint`(입력창의 인자 힌트)
+//!   - 이름표: `Pmenu` `PmenuSel` `PmenuMatch` `PmenuExtra` `PmenuBorder` `ComplHint`(입력창의 흐린 글: 인자 힌트·낱말·다음 질문 추천)
 //! - `porchr.action(name)`, `porchr.notify(msg)`, `porchr.state()`, `porchr.sessions()` (세션 목록, 읽기만, 만든 순서:
 //!   `{session_id, title, cwd, agent, state, waiting, created_ts, updated_ts, current}`)
 //! - 동작 이름 목록은 keymap.rs `Action::name`. API 2에서 더한 것: `keymap.list`, `notify.history`, `session.prev`,
@@ -297,6 +300,7 @@ impl PluginHost {
             let d = crate::complete::Opts::default();
             match opt.get::<Option<Table>>("completion").ok().flatten() {
                 Some(t) => crate::complete::Opts {
+                    ghost: t.get::<Option<bool>>("ghost").ok().flatten().unwrap_or(d.ghost),
                     auto_show: t.get::<Option<bool>>("auto_show").ok().flatten().unwrap_or(d.auto_show),
                     min_length: t.get::<Option<usize>>("min_length").ok().flatten().unwrap_or(d.min_length).clamp(1, 10),
                     docs: t.get::<Option<bool>>("docs").ok().flatten().unwrap_or(d.docs),
@@ -936,6 +940,8 @@ impl PluginHost {
             "cmdline": st.cmdline.is_some(),
             // 자동완성 메뉴 (F5): {kind = "slash"|"word", selected(1부터, 고른 줄이 없으면 nil), total, item}. 닫혀 있으면 nil
             "completion": st.completion_state(),
+            // 입력창의 흐린 글: {kind = "hint"|"word"|"suggestion", text}, 없으면 nil
+            "ghost": st.ghost_state(),
             "compat": st.compat.as_ref().map(|c| c.message.clone()),
         });
         // porchr.sessions(): 세션 목록 (읽기만, 만든 순서). P3 패널 API에서도 같은 이름으로 쓴다 (ADR-0016)
@@ -1061,6 +1067,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("wrapscan", d.wrapscan)?;
     let c = crate::complete::Opts::default();
     let completion = lua.create_table()?;
+    completion.set("ghost", c.ghost)?;
     completion.set("auto_show", c.auto_show)?;
     completion.set("min_length", c.min_length)?;
     completion.set("docs", c.docs)?;
@@ -2408,45 +2415,94 @@ mod tests {
         assert_eq!(labels(&st), vec!["compact", "context"]);
     }
 
+    fn ghost(st: &UiState) -> Option<String> {
+        st.input_ghost().map(|(_, g)| g.to_string())
+    }
+
     #[test]
-    fn nvim_word_completion_no_preselect_enter_sends() {
+    fn nvim_word_ghost_tab_accepts_and_enter_sends_as_typed() {
         let mut h = nvim();
         let mut st = compl_state();
         h.start(&mut st);
         press(&mut h, &mut st, "ip");
-        assert!(st.completion.is_none(), "한 글자는 띄우지 않는다 (min_length 2)");
+        assert_eq!(ghost(&st), None, "한 글자는 띄우지 않는다 (min_length 2)");
         press(&mut h, &mut st, "o");
-        // 보낸 글(기록)이 본문보다 먼저, 본문 안에서는 최근 것이 먼저
-        assert_eq!(labels(&st), vec!["porchr", "porcupine"]);
-        assert_eq!(st.completion.as_ref().unwrap().selected, None, "낱말은 미리 고르지 않는다");
-        // 고른 줄이 없으면 Enter는 원래대로 보내기 (blink fallback)
+        // 낱말 창은 쓰는 대로 뜨지 않고, 첫 후보(보낸 글이 본문보다 먼저)의 남은 글자를 흐리게 (사용자 결정 2026-11-04)
+        assert!(st.completion.is_none());
+        assert_eq!(ghost(&st).as_deref(), Some("rchr"));
+        assert_eq!(st.ghost_state().unwrap()["kind"], "word");
+        // Enter는 친 그대로 보낸다
         assert_eq!(press(&mut h, &mut st, "<CR>"), vec![Effect::Prompt("po".into())]);
-        assert!(st.completion.is_none(), "보내면 닫는다");
+        st.input.clear();
+        press(&mut h, &mut st, "porc");
+        assert_eq!(ghost(&st).as_deref(), Some("hr"));
+        // Tab으로 받는다. 받은 뒤에는 다시 띄우지 않는다
+        assert!(press(&mut h, &mut st, "<Tab>").is_empty());
+        assert_eq!(st.input.text(), "porchr");
+        assert_eq!(ghost(&st), None);
+        // 커서가 줄 끝이 아니면 띄우지 않는다
+        st.input.set_text("porc 뒤");
+        st.input.set_cursor(4);
+        st.completion_refresh();
+        press(&mut h, &mut st, "u");
+        assert_eq!(ghost(&st), None);
+        // 흐린 글이 없으면 Tab은 아무것도 하지 않는다
+        assert!(press(&mut h, &mut st, "<Tab>").is_empty());
+        assert_eq!(st.input.text(), "porcu 뒤");
     }
 
     #[test]
-    fn nvim_word_completion_select_accept_and_esc() {
+    fn nvim_word_menu_by_hand_select_accept_and_esc() {
         let mut h = nvim();
         let mut st = compl_state();
         h.start(&mut st);
         st.input.set_text("설정 porc");
         st.completion_refresh();
         press(&mut h, &mut st, "A");
-        assert!(st.completion.is_none(), "커서만 옮겨서는 띄우지 않는다");
+        assert_eq!(ghost(&st), None, "커서만 옮겨서는 띄우지 않는다");
         press(&mut h, &mut st, "h");
+        assert_eq!(ghost(&st).as_deref(), Some("r"));
+        // Ctrl+N은 낱말 창을 연다 (흐린 글은 숨는다), 창 안의 Ctrl+N은 다음 줄
+        press(&mut h, &mut st, "<C-n>");
         assert_eq!(labels(&st), vec!["porchr"], "친 글보다 긴 것만");
+        assert_eq!(ghost(&st), None);
         press(&mut h, &mut st, "<C-n>");
         assert_eq!(st.input.text(), "설정 porchr");
         assert!(press(&mut h, &mut st, "<CR>").is_empty(), "고른 줄이 있으면 Enter는 넣기");
         assert!(st.completion.is_none());
-        assert_eq!(st.input.text(), "설정 porchr");
         // 한글 낱말: 입력창 낱말도 후보 (지금 치는 낱말은 뺀다). 세 글자 이상만 모은다
         press(&mut h, &mut st, " 세션");
-        assert_eq!(labels(&st), vec!["세션을"]);
-        // Esc는 닫고 NORMAL로
+        assert_eq!(ghost(&st).as_deref(), Some("을"));
+        // Esc는 NORMAL로, 흐린 글도 없다
         press(&mut h, &mut st, "<Esc>");
-        assert!(st.completion.is_none());
+        assert_eq!(ghost(&st), None);
         assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
+    }
+
+    #[test]
+    fn nvim_prompt_suggestion_ghost_in_empty_input() {
+        let mut h = nvim();
+        let mut st = compl_state();
+        h.start(&mut st);
+        let ev = |seq, kind: &str, payload| RawEvent { seq, session_id: "s".into(), ts: 0, kind: kind.into(), payload };
+        st.apply_event(&ev(3, "prompt_suggestion", json!({"suggestion": "시험도 돌려 줘"})));
+        // NORMAL이어도 빈 입력창에 보인다. 받는 것은 INSERT의 Tab
+        assert_eq!(st.input_ghost(), Some((crate::complete::GhostKind::Suggestion, "시험도 돌려 줘")));
+        press(&mut h, &mut st, "i<Tab>");
+        assert_eq!(st.input.text(), "시험도 돌려 줘", "Tab으로 넣는다 (보내지 않는다)");
+        assert_eq!(ghost(&st), None, "글이 있으면 숨는다");
+        // 지우면 다시 보이고, 치면 숨는다. 턴이 시작되면 지운다
+        st.input.clear();
+        st.completion_refresh();
+        assert!(ghost(&st).is_some());
+        press(&mut h, &mut st, "x");
+        assert_eq!(st.input.text(), "x");
+        st.input.clear();
+        st.apply_event(&ev(4, "user_message_chunk", json!({"content": {"type": "text", "text": "다음"}})));
+        assert_eq!(st.transcript.suggestion, None);
+        st.apply_event(&ev(5, "prompt_suggestion", json!({"suggestion": "또"})));
+        st.apply_event(&ev(6, "session_state", json!({"state": "running"})));
+        assert_eq!(st.transcript.suggestion, None, "턴이 시작되면 낡은 추천");
     }
 
     #[test]
@@ -2467,12 +2523,15 @@ mod tests {
         assert!(st.completion.is_none());
         press(&mut h, &mut st, "<C-Space>");
         assert!(st.completion.is_some());
-        // auto_show = false면 쓰는 대로 띄우지 않는다. 슬래시 명령은 그대로 뜬다
-        let mut h2 = plugin_src("porchr.mode.define('i', { input = true }); porchr.opt.completion.auto_show = false").unwrap();
+        // auto_show = true면 낱말 창이 쓰는 대로 뜬다. ghost = false면 흐린 글이 없다. 슬래시 명령은 늘 창
+        let mut h2 = plugin_src("porchr.mode.define('i', { input = true }); porchr.opt.completion.auto_show = true; porchr.opt.completion.ghost = false").unwrap();
         let mut st2 = compl_state();
         h2.start(&mut st2);
-        press(&mut h2, &mut st2, "por");
-        assert!(st2.completion.is_none());
+        press(&mut h2, &mut st2, "po");
+        assert_eq!(labels(&st2), vec!["porchr", "porcupine"]);
+        st2.input.clear();
+        press(&mut h2, &mut st2, "x por");
+        assert!(st2.input_ghost().is_none());
         st2.input.clear();
         press(&mut h2, &mut st2, "/co");
         assert_eq!(labels(&st2), vec!["compact", "context"]);
@@ -2517,6 +2576,18 @@ mod tests {
         st.completion_refresh();
         assert_eq!(st.input.text(), "/context ");
         assert_eq!(st.handle_key(&key(KeyCode::Enter)), Some(Effect::Prompt("/context".into())));
+        // 흐린 글이 있으면 Tab은 받기, 없으면 다음 영역
+        st.input.clear();
+        for c in "por".chars() {
+            st.handle_key(&key(KeyCode::Char(c)));
+            st.completion_refresh();
+        }
+        st.handle_key(&key(KeyCode::Tab));
+        assert_eq!(st.input.text(), "porchr");
+        st.completion_refresh();
+        st.handle_key(&key(KeyCode::Tab));
+        assert_eq!(st.focus, Focus::Transcript);
+        st.set_focus(Focus::Input);
         // Esc는 닫기
         st.input.clear();
         for c in "/c".chars() {

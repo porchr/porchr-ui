@@ -8,7 +8,10 @@
 //!   첫 줄을 미리 고른다. 고르면 `/이름 `까지 넣고 보내지 않는다. 인자 힌트는 입력창에 흐리게 ([`UiState::command_hint`], 맨 앞만)
 //! - **낱말:** 커서 앞 낱말(edit.rs 낱말 갈래: 영문·숫자·`_`, 한글, 한자·가나)의 앞부분으로 맞춘다 (대소문자 무시).
 //!   출처는 입력창 > 이 세션에서 보낸 글 > 본문, 같은 출처면 최근 것이 먼저. 세 글자 이상인 낱말만 모은다.
-//!   쓰는 대로 뜨고(`auto_show`, `min_length` 글자부터), 미리 고르지 않는다 (고른 줄이 없으면 Enter는 보내기)
+//!   **쓰는 대로는 첫 후보 하나의 남은 글자를 커서 뒤에 흐리게** 보이고(`ghost`, `min_length` 글자부터, 커서가 줄 끝일 때) Tab으로 받는다
+//!   (`completion.accept_ghost`, 사용자 결정 2026-11-04). 창은 `completion.show`(Ctrl+Space·Ctrl+N)로 열 때만 (`auto_show = true`면 쓰는 대로).
+//!   창은 미리 고르지 않는다 (고른 줄이 없으면 Enter는 보내기)
+//! - **다음 질문 추천:** 코어가 낸 `prompt_suggestion`을 입력창이 비었고 턴이 아닐 때 흐리게 보이고 Tab으로 넣는다 (보내지 않는다)
 //! - 줄을 옮기면 고른 글을 미리 넣는다 (blink `auto_insert`). 메뉴가 열려 있는 동안 쓰면 다시 거른다
 //! - 동작(`completion.*`)이 할 일이 없으면(고른 줄 없이 accept 등) 키 처리기가 그 키를 원래대로 처리한다 (blink `fallback`)
 
@@ -41,11 +44,13 @@ pub enum Compl {
     Docs,
     DocsDown,
     DocsUp,
+    /// 흐린 글(낱말의 남은 글자, 다음 질문 추천)을 받는다
+    AcceptGhost,
 }
 
 impl Compl {
     pub const ALL: &'static [Compl] =
-        &[Compl::Show, Compl::Hide, Compl::Next, Compl::Prev, Compl::Accept, Compl::SelectAccept, Compl::Docs, Compl::DocsDown, Compl::DocsUp];
+        &[Compl::Show, Compl::Hide, Compl::Next, Compl::Prev, Compl::Accept, Compl::SelectAccept, Compl::Docs, Compl::DocsDown, Compl::DocsUp, Compl::AcceptGhost];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -58,6 +63,7 @@ impl Compl {
             Compl::Docs => "completion.docs",
             Compl::DocsDown => "completion.docs_down",
             Compl::DocsUp => "completion.docs_up",
+            Compl::AcceptGhost => "completion.accept_ghost",
         }
     }
 
@@ -72,6 +78,7 @@ impl Compl {
             Compl::Docs => "설명 창 켜기/끄기",
             Compl::DocsDown => "설명 아래로",
             Compl::DocsUp => "설명 위로",
+            Compl::AcceptGhost => "흐린 글 받기",
         }
     }
 }
@@ -79,9 +86,11 @@ impl Compl {
 /// 옵션 (`porchr.opt.completion`)
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Opts {
+    /// 쓰는 대로 첫 낱말 후보를 흐리게 보인다 (Tab으로 받는다)
+    pub ghost: bool,
     /// 낱말 메뉴를 쓰는 대로 띄운다 (false면 `completion.show`로만. 슬래시 명령은 늘 뜬다)
     pub auto_show: bool,
-    /// 낱말 메뉴를 띄우는 앞부분 길이 (글자)
+    /// 흐린 글·낱말 메뉴를 띄우는 앞부분 길이 (글자)
     pub min_length: usize,
     /// 설명 창 (슬래시 명령)
     pub docs: bool,
@@ -89,7 +98,7 @@ pub struct Opts {
 
 impl Default for Opts {
     fn default() -> Self {
-        Self { auto_show: true, min_length: 2, docs: true }
+        Self { ghost: true, auto_show: false, min_length: 2, docs: true }
     }
 }
 
@@ -188,6 +197,25 @@ impl Menu {
             }
         }
     }
+}
+
+/// 흐린 낱말: 바꿀 낱말의 시작(바이트), 넣을 낱말, 커서 뒤에 보일 남은 글자
+#[derive(Debug, Clone, PartialEq)]
+pub struct WordGhost {
+    pub start: usize,
+    pub word: String,
+    pub rest: String,
+}
+
+/// 입력창에 흐리게 보일 것 (view.rs)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhostKind {
+    /// 슬래시 명령의 인자 힌트
+    Hint,
+    /// 낱말의 남은 글자
+    Word,
+    /// 다음 질문 추천 (입력창이 비었을 때)
+    Suggestion,
 }
 
 /// 커서 자리의 자동완성 맥락
@@ -423,6 +451,7 @@ impl UiState {
         let now = (self.input.text().to_string(), self.input.cursor());
         if !self.completion_allowed() {
             self.completion = None;
+            self.compl_ghost = None;
             self.compl_seen = now;
             return;
         }
@@ -431,6 +460,7 @@ impl UiState {
         }
         let text_changed = self.compl_seen.0 != now.0;
         self.compl_seen = now;
+        self.compl_ghost = None;
         if !text_changed {
             self.completion = None;
             return;
@@ -439,6 +469,51 @@ impl UiState {
         let open = self.completion.is_some();
         let manual = self.completion.as_ref().is_some_and(|m| m.manual);
         self.completion = self.build_menu(open, manual);
+        if self.completion.is_none() && self.completion_opts.ghost {
+            self.compl_ghost = self.word_ghost();
+        }
+    }
+
+    /// 본문·보낸 글 색인 (세션 글이 바뀌었으면 다시 만든다)
+    fn word_index(&mut self) -> &WordIndex {
+        if self.compl_index.as_ref().is_none_or(|w| w.seq != self.transcript.last_seq) {
+            self.compl_index = Some(WordIndex::build(&self.transcript.items, self.transcript.last_seq));
+        }
+        self.compl_index.as_ref().expect("방금 만들었다")
+    }
+
+    /// 흐린 낱말: 커서가 줄 끝이고, 앞 낱말이 `min_length` 글자 넘으면 첫 후보
+    fn word_ghost(&mut self) -> Option<WordGhost> {
+        let text = self.input.text().to_string();
+        let cursor = self.input.cursor();
+        if !text[cursor..].split('\n').next().unwrap_or("").is_empty() {
+            return None;
+        }
+        let Context::Word(start, prefix) = context(&text, cursor) else { return None };
+        let n = prefix.chars().count();
+        if n < self.completion_opts.min_length.max(1) {
+            return None;
+        }
+        let word = word_entries(self.word_index(), &text, (start, cursor), &prefix).into_iter().next()?.label;
+        let rest: String = word.chars().skip(n).collect();
+        Some(WordGhost { start, word, rest })
+    }
+
+    /// 다음 질문 추천을 보일 때: 입력창이 비었고, 턴이 아니고, 답 창이 없다
+    pub fn suggestion_ghost(&self) -> Option<&str> {
+        let s = self.transcript.suggestion.as_deref()?;
+        (self.input.is_empty() && !self.in_turn() && self.transcript.pending.is_empty() && self.completion.is_none()).then_some(s)
+    }
+
+    /// 입력창에 흐리게 보일 것: 인자 힌트 > 낱말 > 다음 질문 추천
+    pub fn input_ghost(&self) -> Option<(GhostKind, &str)> {
+        if let Some(h) = self.command_hint() {
+            return Some((GhostKind::Hint, h));
+        }
+        if let Some(g) = self.compl_ghost.as_ref().filter(|_| self.completion.is_none()) {
+            return Some((GhostKind::Word, g.rest.as_str()));
+        }
+        self.suggestion_ghost().map(|s| (GhostKind::Suggestion, s))
     }
 
     /// 메뉴를 닫고 지금 입력을 본 것으로 둔다 (붙여넣기 뒤)
@@ -461,11 +536,8 @@ impl UiState {
                 if !manual && n == 0 {
                     return None;
                 }
-                if self.compl_index.as_ref().is_none_or(|w| w.seq != self.transcript.last_seq) {
-                    self.compl_index = Some(WordIndex::build(&self.transcript.items, self.transcript.last_seq));
-                }
-                let index = self.compl_index.as_ref().expect("방금 만들었다");
                 let skip = (start, cursor);
+                let index = self.word_index();
                 (Kind::Word, start, false, word_entries(index, &text, skip, &prefix))
             }
         };
@@ -495,11 +567,13 @@ impl UiState {
     pub fn completion_applies(&self, c: Compl) -> bool {
         match (&self.completion, c) {
             (None, Compl::Show) => self.completion_allowed(),
+            (None, Compl::AcceptGhost) => self.completion_allowed() && (self.compl_ghost.is_some() || self.suggestion_ghost().is_some()),
             (None, _) => false,
             (Some(_), Compl::Show) => false,
             (Some(m), Compl::Accept) => m.selected.is_some(),
             (Some(m), Compl::DocsDown | Compl::DocsUp) => m.docs_visible(),
             (Some(m), Compl::Docs) => m.kind == Kind::Slash,
+            (Some(_), Compl::AcceptGhost) => false,
             (Some(_), _) => true,
         }
     }
@@ -510,6 +584,17 @@ impl UiState {
                 if self.completion.is_none() && self.completion_allowed() {
                     self.completion = self.build_menu(true, true);
                     self.compl_seen = (self.input.text().to_string(), self.input.cursor());
+                    if self.completion.is_some() {
+                        self.compl_ghost = None;
+                    }
+                }
+            }
+            Compl::AcceptGhost => {
+                if let Some(g) = self.compl_ghost.take() {
+                    let end = self.input.cursor().max(g.start);
+                    self.replace_keyword(g.start, end, &g.word);
+                } else if let Some(s) = self.suggestion_ghost().map(String::from) {
+                    self.replace_keyword(0, 0, &s);
                 }
             }
             Compl::Hide => self.completion = None,
@@ -612,6 +697,18 @@ impl UiState {
             return None;
         }
         self.transcript.commands.iter().find(|c| c.name == name || c.aliases().contains(&name)).and_then(|c| c.hint())
+    }
+
+    /// 플러그인 state 표의 `ghost`: `{kind = "hint"|"word"|"suggestion", text}`
+    pub fn ghost_state(&self) -> Option<serde_json::Value> {
+        self.input_ghost().map(|(k, t)| {
+            let kind = match k {
+                GhostKind::Hint => "hint",
+                GhostKind::Word => "word",
+                GhostKind::Suggestion => "suggestion",
+            };
+            serde_json::json!({"kind": kind, "text": t})
+        })
     }
 
     /// 플러그인 state 표의 `completion`

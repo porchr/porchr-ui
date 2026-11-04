@@ -1094,14 +1094,20 @@ fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::Mar
         })
         .collect();
     f.render_widget(Paragraph::new(shown).block(Panel::bordered().title(title).border_style(border)), area);
-    // 인자 힌트: `/compact ` 뒤에 아직 아무것도 치지 않았으면 커서 자리부터 흐리게 (Claude Code와 같다)
-    if let (true, Some(hint)) = (focused && crow >= top && crow - top < visible_h, s.command_hint()) {
+    // 흐린 글 (커서 자리부터): 인자 힌트(`/compact ` 뒤), 낱말의 남은 글자, 다음 질문 추천(빈 입력창). Claude Code와 같다.
+    // 다음 질문 추천은 입력창에 있지 않아도 보이고, 첫 줄만 (넘치면 …)
+    if let Some((kind, ghost)) = s.input_ghost() {
+        let shown = focused || kind == crate::complete::GhostKind::Suggestion;
         let x = area.x + 1 + ccol as u16;
         let right = area.x + area.width.saturating_sub(1);
-        if x < right {
+        if shown && crow >= top && crow - top < visible_h && x < right {
             let w = (right - x) as usize;
+            let mut text = ghost.lines().next().unwrap_or("").to_string();
+            if ghost.lines().nth(1).is_some() {
+                text.push('…');
+            }
             let rect = Rect { x, y: area.y + 1 + (crow - top) as u16, width: w as u16, height: 1 };
-            f.render_widget(Paragraph::new(Line::styled(truncate(hint, w), hl(Hl::ComplHint))), rect);
+            f.render_widget(Paragraph::new(Line::styled(truncate(&text, w), hl(Hl::ComplHint))), rect);
         }
     }
     if focused {
@@ -2307,6 +2313,30 @@ mod tests {
                 assert!(UnicodeWidthStr::width(line) <= w as usize, "{w}x{h} 넘친 줄: {line}");
             }
         }
+    }
+
+    #[test]
+    fn ghost_word_and_prompt_suggestion() {
+        let mut s = UiState::new("s".into(), CWD.into(), None);
+        s.transcript.items.push(Item::Agent { text: "porchr-ui 세션".into(), message_id: None, open: false });
+        s.transcript.last_seq = 1;
+        // 다음 질문 추천: 빈 입력창에 흐리게 (여러 줄이면 첫 줄 …)
+        s.transcript.suggestion = Some("시험도 돌려 줘\n그리고 커밋".into());
+        let scr = screen(&mut s, 60, 16);
+        assert!(scr.contains("│시험도 돌려 줘…"), "{scr}");
+        // 낱말: 커서 뒤에 남은 글자
+        for c in "por".chars() {
+            s.input.insert_char(c);
+        }
+        s.completion_refresh();
+        let scr = screen(&mut s, 60, 16);
+        assert!(scr.contains("│porchr ") && !scr.contains("시험도"), "{scr}");
+        let row = scr.lines().position(|l| l.contains("│porchr")).unwrap() as u16;
+        let mut t = Terminal::new(TestBackend::new(60, 16)).unwrap();
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        let cell = t.backend().buffer().cell((4, row)).unwrap().clone();
+        assert_eq!(cell.symbol(), "c");
+        assert_eq!(cell.fg, crate::theme::hl(Hl::ComplHint).fg.unwrap_or(Color::Reset), "남은 글자는 흐리게");
     }
 
     #[test]
