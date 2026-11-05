@@ -303,7 +303,7 @@ text "기다리는 동안 쓴 글"; keys Enter; sleep 0.2
 has "턴이 도는 중이다" || fail "턴 중에 보내면 안내해야 한다"
 has "기다리는 동안 쓴 글" || fail "보내지 못한 글은 입력창에 남아야 한다"
 keys C-x
-wait_for "── 중단됨 ──" || fail "Ctrl+X로 턴이 멈춰야 한다"
+wait_for "── 중단됨 · 오류 글 1 ──" || fail "Ctrl+X로 턴이 멈춰야 한다 (가짜 claude는 중단 때 오류 글 하나를 낸다)"
 keys C-c; text "'ok'라고만 답해."; keys Enter
 wait_for "── 턴 끝 ──" || fail "중단 뒤 다음 턴이 돌아야 한다"
 pass "S4 Ctrl+X로 멈추고, 같은 세션에서 다음 턴. 에이전트 줄의 도는 아이콘(1초에 3칸 넘게), 대화 창과 입력창 사이 한 줄"

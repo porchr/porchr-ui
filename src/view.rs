@@ -5,7 +5,7 @@
 use crate::ask::{AskState, Row, TextPurpose};
 use crate::describe::{first_line, shorten, ToolView};
 use crate::keymap::Focus;
-use crate::model::{permission_text, question_fields, Ask, Item, PermissionItem, QuestionItem, Status, ToolItem};
+use crate::model::{permission_text, question_fields, Ask, Item, OutputItem, PermissionItem, QuestionItem, Status, ToolItem};
 use crate::state::UiState;
 use crate::icons::{self, Icon};
 use crate::theme::{hl, Hl};
@@ -13,6 +13,7 @@ use crate::body::{BodyBuilder, FLASH};
 use crate::input::Mark;
 use crate::wrap::{str_width, wrap, wrap_joints, ScreenRow};
 use porchr_proto::{
+    AgentOutputKind,
     Decision, ElicitationAction, ElicitationProperty, PermissionOptionKind, PlanEntryStatus, SessionState, ToolCallStatus, ToolCallUpdate,
 };
 use ratatui::layout::{Constraint, Layout, Position, Rect};
@@ -896,12 +897,10 @@ pub fn rebuild_body(s: &mut UiState) {
     }
 }
 
-/// 블록 하나의 본문 글 (펴진 모양). 찾기가 접힌 블록 안을 찾을 때 쓴다: 펴면 본문 버퍼에 이 글이 그대로 들어간다
-pub fn expanded_text(item: &Item, width: usize, cwd: &str) -> String {
+/// 블록 하나의 본문 글 ("전부" 편 모양). 찾기가 다 펴지지 않은 블록 안을 찾을 때 쓴다: 전부 펴면 본문 버퍼에 이 글이 그대로 들어간다
+pub fn full_text(item: &Item, width: usize, cwd: &str) -> String {
     let mut it = item.clone();
-    if it.collapsed() {
-        it.toggle();
-    }
+    it.open_full();
     let mut b = BodyBuilder::default();
     for r in item_lines(&it, width, cwd) {
         b.row(&r.content(), r.deco + 2, r.joint.as_deref(), 0);
@@ -1539,28 +1538,107 @@ fn prefixed_rows(prefix: &str, text: &str, width: usize, prefix_style: Style, st
         .collect()
 }
 
-/// 글의 앞 n줄 (넘치면 "… (m줄 더)")
+/// 글의 앞 n줄 (넘치면 "… (m줄 더 · 전부 펴기)": 나머지는 "전부 펴기" 동작으로 본다, 고치기-2)
 fn head_lines(text: &str, n: usize) -> String {
     let all: Vec<&str> = text.lines().collect();
     if all.len() <= n {
         return text.to_string();
     }
-    format!("{}\n… ({}줄 더)", all[..n].join("\n"), all.len() - n)
+    format!("{}\n… ({}줄 더 · 전부 펴기)", all[..n].join("\n"), all.len() - n)
 }
 
-fn tool_lines(t: &ToolItem, width: usize, cwd: &str) -> Vec<ScreenRow> {
-    let (icon, status_hl) = match t.status {
+fn tool_icon(t: &ToolItem) -> (Icon, Hl) {
+    match t.status {
         ToolCallStatus::Pending | ToolCallStatus::InProgress => (Icon::ToolRunning, Hl::ToolRunning),
         ToolCallStatus::Completed => (Icon::ToolDone, Hl::ToolDone),
         ToolCallStatus::Failed => (Icon::ToolFailed, Hl::ToolFailed),
         // 더 새 코어가 보낸 모르는 상태
         ToolCallStatus::Unknown => (Icon::ToolUnknown, Hl::Dim),
-    };
-    // nerd 아이콘이면 상태 뒤에 도구 종류 아이콘 (읽기, 고치기, 실행 …)
-    let head = match icons::tool_kind(t.kind) {
+    }
+}
+
+/// 도구 블록의 머리 (상태 아이콘, nerd 아이콘이면 도구 종류 아이콘)
+fn tool_head(t: &ToolItem) -> String {
+    let (icon, _) = tool_icon(t);
+    match icons::tool_kind(t.kind) {
         Some(k) => format!("{} {k} ", icons::get(icon)),
         None => format!("{} ", icons::get(icon)),
+    }
+}
+
+/// 그림 결과 한 줄: `[그림 image/png · 4×3 · 73 B]`
+fn image_line(i: &crate::model::ImageInfo) -> String {
+    match i.size {
+        Some((w, h)) => format!("[그림 {} · {w}×{h} · {} B]", i.mime, i.bytes),
+        None => format!("[그림 {} · {} B]", i.mime, i.bytes),
+    }
+}
+
+/// 결과의 글·그림이 아닌 조각 (`rawOutput`의 배열 원소). 한 줄씩
+fn other_pieces(raw: &serde_json::Value) -> Vec<String> {
+    match raw {
+        serde_json::Value::Array(items) => items
+            .iter()
+            .filter(|i| !matches!(i.get("type").and_then(|t| t.as_str()), Some("text" | "image")))
+            .map(|i| format!("[조각 {}] {}", i.get("type").and_then(|t| t.as_str()).unwrap_or("?"), i))
+            .collect(),
+        other => vec![format!("[결과] {other}")],
+    }
+}
+
+/// "전부" 단계에서 더 보일 입력 칸: 명령·diff로 이미 보인 칸을 뺀 나머지 (Bash의 description·timeout·run_in_background 등)
+fn extra_input(t: &ToolItem, shown_command: bool) -> Option<String> {
+    let obj = t.raw_input.as_ref()?.as_object()?;
+    let skip: &[&str] = if shown_command {
+        &["command"]
+    } else if !t.diffs.is_empty() {
+        &["file_path", "old_string", "new_string", "content"]
+    } else {
+        return None; // 입력 JSON 전체를 이미 보였다
     };
+    let rest: Vec<String> = obj
+        .iter()
+        .filter(|(k, _)| !skip.contains(&k.as_str()))
+        .map(|(k, v)| match v.as_str() {
+            Some(s) => format!("{k}: {s}"),
+            None => format!("{k}: {v}"),
+        })
+        .collect();
+    (!rest.is_empty()).then(|| rest.join(" · "))
+}
+
+/// 서브에이전트 안쪽 블록 한 줄 (도구 블록 "30줄" 단계)
+fn child_summary(it: &Item, width: usize, cwd: &str) -> Vec<ScreenRow> {
+    match it {
+        Item::Tool(c) => {
+            let (_, st) = tool_icon(c);
+            prefixed_rows(&tool_head(c), &truncate(&shorten(&c.title, cwd), width.saturating_sub(6)), width, hl(st), hl(Hl::ToolTitle))
+        }
+        Item::Agent { text, .. } => prefixed_rows("", &truncate(first_line(text).unwrap_or(""), width), width, Style::new(), Style::new()),
+        Item::Thought { text, .. } => vec![marked("▸ ", format!("생각 ({}자)", text.chars().count()), hl(Hl::Thinking))],
+        other => item_lines(other, width, cwd).into_iter().take(1).collect(),
+    }
+}
+
+/// 앞에 n칸을 더 들여 쓴다
+fn indent_rows(rows: Vec<ScreenRow>, n: usize) -> Vec<ScreenRow> {
+    rows.into_iter()
+        .map(|r| {
+            let mut spans = vec![Span::raw(" ".repeat(n))];
+            spans.extend(r.line.spans);
+            ScreenRow { line: Line::from(spans), deco: r.deco + n, joint: r.joint }
+        })
+        .collect()
+}
+
+/// 서브에이전트 이름 (부모 Agent 도구의 입력 `subagent_type`)
+fn subagent_name(t: &ToolItem) -> Option<&str> {
+    t.raw_input.as_ref()?.get("subagent_type")?.as_str()
+}
+
+fn tool_lines(t: &ToolItem, width: usize, cwd: &str) -> Vec<ScreenRow> {
+    let (_, status_hl) = tool_icon(t);
+    let head = tool_head(t);
     // porchr 맥락 보드 도구 (`보드 + 결정: …`, 코어가 붙인 제목): 접혀 있으면 결과 줄 없이 한 줄 (실패면 오류 첫 줄). 펴면 다른 도구처럼
     if t.collapsed && t.name.as_deref().is_some_and(|n| n.starts_with(BOARD_TOOL_PREFIX)) {
         let mut v = prefixed_rows(&head, &t.title, width, hl(status_hl), hl(Hl::BoardTool));
@@ -1578,14 +1656,28 @@ fn tool_lines(t: &ToolItem, width: usize, cwd: &str) -> Vec<ScreenRow> {
         v.extend(prefixed_rows("  ", &sum, width, Style::new(), out));
     }
     let out_style = if t.status == ToolCallStatus::Failed { hl(Hl::ToolFailed) } else { out };
+    // 서브에이전트 요약: 안쪽 도구 수·글 수
+    let sub_head = || {
+        let tools = t.children.iter().filter(|c| matches!(c, Item::Tool(_))).count();
+        let texts = t.children.iter().filter(|c| matches!(c, Item::Agent { .. })).count();
+        let name = subagent_name(t).map(|n| format!(" {n}")).unwrap_or_default();
+        format!("↳ 서브에이전트{name} · 도구 {tools} · 글 {texts}")
+    };
     if t.collapsed {
         if let Some(first) = t.output.as_deref().and_then(first_line) {
             v.extend(prefixed_rows("  → ", &truncate(first, width.saturating_sub(4)), width, out, out_style));
+        } else if let Some(i) = t.images.first() {
+            v.extend(prefixed_rows("  → ", &image_line(i), width, out, out));
+        }
+        if !t.children.is_empty() {
+            v.extend(prefixed_rows("  ", &sub_head(), width, Style::new(), dim()));
         }
         return v;
     }
-    // 펼친 블록: 명령 전체, diff, 입력, 결과
-    if let Some(cmd) = tv.command() {
+    // 펼친 블록: 명령 전체, diff, 입력, 결과. "전부"면 자르지 않고 숨은 입력 칸까지 (고치기-2)
+    let limit = if t.full { usize::MAX } else { EXPANDED_MAX_LINES };
+    let command = tv.command();
+    if let Some(cmd) = command {
         v.extend(prefixed_rows("  $ ", cmd, width, out, Style::new()));
     } else if !t.diffs.is_empty() {
         for d in &t.diffs {
@@ -1597,20 +1689,97 @@ fn tool_lines(t: &ToolItem, width: usize, cwd: &str) -> Vec<ScreenRow> {
             for l in d.new_text.lines() {
                 diff_lines.push((format!("+ {l}"), hl(Hl::DiffAdd)));
             }
-            let extra = diff_lines.len().saturating_sub(EXPANDED_MAX_LINES);
-            for (l, st) in diff_lines.into_iter().take(EXPANDED_MAX_LINES) {
+            let extra = diff_lines.len().saturating_sub(limit);
+            for (l, st) in diff_lines.into_iter().take(limit) {
                 v.extend(prefixed_rows("  ", &l, width, Style::new(), st));
             }
             if extra > 0 {
-                v.extend(prefixed_rows("  ", &format!("… ({extra}줄 더)"), width, Style::new(), out));
+                v.extend(prefixed_rows("  ", &format!("… ({extra}줄 더 · 전부 펴기)"), width, Style::new(), out));
             }
         }
     } else if let Some(input) = &t.raw_input {
         v.extend(prefixed_rows("  ", &serde_json::to_string_pretty(input).unwrap_or_default(), width, Style::new(), out));
     }
-    if let Some(o) = &t.output {
-        v.extend(prefixed_rows("  ", &head_lines(o, EXPANDED_MAX_LINES), width, Style::new(), out_style));
+    if t.full {
+        if let Some(extra) = extra_input(t, command.is_some()) {
+            v.extend(prefixed_rows("  ", &extra, width, Style::new(), dim()));
+        }
     }
+    if let Some(o) = &t.output {
+        let text = if t.full { o.clone() } else { head_lines(o, limit) };
+        v.extend(prefixed_rows("  ", &text, width, Style::new(), out_style));
+    }
+    for i in &t.images {
+        v.extend(prefixed_rows("  ", &image_line(i), width, Style::new(), out));
+    }
+    if let Some(raw) = &t.raw_output {
+        if t.full {
+            v.extend(prefixed_rows("  ", &format!("원래 결과:\n{}", serde_json::to_string_pretty(raw).unwrap_or_default()), width, Style::new(), dim()));
+        } else {
+            for piece in other_pieces(raw) {
+                v.extend(prefixed_rows("  ", &truncate(&piece, width.saturating_sub(2)), width, Style::new(), dim()));
+            }
+        }
+    }
+    if !t.children.is_empty() {
+        v.extend(prefixed_rows("  ", &sub_head(), width, Style::new(), dim()));
+        let inner = width.saturating_sub(4).max(8);
+        for c in &t.children {
+            let rows = if t.full {
+                let mut c = c.clone();
+                c.open_full();
+                item_lines(&c, inner, cwd)
+            } else {
+                child_summary(c, inner, cwd)
+            };
+            v.extend(indent_rows(rows, 4));
+        }
+    }
+    v
+}
+
+/// 에이전트 출력의 이름표 (ADR-0023 `agent_output`). 아는 `source`는 이름을 붙인다 (표현)
+pub fn output_label(o: &OutputItem) -> String {
+    match o.kind {
+        AgentOutputKind::TaskNotification => "작업 알림".into(),
+        AgentOutputKind::Hook => match o.raw.get("hook_name").and_then(|h| h.as_str()) {
+            Some(h) => format!("훅 {h}"),
+            None => "훅".into(),
+        },
+        // 0.1.0의 에이전트는 Claude Code 하나라 이름을 둔다 (다른 어댑터가 생기면 세션의 에이전트 이름으로)
+        AgentOutputKind::CliText | AgentOutputKind::Interrupted => "Claude Code 글".into(),
+        AgentOutputKind::Stderr => "표준 에러".into(),
+        AgentOutputKind::UnsupportedRequest => "porchr가 답하지 못한 요청".into(),
+        AgentOutputKind::Unlisted => match o.source.as_str() {
+            "system/compact_boundary" => "대화 압축 (system/compact_boundary)".into(),
+            "stdout" => "JSON 아닌 출력".into(),
+            other => format!("모르는 출력 ({other})"),
+        },
+        AgentOutputKind::Unknown => format!("에이전트 출력 ({})", o.source),
+    }
+}
+
+/// 에이전트 출력 블록: 접히면 흐린 한 줄 `· 이름표  글 첫 줄`, 펴면 글 전부와 원래 JSON
+fn output_lines(o: &OutputItem, width: usize) -> Vec<ScreenRow> {
+    let label = output_label(o);
+    let st = dim();
+    if o.collapsed {
+        let first = match o.kind {
+            AgentOutputKind::UnsupportedRequest => o.text.as_deref().map(|t| format!("{t} → 오류로 답했다")),
+            _ => o.text.as_deref().and_then(first_line).map(String::from),
+        };
+        let line = match first {
+            Some(f) => format!("{label}  {f}"),
+            None => label,
+        };
+        return prefixed_rows("· ", &truncate(&line, width.saturating_sub(2)), width, st, st);
+    }
+    let mut v = prefixed_rows("▾ ", &label, width, st, st);
+    if let Some(t) = &o.text {
+        v.extend(prefixed_rows("  ", t, width, Style::new(), st));
+    }
+    let raw = serde_json::to_string_pretty(&o.raw).unwrap_or_default();
+    v.extend(prefixed_rows("  ", &format!("원래 JSON:\n{raw}"), width, Style::new(), st));
     v
 }
 
@@ -1707,15 +1876,27 @@ fn item_lines(item: &Item, width: usize, cwd: &str) -> Vec<ScreenRow> {
         }
         Item::Permission(p) => permission_lines(p, width, cwd),
         Item::Question(q) => question_lines(q, width),
-        Item::TurnEnd { stop_reason, is_error } => vec![ScreenRow::plain(match stop_reason.as_str() {
-            "end_turn" if !is_error => Line::styled("── 턴 끝 ──", hl(Hl::TurnEnd)),
-            "cancelled" => Line::styled("── 중단됨 ──", hl(Hl::TurnCancelled)),
-            "process_exited" => Line::styled("── 에이전트 프로세스가 끝났다 ──", hl(Hl::TurnError)),
-            "core_restarted" => Line::styled("── 코어가 다시 떠서 턴이 끊겼다 ──", hl(Hl::TurnError)),
-            other if *is_error => Line::styled(format!("── 턴 끝 · 오류 ({other}) ──"), hl(Hl::TurnError)),
-            other => Line::styled(format!("── 턴 끝 · {other} ──"), hl(Hl::TurnEnd)),
-        })],
+        Item::TurnEnd { stop_reason, is_error, errors, collapsed } => {
+            // 오류 글이 있으면 줄에 수를 붙이고, 펴면 글 전부 (TurnEnded.errors)
+            let n = if errors.is_empty() { String::new() } else { format!(" · 오류 글 {}", errors.len()) };
+            let (text, style) = match stop_reason.as_str() {
+                "end_turn" if !is_error => (format!("── 턴 끝{n} ──"), hl(Hl::TurnEnd)),
+                "cancelled" => (format!("── 중단됨{n} ──"), hl(Hl::TurnCancelled)),
+                "process_exited" => (format!("── 에이전트 프로세스가 끝났다{n} ──"), hl(Hl::TurnError)),
+                "core_restarted" => (format!("── 코어가 다시 떠서 턴이 끊겼다{n} ──"), hl(Hl::TurnError)),
+                other if *is_error => (format!("── 턴 끝 · 오류 ({other}){n} ──"), hl(Hl::TurnError)),
+                other => (format!("── 턴 끝 · {other}{n} ──"), hl(Hl::TurnEnd)),
+            };
+            let mut v = vec![ScreenRow::plain(Line::styled(text, style))];
+            if !*collapsed {
+                for e in errors {
+                    v.extend(prefixed_rows("  ", e, width, dim(), dim()));
+                }
+            }
+            v
+        }
         Item::Error { message } => prefixed_rows(&format!("{} ", icons::get(Icon::Error)), message, width, hl(Hl::ErrorMsg), hl(Hl::ErrorMsg)),
+        Item::Output(o) => output_lines(o, width),
     }
 }
 
@@ -1738,11 +1919,31 @@ pub fn item_source(item: &Item, cwd: &str) -> Option<String> {
             } else if let Some(input) = &t.raw_input {
                 out.push(serde_json::to_string_pretty(input).unwrap_or_default());
             }
+            if let Some(extra) = extra_input(t, tv.command().is_some()) {
+                out.push(extra);
+            }
             if let Some(o) = &t.output {
                 out.push(o.trim_end_matches('\n').to_string());
             }
+            out.extend(t.images.iter().map(image_line));
+            if let Some(raw) = &t.raw_output {
+                out.push(serde_json::to_string_pretty(raw).unwrap_or_default());
+            }
+            // 서브에이전트 안쪽 블록의 원문도
+            for c in &t.children {
+                if let Some(src) = item_source(c, cwd) {
+                    out.push(src);
+                }
+            }
             Some(out.join("\n"))
         }
+        Item::Output(o) => {
+            let mut out = vec![output_label(o)];
+            out.extend(o.text.clone());
+            out.push(serde_json::to_string_pretty(&o.raw).unwrap_or_default());
+            Some(out.join("\n"))
+        }
+        Item::TurnEnd { errors, .. } if !errors.is_empty() => Some(errors.join("\n")),
         Item::Plan { entries } => Some(
             entries
                 .iter()
@@ -2449,7 +2650,7 @@ mod tests {
     fn cancelled_turn_and_narrow_wrap() {
         let mut s = state_with("interrupt", false);
         let scr = screen(&mut s, 40, 20);
-        assert!(scr.contains("── 중단됨 ──"), "{scr}");
+        assert!(scr.contains("── 중단됨 · 오류 글 1 ──"), "턴 오류 글이 있으면 수를 붙인다\n{scr}");
         for line in scr.lines() {
             assert!(UnicodeWidthStr::width(line) <= 40, "넘친 줄: {line}");
         }
@@ -2526,6 +2727,117 @@ mod tests {
         let cell = t.backend().buffer().cell((4, row)).unwrap().clone();
         assert_eq!(cell.symbol(), "c");
         assert_eq!(cell.fg, crate::theme::hl(Hl::ComplHint).fg.unwrap_or(Color::Reset), "남은 글자는 흐리게");
+    }
+
+    #[test]
+    fn tool_block_full_stage_and_close_one() {
+        use crate::keymap::Action;
+        let mut s = UiState::new("s".into(), CWD.into(), None);
+        let mut t = crate::model::ToolItem::new("t1".into(), "seq 50".into());
+        t.name = Some("Bash".into());
+        t.kind = Some(porchr_proto::ToolKind::Execute);
+        t.status = ToolCallStatus::Completed;
+        t.raw_input = Some(serde_json::json!({"command": "seq 50", "description": "목록", "timeout": 600000}));
+        t.output = Some((1..=50).map(|i| format!("줄 {i}\n")).collect());
+        s.transcript.items.push(Item::Tool(t));
+        s.transcript.seqs.push(1);
+        s.transcript.last_seq = 1;
+        s.focus = Focus::Transcript;
+        s.selected = 0;
+        // Enter·za: 접힘 → 앞 30줄 (숨은 입력 칸은 아직)
+        s.handle(Action::BlockToggle);
+        let scr = screen(&mut s, 80, 80);
+        assert!(scr.contains("줄 30") && !scr.contains("줄 31") && scr.contains("… (20줄 더 · 전부 펴기)") && !scr.contains("description"), "{scr}");
+        // zO: 전부 (결과 전부, Bash의 command 밖 입력 칸)
+        s.handle(Action::BlockFull);
+        let scr = screen(&mut s, 80, 80);
+        assert!(scr.contains("줄 50") && scr.contains("description: 목록 · timeout: 600000") && !scr.contains("줄 더"), "{scr}");
+        assert!(s.transcript.items[0].fully_open());
+        // zc: 전부 → 30줄 → 접힘
+        s.handle(Action::BlockClose);
+        assert!(screen(&mut s, 80, 80).contains("… (20줄 더 · 전부 펴기)"));
+        s.handle(Action::BlockClose);
+        assert!(s.transcript.items[0].collapsed());
+        // Enter는 30줄 단계와 접힘만 오간다 (전부에서 Enter면 접힌다)
+        s.handle(Action::BlockFull);
+        s.handle(Action::BlockToggle);
+        assert!(s.transcript.items[0].collapsed());
+        // 찾기는 "전부" 모양으로 찾는다
+        assert!(full_text(&s.transcript.items[0], 78, CWD).contains("줄 50"));
+        // 원문 복사도 숨은 입력 칸까지
+        assert!(item_source(&s.transcript.items[0], CWD).unwrap().contains("description: 목록"));
+    }
+
+    #[test]
+    fn subagent_inside_parent_image_and_agent_output() {
+        use crate::keymap::Action;
+        let mut s = state_with("subagent", false);
+        let scr = screen(&mut s, 120, 40);
+        assert!(scr.contains("↳ 서브에이전트 Explore · 도구 2 · 글 0"), "접힌 부모에 요약 한 줄\n{scr}");
+        assert!(!scr.contains("head -n 1"), "안쪽 도구는 부모를 펴야 보인다\n{scr}");
+        assert!(scr.contains("→ [그림 image/png · 4×3 · 73 B]"), "그림 결과는 종류·크기 한 줄\n{scr}");
+        assert!(scr.contains("· 작업 알림  This agent's report"), "작업 알림은 흐린 한 줄\n{scr}");
+        assert!(!scr.contains("porchr가 claude에 더한 것"), "agent_launch는 화면에 두지 않는다\n{scr}");
+        let agent = s.transcript.items.iter().position(|i| matches!(i, Item::Tool(t) if t.name.as_deref() == Some("Agent"))).unwrap();
+        s.focus = Focus::Transcript;
+        s.selected = agent;
+        // 30줄: 안쪽 것마다 한 줄
+        s.handle(Action::BlockToggle);
+        let scr = screen(&mut s, 120, 60);
+        assert!(scr.contains("head -n 1") && !scr.contains("alpha.txt: alpha line one"), "{scr}");
+        // 전부: 안쪽 결과까지
+        s.handle(Action::BlockFull);
+        let scr = screen(&mut s, 120, 80);
+        assert!(scr.contains("alpha.txt: alpha line one"), "{scr}");
+        // 원문 복사는 안쪽 것까지
+        assert!(item_source(&s.transcript.items[agent], CWD).unwrap().contains("alpha.txt: alpha line one"));
+        // 에이전트 출력을 펴면 글 전부와 원래 JSON
+        let note = s.transcript.items.iter().position(|i| matches!(i, Item::Output(_))).unwrap();
+        s.selected = note;
+        s.handle(Action::BlockToggle);
+        let scr = screen(&mut s, 120, 80);
+        assert!(scr.contains("▾ 작업 알림") && scr.contains("원래 JSON:") && scr.contains("\"subtype\": \"task_notification\""), "{scr}");
+    }
+
+    #[test]
+    fn agent_output_labels_and_turn_errors() {
+        use crate::model::OutputItem;
+        use porchr_proto::AgentOutputKind as K;
+        let out = |kind, source: &str, text: Option<&str>| {
+            Item::Output(OutputItem { kind, source: source.into(), text: text.map(String::from), raw: serde_json::json!({"hook_name": "SessionStart:startup"}), collapsed: true })
+        };
+        let mut s = UiState::new("s".into(), CWD.into(), None);
+        s.transcript.items = vec![
+            out(K::Hook, "system/hook_response", Some("오늘의 할 일: 시험\n둘째 줄")),
+            out(K::Interrupted, "user/text", Some("[Request interrupted by user]")),
+            out(K::Stderr, "stderr", Some("Warning: 무엇")),
+            out(K::Unlisted, "system/compact_boundary", None),
+            out(K::Unlisted, "system/api_retry", None),
+            out(K::UnsupportedRequest, "control_request/hook_callback", Some("hook_callback")),
+            Item::TurnEnd { stop_reason: "cancelled".into(), is_error: false, errors: vec!["[ede_diagnostic] 무엇".into()], collapsed: true },
+        ];
+        s.transcript.seqs = (1..=7).collect();
+        s.transcript.last_seq = 7;
+        let scr = screen(&mut s, 100, 30);
+        for want in [
+            "· 훅 SessionStart:startup  오늘의 할 일: 시험",
+            "· Claude Code 글  [Request interrupted by user]",
+            "· 표준 에러  Warning: 무엇",
+            "· 대화 압축 (system/compact_boundary)",
+            "· 모르는 출력 (system/api_retry)",
+            "· porchr가 답하지 못한 요청  hook_callback → 오류로 답했다",
+            "── 중단됨 · 오류 글 1 ──",
+        ] {
+            assert!(scr.contains(want), "{want}\n{scr}");
+        }
+        assert!(!scr.contains("둘째 줄") && !scr.contains("ede_diagnostic"), "접혀 있으면 한 줄\n{scr}");
+        s.transcript.items[6].toggle();
+        assert!(screen(&mut s, 100, 30).contains("[ede_diagnostic] 무엇"), "턴 끝 줄을 펴면 오류 글");
+        for (w, h) in [(30, 12), (24, 8)] {
+            for line in screen(&mut s, w, h).lines() {
+                assert!(UnicodeWidthStr::width(line) <= w as usize, "{w}x{h} 넘친 줄: {line}");
+            }
+        }
     }
 
     #[test]

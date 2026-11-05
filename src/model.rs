@@ -12,13 +12,16 @@
 //! | `plan` | 계획 블록 (할 일마다 상태 표시) |
 //! | `permission_request` / `permission_resolved` | 권한 블록 + 기다리는 요청 목록 (답 창) |
 //! | `elicitation_request` / `elicitation_resolved` | 질문 블록 + 기다리는 요청 목록 (답 창) |
-//! | `turn_ended`, `error` | 턴 끝 줄, 오류 블록 |
+//! | `turn_ended`, `error` | 턴 끝 줄 (오류 글이 있으면 펴서 본다), 오류 블록 |
+//! | `agent_output` | 에이전트 출력 블록 (흐린 한 줄, 펴면 글 전부와 원래 JSON. ADR-0023) |
+//! | `agent_launch`, 권한·질문 답의 `sentMessage` | 블록 없이 기록에만 (porchr와 에이전트 사이에 오간 것은 화면에 두지 않는다, 사용자 결정 2026-11-06) |
+//! | `_meta.porchr.parentToolCallId`가 있는 것 | 서브에이전트 안쪽: 부모 도구 블록 안에 (부모를 못 찾으면 제자리) |
 //! | `session_state`, `usage_update`, `rate_limit` | 블록 없이 머리줄·에이전트 줄 |
 //! | `available_commands_update` | 블록 없이 목록만 (자동완성, complete.rs) |
 //! | `prompt_suggestion` | 블록 없이 다음 질문 추천만 (입력창에 흐리게, 다음 턴이 시작되면 지운다) |
 
 use porchr_proto::{
-    AvailableCommand, ContentBlock, ContentChunk, Decision, Diff, ElicitationAction, ElicitationProperty, ElicitationRequest,
+    AgentOutputKind, AvailableCommand, ContentBlock, ContentChunk, Decision, Diff, ElicitationAction, ElicitationProperty, ElicitationRequest,
     ElicitationValue, EventBody, McpServerStatus, PendingPermission, PlanEntry, RateLimit, RawEvent, SessionState, SessionStatePatch, ToolCallContent,
     ToolCallStatus, ToolKind, UsageUpdate,
 };
@@ -54,10 +57,41 @@ pub enum Item {
     TurnEnd {
         stop_reason: String,
         is_error: bool,
+        /// 에이전트가 턴 끝에 낸 오류 글 (`TurnEnded.errors`). 있으면 펴서 본다
+        errors: Vec<String>,
+        collapsed: bool,
     },
     Error {
         message: String,
     },
+    /// 에이전트 CLI가 낸 것 가운데 메시지 모양이 아닌 것 (`agent_output`, ADR-0023)
+    Output(OutputItem),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OutputItem {
+    pub kind: AgentOutputKind,
+    /// 원래 종류 (`system/compact_boundary`, `stderr` …)
+    pub source: String,
+    pub text: Option<String>,
+    pub raw: Value,
+    pub collapsed: bool,
+}
+
+/// 도구 결과의 그림 (그림 자체는 그리지 않는다. 종류·크기 한 줄)
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImageInfo {
+    pub mime: String,
+    pub bytes: usize,
+    /// 가로×세로 (png·gif·jpeg 머리에서 읽는다)
+    pub size: Option<(u32, u32)>,
+}
+
+/// 블록의 접힘 단계 (찾기가 폈다가 되돌릴 때)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fold {
+    pub collapsed: bool,
+    pub full: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -74,6 +108,33 @@ pub struct ToolItem {
     /// 결과 글 (content의 글 조각을 이은 것)
     pub output: Option<String>,
     pub collapsed: bool,
+    /// 펼쳤을 때 "전부" 단계인가 (명령·입력 전체·결과 전체, 고치기-2). false면 결과 앞 30줄
+    pub full: bool,
+    /// 원래 결과 (`rawOutput`: 글·그림이 아닌 조각이 있을 때 코어가 넣는다)
+    pub raw_output: Option<Value>,
+    pub images: Vec<ImageInfo>,
+    /// 서브에이전트 안쪽 블록 (이 도구 호출이 부모다)
+    pub children: Vec<Item>,
+}
+
+impl ToolItem {
+    pub fn new(id: String, title: String) -> Self {
+        Self {
+            id,
+            title,
+            name: None,
+            kind: None,
+            status: ToolCallStatus::Pending,
+            raw_input: None,
+            diffs: vec![],
+            output: None,
+            collapsed: true,
+            full: false,
+            raw_output: None,
+            images: vec![],
+            children: vec![],
+        }
+    }
 }
 
 impl ToolItem {
@@ -99,7 +160,73 @@ impl ToolItem {
         if !texts.is_empty() {
             self.output = Some(texts.join("\n"));
         }
+        let images: Vec<ImageInfo> = content
+            .iter()
+            .filter_map(|c| match c {
+                ToolCallContent::Content { content: ContentBlock::Image(i) } => Some(image_info(&i.mime_type, &i.data)),
+                _ => None,
+            })
+            .collect();
+        if !images.is_empty() {
+            self.images = images;
+        }
     }
+}
+
+/// base64 그림의 바이트 수와 가로×세로
+pub fn image_info(mime: &str, data: &str) -> ImageInfo {
+    let bytes = base64_decode(data);
+    let size = match bytes.as_slice() {
+        [0x89, b'P', b'N', b'G', ..] if bytes.len() >= 24 => {
+            Some((u32::from_be_bytes(bytes[16..20].try_into().unwrap()), u32::from_be_bytes(bytes[20..24].try_into().unwrap())))
+        }
+        [b'G', b'I', b'F', ..] if bytes.len() >= 10 => Some((u16::from_le_bytes([bytes[6], bytes[7]]) as u32, u16::from_le_bytes([bytes[8], bytes[9]]) as u32)),
+        [0xFF, 0xD8, ..] => jpeg_size(&bytes),
+        _ => None,
+    };
+    ImageInfo { mime: mime.to_string(), bytes: bytes.len(), size }
+}
+
+/// JPEG: SOF 표지(C0~CF, C4·C8·CC 빼고)의 세로·가로
+fn jpeg_size(b: &[u8]) -> Option<(u32, u32)> {
+    let mut i = 2;
+    while i + 9 < b.len() {
+        if b[i] != 0xFF {
+            return None;
+        }
+        let m = b[i + 1];
+        let len = u16::from_be_bytes([b[i + 2], b[i + 3]]) as usize;
+        if (0xC0..=0xCF).contains(&m) && !matches!(m, 0xC4 | 0xC8 | 0xCC) {
+            let h = u16::from_be_bytes([b[i + 5], b[i + 6]]) as u32;
+            let w = u16::from_be_bytes([b[i + 7], b[i + 8]]) as u32;
+            return Some((w, h));
+        }
+        i += 2 + len;
+    }
+    None
+}
+
+fn base64_decode(s: &str) -> Vec<u8> {
+    let val = |c: u8| match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'+' | b'-' => Some(62),
+        b'/' | b'_' => Some(63),
+        _ => None,
+    };
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0);
+    for v in s.bytes().filter_map(val) {
+        acc = (acc << 6) | v as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -173,19 +300,86 @@ pub fn permission_text(p: &PendingPermission) -> Option<String> {
 }
 
 impl Item {
-    /// 접힌 블록인가 (생각·도구는 처음에 접혀 있다)
+    /// 접힌 블록인가 (생각·도구·에이전트 출력은 처음에 접혀 있다, 턴 끝 줄은 오류 글이 있을 때만)
     pub fn collapsed(&self) -> bool {
-        matches!(self, Item::Thought { collapsed: true, .. } | Item::Tool(ToolItem { collapsed: true, .. }))
+        match self {
+            Item::Thought { collapsed, .. } | Item::Tool(ToolItem { collapsed, .. }) | Item::Output(OutputItem { collapsed, .. }) => *collapsed,
+            Item::TurnEnd { collapsed, errors, .. } => *collapsed && !errors.is_empty(),
+            _ => false,
+        }
     }
 
-    /// 접고 펼 수 있는 블록이면 바꾸고 true
-    pub fn toggle(&mut self) -> bool {
+    fn collapsed_mut(&mut self) -> Option<&mut bool> {
         match self {
-            Item::Thought { collapsed, .. } | Item::Tool(ToolItem { collapsed, .. }) => {
-                *collapsed = !*collapsed;
+            Item::Thought { collapsed, .. } | Item::Tool(ToolItem { collapsed, .. }) | Item::Output(OutputItem { collapsed, .. }) => Some(collapsed),
+            Item::TurnEnd { collapsed, errors, .. } if !errors.is_empty() => Some(collapsed),
+            _ => None,
+        }
+    }
+
+    /// 접고 펼 수 있는 블록이면 바꾸고 true (Enter·za: 접힘 ↔ 펼침. 도구는 펼치면 앞 30줄 단계)
+    pub fn toggle(&mut self) -> bool {
+        if let Item::Tool(t) = self {
+            t.full = false;
+        }
+        match self.collapsed_mut() {
+            Some(c) => {
+                *c = !*c;
                 true
             }
-            _ => false,
+            None => false,
+        }
+    }
+
+    /// 가리는 것 없이 다 펴져 있나 (도구는 "전부" 단계, 고치기-2)
+    pub fn fully_open(&self) -> bool {
+        match self {
+            Item::Tool(t) => !t.collapsed && t.full,
+            other => !other.collapsed(),
+        }
+    }
+
+    /// 전부 펴기 (zO). 바뀌었으면 true
+    pub fn open_full(&mut self) -> bool {
+        if self.fully_open() {
+            return false;
+        }
+        if let Item::Tool(t) = self {
+            t.full = true;
+        }
+        if let Some(c) = self.collapsed_mut() {
+            *c = false;
+        }
+        true
+    }
+
+    /// 한 단계 접기 (zc): 도구는 전부 → 30줄 → 접힘. 바뀌었으면 true
+    pub fn close_one(&mut self) -> bool {
+        match self {
+            Item::Tool(t) if !t.collapsed && t.full => {
+                t.full = false;
+                true
+            }
+            other => match other.collapsed_mut() {
+                Some(c) if !*c => {
+                    *c = true;
+                    true
+                }
+                _ => false,
+            },
+        }
+    }
+
+    pub fn fold(&self) -> Fold {
+        Fold { collapsed: self.collapsed(), full: matches!(self, Item::Tool(t) if t.full) }
+    }
+
+    pub fn set_fold(&mut self, f: Fold) {
+        if let Item::Tool(t) = self {
+            t.full = f.full;
+        }
+        if let Some(c) = self.collapsed_mut() {
+            *c = f.collapsed;
         }
     }
 }
@@ -283,7 +477,16 @@ impl Transcript {
     }
 
     pub fn apply_body(&mut self, body: &EventBody) {
+        // 서브에이전트 안쪽: 부모 도구 블록 안에 (부모를 못 찾으면 제자리)
+        if let Some(parent) = parent_of(body) {
+            if let Some(t) = tool_in(&mut self.items, &parent) {
+                push_child(&mut t.children, body);
+                return;
+            }
+        }
         match body {
+            // porchr가 에이전트에 더한 것: 기록에만 둔다 (사용자 결정 2026-11-06). 흘러 들어오던 글을 끊지 않는다
+            EventBody::AgentLaunch(_) => {}
             EventBody::AgentMessageChunk(c) => {
                 self.close(false, true);
                 self.push_agent(c);
@@ -375,11 +578,9 @@ impl Transcript {
         }
     }
 
+    /// 도구 블록 (서브에이전트 안쪽까지)
     fn tool_mut(&mut self, id: &str) -> Option<&mut ToolItem> {
-        self.items.iter_mut().rev().find_map(|i| match i {
-            Item::Tool(t) if t.id == id => Some(t),
-            _ => None,
-        })
+        tool_in(&mut self.items, id)
     }
 
     fn apply_content(&mut self, body: &EventBody) {
@@ -393,24 +594,10 @@ impl Transcript {
                 }
             }
             EventBody::ToolCall(tc) => {
-                let mut item = ToolItem {
-                    id: tc.tool_call_id.clone(),
-                    title: tc.title.clone(),
-                    name: tc.name.clone(),
-                    kind: tc.kind,
-                    status: tc.status.unwrap_or(ToolCallStatus::Pending),
-                    raw_input: tc.raw_input.clone(),
-                    diffs: vec![],
-                    output: None,
-                    collapsed: true,
-                };
-                item.set_content(&tc.content);
+                let item = tool_item(tc);
                 // 같은 id가 다시 오면 (ACP: 다시 보내기) 새 블록 대신 바꾼다
                 match self.tool_mut(&tc.tool_call_id) {
-                    Some(t) => {
-                        item.collapsed = t.collapsed;
-                        *t = item;
-                    }
+                    Some(t) => replace_tool(t, item),
                     None => self.items.push(Item::Tool(item)),
                 }
             }
@@ -434,6 +621,9 @@ impl Transcript {
                 }
                 if let Some(content) = &u.content {
                     t.set_content(content);
+                }
+                if u.raw_output.is_some() {
+                    t.raw_output = u.raw_output.clone();
                 }
             }
             EventBody::Plan(p) => self.items.push(Item::Plan { entries: p.entries.clone() }),
@@ -478,8 +668,14 @@ impl Transcript {
                 }
                 self.pending.retain(|p| p.request_id() != r.request_id);
             }
-            EventBody::TurnEnded(t) => self.items.push(Item::TurnEnd { stop_reason: t.stop_reason.clone(), is_error: t.is_error }),
+            EventBody::TurnEnded(t) => self.items.push(Item::TurnEnd {
+                stop_reason: t.stop_reason.clone(),
+                is_error: t.is_error,
+                errors: t.errors.clone().unwrap_or_default(),
+                collapsed: true,
+            }),
             EventBody::Error(e) => self.items.push(Item::Error { message: e.message.clone() }),
+            EventBody::AgentOutput(o) => self.items.push(output_item(o)),
             _ => {}
         }
     }
@@ -493,6 +689,83 @@ impl Transcript {
                 _ => {}
             }
         }
+    }
+}
+
+/// 서브에이전트 안쪽에서 나온 이벤트면 부모 도구 호출 id (`_meta.porchr.parentToolCallId`, ADR-0023)
+fn parent_of(body: &EventBody) -> Option<String> {
+    match body {
+        EventBody::AgentMessageChunk(c) | EventBody::AgentThoughtChunk(c) => c.parent_tool_call_id().map(String::from),
+        EventBody::ToolCall(t) => t.parent_tool_call_id().map(String::from),
+        EventBody::AgentOutput(o) => porchr_proto::parent_of(o.meta.as_ref()).map(String::from),
+        _ => None,
+    }
+}
+
+/// 블록 목록에서 도구 블록을 찾는다 (뒤에서부터, 서브에이전트 안쪽까지)
+fn tool_in<'a>(items: &'a mut [Item], id: &str) -> Option<&'a mut ToolItem> {
+    for i in items.iter_mut().rev() {
+        if let Item::Tool(t) = i {
+            if t.id == id {
+                return Some(t);
+            }
+            if let Some(found) = tool_in(&mut t.children, id) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+fn tool_item(tc: &porchr_proto::ToolCall) -> ToolItem {
+    let mut item = ToolItem::new(tc.tool_call_id.clone(), tc.title.clone());
+    item.name = tc.name.clone();
+    item.kind = tc.kind;
+    item.status = tc.status.unwrap_or(ToolCallStatus::Pending);
+    item.raw_input = tc.raw_input.clone();
+    item.raw_output = tc.raw_output.clone();
+    item.set_content(&tc.content);
+    item
+}
+
+/// 다시 온 도구 호출로 바꾼다. 접힘 단계와 안쪽 블록은 그대로
+fn replace_tool(t: &mut ToolItem, mut item: ToolItem) {
+    item.collapsed = t.collapsed;
+    item.full = t.full;
+    item.children = std::mem::take(&mut t.children);
+    *t = item;
+}
+
+fn output_item(o: &porchr_proto::AgentOutput) -> Item {
+    Item::Output(OutputItem { kind: o.kind, source: o.source.clone(), text: o.text.clone(), raw: o.raw.clone(), collapsed: true })
+}
+
+/// 서브에이전트 안쪽 블록을 부모 안에 넣는다. 글·생각은 같은 `messageId`끼리 모은다 (안쪽 메시지는 조각 없이 한 번에 온다)
+fn push_child(children: &mut Vec<Item>, body: &EventBody) {
+    match body {
+        EventBody::AgentMessageChunk(c) | EventBody::AgentThoughtChunk(c) => {
+            let Some(text) = c.as_text() else { return };
+            let thought = matches!(body, EventBody::AgentThoughtChunk(_));
+            let found = children.iter_mut().rev().find(|i| match i {
+                Item::Agent { message_id, .. } if !thought => c.message_id.is_some() && *message_id == c.message_id,
+                Item::Thought { message_id, .. } if thought => c.message_id.is_some() && *message_id == c.message_id,
+                _ => false,
+            });
+            match found {
+                Some(Item::Agent { text: t, .. } | Item::Thought { text: t, .. }) => t.push_str(text),
+                _ if thought => children.push(Item::Thought { text: text.into(), message_id: c.message_id.clone(), open: false, collapsed: true }),
+                _ => children.push(Item::Agent { text: text.into(), message_id: c.message_id.clone(), open: false }),
+            }
+        }
+        EventBody::ToolCall(tc) => {
+            let item = tool_item(tc);
+            match tool_in(children, &tc.tool_call_id) {
+                Some(t) => replace_tool(t, item),
+                None => children.push(Item::Tool(item)),
+            }
+        }
+        EventBody::AgentOutput(o) => children.push(output_item(o)),
+        _ => {}
     }
 }
 
@@ -523,6 +796,44 @@ pub mod tests {
             t.apply(&ev);
         }
         t
+    }
+
+    #[test]
+    fn subagent_events_go_inside_parent_and_images_are_measured() {
+        let t = replay("subagent");
+        let tops: Vec<&ToolItem> = t.items.iter().filter_map(|i| if let Item::Tool(t) = i { Some(t) } else { None }).collect();
+        assert_eq!(tops.iter().map(|t| t.name.as_deref().unwrap()).collect::<Vec<_>>(), ["Agent", "Read"], "안쪽 도구는 위에 없다");
+        let inner: Vec<&str> = tops[0].children.iter().filter_map(|c| if let Item::Tool(t) = c { t.name.as_deref() } else { None }).collect();
+        assert_eq!(inner, ["Bash", "SubagentHandback"]);
+        assert!(tops[0].children.iter().all(|c| matches!(c, Item::Tool(t) if t.status == ToolCallStatus::Completed)), "안쪽 결과도 반영");
+        assert_eq!(tops[1].images, vec![ImageInfo { mime: "image/png".into(), bytes: 73, size: Some((4, 3)) }]);
+        assert!(t.items.iter().any(|i| matches!(i, Item::Output(o) if o.kind == AgentOutputKind::TaskNotification)));
+        // 본 에이전트 글만 위에
+        let texts: Vec<&str> = t.items.iter().filter_map(|i| if let Item::Agent { text, .. } = i { Some(text.as_str()) } else { None }).collect();
+        assert_eq!(texts.len(), 1);
+        assert!(texts[0].starts_with("I opened dot.png"));
+        assert_eq!(t.seqs.len(), t.items.len());
+    }
+
+    #[test]
+    fn image_sizes_from_headers() {
+        let b64 = |b: &[u8]| {
+            const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            let mut out = String::new();
+            for c in b.chunks(3) {
+                let n = c.iter().enumerate().fold(0u32, |n, (i, x)| n | (*x as u32) << (16 - 8 * i));
+                for i in 0..=c.len() {
+                    out.push(A[(n >> (18 - 6 * i) & 63) as usize] as char);
+                }
+            }
+            out
+        };
+        let gif = b"GIF89a\x10\x00\x20\x00rest";
+        assert_eq!(image_info("image/gif", &b64(gif)).size, Some((16, 32)));
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x00, 0x30, 0x00, 0x40, 0x03, 0x00, 0x00];
+        assert_eq!(image_info("image/jpeg", &b64(&jpeg)).size, Some((64, 48)));
+        let i = image_info("image/webp", &b64(b"RIFF....WEBP"));
+        assert_eq!((i.size, i.bytes), (None, 12), "모르면 바이트만");
     }
 
     fn feed(t: &mut Transcript, bodies: Vec<EventBody>) {

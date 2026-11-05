@@ -52,6 +52,8 @@
 //!   - `mode.define`의 `visual`은 지금 창(입력창이나 대화 창)에서 고르기를 시작한다. state 표 `visual`도 지금 창의 고르기
 //!   - 블록 동작: `block.next/prev`는 커서를 앞·다음 블록 처음으로 (`prev`는 블록 가운데면 먼저 그 블록 처음), `block.toggle`은 커서 블록,
 //!     새 동작 `block.yank`: 커서 블록의 원문을 복사한다 (에이전트 글·생각은 Markdown, 사용자 글은 보낸 글, 도구는 명령·diff·결과 전체, 계획은 항목)
+//!   - 새 동작 `block.full`(전부 펴기: 도구는 명령·입력 전체·결과 전체·서브에이전트 안쪽까지)과 `block.close`(한 단계 접기: 도구는 전부 → 30줄 → 접힘).
+//!     `block.toggle`은 접힘 ↔ 펼침(도구는 앞 30줄)이다. 내장 키는 대화 창 → ←. 에이전트 출력·오류 글이 있는 턴 끝 줄도 접고 편다 (고치기-2, ADR-0025)
 //!   - 복사한 글은 화면에 보이는 글에서 줄 앞 장식(블록 머리표, 인용·코드 막대, 감긴 줄 들여쓰기)을 빼고 감긴 줄은 이은 것이다. 목록 표시는 남긴다
 //!   - 묶이지 않은 화살표·Home·End·BS는 이동이다 (`builtin_keys = false`일 때. 입력창과 같다)
 //! - **찾기·턴 점프·마크·`$EDITOR`** (묶음 D-3, search.rs·jump.rs·editor.rs, `ui-overhaul.md` 15장):
@@ -1708,7 +1710,7 @@ mod tests {
         st.transcript.items = vec![
             Item::User { text: "질문".into(), message_id: None },
             Item::Agent { text: md.into(), message_id: None, open: false },
-            Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false },
+            Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true },
         ];
         h.start(&mut st);
         crate::view::screen(&mut st, 60, 30);
@@ -1772,6 +1774,39 @@ mod tests {
         assert!(before.starts_with("문단은"), "{before}");
     }
 
+    /// 고치기-2: zO 전부 펴기, zc 한 단계 접기, za는 접힘 ↔ 30줄. 찾기는 전부 펴고, 그만두면 펴기 전 단계로
+    #[test]
+    fn nvim_full_fold_keys() {
+        use crate::model::{Item, ToolItem};
+        let mut h = nvim();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        let mut t = ToolItem::new("t1".into(), "Bash".into());
+        t.name = Some("Bash".into());
+        t.status = porchr_proto::ToolCallStatus::Completed;
+        t.raw_input = Some(json!({"command": "seq 40", "description": "숫자"}));
+        t.output = Some((1..=40).map(|i| format!("n{i}\n")).collect());
+        st.transcript.items = vec![Item::User { text: "질문".into(), message_id: None }, Item::Tool(t)];
+        h.start(&mut st);
+        crate::view::screen(&mut st, 60, 80);
+        press(&mut h, &mut st, "<C-k>G");
+        assert_eq!(st.selected, 1);
+        let fold = |st: &UiState| (st.transcript.items[1].collapsed(), st.transcript.items[1].fully_open());
+        press(&mut h, &mut st, "zO");
+        assert_eq!(fold(&st), (false, true), "zO: 전부");
+        press(&mut h, &mut st, "zc");
+        assert_eq!(fold(&st), (false, false), "zc: 30줄");
+        press(&mut h, &mut st, "zc");
+        assert_eq!(fold(&st), (true, false), "zc: 접힘");
+        press(&mut h, &mut st, "za");
+        assert_eq!(fold(&st), (false, false), "za: 30줄");
+        // 31줄 뒤는 30줄 단계에 없다 → 찾으면 전부 펴고, 그만두면 30줄로 되돌린다
+        crate::view::screen(&mut st, 60, 80);
+        press(&mut h, &mut st, "gg/n40");
+        assert_eq!(fold(&st), (false, true), "찾는 동안 전부 편다");
+        press(&mut h, &mut st, "<Esc>");
+        assert_eq!(fold(&st), (false, false), "그만두면 펴기 전 단계(30줄)로");
+    }
+
     /// 찾기·턴 점프·마크·$EDITOR (묶음 D-3): / ? n N * #, 접힌 블록 펴기, 찾기 줄, ]] [[, m ' ` '', Ctrl+G
     #[test]
     fn nvim_search_turns_and_marks() {
@@ -1780,7 +1815,7 @@ mod tests {
         let mut st = UiState::new("s".into(), "/".into(), None);
         let agent = |t: &str| Item::Agent { text: t.into(), message_id: None, open: false };
         let user = |t: &str| Item::User { text: t.into(), message_id: None };
-        let end = || Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false };
+        let end = || Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true };
         st.transcript.items = vec![
             user("첫 질문 alpha"),
             agent("답 하나 Alpha beta"),
@@ -1794,6 +1829,10 @@ mod tests {
                 diffs: vec![],
                 output: Some("found needle here".into()),
                 collapsed: true,
+                full: false,
+                raw_output: None,
+                images: vec![],
+                children: vec![],
             }),
             end(),
             user("둘째 질문"),

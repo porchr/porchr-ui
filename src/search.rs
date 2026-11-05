@@ -248,7 +248,8 @@ pub struct Cmdline {
     /// 지난 찾기를 보는 중이면 그 번호, 그리고 보기 전에 치던 글
     pub hist: Option<(usize, String)>,
     /// 치는 동안 찾은 곳 때문에 펴 둔 블록 (그만두거나 다른 곳으로 가면 다시 접는다)
-    pub opened: Option<usize>,
+    /// 치는 동안 편 블록과 펴기 전 접힘 단계 (그만두면 되돌린다)
+    pub opened: Option<(usize, crate::model::Fold)>,
     /// 치는 동안의 결과 (찾기 줄 오른쪽)
     pub found: Option<Found>,
 }

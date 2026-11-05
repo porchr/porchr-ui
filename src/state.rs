@@ -1176,6 +1176,8 @@ impl UiState {
             | Action::BlockPageUp
             | Action::BlockPageDown
             | Action::BlockToggle
+            | Action::BlockFull
+            | Action::BlockClose
             | Action::BlockYank
                 if self.focus != Focus::Transcript => {}
             // 글자 커서 모드: 커서를 블록 처음으로. `{`는 블록 가운데면 먼저 그 블록 처음으로 (vim 문단 이동처럼)
@@ -1189,9 +1191,14 @@ impl UiState {
             Action::BlockLast => self.select(isize::MAX),
             Action::BlockPageUp => self.select(sel - 5),
             Action::BlockPageDown => self.select(sel + 5),
-            Action::BlockToggle => {
+            Action::BlockToggle | Action::BlockFull | Action::BlockClose => {
                 if let Some(item) = self.transcript.items.get_mut(self.selected) {
-                    if item.toggle() && self.body_cursor() {
+                    let changed = match a {
+                        Action::BlockFull => item.open_full(),
+                        Action::BlockClose => item.close_one(),
+                        _ => item.toggle(),
+                    };
+                    if changed && self.body_cursor() {
                         // 블록 글이 바뀌니 커서는 그 블록 처음으로
                         self.body.goto_item(self.selected);
                     }

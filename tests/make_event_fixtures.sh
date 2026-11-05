@@ -26,12 +26,14 @@ copy() {
   local sid="$1" name="$2" fixed="$3"
   "$BIN" events "$sid" | python3 -I -c '
 import json, sys
-fixed = sys.argv[1]
+fixed, tmp, core = sys.argv[1:4]
 for line in sys.stdin:
+    # 임시 폴더·코어 경로는 고정값으로 (agent_launch의 MCP 명령·소켓 등. 다시 만들어도 차이가 적게, 경로를 남기지 않게)
+    line = line.replace(tmp, "/tmp/porchr-evfx").replace(core, "/work/porchr")
     ev = json.loads(line)
     ev["sessionId"] = fixed
     print(json.dumps(ev, ensure_ascii=False, separators=(",", ":")))
-' "$fixed" > "$OUT/$name.jsonl"
+' "$fixed" "$TMP" "$CORE" > "$OUT/$name.jsonl"
   echo "  $name.jsonl ($(wc -l < "$OUT/$name.jsonl" | tr -d ' ')줄)"
 }
 
@@ -77,3 +79,10 @@ export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/markdown.jsonl" PORCHR_FAKE_DE
 S="$("$BIN" new --cwd "$SANDBOX")"
 "$BIN" prompt "$S" "Markdown으로만 답해." --wait >/dev/null
 copy "$S" markdown 00000000-0000-4000-8000-000000000006
+
+# 서브에이전트(Agent Explore, 비동기) + 그림 결과 + 작업 알림 (Claude Code 2.1.318 녹화, 고치기-2)
+"$BIN" stop >/dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/subagent_image.jsonl" PORCHR_FAKE_DELAY=0.001
+S="$("$BIN" new --cwd "$SANDBOX")"
+"$BIN" prompt "$S" "서브에이전트와 그림" --wait >/dev/null
+copy "$S" subagent 00000000-0000-4000-8000-000000000007

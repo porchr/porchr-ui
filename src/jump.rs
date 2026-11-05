@@ -68,16 +68,16 @@ impl UiState {
         }
     }
 
-    /// 대화 창에서 찾은 곳들: (블록, 블록 안 처음, 끝), 앞에서부터. 접힌 블록은 편 모양으로 찾는다
+    /// 대화 창에서 찾은 곳들: (블록, 블록 안 처음, 끝), 앞에서부터. 다 펴지지 않은 블록은 "전부" 편 모양으로 찾는다
     fn transcript_matches(&self, p: &Pattern) -> Vec<(usize, usize, usize)> {
         let w = self.body_width.max(4);
         let mut out = vec![];
         for (i, item) in self.transcript.items.iter().enumerate() {
             let owned;
-            let text: &str = match (item.collapsed(), self.body.item_range(i)) {
+            let text: &str = match (!item.fully_open(), self.body.item_range(i)) {
                 (false, Some((s, e))) => &self.body.text()[s..e],
                 _ => {
-                    owned = crate::view::expanded_text(item, w, &self.cwd);
+                    owned = crate::view::full_text(item, w, &self.cwd);
                     &owned
                 }
             };
@@ -86,13 +86,14 @@ impl UiState {
         out
     }
 
-    /// 블록 안 위치로 커서를 옮긴다. 접힌 블록이면 펴고 본문을 다시 만든다. 편 블록을 돌려준다
-    fn goto_in_item(&mut self, item: usize, off: usize, open: bool) -> Option<usize> {
+    /// 블록 안 위치로 커서를 옮긴다. 다 펴지지 않은 블록이면 전부 펴고 본문을 다시 만든다. 편 블록과 펴기 전 단계를 돌려준다
+    fn goto_in_item(&mut self, item: usize, off: usize, open: bool) -> Option<(usize, crate::model::Fold)> {
         let mut opened = None;
-        if open && self.transcript.items.get(item).is_some_and(Item::collapsed) {
-            self.transcript.items[item].toggle();
+        if open && self.transcript.items.get(item).is_some_and(|i| !i.fully_open()) {
+            let before = self.transcript.items[item].fold();
+            self.transcript.items[item].open_full();
             crate::view::rebuild_body(self);
-            opened = Some(item);
+            opened = Some((item, before));
         }
         let p = self.body.pos_of((item, off));
         self.body.jump_to(p);
@@ -100,17 +101,18 @@ impl UiState {
         opened
     }
 
-    /// 펴 두었던 블록을 다시 접는다
-    fn refold(&mut self, item: usize) {
+    /// 펴 두었던 블록을 펴기 전 단계로 되돌린다
+    fn refold(&mut self, (item, before): (usize, crate::model::Fold)) {
         if let Some(it) = self.transcript.items.get_mut(item) {
-            if !it.collapsed() && it.toggle() {
+            if it.fold() != before {
+                it.set_fold(before);
                 crate::view::rebuild_body(self);
             }
         }
     }
 
     /// count번째 찾은 곳으로 (`from`이 없으면 지금 커서에서). (결과, 편 블록)
-    fn search_go(&mut self, p: &Pattern, forward: bool, count: usize, from: Option<Origin>) -> Result<(Found, Option<usize>), Miss> {
+    fn search_go(&mut self, p: &Pattern, forward: bool, count: usize, from: Option<Origin>) -> Result<(Found, Option<(usize, crate::model::Fold)>), Miss> {
         let wrap = self.search_opts.wrapscan;
         let from = from.or_else(|| self.search_origin()).ok_or(Miss::None)?;
         match from {
