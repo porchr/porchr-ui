@@ -2529,6 +2529,25 @@ mod tests {
     }
 
     #[test]
+    fn normal_mode_accepts_prompt_suggestion_only() {
+        use crate::complete::Compl;
+        let mut s = UiState::new("s".into(), CWD.into(), None);
+        s.transcript.suggestion = Some("시험도 돌려 줘".into());
+        s.vi_normal = true;
+        assert!(s.completion_applies(Compl::AcceptGhost), "NORMAL에서도 다음 질문 추천을 받는다");
+        s.completion_action(Compl::AcceptGhost);
+        assert_eq!(s.input.text(), "시험도 돌려 줘");
+        assert_eq!(s.input.cursor(), "시험도 돌려 ".len(), "커서는 마지막 글자 (NORMAL)");
+        assert!(!s.completion_applies(Compl::AcceptGhost), "입력창이 비어 있지 않으면 추천은 없다");
+        // 대화 창에 포커스가 있으면 받지 않는다
+        let mut s = UiState::new("s".into(), CWD.into(), None);
+        s.transcript.suggestion = Some("x".into());
+        s.vi_normal = true;
+        s.focus = Focus::Transcript;
+        assert!(!s.completion_applies(Compl::AcceptGhost));
+    }
+
+    #[test]
     fn selected_block_is_visible_when_scrolled() {
         let mut s = state_with("permission", false);
         s.handle(crate::keymap::Action::FocusNext);

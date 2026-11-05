@@ -435,14 +435,24 @@ fn slash_entries(commands: &[AvailableCommand], q: &str, mid: bool) -> Vec<Entry
 impl UiState {
     /// 자동완성을 쓸 수 있는 때: 입력창에서 글을 받는 모드이고, 떠 있는 창이 없다
     fn completion_allowed(&self) -> bool {
+        !self.vi_normal && self.input_free()
+    }
+
+    /// 입력창에 포커스가 있고 다른 창(찾기 줄, 고르기 창, 목록, 확인 창)이나 visual이 없다
+    fn input_free(&self) -> bool {
         self.focus == Focus::Input
-            && !self.vi_normal
             && self.input_visible()
             && self.input.visual().is_none()
             && self.cmdline.is_none()
             && self.picker.is_none()
             && self.list.is_none()
             && self.confirm.is_none()
+    }
+
+    /// 입력창 NORMAL에서 다음 질문 추천을 받을 수 있나 (받은 뒤 NORMAL Enter가 바로 보낸다, 사용자 요청 2026-11-06).
+    /// 낱말 흐린 글은 INSERT에서 쓰는 중에만 있다
+    fn normal_suggestion_allowed(&self) -> bool {
+        self.vi_normal && self.input_free() && self.suggestion_ghost().is_some()
     }
 
     /// 키 하나(나 붙여넣기)를 처리한 뒤 (app.rs): 글이 바뀌었으면 메뉴를 다시 만든다. 커서만 옮겼으면 닫는다.
@@ -567,7 +577,9 @@ impl UiState {
     pub fn completion_applies(&self, c: Compl) -> bool {
         match (&self.completion, c) {
             (None, Compl::Show) => self.completion_allowed(),
-            (None, Compl::AcceptGhost) => self.completion_allowed() && (self.compl_ghost.is_some() || self.suggestion_ghost().is_some()),
+            (None, Compl::AcceptGhost) => {
+                (self.completion_allowed() && (self.compl_ghost.is_some() || self.suggestion_ghost().is_some())) || self.normal_suggestion_allowed()
+            }
             (None, _) => false,
             (Some(_), Compl::Show) => false,
             (Some(m), Compl::Accept) => m.selected.is_some(),
@@ -587,6 +599,14 @@ impl UiState {
                     if self.completion.is_some() {
                         self.compl_ghost = None;
                     }
+                }
+            }
+            // NORMAL: 다음 질문 추천만 넣고 커서를 마지막 글자에 둔다 (vim NORMAL처럼)
+            Compl::AcceptGhost if self.vi_normal => {
+                if let Some(t) = self.suggestion_ghost().map(String::from).filter(|_| self.input_free()) {
+                    self.replace_keyword(0, 0, &t);
+                    self.input.clamp_normal();
+                    self.compl_seen = (self.input.text().to_string(), self.input.cursor());
                 }
             }
             Compl::AcceptGhost => {
