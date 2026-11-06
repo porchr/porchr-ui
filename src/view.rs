@@ -2912,9 +2912,15 @@ mod tests {
         let mut hit = search_hit(None, "코끼리 먹이 사기", "먹이");
         hit.kind = porchr_proto::rpc::SearchKind::Board;
         hit.board_item_id = Some("b2".into());
+        // 보드를 읽지 못한 세션: 기다리지 않고 알리고 그만둔다 (나중에 보드가 생겨 포커스를 빼앗지 않게, 검토 R3)
+        s.board_err = Some("board.md를 읽지 못했다".into());
         s.pending_hit = Some(hit.clone());
         s.try_pending_hit();
-        assert!(s.pending_hit.is_some(), "보드를 아직 읽지 못했으면 기다린다");
+        assert_eq!(s.pending_hit, None, "기다리지 않는다");
+        assert!(s.live_notices(1)[0].contains("보드를 읽지 못해") && s.live_notices(1)[0].contains("board.md를 읽지 못했다"), "{:?}", s.live_notices(1));
+        assert_ne!(s.focus, Focus::Board);
+        s.board_err = None;
+        s.pending_hit = Some(hit.clone());
         s.set_board(Board { items: vec![item("b1", BoardKind::Decision, "결정", false, None), item("b2", BoardKind::Todo, "코끼리 먹이 사기", false, None)], ..Default::default() });
         s.try_pending_hit();
         assert_eq!(s.pending_hit, None);

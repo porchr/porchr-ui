@@ -270,11 +270,7 @@ impl crate::state::UiState {
         match self.goto_hit(&hit) {
             crate::jump::HitOutcome::NotYet => return,
             crate::jump::HitOutcome::Done => {}
-            crate::jump::HitOutcome::Board(id) => {
-                if !self.board_show_item(&id) {
-                    return; // 보드를 읽으면 다시
-                }
-            }
+            crate::jump::HitOutcome::Board(id) => self.board_show_item(&id),
             crate::jump::HitOutcome::Missing(m) => self.notify(m),
         }
         self.pending_hit = None;
