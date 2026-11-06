@@ -2826,7 +2826,9 @@ mod tests {
         let first_agent = s.transcript.items.iter().position(|i| matches!(i, Item::Agent { .. })).unwrap();
         assert_eq!(s.goto_hit(&search_hit(Some(s.transcript.seqs[first_agent]), "없는말", "없는말")), HitOutcome::Done);
         assert_eq!(s.body.item_of(s.body.cursor()), first_agent);
-        assert_eq!(s.last_search.as_ref().map(|l| l.pattern.text.as_str()), Some("없는말"), "n으로 이어 찾게 찾는 글은 둔다");
+        // 블록에 안 보이는 말(줄여 그린 경로, 줄을 넘은 묶은 말 등)은 / 찾는 글로 두지 않는다 (n이 엉뚱한 곳으로 가지 않게, 검토 R4)
+        assert!(s.last_search.is_none(), "찾는 글은 그대로: {:?}", s.last_search.as_ref().map(|l| l.pattern.text.clone()));
+        assert!(s.live_notices(1)[0].contains("없는말"), "블록 처음으로 간 까닭을 알린다: {:?}", s.live_notices(1));
         assert_eq!(s.found, None, "찾은 곳이 없으면 [n/m]은 없다");
         // 내장 키맵(블록 단위)이면 블록만 고른다
         let mut s = state_with("multiturn", false);

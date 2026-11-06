@@ -78,14 +78,14 @@ impl UiState {
         self.set_focus(Focus::Transcript);
         crate::view::rebuild_body(self);
         self.found = None;
+        // 그 블록을 "전부" 편 글에서 (`/`와 같은 글) 그 말이 나오는 곳. 여럿이면 결과의 앞뒤 글이 가장 잘 맞는 곳
+        // (같으면 앞의 것). 블록 안에 없으면 블록 처음
+        let at = pattern.as_ref().and_then(|p| {
+            let text = self.item_find_text(item);
+            let occ = search::find_all(&text, p);
+            crate::search_all::best_occurrence(&text, &occ, hit).map(|k| (item, occ[k].0, occ[k].1))
+        });
         if self.body_cursor() && !self.body.is_empty() {
-            // 그 블록을 "전부" 편 글에서 (`/`와 같은 글) 그 말이 나오는 곳. 여럿이면 결과의 앞뒤 글이 가장 잘 맞는 곳
-            // (같으면 앞의 것). 블록 안에 없으면 블록 처음
-            let at = pattern.as_ref().and_then(|p| {
-                let text = self.item_find_text(item);
-                let occ = search::find_all(&text, p);
-                crate::search_all::best_occurrence(&text, &occ, hit).map(|k| (item, occ[k].0, occ[k].1))
-            });
             self.body_jump(|s| match at {
                 Some((i, off, _)) => {
                     s.goto_in_item(i, off, true);
@@ -106,10 +106,15 @@ impl UiState {
             // 내장 키맵(블록 단위)
             self.selected = item;
         }
-        if let Some(p) = pattern {
-            search::remember(&mut self.search_history, &p.text);
-            self.last_search = Some(LastSearch { pattern: p, backward: false });
-            self.hl_on = self.search_opts.hlsearch;
+        match (pattern, at) {
+            (Some(p), Some(_)) => {
+                search::remember(&mut self.search_history, &p.text);
+                self.last_search = Some(LastSearch { pattern: p, backward: false });
+                self.hl_on = self.search_opts.hlsearch;
+            }
+            // 화면 글에 없는 말 (줄여 그린 경로, 줄을 넘은 묶은 말 등): `/` 찾는 글로 두면 n이 엉뚱한 곳으로 간다
+            (Some(p), None) => self.notify(format!("그 블록 처음으로 왔다 (찾은 말 '{}'이 화면 글에는 보이지 않는다: 줄여 그린 글일 수 있다)", p.text)),
+            (None, _) => {}
         }
         HitOutcome::Done
     }
