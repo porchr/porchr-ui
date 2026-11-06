@@ -279,6 +279,54 @@ pub fn seq_hit(session_id: &str, seq: u64) -> SearchHit {
     }
 }
 
+/// 블록 안에서 그 말이 나오는 곳들(`occ`, 바이트 `[s, e)`) 가운데 결과의 앞뒤 글과 가장 잘 맞는 곳. 같으면 앞의 것.
+/// 앞뒤 글은 코어가 찾은 바로 그 자리에서 잘라 준 것이다 (서브에이전트에게 시킨 말이 부모의 지시 글에도 있을 때 등).
+/// 빈칸 갈래는 하나로, 대소문자는 접어서 견준다. 코어가 잘라 붙인 앞뒤의 `…`는 뺀다
+pub fn best_occurrence(text: &str, occ: &[(usize, usize)], hit: &SearchHit) -> Option<usize> {
+    if occ.is_empty() {
+        return None;
+    }
+    let Some(m) = hit.matches.iter().min_by_key(|m| m.start) else { return Some(0) };
+    // 빈칸 갈래는 빈칸 하나로, 대소문자는 접는다
+    fn norm(it: impl Iterator<Item = char>) -> Vec<char> {
+        let mut out: Vec<char> = vec![];
+        for c in it {
+            let c = if c.is_whitespace() { ' ' } else { crate::search::fold(c) };
+            if !(c == ' ' && out.last() == Some(&' ')) {
+                out.push(c);
+            }
+        }
+        out
+    }
+    let chars: Vec<char> = hit.snippet.chars().collect();
+    let (s, e) = (m.start.min(chars.len()), m.end.min(chars.len()));
+    let before = norm(chars[..s].iter().copied().skip_while(|c| *c == '…'));
+    let mut after_src = &chars[e..];
+    if after_src.last() == Some(&'…') {
+        after_src = &after_src[..after_src.len() - 1];
+    }
+    let after = norm(after_src.iter().copied());
+    // 견줄 만큼만 본다 (빈칸 갈래가 줄어드니 넉넉히)
+    let (bn, an) = (before.len() * 3 + 16, after.len() * 3 + 16);
+    let score = |&(s, e): &(usize, usize)| {
+        let mut b: Vec<char> = text[..s].chars().rev().take(bn).collect();
+        b.reverse();
+        let b = norm(b.into_iter());
+        let a = norm(text[e..].chars().take(an));
+        let suffix = before.iter().rev().zip(b.iter().rev()).take_while(|(x, y)| x == y).count();
+        let prefix = after.iter().zip(a.iter()).take_while(|(x, y)| x == y).count();
+        suffix + prefix
+    };
+    let mut best = (0, score(&occ[0]));
+    for (k, o) in occ.iter().enumerate().skip(1) {
+        let sc = score(o);
+        if sc > best.1 {
+            best = (k, sc);
+        }
+    }
+    Some(best.0)
+}
+
 /// 결과에서 `/` 찾는 글로 둘 말: 앞뒤 글에서 처음 칠한 곳의 글 (검색어를 다시 풀지 않는다)
 pub fn hit_word(h: &SearchHit) -> Option<String> {
     let m = h.matches.iter().min_by_key(|m| m.start)?;
@@ -523,6 +571,24 @@ mod tests {
         // 줄바꿈은 빈칸으로 (입력 줄은 한 줄)
         s.open(Some("둘\n줄"), "/w", t0);
         assert_eq!(s.query(), "둘 줄");
+    }
+
+    #[test]
+    fn best_occurrence_follows_the_snippet_context() {
+        let hit = |snippet: &str, start, end| SearchHit { snippet: snippet.into(), matches: vec![SearchSpan { start, end }], ..seq_hit("s", 1) };
+        let text = "지시: for f in *.txt; do printf '%s' \\\"$f\\\"\n✓ Bash for f in *.txt; do printf '%s' \"$f\"; done\n$ for f in *.txt; do printf '%s' \"$f\"; done";
+        let occ: Vec<(usize, usize)> = text.match_indices("printf").map(|(s, w)| (s, s + w.len())).collect();
+        assert_eq!(occ.len(), 3);
+        // 코어의 앞뒤 글: "…" + 찾은 말 앞 20글자부터
+        let snippet = "… for f in *.txt; do printf '%s' \"$f\"; done";
+        let start = snippet.chars().position(|c| c == 'p').unwrap();
+        assert_eq!(best_occurrence(text, &occ, &hit(snippet, start, start + 6)), Some(1), "뒤 글까지 맞는 곳 (지시 글의 \\\" 가 아니라)");
+        assert_eq!(best_occurrence(text, &occ, &hit("printf", 0, 6)), Some(0), "앞뒤 글이 없으면 앞의 것");
+        assert_eq!(best_occurrence(text, &[], &hit("printf", 0, 6)), None);
+        // 빈칸 갈래·줄바꿈은 하나로, 대소문자는 접어서
+        let text = "가 Word 나\n다  word\n  라";
+        let occ = vec![(text.find("Word").unwrap(), text.find("Word").unwrap() + 4), (text.find("word").unwrap(), text.find("word").unwrap() + 4)];
+        assert_eq!(best_occurrence(text, &occ, &hit("…나 다 WORD 라", 5, 9)), Some(1));
     }
 
     #[test]

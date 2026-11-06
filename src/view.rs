@@ -2797,12 +2797,16 @@ mod tests {
         let child_id = p.children.iter().find_map(|c| if let Item::Tool(t) = c { Some(t.id.clone()) } else { None }).unwrap();
         assert_eq!(s.transcript.item_of_tool(&child_id), Some(parent), "안쪽 도구는 부모 블록");
         assert_eq!(s.transcript.item_of_tool("없는 id"), None);
-        let mut hit = search_hit(Some(9), "Bash for f in *.txt; do printf '%s: ' \"$f\"", "printf");
+        // 코어가 준 앞뒤 글 그대로 (찾은 말 20글자 앞부터). 부모의 지시 글에도 같은 명령이 있다 (따옴표는 JSON 모양 \")
+        let mut hit = search_hit(Some(9), "… for f in *.txt; do printf '%s: ' \"$f\"; head -n 1 \"$f\"; done", "printf");
         hit.parent_tool_call_id = Some(parent_id);
         assert_eq!(s.goto_hit(&hit), HitOutcome::Done);
         assert_eq!(s.body.item_of(s.body.cursor()), parent, "부모 블록 (seq로 찾은 블록이 아니라)");
         assert!(s.transcript.items[parent].fully_open(), "부모를 전부 편다");
         assert!(s.body.text()[s.body.cursor()..].starts_with("printf"), "{:?}", &s.body.text()[s.body.cursor()..]);
+        let t = s.body.text();
+        let line = &t[t[..s.body.cursor()].rfind('\n').map_or(0, |i| i + 1)..][..t[s.body.cursor()..].find('\n').map_or(t.len(), |i| s.body.cursor() + i) - t[..s.body.cursor()].rfind('\n').map_or(0, |i| i + 1)];
+        assert!(line.starts_with("Bash for f in"), "같은 말이 여럿이면 앞뒤 글이 맞는 곳 (부모의 지시 글이 아니라 안쪽 도구 줄. ✓는 장식이라 글에 없다): {line:?}");
     }
 
     #[test]

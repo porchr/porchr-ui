@@ -79,8 +79,13 @@ impl UiState {
         crate::view::rebuild_body(self);
         self.found = None;
         if self.body_cursor() && !self.body.is_empty() {
-            // 그 블록을 "전부" 편 글에서 처음 나오는 곳 (`/`와 같은 글). 블록 안에 없으면 블록 처음
-            let at = pattern.as_ref().and_then(|p| self.transcript_matches(p).into_iter().find(|m| m.0 == item));
+            // 그 블록을 "전부" 편 글에서 (`/`와 같은 글) 그 말이 나오는 곳. 여럿이면 결과의 앞뒤 글이 가장 잘 맞는 곳
+            // (같으면 앞의 것). 블록 안에 없으면 블록 처음
+            let at = pattern.as_ref().and_then(|p| {
+                let text = self.item_find_text(item);
+                let occ = search::find_all(&text, p);
+                crate::search_all::best_occurrence(&text, &occ, hit).map(|k| (item, occ[k].0, occ[k].1))
+            });
             self.body_jump(|s| match at {
                 Some((i, off, _)) => {
                     s.goto_in_item(i, off, true);
@@ -135,20 +140,21 @@ impl UiState {
         }
     }
 
+    /// 찾기가 보는 블록 i의 글: 다 펴진 블록은 본문 그대로, 아니면 "전부" 편 모양
+    fn item_find_text(&self, i: usize) -> std::borrow::Cow<'_, str> {
+        let item = &self.transcript.items[i];
+        match (!item.fully_open(), self.body.item_range(i)) {
+            (false, Some((s, e))) => std::borrow::Cow::Borrowed(&self.body.text()[s..e]),
+            _ => std::borrow::Cow::Owned(crate::view::full_text(item, self.body_width.max(4), &self.cwd)),
+        }
+    }
+
     /// 대화 창에서 찾은 곳들: (블록, 블록 안 처음, 끝), 앞에서부터. 다 펴지지 않은 블록은 "전부" 편 모양으로 찾는다
     fn transcript_matches(&self, p: &Pattern) -> Vec<(usize, usize, usize)> {
-        let w = self.body_width.max(4);
         let mut out = vec![];
-        for (i, item) in self.transcript.items.iter().enumerate() {
-            let owned;
-            let text: &str = match (!item.fully_open(), self.body.item_range(i)) {
-                (false, Some((s, e))) => &self.body.text()[s..e],
-                _ => {
-                    owned = crate::view::full_text(item, w, &self.cwd);
-                    &owned
-                }
-            };
-            out.extend(search::find_all(text, p).into_iter().map(|(s, e)| (i, s, e)));
+        for i in 0..self.transcript.items.len() {
+            let text = self.item_find_text(i);
+            out.extend(search::find_all(&text, p).into_iter().map(|(s, e)| (i, s, e)));
         }
         out
     }

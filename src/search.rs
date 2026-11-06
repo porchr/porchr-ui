@@ -95,7 +95,7 @@ impl Pattern {
 }
 
 /// 대소문자를 가리지 않는 비교용 글자
-fn fold(c: char) -> char {
+pub fn fold(c: char) -> char {
     if c.is_ascii() {
         return c.to_ascii_lowercase();
     }
