@@ -670,7 +670,9 @@ fn draw_search_all(f: &mut Frame, area: Rect, s: &mut UiState) {
         .padding(Padding::horizontal(1));
     let prompt = "찾기 › ";
     let query = sa.query().to_string();
-    let mut lines = vec![Line::from(vec![Span::styled(prompt, hl(Hl::PickerPrompt)), Span::raw(query.clone())])];
+    // 창보다 긴 말은 앞을 잘라 끝(커서 쪽)이 보이게
+    let shown_query = truncate_left(&query, inner_w.saturating_sub(str_width(prompt) + 1));
+    let mut lines = vec![Line::from(vec![Span::styled(prompt, hl(Hl::PickerPrompt)), Span::raw(shown_query.clone())])];
     // 바닥: 더 있다·색인 중, 빈 줄, 안내 줄
     let mut notes = vec![];
     if sa.more {
@@ -745,7 +747,7 @@ fn draw_search_all(f: &mut Frame, area: Rect, s: &mut UiState) {
     lines.push(Line::styled(truncate(&format!("Enter 가기 · Ctrl+T {other} · Esc 닫기 · {count}"), inner_w), hl(Hl::FloatHint)));
     f.render_widget(Paragraph::new(lines).block(panel), rect);
     // 입력 줄에 커서 (한글 조합 자리)
-    f.set_cursor_position(Position::new(rect.x + 2 + (str_width(prompt) + str_width(&query)) as u16, rect.y + 1));
+    f.set_cursor_position(Position::new(rect.x + 2 + (str_width(prompt) + str_width(&shown_query)) as u16, rect.y + 1));
 }
 
 /// 결과 줄의 앞뒤 글: `room` 칸에 맞추고(넘치면 끝을 `…`로), 찾은 곳(`matches`, 글자 단위)을 칠한다.
@@ -2729,6 +2731,16 @@ mod tests {
         for line in scr.lines() {
             assert!(UnicodeWidthStr::width(line) <= 40, "넘친 줄: {line}");
         }
+        // 창보다 긴 말: 입력 줄은 끝(커서 쪽)이 보이고, 터미널 커서는 창 안에 (검토 R6)
+        let long = format!("{}끝말", "가".repeat(80));
+        s.search_all.paste(&long, now);
+        let mut t = Terminal::new(TestBackend::new(60, 16)).unwrap();
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        let scr = screen(&mut s, 60, 16);
+        let input = scr.lines().find(|l| l.contains("찾기 › ")).unwrap();
+        assert!(input.contains("…") && input.contains("끝말"), "말의 끝이 보인다: {input}");
+        let pos = t.get_cursor_position().unwrap();
+        assert!(pos.x < 60 - 2, "커서가 창 안 (테두리 앞): {pos:?}");
         s.search_all.key(&k(KeyCode::Esc), now);
         assert!(!screen(&mut s, 100, 24).contains("세션 찾기"), "닫으면 안 보인다");
     }
