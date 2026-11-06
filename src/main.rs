@@ -23,6 +23,7 @@ mod model;
 mod overlay;
 mod plugin;
 mod search;
+mod search_all;
 mod sessions;
 mod theme;
 mod tree;
@@ -287,8 +288,13 @@ async fn run(
         }
         let deadline = app.deadline();
         tokio::select! {
-            // which-key 창을 띄울 때
-            _ = sleep_until(deadline) => app.on_deadline(),
+            // which-key 창을 띄울 때, 세션 찾기 창이 물을 때 등
+            _ = sleep_until(deadline) => {
+                let effects = app.on_deadline();
+                if let After::Quit = apply(app, effects, &mut notes).await {
+                    return Ok(());
+                }
+            }
             Some(ev) = key_rx.recv() => {
                 keylog.event(&ev, &app.state.focus);
                 match ev {

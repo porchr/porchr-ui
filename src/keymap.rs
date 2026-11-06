@@ -10,6 +10,7 @@
 //! 답 창(권한 요청·질문)의 키는 ask.rs가 플러그인 키맵보다 먼저 받는다. 여기 `Focus::Permission`은 답 창이 쓰지 않은 키다.
 //! 세션 트리(`Focus::Tree`, 묶음 C)의 내장 키는 ↑↓ Home End Enter Del Esc뿐이다 (여러 개 고르기는 플러그인 키맵으로).
 //! 맥락 보드(`Focus::Board`, 단계 5-2)도 같다: Ctrl+P 열기/닫기, 보드에서 ↑↓ Home End Enter Del Esc (더하기·고치기는 플러그인 키맵으로).
+//! 세션 찾기 창(단계 6-2)은 Ctrl+F로 연다. 창 안의 키(↑↓·Ctrl+N/P·Enter·Esc·Ctrl+T)는 창이 먼저 받는다 (search_all.rs).
 
 use crate::complete::Compl;
 use crate::edit::{Cmd, Motion, Operator, TextObj};
@@ -148,6 +149,8 @@ pub enum Action {
     SearchWordForward,
     SearchWordBackward,
     SearchClear,
+    /// 세션 찾기 창 (단계 6-2, search_all.rs): 세션을 넘어 코어 색인에서 찾는다 (ADR-0026)
+    SearchSessions,
     /// 턴 점프 (묶음 D-3, 대화 창): 앞·다음 사용자 질문 블록
     TurnNext,
     TurnPrev,
@@ -277,6 +280,7 @@ impl Action {
         Action::SearchWordForward,
         Action::SearchWordBackward,
         Action::SearchClear,
+        Action::SearchSessions,
         Action::TurnNext,
         Action::TurnPrev,
         Action::MarkSet,
@@ -373,6 +377,7 @@ impl Action {
             Action::SearchWordForward => "search.word_forward",
             Action::SearchWordBackward => "search.word_backward",
             Action::SearchClear => "search.clear",
+            Action::SearchSessions => "search.sessions",
             Action::TurnNext => "turn.next",
             Action::TurnPrev => "turn.prev",
             Action::MarkSet => "mark.set",
@@ -480,6 +485,7 @@ impl Action {
             Action::SearchWordForward => "커서 낱말 찾기",
             Action::SearchWordBackward => "커서 낱말 뒤로 찾기",
             Action::SearchClear => "찾은 곳 칠하기 끄기",
+            Action::SearchSessions => "세션 찾기",
             Action::TurnNext => "다음 턴",
             Action::TurnPrev => "앞 턴",
             Action::MarkSet => "마크 두기",
@@ -505,6 +511,7 @@ pub const BUILTIN: &[(&str, &str, Action)] = &[
     ("어디서나", "Ctrl+O", Action::SessionPick),
     ("어디서나", "Ctrl+T", Action::TreeToggle),
     ("어디서나", "Ctrl+P", Action::BoardToggle),
+    ("어디서나", "Ctrl+F", Action::SearchSessions),
     ("어디서나", "Ctrl+G", Action::SessionNextWaiting),
     ("어디서나", "Ctrl+C", Action::ClearInput),
     ("어디서나", "Tab", Action::FocusNext),
@@ -597,6 +604,7 @@ pub fn default_key(focus: Focus, key: &KeyEvent, global: bool) -> KeyResult {
             K::Char('o') if ctrl => return A(Action::SessionPick),
             K::Char('t') if ctrl => return A(Action::TreeToggle),
             K::Char('p') if ctrl => return A(Action::BoardToggle),
+            K::Char('f') if ctrl => return A(Action::SearchSessions),
             K::Char('g') if ctrl => return A(Action::SessionNextWaiting),
             K::Char('c') if ctrl => return A(Action::ClearInput),
             K::Tab => return A(Action::FocusNext),

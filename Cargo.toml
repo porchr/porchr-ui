@@ -30,6 +30,8 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process"] }
 toml = "0.8"
 unicode-width = "0.2"
+# 세션 찾기 결과의 시각을 이 컴퓨터 시간대로 (localtime_r, porchr CLI와 같다)
+libc = "0.2"
 # Markdown 파서 (MIT). 그리기(한글 폭 줄바꿈, 스타일)는 src/markdown.rs가 한다. 구문 강조는 0.1.0에서 뺐다
 pulldown-cmark = { version = "0.13", default-features = false }
 # Lua 플러그인 (ADR-0007). Lua 5.4를 소스에서 같이 빌드한다

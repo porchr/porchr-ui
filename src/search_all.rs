@@ -1,0 +1,450 @@
+//! 세션 찾기 창 (단계 6-2, ADR-0026 5번): 세션을 넘어 코어 색인(`search.query`)에서 찾는다. 세션 안 찾기(`/`)는 search.rs다.
+//!
+//! - 위에 입력 줄, 아래 결과 줄 (고르기 창과 같은 모양, 글 편집 키도 고르기 창 것: Ctrl+W 낱말 지우기, Ctrl+C 다 지우기)
+//! - 치고 [`DEBOUNCE`]만큼 멈추면 묻는다. 빈 말이면 묻지 않고 비운다
+//! - Ctrl+N/P·↑↓ 옮기기, Enter 가기, Esc 닫기, Ctrl+T 이 폴더 아래만 ↔ 모든 세션 (처음은 모든 세션)
+//! - 닫아도 말·결과·커서는 남는다: 다시 열면 그대로다 (다시 묻지 않는다). 세션을 바꿔도 남고, porchr-ui를 끄면 사라진다
+//! - 늦게 온 옛 답은 버린다 (묻을 때마다 차례 번호를 올린다)
+
+use crate::sessions::{Picker, PickerOutcome};
+use porchr_proto::rpc::{SearchHit, SearchKind, SearchParams, SearchResult};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::time::{Duration, Instant};
+
+/// 치고 이만큼 멈추면 묻는다
+pub const DEBOUNCE: Duration = Duration::from_millis(150);
+
+/// 어디서 찾나
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Scope {
+    /// 모든 세션
+    #[default]
+    All,
+    /// 지금 세션의 폴더와 그 아래에서 일한 세션만
+    Here,
+}
+
+/// 코어에 물을 것 (app.rs가 `search.query`로 보낸다)
+#[derive(Debug, Clone, PartialEq)]
+pub struct Request {
+    pub gen: u64,
+    pub query: String,
+    /// 이 폴더 아래만
+    pub cwd: Option<String>,
+}
+
+impl Request {
+    /// 모든 종류, 결과 수는 코어 기본(200)
+    pub fn params(&self) -> SearchParams {
+        SearchParams { query: self.query.clone(), cwd: self.cwd.clone(), ..Default::default() }
+    }
+}
+
+/// 키 하나의 결과
+#[derive(Debug, PartialEq)]
+pub enum KeyOut {
+    Handled,
+    /// 이 결과로 간다 (창은 닫혔다)
+    Go(Box<SearchHit>),
+}
+
+/// 지금 보이는 결과가 무엇으로 찾은 것인가
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shown {
+    pub query: String,
+    pub scope: Scope,
+    /// 이 폴더 아래만이면 그 폴더
+    pub cwd: Option<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct SearchAll {
+    pub open: bool,
+    /// 입력 줄과 커서
+    pub picker: Picker,
+    pub scope: Scope,
+    pub hits: Vec<SearchHit>,
+    pub more: bool,
+    pub indexing: bool,
+    /// 묻지 못했다 (창 안 한 줄)
+    pub error: Option<String>,
+    /// 보이는 결과가 무엇으로 찾은 것인가 (아직 묻지 않았으면 None)
+    pub shown: Option<Shown>,
+    /// 마지막으로 물은 것의 차례 번호와 무엇으로 물었나
+    gen: u64,
+    asked: Option<Shown>,
+    /// 이때 묻는다
+    due: Option<Instant>,
+    /// 맨 위에 보이는 결과 (view가 커서가 보이게 고친다)
+    pub top: usize,
+}
+
+impl SearchAll {
+    /// 창을 연다. `text`가 있으면 그 말로 바로 찾고(`Space sw`), 없으면 지난 것 그대로다.
+    /// 아직 묻지 않은 말이 있거나, 이 폴더 아래만인데 지금 폴더가 지난 결과의 폴더와 다르면(세션을 바꿨으면) 바로 묻는다
+    pub fn open(&mut self, text: Option<&str>, cwd: &str, now: Instant) {
+        self.open = true;
+        if let Some(t) = text {
+            let one_line: String = t.chars().map(|c| if c == '\n' || c == '\r' { ' ' } else { c }).collect();
+            self.picker.filter.set_text(&one_line);
+            self.picker.cursor = 0;
+            self.due = Some(now);
+            return;
+        }
+        let stale = if self.query().trim().is_empty() { self.shown.is_some() } else { self.shown.as_ref() != Some(&self.wanted(cwd)) };
+        if stale {
+            self.due = Some(now);
+        }
+    }
+
+    /// 닫는다 (말·결과·커서는 남는다). 아직 묻지 않은 말은 묻지 않는다
+    pub fn close(&mut self) {
+        self.open = false;
+        self.due = None;
+    }
+
+    pub fn query(&self) -> &str {
+        self.picker.filter.text()
+    }
+
+    /// 지금 말·범위로 물으면 무엇으로 찾은 결과가 되나
+    fn wanted(&self, cwd: &str) -> Shown {
+        Shown { query: self.query().to_string(), scope: self.scope, cwd: (self.scope == Scope::Here).then(|| cwd.to_string()) }
+    }
+
+    /// 열려 있을 때 키 하나 (모든 키를 먼저 받는다)
+    pub fn key(&mut self, key: &KeyEvent, now: Instant) -> KeyOut {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if ctrl && matches!(key.code, KeyCode::Char('t' | 'ㅅ')) {
+            self.scope = match self.scope {
+                Scope::All => Scope::Here,
+                Scope::Here => Scope::All,
+            };
+            self.picker.cursor = 0;
+            self.due = Some(now);
+            return KeyOut::Handled;
+        }
+        let before = self.query().to_string();
+        match self.picker.key(key, self.hits.len()) {
+            PickerOutcome::Close => self.close(),
+            PickerOutcome::Select(i) => {
+                let hit = self.hits[i].clone();
+                self.close();
+                return KeyOut::Go(Box::new(hit));
+            }
+            PickerOutcome::Handled => {
+                if self.query() != before {
+                    self.due = Some(now + DEBOUNCE);
+                }
+            }
+        }
+        KeyOut::Handled
+    }
+
+    /// 다음에 깨어나야 할 때 (물을 때)
+    pub fn deadline(&self) -> Option<Instant> {
+        self.due
+    }
+
+    /// 물을 때가 되었으면 물을 것. 빈 말이면 묻지 않고 결과를 비운다. `cwd`는 지금 세션의 폴더
+    pub fn fire(&mut self, now: Instant, cwd: &str) -> Option<Request> {
+        if self.due.is_none_or(|d| d > now) {
+            return None;
+        }
+        self.due = None;
+        // 앞서 물은 것의 답은 이제 받지 않는다
+        self.gen += 1;
+        if self.query().trim().is_empty() {
+            self.hits.clear();
+            self.more = false;
+            self.indexing = false;
+            self.error = None;
+            self.shown = None;
+            self.asked = None;
+            self.picker.cursor = 0;
+            self.top = 0;
+            return None;
+        }
+        let want = self.wanted(cwd);
+        let r = Request { gen: self.gen, query: want.query.clone(), cwd: want.cwd.clone() };
+        self.asked = Some(want);
+        Some(r)
+    }
+
+    /// 코어의 답. 마지막으로 물은 것의 답만 받는다
+    pub fn receive(&mut self, gen: u64, result: Result<SearchResult, String>) {
+        if gen != self.gen || self.asked.is_none() {
+            return;
+        }
+        match result {
+            Ok(r) => {
+                self.hits = r.hits;
+                self.more = r.more;
+                self.indexing = r.indexing;
+                self.error = None;
+            }
+            Err(e) => {
+                self.hits.clear();
+                self.more = false;
+                self.indexing = false;
+                self.error = Some(e);
+            }
+        }
+        self.shown = self.asked.clone();
+        self.picker.cursor = 0;
+        self.top = 0;
+    }
+}
+
+/// 결과 줄의 종류 이름 (`porchr search`와 같다). 서브에이전트 안쪽이면 앞에 `↳`
+pub fn kind_label(h: &SearchHit) -> String {
+    let name = match h.kind {
+        SearchKind::User => "질문",
+        SearchKind::Agent => "답",
+        SearchKind::Thought => "생각",
+        SearchKind::Tool => "도구",
+        SearchKind::Ask => "질문 창",
+        SearchKind::Board => "보드",
+        SearchKind::Output => "출력",
+        SearchKind::Unknown => "?",
+    };
+    if h.parent_tool_call_id.is_some() {
+        format!("↳{name}")
+    } else {
+        name.to_string()
+    }
+}
+
+/// 유닉스 밀리초 → 이 컴퓨터 시간대의 `MM-DD HH:MM` (`porchr search`와 같은 모양)
+pub fn local_time(ms: u64) -> String {
+    let secs = (ms / 1000) as libc::time_t;
+    // SAFETY: localtime_r은 넘긴 tm에만 쓴다
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    if unsafe { libc::localtime_r(&secs, &mut tm) }.is_null() {
+        return "??-?? ??:??".into();
+    }
+    format!("{:02}-{:02} {:02}:{:02}", tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use porchr_proto::rpc::SearchSpan;
+
+    fn k(c: KeyCode) -> KeyEvent {
+        KeyEvent::new(c, KeyModifiers::NONE)
+    }
+    fn ctrl(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
+    }
+    fn hit(session: &str, seq: u64, snippet: &str) -> SearchHit {
+        SearchHit {
+            session_id: session.into(),
+            seq: Some(seq),
+            kind: SearchKind::User,
+            ts: 1_000,
+            cwd: "/w".into(),
+            title: None,
+            parent_tool_call_id: None,
+            board_item_id: None,
+            snippet: snippet.into(),
+            matches: vec![SearchSpan { start: 0, end: 2 }],
+        }
+    }
+    fn result(hits: Vec<SearchHit>) -> Result<SearchResult, String> {
+        Ok(SearchResult { hits, more: false, indexing: false })
+    }
+    impl SearchAll {
+        /// 커서가 있는 결과
+        fn cursor_hit(&self) -> Option<&SearchHit> {
+            self.hits.get(self.picker.cursor.min(self.hits.len().checked_sub(1)?))
+        }
+    }
+    fn typed(s: &mut SearchAll, text: &str, now: Instant) {
+        for c in text.chars() {
+            assert_eq!(s.key(&k(KeyCode::Char(c)), now), KeyOut::Handled);
+        }
+    }
+
+    #[test]
+    fn typing_asks_after_a_pause_and_typing_again_waits_again() {
+        let t0 = Instant::now();
+        let mut s = SearchAll::default();
+        s.open(None, "/w", t0);
+        assert!(s.open);
+        assert_eq!(s.deadline(), None, "아무것도 치지 않았으면 묻지 않는다");
+        typed(&mut s, "코끼", t0);
+        assert_eq!(s.deadline(), Some(t0 + DEBOUNCE), "치고 멈추면 묻는다");
+        assert!(s.fire(t0 + DEBOUNCE / 2, "/w").is_none(), "아직이다");
+        let t1 = t0 + DEBOUNCE / 2;
+        typed(&mut s, "리", t1);
+        assert_eq!(s.deadline(), Some(t1 + DEBOUNCE), "다시 치면 미룬다");
+        let r = s.fire(t1 + DEBOUNCE, "/w").expect("묻는다");
+        assert_eq!(r.query, "코끼리");
+        assert_eq!(r.cwd, None, "처음은 모든 세션");
+        let p = r.params();
+        assert_eq!((p.query.as_str(), p.cwd, p.session_id, p.limit), ("코끼리", None, None, None), "모든 세션, 코어 기본 결과 수");
+        assert!(p.kinds.is_empty(), "모든 종류");
+        assert_eq!(s.deadline(), None, "물었으면 다시 깨지 않는다");
+        assert!(s.fire(t1 + DEBOUNCE * 3, "/w").is_none(), "한 번만 묻는다");
+    }
+
+    #[test]
+    fn answers_fill_the_window_and_late_answers_are_dropped() {
+        let t0 = Instant::now();
+        let mut s = SearchAll::default();
+        s.open(None, "/w", t0);
+        typed(&mut s, "ab", t0);
+        let first = s.fire(t0 + DEBOUNCE, "/w").unwrap();
+        typed(&mut s, "c", t0 + DEBOUNCE);
+        let second = s.fire(t0 + DEBOUNCE * 2, "/w").unwrap();
+        assert_ne!(first.gen, second.gen, "물을 때마다 차례 번호가 다르다");
+        s.receive(second.gen, result(vec![hit("s1", 3, "abc 새것")]));
+        s.receive(first.gen, result(vec![hit("s1", 1, "ab 옛것")]));
+        assert_eq!(s.hits.len(), 1);
+        assert_eq!(s.hits[0].snippet, "abc 새것", "늦게 온 옛 답은 버린다");
+        assert_eq!(s.shown, Some(Shown { query: "abc".into(), scope: Scope::All, cwd: None }));
+        s.receive(second.gen, Ok(SearchResult { hits: vec![], more: true, indexing: true }));
+        assert!(s.more && s.indexing, "더 있다·색인 중");
+        s.receive(second.gen, Err("찾을 말이 없다".into()));
+        assert_eq!(s.error.as_deref(), Some("찾을 말이 없다"), "오류는 창 안 한 줄");
+        assert!(s.hits.is_empty(), "오류면 결과를 비운다");
+        s.receive(second.gen, result(vec![hit("s1", 3, "abc")]));
+        assert_eq!(s.error, None, "다시 찾으면 오류는 지운다");
+    }
+
+    #[test]
+    fn empty_query_clears_without_asking() {
+        let t0 = Instant::now();
+        let mut s = SearchAll::default();
+        s.open(None, "/w", t0);
+        typed(&mut s, "a", t0);
+        let r = s.fire(t0 + DEBOUNCE, "/w").unwrap();
+        s.receive(r.gen, result(vec![hit("s1", 1, "a")]));
+        assert_eq!(s.key(&k(KeyCode::Backspace), t0), KeyOut::Handled);
+        assert!(s.fire(t0 + DEBOUNCE * 2, "/w").is_none(), "빈 말이면 묻지 않는다");
+        assert!(s.hits.is_empty(), "결과를 비운다");
+        assert_eq!(s.shown, None);
+        // 빈칸만 있어도 빈 말이다
+        typed(&mut s, "  ", t0);
+        assert!(s.fire(t0 + DEBOUNCE * 3, "/w").is_none());
+        // 지운 뒤에 온 옛 답은 버린다
+        s.receive(r.gen, result(vec![hit("s1", 1, "a")]));
+        assert!(s.hits.is_empty(), "빈 말 뒤에 온 옛 답");
+    }
+
+    #[test]
+    fn moves_closes_and_goes() {
+        let t0 = Instant::now();
+        let mut s = SearchAll::default();
+        s.open(None, "/w", t0);
+        typed(&mut s, "ab", t0);
+        let r = s.fire(t0 + DEBOUNCE, "/w").unwrap();
+        s.receive(r.gen, result(vec![hit("s1", 3, "첫째"), hit("s2", 5, "둘째"), hit("s3", 7, "셋째")]));
+        assert_eq!(s.cursor_hit().map(|h| h.seq), Some(Some(3)), "처음은 맨 위 (최신)");
+        s.key(&ctrl('n'), t0);
+        s.key(&k(KeyCode::Down), t0);
+        assert_eq!(s.cursor_hit().map(|h| h.seq), Some(Some(7)), "Ctrl+N·↓");
+        s.key(&ctrl('n'), t0);
+        assert_eq!(s.cursor_hit().map(|h| h.seq), Some(Some(7)), "끝에서 멈춘다");
+        s.key(&ctrl('p'), t0);
+        s.key(&ctrl('p'), t0);
+        s.key(&k(KeyCode::Up), t0);
+        assert_eq!(s.cursor_hit().map(|h| h.seq), Some(Some(3)), "Ctrl+P·↑");
+        s.key(&ctrl('n'), t0);
+        match s.key(&k(KeyCode::Enter), t0) {
+            KeyOut::Go(h) => assert_eq!((h.session_id.as_str(), h.seq), ("s2", Some(5))),
+            other => panic!("Enter는 가기: {other:?}"),
+        }
+        assert!(!s.open, "가면 창이 닫힌다");
+        s.open(None, "/w", t0);
+        assert_eq!(s.query(), "ab", "다시 열면 말이 그대로");
+        assert_eq!(s.hits.len(), 3, "결과도");
+        assert_eq!(s.cursor_hit().map(|h| h.seq), Some(Some(5)), "커서도");
+        assert_eq!(s.deadline(), None, "다시 열어도 다시 묻지 않는다");
+        assert_eq!(s.key(&k(KeyCode::Esc), t0), KeyOut::Handled);
+        assert!(!s.open, "Esc로 닫는다");
+        // 결과가 없으면 Enter는 아무것도 하지 않는다
+        let mut e = SearchAll::default();
+        e.open(None, "/w", t0);
+        assert_eq!(e.key(&k(KeyCode::Enter), t0), KeyOut::Handled);
+        assert!(e.open);
+    }
+
+    #[test]
+    fn closing_before_the_pause_does_not_ask() {
+        let t0 = Instant::now();
+        let mut s = SearchAll::default();
+        s.open(None, "/w", t0);
+        typed(&mut s, "ab", t0);
+        s.key(&k(KeyCode::Esc), t0);
+        assert_eq!(s.deadline(), None, "닫으면 깨지 않는다");
+        assert!(s.fire(t0 + DEBOUNCE, "/w").is_none());
+        s.open(None, "/w", t0);
+        assert_eq!(s.deadline(), Some(t0), "다시 열면 아직 묻지 않은 말을 바로 묻는다");
+    }
+
+    #[test]
+    fn ctrl_t_toggles_the_scope_and_asks_again() {
+        let t0 = Instant::now();
+        let mut s = SearchAll::default();
+        s.open(None, "/w/a", t0);
+        typed(&mut s, "ab", t0);
+        let r = s.fire(t0 + DEBOUNCE, "/w/a").unwrap();
+        s.receive(r.gen, result(vec![hit("s1", 3, "ab")]));
+        let t1 = t0 + DEBOUNCE;
+        assert_eq!(s.key(&ctrl('t'), t1), KeyOut::Handled);
+        assert_eq!(s.scope, Scope::Here);
+        assert_eq!(s.deadline(), Some(t1), "범위를 바꾸면 바로 다시 묻는다");
+        let r = s.fire(t1, "/w/a").unwrap();
+        assert_eq!(r.cwd.as_deref(), Some("/w/a"), "이 폴더 아래만");
+        s.receive(r.gen, result(vec![]));
+        assert_eq!(s.shown, Some(Shown { query: "ab".into(), scope: Scope::Here, cwd: Some("/w/a".into()) }));
+        assert_eq!(s.query(), "ab", "말은 그대로");
+        // 다른 폴더의 세션으로 바꾼 뒤 다시 열면 그 폴더로 다시 묻는다
+        s.close();
+        s.open(None, "/w/b", t1);
+        assert_eq!(s.deadline(), Some(t1), "폴더가 바뀌었으면 다시 묻는다");
+        let r = s.fire(t1, "/w/b").unwrap();
+        assert_eq!(r.cwd.as_deref(), Some("/w/b"));
+        s.receive(r.gen, result(vec![]));
+        s.key(&ctrl('t'), t1);
+        assert_eq!(s.scope, Scope::All);
+        let r = s.fire(t1, "/w/b").unwrap();
+        assert_eq!(r.cwd, None, "다시 모든 세션");
+        // 모든 세션이면 폴더가 바뀌어도 다시 묻지 않는다
+        s.receive(r.gen, result(vec![]));
+        s.close();
+        s.open(None, "/w/c", t1);
+        assert_eq!(s.deadline(), None);
+    }
+
+    #[test]
+    fn opening_with_a_word_asks_right_away() {
+        let t0 = Instant::now();
+        let mut s = SearchAll::default();
+        s.open(None, "/w", t0);
+        typed(&mut s, "옛말", t0);
+        s.close();
+        s.open(Some("코끼리"), "/w", t0);
+        assert_eq!(s.query(), "코끼리", "그 말로 바꾼다");
+        assert_eq!(s.deadline(), Some(t0), "바로 묻는다");
+        assert_eq!(s.fire(t0, "/w").unwrap().query, "코끼리");
+        // 줄바꿈은 빈칸으로 (입력 줄은 한 줄)
+        s.open(Some("둘\n줄"), "/w", t0);
+        assert_eq!(s.query(), "둘 줄");
+    }
+
+    #[test]
+    fn editing_keys_are_the_pickers() {
+        let t0 = Instant::now();
+        let mut s = SearchAll::default();
+        s.open(None, "/w", t0);
+        typed(&mut s, "ab cd", t0);
+        s.key(&ctrl('w'), t0);
+        assert_eq!(s.query(), "ab ", "Ctrl+W 낱말 지우기");
+        s.key(&ctrl('c'), t0);
+        assert_eq!(s.query(), "", "Ctrl+C 다 지우기");
+        assert!(s.open, "Ctrl+C는 닫지 않는다");
+    }
+}

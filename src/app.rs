@@ -12,7 +12,7 @@ use porchr_proto::rpc::{
     method, notify, BoardAddParams, BoardChanged, BoardItemResult, BoardRemoveParams, BoardResult, BoardSectionAddParams,
     BoardSectionRemoveParams, BoardSectionResult, BoardSectionUpdateParams, BoardUpdateParams, CreateParams,
     CreateResult, DeleteResult, ElicitationRespondParams, Notification, PermissionRespondParams, PromptParams, SessionRef,
-    SessionRemoved, SubscribeParams, SubscribeResult,
+    SearchResult, SessionRemoved, SubscribeParams, SubscribeResult,
 };
 use porchr_proto::{RawEvent, SessionInfo};
 use serde_json::json;
@@ -99,14 +99,17 @@ impl App {
         let plugin = self.plugin.as_ref().and_then(|p| p.deadline(&self.state));
         let spin = self.state.spinning().then(crate::icons::spinner_deadline);
         let docs = self.state.completion.as_ref().and_then(|m| m.docs_deadline());
-        [plugin, self.state.body.flash_deadline(), spin, docs].into_iter().flatten().min()
+        [plugin, self.state.body.flash_deadline(), spin, docs, self.state.search_all.deadline()].into_iter().flatten().min()
     }
 
-    pub fn on_deadline(&mut self) {
+    /// 깨어났을 때 할 일. 세션 찾기 창이 물을 때가 되었으면 묻는다
+    pub fn on_deadline(&mut self) -> Vec<Effect> {
         self.state.body.clear_expired_flash();
         if let Some(p) = self.plugin.as_mut() {
             p.on_deadline(&mut self.state);
         }
+        let cwd = self.state.cwd.clone();
+        self.state.search_all.fire(std::time::Instant::now(), &cwd).map(Effect::SearchQuery).into_iter().collect()
     }
 
     /// 그리기 전에 플러그인의 에이전트 줄과 안내를 채운다
@@ -398,6 +401,10 @@ impl App {
                     },
                     Err(e) => self.state.notify(format!("칸을 지우지 못했다: {e:#}")),
                 }
+            }
+            Effect::SearchQuery(r) => {
+                let res = self.client.call_as::<_, SearchResult>(method::SEARCH_QUERY, r.params()).await.map_err(|e| format!("찾지 못했다: {e:#}"));
+                self.state.search_all.receive(r.gen, res);
             }
             Effect::Quit | Effect::Reconnect | Effect::OpenEditor | Effect::TmuxPane(_) | Effect::Copy(_) => unreachable!(),
         }
