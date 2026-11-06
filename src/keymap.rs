@@ -151,6 +151,8 @@ pub enum Action {
     SearchClear,
     /// 세션 찾기 창 (단계 6-2, search_all.rs): 세션을 넘어 코어 색인에서 찾는다 (ADR-0026)
     SearchSessions,
+    /// 커서 낱말(visual이면 고른 글)로 세션 찾기 창을 연다 (LazyVim `<leader>sw`)
+    SearchSessionsWord,
     /// 턴 점프 (묶음 D-3, 대화 창): 앞·다음 사용자 질문 블록
     TurnNext,
     TurnPrev,
@@ -281,6 +283,7 @@ impl Action {
         Action::SearchWordBackward,
         Action::SearchClear,
         Action::SearchSessions,
+        Action::SearchSessionsWord,
         Action::TurnNext,
         Action::TurnPrev,
         Action::MarkSet,
@@ -378,6 +381,7 @@ impl Action {
             Action::SearchWordBackward => "search.word_backward",
             Action::SearchClear => "search.clear",
             Action::SearchSessions => "search.sessions",
+            Action::SearchSessionsWord => "search.sessions_word",
             Action::TurnNext => "turn.next",
             Action::TurnPrev => "turn.prev",
             Action::MarkSet => "mark.set",
@@ -486,6 +490,7 @@ impl Action {
             Action::SearchWordBackward => "커서 낱말 뒤로 찾기",
             Action::SearchClear => "찾은 곳 칠하기 끄기",
             Action::SearchSessions => "세션 찾기",
+            Action::SearchSessionsWord => "커서 낱말·고른 글로 세션 찾기",
             Action::TurnNext => "다음 턴",
             Action::TurnPrev => "앞 턴",
             Action::MarkSet => "마크 두기",

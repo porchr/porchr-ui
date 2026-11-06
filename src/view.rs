@@ -2926,6 +2926,41 @@ mod tests {
         assert!(s.live_notices(1)[0].contains("b9"));
     }
 
+    #[test]
+    fn search_sessions_word_opens_with_the_word_or_the_selection() {
+        use crate::keymap::Action;
+        let mut s = normal_drawn("multiturn");
+        let second = s.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, Item::User { .. })).nth(1).map(|(i, _)| i).unwrap();
+        s.goto_hit(&search_hit(Some(s.transcript.seqs[second]), "뭐였지", "뭐였지"));
+        s.handle(Action::SearchSessionsWord);
+        assert!(s.search_all.open);
+        assert_eq!(s.search_all.query(), "뭐였지", "커서 낱말 (? 앞까지)");
+        assert!(s.search_all.deadline().is_some(), "바로 찾는다");
+        s.search_all.close();
+        // visual로 고른 글: 빈칸이 있으면 "…"로 묶는다
+        s.visual_start(crate::edit::VisualKind::Char);
+        for _ in 0..6 {
+            s.handle(Action::Motion(crate::edit::Motion::Right));
+        }
+        assert!(s.body.visual_range().is_some());
+        s.handle(Action::SearchSessionsWord);
+        assert_eq!(s.search_all.query(), "\"뭐였지? 단어\"");
+        s.search_all.close();
+        // 입력창 (normal)
+        let mut s = normal_drawn("multiturn");
+        s.focus = Focus::Input;
+        s.input.set_text("porchr 검색 화면");
+        s.input.set_cursor("porchr ".len());
+        s.handle(Action::SearchSessionsWord);
+        assert_eq!(s.search_all.query(), "검색");
+        // 낱말이 없으면 지난 말 그대로
+        s.search_all.close();
+        s.input.set_text("   ");
+        s.input.set_cursor(1);
+        s.handle(Action::SearchSessionsWord);
+        assert_eq!(s.search_all.query(), "검색", "지난 말");
+    }
+
     /// 차분 시험: 세션 찾기의 Enter(찾은 것의 seq → 블록 → 그 안에서 처음 나오는 곳)와 세션 안 `/`(앞 블록 끝에서 앞으로 찾기)가
     /// 같은 곳에 커서를 둔다. 녹음의 모든 블록에서 낱말을 뽑아 본다 (정답 기준에 LLM이 끼지 않는다)
     #[test]

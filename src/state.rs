@@ -1248,6 +1248,7 @@ impl UiState {
                 self.picker = Some(Picker::default());
             }
             Action::SearchSessions => self.search_all.open(None, &self.cwd, Instant::now()),
+            Action::SearchSessionsWord => self.search_all_word(),
             // 열면 트리로 간다. 열려 있으면 닫는다 (neo-tree 토글). 떠 있는 트리가 숨어 있으면(다른 창에 있으면) 다시 보인다
             Action::TreeToggle => {
                 if !self.tree.open {

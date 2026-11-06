@@ -127,7 +127,8 @@
 //!     (읽기만, `{id, kind = "decision"|"question"|"todo"|"note"|사용자 칸 이름, text, detail, done, seq}`)
 //!   - 이름표: `BoardSection` `BoardDecision` `BoardQuestion` `BoardTodo` `BoardNote` `BoardCustom` `BoardDone` `BoardDetail` `BoardTurn` `BoardCursor` `BoardTool`
 //! - **세션 찾기** (단계 6-2, search_all.rs, ADR-0026): 세션을 넘어 코어 색인(`search.query`)에서 찾는 가운데 창.
-//!   `search.sessions`(연다. 지난 말·결과가 그대로). 창은 porchr-ui가 받는다 (키맵을 보지 않는다): 글자는 입력 줄, 0.15초 멈추면 찾는다,
+//!   `search.sessions`(연다. 지난 말·결과가 그대로), `search.sessions_word`(대화 창 글자 커서·입력창의 커서 낱말, visual이면 고른 글로
+//!   연다. 빈칸이 든 고른 글은 `"…"`로 묶어 한 말로. 낱말이 없으면 지난 말 그대로. 플러그인이 visual을 끝낸다). 창은 porchr-ui가 받는다 (키맵을 보지 않는다): 글자는 입력 줄, 0.15초 멈추면 찾는다,
 //!   ↑↓·Ctrl+N/P 옮기기, Enter 가기, Esc 닫기, Ctrl+T 이 폴더 아래만 ↔ 모든 세션, Ctrl+W 낱말 지우기, Ctrl+C 다 지우기
 //!   Enter: 그 세션으로 바꾸고(다르면) 그 메시지 블록에서 찾은 말이 처음 나오는 곳에 커서 (펴야 보이면 편다, 서브에이전트 안쪽이면
 //!   부모 블록을 전부 편다). 찾은 말(결과 줄에서 처음 칠한 곳)이 `/` 찾는 글이 되어 `n` `N`으로 이어 찾는다. 뛰기 전 자리는 마크 `'`

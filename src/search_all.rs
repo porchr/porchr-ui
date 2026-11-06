@@ -209,6 +209,26 @@ impl crate::state::UiState {
         vec![]
     }
 
+    /// `search.sessions_word`: 커서 낱말(visual이면 고른 글)로 세션 찾기 창을 연다. 대화 창(글자 커서)과 입력창에서.
+    /// 고른 글에 빈칸이 있으면 `"…"`로 묶어 한 말로 찾는다. 낱말이 없으면 지난 말 그대로 연다
+    pub(crate) fn search_all_word(&mut self) {
+        use crate::keymap::Focus;
+        let (text, cursor, range) = match self.focus {
+            Focus::Transcript if self.body_cursor() && !self.body.is_empty() => (self.body.text(), self.body.cursor(), self.body.visual_range()),
+            Focus::Input => (self.input.text(), self.input.cursor(), self.input.visual_range()),
+            _ => ("", 0, None),
+        };
+        let picked = match range {
+            Some((a, b, _)) => Some(text[a..b].to_string()),
+            None => crate::search::word_under(text, cursor).map(|(a, b, _)| text[a..b].to_string()),
+        };
+        let word = picked.map(|w| w.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|w| !w.is_empty());
+        // 빈칸이 든 고른 글은 한 말로 (`porchr search "오른쪽 창"`과 같다)
+        let word = word.map(|w| if w.contains(' ') && !w.contains('"') { format!("\"{w}\"") } else { w });
+        let cwd = self.cwd.clone();
+        self.search_all.open(word.as_deref(), &cwd, Instant::now());
+    }
+
     /// 세션을 바꾸고 구독했을 때: 그 seq가 이 세션에 없으면 그만둔다 (`last_seq`는 구독한 때의 마지막 seq)
     pub fn check_pending_hit(&mut self, last_seq: u64) {
         self.pending_wait = last_seq;
