@@ -2961,6 +2961,27 @@ mod tests {
         assert_eq!(s.search_all.query(), "검색", "지난 말");
     }
 
+    #[test]
+    fn seq_hit_opens_at_the_block_start_without_touching_the_search() {
+        let mut s = normal_drawn("multiturn");
+        let second = s.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, Item::User { .. })).nth(1).map(|(i, _)| i).unwrap();
+        let hit = crate::search_all::seq_hit("9da9b80e-0000", s.transcript.seqs[second]);
+        assert_eq!((hit.seq, hit.matches.len()), (Some(s.transcript.seqs[second]), 0));
+        // 처음 뜰 때: 아직 그리지 않았으면 기다린다
+        let mut fresh = state_with("multiturn", false);
+        fresh.vi_normal = true;
+        fresh.pending_hit = Some(hit.clone());
+        fresh.try_pending_hit();
+        assert!(fresh.pending_hit.is_some(), "그린 적이 없으면 기다린다");
+        s.pending_hit = Some(hit);
+        s.check_pending_hit(s.transcript.last_seq);
+        s.try_pending_hit();
+        assert_eq!(s.pending_hit, None);
+        assert_eq!((s.focus, s.body.item_of(s.body.cursor())), (Focus::Transcript, second), "그 메시지 블록");
+        assert_eq!(s.body.item_start(second), Some(s.body.cursor()), "블록 처음");
+        assert!(s.last_search.is_none(), "찾는 글은 바꾸지 않는다");
+    }
+
     /// 차분 시험: 세션 찾기의 Enter(찾은 것의 seq → 블록 → 그 안에서 처음 나오는 곳)와 세션 안 `/`(앞 블록 끝에서 앞으로 찾기)가
     /// 같은 곳에 커서를 둔다. 녹음의 모든 블록에서 낱말을 뽑아 본다 (정답 기준에 LLM이 끼지 않는다)
     #[test]

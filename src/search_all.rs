@@ -245,7 +245,8 @@ impl crate::state::UiState {
             self.pending_hit = None;
             return;
         }
-        if self.transcript.last_seq < self.pending_wait {
+        // 구독한 때까지의 이벤트를 다 받고, 한 번은 그린 뒤에 (본문 버퍼의 폭을 알아야 글자 커서를 둔다)
+        if self.transcript.last_seq < self.pending_wait || self.body_width == 0 {
             return;
         }
         match self.goto_hit(&hit) {
@@ -259,6 +260,22 @@ impl crate::state::UiState {
             crate::jump::HitOutcome::Missing(m) => self.notify(m),
         }
         self.pending_hit = None;
+    }
+}
+
+/// seq만 있는 갈 곳 (`porchr ui <id> --seq <n>`): 그 메시지 블록 처음으로 간다 (찾는 글은 바꾸지 않는다)
+pub fn seq_hit(session_id: &str, seq: u64) -> SearchHit {
+    SearchHit {
+        session_id: session_id.into(),
+        seq: Some(seq),
+        kind: SearchKind::Unknown,
+        ts: 0,
+        cwd: String::new(),
+        title: None,
+        parent_tool_call_id: None,
+        board_item_id: None,
+        snippet: String::new(),
+        matches: vec![],
     }
 }
 
