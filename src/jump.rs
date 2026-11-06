@@ -33,6 +33,19 @@ pub struct Marks {
     pub context: Option<BodyMark>,
 }
 
+/// 세션 찾기 결과로 가기 (단계 6-2)
+#[derive(Debug, PartialEq)]
+pub enum HitOutcome {
+    /// 그 블록으로 갔다
+    Done,
+    /// 그 seq의 이벤트가 아직 오지 않았다
+    NotYet,
+    /// 원래 메시지가 없는 보드 항목 (이 id)
+    Board(String),
+    /// 갈 곳을 찾지 못했다 (알릴 말)
+    Missing(String),
+}
+
 /// 찾지 못한 까닭
 enum Miss {
     /// 찾은 곳이 하나도 없다
@@ -42,6 +55,60 @@ enum Miss {
 }
 
 impl UiState {
+    /// 세션 찾기 결과로 간다 (이 세션 안에서, ADR-0026 5번). 그 메시지 블록에서 찾은 말이 처음 나오는 곳에 커서를 두고
+    /// (펴야 보이면 펴서 둔다, 서브에이전트 안쪽이면 부모 블록), 찾은 말을 `/` 찾는 글로 둔다. 뛰기 전 자리는 마크 `'`
+    pub(crate) fn goto_hit(&mut self, hit: &porchr_proto::rpc::SearchHit) -> HitOutcome {
+        let Some(seq) = hit.seq else {
+            return match &hit.board_item_id {
+                Some(id) => HitOutcome::Board(id.clone()),
+                None => HitOutcome::Missing("갈 메시지가 없다".into()),
+            };
+        };
+        if seq > self.transcript.last_seq {
+            return HitOutcome::NotYet;
+        }
+        // 서브에이전트 안쪽 이벤트는 블록을 만들지 않고 부모 도구 블록 안에 든다 (부모를 못 찾았으면 제자리에 있다)
+        let item = hit.parent_tool_call_id.as_deref().and_then(|id| self.transcript.item_of_tool(id)).or_else(|| self.transcript.item_at_seq(seq));
+        let Some(item) = item else {
+            return HitOutcome::Missing(format!("그 메시지를 찾지 못했다 (seq {seq})"));
+        };
+        // 대소문자는 가리지 않는다 (코어 검색과 같게)
+        let pattern = crate::search_all::hit_word(hit).map(|w| Pattern::word(&w, false, search::Opts { ignorecase: true, ..self.search_opts }));
+        self.peek = None;
+        self.set_focus(Focus::Transcript);
+        crate::view::rebuild_body(self);
+        self.found = None;
+        if self.body_cursor() && !self.body.is_empty() {
+            // 그 블록을 "전부" 편 글에서 처음 나오는 곳 (`/`와 같은 글). 블록 안에 없으면 블록 처음
+            let at = pattern.as_ref().and_then(|p| self.transcript_matches(p).into_iter().find(|m| m.0 == item));
+            self.body_jump(|s| match at {
+                Some((i, off, _)) => {
+                    s.goto_in_item(i, off, true);
+                }
+                None => {
+                    s.selected = item;
+                    s.body.goto_item(item);
+                    s.sync_selected();
+                }
+            });
+            if let (Some(p), Some((i, off, _))) = (&pattern, at) {
+                let ms = self.transcript_matches(p);
+                if let Some(k) = ms.iter().position(|m| (m.0, m.1) == (i, off)) {
+                    self.found = Some(Found { index: k + 1, total: ms.len(), wrapped: false });
+                }
+            }
+        } else {
+            // 내장 키맵(블록 단위)
+            self.selected = item;
+        }
+        if let Some(p) = pattern {
+            search::remember(&mut self.search_history, &p.text);
+            self.last_search = Some(LastSearch { pattern: p, backward: false });
+            self.hl_on = self.search_opts.hlsearch;
+        }
+        HitOutcome::Done
+    }
+
     /// 찾기를 할 수 있는 창이면 지금 자리 (대화 창은 글자 커서 모드일 때만)
     fn search_origin(&self) -> Option<Origin> {
         match self.focus {

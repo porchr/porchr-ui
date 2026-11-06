@@ -211,6 +211,10 @@ pub struct UiState {
     pub compl_ghost: Option<crate::complete::WordGhost>,
     /// 세션 찾기 창 (단계 6-2, search_all.rs). 열려 있으면 모든 키를 먼저 받는다. 닫아도 말·결과는 남는다
     pub search_all: crate::search_all::SearchAll,
+    /// 세션 찾기 창에서 고른 곳 (그 세션의 그 seq가 오면 간다). 다른 세션이면 그 세션으로 바꾼 뒤에 (`--seq`도)
+    pub pending_hit: Option<porchr_proto::rpc::SearchHit>,
+    /// 고른 곳으로 가기 전에 이 seq까지 받는다 (구독한 때의 마지막 seq: 그 메시지의 뒷조각까지 온 뒤에 찾는다)
+    pub pending_wait: u64,
 }
 
 impl UiState {
@@ -283,6 +287,8 @@ impl UiState {
             compl_index: None,
             compl_ghost: None,
             search_all: Default::default(),
+            pending_hit: None,
+            pending_wait: 0,
         }
     }
 
@@ -589,6 +595,9 @@ impl UiState {
         st.hl_on = self.hl_on;
         // 세션 찾기 창의 말·결과도 하나 (세션을 바꿔도 남는다)
         st.search_all = std::mem::take(&mut self.search_all);
+        // 그 세션으로 바꿀 때만 고른 곳을 가져간다. 본문 폭도 가져가서 그리기 전에도 커서를 옮긴다
+        st.pending_hit = self.pending_hit.take().filter(|h| h.session_id == info.session_id);
+        st.body_width = self.body_width;
         st.themes = self.themes.clone();
         st.completion_opts = self.completion_opts;
         let mut other = std::mem::take(&mut self.other_marks);
@@ -604,11 +613,10 @@ impl UiState {
             return Some(effects);
         }
         if self.search_all.open {
-            match self.search_all.key(key, Instant::now()) {
-                crate::search_all::KeyOut::Handled => {}
-                crate::search_all::KeyOut::Go(_) => {}
-            }
-            return Some(vec![]);
+            return Some(match self.search_all.key(key, Instant::now()) {
+                crate::search_all::KeyOut::Handled => vec![],
+                crate::search_all::KeyOut::Go(hit) => self.search_all_go(*hit),
+            });
         }
         if let Some(effects) = self.board_edit_key(key) {
             return Some(effects);

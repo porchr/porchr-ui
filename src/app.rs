@@ -112,8 +112,10 @@ impl App {
         self.state.search_all.fire(std::time::Instant::now(), &cwd).map(Effect::SearchQuery).into_iter().collect()
     }
 
-    /// 그리기 전에 플러그인의 에이전트 줄과 안내를 채운다
+    /// 그리기 전에: 세션 찾기에서 고른 곳으로 가고, 플러그인의 에이전트 줄과 안내를 채운다
     pub fn prepare_draw(&mut self) {
+        // 세션 찾기에서 고른 곳의 이벤트가 왔으면 간다
+        self.state.try_pending_hit();
         if let Some(p) = self.plugin.as_mut() {
             self.state.agentline = p.agentline(&mut self.state);
             self.state.hints = Some(p.hints(self.state.focus));
@@ -489,7 +491,8 @@ impl App {
         if let Some(p) = self.plugin.as_mut() {
             p.start(&mut self.state);
         }
-        Self::subscribe(&self.client, id).await?;
+        let sub = Self::subscribe(&self.client, id).await?;
+        self.state.check_pending_hit(sub.last_seq);
         self.load_board().await;
         Ok(())
     }

@@ -41,6 +41,21 @@ impl UiState {
     }
 
     /// `board.toggle`: 열면 보드로 간다. 열려 있으면 닫는다 (트리와 같다)
+    /// 보드 창을 열고 그 항목에 커서를 둔다 (세션 찾기의 보드 항목). 보드를 아직 읽지 못했으면 false
+    pub(crate) fn board_show_item(&mut self, id: &str) -> bool {
+        let Some(board) = self.board.clone() else { return false };
+        if board.get(id).is_none() {
+            self.notify(format!("보드에 그 항목이 없다 ({id}, 그 뒤에 지웠을 수 있다)"));
+            return true;
+        }
+        self.board_pane.open = true;
+        self.board_pane.reveal(&board, id);
+        if self.focus != Focus::Board {
+            self.set_focus(Focus::Board);
+        }
+        true
+    }
+
     fn board_toggle(&mut self) {
         if !self.board_pane.open {
             self.board_pane.open = true;

@@ -196,6 +196,59 @@ impl SearchAll {
     }
 }
 
+impl crate::state::UiState {
+    /// 찾기 창에서 고른 곳으로: 이 세션이면 바로, 다른 세션이면 그리로 바꾸고 그 seq가 오면 간다
+    pub(crate) fn search_all_go(&mut self, hit: SearchHit) -> Vec<crate::state::Effect> {
+        let other = hit.session_id != self.session_id;
+        let id = hit.session_id.clone();
+        self.pending_hit = Some(hit);
+        if other {
+            return vec![crate::state::Effect::SwitchSession(id)];
+        }
+        self.try_pending_hit();
+        vec![]
+    }
+
+    /// 세션을 바꾸고 구독했을 때: 그 seq가 이 세션에 없으면 그만둔다 (`last_seq`는 구독한 때의 마지막 seq)
+    pub fn check_pending_hit(&mut self, last_seq: u64) {
+        self.pending_wait = last_seq;
+        if let Some(seq) = self.pending_hit.as_ref().and_then(|h| h.seq).filter(|s| *s > last_seq) {
+            self.pending_hit = None;
+            self.notify(format!("그 메시지가 이 세션에 없다 (seq {seq}, 마지막 seq {last_seq})"));
+        }
+    }
+
+    /// 고른 곳의 이벤트가 왔으면 간다 (이벤트를 받은 뒤, 그리기 전에 부른다)
+    pub fn try_pending_hit(&mut self) {
+        let Some(hit) = self.pending_hit.clone() else { return };
+        if hit.session_id != self.session_id {
+            self.pending_hit = None;
+            return;
+        }
+        if self.transcript.last_seq < self.pending_wait {
+            return;
+        }
+        match self.goto_hit(&hit) {
+            crate::jump::HitOutcome::NotYet => return,
+            crate::jump::HitOutcome::Done => {}
+            crate::jump::HitOutcome::Board(id) => {
+                if !self.board_show_item(&id) {
+                    return; // 보드를 읽으면 다시
+                }
+            }
+            crate::jump::HitOutcome::Missing(m) => self.notify(m),
+        }
+        self.pending_hit = None;
+    }
+}
+
+/// 결과에서 `/` 찾는 글로 둘 말: 앞뒤 글에서 처음 칠한 곳의 글 (검색어를 다시 풀지 않는다)
+pub fn hit_word(h: &SearchHit) -> Option<String> {
+    let m = h.matches.iter().min_by_key(|m| m.start)?;
+    let w: String = h.snippet.chars().skip(m.start).take(m.end.saturating_sub(m.start)).collect();
+    (!w.trim().is_empty()).then_some(w)
+}
+
 /// 결과 줄의 종류 이름 (`porchr search`와 같다). 서브에이전트 안쪽이면 앞에 `↳`
 pub fn kind_label(h: &SearchHit) -> String {
     let name = match h.kind {

@@ -2733,6 +2733,240 @@ mod tests {
         assert!(!screen(&mut s, 100, 24).contains("세션 찾기"), "닫으면 안 보인다");
     }
 
+    /// 세션 찾기 결과 하나 (그 메시지의 seq, 앞뒤 글, 칠한 곳)
+    fn search_hit(seq: Option<u64>, snippet: &str, word: &str) -> porchr_proto::rpc::SearchHit {
+        let start = snippet.find(word).map(|b| snippet[..b].chars().count()).unwrap_or(0);
+        porchr_proto::rpc::SearchHit {
+            session_id: "9da9b80e-0000".into(),
+            seq,
+            kind: porchr_proto::rpc::SearchKind::User,
+            ts: 0,
+            cwd: CWD.into(),
+            title: None,
+            parent_tool_call_id: None,
+            board_item_id: None,
+            snippet: snippet.into(),
+            matches: vec![porchr_proto::rpc::SearchSpan { start, end: start + word.chars().count() }],
+        }
+    }
+
+    /// 플러그인(porchr-nvim)의 NORMAL처럼 글자 커서로, 한 번 그려 둔다 (본문 버퍼가 생긴다)
+    fn normal_drawn(name: &str) -> UiState {
+        let mut s = state_with(name, false);
+        s.vi_normal = true;
+        let _ = screen(&mut s, 100, 40);
+        s
+    }
+
+    #[test]
+    fn goto_hit_puts_the_cursor_on_the_word_and_makes_it_the_search() {
+        use crate::jump::HitOutcome;
+        let mut s = normal_drawn("multiturn");
+        let second = s.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, Item::User { .. })).nth(1).map(|(i, _)| i).unwrap();
+        let hit = search_hit(Some(s.transcript.seqs[second]), "암호가 뭐였지? 단어 하나로만 답해.", "뭐였지");
+        assert_eq!(s.goto_hit(&hit), HitOutcome::Done);
+        assert_eq!(s.focus, Focus::Transcript, "대화 창으로");
+        assert_eq!(s.body.item_of(s.body.cursor()), second, "그 메시지 블록");
+        assert!(s.body.text()[s.body.cursor()..].starts_with("뭐였지"), "찾은 말 위: {:?}", &s.body.text()[s.body.cursor()..]);
+        let l = s.last_search.clone().expect("찾은 말이 / 찾는 글이 된다");
+        assert_eq!((l.pattern.text.as_str(), l.backward, l.pattern.ignore_case), ("뭐였지", false, true), "대소문자는 가리지 않는다 (코어 검색과 같게)");
+        assert!(s.hl_on, "칠하기 켬");
+        assert_eq!(s.found.map(|f| (f.index, f.total)), Some((1, 1)), "머리줄 [1/1]");
+        assert!(s.marks.context.is_some(), "뛰기 전 자리는 마크 '");
+        assert_eq!(s.search_history.last().map(String::as_str), Some("뭐였지"), "/ 지난 찾기에도");
+    }
+
+    #[test]
+    fn goto_hit_opens_folded_blocks_and_subagent_parents() {
+        use crate::jump::HitOutcome;
+        // 접힌 도구 블록 안의 말 (Write 도구의 쓸 내용)
+        let mut s = normal_drawn("permission");
+        let write = s.transcript.items.iter().position(|i| matches!(i, Item::Tool(t) if t.title.starts_with("Write"))).unwrap();
+        assert!(!s.transcript.items[write].fully_open());
+        let hit = search_hit(Some(s.transcript.seqs[write]), "Write /work/sandbox/target.txt", "target");
+        assert_eq!(s.goto_hit(&hit), HitOutcome::Done);
+        assert_eq!(s.body.item_of(s.body.cursor()), write);
+        assert!(s.body.text()[s.body.cursor()..].starts_with("target"), "{:?}", &s.body.text()[s.body.cursor()..]);
+        assert!(s.transcript.items[write].fully_open(), "펴서 둔다 (편 채로 남는다)");
+        // 서브에이전트 안쪽 도구 제목: 부모 Agent 블록을 전부 편다
+        let mut s = normal_drawn("subagent");
+        let parent = s.transcript.items.iter().position(|i| matches!(i, Item::Tool(t) if !t.children.is_empty())).unwrap();
+        let Item::Tool(p) = &s.transcript.items[parent] else { unreachable!() };
+        let parent_id = p.id.clone();
+        assert_eq!(s.transcript.item_of_tool(&parent_id), Some(parent));
+        let child_id = p.children.iter().find_map(|c| if let Item::Tool(t) = c { Some(t.id.clone()) } else { None }).unwrap();
+        assert_eq!(s.transcript.item_of_tool(&child_id), Some(parent), "안쪽 도구는 부모 블록");
+        assert_eq!(s.transcript.item_of_tool("없는 id"), None);
+        let mut hit = search_hit(Some(9), "Bash for f in *.txt; do printf '%s: ' \"$f\"", "printf");
+        hit.parent_tool_call_id = Some(parent_id);
+        assert_eq!(s.goto_hit(&hit), HitOutcome::Done);
+        assert_eq!(s.body.item_of(s.body.cursor()), parent, "부모 블록 (seq로 찾은 블록이 아니라)");
+        assert!(s.transcript.items[parent].fully_open(), "부모를 전부 편다");
+        assert!(s.body.text()[s.body.cursor()..].starts_with("printf"), "{:?}", &s.body.text()[s.body.cursor()..]);
+    }
+
+    #[test]
+    fn goto_hit_waits_for_the_seq_and_reports_what_it_cannot_reach() {
+        use crate::jump::HitOutcome;
+        let mut s = normal_drawn("multiturn");
+        let last = s.transcript.last_seq;
+        assert_eq!(s.goto_hit(&search_hit(Some(last + 5), "바나나", "바나나")), HitOutcome::NotYet, "아직 오지 않은 seq");
+        let mut board = search_hit(None, "코끼리 먹이 사기", "먹이");
+        board.kind = porchr_proto::rpc::SearchKind::Board;
+        board.board_item_id = Some("b1".into());
+        assert_eq!(s.goto_hit(&board), HitOutcome::Board("b1".into()), "원래 메시지가 없는 보드 항목");
+        board.seq = Some(s.transcript.seqs[0]);
+        assert_eq!(s.goto_hit(&board), HitOutcome::Done, "원래 메시지가 있으면 그 메시지로");
+        assert!(matches!(s.goto_hit(&search_hit(None, "x", "x")), HitOutcome::Missing(_)), "seq도 보드 항목도 없다");
+        // 블록 안에 그 말이 보이지 않으면 블록 처음 (다른 블록으로 넘어가지 않는다)
+        let first_agent = s.transcript.items.iter().position(|i| matches!(i, Item::Agent { .. })).unwrap();
+        assert_eq!(s.goto_hit(&search_hit(Some(s.transcript.seqs[first_agent]), "없는말", "없는말")), HitOutcome::Done);
+        assert_eq!(s.body.item_of(s.body.cursor()), first_agent);
+        assert_eq!(s.last_search.as_ref().map(|l| l.pattern.text.as_str()), Some("없는말"), "n으로 이어 찾게 찾는 글은 둔다");
+        assert_eq!(s.found, None, "찾은 곳이 없으면 [n/m]은 없다");
+        // 내장 키맵(블록 단위)이면 블록만 고른다
+        let mut s = state_with("multiturn", false);
+        let _ = screen(&mut s, 100, 40);
+        let second = s.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, Item::User { .. })).nth(1).map(|(i, _)| i).unwrap();
+        assert_eq!(s.goto_hit(&search_hit(Some(s.transcript.seqs[second]), "뭐였지", "뭐였지")), HitOutcome::Done);
+        assert_eq!((s.focus, s.selected), (Focus::Transcript, second));
+    }
+
+    #[test]
+    fn enter_in_the_search_window_goes_here_or_switches_and_waits_for_the_seq() {
+        use crate::search_all::DEBOUNCE;
+        use crate::state::Effect;
+        use porchr_proto::rpc::SearchResult;
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let down = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
+        let now = std::time::Instant::now();
+        let answer = |s: &mut UiState, hits| {
+            s.handle(crate::keymap::Action::SearchSessions);
+            s.search_all.key(&KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE), now);
+            let r = s.search_all.fire(now + DEBOUNCE, CWD).unwrap();
+            s.search_all.receive(r.gen, Ok(SearchResult { hits, more: false, indexing: false }));
+        };
+        // 이 세션: 바로 간다
+        let mut s = normal_drawn("multiturn");
+        let second = s.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, Item::User { .. })).nth(1).map(|(i, _)| i).unwrap();
+        let mut other = search_hit(Some(3), "다른 세션의 말", "말");
+        other.session_id = "bbbbbbbb-2".into();
+        let here = search_hit(Some(s.transcript.seqs[second]), "암호가 뭐였지?", "뭐였지");
+        answer(&mut s, vec![other.clone(), here]);
+        s.overlay_key(&down);
+        assert_eq!(s.overlay_key(&enter), Some(vec![]), "이 세션이면 효과 없이 바로");
+        assert!(!s.search_all.open);
+        assert!(s.body.text()[s.body.cursor()..].starts_with("뭐였지"));
+        assert_eq!(s.pending_hit, None);
+        // 다른 세션: 바꾸고, 고른 곳은 그 세션으로 가져간다
+        s.handle(crate::keymap::Action::SearchSessions);
+        s.overlay_key(&KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(s.overlay_key(&enter), Some(vec![Effect::SwitchSession("bbbbbbbb-2".into())]));
+        let mut t = s.for_session(&crate::sessions::tests::info("bbbbbbbb-2", SessionState::Idle, 2, 2));
+        assert_eq!(t.pending_hit.as_ref().map(|h| h.session_id.as_str()), Some("bbbbbbbb-2"), "그 세션으로 가져간다");
+        assert!(t.body_width > 0, "본문 폭도 가져간다");
+        t.vi_normal = true;
+        // 구독: 마지막 seq 14. 그만큼 받기 전에는 가지 않는다 (그 메시지의 뒷조각이 아직일 수 있다)
+        t.check_pending_hit(14);
+        let events = fixture("multiturn");
+        let mut evs = events.iter();
+        for ev in evs.by_ref() {
+            t.apply_event(ev);
+            if ev.seq == 3 {
+                break;
+            }
+        }
+        t.try_pending_hit();
+        assert!(t.pending_hit.is_some(), "그 seq는 왔지만 구독한 때의 마지막 seq까지 기다린다");
+        for ev in evs {
+            t.apply_event(ev);
+        }
+        t.try_pending_hit();
+        assert_eq!(t.pending_hit, None, "다 받으면 간다");
+        assert_eq!(t.focus, Focus::Transcript);
+        // 그 seq가 그 세션에 없으면 알리고 그만둔다
+        let mut u = UiState::new("cccccccc-3".into(), CWD.into(), None);
+        let mut far = search_hit(Some(99), "x", "x");
+        far.session_id = "cccccccc-3".into();
+        u.pending_hit = Some(far);
+        u.check_pending_hit(14);
+        assert_eq!(u.pending_hit, None);
+        assert!(u.live_notices(1)[0].contains("seq 99"), "{:?}", u.live_notices(1));
+        // 다른 세션으로 바꾸면(고른 세션이 아니면) 버린다
+        let mut v = normal_drawn("multiturn");
+        v.pending_hit = Some(other);
+        let w = v.for_session(&crate::sessions::tests::info("dddddddd-4", SessionState::Idle, 2, 2));
+        assert_eq!(w.pending_hit, None);
+    }
+
+    #[test]
+    fn enter_on_a_board_item_without_a_message_opens_the_board_on_it() {
+        use crate::board::tests::item;
+        use porchr_proto::{Board, BoardKind};
+        let mut s = normal_drawn("multiturn");
+        let mut hit = search_hit(None, "코끼리 먹이 사기", "먹이");
+        hit.kind = porchr_proto::rpc::SearchKind::Board;
+        hit.board_item_id = Some("b2".into());
+        s.pending_hit = Some(hit.clone());
+        s.try_pending_hit();
+        assert!(s.pending_hit.is_some(), "보드를 아직 읽지 못했으면 기다린다");
+        s.set_board(Board { items: vec![item("b1", BoardKind::Decision, "결정", false, None), item("b2", BoardKind::Todo, "코끼리 먹이 사기", false, None)], ..Default::default() });
+        s.try_pending_hit();
+        assert_eq!(s.pending_hit, None);
+        assert_eq!(s.focus, Focus::Board, "보드 창으로");
+        assert!(s.board_pane.open);
+        let scr = screen(&mut s, 140, 24);
+        assert!(scr.contains("❯ ○ 코끼리 먹이 사기"), "그 항목에 커서: {scr}");
+        // 그 뒤에 지운 항목
+        hit.board_item_id = Some("b9".into());
+        s.pending_hit = Some(hit);
+        s.try_pending_hit();
+        assert_eq!(s.pending_hit, None);
+        assert!(s.live_notices(1)[0].contains("b9"));
+    }
+
+    /// 차분 시험: 세션 찾기의 Enter(찾은 것의 seq → 블록 → 그 안에서 처음 나오는 곳)와 세션 안 `/`(앞 블록 끝에서 앞으로 찾기)가
+    /// 같은 곳에 커서를 둔다. 녹음의 모든 블록에서 낱말을 뽑아 본다 (정답 기준에 LLM이 끼지 않는다)
+    #[test]
+    fn goto_hit_lands_where_slash_search_from_the_block_start_lands() {
+        use crate::search::{LastSearch, Opts, Pattern};
+        let mut checked = 0;
+        for name in ["multiturn", "permission", "markdown", "plan", "question", "interrupt", "subagent"] {
+            let s0 = normal_drawn(name);
+            for i in 1..s0.transcript.items.len() {
+                let text = full_text(&s0.transcript.items[i], s0.body_width, CWD);
+                let mut words: Vec<String> = text.split_whitespace().filter(|w| w.chars().count() >= 2 && w.chars().all(char::is_alphanumeric)).map(String::from).collect();
+                words.dedup();
+                for word in words.into_iter().take(3) {
+                    // 세션 찾기 쪽
+                    let mut a = normal_drawn(name);
+                    let hit = search_hit(Some(a.transcript.seqs[i]), &word, &word);
+                    assert_eq!(a.goto_hit(&hit), crate::jump::HitOutcome::Done, "{name} 블록 {i} {word}");
+                    // 세션 안 / 쪽: 앞 블록을 다 펴고(접힌 곳도 찾으니까) 그 끝으로 가서 앞으로 찾는다
+                    let mut b = normal_drawn(name);
+                    b.focus = Focus::Transcript;
+                    b.transcript.items[i - 1].open_full();
+                    rebuild_body(&mut b);
+                    let (_, prev_end) = b.body.item_range(i - 1).unwrap();
+                    let mut at = prev_end.saturating_sub(1);
+                    while !b.body.text().is_char_boundary(at) {
+                        at -= 1;
+                    }
+                    b.body.jump_to(at);
+                    let p = Pattern::word(&word, false, Opts { ignorecase: true, ..b.search_opts });
+                    b.last_search = Some(LastSearch { pattern: p, backward: false });
+                    b.search_repeat(true, None);
+                    assert_eq!(a.body.anchor_of(a.body.cursor()), b.body.anchor_of(b.body.cursor()), "{name} 블록 {i} {word}");
+                    assert_eq!(a.found, b.found, "{name} 블록 {i} {word}: [n/m]도 같다");
+                    assert_eq!(a.transcript.items[i].fold(), b.transcript.items[i].fold(), "{name} 블록 {i} {word}: 편 단계도 같다");
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked >= 40, "본 낱말 {checked}개");
+    }
+
     #[test]
     fn picker_overlay_and_side_pane() {
         let mut s = state_with("multiturn", false);
