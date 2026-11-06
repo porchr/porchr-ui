@@ -3,7 +3,8 @@
 //! - 위에 입력 줄, 아래 결과 줄 (고르기 창과 같은 모양, 글 편집 키도 고르기 창 것: Ctrl+W 낱말 지우기, Ctrl+C 다 지우기)
 //! - 치고 [`DEBOUNCE`]만큼 멈추면 묻는다. 빈 말이면 묻지 않고 비운다
 //! - Ctrl+N/P·↑↓ 옮기기, Enter 가기, Esc 닫기, Ctrl+T 이 폴더 아래만 ↔ 모든 세션 (처음은 모든 세션)
-//! - 닫아도 말·결과·커서는 남는다: 다시 열면 그대로다 (다시 묻지 않는다). 세션을 바꿔도 남고, porchr-ui를 끄면 사라진다
+//! - 닫아도 말·결과·커서는 남는다: 다시 열면 그대로다 (다시 묻지 않는다. 오류였거나 색인 중이라 덜 찾았으면 다시 묻는다).
+//!   세션을 바꿔도 남고, porchr-ui를 끄면 사라진다. 붙여 넣은 글은 입력 줄에 한 줄로
 //! - 늦게 온 옛 답은 버린다 (묻을 때마다 차례 번호를 올린다)
 
 use crate::sessions::{Picker, PickerOutcome};
@@ -91,7 +92,12 @@ impl SearchAll {
             self.due = Some(now);
             return;
         }
-        let stale = if self.query().trim().is_empty() { self.shown.is_some() } else { self.shown.as_ref() != Some(&self.wanted(cwd)) };
+        // 오류였거나 색인 중이라 덜 찾은 결과도 다시 묻는다 (그동안 코어가 다시 붙었거나 색인을 다 만들었을 수 있다)
+        let stale = if self.query().trim().is_empty() {
+            self.shown.is_some()
+        } else {
+            self.shown.as_ref() != Some(&self.wanted(cwd)) || self.error.is_some() || self.indexing
+        };
         if stale {
             self.due = Some(now);
         }
@@ -139,6 +145,18 @@ impl SearchAll {
             }
         }
         KeyOut::Handled
+    }
+
+    /// 열려 있으면 붙여 넣은 글을 입력 줄에 (한 줄로) 넣고 true
+    pub fn paste(&mut self, text: &str, now: Instant) -> bool {
+        if !self.open {
+            return false;
+        }
+        let one_line: String = text.chars().map(|c| if c == '\n' || c == '\r' { ' ' } else { c }).collect();
+        self.picker.filter.insert_str(&one_line);
+        self.picker.cursor = 0;
+        self.due = Some(now + DEBOUNCE);
+        true
     }
 
     /// 다음에 깨어나야 할 때 (물을 때)
@@ -589,6 +607,42 @@ mod tests {
         let text = "가 Word 나\n다  word\n  라";
         let occ = vec![(text.find("Word").unwrap(), text.find("Word").unwrap() + 4), (text.find("word").unwrap(), text.find("word").unwrap() + 4)];
         assert_eq!(best_occurrence(text, &occ, &hit("…나 다 WORD 라", 5, 9)), Some(1));
+    }
+
+    #[test]
+    fn pasting_goes_into_the_open_window_as_one_line() {
+        let t0 = Instant::now();
+        let mut s = SearchAll::default();
+        assert!(!s.paste("코끼리", t0), "닫혀 있으면 받지 않는다 (입력창으로 간다)");
+        s.open(None, "/w", t0);
+        typed(&mut s, "큰 ", t0);
+        assert!(s.paste("코끼리\n먹이", t0));
+        assert_eq!(s.query(), "큰 코끼리 먹이", "커서 자리에 한 줄로");
+        assert_eq!(s.deadline(), Some(t0 + DEBOUNCE), "치는 것과 같이 멈추면 묻는다");
+        assert_eq!(s.picker.cursor, 0);
+    }
+
+    #[test]
+    fn errors_and_partial_results_are_asked_again_on_reopen() {
+        let t0 = Instant::now();
+        let mut s = SearchAll::default();
+        s.open(None, "/w", t0);
+        typed(&mut s, "ab", t0);
+        let r = s.fire(t0 + DEBOUNCE, "/w").unwrap();
+        s.receive(r.gen, Err("찾지 못했다: 코어가 없다".into()));
+        s.close();
+        s.open(None, "/w", t0);
+        assert_eq!(s.deadline(), Some(t0), "오류였으면 다시 열 때 다시 묻는다 (코어가 다시 붙었을 수 있다)");
+        let r = s.fire(t0, "/w").unwrap();
+        s.receive(r.gen, Ok(SearchResult { hits: vec![hit("s1", 1, "ab")], more: false, indexing: true }));
+        s.close();
+        s.open(None, "/w", t0);
+        assert_eq!(s.deadline(), Some(t0), "색인 중에 덜 찾은 결과도 다시 묻는다");
+        let r = s.fire(t0, "/w").unwrap();
+        s.receive(r.gen, result(vec![hit("s1", 1, "ab")]));
+        s.close();
+        s.open(None, "/w", t0);
+        assert_eq!(s.deadline(), None, "다 찾은 결과는 그대로 (다시 묻지 않는다)");
     }
 
     #[test]

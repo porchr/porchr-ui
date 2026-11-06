@@ -332,7 +332,12 @@ async fn run(
                         }
                     }
                     TermEvent::Paste(text) => {
-                        if !app.state.cmdline_paste(&text) && !app.state.board_edit_paste(&text) && !app.state.ask_paste(&text) && app.state.focus == keymap::Focus::Input {
+                        if !app.state.cmdline_paste(&text)
+                            && !app.state.search_all.paste(&text, std::time::Instant::now())
+                            && !app.state.board_edit_paste(&text)
+                            && !app.state.ask_paste(&text)
+                            && app.state.focus == keymap::Focus::Input
+                        {
                             app.state.paste(&text);
                             // 붙여 넣은 글로는 자동완성 메뉴를 띄우지 않는다
                             app.state.completion_quiet();
