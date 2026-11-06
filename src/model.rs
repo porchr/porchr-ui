@@ -463,6 +463,14 @@ impl Transcript {
         self.seqs.partition_point(|s| *s <= seq).checked_sub(1)
     }
 
+    /// 이 도구 호출이 든 맨 위 블록 (서브에이전트 안쪽이면 그 부모 블록)
+    pub fn item_of_tool(&self, id: &str) -> Option<usize> {
+        fn holds(it: &Item, id: &str) -> bool {
+            matches!(it, Item::Tool(t) if t.id == id || t.children.iter().any(|c| holds(c, id)))
+        }
+        self.items.iter().rposition(|it| holds(it, id))
+    }
+
     /// 블록 i가 몇 번째 턴인가 (1부터, 그 블록까지의 사용자 질문 수). 첫 질문 앞이면 0
     pub fn turn_of(&self, i: usize) -> usize {
         self.items.iter().take(i + 1).filter(|x| matches!(x, Item::User { .. })).count()

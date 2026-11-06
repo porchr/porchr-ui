@@ -140,6 +140,9 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     if s.picker.is_some() {
         draw_picker(f, full, s);
     }
+    if s.search_all.open {
+        draw_search_all(f, full, s);
+    }
     draw_list(f, full, s);
     draw_confirm(f, full, s);
     draw_board_edit(f, full, s);
@@ -645,6 +648,155 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
     lines.push(Line::styled(truncate(&format!("{} · {}/{}", l.hint, if rows.is_empty() { 0 } else { cursor + 1 }, rows.len()), inner_w), hl(Hl::FloatHint)));
     f.render_widget(Paragraph::new(lines).block(panel), rect);
     f.set_cursor_position(Position::new(rect.x + 2 + 9 + str_width(&filter) as u16, rect.y + 1));
+}
+
+/// 세션 찾기 창 (단계 6-2, search_all.rs): 위에 입력 줄, 아래 결과 줄 `시각  세션 이름  종류  …앞뒤 글…`, 찾은 말을 칠한다.
+/// 좁으면 시각부터 뺀다
+fn draw_search_all(f: &mut Frame, area: Rect, s: &mut UiState) {
+    use crate::search_all::{kind_label, local_time, Scope};
+    let w = area.width.saturating_sub(4).clamp(20, 120).min(area.width);
+    let h = area.height.saturating_sub(4).max(6).min(area.height);
+    let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
+    clear_rect(f, area, rect);
+    let inner_w = w.saturating_sub(4) as usize;
+    let sa = &s.search_all;
+    let scope = match sa.scope {
+        Scope::All => "모든 세션".to_string(),
+        Scope::Here => format!("{} 아래", truncate_left(&home_short(&s.cwd), inner_w.saturating_sub(16).max(8))),
+    };
+    let panel = Panel::bordered()
+        .title(format!(" 세션 찾기 · {scope} "))
+        .border_style(hl(Hl::FloatBorder).add_modifier(Modifier::BOLD))
+        .padding(Padding::horizontal(1));
+    let prompt = "찾기 › ";
+    let query = sa.query().to_string();
+    // 창보다 긴 말은 앞을 잘라 끝(커서 쪽)이 보이게
+    let shown_query = truncate_left(&query, inner_w.saturating_sub(str_width(prompt) + 1));
+    let mut lines = vec![Line::from(vec![Span::styled(prompt, hl(Hl::PickerPrompt)), Span::raw(shown_query.clone())])];
+    // 바닥: 더 있다·색인 중, 빈 줄, 안내 줄
+    let mut notes = vec![];
+    if sa.more {
+        notes.push(format!("· {}개보다 더 있다 (말을 더 붙여 좁힌다)", sa.hits.len()));
+    }
+    if sa.indexing {
+        notes.push("· 코어가 색인을 따라잡는 중이라 덜 찾았을 수 있다".to_string());
+    }
+    let list_h = (h as usize).saturating_sub(5 + notes.len()).max(1);
+    let n = sa.hits.len();
+    let cursor = sa.picker.cursor.min(n.saturating_sub(1));
+    if let Some(e) = &sa.error {
+        lines.push(Line::styled(truncate(&format!("  {e}"), inner_w), hl(Hl::Warn)));
+    } else if n == 0 {
+        let msg = match (&sa.shown, query.trim().is_empty()) {
+            (_, true) => "찾을 말을 친다 (띄어 쓴 말은 모두 든 것, \"…\"로 묶으면 한 말)",
+            (None, false) => "찾는 중…",
+            (Some(_), false) => "찾은 것 없음",
+        };
+        lines.push(Line::styled(truncate(&format!("  {msg}"), inner_w), dim()));
+    } else {
+        let name_of = |hit: &porchr_proto::rpc::SearchHit| {
+            s.sessions.get(&hit.session_id).map(crate::sessions::label).or_else(|| hit.title.clone()).unwrap_or_else(|| crate::sessions::short(&hit.session_id))
+        };
+        let names: Vec<String> = sa.hits.iter().map(name_of).collect();
+        let kinds: Vec<String> = sa.hits.iter().map(kind_label).collect();
+        let name_w = names.iter().map(|x| str_width(x)).max().unwrap_or(0).clamp(6, 16);
+        let kind_w = kinds.iter().map(|x| str_width(x)).max().unwrap_or(0);
+        // 앞뒤 글이 20칸은 되게: 모자라면 시각을 빼고, 그래도 모자라면 세션 이름을 뺀다
+        let mut with_time = true;
+        let mut with_name = true;
+        let lead = |t: bool, nm: bool| 2 + if t { 13 } else { 0 } + if nm { name_w + 2 } else { 0 } + kind_w + 2;
+        if inner_w.saturating_sub(lead(true, true)) < 20 {
+            with_time = false;
+        }
+        if inner_w.saturating_sub(lead(false, true)) < 16 {
+            with_name = false;
+        }
+        let room = inner_w.saturating_sub(lead(with_time, with_name)).max(4);
+        let top = s.search_all.top.min(cursor).max(cursor.saturating_sub(list_h - 1));
+        for (i, hit) in sa.hits.iter().enumerate().skip(top).take(list_h) {
+            let selected = i == cursor;
+            let mut spans = vec![if selected { Span::styled("❯ ", hl(Hl::PickerCursor)) } else { Span::raw("  ") }];
+            if with_time {
+                spans.push(Span::styled(format!("{}  ", local_time(hit.ts)), dim()));
+            }
+            if with_name {
+                let nm = truncate(&names[i], name_w);
+                spans.push(Span::styled(format!("{nm}{}  ", " ".repeat(name_w.saturating_sub(str_width(&nm)))), hl(Hl::PickerPrompt)));
+            }
+            spans.push(Span::styled(format!("{}{}  ", kinds[i], " ".repeat(kind_w.saturating_sub(str_width(&kinds[i])))), dim()));
+            let base = if selected { Style::new().add_modifier(Modifier::BOLD) } else { Style::new() };
+            spans.extend(snippet_spans(hit, room, base));
+            lines.push(Line::from(spans));
+        }
+        s.search_all.top = top;
+    }
+    let sa = &s.search_all;
+    let body_h = 1 + list_h.max(1);
+    while lines.len() < body_h {
+        lines.push(Line::raw(""));
+    }
+    for nline in &notes {
+        lines.push(Line::styled(truncate(nline, inner_w), dim()));
+    }
+    lines.push(Line::raw(""));
+    let other = match sa.scope {
+        Scope::All => "이 폴더 아래만",
+        Scope::Here => "모든 세션",
+    };
+    let count = if sa.hits.is_empty() { "0/0".to_string() } else { format!("{}/{}", cursor + 1, sa.hits.len()) };
+    lines.push(Line::styled(truncate(&format!("Enter 가기 · Ctrl+T {other} · Esc 닫기 · {count}"), inner_w), hl(Hl::FloatHint)));
+    f.render_widget(Paragraph::new(lines).block(panel), rect);
+    // 입력 줄에 커서 (한글 조합 자리)
+    f.set_cursor_position(Position::new(rect.x + 2 + (str_width(prompt) + str_width(&shown_query)) as u16, rect.y + 1));
+}
+
+/// 결과 줄의 앞뒤 글: `room` 칸에 맞추고(넘치면 끝을 `…`로), 찾은 곳(`matches`, 글자 단위)을 칠한다.
+/// 처음 찾은 곳이 칸 밖이면 앞도 잘라(`…`) 그 앞 10칸쯤부터 보인다
+fn snippet_spans(hit: &porchr_proto::rpc::SearchHit, room: usize, base: Style) -> Vec<Span<'static>> {
+    let chars: Vec<char> = hit.snippet.chars().collect();
+    let cw = |c: &char| str_width(c.encode_utf8(&mut [0; 4]));
+    let painted = |i: usize| hit.matches.iter().any(|m| m.start <= i && i < m.end);
+    let mut spans: Vec<Span<'static>> = vec![];
+    // 처음 찾은 곳의 끝까지가 칸을 넘으면 앞을 자른다
+    let mut from = 0;
+    if let Some(m) = hit.matches.iter().min_by_key(|m| m.start) {
+        let end_w: usize = chars.iter().take(m.end).map(cw).sum();
+        if end_w + 1 > room {
+            let before: usize = chars.iter().take(m.start).map(cw).sum();
+            let mut skip_w = 0;
+            while from < m.start && before - skip_w > 10 {
+                skip_w += cw(&chars[from]);
+                from += 1;
+            }
+            spans.push(Span::styled("…", base));
+        }
+    }
+    let lead = if from > 0 { 1 } else { 0 };
+    let total: usize = chars[from..].iter().map(cw).sum::<usize>() + lead;
+    let limit = if total > room { room.saturating_sub(1) } else { room }.saturating_sub(lead);
+    let mut used = 0;
+    let mut cur = String::new();
+    let mut cur_painted = false;
+    for (i, c) in chars.iter().enumerate().skip(from) {
+        let cw = cw(c);
+        if used + cw > limit {
+            break;
+        }
+        used += cw;
+        let p = painted(i);
+        if p != cur_painted && !cur.is_empty() {
+            spans.push(Span::styled(std::mem::take(&mut cur), if cur_painted { hl(Hl::Search) } else { base }));
+        }
+        cur_painted = p;
+        cur.push(*c);
+    }
+    if !cur.is_empty() {
+        spans.push(Span::styled(cur, if cur_painted { hl(Hl::Search) } else { base }));
+    }
+    if total > room {
+        spans.push(Span::styled("…", base));
+    }
+    spans
 }
 
 /// 세션 한 줄의 상태 표시 (글자, 색)
@@ -2483,6 +2635,416 @@ mod tests {
         let scr = screen(&mut s, 160, 10);
         let header = scr.lines().find(|l| l.starts_with("porchr · ")).expect(&scr);
         assert!(header.contains("9da9b80e 지금 세션 이름"), "{header}");
+    }
+
+    #[test]
+    fn session_search_window_rows_scope_and_states() {
+        use crate::keymap::Action;
+        use crate::search_all::DEBOUNCE;
+        use porchr_proto::rpc::{SearchHit, SearchKind, SearchResult, SearchSpan};
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let k = |c| KeyEvent::new(c, KeyModifiers::NONE);
+        let now = std::time::Instant::now();
+        let mut s = state_with("multiturn", false);
+        with_sessions(&mut s);
+        s.handle(Action::SearchSessions);
+        let scr = screen(&mut s, 100, 24);
+        assert!(scr.contains("┌ 세션 찾기 · 모든 세션 "), "제목에 범위: {scr}");
+        assert!(scr.contains("│ 찾기 › "), "위에 입력 줄: {scr}");
+        assert!(scr.contains("찾을 말을 친다"), "아직 묻지 않았으면 안내: {scr}");
+        for c in "보드".chars() {
+            s.search_all.key(&k(KeyCode::Char(c)), now);
+        }
+        let ts = 1_793_000_000_000;
+        let hit = |session: &str, seq, kind, snippet: &str, start, end| SearchHit {
+            session_id: session.into(),
+            seq,
+            kind,
+            ts,
+            cwd: "/w".into(),
+            title: Some("코어가 아는 이름".into()),
+            parent_tool_call_id: None,
+            board_item_id: None,
+            snippet: snippet.into(),
+            matches: vec![SearchSpan { start, end }],
+        };
+        let mut sub = hit("bbbbbbbb-2", Some(9), SearchKind::Tool, "Bash for f in 보드", 14, 16);
+        sub.parent_tool_call_id = Some("toolu_1".into());
+        let mut board = hit("zzzzzzzz-9", None, SearchKind::Board, "보드 칸을 늘린다", 0, 2);
+        board.board_item_id = Some("b1".into());
+        board.title = None;
+        let long = format!("…{}보드{}…", "가".repeat(30), "나".repeat(60));
+        let hits = vec![
+            hit(&s.session_id, Some(3), SearchKind::User, "보드를 오른쪽 창에", 0, 2),
+            sub,
+            board,
+            hit("cccccccc-3", Some(5), SearchKind::Ask, &long, 31, 33),
+        ];
+        let r = s.search_all.fire(now + DEBOUNCE, "/w").unwrap();
+        s.search_all.receive(r.gen, Ok(SearchResult { hits, more: true, indexing: true }));
+        let scr = screen(&mut s, 100, 24);
+        for line in scr.lines() {
+            assert!(UnicodeWidthStr::width(line) <= 100, "넘친 줄: {line}");
+        }
+        let when = crate::search_all::local_time(ts);
+        let row = |needle: &str| scr.lines().find(|l| l.contains(needle)).unwrap_or_else(|| panic!("{needle} 줄이 없다: {scr}")).to_string();
+        let first = row("보드를 오른쪽 창에");
+        assert!(first.contains(&format!("❯ {when}  지금 세션 이름")), "커서·시각·세션 이름(세션 목록의 이름): {first}");
+        assert!(first.contains("질문"), "종류: {first}");
+        let sub = row("Bash for f in");
+        assert!(sub.contains("다른 일") && sub.contains("↳도구"), "서브에이전트 안쪽은 ↳: {sub}");
+        let board = row("보드 칸을 늘린다");
+        assert!(board.contains("zzzzzzzz") && board.contains("보드"), "목록에 없는 세션은 id 앞 8글자: {board}");
+        let ask = row("질문 창");
+        let text = ask.trim_end().trim_end_matches('│').trim_end();
+        assert!(ask.contains("가가") && ask.contains("보드") && text.ends_with('…'), "넘치면 앞뒤 글을 자르고, 찾은 말은 보이게 앞도 자른다: {ask}");
+        assert!(scr.contains("더 있다"), "더 있다: {scr}");
+        assert!(scr.contains("색인을 따라잡는 중"), "색인 중: {scr}");
+        assert!(scr.contains("Enter 가기") && scr.contains("Ctrl+T") && scr.contains("1/4"), "안내 줄: {scr}");
+        // 찾은 말을 칠한다 (글자 단위: 질문 창 줄의 31~33번째 글자)
+        let mut t = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        let b = t.backend().buffer();
+        let search_bg = crate::theme::hl(crate::theme::Hl::Search).bg;
+        let painted = |needle: &str| -> String {
+            let y = scr.lines().position(|l| l.contains(needle)).unwrap() as u16;
+            (0..100).filter_map(|x| b.cell((x, y))).filter(|c| Some(c.bg) == search_bg && !c.symbol().trim().is_empty()).map(|c| c.symbol().to_string()).collect()
+        };
+        assert_eq!(painted("보드를 오른쪽"), "보드", "첫 줄");
+        assert_eq!(painted("Bash for f in"), "보드", "서브에이전트 줄");
+        assert_eq!(painted("질문 창"), "보드", "잘린 줄도 그 자리");
+        // 이 폴더 아래만, 찾은 것 없음, 오류
+        s.search_all.key(&KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL), now);
+        let r = s.search_all.fire(now + DEBOUNCE * 2, CWD).unwrap();
+        s.search_all.receive(r.gen, Ok(SearchResult { hits: vec![], more: false, indexing: false }));
+        let scr = screen(&mut s, 100, 24);
+        assert!(scr.contains(&format!("┌ 세션 찾기 · {CWD} 아래 ")), "{scr}");
+        assert!(scr.contains("찾은 것 없음"), "{scr}");
+        assert!(!scr.contains("더 있다") && !scr.contains("색인을"), "{scr}");
+        s.search_all.key(&k(KeyCode::Char('!')), now);
+        let r = s.search_all.fire(now + DEBOUNCE * 3, CWD).unwrap();
+        s.search_all.receive(r.gen, Err("찾지 못했다: 코어가 없다".into()));
+        let scr = screen(&mut s, 100, 24);
+        assert!(scr.contains("찾지 못했다: 코어가 없다"), "오류는 창 안 한 줄: {scr}");
+        // 좁은 화면
+        let scr = screen(&mut s, 40, 16);
+        for line in scr.lines() {
+            assert!(UnicodeWidthStr::width(line) <= 40, "넘친 줄: {line}");
+        }
+        // 창보다 긴 말: 입력 줄은 끝(커서 쪽)이 보이고, 터미널 커서는 창 안에 (검토 R6)
+        let long = format!("{}끝말", "가".repeat(80));
+        s.search_all.paste(&long, now);
+        let mut t = Terminal::new(TestBackend::new(60, 16)).unwrap();
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        let scr = screen(&mut s, 60, 16);
+        let input = scr.lines().find(|l| l.contains("찾기 › ")).unwrap();
+        assert!(input.contains("…") && input.contains("끝말"), "말의 끝이 보인다: {input}");
+        let pos = t.get_cursor_position().unwrap();
+        assert!(pos.x < 60 - 2, "커서가 창 안 (테두리 앞): {pos:?}");
+        s.search_all.key(&k(KeyCode::Esc), now);
+        assert!(!screen(&mut s, 100, 24).contains("세션 찾기"), "닫으면 안 보인다");
+    }
+
+    /// 세션 찾기 결과 하나 (그 메시지의 seq, 앞뒤 글, 칠한 곳)
+    fn search_hit(seq: Option<u64>, snippet: &str, word: &str) -> porchr_proto::rpc::SearchHit {
+        let start = snippet.find(word).map(|b| snippet[..b].chars().count()).unwrap_or(0);
+        porchr_proto::rpc::SearchHit {
+            session_id: "9da9b80e-0000".into(),
+            seq,
+            kind: porchr_proto::rpc::SearchKind::User,
+            ts: 0,
+            cwd: CWD.into(),
+            title: None,
+            parent_tool_call_id: None,
+            board_item_id: None,
+            snippet: snippet.into(),
+            matches: vec![porchr_proto::rpc::SearchSpan { start, end: start + word.chars().count() }],
+        }
+    }
+
+    /// 플러그인(porchr-nvim)의 NORMAL처럼 글자 커서로, 한 번 그려 둔다 (본문 버퍼가 생긴다)
+    fn normal_drawn(name: &str) -> UiState {
+        let mut s = state_with(name, false);
+        s.vi_normal = true;
+        let _ = screen(&mut s, 100, 40);
+        s
+    }
+
+    #[test]
+    fn goto_hit_puts_the_cursor_on_the_word_and_makes_it_the_search() {
+        use crate::jump::HitOutcome;
+        let mut s = normal_drawn("multiturn");
+        let second = s.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, Item::User { .. })).nth(1).map(|(i, _)| i).unwrap();
+        let hit = search_hit(Some(s.transcript.seqs[second]), "암호가 뭐였지? 단어 하나로만 답해.", "뭐였지");
+        assert_eq!(s.goto_hit(&hit), HitOutcome::Done);
+        assert_eq!(s.focus, Focus::Transcript, "대화 창으로");
+        assert_eq!(s.body.item_of(s.body.cursor()), second, "그 메시지 블록");
+        assert!(s.body.text()[s.body.cursor()..].starts_with("뭐였지"), "찾은 말 위: {:?}", &s.body.text()[s.body.cursor()..]);
+        let l = s.last_search.clone().expect("찾은 말이 / 찾는 글이 된다");
+        assert_eq!((l.pattern.text.as_str(), l.backward, l.pattern.ignore_case), ("뭐였지", false, true), "대소문자는 가리지 않는다 (코어 검색과 같게)");
+        assert!(s.hl_on, "칠하기 켬");
+        assert_eq!(s.found.map(|f| (f.index, f.total)), Some((1, 1)), "머리줄 [1/1]");
+        assert!(s.marks.context.is_some(), "뛰기 전 자리는 마크 '");
+        assert_eq!(s.search_history.last().map(String::as_str), Some("뭐였지"), "/ 지난 찾기에도");
+    }
+
+    #[test]
+    fn goto_hit_opens_folded_blocks_and_subagent_parents() {
+        use crate::jump::HitOutcome;
+        // 접힌 도구 블록 안의 말 (Write 도구의 쓸 내용)
+        let mut s = normal_drawn("permission");
+        let write = s.transcript.items.iter().position(|i| matches!(i, Item::Tool(t) if t.title.starts_with("Write"))).unwrap();
+        assert!(!s.transcript.items[write].fully_open());
+        let hit = search_hit(Some(s.transcript.seqs[write]), "Write /work/sandbox/target.txt", "target");
+        assert_eq!(s.goto_hit(&hit), HitOutcome::Done);
+        assert_eq!(s.body.item_of(s.body.cursor()), write);
+        assert!(s.body.text()[s.body.cursor()..].starts_with("target"), "{:?}", &s.body.text()[s.body.cursor()..]);
+        assert!(s.transcript.items[write].fully_open(), "펴서 둔다 (편 채로 남는다)");
+        // 서브에이전트 안쪽 도구 제목: 부모 Agent 블록을 전부 편다
+        let mut s = normal_drawn("subagent");
+        let parent = s.transcript.items.iter().position(|i| matches!(i, Item::Tool(t) if !t.children.is_empty())).unwrap();
+        let Item::Tool(p) = &s.transcript.items[parent] else { unreachable!() };
+        let parent_id = p.id.clone();
+        assert_eq!(s.transcript.item_of_tool(&parent_id), Some(parent));
+        let child_id = p.children.iter().find_map(|c| if let Item::Tool(t) = c { Some(t.id.clone()) } else { None }).unwrap();
+        assert_eq!(s.transcript.item_of_tool(&child_id), Some(parent), "안쪽 도구는 부모 블록");
+        assert_eq!(s.transcript.item_of_tool("없는 id"), None);
+        // 코어가 준 앞뒤 글 그대로 (찾은 말 20글자 앞부터). 부모의 지시 글에도 같은 명령이 있다 (따옴표는 JSON 모양 \")
+        let mut hit = search_hit(Some(9), "… for f in *.txt; do printf '%s: ' \"$f\"; head -n 1 \"$f\"; done", "printf");
+        hit.parent_tool_call_id = Some(parent_id);
+        assert_eq!(s.goto_hit(&hit), HitOutcome::Done);
+        assert_eq!(s.body.item_of(s.body.cursor()), parent, "부모 블록 (seq로 찾은 블록이 아니라)");
+        assert!(s.transcript.items[parent].fully_open(), "부모를 전부 편다");
+        assert!(s.body.text()[s.body.cursor()..].starts_with("printf"), "{:?}", &s.body.text()[s.body.cursor()..]);
+        let t = s.body.text();
+        let line = &t[t[..s.body.cursor()].rfind('\n').map_or(0, |i| i + 1)..][..t[s.body.cursor()..].find('\n').map_or(t.len(), |i| s.body.cursor() + i) - t[..s.body.cursor()].rfind('\n').map_or(0, |i| i + 1)];
+        assert!(line.starts_with("Bash for f in"), "같은 말이 여럿이면 앞뒤 글이 맞는 곳 (부모의 지시 글이 아니라 안쪽 도구 줄. ✓는 장식이라 글에 없다): {line:?}");
+    }
+
+    #[test]
+    fn goto_hit_waits_for_the_seq_and_reports_what_it_cannot_reach() {
+        use crate::jump::HitOutcome;
+        let mut s = normal_drawn("multiturn");
+        let last = s.transcript.last_seq;
+        assert_eq!(s.goto_hit(&search_hit(Some(last + 5), "바나나", "바나나")), HitOutcome::NotYet, "아직 오지 않은 seq");
+        let mut board = search_hit(None, "코끼리 먹이 사기", "먹이");
+        board.kind = porchr_proto::rpc::SearchKind::Board;
+        board.board_item_id = Some("b1".into());
+        assert_eq!(s.goto_hit(&board), HitOutcome::Board("b1".into()), "원래 메시지가 없는 보드 항목");
+        board.seq = Some(s.transcript.seqs[0]);
+        assert_eq!(s.goto_hit(&board), HitOutcome::Done, "원래 메시지가 있으면 그 메시지로");
+        assert!(matches!(s.goto_hit(&search_hit(None, "x", "x")), HitOutcome::Missing(_)), "seq도 보드 항목도 없다");
+        // 블록 안에 그 말이 보이지 않으면 블록 처음 (다른 블록으로 넘어가지 않는다)
+        let first_agent = s.transcript.items.iter().position(|i| matches!(i, Item::Agent { .. })).unwrap();
+        assert_eq!(s.goto_hit(&search_hit(Some(s.transcript.seqs[first_agent]), "없는말", "없는말")), HitOutcome::Done);
+        assert_eq!(s.body.item_of(s.body.cursor()), first_agent);
+        // 블록에 안 보이는 말(줄여 그린 경로, 줄을 넘은 묶은 말 등)은 / 찾는 글로 두지 않는다 (n이 엉뚱한 곳으로 가지 않게, 검토 R4)
+        assert!(s.last_search.is_none(), "찾는 글은 그대로: {:?}", s.last_search.as_ref().map(|l| l.pattern.text.clone()));
+        assert!(s.live_notices(1)[0].contains("없는말"), "블록 처음으로 간 까닭을 알린다: {:?}", s.live_notices(1));
+        assert_eq!(s.found, None, "찾은 곳이 없으면 [n/m]은 없다");
+        // 내장 키맵(블록 단위)이면 블록만 고른다
+        let mut s = state_with("multiturn", false);
+        let _ = screen(&mut s, 100, 40);
+        let second = s.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, Item::User { .. })).nth(1).map(|(i, _)| i).unwrap();
+        assert_eq!(s.goto_hit(&search_hit(Some(s.transcript.seqs[second]), "뭐였지", "뭐였지")), HitOutcome::Done);
+        assert_eq!((s.focus, s.selected), (Focus::Transcript, second));
+    }
+
+    #[test]
+    fn enter_in_the_search_window_goes_here_or_switches_and_waits_for_the_seq() {
+        use crate::search_all::DEBOUNCE;
+        use crate::state::Effect;
+        use porchr_proto::rpc::SearchResult;
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let down = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
+        let now = std::time::Instant::now();
+        let answer = |s: &mut UiState, hits| {
+            s.handle(crate::keymap::Action::SearchSessions);
+            s.search_all.key(&KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE), now);
+            let r = s.search_all.fire(now + DEBOUNCE, CWD).unwrap();
+            s.search_all.receive(r.gen, Ok(SearchResult { hits, more: false, indexing: false }));
+        };
+        // 이 세션: 바로 간다
+        let mut s = normal_drawn("multiturn");
+        let second = s.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, Item::User { .. })).nth(1).map(|(i, _)| i).unwrap();
+        let mut other = search_hit(Some(3), "다른 세션의 말", "말");
+        other.session_id = "bbbbbbbb-2".into();
+        let here = search_hit(Some(s.transcript.seqs[second]), "암호가 뭐였지?", "뭐였지");
+        answer(&mut s, vec![other.clone(), here]);
+        s.overlay_key(&down);
+        assert_eq!(s.overlay_key(&enter), Some(vec![]), "이 세션이면 효과 없이 바로");
+        assert!(!s.search_all.open);
+        assert!(s.body.text()[s.body.cursor()..].starts_with("뭐였지"));
+        assert_eq!(s.pending_hit, None);
+        // 다른 세션: 바꾸고, 고른 곳은 그 세션으로 가져간다
+        s.handle(crate::keymap::Action::SearchSessions);
+        s.overlay_key(&KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(s.overlay_key(&enter), Some(vec![Effect::SwitchSession("bbbbbbbb-2".into())]));
+        let mut t = s.for_session(&crate::sessions::tests::info("bbbbbbbb-2", SessionState::Idle, 2, 2));
+        assert_eq!(t.pending_hit.as_ref().map(|h| h.session_id.as_str()), Some("bbbbbbbb-2"), "그 세션으로 가져간다");
+        assert!(t.body_width > 0, "본문 폭도 가져간다");
+        t.vi_normal = true;
+        // 구독: 마지막 seq 14. 그만큼 받기 전에는 가지 않는다 (그 메시지의 뒷조각이 아직일 수 있다)
+        t.check_pending_hit(14);
+        let events = fixture("multiturn");
+        let mut evs = events.iter();
+        for ev in evs.by_ref() {
+            t.apply_event(ev);
+            if ev.seq == 3 {
+                break;
+            }
+        }
+        t.try_pending_hit();
+        assert!(t.pending_hit.is_some(), "그 seq는 왔지만 구독한 때의 마지막 seq까지 기다린다");
+        for ev in evs {
+            t.apply_event(ev);
+        }
+        t.try_pending_hit();
+        assert_eq!(t.pending_hit, None, "다 받으면 간다");
+        assert_eq!(t.focus, Focus::Transcript);
+        // 그 seq가 그 세션에 없으면 알리고 그만둔다
+        let mut u = UiState::new("cccccccc-3".into(), CWD.into(), None);
+        let mut far = search_hit(Some(99), "x", "x");
+        far.session_id = "cccccccc-3".into();
+        u.pending_hit = Some(far);
+        u.check_pending_hit(14);
+        assert_eq!(u.pending_hit, None);
+        assert!(u.live_notices(1)[0].contains("seq 99"), "{:?}", u.live_notices(1));
+        // 다른 세션으로 바꾸면(고른 세션이 아니면) 버린다
+        let mut v = normal_drawn("multiturn");
+        v.pending_hit = Some(other);
+        let w = v.for_session(&crate::sessions::tests::info("dddddddd-4", SessionState::Idle, 2, 2));
+        assert_eq!(w.pending_hit, None);
+    }
+
+    #[test]
+    fn enter_on_a_board_item_without_a_message_opens_the_board_on_it() {
+        use crate::board::tests::item;
+        use porchr_proto::{Board, BoardKind};
+        let mut s = normal_drawn("multiturn");
+        let mut hit = search_hit(None, "코끼리 먹이 사기", "먹이");
+        hit.kind = porchr_proto::rpc::SearchKind::Board;
+        hit.board_item_id = Some("b2".into());
+        // 보드를 읽지 못한 세션: 기다리지 않고 알리고 그만둔다 (나중에 보드가 생겨 포커스를 빼앗지 않게, 검토 R3)
+        s.board_err = Some("board.md를 읽지 못했다".into());
+        s.pending_hit = Some(hit.clone());
+        s.try_pending_hit();
+        assert_eq!(s.pending_hit, None, "기다리지 않는다");
+        assert!(s.live_notices(1)[0].contains("보드를 읽지 못해") && s.live_notices(1)[0].contains("board.md를 읽지 못했다"), "{:?}", s.live_notices(1));
+        assert_ne!(s.focus, Focus::Board);
+        s.board_err = None;
+        s.pending_hit = Some(hit.clone());
+        s.set_board(Board { items: vec![item("b1", BoardKind::Decision, "결정", false, None), item("b2", BoardKind::Todo, "코끼리 먹이 사기", false, None)], ..Default::default() });
+        s.try_pending_hit();
+        assert_eq!(s.pending_hit, None);
+        assert_eq!(s.focus, Focus::Board, "보드 창으로");
+        assert!(s.board_pane.open);
+        let scr = screen(&mut s, 140, 24);
+        assert!(scr.contains("❯ ○ 코끼리 먹이 사기"), "그 항목에 커서: {scr}");
+        // 그 뒤에 지운 항목
+        hit.board_item_id = Some("b9".into());
+        s.pending_hit = Some(hit);
+        s.try_pending_hit();
+        assert_eq!(s.pending_hit, None);
+        assert!(s.live_notices(1)[0].contains("b9"));
+    }
+
+    #[test]
+    fn search_sessions_word_opens_with_the_word_or_the_selection() {
+        use crate::keymap::Action;
+        let mut s = normal_drawn("multiturn");
+        let second = s.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, Item::User { .. })).nth(1).map(|(i, _)| i).unwrap();
+        s.goto_hit(&search_hit(Some(s.transcript.seqs[second]), "뭐였지", "뭐였지"));
+        s.handle(Action::SearchSessionsWord);
+        assert!(s.search_all.open);
+        assert_eq!(s.search_all.query(), "뭐였지", "커서 낱말 (? 앞까지)");
+        assert!(s.search_all.deadline().is_some(), "바로 찾는다");
+        s.search_all.close();
+        // visual로 고른 글: 빈칸이 있으면 "…"로 묶는다
+        s.visual_start(crate::edit::VisualKind::Char);
+        for _ in 0..6 {
+            s.handle(Action::Motion(crate::edit::Motion::Right));
+        }
+        assert!(s.body.visual_range().is_some());
+        s.handle(Action::SearchSessionsWord);
+        assert_eq!(s.search_all.query(), "\"뭐였지? 단어\"");
+        s.search_all.close();
+        // 입력창 (normal)
+        let mut s = normal_drawn("multiturn");
+        s.focus = Focus::Input;
+        s.input.set_text("porchr 검색 화면");
+        s.input.set_cursor("porchr ".len());
+        s.handle(Action::SearchSessionsWord);
+        assert_eq!(s.search_all.query(), "검색");
+        // 낱말이 없으면 지난 말 그대로
+        s.search_all.close();
+        s.input.set_text("   ");
+        s.input.set_cursor(1);
+        s.handle(Action::SearchSessionsWord);
+        assert_eq!(s.search_all.query(), "검색", "지난 말");
+    }
+
+    #[test]
+    fn seq_hit_opens_at_the_block_start_without_touching_the_search() {
+        let mut s = normal_drawn("multiturn");
+        let second = s.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, Item::User { .. })).nth(1).map(|(i, _)| i).unwrap();
+        let hit = crate::search_all::seq_hit("9da9b80e-0000", s.transcript.seqs[second]);
+        assert_eq!((hit.seq, hit.matches.len()), (Some(s.transcript.seqs[second]), 0));
+        // 처음 뜰 때: 아직 그리지 않았으면 기다린다
+        let mut fresh = state_with("multiturn", false);
+        fresh.vi_normal = true;
+        fresh.pending_hit = Some(hit.clone());
+        fresh.try_pending_hit();
+        assert!(fresh.pending_hit.is_some(), "그린 적이 없으면 기다린다");
+        s.pending_hit = Some(hit);
+        s.check_pending_hit(s.transcript.last_seq);
+        s.try_pending_hit();
+        assert_eq!(s.pending_hit, None);
+        assert_eq!((s.focus, s.body.item_of(s.body.cursor())), (Focus::Transcript, second), "그 메시지 블록");
+        assert_eq!(s.body.item_start(second), Some(s.body.cursor()), "블록 처음");
+        assert!(s.last_search.is_none(), "찾는 글은 바꾸지 않는다");
+    }
+
+    /// 차분 시험: 세션 찾기의 Enter(찾은 것의 seq → 블록 → 그 안에서 처음 나오는 곳)와 세션 안 `/`(앞 블록 끝에서 앞으로 찾기)가
+    /// 같은 곳에 커서를 둔다. 녹음의 모든 블록에서 낱말을 뽑아 본다 (정답 기준에 LLM이 끼지 않는다)
+    #[test]
+    fn goto_hit_lands_where_slash_search_from_the_block_start_lands() {
+        use crate::search::{LastSearch, Opts, Pattern};
+        let mut checked = 0;
+        for name in ["multiturn", "permission", "markdown", "plan", "question", "interrupt", "subagent"] {
+            let s0 = normal_drawn(name);
+            for i in 1..s0.transcript.items.len() {
+                let text = full_text(&s0.transcript.items[i], s0.body_width, CWD);
+                let mut words: Vec<String> = text.split_whitespace().filter(|w| w.chars().count() >= 2 && w.chars().all(char::is_alphanumeric)).map(String::from).collect();
+                words.dedup();
+                for word in words.into_iter().take(3) {
+                    // 세션 찾기 쪽
+                    let mut a = normal_drawn(name);
+                    let hit = search_hit(Some(a.transcript.seqs[i]), &word, &word);
+                    assert_eq!(a.goto_hit(&hit), crate::jump::HitOutcome::Done, "{name} 블록 {i} {word}");
+                    // 세션 안 / 쪽: 앞 블록을 다 펴고(접힌 곳도 찾으니까) 그 끝으로 가서 앞으로 찾는다
+                    let mut b = normal_drawn(name);
+                    b.focus = Focus::Transcript;
+                    b.transcript.items[i - 1].open_full();
+                    rebuild_body(&mut b);
+                    let (_, prev_end) = b.body.item_range(i - 1).unwrap();
+                    let mut at = prev_end.saturating_sub(1);
+                    while !b.body.text().is_char_boundary(at) {
+                        at -= 1;
+                    }
+                    b.body.jump_to(at);
+                    let p = Pattern::word(&word, false, Opts { ignorecase: true, ..b.search_opts });
+                    b.last_search = Some(LastSearch { pattern: p, backward: false });
+                    b.search_repeat(true, None);
+                    assert_eq!(a.body.anchor_of(a.body.cursor()), b.body.anchor_of(b.body.cursor()), "{name} 블록 {i} {word}");
+                    assert_eq!(a.found, b.found, "{name} 블록 {i} {word}: [n/m]도 같다");
+                    assert_eq!(a.transcript.items[i].fold(), b.transcript.items[i].fold(), "{name} 블록 {i} {word}: 편 단계도 같다");
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked >= 40, "본 낱말 {checked}개");
     }
 
     #[test]

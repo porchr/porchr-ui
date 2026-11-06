@@ -63,6 +63,8 @@ pub enum Effect {
     BoardSectionAdd { name: String, desc: Option<String> },
     BoardSectionUpdate { name: String, new_name: Option<String>, desc: Option<String> },
     BoardSectionRemove(String),
+    /// 세션 찾기 창이 코어에 묻는다 (`search.query`). 답은 `search_all.receive`로
+    SearchQuery(crate::search_all::Request),
     Quit,
 }
 
@@ -207,6 +209,12 @@ pub struct UiState {
     pub compl_index: Option<crate::complete::WordIndex>,
     /// 흐린 낱말 (첫 후보의 남은 글자, Tab으로 받는다)
     pub compl_ghost: Option<crate::complete::WordGhost>,
+    /// 세션 찾기 창 (단계 6-2, search_all.rs). 열려 있으면 모든 키를 먼저 받는다. 닫아도 말·결과는 남는다
+    pub search_all: crate::search_all::SearchAll,
+    /// 세션 찾기 창에서 고른 곳 (그 세션의 그 seq가 오면 간다). 다른 세션이면 그 세션으로 바꾼 뒤에 (`--seq`도)
+    pub pending_hit: Option<porchr_proto::rpc::SearchHit>,
+    /// 고른 곳으로 가기 전에 이 seq까지 받는다 (구독한 때의 마지막 seq: 그 메시지의 뒷조각까지 온 뒤에 찾는다)
+    pub pending_wait: u64,
 }
 
 impl UiState {
@@ -278,6 +286,9 @@ impl UiState {
             compl_seen: Default::default(),
             compl_index: None,
             compl_ghost: None,
+            search_all: Default::default(),
+            pending_hit: None,
+            pending_wait: 0,
         }
     }
 
@@ -582,6 +593,11 @@ impl UiState {
         st.last_search = self.last_search.take();
         st.search_history = std::mem::take(&mut self.search_history);
         st.hl_on = self.hl_on;
+        // 세션 찾기 창의 말·결과도 하나 (세션을 바꿔도 남는다)
+        st.search_all = std::mem::take(&mut self.search_all);
+        // 그 세션으로 바꿀 때만 고른 곳을 가져간다. 본문 폭도 가져가서 그리기 전에도 커서를 옮긴다
+        st.pending_hit = self.pending_hit.take().filter(|h| h.session_id == info.session_id);
+        st.body_width = self.body_width;
         st.themes = self.themes.clone();
         st.completion_opts = self.completion_opts;
         let mut other = std::mem::take(&mut self.other_marks);
@@ -591,10 +607,16 @@ impl UiState {
         st
     }
 
-    /// 떠 있는 창(확인 창, 목록 창, 고르기 창)이 열려 있으면 먼저 받는 키 (모든 키)
+    /// 떠 있는 창(확인 창, 목록 창, 고르기 창, 세션 찾기 창)이 열려 있으면 먼저 받는 키 (모든 키)
     pub fn overlay_key(&mut self, key: &KeyEvent) -> Option<Vec<Effect>> {
         if let Some(effects) = self.cmdline_key(key) {
             return Some(effects);
+        }
+        if self.search_all.open {
+            return Some(match self.search_all.key(key, Instant::now()) {
+                crate::search_all::KeyOut::Handled => vec![],
+                crate::search_all::KeyOut::Go(hit) => self.search_all_go(*hit),
+            });
         }
         if let Some(effects) = self.board_edit_key(key) {
             return Some(effects);
@@ -1225,6 +1247,8 @@ impl UiState {
             Action::SessionPick => {
                 self.picker = Some(Picker::default());
             }
+            Action::SearchSessions => self.search_all.open(None, &self.cwd, Instant::now()),
+            Action::SearchSessionsWord => self.search_all_word(),
             // 열면 트리로 간다. 열려 있으면 닫는다 (neo-tree 토글). 떠 있는 트리가 숨어 있으면(다른 창에 있으면) 다시 보인다
             Action::TreeToggle => {
                 if !self.tree.open {
@@ -1593,6 +1617,29 @@ mod tests {
         s.remove_session("recent");
         s.remove_session("old");
         assert_eq!(s.next_after_removal(), None, "남은 것이 없으면 새 세션");
+    }
+
+    #[test]
+    fn builtin_ctrl_f_opens_the_session_search_window_which_takes_every_key() {
+        use crate::sessions::tests::info;
+        use porchr_proto::SessionState::Idle;
+        let mut s = fresh();
+        s.sessions.set_all(vec![info("s", Idle, 1, 1), info("t", Idle, 2, 2)]);
+        press(&mut s, ctrl('f'));
+        assert!(s.search_all.open, "내장 Ctrl+F로 세션 찾기 창");
+        typing(&mut s, "코끼리");
+        assert_eq!(s.search_all.query(), "코끼리", "글자는 찾기 창으로");
+        assert!(s.input.is_empty(), "입력창에는 가지 않는다");
+        assert!(press(&mut s, ctrl('t')).is_empty(), "Ctrl+T는 트리가 아니라 범위");
+        assert!(!s.tree.open);
+        assert_eq!(s.search_all.scope, crate::search_all::Scope::Here);
+        press(&mut s, key(KeyCode::Esc));
+        assert!(!s.search_all.open, "Esc로 닫는다");
+        assert_eq!(s.focus, Focus::Input, "창을 닫으면 원래 창");
+        // 세션을 바꿔도 말·범위는 남는다
+        let t = s.for_session(&info("t", Idle, 2, 2));
+        assert_eq!(t.search_all.query(), "코끼리");
+        assert_eq!(t.search_all.scope, crate::search_all::Scope::Here);
     }
 
     #[test]

@@ -12,7 +12,8 @@
 #       찾기·턴 점프·마크·$EDITOR(묶음 D-3: / 찾기 줄, n W, Esc 칠하기 끄기, [[ ]], m ' '', Ctrl+G로 화면 넘기기·:cq),
 #       테마·아이콘(묶음 E: [ui] theme·icons, 24비트 바탕, nerd 글리프, Space uC 미리 보기·되돌리기·정하기, 도는 아이콘·에이전트 줄 아래 한 줄),
 #       자동완성(단계 4 F5: 슬래시 명령 설명·인자 힌트·설명 창, 첫 질문 전 기억한 목록, 글 가운데 스킬, 흐린 낱말·다음 질문 추천과 Tab, blink.cmp 키),
-#       맥락 보드(단계 5-2: Space mm 오른쪽 보드, Enter 원래 메시지로·p 미리 보기, a r x d, Space ma, board.md 직접 고치기, 좁은 화면, 내장 Ctrl+P)
+#       맥락 보드(단계 5-2: Space mm 오른쪽 보드, Enter 원래 메시지로·p 미리 보기, a r x d, Space ma, board.md 직접 고치기, 좁은 화면, 내장 Ctrl+P),
+#       세션 찾기(단계 6-2: Space sg 창, Ctrl+T 범위, Enter로 다른 세션의 그 블록·/ 찾는 글, 서브에이전트, 보드 항목, Space sw, --seq, 내장 Ctrl+F)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -896,5 +897,85 @@ keys Down; keys Enter; wait_for "▌ ✓ 보드 + 결정: 로그는 JSON 줄로 
 pass "맥락 보드: 내장 키맵 Ctrl+P, ↓ Enter"
 keys C-q; wait_for "\[ui 끝남\]"
 unset PORCHR_FAKE_MCP_CALLS
+
+# --- 세션 찾기 (단계 6-2, ADR-0026): Space sg 찾기 창(위에 입력 줄, 아래 결과 줄), 치고 멈추면 찾는다, Ctrl+T 범위, Ctrl+N,
+#     Enter로 다른 세션의 그 블록·찾은 말 위(/ 찾는 글이 되어 n으로 이어 찾는다), Space bb로 돌아오기, 다시 열면 그대로,
+#     서브에이전트 안쪽(부모 블록을 편다), 보드 항목(원래 메시지가 없으면 보드 창의 그 항목), Space sw, --seq, 내장 Ctrl+F ---
+"$BIN" stop > /dev/null
+export PORCHR_STATE_DIR="$TMP/state-search"
+mkdir -p "$SANDBOX/sa" "$SANDBOX/sb"
+# 가짜 claude 녹음은 코어가 띄울 때의 환경을 따른다. 세션마다 다른 녹음을 쓰려고 사이에 코어를 다시 띄운다
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+SA="$("$BIN" new --cwd "$SANDBOX/sa")"
+"$BIN" prompt "$SA" "코끼리 첫 질문" --wait > /dev/null
+"$BIN" prompt "$SA" "둘째 질문도 코끼리" --wait > /dev/null
+# 원래 메시지가 없는 보드 항목 (board.md를 직접 쓴다)
+printf '## 할 일\n\n- [ ] 코끼리 먹이 사기\n' > "$("$BIN" board "$SA" --path)"
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/subagent_image.jsonl"
+SB="$("$BIN" new --cwd "$SANDBOX/sb")"
+"$BIN" prompt "$SB" "서브에이전트로 txt 파일을 읽어 줘" --wait > /dev/null
+for _ in $(seq 1 50); do "$BIN" search 먹이 2>/dev/null | grep -q "먹이" && break; sleep 0.1; done
+ui "$SB" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (세션 찾기)"
+keys Space; text "sg"; wait_for "┌ 세션 찾기 · 모든 세션" || fail "Space sg로 세션 찾기 창 (처음 범위는 모든 세션)"
+text "코끼리"; wait_for "질문 *코끼리 첫 질문" || fail "치고 멈추면 찾는다 (다른 세션의 질문)"
+has "질문 *둘째 질문도 코끼리" || fail "같은 세션의 다른 질문도"
+has "보드 *코끼리 먹이 사기" || fail "보드 항목도"
+# 세션 이름도 첫 질문("코끼리 첫 질문")이라 종류 칸까지 넣어 찾는다
+[ "$(line_of '질문  둘째 질문도 코끼리')" -lt "$(line_of '질문  코끼리 첫 질문')" ] || fail "최신 순"
+keys C-t; wait_for "┌ 세션 찾기 · .*sb 아래" || fail "Ctrl+T 이 폴더 아래만 (창 제목에 범위)"
+wait_for "찾은 것 없음" || fail "이 폴더(sb) 아래에는 코끼리가 없다"
+keys C-t; wait_for "질문 *코끼리 첫 질문" || fail "Ctrl+T 다시 모든 세션"
+pass "세션 찾기: Space sg 창, 치고 멈추면 찾기, 질문·보드 결과 줄, 최신 순, Ctrl+T 범위"
+# 둘째 줄(둘째 질문) → 셋째 줄(첫 질문)
+keys C-n; keys C-n; sleep 0.2
+keys Enter; wait_for "^porchr · ${SA:0:8}" || fail "Enter로 그 세션으로 바꾼다"
+has "┌ 세션 찾기" && fail "Enter로 가면 창이 닫힌다"
+wait_for "▌ › 코끼리 첫 질문" || fail "그 메시지 블록으로 간다"
+wait_for "/코끼리 \[1/2\]" || fail "찾은 말이 / 찾는 글이 되고 커서는 첫 질문의 그 말 위 [1/2]"
+text "n"; wait_for "/코끼리 \[2/2\]" || fail "n으로 이어 찾는다"
+has "▌ › 둘째 질문도 코끼리" || fail "n은 둘째 질문으로"
+keys Space; text "bb"; wait_for "^porchr · ${SB:0:8}" || fail "Space bb로 찾기 전 세션에 돌아온다"
+keys Space; text "sg"; wait_for "찾기 › 코끼리" || fail "다시 열면 지난 말이 그대로"
+# 결과 줄은 세션을 바꿀 때 뜬 알림에 덮일 수 있어서 안내 줄로 본다 (셋 중 셋째에 커서)
+has "Esc 닫기 · 3/3" || fail "다시 열면 지난 결과와 커서가 그대로"
+pass "세션 찾기: Enter로 다른 세션의 그 블록, / 찾는 글·n, Space bb로 돌아오기, 다시 열면 그대로"
+# 서브에이전트 안쪽 도구 제목: 부모 Agent 블록을 펴고 그 말 위로 (같은 세션)
+keys C-c; text "printf"; wait_for "↳도구 .*for f in .*printf" || fail "서브에이전트 안쪽 결과는 ↳"
+# 부모의 지시 글에도 같은 명령이 있다 (셋 중 둘째가 안쪽 도구 줄): 결과의 앞뒤 글이 맞는 곳으로
+keys Enter; wait_for "/printf \[2/3\]" || fail "서브에이전트 안쪽: 지시 글이 아니라 안쪽 도구 줄의 그 말 위"
+has "┌ 세션 찾기" && fail "창이 닫힌다 (서브에이전트)"
+[ "$(cur_y)" -eq "$(( $(line_of "✓ Bash for f in") - 1 ))" ] || fail "커서는 펴진 부모 블록 안의 그 줄 (커서 $(cur_y), 그 줄 $(line_of "✓ Bash for f in"))"
+pass "세션 찾기: 서브에이전트 안쪽은 부모 블록을 펴고 그 말 위로"
+# 원래 메시지가 없는 보드 항목: 그 세션의 보드 창에서 그 항목
+keys Space; text "sg"; keys C-c; text "먹이"; wait_for "보드 *코끼리 먹이 사기" || fail "보드 항목 결과"
+keys Enter; wait_for "^porchr · ${SA:0:8}" || fail "보드 항목: 그 세션으로"
+wait_for "│❯ ○ 코끼리 먹이 사기" || fail "원래 메시지가 없는 보드 항목은 보드 창의 그 항목에 커서"
+pass "세션 찾기: 원래 메시지가 없는 보드 항목은 보드 창의 그 항목"
+# Space sw: 커서 낱말로 연다 (대화 창에서 /로 낱말 위에 둔다)
+# 보드의 Ctrl+h는 보드로 오기 전 창(찾기 창을 연 입력창)으로 돌아간다. 거기서 Ctrl+k로 대화 창
+keys C-h; keys C-k; text "/첫"; keys Enter; sleep 0.2
+keys Space; text "sw"; wait_for "찾기 › 첫" || fail "Space sw는 커서 낱말로 연다"
+wait_for "질문 *코끼리 첫 질문" || fail "Space sw로 연 창도 바로 찾는다"
+keys Escape; sleep 0.2
+has "┌ 세션 찾기" && fail "Esc로 닫는다"
+pass "세션 찾기: Space sw 커서 낱말, Esc 닫기"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+# porchr ui <id> --seq <n>: 그 자리에서 연다 (세션은 앞 인자나 --session)
+SEQ1="$("$BIN" search 첫 --session "$SA" --kind user --json | python3 -I -c 'import json,sys; print(json.loads(sys.stdin.readline())["seq"])')"
+ui "$SA" --seq "$SEQ1" --plugin "'$TMP/nvim-copy'"
+wait_for "▌ › 코끼리 첫 질문" || fail "--seq로 그 메시지 블록에서 연다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+ui --session "$SA" --seq "$SEQ1" --plugin "'$TMP/nvim-copy'"
+wait_for "▌ › 코끼리 첫 질문" || fail "--session <id> --seq도"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+pass "세션 찾기: porchr ui <id> --seq <n> (--session도)"
+# 내장 키맵 (플러그인 없이): Ctrl+F
+ui "$SA" --no-plugins
+keys C-f; wait_for "┌ 세션 찾기 · 모든 세션" || fail "내장 키맵 Ctrl+F로 세션 찾기"
+keys Escape; sleep 0.2
+keys C-q; wait_for "\[ui 끝남\]"
+pass "세션 찾기: 내장 키맵 Ctrl+F"
 
 echo "PASS"

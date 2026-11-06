@@ -23,6 +23,7 @@ mod model;
 mod overlay;
 mod plugin;
 mod search;
+mod search_all;
 mod sessions;
 mod theme;
 mod tree;
@@ -74,6 +75,23 @@ struct Args {
     /// 입력창을 켜 둘지 (show/hide). 안 주면 설정의 [ui] input, 그것도 없으면 show
     #[arg(long, value_parser = ["show", "hide"])]
     input: Option<String>,
+    /// 붙을 세션 id (앞 인자와 같다. `porchr ui --session <id> --seq <n>`)
+    #[arg(long = "session", value_name = "SESSION", conflicts_with = "session")]
+    session_flag: Option<String>,
+    /// 이 seq의 메시지 블록에서 연다 (`porchr search`의 `id:seq`). 세션과 같이 준다
+    #[arg(long)]
+    seq: Option<u64>,
+}
+
+impl Args {
+    /// 붙을 세션 (앞 인자나 `--session`). `--seq`는 세션이 있어야 한다
+    fn target(&self) -> Result<Option<String>> {
+        let session = self.session.clone().or_else(|| self.session_flag.clone());
+        if self.seq.is_some() && session.is_none() {
+            anyhow::bail!("--seq는 세션과 같이 준다: porchr ui <id> --seq <n>");
+        }
+        Ok(session)
+    }
 }
 
 #[tokio::main]
@@ -83,7 +101,7 @@ async fn main() -> Result<()> {
     let (client, notes) = MuxClient::connect(&paths, true).await?;
     // 세션을 만들거나 붙기 전에 프로토콜 버전부터 본다. 맞지 않아도 알리고 계속 돈다 (ADR-0012)
     let compat = App::hello(&client).await;
-    let session = match args.session {
+    let session = match args.target()? {
         Some(s) => s,
         None => {
             let cwd = std::fs::canonicalize(&args.cwd).with_context(|| format!("폴더가 없다: {}", args.cwd.display()))?;
@@ -116,6 +134,11 @@ async fn main() -> Result<()> {
     // 테마·아이콘 (묶음 E): 설정 파일 [ui]가 먼저, 그다음 플러그인 porchr.opt, 기본은 terminal·plain
     let look = choose_look(&paths, if plugin.is_some() { &found.plugins } else { &[] }, plugin.as_ref(), &mut notices);
     let mut app = App::new(client, paths.clone(), &info, all, args.permission_mode, plugin);
+    // --seq: 그 메시지 블록에서 연다 (세션 찾기의 Enter와 같은 길, 이벤트가 그 seq까지 오면 간다)
+    if let Some(seq) = args.seq {
+        app.state.pending_hit = Some(search_all::seq_hit(&sub.session_id, seq));
+        app.state.check_pending_hit(sub.last_seq);
+    }
     let (catalog, theme_name, nerd) = look;
     icons::set_nerd(nerd);
     app.state.themes = std::sync::Arc::new(catalog);
@@ -287,8 +310,13 @@ async fn run(
         }
         let deadline = app.deadline();
         tokio::select! {
-            // which-key 창을 띄울 때
-            _ = sleep_until(deadline) => app.on_deadline(),
+            // which-key 창을 띄울 때, 세션 찾기 창이 물을 때 등
+            _ = sleep_until(deadline) => {
+                let effects = app.on_deadline();
+                if let After::Quit = apply(app, effects, &mut notes).await {
+                    return Ok(());
+                }
+            }
             Some(ev) = key_rx.recv() => {
                 keylog.event(&ev, &app.state.focus);
                 match ev {
@@ -304,7 +332,12 @@ async fn run(
                         }
                     }
                     TermEvent::Paste(text) => {
-                        if !app.state.cmdline_paste(&text) && !app.state.board_edit_paste(&text) && !app.state.ask_paste(&text) && app.state.focus == keymap::Focus::Input {
+                        if !app.state.cmdline_paste(&text)
+                            && !app.state.search_all.paste(&text, std::time::Instant::now())
+                            && !app.state.board_edit_paste(&text)
+                            && !app.state.ask_paste(&text)
+                            && app.state.focus == keymap::Focus::Input
+                        {
                             app.state.paste(&text);
                             // 붙여 넣은 글로는 자동완성 메뉴를 띄우지 않는다
                             app.state.completion_quiet();
@@ -450,5 +483,29 @@ async fn recv_or_wait(rx: &mut Option<mpsc::Receiver<Notification>>) -> Option<N
     match rx {
         Some(r) => r.recv().await,
         None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Args, clap::Error> {
+        Args::try_parse_from(std::iter::once("porchr-ui").chain(args.iter().copied()))
+    }
+
+    #[test]
+    fn seq_needs_a_session_given_either_way() {
+        let a = parse(&["abcd", "--seq", "12"]).unwrap();
+        assert_eq!((a.target().unwrap(), a.seq), (Some("abcd".into()), Some(12)), "앞 인자");
+        let a = parse(&["--session", "abcd", "--seq", "12"]).unwrap();
+        assert_eq!((a.target().unwrap(), a.seq), (Some("abcd".into()), Some(12)), "--session");
+        assert!(parse(&["abcd", "--session", "efgh"]).is_err(), "둘 다 주면 안 된다");
+        let a = parse(&["--seq", "12"]).unwrap();
+        let e = a.target().unwrap_err().to_string();
+        assert!(e.contains("--seq") && e.contains("porchr ui <id> --seq <n>"), "{e}");
+        assert!(parse(&["abcd", "--seq", "x"]).is_err(), "seq는 숫자");
+        let a = parse(&[]).unwrap();
+        assert_eq!(a.target().unwrap(), None, "아무것도 없으면 새 세션");
     }
 }
