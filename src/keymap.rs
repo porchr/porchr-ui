@@ -164,6 +164,8 @@ pub enum Action {
     EditorOpen,
     /// 테마를 미리 보며 고른다 (묶음 E, LazyVim Colorscheme with Preview)
     ThemePick,
+    /// 처음 실행 창을 다시 연다 (7-1a, setup.rs, ADR-0024): 새 세션의 권한 모드를 다시 고른다
+    SetupPermission,
     /// vim 편집 (묶음 D, edit.rs). 입력창에서 먹는다. 대화 창(읽기 전용 버퍼, 묶음 D-2)은 이동·고르기·복사만
     Motion(Motion),
     TextObj(TextObj),
@@ -291,6 +293,7 @@ impl Action {
         Action::MarkJumpLine,
         Action::EditorOpen,
         Action::ThemePick,
+        Action::SetupPermission,
     ];
 
     pub fn name(self) -> &'static str {
@@ -389,6 +392,7 @@ impl Action {
             Action::MarkJumpLine => "mark.jump_line",
             Action::EditorOpen => "editor.open",
             Action::ThemePick => "theme.pick",
+            Action::SetupPermission => "setup.permission",
             Action::Motion(m) => m.name(),
             Action::TextObj(o) => o.name(),
             Action::Op(o) => o.name(),
@@ -498,6 +502,7 @@ impl Action {
             Action::MarkJumpLine => "마크로 (그 줄)",
             Action::EditorOpen => "에디터로 편집",
             Action::ThemePick => "테마 고르기",
+            Action::SetupPermission => "권한 모드 다시 고르기",
             Action::Motion(m) => m.label(),
             Action::TextObj(o) => o.label(),
             Action::Op(o) => o.label(),

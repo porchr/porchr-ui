@@ -24,6 +24,7 @@ mod overlay;
 mod plugin;
 mod search;
 mod search_all;
+mod setup;
 mod sessions;
 mod theme;
 mod tree;
@@ -161,6 +162,8 @@ async fn main() -> Result<()> {
     app.set_input_shown(shown.unwrap_or(true));
     // 맥락 보드 (단계 5-2). 창을 열지 않아도 읽어 둔다 (Space mm을 누르면 바로 보이게)
     app.load_board().await;
+    // 처음 실행 창 (7-1a, ADR-0024): 답도 설정 파일 값도 없으면 띄운다
+    app.load_setup(true).await;
 
     let mut terminal = ratatui::init();
     let mut out = std::io::stdout();
@@ -332,7 +335,9 @@ async fn run(
                         }
                     }
                     TermEvent::Paste(text) => {
-                        if !app.state.cmdline_paste(&text)
+                        // 처음 실행 창이 열려 있으면 붙여 넣은 글은 버린다 (뒤의 입력창으로 가지 않게)
+                        if !app.state.setup.open
+                            && !app.state.cmdline_paste(&text)
                             && !app.state.search_all.paste(&text, std::time::Instant::now())
                             && !app.state.board_edit_paste(&text)
                             && !app.state.ask_paste(&text)

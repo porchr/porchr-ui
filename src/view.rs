@@ -146,7 +146,61 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     draw_list(f, full, s);
     draw_confirm(f, full, s);
     draw_board_edit(f, full, s);
+    // 처음 실행 창은 켤 때 다른 것보다 먼저 뜬다 (키도 먼저 받는다)
+    if s.setup.open {
+        draw_setup(f, full, s);
+    }
     draw_notices(f, notice_area, s);
+}
+
+/// 처음 실행 창 (7-1a, setup.rs, ADR-0024): 셋을 manual → auto → bypass로 한 줄씩, bypass 아래에 Claude Code 경고 원문.
+/// 고른 줄은 ❯ (처음에는 없다), 지금 답은 `(지금)`. 설정 파일 값이 있으면 맨 위에 그것이 이긴다고 알린다
+fn draw_setup(f: &mut Frame, area: Rect, s: &UiState) {
+    use crate::keymap::Action;
+    let Some(info) = &s.setup.info else { return };
+    let w = area.width.saturating_sub(4).clamp(24, 88);
+    let inner_w = w.saturating_sub(4) as usize;
+    let bold = Style::new().add_modifier(Modifier::BOLD);
+    let mut body: Vec<Line> = vec![];
+    body.extend(styled_lines(&format!("{}를 어떤 권한 모드로 띄울까", info.agent), inner_w, bold));
+    body.extend(styled_lines(&format!("porchr가 띄우는 {}에 --permission-mode로 넘긴다. {0} 설정 파일은 고치지 않는다", info.agent), inner_w, dim()));
+    if let Some(v) = &info.config_value {
+        body.extend(styled_lines(&format!("설정 파일 값({v})이 이긴다: [{}] default_permission_mode. 여기서 고른 답은 그 값을 지운 뒤에 쓰인다", info.agent), inner_w, hl(Hl::Warn)));
+    }
+    body.push(Line::raw(""));
+    for (i, c) in info.choices.iter().enumerate() {
+        let selected = s.setup.cursor == Some(i);
+        let mark = if selected { "❯ " } else { "  " };
+        let now = if info.answer.as_deref() == Some(c.choice.as_str()) { " (지금)" } else { "" };
+        let head = format!("{mark}{}. ", i + 1);
+        let text = format!("{}{now}  {}", c.choice, c.description);
+        body.extend(prefixed(&head, &text, inner_w, ask_style(selected), ask_style(selected)));
+        if let Some(wn) = &c.agent_warning {
+            let pad = " ".repeat(str_width(&head));
+            body.extend(prefixed(&pad, &wn.title, inner_w, Style::new(), hl(Hl::Warn).add_modifier(Modifier::BOLD)));
+            for l in &wn.lines {
+                body.extend(prefixed(&pad, l, inner_w, Style::new(), hl(Hl::Warn)));
+            }
+            if let Some(u) = &wn.url {
+                body.extend(prefixed(&pad, u, inner_w, Style::new(), dim()));
+            }
+            body.extend(prefixed(&pad, &format!("({}에서 그대로 옮겼다)", wn.source), inner_w, Style::new(), dim()));
+        }
+    }
+    let mut foot = vec![Line::raw("")];
+    let key = s.key_name(Action::SetupPermission).map(|k| format!("{k} · ")).unwrap_or_default();
+    foot.extend(styled_lines(&format!("나중에 바꾸기: {key}porchr setup. 고른 답은 새 세션부터 쓴다 (이미 띄운 세션은 그대로)"), inner_w, dim()));
+    foot.extend(styled_lines("↑↓·1~3 고르기 · Enter 정하기 · Esc 다음에 다시", inner_w, hl(Hl::AskHint)));
+    // 낮은 화면: 바닥 안내는 남기고 위 글을 자른다
+    let max_inner = area.height.saturating_sub(2) as usize;
+    body.truncate(max_inner.saturating_sub(foot.len()));
+    body.extend(foot);
+    body.truncate(max_inner);
+    let h = (body.len() as u16 + 2).min(area.height);
+    let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w.min(area.width), height: h };
+    clear_rect(f, area, rect);
+    let panel = Panel::bordered().title(" 처음 실행 · 권한 모드 ").border_style(hl(Hl::AskBorder).add_modifier(Modifier::BOLD)).padding(Padding::horizontal(1));
+    f.render_widget(Paragraph::new(body).block(panel), rect);
 }
 
 /// 맥락 보드 (board.rs): 칸 제목(▾ 결정 3) 넷과 항목(머리표, 글은 감싼다, 오른쪽에 턴 #n, 아래에 자세히 3줄까지).
@@ -3556,5 +3610,55 @@ mod tests {
         assert!(matches!(s.handle(Action::Submit), Some(crate::state::Effect::Prompt(_))));
         let scr = screen(&mut s, 140, 12);
         assert!(!scr.contains(first) && s.body_follow, "보내면 맨 아래로\n{scr}");
+    }
+
+    #[test]
+    fn setup_window_lists_three_without_a_choice_and_shows_the_agent_warning() {
+        use porchr_proto::{AgentSetup, AgentWarning, PermissionChoice};
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut s = state_with("multiturn", false);
+        let c = |choice: &str, d: &str| PermissionChoice { choice: choice.into(), mode: choice.into(), description: d.into(), agent_warning: None };
+        let mut info = AgentSetup {
+            agent: "claude".into(),
+            choices: vec![
+                c("manual", "묻는다"),
+                c("auto", "따져 본다"),
+                PermissionChoice {
+                    agent_warning: Some(AgentWarning {
+                        source: "Claude Code 2.1.319 bypass 경고 창".into(),
+                        title: "WARNING: Claude Code running in Bypass Permissions mode".into(),
+                        lines: vec!["This mode should only be used in a sandboxed container/VM.".into()],
+                        url: Some("https://code.claude.com/docs/en/security".into()),
+                    }),
+                    ..c("bypass", "묻지 않는다")
+                },
+            ],
+            answer: None,
+            config_value: None,
+            effective: None,
+            needs_choice: true,
+        };
+        s.setup.show(info.clone(), true);
+        let scr = screen(&mut s, 100, 34);
+        assert!(scr.contains("┌ 처음 실행 · 권한 모드 "), "{scr}");
+        assert!(scr.contains("claude를 어떤 권한 모드로 띄울까"), "{scr}");
+        let at = |t: &str| scr.lines().position(|l| l.contains(t)).unwrap_or_else(|| panic!("{t} 없음\n{scr}"));
+        assert!(at("1. manual  묻는다") < at("2. auto  따져 본다") && at("2. auto") < at("3. bypass  묻지 않는다"), "manual → auto → bypass\n{scr}");
+        assert!(at("3. bypass") < at("WARNING: Claude Code") && at("WARNING") < at("sandboxed container/VM"), "bypass 아래에 경고 원문\n{scr}");
+        assert!(scr.contains("Claude Code 2.1.319 bypass 경고 창에서 그대로 옮겼다"), "{scr}");
+        assert!(!scr.contains('❯'), "처음에는 고른 줄이 없다\n{scr}");
+        assert!(scr.contains("나중에 바꾸기: porchr setup"), "키가 없으면 CLI만 (내장 키맵)\n{scr}");
+        assert!(scr.contains("Esc 다음에 다시"), "{scr}");
+        s.setup.key(&KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+        let scr = screen(&mut s, 100, 34);
+        assert!(scr.contains("❯ 2. auto"), "{scr}");
+        info.answer = Some("auto".into());
+        info.config_value = Some("plan".into());
+        s.setup.show(info, false);
+        let scr = screen(&mut s, 100, 34);
+        assert!(scr.contains("2. auto (지금)"), "지금 답\n{scr}");
+        assert!(scr.contains("설정 파일 값(plan)이 이긴다"), "설정 파일이 이기면 맨 위에\n{scr}");
+        let scr = screen(&mut s, 60, 12);
+        assert!(scr.contains("Esc 다음에 다시"), "낮은 화면에서도 바닥 안내는 남는다\n{scr}");
     }
 }
