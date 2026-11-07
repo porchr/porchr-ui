@@ -25,7 +25,8 @@
 //!   P3 패널 API의 "그 창의 키"가 이것이다 (ADR-0016)
 //! - `porchr.keymap.group(prefix, name)`: which-key 창에 보일 묶음 이름 (`porchr.keymap.group("<leader>q", "나가기")`)
 //! - `porchr.agentline(fn(state) -> string?)`: 대화 맨 아래 에이전트 줄의 문구를 바꾼다. nil이나 빈 글이면 줄을 숨긴다.
-//!   부르지 않으면 porchr-ui 기본 모양 (턴 진행, 답 대기, 다른 세션 답 대기, MCP 연결 중). state 표는 [`PluginHost::push_state`].
+//!   부르지 않으면 porchr-ui 기본 모양 (턴 진행, 답 대기, 다른 세션 답 대기, 깐 porchr와 도는 코어의 버전 차이, MCP 연결 중).
+//!   state 표는 [`PluginHost::push_state`] (버전 차이는 `core_gap = {installed, running}`, 같으면 nil).
 //!   API 1의 `porchr.statusline`(아래 상태줄)은 없앴다 (ADR-0017)
 //! - `porchr.on(kind | "*", fn(event))`: event는 코어가 보낸 모양 그대로다 (`{seq, sessionId, ts, kind, payload}`, camelCase,
 //!   ADR-0014). porchr-ui가 모르는 종류도 넘긴다
@@ -987,6 +988,8 @@ impl PluginHost {
             // 입력창의 흐린 글: {kind = "hint"|"word"|"suggestion", text}, 없으면 nil
             "ghost": st.ghost_state(),
             "compat": st.compat.as_ref().map(|c| c.message.clone()),
+            // 깐 porchr와 도는 코어의 버전이 다르면 {installed, running}, 같으면 nil (ADR-0029)
+            "core_gap": st.core_gap.as_ref().map(|g| serde_json::json!({ "installed": g.installed, "running": g.running })),
         });
         // porchr.sessions(): 세션 목록 (읽기만, 만든 순서). P3 패널 API에서도 같은 이름으로 쓴다 (ADR-0016)
         let mut list: Vec<&porchr_proto::SessionInfo> = st.sessions.list.iter().collect();

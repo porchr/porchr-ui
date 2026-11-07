@@ -109,6 +109,8 @@ pub struct UiState {
     pub notice: Option<(String, Instant)>,
     pub connected: bool,
     pub compat: Option<CompatWarning>,
+    /// 도는 코어와 깐 porchr의 버전이 다르다 (ADR-0029: 업그레이드는 도는 코어를 건드리지 않는다). 에이전트 줄에 늘 보인다
+    pub core_gap: Option<porchr_client::VersionGap>,
     /// 답 창으로 옮기기 전의 영역. 답하고 나면 여기로 돌아간다
     prev_focus: Focus,
     /// 답 창 (맨 앞의 권한 요청·질문). 없으면 기다리는 것이 없다
@@ -239,6 +241,7 @@ impl UiState {
             notice: None,
             connected: true,
             compat: None,
+            core_gap: None,
             prev_focus: Focus::Input,
             ask: None,
             ask_settle: SETTLE,
@@ -573,6 +576,7 @@ impl UiState {
         st.board_pane = std::mem::take(&mut self.board_pane);
         st.screen_width = self.screen_width;
         st.compat = self.compat.clone();
+        st.core_gap = self.core_gap.clone();
         st.connected = self.connected;
         st.ask_settle = self.ask_settle;
         st.history = std::mem::take(&mut self.history);
