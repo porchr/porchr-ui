@@ -494,7 +494,8 @@ fn secs(n: u64) -> String {
     }
 }
 
-/// 에이전트 줄: 턴 진행(생각 중·경과·도는 도구·멈추기 키), 답 대기, 다른 세션 답 대기, MCP 연결 중(턴 동안만).
+/// 에이전트 줄: 턴 진행(생각 중·경과·도는 도구·멈추기 키), 답 대기, 다른 세션 답 대기, 깐 porchr와 도는 코어의 버전 차이,
+/// MCP 연결 중(턴 동안만).
 /// 입력창이 숨었으면 맨 앞에 모드. 보여 줄 것이 없으면(idle) None. 플러그인이 `porchr.agentline`으로 문구를 바꿀 수 있다
 fn agent_line(s: &UiState) -> Option<Line<'static>> {
     use crate::keymap::Action;
@@ -531,6 +532,11 @@ fn agent_line(s: &UiState) -> Option<Line<'static>> {
     if others > 0 {
         parts.push(vec![Span::styled(format!("다른 세션 답 대기 {others}"), hl(Hl::AgentWaiting))]);
         parts.extend(key(Action::SessionNextWaiting, "가기").map(|k| vec![k]));
+    }
+    // 새 porchr를 깔았는데 코어는 옛것이 돈다 (ADR-0029). 코어를 끄는 것은 사용자가 정한다 (도는 턴이 끊긴다)
+    if let Some(g) = &s.core_gap {
+        parts.push(vec![Span::styled(format!("깐 porchr {} · 도는 코어 {}", g.installed, g.running), hl(Hl::AgentWaiting))]);
+        parts.push(vec![Span::styled("도는 턴이 없을 때 porchr stop", dim())]);
     }
     // MCP 연결 상태는 턴을 시작할 때 온다. 턴이 끝난 뒤의 "연결 중"은 낡은 값이라 보이지 않는다
     let mcp = s.transcript.status.mcp_pending();
@@ -2295,6 +2301,21 @@ mod tests {
         let scr = screen(&mut s, 140, 10);
         assert!(scr.contains("MCP 연결 중 1"), "턴 동안은 에이전트 줄에\n{scr}");
         assert!(!scr.lines().next().unwrap().contains("MCP"), "머리줄에는 없다\n{scr}");
+    }
+
+    #[test]
+    fn version_gap_stays_in_agent_line_even_when_idle() {
+        let mut s = state_with("multiturn", false);
+        s.core_gap = porchr_client::VersionGap::of("0.1.0", "0.1.0");
+        assert!(s.core_gap.is_none(), "판이 같으면 차이가 없다");
+        assert!(!screen(&mut s, 100, 14).contains("깐 porchr"), "판이 같으면 줄이 없다 (검토 U4)");
+        s.core_gap = porchr_client::VersionGap::of("0.1.0", "0.1.1");
+        let scr = screen(&mut s, 100, 14);
+        assert!(scr.contains("  깐 porchr 0.1.1 · 도는 코어 0.1.0 · 도는 턴이 없을 때 porchr stop"), "idle에도 에이전트 줄에 남는다\n{scr}");
+        assert!(!scr.lines().find(|l| l.starts_with("porchr · ")).unwrap().contains("0.1.1"), "머리줄에는 없다\n{scr}");
+        push(&mut s, EventBody::SessionState(SessionStatePatch::state(SessionState::Running)));
+        let scr = screen(&mut s, 140, 14);
+        assert!(scr.contains("중…") && scr.contains("깐 porchr 0.1.1"), "턴 동안은 진행 뒤에\n{scr}");
     }
 
     #[test]

@@ -22,6 +22,14 @@ use tokio::sync::mpsc;
 /// `core.hello`에 보내는 이름
 pub const CLIENT_NAME: &str = "porchr-ui";
 
+/// `core.hello`로 본 것
+pub struct Hello {
+    /// 프로토콜이 맞지 않거나 확인하지 못했다 (ADR-0012)
+    pub compat: Option<CompatWarning>,
+    /// 도는 코어와 깐 porchr의 버전이 다르다 (ADR-0029)
+    pub gap: Option<porchr_client::VersionGap>,
+}
+
 /// run_effect 뒤에 루프가 할 일
 pub enum Flow {
     Continue,
@@ -122,24 +130,30 @@ impl App {
         }
     }
 
-    /// `core.hello`로 프로토콜 버전을 맞춰 본다 (ADR-0012). 맞지 않으면 경고를 돌려주고, UI는 그대로 돈다
-    pub async fn hello(client: &MuxClient) -> Option<CompatWarning> {
+    /// `core.hello`로 프로토콜 버전을 맞춰 본다 (ADR-0012). 맞지 않으면 경고를 돌려주고, UI는 그대로 돈다.
+    /// 깐 porchr(`porchr --version`)와 도는 코어의 버전도 견준다 (ADR-0029)
+    pub async fn hello(client: &MuxClient) -> Hello {
         match client.hello(CLIENT_NAME, env!("CARGO_PKG_VERSION")).await {
             Ok(h) => {
+                let installed = porchr_client::installed_porchr_version().await;
+                let gap = installed.and_then(|v| porchr_client::VersionGap::of(&h.core_version, &v));
                 let compat = Compat::of(&h);
-                let message = compat.message()?;
+                let Some(message) = compat.message() else { return Hello { compat: None, gap } };
                 let tag = match compat {
                     Compat::CoreNewer { core, client } | Compat::CoreOlder { core, client } => {
                         format!("[프로토콜 다름: 코어 {core} · UI {client}]")
                     }
                     Compat::Ok => unreachable!("맞으면 message가 None이다"),
                 };
-                Some(CompatWarning { tag, message: format!("{message} (코어 {})", h.core_version) })
+                Hello { compat: Some(CompatWarning { tag, message: format!("{message} (코어 {})", h.core_version) }), gap }
             }
-            Err(e) => Some(CompatWarning {
-                tag: "[코어 버전 모름]".into(),
-                message: format!("코어의 프로토콜 버전을 확인하지 못했다 (core.hello). 옛 코어일 수 있다: {e:#}"),
-            }),
+            Err(e) => Hello {
+                compat: Some(CompatWarning {
+                    tag: "[코어 버전 모름]".into(),
+                    message: format!("코어의 프로토콜 버전을 확인하지 못했다 (core.hello). 옛 코어일 수 있다: {e:#}"),
+                }),
+                gap: None,
+            },
         }
     }
 
@@ -151,12 +165,16 @@ impl App {
         }
     }
 
-    /// 버전 확인 결과를 상태에 넣고, 맞지 않으면 알린다
-    pub fn set_compat(&mut self, compat: Option<CompatWarning>) {
-        if let Some(c) = &compat {
+    /// 버전 확인 결과를 상태에 넣고, 맞지 않거나 다르면 알린다 (프로토콜 경고가 마지막에 남게)
+    pub fn set_compat(&mut self, hello: Hello) {
+        if let Some(g) = &hello.gap {
+            self.state.notify(g.message());
+        }
+        if let Some(c) = &hello.compat {
             self.state.notify(c.message.clone());
         }
-        self.state.compat = compat;
+        self.state.compat = hello.compat;
+        self.state.core_gap = hello.gap;
     }
 
     /// 세션 이벤트를 처음부터 받는다 (UI를 다시 켜면 그동안의 내용이 다 보인다: S5)
