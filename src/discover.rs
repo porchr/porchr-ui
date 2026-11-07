@@ -9,6 +9,8 @@
 //!   3. 키가 없으면(설정 파일이 없을 때도) 설치된 기본 플러그인 `porchr-nvim`. 단 `--plugin`을 주면 기본 플러그인은 켜지 않는다
 //!      (같은 플러그인을 두 번 읽거나, 고른 플러그인과 섞이지 않게)
 //!   4. `--plugin <경로>`를 그 뒤에 더한다 (P0와 같다)
+//!   5. 설정 파일 옆의 `init.lua`(기본 `~/.config/porchr/init.lua`)가 있으면 맨 뒤에 늘 읽는다 (ADR-0027). 1번이면 읽지 않는다.
+//!      porchr는 이 파일을 만들지 않는다. 고장 나면 main.rs가 알리고 이 파일만 빼고 다시 읽는다
 //! - 매니페스트가 없거나 `api`가 맞지 않는 플러그인은 알리고 그것만 건너뛴다. Lua를 읽다 난 오류는 plugin.rs가 다룬다
 //! - porchr-ui는 아무 데도 쓰지 않는다. 설정이 없어도 기본 플러그인이 켜지는 까닭이다
 
@@ -45,9 +47,14 @@ pub struct PluginSource {
     pub entry: PathBuf,
 }
 
+/// 사용자 Lua 파일 이름 (설정 파일 옆, ADR-0027)
+pub const USER_INIT: &str = "init.lua";
+
 #[derive(Debug, Default)]
 pub struct Found {
     pub plugins: Vec<PluginSource>,
+    /// 사용자 Lua 파일 (`plugins`에는 넣지 않는다: 고장 나면 이것만 빼고 다시 읽는다)
+    pub user_init: Option<PluginSource>,
     /// 사용자에게 알릴 것 (건너뛴 플러그인, 설정 오류)
     pub notices: Vec<String>,
 }
@@ -92,6 +99,10 @@ pub fn discover(req: &Request) -> Found {
     for p in req.cli {
         let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
         found.push(from_path(&p));
+    }
+    let user = base.join(USER_INIT);
+    if user.is_file() && !found.plugins.iter().any(|x| same_file(&x.entry, &user)) {
+        found.user_init = Some(PluginSource { label: "사용자 init.lua".into(), entry: user });
     }
     found
 }
@@ -286,5 +297,25 @@ mod tests {
         let f = run(&t.0, false, &[]);
         assert!(f.notices[0].contains("설정 파일 오류"), "{:?}", f.notices);
         assert_eq!(labels(&f), vec!["porchr-nvim 1"], "설정이 고장 나면 기본값으로");
+    }
+
+    #[test]
+    fn user_init_lua_next_to_the_config_is_read_last_unless_no_plugins() {
+        let t = tmp("user-init");
+        install(&t.0, "porchr-nvim", PLUGIN_API);
+        assert!(run(&t.0, false, &[]).user_init.is_none(), "없으면 없다 (porchr는 만들지 않는다)");
+        let user = t.0.join(USER_INIT);
+        std::fs::write(&user, "-- 내 키").unwrap();
+        let f = run(&t.0, false, &[]);
+        assert_eq!(f.user_init.as_ref().map(|u| u.entry.clone()), Some(user.clone()), "기본 플러그인과 같이");
+        assert_eq!(f.plugins.len(), 1);
+        assert!(run(&t.0, true, &[]).user_init.is_none(), "--no-plugins면 읽지 않는다");
+        let other = install(&t.0, "other", PLUGIN_API);
+        assert!(run(&t.0, false, &[other]).user_init.is_some(), "--plugin만 줘도 읽는다");
+        std::fs::write(t.0.join("config.toml"), "[ui]\nplugins = []\n").unwrap();
+        assert!(run(&t.0, false, &[]).user_init.is_some(), "플러그인을 껐어도 사용자 파일은 읽는다 (내장 키맵 위에)");
+        std::fs::write(t.0.join("config.toml"), "[ui]\nplugins = [\"./init.lua\"]\n").unwrap();
+        let f = run(&t.0, false, &[]);
+        assert!(f.user_init.is_none() && f.plugins.len() == 1, "목록에 이미 있으면 두 번 읽지 않는다: {f:?}");
     }
 }

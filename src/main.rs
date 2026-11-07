@@ -95,6 +95,31 @@ impl Args {
     }
 }
 
+/// 플러그인과 사용자 init.lua(맨 뒤)를 읽는다. init.lua가 고장 나면 알리고 그것만 빼고 다시 읽는다 (ADR-0027).
+/// 플러그인이 고장 나면 기본 키맵으로 돈다 (ADR-0007)
+fn load_plugins(plugins: &[discover::PluginSource], user_init: Option<&discover::PluginSource>, notices: &mut Vec<String>) -> Option<PluginHost> {
+    let without_user = |notices: &mut Vec<String>| {
+        if plugins.is_empty() {
+            return None;
+        }
+        PluginHost::load(plugins).map_err(|e| notices.push(format!("플러그인을 읽지 못해 기본 키맵으로 돈다: {e:#}"))).ok()
+    };
+    let Some(user) = user_init else { return without_user(notices) };
+    let mut all = plugins.to_vec();
+    all.push(user.clone());
+    match PluginHost::load(&all) {
+        Ok(p) => Some(p),
+        Err(e) => {
+            // 플러그인만으로 되면 init.lua 탓이다. 플러그인도 안 되면 그 오류만 알린다
+            let p = without_user(notices);
+            if p.is_some() || plugins.is_empty() {
+                notices.push(format!("사용자 init.lua를 읽지 못해 빼고 돈다: {e:#}"));
+            }
+            p
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
@@ -121,17 +146,7 @@ async fn main() -> Result<()> {
         plugins_dir: &paths.plugins_dir(),
     });
     let mut notices = found.notices;
-    let plugin = if found.plugins.is_empty() {
-        None
-    } else {
-        match PluginHost::load(&found.plugins) {
-            Ok(p) => Some(p),
-            Err(e) => {
-                notices.push(format!("플러그인을 읽지 못해 기본 키맵으로 돈다: {e:#}"));
-                None
-            }
-        }
-    };
+    let plugin = load_plugins(&found.plugins, found.user_init.as_ref(), &mut notices);
     // 테마·아이콘 (묶음 E): 설정 파일 [ui]가 먼저, 그다음 플러그인 porchr.opt, 기본은 terminal·plain
     let look = choose_look(&paths, if plugin.is_some() { &found.plugins } else { &[] }, plugin.as_ref(), &mut notices);
     let mut app = App::new(client, paths.clone(), &info, all, args.permission_mode, plugin);
