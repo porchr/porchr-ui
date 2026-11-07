@@ -19,7 +19,7 @@ porchr 코어에 붙어서 모든 에이전트(Claude Code, Codex, Grok 등)의 
   - 패널
   - 터미널 패인: lazygit 같은 TUI를 띄운다
 
-## 지금 상태 (P1 단계 4 묶음 A~E, F5 자동완성, 단계 5 맥락 보드, 단계 6 세션 찾기, 2026-11-06)
+## 지금 상태 (P1 단계 4 묶음 A~E, F5 자동완성, 단계 5 맥락 보드, 단계 6 세션 찾기, 7-1a 처음 실행 창·init.lua, 2026-11-07)
 
 P0 UI를 파일마다 읽고 고쳐서 옮겼다. 이벤트는 새 공개 프로토콜(ADR-0012·0014, 프로토콜 1)로 받는다.
 
@@ -27,6 +27,7 @@ P0 UI를 파일마다 읽고 고쳐서 옮겼다. 이벤트는 새 공개 프로
 - **코어 crate:** `porchr-proto`·`porchr-client`를 경로로 붙인다. GitHub에 올린 뒤에는 git 의존 + `.cargo/config.toml`의 `[patch]`로 바꾼다 (ADR-0011)
 - **버전:** 붙을 때마다 `core.hello`를 보내고, 프로토콜이 다르면 머리줄과 알림으로 알리고 계속 돈다
 - **플러그인 찾기:** `--no-plugins`면 내장 키맵만. 설정의 `[ui] plugins`(이름 또는 경로)가 있으면 그 목록, 없으면 `~/.local/share/porchr/plugins/porchr-nvim`(설치돼 있을 때). `--plugin <폴더|.lua>`를 주면 기본 플러그인 대신 그것을(설정 목록 뒤에) 읽는다. 매니페스트 `porchr-plugin.toml`의 `api`가 2가 아니면 알리고 건너뛴다. porchr-ui는 `~/.config`에 쓰지 않는다
+  - **사용자 init.lua (7-1a, ADR-0027):** 설정 파일 옆의 `init.lua`(기본 `~/.config/porchr/init.lua`)가 있으면 그 뒤에 늘 읽는다. 키 하나 바꾸려고 `[ui] plugins`를 다 적지 않아도 된다. `--no-plugins`면 읽지 않는다. 고장 나면 알리고 그 파일만 빼고 돈다. porchr는 이 파일을 만들지 않는다. 예: `porchr.keymap.set("normal", "Q", "agent.cancel", "턴 멈추기")`
 - **답 창 (단계 1):** 권한 요청·에이전트의 질문(`AskUserQuestion`)·계획 승인(`ExitPlanMode`)에 답한다. ↑↓·Ctrl+N/P·숫자·Enter·Esc, 질문은 ←→, 여러 개 고르기는 Space, 계획은 PgUp/PgDn. 글자 키는 답이 아니고(한글 상태의 ㅛ/ㅜ+Enter가 답이 되지 않게 글자 바로 뒤 Enter는 무시), 막 뜬 창은 0.3초 동안 확정을 받지 않는다. 답 창의 키는 플러그인 키맵보다 먼저다. 설계: `../porchr-meta/docs/p1-plan.md` 13장, 코드: `src/ask.rs`. **답 창은 영문 상태로 쓴다** (사용자 결정, 2026-11-03): Ghostty+tmux에서 한글 상태의 Ctrl+N/P는 Ctrl이 빠진 `ㅜ`/`ㅔ`로 와서 줄이 움직이지 않는다 (`../porchr-meta/docs/sessions/2026-11-03-ghostty-check-1-5.md`)
 - **키 기록 (진단용, 2026-11-03):** `PORCHR_UI_KEYLOG=<파일>`을 주면 받은 터미널 이벤트를 그때의 포커스와 함께 그 파일에 한 줄씩 적는다. 터미널·IME·tmux를 거쳐 키가 어떤 모양으로 오는지 볼 때 쓴다. 친 글자가 그대로 남으니 진단할 때만 켠다. 코드: `src/keylog.rs`
 - **Markdown (단계 2):** 에이전트 글·생각·계획 글을 Markdown으로 그린다 (제목, 목록, 코드 블록, 표, 인용, 링크). 파서는 `pulldown-cmark`, 그리기는 `src/markdown.rs`. 스트리밍 중에는 메시지 전체를 다시 그린다. 한글 옆의 `*` 강조는 CommonMark보다 너그럽게 받는다(`**굵게(설명)**을`도 굵게, `cjk_friendly`). 표 칸 안의 굵게·기울임·인라인 코드도 그대로 그린다. 구문 강조는 아직 없다. 설계: `p1-plan.md` 14장
@@ -63,6 +64,10 @@ P0 UI를 파일마다 읽고 고쳐서 옮겼다. 이벤트는 새 공개 프로
   - 창 이동: 대화 쪽에서 `window.right`는 보드로, 보드에서 `window.left`는 들어오기 전 창으로. 보드의 위·아래·오른쪽은 tmux 패인. 보드가 붙어 있으면 알림 창은 그 왼쪽에 뜬다
   - 대화의 보드 도구 호출(`mcp__porchr__board_*`)은 접혀 있으면 결과 줄 없이 한 줄 (`✓ 보드 + 결정: …`)
   - 내장 키맵: Ctrl+P 열기/닫기, 보드에서 ↑↓ Home End PgUp PgDn Enter Del Esc (더하기·고치기는 플러그인 키맵으로). 코드: `src/board.rs`(창, P3에 Lua로 옮길 경계), `src/board_state.rs`, 그리기는 `src/view.rs`
+- **처음 실행 창 (7-1a, 2026-11-07, ADR-0024, `../porchr-meta/docs/first-run.md`):** 켤 때 코어(`setup.get`)가 답도 설정 파일 값도 없다고 하면 가운데에 뜬다. 새 세션을 어떤 권한 모드로 띄울지 manual → auto → bypass에서 고른다 (bypass 아래에 Claude Code 경고 원문)
+  - 처음에는 고른 줄이 없다 (추천 표시 없음): ↑↓·Ctrl+N/P·1~3으로 고른 뒤 Enter. Esc는 아무것도 기억하지 않고 닫는다 (다음에 켤 때 다시 묻는다, 그동안은 claude 자기 설정). 창이 모든 키를 먼저 받는다
+  - 답은 코어가 state 폴더에 둔다 (`setup.set`). 켤 때 만든 세션도 첫 질문 때 답을 쓴다. 다른 곳에서 답하면 켤 때 뜬 창은 닫힌다
+  - 다시 열기: 동작 `setup.permission` (porchr-nvim `Space ap`, 내장 키 없음, CLI는 `porchr setup`). 지금 답에 `(지금)`, 설정 파일 값이 있으면 맨 위에 그것이 이긴다고. 코드: `src/setup.rs`, 그리기는 `src/view.rs` `draw_setup`
 - **세션 찾기 (단계 6-2, 2026-11-06, ADR-0026, `../porchr-meta/docs/search.md` 9·10장):** 세션을 넘어 코어 색인(`search.query`, 6-1)에서 찾는 가운데 창. 위에 입력 줄(`찾기 › `), 아래 결과 줄 `시각  세션 이름  종류  …앞뒤 글…` (최신 순, 찾은 말을 칠한다, 서브에이전트 안쪽은 `↳`). 좁으면 시각부터 뺀다. 앞뒤 글은 코어가 자른 요약이다 (ADR-0023 예외 3번)
   - 찾는 법은 코어와 같다: 글자 그대로(낱말 가운데도), 대소문자는 가리지 않는다, 띄어 쓴 말은 모두 든 것, `"…"`는 한 말. 치고 0.15초 멈추면 찾는다. 도는 턴의 글은 그 턴이 끝나야 찾힌다 (지금 세션은 `/`로)
   - 창 안 (porchr-ui가 받는다, 키맵을 보지 않는다): ↑↓·Ctrl+N/P 옮기기, Enter 가기, Esc 닫기, Ctrl+T 이 폴더 아래만 ↔ 모든 세션 (창 제목에 범위, 처음은 모든 세션), Ctrl+W 낱말 지우기, Ctrl+C 다 지우기. 닫아도·세션을 바꿔도 말·결과·커서가 남는다 (다시 열면 그대로, 다시 묻지 않는다)
