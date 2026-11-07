@@ -154,50 +154,66 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
 }
 
 /// 처음 실행 창 (7-1a, setup.rs, ADR-0024): 셋을 manual → auto → bypass로 한 줄씩, bypass 아래에 Claude Code 경고 원문.
-/// 고른 줄은 ❯ (처음에는 없다), 지금 답은 `(지금)`. 설정 파일 값이 있으면 맨 위에 그것이 이긴다고 알린다
-fn draw_setup(f: &mut Frame, area: Rect, s: &UiState) {
+/// 고른 줄은 ❯ (처음에는 없다), 지금 답은 `(지금)`. 설정 파일 값이 있으면 맨 위에 그것이 이긴다고 알린다.
+/// 낮은 화면이면 안내 글·빈 줄·"나중에 바꾸기"를 빼고, 그래도 셋과 경고가 다 들어가지 않으면 까닭만 보이고 고르지 못하게 한다
+fn draw_setup(f: &mut Frame, area: Rect, s: &mut UiState) {
     use crate::keymap::Action;
     let Some(info) = &s.setup.info else { return };
-    let w = area.width.saturating_sub(4).clamp(24, 88);
-    let inner_w = w.saturating_sub(4) as usize;
+    let w = area.width.saturating_sub(4).clamp(24, 88).min(area.width);
+    let inner_w = w.saturating_sub(4).max(1) as usize;
     let bold = Style::new().add_modifier(Modifier::BOLD);
-    let mut body: Vec<Line> = vec![];
-    body.extend(styled_lines(&format!("{}를 어떤 권한 모드로 띄울까", info.agent), inner_w, bold));
-    body.extend(styled_lines(&format!("porchr가 띄우는 {}에 --permission-mode로 넘긴다. {0} 설정 파일은 고치지 않는다", info.agent), inner_w, dim()));
-    if let Some(v) = &info.config_value {
-        body.extend(styled_lines(&format!("설정 파일 값({v})이 이긴다: [{}] default_permission_mode. 여기서 고른 답은 그 값을 지운 뒤에 쓰인다", info.agent), inner_w, hl(Hl::Warn)));
+    // 늘 보일 것: 제목, 읽지 못한 것·설정 파일이 이긴다는 것, 셋과 경고, 키 안내
+    let title = styled_lines(&format!("{}를 어떤 권한 모드로 띄울까", info.agent), inner_w, bold);
+    let intro = styled_lines(&format!("porchr가 띄우는 {}에 --permission-mode로 넘긴다. {0} 설정 파일은 고치지 않는다", info.agent), inner_w, dim());
+    let mut notes: Vec<Line> = vec![];
+    for e in &info.errors {
+        notes.extend(styled_lines(e, inner_w, hl(Hl::Warn)));
     }
-    body.push(Line::raw(""));
+    if let Some(v) = &info.config_value {
+        notes.extend(styled_lines(&format!("설정 파일 값({v})이 이긴다: [{}] default_permission_mode. 여기서 고른 답은 그 값을 지운 뒤에 쓰인다", info.agent), inner_w, hl(Hl::Warn)));
+    }
+    let mut rows: Vec<Line> = vec![];
     for (i, c) in info.choices.iter().enumerate() {
         let selected = s.setup.cursor == Some(i);
         let mark = if selected { "❯ " } else { "  " };
         let now = if info.answer.as_deref() == Some(c.choice.as_str()) { " (지금)" } else { "" };
         let head = format!("{mark}{}. ", i + 1);
         let text = format!("{}{now}  {}", c.choice, c.description);
-        body.extend(prefixed(&head, &text, inner_w, ask_style(selected), ask_style(selected)));
+        rows.extend(prefixed(&head, &text, inner_w, ask_style(selected), ask_style(selected)));
         if let Some(wn) = &c.agent_warning {
             let pad = " ".repeat(str_width(&head));
-            body.extend(prefixed(&pad, &wn.title, inner_w, Style::new(), hl(Hl::Warn).add_modifier(Modifier::BOLD)));
+            rows.extend(prefixed(&pad, &wn.title, inner_w, Style::new(), hl(Hl::Warn).add_modifier(Modifier::BOLD)));
             for l in &wn.lines {
-                body.extend(prefixed(&pad, l, inner_w, Style::new(), hl(Hl::Warn)));
+                rows.extend(prefixed(&pad, l, inner_w, Style::new(), hl(Hl::Warn)));
             }
             if let Some(u) = &wn.url {
-                body.extend(prefixed(&pad, u, inner_w, Style::new(), dim()));
+                rows.extend(prefixed(&pad, u, inner_w, Style::new(), dim()));
             }
-            body.extend(prefixed(&pad, &format!("({}에서 그대로 옮겼다)", wn.source), inner_w, Style::new(), dim()));
+            rows.extend(prefixed(&pad, &format!("({}에서 그대로 옮겼다)", wn.source), inner_w, Style::new(), dim()));
         }
     }
-    let mut foot = vec![Line::raw("")];
     let key = s.key_name(Action::SetupPermission).map(|k| format!("{k} · ")).unwrap_or_default();
-    foot.extend(styled_lines(&format!("나중에 바꾸기: {key}porchr setup. 고른 답은 새 세션부터 쓴다 (이미 띄운 세션은 그대로)"), inner_w, dim()));
-    foot.extend(styled_lines("↑↓·1~3 고르기 · Enter 정하기 · Esc 다음에 다시", inner_w, hl(Hl::AskHint)));
-    // 낮은 화면: 바닥 안내는 남기고 위 글을 자른다
-    let max_inner = area.height.saturating_sub(2) as usize;
-    body.truncate(max_inner.saturating_sub(foot.len()));
-    body.extend(foot);
-    body.truncate(max_inner);
+    let later = styled_lines(&format!("나중에 바꾸기: {key}porchr setup. 고른 답은 새 세션부터 쓴다 (이미 띄운 세션은 그대로)"), inner_w, dim());
+    let hint = styled_lines("↑↓·1~3 고르기 · Enter 정하기 · Esc 다음에 다시", inner_w, hl(Hl::AskHint));
+    let avail = area.height.saturating_sub(2) as usize;
+    let blank = || vec![Line::raw("")];
+    let full: Vec<Line> = [title.clone(), intro, notes.clone(), blank(), rows.clone(), blank(), later, hint.clone()].concat();
+    let compact: Vec<Line> = [title, notes, rows, hint].concat();
+    let body = if full.len() <= avail {
+        s.setup.too_small = false;
+        full
+    } else if compact.len() <= avail {
+        s.setup.too_small = false;
+        compact
+    } else {
+        s.setup.too_small = true;
+        let mut v = styled_lines(&format!("창이 작아서 다 보이지 않는다 ({}줄 넘게 필요). 터미널을 키우면 고를 수 있다", compact.len() + 2), inner_w, hl(Hl::Warn));
+        v.extend(styled_lines("Esc 다음에 다시", inner_w, hl(Hl::AskHint)));
+        v.truncate(avail.max(1));
+        v
+    };
     let h = (body.len() as u16 + 2).min(area.height);
-    let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w.min(area.width), height: h };
+    let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
     clear_rect(f, area, rect);
     let panel = Panel::bordered().title(" 처음 실행 · 권한 모드 ").border_style(hl(Hl::AskBorder).add_modifier(Modifier::BOLD)).padding(Padding::horizontal(1));
     f.render_widget(Paragraph::new(body).block(panel), rect);
@@ -3637,6 +3653,7 @@ mod tests {
             config_value: None,
             effective: None,
             needs_choice: true,
+            errors: vec![],
         };
         s.setup.show(info.clone(), true);
         let scr = screen(&mut s, 100, 34);
@@ -3660,5 +3677,22 @@ mod tests {
         assert!(scr.contains("설정 파일 값(plan)이 이긴다"), "설정 파일이 이기면 맨 위에\n{scr}");
         let scr = screen(&mut s, 60, 12);
         assert!(scr.contains("Esc 다음에 다시"), "낮은 화면에서도 바닥 안내는 남는다\n{scr}");
+        // 검토 R4: 다 보이지 않으면 고르지 못하게. 덜 중요한 줄(안내 글·빈 줄·나중에 바꾸기)부터 뺀다
+        let need_full = {
+            let scr = screen(&mut s, 100, 40);
+            assert!(!s.setup.too_small && scr.contains("porchr가 띄우는 claude"), "{scr}");
+            scr.lines().filter(|l| l.contains('│')).count()
+        };
+        let scr = screen(&mut s, 100, need_full as u16 - 1);
+        assert!(!s.setup.too_small, "조금 낮으면 안내 글을 빼고 다 보인다\n{scr}");
+        assert!(!scr.contains("porchr가 띄우는 claude") && scr.contains("3. bypass") && scr.contains("sandboxed container/VM") && scr.contains("Esc 다음에 다시"), "{scr}");
+        let scr = screen(&mut s, 100, 8);
+        assert!(s.setup.too_small, "셋과 경고가 다 들어가지 않으면\n{scr}");
+        assert!(scr.contains("창이 작아서") && scr.contains("Esc 다음에 다시"), "까닭과 Esc 안내\n{scr}");
+        s.setup.key(&KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE));
+        assert_eq!(s.setup.key(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)), crate::setup::KeyOut::Handled, "잘린 bypass를 고르지 못한다");
+        s.setup.info.as_mut().unwrap().errors = vec!["답 파일을 읽지 못했다".into()];
+        let scr = screen(&mut s, 100, 40);
+        assert!(scr.contains("답 파일을 읽지 못했다"), "읽지 못한 것을 보인다\n{scr}");
     }
 }

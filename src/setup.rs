@@ -7,6 +7,7 @@
 //! - Esc는 닫기만 한다: 아무것도 기억하지 않고 다음에 켤 때 다시 묻는다 (F1). 그동안은 넘기지 않는다 (claude 자기 설정)
 //! - 다른 곳(다른 porchr-ui, `porchr setup`)에서 답하면 `setup.changed`가 온다. 켤 때 저절로 뜬 창이면 닫는다
 //! - 창이 열려 있으면 모든 키를 먼저 받는다 (세션 찾기 창과 같다)
+//! - 낮은 화면이면 덜 중요한 줄부터 빼고, 셋과 bypass 경고가 다 들어가지 않으면 까닭만 보이고 Esc만 받는다
 
 use porchr_proto::AgentSetup;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -20,6 +21,8 @@ pub struct SetupWin {
     pub info: Option<AgentSetup>,
     /// 고른 줄. 처음에는 없다
     pub cursor: Option<usize>,
+    /// 창이 작아서 셋과 경고가 다 보이지 않는다 (그리기가 정한다). 그동안은 Esc만 받는다
+    pub too_small: bool,
 }
 
 /// 키 하나의 결과
@@ -45,12 +48,14 @@ impl SetupWin {
         self.cursor = None;
     }
 
-    /// `setup.changed`: 보이는 것을 새로 하고, 켤 때 저절로 뜬 창이면 (이제 답이 있으니) 닫는다
+    /// `setup.changed`: 보이는 에이전트 것이면 새로 하고, 켤 때 저절로 뜬 창이면 (이제 답이 있으니) 닫는다.
+    /// 다른 에이전트의 답으로는 아무것도 하지 않는다
     pub fn update(&mut self, info: AgentSetup) {
-        let answered = !info.needs_choice;
-        if self.info.as_ref().is_some_and(|i| i.agent == info.agent) || self.info.is_none() {
-            self.info = Some(info);
+        if self.info.as_ref().is_some_and(|i| i.agent != info.agent) {
+            return;
         }
+        let answered = !info.needs_choice;
+        self.info = Some(info);
         if self.open && self.auto && answered {
             self.close();
         }
@@ -63,6 +68,10 @@ impl SetupWin {
     pub fn key(&mut self, key: &KeyEvent) -> KeyOut {
         let n = self.rows();
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        // 다 보이지 않으면 Esc만: 잘려서 보이지 않는 줄(bypass와 그 경고)을 고르지 않게 (ADR-0024 P4)
+        if self.too_small && key.code != KeyCode::Esc {
+            return KeyOut::Handled;
+        }
         match key.code {
             KeyCode::Esc => self.close(),
             KeyCode::Up => self.step(-1),
@@ -119,6 +128,7 @@ pub mod tests {
             config_value: None,
             effective: None,
             needs_choice: answer.is_none(),
+            errors: vec![],
         }
     }
 
@@ -174,5 +184,32 @@ pub mod tests {
         assert!(w.open, "손으로 연 창은 그대로");
         assert_eq!(w.info.as_ref().unwrap().answer.as_deref(), Some("bypass"), "보이는 답은 새로");
         assert_eq!(w.cursor, Some(0));
+    }
+
+    #[test]
+    fn a_window_too_small_to_show_every_row_takes_only_esc() {
+        let mut w = SetupWin::default();
+        w.show(info(None), true);
+        w.too_small = true;
+        for c in [KeyCode::Char('3'), KeyCode::Down, KeyCode::Up] {
+            w.key(&k(c));
+        }
+        assert_eq!(w.cursor, None, "다 보이지 않으면 고르지 못한다 (검토 R4: 잘린 bypass를 고르지 않게)");
+        w.cursor = Some(2);
+        assert_eq!(w.key(&k(KeyCode::Enter)), KeyOut::Handled, "고른 줄이 있어도 정하지 못한다");
+        assert!(w.open);
+        w.key(&k(KeyCode::Esc));
+        assert!(!w.open, "Esc는 된다");
+    }
+
+    #[test]
+    fn an_answer_for_another_agent_does_not_close_the_window() {
+        let mut w = SetupWin::default();
+        w.show(info(None), true);
+        let mut other = info(Some("auto"));
+        other.agent = "codex".into();
+        w.update(other);
+        assert!(w.open, "다른 에이전트의 답으로는 닫지 않는다 (검토 R5)");
+        assert_eq!(w.info.as_ref().unwrap().agent, "claude", "보이는 에이전트도 그대로");
     }
 }
