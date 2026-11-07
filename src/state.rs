@@ -65,6 +65,10 @@ pub enum Effect {
     BoardSectionRemove(String),
     /// 세션 찾기 창이 코어에 묻는다 (`search.query`). 답은 `search_all.receive`로
     SearchQuery(crate::search_all::Request),
+    /// 처음 실행 창을 연다: 코어 `setup.get`을 읽고 `setup.show` (7-1a, ADR-0024)
+    SetupOpen,
+    /// 처음 실행 창의 답을 남긴다 (`setup.set`): (에이전트, manual|auto|bypass)
+    SetupSet(String, String),
     Quit,
 }
 
@@ -211,6 +215,8 @@ pub struct UiState {
     pub compl_ghost: Option<crate::complete::WordGhost>,
     /// 세션 찾기 창 (단계 6-2, search_all.rs). 열려 있으면 모든 키를 먼저 받는다. 닫아도 말·결과는 남는다
     pub search_all: crate::search_all::SearchAll,
+    /// 처음 실행 창 (7-1a, setup.rs). 열려 있으면 모든 키를 먼저 받는다 (세션을 바꿔도 남는다)
+    pub setup: crate::setup::SetupWin,
     /// 세션 찾기 창에서 고른 곳 (그 세션의 그 seq가 오면 간다). 다른 세션이면 그 세션으로 바꾼 뒤에 (`--seq`도)
     pub pending_hit: Option<porchr_proto::rpc::SearchHit>,
     /// 고른 곳으로 가기 전에 이 seq까지 받는다 (구독한 때의 마지막 seq: 그 메시지의 뒷조각까지 온 뒤에 찾는다)
@@ -287,6 +293,7 @@ impl UiState {
             compl_index: None,
             compl_ghost: None,
             search_all: Default::default(),
+            setup: Default::default(),
             pending_hit: None,
             pending_wait: 0,
         }
@@ -595,6 +602,7 @@ impl UiState {
         st.hl_on = self.hl_on;
         // 세션 찾기 창의 말·결과도 하나 (세션을 바꿔도 남는다)
         st.search_all = std::mem::take(&mut self.search_all);
+        st.setup = std::mem::take(&mut self.setup);
         // 그 세션으로 바꿀 때만 고른 곳을 가져간다. 본문 폭도 가져가서 그리기 전에도 커서를 옮긴다
         st.pending_hit = self.pending_hit.take().filter(|h| h.session_id == info.session_id);
         st.body_width = self.body_width;
@@ -609,6 +617,13 @@ impl UiState {
 
     /// 떠 있는 창(확인 창, 목록 창, 고르기 창, 세션 찾기 창)이 열려 있으면 먼저 받는 키 (모든 키)
     pub fn overlay_key(&mut self, key: &KeyEvent) -> Option<Vec<Effect>> {
+        // 처음 실행 창이 맨 먼저 (켤 때 다른 것보다 먼저 뜬다)
+        if self.setup.open {
+            return Some(match self.setup.key(key) {
+                crate::setup::KeyOut::Handled => vec![],
+                crate::setup::KeyOut::Set(agent, choice) => vec![Effect::SetupSet(agent, choice)],
+            });
+        }
         if let Some(effects) = self.cmdline_key(key) {
             return Some(effects);
         }
@@ -1344,6 +1359,7 @@ impl UiState {
             }
             Action::NotifyHistory => self.list = Some(self.history_list()),
             Action::ThemePick => self.list = Some(self.theme_list()),
+            Action::SetupPermission => return Some(Effect::SetupOpen),
             Action::Compl(c) => self.completion_action(c),
             Action::InputToggle => {
                 self.input_shown = !self.input_shown;
@@ -1674,5 +1690,19 @@ mod tests {
         // 트리 동작은 트리에 있을 때만
         s.handle(Action::TreeDelete);
         assert!(s.confirm.is_none());
+    }
+
+    #[test]
+    fn setup_window_takes_every_key_first_and_its_answer_is_an_effect() {
+        let mut s = fresh();
+        assert_eq!(s.handle(Action::SetupPermission), Some(Effect::SetupOpen), "동작은 코어에 물어서 연다");
+        s.setup.show(crate::setup::tests::info(None), true);
+        typing(&mut s, "ab");
+        assert!(s.input.is_empty(), "창이 열려 있으면 글자는 입력창에 가지 않는다");
+        assert!(press(&mut s, key(KeyCode::Enter)).is_empty(), "고르지 않은 Enter는 아무것도 하지 않는다");
+        press(&mut s, key(KeyCode::Char('3')));
+        assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::SetupSet("claude".into(), "bypass".into())]);
+        assert!(!s.setup.open);
+        assert!(press(&mut s, ctrl('f')).is_empty() && s.search_all.open, "닫힌 뒤에는 원래 키");
     }
 }

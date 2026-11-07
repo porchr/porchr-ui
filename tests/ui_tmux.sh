@@ -14,6 +14,8 @@
 #       자동완성(단계 4 F5: 슬래시 명령 설명·인자 힌트·설명 창, 첫 질문 전 기억한 목록, 글 가운데 스킬, 흐린 낱말·다음 질문 추천과 Tab, blink.cmp 키),
 #       맥락 보드(단계 5-2: Space mm 오른쪽 보드, Enter 원래 메시지로·p 미리 보기, a r x d, Space ma, board.md 직접 고치기, 좁은 화면, 내장 Ctrl+P),
 #       세션 찾기(단계 6-2: Space sg 창, Ctrl+T 범위, Enter로 다른 세션의 그 블록·/ 찾는 글, 서브에이전트, 보드 항목, Space sw, --seq, 내장 Ctrl+F)
+#       처음 실행 창(7-1a: 셋의 순서·Claude Code 경고·처음엔 고른 줄 없음, Esc는 기억하지 않음, 켤 때 만든 세션도 답을 씀, Space ap, porchr setup과 같은 답),
+#       사용자 init.lua(7-1a: 플러그인 뒤에 읽기, --no-plugins, 고장 나면 빼고)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -49,6 +51,9 @@ trap cleanup EXIT
 screen() { "${TM[@]}" capture-pane -t ui -p 2>/dev/null || echo "(UI 없음)"; }
 fail() { echo "FAIL: $*"; echo "--- 화면"; screen; echo "--- core.log"; tail -5 "$TMP/state/logs/core.log" 2>/dev/null; exit 1; }
 pass() { echo "  ok  $*"; }
+# 따로 쓰는 상태 폴더에도 처음 실행 답을 둔다 (창이 뜨지 않게. 코어를 띄우는 porchr setup 대신 파일을 옮긴다:
+# 몇 구역은 코어가 띄울 때의 환경을 먼저 정한다)
+answered() { mkdir -p "$PORCHR_STATE_DIR"; cp "$TMP/state/setup.json" "$PORCHR_STATE_DIR/setup.json"; }
 has() { local s; s="$(screen)"; grep -q -- "$1" <<<"$s"; }
 count() { local s; s="$(screen)"; grep -c -- "$1" <<<"$s" || true; }
 wait_for() { for _ in $(seq 1 100); do has "$1" && return 0; sleep 0.1; done; return 1; }
@@ -73,6 +78,60 @@ echo "임시 폴더: $TMP"
 # 기본 플러그인을 설치 스크립트처럼 데이터 폴더에 깐다 (ADR-0011). 그래서 아래 P0 시험들은 --no-plugins로 내장 키맵을 쓴다
 mkdir -p "$PORCHR_DATA_DIR/plugins/porchr-nvim"
 cp "$NVIM/porchr-plugin.toml" "$NVIM/init.lua" "$PORCHR_DATA_DIR/plugins/porchr-nvim/"
+
+# --- 처음 실행 창 (ADR-0024, porchr-meta first-run.md): 설정 파일 값도 답도 없으면 켤 때 뜬다. 아래 장면은 모두 답한 뒤에 돈다 ---
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002 PORCHR_FAKE_ARGV_LOG="$TMP/argv-setup.log"
+FIRST="claude를 어떤 권한 모드로 띄울까"
+ui --no-plugins --cwd "'$SANDBOX'"
+wait_for "$FIRST" || fail "답도 설정 파일 값도 없으면 처음 실행 창이 뜬다"
+for w in "1\. manual" "2\. auto" "3\. bypass" "sandboxed container/VM" "porchr setup"; do has "$w" || fail "처음 실행 창에 $w"; done
+[ "$(line_of '1\. manual')" -lt "$(line_of '2\. auto')" ] && [ "$(line_of '2\. auto')" -lt "$(line_of '3\. bypass')" ] || fail "manual → auto → bypass 순서"
+has "❯" && fail "처음에는 고른 줄이 없다 (추천 표시 없음)"
+keys Enter; sleep 0.3
+has "$FIRST" || fail "고르지 않은 Enter는 아무것도 하지 않는다"
+keys Escape; sleep 0.3
+has "$FIRST" && fail "Esc로 닫는다"
+[ -e "$TMP/state/setup.json" ] && fail "Esc는 아무것도 기억하지 않는다"
+keys C-q; wait_for "\[ui 끝남\]"
+pass "처음 실행 창: manual → auto → bypass, bypass 줄에 Claude Code 경고, 처음엔 고른 줄 없음, Esc는 기억하지 않음"
+ui --no-plugins --cwd "'$SANDBOX'"
+wait_for "$FIRST" || fail "Esc로 닫았으면 다음에 켤 때 다시 묻는다"
+keys 2; wait_for "❯ 2\. auto" || fail "2로 auto를 고른다"
+keys Up; wait_for "❯ 1\. manual" || fail "↑로 옮긴다"
+keys Down; wait_for "❯ 2\. auto" || fail "↓로 옮긴다"
+keys Enter; sleep 0.3
+has "$FIRST" && fail "Enter로 정하면 닫힌다"
+grep -q '"auto"' "$TMP/state/setup.json" || fail "답은 state 폴더에"
+text "hi"; keys Enter
+wait_for "── 턴 끝 ──" || fail "턴이 끝나야 한다"
+tail -1 "$TMP/argv-setup.log" | grep -q -- '"--permission-mode", "auto"' || fail "켤 때 만든 세션(창에 답하기 전)도 첫 질문 때 답을 쓴다: $(tail -1 "$TMP/argv-setup.log")"
+keys C-q; wait_for "\[ui 끝남\]"
+ui --no-plugins --cwd "'$SANDBOX'"
+sleep 0.5; has "$FIRST" && fail "답했으면 다시 띄우지 않는다"
+keys C-q; wait_for "\[ui 끝남\]"
+pass "처음 실행 창: Esc 뒤엔 다시 묻고, 숫자·↑↓·Enter로 정하면 켤 때 만든 세션도 첫 질문에 --permission-mode auto, 다음엔 안 뜬다"
+ui --cwd "'$SANDBOX'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+keys Space; text "ap"
+wait_for "$FIRST" || fail "Space ap로 처음 실행 창을 다시 연다"
+has "2\. auto.*지금" || fail "다시 열면 지금 답을 보인다"
+has "❯" && fail "다시 열어도 고른 줄은 없다"
+keys Escape; sleep 0.3
+printf '[claude]\ndefault_permission_mode = "plan"\n' > "$PORCHR_CONFIG"
+keys Space; text "ap"
+wait_for "설정 파일.*plan.*이긴다" || fail "설정 파일 값이 있으면 창 위에 알린다"
+keys 1; keys Enter; sleep 0.3
+grep -q '"manual"' "$TMP/state/setup.json" || fail "다시 고른 답을 남긴다"
+rm "$PORCHR_CONFIG"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+"$BIN" setup --permission-mode auto > /dev/null
+ui --cwd "'$SANDBOX'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+keys Space; text "ap"; wait_for "2\. auto.*지금" || fail "porchr setup으로 바꾼 답이 창에도 보인다"
+keys 1; keys Enter; sleep 0.3
+grep -q '"manual"' "$TMP/state/setup.json" || fail "manual로 되돌린다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+pass "Space ap로 다시 고르기 (지금 답, 설정 파일이 이기면 알림), porchr setup과 같은 답"
 
 # --- 여러 턴, 입력창, 블록 이동, 나가기와 다시 켜기 ---
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
@@ -461,6 +520,28 @@ keys C-q; wait_for "\[ui 끝남\]"
 rm "$PORCHR_CONFIG"
 pass "플러그인 API 버전이 다르면 알리고 건너뛴다 (기본 키맵으로 돈다)"
 
+# 사용자 init.lua (ADR-0027): 설정 파일 옆의 init.lua를 플러그인 뒤에 늘 읽는다. --no-plugins면 읽지 않는다. 고장 나면 알리고 빼고 돈다
+printf 'porchr.keymap.set("normal", "Q", function() porchr.notify("사용자 init.lua의 키") end)\n' > "$TMP/init.lua"
+ui "$SID6"
+wait_for "입력 · NORMAL" || fail "init.lua가 있어도 기본 플러그인은 켜진다"
+keys Q; wait_for "사용자 init.lua의 키" || fail "설정 폴더의 init.lua를 기본 플러그인 뒤에 읽는다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+ui "$SID6" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "--plugin으로 준 플러그인이 켜진다"
+keys Q; wait_for "사용자 init.lua의 키" || fail "--plugin만 줘도 init.lua를 읽는다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+ui "$SID6" --no-plugins
+keys Q; sleep 0.3
+has "사용자 init.lua의 키" && fail "--no-plugins면 init.lua도 읽지 않는다"
+keys C-q; wait_for "\[ui 끝남\]"
+printf 'error("일부러 낸 오류")\n' > "$TMP/init.lua"
+ui "$SID6"
+wait_for "사용자 init.lua를 읽지 못해 빼고 돈다" || fail "고장 난 init.lua는 알린다"
+wait_for "입력 · NORMAL" || fail "init.lua가 고장 나도 기본 플러그인은 돈다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+rm "$TMP/init.lua"
+pass "사용자 init.lua: 플러그인 뒤에 읽는다 (--plugin일 때도), --no-plugins면 안 읽는다, 고장 나면 알리고 빼고 돈다"
+
 printf 'porchr.keymap.set("normal", "j", "no.such.action")\n' > "$TMP/bad.lua"
 ui "$SID6" --plugin "'$TMP/bad.lua'"
 wait_for "플러그인을 읽지 못해 기본 키맵으로 돈다" || fail "고장 난 플러그인이면 알리고 기본 키맵으로 돌아야 한다"
@@ -539,7 +620,7 @@ pass "입력창 숨기기: --input hide, [ui] input = \"hide\""
 # --- 세션 트리 (묶음 C): Space e, 트리 안 키(j k gg G Enter a d V), Ctrl+h로 들어가기, 지우기 확인 창, 다른 곳에서 지운 지금 세션, 좁은 화면 ---
 "$BIN" stop > /dev/null
 # 앞 구역의 세션이 섞이지 않게 상태 폴더를 따로 쓴다
-export PORCHR_STATE_DIR="$TMP/state-tree"
+export PORCHR_STATE_DIR="$TMP/state-tree"; answered
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 mkdir -p "$SANDBOX/other"
 T1="$("$BIN" new --cwd "$SANDBOX")"
@@ -790,7 +871,7 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 # --- 맥락 보드 (단계 5-2, ADR-0020): Space mm 오른쪽 보드, 보드 줄·턴, j k G { } ? Enter(원래 메시지로) p(미리 보기),
 #     a(더하기 창, 한글) r(고치기·Tab 칸) x d, Space ma(블록·visual), board.md를 직접 고치면 바로, 대화의 보드 도구는 한 줄, 좁은 화면, 내장 Ctrl+P ---
 "$BIN" stop > /dev/null
-export PORCHR_STATE_DIR="$TMP/state-board"
+export PORCHR_STATE_DIR="$TMP/state-board"; answered
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 unset PORCHR_FAKE_SUGGESTION
 # 가짜 claude가 첫 턴 앞에 porchr MCP 보드 도구를 부른다 (코어가 띄울 때의 환경이라 코어보다 먼저 둔다)
@@ -902,7 +983,7 @@ unset PORCHR_FAKE_MCP_CALLS
 #     Enter로 다른 세션의 그 블록·찾은 말 위(/ 찾는 글이 되어 n으로 이어 찾는다), Space bb로 돌아오기, 다시 열면 그대로,
 #     서브에이전트 안쪽(부모 블록을 편다), 보드 항목(원래 메시지가 없으면 보드 창의 그 항목), Space sw, --seq, 내장 Ctrl+F ---
 "$BIN" stop > /dev/null
-export PORCHR_STATE_DIR="$TMP/state-search"
+export PORCHR_STATE_DIR="$TMP/state-search"; answered
 mkdir -p "$SANDBOX/sa" "$SANDBOX/sb"
 # 가짜 claude 녹음은 코어가 띄울 때의 환경을 따른다. 세션마다 다른 녹음을 쓰려고 사이에 코어를 다시 띄운다
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002

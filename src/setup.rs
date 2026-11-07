@@ -1,0 +1,215 @@
+//! 처음 실행 창 (ADR-0024, `porchr-meta/docs/first-run.md` 3장): 새 세션을 어떤 권한 모드로 띄울지 고른다.
+//!
+//! - 켤 때 코어 `setup.get`이 "창이 필요하다"(설정 파일 값도 답도 없다)고 하면 뜬다. 동작 `setup.permission`(porchr-nvim
+//!   `Space ap`)으로 다시 연다. 답은 코어가 state 폴더에 둔다 (`setup.set`). `porchr setup`과 같은 답이다
+//! - 셋은 manual → auto → bypass (더 묻는 쪽부터), **처음에는 고른 줄이 없다** (추천 표시 없음, ADR-0024 P2).
+//!   ↑↓·Ctrl+N/P나 1~3으로 고른 뒤 Enter. 고르지 않은 Enter는 아무것도 하지 않는다
+//! - Esc는 닫기만 한다: 아무것도 기억하지 않고 다음에 켤 때 다시 묻는다 (F1). 그동안은 넘기지 않는다 (claude 자기 설정)
+//! - 다른 곳(다른 porchr-ui, `porchr setup`)에서 답하면 `setup.changed`가 온다. 켤 때 저절로 뜬 창이면 닫는다
+//! - 창이 열려 있으면 모든 키를 먼저 받는다 (세션 찾기 창과 같다)
+//! - 낮은 화면이면 덜 중요한 줄부터 빼고, 셋과 bypass 경고가 다 들어가지 않으면 까닭만 보이고 Esc만 받는다
+
+use porchr_proto::AgentSetup;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+#[derive(Debug, Default)]
+pub struct SetupWin {
+    pub open: bool,
+    /// 켤 때 저절로 띄웠나 (다른 곳에서 답하면 닫는다)
+    pub auto: bool,
+    /// 보이는 에이전트 (0.1.0은 claude 하나)
+    pub info: Option<AgentSetup>,
+    /// 고른 줄. 처음에는 없다
+    pub cursor: Option<usize>,
+    /// 창이 작아서 셋과 경고가 다 보이지 않는다 (그리기가 정한다). 그동안은 Esc만 받는다
+    pub too_small: bool,
+}
+
+/// 키 하나의 결과
+#[derive(Debug, PartialEq)]
+pub enum KeyOut {
+    Handled,
+    /// 이 답을 남긴다 (창은 닫혔다): (에이전트, manual|auto|bypass)
+    Set(String, String),
+}
+
+impl SetupWin {
+    /// 창을 연다. 고른 줄은 늘 비운다 (다시 열어도 지금 답을 미리 고르지 않는다)
+    pub fn show(&mut self, info: AgentSetup, auto: bool) {
+        self.info = Some(info);
+        self.open = true;
+        self.auto = auto;
+        self.cursor = None;
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+        self.auto = false;
+        self.cursor = None;
+    }
+
+    /// `setup.changed`: 보이는 에이전트 것이면 새로 하고, 켤 때 저절로 뜬 창이면 (이제 답이 있으니) 닫는다.
+    /// 다른 에이전트의 답으로는 아무것도 하지 않는다
+    pub fn update(&mut self, info: AgentSetup) {
+        if self.info.as_ref().is_some_and(|i| i.agent != info.agent) {
+            return;
+        }
+        let answered = !info.needs_choice;
+        self.info = Some(info);
+        if self.open && self.auto && answered {
+            self.close();
+        }
+    }
+
+    fn rows(&self) -> usize {
+        self.info.as_ref().map(|i| i.choices.len()).unwrap_or(0)
+    }
+
+    pub fn key(&mut self, key: &KeyEvent) -> KeyOut {
+        let n = self.rows();
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        // 다 보이지 않으면 Esc만: 잘려서 보이지 않는 줄(bypass와 그 경고)을 고르지 않게 (ADR-0024 P4)
+        if self.too_small && key.code != KeyCode::Esc {
+            return KeyOut::Handled;
+        }
+        match key.code {
+            KeyCode::Esc => self.close(),
+            KeyCode::Up => self.step(-1),
+            KeyCode::Down => self.step(1),
+            KeyCode::Char('p') if ctrl => self.step(-1),
+            KeyCode::Char('n') if ctrl => self.step(1),
+            KeyCode::Char(c @ '1'..='9') if !ctrl => {
+                let i = c as usize - '1' as usize;
+                if i < n {
+                    self.cursor = Some(i);
+                }
+            }
+            KeyCode::Enter => {
+                if let (Some(i), Some(info)) = (self.cursor, self.info.as_ref()) {
+                    if let Some(c) = info.choices.get(i) {
+                        let out = KeyOut::Set(info.agent.clone(), c.choice.clone());
+                        self.close();
+                        return out;
+                    }
+                }
+            }
+            _ => {}
+        }
+        KeyOut::Handled
+    }
+
+    /// 고른 줄이 없으면 ↓는 첫 줄, ↑는 마지막 줄부터. 끝에서는 멈춘다
+    fn step(&mut self, d: isize) {
+        let n = self.rows();
+        if n == 0 {
+            return;
+        }
+        self.cursor = Some(match self.cursor {
+            None if d > 0 => 0,
+            None => n - 1,
+            Some(i) => (i as isize + d).clamp(0, n as isize - 1) as usize,
+        });
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use porchr_proto::PermissionChoice;
+
+    pub fn info(answer: Option<&str>) -> AgentSetup {
+        AgentSetup {
+            agent: "claude".into(),
+            choices: ["manual", "auto", "bypass"]
+                .into_iter()
+                .map(|c| PermissionChoice { choice: c.into(), mode: c.into(), description: format!("{c} 설명"), agent_warning: None })
+                .collect(),
+            answer: answer.map(Into::into),
+            config_value: None,
+            effective: None,
+            needs_choice: answer.is_none(),
+            errors: vec![],
+        }
+    }
+
+    fn k(c: KeyCode) -> KeyEvent {
+        KeyEvent::new(c, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn nothing_is_chosen_at_first_and_enter_needs_a_choice() {
+        let mut w = SetupWin::default();
+        w.show(info(None), true);
+        assert_eq!(w.cursor, None, "추천 표시 없음");
+        assert_eq!(w.key(&k(KeyCode::Enter)), KeyOut::Handled);
+        assert!(w.open, "고르지 않은 Enter는 아무것도 하지 않는다");
+        w.key(&k(KeyCode::Char('3')));
+        assert_eq!(w.cursor, Some(2));
+        w.key(&k(KeyCode::Char('9')));
+        assert_eq!(w.cursor, Some(2), "없는 번호는 무시");
+        w.key(&k(KeyCode::Up));
+        assert_eq!(w.key(&k(KeyCode::Enter)), KeyOut::Set("claude".into(), "auto".into()));
+        assert!(!w.open && w.cursor.is_none());
+    }
+
+    #[test]
+    fn arrows_and_ctrl_np_start_from_the_ends_and_stop_there() {
+        let mut w = SetupWin::default();
+        w.show(info(None), true);
+        w.key(&k(KeyCode::Down));
+        assert_eq!(w.cursor, Some(0), "↓는 첫 줄부터");
+        w.key(&KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        assert_eq!(w.cursor, Some(0), "끝에서 멈춘다");
+        w.show(info(Some("manual")), false);
+        assert_eq!(w.cursor, None, "다시 열어도 지금 답을 미리 고르지 않는다");
+        w.key(&k(KeyCode::Up));
+        assert_eq!(w.cursor, Some(2), "↑는 마지막 줄부터");
+        w.key(&KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        assert_eq!(w.cursor, Some(2));
+    }
+
+    #[test]
+    fn esc_forgets_and_an_answer_elsewhere_closes_only_the_automatic_window() {
+        let mut w = SetupWin::default();
+        w.show(info(None), true);
+        w.key(&k(KeyCode::Char('1')));
+        w.key(&k(KeyCode::Esc));
+        assert!(!w.open && w.cursor.is_none(), "Esc는 닫기만");
+        w.show(info(None), true);
+        w.update(info(Some("auto")));
+        assert!(!w.open, "켤 때 뜬 창은 다른 곳에서 답하면 닫는다");
+        w.show(info(Some("auto")), false);
+        w.key(&k(KeyCode::Char('1')));
+        w.update(info(Some("bypass")));
+        assert!(w.open, "손으로 연 창은 그대로");
+        assert_eq!(w.info.as_ref().unwrap().answer.as_deref(), Some("bypass"), "보이는 답은 새로");
+        assert_eq!(w.cursor, Some(0));
+    }
+
+    #[test]
+    fn a_window_too_small_to_show_every_row_takes_only_esc() {
+        let mut w = SetupWin::default();
+        w.show(info(None), true);
+        w.too_small = true;
+        for c in [KeyCode::Char('3'), KeyCode::Down, KeyCode::Up] {
+            w.key(&k(c));
+        }
+        assert_eq!(w.cursor, None, "다 보이지 않으면 고르지 못한다 (검토 R4: 잘린 bypass를 고르지 않게)");
+        w.cursor = Some(2);
+        assert_eq!(w.key(&k(KeyCode::Enter)), KeyOut::Handled, "고른 줄이 있어도 정하지 못한다");
+        assert!(w.open);
+        w.key(&k(KeyCode::Esc));
+        assert!(!w.open, "Esc는 된다");
+    }
+
+    #[test]
+    fn an_answer_for_another_agent_does_not_close_the_window() {
+        let mut w = SetupWin::default();
+        w.show(info(None), true);
+        let mut other = info(Some("auto"));
+        other.agent = "codex".into();
+        w.update(other);
+        assert!(w.open, "다른 에이전트의 답으로는 닫지 않는다 (검토 R5)");
+        assert_eq!(w.info.as_ref().unwrap().agent, "claude", "보이는 에이전트도 그대로");
+    }
+}

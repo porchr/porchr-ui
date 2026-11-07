@@ -219,6 +219,20 @@ impl App {
         }
     }
 
+    /// 처음 실행 창 (7-1a, ADR-0024). `auto`: 켤 때 부른다. 답도 설정 파일 값도 없는 에이전트가 있을 때만 띄운다.
+    /// 아니면(동작 `setup.permission`) 첫 에이전트로 늘 연다
+    pub async fn load_setup(&mut self, auto: bool) {
+        match self.client.call_as::<_, porchr_proto::SetupResult>(method::SETUP_GET, json!({})).await {
+            Ok(r) => {
+                let pick = if auto { r.agents.into_iter().find(|a| a.needs_choice) } else { r.agents.into_iter().next() };
+                if let Some(a) = pick {
+                    self.state.setup.show(a, auto);
+                }
+            }
+            Err(e) => self.state.notify(format!("처음 실행 창을 열지 못했다: {e:#}")),
+        }
+    }
+
     /// 코어 알림. 플러그인의 이벤트 함수가 동작을 부르면 그 일을 돌려준다.
     /// 이벤트는 RawEvent로 받는다: 모르는 종류(더 새 코어)도 seq는 기억하고 플러그인에는 넘긴다 (ADR-0012)
     pub fn on_notification(&mut self, n: Notification) -> Vec<Effect> {
@@ -227,6 +241,15 @@ impl App {
             if let Ok(c) = serde_json::from_value::<BoardChanged>(n.params) {
                 if c.session_id == self.state.session_id {
                     self.state.set_board(c.board);
+                }
+            }
+            return vec![];
+        }
+        if n.method == notify::SETUP_CHANGED {
+            // 다른 곳(다른 UI, porchr setup)에서 답했다. 켤 때 뜬 창이면 닫는다
+            if let Ok(r) = serde_json::from_value::<porchr_proto::SetupResult>(n.params) {
+                for a in r.agents {
+                    self.state.setup.update(a);
                 }
             }
             return vec![];
@@ -402,6 +425,23 @@ impl App {
                         n => self.state.notify(format!("칸 {}을(를) 지웠다 (항목 {n}개는 메모로)", r.section.title)),
                     },
                     Err(e) => self.state.notify(format!("칸을 지우지 못했다: {e:#}")),
+                }
+            }
+            Effect::SetupOpen => self.load_setup(false).await,
+            Effect::SetupSet(agent, choice) => {
+                let p = porchr_proto::SetupSetParams { agent: agent.clone(), choice: choice.clone() };
+                match self.client.call_as::<_, porchr_proto::SetupResult>(method::SETUP_SET, p).await {
+                    Ok(r) => {
+                        if let Some(a) = r.agent(&agent) {
+                            let msg = match &a.config_value {
+                                Some(v) => format!("권한 모드 {choice}을(를) 남겼다. 설정 파일 값 {v}이(가) 이겨서 새 세션은 {v}로 띄운다"),
+                                None => format!("권한 모드 {choice}을(를) 남겼다. 새 세션부터 쓴다 (이미 띄운 세션은 그대로)"),
+                            };
+                            self.state.setup.update(a.clone());
+                            self.state.notify(msg);
+                        }
+                    }
+                    Err(e) => self.state.notify(format!("권한 모드를 남기지 못했다: {e:#}")),
                 }
             }
             Effect::SearchQuery(r) => {
