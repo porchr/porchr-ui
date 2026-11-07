@@ -15,7 +15,8 @@
 #       맥락 보드(단계 5-2: Space mm 오른쪽 보드, Enter 원래 메시지로·p 미리 보기, a r x d, Space ma, board.md 직접 고치기, 좁은 화면, 내장 Ctrl+P),
 #       세션 찾기(단계 6-2: Space sg 창, Ctrl+T 범위, Enter로 다른 세션의 그 블록·/ 찾는 글, 서브에이전트, 보드 항목, Space sw, --seq, 내장 Ctrl+F)
 #       처음 실행 창(7-1a: 셋의 순서·Claude Code 경고·처음엔 고른 줄 없음, Esc는 기억하지 않음, 켤 때 만든 세션도 답을 씀, Space ap, porchr setup과 같은 답),
-#       사용자 init.lua(7-1a: 플러그인 뒤에 읽기, --no-plugins, 고장 나면 빼고)
+#       사용자 init.lua(7-1a: 플러그인 뒤에 읽기, --no-plugins, 고장 나면 빼고),
+#       설치(7-2: 실행 파일 옆 share의 플러그인, 깐 porchr와 도는 코어의 판 차이), 기본값 tmux(E10: 한글·줄바꿈 키·Esc·Shift+Enter·passthrough)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -1058,5 +1059,50 @@ keys C-f; wait_for "┌ 세션 찾기 · 모든 세션" || fail "내장 키맵 C
 keys Escape; sleep 0.2
 keys C-q; wait_for "\[ui 끝남\]"
 pass "세션 찾기: 내장 키맵 Ctrl+F"
+
+# --- 설치 (7-2): 실행 파일 옆 share의 플러그인(Homebrew 자리), 깐 porchr와 도는 코어의 버전 차이 (ADR-0029) ---
+TM=("${TM_DEFAULT[@]}")
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+SIDI="$("$BIN" new --cwd "$SANDBOX")"
+mkdir -p "$TMP/brew/Cellar/porchr-ui/9/bin" "$TMP/brew/bin" "$TMP/brew/Cellar/porchr-ui/9/share/porchr/plugins" "$TMP/empty-data"
+cp "$UI" "$TMP/brew/Cellar/porchr-ui/9/bin/porchr-ui"
+ln -s ../Cellar/porchr-ui/9/bin/porchr-ui "$TMP/brew/bin/porchr-ui"
+cp -R "$NVIM" "$TMP/brew/Cellar/porchr-ui/9/share/porchr/plugins/porchr-nvim"
+# 깐 porchr인 척: --version만 다른 판으로 답하고 나머지는 진짜에게
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "porchr 9.9.9"; exit 0; }\nexec "%s" "$@"\n' "$BIN" > "$TMP/brew/bin/porchr"; chmod +x "$TMP/brew/bin/porchr"
+"${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
+"${TM[@]}" new-session -d -s ui -x 100 -y 34 \
+  "env PATH='$PATH' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$TMP/empty-data' '$TMP/brew/bin/porchr-ui' $SIDI; echo '[ui 끝남]'; sleep 60"
+wait_for "^porchr · " || fail "링크로 부른 porchr-ui가 떠야 한다"
+wait_for "입력 · NORMAL" || fail "데이터 폴더가 비어 있으면 실행 파일 옆 ../share/porchr/plugins의 porchr-nvim (Homebrew)"
+wait_for "깐 porchr 9.9.9 · 도는 코어 $("$BIN" --version | cut -d' ' -f2) · 도는 턴이 없을 때 porchr stop" || fail "옆의 porchr가 도는 코어와 판이 다르면 에이전트 줄에 (idle에도)"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+pass "설치: 실행 파일 옆 share의 플러그인(Homebrew 자리), 깐 porchr와 도는 코어의 판 차이는 에이전트 줄에"
+
+# --- 기본값 tmux (E10, 로드맵 F8): 설정 파일 없는 tmux 서버(-f /dev/null). 위 시험 대부분도 이 서버에서 돈다.
+# 사용자 tmux와 다른 기본값을 굳혀 둔다. 바뀌면 porchr-ui README "tmux에서" 줄도 고친다 ---
+ui "$SIDI" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim"
+TV="$("${TM[@]}" -V)"
+[ "$("${TM[@]}" show -sv extended-keys)" = off ] || fail "기본값 tmux의 extended-keys는 off ($TV)"
+[ "$("${TM[@]}" show -gv allow-passthrough)" = off ] || fail "기본값 tmux의 allow-passthrough는 off ($TV)"
+ESC_TIME="$("${TM[@]}" show -sv escape-time)"
+text "i"; wait_for "입력 · INSERT" || fail "INSERT"
+text "가나다 한글"; wait_for "│가나다 한글" || fail "한글 글자가 입력창에"
+keys M-Enter; text "둘째"; keys C-j; text "셋째"
+wait_for "│셋째" || fail "Alt+Enter·Ctrl+J는 기본값 tmux에서도 줄바꿈"
+has "│둘째" || fail "Alt+Enter 줄바꿈"
+has "› 가나다" && fail "줄바꿈 키로 보내면 안 된다"
+T0="$(python3 -c 'import time; print(time.time())')"
+keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL"
+ESC_MS="$(python3 -c "import time; print(int((time.time() - $T0) * 1000))")"
+[ "$ESC_MS" -lt 1000 ] || fail "Esc는 1초 안에 먹어야 한다 (${ESC_MS}ms, escape-time $ESC_TIME)"
+# Shift+Enter: extended-keys가 꺼져 있으면 tmux가 그냥 Enter로 보낸다 → 글이 보내진다 (README에 적는다)
+keys S-Enter
+wait_for "› 가나다 한글" || fail "기본값 tmux의 Shift+Enter는 Enter로 온다 (README의 안내가 맞는지)"
+wait_count "── 턴 끝 ──" 1 || fail "턴이 끝나야 한다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+pass "기본값 tmux ($TV, escape-time $ESC_TIME): 한글, Alt+Enter·Ctrl+J 줄바꿈, Esc ${ESC_MS}ms, Shift+Enter는 Enter로 옴 (extended-keys off), allow-passthrough off"
 
 echo "PASS"

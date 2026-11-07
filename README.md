@@ -19,14 +19,19 @@ porchr 코어에 붙어서 모든 에이전트(Claude Code, Codex, Grok 등)의 
   - 패널
   - 터미널 패인: lazygit 같은 TUI를 띄운다
 
-## 지금 상태 (P1 단계 4 묶음 A~E, F5 자동완성, 단계 5 맥락 보드, 단계 6 세션 찾기, 7-1a 처음 실행 창·init.lua, 2026-11-07)
+## 지금 상태 (P1 단계 4 묶음 A~E, F5 자동완성, 단계 5 맥락 보드, 단계 6 세션 찾기, 7-1a 처음 실행 창·init.lua, 7-2 설치, 2026-11-07)
 
 P0 UI를 파일마다 읽고 고쳐서 옮겼다. 이벤트는 새 공개 프로토콜(ADR-0012·0014, 프로토콜 1)로 받는다.
 
 - **빌드·시험:** 묶음 폴더에서 `../porchr`(코어)와 `../porchr-nvim`(기본 플러그인)이 옆에 있어야 한다. `cargo build && cargo test`, 화면 시험은 `bash tests/ui_tmux.sh`(따로 띄운 tmux 서버, 가짜 claude). 시험용 이벤트 녹화는 `bash tests/make_event_fixtures.sh`로 다시 만든다
 - **코어 crate:** `porchr-proto`·`porchr-client`를 경로로 붙인다. GitHub에 올린 뒤에는 git 의존 + `.cargo/config.toml`의 `[patch]`로 바꾼다 (ADR-0011)
-- **버전:** 붙을 때마다 `core.hello`를 보내고, 프로토콜이 다르면 머리줄과 알림으로 알리고 계속 돈다
-- **플러그인 찾기:** `--no-plugins`면 내장 키맵만. 설정의 `[ui] plugins`(이름 또는 경로)가 있으면 그 목록, 없으면 `~/.local/share/porchr/plugins/porchr-nvim`(설치돼 있을 때). `--plugin <폴더|.lua>`를 주면 기본 플러그인 대신 그것을(설정 목록 뒤에) 읽는다. 매니페스트 `porchr-plugin.toml`의 `api`가 2가 아니면 알리고 건너뛴다. porchr-ui는 `~/.config`에 쓰지 않는다
+- **버전:** 붙을 때마다 `core.hello`를 보내고, 프로토콜이 다르면 머리줄과 알림으로 알리고 계속 돈다. 깐 porchr(실행 파일 옆이나 PATH의 `porchr --version`)와 도는 코어의 판이 다르면 알림 한 번과 에이전트 줄(`깐 porchr 0.1.1 · 도는 코어 0.1.0 · 도는 턴이 없을 때 porchr stop`, idle에도)로 알린다. 업그레이드는 도는 코어를 건드리지 않아서다 (ADR-0029). 코어를 끄는 것은 사용자가 정한다. 플러그인 state 표 `core_gap`
+- **tmux에서 (E10, 7-2에서 설정 없는 tmux 3.5a로 확인):** porchr-ui는 tmux 설정을 고치지 않는다. 기본값 tmux에서 한글, Esc(escape-time 10ms), Alt+Enter·Ctrl+J 줄바꿈, 벨 알림(`[ui] notify = "bell"`, 기본), 창 크기 바꾸기는 그대로 된다. 다른 것은 아래 줄을 tmux 설정에 더하면 된다 (`tests/ui_tmux.sh` 끝 장면이 기본값을 굳혀 둔다)
+  - **Shift+Enter:** 기본값 tmux(`extended-keys off`)는 Shift+Enter를 그냥 Enter로 보내서 **글이 보내진다.** Alt+Enter나 Ctrl+J를 쓰거나 `set -s extended-keys on` + `set -as terminal-features ',xterm*:extkeys'`
+  - **`[ui] notify = "osc9"`·`"osc777"`, SSH로 붙었을 때의 복사(OSC 52):** tmux를 지나가야 해서 `set -g allow-passthrough on`이 필요하다 (기본은 off라 조용히 사라진다). 이 컴퓨터에서의 복사는 `pbcopy`라 tmux와 상관없다
+  - **Esc가 늦으면:** tmux 3.5 전의 기본 escape-time은 500ms다. `set -s escape-time 10`
+  - **Ctrl+h/j/k/l 창 이동:** vim-tmux-navigator식 설정이면 `is_vim`에 `porchr-ui` (위 "창 이동")
+- **플러그인 찾기:** `--no-plugins`면 내장 키맵만. 설정의 `[ui] plugins`(이름 또는 경로)가 있으면 그 목록, 없으면 설치된 `porchr-nvim`(있을 때). 이름으로 찾는 곳은 `~/.local/share/porchr/plugins/<이름>`(설치 스크립트, `PORCHR_DATA_DIR`) 다음 실행 파일 옆 `../share/porchr/plugins/<이름>`(Homebrew가 porchr-ui와 같이 깐 곳. 부른 경로와 링크를 푼 경로 둘 다)이고, 이름이 같으면 앞의 것이다 (ADR-0029). `--plugin <폴더|.lua>`를 주면 기본 플러그인 대신 그것을(설정 목록 뒤에) 읽는다. 매니페스트 `porchr-plugin.toml`의 `api`가 2가 아니면 알리고 건너뛴다. porchr-ui는 `~/.config`에 쓰지 않는다
   - **사용자 init.lua (7-1a, ADR-0027):** 설정 파일 옆의 `init.lua`(기본 `~/.config/porchr/init.lua`)가 있으면 그 뒤에 늘 읽는다. 키 하나 바꾸려고 `[ui] plugins`를 다 적지 않아도 된다. `--no-plugins`면 읽지 않는다. 고장 나면 알리고 그 파일만 빼고 돈다. porchr는 이 파일을 만들지 않는다. 예: `porchr.keymap.set("normal", "Q", "agent.cancel", "턴 멈추기")`
 - **답 창 (단계 1):** 권한 요청·에이전트의 질문(`AskUserQuestion`)·계획 승인(`ExitPlanMode`)에 답한다. ↑↓·Ctrl+N/P·숫자·Enter·Esc, 질문은 ←→, 여러 개 고르기는 Space, 계획은 PgUp/PgDn. 글자 키는 답이 아니고(한글 상태의 ㅛ/ㅜ+Enter가 답이 되지 않게 글자 바로 뒤 Enter는 무시), 막 뜬 창은 0.3초 동안 확정을 받지 않는다. 답 창의 키는 플러그인 키맵보다 먼저다. 설계: `../porchr-meta/docs/p1-plan.md` 13장, 코드: `src/ask.rs`. **답 창은 영문 상태로 쓴다** (사용자 결정, 2026-11-03): Ghostty+tmux에서 한글 상태의 Ctrl+N/P는 Ctrl이 빠진 `ㅜ`/`ㅔ`로 와서 줄이 움직이지 않는다 (`../porchr-meta/docs/sessions/2026-11-03-ghostty-check-1-5.md`)
 - **키 기록 (진단용, 2026-11-03):** `PORCHR_UI_KEYLOG=<파일>`을 주면 받은 터미널 이벤트를 그때의 포커스와 함께 그 파일에 한 줄씩 적는다. 터미널·IME·tmux를 거쳐 키가 어떤 모양으로 오는지 볼 때 쓴다. 친 글자가 그대로 남으니 진단할 때만 켠다. 코드: `src/keylog.rs`
