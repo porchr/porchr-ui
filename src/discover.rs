@@ -2,7 +2,8 @@
 //!
 //! - 설치 위치 (앞이 먼저, [`plugin_dirs`]): `Paths::plugins_dir()/<이름>/` (기본 `~/.local/share/porchr/plugins`,
 //!   `PORCHR_DATA_DIR`로 바꾼다. 설치 스크립트가 여기에 깐다. ADR-0008: 실행 중 파일은 `~/.config` 밖), 그다음 실행 파일 옆
-//!   `<bin>/../share/porchr/plugins/<이름>/` (Homebrew가 porchr-ui와 같이 깐 곳, ADR-0029). 이름이 같으면 앞 폴더의 것
+//!   `<bin>/../share/porchr/plugins/<이름>/` (Homebrew가 porchr-ui와 같이 깐 곳, ADR-0029). 이름이 같으면 읽을 수 있는 앞 폴더의 것
+//!   (앞 것이 옛 API면 알리고 다음 폴더의 것)
 //! - 매니페스트 `porchr-plugin.toml`: `name`, `version`, `api`(플러그인 API 버전), `entry`(시작 파일, 기본 `init.lua`)
 //! - 고르는 순서:
 //!   1. `--no-plugins`: 하나도 읽지 않는다 (내장 키맵만)
@@ -85,10 +86,22 @@ pub fn plugin_dirs(data: PathBuf, exe: Option<PathBuf>) -> Vec<PathBuf> {
     dirs
 }
 
-/// 이름으로 설치한 플러그인 폴더: 그 이름이 있는 첫 폴더. 어디에도 없으면 첫 폴더 아래 (알림에 그 경로가 보인다)
-fn installed(dirs: &[PathBuf], name: &str) -> PathBuf {
-    let first = || dirs.first().map(|d| d.join(name)).unwrap_or_else(|| PathBuf::from(name));
-    dirs.iter().map(|d| d.join(name)).find(|p| p.is_dir()).unwrap_or_else(first)
+/// 이름으로 설치한 플러그인: 그 이름이 있는 폴더를 앞에서부터 보고 읽을 수 있는 첫 것.
+/// 앞의 것을 읽을 수 없으면(옛 API, 망가진 매니페스트. brew로 옮기고 남은 복사본 등) 그 까닭과 대신 읽은 곳을 알린다.
+/// 어디서도 읽을 수 없으면 앞의 까닭 하나. 어디에도 없으면 None
+fn installed(dirs: &[PathBuf], name: &str) -> Option<(Result<PluginSource, String>, Vec<String>)> {
+    let mut skipped: Vec<String> = vec![];
+    for dir in dirs.iter().map(|d| d.join(name)).filter(|p| p.is_dir()) {
+        match from_dir(&dir, Some(name)) {
+            Ok(p) => {
+                let notes = skipped.into_iter().map(|e| format!("{e} (대신 {}의 것을 읽었다)", dir.display())).collect();
+                return Some((Ok(p), notes));
+            }
+            Err(e) => skipped.push(e),
+        }
+    }
+    let first = skipped.into_iter().next()?;
+    Some((Err(first), vec![]))
 }
 
 pub fn discover(req: &Request) -> Found {
@@ -107,15 +120,27 @@ pub fn discover(req: &Request) -> Found {
     match configured {
         Some(entries) => {
             for e in entries {
-                let r = if looks_like_path(&e) { from_path(&ui_config::expand(&e, base)) } else { from_dir(&installed(req.plugins_dirs, &e), Some(&e)) };
-                found.push(r);
+                if looks_like_path(&e) {
+                    found.push(from_path(&ui_config::expand(&e, base)));
+                    continue;
+                }
+                match installed(req.plugins_dirs, &e) {
+                    Some((r, notes)) => {
+                        found.notices.extend(notes);
+                        found.push(r);
+                    }
+                    None => {
+                        let at = req.plugins_dirs.first().map(|d| d.join(&e)).unwrap_or_else(|| PathBuf::from(&e));
+                        found.push(from_dir(&at, Some(&e)));
+                    }
+                }
             }
         }
         None if req.cli.is_empty() => {
-            let dir = installed(req.plugins_dirs, DEFAULT_PLUGIN);
             // 설치되지 않았으면 조용히 내장 키맵 (cargo install로 코어만 깐 경우 등)
-            if dir.is_dir() {
-                found.push(from_dir(&dir, Some(DEFAULT_PLUGIN)));
+            if let Some((r, notes)) = installed(req.plugins_dirs, DEFAULT_PLUGIN) {
+                found.notices.extend(notes);
+                found.push(r);
             }
         }
         None => {}
@@ -294,6 +319,21 @@ mod tests {
         std::fs::create_dir_all(data.parent().unwrap()).unwrap();
         let mine = install(&t.0.join("data"), "porchr-nvim", PLUGIN_API);
         assert_eq!(found(&dirs).plugins[0].entry, mine.join("init.lua"));
+        // 앞 폴더의 것을 읽을 수 없으면(옛 API, brew로 옮기고 남은 복사본) 알리고 다음 폴더의 것 (검토 U1)
+        install(&t.0.join("data"), "porchr-nvim", PLUGIN_API - 1);
+        let f = found(&dirs);
+        assert_eq!(f.plugins.len(), 1, "{f:?}");
+        assert!(f.plugins[0].entry.ends_with("Cellar/porchr-ui/0.1.0/share/porchr/plugins/porchr-nvim/init.lua"), "{f:?}");
+        assert_eq!(f.notices.len(), 1, "{f:?}");
+        assert!(f.notices[0].contains(&format!("API {}", PLUGIN_API - 1)) && f.notices[0].contains("Cellar/porchr-ui"), "건너뛴 까닭과 대신 읽은 곳: {f:?}");
+        std::fs::write(t.0.join("config.toml"), "[ui]\nplugins = [\"porchr-nvim\"]\n").unwrap();
+        assert!(found(&dirs).plugins[0].entry.ends_with("share/porchr/plugins/porchr-nvim/init.lua"), "이름으로 고른 것도");
+        std::fs::remove_file(t.0.join("config.toml")).unwrap();
+        // 어디서도 읽을 수 없으면 앞 폴더의 까닭 하나만
+        std::fs::remove_dir_all(&in_brew).unwrap();
+        let f = found(&dirs);
+        assert!(f.plugins.is_empty() && f.notices.len() == 1, "{f:?}");
+        assert!(f.notices[0].contains(&format!("API {}", PLUGIN_API - 1)), "{f:?}");
     }
 
     #[test]
