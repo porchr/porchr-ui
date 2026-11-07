@@ -1522,6 +1522,14 @@ mod tests {
     }
 
     #[test]
+    fn version_gap_follows_session_switch() {
+        let mut s = fresh();
+        s.core_gap = porchr_client::VersionGap::of("0.1.0", "0.1.1");
+        let st = s.for_session(&crate::sessions::tests::info("t", porchr_proto::SessionState::Idle, 2, 2));
+        assert_eq!(st.core_gap, porchr_client::VersionGap::of("0.1.0", "0.1.1"), "세션과 상관없는 것이라 따라간다 (검토 U4)");
+    }
+
+    #[test]
     fn keys_for_sessions() {
         use crate::sessions::tests::{info, perm};
         let mut s = fresh();

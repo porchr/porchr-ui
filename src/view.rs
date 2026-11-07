@@ -2306,6 +2306,9 @@ mod tests {
     #[test]
     fn version_gap_stays_in_agent_line_even_when_idle() {
         let mut s = state_with("multiturn", false);
+        s.core_gap = porchr_client::VersionGap::of("0.1.0", "0.1.0");
+        assert!(s.core_gap.is_none(), "판이 같으면 차이가 없다");
+        assert!(!screen(&mut s, 100, 14).contains("깐 porchr"), "판이 같으면 줄이 없다 (검토 U4)");
         s.core_gap = porchr_client::VersionGap::of("0.1.0", "0.1.1");
         let scr = screen(&mut s, 100, 14);
         assert!(scr.contains("  깐 porchr 0.1.1 · 도는 코어 0.1.0 · 도는 턴이 없을 때 porchr stop"), "idle에도 에이전트 줄에 남는다\n{scr}");

@@ -1097,7 +1097,8 @@ has "› 가나다" && fail "줄바꿈 키로 보내면 안 된다"
 T0="$(python3 -c 'import time; print(time.time())')"
 keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL"
 ESC_MS="$(python3 -c "import time; print(int((time.time() - $T0) * 1000))")"
-[ "$ESC_MS" -lt 1000 ] || fail "Esc는 1초 안에 먹어야 한다 (${ESC_MS}ms, escape-time $ESC_TIME)"
+# 문턱은 tmux 3.5 전 기본값(500ms)을 가려낼 만큼 (검토 U3)
+[ "$ESC_MS" -lt 400 ] || fail "Esc는 0.4초 안에 먹어야 한다 (${ESC_MS}ms, escape-time $ESC_TIME. README: 3.5 전 tmux면 escape-time 10)"
 # Shift+Enter: extended-keys가 꺼져 있으면 tmux가 그냥 Enter로 보낸다 → 글이 보내진다 (README에 적는다)
 keys S-Enter
 wait_for "› 가나다 한글" || fail "기본값 tmux의 Shift+Enter는 Enter로 온다 (README의 안내가 맞는지)"
