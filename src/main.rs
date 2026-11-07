@@ -143,7 +143,7 @@ async fn main() -> Result<()> {
         no_plugins: args.no_plugins,
         cli: &args.plugin,
         config: &paths.config,
-        plugins_dir: &paths.plugins_dir(),
+        plugins_dirs: &discover::plugin_dirs(paths.plugins_dir(), std::env::current_exe().ok()),
     });
     let mut notices = found.notices;
     let plugin = load_plugins(&found.plugins, found.user_init.as_ref(), &mut notices);
