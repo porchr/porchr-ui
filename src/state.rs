@@ -559,7 +559,7 @@ impl UiState {
         let n = text.lines().count().max(1);
         self.body.flash_item(self.selected);
         self.notify(format!("블록 원문을 복사했다 ({n}줄)"));
-        self.yanked(Some(Register { text: format!("{text}\n"), linewise: true }))
+        self.yanked(Some(Register::lines(format!("{text}\n"))))
     }
 
     /// 지우거나 복사한 글을 레지스터에 (클립보드를 쓰면 클립보드에도)
@@ -1073,7 +1073,7 @@ impl UiState {
         } else {
             self.notify(format!("{what}를 porchr 레지스터에만 넣었다: {text} (시스템 클립보드에도 넣으려면 porchr.opt.clipboard = \"unnamedplus\")"));
         }
-        self.yanked(Some(Register { text, linewise: false }))
+        self.yanked(Some(Register::chars(text)))
     }
 
     /// 트리 동작의 결과

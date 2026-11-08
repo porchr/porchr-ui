@@ -15,7 +15,7 @@
 //! - `porchr.opt.autoindent` (기본 false): true면 nvim 기본 `autoindent`·`smarttab`처럼 새 줄(o O, INSERT 줄바꿈)이 윗줄 들여쓰기를
 //!   따르고, 들여쓰기만 두고 나가면 지우고, `cc` `S`는 들여쓰기를 남기고, 줄 앞 공백에서 BS는 shiftwidth만큼 지운다 (로드맵 T-2)
 //! - `porchr.opt.shiftwidth` (기본 2, 1~16): `>>` `<<`, INSERT `edit.indent/dedent`, smarttab BS의 칸 수. 들여쓰기는 늘 공백 (expandtab)
-//! - `porchr.mode.define(name, {label, input, focus = "input"|"transcript"|"tree"|"board", cursor = "bar"|"block"|"underline", visual = "char"|"line", replace})`,
+//! - `porchr.mode.define(name, {label, input, focus = "input"|"transcript"|"tree"|"board", cursor = "bar"|"block"|"underline", visual = "char"|"line"|"block", replace})`,
 //!   `replace = true`면 바꿔 쓰기 모드다 (글을 받는 모드만, nvim Replace: 친 글자가 커서 글자를 덮고 BS는 되살린다. `edit.replace_mode`(R)가 이 모드로 간다),
 //!   `porchr.mode.set(name)`. `visual` 모드(글을 받지 않는다)에 들어가면 입력창에서 고르기를 시작하고(v ↔ V는 시작 자리를 지킨다),
 //!   나가면 끝낸다. 글을 받지 않는 모드에서 받는 모드로 가면 INSERT 하나가 시작된다 (실행 취소 한 번, 나올 때 커서는 한 칸 왼쪽)
@@ -75,8 +75,14 @@
 //!     그 밖 `edit.replace_mode`(R), `edit.normal_once`(INSERT Ctrl+o: 모드 이름은 `(INSERT)`), `edit.undo_line`(U), `edit.paste_after_indent/before_indent`(]p [p),
 //!     `motion.unmatched_paren_prev/brace_prev/paren_next/brace_next`([( [{ ]) ]}), `info.char/bytes/position`(ga g8 g Ctrl+g), `open.cursor`(gx).
 //!     숫자를 세다가 Del은 끝 자리를 지운다. 키 표기 `<Insert>`. 글자는 글자 모음이다 (NFD 한글 `보` = 자모 둘)
+//!   - 블록 visual (로드맵 T-2c, block.rs: nvim ops.c의 블록 연산): `mode.define`의 `visual = "block"`. 블록에서 `op.*`(d c y ~ u U g? > <),
+//!     `edit.replace_char`(r), `edit.join`(J), `edit.increment*`, `edit.delete_to_end`·`change_to_end`(D C: 줄 끝까지), `edit.yank_to_end`(블록 복사),
+//!     `edit.substitute_line`(S R: 고른 줄), `edit.insert_start`·`append_end`(I A: 나올 때 고른 줄마다), `edit.paste_after/before`(p P: 블록·한 줄 글은 줄마다),
+//!     `visual.swap_corner`(O: 같은 줄의 다른 모서리, 블록이 아니면 o), `edit.yank_trim`(zy: 줄마다 뒤 공백 없이), `edit.paste_after_inner/before_inner`
+//!     (zp zP: 블록 레지스터를 뒤 공백 없이, 아니면 p P). 블록 레지스터는 normal `p P gp gP ]p [p`·INSERT `Ctrl+r`도 받는다. `.`는 같은 줄 수·칸 수의 블록에.
+//!     열은 화면 열이다 (탭은 tabstop 8, 넓은 글자는 2칸). visual에서 커서는 줄 끝 너머 한 칸에 설 수 있다 (nvim과 같다)
 //!   - 입력창 normal·visual에서 묶이지 않은 화살표·Home·End는 이동, Del은 x, BS는 h다. 다른 글 편집 기본 키는 먹지 않는다. visual의 Enter는 보내지 않는다
-//!   - state 표: `visual`("char"|"line"|nil), `operator`(기다리는 연산자 이름|nil). 누르는 중인 키(연산자, 숫자)는 입력창 제목에 보인다 (showcmd)
+//!   - state 표: `visual`("char"|"line"|"block"|nil), `operator`(기다리는 연산자 이름|nil). 누르는 중인 키(연산자, 숫자)는 입력창 제목에 보인다 (showcmd)
 //! - **본문(대화 창) 읽기 전용 버퍼** (묶음 D-2, body.rs): 대화 창에 글자 커서가 있다 (글을 받지 않는 모드에서만. 내장 키맵은 블록 단위 그대로).
 //!   - 대화 창에서도 먹는 편집 동작: `motion.*`(`motion.up/down`과 숫자 없는 `first_line/last_line`은 화면 줄 단위), `textobj.*`(visual·연산자 뒤),
 //!     `op.yank`(연산자 대기·visual), `visual.swap`, `scroll.half_down/half_up`. 나머지(`op.delete/change`, `edit.*`)는 아무것도 안 한다 (visual의 d도 고르기를 남긴다)
@@ -1219,6 +1225,7 @@ impl PluginHost {
             "visual": st.visual().map(|k| match k {
                 VisualKind::Char => "char",
                 VisualKind::Line => "line",
+                VisualKind::Block => "block",
             }),
             "operator": self.op.as_ref().map(|o| o.op.name()),
             // 마지막으로 찾은 것 (칠하기를 끄면 nil): 보이는 글(`*`이면 \<낱말\>), 뒤로 찾았나, 몇 번째·모두 몇 개 (마지막 찾기 결과)
@@ -1413,7 +1420,8 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                     None => None,
                     Some("char") => Some(VisualKind::Char),
                     Some("line") => Some(VisualKind::Line),
-                    Some(other) => return Err(rt(format!("visual은 char 또는 line이다: {other}"))),
+                    Some("block") => Some(VisualKind::Block),
+                    Some(other) => return Err(rt(format!("visual은 char, line, block 중 하나다: {other}"))),
                 };
                 if visual.is_some() && input {
                     return Err(rt("visual 모드는 글을 받지 않는다 (input = false)"));

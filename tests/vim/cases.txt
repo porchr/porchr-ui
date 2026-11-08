@@ -1067,3 +1067,250 @@ jjx	abcdefghij|k\n\tde\nabcdefghijkl
 kx	\tab\nabcdefgh|ij
 9|x	|\tdef
 j$k	|a\n\tb
+
+# 블록 visual (Ctrl+v, 로드맵 T-2c). nvim ops.c의 블록 연산과 맞댄다: 고르기·모양, d c y r ~ u U > < J Ctrl+a, I A와 줄마다 넣기, $, o O,
+# 블록 레지스터와 붙이기 (p P gp zp), zy, . 되풀이, gv, 넓은 글자·탭
+<C-v>jd	a|bcd\nefgh\nijkl
+<C-v>jly	a|bcd\nefgh\nijkl
+<C-v>jj$y	a|bcd\nef\nijkl
+<C-v>jj$d	a|bcd\nef\nijkl
+<C-v>jjd	ab|cd\ne\nijkl
+<C-v>jjIX<Esc>	ab|cd\ne\nijkl
+<C-v>jjAX<Esc>	ab|cd\ne\nijkl
+<C-v>jj$AX<Esc>	ab|cd\ne\nijkl
+<C-v>jjcX<Esc>	ab|cd\ne\nijkl
+<C-v>jjlrX	ab|cd\ne\nijkl
+<C-v>jjO	ab|cd\nefgh\nijkl
+<C-v>jlO	ab|cd\nefgh\nijkl
+<C-v>jlOO	ab|cd\nefgh\nijkl
+<C-v>jlo	ab|cd\nefgh\nijkl
+<C-v>jy$p	ab|cd\nefgh\nijkl
+<C-v>jyP	ab|cd\nefgh\nijkl
+<C-v>jlyjjp	ab|cd\nefgh\nijkl
+<C-v>jlyGp	ab|cd\nefgh
+<C-v>jD	ab|cd\nefgh\nijkl
+<C-v>jX	ab|cd\nefgh\nijkl
+<C-v>jY	ab|cd\nefgh\nijkl
+<C-v>jC	ab|cd\nefgh\nijkl
+<C-v>jS	ab|cd\nefgh\nijkl
+<C-v>jR	ab|cd\nefgh\nijkl
+<C-v>js	ab|cd\nefgh\nijkl
+<C-v>j$y	ab|cd\ne
+<C-v>j$d	ab|cd\ne
+<C-v>IX<Esc>	a|bc
+<C-v>AX<Esc>	a|bc
+<C-v>lAX<Esc>	a|bc
+<C-v>jcX<C-j>Y<Esc>	a|bc\ndef
+<C-v>jIX<C-j>Y<Esc>	a|bc\ndef
+<C-v>jd	가|나다\nabcdef
+<C-v>jd	ab|cdef\n가나다
+<C-v>jy	ab|cdef\n가나다
+<C-v>jlly	ab|cdef\n가나다
+<C-v>jIX<Esc>	ab|cdef\n가나다
+<C-v>jAX<Esc>	ab|cdef\n가나다
+<C-v>jrX	ab|cdef\n가나다
+<C-v>jlrX	ab|cdef\n가나다
+<C-v>jr가	ab|cdef\n가나다
+<C-v>jlr가	ab|cdef\n가나다
+<C-v>jcX<Esc>	ab|cdef\n가나다
+<C-v>j>	ab|cdef\n가나다
+<C-v>j>	ab  |cd\nef\ngh
+<C-v>j>	ab|  cd\nefgh
+<C-v>j2>	a|bcd\nefgh
+<C-v>j<lt>	a|b    cd\nef    gh
+<C-v>j<lt>	ab |   cd\nef    gh
+<C-v>j3<lt>	ab |   cd\nef    gh
+<C-v>j<lt>	a|bcd\nefgh
+<C-v>j~	a|bcd\nefgh
+<C-v>jlU	a|bcd\nefgh
+<C-v>jJ	a|bcd\nefgh\nijk
+<C-v>jgJ	a|bcd\nefgh\nijk
+<C-v>j<C-a>	1|23 4\n5678
+<C-v>jl<C-a>	1|23 4\n5678
+<C-v>jlg<C-a>	1|23 4\n5678
+<C-v><lt>	a|bcd
+<C-v><lt>	ab|cd
+<C-v><lt>	abc|d
+<C-v><lt>	|abcd
+<C-v>j<lt>	ab|cd\nefgh
+<C-v>jl<lt>	ab|cd\nefgh
+<C-v><lt>	ab   |  cd
+<C-v><lt>	ab |   cd
+<C-v><lt>	ab  |  cd
+<C-v><lt>	ab|    cd
+<C-v>>	ab|    cd
+<C-v>>	ab  |  cd
+<C-v>l>	ab  | cd
+<C-v>j<lt>	ab|  cd\nefghij
+<C-v>j<lt>	efghij\nab|  cd
+<C-v>k<lt>	efghij\nab|  cd
+<C-v>k>	efghij\nab|  cd
+<C-v>k>	ef  ghij\nab|  cd
+<C-v>jd	ab|cd\ne
+<C-v>jd	ab|cd\nef
+<C-v>jy	ab|cd\nef
+<C-v>j	ab|cd\ne
+<C-v>jjd	ab|cd\n\nijkl
+<C-v>jjy	ab|cd\n\nijkl
+<C-v>jy	ab|cd\n
+<C-v>jd	|abcd\n\nx
+<C-v>jy	|abcd\n\nx
+<C-v>j$d	|abcd\n\nx
+<C-v>kd	ab\ncd|ef
+<C-v>k$y	ab\ncd|ef
+<C-v>k$hy	ab\ncd|ef
+<C-v>l	abc|d
+<C-v>$	ab|cd
+<C-v>jl	ab|cd\ne
+<C-v>jh	ab|cd\ne
+<C-v>j$	ab|cd\ne
+<C-v>jo	ab|cd\ne
+<C-v>	ab|cd\nef
+<C-v>j	ab|cd\nefgh
+<C-v>jv	ab|cd\nefgh
+<C-v>jV	ab|cd\nefgh
+v<C-v>	ab|cd\nefgh
+vj<C-v>	ab|cd\nefgh
+Vj<C-v>	ab|cd\nefgh
+<C-v><C-v>	ab|cd\nefgh
+<C-v>j<Esc>	ab|cd\nefgh
+<C-v>jlyu	ab|cd\nefgh
+<C-v>jldu	ab|cd\nefgh
+<C-v>jld<C-r>	ab|cd\nefgh
+<C-v>jlcXY<Esc>u	ab|cd\nefgh\nijkl
+<C-v>jIX<Esc>u	ab|cd\nefgh\nijkl
+<C-v>jAX<Esc>u	ab|cd\nefgh
+<C-v>jld.	ab|cdef\nefghij\nklmnop
+<C-v>jldj.	ab|cdef\nefghij\nklmnop\nqrstuv
+<C-v>jlcX<Esc>j.	ab|cdef\nefghij\nklmnop\nqrstuv
+<C-v>jIX<Esc>jj.	ab|cd\nefgh\nijkl\nmnop
+<C-v>jAX<Esc>jj.	ab|cd\nefgh\nijkl\nmnop
+<C-v>j$AX<Esc>jj.	ab|cd\nef\nijkl\nm
+<C-v>jrXjj.	ab|cd\nefgh\nijkl\nmnop
+<C-v>j~jj.	ab|cd\nefgh\nijkl\nmnop
+<C-v>j>jj.	ab|cd\nefgh\nijkl\nmnop
+<C-v>j$djj.	ab|cd\nefgh\nijkl\nmnop
+<C-v>jDjj.	ab|cd\nefgh\nijkl\nmnop
+<C-v>jly<Esc>gv	ab|cd\nefgh
+<C-v>j$y<Esc>gvd	ab|cd\nefgh
+<C-v>jlygvd	ab|cd\nefgh
+<C-v>jl<Esc>gvd	ab|cd\nefgh
+<C-v>jloy	ab|cd\nefgh
+<C-v>jlOy	ab|cd\nefgh
+<C-v>jlOd	ab|cd\nefgh
+<C-v>jlOlj	ab|cd\nefgh\nijkl
+<C-v>jhO	ab|cd\nefgh
+<C-v>j$O	ab|cd\nefgh
+<C-v>jlzy	a|b  d\ne   f
+<C-v>jly	a|b  d\ne   f
+<C-v>jllzy	a|b  d\ne   f
+<C-v>jlyP	a|b  d\ne   f
+<C-v>jlzyP	a|b  d\ne   f
+<C-v>jlyzP	a|b  d\ne   f
+<C-v>jlyzp	a|b  d\ne   f
+<C-v>jy$zp	ab|cd\nefgh
+<C-v>jly3p	ab|cd\nefgh
+<C-v>jly2P	ab|cd\nefgh
+<C-v>jlygp	ab|cd\nefgh
+<C-v>jlygP	ab|cd\nefgh
+<C-v>jlyjgp	ab|cd\nefgh\nij
+<C-v>jlyGp	ab|cd\nefgh\nijkl\nm
+<C-v>jlyG$p	ab|cd\nefgh\nijkl\nm
+<C-v>jly]p	ab|cd\nefgh
+<C-v>jly[p	ab|cd\nefgh
+<C-v>jlyi<C-r>"<Esc>	ab|cd\nefgh
+yiw<C-v>jp	ab|c xy\nefghij
+yiw<C-v>jlp	|abc d\nefghij\nkl
+yiw<C-v>jjP	|abc d\nefghij\nkl
+yiw<C-v>jj$p	|abc d\nefghij\nkl
+yiw<C-v>jj2p	|abc d\nefghij\nkl
+yy<C-v>jp	ab|cd\nefgh\nij
+yy<C-v>jP	ab|cd\nefgh\nij
+yy<C-v>kp	ab\nef|gh\nij
+<C-v>jly<C-v>jlp	ab|cd\nefgh\nijkl\nmnop
+<C-v>jly<C-v>jjp	|abcd\nefgh\nijkl
+<C-v>jlyj<C-v>j$p	ab|cd\nefgh\nijkl
+vly<C-v>jp	ab|cd\nefgh
+<C-v>jd	ab|cdef\n가나다라
+<C-v>jld	ab|cdef\n가나다라
+<C-v>jlld	ab|cdef\n가나다라
+<C-v>jIX<Esc>	a|bcdef\n가나다라
+<C-v>jAX<Esc>	a|bcdef\n가나다라
+<C-v>jlAX<Esc>	a|bcdef\n가나다라
+<C-v>jcX<Esc>	a|bcdef\n가나다라
+<C-v>jrX	a|bcdef\n가나다라
+<C-v>jlrX	a|bcdef\n가나다라
+<C-v>jy	a|bcdef\n가나다라
+<C-v>jlly	a|bcdef\n가나다라
+<C-v>j>	a|bcdef\n가나다라
+<C-v>jlyjp	가|나다\nabcdef\nabcdef
+<C-v>jd	a|bc\n\tde
+<C-v>jy	a|bc\n\tde
+<C-v>jIX<Esc>	a|bc\n\tde
+<C-v>jAX<Esc>	a|bc\n\tde
+<C-v>jrX	a|bc\n\tde
+<C-v>jcX<Esc>	a|bc\n\tde
+<C-v>j>	a|bc\n\tde
+<C-v>j<lt>	a|bc\n\tde
+<C-v>j$d	a|bc\n\tde
+<C-v>jlyjp	a|bc\n\tde\nxyz
+<C-v>jlyp	ab|c\n\tdefghijk
+<C-v>jIX<Esc>	|\nabc
+<C-v>jAX<Esc>	|\nabc
+<C-v>jd	|\nabc
+<C-v>d	|
+<C-v>y	|
+<C-v>IX<Esc>	|
+<C-v>jjIXY<BS>Z<Esc>	ab|cd\nefgh\nijkl
+<C-v>jjIX<Left>Y<Esc>	ab|cd\nefgh\nijkl
+<C-v>jjAX<C-w>YZ<Esc>	ab|cd\nefgh\nijkl
+<C-v>jj3IX<Esc>	ab|cd\nefgh\nijkl
+<C-v>jj2AXY<Esc>	ab|cd\nefgh\nijkl
+<C-v>jjcXY<Esc>	ab|cd\n\nijkl
+<C-v>jjCXY<Esc>	ab|cd\nef\nijkl
+<C-v>jjsXY<Esc>	ab|cd\nefgh\nijkl
+<C-v>jjSXY<Esc>	ab|cd\nefgh\nijkl
+<C-v>jjDP	ab|cd\nefgh\nijkl
+<C-v>jj$y$p	ab|cd\nef\nijkl
+<C-v>jj$yjjp	ab|cd\nef\nijkl
+<C-v>jj$yP	ab|cd\nef\nijkl
+<C-v>jj$IX<Esc>	ab|cd\nef\nijkl
+<C-v>jjgUl	ab|cd\nefgh\nijkl
+<C-v>jjl3>	ab|cd\nefgh\nijkl
+<C-v>jj<lt>	a|b  cd\ne   fg\nh  ij
+<C-v>jj2<lt>	a|b    cd\ne     fg\nh    ij
+<C-v>jj<C-x>	|1 a\n2 b\n3 c
+<C-v>jjg<C-a>	|1 a\n2 b\n3 c
+<C-v>jjlg<C-x>	|10 a\n20 b\n30 c
+<C-v>jj2<C-a>	a|1\nb2\nc3
+<C-v>jjJ	|a\nb\nc\nd
+<C-v>jjgJ	|a\n b\n c\nd
+<C-v>jr<CR>	ab|cd\nefgh
+<C-v>jlr-	ab|cd\nef
+<C-v>jj$r-	ab|cd\nef\nijkl
+<C-v>jjiw	ab|cd ef\nefgh\nijkl
+<C-v>jjiwd	ab|cd ef\nefgh\nijkl
+<C-v>jj}	ab|cd\nefgh\n\nij
+<C-v>jjgg	ab\ncd|ef\nghij
+<C-v>jjG	ab|cd\ne\nfghij
+<C-v>jj0	ab|cd\nefgh\nijkl
+<C-v>jj^d	  ab|cd\n  efgh\n  ijkl
+<C-v>jjwd	ab|cd ef\nefgh ij\nijkl mn
+<C-v>jjed	ab|cd ef\nefgh ij\nijkl mn
+<C-v>jjfkd	ab|cdk\nefghk\nijklk
+<C-v>jj%d	ab|(c)\nef\nij
+<C-v>jIX<C-c>	ab|cd\nefgh
+<C-v>jAX<C-c>	ab|cd\nefgh
+<C-v>jcX<C-c>	ab|cd\nefgh
+<C-v>j2cX<Esc>	ab|cd\nefgh
+<C-v>jlrX	가|나다\nabcdef
+<C-v>jhd	가나|다\nabcdef
+<C-v>jIX<Esc>	ab|cd\nefgh\n
+<C-v>Gd	ab|cd\nefgh\nij
+<C-v>2jd	ab|cd\nefgh\nij\nkl
+<C-v>3ld	ab|cdefg\nefghijk
+<C-v>jo$d	ab|cd\nefghij
+<C-v>j$o	ab|cd\nefghij
+<C-v>j$oy	ab|cd\nefghij
+<C-v>j$hd	ab|cd\nefghij
+<C-v>jd	👍|🏽ab\ncdef

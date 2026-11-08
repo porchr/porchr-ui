@@ -28,13 +28,15 @@ pub enum VisualAct {
     Replace(char),
 }
 
-/// 고른 넓이 (`.`가 커서에서 같은 넓이를 고른다): 줄 단위인가, 줄 수, 한 줄이면 화면 칸 수·여러 줄이면 끝 줄의 끝 칸, `$`로 줄 끝까지였나
+/// 고른 넓이 (`.`가 커서에서 같은 넓이를 고른다): 줄 단위인가, 줄 수, 한 줄이면 화면 칸 수·여러 줄이면 끝 줄의 끝 칸, `$`로 줄 끝까지였나.
+/// 블록이면 `cols`는 블록의 칸 수 (nvim redo_VIsual의 rv_vcol)
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Extent {
     pub line: bool,
     pub lines: usize,
     pub cols: usize,
     pub eol: bool,
+    pub block: bool,
 }
 
 
@@ -101,23 +103,29 @@ impl UiState {
 
     /// 지금 고르기의 넓이. 글자 수가 아니라 화면 칸으로 센다 (nvim과 같다, 검토 R7: 한글과 영문이 섞이면 지우는 양이 달랐다)
     fn visual_extent(&self) -> Option<Extent> {
+        if let Some(b) = self.input.block() {
+            return Some(Extent { line: false, lines: b.l1 - b.l0 + 1, cols: b.end - b.start + 1, eol: b.max, block: true });
+        }
         let (a, kind) = self.input.visual_anchor()?;
         let t = self.input.text();
         let c = self.input.cursor();
         let (s, last) = (a.min(c), a.max(c));
         let lines = edit::line_of(t, last) - edit::line_of(t, s) + 1;
         if kind == edit::VisualKind::Line {
-            return Some(Extent { line: true, lines, cols: 0, eol: false });
+            return Some(Extent { line: true, lines, cols: 0, eol: false, block: false });
         }
         // 고른 끝 글자의 오른쪽 칸 (넓은 글자는 둘째 칸)
         let end = edit::col_of(t, last) + crate::wrap::str_width(&t[last..edit::next(t, last).max(last)]).max(1) - 1;
         let eol = self.input.want() == usize::MAX && c >= a;
         let cols = if lines == 1 { end + 1 - edit::col_of(t, s) } else { end };
-        Some(Extent { line: false, lines, cols, eol })
+        Some(Extent { line: false, lines, cols, eol, block: false })
     }
 
     /// `.`: 커서에서 그 넓이를 고른다 (한 줄이면 커서 칸부터 같은 칸 수, 여러 줄이면 끝 줄의 같은 칸까지, `$`였으면 줄 끝까지)
     fn select_extent(&mut self, ext: Extent) {
+        if ext.block {
+            return self.input.select_block(ext.lines, ext.cols, ext.eol);
+        }
         let t = self.input.text();
         let p = self.input.cursor();
         let last = edit::line_count(t) - 1;
@@ -288,8 +296,23 @@ impl UiState {
     pub(crate) fn edit_cmd(&mut self, c: Cmd, count: Option<usize>) -> Option<Effect> {
         let n = count.unwrap_or(1).max(1);
         let visual = self.input.visual().is_some();
+        let block = self.input.block().is_some();
         if visual {
+            if block && matches!(c, Cmd::DeleteToEnd | Cmd::ChangeToEnd) {
+                // 블록 `D` `C`: 줄 끝까지 (nvim은 curswant를 MAXCOL로. `.`도 줄 끝까지)
+                self.input.block_to_eol();
+            }
             self.note_visual();
+        }
+        // 블록 `I` `A`: 블록 앞·뒤에서 입력하고 나올 때 아래 줄들에 (로드맵 T-2c)
+        if block && matches!(c, Cmd::InsertStart | Cmd::AppendEnd) {
+            self.input.block_insert_begin(c == Cmd::AppendEnd);
+            self.enter_insert = true;
+            if !self.vim.replaying && n > 1 {
+                self.vim.insert_count = Some((n, Cmd::Insert));
+            }
+            self.record_visual(VisualAct::Cmd(c), true);
+            return None;
         }
         if is_insert_cmd(c) {
             match c {
@@ -323,6 +346,20 @@ impl UiState {
             }
             Cmd::DeleteChar => return self.operate(Operator::Delete, OpTarget::Motion(Motion::Right), count),
             Cmd::DeleteCharBack => return self.operate(Operator::Delete, OpTarget::Motion(Motion::Left), count),
+            // 블록: `D`는 줄 끝까지 지우고 `C`는 줄 끝까지 바꾼다, `Y`는 블록 복사 (nvim v_visop)
+            Cmd::DeleteToEnd | Cmd::ChangeToEnd | Cmd::YankToEnd if block => {
+                let op = match c {
+                    Cmd::DeleteToEnd => Operator::Delete,
+                    Cmd::ChangeToEnd => Operator::Change,
+                    _ => Operator::Yank,
+                };
+                let (reg, insert) = self.input.block_op(op, None, false);
+                self.enter_insert = insert;
+                if op.changes() {
+                    self.record_visual(VisualAct::Cmd(c), insert);
+                }
+                return self.yanked(reg);
+            }
             // visual D X는 고른 줄을 지우고 C S R은 고른 줄을 바꾼다
             Cmd::DeleteToEnd if visual => return self.visual_lines(Operator::Delete, c),
             Cmd::ChangeToEnd | Cmd::SubstituteLine if visual => return self.visual_lines(Operator::Change, c),
@@ -341,6 +378,33 @@ impl UiState {
                 let reg = self.input.substitute(n);
                 self.enter_insert = true;
                 self.record(ChangeKind::Cmd(c), count, true);
+                return self.yanked(reg);
+            }
+            // 블록 visual `p` `P` `zp` `zP`: 블록을 바꾼다 (숫자만큼)
+            Cmd::PasteAfter | Cmd::PasteBefore | Cmd::PasteAfterInner | Cmd::PasteBeforeInner if block => {
+                let reg = self.paste_source();
+                let after = matches!(c, Cmd::PasteAfter | Cmd::PasteAfterInner);
+                let old = self.input.block_paste(&reg, after, matches!(c, Cmd::PasteAfterInner | Cmd::PasteBeforeInner), n);
+                self.record_visual(VisualAct::Cmd(c), false);
+                if after {
+                    return self.yanked(old);
+                }
+            }
+            Cmd::PasteAfterInner | Cmd::PasteBeforeInner if visual => {
+                return self.edit_cmd(if c == Cmd::PasteAfterInner { Cmd::PasteAfter } else { Cmd::PasteBefore }, count);
+            }
+            Cmd::PasteAfterInner | Cmd::PasteBeforeInner => {
+                let reg = self.paste_source();
+                self.input.paste_inner(&reg, c == Cmd::PasteAfterInner, n);
+                self.record(ChangeKind::Cmd(c), count, false);
+            }
+            // zy: 블록이면 줄마다 뒤 공백 없이 복사, 아니면 y
+            Cmd::YankTrim if block => {
+                let (reg, _) = self.input.block_op(Operator::Yank, None, true);
+                return self.yanked(reg);
+            }
+            Cmd::YankTrim if visual => {
+                let (reg, _) = self.input.op_visual(Operator::Yank, None);
                 return self.yanked(reg);
             }
             Cmd::PasteAfter | Cmd::PasteBefore if visual => {
@@ -411,6 +475,7 @@ impl UiState {
                 }
             }
             Cmd::VisualSwap => self.input.visual_swap(),
+            Cmd::VisualSwapCorner => self.input.visual_swap_corner(),
             Cmd::UndoLine => self.undo_line(),
             Cmd::VisualReselect => {
                 self.input.reselect();
