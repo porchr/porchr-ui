@@ -781,3 +781,13 @@ Rx<Insert>y<Esc>	|abc
 Rx<Esc>u	|abc
 R가나<Esc>	|abc
 R<BS>x<Esc>	a|bc
+# INSERT Ctrl+o: normal 명령 하나
+iab<C-o>0x<Esc>	|cd
+A<C-o>gg!<Esc>	a\n|b
+ix<C-o>dd<Esc>	a\n|b
+ia<C-o>x<Esc>	|bcd
+A<C-o>~<Esc>	|ab
+i<C-o>3lx<Esc>	|abcde
+A<C-o>dbx<Esc>	ab |cd
+i<C-o>vld<Esc>	|abcd
+Ra<C-o>lb<Esc>	|xyz

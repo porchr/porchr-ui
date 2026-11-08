@@ -218,6 +218,17 @@ impl TextInput {
         self.wrap_width = w;
     }
 
+    /// 세로 이동이 지킬 화면 열 (INSERT `Ctrl+o`가 돌아올 자리를 정한다)
+    pub fn want(&self) -> usize {
+        self.col_want()
+    }
+
+    /// 커서를 옮기고 세로 이동이 지킬 열을 정한다
+    pub fn set_cursor_want(&mut self, p: usize, want: usize) {
+        self.cursor = p.min(self.text.len());
+        self.want_col = Some(want);
+    }
+
     /// 커서를 옮긴다 (글자 경계여야 한다). 세로 이동의 열은 잊는다
     pub fn set_cursor(&mut self, p: usize) {
         self.cursor = p.min(self.text.len());

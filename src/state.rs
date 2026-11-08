@@ -1583,7 +1583,7 @@ impl UiState {
             Action::CharInfo | Action::ByteInfo | Action::PositionInfo => self.cursor_info(a),
             Action::OpenUnderCursor => return self.open_under_cursor(),
             // 연산자를 기다릴 때만 뜻이 있다 (plugin.rs)
-            Action::OpForceChar | Action::OpForceLine => {}
+            Action::OpForceChar | Action::OpForceLine | Action::NormalOnce => {}
             Action::JumpOlder | Action::JumpNewer => self.jump_step(if a == Action::JumpOlder { -n } else { n }),
             Action::ChangeOlder | Action::ChangeNewer => self.change_step(if a == Action::ChangeOlder { -n } else { n }),
             Action::MarkNext | Action::MarkPrev | Action::MarkNextLine | Action::MarkPrevLine => self.mark_step(a, count),

@@ -305,6 +305,8 @@ pub struct PluginHost {
     binding_keys: String,
     /// visual 모드에 들어오기 전 모드 (visual에서 연산자를 쓰고 돌아갈 곳)
     visual_return: Option<String>,
+    /// INSERT `Ctrl+o` 중 (돌아갈 모드, 줄 끝에서 눌렀나, 그 줄, Ctrl+o 키 뒤인가)
+    normal_once: Option<(String, bool, usize, bool)>,
     /// `porchr.opt.clipboard = "unnamedplus"`: y d c x를 시스템 클립보드에도
     clipboard: bool,
     /// `porchr.opt.autoindent` (nvim autoindent·smarttab), `porchr.opt.shiftwidth`
@@ -412,6 +414,7 @@ impl PluginHost {
             pushed_commands: RefCell::new(None),
             binding_keys: String::new(),
             visual_return: None,
+            normal_once: None,
             clipboard,
             autoindent,
             shiftwidth,
@@ -727,6 +730,7 @@ impl PluginHost {
 
     pub fn on_key(&mut self, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
         let effects = self.on_key_inner(key, st);
+        self.normal_once_done(st);
         self.update_showcmd(st);
         // 입력창 마크를 글에 맞춘다 (inmarks.rs): INSERT는 나올 때 한 번 (그 INSERT가 바꾼 곳 하나)
         if !self.current_mode().is_some_and(|m| m.input) {
@@ -863,6 +867,55 @@ impl PluginHost {
         }
     }
 
+    /// INSERT `Ctrl+o`: normal로 가서 명령 하나를 기다린다. 커서는 그 자리 (Esc처럼 왼쪽으로 가지 않는다. 줄 끝이면 끝 글자)
+    fn normal_once(&mut self, st: &mut UiState) {
+        let Some(cur) = self.current_mode().filter(|m| m.input) else { return };
+        let normal = self.reg.borrow().modes.iter().find(|m| !m.input && m.visual.is_none()).map(|m| m.name.clone());
+        let Some(normal) = normal.filter(|_| st.focus == Focus::Input) else { return };
+        let t = st.input.text();
+        let p = st.input.cursor();
+        let at_eol = p == crate::edit::line_end(t, p) && p > crate::edit::line_start(t, p);
+        let (line, want) = (crate::edit::line_of(t, p), crate::edit::col_of(t, p));
+        self.set_mode(&normal, st);
+        let p = crate::edit::clamp_normal(st.input.text(), p);
+        st.input.set_cursor_want(p, want);
+        st.mode_label = Some(format!("({})", cur.label));
+        self.normal_once = Some((cur.name, at_eol, line, false));
+    }
+
+    /// INSERT `Ctrl+o` 뒤 명령 하나가 끝났으면 (기다리는 키·연산자·숫자가 없고 normal이면) 돌아간다.
+    /// 줄 끝에서 눌렀고 같은 줄이거나, 지킬 열이 커서보다 뒤이고 커서가 끝 글자면 줄 끝으로 (nvim `ins_at_eol`)
+    fn normal_once_done(&mut self, st: &mut UiState) {
+        let Some((ret, at_eol, line, armed)) = self.normal_once.clone() else { return };
+        if !armed {
+            self.normal_once = Some((ret, at_eol, line, true));
+            return;
+        }
+        let Some(mode) = self.current_mode() else { return };
+        if mode.input {
+            // 그 명령이 INSERT로 갔다 (Ctrl+o a 등)
+            self.normal_once = None;
+            return;
+        }
+        let idle = self.op.is_none() && self.count.is_none() && self.char_wait.is_none() && self.pending_keys.is_empty() && st.cmdline.is_none();
+        if mode.visual.is_some() || !idle {
+            if mode.visual.is_none() {
+                st.mode_label = Some(format!("({})", self.reg.borrow().modes.iter().find(|m| m.name == ret).map(|m| m.label.clone()).unwrap_or_default()));
+            }
+            return;
+        }
+        self.normal_once = None;
+        let t = st.input.text();
+        let p = st.input.cursor();
+        let le = crate::edit::line_end(t, p);
+        let on_last = p < le && crate::edit::next(t, p) == le;
+        let eol = ((at_eol && crate::edit::line_of(t, p) == line) || st.input.want() > crate::edit::col_of(t, p)) && on_last;
+        self.set_mode(&ret, st);
+        if eol {
+            st.input.set_cursor(le);
+        }
+    }
+
     /// 이 묶음이 지금 할 일이 없는 자동완성 동작인가 (그러면 키를 원래대로 처리한다)
     fn compl_falls(&self, i: usize, st: &UiState) -> bool {
         matches!(self.reg.borrow().maps[i].binding, Binding::Action(Action::Compl(c)) if !st.completion_applies(c))
@@ -948,6 +1001,10 @@ impl PluginHost {
         let keys = std::mem::take(&mut self.binding_keys);
         if a == Action::KeymapWindow {
             st.list = Some(self.window_help(st));
+            return vec![];
+        }
+        if a == Action::NormalOnce {
+            self.normal_once(st);
             return vec![];
         }
         // 글자 하나를 더 받는 동작 (마크): 다음 키를 기다린다. 마크로 가기는 기다리면 마크 목록. 마크는 대화 창만 되지만

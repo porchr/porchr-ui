@@ -218,6 +218,8 @@ pub enum Action {
     /// vim 편집 (묶음 D, edit.rs). 입력창에서 먹는다. 대화 창(읽기 전용 버퍼, 묶음 D-2)은 이동·고르기·복사만
     Motion(Motion),
     TextObj(TextObj),
+    /// INSERT `Ctrl+o`: normal 명령 하나를 하고 INSERT로 돌아온다 (로드맵 T-2b, 플러그인 모드가 있을 때)
+    NormalOnce,
     /// 연산자 뒤 `v` `V`: 다음 이동을 글자·줄 단위로 (로드맵 T-2b, `:h o_v`. 연산자를 기다릴 때만)
     OpForceChar,
     OpForceLine,
@@ -377,6 +379,7 @@ impl Action {
         Action::SearchWordForward,
         Action::SearchWordBackward,
         Action::SearchClear,
+        Action::NormalOnce,
         Action::OpForceChar,
         Action::OpForceLine,
         Action::SearchPartForward,
@@ -518,6 +521,7 @@ impl Action {
             Action::SearchWordForward => "search.word_forward",
             Action::SearchWordBackward => "search.word_backward",
             Action::SearchClear => "search.clear",
+            Action::NormalOnce => "edit.normal_once",
             Action::OpForceChar => "op.force_char",
             Action::OpForceLine => "op.force_line",
             Action::SearchPartForward => "search.part_forward",
@@ -670,6 +674,7 @@ impl Action {
             Action::SearchWordForward => "커서 낱말 찾기",
             Action::SearchWordBackward => "커서 낱말 뒤로 찾기",
             Action::SearchClear => "찾은 곳 칠하기 끄기",
+            Action::NormalOnce => "normal 명령 하나 하고 돌아오기 (INSERT Ctrl+o)",
             Action::OpForceChar => "글자 단위로 (연산자 뒤 v)",
             Action::OpForceLine => "줄 단위로 (연산자 뒤 V)",
             Action::SearchPartForward => "커서 낱말 찾기 (낱말 일부도)",
