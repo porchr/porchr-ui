@@ -137,8 +137,8 @@ impl Picker {
             KeyCode::Enter => return if rows > 0 { PickerOutcome::Select(self.cursor.min(rows - 1)) } else { PickerOutcome::Handled },
             KeyCode::Up => moved(-1, &mut self.cursor),
             KeyCode::Down => moved(1, &mut self.cursor),
-            KeyCode::Char('p' | 'ㅔ') if ctrl => moved(-1, &mut self.cursor),
-            KeyCode::Char('n' | 'ㅜ') if ctrl => moved(1, &mut self.cursor),
+            KeyCode::Char('p') if ctrl => moved(-1, &mut self.cursor),
+            KeyCode::Char('n') if ctrl => moved(1, &mut self.cursor),
             KeyCode::Home => self.cursor = 0,
             KeyCode::End => moved(isize::MAX / 2, &mut self.cursor),
             KeyCode::Backspace => {

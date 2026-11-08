@@ -1747,17 +1747,12 @@ fn display_keys(keys: &[String], leader: &str) -> String {
 }
 
 /// 두벌식 자판에서 한글 자모 → 같은 자리의 영문 키 (입력을 받지 않는 모드에서만 쓴다: S9).
-/// 한계: Shift가 사라지는 자리가 있다 (G와 g가 둘 다 ㅎ). 조합 중이라 늦게 오는 글자는 여기서 못 푼다
+/// 한계: Shift가 사라지는 자리가 있다 (G와 g가 둘 다 ㅎ). 조합 중이라 늦게 오는 글자는 여기서 못 푼다.
+/// Ctrl과 같이 온 자모는 모드와 상관없이 앞에서 이미 바꿨다 (`termkeys::normalize`)
 fn hangul_to_qwerty(tok: &str) -> String {
-    const TABLE: &[(char, char)] = &[
-        ('ㅂ', 'q'), ('ㅈ', 'w'), ('ㄷ', 'e'), ('ㄱ', 'r'), ('ㅅ', 't'), ('ㅛ', 'y'), ('ㅕ', 'u'), ('ㅑ', 'i'), ('ㅐ', 'o'), ('ㅔ', 'p'),
-        ('ㅁ', 'a'), ('ㄴ', 's'), ('ㅇ', 'd'), ('ㄹ', 'f'), ('ㅎ', 'g'), ('ㅗ', 'h'), ('ㅓ', 'j'), ('ㅏ', 'k'), ('ㅣ', 'l'),
-        ('ㅋ', 'z'), ('ㅌ', 'x'), ('ㅊ', 'c'), ('ㅍ', 'v'), ('ㅠ', 'b'), ('ㅜ', 'n'), ('ㅡ', 'm'),
-        ('ㅃ', 'Q'), ('ㅉ', 'W'), ('ㄸ', 'E'), ('ㄲ', 'R'), ('ㅆ', 'T'), ('ㅒ', 'O'), ('ㅖ', 'P'),
-    ];
     let mut it = tok.chars();
     match (it.next(), it.next()) {
-        (Some(c), None) => TABLE.iter().find(|(h, _)| *h == c).map(|(_, q)| q.to_string()).unwrap_or_else(|| tok.to_string()),
+        (Some(c), None) => crate::termkeys::qwerty_of(c).map(|q| q.to_string()).unwrap_or_else(|| tok.to_string()),
         _ => tok.to_string(),
     }
 }

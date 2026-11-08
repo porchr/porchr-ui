@@ -31,6 +31,7 @@ mod search_all;
 mod setup;
 mod sessions;
 mod theme;
+mod termkeys;
 mod tree;
 mod state;
 mod ui_config;
@@ -48,10 +49,7 @@ use porchr_client::mux::MuxClient;
 use porchr_client::paths::Paths;
 use porchr_proto::rpc::Notification;
 use ratatui::crossterm::cursor::SetCursorStyle;
-use ratatui::crossterm::event::{
-    self, DisableBracketedPaste, EnableBracketedPaste, Event as TermEvent, KeyEventKind, KeyboardEnhancementFlags,
-    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
-};
+use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event as TermEvent, KeyEventKind};
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::supports_keyboard_enhancement;
 use ratatui::DefaultTerminal;
@@ -192,26 +190,32 @@ async fn main() -> Result<()> {
     let mut terminal = ratatui::init();
     let mut out = std::io::stdout();
     let _ = execute!(out, EnableBracketedPaste);
-    // Shift+Enter를 구별하려면 키보드 확장(kitty 프로토콜)이 필요하다. 안 되는 터미널이면 Alt+Enter를 쓴다
-    let enhanced = matches!(supports_keyboard_enhancement(), Ok(true));
-    if enhanced {
-        let _ = execute!(out, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES));
-    }
+    // Shift+Enter, 한글 상태의 Ctrl+N을 가르려면 키보드 확장이 필요하다: kitty 프로토콜, 안 되면(tmux 안)
+    // modifyOtherKeys 1 (termkeys.rs). 둘 다 안 되는 터미널이면 Alt+Enter를 쓴다
+    let keys = termkeys::KeyMode::pick(matches!(supports_keyboard_enhancement(), Ok(true)));
+    let _ = execute!(out, keys.enable());
+    // 패닉하면 ratatui 훅(raw 모드·대체 화면)보다 먼저 끈다. modifyOtherKeys는 tmux 창에 남아서, 끄지 않으면
+    // 같은 창의 셸에 Shift+Enter가 `[27;2;13~`로 찍힌다 (검토 R1)
+    let ratatui_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = execute!(std::io::stdout(), keys.disable());
+        ratatui_hook(info);
+    }));
     let (mut keylog, keylog_err) = keylog::KeyLog::from_env();
     if let Some(e) = keylog_err {
         app.state.notify(e);
     }
     let env = |k: &str| std::env::var(k).unwrap_or_default();
     keylog.line(&format!(
-        "start enhanced={enhanced} TERM={} TERM_PROGRAM={} TMUX={}",
+        "start enhanced={} keys={} TERM={} TERM_PROGRAM={} TMUX={}",
+        keys == termkeys::KeyMode::Kitty,
+        keys.name(),
         env("TERM"),
         env("TERM_PROGRAM"),
         !env("TMUX").is_empty()
     ));
-    let result = run(&mut terminal, &mut app, notes, &mut keylog, enhanced).await;
-    if enhanced {
-        let _ = execute!(out, PopKeyboardEnhancementFlags);
-    }
+    let result = run(&mut terminal, &mut app, notes, &mut keylog, keys).await;
+    let _ = execute!(out, keys.disable());
     let _ = execute!(out, SetCursorStyle::DefaultUserShape);
     let _ = execute!(out, DisableBracketedPaste);
     ratatui::restore();
@@ -313,7 +317,7 @@ async fn run(
     app: &mut App,
     first: mpsc::Receiver<Notification>,
     keylog: &mut keylog::KeyLog,
-    enhanced: bool,
+    keys: termkeys::KeyMode,
 ) -> Result<()> {
     let (key_tx, mut key_rx) = mpsc::channel::<TermEvent>(64);
     let reader = KeyReader::spawn(key_tx);
@@ -353,7 +357,7 @@ async fn run(
                         match apply(app, effects, &mut notes).await {
                             After::Quit => return Ok(()),
                             After::Editor => {
-                                external_editor(terminal, app, &mut notes, &reader, enhanced).await?;
+                                external_editor(terminal, app, &mut notes, &reader, keys).await?;
                                 cursor = CursorShape::Default;
                             }
                             After::Continue => {}
@@ -443,7 +447,7 @@ async fn external_editor(
     app: &mut App,
     notes: &mut Option<mpsc::Receiver<Notification>>,
     reader: &KeyReader,
-    enhanced: bool,
+    keys: termkeys::KeyMode,
 ) -> Result<()> {
     let editor = editor::command();
     let path = editor::temp_path(&app.state.session_id);
@@ -453,10 +457,7 @@ async fn external_editor(
     }
     reader.pause().await;
     let mut out = std::io::stdout();
-    if enhanced {
-        let _ = execute!(out, PopKeyboardEnhancementFlags);
-    }
-    let _ = execute!(out, DisableBracketedPaste, SetCursorStyle::DefaultUserShape);
+    let _ = execute!(out, keys.disable(), DisableBracketedPaste, SetCursorStyle::DefaultUserShape);
     ratatui::restore();
     let status = match editor::shell_command(&editor, &path).kill_on_drop(true).spawn() {
         Ok(mut child) => {
@@ -482,9 +483,7 @@ async fn external_editor(
     };
     ratatui::crossterm::terminal::enable_raw_mode()?;
     execute!(out, ratatui::crossterm::terminal::EnterAlternateScreen, EnableBracketedPaste)?;
-    if enhanced {
-        let _ = execute!(out, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES));
-    }
+    let _ = execute!(out, keys.enable());
     terminal.clear()?;
     reader.resume();
     let text = std::fs::read_to_string(&path);
