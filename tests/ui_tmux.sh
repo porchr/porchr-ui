@@ -446,7 +446,7 @@ keys Space; text "sk"; wait_for "키맵 (" || fail "Space sk 키맵 목록 (다�
 text "멈추"; wait_for "Space ac  턴 멈추기" || fail "키맵 목록에 Space ac"
 keys Escape; sleep 0.2
 keys Space; text "sk"; wait_for "키맵 (" || fail "Space sk 키맵 목록 (또)"
-text "다음"; wait_for "NORMAL·VISUAL·V-LINE  *w  *다음 단어" || fail "같은 키·동작은 모드를 한 줄로 합친다"
+text "다음"; wait_for "NORMAL·VISUAL·V-LINE·V-…  *w  *다음 단어" || fail "같은 키·동작은 모드를 한 줄로 합친다 (V-BLOCK까지 넷, 칸이 모자라 줄인다)"
 keys Escape; sleep 0.2
 pass "porchr-nvim: which-key 창(Space, 묶음 이름, Esc), Ctrl+Q 꺼짐, Space sk 키맵 목록"
 text "xq"; sleep 0.2
@@ -816,6 +816,14 @@ text "!"; keys Escape; wait_for "│!xyzc" || fail "Ctrl+o 0 뒤 줄 처음에�
 text "ga"; wait_for "<!> 33, 16진 21" || fail "ga 알림"
 text "3"; keys DC; text "x"; wait_for "│xyzc" || fail "3 Del은 숫자를 지우고 x는 한 글자"
 pass "nvim 기본 동작 T-2b: R, Insert 키, INSERT Ctrl+o, ga, 숫자 Del"
+# 로드맵 T-2c: 블록 visual. 실제 터미널의 Ctrl+v가 엔진까지 닿는지 (V-BLOCK, I로 줄마다, \$A, u 한 번). 동작은 src/vim_parity.rs가 nvim과 맞댄다
+text "ggdG"; text "iabcd"; keys C-j; text "efgh"; keys C-j; text "ijkl"; keys Escape
+text "gg0l"; keys C-v; wait_for "입력 · V-BLOCK" || fail "Ctrl+v로 블록 visual (모드 이름 V-BLOCK)"
+text "jjIX"; keys Escape; wait_for "│iXjkl" || fail "블록 I: 나오면 고른 줄마다"
+has "│aXbcd" && has "│eXfgh" || fail "블록 I: 첫 줄과 가운데 줄도"
+text "u"; wait_for "│ijkl" || fail "블록 I는 u 한 번으로 되돌린다"
+text "gg"; keys C-v; text "jj\$A!"; keys Escape; wait_for "│ijkl!" || fail "블록 \$A: 줄마다 줄 끝에"
+pass "블록 visual T-2c: Ctrl+v, I, \$A, u"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 
 # --- 본문 읽기 전용 버퍼 (묶음 D-2): 글자 커서, { } 블록, yy·V·Y 복사(입력창에 P로 붙여 확인), 감긴 문단은 한 줄, 읽기 전용 ---
@@ -848,6 +856,11 @@ keys C-k; text "gg$(row "1. 프로젝트")jV"; wait_for "입력 · V-LINE" || fa
 text "jy"; wait_for "입력 · NORMAL" || fail "y 뒤 NORMAL"
 keys C-j; text "P"; wait_for "│2. 코드를 실행합니다." || fail "V j y로 두 줄"
 has "│1. 프로젝트를 만듭니다." || fail "V j y: 첫 줄도"
+clear_input
+keys C-k; text "gg$(row "1. 프로젝트")j0"; keys C-v; wait_for "입력 · V-BLOCK" || fail "대화 창에서 Ctrl+v로 블록 고르기"
+text "jly"; wait_for "입력 · NORMAL" || fail "블록 y 뒤 NORMAL"
+keys C-j; text "P"; wait_for "│2." || fail "대화 창 블록 복사: 줄마다 블록 글 (로드맵 T-2c)"
+has "│1." || fail "대화 창 블록 복사: 첫 줄도"
 clear_input
 keys C-k; text "Y"; wait_for "블록 원문을 복사했다" || fail "Y 알림"
 keys C-j; text "P"; wait_for "│# 정리" || fail "Y는 블록 원문 (Markdown 그대로)"
