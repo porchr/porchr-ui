@@ -11,7 +11,7 @@
 
 use crate::edit::{self, Motion, Operator, Register, TextObj, VisualKind};
 use crate::input::TextInput;
-use crate::wrap::{char_width, str_width};
+use crate::wrap::str_width;
 use std::time::{Duration, Instant};
 
 /// 복사한 곳을 칠해 두는 시간 (LazyVim `vim.highlight.on_yank`)
@@ -144,8 +144,9 @@ impl Body {
         let row = &self.rows[r];
         let mut w = row.deco;
         let mut last = row.start;
-        for (i, c) in self.text()[row.start..row.end].char_indices() {
-            let cw = char_width(c);
+        use unicode_segmentation::UnicodeSegmentation;
+        for (i, g) in self.text()[row.start..row.end].grapheme_indices(true) {
+            let cw = crate::wrap::cluster_width(g);
             last = row.start + i;
             if w + cw > col {
                 return last;

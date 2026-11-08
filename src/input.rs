@@ -5,7 +5,6 @@
 
 use crate::edit::{self, Motion, Operator, Register, TextObj, VisualKind};
 use crate::wrap::str_width;
-use crate::wrap::char_width;
 
 /// 화면 칸을 칠하는 까닭. 겹치면 뒤의 것이 이긴다 (visual > 지금 찾은 곳 > 찾은 곳)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, PartialOrd, Ord)]
@@ -257,12 +256,13 @@ impl TextInput {
         }
     }
 
+    /// 앞·다음 글자 모음 자리 (BS·Del·←→, 로드맵 T-2b)
     fn prev_boundary(&self) -> Option<usize> {
-        self.text[..self.cursor].char_indices().last().map(|(i, _)| i)
+        (self.cursor > 0).then(|| edit::prev(&self.text, self.cursor))
     }
 
     fn next_boundary(&self) -> Option<usize> {
-        self.text[self.cursor..].chars().next().map(|c| self.cursor + c.len_utf8())
+        (self.cursor < self.text.len()).then(|| edit::next(&self.text, self.cursor))
     }
 
     pub fn backspace(&mut self) {
@@ -331,7 +331,8 @@ impl TextInput {
         if start == 0 {
             return false;
         }
-        let col = self.text[start..self.cursor].chars().count();
+        use unicode_segmentation::UnicodeSegmentation;
+        let col = self.text[start..self.cursor].graphemes(true).count();
         let prev_end = start - 1;
         let prev_start = self.text[..prev_end].rfind('\n').map(|i| i + 1).unwrap_or(0);
         self.cursor = nth_char(&self.text, prev_start, prev_end, col);
@@ -345,7 +346,8 @@ impl TextInput {
         if end == self.text.len() {
             return false;
         }
-        let col = self.text[self.line_start()..self.cursor].chars().count();
+        use unicode_segmentation::UnicodeSegmentation;
+        let col = self.text[self.line_start()..self.cursor].graphemes(true).count();
         let next_start = end + 1;
         let next_end = self.text[next_start..].find('\n').map(|i| next_start + i).unwrap_or(self.text.len());
         self.cursor = nth_char(&self.text, next_start, next_end, col);
@@ -1294,28 +1296,29 @@ impl TextInput {
             }
         };
         let mut lines: Vec<MarkedLine> = vec![vec![]];
-        let push = |lines: &mut Vec<MarkedLine>, ch: char, mark: Mark| {
+        let push = |lines: &mut Vec<MarkedLine>, g: &str, mark: Mark| {
             let line = lines.last_mut().expect("줄이 있다");
             match line.last_mut() {
-                Some((s, m)) if *m == mark => s.push(ch),
-                _ => line.push((ch.to_string(), mark)),
+                Some((s, m)) if *m == mark => s.push_str(g),
+                _ => line.push((g.to_string(), mark)),
             }
         };
         let mut col = 0usize;
         let mut cur = (0, 0);
-        for (i, ch) in self.text.char_indices() {
-            if ch == '\n' {
+        use unicode_segmentation::UnicodeSegmentation;
+        for (i, g) in self.text.grapheme_indices(true) {
+            if g == "\n" {
                 if i == self.cursor {
                     cur = (lines.len() - 1, col);
                 }
                 if marked(i) == Mark::Visual && col < width {
-                    push(&mut lines, ' ', Mark::Visual);
+                    push(&mut lines, " ", Mark::Visual);
                 }
                 lines.push(vec![]);
                 col = 0;
                 continue;
             }
-            let cw = char_width(ch);
+            let cw = crate::wrap::cluster_width(g);
             if col + cw > width {
                 lines.push(vec![]);
                 col = 0;
@@ -1323,7 +1326,7 @@ impl TextInput {
             if i == self.cursor {
                 cur = (lines.len() - 1, col);
             }
-            push(&mut lines, ch, marked(i));
+            push(&mut lines, g, marked(i));
             col += cw;
         }
         if self.cursor == self.text.len() {
@@ -1339,7 +1342,8 @@ impl TextInput {
 }
 
 fn nth_char(text: &str, start: usize, end: usize, n: usize) -> usize {
-    text[start..end].char_indices().nth(n).map(|(i, _)| start + i).unwrap_or(end)
+    use unicode_segmentation::UnicodeSegmentation;
+    text[start..end].grapheme_indices(true).nth(n).map(|(i, _)| start + i).unwrap_or(end)
 }
 
 #[cfg(test)]

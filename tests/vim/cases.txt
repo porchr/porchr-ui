@@ -694,3 +694,37 @@ dv$	a|bc
 gd	foo\n- foo\nbar |foo
 gd	# foo\nfoo\nx |foo
 dH.	a\nb\n|c\nd\ne
+
+# 글자 모음 (로드맵 T-2b): Finder가 만든 NFD 한글(자모 둘이 한 글자), 결합 부호(é = e + ◌́), ZWJ 그림 글자, 국기, 피부색. 모음 하나가 글자 하나다
+x	|보고서
+lx	|보고서
+$x	|보고서
+x	|éb
+lx	|éb
+x	|👨‍👩‍👧b
+lx	|👨‍👩‍👧b
+x	|🇰🇷b
+rx	|éb
+~	|éb
+vy	|👨‍👩‍👧b
+dl	|보고서
+fb	|ééb
+e	|보고서 x
+w	|보고서 x
+a!<Esc>	|보고서
+i<BS><Esc>	보|고서
+A<BS><Esc>	|é
+5|	|보고서abc
+gJ	|é\nb
+yl	|👍🏽b
+x	|👍🏽b
+j	보고서|x\nabcdef
+k	ab|cdef\n보고서
+vjy	|éx\néy
+3x	|보고서ab
+X	é|b
+hx	👨‍👩‍👧|b
+diw	|보고서 x
+yiw	x éé|b
+cwz<Esc>	|보고서 x
+i<C-w><Esc>	ab 보고서|

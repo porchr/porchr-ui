@@ -9,7 +9,8 @@
 //! - 세로 이동(`j k gg G`)은 화면 열(한글은 2칸)을 지킨다. nvim 기본값(`nostartofline`)처럼 `gg`·`G`·`dd`도 열을 지킨다
 //! - 화면 줄 이동(`gj gk g0 g^ g$ gm`)은 감는 폭(`width`)으로 센다. 0이면 글 줄로 본다
 
-use crate::wrap::char_width;
+use crate::wrap::cluster_width;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 /// 글자 찾기 (`f F t T`, `;` `,`로 되풀이)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -769,12 +770,31 @@ pub fn char_at(t: &str, p: usize) -> Option<char> {
     t.get(p..)?.chars().next()
 }
 
+/// 다음 글자 자리. 글자는 글자 모음(NFD 한글 `보` = 자모 둘, `é` = e + 결합 부호, ZWJ 그림 글자)이다 (nvim과 같다, 로드맵 T-2b)
 pub fn next(t: &str, p: usize) -> usize {
-    char_at(t, p).map(|c| p + c.len_utf8()).unwrap_or(p)
+    t.get(p..).and_then(|s| s.graphemes(true).next()).map(|g| p + g.len()).unwrap_or(p)
 }
 
 pub fn prev(t: &str, p: usize) -> usize {
-    t[..p].char_indices().next_back().map(|(i, _)| i).unwrap_or(0)
+    t[..p].grapheme_indices(true).next_back().map(|(i, _)| i).unwrap_or(0)
+}
+
+/// p가 든 글자 모음의 처음 (커서가 모음 가운데에 서지 않게)
+pub fn snap(t: &str, p: usize) -> usize {
+    let mut p = p.min(t.len());
+    while !t.is_char_boundary(p) {
+        p -= 1;
+    }
+    let mut c = GraphemeCursor::new(p, t.len(), true);
+    match c.is_boundary(t, 0) {
+        Ok(false) => c.prev_boundary(t, 0).ok().flatten().unwrap_or(0),
+        _ => p,
+    }
+}
+
+/// 글자 모음들: (줄 안 위치, 폭)
+fn clusters(s: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
+    s.grapheme_indices(true).map(|(i, g)| (i, cluster_width(g)))
 }
 
 pub fn line_start(t: &str, p: usize) -> usize {
@@ -819,15 +839,14 @@ pub fn first_nonblank(t: &str, ls: usize) -> usize {
 
 /// 줄 처음부터 p까지의 화면 칸 수
 pub fn col_of(t: &str, p: usize) -> usize {
-    t[line_start(t, p)..p].chars().map(char_width).sum()
+    crate::wrap::str_width(&t[line_start(t, p)..p])
 }
 
 /// 줄 처음 ls에서 화면 열 col을 덮는 글자의 위치 (줄이 짧으면 줄 끝)
 pub fn pos_at_col(t: &str, ls: usize, col: usize) -> usize {
     let le = line_end(t, ls);
     let mut w = 0;
-    for (i, c) in t[ls..le].char_indices() {
-        let cw = char_width(c);
+    for (i, cw) in clusters(&t[ls..le]) {
         if w + cw > col {
             return ls + i;
         }
@@ -843,7 +862,7 @@ pub fn clamp_normal(t: &str, p: usize) -> usize {
     if p >= le && le > ls {
         prev(t, le)
     } else {
-        p
+        snap(t, p)
     }
 }
 
@@ -1284,8 +1303,7 @@ fn screen_rows(t: &str, ls: usize, width: usize) -> Vec<usize> {
     let le = line_end(t, ls);
     let mut rows = vec![ls];
     let mut col = 0;
-    for (i, c) in t[ls..le].char_indices() {
-        let cw = char_width(c);
+    for (i, cw) in clusters(&t[ls..le]) {
         if col + cw > width && col > 0 {
             rows.push(ls + i);
             col = 0;
@@ -1326,8 +1344,7 @@ fn screen_row(t: &str, p: usize, width: usize) -> (usize, usize, Vec<usize>, usi
 fn pos_in_row(t: &str, s: usize, e: usize, col: usize) -> usize {
     let mut w = 0;
     let mut last = s;
-    for (i, c) in t[s..e].char_indices() {
-        let cw = char_width(c);
+    for (i, cw) in clusters(&t[s..e]) {
         last = s + i;
         if w + cw > col {
             return last;
@@ -1343,7 +1360,7 @@ fn pos_in_row(t: &str, s: usize, e: usize, col: usize) -> usize {
 
 fn screen_vertical(t: &str, p: usize, down: bool, n: usize, width: usize) -> Option<usize> {
     let (s, _, _, _) = screen_row(t, p, width);
-    let col: usize = t[s..p].chars().map(char_width).sum();
+    let col = crate::wrap::str_width(&t[s..p]);
     let mut q = p;
     for _ in 0..n {
         let (s, e, rows, r) = screen_row(t, q, width);
@@ -1576,7 +1593,7 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize, w
         }
         Motion::LineMiddle => {
             let le = line_end(t, p);
-            let w: usize = t[ls..le].chars().map(char_width).sum();
+            let w = crate::wrap::str_width(&t[ls..le]);
             pos_in_row(t, ls, le, w / 2)
         }
     };
