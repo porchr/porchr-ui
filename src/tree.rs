@@ -349,14 +349,15 @@ impl Tree {
     }
 
     fn toggle_folder(&mut self, sessions: &Sessions, cwd: &str) {
-        if !self.collapsed.remove(cwd) {
-            self.collapsed.insert(cwd.to_string());
-            // 접힌 폴더 안에 있던 커서는 폴더 줄로
-            if let Some(Key::Session(id)) = &self.cursor {
-                if sessions.get(id).is_some_and(|i| i.cwd == cwd) {
-                    self.cursor = Some(Key::Folder(cwd.to_string()));
-                }
-            }
+        if self.collapsed.remove(cwd) {
+            return;
+        }
+        // 접힌 폴더 안에 있던 커서는 폴더 줄로. 커서가 따라가던 세션이 없어졌으면(지움, 범위 밖) 보이는 커서 줄로 본다 (검토 R2)
+        let rows = self.rows(sessions);
+        let inside = rows.get(self.cursor_index(&rows)).is_some_and(|r| r.cwd == cwd);
+        self.collapsed.insert(cwd.to_string());
+        if inside {
+            self.put(sessions, Key::Folder(cwd.to_string()));
         }
     }
 
@@ -563,6 +564,19 @@ mod tests {
         t.step(&s, -1);
         t.fold(&s);
         assert_eq!((cursor(&t, &s), keys(&t, &s).len()), ("[/w/a]".into(), 2), "a1에서 za");
+    }
+
+    /// 검토 R2: 커서가 따라가던 세션이 없어진 뒤(지움, 범위 밖으로) 보이는 커서 줄에서 za
+    #[test]
+    fn za_folds_from_the_shown_cursor_row_when_the_cursor_key_is_gone() {
+        let mut s = sessions();
+        let mut t = Tree::default();
+        t.reveal(&s, "a2");
+        t.removed(&s, "a2");
+        s.list.retain(|i| i.session_id != "a2");
+        assert_eq!(cursor(&t, &s), "a1");
+        t.fold(&s);
+        assert_eq!((cursor(&t, &s), keys(&t, &s)), ("[/w/a]".into(), vec!["[/w/a]".into(), "[/w/b]".into(), "b2".into(), "b1".into()]));
     }
 
     #[test]

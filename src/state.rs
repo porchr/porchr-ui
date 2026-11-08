@@ -740,8 +740,10 @@ impl UiState {
     /// 트리·고르기 창의 도는 세션 (답을 기다리는 세션은 `?n`이라 돌지 않는다)
     pub fn spinning(&self) -> bool {
         let agent = self.agentline.is_none() && self.transcript.pending.is_empty() && self.in_turn();
-        let listed = (self.tree_visible() || self.picker.is_some())
-            && self.sessions.list.iter().any(|i| i.waiting() == 0 && matches!(i.state, porchr_proto::SessionState::Running | porchr_proto::SessionState::AwaitingPermission));
+        let busy = |i: &porchr_proto::SessionInfo| i.waiting() == 0 && matches!(i.state, porchr_proto::SessionState::Running | porchr_proto::SessionState::AwaitingPermission);
+        // 트리는 보이는 세션 줄만 (범위 밖·접힌 폴더의 세션은 그리지 않는다, 검토 R4). 고르기 창은 모든 세션
+        let listed = (self.picker.is_some() && self.sessions.list.iter().any(busy))
+            || (self.tree_visible() && self.tree.rows(&self.sessions).iter().filter_map(|r| r.session).any(busy));
         agent || listed
     }
 

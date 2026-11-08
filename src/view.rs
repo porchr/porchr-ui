@@ -3171,6 +3171,19 @@ mod tests {
         assert!(s.picker.is_none(), "고르면 닫힌다");
     }
 
+    /// 검토 R4: 트리에 보이지 않는 세션(범위 밖)이 돌아도 도는 아이콘 때문에 다시 그리지 않는다
+    #[test]
+    fn tree_spinner_follows_the_scope() {
+        use crate::keymap::Action;
+        let mut s = state_with("multiturn", false);
+        with_sessions(&mut s);
+        s.tree.root = Some("/elsewhere".into());
+        s.handle(Action::TreeToggle);
+        assert!(!s.spinning(), "도는 cccccccc-3은 범위 밖이라 트리에 없다");
+        s.handle(Action::TreeScope);
+        assert!(s.spinning(), "모든 세션이면 보인다");
+    }
+
     #[test]
     fn session_tree_title_shows_the_scope() {
         use crate::keymap::Action;
