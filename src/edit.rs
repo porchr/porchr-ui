@@ -542,6 +542,13 @@ pub enum Cmd {
     Redo,
     /// visual에서 `o` `O`: 고른 범위의 다른 끝으로
     VisualSwap,
+    /// visual에서 `O`: 블록이면 같은 줄의 다른 모서리로, 아니면 `o`와 같다 (로드맵 T-2c)
+    VisualSwapCorner,
+    /// `zp` `zP`: 블록 레지스터를 줄마다 뒤 공백 없이 붙인다. 다른 레지스터는 `p` `P`와 같다
+    PasteAfterInner,
+    PasteBeforeInner,
+    /// visual `zy`: 블록이면 줄마다 뒤 공백을 빼고 복사한다. 아니면 `y`와 같다
+    YankTrim,
     /// `gv`: 지난 고르기를 다시
     VisualReselect,
     /// `Ctrl+d` `Ctrl+u`: 반 화면 아래·위 (보이는 곳과 커서를 같이)
@@ -611,6 +618,10 @@ impl Cmd {
         Cmd::Undo,
         Cmd::Redo,
         Cmd::VisualSwap,
+        Cmd::VisualSwapCorner,
+        Cmd::PasteAfterInner,
+        Cmd::PasteBeforeInner,
+        Cmd::YankTrim,
         Cmd::VisualReselect,
         Cmd::HalfPageDown,
         Cmd::HalfPageUp,
@@ -690,6 +701,10 @@ impl Cmd {
             Cmd::Undo => "edit.undo",
             Cmd::Redo => "edit.redo",
             Cmd::VisualSwap => "visual.swap",
+            Cmd::VisualSwapCorner => "visual.swap_corner",
+            Cmd::PasteAfterInner => "edit.paste_after_inner",
+            Cmd::PasteBeforeInner => "edit.paste_before_inner",
+            Cmd::YankTrim => "edit.yank_trim",
             Cmd::VisualReselect => "visual.reselect",
             Cmd::HalfPageDown => "scroll.half_down",
             Cmd::HalfPageUp => "scroll.half_up",
@@ -749,6 +764,10 @@ impl Cmd {
             Cmd::Undo => "실행 취소",
             Cmd::Redo => "다시 하기",
             Cmd::VisualSwap => "고른 범위의 다른 끝으로",
+            Cmd::VisualSwapCorner => "블록의 옆 모서리로",
+            Cmd::PasteAfterInner => "뒤에 붙이기 (블록 뒤 공백 없이)",
+            Cmd::PasteBeforeInner => "앞에 붙이기 (블록 뒤 공백 없이)",
+            Cmd::YankTrim => "복사 (블록 뒤 공백 없이)",
             Cmd::VisualReselect => "지난 고르기 다시",
             Cmd::HalfPageDown => "반 화면 아래",
             Cmd::HalfPageUp => "반 화면 위",
@@ -776,25 +795,37 @@ impl Cmd {
     }
 }
 
-/// visual 고르기의 종류 (`v`, `V`)
+/// visual 고르기의 종류 (`v`, `V`, `Ctrl+v`)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VisualKind {
     Char,
     Line,
+    /// 블록 (로드맵 T-2c, block.rs)
+    Block,
 }
 
-/// 레지스터 (vim의 이름 없는 레지스터). 줄 단위면 글이 '\n'으로 끝난다 (nvim이 클립보드에 넣는 모양과 같다)
+/// 레지스터 (vim의 이름 없는 레지스터). 줄 단위면 글이 '\n'으로 끝난다 (nvim이 클립보드에 넣는 모양과 같다).
+/// 블록이면 줄들을 '\n'으로 잇고 폭을 같이 둔다 (nvim `getregtype()`의 Ctrl+v 뒤 숫자)
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Register {
     pub text: String,
     pub linewise: bool,
+    pub block: Option<usize>,
 }
 
 impl Register {
     /// 시스템 클립보드에서 읽은 글: '\n'으로 끝나면 줄 단위 (nvim 클립보드 제공자와 같다)
     pub fn from_clipboard(text: String) -> Register {
         let linewise = text.ends_with('\n');
-        Register { text, linewise }
+        Register { text, linewise, block: None }
+    }
+
+    pub fn chars(text: String) -> Register {
+        Register { text, linewise: false, block: None }
+    }
+
+    pub fn lines(text: String) -> Register {
+        Register { text, linewise: true, block: None }
     }
 }
 
@@ -872,15 +903,26 @@ pub fn first_nonblank(t: &str, ls: usize) -> usize {
 }
 
 /// 줄 처음부터 p까지의 화면 칸 수
+/// 화면 열 vcol에서 시작하는 글자의 폭: 탭은 다음 tabstop까지, 그 밖은 글자 모음의 폭 (nvim win_charsize)
+pub fn width_at(vcol: usize, g: &str) -> usize {
+    if g == "\t" {
+        TABSTOP - vcol % TABSTOP
+    } else {
+        cluster_width(g)
+    }
+}
+
+/// 줄 안 화면 열. 탭은 다음 tabstop까지 (nvim virtcol, 로드맵 T-2c: `j` `k`가 탭 줄에서 nvim과 같은 글자로 간다)
 pub fn col_of(t: &str, p: usize) -> usize {
-    crate::wrap::str_width(&t[line_start(t, p)..p])
+    t[line_start(t, p)..p].graphemes(true).fold(0, |w, g| w + width_at(w, g))
 }
 
 /// 줄 처음 ls에서 화면 열 col을 덮는 글자의 위치 (줄이 짧으면 줄 끝)
 pub fn pos_at_col(t: &str, ls: usize, col: usize) -> usize {
     let le = line_end(t, ls);
     let mut w = 0;
-    for (i, cw) in clusters(&t[ls..le]) {
+    for (i, g) in t[ls..le].grapheme_indices(true) {
+        let cw = width_at(w, g);
         if w + cw > col {
             return ls + i;
         }

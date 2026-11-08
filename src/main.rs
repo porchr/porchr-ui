@@ -4,6 +4,7 @@
 
 mod app;
 mod ask;
+mod block;
 mod board;
 mod board_state;
 mod body;

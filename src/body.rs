@@ -6,6 +6,8 @@
 //! - 커서·고르기·복사는 입력창과 같은 엔진(input.rs `TextInput`, edit.rs)을 쓴다. 글은 고치지 않는다
 //! - `j` `k`는 화면 줄 단위다 (LazyVim이 j/k를 gj/gk로 묶는 것과 같다). 숫자 없는 `gg` `G`도 맨 위·맨 아래 화면 줄.
 //!   다른 이동(`w b e 0 ^ $`, 숫자 붙은 `gg` `G`)과 연산자 범위(`yj` `yy`)는 글 줄 단위 (edit.rs 그대로, nvim과 같다)
+//! - 블록 visual(`Ctrl+v`, 로드맵 T-2c)은 화면 줄 × 화면 열(장식 포함)의 네모다: 감긴 문단도 보이는 대로 줄마다 자른다.
+//!   `y`는 줄마다 네모에 걸친 글자를 '\n'으로 이어 블록 레지스터로, `zy`는 줄마다 뒤 공백을 뺀다, `$`면 줄마다 끝까지
 //! - 커서는 (블록, 블록 안 위치)로 기억해서, 글이 흘러 들어오거나 블록을 접거나 폭이 바뀌어도 같은 글자에 있다.
 //!   처음에는 맨 아래 줄에 있고, 커서가 맨 아래 화면 줄이면 새 글을 따라간다 (고르는 중이 아닐 때. 대화 창 밖에서도)
 
@@ -353,6 +355,92 @@ impl Body {
         self.buf.visual_range()
     }
 
+    // ---- 블록 visual (로드맵 T-2c): 화면 줄 × 화면 열 ----
+
+    /// 블록의 네모: 화면 줄 `r0..=r1`, 화면 열 `left..=right`(장식 포함), `$`로 줄마다 끝까지인가
+    pub fn block_rect(&self) -> Option<(usize, usize, usize, usize, bool)> {
+        let (a, k) = self.buf.visual_anchor()?;
+        if k != VisualKind::Block || self.rows.is_empty() {
+            return None;
+        }
+        let span = |p: usize| {
+            let s = self.col_of(p);
+            let w = edit::char_at(self.text(), p).filter(|c| *c != '\n').map(|_| crate::wrap::cluster_width(&self.text()[p..edit::next(self.text(), p)])).unwrap_or(1);
+            (s, s + w.max(1) - 1)
+        };
+        let c = self.cursor();
+        let ((sa, ea), (sc, ec)) = (span(a), span(c));
+        let (ra, rc) = (self.row_of(a), self.row_of(c));
+        Some((ra.min(rc), ra.max(rc), sa.min(sc), ea.max(ec), self.want == Some(usize::MAX)))
+    }
+
+    /// 화면 줄 r에서 블록에 걸친 글 `[s, e)`
+    pub fn block_span(&self, r: usize) -> Option<(usize, usize)> {
+        let (r0, r1, left, right, max) = self.block_rect()?;
+        if r < r0 || r > r1 {
+            return None;
+        }
+        let row = self.rows.get(r)?;
+        let mut w = row.deco;
+        let mut span: Option<(usize, usize)> = None;
+        use unicode_segmentation::UnicodeSegmentation;
+        for (i, g) in self.text()[row.start..row.end].grapheme_indices(true) {
+            let cw = crate::wrap::cluster_width(g);
+            if w + cw.max(1) > left && (max || w <= right) {
+                let (s, e) = (row.start + i, row.start + i + g.len());
+                span = Some((span.map(|x| x.0).unwrap_or(s), e));
+            }
+            w += cw;
+        }
+        span
+    }
+
+    /// 블록 글과 레지스터 폭: 줄마다 블록에 걸친 글 (`trim`이면 뒤 공백을 뺀다)
+    fn block_text(&self, trim: bool) -> Option<(String, usize)> {
+        let (r0, r1, left, right, max) = self.block_rect()?;
+        let lines: Vec<&str> = (r0..=r1)
+            .map(|r| {
+                let t = self.block_span(r).map(|(s, e)| &self.text()[s..e]).unwrap_or("");
+                if trim {
+                    t.trim_end_matches([' ', '\t'])
+                } else {
+                    t
+                }
+            })
+            .collect();
+        let width = if max {
+            (r0..=r1).map(|r| self.rows[r].deco + str_width(&self.text()[self.rows[r].start..self.rows[r].end])).max().unwrap_or(0).saturating_sub(left).max(1)
+        } else {
+            right - left + 1
+        };
+        Some((lines.join("\n"), width))
+    }
+
+    /// 고른 글 (블록이면 줄마다 블록 글. 찾기·보드가 쓴다)
+    pub fn visual_text(&self) -> Option<String> {
+        if let Some((t, _)) = self.block_text(false) {
+            return Some(t);
+        }
+        let (a, b, _) = self.visual_range()?;
+        Some(self.text()[a..b.min(self.text().len())].to_string())
+    }
+
+    /// 블록 visual `O`: 같은 화면 줄의 다른 모서리로 (nvim v_swap_corners를 화면 줄로)
+    pub fn visual_swap_corner(&mut self) {
+        let Some((_, _, left, right, _)) = self.block_rect() else { return self.visual_swap() };
+        let Some((a, _)) = self.buf.visual_anchor() else { return };
+        let (ra, rc) = (self.row_of(a), self.row_of(self.cursor()));
+        let old = self.cursor();
+        let (mut anchor, mut cur, mut want) = (self.pos_in_row(ra, left), self.pos_in_row(rc, right), right);
+        if cur == old {
+            anchor = self.pos_in_row(ra, right);
+            cur = self.pos_in_row(rc, left);
+            want = left;
+        }
+        self.buf.reset_view(self.text().to_string(), cur, Some((anchor, VisualKind::Block)));
+        self.want = Some(want);
+    }
+
     // ---- 복사 (y) ----
 
     fn flash_on(&mut self, s: usize, e: usize) {
@@ -389,8 +477,24 @@ impl Body {
         self.buf.op_lines(Operator::Yank, count).0
     }
 
+    /// visual에서 `y`(`trim`이면 `zy`). 고르기는 끝나고 커서는 고른 범위 처음으로 (블록이면 왼쪽 위 모서리)
+    pub fn yank_visual_trim(&mut self, trim: bool) -> Option<Register> {
+        if let Some((text, width)) = self.block_text(trim) {
+            let (r0, _, left, _, _) = self.block_rect()?;
+            let p = self.pos_in_row(r0, left);
+            self.buf.visual_stop();
+            self.buf.set_cursor(p);
+            self.want = None;
+            return Some(Register { text, linewise: false, block: Some(width) });
+        }
+        self.yank_visual()
+    }
+
     /// visual에서 `y`. 고르기는 끝나고 커서는 고른 범위 처음으로
     pub fn yank_visual(&mut self) -> Option<Register> {
+        if self.block_rect().is_some() {
+            return self.yank_visual_trim(false);
+        }
         if let Some((s, e, _)) = self.buf.visual_range() {
             self.flash_on(s, e);
         }
@@ -504,6 +608,29 @@ mod tests {
         assert_eq!(body.row_of(body.cursor()), 4, "처음에는 맨 아래 줄");
         body.buf.set_cursor(0);
         body
+    }
+
+    #[test]
+    fn block_is_a_screen_rectangle_over_wrapped_rows() {
+        // "hello wide world"는 두 화면 줄로 감겨 있다 (장식 4칸). 블록은 보이는 대로 화면 줄마다 자른다
+        let mut b = sample();
+        b.buf.set_cursor(2);
+        b.visual_start(VisualKind::Block);
+        b.motion(Motion::Down, None);
+        b.motion(Motion::Down, None);
+        assert_eq!(b.block_rect(), Some((0, 2, 6, 7, false)), "열은 장식을 넣은 화면 열 ('째'가 6~7칸)");
+        let spans: Vec<Option<&str>> = (0..3).map(|r| b.block_span(r).map(|(s, e)| &b.text()[s..e])).collect();
+        assert_eq!(spans, vec![Some("ll"), Some("rl"), Some("째")], "넓은 글자는 걸치면 든다");
+        assert_eq!(b.visual_text().as_deref(), Some("ll\nrl\n째"));
+        let r = b.yank_visual().unwrap();
+        assert_eq!((r.text.as_str(), r.block), ("ll\nrl\n째", Some(2)));
+        assert_eq!((b.visual(), b.cursor()), (None, 2), "고르기는 끝나고 커서는 왼쪽 위로");
+        // `$`: 줄마다 끝까지, zy는 뒤 공백 없이
+        b.visual_start(VisualKind::Block);
+        b.motion(Motion::Down, None);
+        b.motion(Motion::LineEnd, None);
+        assert!(b.block_rect().is_some_and(|r| r.4));
+        assert_eq!(b.yank_visual_trim(true).map(|r| r.text), Some("llo wide\nrld".into()));
     }
 
     #[test]

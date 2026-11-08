@@ -1,6 +1,6 @@
 //! nvim 맞대기 시험 (로드맵 T-2, `roadmap-review.md` 6-3 T4). `tests/vim/cases.txt`의 글·커서·키를 porchr-nvim 키맵으로
 //! 입력창에 넣고, 같은 것을 nvim에 넣은 결과(`tests/vim/nvim.jsonl`, `tests/vim_expect.sh`가 만든다)와 맞댄다:
-//! 글, 커서(줄·바이트 열), 모드, 이름 없는 레지스터(글과 줄 단위인가).
+//! 글, 커서(줄·바이트 열), 모드, 이름 없는 레지스터(글과 줄 단위인가, 블록이면 그 폭).
 //!
 //! - cases.txt 한 줄: `키<Tab>글`. 글의 첫 `|`가 커서, `\n`은 줄바꿈, `\t`는 탭, `\|` `\\`는 그 글자 그대로. `#`로 시작하면 주석
 //! - 키가 INSERT에서 끝나면 nvim이 Esc로 끝낸다. 여기서도 끝에 Esc를 누른다
@@ -123,6 +123,22 @@ struct Outcome {
     mode: String,
     reg: String,
     linewise: bool,
+    /// 블록 레지스터의 폭 (nvim getregtype()의 Ctrl+v 뒤 숫자)
+    block: Option<usize>,
+}
+
+/// nvim getregtype(): "v", "V", 블록이면 Ctrl+v와 폭
+fn regtype(e: &serde_json::Value) -> (bool, Option<usize>) {
+    let t = e["regtype"].as_str().unwrap_or("v");
+    (t == "V", t.strip_prefix('\u{16}').map(|w| w.parse().expect("블록 폭")))
+}
+
+fn kind(o: &Outcome) -> String {
+    match (o.linewise, o.block) {
+        (true, _) => "V".into(),
+        (_, Some(w)) => format!("^V{w}"),
+        _ => String::new(),
+    }
 }
 
 fn mark(text: &str, line: usize, col: usize) -> String {
@@ -194,9 +210,10 @@ fn run_in(keys: &str, raw: &str, top: Option<usize>) -> (Outcome, usize) {
         Some("INSERT") => "i",
         Some("VISUAL") => "v",
         Some("V-LINE") => "V",
+        Some("V-BLOCK") => "\u{16}",
         other => panic!("모르는 모드 {other:?}"),
     };
-    (Outcome { text: mark(&t, line, col), mode: mode.into(), reg: st.register.text.clone(), linewise: st.register.linewise }, st.input_top + 1)
+    (Outcome { text: mark(&t, line, col), mode: mode.into(), reg: st.register.text.clone(), linewise: st.register.linewise, block: st.register.block }, st.input_top + 1)
 }
 
 #[test]
@@ -214,16 +231,18 @@ fn matches_nvim() {
     for ((keys, raw), e) in cases.iter().zip(&expect) {
         assert_eq!((e["keys"].as_str(), e["text"].as_str()), (Some(*keys), Some(*raw)), "nvim.jsonl이 낡았다: tests/vim_expect.sh");
         let out = e["out"].as_str().unwrap();
+        let (linewise, block) = regtype(e);
         let want = Outcome {
             text: mark(out, e["line"].as_u64().unwrap() as usize, e["col"].as_u64().unwrap() as usize),
             mode: e["mode"].as_str().unwrap().to_string(),
             reg: e["reg"].as_str().unwrap().to_string(),
-            linewise: e["regtype"].as_str() == Some("V"),
+            linewise,
+            block,
         };
         let got = std::panic::catch_unwind(|| run(keys, raw));
         match got {
             Ok(got) if got == want => {}
-            Ok(got) => fails.push(format!("{keys:<14} {raw:<24}  nvim {} {} {:?}{}  porchr {} {} {:?}{}", want.text, want.mode, want.reg, if want.linewise { "V" } else { "" }, got.text, got.mode, got.reg, if got.linewise { "V" } else { "" })),
+            Ok(got) => fails.push(format!("{keys:<14} {raw:<24}  nvim {} {} {:?}{}  porchr {} {} {:?}{}", want.text, want.mode.replace('\u{16}', "^V"), want.reg, kind(&want), got.text, got.mode.replace('\u{16}', "^V"), got.reg, kind(&got))),
             Err(_) => fails.push(format!("{keys:<14} {raw:<24}  패닉")),
         }
     }
@@ -245,11 +264,13 @@ fn matches_nvim_screen() {
         assert_eq!((e["keys"].as_str(), e["text"].as_str()), (Some(keys), Some(raw)), "screen.jsonl이 낡았다: tests/vim_expect.sh");
         let out = e["out"].as_str().unwrap();
         let total = out.lines().count().max(1);
+        let (linewise, block) = regtype(e);
         let want = Outcome {
             text: mark(out, e["line"].as_u64().unwrap() as usize, e["col"].as_u64().unwrap() as usize),
             mode: e["mode"].as_str().unwrap().to_string(),
             reg: e["reg"].as_str().unwrap().to_string(),
-            linewise: e["regtype"].as_str() == Some("V"),
+            linewise,
+            block,
         };
         let want_top = (e["top"].as_u64().unwrap() as usize).min(total.saturating_sub(ROWS) + 1);
         let short = |o: &Outcome| o.text.split('|').next().map(|b| b.matches('⏎').count() + 1).unwrap_or(0);

@@ -1272,7 +1272,9 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     }
     let peek = if focused { None } else { s.peek };
     // 고른 범위(뒤집기)와 방금 복사한 곳(잠깐 노랑)
-    let visual = if focused { s.body.visual_range().map(|(a, b, line)| (a, if line { b + 1 } else { b })) } else { None };
+    // 블록 visual은 화면 줄마다 네모 (로드맵 T-2c)
+    let block = focused && s.body.block_rect().is_some();
+    let visual = if focused && !block { s.body.visual_range().map(|(a, b, line)| (a, if line { b + 1 } else { b })) } else { None };
     let flash = s.body.flash.filter(|(_, _, t)| t.elapsed() < FLASH).map(|(a, b, _)| (a, b));
     let flash_style = hl(Hl::Yank);
     // 찾은 곳 (보이는 곳만 찾는다). 커서가 처음에 있는 것은 CurSearch
@@ -1301,7 +1303,8 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
                     line = paint(line, cols, style);
                 }
             }
-            for (range, style) in [(flash, flash_style), (visual, hl(Hl::Visual))] {
+            let blocked = if block { s.body.block_span(ri) } else { None };
+            for (range, style) in [(flash, flash_style), (visual, hl(Hl::Visual)), (blocked, hl(Hl::Visual))] {
                 if let Some(cols) = range.and_then(|(a, b)| s.body.cols(ri, a, b)) {
                     line = paint(line, cols, style);
                 }

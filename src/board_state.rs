@@ -223,7 +223,7 @@ impl UiState {
             .body
             .visual_range()
             .filter(|_| self.body_cursor())
-            .map(|(a, b, _)| (one_line(&self.body.text()[a..b], SELECTION_TEXT_MAX), self.body.item_of(a)));
+            .and_then(|(a, _, _)| Some((one_line(&self.body.visual_text()?, SELECTION_TEXT_MAX), self.body.item_of(a))));
         let (text, item) = match picked {
             Some(p) => p,
             None => {

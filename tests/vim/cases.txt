@@ -1013,3 +1013,432 @@ Rab<Esc>.	|xyzwvu
 2Rab<Esc>	|xy
 Ra<C-o>hb<Esc>	x|yzw
 i가<C-o>v<Esc>나<Esc>	|x
+
+# visual: 커서가 줄 끝 너머 한 칸에 선다 (nvim coladvance one_more·PAST_LINE, 로드맵 T-2c). 나가면 끝 글자로
+v$	ab|cd\nef
+vl	abc|d\nef
+vll	abc|d\nef
+vlld	abc|d\nef
+vw	ab |cd\nef
+vw	ab |cd
+vww	ab |cd
+ve	ab |cd
+v9|	ab|cd\nef
+vG	abcd|\nef
+vjG	abcd|\nef
+vgg	ab\nabc|d
+v<Right>	abc|d
+v<End>	ab|cd
+v<Down>	ab|cd\ne
+vj	ab|cd\ne
+vjl	ab|cd\ne\nfgh
+vjlj	ab|cd\ne\nfgh
+vjk	ab|cd\ne
+vk	abc\nabcd|ef
+vjo	ab|cd\ne
+vjod	ab|cd\ne
+v}	ab|cd\ne
+vjv	ab|cd\ne
+vj<Esc>	ab|cd\ne
+vjd	ab|cd\ne\nf
+vjy	ab|cd\ne\nf
+vjx	ab|cd\ne\nf
+vjcX<Esc>	ab|cd\ne\nf
+Vj	ab|cd\ne
+Vjd	ab|cd\ne\nf
+v$j	ab|cd\nefgh\ni
+v$jd	ab|cd\nefgh\ni
+v$jj	ab|cd\nefgh\ni
+vj$	ab|cd\nefgh
+vjj	ab|cd\ne\nfghij
+vj~	ab|cd\ne\nf
+vjJ	ab|cd\ne\nf
+vjr-	ab|cd\ne\nf
+vjp	ab|cd\ne\nf
+vjgv	ab|cd\ne
+vj<Esc>gv	ab|cd\ne\nf
+vjyP	ab|cd\ne\nf
+vj.	ab|cd\ne\nf
+vjd.	ab|cd\ne\nf\ngh\nij
+
+# 탭은 다음 tabstop까지 센다 (nvim virtcol): j k |가 탭 줄에서 같은 글자로 (로드맵 T-2c)
+jx	a|bc\n\tde
+jjx	abcdefghij|k\n\tde\nabcdefghijkl
+kx	\tab\nabcdefgh|ij
+9|x	|\tdef
+j$k	|a\n\tb
+
+# 블록 visual (Ctrl+v, 로드맵 T-2c). nvim ops.c의 블록 연산과 맞댄다: 고르기·모양, d c y r ~ u U > < J Ctrl+a, I A와 줄마다 넣기, $, o O,
+# 블록 레지스터와 붙이기 (p P gp zp), zy, . 되풀이, gv, 넓은 글자·탭
+<C-v>jd	a|bcd\nefgh\nijkl
+<C-v>jly	a|bcd\nefgh\nijkl
+<C-v>jj$y	a|bcd\nef\nijkl
+<C-v>jj$d	a|bcd\nef\nijkl
+<C-v>jjd	ab|cd\ne\nijkl
+<C-v>jjIX<Esc>	ab|cd\ne\nijkl
+<C-v>jjAX<Esc>	ab|cd\ne\nijkl
+<C-v>jj$AX<Esc>	ab|cd\ne\nijkl
+<C-v>jjcX<Esc>	ab|cd\ne\nijkl
+<C-v>jjlrX	ab|cd\ne\nijkl
+<C-v>jjO	ab|cd\nefgh\nijkl
+<C-v>jlO	ab|cd\nefgh\nijkl
+<C-v>jlOO	ab|cd\nefgh\nijkl
+<C-v>jlo	ab|cd\nefgh\nijkl
+<C-v>jy$p	ab|cd\nefgh\nijkl
+<C-v>jyP	ab|cd\nefgh\nijkl
+<C-v>jlyjjp	ab|cd\nefgh\nijkl
+<C-v>jlyGp	ab|cd\nefgh
+<C-v>jD	ab|cd\nefgh\nijkl
+<C-v>jX	ab|cd\nefgh\nijkl
+<C-v>jY	ab|cd\nefgh\nijkl
+<C-v>jC	ab|cd\nefgh\nijkl
+<C-v>jS	ab|cd\nefgh\nijkl
+<C-v>jR	ab|cd\nefgh\nijkl
+<C-v>js	ab|cd\nefgh\nijkl
+<C-v>j$y	ab|cd\ne
+<C-v>j$d	ab|cd\ne
+<C-v>IX<Esc>	a|bc
+<C-v>AX<Esc>	a|bc
+<C-v>lAX<Esc>	a|bc
+<C-v>jcX<C-j>Y<Esc>	a|bc\ndef
+<C-v>jIX<C-j>Y<Esc>	a|bc\ndef
+<C-v>jd	가|나다\nabcdef
+<C-v>jd	ab|cdef\n가나다
+<C-v>jy	ab|cdef\n가나다
+<C-v>jlly	ab|cdef\n가나다
+<C-v>jIX<Esc>	ab|cdef\n가나다
+<C-v>jAX<Esc>	ab|cdef\n가나다
+<C-v>jrX	ab|cdef\n가나다
+<C-v>jlrX	ab|cdef\n가나다
+<C-v>jr가	ab|cdef\n가나다
+<C-v>jlr가	ab|cdef\n가나다
+<C-v>jcX<Esc>	ab|cdef\n가나다
+<C-v>j>	ab|cdef\n가나다
+<C-v>j>	ab  |cd\nef\ngh
+<C-v>j>	ab|  cd\nefgh
+<C-v>j2>	a|bcd\nefgh
+<C-v>j<lt>	a|b    cd\nef    gh
+<C-v>j<lt>	ab |   cd\nef    gh
+<C-v>j3<lt>	ab |   cd\nef    gh
+<C-v>j<lt>	a|bcd\nefgh
+<C-v>j~	a|bcd\nefgh
+<C-v>jlU	a|bcd\nefgh
+<C-v>jJ	a|bcd\nefgh\nijk
+<C-v>jgJ	a|bcd\nefgh\nijk
+<C-v>j<C-a>	1|23 4\n5678
+<C-v>jl<C-a>	1|23 4\n5678
+<C-v>jlg<C-a>	1|23 4\n5678
+<C-v><lt>	a|bcd
+<C-v><lt>	ab|cd
+<C-v><lt>	abc|d
+<C-v><lt>	|abcd
+<C-v>j<lt>	ab|cd\nefgh
+<C-v>jl<lt>	ab|cd\nefgh
+<C-v><lt>	ab   |  cd
+<C-v><lt>	ab |   cd
+<C-v><lt>	ab  |  cd
+<C-v><lt>	ab|    cd
+<C-v>>	ab|    cd
+<C-v>>	ab  |  cd
+<C-v>l>	ab  | cd
+<C-v>j<lt>	ab|  cd\nefghij
+<C-v>j<lt>	efghij\nab|  cd
+<C-v>k<lt>	efghij\nab|  cd
+<C-v>k>	efghij\nab|  cd
+<C-v>k>	ef  ghij\nab|  cd
+<C-v>jd	ab|cd\ne
+<C-v>jd	ab|cd\nef
+<C-v>jy	ab|cd\nef
+<C-v>j	ab|cd\ne
+<C-v>jjd	ab|cd\n\nijkl
+<C-v>jjy	ab|cd\n\nijkl
+<C-v>jy	ab|cd\n
+<C-v>jd	|abcd\n\nx
+<C-v>jy	|abcd\n\nx
+<C-v>j$d	|abcd\n\nx
+<C-v>kd	ab\ncd|ef
+<C-v>k$y	ab\ncd|ef
+<C-v>k$hy	ab\ncd|ef
+<C-v>l	abc|d
+<C-v>$	ab|cd
+<C-v>jl	ab|cd\ne
+<C-v>jh	ab|cd\ne
+<C-v>j$	ab|cd\ne
+<C-v>jo	ab|cd\ne
+<C-v>	ab|cd\nef
+<C-v>j	ab|cd\nefgh
+<C-v>jv	ab|cd\nefgh
+<C-v>jV	ab|cd\nefgh
+v<C-v>	ab|cd\nefgh
+vj<C-v>	ab|cd\nefgh
+Vj<C-v>	ab|cd\nefgh
+<C-v><C-v>	ab|cd\nefgh
+<C-v>j<Esc>	ab|cd\nefgh
+<C-v>jlyu	ab|cd\nefgh
+<C-v>jldu	ab|cd\nefgh
+<C-v>jld<C-r>	ab|cd\nefgh
+<C-v>jlcXY<Esc>u	ab|cd\nefgh\nijkl
+<C-v>jIX<Esc>u	ab|cd\nefgh\nijkl
+<C-v>jAX<Esc>u	ab|cd\nefgh
+<C-v>jld.	ab|cdef\nefghij\nklmnop
+<C-v>jldj.	ab|cdef\nefghij\nklmnop\nqrstuv
+<C-v>jlcX<Esc>j.	ab|cdef\nefghij\nklmnop\nqrstuv
+<C-v>jIX<Esc>jj.	ab|cd\nefgh\nijkl\nmnop
+<C-v>jAX<Esc>jj.	ab|cd\nefgh\nijkl\nmnop
+<C-v>j$AX<Esc>jj.	ab|cd\nef\nijkl\nm
+<C-v>jrXjj.	ab|cd\nefgh\nijkl\nmnop
+<C-v>j~jj.	ab|cd\nefgh\nijkl\nmnop
+<C-v>j>jj.	ab|cd\nefgh\nijkl\nmnop
+<C-v>j$djj.	ab|cd\nefgh\nijkl\nmnop
+<C-v>jDjj.	ab|cd\nefgh\nijkl\nmnop
+<C-v>jly<Esc>gv	ab|cd\nefgh
+<C-v>j$y<Esc>gvd	ab|cd\nefgh
+<C-v>jlygvd	ab|cd\nefgh
+<C-v>jl<Esc>gvd	ab|cd\nefgh
+<C-v>jloy	ab|cd\nefgh
+<C-v>jlOy	ab|cd\nefgh
+<C-v>jlOd	ab|cd\nefgh
+<C-v>jlOlj	ab|cd\nefgh\nijkl
+<C-v>jhO	ab|cd\nefgh
+<C-v>j$O	ab|cd\nefgh
+<C-v>jlzy	a|b  d\ne   f
+<C-v>jly	a|b  d\ne   f
+<C-v>jllzy	a|b  d\ne   f
+<C-v>jlyP	a|b  d\ne   f
+<C-v>jlzyP	a|b  d\ne   f
+<C-v>jlyzP	a|b  d\ne   f
+<C-v>jlyzp	a|b  d\ne   f
+<C-v>jy$zp	ab|cd\nefgh
+<C-v>jly3p	ab|cd\nefgh
+<C-v>jly2P	ab|cd\nefgh
+<C-v>jlygp	ab|cd\nefgh
+<C-v>jlygP	ab|cd\nefgh
+<C-v>jlyjgp	ab|cd\nefgh\nij
+<C-v>jlyGp	ab|cd\nefgh\nijkl\nm
+<C-v>jlyG$p	ab|cd\nefgh\nijkl\nm
+<C-v>jly]p	ab|cd\nefgh
+<C-v>jly[p	ab|cd\nefgh
+<C-v>jlyi<C-r>"<Esc>	ab|cd\nefgh
+yiw<C-v>jp	ab|c xy\nefghij
+yiw<C-v>jlp	|abc d\nefghij\nkl
+yiw<C-v>jjP	|abc d\nefghij\nkl
+yiw<C-v>jj$p	|abc d\nefghij\nkl
+yiw<C-v>jj2p	|abc d\nefghij\nkl
+yy<C-v>jp	ab|cd\nefgh\nij
+yy<C-v>jP	ab|cd\nefgh\nij
+yy<C-v>kp	ab\nef|gh\nij
+<C-v>jly<C-v>jlp	ab|cd\nefgh\nijkl\nmnop
+<C-v>jly<C-v>jjp	|abcd\nefgh\nijkl
+<C-v>jlyj<C-v>j$p	ab|cd\nefgh\nijkl
+vly<C-v>jp	ab|cd\nefgh
+<C-v>jd	ab|cdef\n가나다라
+<C-v>jld	ab|cdef\n가나다라
+<C-v>jlld	ab|cdef\n가나다라
+<C-v>jIX<Esc>	a|bcdef\n가나다라
+<C-v>jAX<Esc>	a|bcdef\n가나다라
+<C-v>jlAX<Esc>	a|bcdef\n가나다라
+<C-v>jcX<Esc>	a|bcdef\n가나다라
+<C-v>jrX	a|bcdef\n가나다라
+<C-v>jlrX	a|bcdef\n가나다라
+<C-v>jy	a|bcdef\n가나다라
+<C-v>jlly	a|bcdef\n가나다라
+<C-v>j>	a|bcdef\n가나다라
+<C-v>jlyjp	가|나다\nabcdef\nabcdef
+<C-v>jd	a|bc\n\tde
+<C-v>jy	a|bc\n\tde
+<C-v>jIX<Esc>	a|bc\n\tde
+<C-v>jAX<Esc>	a|bc\n\tde
+<C-v>jrX	a|bc\n\tde
+<C-v>jcX<Esc>	a|bc\n\tde
+<C-v>j>	a|bc\n\tde
+<C-v>j<lt>	a|bc\n\tde
+<C-v>j$d	a|bc\n\tde
+<C-v>jlyjp	a|bc\n\tde\nxyz
+<C-v>jlyp	ab|c\n\tdefghijk
+<C-v>jIX<Esc>	|\nabc
+<C-v>jAX<Esc>	|\nabc
+<C-v>jd	|\nabc
+<C-v>d	|
+<C-v>y	|
+<C-v>IX<Esc>	|
+<C-v>jjIXY<BS>Z<Esc>	ab|cd\nefgh\nijkl
+<C-v>jjIX<Left>Y<Esc>	ab|cd\nefgh\nijkl
+<C-v>jjAX<C-w>YZ<Esc>	ab|cd\nefgh\nijkl
+<C-v>jj3IX<Esc>	ab|cd\nefgh\nijkl
+<C-v>jj2AXY<Esc>	ab|cd\nefgh\nijkl
+<C-v>jjcXY<Esc>	ab|cd\n\nijkl
+<C-v>jjCXY<Esc>	ab|cd\nef\nijkl
+<C-v>jjsXY<Esc>	ab|cd\nefgh\nijkl
+<C-v>jjSXY<Esc>	ab|cd\nefgh\nijkl
+<C-v>jjDP	ab|cd\nefgh\nijkl
+<C-v>jj$y$p	ab|cd\nef\nijkl
+<C-v>jj$yjjp	ab|cd\nef\nijkl
+<C-v>jj$yP	ab|cd\nef\nijkl
+<C-v>jj$IX<Esc>	ab|cd\nef\nijkl
+<C-v>jjgUl	ab|cd\nefgh\nijkl
+<C-v>jjl3>	ab|cd\nefgh\nijkl
+<C-v>jj<lt>	a|b  cd\ne   fg\nh  ij
+<C-v>jj2<lt>	a|b    cd\ne     fg\nh    ij
+<C-v>jj<C-x>	|1 a\n2 b\n3 c
+<C-v>jjg<C-a>	|1 a\n2 b\n3 c
+<C-v>jjlg<C-x>	|10 a\n20 b\n30 c
+<C-v>jj2<C-a>	a|1\nb2\nc3
+<C-v>jjJ	|a\nb\nc\nd
+<C-v>jjgJ	|a\n b\n c\nd
+<C-v>jr<CR>	ab|cd\nefgh
+<C-v>jlr-	ab|cd\nef
+<C-v>jj$r-	ab|cd\nef\nijkl
+<C-v>jjiw	ab|cd ef\nefgh\nijkl
+<C-v>jjiwd	ab|cd ef\nefgh\nijkl
+<C-v>jj}	ab|cd\nefgh\n\nij
+<C-v>jjgg	ab\ncd|ef\nghij
+<C-v>jjG	ab|cd\ne\nfghij
+<C-v>jj0	ab|cd\nefgh\nijkl
+<C-v>jj^d	  ab|cd\n  efgh\n  ijkl
+<C-v>jjwd	ab|cd ef\nefgh ij\nijkl mn
+<C-v>jjed	ab|cd ef\nefgh ij\nijkl mn
+<C-v>jjfkd	ab|cdk\nefghk\nijklk
+<C-v>jj%d	ab|(c)\nef\nij
+<C-v>jIX<C-c>	ab|cd\nefgh
+<C-v>jAX<C-c>	ab|cd\nefgh
+<C-v>jcX<C-c>	ab|cd\nefgh
+<C-v>j2cX<Esc>	ab|cd\nefgh
+<C-v>jlrX	가|나다\nabcdef
+<C-v>jhd	가나|다\nabcdef
+<C-v>jIX<Esc>	ab|cd\nefgh\n
+<C-v>Gd	ab|cd\nefgh\nij
+<C-v>2jd	ab|cd\nefgh\nij\nkl
+<C-v>3ld	ab|cdefg\nefghijk
+<C-v>jo$d	ab|cd\nefghij
+<C-v>j$o	ab|cd\nefghij
+<C-v>j$oy	ab|cd\nefghij
+<C-v>j$hd	ab|cd\nefghij
+<C-v>jd	👍|🏽ab\ncdef
+# 연산자 뒤 Ctrl+v: 다음 이동을 블록으로 (o_CTRL-V)
+d<C-v>j	ab|cd\nefgh
+d<C-v>jl	ab|cd\nefgh
+d<C-v>2j	a|bcd\nefgh\nijkl
+d<C-v>$	ab|cd\nefgh
+y<C-v>j	ab|cd\nefgh
+y<C-v>jP	ab|cd\nefgh
+c<C-v>jX<Esc>	ab|cd\nefgh
+c<C-v>jX<Esc>j.	ab|cd\nefgh\nijkl\nmnop
+d<C-v>j.	ab|cdef\nefghij\nklmnop
+d<C-v>jgv	ab|cd\nefgh
+d<C-v>j`<lt>	ab|cd\nefgh
+><C-v>j	ab|cd\nefgh
+d<C-v>w	ab|cd ef\nefgh ij
+d<C-v>k	abcd\nef|gh
+d<C-v>G	ab|cd\ne\nfghi
+gU<C-v>j	ab|cd\nefgh
+
+# 합치기 전 검토가 더한 블록 visual 줄 (넓은 글자·탭이 블록 가장자리에 걸칠 때, 빈 줄·짧은 줄의 $, 연산자 뒤 Ctrl+v, 숫자 붙은 $A·gp·zp, 블록 I A c 안의 INSERT 키, 글 끝 근처 붙이기)
+<C-v>jjlx	a|bcdef\n가나다라\nabcdef
+<C-v>jjlAX<Esc>	a|bcdef\n가나다라\nabcdef
+<C-v>jjlcX<Esc>	a|bcdef\n가나다라\nabcdef
+<C-v>jj<lt>	a|bcdef\n가  나다라\nab    cdef
+<C-v>jjlllr가	a|bcdef\n가나다라\nabcdef
+<C-v>jj$r가	a|bcdef\n가나다라\nabcdef
+<C-v>jlyjjlP	가|나다\nabcdef\nabcdef\na가나다
+<C-v>jIX<Esc>	가|나다\na가나다
+<C-v>jcX<Esc>	가|나다\na가나다
+<C-v>j<lt>	가|  나다\na가    나다
+<C-v>jlAX<Esc>	|가a\nb가
+<C-v>jygp	a|가\n가b
+<C-v>jyzp	a|가\n가b
+<C-v>jlx	a|👍b\n🇰🇷cd
+<C-v>jAX<Esc>	a|👍b\n🇰🇷cd
+<C-v>jlrX	|👨‍👩‍👧x\nabc
+<C-v>jllr👍	|abc\nabc
+<C-v>jlllx	abc|defghijk\n\tdefghij
+<C-v>jlllIX<Esc>	abc|defghijk\n\tdefghij
+<C-v>jlllAX<Esc>	abc|defghijk\n\tdefghij
+<C-v>jlllcX<Esc>	abc|defghijk\n\tdefghij
+<C-v>jlllr가	abc|defghijk\n\tdefghij
+<C-v>jlll<lt>	abc|defghijk\nab\t\tdefghij
+<C-v>j3<lt>	abc|defghijk\nab\t\tdefghij
+<C-v>jlllyjjp	abc|defghijk\nxyz\n\tdefghij
+<C-v>jlllyjjzp	abc|defghijk\nxyz\n\tdefghij
+<C-v>jhAX<Esc>	\t|x\n\ty
+<C-v>jh<lt>	\t|x\n\ty
+<C-v>jj$AX<Esc>	|\n\n
+<C-v>jjyp	|\n\n
+<C-v>jjlAX<Esc>	|a\n\nb
+<C-v>jj$cX<Esc>	a|b\n\ncd
+<C-v>jj$IX<Esc>	abcd|ef\nab\nabcdefgh
+<C-v>jj$rX	abcd|ef\nab\nabcdefgh
+<C-v>jj$ygg0p	abcd|ef\nab\nabcdefgh
+<C-v>$jjOd	abcd|ef\nab\nabcdefgh
+<C-v>jj$oj	abcd|ef\nab\nabcdefgh\nx
+<C-v>jj$AX<BS><BS>Y<Esc>	abcd|ef\nab\nabcdefgh
+<C-v>jjcX<BS><BS>Y<Esc>	abcd|ef\nab\nabcdefgh
+d<C-v>b	abcd |ef\nefgh ij
+d<C-v>}	ab|cd\nefgh\n\nij
+dV<C-v>j	ab|cdef\nefghij
+d<C-v>Vj	ab|cdef\nefghij
+d<C-v>$j.	ab|cdef\nefghij\nklmnop\nqrstuv
+<C-v>jj$3AX<Esc>	ab|cd\nef\nijkl
+<C-v>jlyG$3gp	ab|cd\nefgh\nijkl
+<C-v>jlyG3zp	ab|cd\nefgh\nijkl
+<C-v>jIab<C-o>lcd<Esc>	ab|cdef\nefghij\nklmnop
+<C-v>jIab<C-o>jcd<Esc>	ab|cdef\nefghij\nklmnop
+<C-v>jIab<Insert>cd<Esc>	ab|cdef\nefghij\nklmnop
+<C-v>jcab<Insert>cd<Esc>	ab|cdef\nefghij\nklmnop
+<C-v>jI<C-u>X<Esc>	ab cd|ef\nefghij\nklmnop
+<C-v>jI<C-v><Tab><Esc>	ab|cdef\nefghij\nklmnop
+<C-v>jIab<C-j>cd<Esc>	ab|cdef\nefghij\nklmnop
+<C-v>jjcabcdefgh<C-j><Esc>	ab|cdef\nefghij\nklmnop
+<C-v>jIab<C-j><BS>cd<Esc>	ab|cdef\nefghij\nklmnop
+<C-v>jjcXYZW<C-j><Esc>	  ab|cdef\n  efghij\n  klmnop
+<C-v>jjlllcX<C-d><Esc>	|    abcdef\n    efghij\n    klmnop
+<C-v>jjlrXj.	ab|cd\nefgh\nijkl\nmnop\nqrst
+<C-v>jldjj.	가|나다라\nabcdefgh\nabcdefgh\n가나다라
+<C-v>jjIX<Esc>u.	ab|cd\nefgh\nijkl\nmnop
+<C-v>jjIX<C-j>Y<Esc>j.	ab|cd\nefgh\nijkl\nmnop\nqrst
+c<C-v>jlXY<Esc>jj.	ab|cdef\nefghij\nklmnop\nqrstuv
+<C-v>jjlyG$zp	ab|cd\nefgh\nijkl\nmnop
+<C-v>jjlyGo<Esc>gp	ab|cd\nefgh\nijkl\nmnop
+<C-v>jj$yG$gp	ab|cd\nef\nijkl\nmnop
+<C-v>jjyjgP	ab|cd\n\n\nmnop
+<C-v>jjlyG$<C-v>p	ab|cd\nefgh\nijkl\nmnop
+<C-v>jjlyGVP	ab|cd\nefgh\nijkl\nmnop
+<C-v>jjlyG<C-v>2P	ab|cd\nefgh\nijkl\nmnop
+yyG<C-v>k2p	ab|cd\nefgh\nijkl\nmnop
+vjyG<C-v>k$p	ab|cd\nefgh\nijkl\nmnop
+yl<C-v>jjp	ab|cd\n\tef\nijkl\nmnop
+yl<C-v>jjlp	가|나다\nabcd\n가나\nmnop
+<C-v>jlAX<Esc>u	a|\nabcd
+<C-v>jlA<Esc>	a|\nabcd
+iX<C-o><C-v>jdY<Esc>	ab|cd\nefgh\nijkl
+<C-v>jlyR<C-r>"<Esc>	ab|cd\nefgh\nijkl
+Vj$<C-v>d	ab|cd\nefghij\nkl
+<C-v>jlOjd	가|나다\nabcdefg\nkl\nabcdefg
+<C-v>khOkd	abcdef\nabcdef\nef|ghij\nklmnopqr
+<C-v>jjOjy	abcd|\nab\nabcdef\nabcdef
+<C-v>jIab<C-o>lcd<Esc>uu	ab|cdef\nefghij\nklmnop
+<C-v>jlyjj<C-v>jPu	ab|cd\nefgh\nijkl\nmnop
+<C-v>jIX<Insert>YZ<Esc>u	ab|cdef\nefghij\nklmnop
+c<C-v>jjX<Esc>u	ab|cd\nefgh\nijkl
+
+# 합치기 전 검토가 찾은 것 (로드맵 T-2c 검토 R1~R5·R8~R10)
+A가<Esc>0x	ab|c
+r가0x	a다|라
+<C-v>jcXYZ<C-j>가나<Esc>	ab|cd\nefgh
+<C-v>kc<C-r>"<Esc>	éx\n|👍🏽ab
+<C-v>jcXYZW<C-j>가나<Esc>	ab|cd\nefgh
+jx	|\tx\nabcdefghij
+kx	abcdefghij\n|\tx
+<C-v>jyjjp	\t|x\nab\nabc\nabcd
+<C-v>jlOd	a|\tb\nabcdefghijk
+<C-v>ekd	abcdef\nab|c
+<C-v>lfzkd	ab\n|x\nab
+<C-v>2j$Wd	가\n12 34\n|가\t나\nabcdef
+<C-v>jl<Esc>ggOnew<Esc>gvd	ab|cd\nefgh\nijkl
+<C-v>jl<Esc>ggddgvd	xy\nab|cd\nefgh\nijkl
+vjl<Esc>ggOnew<Esc>gvd	ab|cd\nefgh\nijkl
+<C-v>jj3IX<Esc>j.	ab|cd\nefgh\nijkl\nmnop
+<C-v>jj2AX<Esc>j.	ab|cd\nefgh\nijkl\nmnop
+<C-v>jk2>.	|ab\nabcdefghijk
+<C-v>jjlyGvp	ab|cd\nefgh\nijkl\nmnop
+d<C-v>fd	ab|cdef
+d<C-v>w	ab|cd\nefgh
