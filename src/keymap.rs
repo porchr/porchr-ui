@@ -223,6 +223,8 @@ pub enum Action {
     /// 연산자 뒤 `v` `V`: 다음 이동을 글자·줄 단위로 (로드맵 T-2b, `:h o_v`. 연산자를 기다릴 때만)
     OpForceChar,
     OpForceLine,
+    /// 연산자 뒤 `Ctrl+v`: 다음 이동을 블록으로 (로드맵 T-2c, `:h o_CTRL-V`)
+    OpForceBlock,
     Op(Operator),
     Edit(Cmd),
     /// 입력창 자동완성 (단계 4 F5, complete.rs)
@@ -382,6 +384,7 @@ impl Action {
         Action::NormalOnce,
         Action::OpForceChar,
         Action::OpForceLine,
+        Action::OpForceBlock,
         Action::SearchPartForward,
         Action::SearchPartBackward,
         Action::SearchDeclaration,
@@ -524,6 +527,7 @@ impl Action {
             Action::NormalOnce => "edit.normal_once",
             Action::OpForceChar => "op.force_char",
             Action::OpForceLine => "op.force_line",
+            Action::OpForceBlock => "op.force_block",
             Action::SearchPartForward => "search.part_forward",
             Action::SearchPartBackward => "search.part_backward",
             Action::SearchDeclaration => "search.declaration",
@@ -677,6 +681,7 @@ impl Action {
             Action::NormalOnce => "normal 명령 하나 하고 돌아오기 (INSERT Ctrl+o)",
             Action::OpForceChar => "글자 단위로 (연산자 뒤 v)",
             Action::OpForceLine => "줄 단위로 (연산자 뒤 V)",
+            Action::OpForceBlock => "블록으로 (연산자 뒤 Ctrl+v)",
             Action::SearchPartForward => "커서 낱말 찾기 (낱말 일부도)",
             Action::SearchPartBackward => "커서 낱말 뒤로 찾기 (낱말 일부도)",
             Action::SearchDeclaration => "커서 낱말이 처음 나오는 곳",

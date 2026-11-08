@@ -84,6 +84,8 @@ pub enum OpTarget {
     Lines,
     /// 연산자 뒤 `v`(false)·`V`(true) + 이동 (`dvj`, 로드맵 T-2b)
     Forced(Motion, bool),
+    /// 연산자 뒤 `Ctrl+v` + 이동: 지금 자리와 간 자리를 모서리로 한 블록 (`d<C-v>2j`, 로드맵 T-2c)
+    Block(Motion),
 }
 
 /// 코어와 프로토콜 버전이 맞지 않을 때 (ADR-0012). 알리고 계속 돈다
@@ -377,6 +379,7 @@ impl UiState {
         let target = match target {
             OpTarget::Motion(m) => OpTarget::Motion(self.resolve_window(self.resolve_motion(m)?, count, true)),
             OpTarget::Forced(m, l) => OpTarget::Forced(self.resolve_window(self.resolve_motion(m)?, count, true), l),
+            OpTarget::Block(m) => OpTarget::Block(self.resolve_window(self.resolve_motion(m)?, count, true)),
             t => t,
         };
         // dgn cgn: 찾은 곳 (`.`는 다음 찾은 곳에 되풀이한다: 기록하는 것은 텍스트 객체 그대로)
@@ -398,7 +401,7 @@ impl UiState {
                 OpTarget::Motion(m) => self.body.yank_motion(m, count),
                 OpTarget::TextObj(o) => self.body.yank_textobj(o, count),
                 OpTarget::Lines => self.body.yank_lines(count),
-                OpTarget::Forced(m, _) => self.body.yank_motion(m, count),
+                OpTarget::Forced(m, _) | OpTarget::Block(m) => self.body.yank_motion(m, count),
             };
             self.sync_selected();
             return self.yanked(reg);
@@ -411,13 +414,15 @@ impl UiState {
             OpTarget::TextObj(o) => self.input.op_textobj(op, o, count),
             OpTarget::Lines => self.input.op_lines(op, count),
             OpTarget::Forced(m, l) => self.input.op_motion_forced(op, m, count, l),
+            OpTarget::Block(m) => self.input.op_motion_block(op, m, count),
         };
         self.enter_insert = insert;
         // `.`가 다시 할 바꾸기 (지우기·바꾸기는 범위가 있었을 때만)
         if op.changes() && (reg.is_some() || insert || !matches!(op, Operator::Delete | Operator::Change)) {
             let rec = match orig {
                 OpTarget::Motion(Motion::SearchNext | Motion::SearchPrev | Motion::WindowTop | Motion::WindowMiddle | Motion::WindowBottom)
-                | OpTarget::Forced(Motion::SearchNext | Motion::SearchPrev | Motion::WindowTop | Motion::WindowMiddle | Motion::WindowBottom, _) => orig,
+                | OpTarget::Forced(Motion::SearchNext | Motion::SearchPrev | Motion::WindowTop | Motion::WindowMiddle | Motion::WindowBottom, _)
+                | OpTarget::Block(Motion::SearchNext | Motion::SearchPrev | Motion::WindowTop | Motion::WindowMiddle | Motion::WindowBottom) => orig,
                 _ => target,
             };
             self.record(crate::vimops::ChangeKind::Op(op, rec), count, insert);
@@ -1592,7 +1597,7 @@ impl UiState {
             Action::CharInfo | Action::ByteInfo | Action::PositionInfo => self.cursor_info(a),
             Action::OpenUnderCursor => return self.open_under_cursor(),
             // 연산자를 기다릴 때만 뜻이 있다 (plugin.rs)
-            Action::OpForceChar | Action::OpForceLine | Action::NormalOnce => {}
+            Action::OpForceChar | Action::OpForceLine | Action::OpForceBlock | Action::NormalOnce => {}
             Action::JumpOlder | Action::JumpNewer => self.jump_step(if a == Action::JumpOlder { -n } else { n }),
             Action::ChangeOlder | Action::ChangeNewer => self.change_step(if a == Action::ChangeOlder { -n } else { n }),
             Action::MarkNext | Action::MarkPrev | Action::MarkNextLine | Action::MarkPrevLine => self.mark_step(a, count),

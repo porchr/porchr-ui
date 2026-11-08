@@ -49,6 +49,9 @@ struct Snap {
     cursor: usize,
 }
 
+/// 지난 고르기 (`gv`): 시작 자리, 커서 (줄, 줄 안 바이트), 종류, `$`로 줄 끝까지였나
+type LastVisual = ((usize, usize), (usize, usize), VisualKind, bool);
+
 /// 블록 `I` `A` `c`가 INSERT에서 나올 때 쓸 것 (nvim op_insert·op_change의 지역 변수)
 #[derive(Debug, Clone)]
 struct BlockIns {
@@ -99,8 +102,8 @@ pub struct TextInput {
     /// INSERT에서 친 것 (`.` 되풀이), 그사이 커서를 옮겼나
     rec: Option<Vec<InsKey>>,
     moved: bool,
-    /// 지난 visual 고르기 (`gv`): 시작 자리, 커서, 종류, `$`로 줄 끝까지였나
-    last_visual: Option<(usize, usize, VisualKind, bool)>,
+    /// 지난 visual 고르기 (`gv`): 시작 자리, 커서 (줄, 줄 안 바이트: nvim b_visual처럼 줄·열로 둔다), 종류, `$`로 줄 끝까지였나
+    last_visual: Option<LastVisual>,
     /// `.` 되풀이가 정한 블록 (nvim redo_VIsual: 커서에서 같은 줄 수·열 수. 고르기가 끝나면 지운다)
     forced_block: Option<Block>,
     /// 블록 `I` `A` `c`: INSERT에서 나올 때 첫 줄에 친 글을 아래 줄들에 넣는다 (로드맵 T-2c)
@@ -988,7 +991,7 @@ impl TextInput {
     fn end_visual(&mut self) {
         self.forced_block = None;
         if let Some((a, k)) = self.visual.take() {
-            self.last_visual = Some((a, self.cursor, k, self.want_col == Some(usize::MAX)));
+            self.last_visual = Some((self.line_col(a), self.line_col(self.cursor), k, self.want_col == Some(usize::MAX)));
             self.visual_end = Some((a, self.cursor, k == VisualKind::Line));
         }
     }
@@ -998,18 +1001,24 @@ impl TextInput {
         let (a, c, k, max) = self.last_visual?;
         // visual에서 gv: 지금 고르기와 지난 고르기를 바꾼다
         if let Some((va, vk)) = self.visual {
-            self.last_visual = Some((va, self.cursor, vk, self.want_col == Some(usize::MAX)));
+            self.last_visual = Some((self.line_col(va), self.line_col(self.cursor), vk, self.want_col == Some(usize::MAX)));
         }
-        // 줄 끝 너머 한 칸은 그대로 (visual은 거기 설 수 있다, nvim과 같다)
-        let fit = |p: usize| edit::snap(&self.text, p.min(self.text.len()));
-        self.visual = Some((fit(a), k));
-        self.cursor = fit(c);
+        // 줄이 줄었으면 끝 줄, 열이 넘으면 줄 끝 (줄 끝 너머 한 칸은 그대로: visual은 거기 설 수 있다, nvim과 같다)
+        let fit = |(l, c): (usize, usize)| self.at(l.min(edit::line_count(&self.text) - 1), c);
+        let (a, c) = (fit(a), fit(c));
+        self.visual = Some((a, k));
+        self.cursor = c;
         self.want_col = max.then_some(usize::MAX);
         Some(k)
     }
 
     pub fn visual(&self) -> Option<VisualKind> {
         self.visual.map(|(_, k)| k)
+    }
+
+    /// 바이트 위치 → (줄, 줄 안 바이트)
+    fn line_col(&self, p: usize) -> (usize, usize) {
+        (edit::line_of(&self.text, p), p - edit::line_start(&self.text, p))
     }
 
     /// visual에서 `o`: 고른 범위의 다른 끝으로
@@ -1183,6 +1192,16 @@ impl TextInput {
             }
             _ => (None, false),
         }
+    }
+
+    /// 연산자 + `Ctrl+v` + 이동 (`d<C-v>2j`, nvim `o_CTRL-V`): 지금 자리와 간 자리를 모서리로 한 블록에 연산자 (`$`면 줄 끝까지)
+    pub fn op_motion_block(&mut self, op: Operator, m: Motion, count: Option<usize>) -> (Option<Register>, bool) {
+        let p = self.cursor;
+        let Some(q) = edit::motion(&self.text, p, m, count, self.col_want(), self.wrap_width) else { return (None, false) };
+        self.visual = Some((p, VisualKind::Block));
+        self.cursor = edit::clamp_normal(&self.text, q);
+        self.want_col = (m == Motion::LineEnd).then_some(usize::MAX);
+        self.block_op(op, None, false)
     }
 
     /// 블록 `I` `A` (nvim op_insert): 첫 줄의 블록 앞·뒤에서 INSERT. 나올 때 친 글을 아래 줄들에 넣는다.

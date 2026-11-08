@@ -1314,3 +1314,20 @@ vly<C-v>jp	ab|cd\nefgh
 <C-v>j$oy	ab|cd\nefghij
 <C-v>j$hd	ab|cd\nefghij
 <C-v>jd	👍|🏽ab\ncdef
+# 연산자 뒤 Ctrl+v: 다음 이동을 블록으로 (o_CTRL-V)
+d<C-v>j	ab|cd\nefgh
+d<C-v>jl	ab|cd\nefgh
+d<C-v>2j	a|bcd\nefgh\nijkl
+d<C-v>$	ab|cd\nefgh
+y<C-v>j	ab|cd\nefgh
+y<C-v>jP	ab|cd\nefgh
+c<C-v>jX<Esc>	ab|cd\nefgh
+c<C-v>jX<Esc>j.	ab|cd\nefgh\nijkl\nmnop
+d<C-v>j.	ab|cdef\nefghij\nklmnop
+d<C-v>jgv	ab|cd\nefgh
+d<C-v>j`<lt>	ab|cd\nefgh
+><C-v>j	ab|cd\nefgh
+d<C-v>w	ab|cd ef\nefgh ij
+d<C-v>k	abcd\nef|gh
+d<C-v>G	ab|cd\ne\nfghi
+gU<C-v>j	ab|cd\nefgh

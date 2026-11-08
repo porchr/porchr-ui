@@ -70,7 +70,7 @@
 //!     scrolloff를 보지 않는다. screen.rs). 뛰기 `jump.older/newer`(Ctrl+o Ctrl+i), `change.older/newer`(g; g,), `edit.insert_last`(gi),
 //!     `mark.next/prev/next_line/prev_line`(]` [` ]' ['). 입력창 마크(`mark.*`가 입력창에서도 된다, 특별 마크 `[ ] < > ^ . ( ) { }`, 연산자 뒤에서도. inmarks.rs).
 //!     찾기 잇기 `textobj.next_match/prev_match`(gn gN, normal이면 고르기), `search.part_forward/part_backward`(g* g#), `search.declaration`(gd gD),
-//!     연산자 뒤 `search.forward/backward/next/prev`(d/글<CR> dn), `operator` 키맵의 `op.force_char/force_line`(dvj dVw).
+//!     연산자 뒤 `search.forward/backward/next/prev`(d/글<CR> dn), `operator` 키맵의 `op.force_char/force_line`(dvj dVw), `op.force_block`(d Ctrl+v 2j, T-2c).
 //!     본문 접기 `block.open/close_all/toggle_all/open_every/close_every/reveal/next_fold/prev_fold/fold_start/fold_end`(zo zC zA zR zM zv zj zk [z ]z).
 //!     그 밖 `edit.replace_mode`(R), `edit.normal_once`(INSERT Ctrl+o: 모드 이름은 `(INSERT)`), `edit.undo_line`(U), `edit.paste_after_indent/before_indent`(]p [p),
 //!     `motion.unmatched_paren_prev/brace_prev/paren_next/brace_next`([( [{ ]) ]}), `info.char/bytes/position`(ga g8 g Ctrl+g), `open.cursor`(gx).
@@ -233,6 +233,8 @@ struct PendingOp {
     count: Option<usize>,
     /// 연산자 뒤 `v`(false)·`V`(true): 다음 이동을 글자·줄 단위로
     force: Option<bool>,
+    /// 연산자 뒤 `Ctrl+v`: 다음 이동을 블록으로 (로드맵 T-2c)
+    block: bool,
     /// 누른 키 (showcmd)
     keys: String,
 }
@@ -979,10 +981,15 @@ impl PluginHost {
                 return vec![];
             }
             if let Run::Action(a @ (Action::OpForceChar | Action::OpForceLine)) = run {
-                self.op = Some(PendingOp { force: Some(a == Action::OpForceLine), keys: format!("{}{keys}", p.keys), ..p });
+                self.op = Some(PendingOp { force: Some(a == Action::OpForceLine), block: false, keys: format!("{}{keys}", p.keys), ..p });
+                return vec![];
+            }
+            if let Run::Action(Action::OpForceBlock) = run {
+                self.op = Some(PendingOp { force: None, block: true, keys: format!("{}{keys}", p.keys), ..p });
                 return vec![];
             }
             let target = match run {
+                Run::Action(Action::Motion(m)) if p.block => Some(OpTarget::Block(m)),
                 Run::Action(Action::Motion(m)) if p.force.is_some() => Some(OpTarget::Forced(m, p.force == Some(true))),
                 Run::Action(Action::Motion(m)) => Some(OpTarget::Motion(m)),
                 Run::Action(Action::SearchNext) => Some(OpTarget::Motion(Motion::SearchNext)),
@@ -1047,7 +1054,7 @@ impl PluginHost {
             if st.visual().is_none() {
                 if op_here(op) {
                     let keys = if keys.is_empty() { op.name().trim_start_matches("op.")[..1].to_string() } else { keys };
-                    self.op = Some(PendingOp { op, count, keys, force: None });
+                    self.op = Some(PendingOp { op, count, keys, force: None, block: false });
                 }
                 return vec![];
             }
