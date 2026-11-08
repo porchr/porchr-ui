@@ -14,6 +14,8 @@ path = "src/main.rs"
 
 # 이 저장소 하나가 워크스페이스다 (묶음 폴더의 다른 저장소와 섞이지 않게)
 [workspace]
+# vendor/의 crate는 [patch.crates-io]로만 쓴다 (따로 시험할 때 이 워크스페이스에 들지 않게)
+exclude = ["vendor"]
 
 [dependencies]
 # 코어 저장소(porchr)의 공개 crate. 지금은 묶음 폴더 안의 옆 저장소를 경로로 붙인다.
@@ -38,3 +40,8 @@ pulldown-cmark = { version = "0.13", default-features = false }
 mlua = { version = "0.10", features = ["lua54", "vendored", "serialize"] }
 unicode-normalization = "0.1"
 unicode-segmentation = "1"
+
+# crossterm 0.28.1에 한 곳을 고친 판 (vendor/crossterm/PORCHR.md): tmux가 보내는 modifyOtherKeys 모양
+# `CSI 27;수식;코드~`(한글 상태 Ctrl+ㅜ, Shift+Enter)를 읽는다. ratatui가 쓰는 crossterm도 이것이 된다
+[patch.crates-io]
+crossterm = { path = "vendor/crossterm" }
