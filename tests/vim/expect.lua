@@ -56,6 +56,18 @@ local function unescape(s)
   return table.concat(out), cursor or 0
 end
 
+-- 열쇠 차례를 늘 같게 (vim.json.encode는 돌릴 때마다 차례가 바뀌어 다시 만들면 모든 줄이 바뀌었다)
+local order = { "keys", "text", "out", "line", "col", "mode", "reg", "regtype", "top" }
+local function encode(t)
+  local parts = {}
+  for _, k in ipairs(order) do
+    if t[k] ~= nil then
+      table.insert(parts, vim.json.encode(k) .. ":" .. vim.json.encode(t[k]))
+    end
+  end
+  return "{" .. table.concat(parts, ",") .. "}"
+end
+
 local tmp = vim.fn.tempname()
 local results = {}
 local ok, err = pcall(function()
@@ -105,10 +117,11 @@ local ok, err = pcall(function()
       vim.fn.setreg('"', "")
       vim.fn.setreg("/", "")
       vim.cmd("nohlsearch")
-      local k = vim.api.nvim_replace_termcodes(keys, true, false, true)
+      -- <lt>도 < 로 (do_lt. 전에는 글자 넷으로 넣었다: porchr 쪽은 < 하나다)
+      local k = vim.api.nvim_replace_termcodes(keys, true, true, true)
       vim.api.nvim_feedkeys(k, "xt", false)
       local pos = vim.api.nvim_win_get_cursor(0)
-      table.insert(results, vim.json.encode({
+      table.insert(results, encode({
         keys = keys,
         text = raw,
         out = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"),
@@ -116,7 +129,8 @@ local ok, err = pcall(function()
         col = pos[2],
         mode = vim.api.nvim_get_mode().mode,
         reg = vim.fn.getreg('"'),
-        regtype = vim.fn.getregtype('"'):sub(1, 1),
+        -- v, V, 블록이면 Ctrl+v와 폭 ("\0225")
+        regtype = vim.fn.getregtype('"'),
         top = rows and vim.fn.line("w0") or nil,
       }))
       -- 다음 줄을 위해 normal로 (visual이 남아 있을 수 있다)
@@ -128,6 +142,6 @@ if not ok then
   io.stderr:write("expect.lua: " .. tostring(err) .. "\n")
   os.exit(1)
 end
-local header = vim.json.encode({ nvim = tostring(vim.version()), options = "--clean, shiftwidth=2 expandtab ignorecase smartcase, 창 폭 40" .. (rows and (", 창 높이 " .. rows .. " scrolloff 4") or "") })
+local header = "{\"nvim\":" .. vim.json.encode(tostring(vim.version())) .. ",\"options\":" .. vim.json.encode("--clean, shiftwidth=2 expandtab ignorecase smartcase, 창 폭 40" .. (rows and (", 창 높이 " .. rows .. " scrolloff 4") or "")) .. "}"
 table.insert(results, 1, header)
 vim.fn.writefile(results, out_path)
