@@ -16,7 +16,7 @@
 #       맥락 보드(단계 5-2: Space mm 오른쪽 보드, Enter 원래 메시지로·p 미리 보기, a r x d, Space ma, board.md 직접 고치기, 좁은 화면, 내장 Ctrl+P),
 #       세션 찾기(단계 6-2: Space sg 창, Ctrl+T 범위, Enter로 다른 세션의 그 블록·/ 찾는 글, 서브에이전트, 보드 항목, Space sw, --seq, 내장 Ctrl+F)
 #       처음 실행 창(7-1a: 셋의 순서·Claude Code 경고·처음엔 고른 줄 없음, Esc는 기억하지 않음, 켤 때 만든 세션도 답을 씀, Space ap, porchr setup과 같은 답),
-#       사용자 init.lua(7-1a: 플러그인 뒤에 읽기, --no-plugins, 고장 나면 빼고),
+#       사용자 init.lua(7-1a: 플러그인 뒤에 읽기, --no-plugins, 고장 나면 빼고), 한·중·일 입력기(T-3b: porchr.on_ui와 README의 macism 예),
 #       설치(7-2: 실행 파일 옆 share의 플러그인, 깐 porchr와 도는 코어의 판 차이), 기본값 tmux(E10: 한글·줄바꿈 키·Esc·Shift+Enter·passthrough)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
@@ -570,6 +570,52 @@ has "· NORMAL" && fail "기본 플러그인이 설치되어 있지 않으면 �
 has "Enter 보내기" || fail "기본 플러그인이 없으면 기본 키맵 안내"
 keys C-q; wait_for "\[ui 끝남\]"
 pass "S8 고장 난 플러그인은 알리고 기본 키맵, --plugin <폴더>, 기본 플러그인이 없으면 내장 키맵"
+
+# --- 한·중·일 입력기 (로드맵 T-3b): porchr-nvim README "한·중·일 입력기"의 예를 그대로 init.lua에 넣는다.
+# 가짜 macism이 불린 것을 적는다: 켤 때(NORMAL), INSERT를 나갈 때, 답 창이 뜰 때. 지난 권한 요청으로는 부르지 않는다 ---
+mkdir -p "$TMP/fakebin"
+printf '#!/bin/sh\necho "$*" >> "%s"\n' "$TMP/macism.log" > "$TMP/fakebin/macism"
+chmod +x "$TMP/fakebin/macism"
+awk '/한·중·일 입력기 \(2026-11-08/{f=1} f&&/^  ```lua$/{b=1;next} b&&/^  ```$/{exit} b{sub(/^  /,"");print}' "$NVIM/README.md" > "$TMP/init.lua"
+grep -q 'porchr.on_ui("mode"' "$TMP/init.lua" && grep -q 'porchr.on_ui("focus"' "$TMP/init.lua" || fail "porchr-nvim README의 macism 예를 꺼내야 한다: $(cat "$TMP/init.lua")"
+macs() { if [ -f "$TMP/macism.log" ]; then wc -l < "$TMP/macism.log" | tr -d ' '; else echo 0; fi; }
+wait_macs() { for _ in $(seq 1 50); do [ "$(macs)" -ge "$1" ] && return 0; sleep 0.1; done; return 1; }
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/permission_stdio.jsonl" PORCHR_FAKE_DELAY=0.002
+SID_IME="$("$BIN" new --cwd "$SANDBOX")"
+OLD_PATH="$PATH"; PATH="$TMP/fakebin:$PATH"
+ui "$SID_IME" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim"
+wait_macs 1 || fail "켤 때 NORMAL이면 영문으로 (on_ui mode, from = nil)"
+[ "$(head -1 "$TMP/macism.log")" = "com.apple.keylayout.ABC 0" ] || fail "README 예의 인자: $(head -1 "$TMP/macism.log")"
+text "i"; wait_for "입력 · INSERT" || fail "INSERT"
+text "가나다"; settle
+[ "$(macs)" = 1 ] || fail "INSERT에 들어가거나 치는 동안은 부르지 않는다 ($(macs))"
+keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL"
+wait_macs 2 || fail "INSERT를 나가면 영문으로"
+text "cc"; wait_for "입력 · INSERT" || fail "cc로 INSERT (줄 지우고)"
+text "target.txt 파일의 내용을 정확히 allowed 한 단어로 바꿔줘."
+MAC0="$(macs)"
+keys Enter
+wait_for "❯ 1. 허용" || fail "답 창이 떠야 한다"
+wait_macs $((MAC0 + 1)) || fail "답 창이 뜨면 영문으로 (on_ui focus = permission)"
+settle; keys 1
+wait_for "→ 허용 (porchr-ui)" || fail "숫자 1로 허용"
+wait_count "── 턴 끝 ──" 1 || fail "턴이 끝나야 한다"
+keys Escape; settle
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+# 다시 열면: 기록에 답한 권한 요청이 있어도 켤 때 한 번뿐
+MAC1="$(macs)"
+ui "$SID_IME" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "다시 연 porchr-ui"
+wait_for "→ 허용 (porchr-ui)" || fail "기록이 다 그려진다"
+wait_macs $((MAC1 + 1)) || fail "다시 켤 때도 NORMAL이면 영문으로"
+settle
+[ "$(macs)" = $((MAC1 + 1)) ] || fail "지난 권한 요청으로는 부르지 않는다 ($(macs), 켜기 전 $MAC1)"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+PATH="$OLD_PATH"
+rm "$TMP/init.lua"
+pass "한·중·일 입력기 (T-3b): README의 macism 예가 켤 때·INSERT를 나갈 때·답 창이 뜰 때 불리고, 지난 권한 요청으로는 불리지 않는다 ($(macs)번)"
 
 # --- 창 이동과 tmux 넘기기 (ADR-0017): 사용자 tmux의 is_vim 흉내 ---
 # send-keys는 tmux 키 묶음을 거치지 않는다. 그래서 둘을 따로 본다: is_vim이 porchr-ui 패인에서 참인지,
