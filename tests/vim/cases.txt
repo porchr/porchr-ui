@@ -1013,3 +1013,50 @@ Rab<Esc>.	|xyzwvu
 2Rab<Esc>	|xy
 Ra<C-o>hb<Esc>	x|yzw
 i가<C-o>v<Esc>나<Esc>	|x
+
+# visual: 커서가 줄 끝 너머 한 칸에 선다 (nvim coladvance one_more·PAST_LINE, 로드맵 T-2c). 나가면 끝 글자로
+v$	ab|cd\nef
+vl	abc|d\nef
+vll	abc|d\nef
+vlld	abc|d\nef
+vw	ab |cd\nef
+vw	ab |cd
+vww	ab |cd
+ve	ab |cd
+v9|	ab|cd\nef
+vG	abcd|\nef
+vjG	abcd|\nef
+vgg	ab\nabc|d
+v<Right>	abc|d
+v<End>	ab|cd
+v<Down>	ab|cd\ne
+vj	ab|cd\ne
+vjl	ab|cd\ne\nfgh
+vjlj	ab|cd\ne\nfgh
+vjk	ab|cd\ne
+vk	abc\nabcd|ef
+vjo	ab|cd\ne
+vjod	ab|cd\ne
+v}	ab|cd\ne
+vjv	ab|cd\ne
+vj<Esc>	ab|cd\ne
+vjd	ab|cd\ne\nf
+vjy	ab|cd\ne\nf
+vjx	ab|cd\ne\nf
+vjcX<Esc>	ab|cd\ne\nf
+Vj	ab|cd\ne
+Vjd	ab|cd\ne\nf
+v$j	ab|cd\nefgh\ni
+v$jd	ab|cd\nefgh\ni
+v$jj	ab|cd\nefgh\ni
+vj$	ab|cd\nefgh
+vjj	ab|cd\ne\nfghij
+vj~	ab|cd\ne\nf
+vjJ	ab|cd\ne\nf
+vjr-	ab|cd\ne\nf
+vjp	ab|cd\ne\nf
+vjgv	ab|cd\ne
+vj<Esc>gv	ab|cd\ne\nf
+vjyP	ab|cd\ne\nf
+vj.	ab|cd\ne\nf
+vjd.	ab|cd\ne\nf\ngh\nij

@@ -212,11 +212,19 @@ impl TextInput {
             self.cursor = if ls == edit::line_start(&self.text, self.cursor) { rows[r] } else { edit::pos_at_col(&self.text, ls, want) };
             self.want_col = Some(want);
         }
-        if normal {
+        if normal && self.visual.is_some() {
+            // visual은 줄 끝 너머 한 칸에 설 수 있다 (nvim one_more, 로드맵 T-2c)
+            self.cursor = edit::snap(&self.text, self.cursor);
+        } else if normal {
             self.clamp_normal();
         } else {
             self.log_move();
         }
+    }
+
+    /// visual 커서로 맞춘다: 글 안, 글자 경계 (줄 끝 너머 한 칸은 된다. 모드를 visual끼리 바꿀 때)
+    pub fn clamp_visual(&mut self) {
+        self.cursor = edit::snap(&self.text, self.cursor.min(self.text.len()));
     }
 
     /// 화면 줄 폭 (그릴 때마다, 화면 줄 이동이 쓴다)
@@ -524,7 +532,15 @@ impl TextInput {
                 _ => None,
             };
         }
-        if normal {
+        if normal && self.visual.is_some() && one_more(m) {
+            // visual: 줄 끝 너머 한 칸(줄바꿈 자리)에 설 수 있다 (nvim coladvance의 one_more, `l`의 PAST_LINE). `$`는 거기로 간다
+            let le = edit::line_end(&self.text, self.cursor);
+            let past = m == Motion::Column && edit::pos_at_col(&self.text, edit::line_start(&self.text, self.cursor), count.unwrap_or(1).max(1) - 1) >= le;
+            if m == Motion::LineEnd || past {
+                self.cursor = le;
+            }
+            self.cursor = edit::snap(&self.text, self.cursor);
+        } else if normal {
             self.clamp_normal();
         }
     }
@@ -937,13 +953,8 @@ impl TextInput {
         if let Some((va, vk)) = self.visual {
             self.last_visual = Some((va, self.cursor, vk));
         }
-        let fit = |p: usize| {
-            let mut p = p.min(self.text.len());
-            while !self.text.is_char_boundary(p) {
-                p -= 1;
-            }
-            edit::clamp_normal(&self.text, p)
-        };
+        // 줄 끝 너머 한 칸은 그대로 (visual은 거기 설 수 있다, nvim과 같다)
+        let fit = |p: usize| edit::snap(&self.text, p.min(self.text.len()));
         self.visual = Some((fit(a), k));
         self.cursor = fit(c);
         self.want_col = None;
@@ -1464,6 +1475,25 @@ impl TextInput {
         }
         (lines, cur)
     }
+}
+
+/// visual에서 줄 끝 너머 한 칸에 설 수 있는 이동 (nvim: 세로 이동·`|`는 coladvance의 one_more, `l`은 PAST_LINE, `$`, 글 끝의 `w`)
+fn one_more(m: Motion) -> bool {
+    matches!(
+        m,
+        Motion::Right
+            | Motion::Up
+            | Motion::Down
+            | Motion::ScreenUp
+            | Motion::ScreenDown
+            | Motion::FirstLine
+            | Motion::LastLine
+            | Motion::GotoLine(_)
+            | Motion::Column
+            | Motion::LineEnd
+            | Motion::WordNext
+            | Motion::BigWordNext
+    )
 }
 
 fn nth_char(text: &str, start: usize, end: usize, n: usize) -> usize {

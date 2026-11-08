@@ -654,7 +654,10 @@ impl PluginHost {
             }
             None => st.visual_stop(),
         }
-        if !m.input {
+        if m.visual.is_some() {
+            // visual끼리 바꿀 때는 줄 끝 너머 한 칸에 남는다 (nvim과 같다)
+            st.input.clamp_visual();
+        } else if !m.input {
             st.input.clamp_normal();
         }
     }
