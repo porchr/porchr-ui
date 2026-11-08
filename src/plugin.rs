@@ -921,7 +921,9 @@ impl PluginHost {
             .filter(|m| m.mode == mode && m.win == Some(st.focus) && !m.hidden)
             .map(|m| ListRow::new([display_keys(&m.keys, &self.leader), self.describe(&r, m)]))
             .collect();
-        if let (false, Some(k)) = (rows.is_empty(), st.key_name(Action::KeymapList)) {
+        // 맨 끝에 모든 키 보기. 트리는 뺀다: porchr-ui·플러그인과 따로 서는 도구로 보고 바깥 키를 보이지 않는다 (로드맵 6-3 T3,
+        // 저장소 나누기는 P3)
+        if let (false, true, Some(k)) = (rows.is_empty(), st.focus != Focus::Tree, st.key_name(Action::KeymapList)) {
             rows.push(ListRow::new([k.to_string(), "모든 키 보기".to_string()]));
         }
         crate::overlay::ListView::new(format!(" {} 키 ", st.focus.label()), rows, "이 창에만 쓰는 키가 없다")
@@ -2314,6 +2316,7 @@ mod tests {
         // ? 이 창의 키
         press(&mut h, &mut st, "?");
         assert!(st.list.as_ref().is_some_and(|l| l.title.contains("맥락 보드 키") && l.rows.iter().any(|r| r.cells[1].contains("원래 메시지로"))));
+        assert_eq!(st.list.as_ref().and_then(|l| l.rows.last()).map(|r| r.cells[1].as_str()), Some("모든 키 보기"), "보드 도움말에는 남는다");
         press(&mut h, &mut st, "<Esc>");
         // Enter: 원래 메시지로 (대화 창의 그 블록), Ctrl+l로 다시 보드
         press(&mut h, &mut st, "gg");
@@ -2446,12 +2449,12 @@ mod tests {
         press(&mut h, &mut st, "0k");
         assert_eq!(tree_cursor(&st), "b2", "0으로 시작하면 숫자 접두가 아니다");
         assert_eq!(press(&mut h, &mut st, "3a"), vec![Effect::NewSession(Some("/w/b".into()))], "세지 않는 동작은 한 번만");
-        // ? 이 창의 키: 숨긴 기본 이동(j k gg G { } ↑↓)은 빼고, 맨 끝에 모든 키
+        // ? 이 창의 키: 숨긴 기본 이동(j k gg G { } ↑↓)은 빼고. 트리 밖의 키(Space sk 모든 키)는 보이지 않는다 (T3)
         press(&mut h, &mut st, "?");
         let l = st.list.as_ref().expect("? 도움말");
         assert_eq!(l.title, " 트리 키 ");
         let keys: Vec<&str> = l.rows.iter().map(|r| r.cells[0].as_str()).collect();
-        assert_eq!(keys, vec!["Enter", "a", "d", "V", "Esc", "q", "?", "Space sk"], "{:?}", l.rows);
+        assert_eq!(keys, vec!["Enter", "a", "d", "V", "Esc", "q", "?"], "{:?}", l.rows);
         press(&mut h, &mut st, "<Esc>");
         assert!(st.list.is_none());
         // 대화 창에서도 숫자 접두: 화면 줄 이동, 블록 이동
