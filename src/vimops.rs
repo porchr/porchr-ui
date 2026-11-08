@@ -313,6 +313,7 @@ impl UiState {
                 }
             }
             Cmd::VisualSwap => self.input.visual_swap(),
+            Cmd::UndoLine => self.undo_line(),
             Cmd::VisualReselect => {
                 self.input.reselect();
             }

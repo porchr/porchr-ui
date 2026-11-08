@@ -755,3 +755,15 @@ i<C-j><Esc>	  a| b
 i<C-j><Esc>	  a|  b
 vl<Esc>wwvgvd	|ab cd ef
 vl<Esc>wwvgvgvd	|ab cd ef
+# U (줄 되돌리기), INSERT 화살표가 실행 취소를 나눈다
+xxU	|abc
+xxUU	|abc
+xxUu	|abc
+xjxkU	|ab\ncd
+xjxU	|ab\ncd
+iab<Left>c<Esc>u	|x
+iab<Right>c<Esc>u	|x
+ia<Esc>Ab<Esc>u	|x
+iab<Left>c<Esc>.	|x
+iab<Left>c<Esc>uu	|x
+oab<Left>c<Esc>u	|x

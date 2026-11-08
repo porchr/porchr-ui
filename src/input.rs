@@ -142,6 +142,18 @@ impl TextInput {
             r.clear();
             self.moved = true;
             self.ins_start = Some(self.cursor);
+            // 실행 취소도 여기서 나눈다 (nvim: INSERT의 화살표는 새 바꾸기를 시작한다)
+            let changed = match &self.insert_snap {
+                Some(s) => s.text != self.text,
+                None => true,
+            };
+            if changed {
+                if let Some(s) = self.insert_snap.take() {
+                    self.undo.push(s);
+                    self.redo.clear();
+                }
+                self.insert_snap = Some(self.snap());
+            }
         }
     }
 
@@ -780,6 +792,15 @@ impl TextInput {
         self.cursor = start + with.len();
         self.want_col = None;
         self.fix_ins_start();
+    }
+
+    /// `U`: 줄 `[ls, le)`을 그 글로 바꾼다 (실행 취소 한 번, 커서는 줄 처음)
+    pub fn set_line(&mut self, ls: usize, le: usize, with: &str) {
+        self.save();
+        self.text.replace_range(ls..le, with);
+        self.cursor = ls;
+        self.want_col = None;
+        self.clamp_normal();
     }
 
     /// 한 줄 편집기(찾기 줄)의 Ctrl+U: 커서 앞의 글을 지운다

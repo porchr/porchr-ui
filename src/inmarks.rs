@@ -101,6 +101,8 @@ pub struct InputMarks {
     pub change_end: Option<usize>,
     pub insert_exit: Option<usize>,
     pub visual: Option<(usize, usize, bool)>,
+    /// `U`: 마지막으로 바꾼 줄(0부터)과 그 줄을 처음 바꾸기 전 글. 여러 줄에 걸친 바꾸기면 없다
+    pub uline: Option<(usize, String)>,
 }
 
 /// 앞뒤 글이 다른 곳: (처음, 옛 글의 끝, 새 글의 끝)
@@ -133,6 +135,20 @@ impl InputMarks {
             return;
         }
         let Some((s, old_e, new_e)) = diff(&self.seen, text) else { return };
+        // U: 한 줄 안의 바꾸기면 그 줄 (같은 줄이면 처음 바꾸기 전 글을 지킨다)
+        let one_line = !self.seen[s..old_e].contains('\n') && !text[s..new_e].contains('\n');
+        self.uline = if one_line {
+            let l = edit::line_of(text, s);
+            match self.uline.take() {
+                Some((ul, orig)) if ul == l => Some((ul, orig)),
+                _ => {
+                    let ols = edit::line_start(&self.seen, s);
+                    Some((l, self.seen[ols..edit::line_end(&self.seen, s)].to_string()))
+                }
+            }
+        } else {
+            None
+        };
         let adj = |p: usize| {
             if p < s {
                 p
@@ -332,6 +348,26 @@ impl UiState {
             }
             _ => {}
         }
+    }
+
+    /// `U`: 마지막으로 바꾼 줄을 처음 바꾸기 전으로 (그 자체가 바꾸기라 `u`로 되돌리고, 다시 `U`면 되돌린 것을 되돌린다)
+    pub(crate) fn undo_line(&mut self) {
+        self.sync_input_marks();
+        let Some((l, orig)) = self.input_marks.uline.clone() else {
+            self.notify("되돌릴 줄이 없다 (U는 한 줄 안에서 바꾼 것만)");
+            return;
+        };
+        let t = self.input.text();
+        if l >= edit::line_count(t) {
+            return;
+        }
+        let ls = edit::nth_line_start(t, l);
+        let le = edit::line_end(t, ls);
+        let now = t[ls..le].to_string();
+        self.input.set_line(ls, le, &orig);
+        // 다음 맞추기는 같은 줄의 바꾸기로 본다: 그 전 글(지금 글)이 다음 U가 돌아갈 곳
+        self.input_marks.uline = Some((l, now));
+        self.sync_input_marks();
     }
 
     /// `g;`(count < 0)·`g,`(count > 0): 입력창의 바꾼 곳 목록
