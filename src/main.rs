@@ -331,6 +331,7 @@ async fn run(
                 CursorShape::Default => SetCursorStyle::DefaultUserShape,
                 CursorShape::Bar => SetCursorStyle::SteadyBar,
                 CursorShape::Block => SetCursorStyle::SteadyBlock,
+                CursorShape::Underline => SetCursorStyle::SteadyUnderScore,
             };
             let _ = execute!(std::io::stdout(), style);
         }

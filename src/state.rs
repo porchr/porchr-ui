@@ -27,6 +27,7 @@ pub enum CursorShape {
     Default,
     Bar,
     Block,
+    Underline,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -191,6 +192,8 @@ pub struct UiState {
     pub input_rows: usize,
     /// `Ctrl+d` `Ctrl+u`가 옮기는 줄 수 (숫자를 주면 그 뒤에도 남는다, vim `scroll`). None이면 반 화면
     pub scroll_amount: Option<usize>,
+    /// `R`: 편집 동작 뒤 INSERT 대신 바꿔 쓰기 모드로 (enter_insert와 같이 켠다)
+    pub enter_replace: bool,
     /// 입력창 글의 화면 줄 수 (view가 적는다)
     pub input_total: usize,
     /// 찾기 (묶음 D-3, search.rs·jump.rs): 옵션 (`porchr.opt.ignorecase` 등)
@@ -293,6 +296,7 @@ impl UiState {
             input_top: 0,
             input_rows: 1,
             scroll_amount: None,
+            enter_replace: false,
             input_total: 1,
             search_opts: crate::search::Opts::default(),
             last_search: None,

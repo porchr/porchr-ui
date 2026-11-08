@@ -767,3 +767,17 @@ ia<Esc>Ab<Esc>u	|x
 iab<Left>c<Esc>.	|x
 iab<Left>c<Esc>uu	|x
 oab<Left>c<Esc>u	|x
+# R 바꿔 쓰기 (Insert 키로 INSERT와 오간다)
+Rxy<Esc>	|abc
+Rxyz<Esc>	|ab
+Rxy<BS><Esc>	|abc
+Rxy<BS><BS><BS><Esc>	a|bc
+Rx<C-j>y<Esc>	|abc
+3Rab<Esc>	|xxxxxxxx
+Ra<Esc>.	|xxxx
+Rab<Esc>j.	|xxxx\nyyyy
+i<Insert>xy<Esc>	|abc
+Rx<Insert>y<Esc>	|abc
+Rx<Esc>u	|abc
+R가나<Esc>	|abc
+R<BS>x<Esc>	a|bc

@@ -74,6 +74,7 @@ pub fn key_event(tok: &str) -> KeyEvent {
         "Tab" => KeyCode::Tab,
         "BS" => KeyCode::Backspace,
         "Del" => KeyCode::Delete,
+        "Insert" => KeyCode::Insert,
         "Space" => KeyCode::Char(' '),
         "Up" => KeyCode::Up,
         "Down" => KeyCode::Down,
@@ -189,6 +190,7 @@ fn run_in(keys: &str, raw: &str, top: Option<usize>) -> (Outcome, usize) {
     let col = p - t[..p].rfind('\n').map(|i| i + 1).unwrap_or(0);
     let mode = match st.mode_label.as_deref() {
         Some("NORMAL") => "n",
+        Some("REPLACE") => "R",
         Some("INSERT") => "i",
         Some("VISUAL") => "v",
         Some("V-LINE") => "V",

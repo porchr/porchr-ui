@@ -170,6 +170,9 @@ impl UiState {
         if std::mem::take(&mut self.enter_insert) {
             self.vim.insert_count = None;
             self.input.begin_insert();
+            if std::mem::take(&mut self.enter_replace) {
+                self.input.set_replace(true);
+            }
             let keys = ch.insert.clone().unwrap_or_default();
             self.input.replay(&keys);
             // 숫자 붙은 INSERT (`3ia` 뒤 `.`)는 숫자만큼
@@ -201,6 +204,7 @@ impl UiState {
                 Cmd::AppendEnd => self.input.line_end_pos(),
                 Cmd::InsertStart => self.input.first_char_pos(),
                 Cmd::InsertCol1 => self.input.col1_pos(),
+                Cmd::ReplaceMode => self.enter_replace = true,
                 // gi: 마크 '^ 자리 (줄 끝 너머도 된다). 없으면 여기서. `.`는 i로 되풀이한다 (nvim과 같다)
                 Cmd::InsertLast => {
                     if let Some(p) = self.input_marks.insert_exit {
@@ -344,5 +348,5 @@ impl UiState {
 
 /// INSERT로 가는 명령 (숫자면 친 것을 되풀이한다)
 fn is_insert_cmd(c: Cmd) -> bool {
-    matches!(c, Cmd::Insert | Cmd::Append | Cmd::AppendEnd | Cmd::InsertStart | Cmd::InsertCol1 | Cmd::InsertLast | Cmd::OpenBelow | Cmd::OpenAbove)
+    matches!(c, Cmd::Insert | Cmd::Append | Cmd::AppendEnd | Cmd::InsertStart | Cmd::InsertCol1 | Cmd::InsertLast | Cmd::ReplaceMode | Cmd::OpenBelow | Cmd::OpenAbove)
 }

@@ -85,6 +85,8 @@ pub struct TextInput {
     pasted: Option<(usize, usize)>,
     insert_exit: Option<usize>,
     visual_end: Option<(usize, usize, bool)>,
+    /// 바꿔 쓰기 모드 (`R`): 친 글자마다 덮은 글자 (줄 끝 뒤에 더한 것이면 None). BS가 되살린다
+    replacing: Option<Vec<Option<String>>>,
 }
 
 impl TextInput {
@@ -227,7 +229,23 @@ impl TextInput {
         self.visual
     }
 
+    /// 바꿔 쓰기 모드 켜기·끄기 (플러그인 모드의 `replace`, INSERT에서 나오면 끈다)
+    pub fn set_replace(&mut self, on: bool) {
+        self.replacing = on.then(Vec::new);
+    }
+
     pub fn insert_char(&mut self, c: char) {
+        // 바꿔 쓰기: 커서 글자를 덮는다 (줄 끝이면 더한다)
+        if let Some(stack) = &mut self.replacing {
+            let le = edit::line_end(&self.text, self.cursor);
+            if c != '\n' && self.cursor < le {
+                let n = edit::next(&self.text, self.cursor);
+                stack.push(Some(self.text[self.cursor..n].to_string()));
+                self.text.replace_range(self.cursor..n, "");
+            } else {
+                stack.push(None);
+            }
+        }
         self.text.insert(self.cursor, c);
         self.cursor += c.len_utf8();
         self.ai_line = None;
@@ -254,6 +272,9 @@ impl TextInput {
             self.text.replace_range(self.cursor..self.cursor + n, "");
         }
         let s = format!("\n{}", edit::indent_str(indent));
+        if let Some(stack) = &mut self.replacing {
+            stack.push(None);
+        }
         self.text.insert_str(self.cursor, &s);
         self.cursor += s.len();
         self.ai_line = (indent > 0).then(|| edit::line_start(&self.text, self.cursor));
@@ -286,6 +307,19 @@ impl TextInput {
     pub fn backspace(&mut self) {
         self.log(InsKey::Backspace);
         self.ai_line = None;
+        // 바꿔 쓰기: 덮은 글자를 되살린다. 이번에 친 것보다 앞이면 지우지 않고 왼쪽으로만 (nvim과 같다)
+        if let Some(stack) = &mut self.replacing {
+            let p = edit::prev(&self.text, self.cursor);
+            match stack.pop() {
+                Some(orig) => {
+                    self.text.replace_range(p..self.cursor, orig.as_deref().unwrap_or(""));
+                    self.cursor = p;
+                }
+                None => self.cursor = p,
+            }
+            self.fix_ins_start();
+            return;
+        }
         // smarttab: 줄 앞 공백에서는 shiftwidth 자리까지 (nvim 기본값)
         let ls = edit::line_start(&self.text, self.cursor);
         if self.autoindent && self.cursor > ls && self.text[ls..self.cursor].chars().all(edit::is_space) {
@@ -429,6 +463,7 @@ impl TextInput {
         // 자동 들여쓰기만 있고 친 것이 없는 줄은 들여쓰기를 지운다 (nvim과 같다)
         self.drop_ai_line();
         self.ins_start = None;
+        self.replacing = None;
         self.insert_exit = Some(self.cursor);
         if let Some(s) = self.insert_snap.take() {
             if s.text != self.text {

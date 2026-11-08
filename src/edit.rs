@@ -557,6 +557,8 @@ pub enum Cmd {
     CharAbove,
     /// `gi`: INSERT에서 마지막으로 나온 자리(마크 `'^`)에서 입력 (로드맵 T-2b)
     InsertLast,
+    /// `R`: 바꿔 쓰기 모드로 (숫자면 나올 때 친 것을 되풀이해 덮는다, 로드맵 T-2b)
+    ReplaceMode,
     /// `U`: 마지막으로 바꾼 줄의 바꾸기를 모두 되돌린다 (`U`도 바꾸기라 다시 `U`면 되돌린 것을 되돌린다)
     UndoLine,
     /// 화면 스크롤 (로드맵 T-2b, screen.rs): `Ctrl+e` `Ctrl+y` 한 줄, `Ctrl+f` `Ctrl+b` 한 쪽
@@ -619,6 +621,7 @@ impl Cmd {
         Cmd::CharAbove,
         Cmd::InsertLast,
         Cmd::UndoLine,
+        Cmd::ReplaceMode,
         Cmd::ScrollLineDown,
         Cmd::ScrollLineUp,
         Cmd::ScrollPageDown,
@@ -697,6 +700,7 @@ impl Cmd {
             Cmd::CharAbove => "edit.char_above",
             Cmd::InsertLast => "edit.insert_last",
             Cmd::UndoLine => "edit.undo_line",
+            Cmd::ReplaceMode => "edit.replace_mode",
             Cmd::ScrollLineDown => "scroll.line_down",
             Cmd::ScrollLineUp => "scroll.line_up",
             Cmd::ScrollPageDown => "scroll.page_down",
@@ -755,6 +759,7 @@ impl Cmd {
             Cmd::CharAbove => "윗줄 글자 넣기",
             Cmd::InsertLast => "지난 입력 자리에서 입력",
             Cmd::UndoLine => "줄 되돌리기",
+            Cmd::ReplaceMode => "바꿔 쓰기",
             Cmd::ScrollLineDown => "한 줄 아래로 스크롤",
             Cmd::ScrollLineUp => "한 줄 위로 스크롤",
             Cmd::ScrollPageDown => "한 쪽 아래",

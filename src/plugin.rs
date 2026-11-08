@@ -193,6 +193,8 @@ pub struct ModeDef {
     pub cursor: CursorShape,
     /// visual 모드 (`visual = "char" | "line"`): 들어가면 입력창에서 고르기를 시작하고, 나가면 끝낸다
     pub visual: Option<VisualKind>,
+    /// 바꿔 쓰기 모드 (`replace = true`, nvim Replace): 친 글자가 커서 글자를 덮고, BS는 덮은 글자를 되살린다
+    pub replace: bool,
 }
 
 /// 글자 하나를 기다리는 동작 (`m` 다음 `a`, vim의 `m{a-z}` `'{a-z}`, `f` `t` `r`, INSERT `Ctrl+v` `Ctrl+r`)
@@ -626,6 +628,9 @@ impl PluginHost {
             (true, false) => st.end_insert(),
             _ => {}
         }
+        if m.input {
+            st.input.set_replace(m.replace);
+        }
         match m.visual {
             Some(kind) => {
                 if old.as_ref().and_then(|o| o.visual).is_none() {
@@ -651,7 +656,12 @@ impl PluginHost {
     /// 편집 동작 뒤: INSERT로 가자고 했으면 INSERT로, visual에서 연산자를 썼으면 visual 앞 모드로
     fn after_edit(&mut self, st: &mut UiState, was_visual_op: bool) {
         if std::mem::take(&mut st.enter_insert) {
-            self.enter_insert(st);
+            // R: 바꿔 쓰기 모드(`replace = true`인 첫 모드)로, 없으면 INSERT
+            let replace = std::mem::take(&mut st.enter_replace).then(|| self.reg.borrow().modes.iter().find(|m| m.replace).map(|m| m.name.clone())).flatten();
+            match replace {
+                Some(r) => self.set_mode(&r, st),
+                None => self.enter_insert(st),
+            }
         } else if was_visual_op {
             let back = self.visual_return.clone().or_else(|| self.reg.borrow().modes.iter().find(|m| !m.input && m.visual.is_none()).map(|m| m.name.clone()));
             if let Some(b) = back {
@@ -1318,8 +1328,13 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                     None => CursorShape::Default,
                     Some("bar") => CursorShape::Bar,
                     Some("block") => CursorShape::Block,
-                    Some(other) => return Err(rt(format!("cursor는 bar 또는 block이다: {other}"))),
+                    Some("underline") => CursorShape::Underline,
+                    Some(other) => return Err(rt(format!("cursor는 bar, block, underline 중 하나다: {other}"))),
                 };
+                let replace = opts.as_ref().map(|o| o.get::<Option<bool>>("replace")).transpose()?.flatten().unwrap_or(false);
+                if replace && !input {
+                    return Err(rt("replace 모드는 글을 받는다 (input = true)"));
+                }
                 let visual = match get_s("visual")?.as_deref() {
                     None => None,
                     Some("char") => Some(VisualKind::Char),
@@ -1334,7 +1349,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                 }
                 let mut r = reg.borrow_mut();
                 r.modes.retain(|m| m.name != name);
-                r.modes.push(ModeDef { name, label, input, focus, cursor, visual });
+                r.modes.push(ModeDef { name, label, input, focus, cursor, visual, replace });
                 Ok(())
             })?,
         )?;
@@ -1522,6 +1537,7 @@ pub fn key_token(k: &KeyEvent) -> String {
         KeyCode::PageUp => "PageUp".into(),
         KeyCode::PageDown => "PageDown".into(),
         KeyCode::Delete => "Del".into(),
+        KeyCode::Insert => "Insert".into(),
         _ => "?".into(),
     };
     compose(c, a, s && name.chars().count() > 1, &name)
@@ -1599,6 +1615,7 @@ fn normalize_named(inner: &str) -> Result<String, String> {
         "pageup" => "PageUp".into(),
         "pagedown" => "PageDown".into(),
         "del" | "delete" => "Del".into(),
+        "insert" | "ins" => "Insert".into(),
         _ if key.chars().count() == 1 => {
             let ch = key.chars().next().expect("한 글자");
             if !c && !a {
@@ -2510,7 +2527,7 @@ mod tests {
         press(&mut h, &mut st, "<leader>sk");
         let l = st.list.as_ref().expect("Space sk 키맵 목록");
         assert!(l.rows.iter().any(|r| r.cells == ["NORMAL", "Space qq", "나가기"]), "{:?}", l.rows);
-        assert!(l.rows.iter().any(|r| r.cells == ["INSERT", "Esc", "NORMAL"]), "모드마다");
+        assert!(l.rows.iter().any(|r| r.cells == ["INSERT·REPLACE", "Esc", "NORMAL"]), "모드마다 (같은 키는 모드를 합쳐 한 줄)");
         assert!(!l.rows.iter().any(|r| r.cells[0].starts_with("내장")), "builtin_keys = false면 내장 키는 목록에 없다");
         press(&mut h, &mut st, "qq");
         assert_eq!(st.list.as_ref().unwrap().visible().len(), 1, "목록 창이 열려 있으면 글자는 거르기 글자다");
