@@ -1333,10 +1333,11 @@ impl UiState {
             }
             Action::Op(op) => {
                 if self.input.visual().is_some() {
+                    self.note_visual();
                     let (reg, insert) = self.input.op_visual(op, count);
                     self.enter_insert = insert;
                     if op.changes() {
-                        self.record_visual();
+                        self.record_visual(crate::vimops::VisualAct::Op(op), insert);
                     }
                     return self.yanked(reg);
                 }

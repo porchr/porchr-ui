@@ -791,3 +791,16 @@ i<C-o>3lx<Esc>	|abcde
 A<C-o>dbx<Esc>	ab |cd
 i<C-o>vld<Esc>	|abcd
 Ra<C-o>lb<Esc>	|xyz
+# visual 바꾸기의 . (같은 넓이: 한 줄이면 같은 글자 수, 여러 줄이면 같은 줄 수와 끝 줄의 열, 줄 단위면 같은 줄 수)
+vlcX<Esc>w.	|ab cd ef
+vjd.	|a\nb\nc\nd\ne
+Vd.	|a\nb\nc
+Vjd.	|a\nb\nc\nd\ne
+vlU.	|ab cd
+vlrx..	|abcdef
+vlrxw.	|ab cd
+vl~w.	|ab cd
+vlJ.	|a\nb\nc\nd
+vlxw.	|ab cd ef
+v$dj.	|ab\ncd\nef
+vjlyp.	|ab\ncd

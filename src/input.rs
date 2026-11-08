@@ -535,7 +535,11 @@ impl TextInput {
 
     /// 고르기를 `[s, e]`로 (`gn`): 시작 자리 s, 커서 e (글자 단위)
     pub fn select_span(&mut self, s: usize, e: usize) {
-        self.visual = Some((s, VisualKind::Char));
+        self.select_span_kind(s, e, VisualKind::Char);
+    }
+
+    pub fn select_span_kind(&mut self, s: usize, e: usize, kind: VisualKind) {
+        self.visual = Some((s, kind));
         self.cursor = e;
         self.want_col = None;
     }

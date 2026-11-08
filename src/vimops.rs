@@ -16,6 +16,29 @@ pub enum ChangeKind {
     Op(Operator, OpTarget),
     Cmd(Cmd),
     Replace(char),
+    /// visual에서 한 바꾸기와 고른 넓이
+    Visual(VisualAct, Extent),
+}
+
+/// visual에서 한 바꾸기
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum VisualAct {
+    Op(Operator),
+    Cmd(Cmd),
+    Replace(char),
+}
+
+/// 고른 넓이 (`.`가 커서에서 같은 넓이를 고른다): 줄 단위인가, 줄 수, 한 줄이면 글자 수·여러 줄이면 끝 줄의 열(글자 모음 수)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Extent {
+    pub line: bool,
+    pub lines: usize,
+    pub cols: usize,
+}
+
+fn count_clusters(s: &str) -> usize {
+    use unicode_segmentation::UnicodeSegmentation;
+    s.graphemes(true).count()
 }
 
 /// 마지막 바꾸기 (`.`)
@@ -38,6 +61,8 @@ pub struct VimState {
     insert_count: Option<(usize, Cmd)>,
     /// `.`로 다시 하는 중 (기록하지 않는다)
     replaying: bool,
+    /// visual 연산 앞에 기억한 고른 넓이
+    visual_ext: Option<Extent>,
 }
 
 impl UiState {
@@ -55,12 +80,67 @@ impl UiState {
         }
     }
 
-    /// visual에서 바꿨다: `.`는 되풀이하지 않는다
-    pub(crate) fn record_visual(&mut self) {
+    /// visual 연산 앞: 고른 넓이를 기억한다 (`.`가 같은 넓이에 되풀이한다)
+    pub(crate) fn note_visual(&mut self) {
         if !self.vim.replaying {
-            self.vim.last_change = None;
-            self.vim.pending = None;
+            self.vim.visual_ext = self.visual_extent();
         }
+    }
+
+    /// visual에서 바꿨다: `.`는 커서에서 같은 넓이를 골라 되풀이한다 (nvim `visual-repeat`: 한 줄이면 같은 글자 수,
+    /// 여러 줄이면 같은 줄 수와 끝 줄의 같은 열, 줄 단위면 같은 줄 수)
+    pub(crate) fn record_visual(&mut self, act: VisualAct, enters_insert: bool) {
+        if self.vim.replaying {
+            return;
+        }
+        match self.vim.visual_ext.take() {
+            Some(ext) => self.record(ChangeKind::Visual(act, ext), None, enters_insert),
+            None => {
+                self.vim.last_change = None;
+                self.vim.pending = None;
+            }
+        }
+    }
+
+    /// 지금 고르기의 넓이
+    fn visual_extent(&self) -> Option<Extent> {
+        let (s, e, linewise) = self.input.visual_range()?;
+        let t = self.input.text();
+        let (l0, l1) = (edit::line_of(t, s), edit::line_of(t, if linewise { e } else { edit::prev(t, e).max(s) }));
+        if linewise {
+            return Some(Extent { line: true, lines: l1 - l0 + 1, cols: 0 });
+        }
+        let last = edit::prev(t, e).max(s);
+        let cols = if l0 == l1 { count_clusters(&t[s..e]) } else { count_clusters(&t[edit::line_start(t, last)..last]) };
+        Some(Extent { line: false, lines: l1 - l0 + 1, cols })
+    }
+
+    /// `.`: 커서에서 그 넓이를 고른다
+    fn select_extent(&mut self, ext: Extent) {
+        let t = self.input.text();
+        let p = self.input.cursor();
+        let last = edit::line_count(t) - 1;
+        let l1 = (edit::line_of(t, p) + ext.lines - 1).min(last);
+        let step = |from: usize, n: usize| {
+            let le = edit::line_end(t, from);
+            let mut q = from;
+            for _ in 0..n {
+                let nx = edit::next(t, q);
+                if nx >= le {
+                    break;
+                }
+                q = nx;
+            }
+            q
+        };
+        let (end, kind) = if ext.line {
+            (edit::nth_line_start(t, l1), edit::VisualKind::Line)
+        } else if ext.lines == 1 {
+            (step(p, ext.cols.saturating_sub(1)), edit::VisualKind::Char)
+        } else {
+            (step(edit::nth_line_start(t, l1), ext.cols), edit::VisualKind::Char)
+        };
+        self.input.select_span_kind(p, end, kind);
     }
 
     /// INSERT에 들어간다 (플러그인 모드가 바뀔 때)
@@ -122,8 +202,9 @@ impl UiState {
             return;
         }
         if self.input.visual().is_some() {
+            self.note_visual();
             self.input.visual_replace(c);
-            self.record_visual();
+            self.record_visual(VisualAct::Replace(c), false);
             return;
         }
         if self.input.replace_chars(c, count.unwrap_or(1)) {
@@ -166,6 +247,19 @@ impl UiState {
                 self.replace_char(c, count);
                 None
             }
+            ChangeKind::Visual(act, ext) => {
+                self.select_extent(ext);
+                let e = match act {
+                    VisualAct::Op(op) => self.handle_n(crate::keymap::Action::Op(op), None),
+                    VisualAct::Cmd(c) => self.edit_cmd(c, None),
+                    VisualAct::Replace(c) => {
+                        self.replace_char(c, None);
+                        None
+                    }
+                };
+                self.input.visual_stop();
+                e
+            }
         };
         if std::mem::take(&mut self.enter_insert) {
             self.vim.insert_count = None;
@@ -197,6 +291,9 @@ impl UiState {
     pub(crate) fn edit_cmd(&mut self, c: Cmd, count: Option<usize>) -> Option<Effect> {
         let n = count.unwrap_or(1).max(1);
         let visual = self.input.visual().is_some();
+        if visual {
+            self.note_visual();
+        }
         if is_insert_cmd(c) {
             match c {
                 Cmd::Insert => {}
@@ -224,15 +321,15 @@ impl UiState {
             // visual `x` `Del`: 고른 곳 지우기 (Del은 normal의 x로 묶여 있다)
             Cmd::DeleteChar if visual => {
                 let (reg, _) = self.input.op_visual(Operator::Delete, None);
-                self.record_visual();
+                self.record_visual(VisualAct::Cmd(c), false);
                 return self.yanked(reg);
             }
             Cmd::DeleteChar => return self.operate(Operator::Delete, OpTarget::Motion(Motion::Right), count),
             Cmd::DeleteCharBack => return self.operate(Operator::Delete, OpTarget::Motion(Motion::Left), count),
             // visual D X는 고른 줄을 지우고 C S R은 고른 줄을 바꾼다
-            Cmd::DeleteToEnd if visual => return self.visual_lines(Operator::Delete),
-            Cmd::ChangeToEnd | Cmd::SubstituteLine if visual => return self.visual_lines(Operator::Change),
-            Cmd::YankToEnd if visual => return self.visual_lines(Operator::Yank),
+            Cmd::DeleteToEnd if visual => return self.visual_lines(Operator::Delete, c),
+            Cmd::ChangeToEnd | Cmd::SubstituteLine if visual => return self.visual_lines(Operator::Change, c),
+            Cmd::YankToEnd if visual => return self.visual_lines(Operator::Yank, c),
             Cmd::DeleteToEnd => return self.operate(Operator::Delete, OpTarget::Motion(Motion::LineEnd), count),
             Cmd::ChangeToEnd => return self.operate(Operator::Change, OpTarget::Motion(Motion::LineEnd), count),
             Cmd::YankToEnd => return self.operate(Operator::Yank, OpTarget::Motion(Motion::LineEnd), count),
@@ -240,7 +337,7 @@ impl UiState {
             Cmd::Substitute if visual => {
                 let (reg, insert) = self.input.op_visual(Operator::Change, None);
                 self.enter_insert = insert;
-                self.record_visual();
+                self.record_visual(VisualAct::Cmd(c), insert);
                 return self.yanked(reg);
             }
             Cmd::Substitute => {
@@ -252,7 +349,7 @@ impl UiState {
             Cmd::PasteAfter | Cmd::PasteBefore if visual => {
                 let reg = self.paste_source();
                 let old = self.input.visual_paste(&reg);
-                self.record_visual();
+                self.record_visual(VisualAct::Cmd(c), false);
                 // `p`는 지운 글이 레지스터로 간다, `P`는 레지스터를 그대로 둔다
                 if c == Cmd::PasteAfter {
                     return self.yanked(old);
@@ -279,7 +376,7 @@ impl UiState {
             }
             Cmd::Join | Cmd::JoinNoSpace if visual => {
                 self.input.visual_join(c == Cmd::Join);
-                self.record_visual();
+                self.record_visual(VisualAct::Cmd(c), false);
             }
             Cmd::Join | Cmd::JoinNoSpace => {
                 if self.input.join(count.unwrap_or(2).max(2), c == Cmd::Join) {
@@ -288,7 +385,7 @@ impl UiState {
             }
             Cmd::ToggleCaseChar if visual => {
                 self.input.op_visual(Operator::ToggleCase, None);
-                self.record_visual();
+                self.record_visual(VisualAct::Cmd(c), false);
             }
             Cmd::ToggleCaseChar => {
                 if self.input.toggle_case_chars(n) {
@@ -299,7 +396,7 @@ impl UiState {
                 let d = if matches!(c, Cmd::Increment | Cmd::IncrementSeq) { n as i128 } else { -(n as i128) };
                 if visual {
                     self.input.visual_add(d, matches!(c, Cmd::IncrementSeq | Cmd::DecrementSeq));
-                    self.record_visual();
+                    self.record_visual(VisualAct::Cmd(c), false);
                 } else if matches!(c, Cmd::Increment | Cmd::Decrement) && self.input.add_number(d) {
                     self.record(ChangeKind::Cmd(c), count, false);
                 }
@@ -336,11 +433,11 @@ impl UiState {
     }
 
     /// visual의 줄 단위 연산 (`D` `X` `Y` `C` `S` `R`)
-    fn visual_lines(&mut self, op: Operator) -> Option<Effect> {
+    fn visual_lines(&mut self, op: Operator, c: Cmd) -> Option<Effect> {
         let (reg, insert) = self.input.op_visual_lines(op);
         self.enter_insert = insert;
         if op.changes() {
-            self.record_visual();
+            self.record_visual(VisualAct::Cmd(c), insert);
         }
         self.yanked(reg)
     }
