@@ -91,6 +91,9 @@ impl App {
 
     fn handle_key_inner(&mut self, key: &ratatui::crossterm::event::KeyEvent) -> Vec<Effect> {
         if let Some(effects) = self.state.overlay_key(key) {
+            if let Some(p) = self.plugin.as_mut() {
+                p.after_overlay(&mut self.state);
+            }
             return effects;
         }
         if let Some(effects) = self.state.ask_key(key) {

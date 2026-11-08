@@ -252,11 +252,13 @@ pub struct Cmdline {
     pub opened: Option<(usize, crate::model::Fold)>,
     /// 치는 동안의 결과 (찾기 줄 오른쪽)
     pub found: Option<Found>,
+    /// 연산자 뒤에 연 찾기 줄 (`d/글<CR>`, 로드맵 T-2b): Enter면 찾은 곳까지 그 연산자
+    pub op: Option<(crate::edit::Operator, Option<usize>)>,
 }
 
 impl Cmdline {
     pub fn new(backward: bool, origin: Origin, count: Option<usize>) -> Self {
-        Self { backward, input: TextInput::default(), origin, count, hist: None, opened: None, found: None }
+        Self { backward, input: TextInput::default(), origin, count, hist: None, opened: None, found: None, op: None }
     }
 
     pub fn prompt(&self) -> char {

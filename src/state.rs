@@ -79,6 +79,8 @@ pub enum OpTarget {
     TextObj(TextObj),
     /// 연산자를 두 번 (`dd` `cc` `yy`): 지금 줄부터 count줄
     Lines,
+    /// 연산자 뒤 `v`(false)·`V`(true) + 이동 (`dvj`, 로드맵 T-2b)
+    Forced(Motion, bool),
 }
 
 /// 코어와 프로토콜 버전이 맞지 않을 때 (ADR-0012). 알리고 계속 돈다
@@ -363,17 +365,34 @@ impl UiState {
 
     /// 연산자 + 이동·텍스트 객체·줄 (플러그인 호스트가 연산자 대기 뒤에 부른다). 입력창에 있을 때만
     pub fn operate(&mut self, op: Operator, target: OpTarget, count: Option<usize>) -> Option<Effect> {
+        // `.`는 H M L·찾기를 그때의 보이는 곳·찾은 곳으로 다시 푼다 (푼 자리를 기억하지 않는다)
+        let orig = target;
         // `;` `,`는 마지막 글자 찾기로 (찾은 적이 없으면 아무것도 하지 않는다)
         let target = match target {
             OpTarget::Motion(m) => OpTarget::Motion(self.resolve_window(self.resolve_motion(m)?, count, true)),
+            OpTarget::Forced(m, l) => OpTarget::Forced(self.resolve_window(self.resolve_motion(m)?, count, true), l),
             t => t,
         };
+        // dgn cgn: 찾은 곳 (`.`는 다음 찾은 곳에 되풀이한다: 기록하는 것은 텍스트 객체 그대로)
+        if let OpTarget::TextObj(TextObj::Match { forward }) = target {
+            if self.focus != Focus::Input {
+                return None;
+            }
+            let (s, e) = self.match_range(forward, false)?;
+            let (reg, insert) = self.input.op_span(op, s, e);
+            self.enter_insert = insert;
+            if op.changes() {
+                self.record(crate::vimops::ChangeKind::Op(op, target), count, insert);
+            }
+            return self.yanked(reg);
+        }
         // 본문은 읽기 전용: 복사(y)만
         if self.focus == Focus::Transcript && op == Operator::Yank {
             let reg = match target {
                 OpTarget::Motion(m) => self.body.yank_motion(m, count),
                 OpTarget::TextObj(o) => self.body.yank_textobj(o, count),
                 OpTarget::Lines => self.body.yank_lines(count),
+                OpTarget::Forced(m, _) => self.body.yank_motion(m, count),
             };
             self.sync_selected();
             return self.yanked(reg);
@@ -385,11 +404,17 @@ impl UiState {
             OpTarget::Motion(m) => self.input.op_motion(op, m, count),
             OpTarget::TextObj(o) => self.input.op_textobj(op, o, count),
             OpTarget::Lines => self.input.op_lines(op, count),
+            OpTarget::Forced(m, l) => self.input.op_motion_forced(op, m, count, l),
         };
         self.enter_insert = insert;
         // `.`가 다시 할 바꾸기 (지우기·바꾸기는 범위가 있었을 때만)
         if op.changes() && (reg.is_some() || insert || !matches!(op, Operator::Delete | Operator::Change)) {
-            self.record(crate::vimops::ChangeKind::Op(op, target), count, insert);
+            let rec = match orig {
+                OpTarget::Motion(Motion::SearchNext | Motion::SearchPrev | Motion::WindowTop | Motion::WindowMiddle | Motion::WindowBottom)
+                | OpTarget::Forced(Motion::SearchNext | Motion::SearchPrev | Motion::WindowTop | Motion::WindowMiddle | Motion::WindowBottom, _) => orig,
+                _ => target,
+            };
+            self.record(crate::vimops::ChangeKind::Op(op, rec), count, insert);
         }
         self.yanked(reg)
     }
@@ -1282,6 +1307,18 @@ impl UiState {
                     }
                 }
             }
+            // gn gN: 찾은 곳을 고른다 (visual이면 그 찾은 곳 끝까지 늘린다)
+            Action::TextObj(TextObj::Match { forward }) => {
+                let visual = self.input.visual().is_some();
+                if let Some((s, e)) = self.match_range(forward, visual) {
+                    let end = crate::edit::prev(self.input.text(), e);
+                    match self.input.visual() {
+                        Some(_) => self.input.set_cursor(if forward { end } else { s }),
+                        None if forward => self.input.select_span(s, end),
+                        None => self.input.select_span(end, s),
+                    }
+                }
+            }
             // 텍스트 객체·연산자가 혼자 오면 visual에서만 (연산자 대기는 플러그인 호스트가 한다)
             Action::TextObj(o) => {
                 if self.input.visual().is_some() {
@@ -1519,7 +1556,9 @@ impl UiState {
             // 찾기·턴 점프·마크 (묶음 D-3, jump.rs)
             Action::SearchForward | Action::SearchBackward => self.search_open(a == Action::SearchBackward, count),
             Action::SearchNext | Action::SearchPrev => self.search_repeat(a == Action::SearchNext, count),
-            Action::SearchWordForward | Action::SearchWordBackward => self.search_word(a == Action::SearchWordBackward, count),
+            Action::SearchWordForward | Action::SearchWordBackward => self.search_word(a == Action::SearchWordBackward, count, true),
+            Action::SearchPartForward | Action::SearchPartBackward => self.search_word(a == Action::SearchPartBackward, count, false),
+            Action::SearchDeclaration => self.search_declaration(),
             Action::SearchClear => self.search_clear(),
             Action::TurnNext | Action::TurnPrev => self.turn_step(a == Action::TurnNext, n as usize),
             // 글자 하나를 받는 동작: 키 처리기(plugin.rs)가 다음 키와 함께 `mark_char`를 부른다
@@ -1535,6 +1574,8 @@ impl UiState {
             | Action::InsertLiteral
             | Action::InsertRegister => {}
             Action::EditorOpen => return Some(Effect::OpenEditor),
+            // 연산자를 기다릴 때만 뜻이 있다 (plugin.rs)
+            Action::OpForceChar | Action::OpForceLine => {}
             Action::JumpOlder | Action::JumpNewer => self.jump_step(if a == Action::JumpOlder { -n } else { n }),
             Action::ChangeOlder | Action::ChangeNewer => self.change_step(if a == Action::ChangeOlder { -n } else { n }),
             Action::MarkNext | Action::MarkPrev | Action::MarkNextLine | Action::MarkPrevLine => self.mark_step(a, count),

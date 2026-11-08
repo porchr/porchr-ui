@@ -658,3 +658,39 @@ majjmbG[`	a|bc\ndef\nghi
 mbkma]'	abc\ndef\ng|hi
 '(	a b. c |d. e
 '}	a\n|b\n\nc
+
+# 찾기 잇기 (로드맵 T-2b): gn gN cgn + ., g* g#, gd gD, 연산자 뒤 / ? n N
+/ab<CR>0cgnX<Esc>.	|ab ab ab
+/ab<CR>0cgnX<Esc>..	|ab\nab\nab
+/ab<CR>0dgn	|ab ab ab
+/ab<CR>0dgN	xx ab ab|
+/ab<CR>0gn	|x ab ab
+/ab<CR>0gny	|x ab ab
+/ab<CR>0gngn	|x ab ab ab
+/ab<CR>$gN	|x ab ab ab
+/ab<CR>0lgnd	|ab x ab
+g*	|ab abc ab
+g#	ab abc |ab
+2g*	|ab abc ab
+gd	foo bar |foo
+gD	x foo\nfoo |foo
+gdx	a foo |foo
+d/c<CR>	|ab cd ef
+d/c<CR>.	|ab cd ef cd
+d?a<CR>	xa b |c
+c/d<CR>X<Esc>	|ab cd
+y/d<CR>	|ab cd
+d2/b<CR>	|ab ab ab
+/b<CR>0dn	|ab ab ab
+/b<CR>$dN	ab ab a|b
+d/x<CR>	|ab\nxy
+d/ab<CR>	|ab ab
+dvj	a|bc\ndef
+dve	|abc def
+dvw	|abc def
+dVw	ab|c def\nx
+yVl	|abc\ndef
+dv$	a|bc
+gd	foo\n- foo\nbar |foo
+gd	# foo\nfoo\nx |foo
+dH.	a\nb\n|c\nd\ne

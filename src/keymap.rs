@@ -171,6 +171,10 @@ pub enum Action {
     SearchWordForward,
     SearchWordBackward,
     SearchClear,
+    /// `g*` `g#` (낱말 일부도), `gd` `gD` (글에서 처음 나오는 곳), 로드맵 T-2b
+    SearchPartForward,
+    SearchPartBackward,
+    SearchDeclaration,
     /// 세션 찾기 창 (단계 6-2, search_all.rs): 세션을 넘어 코어 색인에서 찾는다 (ADR-0026)
     SearchSessions,
     /// 커서 낱말(visual이면 고른 글)로 세션 찾기 창을 연다 (LazyVim `<leader>sw`)
@@ -209,6 +213,9 @@ pub enum Action {
     /// vim 편집 (묶음 D, edit.rs). 입력창에서 먹는다. 대화 창(읽기 전용 버퍼, 묶음 D-2)은 이동·고르기·복사만
     Motion(Motion),
     TextObj(TextObj),
+    /// 연산자 뒤 `v` `V`: 다음 이동을 글자·줄 단위로 (로드맵 T-2b, `:h o_v`. 연산자를 기다릴 때만)
+    OpForceChar,
+    OpForceLine,
     Op(Operator),
     Edit(Cmd),
     /// 입력창 자동완성 (단계 4 F5, complete.rs)
@@ -365,6 +372,11 @@ impl Action {
         Action::SearchWordForward,
         Action::SearchWordBackward,
         Action::SearchClear,
+        Action::OpForceChar,
+        Action::OpForceLine,
+        Action::SearchPartForward,
+        Action::SearchPartBackward,
+        Action::SearchDeclaration,
         Action::SearchSessions,
         Action::SearchSessionsWord,
         Action::TurnNext,
@@ -497,6 +509,11 @@ impl Action {
             Action::SearchWordForward => "search.word_forward",
             Action::SearchWordBackward => "search.word_backward",
             Action::SearchClear => "search.clear",
+            Action::OpForceChar => "op.force_char",
+            Action::OpForceLine => "op.force_line",
+            Action::SearchPartForward => "search.part_forward",
+            Action::SearchPartBackward => "search.part_backward",
+            Action::SearchDeclaration => "search.declaration",
             Action::SearchSessions => "search.sessions",
             Action::SearchSessionsWord => "search.sessions_word",
             Action::TurnNext => "turn.next",
@@ -640,6 +657,11 @@ impl Action {
             Action::SearchWordForward => "커서 낱말 찾기",
             Action::SearchWordBackward => "커서 낱말 뒤로 찾기",
             Action::SearchClear => "찾은 곳 칠하기 끄기",
+            Action::OpForceChar => "글자 단위로 (연산자 뒤 v)",
+            Action::OpForceLine => "줄 단위로 (연산자 뒤 V)",
+            Action::SearchPartForward => "커서 낱말 찾기 (낱말 일부도)",
+            Action::SearchPartBackward => "커서 낱말 뒤로 찾기 (낱말 일부도)",
+            Action::SearchDeclaration => "커서 낱말이 처음 나오는 곳",
             Action::SearchSessions => "세션 찾기",
             Action::SearchSessionsWord => "커서 낱말·고른 글로 세션 찾기",
             Action::TurnNext => "다음 턴",

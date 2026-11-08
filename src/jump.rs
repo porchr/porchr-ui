@@ -263,7 +263,7 @@ impl UiState {
     }
 
     /// `*` `#`: 커서 낱말을 낱말 통째로 찾는다 (낱말 처음에서 앞·뒤로)
-    pub(crate) fn search_word(&mut self, backward: bool, count: Option<usize>) {
+    pub(crate) fn search_word(&mut self, backward: bool, count: Option<usize>, whole: bool) {
         let Some(origin) = self.search_origin() else { return };
         let (text, cursor) = match origin {
             Origin::Transcript { .. } => (self.body.text(), self.body.cursor()),
@@ -278,7 +278,7 @@ impl UiState {
             Origin::Transcript { scroll, .. } => Origin::Transcript { anchor: self.body.anchor_of(s), scroll },
             Origin::Input { top, .. } => Origin::Input { cursor: s, top },
         };
-        let p = Pattern::word(&word, keyword, self.search_opts);
+        let p = Pattern::word(&word, keyword && whole, self.search_opts);
         search::remember(&mut self.search_history, &word);
         self.last_search = Some(LastSearch { pattern: p.clone(), backward });
         self.hl_on = self.search_opts.hlsearch;
@@ -323,8 +323,7 @@ impl UiState {
                 return Some(vec![]);
             }
             KeyCode::Enter => {
-                self.cmdline_confirm();
-                return Some(vec![]);
+                return Some(self.cmdline_confirm().into_iter().collect());
             }
             // 빈 찾기 줄에서 BS는 그만두기 (vim과 같다)
             KeyCode::Backspace | KeyCode::Char('h') if (key.code == KeyCode::Backspace || ctrl) && cl.input.is_empty() => {
@@ -428,8 +427,8 @@ impl UiState {
     }
 
     /// Enter: 찾는다. 빈 글이면 마지막으로 찾은 것을 이 쪽으로 (vim `/<CR>`)
-    fn cmdline_confirm(&mut self) {
-        let Some(cl) = self.cmdline.take() else { return };
+    fn cmdline_confirm(&mut self) -> Option<Effect> {
+        let Some(cl) = self.cmdline.take() else { return None };
         if let Some(i) = cl.opened {
             self.refold(i);
         }
@@ -440,7 +439,7 @@ impl UiState {
                 Some(l) => l.pattern.clone(),
                 None => {
                     self.notify("찾을 글이 없다");
-                    return;
+                    return None;
                 }
             }
         } else {
@@ -449,7 +448,105 @@ impl UiState {
         };
         self.last_search = Some(LastSearch { pattern: pattern.clone(), backward: cl.backward });
         self.hl_on = self.search_opts.hlsearch;
+        // 연산자 뒤 (`d/글<CR>`): 찾은 곳 바로 앞까지 그 연산자 (`.`는 마지막으로 찾은 것으로 되풀이한다)
+        if let Some((op, count)) = cl.op {
+            return self.operate(op, crate::state::OpTarget::Motion(Motion::SearchNext), count);
+        }
         self.search_jump(&pattern, !cl.backward, cl.count, Some(cl.origin));
+        None
+    }
+
+    /// 연산자 뒤 `/` `?` (`d/글<CR>`, 로드맵 T-2b): 찾기 줄을 열고 Enter에 그 연산자를 한다 (입력창만)
+    pub(crate) fn search_open_op(&mut self, backward: bool, op: crate::edit::Operator, count: Option<usize>) {
+        if self.focus != Focus::Input && !(self.focus == Focus::Transcript && op == crate::edit::Operator::Yank) {
+            return;
+        }
+        if let Some(o) = self.search_origin() {
+            let mut cl = Cmdline::new(backward, o, None);
+            cl.op = Some((op, count));
+            self.cmdline = Some(cl);
+            self.which_key = None;
+        }
+    }
+
+    /// 지금 창의 글에서 마지막으로 찾은 것이 다 있는 곳 `[s, e)`들, 커서
+    fn matches_here(&self) -> Option<(Vec<(usize, usize)>, usize)> {
+        let p = &self.last_search.as_ref()?.pattern;
+        match self.focus {
+            Focus::Input => Some((search::find_all(self.input.text(), p), self.input.cursor())),
+            Focus::Transcript if self.body_cursor() => Some((search::find_all(self.body.text(), p), self.body.cursor())),
+            _ => None,
+        }
+    }
+
+    /// `d/글` `dn` `dN`: 마지막으로 찾은 것을 같은(`SearchNext`)·반대(`SearchPrev`) 쪽으로 count번 간 자리 (`Pos`). 다른 이동은 그대로.
+    /// 못 찾으면 그대로 둔다 (edit.rs가 움직이지 않는다)
+    pub(crate) fn resolve_search(&self, m: Motion, count: Option<usize>) -> Motion {
+        if !matches!(m, Motion::SearchNext | Motion::SearchPrev) {
+            return m;
+        }
+        let Some(l) = &self.last_search else { return m };
+        let Some((ms, cur)) = self.matches_here() else { return m };
+        let forward = (m == Motion::SearchNext) != l.backward;
+        let keys: Vec<usize> = ms.iter().map(|x| x.0).collect();
+        match step(&keys, cur, forward, self.search_opts.wrapscan, count.unwrap_or(1).max(1)) {
+            Ok((i, _)) => Motion::Pos(keys[i]),
+            Err(_) => m,
+        }
+    }
+
+    /// `gn` `gN`: 커서가 있는(없으면 다음·앞) 찾은 곳 `[s, e)` (wrapscan이면 돈다). `beyond`면 커서가 있는 곳은 건너뛴다
+    /// (visual에서 `gn`을 또 누르면 다음 찾은 곳 끝까지 늘린다)
+    pub(crate) fn match_range(&self, forward: bool, beyond: bool) -> Option<(usize, usize)> {
+        let (ms, cur) = self.matches_here()?;
+        let hit = match (forward, beyond) {
+            (true, false) => ms.iter().find(|(_, e)| *e > cur),
+            (true, true) => ms.iter().find(|(s, _)| *s > cur),
+            (false, false) => ms.iter().rev().find(|(s, _)| *s <= cur),
+            (false, true) => ms.iter().rev().find(|(_, e)| *e <= cur),
+        };
+        let hit = hit.or_else(|| if !self.search_opts.wrapscan { None } else if forward { ms.first() } else { ms.last() });
+        hit.copied().filter(|(s, e)| e > s)
+    }
+
+    /// `gd` `gD`: 커서 낱말이 글에서 처음 나오는 곳으로 (낱말 통째로, 찾는 글이 된다. 뛰기).
+    /// nvim의 gd는 지금 함수 처음부터 찾지만 글에는 함수가 없어 gD와 같다. 커서 줄과 그 뒤는 보지 않는다 (nvim과 같다)
+    pub(crate) fn search_declaration(&mut self) {
+        let Some(origin) = self.search_origin() else { return };
+        let (text, cursor) = match origin {
+            Origin::Transcript { .. } => (self.body.text(), self.body.cursor()),
+            Origin::Input { .. } => (self.input.text(), self.input.cursor()),
+        };
+        let Some((s, e, keyword)) = search::word_under(text, cursor) else {
+            self.notify("커서 아래에 낱말이 없다");
+            return;
+        };
+        let word = text[s..e].to_string();
+        let p = Pattern::word(&word, keyword, self.search_opts);
+        // nvim find_decl: 커서 줄보다 앞 줄에서 처음 나오는 곳 (주석 줄은 건너뛴다. 같은 줄이나 뒤면 못 찾은 것)
+        let line = edit::line_of(text, cursor);
+        let first = search::find_all(text, &p).into_iter().map(|m| m.0).find(|q| {
+            let ls = edit::line_start(text, *q);
+            edit::line_of(text, *q) < line && edit::comment_leader(&text[ls..edit::line_end(text, ls)]).is_none()
+        });
+        search::remember(&mut self.search_history, &word);
+        self.last_search = Some(LastSearch { pattern: p, backward: false });
+        self.hl_on = self.search_opts.hlsearch;
+        let Some(q) = first else { return };
+        match origin {
+            Origin::Transcript { .. } => self.body_jump(|s| {
+                s.body.jump_to(q);
+                s.sync_selected();
+            }),
+            Origin::Input { .. } => {
+                let before = self.input.cursor();
+                self.input.set_cursor(q);
+                if self.vi_normal {
+                    self.input.clamp_normal();
+                }
+                self.input_jumped(before);
+            }
+        }
     }
 
     // ---- 턴 점프 ----

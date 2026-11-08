@@ -88,6 +88,9 @@ pub enum Motion {
     /// 마크로 가기 (로드맵 T-2b): `` `a ``는 그 자리(바이트, 글자 단위), `'a`는 그 줄(0부터)의 첫 글자 (줄 단위)
     Pos(usize),
     LineFirst(usize),
+    /// 연산자 뒤 찾기 (`d/글<CR>` `dn` `dN`): 마지막으로 찾은 것을 같은·반대 쪽으로 (UiState가 `Pos`로 바꾼다)
+    SearchNext,
+    SearchPrev,
 }
 
 /// 연산자와 쓸 때 범위를 어떻게 잡나 (`:h exclusive`, `:h linewise`)
@@ -240,6 +243,8 @@ impl Motion {
             Motion::GotoLine(_) => "motion.goto_line",
             Motion::Pos(_) => "motion.pos",
             Motion::LineFirst(_) => "motion.line_first",
+            Motion::SearchNext => "motion.search_next",
+            Motion::SearchPrev => "motion.search_prev",
         }
     }
 
@@ -292,6 +297,8 @@ impl Motion {
             Motion::GotoLine(_) => "그 줄",
             Motion::Pos(_) => "그 자리",
             Motion::LineFirst(_) => "그 줄 첫 글자",
+            Motion::SearchNext => "다음 찾은 곳",
+            Motion::SearchPrev => "앞 찾은 곳",
         }
     }
 }
@@ -311,6 +318,8 @@ pub enum TextObj {
     Sentence { inner: bool },
     /// `it` `at`: XML·HTML 태그 짝
     Tag { inner: bool },
+    /// `gn` `gN`: 마지막으로 찾은 것의 다음·앞 찾은 곳 (로드맵 T-2b. 찾는 글은 UiState가 안다)
+    Match { forward: bool },
 }
 
 impl TextObj {
@@ -339,6 +348,8 @@ impl TextObj {
         TextObj::Sentence { inner: false },
         TextObj::Tag { inner: true },
         TextObj::Tag { inner: false },
+        TextObj::Match { forward: true },
+        TextObj::Match { forward: false },
     ];
 
     pub fn name(self) -> &'static str {
@@ -368,6 +379,8 @@ impl TextObj {
             T::Sentence { inner: false } => "textobj.a_sentence",
             T::Tag { inner: true } => "textobj.inner_tag",
             T::Tag { inner: false } => "textobj.a_tag",
+            T::Match { forward: true } => "textobj.next_match",
+            T::Match { forward: false } => "textobj.prev_match",
         }
     }
 
@@ -388,6 +401,8 @@ impl TextObj {
             T::Sentence { inner: false } => "문장과 공백",
             T::Tag { inner: true } => "태그 안",
             T::Tag { inner: false } => "태그까지",
+            T::Match { forward: true } => "다음 찾은 곳",
+            T::Match { forward: false } => "앞 찾은 곳",
         }
     }
 }
@@ -1525,7 +1540,7 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize, w
         Motion::BufferStart => to_line(0),
         Motion::BufferEnd => t.len(),
         Motion::Find(f) => find_char(t, p, f, n)?,
-        Motion::RepeatFind | Motion::RepeatFindBack | Motion::WindowTop | Motion::WindowMiddle | Motion::WindowBottom => return None,
+        Motion::RepeatFind | Motion::RepeatFindBack | Motion::WindowTop | Motion::WindowMiddle | Motion::WindowBottom | Motion::SearchNext | Motion::SearchPrev => return None,
         Motion::GotoLine(l) => to_line(l.min(last)),
         Motion::Pos(q) => {
             let mut q = q.min(t.len());
@@ -1640,6 +1655,21 @@ pub fn op_range(t: &str, p: usize, m: Motion, count: Option<usize>, op: Operator
     }
 }
 
+/// 연산자 뒤 `v` `V` (로드맵 T-2b, `:h o_v`): `linewise`면 줄 단위로. 아니면 줄 단위 이동은 글자 단위(끝은 넣지 않는다)로,
+/// 글자 단위 이동은 끝 글자를 넣고 빼기를 뒤집는다
+#[allow(clippy::too_many_arguments)]
+pub fn op_range_forced(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize, width: usize, linewise: bool) -> Option<(usize, usize, bool)> {
+    let q = motion(t, p, m, count, want, width)?;
+    let (s, e) = (p.min(q), p.max(q));
+    if linewise {
+        return Some(lines_range(t, line_of(t, s), line_of(t, e)));
+    }
+    match kind_of(m, count) {
+        Kind::Linewise | Kind::Inclusive => Some((s, e, false)),
+        Kind::Exclusive => Some((s, inclusive_end(t, e), false)),
+    }
+}
+
 /// 끝 글자까지 넣는 범위의 끝 (줄 끝 '\n'은 넣지 않는다)
 fn inclusive_end(t: &str, e: usize) -> usize {
     match char_at(t, e) {
@@ -1667,6 +1697,7 @@ pub fn textobj(t: &str, p: usize, obj: TextObj, count: usize) -> Option<(usize, 
         TextObj::Paragraph { inner } => paragraph_obj(t, p, inner, n),
         TextObj::Sentence { inner } => sentence_obj(t, p, inner).map(|(s, e)| (s, e, false)),
         TextObj::Tag { inner } => tag_obj(t, p, inner, n).map(|(s, e)| (s, e, false)),
+        TextObj::Match { .. } => None,
     }
 }
 
@@ -2024,7 +2055,7 @@ pub fn map_case(s: &str, op: Operator) -> String {
 
 /// 줄 잇기에서 지울 주석 앞머리 (nvim `formatoptions` j, 기본 `comments`의 `//` `#`(뒤 공백) `%` `XCOMM` `>` `-`(뒤 공백)
 /// `*`(뒤 공백)). 줄 처음 공백 뒤 앞머리 글자 수
-fn comment_leader(line: &str) -> Option<usize> {
+pub(crate) fn comment_leader(line: &str) -> Option<usize> {
     let lead = line.len() - line.trim_start_matches(is_space).len();
     let rest = &line[lead..];
     for (pat, need_blank) in [("//", false), ("XCOMM", false), ("#", true), ("%", false), ("-", true), ("*", true)] {

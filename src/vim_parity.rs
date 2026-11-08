@@ -106,7 +106,9 @@ pub fn press(h: &mut PluginHost, st: &mut UiState, keys: &str) {
     let toks = parse_keys(keys).unwrap_or_else(|e| panic!("키 {keys}: {e}"));
     for tok in toks {
         let ev = key_event(&tok);
-        if st.overlay_key(&ev).is_none() && st.ask_key(&ev).is_none() {
+        if st.overlay_key(&ev).is_some() {
+            h.after_overlay(st);
+        } else if st.ask_key(&ev).is_none() {
             h.on_key(&ev, st);
         }
         st.completion_refresh();

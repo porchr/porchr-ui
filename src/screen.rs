@@ -203,6 +203,7 @@ impl UiState {
 
     /// `H` `M` `L`을 지금 창의 보이는 곳으로 `GotoLine`에 (연산자 뒤면 scrolloff를 보지 않는다). 다른 이동은 그대로
     pub(crate) fn resolve_window(&self, m: Motion, count: Option<usize>, op: bool) -> Motion {
+        let m = self.resolve_search(m, count);
         let p = match m {
             Motion::WindowTop => Place::Top,
             Motion::WindowMiddle => Place::Middle,

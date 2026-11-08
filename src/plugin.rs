@@ -212,6 +212,8 @@ struct CharWait {
 struct PendingOp {
     op: Operator,
     count: Option<usize>,
+    /// 연산자 뒤 `v`(false)·`V`(true): 다음 이동을 글자·줄 단위로
+    force: Option<bool>,
     /// 누른 키 (showcmd)
     keys: String,
 }
@@ -703,6 +705,16 @@ impl PluginHost {
         self.lookup(mode, win, buf)
     }
 
+    /// 떠 있는 창(찾기 줄 등)이 키를 받은 뒤: 연산자 뒤 찾기(`c/글<CR>`)가 INSERT로 가자고 했으면 INSERT로, 입력창 마크 맞추기
+    pub fn after_overlay(&mut self, st: &mut UiState) {
+        if st.enter_insert {
+            self.after_edit(st, false);
+        }
+        if !self.current_mode().is_some_and(|m| m.input) {
+            st.sync_input_marks();
+        }
+    }
+
     pub fn on_key(&mut self, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
         let effects = self.on_key_inner(key, st);
         self.update_showcmd(st);
@@ -862,8 +874,28 @@ impl PluginHost {
                     return vec![];
                 }
             }
+            // g?? (rot13 줄): `?`는 찾기 키라 같은 연산자 두 번으로 친다
+            if let Run::Action(Action::SearchBackward) = run {
+                if p.op == Operator::Rot13 {
+                    let effects: Vec<Effect> = st.operate(p.op, OpTarget::Lines, mul(p.count, count)).into_iter().collect();
+                    self.after_edit(st, false);
+                    return effects;
+                }
+            }
+            // 연산자 뒤 `/` `?`: 찾기 줄을 열고 Enter에 찾은 곳까지 (`d/글<CR>`, 로드맵 T-2b)
+            if let Run::Action(a @ (Action::SearchForward | Action::SearchBackward)) = run {
+                st.search_open_op(a == Action::SearchBackward, p.op, mul(p.count, count));
+                return vec![];
+            }
+            if let Run::Action(a @ (Action::OpForceChar | Action::OpForceLine)) = run {
+                self.op = Some(PendingOp { force: Some(a == Action::OpForceLine), keys: format!("{}{keys}", p.keys), ..p });
+                return vec![];
+            }
             let target = match run {
+                Run::Action(Action::Motion(m)) if p.force.is_some() => Some(OpTarget::Forced(m, p.force == Some(true))),
                 Run::Action(Action::Motion(m)) => Some(OpTarget::Motion(m)),
+                Run::Action(Action::SearchNext) => Some(OpTarget::Motion(Motion::SearchNext)),
+                Run::Action(Action::SearchPrev) => Some(OpTarget::Motion(Motion::SearchPrev)),
                 Run::Action(Action::TextObj(o)) => Some(OpTarget::TextObj(o)),
                 Run::Action(Action::Op(o)) if o == p.op => Some(OpTarget::Lines),
                 _ => None,
@@ -920,7 +952,7 @@ impl PluginHost {
             if st.visual().is_none() {
                 if op_here(op) {
                     let keys = if keys.is_empty() { op.name().trim_start_matches("op.")[..1].to_string() } else { keys };
-                    self.op = Some(PendingOp { op, count, keys });
+                    self.op = Some(PendingOp { op, count, keys, force: None });
                 }
                 return vec![];
             }

@@ -447,11 +447,31 @@ impl TextInput {
     }
 
     /// 연산자 + 이동. 지우거나 복사한 글을 돌려준다 (레지스터와 클립보드로). 바꾸기면 `true`(INSERT로 간다)
+    /// 연산자 + `v` `V` + 이동 (`dvj` `dVw`, `:h o_v`)
+    pub fn op_motion_forced(&mut self, op: Operator, m: Motion, count: Option<usize>, linewise: bool) -> (Option<Register>, bool) {
+        match edit::op_range_forced(&self.text, self.cursor, m, count, self.col_want(), self.wrap_width, linewise) {
+            Some((s, e, l)) => self.operate(op, s, e, l),
+            None => (None, false),
+        }
+    }
+
     pub fn op_motion(&mut self, op: Operator, m: Motion, count: Option<usize>) -> (Option<Register>, bool) {
         match edit::op_range(&self.text, self.cursor, m, count, op, self.col_want(), self.wrap_width) {
             Some((s, e, linewise)) => self.operate(op, s, e, linewise),
             None => (None, false),
         }
+    }
+
+    /// 연산자 + 범위 `[s, e)` 글자 단위 (`dgn`: 찾은 곳)
+    pub fn op_span(&mut self, op: Operator, s: usize, e: usize) -> (Option<Register>, bool) {
+        self.operate(op, s, e, false)
+    }
+
+    /// 고르기를 `[s, e]`로 (`gn`): 시작 자리 s, 커서 e (글자 단위)
+    pub fn select_span(&mut self, s: usize, e: usize) {
+        self.visual = Some((s, VisualKind::Char));
+        self.cursor = e;
+        self.want_col = None;
     }
 
     /// 연산자 + 텍스트 객체 (`diw`)
