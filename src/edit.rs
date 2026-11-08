@@ -1,13 +1,26 @@
 //! vim식 편집 엔진의 순수 함수 (ADR-0016, `ui-overhaul.md` 5장 R7). 글(&str)과 바이트 위치만 다룬다.
 //! 입력창(input.rs `TextInput`)이 쓰고, 묶음 D-2의 본문 읽기 전용 버퍼도 같은 함수를 쓴다.
+//! 동작은 nvim과 맞댄다 (로드맵 T-2: `tests/vim/cases.txt`, `src/vim_parity.rs`).
 //!
 //! - 위치는 늘 글자 경계의 바이트 위치다. 줄 끝 위치는 그 줄의 '\n' 자리(마지막 줄이면 글 길이)다
 //! - 빈 줄의 위치는 그 줄의 '\n' 자리(마지막 빈 줄이면 글 길이)다
-//! - 단어(word)는 nvim처럼 글자 갈래로 나눈다: 공백 / 기호 / 영문·숫자·`_` / 한글 / 한자·가나. 그래서 `porchr를`은 두 단어다.
-//!   WORD(`W B E`)는 공백이 아닌 글자 덩어리다
+//! - 단어(word)는 nvim처럼 글자 갈래로 나눈다 (nvim `utf_class`): 공백 / 기호 / 영문·숫자·`_` / 한글 음절 / 히라가나 /
+//!   가타카나 / 한자 / 그림 글자. 그래서 `porchr를`은 두 단어다. WORD(`W B E`)는 공백이 아닌 글자 덩어리다
 //! - 세로 이동(`j k gg G`)은 화면 열(한글은 2칸)을 지킨다. nvim 기본값(`nostartofline`)처럼 `gg`·`G`·`dd`도 열을 지킨다
+//! - 화면 줄 이동(`gj gk g0 g^ g$ gm`)은 감는 폭(`width`)으로 센다. 0이면 글 줄로 본다
 
 use crate::wrap::char_width;
+
+/// 글자 찾기 (`f F t T`, `;` `,`로 되풀이)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Find {
+    pub ch: char,
+    pub forward: bool,
+    /// `t` `T`: 그 글자 바로 앞(뒤)까지
+    pub till: bool,
+    /// `;` `,`로 되풀이한 `t` `T`: 바로 옆 글자면 건너뛴다 (nvim `cpo`에 `;`가 없을 때)
+    pub skip: bool,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Motion {
@@ -21,6 +34,9 @@ pub enum Motion {
     BigWordNext,
     BigWordPrev,
     BigWordEnd,
+    /// `ge` `gE`: 앞 단어의 끝
+    WordEndPrev,
+    BigWordEndPrev,
     LineStart,
     FirstChar,
     LineEnd,
@@ -29,6 +45,39 @@ pub enum Motion {
     /// `{` `}`: 앞·다음 빈 줄 (문단 경계)
     ParagraphPrev,
     ParagraphNext,
+    /// `(` `)`: 앞·다음 문장 처음
+    SentencePrev,
+    SentenceNext,
+    /// `%`: 짝 괄호 (숫자면 그 퍼센트 줄)
+    MatchPair,
+    /// `+` `-` `_`: 아래·위 줄의 첫 글자, `_`는 숫자-1줄 아래
+    NextLineFirst,
+    PrevLineFirst,
+    LineFirstDown,
+    /// `g_`: 줄의 마지막 공백 아닌 글자
+    LastNonBlank,
+    /// `|`: 숫자째 화면 열
+    Column,
+    /// `go`: 숫자째 바이트
+    Byte,
+    /// `gj` `gk` `g0` `g^` `g$` `gm`: 화면 줄 단위, `gM`: 글 줄의 가운데
+    ScreenDown,
+    ScreenUp,
+    ScreenLineStart,
+    ScreenFirstChar,
+    ScreenLineEnd,
+    ScreenMiddle,
+    LineMiddle,
+    /// `Ctrl+Home` `Ctrl+End`: 글 처음·끝
+    BufferStart,
+    BufferEnd,
+    /// normal `BS`: 왼쪽, 줄 처음이면 앞 줄 끝으로 (nvim `whichwrap=b,s`)
+    LeftWrap,
+    /// `f F t T`로 찾은 글자 (글자는 키 처리기가 받는다)
+    Find(Find),
+    /// `;` `,`: 마지막 글자 찾기를 같은·반대 방향으로 (UiState가 `Find`로 바꾼다)
+    RepeatFind,
+    RepeatFindBack,
 }
 
 /// 연산자와 쓸 때 범위를 어떻게 잡나 (`:h exclusive`, `:h linewise`)
@@ -43,6 +92,7 @@ pub enum Kind {
 }
 
 impl Motion {
+    /// 키에 묶는 이동 (`Find`는 글자를 받는 동작이 만든다)
     pub const ALL: &'static [Motion] = &[
         Motion::Left,
         Motion::Right,
@@ -54,6 +104,8 @@ impl Motion {
         Motion::BigWordNext,
         Motion::BigWordPrev,
         Motion::BigWordEnd,
+        Motion::WordEndPrev,
+        Motion::BigWordEndPrev,
         Motion::LineStart,
         Motion::FirstChar,
         Motion::LineEnd,
@@ -61,19 +113,41 @@ impl Motion {
         Motion::LastLine,
         Motion::ParagraphPrev,
         Motion::ParagraphNext,
+        Motion::SentencePrev,
+        Motion::SentenceNext,
+        Motion::MatchPair,
+        Motion::NextLineFirst,
+        Motion::PrevLineFirst,
+        Motion::LineFirstDown,
+        Motion::LastNonBlank,
+        Motion::Column,
+        Motion::Byte,
+        Motion::ScreenDown,
+        Motion::ScreenUp,
+        Motion::ScreenLineStart,
+        Motion::ScreenFirstChar,
+        Motion::ScreenLineEnd,
+        Motion::ScreenMiddle,
+        Motion::LineMiddle,
+        Motion::BufferStart,
+        Motion::BufferEnd,
+        Motion::LeftWrap,
+        Motion::RepeatFind,
+        Motion::RepeatFindBack,
     ];
 
     pub fn kind(self) -> Kind {
         match self {
-            Motion::Up | Motion::Down | Motion::FirstLine | Motion::LastLine => Kind::Linewise,
-            Motion::WordEnd | Motion::BigWordEnd | Motion::LineEnd => Kind::Inclusive,
+            Motion::Up | Motion::Down | Motion::FirstLine | Motion::LastLine | Motion::NextLineFirst | Motion::PrevLineFirst | Motion::LineFirstDown => Kind::Linewise,
+            Motion::WordEnd | Motion::BigWordEnd | Motion::WordEndPrev | Motion::BigWordEndPrev | Motion::LineEnd | Motion::MatchPair | Motion::LastNonBlank | Motion::ScreenLineEnd | Motion::BufferEnd => Kind::Inclusive,
+            Motion::Find(f) if f.forward => Kind::Inclusive,
             _ => Kind::Exclusive,
         }
     }
 
     /// 세로 이동인가 (원하는 열을 지킨다)
     pub fn vertical(self) -> bool {
-        self.kind() == Kind::Linewise
+        matches!(self, Motion::Up | Motion::Down | Motion::FirstLine | Motion::LastLine)
     }
 
     pub fn name(self) -> &'static str {
@@ -88,6 +162,8 @@ impl Motion {
             Motion::BigWordNext => "motion.WORD_next",
             Motion::BigWordPrev => "motion.WORD_prev",
             Motion::BigWordEnd => "motion.WORD_end",
+            Motion::WordEndPrev => "motion.word_end_prev",
+            Motion::BigWordEndPrev => "motion.WORD_end_prev",
             Motion::LineStart => "motion.line_start",
             Motion::FirstChar => "motion.first_char",
             Motion::LineEnd => "motion.line_end",
@@ -95,6 +171,28 @@ impl Motion {
             Motion::LastLine => "motion.last_line",
             Motion::ParagraphPrev => "motion.paragraph_prev",
             Motion::ParagraphNext => "motion.paragraph_next",
+            Motion::SentencePrev => "motion.sentence_prev",
+            Motion::SentenceNext => "motion.sentence_next",
+            Motion::MatchPair => "motion.match_pair",
+            Motion::NextLineFirst => "motion.next_line_first",
+            Motion::PrevLineFirst => "motion.prev_line_first",
+            Motion::LineFirstDown => "motion.line_first_down",
+            Motion::LastNonBlank => "motion.last_nonblank",
+            Motion::Column => "motion.column",
+            Motion::Byte => "motion.byte",
+            Motion::ScreenDown => "motion.screen_down",
+            Motion::ScreenUp => "motion.screen_up",
+            Motion::ScreenLineStart => "motion.screen_line_start",
+            Motion::ScreenFirstChar => "motion.screen_first_char",
+            Motion::ScreenLineEnd => "motion.screen_line_end",
+            Motion::ScreenMiddle => "motion.screen_middle",
+            Motion::LineMiddle => "motion.line_middle",
+            Motion::BufferStart => "motion.buffer_start",
+            Motion::BufferEnd => "motion.buffer_end",
+            Motion::LeftWrap => "motion.left_wrap",
+            Motion::Find(_) => "motion.find",
+            Motion::RepeatFind => "motion.repeat_find",
+            Motion::RepeatFindBack => "motion.repeat_find_back",
         }
     }
 
@@ -110,6 +208,8 @@ impl Motion {
             Motion::BigWordNext => "다음 WORD",
             Motion::BigWordPrev => "앞 WORD",
             Motion::BigWordEnd => "WORD 끝",
+            Motion::WordEndPrev => "앞 단어 끝",
+            Motion::BigWordEndPrev => "앞 WORD 끝",
             Motion::LineStart => "줄 처음",
             Motion::FirstChar => "줄 첫 글자",
             Motion::LineEnd => "줄 끝",
@@ -117,31 +217,124 @@ impl Motion {
             Motion::LastLine => "끝 줄 (숫자면 그 줄)",
             Motion::ParagraphPrev => "앞 빈 줄 (문단)",
             Motion::ParagraphNext => "다음 빈 줄 (문단)",
+            Motion::SentencePrev => "앞 문장",
+            Motion::SentenceNext => "다음 문장",
+            Motion::MatchPair => "짝 괄호 (숫자면 그 % 줄)",
+            Motion::NextLineFirst => "아랫줄 첫 글자",
+            Motion::PrevLineFirst => "윗줄 첫 글자",
+            Motion::LineFirstDown => "줄 첫 글자 (숫자-1줄 아래)",
+            Motion::LastNonBlank => "줄의 마지막 글자 (공백 빼고)",
+            Motion::Column => "숫자째 열",
+            Motion::Byte => "숫자째 바이트",
+            Motion::ScreenDown => "아래 화면 줄",
+            Motion::ScreenUp => "위 화면 줄",
+            Motion::ScreenLineStart => "화면 줄 처음",
+            Motion::ScreenFirstChar => "화면 줄 첫 글자",
+            Motion::ScreenLineEnd => "화면 줄 끝",
+            Motion::ScreenMiddle => "화면 줄 가운데",
+            Motion::LineMiddle => "줄 가운데",
+            Motion::BufferStart => "글 처음",
+            Motion::BufferEnd => "글 끝",
+            Motion::LeftWrap => "왼쪽 (줄 처음이면 앞 줄 끝)",
+            Motion::Find(_) => "글자 찾기",
+            Motion::RepeatFind => "글자 찾기 되풀이",
+            Motion::RepeatFindBack => "글자 찾기 반대로",
         }
     }
 }
 
-/// 텍스트 객체 (연산자 뒤나 visual에서만)
+/// 텍스트 객체 (연산자 뒤나 visual에서만). `inner`는 `i`, 아니면 `a`
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TextObj {
-    InnerWord,
-    AWord,
+    /// `iw` `aw` (`big`이면 `iW` `aW`)
+    Word { inner: bool, big: bool },
+    /// `i"` `a'` `` i` ``: 같은 줄의 따옴표 짝
+    Quote { q: char, inner: bool },
+    /// `i(` `a[` `i{` `a<` (`b` `B`도): 짝 괄호
+    Block { open: char, inner: bool },
+    /// `ip` `ap`
+    Paragraph { inner: bool },
+    /// `is` `as`
+    Sentence { inner: bool },
+    /// `it` `at`: XML·HTML 태그 짝
+    Tag { inner: bool },
 }
 
 impl TextObj {
-    pub const ALL: &'static [TextObj] = &[TextObj::InnerWord, TextObj::AWord];
+    pub const ALL: &'static [TextObj] = &[
+        TextObj::Word { inner: true, big: false },
+        TextObj::Word { inner: false, big: false },
+        TextObj::Word { inner: true, big: true },
+        TextObj::Word { inner: false, big: true },
+        TextObj::Quote { q: '"', inner: true },
+        TextObj::Quote { q: '"', inner: false },
+        TextObj::Quote { q: '\'', inner: true },
+        TextObj::Quote { q: '\'', inner: false },
+        TextObj::Quote { q: '`', inner: true },
+        TextObj::Quote { q: '`', inner: false },
+        TextObj::Block { open: '(', inner: true },
+        TextObj::Block { open: '(', inner: false },
+        TextObj::Block { open: '[', inner: true },
+        TextObj::Block { open: '[', inner: false },
+        TextObj::Block { open: '{', inner: true },
+        TextObj::Block { open: '{', inner: false },
+        TextObj::Block { open: '<', inner: true },
+        TextObj::Block { open: '<', inner: false },
+        TextObj::Paragraph { inner: true },
+        TextObj::Paragraph { inner: false },
+        TextObj::Sentence { inner: true },
+        TextObj::Sentence { inner: false },
+        TextObj::Tag { inner: true },
+        TextObj::Tag { inner: false },
+    ];
 
     pub fn name(self) -> &'static str {
+        use TextObj as T;
         match self {
-            TextObj::InnerWord => "textobj.inner_word",
-            TextObj::AWord => "textobj.a_word",
+            T::Word { inner: true, big: false } => "textobj.inner_word",
+            T::Word { inner: false, big: false } => "textobj.a_word",
+            T::Word { inner: true, big: true } => "textobj.inner_WORD",
+            T::Word { inner: false, big: true } => "textobj.a_WORD",
+            T::Quote { q: '\'', inner: true } => "textobj.inner_squote",
+            T::Quote { q: '\'', inner: false } => "textobj.a_squote",
+            T::Quote { q: '`', inner: true } => "textobj.inner_backtick",
+            T::Quote { q: '`', inner: false } => "textobj.a_backtick",
+            T::Quote { inner: true, .. } => "textobj.inner_dquote",
+            T::Quote { inner: false, .. } => "textobj.a_dquote",
+            T::Block { open: '[', inner: true } => "textobj.inner_bracket",
+            T::Block { open: '[', inner: false } => "textobj.a_bracket",
+            T::Block { open: '{', inner: true } => "textobj.inner_brace",
+            T::Block { open: '{', inner: false } => "textobj.a_brace",
+            T::Block { open: '<', inner: true } => "textobj.inner_angle",
+            T::Block { open: '<', inner: false } => "textobj.a_angle",
+            T::Block { inner: true, .. } => "textobj.inner_paren",
+            T::Block { inner: false, .. } => "textobj.a_paren",
+            T::Paragraph { inner: true } => "textobj.inner_paragraph",
+            T::Paragraph { inner: false } => "textobj.a_paragraph",
+            T::Sentence { inner: true } => "textobj.inner_sentence",
+            T::Sentence { inner: false } => "textobj.a_sentence",
+            T::Tag { inner: true } => "textobj.inner_tag",
+            T::Tag { inner: false } => "textobj.a_tag",
         }
     }
 
     pub fn label(self) -> &'static str {
+        use TextObj as T;
         match self {
-            TextObj::InnerWord => "단어 (안)",
-            TextObj::AWord => "단어와 공백",
+            T::Word { inner: true, big: false } => "단어 (안)",
+            T::Word { inner: false, big: false } => "단어와 공백",
+            T::Word { inner: true, big: true } => "WORD (안)",
+            T::Word { inner: false, big: true } => "WORD와 공백",
+            T::Quote { inner: true, .. } => "따옴표 안",
+            T::Quote { inner: false, .. } => "따옴표까지",
+            T::Block { inner: true, .. } => "괄호 안",
+            T::Block { inner: false, .. } => "괄호까지",
+            T::Paragraph { inner: true } => "문단",
+            T::Paragraph { inner: false } => "문단과 빈 줄",
+            T::Sentence { inner: true } => "문장",
+            T::Sentence { inner: false } => "문장과 공백",
+            T::Tag { inner: true } => "태그 안",
+            T::Tag { inner: false } => "태그까지",
         }
     }
 }
@@ -151,16 +344,40 @@ pub enum Operator {
     Delete,
     Change,
     Yank,
+    /// `gu` `gU` `g~` `g?`
+    Lower,
+    Upper,
+    ToggleCase,
+    Rot13,
+    /// `>` `<`: 줄 들여쓰기 (shiftwidth)
+    ShiftRight,
+    ShiftLeft,
 }
 
 impl Operator {
-    pub const ALL: &'static [Operator] = &[Operator::Delete, Operator::Change, Operator::Yank];
+    pub const ALL: &'static [Operator] = &[
+        Operator::Delete,
+        Operator::Change,
+        Operator::Yank,
+        Operator::Lower,
+        Operator::Upper,
+        Operator::ToggleCase,
+        Operator::Rot13,
+        Operator::ShiftRight,
+        Operator::ShiftLeft,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Operator::Delete => "op.delete",
             Operator::Change => "op.change",
             Operator::Yank => "op.yank",
+            Operator::Lower => "op.lower",
+            Operator::Upper => "op.upper",
+            Operator::ToggleCase => "op.toggle_case",
+            Operator::Rot13 => "op.rot13",
+            Operator::ShiftRight => "op.shift_right",
+            Operator::ShiftLeft => "op.shift_left",
         }
     }
 
@@ -169,7 +386,23 @@ impl Operator {
             Operator::Delete => "지우기 (+ 이동)",
             Operator::Change => "바꾸기 (+ 이동)",
             Operator::Yank => "복사 (+ 이동)",
+            Operator::Lower => "소문자로 (+ 이동)",
+            Operator::Upper => "대문자로 (+ 이동)",
+            Operator::ToggleCase => "대소문자 바꾸기 (+ 이동)",
+            Operator::Rot13 => "rot13 (+ 이동)",
+            Operator::ShiftRight => "들여쓰기 (+ 이동)",
+            Operator::ShiftLeft => "내어쓰기 (+ 이동)",
         }
+    }
+
+    /// 글을 바꾸는 연산자인가 (복사가 아닌 것)
+    pub fn changes(self) -> bool {
+        self != Operator::Yank
+    }
+
+    /// 글자 하나씩 바꾸는 연산자 (gu gU g~ g?)
+    pub fn maps_case(self) -> bool {
+        matches!(self, Operator::Lower | Operator::Upper | Operator::ToggleCase | Operator::Rot13)
     }
 }
 
@@ -184,6 +417,8 @@ pub enum Cmd {
     AppendEnd,
     /// `I`: 줄 첫 글자에서 INSERT
     InsertStart,
+    /// `gI`: 줄 처음(0열)에서 INSERT
+    InsertCol1,
     /// `o` `O`: 아래·위에 줄을 열고 INSERT
     OpenBelow,
     OpenAbove,
@@ -192,17 +427,47 @@ pub enum Cmd {
     DeleteCharBack,
     DeleteToEnd,
     ChangeToEnd,
-    /// `p` `P`
+    /// `s` `S`
+    Substitute,
+    SubstituteLine,
+    /// `Y` (nvim 기본: `y$`)
+    YankToEnd,
+    /// `p` `P` (visual이면 고른 것을 바꾼다)
     PasteAfter,
     PasteBefore,
+    /// `gp` `gP`: 붙이고 커서는 붙인 것 뒤로
+    PasteAfterMove,
+    PasteBeforeMove,
+    /// `J` `gJ`: 줄 잇기 (gJ는 공백을 넣지 않는다)
+    Join,
+    JoinNoSpace,
+    /// `~`: 글자 대소문자 바꾸고 오른쪽으로
+    ToggleCaseChar,
+    /// `Ctrl+a` `Ctrl+x`: 숫자 더하기·빼기. `g Ctrl+a` `g Ctrl+x`: visual에서 줄마다 늘려 가며
+    Increment,
+    Decrement,
+    IncrementSeq,
+    DecrementSeq,
+    /// `.`: 마지막 바꾸기를 되풀이
+    Repeat,
     /// `u` `Ctrl+r`
     Undo,
     Redo,
-    /// visual에서 `o`: 고른 범위의 다른 끝으로
+    /// visual에서 `o` `O`: 고른 범위의 다른 끝으로
     VisualSwap,
+    /// `gv`: 지난 고르기를 다시
+    VisualReselect,
     /// `Ctrl+d` `Ctrl+u`: 반 화면 아래·위 (보이는 곳과 커서를 같이)
     HalfPageDown,
     HalfPageUp,
+    /// INSERT `Ctrl+w` `Ctrl+u`: 앞 단어·줄 지우기 (nvim: 입력을 시작한 곳에서 한 번 멈춘다)
+    DeleteWordBack,
+    DeleteLineBack,
+    /// INSERT `Ctrl+t` `Ctrl+d`: 이 줄 들여쓰기·내어쓰기 (shiftwidth로 맞춘다)
+    Indent,
+    Dedent,
+    /// INSERT `Ctrl+y`: 윗줄의 같은 열 글자
+    CharAbove,
 }
 
 impl Cmd {
@@ -211,19 +476,39 @@ impl Cmd {
         Cmd::Append,
         Cmd::AppendEnd,
         Cmd::InsertStart,
+        Cmd::InsertCol1,
         Cmd::OpenBelow,
         Cmd::OpenAbove,
         Cmd::DeleteChar,
         Cmd::DeleteCharBack,
         Cmd::DeleteToEnd,
         Cmd::ChangeToEnd,
+        Cmd::Substitute,
+        Cmd::SubstituteLine,
+        Cmd::YankToEnd,
         Cmd::PasteAfter,
         Cmd::PasteBefore,
+        Cmd::PasteAfterMove,
+        Cmd::PasteBeforeMove,
+        Cmd::Join,
+        Cmd::JoinNoSpace,
+        Cmd::ToggleCaseChar,
+        Cmd::Increment,
+        Cmd::Decrement,
+        Cmd::IncrementSeq,
+        Cmd::DecrementSeq,
+        Cmd::Repeat,
         Cmd::Undo,
         Cmd::Redo,
         Cmd::VisualSwap,
+        Cmd::VisualReselect,
         Cmd::HalfPageDown,
         Cmd::HalfPageUp,
+        Cmd::DeleteWordBack,
+        Cmd::DeleteLineBack,
+        Cmd::Indent,
+        Cmd::Dedent,
+        Cmd::CharAbove,
     ];
 
     pub fn name(self) -> &'static str {
@@ -232,19 +517,39 @@ impl Cmd {
             Cmd::Append => "edit.append",
             Cmd::AppendEnd => "edit.append_end",
             Cmd::InsertStart => "edit.insert_start",
+            Cmd::InsertCol1 => "edit.insert_col1",
             Cmd::OpenBelow => "edit.open_below",
             Cmd::OpenAbove => "edit.open_above",
             Cmd::DeleteChar => "edit.delete_char",
             Cmd::DeleteCharBack => "edit.delete_char_back",
             Cmd::DeleteToEnd => "edit.delete_to_end",
             Cmd::ChangeToEnd => "edit.change_to_end",
+            Cmd::Substitute => "edit.substitute",
+            Cmd::SubstituteLine => "edit.substitute_line",
+            Cmd::YankToEnd => "edit.yank_to_end",
             Cmd::PasteAfter => "edit.paste_after",
             Cmd::PasteBefore => "edit.paste_before",
+            Cmd::PasteAfterMove => "edit.paste_after_move",
+            Cmd::PasteBeforeMove => "edit.paste_before_move",
+            Cmd::Join => "edit.join",
+            Cmd::JoinNoSpace => "edit.join_nospace",
+            Cmd::ToggleCaseChar => "edit.toggle_case_char",
+            Cmd::Increment => "edit.increment",
+            Cmd::Decrement => "edit.decrement",
+            Cmd::IncrementSeq => "edit.increment_seq",
+            Cmd::DecrementSeq => "edit.decrement_seq",
+            Cmd::Repeat => "edit.repeat",
             Cmd::Undo => "edit.undo",
             Cmd::Redo => "edit.redo",
             Cmd::VisualSwap => "visual.swap",
+            Cmd::VisualReselect => "visual.reselect",
             Cmd::HalfPageDown => "scroll.half_down",
             Cmd::HalfPageUp => "scroll.half_up",
+            Cmd::DeleteWordBack => "edit.delete_word_back",
+            Cmd::DeleteLineBack => "edit.delete_line_back",
+            Cmd::Indent => "edit.indent",
+            Cmd::Dedent => "edit.dedent",
+            Cmd::CharAbove => "edit.char_above",
         }
     }
 
@@ -254,19 +559,39 @@ impl Cmd {
             Cmd::Append => "뒤에서 입력",
             Cmd::AppendEnd => "줄 끝에서 입력",
             Cmd::InsertStart => "줄 첫 글자에서 입력",
+            Cmd::InsertCol1 => "줄 처음에서 입력",
             Cmd::OpenBelow => "아래에 줄 열기",
             Cmd::OpenAbove => "위에 줄 열기",
             Cmd::DeleteChar => "글자 지우기",
             Cmd::DeleteCharBack => "앞 글자 지우기",
             Cmd::DeleteToEnd => "줄 끝까지 지우기",
             Cmd::ChangeToEnd => "줄 끝까지 바꾸기",
+            Cmd::Substitute => "글자 바꾸기",
+            Cmd::SubstituteLine => "줄 바꾸기",
+            Cmd::YankToEnd => "줄 끝까지 복사",
             Cmd::PasteAfter => "뒤에 붙이기",
             Cmd::PasteBefore => "앞에 붙이기",
+            Cmd::PasteAfterMove => "뒤에 붙이고 그 뒤로",
+            Cmd::PasteBeforeMove => "앞에 붙이고 그 뒤로",
+            Cmd::Join => "줄 잇기",
+            Cmd::JoinNoSpace => "줄 잇기 (공백 없이)",
+            Cmd::ToggleCaseChar => "대소문자 바꾸기",
+            Cmd::Increment => "숫자 더하기",
+            Cmd::Decrement => "숫자 빼기",
+            Cmd::IncrementSeq => "숫자 늘려 가며 더하기",
+            Cmd::DecrementSeq => "숫자 늘려 가며 빼기",
+            Cmd::Repeat => "되풀이",
             Cmd::Undo => "실행 취소",
             Cmd::Redo => "다시 하기",
             Cmd::VisualSwap => "고른 범위의 다른 끝으로",
+            Cmd::VisualReselect => "지난 고르기 다시",
             Cmd::HalfPageDown => "반 화면 아래",
             Cmd::HalfPageUp => "반 화면 위",
+            Cmd::DeleteWordBack => "앞 단어 지우기",
+            Cmd::DeleteLineBack => "줄 앞 지우기",
+            Cmd::Indent => "들여쓰기",
+            Cmd::Dedent => "내어쓰기",
+            Cmd::CharAbove => "윗줄 글자 넣기",
         }
     }
 }
@@ -336,6 +661,11 @@ fn blank(c: char) -> bool {
     c.is_whitespace()
 }
 
+/// 줄 안의 공백 (스페이스·탭)
+pub fn is_space(c: char) -> bool {
+    c == ' ' || c == '\t'
+}
+
 /// 줄의 첫 공백 아닌 글자 (모두 공백이면 줄 끝)
 pub fn first_nonblank(t: &str, ls: usize) -> usize {
     let le = line_end(t, ls);
@@ -372,39 +702,139 @@ pub fn clamp_normal(t: &str, p: usize) -> usize {
     }
 }
 
+// ---- 들여쓰기 ----
+
+/// 탭 폭 (nvim 기본 tabstop)
+pub const TABSTOP: usize = 8;
+
+/// 들여쓰기 칸 수와 들여쓰기 끝 (줄 처음 ls의 공백·탭)
+pub fn indent_of(t: &str, ls: usize) -> (usize, usize) {
+    let mut w = 0;
+    let mut end = ls;
+    for (i, c) in t[ls..line_end(t, ls)].char_indices() {
+        match c {
+            ' ' => w += 1,
+            '\t' => w += TABSTOP - w % TABSTOP,
+            _ => return (w, ls + i),
+        }
+        end = ls + i + 1;
+    }
+    (w, end)
+}
+
+/// 들여쓰기 글 (expandtab: 공백만)
+pub fn indent_str(w: usize) -> String {
+    " ".repeat(w)
+}
+
 // ---- 단어 ----
 
-fn is_hangul(c: char) -> bool {
-    matches!(c, '\u{AC00}'..='\u{D7A3}' | '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' | '\u{A960}'..='\u{A97F}' | '\u{D7B0}'..='\u{D7FF}')
+/// nvim `utf_class`의 갈래 표 (mbyte.c). (처음, 끝, 갈래). 0 공백, 1 기호, 2 낱말 글자, 그 밖은 문자 갈래
+const CLASSES: &[(u32, u32, u32)] = &[
+    (0x037e, 0x037e, 1),
+    (0x0387, 0x0387, 1),
+    (0x055a, 0x055f, 1),
+    (0x0589, 0x0589, 1),
+    (0x05be, 0x05be, 1),
+    (0x05c0, 0x05c0, 1),
+    (0x05c3, 0x05c3, 1),
+    (0x05f3, 0x05f4, 1),
+    (0x060c, 0x060c, 1),
+    (0x061b, 0x061b, 1),
+    (0x061f, 0x061f, 1),
+    (0x066a, 0x066d, 1),
+    (0x06d4, 0x06d4, 1),
+    (0x0700, 0x070d, 1),
+    (0x0964, 0x0965, 1),
+    (0x0970, 0x0970, 1),
+    (0x0df4, 0x0df4, 1),
+    (0x0e4f, 0x0e4f, 1),
+    (0x0e5a, 0x0e5b, 1),
+    (0x0f04, 0x0f12, 1),
+    (0x0f3a, 0x0f3d, 1),
+    (0x0f85, 0x0f85, 1),
+    (0x104a, 0x104f, 1),
+    (0x10fb, 0x10fb, 1),
+    (0x1361, 0x1368, 1),
+    (0x166d, 0x166e, 1),
+    (0x1680, 0x1680, 0),
+    (0x169b, 0x169c, 1),
+    (0x16eb, 0x16ed, 1),
+    (0x1735, 0x1736, 1),
+    (0x17d4, 0x17dc, 1),
+    (0x1800, 0x180a, 1),
+    (0x2000, 0x200b, 0),
+    (0x200c, 0x2027, 1),
+    (0x2028, 0x2029, 0),
+    (0x202a, 0x202e, 1),
+    (0x202f, 0x202f, 0),
+    (0x2030, 0x205e, 1),
+    (0x205f, 0x205f, 0),
+    (0x2060, 0x206f, 1),
+    (0x2070, 0x207f, 0x2070),
+    (0x2080, 0x2094, 0x2080),
+    (0x20a0, 0x27ff, 1),
+    (0x2800, 0x28ff, 0x2800),
+    (0x2900, 0x2998, 1),
+    (0x29d8, 0x29db, 1),
+    (0x29fc, 0x29fd, 1),
+    (0x2e00, 0x2e7f, 1),
+    (0x3000, 0x3000, 0),
+    (0x3001, 0x3020, 1),
+    (0x3030, 0x3030, 1),
+    (0x303d, 0x303d, 1),
+    (0x3040, 0x309f, 0x3040),
+    (0x30a0, 0x30ff, 0x30a0),
+    (0x3300, 0x9fff, 0x4e00),
+    (0xac00, 0xd7a3, 0xac00),
+    (0xf900, 0xfaff, 0x4e00),
+    (0xfd3e, 0xfd3f, 1),
+    (0xfe30, 0xfe6b, 1),
+    (0xff00, 0xff0f, 1),
+    (0xff1a, 0xff20, 1),
+    (0xff3b, 0xff40, 1),
+    (0xff5b, 0xff65, 1),
+    (0x1d000, 0x1d24f, 1),
+    (0x1d400, 0x1d7ff, 1),
+    (0x1f000, 0x1f2ff, 1),
+    (0x1f300, 0x1f9ff, 1),
+    (0x20000, 0x2a6df, 0x4e00),
+    (0x2a700, 0x2b73f, 0x4e00),
+    (0x2b740, 0x2b81f, 0x4e00),
+    (0x2f800, 0x2fa1f, 0x4e00),
+];
+
+/// 그림 글자 (nvim은 갈래 3)
+fn is_emoji(c: u32) -> bool {
+    matches!(c, 0x1f300..=0x1f5ff | 0x1f600..=0x1f64f | 0x1f680..=0x1f6ff | 0x1f900..=0x1f9ff | 0x1fa70..=0x1faff | 0x2600..=0x26ff | 0x2700..=0x27bf)
 }
 
-fn is_cjk(c: char) -> bool {
-    matches!(c, '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}')
-}
-
-/// 글자 갈래: 0 공백, 1 기호, 2 영문·숫자·`_`, 3 한글, 4 한자·가나. WORD면 공백(0)과 나머지(1)뿐
-fn class(c: char, big: bool) -> u8 {
-    if blank(c) {
-        0
-    } else if big {
-        1
-    } else if is_hangul(c) {
-        3
-    } else if is_cjk(c) {
-        4
-    } else if c.is_alphanumeric() || c == '_' {
-        2
-    } else {
-        1
+/// 글자 갈래 (nvim `utf_class`): 0 공백, 1 기호, 2 낱말 글자(영문·숫자·`_`·라틴 글자), 3 그림 글자, 그 밖은 문자 갈래
+/// (한글 음절 0xac00, 히라가나 0x3040, 가타카나 0x30a0, 한자 0x4e00 등). WORD면 공백(0)과 나머지(1)뿐
+fn class(c: char, big: bool) -> u32 {
+    if blank(c) || c == '\0' || c == '\u{a0}' {
+        return 0;
     }
+    if big {
+        return 1;
+    }
+    let u = c as u32;
+    if u < 0x100 {
+        // iskeyword 기본값 @,48-57,_,192-255
+        return if c.is_ascii_alphanumeric() || c == '_' || (0xc0..=0xff).contains(&u) && u != 0xd7 && u != 0xf7 { 2 } else { 1 };
+    }
+    if is_emoji(u) {
+        return 3;
+    }
+    CLASSES.iter().find(|(a, b, _)| (*a..=*b).contains(&u)).map(|(_, _, k)| *k).unwrap_or(2)
 }
 
-/// 낱말 갈래 (찾기 `*` `#`의 낱말 경계, search.rs): 0 공백, 1 기호, 2 영문·숫자·`_`, 3 한글, 4 한자·가나
-pub fn word_class(c: char) -> u8 {
+/// 낱말 갈래 (찾기 `*` `#`의 낱말 경계 search.rs, 자동완성 complete.rs): 0 공백, 1 기호, 2 이상은 낱말 글자의 갈래
+pub fn word_class(c: char) -> u32 {
     class(c, false)
 }
 
-fn class_at(t: &str, p: usize, big: bool) -> u8 {
+fn class_at(t: &str, p: usize, big: bool) -> u32 {
     char_at(t, p).map(|c| class(c, big)).unwrap_or(0)
 }
 
@@ -417,6 +847,12 @@ fn empty_line_at(t: &str, p: usize) -> bool {
 fn line_empty(t: &str, l: usize) -> bool {
     let ls = nth_line_start(t, l);
     line_end(t, ls) == ls
+}
+
+/// 공백만 있는 줄인가 (텍스트 객체 `ip`의 빈 줄)
+fn line_white(t: &str, l: usize) -> bool {
+    let ls = nth_line_start(t, l);
+    t[ls..line_end(t, ls)].chars().all(is_space)
 }
 
 /// `}`: 다음 빈 줄의 처음 (지금 빈 줄 위면 그 빈 줄들을 지나서). 없으면 글 끝
@@ -536,11 +972,254 @@ fn word_end(t: &str, p: usize, big: bool, stop: bool) -> usize {
     }
 }
 
+/// `ge`: 앞 단어의 끝 글자 (nvim `bckend_word`). 빈 줄에서도 멈춘다. 글 처음이면 None
+fn word_end_prev(t: &str, p: usize, big: bool) -> Option<usize> {
+    if p == 0 {
+        return None;
+    }
+    let s = class_at(t, p, big);
+    let mut i = prev(t, p);
+    if s != 0 {
+        while class_at(t, i, big) == s {
+            if i == 0 {
+                return Some(0);
+            }
+            i = prev(t, i);
+        }
+    }
+    while class_at(t, i, big) == 0 {
+        if empty_line_at(t, i) || i == 0 {
+            break;
+        }
+        i = prev(t, i);
+    }
+    Some(i)
+}
+
+// ---- 글자 찾기·괄호·문장 ----
+
+/// `f F t T`: 같은 줄에서 count째 글자
+fn find_char(t: &str, p: usize, f: Find, count: usize) -> Option<usize> {
+    let (ls, le) = (line_start(t, p), line_end(t, p));
+    let mut q = p;
+    for i in 0..count {
+        // 되풀이한 t T는 바로 옆 글자를 건너뛴다 (처음 한 번만)
+        let skip = f.till && f.skip && i == 0;
+        if f.forward {
+            let mut s = next(t, q);
+            if skip && char_at(t, s) == Some(f.ch) {
+                s = next(t, s);
+            }
+            let off = t[s.min(le)..le].find(f.ch)?;
+            q = s + off;
+        } else {
+            let mut s = q;
+            if skip && s > ls && char_at(t, prev(t, s)) == Some(f.ch) {
+                s = prev(t, s);
+            }
+            q = t[ls..s].rfind(f.ch).map(|i| ls + i)?;
+        }
+    }
+    Some(if !f.till {
+        q
+    } else if f.forward {
+        prev(t, q)
+    } else {
+        next(t, q)
+    })
+}
+
+fn pair_of(c: char) -> Option<(char, char, bool)> {
+    match c {
+        '(' => Some(('(', ')', true)),
+        ')' => Some(('(', ')', false)),
+        '[' => Some(('[', ']', true)),
+        ']' => Some(('[', ']', false)),
+        '{' => Some(('{', '}', true)),
+        '}' => Some(('{', '}', false)),
+        _ => None,
+    }
+}
+
+/// 괄호 p의 짝 (겹친 괄호를 센다)
+fn match_at(t: &str, p: usize) -> Option<usize> {
+    let (open, close, fwd) = pair_of(char_at(t, p)?)?;
+    let mut depth = 0usize;
+    if fwd {
+        for (i, c) in t[p..].char_indices() {
+            if c == open {
+                depth += 1;
+            } else if c == close {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(p + i);
+                }
+            }
+        }
+    } else {
+        for (i, c) in t[..=p].char_indices().rev() {
+            if c == close {
+                depth += 1;
+            } else if c == open {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// `%`: 커서나 그 뒤(같은 줄)의 첫 괄호의 짝
+fn match_pair(t: &str, p: usize) -> Option<usize> {
+    let le = line_end(t, p);
+    let (i, _) = t[p..le].char_indices().find(|(_, c)| pair_of(*c).is_some())?;
+    match_at(t, p + i)
+}
+
+/// 문장이 시작하는 곳들 (`:h sentence`): 글 처음, 빈 줄, 빈 줄 뒤 첫 글자, `.` `!` `?`(뒤에 `)` `]` `"` `'`가 붙어도 된다)
+/// 다음 공백·줄 끝 뒤의 첫 글자
+fn sentence_starts(t: &str) -> Vec<usize> {
+    let mut out = vec![];
+    let mut want = true;
+    let mut ended = false;
+    let chars: Vec<(usize, char)> = t.char_indices().collect();
+    let mut k = 0;
+    while k < chars.len() {
+        let (i, c) = chars[k];
+        if empty_line_at(t, i) {
+            out.push(i);
+            want = true;
+            ended = false;
+            k += 1;
+            continue;
+        }
+        if blank(c) {
+            if ended {
+                want = true;
+                ended = false;
+            }
+            k += 1;
+            continue;
+        }
+        if want {
+            out.push(i);
+            want = false;
+        }
+        ended = false;
+        if matches!(c, '.' | '!' | '?') {
+            let mut j = k + 1;
+            while j < chars.len() && matches!(chars[j].1, ')' | ']' | '"' | '\'') {
+                j += 1;
+            }
+            if j >= chars.len() || blank(chars[j].1) {
+                ended = true;
+                k = j;
+                continue;
+            }
+        }
+        k += 1;
+    }
+    out
+}
+
+fn sentence_next(t: &str, p: usize) -> usize {
+    sentence_starts(t).into_iter().find(|s| *s > p).unwrap_or(t.len())
+}
+
+fn sentence_prev(t: &str, p: usize) -> usize {
+    sentence_starts(t).into_iter().rev().find(|s| *s < p).unwrap_or(0)
+}
+
+// ---- 화면 줄 ----
+
+/// 글 줄 ls의 화면 줄 처음들 (폭 width로 글자 단위로 감는다. input.rs `layout_hl`과 같다)
+fn screen_rows(t: &str, ls: usize, width: usize) -> Vec<usize> {
+    let le = line_end(t, ls);
+    let mut rows = vec![ls];
+    let mut col = 0;
+    for (i, c) in t[ls..le].char_indices() {
+        let cw = char_width(c);
+        if col + cw > width && col > 0 {
+            rows.push(ls + i);
+            col = 0;
+        }
+        col += cw;
+    }
+    rows
+}
+
+/// p가 든 화면 줄 `[s, e)`과 그 글 줄의 화면 줄들, 몇째인가
+fn screen_row(t: &str, p: usize, width: usize) -> (usize, usize, Vec<usize>, usize) {
+    let ls = line_start(t, p);
+    let rows = screen_rows(t, ls, width);
+    let r = rows.partition_point(|s| *s <= p).saturating_sub(1);
+    let e = rows.get(r + 1).copied().unwrap_or(line_end(t, ls));
+    (rows[r], e, rows, r)
+}
+
+/// 화면 줄 `[s, e)`에서 화면 열 col (줄 처음부터)을 덮는 글자 (짧으면 끝 글자)
+fn pos_in_row(t: &str, s: usize, e: usize, col: usize) -> usize {
+    let mut w = 0;
+    let mut last = s;
+    for (i, c) in t[s..e].char_indices() {
+        let cw = char_width(c);
+        last = s + i;
+        if w + cw > col {
+            return last;
+        }
+        w += cw;
+    }
+    if e > s {
+        last
+    } else {
+        s
+    }
+}
+
+fn screen_vertical(t: &str, p: usize, down: bool, n: usize, width: usize) -> Option<usize> {
+    let (s, _, _, _) = screen_row(t, p, width);
+    let col: usize = t[s..p].chars().map(char_width).sum();
+    let mut q = p;
+    for _ in 0..n {
+        let (s, e, rows, r) = screen_row(t, q, width);
+        let target = if down {
+            match rows.get(r + 1) {
+                Some(&ns) => Some((ns, rows.get(r + 2).copied().unwrap_or(line_end(t, ns)))),
+                None => {
+                    let le = line_end(t, s);
+                    if le >= t.len() {
+                        None
+                    } else {
+                        let ns = le + 1;
+                        let nr = screen_rows(t, ns, width);
+                        Some((ns, nr.get(1).copied().unwrap_or(line_end(t, ns))))
+                    }
+                }
+            }
+        } else if r > 0 {
+            Some((rows[r - 1], s))
+        } else if s == 0 {
+            None
+        } else {
+            let pl = line_start(t, s - 1);
+            let pr = screen_rows(t, pl, width);
+            let last = *pr.last().unwrap();
+            Some((last, s - 1))
+        };
+        let Some((rs, re)) = target else { break };
+        let _ = e;
+        q = pos_in_row(t, rs, re, col);
+    }
+    (q != p).then_some(q)
+}
+
 // ---- 이동 ----
 
 /// 이동한 자리. 움직일 수 없으면 None (줄 처음에서 `h`, 끝 줄에서 `j`).
-/// `want`는 세로 이동이 지킬 화면 열. `count`가 None이면 1 (`gg`·`G`는 처음·끝 줄)
-pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize) -> Option<usize> {
+/// `want`는 세로 이동이 지킬 화면 열, `width`는 화면 줄 폭(0이면 글 줄). `count`가 None이면 1 (`gg`·`G`는 처음·끝 줄)
+pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize, width: usize) -> Option<usize> {
     let n = count.unwrap_or(1).max(1);
     let last = line_count(t) - 1;
     let line = line_of(t, p);
@@ -552,9 +1231,9 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize) -
         }
         q
     };
+    let ls = line_start(t, p);
     let q = match m {
         Motion::Left => {
-            let ls = line_start(t, p);
             if p <= ls {
                 return None;
             }
@@ -581,6 +1260,27 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize) -
             }
             q
         }
+        Motion::LeftWrap => {
+            let mut q = p;
+            for _ in 0..n {
+                if q == 0 {
+                    break;
+                }
+                let qs = line_start(t, q);
+                q = if q > qs {
+                    prev(t, q)
+                } else {
+                    // 앞 줄의 끝 글자 (빈 줄이면 그 자리)
+                    let pl = line_start(t, q - 1);
+                    if q - 1 > pl {
+                        prev(t, q - 1)
+                    } else {
+                        pl
+                    }
+                };
+            }
+            q
+        }
         Motion::Up => {
             if line == 0 {
                 return None;
@@ -593,14 +1293,35 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize) -
             }
             to_line((line + n).min(last))
         }
+        Motion::NextLineFirst | Motion::LineFirstDown => {
+            let k = if m == Motion::NextLineFirst { n } else { n - 1 };
+            if line + k > last {
+                return None;
+            }
+            first_nonblank(t, nth_line_start(t, line + k))
+        }
+        Motion::PrevLineFirst => {
+            if line < n {
+                return None;
+            }
+            first_nonblank(t, nth_line_start(t, line - n))
+        }
         Motion::WordNext => repeat(&|q| word_next(t, q, false)),
         Motion::BigWordNext => repeat(&|q| word_next(t, q, true)),
         Motion::WordPrev => repeat(&|q| word_prev(t, q, false)),
         Motion::BigWordPrev => repeat(&|q| word_prev(t, q, true)),
         Motion::WordEnd => repeat(&|q| word_end(t, q, false, false)),
         Motion::BigWordEnd => repeat(&|q| word_end(t, q, true, false)),
-        Motion::LineStart => line_start(t, p),
-        Motion::FirstChar => first_nonblank(t, line_start(t, p)),
+        Motion::WordEndPrev | Motion::BigWordEndPrev => {
+            let big = m == Motion::BigWordEndPrev;
+            let mut q = p;
+            for _ in 0..n {
+                q = word_end_prev(t, q, big)?;
+            }
+            q
+        }
+        Motion::LineStart => ls,
+        Motion::FirstChar => first_nonblank(t, ls),
         Motion::LineEnd => {
             // 숫자면 그만큼 아래 줄의 끝. 끝 글자(빈 줄이면 줄 처음)에 선다
             let ls = nth_line_start(t, (line + n - 1).min(last));
@@ -611,20 +1332,121 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize) -
                 ls
             }
         }
+        Motion::LastNonBlank => {
+            if line + n - 1 > last {
+                return None;
+            }
+            let ls = nth_line_start(t, line + n - 1);
+            let le = line_end(t, ls);
+            t[ls..le].char_indices().rev().find(|(_, c)| !is_space(*c)).map(|(i, _)| ls + i).unwrap_or(ls)
+        }
+        Motion::Column => {
+            let le = line_end(t, ls);
+            let q = pos_at_col(t, ls, n - 1);
+            if q >= le && le > ls {
+                prev(t, le)
+            } else {
+                q
+            }
+        }
+        Motion::Byte => {
+            let mut q = (n - 1).min(t.len());
+            while !t.is_char_boundary(q) {
+                q -= 1;
+            }
+            q
+        }
         Motion::ParagraphNext => repeat(&|q| paragraph_next(t, q)),
         Motion::ParagraphPrev => repeat(&|q| paragraph_prev(t, q)),
+        Motion::SentenceNext => repeat(&|q| sentence_next(t, q)),
+        Motion::SentencePrev => repeat(&|q| sentence_prev(t, q)),
+        Motion::MatchPair => match count {
+            // N%: 그 퍼센트 줄 (nvim: (N * 줄 수 + 99) / 100)
+            Some(c) => {
+                if c > 100 {
+                    return None;
+                }
+                let l = (c * (last + 1)).div_ceil(100).max(1) - 1;
+                to_line(l.min(last))
+            }
+            None => match_pair(t, p)?,
+        },
         Motion::FirstLine => to_line(count.map(|c| c.max(1) - 1).unwrap_or(0).min(last)),
         Motion::LastLine => to_line(count.map(|c| c.max(1) - 1).unwrap_or(last).min(last)),
+        Motion::BufferStart => 0,
+        Motion::BufferEnd => t.len(),
+        Motion::Find(f) => find_char(t, p, f, n)?,
+        Motion::RepeatFind | Motion::RepeatFindBack => return None,
+        Motion::ScreenDown | Motion::ScreenUp if width == 0 => {
+            return motion(t, p, if m == Motion::ScreenDown { Motion::Down } else { Motion::Up }, count, want, 0);
+        }
+        Motion::ScreenDown | Motion::ScreenUp => screen_vertical(t, p, m == Motion::ScreenDown, n, width)?,
+        Motion::ScreenLineStart | Motion::ScreenFirstChar | Motion::ScreenLineEnd | Motion::ScreenMiddle => {
+            let (s, e) = if width == 0 {
+                (ls, line_end(t, p))
+            } else {
+                let (s, e, _, _) = screen_row(t, p, width);
+                (s, e)
+            };
+            match m {
+                Motion::ScreenLineStart => s,
+                Motion::ScreenFirstChar => t[s..e].char_indices().find(|(_, c)| !is_space(*c)).map(|(i, _)| s + i).unwrap_or(s),
+                Motion::ScreenLineEnd => {
+                    if e > s {
+                        prev(t, e)
+                    } else {
+                        s
+                    }
+                }
+                _ => pos_in_row(t, s, e, width / 2),
+            }
+        }
+        Motion::LineMiddle => {
+            let le = line_end(t, p);
+            let w: usize = t[ls..le].chars().map(char_width).sum();
+            pos_in_row(t, ls, le, w / 2)
+        }
     };
-    if q == p && !matches!(m, Motion::FirstLine | Motion::LastLine | Motion::LineStart | Motion::FirstChar | Motion::LineEnd) {
+    let still_ok = matches!(
+        m,
+        Motion::FirstLine
+            | Motion::LastLine
+            | Motion::LineStart
+            | Motion::FirstChar
+            | Motion::LineEnd
+            | Motion::LastNonBlank
+            | Motion::Column
+            | Motion::Byte
+            | Motion::NextLineFirst
+            | Motion::PrevLineFirst
+            | Motion::LineFirstDown
+            | Motion::ScreenLineStart
+            | Motion::ScreenFirstChar
+            | Motion::ScreenLineEnd
+            | Motion::ScreenMiddle
+            | Motion::LineMiddle
+            | Motion::BufferStart
+            | Motion::BufferEnd
+    ) || (m == Motion::MatchPair && count.is_some())
+        || matches!(m, Motion::Find(_));
+    if q == p && !still_ok {
         return None;
     }
     Some(q)
 }
 
+/// 이동이 줄 단위로 범위를 잡는가 (`N%`는 숫자가 있을 때만)
+fn kind_of(m: Motion, count: Option<usize>) -> Kind {
+    if m == Motion::MatchPair && count.is_some() {
+        Kind::Linewise
+    } else {
+        m.kind()
+    }
+}
+
 /// 연산자가 다룰 범위 `[start, end)`와 줄 단위인가. 이동이 실패하면 None, 범위가 비면 start == end.
 /// 줄 단위면 start는 첫 줄의 처음, end는 끝 줄의 줄 끝('\n' 자리)이다
-pub fn op_range(t: &str, p: usize, m: Motion, count: Option<usize>, op: Operator, want: usize) -> Option<(usize, usize, bool)> {
+pub fn op_range(t: &str, p: usize, m: Motion, count: Option<usize>, op: Operator, want: usize, width: usize) -> Option<(usize, usize, bool)> {
     let big = matches!(m, Motion::BigWordNext | Motion::BigWordPrev | Motion::BigWordEnd);
     // `cw`는 단어 위에서 `ce`처럼 (뒤 공백을 넣지 않는다, `:h cw`)
     if op == Operator::Change && matches!(m, Motion::WordNext | Motion::BigWordNext) && class_at(t, p, big) != 0 {
@@ -634,9 +1456,9 @@ pub fn op_range(t: &str, p: usize, m: Motion, count: Option<usize>, op: Operator
         }
         return Some((p, inclusive_end(t, q), false));
     }
-    let q = motion(t, p, m, count, want)?;
+    let q = motion(t, p, m, count, want, width)?;
     let (s, e) = (p.min(q), p.max(q));
-    match m.kind() {
+    match kind_of(m, count) {
         Kind::Linewise => Some(lines_range(t, line_of(t, s), line_of(t, e))),
         Kind::Inclusive => Some((s, inclusive_end(t, e), false)),
         Kind::Exclusive => {
@@ -675,8 +1497,23 @@ pub fn lines_range(t: &str, a: usize, b: usize) -> (usize, usize, bool) {
     (s, e, true)
 }
 
-/// 텍스트 객체 범위 `[start, end)`. 줄 끝이나 빈 줄이면 None
-pub fn textobj(t: &str, p: usize, obj: TextObj, count: usize) -> Option<(usize, usize)> {
+// ---- 텍스트 객체 ----
+
+/// 텍스트 객체 범위 `[start, end)`와 줄 단위인가 (`ip` `ap`, 여러 줄 괄호 안). 못 찾으면 None
+pub fn textobj(t: &str, p: usize, obj: TextObj, count: usize) -> Option<(usize, usize, bool)> {
+    let n = count.max(1);
+    match obj {
+        TextObj::Word { inner, big } => word_obj(t, p, inner, big, n).map(|(s, e)| (s, e, false)),
+        TextObj::Quote { q, inner } => quote_obj(t, p, q, inner).map(|(s, e)| (s, e, false)),
+        TextObj::Block { open, inner } => block_obj(t, p, open, inner, n),
+        TextObj::Paragraph { inner } => paragraph_obj(t, p, inner, n),
+        TextObj::Sentence { inner } => sentence_obj(t, p, inner).map(|(s, e)| (s, e, false)),
+        TextObj::Tag { inner } => tag_obj(t, p, inner, n).map(|(s, e)| (s, e, false)),
+    }
+}
+
+/// `iw` `aw` `iW` `aW`
+fn word_obj(t: &str, p: usize, inner: bool, big: bool, n: usize) -> Option<(usize, usize)> {
     let c = char_at(t, p)?;
     if c == '\n' {
         return None;
@@ -684,55 +1521,507 @@ pub fn textobj(t: &str, p: usize, obj: TextObj, count: usize) -> Option<(usize, 
     let (ls, le) = (line_start(t, p), line_end(t, p));
     // p가 든 같은 갈래 글자 덩어리 (줄을 넘지 않는다)
     let run = |q: usize| {
-        let k = class_at(t, q, false);
+        let k = class_at(t, q, big);
         let mut s = q;
-        while s > ls && class_at(t, prev(t, s), false) == k {
+        while s > ls && class_at(t, prev(t, s), big) == k {
             s = prev(t, s);
         }
         let mut e = q;
-        while e < le && class_at(t, e, false) == k {
+        while e < le && class_at(t, e, big) == k {
             e = next(t, e);
         }
         (s, e)
     };
     let (s, mut e) = run(p);
-    let n = count.max(1);
-    match obj {
-        TextObj::InnerWord => {
-            for _ in 1..n {
-                if e >= le {
-                    break;
-                }
+    if inner {
+        for _ in 1..n {
+            if e >= le {
+                break;
+            }
+            e = run(e).1;
+        }
+        return Some((s, e));
+    }
+    let mut s = s;
+    for i in 0..n {
+        let on_blank = class_at(t, if i == 0 { p } else { e }, big) == 0;
+        if i > 0 && e >= le {
+            break;
+        }
+        if i > 0 {
+            e = run(e).1;
+        }
+        if on_blank {
+            // 공백 위: 공백 + 다음 단어
+            if e < le {
                 e = run(e).1;
             }
-            Some((s, e))
-        }
-        TextObj::AWord => {
-            let mut s = s;
-            for i in 0..n {
-                let on_blank = class_at(t, if i == 0 { p } else { e }, false) == 0;
-                if i > 0 && e >= le {
-                    break;
-                }
-                if i > 0 {
-                    e = run(e).1;
-                }
-                if on_blank {
-                    // 공백 위: 공백 + 다음 단어
-                    if e < le {
-                        e = run(e).1;
-                    }
-                } else if e < le && class_at(t, e, false) == 0 {
-                    // 단어 + 뒤 공백
-                    e = run(e).1;
-                } else if i == 0 && s > ls && class_at(t, prev(t, s), false) == 0 {
-                    // 뒤 공백이 없으면 앞 공백
-                    s = run(prev(t, s)).0;
-                }
-            }
-            Some((s, e))
+        } else if e < le && class_at(t, e, big) == 0 {
+            // 단어 + 뒤 공백
+            e = run(e).1;
+        } else if i == 0 && s > ls && class_at(t, prev(t, s), big) == 0 {
+            // 뒤 공백이 없으면 앞 공백
+            s = run(prev(t, s)).0;
         }
     }
+    Some((s, e))
+}
+
+/// `i"` `a"`: 같은 줄의 따옴표 짝 (nvim `current_quote`). 커서 앞 따옴표 수가 홀수면 그 안, 아니면 뒤의 첫 짝.
+/// `\`로 막은 따옴표는 세지 않는다. `a"`는 뒤 공백(없으면 앞 공백)까지
+fn quote_obj(t: &str, p: usize, q: char, inner: bool) -> Option<(usize, usize)> {
+    let (ls, le) = (line_start(t, p), line_end(t, p));
+    let mut quotes = vec![];
+    let mut esc = false;
+    for (i, c) in t[ls..le].char_indices() {
+        if esc {
+            esc = false;
+            continue;
+        }
+        if c == '\\' {
+            esc = true;
+        } else if c == q {
+            quotes.push(ls + i);
+        }
+    }
+    let (a, b) = if let Some(k) = quotes.iter().position(|x| *x == p) {
+        // 따옴표 위: 앞 따옴표 수로 여는 것인지 닫는 것인지
+        if k % 2 == 0 {
+            (p, *quotes.get(k + 1)?)
+        } else {
+            (quotes[k - 1], p)
+        }
+    } else {
+        let before = quotes.iter().filter(|x| **x < p).count();
+        if before % 2 == 1 {
+            (quotes[before - 1], *quotes.get(before)?)
+        } else {
+            (*quotes.get(before)?, *quotes.get(before + 1)?)
+        }
+    };
+    if inner {
+        return Some((a + q.len_utf8(), b));
+    }
+    let mut s = a;
+    let mut e = b + q.len_utf8();
+    let trail = t[e..le].chars().take_while(|c| is_space(*c)).map(char::len_utf8).sum::<usize>();
+    if trail > 0 {
+        e += trail;
+    } else {
+        s -= t[ls..s].chars().rev().take_while(|c| is_space(*c)).map(char::len_utf8).sum::<usize>();
+    }
+    Some((s, e))
+}
+
+fn block_pair(open: char) -> (char, char) {
+    match open {
+        '[' => ('[', ']'),
+        '{' => ('{', '}'),
+        '<' => ('<', '>'),
+        _ => ('(', ')'),
+    }
+}
+
+/// q 앞에서 짝이 없는 여는 괄호 (겹친 짝은 건너뛴다)
+fn unmatched_open(t: &str, q: usize, open: char, close: char) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, c) in t[..q].char_indices().rev() {
+        if c == close {
+            depth += 1;
+        } else if c == open {
+            if depth == 0 {
+                return Some(i);
+            }
+            depth -= 1;
+        }
+    }
+    None
+}
+
+/// 여는 괄호 a의 짝 닫는 괄호
+fn matching_close(t: &str, a: usize, open: char, close: char) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, c) in t[a..].char_indices() {
+        if c == open {
+            depth += 1;
+        } else if c == close {
+            depth -= 1;
+            if depth == 0 {
+                return Some(a + i);
+            }
+        }
+    }
+    None
+}
+
+/// p를 품은 count째 바깥 괄호 짝 (여는 자리, 닫는 자리). p가 괄호 위면 그 괄호의 짝부터
+fn enclosing(t: &str, p: usize, open: char, close: char, n: usize) -> Option<(usize, usize)> {
+    let mut a = match char_at(t, p) {
+        Some(c) if c == open => p,
+        _ => unmatched_open(t, p, open, close)?,
+    };
+    for _ in 1..n {
+        a = unmatched_open(t, a, open, close)?;
+    }
+    Some((a, matching_close(t, a, open, close)?))
+}
+
+/// `i(` `a(` 등 (nvim `current_block`). 커서가 괄호 밖이면 같은 줄 뒤의 첫 괄호. 안이 여러 줄이고
+/// 여는 괄호가 줄 끝, 닫는 괄호가 줄의 첫 글자면 안은 그 사이 줄들 (줄 단위)
+fn block_obj(t: &str, p: usize, open: char, inner: bool, n: usize) -> Option<(usize, usize, bool)> {
+    let (open, close) = block_pair(open);
+    let (a, b) = match enclosing(t, p, open, close, n) {
+        Some(x) => x,
+        None if n == 1 => {
+            let le = line_end(t, p);
+            let off = t[p..le].find(open)?;
+            enclosing(t, p + off, open, close, 1)?
+        }
+        None => return None,
+    };
+    if !inner {
+        return Some((a, b + close.len_utf8(), false));
+    }
+    let mut s = a + open.len_utf8();
+    let mut e = b;
+    if char_at(t, s) == Some('\n') {
+        let bs = line_start(t, b);
+        if t[bs..b].chars().all(is_space) && bs > s {
+            s += 1;
+            e = bs - 1;
+            return Some((s, e.max(s), true));
+        }
+        s += 1;
+    }
+    Some((s, e.max(s), false))
+}
+
+/// `ip` `ap` (nvim `current_par`): 공백만 있는 줄도 빈 줄로 본다
+fn paragraph_obj(t: &str, p: usize, inner: bool, n: usize) -> Option<(usize, usize, bool)> {
+    let last = line_count(t) - 1;
+    let l0 = line_of(t, p);
+    let white = |l: usize| line_white(t, l);
+    // 같은 종류(빈 줄 / 글 줄) 덩어리의 처음 줄
+    let mut a = l0;
+    while a > 0 && white(a - 1) == white(l0) {
+        a -= 1;
+    }
+    let run_end = |l: usize| {
+        let w = white(l);
+        let mut b = l;
+        while b < last && white(b + 1) == w {
+            b += 1;
+        }
+        b
+    };
+    let mut b = l0;
+    let start_white = white(l0);
+    let mut first = true;
+    let mut k = 0;
+    while k < n {
+        let from = if first { l0 } else { b + 1 };
+        if from > last {
+            if first {
+                return None;
+            }
+            break;
+        }
+        b = run_end(from);
+        if !inner {
+            // a 문단: 글 줄 덩어리 뒤의 빈 줄까지, 빈 줄에서 시작하면 뒤 글 줄까지
+            if b < last {
+                b = run_end(b + 1);
+            } else if first && !start_white {
+                // 뒤에 빈 줄이 없으면 앞 빈 줄
+                while a > 0 && white(a - 1) {
+                    a -= 1;
+                }
+            }
+        }
+        first = false;
+        k += 1;
+    }
+    let (s, e, _) = lines_range(t, a, b);
+    Some((s, e, true))
+}
+
+/// `is` `as`: 커서가 든 문장 (끝 공백 빼고 / 끝 공백까지, 끝 공백이 없으면 앞 공백까지)
+fn sentence_obj(t: &str, p: usize, inner: bool) -> Option<(usize, usize)> {
+    let starts = sentence_starts(t);
+    let s = starts.iter().rev().find(|x| **x <= p).copied().unwrap_or(0);
+    let nxt = starts.iter().find(|x| **x > p).copied().unwrap_or(t.len());
+    // 문장 끝 (공백·줄바꿈 빼고)
+    let body = &t[s..nxt];
+    let trimmed = s + body.trim_end().len();
+    if p >= trimmed && trimmed > s {
+        // 문장 사이 공백 위: 그 공백
+        let e = line_end(t, p).min(nxt);
+        return Some((trimmed, e.max(trimmed)));
+    }
+    if inner {
+        return Some((s, trimmed));
+    }
+    let le = line_end(t, trimmed);
+    let trail = t[trimmed..le.min(nxt)].chars().take_while(|c| is_space(*c)).map(char::len_utf8).sum::<usize>();
+    if trail > 0 {
+        return Some((s, trimmed + trail));
+    }
+    let ls = line_start(t, s);
+    let lead = t[ls..s].chars().rev().take_while(|c| is_space(*c)).map(char::len_utf8).sum::<usize>();
+    Some((s - lead, trimmed))
+}
+
+/// 태그 하나: (처음, 끝, 이름, 닫는 태그인가). `<`가 이름 없이 오거나 `>` 전에 다른 `<`가 오면 태그가 아니다
+fn tags(t: &str) -> Vec<(usize, usize, String, bool)> {
+    let mut out = vec![];
+    let mut i = 0;
+    while let Some(off) = t[i..].find('<') {
+        let s = i + off;
+        i = s + 1;
+        let rest = &t[s + 1..];
+        let close = rest.starts_with('/');
+        let body = if close { &rest[1..] } else { rest };
+        let name: String = body.chars().take_while(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ':' | '.')).collect();
+        if name.is_empty() {
+            continue;
+        }
+        let Some(len) = rest.find('>') else { break };
+        if rest[..len].contains('<') {
+            continue;
+        }
+        let e = s + 1 + len + 1;
+        if !rest[..len].ends_with('/') {
+            out.push((s, e, name.to_lowercase(), close));
+        }
+        i = e;
+    }
+    out
+}
+
+/// `it` `at`: p를 품은 count째 태그 짝
+fn tag_obj(t: &str, p: usize, inner: bool, n: usize) -> Option<(usize, usize)> {
+    let list = tags(t);
+    // 짝 맞추기 (스택)
+    let mut stack: Vec<usize> = vec![];
+    let mut pairs = vec![];
+    for (k, tg) in list.iter().enumerate() {
+        if !tg.3 {
+            stack.push(k);
+        } else if let Some(pos) = stack.iter().rposition(|o| list[*o].2 == tg.2) {
+            let o = stack[pos];
+            stack.truncate(pos);
+            pairs.push((list[o].0, list[o].1, tg.0, tg.1));
+        }
+    }
+    // p를 품은 짝 (여는 태그 처음 ~ 닫는 태그 끝), 안쪽부터
+    let mut around: Vec<_> = pairs.iter().filter(|(os, _, _, ce)| *os <= p && p < *ce).collect();
+    around.sort_by_key(|(os, _, _, ce)| ce - os);
+    let (os, oe, cs, ce) = **around.get(n - 1)?;
+    Some(if inner { (oe, cs) } else { (os, ce) })
+}
+
+// ---- 바꾸는 함수 (input.rs가 쓴다) ----
+
+/// 대소문자·rot13 (gu gU g~ g?)
+pub fn map_case(s: &str, op: Operator) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match op {
+            Operator::Lower => out.extend(c.to_lowercase()),
+            Operator::Upper => {
+                // nvim은 ß를 ẞ로 (한 글자)
+                if c == 'ß' {
+                    out.push('ẞ');
+                } else {
+                    out.extend(c.to_uppercase());
+                }
+            }
+            Operator::ToggleCase => {
+                if c.is_lowercase() {
+                    if c == 'ß' {
+                        out.push('ẞ');
+                    } else {
+                        out.extend(c.to_uppercase());
+                    }
+                } else if c.is_uppercase() {
+                    out.extend(c.to_lowercase());
+                } else {
+                    out.push(c);
+                }
+            }
+            Operator::Rot13 => out.push(match c {
+                'a'..='z' => (((c as u8 - b'a' + 13) % 26) + b'a') as char,
+                'A'..='Z' => (((c as u8 - b'A' + 13) % 26) + b'A') as char,
+                _ => c,
+            }),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// 줄 잇기에서 지울 주석 앞머리 (nvim `formatoptions` j, 기본 `comments`의 `//` `#`(뒤 공백) `%` `XCOMM` `>` `-`(뒤 공백)
+/// `*`(뒤 공백)). 줄 처음 공백 뒤 앞머리 글자 수
+fn comment_leader(line: &str) -> Option<usize> {
+    let lead = line.len() - line.trim_start_matches(is_space).len();
+    let rest = &line[lead..];
+    for (pat, need_blank) in [("//", false), ("XCOMM", false), ("#", true), ("%", false), ("-", true), ("*", true)] {
+        if let Some(after) = rest.strip_prefix(pat) {
+            if !need_blank || after.is_empty() || after.starts_with(is_space) {
+                return Some(lead + pat.len());
+            }
+        }
+    }
+    if rest.starts_with('>') {
+        // 겹친 인용 (`> > a`)
+        let mut k = 0;
+        let b = rest.as_bytes();
+        while k < b.len() && (b[k] == b'>' || (b[k] == b' ' && b.get(k + 1) == Some(&b'>'))) {
+            k += 1;
+        }
+        return Some(lead + k);
+    }
+    None
+}
+
+/// `J` `gJ`: l째 줄부터 n줄을 잇는다 (n은 2 이상). 이은 글과 커서 (마지막으로 이은 곳). 끝 줄이면 None
+pub fn join_lines(t: &str, l: usize, n: usize, spaces: bool) -> Option<(String, usize)> {
+    let last = line_count(t) - 1;
+    if l >= last {
+        return None;
+    }
+    let end_line = (l + n.max(2) - 1).min(last);
+    let lines: Vec<&str> = t.split('\n').collect();
+    let mut cur = lines[l].to_string();
+    let first_comment = comment_leader(&cur).is_some();
+    let mut cursor = 0;
+    for next_line in &lines[l + 1..=end_line] {
+        if !spaces {
+            cursor = cur.len();
+            cur.push_str(next_line);
+            continue;
+        }
+        let mut nx = next_line.trim_start_matches(is_space);
+        if first_comment {
+            if let Some(k) = comment_leader(next_line) {
+                nx = next_line[k..].trim_start_matches(is_space);
+            }
+        }
+        cursor = cur.len();
+        let add_space = !nx.is_empty() && !cur.is_empty() && !cur.ends_with(is_space) && !nx.starts_with(')');
+        if add_space {
+            cur.push(' ');
+        }
+        cur.push_str(nx);
+    }
+    let mut out: Vec<String> = lines[..l].iter().map(|s| s.to_string()).collect();
+    let base: usize = out.iter().map(|s| s.len() + 1).sum();
+    out.push(cur);
+    out.extend(lines[end_line + 1..].iter().map(|s| s.to_string()));
+    Some((out.join("\n"), base + cursor))
+}
+
+/// 숫자 하나: (처음, 끝, 값, 종류). 종류 0 십진, 16 십육진, 2 이진. 십진은 앞의 `-`를 처음에 넣는다
+fn numbers(line: &str) -> Vec<(usize, usize, i128, u32)> {
+    let b = line.as_bytes();
+    let mut out = vec![];
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'0' && i + 2 < b.len() + 1 && matches!(b.get(i + 1), Some(b'x' | b'X')) && b.get(i + 2).is_some_and(|c| c.is_ascii_hexdigit()) {
+            let mut j = i + 2;
+            while j < b.len() && b[j].is_ascii_hexdigit() {
+                j += 1;
+            }
+            out.push((i, j, i128::from_str_radix(&line[i + 2..j], 16).unwrap_or(0), 16));
+            i = j;
+            continue;
+        }
+        if b[i] == b'0' && matches!(b.get(i + 1), Some(b'b' | b'B')) && b.get(i + 2).is_some_and(|c| *c == b'0' || *c == b'1') {
+            let mut j = i + 2;
+            while j < b.len() && (b[j] == b'0' || b[j] == b'1') {
+                j += 1;
+            }
+            out.push((i, j, i128::from_str_radix(&line[i + 2..j], 2).unwrap_or(0), 2));
+            i = j;
+            continue;
+        }
+        if b[i].is_ascii_digit() {
+            let mut j = i;
+            while j < b.len() && b[j].is_ascii_digit() {
+                j += 1;
+            }
+            let neg = i > 0 && b[i - 1] == b'-';
+            let v: i128 = line[i..j].parse().unwrap_or(i128::MAX);
+            out.push((if neg { i - 1 } else { i }, j, if neg { -v } else { v }, 0));
+            i = j;
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// 숫자 글을 만든다 (자리 수·대소문자를 지킨다)
+fn format_number(old: &str, v: i128, radix: u32) -> String {
+    match radix {
+        16 | 2 => {
+            let digits = &old[2..];
+            let width = if digits.len() > 1 && digits.starts_with('0') { digits.len() } else { 0 };
+            let v = v.rem_euclid(1 << 64) as u64;
+            let mut s = if radix == 16 { format!("{v:x}") } else { format!("{v:b}") };
+            if radix == 16 && digits.chars().rev().find(|c| c.is_ascii_alphabetic()).is_some_and(|c| c.is_ascii_uppercase()) {
+                s = s.to_uppercase();
+            }
+            if s.len() < width {
+                s = format!("{}{s}", "0".repeat(width - s.len()));
+            }
+            format!("{}{s}", &old[..2])
+        }
+        _ => {
+            let digits = old.trim_start_matches('-');
+            let width = if digits.len() > 1 && digits.starts_with('0') { digits.len() } else { 0 };
+            let mut s = v.unsigned_abs().to_string();
+            if s.len() < width {
+                s = format!("{}{s}", "0".repeat(width - s.len()));
+            }
+            if v < 0 {
+                format!("-{s}")
+            } else {
+                s
+            }
+        }
+    }
+}
+
+/// `Ctrl+a` `Ctrl+x`: 줄 ls의 `from` 자리나 그 뒤의 첫 숫자(`from`이 숫자 안이면 그 숫자)에 delta를 더한다.
+/// visual이면 `limit`(고른 곳의 끝)이 있고, 고른 곳 안에서 숫자가 시작하는 것만 친다 (앞의 `-`가 고른 곳 밖이면 양수로).
+/// 바꾼 글, 숫자의 처음, 숫자의 끝 글자 자리
+pub fn add_number(t: &str, ls: usize, from: usize, limit: Option<usize>, delta: i128) -> Option<(String, usize, usize)> {
+    let le = line_end(t, ls);
+    let line = &t[ls..le];
+    let off = from - ls;
+    let (mut s, e, mut v, radix) = match limit {
+        None => numbers(line).into_iter().find(|n| n.1 > off)?,
+        Some(l) => {
+            let l = l.min(le) - ls;
+            numbers(line).into_iter().find(|n| {
+                let digits = if n.3 == 0 && line.as_bytes()[n.0] == b'-' { n.0 + 1 } else { n.0 };
+                digits >= off && digits < l
+            })?
+        }
+    };
+    if limit.is_some() && radix == 0 && s < off {
+        // 고른 곳 밖의 `-`
+        s += 1;
+        v = -v;
+    }
+    let new = format_number(&line[s..e], v.saturating_add(delta), radix);
+    let mut out = String::with_capacity(t.len() + 4);
+    out.push_str(&t[..ls + s]);
+    out.push_str(&new);
+    out.push_str(&t[ls + e..]);
+    let start = ls + s;
+    Some((out, start, start + new.len() - 1))
 }
 
 #[cfg(test)]
@@ -751,7 +2040,7 @@ mod tests {
 
     fn mv(s: &str, m: Motion, count: Option<usize>) -> String {
         let (t, p) = at(s);
-        let q = motion(&t, p, m, count, col_of(&t, p)).map(|q| clamp_normal(&t, q)).unwrap_or(p);
+        let q = motion(&t, p, m, count, col_of(&t, p), 0).map(|q| clamp_normal(&t, q)).unwrap_or(p);
         show(&t, q)
     }
 
@@ -801,15 +2090,15 @@ mod tests {
     fn paragraphs() {
         let t = "a\nb\n\n\nc\n  \nd";
         let at_ = |p: usize| show(t, p);
-        let next = |p| motion(t, p, Motion::ParagraphNext, None, 0).unwrap();
-        let prev = |p| motion(t, p, Motion::ParagraphPrev, None, 0).unwrap();
+        let next = |p| motion(t, p, Motion::ParagraphNext, None, 0, 0).unwrap();
+        let prev = |p| motion(t, p, Motion::ParagraphPrev, None, 0, 0).unwrap();
         assert_eq!(at_(next(0)), "a\nb\n|\n\nc\n  \nd", "}} 다음 빈 줄");
         assert_eq!(at_(next(4)), "a\nb\n\n\nc\n  \nd|", "빈 줄들을 지나 다음 문단, 공백만 있는 줄은 빈 줄이 아니다 → 글 끝");
         assert_eq!(at_(prev(t.len())), "a\nb\n\n|\nc\n  \nd");
         assert_eq!(at_(prev(2)), "|a\nb\n\n\nc\n  \nd", "앞 빈 줄이 없으면 글 처음");
-        assert_eq!(motion(t, 0, Motion::ParagraphNext, Some(2), 0).map(at_), Some("a\nb\n\n\nc\n  \nd|".into()));
+        assert_eq!(motion(t, 0, Motion::ParagraphNext, Some(2), 0, 0).map(at_), Some("a\nb\n\n\nc\n  \nd|".into()));
         let (t2, p) = at("|a\nb\n\nc");
-        assert_eq!(op_range(&t2, p, Motion::ParagraphNext, None, Operator::Delete, 0).map(|(s, e, l)| (t2[s..e].to_string(), l)), Some(("a\nb".into(), true)), "줄 처음에서 d}}는 줄 단위");
+        assert_eq!(op_range(&t2, p, Motion::ParagraphNext, None, Operator::Delete, 0, 0).map(|(s, e, l)| (t2[s..e].to_string(), l)), Some(("a\nb".into(), true)), "줄 처음에서 d}}는 줄 단위");
     }
 
     #[test]
@@ -828,7 +2117,7 @@ mod tests {
     fn op_ranges() {
         let r = |s: &str, m, op| {
             let (t, p) = at(s);
-            op_range(&t, p, m, None, op, col_of(&t, p)).map(|(a, b, l)| (t[a..b].to_string(), l))
+            op_range(&t, p, m, None, op, col_of(&t, p), 0).map(|(a, b, l)| (t[a..b].to_string(), l))
         };
         use Operator::*;
         assert_eq!(r("|foo bar", Motion::WordNext, Delete), Some(("foo ".into(), false)));
@@ -845,15 +2134,17 @@ mod tests {
 
     #[test]
     fn text_objects() {
+        const IW: TextObj = TextObj::Word { inner: true, big: false };
+        const AW: TextObj = TextObj::Word { inner: false, big: false };
         let o = |s: &str, obj| {
             let (t, p) = at(s);
-            textobj(&t, p, obj, 1).map(|(a, b)| t[a..b].to_string())
+            textobj(&t, p, obj, 1).map(|(a, b, _)| t[a..b].to_string())
         };
-        assert_eq!(o("foo b|ar baz", TextObj::InnerWord).as_deref(), Some("bar"));
-        assert_eq!(o("foo b|ar baz", TextObj::AWord).as_deref(), Some("bar "));
-        assert_eq!(o("foo b|ar", TextObj::AWord).as_deref(), Some(" bar"), "뒤 공백이 없으면 앞 공백");
-        assert_eq!(o("foo|  bar", TextObj::AWord).as_deref(), Some("  bar"), "공백 위에서는 공백 + 단어");
-        assert_eq!(o("porchr|를 쓴다", TextObj::InnerWord).as_deref(), Some("를"));
-        assert_eq!(o("a\n|\nb", TextObj::InnerWord), None);
+        assert_eq!(o("foo b|ar baz", IW).as_deref(), Some("bar"));
+        assert_eq!(o("foo b|ar baz", AW).as_deref(), Some("bar "));
+        assert_eq!(o("foo b|ar", AW).as_deref(), Some(" bar"), "뒤 공백이 없으면 앞 공백");
+        assert_eq!(o("foo|  bar", AW).as_deref(), Some("  bar"), "공백 위에서는 공백 + 단어");
+        assert_eq!(o("porchr|를 쓴다", IW).as_deref(), Some("를"));
+        assert_eq!(o("a\n|\nb", IW), None);
     }
 }

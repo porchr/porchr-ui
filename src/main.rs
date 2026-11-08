@@ -32,6 +32,7 @@ mod tree;
 mod state;
 mod ui_config;
 mod view;
+mod vimops;
 mod wrap;
 
 use anyhow::{Context, Result};

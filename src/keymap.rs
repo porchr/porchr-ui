@@ -173,6 +173,15 @@ pub enum Action {
     MarkJumpLine,
     /// 입력창 글을 `$EDITOR`로 편집한다 (묶음 D-3, Claude Code의 Ctrl+G)
     EditorOpen,
+    /// 글자 하나를 더 받는 vim 동작 (로드맵 T-2): `f F t T` 글자 찾기, `r` 글자 바꾸기, INSERT `Ctrl+v` 그대로 넣기,
+    /// INSERT `Ctrl+r` 레지스터 넣기
+    FindForward,
+    FindBackward,
+    TillForward,
+    TillBackward,
+    ReplaceChar,
+    InsertLiteral,
+    InsertRegister,
     /// 테마를 미리 보며 고른다 (묶음 E, LazyVim Colorscheme with Preview)
     ThemePick,
     /// 처음 실행 창을 다시 연다 (7-1a, setup.rs, ADR-0024): 새 세션의 권한 모드를 다시 고른다
@@ -201,7 +210,30 @@ impl Action {
 
     /// 글자 하나를 더 받는 동작인가 (마크: `ma` `'a`). 키 처리기(plugin.rs)가 다음 키를 기다린다
     pub fn takes_char(self) -> bool {
-        matches!(self, Action::MarkSet | Action::MarkJump | Action::MarkJumpLine)
+        matches!(
+            self,
+            Action::MarkSet
+                | Action::MarkJump
+                | Action::MarkJumpLine
+                | Action::FindForward
+                | Action::FindBackward
+                | Action::TillForward
+                | Action::TillBackward
+                | Action::ReplaceChar
+                | Action::InsertLiteral
+                | Action::InsertRegister
+        )
+    }
+
+    /// 글자 찾기 (`f F t T`): (앞으로인가, 그 앞까지인가). 연산자 뒤에서도 받는다
+    pub fn find_kind(self) -> Option<(bool, bool)> {
+        match self {
+            Action::FindForward => Some((true, false)),
+            Action::FindBackward => Some((false, false)),
+            Action::TillForward => Some((true, true)),
+            Action::TillBackward => Some((false, true)),
+            _ => None,
+        }
     }
 
     /// 입력창 vim 편집 동작인가
@@ -311,6 +343,13 @@ impl Action {
         Action::MarkJump,
         Action::MarkJumpLine,
         Action::EditorOpen,
+        Action::FindForward,
+        Action::FindBackward,
+        Action::TillForward,
+        Action::TillBackward,
+        Action::ReplaceChar,
+        Action::InsertLiteral,
+        Action::InsertRegister,
         Action::ThemePick,
         Action::SetupPermission,
     ];
@@ -418,6 +457,13 @@ impl Action {
             Action::MarkJump => "mark.jump",
             Action::MarkJumpLine => "mark.jump_line",
             Action::EditorOpen => "editor.open",
+            Action::FindForward => "motion.find_forward",
+            Action::FindBackward => "motion.find_backward",
+            Action::TillForward => "motion.till_forward",
+            Action::TillBackward => "motion.till_backward",
+            Action::ReplaceChar => "edit.replace_char",
+            Action::InsertLiteral => "edit.insert_literal",
+            Action::InsertRegister => "edit.insert_register",
             Action::ThemePick => "theme.pick",
             Action::SetupPermission => "setup.permission",
             Action::Motion(m) => m.name(),
@@ -536,6 +582,13 @@ impl Action {
             Action::MarkJump => "마크로 (그 글자)",
             Action::MarkJumpLine => "마크로 (그 줄)",
             Action::EditorOpen => "에디터로 편집",
+            Action::FindForward => "글자 찾기 (+ 글자)",
+            Action::FindBackward => "뒤로 글자 찾기 (+ 글자)",
+            Action::TillForward => "글자 앞까지 (+ 글자)",
+            Action::TillBackward => "뒤로 글자 뒤까지 (+ 글자)",
+            Action::ReplaceChar => "글자 바꾸기 (+ 글자)",
+            Action::InsertLiteral => "다음 키를 그대로 넣기",
+            Action::InsertRegister => "레지스터 넣기 (+ \" 또는 +)",
             Action::ThemePick => "테마 고르기",
             Action::SetupPermission => "권한 모드 다시 고르기",
             Action::Motion(m) => m.label(),

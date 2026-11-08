@@ -71,6 +71,7 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     // 찾은 곳 칠하기 (hlsearch, 치는 동안은 incsearch): 입력창 글은 짧아서 다 찾는다
     let pat = s.hl_pattern();
     let input_found = pat.as_ref().map(|p| crate::search::find_all(s.input.text(), p)).unwrap_or_default();
+    s.input.set_wrap_width(inner_w.max(2));
     let (input_lines, (crow, ccol)) = s.input.layout_hl(inner_w.max(2), &input_found);
     // 입력창 줄 수: 머리줄 1줄과 테두리 2줄을 빼고 화면의 50%까지
     let input_rows_max = (full.height as usize * INPUT_AREA_MAX_PERCENT / 100).saturating_sub(3).max(1);

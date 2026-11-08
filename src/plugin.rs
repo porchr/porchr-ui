@@ -12,6 +12,9 @@
 //! - `porchr.opt.board_width` (기본 36, 24~80), `porchr.opt.board_open` (기본 false: true면 처음 띄울 때 맥락 보드를 열어 둔다)
 //! - `porchr.opt.clipboard` (기본 ""): "unnamedplus"면 y d c x를 시스템 클립보드에도 넣고 p는 시스템 클립보드에서 꺼낸다
 //!   (nvim `clipboard=unnamedplus`, clipboard.rs)
+//! - `porchr.opt.autoindent` (기본 false): true면 nvim 기본 `autoindent`·`smarttab`처럼 새 줄(o O, INSERT 줄바꿈)이 윗줄 들여쓰기를
+//!   따르고, 들여쓰기만 두고 나가면 지우고, `cc` `S`는 들여쓰기를 남기고, 줄 앞 공백에서 BS는 shiftwidth만큼 지운다 (로드맵 T-2)
+//! - `porchr.opt.shiftwidth` (기본 2, 1~16): `>>` `<<`, INSERT `edit.indent/dedent`, smarttab BS의 칸 수. 들여쓰기는 늘 공백 (expandtab)
 //! - `porchr.mode.define(name, {label, input, focus = "input"|"transcript"|"tree"|"board", cursor = "bar"|"block", visual = "char"|"line"})`,
 //!   `porchr.mode.set(name)`. `visual` 모드(글을 받지 않는다)에 들어가면 입력창에서 고르기를 시작하고(v ↔ V는 시작 자리를 지킨다),
 //!   나가면 끝낸다. 글을 받지 않는 모드에서 받는 모드로 가면 INSERT 하나가 시작된다 (실행 취소 한 번, 나올 때 커서는 한 칸 왼쪽)
@@ -45,6 +48,22 @@
 //!   - 편집 `edit.insert/append/append_end/insert_start/open_below/open_above`(INSERT로 간다: 글을 받는 첫 모드),
 //!     `edit.delete_char/delete_char_back/delete_to_end/change_to_end`(x X D C), `edit.paste_after/paste_before`(p P),
 //!     `edit.undo/redo`, `visual.swap`(visual에서 o)
+//!   - nvim 기본 동작 (로드맵 T-2, `porchr-meta/docs/vim-actions.md`. 동작은 `tests/vim/cases.txt`를 nvim과 맞댄다):
+//!     이동 `motion.word_end_prev/WORD_end_prev`(ge gE), `motion.match_pair`(%, 숫자면 그 % 줄), `motion.sentence_prev/next`(( )),
+//!     `motion.next_line_first/prev_line_first/line_first_down`(+ - _), `motion.last_nonblank`(g_), `motion.column`(|), `motion.byte`(go),
+//!     화면 줄 `motion.screen_down/screen_up/screen_line_start/screen_first_char/screen_line_end/screen_middle`(gj gk g0 g^ g$ gm),
+//!     `motion.line_middle`(gM), `motion.buffer_start/buffer_end`(Ctrl+Home·End), `motion.left_wrap`(normal BS: 줄 처음이면 앞 줄 끝),
+//!     `motion.repeat_find/repeat_find_back`(; ,). 글자를 하나 더 받는 동작: `motion.find_forward/find_backward/till_forward/till_backward`
+//!     (f F t T, 연산자 뒤에서도), `edit.replace_char`(r, visual이면 고른 글자 모두), INSERT `edit.insert_literal`(Ctrl+v: 다음 키를 그대로,
+//!     Tab도), `edit.insert_register`(Ctrl+r: `"` 레지스터, `+` `*` 시스템 클립보드).
+//!     텍스트 객체 `textobj.inner_/a_` + `WORD dquote squote backtick paren bracket brace angle paragraph sentence tag`.
+//!     연산자 `op.lower/upper/toggle_case/rot13`(gu gU g~ g?), `op.shift_right/shift_left`(> <). `operator` 키맵에 같은 연산자를 묶으면
+//!     두 번 누른 것으로 친다 (gUU의 U). 편집 `edit.join/join_nospace`(J gJ), `edit.toggle_case_char`(~), `edit.substitute/substitute_line`(s S),
+//!     `edit.yank_to_end`(Y = y$), `edit.paste_after_move/paste_before_move`(gp gP), `edit.insert_col1`(gI), `edit.increment/decrement`(Ctrl+a·x),
+//!     `edit.increment_seq/decrement_seq`(visual g Ctrl+a), `edit.repeat`(. 되풀이), `visual.reselect`(gv). visual이면 `edit.delete_to_end`·
+//!     `yank_to_end`·`change_to_end`·`substitute_line`은 고른 줄 전부(D X Y C S R), `edit.paste_after/before`는 고른 곳을 바꾼다(p P).
+//!     INSERT `edit.delete_word_back/delete_line_back`(Ctrl+w·u: nvim 단어 갈래, 입력을 시작한 곳에서 한 번 멈춘다), `edit.indent/dedent`(Ctrl+t·d),
+//!     `edit.char_above`(Ctrl+y). 숫자 붙은 INSERT(`3ia`, `2o`)는 나올 때 친 것을 되풀이한다. `vip`처럼 고르기 종류가 바뀌면 모드도 바꾼다
 //!   - 입력창 normal·visual에서 묶이지 않은 화살표·Home·End는 이동, Del은 x, BS는 h다. 다른 글 편집 기본 키는 먹지 않는다. visual의 Enter는 보내지 않는다
 //!   - state 표: `visual`("char"|"line"|nil), `operator`(기다리는 연산자 이름|nil). 누르는 중인 키(연산자, 숫자)는 입력창 제목에 보인다 (showcmd)
 //! - **본문(대화 창) 읽기 전용 버퍼** (묶음 D-2, body.rs): 대화 창에 글자 커서가 있다 (글을 받지 않는 모드에서만. 내장 키맵은 블록 단위 그대로).
@@ -176,12 +195,16 @@ pub struct ModeDef {
     pub visual: Option<VisualKind>,
 }
 
-/// 글자 하나를 기다리는 동작 (`m` 다음 `a`, vim의 `m{a-z}` `'{a-z}`)
+/// 글자 하나를 기다리는 동작 (`m` 다음 `a`, vim의 `m{a-z}` `'{a-z}`, `f` `t` `r`, INSERT `Ctrl+v` `Ctrl+r`)
 #[derive(Debug, Clone)]
 struct CharWait {
     action: Action,
     /// 누른 키 (showcmd)
     keys: String,
+    /// 숫자 접두 (`3fx`, `3r-`)
+    count: Option<usize>,
+    /// 연산자 뒤의 글자 찾기 (`dfx`)
+    op: Option<PendingOp>,
 }
 
 /// 연산자 뒤 이동을 기다리는 중 (nvim operator-pending)
@@ -280,6 +303,9 @@ pub struct PluginHost {
     visual_return: Option<String>,
     /// `porchr.opt.clipboard = "unnamedplus"`: y d c x를 시스템 클립보드에도
     clipboard: bool,
+    /// `porchr.opt.autoindent` (nvim autoindent·smarttab), `porchr.opt.shiftwidth`
+    autoindent: bool,
+    shiftwidth: usize,
     agentline_broken: bool,
     /// `porchr.opt.tree_width`, `porchr.opt.tree_open` (처음 한 번만 연다)
     tree_width: u16,
@@ -328,6 +354,8 @@ impl PluginHost {
         let board_width = opt.get::<Option<u16>>("board_width").ok().flatten().unwrap_or(crate::board::DEFAULT_WIDTH).clamp(24, 80);
         let board_open: bool = opt.get("board_open").unwrap_or(false);
         let clipboard = opt.get::<Option<String>>("clipboard").ok().flatten().is_some_and(|c| c.split(',').any(|x| x.trim() == "unnamedplus"));
+        let autoindent: bool = opt.get::<Option<bool>>("autoindent").ok().flatten().unwrap_or(false);
+        let shiftwidth = opt.get::<Option<usize>>("shiftwidth").ok().flatten().unwrap_or(2).clamp(1, 16);
         let theme = opt.get::<Option<String>>("theme").ok().flatten().filter(|t| !t.is_empty());
         let icons = opt.get::<Option<String>>("icons").ok().flatten().filter(|t| !t.is_empty());
         let d = crate::search::Opts::default();
@@ -381,6 +409,8 @@ impl PluginHost {
             binding_keys: String::new(),
             visual_return: None,
             clipboard,
+            autoindent,
+            shiftwidth,
             agentline_broken: false,
             tree_width,
             tree_open,
@@ -397,6 +427,7 @@ impl PluginHost {
     pub fn start(&mut self, st: &mut UiState) {
         st.footer = self.hintline;
         st.clipboard = self.clipboard;
+        st.input.set_indent_opts(self.autoindent, self.shiftwidth);
         st.search_opts = self.search_opts;
         st.completion_opts = self.completion_opts;
         st.tree.width = self.tree_width;
@@ -588,8 +619,8 @@ impl PluginHost {
         // 입력창 vim 편집: INSERT 하나가 실행 취소 한 번, normal은 커서를 줄 끝 너머에 두지 않는다, visual 고르기
         st.vi_normal = !m.input;
         match (old.as_ref().is_some_and(|o| o.input), m.input) {
-            (false, true) => st.input.begin_insert(),
-            (true, false) => st.input.end_insert(),
+            (false, true) => st.begin_insert(),
+            (true, false) => st.end_insert(),
             _ => {}
         }
         match m.visual {
@@ -679,7 +710,8 @@ impl PluginHost {
 
     fn on_key_inner(&mut self, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
         let Some(mode) = self.current_mode() else { return st.handle_key(key).into_iter().collect() };
-        let mut tok = key_token(key);
+        let raw = key_token(key);
+        let mut tok = raw.clone();
         if self.hangul_keys && !mode.input {
             tok = hangul_to_qwerty(&tok);
         }
@@ -687,11 +719,7 @@ impl PluginHost {
         if let Some(w) = self.char_wait.take() {
             self.pending_since = None;
             st.which_key = None;
-            let mut chars = tok.chars();
-            if let (Some(c), None) = (chars.next(), chars.next()) {
-                st.mark_char(w.action, c);
-            }
-            return vec![];
+            return self.char_arrived(w, &tok, &raw, key, st);
         }
         // 자동완성 메뉴가 열려 있으면 `win = "completion"` 키를 먼저 찾는다. 그 동작이 지금 할 일이 없으면
         // (고른 줄 없이 Enter 등) 키를 원래대로 처리한다 (blink.cmp `fallback`)
@@ -821,6 +849,14 @@ impl PluginHost {
         };
         // 연산자 뒤: 이동·텍스트 객체·같은 연산자(dd)만 받는다. 다른 것은 연산자를 그만둔다
         if let Some(p) = self.op.take() {
+            // 연산자 뒤의 `f` `t`: 글자를 기다린다 (`dfx`)
+            if let Run::Action(a) = run {
+                if a.find_kind().is_some() {
+                    self.char_wait = Some(CharWait { action: a, keys: format!("{}{keys}", p.keys), count, op: Some(p) });
+                    self.pending_since = Some(Instant::now());
+                    return vec![];
+                }
+            }
             let target = match run {
                 Run::Action(Action::Motion(m)) => Some(OpTarget::Motion(m)),
                 Run::Action(Action::TextObj(o)) => Some(OpTarget::TextObj(o)),
@@ -867,7 +903,7 @@ impl PluginHost {
         if a.takes_char() {
             if matches!(st.focus, Focus::Transcript | Focus::Input) {
                 let keys = if keys.is_empty() { a.name().to_string() } else { keys };
-                self.char_wait = Some(CharWait { action: a, keys });
+                self.char_wait = Some(CharWait { action: a, keys, count, op: None });
                 self.pending_since = Some(Instant::now());
             }
             return vec![];
@@ -891,9 +927,76 @@ impl PluginHost {
             self.enter_insert(st);
         }
         if a.is_edit() {
-            self.after_edit(st, visual_op);
+            self.after_edit(st, visual_op || (st.visual().is_none() && self.current_mode().is_some_and(|m| m.visual.is_some())));
         }
+        self.sync_visual_mode(st);
         effects
+    }
+
+    /// 고르기 종류가 모드와 다르면 모드를 맞춘다 (`vip`는 줄 단위가 된다, `gv`는 고르기를 다시 시작한다)
+    fn sync_visual_mode(&mut self, st: &mut UiState) {
+        let Some(cur) = self.current_mode() else { return };
+        let want = st.visual();
+        if cur.visual == want || cur.input {
+            return;
+        }
+        let target = match want {
+            Some(k) => self.reg.borrow().modes.iter().find(|m| m.visual == Some(k)).map(|m| m.name.clone()),
+            None => None,
+        };
+        if let Some(t) = target {
+            self.set_mode(&t, st);
+        }
+    }
+
+    /// 기다리던 글자가 왔다. `tok`은 한글 자판을 영문 자리로 바꾼 키(마크), `raw`는 받은 그대로(찾기·바꾸기·넣기)
+    fn char_arrived(&mut self, w: CharWait, tok: &str, raw: &str, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
+        let one = |s: &str| {
+            let mut it = s.chars();
+            match (it.next(), it.next()) {
+                (Some(c), None) => Some(c),
+                _ => None,
+            }
+        };
+        // 글자로 받는 키: 글자, Enter(줄바꿈), Tab, Space
+        let ch = match key.code {
+            KeyCode::Enter if key.modifiers.is_empty() => Some('\n'),
+            KeyCode::Tab if key.modifiers.is_empty() => Some('\t'),
+            KeyCode::Char(' ') if key.modifiers.is_empty() => Some(' '),
+            _ => one(raw),
+        };
+        let Some(c) = ch else { return vec![] };
+        if let Some((forward, till)) = w.action.find_kind() {
+            let m = st.find_motion(c, forward, till);
+            if let Some(p) = w.op {
+                let effects: Vec<Effect> = st.operate(p.op, OpTarget::Motion(m), mul(p.count, w.count)).into_iter().collect();
+                self.after_edit(st, false);
+                return effects;
+            }
+            return self.act(Action::Motion(m), st, w.count);
+        }
+        match w.action {
+            Action::ReplaceChar => {
+                let visual = st.input.visual().is_some();
+                st.replace_char(c, w.count);
+                self.after_edit(st, visual);
+                vec![]
+            }
+            Action::InsertLiteral => {
+                st.insert_literal(c);
+                vec![]
+            }
+            Action::InsertRegister => {
+                st.insert_register(c);
+                vec![]
+            }
+            a => {
+                if let Some(c) = one(tok) {
+                    st.mark_char(a, c);
+                }
+                vec![]
+            }
+        }
     }
 
     /// Lua가 쌓아 둔 일을 한다
@@ -1125,6 +1228,8 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("board_width", crate::board::DEFAULT_WIDTH)?;
     opt.set("board_open", false)?;
     opt.set("clipboard", "")?;
+    opt.set("autoindent", false)?;
+    opt.set("shiftwidth", 2)?;
     opt.set("theme", crate::theme::TERMINAL)?;
     opt.set("icons", "plain")?;
     let d = crate::search::Opts::default();
@@ -1413,6 +1518,10 @@ fn normalize_named(inner: &str) -> Result<String, String> {
     if inner.eq_ignore_ascii_case("leader") {
         return Ok("<leader>".into());
     }
+    // `<` 글자 (nvim 키 표기 `<lt>`)
+    if inner.eq_ignore_ascii_case("lt") {
+        return Ok("<".into());
+    }
     let parts: Vec<&str> = inner.split('-').collect();
     let (mods, key) = parts.split_at(parts.len() - 1);
     let (mut c, mut a, mut s) = (false, false, false);
@@ -1454,22 +1563,24 @@ fn normalize_named(inner: &str) -> Result<String, String> {
 
 /// 안내에 보여 줄 키 표기: "<leader>c" → "Space c", "<C-d>" → "Ctrl+d", "<CR>" → "Enter"
 fn display_keys(keys: &[String], leader: &str) -> String {
+    // `<` 글자 하나(`<lt>`로 묶은 것)는 이름 붙은 키가 아니다
+    let named = |k: &str| k.len() > 2 && k.starts_with('<') && k.ends_with('>');
     let show = |k: &str| -> String {
         let k = if k == "<leader>" { leader } else { k };
         match k {
             "<Space>" => "Space".into(),
             "<CR>" => "Enter".into(),
             "<Esc>" => "Esc".into(),
-            _ if k.starts_with("<C-") => format!("Ctrl+{}", &k[3..k.len() - 1]),
-            _ if k.starts_with("<A-") => format!("Alt+{}", &k[3..k.len() - 1]),
-            _ if k.starts_with('<') => k[1..k.len() - 1].to_string(),
+            _ if named(k) && k.starts_with("<C-") => format!("Ctrl+{}", &k[3..k.len() - 1]),
+            _ if named(k) && k.starts_with("<A-") => format!("Alt+{}", &k[3..k.len() - 1]),
+            _ if named(k) => k[1..k.len() - 1].to_string(),
             _ => k.to_string(),
         }
     };
     let mut out = String::new();
     for (i, k) in keys.iter().enumerate() {
         let d = show(k);
-        if i > 0 && (d.chars().count() > 1 || out.chars().last().is_some_and(|_| keys[i - 1].starts_with('<'))) {
+        if i > 0 && (d.chars().count() > 1 || out.chars().last().is_some_and(|_| named(&keys[i - 1]))) {
             out.push(' ');
         }
         out.push_str(&d);

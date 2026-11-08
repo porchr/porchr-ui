@@ -170,6 +170,8 @@ pub struct UiState {
     pub prev_session: Option<String>,
     /// 이름 없는 레지스터 (y d c x가 넣고 p가 꺼낸다)
     pub register: Register,
+    /// vim 되풀이·글자 찾기·숫자 붙은 INSERT (로드맵 T-2, vimops.rs)
+    pub vim: crate::vimops::VimState,
     /// y d c x를 시스템 클립보드에도 넣고, p는 시스템 클립보드에서 꺼낸다 (`porchr.opt.clipboard = "unnamedplus"`, LazyVim과 같다)
     pub clipboard: bool,
     /// 시스템 클립보드 읽기 (app.rs가 채운다. 시험에는 없다)
@@ -274,6 +276,7 @@ impl UiState {
             keymap_rows: crate::keymap::BUILTIN.iter().map(|(place, key, a)| ListRow::new([*place, *key, a.label()])).collect(),
             prev_session: None,
             register: Register::default(),
+            vim: Default::default(),
             clipboard: false,
             clip_read: None,
             vi_normal: false,
@@ -354,6 +357,11 @@ impl UiState {
 
     /// 연산자 + 이동·텍스트 객체·줄 (플러그인 호스트가 연산자 대기 뒤에 부른다). 입력창에 있을 때만
     pub fn operate(&mut self, op: Operator, target: OpTarget, count: Option<usize>) -> Option<Effect> {
+        // `;` `,`는 마지막 글자 찾기로 (찾은 적이 없으면 아무것도 하지 않는다)
+        let target = match target {
+            OpTarget::Motion(m) => OpTarget::Motion(self.resolve_motion(m)?),
+            t => t,
+        };
         // 본문은 읽기 전용: 복사(y)만
         if self.focus == Focus::Transcript && op == Operator::Yank {
             let reg = match target {
@@ -373,6 +381,10 @@ impl UiState {
             OpTarget::Lines => self.input.op_lines(op, count),
         };
         self.enter_insert = insert;
+        // `.`가 다시 할 바꾸기 (지우기·바꾸기는 범위가 있었을 때만)
+        if op.changes() && (reg.is_some() || insert || !matches!(op, Operator::Delete | Operator::Change)) {
+            self.record(crate::vimops::ChangeKind::Op(op, target), count, insert);
+        }
         self.yanked(reg)
     }
 
@@ -416,7 +428,11 @@ impl UiState {
         match a {
             // gg G는 뛰기 (뛰기 전 자리를 마크 '로)
             Action::Motion(m @ (Motion::FirstLine | Motion::LastLine)) => self.body_jump(|s| s.body.motion(m, count)),
-            Action::Motion(m) => self.body.motion(m, count),
+            Action::Motion(m) => {
+                if let Some(m) = self.resolve_motion(m) {
+                    self.body.motion(m, count);
+                }
+            }
             Action::TextObj(o) if self.body.visual().is_some() => self.body.visual_textobj(o, count),
             Action::Op(Operator::Yank) if self.body.visual().is_some() => {
                 let reg = self.body.yank_visual();
@@ -446,7 +462,7 @@ impl UiState {
     }
 
     /// 지우거나 복사한 글을 레지스터에 (클립보드를 쓰면 클립보드에도)
-    fn yanked(&mut self, reg: Option<Register>) -> Option<Effect> {
+    pub(crate) fn yanked(&mut self, reg: Option<Register>) -> Option<Effect> {
         let reg = reg?;
         let text = reg.text.clone();
         self.register = reg;
@@ -454,7 +470,7 @@ impl UiState {
     }
 
     /// `p`가 붙일 것: 시스템 클립보드가 마지막으로 넣은 것과 다르면 클립보드 (다른 앱에서 복사한 것), 아니면 레지스터
-    fn paste_source(&self) -> Register {
+    pub(crate) fn paste_source(&self) -> Register {
         if self.clipboard {
             if let Some(t) = self.clip_read.and_then(|read| read()) {
                 if !t.is_empty() && t != self.register.text {
@@ -463,71 +479,6 @@ impl UiState {
             }
         }
         self.register.clone()
-    }
-
-    /// 연산자가 아닌 편집 명령 (x, p, u, o, a 등)
-    fn edit_cmd(&mut self, c: Cmd, count: Option<usize>) -> Option<Effect> {
-        let n = count.unwrap_or(1).max(1);
-        match c {
-            Cmd::Insert => self.enter_insert = true,
-            Cmd::Append => {
-                self.input.append_pos();
-                self.enter_insert = true;
-            }
-            Cmd::AppendEnd => {
-                self.input.line_end_pos();
-                self.enter_insert = true;
-            }
-            Cmd::InsertStart => {
-                self.input.first_char_pos();
-                self.enter_insert = true;
-            }
-            Cmd::OpenBelow | Cmd::OpenAbove => {
-                self.input.open_line(c == Cmd::OpenBelow);
-                self.enter_insert = true;
-            }
-            Cmd::DeleteChar => return self.operate(Operator::Delete, OpTarget::Motion(Motion::Right), count),
-            Cmd::DeleteCharBack => return self.operate(Operator::Delete, OpTarget::Motion(Motion::Left), count),
-            Cmd::DeleteToEnd => return self.operate(Operator::Delete, OpTarget::Motion(Motion::LineEnd), count),
-            Cmd::ChangeToEnd => return self.operate(Operator::Change, OpTarget::Motion(Motion::LineEnd), count),
-            Cmd::PasteAfter | Cmd::PasteBefore => {
-                let reg = self.paste_source();
-                self.input.paste(&reg, c == Cmd::PasteAfter, n);
-            }
-            Cmd::Undo | Cmd::Redo => {
-                for i in 0..n {
-                    let done = if c == Cmd::Undo { self.input.undo() } else { self.input.redo() };
-                    if !done {
-                        if i == 0 {
-                            self.notify(if c == Cmd::Undo { "더 되돌릴 것이 없다" } else { "다시 할 것이 없다" });
-                        }
-                        break;
-                    }
-                }
-            }
-            Cmd::VisualSwap => self.input.visual_swap(),
-            // 반 화면: 보이는 곳을 옮기고 커서도 같은 줄 수만큼 (vim Ctrl+d·Ctrl+u). 커서가 scrolloff 밖이면 안쪽으로 맞춘다.
-            // 줄은 글 줄로 센다 (긴 줄이 감겨 있으면 화면 줄과 조금 다르다. 그리기가 다시 맞춘다)
-            Cmd::HalfPageDown | Cmd::HalfPageUp => {
-                let (rows, total) = (self.input_rows.max(1), self.input_total);
-                let half = (rows / 2).max(1);
-                let so = crate::view::input_scrolloff(rows);
-                let line = crate::edit::line_of(self.input.text(), self.input.cursor());
-                let target = if c == Cmd::HalfPageDown {
-                    self.input_top = (self.input_top + half).min(total.saturating_sub(rows));
-                    (line + half).max(if self.input_top > 0 { self.input_top + so } else { 0 })
-                } else {
-                    self.input_top = self.input_top.saturating_sub(half);
-                    let t = line.saturating_sub(half);
-                    if self.input_top + rows < total { t.min(self.input_top + rows - 1 - so) } else { t }
-                };
-                let m = if target > line { Motion::Down } else { Motion::Up };
-                if target != line {
-                    self.input.motion(m, Some(target.abs_diff(line)), self.vi_normal);
-                }
-            }
-        }
-        None
     }
 
     /// 안내 문구에 보여 줄 키 (묶이지 않았으면 None)
@@ -1222,7 +1173,7 @@ impl UiState {
                 self.peek = None;
                 return Some(Effect::Prompt(text.to_string()));
             }
-            Action::Newline => self.input.insert_char('\n'),
+            Action::Newline => self.input.newline(),
             Action::ClearInput => self.input.clear(),
             Action::Backspace => self.input.backspace(),
             Action::DeleteWordBack => self.input.delete_word_back(),
@@ -1250,7 +1201,11 @@ impl UiState {
             // 대화 창은 읽기 전용 버퍼 (묶음 D-2): 이동·고르기·복사만. 다른 창에서 vim 편집은 먹지 않는다
             a if a.is_edit() && self.focus == Focus::Transcript => return self.body_edit(a, count),
             a if a.is_edit() && self.focus != Focus::Input => {}
-            Action::Motion(m) => self.input.motion(m, count, self.vi_normal),
+            Action::Motion(m) => {
+                if let Some(m) = self.resolve_motion(m) {
+                    self.input.motion(m, count, self.vi_normal);
+                }
+            }
             // 텍스트 객체·연산자가 혼자 오면 visual에서만 (연산자 대기는 플러그인 호스트가 한다)
             Action::TextObj(o) => {
                 if self.input.visual().is_some() {
@@ -1259,8 +1214,11 @@ impl UiState {
             }
             Action::Op(op) => {
                 if self.input.visual().is_some() {
-                    let (reg, insert) = self.input.op_visual(op);
+                    let (reg, insert) = self.input.op_visual(op, count);
                     self.enter_insert = insert;
+                    if op.changes() {
+                        self.record_visual();
+                    }
                     return self.yanked(reg);
                 }
             }
@@ -1469,7 +1427,17 @@ impl UiState {
             Action::SearchClear => self.search_clear(),
             Action::TurnNext | Action::TurnPrev => self.turn_step(a == Action::TurnNext, n as usize),
             // 글자 하나를 받는 동작: 키 처리기(plugin.rs)가 다음 키와 함께 `mark_char`를 부른다
-            Action::MarkSet | Action::MarkJump | Action::MarkJumpLine => {}
+            // 글자 하나를 더 받는 동작: 키 처리기(plugin.rs)가 다음 키를 받아 mark_char·find_motion·replace_char 등을 부른다
+            Action::MarkSet
+            | Action::MarkJump
+            | Action::MarkJumpLine
+            | Action::FindForward
+            | Action::FindBackward
+            | Action::TillForward
+            | Action::TillBackward
+            | Action::ReplaceChar
+            | Action::InsertLiteral
+            | Action::InsertRegister => {}
             Action::EditorOpen => return Some(Effect::OpenEditor),
         }
         None
