@@ -69,19 +69,71 @@ pub struct Tree {
     pub top: usize,
     /// 보이는 줄 수 (view가 그릴 때 적는다. 반 화면 이동이 쓴다). 아직 그린 적이 없으면 0
     pub height: usize,
+    /// 진입 경로: porchr-ui를 띄운 폴더 (`--cwd`, 기본은 지금 폴더). 없으면 늘 모든 세션
+    pub root: Option<String>,
+    /// 모든 세션을 보나 (`tree.scope`, 기본은 진입 경로 아래만). 그 porchr-ui를 닫을 때까지 기억한다
+    pub all: bool,
+    /// 지금 보는 세션 (범위 밖이어도 늘 보인다)
+    pub current: Option<String>,
 }
 
 impl Default for Tree {
     fn default() -> Self {
-        Self { open: false, width: DEFAULT_WIDTH, cursor: None, cursor_at: 0, collapsed: HashSet::new(), select: None, top: 0, height: 0 }
+        Self {
+            open: false,
+            width: DEFAULT_WIDTH,
+            cursor: None,
+            cursor_at: 0,
+            collapsed: HashSet::new(),
+            select: None,
+            top: 0,
+            height: 0,
+            root: None,
+            all: false,
+            current: None,
+        }
     }
 }
 
 impl Tree {
-    /// 줄들: 폴더(경로 이름순) → 그 안의 세션(최근에 만든 것이 위). 접은 폴더는 폴더 줄만
+    /// 지금 보는 세션과 함께 (기본값 + `current`)
+    pub fn new(current: String) -> Self {
+        Self { current: Some(current), ..Self::default() }
+    }
+
+    /// 이 세션이 트리에 보이나 (로드맵 T2): 모든 세션 보기면 다, 아니면 진입 경로와 그 아래 폴더의 세션. 지금 세션은 늘 보인다
+    pub fn in_scope(&self, i: &SessionInfo) -> bool {
+        self.all
+            || self.current.as_deref() == Some(i.session_id.as_str())
+            || self.root.as_deref().is_none_or(|root| std::path::Path::new(&i.cwd).starts_with(root))
+    }
+
+    /// 진입 경로 아래만 보는 중인가 (진입 경로가 없으면 늘 모든 세션이다)
+    pub fn under_root(&self) -> bool {
+        !self.all && self.root.is_some()
+    }
+
+    /// (보이는 세션 수, 모든 세션 수)
+    pub fn counts(&self, sessions: &Sessions) -> (usize, usize) {
+        (sessions.list.iter().filter(|i| self.in_scope(i)).count(), sessions.list.len())
+    }
+
+    /// `H`: 모든 세션 ↔ 진입 경로 아래. 커서 줄이 숨으면 지금 세션으로
+    pub fn toggle_scope(&mut self, sessions: &Sessions) {
+        self.all = !self.all;
+        let rows = self.rows(sessions);
+        if self.cursor.as_ref().is_some_and(|k| !rows.iter().any(|r| &r.key == k)) {
+            match self.current.clone() {
+                Some(id) => self.reveal(sessions, &id),
+                None => self.first(sessions),
+            }
+        }
+    }
+
+    /// 줄들: 폴더(경로 이름순) → 그 안의 세션(최근에 만든 것이 위). 접은 폴더는 폴더 줄만. 범위 밖 세션은 뺀다 (`in_scope`)
     pub fn rows<'a>(&self, sessions: &'a Sessions) -> Vec<Row<'a>> {
         let mut folders: BTreeMap<&str, Vec<&SessionInfo>> = BTreeMap::new();
-        for i in &sessions.list {
+        for i in sessions.list.iter().filter(|i| self.in_scope(i)) {
             folders.entry(i.cwd.as_str()).or_default().push(i);
         }
         let mut rows = vec![];
@@ -536,6 +588,35 @@ mod tests {
         t.first(&s);
         t.half_page(&s, true);
         assert_eq!(cursor(&t, &s), "b2");
+    }
+
+    #[test]
+    fn scope_is_under_the_launch_folder_or_all_and_the_current_session_always_shows() {
+        let mut s = Sessions::default();
+        let at = |id: &str, cwd: &str, created: u64| SessionInfo { cwd: cwd.into(), ..info(id, SessionState::Idle, created, created) };
+        s.set_all(vec![at("r1", "/w/p", 1), at("r2", "/w/p/sub", 2), at("x1", "/w/pq", 3), at("o1", "/other", 4)]);
+        let mut t = Tree { root: Some("/w/p".into()), current: Some("r1".into()), ..Tree::default() };
+        assert_eq!(keys(&t, &s), vec!["[/w/p]", "r1", "[/w/p/sub]", "r2"], "진입 경로와 그 아래 (앞 글자만 같은 /w/pq는 아니다)");
+        assert_eq!(t.counts(&s), (2, 4));
+        assert!(t.under_root());
+        // 지금 세션은 범위 밖이어도 보인다
+        t.current = Some("o1".into());
+        assert_eq!(keys(&t, &s), vec!["[/other]", "o1", "[/w/p]", "r1", "[/w/p/sub]", "r2"]);
+        // H: 모든 세션
+        t.reveal(&s, "o1");
+        t.toggle_scope(&s);
+        assert_eq!((keys(&t, &s).len(), t.counts(&s), t.under_root()), (8, (4, 4), false));
+        assert_eq!(cursor(&t, &s), "o1", "커서는 그대로");
+        // 아래로 돌아올 때 커서 줄이 숨으면 지금 세션으로
+        t.reveal(&s, "x1");
+        t.toggle_scope(&s);
+        assert_eq!(cursor(&t, &s), "o1");
+        // 진입 경로가 없으면 늘 모든 세션
+        let t = Tree::default();
+        assert_eq!((keys(&t, &s).len(), t.under_root()), (8, false));
+        // 진입 경로가 / 이면 모두 아래다
+        let t = Tree { root: Some("/".into()), ..Tree::default() };
+        assert_eq!(t.counts(&s), (4, 4));
     }
 
     #[test]

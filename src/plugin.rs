@@ -109,6 +109,8 @@
 //!   로드맵 T-1: `tree.collapse`(`h`: 폴더 줄이면 접기, 세션 줄이면 그 폴더 줄로 올라가 접기)·`tree.expand`(`l`: 접힌 폴더면 펴기,
 //!   펼친 폴더면 첫 세션으로)·`tree.fold`(`za`: 커서 줄의 폴더 접기·펴기). ADR-0018 4번, neo-tree와 같다.
 //!   `tree.half_down`·`tree.half_up`(반 화면: 보이는 곳과 커서를 같이, 보드와 같다).
+//!   `tree.scope`(모든 세션 ↔ 진입 경로 아래. 진입 경로는 porchr-ui를 띄운 폴더(`--cwd`)이고 기본은 그 아래 세션만,
+//!   지금 세션은 늘 보인다. 고른 것은 그 porchr-ui를 닫을 때까지. 답 대기 수·`session.next_waiting`은 범위와 상관없이 모든 세션).
 //!   트리 안 동작은 트리에 있을 때만 먹는다. state 표: `focus`에 "tree", `tree_open`, `tree_selected`(고르기 중이면 고른 수)
 //! - **맥락 보드** (단계 5-2, board.rs·board_state.rs, ADR-0020, `context-board.md` 9장): 오른쪽 위아래 끝까지 (트리 + 보드 + 대화 60칸이
 //!   안 들어가면 오른쪽에 떠 있는 창, 나가면 닫힌다). 보드 내용은 코어의 `board.md`이고 `board.changed`로 바로 바뀐다.

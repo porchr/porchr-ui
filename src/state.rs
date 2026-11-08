@@ -228,6 +228,7 @@ pub struct UiState {
 impl UiState {
     pub fn new(session_id: String, cwd: String, requested_mode: Option<String>) -> Self {
         Self {
+            tree: Tree::new(session_id.clone()),
             session_id,
             cwd,
             requested_mode,
@@ -248,7 +249,6 @@ impl UiState {
             md_cache: Default::default(),
             sessions: Sessions::default(),
             picker: None,
-            tree: Tree::default(),
             tree_return: Focus::Input,
             board: None,
             board_err: None,
@@ -572,6 +572,7 @@ impl UiState {
         st.sessions = std::mem::take(&mut self.sessions);
         st.tree = std::mem::take(&mut self.tree);
         st.tree.cancel();
+        st.tree.current = Some(info.session_id.clone());
         // 보드 창(열림·폭·접은 칸)은 그대로, 보드 내용은 새 세션 것을 코어에서 읽는다 (app.rs)
         st.board_pane = std::mem::take(&mut self.board_pane);
         st.screen_width = self.screen_width;
@@ -1299,6 +1300,7 @@ impl UiState {
             | Action::TreeFold
             | Action::TreeHalfDown
             | Action::TreeHalfUp
+            | Action::TreeScope
                 if self.focus != Focus::Tree => {}
             Action::TreeDown => self.tree.step(&self.sessions, n),
             Action::TreeUp => self.tree.step(&self.sessions, -n),
@@ -1328,6 +1330,13 @@ impl UiState {
             Action::TreeExpand => self.tree.expand(&self.sessions),
             Action::TreeFold => self.tree.fold(&self.sessions),
             Action::TreeHalfDown | Action::TreeHalfUp => self.tree.half_page(&self.sessions, a == Action::TreeHalfDown),
+            Action::TreeScope => {
+                if self.tree.root.is_none() {
+                    self.notify("진입 경로를 몰라서 늘 모든 세션을 보인다");
+                } else {
+                    self.tree.toggle_scope(&self.sessions);
+                }
+            }
             // 맥락 보드 (board_state.rs). 보드 안 동작은 보드에 있을 때만 먹는다
             Action::BoardToggle
             | Action::BoardAddBlock
