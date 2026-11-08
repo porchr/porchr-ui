@@ -60,8 +60,9 @@ pub struct VimState {
     insert_count: Option<(usize, Cmd)>,
     /// `.`로 다시 하는 중 (기록하지 않는다)
     replaying: bool,
-    /// visual 연산 앞에 기억한 고른 넓이
+    /// visual 연산 앞에 기억한 고른 넓이와 숫자 (`.`도 그 숫자로: `3I` `2>`, 검토 T-2c R8)
     visual_ext: Option<Extent>,
+    visual_count: Option<usize>,
 }
 
 impl UiState {
@@ -80,9 +81,10 @@ impl UiState {
     }
 
     /// visual 연산 앞: 고른 넓이를 기억한다 (`.`가 같은 넓이에 되풀이한다)
-    pub(crate) fn note_visual(&mut self) {
+    pub(crate) fn note_visual(&mut self, count: Option<usize>) {
         if !self.vim.replaying {
             self.vim.visual_ext = self.visual_extent();
+            self.vim.visual_count = count;
         }
     }
 
@@ -93,7 +95,7 @@ impl UiState {
             return;
         }
         match self.vim.visual_ext.take() {
-            Some(ext) => self.record(ChangeKind::Visual(act, ext), None, enters_insert),
+            Some(ext) => self.record(ChangeKind::Visual(act, ext), self.vim.visual_count, enters_insert),
             None => {
                 self.vim.last_change = None;
                 self.vim.pending = None;
@@ -207,7 +209,7 @@ impl UiState {
             return;
         }
         if self.input.visual().is_some() {
-            self.note_visual();
+            self.note_visual(None);
             self.input.visual_replace(c);
             self.record_visual(VisualAct::Replace(c), false);
             return;
@@ -255,8 +257,8 @@ impl UiState {
             ChangeKind::Visual(act, ext) => {
                 self.select_extent(ext);
                 let e = match act {
-                    VisualAct::Op(op) => self.handle_n(crate::keymap::Action::Op(op), None),
-                    VisualAct::Cmd(c) => self.edit_cmd(c, None),
+                    VisualAct::Op(op) => self.handle_n(crate::keymap::Action::Op(op), count),
+                    VisualAct::Cmd(c) => self.edit_cmd(c, count),
                     VisualAct::Replace(c) => {
                         self.replace_char(c, None);
                         None
@@ -274,12 +276,15 @@ impl UiState {
             }
             let keys = ch.insert.clone().unwrap_or_default();
             self.input.replay(&keys);
-            // 숫자 붙은 INSERT (`3ia` 뒤 `.`)는 숫자만큼
-            if let ChangeKind::Cmd(c) = ch.kind {
-                if is_insert_cmd(c) {
-                    for _ in 1..count.unwrap_or(1).max(1) {
-                        self.repeat_insert_once(c, &keys);
-                    }
+            // 숫자 붙은 INSERT (`3ia` 뒤 `.`, 블록 `3I` 뒤 `.`)는 숫자만큼
+            let again = match ch.kind {
+                ChangeKind::Cmd(c) if is_insert_cmd(c) => Some(c),
+                ChangeKind::Visual(VisualAct::Cmd(Cmd::InsertStart | Cmd::AppendEnd), _) => Some(Cmd::Insert),
+                _ => None,
+            };
+            if let Some(c) = again {
+                for _ in 1..count.unwrap_or(1).max(1) {
+                    self.repeat_insert_once(c, &keys);
                 }
             }
             let _ = self.input.take_insert_log();
@@ -302,7 +307,7 @@ impl UiState {
                 // 블록 `D` `C`: 줄 끝까지 (nvim은 curswant를 MAXCOL로. `.`도 줄 끝까지)
                 self.input.block_to_eol();
             }
-            self.note_visual();
+            self.note_visual(count);
         }
         // 블록 `I` `A`: 블록 앞·뒤에서 입력하고 나올 때 아래 줄들에 (로드맵 T-2c)
         if block && matches!(c, Cmd::InsertStart | Cmd::AppendEnd) {
@@ -478,7 +483,8 @@ impl UiState {
             Cmd::VisualSwapCorner => self.input.visual_swap_corner(),
             Cmd::UndoLine => self.undo_line(),
             Cmd::VisualReselect => {
-                self.input.reselect();
+                let marks = self.input_marks.visual.map(|(a, c, _)| (a, c));
+                self.input.reselect(marks);
             }
             // INSERT 키
             Cmd::DeleteWordBack => self.input.delete_word_nvim(),

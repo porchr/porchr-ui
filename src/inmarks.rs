@@ -159,7 +159,8 @@ impl InputMarks {
                 return p;
             }
             let col = p - edit::line_start(old, p);
-            let at = |nls: usize| (nls + col).min(edit::line_end(text, nls));
+            // 다른 줄 글에 같은 바이트 열을 쓰면 글자 가운데일 수 있다: 글자 처음으로 (검토 T-2c R2: 한글을 친 뒤 `0x`가 패닉했다)
+            let at = |nls: usize| fit(text, (nls + col).min(edit::line_end(text, nls)));
             if p >= old_e {
                 if edit::line_of(old, p) == end_line {
                     return at(edit::line_start(text, new_e));

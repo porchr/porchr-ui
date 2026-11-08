@@ -1419,3 +1419,26 @@ Vj$<C-v>d	ab|cd\nefghij\nkl
 <C-v>jlyjj<C-v>jPu	ab|cd\nefgh\nijkl\nmnop
 <C-v>jIX<Insert>YZ<Esc>u	ab|cdef\nefghij\nklmnop
 c<C-v>jjX<Esc>u	ab|cd\nefgh\nijkl
+
+# 합치기 전 검토가 찾은 것 (로드맵 T-2c 검토 R1~R5·R8~R10)
+A가<Esc>0x	ab|c
+r가0x	a다|라
+<C-v>jcXYZ<C-j>가나<Esc>	ab|cd\nefgh
+<C-v>kc<C-r>"<Esc>	éx\n|👍🏽ab
+<C-v>jcXYZW<C-j>가나<Esc>	ab|cd\nefgh
+jx	|\tx\nabcdefghij
+kx	abcdefghij\n|\tx
+<C-v>jyjjp	\t|x\nab\nabc\nabcd
+<C-v>jlOd	a|\tb\nabcdefghijk
+<C-v>ekd	abcdef\nab|c
+<C-v>lfzkd	ab\n|x\nab
+<C-v>2j$Wd	가\n12 34\n|가\t나\nabcdef
+<C-v>jl<Esc>ggOnew<Esc>gvd	ab|cd\nefgh\nijkl
+<C-v>jl<Esc>ggddgvd	xy\nab|cd\nefgh\nijkl
+vjl<Esc>ggOnew<Esc>gvd	ab|cd\nefgh\nijkl
+<C-v>jj3IX<Esc>j.	ab|cd\nefgh\nijkl\nmnop
+<C-v>jj2AX<Esc>j.	ab|cd\nefgh\nijkl\nmnop
+<C-v>jk2>.	|ab\nabcdefghijk
+<C-v>jjlyGvp	ab|cd\nefgh\nijkl\nmnop
+d<C-v>fd	ab|cdef
+d<C-v>w	ab|cd\nefgh

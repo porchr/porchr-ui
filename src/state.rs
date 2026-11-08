@@ -1346,7 +1346,7 @@ impl UiState {
             }
             Action::Op(op) => {
                 if self.input.visual().is_some() {
-                    self.note_visual();
+                    self.note_visual(count);
                     let (reg, insert) = self.input.op_visual(op, count);
                     self.enter_insert = insert;
                     if op.changes() {

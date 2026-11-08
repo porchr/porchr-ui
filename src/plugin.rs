@@ -1116,7 +1116,9 @@ impl PluginHost {
         if let Some((forward, till)) = w.action.find_kind() {
             let m = st.find_motion(c, forward, till);
             if let Some(p) = w.op {
-                let effects: Vec<Effect> = st.operate(p.op, OpTarget::Motion(m), mul(p.count, w.count)).into_iter().collect();
+                // 연산자 뒤 Ctrl+v도 (`d<C-v>fd`, 검토 T-2c R10)
+                let target = if p.block { OpTarget::Block(m) } else { OpTarget::Motion(m) };
+                let effects: Vec<Effect> = st.operate(p.op, target, mul(p.count, w.count)).into_iter().collect();
                 self.after_edit(st, false);
                 return effects;
             }
