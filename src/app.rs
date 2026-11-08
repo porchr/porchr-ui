@@ -91,6 +91,14 @@ impl App {
         effects
     }
 
+    /// 모드·포커스가 바뀌었으면 플러그인의 `porchr.on_ui`에 알린다 (로드맵 T-3b). main.rs 루프가 그리기 직전에 부른다
+    pub fn fire_ui(&mut self) -> Vec<Effect> {
+        match self.plugin.as_mut() {
+            Some(p) => p.fire_ui(&mut self.state),
+            None => vec![],
+        }
+    }
+
     fn handle_key_inner(&mut self, key: &ratatui::crossterm::event::KeyEvent) -> Vec<Effect> {
         if let Some(effects) = self.state.overlay_key(key) {
             if let Some(p) = self.plugin.as_mut() {
@@ -564,6 +572,7 @@ impl App {
             p.start(&mut self.state);
         }
         let sub = Self::subscribe(&self.client, id).await?;
+        self.state.replay_seq = sub.last_seq;
         self.state.check_pending_hit(sub.last_seq);
         self.load_board().await;
         Ok(())
