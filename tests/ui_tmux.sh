@@ -6,7 +6,8 @@
 #       사용자 tmux와 비슷한 설정의 tmux에서 답 창 키(↑↓·Ctrl+N/P·숫자·Enter·Esc, p1-plan 6장), S4(Ctrl+X), S5(UI를 껐다 켜도 기록과 에이전트가 남음), Ctrl+C는 입력만 지움, 블록 이동, 새 세션,
 #       코어가 다시 뜨면 저절로 다시 붙기, Ctrl+R, 턴 도중 코어가 죽었을 때, S8(porchr-nvim), S9(한글 자모),
 #       플러그인 찾기(설치된 기본 플러그인, --no-plugins, [ui] plugins, API 버전이 다른 플러그인, --plugin),
-#       창 이동(is_vim 흉내), 입력창 숨기기, 세션 트리(묶음 C: 트리 키, 지우기 확인 창, 다른 곳에서 지운 세션, 좁은 화면. 로드맵 T-1: 띄운 폴더 아래 ↔ H, h l za, Ctrl+d·Ctrl+u),
+#       창 이동(is_vim 흉내), 입력창 숨기기, 세션 트리(묶음 C: 트리 키, 지우기 확인 창, 다른 곳에서 지운 세션, 좁은 화면. 로드맵 T-1: 띄운 폴더 아래 ↔ H, h l za, Ctrl+d·Ctrl+u.
+#       로드맵 5b: 트리 y 세션 id 복사, 세션 찾기에 세션 id 앞자리, Space fN·트리 A 폴더 골라 새 세션),
 #       입력창 vim 편집(묶음 D-1: 이동·연산자·showcmd·실행 취소·visual·붙이기),
 #       본문 읽기 전용 버퍼(묶음 D-2: 글자 커서, { } 블록, yy·V·Y 복사, 감긴 문단은 한 줄, 읽기 전용),
 #       찾기·턴 점프·마크·$EDITOR(묶음 D-3: / 찾기 줄, n W, Esc 칠하기 끄기, [[ ]], m ' '', Ctrl+G로 화면 넘기기·:cq),
@@ -716,6 +717,46 @@ has "모든 키 보기" && fail "트리 도움말에는 트리 밖의 키(Space 
 keys Escape; sleep 0.2
 keys C-l; keys Space; text "qq"; wait_for "\[ui 끝남\]"
 pass "세션 트리 T-1: 띄운 폴더 아래 ↔ H 모든 세션, h l za 접기·펴기, Ctrl+d·Ctrl+u, ? 도움말에 바깥 키 없음"
+
+# --- 새 세션 폴더 지정·작은 것 (로드맵 5b): 트리 y 세션 id 복사(입력창에 P로 붙여 확인), Space sg에 세션 id 앞자리,
+#     Space fN 폴더 골라 새 세션(최근 폴더, 경로 Tab 채우기, 없는 폴더는 만들지 않는다), 트리 A ---
+mkdir -p "$SANDBOX/proj/sub2"
+ui "$U1" --cwd "'$SANDBOX/proj'" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (5b)"
+keys Space; text "e"; wait_for "│❯   ·  프로젝트 세션" || fail "트리 커서는 지금 세션"
+text "y"; wait_for "세션 id를 복사했다: $U1" || fail "트리 y: 커서 세션의 id 전체 (알림 한 줄)"
+keys C-l; text "P"; wait_for "│$U1" || fail "트리 y는 레지스터에도 들어간다 (입력창에 P로 붙는다)"
+text "ggdG"; sleep 0.2
+keys C-h; text "k"; wait_for "│❯ ▾ .*proj (1)" || fail "트리 폴더 줄로"
+text "y"; wait_for "폴더 경로를 복사했다" || fail "트리 y: 폴더 줄이면 폴더 경로"
+keys C-l
+pass "트리 y: 세션 줄은 id 전체(레지스터에도), 폴더 줄은 폴더 경로"
+keys Space; text "sg"; wait_for "┌ 세션 찾기 · 모든 세션" || fail "Space sg"
+text "${U3:0:6}"; wait_for "세션  $U3" || fail "세션 id 앞자리(6글자)를 치면 그 세션 줄 (다른 곳 세션도, 범위는 모든 세션)"
+has "다른 곳 세션" || fail "세션 줄에 세션 이름"
+keys Enter; wait_for "porchr · ${U3:0:8}" || fail "Enter로 그 세션으로"
+has "┌ 세션 찾기" && fail "가면 창이 닫힌다"
+pass "세션 찾기: 세션 id 앞자리로 그 세션 줄, Enter로 그 세션"
+keys Space; text "fN"; wait_for "┌ 새 세션 · 폴더 고르기" || fail "Space fN 폴더 골라 새 세션 창"
+has "지금 세션 폴더" || fail "세션을 연 폴더가 보인다 (지금 세션의 폴더도)"
+has "proj/sub .*세션 1개" || fail "폴더마다 세션 수"
+text "$SANDBOX/pro"; keys Tab; wait_for "폴더 › .*sandbox/proj/" || fail "Tab으로 경로를 채운다 (하나뿐이면 그 폴더 + /)"
+wait_for "sandbox/proj/sub2" || fail "채우면 그 아래 폴더가 보인다"
+keys Down; keys Down; keys Down; sleep 0.2
+keys Enter; wait_for "새 세션 " || fail "Enter로 그 폴더에 새 세션"
+has "┌ 새 세션 · 폴더 고르기" && fail "고르면 창이 닫힌다"
+NEW5="$("$BIN" ls | grep "proj/sub2" | cut -d' ' -f1)"
+[ -n "$NEW5" ] || fail "새 세션이 고른 폴더(proj/sub2)에 있어야 한다: $("$BIN" ls)"
+wait_for "porchr · ${NEW5:0:8}" || fail "새 세션으로 간다"
+keys Space; text "fN"; wait_for "┌ 새 세션 · 폴더 고르기"
+text "$SANDBOX/없는폴더"; keys Enter; wait_for "폴더가 없다" || fail "없는 폴더는 알린다"
+[ -e "$SANDBOX/없는폴더" ] && fail "없는 폴더를 만들지 않는다"
+has "┌ 새 세션 · 폴더 고르기" || fail "알린 뒤 창은 남는다"
+keys Escape; sleep 0.2
+has "┌ 새 세션 · 폴더 고르기" && fail "Esc로 닫는다"
+keys C-h; text "A"; wait_for "┌ 새 세션 · 폴더 고르기" || fail "트리 A도 같은 창"
+keys Escape; keys C-l; keys Space; text "qq"; wait_for "\[ui 끝남\]"
+pass "Space fN·트리 A: 최근 폴더·세션 수, 경로 Tab 채우기, Enter로 그 폴더에 새 세션, 없는 폴더는 만들지 않고 알림"
 
 # --- 입력창 vim 편집 (묶음 D-1) ---
 SIDV="$("$BIN" new --cwd "$SANDBOX")"
