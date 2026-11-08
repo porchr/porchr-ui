@@ -6,7 +6,7 @@
 //!   인용은 막대 + 흐리게
 //! - 줄바꿈 하나(soft break)도 줄을 바꾼다. 에이전트는 숫자 목록 같은 것을 줄마다 쓰는데, CommonMark대로 이으면 한 줄로 붙는다
 //! - 표가 폭보다 넓으면 행마다 "머리: 값"으로 세로로 푼다. 칸 안의 굵게·인라인 코드 같은 스타일은 그대로 둔다
-//! - 한글·한자·가나 옆의 `*` `_` 강조와 `~~` 취소선은 CommonMark보다 너그럽게 받는다 (`cjk_friendly`)
+//! - 한글·한자·가나 옆의 `*` 강조와 `__` 굵게·`~~` 취소선은 CommonMark보다 너그럽게 받는다 (`cjk_friendly`)
 //! - 구문 강조는 하지 않는다 (0.1.0 뒤)
 
 use crate::wrap::{char_width, str_width, wrap_spans, ScreenRow};
@@ -47,12 +47,13 @@ fn spans_width(v: &[Span]) -> usize {
 /// 거꾸로 된 물음표, 거꾸로 된 쉼표, 중세 쉼표
 const JOINERS: [char; 3] = ['\u{2E2E}', '\u{2E41}', '\u{2E4C}'];
 
-/// 한중일 글자 옆의 `*` `_` `~` 강조·취소선을 받게 한다 (markdown-it·remark의 cjk-friendly와 같은 뜻).
+/// 한중일 글자 옆의 `*` 강조와 `__` 굵게·`~~` 취소선을 받게 한다 (markdown-it·remark의 cjk-friendly와 같은 뜻).
 ///
 /// CommonMark는 문장부호 바로 뒤에서 닫는 `**`가 글자 앞에 오면 닫지 않는다. 그래서 `**굵게(설명)**을`의
 /// `**`가 글자 그대로 보인다. 조사가 붙는 한국어에서 흔하다. 문장부호와 한중일 글자 사이에 낀 묶음이면
 /// 글자 쪽에 문장부호 하나(끼우는 문자)를 끼워서 양쪽 다 문장부호가 되게 한다. 그러면 열 수도 닫을 수도 있다.
-/// `_`는 낱말 가운데(한글_한글)면 그대로 강조가 아니다 (CommonMark·cjk-friendly 규격과 같다). 돌려주는 것은 고친 글과 끼운 문자
+/// `_`·`~`는 겹친 묶음만 다룬다 (홑 것은 CommonMark·GFM 그대로). 낱말 가운데 `_`(한글_한글)는 그대로 강조가 아니다
+/// (CommonMark·cjk-friendly 규격과 같다). 돌려주는 것은 고친 글과 끼운 문자
 fn cjk_friendly(text: &str) -> (Cow<'_, str>, Option<char>) {
     let is_delim = |c: char| matches!(c, '*' | '_' | '~');
     if !text.contains(is_delim) {
@@ -76,8 +77,11 @@ fn cjk_friendly(text: &str) -> (Cow<'_, str>, Option<char>) {
         }
         let prev = start.checked_sub(1).map(|j| chars[j]);
         let next = chars.get(i).copied();
+        // `_`·`~`는 겹친 묶음(`__` 굵게, `~~` 취소선)만. 홑 `~`는 한국어 물결표(네~?, 10분~(…))로 흔하고, 홑 `_`는 식별자에 흔해서
+        // 끼우면 둘이 짝을 지어 글자가 사라진다 (검토 R1)
+        let doubled = d == '*' || i - start >= 2;
         let (before, after) = match (prev, next) {
-            (Some(p), Some(n)) => (is_cjk(p) && is_punct(n), is_punct(p) && is_cjk(n)),
+            (Some(p), Some(n)) if doubled => (is_cjk(p) && is_punct(n), is_punct(p) && is_cjk(n)),
             _ => (false, false),
         };
         if before {
@@ -304,7 +308,7 @@ impl Renderer {
             Tag::CodeBlock(kind) => {
                 self.flush();
                 let lang = match kind {
-                    CodeBlockKind::Fenced(l) => l.split_whitespace().next().unwrap_or("").to_string(),
+                    CodeBlockKind::Fenced(l) => clean(l.split_whitespace().next().unwrap_or(""), self.joiner).into_owned(),
                     CodeBlockKind::Indented => String::new(),
                 };
                 self.code = Some((lang, String::new()));
@@ -676,12 +680,11 @@ mod tests {
 
     #[test]
     fn underscore_and_strikethrough_next_to_cjk_and_punctuation() {
-        // _ 와 ~~ 도 * 와 같다 (로드맵 6-3 T7)
-        let l = md("__2번(설명)__을 고르고 _기울임(괄호)_은 ~~지운 것(괄호)~~도", 80);
-        assert_eq!(plain(&l), vec!["2번(설명)을 고르고 기울임(괄호)은 지운 것(괄호)도"]);
+        // __ 와 ~~ 도 ** 와 같다 (로드맵 6-3 T7)
+        let l = md("__2번(설명)__을 고르고 ~~지운 것(괄호)~~도", 80);
+        assert_eq!(plain(&l), vec!["2번(설명)을 고르고 지운 것(괄호)도"]);
         assert!(style_of(&l, "2번").unwrap().add_modifier.contains(Modifier::BOLD));
         assert!(!style_of(&l, "고르고").unwrap().add_modifier.contains(Modifier::BOLD));
-        assert!(style_of(&l, "기울임").unwrap().add_modifier.contains(Modifier::ITALIC));
         assert!(style_of(&l, "지운").unwrap().add_modifier.contains(Modifier::CROSSED_OUT));
         assert!(!style_of(&l, "도").unwrap().add_modifier.contains(Modifier::CROSSED_OUT));
         // 여는 쪽: 앞이 한글, 뒤가 문장부호
@@ -689,6 +692,13 @@ mod tests {
         assert_eq!(plain(&l), vec!["이건\"굵게\"이고 저건(취소)다"]);
         assert!(style_of(&l, "굵게").unwrap().add_modifier.contains(Modifier::BOLD));
         assert!(style_of(&l, "취소").unwrap().add_modifier.contains(Modifier::CROSSED_OUT));
+        // 홑 ~·_는 끼우지 않는다 (검토 R1): 한국어의 물결표(네~, 10분~)·식별자가 짝을 지어 글자가 사라지고 칠해지지 않게.
+        // pulldown-cmark는 홑 ~도 취소선으로 본다. 홑 _ 기울임은 CommonMark 그대로 (닫는 쪽이 조사 앞이면 글자 그대로)
+        for t in ["네~? 정말요~?", "좋아요~! 고마워요~!", "약 10분~(길면 20분), 1시간~(최대)", "월~(금), 화~(목)", "값_(a)과 값_(b)", "이름_\"x\" 그리고 이름_\"y\"", "_기울임(괄호)_은"] {
+            let l = md(t, 80);
+            assert_eq!(plain(&l), vec![t.to_string()], "{t}");
+            assert!(l.iter().flat_map(|l| l.spans.iter()).all(|s| !s.style.add_modifier.intersects(Modifier::CROSSED_OUT | Modifier::ITALIC)), "{t}");
+        }
         // 원래 되던 것은 그대로: 낱말 가운데 _는 강조가 아니다 (snake_case. cjk-friendly 규격도 같다)
         assert_eq!(plain(&md("snake_case_name, 한국어_낱말_가운데, ~~줄~~, (참고)__굵게__", 80)), vec!["snake_case_name, 한국어_낱말_가운데, 줄, (참고)굵게"]);
     }
@@ -699,6 +709,9 @@ mod tests {
         let l = md("물음⸮ **굵게(설명)**을", 60);
         assert_eq!(plain(&l), vec!["물음⸮ 굵게(설명)을"]);
         assert!(style_of(&l, "굵게").unwrap().add_modifier.contains(Modifier::BOLD));
+        // 코드 블록 머리의 말 이름에도 남지 않는다 (검토 R3)
+        let p = plain(&md("```한__(x)\ncode\n```", 60));
+        assert!(p.iter().any(|l| l.contains("한__(x)")) && !p.concat().contains(JOINERS[0]), "{p:?}");
         // 끼울 문자가 모두 글에 있으면 끼우지 않는다 (CommonMark 그대로)
         let all: String = JOINERS.iter().collect();
         assert_eq!(plain(&md(&format!("{all} **굵게(설명)**을"), 60)), vec![format!("{all} **굵게(설명)**을")]);
