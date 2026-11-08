@@ -32,6 +32,8 @@ pub enum CursorShape {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     Prompt(String),
+    /// 주소·경로를 여는 프로그램으로 연다 (`gx`, macOS `open`, 그 밖은 `xdg-open`)
+    Open(String),
     /// 권한 요청에 답한다 (고른 답, 거절이면 에이전트에게 보여 줄 말)
     RespondPermission { request_id: String, option_id: String, message: Option<String> },
     /// 에이전트의 질문에 답한다
@@ -1574,6 +1576,8 @@ impl UiState {
             | Action::InsertLiteral
             | Action::InsertRegister => {}
             Action::EditorOpen => return Some(Effect::OpenEditor),
+            Action::CharInfo | Action::ByteInfo | Action::PositionInfo => self.cursor_info(a),
+            Action::OpenUnderCursor => return self.open_under_cursor(),
             // 연산자를 기다릴 때만 뜻이 있다 (plugin.rs)
             Action::OpForceChar | Action::OpForceLine => {}
             Action::JumpOlder | Action::JumpNewer => self.jump_step(if a == Action::JumpOlder { -n } else { n }),

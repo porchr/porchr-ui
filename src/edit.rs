@@ -92,6 +92,9 @@ pub enum Motion {
     /// 연산자 뒤 찾기 (`d/글<CR>` `dn` `dN`): 마지막으로 찾은 것을 같은·반대 쪽으로 (UiState가 `Pos`로 바꾼다)
     SearchNext,
     SearchPrev,
+    /// `[(` `[{`: 앞의 짝 없는 여는 괄호, `])` `]}`: 뒤의 짝 없는 닫는 괄호 (로드맵 T-2b)
+    UnmatchedOpen(char),
+    UnmatchedClose(char),
 }
 
 /// 연산자와 쓸 때 범위를 어떻게 잡나 (`:h exclusive`, `:h linewise`)
@@ -151,6 +154,10 @@ impl Motion {
         Motion::WindowTop,
         Motion::WindowMiddle,
         Motion::WindowBottom,
+        Motion::UnmatchedOpen('('),
+        Motion::UnmatchedOpen('{'),
+        Motion::UnmatchedClose(')'),
+        Motion::UnmatchedClose('}'),
     ];
 
     pub fn kind(self) -> Kind {
@@ -246,6 +253,10 @@ impl Motion {
             Motion::LineFirst(_) => "motion.line_first",
             Motion::SearchNext => "motion.search_next",
             Motion::SearchPrev => "motion.search_prev",
+            Motion::UnmatchedOpen('{') => "motion.unmatched_brace_prev",
+            Motion::UnmatchedOpen(_) => "motion.unmatched_paren_prev",
+            Motion::UnmatchedClose('}') => "motion.unmatched_brace_next",
+            Motion::UnmatchedClose(_) => "motion.unmatched_paren_next",
         }
     }
 
@@ -300,6 +311,10 @@ impl Motion {
             Motion::LineFirst(_) => "그 줄 첫 글자",
             Motion::SearchNext => "다음 찾은 곳",
             Motion::SearchPrev => "앞 찾은 곳",
+            Motion::UnmatchedOpen('{') => "앞 짝 없는 {",
+            Motion::UnmatchedOpen(_) => "앞 짝 없는 (",
+            Motion::UnmatchedClose('}') => "뒤 짝 없는 }",
+            Motion::UnmatchedClose(_) => "뒤 짝 없는 )",
         }
     }
 }
@@ -507,6 +522,9 @@ pub enum Cmd {
     /// `gp` `gP`: 붙이고 커서는 붙인 것 뒤로
     PasteAfterMove,
     PasteBeforeMove,
+    /// `]p` `[p`: 줄 단위면 지금 줄 들여쓰기에 맞춰 붙인다 (로드맵 T-2b)
+    PasteAfterIndent,
+    PasteBeforeIndent,
     /// `J` `gJ`: 줄 잇기 (gJ는 공백을 넣지 않는다)
     Join,
     JoinNoSpace,
@@ -576,6 +594,8 @@ impl Cmd {
         Cmd::PasteBefore,
         Cmd::PasteAfterMove,
         Cmd::PasteBeforeMove,
+        Cmd::PasteAfterIndent,
+        Cmd::PasteBeforeIndent,
         Cmd::Join,
         Cmd::JoinNoSpace,
         Cmd::ToggleCaseChar,
@@ -651,6 +671,8 @@ impl Cmd {
             Cmd::PasteBefore => "edit.paste_before",
             Cmd::PasteAfterMove => "edit.paste_after_move",
             Cmd::PasteBeforeMove => "edit.paste_before_move",
+            Cmd::PasteAfterIndent => "edit.paste_after_indent",
+            Cmd::PasteBeforeIndent => "edit.paste_before_indent",
             Cmd::Join => "edit.join",
             Cmd::JoinNoSpace => "edit.join_nospace",
             Cmd::ToggleCaseChar => "edit.toggle_case_char",
@@ -706,6 +728,8 @@ impl Cmd {
             Cmd::PasteBefore => "앞에 붙이기",
             Cmd::PasteAfterMove => "뒤에 붙이고 그 뒤로",
             Cmd::PasteBeforeMove => "앞에 붙이고 그 뒤로",
+            Cmd::PasteAfterIndent => "뒤에 붙이기 (들여쓰기 맞춤)",
+            Cmd::PasteBeforeIndent => "앞에 붙이기 (들여쓰기 맞춤)",
             Cmd::Join => "줄 잇기",
             Cmd::JoinNoSpace => "줄 잇기 (공백 없이)",
             Cmd::ToggleCaseChar => "대소문자 바꾸기",
@@ -1567,6 +1591,22 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize, w
             q
         }
         Motion::LineFirst(l) => first_nonblank(t, nth_line_start(t, l.min(last))),
+        Motion::UnmatchedOpen(open) => {
+            let close = if open == '{' { '}' } else { ')' };
+            let mut q = p;
+            for _ in 0..n {
+                q = unmatched_open(t, q, open, close)?;
+            }
+            q
+        }
+        Motion::UnmatchedClose(close) => {
+            let open = if close == '}' { '{' } else { '(' };
+            let mut q = p;
+            for _ in 0..n {
+                q = unmatched_close(t, next(t, q), open, close)?;
+            }
+            q
+        }
         Motion::ScreenDown | Motion::ScreenUp if width == 0 => {
             return motion(t, p, if m == Motion::ScreenDown { Motion::Down } else { Motion::Up }, count, want, 0);
         }
@@ -1627,8 +1667,9 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize, w
 
 /// 이동이 줄 단위로 범위를 잡는가 (`N%`는 숫자가 있을 때만)
 fn kind_of(m: Motion, count: Option<usize>) -> Kind {
+    // `N%`는 글자 단위(끝 안 넣기)로 친다: nvim의 `d50%`는 간 줄을 지우지 않는다 (줄 처음끼리면 끝 줄 앞까지 줄 단위)
     if m == Motion::MatchPair && count.is_some() {
-        Kind::Linewise
+        Kind::Exclusive
     } else {
         m.kind()
     }
@@ -1670,6 +1711,23 @@ pub fn op_range(t: &str, p: usize, m: Motion, count: Option<usize>, op: Operator
             Some((s, e, false))
         }
     }
+}
+
+/// 줄들의 들여쓰기를 첫 줄이 `to`칸이 되게 옮긴다 (`]p`. 줄 사이 차이는 지킨다, 빈 줄은 그대로)
+pub fn reindent(text: &str, to: usize) -> String {
+    let base = text.lines().find(|l| !l.trim().is_empty()).map(|l| indent_of(l, 0).0).unwrap_or(0);
+    let mut out = String::with_capacity(text.len());
+    for l in text.split_inclusive('\n') {
+        let body = l.trim_end_matches('\n');
+        if body.trim().is_empty() {
+            out.push_str(l);
+            continue;
+        }
+        let (w, bytes) = indent_of(body, 0);
+        out.push_str(&indent_str((w + to).saturating_sub(base)));
+        out.push_str(&l[bytes..]);
+    }
+    out
 }
 
 /// 연산자 뒤 `v` `V` (로드맵 T-2b, `:h o_v`): `linewise`면 줄 단위로. 아니면 줄 단위 이동은 글자 단위(끝은 넣지 않는다)로,
@@ -1839,6 +1897,22 @@ fn unmatched_open(t: &str, q: usize, open: char, close: char) -> Option<usize> {
         } else if c == open {
             if depth == 0 {
                 return Some(i);
+            }
+            depth -= 1;
+        }
+    }
+    None
+}
+
+/// q부터 뒤로 처음 나오는 짝 없는 닫는 괄호
+fn unmatched_close(t: &str, q: usize, open: char, close: char) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, c) in t[q.min(t.len())..].char_indices() {
+        if c == open {
+            depth += 1;
+        } else if c == close {
+            if depth == 0 {
+                return Some(q + i);
             }
             depth -= 1;
         }
@@ -2161,7 +2235,8 @@ fn numbers(line: &str) -> Vec<(usize, usize, i128, u32)> {
                 j += 1;
             }
             let neg = i > 0 && b[i - 1] == b'-';
-            let v: i128 = line[i..j].parse().unwrap_or(i128::MAX);
+            // nvim은 64비트 부호 없는 수로 센다: 그보다 크면 그 끝에서 멈춘다
+            let v: i128 = line[i..j].parse::<u128>().map(|x| x.min(u64::MAX as u128) as i128).unwrap_or(u64::MAX as i128);
             out.push((if neg { i - 1 } else { i }, j, if neg { -v } else { v }, 0));
             i = j;
             continue;
@@ -2231,7 +2306,8 @@ pub fn add_number(t: &str, ls: usize, from: usize, limit: Option<usize>, delta: 
             })?
         }
     };
-    let new = format_number(&line[s..e], v.saturating_add(delta), radix);
+    let nv = if radix == 0 { v.saturating_add(delta).clamp(-(u64::MAX as i128), u64::MAX as i128) } else { v.saturating_add(delta) };
+    let new = format_number(&line[s..e], nv, radix);
     let mut out = String::with_capacity(t.len() + 4);
     out.push_str(&t[..ls + s]);
     out.push_str(&new);

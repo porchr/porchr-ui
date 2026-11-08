@@ -5,7 +5,7 @@
 //! - `f F t T`로 찾은 글자를 기억한다 (`;` `,`). 세션을 바꿔도 남는다 (vim처럼 하나)
 //! - 숫자 붙은 INSERT(`3ia`, `2o`): INSERT에서 나올 때 친 것을 숫자만큼 되풀이한다
 
-use crate::edit::{Cmd, Find, Motion, Operator};
+use crate::edit::{self, Cmd, Find, Motion, Operator};
 use crate::input::InsKey;
 use crate::keymap::Focus;
 use crate::state::{Effect, OpTarget, UiState};
@@ -257,6 +257,15 @@ impl UiState {
             Cmd::PasteAfter | Cmd::PasteBefore => {
                 let reg = self.paste_source();
                 self.input.paste(&reg, c == Cmd::PasteAfter, n);
+                self.record(ChangeKind::Cmd(c), count, false);
+            }
+            // ]p [p: 줄 단위 레지스터는 지금 줄 들여쓰기에 맞춰서 (줄 사이 들여쓰기 차이는 지킨다). 글자 단위면 p P
+            Cmd::PasteAfterIndent | Cmd::PasteBeforeIndent => {
+                let mut reg = self.paste_source();
+                if reg.linewise {
+                    reg.text = edit::reindent(&reg.text, edit::indent_of(self.input.text(), edit::line_start(self.input.text(), self.input.cursor())).0);
+                }
+                self.input.paste(&reg, c == Cmd::PasteAfterIndent, n);
                 self.record(ChangeKind::Cmd(c), count, false);
             }
             Cmd::PasteAfterMove | Cmd::PasteBeforeMove => {

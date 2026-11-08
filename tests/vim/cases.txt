@@ -728,3 +728,30 @@ diw	|보고서 x
 yiw	x éé|b
 cwz<Esc>	|보고서 x
 i<C-w><Esc>	ab 보고서|
+
+# 그 밖 (로드맵 T-2b): d50%, 큰 수의 Ctrl+a, [( [{ ]) ]}, 숫자를 세다가 Del, ]p [p, 줄을 나눌 때 뒤 글 앞 공백, visual gv
+d50%	|a\nb\nc\nd
+d50%	a\nb\n|c\nd
+d50%	|a\nb\nc
+<C-a>	|9223372036854775807
+<C-x>	|-9223372036854775808
+<C-a>	|18446744073709551616
+5<C-a>	|9223372036854775805
+[(	(a (b) |c)
+[{	{a {b} |c}
+])	(a |(b) c)
+]}	{a |{b} c}
+2[(	((a |b))
+d])	(a |b c)
+3<Del>	|abcde
+5<Del>	a|bc
+12<Del>x	|abcde
+kyyj]p	a\n  |b
+kyyj[p	a\n  |b
+yyj]p	    |a\nb
+yyj]p	  |a\n    b\nc
+ylj]p	|a\nb
+i<C-j><Esc>	  a| b
+i<C-j><Esc>	  a|  b
+vl<Esc>wwvgvd	|ab cd ef
+vl<Esc>wwvgvgvd	|ab cd ef

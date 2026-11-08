@@ -223,6 +223,68 @@ impl UiState {
     }
 }
 
+impl UiState {
+    /// 지금 창의 글과 커서 (입력창, 대화 창의 글자 커서)
+    fn text_here(&self) -> Option<(&str, usize)> {
+        match self.focus {
+            Focus::Input => Some((self.input.text(), self.input.cursor())),
+            Focus::Transcript if self.body_cursor() && !self.body.is_empty() => Some((self.body.text(), self.body.cursor())),
+            _ => None,
+        }
+    }
+
+    /// `ga` `g8` `g Ctrl+g`: 커서 글자의 번호·바이트, 커서 자리를 알림으로 (nvim은 아래 줄에 쓴다)
+    pub(crate) fn cursor_info(&mut self, a: crate::keymap::Action) {
+        use crate::keymap::Action;
+        let Some((t, p)) = self.text_here() else { return };
+        let g = &t[p..edit::next(t, p)];
+        let msg = match a {
+            Action::CharInfo if g.is_empty() || g == "\n" => "글자가 없다 (NUL)".to_string(),
+            Action::CharInfo => g.chars().map(|c| format!("<{c}> {}, 16진 {:02x}, 8진 {:o}", c as u32, c as u32, c as u32)).collect::<Vec<_>>().join(" "),
+            Action::ByteInfo if g.is_empty() || g == "\n" => "글자가 없다 (NUL)".to_string(),
+            Action::ByteInfo => g.chars().map(|c| c.to_string().bytes().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join(" + "),
+            _ => {
+                let (line, lines) = (edit::line_of(t, p) + 1, edit::line_count(t));
+                let ls = edit::line_start(t, p);
+                let cols = (crate::wrap::str_width(&t[ls..p]) + 1, crate::wrap::str_width(&t[ls..edit::line_end(t, p)]));
+                let words = t.split_whitespace().count();
+                let word = t[..p].split_whitespace().count() + usize::from(t[p..].starts_with(|c: char| !c.is_whitespace()) && !t[..p].ends_with(|c: char| !c.is_whitespace()));
+                format!("열 {} / {}, 줄 {line} / {lines}, 낱말 {} / {words}, 바이트 {} / {}", cols.0, cols.1, word.max(1).min(words.max(1)), p + 1, t.len())
+            }
+        };
+        self.notify(msg);
+    }
+
+    /// `gx`: 커서 아래의 주소(`http` `https` `file` …)나 있는 경로를 연다 (nvim `vim.ui.open`)
+    pub(crate) fn open_under_cursor(&mut self) -> Option<crate::state::Effect> {
+        let (t, p) = self.text_here()?;
+        let (ls, le) = (edit::line_start(t, p), edit::line_end(t, p));
+        let line = &t[ls..le];
+        let off = p - ls;
+        let s = line[..off].rfind(char::is_whitespace).map(|i| i + 1).unwrap_or(0);
+        let e = line[off..].find(char::is_whitespace).map(|i| off + i).unwrap_or(line.len());
+        let word = line[s..e].trim_matches(|c: char| "()<>[]{}\"'`,.;:!?".contains(c) && c != '/');
+        let word = word.strip_prefix('<').unwrap_or(word).trim_end_matches(['>', ')', ']']);
+        let target = if word.contains("://") || word.starts_with("www.") || word.starts_with("mailto:") {
+            Some(word.to_string())
+        } else {
+            let path = match (word.strip_prefix("~/"), std::env::var("HOME")) {
+                (Some(rest), Ok(home)) => format!("{home}/{rest}"),
+                _ => word.to_string(),
+            };
+            let path = if std::path::Path::new(&path).is_relative() { std::path::Path::new(&self.cwd).join(&path) } else { std::path::PathBuf::from(&path) };
+            path.exists().then(|| path.to_string_lossy().into_owned())
+        };
+        match target {
+            Some(t) if !word.is_empty() => Some(crate::state::Effect::Open(t)),
+            _ => {
+                self.notify("커서 아래에 주소나 있는 경로가 없다");
+                None
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

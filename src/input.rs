@@ -235,6 +235,12 @@ impl TextInput {
         let ls = edit::line_start(&self.text, self.cursor);
         let indent = if self.autoindent { edit::indent_of(&self.text, ls).0 } else { 0 };
         self.drop_ai_line();
+        // autoindent: 줄을 나누면 뒤로 가는 글 앞의 공백을 지운다 (nvim `open_line`)
+        if self.autoindent {
+            let rest = &self.text[self.cursor..edit::line_end(&self.text, self.cursor)];
+            let n = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+            self.text.replace_range(self.cursor..self.cursor + n, "");
+        }
         let s = format!("\n{}", edit::indent_str(indent));
         self.text.insert_str(self.cursor, &s);
         self.cursor += s.len();
@@ -839,6 +845,10 @@ impl TextInput {
     /// `gv`: 지난 고르기를 다시 (글이 줄었으면 끝으로 맞춘다). 그 종류
     pub fn reselect(&mut self) -> Option<VisualKind> {
         let (a, c, k) = self.last_visual?;
+        // visual에서 gv: 지금 고르기와 지난 고르기를 바꾼다
+        if let Some((va, vk)) = self.visual {
+            self.last_visual = Some((va, self.cursor, vk));
+        }
         let fit = |p: usize| {
             let mut p = p.min(self.text.len());
             while !self.text.is_char_boundary(p) {

@@ -761,6 +761,11 @@ impl PluginHost {
                     return vec![];
                 }
             }
+            // 숫자를 세는 중의 Del은 끝 자리를 지운다 (vim `count`의 <Del>)
+            if tok == "<Del>" && self.count.is_some() {
+                self.count = self.count.map(|c| c / 10).filter(|c| *c > 0);
+                return vec![];
+            }
             // Esc는 센 숫자와 기다리는 연산자를 버린다 (둘 다 없을 때만 Esc가 묶음으로 간다)
             if tok == "<Esc>" && (self.count.take().is_some() | self.op.take().is_some()) {
                 return vec![];
@@ -1980,6 +1985,26 @@ mod tests {
         assert_eq!(fold(&st), (false, true), "찾는 동안 전부 편다");
         press(&mut h, &mut st, "<Esc>");
         assert_eq!(fold(&st), (false, false), "그만두면 펴기 전 단계(30줄)로");
+    }
+
+    /// 글자·자리 정보와 주소 열기 (로드맵 T-2b): ga g8 g Ctrl+g gx
+    #[test]
+    fn nvim_char_info_and_open() {
+        let mut h = nvim();
+        let mut st = state();
+        h.start(&mut st);
+        press(&mut h, &mut st, "ia가 https://example.com/a?b=1, 끝<Esc>0l");
+        let notice = |st: &UiState| st.notice.as_ref().map(|(m, _)| m.clone()).unwrap_or_default();
+        press(&mut h, &mut st, "ga");
+        assert_eq!(notice(&st), "<가> 44032, 16진 ac00, 8진 126000");
+        press(&mut h, &mut st, "g8");
+        assert_eq!(notice(&st), "ea b0 80");
+        press(&mut h, &mut st, "g<C-g>");
+        assert!(notice(&st).starts_with("열 2 / "), "{}", notice(&st));
+        let eff = press(&mut h, &mut st, "Wgx");
+        assert_eq!(eff, vec![Effect::Open("https://example.com/a?b=1".into())], "끝의 쉼표는 뺀다");
+        assert_eq!(press(&mut h, &mut st, "0gx"), vec![], "주소가 아니고 없는 경로");
+        assert!(notice(&st).contains("주소나 있는 경로가 없다"));
     }
 
     /// 본문 접기 (로드맵 T-2b): zo 한 단계씩, zC 다 접기, zA, zR zM 모든 블록, zj zk [z ]z, zv
