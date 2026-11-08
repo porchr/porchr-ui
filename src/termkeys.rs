@@ -1,11 +1,21 @@
-//! 터미널에서 받은 키를 고르게 하기 (로드맵 T-3 한글 Ctrl, 2026-11-08)
+//! 터미널에서 키를 받는 방식 (로드맵 T-3 한글 Ctrl, 2026-11-08)
 //!
+//! - **키보드 확장:** kitty 프로토콜을 쓸 수 있으면 그것(`DISAMBIGUATE_ESCAPE_CODES`), 못 쓰면(tmux 안)
+//!   xterm modifyOtherKeys 1을 요청한다. tmux 3.5a는 `extended-keys on`일 때 이 요청을 받아, 옛 모양이 없는
+//!   키(한글 상태의 Ctrl+ㅜ, Shift+Enter, Ctrl+Enter)를 `CSI 27;수식;코드~`로 보낸다. 옛 모양이 있는 키
+//!   (Ctrl+n, Tab, Esc)는 그대로 온다. tmux 기본값(`extended-keys off`)은 요청을 듣지 않아 전과 같다.
+//!   `CSI 27;…~`는 porchr-ui가 고친 crossterm이 읽는다 (`vendor/crossterm/PORCHR.md`)
 //! - **Ctrl+한글 자모 → 같은 자리의 영문 키:** 한글 입력 상태의 Ctrl+N은 터미널이 `Ctrl+ㅜ`로 보낸다
 //!   (Ghostty 1.4.0: modifyOtherKeys에서는 `CSI 27;5;12636~`, kitty에서는 자모 코드). Ctrl과 같이 친 자모는 글이
 //!   아니므로 모든 키 처리 앞에서 두벌식 자판의 영문 키로 바꾼다. Ctrl 없는 자모(글)는 그대로 둔다
 //!   (답 창의 맨 `ㅜ`를 Ctrl+N으로 받지 않는다: 사용자 결정 2026-11-03)
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyModifiers, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+    PushKeyboardEnhancementFlags,
+};
+use ratatui::crossterm::Command;
+use std::fmt;
 
 /// 두벌식 자판의 한글 자모 → 같은 자리의 영문 키. Shift 자리(ㅃ ㅉ ㄸ ㄲ ㅆ ㅒ ㅖ)는 대문자
 pub const DUBEOLSIK: &[(char, char)] = &[
@@ -34,6 +44,68 @@ pub fn fold_hangul_ctrl(k: &KeyEvent) -> KeyEvent {
         out.modifiers |= KeyModifiers::SHIFT;
     }
     out
+}
+
+/// 키보드 확장을 어떻게 켰나
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyMode {
+    /// kitty 키보드 프로토콜 (`CSI > 1 u`)
+    Kitty,
+    /// xterm modifyOtherKeys 1 (`CSI > 4 ; 1 m`). 듣지 않는 터미널은 그냥 넘긴다
+    ModifyOtherKeys,
+}
+
+impl KeyMode {
+    pub fn pick(kitty: bool) -> Self {
+        if kitty {
+            Self::Kitty
+        } else {
+            Self::ModifyOtherKeys
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Kitty => "kitty",
+            Self::ModifyOtherKeys => "modifyOtherKeys1",
+        }
+    }
+
+    /// 켜기 (시작할 때, `$EDITOR`에서 돌아올 때)
+    pub fn enable(self) -> Enable {
+        Enable(self)
+    }
+
+    /// 끄기 (끝날 때, `$EDITOR`를 띄우기 전)
+    pub fn disable(self) -> Disable {
+        Disable(self)
+    }
+}
+
+pub struct Enable(KeyMode);
+pub struct Disable(KeyMode);
+
+/// modifyOtherKeys 1 켜기
+pub const MODIFY_OTHER_KEYS_ON: &str = "\x1b[>4;1m";
+/// modifyOtherKeys를 처음 값으로 (xterm: 값을 빼면 처음 값, tmux: 끈다)
+pub const MODIFY_OTHER_KEYS_OFF: &str = "\x1b[>4m";
+
+impl Command for Enable {
+    fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        match self.0 {
+            KeyMode::Kitty => PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES).write_ansi(f),
+            KeyMode::ModifyOtherKeys => f.write_str(MODIFY_OTHER_KEYS_ON),
+        }
+    }
+}
+
+impl Command for Disable {
+    fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        match self.0 {
+            KeyMode::Kitty => PopKeyboardEnhancementFlags.write_ansi(f),
+            KeyMode::ModifyOtherKeys => f.write_str(MODIFY_OTHER_KEYS_OFF),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -81,5 +153,20 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), DUBEOLSIK.len(), "영문 키가 겹치지 않는다");
         assert_eq!(DUBEOLSIK.iter().filter(|(_, q)| q.is_ascii_lowercase()).count(), 26, "소문자 26개");
+    }
+
+    #[test]
+    fn mode_sequences() {
+        let ansi = |c: &dyn Fn(&mut String) -> fmt::Result| {
+            let mut s = String::new();
+            c(&mut s).unwrap();
+            s
+        };
+        assert_eq!(KeyMode::pick(true), KeyMode::Kitty);
+        assert_eq!(KeyMode::pick(false), KeyMode::ModifyOtherKeys);
+        assert_eq!(ansi(&|s| KeyMode::ModifyOtherKeys.enable().write_ansi(s)), "\x1b[>4;1m");
+        assert_eq!(ansi(&|s| KeyMode::ModifyOtherKeys.disable().write_ansi(s)), "\x1b[>4m");
+        assert_eq!(ansi(&|s| KeyMode::Kitty.enable().write_ansi(s)), "\x1b[>1u");
+        assert_eq!(ansi(&|s| KeyMode::Kitty.disable().write_ansi(s)), "\x1b[<1u");
     }
 }
