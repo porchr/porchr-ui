@@ -1430,6 +1430,16 @@ impl TextInput {
         self.want_col = Some(want);
     }
 
+    /// 고른 글 (블록이면 줄마다 블록 글을 '\n'으로 이은 것. 찾기·보드가 쓴다)
+    pub fn visual_text(&self) -> Option<String> {
+        if let Some(b) = self.block() {
+            let refs: Vec<&str> = self.text.split('\n').collect();
+            return Some(block::yank(&refs, &b, false).text);
+        }
+        let (s, e, _) = self.visual_range()?;
+        Some(self.text[s..e.min(self.text.len())].to_string())
+    }
+
     // ---- vim 동작 (로드맵 T-2) ----
 
     /// p의 화면 열 (탭은 tabstop 8칸, 들여쓰기·`>>` 커서가 쓴다)
@@ -2012,6 +2022,7 @@ mod tests {
         let (lines, _) = t.layout_marked(20);
         let marks = |l: &MarkedLine| l.iter().map(|(s, m)| format!("{}{s}", if *m == Mark::Visual { "+" } else { "-" })).collect::<Vec<_>>().join("");
         assert_eq!((marks(&lines[0]), marks(&lines[1]), marks(&lines[2])), ("+ab-cd".into(), "+ef".into(), "+가-나다".into()));
+        assert_eq!(t.visual_text().as_deref(), Some("ab\nef\n가"));
         // `$`: 줄마다 줄 끝까지 (커서 모서리가 줄 끝으로 가서 왼쪽 끝은 시작 자리 'b'의 열)
         t.motion(Motion::LineEnd, None, true);
         let (lines, _) = t.layout_marked(20);

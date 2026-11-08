@@ -481,6 +481,12 @@ impl UiState {
                 effect = self.yanked(reg);
             }
             Action::Edit(Cmd::VisualSwap) => self.body.visual_swap(),
+            Action::Edit(Cmd::VisualSwapCorner) => self.body.visual_swap_corner(),
+            // zy: 블록이면 줄마다 뒤 공백 없이 (로드맵 T-2c)
+            Action::Edit(Cmd::YankTrim) if self.body.visual().is_some() => {
+                let reg = self.body.yank_visual_trim(true);
+                effect = self.yanked(reg);
+            }
             Action::Edit(c) if c.is_scroll() => {
                 self.scroll_body(c, count);
             }

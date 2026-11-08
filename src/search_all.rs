@@ -260,15 +260,13 @@ impl crate::state::UiState {
     /// 고른 글에 빈칸이 있으면 `"…"`로 묶어 한 말로 찾는다. 낱말이 없으면 지난 말 그대로 연다
     pub(crate) fn search_all_word(&mut self) {
         use crate::keymap::Focus;
-        let (text, cursor, range) = match self.focus {
-            Focus::Transcript if self.body_cursor() && !self.body.is_empty() => (self.body.text(), self.body.cursor(), self.body.visual_range()),
-            Focus::Input => (self.input.text(), self.input.cursor(), self.input.visual_range()),
+        // 고른 글 (블록이면 줄마다 블록 글, 로드맵 T-2c)
+        let (text, cursor, picked) = match self.focus {
+            Focus::Transcript if self.body_cursor() && !self.body.is_empty() => (self.body.text(), self.body.cursor(), self.body.visual_text()),
+            Focus::Input => (self.input.text(), self.input.cursor(), self.input.visual_text()),
             _ => ("", 0, None),
         };
-        let picked = match range {
-            Some((a, b, _)) => Some(text[a..b].to_string()),
-            None => crate::search::word_under(text, cursor).map(|(a, b, _)| text[a..b].to_string()),
-        };
+        let picked = picked.or_else(|| crate::search::word_under(text, cursor).map(|(a, b, _)| text[a..b].to_string()));
         let word = picked.map(|w| w.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|w| !w.is_empty());
         // 빈칸이 든 고른 글은 한 말로 (`porchr search "오른쪽 창"`과 같다)
         let word = word.map(|w| if w.contains(' ') && !w.contains('"') { format!("\"{w}\"") } else { w });
