@@ -6,6 +6,9 @@
 //! - 닫아도 말·결과·커서는 남는다: 다시 열면 그대로다 (다시 묻지 않는다. 오류였거나 색인 중이라 덜 찾았으면 다시 묻는다).
 //!   세션을 바꿔도 남고, porchr-ui를 끄면 사라진다. 붙여 넣은 글은 입력 줄에 한 줄로
 //! - 늦게 온 옛 답은 버린다 (묻을 때마다 차례 번호를 올린다)
+//! - 세션 id로 (로드맵 T10): 말이 세션 id의 앞 4글자 이상(또는 전체 id)이면 그 세션 줄을 결과 맨 위에 둔다
+//!   (`porchr ui <id 앞자리>`와 같은 규칙). Enter로 그 세션으로. Ctrl+T 범위를 따른다. 맞추는 곳은 코어가 준 세션 목록이라
+//!   코어에 묻지 않고 치는 대로 바로 보인다. 기록 찾기(`search.query`)는 그대로 같이 한다 (id를 적은 메시지·보드도 나온다)
 
 use crate::sessions::{Picker, PickerOutcome};
 use porchr_proto::rpc::{SearchHit, SearchKind, SearchParams, SearchResult};
@@ -47,7 +50,12 @@ pub enum KeyOut {
     Handled,
     /// 이 결과로 간다 (창은 닫혔다)
     Go(Box<SearchHit>),
+    /// 세션 id 줄: 그 세션으로 간다 (창은 닫혔다)
+    Session(String),
 }
+
+/// 세션 id 앞자리로 볼 최소 글자 수 (코어 `resolve`와 같다)
+pub const ID_MIN: usize = 4;
 
 /// 지금 보이는 결과가 무엇으로 찾은 것인가
 #[derive(Debug, Clone, PartialEq)]
@@ -118,8 +126,25 @@ impl SearchAll {
         Shown { query: self.query().to_string(), scope: self.scope, cwd: (self.scope == Scope::Here).then(|| cwd.to_string()) }
     }
 
-    /// 열려 있을 때 키 하나 (모든 키를 먼저 받는다)
-    pub fn key(&mut self, key: &KeyEvent, now: Instant) -> KeyOut {
+    /// 말이 세션 id 앞자리면 그 세션들 (로드맵 T10): 빈칸 없는 한 말, 4글자 이상, 대소문자 무시. 겹치면 모두.
+    /// 이 폴더 아래만이면 `cwd`와 그 아래 폴더의 세션만 (경로 조각 단위, 코어 `search.query`와 같다). 최근에 움직인 것이 위
+    pub fn id_matches<'a>(&self, sessions: &'a crate::sessions::Sessions, cwd: &str) -> Vec<&'a porchr_proto::SessionInfo> {
+        let q = self.query().trim().to_lowercase();
+        if q.chars().count() < ID_MIN || q.contains(char::is_whitespace) {
+            return vec![];
+        }
+        let mut v: Vec<&porchr_proto::SessionInfo> = sessions
+            .list
+            .iter()
+            .filter(|i| i.session_id.to_lowercase().starts_with(&q))
+            .filter(|i| self.scope == Scope::All || std::path::Path::new(&i.cwd).starts_with(cwd))
+            .collect();
+        v.sort_by_key(|i| std::cmp::Reverse(i.updated_ts.unwrap_or(i.created_ts)));
+        v
+    }
+
+    /// 열려 있을 때 키 하나 (모든 키를 먼저 받는다). `ids`는 결과 맨 위에 보이는 세션 id 줄 ([`Self::id_matches`])
+    pub fn key(&mut self, key: &KeyEvent, now: Instant, ids: &[String]) -> KeyOut {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && matches!(key.code, KeyCode::Char('t' | 'ㅅ')) {
             self.scope = match self.scope {
@@ -131,10 +156,14 @@ impl SearchAll {
             return KeyOut::Handled;
         }
         let before = self.query().to_string();
-        match self.picker.key(key, self.hits.len()) {
+        match self.picker.key(key, ids.len() + self.hits.len()) {
             PickerOutcome::Close => self.close(),
+            PickerOutcome::Select(i) if i < ids.len() => {
+                self.close();
+                return KeyOut::Session(ids[i].clone());
+            }
             PickerOutcome::Select(i) => {
-                let hit = self.hits[i].clone();
+                let hit = self.hits[i - ids.len()].clone();
                 self.close();
                 return KeyOut::Go(Box::new(hit));
             }
@@ -414,7 +443,7 @@ mod tests {
     }
     fn typed(s: &mut SearchAll, text: &str, now: Instant) {
         for c in text.chars() {
-            assert_eq!(s.key(&k(KeyCode::Char(c)), now), KeyOut::Handled);
+            assert_eq!(s.key(&k(KeyCode::Char(c)), now, &[]), KeyOut::Handled);
         }
     }
 
@@ -473,7 +502,7 @@ mod tests {
         typed(&mut s, "a", t0);
         let r = s.fire(t0 + DEBOUNCE, "/w").unwrap();
         s.receive(r.gen, result(vec![hit("s1", 1, "a")]));
-        assert_eq!(s.key(&k(KeyCode::Backspace), t0), KeyOut::Handled);
+        assert_eq!(s.key(&k(KeyCode::Backspace), t0, &[]), KeyOut::Handled);
         assert!(s.fire(t0 + DEBOUNCE * 2, "/w").is_none(), "빈 말이면 묻지 않는다");
         assert!(s.hits.is_empty(), "결과를 비운다");
         assert_eq!(s.shown, None);
@@ -494,17 +523,17 @@ mod tests {
         let r = s.fire(t0 + DEBOUNCE, "/w").unwrap();
         s.receive(r.gen, result(vec![hit("s1", 3, "첫째"), hit("s2", 5, "둘째"), hit("s3", 7, "셋째")]));
         assert_eq!(s.cursor_hit().map(|h| h.seq), Some(Some(3)), "처음은 맨 위 (최신)");
-        s.key(&ctrl('n'), t0);
-        s.key(&k(KeyCode::Down), t0);
+        s.key(&ctrl('n'), t0, &[]);
+        s.key(&k(KeyCode::Down), t0, &[]);
         assert_eq!(s.cursor_hit().map(|h| h.seq), Some(Some(7)), "Ctrl+N·↓");
-        s.key(&ctrl('n'), t0);
+        s.key(&ctrl('n'), t0, &[]);
         assert_eq!(s.cursor_hit().map(|h| h.seq), Some(Some(7)), "끝에서 멈춘다");
-        s.key(&ctrl('p'), t0);
-        s.key(&ctrl('p'), t0);
-        s.key(&k(KeyCode::Up), t0);
+        s.key(&ctrl('p'), t0, &[]);
+        s.key(&ctrl('p'), t0, &[]);
+        s.key(&k(KeyCode::Up), t0, &[]);
         assert_eq!(s.cursor_hit().map(|h| h.seq), Some(Some(3)), "Ctrl+P·↑");
-        s.key(&ctrl('n'), t0);
-        match s.key(&k(KeyCode::Enter), t0) {
+        s.key(&ctrl('n'), t0, &[]);
+        match s.key(&k(KeyCode::Enter), t0, &[]) {
             KeyOut::Go(h) => assert_eq!((h.session_id.as_str(), h.seq), ("s2", Some(5))),
             other => panic!("Enter는 가기: {other:?}"),
         }
@@ -514,12 +543,12 @@ mod tests {
         assert_eq!(s.hits.len(), 3, "결과도");
         assert_eq!(s.cursor_hit().map(|h| h.seq), Some(Some(5)), "커서도");
         assert_eq!(s.deadline(), None, "다시 열어도 다시 묻지 않는다");
-        assert_eq!(s.key(&k(KeyCode::Esc), t0), KeyOut::Handled);
+        assert_eq!(s.key(&k(KeyCode::Esc), t0, &[]), KeyOut::Handled);
         assert!(!s.open, "Esc로 닫는다");
         // 결과가 없으면 Enter는 아무것도 하지 않는다
         let mut e = SearchAll::default();
         e.open(None, "/w", t0);
-        assert_eq!(e.key(&k(KeyCode::Enter), t0), KeyOut::Handled);
+        assert_eq!(e.key(&k(KeyCode::Enter), t0, &[]), KeyOut::Handled);
         assert!(e.open);
     }
 
@@ -529,7 +558,7 @@ mod tests {
         let mut s = SearchAll::default();
         s.open(None, "/w", t0);
         typed(&mut s, "ab", t0);
-        s.key(&k(KeyCode::Esc), t0);
+        s.key(&k(KeyCode::Esc), t0, &[]);
         assert_eq!(s.deadline(), None, "닫으면 깨지 않는다");
         assert!(s.fire(t0 + DEBOUNCE, "/w").is_none());
         s.open(None, "/w", t0);
@@ -545,7 +574,7 @@ mod tests {
         let r = s.fire(t0 + DEBOUNCE, "/w/a").unwrap();
         s.receive(r.gen, result(vec![hit("s1", 3, "ab")]));
         let t1 = t0 + DEBOUNCE;
-        assert_eq!(s.key(&ctrl('t'), t1), KeyOut::Handled);
+        assert_eq!(s.key(&ctrl('t'), t1, &[]), KeyOut::Handled);
         assert_eq!(s.scope, Scope::Here);
         assert_eq!(s.deadline(), Some(t1), "범위를 바꾸면 바로 다시 묻는다");
         let r = s.fire(t1, "/w/a").unwrap();
@@ -560,7 +589,7 @@ mod tests {
         let r = s.fire(t1, "/w/b").unwrap();
         assert_eq!(r.cwd.as_deref(), Some("/w/b"));
         s.receive(r.gen, result(vec![]));
-        s.key(&ctrl('t'), t1);
+        s.key(&ctrl('t'), t1, &[]);
         assert_eq!(s.scope, Scope::All);
         let r = s.fire(t1, "/w/b").unwrap();
         assert_eq!(r.cwd, None, "다시 모든 세션");
@@ -641,15 +670,91 @@ mod tests {
         assert_eq!(s.deadline(), None, "다 찾은 결과는 그대로 (다시 묻지 않는다)");
     }
 
+    fn sessions() -> crate::sessions::Sessions {
+        use crate::sessions::tests::info;
+        use porchr_proto::SessionState::Idle;
+        let at = |id: &str, cwd: &str, updated: u64| porchr_proto::SessionInfo { cwd: cwd.into(), ..info(id, Idle, 1, updated) };
+        let mut s = crate::sessions::Sessions::default();
+        s.set_all(vec![
+            at("0a7c684b-b30f-4d1a-b66b-d13162c21834", "/w/a", 5),
+            at("0a7c99aa-0000-4000-8000-000000000000", "/w/b", 9),
+            at("08db72cb-3b02-4eef-b355-321be7aae5b0", "/w/a/sub", 1),
+        ]);
+        s
+    }
+    fn ids(s: &SearchAll, sessions: &crate::sessions::Sessions, cwd: &str) -> Vec<String> {
+        s.id_matches(sessions, cwd).iter().map(|i| i.session_id.clone()).collect()
+    }
+
+    #[test]
+    fn a_session_id_prefix_of_four_or_more_finds_that_session() {
+        let t0 = Instant::now();
+        let all = sessions();
+        let mut s = SearchAll::default();
+        s.open(None, "/w/a", t0);
+        typed(&mut s, "08d", t0);
+        assert!(ids(&s, &all, "/w/a").is_empty(), "세 글자는 아직 아니다 (porchr ui <id 앞자리>와 같은 4글자)");
+        typed(&mut s, "b", t0);
+        assert_eq!(ids(&s, &all, "/w/a"), vec!["08db72cb-3b02-4eef-b355-321be7aae5b0"], "앞 4글자");
+        s.picker.filter.set_text("08DB72CB");
+        assert_eq!(ids(&s, &all, "/w/a").len(), 1, "대소문자 무시");
+        s.picker.filter.set_text("  08db72cb-3b02-4eef-b355-321be7aae5b0 ");
+        assert_eq!(ids(&s, &all, "/w/a").len(), 1, "전체 id, 앞뒤 빈칸은 뺀다");
+        s.picker.filter.set_text("0a7c");
+        assert_eq!(ids(&s, &all, "/w/a"), vec!["0a7c99aa-0000-4000-8000-000000000000", "0a7c684b-b30f-4d1a-b66b-d13162c21834"], "겹치면 모두, 최근에 움직인 것이 위");
+        s.picker.filter.set_text("0a7c 684b");
+        assert!(ids(&s, &all, "/w/a").is_empty(), "빈칸이 든 말은 id가 아니다");
+        s.picker.filter.set_text("b30f");
+        assert!(ids(&s, &all, "/w/a").is_empty(), "가운데 조각은 아니다 (앞자리만)");
+        // Ctrl+T 이 폴더 아래만: 경로 조각 단위
+        s.picker.filter.set_text("0a7c");
+        s.key(&ctrl('t'), t0, &[]);
+        assert_eq!(ids(&s, &all, "/w/a"), vec!["0a7c684b-b30f-4d1a-b66b-d13162c21834"], "이 폴더 아래만이면 그 아래 세션만");
+        s.picker.filter.set_text("08db");
+        assert_eq!(ids(&s, &all, "/w/a").len(), 1, "아래 폴더도");
+        assert!(ids(&s, &all, "/w/a/s").is_empty(), "/w/a/sub는 /w/a/s 아래가 아니다");
+    }
+
+    #[test]
+    fn id_rows_come_first_and_enter_goes_to_that_session() {
+        let t0 = Instant::now();
+        let mut s = SearchAll::default();
+        s.open(None, "/w", t0);
+        typed(&mut s, "0a7c", t0);
+        let r = s.fire(t0 + DEBOUNCE, "/w").expect("기록에서도 찾는다 (id를 적은 메시지·보드)");
+        s.receive(r.gen, result(vec![hit("s1", 3, "0a7c 적은 글")]));
+        let id_rows = vec!["0a7c99aa".to_string(), "0a7c684b".to_string()];
+        match s.key(&k(KeyCode::Enter), t0, &id_rows) {
+            KeyOut::Session(id) => assert_eq!(id, "0a7c99aa", "맨 위는 세션 줄"),
+            other => panic!("Enter는 그 세션으로: {other:?}"),
+        }
+        assert!(!s.open, "가면 창이 닫힌다");
+        s.open(None, "/w", t0);
+        s.key(&ctrl('n'), t0, &id_rows);
+        assert!(matches!(s.key(&k(KeyCode::Enter), t0, &id_rows), KeyOut::Session(id) if id == "0a7c684b"));
+        s.open(None, "/w", t0);
+        s.key(&ctrl('n'), t0, &id_rows);
+        s.key(&ctrl('n'), t0, &id_rows);
+        match s.key(&k(KeyCode::Enter), t0, &id_rows) {
+            KeyOut::Go(h) => assert_eq!(h.seq, Some(3), "세션 줄 다음은 기록 결과"),
+            other => panic!("{other:?}"),
+        }
+        // 결과가 없어도 세션 줄이 있으면 Enter로 간다
+        let mut e = SearchAll::default();
+        e.open(None, "/w", t0);
+        typed(&mut e, "0a7c", t0);
+        assert!(matches!(e.key(&k(KeyCode::Enter), t0, &id_rows), KeyOut::Session(_)));
+    }
+
     #[test]
     fn editing_keys_are_the_pickers() {
         let t0 = Instant::now();
         let mut s = SearchAll::default();
         s.open(None, "/w", t0);
         typed(&mut s, "ab cd", t0);
-        s.key(&ctrl('w'), t0);
+        s.key(&ctrl('w'), t0, &[]);
         assert_eq!(s.query(), "ab ", "Ctrl+W 낱말 지우기");
-        s.key(&ctrl('c'), t0);
+        s.key(&ctrl('c'), t0, &[]);
         assert_eq!(s.query(), "", "Ctrl+C 다 지우기");
         assert!(s.open, "Ctrl+C는 닫지 않는다");
     }

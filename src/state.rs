@@ -633,9 +633,12 @@ impl UiState {
             return Some(effects);
         }
         if self.search_all.open {
-            return Some(match self.search_all.key(key, Instant::now()) {
+            let ids: Vec<String> = self.search_all.id_matches(&self.sessions, &self.cwd).iter().map(|i| i.session_id.clone()).collect();
+            return Some(match self.search_all.key(key, Instant::now(), &ids) {
                 crate::search_all::KeyOut::Handled => vec![],
                 crate::search_all::KeyOut::Go(hit) => self.search_all_go(*hit),
+                // 세션 id 줄 (로드맵 T10): 그 세션으로. 지금 세션이면 창만 닫는다 (고르기 창과 같다)
+                crate::search_all::KeyOut::Session(id) => (id != self.session_id).then_some(Effect::SwitchSession(id)).into_iter().collect(),
             });
         }
         if let Some(effects) = self.board_edit_key(key) {
