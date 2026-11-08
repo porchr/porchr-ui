@@ -805,6 +805,17 @@ text "vip"; wait_for "입력 · V-LINE" || fail "vip는 줄 단위 고르기"
 keys Escape; text "gv"; wait_for "입력 · V-LINE" || fail "gv 지난 고르기"
 keys Escape
 pass "nvim 기본 동작: f cw . u Ctrl+a, o 자동 들여쓰기, J, gUiw, >>, INSERT Ctrl+w, vip, gv"
+# 로드맵 T-2b: R과 Insert 키(tmux IC), INSERT Ctrl+o, ga 알림, 숫자를 세다가 Del. 동작은 src/vim_parity.rs가 nvim과 맞댄다
+text "ggdG"; text "iabc"; keys Escape
+text "0R"; wait_for "입력 · REPLACE" || fail "R 바꿔 쓰기 (모드 이름 REPLACE)"
+text "xy"; keys IC; wait_for "입력 · INSERT" || fail "Insert 키로 INSERT"
+text "z"; keys Escape; wait_for "│xyzc" || fail "R xy 뒤 Insert z (덮고 나서 끼워 넣기)"
+text "A"; keys C-o; wait_for "입력 · (INSERT)" || fail "INSERT Ctrl+o: 모드 이름 (INSERT)"
+text "0"; wait_for "입력 · INSERT" || fail "명령 하나 뒤 INSERT로"
+text "!"; keys Escape; wait_for "│!xyzc" || fail "Ctrl+o 0 뒤 줄 처음에서 친다"
+text "ga"; wait_for "<!> 33, 16진 21" || fail "ga 알림"
+text "3"; keys DC; text "x"; wait_for "│xyzc" || fail "3 Del은 숫자를 지우고 x는 한 글자"
+pass "nvim 기본 동작 T-2b: R, Insert 키, INSERT Ctrl+o, ga, 숫자 Del"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 
 # --- 본문 읽기 전용 버퍼 (묶음 D-2): 글자 커서, { } 블록, yy·V·Y 복사(입력창에 P로 붙여 확인), 감긴 문단은 한 줄, 읽기 전용 ---
@@ -861,7 +872,8 @@ text "G[["; wait_for "▌ › Markdown으로만" || fail "[[로 턴 처음 (사�
 text "]]"; wait_for "▌ ── 턴 끝 ──" || fail "]]는 다음 턴이 없으면 맨 아래 줄"
 text "[[}ma"; text "G'a"; wait_for "▌ 정리" || fail "ma 뒤 'a로 마크 줄"
 text "''"; wait_for "▌ ── 턴 끝 ──" || fail "''로 뛰기 전 자리"
-pass "찾기·턴 점프·마크: / 찾기 줄(맨 아래 줄, 커서), 치는 동안 [1/5], Esc, Enter, 3n, W, Esc 칠하기 끄기, [[ ]], ma 'a ''"
+text "gg"; keys C-o; wait_for "▌ ── 턴 끝 ──" || fail "Ctrl+o로 뛰기 목록 앞 자리 (로드맵 T-2b)"
+pass "찾기·턴 점프·마크: / 찾기 줄(맨 아래 줄, 커서), 치는 동안 [1/5], Esc, Enter, 3n, W, Esc 칠하기 끄기, [[ ]], ma 'a '', Ctrl+o"
 
 # --- $EDITOR (묶음 D-3): 화면과 키를 에디터에 넘겨준다. 가짜 에디터는 터미널에서 한 줄을 읽어 덧붙인다 (cancel이면 1로 끝난다) ---
 cat > "$TMP/fake-editor.sh" <<'SH'
