@@ -428,7 +428,7 @@ impl UiState {
 
     /// Enter: 찾는다. 빈 글이면 마지막으로 찾은 것을 이 쪽으로 (vim `/<CR>`)
     fn cmdline_confirm(&mut self) -> Option<Effect> {
-        let Some(cl) = self.cmdline.take() else { return None };
+        let cl = self.cmdline.take()?;
         if let Some(i) = cl.opened {
             self.refold(i);
         }
