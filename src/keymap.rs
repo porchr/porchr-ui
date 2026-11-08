@@ -148,6 +148,8 @@ pub enum Action {
     WindowRight,
     Cancel,
     NewSession,
+    /// 폴더를 골라 새 세션 (로드맵 5b T8, folder_pick.rs): 세션을 연 폴더(최근 순)나 경로를 친다. 내장 키는 없다
+    NewSessionFolder,
     Reconnect,
     Quit,
     /// 찾기 (묶음 D-3, search.rs): 지금 창(대화 창·입력창)의 글. `/` `?`는 찾기 줄(머리줄 자리)을 연다
@@ -291,6 +293,7 @@ impl Action {
         Action::WindowRight,
         Action::Cancel,
         Action::NewSession,
+        Action::NewSessionFolder,
         Action::Reconnect,
         Action::Quit,
         Action::SearchForward,
@@ -397,6 +400,7 @@ impl Action {
             Action::WindowRight => "window.right",
             Action::Cancel => "agent.cancel",
             Action::NewSession => "session.new",
+            Action::NewSessionFolder => "session.new_folder",
             Action::Reconnect => "core.reconnect",
             Action::Quit => "quit",
             Action::SearchForward => "search.forward",
@@ -514,6 +518,7 @@ impl Action {
             Action::WindowRight => "오른쪽 창",
             Action::Cancel => "턴 멈추기",
             Action::NewSession => "새 세션",
+            Action::NewSessionFolder => "새 세션 (폴더 고르기)",
             Action::Reconnect => "다시 붙기",
             Action::Quit => "나가기",
             Action::SearchForward => "찾기",

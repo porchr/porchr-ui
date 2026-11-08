@@ -143,6 +143,7 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     if s.search_all.open {
         draw_search_all(f, full, s);
     }
+    draw_folder_pick(f, full, s);
     draw_list(f, full, s);
     draw_confirm(f, full, s);
     draw_board_edit(f, full, s);
@@ -946,6 +947,64 @@ fn session_line(i: &porchr_proto::SessionInfo, current: bool, selected: bool, wi
         spans.push(Span::styled(truncate(&tail, left), dim()));
     }
     Line::from(spans)
+}
+
+/// 폴더 골라 새 세션 창 (로드맵 5b T8, folder_pick.rs): 고르기 창과 같은 모양. 위에 입력 줄, 아래 폴더 줄 `~/경로  세션 n개`
+fn draw_folder_pick(f: &mut Frame, area: Rect, s: &mut UiState) {
+    let Some(fp) = s.folder_pick.as_mut() else { return };
+    let w = area.width.saturating_sub(4).clamp(20, 100).min(area.width);
+    let list_h = (fp.rows.len().max(1) as u16).min(area.height.saturating_sub(8).max(3)) as usize;
+    let h = (list_h as u16 + 5).min(area.height);
+    let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
+    clear_rect(f, area, rect);
+    let inner_w = w.saturating_sub(4) as usize;
+    let panel = Panel::bordered().title(" 새 세션 · 폴더 고르기 ").border_style(hl(Hl::FloatBorder).add_modifier(Modifier::BOLD)).padding(Padding::horizontal(1));
+    let prompt = "폴더 › ";
+    let shown = truncate_left(fp.text(), inner_w.saturating_sub(str_width(prompt) + 1));
+    let mut lines = vec![Line::from(vec![Span::styled(prompt, hl(Hl::PickerPrompt)), Span::raw(shown.clone())])];
+    let n = fp.rows.len();
+    let cursor = fp.picker.cursor.min(n.saturating_sub(1));
+    if n == 0 {
+        let msg = if fp.path_mode() {
+            "맞는 폴더가 없다 (porchr는 폴더를 만들지 않는다)"
+        } else if fp.no_recent() && fp.text().trim().is_empty() {
+            "세션을 연 폴더가 없다. 경로를 친다 (/ ~ . 로 시작)"
+        } else {
+            "맞는 폴더가 없다 (경로는 / ~ . 로 시작해 친다)"
+        };
+        lines.push(Line::styled(truncate(&format!("  {msg}"), inner_w), dim()));
+    }
+    let top = fp.top.min(cursor).max(cursor.saturating_sub(list_h.saturating_sub(1)));
+    fp.top = top;
+    for (i, r) in fp.rows.iter().enumerate().skip(top).take(list_h) {
+        let selected = i == cursor;
+        let mut note = match r.sessions {
+            0 => String::new(),
+            k => format!("세션 {k}개"),
+        };
+        if r.path == fp.base {
+            note = if note.is_empty() { "지금 세션 폴더".into() } else { format!("{note} · 지금 세션 폴더") };
+        }
+        let room = inner_w.saturating_sub(2 + if note.is_empty() { 0 } else { str_width(&note) + 2 }).max(4);
+        let path = truncate_left(&fp.tilde(&r.path), room);
+        let pad = room.saturating_sub(str_width(&path));
+        let style = if selected { Style::new().add_modifier(Modifier::BOLD) } else { Style::new() };
+        let mark = if selected { Span::styled("❯ ", hl(Hl::PickerCursor)) } else { Span::raw("  ") };
+        let mut spans = vec![mark, Span::styled(path, style)];
+        if !note.is_empty() {
+            spans.push(Span::styled(format!("{}  {note}", " ".repeat(pad)), dim()));
+        }
+        lines.push(Line::from(spans));
+    }
+    while lines.len() < 1 + list_h {
+        lines.push(Line::raw(""));
+    }
+    lines.push(Line::raw(""));
+    let count = if n == 0 { "0/0".to_string() } else { format!("{}/{n}", cursor + 1) };
+    lines.push(Line::styled(truncate(&format!("Enter 이 폴더에 새 세션 · Tab 경로 채우기 · / ~ . 로 경로 · Esc 닫기 · {count}"), inner_w), hl(Hl::FloatHint)));
+    f.render_widget(Paragraph::new(lines).block(panel), rect);
+    // 입력 줄에 커서 (한글 조합 자리)
+    f.set_cursor_position(Position::new(rect.x + 2 + (str_width(prompt) + str_width(&shown)) as u16, rect.y + 1));
 }
 
 /// 세션 고르기 창 (가운데 오버레이)
@@ -2903,6 +2962,30 @@ mod tests {
         let fx = s.overlay_key(&ratatui::crossterm::event::KeyEvent::from(ratatui::crossterm::event::KeyCode::Enter)).unwrap();
         assert_eq!(fx, vec![crate::state::Effect::SwitchSession("bbbbbbbb-2".into())]);
         assert!(!s.search_all.open);
+    }
+
+    #[test]
+    fn folder_window_rows_counts_and_hints() {
+        use crate::keymap::Action;
+        let mut s = state_with("multiturn", false);
+        let here = std::fs::canonicalize(std::env::temp_dir()).unwrap().to_string_lossy().into_owned();
+        let mut me = crate::sessions::tests::info(&s.session_id, SessionState::Idle, 1, 5);
+        me.cwd = here.clone();
+        s.sessions.set_all(vec![me.clone(), porchr_proto::SessionInfo { session_id: "x".into(), ..me }]);
+        s.cwd = here.clone();
+        s.handle(Action::NewSessionFolder);
+        let scr = screen(&mut s, 100, 24);
+        assert!(scr.contains("┌ 새 세션 · 폴더 고르기 "), "{scr}");
+        assert!(scr.contains("│ 폴더 › "), "위에 입력 줄: {scr}");
+        let row = scr.lines().find(|l| l.contains(&here)).unwrap_or_else(|| panic!("세션을 연 폴더: {scr}")).to_string();
+        assert!(row.contains("❯ ") && row.contains("세션 2개") && row.contains("지금 세션"), "커서·세션 수·지금 세션 폴더: {row}");
+        assert!(scr.contains("Enter 이 폴더에 새 세션") && scr.contains("Tab 경로 채우기") && scr.contains("1/1"), "안내 줄: {scr}");
+        s.folder_paste("/porchr-no-such-folder-5b/");
+        let scr = screen(&mut s, 100, 24);
+        assert!(scr.contains("맞는 폴더가 없다") && scr.contains("만들지 않는다"), "{scr}");
+        for line in screen(&mut s, 40, 12).lines() {
+            assert!(UnicodeWidthStr::width(line) <= 40, "넘친 줄: {line}");
+        }
     }
 
     /// 세션 찾기 결과 하나 (그 메시지의 seq, 앞뒤 글, 칠한 곳)

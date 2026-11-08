@@ -219,6 +219,8 @@ pub struct UiState {
     pub search_all: crate::search_all::SearchAll,
     /// 처음 실행 창 (7-1a, setup.rs). 열려 있으면 모든 키를 먼저 받는다 (세션을 바꿔도 남는다)
     pub setup: crate::setup::SetupWin,
+    /// 폴더 골라 새 세션 창 (로드맵 5b T8, folder_pick.rs). 열려 있으면 모든 키를 먼저 받는다
+    pub folder_pick: Option<crate::folder_pick::FolderPick>,
     /// 세션 찾기 창에서 고른 곳 (그 세션의 그 seq가 오면 간다). 다른 세션이면 그 세션으로 바꾼 뒤에 (`--seq`도)
     pub pending_hit: Option<porchr_proto::rpc::SearchHit>,
     /// 고른 곳으로 가기 전에 이 seq까지 받는다 (구독한 때의 마지막 seq: 그 메시지의 뒷조각까지 온 뒤에 찾는다)
@@ -297,6 +299,7 @@ impl UiState {
             compl_ghost: None,
             search_all: Default::default(),
             setup: Default::default(),
+            folder_pick: None,
             pending_hit: None,
             pending_wait: 0,
         }
@@ -684,7 +687,35 @@ impl UiState {
             }
             return Some(vec![]);
         }
+        if let Some(fp) = self.folder_pick.as_mut() {
+            return Some(match fp.key(key) {
+                crate::folder_pick::Out::Handled => vec![],
+                crate::folder_pick::Out::Close => {
+                    self.folder_pick = None;
+                    vec![]
+                }
+                crate::folder_pick::Out::New(path) => {
+                    self.folder_pick = None;
+                    vec![Effect::NewSession(Some(path))]
+                }
+                crate::folder_pick::Out::Notify(m) => {
+                    self.notify(m);
+                    vec![]
+                }
+            });
+        }
         self.picker_key(key)
+    }
+
+    /// 폴더 고르기 창이 열려 있으면 붙여 넣은 글을 받는다 (한 줄로)
+    pub fn folder_paste(&mut self, text: &str) -> bool {
+        match self.folder_pick.as_mut() {
+            Some(fp) => {
+                fp.paste(text);
+                true
+            }
+            None => false,
+        }
     }
 
     /// 고르기 창이 열려 있으면 먼저 받는 키 (모든 키)
@@ -1427,6 +1458,8 @@ impl UiState {
             Action::WindowLeft | Action::WindowDown | Action::WindowUp | Action::WindowRight => return self.window_move(a),
             Action::Cancel => return Some(Effect::Cancel),
             Action::NewSession => return Some(Effect::NewSession(None)),
+            // 상대 경로는 지금 세션의 폴더에서, ~는 집 폴더 (folder_pick.rs)
+            Action::NewSessionFolder => self.folder_pick = Some(crate::folder_pick::FolderPick::new(&self.sessions, &self.cwd, std::env::var("HOME").ok())),
             Action::Reconnect => return Some(Effect::Reconnect),
             Action::Quit => return Some(Effect::Quit),
             // 찾기·턴 점프·마크 (묶음 D-3, jump.rs)
@@ -1764,6 +1797,32 @@ mod tests {
         // 트리 동작은 트리에 있을 때만
         s.handle(Action::TreeDelete);
         assert!(s.confirm.is_none());
+    }
+
+    #[test]
+    fn folder_window_takes_every_key_first_and_its_answer_is_a_new_session() {
+        let mut s = fresh();
+        assert!(matches!(crate::keymap::default_key(Focus::Input, &ctrl('n'), true), KeyResult::Action(Action::NewSession)), "내장 Ctrl+N은 그대로 (지금 폴더에 바로)");
+        assert_eq!(s.handle(Action::NewSessionFolder), None);
+        assert!(s.folder_pick.is_some());
+        for c in "/".chars() {
+            assert_eq!(press(&mut s, key(KeyCode::Char(c))), vec![], "글자는 창으로 (입력창으로 가지 않는다)");
+        }
+        assert!(s.input.is_empty());
+        assert!(s.folder_paste("x"), "열려 있으면 붙여 넣은 글을 받는다");
+        press(&mut s, ctrl('c'));
+        press(&mut s, key(KeyCode::Char('/')));
+        assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::NewSession(Some("/".into()))]);
+        assert!(s.folder_pick.is_none());
+        assert!(!s.folder_paste("x"), "닫혀 있으면 받지 않는다 (입력창으로 간다)");
+        // 없는 폴더: 알리고 창은 남는다
+        s.handle(Action::NewSessionFolder);
+        s.folder_paste("/porchr-no-such-folder-5b");
+        assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![]);
+        assert!(s.folder_pick.is_some());
+        assert!(s.history.last().is_some_and(|(m, _)| m.contains("만들지 않는다")), "{:?}", s.history.last());
+        press(&mut s, key(KeyCode::Esc));
+        assert!(s.folder_pick.is_none());
     }
 
     #[test]
