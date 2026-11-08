@@ -6,7 +6,7 @@
 //!   인용은 막대 + 흐리게
 //! - 줄바꿈 하나(soft break)도 줄을 바꾼다. 에이전트는 숫자 목록 같은 것을 줄마다 쓰는데, CommonMark대로 이으면 한 줄로 붙는다
 //! - 표가 폭보다 넓으면 행마다 "머리: 값"으로 세로로 푼다. 칸 안의 굵게·인라인 코드 같은 스타일은 그대로 둔다
-//! - 한글·한자·가나 옆의 `*` 강조는 CommonMark보다 너그럽게 받는다 (`cjk_friendly`)
+//! - 한글·한자·가나 옆의 `*` `_` 강조와 `~~` 취소선은 CommonMark보다 너그럽게 받는다 (`cjk_friendly`)
 //! - 구문 강조는 하지 않는다 (0.1.0 뒤)
 
 use crate::wrap::{char_width, str_width, wrap_spans, ScreenRow};
@@ -25,7 +25,8 @@ pub fn render(text: &str, width: usize, base: Style) -> Vec<Line<'static>> {
 pub fn render_rows(text: &str, width: usize, base: Style) -> Vec<ScreenRow> {
     let mut r = Renderer::new(width.max(4), base);
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    let text = cjk_friendly(text);
+    let (text, joiner) = cjk_friendly(text);
+    r.joiner = joiner;
     for ev in Parser::new_ext(&text, opts) {
         r.event(ev);
     }
@@ -41,29 +42,36 @@ fn spans_width(v: &[Span]) -> usize {
     v.iter().map(|s| str_width(&s.content)).sum()
 }
 
-/// 파서에 넘기기 전에 끼워 넣고, 그릴 때 빼는 문장부호 (U+2E2E, 거꾸로 된 물음표. 글에 있으면 같이 빠진다)
-const JOINER: char = '\u{2E2E}';
+/// 파서에 넘기기 전에 끼워 넣고, 그릴 때 빼는 문장부호. 글에 없는 것 중 앞의 것을 쓴다 (글에 원래 있는 것은 빼지 않는다).
+/// 모두 글에 있으면 끼우지 않는다. 모두 CommonMark가 문장부호로 보는 것(Unicode Po)이고 거의 쓰지 않는 것이다:
+/// 거꾸로 된 물음표, 거꾸로 된 쉼표, 중세 쉼표
+const JOINERS: [char; 3] = ['\u{2E2E}', '\u{2E41}', '\u{2E4C}'];
 
-/// 한중일 글자 옆의 `*`를 강조로 받게 한다 (markdown-it·remark의 cjk-friendly와 같은 뜻).
+/// 한중일 글자 옆의 `*` `_` `~` 강조·취소선을 받게 한다 (markdown-it·remark의 cjk-friendly와 같은 뜻).
 ///
 /// CommonMark는 문장부호 바로 뒤에서 닫는 `**`가 글자 앞에 오면 닫지 않는다. 그래서 `**굵게(설명)**을`의
-/// `**`가 글자 그대로 보인다. 조사가 붙는 한국어에서 흔하다. 문장부호와 한중일 글자 사이에 낀 `*` 묶음이면
-/// 글자 쪽에 문장부호 하나(`JOINER`)를 끼워서 양쪽 다 문장부호가 되게 한다. 그러면 열 수도 닫을 수도 있다
-fn cjk_friendly(text: &str) -> Cow<'_, str> {
-    if !text.contains('*') {
-        return Cow::Borrowed(text);
+/// `**`가 글자 그대로 보인다. 조사가 붙는 한국어에서 흔하다. 문장부호와 한중일 글자 사이에 낀 묶음이면
+/// 글자 쪽에 문장부호 하나(끼우는 문자)를 끼워서 양쪽 다 문장부호가 되게 한다. 그러면 열 수도 닫을 수도 있다.
+/// `_`는 낱말 가운데(한글_한글)면 그대로 강조가 아니다 (CommonMark·cjk-friendly 규격과 같다). 돌려주는 것은 고친 글과 끼운 문자
+fn cjk_friendly(text: &str) -> (Cow<'_, str>, Option<char>) {
+    let is_delim = |c: char| matches!(c, '*' | '_' | '~');
+    if !text.contains(is_delim) {
+        return (Cow::Borrowed(text), None);
     }
+    let Some(joiner) = JOINERS.into_iter().find(|j| !text.contains(*j)) else { return (Cow::Borrowed(text), None) };
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len() + 16);
     let mut i = 0;
+    let mut changed = false;
     while i < chars.len() {
-        if chars[i] != '*' {
-            out.push(chars[i]);
+        let d = chars[i];
+        if !is_delim(d) {
+            out.push(d);
             i += 1;
             continue;
         }
         let start = i;
-        while i < chars.len() && chars[i] == '*' {
+        while i < chars.len() && chars[i] == d {
             i += 1;
         }
         let prev = start.checked_sub(1).map(|j| chars[j]);
@@ -73,14 +81,18 @@ fn cjk_friendly(text: &str) -> Cow<'_, str> {
             _ => (false, false),
         };
         if before {
-            out.push(JOINER);
+            out.push(joiner);
         }
         out.extend(&chars[start..i]);
         if after {
-            out.push(JOINER);
+            out.push(joiner);
         }
+        changed |= before || after;
     }
-    Cow::Owned(out)
+    if !changed {
+        return (Cow::Borrowed(text), None);
+    }
+    (Cow::Owned(out), Some(joiner))
 }
 
 fn is_cjk(c: char) -> bool {
@@ -97,12 +109,11 @@ fn is_punct(c: char) -> bool {
     !c.is_alphanumeric() && !c.is_whitespace() && !c.is_control()
 }
 
-/// 끼워 넣은 `JOINER`를 뺀다
-fn clean(t: &str) -> Cow<'_, str> {
-    if t.contains(JOINER) {
-        Cow::Owned(t.replace(JOINER, ""))
-    } else {
-        Cow::Borrowed(t)
+/// 끼워 넣은 문자를 뺀다 (`cjk_friendly`. 끼우지 않았으면 그대로)
+fn clean(t: &str, joiner: Option<char>) -> Cow<'_, str> {
+    match joiner {
+        Some(j) if t.contains(j) => Cow::Owned(t.replace(j, "")),
+        _ => Cow::Borrowed(t),
     }
 }
 
@@ -132,6 +143,8 @@ struct TableState {
 struct Renderer {
     width: usize,
     base: Style,
+    /// `cjk_friendly`가 끼운 문자 (그릴 때 뺀다)
+    joiner: Option<char>,
     out: Vec<ScreenRow>,
     /// 지금 블록에 흘러 들어온 글
     inline: Vec<(String, Style)>,
@@ -154,6 +167,7 @@ impl Renderer {
         Self {
             width,
             base,
+            joiner: None,
             out: vec![],
             inline: vec![],
             styles: vec![],
@@ -240,7 +254,7 @@ impl Renderer {
         if let Some((_, body)) = self.code.as_mut() {
             match ev {
                 Event::Text(t) => {
-                    body.push_str(&clean(&t));
+                    body.push_str(&clean(&t, self.joiner));
                     return;
                 }
                 Event::End(TagEnd::CodeBlock) => {}
@@ -250,10 +264,10 @@ impl Renderer {
         match ev {
             Event::Start(tag) => self.start(tag),
             Event::End(tag) => self.end(tag),
-            Event::Text(t) => self.text(&clean(&t), self.style()),
-            Event::Code(t) => self.text(&clean(&t), self.style().patch(hl(Hl::MdCode))),
-            Event::InlineMath(t) | Event::DisplayMath(t) => self.text(&clean(&t), self.style().patch(hl(Hl::MdCode))),
-            Event::Html(t) | Event::InlineHtml(t) => self.text(&clean(&t), dim()),
+            Event::Text(t) => self.text(&clean(&t, self.joiner), self.style()),
+            Event::Code(t) => self.text(&clean(&t, self.joiner), self.style().patch(hl(Hl::MdCode))),
+            Event::InlineMath(t) | Event::DisplayMath(t) => self.text(&clean(&t, self.joiner), self.style().patch(hl(Hl::MdCode))),
+            Event::Html(t) | Event::InlineHtml(t) => self.text(&clean(&t, self.joiner), dim()),
             Event::SoftBreak | Event::HardBreak => self.text("\n", self.style()),
             Event::Rule => {
                 self.flush();
@@ -345,7 +359,7 @@ impl Renderer {
             Tag::Strong => self.push_style(|s| s.add_modifier(Modifier::BOLD)),
             Tag::Strikethrough => self.push_style(|s| s.add_modifier(Modifier::CROSSED_OUT)),
             Tag::Link { dest_url, .. } => {
-                self.links.push((self.inline.len(), clean(&dest_url).into_owned()));
+                self.links.push((self.inline.len(), clean(&dest_url, self.joiner).into_owned()));
                 self.push_style(|s| s.patch(hl(Hl::MdLink)));
             }
             Tag::Image { .. } => self.text("[이미지: ", dim()),
@@ -655,9 +669,39 @@ mod tests {
         let p = plain(&md("`a)**을` 그리고\n\n```\nx)**을\n```", 60));
         assert_eq!(p[0], "a)**을 그리고");
         assert!(p.contains(&"│ x)**을".to_string()), "{p:?}");
-        assert!(!p.concat().contains(JOINER));
+        assert!(!p.concat().contains(JOINERS[0]));
         // 원래 되던 것은 그대로
         assert_eq!(plain(&md("2 * 3 * 4, a**b**c, (참고)**굵게**", 60)), vec!["2 * 3 * 4, abc, (참고)굵게"]);
+    }
+
+    #[test]
+    fn underscore_and_strikethrough_next_to_cjk_and_punctuation() {
+        // _ 와 ~~ 도 * 와 같다 (로드맵 6-3 T7)
+        let l = md("__2번(설명)__을 고르고 _기울임(괄호)_은 ~~지운 것(괄호)~~도", 80);
+        assert_eq!(plain(&l), vec!["2번(설명)을 고르고 기울임(괄호)은 지운 것(괄호)도"]);
+        assert!(style_of(&l, "2번").unwrap().add_modifier.contains(Modifier::BOLD));
+        assert!(!style_of(&l, "고르고").unwrap().add_modifier.contains(Modifier::BOLD));
+        assert!(style_of(&l, "기울임").unwrap().add_modifier.contains(Modifier::ITALIC));
+        assert!(style_of(&l, "지운").unwrap().add_modifier.contains(Modifier::CROSSED_OUT));
+        assert!(!style_of(&l, "도").unwrap().add_modifier.contains(Modifier::CROSSED_OUT));
+        // 여는 쪽: 앞이 한글, 뒤가 문장부호
+        let l = md("이건__\"굵게\"__이고 저건~~(취소)~~다", 60);
+        assert_eq!(plain(&l), vec!["이건\"굵게\"이고 저건(취소)다"]);
+        assert!(style_of(&l, "굵게").unwrap().add_modifier.contains(Modifier::BOLD));
+        assert!(style_of(&l, "취소").unwrap().add_modifier.contains(Modifier::CROSSED_OUT));
+        // 원래 되던 것은 그대로: 낱말 가운데 _는 강조가 아니다 (snake_case. cjk-friendly 규격도 같다)
+        assert_eq!(plain(&md("snake_case_name, 한국어_낱말_가운데, ~~줄~~, (참고)__굵게__", 80)), vec!["snake_case_name, 한국어_낱말_가운데, 줄, (참고)굵게"]);
+    }
+
+    #[test]
+    fn a_joiner_already_in_the_text_stays() {
+        // 글에 원래 있던 U+2E2E(⸮)는 빼지 않는다 (에이전트 출력은 편집하지 않는다, PHILOSOPHY 1번). 끼우는 문자는 글에 없는 것으로
+        let l = md("물음⸮ **굵게(설명)**을", 60);
+        assert_eq!(plain(&l), vec!["물음⸮ 굵게(설명)을"]);
+        assert!(style_of(&l, "굵게").unwrap().add_modifier.contains(Modifier::BOLD));
+        // 끼울 문자가 모두 글에 있으면 끼우지 않는다 (CommonMark 그대로)
+        let all: String = JOINERS.iter().collect();
+        assert_eq!(plain(&md(&format!("{all} **굵게(설명)**을"), 60)), vec![format!("{all} **굵게(설명)**을")]);
     }
 
     #[test]
