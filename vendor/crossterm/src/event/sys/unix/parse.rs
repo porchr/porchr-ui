@@ -628,10 +628,11 @@ pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<Int
     let first = next_parsed::<u8>(&mut split)?;
 
     // porchr patch (see PORCHR.md): xterm modifyOtherKeys `CSI 27 ; modifiers ; code ~`
-    // means the same key as `CSI code ; modifiers u`. tmux sends this form for keys
-    // without a legacy encoding (Ctrl+non-ASCII letters, Shift+Enter, ...) when
-    // `extended-keys-format` is `xterm` (its default) and the app asked for
-    // modifyOtherKeys. Upstream crossterm drops the whole sequence.
+    // means the same key as `CSI code ; modifiers u`. When the app asks for
+    // modifyOtherKeys, tmux sends this form for modified keys other than Ctrl+letter,
+    // Alt+key, Tab and Esc (Ctrl+non-ASCII letters, Shift+Enter, Shift+Tab, Ctrl+1, ...)
+    // if `extended-keys-format` is `xterm` (its default). Upstream crossterm drops the
+    // whole sequence.
     if first == 27 {
         let modifiers = split.next().ok_or_else(could_not_parse_event_error)?;
         let code = split.next().ok_or_else(could_not_parse_event_error)?;

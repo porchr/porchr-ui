@@ -194,6 +194,13 @@ async fn main() -> Result<()> {
     // modifyOtherKeys 1 (termkeys.rs). 둘 다 안 되는 터미널이면 Alt+Enter를 쓴다
     let keys = termkeys::KeyMode::pick(matches!(supports_keyboard_enhancement(), Ok(true)));
     let _ = execute!(out, keys.enable());
+    // 패닉하면 ratatui 훅(raw 모드·대체 화면)보다 먼저 끈다. modifyOtherKeys는 tmux 창에 남아서, 끄지 않으면
+    // 같은 창의 셸에 Shift+Enter가 `[27;2;13~`로 찍힌다 (검토 R1)
+    let ratatui_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = execute!(std::io::stdout(), keys.disable());
+        ratatui_hook(info);
+    }));
     let (mut keylog, keylog_err) = keylog::KeyLog::from_env();
     if let Some(e) = keylog_err {
         app.state.notify(e);
