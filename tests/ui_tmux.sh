@@ -594,15 +594,20 @@ text "가나다"; settle
 keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL"
 wait_macs 2 || fail "INSERT를 나가면 영문으로"
 text "cc"; wait_for "입력 · INSERT" || fail "cc로 INSERT (줄 지우고)"
+keys C-o; wait_for "(INSERT)" || fail "INSERT Ctrl+o"
+text "0"; wait_for "입력 · INSERT" || fail "명령 하나 뒤 INSERT로"
+settle; [ "$(macs)" = 2 ] || fail "INSERT Ctrl+o의 명령 하나로는 바꾸지 않는다 (README 예의 once, $(macs))"
 text "target.txt 파일의 내용을 정확히 allowed 한 단어로 바꿔줘."
 MAC0="$(macs)"
 keys Enter
 wait_for "❯ 1. 허용" || fail "답 창이 떠야 한다"
 wait_macs $((MAC0 + 1)) || fail "답 창이 뜨면 영문으로 (on_ui focus = permission)"
-settle; keys 1
+settle; [ "$(macs)" = $((MAC0 + 1)) ] || fail "답 창이 뜰 때 한 번 ($(macs), 전 $MAC0)"
+keys 1
 wait_for "→ 허용 (porchr-ui)" || fail "숫자 1로 허용"
 wait_count "── 턴 끝 ──" 1 || fail "턴이 끝나야 한다"
-keys Escape; settle
+settle; [ "$(macs)" = $((MAC0 + 1)) ] || fail "답한 뒤 입력창(INSERT)으로 돌아올 때는 바꾸지 않는다 ($(macs))"
+keys Escape; wait_macs $((MAC0 + 2)) || fail "Esc로 NORMAL이면 영문으로"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 # 다시 열면: 기록에 답한 권한 요청이 있어도 켤 때 한 번뿐
 MAC1="$(macs)"

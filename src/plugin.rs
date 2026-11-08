@@ -35,10 +35,12 @@
 //! - `porchr.on(kind | "*", fn(event))`: event는 코어가 보낸 모양 그대로다 (`{seq, sessionId, ts, kind, payload}`, camelCase,
 //!   ADR-0014). porchr-ui가 모르는 종류도 넘긴다. 세션을 열 때 지난 이벤트도 처음부터 다시 넘긴다
 //! - `porchr.on_ui(kind, fn(ev))` (로드맵 T-3b): UI 쪽이 바뀌면. kind는 `"mode"`(`{from, to, input, label}`: 모드 이름,
-//!   `input`은 글을 받는 모드인가, `label`은 머리줄 이름 "INSERT") 또는 `"focus"`(`{from, to}`: "input" "transcript" "permission"(답 창)
-//!   "tree" "board"). 키·알림을 처리한 뒤 바뀌었을 때만 한 번(끝 모양), 처음 한 번은 `from = nil`. 세션을 열 때 지난 이벤트를 다시 받는
-//!   동안은 부르지 않는다 (지난 권한 요청마다 답 창이 열렸다 닫히지 않게). 예: INSERT를 나가거나 답 창이 뜨면 입력기를 영문으로
-//!   (porchr-nvim README "한·중·일 입력기")
+//!   `input`은 글을 받는 모드인가, `label`은 머리줄 이름 "INSERT"(INSERT Ctrl+o 동안은 "(INSERT)"), `once`는 INSERT Ctrl+o의 명령 하나뿐인 normal)
+//!   또는 `"focus"`(`{from, to}`: "input" "transcript" "permission"(답 창) "tree" "board"). 화면을 그리기 전에, 바뀌었을 때만 한 번(끝 모양),
+//!   처음 한 번은 `from = nil`. 핸들러가 바꾼 것도 알린다. 세션을 열 때 지난 이벤트를 다시 받는 동안과 `$EDITOR`가 떠 있는 동안은
+//!   부르지 않는다 (지난 권한 요청마다 답 창이 열렸다 닫히지 않게). 떠 있는 창(고르기 창, `/` 찾기 줄, 보드 더하기 창)은 포커스가 아니라
+//!   알리지 않는다. 권한 요청이 와도 입력창에 쓰던 글이 있으면 포커스가 옮지 않아 `focus`도 없다 (Tab·`Space aa`로 갈 때 온다).
+//!   예: INSERT를 나가거나 답 창으로 가면 입력기를 영문으로 (porchr-nvim README "한·중·일 입력기")
 //! - **숫자 접두** (vim count, `3j`·`2}`·`5G`): 입력을 받지 않는 모드에서 앞 키를 기다리지 않을 때 숫자를 센다 (0은 세기 시작한 뒤에만).
 //!   그 숫자를 이 창·모드에 묶었으면 묶은 쪽이 먼저다. Esc는 센 숫자를 버린다. 세는 동작만 쓴다: `block.next/prev`, `tree.down/up`,
 //!   `tree.prev_folder/next_folder`는 그만큼 움직이고, `block.first/last`·`tree.first/last`는 그 번째로 간다. 다른 동작은 한 번만 한다.
@@ -1346,12 +1348,25 @@ impl PluginHost {
         self.drain(st)
     }
 
-    /// `porchr.on_ui` (로드맵 T-3b): 마지막으로 알린 뒤 모드나 포커스가 바뀌었으면 그 함수들을 부른다. 키·알림을 처리한 뒤에 부른다
-    /// (한 번 처리하는 동안 여러 번 바뀌어도 끝 모양 한 번). 처음 부를 때는 지금 모양을 `from = nil`로 알린다.
+    /// `porchr.on_ui` (로드맵 T-3b): 마지막으로 알린 뒤 모드나 포커스가 바뀌었으면 그 함수들을 부른다. 화면을 그리기 직전에 부른다
+    /// (main.rs 루프 한 곳: 그사이 여러 번 바뀌어도 끝 모양 한 번. `$EDITOR`가 떠 있는 동안은 루프가 돌지 않아 부르지 않는다, 검토 R1). 처음 부를 때는 지금 모양을 `from = nil`로 알린다.
     /// 구독한 때의 지난 이벤트를 다시 받는 동안(`replay_seq`까지)은 부르지 않는다: 지난 권한 요청마다 답 창이 열렸다 닫히지 않게
     pub fn fire_ui(&mut self, st: &mut UiState) -> Vec<Effect> {
+        let mut effects = vec![];
+        // 핸들러가 모드·포커스를 바꾸면(porchr.mode.set) 그것도 알린다. 서로 바꾸며 끝없이 돌지 않게 네 번까지
+        for _ in 0..4 {
+            match self.fire_ui_once(st) {
+                Some(e) => effects.extend(e),
+                None => break,
+            }
+        }
+        effects
+    }
+
+    /// 바뀐 것이 없으면 None
+    fn fire_ui_once(&mut self, st: &mut UiState) -> Option<Vec<Effect>> {
         if st.transcript.last_seq < st.replay_seq || self.reg.borrow().ui_handlers.is_empty() {
-            return vec![];
+            return None;
         }
         let now = (self.mode.clone(), st.focus);
         let last = self.ui_last.replace(now.clone());
@@ -1359,14 +1374,16 @@ impl PluginHost {
         if let Some(to) = now.0.as_ref().filter(|_| last.as_ref().map(|l| &l.0) != Some(&now.0)) {
             let input = self.current_mode().is_some_and(|m| m.input);
             let from = last.as_ref().and_then(|l| l.0.clone());
-            events.push(("mode", json!({ "kind": "mode", "from": from, "to": to, "input": input, "label": st.mode_label })));
+            // INSERT Ctrl+o: 명령 하나만 normal이고 INSERT로 돌아온다 (입력기를 바꾸지 않을 때 거른다, 검토 R2)
+            let once = self.normal_once.is_some();
+            events.push(("mode", json!({ "kind": "mode", "from": from, "to": to, "input": input, "label": st.mode_label, "once": once })));
         }
         if last.as_ref().map(|l| l.1) != Some(now.1) {
             let from = last.as_ref().map(|l| l.1.name());
             events.push(("focus", json!({ "kind": "focus", "from": from, "to": now.1.name() })));
         }
         if events.is_empty() {
-            return vec![];
+            return None;
         }
         self.push_state(st);
         for (kind, ev) in events {
@@ -1381,7 +1398,7 @@ impl PluginHost {
                 }
             }
         }
-        self.drain(st)
+        Some(self.drain(st))
     }
 
     /// 플러그인 에이전트 줄 (`porchr.agentline`). None: 함수가 없거나 고장 나서 기본 모양, Some(None): 숨김.
@@ -2457,7 +2474,7 @@ mod tests {
             .load(
                 r#"_G.ui_log = {}
                 porchr.on_ui("mode", function(ev)
-                  table.insert(ui_log, "mode " .. tostring(ev.from) .. ">" .. ev.to .. " " .. tostring(ev.input) .. " " .. tostring(ev.label))
+                  table.insert(ui_log, "mode " .. tostring(ev.from) .. ">" .. ev.to .. " " .. tostring(ev.input) .. " " .. tostring(ev.label) .. (ev.once and " once" or ""))
                 end)
                 porchr.on_ui("focus", function(ev) table.insert(ui_log, "focus " .. tostring(ev.from) .. ">" .. ev.to) end)"#,
             )
@@ -2484,6 +2501,16 @@ mod tests {
         press(&mut h, &mut st, "v");
         h.fire_ui(&mut st);
         assert_eq!(ui_log(&h), vec!["mode normal>visual false VISUAL"]);
+        // INSERT Ctrl+o (명령 하나만 normal): once = true라 README 예는 입력기를 바꾸지 않는다 (검토 R2)
+        press(&mut h, &mut st, "<Esc>i");
+        h.fire_ui(&mut st);
+        ui_log(&h);
+        press(&mut h, &mut st, "<C-o>");
+        h.fire_ui(&mut st);
+        assert_eq!(ui_log(&h), vec!["mode insert>normal false (INSERT) once"]);
+        press(&mut h, &mut st, "0");
+        h.fire_ui(&mut st);
+        assert_eq!(ui_log(&h), vec!["mode normal>insert true INSERT"], "명령 하나 뒤 INSERT로 돌아온다");
         // 세션을 바꿔도(start를 다시 불러도) 같은 모드면 부르지 않는다
         press(&mut h, &mut st, "<Esc>");
         h.fire_ui(&mut st);
@@ -2545,6 +2572,23 @@ mod tests {
         h.fire_ui(&mut st);
         assert_eq!(st.focus, Focus::Permission);
         assert_eq!(ui_log(&h), vec!["focus input>permission"]);
+    }
+
+    #[test]
+    fn on_ui_reports_changes_made_by_its_own_handlers() {
+        // 핸들러가 모드를 바꾸면 같은 fire_ui 안에서 그것도 알린다 (검토 R3)
+        let mut h = nvim();
+        hook_ui(&h);
+        h.lua.load(r#"porchr.on_ui("focus", function(ev) if ev.to == "permission" then porchr.mode.set("insert") end end)"#).exec().unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        h.fire_ui(&mut st);
+        ui_log(&h);
+        for ev in fixture("permission").iter().filter(|e| e.seq <= 10) {
+            st.apply_event(ev);
+        }
+        h.fire_ui(&mut st);
+        assert_eq!(ui_log(&h), vec!["focus input>permission", "mode normal>insert true INSERT"]);
     }
 
     #[test]
