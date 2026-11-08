@@ -524,7 +524,8 @@ impl PluginHost {
     pub fn on_deadline(&mut self, st: &mut UiState) {
         if self.deadline(st).is_some_and(|d| Instant::now() >= d) {
             st.which_key = match &self.char_wait {
-                Some(w) if w.action != Action::MarkSet => st.marks_which_key(&w.keys),
+                // 마크로 가기(`'` `` ` ``)만 마크 목록을 띄운다 (`m`, `f` `t` `r`, INSERT `Ctrl+v` `Ctrl+r`은 아니다)
+                Some(w) if matches!(w.action, Action::MarkJump | Action::MarkJumpLine) => st.marks_which_key(&w.keys),
                 Some(_) => None,
                 None => self.which_key(st.focus),
             };
@@ -2071,6 +2072,16 @@ mod tests {
         assert!(wk.entries[1].label.contains("첫 질문"), "{:?}", wk.entries);
         press(&mut h, &mut st, "z");
         assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("마크 z가 없다")));
+        // which-key: 마크로 가기만 마크 목록, 글자 찾기(f)는 아니다 (T-2a 검토 R5)
+        h.timeoutlen = Duration::ZERO;
+        press(&mut h, &mut st, "f");
+        h.on_deadline(&mut st);
+        assert!(st.which_key.is_none(), "f 뒤에 마크 목록을 띄우지 않는다");
+        press(&mut h, &mut st, "<Esc>'");
+        h.on_deadline(&mut st);
+        assert!(st.which_key.is_some(), "' 뒤에는 마크 목록");
+        press(&mut h, &mut st, "<Esc>");
+        h.timeoutlen = Duration::from_millis(TIMEOUTLEN_MS);
         // 한글 상태: ㅡㅁ = ma, 글이 흘러 들어와도 마크는 같은 글자
         press(&mut h, &mut st, "]]ㅡㅁ");
         assert!(at(&st).starts_with("둘째 질문"));

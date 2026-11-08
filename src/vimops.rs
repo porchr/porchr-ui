@@ -90,10 +90,9 @@ impl UiState {
 
     /// 숫자 붙은 INSERT의 되풀이 한 번 (`o` `O`는 줄을 새로 연다)
     fn repeat_insert_once(&mut self, cmd: Cmd, keys: &[InsKey]) {
-        match cmd {
-            // `2O`도 되풀이는 아래로 (nvim과 같다)
-            Cmd::OpenBelow | Cmd::OpenAbove => self.input.open_line_nosave(true),
-            _ => {}
+        // `o` `O`: 친 것 끝에서 줄을 바꾸고 다시 친다 (`2O`도 아래로, 들여쓰기만 있던 줄은 비운다: nvim과 같다)
+        if matches!(cmd, Cmd::OpenBelow | Cmd::OpenAbove) {
+            self.input.newline();
         }
         self.input.replay(keys);
     }
@@ -212,6 +211,12 @@ impl UiState {
             return None;
         }
         match c {
+            // visual `x` `Del`: 고른 곳 지우기 (Del은 normal의 x로 묶여 있다)
+            Cmd::DeleteChar if visual => {
+                let (reg, _) = self.input.op_visual(Operator::Delete, None);
+                self.record_visual();
+                return self.yanked(reg);
+            }
             Cmd::DeleteChar => return self.operate(Operator::Delete, OpTarget::Motion(Motion::Right), count),
             Cmd::DeleteCharBack => return self.operate(Operator::Delete, OpTarget::Motion(Motion::Left), count),
             // visual D X는 고른 줄을 지우고 C S R은 고른 줄을 바꾼다

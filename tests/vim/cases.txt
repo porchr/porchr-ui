@@ -528,3 +528,76 @@ ia<BS>b<Esc>j.	|x\ny
 2Ax<Esc>	|a
 2Ix<Esc>	|a
 3i<C-j><Esc>	|a
+
+# 합치기 전 검토에서 더한 것 (한글·그림 글자, 패닉 R1·R2, R3~R8)
+<C-a>	2026-11-0|8
+<C-a>	1-|2
+<C-a>	v1.|5
+lv<C-a>	|123
+vipy	a\n|b\n\nc
+v)d	|One. Two.
+vGd	a\n|b\nc
+v%d	|(a\nb) c
+vitd	<a>x|y</a>
+viwc가<Esc>	foo |bar
+Vjc가<Esc>	  |a\n  b
+vjS가<Esc>	  |a\n  b
+cw가<Esc>	|한글, 단어
+dw	|한글, 단어
+de	|한글, 단어
+d2w	|한글, 단어
+yiwP	|한글
+A가<Esc>j.	|a\nb
+3i가<Esc>	|x
+i가<C-w>나<Esc>	ab|
+A<C-w>	안녕?|
+f?r!	|안녕?
+t?x	|안녕?
+~	|가a
+g~iw	|가aB
+daw	가 |나 다
+diw	가 |나 다
+ciw다<Esc>	가 |나 다
+cis다<Esc>	안녕. |하세요. 네
+dis	안녕. |하세요. 네
+das	안녕. |하세요. 네
+d)	|안녕. 하세요.
+)	|안녕. 하세요.
+)	|안녕.\n하세요.
+)	|안녕。하세요。
+J	|가.\n나
+gJ	|가\n  나
+e	|😀😀 a
+w	|😀😀 a
+w	|😀a
+dw	|😀a b
+x	|😀a
+r가	|😀a
+v<Esc>0lxgvr-	가 나 |다
+v<Esc>0lxgv~	가 나 |다
+v<Esc>0lxgvd	가 나 |다
+v<Esc>0lxgvcx<Esc>	가 나 |다
+vh<Esc>0lxgvd	가 나 |다
+v<Esc>0xgvd	a가|나
+vy<Esc>0xgvp	a가|나
+v$d	a|b\ncd
+Vh<Del>	가|a
+r<CR>	  foo| bar
+A<C-w>가나<C-w><Esc>	ab c|d
+a<C-u>가<C-w><Esc>	x|y
+A<BS>a한<C-w><Esc>	|가
+o<BS>한<C-w><Esc>	|가
+A<BS><BS>가<C-u><Esc>	ab|
+ia<C-w>가<C-w><Esc>	가|나
+di{	x |{\n}
+di(	|(\n)
+di(	f|oo(\n)
+di(	|(\n  )
+yi{	x |{\n}
+3o<Esc>	  |a
+2O<Esc>	  |a
+3ox<C-j><Esc>	  |a
+<C-Home>	abc\nde|f
+daw	foo bar| 
+d}	a\n|b
+y}	a\n|b

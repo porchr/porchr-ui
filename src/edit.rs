@@ -1373,7 +1373,8 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize, w
         },
         Motion::FirstLine => to_line(count.map(|c| c.max(1) - 1).unwrap_or(0).min(last)),
         Motion::LastLine => to_line(count.map(|c| c.max(1) - 1).unwrap_or(last).min(last)),
-        Motion::BufferStart => 0,
+        // normal `Ctrl+Home`은 `gg`처럼 열을 지킨다 (INSERT는 input.rs가 글 처음으로)
+        Motion::BufferStart => to_line(0),
         Motion::BufferEnd => t.len(),
         Motion::Find(f) => find_char(t, p, f, n)?,
         Motion::RepeatFind | Motion::RepeatFindBack => return None,
@@ -1552,9 +1553,11 @@ fn word_obj(t: &str, p: usize, inner: bool, big: bool, n: usize) -> Option<(usiz
             e = run(e).1;
         }
         if on_blank {
-            // 공백 위: 공백 + 다음 단어
+            // 공백 위: 공백 + 다음 단어. 뒤에 단어가 없으면 못 고른다 (nvim과 같다)
             if e < le {
                 e = run(e).1;
+            } else if i == 0 {
+                return None;
             }
         } else if e < le && class_at(t, e, big) == 0 {
             // 단어 + 뒤 공백
@@ -1683,13 +1686,15 @@ fn block_obj(t: &str, p: usize, open: char, inner: bool, n: usize) -> Option<(us
         return Some((a, b + close.len_utf8(), false));
     }
     let mut s = a + open.len_utf8();
-    let mut e = b;
+    let e = b;
     if char_at(t, s) == Some('\n') {
         let bs = line_start(t, b);
         if t[bs..b].chars().all(is_space) && bs > s {
-            s += 1;
-            e = bs - 1;
-            return Some((s, e.max(s), true));
+            // 사이에 줄이 있으면 그 줄들 (줄 단위), 없으면 빈 안 (닫는 줄 처음)
+            if bs - 1 > s + 1 {
+                return Some((s + 1, bs - 1, true));
+            }
+            return Some((bs, bs, false));
         }
         s += 1;
     }
@@ -1994,27 +1999,33 @@ fn format_number(old: &str, v: i128, radix: u32) -> String {
 }
 
 /// `Ctrl+a` `Ctrl+x`: 줄 ls의 `from` 자리나 그 뒤의 첫 숫자(`from`이 숫자 안이면 그 숫자)에 delta를 더한다.
-/// visual이면 `limit`(고른 곳의 끝)이 있고, 고른 곳 안에서 숫자가 시작하는 것만 친다 (앞의 `-`가 고른 곳 밖이면 양수로).
+/// visual이면 `limit`(고른 곳의 끝)이 있고, 고른 곳에 든 부분만 숫자로 본다 (nvim과 같다: `123`의 `2`만 고르면 `133`).
+/// `-`는 고른 곳 안에 있을 때만, 십육진·이진은 앞머리(`0x`)가 고른 곳 안일 때만.
 /// 바꾼 글, 숫자의 처음, 숫자의 끝 글자 자리
 pub fn add_number(t: &str, ls: usize, from: usize, limit: Option<usize>, delta: i128) -> Option<(String, usize, usize)> {
     let le = line_end(t, ls);
     let line = &t[ls..le];
     let off = from - ls;
-    let (mut s, e, mut v, radix) = match limit {
+    let (s, e, v, radix) = match limit {
         None => numbers(line).into_iter().find(|n| n.1 > off)?,
         Some(l) => {
             let l = l.min(le) - ls;
-            numbers(line).into_iter().find(|n| {
-                let digits = if n.3 == 0 && line.as_bytes()[n.0] == b'-' { n.0 + 1 } else { n.0 };
-                digits >= off && digits < l
+            numbers(line).into_iter().find_map(|(s, e, v, radix)| {
+                let neg = radix == 0 && line.as_bytes()[s] == b'-';
+                let ds = if neg { s + 1 } else { s };
+                if e <= off || ds >= l {
+                    return None;
+                }
+                if radix != 0 {
+                    return (s >= off).then_some((s, e, v, radix));
+                }
+                let (cs, ce) = (ds.max(off), e.min(l));
+                let digits: i128 = line[cs..ce].parse().ok()?;
+                let neg = neg && s >= off;
+                Some((if neg { s } else { cs }, ce, if neg { -digits } else { digits }, 0))
             })?
         }
     };
-    if limit.is_some() && radix == 0 && s < off {
-        // 고른 곳 밖의 `-`
-        s += 1;
-        v = -v;
-    }
     let new = format_number(&line[s..e], v.saturating_add(delta), radix);
     let mut out = String::with_capacity(t.len() + 4);
     out.push_str(&t[..ls + s]);

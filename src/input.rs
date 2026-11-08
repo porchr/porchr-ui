@@ -124,6 +124,17 @@ impl TextInput {
         }
     }
 
+    /// INSERT를 시작한 자리가 지운 글 안이나 글자 가운데로 가지 않게 (커서 앞으로 당기고 글자 경계로 맞춘다)
+    fn fix_ins_start(&mut self) {
+        if let Some(st) = self.ins_start {
+            let mut st = st.min(self.cursor).min(self.text.len());
+            while !self.text.is_char_boundary(st) {
+                st -= 1;
+            }
+            self.ins_start = Some(st);
+        }
+    }
+
     /// 지난 INSERT에서 친 것과 그사이 커서를 옮겼나 (나온 뒤에 UiState가 꺼낸다)
     pub fn take_insert_log(&mut self) -> Option<(Vec<InsKey>, bool)> {
         self.rec.take().map(|r| (r, std::mem::take(&mut self.moved)))
@@ -192,6 +203,7 @@ impl TextInput {
             if self.text[ls..le].chars().all(edit::is_space) && self.cursor == le {
                 self.text.replace_range(ls..le, "");
                 self.cursor = ls;
+                self.fix_ins_start();
             }
         }
     }
@@ -215,12 +227,14 @@ impl TextInput {
             let target = (w - 1) / sw * sw;
             self.text.replace_range(ls..self.cursor, &edit::indent_str(target));
             self.cursor = ls + target;
+            self.fix_ins_start();
             return;
         }
         if let Some(p) = self.prev_boundary() {
             self.text.replace_range(p..self.cursor, "");
             self.cursor = p;
         }
+        self.fix_ins_start();
     }
 
     pub fn delete(&mut self) {
@@ -364,6 +378,11 @@ impl TextInput {
         if !normal {
             self.log_move();
         }
+        if !normal && m == Motion::BufferStart {
+            self.cursor = 0;
+            self.want_col = None;
+            return;
+        }
         if let Some(q) = edit::motion(&self.text, self.cursor, m, count, want, self.wrap_width) {
             self.cursor = q;
             self.want_col = match m {
@@ -394,6 +413,11 @@ impl TextInput {
                 self.save();
                 self.insert_saved = true;
                 (None, true)
+            }
+            // 빈 안(`di(` on `f()`, 줄 사이가 빈 `{` `}`): 아무것도 하지 않고 커서만 그 안으로 (nvim과 같다)
+            Some((s, e, false)) if s == e => {
+                self.cursor = edit::clamp_normal(&self.text, s);
+                (None, false)
             }
             Some((s, e, linewise)) => self.operate(op, s, e, linewise),
             None => (None, false),
@@ -604,8 +628,7 @@ impl TextInput {
         self.open_line_nosave(below);
     }
 
-    /// 줄을 연다 (실행 취소 기록 없이: 숫자 붙은 `o`의 되풀이)
-    pub fn open_line_nosave(&mut self, below: bool) {
+    fn open_line_nosave(&mut self, below: bool) {
         let ls = edit::line_start(&self.text, self.cursor);
         let ind = if self.autoindent { edit::indent_str(edit::indent_of(&self.text, ls).0) } else { String::new() };
         if below {
@@ -666,6 +689,7 @@ impl TextInput {
         self.text.replace_range(start..end, with);
         self.cursor = start + with.len();
         self.want_col = None;
+        self.fix_ins_start();
     }
 
     /// 한 줄 편집기(찾기 줄)의 Ctrl+U: 커서 앞의 글을 지운다
@@ -730,7 +754,13 @@ impl TextInput {
     /// `gv`: 지난 고르기를 다시 (글이 줄었으면 끝으로 맞춘다). 그 종류
     pub fn reselect(&mut self) -> Option<VisualKind> {
         let (a, c, k) = self.last_visual?;
-        let fit = |p: usize| edit::clamp_normal(&self.text, p.min(self.text.len()));
+        let fit = |p: usize| {
+            let mut p = p.min(self.text.len());
+            while !self.text.is_char_boundary(p) {
+                p -= 1;
+            }
+            edit::clamp_normal(&self.text, p)
+        };
         self.visual = Some((fit(a), k));
         self.cursor = fit(c);
         self.want_col = None;
@@ -779,7 +809,13 @@ impl TextInput {
     pub fn visual_range(&self) -> Option<(usize, usize, bool)> {
         let (a, kind) = self.visual?;
         let (s, e) = (a.min(self.cursor), a.max(self.cursor));
+        // visual `$` 뒤(원하는 열이 줄 끝)면 커서 줄의 줄바꿈까지 고른다 (nvim과 같다)
+        let to_eol = self.want_col == Some(usize::MAX) && self.cursor >= a;
         Some(match kind {
+            VisualKind::Char if to_eol => {
+                let le = edit::line_end(&self.text, e);
+                (s, if le < self.text.len() { le + 1 } else { le }, false)
+            }
             VisualKind::Char => (s, edit::next(&self.text, e).min(self.text.len()), false),
             VisualKind::Line => edit::lines_range(&self.text, edit::line_of(&self.text, s), edit::line_of(&self.text, e)),
         })
@@ -847,8 +883,10 @@ impl TextInput {
         }
         self.save();
         if c == '\n' {
-            self.text.replace_range(p..e, "\n");
-            self.cursor = p + 1;
+            // autoindent면 새 줄도 들여 쓰고, 커서는 들여쓰기 끝의 한 칸 앞 (nvim과 같다)
+            let ind = if self.autoindent { edit::indent_str(edit::indent_of(&self.text, edit::line_start(&self.text, p)).0) } else { String::new() };
+            self.text.replace_range(p..e, &format!("\n{ind}"));
+            self.cursor = p + 1 + ind.len().saturating_sub(1);
         } else {
             let s: String = std::iter::repeat_n(c, n).collect();
             self.text.replace_range(p..e, &s);
@@ -1024,6 +1062,7 @@ impl TextInput {
             if p > 0 {
                 self.text.remove(p - 1);
                 self.cursor = p - 1;
+                self.fix_ins_start();
             }
             return;
         }
@@ -1037,11 +1076,12 @@ impl TextInput {
                 q = edit::prev(&self.text, q);
             }
         }
-        if let Some(st) = self.ins_start.filter(|st| *st > q && *st < p) {
+        if let Some(st) = self.ins_start.filter(|st| *st > q && *st < p && self.text.is_char_boundary(*st)) {
             q = st;
         }
         self.text.replace_range(q..p, "");
         self.cursor = q;
+        self.fix_ins_start();
     }
 
     /// INSERT `Ctrl+u`: 이번에 친 글 → 들여쓰기 뒤 → 줄 처음 차례로 지운다 (nvim과 같다)
@@ -1054,17 +1094,19 @@ impl TextInput {
             if p > 0 {
                 self.text.remove(p - 1);
                 self.cursor = p - 1;
+                self.fix_ins_start();
             }
             return;
         }
         let fnb = edit::first_nonblank(&self.text, ls);
-        let q = match self.ins_start.filter(|st| *st > ls && *st < p) {
+        let q = match self.ins_start.filter(|st| *st > ls && *st < p && self.text.is_char_boundary(*st)) {
             Some(st) => st,
             None if p > fnb => fnb,
             None => ls,
         };
         self.text.replace_range(q..p, "");
         self.cursor = q;
+        self.fix_ins_start();
     }
 
     /// INSERT `Ctrl+t` `Ctrl+d`: 이 줄 들여쓰기를 shiftwidth 배수로 하나 더·덜. 커서는 글을 따라간다
@@ -1083,7 +1125,10 @@ impl TextInput {
         let ind = edit::indent_str(nw);
         let old = ie - ls;
         self.text.replace_range(ls..ie, &ind);
-        self.cursor = if self.cursor >= ie { self.cursor - old + ind.len() } else { ls + ind.len().min(self.cursor - ls) };
+        let shift = |p: usize| if p >= ie { p - old + ind.len() } else { ls + ind.len().min(p.saturating_sub(ls)) };
+        self.cursor = shift(self.cursor);
+        self.ins_start = self.ins_start.map(|st| if st >= ls { shift(st) } else { st });
+        self.fix_ins_start();
     }
 
     /// INSERT `Ctrl+y`: 윗줄 같은 화면 열의 글자를 넣는다
