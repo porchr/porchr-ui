@@ -15,7 +15,8 @@
 //! - `porchr.opt.autoindent` (기본 false): true면 nvim 기본 `autoindent`·`smarttab`처럼 새 줄(o O, INSERT 줄바꿈)이 윗줄 들여쓰기를
 //!   따르고, 들여쓰기만 두고 나가면 지우고, `cc` `S`는 들여쓰기를 남기고, 줄 앞 공백에서 BS는 shiftwidth만큼 지운다 (로드맵 T-2)
 //! - `porchr.opt.shiftwidth` (기본 2, 1~16): `>>` `<<`, INSERT `edit.indent/dedent`, smarttab BS의 칸 수. 들여쓰기는 늘 공백 (expandtab)
-//! - `porchr.mode.define(name, {label, input, focus = "input"|"transcript"|"tree"|"board", cursor = "bar"|"block", visual = "char"|"line"})`,
+//! - `porchr.mode.define(name, {label, input, focus = "input"|"transcript"|"tree"|"board", cursor = "bar"|"block"|"underline", visual = "char"|"line", replace})`,
+//!   `replace = true`면 바꿔 쓰기 모드다 (글을 받는 모드만, nvim Replace: 친 글자가 커서 글자를 덮고 BS는 되살린다. `edit.replace_mode`(R)가 이 모드로 간다),
 //!   `porchr.mode.set(name)`. `visual` 모드(글을 받지 않는다)에 들어가면 입력창에서 고르기를 시작하고(v ↔ V는 시작 자리를 지킨다),
 //!   나가면 끝낸다. 글을 받지 않는 모드에서 받는 모드로 가면 INSERT 하나가 시작된다 (실행 취소 한 번, 나올 때 커서는 한 칸 왼쪽)
 //! - `porchr.keymap.set(mode, keys, target, opts?)`: mode는 모드 이름이나 이름들의 표(`{ "normal", "visual" }`).
@@ -64,6 +65,16 @@
 //!     `yank_to_end`·`change_to_end`·`substitute_line`은 고른 줄 전부(D X Y C S R), `edit.paste_after/before`는 고른 곳을 바꾼다(p P).
 //!     INSERT `edit.delete_word_back/delete_line_back`(Ctrl+w·u: nvim 단어 갈래, 입력을 시작한 곳에서 한 번 멈춘다), `edit.indent/dedent`(Ctrl+t·d),
 //!     `edit.char_above`(Ctrl+y). 숫자 붙은 INSERT(`3ia`, `2o`)는 나올 때 친 것을 되풀이한다. `vip`처럼 고르기 종류가 바뀌면 모드도 바꾼다
+//!   - nvim 기본 동작 둘째 묶음 (로드맵 T-2b): 화면 `scroll.line_down/line_up/page_down/page_up`(Ctrl+e y f b), `scroll.cursor_top/middle/bottom`
+//!     (`_first`는 첫 글자로: zt z<CR> zz z. zb z-), `scroll.below_window/above_window`(z+ z^), `motion.window_top/middle/bottom`(H M L, 연산자 뒤는
+//!     scrolloff를 보지 않는다. screen.rs). 뛰기 `jump.older/newer`(Ctrl+o Ctrl+i), `change.older/newer`(g; g,), `edit.insert_last`(gi),
+//!     `mark.next/prev/next_line/prev_line`(]` [` ]' ['). 입력창 마크(`mark.*`가 입력창에서도 된다, 특별 마크 `[ ] < > ^ . ( ) { }`, 연산자 뒤에서도. inmarks.rs).
+//!     찾기 잇기 `textobj.next_match/prev_match`(gn gN, normal이면 고르기), `search.part_forward/part_backward`(g* g#), `search.declaration`(gd gD),
+//!     연산자 뒤 `search.forward/backward/next/prev`(d/글<CR> dn), `operator` 키맵의 `op.force_char/force_line`(dvj dVw).
+//!     본문 접기 `block.open/close_all/toggle_all/open_every/close_every/reveal/next_fold/prev_fold/fold_start/fold_end`(zo zC zA zR zM zv zj zk [z ]z).
+//!     그 밖 `edit.replace_mode`(R), `edit.normal_once`(INSERT Ctrl+o: 모드 이름은 `(INSERT)`), `edit.undo_line`(U), `edit.paste_after_indent/before_indent`(]p [p),
+//!     `motion.unmatched_paren_prev/brace_prev/paren_next/brace_next`([( [{ ]) ]}), `info.char/bytes/position`(ga g8 g Ctrl+g), `open.cursor`(gx).
+//!     숫자를 세다가 Del은 끝 자리를 지운다. 키 표기 `<Insert>`. 글자는 글자 모음이다 (NFD 한글 `보` = 자모 둘)
 //!   - 입력창 normal·visual에서 묶이지 않은 화살표·Home·End는 이동, Del은 x, BS는 h다. 다른 글 편집 기본 키는 먹지 않는다. visual의 Enter는 보내지 않는다
 //!   - state 표: `visual`("char"|"line"|nil), `operator`(기다리는 연산자 이름|nil). 누르는 중인 키(연산자, 숫자)는 입력창 제목에 보인다 (showcmd)
 //! - **본문(대화 창) 읽기 전용 버퍼** (묶음 D-2, body.rs): 대화 창에 글자 커서가 있다 (글을 받지 않는 모드에서만. 내장 키맵은 블록 단위 그대로).
