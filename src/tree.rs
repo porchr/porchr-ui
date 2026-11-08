@@ -67,11 +67,13 @@ pub struct Tree {
     pub select: Option<Select>,
     /// 맨 위에 보이는 줄 (view가 커서가 보이게 고친다)
     pub top: usize,
+    /// 보이는 줄 수 (view가 그릴 때 적는다. 반 화면 이동이 쓴다). 아직 그린 적이 없으면 0
+    pub height: usize,
 }
 
 impl Default for Tree {
     fn default() -> Self {
-        Self { open: false, width: DEFAULT_WIDTH, cursor: None, cursor_at: 0, collapsed: HashSet::new(), select: None, top: 0 }
+        Self { open: false, width: DEFAULT_WIDTH, cursor: None, cursor_at: 0, collapsed: HashSet::new(), select: None, top: 0, height: 0 }
     }
 }
 
@@ -153,6 +155,21 @@ impl Tree {
     pub fn goto(&mut self, sessions: &Sessions, n: usize) {
         let rows = self.rows(sessions);
         self.move_to(&rows, n.min(rows.len().saturating_sub(1)));
+    }
+
+    /// Ctrl+d·Ctrl+u: 반 화면 아래·위. vim과 같이 보이는 곳과 커서를 같이 반 화면씩 옮긴다 (끝에서는 커서만 끝 줄까지).
+    /// 아직 그린 적이 없으면 반 화면 = 5줄 (보드와 같다)
+    pub fn half_page(&mut self, sessions: &Sessions, down: bool) {
+        let rows = self.rows(sessions);
+        if rows.is_empty() {
+            return;
+        }
+        let half = if self.height == 0 { 5 } else { (self.height / 2).max(1) };
+        let at = self.cursor_index(&rows);
+        let to = if down { (at + half).min(rows.len() - 1) } else { at.saturating_sub(half) };
+        self.move_to(&rows, to);
+        let max_top = rows.len().saturating_sub(self.height.max(1));
+        self.top = if down { (self.top + half).min(max_top) } else { self.top.saturating_sub(half) };
     }
 
     /// `}`: 다음 폴더 줄로 (없으면 끝 줄). `{`: 세션 줄이면 그 폴더 줄로, 폴더 줄이면 앞 폴더 줄로 (없으면 맨 위).
@@ -494,6 +511,31 @@ mod tests {
         t.step(&s, -1);
         t.fold(&s);
         assert_eq!((cursor(&t, &s), keys(&t, &s).len()), ("[/w/a]".into(), 2), "a1에서 za");
+    }
+
+    #[test]
+    fn half_page_moves_view_and_cursor_together() {
+        let s = sessions();
+        let mut t = Tree { height: 4, ..Tree::default() };
+        t.first(&s);
+        // 일곱 줄, 보이는 곳 넷: 반 화면은 둘
+        t.half_page(&s, true);
+        assert_eq!((cursor(&t, &s), t.top), ("a2".into(), 2));
+        t.half_page(&s, true);
+        assert_eq!((cursor(&t, &s), t.top), ("[/w/b]".into(), 3), "보이는 곳은 끝에서 멈춘다 (7 - 4)");
+        t.half_page(&s, true);
+        t.half_page(&s, true);
+        assert_eq!((cursor(&t, &s), t.top), ("b1".into(), 3), "커서는 끝 줄까지");
+        t.half_page(&s, false);
+        assert_eq!((cursor(&t, &s), t.top), ("[/w/b]".into(), 1));
+        t.half_page(&s, false);
+        t.half_page(&s, false);
+        assert_eq!((cursor(&t, &s), t.top), ("[/w/a]".into(), 0), "맨 위에서 멈춘다");
+        // 그린 적이 없으면 다섯 줄씩
+        let mut t = Tree::default();
+        t.first(&s);
+        t.half_page(&s, true);
+        assert_eq!(cursor(&t, &s), "b2");
     }
 
     #[test]

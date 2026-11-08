@@ -8,7 +8,7 @@
 //! (ADR-0015). 플러그인은 normal 계열 모드에 Ctrl+h/j/k/l을 묶는다 (ADR-0017, 사용자 tmux `is_vim`에 porchr-ui).
 //! 입력창의 Ctrl+J(줄바꿈)는 사용자 tmux에서는 오지 않지만 Alt+Enter·Shift+Enter가 있다.
 //! 답 창(권한 요청·질문)의 키는 ask.rs가 플러그인 키맵보다 먼저 받는다. 여기 `Focus::Permission`은 답 창이 쓰지 않은 키다.
-//! 세션 트리(`Focus::Tree`, 묶음 C)의 내장 키는 ↑↓ ←(접기) →(펴기) Home End Enter Del Esc뿐이다 (여러 개 고르기는 플러그인 키맵으로).
+//! 세션 트리(`Focus::Tree`, 묶음 C)의 내장 키는 ↑↓ ←(접기) →(펴기) PgUp PgDn(반 화면) Home End Enter Del Esc뿐이다 (여러 개 고르기는 플러그인 키맵으로).
 //! 맥락 보드(`Focus::Board`, 단계 5-2)도 같다: Ctrl+P 열기/닫기, 보드에서 ↑↓ Home End Enter Del Esc (더하기·고치기는 플러그인 키맵으로).
 //! 세션 찾기 창(단계 6-2)은 Ctrl+F로 연다. 창 안의 키(↑↓·Ctrl+N/P·Enter·Esc·Ctrl+T)는 창이 먼저 받는다 (search_all.rs).
 
@@ -104,6 +104,8 @@ pub enum Action {
     TreeCollapse,
     TreeExpand,
     TreeFold,
+    TreeHalfDown,
+    TreeHalfUp,
     /// 맥락 보드 (단계 5-2, board.rs): 열기/닫기(열면 보드로), 대화 창의 지금 블록(visual이면 고른 글)을 보드에
     BoardToggle,
     BoardAddBlock,
@@ -246,6 +248,8 @@ impl Action {
         Action::TreeCollapse,
         Action::TreeExpand,
         Action::TreeFold,
+        Action::TreeHalfDown,
+        Action::TreeHalfUp,
         Action::BoardToggle,
         Action::BoardAddBlock,
         Action::BoardDown,
@@ -348,6 +352,8 @@ impl Action {
             Action::TreeCollapse => "tree.collapse",
             Action::TreeExpand => "tree.expand",
             Action::TreeFold => "tree.fold",
+            Action::TreeHalfDown => "tree.half_down",
+            Action::TreeHalfUp => "tree.half_up",
             Action::BoardToggle => "board.toggle",
             Action::BoardAddBlock => "board.add_block",
             Action::BoardDown => "board.down",
@@ -461,6 +467,8 @@ impl Action {
             Action::TreeCollapse => "폴더 접기 (세션 줄이면 그 폴더로)",
             Action::TreeExpand => "폴더 펴기 (펼쳤으면 첫 세션으로)",
             Action::TreeFold => "폴더 접기/펴기",
+            Action::TreeHalfDown => "반 화면 아래",
+            Action::TreeHalfUp => "반 화면 위",
             Action::BoardToggle => "맥락 보드",
             Action::BoardAddBlock => "지금 블록을 보드에",
             Action::BoardDown => "아래",
@@ -577,6 +585,8 @@ pub const BUILTIN: &[(&str, &str, Action)] = &[
     ("트리", "End", Action::TreeLast),
     ("트리", "←", Action::TreeCollapse),
     ("트리", "→", Action::TreeExpand),
+    ("트리", "PgDn", Action::TreeHalfDown),
+    ("트리", "PgUp", Action::TreeHalfUp),
     ("트리", "Enter", Action::TreeOpen),
     ("트리", "Del", Action::TreeDelete),
     ("트리", "Esc", Action::FocusInput),
@@ -680,6 +690,8 @@ pub fn default_key(focus: Focus, key: &KeyEvent, global: bool) -> KeyResult {
             K::End => A(Action::TreeLast),
             K::Left => A(Action::TreeCollapse),
             K::Right => A(Action::TreeExpand),
+            K::PageDown => A(Action::TreeHalfDown),
+            K::PageUp => A(Action::TreeHalfUp),
             K::Enter => A(Action::TreeOpen),
             K::Delete => A(Action::TreeDelete),
             K::Esc => A(Action::FocusInput),
@@ -727,10 +739,11 @@ mod tests {
     }
 
     #[test]
-    fn builtin_tree_arrows_fold() {
+    fn builtin_tree_arrows_fold_and_pages() {
         let k = |c| KeyEvent::new(c, KeyModifiers::NONE);
         assert!(matches!(default_key(Focus::Tree, &k(KeyCode::Left), true), KeyResult::Action(Action::TreeCollapse)));
         assert!(matches!(default_key(Focus::Tree, &k(KeyCode::Right), true), KeyResult::Action(Action::TreeExpand)));
+        assert!(matches!(default_key(Focus::Tree, &k(KeyCode::PageDown), true), KeyResult::Action(Action::TreeHalfDown)));
         assert!(matches!(default_key(Focus::Tree, &k(KeyCode::Left), false), KeyResult::None), "플러그인이 내장 키를 끄면 없다");
     }
 }

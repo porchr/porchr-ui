@@ -482,6 +482,7 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
         }
     }
     s.tree.top = top;
+    s.tree.height = h;
     f.render_widget(Paragraph::new(lines).block(panel), area);
 }
 

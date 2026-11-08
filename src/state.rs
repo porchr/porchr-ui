@@ -1297,6 +1297,8 @@ impl UiState {
             | Action::TreeCollapse
             | Action::TreeExpand
             | Action::TreeFold
+            | Action::TreeHalfDown
+            | Action::TreeHalfUp
                 if self.focus != Focus::Tree => {}
             Action::TreeDown => self.tree.step(&self.sessions, n),
             Action::TreeUp => self.tree.step(&self.sessions, -n),
@@ -1325,6 +1327,7 @@ impl UiState {
             Action::TreeCollapse => self.tree.collapse(&self.sessions),
             Action::TreeExpand => self.tree.expand(&self.sessions),
             Action::TreeFold => self.tree.fold(&self.sessions),
+            Action::TreeHalfDown | Action::TreeHalfUp => self.tree.half_page(&self.sessions, a == Action::TreeHalfDown),
             // 맥락 보드 (board_state.rs). 보드 안 동작은 보드에 있을 때만 먹는다
             Action::BoardToggle
             | Action::BoardAddBlock
