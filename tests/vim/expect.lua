@@ -1,0 +1,86 @@
+-- nvim 맞대기 시험의 기대값 만들기 (로드맵 T-2, roadmap-review.md 6-3 T4).
+-- cases.txt의 글·커서·키를 nvim에 넣고 결과(글, 커서, 모드, 이름 없는 레지스터)를 nvim.jsonl에 한 줄씩 쓴다.
+-- 돌리기: tests/vim_expect.sh (nvim --headless --clean -l 이 파일 cases.txt nvim.jsonl)
+-- porchr-ui 쪽은 src/vim_parity.rs 시험이 같은 키를 porchr-nvim 키맵으로 넣고 이 결과와 맞댄다.
+--
+-- 옵션: nvim --clean 기본값에 LazyVim의 들여쓰기(shiftwidth=2, expandtab)와 porchr-nvim의 찾기(ignorecase, smartcase)만 더한다.
+-- 키가 INSERT에서 끝나면 nvim이 Esc로 끝낸다 (feedkeys "x"). porchr-ui 쪽도 끝에 Esc를 누른다.
+
+local cases_path, out_path = arg[1], arg[2]
+
+vim.o.shiftwidth = 2
+vim.o.expandtab = true
+vim.o.ignorecase = true
+vim.o.smartcase = true
+-- 화면 줄 이동(gj gk g0 g$ gm)을 맞대려고 창 폭을 40칸으로 (headless는 columns를 바꿔도 창이 80칸이라 세로로 나눈다).
+-- porchr-ui 쪽도 같은 폭으로 감는다 (src/vim_parity.rs WIDTH)
+vim.cmd("vsplit")
+vim.api.nvim_win_set_width(0, 40)
+
+local function unescape(s)
+  local out, i, cursor = {}, 1, nil
+  while i <= #s do
+    local c = s:sub(i, i)
+    if c == "\\" then
+      local n = s:sub(i + 1, i + 1)
+      if n == "n" then
+        table.insert(out, "\n")
+      elseif n == "t" then
+        table.insert(out, "\t")
+      else
+        table.insert(out, n)
+      end
+      i = i + 2
+    elseif c == "|" and cursor == nil then
+      cursor = #table.concat(out)
+      i = i + 1
+    else
+      table.insert(out, c)
+      i = i + 1
+    end
+  end
+  return table.concat(out), cursor or 0
+end
+
+local results = {}
+local ok, err = pcall(function()
+  for line in io.lines(cases_path) do
+    if line ~= "" and line:sub(1, 1) ~= "#" then
+      local keys, raw = line:match("^([^\t]+)\t(.*)$")
+      assert(keys, "줄 모양이 틀렸다 (키<Tab>글): " .. line)
+      local text, cur = unescape(raw)
+      vim.cmd("enew!")
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.split(text, "\n", { plain = true }))
+      -- 바이트 위치 → (줄, 줄 안 바이트)
+      local before = text:sub(1, cur)
+      local _, nl = before:gsub("\n", "")
+      local col = #before - ((before:match(".*\n()") or 1) - 1)
+      vim.api.nvim_win_set_cursor(0, { nl + 1, col })
+      vim.fn.setreg('"', "")
+      vim.fn.setreg("/", "")
+      vim.cmd("nohlsearch")
+      local k = vim.api.nvim_replace_termcodes(keys, true, false, true)
+      vim.api.nvim_feedkeys(k, "xt", false)
+      local pos = vim.api.nvim_win_get_cursor(0)
+      table.insert(results, vim.json.encode({
+        keys = keys,
+        text = raw,
+        out = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"),
+        line = pos[1],
+        col = pos[2],
+        mode = vim.api.nvim_get_mode().mode,
+        reg = vim.fn.getreg('"'),
+        regtype = vim.fn.getregtype('"'):sub(1, 1),
+      }))
+      -- 다음 줄을 위해 normal로 (visual이 남아 있을 수 있다)
+      vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc><Esc>", true, false, true), "xt", false)
+    end
+  end
+end)
+if not ok then
+  io.stderr:write("expect.lua: " .. tostring(err) .. "\n")
+  os.exit(1)
+end
+local header = vim.json.encode({ nvim = tostring(vim.version()), options = "--clean, shiftwidth=2 expandtab ignorecase smartcase, 창 폭 40" })
+table.insert(results, 1, header)
+vim.fn.writefile(results, out_path)

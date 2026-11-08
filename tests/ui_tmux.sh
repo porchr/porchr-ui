@@ -8,7 +8,7 @@
 #       플러그인 찾기(설치된 기본 플러그인, --no-plugins, [ui] plugins, API 버전이 다른 플러그인, --plugin),
 #       창 이동(is_vim 흉내), 입력창 숨기기, 세션 트리(묶음 C: 트리 키, 지우기 확인 창, 다른 곳에서 지운 세션, 좁은 화면. 로드맵 T-1: 띄운 폴더 아래 ↔ H, h l za, Ctrl+d·Ctrl+u.
 #       로드맵 5b: 트리 y 세션 id 복사, 세션 찾기에 세션 id 앞자리, Space fN·트리 A 폴더 골라 새 세션),
-#       입력창 vim 편집(묶음 D-1: 이동·연산자·showcmd·실행 취소·visual·붙이기),
+#       입력창 vim 편집(묶음 D-1: 이동·연산자·showcmd·실행 취소·visual·붙이기. 로드맵 T-2: nvim 기본 동작이 터미널 키로 닿는지),
 #       본문 읽기 전용 버퍼(묶음 D-2: 글자 커서, { } 블록, yy·V·Y 복사, 감긴 문단은 한 줄, 읽기 전용),
 #       찾기·턴 점프·마크·$EDITOR(묶음 D-3: / 찾기 줄, n W, Esc 칠하기 끄기, [[ ]], m ' '', Ctrl+G로 화면 넘기기·:cq),
 #       테마·아이콘(묶음 E: [ui] theme·icons, 24비트 바탕, nerd 글리프, Space uC 미리 보기·되돌리기·정하기, 도는 아이콘·에이전트 줄 아래 한 줄),
@@ -782,8 +782,29 @@ has "│ baz " || fail "대화 창의 dd는 입력창을 건드리지 않는다"
 screen | grep -A1 "^└" | tail -1 | grep -q "^porchr · " || fail "머리줄은 입력창 바로 아래 (ADR-0019)"
 text "A"; keys M-Enter; keys M-Enter; text "둘째 문단"; keys Escape
 text "gg}"; text "dd"; wait_for "│ baz *│" || fail "} 다음 빈 줄로 가서 dd"
-has "│둘째 문단" || fail "빈 줄 하나만 지운다"
+# porchr-nvim은 autoindent (로드맵 T-2): " baz" 아래 새 줄도 한 칸 들여 쓴다
+has "│ 둘째 문단" || fail "빈 줄 하나만 지운다"
 pass "입력창 vim 편집: 0 w dw u, d·d2 showcmd, Esc 그만두기, ciw, yy p, dd, v e d, \$ p, ㅕ, 대화 창에서는 먹지 않음, 머리줄은 입력창 아래, } dd"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+
+# --- nvim 기본 동작 (로드맵 T-2): 키가 실제 터미널에서도 엔진에 닿는지 본다. 동작 자체는 src/vim_parity.rs가 nvim과 맞댄다 ---
+SIDT="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SIDT" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+text "i  foo bar 7"; keys Escape
+text "0fbcwX"; keys Escape; wait_for "│  foo X 7" || fail "f b, cw"
+text "w."; wait_for "│  foo X X" || fail ". 되풀이"
+text "u"; wait_for "│  foo X 7" || fail "u"
+text "\$"; keys C-a; wait_for "│  foo X 8" || fail "Ctrl+a 숫자 더하기"
+text "oqux"; keys Escape; wait_for "│  qux" || fail "o는 윗줄 들여쓰기를 따른다 (autoindent)"
+text "kJ"; wait_for "│  foo X 8 qux" || fail "J 줄 잇기"
+text "0wgUiw"; wait_for "│  FOO X 8 qux" || fail "gUiw"
+text ">>"; wait_for "│    FOO X 8 qux" || fail ">> 들여쓰기"
+text "A 한글abc"; keys C-w; keys Escape; wait_for "│    FOO X 8 qux 한글 " || fail "INSERT Ctrl+w는 nvim 단어 갈래로 (abc만)"
+text "vip"; wait_for "입력 · V-LINE" || fail "vip는 줄 단위 고르기"
+keys Escape; text "gv"; wait_for "입력 · V-LINE" || fail "gv 지난 고르기"
+keys Escape
+pass "nvim 기본 동작: f cw . u Ctrl+a, o 자동 들여쓰기, J, gUiw, >>, INSERT Ctrl+w, vip, gv"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 
 # --- 본문 읽기 전용 버퍼 (묶음 D-2): 글자 커서, { } 블록, yy·V·Y 복사(입력창에 P로 붙여 확인), 감긴 문단은 한 줄, 읽기 전용 ---

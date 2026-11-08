@@ -1,0 +1,530 @@
+# nvim 맞대기 시험 (로드맵 T-2). 줄: 키<Tab>글. 글의 첫 | 가 커서, \n 줄바꿈, \t 탭, \| \\ 는 그 글자.
+# 고치면 tests/vim_expect.sh로 nvim.jsonl을 다시 만든다. porchr-ui 쪽은 src/vim_parity.rs
+
+# 이동 (묶음 D부터 있던 것)
+w	|foo bar
+3w	|a b c d
+w	foo |bar
+w	|foo\n\nbar
+b	foo ba|r
+b	foo\n\n|bar
+e	|foo bar
+e	fo|o bar
+2e	|한글 단어
+W	|a-b c-d
+B	a-b c-|d
+E	|a-b c-d
+0	  fo|o
+^	  fo|o
+$	|foo\nbar
+2$	|foo\nbar
+l	ab|c
+5h	a|bc
+j	가나|다\nabcdef
+j	abc|def\n가나다
+k	abcdef\n|x
+jj	abcdef\nx\nabc|def
+gg	a\nb\nc|c
+G	a|a\nb\ncc
+2gg	a|a\nb\ncc
+2G	a|a\nb\ncc
+}	|a\nb\n\n\nc
+}}	|a\nb\n\n\nc\n  \nd
+{	a\nb\n\nc|
+{	|a
+<C-n>	|a\nb
+<C-p>	a\n|b
+<BS>	a\n|b
+<BS>	a|b
+<C-Right>	|a b
+<C-Left>	a |b
+<S-Right>	|a b
+<S-Left>	a b|c
+<C-End>	|a\nbc
+<C-Home>	a\nb|c
+<Home>	ab|c
+<End>	|abc
+
+# 단어 갈래 (nvim utf_class)
+w	|porchr를 쓴다
+W	|porchr를 쓴다
+wwwww	|porchr를 쓴다 ひらがなカタカナ漢字
+w	|한글。다음
+w	|foo.bar
+e	|ab한글
+b	ab한|글
+w	|日本語
+w	|①②③ x
+
+# 글자 찾기 f F t T ; ,
+fb	|abcabc
+2fb	|abcabc
+tb	|abcabc
+Fa	abca|bc
+Ta	abca|bc
+Tb	abcab|c
+fb;	|abcabc
+fb;,	|abcabc
+tb;	|abcabc
+Fa;	abcab|ca
+fx	|abc
+f다	|가나다
+dfb	|abcabc
+dtb	|abcabc
+d2fb	|abcabc
+dFa	abca|bc
+dTa	abca|bc
+cfbX<Esc>	|abcabc
+yfb	|aab
+fbd;	|abcabc
+vfbd	|abcabc
+fb	|a\nb
+
+# 이동 ge gE % N% ( ) + - _ g_ | go
+ge	foo b|ar
+ge	foo |bar
+2ge	a b c|d
+gE	a-b c|d
+ge	a\n\n|b
+ge	|ab
+%	|(a [b] c)
+%	(a [b] |c)
+%	(a |[b] c)
+%	x |y (z)
+%	|{\n  a\n}
+%	|abc
+%	a (b|
+d%	|(a)b
+y%	x |[a]
+50%	|a\nb\nc\nd
+100%	|a\nb\nc
+(	a. b. c|d
+)	|a. b. c
+)	|a\n\nb
+((	a. b. c|d
+)	|a? b
+)	|a.) b
+(	a.\n|b
+)	|한국어. 다음
+d)	|a. b. c
+d(	a. b|c
++	|a\n  b
+2+	|a\nb\n  c
+-	a\n  |b
+_	|  a
+2_	|a\n  b
+d+	|a\nb\nc
+g_	|ab  
+2g_	|ab\ncd 
+dg_	|ab  
+3|	|abcdef
+|	ab|c
+10|	|abc
+d3|	abcd|ef
+3|	|가나다
+go	ab|c
+5go	|abc\ndef
+3go	|가나
+
+# 화면 줄 gj gk g0 g^ g$ gm gM (창 폭 40)
+gj	|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+gj	aa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+gk	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaa
+g$	|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+g$	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|bbbbb
+g0	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaa
+g^	  |aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+gm	|abcdef
+gm	|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+gM	|abcdef
+gM	|abcde
+dgj	a|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb
+gjgj	|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb
+gj	|ab\ncd
+gk	ab\n|cd
+dg$	|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+
+# 연산자 d c y (묶음 D부터 있던 것)
+dw	foo |bar baz
+dw	|foo bar
+cwx<Esc>	|foo bar
+cwx<Esc>	fo|o bar
+cwx<Esc>	|  foo
+dw	foo |bar\nbaz
+db	foo bar\n|baz
+d$	fo|o bar
+d$	a\n|\nb
+dj	a|a\nbb\ncc
+ygg	aa\nbb\nc|c
+dh	|abc
+d2w	|a b c
+2dw	|a b c
+2d2w	|a b c d e
+dd	a\n|b
+3dd	|a\nb
+dd	|a\nb\nc
+2dd	a\n|b\nc
+de	|a b
+dge	ab c|d
+cgex<Esc>	ab c|d
+cWx<Esc>	|a-b c
+d}	|a\nb\n\nc
+d{	a\n\nb|c
+cc<Esc>	fo|o\nbar
+yyp	|a\nb
+yiwP	|ab
+x	a|bc
+3x	a|bcde
+X	ab|c
+X	|abc
+D	a|bc
+C<Esc>	a|bc
+Cx<Esc>	a|bc
+p	|a
+yiwp	|ab
+ddp	|a\nb
+yyP	a|b
+yy2p	|a\nb
+xu	a|bc
+xxu<C-r>	a|bcd
+dw	한글 |단어 끝
+diw	porchr|를 쓴다
+
+# 새 연산자 gu gU g~ g? > <
+g~w	|abC def
+gUiw	|abc def
+guu	|ABC DEF
+gugu	|ABC DEF
+gUU	a|bc\nd
+gUgU	|abc
+g~~	|aBc
+g~g~	|aBc
+g??	|abc
+g?g?	|abc
+g?w	|Hello world
+gU$	a|bc
+2gUU	|a\nb\nc
+gUj	|a\nb\nc
+guiw	|ÀÉ x
+gUiw	|straße
+g~iw	|한글ab
+>>	|foo
+3>>	|a\nb\nc
+>j	 |a\nb
+<<	   |foo
+<<	|foo
+>ip	|a\nb\n\nc
+2>>	  |a\nb
+>>	|
+<<	 |a
+<j	    |a\n  b
+>>	\t|a
+
+# 편집 r J gJ ~ s S Y gp gP gI Ctrl-A Ctrl-X
+r-	|abc
+3r-	|abcd
+5r-	|abc
+r<CR>	a|bc
+r가	|abc
+rx	|가나
+r-	|
+J	|a\nb
+J	|> a\n> b
+J	|a\n> b
+J	|# a\n# b
+J	|#a\n#b
+J	|// a\n// b
+J	|- a\n- b
+J	|-a\n-b
+J	|* a\n* b
+J	|1. a\n2. b
+J	|a.\nb
+J	|a \nb
+J	|a\n)b
+J	|a\n   b
+J	|a\n\nb
+J	|a\n
+J	|\nb
+J	|a  \n  b
+J	|a\tb\n\tc
+3J	|a\nb\nc\nd
+4J	|a\nb\nc
+J	|a
+J	|가\n나
+gJ	|a\n   b
+gJ	|a\n> b
+3gJ	|a\nb\nc
+~	|abc
+3~	|abc
+10~	|ab
+~	a|b
+~	|가나
+~	|
+s	a|bc
+sX<Esc>	a|bc
+3sX<Esc>	|abcd
+SX<Esc>	  a|bc
+SX<Esc>	|a\nb
+2SX<Esc>	|a\nb\nc
+Y	a|bc
+2Y	a|b\ncd
+yiwgp	|ab
+yiwgP	|ab
+yyjgp	|a\nb\nc
+yyjgP	|a\nb\nc
+yy2gp	|a\nb
+gIx<Esc>	  a|b
+gI<Esc>	  a|b
+Ix<Esc>	  a|b
+<C-a>	|x 7 y
+<C-a>	x 7| y
+<C-x>	|x 0 y
+<C-a>	|x -1 y
+5<C-a>	|x 7
+<C-a>	|x 0x0f
+<C-a>	|x 0xFF
+<C-a>	|x 007
+<C-a>	|x 0b101
+<C-a>	x 1|23
+<C-a>	|x9
+<C-x>	|a-1
+<C-a>	|x
+<C-a>	9|9
+<C-x>	|1
+<C-a>	|-0
+10<C-x>	|5
+<C-a>	|a\n1
+
+# 텍스트 객체
+diw	foo b|ar baz
+daw	foo b|ar baz
+daw	foo b|ar
+daw	foo|  bar
+diw	a\n|\nb
+diW	a-b c|-d e
+daW	a-b c|-d e
+ciWx<Esc>	|a-b c
+d2aw	|a b c
+d3iw	|a b c
+di"	a "b|c" d
+da"	a "b|c" d
+ci"X<Esc>	a "b|c" d
+di"	|a "bc" d
+di"	a "b" "|c"
+da"	"a"| b
+di"	a "|"
+da'	a 'b|c'd
+di'	|'x'
+di`	a `b|c`
+da`	a `b|c` d
+di"	a \"b|"
+di(	(a (b|) c)
+da(	(a (b|) c)
+dib	(a (b|) c)
+dab	(a (b|) c)
+di)	(a|)
+da)	(a|)
+ci(X<Esc>	f(a, |b)
+ci)X<Esc>	f|(a)
+yi(	f(|)
+di(	f(|)
+ci(x<Esc>	f(|)
+2di(	(a (|b) c)
+2da(	(a (|b) c)
+di(	(\n|a\n)
+di{	{\n  |a\n}
+di(	|a (b)
+di{	{|a}
+diB	{|a}
+daB	x {|a} y
+di}	{|a}
+di[	[|a]
+da]	[|a]
+di<	<|a>
+da>	<|a>
+di(	(a|
+di(	a|b
+di(	((a)|)
+di[	[a (|b] c)
+dip	|a\nb\n\nc
+dap	|a\nb\n\nc
+dip	a\n|\n\nb
+dap	a\n|\n\nb
+dap	a\n\n|b
+yip	|a\nb
+dis	a. b|c. d
+das	a. b|c. d
+dis	|a. b
+das	|a
+cisX<Esc>	a! b|c? d
+dit	<a>b|c</a>
+dat	x <a>b|c</a> y
+dit	<a><b>|x</b></a>
+2dit	<a><b>|x</b></a>
+dit	|<a>x</a>
+
+# visual
+vjd	a|b\ncd
+Vd	a|b\ncd
+vu	|ABC
+vU	|abc
+v~	|abc
+vlu	|ABC
+vjU	a|b\ncd
+VU	a|b
+vlr-	|abc
+vjr-	a|b\ncd
+Vr-	a|b
+vjJ	|a\nb\nc
+VjjJ	|a\nb\nc\nd
+vJ	|a\nb
+vjgJ	|a\n b
+vp	|abc
+yiwwvep	|foo bar
+yiwwveP	|foo bar
+yyjVp	|a\nb
+yiwjVp	|ab\ncd
+yyjvp	|a\nbc
+vD	a|b\ncd
+vY	a|b\ncd
+vC<Esc>	a|b\ncd
+vCx<Esc>	a|b\ncd
+vjX	a|b\ncd\nef
+vR<Esc>	a|b
+vSx<Esc>	a|b
+v>	|a
+vj>	|a\nb
+V<	 |a
+v<C-a>	|1 2
+vjg<C-a>	|1\n1
+Vjj<C-x>	|1\nx\n3
+vj2g<C-a>	|0\n0
+v$<C-a>	|a 1 b 2
+vl<Esc>gv	|abc
+Vj<Esc>gv	|a\nb
+vld0gv	|abcd
+vlO	|abc
+viw	foo b|ar
+vaw	foo b|ar
+viwiw	|a b c
+vawd	|a b c
+v3iwd	|a b c
+vip	a\n|b\n\nc
+vipd	a\n|b\n\nc
+vapd	a\n|b\n\nc
+vi"d	a "b|c" d
+vi(d	(a|b)
+va(d	x (a|b) y
+vg?	|ab
+vlgu	|AB
+vjgU	|a\nb
+
+# INSERT 키
+ifoo.bar<C-w><Esc>	|
+ia 한글abc<C-w><Esc>	|
+ifoo   <C-w><Esc>	|
+a<C-w><Esc>	a\n|
+ix<C-j><C-w><Esc>	a|
+A<C-w><Esc>	foo b|ar
+a<C-w><C-w><Esc>	a b|
+ifoo<C-u>x<Esc>	ab|
+a<C-u>x<Esc>	ab|c
+a<C-u><Esc>	  a|b
+A<C-u><C-u><Esc>	  ab
+a<BS><BS><Esc>	a\n|b
+ix<BS><BS><Esc>	a|b
+i<C-v><Tab><Esc>	|x
+i<C-v>a<Esc>	|x
+i<C-q><Tab><Esc>	|x
+i<C-t><Esc>	|x
+i<C-t><C-t><C-d><Esc>	|x
+i<C-d><Esc>	    |x
+A<C-t><Esc>	 |x
+i<C-d><Esc>	|x
+i<C-y><Esc>	ab\n|c
+A<C-y><C-y><Esc>	abc\n|x
+i<C-y><Esc>	|a
+yiwi<C-r>"<Esc>	|xy
+yyi<C-r>"<Esc>	|a
+ia<S-Left>b<Esc>	foo |x
+ia<C-Left>b<Esc>	foo |x
+i<S-Right>b<Esc>	|foo x
+i<C-Home>x<Esc>	a\n|b
+i<C-End>x<Esc>	|a\nb
+ia<Left>b<Esc>	|x
+ia<Right>b<Esc>	|xy
+ia<Del><Esc>	|xy
+A<Home>a<Esc>	  x|y
+i<End>a<Esc>	|xy
+
+# 자동 들여쓰기 (nvim autoindent)
+o<Esc>	  |foo\nbar
+ox<Esc>	  |foo\nbar
+O<Esc>	  a|b
+Ox<Esc>	  a|b
+ox<Esc>	\t|a
+cc<Esc>	  fo|o\nbar
+ccx<Esc>	  fo|o\nbar
+ccx<Esc>	|  foo
+2ccx<Esc>	  |a\n  b
+ix<C-j>y<Esc>	  a|b
+ix<C-j><Esc>	  a|b
+A<C-j>x<Esc>	  ab|
+A<C-j><C-j>x<Esc>	  ab|
+A<C-j><Esc>	  ab|
+A<C-j><C-t>x<Esc>	  ab|
+o<C-d>x<Esc>	  |a
+ox<C-w><Esc>	  |a
+o<BS>x<Esc>	  |a
+Ax<C-j><Esc>	|
+
+# 되풀이 .
+x.	|abcd
+dw.	|a b c d
+3x.	|abcdefgh
+dw2.	|a b c d e
+ciwX<Esc>w.	|ab cd
+A!<Esc>j.	|ab\ncd
+ifoo<Esc>j.	|x\ny
+ifoo<Left>bar<Esc>j.	|x\ny
+afoo<Esc>j.	|x\ny
+Ix<Esc>j.	  |a\n b
+ox<Esc>.	|a
+Ox<Esc>j.	|a\nb
+o<Esc>.	|a
+yiwP.	|ab
+yyp.	|a\nb
+Jj.	|a\nb\nc\nd
+r-l.	|abc
+2r-ll.	|abcdef
+~.	|abc
+>>.	|a
+<C-a>.	|1
+5<C-a>.	|1
+<C-a>3.	|1
+cct<Esc>j.	|a\nb
+SX<Esc>j.	|a\nb
+CX<Esc>j.	a|b\nab
+Dj.	a|b\nab
+sY<Esc>j.	a|b\nab
+Xj.	ab|\nab
+dd.	|a\nb\nc
+2dd.	|a\nb\nc\nd\ne
+dfb.	|abcabc
+ct)x<Esc>.	|ab)cd)
+gUiww.	|ab cd
+g~~j.	|ab\ncd
+diw.	|a b
+ci"x<Esc>j.	"|a"\n"b"
+xp.	|abc
+ix<C-w>y<Esc>j.	|a\nb
+ia<BS>b<Esc>j.	|x\ny
+2ix<Esc>j.	|a\nb
+3ia<Esc>	|x
+3ia<Esc>.	|x
+3ofoo<Esc>	|x\ny
+2Ox<Esc>	|a
+2ax<Esc>	|a
+2Ax<Esc>	|a
+2Ix<Esc>	|a
+3i<C-j><Esc>	|a
