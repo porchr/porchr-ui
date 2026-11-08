@@ -151,6 +151,33 @@ impl TextInput {
         self.visual = visual.map(|(a, k)| (a.min(self.text.len()), k));
     }
 
+    /// 화면 줄 처음들과 커서가 있는 화면 줄 (화면 스크롤, screen.rs)
+    pub fn screen_rows(&self) -> (Vec<usize>, usize) {
+        let rows = edit::all_screen_rows(&self.text, self.wrap_width);
+        let r = rows.partition_point(|s| *s <= self.cursor).saturating_sub(1);
+        (rows, r)
+    }
+
+    /// 화면 줄 r로 (스크롤이 커서를 밀 때, `H` `M` `L`). `first`면 그 줄 첫 글자, 아니면 세로 이동처럼 열을 지킨다
+    pub fn goto_screen_row(&mut self, r: usize, first: bool, normal: bool) {
+        let (rows, cur) = self.screen_rows();
+        let r = r.min(rows.len() - 1);
+        let ls = edit::line_start(&self.text, rows[r]);
+        if first {
+            self.cursor = edit::first_nonblank(&self.text, ls);
+            self.want_col = None;
+        } else if r != cur {
+            let want = self.col_want();
+            self.cursor = if ls == edit::line_start(&self.text, self.cursor) { rows[r] } else { edit::pos_at_col(&self.text, ls, want) };
+            self.want_col = Some(want);
+        }
+        if normal {
+            self.clamp_normal();
+        } else {
+            self.log_move();
+        }
+    }
+
     /// 화면 줄 폭 (그릴 때마다, 화면 줄 이동이 쓴다)
     pub fn set_wrap_width(&mut self, w: usize) {
         self.wrap_width = w;

@@ -78,6 +78,13 @@ pub enum Motion {
     /// `;` `,`: 마지막 글자 찾기를 같은·반대 방향으로 (UiState가 `Find`로 바꾼다)
     RepeatFind,
     RepeatFindBack,
+    /// `H` `M` `L`: 보이는 곳의 위·가운데·아래 줄 (UiState가 보이는 곳을 보고 `GotoLine`으로 바꾼다).
+    /// nvim 기본값(`nostartofline`)처럼 열을 지킨다
+    WindowTop,
+    WindowMiddle,
+    WindowBottom,
+    /// 그 글 줄(0부터), 줄 단위, 열을 지킨다 (`H` `M` `L`이 바뀐 것)
+    GotoLine(usize),
 }
 
 /// 연산자와 쓸 때 범위를 어떻게 잡나 (`:h exclusive`, `:h linewise`)
@@ -134,11 +141,24 @@ impl Motion {
         Motion::LeftWrap,
         Motion::RepeatFind,
         Motion::RepeatFindBack,
+        Motion::WindowTop,
+        Motion::WindowMiddle,
+        Motion::WindowBottom,
     ];
 
     pub fn kind(self) -> Kind {
         match self {
-            Motion::Up | Motion::Down | Motion::FirstLine | Motion::LastLine | Motion::NextLineFirst | Motion::PrevLineFirst | Motion::LineFirstDown => Kind::Linewise,
+            Motion::Up
+            | Motion::Down
+            | Motion::FirstLine
+            | Motion::LastLine
+            | Motion::NextLineFirst
+            | Motion::PrevLineFirst
+            | Motion::LineFirstDown
+            | Motion::WindowTop
+            | Motion::WindowMiddle
+            | Motion::WindowBottom
+            | Motion::GotoLine(_) => Kind::Linewise,
             Motion::WordEnd | Motion::BigWordEnd | Motion::WordEndPrev | Motion::BigWordEndPrev | Motion::LineEnd | Motion::MatchPair | Motion::LastNonBlank | Motion::ScreenLineEnd | Motion::BufferEnd => Kind::Inclusive,
             Motion::Find(f) if f.forward => Kind::Inclusive,
             _ => Kind::Exclusive,
@@ -147,7 +167,7 @@ impl Motion {
 
     /// 세로 이동인가 (원하는 열을 지킨다)
     pub fn vertical(self) -> bool {
-        matches!(self, Motion::Up | Motion::Down | Motion::FirstLine | Motion::LastLine)
+        matches!(self, Motion::Up | Motion::Down | Motion::FirstLine | Motion::LastLine | Motion::GotoLine(_))
     }
 
     pub fn name(self) -> &'static str {
@@ -193,6 +213,10 @@ impl Motion {
             Motion::Find(_) => "motion.find",
             Motion::RepeatFind => "motion.repeat_find",
             Motion::RepeatFindBack => "motion.repeat_find_back",
+            Motion::WindowTop => "motion.window_top",
+            Motion::WindowMiddle => "motion.window_middle",
+            Motion::WindowBottom => "motion.window_bottom",
+            Motion::GotoLine(_) => "motion.goto_line",
         }
     }
 
@@ -239,6 +263,10 @@ impl Motion {
             Motion::Find(_) => "글자 찾기",
             Motion::RepeatFind => "글자 찾기 되풀이",
             Motion::RepeatFindBack => "글자 찾기 반대로",
+            Motion::WindowTop => "보이는 곳 맨 위 줄",
+            Motion::WindowMiddle => "보이는 곳 가운데 줄",
+            Motion::WindowBottom => "보이는 곳 맨 아래 줄",
+            Motion::GotoLine(_) => "그 줄",
         }
     }
 }
@@ -468,6 +496,21 @@ pub enum Cmd {
     Dedent,
     /// INSERT `Ctrl+y`: 윗줄의 같은 열 글자
     CharAbove,
+    /// 화면 스크롤 (로드맵 T-2b, screen.rs): `Ctrl+e` `Ctrl+y` 한 줄, `Ctrl+f` `Ctrl+b` 한 쪽
+    ScrollLineDown,
+    ScrollLineUp,
+    ScrollPageDown,
+    ScrollPageUp,
+    /// `zt` `z<CR>`, `zz` `z.`, `zb` `z-`: 커서 줄을 위·가운데·아래로 (`_first`는 첫 글자로)
+    ScrollTop,
+    ScrollTopFirst,
+    ScrollMiddle,
+    ScrollMiddleFirst,
+    ScrollBottom,
+    ScrollBottomFirst,
+    /// `z+` `z^`: 보이는 곳 바로 아래 줄을 맨 위로, 바로 위 줄을 맨 아래로
+    ScrollBelowWindow,
+    ScrollAboveWindow,
 }
 
 impl Cmd {
@@ -509,7 +552,40 @@ impl Cmd {
         Cmd::Indent,
         Cmd::Dedent,
         Cmd::CharAbove,
+        Cmd::ScrollLineDown,
+        Cmd::ScrollLineUp,
+        Cmd::ScrollPageDown,
+        Cmd::ScrollPageUp,
+        Cmd::ScrollTop,
+        Cmd::ScrollTopFirst,
+        Cmd::ScrollMiddle,
+        Cmd::ScrollMiddleFirst,
+        Cmd::ScrollBottom,
+        Cmd::ScrollBottomFirst,
+        Cmd::ScrollBelowWindow,
+        Cmd::ScrollAboveWindow,
     ];
+
+    /// 화면 스크롤 명령 (입력창·본문, screen.rs)
+    pub fn is_scroll(self) -> bool {
+        matches!(
+            self,
+            Cmd::HalfPageDown
+                | Cmd::HalfPageUp
+                | Cmd::ScrollLineDown
+                | Cmd::ScrollLineUp
+                | Cmd::ScrollPageDown
+                | Cmd::ScrollPageUp
+                | Cmd::ScrollTop
+                | Cmd::ScrollTopFirst
+                | Cmd::ScrollMiddle
+                | Cmd::ScrollMiddleFirst
+                | Cmd::ScrollBottom
+                | Cmd::ScrollBottomFirst
+                | Cmd::ScrollBelowWindow
+                | Cmd::ScrollAboveWindow
+        )
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -550,6 +626,18 @@ impl Cmd {
             Cmd::Indent => "edit.indent",
             Cmd::Dedent => "edit.dedent",
             Cmd::CharAbove => "edit.char_above",
+            Cmd::ScrollLineDown => "scroll.line_down",
+            Cmd::ScrollLineUp => "scroll.line_up",
+            Cmd::ScrollPageDown => "scroll.page_down",
+            Cmd::ScrollPageUp => "scroll.page_up",
+            Cmd::ScrollTop => "scroll.cursor_top",
+            Cmd::ScrollTopFirst => "scroll.cursor_top_first",
+            Cmd::ScrollMiddle => "scroll.cursor_middle",
+            Cmd::ScrollMiddleFirst => "scroll.cursor_middle_first",
+            Cmd::ScrollBottom => "scroll.cursor_bottom",
+            Cmd::ScrollBottomFirst => "scroll.cursor_bottom_first",
+            Cmd::ScrollBelowWindow => "scroll.below_window",
+            Cmd::ScrollAboveWindow => "scroll.above_window",
         }
     }
 
@@ -592,6 +680,18 @@ impl Cmd {
             Cmd::Indent => "들여쓰기",
             Cmd::Dedent => "내어쓰기",
             Cmd::CharAbove => "윗줄 글자 넣기",
+            Cmd::ScrollLineDown => "한 줄 아래로 스크롤",
+            Cmd::ScrollLineUp => "한 줄 위로 스크롤",
+            Cmd::ScrollPageDown => "한 쪽 아래",
+            Cmd::ScrollPageUp => "한 쪽 위",
+            Cmd::ScrollTop => "커서 줄을 맨 위로",
+            Cmd::ScrollTopFirst => "커서 줄을 맨 위로 (첫 글자)",
+            Cmd::ScrollMiddle => "커서 줄을 가운데로",
+            Cmd::ScrollMiddleFirst => "커서 줄을 가운데로 (첫 글자)",
+            Cmd::ScrollBottom => "커서 줄을 맨 아래로",
+            Cmd::ScrollBottomFirst => "커서 줄을 맨 아래로 (첫 글자)",
+            Cmd::ScrollBelowWindow => "아래 줄을 맨 위로",
+            Cmd::ScrollAboveWindow => "위 줄을 맨 아래로",
         }
     }
 }
@@ -1150,6 +1250,24 @@ fn screen_rows(t: &str, ls: usize, width: usize) -> Vec<usize> {
     rows
 }
 
+/// 글 전체의 화면 줄 처음들 (폭 width, 0이면 글 줄)
+pub fn all_screen_rows(t: &str, width: usize) -> Vec<usize> {
+    let mut rows = vec![];
+    let mut ls = 0;
+    loop {
+        if width == 0 {
+            rows.push(ls);
+        } else {
+            rows.extend(screen_rows(t, ls, width));
+        }
+        let le = line_end(t, ls);
+        if le >= t.len() {
+            return rows;
+        }
+        ls = le + 1;
+    }
+}
+
 /// p가 든 화면 줄 `[s, e)`과 그 글 줄의 화면 줄들, 몇째인가
 fn screen_row(t: &str, p: usize, width: usize) -> (usize, usize, Vec<usize>, usize) {
     let ls = line_start(t, p);
@@ -1377,7 +1495,8 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize, w
         Motion::BufferStart => to_line(0),
         Motion::BufferEnd => t.len(),
         Motion::Find(f) => find_char(t, p, f, n)?,
-        Motion::RepeatFind | Motion::RepeatFindBack => return None,
+        Motion::RepeatFind | Motion::RepeatFindBack | Motion::WindowTop | Motion::WindowMiddle | Motion::WindowBottom => return None,
+        Motion::GotoLine(l) => to_line(l.min(last)),
         Motion::ScreenDown | Motion::ScreenUp if width == 0 => {
             return motion(t, p, if m == Motion::ScreenDown { Motion::Down } else { Motion::Up }, count, want, 0);
         }
@@ -1429,7 +1548,7 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize, w
             | Motion::BufferStart
             | Motion::BufferEnd
     ) || (m == Motion::MatchPair && count.is_some())
-        || matches!(m, Motion::Find(_));
+        || matches!(m, Motion::Find(_) | Motion::GotoLine(_));
     if q == p && !still_ok {
         return None;
     }

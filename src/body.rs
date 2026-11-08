@@ -203,23 +203,34 @@ impl Body {
         }
     }
 
-    /// `Ctrl+d` `Ctrl+u`: 보이는 곳(`top`)과 커서를 반 화면씩 (vim과 같다. scrolloff는 그리기가 맞춘다)
-    pub fn half_page(&mut self, down: bool, height: usize, top: &mut usize) {
+    /// 화면 스크롤 (`Ctrl+e` `Ctrl+f` `Ctrl+d` `zt` …, screen.rs): 보이는 곳(`top`)을 옮기고 커서를 그 안으로.
+    /// `first`면 커서는 그 줄 첫 글자, 아니면 `j` `k`처럼 화면 열을 지킨다
+    pub fn scroll(&mut self, s: crate::screen::Scroll, count: Option<usize>, height: usize, scrolloff: usize, top: &mut usize, first: bool) {
         if self.rows.is_empty() {
             return;
         }
-        let h = height.max(1);
-        let half = (h / 2).max(1);
-        let (r, last) = (self.row_of(self.cursor()), self.rows.len() - 1);
-        let t = if down {
-            *top = (*top + half).min(self.rows.len().saturating_sub(h));
-            (r + half).min(last)
-        } else {
-            *top = top.saturating_sub(half);
-            r.saturating_sub(half)
-        };
-        let want = self.want.unwrap_or_else(|| self.col_of(self.cursor()));
-        self.set_row(t, want);
+        let v = crate::screen::Viewport { top: *top, height, total: self.rows.len(), scrolloff };
+        let r = self.row_of(self.cursor());
+        let (t, row) = crate::screen::scroll(v, r, s, count);
+        *top = t;
+        self.goto_row(row, first);
+    }
+
+    /// 화면 줄 r로. `first`면 그 글 줄의 첫 글자 (`H` `M` `L` `z<CR>`), 아니면 화면 열을 지킨다
+    pub fn goto_row(&mut self, r: usize, first: bool) {
+        if self.rows.is_empty() {
+            return;
+        }
+        let r = r.min(self.rows.len() - 1);
+        if first {
+            let t = self.text();
+            let p = edit::first_nonblank(t, edit::line_start(t, self.rows[r].start));
+            self.buf.set_cursor(edit::clamp_normal(t, p));
+            self.want = None;
+        } else if r != self.row_of(self.cursor()) {
+            let want = self.want.unwrap_or_else(|| self.col_of(self.cursor()));
+            self.set_row(r, want);
+        }
     }
 
     /// 블록 처음으로. 아직 그리지 않은 블록이면 다음에 다시 만들 때

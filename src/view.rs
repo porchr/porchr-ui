@@ -2782,6 +2782,28 @@ mod tests {
         s.handle(Action::Edit(Cmd::HalfPageDown));
         t.draw(|f| draw(f, &mut s)).unwrap();
         assert_eq!(s.body.row_of(s.body.cursor()), last - h + h / 2);
+        // 화면 스크롤 (T-2b, screen.rs): Ctrl+y는 맨 위 한 줄, zt는 커서 줄을 위에서 scrolloff 줄로, L은 아래에서 scrolloff, H는 위에서
+        let at = |s: &UiState| (s.scroll, s.body.row_of(s.body.cursor()));
+        s.handle_n(Action::Motion(Motion::Up), Some(h));
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        let (top, _) = at(&s);
+        s.handle(Action::Edit(Cmd::ScrollLineUp));
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        assert_eq!(at(&s).0, top - 1);
+        s.handle(Action::Edit(Cmd::ScrollTop));
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        let (top, r) = at(&s);
+        assert_eq!(r - top, 4, "zt: 커서 위에 scrolloff 4줄");
+        s.handle(Action::Motion(Motion::WindowBottom));
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        assert_eq!(at(&s), (top, top + h - 1 - 4), "L: 보이는 곳은 그대로, 아래에서 scrolloff 안쪽");
+        s.handle(Action::Motion(Motion::WindowTop));
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        assert_eq!(at(&s), (top, top + 4));
+        assert_eq!(s.marks.context.map(|m| s.body.row_of(s.body.pos_of((m.item, m.off)))), Some(top + h - 1 - 4), "H L은 뛰기 ('' 로 돌아온다)");
+        s.handle(Action::Edit(Cmd::ScrollPageDown));
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        assert_eq!(at(&s).0, (top + h - 2).min(last + 1 - h), "Ctrl+f: 한 쪽 (높이 - 2줄), 끝에서는 빈 줄 없이");
         // 맨 아래에 있으면 새 블록을 따라간다, 아니면 그대로
         s.handle(Action::Motion(Motion::LastLine));
         s.transcript.items.push(Item::User { text: "새 질문".into(), message_id: None });

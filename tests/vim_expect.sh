@@ -9,4 +9,9 @@ if ! err=$(nvim --headless --clean -l expect.lua cases.txt nvim.jsonl 2>&1 >/dev
   printf '%s\n' "$err" | tail -c 2000 >&2
   exit 1
 fi
-echo "nvim.jsonl: $(($(wc -l < nvim.jsonl) - 1))개 ($(nvim --version | head -1))"
+# 화면 갈래: 창 높이 10 (scrolloff 4, 맨 위 줄도 맞댄다)
+if ! err=$(nvim --headless --clean -l expect.lua screen.txt screen.jsonl 10 2>&1 >/dev/null); then
+  printf '%s\n' "$err" | tail -c 2000 >&2
+  exit 1
+fi
+echo "nvim.jsonl: $(($(wc -l < nvim.jsonl) - 1))개, screen.jsonl: $(($(wc -l < screen.jsonl) - 1))개 ($(nvim --version | head -1))"

@@ -5,7 +5,7 @@
 //! - `f F t T`로 찾은 글자를 기억한다 (`;` `,`). 세션을 바꿔도 남는다 (vim처럼 하나)
 //! - 숫자 붙은 INSERT(`3ia`, `2o`): INSERT에서 나올 때 친 것을 숫자만큼 되풀이한다
 
-use crate::edit::{self, Cmd, Find, Motion, Operator};
+use crate::edit::{Cmd, Find, Motion, Operator};
 use crate::input::InsKey;
 use crate::keymap::Focus;
 use crate::state::{Effect, OpTarget, UiState};
@@ -306,29 +306,9 @@ impl UiState {
             Cmd::DeleteLineBack => self.input.delete_line_back(),
             Cmd::Indent | Cmd::Dedent => self.input.indent_line(c == Cmd::Indent),
             Cmd::CharAbove => self.input.char_above(),
-            // 반 화면: 보이는 곳을 옮기고 커서도 같은 줄 수만큼 (vim Ctrl+d·Ctrl+u). 커서가 scrolloff 밖이면 안쪽으로 맞춘다.
-            // 줄은 글 줄로 센다 (긴 줄이 감겨 있으면 화면 줄과 조금 다르다. 그리기가 다시 맞춘다)
-            Cmd::HalfPageDown | Cmd::HalfPageUp => {
-                let (rows, total) = (self.input_rows.max(1), self.input_total);
-                let half = (rows / 2).max(1);
-                let so = crate::view::input_scrolloff(rows);
-                let line = edit::line_of(self.input.text(), self.input.cursor());
-                let target = if c == Cmd::HalfPageDown {
-                    self.input_top = (self.input_top + half).min(total.saturating_sub(rows));
-                    (line + half).max(if self.input_top > 0 { self.input_top + so } else { 0 })
-                } else {
-                    self.input_top = self.input_top.saturating_sub(half);
-                    let t = line.saturating_sub(half);
-                    if self.input_top + rows < total {
-                        t.min(self.input_top + rows - 1 - so)
-                    } else {
-                        t
-                    }
-                };
-                let m = if target > line { Motion::Down } else { Motion::Up };
-                if target != line {
-                    self.input.motion(m, Some(target.abs_diff(line)), self.vi_normal);
-                }
+            // 화면 스크롤 (Ctrl+e Ctrl+f Ctrl+d zt H …, screen.rs): 보이는 곳을 옮기고 커서를 scrolloff 안쪽으로
+            c if c.is_scroll() => {
+                self.scroll_input(c, count);
             }
             _ => {}
         }

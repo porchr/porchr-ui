@@ -6,7 +6,7 @@
 -- 옵션: nvim --clean 기본값에 LazyVim의 들여쓰기(shiftwidth=2, expandtab)와 porchr-nvim의 찾기(ignorecase, smartcase)만 더한다.
 -- 키가 INSERT에서 끝나면 nvim이 Esc로 끝낸다 (feedkeys "x"). porchr-ui 쪽도 끝에 Esc를 누른다.
 
-local cases_path, out_path = arg[1], arg[2]
+local cases_path, out_path, rows = arg[1], arg[2], tonumber(arg[3])
 
 vim.o.shiftwidth = 2
 vim.o.expandtab = true
@@ -16,6 +16,20 @@ vim.o.smartcase = true
 -- porchr-ui 쪽도 같은 폭으로 감는다 (src/vim_parity.rs WIDTH)
 vim.cmd("vsplit")
 vim.api.nvim_win_set_width(0, 40)
+-- 화면 갈래 (screen.txt, 셋째 인자 = 창 높이): 창 높이를 정하고 scrolloff 4 (LazyVim, porchr-ui 입력창·본문과 같다).
+-- 줄 모양은 `키<Tab>맨 위 줄<Tab>글`이고 결과에 맨 위 줄(`top`, 1부터)을 더한다. 글이 `*N`이면 아래 `standard` 30줄, 커서는 N째 줄 처음
+if rows then
+  vim.cmd("split")
+  vim.api.nvim_win_set_height(0, rows)
+  vim.o.scrolloff = 4
+end
+local function standard()
+  local t = {}
+  for n = 1, 30 do
+    table.insert(t, (n % 3 == 0 and "  " or "") .. "line " .. n)
+  end
+  return table.concat(t, "\n")
+end
 
 local function unescape(s)
   local out, i, cursor = {}, 1, nil
@@ -46,9 +60,25 @@ local results = {}
 local ok, err = pcall(function()
   for line in io.lines(cases_path) do
     if line ~= "" and line:sub(1, 1) ~= "#" then
-      local keys, raw = line:match("^([^\t]+)\t(.*)$")
+      local keys, raw, top
+      if rows then
+        keys, top, raw = line:match("^([^\t]+)\t(%d+)\t(.*)$")
+      else
+        keys, raw = line:match("^([^\t]+)\t(.*)$")
+      end
       assert(keys, "줄 모양이 틀렸다 (키<Tab>글): " .. line)
-      local text, cur = unescape(raw)
+      local text, cur
+      if raw:sub(1, 1) == "*" then
+        text = standard()
+        local n = tonumber(raw:sub(2))
+        cur = 0
+        for _ = 2, n do
+          cur = text:find("\n", cur + 1, true)
+        end
+        cur = n == 1 and 0 or cur
+      else
+        text, cur = unescape(raw)
+      end
       vim.cmd("enew!")
       vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.split(text, "\n", { plain = true }))
       -- 바이트 위치 → (줄, 줄 안 바이트)
@@ -56,6 +86,11 @@ local ok, err = pcall(function()
       local _, nl = before:gsub("\n", "")
       local col = #before - ((before:match(".*\n()") or 1) - 1)
       vim.api.nvim_win_set_cursor(0, { nl + 1, col })
+      if top then
+        -- Ctrl+d의 숫자가 남긴 scroll 옵션을 앞 줄에서 넘겨받지 않게 (반 화면)
+        vim.wo.scroll = math.floor(rows / 2)
+        vim.fn.winrestview({ topline = tonumber(top) })
+      end
       vim.fn.setreg('"', "")
       vim.fn.setreg("/", "")
       vim.cmd("nohlsearch")
@@ -71,6 +106,7 @@ local ok, err = pcall(function()
         mode = vim.api.nvim_get_mode().mode,
         reg = vim.fn.getreg('"'),
         regtype = vim.fn.getregtype('"'):sub(1, 1),
+        top = rows and vim.fn.line("w0") or nil,
       }))
       -- 다음 줄을 위해 normal로 (visual이 남아 있을 수 있다)
       vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc><Esc>", true, false, true), "xt", false)
@@ -81,6 +117,6 @@ if not ok then
   io.stderr:write("expect.lua: " .. tostring(err) .. "\n")
   os.exit(1)
 end
-local header = vim.json.encode({ nvim = tostring(vim.version()), options = "--clean, shiftwidth=2 expandtab ignorecase smartcase, 창 폭 40" })
+local header = vim.json.encode({ nvim = tostring(vim.version()), options = "--clean, shiftwidth=2 expandtab ignorecase smartcase, 창 폭 40" .. (rows and (", 창 높이 " .. rows .. " scrolloff 4") or "") })
 table.insert(results, 1, header)
 vim.fn.writefile(results, out_path)

@@ -24,6 +24,7 @@ mod model;
 mod overlay;
 mod plugin;
 mod search;
+mod screen;
 mod search_all;
 mod setup;
 mod sessions;

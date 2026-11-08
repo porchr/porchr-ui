@@ -185,6 +185,8 @@ pub struct UiState {
     /// 입력창 맨 위에 보이는 화면 줄과 보이는 줄 수 (view가 적는다. Ctrl+d·Ctrl+u가 쓴다)
     pub input_top: usize,
     pub input_rows: usize,
+    /// `Ctrl+d` `Ctrl+u`가 옮기는 줄 수 (숫자를 주면 그 뒤에도 남는다, vim `scroll`). None이면 반 화면
+    pub scroll_amount: Option<usize>,
     /// 입력창 글의 화면 줄 수 (view가 적는다)
     pub input_total: usize,
     /// 찾기 (묶음 D-3, search.rs·jump.rs): 옵션 (`porchr.opt.ignorecase` 등)
@@ -284,6 +286,7 @@ impl UiState {
             showcmd: None,
             input_top: 0,
             input_rows: 1,
+            scroll_amount: None,
             input_total: 1,
             search_opts: crate::search::Opts::default(),
             last_search: None,
@@ -359,7 +362,7 @@ impl UiState {
     pub fn operate(&mut self, op: Operator, target: OpTarget, count: Option<usize>) -> Option<Effect> {
         // `;` `,`는 마지막 글자 찾기로 (찾은 적이 없으면 아무것도 하지 않는다)
         let target = match target {
-            OpTarget::Motion(m) => OpTarget::Motion(self.resolve_motion(m)?),
+            OpTarget::Motion(m) => OpTarget::Motion(self.resolve_window(self.resolve_motion(m)?, count, true)),
             t => t,
         };
         // 본문은 읽기 전용: 복사(y)만
@@ -428,6 +431,11 @@ impl UiState {
         match a {
             // gg G는 뛰기 (뛰기 전 자리를 마크 '로)
             Action::Motion(m @ (Motion::FirstLine | Motion::LastLine)) => self.body_jump(|s| s.body.motion(m, count)),
+            // H M L: 보이는 곳의 줄로 (뛰기)
+            Action::Motion(m @ (Motion::WindowTop | Motion::WindowMiddle | Motion::WindowBottom)) => {
+                let m = self.resolve_window(m, count, false);
+                self.body_jump(|s| s.body.motion(m, count))
+            }
             Action::Motion(m) => {
                 if let Some(m) = self.resolve_motion(m) {
                     self.body.motion(m, count);
@@ -439,10 +447,8 @@ impl UiState {
                 effect = self.yanked(reg);
             }
             Action::Edit(Cmd::VisualSwap) => self.body.visual_swap(),
-            Action::Edit(c @ (Cmd::HalfPageDown | Cmd::HalfPageUp)) => {
-                let mut top = self.scroll;
-                self.body.half_page(c == Cmd::HalfPageDown, self.body_height, &mut top);
-                self.scroll = top;
+            Action::Edit(c) if c.is_scroll() => {
+                self.scroll_body(c, count);
             }
             _ => {}
         }
@@ -1203,6 +1209,7 @@ impl UiState {
             a if a.is_edit() && self.focus != Focus::Input => {}
             Action::Motion(m) => {
                 if let Some(m) = self.resolve_motion(m) {
+                    let m = self.resolve_window(m, count, false);
                     self.input.motion(m, count, self.vi_normal);
                 }
             }

@@ -132,13 +132,50 @@ fn mark(text: &str, line: usize, col: usize) -> String {
     format!("{}|{}", &text[..p], &text[p..]).replace('\n', "⏎").replace('\t', "→")
 }
 
+/// 화면 갈래(screen.txt)의 창 높이 (vim_expect.sh와 같다)
+const ROWS: usize = 10;
+
+/// 화면 갈래의 `*N` 글: 30줄, 셋째 줄마다 두 칸 들여쓰기 (expect.lua `standard`와 같다)
+fn standard() -> String {
+    (1..=30).map(|n| format!("{}line {n}", if n % 3 == 0 { "  " } else { "" })).collect::<Vec<_>>().join("\n")
+}
+
+/// 그리기가 하는 입력창 스크롤 (view.rs `draw`: 커서가 보이게 맨 위 줄을 맞춘다)
+fn draw_input(st: &mut UiState, rows: usize) {
+    let (lines, (crow, _)) = st.input.layout(WIDTH);
+    st.input_scroll(crow, rows, lines.len());
+}
+
 fn run(keys: &str, raw: &str) -> Outcome {
+    run_in(keys, raw, None).0
+}
+
+/// `top`이 있으면 화면 갈래: 입력창 높이 ROWS, 맨 위 줄(1부터)에서 시작하고 키마다 그린다. (결과, 끝난 맨 위 줄)
+fn run_in(keys: &str, raw: &str, top: Option<usize>) -> (Outcome, usize) {
     let (mut h, mut st) = host();
-    let (text, cur) = unescape(raw);
+    let (text, cur) = match raw.strip_prefix('*') {
+        Some(n) => {
+            let t = standard();
+            let n: usize = n.parse().expect("*N");
+            let p = if n <= 1 { 0 } else { t.match_indices('\n').nth(n - 2).map(|(i, _)| i + 1).unwrap_or(0) };
+            (t, p)
+        }
+        None => unescape(raw),
+    };
     st.input.insert_str(&text);
     // nvim도 줄 끝 너머의 커서는 끝 글자로 맞춘다 (normal 모드)
     st.input.set_cursor(crate::edit::clamp_normal(&text, cur));
-    press(&mut h, &mut st, keys);
+    if let Some(top) = top {
+        st.input_top = top - 1;
+        draw_input(&mut st, ROWS);
+        for tok in parse_keys(keys).unwrap_or_else(|e| panic!("키 {keys}: {e}")) {
+            let tok = if tok.starts_with('<') && tok.len() > 1 { tok } else { tok.replace('<', "<lt>") };
+            press(&mut h, &mut st, &tok);
+            draw_input(&mut st, ROWS);
+        }
+    } else {
+        press(&mut h, &mut st, keys);
+    }
     if st.mode_label.as_deref() == Some("INSERT") {
         press(&mut h, &mut st, "<Esc>");
     }
@@ -153,7 +190,7 @@ fn run(keys: &str, raw: &str) -> Outcome {
         Some("V-LINE") => "V",
         other => panic!("모르는 모드 {other:?}"),
     };
-    Outcome { text: mark(&t, line, col), mode: mode.into(), reg: st.register.text.clone(), linewise: st.register.linewise }
+    (Outcome { text: mark(&t, line, col), mode: mode.into(), reg: st.register.text.clone(), linewise: st.register.linewise }, st.input_top + 1)
 }
 
 #[test]
@@ -182,6 +219,38 @@ fn matches_nvim() {
             Ok(got) if got == want => {}
             Ok(got) => fails.push(format!("{keys:<14} {raw:<24}  nvim {} {} {:?}{}  porchr {} {} {:?}{}", want.text, want.mode, want.reg, if want.linewise { "V" } else { "" }, got.text, got.mode, got.reg, if got.linewise { "V" } else { "" })),
             Err(_) => fails.push(format!("{keys:<14} {raw:<24}  패닉")),
+        }
+    }
+    assert!(fails.is_empty(), "nvim과 다른 것 {}/{}:\n{}", fails.len(), cases.len(), fails.join("\n"));
+}
+
+/// 화면 갈래 (screen.txt): 창 높이 10, scrolloff 4. 맨 위 줄도 맞댄다. nvim은 끝에서 빈 줄을 보이며 더 내리지만 porchr는
+/// 빈 줄 없이 채운다 (screen.rs): 맨 위 줄은 `줄 수 - 높이 + 1`까지로 맞대어 본다
+#[test]
+fn matches_nvim_screen() {
+    let cases = std::fs::read_to_string(dir().join("screen.txt")).expect("screen.txt");
+    let expect = std::fs::read_to_string(dir().join("screen.jsonl")).expect("screen.jsonl (tests/vim_expect.sh)");
+    let cases: Vec<Vec<&str>> = cases.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).map(|l| l.splitn(3, '\t').collect()).collect();
+    let expect: Vec<serde_json::Value> = expect.lines().skip(1).map(|l| serde_json::from_str(l).expect("jsonl")).collect();
+    assert_eq!(cases.len(), expect.len(), "screen.txt와 screen.jsonl의 수가 다르다: tests/vim_expect.sh로 다시 만든다");
+    let mut fails = vec![];
+    for (c, e) in cases.iter().zip(&expect) {
+        let (keys, top, raw) = (c[0], c[1].parse::<usize>().expect("맨 위 줄"), c[2]);
+        assert_eq!((e["keys"].as_str(), e["text"].as_str()), (Some(keys), Some(raw)), "screen.jsonl이 낡았다: tests/vim_expect.sh");
+        let out = e["out"].as_str().unwrap();
+        let total = out.lines().count().max(1);
+        let want = Outcome {
+            text: mark(out, e["line"].as_u64().unwrap() as usize, e["col"].as_u64().unwrap() as usize),
+            mode: e["mode"].as_str().unwrap().to_string(),
+            reg: e["reg"].as_str().unwrap().to_string(),
+            linewise: e["regtype"].as_str() == Some("V"),
+        };
+        let want_top = (e["top"].as_u64().unwrap() as usize).min(total.saturating_sub(ROWS) + 1);
+        let short = |o: &Outcome| o.text.split('|').next().map(|b| b.matches('⏎').count() + 1).unwrap_or(0);
+        match std::panic::catch_unwind(|| run_in(keys, raw, Some(top))) {
+            Ok((got, t)) if got == want && t == want_top => {}
+            Ok((got, t)) => fails.push(format!("{keys:<16} {top:>2} {raw:<10} nvim 줄 {} 맨 위 {want_top} {} {:?}  porchr 줄 {} 맨 위 {t} {} {:?}", short(&want), want.mode, want.reg, short(&got), got.mode, got.reg)),
+            Err(_) => fails.push(format!("{keys:<16} {top:>2} {raw:<10} 패닉")),
         }
     }
     assert!(fails.is_empty(), "nvim과 다른 것 {}/{}:\n{}", fails.len(), cases.len(), fails.join("\n"));
