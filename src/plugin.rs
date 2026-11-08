@@ -111,6 +111,7 @@
 //!   `tree.half_down`·`tree.half_up`(반 화면: 보이는 곳과 커서를 같이, 보드와 같다).
 //!   `tree.scope`(모든 세션 ↔ 진입 경로 아래. 진입 경로는 porchr-ui를 띄운 폴더(`--cwd`)이고 기본은 그 아래 세션만,
 //!   지금 세션은 늘 보인다. 고른 것은 그 porchr-ui를 닫을 때까지. 답 대기 수·`session.next_waiting`은 범위와 상관없이 모든 세션).
+//!   로드맵 5b: `tree.yank`(커서 세션의 id 전체, 폴더 줄이면 폴더 경로. 본문 `y`와 같이 레지스터에, 클립보드를 쓰면 시스템 클립보드에도).
 //!   트리 안 동작은 트리에 있을 때만 먹는다. state 표: `focus`에 "tree", `tree_open`, `tree_selected`(고르기 중이면 고른 수)
 //! - **맥락 보드** (단계 5-2, board.rs·board_state.rs, ADR-0020, `context-board.md` 9장): 오른쪽 위아래 끝까지 (트리 + 보드 + 대화 60칸이
 //!   안 들어가면 오른쪽에 떠 있는 창, 나가면 닫힌다). 보드 내용은 코어의 `board.md`이고 `board.changed`로 바로 바뀐다.
@@ -2456,6 +2457,33 @@ mod tests {
     }
 
     #[test]
+    fn nvim_tree_y_copies_the_session_id_or_the_folder_path() {
+        let mut h = nvim();
+        let mut st = tree_state();
+        h.start(&mut st);
+        press(&mut h, &mut st, "<leader>e");
+        // 줄: [/w/a] a2 s [/w/b] b2 b1. 커서는 지금 세션 s
+        assert_eq!(press(&mut h, &mut st, "y"), vec![Effect::Copy("s".into())], "세션 줄: id 전체를 클립보드에 (본문 y와 같은 길)");
+        assert_eq!((st.register.text.as_str(), st.register.linewise), ("s", false), "레지스터에도 (글자 단위: 입력창에 p로 붙인다)");
+        assert!(st.history.last().is_some_and(|(m, _)| m.contains("세션 id") && m.contains('s')), "알림 한 줄: {:?}", st.history.last());
+        assert_eq!(st.mode_label.as_deref(), Some("NORMAL"), "연산자 대기가 아니다");
+        press(&mut h, &mut st, "gg");
+        assert_eq!(press(&mut h, &mut st, "y"), vec![Effect::Copy("/w/a".into())], "폴더 줄: 폴더 경로");
+        assert!(st.history.last().is_some_and(|(m, _)| m.contains("폴더 경로")));
+        assert_eq!(press(&mut h, &mut st, "3y"), vec![Effect::Copy("/w/a".into())], "세지 않는 동작은 한 번만");
+        // 트리 밖에서 tree.yank는 아무것도 하지 않는다 (y는 복사 연산자 그대로)
+        st.focus = Focus::Transcript;
+        assert_eq!(st.handle(crate::keymap::Action::TreeYank), None);
+        // 클립보드를 쓰지 않으면 레지스터에만 넣고 그렇다고 알린다
+        st.focus = Focus::Tree;
+        st.clipboard = false;
+        press(&mut h, &mut st, "G");
+        assert!(press(&mut h, &mut st, "y").is_empty());
+        assert_eq!(st.register.text, "b1");
+        assert!(st.history.last().is_some_and(|(m, _)| m.contains("레지스터") && m.contains("unnamedplus")), "{:?}", st.history.last());
+    }
+
+    #[test]
     fn nvim_tree_counts_arrows_folders_and_help() {
         let mut h = nvim();
         let mut st = tree_state();
@@ -2492,7 +2520,7 @@ mod tests {
         let l = st.list.as_ref().expect("? 도움말");
         assert_eq!(l.title, " 트리 키 ");
         let keys: Vec<&str> = l.rows.iter().map(|r| r.cells[0].as_str()).collect();
-        assert_eq!(keys, vec!["Ctrl+d", "Ctrl+u", "Enter", "h", "l", "za", "H", "a", "d", "V", "Esc", "q", "?"], "{:?}", l.rows);
+        assert_eq!(keys, vec!["Ctrl+d", "Ctrl+u", "Enter", "h", "l", "za", "H", "a", "y", "d", "V", "Esc", "q", "?"], "{:?}", l.rows);
         press(&mut h, &mut st, "<Esc>");
         assert!(st.list.is_none());
         // 대화 창에서도 숫자 접두: 화면 줄 이동, 블록 이동

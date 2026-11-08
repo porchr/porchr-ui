@@ -108,6 +108,8 @@ pub enum Action {
     TreeHalfDown,
     TreeHalfUp,
     TreeScope,
+    /// 커서 줄의 세션 id(폴더 줄이면 폴더 경로)를 복사한다 (로드맵 T9)
+    TreeYank,
     /// 맥락 보드 (단계 5-2, board.rs): 열기/닫기(열면 보드로), 대화 창의 지금 블록(visual이면 고른 글)을 보드에
     BoardToggle,
     BoardAddBlock,
@@ -253,6 +255,7 @@ impl Action {
         Action::TreeHalfDown,
         Action::TreeHalfUp,
         Action::TreeScope,
+        Action::TreeYank,
         Action::BoardToggle,
         Action::BoardAddBlock,
         Action::BoardDown,
@@ -358,6 +361,7 @@ impl Action {
             Action::TreeHalfDown => "tree.half_down",
             Action::TreeHalfUp => "tree.half_up",
             Action::TreeScope => "tree.scope",
+            Action::TreeYank => "tree.yank",
             Action::BoardToggle => "board.toggle",
             Action::BoardAddBlock => "board.add_block",
             Action::BoardDown => "board.down",
@@ -474,6 +478,7 @@ impl Action {
             Action::TreeHalfDown => "반 화면 아래",
             Action::TreeHalfUp => "반 화면 위",
             Action::TreeScope => "모든 세션 ↔ 띄운 폴더 아래",
+            Action::TreeYank => "세션 id 복사 (폴더 줄이면 경로)",
             Action::BoardToggle => "맥락 보드",
             Action::BoardAddBlock => "지금 블록을 보드에",
             Action::BoardDown => "아래",

@@ -971,6 +971,25 @@ impl UiState {
         self.confirm = Some(Confirm { title: format!(" 세션 {}개 지우기 ", ids.len()), lines, yes: vec![Effect::DeleteSessions(ids)] });
     }
 
+    /// 트리 `y` (`tree.yank`, 로드맵 T9): 커서 줄의 세션 id 전체(폴더 줄이면 폴더 경로)를 복사한다.
+    /// 본문 `y`와 같은 길이다: 레지스터에 넣고, 클립보드를 쓰면(`porchr.opt.clipboard`) 시스템 클립보드에도. 글자 단위라 입력창에 `p`로 붙는다
+    fn tree_yank(&mut self) -> Option<Effect> {
+        let (what, text) = match self.tree.cursor_key(&self.sessions) {
+            Some(crate::tree::Key::Session(id)) => ("세션 id", id),
+            Some(crate::tree::Key::Folder(path)) => ("폴더 경로", path),
+            None => {
+                self.notify("세션이 없다");
+                return None;
+            }
+        };
+        if self.clipboard {
+            self.notify(format!("{what}를 복사했다: {text}"));
+        } else {
+            self.notify(format!("{what}를 porchr 레지스터에만 넣었다: {text} (시스템 클립보드에도 넣으려면 porchr.opt.clipboard = \"unnamedplus\")"));
+        }
+        self.yanked(Some(Register { text, linewise: false }))
+    }
+
     /// 트리 동작의 결과
     fn tree_out(&mut self, out: TreeOut) -> Option<Effect> {
         match out {
@@ -1305,6 +1324,7 @@ impl UiState {
             | Action::TreeHalfDown
             | Action::TreeHalfUp
             | Action::TreeScope
+            | Action::TreeYank
                 if self.focus != Focus::Tree => {}
             Action::TreeDown => self.tree.step(&self.sessions, n),
             Action::TreeUp => self.tree.step(&self.sessions, -n),
@@ -1334,6 +1354,7 @@ impl UiState {
             Action::TreeExpand => self.tree.expand(&self.sessions),
             Action::TreeFold => self.tree.fold(&self.sessions),
             Action::TreeHalfDown | Action::TreeHalfUp => self.tree.half_page(&self.sessions, a == Action::TreeHalfDown),
+            Action::TreeYank => return self.tree_yank(),
             Action::TreeScope => {
                 if self.tree.root.is_none() {
                     self.notify("진입 경로를 몰라서 늘 모든 세션을 보인다");

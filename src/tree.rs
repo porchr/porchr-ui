@@ -370,6 +370,12 @@ impl Tree {
         }
     }
 
+    /// `y`: 커서 줄의 열쇠 (세션 줄이면 그 세션 id, 폴더 줄이면 그 폴더). 보이는 커서 줄로 본다 (로드맵 T9)
+    pub fn cursor_key(&self, sessions: &Sessions) -> Option<Key> {
+        let rows = self.rows(sessions);
+        rows.get(self.cursor_index(&rows)).map(|r| r.key.clone())
+    }
+
     /// `d`: 고르기 중이면 고른 것 + 범위, 아니면 커서의 세션
     pub fn delete(&self, sessions: &Sessions) -> TreeOut {
         let rows = self.rows(sessions);
