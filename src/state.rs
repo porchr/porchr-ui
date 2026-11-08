@@ -228,6 +228,7 @@ pub struct UiState {
 impl UiState {
     pub fn new(session_id: String, cwd: String, requested_mode: Option<String>) -> Self {
         Self {
+            tree: Tree::new(session_id.clone()),
             session_id,
             cwd,
             requested_mode,
@@ -248,7 +249,6 @@ impl UiState {
             md_cache: Default::default(),
             sessions: Sessions::default(),
             picker: None,
-            tree: Tree::default(),
             tree_return: Focus::Input,
             board: None,
             board_err: None,
@@ -572,6 +572,7 @@ impl UiState {
         st.sessions = std::mem::take(&mut self.sessions);
         st.tree = std::mem::take(&mut self.tree);
         st.tree.cancel();
+        st.tree.current = Some(info.session_id.clone());
         // 보드 창(열림·폭·접은 칸)은 그대로, 보드 내용은 새 세션 것을 코어에서 읽는다 (app.rs)
         st.board_pane = std::mem::take(&mut self.board_pane);
         st.screen_width = self.screen_width;
@@ -739,8 +740,10 @@ impl UiState {
     /// 트리·고르기 창의 도는 세션 (답을 기다리는 세션은 `?n`이라 돌지 않는다)
     pub fn spinning(&self) -> bool {
         let agent = self.agentline.is_none() && self.transcript.pending.is_empty() && self.in_turn();
-        let listed = (self.tree_visible() || self.picker.is_some())
-            && self.sessions.list.iter().any(|i| i.waiting() == 0 && matches!(i.state, porchr_proto::SessionState::Running | porchr_proto::SessionState::AwaitingPermission));
+        let busy = |i: &porchr_proto::SessionInfo| i.waiting() == 0 && matches!(i.state, porchr_proto::SessionState::Running | porchr_proto::SessionState::AwaitingPermission);
+        // 트리는 보이는 세션 줄만 (범위 밖·접힌 폴더의 세션은 그리지 않는다, 검토 R4). 고르기 창은 모든 세션
+        let listed = (self.picker.is_some() && self.sessions.list.iter().any(busy))
+            || (self.tree_visible() && self.tree.rows(&self.sessions).iter().filter_map(|r| r.session).any(busy));
         agent || listed
     }
 
@@ -870,14 +873,16 @@ impl UiState {
     }
 
     fn focus_order(&self) -> Vec<Focus> {
+        // 화면 아래에서 위로 (입력창 → 답 창 → 대화 창), 그다음 곁 창. 답 창에서 Esc로 입력창에 온 뒤 Tab 한 번에 돌아간다
+        // (에이전트 줄의 "Tab 답 창으로", 로드맵 6-3 T7)
         let mut v = vec![];
         if self.input_shown {
             v.push(Focus::Input);
         }
-        v.push(Focus::Transcript);
         if !self.transcript.pending.is_empty() {
             v.push(Focus::Permission);
         }
+        v.push(Focus::Transcript);
         if self.tree.open {
             v.push(Focus::Tree);
         }
@@ -1294,6 +1299,12 @@ impl UiState {
             | Action::TreeCancel
             | Action::TreePrevFolder
             | Action::TreeNextFolder
+            | Action::TreeCollapse
+            | Action::TreeExpand
+            | Action::TreeFold
+            | Action::TreeHalfDown
+            | Action::TreeHalfUp
+            | Action::TreeScope
                 if self.focus != Focus::Tree => {}
             Action::TreeDown => self.tree.step(&self.sessions, n),
             Action::TreeUp => self.tree.step(&self.sessions, -n),
@@ -1319,6 +1330,17 @@ impl UiState {
             }
             Action::TreeSelect => self.tree.select(),
             Action::TreeCancel => self.tree.cancel(),
+            Action::TreeCollapse => self.tree.collapse(&self.sessions),
+            Action::TreeExpand => self.tree.expand(&self.sessions),
+            Action::TreeFold => self.tree.fold(&self.sessions),
+            Action::TreeHalfDown | Action::TreeHalfUp => self.tree.half_page(&self.sessions, a == Action::TreeHalfDown),
+            Action::TreeScope => {
+                if self.tree.root.is_none() {
+                    self.notify("진입 경로를 몰라서 늘 모든 세션을 보인다");
+                } else {
+                    self.tree.toggle_scope(&self.sessions);
+                }
+            }
             // 맥락 보드 (board_state.rs). 보드 안 동작은 보드에 있을 때만 먹는다
             Action::BoardToggle
             | Action::BoardAddBlock
@@ -1451,6 +1473,23 @@ mod tests {
         }
     }
 
+    /// Ghostty 확인 1~5의 고칠 거리 후보 (로드맵 6-3 T7): 답 창에서 Esc로 입력창에 온 뒤 Tab을 두 번 눌러야 돌아갔다
+    #[test]
+    fn builtin_tab_goes_from_input_to_the_ask_window_first() {
+        let mut s = fresh();
+        up_to_first_permission(&mut s);
+        assert_eq!(s.focus, Focus::Permission);
+        press(&mut s, key(KeyCode::Esc));
+        assert_eq!(s.focus, Focus::Input, "Esc는 오기 전 창(입력창)으로");
+        assert_eq!(s.key_name(Action::AskFocus), Some("Tab"), "에이전트 줄 안내는 'Tab 답 창으로'");
+        press(&mut s, key(KeyCode::Tab));
+        assert_eq!(s.focus, Focus::Permission, "Tab 한 번에 답 창");
+        press(&mut s, key(KeyCode::Tab));
+        assert_eq!(s.focus, Focus::Transcript, "화면 아래에서 위로: 입력창 → 답 창 → 대화 창");
+        press(&mut s, KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
+        assert_eq!(s.focus, Focus::Permission, "Shift+Tab은 거꾸로");
+    }
+
     #[test]
     fn permission_takes_focus_only_when_input_is_empty() {
         let mut s = fresh();
@@ -1471,8 +1510,7 @@ mod tests {
         up_to_first_permission(&mut s);
         assert_eq!(s.focus, Focus::Input, "쓰던 글이 있으면 포커스를 뺏지 않는다");
         press(&mut s, key(KeyCode::Tab));
-        press(&mut s, key(KeyCode::Tab));
-        assert_eq!(s.focus, Focus::Permission);
+        assert_eq!(s.focus, Focus::Permission, "Tab 한 번에 답 창 (입력창 다음이 답 창)");
         let e = press(&mut s, key(KeyCode::Char('3')));
         assert!(matches!(&e[..], [Effect::RespondPermission { option_id, .. }] if option_id == "reject"), "{e:?}");
         press(&mut s, key(KeyCode::Esc));

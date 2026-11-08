@@ -106,6 +106,11 @@
 //!   `tree.last`·`tree.open`(세션으로 / 폴더 접기·펴기 / 고르기 중이면 고르기·풀기)·`tree.new`(커서 폴더에 새 세션)·
 //!   `tree.delete`(확인 창 뒤 휴지통으로)·`tree.select`(여러 개 고르기)·`tree.cancel`·`tree.prev_folder`·`tree.next_folder`
 //!   (`{` `}`: 폴더 하나가 문단 하나), `session.delete`(지금 세션 지우기), `keymap.window`(지금 창 전용 키 도움말, 숨긴 것은 빼고).
+//!   로드맵 T-1: `tree.collapse`(`h`: 폴더 줄이면 접기, 세션 줄이면 그 폴더 줄로 올라가 접기)·`tree.expand`(`l`: 접힌 폴더면 펴기,
+//!   펼친 폴더면 첫 세션으로)·`tree.fold`(`za`: 커서 줄의 폴더 접기·펴기). ADR-0018 4번, neo-tree와 같다.
+//!   `tree.half_down`·`tree.half_up`(반 화면: 보이는 곳과 커서를 같이, 보드와 같다).
+//!   `tree.scope`(모든 세션 ↔ 진입 경로 아래. 진입 경로는 porchr-ui를 띄운 폴더(`--cwd`)이고 기본은 그 아래 세션만,
+//!   지금 세션은 늘 보인다. 고른 것은 그 porchr-ui를 닫을 때까지. 답 대기 수·`session.next_waiting`은 범위와 상관없이 모든 세션).
 //!   트리 안 동작은 트리에 있을 때만 먹는다. state 표: `focus`에 "tree", `tree_open`, `tree_selected`(고르기 중이면 고른 수)
 //! - **맥락 보드** (단계 5-2, board.rs·board_state.rs, ADR-0020, `context-board.md` 9장): 오른쪽 위아래 끝까지 (트리 + 보드 + 대화 60칸이
 //!   안 들어가면 오른쪽에 떠 있는 창, 나가면 닫힌다). 보드 내용은 코어의 `board.md`이고 `board.changed`로 바로 바뀐다.
@@ -916,7 +921,9 @@ impl PluginHost {
             .filter(|m| m.mode == mode && m.win == Some(st.focus) && !m.hidden)
             .map(|m| ListRow::new([display_keys(&m.keys, &self.leader), self.describe(&r, m)]))
             .collect();
-        if let (false, Some(k)) = (rows.is_empty(), st.key_name(Action::KeymapList)) {
+        // 맨 끝에 모든 키 보기. 트리는 뺀다: porchr-ui·플러그인과 따로 서는 도구로 보고 바깥 키를 보이지 않는다 (로드맵 6-3 T3,
+        // 저장소 나누기는 P3)
+        if let (false, true, Some(k)) = (rows.is_empty(), st.focus != Focus::Tree, st.key_name(Action::KeymapList)) {
             rows.push(ListRow::new([k.to_string(), "모든 키 보기".to_string()]));
         }
         crate::overlay::ListView::new(format!(" {} 키 ", st.focus.label()), rows, "이 창에만 쓰는 키가 없다")
@@ -2309,6 +2316,7 @@ mod tests {
         // ? 이 창의 키
         press(&mut h, &mut st, "?");
         assert!(st.list.as_ref().is_some_and(|l| l.title.contains("맥락 보드 키") && l.rows.iter().any(|r| r.cells[1].contains("원래 메시지로"))));
+        assert_eq!(st.list.as_ref().and_then(|l| l.rows.last()).map(|r| r.cells[1].as_str()), Some("모든 키 보기"), "보드 도움말에는 남는다");
         press(&mut h, &mut st, "<Esc>");
         // Enter: 원래 메시지로 (대화 창의 그 블록), Ctrl+l로 다시 보드
         press(&mut h, &mut st, "gg");
@@ -2410,6 +2418,44 @@ mod tests {
     }
 
     #[test]
+    fn nvim_tree_fold_half_page_and_scope() {
+        let mut h = nvim();
+        let mut st = tree_state();
+        h.start(&mut st);
+        press(&mut h, &mut st, "<leader>e");
+        let n = |st: &UiState| st.tree.rows(&st.sessions).len();
+        // 줄: [/w/a] a2 s [/w/b] b2 b1. 커서는 지금 세션
+        assert_eq!(tree_cursor(&st), "s");
+        press(&mut h, &mut st, "h");
+        assert_eq!((tree_cursor(&st), n(&st)), ("[/w/a]".into(), 4), "h: 그 폴더 줄로 올라가 접기");
+        press(&mut h, &mut st, "l");
+        assert_eq!((tree_cursor(&st), n(&st)), ("[/w/a]".into(), 6), "l: 접힌 폴더 펴기");
+        press(&mut h, &mut st, "l");
+        assert_eq!(tree_cursor(&st), "a2", "l: 펼친 폴더면 첫 세션으로");
+        press(&mut h, &mut st, "za");
+        assert_eq!((tree_cursor(&st), n(&st)), ("[/w/a]".into(), 4), "za: 세션 줄이면 그 폴더 접기");
+        press(&mut h, &mut st, "za");
+        assert_eq!(n(&st), 6);
+        h.on_key(&KeyEvent::new(KeyCode::Left, KeyModifiers::NONE), &mut st);
+        assert_eq!(n(&st), 4, "← 접기");
+        h.on_key(&KeyEvent::new(KeyCode::Right, KeyModifiers::NONE), &mut st);
+        assert_eq!(n(&st), 6, "→ 펴기");
+        // Ctrl+d·Ctrl+u: 반 화면 (보이는 줄 넷이면 둘)
+        st.tree.height = 4;
+        press(&mut h, &mut st, "gg<C-d>");
+        assert_eq!(tree_cursor(&st), "s");
+        press(&mut h, &mut st, "<C-u>");
+        assert_eq!(tree_cursor(&st), "[/w/a]");
+        // H: 띄운 폴더 아래 ↔ 모든 세션
+        st.tree.root = Some("/w/a".into());
+        assert_eq!(n(&st), 3, "기본은 띄운 폴더 아래");
+        press(&mut h, &mut st, "H");
+        assert_eq!(n(&st), 6, "H 모든 세션");
+        press(&mut h, &mut st, "H");
+        assert_eq!(n(&st), 3);
+    }
+
+    #[test]
     fn nvim_tree_counts_arrows_folders_and_help() {
         let mut h = nvim();
         let mut st = tree_state();
@@ -2441,12 +2487,12 @@ mod tests {
         press(&mut h, &mut st, "0k");
         assert_eq!(tree_cursor(&st), "b2", "0으로 시작하면 숫자 접두가 아니다");
         assert_eq!(press(&mut h, &mut st, "3a"), vec![Effect::NewSession(Some("/w/b".into()))], "세지 않는 동작은 한 번만");
-        // ? 이 창의 키: 숨긴 기본 이동(j k gg G { } ↑↓)은 빼고, 맨 끝에 모든 키
+        // ? 이 창의 키: 숨긴 기본 이동(j k gg G { } ↑↓)은 빼고. 트리 밖의 키(Space sk 모든 키)는 보이지 않는다 (T3)
         press(&mut h, &mut st, "?");
         let l = st.list.as_ref().expect("? 도움말");
         assert_eq!(l.title, " 트리 키 ");
         let keys: Vec<&str> = l.rows.iter().map(|r| r.cells[0].as_str()).collect();
-        assert_eq!(keys, vec!["Enter", "a", "d", "V", "Esc", "q", "?", "Space sk"], "{:?}", l.rows);
+        assert_eq!(keys, vec!["Ctrl+d", "Ctrl+u", "Enter", "h", "l", "za", "H", "a", "d", "V", "Esc", "q", "?"], "{:?}", l.rows);
         press(&mut h, &mut st, "<Esc>");
         assert!(st.list.is_none());
         // 대화 창에서도 숫자 접두: 화면 줄 이동, 블록 이동

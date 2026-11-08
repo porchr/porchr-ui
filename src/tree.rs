@@ -67,19 +67,73 @@ pub struct Tree {
     pub select: Option<Select>,
     /// 맨 위에 보이는 줄 (view가 커서가 보이게 고친다)
     pub top: usize,
+    /// 보이는 줄 수 (view가 그릴 때 적는다. 반 화면 이동이 쓴다). 아직 그린 적이 없으면 0
+    pub height: usize,
+    /// 진입 경로: porchr-ui를 띄운 폴더 (`--cwd`, 기본은 지금 폴더). 없으면 늘 모든 세션
+    pub root: Option<String>,
+    /// 모든 세션을 보나 (`tree.scope`, 기본은 진입 경로 아래만). 그 porchr-ui를 닫을 때까지 기억한다
+    pub all: bool,
+    /// 지금 보는 세션 (범위 밖이어도 늘 보인다)
+    pub current: Option<String>,
 }
 
 impl Default for Tree {
     fn default() -> Self {
-        Self { open: false, width: DEFAULT_WIDTH, cursor: None, cursor_at: 0, collapsed: HashSet::new(), select: None, top: 0 }
+        Self {
+            open: false,
+            width: DEFAULT_WIDTH,
+            cursor: None,
+            cursor_at: 0,
+            collapsed: HashSet::new(),
+            select: None,
+            top: 0,
+            height: 0,
+            root: None,
+            all: false,
+            current: None,
+        }
     }
 }
 
 impl Tree {
-    /// 줄들: 폴더(경로 이름순) → 그 안의 세션(최근에 만든 것이 위). 접은 폴더는 폴더 줄만
+    /// 지금 보는 세션과 함께 (기본값 + `current`)
+    pub fn new(current: String) -> Self {
+        Self { current: Some(current), ..Self::default() }
+    }
+
+    /// 이 세션이 트리에 보이나 (로드맵 T2): 모든 세션 보기면 다, 아니면 진입 경로와 그 아래 폴더의 세션. 지금 세션은 늘 보인다
+    pub fn in_scope(&self, i: &SessionInfo) -> bool {
+        self.all
+            || self.current.as_deref() == Some(i.session_id.as_str())
+            || self.root.as_deref().is_none_or(|root| std::path::Path::new(&i.cwd).starts_with(root))
+    }
+
+    /// 진입 경로 아래만 보는 중인가 (진입 경로가 없으면 늘 모든 세션이다)
+    pub fn under_root(&self) -> bool {
+        !self.all && self.root.is_some()
+    }
+
+    /// (보이는 세션 수, 모든 세션 수)
+    pub fn counts(&self, sessions: &Sessions) -> (usize, usize) {
+        (sessions.list.iter().filter(|i| self.in_scope(i)).count(), sessions.list.len())
+    }
+
+    /// `H`: 모든 세션 ↔ 진입 경로 아래. 커서 줄이 숨으면 지금 세션으로
+    pub fn toggle_scope(&mut self, sessions: &Sessions) {
+        self.all = !self.all;
+        let rows = self.rows(sessions);
+        if self.cursor.as_ref().is_some_and(|k| !rows.iter().any(|r| &r.key == k)) {
+            match self.current.clone() {
+                Some(id) => self.reveal(sessions, &id),
+                None => self.first(sessions),
+            }
+        }
+    }
+
+    /// 줄들: 폴더(경로 이름순) → 그 안의 세션(최근에 만든 것이 위). 접은 폴더는 폴더 줄만. 범위 밖 세션은 뺀다 (`in_scope`)
     pub fn rows<'a>(&self, sessions: &'a Sessions) -> Vec<Row<'a>> {
         let mut folders: BTreeMap<&str, Vec<&SessionInfo>> = BTreeMap::new();
-        for i in &sessions.list {
+        for i in sessions.list.iter().filter(|i| self.in_scope(i)) {
             folders.entry(i.cwd.as_str()).or_default().push(i);
         }
         let mut rows = vec![];
@@ -153,6 +207,21 @@ impl Tree {
     pub fn goto(&mut self, sessions: &Sessions, n: usize) {
         let rows = self.rows(sessions);
         self.move_to(&rows, n.min(rows.len().saturating_sub(1)));
+    }
+
+    /// Ctrl+d·Ctrl+u: 반 화면 아래·위. vim과 같이 보이는 곳과 커서를 같이 반 화면씩 옮긴다 (끝에서는 커서만 끝 줄까지).
+    /// 아직 그린 적이 없으면 반 화면 = 5줄 (보드와 같다)
+    pub fn half_page(&mut self, sessions: &Sessions, down: bool) {
+        let rows = self.rows(sessions);
+        if rows.is_empty() {
+            return;
+        }
+        let half = if self.height == 0 { 5 } else { (self.height / 2).max(1) };
+        let at = self.cursor_index(&rows);
+        let to = if down { (at + half).min(rows.len() - 1) } else { at.saturating_sub(half) };
+        self.move_to(&rows, to);
+        let max_top = rows.len().saturating_sub(self.height.max(1));
+        self.top = if down { (self.top + half).min(max_top) } else { self.top.saturating_sub(half) };
     }
 
     /// `}`: 다음 폴더 줄로 (없으면 끝 줄). `{`: 세션 줄이면 그 폴더 줄로, 폴더 줄이면 앞 폴더 줄로 (없으면 맨 위).
@@ -237,15 +306,58 @@ impl Tree {
         }
     }
 
+    /// `h`: 폴더 줄이면 접는다. 세션 줄이면 그 폴더 줄로 올라가 접는다. 접힌 폴더 줄은 그대로다 (올라갈 블록이 없다).
+    /// neo-tree·nvim-tree와 같다 (ADR-0018 4번)
+    pub fn collapse(&mut self, sessions: &Sessions) {
+        let rows = self.rows(sessions);
+        let Some(row) = rows.get(self.cursor_index(&rows)) else { return };
+        let cwd = row.cwd.to_string();
+        self.collapsed.insert(cwd.clone());
+        self.put(sessions, Key::Folder(cwd));
+    }
+
+    /// `l`: 접힌 폴더 줄이면 편다. 펼친 폴더 줄이면 첫 세션으로. 세션 줄이면 아무것도 하지 않는다 (열기는 Enter)
+    pub fn expand(&mut self, sessions: &Sessions) {
+        let rows = self.rows(sessions);
+        let at = self.cursor_index(&rows);
+        let Some(row) = rows.get(at) else { return };
+        if row.session.is_some() {
+            return;
+        }
+        if row.collapsed {
+            let cwd = row.cwd.to_string();
+            self.collapsed.remove(&cwd);
+        } else if rows.get(at + 1).is_some_and(|r| r.session.is_some()) {
+            self.move_to(&rows, at + 1);
+        }
+    }
+
+    /// `za`: 커서 줄의 폴더를 접거나 편다. 세션 줄에서 접으면 커서는 폴더 줄로
+    pub fn fold(&mut self, sessions: &Sessions) {
+        let rows = self.rows(sessions);
+        let Some(row) = rows.get(self.cursor_index(&rows)) else { return };
+        let cwd = row.cwd.to_string();
+        self.toggle_folder(sessions, &cwd);
+    }
+
+    /// 커서를 그 줄에 둔다 (없으면 그대로)
+    fn put(&mut self, sessions: &Sessions, key: Key) {
+        let rows = self.rows(sessions);
+        if let Some(at) = rows.iter().position(|r| r.key == key) {
+            self.move_to(&rows, at);
+        }
+    }
+
     fn toggle_folder(&mut self, sessions: &Sessions, cwd: &str) {
-        if !self.collapsed.remove(cwd) {
-            self.collapsed.insert(cwd.to_string());
-            // 접힌 폴더 안에 있던 커서는 폴더 줄로
-            if let Some(Key::Session(id)) = &self.cursor {
-                if sessions.get(id).is_some_and(|i| i.cwd == cwd) {
-                    self.cursor = Some(Key::Folder(cwd.to_string()));
-                }
-            }
+        if self.collapsed.remove(cwd) {
+            return;
+        }
+        // 접힌 폴더 안에 있던 커서는 폴더 줄로. 커서가 따라가던 세션이 없어졌으면(지움, 범위 밖) 보이는 커서 줄로 본다 (검토 R2)
+        let rows = self.rows(sessions);
+        let inside = rows.get(self.cursor_index(&rows)).is_some_and(|r| r.cwd == cwd);
+        self.collapsed.insert(cwd.to_string());
+        if inside {
+            self.put(sessions, Key::Folder(cwd.to_string()));
         }
     }
 
@@ -416,6 +528,109 @@ mod tests {
         assert_eq!(cursor(&t, &s), "a2");
         t.goto(&s, 99);
         assert_eq!(cursor(&t, &s), "b1", "넘치면 끝 줄");
+    }
+
+    #[test]
+    fn h_l_za_fold_folders_like_neo_tree() {
+        let s = sessions();
+        let mut t = Tree::default();
+        t.reveal(&s, "a2");
+        // h: 세션 줄이면 그 폴더 줄로 올라가 접는다
+        t.collapse(&s);
+        assert_eq!(cursor(&t, &s), "[/w/a]");
+        assert_eq!(keys(&t, &s), vec!["[/w/a]", "[/w/b]", "b2", "b1"]);
+        // 접힌 폴더 줄의 h: 올라갈 블록이 없어서 그대로
+        t.collapse(&s);
+        assert_eq!((cursor(&t, &s), keys(&t, &s).len()), ("[/w/a]".into(), 4));
+        // l: 접힌 폴더 줄이면 편다 (커서는 그대로), 펼친 폴더 줄이면 첫 세션으로, 세션 줄이면 아무것도 안 한다
+        t.expand(&s);
+        assert_eq!((cursor(&t, &s), keys(&t, &s).len()), ("[/w/a]".into(), 7));
+        t.expand(&s);
+        assert_eq!(cursor(&t, &s), "a3");
+        t.expand(&s);
+        assert_eq!((cursor(&t, &s), keys(&t, &s).len()), ("a3".into(), 7));
+        // 펼친 폴더 줄의 h: 접는다
+        t.folder_step(&s, true);
+        t.collapse(&s);
+        assert_eq!(keys(&t, &s), vec!["[/w/a]", "a3", "a2", "a1", "[/w/b]"]);
+        assert_eq!(cursor(&t, &s), "[/w/b]");
+        // za: 폴더 줄이면 접기/펴기, 세션 줄이면 그 폴더를 접고 폴더 줄로 (vim에서 접힌 곳 안의 줄과 같다)
+        t.fold(&s);
+        assert_eq!((cursor(&t, &s), keys(&t, &s).len()), ("[/w/b]".into(), 7));
+        t.step(&s, 2);
+        assert_eq!(cursor(&t, &s), "b1");
+        t.fold(&s);
+        assert_eq!((cursor(&t, &s), keys(&t, &s).len()), ("[/w/b]".into(), 5));
+        t.step(&s, -1);
+        t.fold(&s);
+        assert_eq!((cursor(&t, &s), keys(&t, &s).len()), ("[/w/a]".into(), 2), "a1에서 za");
+    }
+
+    /// 검토 R2: 커서가 따라가던 세션이 없어진 뒤(지움, 범위 밖으로) 보이는 커서 줄에서 za
+    #[test]
+    fn za_folds_from_the_shown_cursor_row_when_the_cursor_key_is_gone() {
+        let mut s = sessions();
+        let mut t = Tree::default();
+        t.reveal(&s, "a2");
+        t.removed(&s, "a2");
+        s.list.retain(|i| i.session_id != "a2");
+        assert_eq!(cursor(&t, &s), "a1");
+        t.fold(&s);
+        assert_eq!((cursor(&t, &s), keys(&t, &s)), ("[/w/a]".into(), vec!["[/w/a]".into(), "[/w/b]".into(), "b2".into(), "b1".into()]));
+    }
+
+    #[test]
+    fn half_page_moves_view_and_cursor_together() {
+        let s = sessions();
+        let mut t = Tree { height: 4, ..Tree::default() };
+        t.first(&s);
+        // 일곱 줄, 보이는 곳 넷: 반 화면은 둘
+        t.half_page(&s, true);
+        assert_eq!((cursor(&t, &s), t.top), ("a2".into(), 2));
+        t.half_page(&s, true);
+        assert_eq!((cursor(&t, &s), t.top), ("[/w/b]".into(), 3), "보이는 곳은 끝에서 멈춘다 (7 - 4)");
+        t.half_page(&s, true);
+        t.half_page(&s, true);
+        assert_eq!((cursor(&t, &s), t.top), ("b1".into(), 3), "커서는 끝 줄까지");
+        t.half_page(&s, false);
+        assert_eq!((cursor(&t, &s), t.top), ("[/w/b]".into(), 1));
+        t.half_page(&s, false);
+        t.half_page(&s, false);
+        assert_eq!((cursor(&t, &s), t.top), ("[/w/a]".into(), 0), "맨 위에서 멈춘다");
+        // 그린 적이 없으면 다섯 줄씩
+        let mut t = Tree::default();
+        t.first(&s);
+        t.half_page(&s, true);
+        assert_eq!(cursor(&t, &s), "b2");
+    }
+
+    #[test]
+    fn scope_is_under_the_launch_folder_or_all_and_the_current_session_always_shows() {
+        let mut s = Sessions::default();
+        let at = |id: &str, cwd: &str, created: u64| SessionInfo { cwd: cwd.into(), ..info(id, SessionState::Idle, created, created) };
+        s.set_all(vec![at("r1", "/w/p", 1), at("r2", "/w/p/sub", 2), at("x1", "/w/pq", 3), at("o1", "/other", 4)]);
+        let mut t = Tree { root: Some("/w/p".into()), current: Some("r1".into()), ..Tree::default() };
+        assert_eq!(keys(&t, &s), vec!["[/w/p]", "r1", "[/w/p/sub]", "r2"], "진입 경로와 그 아래 (앞 글자만 같은 /w/pq는 아니다)");
+        assert_eq!(t.counts(&s), (2, 4));
+        assert!(t.under_root());
+        // 지금 세션은 범위 밖이어도 보인다
+        t.current = Some("o1".into());
+        assert_eq!(keys(&t, &s), vec!["[/other]", "o1", "[/w/p]", "r1", "[/w/p/sub]", "r2"]);
+        // H: 모든 세션
+        t.reveal(&s, "o1");
+        t.toggle_scope(&s);
+        assert_eq!((keys(&t, &s).len(), t.counts(&s), t.under_root()), (8, (4, 4), false));
+        assert_eq!(cursor(&t, &s), "o1", "커서는 그대로");
+        // 아래로 돌아올 때 커서 줄이 숨으면 지금 세션으로
+        t.reveal(&s, "x1");
+        t.toggle_scope(&s);
+        assert_eq!(cursor(&t, &s), "o1");
+        // 진입 경로가 없으면 늘 모든 세션
+        let t = Tree::default();
+        assert_eq!((keys(&t, &s).len(), t.under_root()), (8, false));
+        // 진입 경로가 / 이면 모두 아래다
+        let t = Tree { root: Some("/".into()), ..Tree::default() };
+        assert_eq!(t.counts(&s), (4, 4));
     }
 
     #[test]
