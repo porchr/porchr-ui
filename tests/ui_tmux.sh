@@ -6,7 +6,7 @@
 #       사용자 tmux와 비슷한 설정의 tmux에서 답 창 키(↑↓·Ctrl+N/P·숫자·Enter·Esc, p1-plan 6장), S4(Ctrl+X), S5(UI를 껐다 켜도 기록과 에이전트가 남음), Ctrl+C는 입력만 지움, 블록 이동, 새 세션,
 #       코어가 다시 뜨면 저절로 다시 붙기, Ctrl+R, 턴 도중 코어가 죽었을 때, S8(porchr-nvim), S9(한글 자모),
 #       플러그인 찾기(설치된 기본 플러그인, --no-plugins, [ui] plugins, API 버전이 다른 플러그인, --plugin),
-#       창 이동(is_vim 흉내), 입력창 숨기기, 세션 트리(묶음 C: 트리 키, 지우기 확인 창, 다른 곳에서 지운 세션, 좁은 화면),
+#       창 이동(is_vim 흉내), 입력창 숨기기, 세션 트리(묶음 C: 트리 키, 지우기 확인 창, 다른 곳에서 지운 세션, 좁은 화면. 로드맵 T-1: 띄운 폴더 아래 ↔ H, h l za, Ctrl+d·Ctrl+u),
 #       입력창 vim 편집(묶음 D-1: 이동·연산자·showcmd·실행 취소·visual·붙이기),
 #       본문 읽기 전용 버퍼(묶음 D-2: 글자 커서, { } 블록, yy·V·Y 복사, 감긴 문단은 한 줄, 읽기 전용),
 #       찾기·턴 점프·마크·$EDITOR(묶음 D-3: / 찾기 줄, n W, Esc 칠하기 끄기, [[ ]], m ' '', Ctrl+G로 화면 넘기기·:cq),
@@ -69,7 +69,7 @@ text() { "${TM[@]}" send-keys -t ui -l "$1"; }
 # UI가 끝나도 화면을 읽을 수 있게 끝난 뒤 잠깐 남겨 둔다
 ui() {
   "${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
-  "${TM[@]}" new-session -d -s ui -x 100 -y 34 \
+  "${TM[@]}" new-session -d -s ui -x 100 -y 34 -c "$SANDBOX" \
     "env PATH='$PATH' VISUAL='$TMP/fake-editor.sh' EDITOR='$TMP/fake-editor.sh' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' '$UI' $*; echo '[ui 끝남]'; sleep 60"
   wait_for "^porchr · " || fail "UI가 떠야 한다 (머리줄)"
 }
@@ -643,7 +643,7 @@ text "}"; wait_for "│❯ ▾ .*sandbox/other (1)" || fail "} 다음 폴더"
 text "{"; wait_for "│❯ ▾ .*sandbox (2)" || fail "{ 앞 폴더"
 text "2j"; wait_for "│❯   ·  첫째 세션" || fail "2j 두 줄 아래 (숫자 접두)"
 text "?"; wait_for " 트리 키 " || fail "? 트리 키 도움말"
-has "모든 키 보기" || fail "도움말 끝에 모든 키 보기"
+has "모든 키 보기" && fail "트리 도움말에는 바깥 키(모든 키 보기)가 없다 (T3)"
 has "새 세션 (이 폴더)" || fail "도움말에 a 새 세션"
 keys Escape; sleep 0.2
 has " 트리 키 " && fail "Esc로 도움말을 닫는다"
@@ -683,6 +683,39 @@ keys C-l; sleep 0.3
 has "┌ 세션" && fail "떠 있는 트리는 나가면 닫힌다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 pass "좁은 화면(80칸): 트리는 떠 있는 창, 나가면 닫힌다"
+
+# --- 트리 접기·반 화면·보기 범위 (로드맵 T-1): h l za, Ctrl+d Ctrl+u, H 모든 세션 ↔ 띄운 폴더 아래, ? 도움말에 바깥 키 없음 ---
+mkdir -p "$SANDBOX/proj/sub" "$SANDBOX/elsewhere"
+U1="$("$BIN" new --cwd "$SANDBOX/proj")"
+U2="$("$BIN" new --cwd "$SANDBOX/proj/sub")"
+U3="$("$BIN" new --cwd "$SANDBOX/elsewhere")"
+"$BIN" prompt "$U1" "프로젝트 세션" --wait > /dev/null
+"$BIN" prompt "$U2" "아래 폴더 세션" --wait > /dev/null
+"$BIN" prompt "$U3" "다른 곳 세션" --wait > /dev/null
+ALL="$("$BIN" ls | grep -c .)"
+ui "$U1" --cwd "'$SANDBOX/proj'" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+keys Space; text "e"; wait_for "┌ .*proj 아래 2/$ALL " || fail "기본은 띄운 폴더(--cwd)와 그 아래 세션만, 제목에 보이는 수/모든 수"
+has "아래 폴더 세션" || fail "아래 폴더의 세션도 보인다"
+has "다른 곳 세션" && fail "띄운 폴더 밖의 세션은 숨는다"
+text "H"; wait_for "┌ 모든 세션 ${ALL}개 " || fail "H로 모든 세션"
+has "다른 곳 세션" || fail "모든 세션이면 밖의 세션도"
+text "H"; wait_for "┌ .*proj 아래 2/$ALL " || fail "H로 다시 아래만"
+has "│❯   ·  프로젝트 세션" || fail "커서는 지금 세션"
+text "h"; wait_for "│❯ ▸ .*proj (1)" || fail "h: 세션 줄이면 그 폴더 줄로 올라가 접는다"
+has "│    ·  프로젝트 세션" && fail "접힌 폴더의 세션 줄은 숨는다"
+text "l"; wait_for "│❯ ▾ .*proj (1)" || fail "l: 접힌 폴더를 편다"
+text "l"; wait_for "│❯   ·  프로젝트 세션" || fail "l: 펼친 폴더면 첫 세션으로"
+text "za"; wait_for "│❯ ▸ .*proj (1)" || fail "za: 세션 줄이면 그 폴더를 접는다"
+text "za"; wait_for "│❯ ▾ .*proj (1)" || fail "za: 편다"
+keys C-d; wait_for "│❯   ·  아래 폴더 세션" || fail "Ctrl+d 반 화면 아래 (끝에서 멈춘다)"
+keys C-u; wait_for "│❯ ▾ .*proj (1)" || fail "Ctrl+u 반 화면 위"
+text "?"; wait_for " 트리 키 " || fail "? 트리 키 도움말"
+has "모든 세션 ↔ 띄운 폴더 아래" || fail "도움말에 H"
+has "모든 키 보기" && fail "트리 도움말에는 트리 밖의 키(Space sk)를 보이지 않는다 (T3)"
+keys Escape; sleep 0.2
+keys C-l; keys Space; text "qq"; wait_for "\[ui 끝남\]"
+pass "세션 트리 T-1: 띄운 폴더 아래 ↔ H 모든 세션, h l za 접기·펴기, Ctrl+d·Ctrl+u, ? 도움말에 바깥 키 없음"
 
 # --- 입력창 vim 편집 (묶음 D-1) ---
 SIDV="$("$BIN" new --cwd "$SANDBOX")"
@@ -1072,7 +1105,7 @@ cp -R "$NVIM" "$TMP/brew/Cellar/porchr-ui/9/share/porchr/plugins/porchr-nvim"
 # 깐 porchr인 척: --version만 다른 판으로 답하고 나머지는 진짜에게
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "porchr 9.9.9"; exit 0; }\nexec "%s" "$@"\n' "$BIN" > "$TMP/brew/bin/porchr"; chmod +x "$TMP/brew/bin/porchr"
 "${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
-"${TM[@]}" new-session -d -s ui -x 100 -y 34 \
+"${TM[@]}" new-session -d -s ui -x 100 -y 34 -c "$SANDBOX" \
   "env PATH='$PATH' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$TMP/empty-data' '$TMP/brew/bin/porchr-ui' $SIDI; echo '[ui 끝남]'; sleep 60"
 wait_for "^porchr · " || fail "링크로 부른 porchr-ui가 떠야 한다"
 wait_for "입력 · NORMAL" || fail "데이터 폴더가 비어 있으면 실행 파일 옆 ../share/porchr/plugins의 porchr-nvim (Homebrew)"
