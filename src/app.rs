@@ -91,6 +91,9 @@ impl App {
 
     fn handle_key_inner(&mut self, key: &ratatui::crossterm::event::KeyEvent) -> Vec<Effect> {
         if let Some(effects) = self.state.overlay_key(key) {
+            if let Some(p) = self.plugin.as_mut() {
+                p.after_overlay(&mut self.state);
+            }
             return effects;
         }
         if let Some(effects) = self.state.ask_key(key) {
@@ -329,6 +332,15 @@ impl App {
                 crate::clipboard::copy(&text);
                 return Flow::Continue;
             }
+            Effect::Open(target) => {
+                let prog = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+                let r = std::process::Command::new(prog).arg(&target).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+                match r {
+                    Ok(_) => self.state.notify(format!("열었다: {target}")),
+                    Err(e) => self.state.notify(format!("열지 못했다 ({prog}): {e}")),
+                }
+                return Flow::Continue;
+            }
             _ if !self.state.connected => {
                 let hint = self.state.hint(crate::keymap::Action::Reconnect, "코어를 띄우고 붙기");
                 self.state.notify(format!("코어와 연결이 끊겼다. 다시 붙으면 보낸다{hint}"));
@@ -466,7 +478,7 @@ impl App {
                 let res = self.client.call_as::<_, SearchResult>(method::SEARCH_QUERY, r.params()).await.map_err(|e| format!("찾지 못했다: {e:#}"));
                 self.state.search_all.receive(r.gen, res);
             }
-            Effect::Quit | Effect::Reconnect | Effect::OpenEditor | Effect::TmuxPane(_) | Effect::Copy(_) => unreachable!(),
+            Effect::Quit | Effect::Reconnect | Effect::OpenEditor | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::Open(_) => unreachable!(),
         }
         Flow::Continue
     }

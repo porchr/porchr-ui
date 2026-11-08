@@ -27,11 +27,14 @@ pub enum CursorShape {
     Default,
     Bar,
     Block,
+    Underline,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     Prompt(String),
+    /// 주소·경로를 여는 프로그램으로 연다 (`gx`, macOS `open`, 그 밖은 `xdg-open`)
+    Open(String),
     /// 권한 요청에 답한다 (고른 답, 거절이면 에이전트에게 보여 줄 말)
     RespondPermission { request_id: String, option_id: String, message: Option<String> },
     /// 에이전트의 질문에 답한다
@@ -79,6 +82,8 @@ pub enum OpTarget {
     TextObj(TextObj),
     /// 연산자를 두 번 (`dd` `cc` `yy`): 지금 줄부터 count줄
     Lines,
+    /// 연산자 뒤 `v`(false)·`V`(true) + 이동 (`dvj`, 로드맵 T-2b)
+    Forced(Motion, bool),
 }
 
 /// 코어와 프로토콜 버전이 맞지 않을 때 (ADR-0012). 알리고 계속 돈다
@@ -185,6 +190,10 @@ pub struct UiState {
     /// 입력창 맨 위에 보이는 화면 줄과 보이는 줄 수 (view가 적는다. Ctrl+d·Ctrl+u가 쓴다)
     pub input_top: usize,
     pub input_rows: usize,
+    /// `Ctrl+d` `Ctrl+u`가 옮기는 줄 수 (숫자를 주면 그 뒤에도 남는다, vim `scroll`). None이면 반 화면
+    pub scroll_amount: Option<usize>,
+    /// `R`: 편집 동작 뒤 INSERT 대신 바꿔 쓰기 모드로 (enter_insert와 같이 켠다)
+    pub enter_replace: bool,
     /// 입력창 글의 화면 줄 수 (view가 적는다)
     pub input_total: usize,
     /// 찾기 (묶음 D-3, search.rs·jump.rs): 옵션 (`porchr.opt.ignorecase` 등)
@@ -201,6 +210,8 @@ pub struct UiState {
     pub search_history: Vec<String>,
     /// 대화 창 마크 (a~z, 뛰기 전 자리)
     pub marks: crate::jump::Marks,
+    /// 입력창 마크·뛰기 목록·바꾼 곳 목록 (로드맵 T-2b, inmarks.rs)
+    pub input_marks: crate::inmarks::InputMarks,
     /// 다른 세션의 마크 (세션을 바꿨다가 돌아오면 되살린다)
     pub other_marks: HashMap<String, crate::jump::Marks>,
     /// 대화 창 글의 폭 (view가 적는다. 찾기가 접힌 블록을 편 모양으로 그려 볼 때)
@@ -284,6 +295,8 @@ impl UiState {
             showcmd: None,
             input_top: 0,
             input_rows: 1,
+            scroll_amount: None,
+            enter_replace: false,
             input_total: 1,
             search_opts: crate::search::Opts::default(),
             last_search: None,
@@ -292,6 +305,7 @@ impl UiState {
             cmdline: None,
             search_history: vec![],
             marks: Default::default(),
+            input_marks: Default::default(),
             other_marks: HashMap::new(),
             body_width: 0,
             themes: Default::default(),
@@ -357,17 +371,34 @@ impl UiState {
 
     /// 연산자 + 이동·텍스트 객체·줄 (플러그인 호스트가 연산자 대기 뒤에 부른다). 입력창에 있을 때만
     pub fn operate(&mut self, op: Operator, target: OpTarget, count: Option<usize>) -> Option<Effect> {
+        // `.`는 H M L·찾기를 그때의 보이는 곳·찾은 곳으로 다시 푼다 (푼 자리를 기억하지 않는다)
+        let orig = target;
         // `;` `,`는 마지막 글자 찾기로 (찾은 적이 없으면 아무것도 하지 않는다)
         let target = match target {
-            OpTarget::Motion(m) => OpTarget::Motion(self.resolve_motion(m)?),
+            OpTarget::Motion(m) => OpTarget::Motion(self.resolve_window(self.resolve_motion(m)?, count, true)),
+            OpTarget::Forced(m, l) => OpTarget::Forced(self.resolve_window(self.resolve_motion(m)?, count, true), l),
             t => t,
         };
+        // dgn cgn: 찾은 곳 (`.`는 다음 찾은 곳에 되풀이한다: 기록하는 것은 텍스트 객체 그대로)
+        if let OpTarget::TextObj(TextObj::Match { forward }) = target {
+            if self.focus != Focus::Input {
+                return None;
+            }
+            let (s, e) = self.match_range(forward, false)?;
+            let (reg, insert) = self.input.op_span(op, s, e);
+            self.enter_insert = insert;
+            if op.changes() {
+                self.record(crate::vimops::ChangeKind::Op(op, target), count, insert);
+            }
+            return self.yanked(reg);
+        }
         // 본문은 읽기 전용: 복사(y)만
         if self.focus == Focus::Transcript && op == Operator::Yank {
             let reg = match target {
                 OpTarget::Motion(m) => self.body.yank_motion(m, count),
                 OpTarget::TextObj(o) => self.body.yank_textobj(o, count),
                 OpTarget::Lines => self.body.yank_lines(count),
+                OpTarget::Forced(m, _) => self.body.yank_motion(m, count),
             };
             self.sync_selected();
             return self.yanked(reg);
@@ -379,11 +410,17 @@ impl UiState {
             OpTarget::Motion(m) => self.input.op_motion(op, m, count),
             OpTarget::TextObj(o) => self.input.op_textobj(op, o, count),
             OpTarget::Lines => self.input.op_lines(op, count),
+            OpTarget::Forced(m, l) => self.input.op_motion_forced(op, m, count, l),
         };
         self.enter_insert = insert;
         // `.`가 다시 할 바꾸기 (지우기·바꾸기는 범위가 있었을 때만)
         if op.changes() && (reg.is_some() || insert || !matches!(op, Operator::Delete | Operator::Change)) {
-            self.record(crate::vimops::ChangeKind::Op(op, target), count, insert);
+            let rec = match orig {
+                OpTarget::Motion(Motion::SearchNext | Motion::SearchPrev | Motion::WindowTop | Motion::WindowMiddle | Motion::WindowBottom)
+                | OpTarget::Forced(Motion::SearchNext | Motion::SearchPrev | Motion::WindowTop | Motion::WindowMiddle | Motion::WindowBottom, _) => orig,
+                _ => target,
+            };
+            self.record(crate::vimops::ChangeKind::Op(op, rec), count, insert);
         }
         self.yanked(reg)
     }
@@ -428,6 +465,11 @@ impl UiState {
         match a {
             // gg G는 뛰기 (뛰기 전 자리를 마크 '로)
             Action::Motion(m @ (Motion::FirstLine | Motion::LastLine)) => self.body_jump(|s| s.body.motion(m, count)),
+            // H M L: 보이는 곳의 줄로 (뛰기)
+            Action::Motion(m @ (Motion::WindowTop | Motion::WindowMiddle | Motion::WindowBottom)) => {
+                let m = self.resolve_window(m, count, false);
+                self.body_jump(|s| s.body.motion(m, count))
+            }
             Action::Motion(m) => {
                 if let Some(m) = self.resolve_motion(m) {
                     self.body.motion(m, count);
@@ -439,15 +481,74 @@ impl UiState {
                 effect = self.yanked(reg);
             }
             Action::Edit(Cmd::VisualSwap) => self.body.visual_swap(),
-            Action::Edit(c @ (Cmd::HalfPageDown | Cmd::HalfPageUp)) => {
-                let mut top = self.scroll;
-                self.body.half_page(c == Cmd::HalfPageDown, self.body_height, &mut top);
-                self.scroll = top;
+            Action::Edit(c) if c.is_scroll() => {
+                self.scroll_body(c, count);
             }
             _ => {}
         }
         self.sync_selected();
         effect
+    }
+
+    /// 본문 접기 (로드맵 T-2b, vim `zo` `zC` `zA` `zR` `zM` `zj` `zk` `[z` `]z` `zv`): 블록 하나가 접기 하나다.
+    /// 도구 블록은 접힘 → 앞 30줄 → 전부 세 단계라 `zo`는 한 단계씩 (`zc`의 거꾸로), `zC`는 접힘까지, `zA`는 전부 ↔ 접힘.
+    /// `zR` `zM`은 모든 블록. `zj` `zk`는 다음 접는 블록 처음·앞 접는 블록 끝, `[z` `]z`는 펼친 접는 블록의 처음·끝
+    fn fold_action(&mut self, a: Action, count: Option<usize>) {
+        let n = count.unwrap_or(1).max(1);
+        let cur = self.selected;
+        let items = &mut self.transcript.items;
+        if cur >= items.len() {
+            return;
+        }
+        let changed = match a {
+            Action::BlockOpen => (0..n).fold(false, |c, _| items[cur].open_one() | c),
+            Action::BlockCloseAll => items[cur].close_all(),
+            Action::BlockToggleAll if items[cur].collapsed() => items[cur].open_full(),
+            Action::BlockToggleAll => items[cur].close_all(),
+            Action::BlockReveal => items[cur].collapsed() && items[cur].open_one(),
+            Action::BlockOpenEvery | Action::BlockCloseEvery => {
+                let mut c = false;
+                for (i, it) in items.iter_mut().enumerate() {
+                    let ch = if a == Action::BlockOpenEvery { it.open_full() } else { it.close_all() };
+                    c |= ch && i == cur;
+                }
+                c
+            }
+            _ => false,
+        };
+        let open_here = items[cur].foldable() && !items[cur].collapsed();
+        let target = match a {
+            Action::BlockNextFold | Action::BlockPrevFold => {
+                let mut i = cur;
+                for _ in 0..n {
+                    let found = if a == Action::BlockNextFold { (i + 1..items.len()).find(|j| items[*j].foldable()) } else { (0..i).rev().find(|j| items[*j].foldable()) };
+                    match found {
+                        Some(j) => i = j,
+                        None => break,
+                    }
+                }
+                (i != cur).then_some((i, a == Action::BlockPrevFold))
+            }
+            // [z ]z: 펼친 접는 블록 안에서만 (vim: 열린 접기 안)
+            Action::BlockFoldStart | Action::BlockFoldEnd if open_here => Some((cur, a == Action::BlockFoldEnd)),
+            _ => None,
+        };
+        if changed && self.body_cursor() {
+            // 블록 글이 바뀌니 커서는 그 블록 처음으로 (za zO zc와 같다)
+            self.body.goto_item(cur);
+        }
+        if let Some((i, end)) = target {
+            if !self.body_cursor() {
+                self.select(i as isize);
+            } else {
+                if end {
+                    self.body.goto_item_end(i);
+                } else {
+                    self.body.goto_item(i);
+                }
+                self.selected = i;
+            }
+        }
     }
 
     /// 블록 원문 복사 (`block.yank`): 에이전트 글은 Markdown, 사용자 글은 보낸 글, 도구는 명령·결과 전체. 그 밖의 블록은 보이는 글
@@ -1203,7 +1304,27 @@ impl UiState {
             a if a.is_edit() && self.focus != Focus::Input => {}
             Action::Motion(m) => {
                 if let Some(m) = self.resolve_motion(m) {
+                    let jump = m.is_jump() && self.vi_normal;
+                    let m = self.resolve_window(m, count, false);
+                    let before = self.input.cursor();
                     self.input.motion(m, count, self.vi_normal);
+                    if jump {
+                        self.input_jumped(before);
+                    }
+                }
+            }
+            // gn gN: 찾은 곳을 고른다 (visual이면 그 찾은 곳 끝까지 늘린다)
+            Action::TextObj(TextObj::Match { forward }) => {
+                let visual = self.input.visual().is_some();
+                if let Some((s, e)) = self.match_range(forward, visual) {
+                    let end = crate::edit::prev(self.input.text(), e);
+                    if visual {
+                        self.input.set_cursor(if forward { end } else { s });
+                    } else if forward {
+                        self.input.select_span(s, end);
+                    } else {
+                        self.input.select_span(end, s);
+                    }
                 }
             }
             // 텍스트 객체·연산자가 혼자 오면 visual에서만 (연산자 대기는 플러그인 호스트가 한다)
@@ -1214,10 +1335,11 @@ impl UiState {
             }
             Action::Op(op) => {
                 if self.input.visual().is_some() {
+                    self.note_visual();
                     let (reg, insert) = self.input.op_visual(op, count);
                     self.enter_insert = insert;
                     if op.changes() {
-                        self.record_visual();
+                        self.record_visual(crate::vimops::VisualAct::Op(op), insert);
                     }
                     return self.yanked(reg);
                 }
@@ -1236,6 +1358,16 @@ impl UiState {
             | Action::BlockFull
             | Action::BlockClose
             | Action::BlockYank
+            | Action::BlockOpen
+            | Action::BlockCloseAll
+            | Action::BlockToggleAll
+            | Action::BlockOpenEvery
+            | Action::BlockCloseEvery
+            | Action::BlockNextFold
+            | Action::BlockPrevFold
+            | Action::BlockFoldStart
+            | Action::BlockFoldEnd
+            | Action::BlockReveal
                 if self.focus != Focus::Transcript => {}
             // 글자 커서 모드: 커서를 블록 처음으로. `{`는 블록 가운데면 먼저 그 블록 처음으로 (vim 문단 이동처럼)
             Action::BlockNext | Action::BlockPrev if self.body_cursor() && !self.body.is_empty() => {
@@ -1262,6 +1394,16 @@ impl UiState {
                 }
             }
             Action::BlockYank => return self.block_yank(),
+            Action::BlockOpen
+            | Action::BlockCloseAll
+            | Action::BlockToggleAll
+            | Action::BlockOpenEvery
+            | Action::BlockCloseEvery
+            | Action::BlockNextFold
+            | Action::BlockPrevFold
+            | Action::BlockFoldStart
+            | Action::BlockFoldEnd
+            | Action::BlockReveal => self.fold_action(a, count),
             // 답 창을 거치지 않고 바로 답하는 동작 (플러그인용). 맨 앞 요청이 권한 요청일 때만
             Action::PermissionAllow | Action::PermissionDeny => {
                 let p = self.transcript.pending.first()?.permission()?;
@@ -1423,7 +1565,9 @@ impl UiState {
             // 찾기·턴 점프·마크 (묶음 D-3, jump.rs)
             Action::SearchForward | Action::SearchBackward => self.search_open(a == Action::SearchBackward, count),
             Action::SearchNext | Action::SearchPrev => self.search_repeat(a == Action::SearchNext, count),
-            Action::SearchWordForward | Action::SearchWordBackward => self.search_word(a == Action::SearchWordBackward, count),
+            Action::SearchWordForward | Action::SearchWordBackward => self.search_word(a == Action::SearchWordBackward, count, true),
+            Action::SearchPartForward | Action::SearchPartBackward => self.search_word(a == Action::SearchPartBackward, count, false),
+            Action::SearchDeclaration => self.search_declaration(),
             Action::SearchClear => self.search_clear(),
             Action::TurnNext | Action::TurnPrev => self.turn_step(a == Action::TurnNext, n as usize),
             // 글자 하나를 받는 동작: 키 처리기(plugin.rs)가 다음 키와 함께 `mark_char`를 부른다
@@ -1439,6 +1583,13 @@ impl UiState {
             | Action::InsertLiteral
             | Action::InsertRegister => {}
             Action::EditorOpen => return Some(Effect::OpenEditor),
+            Action::CharInfo | Action::ByteInfo | Action::PositionInfo => self.cursor_info(a),
+            Action::OpenUnderCursor => return self.open_under_cursor(),
+            // 연산자를 기다릴 때만 뜻이 있다 (plugin.rs)
+            Action::OpForceChar | Action::OpForceLine | Action::NormalOnce => {}
+            Action::JumpOlder | Action::JumpNewer => self.jump_step(if a == Action::JumpOlder { -n } else { n }),
+            Action::ChangeOlder | Action::ChangeNewer => self.change_step(if a == Action::ChangeOlder { -n } else { n }),
+            Action::MarkNext | Action::MarkPrev | Action::MarkNextLine | Action::MarkPrevLine => self.mark_step(a, count),
         }
         None
     }

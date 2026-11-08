@@ -8,8 +8,15 @@ pub fn char_width(c: char) -> usize {
     c.width().unwrap_or(0)
 }
 
+/// 화면 폭. 글자 모음(NFD 한글, 결합 부호, ZWJ 그림 글자) 하나는 그 모음의 폭이다 (ratatui가 그리는 폭과 같다, 로드맵 T-2b)
 pub fn str_width(s: &str) -> usize {
-    s.chars().map(char_width).sum()
+    use unicode_segmentation::UnicodeSegmentation;
+    s.graphemes(true).map(cluster_width).sum()
+}
+
+/// 글자 모음 하나의 폭 (ratatui `Buffer::set_stringn`과 같은 셈)
+pub fn cluster_width(g: &str) -> usize {
+    unicode_width::UnicodeWidthStr::width(g)
 }
 
 /// 공백(단어) 단위로 나누고, 한 단어가 폭보다 길면 글자 단위로 나눈다. 줄바꿈은 그대로 지킨다.

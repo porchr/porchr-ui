@@ -5,7 +5,6 @@
 
 use crate::edit::{self, Motion, Operator, Register, TextObj, VisualKind};
 use crate::wrap::str_width;
-use crate::wrap::char_width;
 
 /// 화면 칸을 칠하는 까닭. 겹치면 뒤의 것이 이긴다 (visual > 지금 찾은 곳 > 찾은 곳)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, PartialOrd, Ord)]
@@ -79,6 +78,17 @@ pub struct TextInput {
     moved: bool,
     /// 지난 visual 고르기 (`gv`): 시작 자리, 커서, 종류
     last_visual: Option<(usize, usize, VisualKind)>,
+    /// 보내서 비울 때마다 하나씩 (입력창 마크가 새 글로 안다, inmarks.rs)
+    generation: u64,
+    /// 마크에 넘길 것 (UiState가 키 하나 뒤에 꺼낸다): 복사한 곳 `[s, e)`, INSERT에서 나온 자리, 끝낸 고르기
+    yank_range: Option<(usize, usize)>,
+    pasted: Option<(usize, usize)>,
+    insert_exit: Option<usize>,
+    visual_end: Option<(usize, usize, bool)>,
+    /// 바꿔 쓰기 모드 (`R`): 친 글자마다 덮은 글자 (줄 끝 뒤에 더한 것이면 None). BS가 되살린다
+    replacing: Option<Vec<Option<String>>>,
+    /// 다음 `end_insert`는 커서를 왼쪽으로 옮기지 않는다 (INSERT `Ctrl+o`)
+    keep_cursor: bool,
 }
 
 impl TextInput {
@@ -92,7 +102,22 @@ impl TextInput {
 
     /// 글을 비운다. 실행 취소 기록도 비운다 (보낸 뒤)
     pub fn clear(&mut self) {
-        *self = TextInput { wrap_width: self.wrap_width, autoindent: self.autoindent, shiftwidth: self.shiftwidth, ..TextInput::default() };
+        *self = TextInput { wrap_width: self.wrap_width, autoindent: self.autoindent, shiftwidth: self.shiftwidth, generation: self.generation + 1, ..TextInput::default() };
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// 마크에 넘길 것 (inmarks.rs): 복사하거나 붙인 곳(붙였나), INSERT에서 나온 자리, 끝낸 고르기 (시작·끝·줄 단위인가)
+    #[allow(clippy::type_complexity)]
+    pub fn take_mark_events(&mut self) -> (Option<(usize, usize, bool)>, Option<usize>, Option<(usize, usize, bool)>) {
+        let range = match (self.pasted.take(), self.yank_range.take()) {
+            (Some((s, e)), _) => Some((s, e, true)),
+            (None, Some((s, e))) => Some((s, e, false)),
+            _ => None,
+        };
+        (range, self.insert_exit.take(), self.visual_end.take())
     }
 
     /// 들여쓰기 옵션 (플러그인 `porchr.opt.autoindent`, `porchr.opt.shiftwidth`)
@@ -117,10 +142,26 @@ impl TextInput {
 
     /// INSERT에서 커서를 옮겼다: 그 전에 친 것은 되풀이하지 않는다. 자동 들여쓰기 줄도 끝난다
     fn log_move(&mut self) {
+        // 바꿔 쓰기: 커서를 옮기면 그 앞에 덮은 글자는 BS로 되살리지 않는다 (nvim과 같다, 검토 R4)
+        if let Some(st) = &mut self.replacing {
+            st.clear();
+        }
         if let Some(r) = &mut self.rec {
             r.clear();
             self.moved = true;
             self.ins_start = Some(self.cursor);
+            // 실행 취소도 여기서 나눈다 (nvim: INSERT의 화살표는 새 바꾸기를 시작한다)
+            let changed = match &self.insert_snap {
+                Some(s) => s.text != self.text,
+                None => true,
+            };
+            if changed {
+                if let Some(s) = self.insert_snap.take() {
+                    self.undo.push(s);
+                    self.redo.clear();
+                }
+                self.insert_snap = Some(self.snap());
+            }
         }
     }
 
@@ -151,9 +192,47 @@ impl TextInput {
         self.visual = visual.map(|(a, k)| (a.min(self.text.len()), k));
     }
 
+    /// 화면 줄 처음들과 커서가 있는 화면 줄 (화면 스크롤, screen.rs)
+    pub fn screen_rows(&self) -> (Vec<usize>, usize) {
+        let rows = edit::all_screen_rows(&self.text, self.wrap_width);
+        let r = rows.partition_point(|s| *s <= self.cursor).saturating_sub(1);
+        (rows, r)
+    }
+
+    /// 화면 줄 r로 (스크롤이 커서를 밀 때, `H` `M` `L`). `first`면 그 줄 첫 글자, 아니면 세로 이동처럼 열을 지킨다
+    pub fn goto_screen_row(&mut self, r: usize, first: bool, normal: bool) {
+        let (rows, cur) = self.screen_rows();
+        let r = r.min(rows.len() - 1);
+        let ls = edit::line_start(&self.text, rows[r]);
+        if first {
+            self.cursor = edit::first_nonblank(&self.text, ls);
+            self.want_col = None;
+        } else if r != cur {
+            let want = self.col_want();
+            self.cursor = if ls == edit::line_start(&self.text, self.cursor) { rows[r] } else { edit::pos_at_col(&self.text, ls, want) };
+            self.want_col = Some(want);
+        }
+        if normal {
+            self.clamp_normal();
+        } else {
+            self.log_move();
+        }
+    }
+
     /// 화면 줄 폭 (그릴 때마다, 화면 줄 이동이 쓴다)
     pub fn set_wrap_width(&mut self, w: usize) {
         self.wrap_width = w;
+    }
+
+    /// 세로 이동이 지킬 화면 열 (INSERT `Ctrl+o`가 돌아올 자리를 정한다)
+    pub fn want(&self) -> usize {
+        self.col_want()
+    }
+
+    /// 커서를 옮기고 세로 이동이 지킬 열을 정한다
+    pub fn set_cursor_want(&mut self, p: usize, want: usize) {
+        self.cursor = p.min(self.text.len());
+        self.want_col = Some(want);
     }
 
     /// 커서를 옮긴다 (글자 경계여야 한다). 세로 이동의 열은 잊는다
@@ -167,7 +246,42 @@ impl TextInput {
         self.visual
     }
 
+    /// 글을 친 것처럼 넣는다 (바꿔 쓰기면 덮는다: `Ctrl+r`)
+    pub fn type_str(&mut self, s: &str) {
+        if self.replacing.is_none() {
+            return self.insert_str(s);
+        }
+        for c in s.replace("\r\n", "\n").chars() {
+            if c == '\n' {
+                self.newline();
+            } else {
+                self.insert_char(c);
+            }
+        }
+    }
+
+    /// 다음 INSERT 끝에서 커서를 왼쪽으로 옮기지 않는다 (INSERT `Ctrl+o`)
+    pub fn keep_cursor_on_end(&mut self) {
+        self.keep_cursor = true;
+    }
+
+    /// 바꿔 쓰기 모드 켜기·끄기 (플러그인 모드의 `replace`, INSERT에서 나오면 끈다)
+    pub fn set_replace(&mut self, on: bool) {
+        self.replacing = on.then(Vec::new);
+    }
+
     pub fn insert_char(&mut self, c: char) {
+        // 바꿔 쓰기: 커서 글자를 덮는다 (줄 끝이면 더한다)
+        if let Some(stack) = &mut self.replacing {
+            let le = edit::line_end(&self.text, self.cursor);
+            if c != '\n' && self.cursor < le {
+                let n = edit::next(&self.text, self.cursor);
+                stack.push(Some(self.text[self.cursor..n].to_string()));
+                self.text.replace_range(self.cursor..n, "");
+            } else {
+                stack.push(None);
+            }
+        }
         self.text.insert(self.cursor, c);
         self.cursor += c.len_utf8();
         self.ai_line = None;
@@ -187,7 +301,16 @@ impl TextInput {
         let ls = edit::line_start(&self.text, self.cursor);
         let indent = if self.autoindent { edit::indent_of(&self.text, ls).0 } else { 0 };
         self.drop_ai_line();
+        // autoindent: 줄을 나누면 뒤로 가는 글 앞의 공백을 지운다 (nvim `open_line`)
+        if self.autoindent {
+            let rest = &self.text[self.cursor..edit::line_end(&self.text, self.cursor)];
+            let n = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+            self.text.replace_range(self.cursor..self.cursor + n, "");
+        }
         let s = format!("\n{}", edit::indent_str(indent));
+        if let Some(stack) = &mut self.replacing {
+            stack.push(None);
+        }
         self.text.insert_str(self.cursor, &s);
         self.cursor += s.len();
         self.ai_line = (indent > 0).then(|| edit::line_start(&self.text, self.cursor));
@@ -208,17 +331,23 @@ impl TextInput {
         }
     }
 
+    /// 앞·다음 글자 모음 자리 (BS·Del·←→, 로드맵 T-2b)
     fn prev_boundary(&self) -> Option<usize> {
-        self.text[..self.cursor].char_indices().last().map(|(i, _)| i)
+        (self.cursor > 0).then(|| edit::prev(&self.text, self.cursor))
     }
 
     fn next_boundary(&self) -> Option<usize> {
-        self.text[self.cursor..].chars().next().map(|c| self.cursor + c.len_utf8())
+        (self.cursor < self.text.len()).then(|| edit::next(&self.text, self.cursor))
     }
 
     pub fn backspace(&mut self) {
         self.log(InsKey::Backspace);
         self.ai_line = None;
+        if self.replacing.is_some() {
+            self.replace_bs();
+            self.fix_ins_start();
+            return;
+        }
         // smarttab: 줄 앞 공백에서는 shiftwidth 자리까지 (nvim 기본값)
         let ls = edit::line_start(&self.text, self.cursor);
         if self.autoindent && self.cursor > ls && self.text[ls..self.cursor].chars().all(edit::is_space) {
@@ -282,7 +411,8 @@ impl TextInput {
         if start == 0 {
             return false;
         }
-        let col = self.text[start..self.cursor].chars().count();
+        use unicode_segmentation::UnicodeSegmentation;
+        let col = self.text[start..self.cursor].graphemes(true).count();
         let prev_end = start - 1;
         let prev_start = self.text[..prev_end].rfind('\n').map(|i| i + 1).unwrap_or(0);
         self.cursor = nth_char(&self.text, prev_start, prev_end, col);
@@ -296,7 +426,8 @@ impl TextInput {
         if end == self.text.len() {
             return false;
         }
-        let col = self.text[self.line_start()..self.cursor].chars().count();
+        use unicode_segmentation::UnicodeSegmentation;
+        let col = self.text[self.line_start()..self.cursor].graphemes(true).count();
         let next_start = end + 1;
         let next_end = self.text[next_start..].find('\n').map(|i| next_start + i).unwrap_or(self.text.len());
         self.cursor = nth_char(&self.text, next_start, next_end, col);
@@ -360,13 +491,15 @@ impl TextInput {
         // 자동 들여쓰기만 있고 친 것이 없는 줄은 들여쓰기를 지운다 (nvim과 같다)
         self.drop_ai_line();
         self.ins_start = None;
+        self.replacing = None;
+        self.insert_exit = Some(self.cursor);
         if let Some(s) = self.insert_snap.take() {
             if s.text != self.text {
                 self.undo.push(s);
                 self.redo.clear();
             }
         }
-        if self.cursor > edit::line_start(&self.text, self.cursor) {
+        if !std::mem::take(&mut self.keep_cursor) && self.cursor > edit::line_start(&self.text, self.cursor) {
             self.cursor = edit::prev(&self.text, self.cursor);
         }
         self.clamp_normal();
@@ -397,11 +530,35 @@ impl TextInput {
     }
 
     /// 연산자 + 이동. 지우거나 복사한 글을 돌려준다 (레지스터와 클립보드로). 바꾸기면 `true`(INSERT로 간다)
+    /// 연산자 + `v` `V` + 이동 (`dvj` `dVw`, `:h o_v`)
+    pub fn op_motion_forced(&mut self, op: Operator, m: Motion, count: Option<usize>, linewise: bool) -> (Option<Register>, bool) {
+        match edit::op_range_forced(&self.text, self.cursor, m, count, op, self.col_want(), self.wrap_width, linewise) {
+            Some((s, e, l)) => self.operate(op, s, e, l),
+            None => (None, false),
+        }
+    }
+
     pub fn op_motion(&mut self, op: Operator, m: Motion, count: Option<usize>) -> (Option<Register>, bool) {
         match edit::op_range(&self.text, self.cursor, m, count, op, self.col_want(), self.wrap_width) {
             Some((s, e, linewise)) => self.operate(op, s, e, linewise),
             None => (None, false),
         }
+    }
+
+    /// 연산자 + 범위 `[s, e)` 글자 단위 (`dgn`: 찾은 곳)
+    pub fn op_span(&mut self, op: Operator, s: usize, e: usize) -> (Option<Register>, bool) {
+        self.operate(op, s, e, false)
+    }
+
+    /// 고르기를 `[s, e]`로 (`gn`): 시작 자리 s, 커서 e (글자 단위)
+    pub fn select_span(&mut self, s: usize, e: usize) {
+        self.select_span_kind(s, e, VisualKind::Char);
+    }
+
+    pub fn select_span_kind(&mut self, s: usize, e: usize, kind: VisualKind) {
+        self.visual = Some((s, kind));
+        self.cursor = e;
+        self.want_col = None;
     }
 
     /// 연산자 + 텍스트 객체 (`diw`)
@@ -470,6 +627,9 @@ impl TextInput {
 
     /// 범위 `[s, e)`에 연산자. 줄 단위면 s는 첫 줄 처음, e는 끝 줄의 줄 끝
     fn operate(&mut self, op: Operator, s: usize, e: usize, linewise: bool) -> (Option<Register>, bool) {
+        if op == Operator::Yank {
+            self.yank_range = Some((s, e));
+        }
         let col = self.col_want();
         // gu gU g~ g?: 그 자리에서 바꾸고 커서는 범위 처음으로
         if op.maps_case() {
@@ -567,6 +727,15 @@ impl TextInput {
         self.paste_range(reg, after, count);
     }
 
+    /// 붙인 범위를 마크 `'[` `']`에 (앞뒤 글 맞대기로는 `ab cd`에 `ab `를 붙인 자리를 가를 수 없다)
+    fn paste_range(&mut self, reg: &Register, after: bool, count: usize) -> Option<(usize, usize)> {
+        let r = self.paste_range_inner(reg, after, count);
+        if r.is_some() {
+            self.pasted = r;
+        }
+        r
+    }
+
     /// `gp` `gP`: 붙이고 커서는 붙인 것 바로 뒤로 (줄 단위면 붙인 줄 다음 줄 처음)
     pub fn paste_move(&mut self, reg: &Register, after: bool, count: usize) {
         let Some((_, end)) = self.paste_range(reg, after, count) else { return };
@@ -584,7 +753,7 @@ impl TextInput {
     }
 
     /// 붙이고, 붙인 글의 범위 `[처음, 끝)`을 돌려준다 (줄 단위면 끝은 마지막 붙인 줄의 줄 끝)
-    fn paste_range(&mut self, reg: &Register, after: bool, count: usize) -> Option<(usize, usize)> {
+    fn paste_range_inner(&mut self, reg: &Register, after: bool, count: usize) -> Option<(usize, usize)> {
         if reg.text.is_empty() {
             return None;
         }
@@ -692,6 +861,15 @@ impl TextInput {
         self.fix_ins_start();
     }
 
+    /// `U`: 줄 `[ls, le)`을 그 글로 바꾼다 (실행 취소 한 번, 커서는 줄 처음)
+    pub fn set_line(&mut self, ls: usize, le: usize, with: &str) {
+        self.save();
+        self.text.replace_range(ls..le, with);
+        self.cursor = ls;
+        self.want_col = None;
+        self.clamp_normal();
+    }
+
     /// 한 줄 편집기(찾기 줄)의 Ctrl+U: 커서 앞의 글을 지운다
     pub fn delete_to_start(&mut self) {
         self.text.replace_range(..self.cursor, "");
@@ -748,12 +926,17 @@ impl TextInput {
     fn end_visual(&mut self) {
         if let Some((a, k)) = self.visual.take() {
             self.last_visual = Some((a, self.cursor, k));
+            self.visual_end = Some((a, self.cursor, k == VisualKind::Line));
         }
     }
 
     /// `gv`: 지난 고르기를 다시 (글이 줄었으면 끝으로 맞춘다). 그 종류
     pub fn reselect(&mut self) -> Option<VisualKind> {
         let (a, c, k) = self.last_visual?;
+        // visual에서 gv: 지금 고르기와 지난 고르기를 바꾼다
+        if let Some((va, vk)) = self.visual {
+            self.last_visual = Some((va, self.cursor, vk));
+        }
         let fit = |p: usize| {
             let mut p = p.min(self.text.len());
             while !self.text.is_char_boundary(p) {
@@ -981,7 +1164,9 @@ impl TextInput {
     pub fn visual_replace(&mut self, c: char) -> bool {
         let Some((s, e, _)) = self.visual_range() else { return false };
         self.end_visual();
-        let new: String = self.text[s..e].chars().map(|x| if x == '\n' { x } else { c }).collect();
+        // 글자 모음마다 하나 (검토 R5: NFD 한글·ZWJ 그림 글자를 코드 포인트마다 바꿨다)
+        use unicode_segmentation::UnicodeSegmentation;
+        let new: String = self.text[s..e].graphemes(true).map(|g| if g == "\n" { '\n' } else { c }).collect();
         self.save();
         self.text.replace_range(s..e, &new);
         self.cursor = edit::clamp_normal(&self.text, s);
@@ -1053,6 +1238,35 @@ impl TextInput {
     // ---- INSERT 키 (nvim) ----
 
     /// INSERT `Ctrl+w`: 앞 공백과 단어 하나 (nvim 단어 갈래). 줄 처음이면 앞 줄과 잇는다. 입력을 시작한 곳에서 한 번 멈춘다
+    /// 바꿔 쓰기의 BS 한 번: 덮은 글자를 되살린다. 이번에 친 것보다 앞이면 지우지 않고 왼쪽으로만 (nvim과 같다)
+    fn replace_bs(&mut self) {
+        let Some(stack) = &mut self.replacing else { return };
+        if self.cursor == 0 {
+            return;
+        }
+        let p = edit::prev(&self.text, self.cursor);
+        match stack.pop() {
+            Some(orig) => {
+                self.text.replace_range(p..self.cursor, orig.as_deref().unwrap_or(""));
+                self.cursor = p;
+            }
+            None => self.cursor = p,
+        }
+    }
+
+    /// INSERT `Ctrl+w` `Ctrl+u`가 `[q, 커서)`를 지운다. 바꿔 쓰기면 BS처럼 덮은 글자를 되살리며 q까지 (검토 R4: 덮은 글을 잃었다)
+    fn remove_back(&mut self, q: usize) {
+        if self.replacing.is_some() {
+            while self.cursor > q {
+                self.replace_bs();
+            }
+        } else {
+            self.text.replace_range(q..self.cursor, "");
+            self.cursor = q;
+        }
+        self.fix_ins_start();
+    }
+
     pub fn delete_word_nvim(&mut self) {
         self.log(InsKey::WordBack);
         self.ai_line = None;
@@ -1079,9 +1293,7 @@ impl TextInput {
         if let Some(st) = self.ins_start.filter(|st| *st > q && *st < p && self.text.is_char_boundary(*st)) {
             q = st;
         }
-        self.text.replace_range(q..p, "");
-        self.cursor = q;
-        self.fix_ins_start();
+        self.remove_back(q);
     }
 
     /// INSERT `Ctrl+u`: 이번에 친 글 → 들여쓰기 뒤 → 줄 처음 차례로 지운다 (nvim과 같다)
@@ -1104,9 +1316,7 @@ impl TextInput {
             None if p > fnb => fnb,
             None => ls,
         };
-        self.text.replace_range(q..p, "");
-        self.cursor = q;
-        self.fix_ins_start();
+        self.remove_back(q);
     }
 
     /// INSERT `Ctrl+t` `Ctrl+d`: 이 줄 들여쓰기를 shiftwidth 배수로 하나 더·덜. 커서는 글을 따라간다
@@ -1211,28 +1421,29 @@ impl TextInput {
             }
         };
         let mut lines: Vec<MarkedLine> = vec![vec![]];
-        let push = |lines: &mut Vec<MarkedLine>, ch: char, mark: Mark| {
+        let push = |lines: &mut Vec<MarkedLine>, g: &str, mark: Mark| {
             let line = lines.last_mut().expect("줄이 있다");
             match line.last_mut() {
-                Some((s, m)) if *m == mark => s.push(ch),
-                _ => line.push((ch.to_string(), mark)),
+                Some((s, m)) if *m == mark => s.push_str(g),
+                _ => line.push((g.to_string(), mark)),
             }
         };
         let mut col = 0usize;
         let mut cur = (0, 0);
-        for (i, ch) in self.text.char_indices() {
-            if ch == '\n' {
+        use unicode_segmentation::UnicodeSegmentation;
+        for (i, g) in self.text.grapheme_indices(true) {
+            if g == "\n" {
                 if i == self.cursor {
                     cur = (lines.len() - 1, col);
                 }
                 if marked(i) == Mark::Visual && col < width {
-                    push(&mut lines, ' ', Mark::Visual);
+                    push(&mut lines, " ", Mark::Visual);
                 }
                 lines.push(vec![]);
                 col = 0;
                 continue;
             }
-            let cw = char_width(ch);
+            let cw = crate::wrap::cluster_width(g);
             if col + cw > width {
                 lines.push(vec![]);
                 col = 0;
@@ -1240,7 +1451,7 @@ impl TextInput {
             if i == self.cursor {
                 cur = (lines.len() - 1, col);
             }
-            push(&mut lines, ch, marked(i));
+            push(&mut lines, g, marked(i));
             col += cw;
         }
         if self.cursor == self.text.len() {
@@ -1256,7 +1467,8 @@ impl TextInput {
 }
 
 fn nth_char(text: &str, start: usize, end: usize, n: usize) -> usize {
-    text[start..end].char_indices().nth(n).map(|(i, _)| start + i).unwrap_or(end)
+    use unicode_segmentation::UnicodeSegmentation;
+    text[start..end].grapheme_indices(true).nth(n).map(|(i, _)| start + i).unwrap_or(end)
 }
 
 #[cfg(test)]

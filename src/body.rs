@@ -11,7 +11,7 @@
 
 use crate::edit::{self, Motion, Operator, Register, TextObj, VisualKind};
 use crate::input::TextInput;
-use crate::wrap::{char_width, str_width};
+use crate::wrap::str_width;
 use std::time::{Duration, Instant};
 
 /// 복사한 곳을 칠해 두는 시간 (LazyVim `vim.highlight.on_yank`)
@@ -144,8 +144,9 @@ impl Body {
         let row = &self.rows[r];
         let mut w = row.deco;
         let mut last = row.start;
-        for (i, c) in self.text()[row.start..row.end].char_indices() {
-            let cw = char_width(c);
+        use unicode_segmentation::UnicodeSegmentation;
+        for (i, g) in self.text()[row.start..row.end].grapheme_indices(true) {
+            let cw = crate::wrap::cluster_width(g);
             last = row.start + i;
             if w + cw > col {
                 return last;
@@ -203,23 +204,34 @@ impl Body {
         }
     }
 
-    /// `Ctrl+d` `Ctrl+u`: 보이는 곳(`top`)과 커서를 반 화면씩 (vim과 같다. scrolloff는 그리기가 맞춘다)
-    pub fn half_page(&mut self, down: bool, height: usize, top: &mut usize) {
+    /// 화면 스크롤 (`Ctrl+e` `Ctrl+f` `Ctrl+d` `zt` …, screen.rs): 보이는 곳(`top`)을 옮기고 커서를 그 안으로.
+    /// `first`면 커서는 그 줄 첫 글자, 아니면 `j` `k`처럼 화면 열을 지킨다
+    pub fn scroll(&mut self, s: crate::screen::Scroll, count: Option<usize>, height: usize, scrolloff: usize, top: &mut usize, first: bool) {
         if self.rows.is_empty() {
             return;
         }
-        let h = height.max(1);
-        let half = (h / 2).max(1);
-        let (r, last) = (self.row_of(self.cursor()), self.rows.len() - 1);
-        let t = if down {
-            *top = (*top + half).min(self.rows.len().saturating_sub(h));
-            (r + half).min(last)
-        } else {
-            *top = top.saturating_sub(half);
-            r.saturating_sub(half)
-        };
-        let want = self.want.unwrap_or_else(|| self.col_of(self.cursor()));
-        self.set_row(t, want);
+        let v = crate::screen::Viewport { top: *top, height, total: self.rows.len(), scrolloff };
+        let r = self.row_of(self.cursor());
+        let (t, row) = crate::screen::scroll(v, r, s, count);
+        *top = t;
+        self.goto_row(row, first);
+    }
+
+    /// 화면 줄 r로. `first`면 그 글 줄의 첫 글자 (`H` `M` `L` `z<CR>`), 아니면 화면 열을 지킨다
+    pub fn goto_row(&mut self, r: usize, first: bool) {
+        if self.rows.is_empty() {
+            return;
+        }
+        let r = r.min(self.rows.len() - 1);
+        if first {
+            let t = self.text();
+            let p = edit::first_nonblank(t, edit::line_start(t, self.rows[r].start));
+            self.buf.set_cursor(edit::clamp_normal(t, p));
+            self.want = None;
+        } else if r != self.row_of(self.cursor()) {
+            let want = self.want.unwrap_or_else(|| self.col_of(self.cursor()));
+            self.set_row(r, want);
+        }
     }
 
     /// 블록 처음으로. 아직 그리지 않은 블록이면 다음에 다시 만들 때
@@ -230,6 +242,21 @@ impl Body {
                 self.want = None;
             }
             None => self.pending_item = Some(i),
+        }
+    }
+
+    /// 블록 끝 줄의 첫 글자로 (`zk` `]z`). 아직 그리지 않은 블록이면 그 블록 처음으로
+    pub fn goto_item_end(&mut self, i: usize) {
+        match self.item_range(i) {
+            Some((s, e)) => {
+                let t = self.text();
+                // 끝 글자 자리 (검토 R3: e - 1은 한글 글자 가운데였다)
+                let q = if e > s { edit::prev(t, e) } else { s };
+                let p = edit::clamp_normal(t, edit::first_nonblank(t, edit::line_start(t, q)));
+                self.buf.set_cursor(p);
+                self.want = None;
+            }
+            None => self.goto_item(i),
         }
     }
 

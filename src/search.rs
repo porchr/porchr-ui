@@ -113,6 +113,27 @@ pub fn find_all(t: &str, p: &Pattern) -> Vec<(usize, usize)> {
 
 /// `[from, to)` 안에서 시작하는 찾은 곳들 (그리기는 보이는 곳만 찾는다). 끝은 to를 넘을 수 있다
 pub fn find_in(t: &str, from: usize, to: usize, p: &Pattern) -> Vec<(usize, usize)> {
+    clusters_only(t, find_in_raw(t, from, to, p))
+}
+
+/// 찾은 곳을 글자 모음에 맞춘다 (로드맵 T-2b 검토 R6, nvim과 같다): 끝 뒤가 결합 부호면 찾은 것이 아니다 (`e`는 `é`의
+/// 앞 반쪽을 찾지 않는다), 그 밖에 모음 가운데에서 끝나면 모음 끝까지 (`👍`는 `👍🏽`를 통째로)
+fn clusters_only(t: &str, found: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    found
+        .into_iter()
+        .filter_map(|(s, e)| {
+            if edit::snap(t, e) == e {
+                return Some((edit::snap(t, s), e));
+            }
+            if t[e..].chars().next().is_some_and(unicode_normalization::char::is_combining_mark) {
+                return None;
+            }
+            Some((edit::snap(t, s), edit::next(t, edit::snap(t, e))))
+        })
+        .collect()
+}
+
+fn find_in_raw(t: &str, from: usize, to: usize, p: &Pattern) -> Vec<(usize, usize)> {
     let mut out = vec![];
     if p.text.is_empty() || from >= t.len() {
         return out;
@@ -252,11 +273,13 @@ pub struct Cmdline {
     pub opened: Option<(usize, crate::model::Fold)>,
     /// 치는 동안의 결과 (찾기 줄 오른쪽)
     pub found: Option<Found>,
+    /// 연산자 뒤에 연 찾기 줄 (`d/글<CR>`, 로드맵 T-2b): Enter면 찾은 곳까지 그 연산자
+    pub op: Option<(crate::edit::Operator, Option<usize>)>,
 }
 
 impl Cmdline {
     pub fn new(backward: bool, origin: Origin, count: Option<usize>) -> Self {
-        Self { backward, input: TextInput::default(), origin, count, hist: None, opened: None, found: None }
+        Self { backward, input: TextInput::default(), origin, count, hist: None, opened: None, found: None, op: None }
     }
 
     pub fn prompt(&self) -> char {

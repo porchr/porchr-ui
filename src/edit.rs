@@ -9,7 +9,8 @@
 //! - 세로 이동(`j k gg G`)은 화면 열(한글은 2칸)을 지킨다. nvim 기본값(`nostartofline`)처럼 `gg`·`G`·`dd`도 열을 지킨다
 //! - 화면 줄 이동(`gj gk g0 g^ g$ gm`)은 감는 폭(`width`)으로 센다. 0이면 글 줄로 본다
 
-use crate::wrap::char_width;
+use crate::wrap::cluster_width;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 /// 글자 찾기 (`f F t T`, `;` `,`로 되풀이)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -78,6 +79,22 @@ pub enum Motion {
     /// `;` `,`: 마지막 글자 찾기를 같은·반대 방향으로 (UiState가 `Find`로 바꾼다)
     RepeatFind,
     RepeatFindBack,
+    /// `H` `M` `L`: 보이는 곳의 위·가운데·아래 줄 (UiState가 보이는 곳을 보고 `GotoLine`으로 바꾼다).
+    /// nvim 기본값(`nostartofline`)처럼 열을 지킨다
+    WindowTop,
+    WindowMiddle,
+    WindowBottom,
+    /// 그 글 줄(0부터), 줄 단위, 열을 지킨다 (`H` `M` `L`이 바뀐 것)
+    GotoLine(usize),
+    /// 마크로 가기 (로드맵 T-2b): `` `a ``는 그 자리(바이트, 글자 단위), `'a`는 그 줄(0부터)의 첫 글자 (줄 단위)
+    Pos(usize),
+    LineFirst(usize),
+    /// 연산자 뒤 찾기 (`d/글<CR>` `dn` `dN`): 마지막으로 찾은 것을 같은·반대 쪽으로 (UiState가 `Pos`로 바꾼다)
+    SearchNext,
+    SearchPrev,
+    /// `[(` `[{`: 앞의 짝 없는 여는 괄호, `])` `]}`: 뒤의 짝 없는 닫는 괄호 (로드맵 T-2b)
+    UnmatchedOpen(char),
+    UnmatchedClose(char),
 }
 
 /// 연산자와 쓸 때 범위를 어떻게 잡나 (`:h exclusive`, `:h linewise`)
@@ -134,20 +151,55 @@ impl Motion {
         Motion::LeftWrap,
         Motion::RepeatFind,
         Motion::RepeatFindBack,
+        Motion::WindowTop,
+        Motion::WindowMiddle,
+        Motion::WindowBottom,
+        Motion::UnmatchedOpen('('),
+        Motion::UnmatchedOpen('{'),
+        Motion::UnmatchedClose(')'),
+        Motion::UnmatchedClose('}'),
     ];
 
     pub fn kind(self) -> Kind {
         match self {
-            Motion::Up | Motion::Down | Motion::FirstLine | Motion::LastLine | Motion::NextLineFirst | Motion::PrevLineFirst | Motion::LineFirstDown => Kind::Linewise,
+            Motion::Up
+            | Motion::Down
+            | Motion::FirstLine
+            | Motion::LastLine
+            | Motion::NextLineFirst
+            | Motion::PrevLineFirst
+            | Motion::LineFirstDown
+            | Motion::WindowTop
+            | Motion::WindowMiddle
+            | Motion::WindowBottom
+            | Motion::GotoLine(_)
+            | Motion::LineFirst(_) => Kind::Linewise,
             Motion::WordEnd | Motion::BigWordEnd | Motion::WordEndPrev | Motion::BigWordEndPrev | Motion::LineEnd | Motion::MatchPair | Motion::LastNonBlank | Motion::ScreenLineEnd | Motion::BufferEnd => Kind::Inclusive,
             Motion::Find(f) if f.forward => Kind::Inclusive,
             _ => Kind::Exclusive,
         }
     }
 
+    /// 뛰기인가 (뛰기 전 자리를 `''`과 뛰기 목록에, vim jump-motions). `H` `M` `L`은 바뀌기 전에 본다
+    pub fn is_jump(self) -> bool {
+        matches!(
+            self,
+            Motion::FirstLine
+                | Motion::LastLine
+                | Motion::ParagraphPrev
+                | Motion::ParagraphNext
+                | Motion::SentencePrev
+                | Motion::SentenceNext
+                | Motion::MatchPair
+                | Motion::WindowTop
+                | Motion::WindowMiddle
+                | Motion::WindowBottom
+        )
+    }
+
     /// 세로 이동인가 (원하는 열을 지킨다)
     pub fn vertical(self) -> bool {
-        matches!(self, Motion::Up | Motion::Down | Motion::FirstLine | Motion::LastLine)
+        matches!(self, Motion::Up | Motion::Down | Motion::FirstLine | Motion::LastLine | Motion::GotoLine(_))
     }
 
     pub fn name(self) -> &'static str {
@@ -193,6 +245,18 @@ impl Motion {
             Motion::Find(_) => "motion.find",
             Motion::RepeatFind => "motion.repeat_find",
             Motion::RepeatFindBack => "motion.repeat_find_back",
+            Motion::WindowTop => "motion.window_top",
+            Motion::WindowMiddle => "motion.window_middle",
+            Motion::WindowBottom => "motion.window_bottom",
+            Motion::GotoLine(_) => "motion.goto_line",
+            Motion::Pos(_) => "motion.pos",
+            Motion::LineFirst(_) => "motion.line_first",
+            Motion::SearchNext => "motion.search_next",
+            Motion::SearchPrev => "motion.search_prev",
+            Motion::UnmatchedOpen('{') => "motion.unmatched_brace_prev",
+            Motion::UnmatchedOpen(_) => "motion.unmatched_paren_prev",
+            Motion::UnmatchedClose('}') => "motion.unmatched_brace_next",
+            Motion::UnmatchedClose(_) => "motion.unmatched_paren_next",
         }
     }
 
@@ -239,6 +303,18 @@ impl Motion {
             Motion::Find(_) => "글자 찾기",
             Motion::RepeatFind => "글자 찾기 되풀이",
             Motion::RepeatFindBack => "글자 찾기 반대로",
+            Motion::WindowTop => "보이는 곳 맨 위 줄",
+            Motion::WindowMiddle => "보이는 곳 가운데 줄",
+            Motion::WindowBottom => "보이는 곳 맨 아래 줄",
+            Motion::GotoLine(_) => "그 줄",
+            Motion::Pos(_) => "그 자리",
+            Motion::LineFirst(_) => "그 줄 첫 글자",
+            Motion::SearchNext => "다음 찾은 곳",
+            Motion::SearchPrev => "앞 찾은 곳",
+            Motion::UnmatchedOpen('{') => "앞 짝 없는 {",
+            Motion::UnmatchedOpen(_) => "앞 짝 없는 (",
+            Motion::UnmatchedClose('}') => "뒤 짝 없는 }",
+            Motion::UnmatchedClose(_) => "뒤 짝 없는 )",
         }
     }
 }
@@ -258,6 +334,8 @@ pub enum TextObj {
     Sentence { inner: bool },
     /// `it` `at`: XML·HTML 태그 짝
     Tag { inner: bool },
+    /// `gn` `gN`: 마지막으로 찾은 것의 다음·앞 찾은 곳 (로드맵 T-2b. 찾는 글은 UiState가 안다)
+    Match { forward: bool },
 }
 
 impl TextObj {
@@ -286,6 +364,8 @@ impl TextObj {
         TextObj::Sentence { inner: false },
         TextObj::Tag { inner: true },
         TextObj::Tag { inner: false },
+        TextObj::Match { forward: true },
+        TextObj::Match { forward: false },
     ];
 
     pub fn name(self) -> &'static str {
@@ -315,6 +395,8 @@ impl TextObj {
             T::Sentence { inner: false } => "textobj.a_sentence",
             T::Tag { inner: true } => "textobj.inner_tag",
             T::Tag { inner: false } => "textobj.a_tag",
+            T::Match { forward: true } => "textobj.next_match",
+            T::Match { forward: false } => "textobj.prev_match",
         }
     }
 
@@ -335,6 +417,8 @@ impl TextObj {
             T::Sentence { inner: false } => "문장과 공백",
             T::Tag { inner: true } => "태그 안",
             T::Tag { inner: false } => "태그까지",
+            T::Match { forward: true } => "다음 찾은 곳",
+            T::Match { forward: false } => "앞 찾은 곳",
         }
     }
 }
@@ -438,6 +522,9 @@ pub enum Cmd {
     /// `gp` `gP`: 붙이고 커서는 붙인 것 뒤로
     PasteAfterMove,
     PasteBeforeMove,
+    /// `]p` `[p`: 줄 단위면 지금 줄 들여쓰기에 맞춰 붙인다 (로드맵 T-2b)
+    PasteAfterIndent,
+    PasteBeforeIndent,
     /// `J` `gJ`: 줄 잇기 (gJ는 공백을 넣지 않는다)
     Join,
     JoinNoSpace,
@@ -468,6 +555,27 @@ pub enum Cmd {
     Dedent,
     /// INSERT `Ctrl+y`: 윗줄의 같은 열 글자
     CharAbove,
+    /// `gi`: INSERT에서 마지막으로 나온 자리(마크 `'^`)에서 입력 (로드맵 T-2b)
+    InsertLast,
+    /// `R`: 바꿔 쓰기 모드로 (숫자면 나올 때 친 것을 되풀이해 덮는다, 로드맵 T-2b)
+    ReplaceMode,
+    /// `U`: 마지막으로 바꾼 줄의 바꾸기를 모두 되돌린다 (`U`도 바꾸기라 다시 `U`면 되돌린 것을 되돌린다)
+    UndoLine,
+    /// 화면 스크롤 (로드맵 T-2b, screen.rs): `Ctrl+e` `Ctrl+y` 한 줄, `Ctrl+f` `Ctrl+b` 한 쪽
+    ScrollLineDown,
+    ScrollLineUp,
+    ScrollPageDown,
+    ScrollPageUp,
+    /// `zt` `z<CR>`, `zz` `z.`, `zb` `z-`: 커서 줄을 위·가운데·아래로 (`_first`는 첫 글자로)
+    ScrollTop,
+    ScrollTopFirst,
+    ScrollMiddle,
+    ScrollMiddleFirst,
+    ScrollBottom,
+    ScrollBottomFirst,
+    /// `z+` `z^`: 보이는 곳 바로 아래 줄을 맨 위로, 바로 위 줄을 맨 아래로
+    ScrollBelowWindow,
+    ScrollAboveWindow,
 }
 
 impl Cmd {
@@ -490,6 +598,8 @@ impl Cmd {
         Cmd::PasteBefore,
         Cmd::PasteAfterMove,
         Cmd::PasteBeforeMove,
+        Cmd::PasteAfterIndent,
+        Cmd::PasteBeforeIndent,
         Cmd::Join,
         Cmd::JoinNoSpace,
         Cmd::ToggleCaseChar,
@@ -509,7 +619,43 @@ impl Cmd {
         Cmd::Indent,
         Cmd::Dedent,
         Cmd::CharAbove,
+        Cmd::InsertLast,
+        Cmd::UndoLine,
+        Cmd::ReplaceMode,
+        Cmd::ScrollLineDown,
+        Cmd::ScrollLineUp,
+        Cmd::ScrollPageDown,
+        Cmd::ScrollPageUp,
+        Cmd::ScrollTop,
+        Cmd::ScrollTopFirst,
+        Cmd::ScrollMiddle,
+        Cmd::ScrollMiddleFirst,
+        Cmd::ScrollBottom,
+        Cmd::ScrollBottomFirst,
+        Cmd::ScrollBelowWindow,
+        Cmd::ScrollAboveWindow,
     ];
+
+    /// 화면 스크롤 명령 (입력창·본문, screen.rs)
+    pub fn is_scroll(self) -> bool {
+        matches!(
+            self,
+            Cmd::HalfPageDown
+                | Cmd::HalfPageUp
+                | Cmd::ScrollLineDown
+                | Cmd::ScrollLineUp
+                | Cmd::ScrollPageDown
+                | Cmd::ScrollPageUp
+                | Cmd::ScrollTop
+                | Cmd::ScrollTopFirst
+                | Cmd::ScrollMiddle
+                | Cmd::ScrollMiddleFirst
+                | Cmd::ScrollBottom
+                | Cmd::ScrollBottomFirst
+                | Cmd::ScrollBelowWindow
+                | Cmd::ScrollAboveWindow
+        )
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -531,6 +677,8 @@ impl Cmd {
             Cmd::PasteBefore => "edit.paste_before",
             Cmd::PasteAfterMove => "edit.paste_after_move",
             Cmd::PasteBeforeMove => "edit.paste_before_move",
+            Cmd::PasteAfterIndent => "edit.paste_after_indent",
+            Cmd::PasteBeforeIndent => "edit.paste_before_indent",
             Cmd::Join => "edit.join",
             Cmd::JoinNoSpace => "edit.join_nospace",
             Cmd::ToggleCaseChar => "edit.toggle_case_char",
@@ -550,6 +698,21 @@ impl Cmd {
             Cmd::Indent => "edit.indent",
             Cmd::Dedent => "edit.dedent",
             Cmd::CharAbove => "edit.char_above",
+            Cmd::InsertLast => "edit.insert_last",
+            Cmd::UndoLine => "edit.undo_line",
+            Cmd::ReplaceMode => "edit.replace_mode",
+            Cmd::ScrollLineDown => "scroll.line_down",
+            Cmd::ScrollLineUp => "scroll.line_up",
+            Cmd::ScrollPageDown => "scroll.page_down",
+            Cmd::ScrollPageUp => "scroll.page_up",
+            Cmd::ScrollTop => "scroll.cursor_top",
+            Cmd::ScrollTopFirst => "scroll.cursor_top_first",
+            Cmd::ScrollMiddle => "scroll.cursor_middle",
+            Cmd::ScrollMiddleFirst => "scroll.cursor_middle_first",
+            Cmd::ScrollBottom => "scroll.cursor_bottom",
+            Cmd::ScrollBottomFirst => "scroll.cursor_bottom_first",
+            Cmd::ScrollBelowWindow => "scroll.below_window",
+            Cmd::ScrollAboveWindow => "scroll.above_window",
         }
     }
 
@@ -573,6 +736,8 @@ impl Cmd {
             Cmd::PasteBefore => "앞에 붙이기",
             Cmd::PasteAfterMove => "뒤에 붙이고 그 뒤로",
             Cmd::PasteBeforeMove => "앞에 붙이고 그 뒤로",
+            Cmd::PasteAfterIndent => "뒤에 붙이기 (들여쓰기 맞춤)",
+            Cmd::PasteBeforeIndent => "앞에 붙이기 (들여쓰기 맞춤)",
             Cmd::Join => "줄 잇기",
             Cmd::JoinNoSpace => "줄 잇기 (공백 없이)",
             Cmd::ToggleCaseChar => "대소문자 바꾸기",
@@ -592,6 +757,21 @@ impl Cmd {
             Cmd::Indent => "들여쓰기",
             Cmd::Dedent => "내어쓰기",
             Cmd::CharAbove => "윗줄 글자 넣기",
+            Cmd::InsertLast => "지난 입력 자리에서 입력",
+            Cmd::UndoLine => "줄 되돌리기",
+            Cmd::ReplaceMode => "바꿔 쓰기",
+            Cmd::ScrollLineDown => "한 줄 아래로 스크롤",
+            Cmd::ScrollLineUp => "한 줄 위로 스크롤",
+            Cmd::ScrollPageDown => "한 쪽 아래",
+            Cmd::ScrollPageUp => "한 쪽 위",
+            Cmd::ScrollTop => "커서 줄을 맨 위로",
+            Cmd::ScrollTopFirst => "커서 줄을 맨 위로 (첫 글자)",
+            Cmd::ScrollMiddle => "커서 줄을 가운데로",
+            Cmd::ScrollMiddleFirst => "커서 줄을 가운데로 (첫 글자)",
+            Cmd::ScrollBottom => "커서 줄을 맨 아래로",
+            Cmd::ScrollBottomFirst => "커서 줄을 맨 아래로 (첫 글자)",
+            Cmd::ScrollBelowWindow => "아래 줄을 맨 위로",
+            Cmd::ScrollAboveWindow => "위 줄을 맨 아래로",
         }
     }
 }
@@ -624,12 +804,31 @@ pub fn char_at(t: &str, p: usize) -> Option<char> {
     t.get(p..)?.chars().next()
 }
 
+/// 다음 글자 자리. 글자는 글자 모음(NFD 한글 `보` = 자모 둘, `é` = e + 결합 부호, ZWJ 그림 글자)이다 (nvim과 같다, 로드맵 T-2b)
 pub fn next(t: &str, p: usize) -> usize {
-    char_at(t, p).map(|c| p + c.len_utf8()).unwrap_or(p)
+    t.get(p..).and_then(|s| s.graphemes(true).next()).map(|g| p + g.len()).unwrap_or(p)
 }
 
 pub fn prev(t: &str, p: usize) -> usize {
-    t[..p].char_indices().next_back().map(|(i, _)| i).unwrap_or(0)
+    t[..p].grapheme_indices(true).next_back().map(|(i, _)| i).unwrap_or(0)
+}
+
+/// p가 든 글자 모음의 처음 (커서가 모음 가운데에 서지 않게)
+pub fn snap(t: &str, p: usize) -> usize {
+    let mut p = p.min(t.len());
+    while !t.is_char_boundary(p) {
+        p -= 1;
+    }
+    let mut c = GraphemeCursor::new(p, t.len(), true);
+    match c.is_boundary(t, 0) {
+        Ok(false) => c.prev_boundary(t, 0).ok().flatten().unwrap_or(0),
+        _ => p,
+    }
+}
+
+/// 글자 모음들: (줄 안 위치, 폭)
+fn clusters(s: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
+    s.grapheme_indices(true).map(|(i, g)| (i, cluster_width(g)))
 }
 
 pub fn line_start(t: &str, p: usize) -> usize {
@@ -674,15 +873,14 @@ pub fn first_nonblank(t: &str, ls: usize) -> usize {
 
 /// 줄 처음부터 p까지의 화면 칸 수
 pub fn col_of(t: &str, p: usize) -> usize {
-    t[line_start(t, p)..p].chars().map(char_width).sum()
+    crate::wrap::str_width(&t[line_start(t, p)..p])
 }
 
 /// 줄 처음 ls에서 화면 열 col을 덮는 글자의 위치 (줄이 짧으면 줄 끝)
 pub fn pos_at_col(t: &str, ls: usize, col: usize) -> usize {
     let le = line_end(t, ls);
     let mut w = 0;
-    for (i, c) in t[ls..le].char_indices() {
-        let cw = char_width(c);
+    for (i, cw) in clusters(&t[ls..le]) {
         if w + cw > col {
             return ls + i;
         }
@@ -698,7 +896,7 @@ pub fn clamp_normal(t: &str, p: usize) -> usize {
     if p >= le && le > ls {
         prev(t, le)
     } else {
-        p
+        snap(t, p)
     }
 }
 
@@ -1139,8 +1337,7 @@ fn screen_rows(t: &str, ls: usize, width: usize) -> Vec<usize> {
     let le = line_end(t, ls);
     let mut rows = vec![ls];
     let mut col = 0;
-    for (i, c) in t[ls..le].char_indices() {
-        let cw = char_width(c);
+    for (i, cw) in clusters(&t[ls..le]) {
         if col + cw > width && col > 0 {
             rows.push(ls + i);
             col = 0;
@@ -1148,6 +1345,24 @@ fn screen_rows(t: &str, ls: usize, width: usize) -> Vec<usize> {
         col += cw;
     }
     rows
+}
+
+/// 글 전체의 화면 줄 처음들 (폭 width, 0이면 글 줄)
+pub fn all_screen_rows(t: &str, width: usize) -> Vec<usize> {
+    let mut rows = vec![];
+    let mut ls = 0;
+    loop {
+        if width == 0 {
+            rows.push(ls);
+        } else {
+            rows.extend(screen_rows(t, ls, width));
+        }
+        let le = line_end(t, ls);
+        if le >= t.len() {
+            return rows;
+        }
+        ls = le + 1;
+    }
 }
 
 /// p가 든 화면 줄 `[s, e)`과 그 글 줄의 화면 줄들, 몇째인가
@@ -1163,8 +1378,7 @@ fn screen_row(t: &str, p: usize, width: usize) -> (usize, usize, Vec<usize>, usi
 fn pos_in_row(t: &str, s: usize, e: usize, col: usize) -> usize {
     let mut w = 0;
     let mut last = s;
-    for (i, c) in t[s..e].char_indices() {
-        let cw = char_width(c);
+    for (i, cw) in clusters(&t[s..e]) {
         last = s + i;
         if w + cw > col {
             return last;
@@ -1180,7 +1394,7 @@ fn pos_in_row(t: &str, s: usize, e: usize, col: usize) -> usize {
 
 fn screen_vertical(t: &str, p: usize, down: bool, n: usize, width: usize) -> Option<usize> {
     let (s, _, _, _) = screen_row(t, p, width);
-    let col: usize = t[s..p].chars().map(char_width).sum();
+    let col = crate::wrap::str_width(&t[s..p]);
     let mut q = p;
     for _ in 0..n {
         let (s, e, rows, r) = screen_row(t, q, width);
@@ -1377,7 +1591,32 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize, w
         Motion::BufferStart => to_line(0),
         Motion::BufferEnd => t.len(),
         Motion::Find(f) => find_char(t, p, f, n)?,
-        Motion::RepeatFind | Motion::RepeatFindBack => return None,
+        Motion::RepeatFind | Motion::RepeatFindBack | Motion::WindowTop | Motion::WindowMiddle | Motion::WindowBottom | Motion::SearchNext | Motion::SearchPrev => return None,
+        Motion::GotoLine(l) => to_line(l.min(last)),
+        Motion::Pos(q) => {
+            let mut q = q.min(t.len());
+            while !t.is_char_boundary(q) {
+                q -= 1;
+            }
+            q
+        }
+        Motion::LineFirst(l) => first_nonblank(t, nth_line_start(t, l.min(last))),
+        Motion::UnmatchedOpen(open) => {
+            let close = if open == '{' { '}' } else { ')' };
+            let mut q = p;
+            for _ in 0..n {
+                q = unmatched_open(t, q, open, close)?;
+            }
+            q
+        }
+        Motion::UnmatchedClose(close) => {
+            let open = if close == '}' { '{' } else { '(' };
+            let mut q = p;
+            for _ in 0..n {
+                q = unmatched_close(t, next(t, q), open, close)?;
+            }
+            q
+        }
         Motion::ScreenDown | Motion::ScreenUp if width == 0 => {
             return motion(t, p, if m == Motion::ScreenDown { Motion::Down } else { Motion::Up }, count, want, 0);
         }
@@ -1404,7 +1643,7 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize, w
         }
         Motion::LineMiddle => {
             let le = line_end(t, p);
-            let w: usize = t[ls..le].chars().map(char_width).sum();
+            let w = crate::wrap::str_width(&t[ls..le]);
             pos_in_row(t, ls, le, w / 2)
         }
     };
@@ -1429,7 +1668,7 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize, w
             | Motion::BufferStart
             | Motion::BufferEnd
     ) || (m == Motion::MatchPair && count.is_some())
-        || matches!(m, Motion::Find(_));
+        || matches!(m, Motion::Find(_) | Motion::GotoLine(_) | Motion::Pos(_) | Motion::LineFirst(_));
     if q == p && !still_ok {
         return None;
     }
@@ -1438,8 +1677,9 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize, w
 
 /// 이동이 줄 단위로 범위를 잡는가 (`N%`는 숫자가 있을 때만)
 fn kind_of(m: Motion, count: Option<usize>) -> Kind {
+    // `N%`는 글자 단위(끝 안 넣기)로 친다: nvim의 `d50%`는 간 줄을 지우지 않는다 (줄 처음끼리면 끝 줄 앞까지 줄 단위)
     if m == Motion::MatchPair && count.is_some() {
-        Kind::Linewise
+        Kind::Exclusive
     } else {
         m.kind()
     }
@@ -1448,6 +1688,12 @@ fn kind_of(m: Motion, count: Option<usize>) -> Kind {
 /// 연산자가 다룰 범위 `[start, end)`와 줄 단위인가. 이동이 실패하면 None, 범위가 비면 start == end.
 /// 줄 단위면 start는 첫 줄의 처음, end는 끝 줄의 줄 끝('\n' 자리)이다
 pub fn op_range(t: &str, p: usize, m: Motion, count: Option<usize>, op: Operator, want: usize, width: usize) -> Option<(usize, usize, bool)> {
+    op_range_kind(t, p, m, count, op, want, width).map(|(s, e, k)| (s, e, k == Kind::Linewise))
+}
+
+/// `op_range`와 같고, 특례를 거친 뒤의 단위도 낸다 (`cw` `dw`의 줄 끝·끝이 줄 처음인 끝 안 넣기는 끝 글자를 넣는 셈이다, `:h exclusive`).
+/// 끝 넣기면 범위 `[s, e)`의 끝 글자가 이동의 끝이다
+fn op_range_kind(t: &str, p: usize, m: Motion, count: Option<usize>, op: Operator, want: usize, width: usize) -> Option<(usize, usize, Kind)> {
     let big = matches!(m, Motion::BigWordNext | Motion::BigWordPrev | Motion::BigWordEnd);
     // `cw`는 단어 위에서 `ce`처럼 (뒤 공백을 넣지 않는다, `:h cw`)
     if op == Operator::Change && matches!(m, Motion::WordNext | Motion::BigWordNext) && class_at(t, p, big) != 0 {
@@ -1455,30 +1701,37 @@ pub fn op_range(t: &str, p: usize, m: Motion, count: Option<usize>, op: Operator
         for _ in 1..count.unwrap_or(1).max(1) {
             q = word_end(t, q, big, false);
         }
-        return Some((p, inclusive_end(t, q), false));
+        return Some((p, inclusive_end(t, q), Kind::Inclusive));
     }
     let q = motion(t, p, m, count, want, width)?;
     let (s, e) = (p.min(q), p.max(q));
     match kind_of(m, count) {
-        Kind::Linewise => Some(lines_range(t, line_of(t, s), line_of(t, e))),
-        Kind::Inclusive => Some((s, inclusive_end(t, e), false)),
+        Kind::Linewise => {
+            let (s, e, _) = lines_range(t, line_of(t, s), line_of(t, e));
+            Some((s, e, Kind::Linewise))
+        }
+        Kind::Inclusive => Some((s, inclusive_end(t, e), Kind::Inclusive)),
         Kind::Exclusive => {
             let mut e = e;
-            // `dw`: 넘어간 마지막 단어가 줄 끝이면 다음 줄로 넘어가지 않는다 (`:h dw` 특례)
+            let mut kind = Kind::Exclusive;
+            // `dw`: 넘어간 마지막 단어가 줄 끝이면 다음 줄로 넘어가지 않는다 (`:h dw` 특례: 그 단어 끝까지 넣는다)
             if matches!(m, Motion::WordNext | Motion::BigWordNext) && line_of(t, q) > line_of(t, p) {
                 let ls = line_start(t, q);
                 if t[ls..q].chars().all(blank) {
                     e = (ls - 1).max(p);
+                    kind = Kind::Inclusive;
                 }
             }
             // 끝이 줄 처음이면 앞 줄 끝까지만 (`:h exclusive`). 시작이 줄 첫 글자 앞이면 줄 단위가 된다
             if e > s && e == line_start(t, e) && line_of(t, s) < line_of(t, e) {
                 if s <= first_nonblank(t, line_start(t, s)) {
-                    return Some(lines_range(t, line_of(t, s), line_of(t, e) - 1));
+                    let (s, e, _) = lines_range(t, line_of(t, s), line_of(t, e) - 1);
+                    return Some((s, e, Kind::Linewise));
                 }
                 e -= 1;
+                kind = Kind::Inclusive;
             }
-            Some((s, e, false))
+            Some((s, e, kind))
         }
     }
 }
@@ -1490,6 +1743,43 @@ fn inclusive_end(t: &str, e: usize) -> usize {
         Some(_) => next(t, e),
     }
 }
+
+/// 줄들의 들여쓰기를 첫 줄이 `to`칸이 되게 옮긴다 (`]p`. 줄 사이 차이는 지킨다, 빈 줄은 그대로)
+pub fn reindent(text: &str, to: usize) -> String {
+    let base = text.lines().find(|l| !l.trim().is_empty()).map(|l| indent_of(l, 0).0).unwrap_or(0);
+    let mut out = String::with_capacity(text.len());
+    for l in text.split_inclusive('\n') {
+        let body = l.trim_end_matches('\n');
+        if body.trim().is_empty() {
+            out.push_str(l);
+            continue;
+        }
+        let (w, bytes) = indent_of(body, 0);
+        out.push_str(&indent_str((w + to).saturating_sub(base)));
+        out.push_str(&l[bytes..]);
+    }
+    out
+}
+
+/// 연산자 뒤 `v` `V` (로드맵 T-2b, `:h o_v`): `linewise`면 줄 단위로. 아니면 줄 단위 이동은 글자 단위(끝은 넣지 않는다)로,
+/// 글자 단위는 끝 글자를 넣고 빼기를 뒤집는다. `cw` `dw` 특례를 거친 뒤에 바꾼다 (검토 R8: `dVw`가 다음 줄까지 지웠다)
+#[allow(clippy::too_many_arguments)]
+pub fn op_range_forced(t: &str, p: usize, m: Motion, count: Option<usize>, op: Operator, want: usize, width: usize, linewise: bool) -> Option<(usize, usize, bool)> {
+    let (s, e, k) = op_range_kind(t, p, m, count, op, want, width)?;
+    let last = if e > s { prev(t, e) } else { s };
+    if linewise {
+        return Some(if k == Kind::Linewise { (s, e, true) } else { lines_range(t, line_of(t, s), line_of(t, last)) });
+    }
+    match k {
+        Kind::Linewise => {
+            let q = motion(t, p, m, count, want, width)?;
+            Some((p.min(q), p.max(q), false))
+        }
+        Kind::Inclusive => Some((s, last, false)),
+        Kind::Exclusive => Some((s, inclusive_end(t, e), false)),
+    }
+}
+
 
 /// a째 줄부터 b째 줄까지 (줄 단위 범위)
 pub fn lines_range(t: &str, a: usize, b: usize) -> (usize, usize, bool) {
@@ -1510,6 +1800,7 @@ pub fn textobj(t: &str, p: usize, obj: TextObj, count: usize) -> Option<(usize, 
         TextObj::Paragraph { inner } => paragraph_obj(t, p, inner, n),
         TextObj::Sentence { inner } => sentence_obj(t, p, inner).map(|(s, e)| (s, e, false)),
         TextObj::Tag { inner } => tag_obj(t, p, inner, n).map(|(s, e)| (s, e, false)),
+        TextObj::Match { .. } => None,
     }
 }
 
@@ -1634,6 +1925,22 @@ fn unmatched_open(t: &str, q: usize, open: char, close: char) -> Option<usize> {
         } else if c == open {
             if depth == 0 {
                 return Some(i);
+            }
+            depth -= 1;
+        }
+    }
+    None
+}
+
+/// q부터 뒤로 처음 나오는 짝 없는 닫는 괄호
+fn unmatched_close(t: &str, q: usize, open: char, close: char) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, c) in t[q.min(t.len())..].char_indices() {
+        if c == open {
+            depth += 1;
+        } else if c == close {
+            if depth == 0 {
+                return Some(q + i);
             }
             depth -= 1;
         }
@@ -1867,7 +2174,7 @@ pub fn map_case(s: &str, op: Operator) -> String {
 
 /// 줄 잇기에서 지울 주석 앞머리 (nvim `formatoptions` j, 기본 `comments`의 `//` `#`(뒤 공백) `%` `XCOMM` `>` `-`(뒤 공백)
 /// `*`(뒤 공백)). 줄 처음 공백 뒤 앞머리 글자 수
-fn comment_leader(line: &str) -> Option<usize> {
+pub(crate) fn comment_leader(line: &str) -> Option<usize> {
     let lead = line.len() - line.trim_start_matches(is_space).len();
     let rest = &line[lead..];
     for (pat, need_blank) in [("//", false), ("XCOMM", false), ("#", true), ("%", false), ("-", true), ("*", true)] {
@@ -1956,7 +2263,8 @@ fn numbers(line: &str) -> Vec<(usize, usize, i128, u32)> {
                 j += 1;
             }
             let neg = i > 0 && b[i - 1] == b'-';
-            let v: i128 = line[i..j].parse().unwrap_or(i128::MAX);
+            // nvim은 64비트 부호 없는 수로 센다: 그보다 크면 그 끝에서 멈춘다
+            let v: i128 = line[i..j].parse::<u128>().map(|x| x.min(u64::MAX as u128) as i128).unwrap_or(u64::MAX as i128);
             out.push((if neg { i - 1 } else { i }, j, if neg { -v } else { v }, 0));
             i = j;
             continue;
@@ -2026,7 +2334,8 @@ pub fn add_number(t: &str, ls: usize, from: usize, limit: Option<usize>, delta: 
             })?
         }
     };
-    let new = format_number(&line[s..e], v.saturating_add(delta), radix);
+    let nv = if radix == 0 { v.saturating_add(delta).clamp(-(u64::MAX as i128), u64::MAX as i128) } else { v.saturating_add(delta) };
+    let new = format_number(&line[s..e], nv, radix);
     let mut out = String::with_capacity(t.len() + 4);
     out.push_str(&t[..ls + s]);
     out.push_str(&new);

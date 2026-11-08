@@ -601,3 +601,415 @@ yi{	x |{\n}
 daw	foo bar| 
 d}	a\n|b
 y}	a\n|b
+
+# 뛰기 (로드맵 T-2b): 입력창 마크 a~z와 '' ``, 뛰기 목록 Ctrl+o Ctrl+i, 바꾼 곳 목록 g; g,, 특별 마크 '[ '] '< '> '^ '. , gi
+majj'a	a|bc\ndef\nghi
+majj`a	a|bc\ndef\nghi
+majjd'a	a|bc\ndef\nghi
+majjy`a	a|bc\ndef\nghi
+jmaggdd'a	abc\nd|ef\nghi
+jmaggdd`a	abc\nde|f\nghi
+jmaggO<Esc>`a	abc\nde|f\nghi
+mxjjdd'x	abc\ndef\n|ghi
+'a	a|bc\ndef
+G''	a|bc\ndef\nghi
+G``	a|bc\ndef\nghi
+Gk''	a|bc\ndef\nghi
+G<C-o>	a|bc\ndef\nghi
+G<C-o><C-i>	a|bc\ndef\nghi
+Ggg<C-o>	a|bc\ndef\nghi
+Ggg<C-o><C-o>	ab|c\ndef\nghi
+Ggg<C-o><C-o><C-i>	ab|c\ndef\nghi
+2G3G<C-o><C-o>	a|bc\ndef\nghi\njkl
+2G3G2<C-o>	a|bc\ndef\nghi\njkl
+}<C-o>	a|b\n\ncd
+%<C-o>	|(a\nb)
+/g<CR><C-o>	a|bc\ndef\nghi
+n<C-o>	abc
+<C-o>	ab|c
+G<C-o>x	a|bc\ndef
+jx2jxg;	abc\ndef\n|ghi\njkl\nmno
+jx2jxg;g;	abc\ndef\n|ghi\njkl\nmno
+jx2jxg;g;g,	abc\ndef\n|ghi\njkl\nmno
+g;	a|bc
+jxgg'.	abc\nd|ef\nghi
+jxgg`.	abc\nd|ef\nghi
+jAxy<Esc>gg`.	abc\nd|ef\nghi
+jAxy<Esc>gg'.	abc\nd|ef\nghi
+yjG'[	a|bc\ndef\nghi
+yjG']	a|bc\ndef\nghi
+yiwG`]	a|bc def\nghi
+p`[	abc\n|def
+p`]	abc\n|def
+ywP`]	|ab cd
+vjl<Esc>gg'>	a|bc\ndef\nghi
+vjl<Esc>gg`>	a|bc\ndef\nghi
+vjl<Esc>G`<	a|bc\ndef\nghi
+Vj<Esc>G'<	a|bc\ndef\nghi
+ifoo<Esc>gg`^	abc\nd|ef\nghi
+ifoo<Esc>gggi!	abc\nd|ef\nghi
+Ax<Esc>Ggi!	abc\nd|ef\nghi
+gi!	a|bc
+ifoo<Esc>gg'^	abc\nd|ef\nghi
+majjmbgg]`	a|bc\ndef\nghi
+majjmbgg2]`	a|bc\ndef\nghi
+majjmb['	a|bc\ndef\nghi
+majjmbG[`	a|bc\ndef\nghi
+mbkma]'	abc\ndef\ng|hi
+'(	a b. c |d. e
+'}	a\n|b\n\nc
+
+# 찾기 잇기 (로드맵 T-2b): gn gN cgn + ., g* g#, gd gD, 연산자 뒤 / ? n N
+/ab<CR>0cgnX<Esc>.	|ab ab ab
+/ab<CR>0cgnX<Esc>..	|ab\nab\nab
+/ab<CR>0dgn	|ab ab ab
+/ab<CR>0dgN	xx ab ab|
+/ab<CR>0gn	|x ab ab
+/ab<CR>0gny	|x ab ab
+/ab<CR>0gngn	|x ab ab ab
+/ab<CR>$gN	|x ab ab ab
+/ab<CR>0lgnd	|ab x ab
+g*	|ab abc ab
+g#	ab abc |ab
+2g*	|ab abc ab
+gd	foo bar |foo
+gD	x foo\nfoo |foo
+gdx	a foo |foo
+d/c<CR>	|ab cd ef
+d/c<CR>.	|ab cd ef cd
+d?a<CR>	xa b |c
+c/d<CR>X<Esc>	|ab cd
+y/d<CR>	|ab cd
+d2/b<CR>	|ab ab ab
+/b<CR>0dn	|ab ab ab
+/b<CR>$dN	ab ab a|b
+d/x<CR>	|ab\nxy
+d/ab<CR>	|ab ab
+dvj	a|bc\ndef
+dve	|abc def
+dvw	|abc def
+dVw	ab|c def\nx
+yVl	|abc\ndef
+dv$	a|bc
+gd	foo\n- foo\nbar |foo
+gd	# foo\nfoo\nx |foo
+dH.	a\nb\n|c\nd\ne
+
+# 글자 모음 (로드맵 T-2b): Finder가 만든 NFD 한글(자모 둘이 한 글자), 결합 부호(é = e + ◌́), ZWJ 그림 글자, 국기, 피부색. 모음 하나가 글자 하나다
+x	|보고서
+lx	|보고서
+$x	|보고서
+x	|éb
+lx	|éb
+x	|👨‍👩‍👧b
+lx	|👨‍👩‍👧b
+x	|🇰🇷b
+rx	|éb
+~	|éb
+vy	|👨‍👩‍👧b
+dl	|보고서
+fb	|ééb
+e	|보고서 x
+w	|보고서 x
+a!<Esc>	|보고서
+i<BS><Esc>	보|고서
+A<BS><Esc>	|é
+5|	|보고서abc
+gJ	|é\nb
+yl	|👍🏽b
+x	|👍🏽b
+j	보고서|x\nabcdef
+k	ab|cdef\n보고서
+vjy	|éx\néy
+3x	|보고서ab
+X	é|b
+hx	👨‍👩‍👧|b
+diw	|보고서 x
+yiw	x éé|b
+cwz<Esc>	|보고서 x
+i<C-w><Esc>	ab 보고서|
+
+# 그 밖 (로드맵 T-2b): d50%, 큰 수의 Ctrl+a, [( [{ ]) ]}, 숫자를 세다가 Del, ]p [p, 줄을 나눌 때 뒤 글 앞 공백, visual gv
+d50%	|a\nb\nc\nd
+d50%	a\nb\n|c\nd
+d50%	|a\nb\nc
+<C-a>	|9223372036854775807
+<C-x>	|-9223372036854775808
+<C-a>	|18446744073709551616
+5<C-a>	|9223372036854775805
+[(	(a (b) |c)
+[{	{a {b} |c}
+])	(a |(b) c)
+]}	{a |{b} c}
+2[(	((a |b))
+d])	(a |b c)
+3<Del>	|abcde
+5<Del>	a|bc
+12<Del>x	|abcde
+kyyj]p	a\n  |b
+kyyj[p	a\n  |b
+yyj]p	    |a\nb
+yyj]p	  |a\n    b\nc
+ylj]p	|a\nb
+i<C-j><Esc>	  a| b
+i<C-j><Esc>	  a|  b
+vl<Esc>wwvgvd	|ab cd ef
+vl<Esc>wwvgvgvd	|ab cd ef
+# U (줄 되돌리기), INSERT 화살표가 실행 취소를 나눈다
+xxU	|abc
+xxUU	|abc
+xxUu	|abc
+xjxkU	|ab\ncd
+xjxU	|ab\ncd
+iab<Left>c<Esc>u	|x
+iab<Right>c<Esc>u	|x
+ia<Esc>Ab<Esc>u	|x
+iab<Left>c<Esc>.	|x
+iab<Left>c<Esc>uu	|x
+oab<Left>c<Esc>u	|x
+# R 바꿔 쓰기 (Insert 키로 INSERT와 오간다)
+Rxy<Esc>	|abc
+Rxyz<Esc>	|ab
+Rxy<BS><Esc>	|abc
+Rxy<BS><BS><BS><Esc>	a|bc
+Rx<C-j>y<Esc>	|abc
+3Rab<Esc>	|xxxxxxxx
+Ra<Esc>.	|xxxx
+Rab<Esc>j.	|xxxx\nyyyy
+i<Insert>xy<Esc>	|abc
+Rx<Insert>y<Esc>	|abc
+Rx<Esc>u	|abc
+R가나<Esc>	|abc
+R<BS>x<Esc>	a|bc
+# INSERT Ctrl+o: normal 명령 하나
+iab<C-o>0x<Esc>	|cd
+A<C-o>gg!<Esc>	a\n|b
+ix<C-o>dd<Esc>	a\n|b
+ia<C-o>x<Esc>	|bcd
+A<C-o>~<Esc>	|ab
+i<C-o>3lx<Esc>	|abcde
+A<C-o>dbx<Esc>	ab |cd
+i<C-o>vld<Esc>	|abcd
+Ra<C-o>lb<Esc>	|xyz
+# visual 바꾸기의 . (같은 넓이: 한 줄이면 같은 글자 수, 여러 줄이면 같은 줄 수와 끝 줄의 열, 줄 단위면 같은 줄 수)
+vlcX<Esc>w.	|ab cd ef
+vjd.	|a\nb\nc\nd\ne
+Vd.	|a\nb\nc
+Vjd.	|a\nb\nc\nd\ne
+vlU.	|ab cd
+vlrx..	|abcdef
+vlrxw.	|ab cd
+vl~w.	|ab cd
+vlJ.	|a\nb\nc\nd
+vlxw.	|ab cd ef
+v$dj.	|ab\ncd\nef
+vjlyp.	|ab\ncd
+
+# 합치기 전 검토 (T-2b) R1~R10
+i<C-o>yy<Del><Del><Esc>	ab|c
+A<C-o>yiw<End><BS><BS><Esc>	ab|c
+o<C-o>j<Esc>	  a|b\n가나
+o<C-o>jx<Esc>	  a|b\nxyz
+Rab<C-w><Esc>	|xyz cd
+Rab<C-u><Esc>	|xyz cd
+Rab<End>c<BS><BS><Esc>	|xyzw
+Rab<Left><BS><Esc>	|xyzw
+Rab<C-r>"<Esc>	|xyzw
+yiwwRab<C-r>"<Esc>	|xy abcd
+vlrx	|가나다
+vlr가	|👨‍👩‍👧ab
+/👍<CR>cgnx<Esc>	|👍🏽 a 👍🏽
+/e<CR>cgnx<Esc>	|café e
+vlldw.	|가나다 abcdefgh
+vjd.	|가나\n다라\nabcd\nefgh
+v$d.	a|bc\ndef\ng
+dVw	가|나다\n라마바
+cvwX<Esc>	a |bc\nd
+dvw	a |b\nc
+vjd`>	ab|c\ndef\nghi
+mx0iZZ<Esc>`x	a\nb|cd
+mxjdd`x	ab|c\ndef\nghi
+mxkddj`x	abc\nde|f\nghi
+/foo<CR>vgny	|a foo b foo
+x0iZ<Esc>U	a|bcd
+
+# 합치기 전 검토가 더한 줄 (T-2b)
+R나<BS><BS><Esc>	가|다라
+R나다라마<BS><BS><Esc>	|가나
+Rab<Left>c<Esc>	|xyzw
+3Rab<Esc>	|xyzwvu
+R가<Esc>j.	|ab\ncd
+R👍<Esc>	|👨‍👩‍👧x
+Rx<Esc>	|éa
+Rxy<Esc>	|가나
+Rx<S-CR>y<Esc>	a|bcd
+Rx<S-CR>y<BS><BS><Esc>	a|bcd
+Rab<Del><Esc>	|xyzw
+Ra<Insert>b<Esc>	|xyzw
+ia<Insert>b<BS><BS><Esc>	|xyzw
+R<C-o>lx<Esc>	|abcd
+Rx<C-o>ly<BS><BS><Esc>	|abcd
+A<C-o>bX<Esc>	foo ba|r
+i<C-o>$x<Esc>	|abc
+A<C-o>hx<Esc>	ab|c
+o<C-o>kx<Esc>	  a|b
+o<C-o>x<Esc>	  a|b
+A가<C-o>u<Esc>	ab|c
+I<C-o>3l가<Esc>	|한글단어
+A<C-o>yiw<C-r>"<Esc>	foo ba|r
+ix<C-o>dd<Esc>	a|b\ncd
+A<C-o>0<Esc>	가나|다
+A<C-o>k<Esc>	abcdef\nab|c
+A<C-o>kx<Esc>	ab\nabc|def
+i<C-o>vly<Esc>	a|bcd
+i<C-o>2w<Esc>	|a b c d
+A<C-o>~<Esc>	ab|c
+vlld.	|가나다라마바사
+Vj>.	|a\nb\nc
+vlUw.	|ab cd
+vllc가<Esc>w.	|abcd efgh
+vlr가w.	|ab cd
+vllld$.	|abcdef\nghij
+vjJ.	|a\nb\nc\nd\ne
+vl~l.	|abcd
+/foo<CR>cgnbar<Esc>..	|foo foo foo
+/가<CR>cgn나<Esc>.	|가 가 가
+/a<CR>dgn..	|ba ba ba
+*cgnX<Esc>.	|foo bar foo
+/foo<CR>dgnu.	|foo foo
+/foo<CR>gnd	x |foo foo
+/foo<CR>gNd	foo |x foo
+/foo<CR>cgnX<Esc>u.	|foo foo
+/o<CR>cgnX<Esc>.	|oo
+/foo<CR>cgn<Esc>..	|foo foo foo
+Gkdd<C-o>	|a\nb\nc\nd\ne
+Gx<C-o><C-i>	|a\nb\nc
+Gggdd<C-o>	|a\nb\nc
+x$x0g;	|가나다 라마
+x$x0g;g;	|가나다 라마
+x$x0g;g,	|가나다 라마
+jxgg`.	|가나\n다라마
+ofoo<Esc>gg'[	|ab\ncd
+ofoo<Esc>gg`]	|ab\ncd
+yiw`]	가|나다 라
+vjy`>	가나|다\n라마바
+vjd`<lt>	ab|c\ndef\nghi
+Vjc가<Esc>`<lt>	ab|c\ndef\nghi
+A가<Esc>0gi나<Esc>	ab|c
+ix<Esc>ggddgiy<Esc>	a\nb|c
+ix<Esc>jgiy<Esc>	a|bc\nd
+mxggdd`x	a\nb\nc|d
+mxggdd'x	a\nb\nc|d
+mxggiZZ<Esc>`x	a\nb|cd
+mxix<Esc>]`	a|b c d
+ma3lmb0]`]`	|abcdef
+ma3lmb$[`	|abcdef
+G''	|a\nb\nc
+G``x	a|b\nc\nd
+3G<C-o>	|a\nb\nc\nd
+/c<CR><C-o>	|a\nb\nc\nd
+}<C-o>	|a\n\nb
+x$xU	|가나다라
+xUU	|abc
+xUu	|abc
+ddU	|ab\ncd
+iab<Esc>U	|cd
+xxuU	|abcd
+xjddkU	|ab\ncd\nef
+xkU	ab\n|cd
+rXjrYU	|ab\ncd
+ix<C-j>y<Esc>U	a|b
+xpU	|ab
+ia<Left>b<Esc>u	|x
+ia<Right>b<Esc>uu	|xy
+i가<Up>나<Esc>u	x\n|y
+ia<Left>b<Esc>u.	|xy
+3ia<Left>b<Esc>	|xy
+ia<Left>b<Esc>.	x|y
+yyj]p	|  a\nb
+yyj[p	|  a\n    b
+ylj]p	|xa\n  b
+jyyk]p	    a\n|b
+[(	(가 (나) 다|라)
+d])	(가 나|다 라)
+d[(	(가 나|다 라)
+2[(	((a (b) |c))
+]}	{a {b} |c}
+dvj	가|나다\n라마바
+dv$	a|bcd
+dve	|가나 다
+dvb	가나 다|라
+yvjP	a|bc\ndef
+d/나<CR>	|가가 나
+c/라<CR>X<Esc>	|가나 다라
+/b<CR>0dn	|a b c b
+/b<CR>$dN	|a b c b
+d/x<CR>	|abc
+d?a<CR>	xa b|c
+g*	foo|bar foobar
+g#	foobar x foo|bar
+gd	가 나 |가
+gD	x\nfoo\nbar f|oo
+10<Del><Del>x	|abcdefghijklm
+12<Del>x	|abcdefghijklm
+2<Del>3x	|abcdefghijklm
+x	|👨‍👩‍👧x
+lx	|ééx
+x	|🇰🇷🇯🇵
+3x	|🇰🇷🇯🇵🇺🇸a
+~	|é
+rx	|가
+w	|👍🏽👍🏽 끝
+e	|👍🏽👍🏽 끝
+b	👍🏽👍🏽 |끝
+ylp	|👨‍👩‍👧x
+a<BS><Esc>	|éx
+a<BS><Esc>	|👨‍👩‍👧x
+a<BS><Esc>	|🇰🇷x
+A<C-w><Esc>	a 👍🏽👍🏽|
+j	|가나\n가나
+lj	|가나\n가나
+$x	|가나
+vly	|가나다
+dw	|가나 다
+i<Right><Right>x<Esc>	|ééa
+a<Left>x<Esc>	|👨‍👩‍👧a
+ix<C-o>l<Esc>	|👨‍👩‍👧a
+f👍x	|a 👍🏽b
+t)x	|가é)
+2l	|🇰🇷🇯🇵🇺🇸
+$	|a🇰🇷
+gJ	|é\né
+J	|é\né
+g8	|é
+v$y	|가나
+gUl	|éx
+yl	|éx
+i<C-y><C-y><Esc>	👨‍👩‍👧ab\n|
+ia<C-u><Esc>	xé|y
+ciw<C-r>"<Esc>	|가나
+vjd.	|가나x\n👨‍👩‍👧y\nab\ncd\nef
+R나<BS><Esc>	|가x
+Rx<BS><Esc>	|👨‍👩‍👧a
+Rx<BS><BS><Esc>	a|👨‍👩‍👧b
+R👍🏽<Esc>	|ab
+R👍🏽<BS><Esc>	|ab
+ixy<C-o>u<Esc>	|a
+ixy<C-o>U<Esc>	|a
+ix<S-CR>y<Esc>U	a|b
+vjdj.	|ab\ncd\nef\ngh\nij\nkl
+vjdw.	|가나\n다라 x\nabcd\nefgh
+vlllllw.	|abcdef 가나다라마바
+2rx	|👨‍👩‍👧ab
+vlrx	|ééa
+/foo<CR>vgnd	|a foo b foo
+/foo<CR>wvgny	|a foo b foo c
+dVe	a|b c\nd
+Rab<Left>c<BS><BS><Esc>	|xyzw
+Rab<Esc>u	|xyzw
+Rab<BS><BS><BS><Esc>	x|yzw
+Ra<S-CR>b<BS><BS><BS><Esc>	x|yzw
+Rab<Esc>.	|xyzwvu
+2Rab<Esc>	|xy
+Ra<C-o>hb<Esc>	x|yzw
+i가<C-o>v<Esc>나<Esc>	|x

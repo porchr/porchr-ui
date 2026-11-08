@@ -15,6 +15,7 @@ mod edit;
 mod editor;
 mod folder_pick;
 mod icons;
+mod inmarks;
 mod input;
 mod jump;
 mod keylog;
@@ -24,6 +25,7 @@ mod model;
 mod overlay;
 mod plugin;
 mod search;
+mod screen;
 mod search_all;
 mod setup;
 mod sessions;
@@ -329,6 +331,7 @@ async fn run(
                 CursorShape::Default => SetCursorStyle::DefaultUserShape,
                 CursorShape::Bar => SetCursorStyle::SteadyBar,
                 CursorShape::Block => SetCursorStyle::SteadyBlock,
+                CursorShape::Underline => SetCursorStyle::SteadyUnderScore,
             };
             let _ = execute!(std::io::stdout(), style);
         }
