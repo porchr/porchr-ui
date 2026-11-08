@@ -706,6 +706,10 @@ impl PluginHost {
     pub fn on_key(&mut self, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
         let effects = self.on_key_inner(key, st);
         self.update_showcmd(st);
+        // 입력창 마크를 글에 맞춘다 (inmarks.rs): INSERT는 나올 때 한 번 (그 INSERT가 바꾼 곳 하나)
+        if !self.current_mode().is_some_and(|m| m.input) {
+            st.sync_input_marks();
+        }
         effects
     }
 
@@ -850,9 +854,9 @@ impl PluginHost {
         };
         // 연산자 뒤: 이동·텍스트 객체·같은 연산자(dd)만 받는다. 다른 것은 연산자를 그만둔다
         if let Some(p) = self.op.take() {
-            // 연산자 뒤의 `f` `t`: 글자를 기다린다 (`dfx`)
+            // 연산자 뒤의 `f` `t`·마크로 가기: 글자를 기다린다 (`dfx`, `d'a`)
             if let Run::Action(a) = run {
-                if a.find_kind().is_some() {
+                if a.find_kind().is_some() || matches!(a, Action::MarkJump | Action::MarkJumpLine) {
                     self.char_wait = Some(CharWait { action: a, keys: format!("{}{keys}", p.keys), count, op: Some(p) });
                     self.pending_since = Some(Instant::now());
                     return vec![];
@@ -967,6 +971,14 @@ impl PluginHost {
             _ => one(raw),
         };
         let Some(c) = ch else { return vec![] };
+        // 연산자 뒤 마크로 가기 (`d'a` `` y`a ``): 그 자리까지
+        if let (Some(p), Action::MarkJump | Action::MarkJumpLine) = (&w.op, w.action) {
+            let c = one(tok).unwrap_or(c);
+            let Some(m) = st.mark_motion(w.action, c) else { return vec![] };
+            let effects: Vec<Effect> = st.operate(p.op, OpTarget::Motion(m), mul(p.count, w.count)).into_iter().collect();
+            self.after_edit(st, false);
+            return effects;
+        }
         if let Some((forward, till)) = w.action.find_kind() {
             let m = st.find_motion(c, forward, till);
             if let Some(p) = w.op {
@@ -2158,10 +2170,20 @@ mod tests {
         assert_eq!(st.input.cursor(), 8, "입력창 글을 찾는다");
         press(&mut h, &mut st, "n");
         assert_eq!(st.input.cursor(), 0);
-        // 입력창·대화 창 밖(트리)에서는 아무것도 안 한다. 마크는 대화 창만
+        // 대화 창 뛰기 목록 (로드맵 T-2b): Ctrl+o는 뛰기 전 자리로, Ctrl+i는 다시 앞으로
+        press(&mut h, &mut st, "<C-k>gg");
+        let top = st.body.cursor();
+        press(&mut h, &mut st, "G");
+        let bottom = st.body.cursor();
+        press(&mut h, &mut st, "<C-o>");
+        assert_eq!(st.body.cursor(), top, "Ctrl+o: G 전 자리");
+        press(&mut h, &mut st, "<C-i>");
+        assert_eq!(st.body.cursor(), bottom, "Ctrl+i: 다시 G 자리");
+        press(&mut h, &mut st, "<C-j>");
+        // 입력창에도 마크 (로드맵 T-2b, inmarks.rs): ma의 a는 INSERT가 아니다
         press(&mut h, &mut st, "ma");
         assert_eq!((st.input.text(), st.mode_label.as_deref()), ("foo bar foo", Some("NORMAL")), "입력창에서 ma의 a는 INSERT가 아니다");
-        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("대화 창에서만")));
+        assert_eq!(st.input_marks.letters.get(&'a'), Some(&0));
         // Ctrl+G: $EDITOR. 돌아오면 글을 바꾼다 (실행 취소 한 번)
         assert_eq!(press(&mut h, &mut st, "<C-g>"), vec![Effect::OpenEditor]);
         st.set_input_from_editor("고친 글".into());

@@ -15,6 +15,7 @@ mod edit;
 mod editor;
 mod folder_pick;
 mod icons;
+mod inmarks;
 mod input;
 mod jump;
 mod keylog;

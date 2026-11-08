@@ -601,3 +601,60 @@ yi{	x |{\n}
 daw	foo bar| 
 d}	a\n|b
 y}	a\n|b
+
+# 뛰기 (로드맵 T-2b): 입력창 마크 a~z와 '' ``, 뛰기 목록 Ctrl+o Ctrl+i, 바꾼 곳 목록 g; g,, 특별 마크 '[ '] '< '> '^ '. , gi
+majj'a	a|bc\ndef\nghi
+majj`a	a|bc\ndef\nghi
+majjd'a	a|bc\ndef\nghi
+majjy`a	a|bc\ndef\nghi
+jmaggdd'a	abc\nd|ef\nghi
+jmaggdd`a	abc\nde|f\nghi
+jmaggO<Esc>`a	abc\nde|f\nghi
+mxjjdd'x	abc\ndef\n|ghi
+'a	a|bc\ndef
+G''	a|bc\ndef\nghi
+G``	a|bc\ndef\nghi
+Gk''	a|bc\ndef\nghi
+G<C-o>	a|bc\ndef\nghi
+G<C-o><C-i>	a|bc\ndef\nghi
+Ggg<C-o>	a|bc\ndef\nghi
+Ggg<C-o><C-o>	ab|c\ndef\nghi
+Ggg<C-o><C-o><C-i>	ab|c\ndef\nghi
+2G3G<C-o><C-o>	a|bc\ndef\nghi\njkl
+2G3G2<C-o>	a|bc\ndef\nghi\njkl
+}<C-o>	a|b\n\ncd
+%<C-o>	|(a\nb)
+/g<CR><C-o>	a|bc\ndef\nghi
+n<C-o>	abc
+<C-o>	ab|c
+G<C-o>x	a|bc\ndef
+jx2jxg;	abc\ndef\n|ghi\njkl\nmno
+jx2jxg;g;	abc\ndef\n|ghi\njkl\nmno
+jx2jxg;g;g,	abc\ndef\n|ghi\njkl\nmno
+g;	a|bc
+jxgg'.	abc\nd|ef\nghi
+jxgg`.	abc\nd|ef\nghi
+jAxy<Esc>gg`.	abc\nd|ef\nghi
+jAxy<Esc>gg'.	abc\nd|ef\nghi
+yjG'[	a|bc\ndef\nghi
+yjG']	a|bc\ndef\nghi
+yiwG`]	a|bc def\nghi
+p`[	abc\n|def
+p`]	abc\n|def
+ywP`]	|ab cd
+vjl<Esc>gg'>	a|bc\ndef\nghi
+vjl<Esc>gg`>	a|bc\ndef\nghi
+vjl<Esc>G`<	a|bc\ndef\nghi
+Vj<Esc>G'<	a|bc\ndef\nghi
+ifoo<Esc>gg`^	abc\nd|ef\nghi
+ifoo<Esc>gggi!	abc\nd|ef\nghi
+Ax<Esc>Ggi!	abc\nd|ef\nghi
+gi!	a|bc
+ifoo<Esc>gg'^	abc\nd|ef\nghi
+majjmbgg]`	a|bc\ndef\nghi
+majjmbgg2]`	a|bc\ndef\nghi
+majjmb['	a|bc\ndef\nghi
+majjmbG[`	a|bc\ndef\nghi
+mbkma]'	abc\ndef\ng|hi
+'(	a b. c |d. e
+'}	a\n|b\n\nc

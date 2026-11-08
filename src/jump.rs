@@ -31,6 +31,8 @@ pub struct BodyMark {
 pub struct Marks {
     pub letters: BTreeMap<char, BodyMark>,
     pub context: Option<BodyMark>,
+    /// 뛰기 목록 (`Ctrl+o` `Ctrl+i`, 로드맵 T-2b)
+    pub jumps: crate::inmarks::JumpList<BodyMark>,
 }
 
 /// 세션 찾기 결과로 가기 (단계 6-2)
@@ -165,7 +167,7 @@ impl UiState {
     }
 
     /// 블록 안 위치로 커서를 옮긴다. 다 펴지지 않은 블록이면 전부 펴고 본문을 다시 만든다. 편 블록과 펴기 전 단계를 돌려준다
-    fn goto_in_item(&mut self, item: usize, off: usize, open: bool) -> Option<(usize, crate::model::Fold)> {
+    pub(crate) fn goto_in_item(&mut self, item: usize, off: usize, open: bool) -> Option<(usize, crate::model::Fold)> {
         let mut opened = None;
         if open && self.transcript.items.get(item).is_some_and(|i| !i.fully_open()) {
             let before = self.transcript.items[item].fold();
@@ -216,11 +218,15 @@ impl UiState {
     /// 찾은 곳으로 뛴다: 뛰기 전 자리를 기억하고(대화 창), 못 찾으면 알린다
     fn search_jump(&mut self, p: &Pattern, forward: bool, count: Option<usize>, from: Option<Origin>) {
         let here = (self.focus == Focus::Transcript && self.body_cursor() && !self.body.is_empty()).then(|| self.mark_here());
+        let input_here = (self.focus == Focus::Input).then(|| self.input.cursor());
         match self.search_go(p, forward, count.unwrap_or(1).max(1), from) {
             Ok((f, _)) => {
                 self.found = Some(f);
                 if let Some(m) = here {
-                    self.marks.context = Some(m);
+                    self.body_jumped(m);
+                }
+                if let Some(p) = input_here {
+                    self.input_jumped(p);
                 }
             }
             Err(miss) => {
@@ -497,14 +503,24 @@ impl UiState {
         let here = self.mark_here();
         f(self);
         if self.body.anchor_of(self.body.cursor()) != (here.item, here.off) {
-            self.marks.context = Some(here);
+            self.body_jumped(here);
         }
     }
 
-    /// 글자 하나를 받는 마크 동작 (`ma`, `'a`, `` `a ``, `''`). 대화 창의 글자 커서 모드에서만 된다
+    /// 대화 창에서 뛰었다: 뛰기 전 자리를 `''`과 뛰기 목록에
+    pub(crate) fn body_jumped(&mut self, here: BodyMark) {
+        self.marks.context = Some(here);
+        self.marks.jumps.push(here);
+    }
+
+    /// 글자 하나를 받는 마크 동작 (`ma`, `'a`, `` `a ``, `''`). 입력창과 대화 창의 글자 커서 모드에서.
+    /// 입력창은 특별 마크(`'[ '] '< '> '^ '. '( ') '{ '}`)도 된다 (로드맵 T-2b, inmarks.rs)
     pub fn mark_char(&mut self, a: Action, c: char) {
+        if self.focus == Focus::Input {
+            return self.input_mark_char(a, c);
+        }
         if !self.body_cursor() {
-            self.notify("마크는 대화 창에서만 쓴다");
+            self.notify("마크는 입력창과 대화 창에서 쓴다");
             return;
         }
         if self.body.is_empty() {
@@ -516,22 +532,11 @@ impl UiState {
                 'a'..='z' => {
                     self.marks.letters.insert(c, here);
                 }
-                '\'' | '`' => self.marks.context = Some(here),
+                '\'' | '`' => self.body_jumped(here),
                 _ => self.notify(format!("마크는 a~z만 된다: {c}")),
             },
             Action::MarkJump | Action::MarkJumpLine => {
-                let target = match c {
-                    'a'..='z' => self.marks.letters.get(&c).copied(),
-                    '\'' | '`' => self.marks.context,
-                    _ => {
-                        self.notify(format!("마크는 a~z만 된다: {c}"));
-                        return;
-                    }
-                };
-                let Some(m) = target else {
-                    self.notify(format!("마크 {c}가 없다"));
-                    return;
-                };
+                let Some(m) = self.body_mark(c) else { return };
                 self.goto_in_item(m.item, m.off, m.open);
                 if a == Action::MarkJumpLine {
                     let t = self.body.text();
@@ -539,10 +544,38 @@ impl UiState {
                     self.body.jump_to(p);
                     self.sync_selected();
                 }
-                self.marks.context = Some(here);
+                self.body_jumped(here);
             }
             _ => {}
         }
+    }
+
+    /// 대화 창 마크 (없으면 알린다)
+    fn body_mark(&mut self, c: char) -> Option<BodyMark> {
+        let target = match c {
+            'a'..='z' => self.marks.letters.get(&c).copied(),
+            '\'' | '`' => self.marks.context,
+            _ => {
+                self.notify(format!("대화 창의 마크는 a~z와 '만 된다: {c}"));
+                return None;
+            }
+        };
+        if target.is_none() {
+            self.notify(format!("마크 {c}가 없다"));
+        }
+        target
+    }
+
+    /// 마크로 가는 이동 (연산자 뒤 `d'a` `` y`a ``): 입력창은 글 위치, 대화 창은 본문 위치
+    pub(crate) fn mark_motion(&mut self, a: Action, c: char) -> Option<Motion> {
+        let line = a == Action::MarkJumpLine;
+        let (text, p) = if self.focus == Focus::Input {
+            (self.input.text().to_string(), self.input_mark_pos(c)?)
+        } else {
+            let m = self.body_mark(c)?;
+            (self.body.text().to_string(), self.body.pos_of((m.item, m.off)))
+        };
+        Some(if line { Motion::LineFirst(edit::line_of(&text, p)) } else { Motion::Pos(p) })
     }
 
     /// `'`·`` ` ``를 누르고 기다리면 which-key 창에 마크 목록 (LazyVim which-key의 marks)

@@ -201,13 +201,19 @@ impl UiState {
                 Cmd::AppendEnd => self.input.line_end_pos(),
                 Cmd::InsertStart => self.input.first_char_pos(),
                 Cmd::InsertCol1 => self.input.col1_pos(),
+                // gi: 마크 '^ 자리 (줄 끝 너머도 된다). 없으면 여기서. `.`는 i로 되풀이한다 (nvim과 같다)
+                Cmd::InsertLast => {
+                    if let Some(p) = self.input_marks.insert_exit {
+                        self.input.set_cursor(crate::inmarks::fit(self.input.text(), p));
+                    }
+                }
                 _ => self.input.open_line(c == Cmd::OpenBelow),
             }
             self.enter_insert = true;
             if !self.vim.replaying && n > 1 {
                 self.vim.insert_count = Some((n, c));
             }
-            self.record(ChangeKind::Cmd(c), count, true);
+            self.record(ChangeKind::Cmd(if c == Cmd::InsertLast { Cmd::Insert } else { c }), count, true);
             return None;
         }
         match c {
@@ -328,5 +334,5 @@ impl UiState {
 
 /// INSERT로 가는 명령 (숫자면 친 것을 되풀이한다)
 fn is_insert_cmd(c: Cmd) -> bool {
-    matches!(c, Cmd::Insert | Cmd::Append | Cmd::AppendEnd | Cmd::InsertStart | Cmd::InsertCol1 | Cmd::OpenBelow | Cmd::OpenAbove)
+    matches!(c, Cmd::Insert | Cmd::Append | Cmd::AppendEnd | Cmd::InsertStart | Cmd::InsertCol1 | Cmd::InsertLast | Cmd::OpenBelow | Cmd::OpenAbove)
 }

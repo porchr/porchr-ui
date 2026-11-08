@@ -56,6 +56,7 @@ local function unescape(s)
   return table.concat(out), cursor or 0
 end
 
+local tmp = vim.fn.tempname()
 local results = {}
 local ok, err = pcall(function()
   for line in io.lines(cases_path) do
@@ -79,8 +80,18 @@ local ok, err = pcall(function()
       else
         text, cur = unescape(raw)
       end
+      -- 글은 파일로 읽는다 (nvim_buf_set_lines는 바꾼 곳 목록·'. 마크에 1째 줄을 남긴다). 앞 줄의 버퍼는 지운다 (마크·바꾼 곳 목록).
+      -- 뛰기 목록은 창마다라 따로 비운다
+      local f = assert(io.open(tmp, "wb"))
+      f:write(text .. "\n")
+      f:close()
       vim.cmd("enew!")
-      vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.split(text, "\n", { plain = true }))
+      if vim.fn.bufnr(tmp) > 0 then
+        vim.cmd("bwipeout! " .. vim.fn.bufnr(tmp))
+      end
+      -- noautocmd: 파일 종류를 알아보지 않는다 (# 로 시작하면 conf가 되어 J가 # 를 지운다)
+      vim.cmd("noautocmd silent edit " .. vim.fn.fnameescape(tmp))
+      vim.cmd("clearjumps")
       -- 바이트 위치 → (줄, 줄 안 바이트)
       local before = text:sub(1, cur)
       local _, nl = before:gsub("\n", "")

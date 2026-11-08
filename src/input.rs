@@ -79,6 +79,13 @@ pub struct TextInput {
     moved: bool,
     /// 지난 visual 고르기 (`gv`): 시작 자리, 커서, 종류
     last_visual: Option<(usize, usize, VisualKind)>,
+    /// 보내서 비울 때마다 하나씩 (입력창 마크가 새 글로 안다, inmarks.rs)
+    generation: u64,
+    /// 마크에 넘길 것 (UiState가 키 하나 뒤에 꺼낸다): 복사한 곳 `[s, e)`, INSERT에서 나온 자리, 끝낸 고르기
+    yank_range: Option<(usize, usize)>,
+    pasted: Option<(usize, usize)>,
+    insert_exit: Option<usize>,
+    visual_end: Option<(usize, usize, bool)>,
 }
 
 impl TextInput {
@@ -92,7 +99,22 @@ impl TextInput {
 
     /// 글을 비운다. 실행 취소 기록도 비운다 (보낸 뒤)
     pub fn clear(&mut self) {
-        *self = TextInput { wrap_width: self.wrap_width, autoindent: self.autoindent, shiftwidth: self.shiftwidth, ..TextInput::default() };
+        *self = TextInput { wrap_width: self.wrap_width, autoindent: self.autoindent, shiftwidth: self.shiftwidth, generation: self.generation + 1, ..TextInput::default() };
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// 마크에 넘길 것 (inmarks.rs): 복사하거나 붙인 곳(붙였나), INSERT에서 나온 자리, 끝낸 고르기 (시작·끝·줄 단위인가)
+    #[allow(clippy::type_complexity)]
+    pub fn take_mark_events(&mut self) -> (Option<(usize, usize, bool)>, Option<usize>, Option<(usize, usize, bool)>) {
+        let range = match (self.pasted.take(), self.yank_range.take()) {
+            (Some((s, e)), _) => Some((s, e, true)),
+            (None, Some((s, e))) => Some((s, e, false)),
+            _ => None,
+        };
+        (range, self.insert_exit.take(), self.visual_end.take())
     }
 
     /// 들여쓰기 옵션 (플러그인 `porchr.opt.autoindent`, `porchr.opt.shiftwidth`)
@@ -387,6 +409,7 @@ impl TextInput {
         // 자동 들여쓰기만 있고 친 것이 없는 줄은 들여쓰기를 지운다 (nvim과 같다)
         self.drop_ai_line();
         self.ins_start = None;
+        self.insert_exit = Some(self.cursor);
         if let Some(s) = self.insert_snap.take() {
             if s.text != self.text {
                 self.undo.push(s);
@@ -497,6 +520,9 @@ impl TextInput {
 
     /// 범위 `[s, e)`에 연산자. 줄 단위면 s는 첫 줄 처음, e는 끝 줄의 줄 끝
     fn operate(&mut self, op: Operator, s: usize, e: usize, linewise: bool) -> (Option<Register>, bool) {
+        if op == Operator::Yank {
+            self.yank_range = Some((s, e));
+        }
         let col = self.col_want();
         // gu gU g~ g?: 그 자리에서 바꾸고 커서는 범위 처음으로
         if op.maps_case() {
@@ -594,6 +620,15 @@ impl TextInput {
         self.paste_range(reg, after, count);
     }
 
+    /// 붙인 범위를 마크 `'[` `']`에 (앞뒤 글 맞대기로는 `ab cd`에 `ab `를 붙인 자리를 가를 수 없다)
+    fn paste_range(&mut self, reg: &Register, after: bool, count: usize) -> Option<(usize, usize)> {
+        let r = self.paste_range_inner(reg, after, count);
+        if r.is_some() {
+            self.pasted = r;
+        }
+        r
+    }
+
     /// `gp` `gP`: 붙이고 커서는 붙인 것 바로 뒤로 (줄 단위면 붙인 줄 다음 줄 처음)
     pub fn paste_move(&mut self, reg: &Register, after: bool, count: usize) {
         let Some((_, end)) = self.paste_range(reg, after, count) else { return };
@@ -611,7 +646,7 @@ impl TextInput {
     }
 
     /// 붙이고, 붙인 글의 범위 `[처음, 끝)`을 돌려준다 (줄 단위면 끝은 마지막 붙인 줄의 줄 끝)
-    fn paste_range(&mut self, reg: &Register, after: bool, count: usize) -> Option<(usize, usize)> {
+    fn paste_range_inner(&mut self, reg: &Register, after: bool, count: usize) -> Option<(usize, usize)> {
         if reg.text.is_empty() {
             return None;
         }
@@ -775,6 +810,7 @@ impl TextInput {
     fn end_visual(&mut self) {
         if let Some((a, k)) = self.visual.take() {
             self.last_visual = Some((a, self.cursor, k));
+            self.visual_end = Some((a, self.cursor, k == VisualKind::Line));
         }
     }
 

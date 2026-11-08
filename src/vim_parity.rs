@@ -165,6 +165,8 @@ fn run_in(keys: &str, raw: &str, top: Option<usize>) -> (Outcome, usize) {
     st.input.insert_str(&text);
     // nvim도 줄 끝 너머의 커서는 끝 글자로 맞춘다 (normal 모드)
     st.input.set_cursor(crate::edit::clamp_normal(&text, cur));
+    // nvim은 글을 파일로 읽는다: 바꾼 곳·마크 없이 시작
+    st.input_marks.reset(st.input.text(), st.input.generation());
     if let Some(top) = top {
         st.input_top = top - 1;
         draw_input(&mut st, ROWS);

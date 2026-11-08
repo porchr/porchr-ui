@@ -1,0 +1,411 @@
+//! 뛰기 목록과 입력창 마크 (로드맵 T-2b, `porchr-meta/docs/vim-actions.md` 2-3). nvim과 맞댄다 (`tests/vim/cases.txt`).
+//!
+//! - 뛰기 목록(`Ctrl+o` `Ctrl+i`): nvim처럼 뛸 때 지금 자리를 끝에 넣고, `Ctrl+o`를 처음 누르면 지금 자리도 넣는다.
+//!   같은 줄의 앞 자리는 지운다 (nvim `cleanup_jumplist`). 입력창과 본문이 따로 둔다 (본문은 jump.rs)
+//! - 입력창 마크: a~z, `''`(뛰기 전 자리), 바꾼 곳 목록(`g;` `g,`), 특별 마크 `'[ ']`(바꾸거나 복사한 곳의 처음·끝),
+//!   `'< '>`(지난 고르기), `'^`(INSERT에서 나온 자리, `gi`), `'.`(마지막으로 바꾼 곳)
+//! - 위치는 바이트다. 입력창 글이 바뀌면(NORMAL에서 키 하나마다, INSERT는 나올 때 한 번) 앞뒤 글을 맞대어 옮긴다:
+//!   바뀐 곳 앞은 그대로, 뒤는 늘고 준 만큼, 안은 바뀐 곳 처음으로 (nvim `mark_adjust`와 같은 셈. 지운 줄의 마크는 nvim은 지우고
+//!   여기서는 그 자리로 당긴다)
+//! - 보내서 입력창이 비면(새 글) 모두 비운다
+
+use crate::edit;
+use std::collections::BTreeMap;
+
+/// 뛰기 목록 크기 (nvim JUMPLISTSIZE), 바꾼 곳 목록 크기 (nvim JUMPLISTSIZE와 같다)
+const LIST_MAX: usize = 100;
+
+/// 뛰기 목록 (nvim `w_jumplist`, `w_jumplistidx`)
+#[derive(Debug, Clone, PartialEq)]
+pub struct JumpList<T> {
+    pub list: Vec<T>,
+    pub idx: usize,
+}
+
+impl<T> Default for JumpList<T> {
+    fn default() -> Self {
+        JumpList { list: vec![], idx: 0 }
+    }
+}
+
+impl<T: Copy> JumpList<T> {
+    /// 뛰기 전 자리를 넣는다 (nvim `setpcmark`)
+    pub fn push(&mut self, here: T) {
+        self.list.push(here);
+        if self.list.len() > LIST_MAX {
+            self.list.remove(0);
+        }
+        self.idx = self.list.len();
+    }
+
+    /// 같은 줄의 앞 자리를 지운다 (nvim `cleanup_jumplist`, `jumpoptions`에 stack이 없을 때)
+    fn cleanup(&mut self, line: &impl Fn(&T) -> usize) {
+        let lines: Vec<usize> = self.list.iter().map(line).collect();
+        let (mut kept, mut idx) = (vec![], self.idx);
+        for (from, item) in self.list.iter().enumerate() {
+            if self.idx == from {
+                idx = kept.len();
+            }
+            if !lines[from + 1..].contains(&lines[from]) {
+                kept.push(*item);
+            }
+        }
+        if self.idx >= self.list.len() {
+            idx = kept.len();
+        }
+        self.list = kept;
+        self.idx = idx;
+    }
+
+    /// `Ctrl+o`(count < 0)·`Ctrl+i`(count > 0): 갈 자리. 갈 수 없으면 None (nvim `movemark`)
+    pub fn step(&mut self, count: isize, here: T, line: impl Fn(&T) -> usize) -> Option<T> {
+        self.cleanup(&line);
+        let len = self.list.len() as isize;
+        if len == 0 || self.idx as isize + count < 0 || self.idx as isize + count >= len {
+            return None;
+        }
+        if self.idx == self.list.len() {
+            self.push(here);
+            self.idx -= 1;
+        }
+        self.idx = (self.idx as isize + count) as usize;
+        self.list.get(self.idx).copied()
+    }
+
+    fn map(&mut self, f: impl Fn(usize) -> usize)
+    where
+        T: Into<usize> + From<usize>,
+    {
+        for p in &mut self.list {
+            *p = T::from(f((*p).into()));
+        }
+    }
+}
+
+/// 입력창 마크
+#[derive(Debug, Default)]
+pub struct InputMarks {
+    /// 마지막으로 맞춘 글과 입력창 세대 (보내서 비우면 바뀐다)
+    seen: String,
+    generation: u64,
+    pub letters: BTreeMap<char, usize>,
+    /// `''`: 뛰기 전 자리 (nvim `pcmark`)
+    pub context: Option<usize>,
+    pub jumps: JumpList<usize>,
+    /// 바꾼 곳 목록 (`g;` `g,`)과 지금 자리 (nvim `w_changelistidx`: 바꾸면 끝 다음)
+    changes: Vec<usize>,
+    change_idx: usize,
+    /// `'.` `'[` `']` `'^` `'<` `'>`
+    pub last_change: Option<usize>,
+    pub change_start: Option<usize>,
+    pub change_end: Option<usize>,
+    pub insert_exit: Option<usize>,
+    pub visual: Option<(usize, usize, bool)>,
+}
+
+/// 앞뒤 글이 다른 곳: (처음, 옛 글의 끝, 새 글의 끝)
+fn diff(old: &str, new: &str) -> Option<(usize, usize, usize)> {
+    if old == new {
+        return None;
+    }
+    let mut a = old.bytes().zip(new.bytes()).take_while(|(x, y)| x == y).count();
+    while !old.is_char_boundary(a) || !new.is_char_boundary(a) {
+        a -= 1;
+    }
+    let max = old.len().min(new.len()) - a;
+    let mut b = old.bytes().rev().zip(new.bytes().rev()).take(max).take_while(|(x, y)| x == y).count();
+    while !old.is_char_boundary(old.len() - b) || !new.is_char_boundary(new.len() - b) {
+        b -= 1;
+    }
+    Some((a, old.len() - b, new.len() - b))
+}
+
+impl InputMarks {
+    /// 처음부터 (시험이 글을 넣은 뒤: nvim이 파일을 읽은 것과 같게)
+    pub fn reset(&mut self, text: &str, generation: u64) {
+        *self = InputMarks { seen: text.to_string(), generation, ..InputMarks::default() };
+    }
+
+    /// 입력창 글이 바뀌었으면 위치들을 옮기고 바꾼 곳을 적는다
+    pub fn sync(&mut self, text: &str, generation: u64) {
+        if generation != self.generation {
+            self.reset(text, generation);
+            return;
+        }
+        let Some((s, old_e, new_e)) = diff(&self.seen, text) else { return };
+        let adj = |p: usize| {
+            if p < s {
+                p
+            } else if p >= old_e {
+                p - old_e + new_e
+            } else {
+                s
+            }
+        };
+        for p in self.letters.values_mut() {
+            *p = adj(*p);
+        }
+        for o in [&mut self.context, &mut self.last_change, &mut self.change_start, &mut self.change_end, &mut self.insert_exit] {
+            *o = o.map(adj);
+        }
+        self.visual = self.visual.map(|(a, b, l)| (adj(a), adj(b), l));
+        self.jumps.map(adj);
+        for p in &mut self.changes {
+            *p = adj(*p);
+        }
+        // 바꾼 곳: nvim은 같은 줄이고 79칸 안이면 끝 것을 고친다 (`xxxxx`를 친 것이 하나)
+        let at = s.min(text.len());
+        let line = |p: usize| edit::line_of(text, p.min(text.len()));
+        match self.changes.last_mut() {
+            Some(last) if line(*last) == line(at) && edit::col_of(text, *last).abs_diff(edit::col_of(text, at)) <= 79 => *last = at,
+            _ => {
+                self.changes.push(at);
+                if self.changes.len() > LIST_MAX {
+                    self.changes.remove(0);
+                }
+            }
+        }
+        self.change_idx = self.changes.len();
+        self.last_change = Some(at);
+        self.change_start = Some(at);
+        self.change_end = Some(if new_e > s { edit::prev(text, new_e) } else { at });
+        self.seen = text.to_string();
+    }
+
+    /// 복사하거나 붙인 곳 `[s, e)` (`'[` `']`). 붙였으면 바꾼 곳(`'.`, 바꾼 곳 목록 끝)도 그 처음으로
+    pub fn ranged(&mut self, s: usize, e: usize, text: &str, changed: bool) {
+        self.change_start = Some(s);
+        self.change_end = Some(if e > s { edit::prev(text, e) } else { s });
+        if changed {
+            self.last_change = Some(s);
+            if let Some(l) = self.changes.last_mut() {
+                *l = s;
+            }
+        }
+    }
+
+    /// `g;`(count < 0)·`g,`(count > 0): 바꾼 곳 목록에서 갈 자리 (nvim `get_changelist`). 없으면 그 까닭
+    pub fn change_step(&mut self, count: isize) -> Result<usize, &'static str> {
+        let len = self.changes.len() as isize;
+        if len == 0 {
+            return Err("바꾼 곳 목록이 비었다");
+        }
+        let n = self.change_idx as isize;
+        let n = if n + count < 0 {
+            if n == 0 {
+                return Err("바꾼 곳 목록의 처음이다");
+            }
+            0
+        } else if n + count >= len {
+            if n == len - 1 {
+                return Err("바꾼 곳 목록의 끝이다");
+            }
+            len - 1
+        } else {
+            n + count
+        };
+        self.change_idx = n as usize;
+        Ok(self.changes[self.change_idx])
+    }
+
+    /// 특별 마크와 a~z, `''`의 자리 (`'` 뒤에 받은 글자)
+    pub fn get(&self, c: char) -> Option<usize> {
+        match c {
+            'a'..='z' => self.letters.get(&c).copied(),
+            '\'' | '`' => self.context,
+            '[' => self.change_start,
+            ']' => self.change_end,
+            '.' => self.last_change,
+            '^' => self.insert_exit,
+            '<' => self.visual.map(|(a, b, _)| a.min(b)),
+            '>' => self.visual.map(|(a, b, _)| a.max(b)),
+            _ => None,
+        }
+    }
+}
+
+// ---- 입력창·본문에 쓰기 ----
+
+use crate::edit::Motion;
+use crate::jump::BodyMark;
+use crate::keymap::{Action, Focus};
+use crate::state::UiState;
+
+/// 글 안의 글자 경계로
+pub fn fit(t: &str, p: usize) -> usize {
+    let mut p = p.min(t.len());
+    while !t.is_char_boundary(p) {
+        p -= 1;
+    }
+    p
+}
+
+impl UiState {
+    /// 키 하나 뒤(INSERT가 아닐 때, plugin.rs): 입력창 글이 바뀌었으면 마크를 옮기고, 복사·INSERT 끝·고르기 끝을 적는다
+    pub fn sync_input_marks(&mut self) {
+        let g = self.input.generation();
+        self.input_marks.sync(self.input.text(), g);
+        let (yank, exit, vis) = self.input.take_mark_events();
+        if let Some((s, e, pasted)) = yank {
+            self.input_marks.ranged(s, e, self.input.text(), pasted);
+        }
+        if exit.is_some() {
+            self.input_marks.insert_exit = exit;
+        }
+        if vis.is_some() {
+            self.input_marks.visual = vis;
+        }
+    }
+
+    /// 입력창에서 뛰었다: 뛰기 전 자리를 `''`과 뛰기 목록에 (nvim `setpcmark`)
+    pub(crate) fn input_jumped(&mut self, before: usize) {
+        self.input_marks.context = Some(before);
+        self.input_marks.jumps.push(before);
+    }
+
+    /// 입력창 마크 자리 (없으면 알린다). `'( ') '{ '}`는 그 이동이 가는 곳 (지금 문장·문단의 처음·끝)
+    pub(crate) fn input_mark_pos(&mut self, c: char) -> Option<usize> {
+        let t = self.input.text();
+        let motion = match c {
+            '(' => Some(Motion::SentencePrev),
+            ')' => Some(Motion::SentenceNext),
+            '{' => Some(Motion::ParagraphPrev),
+            '}' => Some(Motion::ParagraphNext),
+            _ => None,
+        };
+        let p = match motion {
+            Some(m) => edit::motion(t, self.input.cursor(), m, None, 0, 0).or(Some(self.input.cursor())),
+            None => match self.input_marks.get(c) {
+                // 줄 단위 고르기의 '< '>: 그 줄 처음·끝
+                Some(p) if self.input_marks.visual.is_some_and(|v| v.2) && c == '<' => Some(edit::line_start(t, fit(t, p))),
+                Some(p) if self.input_marks.visual.is_some_and(|v| v.2) && c == '>' => Some(edit::line_end(t, fit(t, p))),
+                Some(p) => Some(fit(t, p)),
+                None => None,
+            },
+        };
+        if p.is_none() {
+            let msg = if matches!(c, 'a'..='z' | '\'' | '`' | '[' | ']' | '<' | '>' | '^' | '.') { format!("마크 {c}가 없다") } else { format!("모르는 마크: {c}") };
+            self.notify(msg);
+        }
+        p
+    }
+
+    /// 입력창 마크 두기·가기
+    pub(crate) fn input_mark_char(&mut self, a: Action, c: char) {
+        let here = self.input.cursor();
+        match a {
+            Action::MarkSet => match c {
+                'a'..='z' => {
+                    self.input_marks.letters.insert(c, here);
+                }
+                '\'' | '`' => self.input_jumped(here),
+                _ => self.notify(format!("둘 수 있는 마크는 a~z와 '이다: {c}")),
+            },
+            Action::MarkJump | Action::MarkJumpLine => {
+                let Some(p) = self.input_mark_pos(c) else { return };
+                let m = if a == Action::MarkJumpLine { Motion::LineFirst(edit::line_of(self.input.text(), p)) } else { Motion::Pos(p) };
+                self.input.motion(m, None, self.vi_normal);
+                self.input_jumped(here);
+            }
+            _ => {}
+        }
+    }
+
+    /// `Ctrl+o`(count < 0)·`Ctrl+i`(count > 0): 뛰기 목록 (입력창·대화 창 따로)
+    pub(crate) fn jump_step(&mut self, count: isize) {
+        match self.focus {
+            Focus::Input => {
+                let here = self.input.cursor();
+                let t = self.input.text().to_string();
+                if let Some(p) = self.input_marks.jumps.step(count, here, |p| edit::line_of(&t, fit(&t, *p))) {
+                    self.input.motion(Motion::Pos(p), None, self.vi_normal);
+                }
+            }
+            Focus::Transcript if self.body_cursor() && !self.body.is_empty() => {
+                let here = self.mark_here();
+                let body = &self.body;
+                let line = |m: &BodyMark| edit::line_of(body.text(), body.pos_of((m.item, m.off)));
+                if let Some(m) = self.marks.jumps.step(count, here, line) {
+                    self.goto_in_item(m.item, m.off, m.open);
+                    self.sync_selected();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `g;`(count < 0)·`g,`(count > 0): 입력창의 바꾼 곳 목록
+    pub(crate) fn change_step(&mut self, count: isize) {
+        if self.focus != Focus::Input {
+            return;
+        }
+        match self.input_marks.change_step(count) {
+            Ok(p) => self.input.motion(Motion::Pos(p), None, self.vi_normal),
+            Err(msg) => self.notify(msg),
+        }
+    }
+
+    /// `]` `` ` `` `[` `` ` ``(그 자리)·`]'` `['`(그 줄 첫 글자): 커서 뒤·앞의 a~z 마크로 count번 (nvim `getnextmark`)
+    pub(crate) fn mark_step(&mut self, a: Action, count: Option<usize>) {
+        let forward = matches!(a, Action::MarkNext | Action::MarkNextLine);
+        let line = matches!(a, Action::MarkNextLine | Action::MarkPrevLine);
+        let (t, cur, marks): (String, usize, Vec<usize>) = match self.focus {
+            Focus::Input => (self.input.text().to_string(), self.input.cursor(), self.input_marks.letters.values().map(|p| fit(self.input.text(), *p)).collect()),
+            Focus::Transcript if self.body_cursor() && !self.body.is_empty() => {
+                (self.body.text().to_string(), self.body.cursor(), self.marks.letters.values().map(|m| self.body.pos_of((m.item, m.off))).collect())
+            }
+            _ => return,
+        };
+        // 줄로 갈 때는 줄로 견준다 (같은 줄의 다른 마크는 건너뛴다)
+        let key = |p: usize| if line { (edit::line_of(&t, p), 0) } else { (edit::line_of(&t, p), p) };
+        let mut pos = cur;
+        for _ in 0..count.unwrap_or(1).max(1) {
+            let k = key(pos);
+            let next = if forward { marks.iter().copied().filter(|m| key(*m) > k).min_by_key(|m| key(*m)) } else { marks.iter().copied().filter(|m| key(*m) < k).max_by_key(|m| key(*m)) };
+            match next {
+                Some(m) => pos = m,
+                None => break,
+            }
+        }
+        if pos == cur {
+            return;
+        }
+        let m = if line { Motion::LineFirst(edit::line_of(&t, pos)) } else { Motion::Pos(pos) };
+        match self.focus {
+            Focus::Input => self.input.motion(m, None, self.vi_normal),
+            _ => {
+                self.body.motion(m, None);
+                self.sync_selected();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diff_and_adjust() {
+        assert_eq!(diff("abc\ndef", "abc\nxdef"), Some((4, 4, 5)));
+        assert_eq!(diff("가나다", "가다"), Some((3, 6, 3)));
+        let mut m = InputMarks::default();
+        m.reset("abc\ndef\nghi", 0);
+        m.letters.insert('a', 9);
+        m.sync("def\nghi", 0);
+        assert_eq!(m.letters[&'a'], 5, "윗줄을 지우면 당겨진다");
+        assert_eq!(m.last_change, Some(0));
+    }
+
+    #[test]
+    fn jumplist_like_nvim() {
+        // G gg Ctrl+o Ctrl+o: 같은 줄 자리는 지워져서 두 번째 Ctrl+o는 못 간다 (nvim과 같다)
+        let mut j = JumpList::default();
+        j.push(1usize);
+        j.push(30);
+        let line = |p: &usize| *p / 10;
+        assert_eq!(j.step(-1, 1, line), Some(30));
+        assert_eq!(j.step(-1, 30, line), None);
+        assert_eq!(j.step(1, 30, line), Some(1));
+    }
+}

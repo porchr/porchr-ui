@@ -203,6 +203,8 @@ pub struct UiState {
     pub search_history: Vec<String>,
     /// 대화 창 마크 (a~z, 뛰기 전 자리)
     pub marks: crate::jump::Marks,
+    /// 입력창 마크·뛰기 목록·바꾼 곳 목록 (로드맵 T-2b, inmarks.rs)
+    pub input_marks: crate::inmarks::InputMarks,
     /// 다른 세션의 마크 (세션을 바꿨다가 돌아오면 되살린다)
     pub other_marks: HashMap<String, crate::jump::Marks>,
     /// 대화 창 글의 폭 (view가 적는다. 찾기가 접힌 블록을 편 모양으로 그려 볼 때)
@@ -295,6 +297,7 @@ impl UiState {
             cmdline: None,
             search_history: vec![],
             marks: Default::default(),
+            input_marks: Default::default(),
             other_marks: HashMap::new(),
             body_width: 0,
             themes: Default::default(),
@@ -1270,8 +1273,13 @@ impl UiState {
             a if a.is_edit() && self.focus != Focus::Input => {}
             Action::Motion(m) => {
                 if let Some(m) = self.resolve_motion(m) {
+                    let jump = m.is_jump() && self.vi_normal;
                     let m = self.resolve_window(m, count, false);
+                    let before = self.input.cursor();
                     self.input.motion(m, count, self.vi_normal);
+                    if jump {
+                        self.input_jumped(before);
+                    }
                 }
             }
             // 텍스트 객체·연산자가 혼자 오면 visual에서만 (연산자 대기는 플러그인 호스트가 한다)
@@ -1527,6 +1535,9 @@ impl UiState {
             | Action::InsertLiteral
             | Action::InsertRegister => {}
             Action::EditorOpen => return Some(Effect::OpenEditor),
+            Action::JumpOlder | Action::JumpNewer => self.jump_step(if a == Action::JumpOlder { -n } else { n }),
+            Action::ChangeOlder | Action::ChangeNewer => self.change_step(if a == Action::ChangeOlder { -n } else { n }),
+            Action::MarkNext | Action::MarkPrev | Action::MarkNextLine | Action::MarkPrevLine => self.mark_step(a, count),
         }
         None
     }

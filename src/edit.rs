@@ -85,6 +85,9 @@ pub enum Motion {
     WindowBottom,
     /// 그 글 줄(0부터), 줄 단위, 열을 지킨다 (`H` `M` `L`이 바뀐 것)
     GotoLine(usize),
+    /// 마크로 가기 (로드맵 T-2b): `` `a ``는 그 자리(바이트, 글자 단위), `'a`는 그 줄(0부터)의 첫 글자 (줄 단위)
+    Pos(usize),
+    LineFirst(usize),
 }
 
 /// 연산자와 쓸 때 범위를 어떻게 잡나 (`:h exclusive`, `:h linewise`)
@@ -158,11 +161,29 @@ impl Motion {
             | Motion::WindowTop
             | Motion::WindowMiddle
             | Motion::WindowBottom
-            | Motion::GotoLine(_) => Kind::Linewise,
+            | Motion::GotoLine(_)
+            | Motion::LineFirst(_) => Kind::Linewise,
             Motion::WordEnd | Motion::BigWordEnd | Motion::WordEndPrev | Motion::BigWordEndPrev | Motion::LineEnd | Motion::MatchPair | Motion::LastNonBlank | Motion::ScreenLineEnd | Motion::BufferEnd => Kind::Inclusive,
             Motion::Find(f) if f.forward => Kind::Inclusive,
             _ => Kind::Exclusive,
         }
+    }
+
+    /// 뛰기인가 (뛰기 전 자리를 `''`과 뛰기 목록에, vim jump-motions). `H` `M` `L`은 바뀌기 전에 본다
+    pub fn is_jump(self) -> bool {
+        matches!(
+            self,
+            Motion::FirstLine
+                | Motion::LastLine
+                | Motion::ParagraphPrev
+                | Motion::ParagraphNext
+                | Motion::SentencePrev
+                | Motion::SentenceNext
+                | Motion::MatchPair
+                | Motion::WindowTop
+                | Motion::WindowMiddle
+                | Motion::WindowBottom
+        )
     }
 
     /// 세로 이동인가 (원하는 열을 지킨다)
@@ -217,6 +238,8 @@ impl Motion {
             Motion::WindowMiddle => "motion.window_middle",
             Motion::WindowBottom => "motion.window_bottom",
             Motion::GotoLine(_) => "motion.goto_line",
+            Motion::Pos(_) => "motion.pos",
+            Motion::LineFirst(_) => "motion.line_first",
         }
     }
 
@@ -267,6 +290,8 @@ impl Motion {
             Motion::WindowMiddle => "보이는 곳 가운데 줄",
             Motion::WindowBottom => "보이는 곳 맨 아래 줄",
             Motion::GotoLine(_) => "그 줄",
+            Motion::Pos(_) => "그 자리",
+            Motion::LineFirst(_) => "그 줄 첫 글자",
         }
     }
 }
@@ -496,6 +521,8 @@ pub enum Cmd {
     Dedent,
     /// INSERT `Ctrl+y`: 윗줄의 같은 열 글자
     CharAbove,
+    /// `gi`: INSERT에서 마지막으로 나온 자리(마크 `'^`)에서 입력 (로드맵 T-2b)
+    InsertLast,
     /// 화면 스크롤 (로드맵 T-2b, screen.rs): `Ctrl+e` `Ctrl+y` 한 줄, `Ctrl+f` `Ctrl+b` 한 쪽
     ScrollLineDown,
     ScrollLineUp,
@@ -552,6 +579,7 @@ impl Cmd {
         Cmd::Indent,
         Cmd::Dedent,
         Cmd::CharAbove,
+        Cmd::InsertLast,
         Cmd::ScrollLineDown,
         Cmd::ScrollLineUp,
         Cmd::ScrollPageDown,
@@ -626,6 +654,7 @@ impl Cmd {
             Cmd::Indent => "edit.indent",
             Cmd::Dedent => "edit.dedent",
             Cmd::CharAbove => "edit.char_above",
+            Cmd::InsertLast => "edit.insert_last",
             Cmd::ScrollLineDown => "scroll.line_down",
             Cmd::ScrollLineUp => "scroll.line_up",
             Cmd::ScrollPageDown => "scroll.page_down",
@@ -680,6 +709,7 @@ impl Cmd {
             Cmd::Indent => "들여쓰기",
             Cmd::Dedent => "내어쓰기",
             Cmd::CharAbove => "윗줄 글자 넣기",
+            Cmd::InsertLast => "지난 입력 자리에서 입력",
             Cmd::ScrollLineDown => "한 줄 아래로 스크롤",
             Cmd::ScrollLineUp => "한 줄 위로 스크롤",
             Cmd::ScrollPageDown => "한 쪽 아래",
@@ -1497,6 +1527,14 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize, w
         Motion::Find(f) => find_char(t, p, f, n)?,
         Motion::RepeatFind | Motion::RepeatFindBack | Motion::WindowTop | Motion::WindowMiddle | Motion::WindowBottom => return None,
         Motion::GotoLine(l) => to_line(l.min(last)),
+        Motion::Pos(q) => {
+            let mut q = q.min(t.len());
+            while !t.is_char_boundary(q) {
+                q -= 1;
+            }
+            q
+        }
+        Motion::LineFirst(l) => first_nonblank(t, nth_line_start(t, l.min(last))),
         Motion::ScreenDown | Motion::ScreenUp if width == 0 => {
             return motion(t, p, if m == Motion::ScreenDown { Motion::Down } else { Motion::Up }, count, want, 0);
         }
@@ -1548,7 +1586,7 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize, w
             | Motion::BufferStart
             | Motion::BufferEnd
     ) || (m == Motion::MatchPair && count.is_some())
-        || matches!(m, Motion::Find(_) | Motion::GotoLine(_));
+        || matches!(m, Motion::Find(_) | Motion::GotoLine(_) | Motion::Pos(_) | Motion::LineFirst(_));
     if q == p && !still_ok {
         return None;
     }
