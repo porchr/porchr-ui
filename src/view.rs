@@ -486,17 +486,17 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
     f.render_widget(Paragraph::new(lines).block(panel), area);
 }
 
-/// 트리 제목: 진입 경로 아래만 보면 `~/경로 아래 보이는 수/모든 수` (세션 찾기 창의 범위 제목과 같은 말), 모든 세션이면 그 수.
-/// 진입 경로를 모르면(없으면) 전처럼 `세션 n개`
+/// 트리 제목: 진입 경로 아래만 보는데 숨은 세션이 있으면 `~/경로 아래 보이는 수/모든 수` (세션 찾기 창의 범위 제목과 같은 말),
+/// 모든 세션 보기면 `모든 세션 n개`. 숨은 것이 없거나 진입 경로를 모르면 전처럼 `세션 n개`
 fn tree_title(s: &UiState, w: usize) -> String {
     let (shown, all) = s.tree.counts(&s.sessions);
     match &s.tree.root {
-        Some(root) if s.tree.under_root() => {
+        Some(root) if s.tree.under_root() && shown < all => {
             let tail = format!(" 아래 {shown}/{all} ");
             format!(" {}{tail}", truncate_left(&home_short(root), w.saturating_sub(str_width(&tail) + 1).max(4)))
         }
-        Some(_) => format!(" 모든 세션 {all}개 "),
-        None => format!(" 세션 {all}개 "),
+        Some(_) if !s.tree.under_root() => format!(" 모든 세션 {all}개 "),
+        _ => format!(" 세션 {all}개 "),
     }
 }
 
@@ -3188,13 +3188,18 @@ mod tests {
         let scr = screen(&mut s, 120, 20);
         assert!(scr.lines().next().unwrap().starts_with("┌ 모든 세션 4개 "), "{scr}");
         assert!(scr.contains("▾ /x (1)"), "{scr}");
-        // 긴 경로는 앞을 자른다
+        // 숨은 것이 없으면 전처럼
         s.handle(Action::TreeScope);
-        s.tree.root = Some("/w/아주/긴/경로/이름이/여기에/있다/정말로".into());
-        s.sessions.list.iter_mut().for_each(|i| i.cwd = "/w/아주/긴/경로/이름이/여기에/있다/정말로".into());
+        s.tree.root = Some("/".into());
+        let scr = screen(&mut s, 120, 20);
+        assert!(scr.lines().next().unwrap().starts_with("┌ 세션 4개 "), "{scr}");
+        // 긴 경로는 앞을 자른다
+        let long = "/w/아주/긴/경로/이름이/여기에/있다/정말로";
+        s.tree.root = Some(long.into());
+        s.sessions.list.iter_mut().filter(|i| i.cwd == "/w").for_each(|i| i.cwd = long.into());
         let scr = screen(&mut s, 120, 20);
         let first = scr.lines().next().unwrap();
-        assert!(first.starts_with("┌ …") && first.contains("정말로 아래 4/4 "), "{scr}");
+        assert!(first.starts_with("┌ …") && first.contains("정말로 아래 3/4 "), "{scr}");
         assert!(UnicodeWidthStr::width(first) <= 120);
     }
 
