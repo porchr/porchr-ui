@@ -2,8 +2,9 @@
 //! `session.new`(Ctrl+N, `Space fn`)는 지금 세션의 폴더에, 트리 `a`는 커서 폴더에 바로 만든다. 이 창은 다른 폴더를 고른다.
 //!
 //! - 처음: 세션을 연 적이 있는 폴더가 최근 순 (연 때 있는 폴더만). 치면 거른다 (고르기 창과 같은 키: ↑↓·Ctrl+N/P, Ctrl+W, Ctrl+C)
-//! - `/` `~` `.`로 시작하면 경로다: 그 폴더(있으면 맨 위)와 이름이 친 것으로 시작하는 아래 폴더. 숨은 폴더는 `.`을 쳤을 때만.
-//!   상대 경로(`.` `..`)는 지금 세션의 폴더에서 본다
+//! - `/` `~` `.`로 시작하면 경로다: 끝이 `/`이거나 끝 조각이 `~` `.` `..`이면 그 폴더(맨 위)와 그 아래 폴더, 아니면 끝 조각으로
+//!   시작하는 폴더. 이름은 NFC로 맞춘다. 친 경로를 OS가 폴더로 열면 이름이 맞지 않아도 맨 위에 (대소문자를 가리지 않는 볼륨).
+//!   숨은 폴더는 이름을 `.`으로 쳤을 때만. 상대 경로(`.` `..`)는 지금 세션의 폴더에서 본다
 //! - Tab: 경로를 채운다 (셸처럼 겹치는 앞부분까지, 하나뿐이면 그 폴더 + `/`). 더 채울 것이 없으면 커서 줄의 폴더 + `/` (그 아래를 본다)
 //! - Enter: 커서 줄의 폴더에 새 세션. 없는 폴더는 만들지 않고 알린다 (PHILOSOPHY 9번: 사용자 파일을 만들지 않는다). 창은 남는다
 //! - 폴더를 읽는 것은 글이 바뀔 때뿐이다 (그릴 때는 읽지 않는다)
@@ -172,6 +173,11 @@ impl FolderPick {
         let mut rows = vec![];
         if look.prefix.is_empty() {
             rows.push(row(&look.dir));
+        } else if !look.exact_name {
+            // 친 경로를 OS가 폴더로 여는데 이름으로는 맞지 않을 때 (대소문자를 가리지 않는 볼륨 등, 검토 R2): 맨 위에
+            if let Some(p) = self.expand(self.text()).and_then(|p| std::fs::canonicalize(p).ok()).filter(|p| p.is_dir()) {
+                rows.push(row(&p));
+            }
         }
         rows.extend(look.names.iter().map(|n| row(&look.dir.join(n))));
         self.rows = rows;
@@ -179,9 +185,11 @@ impl FolderPick {
 
     /// 친 경로를 푼다: 볼 폴더(실제 경로), 친 이름(마지막 조각), 그 이름으로 시작하는 아래 폴더 (이름순, 같은 이름이 맨 위)
     fn look(&self) -> Option<Look> {
+        use unicode_normalization::UnicodeNormalization;
         let text = self.text();
-        // 끝이 /이거나 ~ . ..뿐이면 그 폴더 자신과 그 아래. 아니면 마지막 / 앞이 폴더, 뒤가 이름
-        let whole = text.ends_with('/') || matches!(text, "~" | "." | "..");
+        // 끝이 /이거나 끝 조각이 ~ . ..이면 그 폴더 자신과 그 아래 (검토 R1). 아니면 마지막 / 앞이 폴더, 뒤가 이름
+        let last = text.rsplit('/').next().unwrap_or(text);
+        let whole = text.ends_with('/') || text == "~" || matches!(last, "." | "..");
         let (dir_text, prefix) = if whole {
             (text, "")
         } else {
@@ -191,30 +199,50 @@ impl FolderPick {
             }
         };
         let dir = std::fs::canonicalize(self.expand(dir_text)?).ok().filter(|d| d.is_dir())?;
-        let mut names: Vec<String> = std::fs::read_dir(&dir)
+        // 이름은 NFC로 맞춰 본다 (Finder가 만든 한글 폴더는 NFD일 때가 많고, 입력기는 NFC로 친다). 이름으로 먼저 거르고,
+        // 폴더인지는 남은 것만 본다 (링크일 때만 따라가 본다, 검토 R3)
+        let want: String = prefix.nfc().collect();
+        let mut names: Vec<(String, String)> = std::fs::read_dir(&dir)
             .map(|rd| {
                 rd.filter_map(|e| e.ok())
-                    .take(5000)
-                    .filter(|e| e.path().is_dir())
-                    .map(|e| e.file_name().to_string_lossy().into_owned())
-                    .filter(|n| n.starts_with(prefix) && (prefix.starts_with('.') || !n.starts_with('.')))
+                    .filter_map(|e| {
+                        let name = e.file_name().to_string_lossy().into_owned();
+                        let norm: String = name.nfc().collect();
+                        if !norm.starts_with(&want) || (norm.starts_with('.') && !want.starts_with('.')) {
+                            return None;
+                        }
+                        let is_dir = match e.file_type() {
+                            Ok(t) if t.is_symlink() => e.path().is_dir(),
+                            Ok(t) => t.is_dir(),
+                            Err(_) => false,
+                        };
+                        is_dir.then_some((norm, name))
+                    })
                     .collect()
             })
             .unwrap_or_default();
         names.sort();
-        if let Some(i) = names.iter().position(|n| n == prefix) {
+        let exact_name = !want.is_empty() && names.iter().any(|(n, _)| *n == want);
+        if let Some(i) = names.iter().position(|(n, _)| *n == want) {
             let exact = names.remove(i);
             names.insert(0, exact);
         }
+        // 겹치는 앞부분·하나뿐인가는 자르기 전에 본다 (검토 R4)
+        let norms: Vec<String> = names.iter().map(|(n, _)| n.clone()).collect();
+        let common = common_prefix(&norms).filter(|c| c.chars().count() > want.chars().count());
+        let single = (names.len() == 1).then(|| names[0].1.clone());
+        let mut names: Vec<String> = names.into_iter().map(|(_, raw)| raw).collect();
         names.truncate(MAX_ROWS);
         let dir_part = if whole && !text.ends_with('/') { format!("{text}/") } else { dir_text.to_string() };
-        Some(Look { dir, prefix: prefix.to_string(), names, dir_part })
+        Some(Look { dir, prefix: prefix.to_string(), names, exact_name, common, single, dir_part })
     }
 
-    /// `~` `~/…`는 집 폴더, `/…`는 그대로, 나머지(`.` `..` `./…`, 빈 글)는 지금 세션의 폴더에서. `~사용자`는 풀지 않는다
+    /// `~` `~/…`는 집 폴더, `/…`는 그대로, 나머지(`.` `..` `./…`, 빈 글)는 지금 세션의 폴더에서. `~사용자`는 풀지 않는다.
+    /// 집 폴더를 모르면(빈 `HOME`) `~`도 풀지 않는다 (검토 R10)
     fn expand(&self, t: &str) -> Option<PathBuf> {
         if t == "~" || t.starts_with("~/") {
-            return Some(PathBuf::from(format!("{}{}", self.home.as_deref()?, &t[1..])));
+            let home = self.home.as_deref().filter(|h| !h.is_empty())?;
+            return Some(PathBuf::from(format!("{home}{}", &t[1..])));
         }
         if t.starts_with('~') {
             return None;
@@ -225,17 +253,27 @@ impl FolderPick {
         Some(Path::new(&self.base).join(t))
     }
 
-    /// Tab: 셸처럼 겹치는 앞부분까지 채우고(하나뿐이면 그 폴더 + /), 더 채울 것이 없으면 커서 줄의 폴더 + / (그 아래를 본다)
+    /// Tab: 셸처럼 겹치는 앞부분까지 채우고(하나뿐이면 그 폴더 + /), 더 채울 것이 없으면 커서 줄의 폴더 + / (그 아래를 본다).
+    /// 친 경로 모양(`../`, `~/`)을 지킨다 (검토 R5). 처음 목록에서는 `~`로 줄인 경로
     fn complete(&mut self) {
+        let look = self.path_mode().then(|| self.look()).flatten();
         let mut next = None;
-        if let Some(look) = self.path_mode().then(|| self.look()).flatten() {
-            if let [one] = look.names.as_slice() {
-                next = Some(format!("{}{one}/", look.dir_part));
-            } else if let Some(common) = common_prefix(&look.names).filter(|c| c.len() > look.prefix.len()) {
-                next = Some(format!("{}{common}", look.dir_part));
+        if let Some(l) = &look {
+            if let Some(one) = &l.single {
+                next = Some(format!("{}{one}/", l.dir_part));
+            } else if let Some(common) = &l.common {
+                next = Some(format!("{}{common}", l.dir_part));
             }
         }
-        let next = next.or_else(|| self.cursor_row().map(|r| format!("{}/", self.tilde(&r.path)).replace("//", "/")));
+        let next = next.or_else(|| {
+            let r = self.cursor_row()?;
+            let under = look.as_ref().and_then(|l| Path::new(&r.path).strip_prefix(&l.dir).ok().map(|rest| (l, rest.to_string_lossy().into_owned())));
+            Some(match under {
+                Some((l, rest)) if rest.is_empty() => l.dir_part.clone(),
+                Some((l, rest)) => format!("{}{rest}/", l.dir_part),
+                None => format!("{}/", self.tilde(&r.path)).replace("//", "/"),
+            })
+        });
         if let Some(t) = next.filter(|t| t != self.text()) {
             self.picker.filter.set_text(&t);
             self.picker.cursor = 0;
@@ -248,7 +286,14 @@ impl FolderPick {
 struct Look {
     dir: PathBuf,
     prefix: String,
+    /// 친 이름으로 시작하는 아래 폴더 (디스크의 이름 그대로, 200개까지)
     names: Vec<String>,
+    /// 친 이름과 같은 이름의 폴더가 있나 (NFC로)
+    exact_name: bool,
+    /// 모든 후보의 겹치는 앞부분 (NFC, 친 이름보다 길 때만)
+    common: Option<String>,
+    /// 후보가 하나뿐이면 그 이름
+    single: Option<String>,
     /// 친 글에서 폴더 부분 (Tab이 이름을 붙일 자리, 친 모양 그대로: `../`, `~/dev/`)
     dir_part: String,
 }
@@ -278,15 +323,29 @@ mod tests {
         KeyEvent::new(c, KeyModifiers::NONE)
     }
 
-    /// 시험 폴더: <tmp>/home/{dev/{porchr, porchr-meta, porchr-ui/src, .hidden, notes.txt}, gone 없음}
-    fn tree() -> PathBuf {
+    /// 시험 폴더 (시험이 끝나면 지운다, 검토 R11)
+    struct Root(PathBuf);
+    impl std::ops::Deref for Root {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+    impl Drop for Root {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// 시험 폴더: <tmp>/home/{dev/{porchr, porchr-meta, porchr-ui/src, .hidden, notes.txt}, other}, gone은 없다
+    fn tree() -> Root {
         let root = std::env::temp_dir().join(format!("porchr-folder-pick-{}-{:?}", std::process::id(), std::thread::current().id()));
         let _ = std::fs::remove_dir_all(&root);
         for d in ["home/dev/porchr", "home/dev/porchr-meta", "home/dev/porchr-ui/src", "home/dev/.hidden", "home/other"] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
         std::fs::write(root.join("home/dev/notes.txt"), "").unwrap();
-        std::fs::canonicalize(root).unwrap()
+        Root(std::fs::canonicalize(root).unwrap())
     }
 
     fn s(p: &Path) -> String {
@@ -348,8 +407,8 @@ mod tests {
         assert_eq!(paths(&f), vec!["~/dev/porchr", "~/dev/porchr-meta", "~/dev/porchr-ui"], "그 이름의 폴더가 있으면 맨 위");
         assert_eq!(f.rows[0].sessions, 2);
         f.picker.filter.set_text("");
-        typed(&mut f, "~/dev/.");
-        assert_eq!(paths(&f), vec!["~/dev/.hidden"], "숨은 폴더는 .을 쳤을 때만");
+        typed(&mut f, "~/dev/.h");
+        assert_eq!(paths(&f), vec!["~/dev/.hidden"], "숨은 폴더는 이름을 .으로 쳤을 때만");
         // 상대 경로는 지금 세션의 폴더(~/dev/porchr)에서
         f.picker.filter.set_text("");
         typed(&mut f, "../porchr-u");
@@ -363,6 +422,71 @@ mod tests {
         f.picker.filter.set_text("");
         typed(&mut f, "~nobody/x");
         assert!(f.rows.is_empty(), "~사용자 꼴은 풀지 않는다");
+    }
+
+    #[test]
+    fn dot_and_dot_dot_at_the_end_are_that_folder() {
+        // 끝 조각이 . ..이면 그 폴더 자신 (검토 R1: read_dir은 . ..을 내지 않아서 "없다"고 했다)
+        let root = tree();
+        let mut f = pick(&root);
+        for (text, top) in [("../..", "~"), ("./..", "~/dev"), ("~/dev/..", "~"), ("~/dev/.", "~/dev"), ("../porchr-ui/..", "~/dev")] {
+            f.picker.filter.set_text("");
+            typed(&mut f, text);
+            assert_eq!(paths(&f).first().map(String::as_str), Some(top), "{text}: {:?}", paths(&f));
+        }
+        f.picker.filter.set_text("");
+        typed(&mut f, "~/dev/.");
+        assert_eq!(paths(&f), vec!["~/dev", "~/dev/porchr", "~/dev/porchr-meta", "~/dev/porchr-ui"], "그 폴더와 아래 폴더 (숨은 것은 빼고)");
+        f.picker.filter.set_text("");
+        typed(&mut f, "../..");
+        assert_eq!(f.key(&k(KeyCode::Enter)), Out::New(s(&root.join("home"))));
+    }
+
+    #[test]
+    fn names_match_in_nfc_and_a_typed_folder_the_os_opens_is_on_top() {
+        // 검토 R2: Finder가 만든 한글 폴더는 NFD일 때가 많고, 입력기는 NFC로 친다. macOS 기본 볼륨은 대소문자도 가리지 않는다
+        use unicode_normalization::UnicodeNormalization;
+        let root = tree();
+        let nfd: String = "한글폴더".nfd().collect();
+        std::fs::create_dir_all(root.join("home").join(&nfd)).unwrap();
+        std::fs::create_dir_all(root.join("home/Dev2")).unwrap();
+        let mut f = pick(&root);
+        typed(&mut f, "~/한글");
+        assert_eq!(f.rows.len(), 1, "NFC로 친 앞부분이 NFD 이름에 맞는다: {:?}", paths(&f));
+        f.key(&k(KeyCode::Tab));
+        assert!(f.text().ends_with('/') && !f.rows.is_empty(), "Tab도 채운다: {}", f.text());
+        assert!(matches!(f.key(&k(KeyCode::Enter)), Out::New(p) if Path::new(&p).is_dir()));
+        if root.join("home/dev2").is_dir() {
+            // 대소문자를 가리지 않는 볼륨: OS가 여는 폴더면 맨 위에 (이름 앞부분으로는 맞지 않아도)
+            let mut f = pick(&root);
+            typed(&mut f, "~/dev2");
+            assert_eq!(f.rows.len(), 1, "{:?}", paths(&f));
+            assert!(matches!(f.key(&k(KeyCode::Enter)), Out::New(p) if Path::new(&p).is_dir()));
+        }
+    }
+
+    #[test]
+    fn many_folders_are_matched_before_the_row_limit_and_shapes_are_kept() {
+        let root = tree();
+        for i in 0..=MAX_ROWS {
+            std::fs::create_dir_all(root.join(format!("home/many/aa{i:03}"))).unwrap();
+        }
+        std::fs::create_dir_all(root.join("home/many/ab")).unwrap();
+        let mut f = pick(&root);
+        typed(&mut f, "~/many/a");
+        assert_eq!(f.rows.len(), MAX_ROWS, "줄은 200개까지");
+        f.key(&k(KeyCode::Tab));
+        assert_eq!(f.text(), "~/many/aa000/", "겹치는 앞부분은 자르기 전 목록으로 본다 (ab가 있어 a에서 더 채울 것이 없다 → 커서 줄로, 검토 R4)");
+        // 커서 줄로 들어갈 때도 친 상대 경로 모양을 지킨다 (검토 R5)
+        let mut f = pick(&root);
+        typed(&mut f, "../porchr");
+        f.key(&k(KeyCode::Down));
+        f.key(&k(KeyCode::Tab));
+        assert_eq!(f.text(), "../porchr-meta/");
+        // 빈 HOME이면 ~를 풀지 않는다 (검토 R10)
+        let mut f = FolderPick::new(&Sessions::default(), &s(&root.join("home")), Some(String::new()));
+        typed(&mut f, "~/dev");
+        assert!(f.rows.is_empty(), "{:?}", paths(&f));
     }
 
     #[test]

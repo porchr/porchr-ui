@@ -953,7 +953,8 @@ fn session_line(i: &porchr_proto::SessionInfo, current: bool, selected: bool, wi
 fn draw_folder_pick(f: &mut Frame, area: Rect, s: &mut UiState) {
     let Some(fp) = s.folder_pick.as_mut() else { return };
     let w = area.width.saturating_sub(4).clamp(20, 100).min(area.width);
-    let list_h = (fp.rows.len().max(1) as u16).min(area.height.saturating_sub(8).max(3)) as usize;
+    // 낮은 화면에서도 안내 줄이 테두리 안에 (입력 줄·빈 줄·안내 줄·테두리 = 5줄, 검토 R6)
+    let list_h = fp.rows.len().max(1).min((area.height as usize).saturating_sub(5).max(1));
     let h = (list_h as u16 + 5).min(area.height);
     let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
     clear_rect(f, area, rect);
@@ -1001,7 +1002,7 @@ fn draw_folder_pick(f: &mut Frame, area: Rect, s: &mut UiState) {
     }
     lines.push(Line::raw(""));
     let count = if n == 0 { "0/0".to_string() } else { format!("{}/{n}", cursor + 1) };
-    lines.push(Line::styled(truncate(&format!("Enter 이 폴더에 새 세션 · Tab 경로 채우기 · / ~ . 로 경로 · Esc 닫기 · {count}"), inner_w), hl(Hl::FloatHint)));
+    lines.push(Line::styled(truncate(&format!("Enter 이 폴더에 새 세션 · Tab 채우기 · / ~ . 경로 · Esc 닫기 · {count}"), inner_w), hl(Hl::FloatHint)));
     f.render_widget(Paragraph::new(lines).block(panel), rect);
     // 입력 줄에 커서 (한글 조합 자리)
     f.set_cursor_position(Position::new(rect.x + 2 + (str_width(prompt) + str_width(&shown)) as u16, rect.y + 1));
@@ -2979,13 +2980,19 @@ mod tests {
         assert!(scr.contains("│ 폴더 › "), "위에 입력 줄: {scr}");
         let row = scr.lines().find(|l| l.contains(&here)).unwrap_or_else(|| panic!("세션을 연 폴더: {scr}")).to_string();
         assert!(row.contains("❯ ") && row.contains("세션 2개") && row.contains("지금 세션"), "커서·세션 수·지금 세션 폴더: {row}");
-        assert!(scr.contains("Enter 이 폴더에 새 세션") && scr.contains("Tab 경로 채우기") && scr.contains("1/1"), "안내 줄: {scr}");
+        assert!(scr.contains("Enter 이 폴더에 새 세션") && scr.contains("Tab 채우기") && scr.contains("/ ~ . 경로") && scr.contains("1/1"), "안내 줄: {scr}");
         s.folder_paste("/porchr-no-such-folder-5b/");
         let scr = screen(&mut s, 100, 24);
         assert!(scr.contains("맞는 폴더가 없다") && scr.contains("만들지 않는다"), "{scr}");
         for line in screen(&mut s, 40, 12).lines() {
             assert!(UnicodeWidthStr::width(line) <= 40, "넘친 줄: {line}");
         }
+        // 80칸에서도 안내 줄 끝의 수가 보이고, 낮은 화면에서도 안내 줄이 테두리 안에 (검토 R6)
+        s.folder_pick = None;
+        s.handle(Action::NewSessionFolder);
+        assert!(screen(&mut s, 80, 24).contains("1/1"), "{}", screen(&mut s, 80, 24));
+        let low = screen(&mut s, 80, 7);
+        assert!(low.contains("1/1") && low.contains("폴더 › "), "{low}");
     }
 
     /// 세션 찾기 결과 하나 (그 메시지의 seq, 앞뒤 글, 칠한 곳)
