@@ -338,7 +338,7 @@ keys C-n; wait_for "❯ 3. 거절" || fail "Ctrl+N 두 번"
 keys C-p; wait_for "❯ 2. 이번 세션" || fail "Ctrl+P"
 keys Escape; wait_for "Enter 보내기" || fail "Esc로 답 창에서 나와 입력창으로 가야 한다 (escape-time 10)"
 has "요청은 기다린다 (Tab 답 창으로)" || fail "나와도 요청은 기다린다 (안내는 내장 키 Tab)"
-keys Tab; keys Tab; wait_for "❯ 2. 이번 세션" || fail "Tab으로 답 창에 돌아오면 고른 줄이 그대로"
+keys Tab; wait_for "❯ 2. 이번 세션" || fail "Tab 한 번으로 답 창에 돌아오면 고른 줄이 그대로 (입력창 다음이 답 창, 로드맵 T7)"
 keys 1
 wait_for "→ 허용 (porchr-ui)" || fail "숫자 1로 바로 허용"
 pass "사용자 tmux와 같은 키 설정(extended-keys, escape-time 10): ↑↓·Ctrl+N/P·Esc·Tab·숫자"

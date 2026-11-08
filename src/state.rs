@@ -871,14 +871,16 @@ impl UiState {
     }
 
     fn focus_order(&self) -> Vec<Focus> {
+        // 화면 아래에서 위로 (입력창 → 답 창 → 대화 창), 그다음 곁 창. 답 창에서 Esc로 입력창에 온 뒤 Tab 한 번에 돌아간다
+        // (에이전트 줄의 "Tab 답 창으로", 로드맵 6-3 T7)
         let mut v = vec![];
         if self.input_shown {
             v.push(Focus::Input);
         }
-        v.push(Focus::Transcript);
         if !self.transcript.pending.is_empty() {
             v.push(Focus::Permission);
         }
+        v.push(Focus::Transcript);
         if self.tree.open {
             v.push(Focus::Tree);
         }
@@ -1469,6 +1471,23 @@ mod tests {
         }
     }
 
+    /// Ghostty 확인 1~5의 고칠 거리 후보 (로드맵 6-3 T7): 답 창에서 Esc로 입력창에 온 뒤 Tab을 두 번 눌러야 돌아갔다
+    #[test]
+    fn builtin_tab_goes_from_input_to_the_ask_window_first() {
+        let mut s = fresh();
+        up_to_first_permission(&mut s);
+        assert_eq!(s.focus, Focus::Permission);
+        press(&mut s, key(KeyCode::Esc));
+        assert_eq!(s.focus, Focus::Input, "Esc는 오기 전 창(입력창)으로");
+        assert_eq!(s.key_name(Action::AskFocus), Some("Tab"), "에이전트 줄 안내는 'Tab 답 창으로'");
+        press(&mut s, key(KeyCode::Tab));
+        assert_eq!(s.focus, Focus::Permission, "Tab 한 번에 답 창");
+        press(&mut s, key(KeyCode::Tab));
+        assert_eq!(s.focus, Focus::Transcript, "화면 아래에서 위로: 입력창 → 답 창 → 대화 창");
+        press(&mut s, KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
+        assert_eq!(s.focus, Focus::Permission, "Shift+Tab은 거꾸로");
+    }
+
     #[test]
     fn permission_takes_focus_only_when_input_is_empty() {
         let mut s = fresh();
@@ -1489,8 +1508,7 @@ mod tests {
         up_to_first_permission(&mut s);
         assert_eq!(s.focus, Focus::Input, "쓰던 글이 있으면 포커스를 뺏지 않는다");
         press(&mut s, key(KeyCode::Tab));
-        press(&mut s, key(KeyCode::Tab));
-        assert_eq!(s.focus, Focus::Permission);
+        assert_eq!(s.focus, Focus::Permission, "Tab 한 번에 답 창 (입력창 다음이 답 창)");
         let e = press(&mut s, key(KeyCode::Char('3')));
         assert!(matches!(&e[..], [Effect::RespondPermission { option_id, .. }] if option_id == "reject"), "{e:?}");
         press(&mut s, key(KeyCode::Esc));
