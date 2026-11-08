@@ -155,6 +155,7 @@ async fn main() -> Result<()> {
     // 테마·아이콘 (묶음 E): 설정 파일 [ui]가 먼저, 그다음 플러그인 porchr.opt, 기본은 terminal·plain
     let look = choose_look(&paths, if plugin.is_some() { &found.plugins } else { &[] }, plugin.as_ref(), &mut notices);
     let mut app = App::new(client, paths.clone(), &info, all, args.permission_mode, plugin);
+    app.state.replay_seq = sub.last_seq;
     // 트리의 진입 경로: 띄운 폴더 (`--cwd`, 기본은 지금 폴더). 기본은 그 아래 세션만 보인다 (로드맵 T2)
     app.state.tree.root = std::fs::canonicalize(&args.cwd).ok().map(|p| p.to_string_lossy().into_owned());
     // --seq: 그 메시지 블록에서 연다 (세션 찾기의 Enter와 같은 길, 이벤트가 그 seq까지 오면 간다)
@@ -327,6 +328,11 @@ async fn run(
     let mut retry = tokio::time::interval(Duration::from_secs(1));
     retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut cursor = CursorShape::Default;
+    // 빈 세션이면 지난 이벤트가 없어서 첫 키·알림 전에 한 번 알린다 (porchr.on_ui, 로드맵 T-3b)
+    let effects = app.fire_ui();
+    if let After::Quit = apply(app, effects, &mut notes).await {
+        return Ok(());
+    }
     loop {
         app.prepare_draw();
         terminal.draw(|f| view::draw(f, &mut app.state))?;

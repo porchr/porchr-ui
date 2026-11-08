@@ -240,6 +240,8 @@ pub struct UiState {
     pub pending_hit: Option<porchr_proto::rpc::SearchHit>,
     /// 고른 곳으로 가기 전에 이 seq까지 받는다 (구독한 때의 마지막 seq: 그 메시지의 뒷조각까지 온 뒤에 찾는다)
     pub pending_wait: u64,
+    /// 구독한 때의 마지막 seq. 여기까지는 지난 이벤트를 다시 받는 중이다 (`porchr.on_ui`는 그동안 부르지 않는다, 로드맵 T-3b)
+    pub replay_seq: u64,
 }
 
 impl UiState {
@@ -321,6 +323,7 @@ impl UiState {
             folder_pick: None,
             pending_hit: None,
             pending_wait: 0,
+            replay_seq: 0,
         }
     }
 

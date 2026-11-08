@@ -33,7 +33,12 @@
 //!   state 표는 [`PluginHost::push_state`] (버전 차이는 `core_gap = {installed, running}`, 같으면 nil).
 //!   API 1의 `porchr.statusline`(아래 상태줄)은 없앴다 (ADR-0017)
 //! - `porchr.on(kind | "*", fn(event))`: event는 코어가 보낸 모양 그대로다 (`{seq, sessionId, ts, kind, payload}`, camelCase,
-//!   ADR-0014). porchr-ui가 모르는 종류도 넘긴다
+//!   ADR-0014). porchr-ui가 모르는 종류도 넘긴다. 세션을 열 때 지난 이벤트도 처음부터 다시 넘긴다
+//! - `porchr.on_ui(kind, fn(ev))` (로드맵 T-3b): UI 쪽이 바뀌면. kind는 `"mode"`(`{from, to, input, label}`: 모드 이름,
+//!   `input`은 글을 받는 모드인가, `label`은 머리줄 이름 "INSERT") 또는 `"focus"`(`{from, to}`: "input" "transcript" "permission"(답 창)
+//!   "tree" "board"). 키·알림을 처리한 뒤 바뀌었을 때만 한 번(끝 모양), 처음 한 번은 `from = nil`. 세션을 열 때 지난 이벤트를 다시 받는
+//!   동안은 부르지 않는다 (지난 권한 요청마다 답 창이 열렸다 닫히지 않게). 예: INSERT를 나가거나 답 창이 뜨면 입력기를 영문으로
+//!   (porchr-nvim README "한·중·일 입력기")
 //! - **숫자 접두** (vim count, `3j`·`2}`·`5G`): 입력을 받지 않는 모드에서 앞 키를 기다리지 않을 때 숫자를 센다 (0은 세기 시작한 뒤에만).
 //!   그 숫자를 이 창·모드에 묶었으면 묶은 쪽이 먼저다. Esc는 센 숫자를 버린다. 세는 동작만 쓴다: `block.next/prev`, `tree.down/up`,
 //!   `tree.prev_folder/next_folder`는 그만큼 움직이고, `block.first/last`·`tree.first/last`는 그 번째로 간다. 다른 동작은 한 번만 한다.
@@ -277,6 +282,8 @@ struct Registry {
     groups: Vec<(Vec<String>, String)>,
     agentline: Option<RegistryKey>,
     handlers: Vec<(String, RegistryKey)>,
+    /// `porchr.on_ui(kind, fn)`: UI 쪽 바뀜 (`mode`, `focus`)
+    ui_handlers: Vec<(String, RegistryKey)>,
     /// 키맵이 바뀌었다 (안내 문구와 키맵 목록을 다시 만든다)
     changed: bool,
 }
@@ -339,12 +346,17 @@ pub struct PluginHost {
     board_width: u16,
     board_open: bool,
     started: bool,
+    /// `porchr.on_ui`에 마지막으로 알린 (모드, 포커스). None이면 아직 한 번도 알리지 않았다
+    ui_last: Option<(Option<String>, Focus)>,
     /// 읽은 플러그인 이름 (알림용)
     pub loaded: Vec<String>,
     /// `porchr.opt.theme`, `porchr.opt.icons` (main.rs가 설정 파일 다음으로 본다)
     pub theme: Option<String>,
     pub icons: Option<String>,
 }
+
+/// `porchr.on_ui`가 받는 종류
+const UI_KINDS: &[&str] = &["mode", "focus"];
 
 fn rt(msg: impl Into<String>) -> mlua::Error {
     mlua::Error::RuntimeError(msg.into())
@@ -443,6 +455,7 @@ impl PluginHost {
             board_width,
             board_open,
             started: false,
+            ui_last: None,
             loaded,
             theme,
             icons,
@@ -1333,6 +1346,44 @@ impl PluginHost {
         self.drain(st)
     }
 
+    /// `porchr.on_ui` (로드맵 T-3b): 마지막으로 알린 뒤 모드나 포커스가 바뀌었으면 그 함수들을 부른다. 키·알림을 처리한 뒤에 부른다
+    /// (한 번 처리하는 동안 여러 번 바뀌어도 끝 모양 한 번). 처음 부를 때는 지금 모양을 `from = nil`로 알린다.
+    /// 구독한 때의 지난 이벤트를 다시 받는 동안(`replay_seq`까지)은 부르지 않는다: 지난 권한 요청마다 답 창이 열렸다 닫히지 않게
+    pub fn fire_ui(&mut self, st: &mut UiState) -> Vec<Effect> {
+        if st.transcript.last_seq < st.replay_seq || self.reg.borrow().ui_handlers.is_empty() {
+            return vec![];
+        }
+        let now = (self.mode.clone(), st.focus);
+        let last = self.ui_last.replace(now.clone());
+        let mut events = vec![];
+        if let Some(to) = now.0.as_ref().filter(|_| last.as_ref().map(|l| &l.0) != Some(&now.0)) {
+            let input = self.current_mode().is_some_and(|m| m.input);
+            let from = last.as_ref().and_then(|l| l.0.clone());
+            events.push(("mode", json!({ "kind": "mode", "from": from, "to": to, "input": input, "label": st.mode_label })));
+        }
+        if last.as_ref().map(|l| l.1) != Some(now.1) {
+            let from = last.as_ref().map(|l| l.1.name());
+            events.push(("focus", json!({ "kind": "focus", "from": from, "to": now.1.name() })));
+        }
+        if events.is_empty() {
+            return vec![];
+        }
+        self.push_state(st);
+        for (kind, ev) in events {
+            let funcs: Vec<Function> = {
+                let r = self.reg.borrow();
+                r.ui_handlers.iter().filter(|(k, _)| k == kind).filter_map(|(_, key)| self.lua.registry_value::<Function>(key).ok()).collect()
+            };
+            let Ok(arg) = self.to_lua(&ev) else { continue };
+            for f in funcs {
+                if let Err(e) = f.call::<()>(arg.clone()) {
+                    st.notify(format!("플러그인 오류 (on_ui {kind}): {e}"));
+                }
+            }
+        }
+        self.drain(st)
+    }
+
     /// 플러그인 에이전트 줄 (`porchr.agentline`). None: 함수가 없거나 고장 나서 기본 모양, Some(None): 숨김.
     /// 오류가 나면 알리고 그 뒤로는 부르지 않는다
     pub fn agentline(&mut self, st: &mut UiState) -> Option<Option<String>> {
@@ -1556,6 +1607,19 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
             "on",
             lua.create_function(move |lua, (kind, f): (String, Function)| {
                 reg.borrow_mut().handlers.push((kind, lua.create_registry_value(f)?));
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let reg = reg.clone();
+        porchr.set(
+            "on_ui",
+            lua.create_function(move |lua, (kind, f): (String, Function)| {
+                if !UI_KINDS.contains(&kind.as_str()) {
+                    return Err(rt(format!("porchr.on_ui: 모르는 종류 {kind} (쓸 수 있는 것: {})", UI_KINDS.join(", "))));
+                }
+                reg.borrow_mut().ui_handlers.push((kind, lua.create_registry_value(f)?));
                 Ok(())
             })?,
         )?;
@@ -2381,6 +2445,112 @@ mod tests {
         assert_eq!(row(&st), 0);
         press(&mut h, &mut st, "<C-j>ㅑ"); // i 자리
         assert_eq!(st.mode_label.as_deref(), Some("INSERT"));
+    }
+
+    /// `porchr.on_ui` (로드맵 T-3b): 모드·포커스가 바뀌면 한 번씩, 지난 이벤트를 다시 받는 동안은 부르지 않는다
+    fn ui_log(h: &PluginHost) -> Vec<String> {
+        let v: Vec<String> = h.lua.load("local t = _G.ui_log _G.ui_log = {} return t").eval().unwrap();
+        v
+    }
+    fn hook_ui(h: &PluginHost) {
+        h.lua
+            .load(
+                r#"_G.ui_log = {}
+                porchr.on_ui("mode", function(ev)
+                  table.insert(ui_log, "mode " .. tostring(ev.from) .. ">" .. ev.to .. " " .. tostring(ev.input) .. " " .. tostring(ev.label))
+                end)
+                porchr.on_ui("focus", function(ev) table.insert(ui_log, "focus " .. tostring(ev.from) .. ">" .. ev.to) end)"#,
+            )
+            .exec()
+            .unwrap();
+    }
+
+    #[test]
+    fn on_ui_mode_changes_once_each() {
+        let mut h = nvim();
+        hook_ui(&h);
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        h.fire_ui(&mut st);
+        assert_eq!(ui_log(&h), vec!["mode nil>normal false NORMAL", "focus nil>input"], "처음 한 번은 지금 모양");
+        h.fire_ui(&mut st);
+        assert!(ui_log(&h).is_empty(), "바뀐 것이 없으면 부르지 않는다");
+        press(&mut h, &mut st, "i");
+        h.fire_ui(&mut st);
+        assert_eq!(ui_log(&h), vec!["mode normal>insert true INSERT"]);
+        press(&mut h, &mut st, "abc<Esc>");
+        h.fire_ui(&mut st);
+        assert_eq!(ui_log(&h), vec!["mode insert>normal false NORMAL"], "Esc로 나오면 input = false");
+        press(&mut h, &mut st, "v");
+        h.fire_ui(&mut st);
+        assert_eq!(ui_log(&h), vec!["mode normal>visual false VISUAL"]);
+        // 세션을 바꿔도(start를 다시 불러도) 같은 모드면 부르지 않는다
+        press(&mut h, &mut st, "<Esc>");
+        h.fire_ui(&mut st);
+        ui_log(&h);
+        h.start(&mut st);
+        h.fire_ui(&mut st);
+        assert!(ui_log(&h).is_empty());
+    }
+
+    #[test]
+    fn on_ui_focus_skips_replayed_requests() {
+        // 녹화: 턴 둘, 권한 요청 둘 (seq 10 요청 → 12 답, seq 36 요청 → 38 답)
+        let evs = fixture("permission");
+        let first_turn: Vec<RawEvent> = evs.iter().filter(|e| e.seq <= 13).cloned().collect();
+        let fresh = || {
+            let mut h = nvim();
+            hook_ui(&h);
+            let mut st = UiState::new("s".into(), "/".into(), None);
+            h.start(&mut st);
+            h.fire_ui(&mut st);
+            ui_log(&h);
+            (h, st)
+        };
+        let feed = |h: &mut PluginHost, st: &mut UiState, evs: &[RawEvent]| {
+            for ev in evs {
+                st.apply_event(ev);
+                h.fire_ui(st);
+            }
+        };
+        // ① 지난 요청 (다시 받는 동안 열렸다 닫혔다): 한 번도 부르지 않는다
+        let (mut h, mut st) = fresh();
+        st.replay_seq = evs.last().unwrap().seq;
+        feed(&mut h, &mut st, &evs);
+        assert!(ui_log(&h).is_empty(), "지난 권한 요청으로는 부르지 않는다");
+        // ② 다시 받기가 답을 기다리는 데서 끝나면 (답 대기 세션을 열 때): 다 받은 뒤 한 번
+        let (mut h, mut st) = fresh();
+        let upto: Vec<RawEvent> = evs.iter().filter(|e| e.seq <= 11).cloned().collect();
+        st.replay_seq = 11;
+        feed(&mut h, &mut st, &upto[..upto.len() - 1]);
+        assert!(ui_log(&h).is_empty(), "다시 받는 동안은 부르지 않는다");
+        feed(&mut h, &mut st, &upto[upto.len() - 1..]);
+        assert_eq!(st.focus, Focus::Permission);
+        assert_eq!(ui_log(&h), vec!["focus input>permission"], "다 받은 뒤 한 번");
+        // ③ 지금 온 요청: 답 창으로 갈 때와 나올 때
+        let (mut h, mut st) = fresh();
+        feed(&mut h, &mut st, &first_turn[..10]);
+        assert_eq!(ui_log(&h), vec!["focus input>permission"]);
+        feed(&mut h, &mut st, &first_turn[10..]);
+        assert_eq!(ui_log(&h), vec!["focus permission>input"]);
+        // 요청이 기다리는 동안 답 창을 나갔다가(Esc) 다시 들어가는(Space aa) 것도 포커스 바뀜이다
+        let (mut h, mut st) = fresh();
+        st.ask_settle = std::time::Duration::ZERO;
+        feed(&mut h, &mut st, &first_turn[..10]);
+        ui_log(&h);
+        press(&mut h, &mut st, "<Esc>");
+        h.fire_ui(&mut st);
+        assert_eq!(ui_log(&h), vec!["focus permission>input"]);
+        press(&mut h, &mut st, " aa");
+        h.fire_ui(&mut st);
+        assert_eq!(st.focus, Focus::Permission);
+        assert_eq!(ui_log(&h), vec!["focus input>permission"]);
+    }
+
+    #[test]
+    fn on_ui_rejects_unknown_kind() {
+        let err = plugin_src("porchr.on_ui('insert_leave', function() end)").err().expect("모르는 종류는 오류");
+        assert!(format!("{err:#}").contains("mode, focus"), "{err:#}");
     }
 
     #[test]

@@ -85,10 +85,19 @@ impl App {
         // 한글 입력 상태의 Ctrl+ㅜ는 Ctrl+n이다 (termkeys.rs, 로드맵 T-3). 모든 키 처리 앞에서 바꾼다
         let key = &crate::termkeys::normalize(key);
         // 떠 있는 창(고르기 창, 목록 창)이 열려 있으면 모든 키를 먼저 받는다
-        let effects = self.handle_key_inner(key);
+        let mut effects = self.handle_key_inner(key);
         // 글이 바뀌었으면 자동완성 메뉴를 다시 만든다 (complete.rs)
         self.state.completion_refresh();
+        effects.extend(self.fire_ui());
         effects
+    }
+
+    /// 모드·포커스가 바뀌었으면 플러그인의 `porchr.on_ui`에 알린다 (로드맵 T-3b)
+    pub fn fire_ui(&mut self) -> Vec<Effect> {
+        match self.plugin.as_mut() {
+            Some(p) => p.fire_ui(&mut self.state),
+            None => vec![],
+        }
     }
 
     fn handle_key_inner(&mut self, key: &ratatui::crossterm::event::KeyEvent) -> Vec<Effect> {
@@ -315,7 +324,12 @@ impl App {
             return vec![];
         }
         match self.plugin.as_mut() {
-            Some(p) => p.on_event(&ev, &mut self.state),
+            Some(p) => {
+                let mut effects = p.on_event(&ev, &mut self.state);
+                // 권한 요청이 오면 답 창으로 포커스가 간다 (porchr.on_ui focus)
+                effects.extend(p.fire_ui(&mut self.state));
+                effects
+            }
             None => vec![],
         }
     }
@@ -564,6 +578,7 @@ impl App {
             p.start(&mut self.state);
         }
         let sub = Self::subscribe(&self.client, id).await?;
+        self.state.replay_seq = sub.last_seq;
         self.state.check_pending_hit(sub.last_seq);
         self.load_board().await;
         Ok(())
