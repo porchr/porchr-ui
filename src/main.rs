@@ -32,6 +32,9 @@ mod tree;
 mod state;
 mod ui_config;
 mod view;
+mod vimops;
+#[cfg(test)]
+mod vim_parity;
 mod wrap;
 
 use anyhow::{Context, Result};

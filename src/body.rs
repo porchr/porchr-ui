@@ -168,9 +168,25 @@ impl Body {
         }
         let n = count.unwrap_or(1).max(1);
         let (r, last) = (self.row_of(self.cursor()), self.rows.len() - 1);
+        // 화면 줄 처음·끝·첫 글자·가운데 (`g0` `g$` `g^` `gm`): 본문은 화면 줄을 이미 안다
+        let row = &self.rows[r];
+        let in_row = &self.text()[row.start..row.end];
+        let row_pos = match m {
+            Motion::ScreenLineStart => Some(row.start),
+            Motion::ScreenLineEnd => Some(in_row.char_indices().next_back().map(|(i, _)| row.start + i).unwrap_or(row.start)),
+            Motion::ScreenFirstChar => Some(in_row.char_indices().find(|(_, c)| !edit::is_space(*c)).map(|(i, _)| row.start + i).unwrap_or(row.start)),
+            Motion::ScreenMiddle => Some(self.pos_in_row(r, row.deco + str_width(in_row) / 2)),
+            _ => None,
+        };
+        if let Some(p) = row_pos {
+            self.buf.set_cursor(p);
+            self.want = None;
+            return;
+        }
         let target = match (m, count) {
-            (Motion::Down, _) => Some((r + n).min(last)),
-            (Motion::Up, _) => Some(r.saturating_sub(n)),
+            // `j` `k`가 이미 화면 줄이라 `gj` `gk`도 같다
+            (Motion::Down | Motion::ScreenDown, _) => Some((r + n).min(last)),
+            (Motion::Up | Motion::ScreenUp, _) => Some(r.saturating_sub(n)),
             (Motion::FirstLine, None) => Some(0),
             (Motion::LastLine, None) => Some(last),
             _ => None,
@@ -320,7 +336,7 @@ impl Body {
 
     /// `y` + 이동 (`yw`, `y$`, `yj`는 두 글 줄)
     pub fn yank_motion(&mut self, m: Motion, count: Option<usize>) -> Option<Register> {
-        if let Some((s, e, _)) = edit::op_range(self.text(), self.cursor(), m, count, Operator::Yank, 0) {
+        if let Some((s, e, _)) = edit::op_range(self.text(), self.cursor(), m, count, Operator::Yank, 0, 0) {
             self.flash_on(s, e);
         }
         self.want = None;
@@ -329,7 +345,7 @@ impl Body {
 
     /// `y` + 텍스트 객체 (`yiw`)
     pub fn yank_textobj(&mut self, obj: TextObj, count: Option<usize>) -> Option<Register> {
-        if let Some((s, e)) = edit::textobj(self.text(), self.cursor(), obj, count.unwrap_or(1)) {
+        if let Some((s, e, _)) = edit::textobj(self.text(), self.cursor(), obj, count.unwrap_or(1)) {
             self.flash_on(s, e);
         }
         self.want = None;
@@ -352,7 +368,7 @@ impl Body {
             self.flash_on(s, e);
         }
         self.want = None;
-        self.buf.op_visual(Operator::Yank).0
+        self.buf.op_visual(Operator::Yank, None).0
     }
 
     /// 블록 원문 복사(`block.yank`)를 칠한다
@@ -489,6 +505,22 @@ mod tests {
         assert_eq!(b.row_of(b.cursor()), 0);
         b.motion(Motion::LineEnd, None);
         assert_eq!(&b.text()[b.cursor()..], "d\n둘째 줄\n\n── 턴 끝 ──", "$는 글 줄 끝 (감긴 문단의 끝)");
+    }
+
+    #[test]
+    fn screen_row_motions_and_finds_use_the_body_rows() {
+        let mut b = sample();
+        b.motion(Motion::ScreenLineEnd, None);
+        assert_eq!(&b.text()[b.cursor()..b.cursor() + 1], "e", "g$는 화면 줄 끝 (감긴 문단의 첫 화면 줄: hello wide)");
+        b.motion(Motion::ScreenDown, None);
+        assert_eq!(b.row_of(b.cursor()), 1, "gj는 j와 같다");
+        b.motion(Motion::ScreenLineStart, None);
+        assert_eq!(&b.text()[b.cursor()..b.cursor() + 5], "world");
+        b.motion(Motion::FirstLine, None);
+        b.motion(Motion::Find(edit::Find { ch: 'w', forward: true, till: false, skip: false }), Some(2));
+        assert_eq!(&b.text()[b.cursor()..b.cursor() + 5], "world", "2fw: 둘째 w (감긴 줄을 이은 글에서 찾는다)");
+        let r = b.yank_motion(Motion::Find(edit::Find { ch: 'l', forward: false, till: true, skip: false }), None).unwrap();
+        assert_eq!(r.text, "o wide ", "yTl: 앞의 l(hello) 바로 뒤까지");
     }
 
     #[test]

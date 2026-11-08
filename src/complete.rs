@@ -15,7 +15,7 @@
 //! - 줄을 옮기면 고른 글을 미리 넣는다 (blink `auto_insert`). 메뉴가 열려 있는 동안 쓰면 다시 거른다
 //! - 동작(`completion.*`)이 할 일이 없으면(고른 줄 없이 accept 등) 키 처리기가 그 키를 원래대로 처리한다 (blink `fallback`)
 
-use crate::edit::{char_at, prev, word_class};
+use crate::edit::{char_at, prev};
 use crate::keymap::Focus;
 use crate::model::Item as TItem;
 use crate::state::UiState;
@@ -239,8 +239,26 @@ pub fn context(text: &str, cursor: usize) -> Context {
     Context::Word(keyword_start(text, cursor), before[keyword_start(text, cursor)..].to_string())
 }
 
+/// 자동완성의 낱말 갈래 (단계 4 F5에 정한 그대로): 0 공백, 1 기호, 2 영문·숫자·`_`, 3 한글, 4 한자·가나.
+/// vim 이동(edit.rs `word_class`, nvim `utf_class`)은 한자·히라가나·가타카나를 나누지만 낱말 완성은 한 낱말로 본다
+fn word_class(c: char) -> u32 {
+    let hangul = matches!(c, '\u{AC00}'..='\u{D7A3}' | '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' | '\u{A960}'..='\u{A97F}' | '\u{D7B0}'..='\u{D7FF}');
+    let cjk = matches!(c, '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}');
+    if c.is_whitespace() {
+        0
+    } else if hangul {
+        3
+    } else if cjk {
+        4
+    } else if c.is_alphanumeric() || c == '_' {
+        2
+    } else {
+        1
+    }
+}
+
 fn is_word(c: char) -> bool {
-    matches!(word_class(c), 2..=4)
+    word_class(c) >= 2
 }
 
 /// 커서 앞 낱말의 시작: 커서 바로 앞 글자와 같은 갈래가 이어지는 곳까지
@@ -273,7 +291,7 @@ fn words(text: &str) -> Vec<(usize, &str)> {
         }
     }
     let mut out = vec![];
-    let mut run: Option<(usize, u8)> = None;
+    let mut run: Option<(usize, u32)> = None;
     for (i, c) in text.char_indices() {
         let class = if is_word(c) { word_class(c) } else { 0 };
         if run.map(|r| r.1) == Some(class) {
