@@ -741,12 +741,13 @@ impl PluginHost {
 
     pub fn on_key(&mut self, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
         let effects = self.on_key_inner(key, st);
-        self.normal_once_done(st);
-        self.update_showcmd(st);
-        // 입력창 마크를 글에 맞춘다 (inmarks.rs): INSERT는 나올 때 한 번 (그 INSERT가 바꾼 곳 하나)
+        // 입력창 마크를 글에 맞춘다 (inmarks.rs): INSERT는 나올 때 한 번 (그 INSERT가 바꾼 곳 하나).
+        // INSERT Ctrl+o의 명령 뒤에 INSERT로 돌아가기 전에 맞춘다 (검토 R1: 복사한 곳이 INSERT 동안 남았다)
         if !self.current_mode().is_some_and(|m| m.input) {
             st.sync_input_marks();
         }
+        self.normal_once_done(st);
+        self.update_showcmd(st);
         effects
     }
 
@@ -887,8 +888,10 @@ impl PluginHost {
         let p = st.input.cursor();
         let at_eol = p == crate::edit::line_end(t, p) && p > crate::edit::line_start(t, p);
         let (line, want) = (crate::edit::line_of(t, p), crate::edit::col_of(t, p));
+        // INSERT에서 나오며 자동 들여쓰기만 있던 줄은 지운다: 커서는 그 뒤 자리 (검토 R2: 미리 잡은 자리가 다음 줄 글자 가운데였다)
+        st.input.keep_cursor_on_end();
         self.set_mode(&normal, st);
-        let p = crate::edit::clamp_normal(st.input.text(), p);
+        let p = crate::edit::clamp_normal(st.input.text(), st.input.cursor());
         st.input.set_cursor_want(p, want);
         st.mode_label = Some(format!("({})", cur.label));
         self.normal_once = Some((cur.name, at_eol, line, false));
@@ -2150,6 +2153,17 @@ mod tests {
         // [z는 보통 키라 [[ [b를 가리지 않는다
         press(&mut h, &mut st, "G[[");
         assert_eq!(st.selected, 4, "[[: 셋째 질문 (턴 처음)");
+        // 검토 R3: 블록 글이 한글로 끝나면 ]z zk가 글자 가운데를 가리켜 죽었다
+        st.transcript.items = vec![user("질문"), Item::Thought { text: "생각 중".into(), message_id: None, open: false, collapsed: true }, user("둘째")];
+        crate::view::screen(&mut st, 60, 80);
+        press(&mut h, &mut st, "gg");
+        crate::view::screen(&mut st, 60, 80);
+        press(&mut h, &mut st, "zjzo");
+        crate::view::screen(&mut st, 60, 80);
+        press(&mut h, &mut st, "]z");
+        assert!(line(&st).contains("생각 중"), "]z: 생각 블록 끝 줄 ({})", line(&st));
+        press(&mut h, &mut st, "Gzk");
+        assert_eq!(st.selected, 1, "zk: 앞 접는 블록 (생각)");
     }
 
     /// 찾기·턴 점프·마크·$EDITOR (묶음 D-3): / ? n N * #, 접힌 블록 펴기, 찾기 줄, ]] [[, m ' ` '', Ctrl+G

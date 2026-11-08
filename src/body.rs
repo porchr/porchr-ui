@@ -250,7 +250,8 @@ impl Body {
         match self.item_range(i) {
             Some((s, e)) => {
                 let t = self.text();
-                let q = if e > s { e - 1 } else { s };
+                // 끝 글자 자리 (검토 R3: e - 1은 한글 글자 가운데였다)
+                let q = if e > s { edit::prev(t, e) } else { s };
                 let p = edit::clamp_normal(t, edit::first_nonblank(t, edit::line_start(t, q)));
                 self.buf.set_cursor(p);
                 self.want = None;

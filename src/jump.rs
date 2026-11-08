@@ -499,11 +499,13 @@ impl UiState {
     /// (visual에서 `gn`을 또 누르면 다음 찾은 곳 끝까지 늘린다)
     pub(crate) fn match_range(&self, forward: bool, beyond: bool) -> Option<(usize, usize)> {
         let (ms, cur) = self.matches_here()?;
+        // visual이면 커서 다음 칸부터 (nvim `current_search`: 고른 곳을 늘린다. 한 글자만 골랐고 커서가 찾은 곳 처음이면 그 곳)
+        let t = if self.focus == Focus::Input { self.input.text() } else { self.body.text() };
         let hit = match (forward, beyond) {
             (true, false) => ms.iter().find(|(_, e)| *e > cur),
-            (true, true) => ms.iter().find(|(s, _)| *s > cur),
+            (true, true) => ms.iter().find(|(_, e)| *e > edit::next(t, cur)),
             (false, false) => ms.iter().rev().find(|(s, _)| *s <= cur),
-            (false, true) => ms.iter().rev().find(|(_, e)| *e <= cur),
+            (false, true) => ms.iter().rev().find(|(s, _)| *s < cur),
         };
         let hit = hit.or_else(|| if !self.search_opts.wrapscan { None } else if forward { ms.first() } else { ms.last() });
         hit.copied().filter(|(s, e)| e > s)

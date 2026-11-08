@@ -1318,10 +1318,12 @@ impl UiState {
                 let visual = self.input.visual().is_some();
                 if let Some((s, e)) = self.match_range(forward, visual) {
                     let end = crate::edit::prev(self.input.text(), e);
-                    match self.input.visual() {
-                        Some(_) => self.input.set_cursor(if forward { end } else { s }),
-                        None if forward => self.input.select_span(s, end),
-                        None => self.input.select_span(end, s),
+                    if visual {
+                        self.input.set_cursor(if forward { end } else { s });
+                    } else if forward {
+                        self.input.select_span(s, end);
+                    } else {
+                        self.input.select_span(end, s);
                     }
                 }
             }

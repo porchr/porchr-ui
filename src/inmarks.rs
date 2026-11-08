@@ -4,9 +4,9 @@
 //!   같은 줄의 앞 자리는 지운다 (nvim `cleanup_jumplist`). 입력창과 본문이 따로 둔다 (본문은 jump.rs)
 //! - 입력창 마크: a~z, `''`(뛰기 전 자리), 바꾼 곳 목록(`g;` `g,`), 특별 마크 `'[ ']`(바꾸거나 복사한 곳의 처음·끝),
 //!   `'< '>`(지난 고르기), `'^`(INSERT에서 나온 자리, `gi`), `'.`(마지막으로 바꾼 곳)
-//! - 위치는 바이트다. 입력창 글이 바뀌면(NORMAL에서 키 하나마다, INSERT는 나올 때 한 번) 앞뒤 글을 맞대어 옮긴다:
-//!   바뀐 곳 앞은 그대로, 뒤는 늘고 준 만큼, 안은 바뀐 곳 처음으로 (nvim `mark_adjust`와 같은 셈. 지운 줄의 마크는 nvim은 지우고
-//!   여기서는 그 자리로 당긴다)
+//! - 위치는 바이트다. 입력창 글이 바뀌면(NORMAL에서 키 하나마다, INSERT는 나올 때 한 번) 앞뒤 글을 맞대어 옮긴다.
+//!   nvim `mark_adjust`처럼 줄만 맞추고 줄 안의 바이트 열은 지킨다: 바뀐 곳 앞은 그대로, 바뀐 곳이 끝나는 줄은 열을 지키고,
+//!   그 뒤 줄은 늘고 준 만큼, 바뀐 곳 안은 같은 줄 차례(없으면 끝 줄)에 열을 지킨다 (지운 줄의 마크는 nvim은 지우고 여기서는 남긴다)
 //! - 보내서 입력창이 비면(새 글) 모두 비운다
 
 use crate::edit;
@@ -101,8 +101,8 @@ pub struct InputMarks {
     pub change_end: Option<usize>,
     pub insert_exit: Option<usize>,
     pub visual: Option<(usize, usize, bool)>,
-    /// `U`: 마지막으로 바꾼 줄(0부터)과 그 줄을 처음 바꾸기 전 글. 여러 줄에 걸친 바꾸기면 없다
-    pub uline: Option<(usize, String)>,
+    /// `U`: 마지막으로 바꾼 줄(0부터)과 그 줄을 처음 바꾸기 전 글, `U` 뒤 커서 열(처음 바꾼 곳). 여러 줄에 걸친 바꾸기면 없다
+    pub uline: Option<(usize, String, usize)>,
 }
 
 /// 앞뒤 글이 다른 곳: (처음, 옛 글의 끝, 새 글의 끝)
@@ -135,28 +135,39 @@ impl InputMarks {
             return;
         }
         let Some((s, old_e, new_e)) = diff(&self.seen, text) else { return };
+        let old = self.seen.as_str();
         // U: 한 줄 안의 바꾸기면 그 줄 (같은 줄이면 처음 바꾸기 전 글을 지킨다)
-        let one_line = !self.seen[s..old_e].contains('\n') && !text[s..new_e].contains('\n');
+        let one_line = !old[s..old_e].contains('\n') && !text[s..new_e].contains('\n');
         self.uline = if one_line {
             let l = edit::line_of(text, s);
             match self.uline.take() {
-                Some((ul, orig)) if ul == l => Some((ul, orig)),
+                Some((ul, orig, col)) if ul == l => Some((ul, orig, col)),
                 _ => {
-                    let ols = edit::line_start(&self.seen, s);
-                    Some((l, self.seen[ols..edit::line_end(&self.seen, s)].to_string()))
+                    let ols = edit::line_start(old, s);
+                    Some((l, old[ols..edit::line_end(old, s)].to_string(), s - ols))
                 }
             }
         } else {
             None
         };
+        // nvim mark_adjust처럼 줄만 맞추고 줄 안의 바이트 열은 지킨다 (검토 R9: 같은 줄 앞에 넣으면 마크가 따라 옮겨졌다).
+        // 바뀐 곳 앞은 그대로, 바뀐 곳이 끝나는 줄은 열을 지키고, 그 뒤 줄은 늘고 준 만큼, 바뀐 곳 안은 같은 줄 차례(없으면 끝 줄)에 열을 지킨다
+        let end_line = edit::line_of(old, old_e);
         let adj = |p: usize| {
+            let p = p.min(old.len());
             if p < s {
-                p
-            } else if p >= old_e {
-                p - old_e + new_e
-            } else {
-                s
+                return p;
             }
+            let col = p - edit::line_start(old, p);
+            let at = |nls: usize| (nls + col).min(edit::line_end(text, nls));
+            if p >= old_e {
+                if edit::line_of(old, p) == end_line {
+                    return at(edit::line_start(text, new_e));
+                }
+                return p - old_e + new_e;
+            }
+            let off = edit::line_of(old, p) - edit::line_of(old, s);
+            at(edit::nth_line_start(text, (edit::line_of(text, s) + off).min(edit::line_of(text, new_e))))
         };
         for p in self.letters.values_mut() {
             *p = adj(*p);
@@ -190,6 +201,7 @@ impl InputMarks {
 
     /// 복사하거나 붙인 곳 `[s, e)` (`'[` `']`). 붙였으면 바꾼 곳(`'.`, 바꾼 곳 목록 끝)도 그 처음으로
     pub fn ranged(&mut self, s: usize, e: usize, text: &str, changed: bool) {
+        let (s, e) = (fit(text, s), fit(text, e));
         self.change_start = Some(s);
         self.change_end = Some(if e > s { edit::prev(text, e) } else { s });
         if changed {
@@ -260,16 +272,17 @@ impl UiState {
     /// 키 하나 뒤(INSERT가 아닐 때, plugin.rs): 입력창 글이 바뀌었으면 마크를 옮기고, 복사·INSERT 끝·고르기 끝을 적는다
     pub fn sync_input_marks(&mut self) {
         let g = self.input.generation();
-        self.input_marks.sync(self.input.text(), g);
         let (yank, exit, vis) = self.input.take_mark_events();
+        // 끝낸 고르기는 바꾸기 전 글의 자리다: 맞추기 전에 넣어 같이 옮긴다 (검토 R9). 복사·붙인 곳, INSERT에서 나온 자리는 지금 글의 자리
+        if vis.is_some() && g == self.input_marks.generation {
+            self.input_marks.visual = vis;
+        }
+        self.input_marks.sync(self.input.text(), g);
         if let Some((s, e, pasted)) = yank {
             self.input_marks.ranged(s, e, self.input.text(), pasted);
         }
         if exit.is_some() {
             self.input_marks.insert_exit = exit;
-        }
-        if vis.is_some() {
-            self.input_marks.visual = vis;
         }
     }
 
@@ -353,7 +366,7 @@ impl UiState {
     /// `U`: 마지막으로 바꾼 줄을 처음 바꾸기 전으로 (그 자체가 바꾸기라 `u`로 되돌리고, 다시 `U`면 되돌린 것을 되돌린다)
     pub(crate) fn undo_line(&mut self) {
         self.sync_input_marks();
-        let Some((l, orig)) = self.input_marks.uline.clone() else {
+        let Some((l, orig, col)) = self.input_marks.uline.clone() else {
             self.notify("되돌릴 줄이 없다 (U는 한 줄 안에서 바꾼 것만)");
             return;
         };
@@ -364,9 +377,14 @@ impl UiState {
         let ls = edit::nth_line_start(t, l);
         let le = edit::line_end(t, ls);
         let now = t[ls..le].to_string();
+        let here = self.input.cursor().saturating_sub(ls).min(le - ls);
         self.input.set_line(ls, le, &orig);
-        // 다음 맞추기는 같은 줄의 바꾸기로 본다: 그 전 글(지금 글)이 다음 U가 돌아갈 곳
-        self.input_marks.uline = Some((l, now));
+        // 커서는 그 줄을 처음 바꾼 열 (nvim `b_u_line_colnr`, 검토 R10)
+        let t = self.input.text();
+        let p = fit(t, (ls + col).min(edit::line_end(t, ls)));
+        self.input.set_cursor(edit::clamp_normal(t, p));
+        // 다음 맞추기는 같은 줄의 바꾸기로 본다: 그 전 글(지금 글)과 U 전 커서 열이 다음 U가 돌아갈 곳
+        self.input_marks.uline = Some((l, now, here));
         self.sync_input_marks();
     }
 

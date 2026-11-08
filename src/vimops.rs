@@ -28,18 +28,15 @@ pub enum VisualAct {
     Replace(char),
 }
 
-/// 고른 넓이 (`.`가 커서에서 같은 넓이를 고른다): 줄 단위인가, 줄 수, 한 줄이면 글자 수·여러 줄이면 끝 줄의 열(글자 모음 수)
+/// 고른 넓이 (`.`가 커서에서 같은 넓이를 고른다): 줄 단위인가, 줄 수, 한 줄이면 화면 칸 수·여러 줄이면 끝 줄의 끝 칸, `$`로 줄 끝까지였나
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Extent {
     pub line: bool,
     pub lines: usize,
     pub cols: usize,
+    pub eol: bool,
 }
 
-fn count_clusters(s: &str) -> usize {
-    use unicode_segmentation::UnicodeSegmentation;
-    s.graphemes(true).count()
-}
 
 /// 마지막 바꾸기 (`.`)
 #[derive(Debug, Clone, PartialEq)]
@@ -102,45 +99,45 @@ impl UiState {
         }
     }
 
-    /// 지금 고르기의 넓이
+    /// 지금 고르기의 넓이. 글자 수가 아니라 화면 칸으로 센다 (nvim과 같다, 검토 R7: 한글과 영문이 섞이면 지우는 양이 달랐다)
     fn visual_extent(&self) -> Option<Extent> {
-        let (s, e, linewise) = self.input.visual_range()?;
+        let (a, kind) = self.input.visual_anchor()?;
         let t = self.input.text();
-        let (l0, l1) = (edit::line_of(t, s), edit::line_of(t, if linewise { e } else { edit::prev(t, e).max(s) }));
-        if linewise {
-            return Some(Extent { line: true, lines: l1 - l0 + 1, cols: 0 });
+        let c = self.input.cursor();
+        let (s, last) = (a.min(c), a.max(c));
+        let lines = edit::line_of(t, last) - edit::line_of(t, s) + 1;
+        if kind == edit::VisualKind::Line {
+            return Some(Extent { line: true, lines, cols: 0, eol: false });
         }
-        let last = edit::prev(t, e).max(s);
-        let cols = if l0 == l1 { count_clusters(&t[s..e]) } else { count_clusters(&t[edit::line_start(t, last)..last]) };
-        Some(Extent { line: false, lines: l1 - l0 + 1, cols })
+        // 고른 끝 글자의 오른쪽 칸 (넓은 글자는 둘째 칸)
+        let end = edit::col_of(t, last) + crate::wrap::str_width(&t[last..edit::next(t, last).max(last)]).max(1) - 1;
+        let eol = self.input.want() == usize::MAX && c >= a;
+        let cols = if lines == 1 { end + 1 - edit::col_of(t, s) } else { end };
+        Some(Extent { line: false, lines, cols, eol })
     }
 
-    /// `.`: 커서에서 그 넓이를 고른다
+    /// `.`: 커서에서 그 넓이를 고른다 (한 줄이면 커서 칸부터 같은 칸 수, 여러 줄이면 끝 줄의 같은 칸까지, `$`였으면 줄 끝까지)
     fn select_extent(&mut self, ext: Extent) {
         let t = self.input.text();
         let p = self.input.cursor();
         let last = edit::line_count(t) - 1;
         let l1 = (edit::line_of(t, p) + ext.lines - 1).min(last);
-        let step = |from: usize, n: usize| {
-            let le = edit::line_end(t, from);
-            let mut q = from;
-            for _ in 0..n {
-                let nx = edit::next(t, q);
-                if nx >= le {
-                    break;
-                }
-                q = nx;
-            }
-            q
-        };
+        let ls1 = edit::nth_line_start(t, l1);
+        let at = |col: usize| edit::clamp_normal(t, edit::pos_at_col(t, ls1, col));
+        // 끝 칸이 줄보다 길면 줄바꿈까지 (`$`처럼, nvim과 같다)
+        let end_col = if ext.lines == 1 { (edit::col_of(t, p) + ext.cols).saturating_sub(1) } else { ext.cols };
+        let eol = !ext.line && (ext.eol || end_col >= crate::wrap::str_width(&t[ls1..edit::line_end(t, ls1)]));
         let (end, kind) = if ext.line {
-            (edit::nth_line_start(t, l1), edit::VisualKind::Line)
-        } else if ext.lines == 1 {
-            (step(p, ext.cols.saturating_sub(1)), edit::VisualKind::Char)
+            (ls1, edit::VisualKind::Line)
+        } else if eol {
+            (edit::clamp_normal(t, edit::line_end(t, ls1)), edit::VisualKind::Char)
         } else {
-            (step(edit::nth_line_start(t, l1), ext.cols), edit::VisualKind::Char)
+            (at(end_col), edit::VisualKind::Char)
         };
         self.input.select_span_kind(p, end, kind);
+        if eol {
+            self.input.set_cursor_want(end, usize::MAX);
+        }
     }
 
     /// INSERT에 들어간다 (플러그인 모드가 바뀔 때)
@@ -230,7 +227,7 @@ impl UiState {
             _ => return,
         };
         if !text.is_empty() {
-            self.input.insert_str(&text);
+            self.input.type_str(&text);
         }
     }
 

@@ -87,6 +87,8 @@ pub struct TextInput {
     visual_end: Option<(usize, usize, bool)>,
     /// 바꿔 쓰기 모드 (`R`): 친 글자마다 덮은 글자 (줄 끝 뒤에 더한 것이면 None). BS가 되살린다
     replacing: Option<Vec<Option<String>>>,
+    /// 다음 `end_insert`는 커서를 왼쪽으로 옮기지 않는다 (INSERT `Ctrl+o`)
+    keep_cursor: bool,
 }
 
 impl TextInput {
@@ -140,6 +142,10 @@ impl TextInput {
 
     /// INSERT에서 커서를 옮겼다: 그 전에 친 것은 되풀이하지 않는다. 자동 들여쓰기 줄도 끝난다
     fn log_move(&mut self) {
+        // 바꿔 쓰기: 커서를 옮기면 그 앞에 덮은 글자는 BS로 되살리지 않는다 (nvim과 같다, 검토 R4)
+        if let Some(st) = &mut self.replacing {
+            st.clear();
+        }
         if let Some(r) = &mut self.rec {
             r.clear();
             self.moved = true;
@@ -240,6 +246,25 @@ impl TextInput {
         self.visual
     }
 
+    /// 글을 친 것처럼 넣는다 (바꿔 쓰기면 덮는다: `Ctrl+r`)
+    pub fn type_str(&mut self, s: &str) {
+        if self.replacing.is_none() {
+            return self.insert_str(s);
+        }
+        for c in s.replace("\r\n", "\n").chars() {
+            if c == '\n' {
+                self.newline();
+            } else {
+                self.insert_char(c);
+            }
+        }
+    }
+
+    /// 다음 INSERT 끝에서 커서를 왼쪽으로 옮기지 않는다 (INSERT `Ctrl+o`)
+    pub fn keep_cursor_on_end(&mut self) {
+        self.keep_cursor = true;
+    }
+
     /// 바꿔 쓰기 모드 켜기·끄기 (플러그인 모드의 `replace`, INSERT에서 나오면 끈다)
     pub fn set_replace(&mut self, on: bool) {
         self.replacing = on.then(Vec::new);
@@ -318,16 +343,8 @@ impl TextInput {
     pub fn backspace(&mut self) {
         self.log(InsKey::Backspace);
         self.ai_line = None;
-        // 바꿔 쓰기: 덮은 글자를 되살린다. 이번에 친 것보다 앞이면 지우지 않고 왼쪽으로만 (nvim과 같다)
-        if let Some(stack) = &mut self.replacing {
-            let p = edit::prev(&self.text, self.cursor);
-            match stack.pop() {
-                Some(orig) => {
-                    self.text.replace_range(p..self.cursor, orig.as_deref().unwrap_or(""));
-                    self.cursor = p;
-                }
-                None => self.cursor = p,
-            }
+        if self.replacing.is_some() {
+            self.replace_bs();
             self.fix_ins_start();
             return;
         }
@@ -482,7 +499,7 @@ impl TextInput {
                 self.redo.clear();
             }
         }
-        if self.cursor > edit::line_start(&self.text, self.cursor) {
+        if !std::mem::take(&mut self.keep_cursor) && self.cursor > edit::line_start(&self.text, self.cursor) {
             self.cursor = edit::prev(&self.text, self.cursor);
         }
         self.clamp_normal();
@@ -515,7 +532,7 @@ impl TextInput {
     /// 연산자 + 이동. 지우거나 복사한 글을 돌려준다 (레지스터와 클립보드로). 바꾸기면 `true`(INSERT로 간다)
     /// 연산자 + `v` `V` + 이동 (`dvj` `dVw`, `:h o_v`)
     pub fn op_motion_forced(&mut self, op: Operator, m: Motion, count: Option<usize>, linewise: bool) -> (Option<Register>, bool) {
-        match edit::op_range_forced(&self.text, self.cursor, m, count, self.col_want(), self.wrap_width, linewise) {
+        match edit::op_range_forced(&self.text, self.cursor, m, count, op, self.col_want(), self.wrap_width, linewise) {
             Some((s, e, l)) => self.operate(op, s, e, l),
             None => (None, false),
         }
@@ -1147,7 +1164,9 @@ impl TextInput {
     pub fn visual_replace(&mut self, c: char) -> bool {
         let Some((s, e, _)) = self.visual_range() else { return false };
         self.end_visual();
-        let new: String = self.text[s..e].chars().map(|x| if x == '\n' { x } else { c }).collect();
+        // 글자 모음마다 하나 (검토 R5: NFD 한글·ZWJ 그림 글자를 코드 포인트마다 바꿨다)
+        use unicode_segmentation::UnicodeSegmentation;
+        let new: String = self.text[s..e].graphemes(true).map(|g| if g == "\n" { '\n' } else { c }).collect();
         self.save();
         self.text.replace_range(s..e, &new);
         self.cursor = edit::clamp_normal(&self.text, s);
@@ -1219,6 +1238,35 @@ impl TextInput {
     // ---- INSERT 키 (nvim) ----
 
     /// INSERT `Ctrl+w`: 앞 공백과 단어 하나 (nvim 단어 갈래). 줄 처음이면 앞 줄과 잇는다. 입력을 시작한 곳에서 한 번 멈춘다
+    /// 바꿔 쓰기의 BS 한 번: 덮은 글자를 되살린다. 이번에 친 것보다 앞이면 지우지 않고 왼쪽으로만 (nvim과 같다)
+    fn replace_bs(&mut self) {
+        let Some(stack) = &mut self.replacing else { return };
+        if self.cursor == 0 {
+            return;
+        }
+        let p = edit::prev(&self.text, self.cursor);
+        match stack.pop() {
+            Some(orig) => {
+                self.text.replace_range(p..self.cursor, orig.as_deref().unwrap_or(""));
+                self.cursor = p;
+            }
+            None => self.cursor = p,
+        }
+    }
+
+    /// INSERT `Ctrl+w` `Ctrl+u`가 `[q, 커서)`를 지운다. 바꿔 쓰기면 BS처럼 덮은 글자를 되살리며 q까지 (검토 R4: 덮은 글을 잃었다)
+    fn remove_back(&mut self, q: usize) {
+        if self.replacing.is_some() {
+            while self.cursor > q {
+                self.replace_bs();
+            }
+        } else {
+            self.text.replace_range(q..self.cursor, "");
+            self.cursor = q;
+        }
+        self.fix_ins_start();
+    }
+
     pub fn delete_word_nvim(&mut self) {
         self.log(InsKey::WordBack);
         self.ai_line = None;
@@ -1245,9 +1293,7 @@ impl TextInput {
         if let Some(st) = self.ins_start.filter(|st| *st > q && *st < p && self.text.is_char_boundary(*st)) {
             q = st;
         }
-        self.text.replace_range(q..p, "");
-        self.cursor = q;
-        self.fix_ins_start();
+        self.remove_back(q);
     }
 
     /// INSERT `Ctrl+u`: 이번에 친 글 → 들여쓰기 뒤 → 줄 처음 차례로 지운다 (nvim과 같다)
@@ -1270,9 +1316,7 @@ impl TextInput {
             None if p > fnb => fnb,
             None => ls,
         };
-        self.text.replace_range(q..p, "");
-        self.cursor = q;
-        self.fix_ins_start();
+        self.remove_back(q);
     }
 
     /// INSERT `Ctrl+t` `Ctrl+d`: 이 줄 들여쓰기를 shiftwidth 배수로 하나 더·덜. 커서는 글을 따라간다

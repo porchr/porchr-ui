@@ -1688,6 +1688,12 @@ fn kind_of(m: Motion, count: Option<usize>) -> Kind {
 /// 연산자가 다룰 범위 `[start, end)`와 줄 단위인가. 이동이 실패하면 None, 범위가 비면 start == end.
 /// 줄 단위면 start는 첫 줄의 처음, end는 끝 줄의 줄 끝('\n' 자리)이다
 pub fn op_range(t: &str, p: usize, m: Motion, count: Option<usize>, op: Operator, want: usize, width: usize) -> Option<(usize, usize, bool)> {
+    op_range_kind(t, p, m, count, op, want, width).map(|(s, e, k)| (s, e, k == Kind::Linewise))
+}
+
+/// `op_range`와 같고, 특례를 거친 뒤의 단위도 낸다 (`cw` `dw`의 줄 끝·끝이 줄 처음인 끝 안 넣기는 끝 글자를 넣는 셈이다, `:h exclusive`).
+/// 끝 넣기면 범위 `[s, e)`의 끝 글자가 이동의 끝이다
+fn op_range_kind(t: &str, p: usize, m: Motion, count: Option<usize>, op: Operator, want: usize, width: usize) -> Option<(usize, usize, Kind)> {
     let big = matches!(m, Motion::BigWordNext | Motion::BigWordPrev | Motion::BigWordEnd);
     // `cw`는 단어 위에서 `ce`처럼 (뒤 공백을 넣지 않는다, `:h cw`)
     if op == Operator::Change && matches!(m, Motion::WordNext | Motion::BigWordNext) && class_at(t, p, big) != 0 {
@@ -1695,31 +1701,46 @@ pub fn op_range(t: &str, p: usize, m: Motion, count: Option<usize>, op: Operator
         for _ in 1..count.unwrap_or(1).max(1) {
             q = word_end(t, q, big, false);
         }
-        return Some((p, inclusive_end(t, q), false));
+        return Some((p, inclusive_end(t, q), Kind::Inclusive));
     }
     let q = motion(t, p, m, count, want, width)?;
     let (s, e) = (p.min(q), p.max(q));
     match kind_of(m, count) {
-        Kind::Linewise => Some(lines_range(t, line_of(t, s), line_of(t, e))),
-        Kind::Inclusive => Some((s, inclusive_end(t, e), false)),
+        Kind::Linewise => {
+            let (s, e, _) = lines_range(t, line_of(t, s), line_of(t, e));
+            Some((s, e, Kind::Linewise))
+        }
+        Kind::Inclusive => Some((s, inclusive_end(t, e), Kind::Inclusive)),
         Kind::Exclusive => {
             let mut e = e;
-            // `dw`: 넘어간 마지막 단어가 줄 끝이면 다음 줄로 넘어가지 않는다 (`:h dw` 특례)
+            let mut kind = Kind::Exclusive;
+            // `dw`: 넘어간 마지막 단어가 줄 끝이면 다음 줄로 넘어가지 않는다 (`:h dw` 특례: 그 단어 끝까지 넣는다)
             if matches!(m, Motion::WordNext | Motion::BigWordNext) && line_of(t, q) > line_of(t, p) {
                 let ls = line_start(t, q);
                 if t[ls..q].chars().all(blank) {
                     e = (ls - 1).max(p);
+                    kind = Kind::Inclusive;
                 }
             }
             // 끝이 줄 처음이면 앞 줄 끝까지만 (`:h exclusive`). 시작이 줄 첫 글자 앞이면 줄 단위가 된다
             if e > s && e == line_start(t, e) && line_of(t, s) < line_of(t, e) {
                 if s <= first_nonblank(t, line_start(t, s)) {
-                    return Some(lines_range(t, line_of(t, s), line_of(t, e) - 1));
+                    let (s, e, _) = lines_range(t, line_of(t, s), line_of(t, e) - 1);
+                    return Some((s, e, Kind::Linewise));
                 }
                 e -= 1;
+                kind = Kind::Inclusive;
             }
-            Some((s, e, false))
+            Some((s, e, kind))
         }
+    }
+}
+
+/// 끝 글자까지 넣는 범위의 끝 (줄 끝 '\n'은 넣지 않는다)
+fn inclusive_end(t: &str, e: usize) -> usize {
+    match char_at(t, e) {
+        None | Some('\n') => e,
+        Some(_) => next(t, e),
     }
 }
 
@@ -1741,27 +1762,24 @@ pub fn reindent(text: &str, to: usize) -> String {
 }
 
 /// 연산자 뒤 `v` `V` (로드맵 T-2b, `:h o_v`): `linewise`면 줄 단위로. 아니면 줄 단위 이동은 글자 단위(끝은 넣지 않는다)로,
-/// 글자 단위 이동은 끝 글자를 넣고 빼기를 뒤집는다
+/// 글자 단위는 끝 글자를 넣고 빼기를 뒤집는다. `cw` `dw` 특례를 거친 뒤에 바꾼다 (검토 R8: `dVw`가 다음 줄까지 지웠다)
 #[allow(clippy::too_many_arguments)]
-pub fn op_range_forced(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize, width: usize, linewise: bool) -> Option<(usize, usize, bool)> {
-    let q = motion(t, p, m, count, want, width)?;
-    let (s, e) = (p.min(q), p.max(q));
+pub fn op_range_forced(t: &str, p: usize, m: Motion, count: Option<usize>, op: Operator, want: usize, width: usize, linewise: bool) -> Option<(usize, usize, bool)> {
+    let (s, e, k) = op_range_kind(t, p, m, count, op, want, width)?;
+    let last = if e > s { prev(t, e) } else { s };
     if linewise {
-        return Some(lines_range(t, line_of(t, s), line_of(t, e)));
+        return Some(if k == Kind::Linewise { (s, e, true) } else { lines_range(t, line_of(t, s), line_of(t, last)) });
     }
-    match kind_of(m, count) {
-        Kind::Linewise | Kind::Inclusive => Some((s, e, false)),
+    match k {
+        Kind::Linewise => {
+            let q = motion(t, p, m, count, want, width)?;
+            Some((p.min(q), p.max(q), false))
+        }
+        Kind::Inclusive => Some((s, last, false)),
         Kind::Exclusive => Some((s, inclusive_end(t, e), false)),
     }
 }
 
-/// 끝 글자까지 넣는 범위의 끝 (줄 끝 '\n'은 넣지 않는다)
-fn inclusive_end(t: &str, e: usize) -> usize {
-    match char_at(t, e) {
-        None | Some('\n') => e,
-        Some(_) => next(t, e),
-    }
-}
 
 /// a째 줄부터 b째 줄까지 (줄 단위 범위)
 pub fn lines_range(t: &str, a: usize, b: usize) -> (usize, usize, bool) {
