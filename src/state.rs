@@ -456,6 +456,67 @@ impl UiState {
         effect
     }
 
+    /// 본문 접기 (로드맵 T-2b, vim `zo` `zC` `zA` `zR` `zM` `zj` `zk` `[z` `]z` `zv`): 블록 하나가 접기 하나다.
+    /// 도구 블록은 접힘 → 앞 30줄 → 전부 세 단계라 `zo`는 한 단계씩 (`zc`의 거꾸로), `zC`는 접힘까지, `zA`는 전부 ↔ 접힘.
+    /// `zR` `zM`은 모든 블록. `zj` `zk`는 다음 접는 블록 처음·앞 접는 블록 끝, `[z` `]z`는 펼친 접는 블록의 처음·끝
+    fn fold_action(&mut self, a: Action, count: Option<usize>) {
+        let n = count.unwrap_or(1).max(1);
+        let cur = self.selected;
+        let items = &mut self.transcript.items;
+        if cur >= items.len() {
+            return;
+        }
+        let changed = match a {
+            Action::BlockOpen => (0..n).fold(false, |c, _| items[cur].open_one() | c),
+            Action::BlockCloseAll => items[cur].close_all(),
+            Action::BlockToggleAll if items[cur].collapsed() => items[cur].open_full(),
+            Action::BlockToggleAll => items[cur].close_all(),
+            Action::BlockReveal => items[cur].collapsed() && items[cur].open_one(),
+            Action::BlockOpenEvery | Action::BlockCloseEvery => {
+                let mut c = false;
+                for (i, it) in items.iter_mut().enumerate() {
+                    let ch = if a == Action::BlockOpenEvery { it.open_full() } else { it.close_all() };
+                    c |= ch && i == cur;
+                }
+                c
+            }
+            _ => false,
+        };
+        let open_here = items[cur].foldable() && !items[cur].collapsed();
+        let target = match a {
+            Action::BlockNextFold | Action::BlockPrevFold => {
+                let mut i = cur;
+                for _ in 0..n {
+                    let found = if a == Action::BlockNextFold { (i + 1..items.len()).find(|j| items[*j].foldable()) } else { (0..i).rev().find(|j| items[*j].foldable()) };
+                    match found {
+                        Some(j) => i = j,
+                        None => break,
+                    }
+                }
+                (i != cur).then_some((i, a == Action::BlockPrevFold))
+            }
+            // [z ]z: 펼친 접는 블록 안에서만 (vim: 열린 접기 안)
+            Action::BlockFoldStart | Action::BlockFoldEnd if open_here => Some((cur, a == Action::BlockFoldEnd)),
+            _ => None,
+        };
+        if changed && self.body_cursor() {
+            // 블록 글이 바뀌니 커서는 그 블록 처음으로 (za zO zc와 같다)
+            self.body.goto_item(cur);
+        }
+        if let Some((i, end)) = target {
+            if !self.body_cursor() {
+                self.select(i as isize);
+            } else {
+                if end {
+                    self.body.goto_item_end(i);
+                } else {
+                    self.body.goto_item(i);
+                }
+                self.selected = i;
+            }
+        }
+    }
+
     /// 블록 원문 복사 (`block.yank`): 에이전트 글은 Markdown, 사용자 글은 보낸 글, 도구는 명령·결과 전체. 그 밖의 블록은 보이는 글
     fn block_yank(&mut self) -> Option<Effect> {
         let item = self.transcript.items.get(self.selected)?;
@@ -1243,6 +1304,16 @@ impl UiState {
             | Action::BlockFull
             | Action::BlockClose
             | Action::BlockYank
+            | Action::BlockOpen
+            | Action::BlockCloseAll
+            | Action::BlockToggleAll
+            | Action::BlockOpenEvery
+            | Action::BlockCloseEvery
+            | Action::BlockNextFold
+            | Action::BlockPrevFold
+            | Action::BlockFoldStart
+            | Action::BlockFoldEnd
+            | Action::BlockReveal
                 if self.focus != Focus::Transcript => {}
             // 글자 커서 모드: 커서를 블록 처음으로. `{`는 블록 가운데면 먼저 그 블록 처음으로 (vim 문단 이동처럼)
             Action::BlockNext | Action::BlockPrev if self.body_cursor() && !self.body.is_empty() => {
@@ -1269,6 +1340,16 @@ impl UiState {
                 }
             }
             Action::BlockYank => return self.block_yank(),
+            Action::BlockOpen
+            | Action::BlockCloseAll
+            | Action::BlockToggleAll
+            | Action::BlockOpenEvery
+            | Action::BlockCloseEvery
+            | Action::BlockNextFold
+            | Action::BlockPrevFold
+            | Action::BlockFoldStart
+            | Action::BlockFoldEnd
+            | Action::BlockReveal => self.fold_action(a, count),
             // 답 창을 거치지 않고 바로 답하는 동작 (플러그인용). 맨 앞 요청이 권한 요청일 때만
             Action::PermissionAllow | Action::PermissionDeny => {
                 let p = self.transcript.pending.first()?.permission()?;

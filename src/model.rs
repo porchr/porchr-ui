@@ -339,6 +339,44 @@ impl Item {
         }
     }
 
+    /// 접을 수 있는 블록인가 (생각·도구·에이전트 출력, 오류 글이 있는 턴 끝)
+    pub fn foldable(&self) -> bool {
+        match self {
+            Item::Thought { .. } | Item::Tool(_) | Item::Output(_) => true,
+            Item::TurnEnd { errors, .. } => !errors.is_empty(),
+            _ => false,
+        }
+    }
+
+    /// 한 단계 펴기 (zo): 접힘 → 펼침(도구는 앞 30줄) → 전부(도구). 바뀌었으면 true
+    pub fn open_one(&mut self) -> bool {
+        match self {
+            Item::Tool(t) if !t.collapsed && !t.full => {
+                t.full = true;
+                true
+            }
+            other => match other.collapsed_mut() {
+                Some(c) if *c => {
+                    *c = false;
+                    true
+                }
+                _ => false,
+            },
+        }
+    }
+
+    /// 다 접기 (zC). 바뀌었으면 true
+    pub fn close_all(&mut self) -> bool {
+        let before = self.fold();
+        if let Item::Tool(t) = self {
+            t.full = false;
+        }
+        if let Some(c) = self.collapsed_mut() {
+            *c = true;
+        }
+        self.fold() != before
+    }
+
     /// 전부 펴기 (zO). 바뀌었으면 true
     pub fn open_full(&mut self) -> bool {
         if self.fully_open() {

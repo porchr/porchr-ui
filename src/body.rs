@@ -244,6 +244,20 @@ impl Body {
         }
     }
 
+    /// 블록 끝 줄의 첫 글자로 (`zk` `]z`). 아직 그리지 않은 블록이면 그 블록 처음으로
+    pub fn goto_item_end(&mut self, i: usize) {
+        match self.item_range(i) {
+            Some((s, e)) => {
+                let t = self.text();
+                let q = if e > s { e - 1 } else { s };
+                let p = edit::clamp_normal(t, edit::first_nonblank(t, edit::line_start(t, q)));
+                self.buf.set_cursor(p);
+                self.want = None;
+            }
+            None => self.goto_item(i),
+        }
+    }
+
     /// `{` `}`: 앞·다음 블록 처음으로 (n번). `{`는 블록 가운데면 먼저 그 블록 처음으로 (vim 문단 이동처럼). 간 블록을 돌려준다
     pub fn block_step(&mut self, next: bool, n: usize) -> usize {
         if self.item_start.is_empty() {

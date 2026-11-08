@@ -1938,6 +1938,66 @@ mod tests {
         assert_eq!(fold(&st), (false, false), "그만두면 펴기 전 단계(30줄)로");
     }
 
+    /// 본문 접기 (로드맵 T-2b): zo 한 단계씩, zC 다 접기, zA, zR zM 모든 블록, zj zk [z ]z, zv
+    #[test]
+    fn nvim_fold_keys() {
+        use crate::model::{Item, ToolItem};
+        let mut h = nvim();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        let tool = |id: &str| {
+            let mut t = ToolItem::new(id.into(), "Bash".into());
+            t.name = Some("Bash".into());
+            t.status = porchr_proto::ToolCallStatus::Completed;
+            t.raw_input = Some(json!({"command": "seq 3", "description": "숫자"}));
+            t.output = Some("1\n2\n3\n".into());
+            Item::Tool(t)
+        };
+        let user = |s: &str| Item::User { text: s.into(), message_id: None };
+        st.transcript.items = vec![user("질문"), tool("t1"), user("둘째"), tool("t2"), user("셋째")];
+        h.start(&mut st);
+        crate::view::screen(&mut st, 60, 80);
+        press(&mut h, &mut st, "<C-k>gg");
+        let fold = |st: &UiState, i: usize| (st.transcript.items[i].collapsed(), st.transcript.items[i].fully_open());
+        press(&mut h, &mut st, "zj");
+        assert_eq!(st.selected, 1, "zj: 다음 접는 블록");
+        press(&mut h, &mut st, "zo");
+        assert_eq!(fold(&st, 1), (false, false), "zo: 접힘 → 30줄");
+        press(&mut h, &mut st, "zo");
+        assert_eq!(fold(&st, 1), (false, true), "zo: 30줄 → 전부");
+        press(&mut h, &mut st, "zC");
+        assert_eq!(fold(&st, 1), (true, false), "zC: 다 접기");
+        press(&mut h, &mut st, "zA");
+        assert_eq!(fold(&st, 1), (false, true), "zA: 접혔으면 전부");
+        press(&mut h, &mut st, "zA");
+        assert_eq!(fold(&st, 1), (true, false), "zA: 펴져 있으면 다 접기");
+        press(&mut h, &mut st, "zv");
+        assert_eq!(fold(&st, 1), (false, false), "zv: 커서 블록이 접혔으면 편다");
+        crate::view::screen(&mut st, 60, 80);
+        press(&mut h, &mut st, "]z");
+        let line = |st: &UiState| {
+            let t = st.body.text();
+            let p = st.body.cursor();
+            t[crate::edit::line_start(t, p)..crate::edit::line_end(t, p)].to_string()
+        };
+        assert!(line(&st).contains('3'), "]z: 펼친 블록의 끝 줄 ({})", line(&st));
+        press(&mut h, &mut st, "[z");
+        assert_eq!(st.body.cursor(), st.body.item_start(1).unwrap(), "[z: 그 블록 처음");
+        press(&mut h, &mut st, "zR");
+        assert_eq!((fold(&st, 1), fold(&st, 3)), ((false, true), (false, true)), "zR: 모든 블록 전부");
+        press(&mut h, &mut st, "zM");
+        assert_eq!((fold(&st, 1), fold(&st, 3)), ((true, false), (true, false)), "zM: 모든 블록 접기");
+        crate::view::screen(&mut st, 60, 80);
+        press(&mut h, &mut st, "G");
+        assert_eq!(st.selected, 4);
+        press(&mut h, &mut st, "zk");
+        assert_eq!(st.selected, 3, "zk: 앞 접는 블록 (끝)");
+        press(&mut h, &mut st, "2zk");
+        assert_eq!(st.selected, 1, "숫자만큼, 더 없으면 멈춘다");
+        // [z는 보통 키라 [[ [b를 가리지 않는다
+        press(&mut h, &mut st, "G[[");
+        assert_eq!(st.selected, 4, "[[: 셋째 질문 (턴 처음)");
+    }
+
     /// 찾기·턴 점프·마크·$EDITOR (묶음 D-3): / ? n N * #, 접힌 블록 펴기, 찾기 줄, ]] [[, m ' ` '', Ctrl+G
     #[test]
     fn nvim_search_turns_and_marks() {
