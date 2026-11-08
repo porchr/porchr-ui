@@ -229,9 +229,9 @@ impl AskState {
         match key.code {
             KeyCode::Up => self.move_cursor(ask, -1),
             KeyCode::Down => self.move_cursor(ask, 1),
-            // 한글 입력 상태의 Ctrl+P/N이 자모로 올 수도 있다 (p0-prototype 9장 [미확인]: 둘 다 받는다)
-            KeyCode::Char('p' | 'ㅔ') if ctrl => self.move_cursor(ask, -1),
-            KeyCode::Char('n' | 'ㅜ') if ctrl => self.move_cursor(ask, 1),
+            // 한글 입력 상태의 Ctrl+ㅔ·ㅜ는 앞에서 Ctrl+p·n으로 바꿔 온다 (termkeys.rs)
+            KeyCode::Char('p') if ctrl => self.move_cursor(ask, -1),
+            KeyCode::Char('n') if ctrl => self.move_cursor(ask, 1),
             KeyCode::Home => self.move_cursor(ask, isize::MIN / 2),
             KeyCode::End => self.move_cursor(ask, isize::MAX / 2),
             KeyCode::PageUp => self.body_scroll = self.body_scroll.saturating_sub(5),
@@ -533,8 +533,8 @@ mod tests {
         s.key(&a, &key(KeyCode::Down));
         s.key(&a, &ctrl('n'));
         s.key(&a, &ctrl('p'));
-        s.key(&a, &ctrl('ㅜ'));
-        assert_eq!(s.cursor, 2, "↓·Ctrl+N/P·Ctrl+ㅜ");
+        s.key(&a, &crate::termkeys::fold_hangul_ctrl(&ctrl('ㅜ')));
+        assert_eq!(s.cursor, 2, "↓·Ctrl+N/P·Ctrl+ㅜ(Ctrl+n으로 바꿔 온다)");
         assert_eq!(respond(s.key(&a, &key(KeyCode::Enter))).0, "reject");
         assert_eq!(respond(s.key(&a, &ch('2'))).0, "allow_session", "숫자는 바로 답한다");
         assert_eq!(s.key(&a, &ch('9')), Outcome::Handled, "없는 번호");

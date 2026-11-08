@@ -31,6 +31,7 @@ mod search_all;
 mod setup;
 mod sessions;
 mod theme;
+mod termkeys;
 mod tree;
 mod state;
 mod ui_config;
