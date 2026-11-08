@@ -219,6 +219,8 @@ pub struct UiState {
     pub search_all: crate::search_all::SearchAll,
     /// 처음 실행 창 (7-1a, setup.rs). 열려 있으면 모든 키를 먼저 받는다 (세션을 바꿔도 남는다)
     pub setup: crate::setup::SetupWin,
+    /// 폴더 골라 새 세션 창 (로드맵 5b T8, folder_pick.rs). 열려 있으면 모든 키를 먼저 받는다
+    pub folder_pick: Option<crate::folder_pick::FolderPick>,
     /// 세션 찾기 창에서 고른 곳 (그 세션의 그 seq가 오면 간다). 다른 세션이면 그 세션으로 바꾼 뒤에 (`--seq`도)
     pub pending_hit: Option<porchr_proto::rpc::SearchHit>,
     /// 고른 곳으로 가기 전에 이 seq까지 받는다 (구독한 때의 마지막 seq: 그 메시지의 뒷조각까지 온 뒤에 찾는다)
@@ -297,6 +299,7 @@ impl UiState {
             compl_ghost: None,
             search_all: Default::default(),
             setup: Default::default(),
+            folder_pick: None,
             pending_hit: None,
             pending_wait: 0,
         }
@@ -633,9 +636,12 @@ impl UiState {
             return Some(effects);
         }
         if self.search_all.open {
-            return Some(match self.search_all.key(key, Instant::now()) {
+            let ids: Vec<String> = self.search_all.id_matches(&self.sessions, &self.cwd).iter().map(|i| i.session_id.clone()).collect();
+            return Some(match self.search_all.key(key, Instant::now(), &ids) {
                 crate::search_all::KeyOut::Handled => vec![],
                 crate::search_all::KeyOut::Go(hit) => self.search_all_go(*hit),
+                // 세션 id 줄 (로드맵 T10): 그 세션으로. 지금 세션이면 창만 닫는다 (고르기 창과 같다)
+                crate::search_all::KeyOut::Session(id) => (id != self.session_id).then_some(Effect::SwitchSession(id)).into_iter().collect(),
             });
         }
         if let Some(effects) = self.board_edit_key(key) {
@@ -681,7 +687,35 @@ impl UiState {
             }
             return Some(vec![]);
         }
+        if let Some(fp) = self.folder_pick.as_mut() {
+            return Some(match fp.key(key) {
+                crate::folder_pick::Out::Handled => vec![],
+                crate::folder_pick::Out::Close => {
+                    self.folder_pick = None;
+                    vec![]
+                }
+                crate::folder_pick::Out::New(path) => {
+                    self.folder_pick = None;
+                    vec![Effect::NewSession(Some(path))]
+                }
+                crate::folder_pick::Out::Notify(m) => {
+                    self.notify(m);
+                    vec![]
+                }
+            });
+        }
         self.picker_key(key)
+    }
+
+    /// 폴더 고르기 창이 열려 있으면 붙여 넣은 글을 받는다 (한 줄로)
+    pub fn folder_paste(&mut self, text: &str) -> bool {
+        match self.folder_pick.as_mut() {
+            Some(fp) => {
+                fp.paste(text);
+                true
+            }
+            None => false,
+        }
     }
 
     /// 고르기 창이 열려 있으면 먼저 받는 키 (모든 키)
@@ -969,6 +1003,25 @@ impl UiState {
         lines.push(String::new());
         lines.push("돌던 에이전트는 멈추고 기록은 휴지통(상태 폴더의 trash/)으로 옮긴다".into());
         self.confirm = Some(Confirm { title: format!(" 세션 {}개 지우기 ", ids.len()), lines, yes: vec![Effect::DeleteSessions(ids)] });
+    }
+
+    /// 트리 `y` (`tree.yank`, 로드맵 T9): 커서 줄의 세션 id 전체(폴더 줄이면 폴더 경로)를 복사한다.
+    /// 본문 `y`와 같은 길이다: 레지스터에 넣고, 클립보드를 쓰면(`porchr.opt.clipboard`) 시스템 클립보드에도. 글자 단위라 입력창에 `p`로 붙는다
+    fn tree_yank(&mut self) -> Option<Effect> {
+        let (what, text) = match self.tree.cursor_key(&self.sessions) {
+            Some(crate::tree::Key::Session(id)) => ("세션 id", id),
+            Some(crate::tree::Key::Folder(path)) => ("폴더 경로", path),
+            None => {
+                self.notify("세션이 없다");
+                return None;
+            }
+        };
+        if self.clipboard {
+            self.notify(format!("{what}를 복사했다: {text}"));
+        } else {
+            self.notify(format!("{what}를 porchr 레지스터에만 넣었다: {text} (시스템 클립보드에도 넣으려면 porchr.opt.clipboard = \"unnamedplus\")"));
+        }
+        self.yanked(Some(Register { text, linewise: false }))
     }
 
     /// 트리 동작의 결과
@@ -1305,6 +1358,7 @@ impl UiState {
             | Action::TreeHalfDown
             | Action::TreeHalfUp
             | Action::TreeScope
+            | Action::TreeYank
                 if self.focus != Focus::Tree => {}
             Action::TreeDown => self.tree.step(&self.sessions, n),
             Action::TreeUp => self.tree.step(&self.sessions, -n),
@@ -1334,6 +1388,7 @@ impl UiState {
             Action::TreeExpand => self.tree.expand(&self.sessions),
             Action::TreeFold => self.tree.fold(&self.sessions),
             Action::TreeHalfDown | Action::TreeHalfUp => self.tree.half_page(&self.sessions, a == Action::TreeHalfDown),
+            Action::TreeYank => return self.tree_yank(),
             Action::TreeScope => {
                 if self.tree.root.is_none() {
                     self.notify("진입 경로를 몰라서 늘 모든 세션을 보인다");
@@ -1403,6 +1458,8 @@ impl UiState {
             Action::WindowLeft | Action::WindowDown | Action::WindowUp | Action::WindowRight => return self.window_move(a),
             Action::Cancel => return Some(Effect::Cancel),
             Action::NewSession => return Some(Effect::NewSession(None)),
+            // 상대 경로는 지금 세션의 폴더에서, ~는 집 폴더 (folder_pick.rs)
+            Action::NewSessionFolder => self.folder_pick = Some(crate::folder_pick::FolderPick::new(&self.sessions, &self.cwd, std::env::var("HOME").ok())),
             Action::Reconnect => return Some(Effect::Reconnect),
             Action::Quit => return Some(Effect::Quit),
             // 찾기·턴 점프·마크 (묶음 D-3, jump.rs)
@@ -1740,6 +1797,32 @@ mod tests {
         // 트리 동작은 트리에 있을 때만
         s.handle(Action::TreeDelete);
         assert!(s.confirm.is_none());
+    }
+
+    #[test]
+    fn folder_window_takes_every_key_first_and_its_answer_is_a_new_session() {
+        let mut s = fresh();
+        assert!(matches!(crate::keymap::default_key(Focus::Input, &ctrl('n'), true), KeyResult::Action(Action::NewSession)), "내장 Ctrl+N은 그대로 (지금 폴더에 바로)");
+        assert_eq!(s.handle(Action::NewSessionFolder), None);
+        assert!(s.folder_pick.is_some());
+        for c in "/".chars() {
+            assert_eq!(press(&mut s, key(KeyCode::Char(c))), vec![], "글자는 창으로 (입력창으로 가지 않는다)");
+        }
+        assert!(s.input.is_empty());
+        assert!(s.folder_paste("x"), "열려 있으면 붙여 넣은 글을 받는다");
+        press(&mut s, ctrl('c'));
+        press(&mut s, key(KeyCode::Char('/')));
+        assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::NewSession(Some("/".into()))]);
+        assert!(s.folder_pick.is_none());
+        assert!(!s.folder_paste("x"), "닫혀 있으면 받지 않는다 (입력창으로 간다)");
+        // 없는 폴더: 알리고 창은 남는다
+        s.handle(Action::NewSessionFolder);
+        s.folder_paste("/porchr-no-such-folder-5b");
+        assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![]);
+        assert!(s.folder_pick.is_some());
+        assert!(s.history.last().is_some_and(|(m, _)| m.contains("만들지 않는다")), "{:?}", s.history.last());
+        press(&mut s, key(KeyCode::Esc));
+        assert!(s.folder_pick.is_none());
     }
 
     #[test]

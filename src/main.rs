@@ -13,6 +13,7 @@ mod describe;
 mod discover;
 mod edit;
 mod editor;
+mod folder_pick;
 mod icons;
 mod input;
 mod jump;
@@ -356,6 +357,7 @@ async fn run(
                         if !app.state.setup.open
                             && !app.state.cmdline_paste(&text)
                             && !app.state.search_all.paste(&text, std::time::Instant::now())
+                            && !app.state.folder_paste(&text)
                             && !app.state.board_edit_paste(&text)
                             && !app.state.ask_paste(&text)
                             && app.state.focus == keymap::Focus::Input

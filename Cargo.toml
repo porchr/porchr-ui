@@ -36,3 +36,4 @@ libc = "0.2"
 pulldown-cmark = { version = "0.13", default-features = false }
 # Lua 플러그인 (ADR-0007). Lua 5.4를 소스에서 같이 빌드한다
 mlua = { version = "0.10", features = ["lua54", "vendored", "serialize"] }
+unicode-normalization = "0.1"
