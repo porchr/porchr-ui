@@ -1060,3 +1060,10 @@ vj<Esc>gv	ab|cd\ne\nf
 vjyP	ab|cd\ne\nf
 vj.	ab|cd\ne\nf
 vjd.	ab|cd\ne\nf\ngh\nij
+
+# 탭은 다음 tabstop까지 센다 (nvim virtcol): j k |가 탭 줄에서 같은 글자로 (로드맵 T-2c)
+jx	a|bc\n\tde
+jjx	abcdefghij|k\n\tde\nabcdefghijkl
+kx	\tab\nabcdefgh|ij
+9|x	|\tdef
+j$k	|a\n\tb

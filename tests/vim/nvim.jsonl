@@ -1,4 +1,4 @@
-{"nvim":"0.11.2","options":"--clean, shiftwidth=2 expandtab ignorecase smartcase, 창 폭 40"}
+{"nvim":"0.12.6","options":"--clean, shiftwidth=2 expandtab ignorecase smartcase, 창 폭 40"}
 {"keys":"w","text":"|foo bar","out":"foo bar","line":1,"col":4,"mode":"n","reg":"","regtype":"v"}
 {"keys":"3w","text":"|a b c d","out":"a b c d","line":1,"col":6,"mode":"n","reg":"","regtype":"v"}
 {"keys":"w","text":"foo |bar","out":"foo bar","line":1,"col":6,"mode":"n","reg":"","regtype":"v"}
@@ -1013,3 +1013,8 @@
 {"keys":"vjyP","text":"ab|cd\\ne\\nf","out":"abcd\ne\ncd\ne\nf","line":1,"col":2,"mode":"n","reg":"cd\ne\n","regtype":"v"}
 {"keys":"vj.","text":"ab|cd\\ne\\nf","out":"abcd\ne\nf","line":2,"col":1,"mode":"v","reg":"","regtype":"v"}
 {"keys":"vjd.","text":"ab|cd\\ne\\nf\\ngh\\nij","out":"ab\nij","line":1,"col":1,"mode":"n","reg":"f\ngh","regtype":"v"}
+{"keys":"jx","text":"a|bc\\n\\tde","out":"abc\nde","line":2,"col":0,"mode":"n","reg":"\t","regtype":"v"}
+{"keys":"jjx","text":"abcdefghij|k\\n\\tde\\nabcdefghijkl","out":"abcdefghijk\n\tde\nabcdefghijl","line":3,"col":10,"mode":"n","reg":"k","regtype":"v"}
+{"keys":"kx","text":"\\tab\\nabcdefgh|ij","out":"\tb\nabcdefghij","line":1,"col":1,"mode":"n","reg":"a","regtype":"v"}
+{"keys":"9|x","text":"|\\tdef","out":"\tef","line":1,"col":1,"mode":"n","reg":"d","regtype":"v"}
+{"keys":"j$k","text":"|a\\n\\tb","out":"a\n\tb","line":1,"col":0,"mode":"n","reg":"","regtype":"v"}

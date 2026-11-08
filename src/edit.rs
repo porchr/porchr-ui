@@ -872,15 +872,26 @@ pub fn first_nonblank(t: &str, ls: usize) -> usize {
 }
 
 /// 줄 처음부터 p까지의 화면 칸 수
+/// 화면 열 vcol에서 시작하는 글자의 폭: 탭은 다음 tabstop까지, 그 밖은 글자 모음의 폭 (nvim win_charsize)
+pub fn width_at(vcol: usize, g: &str) -> usize {
+    if g == "\t" {
+        TABSTOP - vcol % TABSTOP
+    } else {
+        cluster_width(g)
+    }
+}
+
+/// 줄 안 화면 열. 탭은 다음 tabstop까지 (nvim virtcol, 로드맵 T-2c: `j` `k`가 탭 줄에서 nvim과 같은 글자로 간다)
 pub fn col_of(t: &str, p: usize) -> usize {
-    crate::wrap::str_width(&t[line_start(t, p)..p])
+    t[line_start(t, p)..p].graphemes(true).fold(0, |w, g| w + width_at(w, g))
 }
 
 /// 줄 처음 ls에서 화면 열 col을 덮는 글자의 위치 (줄이 짧으면 줄 끝)
 pub fn pos_at_col(t: &str, ls: usize, col: usize) -> usize {
     let le = line_end(t, ls);
     let mut w = 0;
-    for (i, cw) in clusters(&t[ls..le]) {
+    for (i, g) in t[ls..le].grapheme_indices(true) {
+        let cw = width_at(w, g);
         if w + cw > col {
             return ls + i;
         }
