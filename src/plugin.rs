@@ -2418,6 +2418,44 @@ mod tests {
     }
 
     #[test]
+    fn nvim_tree_fold_half_page_and_scope() {
+        let mut h = nvim();
+        let mut st = tree_state();
+        h.start(&mut st);
+        press(&mut h, &mut st, "<leader>e");
+        let n = |st: &UiState| st.tree.rows(&st.sessions).len();
+        // 줄: [/w/a] a2 s [/w/b] b2 b1. 커서는 지금 세션
+        assert_eq!(tree_cursor(&st), "s");
+        press(&mut h, &mut st, "h");
+        assert_eq!((tree_cursor(&st), n(&st)), ("[/w/a]".into(), 4), "h: 그 폴더 줄로 올라가 접기");
+        press(&mut h, &mut st, "l");
+        assert_eq!((tree_cursor(&st), n(&st)), ("[/w/a]".into(), 6), "l: 접힌 폴더 펴기");
+        press(&mut h, &mut st, "l");
+        assert_eq!(tree_cursor(&st), "a2", "l: 펼친 폴더면 첫 세션으로");
+        press(&mut h, &mut st, "za");
+        assert_eq!((tree_cursor(&st), n(&st)), ("[/w/a]".into(), 4), "za: 세션 줄이면 그 폴더 접기");
+        press(&mut h, &mut st, "za");
+        assert_eq!(n(&st), 6);
+        h.on_key(&KeyEvent::new(KeyCode::Left, KeyModifiers::NONE), &mut st);
+        assert_eq!(n(&st), 4, "← 접기");
+        h.on_key(&KeyEvent::new(KeyCode::Right, KeyModifiers::NONE), &mut st);
+        assert_eq!(n(&st), 6, "→ 펴기");
+        // Ctrl+d·Ctrl+u: 반 화면 (보이는 줄 넷이면 둘)
+        st.tree.height = 4;
+        press(&mut h, &mut st, "gg<C-d>");
+        assert_eq!(tree_cursor(&st), "s");
+        press(&mut h, &mut st, "<C-u>");
+        assert_eq!(tree_cursor(&st), "[/w/a]");
+        // H: 띄운 폴더 아래 ↔ 모든 세션
+        st.tree.root = Some("/w/a".into());
+        assert_eq!(n(&st), 3, "기본은 띄운 폴더 아래");
+        press(&mut h, &mut st, "H");
+        assert_eq!(n(&st), 6, "H 모든 세션");
+        press(&mut h, &mut st, "H");
+        assert_eq!(n(&st), 3);
+    }
+
+    #[test]
     fn nvim_tree_counts_arrows_folders_and_help() {
         let mut h = nvim();
         let mut st = tree_state();
@@ -2454,7 +2492,7 @@ mod tests {
         let l = st.list.as_ref().expect("? 도움말");
         assert_eq!(l.title, " 트리 키 ");
         let keys: Vec<&str> = l.rows.iter().map(|r| r.cells[0].as_str()).collect();
-        assert_eq!(keys, vec!["Enter", "a", "d", "V", "Esc", "q", "?"], "{:?}", l.rows);
+        assert_eq!(keys, vec!["Ctrl+d", "Ctrl+u", "Enter", "h", "l", "za", "H", "a", "d", "V", "Esc", "q", "?"], "{:?}", l.rows);
         press(&mut h, &mut st, "<Esc>");
         assert!(st.list.is_none());
         // 대화 창에서도 숫자 접두: 화면 줄 이동, 블록 이동
