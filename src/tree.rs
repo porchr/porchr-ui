@@ -237,6 +237,48 @@ impl Tree {
         }
     }
 
+    /// `h`: 폴더 줄이면 접는다. 세션 줄이면 그 폴더 줄로 올라가 접는다. 접힌 폴더 줄은 그대로다 (올라갈 블록이 없다).
+    /// neo-tree·nvim-tree와 같다 (ADR-0018 4번)
+    pub fn collapse(&mut self, sessions: &Sessions) {
+        let rows = self.rows(sessions);
+        let Some(row) = rows.get(self.cursor_index(&rows)) else { return };
+        let cwd = row.cwd.to_string();
+        self.collapsed.insert(cwd.clone());
+        self.put(sessions, Key::Folder(cwd));
+    }
+
+    /// `l`: 접힌 폴더 줄이면 편다. 펼친 폴더 줄이면 첫 세션으로. 세션 줄이면 아무것도 하지 않는다 (열기는 Enter)
+    pub fn expand(&mut self, sessions: &Sessions) {
+        let rows = self.rows(sessions);
+        let at = self.cursor_index(&rows);
+        let Some(row) = rows.get(at) else { return };
+        if row.session.is_some() {
+            return;
+        }
+        if row.collapsed {
+            let cwd = row.cwd.to_string();
+            self.collapsed.remove(&cwd);
+        } else if rows.get(at + 1).is_some_and(|r| r.session.is_some()) {
+            self.move_to(&rows, at + 1);
+        }
+    }
+
+    /// `za`: 커서 줄의 폴더를 접거나 편다. 세션 줄에서 접으면 커서는 폴더 줄로
+    pub fn fold(&mut self, sessions: &Sessions) {
+        let rows = self.rows(sessions);
+        let Some(row) = rows.get(self.cursor_index(&rows)) else { return };
+        let cwd = row.cwd.to_string();
+        self.toggle_folder(sessions, &cwd);
+    }
+
+    /// 커서를 그 줄에 둔다 (없으면 그대로)
+    fn put(&mut self, sessions: &Sessions, key: Key) {
+        let rows = self.rows(sessions);
+        if let Some(at) = rows.iter().position(|r| r.key == key) {
+            self.move_to(&rows, at);
+        }
+    }
+
     fn toggle_folder(&mut self, sessions: &Sessions, cwd: &str) {
         if !self.collapsed.remove(cwd) {
             self.collapsed.insert(cwd.to_string());
@@ -416,6 +458,42 @@ mod tests {
         assert_eq!(cursor(&t, &s), "a2");
         t.goto(&s, 99);
         assert_eq!(cursor(&t, &s), "b1", "넘치면 끝 줄");
+    }
+
+    #[test]
+    fn h_l_za_fold_folders_like_neo_tree() {
+        let s = sessions();
+        let mut t = Tree::default();
+        t.reveal(&s, "a2");
+        // h: 세션 줄이면 그 폴더 줄로 올라가 접는다
+        t.collapse(&s);
+        assert_eq!(cursor(&t, &s), "[/w/a]");
+        assert_eq!(keys(&t, &s), vec!["[/w/a]", "[/w/b]", "b2", "b1"]);
+        // 접힌 폴더 줄의 h: 올라갈 블록이 없어서 그대로
+        t.collapse(&s);
+        assert_eq!((cursor(&t, &s), keys(&t, &s).len()), ("[/w/a]".into(), 4));
+        // l: 접힌 폴더 줄이면 편다 (커서는 그대로), 펼친 폴더 줄이면 첫 세션으로, 세션 줄이면 아무것도 안 한다
+        t.expand(&s);
+        assert_eq!((cursor(&t, &s), keys(&t, &s).len()), ("[/w/a]".into(), 7));
+        t.expand(&s);
+        assert_eq!(cursor(&t, &s), "a3");
+        t.expand(&s);
+        assert_eq!((cursor(&t, &s), keys(&t, &s).len()), ("a3".into(), 7));
+        // 펼친 폴더 줄의 h: 접는다
+        t.folder_step(&s, true);
+        t.collapse(&s);
+        assert_eq!(keys(&t, &s), vec!["[/w/a]", "a3", "a2", "a1", "[/w/b]"]);
+        assert_eq!(cursor(&t, &s), "[/w/b]");
+        // za: 폴더 줄이면 접기/펴기, 세션 줄이면 그 폴더를 접고 폴더 줄로 (vim에서 접힌 곳 안의 줄과 같다)
+        t.fold(&s);
+        assert_eq!((cursor(&t, &s), keys(&t, &s).len()), ("[/w/b]".into(), 7));
+        t.step(&s, 2);
+        assert_eq!(cursor(&t, &s), "b1");
+        t.fold(&s);
+        assert_eq!((cursor(&t, &s), keys(&t, &s).len()), ("[/w/b]".into(), 5));
+        t.step(&s, -1);
+        t.fold(&s);
+        assert_eq!((cursor(&t, &s), keys(&t, &s).len()), ("[/w/a]".into(), 2), "a1에서 za");
     }
 
     #[test]
