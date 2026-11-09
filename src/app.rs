@@ -155,16 +155,16 @@ impl App {
                 let Some(message) = compat.message() else { return Hello { compat: None, gap } };
                 let tag = match compat {
                     Compat::CoreNewer { core, client } | Compat::CoreOlder { core, client } => {
-                        format!("[프로토콜 다름: 코어 {core} · UI {client}]")
+                        t!("app.compat_tag", core = core, client = client).into_owned()
                     }
                     Compat::Ok => unreachable!("맞으면 message가 None이다"),
                 };
-                Hello { compat: Some(CompatWarning { tag, message: format!("{message} (코어 {})", h.core_version) }), gap }
+                Hello { compat: Some(CompatWarning { tag, message: t!("app.compat_message", message = message, version = h.core_version).into_owned() }), gap }
             }
             Err(e) => Hello {
                 compat: Some(CompatWarning {
-                    tag: "[코어 버전 모름]".into(),
-                    message: format!("코어의 프로토콜 버전을 확인하지 못했다 (core.hello). 옛 코어일 수 있다: {e:#}"),
+                    tag: t!("app.compat_unknown_tag").into_owned(),
+                    message: t!("app.compat_unknown", error = format!("{e:#}")).into_owned(),
                 }),
                 gap: None,
             },
@@ -182,10 +182,10 @@ impl App {
     /// 버전 확인 결과를 상태에 넣고, 맞지 않거나 다르면 알린다 (프로토콜 경고가 마지막에 남게)
     pub fn set_compat(&mut self, hello: Hello) {
         if let Some(g) = &hello.gap {
-            self.state.notify(g.message());
+            self.state.warn(g.message());
         }
         if let Some(c) = &hello.compat {
-            self.state.notify(c.message.clone());
+            self.state.warn(c.message.clone());
         }
         self.state.compat = hello.compat;
         self.state.core_gap = hello.gap;
@@ -202,7 +202,7 @@ impl App {
 
     pub async fn session_info(client: &MuxClient, session_id: &str) -> Result<SessionInfo> {
         let list = Self::session_list(client).await?;
-        list.into_iter().find(|i| i.session_id == session_id).ok_or_else(|| anyhow::anyhow!("세션이 없다: {session_id}"))
+        list.into_iter().find(|i| i.session_id == session_id).ok_or_else(|| anyhow::anyhow!(t!("app.no_session", id = session_id)))
     }
 
     pub async fn create(client: &MuxClient, cwd: &str, permission_mode: Option<String>) -> Result<String> {
@@ -228,7 +228,7 @@ impl App {
         }
         self.client = client;
         self.state.connected = true;
-        self.state.notify(format!("코어에 다시 붙었다 (seq {after} 다음부터 이어받는다)"));
+        self.state.notify(t!("app.reconnected"));
         self.set_compat(compat);
         // 끊긴 동안 바뀐 보드
         self.load_board().await;
@@ -242,9 +242,9 @@ impl App {
             Ok(r) if r.session_id == self.state.session_id => self.state.set_board(r.board),
             Ok(_) => {}
             Err(e) => {
-                let msg = format!("맥락 보드를 읽지 못했다 (옛 코어일 수 있다): {e:#}");
+                let msg = t!("app.board_read_failed", error = format!("{e:#}")).into_owned();
                 if self.state.board_pane.open {
-                    self.state.notify(msg.clone());
+                    self.state.error(msg.clone());
                 }
                 self.state.board_err = Some(msg);
             }
@@ -261,7 +261,7 @@ impl App {
                     self.state.setup.show(a, auto);
                 }
             }
-            Err(e) => self.state.notify(format!("처음 실행 창을 열지 못했다: {e:#}")),
+            Err(e) => self.state.error(t!("app.setup_open_failed", error = format!("{e:#}"))),
         }
     }
 
@@ -307,8 +307,8 @@ impl App {
                     }
                     // 턴 끝은 데스크톱 알림만 (다른 세션의 턴 끝은 트리·고르기 창의 상태로 보인다)
                     if w.session_id != self.state.session_id && w.kind == crate::sessions::AlertKind::Wait {
-                        let hint = self.state.hint(crate::keymap::Action::SessionNextWaiting, "가기");
-                        self.state.notify(format!("다른 세션이 답을 기다린다: {} · {}{hint}", w.label, w.what));
+                        let hint = self.state.hint(crate::keymap::Action::SessionNextWaiting, &t!("app.hint_go"));
+                        self.state.notify(t!("app.other_waiting", label = w.label, what = w.what, hint = hint));
                     }
                 }
             }
@@ -348,14 +348,15 @@ impl App {
                 let prog = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
                 let r = std::process::Command::new(prog).arg(&target).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
                 match r {
-                    Ok(_) => self.state.notify(format!("열었다: {target}")),
-                    Err(e) => self.state.notify(format!("열지 못했다 ({prog}): {e}")),
+                    // 브라우저·앱이 열리는 것이 보이니 기록만 (로드맵 8b I7)
+                    Ok(_) => self.state.log(t!("app.opened", target = target)),
+                    Err(e) => self.state.error(t!("app.open_failed", program = prog, error = e)),
                 }
                 return Flow::Continue;
             }
             _ if !self.state.connected => {
-                let hint = self.state.hint(crate::keymap::Action::Reconnect, "코어를 띄우고 붙기");
-                self.state.notify(format!("코어와 연결이 끊겼다. 다시 붙으면 보낸다{hint}"));
+                let hint = self.state.hint(crate::keymap::Action::Reconnect, &t!("app.hint_reconnect"));
+                self.state.warn(t!("app.disconnected", hint = hint));
                 return Flow::Continue;
             }
             _ => {}
@@ -371,7 +372,7 @@ impl App {
                             p.after_submit(&mut self.state);
                         }
                     }
-                    Err(e) => self.state.notify(format!("보내지 못했다: {e:#}")),
+                    Err(e) => self.state.error(t!("app.send_failed", error = format!("{e:#}"))),
                 }
             }
             Effect::RespondPermission { request_id, option_id, message } => {
@@ -384,7 +385,7 @@ impl App {
                     by: Some(CLIENT_NAME.into()),
                 };
                 if let Err(e) = self.client.call(method::SESSION_PERMISSION_RESPOND, params).await {
-                    self.state.notify(format!("답하지 못했다: {e:#}"));
+                    self.state.error(t!("app.respond_failed", error = format!("{e:#}")));
                 }
             }
             Effect::RespondQuestion { request_id, action, content } => {
@@ -396,29 +397,29 @@ impl App {
                     by: Some(CLIENT_NAME.into()),
                 };
                 if let Err(e) = self.client.call(method::SESSION_ELICITATION_RESPOND, params).await {
-                    self.state.notify(format!("답하지 못했다: {e:#}"));
+                    self.state.error(t!("app.respond_failed", error = format!("{e:#}")));
                 }
             }
             Effect::Cancel => match self.client.call(method::SESSION_CANCEL, SessionRef { session_id: sid }).await {
-                Ok(_) => self.state.notify("멈추라고 보냈다"),
-                Err(e) => self.state.notify(format!("멈추지 못했다: {e:#}")),
+                Ok(_) => self.state.notify(t!("app.cancel_sent")),
+                Err(e) => self.state.error(t!("app.cancel_failed", error = format!("{e:#}"))),
             },
             Effect::NewSession(cwd) => {
                 if let Err(e) = self.switch_to_new_session(cwd).await {
-                    self.state.notify(format!("새 세션을 만들지 못했다: {e:#}"));
+                    self.state.error(t!("app.new_session_failed", error = format!("{e:#}")));
                 }
             }
             Effect::DeleteSessions(ids) => self.delete_sessions(ids).await,
             Effect::LeaveRemoved => {
                 let old = short_id(&self.state.session_id);
                 match self.leave_removed().await {
-                    Ok(to) => self.state.notify(format!("보던 세션 {old}이 다른 곳에서 지워져서 {to}(으)로 옮겼다")),
-                    Err(e) => self.state.notify(format!("보던 세션 {old}이 지워졌는데 다른 세션으로 옮기지 못했다: {e:#}")),
+                    Ok(to) => self.state.warn(t!("app.left_removed", old = old, to = to)),
+                    Err(e) => self.state.error(t!("app.left_removed_failed", old = old, error = format!("{e:#}"))),
                 }
             }
             Effect::SwitchSession(id) => {
                 if let Err(e) = self.switch_session(&id).await {
-                    self.state.notify(format!("세션을 바꾸지 못했다: {e:#}"));
+                    self.state.error(t!("app.switch_failed", error = format!("{e:#}")));
                 }
             }
             Effect::BoardAdd { kind, text, detail, seq } => {
@@ -430,22 +431,22 @@ impl App {
                             self.state.board_pane.reveal(b, &r.item.id);
                         }
                         if !self.state.board_visible() {
-                            self.state.notify(format!("보드 + {}: {} ({})", r.item.kind.title(porchr_client::lang::current()), r.item.text, r.item.id));
+                            self.state.notify(t!("app.board_added", section = r.item.kind.title(porchr_client::lang::current()), text = r.item.text));
                         }
                     }
-                    Err(e) => self.state.notify(format!("보드에 더하지 못했다: {e:#}")),
+                    Err(e) => self.state.error(t!("app.board_add_failed", error = format!("{e:#}"))),
                 }
             }
             Effect::BoardUpdate { id, kind, text, detail, done } => {
                 let params = BoardUpdateParams { session_id: sid, id, kind, text, detail, done, tool_call_id: None, by: Some(CLIENT_NAME.into()) };
                 if let Err(e) = self.client.call(method::BOARD_UPDATE, params).await {
-                    self.state.notify(format!("보드를 고치지 못했다: {e:#}"));
+                    self.state.error(t!("app.board_update_failed", error = format!("{e:#}")));
                 }
             }
             Effect::BoardRemove(id) => {
                 let params = BoardRemoveParams { session_id: sid, id, by: Some(CLIENT_NAME.into()) };
                 if let Err(e) = self.client.call(method::BOARD_REMOVE, params).await {
-                    self.state.notify(format!("보드에서 지우지 못했다: {e:#}"));
+                    self.state.error(t!("app.board_remove_failed", error = format!("{e:#}")));
                 }
             }
             Effect::BoardSectionAdd { name, desc } => {
@@ -453,26 +454,26 @@ impl App {
                 match self.client.call_as::<_, BoardSectionResult>(method::BOARD_SECTION_ADD, params).await {
                     Ok(r) => {
                         self.state.board_pane.reveal_section(r.section.kind.clone());
-                        self.state.notify(format!("칸 {}을(를) 더했다 (이 세션만. 모든 세션은 설정 파일 [board] sections)", r.section.title));
+                        self.state.notify(t!("app.section_added", name = r.section.title));
                     }
-                    Err(e) => self.state.notify(format!("칸을 더하지 못했다: {e:#}")),
+                    Err(e) => self.state.error(t!("app.section_add_failed", error = format!("{e:#}"))),
                 }
             }
             Effect::BoardSectionUpdate { name, new_name, desc } => {
                 let params = BoardSectionUpdateParams { session_id: sid, name, new_name, desc, by: Some(CLIENT_NAME.into()) };
                 match self.client.call_as::<_, BoardSectionResult>(method::BOARD_SECTION_UPDATE, params).await {
                     Ok(r) => self.state.board_pane.reveal_section(r.section.kind.clone()),
-                    Err(e) => self.state.notify(format!("칸을 고치지 못했다: {e:#}")),
+                    Err(e) => self.state.error(t!("app.section_update_failed", error = format!("{e:#}"))),
                 }
             }
             Effect::BoardSectionRemove(name) => {
                 let params = BoardSectionRemoveParams { session_id: sid, name, by: Some(CLIENT_NAME.into()) };
                 match self.client.call_as::<_, BoardSectionResult>(method::BOARD_SECTION_REMOVE, params).await {
                     Ok(r) => match r.moved.unwrap_or(0) {
-                        0 => self.state.notify(format!("칸 {}을(를) 지웠다", r.section.title)),
-                        n => self.state.notify(format!("칸 {}을(를) 지웠다 (항목 {n}개는 메모로)", r.section.title)),
+                        0 => self.state.notify(t!("app.section_removed", name = r.section.title)),
+                        n => self.state.notify(t!("app.section_removed_moved", name = r.section.title, n = n)),
                     },
-                    Err(e) => self.state.notify(format!("칸을 지우지 못했다: {e:#}")),
+                    Err(e) => self.state.error(t!("app.section_remove_failed", error = format!("{e:#}"))),
                 }
             }
             Effect::SetupOpen => self.load_setup(false).await,
@@ -481,19 +482,19 @@ impl App {
                 match self.client.call_as::<_, porchr_proto::SetupResult>(method::SETUP_SET, p).await {
                     Ok(r) => {
                         if let Some(a) = r.agent(&agent) {
-                            let msg = match &a.config_value {
-                                Some(v) => format!("권한 모드 {choice}을(를) 남겼다. 설정 파일 값 {v}이(가) 이겨서 새 세션은 {v}로 띄운다"),
-                                None => format!("권한 모드 {choice}을(를) 남겼다. 새 세션부터 쓴다 (이미 띄운 세션은 그대로)"),
-                            };
                             self.state.setup.update(a.clone());
-                            self.state.notify(msg);
+                            // 설정 파일 값이 이기면 고른 것이 쓰이지 않으니 주의
+                            match &a.config_value {
+                                Some(v) => self.state.warn(t!("app.mode_saved_overridden", choice = choice, value = v)),
+                                None => self.state.notify(t!("app.mode_saved", choice = choice)),
+                            }
                         }
                     }
-                    Err(e) => self.state.notify(format!("권한 모드를 남기지 못했다: {e:#}")),
+                    Err(e) => self.state.error(t!("app.mode_save_failed", error = format!("{e:#}"))),
                 }
             }
             Effect::SearchQuery(r) => {
-                let res = self.client.call_as::<_, SearchResult>(method::SEARCH_QUERY, r.params()).await.map_err(|e| format!("찾지 못했다: {e:#}"));
+                let res = self.client.call_as::<_, SearchResult>(method::SEARCH_QUERY, r.params()).await.map_err(|e| t!("app.search_failed", error = format!("{e:#}")).into_owned());
                 self.state.search_all.receive(r.gen, res);
             }
             Effect::Quit | Effect::Reconnect | Effect::OpenEditor | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::Open(_) => unreachable!(),
@@ -528,22 +529,33 @@ impl App {
                 Err(e) => errors.push(format!("{}: {e:#}", short_id(&id))),
             }
         }
-        let mut msg = match (done, trash) {
-            (0, _) => String::new(),
-            (n, Some(t)) => format!("세션 {n}개를 휴지통으로 옮겼다 ({t})"),
-            (n, None) => format!("세션 {n}개를 지웠다"),
-        };
+        // 알림 한 줄: 지운 것 · 지금 세션을 옮긴 곳 · 지우지 못한 것. 하나라도 실패하면 오류
+        let mut parts: Vec<String> = vec![];
+        let mut failed = !errors.is_empty();
+        match (done, trash) {
+            (0, _) => {}
+            (n, Some(path)) => parts.push(t!("app.deleted_to_trash", n = n, path = path).into_owned()),
+            (n, None) => parts.push(t!("app.deleted", n = n).into_owned()),
+        }
         if current_gone {
             match self.leave_removed().await {
-                Ok(to) => msg.push_str(&format!(" · 지금 세션을 지워서 {to}(으)로 옮겼다")),
-                Err(e) => msg.push_str(&format!(" · 다른 세션으로 옮기지 못했다: {e:#}")),
+                Ok(to) => parts.push(t!("app.deleted_current_moved", to = to).into_owned()),
+                Err(e) => {
+                    failed = true;
+                    parts.push(t!("app.deleted_move_failed", error = format!("{e:#}")).into_owned());
+                }
             }
         }
         if !errors.is_empty() {
             // 옛 코어는 session.delete를 모른다 ("모르는 메서드")
-            msg = format!("{msg}{}지우지 못했다: {}", if msg.is_empty() { "" } else { " · " }, errors.join(", "));
+            parts.push(t!("app.delete_failed", errors = errors.join(", ")).into_owned());
         }
-        self.state.notify(msg);
+        let msg = parts.join(" · ");
+        if failed {
+            self.state.error(msg);
+        } else {
+            self.state.notify(msg);
+        }
     }
 
     /// 지금 세션이 지워졌다: 바로 전 세션 → 가장 최근 세션 → 같은 폴더에 새 세션 (12장 6번). 돌려주는 값: 간 세션 이름
@@ -560,7 +572,7 @@ impl App {
         // attach가 넣어 둔 지운 세션의 쓰던 글·마크는 쓸 일이 없다 (검토 R4)
         self.state.other_inputs.remove(&gone);
         self.state.other_marks.remove(&gone);
-        Ok(self.state.sessions.get(&id).map(crate::sessions::label).unwrap_or_else(|| format!("새 세션 {}", short_id(&id))))
+        Ok(self.state.sessions.get(&id).map(crate::sessions::label).unwrap_or_else(|| t!("app.new_session_label", id = short_id(&id)).into_owned()))
     }
 
     /// 다른 세션으로 바꾼다 (고르기 창, 답 대기 세션으로 이동). 이전 세션의 에이전트는 그대로 돈다

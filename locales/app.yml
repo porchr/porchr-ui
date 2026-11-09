@@ -1,5 +1,5 @@
 _version: 2
-# app.rs: 코어 연결, 세션 바꾸기·만들기, 코어에 보낸 일의 결과
+# app.rs: 코어 연결·버전 확인, 세션 바꾸기·만들기·지우기, 코어에 보낸 일(보내기·답하기·보드·처음 실행)의 결과
 app.plugins_loaded:
   en: "Plugins: %{names}"
   ko: "플러그인: %{names}"
@@ -12,3 +12,129 @@ app.new_session:
 app.switched_session:
   en: "Session %{name} (the previous session %{old} keeps running)"
   ko: "세션 %{name} (이전 세션 %{old}은 그대로 돈다)"
+app.compat_tag:
+  en: "[Protocol mismatch: core %{core} · UI %{client}]"
+  ko: "[프로토콜 다름: 코어 %{core} · UI %{client}]"
+app.compat_message:
+  en: "%{message} (core %{version})"
+  ko: "%{message} (코어 %{version})"
+app.compat_unknown_tag:
+  en: "[Core version unknown]"
+  ko: "[코어 버전 모름]"
+app.compat_unknown:
+  en: "Couldn't check the core's protocol version. It may be an old core: %{error}"
+  ko: "코어의 프로토콜 버전을 확인하지 못했다. 옛 코어일 수 있다: %{error}"
+app.no_session:
+  en: "No such session: %{id}"
+  ko: "세션이 없다: %{id}"
+app.reconnected:
+  en: "Reconnected to the core"
+  ko: "코어에 다시 붙었다"
+app.board_read_failed:
+  en: "Couldn't read the context board (the core may be old): %{error}"
+  ko: "맥락 보드를 읽지 못했다 (옛 코어일 수 있다): %{error}"
+app.setup_open_failed:
+  en: "Couldn't open the first-run window: %{error}"
+  ko: "처음 실행 창을 열지 못했다: %{error}"
+app.hint_go:
+  en: "go"
+  ko: "가기"
+app.other_waiting:
+  en: "Another session is waiting for an answer: %{label} · %{what}%{hint}"
+  ko: "다른 세션이 답을 기다린다: %{label} · %{what}%{hint}"
+app.opened:
+  en: "Opened: %{target}"
+  ko: "열었다: %{target}"
+app.open_failed:
+  en: "Couldn't open it (%{program}): %{error}"
+  ko: "열지 못했다 (%{program}): %{error}"
+app.hint_reconnect:
+  en: "start the core and reconnect"
+  ko: "코어를 띄우고 붙기"
+app.disconnected:
+  en: "Not connected to the core. Send it again after reconnecting%{hint}"
+  ko: "코어와 연결이 끊겼다. 다시 붙으면 보낸다%{hint}"
+app.send_failed:
+  en: "Couldn't send: %{error}"
+  ko: "보내지 못했다: %{error}"
+app.respond_failed:
+  en: "Couldn't answer: %{error}"
+  ko: "답하지 못했다: %{error}"
+app.cancel_sent:
+  en: "Asked to stop"
+  ko: "멈추라고 보냈다"
+app.cancel_failed:
+  en: "Couldn't stop: %{error}"
+  ko: "멈추지 못했다: %{error}"
+app.new_session_failed:
+  en: "Couldn't create a new session: %{error}"
+  ko: "새 세션을 만들지 못했다: %{error}"
+app.left_removed:
+  en: "Session %{old} was deleted elsewhere, moved to %{to}"
+  ko: "보던 세션 %{old}이 다른 곳에서 지워져서 %{to}(으)로 옮겼다"
+app.left_removed_failed:
+  en: "Session %{old} was deleted, and couldn't move to another session: %{error}"
+  ko: "보던 세션 %{old}이 지워졌는데 다른 세션으로 옮기지 못했다: %{error}"
+app.switch_failed:
+  en: "Couldn't switch sessions: %{error}"
+  ko: "세션을 바꾸지 못했다: %{error}"
+app.board_added:
+  en: "Board + %{section}: %{text}"
+  ko: "보드 + %{section}: %{text}"
+app.board_add_failed:
+  en: "Couldn't add to the board: %{error}"
+  ko: "보드에 더하지 못했다: %{error}"
+app.board_update_failed:
+  en: "Couldn't update the board: %{error}"
+  ko: "보드를 고치지 못했다: %{error}"
+app.board_remove_failed:
+  en: "Couldn't remove from the board: %{error}"
+  ko: "보드에서 지우지 못했다: %{error}"
+app.section_added:
+  en: "Added section %{name} (this session)"
+  ko: "칸 %{name}을(를) 더했다 (이 세션)"
+app.section_add_failed:
+  en: "Couldn't add the section: %{error}"
+  ko: "칸을 더하지 못했다: %{error}"
+app.section_update_failed:
+  en: "Couldn't update the section: %{error}"
+  ko: "칸을 고치지 못했다: %{error}"
+app.section_removed:
+  en: "Removed section %{name}"
+  ko: "칸 %{name}을(를) 지웠다"
+app.section_removed_moved:
+  en: "Removed section %{name} (items moved to Notes: %{n})"
+  ko: "칸 %{name}을(를) 지웠다 (항목 %{n}개는 메모로)"
+app.section_remove_failed:
+  en: "Couldn't remove the section: %{error}"
+  ko: "칸을 지우지 못했다: %{error}"
+app.mode_saved_overridden:
+  en: "Saved permission mode %{choice}. The config file value %{value} wins, so new sessions start with %{value}"
+  ko: "권한 모드 %{choice}을(를) 남겼다. 설정 파일 값 %{value}이(가) 이겨서 새 세션은 %{value}로 띄운다"
+app.mode_saved:
+  en: "Saved permission mode %{choice}. New sessions use it (running sessions keep theirs)"
+  ko: "권한 모드 %{choice}을(를) 남겼다. 새 세션부터 쓴다 (이미 띄운 세션은 그대로)"
+app.mode_save_failed:
+  en: "Couldn't save the permission mode: %{error}"
+  ko: "권한 모드를 남기지 못했다: %{error}"
+app.search_failed:
+  en: "Couldn't search: %{error}"
+  ko: "찾지 못했다: %{error}"
+app.deleted_to_trash:
+  en: "Moved sessions to the trash: %{n} (%{path})"
+  ko: "세션 %{n}개를 휴지통으로 옮겼다 (%{path})"
+app.deleted:
+  en: "Deleted sessions: %{n}"
+  ko: "세션 %{n}개를 지웠다"
+app.deleted_current_moved:
+  en: "The current session was deleted, moved to %{to}"
+  ko: "지금 세션을 지워서 %{to}(으)로 옮겼다"
+app.deleted_move_failed:
+  en: "Couldn't move to another session: %{error}"
+  ko: "다른 세션으로 옮기지 못했다: %{error}"
+app.delete_failed:
+  en: "Couldn't delete: %{errors}"
+  ko: "지우지 못했다: %{errors}"
+app.new_session_label:
+  en: "new session %{id}"
+  ko: "새 세션 %{id}"
