@@ -1,0 +1,44 @@
+_version: 2
+# theme.rs: 테마 파일의 문제(켤 때 main.rs가 주의로 띄운다)와 테마 고르기 창의 출처 칸
+theme.not_toml:
+  en: "Not TOML: %{error}"
+  ko: "TOML이 아니다: %{error}"
+theme.palette_not_color:
+  en: "palette.%{key}: not a color"
+  ko: "palette.%{key}: 색이 아니다"
+theme.unknown_hl:
+  en: "Unknown highlight group: %{name}"
+  ko: "모르는 이름표: %{name}"
+theme.unknown_key:
+  en: "Unknown key: %{key}"
+  ko: "모르는 키: %{key}"
+theme.unknown_link:
+  en: "Links to an unknown highlight group: %{name}"
+  ko: "모르는 이름표를 따라간다: %{name}"
+theme.not_color:
+  en: "Not a color: %{value}"
+  ko: "색이 아니다: %{value}"
+theme.link_cycle:
+  en: "%{name}: the links form a cycle"
+  ko: "%{name}: link가 고리를 이룬다"
+theme.source_builtin:
+  en: "Built-in"
+  ko: "내장"
+theme.source_plugin:
+  en: "Plugin %{name}"
+  ko: "플러그인 %{name}"
+theme.source_user:
+  en: "User"
+  ko: "사용자"
+theme.builtin_warn:
+  en: "Built-in theme %{name}: %{warning}"
+  ko: "내장 테마 %{name}: %{warning}"
+theme.read_failed:
+  en: "Couldn't read the theme file (%{path}): %{error}"
+  ko: "테마 파일을 읽을 수 없다 (%{path}): %{error}"
+theme.file_warn:
+  en: "Theme %{name} (%{path}): %{warning}"
+  ko: "테마 %{name} (%{path}): %{warning}"
+theme.file_bad:
+  en: "Skipping a broken theme file (%{path}): %{error}"
+  ko: "테마 파일이 잘못되어 건너뛴다 (%{path}): %{error}"

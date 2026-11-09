@@ -1,0 +1,413 @@
+_version: 2
+# edit.rs: 편집 동작(이동·텍스트 객체·연산자·명령)의 설명 (키맵 목록·which-key)
+edit.motion_left:
+  en: "Left"
+  ko: "왼쪽"
+edit.motion_right:
+  en: "Right"
+  ko: "오른쪽"
+edit.motion_up:
+  en: "Up"
+  ko: "윗줄"
+edit.motion_down:
+  en: "Down"
+  ko: "아랫줄"
+edit.motion_word_next:
+  en: "Next word"
+  ko: "다음 단어"
+edit.motion_word_prev:
+  en: "Previous word"
+  ko: "앞 단어"
+edit.motion_word_end:
+  en: "End of word"
+  ko: "단어 끝"
+edit.motion_big_word_next:
+  en: "Next WORD"
+  ko: "다음 WORD"
+edit.motion_big_word_prev:
+  en: "Previous WORD"
+  ko: "앞 WORD"
+edit.motion_big_word_end:
+  en: "End of WORD"
+  ko: "WORD 끝"
+edit.motion_word_end_prev:
+  en: "End of previous word"
+  ko: "앞 단어 끝"
+edit.motion_big_word_end_prev:
+  en: "End of previous WORD"
+  ko: "앞 WORD 끝"
+edit.motion_word_end_after:
+  en: "Just after end of word"
+  ko: "단어 끝 뒤"
+edit.motion_line_start:
+  en: "Start of line"
+  ko: "줄 처음"
+edit.motion_first_char:
+  en: "First non-blank of line"
+  ko: "줄 첫 글자"
+edit.motion_line_end:
+  en: "End of line"
+  ko: "줄 끝"
+edit.motion_first_line:
+  en: "First line (or line N)"
+  ko: "첫 줄 (숫자면 그 줄)"
+edit.motion_last_line:
+  en: "Last line (or line N)"
+  ko: "끝 줄 (숫자면 그 줄)"
+edit.motion_paragraph_prev:
+  en: "Previous blank line (paragraph)"
+  ko: "앞 빈 줄 (문단)"
+edit.motion_paragraph_next:
+  en: "Next blank line (paragraph)"
+  ko: "다음 빈 줄 (문단)"
+edit.motion_sentence_prev:
+  en: "Previous sentence"
+  ko: "앞 문장"
+edit.motion_sentence_next:
+  en: "Next sentence"
+  ko: "다음 문장"
+edit.motion_match_pair:
+  en: "Matching pair (or N% line)"
+  ko: "짝 괄호 (숫자면 그 % 줄)"
+edit.motion_next_line_first:
+  en: "First non-blank of next line"
+  ko: "아랫줄 첫 글자"
+edit.motion_prev_line_first:
+  en: "First non-blank of previous line"
+  ko: "윗줄 첫 글자"
+edit.motion_line_first_down:
+  en: "First non-blank (N-1 lines down)"
+  ko: "줄 첫 글자 (숫자-1줄 아래)"
+edit.motion_last_nonblank:
+  en: "Last non-blank of line"
+  ko: "줄의 마지막 글자 (공백 빼고)"
+edit.motion_column:
+  en: "Column N"
+  ko: "숫자째 열"
+edit.motion_byte:
+  en: "Byte N"
+  ko: "숫자째 바이트"
+edit.motion_screen_down:
+  en: "Screen line down"
+  ko: "아래 화면 줄"
+edit.motion_screen_up:
+  en: "Screen line up"
+  ko: "위 화면 줄"
+edit.motion_screen_line_start:
+  en: "Start of screen line"
+  ko: "화면 줄 처음"
+edit.motion_screen_first_char:
+  en: "First non-blank of screen line"
+  ko: "화면 줄 첫 글자"
+edit.motion_screen_line_end:
+  en: "End of screen line"
+  ko: "화면 줄 끝"
+edit.motion_screen_middle:
+  en: "Middle of screen line"
+  ko: "화면 줄 가운데"
+edit.motion_line_middle:
+  en: "Middle of line"
+  ko: "줄 가운데"
+edit.motion_buffer_start:
+  en: "Start of text"
+  ko: "글 처음"
+edit.motion_buffer_end:
+  en: "End of text"
+  ko: "글 끝"
+edit.motion_left_wrap:
+  en: "Left (wraps to end of previous line)"
+  ko: "왼쪽 (줄 처음이면 앞 줄 끝)"
+edit.motion_find:
+  en: "Find char"
+  ko: "글자 찾기"
+edit.motion_repeat_find:
+  en: "Repeat find"
+  ko: "글자 찾기 되풀이"
+edit.motion_repeat_find_back:
+  en: "Repeat find backward"
+  ko: "글자 찾기 반대로"
+edit.motion_window_top:
+  en: "Top line of window"
+  ko: "보이는 곳 맨 위 줄"
+edit.motion_window_middle:
+  en: "Middle line of window"
+  ko: "보이는 곳 가운데 줄"
+edit.motion_window_bottom:
+  en: "Bottom line of window"
+  ko: "보이는 곳 맨 아래 줄"
+edit.motion_goto_line:
+  en: "That line"
+  ko: "그 줄"
+edit.motion_pos:
+  en: "That position"
+  ko: "그 자리"
+edit.motion_line_first:
+  en: "First non-blank of that line"
+  ko: "그 줄 첫 글자"
+edit.motion_search_next:
+  en: "Next match"
+  ko: "다음 찾은 곳"
+edit.motion_search_prev:
+  en: "Previous match"
+  ko: "앞 찾은 곳"
+edit.motion_unmatched_brace_prev:
+  en: "Previous unmatched {"
+  ko: "앞 짝 없는 {"
+edit.motion_unmatched_paren_prev:
+  en: "Previous unmatched ("
+  ko: "앞 짝 없는 ("
+edit.motion_unmatched_brace_next:
+  en: "Next unmatched }"
+  ko: "뒤 짝 없는 }"
+edit.motion_unmatched_paren_next:
+  en: "Next unmatched )"
+  ko: "뒤 짝 없는 )"
+edit.textobj_inner_word:
+  en: "Inner word"
+  ko: "단어 (안)"
+edit.textobj_a_word:
+  en: "A word (with white space)"
+  ko: "단어와 공백"
+edit.textobj_inner_big_word:
+  en: "Inner WORD"
+  ko: "WORD (안)"
+edit.textobj_a_big_word:
+  en: "A WORD (with white space)"
+  ko: "WORD와 공백"
+edit.textobj_inner_quote:
+  en: "Inside quotes"
+  ko: "따옴표 안"
+edit.textobj_a_quote:
+  en: "Including quotes"
+  ko: "따옴표까지"
+edit.textobj_inner_block:
+  en: "Inside brackets"
+  ko: "괄호 안"
+edit.textobj_a_block:
+  en: "Including brackets"
+  ko: "괄호까지"
+edit.textobj_inner_paragraph:
+  en: "Paragraph"
+  ko: "문단"
+edit.textobj_a_paragraph:
+  en: "Paragraph with blank lines"
+  ko: "문단과 빈 줄"
+edit.textobj_inner_sentence:
+  en: "Sentence"
+  ko: "문장"
+edit.textobj_a_sentence:
+  en: "Sentence with white space"
+  ko: "문장과 공백"
+edit.textobj_inner_tag:
+  en: "Inside tag"
+  ko: "태그 안"
+edit.textobj_a_tag:
+  en: "Including tag"
+  ko: "태그까지"
+edit.textobj_next_match:
+  en: "Next match"
+  ko: "다음 찾은 곳"
+edit.textobj_prev_match:
+  en: "Previous match"
+  ko: "앞 찾은 곳"
+edit.op_delete:
+  en: "Delete (+ motion)"
+  ko: "지우기 (+ 이동)"
+edit.op_change:
+  en: "Change (+ motion)"
+  ko: "바꾸기 (+ 이동)"
+edit.op_yank:
+  en: "Yank (+ motion)"
+  ko: "복사 (+ 이동)"
+edit.op_lower:
+  en: "Lowercase (+ motion)"
+  ko: "소문자로 (+ 이동)"
+edit.op_upper:
+  en: "Uppercase (+ motion)"
+  ko: "대문자로 (+ 이동)"
+edit.op_toggle_case:
+  en: "Toggle case (+ motion)"
+  ko: "대소문자 바꾸기 (+ 이동)"
+edit.op_rot13:
+  en: "Rot13 (+ motion)"
+  ko: "rot13 (+ 이동)"
+edit.op_shift_right:
+  en: "Shift right (+ motion)"
+  ko: "들여쓰기 (+ 이동)"
+edit.op_shift_left:
+  en: "Shift left (+ motion)"
+  ko: "내어쓰기 (+ 이동)"
+edit.cmd_insert:
+  en: "Insert here"
+  ko: "여기서 입력"
+edit.cmd_append:
+  en: "Append after cursor"
+  ko: "뒤에서 입력"
+edit.cmd_append_end:
+  en: "Append at end of line"
+  ko: "줄 끝에서 입력"
+edit.cmd_insert_start:
+  en: "Insert at first non-blank"
+  ko: "줄 첫 글자에서 입력"
+edit.cmd_insert_col1:
+  en: "Insert at start of line"
+  ko: "줄 처음에서 입력"
+edit.cmd_open_below:
+  en: "Open line below"
+  ko: "아래에 줄 열기"
+edit.cmd_open_above:
+  en: "Open line above"
+  ko: "위에 줄 열기"
+edit.cmd_delete_char:
+  en: "Delete char"
+  ko: "글자 지우기"
+edit.cmd_delete_char_back:
+  en: "Delete char before cursor"
+  ko: "앞 글자 지우기"
+edit.cmd_delete_to_end:
+  en: "Delete to end of line"
+  ko: "줄 끝까지 지우기"
+edit.cmd_change_to_end:
+  en: "Change to end of line"
+  ko: "줄 끝까지 바꾸기"
+edit.cmd_substitute:
+  en: "Substitute char"
+  ko: "글자 바꾸기"
+edit.cmd_substitute_line:
+  en: "Substitute line"
+  ko: "줄 바꾸기"
+edit.cmd_yank_to_end:
+  en: "Yank to end of line"
+  ko: "줄 끝까지 복사"
+edit.cmd_paste_after:
+  en: "Put after"
+  ko: "뒤에 붙이기"
+edit.cmd_paste_before:
+  en: "Put before"
+  ko: "앞에 붙이기"
+edit.cmd_paste_after_move:
+  en: "Put after, cursor after it"
+  ko: "뒤에 붙이고 그 뒤로"
+edit.cmd_paste_before_move:
+  en: "Put before, cursor after it"
+  ko: "앞에 붙이고 그 뒤로"
+edit.cmd_paste_after_indent:
+  en: "Put after (adjust indent)"
+  ko: "뒤에 붙이기 (들여쓰기 맞춤)"
+edit.cmd_paste_before_indent:
+  en: "Put before (adjust indent)"
+  ko: "앞에 붙이기 (들여쓰기 맞춤)"
+edit.cmd_join:
+  en: "Join lines"
+  ko: "줄 잇기"
+edit.cmd_join_nospace:
+  en: "Join lines (no spaces)"
+  ko: "줄 잇기 (공백 없이)"
+edit.cmd_toggle_case_char:
+  en: "Toggle case"
+  ko: "대소문자 바꾸기"
+edit.cmd_increment:
+  en: "Add to number"
+  ko: "숫자 더하기"
+edit.cmd_decrement:
+  en: "Subtract from number"
+  ko: "숫자 빼기"
+edit.cmd_increment_seq:
+  en: "Add to numbers progressively"
+  ko: "숫자 늘려 가며 더하기"
+edit.cmd_decrement_seq:
+  en: "Subtract from numbers progressively"
+  ko: "숫자 늘려 가며 빼기"
+edit.cmd_repeat:
+  en: "Repeat last change"
+  ko: "되풀이"
+edit.cmd_undo:
+  en: "Undo"
+  ko: "실행 취소"
+edit.cmd_redo:
+  en: "Redo"
+  ko: "다시 하기"
+edit.cmd_visual_swap:
+  en: "Other end of selection"
+  ko: "고른 범위의 다른 끝으로"
+edit.cmd_visual_swap_corner:
+  en: "Other corner of block"
+  ko: "블록의 옆 모서리로"
+edit.cmd_paste_after_inner:
+  en: "Put after (block without trailing spaces)"
+  ko: "뒤에 붙이기 (블록 뒤 공백 없이)"
+edit.cmd_paste_before_inner:
+  en: "Put before (block without trailing spaces)"
+  ko: "앞에 붙이기 (블록 뒤 공백 없이)"
+edit.cmd_yank_trim:
+  en: "Yank (block without trailing spaces)"
+  ko: "복사 (블록 뒤 공백 없이)"
+edit.cmd_visual_reselect:
+  en: "Reselect last visual"
+  ko: "지난 고르기 다시"
+edit.cmd_half_page_down:
+  en: "Half page down"
+  ko: "반 화면 아래"
+edit.cmd_half_page_up:
+  en: "Half page up"
+  ko: "반 화면 위"
+edit.cmd_delete_word_back:
+  en: "Delete word before cursor"
+  ko: "앞 단어 지우기"
+edit.cmd_delete_line_back:
+  en: "Delete to start of line"
+  ko: "줄 앞 지우기"
+edit.cmd_indent:
+  en: "Indent"
+  ko: "들여쓰기"
+edit.cmd_dedent:
+  en: "Unindent"
+  ko: "내어쓰기"
+edit.cmd_char_above:
+  en: "Insert char from line above"
+  ko: "윗줄 글자 넣기"
+edit.cmd_insert_last:
+  en: "Insert at last insert position"
+  ko: "지난 입력 자리에서 입력"
+edit.cmd_undo_line:
+  en: "Undo changes on line"
+  ko: "줄 되돌리기"
+edit.cmd_replace_mode:
+  en: "Replace mode"
+  ko: "바꿔 쓰기"
+edit.cmd_scroll_line_down:
+  en: "Scroll one line down"
+  ko: "한 줄 아래로 스크롤"
+edit.cmd_scroll_line_up:
+  en: "Scroll one line up"
+  ko: "한 줄 위로 스크롤"
+edit.cmd_scroll_page_down:
+  en: "Page down"
+  ko: "한 쪽 아래"
+edit.cmd_scroll_page_up:
+  en: "Page up"
+  ko: "한 쪽 위"
+edit.cmd_scroll_top:
+  en: "Cursor line to top"
+  ko: "커서 줄을 맨 위로"
+edit.cmd_scroll_top_first:
+  en: "Cursor line to top (first non-blank)"
+  ko: "커서 줄을 맨 위로 (첫 글자)"
+edit.cmd_scroll_middle:
+  en: "Cursor line to middle"
+  ko: "커서 줄을 가운데로"
+edit.cmd_scroll_middle_first:
+  en: "Cursor line to middle (first non-blank)"
+  ko: "커서 줄을 가운데로 (첫 글자)"
+edit.cmd_scroll_bottom:
+  en: "Cursor line to bottom"
+  ko: "커서 줄을 맨 아래로"
+edit.cmd_scroll_bottom_first:
+  en: "Cursor line to bottom (first non-blank)"
+  ko: "커서 줄을 맨 아래로 (첫 글자)"
+edit.cmd_scroll_below_window:
+  en: "Line below window to top"
+  ko: "아래 줄을 맨 위로"
+edit.cmd_scroll_above_window:
+  en: "Line above window to bottom"
+  ko: "위 줄을 맨 아래로"

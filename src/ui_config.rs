@@ -10,6 +10,8 @@
 //! notify = "bell"
 //! # 어느 세션의 것을 알리나: "this"(기본, 이 UI가 보는 세션), "all"(모든 세션)
 //! notify_scope = "this"
+//! # 턴이 끝날 때도 알리나 (기본 true, 같은 notify 방법·notify_scope)
+//! notify_turn_end = true
 //! # 입력창: "show"(기본) / "hide". 숨겨도 `input.toggle`(porchr-nvim: Space ui)로 띄운다. `porchr ui --input`이 먼저다
 //! input = "show"
 //! # 테마: 내장 "terminal"(기본, 터미널 색), "catppuccin-mocha", "catppuccin-latte", 또는 themes/ 폴더의 테마 이름 (theme.rs).
@@ -35,6 +37,7 @@ struct UiSection {
     plugins: Option<Vec<String>>,
     notify: Option<String>,
     notify_scope: Option<String>,
+    notify_turn_end: Option<bool>,
     input: Option<String>,
     theme: Option<String>,
     icons: Option<String>,
@@ -44,9 +47,9 @@ fn read(config: &Path) -> Result<UiSection> {
     let text = match std::fs::read_to_string(config) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(UiSection::default()),
-        Err(e) => return Err(e).with_context(|| format!("{} 를 열 수 없다", config.display())),
+        Err(e) => return Err(e).with_context(|| t!("ui_config.open_failed", path = config.display())),
     };
-    let file: File = toml::from_str(&text).with_context(|| format!("{} 를 읽을 수 없다", config.display()))?;
+    let file: File = toml::from_str(&text).with_context(|| t!("ui_config.parse_failed", path = config.display()))?;
     Ok(file.ui)
 }
 
@@ -59,14 +62,14 @@ pub fn notifier(config: &Path) -> Result<crate::sessions::Notifier> {
         Some("osc9") => NotifyMode::Osc9,
         Some("osc777") => NotifyMode::Osc777,
         Some("off") => NotifyMode::Off,
-        Some(other) => anyhow::bail!("[ui] notify는 bell, osc9, osc777, off 중 하나다: {other}"),
+        Some(other) => anyhow::bail!(t!("ui_config.bad_notify", value = other)),
     };
     let scope = match ui.notify_scope.as_deref() {
         None | Some("this") => NotifyScope::This,
         Some("all") => NotifyScope::All,
-        Some(other) => anyhow::bail!("[ui] notify_scope는 this나 all이다: {other}"),
+        Some(other) => anyhow::bail!(t!("ui_config.bad_notify_scope", value = other)),
     };
-    Ok(Notifier { mode, scope, in_tmux: std::env::var_os("TMUX").is_some() })
+    Ok(Notifier { mode, scope, turn_end: ui.notify_turn_end.unwrap_or(true), in_tmux: std::env::var_os("TMUX").is_some() })
 }
 
 /// `[ui] input`: 입력창을 켜 두나 (없으면 None)
@@ -80,7 +83,7 @@ pub fn parse_input(v: Option<&str>) -> Result<Option<bool>> {
         None => Ok(None),
         Some("show") => Ok(Some(true)),
         Some("hide") => Ok(Some(false)),
-        Some(other) => anyhow::bail!("입력창은 show나 hide다: {other}"),
+        Some(other) => anyhow::bail!(t!("ui_config.bad_input", value = other)),
     }
 }
 
@@ -93,7 +96,7 @@ pub fn theme(config: &Path) -> Result<Option<String>> {
 pub fn icons(config: &Path) -> Result<Option<bool>> {
     match read(config)?.icons.as_deref() {
         None => Ok(None),
-        Some(v) => crate::icons::parse(v).map(Some).ok_or_else(|| anyhow::anyhow!("[ui] icons는 nerd나 plain이다: {v}")),
+        Some(v) => crate::icons::parse(v).map(Some).ok_or_else(|| anyhow::anyhow!(t!("ui_config.bad_icons", value = v))),
     }
 }
 
@@ -137,7 +140,9 @@ mod tests {
         assert_eq!(plugin_entries(&dir.join("없음.toml")).unwrap(), None);
         std::fs::write(&f, "[ui]\nnotify = \"osc777\"\nnotify_scope = \"all\"\n").unwrap();
         let n = notifier(&f).unwrap();
-        assert_eq!((n.mode, n.scope), (crate::sessions::NotifyMode::Osc777, crate::sessions::NotifyScope::All));
+        assert_eq!((n.mode, n.scope, n.turn_end), (crate::sessions::NotifyMode::Osc777, crate::sessions::NotifyScope::All, true), "턴 끝은 기본으로 켠다");
+        std::fs::write(&f, "[ui]\nnotify_turn_end = false\n").unwrap();
+        assert!(!notifier(&f).unwrap().turn_end);
         std::fs::write(&f, "[ui]\nnotify = \"loud\"\n").unwrap();
         assert!(notifier(&f).is_err());
         assert_eq!(notifier(&dir.join("없음.toml")).unwrap().mode, crate::sessions::NotifyMode::Bell, "기본은 벨");

@@ -94,7 +94,7 @@ fn installed(dirs: &[PathBuf], name: &str) -> Option<(Result<PluginSource, Strin
     for dir in dirs.iter().map(|d| d.join(name)).filter(|p| p.is_dir()) {
         match from_dir(&dir, Some(name)) {
             Ok(p) => {
-                let notes = skipped.into_iter().map(|e| format!("{e} (대신 {}의 것을 읽었다)", dir.display())).collect();
+                let notes = skipped.into_iter().map(|e| t!("discover.skipped_instead", reason = e, dir = dir.display()).into_owned()).collect();
                 return Some((Ok(p), notes));
             }
             Err(e) => skipped.push(e),
@@ -112,7 +112,7 @@ pub fn discover(req: &Request) -> Found {
     let configured = match ui_config::plugin_entries(req.config) {
         Ok(v) => v,
         Err(e) => {
-            found.notices.push(format!("설정 파일 오류 (기본값으로 돈다): {e:#}"));
+            found.notices.push(t!("discover.config_error", error = format!("{e:#}")).into_owned());
             None
         }
     };
@@ -151,7 +151,7 @@ pub fn discover(req: &Request) -> Found {
     }
     let user = base.join(USER_INIT);
     if user.is_file() && !found.plugins.iter().any(|x| same_file(&x.entry, &user)) {
-        found.user_init = Some(PluginSource { label: "사용자 init.lua".into(), entry: user });
+        found.user_init = Some(PluginSource { label: t!("discover.user_init_label").into_owned(), entry: user });
     }
     found
 }
@@ -186,7 +186,7 @@ fn from_path(path: &Path) -> Result<PluginSource, String> {
         return from_dir(path, None);
     }
     if !path.is_file() {
-        return Err(format!("플러그인이 없어서 건너뛴다: {}", path.display()));
+        return Err(t!("discover.missing", path = path.display()).into_owned());
     }
     if let Some(dir) = path.parent().filter(|d| d.join(MANIFEST).is_file()) {
         let m = read_manifest(dir)?;
@@ -201,29 +201,26 @@ fn from_path(path: &Path) -> Result<PluginSource, String> {
 fn from_dir(dir: &Path, name: Option<&str>) -> Result<PluginSource, String> {
     let shown = name.map(String::from).unwrap_or_else(|| dir.display().to_string());
     if !dir.is_dir() {
-        return Err(format!("플러그인 {shown}이(가) 설치되어 있지 않아 건너뛴다 ({})", dir.display()));
+        return Err(t!("discover.not_installed", name = shown, dir = dir.display()).into_owned());
     }
     let m = read_manifest(dir)?;
     let entry = Path::new(&m.entry);
     if entry.is_absolute() || entry.components().any(|c| matches!(c, Component::ParentDir)) {
-        return Err(format!("플러그인 {}의 entry는 플러그인 폴더 안의 상대 경로여야 한다: {}", m.name, m.entry));
+        return Err(t!("discover.entry_outside", name = m.name, entry = m.entry).into_owned());
     }
     let entry = dir.join(entry);
     if !entry.is_file() {
-        return Err(format!("플러그인 {}의 시작 파일이 없어서 건너뛴다: {}", m.name, entry.display()));
+        return Err(t!("discover.entry_missing", name = m.name, path = entry.display()).into_owned());
     }
     Ok(PluginSource { label: format!("{} {}", m.name, m.version), entry })
 }
 
 fn read_manifest(dir: &Path) -> Result<Manifest, String> {
     let path = dir.join(MANIFEST);
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("플러그인 매니페스트를 읽을 수 없어서 건너뛴다 ({}): {e}", path.display()))?;
-    let m: Manifest = toml::from_str(&text).map_err(|e| format!("플러그인 매니페스트가 잘못되어 건너뛴다 ({}): {e}", path.display()))?;
+    let text = std::fs::read_to_string(&path).map_err(|e| t!("discover.manifest_read_failed", path = path.display(), error = e).into_owned())?;
+    let m: Manifest = toml::from_str(&text).map_err(|e| t!("discover.manifest_bad", path = path.display(), error = e).into_owned())?;
     if m.api != PLUGIN_API {
-        return Err(format!(
-            "플러그인 {} {}은(는) 플러그인 API {}용이라 건너뛴다 (이 porchr-ui는 API {PLUGIN_API}). 플러그인이나 porchr-ui를 맞는 버전으로 올린다",
-            m.name, m.version, m.api
-        ));
+        return Err(t!("discover.api_mismatch", name = m.name, version = m.version, api = m.api, current = PLUGIN_API).into_owned());
     }
     Ok(m)
 }

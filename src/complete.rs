@@ -20,6 +20,7 @@ use crate::keymap::Focus;
 use crate::model::Item as TItem;
 use crate::state::UiState;
 use porchr_proto::AvailableCommand;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -67,18 +68,18 @@ impl Compl {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> Cow<'static, str> {
         match self {
-            Compl::Show => "자동완성 열기",
-            Compl::Hide => "자동완성 닫기",
-            Compl::Next => "다음 후보",
-            Compl::Prev => "앞 후보",
-            Compl::Accept => "고른 후보 넣기",
-            Compl::SelectAccept => "고르고 넣기",
-            Compl::Docs => "설명 창 켜기/끄기",
-            Compl::DocsDown => "설명 아래로",
-            Compl::DocsUp => "설명 위로",
-            Compl::AcceptGhost => "흐린 글 받기",
+            Compl::Show => t!("complete.show"),
+            Compl::Hide => t!("complete.hide"),
+            Compl::Next => t!("complete.next"),
+            Compl::Prev => t!("complete.prev"),
+            Compl::Accept => t!("complete.accept"),
+            Compl::SelectAccept => t!("complete.select_and_accept"),
+            Compl::Docs => t!("complete.docs"),
+            Compl::DocsDown => t!("complete.docs_down"),
+            Compl::DocsUp => t!("complete.docs_up"),
+            Compl::AcceptGhost => t!("complete.accept_ghost"),
         }
     }
 }
@@ -126,11 +127,13 @@ pub enum Source {
 }
 
 impl Source {
-    pub fn label(self) -> &'static str {
+    pub const ALL: [Source; 3] = [Source::Input, Source::History, Source::Body];
+
+    pub fn label(self) -> Cow<'static, str> {
         match self {
-            Source::Input => "입력",
-            Source::History => "기록",
-            Source::Body => "본문",
+            Source::Input => t!("complete.source_input"),
+            Source::History => t!("complete.source_history"),
+            Source::Body => t!("complete.source_body"),
         }
     }
 }

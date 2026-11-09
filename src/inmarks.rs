@@ -214,20 +214,20 @@ impl InputMarks {
     }
 
     /// `g;`(count < 0)·`g,`(count > 0): 바꾼 곳 목록에서 갈 자리 (nvim `get_changelist`). 없으면 그 까닭
-    pub fn change_step(&mut self, count: isize) -> Result<usize, &'static str> {
+    pub fn change_step(&mut self, count: isize) -> Result<usize, std::borrow::Cow<'static, str>> {
         let len = self.changes.len() as isize;
         if len == 0 {
-            return Err("바꾼 곳 목록이 비었다");
+            return Err(t!("inmarks.changelist_empty"));
         }
         let n = self.change_idx as isize;
         let n = if n + count < 0 {
             if n == 0 {
-                return Err("바꾼 곳 목록의 처음이다");
+                return Err(t!("inmarks.changelist_start"));
             }
             0
         } else if n + count >= len {
             if n == len - 1 {
-                return Err("바꾼 곳 목록의 끝이다");
+                return Err(t!("inmarks.changelist_end"));
             }
             len - 1
         } else {
@@ -314,8 +314,11 @@ impl UiState {
             },
         };
         if p.is_none() {
-            let msg = if matches!(c, 'a'..='z' | '\'' | '`' | '[' | ']' | '<' | '>' | '^' | '.') { format!("마크 {c}가 없다") } else { format!("모르는 마크: {c}") };
-            self.notify(msg);
+            if matches!(c, 'a'..='z' | '\'' | '`' | '[' | ']' | '<' | '>' | '^' | '.') {
+                self.notify(t!("inmarks.no_mark", mark = c));
+            } else {
+                self.warn(t!("inmarks.unknown_mark", mark = c));
+            }
         }
         p
     }
@@ -329,7 +332,7 @@ impl UiState {
                     self.input_marks.letters.insert(c, here);
                 }
                 '\'' | '`' => self.input_jumped(here),
-                _ => self.notify(format!("둘 수 있는 마크는 a~z와 '이다: {c}")),
+                _ => self.warn(t!("inmarks.bad_mark_set", mark = c)),
             },
             Action::MarkJump | Action::MarkJumpLine => {
                 let Some(p) = self.input_mark_pos(c) else { return };
@@ -368,7 +371,7 @@ impl UiState {
     pub(crate) fn undo_line(&mut self) {
         self.sync_input_marks();
         let Some((l, orig, col)) = self.input_marks.uline.clone() else {
-            self.notify("되돌릴 줄이 없다 (U는 한 줄 안에서 바꾼 것만)");
+            self.notify(t!("inmarks.no_line_to_undo"));
             return;
         };
         let t = self.input.text();

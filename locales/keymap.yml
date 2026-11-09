@@ -1,0 +1,440 @@
+_version: 2
+# keymap.rs: 창 이름(키맵 목록의 어디서), 내장 키맵 표의 어디서, 동작 설명(which-key 창·키맵 목록·바닥 안내 줄)
+keymap.win_input:
+  en: "Input box"
+  ko: "입력창"
+keymap.win_transcript:
+  en: "Conversation"
+  ko: "대화 창"
+keymap.win_permission:
+  en: "Answer pane"
+  ko: "답 창"
+keymap.win_tree:
+  en: "Tree"
+  ko: "트리"
+keymap.win_board:
+  en: "Context board"
+  ko: "맥락 보드"
+keymap.place_global:
+  en: "Anywhere"
+  ko: "어디서나"
+keymap.place_completion:
+  en: "Completion"
+  ko: "자동완성"
+keymap.submit:
+  en: "Send"
+  ko: "보내기"
+keymap.newline:
+  en: "New line"
+  ko: "줄바꿈"
+keymap.clear_input:
+  en: "Clear input"
+  ko: "입력 지우기"
+keymap.backspace:
+  en: "Backspace"
+  ko: "지우기"
+keymap.delete_word_back:
+  en: "Delete word"
+  ko: "단어 지우기"
+keymap.delete:
+  en: "Delete next char"
+  ko: "뒤 글자 지우기"
+keymap.left:
+  en: "Left"
+  ko: "왼쪽"
+keymap.right:
+  en: "Right"
+  ko: "오른쪽"
+keymap.home:
+  en: "Line start"
+  ko: "줄 처음"
+keymap.end:
+  en: "Line end"
+  ko: "줄 끝"
+keymap.up:
+  en: "Line up"
+  ko: "윗줄"
+keymap.down:
+  en: "Line down"
+  ko: "아랫줄"
+keymap.focus_next:
+  en: "Next pane"
+  ko: "다음 영역"
+keymap.focus_prev:
+  en: "Previous pane"
+  ko: "이전 영역"
+keymap.focus_input:
+  en: "Input box"
+  ko: "입력창"
+keymap.block_next:
+  en: "Next block"
+  ko: "아래 블록"
+keymap.block_prev:
+  en: "Previous block"
+  ko: "위 블록"
+keymap.block_first:
+  en: "First block"
+  ko: "처음"
+keymap.block_last:
+  en: "Last block"
+  ko: "끝"
+keymap.block_page_up:
+  en: "Up 5"
+  ko: "위로 5"
+keymap.block_page_down:
+  en: "Down 5"
+  ko: "아래로 5"
+keymap.block_toggle:
+  en: "Toggle fold"
+  ko: "펼치기/접기"
+keymap.block_full:
+  en: "Open fully"
+  ko: "전부 펴기"
+keymap.block_close:
+  en: "Close one level"
+  ko: "한 단계 접기"
+keymap.block_open:
+  en: "Open one level"
+  ko: "한 단계 펴기"
+keymap.block_close_all:
+  en: "Close fully"
+  ko: "다 접기"
+keymap.block_toggle_all:
+  en: "Open fully ↔ close fully"
+  ko: "전부 펴기 ↔ 다 접기"
+keymap.block_open_every:
+  en: "Open all blocks fully"
+  ko: "모든 블록 전부 펴기"
+keymap.block_close_every:
+  en: "Close all blocks"
+  ko: "모든 블록 접기"
+keymap.block_next_fold:
+  en: "Start of next fold"
+  ko: "다음 접는 블록 처음"
+keymap.block_prev_fold:
+  en: "End of previous fold"
+  ko: "앞 접는 블록 끝"
+keymap.block_fold_start:
+  en: "Start of this block"
+  ko: "이 블록 처음"
+keymap.block_fold_end:
+  en: "End of this block"
+  ko: "이 블록 끝"
+keymap.block_reveal:
+  en: "Open the cursor block if closed"
+  ko: "커서 블록이 접혔으면 펴기"
+keymap.block_yank:
+  en: "Copy block raw text"
+  ko: "블록 원문 복사"
+keymap.permission_allow:
+  en: "Allow"
+  ko: "허용"
+keymap.permission_deny:
+  en: "Deny"
+  ko: "거절"
+keymap.ask_focus:
+  en: "Go to answer pane"
+  ko: "답 창으로"
+keymap.session_pick:
+  en: "Pick session"
+  ko: "세션 고르기"
+keymap.tree_toggle:
+  en: "Session tree"
+  ko: "세션 트리"
+keymap.tree_down:
+  en: "Down"
+  ko: "아래"
+keymap.tree_up:
+  en: "Up"
+  ko: "위"
+keymap.tree_first:
+  en: "Top"
+  ko: "맨 위"
+keymap.tree_last:
+  en: "Bottom"
+  ko: "맨 아래"
+keymap.tree_open:
+  en: "Open · toggle folder"
+  ko: "열기 · 폴더 접기/펴기"
+keymap.tree_new:
+  en: "New session (this folder)"
+  ko: "새 세션 (이 폴더)"
+keymap.tree_delete:
+  en: "Delete"
+  ko: "지우기"
+keymap.tree_select:
+  en: "Select multiple"
+  ko: "여러 개 고르기"
+keymap.tree_cancel:
+  en: "Stop selecting"
+  ko: "고르기 그만"
+keymap.tree_prev_folder:
+  en: "Previous folder"
+  ko: "앞 폴더"
+keymap.tree_next_folder:
+  en: "Next folder"
+  ko: "다음 폴더"
+keymap.tree_collapse:
+  en: "Close folder (on a session: go to its folder)"
+  ko: "폴더 접기 (세션 줄이면 그 폴더로)"
+keymap.tree_expand:
+  en: "Open folder (if open: go to its first session)"
+  ko: "폴더 펴기 (펼쳤으면 첫 세션으로)"
+keymap.tree_fold:
+  en: "Toggle folder"
+  ko: "폴더 접기/펴기"
+keymap.tree_half_down:
+  en: "Half page down"
+  ko: "반 화면 아래"
+keymap.tree_half_up:
+  en: "Half page up"
+  ko: "반 화면 위"
+keymap.tree_scope:
+  en: "All sessions ↔ under the launch folder"
+  ko: "모든 세션 ↔ 띄운 폴더 아래"
+keymap.tree_yank:
+  en: "Copy session id (on a folder: its path)"
+  ko: "세션 id 복사 (폴더 줄이면 경로)"
+keymap.board_toggle:
+  en: "Context board"
+  ko: "맥락 보드"
+keymap.board_add_block:
+  en: "Add this block to the board"
+  ko: "지금 블록을 보드에"
+keymap.board_down:
+  en: "Down"
+  ko: "아래"
+keymap.board_up:
+  en: "Up"
+  ko: "위"
+keymap.board_first:
+  en: "Top"
+  ko: "맨 위"
+keymap.board_last:
+  en: "Bottom"
+  ko: "맨 아래"
+keymap.board_prev_section:
+  en: "Previous section"
+  ko: "앞 칸"
+keymap.board_next_section:
+  en: "Next section"
+  ko: "다음 칸"
+keymap.board_open:
+  en: "Go to original message · toggle section"
+  ko: "원래 메시지로 · 칸 접기/펴기"
+keymap.board_preview:
+  en: "Preview (moves only the conversation)"
+  ko: "미리 보기 (대화 창만 옮긴다)"
+keymap.board_add:
+  en: "Add (to this section)"
+  ko: "더하기 (이 칸에)"
+keymap.board_edit:
+  en: "Edit"
+  ko: "고치기"
+keymap.board_done:
+  en: "Mark done"
+  ko: "끝 표시"
+keymap.board_delete:
+  en: "Delete"
+  ko: "지우기"
+keymap.board_fold:
+  en: "Toggle section"
+  ko: "칸 접기/펴기"
+keymap.board_half_down:
+  en: "Half page down"
+  ko: "반 화면 아래"
+keymap.board_half_up:
+  en: "Half page up"
+  ko: "반 화면 위"
+keymap.board_section_add:
+  en: "Add section (this session)"
+  ko: "칸 더하기 (이 세션)"
+keymap.board_info:
+  en: "Section·item info"
+  ko: "칸·항목 정보"
+keymap.session_delete:
+  en: "Delete session"
+  ko: "세션 지우기"
+keymap.session_next_waiting:
+  en: "Session waiting for an answer"
+  ko: "답 대기 세션으로"
+keymap.session_prev:
+  en: "Previous session"
+  ko: "이전 세션"
+keymap.session_next:
+  en: "Next session"
+  ko: "다음 세션"
+keymap.session_other:
+  en: "Alternate session"
+  ko: "바로 전 세션"
+keymap.keymap_list:
+  en: "Keymaps"
+  ko: "키맵 목록"
+keymap.keymap_window:
+  en: "Keys of this pane"
+  ko: "이 창의 키"
+keymap.notify_history:
+  en: "Notification history"
+  ko: "지난 알림"
+keymap.input_toggle:
+  en: "Toggle input box"
+  ko: "입력창 켜기/끄기"
+keymap.input_open:
+  en: "Open input box and type"
+  ko: "입력창 열고 쓰기"
+keymap.window_left:
+  en: "Left window"
+  ko: "왼쪽 창"
+keymap.window_down:
+  en: "Lower window"
+  ko: "아래 창"
+keymap.window_up:
+  en: "Upper window"
+  ko: "위 창"
+keymap.window_right:
+  en: "Right window"
+  ko: "오른쪽 창"
+keymap.cancel:
+  en: "Stop turn"
+  ko: "턴 멈추기"
+keymap.new_session:
+  en: "New session"
+  ko: "새 세션"
+keymap.new_session_folder:
+  en: "New session (pick folder)"
+  ko: "새 세션 (폴더 고르기)"
+keymap.reconnect:
+  en: "Reconnect"
+  ko: "다시 붙기"
+keymap.quit:
+  en: "Quit"
+  ko: "나가기"
+keymap.search_forward:
+  en: "Search"
+  ko: "찾기"
+keymap.search_backward:
+  en: "Search backward"
+  ko: "뒤로 찾기"
+keymap.search_next:
+  en: "Next match"
+  ko: "다음 찾은 곳"
+keymap.search_prev:
+  en: "Previous match"
+  ko: "앞 찾은 곳"
+keymap.search_word_forward:
+  en: "Search word under cursor"
+  ko: "커서 낱말 찾기"
+keymap.search_word_backward:
+  en: "Search word under cursor backward"
+  ko: "커서 낱말 뒤로 찾기"
+keymap.search_clear:
+  en: "Clear search highlight"
+  ko: "찾은 곳 칠하기 끄기"
+keymap.normal_once:
+  en: "Run one normal command and return (INSERT Ctrl+o)"
+  ko: "normal 명령 하나 하고 돌아오기 (INSERT Ctrl+o)"
+keymap.op_force_char:
+  en: "Charwise (v after operator)"
+  ko: "글자 단위로 (연산자 뒤 v)"
+keymap.op_force_line:
+  en: "Linewise (V after operator)"
+  ko: "줄 단위로 (연산자 뒤 V)"
+keymap.op_force_block:
+  en: "Blockwise (Ctrl+v after operator)"
+  ko: "블록으로 (연산자 뒤 Ctrl+v)"
+keymap.search_part_forward:
+  en: "Search word under cursor (partial too)"
+  ko: "커서 낱말 찾기 (낱말 일부도)"
+keymap.search_part_backward:
+  en: "Search word under cursor backward (partial too)"
+  ko: "커서 낱말 뒤로 찾기 (낱말 일부도)"
+keymap.search_declaration:
+  en: "First occurrence of word under cursor"
+  ko: "커서 낱말이 처음 나오는 곳"
+keymap.search_sessions:
+  en: "Search sessions"
+  ko: "세션 찾기"
+keymap.search_sessions_word:
+  en: "Search sessions for word·selection"
+  ko: "커서 낱말·고른 글로 세션 찾기"
+keymap.turn_next:
+  en: "Next turn"
+  ko: "다음 턴"
+keymap.turn_prev:
+  en: "Previous turn"
+  ko: "앞 턴"
+keymap.mark_set:
+  en: "Set mark"
+  ko: "마크 두기"
+keymap.mark_jump:
+  en: "Jump to mark (position)"
+  ko: "마크로 (그 글자)"
+keymap.mark_jump_line:
+  en: "Jump to mark (line)"
+  ko: "마크로 (그 줄)"
+keymap.jump_older:
+  en: "Older jump list position (Ctrl+o)"
+  ko: "뛰기 목록 앞 자리 (Ctrl+o)"
+keymap.jump_newer:
+  en: "Newer jump list position (Ctrl+i)"
+  ko: "뛰기 목록 다음 자리 (Ctrl+i)"
+keymap.change_older:
+  en: "Older change (g;)"
+  ko: "앞에 바꾼 곳 (g;)"
+keymap.change_newer:
+  en: "Newer change (g,)"
+  ko: "뒤에 바꾼 곳 (g,)"
+keymap.mark_next:
+  en: "Next mark"
+  ko: "다음 마크"
+keymap.mark_prev:
+  en: "Previous mark"
+  ko: "앞 마크"
+keymap.mark_next_line:
+  en: "Next mark line"
+  ko: "다음 마크 줄"
+keymap.mark_prev_line:
+  en: "Previous mark line"
+  ko: "앞 마크 줄"
+keymap.editor_open:
+  en: "Edit in editor"
+  ko: "에디터로 편집"
+keymap.char_info:
+  en: "Code of char under cursor (ga)"
+  ko: "커서 글자의 번호 (ga)"
+keymap.byte_info:
+  en: "Bytes of char under cursor (g8)"
+  ko: "커서 글자의 바이트 (g8)"
+keymap.position_info:
+  en: "Cursor position (g Ctrl+g)"
+  ko: "커서 자리 (g Ctrl+g)"
+keymap.open_under_cursor:
+  en: "Open URL·path under cursor (gx)"
+  ko: "커서의 주소·경로 열기 (gx)"
+keymap.find_forward:
+  en: "Find char (+ char)"
+  ko: "글자 찾기 (+ 글자)"
+keymap.find_backward:
+  en: "Find char backward (+ char)"
+  ko: "뒤로 글자 찾기 (+ 글자)"
+keymap.till_forward:
+  en: "Till char (+ char)"
+  ko: "글자 앞까지 (+ 글자)"
+keymap.till_backward:
+  en: "Till char backward (+ char)"
+  ko: "뒤로 글자 뒤까지 (+ 글자)"
+keymap.replace_char:
+  en: "Replace char (+ char)"
+  ko: "글자 바꾸기 (+ 글자)"
+keymap.insert_literal:
+  en: "Insert next key literally"
+  ko: "다음 키를 그대로 넣기"
+keymap.insert_register:
+  en: "Insert register (+ \" or +)"
+  ko: "레지스터 넣기 (+ \" 또는 +)"
+keymap.theme_pick:
+  en: "Pick theme"
+  ko: "테마 고르기"
+keymap.setup_permission:
+  en: "Pick permission mode again"
+  ko: "권한 모드 다시 고르기"

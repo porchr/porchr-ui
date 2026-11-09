@@ -231,8 +231,10 @@ groups! {
     FloatHint = link(Hl::Accent);
     /// 확인 창 테두리
     ConfirmBorder = link_bold(Hl::Error);
-    /// 알림 창
-    Notify = link(Hl::Warn);
+    /// 알림 창 테두리 (수준마다, 로드맵 8b I7). 글은 NormalFloat. 정보 알림은 묶음 색, 주의·오류는 제목도 그 색
+    Notify = link(Hl::Info);
+    NotifyWarn = link(Hl::Warn);
+    NotifyError = link(Hl::Error);
     /// which-key 창: 키, 묶음(+이름), 설명
     WhichKey = link_bold(Hl::Accent);
     WhichKeyGroup = link(Hl::Info);
@@ -310,7 +312,7 @@ impl Theme {
 
     /// 테마 파일을 읽는다. `name`은 파일에 `name`이 없을 때 쓴다. 알릴 것(건너뛴 항목)을 같이 낸다
     pub fn parse(name: &str, text: &str) -> Result<(Self, Vec<String>), String> {
-        let table: toml::Table = toml::from_str(text).map_err(|e| format!("TOML이 아니다: {e}"))?;
+        let table: toml::Table = toml::from_str(text).map_err(|e| t!("theme.not_toml", error = e).into_owned())?;
         let mut warns = vec![];
         let get_str = |k: &str| table.get(k).and_then(|v| v.as_str()).map(String::from);
         let name = get_str("name").unwrap_or_else(|| name.to_string());
@@ -322,7 +324,7 @@ impl Theme {
                     Some(Ok(c)) => {
                         palette.insert(k.clone(), c);
                     }
-                    _ => warns.push(format!("palette.{k}: 색이 아니다")),
+                    _ => warns.push(t!("theme.palette_not_color", key = k).into_owned()),
                 }
             }
         }
@@ -330,7 +332,7 @@ impl Theme {
         if let Some(hl) = table.get("hl").and_then(|v| v.as_table()) {
             for (k, v) in hl {
                 let Some(h) = Hl::from_name(k) else {
-                    warns.push(format!("모르는 이름표: {k}"));
+                    warns.push(t!("theme.unknown_hl", name = k).into_owned());
                     continue;
                 };
                 let spec = match Spec::deserialize(v.clone()) {
@@ -348,7 +350,7 @@ impl Theme {
         }
         for k in table.keys() {
             if !matches!(k.as_str(), "name" | "background" | "palette" | "hl") {
-                warns.push(format!("모르는 키: {k}"));
+                warns.push(t!("theme.unknown_key", key = k).into_owned());
             }
         }
         let styles = resolve(&defs, &mut warns);
@@ -386,7 +388,7 @@ fn spec_def(spec: &Spec, palette: &HashMap<String, Color>) -> Result<Def, String
         }
     }
     match &spec.link {
-        Some(l) => Hl::from_name(l).map(|h| Def::Link(h, st)).ok_or_else(|| format!("모르는 이름표를 따라간다: {l}")),
+        Some(l) => Hl::from_name(l).map(|h| Def::Link(h, st)).ok_or_else(|| t!("theme.unknown_link", name = l).into_owned()),
         None => Ok(Def::Style(st)),
     }
 }
@@ -399,7 +401,7 @@ fn parse_color(c: &str, palette: &HashMap<String, Color>) -> Result<Color, Strin
     if c.eq_ignore_ascii_case("none") {
         return Ok(Color::Reset);
     }
-    c.parse::<Color>().map_err(|_| format!("색이 아니다: {c}"))
+    c.parse::<Color>().map_err(|_| t!("theme.not_color", value = c).into_owned())
 }
 
 /// link를 따라가 스타일로 푼다. 고리가 있으면 알리고 그 이름표는 꾸밈 없는 스타일
@@ -411,7 +413,7 @@ fn resolve(defs: &[Def], warns: &mut Vec<String>) -> Vec<Style> {
         let st = match defs[i] {
             Def::Style(s) => s,
             Def::Link(_, _) if depth > Hl::ALL.len() => {
-                warns.push(format!("{}: link가 고리를 이룬다", Hl::ALL[i].name()));
+                warns.push(t!("theme.link_cycle", name = Hl::ALL[i].name()).into_owned());
                 Style::new()
             }
             Def::Link(h, extra) => go(h as usize, defs, memo, depth + 1, warns).patch(extra),
@@ -454,9 +456,9 @@ pub enum Source {
 impl Source {
     pub fn label(&self) -> String {
         match self {
-            Source::Builtin => "내장".into(),
-            Source::Plugin(p) => format!("플러그인 {p}"),
-            Source::User => "사용자".into(),
+            Source::Builtin => t!("theme.source_builtin").into_owned(),
+            Source::Plugin(p) => t!("theme.source_plugin", name = p).into_owned(),
+            Source::User => t!("theme.source_user").into_owned(),
         }
     }
 }
@@ -491,10 +493,10 @@ impl Catalog {
         for (name, text) in BUILTIN {
             match Theme::parse(name, text) {
                 Ok((t, w)) => {
-                    warns.extend(w.into_iter().map(|w| format!("내장 테마 {name}: {w}")));
+                    warns.extend(w.into_iter().map(|w| t!("theme.builtin_warn", name = name, warning = w).into_owned()));
                     entries.push(Entry { theme: Arc::new(t), source: Source::Builtin });
                 }
-                Err(e) => warns.push(format!("내장 테마 {name}: {e}")),
+                Err(e) => warns.push(t!("theme.builtin_warn", name = name, warning = e).into_owned()),
             }
         }
         let mut cat = Self { entries };
@@ -528,20 +530,20 @@ impl Catalog {
             let text = match std::fs::read_to_string(&p) {
                 Ok(t) => t,
                 Err(e) => {
-                    warns.push(format!("테마 파일을 읽을 수 없다 ({}): {e}", p.display()));
+                    warns.push(t!("theme.read_failed", path = p.display(), error = e).into_owned());
                     continue;
                 }
             };
             match Theme::parse(&stem, &text) {
                 Ok((t, w)) => {
-                    warns.extend(w.into_iter().map(|w| format!("테마 {} ({}): {w}", t.name, p.display())));
+                    warns.extend(w.into_iter().map(|w| t!("theme.file_warn", name = t.name, path = p.display(), warning = w).into_owned()));
                     let e = Entry { theme: Arc::new(t), source: source.clone() };
                     match self.entries.iter_mut().find(|x| x.theme.name == e.theme.name) {
                         Some(old) => *old = e,
                         None => self.entries.push(e),
                     }
                 }
-                Err(e) => warns.push(format!("테마 파일이 잘못되어 건너뛴다 ({}): {e}", p.display())),
+                Err(e) => warns.push(t!("theme.file_bad", path = p.display(), error = e).into_owned()),
             }
         }
     }

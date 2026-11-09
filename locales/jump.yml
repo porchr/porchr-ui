@@ -1,0 +1,47 @@
+_version: 2
+# jump.rs: 세션 찾기 결과로 가기, / ? n N * # gd 찾기, 마크 알림·which-key
+jump.no_message:
+  en: "No message to go to"
+  ko: "갈 메시지가 없다"
+jump.message_not_found:
+  en: "Couldn't find that message"
+  ko: "그 메시지를 찾지 못했다"
+jump.word_not_shown:
+  en: "Moved to the start of the block ('%{word}' isn't in the shown text: it may be shortened)"
+  ko: "그 블록 처음으로 왔다 (찾은 말 '%{word}'이 화면 글에는 보이지 않는다: 줄여 그린 글일 수 있다)"
+jump.not_found:
+  en: "Pattern not found: %{pattern}"
+  ko: "못 찾았다: %{pattern}"
+jump.hit_bottom:
+  en: "Search hit BOTTOM (wrapscan is off): %{pattern}"
+  ko: "끝까지 찾았다 (wrapscan이 꺼져 처음으로 돌지 않는다): %{pattern}"
+jump.hit_top:
+  en: "Search hit TOP (wrapscan is off): %{pattern}"
+  ko: "처음까지 찾았다 (wrapscan이 꺼져 끝으로 돌지 않는다): %{pattern}"
+jump.no_previous_search:
+  en: "No previous search (search with /)"
+  ko: "찾은 글이 없다 (/로 찾는다)"
+jump.no_word_under_cursor:
+  en: "No word under the cursor"
+  ko: "커서 아래에 낱말이 없다"
+jump.nothing_to_search:
+  en: "Nothing to search for"
+  ko: "찾을 글이 없다"
+jump.marks_where:
+  en: "Marks work in the input box and the conversation"
+  ko: "마크는 입력창과 대화 창에서 쓴다"
+jump.bad_mark_set:
+  en: "Only marks a-z can be set: %{mark}"
+  ko: "마크는 a~z만 된다: %{mark}"
+jump.bad_mark:
+  en: "Conversation marks are a-z and ' only: %{mark}"
+  ko: "대화 창의 마크는 a~z와 '만 된다: %{mark}"
+jump.no_mark:
+  en: "No mark %{mark}"
+  ko: "마크 %{mark}가 없다"
+jump.empty_line:
+  en: "(empty line)"
+  ko: "(빈 줄)"
+jump.before_jump:
+  en: "Before jump · %{line}"
+  ko: "뛰기 전 · %{line}"

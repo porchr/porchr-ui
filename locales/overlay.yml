@@ -1,0 +1,5 @@
+_version: 2
+# overlay.rs: 목록 창(키맵 목록·지난 알림 등)의 아래 안내 줄
+overlay.list_hint:
+  en: "↑↓ select · type to filter · Esc close"
+  ko: "↑↓ 고르기 · 글자로 거르기 · Esc 닫기"

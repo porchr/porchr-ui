@@ -385,8 +385,9 @@ keys C-c; text "'ok'라고만 답해."; keys Enter
 wait_for "── 턴 끝 ──" || fail "중단 뒤 다음 턴이 돌아야 한다"
 pass "S4 Ctrl+X로 멈추고, 같은 세션에서 다음 턴. 에이전트 줄의 도는 아이콘(1초에 3칸 넘게), 대화 창과 입력창 사이 한 줄"
 keys C-n
-wait_for "새 세션" || fail "Ctrl+N으로 새 세션을 만들어야 한다"
-has "${SID3:0:8}" && ! has "이전 세션 ${SID3:0:8}" && fail "헤더가 새 세션으로 바뀌어야 한다"
+for _ in $(seq 1 100); do has "^porchr · ${SID3:0:8}" || break; sleep 0.1; done
+has "^porchr · ${SID3:0:8}" && fail "Ctrl+N으로 새 세션을 만들면 머리줄이 새 세션으로 바뀌어야 한다"
+has "이전 세션" && fail "세션을 바꾼 것은 알림 창에 띄우지 않는다 (지난 알림에만, 로드맵 8b I7)"
 [ "$("$BIN" ls | wc -l | tr -d ' ')" -ge 2 ] || fail "세션이 하나 늘어야 한다"
 pass "Ctrl+N 새 세션 (이전 세션은 남는다)"
 keys C-q; wait_for "\[ui 끝남\]"
@@ -443,7 +444,7 @@ export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_D
 SID6="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SID6"
 wait_for "입력 · NORMAL" || fail "설치된 porchr-nvim이 켜져서 입력창 제목이 NORMAL로 떠야 한다"
-has "플러그인: porchr-nvim 0.1.0" || fail "매니페스트의 이름과 버전을 알려야 한다"
+has "플러그인: porchr-nvim" && fail "읽은 플러그인은 알림 창에 띄우지 않는다 (지난 알림에만, 로드맵 8b I7)"
 has "Enter 보내기" && fail "porchr-nvim은 바닥 안내 줄을 끈다 (hintline = false)"
 keys Space; wait_for "q → +나가기" || fail "Space를 누르고 잠깐 있으면 which-key 창이 떠야 한다"
 has "a → +에이전트" || fail "which-key 창에 묶음 이름"
@@ -487,7 +488,7 @@ has "  NORMAL" || fail "입력창이 꺼지면 모드는 에이전트 줄에"
 keys Space; text "ui"; wait_for "┌ 입력 · NORMAL" || fail "Space ui로 다시 켠다"
 pass "porchr-nvim: Space ui 입력창 켜기/끄기, 꺼지면 모드는 에이전트 줄"
 keys Space; text "n"; wait_for "지난 알림 (" || fail "Space n 지난 알림"
-has "플러그인: porchr-nvim" || fail "지난 알림에 시작 알림이 남아 있어야 한다"
+has "플러그인: porchr-nvim 0.1.0" || fail "지난 알림에 읽은 플러그인(매니페스트의 이름과 버전)이 남아 있어야 한다"
 keys Escape; sleep 0.2
 keys Space; text "ㅂㅂ"
 wait_for "\[ui 끝남\]" || fail "한글 상태의 Space ㅂㅂ(= Space qq)로 나가야 한다"
@@ -1322,5 +1323,50 @@ wait_for "› 가나다 한글" || fail "기본값 tmux의 Shift+Enter는 Enter�
 wait_count "── 턴 끝 ──" 1 || fail "턴이 끝나야 한다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 pass "기본값 tmux ($TV, escape-time $ESC_TIME): 한글, Alt+Enter·Ctrl+J 줄바꿈, Esc ${ESC_MS}ms, Shift+Enter는 Enter로·한글 상태 Ctrl+ㅜ는 ㅜ로 옴 (extended-keys off), allow-passthrough off"
+
+# --- 영어 (로드맵 8b, ADR-0028·0032): 설정 파일에 lang이 없으면 porchr-ui 글이 영어다 (셸 로케일은 보지 않는다).
+# 단위 시험은 한국어로 못 박혀 있어서 영어 글은 여기서 본다. 데이터 폴더의 porchr-nvim은 앞 장면이 지웠다 → 사본 ---
+printf '' > "$PORCHR_CONFIG"
+LC_ALL=ko_KR.UTF-8 "$UI" --help | grep -q "attaches to the core and shows one agent session" || fail "lang이 없으면 --help는 영어 (로케일이 ko여도)"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+SEN="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SEN" --plugin "'$TMP/nvim-copy'"
+wait_for "┌ Input · NORMAL" || fail "영어 입력창 제목 (porchr-nvim 모드 이름은 그대로)"
+keys Space; text "ap"
+wait_for "Which permission mode should claude start in?" || fail "영어 처음 실행 창 (Space ap)"
+has "First run · Permission mode" || fail "영어 처음 실행 창 제목"
+keys Escape; sleep 0.3
+text "i"; text "hi"; keys Enter
+wait_for "── Turn end ──" || fail "영어 턴 끝 줄"
+keys Space; text "n"; wait_for "Notifications (" || fail "영어 지난 알림 창"
+has "Plugins: " || fail "지난 알림에 영어 기록 (읽은 플러그인)"
+keys Escape; sleep 0.2
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf '[ui]\nnotify = "loud"\n' > "$PORCHR_CONFIG"
+ui "$SEN" --plugin "'$TMP/nvim-copy'"
+wait_for "Couldn't read the notification setting, using the bell" || fail "영어 주의 알림"
+has "┌ Warning" || fail "주의 알림은 테두리에 제목 (로드맵 8b I7)"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+pass "영어 (lang 없음): --help, 입력창 제목, 처음 실행 창, 턴 끝 줄, 지난 알림, 주의 알림 제목"
+# 턴 끝 알림 (로드맵 8b I8): UI 창이 뒤에 있을 때 그 세션의 턴이 끝나면 벨. notify_turn_end = false면 울리지 않는다
+bell_after_turn() {
+  "${TM[@]}" new-window -d -t ui:1 "sleep 60"
+  "${TM[@]}" select-window -t ui:1
+  "$BIN" prompt "$SEN" "$1" --wait > /dev/null || true
+  sleep 0.5
+  "${TM[@]}" display -p -t ui:0 '#{window_bell_flag}'
+  "${TM[@]}" select-window -t ui:0
+  "${TM[@]}" kill-window -t ui:1
+}
+printf '[ui]\nnotify_turn_end = false\n' > "$PORCHR_CONFIG"
+ui "$SEN" --plugin "'$TMP/nvim-copy'"; wait_for "┌ Input · NORMAL" || fail "porchr-nvim"
+[ "$(bell_after_turn "둘째 턴")" = 0 ] || fail "notify_turn_end = false면 턴 끝에 벨이 없다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf '' > "$PORCHR_CONFIG"
+ui "$SEN" --plugin "'$TMP/nvim-copy'"; wait_for "┌ Input · NORMAL" || fail "porchr-nvim"
+[ "$(bell_after_turn "셋째 턴")" = 1 ] || fail "뒤에 있는 UI 창의 세션 턴이 끝나면 벨 표시 (기본 notify_turn_end = true)"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+pass "턴 끝 알림: 뒤에 있는 UI 창의 세션 턴이 끝나면 tmux 벨 표시, notify_turn_end = false면 없음"
 
 echo "PASS"

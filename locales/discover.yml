@@ -1,0 +1,32 @@
+_version: 2
+# discover.rs: 켤 때 플러그인을 찾다가 건너뛴 까닭 (main.rs가 주의로 띄운다)
+discover.skipped_instead:
+  en: "%{reason} (loaded the one in %{dir} instead)"
+  ko: "%{reason} (대신 %{dir}의 것을 읽었다)"
+discover.config_error:
+  en: "Config file error (using the defaults): %{error}"
+  ko: "설정 파일 오류 (기본값으로 돈다): %{error}"
+discover.user_init_label:
+  en: "your init.lua"
+  ko: "사용자 init.lua"
+discover.missing:
+  en: "Skipping a plugin that doesn't exist: %{path}"
+  ko: "플러그인이 없어서 건너뛴다: %{path}"
+discover.not_installed:
+  en: "Skipping plugin %{name}: not installed (%{dir})"
+  ko: "플러그인 %{name}이(가) 설치되어 있지 않아 건너뛴다 (%{dir})"
+discover.entry_outside:
+  en: "The entry of plugin %{name} must be a relative path inside the plugin folder: %{entry}"
+  ko: "플러그인 %{name}의 entry는 플러그인 폴더 안의 상대 경로여야 한다: %{entry}"
+discover.entry_missing:
+  en: "Skipping plugin %{name}: its start file is missing: %{path}"
+  ko: "플러그인 %{name}의 시작 파일이 없어서 건너뛴다: %{path}"
+discover.manifest_read_failed:
+  en: "Skipping a plugin: couldn't read its manifest (%{path}): %{error}"
+  ko: "플러그인 매니페스트를 읽을 수 없어서 건너뛴다 (%{path}): %{error}"
+discover.manifest_bad:
+  en: "Skipping a plugin: broken manifest (%{path}): %{error}"
+  ko: "플러그인 매니페스트가 잘못되어 건너뛴다 (%{path}): %{error}"
+discover.api_mismatch:
+  en: "Skipping plugin %{name} %{version}: it's for plugin API %{api} (this porchr-ui has API %{current}). Upgrade the plugin or porchr-ui to a matching version"
+  ko: "플러그인 %{name} %{version}은(는) 플러그인 API %{api}용이라 건너뛴다 (이 porchr-ui는 API %{current}). 플러그인이나 porchr-ui를 맞는 버전으로 올린다"

@@ -1,0 +1,80 @@
+_version: 2
+# board_state.rs: 맥락 보드 동작의 알림, 지우기 확인 창, 항목·칸 정보
+board_state.not_read_yet:
+  en: "not read yet"
+  ko: "아직 읽지 않았다"
+board_state.show_item_failed:
+  en: "Couldn't read the board to go to that item: %{error}"
+  ko: "보드를 읽지 못해 그 항목으로 가지 못했다: %{error}"
+board_state.no_item:
+  en: "That item isn't on the board (it may have been removed since)"
+  ko: "보드에 그 항목이 없다 (그 뒤에 지웠을 수 있다)"
+board_state.not_loaded:
+  en: "The board isn't loaded yet"
+  ko: "보드를 아직 읽지 못했다"
+board_state.source_not_found:
+  en: "Couldn't find the original message"
+  ko: "원래 메시지를 찾지 못했다"
+board_state.no_source:
+  en: "This item has no original message (added by hand)"
+  ko: "이 항목은 원래 메시지가 없다 (손으로 더한 항목)"
+board_state.preview_on_item:
+  en: "This is a section title (preview works on items)"
+  ko: "칸 제목이다 (항목에서 미리 본다)"
+board_state.builtin_no_rename:
+  en: "Built-in sections can't be renamed"
+  ko: "기본 칸은 이름을 바꾸지 않는다"
+board_state.config_section_edit:
+  en: "%{title}: a config file section (edit it in [board] sections of the config file)"
+  ko: "%{title}: 설정 파일의 칸이다 (설정 파일 [board] sections에서 고친다)"
+board_state.done_not_here:
+  en: "Only To do, Open questions and user section items can be marked done"
+  ko: "끝 표시는 할 일·정할 것·사용자 칸에만 한다"
+board_state.done_on_item:
+  en: "This is a section title (use it on an item)"
+  ko: "칸 제목이다 (항목에서)"
+board_state.delete_item_title:
+  en: " Delete board item "
+  ko: " 보드 항목 지우기 "
+board_state.delete_item_note:
+  en: "Removes it from board.md"
+  ko: "board.md에서 지운다"
+board_state.builtin_no_delete:
+  en: "Built-in sections can't be deleted"
+  ko: "기본 칸은 지우지 않는다"
+board_state.config_section_delete:
+  en: "%{title}: a config file section (remove it from [board] sections of the config file)"
+  ko: "%{title}: 설정 파일의 칸이다 (설정 파일 [board] sections에서 뺀다)"
+board_state.delete_section_moves:
+  en: "Its items (%{n}) move to Notes"
+  ko: "항목 %{n}개는 메모로 옮긴다"
+board_state.delete_section_empty:
+  en: "The section is empty"
+  ko: "빈 칸이다"
+board_state.delete_section_title:
+  en: " Delete board section "
+  ko: " 보드 칸 지우기 "
+board_state.delete_section_line:
+  en: "· Section: %{title}"
+  ko: "· 칸: %{title}"
+board_state.info_source_turn:
+  en: "original message seq %{seq} (turn %{turn})"
+  ko: "원래 메시지 seq %{seq} (턴 %{turn})"
+board_state.info_source:
+  en: "original message seq %{seq}"
+  ko: "원래 메시지 seq %{seq}"
+board_state.info_by_hand:
+  en: " · added by hand"
+  ko: " · 손으로 더한 항목"
+board_state.from_builtin:
+  en: "built-in section"
+  ko: "기본 칸"
+board_state.from_config:
+  en: "config file section (all sessions)"
+  ko: "설정 파일의 칸 (모든 세션)"
+board_state.from_session:
+  en: "section of this session"
+  ko: "이 세션의 칸"
+board_state.add_block_where:
+  en: "Use it in the conversation (adds the current block or the selected text to the board)"
+  ko: "대화 창에서 쓴다 (지금 블록이나 고른 글을 보드에)"

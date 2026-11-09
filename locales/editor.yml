@@ -1,0 +1,11 @@
+_version: 2
+# editor.rs: $EDITOR(Ctrl+G)가 0이 아닌 값으로 끝났을 때의 알림
+editor.not_found:
+  en: "Couldn't find the editor: %{editor} (check $VISUAL·$EDITOR)"
+  ko: "에디터를 찾지 못했다: %{editor} ($VISUAL·$EDITOR를 확인한다)"
+editor.exit_code:
+  en: "The editor exited with %{code}, input box left as is (%{editor})"
+  ko: "에디터가 %{code}(으)로 끝나서 입력창을 그대로 둔다 (%{editor})"
+editor.signal:
+  en: "The editor was killed by a signal, input box left as is (%{editor})"
+  ko: "에디터가 신호로 끝나서 입력창을 그대로 둔다 (%{editor})"

@@ -213,7 +213,7 @@ impl AskState {
     /// 확정 키(Enter, 숫자)를 받아도 되나. 안 되면 까닭을 창에 보여 준다
     fn may_confirm(&mut self) -> bool {
         if !self.settled() {
-            self.warning = Some("방금 뜬 창이라 확정을 받지 않았다. 다시 누른다".into());
+            self.warning = Some(t!("ask.just_shown").into_owned());
             return false;
         }
         true
@@ -245,7 +245,7 @@ impl AskState {
             KeyCode::Enter if !ctrl && !alt => {
                 if self.guard {
                     self.guard = false;
-                    self.warning = Some("글자 키는 답이 아니다. ↑↓나 숫자로 고르고 Enter (이번 Enter는 무시했다)".into());
+                    self.warning = Some(t!("ask.letter_not_answer").into_owned());
                     return Outcome::Handled;
                 }
                 if !self.may_confirm() {
@@ -264,7 +264,7 @@ impl AskState {
             KeyCode::Char(c @ '1'..='9') if !ctrl && !alt => {
                 let n = c as usize - '1' as usize;
                 let Some(&row) = rows.get(n) else {
-                    self.warning = Some(format!("{}번 답은 없다", n + 1));
+                    self.warning = Some(t!("ask.no_such_answer", n = n + 1).into_owned());
                     return Outcome::Handled;
                 };
                 self.cursor = n;
@@ -427,7 +427,7 @@ impl AskState {
                 let Some((key, prop)) = self.field(ask) else { return Outcome::Handled };
                 let key = key.clone();
                 if text.is_empty() {
-                    self.warning = Some("비어 있다. 쓰거나 Esc (건너뛰기는 Esc 뒤 줄에서)".into());
+                    self.warning = Some(t!("ask.empty_answer").into_owned());
                     return Outcome::Handled;
                 }
                 let value = match (prop, purpose) {
@@ -438,7 +438,7 @@ impl AskState {
                             return Outcome::Handled;
                         }
                         Err(_) => {
-                            self.warning = Some("수를 쓴다".into());
+                            self.warning = Some(t!("ask.need_number").into_owned());
                             return Outcome::Handled;
                         }
                     },
@@ -461,10 +461,10 @@ impl AskState {
 fn range_text(min: Option<f64>, max: Option<f64>) -> String {
     let d = |v: f64| ElicitationValue::Number(v).display();
     match (min, max) {
-        (Some(a), Some(b)) => format!("{}~{} 사이의 수다", d(a), d(b)),
-        (Some(a), None) => format!("{} 이상이다", d(a)),
-        (None, Some(b)) => format!("{} 이하다", d(b)),
-        _ => "범위 밖이다".into(),
+        (Some(a), Some(b)) => t!("ask.range_between", min = d(a), max = d(b)).into_owned(),
+        (Some(a), None) => t!("ask.range_min", min = d(a)).into_owned(),
+        (None, Some(b)) => t!("ask.range_max", max = d(b)).into_owned(),
+        _ => t!("ask.out_of_range").into_owned(),
     }
 }
 

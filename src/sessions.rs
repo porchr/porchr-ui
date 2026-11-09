@@ -2,6 +2,9 @@
 //!
 //! - 목록은 붙을 때 `session.list`로 받고, 코어가 모든 연결에 보내는 `sessions.changed`로 고친다
 //! - 새 권한 요청·질문이 생기면 알린다 (벨·OSC 9·OSC 777, 설정 `[ui] notify`). 붙을 때 이미 기다리던 것은 알리지 않는다
+//! - 턴이 끝나도 알린다 (로드맵 8b I8, `[ui] notify_turn_end = false`로 끈다). 이 UI가 보는 세션은 턴 끝 이벤트(`turn_ended`)로
+//!   ([`turn_end_alert`]: 멈춘 턴은 알리지 않고, 오류·프로세스 끝남은 글을 가른다). 다른 세션(`notify_scope = "all"`)은 이벤트를 받지 않아
+//!   상태 변화로: 턴 중(도는 중·답 대기)이던 세션이 쉼·끝남이 되면 (보내기 실패처럼 턴 없이 쉼으로 돌아온 것도 끝으로 센다, 검토 R3)
 //! - 고르기 창: 답을 기다리는 세션 → 턴이 도는 세션 → 최근 순. 글을 치면 이름·폴더·id로 거른다
 
 use crate::input::TextInput;
@@ -14,16 +17,27 @@ pub struct Sessions {
     pub list: Vec<SessionInfo>,
     /// 이미 본 기다리는 요청 id (새로 생긴 것만 알린다)
     known: HashSet<String>,
+    /// 마지막으로 본 상태가 턴 중이던 세션 (모르는 상태는 이것을 바꾸지 않는다: 더 새 코어의 턴 중 상태를 거쳐도 끝을 놓치지 않게, 검토 R4)
+    turning: HashSet<String>,
 }
 
-/// 새로 생긴 답 대기
+/// 알릴 일: 새로 생긴 답 대기나 끝난 턴
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewWait {
     pub session_id: String,
     /// 세션 이름 (없으면 id 앞 8글자)
     pub label: String,
-    /// 무엇을 기다리나 ("권한 요청: Bash ls", "질문: …")
+    /// 무엇인가 ("권한 요청: Bash ls", "질문: …", "턴이 끝났다")
     pub what: String,
+    pub kind: AlertKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlertKind {
+    /// 권한 요청·질문·계획 승인을 기다린다
+    Wait,
+    /// 턴이 끝났다 (로드맵 8b I8)
+    TurnEnd,
 }
 
 fn pending_ids(i: &SessionInfo) -> impl Iterator<Item = &String> {
@@ -44,23 +58,35 @@ impl Sessions {
         for i in &list {
             self.known.extend(pending_ids(i).cloned());
         }
+        self.turning = list.iter().filter(|i| i.state.in_turn()).map(|i| i.session_id.clone()).collect();
         self.list = list;
     }
 
-    /// 세션 하나가 바뀌었다. 새로 생긴 답 대기를 돌려준다
+    /// 세션 하나가 바뀌었다. 새로 생긴 답 대기와 끝난 턴을 돌려준다
     pub fn update(&mut self, info: SessionInfo) -> Vec<NewWait> {
+        use porchr_proto::SessionState;
         let mut news = vec![];
+        let alert = |what: String, kind| NewWait { session_id: info.session_id.clone(), label: label(&info), what, kind };
         for p in &info.pending_permissions {
             if self.known.insert(p.request_id.clone()) {
                 let title = p.tool_call.title.clone().or_else(|| p.tool_call.name.clone()).unwrap_or_default();
-                let what = if p.tool_call.name.as_deref() == Some("ExitPlanMode") { "계획 승인".to_string() } else { format!("권한 요청: {title}") };
-                news.push(NewWait { session_id: info.session_id.clone(), label: label(&info), what });
+                let what = if p.tool_call.name.as_deref() == Some("ExitPlanMode") { t!("sessions.plan_approval") } else { t!("sessions.permission", title = title) };
+                news.push(alert(what.into_owned(), AlertKind::Wait));
             }
         }
         for e in &info.pending_elicitations {
             if self.known.insert(e.request_id.clone()) {
-                news.push(NewWait { session_id: info.session_id.clone(), label: label(&info), what: format!("질문: {}", e.message) });
+                news.push(alert(t!("sessions.question", message = e.message).into_owned(), AlertKind::Wait));
             }
+        }
+        // 턴 끝 (다른 세션용, 맨 위 주석): 턴 중이던 세션이 쉼·끝남이 됐다 (처음 보는 세션, 모르는 상태는 알리지 않는다)
+        match info.state {
+            s if s.in_turn() => {
+                self.turning.insert(info.session_id.clone());
+            }
+            SessionState::Idle if self.turning.remove(&info.session_id) => news.push(alert(t!("sessions.turn_ended").into_owned(), AlertKind::TurnEnd)),
+            SessionState::Exited if self.turning.remove(&info.session_id) => news.push(alert(t!("sessions.agent_exited").into_owned(), AlertKind::TurnEnd)),
+            _ => {}
         }
         match self.list.iter_mut().find(|i| i.session_id == info.session_id) {
             Some(old) => *old = info,
@@ -95,6 +121,18 @@ impl Sessions {
         v.sort_by_key(|i| i.created_ts);
         v
     }
+}
+
+/// 이 UI가 보는 세션의 턴 끝 이벤트 → 알릴 일 (로드맵 8b I8, 검토 R3). 멈춘 턴(`cancelled`: 사용자가 멈췄거나 다른 곳에서 지웠다)은
+/// 알리지 않는다. 에이전트 글은 넣지 않는다 (잘라 넣으면 PHILOSOPHY 1번)
+pub fn turn_end_alert(info: &SessionInfo, t: &porchr_proto::TurnEnded) -> Option<NewWait> {
+    let what = match t.stop_reason.as_str() {
+        "cancelled" => return None,
+        "process_exited" => t!("sessions.agent_exited"),
+        _ if t.is_error => t!("sessions.turn_failed"),
+        _ => t!("sessions.turn_ended"),
+    };
+    Some(NewWait { session_id: info.session_id.clone(), label: label(info), what: what.into_owned(), kind: AlertKind::TurnEnd })
 }
 
 /// 고르기 창 (오버레이)
@@ -185,10 +223,12 @@ pub enum NotifyScope {
     All,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Notifier {
     pub mode: NotifyMode,
     pub scope: NotifyScope,
+    /// 턴이 끝나도 알리나 (`[ui] notify_turn_end`, 기본 true)
+    pub turn_end: bool,
     /// tmux 안이면 OSC 알림을 passthrough로 싼다 (`allow-passthrough`가 켜져 있어야 한다)
     pub in_tmux: bool,
 }
@@ -198,9 +238,17 @@ fn clean(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).map(|c| if c == ';' { ',' } else { c }).take(200).collect()
 }
 
+impl Default for Notifier {
+    fn default() -> Self {
+        Self { mode: NotifyMode::default(), scope: NotifyScope::default(), turn_end: true, in_tmux: false }
+    }
+}
+
 impl Notifier {
     pub fn wants(&self, w: &NewWait, current: &str) -> bool {
-        self.mode != NotifyMode::Off && (self.scope == NotifyScope::All || w.session_id == current)
+        self.mode != NotifyMode::Off
+            && (self.scope == NotifyScope::All || w.session_id == current)
+            && (w.kind != AlertKind::TurnEnd || self.turn_end)
     }
 
     /// 터미널에 쓸 글 (없으면 알리지 않는다)
@@ -270,6 +318,40 @@ pub mod tests {
         assert_eq!(s.list.len(), 3, "새 세션은 목록에 더한다");
     }
 
+    /// 턴 끝 알림 (로드맵 8b I8): 턴 중 → 쉼·끝남일 때만
+    #[test]
+    fn turn_end_alerts_on_leaving_a_turn() {
+        let mut s = Sessions::default();
+        s.set_all(vec![info("a", SessionState::Running, 1, 1), info("b", SessionState::Idle, 2, 2)]);
+        let ends = |v: Vec<NewWait>| v.into_iter().filter(|w| w.kind == AlertKind::TurnEnd).map(|w| (w.session_id, w.what)).collect::<Vec<_>>();
+        assert_eq!(ends(s.update(info("a", SessionState::AwaitingPermission, 1, 2))), vec![], "답 대기는 아직 턴 중");
+        assert_eq!(ends(s.update(info("a", SessionState::Idle, 1, 3))), vec![("a".into(), "턴이 끝났다".into())]);
+        assert_eq!(ends(s.update(info("a", SessionState::Idle, 1, 4))), vec![], "쉼 → 쉼은 아니다");
+        assert_eq!(ends(s.update(info("b", SessionState::Exited, 2, 3))), vec![], "턴이 없었으면 끝남도 아니다");
+        s.update(info("b", SessionState::Running, 2, 4));
+        assert_eq!(ends(s.update(info("b", SessionState::Exited, 2, 5))), vec![("b".into(), "에이전트가 턴 도중에 끝났다".into())]);
+        assert_eq!(ends(s.update(info("c", SessionState::Idle, 3, 3))), vec![], "처음 보는 세션");
+        s.update(info("a", SessionState::Running, 1, 5));
+        assert_eq!(ends(s.update(info("a", SessionState::Unknown, 1, 6))), vec![], "모르는 상태는 알리지 않는다");
+        assert_eq!(ends(s.update(info("a", SessionState::Idle, 1, 7))), vec![("a".into(), "턴이 끝났다".into())], "모르는 상태를 거쳐도 턴 끝을 놓치지 않는다 (검토 R4)");
+        let mut t = Sessions::default();
+        t.set_all(vec![info("r", SessionState::Running, 1, 1)]);
+        assert_eq!(ends(t.update(info("r", SessionState::Idle, 1, 2))).len(), 1, "붙을 때 이미 돌던 턴도 끝나면 알린다");
+    }
+
+    /// 이 UI가 보는 세션의 턴 끝 이벤트 (검토 R3)
+    #[test]
+    fn turn_end_event_alerts() {
+        use porchr_proto::TurnEnded;
+        let i = info("a", SessionState::Idle, 1, 1);
+        let what = |t: TurnEnded| turn_end_alert(&i, &t).map(|w| w.what);
+        assert_eq!(what(TurnEnded::new("end_turn", false)).as_deref(), Some("턴이 끝났다"));
+        assert_eq!(what(TurnEnded::new("cancelled", false)), None, "멈춘 턴은 알리지 않는다");
+        assert_eq!(what(TurnEnded::new("process_exited", true)).as_deref(), Some("에이전트가 턴 도중에 끝났다"));
+        assert_eq!(what(TurnEnded::new("max_turn_requests", true)).as_deref(), Some("턴이 오류로 끝났다"));
+        assert_eq!(turn_end_alert(&i, &TurnEnded::new("end_turn", false)).unwrap().kind, AlertKind::TurnEnd);
+    }
+
     #[test]
     fn order_waiting_running_then_recent() {
         let mut s = Sessions::default();
@@ -306,7 +388,7 @@ pub mod tests {
 
     #[test]
     fn notification_sequences() {
-        let w = NewWait { session_id: "a".into(), label: "작업;하나".into(), what: "권한 요청: Bash\nls".into() };
+        let w = NewWait { session_id: "a".into(), label: "작업;하나".into(), what: "권한 요청: Bash\nls".into(), kind: AlertKind::Wait };
         let mut n = Notifier::default();
         assert_eq!(n.sequence(&w).as_deref(), Some("\x07"));
         n.mode = NotifyMode::Osc9;
@@ -317,6 +399,10 @@ pub mod tests {
         assert!(n.wants(&w, "a") && !n.wants(&w, "b"), "기본은 이 세션만");
         n.scope = NotifyScope::All;
         assert!(n.wants(&w, "b"));
+        let end = NewWait { kind: AlertKind::TurnEnd, ..w.clone() };
+        assert!(n.wants(&end, "a"), "턴 끝도 기본으로 알린다");
+        n.turn_end = false;
+        assert!(!n.wants(&end, "a") && n.wants(&w, "a"), "notify_turn_end = false는 턴 끝만 끈다");
         n.mode = NotifyMode::Off;
         assert!(!n.wants(&w, "a"));
     }

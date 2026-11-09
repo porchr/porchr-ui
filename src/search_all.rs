@@ -277,9 +277,9 @@ impl crate::state::UiState {
     /// 세션을 바꾸고 구독했을 때: 그 seq가 이 세션에 없으면 그만둔다 (`last_seq`는 구독한 때의 마지막 seq)
     pub fn check_pending_hit(&mut self, last_seq: u64) {
         self.pending_wait = last_seq;
-        if let Some(seq) = self.pending_hit.as_ref().and_then(|h| h.seq).filter(|s| *s > last_seq) {
+        if self.pending_hit.as_ref().and_then(|h| h.seq).is_some_and(|s| s > last_seq) {
             self.pending_hit = None;
-            self.notify(format!("그 메시지가 이 세션에 없다 (seq {seq}, 마지막 seq {last_seq})"));
+            self.notify(t!("search_all.not_in_session"));
         }
     }
 
@@ -378,14 +378,14 @@ pub fn hit_word(h: &SearchHit) -> Option<String> {
 /// 결과 줄의 종류 이름 (`porchr search`와 같다). 서브에이전트 안쪽이면 앞에 `↳`
 pub fn kind_label(h: &SearchHit) -> String {
     let name = match h.kind {
-        SearchKind::User => "질문",
-        SearchKind::Agent => "답",
-        SearchKind::Thought => "생각",
-        SearchKind::Tool => "도구",
-        SearchKind::Ask => "질문 창",
-        SearchKind::Board => "보드",
-        SearchKind::Output => "출력",
-        SearchKind::Unknown => "?",
+        SearchKind::User => t!("search_all.kind_user"),
+        SearchKind::Agent => t!("search_all.kind_agent"),
+        SearchKind::Thought => t!("search_all.kind_thought"),
+        SearchKind::Tool => t!("search_all.kind_tool"),
+        SearchKind::Ask => t!("search_all.kind_ask"),
+        SearchKind::Board => t!("search_all.kind_board"),
+        SearchKind::Output => t!("search_all.kind_output"),
+        SearchKind::Unknown => "?".into(),
     };
     if h.parent_tool_call_id.is_some() {
         format!("↳{name}")

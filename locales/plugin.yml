@@ -1,0 +1,101 @@
+_version: 2
+# plugin.rs: 플러그인 API 오류(Lua로 넘기는 글)·실행 오류 알림, 키맵 목록·which-key·창 키 창의 글
+plugin.notify_bad_level:
+  en: "porchr.notify: unknown level %{level} (debug, info, warn, error)"
+  ko: "porchr.notify: 모르는 수준 %{level} (debug, info, warn, error)"
+plugin.read_failed:
+  en: "Couldn't read the plugin: %{path}"
+  ko: "플러그인을 읽을 수 없다: %{path}"
+plugin.tree_scope_bad:
+  en: "porchr.opt.tree_scope must be under or all: %{value}"
+  ko: "porchr.opt.tree_scope는 under나 all이다: %{value}"
+plugin.operator_mode:
+  en: "Operator-pending"
+  ko: "연산자 뒤"
+plugin.place_completion:
+  en: "%{modes} · completion"
+  ko: "%{modes} · 자동완성"
+plugin.place_builtin:
+  en: "Built-in · %{place}"
+  ko: "내장 · %{place}"
+plugin.lua_function:
+  en: "Function"
+  ko: "함수"
+plugin.more_keys:
+  en: "more"
+  ko: "더 있음"
+plugin.all_keys:
+  en: "Show all keys"
+  ko: "모든 키 보기"
+plugin.window_keys_title:
+  en: " %{place} keys "
+  ko: " %{place} 키 "
+plugin.window_keys_empty:
+  en: "No keys just for this window"
+  ko: "이 창에만 쓰는 키가 없다"
+plugin.error:
+  en: "Plugin error: %{error}"
+  ko: "플러그인 오류: %{error}"
+plugin.error_unknown_mode:
+  en: "Plugin error: unknown mode %{name}"
+  ko: "플러그인 오류: 모르는 모드 %{name}"
+plugin.error_event:
+  en: "Plugin error (%{kind}): %{error}"
+  ko: "플러그인 오류 (%{kind}): %{error}"
+plugin.error_on_ui:
+  en: "Plugin error (on_ui %{kind}): %{error}"
+  ko: "플러그인 오류 (on_ui %{kind}): %{error}"
+plugin.error_agentline:
+  en: "Plugin agent line error (back to the default look): %{error}"
+  ko: "플러그인 에이전트 줄 오류 (기본 모양으로 돌아간다): %{error}"
+plugin.bad_focus:
+  en: "focus must be one of input, transcript, tree, board: %{value}"
+  ko: "focus는 input, transcript, tree, board 중 하나다: %{value}"
+plugin.bad_cursor:
+  en: "cursor must be one of bar, block, underline: %{value}"
+  ko: "cursor는 bar, block, underline 중 하나다: %{value}"
+plugin.replace_needs_input:
+  en: "A replace mode takes text (input = true)"
+  ko: "replace 모드는 글을 받는다 (input = true)"
+plugin.bad_visual:
+  en: "visual must be one of char, line, block: %{value}"
+  ko: "visual은 char, line, block 중 하나다: %{value}"
+plugin.visual_no_input:
+  en: "A visual mode doesn't take text (input = false)"
+  ko: "visual 모드는 글을 받지 않는다 (input = false)"
+plugin.operator_mode_reserved:
+  en: "%{name} is the keymap name for after an operator, so it can't be defined as a mode"
+  ko: "%{name}는 연산자 뒤 키맵 이름이라 모드로 정의할 수 없다"
+plugin.unknown_mode:
+  en: "Unknown mode: %{name}"
+  ko: "모르는 모드: %{name}"
+plugin.bad_modes_arg:
+  en: "The first argument must be a mode name or a table of mode names"
+  ko: "첫 인자는 모드 이름이나 모드 이름들의 표다"
+plugin.bad_win:
+  en: "win must be one of input, transcript, permission, tree, board, completion: %{value}"
+  ko: "win은 input, transcript, permission, tree, board, completion 중 하나다: %{value}"
+plugin.bad_opts_arg:
+  en: "The fourth argument must be a description or a table ({ desc, win })"
+  ko: "네 번째 인자는 설명 글이나 표({ desc, win })다"
+plugin.empty_keys:
+  en: "No keys given"
+  ko: "키가 비어 있다"
+plugin.completion_one_key:
+  en: "A completion key (win = \"completion\") binds a single key"
+  ko: "자동완성 키(win = \"completion\")는 키 하나만 묶는다"
+plugin.unknown_action:
+  en: "Unknown action: %{name}"
+  ko: "모르는 동작: %{name}"
+plugin.bad_target_arg:
+  en: "The third argument must be an action name or a function"
+  ko: "세 번째 인자는 동작 이름이나 함수다"
+plugin.on_ui_unknown:
+  en: "porchr.on_ui: unknown kind %{kind} (available: %{kinds})"
+  ko: "porchr.on_ui: 모르는 종류 %{kind} (쓸 수 있는 것: %{kinds})"
+plugin.unknown_modifier:
+  en: "Unknown modifier: %{name} (<%{key}>)"
+  ko: "모르는 수식키: %{name} (<%{key}>)"
+plugin.unknown_key:
+  en: "Unknown key name: <%{key}>"
+  ko: "모르는 키 이름: <%{key}>"

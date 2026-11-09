@@ -19,7 +19,7 @@ impl KeyLog {
         };
         match OpenOptions::new().create(true).append(true).open(&path) {
             Ok(file) => (Self { file: Some(file) }, None),
-            Err(e) => (Self { file: None }, Some(format!("키 기록 파일을 열지 못했다 ({}): {e}", path.to_string_lossy()))),
+            Err(e) => (Self { file: None }, Some(t!("keylog.open_failed", path = path.to_string_lossy(), error = e).into_owned())),
         }
     }
 

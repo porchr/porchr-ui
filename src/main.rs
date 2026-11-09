@@ -2,6 +2,12 @@
 //! 코어에 붙는 클라이언트일 뿐이라, 꺼도 에이전트는 계속 돈다. 코어와는 공개 프로토콜(`porchr-proto`)만 쓴다 (ADR-0012).
 //! 설계: porchr-meta/docs/p1-plan.md, ADR-0007(Lua 플러그인), ADR-0014(이벤트 모양), ADR-0015(화면)
 
+// 글 두 언어 (ADR-0028·0032): locales/*.yml (키 하나에 en·ko), 고르는 것은 porchr_client::lang (설정 파일 맨 위 `lang` > 영어)
+rust_i18n::i18n!("locales", fallback = "en");
+
+#[macro_use]
+extern crate rust_i18n;
+
 mod app;
 mod ask;
 mod block;
@@ -61,31 +67,26 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 #[derive(Parser)]
-#[command(name = "porchr-ui", version, about = "porchr UI: 코어에 붙어 에이전트 세션 하나를 보여 준다")]
+#[command(name = "porchr-ui", version, about = t!("main.about").into_owned())]
 struct Args {
-    /// 붙을 세션 id (겹치지 않으면 앞 4글자 이상). 없으면 --cwd에 새 세션을 만든다
+    // 도움말 글은 locales/main.yml (`--help`도 설정 `lang`을 따른다: Args::parse 앞에서 언어를 고른다)
+    // 붙을 세션 id (겹치지 않으면 앞 4글자 이상). 없으면 --cwd에 새 세션을 만든다
+    #[arg(help = t!("main.arg_session").into_owned())]
     session: Option<String>,
-    /// 새 세션의 작업 폴더
-    #[arg(long, default_value = ".")]
+    #[arg(long, default_value = ".", help = t!("main.arg_cwd").into_owned())]
     cwd: PathBuf,
-    /// 새 세션의 권한 모드 (ADR-0009). 안 주면 porchr 설정, 그것도 없으면 Claude settings.json
-    #[arg(long)]
+    // 새 세션의 권한 모드 (ADR-0009)
+    #[arg(long, help = t!("main.arg_permission_mode").into_owned())]
     permission_mode: Option<String>,
-    /// Lua 플러그인 (폴더나 .lua 파일, 여러 번 줄 수 있다). 주면 기본 플러그인(porchr-nvim)은 켜지 않는다.
-    /// 설정 파일의 [ui] plugins가 있으면 그 뒤에 읽는다
-    #[arg(long, conflicts_with = "no_plugins")]
+    #[arg(long, conflicts_with = "no_plugins", help = t!("main.arg_plugin").into_owned())]
     plugin: Vec<PathBuf>,
-    /// 플러그인을 하나도 읽지 않는다 (내장 키맵만)
-    #[arg(long)]
+    #[arg(long, help = t!("main.arg_no_plugins").into_owned())]
     no_plugins: bool,
-    /// 입력창을 켜 둘지 (show/hide). 안 주면 설정의 [ui] input, 그것도 없으면 show
-    #[arg(long, value_parser = ["show", "hide"])]
+    #[arg(long, value_parser = ["show", "hide"], help = t!("main.arg_input").into_owned())]
     input: Option<String>,
-    /// 붙을 세션 id (앞 인자와 같다. `porchr ui --session <id> --seq <n>`)
-    #[arg(long = "session", value_name = "SESSION", conflicts_with = "session")]
+    #[arg(long = "session", value_name = "SESSION", conflicts_with = "session", help = t!("main.arg_session_flag").into_owned())]
     session_flag: Option<String>,
-    /// 이 seq의 메시지 블록에서 연다 (`porchr search`의 `id:seq`). 세션과 같이 준다
-    #[arg(long)]
+    #[arg(long, help = t!("main.arg_seq").into_owned())]
     seq: Option<u64>,
 }
 
@@ -94,7 +95,7 @@ impl Args {
     fn target(&self) -> Result<Option<String>> {
         let session = self.session.clone().or_else(|| self.session_flag.clone());
         if self.seq.is_some() && session.is_none() {
-            anyhow::bail!("--seq는 세션과 같이 준다: porchr ui <id> --seq <n>");
+            anyhow::bail!("{}", t!("main.seq_needs_session"));
         }
         Ok(session)
     }
@@ -107,7 +108,7 @@ fn load_plugins(plugins: &[discover::PluginSource], user_init: Option<&discover:
         if plugins.is_empty() {
             return None;
         }
-        PluginHost::load(plugins).map_err(|e| notices.push(format!("플러그인을 읽지 못해 기본 키맵으로 돈다: {e:#}"))).ok()
+        PluginHost::load(plugins).map_err(|e| notices.push(t!("main.plugins_failed", error = format!("{e:#}")).into_owned())).ok()
     };
     let Some(user) = user_init else { return without_user(notices) };
     let mut all = plugins.to_vec();
@@ -118,7 +119,7 @@ fn load_plugins(plugins: &[discover::PluginSource], user_init: Option<&discover:
             // 플러그인만으로 되면 init.lua 탓이다. 플러그인도 안 되면 그 오류만 알린다
             let p = without_user(notices);
             if p.is_some() || plugins.is_empty() {
-                notices.push(format!("사용자 init.lua를 읽지 못해 빼고 돈다: {e:#}"));
+                notices.push(t!("main.user_init_failed", error = format!("{e:#}")).into_owned());
             }
             p
         }
@@ -127,25 +128,27 @@ fn load_plugins(plugins: &[discover::PluginSource], user_init: Option<&discover:
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // 언어를 고른 뒤에 실행 인자를 읽는다 (--help도 그 언어). 상태 폴더를 몰라도 --help·--version은 된다 (검토 R6)
+    let paths = Paths::from_env();
+    // 글 언어 (ADR-0028·0032): 설정 파일 맨 위 `lang` > 영어. porchr-ui 글과 코어 crate가 만드는 글(코어 연결·프로토콜 알림)이 같이 따른다.
+    // 켤 때 한 번만 읽는다 (바꾸면 porchr-ui를 다시 띄운다)
+    let lang_warning = paths.as_ref().ok().and_then(|p| porchr_client::lang::apply(&p.config));
     let args = Args::parse();
-    let paths = Paths::from_env()?;
-    // 글 언어 (ADR-0028·0032): 설정 파일 맨 위 `lang` > 영어. 지금은 코어 crate가 만드는 글(코어 연결·프로토콜 알림)이 따른다.
-    // porchr-ui 자기 글을 두 언어로 하는 것은 로드맵 8b
-    let lang_warning = porchr_client::lang::apply(&paths.config);
+    let paths = paths?;
     let (client, notes) = MuxClient::connect(&paths, true).await?;
     // 세션을 만들거나 붙기 전에 프로토콜 버전부터 본다. 맞지 않아도 알리고 계속 돈다 (ADR-0012)
     let compat = App::hello(&client).await;
     let session = match args.target()? {
         Some(s) => s,
         None => {
-            let cwd = std::fs::canonicalize(&args.cwd).with_context(|| format!("폴더가 없다: {}", args.cwd.display()))?;
+            let cwd = std::fs::canonicalize(&args.cwd).with_context(|| t!("main.no_folder", path = args.cwd.display()))?;
             App::create(&client, &cwd.to_string_lossy(), args.permission_mode.clone()).await?
         }
     };
     // 구독이 줄여 쓴 id를 풀어 준다. 지난 이벤트는 알림 채널에 쌓여 있다가 루프에서 그려진다
     let sub = App::subscribe(&client, &session).await?;
     let all = App::session_list(&client).await?;
-    let info = all.iter().find(|i| i.session_id == sub.session_id).cloned().ok_or_else(|| anyhow::anyhow!("세션이 없다: {}", sub.session_id))?;
+    let info = all.iter().find(|i| i.session_id == sub.session_id).cloned().ok_or_else(|| anyhow::anyhow!("{}", t!("main.no_session", id = sub.session_id)))?;
     // 플러그인: 찾지 못하거나 읽지 못하면 내장 키맵으로 돌고 이유를 알린다 (ADR-0007, ADR-0011)
     let found = discover::discover(&discover::Request {
         no_plugins: args.no_plugins,
@@ -170,19 +173,22 @@ async fn main() -> Result<()> {
     let (catalog, theme_name, nerd) = look;
     icons::set_nerd(nerd);
     app.state.themes = std::sync::Arc::new(catalog);
-    if !app.state.set_theme(&theme_name) {
-        notices.push(format!("테마 {theme_name}이(가) 없어서 terminal로 돈다"));
+    // 없는 테마는 켤 때의 글 하나로 알린다 (set_theme도 알려서 두 번 뜨던 것)
+    if app.state.themes.get(&theme_name).is_some() {
+        app.state.set_theme(&theme_name);
+    } else {
+        notices.push(t!("main.theme_missing", name = theme_name).into_owned());
     }
-    // 알림은 하나만 보인다. 중요한 것(버전 경고)이 마지막에 남게 한다
+    // 켤 때 모은 알림은 모두 설정·플러그인 문제라 주의로 (로드맵 8b I7). 중요한 것(버전 경고)이 마지막에 남게 한다
     for n in notices {
-        app.state.notify(n);
+        app.state.warn(n);
     }
     app.set_compat(compat);
     // 입력창: --input이 먼저, 그다음 설정 [ui] input, 기본은 켜 둔다
     let shown = match args.input.as_deref() {
         Some(v) => ui_config::parse_input(Some(v)).ok().flatten(),
         None => ui_config::input_shown(&paths.config).unwrap_or_else(|e| {
-            app.state.notify(format!("입력창 설정을 읽지 못해 켜 둔다: {e:#}"));
+            app.state.warn(t!("main.input_setting_failed", error = format!("{e:#}")));
             None
         }),
     };
@@ -208,7 +214,7 @@ async fn main() -> Result<()> {
     }));
     let (mut keylog, keylog_err) = keylog::KeyLog::from_env();
     if let Some(e) = keylog_err {
-        app.state.notify(e);
+        app.state.warn(e);
     }
     let env = |k: &str| std::env::var(k).unwrap_or_default();
     keylog.line(&format!(
@@ -226,7 +232,7 @@ async fn main() -> Result<()> {
     ratatui::restore();
     if result.is_ok() {
         let id = short_id(&app.state.session_id);
-        println!("porchr-ui를 닫았다. 세션 {id}의 에이전트는 코어에서 계속 돈다 (다시 보기: porchr ui {id})");
+        println!("{}", t!("main.closed", id = id));
     }
     result
 }
@@ -243,7 +249,7 @@ fn choose_look(
     let theme = match ui_config::theme(&paths.config) {
         Ok(t) => t,
         Err(e) => {
-            notices.push(format!("테마 설정을 읽지 못했다: {e:#}"));
+            notices.push(t!("main.theme_setting_failed", error = format!("{e:#}")).into_owned());
             None
         }
     };
@@ -253,12 +259,12 @@ fn choose_look(
         Ok(None) => match plugin.and_then(|p| p.icons.as_deref()) {
             None => false,
             Some(v) => icons::parse(v).unwrap_or_else(|| {
-                notices.push(format!("porchr.opt.icons는 nerd나 plain이다: {v}"));
+                notices.push(t!("main.icons_bad_value", value = v).into_owned());
                 false
             }),
         },
         Err(e) => {
-            notices.push(format!("아이콘 설정을 읽지 못해 plain으로 돈다: {e:#}"));
+            notices.push(t!("main.icons_setting_failed", error = format!("{e:#}")).into_owned());
             false
         }
     };
@@ -416,8 +422,8 @@ async fn run(
                 None => {
                     notes = None;
                     app.state.connected = false;
-                    let hint = app.state.hint(keymap::Action::Reconnect, "코어를 띄우고 붙기");
-                    app.state.notify(format!("코어와 연결이 끊겼다. 1초마다 다시 붙어 본다{hint}"));
+                    let hint = app.state.hint(keymap::Action::Reconnect, &t!("main.hint_reconnect"));
+                    app.state.error(t!("main.disconnected", hint = hint));
                 }
             },
             _ = retry.tick(), if !app.state.connected => {
@@ -448,7 +454,7 @@ async fn apply(app: &mut App, effects: Vec<Effect>, notes: &mut Option<mpsc::Rec
             Flow::Editor => editor = true,
             Flow::Reconnect => match app.reconnect(true).await {
                 Ok(rx) => *notes = Some(rx),
-                Err(e) => app.state.notify(format!("다시 붙지 못했다: {e:#}")),
+                Err(e) => app.state.error(t!("main.reconnect_failed", error = format!("{e:#}"))),
             },
         }
     }
@@ -471,7 +477,7 @@ async fn external_editor(
     let editor = editor::command();
     let path = editor::temp_path(&app.state.session_id);
     if let Err(e) = std::fs::write(&path, app.state.input.text()) {
-        app.state.notify(format!("임시 파일을 쓰지 못했다 ({}): {e}", path.display()));
+        app.state.error(t!("main.temp_write_failed", path = path.display(), error = e));
         return Ok(());
     }
     reader.pause().await;
@@ -496,7 +502,7 @@ async fn external_editor(
             Some((status, later))
         }
         Err(e) => {
-            app.state.notify(format!("에디터를 띄우지 못했다 ({editor}): {e}"));
+            app.state.error(t!("main.editor_start_failed", editor = editor, error = e));
             None
         }
     };
@@ -509,10 +515,10 @@ async fn external_editor(
     let _ = std::fs::remove_file(&path);
     let Some((status, later)) = status else { return Ok(()) };
     match (status, text) {
-        (Err(e), _) => app.state.notify(format!("에디터를 기다리지 못했다 ({editor}): {e}")),
-        (Ok(s), _) if !s.success() => app.state.notify(editor::failed(&editor, s.code())),
+        (Err(e), _) => app.state.error(t!("main.editor_wait_failed", editor = editor, error = e)),
+        (Ok(s), _) if !s.success() => app.state.warn(editor::failed(&editor, s.code())),
         (Ok(_), Ok(t)) => app.state.set_input_from_editor(editor::finish(t)),
-        (Ok(_), Err(e)) => app.state.notify(format!("고친 글을 읽지 못했다 ({}): {e}", path.display())),
+        (Ok(_), Err(e)) => app.state.error(t!("main.edited_read_failed", path = path.display(), error = e)),
     }
     // 에디터가 도는 동안 생긴 일 (다른 곳에서 지운 세션 등)
     let _ = apply(app, later, notes).await;
@@ -535,9 +541,19 @@ async fn recv_or_wait(rx: &mut Option<mpsc::Receiver<Notification>>) -> Option<N
     }
 }
 
+/// 단위 시험은 모두 한국어 글을 맞댄다 (ADR-0028 결정 5). 시험 바이너리가 시작할 때 한 번 못 박는다:
+/// 시험마다 부르면 먼저 도는 시험이 영어를 볼 수 있다 (8a 검토 R6). 영어 글은 화면 시험(`tests/ui_tmux.sh`)의 영어 장면이 본다
+#[cfg(test)]
+#[ctor::ctor(unsafe)]
+fn pin_korean() {
+    porchr_client::lang::pin(porchr_client::lang::Lang::Ko);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    porchr_client::i18n_check_tests!();
 
     fn parse(args: &[&str]) -> Result<Args, clap::Error> {
         Args::try_parse_from(std::iter::once("porchr-ui").chain(args.iter().copied()))

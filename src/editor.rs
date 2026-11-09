@@ -47,9 +47,9 @@ pub fn finish(text: String) -> String {
 /// 에디터가 0이 아닌 값으로 끝났을 때의 알림
 pub fn failed(editor: &str, code: Option<i32>) -> String {
     match code {
-        Some(127) => format!("에디터를 찾지 못했다: {editor} ($VISUAL·$EDITOR를 확인한다)"),
-        Some(c) => format!("에디터가 {c}(으)로 끝나서 입력창을 그대로 둔다 ({editor})"),
-        None => format!("에디터가 신호로 끝나서 입력창을 그대로 둔다 ({editor})"),
+        Some(127) => t!("editor.not_found", editor = editor).into(),
+        Some(c) => t!("editor.exit_code", code = c, editor = editor).into(),
+        None => t!("editor.signal", editor = editor).into(),
     }
 }
 

@@ -40,19 +40,19 @@ impl ToolView<'_> {
         let diff = self.diffs.first();
         if self.name == Some("Write") || (self.name.is_none() && diff.is_some_and(|d| d.old_text.is_none())) {
             if let Some(c) = self.input("content").or(diff.map(|d| d.new_text.as_str())) {
-                return format!("쓸 내용: {}", one(c));
+                return t!("describe.write_content", content = one(c)).into();
             }
         }
         if matches!(self.name, Some("Edit" | "MultiEdit")) || (self.name.is_none() && diff.is_some_and(|d| d.old_text.is_some())) {
             let old = self.input("old_string").or(diff.and_then(|d| d.old_text.as_deref()));
             let new = self.input("new_string").or(diff.map(|d| d.new_text.as_str()));
             if let (Some(o), Some(n)) = (old, new) {
-                let more = if self.diffs.len() > 1 { format!(" (외 {}곳)", self.diffs.len() - 1) } else { String::new() };
-                return format!("바꿀 것: {} → {}{more}", one(o), one(n));
+                let more = if self.diffs.len() > 1 { t!("describe.edit_more", n = self.diffs.len() - 1).into() } else { String::new() };
+                return t!("describe.edit_change", old = one(o), new = one(n), more = more).into();
             }
         }
         if let Some(c) = self.command() {
-            return format!("명령: {}", one(c));
+            return t!("describe.command", command = one(c)).into();
         }
         match self.raw_input {
             Some(v) if !v.is_null() && v.as_object().is_none_or(|o| !o.is_empty()) => v.to_string(),
@@ -68,12 +68,12 @@ impl ToolView<'_> {
         let lines = |s: &str| s.lines().count().max(usize::from(!s.is_empty()));
         if self.diffs.iter().all(|d| d.old_text.is_none()) {
             let n: usize = self.diffs.iter().map(|d| lines(&d.new_text)).sum();
-            return Some(format!("새 내용 {n}줄"));
+            return Some(t!("describe.diff_new", n = n).into());
         }
         let old: usize = self.diffs.iter().map(|d| d.old_text.as_deref().map(lines).unwrap_or(0)).sum();
         let new: usize = self.diffs.iter().map(|d| lines(&d.new_text)).sum();
-        let places = if self.diffs.len() > 1 { format!(" ({}곳)", self.diffs.len()) } else { String::new() };
-        Some(format!("-{old} +{new}줄{places}"))
+        let places = if self.diffs.len() > 1 { t!("describe.diff_places", n = self.diffs.len()).into() } else { String::new() };
+        Some(t!("describe.diff_change", old = old, new = new, places = places).into())
     }
 }
 
