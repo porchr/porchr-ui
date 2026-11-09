@@ -1,0 +1,8 @@
+_version: 2
+# folder_pick.rs: 폴더 골라 새 세션 창의 알림
+folder_pick.no_folder:
+  en: "No such folder: %{path} (porchr doesn't create folders)"
+  ko: "폴더가 없다: %{path} (porchr는 폴더를 만들지 않는다)"
+folder_pick.no_match:
+  en: "No matching folder (type a path starting with / ~ .)"
+  ko: "맞는 폴더가 없다 (경로는 / ~ . 로 시작해 친다)"

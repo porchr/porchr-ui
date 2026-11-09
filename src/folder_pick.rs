@@ -107,7 +107,7 @@ impl FolderPick {
                 let want = self.rows[i].path.clone();
                 match std::fs::canonicalize(&want) {
                     Ok(p) if p.is_dir() => Out::New(p.to_string_lossy().into_owned()),
-                    _ => Out::Notify(format!("폴더가 없다: {} (porchr는 폴더를 만들지 않는다)", self.tilde(&want))),
+                    _ => Out::Notify(t!("folder_pick.no_folder", path = self.tilde(&want)).into_owned()),
                 }
             }
             PickerOutcome::Handled => {
@@ -142,9 +142,9 @@ impl FolderPick {
     /// Enter를 눌렀는데 줄이 없을 때의 알림
     fn nothing_here(&self) -> String {
         if self.path_mode() {
-            format!("폴더가 없다: {} (porchr는 폴더를 만들지 않는다)", self.text())
+            t!("folder_pick.no_folder", path = self.text()).into_owned()
         } else {
-            "맞는 폴더가 없다 (경로는 / ~ . 로 시작해 친다)".into()
+            t!("folder_pick.no_match").into_owned()
         }
     }
 

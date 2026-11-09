@@ -45,7 +45,8 @@ pub enum TreeOut {
     New(String),
     /// 이 세션들을 지운다 (확인 창을 먼저 띄운다)
     Delete(Vec<String>),
-    Notify(String),
+    /// 알린다 (수준: 없다는 정보, 여기서 할 수 없다는 주의)
+    Notify(crate::state::Level, String),
 }
 
 #[derive(Debug, Default, Clone)]
@@ -366,7 +367,7 @@ impl Tree {
         let rows = self.rows(sessions);
         match rows.get(self.cursor_index(&rows)) {
             Some(r) => TreeOut::New(r.cwd.to_string()),
-            None => TreeOut::Notify("세션이 없다".into()),
+            None => TreeOut::Notify(crate::state::Level::Info, t!("tree.no_sessions").into_owned()),
         }
     }
 
@@ -385,8 +386,10 @@ impl Tree {
             rows.get(self.cursor_index(&rows)).and_then(|r| r.session).map(|s| vec![s.session_id.clone()]).unwrap_or_default()
         };
         if ids.is_empty() {
-            let why = if self.select.is_some() { "고른 세션이 없다" } else { "폴더 줄은 지우지 않는다 (세션 줄에서, 여러 개는 V로 고른다)" };
-            return TreeOut::Notify(why.into());
+            return match self.select {
+                Some(_) => TreeOut::Notify(crate::state::Level::Info, t!("tree.none_selected").into_owned()),
+                None => TreeOut::Notify(crate::state::Level::Warn, t!("tree.folder_row_not_deleted").into_owned()),
+            };
         }
         TreeOut::Delete(ids)
     }
@@ -644,7 +647,7 @@ mod tests {
         let s = sessions();
         let mut t = Tree::default();
         t.first(&s);
-        assert!(matches!(t.delete(&s), TreeOut::Notify(_)), "폴더 줄은 지우지 않는다");
+        assert!(matches!(t.delete(&s), TreeOut::Notify(crate::state::Level::Warn, _)), "폴더 줄은 지우지 않는다");
         t.step(&s, 1);
         assert_eq!(t.delete(&s), TreeOut::Delete(vec!["a3".into()]));
     }

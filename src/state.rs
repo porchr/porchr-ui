@@ -1208,8 +1208,8 @@ impl UiState {
                 self.confirm_delete(ids);
                 None
             }
-            TreeOut::Notify(m) => {
-                self.notify(m);
+            TreeOut::Notify(level, m) => {
+                self.notify_at(level, m);
                 None
             }
         }
