@@ -1,0 +1,83 @@
+_version: 2
+# main.rs: porchr-ui 실행 인자 도움말, 켤 때·연결·$EDITOR 알림
+main.about:
+  en: "porchr UI: attaches to the core and shows one agent session"
+  ko: "porchr UI: 코어에 붙어 에이전트 세션 하나를 보여 준다"
+main.arg_session:
+  en: "Session id to attach to (the first 4+ characters if unique). Without it, a new session is created in --cwd"
+  ko: "붙을 세션 id (겹치지 않으면 앞 4글자 이상). 없으면 --cwd에 새 세션을 만든다"
+main.arg_cwd:
+  en: "Working folder of the new session"
+  ko: "새 세션의 작업 폴더"
+main.arg_permission_mode:
+  en: "Permission mode of the new session. Without it, the porchr config, then Claude's settings.json"
+  ko: "새 세션의 권한 모드. 안 주면 porchr 설정, 그것도 없으면 Claude settings.json"
+main.arg_plugin:
+  en: "Lua plugin (a folder or a .lua file, may be repeated). Turns off the default plugin (porchr-nvim). [ui] plugins in the config file load after it"
+  ko: "Lua 플러그인 (폴더나 .lua 파일, 여러 번 줄 수 있다). 주면 기본 플러그인(porchr-nvim)은 켜지 않는다. 설정 파일의 [ui] plugins가 있으면 그 뒤에 읽는다"
+main.arg_no_plugins:
+  en: "Load no plugins (built-in keys only)"
+  ko: "플러그인을 하나도 읽지 않는다 (내장 키맵만)"
+main.arg_input:
+  en: "Show the input box (show/hide). Without it, [ui] input in the config, then show"
+  ko: "입력창을 켜 둘지 (show/hide). 안 주면 설정의 [ui] input, 그것도 없으면 show"
+main.arg_session_flag:
+  en: "Session id to attach to (same as the positional argument: porchr ui --session <id> --seq <n>)"
+  ko: "붙을 세션 id (앞 인자와 같다. porchr ui --session <id> --seq <n>)"
+main.arg_seq:
+  en: "Open at the message block of this seq (id:seq from porchr search). Needs a session"
+  ko: "이 seq의 메시지 블록에서 연다 (porchr search의 id:seq). 세션과 같이 준다"
+main.seq_needs_session:
+  en: "--seq needs a session: porchr ui <id> --seq <n>"
+  ko: "--seq는 세션과 같이 준다: porchr ui <id> --seq <n>"
+main.plugins_failed:
+  en: "Couldn't load plugins, using the built-in keys: %{error}"
+  ko: "플러그인을 읽지 못해 기본 키맵으로 돈다: %{error}"
+main.user_init_failed:
+  en: "Couldn't load your init.lua, running without it: %{error}"
+  ko: "사용자 init.lua를 읽지 못해 빼고 돈다: %{error}"
+main.no_folder:
+  en: "No such folder: %{path}"
+  ko: "폴더가 없다: %{path}"
+main.no_session:
+  en: "No such session: %{id}"
+  ko: "세션이 없다: %{id}"
+main.theme_missing:
+  en: "No theme named %{name}, using terminal"
+  ko: "테마 %{name}이(가) 없어서 terminal로 돈다"
+main.input_setting_failed:
+  en: "Couldn't read the input box setting, showing it: %{error}"
+  ko: "입력창 설정을 읽지 못해 켜 둔다: %{error}"
+main.closed:
+  en: "porchr-ui closed. The agent of session %{id} keeps running in the core (reopen: porchr ui %{id})"
+  ko: "porchr-ui를 닫았다. 세션 %{id}의 에이전트는 코어에서 계속 돈다 (다시 보기: porchr ui %{id})"
+main.theme_setting_failed:
+  en: "Couldn't read the theme setting: %{error}"
+  ko: "테마 설정을 읽지 못했다: %{error}"
+main.icons_bad_value:
+  en: "porchr.opt.icons must be nerd or plain: %{value}"
+  ko: "porchr.opt.icons는 nerd나 plain이다: %{value}"
+main.icons_setting_failed:
+  en: "Couldn't read the icons setting, using plain: %{error}"
+  ko: "아이콘 설정을 읽지 못해 plain으로 돈다: %{error}"
+main.hint_reconnect:
+  en: "start the core and reconnect"
+  ko: "코어를 띄우고 붙기"
+main.disconnected:
+  en: "Lost the connection to the core. Retrying every second%{hint}"
+  ko: "코어와 연결이 끊겼다. 1초마다 다시 붙어 본다%{hint}"
+main.reconnect_failed:
+  en: "Couldn't reconnect: %{error}"
+  ko: "다시 붙지 못했다: %{error}"
+main.temp_write_failed:
+  en: "Couldn't write the temp file (%{path}): %{error}"
+  ko: "임시 파일을 쓰지 못했다 (%{path}): %{error}"
+main.editor_start_failed:
+  en: "Couldn't start the editor (%{editor}): %{error}"
+  ko: "에디터를 띄우지 못했다 (%{editor}): %{error}"
+main.editor_wait_failed:
+  en: "Lost track of the editor (%{editor}): %{error}"
+  ko: "에디터를 기다리지 못했다 (%{editor}): %{error}"
+main.edited_read_failed:
+  en: "Couldn't read the edited text (%{path}): %{error}"
+  ko: "고친 글을 읽지 못했다 (%{path}): %{error}"

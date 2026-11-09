@@ -40,6 +40,12 @@ pulldown-cmark = { version = "0.13", default-features = false }
 mlua = { version = "0.10", features = ["lua54", "vendored", "serialize"] }
 unicode-normalization = "0.1"
 unicode-segmentation = "1"
+# 글 두 언어 (ADR-0028·0032): locales/*.yml, 고르는 것은 porchr_client::lang (코어 crate와 같은 판)
+rust-i18n = "4.2"
+
+[dev-dependencies]
+# 단위 시험 바이너리가 시작할 때 글 언어를 한국어로 못 박는다 (main.rs `pin_korean`). 시험마다 부르면 순서에 따라 언어가 갈린다
+ctor = "1"
 
 # crossterm 0.28.1에 한 곳을 고친 판 (vendor/crossterm/PORCHR.md): tmux가 보내는 modifyOtherKeys 모양
 # `CSI 27;수식;코드~`(한글 상태 Ctrl+ㅜ, Shift+Enter)를 읽는다. ratatui가 쓰는 crossterm도 이것이 된다
