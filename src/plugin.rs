@@ -3217,6 +3217,26 @@ mod tests {
     }
 
     #[test]
+    fn nvim_insert_option_arrows_jump_words() {
+        // 점검 A 2026-11-09 사용자 요청: INSERT Option+← →(Ghostty가 Alt+b·Alt+f로 보낸다)·Option+b f로 단어 뛰기
+        let mut h = nvim();
+        let mut st = state();
+        h.start(&mut st);
+        press(&mut h, &mut st, "ifoo bar baz");
+        let alt = |c| KeyEvent::new(c, KeyModifiers::ALT);
+        h.on_key(&alt(KeyCode::Char('b')), &mut st);
+        assert_eq!(st.input.cursor(), 8, "baz 처음");
+        h.on_key(&alt(KeyCode::Left), &mut st);
+        assert_eq!(st.input.cursor(), 4, "bar 처음");
+        h.on_key(&alt(KeyCode::Char('f')), &mut st);
+        assert_eq!(st.input.cursor(), 7, "bar 끝 뒤");
+        h.on_key(&alt(KeyCode::Right), &mut st);
+        assert_eq!(st.input.cursor(), 11, "baz 끝 뒤 (글 끝)");
+        assert_eq!(st.input.text(), "foo bar baz", "글자는 들어가지 않는다");
+        assert_eq!(st.mode_label.as_deref(), Some("INSERT"));
+    }
+
+    #[test]
     fn nvim_slash_completion_enter_inserts_then_sends() {
         let mut h = nvim();
         let mut st = compl_state();
