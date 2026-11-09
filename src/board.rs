@@ -243,7 +243,7 @@ impl BoardPane {
         match row.item {
             Some(i) => match i.seq {
                 Some(seq) => BoardOut::Jump(seq),
-                None => BoardOut::Notify("이 항목은 원래 메시지가 없다 (손으로 더한 항목)".into()),
+                None => BoardOut::Notify(t!("board.no_source").into_owned()),
             },
             None => {
                 let kind = row.kind.clone();
@@ -388,12 +388,12 @@ impl BoardEdit {
     }
 
     /// Enter. 글이 비었으면 Err(알릴 말): 창은 그대로
-    pub fn submit(&self) -> Result<EditSubmit, &'static str> {
+    pub fn submit(&self) -> Result<EditSubmit, std::borrow::Cow<'static, str>> {
         let Some((text, detail)) = self.split() else {
             return Err(match self.target {
-                EditTarget::Add { .. } => "글이 비었다 (그만두려면 Esc)",
-                EditTarget::Edit { .. } => "글이 비었다 (지우려면 Esc 뒤에 d)",
-                EditTarget::SectionAdd | EditTarget::SectionEdit { .. } => "칸 이름이 비었다 (그만두려면 Esc)",
+                EditTarget::Add { .. } => t!("board.empty_text_add"),
+                EditTarget::Edit { .. } => t!("board.empty_text_edit"),
+                EditTarget::SectionAdd | EditTarget::SectionEdit { .. } => t!("board.empty_section_name"),
             });
         };
         Ok(match &self.target {

@@ -3285,7 +3285,7 @@ mod tests {
         s.pending_hit = Some(hit);
         s.try_pending_hit();
         assert_eq!(s.pending_hit, None);
-        assert!(s.live_notices(1)[0].contains("b9"));
+        assert!(s.live_notices(1)[0].contains("보드에 그 항목이 없다"), "{:?}", s.live_notices(1));
     }
 
     #[test]

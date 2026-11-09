@@ -44,12 +44,12 @@ impl UiState {
     /// 알리고 그만둔다 (기다렸다가 나중에 포커스를 빼앗지 않게)
     pub(crate) fn board_show_item(&mut self, id: &str) {
         let Some(board) = self.board.clone() else {
-            let why = self.board_err.clone().unwrap_or_else(|| "아직 읽지 않았다".into());
-            self.notify(format!("보드를 읽지 못해 그 항목({id})으로 가지 못했다: {why}"));
+            let why = self.board_err.clone().unwrap_or_else(|| t!("board_state.not_read_yet").into_owned());
+            self.error(t!("board_state.show_item_failed", error = why));
             return;
         };
         if board.get(id).is_none() {
-            self.notify(format!("보드에 그 항목이 없다 ({id}, 그 뒤에 지웠을 수 있다)"));
+            self.notify(t!("board_state.no_item"));
             return;
         }
         self.board_pane.open = true;
@@ -90,7 +90,10 @@ impl UiState {
             _ => {}
         }
         let Some(board) = self.board.clone() else {
-            self.notify(self.board_err.clone().unwrap_or_else(|| "보드를 아직 읽지 못했다".into()));
+            match self.board_err.clone() {
+                Some(e) => self.error(e),
+                None => self.notify(t!("board_state.not_loaded")),
+            }
             return None;
         };
         let pane = &mut self.board_pane;
@@ -115,10 +118,10 @@ impl UiState {
             Action::BoardPreview => match pane.cursor_item(&board).map(|i| i.seq) {
                 Some(Some(seq)) => match self.transcript.item_at_seq(seq) {
                     Some(i) => self.peek = Some(i),
-                    None => self.notify(format!("원래 메시지를 찾지 못했다 (seq {seq})")),
+                    None => self.notify(t!("board_state.source_not_found")),
                 },
-                Some(None) => self.notify("이 항목은 원래 메시지가 없다 (손으로 더한 항목)"),
-                None => self.notify("칸 제목이다 (항목에서 미리 본다)"),
+                Some(None) => self.notify(t!("board_state.no_source")),
+                None => self.warn(t!("board_state.preview_on_item")),
             },
             Action::BoardAdd => {
                 let kind = pane.cursor_kind(&board);
@@ -128,8 +131,8 @@ impl UiState {
             Action::BoardEdit => match (pane.cursor_item(&board), pane.cursor_section(&board)) {
                 (Some(i), _) => self.board_edit = Some(BoardEdit::edit(i, kinds(&board))),
                 (None, Some(sec)) => match sec.source {
-                    SectionSource::Builtin => self.notify("기본 칸은 이름을 바꾸지 않는다"),
-                    SectionSource::Config => self.notify(format!("{}: 설정 파일의 칸이다 (설정 파일 [board] sections에서 고친다)", sec.title)),
+                    SectionSource::Builtin => self.warn(t!("board_state.builtin_no_rename")),
+                    SectionSource::Config => self.warn(t!("board_state.config_section_edit", title = sec.title)),
                     _ => self.board_edit = Some(BoardEdit::section_edit(&sec)),
                 },
                 (None, None) => {}
@@ -139,26 +142,26 @@ impl UiState {
                 Some(i) if i.kind.has_checkbox() || i.kind.is_custom() => {
                     return Some(Effect::BoardUpdate { id: i.id.clone(), kind: None, text: None, detail: None, done: Some(!i.done) });
                 }
-                Some(_) => self.notify("끝 표시는 할 일·정할 것·사용자 칸에만 한다"),
-                None => self.notify("칸 제목이다 (항목에서)"),
+                Some(_) => self.warn(t!("board_state.done_not_here")),
+                None => self.warn(t!("board_state.done_on_item")),
             },
             Action::BoardDelete => match (pane.cursor_item(&board), pane.cursor_section(&board)) {
                 (Some(i), _) => {
                     self.confirm = Some(Confirm {
-                        title: " 보드 항목 지우기 ".into(),
-                        lines: vec![format!("· {}: {}", i.kind.title(porchr_client::lang::current()), i.text), String::new(), "board.md에서 지운다".into()],
+                        title: t!("board_state.delete_item_title").into_owned(),
+                        lines: vec![format!("· {}: {}", i.kind.title(porchr_client::lang::current()), i.text), String::new(), t!("board_state.delete_item_note").into_owned()],
                         yes: vec![Effect::BoardRemove(i.id.clone())],
                     });
                 }
                 (None, Some(sec)) => match sec.source {
-                    SectionSource::Builtin => self.notify("기본 칸은 지우지 않는다"),
-                    SectionSource::Config => self.notify(format!("{}: 설정 파일의 칸이다 (설정 파일 [board] sections에서 뺀다)", sec.title)),
+                    SectionSource::Builtin => self.warn(t!("board_state.builtin_no_delete")),
+                    SectionSource::Config => self.warn(t!("board_state.config_section_delete", title = sec.title)),
                     _ => {
                         let n = board.of_kind(&sec.kind).count();
-                        let what = if n > 0 { format!("항목 {n}개는 메모로 옮긴다") } else { "빈 칸이다".into() };
+                        let what = if n > 0 { t!("board_state.delete_section_moves", n = n) } else { t!("board_state.delete_section_empty") };
                         self.confirm = Some(Confirm {
-                            title: " 보드 칸 지우기 ".into(),
-                            lines: vec![format!("· 칸: {}", sec.title), String::new(), what],
+                            title: t!("board_state.delete_section_title").into_owned(),
+                            lines: vec![t!("board_state.delete_section_line", title = sec.title).into_owned(), String::new(), what.into_owned()],
                             yes: vec![Effect::BoardSectionRemove(sec.kind.name().to_string())],
                         });
                     }
@@ -169,16 +172,16 @@ impl UiState {
                 let msg = match (pane.cursor_item(&board), pane.cursor_section(&board)) {
                     (Some(i), _) => {
                         let at = i.seq.map(|q| match self.transcript.item_at_seq(q).map(|b| self.transcript.turn_of(b)).filter(|n| *n > 0) {
-                            Some(t) => format!("원래 메시지 seq {q} (턴 {t})"),
-                            None => format!("원래 메시지 seq {q}"),
+                            Some(t) => t!("board_state.info_source_turn", seq = q, turn = t),
+                            None => t!("board_state.info_source", seq = q),
                         });
-                        format!("{} · {}{}", i.id, i.kind.title(porchr_client::lang::current()), at.map(|a| format!(" · {a}")).unwrap_or_else(|| " · 손으로 더한 항목".into()))
+                        format!("{} · {}{}", i.id, i.kind.title(porchr_client::lang::current()), at.map(|a| format!(" · {a}")).unwrap_or_else(|| t!("board_state.info_by_hand").into_owned()))
                     }
                     (None, Some(sec)) => {
                         let from = match sec.source {
-                            SectionSource::Builtin => "기본 칸",
-                            SectionSource::Config => "설정 파일의 칸 (모든 세션)",
-                            _ => "이 세션의 칸",
+                            SectionSource::Builtin => t!("board_state.from_builtin"),
+                            SectionSource::Config => t!("board_state.from_config"),
+                            _ => t!("board_state.from_session"),
                         };
                         match &sec.desc {
                             Some(d) => format!("{}: {from} · {d}", sec.title),
@@ -197,7 +200,7 @@ impl UiState {
     /// 원래 메시지로: 대화 창으로 가서 그 블록 처음에 커서를 둔다 (뛰기 전 자리는 마크 `'`에)
     fn board_jump(&mut self, seq: u64) {
         let Some(i) = self.transcript.item_at_seq(seq) else {
-            self.notify(format!("원래 메시지를 찾지 못했다 (seq {seq})"));
+            self.notify(t!("board_state.source_not_found"));
             return;
         };
         // 전에 미리 보던 블록이 아니라 지금 커서 자리에서 뛴다 (뛰기 전 자리가 맞게)
@@ -215,7 +218,7 @@ impl UiState {
     /// 원래 메시지는 그 블록의 첫 이벤트
     fn board_add_block(&mut self) {
         if self.focus != Focus::Transcript || self.transcript.items.is_empty() {
-            self.notify("대화 창에서 쓴다 (지금 블록이나 고른 글을 보드에)");
+            self.warn(t!("board_state.add_block_where"));
             return;
         }
         // 고른 범위는 [a, b) (줄 단위면 끝 줄의 줄 끝까지)
@@ -264,7 +267,7 @@ impl UiState {
                         }
                     }
                     Err(m) => {
-                        self.notify(m);
+                        self.warn(m);
                         vec![]
                     }
                 });
