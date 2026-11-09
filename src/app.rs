@@ -428,7 +428,7 @@ impl App {
                             self.state.board_pane.reveal(b, &r.item.id);
                         }
                         if !self.state.board_visible() {
-                            self.state.notify(format!("보드 + {}: {} ({})", r.item.kind.title(), r.item.text, r.item.id));
+                            self.state.notify(format!("보드 + {}: {} ({})", r.item.kind.title(porchr_client::lang::current()), r.item.text, r.item.id));
                         }
                     }
                     Err(e) => self.state.notify(format!("보드에 더하지 못했다: {e:#}")),

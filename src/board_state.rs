@@ -146,7 +146,7 @@ impl UiState {
                 (Some(i), _) => {
                     self.confirm = Some(Confirm {
                         title: " 보드 항목 지우기 ".into(),
-                        lines: vec![format!("· {}: {}", i.kind.title(), i.text), String::new(), "board.md에서 지운다".into()],
+                        lines: vec![format!("· {}: {}", i.kind.title(porchr_client::lang::current()), i.text), String::new(), "board.md에서 지운다".into()],
                         yes: vec![Effect::BoardRemove(i.id.clone())],
                     });
                 }
@@ -172,7 +172,7 @@ impl UiState {
                             Some(t) => format!("원래 메시지 seq {q} (턴 {t})"),
                             None => format!("원래 메시지 seq {q}"),
                         });
-                        format!("{} · {}{}", i.id, i.kind.title(), at.map(|a| format!(" · {a}")).unwrap_or_else(|| " · 손으로 더한 항목".into()))
+                        format!("{} · {}{}", i.id, i.kind.title(porchr_client::lang::current()), at.map(|a| format!(" · {a}")).unwrap_or_else(|| " · 손으로 더한 항목".into()))
                     }
                     (None, Some(sec)) => {
                         let from = match sec.source {
@@ -437,7 +437,7 @@ mod tests {
         s.screen_width = 140;
         let req = BoardKind::Custom("요구사항".into());
         let risk = BoardKind::Custom("위험".into());
-        let mut sections: Vec<BoardSection> = BoardKind::ALL.into_iter().map(BoardSection::builtin).collect();
+        let mut sections: Vec<BoardSection> = BoardKind::ALL.into_iter().map(|k| BoardSection::builtin(k, porchr_proto::Lang::Ko)).collect();
         sections.push(BoardSection { kind: req.clone(), title: "요구사항".into(), desc: Some("요구한 것".into()), source: SectionSource::Config });
         sections.push(BoardSection { kind: risk.clone(), title: "위험".into(), desc: None, source: SectionSource::Session });
         s.set_board(Board { items: vec![item("b1", risk.clone(), "소켓 길이", false, None)], sections });
