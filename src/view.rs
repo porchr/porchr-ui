@@ -50,6 +50,7 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
 /// 그릴 때만: 칸마다 풀어진 한글(첫소리 + 가운뎃소리 (+ 끝소리) 자모, Finder가 만든 NFD 이름 등)을 완성형(NFC)으로 합쳐 보낸다
 /// (점검 A 고칠 것 9). tmux 3.5a는 가운뎃소리·끝소리 자모를 한 칸씩 세어 뒤 글자가 밀린다. 폭은 같은 2칸이고,
 /// 기록·복사·편집은 원래 글 그대로다 (PHILOSOPHY 1번의 "표현"). 합칠 완성형이 없는 옛한글은 그대로
+/// (첫소리·가운뎃소리만 현대 자모라 반만 합쳐지는 것도: 남은 끝소리를 tmux가 여전히 한 칸으로 센다, 검토 R1)
 fn compose_hangul(buf: &mut ratatui::buffer::Buffer) {
     use unicode_normalization::UnicodeNormalization;
     use unicode_width::UnicodeWidthStr;
@@ -60,7 +61,7 @@ fn compose_hangul(buf: &mut ratatui::buffer::Buffer) {
             continue;
         }
         let nfc: String = sym.nfc().collect();
-        if nfc != sym && nfc.width() == sym.width() {
+        if nfc != sym && nfc.width() == sym.width() && !nfc.chars().any(loose) {
             cell.set_symbol(&nfc);
         }
     }
@@ -2428,13 +2429,14 @@ mod tests {
         // 점검 A 고칠 것 9: Finder가 만든 NFD 한글(보 = ᄇ + ᅩ)은 그릴 때만 완성형으로 (tmux 3.5a가 풀어진 모음을 한 칸씩 센다)
         let nfd = "[\u{1107}\u{1169}\u{1100}\u{1169}\u{1109}\u{1165}_\u{110E}\u{116C}\u{110C}\u{1169}\u{11BC}.txt]";
         let old = "\u{1100}\u{119E}"; // 옛한글 ᄀ + ᆞ: 합칠 완성형이 없다
+        let old_final = "\u{1100}\u{1161}\u{11F0}"; // ᄀ + ᅡ + 옛 끝소리 ᇰ: 반만 합치면(가 + ᇰ) tmux가 여전히 민다 (검토 R1)
         let mut s = state_with("multiturn", false);
-        s.input.insert_str(&format!("{nfd} {old} e\u{0301}"));
+        s.input.insert_str(&format!("{nfd} {old} {old_final} e\u{0301}"));
         let scr = screen(&mut s, 100, 24);
         let line = scr.lines().find(|l| l.contains(".txt]")).expect(&scr);
-        assert!(line.contains("[보고서_최종.txt] \u{1100}\u{119E} e\u{0301}"), "한글만 완성형으로, 옛한글·é는 그대로\n{line:?}");
+        assert!(line.contains(&format!("[보고서_최종.txt] {old} {old_final} e\u{0301}")), "한글만 완성형으로, 옛한글·é는 그대로\n{line:?}");
         assert!(!line.contains('\u{1169}'), "{line:?}");
-        assert_eq!(s.input.text(), format!("{nfd} {old} e\u{0301}"), "입력창 글은 원래 글 그대로 (그리기만)");
+        assert_eq!(s.input.text(), format!("{nfd} {old} {old_final} e\u{0301}"), "입력창 글은 원래 글 그대로 (그리기만)");
         let at = |l: &str| l.find("txt]").map(|i| l[..i].width());
         let mut plain = state_with("multiturn", false);
         plain.input.insert_str("[보고서_최종.txt]");

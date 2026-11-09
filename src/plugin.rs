@@ -397,7 +397,15 @@ impl PluginHost {
         let timeoutlen = Duration::from_millis(opt.get::<Option<u64>>("timeoutlen").ok().flatten().unwrap_or(TIMEOUTLEN_MS));
         let tree_width = opt.get::<Option<u16>>("tree_width").ok().flatten().unwrap_or(crate::tree::DEFAULT_WIDTH).clamp(16, 80);
         let tree_open: bool = opt.get("tree_open").unwrap_or(false);
-        let tree_scope = opt.get::<Option<String>>("tree_scope").ok().flatten().unwrap_or_else(|| "under".into());
+        // 글이 아닌 값(true 등)도 알리게 글로 옮겨 둔다 (검토 R2)
+        let tree_scope = match opt.get::<mlua::Value>("tree_scope") {
+            Ok(mlua::Value::String(s)) => s.to_string_lossy().to_string(),
+            Ok(mlua::Value::Nil) | Err(_) => "under".into(),
+            Ok(mlua::Value::Boolean(b)) => b.to_string(),
+            Ok(mlua::Value::Integer(n)) => n.to_string(),
+            Ok(mlua::Value::Number(n)) => n.to_string(),
+            Ok(v) => v.type_name().to_string(),
+        };
         let board_width = opt.get::<Option<u16>>("board_width").ok().flatten().unwrap_or(crate::board::DEFAULT_WIDTH).clamp(24, 80);
         let board_open: bool = opt.get("board_open").unwrap_or(false);
         let clipboard = opt.get::<Option<String>>("clipboard").ok().flatten().is_some_and(|c| c.split(',').any(|x| x.trim() == "unnamedplus"));
@@ -3712,5 +3720,11 @@ mod tests {
         h.start(&mut st);
         assert!(st.tree.under_root(), "모르는 값이면 기본");
         assert_eq!(st.notice.as_ref().map(|(m, _)| m.as_str()), Some("porchr.opt.tree_scope는 under나 all이다: everything"));
+        // 검토 R2: 글이 아닌 값(true를 "모든 세션 켜기"로 짐작하기 쉽다)도 알린다
+        let mut h = plugin_src("porchr.opt.tree_scope = true porchr.mode.define('n', {})").unwrap();
+        let mut st = scoped();
+        h.start(&mut st);
+        assert!(st.tree.under_root());
+        assert_eq!(st.notice.as_ref().map(|(m, _)| m.as_str()), Some("porchr.opt.tree_scope는 under나 all이다: true"));
     }
 }
