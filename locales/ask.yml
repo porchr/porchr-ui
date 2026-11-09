@@ -1,0 +1,29 @@
+_version: 2
+# ask.rs: 답 창(권한 요청·질문·계획 승인)에 뜨는 주의 글
+ask.just_shown:
+  en: "The pane just appeared, so this key wasn't taken as an answer. Press it again"
+  ko: "방금 뜬 창이라 확정을 받지 않았다. 다시 누른다"
+ask.letter_not_answer:
+  en: "Letter keys aren't answers. Choose with ↑↓ or a number, then Enter (this Enter was ignored)"
+  ko: "글자 키는 답이 아니다. ↑↓나 숫자로 고르고 Enter (이번 Enter는 무시했다)"
+ask.no_such_answer:
+  en: "No answer %{n}"
+  ko: "%{n}번 답은 없다"
+ask.empty_answer:
+  en: "It's empty. Write something or Esc (Skip is among the rows after Esc)"
+  ko: "비어 있다. 쓰거나 Esc (건너뛰기는 Esc 뒤 줄에서)"
+ask.need_number:
+  en: "Write a number"
+  ko: "수를 쓴다"
+ask.range_between:
+  en: "Must be a number from %{min} to %{max}"
+  ko: "%{min}~%{max} 사이의 수다"
+ask.range_min:
+  en: "Must be %{min} or more"
+  ko: "%{min} 이상이다"
+ask.range_max:
+  en: "Must be %{max} or less"
+  ko: "%{max} 이하다"
+ask.out_of_range:
+  en: "Out of range"
+  ko: "범위 밖이다"
