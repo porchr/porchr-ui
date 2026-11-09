@@ -190,20 +190,20 @@ fn draw_setup(f: &mut Frame, area: Rect, s: &mut UiState) {
     let inner_w = w.saturating_sub(4).max(1) as usize;
     let bold = Style::new().add_modifier(Modifier::BOLD);
     // 늘 보일 것: 제목, 읽지 못한 것·설정 파일이 이긴다는 것, 셋과 경고, 키 안내
-    let title = styled_lines(&format!("{}를 어떤 권한 모드로 띄울까", info.agent), inner_w, bold);
-    let intro = styled_lines(&format!("porchr가 띄우는 {}에 --permission-mode로 넘긴다. {0} 설정 파일은 고치지 않는다", info.agent), inner_w, dim());
+    let title = styled_lines(&t!("view.setup_question", agent = info.agent), inner_w, bold);
+    let intro = styled_lines(&t!("view.setup_intro", agent = info.agent), inner_w, dim());
     let mut notes: Vec<Line> = vec![];
     for e in &info.errors {
         notes.extend(styled_lines(e, inner_w, hl(Hl::Warn)));
     }
     if let Some(v) = &info.config_value {
-        notes.extend(styled_lines(&format!("설정 파일 값({v})이 이긴다: [{}] default_permission_mode. 여기서 고른 답은 그 값을 지운 뒤에 쓰인다", info.agent), inner_w, hl(Hl::Warn)));
+        notes.extend(styled_lines(&t!("view.setup_config_wins", value = v, agent = info.agent), inner_w, hl(Hl::Warn)));
     }
     let mut rows: Vec<Line> = vec![];
     for (i, c) in info.choices.iter().enumerate() {
         let selected = s.setup.cursor == Some(i);
         let mark = if selected { "❯ " } else { "  " };
-        let now = if info.answer.as_deref() == Some(c.choice.as_str()) { " (지금)" } else { "" };
+        let now = if info.answer.as_deref() == Some(c.choice.as_str()) { t!("view.current_tag") } else { "".into() };
         let head = format!("{mark}{}. ", i + 1);
         let text = format!("{}{now}  {}", c.choice, c.description);
         rows.extend(prefixed(&head, &text, inner_w, ask_style(selected), ask_style(selected)));
@@ -216,12 +216,12 @@ fn draw_setup(f: &mut Frame, area: Rect, s: &mut UiState) {
             if let Some(u) = &wn.url {
                 rows.extend(prefixed(&pad, u, inner_w, Style::new(), dim()));
             }
-            rows.extend(prefixed(&pad, &format!("({}에서 그대로 옮겼다)", wn.source), inner_w, Style::new(), dim()));
+            rows.extend(prefixed(&pad, &t!("view.setup_copied_from", source = wn.source), inner_w, Style::new(), dim()));
         }
     }
     let key = s.key_name(Action::SetupPermission).map(|k| format!("{k} · ")).unwrap_or_default();
-    let later = styled_lines(&format!("나중에 바꾸기: {key}porchr setup. 고른 답은 새 세션부터 쓴다 (이미 띄운 세션은 그대로)"), inner_w, dim());
-    let hint = styled_lines("↑↓·1~3 고르기 · Enter 정하기 · Esc 다음에 다시", inner_w, hl(Hl::AskHint));
+    let later = styled_lines(&t!("view.setup_later", key = key), inner_w, dim());
+    let hint = styled_lines(&t!("view.setup_hint"), inner_w, hl(Hl::AskHint));
     let avail = area.height.saturating_sub(2) as usize;
     let blank = || vec![Line::raw("")];
     let full: Vec<Line> = [title.clone(), intro, notes.clone(), blank(), rows.clone(), blank(), later, hint.clone()].concat();
@@ -234,15 +234,15 @@ fn draw_setup(f: &mut Frame, area: Rect, s: &mut UiState) {
         compact
     } else {
         s.setup.too_small = true;
-        let mut v = styled_lines(&format!("창이 작아서 다 보이지 않는다 ({}줄 넘게 필요). 터미널을 키우면 고를 수 있다", compact.len() + 2), inner_w, hl(Hl::Warn));
-        v.extend(styled_lines("Esc 다음에 다시", inner_w, hl(Hl::AskHint)));
+        let mut v = styled_lines(&t!("view.setup_too_small", n = compact.len() + 2), inner_w, hl(Hl::Warn));
+        v.extend(styled_lines(&t!("view.setup_too_small_hint"), inner_w, hl(Hl::AskHint)));
         v.truncate(avail.max(1));
         v
     };
     let h = (body.len() as u16 + 2).min(area.height);
     let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
     clear_rect(f, area, rect);
-    let panel = Panel::bordered().title(" 처음 실행 · 권한 모드 ").border_style(hl(Hl::AskBorder).add_modifier(Modifier::BOLD)).padding(Padding::horizontal(1));
+    let panel = Panel::bordered().title(t!("view.setup_title").into_owned()).border_style(hl(Hl::AskBorder).add_modifier(Modifier::BOLD)).padding(Padding::horizontal(1));
     f.render_widget(Paragraph::new(body).block(panel), rect);
 }
 
@@ -256,9 +256,9 @@ fn draw_board(f: &mut Frame, area: Rect, s: &mut UiState) {
     let w = area.width.saturating_sub(2) as usize;
     let border = if focused { hl(Hl::WinBorder) } else { hl(Hl::WinBorderNC) };
     let Some(board) = s.board.clone() else {
-        let msg = s.board_err.clone().unwrap_or_else(|| "보드를 읽는 중…".into());
+        let msg = s.board_err.clone().unwrap_or_else(|| t!("view.board_loading").into_owned());
         let lines: Vec<Line> = wrap(&msg, w.saturating_sub(2).max(4)).into_iter().map(|l| Line::styled(format!(" {l}"), dim())).collect();
-        f.render_widget(Paragraph::new(lines).block(Panel::bordered().title(" 맥락 보드 ").border_style(border)), area);
+        f.render_widget(Paragraph::new(lines).block(Panel::bordered().title(t!("view.board_title").into_owned()).border_style(border)), area);
         return;
     };
     let rows = s.board_pane.rows(&board);
@@ -324,9 +324,9 @@ fn draw_board(f: &mut Frame, area: Rect, s: &mut UiState) {
         }
     }
     if board.items.is_empty() {
-        let add = s.key_name(Action::BoardAdd).map(|k| format!(" · {k} 더하기")).unwrap_or_default();
+        let add = s.key_name(Action::BoardAdd).map(|k| t!("view.board_add_key", key = k).into_owned()).unwrap_or_default();
         out.push((Line::raw(""), usize::MAX));
-        for l in wrap(&format!("비어 있다. Claude가 결정·정할 것·할 일을 적는다{add}"), w.saturating_sub(2).max(4)) {
+        for l in wrap(&t!("view.board_empty", add = add), w.saturating_sub(2).max(4)) {
             out.push((Line::styled(format!(" {l}"), dim()), usize::MAX));
         }
     }
@@ -343,7 +343,7 @@ fn draw_board(f: &mut Frame, area: Rect, s: &mut UiState) {
     s.board_pane.height = h;
     s.board_pane.lines = out.iter().map(|(_, r)| *r).collect();
     let lines: Vec<Line> = out.into_iter().skip(top).take(h).map(|(l, _)| l).collect();
-    let title = format!(" 맥락 보드 {} ", board.items.len());
+    let title = t!("view.board_title_count", n = board.items.len()).into_owned();
     f.render_widget(Paragraph::new(lines).block(Panel::bordered().title(title).border_style(border)), area);
 }
 
@@ -366,16 +366,16 @@ fn draw_board_edit(f: &mut Frame, area: Rect, s: &UiState) {
     let rect = Rect { x: area.x + area.width.saturating_sub(w) / 2, y: area.y + area.height.saturating_sub(h) / 3, width: w, height: h };
     clear_rect(f, area, rect);
     let title = match &e.target {
-        crate::board::EditTarget::Add { .. } => format!(" 보드 + {} ", e.kind.title(porchr_client::lang::current())),
-        crate::board::EditTarget::Edit { id, .. } => format!(" 보드 {id} 고치기 · {} ", e.kind.title(porchr_client::lang::current())),
-        crate::board::EditTarget::SectionAdd => " 칸 더하기 (이 세션) ".to_string(),
-        crate::board::EditTarget::SectionEdit { name, .. } => format!(" 칸 {name} 고치기 "),
+        crate::board::EditTarget::Add { .. } => t!("view.board_edit_add", section = e.kind.title(porchr_client::lang::current())).into_owned(),
+        crate::board::EditTarget::Edit { id, .. } => t!("view.board_edit_edit", id = id, section = e.kind.title(porchr_client::lang::current())).into_owned(),
+        crate::board::EditTarget::SectionAdd => t!("view.board_edit_section_add").into_owned(),
+        crate::board::EditTarget::SectionEdit { name, .. } => t!("view.board_edit_section_edit", name = name).into_owned(),
     };
     let hint = match e.target.is_section() {
-        true => " Enter 저장 · Alt+Enter 설명 · Esc 그만 ",
-        false => " Enter 저장 · Tab 칸 · Alt+Enter 자세히 · Esc 그만 ",
+        true => t!("view.board_edit_hint_section"),
+        false => t!("view.board_edit_hint"),
     };
-    let hint = truncate(hint, w.saturating_sub(2) as usize);
+    let hint = truncate(&hint, w.saturating_sub(2) as usize);
     let text: Vec<Line> = lines
         .into_iter()
         .enumerate()
@@ -400,7 +400,7 @@ fn draw_confirm(f: &mut Frame, area: Rect, s: &UiState) {
     let inner_w = w.saturating_sub(4) as usize;
     let mut lines: Vec<Line> = c.lines.iter().map(|l| Line::raw(truncate(l, inner_w))).collect();
     lines.push(Line::raw(""));
-    lines.push(Line::styled(truncate("y·Enter 지우기 · n·Esc 그만두기", inner_w), hl(Hl::FloatHint)));
+    lines.push(Line::styled(truncate(&t!("view.confirm_hint"), inner_w), hl(Hl::FloatHint)));
     let h = (lines.len() as u16 + 2).min(area.height);
     let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
     clear_rect(f, area, rect);
@@ -448,7 +448,7 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
     let select = s.tree.select_status(&s.sessions);
     let mut lines: Vec<Line> = vec![];
     if rows.is_empty() {
-        lines.push(Line::styled("  세션이 없다", dim()));
+        lines.push(Line::styled(format!("  {}", t!("view.tree_empty")), dim()));
     }
     for (i, row) in rows.iter().enumerate().skip(top).take(h) {
         let here = i == cursor;
@@ -494,13 +494,13 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
         lines.push(Line::from(spans));
     }
     let (title, border) = match select {
-        Some((n, _)) => (format!(" 고르기 {n}개 "), hl(Hl::TreePicked).add_modifier(Modifier::BOLD)),
+        Some((n, _)) => (t!("view.tree_selecting", n = n).into_owned(), hl(Hl::TreePicked).add_modifier(Modifier::BOLD)),
         None => (tree_title(s, w), if focused { hl(Hl::WinBorder) } else { hl(Hl::WinBorderNC) }),
     };
     let mut panel = Panel::bordered().title(title).border_style(border);
     if select.is_some() {
         // 고르기 중에는 쓸 키를 아래 테두리에 (지금 키맵에서 찾는다)
-        let hint: Vec<String> = [(Action::TreeOpen, "고르기/풀기"), (Action::TreeDelete, "지우기"), (Action::TreeCancel, "그만")]
+        let hint: Vec<String> = [(Action::TreeOpen, t!("view.tree_hint_pick")), (Action::TreeDelete, t!("view.tree_hint_delete")), (Action::TreeCancel, t!("view.tree_hint_cancel"))]
             .iter()
             .filter_map(|(a, v)| s.key_name(*a).map(|k| format!("{k} {v}")))
             .collect();
@@ -519,20 +519,22 @@ fn tree_title(s: &UiState, w: usize) -> String {
     let (shown, all) = s.tree.counts(&s.sessions);
     match &s.tree.root {
         Some(root) if s.tree.under_root() && shown < all => {
-            let tail = format!(" 아래 {shown}/{all} ");
-            format!(" {}{tail}", truncate_left(&home_short(root), w.saturating_sub(str_width(&tail) + 1).max(4)))
+            // 경로 말고 나머지 글의 폭을 빼고 남는 칸에 경로 (언어마다 경로 자리가 다르다)
+            let rest = t!("view.tree_title_under", path = "", shown = shown, all = all);
+            let path = truncate_left(&home_short(root), w.saturating_sub(str_width(&rest)).max(4));
+            t!("view.tree_title_under", path = path, shown = shown, all = all).into_owned()
         }
-        Some(_) if !s.tree.under_root() => format!(" 모든 세션 {all}개 "),
-        _ => format!(" 세션 {all}개 "),
+        Some(_) if !s.tree.under_root() => t!("view.tree_title_all", n = all).into_owned(),
+        _ => t!("view.tree_title", n = all).into_owned(),
     }
 }
 
 /// "12초", "3분 5초"
 fn secs(n: u64) -> String {
     if n < 60 {
-        format!("{n}초")
+        t!("view.secs", s = n).into_owned()
     } else {
-        format!("{}분 {}초", n / 60, n % 60)
+        t!("view.mins_secs", m = n / 60, s = n % 60).into_owned()
     }
 }
 
@@ -548,42 +550,42 @@ fn agent_line(s: &UiState) -> Option<Line<'static>> {
     let key = |a: Action, verb: &str| s.key_name(a).map(|k| Span::styled(format!("{k} {verb}"), dim()));
     if let Some(ask) = s.transcript.pending.first() {
         let what = match ask {
-            crate::model::Ask::Permission(_) if ask.is_plan() => "계획 승인 대기",
-            crate::model::Ask::Permission(_) => "권한 대기",
-            crate::model::Ask::Question(_) => "질문 대기",
+            crate::model::Ask::Permission(_) if ask.is_plan() => t!("view.waiting_plan"),
+            crate::model::Ask::Permission(_) => t!("view.waiting_permission"),
+            crate::model::Ask::Question(_) => t!("view.waiting_question"),
         };
         parts.push(vec![Span::styled(format!("{} {what} {}", icons::get(Icon::AgentWaiting), s.transcript.pending.len()), hl(Hl::AgentWaiting))]);
         if s.focus != Focus::Permission {
-            parts.extend(key(Action::AskFocus, "답 창으로").map(|k| vec![k]));
+            parts.extend(key(Action::AskFocus, &t!("view.key_answer_pane")).map(|k| vec![k]));
         }
     } else if s.in_turn() {
         let tool = s.running_tool();
         let doing = match s.transcript.items.last() {
-            _ if tool.is_some() => "도구 실행 중",
-            Some(Item::Agent { open: true, .. }) => "답 쓰는 중",
-            _ => "생각 중",
+            _ if tool.is_some() => t!("view.doing_tool"),
+            Some(Item::Agent { open: true, .. }) => t!("view.doing_writing"),
+            _ => t!("view.doing_thinking"),
         };
         let elapsed = s.turn_seconds().map(|n| format!(" {}", secs(n))).unwrap_or_default();
         parts.push(vec![Span::styled(format!("{} {doing}…{elapsed}", icons::get(Icon::AgentBusy)), hl(Hl::AgentBusy).add_modifier(Modifier::BOLD))]);
         if let Some(t) = tool {
             parts.push(vec![Span::styled(t, hl(Hl::AgentBusy))]);
         }
-        parts.extend(key(Action::Cancel, "멈추기").map(|k| vec![k]));
+        parts.extend(key(Action::Cancel, &t!("view.key_stop")).map(|k| vec![k]));
     }
     let others = s.sessions.waiting_others(&s.session_id).len();
     if others > 0 {
-        parts.push(vec![Span::styled(format!("다른 세션 답 대기 {others}"), hl(Hl::AgentWaiting))]);
-        parts.extend(key(Action::SessionNextWaiting, "가기").map(|k| vec![k]));
+        parts.push(vec![Span::styled(t!("view.others_waiting", n = others).into_owned(), hl(Hl::AgentWaiting))]);
+        parts.extend(key(Action::SessionNextWaiting, &t!("view.key_go")).map(|k| vec![k]));
     }
     // 새 porchr를 깔았는데 코어는 옛것이 돈다 (ADR-0029). 코어를 끄는 것은 사용자가 정한다 (도는 턴이 끊긴다)
     if let Some(g) = &s.core_gap {
-        parts.push(vec![Span::styled(format!("깐 porchr {} · 도는 코어 {}", g.installed, g.running), hl(Hl::AgentWaiting))]);
-        parts.push(vec![Span::styled("도는 턴이 없을 때 porchr stop", dim())]);
+        parts.push(vec![Span::styled(t!("view.core_gap", installed = g.installed, running = g.running).into_owned(), hl(Hl::AgentWaiting))]);
+        parts.push(vec![Span::styled(t!("view.core_gap_hint").into_owned(), dim())]);
     }
     // MCP 연결 상태는 턴을 시작할 때 온다. 턴이 끝난 뒤의 "연결 중"은 낡은 값이라 보이지 않는다
     let mcp = s.transcript.status.mcp_pending();
     if mcp > 0 && s.in_turn() {
-        parts.push(vec![Span::styled(format!("MCP 연결 중 {mcp}"), hl(Hl::AgentBusy))]);
+        parts.push(vec![Span::styled(t!("view.mcp_connecting", n = mcp).into_owned(), hl(Hl::AgentBusy))]);
     }
     if !s.input_visible() {
         if let Some(m) = &s.mode_label {
@@ -684,8 +686,8 @@ fn draw_which_key(f: &mut Frame, area: Rect, s: &UiState) {
     let max_cols = ((area.width as usize).saturating_sub(4) / (cell_w + 2)).max(1);
     let cols = n.div_ceil(max_rows).clamp(1, max_cols);
     let rows = n.div_ceil(cols);
-    let bottom = " Esc 그만두기 · BS 뒤로 ";
-    let w = ((cell_w + 2) * cols + 2).max(str_width(&wk.prefix) + 6).max(str_width(bottom) + 2).min(area.width as usize) as u16;
+    let bottom = t!("view.which_key_bottom").into_owned();
+    let w = ((cell_w + 2) * cols + 2).max(str_width(&wk.prefix) + 6).max(str_width(&bottom) + 2).min(area.width as usize) as u16;
     let h = (rows.min(max_rows) + 2) as u16;
     let rect = Rect { x: area.x + area.width - w, y: area.y + area.height - h, width: w, height: h };
     clear_rect(f, area, rect);
@@ -702,7 +704,7 @@ fn draw_which_key(f: &mut Frame, area: Rect, s: &UiState) {
         lines.push(Line::from(spans));
     }
     if wk.entries.is_empty() {
-        lines.push(Line::styled(" 묶인 키가 없다", dim()));
+        lines.push(Line::styled(format!(" {}", t!("view.which_key_empty")), dim()));
     }
     let panel = Panel::bordered().title(format!(" {} ", wk.prefix)).title_bottom(bottom).border_style(hl(Hl::FloatBorder));
     f.render_widget(Paragraph::new(lines).block(panel), rect);
@@ -763,7 +765,9 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
     }
     let panel = Panel::bordered().title(l.title.clone()).border_style(hl(Hl::FloatBorder).add_modifier(Modifier::BOLD)).padding(Padding::horizontal(1));
     let filter = l.picker.filter.text().to_string();
-    let mut lines = vec![Line::from(vec![Span::styled("거르기 › ", hl(Hl::PickerPrompt)), Span::raw(filter.clone())])];
+    let prompt = t!("view.filter_prompt").into_owned();
+    let prompt_w = str_width(&prompt) as u16;
+    let mut lines = vec![Line::from(vec![Span::styled(prompt, hl(Hl::PickerPrompt)), Span::raw(filter.clone())])];
     if rows.is_empty() {
         lines.push(Line::styled(format!("  {}", l.empty), dim()));
     }
@@ -782,7 +786,7 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
     lines.push(Line::raw(""));
     lines.push(Line::styled(truncate(&format!("{} · {}/{}", l.hint, if rows.is_empty() { 0 } else { cursor + 1 }, rows.len()), inner_w), hl(Hl::FloatHint)));
     f.render_widget(Paragraph::new(lines).block(panel), rect);
-    f.set_cursor_position(Position::new(rect.x + 2 + 9 + str_width(&filter) as u16, rect.y + 1));
+    f.set_cursor_position(Position::new(rect.x + 2 + prompt_w + str_width(&filter) as u16, rect.y + 1));
 }
 
 /// 세션 찾기 창 (단계 6-2, search_all.rs): 위에 입력 줄, 아래 결과 줄 `시각  세션 이름  종류  …앞뒤 글…`, 찾은 말을 칠한다.
@@ -796,25 +800,30 @@ fn draw_search_all(f: &mut Frame, area: Rect, s: &mut UiState) {
     let inner_w = w.saturating_sub(4) as usize;
     let sa = &s.search_all;
     let scope = match sa.scope {
-        Scope::All => "모든 세션".to_string(),
-        Scope::Here => format!("{} 아래", truncate_left(&home_short(&s.cwd), inner_w.saturating_sub(16).max(8))),
+        Scope::All => t!("view.scope_all").into_owned(),
+        Scope::Here => {
+            // 제목(테두리 안 폭 inner_w + 2)에서 경로 말고 나머지 글의 폭을 빼고 남는 칸에 경로
+            let rest = t!("view.search_title", scope = t!("view.scope_under", path = ""));
+            let room = (inner_w + 2).saturating_sub(str_width(&rest)).max(8);
+            t!("view.scope_under", path = truncate_left(&home_short(&s.cwd), room)).into_owned()
+        }
     };
     let panel = Panel::bordered()
-        .title(format!(" 세션 찾기 · {scope} "))
+        .title(t!("view.search_title", scope = scope).into_owned())
         .border_style(hl(Hl::FloatBorder).add_modifier(Modifier::BOLD))
         .padding(Padding::horizontal(1));
-    let prompt = "찾기 › ";
+    let prompt = t!("view.search_prompt").into_owned();
     let query = sa.query().to_string();
     // 창보다 긴 말은 앞을 잘라 끝(커서 쪽)이 보이게
-    let shown_query = truncate_left(&query, inner_w.saturating_sub(str_width(prompt) + 1));
-    let mut lines = vec![Line::from(vec![Span::styled(prompt, hl(Hl::PickerPrompt)), Span::raw(shown_query.clone())])];
+    let shown_query = truncate_left(&query, inner_w.saturating_sub(str_width(&prompt) + 1));
+    let mut lines = vec![Line::from(vec![Span::styled(prompt.clone(), hl(Hl::PickerPrompt)), Span::raw(shown_query.clone())])];
     // 바닥: 더 있다·색인 중, 빈 줄, 안내 줄
     let mut notes = vec![];
     if sa.more {
-        notes.push(format!("· {}개보다 더 있다 (말을 더 붙여 좁힌다)", sa.hits.len()));
+        notes.push(t!("view.search_more", n = sa.hits.len()).into_owned());
     }
     if sa.indexing {
-        notes.push("· 코어가 색인을 따라잡는 중이라 덜 찾았을 수 있다".to_string());
+        notes.push(t!("view.search_indexing").into_owned());
     }
     let list_h = (h as usize).saturating_sub(5 + notes.len()).max(1);
     // 줄: 세션 id 줄(시각은 마지막 활동, 앞뒤 글 자리에 id·폴더, 친 앞자리를 칠한다) → 기록 결과
@@ -829,7 +838,7 @@ fn draw_search_all(f: &mut Frame, area: Rect, s: &mut UiState) {
                 matches: vec![porchr_proto::rpc::SearchSpan { start: 0, end: typed }],
                 ..crate::search_all::seq_hit(&i.session_id, 0)
             };
-            (crate::sessions::label(i), "세션".to_string(), row)
+            (crate::sessions::label(i), t!("view.search_kind_session").into_owned(), row)
         })
         .collect();
     let n = id_rows.len() + sa.hits.len();
@@ -838,9 +847,9 @@ fn draw_search_all(f: &mut Frame, area: Rect, s: &mut UiState) {
         lines.push(Line::styled(truncate(&format!("  {e}"), inner_w), hl(Hl::Warn)));
     } else if n == 0 {
         let msg = match (&sa.shown, query.trim().is_empty()) {
-            (_, true) => "찾을 말을 친다 (띄어 쓴 말은 모두 든 것, \"…\"로 묶으면 한 말)",
-            (None, false) => "찾는 중…",
-            (Some(_), false) => "찾은 것 없음",
+            (_, true) => t!("view.search_type"),
+            (None, false) => t!("view.searching"),
+            (Some(_), false) => t!("view.search_nothing"),
         };
         lines.push(Line::styled(truncate(&format!("  {msg}"), inner_w), dim()));
     } else {
@@ -892,14 +901,14 @@ fn draw_search_all(f: &mut Frame, area: Rect, s: &mut UiState) {
     }
     lines.push(Line::raw(""));
     let other = match sa.scope {
-        Scope::All => "이 폴더 아래만",
-        Scope::Here => "모든 세션",
+        Scope::All => t!("view.scope_only_here"),
+        Scope::Here => t!("view.scope_all"),
     };
     let count = if n == 0 { "0/0".to_string() } else { format!("{}/{n}", cursor + 1) };
-    lines.push(Line::styled(truncate(&format!("Enter 가기 · Ctrl+T {other} · Esc 닫기 · {count}"), inner_w), hl(Hl::FloatHint)));
+    lines.push(Line::styled(truncate(&t!("view.search_hint", other = other, count = count), inner_w), hl(Hl::FloatHint)));
     f.render_widget(Paragraph::new(lines).block(panel), rect);
     // 입력 줄에 커서 (한글 조합 자리)
-    f.set_cursor_position(Position::new(rect.x + 2 + (str_width(prompt) + str_width(&shown_query)) as u16, rect.y + 1));
+    f.set_cursor_position(Position::new(rect.x + 2 + (str_width(&prompt) + str_width(&shown_query)) as u16, rect.y + 1));
 }
 
 /// 결과 줄의 앞뒤 글: `room` 칸에 맞추고(넘치면 끝을 `…`로), 찾은 곳(`matches`, 글자 단위)을 칠한다.
@@ -980,13 +989,14 @@ fn session_line(i: &porchr_proto::SessionInfo, current: bool, selected: bool, wi
     let name_style = if current { hl(Hl::TreeCurrent).add_modifier(Modifier::BOLD) } else if selected { Style::new().add_modifier(Modifier::BOLD) } else { Style::new() };
     let used = 2 + 3;
     let tail = if with_cwd { format!("  {} · {}", crate::sessions::short(&i.session_id), home_short(&i.cwd)) } else { String::new() };
-    let tag = if current { " (지금)" } else { "" };
-    let room = width.saturating_sub(used + str_width(tag)).max(4);
+    let tag = if current { t!("view.current_tag").into_owned() } else { String::new() };
+    let room = width.saturating_sub(used + str_width(&tag)).max(4);
     let name_w = if with_cwd { (room * 3 / 5).max(8).min(room) } else { room };
     spans.push(Span::styled(truncate(&name, name_w), name_style));
+    let tag_w = str_width(&tag);
     spans.push(Span::styled(tag, hl(Hl::TreeCurrent)));
     if with_cwd {
-        let left = width.saturating_sub(used + str_width(tag) + str_width(&truncate(&name, name_w)));
+        let left = width.saturating_sub(used + tag_w + str_width(&truncate(&name, name_w)));
         spans.push(Span::styled(truncate(&tail, left), dim()));
     }
     Line::from(spans)
@@ -1002,19 +1012,19 @@ fn draw_folder_pick(f: &mut Frame, area: Rect, s: &mut UiState) {
     let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
     clear_rect(f, area, rect);
     let inner_w = w.saturating_sub(4) as usize;
-    let panel = Panel::bordered().title(" 새 세션 · 폴더 고르기 ").border_style(hl(Hl::FloatBorder).add_modifier(Modifier::BOLD)).padding(Padding::horizontal(1));
-    let prompt = "폴더 › ";
-    let shown = truncate_left(fp.text(), inner_w.saturating_sub(str_width(prompt) + 1));
-    let mut lines = vec![Line::from(vec![Span::styled(prompt, hl(Hl::PickerPrompt)), Span::raw(shown.clone())])];
+    let panel = Panel::bordered().title(t!("view.folder_pick_title").into_owned()).border_style(hl(Hl::FloatBorder).add_modifier(Modifier::BOLD)).padding(Padding::horizontal(1));
+    let prompt = t!("view.folder_prompt").into_owned();
+    let shown = truncate_left(fp.text(), inner_w.saturating_sub(str_width(&prompt) + 1));
+    let mut lines = vec![Line::from(vec![Span::styled(prompt.clone(), hl(Hl::PickerPrompt)), Span::raw(shown.clone())])];
     let n = fp.rows.len();
     let cursor = fp.picker.cursor.min(n.saturating_sub(1));
     if n == 0 {
         let msg = if fp.path_mode() {
-            "맞는 폴더가 없다 (porchr는 폴더를 만들지 않는다)"
+            t!("view.folder_none_path")
         } else if fp.no_recent() && fp.text().trim().is_empty() {
-            "세션을 연 폴더가 없다. 경로를 친다 (/ ~ . 로 시작)"
+            t!("view.folder_none_recent")
         } else {
-            "맞는 폴더가 없다 (경로는 / ~ . 로 시작해 친다)"
+            t!("view.folder_none")
         };
         lines.push(Line::styled(truncate(&format!("  {msg}"), inner_w), dim()));
     }
@@ -1024,10 +1034,10 @@ fn draw_folder_pick(f: &mut Frame, area: Rect, s: &mut UiState) {
         let selected = i == cursor;
         let mut note = match r.sessions {
             0 => String::new(),
-            k => format!("세션 {k}개"),
+            k => t!("view.folder_sessions", n = k).into_owned(),
         };
         if r.path == fp.base {
-            note = if note.is_empty() { "지금 세션 폴더".into() } else { format!("{note} · 지금 세션 폴더") };
+            note = if note.is_empty() { t!("view.folder_current").into_owned() } else { format!("{note} · {}", t!("view.folder_current")) };
         }
         let room = inner_w.saturating_sub(2 + if note.is_empty() { 0 } else { str_width(&note) + 2 }).max(4);
         let path = truncate_left(&fp.tilde(&r.path), room);
@@ -1045,10 +1055,10 @@ fn draw_folder_pick(f: &mut Frame, area: Rect, s: &mut UiState) {
     }
     lines.push(Line::raw(""));
     let count = if n == 0 { "0/0".to_string() } else { format!("{}/{n}", cursor + 1) };
-    lines.push(Line::styled(truncate(&format!("Enter 이 폴더에 새 세션 · Tab 채우기 · / ~ . 경로 · Esc 닫기 · {count}"), inner_w), hl(Hl::FloatHint)));
+    lines.push(Line::styled(truncate(&t!("view.folder_hint", count = count), inner_w), hl(Hl::FloatHint)));
     f.render_widget(Paragraph::new(lines).block(panel), rect);
     // 입력 줄에 커서 (한글 조합 자리)
-    f.set_cursor_position(Position::new(rect.x + 2 + (str_width(prompt) + str_width(&shown)) as u16, rect.y + 1));
+    f.set_cursor_position(Position::new(rect.x + 2 + (str_width(&prompt) + str_width(&shown)) as u16, rect.y + 1));
 }
 
 /// 세션 고르기 창 (가운데 오버레이)
@@ -1061,26 +1071,28 @@ fn draw_picker(f: &mut Frame, area: Rect, s: &UiState) {
     let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
     clear_rect(f, area, rect);
     let panel = Panel::bordered()
-        .title(format!(" 세션 고르기 ({}개) ", s.sessions.list.len()))
+        .title(t!("view.picker_title", n = s.sessions.list.len()).into_owned())
         .border_style(hl(Hl::FloatBorder).add_modifier(Modifier::BOLD))
         .padding(Padding::horizontal(1));
     let inner_w = w.saturating_sub(4) as usize;
     let filter = p.filter.text();
-    let mut lines = vec![Line::from(vec![Span::styled("거르기 › ", hl(Hl::PickerPrompt)), Span::raw(filter.to_string())])];
+    let prompt = t!("view.filter_prompt").into_owned();
+    let prompt_w = str_width(&prompt) as u16;
+    let mut lines = vec![Line::from(vec![Span::styled(prompt, hl(Hl::PickerPrompt)), Span::raw(filter.to_string())])];
     let cursor = p.cursor.min(rows.len().saturating_sub(1));
     // 고른 줄이 보이게 넘긴다
     let top = cursor.saturating_sub(list_h as usize - 1);
     if rows.is_empty() {
-        lines.push(Line::styled("  맞는 세션이 없다", dim()));
+        lines.push(Line::styled(format!("  {}", t!("view.picker_none")), dim()));
     }
     for (k, i) in rows.iter().enumerate().skip(top).take(list_h as usize) {
         lines.push(session_line(i, i.session_id == s.session_id, k == cursor, inner_w, true));
     }
     lines.push(Line::raw(""));
-    lines.push(Line::styled(truncate("↑↓ 고르기 · Enter 바꾸기 · 글자로 거르기 · Esc 닫기", inner_w), hl(Hl::FloatHint)));
+    lines.push(Line::styled(truncate(&t!("view.picker_hint"), inner_w), hl(Hl::FloatHint)));
     f.render_widget(Paragraph::new(lines).block(panel), rect);
     // 거르기 칸에 커서 (한글 조합 자리)
-    f.set_cursor_position(Position::new(rect.x + 2 + 9 + str_width(filter) as u16, rect.y + 1));
+    f.set_cursor_position(Position::new(rect.x + 2 + prompt_w + str_width(filter) as u16, rect.y + 1));
 }
 
 fn dim() -> Style {
@@ -1115,14 +1127,14 @@ fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
     }
     if let Some(l) = &st.login {
         spans.push(sep());
-        spans.push(Span::raw(if l == "subscription" { "구독".to_string() } else { l.clone() }));
+        spans.push(Span::raw(if l == "subscription" { t!("view.login_subscription").into_owned() } else { l.clone() }));
     }
     // 실제 모드(에이전트가 알려 준 것)가 먼저, 아직 모르면 porchr가 넘긴 값
     let mode = st.permission_mode.clone().or_else(|| s.requested_mode.clone());
     if let Some(m) = mode {
         spans.push(sep());
         let style = if m == "bypassPermissions" { hl(Hl::PermissionDanger) } else { Style::new() };
-        spans.push(Span::styled(format!("권한 {m}"), style));
+        spans.push(Span::styled(t!("view.header_permission_mode", mode = m).into_owned(), style));
     }
     for (text, style) in status_extras(st) {
         spans.push(sep());
@@ -1134,7 +1146,7 @@ fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
     }
     if !s.connected {
         spans.push(Span::raw("  "));
-        spans.push(Span::styled("[코어와 연결 끊김]", hl(Hl::HeaderAlert)));
+        spans.push(Span::styled(t!("view.header_disconnected").into_owned(), hl(Hl::HeaderAlert)));
     }
     // 찾은 결과는 오른쪽 끝 (nvim의 `/글  W [1/12]`). 칠하기를 끄면 사라진다
     let found = search_info(s);
@@ -1172,7 +1184,7 @@ fn draw_cmdline(f: &mut Frame, area: Rect, s: &UiState) {
     let right = match (cl.found, text.is_empty() || !s.search_opts.incsearch) {
         (_, true) => String::new(),
         (Some(x), _) => format!(" {}[{}/{}] ", if x.wrapped { "W " } else { "" }, x.index, x.total),
-        (None, _) => " [없음] ".into(),
+        (None, _) => t!("view.cmdline_not_found").into_owned(),
     };
     let width = area.width as usize;
     let room = width.saturating_sub(str_width(&right) + 2).max(1);
@@ -1203,7 +1215,7 @@ fn status_extras(st: &Status) -> Vec<(String, Style)> {
     let mut v = vec![];
     if let Some(r) = st.context_ratio() {
         let style = if r >= 0.8 { hl(Hl::UsageHigh) } else { Style::new() };
-        v.push((format!("문맥 {}", pct(Some(r))), style));
+        v.push((t!("view.header_context", pct = pct(Some(r))).into_owned(), style));
     }
     if let Some(u) = &st.rate_limit {
         v.push((format!("5h {} 7d {}", pct(u.five_hour), pct(u.seven_day)), Style::new()));
@@ -1279,8 +1291,8 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     s.body_width = width.max(4);
     let (rows, ranges) = transcript_rows(s, width.max(4));
     if rows.is_empty() {
-        let keys = format!("{}{}", s.hint(crate::keymap::Action::FocusNext, "입력창 ↔ 대화 창"), s.hint(crate::keymap::Action::KeymapList, "모든 키"));
-        f.render_widget(Paragraph::new(Line::styled(format!("  질문을 입력하고 Enter.{keys}"), dim())), area);
+        let keys = format!("{}{}", s.hint(crate::keymap::Action::FocusNext, &t!("view.hint_focus_next")), s.hint(crate::keymap::Action::KeymapList, &t!("view.hint_all_keys")));
+        f.render_widget(Paragraph::new(Line::styled(format!("  {}", t!("view.transcript_empty", keys = keys)), dim())), area);
         return;
     }
     // 글자 커서 (플러그인 normal·visual): 커서가 있는 블록이 고른 블록. 커서 위아래에 scrolloff 줄을 남긴다 (입력창과 같다)
@@ -1412,18 +1424,18 @@ fn row_text(ask: &Ask, st: &AskState, row: Row) -> (String, Option<String>) {
     let field = st.field(ask).map(|(_, p)| p);
     match (ask, row) {
         (Ask::Permission(p), Row::Option(i)) => (p.options[i].name.clone(), None),
-        (Ask::Permission(_), Row::RejectWithMessage(_)) => ("거절하고 할 말 쓰기…".into(), None),
+        (Ask::Permission(_), Row::RejectWithMessage(_)) => (t!("view.ask_reject_with_message").into_owned(), None),
         (_, Row::Choice(i)) => {
             let o = field.map(|p| &p.options()[i]);
             (o.map(|o| o.title.clone()).unwrap_or_default(), o.and_then(|o| o.description.clone()))
         }
-        (_, Row::Other) => ("직접 쓰기…".into(), None),
+        (_, Row::Other) => (t!("view.ask_other").into_owned(), None),
         (_, Row::Write) => match field {
-            Some(ElicitationProperty::Number(n)) => ("수 쓰기…".into(), number_range(n.minimum, n.maximum)),
-            _ => ("답 쓰기…".into(), None),
+            Some(ElicitationProperty::Number(n)) => (t!("view.ask_write_number").into_owned(), number_range(n.minimum, n.maximum)),
+            _ => (t!("view.ask_write").into_owned(), None),
         },
-        (_, Row::Skip) => ("건너뛰기".into(), None),
-        (_, Row::Decline) => ("답하지 않기".into(), Some("질문을 닫는다".into())),
+        (_, Row::Skip) => (t!("view.ask_skip").into_owned(), None),
+        (_, Row::Decline) => (t!("view.ask_decline").into_owned(), Some(t!("view.ask_decline_desc").into_owned())),
         _ => ("?".into(), None),
     }
 }
@@ -1432,8 +1444,8 @@ fn number_range(min: Option<f64>, max: Option<f64>) -> Option<String> {
     let d = |v: f64| porchr_proto::ElicitationValue::Number(v).display();
     match (min, max) {
         (Some(a), Some(b)) => Some(format!("{}~{}", d(a), d(b))),
-        (Some(a), None) => Some(format!("{} 이상", d(a))),
-        (None, Some(b)) => Some(format!("{} 이하", d(b))),
+        (Some(a), None) => Some(t!("view.range_min", min = d(a)).into_owned()),
+        (None, Some(b)) => Some(t!("view.range_max", max = d(b)).into_owned()),
         _ => None,
     }
 }
@@ -1443,14 +1455,14 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
     let st = s.ask.as_ref()?;
     let focused = s.focus == Focus::Permission;
     let width = width.max(8);
-    let more = if s.transcript.pending.len() > 1 { format!(" (+{}개 더)", s.transcript.pending.len() - 1) } else { String::new() };
+    let more = if s.transcript.pending.len() > 1 { t!("view.ask_more", n = s.transcript.pending.len() - 1).into_owned() } else { String::new() };
     let mut body = vec![];
     let title = match ask {
         Ask::Permission(p) if ask.is_plan() => {
-            body.push(Line::styled("Claude가 계획을 승인받으려 한다", Style::new().add_modifier(Modifier::BOLD)));
+            body.push(Line::styled(t!("view.plan_wants_approval").into_owned(), Style::new().add_modifier(Modifier::BOLD)));
             let plan = permission_text(p).unwrap_or_default();
             body.extend(crate::markdown::render(&plan, width, Style::new()));
-            format!(" 계획 승인{more} ")
+            t!("view.plan_title", more = more).into_owned()
         }
         Ask::Permission(p) => {
             body.extend(prefixed("", &permission_title(&p.tool_call, &s.cwd), width, Style::new(), Style::new().add_modifier(Modifier::BOLD)));
@@ -1459,21 +1471,21 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
             if d.len() > 4 {
                 let extra = d.len() - 3;
                 d.truncate(3);
-                d.push(Line::styled(format!("… ({extra}줄 더, 대화 창의 도구 블록에서 펼친다)"), dim()));
+                d.push(Line::styled(t!("view.permission_more_lines", n = extra).into_owned(), dim()));
             }
             if !detail.is_empty() {
                 body.extend(d);
             }
-            format!(" 권한 요청{more} ")
+            t!("view.permission_title", more = more).into_owned()
         }
         Ask::Question(q) => {
             let n = q.requested_schema.properties.len();
             if let Some((_, prop)) = st.field(ask) {
                 let head = match prop.title() {
-                    Some(t) if n > 1 => format!("질문 {}/{n} · {t}", st.question + 1),
+                    Some(t) if n > 1 => t!("view.question_n_title", i = st.question + 1, n = n, title = t).into_owned(),
                     Some(t) => t.to_string(),
-                    None if n > 1 => format!("질문 {}/{n}", st.question + 1),
-                    None => "질문".into(),
+                    None if n > 1 => t!("view.question_n", i = st.question + 1, n = n).into_owned(),
+                    None => t!("view.question").into_owned(),
                 };
                 body.push(Line::styled(head, hl(Hl::Asking)));
                 body.extend(prefixed("", prop.description().unwrap_or(""), width, Style::new(), Style::new().add_modifier(Modifier::BOLD)));
@@ -1481,10 +1493,10 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
                     body.extend(styled_lines(hint, width, dim()));
                 }
                 if matches!(prop, ElicitationProperty::Array(_)) {
-                    body.push(Line::styled("여러 개 고를 수 있다", dim()));
+                    body.push(Line::styled(t!("view.question_multi").into_owned(), dim()));
                 }
             }
-            format!(" Claude의 질문{more} ")
+            t!("view.question_title", more = more).into_owned()
         }
     };
     let mut rest = vec![Line::raw("")];
@@ -1515,11 +1527,11 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
     let mut cursor = None;
     if let Some(entry) = &st.text {
         let label = match entry.purpose {
-            TextPurpose::RejectMessage(_) => "거절 이유 (에이전트에게 보여 준다)",
-            TextPurpose::Other => "직접 쓴 답",
-            TextPurpose::Answer => "답",
+            TextPurpose::RejectMessage(_) => t!("view.text_reject_reason"),
+            TextPurpose::Other => t!("view.text_other"),
+            TextPurpose::Answer => t!("view.text_answer"),
         };
-        rest.push(Line::styled(format!("{label} · Enter 보내기 · Esc 그만두기"), dim()));
+        rest.push(Line::styled(t!("view.text_hint", label = label).into_owned(), dim()));
         let (lines, (crow, ccol)) = entry.input.layout(width.saturating_sub(2).max(2));
         let start = rest.len();
         for (k, l) in lines.iter().enumerate() {
@@ -1532,23 +1544,23 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
         rest.extend(styled_lines(w, width, hl(Hl::Warn)));
     }
     let hint = if !focused {
-        format!("요청은 기다린다{}", s.hint(crate::keymap::Action::AskFocus, "답 창으로"))
+        t!("view.ask_waits", hint = s.hint(crate::keymap::Action::AskFocus, &t!("view.key_answer_pane"))).into_owned()
     } else if st.text.is_some() {
-        "글을 쓰고 Enter · Esc 줄 고르기로".to_string()
+        t!("view.ask_text_hint").into_owned()
     } else {
-        let mut h = vec![format!("↑↓ 고르기 · 1~{} 바로 답", rows.len().min(9))];
+        let mut h = vec![t!("view.ask_hint_choose", n = rows.len().min(9))];
         if multi {
-            h.push("Space 체크 · Enter 다음".into());
+            h.push(t!("view.ask_hint_check"));
         } else {
-            h.push("Enter 확정".into());
+            h.push(t!("view.ask_hint_confirm"));
         }
         if AskState::question_count(ask) > 1 {
-            h.push("←→ 질문".into());
+            h.push(t!("view.ask_hint_questions"));
         }
         if ask.is_plan() {
-            h.push("PgUp/PgDn 계획".into());
+            h.push(t!("view.ask_hint_plan"));
         }
-        h.push("Esc 나가기 (요청은 기다린다)".into());
+        h.push(t!("view.ask_hint_leave"));
         h.join(" · ")
     };
     rest.extend(styled_lines(&hint, width, hl(Hl::AskHint)));
@@ -1574,7 +1586,7 @@ fn draw_ask(f: &mut Frame, area: Rect, s: &mut UiState, v: AskView) {
     if max_scroll > 0 && body_h > 0 {
         let shown_end = scroll + body_h;
         if let Some(last) = lines.last_mut() {
-            *last = Line::styled(format!("… {shown_end}/{}줄 (PgDn 더 보기)", shown_end + max_scroll - scroll), dim());
+            *last = Line::styled(t!("view.ask_body_more", shown = shown_end, all = shown_end + max_scroll - scroll).into_owned(), dim());
         }
     }
     let rest_start = lines.len();
@@ -1593,19 +1605,19 @@ fn draw_ask(f: &mut Frame, area: Rect, s: &mut UiState, v: AskView) {
 }
 
 /// 바닥 줄 안내. 폭이 모자라면 중요한 것부터 넣고, 보여 줄 때는 원래 순서로 둔다
-fn fit_hints(items: &[(u8, &str)], width: usize) -> String {
+fn fit_hints<S: AsRef<str>>(items: &[(u8, S)], width: usize) -> String {
     let mut by_priority: Vec<usize> = (0..items.len()).collect();
     by_priority.sort_by_key(|&i| items[i].0);
     let mut chosen = vec![false; items.len()];
     let mut used = 0;
     for i in by_priority {
-        let w = str_width(items[i].1) + if used == 0 { 0 } else { 3 };
+        let w = str_width(items[i].1.as_ref()) + if used == 0 { 0 } else { 3 };
         if used + w <= width {
             chosen[i] = true;
             used += w;
         }
     }
-    items.iter().zip(chosen).filter(|(_, c)| *c).map(|((_, s), _)| *s).collect::<Vec<_>>().join(" · ")
+    items.iter().zip(chosen).filter(|(_, c)| *c).map(|((_, s), _)| s.as_ref()).collect::<Vec<_>>().join(" · ")
 }
 
 /// 입력창. 제목에 모드와 누르는 중인 키(vim showcmd: `d2`), visual로 고른 글은 뒤집어 칠한다
@@ -1614,7 +1626,7 @@ fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::Mar
     let border = if focused { hl(Hl::WinBorder) } else { hl(Hl::WinBorderNC) };
     let mode = s.mode_label.as_ref().map(|m| format!(" · {m}")).unwrap_or_default();
     let showcmd = s.showcmd.as_ref().filter(|_| focused).map(|k| format!(" · {k}")).unwrap_or_default();
-    let title = format!(" 입력{mode}{showcmd} ");
+    let title = t!("view.input_title", mode = mode, showcmd = showcmd).into_owned();
     let visible_h = (area.height.saturating_sub(2)) as usize;
     let shown: Vec<Line> = lines
         .iter()
@@ -1746,7 +1758,7 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
     let mut panel = Panel::bordered().border_style(hl(Hl::PmenuBorder)).title_bottom(Line::from(count).right_aligned()).style(hl(Hl::Pmenu));
     // 글 가운데는 스킬만 보인다 (내장 명령은 글 맨 앞에서만 돈다)
     if m.mid && m.entries.iter().all(|e| e.skill) {
-        panel = panel.title_bottom(Line::from(" 스킬 ").left_aligned());
+        panel = panel.title_bottom(Line::from(t!("view.completion_skills").into_owned()).left_aligned());
     }
     f.render_widget(Paragraph::new(lines).block(panel), rect);
     if m.docs_visible() {
@@ -1772,16 +1784,17 @@ fn draw_completion_docs(f: &mut Frame, area: Rect, menu: Rect, e: &crate::comple
     };
     let inner = w.saturating_sub(4).max(8);
     let mut text: Vec<Line> = vec![];
-    let desc = if e.desc.is_empty() { "(설명 없음)" } else { e.desc.as_str() };
+    let no_desc = t!("view.completion_no_desc");
+    let desc = if e.desc.is_empty() { &*no_desc } else { e.desc.as_str() };
     for l in desc.lines() {
         text.extend(wrap(l, inner).into_iter().map(|t| Line::styled(t, hl(Hl::Pmenu))));
     }
     if let Some(h) = &e.hint {
         text.push(Line::raw(""));
-        text.extend(wrap(&format!("인자: {h}"), inner).into_iter().map(|t| Line::styled(t, hl(Hl::PmenuExtra))));
+        text.extend(wrap(&t!("view.completion_args", hint = h), inner).into_iter().map(|t| Line::styled(t, hl(Hl::PmenuExtra))));
     }
     if !e.aliases.is_empty() {
-        text.extend(wrap(&format!("다른 이름: {}", e.aliases.join(", ")), inner).into_iter().map(|t| Line::styled(t, hl(Hl::PmenuExtra))));
+        text.extend(wrap(&t!("view.completion_aliases", aliases = e.aliases.join(", ")), inner).into_iter().map(|t| Line::styled(t, hl(Hl::PmenuExtra))));
     }
     let max_h = 14usize.min((area.height as usize).saturating_sub(2));
     let body_h = text.len().min(max_h.saturating_sub(2)).max(1);
@@ -1810,18 +1823,25 @@ fn draw_completion_docs(f: &mut Frame, area: Rect, menu: Rect, e: &crate::comple
 fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
     let line = match () {
         _ if !s.connected => Line::styled(
-            fit_hints(&[(0, "코어와 연결 끊김"), (2, "1초마다 다시 붙어 본다"), (1, "Ctrl+R 코어를 띄우고 붙기"), (1, "Ctrl+Q 나가기")], area.width as usize),
+            fit_hints(
+                &[(0, t!("view.footer_disconnected")), (2, t!("view.footer_retrying")), (1, t!("view.footer_restart_core")), (1, t!("view.footer_quit"))],
+                area.width as usize,
+            ),
             hl(Hl::ErrorMsg),
         ),
         _ if s.focus == Focus::Permission && s.hints.is_none() => Line::styled(
-            fit_hints(&[(0, "답 창: ↑↓·숫자·Enter"), (1, "Esc 나가기"), (2, "Tab 다른 곳으로"), (3, "Ctrl+X 멈추기"), (1, "Ctrl+Q 나가기")], area.width as usize),
+            fit_hints(
+                &[(0, t!("view.footer_answer_pane")), (1, t!("view.footer_leave")), (2, t!("view.footer_elsewhere")), (3, t!("view.footer_stop")), (1, t!("view.footer_quit"))],
+                area.width as usize,
+            ),
             dim(),
         ),
         _ if s.hints.is_some() => {
             // 플러그인 모드: 이 모드에 묶인 키를 정의한 순서대로 보여 준다
             let hints = s.hints.as_ref().expect("있다");
             let mut items: Vec<(u8, &str)> = hints.iter().enumerate().map(|(i, h)| (i.min(200) as u8, h.as_str())).collect();
-            let quit = s.key_name(crate::keymap::Action::Quit).map(|k| format!("{k} 나가기"));
+            // 플러그인이 설명을 따로 주지 않은 줄과 같은 모양 (`키 동작 이름표`): 이미 있으면 더하지 않는다
+            let quit = s.key_name(crate::keymap::Action::Quit).map(|k| format!("{k} {}", crate::keymap::Action::Quit.label()));
             if let Some(q) = &quit {
                 if !hints.iter().any(|h| h == q) {
                     items.push((0, q));
@@ -1831,31 +1851,51 @@ fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
         }
         _ => {
             // (중요도, 안내). 숫자가 작을수록 먼저 넣는다
-            let items: &[(u8, &str)] = match s.focus {
-                Focus::Input => &[
-                    (0, "Enter 보내기"),
-                    (4, "Alt+Enter 줄바꿈"),
-                    (2, "Tab 대화 창"),
-                    (5, "Ctrl+C 지우기"),
-                    (3, "Ctrl+X 멈추기"),
-                    (6, "Ctrl+O 세션"),
-                    (7, "Ctrl+N 새 세션"),
-                    (8, "Ctrl+T 세션 트리"),
-                    (1, "Ctrl+Q 나가기"),
+            let items: Vec<(u8, std::borrow::Cow<'static, str>)> = match s.focus {
+                Focus::Input => vec![
+                    (0, t!("view.footer_send")),
+                    (4, t!("view.footer_newline")),
+                    (2, t!("view.footer_to_transcript")),
+                    (5, t!("view.footer_clear")),
+                    (3, t!("view.footer_stop")),
+                    (6, t!("view.footer_sessions")),
+                    (7, t!("view.footer_new_session")),
+                    (8, t!("view.footer_tree")),
+                    (1, t!("view.footer_quit")),
                 ],
-                Focus::Transcript => &[
-                    (0, "↑↓ 블록"),
-                    (3, "Home/End 처음/끝"),
-                    (2, "Enter 펼치기/접기"),
-                    (1, "Esc 입력창"),
-                    (4, "Ctrl+X 멈추기"),
-                    (1, "Ctrl+Q 나가기"),
+                Focus::Transcript => vec![
+                    (0, t!("view.footer_blocks")),
+                    (3, t!("view.footer_first_last")),
+                    (2, t!("view.footer_fold")),
+                    (1, t!("view.footer_to_input")),
+                    (4, t!("view.footer_stop")),
+                    (1, t!("view.footer_quit")),
                 ],
-                Focus::Permission => &[(0, "↑↓ 고르기"), (0, "Enter 확정"), (1, "Esc 나가기"), (1, "Tab 다른 곳으로"), (2, "Ctrl+X 멈추기")],
-                Focus::Tree => &[(0, "↑↓ 고르기"), (0, "Enter 열기"), (2, "Del 지우기"), (1, "Esc 입력창"), (3, "Ctrl+T 닫기"), (1, "Ctrl+Q 나가기")],
-                Focus::Board => &[(0, "↑↓ 고르기"), (0, "Enter 원래 메시지로"), (2, "Del 지우기"), (1, "Esc 입력창"), (3, "Ctrl+P 닫기"), (1, "Ctrl+Q 나가기")],
+                Focus::Permission => vec![
+                    (0, t!("view.footer_choose")),
+                    (0, t!("view.footer_confirm")),
+                    (1, t!("view.footer_leave")),
+                    (1, t!("view.footer_elsewhere")),
+                    (2, t!("view.footer_stop")),
+                ],
+                Focus::Tree => vec![
+                    (0, t!("view.footer_choose")),
+                    (0, t!("view.footer_open")),
+                    (2, t!("view.footer_delete")),
+                    (1, t!("view.footer_to_input")),
+                    (3, t!("view.footer_close_tree")),
+                    (1, t!("view.footer_quit")),
+                ],
+                Focus::Board => vec![
+                    (0, t!("view.footer_choose")),
+                    (0, t!("view.footer_to_source")),
+                    (2, t!("view.footer_delete")),
+                    (1, t!("view.footer_to_input")),
+                    (3, t!("view.footer_close_board")),
+                    (1, t!("view.footer_quit")),
+                ],
             };
-            Line::styled(fit_hints(items, area.width as usize), dim())
+            Line::styled(fit_hints(&items, area.width as usize), dim())
         }
     };
     f.render_widget(Paragraph::new(line), area);
@@ -1910,7 +1950,7 @@ fn head_lines(text: &str, n: usize) -> String {
     if all.len() <= n {
         return text.to_string();
     }
-    format!("{}\n… ({}줄 더 · 전부 펴기)", all[..n].join("\n"), all.len() - n)
+    format!("{}\n{}", all[..n].join("\n"), t!("view.more_lines_open_full", n = all.len() - n))
 }
 
 fn tool_icon(t: &ToolItem) -> (Icon, Hl) {
@@ -1935,8 +1975,8 @@ fn tool_head(t: &ToolItem) -> String {
 /// 그림 결과 한 줄: `[그림 image/png · 4×3 · 73 B]`
 fn image_line(i: &crate::model::ImageInfo) -> String {
     match i.size {
-        Some((w, h)) => format!("[그림 {} · {w}×{h} · {} B]", i.mime, i.bytes),
-        None => format!("[그림 {} · {} B]", i.mime, i.bytes),
+        Some((w, h)) => t!("view.image_sized", mime = i.mime, w = w, h = h, bytes = i.bytes).into_owned(),
+        None => t!("view.image", mime = i.mime, bytes = i.bytes).into_owned(),
     }
 }
 
@@ -1946,9 +1986,9 @@ fn other_pieces(raw: &serde_json::Value) -> Vec<String> {
         serde_json::Value::Array(items) => items
             .iter()
             .filter(|i| !matches!(i.get("type").and_then(|t| t.as_str()), Some("text" | "image")))
-            .map(|i| format!("[조각 {}] {}", i.get("type").and_then(|t| t.as_str()).unwrap_or("?"), i))
+            .map(|i| t!("view.result_piece", kind = i.get("type").and_then(|t| t.as_str()).unwrap_or("?"), json = i).into_owned())
             .collect(),
-        other => vec![format!("[결과] {other}")],
+        other => vec![t!("view.result_other", json = other).into_owned()],
     }
 }
 
@@ -1981,7 +2021,7 @@ fn child_summary(it: &Item, width: usize, cwd: &str) -> Vec<ScreenRow> {
             prefixed_rows(&tool_head(c), &truncate(&shorten(&c.title, cwd), width.saturating_sub(6)), width, hl(st), hl(Hl::ToolTitle))
         }
         Item::Agent { text, .. } => prefixed_rows("", &truncate(first_line(text).unwrap_or(""), width), width, Style::new(), Style::new()),
-        Item::Thought { text, .. } => vec![marked("▸ ", format!("생각 ({}자)", text.chars().count()), hl(Hl::Thinking))],
+        Item::Thought { text, .. } => vec![marked("▸ ", t!("view.thought_chars", n = text.chars().count()).into_owned(), hl(Hl::Thinking))],
         other => item_lines(other, width, cwd).into_iter().take(1).collect(),
     }
 }
@@ -2027,7 +2067,7 @@ fn tool_lines(t: &ToolItem, width: usize, cwd: &str) -> Vec<ScreenRow> {
         let tools = t.children.iter().filter(|c| matches!(c, Item::Tool(_))).count();
         let texts = t.children.iter().filter(|c| matches!(c, Item::Agent { .. })).count();
         let name = subagent_name(t).map(|n| format!(" {n}")).unwrap_or_default();
-        format!("↳ 서브에이전트{name} · 도구 {tools} · 글 {texts}")
+        t!("view.subagent_summary", name = name, tools = tools, texts = texts).into_owned()
     };
     if t.collapsed {
         if let Some(first) = t.output.as_deref().and_then(first_line) {
@@ -2060,7 +2100,7 @@ fn tool_lines(t: &ToolItem, width: usize, cwd: &str) -> Vec<ScreenRow> {
                 v.extend(prefixed_rows("  ", &l, width, Style::new(), st));
             }
             if extra > 0 {
-                v.extend(prefixed_rows("  ", &format!("… ({extra}줄 더 · 전부 펴기)"), width, Style::new(), out));
+                v.extend(prefixed_rows("  ", &t!("view.more_lines_open_full", n = extra), width, Style::new(), out));
             }
         }
     } else if let Some(input) = &t.raw_input {
@@ -2080,7 +2120,7 @@ fn tool_lines(t: &ToolItem, width: usize, cwd: &str) -> Vec<ScreenRow> {
     }
     if let Some(raw) = &t.raw_output {
         if t.full {
-            v.extend(prefixed_rows("  ", &format!("원래 결과:\n{}", serde_json::to_string_pretty(raw).unwrap_or_default()), width, Style::new(), dim()));
+            v.extend(prefixed_rows("  ", &t!("view.raw_result", json = serde_json::to_string_pretty(raw).unwrap_or_default()), width, Style::new(), dim()));
         } else {
             for piece in other_pieces(raw) {
                 v.extend(prefixed_rows("  ", &truncate(&piece, width.saturating_sub(2)), width, Style::new(), dim()));
@@ -2107,21 +2147,21 @@ fn tool_lines(t: &ToolItem, width: usize, cwd: &str) -> Vec<ScreenRow> {
 /// 에이전트 출력의 이름표 (ADR-0023 `agent_output`). 아는 `source`는 이름을 붙인다 (표현)
 pub fn output_label(o: &OutputItem) -> String {
     match o.kind {
-        AgentOutputKind::TaskNotification => "작업 알림".into(),
+        AgentOutputKind::TaskNotification => t!("view.output_task_notification").into_owned(),
         AgentOutputKind::Hook => match o.raw.get("hook_name").and_then(|h| h.as_str()) {
-            Some(h) => format!("훅 {h}"),
-            None => "훅".into(),
+            Some(h) => t!("view.output_hook_named", name = h).into_owned(),
+            None => t!("view.output_hook").into_owned(),
         },
         // 0.1.0의 에이전트는 Claude Code 하나라 이름을 둔다 (다른 어댑터가 생기면 세션의 에이전트 이름으로)
-        AgentOutputKind::CliText | AgentOutputKind::Interrupted => "Claude Code 글".into(),
-        AgentOutputKind::Stderr => "표준 에러".into(),
-        AgentOutputKind::UnsupportedRequest => "porchr가 답하지 못한 요청".into(),
+        AgentOutputKind::CliText | AgentOutputKind::Interrupted => t!("view.output_cli_text").into_owned(),
+        AgentOutputKind::Stderr => t!("view.output_stderr").into_owned(),
+        AgentOutputKind::UnsupportedRequest => t!("view.output_unsupported_request").into_owned(),
         AgentOutputKind::Unlisted => match o.source.as_str() {
-            "system/compact_boundary" => "대화 압축 (system/compact_boundary)".into(),
-            "stdout" => "JSON 아닌 출력".into(),
-            other => format!("모르는 출력 ({other})"),
+            "system/compact_boundary" => t!("view.output_compact_boundary").into_owned(),
+            "stdout" => t!("view.output_not_json").into_owned(),
+            other => t!("view.output_unlisted", source = other).into_owned(),
         },
-        AgentOutputKind::Unknown => format!("에이전트 출력 ({})", o.source),
+        AgentOutputKind::Unknown => t!("view.output_unknown", source = o.source).into_owned(),
     }
 }
 
@@ -2131,7 +2171,7 @@ fn output_lines(o: &OutputItem, width: usize) -> Vec<ScreenRow> {
     let st = dim();
     if o.collapsed {
         let first = match o.kind {
-            AgentOutputKind::UnsupportedRequest => o.text.as_deref().map(|t| format!("{t} → 오류로 답했다")),
+            AgentOutputKind::UnsupportedRequest => o.text.as_deref().map(|t| t!("view.output_answered_error", text = t).into_owned()),
             _ => o.text.as_deref().and_then(first_line).map(String::from),
         };
         let line = match first {
@@ -2145,12 +2185,12 @@ fn output_lines(o: &OutputItem, width: usize) -> Vec<ScreenRow> {
         v.extend(prefixed_rows("  ", t, width, Style::new(), st));
     }
     let raw = serde_json::to_string_pretty(&o.raw).unwrap_or_default();
-    v.extend(prefixed_rows("  ", &format!("원래 JSON:\n{raw}"), width, Style::new(), st));
+    v.extend(prefixed_rows("  ", &t!("view.raw_json", json = raw), width, Style::new(), st));
     v
 }
 
 fn permission_lines(p: &PermissionItem, width: usize, cwd: &str) -> Vec<ScreenRow> {
-    let head = format!("권한 요청 · {}", permission_title(&p.request.tool_call, cwd));
+    let head = t!("view.permission_head", title = permission_title(&p.request.tool_call, cwd));
     let mut v = prefixed_rows(&format!("{} ", icons::get(Icon::Permission)), &head, width, hl(Hl::Asking), hl(Hl::Asking));
     let who = p.by.clone().unwrap_or_default();
     let why = p.message.clone().map(|m| format!(" {m}")).unwrap_or_default();
@@ -2158,14 +2198,14 @@ fn permission_lines(p: &PermissionItem, width: usize, cwd: &str) -> Vec<ScreenRo
     let chosen = p.option_id.as_ref().and_then(|id| p.request.options.iter().find(|o| &o.option_id == id));
     let allow_name = match chosen {
         Some(o) if o.kind == PermissionOptionKind::AllowAlways => o.name.clone(),
-        _ => "허용".into(),
+        _ => t!("view.decision_allowed").into_owned(),
     };
     let (text, style) = match p.decision {
-        None => ("기다리는 중".to_string(), hl(Hl::Asking).add_modifier(Modifier::BOLD)),
+        None => (t!("view.waiting").into_owned(), hl(Hl::Asking).add_modifier(Modifier::BOLD)),
         Some(Decision::Allow) => (format!("→ {allow_name} ({who})"), hl(Hl::Allowed)),
-        Some(Decision::Deny) => (format!("→ 거절 ({who}){why}"), hl(Hl::Denied)),
-        Some(Decision::Cancelled) => (format!("→ 닫힘 ({who}){why}"), dim()),
-        Some(Decision::Unknown) => (format!("→ 끝남 ({who}){why}"), dim()),
+        Some(Decision::Deny) => (t!("view.decision_rejected", who = who, why = why).into_owned(), hl(Hl::Denied)),
+        Some(Decision::Cancelled) => (t!("view.decision_closed", who = who, why = why).into_owned(), dim()),
+        Some(Decision::Unknown) => (t!("view.decision_ended", who = who, why = why).into_owned(), dim()),
     };
     v.extend(prefixed_rows("  ", &text, width, style, style));
     // 계획 승인이면 계획 글을 대화에 남긴다
@@ -2185,22 +2225,22 @@ fn indented(r: ScreenRow) -> ScreenRow {
 }
 
 fn question_lines(q: &QuestionItem, width: usize) -> Vec<ScreenRow> {
-    let mut v = prefixed_rows(&format!("{} ", icons::get(Icon::Question)), &format!("질문 · {}", q.request.message), width, hl(Hl::Asking), hl(Hl::Asking));
+    let mut v = prefixed_rows(&format!("{} ", icons::get(Icon::Question)), &t!("view.question_head", message = q.request.message), width, hl(Hl::Asking), hl(Hl::Asking));
     let who = q.by.clone().unwrap_or_default();
     let why = q.message.clone().map(|m| format!(" {m}")).unwrap_or_default();
     let line = |text: String, style: Style| ScreenRow::new(Line::from(vec![Span::raw("  "), Span::styled(text, style)]), 2);
     match q.action {
-        None => v.push(line("기다리는 중".into(), hl(Hl::Asking).add_modifier(Modifier::BOLD))),
+        None => v.push(line(t!("view.waiting").into_owned(), hl(Hl::Asking).add_modifier(Modifier::BOLD))),
         Some(ElicitationAction::Accept) => {
             for (key, prop) in question_fields(&q.request) {
                 let label = prop.title().map(String::from).unwrap_or_else(|| key.clone());
-                let answer = q.content.as_ref().and_then(|c| c.get(key)).map(|a| a.display()).unwrap_or_else(|| "(건너뜀)".into());
+                let answer = q.content.as_ref().and_then(|c| c.get(key)).map(|a| a.display()).unwrap_or_else(|| t!("view.question_skipped").into_owned());
                 v.extend(prefixed_rows("  ", &format!("{label}: {answer}"), width, Style::new(), hl(Hl::Allowed)));
             }
-            v.push(line(format!("→ 답함 ({who})"), dim()));
+            v.push(line(t!("view.question_answered", who = who).into_owned(), dim()));
         }
-        Some(ElicitationAction::Decline) => v.push(line(format!("→ 답하지 않음 ({who})"), hl(Hl::Denied))),
-        Some(ElicitationAction::Cancel | ElicitationAction::Unknown) => v.push(line(format!("→ 닫힘 ({who}){why}"), dim())),
+        Some(ElicitationAction::Decline) => v.push(line(t!("view.question_declined", who = who).into_owned(), hl(Hl::Denied))),
+        Some(ElicitationAction::Cancel | ElicitationAction::Unknown) => v.push(line(t!("view.decision_closed", who = who, why = why).into_owned(), dim())),
     }
     v
 }
@@ -2219,9 +2259,9 @@ fn item_lines(item: &Item, width: usize, cwd: &str) -> Vec<ScreenRow> {
         Item::Thought { text, collapsed, .. } => {
             let style = hl(Hl::Thinking);
             if *collapsed {
-                vec![marked("▸ ", format!("생각 ({}자)", text.chars().count()), style)]
+                vec![marked("▸ ", t!("view.thought_chars", n = text.chars().count()).into_owned(), style)]
             } else {
-                let mut v = vec![marked("▾ ", "생각".into(), style)];
+                let mut v = vec![marked("▾ ", t!("view.thought").into_owned(), style)];
                 v.extend(crate::markdown::render_rows(text, width, style));
                 v
             }
@@ -2229,7 +2269,7 @@ fn item_lines(item: &Item, width: usize, cwd: &str) -> Vec<ScreenRow> {
         Item::Tool(t) => tool_lines(t, width, cwd),
         Item::Plan { entries } => {
             let done = entries.iter().filter(|e| e.status == PlanEntryStatus::Completed).count();
-            let mut v = vec![marked(&format!("{} ", icons::get(Icon::Plan)), format!("계획 ({}개 중 {done}개 끝)", entries.len()), Style::new().add_modifier(Modifier::BOLD))];
+            let mut v = vec![marked(&format!("{} ", icons::get(Icon::Plan)), t!("view.plan_progress", done = done, n = entries.len()).into_owned(), Style::new().add_modifier(Modifier::BOLD))];
             for e in entries {
                 let (mark, mark_style, style) = match e.status {
                     PlanEntryStatus::Completed => ("  ✓ ", hl(Hl::PlanDone), dim()),
@@ -2244,15 +2284,16 @@ fn item_lines(item: &Item, width: usize, cwd: &str) -> Vec<ScreenRow> {
         Item::Question(q) => question_lines(q, width),
         Item::TurnEnd { stop_reason, is_error, errors, collapsed } => {
             // 오류 글이 있으면 줄에 수를 붙이고, 펴면 글 전부 (TurnEnded.errors)
-            let n = if errors.is_empty() { String::new() } else { format!(" · 오류 글 {}", errors.len()) };
+            let n = if errors.is_empty() { String::new() } else { t!("view.turn_error_count", n = errors.len()).into_owned() };
             let (text, style) = match stop_reason.as_str() {
-                "end_turn" if !is_error => (format!("── 턴 끝{n} ──"), hl(Hl::TurnEnd)),
-                "cancelled" => (format!("── 중단됨{n} ──"), hl(Hl::TurnCancelled)),
-                "process_exited" => (format!("── 에이전트 프로세스가 끝났다{n} ──"), hl(Hl::TurnError)),
-                "core_restarted" => (format!("── 코어가 다시 떠서 턴이 끊겼다{n} ──"), hl(Hl::TurnError)),
-                other if *is_error => (format!("── 턴 끝 · 오류 ({other}){n} ──"), hl(Hl::TurnError)),
-                other => (format!("── 턴 끝 · {other}{n} ──"), hl(Hl::TurnEnd)),
+                "end_turn" if !is_error => (t!("view.turn_end", errors = n), hl(Hl::TurnEnd)),
+                "cancelled" => (t!("view.turn_cancelled", errors = n), hl(Hl::TurnCancelled)),
+                "process_exited" => (t!("view.turn_process_exited", errors = n), hl(Hl::TurnError)),
+                "core_restarted" => (t!("view.turn_core_restarted", errors = n), hl(Hl::TurnError)),
+                other if *is_error => (t!("view.turn_end_error", reason = other, errors = n), hl(Hl::TurnError)),
+                other => (t!("view.turn_end_reason", reason = other, errors = n), hl(Hl::TurnEnd)),
             };
+            let text = text.into_owned();
             let mut v = vec![ScreenRow::plain(Line::styled(text, style))];
             if !*collapsed {
                 for e in errors {
