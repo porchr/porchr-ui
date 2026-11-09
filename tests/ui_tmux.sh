@@ -1262,10 +1262,10 @@ TM=("${TM_DEFAULT[@]}")
 "$BIN" stop > /dev/null
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 SIDI="$("$BIN" new --cwd "$SANDBOX")"
-mkdir -p "$TMP/brew/Cellar/porchr-ui/9/bin" "$TMP/brew/bin" "$TMP/brew/Cellar/porchr-ui/9/share/porchr/plugins" "$TMP/empty-data"
-cp "$UI" "$TMP/brew/Cellar/porchr-ui/9/bin/porchr-ui"
-ln -s ../Cellar/porchr-ui/9/bin/porchr-ui "$TMP/brew/bin/porchr-ui"
-cp -R "$NVIM" "$TMP/brew/Cellar/porchr-ui/9/share/porchr/plugins/porchr-nvim"
+mkdir -p "$TMP/brew/Cellar/porchr/9/bin" "$TMP/brew/bin" "$TMP/brew/Cellar/porchr/9/share/porchr/plugins" "$TMP/empty-data"
+cp "$UI" "$TMP/brew/Cellar/porchr/9/bin/porchr-ui"
+ln -s ../Cellar/porchr/9/bin/porchr-ui "$TMP/brew/bin/porchr-ui"
+cp -R "$NVIM" "$TMP/brew/Cellar/porchr/9/share/porchr/plugins/porchr-nvim"
 # 깐 porchr인 척: --version만 다른 판으로 답하고 나머지는 진짜에게
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "porchr 9.9.9"; exit 0; }\nexec "%s" "$@"\n' "$BIN" > "$TMP/brew/bin/porchr"; chmod +x "$TMP/brew/bin/porchr"
 "${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true

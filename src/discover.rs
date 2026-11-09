@@ -71,7 +71,7 @@ pub struct Request<'a> {
 }
 
 /// 플러그인을 찾는 폴더: 데이터 폴더(`data`, 설치 스크립트), 그다음 실행 파일(`exe`) 옆 `../share/porchr/plugins` (Homebrew).
-/// 실행 파일은 부른 경로(`/opt/homebrew/bin/porchr-ui`)와 링크를 푼 경로(`…/Cellar/porchr-ui/<버전>/bin/porchr-ui`)를 다 본다.
+/// 실행 파일은 부른 경로(`/opt/homebrew/bin/porchr-ui`)와 링크를 푼 경로(`…/Cellar/porchr/<버전>/bin/porchr-ui`)를 다 본다.
 /// 같은 폴더는 한 번만
 pub fn plugin_dirs(data: PathBuf, exe: Option<PathBuf>) -> Vec<PathBuf> {
     let mut dirs = vec![data];
@@ -287,7 +287,7 @@ mod tests {
     fn plugins_next_to_the_binary_after_the_data_dir() {
         // Homebrew: <prefix>/bin/porchr-ui, <prefix>/share/porchr/plugins/porchr-nvim (ADR-0029)
         let t = tmp("brew");
-        let brew = t.0.join("Cellar/porchr-ui/0.1.0");
+        let brew = t.0.join("Cellar/porchr/0.1.0");
         std::fs::create_dir_all(brew.join("bin")).unwrap();
         std::fs::write(brew.join("bin/porchr-ui"), "").unwrap();
         std::fs::create_dir_all(t.0.join("bin")).unwrap();
@@ -311,7 +311,7 @@ mod tests {
         std::fs::write(in_brew.join("init.lua"), "").unwrap();
         let f = found(&dirs);
         assert_eq!(f.plugins.len(), 1, "{f:?}");
-        assert!(f.plugins[0].entry.ends_with("Cellar/porchr-ui/0.1.0/share/porchr/plugins/porchr-nvim/init.lua"), "{f:?}");
+        assert!(f.plugins[0].entry.ends_with("Cellar/porchr/0.1.0/share/porchr/plugins/porchr-nvim/init.lua"), "{f:?}");
         std::fs::write(t.0.join("config.toml"), "[ui]\nplugins = [\"porchr-nvim\"]\n").unwrap();
         assert_eq!(found(&dirs).plugins.len(), 1, "이름으로 고른 것도 실행 파일 옆에서 찾는다");
         std::fs::remove_file(t.0.join("config.toml")).unwrap();
@@ -323,9 +323,9 @@ mod tests {
         install(&t.0.join("data"), "porchr-nvim", PLUGIN_API - 1);
         let f = found(&dirs);
         assert_eq!(f.plugins.len(), 1, "{f:?}");
-        assert!(f.plugins[0].entry.ends_with("Cellar/porchr-ui/0.1.0/share/porchr/plugins/porchr-nvim/init.lua"), "{f:?}");
+        assert!(f.plugins[0].entry.ends_with("Cellar/porchr/0.1.0/share/porchr/plugins/porchr-nvim/init.lua"), "{f:?}");
         assert_eq!(f.notices.len(), 1, "{f:?}");
-        assert!(f.notices[0].contains(&format!("API {}", PLUGIN_API - 1)) && f.notices[0].contains("Cellar/porchr-ui"), "건너뛴 까닭과 대신 읽은 곳: {f:?}");
+        assert!(f.notices[0].contains(&format!("API {}", PLUGIN_API - 1)) && f.notices[0].contains("Cellar/porchr/0.1.0/share"), "건너뛴 까닭과 대신 읽은 곳: {f:?}");
         std::fs::write(t.0.join("config.toml"), "[ui]\nplugins = [\"porchr-nvim\"]\n").unwrap();
         assert!(found(&dirs).plugins[0].entry.ends_with("share/porchr/plugins/porchr-nvim/init.lua"), "이름으로 고른 것도");
         std::fs::remove_file(t.0.join("config.toml")).unwrap();
