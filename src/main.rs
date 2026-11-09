@@ -128,11 +128,13 @@ fn load_plugins(plugins: &[discover::PluginSource], user_init: Option<&discover:
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let paths = Paths::from_env()?;
+    // 언어를 고른 뒤에 실행 인자를 읽는다 (--help도 그 언어). 상태 폴더를 몰라도 --help·--version은 된다 (검토 R6)
+    let paths = Paths::from_env();
     // 글 언어 (ADR-0028·0032): 설정 파일 맨 위 `lang` > 영어. porchr-ui 글과 코어 crate가 만드는 글(코어 연결·프로토콜 알림)이 같이 따른다.
     // 켤 때 한 번만 읽는다 (바꾸면 porchr-ui를 다시 띄운다)
-    let lang_warning = porchr_client::lang::apply(&paths.config);
+    let lang_warning = paths.as_ref().ok().and_then(|p| porchr_client::lang::apply(&p.config));
     let args = Args::parse();
+    let paths = paths?;
     let (client, notes) = MuxClient::connect(&paths, true).await?;
     // 세션을 만들거나 붙기 전에 프로토콜 버전부터 본다. 맞지 않아도 알리고 계속 돈다 (ADR-0012)
     let compat = App::hello(&client).await;

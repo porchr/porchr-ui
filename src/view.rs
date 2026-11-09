@@ -398,7 +398,8 @@ fn draw_confirm(f: &mut Frame, area: Rect, s: &UiState) {
     let Some(c) = &s.confirm else { return };
     let w = area.width.saturating_sub(4).clamp(20, 64);
     let inner_w = w.saturating_sub(4) as usize;
-    let mut lines: Vec<Line> = c.lines.iter().map(|l| Line::raw(truncate(l, inner_w))).collect();
+    // 설명 줄은 접는다 (자르면 영어에서 휴지통 자리가 통째로 안 보였다, 검토 R7)
+    let mut lines: Vec<Line> = c.lines.iter().flat_map(|l| wrap(l, inner_w)).map(Line::raw).collect();
     lines.push(Line::raw(""));
     lines.push(Line::styled(truncate(&t!("view.confirm_hint"), inner_w), hl(Hl::FloatHint)));
     let h = (lines.len() as u16 + 2).min(area.height);
@@ -1690,7 +1691,8 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
             let used = 1 + label_w + if hint_w > 0 { 2 + hint_w } else { 0 } + 2 + 1;
             (hint_w, desc_w.min(max_inner.saturating_sub(used)).min(48))
         }
-        Kind::Word => (0, 4),
+        // 낱말 출처 칸은 가장 긴 출처 이름 폭 (한국어는 모두 4칸, 영어는 History가 7칸: 검토 R2)
+        Kind::Word => (0, crate::complete::Source::ALL.iter().map(|s| str_width(&s.label())).max().unwrap_or(4)),
     };
     let inner = (1 + label_w + if hint_w > 0 { 2 + hint_w } else { 0 } + if extra_w > 0 { 2 + extra_w } else { 0 } + 1).min(max_inner).max(8);
     let rows = m.entries.len().min(MAX_ROWS);
@@ -3604,6 +3606,17 @@ mod tests {
         assert!(!scr.contains("Enter 보내기"), "바닥 줄을 끄면 안 보인다\n{scr}");
         assert!(scr.lines().nth(18).unwrap().starts_with('└'), "그 줄만큼 입력창이 내려온다\n{scr}");
         assert!(scr.lines().nth(19).unwrap().starts_with("porchr · "), "머리줄은 입력창 아래, 맨 아래 줄 (ADR-0019)\n{scr}");
+    }
+
+    /// 확인 창의 긴 설명 줄은 접는다 (검토 R7: 자르면 영어 글의 끝, 휴지통 자리가 안 보였다)
+    #[test]
+    fn confirm_lines_wrap() {
+        let mut s = state_with("multiturn", false);
+        let long = "Moves the session to the trash; delete it from there to remove it for good (trash/ in the state folder)";
+        s.confirm = Some(crate::overlay::Confirm { title: " 지우기 ".into(), lines: vec![long.into()], yes: vec![] });
+        let scr = screen(&mut s, 100, 30);
+        assert!(scr.contains("(trash/ in the state folder)"), "{scr}");
+        assert!(!scr.contains('…'), "자르지 않는다\n{scr}");
     }
 
     /// 알림 수준 (로드맵 8b I7): 주의·오류는 테두리 제목과 색, 기록은 뜨지 않는다, 오류는 더 오래 보인다

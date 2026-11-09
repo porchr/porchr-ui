@@ -127,6 +127,8 @@ pub enum Source {
 }
 
 impl Source {
+    pub const ALL: [Source; 3] = [Source::Input, Source::History, Source::Body];
+
     pub fn label(self) -> Cow<'static, str> {
         match self {
             Source::Input => t!("complete.source_input"),
