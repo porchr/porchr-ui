@@ -734,10 +734,10 @@ impl Action {
             Action::InsertRegister => t!("keymap.insert_register"),
             Action::ThemePick => t!("keymap.theme_pick"),
             Action::SetupPermission => t!("keymap.setup_permission"),
-            Action::Motion(m) => m.label().into(),
-            Action::TextObj(o) => o.label().into(),
-            Action::Op(o) => o.label().into(),
-            Action::Edit(c) => c.label().into(),
+            Action::Motion(m) => m.label(),
+            Action::TextObj(o) => o.label(),
+            Action::Op(o) => o.label(),
+            Action::Edit(c) => c.label(),
             Action::Compl(c) => c.label(),
         }
     }
