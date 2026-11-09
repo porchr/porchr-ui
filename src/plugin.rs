@@ -472,6 +472,7 @@ impl PluginHost {
 
     /// 첫 모드로 들어간다. 안내 문구의 키와 키맵 목록도 채운다
     pub fn start(&mut self, st: &mut UiState) {
+        let restarted = self.started;
         st.footer = self.hintline;
         st.clipboard = self.clipboard;
         st.input.set_indent_opts(self.autoindent, self.shiftwidth);
@@ -492,6 +493,11 @@ impl PluginHost {
         self.sync_keys(st);
         if let Some(m) = self.mode.clone() {
             self.set_mode(&m, st);
+        }
+        // 세션을 바꿨는데 글을 받는 모드였으면: 모드는 그대로라 set_mode가 INSERT를 열지 않는다. 들어온 입력창에서 연다 (검토 R1)
+        if let Some(m) = restarted.then(|| self.current_mode()).flatten().filter(|m| m.input) {
+            st.begin_insert();
+            st.input.set_replace(m.replace);
         }
     }
 
@@ -700,6 +706,15 @@ impl PluginHost {
         let normal = self.reg.borrow().modes.iter().find(|m| !m.input && m.visual.is_none()).map(|m| m.name.clone());
         if let Some(n) = normal {
             self.set_mode(&n, st);
+        }
+    }
+
+    /// 세션을 바꾸기 직전 (app.rs `attach`): 글을 받는 모드면 나가는 입력창의 INSERT를 마무리한다 (실행 취소 한 번·`.`·숫자 붙은 INSERT,
+    /// 커서는 그대로). 들어오는 입력창은 `start`가 다시 연다 (검토 R1: INSERT `Ctrl+o` 뒤 세션 키, 지운 세션에서 옮길 때)
+    pub fn before_switch(&mut self, st: &mut UiState) {
+        if self.current_mode().is_some_and(|m| m.input) {
+            st.input.keep_cursor_on_end();
+            st.end_insert();
         }
     }
 
@@ -1699,6 +1714,8 @@ fn normal_fallback(a: Action) -> Option<Action> {
         Action::Down => Action::Motion(Motion::Down),
         Action::Home => Action::Motion(Motion::LineStart),
         Action::End => Action::Motion(Motion::LineEnd),
+        // Alt+→: 단어 끝 뒤는 줄 끝 너머일 수 있어 normal에서는 끝 글자로 돌아와 걸린다. normal·visual·대화 창에서는 `e` (검토 R2)
+        Action::Motion(Motion::WordEndAfter) => Action::Motion(Motion::WordEnd),
         Action::Delete => Action::Edit(EditCmd::DeleteChar),
         Action::Newline | Action::DeleteWordBack | Action::ClearInput => return None,
         a => a,
@@ -3296,6 +3313,76 @@ mod tests {
         assert_eq!(back.mode_label.as_deref(), Some("NORMAL"));
         press(&mut h, &mut back, "u");
         assert_eq!(back.input.text(), "", "실행 취소 기록도 그 세션 것");
+    }
+
+    /// app.rs `attach`와 같은 순서로 세션을 바꾼다
+    fn switch(h: &mut PluginHost, st: &mut UiState, to: &porchr_proto::SessionInfo) -> UiState {
+        h.before_switch(st);
+        let mut next = st.for_session(to);
+        h.start(&mut next);
+        next
+    }
+
+    #[test]
+    fn nvim_switch_in_insert_keeps_undo_per_session() {
+        // 검토 R1: INSERT에서(Ctrl+o 뒤 세션 키 등) 세션을 바꾸면 되살린 글의 INSERT가 열리지 않아 u가 그 앞 것까지 지웠다
+        use crate::sessions::tests::info;
+        use porchr_proto::SessionState::Idle;
+        let mut h = nvim();
+        let mut st = state();
+        let (si, ti) = (info("s", Idle, 1, 1), info("t", Idle, 2, 2));
+        h.start(&mut st);
+        press(&mut h, &mut st, "iabc<Esc>");
+        let mut t = switch(&mut h, &mut st, &ti);
+        press(&mut h, &mut t, "iq");
+        let mut s = switch(&mut h, &mut t, &si);
+        assert_eq!(s.mode_label.as_deref(), Some("INSERT"));
+        press(&mut h, &mut s, "xyz<Esc>");
+        assert_eq!(s.input.text(), "abxyzc", "INSERT는 되살린 커서 자리에서 이어진다");
+        press(&mut h, &mut s, "u");
+        assert_eq!(s.input.text(), "abc", "u는 이번 INSERT만 되돌린다");
+        let mut t = switch(&mut h, &mut s, &ti);
+        assert_eq!(t.input.text(), "q");
+        press(&mut h, &mut t, "u");
+        assert_eq!(t.input.text(), "", "나갈 때 INSERT를 마무리해서 q가 실행 취소 한 번");
+    }
+
+    #[test]
+    fn nvim_alt_right_in_normal_crosses_lines_like_e() {
+        // 검토 R2: NORMAL·visual·대화 창에서 단어 끝 뒤는 줄 끝 너머라 끝 글자로 돌아와 그 자리에 걸렸다 → `e`
+        let mut h = nvim();
+        let mut st = state();
+        h.start(&mut st);
+        press(&mut h, &mut st, "ifoo<Esc>obar<Esc>gg0");
+        assert_eq!(st.input.text(), "foo\nbar");
+        let alt_f = KeyEvent::new(KeyCode::Char('f'), KeyModifiers::ALT);
+        h.on_key(&alt_f, &mut st);
+        assert_eq!(st.input.cursor(), 2);
+        h.on_key(&alt_f, &mut st);
+        assert_eq!(st.input.cursor(), 6, "다음 줄 단어 끝으로");
+        h.on_key(&KeyEvent::new(KeyCode::Left, KeyModifiers::ALT), &mut st);
+        assert_eq!(st.input.cursor(), 4);
+    }
+
+    #[test]
+    fn nvim_restored_draft_does_not_reopen_completion_on_cursor_move() {
+        // 검토 R5: 되살린 글을 자동완성이 "바뀐 글"로 봐서 커서만 옮겨도 슬래시 메뉴가 떴다
+        use crate::sessions::tests::info;
+        use porchr_proto::SessionState::Idle;
+        let mut h = nvim();
+        let mut st = compl_state();
+        h.start(&mut st);
+        press(&mut h, &mut st, "i/co");
+        assert!(st.completion.is_some());
+        let (sid, cmds) = (st.session_id.clone(), st.transcript.commands.clone());
+        let mut t = switch(&mut h, &mut st, &info("t", Idle, 2, 2));
+        let mut back = switch(&mut h, &mut t, &info(&sid, Idle, 1, 1));
+        // 다시 받는 기록이 명령 목록을 채운 뒤 (app.rs attach의 구독)
+        back.transcript.commands = cmds;
+        assert_eq!(back.input.text(), "/co");
+        h.on_key(&KeyEvent::new(KeyCode::Left, KeyModifiers::NONE), &mut back);
+        back.completion_refresh();
+        assert!(back.completion.is_none(), "커서만 옮기면 메뉴를 열지 않는다");
     }
 
     #[test]

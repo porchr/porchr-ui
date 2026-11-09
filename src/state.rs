@@ -696,6 +696,8 @@ impl UiState {
         if let Some((input, marks)) = inputs.remove(&info.session_id) {
             st.input = input;
             st.input_marks = marks;
+            // 자동완성이 되살린 글을 "새로 친 글"로 보지 않게 (검토 R5: 커서만 옮겨도 슬래시 메뉴가 떴다)
+            st.compl_seen = (st.input.text().to_string(), st.input.cursor());
         }
         st.other_inputs = inputs;
         // 레지스터와 시스템 클립보드는 세션과 상관없다 (nvim 레지스터도 버퍼마다가 아니다). 점검 A 2026-11-09:
@@ -1050,6 +1052,7 @@ impl UiState {
             self.prev_session = None;
         }
         self.other_marks.remove(id);
+        self.other_inputs.remove(id);
     }
 
     /// 지금 세션이 지워진 뒤 갈 세션: 바로 전 세션 → 가장 최근에 움직인 세션. 없으면 None (새 세션을 만든다)
@@ -1851,6 +1854,20 @@ mod tests {
         let again = back.for_session(&ti);
         assert_eq!(again.input.text(), "t 글");
         assert_eq!(again.other_inputs.get("s").map(|(i, _)| i.text()), Some("s에서 쓰던 글!"));
+    }
+
+    #[test]
+    fn removed_session_drops_its_draft() {
+        // 검토 R4: 지운 세션의 쓰던 글이 남았다
+        use crate::sessions::tests::info;
+        use porchr_proto::SessionState::Idle;
+        let mut s = fresh();
+        s.sessions.set_all(vec![info("s", Idle, 1, 1), info("t", Idle, 2, 2)]);
+        typing(&mut s, "s 글");
+        let mut t = s.for_session(&info("t", Idle, 2, 2));
+        assert!(t.other_inputs.contains_key("s"));
+        t.remove_session("s");
+        assert!(!t.other_inputs.contains_key("s"));
     }
 
     #[test]
