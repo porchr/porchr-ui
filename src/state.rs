@@ -627,7 +627,7 @@ impl UiState {
         let text = text.trim_end_matches('\n').to_string();
         let n = text.lines().count().max(1);
         self.body.flash_item(self.selected);
-        self.notify(format!("블록 원문을 복사했다 ({n}줄)"));
+        self.notify(t!("state.block_yanked", n = n));
         self.yanked(Some(Register::lines(format!("{text}\n"))))
     }
 
@@ -817,7 +817,7 @@ impl UiState {
                     self.list = None;
                     if let Some(n) = picked.filter(|n| *n != before) {
                         self.set_theme(&n);
-                        self.notify(format!("테마 {n}. 이 창을 닫을 때까지 간다. 늘 쓰려면 설정 파일에 [ui] theme = \"{n}\""));
+                        self.notify(t!("state.theme_picked", name = n));
                     }
                 }
             }
@@ -973,7 +973,7 @@ impl UiState {
     /// 테마를 바꾼다 (그린 Markdown 캐시도 비운다). 없는 이름이면 알리고 false
     pub fn set_theme(&mut self, name: &str) -> bool {
         let Some(e) = self.themes.get(name) else {
-            self.notify(format!("테마 {name}이(가) 없다 (고르기: theme.pick)"));
+            self.warn(t!("state.theme_missing", name = name));
             return false;
         };
         crate::theme::set_current(e.theme.clone());
@@ -990,20 +990,20 @@ impl UiState {
             .iter()
             .map(|e| {
                 let mut desc = match (e.theme.name.as_str(), e.theme.background.as_deref()) {
-                    (crate::theme::TERMINAL, _) => "터미널 색을 따른다 (ANSI 16색)".to_string(),
-                    (_, Some("dark")) => "어두운 바탕".into(),
-                    (_, Some("light")) => "밝은 바탕".into(),
+                    (crate::theme::TERMINAL, _) => t!("state.theme_desc_terminal").into_owned(),
+                    (_, Some("dark")) => t!("state.theme_desc_dark").into_owned(),
+                    (_, Some("light")) => t!("state.theme_desc_light").into_owned(),
                     (_, other) => other.unwrap_or("").to_string(),
                 };
                 if e.theme.name == now {
-                    desc = format!("{desc} · 지금 테마").trim_start_matches(" · ").to_string();
+                    desc = t!("state.theme_desc_current", desc = desc).trim_start_matches(" · ").to_string();
                 }
                 ListRow::new([e.source.label(), e.theme.name.clone(), desc])
             })
             .collect();
-        let mut l = ListView::new(format!(" 테마 고르기 ({}개) ", rows.len()), rows, "맞는 테마가 없다");
+        let mut l = ListView::new(t!("state.theme_list_title", n = rows.len()), rows, t!("state.theme_list_empty"));
         l.picker.cursor = self.themes.entries.iter().position(|e| e.theme.name == now).unwrap_or(0);
-        l.hint = "↑↓ 미리 보기 · Enter 정하기 · Esc 되돌리기 · 글자로 거르기".into();
+        l.hint = t!("state.theme_list_hint").into_owned();
         l.kind = ListKind::Theme { before: now };
         l
     }
@@ -1159,8 +1159,8 @@ impl UiState {
             .iter()
             .map(|id| match self.sessions.get(id) {
                 Some(i) => {
-                    let now = if *id == self.session_id { " (지금 세션)" } else { "" };
-                    let busy = if i.state.in_turn() { " · 턴 도는 중" } else { "" };
+                    let now = if *id == self.session_id { t!("state.delete_current") } else { "".into() };
+                    let busy = if i.state.in_turn() { t!("state.delete_in_turn") } else { "".into() };
                     format!("{}{now}{busy}", crate::sessions::label(i))
                 }
                 None => crate::sessions::short(id),
@@ -1168,28 +1168,28 @@ impl UiState {
             .collect();
         let mut lines: Vec<String> = names.iter().take(6).map(|n| format!("· {n}")).collect();
         if names.len() > 6 {
-            lines.push(format!("· … 외 {}개", names.len() - 6));
+            lines.push(t!("state.delete_more", n = names.len() - 6).into_owned());
         }
         lines.push(String::new());
-        lines.push("돌던 에이전트는 멈추고 기록은 휴지통(상태 폴더의 trash/)으로 옮긴다".into());
-        self.confirm = Some(Confirm { title: format!(" 세션 {}개 지우기 ", ids.len()), lines, yes: vec![Effect::DeleteSessions(ids)] });
+        lines.push(t!("state.delete_note").into_owned());
+        self.confirm = Some(Confirm { title: t!("state.delete_title", n = ids.len()).into_owned(), lines, yes: vec![Effect::DeleteSessions(ids)] });
     }
 
     /// 트리 `y` (`tree.yank`, 로드맵 T9): 커서 줄의 세션 id 전체(폴더 줄이면 폴더 경로)를 복사한다.
     /// 본문 `y`와 같은 길이다: 레지스터에 넣고, 클립보드를 쓰면(`porchr.opt.clipboard`) 시스템 클립보드에도. 글자 단위라 입력창에 `p`로 붙는다
     fn tree_yank(&mut self) -> Option<Effect> {
         let (what, text) = match self.tree.cursor_key(&self.sessions) {
-            Some(crate::tree::Key::Session(id)) => ("세션 id", id),
-            Some(crate::tree::Key::Folder(path)) => ("폴더 경로", path),
+            Some(crate::tree::Key::Session(id)) => (t!("state.yank_session_id"), id),
+            Some(crate::tree::Key::Folder(path)) => (t!("state.yank_folder_path"), path),
             None => {
-                self.notify("세션이 없다");
+                self.notify(t!("state.no_sessions"));
                 return None;
             }
         };
         if self.clipboard {
-            self.notify(format!("{what}를 복사했다: {text}"));
+            self.notify(t!("state.tree_yanked", what = what, text = text));
         } else {
-            self.notify(format!("{what}를 porchr 레지스터에만 넣었다: {text} (시스템 클립보드에도 넣으려면 porchr.opt.clipboard = \"unnamedplus\")"));
+            self.notify(t!("state.tree_yanked_register", what = what, text = text));
         }
         self.yanked(Some(Register::chars(text)))
     }
@@ -1381,7 +1381,7 @@ impl UiState {
                     return None;
                 }
                 if self.in_turn() {
-                    self.notify(format!("턴이 도는 중이다. 끝난 뒤에 보낸다{}", self.hint(Action::Cancel, "멈추기")));
+                    self.warn(t!("state.turn_running", hint = self.hint(Action::Cancel, &t!("state.hint_cancel"))));
                     return None;
                 }
                 // 입력창은 코어가 받았을 때 비운다 (app.rs)
@@ -1532,7 +1532,7 @@ impl UiState {
             }
             Action::AskFocus => {
                 if self.transcript.pending.is_empty() {
-                    self.notify("답을 기다리는 요청이 없다");
+                    self.notify(t!("state.no_pending"));
                 } else if self.focus != Focus::Permission {
                     // 답 창에서 Esc를 누르면 여기로 돌아온다 (Tab으로 들어오면 처음 자리로)
                     self.prev_focus = self.focus;
@@ -1609,7 +1609,7 @@ impl UiState {
             Action::TreeYank => return self.tree_yank(),
             Action::TreeScope => {
                 if self.tree.root.is_none() {
-                    self.notify("진입 경로를 몰라서 늘 모든 세션을 보인다");
+                    self.warn(t!("state.tree_scope_unknown"));
                 } else {
                     self.tree.toggle_scope(&self.sessions);
                 }
@@ -1637,24 +1637,24 @@ impl UiState {
             Action::SessionDelete => self.confirm_delete(vec![self.session_id.clone()]),
             Action::SessionNextWaiting => match self.next_waiting() {
                 Some(id) => return Some(Effect::SwitchSession(id)),
-                None => self.notify("답을 기다리는 다른 세션이 없다"),
+                None => self.notify(t!("state.no_waiting_session")),
             },
             Action::SessionPrev | Action::SessionNext => match self.session_step(if a == Action::SessionPrev { -1 } else { 1 }) {
                 Some(id) => return Some(Effect::SwitchSession(id)),
-                None => self.notify("다른 세션이 없다"),
+                None => self.notify(t!("state.no_other_session")),
             },
             Action::SessionOther => match self.prev_session.clone().filter(|id| self.sessions.get(id).is_some()) {
                 Some(id) => return Some(Effect::SwitchSession(id)),
-                None => self.notify("바로 전에 보던 세션이 없다"),
+                None => self.notify(t!("state.no_prev_session")),
             },
             // 내장 키맵: 지금 창의 내장 키 (플러그인이면 plugin.rs가 그 창 전용 키맵으로 바꿔 띄운다)
             Action::KeymapWindow => {
                 let place = self.focus.label();
                 let rows: Vec<ListRow> = crate::keymap::BUILTIN.iter().filter(|(p, _, _)| *p == crate::keymap::Place::Win(self.focus)).map(|(_, k, a)| ListRow::new([(*k).into(), a.label()])).collect();
-                self.list = Some(ListView::new(format!(" {place} 키 "), rows, "이 창에만 쓰는 키가 없다"));
+                self.list = Some(ListView::new(t!("state.window_keys_title", place = place), rows, t!("state.window_keys_empty")));
             }
             Action::KeymapList => {
-                self.list = Some(ListView::new(format!(" 키맵 ({}개) ", self.keymap_rows.len()), self.keymap_rows.clone(), "맞는 키가 없다"));
+                self.list = Some(ListView::new(t!("state.keymap_title", n = self.keymap_rows.len()), self.keymap_rows.clone(), t!("state.keymap_empty")));
             }
             Action::NotifyHistory => self.list = Some(self.history_list()),
             Action::ThemePick => self.list = Some(self.theme_list()),
