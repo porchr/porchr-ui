@@ -17,7 +17,7 @@
 #       세션 찾기(단계 6-2: Space sg 창, Ctrl+T 범위, Enter로 다른 세션의 그 블록·/ 찾는 글, 서브에이전트, 보드 항목, Space sw, --seq, 내장 Ctrl+F)
 #       처음 실행 창(7-1a: 셋의 순서·Claude Code 경고·처음엔 고른 줄 없음, Esc는 기억하지 않음, 켤 때 만든 세션도 답을 씀, Space ap, porchr setup과 같은 답),
 #       사용자 init.lua(7-1a: 플러그인 뒤에 읽기, --no-plugins, 고장 나면 빼고), 한·중·일 입력기(T-3b: porchr.on_ui와 README의 macism 예),
-#       설치(7-2: 실행 파일 옆 share의 플러그인, 깐 porchr와 도는 코어의 판 차이), 기본값 tmux(E10: 한글·줄바꿈 키·Esc·Shift+Enter·passthrough)
+#       설치(7-2: 실행 파일 옆 share의 플러그인, 깐 porchr와 도는 코어의 판 차이), NFD 한글(점검 A: 그릴 때만 완성형), 기본값 tmux(E10: 한글·줄바꿈 키·Esc·Shift+Enter·passthrough)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -1276,6 +1276,20 @@ wait_for "입력 · NORMAL" || fail "데이터 폴더가 비어 있으면 실행
 wait_for "깐 porchr 9.9.9 · 도는 코어 $("$BIN" --version | cut -d' ' -f2) · 도는 턴이 없을 때 porchr stop" || fail "옆의 porchr가 도는 코어와 판이 다르면 에이전트 줄에 (idle에도)"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 pass "설치: 실행 파일 옆 share의 플러그인(Homebrew 자리), 깐 porchr와 도는 코어의 판 차이는 에이전트 줄에"
+
+# --- NFD 한글 (점검 A 고칠 것 9): Finder가 만든 이름처럼 풀어진 한글은 그릴 때만 완성형으로 보낸다.
+# tmux 3.5a는 풀어진 가운뎃소리·끝소리 자모를 한 칸씩 세어 뒤 글자를 민다 (porchr-ui는 2칸으로 센다) ---
+ui "$SIDI" --no-plugins
+NAME="[보고서_최종.txt] 끝"; PAT='│\[보고서_최종\.txt\] 끝'
+text "$NAME"; wait_for "$PAT" || fail "NFC로 친 이름"
+L_NFC="$(screen | grep -- "$PAT")"; X_NFC="$("${TM[@]}" display -p -t ui '#{cursor_x}')"
+keys C-c; sleep 0.3; has "$PAT" && fail "Ctrl+C로 입력을 지운다"
+text "$(python3 -c 'import sys, unicodedata; sys.stdout.write(unicodedata.normalize("NFD", sys.argv[1]))' "$NAME")"
+wait_for "$PAT" || fail "NFD로 친 이름도 tmux에는 완성형으로 그린다"
+[ "$(screen | grep -- "$PAT")" = "$L_NFC" ] || fail "NFD 줄이 NFC 줄과 같아야 한다 (뒤 글자·테두리가 밀리지 않는다)"
+[ "$("${TM[@]}" display -p -t ui '#{cursor_x}')" = "$X_NFC" ] || fail "커서 열도 같다"
+keys C-q; wait_for "\[ui 끝남\]"
+pass "NFD 한글: 그릴 때만 완성형으로, tmux 화면 줄·커서가 NFC로 친 것과 같다"
 
 # --- 기본값 tmux (E10, 로드맵 F8): 설정 파일 없는 tmux 서버(-f /dev/null). 위 시험 대부분도 이 서버에서 돈다.
 # 사용자 tmux와 다른 기본값을 굳혀 둔다. 바뀌면 porchr-ui README "tmux에서" 줄도 고친다 ---

@@ -43,6 +43,30 @@ pub fn input_scrolloff(rows: usize) -> usize {
 /// 화면: [세션 트리 | 대화(+맨 아래 에이전트 줄) / 답 창 / 입력창 / 머리줄 / 바닥 안내 줄 | 맥락 보드].
 /// 머리줄은 입력창 아래에 둔다 (ADR-0019). 입력창 + 머리줄은 화면 세로의 50%까지 자란다. 플러그인 상태줄은 없다 (ADR-0017)
 pub fn draw(f: &mut Frame, s: &mut UiState) {
+    draw_frame(f, s);
+    compose_hangul(f.buffer_mut());
+}
+
+/// 그릴 때만: 칸마다 풀어진 한글(첫소리 + 가운뎃소리 (+ 끝소리) 자모, Finder가 만든 NFD 이름 등)을 완성형(NFC)으로 합쳐 보낸다
+/// (점검 A 고칠 것 9). tmux 3.5a는 가운뎃소리·끝소리 자모를 한 칸씩 세어 뒤 글자가 밀린다. 폭은 같은 2칸이고,
+/// 기록·복사·편집은 원래 글 그대로다 (PHILOSOPHY 1번의 "표현"). 합칠 완성형이 없는 옛한글은 그대로
+fn compose_hangul(buf: &mut ratatui::buffer::Buffer) {
+    use unicode_normalization::UnicodeNormalization;
+    use unicode_width::UnicodeWidthStr;
+    let loose = |c: char| matches!(c, '\u{1160}'..='\u{11FF}' | '\u{D7B0}'..='\u{D7FF}');
+    for cell in buf.content.iter_mut() {
+        let sym = cell.symbol();
+        if !sym.chars().any(loose) {
+            continue;
+        }
+        let nfc: String = sym.nfc().collect();
+        if nfc != sym && nfc.width() == sym.width() {
+            cell.set_symbol(&nfc);
+        }
+    }
+}
+
+fn draw_frame(f: &mut Frame, s: &mut UiState) {
     let full = f.area();
     s.screen_width = full.width;
     // 바탕 (테마의 Normal에 바탕색이 있으면 화면 전체를 칠한다. terminal은 아무것도 안 한다)
@@ -2397,6 +2421,25 @@ mod tests {
         let scr = screen(&mut s, 140, 10);
         assert!(scr.contains("MCP 연결 중 1"), "턴 동안은 에이전트 줄에\n{scr}");
         assert!(!scr.lines().next().unwrap().contains("MCP"), "머리줄에는 없다\n{scr}");
+    }
+
+    #[test]
+    fn nfd_hangul_is_drawn_composed_but_text_stays() {
+        // 점검 A 고칠 것 9: Finder가 만든 NFD 한글(보 = ᄇ + ᅩ)은 그릴 때만 완성형으로 (tmux 3.5a가 풀어진 모음을 한 칸씩 센다)
+        let nfd = "[\u{1107}\u{1169}\u{1100}\u{1169}\u{1109}\u{1165}_\u{110E}\u{116C}\u{110C}\u{1169}\u{11BC}.txt]";
+        let old = "\u{1100}\u{119E}"; // 옛한글 ᄀ + ᆞ: 합칠 완성형이 없다
+        let mut s = state_with("multiturn", false);
+        s.input.insert_str(&format!("{nfd} {old} e\u{0301}"));
+        let scr = screen(&mut s, 100, 24);
+        let line = scr.lines().find(|l| l.contains(".txt]")).expect(&scr);
+        assert!(line.contains("[보고서_최종.txt] \u{1100}\u{119E} e\u{0301}"), "한글만 완성형으로, 옛한글·é는 그대로\n{line:?}");
+        assert!(!line.contains('\u{1169}'), "{line:?}");
+        assert_eq!(s.input.text(), format!("{nfd} {old} e\u{0301}"), "입력창 글은 원래 글 그대로 (그리기만)");
+        let at = |l: &str| l.find("txt]").map(|i| l[..i].width());
+        let mut plain = state_with("multiturn", false);
+        plain.input.insert_str("[보고서_최종.txt]");
+        let p = screen(&mut plain, 100, 24);
+        assert_eq!(at(line), at(p.lines().find(|l| l.contains(".txt]")).unwrap()), "폭은 NFC로 친 글과 같다");
     }
 
     #[test]
