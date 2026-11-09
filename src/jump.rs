@@ -63,7 +63,7 @@ impl UiState {
         let Some(seq) = hit.seq else {
             return match &hit.board_item_id {
                 Some(id) => HitOutcome::Board(id.clone()),
-                None => HitOutcome::Missing("갈 메시지가 없다".into()),
+                None => HitOutcome::Missing(t!("jump.no_message").into()),
             };
         };
         if seq > self.transcript.last_seq {
@@ -72,7 +72,7 @@ impl UiState {
         // 서브에이전트 안쪽 이벤트는 블록을 만들지 않고 부모 도구 블록 안에 든다 (부모를 못 찾았으면 제자리에 있다)
         let item = hit.parent_tool_call_id.as_deref().and_then(|id| self.transcript.item_of_tool(id)).or_else(|| self.transcript.item_at_seq(seq));
         let Some(item) = item else {
-            return HitOutcome::Missing(format!("그 메시지를 찾지 못했다 (seq {seq})"));
+            return HitOutcome::Missing(t!("jump.message_not_found").into());
         };
         // 대소문자는 가리지 않는다 (코어 검색과 같게)
         let pattern = crate::search_all::hit_word(hit).map(|w| Pattern::word(&w, false, search::Opts { ignorecase: true, ..self.search_opts }));
@@ -115,7 +115,7 @@ impl UiState {
                 self.hl_on = self.search_opts.hlsearch;
             }
             // 화면 글에 없는 말 (줄여 그린 경로, 줄을 넘은 묶은 말 등): `/` 찾는 글로 두면 n이 엉뚱한 곳으로 간다
-            (Some(p), None) => self.notify(format!("그 블록 처음으로 왔다 (찾은 말 '{}'이 화면 글에는 보이지 않는다: 줄여 그린 글일 수 있다)", p.text)),
+            (Some(p), None) => self.notify(t!("jump.word_not_shown", word = p.text)),
             (None, _) => {}
         }
         HitOutcome::Done
@@ -232,9 +232,9 @@ impl UiState {
             Err(miss) => {
                 self.found = None;
                 let msg = match (miss, forward) {
-                    (Miss::None, _) => format!("못 찾았다: {}", p.display()),
-                    (Miss::Edge, true) => format!("끝까지 찾았다 (wrapscan이 꺼져 처음으로 돌지 않는다): {}", p.display()),
-                    (Miss::Edge, false) => format!("처음까지 찾았다 (wrapscan이 꺼져 끝으로 돌지 않는다): {}", p.display()),
+                    (Miss::None, _) => t!("jump.not_found", pattern = p.display()),
+                    (Miss::Edge, true) => t!("jump.hit_bottom", pattern = p.display()),
+                    (Miss::Edge, false) => t!("jump.hit_top", pattern = p.display()),
                 };
                 self.notify(msg);
             }
@@ -255,7 +255,7 @@ impl UiState {
             return;
         }
         let Some(l) = self.last_search.clone() else {
-            self.notify("찾은 글이 없다 (/로 찾는다)");
+            self.notify(t!("jump.no_previous_search"));
             return;
         };
         self.hl_on = self.search_opts.hlsearch;
@@ -270,7 +270,7 @@ impl UiState {
             Origin::Input { .. } => (self.input.text(), self.input.cursor()),
         };
         let Some((s, e, keyword)) = search::word_under(text, cursor) else {
-            self.notify("커서 아래에 낱말이 없다");
+            self.notify(t!("jump.no_word_under_cursor"));
             return;
         };
         let word = text[s..e].to_string();
@@ -438,7 +438,7 @@ impl UiState {
             match &self.last_search {
                 Some(l) => l.pattern.clone(),
                 None => {
-                    self.notify("찾을 글이 없다");
+                    self.notify(t!("jump.nothing_to_search"));
                     return None;
                 }
             }
@@ -520,7 +520,7 @@ impl UiState {
             Origin::Input { .. } => (self.input.text(), self.input.cursor()),
         };
         let Some((s, e, keyword)) = search::word_under(text, cursor) else {
-            self.notify("커서 아래에 낱말이 없다");
+            self.notify(t!("jump.no_word_under_cursor"));
             return;
         };
         let word = text[s..e].to_string();
@@ -619,7 +619,7 @@ impl UiState {
             return self.input_mark_char(a, c);
         }
         if !self.body_cursor() {
-            self.notify("마크는 입력창과 대화 창에서 쓴다");
+            self.warn(t!("jump.marks_where"));
             return;
         }
         if self.body.is_empty() {
@@ -632,7 +632,7 @@ impl UiState {
                     self.marks.letters.insert(c, here);
                 }
                 '\'' | '`' => self.body_jumped(here),
-                _ => self.notify(format!("마크는 a~z만 된다: {c}")),
+                _ => self.warn(t!("jump.bad_mark_set", mark = c)),
             },
             Action::MarkJump | Action::MarkJumpLine => {
                 let Some(m) = self.body_mark(c) else { return };
@@ -655,12 +655,12 @@ impl UiState {
             'a'..='z' => self.marks.letters.get(&c).copied(),
             '\'' | '`' => self.marks.context,
             _ => {
-                self.notify(format!("대화 창의 마크는 a~z와 '만 된다: {c}"));
+                self.warn(t!("jump.bad_mark", mark = c));
                 return None;
             }
         };
         if target.is_none() {
-            self.notify(format!("마크 {c}가 없다"));
+            self.notify(t!("jump.no_mark", mark = c));
         }
         target
     }
@@ -687,14 +687,14 @@ impl UiState {
             let p = self.body.pos_of((m.item, m.off));
             let s: String = t[edit::line_start(t, p)..edit::line_end(t, p)].trim().chars().take(40).collect();
             if s.is_empty() {
-                "(빈 줄)".into()
+                t!("jump.empty_line").into()
             } else {
                 s
             }
         };
         let mut entries: Vec<WhichEntry> = vec![];
         if let Some(m) = &self.marks.context {
-            entries.push(WhichEntry { key: "'".into(), label: format!("뛰기 전 · {}", line(m)), group: false });
+            entries.push(WhichEntry { key: "'".into(), label: t!("jump.before_jump", line = line(m)).into(), group: false });
         }
         for (c, m) in &self.marks.letters {
             entries.push(WhichEntry { key: c.to_string(), label: line(m), group: false });

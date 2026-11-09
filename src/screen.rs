@@ -239,9 +239,9 @@ impl UiState {
         let Some((t, p)) = self.text_here() else { return };
         let g = &t[p..edit::next(t, p)];
         let msg = match a {
-            Action::CharInfo if g.is_empty() || g == "\n" => "글자가 없다 (NUL)".to_string(),
-            Action::CharInfo => g.chars().map(|c| format!("<{c}> {}, 16진 {:02x}, 8진 {:o}", c as u32, c as u32, c as u32)).collect::<Vec<_>>().join(" "),
-            Action::ByteInfo if g.is_empty() || g == "\n" => "글자가 없다 (NUL)".to_string(),
+            Action::CharInfo if g.is_empty() || g == "\n" => t!("screen.nul").to_string(),
+            Action::CharInfo => g.chars().map(|c| t!("screen.char_info", char = c, dec = c as u32, hex = format!("{:02x}", c as u32), oct = format!("{:o}", c as u32)).to_string()).collect::<Vec<_>>().join(" "),
+            Action::ByteInfo if g.is_empty() || g == "\n" => t!("screen.nul").to_string(),
             Action::ByteInfo => g.chars().map(|c| c.to_string().bytes().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join(" + "),
             _ => {
                 let (line, lines) = (edit::line_of(t, p) + 1, edit::line_count(t));
@@ -249,7 +249,7 @@ impl UiState {
                 let cols = (crate::wrap::str_width(&t[ls..p]) + 1, crate::wrap::str_width(&t[ls..edit::line_end(t, p)]));
                 let words = t.split_whitespace().count();
                 let word = t[..p].split_whitespace().count() + usize::from(t[p..].starts_with(|c: char| !c.is_whitespace()) && !t[..p].ends_with(|c: char| !c.is_whitespace()));
-                format!("열 {} / {}, 줄 {line} / {lines}, 낱말 {} / {words}, 바이트 {} / {}", cols.0, cols.1, word.max(1).min(words.max(1)), p + 1, t.len())
+                t!("screen.position_info", col = cols.0, cols = cols.1, line = line, lines = lines, word = word.max(1).min(words.max(1)), words = words, byte = p + 1, bytes = t.len()).to_string()
             }
         };
         self.notify(msg);
@@ -278,7 +278,7 @@ impl UiState {
         match target {
             Some(t) if !word.is_empty() => Some(crate::state::Effect::Open(t)),
             _ => {
-                self.notify("커서 아래에 주소나 있는 경로가 없다");
+                self.notify(t!("screen.nothing_to_open"));
                 None
             }
         }

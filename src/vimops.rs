@@ -473,7 +473,7 @@ impl UiState {
                     let done = if c == Cmd::Undo { self.input.undo() } else { self.input.redo() };
                     if !done {
                         if i == 0 {
-                            self.notify(if c == Cmd::Undo { "더 되돌릴 것이 없다" } else { "다시 할 것이 없다" });
+                            self.notify(if c == Cmd::Undo { t!("vimops.oldest_change") } else { t!("vimops.newest_change") });
                         }
                         break;
                     }

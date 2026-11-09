@@ -1,0 +1,23 @@
+_version: 2
+# inmarks.rs: 입력창의 바꾼 곳 목록(g; g,)·마크·U 알림
+inmarks.changelist_empty:
+  en: "Change list is empty"
+  ko: "바꾼 곳 목록이 비었다"
+inmarks.changelist_start:
+  en: "At start of change list"
+  ko: "바꾼 곳 목록의 처음이다"
+inmarks.changelist_end:
+  en: "At end of change list"
+  ko: "바꾼 곳 목록의 끝이다"
+inmarks.no_mark:
+  en: "No mark %{mark}"
+  ko: "마크 %{mark}가 없다"
+inmarks.unknown_mark:
+  en: "Unknown mark: %{mark}"
+  ko: "모르는 마크: %{mark}"
+inmarks.bad_mark_set:
+  en: "Only marks a-z and ' can be set: %{mark}"
+  ko: "둘 수 있는 마크는 a~z와 '이다: %{mark}"
+inmarks.no_line_to_undo:
+  en: "No line to undo (U only undoes changes within one line)"
+  ko: "되돌릴 줄이 없다 (U는 한 줄 안에서 바꾼 것만)"
