@@ -298,13 +298,11 @@ impl App {
         if n.method == notify::SESSIONS_CHANGED {
             if let Ok(info) = serde_json::from_value::<SessionInfo>(n.params) {
                 for w in self.state.sessions.update(info) {
-                    if self.notifier.wants(&w, &self.state.session_id) {
-                        if let Some(seq) = self.notifier.sequence(&w) {
-                            let mut out = std::io::stdout();
-                            let _ = out.write_all(seq.as_bytes());
-                            let _ = out.flush();
-                        }
+                    // 지금 세션의 턴 끝은 턴 끝 이벤트가 알린다 (아래 EVENT, 검토 R3)
+                    if w.kind == crate::sessions::AlertKind::TurnEnd && w.session_id == self.state.session_id {
+                        continue;
                     }
+                    self.ring(&w);
                     // 턴 끝은 데스크톱 알림만 (다른 세션의 턴 끝은 트리·고르기 창의 상태로 보인다)
                     if w.session_id != self.state.session_id && w.kind == crate::sessions::AlertKind::Wait {
                         let hint = self.state.hint(crate::keymap::Action::SessionNextWaiting, &t!("app.hint_go"));
@@ -324,9 +322,31 @@ impl App {
         if !self.state.apply_event(&ev) {
             return vec![];
         }
+        // 턴 끝 알림 (로드맵 8b I8): 구독한 때의 지난 이벤트를 다시 받는 동안(`replay_seq`까지)은 알리지 않는다
+        if ev.seq > self.state.replay_seq && ev.kind == "turn_ended" {
+            let ended = ev.typed().and_then(|e| match e.body {
+                porchr_proto::EventBody::TurnEnded(t) => Some(t),
+                _ => None,
+            });
+            let info = self.state.sessions.get(&ev.session_id).cloned();
+            if let Some(w) = ended.zip(info).and_then(|(t, i)| crate::sessions::turn_end_alert(&i, &t)) {
+                self.ring(&w);
+            }
+        }
         match self.plugin.as_mut() {
             Some(p) => p.on_event(&ev, &mut self.state),
             None => vec![],
+        }
+    }
+
+    /// 터미널 알림 (벨·OSC 9·OSC 777): `[ui] notify`·`notify_scope`·`notify_turn_end`가 바라면
+    fn ring(&self, w: &crate::sessions::NewWait) {
+        if self.notifier.wants(w, &self.state.session_id) {
+            if let Some(seq) = self.notifier.sequence(w) {
+                let mut out = std::io::stdout();
+                let _ = out.write_all(seq.as_bytes());
+                let _ = out.flush();
+            }
         }
     }
 

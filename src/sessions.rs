@@ -2,7 +2,9 @@
 //!
 //! - 목록은 붙을 때 `session.list`로 받고, 코어가 모든 연결에 보내는 `sessions.changed`로 고친다
 //! - 새 권한 요청·질문이 생기면 알린다 (벨·OSC 9·OSC 777, 설정 `[ui] notify`). 붙을 때 이미 기다리던 것은 알리지 않는다
-//! - 턴이 끝나도 알린다 (로드맵 8b I8): 세션 상태가 턴 중(도는 중·답 대기)에서 쉼·끝남으로 바뀔 때. `[ui] notify_turn_end = false`로 끈다
+//! - 턴이 끝나도 알린다 (로드맵 8b I8, `[ui] notify_turn_end = false`로 끈다). 이 UI가 보는 세션은 턴 끝 이벤트(`turn_ended`)로
+//!   ([`turn_end_alert`]: 멈춘 턴은 알리지 않고, 오류·프로세스 끝남은 글을 가른다). 다른 세션(`notify_scope = "all"`)은 이벤트를 받지 않아
+//!   상태 변화로: 턴 중(도는 중·답 대기)이던 세션이 쉼·끝남이 되면 (보내기 실패처럼 턴 없이 쉼으로 돌아온 것도 끝으로 센다, 검토 R3)
 //! - 고르기 창: 답을 기다리는 세션 → 턴이 도는 세션 → 최근 순. 글을 치면 이름·폴더·id로 거른다
 
 use crate::input::TextInput;
@@ -15,6 +17,8 @@ pub struct Sessions {
     pub list: Vec<SessionInfo>,
     /// 이미 본 기다리는 요청 id (새로 생긴 것만 알린다)
     known: HashSet<String>,
+    /// 마지막으로 본 상태가 턴 중이던 세션 (모르는 상태는 이것을 바꾸지 않는다: 더 새 코어의 턴 중 상태를 거쳐도 끝을 놓치지 않게, 검토 R4)
+    turning: HashSet<String>,
 }
 
 /// 알릴 일: 새로 생긴 답 대기나 끝난 턴
@@ -54,6 +58,7 @@ impl Sessions {
         for i in &list {
             self.known.extend(pending_ids(i).cloned());
         }
+        self.turning = list.iter().filter(|i| i.state.in_turn()).map(|i| i.session_id.clone()).collect();
         self.list = list;
     }
 
@@ -74,11 +79,13 @@ impl Sessions {
                 news.push(alert(t!("sessions.question", message = e.message).into_owned(), AlertKind::Wait));
             }
         }
-        // 턴 끝: 전에 본 상태가 턴 중이었고 이제 쉼·끝남이다 (처음 보는 세션, 모르는 상태는 알리지 않는다)
-        let was_in_turn = self.get(&info.session_id).is_some_and(|old| old.state.in_turn());
+        // 턴 끝 (다른 세션용, 맨 위 주석): 턴 중이던 세션이 쉼·끝남이 됐다 (처음 보는 세션, 모르는 상태는 알리지 않는다)
         match info.state {
-            SessionState::Idle if was_in_turn => news.push(alert(t!("sessions.turn_ended").into_owned(), AlertKind::TurnEnd)),
-            SessionState::Exited if was_in_turn => news.push(alert(t!("sessions.agent_exited").into_owned(), AlertKind::TurnEnd)),
+            s if s.in_turn() => {
+                self.turning.insert(info.session_id.clone());
+            }
+            SessionState::Idle if self.turning.remove(&info.session_id) => news.push(alert(t!("sessions.turn_ended").into_owned(), AlertKind::TurnEnd)),
+            SessionState::Exited if self.turning.remove(&info.session_id) => news.push(alert(t!("sessions.agent_exited").into_owned(), AlertKind::TurnEnd)),
             _ => {}
         }
         match self.list.iter_mut().find(|i| i.session_id == info.session_id) {
@@ -114,6 +121,18 @@ impl Sessions {
         v.sort_by_key(|i| i.created_ts);
         v
     }
+}
+
+/// 이 UI가 보는 세션의 턴 끝 이벤트 → 알릴 일 (로드맵 8b I8, 검토 R3). 멈춘 턴(`cancelled`: 사용자가 멈췄거나 다른 곳에서 지웠다)은
+/// 알리지 않는다. 에이전트 글은 넣지 않는다 (잘라 넣으면 PHILOSOPHY 1번)
+pub fn turn_end_alert(info: &SessionInfo, t: &porchr_proto::TurnEnded) -> Option<NewWait> {
+    let what = match t.stop_reason.as_str() {
+        "cancelled" => return None,
+        "process_exited" => t!("sessions.agent_exited"),
+        _ if t.is_error => t!("sessions.turn_failed"),
+        _ => t!("sessions.turn_ended"),
+    };
+    Some(NewWait { session_id: info.session_id.clone(), label: label(info), what: what.into_owned(), kind: AlertKind::TurnEnd })
 }
 
 /// 고르기 창 (오버레이)
@@ -314,6 +333,23 @@ pub mod tests {
         assert_eq!(ends(s.update(info("c", SessionState::Idle, 3, 3))), vec![], "처음 보는 세션");
         s.update(info("a", SessionState::Running, 1, 5));
         assert_eq!(ends(s.update(info("a", SessionState::Unknown, 1, 6))), vec![], "모르는 상태는 알리지 않는다");
+        assert_eq!(ends(s.update(info("a", SessionState::Idle, 1, 7))), vec![("a".into(), "턴이 끝났다".into())], "모르는 상태를 거쳐도 턴 끝을 놓치지 않는다 (검토 R4)");
+        let mut t = Sessions::default();
+        t.set_all(vec![info("r", SessionState::Running, 1, 1)]);
+        assert_eq!(ends(t.update(info("r", SessionState::Idle, 1, 2))).len(), 1, "붙을 때 이미 돌던 턴도 끝나면 알린다");
+    }
+
+    /// 이 UI가 보는 세션의 턴 끝 이벤트 (검토 R3)
+    #[test]
+    fn turn_end_event_alerts() {
+        use porchr_proto::TurnEnded;
+        let i = info("a", SessionState::Idle, 1, 1);
+        let what = |t: TurnEnded| turn_end_alert(&i, &t).map(|w| w.what);
+        assert_eq!(what(TurnEnded::new("end_turn", false)).as_deref(), Some("턴이 끝났다"));
+        assert_eq!(what(TurnEnded::new("cancelled", false)), None, "멈춘 턴은 알리지 않는다");
+        assert_eq!(what(TurnEnded::new("process_exited", true)).as_deref(), Some("에이전트가 턴 도중에 끝났다"));
+        assert_eq!(what(TurnEnded::new("max_turn_requests", true)).as_deref(), Some("턴이 오류로 끝났다"));
+        assert_eq!(turn_end_alert(&i, &TurnEnded::new("end_turn", false)).unwrap().kind, AlertKind::TurnEnd);
     }
 
     #[test]
