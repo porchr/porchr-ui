@@ -733,7 +733,7 @@ has "세션 1개 지우기" && fail "n으로 그만둔다"
 text "d"; wait_for "세션 1개 지우기"; text "y"
 wait_for "세션 1개를 휴지통으로 옮겼다" || fail "y로 지운다"
 [ -d "$PORCHR_STATE_DIR/trash/$T3" ] || fail "휴지통에 옮겨야 한다"
-"$BIN" ls | grep -q "$T3" && fail "코어 목록에서 빠져야 한다"
+grep -q "$T3" <<<"$("$BIN" ls)" && fail "코어 목록에서 빠져야 한다"
 text "ggVjj"; wait_for "┌ 고르기 2개" || fail "V로 범위를 고른다 (폴더 줄은 빼고)"
 text "d"; wait_for "세션 2개 지우기" || fail "고른 것을 지우는 확인 창"
 keys Enter; wait_for "세션 2개를 휴지통으로 옮겼다" || fail "Enter도 예"
@@ -743,7 +743,7 @@ pass "세션 트리: Space e, k/↑↓/{ }/2j/G, ? 도움말, Enter로 바꾸기
 "$BIN" rm "$NEW" > /dev/null || fail "porchr rm이 돼야 한다"
 wait_for "다른 곳에서 지워져서" || fail "보던 세션이 다른 곳에서 지워지면 알린다"
 wait_for "┌ 세션 1개" || fail "남은 세션이 없으면 같은 폴더에 새 세션을 만든다"
-"$BIN" ls | grep -q "sandbox/other" || fail "새 세션은 지운 세션의 폴더에"
+grep -q "sandbox/other" <<<"$("$BIN" ls)" || fail "새 세션은 지운 세션의 폴더에"
 pass "보던 세션을 다른 곳(porchr rm)에서 지우면 다른 세션으로 (남은 게 없으면 새 세션)"
 "${TM[@]}" resize-window -t ui -x 80 -y 30; sleep 0.3
 keys Escape; keys C-l; sleep 0.2
@@ -1101,13 +1101,13 @@ keys C-l; text "jj"; wait_for "│❯ ? CI를 붙일지" || fail "Ctrl+l로 보�
 text "p"; wait_for "▌ ✓ 보드 + 정할 것: CI를 붙일지" || fail "p는 대화 창을 그 블록으로 옮긴다 (막대)"
 text "x"; wait_for "✓ CI를 붙일지" || fail "x 끝 표시 (정할 것)"
 has "▾ 정할 것 1/1" || fail "정할 것 칸에 정해진 수"
-"$BIN" board "$SIDM" | grep -q "\[x\] CI를 붙일지" || fail "끝 표시는 board.md에 들어간다: $("$BIN" board "$SIDM")"
+B0="$("$BIN" board "$SIDM" 2>&1 || true)"; grep -q "\[x\] CI를 붙일지" <<<"$B0" || fail "끝 표시는 board.md에 들어간다: 처음 [$B0] 다시 [$("$BIN" board "$SIDM" 2>&1)]"
 text "G"; wait_for "│❯▾ 메모 0" || fail "G 맨 아래 (빈 메모 칸 제목)"
 text "a"; wait_for "┌ 보드 + 메모 " || fail "a로 커서 칸(메모)에 더하기 창"
 text "손으로 더한 메모"; wait_for "│ 손으로 더한 메모" || fail "더하기 창에 한글로 쓴다"
 keys Enter; wait_for "· 손으로 더한 메모" || fail "Enter로 더하면 보드에 보인다"
 has "┌ 보드 + 메모" && fail "더하면 창이 닫힌다"
-"$BIN" board "$SIDM" | grep -q "손으로 더한 메모" || fail "UI에서 더한 항목이 board.md에: $("$BIN" board "$SIDM")"
+grep -q "손으로 더한 메모" <<<"$("$BIN" board "$SIDM")" || fail "UI에서 더한 항목이 board.md에: $("$BIN" board "$SIDM")"
 has "│❯ · 손으로 더한 메모" || fail "더한 항목에 커서"
 text "r"; wait_for "┌ 보드 b3 고치기 · 메모 " || fail "r 고치기 창 (지금 글로 시작)"
 keys Tab; wait_for "┌ 보드 b3 고치기 · 결정 " || fail "Tab으로 칸을 바꾼다 (메모 → 결정)"
@@ -1117,7 +1117,7 @@ text "d"; wait_for "보드 항목 지우기" || fail "d 확인 창"
 has "· 결정: 손으로 더한 메모!" || fail "확인 창에 지울 항목"
 text "y"; sleep 0.5
 has "손으로 더한 메모!" && fail "y로 지운다"
-"$BIN" board "$SIDM" | grep -q "손으로 더한 메모" && fail "board.md에서도 지운다"
+grep -q "손으로 더한 메모" <<<"$("$BIN" board "$SIDM")" && fail "board.md에서도 지운다"
 pass "맥락 보드: Space mm 오른쪽, 칸·턴, ? 도움말, Enter 원래 메시지로, Ctrl+l, p 미리 보기, x 끝 표시, G·a 더하기(한글), r 고치기(Tab 칸), d·y 지우기"
 # Space ma: 대화 창의 지금 블록 (원래 메시지는 그 블록). gg = 맨 위 블록(첫 질문)
 keys C-h; text "gg"; keys Space; text "ma"; wait_for "┌ 보드 + 메모 " || fail "Space ma로 지금 블록을 더하는 창"
@@ -1197,7 +1197,7 @@ printf '## 할 일\n\n- [ ] 코끼리 먹이 사기\n' > "$("$BIN" board "$SA" -
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/subagent_image.jsonl"
 SB="$("$BIN" new --cwd "$SANDBOX/sb")"
 "$BIN" prompt "$SB" "서브에이전트로 txt 파일을 읽어 줘" --wait > /dev/null
-for _ in $(seq 1 50); do "$BIN" search 먹이 2>/dev/null | grep -q "먹이" && break; sleep 0.1; done
+for _ in $(seq 1 50); do grep -q "먹이" <<<"$("$BIN" search 먹이 2>/dev/null)" && break; sleep 0.1; done
 ui "$SB" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (세션 찾기)"
 keys Space; text "sg"; wait_for "┌ 세션 찾기 · 모든 세션" || fail "Space sg로 세션 찾기 창 (처음 범위는 모든 세션)"
