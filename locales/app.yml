@@ -52,8 +52,8 @@ app.hint_reconnect:
   en: "start the core and reconnect"
   ko: "코어를 띄우고 붙기"
 app.disconnected:
-  en: "Not connected to the core. Send it again after reconnecting%{hint}"
-  ko: "코어와 연결이 끊겼다. 다시 붙으면 보낸다%{hint}"
+  en: "Not connected to the core, so it wasn't sent. Send it again after reconnecting%{hint}"
+  ko: "코어와 연결이 끊겨 보내지 못했다. 다시 붙은 뒤에 보낸다%{hint}"
 app.send_failed:
   en: "Couldn't send: %{error}"
   ko: "보내지 못했다: %{error}"

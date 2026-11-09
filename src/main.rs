@@ -171,7 +171,10 @@ async fn main() -> Result<()> {
     let (catalog, theme_name, nerd) = look;
     icons::set_nerd(nerd);
     app.state.themes = std::sync::Arc::new(catalog);
-    if !app.state.set_theme(&theme_name) {
+    // 없는 테마는 켤 때의 글 하나로 알린다 (set_theme도 알려서 두 번 뜨던 것)
+    if app.state.themes.get(&theme_name).is_some() {
+        app.state.set_theme(&theme_name);
+    } else {
         notices.push(t!("main.theme_missing", name = theme_name).into_owned());
     }
     // 켤 때 모은 알림은 모두 설정·플러그인 문제라 주의로 (로드맵 8b I7). 중요한 것(버전 경고)이 마지막에 남게 한다
