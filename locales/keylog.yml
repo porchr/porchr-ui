@@ -1,0 +1,5 @@
+_version: 2
+# keylog.rs: 키 기록(PORCHR_UI_KEYLOG) 파일을 열지 못했을 때
+keylog.open_failed:
+  en: "Couldn't open the key log file (%{path}): %{error}"
+  ko: "키 기록 파일을 열지 못했다 (%{path}): %{error}"

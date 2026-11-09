@@ -1,0 +1,20 @@
+_version: 2
+# ui_config.rs: 설정 파일 [ui] 부분을 읽지 못했거나 값이 틀렸을 때의 글
+ui_config.open_failed:
+  en: "Couldn't open %{path}"
+  ko: "%{path} 를 열 수 없다"
+ui_config.parse_failed:
+  en: "Couldn't read %{path}"
+  ko: "%{path} 를 읽을 수 없다"
+ui_config.bad_notify:
+  en: "[ui] notify must be one of bell, osc9, osc777, off: %{value}"
+  ko: "[ui] notify는 bell, osc9, osc777, off 중 하나다: %{value}"
+ui_config.bad_notify_scope:
+  en: "[ui] notify_scope must be this or all: %{value}"
+  ko: "[ui] notify_scope는 this나 all이다: %{value}"
+ui_config.bad_input:
+  en: "The input box setting must be show or hide: %{value}"
+  ko: "입력창은 show나 hide다: %{value}"
+ui_config.bad_icons:
+  en: "[ui] icons must be nerd or plain: %{value}"
+  ko: "[ui] icons는 nerd나 plain이다: %{value}"

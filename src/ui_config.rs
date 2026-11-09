@@ -47,9 +47,9 @@ fn read(config: &Path) -> Result<UiSection> {
     let text = match std::fs::read_to_string(config) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(UiSection::default()),
-        Err(e) => return Err(e).with_context(|| format!("{} 를 열 수 없다", config.display())),
+        Err(e) => return Err(e).with_context(|| t!("ui_config.open_failed", path = config.display())),
     };
-    let file: File = toml::from_str(&text).with_context(|| format!("{} 를 읽을 수 없다", config.display()))?;
+    let file: File = toml::from_str(&text).with_context(|| t!("ui_config.parse_failed", path = config.display()))?;
     Ok(file.ui)
 }
 
@@ -62,12 +62,12 @@ pub fn notifier(config: &Path) -> Result<crate::sessions::Notifier> {
         Some("osc9") => NotifyMode::Osc9,
         Some("osc777") => NotifyMode::Osc777,
         Some("off") => NotifyMode::Off,
-        Some(other) => anyhow::bail!("[ui] notify는 bell, osc9, osc777, off 중 하나다: {other}"),
+        Some(other) => anyhow::bail!(t!("ui_config.bad_notify", value = other)),
     };
     let scope = match ui.notify_scope.as_deref() {
         None | Some("this") => NotifyScope::This,
         Some("all") => NotifyScope::All,
-        Some(other) => anyhow::bail!("[ui] notify_scope는 this나 all이다: {other}"),
+        Some(other) => anyhow::bail!(t!("ui_config.bad_notify_scope", value = other)),
     };
     Ok(Notifier { mode, scope, turn_end: ui.notify_turn_end.unwrap_or(true), in_tmux: std::env::var_os("TMUX").is_some() })
 }
@@ -83,7 +83,7 @@ pub fn parse_input(v: Option<&str>) -> Result<Option<bool>> {
         None => Ok(None),
         Some("show") => Ok(Some(true)),
         Some("hide") => Ok(Some(false)),
-        Some(other) => anyhow::bail!("입력창은 show나 hide다: {other}"),
+        Some(other) => anyhow::bail!(t!("ui_config.bad_input", value = other)),
     }
 }
 
@@ -96,7 +96,7 @@ pub fn theme(config: &Path) -> Result<Option<String>> {
 pub fn icons(config: &Path) -> Result<Option<bool>> {
     match read(config)?.icons.as_deref() {
         None => Ok(None),
-        Some(v) => crate::icons::parse(v).map(Some).ok_or_else(|| anyhow::anyhow!("[ui] icons는 nerd나 plain이다: {v}")),
+        Some(v) => crate::icons::parse(v).map(Some).ok_or_else(|| anyhow::anyhow!(t!("ui_config.bad_icons", value = v))),
     }
 }
 
