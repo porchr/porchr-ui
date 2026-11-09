@@ -17,6 +17,57 @@ use std::time::{Duration, Instant};
 
 /// 알림 창에 떠 있는 시간
 pub const NOTICE_TTL: Duration = Duration::from_secs(5);
+/// 오류 알림은 더 오래 보인다 (읽기 전에 사라지지 않게)
+pub const ERROR_TTL: Duration = Duration::from_secs(8);
+
+/// 알림 수준 (로드맵 8b I7, nvim `vim.log.levels`·snacks.notifier와 같은 갈래). `Debug`는 알림 창에 뜨지 않고
+/// 지난 알림(`notify.history`)에만 남는다: 화면에서 이미 보이는 일(세션을 바꿨다, 플러그인을 읽었다)을 적어 둔다
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+impl Level {
+    /// 플러그인 `porchr.notify(msg, level)`의 이름
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "debug" => Some(Self::Debug),
+            "info" => Some(Self::Info),
+            "warn" => Some(Self::Warn),
+            "error" => Some(Self::Error),
+            _ => None,
+        }
+    }
+
+    /// 알림 창에 보이는 시간 (Debug는 뜨지 않는다)
+    pub fn ttl(self) -> Duration {
+        match self {
+            Self::Error => ERROR_TTL,
+            _ => NOTICE_TTL,
+        }
+    }
+}
+
+/// 수준 이름 (지난 알림 목록, 알림 창 제목)
+pub fn level_name(l: Level) -> std::borrow::Cow<'static, str> {
+    match l {
+        Level::Debug => t!("notify.level_debug"),
+        Level::Info => t!("notify.level_info"),
+        Level::Warn => t!("notify.level_warn"),
+        Level::Error => t!("notify.level_error"),
+    }
+}
+
+/// 지난 알림 하나
+#[derive(Debug, Clone)]
+pub struct Notice {
+    pub level: Level,
+    pub msg: String,
+    pub at: Instant,
+}
 /// 지난 알림을 몇 개까지 기억하나
 const HISTORY_MAX: usize = 200;
 
@@ -163,8 +214,8 @@ pub struct UiState {
     pub input_shown: bool,
     /// 바닥 안내 줄을 그리나 (플러그인이 `porchr.opt.hintline = false`로 끈다. 내장 키맵일 때는 늘 그린다)
     pub footer: bool,
-    /// 지난 알림 (오래된 것부터). 알림 창은 이 중 NOTICE_TTL 안의 것을 보여 준다
-    pub history: Vec<(String, Instant)>,
+    /// 지난 알림 (오래된 것부터). 알림 창은 이 중 Debug가 아니고 보이는 시간(`Level::ttl`) 안의 것을 보여 준다
+    pub history: Vec<Notice>,
     /// 목록 창 (키맵 목록, 지난 알림). 열려 있으면 모든 키를 먼저 받는다
     pub list: Option<ListView>,
     /// which-key 창 (플러그인이 채운다)
@@ -866,20 +917,47 @@ impl UiState {
         agent || listed
     }
 
-    /// 알림: 알림 창에 잠깐 뜨고 지난 알림(`notify.history`)에 남는다
+    /// 알림 (정보): 알림 창에 잠깐 뜨고 지난 알림(`notify.history`)에 남는다
     pub fn notify(&mut self, msg: impl Into<String>) {
+        self.notify_at(Level::Info, msg);
+    }
+
+    /// 알림 (주의): 설정 값이 틀렸다, 하려던 것을 할 수 없다 (그래도 돈다)
+    pub fn warn(&mut self, msg: impl Into<String>) {
+        self.notify_at(Level::Warn, msg);
+    }
+
+    /// 알림 (오류): 실패한 일 (보내지 못했다, 코어와 끊겼다)
+    pub fn error(&mut self, msg: impl Into<String>) {
+        self.notify_at(Level::Error, msg);
+    }
+
+    /// 기록만: 알림 창에 뜨지 않고 지난 알림에만 남는다 (화면에서 이미 보이는 일)
+    pub fn log(&mut self, msg: impl Into<String>) {
+        self.notify_at(Level::Debug, msg);
+    }
+
+    pub fn notify_at(&mut self, level: Level, msg: impl Into<String>) {
         let msg = msg.into();
         let now = Instant::now();
-        self.history.push((msg.clone(), now));
+        self.history.push(Notice { level, msg: msg.clone(), at: now });
         if self.history.len() > HISTORY_MAX {
             self.history.remove(0);
         }
-        self.notice = Some((msg, now));
+        if level > Level::Debug {
+            self.notice = Some((msg, now));
+        }
     }
 
     /// 알림 창에 보일 알림 (새것부터, 몇 개까지)
+    pub fn live_notice_items(&self, max: usize) -> Vec<&Notice> {
+        self.history.iter().rev().filter(|n| n.level > Level::Debug && n.at.elapsed() <= n.level.ttl()).take(max).collect()
+    }
+
+    /// [`Self::live_notice_items`]의 글만 (시험)
+    #[cfg(test)]
     pub fn live_notices(&self, max: usize) -> Vec<&str> {
-        self.history.iter().rev().filter(|(_, t)| t.elapsed() <= NOTICE_TTL).take(max).map(|(m, _)| m.as_str()).collect()
+        self.live_notice_items(max).into_iter().map(|n| n.msg.as_str()).collect()
     }
 
     /// 만든 순서로 놓은 세션에서 지금 세션의 앞(-1)·뒤(+1) 세션. 끝에서는 반대쪽 끝으로 돈다
@@ -935,13 +1013,19 @@ impl UiState {
             .history
             .iter()
             .rev()
-            .map(|(m, t)| {
-                let s = t.elapsed().as_secs();
-                let age = if s < 60 { format!("{s}초 전") } else if s < 3600 { format!("{}분 전", s / 60) } else { format!("{}시간 전", s / 3600) };
-                ListRow::new([age, m.clone()])
+            .map(|n| {
+                let s = n.at.elapsed().as_secs();
+                let age = if s < 60 {
+                    t!("notify.age_secs", n = s)
+                } else if s < 3600 {
+                    t!("notify.age_mins", n = s / 60)
+                } else {
+                    t!("notify.age_hours", n = s / 3600)
+                };
+                ListRow::new([age.into_owned(), level_name(n.level).into_owned(), n.msg.clone()])
             })
             .collect();
-        ListView::new(format!(" 지난 알림 ({}개) ", self.history.len()), rows, "지난 알림이 없다")
+        ListView::new(t!("notify.history_title", n = self.history.len()), rows, t!("notify.history_empty"))
     }
 
     /// 시간이 지난 알림을 지운다
@@ -2020,7 +2104,7 @@ mod tests {
         s.folder_paste("/porchr-no-such-folder-5b");
         assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![]);
         assert!(s.folder_pick.is_some());
-        assert!(s.history.last().is_some_and(|(m, _)| m.contains("만들지 않는다")), "{:?}", s.history.last());
+        assert!(s.history.last().map(|n| &n.msg).is_some_and(|m| m.contains("만들지 않는다")), "{:?}", s.history.last());
         press(&mut s, key(KeyCode::Esc));
         assert!(s.folder_pick.is_none());
     }

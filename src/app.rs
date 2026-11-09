@@ -67,12 +67,13 @@ impl App {
         state.clip_read = Some(crate::clipboard::read);
         if let Some(p) = plugin.as_mut() {
             p.start(&mut state);
-            state.notify(format!("플러그인: {}", p.loaded.join(", ")));
+            // 읽은 플러그인은 기록만 (로드맵 8b I7: 켤 때마다 뜨던 알림)
+            state.log(t!("app.plugins_loaded", names = p.loaded.join(", ")));
         }
         let notifier = match crate::ui_config::notifier(&paths.config) {
             Ok(n) => n,
             Err(e) => {
-                state.notify(format!("알림 설정을 읽지 못해 벨로 알린다: {e:#}"));
+                state.warn(t!("app.notify_setting_failed", error = format!("{e:#}")));
                 Notifier { in_tmux: std::env::var_os("TMUX").is_some(), ..Default::default() }
             }
         };
@@ -504,7 +505,8 @@ impl App {
         let cwd = cwd.unwrap_or_else(|| self.state.cwd.clone());
         let id = Self::create(&self.client, &cwd, self.new_session_mode.clone()).await?;
         self.attach(&id).await?;
-        self.state.notify(format!("새 세션 {} (이전 세션 {}은 그대로 남는다)", short_id(&id), short_id(&old)));
+        // 화면이 바뀌니 기록만 (로드맵 8b I7: 세션을 바꿀 때마다 뜨던 알림이 찾기 창을 덮었다)
+        self.state.log(t!("app.new_session", id = short_id(&id), old = short_id(&old)));
         Ok(())
     }
 
@@ -565,7 +567,8 @@ impl App {
         let old = self.state.session_id.clone();
         self.attach(id).await?;
         let name = self.state.sessions.get(id).map(crate::sessions::label).unwrap_or_else(|| short_id(id));
-        self.state.notify(format!("세션 {name} (이전 세션 {}은 그대로 돈다)", short_id(&old)));
+        // 화면이 바뀌니 기록만 (로드맵 8b I7)
+        self.state.log(t!("app.switched_session", name = name, old = short_id(&old)));
         Ok(())
     }
 

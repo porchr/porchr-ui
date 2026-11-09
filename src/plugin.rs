@@ -144,8 +144,12 @@
 //!   - state 표 `completion`: `{kind = "slash"|"word", selected(1부터|nil), total, item}`, 닫혀 있으면 nil
 //!   - `porchr.commands()`: 슬래시 명령 목록 (읽기만, `{name, description, hint, aliases, skill}`). 글 가운데 `/`에서는 `skill`인 것만 메뉴에 보인다
 //!   - 이름표: `Pmenu` `PmenuSel` `PmenuMatch` `PmenuExtra` `PmenuBorder` `ComplHint`(입력창의 흐린 글: 인자 힌트·낱말·다음 질문 추천)
-//! - `porchr.action(name)`, `porchr.notify(msg)`, `porchr.state()`, `porchr.sessions()` (세션 목록, 읽기만, 만든 순서:
-//!   `{session_id, title, cwd, agent, state, waiting, created_ts, updated_ts, current}`)
+//! - `porchr.action(name)`, `porchr.notify(msg, level?)`, `porchr.state()`, `porchr.sessions()` (세션 목록, 읽기만, 만든 순서:
+//!   `{session_id, title, cwd, agent, state, waiting, created_ts, updated_ts, current}`).
+//!   `level`(로드맵 8b I7, nvim `vim.notify`의 수준): `"info"`(기본) `"warn"` `"error"`는 알림 창에 뜨고(테두리 색, 주의·오류는 제목),
+//!   `"debug"`는 지난 알림(`notify.history`)에만 남는다. 모르는 이름은 오류
+//! - `porchr.lang()` (로드맵 8b, ADR-0028·0032): porchr 글 언어 `"en"` | `"ko"` (설정 파일 맨 위 `lang`, 없으면 `"en"`).
+//!   플러그인은 자기 글(키 설명 등)을 언어마다 갖고 이것으로 고른다. porchr-ui를 띄울 때 정해지고 도는 동안 바뀌지 않는다
 //! - 동작 이름 목록은 keymap.rs `Action::name`. API 2에서 더한 것: `keymap.list`, `notify.history`, `session.prev`,
 //!   `session.next`, `session.other`, `input.toggle`, `input.open`(입력창을 열고 글을 받는 첫 모드로),
 //!   `window.left`·`window.down`·`window.up`·`window.right`(가장자리면 tmux 패인으로. 트리가 열려 있으면 왼쪽은 트리).
@@ -298,7 +302,7 @@ struct Registry {
 enum Cmd {
     Action(Action),
     Mode(String),
-    Notify(String),
+    Notify(crate::state::Level, String),
 }
 
 enum Run {
@@ -1225,7 +1229,7 @@ impl PluginHost {
             match c {
                 Cmd::Action(a) => effects.extend(self.act(a, st, None)),
                 Cmd::Mode(m) => self.set_mode(&m, st),
-                Cmd::Notify(m) => st.notify(m),
+                Cmd::Notify(level, m) => st.notify_at(level, m),
             }
         }
         effects
@@ -1709,12 +1713,17 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
         let cmds = cmds.clone();
         porchr.set(
             "notify",
-            lua.create_function(move |_, msg: String| {
-                cmds.borrow_mut().push(Cmd::Notify(msg));
+            lua.create_function(move |_, (msg, level): (String, Option<String>)| {
+                let level = match level.as_deref() {
+                    None => crate::state::Level::Info,
+                    Some(l) => crate::state::Level::parse(l).ok_or_else(|| rt(t!("plugin.notify_bad_level", level = l).into_owned()))?,
+                };
+                cmds.borrow_mut().push(Cmd::Notify(level, msg));
                 Ok(())
             })?,
         )?;
     }
+    porchr.set("lang", lua.create_function(|_, ()| Ok(porchr_client::lang::current().code()))?)?;
     porchr.set("state", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_state"))?)?;
     porchr.set("sessions", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_sessions"))?)?;
     porchr.set("commands", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_commands"))?)?;
@@ -2903,8 +2912,28 @@ mod tests {
         st.notify("둘째 알림");
         press(&mut h, &mut st, "<leader>n");
         let l = st.list.as_ref().expect("Space n 지난 알림");
-        assert_eq!(l.rows[0].cells[1], "둘째 알림", "새것부터");
-        assert_eq!(l.rows[0].cells[0], "0초 전");
+        assert_eq!(l.rows[0].cells[2], "둘째 알림", "새것부터");
+        assert_eq!(l.rows[0].cells[..2], ["0초 전", "정보"]);
+    }
+
+    /// `porchr.notify(msg, level)` (로드맵 8b I7)와 `porchr.lang()`
+    #[test]
+    fn notify_levels_and_lang() {
+        use crate::state::Level;
+        let mut h = plugin_src(
+            "porchr.mode.define('n', {}) \
+             porchr.keymap.set('n', 'a', function() porchr.notify('주의 글', 'warn') porchr.notify('기록 글', 'debug') porchr.notify('언어 ' .. porchr.lang()) end) \
+             porchr.keymap.set('n', 'b', function() porchr.notify('x', 'loud') end)",
+        )
+        .unwrap();
+        let mut st = state();
+        h.start(&mut st);
+        press(&mut h, &mut st, "a");
+        let got: Vec<(Level, &str)> = st.history.iter().map(|n| (n.level, n.msg.as_str())).collect();
+        assert_eq!(got[got.len() - 3..], [(Level::Warn, "주의 글"), (Level::Debug, "기록 글"), (Level::Info, "언어 ko")], "시험은 한국어로 못 박혀 있다");
+        assert_eq!(st.live_notices(3), ["언어 ko", "주의 글"], "기록(debug)은 알림 창에 뜨지 않는다");
+        press(&mut h, &mut st, "b");
+        assert!(st.live_notices(1)[0].contains("모르는 수준 loud"), "{:?}", st.live_notices(1));
     }
 
     #[test]
@@ -3110,11 +3139,11 @@ mod tests {
         // 줄: [/w/a] a2 s [/w/b] b2 b1. 커서는 지금 세션 s
         assert_eq!(press(&mut h, &mut st, "y"), vec![Effect::Copy("s".into())], "세션 줄: id 전체를 클립보드에 (본문 y와 같은 길)");
         assert_eq!((st.register.text.as_str(), st.register.linewise), ("s", false), "레지스터에도 (글자 단위: 입력창에 p로 붙인다)");
-        assert!(st.history.last().is_some_and(|(m, _)| m.contains("세션 id") && m.contains('s')), "알림 한 줄: {:?}", st.history.last());
+        assert!(st.history.last().map(|n| &n.msg).is_some_and(|m| m.contains("세션 id") && m.contains('s')), "알림 한 줄: {:?}", st.history.last());
         assert_eq!(st.mode_label.as_deref(), Some("NORMAL"), "연산자 대기가 아니다");
         press(&mut h, &mut st, "gg");
         assert_eq!(press(&mut h, &mut st, "y"), vec![Effect::Copy("/w/a".into())], "폴더 줄: 폴더 경로");
-        assert!(st.history.last().is_some_and(|(m, _)| m.contains("폴더 경로")));
+        assert!(st.history.last().map(|n| &n.msg).is_some_and(|m| m.contains("폴더 경로")));
         assert_eq!(press(&mut h, &mut st, "3y"), vec![Effect::Copy("/w/a".into())], "세지 않는 동작은 한 번만");
         // 트리 밖에서 tree.yank는 아무것도 하지 않는다 (y는 복사 연산자 그대로)
         st.focus = Focus::Transcript;
@@ -3125,7 +3154,7 @@ mod tests {
         press(&mut h, &mut st, "G");
         assert!(press(&mut h, &mut st, "y").is_empty());
         assert_eq!(st.register.text, "b1");
-        assert!(st.history.last().is_some_and(|(m, _)| m.contains("레지스터") && m.contains("unnamedplus")), "{:?}", st.history.last());
+        assert!(st.history.last().map(|n| &n.msg).is_some_and(|m| m.contains("레지스터") && m.contains("unnamedplus")), "{:?}", st.history.last());
     }
 
     #[test]

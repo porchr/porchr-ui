@@ -614,16 +614,30 @@ fn clear_rect(f: &mut Frame, area: Rect, rect: Rect) {
     f.render_widget(Panel::new().style(hl(Hl::NormalFloat)), rect);
 }
 
-/// 알림 창: 오른쪽 위, 머리줄 아래. 새것이 위에, 몇 초 뒤 사라진다 (지난 알림은 `notify.history`)
+/// 알림 창: 오른쪽 위, 머리줄 아래. 새것이 위에, 몇 초 뒤 사라진다 (지난 알림은 `notify.history`).
+/// 테두리 색은 수준마다, 주의·오류는 테두리에 제목 (로드맵 8b I7, snacks.notifier 모양). 기록(Debug)은 뜨지 않는다
 fn draw_notices(f: &mut Frame, area: Rect, s: &UiState) {
-    let notices = s.live_notices(3);
+    use crate::state::Level;
+    let notices = s.live_notice_items(3);
     if notices.is_empty() || area.height < 6 || area.width < 24 {
         return;
     }
     let max_w = ((area.width as usize * 2) / 3).max(30).min(area.width as usize - 2);
     let mut y = area.y + 1;
-    for msg in notices {
-        let inner = (str_width(msg) + 2).min(max_w - 2).max(10);
+    for n in notices {
+        let msg = n.msg.as_str();
+        let (border, title) = match n.level {
+            Level::Warn => (hl(Hl::NotifyWarn), Some(icons::Icon::NotifyWarn)),
+            Level::Error => (hl(Hl::NotifyError), Some(icons::Icon::NotifyError)),
+            _ => (hl(Hl::Notify), None),
+        };
+        let title = title.map(|i| {
+            let icon = icons::get(i);
+            let name = crate::state::level_name(n.level);
+            if icon.is_empty() { format!(" {name} ") } else { format!(" {icon} {name} ") }
+        });
+        let title_w = title.as_deref().map(str_width).unwrap_or(0);
+        let inner = (str_width(msg) + 2).max(title_w + 2).min(max_w - 2).max(10);
         let mut lines = wrap(msg, inner - 2);
         if lines.len() > 4 {
             lines.truncate(4);
@@ -638,8 +652,11 @@ fn draw_notices(f: &mut Frame, area: Rect, s: &UiState) {
         let w = inner as u16 + 2;
         let rect = Rect { x: area.x + area.width - w - 1, y, width: w, height: h };
         clear_rect(f, area, rect);
-        let panel = Panel::bordered().border_style(hl(Hl::Notify)).padding(Padding::horizontal(1));
-        let text: Vec<Line> = lines.into_iter().map(|l| Line::styled(l, hl(Hl::Notify))).collect();
+        let mut panel = Panel::bordered().border_style(border).padding(Padding::horizontal(1));
+        if let Some(t) = title {
+            panel = panel.title(Span::styled(t, border.add_modifier(Modifier::BOLD)));
+        }
+        let text: Vec<Line> = lines.into_iter().map(|l| Line::styled(l, hl(Hl::NormalFloat))).collect();
         f.render_widget(Paragraph::new(text).block(panel), rect);
         y += h;
     }
@@ -3538,7 +3555,7 @@ mod tests {
         assert_eq!(second, 2, "머리줄 아래 테두리 다음 줄\n{scr}");
         assert!(lines[second].trim_end().ends_with('│'), "오른쪽 끝에 붙는다\n{scr}");
         assert!(lines.last().unwrap().contains("Enter 보내기"), "알림이 떠도 바닥 줄은 안내를 보여 준다\n{scr}");
-        s.history.iter_mut().for_each(|(_, t)| *t -= crate::state::NOTICE_TTL * 2);
+        s.history.iter_mut().for_each(|n| n.at -= crate::state::ERROR_TTL * 2);
         let scr = screen(&mut s, 100, 20);
         assert!(!scr.contains("첫 알림"), "시간이 지나면 사라진다\n{scr}");
         s.footer = false;
@@ -3546,6 +3563,36 @@ mod tests {
         assert!(!scr.contains("Enter 보내기"), "바닥 줄을 끄면 안 보인다\n{scr}");
         assert!(scr.lines().nth(18).unwrap().starts_with('└'), "그 줄만큼 입력창이 내려온다\n{scr}");
         assert!(scr.lines().nth(19).unwrap().starts_with("porchr · "), "머리줄은 입력창 아래, 맨 아래 줄 (ADR-0019)\n{scr}");
+    }
+
+    /// 알림 수준 (로드맵 8b I7): 주의·오류는 테두리 제목과 색, 기록은 뜨지 않는다, 오류는 더 오래 보인다
+    #[test]
+    fn notice_levels_titles_and_lifetimes() {
+        let mut s = state_with("multiturn", false);
+        s.log("기록만 하는 글");
+        s.warn("설정 값이 틀렸다");
+        s.error("보내지 못했다");
+        let scr = screen(&mut s, 100, 20);
+        assert!(!scr.contains("기록만 하는 글"), "기록은 알림 창에 없다\n{scr}");
+        let lines: Vec<&str> = scr.lines().collect();
+        let err = lines.iter().position(|l| l.contains("보내지 못했다")).expect(&scr);
+        let warn = lines.iter().position(|l| l.contains("설정 값이 틀렸다")).expect(&scr);
+        assert!(lines[err - 1].contains("┌ 오류 "), "오류 제목\n{scr}");
+        assert!(lines[warn - 1].contains("┌ 주의 "), "주의 제목\n{scr}");
+        let mut t = Terminal::new(TestBackend::new(100, 20)).unwrap();
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        let buf = t.backend().buffer();
+        // 테두리 왼쪽 위 칸의 색 (알림 창은 오른쪽 끝에 붙으니 그 줄의 마지막 ┌)
+        let corner = |y: usize| {
+            let x = (0..100u16).rev().find(|&x| buf.cell((x, y as u16)).unwrap().symbol() == "┌").unwrap();
+            buf.cell((x, y as u16)).unwrap().fg
+        };
+        assert_eq!(corner(err - 1), Color::Red, "오류 테두리는 Error 색");
+        assert_eq!(corner(warn - 1), Color::Yellow, "주의 테두리는 Warn 색");
+        s.history.iter_mut().for_each(|n| n.at -= crate::state::NOTICE_TTL + std::time::Duration::from_secs(1));
+        let scr = screen(&mut s, 100, 20);
+        assert!(scr.contains("보내지 못했다") && !scr.contains("설정 값이 틀렸다"), "오류는 더 오래 남는다\n{scr}");
+        assert_eq!(s.history.len(), 3, "셋 다 지난 알림에 있다");
     }
 
     #[test]

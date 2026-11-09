@@ -1,0 +1,29 @@
+_version: 2
+# 알림 창·지난 알림 (로드맵 8b I7)
+notify.age_secs:
+  en: "%{n}s ago"
+  ko: "%{n}초 전"
+notify.age_mins:
+  en: "%{n}m ago"
+  ko: "%{n}분 전"
+notify.age_hours:
+  en: "%{n}h ago"
+  ko: "%{n}시간 전"
+notify.history_title:
+  en: " Notifications (%{n}) "
+  ko: " 지난 알림 (%{n}개) "
+notify.history_empty:
+  en: "No notifications yet"
+  ko: "지난 알림이 없다"
+notify.level_debug:
+  en: "Log"
+  ko: "기록"
+notify.level_info:
+  en: "Info"
+  ko: "정보"
+notify.level_warn:
+  en: "Warning"
+  ko: "주의"
+notify.level_error:
+  en: "Error"
+  ko: "오류"

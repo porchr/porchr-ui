@@ -231,8 +231,10 @@ groups! {
     FloatHint = link(Hl::Accent);
     /// 확인 창 테두리
     ConfirmBorder = link_bold(Hl::Error);
-    /// 알림 창
-    Notify = link(Hl::Warn);
+    /// 알림 창 테두리 (수준마다, 로드맵 8b I7). 글은 NormalFloat. 정보 알림은 묶음 색, 주의·오류는 제목도 그 색
+    Notify = link(Hl::Info);
+    NotifyWarn = link(Hl::Warn);
+    NotifyError = link(Hl::Error);
     /// which-key 창: 키, 묶음(+이름), 설명
     WhichKey = link_bold(Hl::Accent);
     WhichKeyGroup = link(Hl::Info);

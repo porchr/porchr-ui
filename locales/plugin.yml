@@ -1,0 +1,5 @@
+_version: 2
+# plugin.rs: 플러그인 API 오류와 알림
+plugin.notify_bad_level:
+  en: "porchr.notify: unknown level %{level} (debug, info, warn, error)"
+  ko: "porchr.notify: 모르는 수준 %{level} (debug, info, warn, error)"

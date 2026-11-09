@@ -174,16 +174,16 @@ async fn main() -> Result<()> {
     if !app.state.set_theme(&theme_name) {
         notices.push(t!("main.theme_missing", name = theme_name).into_owned());
     }
-    // 알림은 하나만 보인다. 중요한 것(버전 경고)이 마지막에 남게 한다
+    // 켤 때 모은 알림은 모두 설정·플러그인 문제라 주의로 (로드맵 8b I7). 중요한 것(버전 경고)이 마지막에 남게 한다
     for n in notices {
-        app.state.notify(n);
+        app.state.warn(n);
     }
     app.set_compat(compat);
     // 입력창: --input이 먼저, 그다음 설정 [ui] input, 기본은 켜 둔다
     let shown = match args.input.as_deref() {
         Some(v) => ui_config::parse_input(Some(v)).ok().flatten(),
         None => ui_config::input_shown(&paths.config).unwrap_or_else(|e| {
-            app.state.notify(t!("main.input_setting_failed", error = format!("{e:#}")));
+            app.state.warn(t!("main.input_setting_failed", error = format!("{e:#}")));
             None
         }),
     };
@@ -209,7 +209,7 @@ async fn main() -> Result<()> {
     }));
     let (mut keylog, keylog_err) = keylog::KeyLog::from_env();
     if let Some(e) = keylog_err {
-        app.state.notify(e);
+        app.state.warn(e);
     }
     let env = |k: &str| std::env::var(k).unwrap_or_default();
     keylog.line(&format!(
@@ -418,7 +418,7 @@ async fn run(
                     notes = None;
                     app.state.connected = false;
                     let hint = app.state.hint(keymap::Action::Reconnect, &t!("main.hint_reconnect"));
-                    app.state.notify(t!("main.disconnected", hint = hint));
+                    app.state.error(t!("main.disconnected", hint = hint));
                 }
             },
             _ = retry.tick(), if !app.state.connected => {
@@ -449,7 +449,7 @@ async fn apply(app: &mut App, effects: Vec<Effect>, notes: &mut Option<mpsc::Rec
             Flow::Editor => editor = true,
             Flow::Reconnect => match app.reconnect(true).await {
                 Ok(rx) => *notes = Some(rx),
-                Err(e) => app.state.notify(t!("main.reconnect_failed", error = format!("{e:#}"))),
+                Err(e) => app.state.error(t!("main.reconnect_failed", error = format!("{e:#}"))),
             },
         }
     }
@@ -472,7 +472,7 @@ async fn external_editor(
     let editor = editor::command();
     let path = editor::temp_path(&app.state.session_id);
     if let Err(e) = std::fs::write(&path, app.state.input.text()) {
-        app.state.notify(t!("main.temp_write_failed", path = path.display(), error = e));
+        app.state.error(t!("main.temp_write_failed", path = path.display(), error = e));
         return Ok(());
     }
     reader.pause().await;
@@ -497,7 +497,7 @@ async fn external_editor(
             Some((status, later))
         }
         Err(e) => {
-            app.state.notify(t!("main.editor_start_failed", editor = editor, error = e));
+            app.state.error(t!("main.editor_start_failed", editor = editor, error = e));
             None
         }
     };
@@ -510,10 +510,10 @@ async fn external_editor(
     let _ = std::fs::remove_file(&path);
     let Some((status, later)) = status else { return Ok(()) };
     match (status, text) {
-        (Err(e), _) => app.state.notify(t!("main.editor_wait_failed", editor = editor, error = e)),
-        (Ok(s), _) if !s.success() => app.state.notify(editor::failed(&editor, s.code())),
+        (Err(e), _) => app.state.error(t!("main.editor_wait_failed", editor = editor, error = e)),
+        (Ok(s), _) if !s.success() => app.state.warn(editor::failed(&editor, s.code())),
         (Ok(_), Ok(t)) => app.state.set_input_from_editor(editor::finish(t)),
-        (Ok(_), Err(e)) => app.state.notify(t!("main.edited_read_failed", path = path.display(), error = e)),
+        (Ok(_), Err(e)) => app.state.error(t!("main.edited_read_failed", path = path.display(), error = e)),
     }
     // 에디터가 도는 동안 생긴 일 (다른 곳에서 지운 세션 등)
     let _ = apply(app, later, notes).await;
