@@ -305,7 +305,8 @@ impl App {
                             let _ = out.flush();
                         }
                     }
-                    if w.session_id != self.state.session_id {
+                    // 턴 끝은 데스크톱 알림만 (다른 세션의 턴 끝은 트리·고르기 창의 상태로 보인다)
+                    if w.session_id != self.state.session_id && w.kind == crate::sessions::AlertKind::Wait {
                         let hint = self.state.hint(crate::keymap::Action::SessionNextWaiting, "가기");
                         self.state.notify(format!("다른 세션이 답을 기다린다: {} · {}{hint}", w.label, w.what));
                     }
