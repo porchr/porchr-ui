@@ -366,7 +366,7 @@ impl Renderer {
                 self.links.push((self.inline.len(), clean(&dest_url, self.joiner).into_owned()));
                 self.push_style(|s| s.patch(hl(Hl::MdLink)));
             }
-            Tag::Image { .. } => self.text("[이미지: ", dim()),
+            Tag::Image { .. } => self.text(&t!("markdown.image"), dim()),
             _ => {}
         }
     }

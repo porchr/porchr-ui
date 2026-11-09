@@ -3248,7 +3248,7 @@ mod tests {
         u.pending_hit = Some(far);
         u.check_pending_hit(14);
         assert_eq!(u.pending_hit, None);
-        assert!(u.live_notices(1)[0].contains("seq 99"), "{:?}", u.live_notices(1));
+        assert!(u.live_notices(1)[0].contains("이 세션에 없다"), "{:?}", u.live_notices(1));
         // 다른 세션으로 바꾸면(고른 세션이 아니면) 버린다
         let mut v = normal_drawn("multiturn");
         v.pending_hit = Some(other);

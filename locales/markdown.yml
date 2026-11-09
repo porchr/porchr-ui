@@ -1,0 +1,5 @@
+_version: 2
+# markdown.rs: 대화의 Markdown 그림 자리 표시 ([이미지: 설명])
+markdown.image:
+  en: "[image: "
+  ko: "[이미지: "
