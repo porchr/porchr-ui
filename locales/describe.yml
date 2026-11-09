@@ -1,0 +1,23 @@
+_version: 2
+# describe.rs: 도구 블록·권한 창의 한 줄 요약에 porchr가 붙이는 말 (도구 이름·인자 값은 에이전트가 낸 그대로)
+describe.write_content:
+  en: "Content: %{content}"
+  ko: "쓸 내용: %{content}"
+describe.edit_change:
+  en: "Change: %{old} → %{new}%{more}"
+  ko: "바꿀 것: %{old} → %{new}%{more}"
+describe.edit_more:
+  en: " (and %{n} more)"
+  ko: " (외 %{n}곳)"
+describe.command:
+  en: "Command: %{command}"
+  ko: "명령: %{command}"
+describe.diff_new:
+  en: "New content, %{n} lines"
+  ko: "새 내용 %{n}줄"
+describe.diff_change:
+  en: "-%{old} +%{new} lines%{places}"
+  ko: "-%{old} +%{new}줄%{places}"
+describe.diff_places:
+  en: " (%{n} places)"
+  ko: " (%{n}곳)"

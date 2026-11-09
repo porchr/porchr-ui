@@ -78,7 +78,7 @@ pub struct ListView {
 
 impl ListView {
     pub fn new(title: impl Into<String>, rows: Vec<ListRow>, empty: impl Into<String>) -> Self {
-        Self { title: title.into(), rows, kind: ListKind::Plain, hint: "↑↓ 고르기 · 글자로 거르기 · Esc 닫기".into(), picker: Picker::default(), top: 0, empty: empty.into() }
+        Self { title: title.into(), rows, kind: ListKind::Plain, hint: t!("overlay.list_hint").into(), picker: Picker::default(), top: 0, empty: empty.into() }
     }
 
     /// 걸러진 줄: 칸 중 하나에 거르는 글이 들어 있다 (대소문자 무시)
