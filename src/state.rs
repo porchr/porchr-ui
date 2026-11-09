@@ -342,7 +342,7 @@ impl UiState {
             list: None,
             which_key: None,
             key_names: crate::keymap::builtin_key_names().into_iter().collect(),
-            keymap_rows: crate::keymap::BUILTIN.iter().map(|(place, key, a)| ListRow::new([*place, *key, a.label()])).collect(),
+            keymap_rows: crate::keymap::BUILTIN.iter().map(|(place, key, a)| ListRow::new([place.label(), (*key).into(), a.label()])).collect(),
             prev_session: None,
             register: Register::default(),
             vim: Default::default(),
@@ -1650,7 +1650,7 @@ impl UiState {
             // 내장 키맵: 지금 창의 내장 키 (플러그인이면 plugin.rs가 그 창 전용 키맵으로 바꿔 띄운다)
             Action::KeymapWindow => {
                 let place = self.focus.label();
-                let rows: Vec<ListRow> = crate::keymap::BUILTIN.iter().filter(|(p, _, _)| *p == place).map(|(_, k, a)| ListRow::new([*k, a.label()])).collect();
+                let rows: Vec<ListRow> = crate::keymap::BUILTIN.iter().filter(|(p, _, _)| *p == crate::keymap::Place::Win(self.focus)).map(|(_, k, a)| ListRow::new([(*k).into(), a.label()])).collect();
                 self.list = Some(ListView::new(format!(" {place} 키 "), rows, "이 창에만 쓰는 키가 없다"));
             }
             Action::KeymapList => {

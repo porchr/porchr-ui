@@ -1,0 +1,41 @@
+_version: 2
+# complete.rs: 자동완성 동작 설명, 낱말 후보의 출처
+complete.show:
+  en: "Open completion"
+  ko: "자동완성 열기"
+complete.hide:
+  en: "Close completion"
+  ko: "자동완성 닫기"
+complete.next:
+  en: "Next item"
+  ko: "다음 후보"
+complete.prev:
+  en: "Previous item"
+  ko: "앞 후보"
+complete.accept:
+  en: "Accept selected item"
+  ko: "고른 후보 넣기"
+complete.select_and_accept:
+  en: "Select and accept"
+  ko: "고르고 넣기"
+complete.docs:
+  en: "Toggle docs window"
+  ko: "설명 창 켜기/끄기"
+complete.docs_down:
+  en: "Scroll docs down"
+  ko: "설명 아래로"
+complete.docs_up:
+  en: "Scroll docs up"
+  ko: "설명 위로"
+complete.accept_ghost:
+  en: "Accept ghost text"
+  ko: "흐린 글 받기"
+complete.source_input:
+  en: "Input"
+  ko: "입력"
+complete.source_history:
+  en: "History"
+  ko: "기록"
+complete.source_body:
+  en: "Chat"
+  ko: "본문"

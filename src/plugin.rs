@@ -571,7 +571,7 @@ impl PluginHost {
             for (a, k) in crate::keymap::builtin_key_names() {
                 names.entry(a).or_insert(k);
             }
-            rows.extend(crate::keymap::BUILTIN.iter().map(|(place, key, a)| ListRow::new([format!("내장 · {place}"), key.to_string(), a.label().to_string()])));
+            rows.extend(crate::keymap::BUILTIN.iter().map(|(place, key, a)| ListRow::new([format!("내장 · {}", place.label()), key.to_string(), a.label().to_string()])));
         }
         st.key_names = names;
         st.keymap_rows = rows;
