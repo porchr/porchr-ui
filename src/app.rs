@@ -362,7 +362,13 @@ impl App {
         match e {
             Effect::Prompt(text) => {
                 match self.client.call(method::SESSION_PROMPT, PromptParams { session_id: sid, text }).await {
-                    Ok(_) => self.state.input.clear(),
+                    Ok(_) => {
+                        self.state.input.clear();
+                        // `porchr.opt.normal_after_submit`: INSERT에서 보냈으면 normal로 (보내지 못했으면 그대로)
+                        if let Some(p) = self.plugin.as_mut() {
+                            p.after_submit(&mut self.state);
+                        }
+                    }
                     Err(e) => self.state.notify(format!("보내지 못했다: {e:#}")),
                 }
             }
@@ -548,6 +554,9 @@ impl App {
         if self.state.prev_session.as_deref() == Some(gone.as_str()) {
             self.state.prev_session = None;
         }
+        // attach가 넣어 둔 지운 세션의 쓰던 글·마크는 쓸 일이 없다 (검토 R4)
+        self.state.other_inputs.remove(&gone);
+        self.state.other_marks.remove(&gone);
         Ok(self.state.sessions.get(&id).map(crate::sessions::label).unwrap_or_else(|| format!("새 세션 {}", short_id(&id))))
     }
 
@@ -565,6 +574,10 @@ impl App {
         let old = self.state.session_id.clone();
         let info = Self::session_info(&self.client, id).await?;
         let _ = self.client.call(method::EVENTS_UNSUBSCRIBE, SessionRef { session_id: old }).await;
+        // INSERT였으면 나가는 입력창의 INSERT를 마무리한다 (들어오는 입력창은 start가 다시 연다)
+        if let Some(p) = self.plugin.as_mut() {
+            p.before_switch(&mut self.state);
+        }
         let mut state = self.state.for_session(&info);
         state.sessions.update(info.clone());
         self.state = state;

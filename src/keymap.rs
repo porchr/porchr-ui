@@ -748,6 +748,8 @@ pub const BUILTIN: &[(&str, &str, Action)] = &[
     ("입력창", "Del", Action::Delete),
     ("입력창", "←", Action::Left),
     ("입력창", "→", Action::Right),
+    ("입력창", "Alt+← / Alt+B", Action::Motion(Motion::WordPrev)),
+    ("입력창", "Alt+→ / Alt+F", Action::Motion(Motion::WordEndAfter)),
     ("입력창", "Home", Action::Home),
     ("입력창", "Ctrl+A", Action::Home),
     ("입력창", "End", Action::End),
@@ -849,6 +851,9 @@ pub fn default_key(focus: Focus, key: &KeyEvent, global: bool) -> KeyResult {
             // INSERT에서 Ctrl+h는 지우기 (터미널 관례, ADR-0017). 창 이동 Ctrl+h는 플러그인이 normal 계열에만 묶는다
             K::Char('h') if ctrl => A(Action::Backspace),
             K::Delete => A(Action::Delete),
+            // Option+← → (Ghostty 기본 키가 Alt+b·Alt+f로 보낸다)·Option+b f (`macos-option-as-alt`일 때): 셸·macOS처럼 단어 처음·단어 끝 뒤로
+            K::Left | K::Char('b') if alt => A(Action::Motion(Motion::WordPrev)),
+            K::Right | K::Char('f') if alt => A(Action::Motion(Motion::WordEndAfter)),
             K::Left => A(Action::Left),
             K::Right => A(Action::Right),
             K::Home => A(Action::Home),
@@ -929,6 +934,23 @@ mod tests {
         assert!(matches!(default_key(Focus::Input, &k(KeyCode::Enter, KeyModifiers::NONE), false), KeyResult::Action(Action::Submit)));
         assert!(matches!(default_key(Focus::Input, &k(KeyCode::Backspace, KeyModifiers::NONE), false), KeyResult::Action(Action::Backspace)));
         assert!(matches!(default_key(Focus::Input, &k(KeyCode::Char('q'), KeyModifiers::CONTROL), true), KeyResult::Action(Action::Quit)));
+    }
+
+    #[test]
+    fn builtin_alt_word_jumps_like_shell() {
+        // 플러그인이 내장 전역 키를 꺼도 남는 입력창 편집 키다 (porchr-nvim INSERT에서도 먹는다)
+        let alt = |c| KeyEvent::new(c, KeyModifiers::ALT);
+        for global in [true, false] {
+            for c in [KeyCode::Left, KeyCode::Char('b')] {
+                assert!(matches!(default_key(Focus::Input, &alt(c), global), KeyResult::Action(Action::Motion(Motion::WordPrev))), "{c:?}");
+            }
+            for c in [KeyCode::Right, KeyCode::Char('f')] {
+                assert!(matches!(default_key(Focus::Input, &alt(c), global), KeyResult::Action(Action::Motion(Motion::WordEndAfter))), "{c:?}");
+            }
+        }
+        // Alt 없는 화살표는 그대로 한 글자
+        assert!(matches!(default_key(Focus::Input, &KeyEvent::new(KeyCode::Left, KeyModifiers::NONE), false), KeyResult::Action(Action::Left)));
+        assert_eq!(Action::from_name("motion.word_end_after"), Some(Action::Motion(Motion::WordEndAfter)));
     }
 
     #[test]

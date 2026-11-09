@@ -600,14 +600,17 @@ settle; [ "$(macs)" = 2 ] || fail "INSERT Ctrl+o의 명령 하나로는 바꾸�
 text "target.txt 파일의 내용을 정확히 allowed 한 단어로 바꿔줘."
 MAC0="$(macs)"
 keys Enter
+# porchr-nvim은 INSERT에서 보내면 NORMAL로 간다 (normal_after_submit, 점검 A 2026-11-09): 그때 한 번, 답 창이 뜰 때 한 번
+wait_macs $((MAC0 + 1)) || fail "INSERT에서 보내 NORMAL이 되면 영문으로"
 wait_for "❯ 1. 허용" || fail "답 창이 떠야 한다"
-wait_macs $((MAC0 + 1)) || fail "답 창이 뜨면 영문으로 (on_ui focus = permission)"
-settle; [ "$(macs)" = $((MAC0 + 1)) ] || fail "답 창이 뜰 때 한 번 ($(macs), 전 $MAC0)"
+wait_macs $((MAC0 + 2)) || fail "답 창이 뜨면 영문으로 (on_ui focus = permission)"
+settle; [ "$(macs)" = $((MAC0 + 2)) ] || fail "보낼 때 한 번, 답 창이 뜰 때 한 번 ($(macs), 전 $MAC0)"
 keys 1
 wait_for "→ 허용 (porchr-ui)" || fail "숫자 1로 허용"
 wait_count "── 턴 끝 ──" 1 || fail "턴이 끝나야 한다"
-settle; [ "$(macs)" = $((MAC0 + 1)) ] || fail "답한 뒤 입력창(INSERT)으로 돌아올 때는 바꾸지 않는다 ($(macs))"
-keys Escape; wait_macs $((MAC0 + 2)) || fail "Esc로 NORMAL이면 영문으로"
+settle; [ "$(macs)" = $((MAC0 + 2)) ] || fail "답한 뒤 입력창(NORMAL)으로 돌아올 때는 바꾸지 않는다 ($(macs))"
+text "i"; wait_for "입력 · INSERT" || fail "INSERT"
+keys Escape; wait_macs $((MAC0 + 3)) || fail "Esc로 NORMAL이면 영문으로"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 # 다시 열면: 기록에 답한 권한 요청이 있어도 켤 때 한 번뿐
 MAC1="$(macs)"
@@ -620,7 +623,7 @@ settle
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 PATH="$OLD_PATH"
 rm "$TMP/init.lua"
-pass "한·중·일 입력기 (T-3b): README의 macism 예가 켤 때·INSERT를 나갈 때·답 창이 뜰 때 불리고, 지난 권한 요청으로는 불리지 않는다 ($(macs)번)"
+pass "한·중·일 입력기 (T-3b): README의 macism 예가 켤 때·INSERT를 나갈 때(보내서 NORMAL이 될 때도)·답 창이 뜰 때 불리고, 지난 권한 요청으로는 불리지 않는다 ($(macs)번)"
 
 # --- 창 이동과 tmux 넘기기 (ADR-0017): 사용자 tmux의 is_vim 흉내 ---
 # send-keys는 tmux 키 묶음을 거치지 않는다. 그래서 둘을 따로 본다: is_vim이 porchr-ui 패인에서 참인지,
@@ -887,6 +890,16 @@ has "│aXbcd" && has "│eXfgh" || fail "블록 I: 첫 줄과 가운데 줄도"
 text "u"; wait_for "│ijkl" || fail "블록 I는 u 한 번으로 되돌린다"
 text "gg"; keys C-v; text "jj\$A!"; keys Escape; wait_for "│ijkl!" || fail "블록 \$A: 줄마다 줄 끝에"
 pass "블록 visual T-2c: Ctrl+v, I, \$A, u"
+# 점검 A (2026-11-09): INSERT Option+← →(Ghostty는 기본 키로 ESC b·ESC f를 보낸다. 다른 터미널은 Alt+화살표 CSI 1;3D·1;3C)가
+# 터미널·tmux를 지나 입력창 편집 키까지 닿는지, INSERT Enter로 보내면 NORMAL(normal_after_submit). 동작은 단위 시험(edit.rs·plugin.rs)이 본다
+text "ggdG"; text "ifoo bar baz"
+keys -H 1b 62; text "X"; wait_for "│foo bar Xbaz" || fail "ESC b(Option+←): 단어 처음"
+keys M-Left M-Left; text "<"; wait_for "│foo <bar Xbaz" || fail "Alt+←: 단어 처음"
+keys -H 1b 66; text ">"; wait_for "│foo <bar> Xbaz" || fail "ESC f(Option+→): 단어 끝 뒤"
+keys M-Right; text "."; wait_for "│foo <bar> Xbaz\." || fail "Alt+→: 다음 단어 끝 뒤"
+has "입력 · INSERT" || fail "단어 뛰기는 INSERT 그대로"
+keys Enter; wait_for "입력 · NORMAL" || fail "INSERT Enter로 보내면 NORMAL (normal_after_submit)"
+pass "점검 A: INSERT ESC b·f·Alt+← → 단어 뛰기, INSERT Enter로 보내면 NORMAL"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 
 # --- 본문 읽기 전용 버퍼 (묶음 D-2): 글자 커서, { } 블록, yy·V·Y 복사(입력창에 P로 붙여 확인), 감긴 문단은 한 줄, 읽기 전용 ---
@@ -1025,7 +1038,8 @@ keys Enter; wait_for "── 턴 끝 ──" || fail "Enter를 한 번 더 누�
 has "› /compact" || fail "보낸 글은 /compact"
 pass "자동완성 슬래시 명령: 첫 질문 전에도 설명·인자 힌트, 설명 창, Ctrl+N/P 미리 넣기, Enter는 넣기만 → 다시 Enter로 보내기"
 wait_for "│다음엔 시험을 돌려 줘" || fail "턴이 끝나면 다음 질문 추천이 빈 입력창에 흐리게 (--prompt-suggestions)"
-keys Tab; text "!"; wait_for "│다음엔 시험을 돌려 줘!" || fail "Tab으로 다음 질문 추천을 넣는다 (보내지 않는다)"
+has "┌ 입력 · NORMAL" || fail "INSERT에서 보내면 NORMAL (porchr-nvim normal_after_submit, 점검 A 2026-11-09)"
+keys Tab; text "A!"; wait_for "│다음엔 시험을 돌려 줘!" || fail "NORMAL Tab으로 다음 질문 추천을 넣는다 (보내지 않는다)"
 [ "$(count '── 턴 끝 ──')" -ge 2 ] && fail "Tab은 보내지 않는다"
 keys Escape; text "cc"; sleep 0.2
 pass "다음 질문 추천: 턴 끝 뒤 빈 입력창에 흐리게, Tab으로 넣기"

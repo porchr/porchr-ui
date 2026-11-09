@@ -38,6 +38,8 @@ pub enum Motion {
     /// `ge` `gE`: 앞 단어의 끝
     WordEndPrev,
     BigWordEndPrev,
+    /// 단어 끝 다음 칸 (셸·macOS의 Option+→, 내장 입력 키 Alt+→·Alt+f). nvim에는 없다
+    WordEndAfter,
     LineStart,
     FirstChar,
     LineEnd,
@@ -123,6 +125,7 @@ impl Motion {
         Motion::BigWordEnd,
         Motion::WordEndPrev,
         Motion::BigWordEndPrev,
+        Motion::WordEndAfter,
         Motion::LineStart,
         Motion::FirstChar,
         Motion::LineEnd,
@@ -216,6 +219,7 @@ impl Motion {
             Motion::BigWordEnd => "motion.WORD_end",
             Motion::WordEndPrev => "motion.word_end_prev",
             Motion::BigWordEndPrev => "motion.WORD_end_prev",
+            Motion::WordEndAfter => "motion.word_end_after",
             Motion::LineStart => "motion.line_start",
             Motion::FirstChar => "motion.first_char",
             Motion::LineEnd => "motion.line_end",
@@ -274,6 +278,7 @@ impl Motion {
             Motion::BigWordEnd => "WORD 끝",
             Motion::WordEndPrev => "앞 단어 끝",
             Motion::BigWordEndPrev => "앞 WORD 끝",
+            Motion::WordEndAfter => "단어 끝 뒤",
             Motion::LineStart => "줄 처음",
             Motion::FirstChar => "줄 첫 글자",
             Motion::LineEnd => "줄 끝",
@@ -1212,6 +1217,17 @@ fn word_end(t: &str, p: usize, big: bool, stop: bool) -> usize {
     }
 }
 
+/// 단어 끝 다음 칸 (셸·macOS Option+→): 단어 안(끝 글자 위 포함)이면 그 단어, 공백이면 다음 단어의 끝 글자 다음.
+/// 단어 갈래는 nvim과 같다 (`한글abc`는 두 단어). 다음 단어가 없으면 글 끝
+fn word_end_after(t: &str, p: usize) -> usize {
+    let e = word_end(t, p, false, true);
+    if class_at(t, e, false) == 0 {
+        t.len()
+    } else {
+        next(t, e)
+    }
+}
+
 /// `ge`: 앞 단어의 끝 글자 (nvim `bckend_word`). 빈 줄에서도 멈춘다. 글 처음이면 None
 fn word_end_prev(t: &str, p: usize, big: bool) -> Option<usize> {
     if p == 0 {
@@ -1568,6 +1584,7 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize, w
         Motion::BigWordPrev => repeat(&|q| word_prev(t, q, true)),
         Motion::WordEnd => repeat(&|q| word_end(t, q, false, false)),
         Motion::BigWordEnd => repeat(&|q| word_end(t, q, true, false)),
+        Motion::WordEndAfter => repeat(&|q| word_end_after(t, q)),
         Motion::WordEndPrev | Motion::BigWordEndPrev => {
             let big = m == Motion::BigWordEndPrev;
             let mut q = p;
@@ -2414,6 +2431,35 @@ mod tests {
         assert_eq!(mv("|porchr를 쓴다", Motion::BigWordNext, None), "porchr를 |쓴다");
         assert_eq!(mv("|a b c d", Motion::WordNext, Some(3)), "a b c |d");
         assert_eq!(mv("foo |bar", Motion::WordNext, None), "foo ba|r", "마지막 단어에서 w는 끝 글자로");
+    }
+
+    /// INSERT 커서 (줄 끝 너머에 설 수 있다)
+    fn mv_insert(s: &str, m: Motion, count: Option<usize>) -> String {
+        let (t, p) = at(s);
+        let q = motion(&t, p, m, count, col_of(&t, p), 0).unwrap_or(p);
+        show(&t, q)
+    }
+
+    #[test]
+    fn word_end_after_like_shell_option_right() {
+        // 단어 안·처음·끝 글자 위에서는 그 단어 끝 다음 칸, 공백에서는 다음 단어 끝 다음 칸 (셸·macOS Option+→)
+        assert_eq!(mv_insert("|foo bar", Motion::WordEndAfter, None), "foo| bar");
+        assert_eq!(mv_insert("f|oo bar", Motion::WordEndAfter, None), "foo| bar");
+        assert_eq!(mv_insert("fo|o bar", Motion::WordEndAfter, None), "foo| bar", "끝 글자 위(INSERT 막대 커서는 그 앞)");
+        assert_eq!(mv_insert("foo| bar", Motion::WordEndAfter, None), "foo bar|");
+        assert_eq!(mv_insert("|foo bar baz", Motion::WordEndAfter, Some(2)), "foo bar| baz");
+        // 단어 갈래는 nvim과 같다: 기호·한글·영문이 나뉜다
+        assert_eq!(mv_insert("|foo.bar", Motion::WordEndAfter, None), "foo|.bar");
+        assert_eq!(mv_insert("|한글abc 쓴다", Motion::WordEndAfter, None), "한글|abc 쓴다");
+        assert_eq!(mv_insert("한글|abc 쓴다", Motion::WordEndAfter, None), "한글abc| 쓴다");
+        // 줄을 넘는다, 뒤에 단어가 없으면 글 끝
+        assert_eq!(mv_insert("foo|\n  bar", Motion::WordEndAfter, None), "foo\n  bar|");
+        assert_eq!(mv_insert("foo|   ", Motion::WordEndAfter, None), "foo   |");
+        assert_eq!(mv_insert("foo|", Motion::WordEndAfter, None), "foo|");
+        assert_eq!(mv_insert("|", Motion::WordEndAfter, None), "|");
+        // Option+←는 nvim `b` 그대로 (단어 처음)
+        assert_eq!(mv_insert("foo bar|", Motion::WordPrev, None), "foo |bar");
+        assert_eq!(mv_insert("foo b|ar", Motion::WordPrev, None), "foo |bar");
     }
 
     #[test]
