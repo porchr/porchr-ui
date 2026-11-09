@@ -15,6 +15,8 @@
 //! - `porchr.opt.autoindent` (기본 false): true면 nvim 기본 `autoindent`·`smarttab`처럼 새 줄(o O, INSERT 줄바꿈)이 윗줄 들여쓰기를
 //!   따르고, 들여쓰기만 두고 나가면 지우고, `cc` `S`는 들여쓰기를 남기고, 줄 앞 공백에서 BS는 shiftwidth만큼 지운다 (로드맵 T-2)
 //! - `porchr.opt.shiftwidth` (기본 2, 1~16): `>>` `<<`, INSERT `edit.indent/dedent`, smarttab BS의 칸 수. 들여쓰기는 늘 공백 (expandtab)
+//! - `porchr.opt.normal_after_submit` (기본 false): true면 글을 받는 모드(INSERT)에서 보낸 뒤 코어가 받으면 normal 모드(글을 받지 않고
+//!   visual도 아닌 첫 모드)로 간다. 턴이 도는 중이라 보내지 못했으면 그대로 (점검 A 2026-11-09, porchr-nvim은 켠다)
 //! - `porchr.mode.define(name, {label, input, focus = "input"|"transcript"|"tree"|"board", cursor = "bar"|"block"|"underline", visual = "char"|"line"|"block", replace})`,
 //!   `replace = true`면 바꿔 쓰기 모드다 (글을 받는 모드만, nvim Replace: 친 글자가 커서 글자를 덮고 BS는 되살린다. `edit.replace_mode`(R)가 이 모드로 간다),
 //!   `porchr.mode.set(name)`. `visual` 모드(글을 받지 않는다)에 들어가면 입력창에서 고르기를 시작하고(v ↔ V는 시작 자리를 지킨다),
@@ -339,6 +341,8 @@ pub struct PluginHost {
     clipboard: bool,
     /// `porchr.opt.autoindent` (nvim autoindent·smarttab), `porchr.opt.shiftwidth`
     autoindent: bool,
+    /// `porchr.opt.normal_after_submit`: INSERT에서 보낸 뒤 normal로
+    normal_after_submit: bool,
     shiftwidth: usize,
     agentline_broken: bool,
     /// `porchr.opt.tree_width`, `porchr.opt.tree_open` (처음 한 번만 연다)
@@ -394,6 +398,7 @@ impl PluginHost {
         let board_open: bool = opt.get("board_open").unwrap_or(false);
         let clipboard = opt.get::<Option<String>>("clipboard").ok().flatten().is_some_and(|c| c.split(',').any(|x| x.trim() == "unnamedplus"));
         let autoindent: bool = opt.get::<Option<bool>>("autoindent").ok().flatten().unwrap_or(false);
+        let normal_after_submit: bool = opt.get::<Option<bool>>("normal_after_submit").ok().flatten().unwrap_or(false);
         let shiftwidth = opt.get::<Option<usize>>("shiftwidth").ok().flatten().unwrap_or(2).clamp(1, 16);
         let theme = opt.get::<Option<String>>("theme").ok().flatten().filter(|t| !t.is_empty());
         let icons = opt.get::<Option<String>>("icons").ok().flatten().filter(|t| !t.is_empty());
@@ -450,6 +455,7 @@ impl PluginHost {
             normal_once: None,
             clipboard,
             autoindent,
+            normal_after_submit,
             shiftwidth,
             agentline_broken: false,
             tree_width,
@@ -682,6 +688,18 @@ impl PluginHost {
             st.input.clamp_visual();
         } else if !m.input {
             st.input.clamp_normal();
+        }
+    }
+
+    /// 보낸 글을 코어가 받은 뒤 (app.rs): `porchr.opt.normal_after_submit`이면 글을 받는 모드에서 normal로 (Esc와 같다).
+    /// 입력창은 이미 비었다
+    pub fn after_submit(&mut self, st: &mut UiState) {
+        if !self.normal_after_submit || !self.current_mode().is_some_and(|m| m.input) {
+            return;
+        }
+        let normal = self.reg.borrow().modes.iter().find(|m| !m.input && m.visual.is_none()).map(|m| m.name.clone());
+        if let Some(n) = normal {
+            self.set_mode(&n, st);
         }
     }
 
@@ -1447,6 +1465,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("board_open", false)?;
     opt.set("clipboard", "")?;
     opt.set("autoindent", false)?;
+    opt.set("normal_after_submit", false)?;
     opt.set("shiftwidth", 2)?;
     opt.set("theme", crate::theme::TERMINAL)?;
     opt.set("icons", "plain")?;
@@ -3191,6 +3210,69 @@ mod tests {
         st.completion.as_ref().map(|m| m.entries.iter().map(|e| e.label.clone()).collect()).unwrap_or_default()
     }
 
+    /// porchr-nvim 뒤에 사용자 init.lua를 읽는다 (main.rs와 같은 순서, ADR-0027)
+    fn nvim_with_user(src: &str) -> PluginHost {
+        let dir = std::env::temp_dir().join(format!("porchr-plugin-user-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let user = dir.join(format!("init{}.lua", src.len()));
+        std::fs::write(&user, src).unwrap();
+        let nvim = PluginSource { label: "porchr-nvim".into(), entry: nvim_dir().join("init.lua") };
+        PluginHost::load(&[nvim, PluginSource { label: "init.lua".into(), entry: user }]).expect("읽어야 한다")
+    }
+
+    #[test]
+    fn nvim_normal_after_submit_and_user_can_turn_it_off() {
+        // 점검 A 2026-11-09 사용자 요청: INSERT Enter로 보내면 NORMAL로, 설정으로 끈다
+        let mut h = nvim();
+        let mut st = state();
+        h.start(&mut st);
+        press(&mut h, &mut st, "i질문");
+        assert_eq!(press(&mut h, &mut st, "<CR>"), vec![Effect::Prompt("질문".into())]);
+        assert_eq!(st.mode_label.as_deref(), Some("INSERT"), "코어가 받기 전에는 그대로");
+        // app.rs: 코어가 받으면 입력창을 비우고 after_submit
+        st.input.clear();
+        h.after_submit(&mut st);
+        assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
+        assert!(st.vi_normal);
+        // NORMAL에서 보냈으면 그대로 NORMAL
+        h.after_submit(&mut st);
+        assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
+        // 사용자 init.lua로 끈다
+        let mut h = nvim_with_user("porchr.opt.normal_after_submit = false\n");
+        let mut st = state();
+        h.start(&mut st);
+        press(&mut h, &mut st, "i질문<CR>");
+        st.input.clear();
+        h.after_submit(&mut st);
+        assert_eq!(st.mode_label.as_deref(), Some("INSERT"));
+        // 플러그인 기본은 꺼짐 (porchr-nvim이 켠다)
+        let mut h = plugin_src(r#"porchr.mode.define("normal", { label = "N" }) porchr.mode.define("insert", { label = "I", input = true, focus = "input" }) porchr.mode.set("insert")"#).unwrap();
+        let mut st = state();
+        h.start(&mut st);
+        h.after_submit(&mut st);
+        assert_eq!(st.mode_label.as_deref(), Some("I"));
+    }
+
+    #[test]
+    fn nvim_insert_option_arrows_jump_words() {
+        // 점검 A 2026-11-09 사용자 요청: INSERT Option+← →(Ghostty가 Alt+b·Alt+f로 보낸다)·Option+b f로 단어 뛰기
+        let mut h = nvim();
+        let mut st = state();
+        h.start(&mut st);
+        press(&mut h, &mut st, "ifoo bar baz");
+        let alt = |c| KeyEvent::new(c, KeyModifiers::ALT);
+        h.on_key(&alt(KeyCode::Char('b')), &mut st);
+        assert_eq!(st.input.cursor(), 8, "baz 처음");
+        h.on_key(&alt(KeyCode::Left), &mut st);
+        assert_eq!(st.input.cursor(), 4, "bar 처음");
+        h.on_key(&alt(KeyCode::Char('f')), &mut st);
+        assert_eq!(st.input.cursor(), 7, "bar 끝 뒤");
+        h.on_key(&alt(KeyCode::Right), &mut st);
+        assert_eq!(st.input.cursor(), 11, "baz 끝 뒤 (글 끝)");
+        assert_eq!(st.input.text(), "foo bar baz", "글자는 들어가지 않는다");
+        assert_eq!(st.mode_label.as_deref(), Some("INSERT"));
+    }
+
     #[test]
     fn nvim_session_switch_restores_draft() {
         // 점검 A 2026-11-09: 세션을 바꾸면 쓰던 글이 사라졌다. 돌아오면 되살아나고 NORMAL 그대로
@@ -3214,26 +3296,6 @@ mod tests {
         assert_eq!(back.mode_label.as_deref(), Some("NORMAL"));
         press(&mut h, &mut back, "u");
         assert_eq!(back.input.text(), "", "실행 취소 기록도 그 세션 것");
-    }
-
-    #[test]
-    fn nvim_insert_option_arrows_jump_words() {
-        // 점검 A 2026-11-09 사용자 요청: INSERT Option+← →(Ghostty가 Alt+b·Alt+f로 보낸다)·Option+b f로 단어 뛰기
-        let mut h = nvim();
-        let mut st = state();
-        h.start(&mut st);
-        press(&mut h, &mut st, "ifoo bar baz");
-        let alt = |c| KeyEvent::new(c, KeyModifiers::ALT);
-        h.on_key(&alt(KeyCode::Char('b')), &mut st);
-        assert_eq!(st.input.cursor(), 8, "baz 처음");
-        h.on_key(&alt(KeyCode::Left), &mut st);
-        assert_eq!(st.input.cursor(), 4, "bar 처음");
-        h.on_key(&alt(KeyCode::Char('f')), &mut st);
-        assert_eq!(st.input.cursor(), 7, "bar 끝 뒤");
-        h.on_key(&alt(KeyCode::Right), &mut st);
-        assert_eq!(st.input.cursor(), 11, "baz 끝 뒤 (글 끝)");
-        assert_eq!(st.input.text(), "foo bar baz", "글자는 들어가지 않는다");
-        assert_eq!(st.mode_label.as_deref(), Some("INSERT"));
     }
 
     #[test]

@@ -362,7 +362,13 @@ impl App {
         match e {
             Effect::Prompt(text) => {
                 match self.client.call(method::SESSION_PROMPT, PromptParams { session_id: sid, text }).await {
-                    Ok(_) => self.state.input.clear(),
+                    Ok(_) => {
+                        self.state.input.clear();
+                        // `porchr.opt.normal_after_submit`: INSERT에서 보냈으면 normal로 (보내지 못했으면 그대로)
+                        if let Some(p) = self.plugin.as_mut() {
+                            p.after_submit(&mut self.state);
+                        }
+                    }
                     Err(e) => self.state.notify(format!("보내지 못했다: {e:#}")),
                 }
             }
