@@ -216,6 +216,9 @@ pub struct UiState {
     pub input_marks: crate::inmarks::InputMarks,
     /// 다른 세션의 마크 (세션을 바꿨다가 돌아오면 되살린다)
     pub other_marks: HashMap<String, crate::jump::Marks>,
+    /// 다른 세션에서 쓰던 글 (입력창 글·커서·실행 취소와 입력창 마크). 세션을 바꿨다가 돌아오면 되살린다.
+    /// porchr-ui를 닫을 때까지만 (점검 A 2026-11-09: 세션을 바꾸면 쓰던 글이 사라졌다)
+    pub other_inputs: HashMap<String, (TextInput, crate::inmarks::InputMarks)>,
     /// 대화 창 글의 폭 (view가 적는다. 찾기가 접힌 블록을 편 모양으로 그려 볼 때)
     pub body_width: usize,
     /// 쓸 수 있는 테마 (묶음 E, theme.rs). 지금 테마는 `theme::current()`
@@ -311,6 +314,7 @@ impl UiState {
             marks: Default::default(),
             input_marks: Default::default(),
             other_marks: HashMap::new(),
+            other_inputs: HashMap::new(),
             body_width: 0,
             themes: Default::default(),
             completion: None,
@@ -686,6 +690,19 @@ impl UiState {
         other.insert(self.session_id.clone(), std::mem::take(&mut self.marks));
         st.marks = other.remove(&info.session_id).unwrap_or_default();
         st.other_marks = other;
+        // 쓰던 글도 세션마다 (마크와 같다). 처음 가는 세션은 빈 입력창
+        let mut inputs = std::mem::take(&mut self.other_inputs);
+        inputs.insert(self.session_id.clone(), (std::mem::take(&mut self.input), std::mem::take(&mut self.input_marks)));
+        if let Some((input, marks)) = inputs.remove(&info.session_id) {
+            st.input = input;
+            st.input_marks = marks;
+        }
+        st.other_inputs = inputs;
+        // 레지스터와 시스템 클립보드는 세션과 상관없다 (nvim 레지스터도 버퍼마다가 아니다). 점검 A 2026-11-09:
+        // 세션을 바꾸면 클립보드 읽기를 놓쳐 `p`가 그 세션에서 복사한 것만 붙였다
+        st.register = std::mem::take(&mut self.register);
+        st.clipboard = self.clipboard;
+        st.clip_read = self.clip_read;
         st
     }
 
@@ -1801,6 +1818,39 @@ mod tests {
         assert_eq!(next.prev_session.as_deref(), Some("s"));
         assert_eq!(next.history.len(), 200);
         assert_eq!(next.key_name(Action::Cancel), Some("Ctrl+X"));
+    }
+
+    #[test]
+    fn session_switch_keeps_drafts_per_session_and_one_register() {
+        // 점검 A 2026-11-09: 세션을 바꾸면 쓰던 글이 사라졌고, `p`가 시스템 클립보드를 읽지 않았다
+        use crate::sessions::tests::info;
+        use porchr_proto::SessionState::Idle;
+        fn clip() -> Option<String> {
+            Some("다른 앱에서 복사한 글".into())
+        }
+        let mut s = fresh();
+        s.clipboard = true;
+        s.clip_read = Some(clip);
+        s.sessions.set_all(vec![info("s", Idle, 1, 1), info("t", Idle, 2, 2)]);
+        let (si, ti) = (s.sessions.get("s").unwrap().clone(), s.sessions.get("t").unwrap().clone());
+        typing(&mut s, "s에서 쓰던 글");
+        s.register = Register::chars("s에서 복사한 글".into());
+        // 처음 가는 세션은 빈 입력창, 레지스터·클립보드는 그대로
+        let mut t = s.for_session(&ti);
+        assert!(t.input.is_empty());
+        assert_eq!(t.register.text, "s에서 복사한 글");
+        assert!(t.clipboard && t.clip_read.is_some());
+        assert_eq!(t.paste_source().text, "다른 앱에서 복사한 글", "다른 앱에서 복사한 것이 먼저 (세션을 바꿔도)");
+        typing(&mut t, "t 글");
+        // 돌아오면 그 세션에서 쓰던 글과 커서가 되살아난다
+        let mut back = t.for_session(&si);
+        assert_eq!(back.input.text(), "s에서 쓰던 글");
+        assert_eq!(back.input.cursor(), "s에서 쓰던 글".len());
+        assert_eq!(back.register.text, "s에서 복사한 글");
+        typing(&mut back, "!");
+        let again = back.for_session(&ti);
+        assert_eq!(again.input.text(), "t 글");
+        assert_eq!(again.other_inputs.get("s").map(|(i, _)| i.text()), Some("s에서 쓰던 글!"));
     }
 
     #[test]

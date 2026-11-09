@@ -3192,6 +3192,31 @@ mod tests {
     }
 
     #[test]
+    fn nvim_session_switch_restores_draft() {
+        // 점검 A 2026-11-09: 세션을 바꾸면 쓰던 글이 사라졌다. 돌아오면 되살아나고 NORMAL 그대로
+        use crate::sessions::tests::info;
+        use porchr_proto::SessionState::Idle;
+        let mut h = nvim();
+        let mut st = state();
+        st.sessions.set_all(vec![info("s", Idle, 1, 1), info("t", Idle, 2, 2)]);
+        let (si, ti) = (st.sessions.get("s").unwrap().clone(), st.sessions.get("t").unwrap().clone());
+        h.start(&mut st);
+        press(&mut h, &mut st, "i쓰던 글<Esc>yiw");
+        let mut t = st.for_session(&ti);
+        h.start(&mut t);
+        assert!(t.input.is_empty());
+        assert_eq!(t.register.text, "글", "레지스터는 세션을 바꿔도 하나");
+        press(&mut h, &mut t, "p");
+        assert_eq!(t.input.text(), "글");
+        let mut back = t.for_session(&si);
+        h.start(&mut back);
+        assert_eq!(back.input.text(), "쓰던 글");
+        assert_eq!(back.mode_label.as_deref(), Some("NORMAL"));
+        press(&mut h, &mut back, "u");
+        assert_eq!(back.input.text(), "", "실행 취소 기록도 그 세션 것");
+    }
+
+    #[test]
     fn nvim_slash_completion_enter_inserts_then_sends() {
         let mut h = nvim();
         let mut st = compl_state();
