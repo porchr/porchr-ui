@@ -9,6 +9,8 @@
 //!   창이 뜬 뒤에는 시간 제한 없이 다음 키를 기다린다. Esc는 그만두기, BS는 한 키 뒤로
 //! - `porchr.opt.hintline` (기본 true): false면 바닥 안내 줄을 그리지 않는다 (키 안내는 which-key 창과 키맵 목록이 맡는다)
 //! - `porchr.opt.tree_width` (기본 32, 16~80), `porchr.opt.tree_open` (기본 false: true면 처음 띄울 때 세션 트리를 열어 둔다. 트리로 가지는 않는다)
+//! - `porchr.opt.tree_scope` (기본 "under"): 트리의 처음 보기 범위. "under"는 띄운 폴더(`--cwd`)와 그 아래 폴더의 세션, "all"은 모든 세션.
+//!   그 뒤로는 `tree.scope`(porchr-nvim `H`)가 바꾸고 그 porchr-ui를 닫을 때까지 간다 (점검 A 2026-11-09)
 //! - `porchr.opt.board_width` (기본 36, 24~80), `porchr.opt.board_open` (기본 false: true면 처음 띄울 때 맥락 보드를 열어 둔다)
 //! - `porchr.opt.clipboard` (기본 ""): "unnamedplus"면 y d c x를 시스템 클립보드에도 넣고 p는 시스템 클립보드에서 꺼낸다
 //!   (nvim `clipboard=unnamedplus`, clipboard.rs)
@@ -345,9 +347,10 @@ pub struct PluginHost {
     normal_after_submit: bool,
     shiftwidth: usize,
     agentline_broken: bool,
-    /// `porchr.opt.tree_width`, `porchr.opt.tree_open` (처음 한 번만 연다)
+    /// `porchr.opt.tree_width`, `porchr.opt.tree_open` (처음 한 번만 연다), `porchr.opt.tree_scope` (처음 한 번만)
     tree_width: u16,
     tree_open: bool,
+    tree_scope: String,
     /// `porchr.opt.board_width`, `porchr.opt.board_open` (맥락 보드, 처음 한 번만 연다)
     board_width: u16,
     board_open: bool,
@@ -394,6 +397,15 @@ impl PluginHost {
         let timeoutlen = Duration::from_millis(opt.get::<Option<u64>>("timeoutlen").ok().flatten().unwrap_or(TIMEOUTLEN_MS));
         let tree_width = opt.get::<Option<u16>>("tree_width").ok().flatten().unwrap_or(crate::tree::DEFAULT_WIDTH).clamp(16, 80);
         let tree_open: bool = opt.get("tree_open").unwrap_or(false);
+        // 글이 아닌 값(true 등)도 알리게 글로 옮겨 둔다 (검토 R2)
+        let tree_scope = match opt.get::<mlua::Value>("tree_scope") {
+            Ok(mlua::Value::String(s)) => s.to_string_lossy().to_string(),
+            Ok(mlua::Value::Nil) | Err(_) => "under".into(),
+            Ok(mlua::Value::Boolean(b)) => b.to_string(),
+            Ok(mlua::Value::Integer(n)) => n.to_string(),
+            Ok(mlua::Value::Number(n)) => n.to_string(),
+            Ok(v) => v.type_name().to_string(),
+        };
         let board_width = opt.get::<Option<u16>>("board_width").ok().flatten().unwrap_or(crate::board::DEFAULT_WIDTH).clamp(24, 80);
         let board_open: bool = opt.get("board_open").unwrap_or(false);
         let clipboard = opt.get::<Option<String>>("clipboard").ok().flatten().is_some_and(|c| c.split(',').any(|x| x.trim() == "unnamedplus"));
@@ -460,6 +472,7 @@ impl PluginHost {
             agentline_broken: false,
             tree_width,
             tree_open,
+            tree_scope,
             board_width,
             board_open,
             started: false,
@@ -483,6 +496,11 @@ impl PluginHost {
         if !self.started {
             // 세션을 바꿀 때마다 다시 열지 않는다 (트리·보드는 세션을 바꿔도 그대로 간다)
             self.started = true;
+            match self.tree_scope.as_str() {
+                "under" => {}
+                "all" => st.tree.all = true,
+                v => st.notify(format!("porchr.opt.tree_scope는 under나 all이다: {v}")),
+            }
             if self.tree_open {
                 st.open_tree();
             }
@@ -1476,6 +1494,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("timeoutlen", TIMEOUTLEN_MS)?;
     opt.set("tree_width", crate::tree::DEFAULT_WIDTH)?;
     opt.set("tree_open", false)?;
+    opt.set("tree_scope", "under")?;
     opt.set("board_width", crate::board::DEFAULT_WIDTH)?;
     opt.set("board_open", false)?;
     opt.set("clipboard", "")?;
@@ -3672,5 +3691,40 @@ mod tests {
         press(&mut h, &mut st, "x");
         assert_eq!(tree_cursor(&st), "[/w/b]", "트리에서는 창 전용 묶음(tree.down)이 먼저 (s 다음 줄)");
         assert!(plugin_src("porchr.keymap.set('n', 'x', 'quit', { win = 'side' })").is_err(), "모르는 창");
+    }
+
+    #[test]
+    fn tree_scope_option_sets_first_scope_only() {
+        // 점검 A 고칠 것 7: 트리 보기 범위의 기본 (사용자 init.lua). 그 뒤로는 H(tree.scope)가 바꾼다
+        let scoped = || {
+            let mut st = tree_state();
+            st.tree.root = Some("/w/a".into());
+            st.tree.current = Some("s".into());
+            st
+        };
+        let mut st = scoped();
+        let mut h = plugin_src("porchr.mode.define('n', {})").unwrap();
+        h.start(&mut st);
+        assert!(st.tree.under_root(), "기본은 띄운 폴더 아래 (under)");
+        let mut h = plugin_src("porchr.opt.tree_scope = 'all' porchr.mode.define('n', {})").unwrap();
+        let mut st = scoped();
+        h.start(&mut st);
+        assert!(!st.tree.under_root() && st.tree.counts(&st.sessions) == (4, 4), "all이면 처음부터 모든 세션");
+        st.handle(Action::TreeToggle);
+        st.handle(Action::TreeScope);
+        assert!(st.tree.under_root(), "트리에서 H로 아래만");
+        h.start(&mut st);
+        assert!(st.tree.under_root(), "세션을 바꿔도(start를 다시) 고른 범위 그대로");
+        let mut h = plugin_src("porchr.opt.tree_scope = 'everything' porchr.mode.define('n', {})").unwrap();
+        let mut st = scoped();
+        h.start(&mut st);
+        assert!(st.tree.under_root(), "모르는 값이면 기본");
+        assert_eq!(st.notice.as_ref().map(|(m, _)| m.as_str()), Some("porchr.opt.tree_scope는 under나 all이다: everything"));
+        // 검토 R2: 글이 아닌 값(true를 "모든 세션 켜기"로 짐작하기 쉽다)도 알린다
+        let mut h = plugin_src("porchr.opt.tree_scope = true porchr.mode.define('n', {})").unwrap();
+        let mut st = scoped();
+        h.start(&mut st);
+        assert!(st.tree.under_root());
+        assert_eq!(st.notice.as_ref().map(|(m, _)| m.as_str()), Some("porchr.opt.tree_scope는 under나 all이다: true"));
     }
 }
