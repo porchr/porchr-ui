@@ -129,6 +129,9 @@ fn load_plugins(plugins: &[discover::PluginSource], user_init: Option<&discover:
 async fn main() -> Result<()> {
     let args = Args::parse();
     let paths = Paths::from_env()?;
+    // 글 언어 (ADR-0028·0032): 설정 파일 맨 위 `lang` > 영어. 지금은 코어 crate가 만드는 글(코어 연결·프로토콜 알림)이 따른다.
+    // porchr-ui 자기 글을 두 언어로 하는 것은 로드맵 8b
+    let lang_warning = porchr_client::lang::apply(&paths.config);
     let (client, notes) = MuxClient::connect(&paths, true).await?;
     // 세션을 만들거나 붙기 전에 프로토콜 버전부터 본다. 맞지 않아도 알리고 계속 돈다 (ADR-0012)
     let compat = App::hello(&client).await;
@@ -151,6 +154,7 @@ async fn main() -> Result<()> {
         plugins_dirs: &discover::plugin_dirs(paths.plugins_dir(), std::env::current_exe().ok()),
     });
     let mut notices = found.notices;
+    notices.extend(lang_warning);
     let plugin = load_plugins(&found.plugins, found.user_init.as_ref(), &mut notices);
     // 테마·아이콘 (묶음 E): 설정 파일 [ui]가 먼저, 그다음 플러그인 porchr.opt, 기본은 terminal·plain
     let look = choose_look(&paths, if plugin.is_some() { &found.plugins } else { &[] }, plugin.as_ref(), &mut notices);

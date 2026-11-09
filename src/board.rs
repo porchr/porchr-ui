@@ -56,7 +56,7 @@ pub fn sections(board: &Board) -> Vec<BoardSection> {
     let mut secs = board.sections();
     for it in &board.items {
         if !secs.iter().any(|s| s.kind == it.kind) {
-            secs.push(BoardSection { title: it.kind.title().to_string(), kind: it.kind.clone(), desc: None, source: SectionSource::Session });
+            secs.push(BoardSection { title: it.kind.title(porchr_client::lang::current()).to_string(), kind: it.kind.clone(), desc: None, source: SectionSource::Session });
         }
     }
     secs
@@ -449,7 +449,7 @@ pub mod tests {
         p.rows(b)
             .iter()
             .map(|r| match &r.key {
-                Key::Section(k) => format!("[{}]", k.title()),
+                Key::Section(k) => format!("[{}]", k.title(porchr_proto::Lang::Ko)),
                 Key::Item(id) => id.clone(),
             })
             .collect()
@@ -586,7 +586,7 @@ pub mod tests {
     fn user_sections_rows_cycle_and_section_box() {
         let req = BoardKind::Custom("요구사항".into());
         let risk = BoardKind::Custom("위험".into());
-        let mut secs: Vec<BoardSection> = BoardKind::ALL.into_iter().map(BoardSection::builtin).collect();
+        let mut secs: Vec<BoardSection> = BoardKind::ALL.into_iter().map(|k| BoardSection::builtin(k, porchr_proto::Lang::Ko)).collect();
         secs.push(BoardSection { kind: req.clone(), title: "요구사항".into(), desc: Some("요구한 것".into()), source: SectionSource::Config });
         secs.push(BoardSection { kind: risk.clone(), title: "위험".into(), desc: None, source: SectionSource::Session });
         let b = Board {

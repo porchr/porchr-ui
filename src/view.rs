@@ -278,7 +278,7 @@ fn draw_board(f: &mut Frame, area: Rect, s: &mut UiState) {
                 _ => format!(" {}", row.count),
             };
             let style = if row.count > 0 { hl(Hl::BoardSection) } else { dim() };
-            let title = row.section.as_ref().map(|s| s.title.clone()).unwrap_or_else(|| row.kind.title().to_string());
+            let title = row.section.as_ref().map(|s| s.title.clone()).unwrap_or_else(|| row.kind.title(porchr_client::lang::current()).to_string());
             let room = w.saturating_sub(3 + str_width(&count)).max(4);
             out.push((Line::from(vec![mark, Span::styled(arrow, dim()), Span::styled(truncate(&title, room), strong(style)), Span::styled(count, dim())]), ri));
             continue;
@@ -366,8 +366,8 @@ fn draw_board_edit(f: &mut Frame, area: Rect, s: &UiState) {
     let rect = Rect { x: area.x + area.width.saturating_sub(w) / 2, y: area.y + area.height.saturating_sub(h) / 3, width: w, height: h };
     clear_rect(f, area, rect);
     let title = match &e.target {
-        crate::board::EditTarget::Add { .. } => format!(" 보드 + {} ", e.kind.title()),
-        crate::board::EditTarget::Edit { id, .. } => format!(" 보드 {id} 고치기 · {} ", e.kind.title()),
+        crate::board::EditTarget::Add { .. } => format!(" 보드 + {} ", e.kind.title(porchr_client::lang::current())),
+        crate::board::EditTarget::Edit { id, .. } => format!(" 보드 {id} 고치기 · {} ", e.kind.title(porchr_client::lang::current())),
         crate::board::EditTarget::SectionAdd => " 칸 더하기 (이 세션) ".to_string(),
         crate::board::EditTarget::SectionEdit { name, .. } => format!(" 칸 {name} 고치기 "),
     };
@@ -3798,6 +3798,8 @@ mod tests {
 
     #[test]
     fn context_board_docked_floating_rows_and_edit_box() {
+        // 화면 시험은 한국어로 (ADR-0028 결정 5). 기본 칸 이름은 글 언어(lang)를 따른다
+        porchr_client::lang::pin(porchr_proto::Lang::Ko);
         use crate::board::tests::item;
         use crate::keymap::Action;
         use porchr_proto::{Board, BoardKind, ToolCall, ToolCallStatus};
