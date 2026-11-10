@@ -19,6 +19,7 @@
 //! | `session_state`, `usage_update`, `rate_limit` | 블록 없이 머리줄·에이전트 줄 |
 //! | `available_commands_update` | 블록 없이 목록만 (자동완성, complete.rs) |
 //! | `prompt_suggestion` | 블록 없이 다음 질문 추천만 (입력창에 흐리게, 다음 턴이 시작되면 지운다) |
+//! | `session_cleared` | `/clear`로 갈린 앞뒤 세션을 잇는 한 줄 (Enter로 그 세션에, ADR-0033) |
 
 use porchr_proto::{
     AgentOutputKind, AppliedEffort, AvailableCommand, BackgroundTask, ContentBlock, ContentChunk, Decision, Diff, ElicitationAction, ElicitationProperty, ElicitationRequest,
@@ -66,6 +67,13 @@ pub enum Item {
     },
     /// 에이전트 CLI가 낸 것 가운데 메시지 모양이 아닌 것 (`agent_output`, ADR-0023)
     Output(OutputItem),
+    /// `/clear`로 갈린 세션을 잇는 줄 (`session_cleared`, ADR-0033): 앞 세션 끝에는 `to`, 새 세션 맨 앞에는 `from`
+    Cleared {
+        from: Option<String>,
+        to: Option<String>,
+        /// 에이전트가 알린 까닭 그대로 (`clear`)
+        trigger: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -300,6 +308,14 @@ pub fn permission_text(p: &PendingPermission) -> Option<String> {
 }
 
 impl Item {
+    /// 이어짐 줄이면 그 줄이 가리키는 세션 (Enter로 간다)
+    pub fn cleared_target(&self) -> Option<&str> {
+        match self {
+            Item::Cleared { to: Some(id), .. } | Item::Cleared { to: None, from: Some(id), .. } => Some(id),
+            _ => None,
+        }
+    }
+
     /// 접힌 블록인가 (생각·도구·에이전트 출력은 처음에 접혀 있다, 턴 끝 줄은 오류 글이 있을 때만)
     pub fn collapsed(&self) -> bool {
         match self {
@@ -736,6 +752,9 @@ impl Transcript {
             }),
             EventBody::Error(e) => self.items.push(Item::Error { message: e.message.clone() }),
             EventBody::AgentOutput(o) => self.items.push(output_item(o)),
+            EventBody::SessionCleared(c) => {
+                self.items.push(Item::Cleared { from: c.cleared_from.clone(), to: c.cleared_to.clone(), trigger: c.trigger.clone() })
+            }
             _ => {}
         }
     }

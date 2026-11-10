@@ -6,12 +6,12 @@ use crate::body::Body;
 use crate::edit::{Cmd, Motion, Operator, Register, TextObj, VisualKind};
 use crate::input::TextInput;
 use crate::keymap::{default_key, Action, Focus, KeyResult};
-use crate::model::{Ask, Transcript};
+use crate::model::{Ask, Item, Transcript};
 use crate::overlay::{Confirm, ConfirmOutcome, ListKind, ListRow, ListView, WhichKey};
 use crate::sessions::{Picker, PickerOutcome, Sessions};
 use crate::tree::{Tree, TreeOut};
 use porchr_proto::{ElicitationAction, ElicitationValue, PermissionOptionKind, RawEvent};
-use ratatui::crossterm::event::KeyEvent;
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
@@ -123,6 +123,12 @@ pub enum Effect {
     SetupOpen,
     /// 처음 실행 창의 답을 남긴다 (`setup.set`): (에이전트, manual|auto|bypass)
     SetupSet(String, String),
+    /// 보던 세션에서 `/clear`로 새 세션이 열렸다: 그리로 옮겨 간다. 쓰던 글도 같이 (ADR-0033)
+    FollowCleared(String),
+    /// 앞 세션(`/clear` 앞)의 보드를 읽어 가져오기 창을 연다 (`board.get`)
+    BoardCopyOpen(String),
+    /// 그 세션 보드의 항목들을 이 세션 보드에 복사한다 (`board.copy`)
+    BoardCopy { from: String, ids: Vec<String> },
     Quit,
 }
 
@@ -800,6 +806,11 @@ impl UiState {
             });
         }
         if let Some(l) = self.list.as_mut() {
+            // 앞 세션 보드에서 가져오기: Tab으로 커서 줄을 고르거나 풀고 다음 줄로
+            if matches!(l.kind, ListKind::BoardCopy { .. }) && key.code == KeyCode::Tab && key.modifiers.is_empty() {
+                crate::board_state::toggle_copy_mark(l);
+                return Some(vec![]);
+            }
             let out = l.key(key);
             let picked = l.cursor_row().and_then(|r| r.cells.get(1).cloned());
             let kind = l.kind.clone();
@@ -821,6 +832,14 @@ impl UiState {
                     if let Some(n) = picked.filter(|n| *n != before) {
                         self.set_theme(&n);
                         self.notify(t!("state.theme_picked", name = n));
+                    }
+                }
+                (PickerOutcome::Handled, ListKind::BoardCopy { .. }) => {}
+                (PickerOutcome::Close, ListKind::BoardCopy { .. }) => self.list = None,
+                (PickerOutcome::Select(_), ListKind::BoardCopy { from }) => {
+                    let ids = self.list.take().map(|l| crate::board_state::copy_picked(&l)).unwrap_or_default();
+                    if !ids.is_empty() {
+                        return Some(vec![Effect::BoardCopy { from, ids }]);
                     }
                 }
             }
@@ -1501,6 +1520,11 @@ impl UiState {
             Action::BlockLast => self.select(isize::MAX),
             Action::BlockPageUp => self.select(sel - 5),
             Action::BlockPageDown => self.select(sel + 5),
+            // `/clear` 이어짐 줄: 그 세션으로 (ADR-0033)
+            Action::BlockToggle if self.transcript.items.get(self.selected).and_then(Item::cleared_target).is_some() => {
+                let id = self.transcript.items[self.selected].cleared_target().unwrap_or_default().to_string();
+                return Some(Effect::SwitchSession(id));
+            }
             Action::BlockToggle | Action::BlockFull | Action::BlockClose => {
                 if let Some(item) = self.transcript.items.get_mut(self.selected) {
                     let changed = match a {
@@ -1636,7 +1660,8 @@ impl UiState {
             | Action::BoardHalfDown
             | Action::BoardHalfUp
             | Action::BoardSectionAdd
-            | Action::BoardInfo => return self.board_action(a, count),
+            | Action::BoardInfo
+            | Action::BoardCopyPrev => return self.board_action(a, count),
             Action::SessionDelete => self.confirm_delete(vec![self.session_id.clone()]),
             Action::SessionNextWaiting => match self.next_waiting() {
                 Some(id) => return Some(Effect::SwitchSession(id)),

@@ -63,6 +63,33 @@ board_state.info_source_turn:
 board_state.info_source:
   en: "original message seq %{seq}"
   ko: "원래 메시지 seq %{seq}"
+board_state.info_source_session:
+  en: "original message seq %{seq} in session %{session}"
+  ko: "원래 메시지 세션 %{session}의 seq %{seq}"
+board_state.source_in_other_session:
+  en: "The original message is in session %{session}%{hint}"
+  ko: "원래 메시지는 세션 %{session}에 있다%{hint}"
+board_state.hint_go:
+  en: "go"
+  ko: "가기"
+board_state.source_session_gone:
+  en: "Session %{id} with the original message is gone (deleted)"
+  ko: "원래 메시지가 있던 세션 %{id}가 없다 (지웠다)"
+board_state.no_prev_session:
+  en: "No session before /clear: this session was not opened with /clear"
+  ko: "/clear 앞 세션이 없다: /clear로 연 세션이 아니다"
+board_state.prev_board_empty:
+  en: "The board of session %{session} (before /clear) is empty"
+  ko: "세션 %{session}(/clear 앞)의 보드가 비어 있다"
+board_state.copy_title:
+  en: " Copy from %{session} (before /clear) "
+  ko: " %{session}(/clear 앞)에서 가져오기 "
+board_state.copy_empty:
+  en: "No matching items"
+  ko: "맞는 항목이 없다"
+board_state.copy_hint:
+  en: "Tab pick · Enter copy (the cursor line if none picked) · Esc close"
+  ko: "Tab 고르기 · Enter 가져오기 (고른 것이 없으면 커서 줄) · Esc 닫기"
 board_state.info_by_hand:
   en: " · added by hand"
   ko: " · 손으로 더한 항목"

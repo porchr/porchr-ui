@@ -186,7 +186,8 @@
 //!   - 더하기·고치기 창은 porchr-ui가 받는다 (키맵을 보지 않는다): 첫 줄이 글, Alt·Shift+Enter로 다음 줄부터 자세히, Tab·Shift+Tab 칸,
 //!     Enter 저장, Esc·Ctrl+C 그만. 창 이동 Ctrl+h는 보드에서 대화 쪽으로, 대화 쪽에서 Ctrl+l은 보드로 (보드의 위·아래·오른쪽은 tmux 패인)
 //!   - state 표: `focus`에 "board", `board_open`, `board_count`(못 읽었으면 nil). `porchr.board()`: 항목 목록
-//!     (읽기만, `{id, kind = "decision"|"question"|"todo"|"note"|사용자 칸 이름, text, detail, done, seq}`)
+//!     (읽기만, `{id, kind = "decision"|"question"|"todo"|"note"|사용자 칸 이름, text, detail, done, seq, seq_session}`.
+//!     `seq_session`이 있으면 `seq`는 그 세션의 이벤트다: `/clear` 앞 세션에서 가져온 항목, ADR-0033)
 //!   - 이름표: `BoardSection` `BoardDecision` `BoardQuestion` `BoardTodo` `BoardNote` `BoardCustom` `BoardDone` `BoardDetail` `BoardTurn` `BoardCursor` `BoardTool`
 //! - **세션 찾기** (단계 6-2, search_all.rs, ADR-0026): 세션을 넘어 코어 색인(`search.query`)에서 찾는 가운데 창.
 //!   `search.sessions`(연다. 지난 말·결과가 그대로), `search.sessions_word`(대화 창 글자 커서·입력창의 커서 낱말, visual이면 고른 글로
@@ -1373,7 +1374,7 @@ impl PluginHost {
                 .board
                 .iter()
                 .flat_map(|b| b.items.iter())
-                .map(|i| json!({"id": i.id, "kind": i.kind.name(), "text": i.text, "detail": i.detail, "done": i.done, "seq": i.seq}))
+                .map(|i| json!({"id": i.id, "kind": i.kind.name(), "text": i.text, "detail": i.detail, "done": i.done, "seq": i.seq, "seq_session": i.seq_session}))
                 .collect();
             if let Ok(v) = self.to_lua(&serde_json::Value::Array(board)) {
                 let _ = p.set("_board", v);

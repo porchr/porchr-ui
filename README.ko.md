@@ -127,6 +127,7 @@ porchr ui [SESSION] [OPTIONS]
 - **여러 개 고르기:** `tree.select`로 범위를 시작하고 커서로 늘린다. `tree.open`은 범위(없으면 커서 줄)를 고르거나 풀고 범위를 닫는다. `tree.delete`는 고른 것과 범위를 지운다
 - **지우기:** 확인 창(`y`·Enter 예, `n`·Esc·`q` 아니오, 한글 ㅛ·ㅜ도) 뒤에 코어 `session.delete`가 에이전트를 멈추고 기록을 상태 폴더의 `trash/<id>/`로 옮긴다. 도는 턴은 먼저 멈춘다. 보던 세션이 지워지면(다른 UI나 `porchr rm`이 지워도) 바로 전 세션 → 가장 최근 세션 → 같은 폴더의 새 세션으로 간다
 - 트리 코드는 `src/tree.rs` 한 파일이다. 받는 것은 세션 목록, 내놓는 것은 동작 결과와 그릴 줄뿐이다
+- **`/clear`:** Claude가 새 대화를 열고 코어가 같은 폴더의 새 세션으로 가른다 ([ADR-0033]). porchr-ui는 보던 세션에서 새 세션으로 옮겨 가고(쓰던 글도 같이) 알림으로 알린다. 앞 세션 끝과 새 세션 맨 위에 서로를 가리키는 줄이 있다 (`── /clear: 새 대화는 세션 5cc15978에서 이어진다 (Enter) ──`). 그 줄에서 Enter로 그 세션에 가고, 복사하면 그 세션 id. 트리에는 같은 폴더에 세션이 하나 더 생긴다. `session.other`로 돌아간다
 
 ### 세션 찾기
 
@@ -143,6 +144,7 @@ porchr ui [SESSION] [OPTIONS]
 - 오른쪽, 화면 위 끝부터 아래 끝까지 (36칸, `porchr.opt.board_width`. 안 들어가면 떠 있는 창, "화면" 참고). 내용은 코어의 세션별 `board.md`이고, Claude(porchr MCP 도구)·다른 UI·편집기가 고치면 바로 바뀐다 (`board.changed`). 커서는 항목을 따라간다
 - **줄:** 칸 넷은 늘 보인다 (`▾ 결정 3`, 할 일은 `2/5` 끝난 수/모두). 항목은 머리표(◆ 결정, ? 정할 것, ○ 할 일, ✓ 끝남, · 메모) + 글(감싼다) + 오른쪽 `#턴`(원래 메시지의 턴), 자세히는 아래에 흐리게 3줄까지. 끝난 항목은 칸 맨 아래에 흐리게
 - **동작:** `board.toggle`(열면 보드로), `board.add_block`(대화 창의 지금 블록, visual이면 고른 글을 채운 더하기 창. 원래 메시지는 그 블록). 보드 안: `board.down/up/first/last/prev_section/next_section`, `board.half_down/half_up`, `board.open`(항목이면 원래 메시지로: 대화 창의 그 블록, 뛰기 전 자리는 마크 `'`. 칸 제목이면 접기·펴기), `board.preview`(대화 창만 옮긴다), `board.add`(커서 칸에), `board.edit`, `board.done`(할 일·정할 것·사용자 칸), `board.delete`(확인 창), `board.fold`
+- **`/clear` 앞 세션에서:** `board.copy_prev`는 이 세션을 연 앞 세션 보드의 항목 목록 창을 연다. Tab으로 여럿 고르고 Enter로 가져온다 (고른 것이 없으면 커서 줄). 칸·글·자세히·끝 표시·원래 메시지 그대로 복사하고, 이미 있는 항목은 건너뛴다. 가져온 항목의 원래 메시지는 앞 세션에 있다: `board.open`은 그 세션으로 바꾸고 그 메시지로, `board.preview`는 알리기만, `board.info`는 그 세션 이름. 내장 키맵에는 키가 없다 (porchr-nvim: 보드에서 `P`)
 - **사용자 칸:** 기본 넷 뒤에 설정 칸(설정 파일 `[board] sections`, 모든 세션), 그 뒤에 세션 칸(board.md 제목, 이 세션만). `board.section_add`는 칸 더하기 창 (첫 줄 이름, Alt+Enter 설명). 세션 칸 제목에서 `board.edit`은 이름·설명을 고치고 `board.delete`는 칸을 지운다 (항목은 메모로). 기본·설정 칸에서는 알리기만 한다. `board.info`는 출처·설명 (항목은 원래 메시지). 사용자 칸 항목은 머리표 ▪(nerd: tag)이고 끝 표시를 쓸 수 있다. 더하기 창의 Tab은 사용자 칸까지 돈다
 - **보드를 보며 쓰기:** 대화 창이 맨 아래가 아닌 곳을 보이고 있었으면(보드의 Enter·`p` 뒤, 대화 창에서 위로 간 뒤) 입력창으로 가도 그 자리를 지킨다 (nvim 창처럼). `p`로 미리 본 블록은 입력창에서도 막대(▌)가 남고, 대화 창에 들어가면 커서가 그 블록으로 간다. 보내면 다시 맨 아래(새 답)를 따라간다
 - **더하기·고치기 창** (가운데 위쪽): 첫 줄이 글, Alt·Shift+Enter로 다음 줄부터 자세히, Tab·Shift+Tab 칸 바꾸기, Enter 저장, Esc 그만. 키맵을 보지 않고 porchr-ui가 받는다
@@ -325,3 +327,4 @@ Apache-2.0. [LICENSE](LICENSE)를 본다. Neovim·Vim과 crossterm에서 가져�
 [ADR-0028]: https://github.com/porchr/porchr/blob/main/docs/adr/0028-i18n.md
 [ADR-0029]: https://github.com/porchr/porchr/blob/main/docs/adr/0029-install-and-release.md
 [ADR-0032]: https://github.com/porchr/porchr/blob/main/docs/adr/0032-i18n-no-locale.md
+[ADR-0033]: https://github.com/porchr/porchr/blob/main/docs/adr/0033-clear-new-session.md

@@ -46,8 +46,8 @@ pub struct Row<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum BoardOut {
     None,
-    /// 원래 메시지(이벤트 seq)로 간다
-    Jump(u64),
+    /// 원래 메시지(이벤트 seq)로 간다. 둘째 값: 그 메시지가 있는 다른 세션 (앞 세션에서 복사한 항목, ADR-0033)
+    Jump(u64, Option<String>),
     Notify(String),
 }
 
@@ -242,7 +242,7 @@ impl BoardPane {
         let Some(row) = rows.get(self.cursor_index(&rows)) else { return BoardOut::None };
         match row.item {
             Some(i) => match i.seq {
-                Some(seq) => BoardOut::Jump(seq),
+                Some(seq) => BoardOut::Jump(seq, i.seq_session.clone()),
                 None => BoardOut::Notify(t!("board.no_source").into_owned()),
             },
             None => {
@@ -429,7 +429,7 @@ pub mod tests {
     use super::*;
 
     pub fn item(id: &str, kind: BoardKind, text: &str, done: bool, seq: Option<u64>) -> BoardItem {
-        BoardItem { id: id.into(), kind, text: text.into(), detail: None, done, seq }
+        BoardItem { id: id.into(), kind, text: text.into(), detail: None, done, seq, seq_session: None }
     }
 
     fn board() -> Board {
@@ -532,7 +532,7 @@ pub mod tests {
         let b = board();
         let mut p = BoardPane::default();
         p.step(&b, 1);
-        assert_eq!(p.open_row(&b), BoardOut::Jump(10), "항목의 Enter는 원래 메시지로");
+        assert_eq!(p.open_row(&b), BoardOut::Jump(10, None), "항목의 Enter는 원래 메시지로");
         p.step(&b, 2);
         assert_eq!(cursor(&p, &b), "b4");
         assert!(matches!(p.open_row(&b), BoardOut::Notify(_)), "손으로 더한 항목은 원래 메시지가 없다");

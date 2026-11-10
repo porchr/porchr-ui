@@ -81,6 +81,30 @@ app.switch_failed:
 app.board_added:
   en: "Board + %{section}: %{text}"
   ko: "보드 + %{section}: %{text}"
+app.board_copied:
+  en: "Copied %{n} items from the session before /clear"
+  ko: "/clear 앞 세션에서 %{n}개를 가져왔다"
+app.board_copied_skipped:
+  en: "Copied %{n} items from the session before /clear (%{m} were already here)"
+  ko: "/clear 앞 세션에서 %{n}개를 가져왔다 (%{m}개는 이미 있다)"
+app.board_copy_all_there:
+  en: "Already on this board (%{m} items)"
+  ko: "이미 이 보드에 있다 (%{m}개)"
+app.board_copy_failed:
+  en: "Could not copy board items: %{error}"
+  ko: "보드 항목을 가져오지 못했다: %{error}"
+app.board_copy_read_failed:
+  en: "Could not read the board of the session before /clear: %{error}"
+  ko: "/clear 앞 세션의 보드를 읽지 못했다: %{error}"
+app.followed_clear:
+  en: "/clear: the new conversation is session %{new}. Session %{old} stays in the tree%{hint}"
+  ko: "/clear: 새 대화는 세션 %{new}다. 세션 %{old}는 트리에 남는다%{hint}"
+app.follow_clear_failed:
+  en: "/clear opened session %{new}, but could not move there: %{error}"
+  ko: "/clear로 세션 %{new}가 열렸지만 그리로 옮기지 못했다: %{error}"
+app.hint_back:
+  en: "back"
+  ko: "돌아가기"
 app.board_add_failed:
   en: "Couldn't add to the board: %{error}"
   ko: "보드에 더하지 못했다: %{error}"
