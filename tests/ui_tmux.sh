@@ -1349,6 +1349,8 @@ text "i"; text "끝났어?"; keys Enter
 wait_for "둘 다 끝났다." || fail "둘째 턴"
 sleep 0.3; has "↻ 백그라운드" && fail "다 끝나면 줄이 없다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
+# 이 녹화·effort로 띄운 코어를 끈다: 뒤 장면이 제 녹화로 돌게 (검토 R3)
+"$BIN" stop > /dev/null
 unset PORCHR_FAKE_EFFORT
 pass "백그라운드 작업 줄: 턴이 끝나도 입력창 밑에, Space ab로 그 블록, 끝나면 사라진다. 머리줄 모델 옆 effort"
 
