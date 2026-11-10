@@ -81,6 +81,15 @@ app.switch_failed:
 app.board_added:
   en: "Board + %{section}: %{text}"
   ko: "보드 + %{section}: %{text}"
+app.followed_clear:
+  en: "/clear: the new conversation is session %{new}. Session %{old} stays in the tree%{hint}"
+  ko: "/clear: 새 대화는 세션 %{new}다. 세션 %{old}는 트리에 남는다%{hint}"
+app.follow_clear_failed:
+  en: "/clear opened session %{new}, but could not move there: %{error}"
+  ko: "/clear로 세션 %{new}가 열렸지만 그리로 옮기지 못했다: %{error}"
+app.hint_back:
+  en: "back"
+  ko: "돌아가기"
 app.board_add_failed:
   en: "Couldn't add to the board: %{error}"
   ko: "보드에 더하지 못했다: %{error}"

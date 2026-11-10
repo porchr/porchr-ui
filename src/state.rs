@@ -6,7 +6,7 @@ use crate::body::Body;
 use crate::edit::{Cmd, Motion, Operator, Register, TextObj, VisualKind};
 use crate::input::TextInput;
 use crate::keymap::{default_key, Action, Focus, KeyResult};
-use crate::model::{Ask, Transcript};
+use crate::model::{Ask, Item, Transcript};
 use crate::overlay::{Confirm, ConfirmOutcome, ListKind, ListRow, ListView, WhichKey};
 use crate::sessions::{Picker, PickerOutcome, Sessions};
 use crate::tree::{Tree, TreeOut};
@@ -123,6 +123,8 @@ pub enum Effect {
     SetupOpen,
     /// 처음 실행 창의 답을 남긴다 (`setup.set`): (에이전트, manual|auto|bypass)
     SetupSet(String, String),
+    /// 보던 세션에서 `/clear`로 새 세션이 열렸다: 그리로 옮겨 간다. 쓰던 글도 같이 (ADR-0033)
+    FollowCleared(String),
     Quit,
 }
 
@@ -1501,6 +1503,11 @@ impl UiState {
             Action::BlockLast => self.select(isize::MAX),
             Action::BlockPageUp => self.select(sel - 5),
             Action::BlockPageDown => self.select(sel + 5),
+            // `/clear` 이어짐 줄: 그 세션으로 (ADR-0033)
+            Action::BlockToggle if self.transcript.items.get(self.selected).and_then(Item::cleared_target).is_some() => {
+                let id = self.transcript.items[self.selected].cleared_target().unwrap_or_default().to_string();
+                return Some(Effect::SwitchSession(id));
+            }
             Action::BlockToggle | Action::BlockFull | Action::BlockClose => {
                 if let Some(item) = self.transcript.items.get_mut(self.selected) {
                     let changed = match a {

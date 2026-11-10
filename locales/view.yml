@@ -532,6 +532,15 @@ view.turn_error_count:
 view.turn_end:
   en: "── Turn end%{errors} ──"
   ko: "── 턴 끝%{errors} ──"
+view.cleared_to:
+  en: "%{what}: the new conversation continues in session %{id} (Enter)"
+  ko: "%{what}: 새 대화는 세션 %{id}에서 이어진다 (Enter)"
+view.cleared_from:
+  en: "%{what}: the conversation before is in session %{id} (Enter)"
+  ko: "%{what}: 앞 대화는 세션 %{id}에 있다 (Enter)"
+view.cleared:
+  en: "%{what}: a new conversation"
+  ko: "%{what}: 새 대화"
 view.turn_cancelled:
   en: "── Interrupted%{errors} ──"
   ko: "── 중단됨%{errors} ──"

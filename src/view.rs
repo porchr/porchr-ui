@@ -2402,6 +2402,20 @@ fn item_lines(item: &Item, width: usize, cwd: &str) -> Vec<ScreenRow> {
         }
         Item::Error { message } => prefixed_rows(&format!("{} ", icons::get(Icon::Error)), message, width, hl(Hl::ErrorMsg), hl(Hl::ErrorMsg)),
         Item::Output(o) => output_lines(o, width),
+        Item::Cleared { from, to, trigger } => {
+            // `/clear`로 갈린 세션을 잇는 한 줄 (ADR-0033). 까닭이 `clear`가 아니면 받은 그대로
+            let what = match trigger.as_deref() {
+                Some(t) if t != "clear" => t.to_string(),
+                _ => "/clear".to_string(),
+            };
+            let short = |id: &str| id.chars().take(8).collect::<String>();
+            let text = match (to, from) {
+                (Some(id), _) => t!("view.cleared_to", what = what, id = short(id)),
+                (None, Some(id)) => t!("view.cleared_from", what = what, id = short(id)),
+                (None, None) => t!("view.cleared", what = what),
+            };
+            prefixed_rows("── ", &format!("{text} ──"), width, hl(Hl::Info), hl(Hl::Info))
+        }
     }
 }
 
@@ -2449,6 +2463,8 @@ pub fn item_source(item: &Item, cwd: &str) -> Option<String> {
             Some(out.join("\n"))
         }
         Item::TurnEnd { errors, .. } if !errors.is_empty() => Some(errors.join("\n")),
+        // 이어짐 줄은 그 세션 id (트리 `y`처럼 `claude --resume`·`porchr ui`에 쓴다)
+        Item::Cleared { .. } => item.cleared_target().map(String::from),
         Item::Plan { entries } => Some(
             entries
                 .iter()

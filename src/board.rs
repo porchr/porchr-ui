@@ -429,7 +429,7 @@ pub mod tests {
     use super::*;
 
     pub fn item(id: &str, kind: BoardKind, text: &str, done: bool, seq: Option<u64>) -> BoardItem {
-        BoardItem { id: id.into(), kind, text: text.into(), detail: None, done, seq }
+        BoardItem { id: id.into(), kind, text: text.into(), detail: None, done, seq, seq_session: None }
     }
 
     fn board() -> Board {

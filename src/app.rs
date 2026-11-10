@@ -322,6 +322,12 @@ impl App {
         if !self.state.apply_event(&ev) {
             return vec![];
         }
+        // 보던 세션에서 `/clear`로 새 세션이 열렸다 (ADR-0033): 그리로 옮겨 간다. 지난 이벤트를 다시 받는 동안은 옮기지 않는다
+        // (그 세션을 나중에 열면 끝의 이어짐 줄에서 Enter로 간다)
+        let follow = (ev.seq > self.state.replay_seq && ev.kind == "session_cleared")
+            .then(|| ev.payload.get("clearedTo").and_then(|v| v.as_str()).map(String::from))
+            .flatten()
+            .map(Effect::FollowCleared);
         // 턴 끝 알림 (로드맵 8b I8): 구독한 때의 지난 이벤트를 다시 받는 동안(`replay_seq`까지)은 알리지 않는다
         if ev.seq > self.state.replay_seq && ev.kind == "turn_ended" {
             let ended = ev.typed().and_then(|e| match e.body {
@@ -333,10 +339,12 @@ impl App {
                 self.ring(&w);
             }
         }
-        match self.plugin.as_mut() {
+        let mut effects = match self.plugin.as_mut() {
             Some(p) => p.on_event(&ev, &mut self.state),
             None => vec![],
-        }
+        };
+        effects.extend(follow);
+        effects
     }
 
     /// 터미널 알림 (벨·OSC 9·OSC 777): `[ui] notify`·`notify_scope`·`notify_turn_end`가 바라면
@@ -443,7 +451,7 @@ impl App {
                 }
             }
             Effect::BoardAdd { kind, text, detail, seq } => {
-                let params = BoardAddParams { session_id: sid, kind, text, detail, seq, tool_call_id: None, by: Some(CLIENT_NAME.into()) };
+                let params = BoardAddParams { session_id: sid, kind, text, detail, seq, tool_call_id: None, by: Some(CLIENT_NAME.into()), launch_id: None };
                 match self.client.call_as::<_, BoardItemResult>(method::BOARD_ADD, params).await {
                     Ok(r) => {
                         // 더한 항목에 커서를 둔다 (보드는 뒤따라 오는 board.changed로 바뀐다)
@@ -458,13 +466,13 @@ impl App {
                 }
             }
             Effect::BoardUpdate { id, kind, text, detail, done } => {
-                let params = BoardUpdateParams { session_id: sid, id, kind, text, detail, done, tool_call_id: None, by: Some(CLIENT_NAME.into()) };
+                let params = BoardUpdateParams { session_id: sid, id, kind, text, detail, done, tool_call_id: None, by: Some(CLIENT_NAME.into()), launch_id: None };
                 if let Err(e) = self.client.call(method::BOARD_UPDATE, params).await {
                     self.state.error(t!("app.board_update_failed", error = format!("{e:#}")));
                 }
             }
             Effect::BoardRemove(id) => {
-                let params = BoardRemoveParams { session_id: sid, id, by: Some(CLIENT_NAME.into()) };
+                let params = BoardRemoveParams { session_id: sid, id, by: Some(CLIENT_NAME.into()), launch_id: None };
                 if let Err(e) = self.client.call(method::BOARD_REMOVE, params).await {
                     self.state.error(t!("app.board_remove_failed", error = format!("{e:#}")));
                 }
@@ -494,6 +502,16 @@ impl App {
                         n => self.state.notify(t!("app.section_removed_moved", name = r.section.title, n = n)),
                     },
                     Err(e) => self.state.error(t!("app.section_remove_failed", error = format!("{e:#}"))),
+                }
+            }
+            Effect::FollowCleared(to) => {
+                let old = self.state.session_id.clone();
+                match self.follow_cleared(&to).await {
+                    Ok(()) => {
+                        let hint = self.state.hint(crate::keymap::Action::SessionOther, &t!("app.hint_back"));
+                        self.state.notify(t!("app.followed_clear", new = short_id(&to), old = short_id(&old), hint = hint));
+                    }
+                    Err(e) => self.state.error(t!("app.follow_clear_failed", new = short_id(&to), error = format!("{e:#}"))),
                 }
             }
             Effect::SetupOpen => self.load_setup(false).await,
@@ -593,6 +611,22 @@ impl App {
         self.state.other_inputs.remove(&gone);
         self.state.other_marks.remove(&gone);
         Ok(self.state.sessions.get(&id).map(crate::sessions::label).unwrap_or_else(|| t!("app.new_session_label", id = short_id(&id)).into_owned()))
+    }
+
+    /// `/clear`로 열린 새 세션으로 옮겨 간다 (ADR-0033). 입력창의 쓰던 글은 같이 간다 (보낸 `/clear` 뒤에 이어 쓰던 글이다)
+    async fn follow_cleared(&mut self, to: &str) -> Result<()> {
+        let input = std::mem::take(&mut self.state.input);
+        let marks = std::mem::take(&mut self.state.input_marks);
+        let result = self.attach(to).await;
+        if result.is_ok() && self.state.input.text().is_empty() {
+            self.state.input = input;
+            self.state.input_marks = marks;
+            self.state.compl_seen = (self.state.input.text().to_string(), self.state.input.cursor());
+        } else if result.is_err() {
+            self.state.input = input;
+            self.state.input_marks = marks;
+        }
+        result
     }
 
     /// 다른 세션으로 바꾼다 (고르기 창, 답 대기 세션으로 이동). 이전 세션의 에이전트는 그대로 돈다

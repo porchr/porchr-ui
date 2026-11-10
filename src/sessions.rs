@@ -288,6 +288,8 @@ pub mod tests {
             pending_elicitations: vec![],
             title: Some(format!("세션 {id}")),
             updated_ts: Some(updated),
+            cleared_from: None,
+            cleared_to: vec![],
         }
     }
 

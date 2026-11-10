@@ -356,6 +356,25 @@ mod tests {
         assert!(!s.board_floating(), "트리가 없으면 36 + 60 ≤ 120");
     }
 
+    /// `/clear` (ADR-0033): 대화의 이어짐 줄은 Enter로 그 세션에. 앞 세션 끝(`clearedTo`)과 새 세션 맨 앞(`clearedFrom`)
+    #[test]
+    fn clear_link_line_goes_to_the_other_session() {
+        use porchr_proto::SessionCleared;
+        let mut s = state();
+        let next = s.transcript.last_seq + 1;
+        s.apply_event(&raw(next, EventBody::SessionCleared(SessionCleared { cleared_to: Some("new-0001".into()), trigger: Some("clear".into()), ..Default::default() })));
+        let last = s.transcript.items.len() - 1;
+        assert_eq!(s.transcript.items[last].cleared_target(), Some("new-0001"));
+        s.set_focus(Focus::Transcript);
+        s.selected = last;
+        assert_eq!(s.handle(Action::BlockToggle), Some(Effect::SwitchSession("new-0001".into())), "이어짐 줄의 Enter는 그 세션으로");
+        assert_eq!(crate::view::item_source(&s.transcript.items[last], "/w").as_deref(), Some("new-0001"), "복사하면 세션 id");
+        let mut t = crate::model::Transcript::default();
+        t.apply(&raw(1, EventBody::SessionCleared(SessionCleared { cleared_from: Some("old-0001".into()), ..Default::default() })));
+        assert_eq!(t.items[0].cleared_target(), Some("old-0001"), "새 세션 맨 앞 줄은 앞 세션으로");
+        assert!(!t.items[0].foldable(), "접는 블록이 아니다");
+    }
+
     #[test]
     fn enter_jumps_to_the_original_block_and_preview_stays() {
         let mut s = state();
