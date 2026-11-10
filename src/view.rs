@@ -674,12 +674,13 @@ fn background_line(s: &UiState, width: usize) -> Option<Line<'static>> {
         }
         left -= str_width(&desc);
         spans.push(Span::styled(desc, dim()));
-        if str_width(&prog) <= left {
-            left -= str_width(&prog);
-            spans.push(Span::styled(prog, dim()));
-        } else {
+        // 진행 수가 다 들어가지 않으면 거기서 멈춘다: 뒤 작업을 이어 붙이면 진행 수가 말없이 빠지고 `…`가 겹친다 (검토 R2)
+        if str_width(&prog) > left {
             cut = true;
+            break;
         }
+        left -= str_width(&prog);
+        spans.push(Span::styled(prog, dim()));
     }
     if cut {
         spans.push(Span::styled("…", dim()));
@@ -1220,8 +1221,9 @@ fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
         spans.push(sep());
         spans.push(Span::raw(m.clone()));
     }
-    // effort: 모델 옆에, 에이전트가 알려 준 값만 (로드맵 8b3). effort를 보내지 않으면(level 없음) 보이지 않는다
-    if let Some(l) = st.effort.as_ref().and_then(|e| e.level.as_deref()) {
+    // effort: 모델 옆에, 에이전트가 알려 준 값만 (로드맵 8b3). effort를 보내지 않으면(level 없음) 보이지 않는다.
+    // 모델을 아직 모르면(새 세션은 첫 init보다 effort 답이 먼저 온다, 검토) 기다린다: effort는 모델의 값이다
+    if let (Some(_), Some(l)) = (&st.model, st.effort.as_ref().and_then(|e| e.level.as_deref())) {
         spans.push(Span::raw(" "));
         spans.push(Span::styled(t!("view.header_effort", level = l).into_owned(), dim()));
     }
@@ -3086,6 +3088,12 @@ mod tests {
         assert_eq!(line(60), "  ↻ 백그라운드 2 · general-purpose Review … · Space ab 가기");
         assert_eq!(line(40), "  ↻ 백그라운드 2 · gen… · Space ab 가기");
         assert_eq!(line(30), "  ↻ 백그라운드 2 · general-p…", "아주 좁으면 키 안내를 뺀다");
+        // 진행 수가 들어가지 않으면 거기서 멈춘다 (뒤 작업을 이어 붙여 `……`가 되지 않게, 검토 R2)
+        for w in 30..=130u16 {
+            let l = line(w);
+            assert!(!l.contains("……") && str_width(&l) <= w as usize, "{w}: {l:?}");
+        }
+        assert_eq!(line(88), "  ↻ 백그라운드 2 · general-purpose Review the diff… · Space ab 가기");
         // 서브에이전트가 띄운 작업은 ↳, 프로세스가 끝나면 줄이 없다
         let mut child = bg_task("c1", "local_bash", None, "Run tests", None, None);
         child.parent_task_id = Some("a1".into());
@@ -3096,6 +3104,12 @@ mod tests {
         // effort를 보내지 않으면(level 없음) 머리줄에 없다
         push(&mut s, EventBody::SessionState(SessionStatePatch { effort: Some(porchr_proto::AppliedEffort { level: None }), ..Default::default() }));
         assert!(!screen(&mut s, 120, 24).contains("effort"));
+        // 새 세션: 첫 init(모델)보다 effort 답이 먼저 온다. 모델을 알 때까지 기다린다
+        let mut n = UiState::new("9da9b80e-0000".into(), CWD.into(), None);
+        push(&mut n, EventBody::SessionState(SessionStatePatch { effort: Some(porchr_proto::AppliedEffort { level: Some("high".into()) }), ..Default::default() }));
+        assert!(!screen(&mut n, 120, 10).contains("effort"));
+        push(&mut n, EventBody::SessionState(SessionStatePatch { model: Some("claude-opus-5-5".into()), ..Default::default() }));
+        assert!(screen(&mut n, 120, 10).contains("claude-opus-5-5 effort high"));
     }
 
     #[test]
