@@ -237,6 +237,20 @@ view.cmdline_not_found:
 view.header_context:
   en: "Context %{pct}"
   ko: "문맥 %{pct}"
+# 머리줄 모델 옆 effort (로드맵 8b3). 값은 Claude Code가 준 이름 그대로 (low·medium·high·xhigh·max)
+view.header_effort:
+  en: "effort %{level}"
+  ko: "effort %{level}"
+# 백그라운드 작업 줄 (로드맵 8b3, 입력창 밑). 작업 종류·설명은 에이전트가 준 글 그대로라 여기 없다
+view.background_count:
+  en: "%{n} background"
+  ko: "백그라운드 %{n}"
+view.background_tools:
+  en: "%{n} tools"
+  ko: "도구 %{n}"
+view.background_tokens:
+  en: "%{n} tokens"
+  ko: "토큰 %{n}"
 # 빈 대화 창
 view.hint_focus_next:
   en: "input box ↔ conversation"

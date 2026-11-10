@@ -21,7 +21,7 @@
 //! | `prompt_suggestion` | 블록 없이 다음 질문 추천만 (입력창에 흐리게, 다음 턴이 시작되면 지운다) |
 
 use porchr_proto::{
-    AgentOutputKind, AvailableCommand, ContentBlock, ContentChunk, Decision, Diff, ElicitationAction, ElicitationProperty, ElicitationRequest,
+    AgentOutputKind, AppliedEffort, AvailableCommand, BackgroundTask, ContentBlock, ContentChunk, Decision, Diff, ElicitationAction, ElicitationProperty, ElicitationRequest,
     ElicitationValue, EventBody, McpServerStatus, PendingPermission, PlanEntry, RateLimit, RawEvent, SessionState, SessionStatePatch, ToolCallContent,
     ToolCallStatus, ToolKind, UsageUpdate,
 };
@@ -437,6 +437,10 @@ pub struct Status {
     pub context: Option<UsageUpdate>,
     /// 지금 턴이 시작된 때 (코어 이벤트 시각, 유닉스 밀리초). 턴이 아니면 None. 다시 붙어도 이벤트 시각이라 맞다
     pub turn_started: Option<u64>,
+    /// 지금 도는 백그라운드 작업 (로드맵 8b3, 입력창 밑 한 줄). 프로세스가 끝나면(exited) 비운다
+    pub background_tasks: Vec<BackgroundTask>,
+    /// 다음 메시지가 쓸 effort (로드맵 8b3, 머리줄의 모델 옆). 에이전트가 알려 준 값만
+    pub effort: Option<AppliedEffort>,
 }
 
 impl Status {
@@ -567,6 +571,16 @@ impl Transcript {
                 }
                 if p.agent_version.is_some() {
                     s.agent_version = p.agent_version.clone();
+                }
+                if let Some(b) = &p.background_tasks {
+                    s.background_tasks = b.clone();
+                }
+                // 프로세스가 끝나면 백그라운드 작업도 없다 (코어가 다시 뜬 때는 빈 목록이 오지 않는다)
+                if p.state == Some(SessionState::Exited) {
+                    s.background_tasks.clear();
+                }
+                if p.effort.is_some() {
+                    s.effort = p.effort.clone();
                 }
             }
             EventBody::RateLimit(r) => self.status.rate_limit = Some(r.clone()),
@@ -997,6 +1011,34 @@ pub mod tests {
         let entry = |c: &str, s| PlanEntry { content: c.into(), priority: PlanEntryPriority::Medium, status: s };
         feed(&mut t, vec![EventBody::Plan(Plan { entries: vec![entry("하나", PlanEntryStatus::Completed), entry("둘", PlanEntryStatus::InProgress)] })]);
         assert!(matches!(&t.items[0], Item::Plan { entries } if entries.len() == 2));
+    }
+
+    #[test]
+    fn background_tasks_are_replaced_and_cleared_when_the_process_exits() {
+        let task = |id: &str| BackgroundTask {
+            task_id: id.into(),
+            task_type: "local_bash".into(),
+            description: Some("Build".into()),
+            subagent_type: None,
+            parent_task_id: None,
+            tool_call_id: None,
+            progress: None,
+        };
+        let mut t = Transcript::default();
+        let list = |v: Vec<BackgroundTask>| EventBody::SessionState(SessionStatePatch { background_tasks: Some(v), ..Default::default() });
+        feed(&mut t, vec![list(vec![task("a"), task("b")])]);
+        assert_eq!(t.status.background_tasks.len(), 2);
+        feed(&mut t, vec![EventBody::SessionState(SessionStatePatch { model: Some("m".into()), ..Default::default() })]);
+        assert_eq!(t.status.background_tasks.len(), 2, "목록이 없는 패치는 그대로");
+        feed(&mut t, vec![list(vec![task("b")])]);
+        assert_eq!(t.status.background_tasks.iter().map(|x| x.task_id.as_str()).collect::<Vec<_>>(), ["b"], "통째로 바꾼다");
+        feed(&mut t, vec![EventBody::SessionState(SessionStatePatch::state(SessionState::Exited))]);
+        assert!(t.status.background_tasks.is_empty(), "프로세스가 끝나면 비운다");
+        let effort = |l: Option<&str>| EventBody::SessionState(SessionStatePatch { effort: Some(AppliedEffort { level: l.map(String::from) }), ..Default::default() });
+        feed(&mut t, vec![effort(Some("xhigh"))]);
+        assert_eq!(t.status.effort.as_ref().and_then(|e| e.level.as_deref()), Some("xhigh"));
+        feed(&mut t, vec![effort(None)]);
+        assert_eq!(t.status.effort, Some(AppliedEffort { level: None }), "effort를 보내지 않는다");
     }
 
     #[test]

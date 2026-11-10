@@ -303,6 +303,9 @@ keymap.new_session:
 keymap.new_session_folder:
   en: "New session (pick folder)"
   ko: "새 세션 (폴더 고르기)"
+keymap.tasks_jump:
+  en: "Go to background task"
+  ko: "백그라운드 작업으로"
 keymap.reconnect:
   en: "Reconnect"
   ko: "다시 붙기"
