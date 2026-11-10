@@ -98,29 +98,36 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     let input_found = pat.as_ref().map(|p| crate::search::find_all(s.input.text(), p)).unwrap_or_default();
     s.input.set_wrap_width(inner_w.max(2));
     let (input_lines, (crow, ccol)) = s.input.layout_hl(inner_w.max(2), &input_found);
-    // 입력창 줄 수: 머리줄 1줄과 테두리 2줄을 빼고 화면의 50%까지
-    let input_rows_max = (full.height as usize * INPUT_AREA_MAX_PERCENT / 100).saturating_sub(3).max(1);
+    // 백그라운드 작업 줄: 입력창 밑·머리줄 위 한 줄, 도는 작업이 있을 때만 (로드맵 8b3)
+    let tasks_line = background_line(s, area.width as usize);
+    let tasks_h: u16 = if tasks_line.is_some() { 1 } else { 0 };
+    // 입력창 줄 수: 머리줄 1줄(과 백그라운드 작업 줄)과 테두리 2줄을 빼고 화면의 50%까지
+    let input_rows_max = (full.height as usize * INPUT_AREA_MAX_PERCENT / 100).saturating_sub(3 + tasks_h as usize).max(1);
     let input_rows = input_lines.len().clamp(1, input_rows_max);
     let input_h = if show_input { input_rows as u16 + 2 } else { 0 };
     let input_top = s.input_scroll(crow, input_rows, input_lines.len());
     let footer_h = if s.footer { 1 } else { 0 };
     // 답 창: 내용만큼, 화면의 60%까지 (대화 창이 3줄은 남게)
     let ask = ask_view(s, area.width.saturating_sub(4) as usize);
-    let ask_max = ((area.height as usize * 6) / 10).max(8).min((area.height as usize).saturating_sub(input_h as usize + footer_h as usize + 4));
+    let ask_max = ((area.height as usize * 6) / 10).max(8).min((area.height as usize).saturating_sub(input_h as usize + tasks_h as usize + footer_h as usize + 4));
     let ask_h = ask.as_ref().map(|v| (v.body.len() + v.rest.len() + 2).min(ask_max)).unwrap_or(0) as u16;
     // 대화 창과 아래 창(입력창·답 창) 사이는 늘 한 줄 띄운다 (사용자 요청 2026-11-04). 대화 창이 아주 낮아지면 띄우지 않는다
-    let below = ask_h + input_h + 1 + footer_h;
+    let below = ask_h + input_h + tasks_h + 1 + footer_h;
     let gap = if (ask_h > 0 || input_h > 0) && area.height.saturating_sub(below) > TRANSCRIPT_GAP_MIN_HEIGHT { 1 } else { 0 };
-    let [body, _gap, perm, input, header, footer] = Layout::vertical([
+    let [body, _gap, perm, input, tasks, header, footer] = Layout::vertical([
         Constraint::Min(3),
         Constraint::Length(gap),
         Constraint::Length(ask_h),
         Constraint::Length(input_h),
+        Constraint::Length(tasks_h),
         Constraint::Length(1),
         Constraint::Length(footer_h),
     ])
     .areas(area);
     draw_header(f, header, s);
+    if let Some(line) = tasks_line {
+        f.render_widget(Paragraph::new(line), tasks);
+    }
     // 에이전트 줄: 대화 맨 아래 한 줄 (Claude Code가 진행 상태를 보여 주는 자리)
     let body = match agent_line(s) {
         Some(line) => {
@@ -604,6 +611,94 @@ fn agent_line(s: &UiState) -> Option<Line<'static>> {
         spans.extend(p);
     }
     Some(Line::from(spans))
+}
+
+/// 백그라운드 작업 줄 (로드맵 8b3, Claude Code의 background tasks처럼): `↻ 백그라운드 2 · 종류 설명 (도구 3 · 토큰 41.8k) · … · Space ab 가기`.
+/// 종류는 받은 이름 그대로 (서브에이전트면 `subagent_type`, 아니면 `task_type`: 8b2 이름표와 같다), 설명도 받은 글 그대로.
+/// 서브에이전트가 띄운 작업은 `↳`. 폭이 모자라면 작업 쪽 끝을 `…`로 줄이고 앞(수)과 키 안내는 남긴다. 도는 작업이 없으면 None
+fn background_line(s: &UiState, width: usize) -> Option<Line<'static>> {
+    use crate::keymap::Action;
+    let tasks = &s.transcript.status.background_tasks;
+    if tasks.is_empty() {
+        return None;
+    }
+    let head = format!("  {} {}", icons::get(Icon::Background), t!("view.background_count", n = tasks.len()));
+    let sep = " · ";
+    // 키 안내는 수 뒤에 작업 하나의 앞 몇 칸이라도 들어갈 때만
+    let tail = s
+        .key_name(Action::TasksJump)
+        .map(|k| format!("{k} {}", t!("view.key_go")))
+        .filter(|t| str_width(&head) + 2 * str_width(sep) + 4 + str_width(t) <= width)
+        .unwrap_or_default();
+    // 작업 쪽 칸: 앞(수)과 키 안내를 빼고, 줄였다는 `…` 한 칸을 남긴다
+    let room = width.saturating_sub(str_width(&head) + if tail.is_empty() { 0 } else { str_width(sep) + str_width(&tail) } + 1);
+    // 작업마다 (종류, 설명, 진행). 종류·설명은 줄일 수 있고, 진행은 다 들어갈 때만 붙인다 (괄호 안에서 자르지 않는다)
+    let ids: std::collections::HashSet<&str> = tasks.iter().map(|t| t.task_id.as_str()).collect();
+    let mut spans = vec![Span::styled(head, hl(Hl::AgentBusy))];
+    let mut left = room;
+    let mut cut = false;
+    for t in tasks {
+        let child = t.parent_task_id.as_deref().is_some_and(|p| ids.contains(p));
+        let kind = format!("{}{}", if child { "↳ " } else { "" }, t.subagent_type.as_deref().unwrap_or(&t.task_type));
+        let desc = t.description.clone().filter(|d| !d.is_empty()).map(|d| format!(" {d}")).unwrap_or_default();
+        let mut nums = vec![];
+        if let Some(p) = &t.progress {
+            if let Some(n) = p.tool_uses {
+                nums.push(t!("view.background_tools", n = n).into_owned());
+            }
+            if let Some(n) = p.total_tokens {
+                nums.push(t!("view.background_tokens", n = tokens(n)).into_owned());
+            }
+        }
+        let prog = if nums.is_empty() { String::new() } else { format!(" ({})", nums.join(" · ")) };
+        // 구분 + 종류 앞 두 칸도 못 들어가면 이 작업부터 뺀다
+        if left < str_width(sep) + 2 {
+            cut = true;
+            break;
+        }
+        spans.push(Span::styled(sep, dim()));
+        left -= str_width(sep);
+        if str_width(&kind) > left {
+            spans.push(Span::raw(truncate(&kind, left)));
+            break;
+        }
+        left -= str_width(&kind);
+        spans.push(Span::raw(kind));
+        if str_width(&desc) > left {
+            if left > 1 {
+                spans.push(Span::styled(truncate(&desc, left), dim()));
+            } else {
+                cut = true;
+            }
+            break;
+        }
+        left -= str_width(&desc);
+        spans.push(Span::styled(desc, dim()));
+        // 진행 수가 다 들어가지 않으면 거기서 멈춘다: 뒤 작업을 이어 붙이면 진행 수가 말없이 빠지고 `…`가 겹친다 (검토 R2)
+        if str_width(&prog) > left {
+            cut = true;
+            break;
+        }
+        left -= str_width(&prog);
+        spans.push(Span::styled(prog, dim()));
+    }
+    if cut {
+        spans.push(Span::styled("…", dim()));
+    }
+    if !tail.is_empty() {
+        spans.push(Span::styled(sep, dim()));
+        spans.push(Span::styled(tail, dim()));
+    }
+    Some(Line::from(spans))
+}
+
+/// 토큰 수: 1000 미만은 그대로, 넘으면 `41.8k`
+fn tokens(n: u64) -> String {
+    if n < 1000 {
+        n.to_string()
+    } else {
+        format!("{:.1}k", n as f64 / 1000.0)
+    }
 }
 
 /// 떠 있는 창 자리를 지우고 `NormalFloat` 바탕으로 칠한다. 양옆 한 칸도 지운다(그 칸은 `Normal`): 밑의 넓은 글자(한글)가
@@ -1125,6 +1220,12 @@ fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
     if let Some(m) = &st.model {
         spans.push(sep());
         spans.push(Span::raw(m.clone()));
+    }
+    // effort: 모델 옆에, 에이전트가 알려 준 값만 (로드맵 8b3). effort를 보내지 않으면(level 없음) 보이지 않는다.
+    // 모델을 아직 모르면(새 세션은 첫 init보다 effort 답이 먼저 온다, 검토) 기다린다: effort는 모델의 값이다
+    if let (Some(_), Some(l)) = (&st.model, st.effort.as_ref().and_then(|e| e.level.as_deref())) {
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(t!("view.header_effort", level = l).into_owned(), dim()));
     }
     if let Some(l) = &st.login {
         spans.push(sep());
@@ -2935,6 +3036,121 @@ mod tests {
         assert!(t.get_cursor_position().is_err() || !s.vi_normal, "커서를 두지 않는다");
         s.handle(crate::keymap::Action::BlockPrev);
         assert_eq!(s.selected, s.transcript.items.len() - 2);
+    }
+
+    /// 백그라운드 작업 (로드맵 8b3): Claude Code 2.1.319 기록의 모양
+    fn bg_task(id: &str, ty: &str, sub: Option<&str>, desc: &str, tool: Option<&str>, progress: Option<(u64, u64)>) -> porchr_proto::BackgroundTask {
+        porchr_proto::BackgroundTask {
+            task_id: id.into(),
+            task_type: ty.into(),
+            description: Some(desc.into()),
+            subagent_type: sub.map(String::from),
+            parent_task_id: None,
+            tool_call_id: tool.map(String::from),
+            progress: progress.map(|(n, tok)| porchr_proto::TaskProgress { tool_uses: Some(n), total_tokens: Some(tok), ..Default::default() }),
+        }
+    }
+
+    fn bg_list(v: Vec<porchr_proto::BackgroundTask>) -> EventBody {
+        EventBody::SessionState(SessionStatePatch { background_tasks: Some(v), ..Default::default() })
+    }
+
+    #[test]
+    fn background_tasks_line_sits_under_the_input_and_effort_by_the_model() {
+        use crate::keymap::Action;
+        let mut s = state_with("multiturn", false);
+        s.key_names.insert(Action::TasksJump, "Space ab".into());
+        let before = screen(&mut s, 120, 24);
+        assert!(!before.contains("백그라운드"), "도는 작업이 없으면 줄이 없다: {before}");
+        push(&mut s, bg_list(vec![
+            bg_task("a1", "local_agent", Some("general-purpose"), "Review the diff", Some("toolu_a"), Some((3, 41787))),
+            bg_task("b1", "local_bash", None, "Build the core", Some("toolu_b"), None),
+        ]));
+        push(&mut s, EventBody::SessionState(SessionStatePatch { effort: Some(porchr_proto::AppliedEffort { level: Some("xhigh".into()) }), ..Default::default() }));
+        let scr = screen(&mut s, 120, 24);
+        let rows: Vec<&str> = scr.lines().collect();
+        let h = rows.iter().position(|l| l.starts_with("porchr · ")).expect(&scr);
+        assert_eq!(
+            rows[h - 1].trim_end(),
+            "  ↻ 백그라운드 2 · general-purpose Review the diff (도구 3 · 토큰 41.8k) · local_bash Build the core · Space ab 가기",
+            "머리줄 바로 위:\n{scr}"
+        );
+        assert!(rows[h - 2].starts_with('└'), "그 위는 입력창 테두리: {scr}");
+        assert!(rows[h].contains(" effort xhigh"), "머리줄 모델 옆: {}", rows[h]);
+        // 좁으면 작업 쪽을 줄이고 수와 키 안내는 남긴다
+        let mut line = |w: u16| {
+            let scr = screen(&mut s, w, 24);
+            scr.lines().find(|l| l.contains("백그라운드 2")).expect(&scr).trim_end().to_string()
+        };
+        // 진행 수는 다 들어갈 때만 (괄호 안에서 자르지 않는다), 뺀 것이 있으면 …
+        assert_eq!(line(100), "  ↻ 백그라운드 2 · general-purpose Review the diff (도구 3 · 토큰 41.8k) · local_b… · Space ab 가기");
+        assert_eq!(line(90), "  ↻ 백그라운드 2 · general-purpose Review the diff (도구 3 · 토큰 41.8k)… · Space ab 가기", "다음 작업이 통째로 빠지면 …");
+        assert_eq!(line(60), "  ↻ 백그라운드 2 · general-purpose Review … · Space ab 가기");
+        assert_eq!(line(40), "  ↻ 백그라운드 2 · gen… · Space ab 가기");
+        assert_eq!(line(30), "  ↻ 백그라운드 2 · general-p…", "아주 좁으면 키 안내를 뺀다");
+        // 진행 수가 들어가지 않으면 거기서 멈춘다 (뒤 작업을 이어 붙여 `……`가 되지 않게, 검토 R2)
+        for w in 30..=130u16 {
+            let l = line(w);
+            assert!(!l.contains("……") && str_width(&l) <= w as usize, "{w}: {l:?}");
+        }
+        assert_eq!(line(88), "  ↻ 백그라운드 2 · general-purpose Review the diff… · Space ab 가기");
+        // 서브에이전트가 띄운 작업은 ↳, 프로세스가 끝나면 줄이 없다
+        let mut child = bg_task("c1", "local_bash", None, "Run tests", None, None);
+        child.parent_task_id = Some("a1".into());
+        push(&mut s, bg_list(vec![bg_task("a1", "local_agent", Some("Explore"), "Look", None, None), child]));
+        assert!(screen(&mut s, 120, 24).contains("Explore Look · ↳ local_bash Run tests"));
+        push(&mut s, EventBody::SessionState(SessionStatePatch::state(SessionState::Exited)));
+        assert!(!screen(&mut s, 120, 24).contains("백그라운드"));
+        // effort를 보내지 않으면(level 없음) 머리줄에 없다
+        push(&mut s, EventBody::SessionState(SessionStatePatch { effort: Some(porchr_proto::AppliedEffort { level: None }), ..Default::default() }));
+        assert!(!screen(&mut s, 120, 24).contains("effort"));
+        // 새 세션: 첫 init(모델)보다 effort 답이 먼저 온다. 모델을 알 때까지 기다린다
+        let mut n = UiState::new("9da9b80e-0000".into(), CWD.into(), None);
+        push(&mut n, EventBody::SessionState(SessionStatePatch { effort: Some(porchr_proto::AppliedEffort { level: Some("high".into()) }), ..Default::default() }));
+        assert!(!screen(&mut n, 120, 10).contains("effort"));
+        push(&mut n, EventBody::SessionState(SessionStatePatch { model: Some("claude-opus-5-5".into()), ..Default::default() }));
+        assert!(screen(&mut n, 120, 10).contains("claude-opus-5-5 effort high"));
+    }
+
+    #[test]
+    fn tasks_jump_goes_to_the_block_that_started_each_task() {
+        use crate::keymap::Action;
+        use porchr_proto::{ToolCall, ToolKind};
+        let mut s = state_with("multiturn", false);
+        s.handle(Action::TasksJump);
+        assert!(s.live_notices(1)[0].contains("도는 백그라운드 작업이 없다"), "{:?}", s.live_notices(1));
+        let tool = |id: &str, title: &str| {
+            EventBody::ToolCall(ToolCall {
+                tool_call_id: id.into(),
+                title: title.into(),
+                name: Some("Bash".into()),
+                kind: Some(ToolKind::Execute),
+                status: None,
+                content: vec![],
+                locations: vec![],
+                raw_input: None,
+                raw_output: None,
+                meta: None,
+            })
+        };
+        push(&mut s, tool("toolu_b", "cargo build"));
+        let b = s.transcript.items.len() - 1;
+        push(&mut s, tool("toolu_a", "Review the diff"));
+        let a = s.transcript.items.len() - 1;
+        push(&mut s, bg_list(vec![
+            bg_task("b1", "local_bash", None, "Build", Some("toolu_b"), None),
+            bg_task("x1", "local_bash", None, "모르는 블록", Some("toolu_없음"), None),
+            bg_task("a1", "local_agent", Some("general-purpose"), "Review", Some("toolu_a"), None),
+        ]));
+        s.handle(Action::TasksJump);
+        assert_eq!((s.focus, s.selected), (Focus::Transcript, b), "첫 작업의 블록");
+        s.handle(Action::TasksJump);
+        assert_eq!(s.selected, a, "블록을 못 찾는 작업은 건너뛴다");
+        s.handle(Action::TasksJump);
+        assert_eq!(s.selected, b, "끝이면 처음으로 돈다");
+        push(&mut s, bg_list(vec![bg_task("x1", "local_bash", None, "모르는 블록", None, None)]));
+        s.handle(Action::TasksJump);
+        assert!(s.live_notices(1)[0].contains("띄운 블록을 찾지 못했다"), "{:?}", s.live_notices(1));
     }
 
     #[test]

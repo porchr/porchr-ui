@@ -164,6 +164,9 @@
 //!   지금 세션은 늘 보인다. 고른 것은 그 porchr-ui를 닫을 때까지. 답 대기 수·`session.next_waiting`은 범위와 상관없이 모든 세션).
 //!   로드맵 5b: `tree.yank`(커서 세션의 id 전체, 폴더 줄이면 폴더 경로. 본문 `y`와 같이 레지스터에, 클립보드를 쓰면 시스템 클립보드에도),
 //!   `session.new_folder`(폴더 골라 새 세션 창, 어디서나. 창 안 키는 porchr-ui가 받는다: folder_pick.rs).
+//!   로드맵 8b3: `tasks.jump`(도는 백그라운드 작업을 띄운 도구 블록으로, 누를 때마다 다음 작업). state 표 `effort`(다음 메시지가 쓸
+//!   effort, 모르거나 보내지 않으면 nil), `background_tasks`(`{task_id, task_type, subagent_type, description, tool_uses, total_tokens}`의 목록,
+//!   값은 에이전트가 준 그대로)
 //!   트리 안 동작은 트리에 있을 때만 먹는다. state 표: `focus`에 "tree", `tree_open`, `tree_selected`(고르기 중이면 고른 수)
 //! - **맥락 보드** (단계 5-2, board.rs·board_state.rs, ADR-0020, `context-board.md` 9장): 오른쪽 위아래 끝까지 (트리 + 보드 + 대화 60칸이
 //!   안 들어가면 오른쪽에 떠 있는 창, 나가면 닫힌다). 보드 내용은 코어의 `board.md`이고 `board.changed`로 바로 바뀐다.
@@ -1257,7 +1260,7 @@ impl PluginHost {
     /// 이 표는 UI API라 Lua식 snake_case다 (코어 이벤트는 통신 모양 그대로 camelCase)
     fn push_state(&self, st: &UiState) {
         let s = &st.transcript.status;
-        let snap = json!({
+        let mut snap = json!({
             "mode": self.mode,
             "mode_label": st.mode_label,
             "focus": st.focus.name(),
@@ -1323,6 +1326,22 @@ impl PluginHost {
             // 깐 porchr와 도는 코어의 버전이 다르면 {installed, running}, 같으면 nil (ADR-0029)
             "core_gap": st.core_gap.as_ref().map(|g| serde_json::json!({ "installed": g.installed, "running": g.running })),
         });
+        // 다음 메시지가 쓸 effort (모르거나 보내지 않으면 nil), 도는 백그라운드 작업 (로드맵 8b3). 위 json!이 매크로 한도에 닿아 따로 넣는다
+        snap["effort"] = json!(s.effort.as_ref().and_then(|e| e.level.clone()));
+        snap["background_tasks"] = s
+            .background_tasks
+            .iter()
+            .map(|t| {
+                json!({
+                    "task_id": t.task_id,
+                    "task_type": t.task_type,
+                    "subagent_type": t.subagent_type,
+                    "description": t.description,
+                    "tool_uses": t.progress.as_ref().and_then(|p| p.tool_uses),
+                    "total_tokens": t.progress.as_ref().and_then(|p| p.total_tokens),
+                })
+            })
+            .collect();
         // porchr.sessions(): 세션 목록 (읽기만, 만든 순서). P3 패널 API에서도 같은 이름으로 쓴다 (ADR-0016)
         let mut list: Vec<&porchr_proto::SessionInfo> = st.sessions.list.iter().collect();
         list.sort_by_key(|i| i.created_ts);

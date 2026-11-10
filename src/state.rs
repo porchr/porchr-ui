@@ -226,6 +226,8 @@ pub struct UiState {
     pub keymap_rows: Vec<ListRow>,
     /// 바로 전에 보던 세션 (`session.other`)
     pub prev_session: Option<String>,
+    /// `tasks.jump`가 다음에 갈 백그라운드 작업 (목록 안 차례, 로드맵 8b3)
+    pub tasks_jump: usize,
     /// 이름 없는 레지스터 (y d c x가 넣고 p가 꺼낸다)
     pub register: Register,
     /// vim 되풀이·글자 찾기·숫자 붙은 INSERT (로드맵 T-2, vimops.rs)
@@ -344,6 +346,7 @@ impl UiState {
             key_names: crate::keymap::builtin_key_names().into_iter().collect(),
             keymap_rows: crate::keymap::BUILTIN.iter().map(|(place, key, a)| ListRow::new([place.label(), (*key).into(), a.label()])).collect(),
             prev_session: None,
+            tasks_jump: 0,
             register: Register::default(),
             vim: Default::default(),
             clipboard: false,
@@ -1677,6 +1680,7 @@ impl UiState {
             Action::Cancel => return Some(Effect::Cancel),
             Action::NewSession => return Some(Effect::NewSession(None)),
             // 상대 경로는 지금 세션의 폴더에서, ~는 집 폴더 (folder_pick.rs)
+            Action::TasksJump => self.tasks_jump(),
             Action::NewSessionFolder => self.folder_pick = Some(crate::folder_pick::FolderPick::new(&self.sessions, &self.cwd, std::env::var("HOME").ok())),
             Action::Reconnect => return Some(Effect::Reconnect),
             Action::Quit => return Some(Effect::Quit),

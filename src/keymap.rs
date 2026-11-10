@@ -181,6 +181,8 @@ pub enum Action {
     NewSession,
     /// 폴더를 골라 새 세션 (로드맵 5b T8, folder_pick.rs): 세션을 연 폴더(최근 순)나 경로를 친다. 내장 키는 없다
     NewSessionFolder,
+    /// 도는 백그라운드 작업을 띄운 도구 블록으로 (로드맵 8b3). 누를 때마다 다음 작업으로 돈다. 내장 키는 없다
+    TasksJump,
     Reconnect,
     Quit,
     /// 찾기 (묶음 D-3, search.rs): 지금 창(대화 창·입력창)의 글. `/` `?`는 찾기 줄(머리줄 자리)을 연다
@@ -392,6 +394,7 @@ impl Action {
         Action::Cancel,
         Action::NewSession,
         Action::NewSessionFolder,
+        Action::TasksJump,
         Action::Reconnect,
         Action::Quit,
         Action::SearchForward,
@@ -535,6 +538,7 @@ impl Action {
             Action::Cancel => "agent.cancel",
             Action::NewSession => "session.new",
             Action::NewSessionFolder => "session.new_folder",
+            Action::TasksJump => "tasks.jump",
             Action::Reconnect => "core.reconnect",
             Action::Quit => "quit",
             Action::SearchForward => "search.forward",
@@ -689,6 +693,7 @@ impl Action {
             Action::Cancel => t!("keymap.cancel"),
             Action::NewSession => t!("keymap.new_session"),
             Action::NewSessionFolder => t!("keymap.new_session_folder"),
+            Action::TasksJump => t!("keymap.tasks_jump"),
             Action::Reconnect => t!("keymap.reconnect"),
             Action::Quit => t!("keymap.quit"),
             Action::SearchForward => t!("keymap.search_forward"),

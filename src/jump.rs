@@ -121,6 +121,34 @@ impl UiState {
         HitOutcome::Done
     }
 
+    /// 도는 백그라운드 작업을 띄운 도구 블록으로 (로드맵 8b3, `tasks.jump`). 누를 때마다 목록의 다음 작업으로 돌고,
+    /// 블록을 찾지 못한 작업(아직 오지 않았거나 띄운 도구 호출을 모른다)은 건너뛴다. 서브에이전트 안쪽이면 부모 블록. 뛰기 전 자리는 마크 `'`
+    pub(crate) fn tasks_jump(&mut self) {
+        let tasks = &self.transcript.status.background_tasks;
+        if tasks.is_empty() {
+            self.notify(t!("jump.no_background_task"));
+            return;
+        }
+        let n = tasks.len();
+        let found = (0..n).map(|k| (self.tasks_jump + k) % n).find_map(|k| {
+            let id = tasks[k].tool_call_id.as_deref()?;
+            self.transcript.item_of_tool(id).map(|i| (k, i))
+        });
+        let Some((k, item)) = found else {
+            self.notify(t!("jump.background_block_not_found"));
+            return;
+        };
+        self.tasks_jump = k + 1;
+        self.peek = None;
+        self.set_focus(Focus::Transcript);
+        self.body_jump(|s| {
+            s.selected = item;
+            if s.body_cursor() {
+                s.body.goto_item(item);
+            }
+        });
+    }
+
     /// 찾기를 할 수 있는 창이면 지금 자리 (대화 창은 글자 커서 모드일 때만)
     fn search_origin(&self) -> Option<Origin> {
         match self.focus {
