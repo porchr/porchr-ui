@@ -1325,6 +1325,33 @@ wait_count "── 턴 끝 ──" 1 || fail "턴이 끝나야 한다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 pass "기본값 tmux ($TV, escape-time $ESC_TIME): 한글, Alt+Enter·Ctrl+J 줄바꿈, Esc ${ESC_MS}ms, Shift+Enter는 Enter로·한글 상태 Ctrl+ㅜ는 ㅜ로 옴 (extended-keys off), allow-passthrough off"
 
+# --- 백그라운드 작업 줄·effort (로드맵 8b3): 첫 턴이 끝나도 남은 작업 둘(백그라운드 명령·서브에이전트)이 입력창 밑 한 줄에,
+# Space ab로 그 작업을 띄운 블록, 둘째 턴에서 다 끝나면 줄이 없다. 머리줄 모델 옆에 get_settings의 effort ---
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/background_tasks.jsonl" PORCHR_FAKE_DELAY=0.002 PORCHR_FAKE_EFFORT=xhigh
+SBG="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SBG" --plugin "'$TMP/nvim-copy'"
+wait_for "┌ 입력 · NORMAL" || fail "porchr-nvim"
+keys Space; text "ab"; wait_for "도는 백그라운드 작업이 없다" || fail "작업이 없으면 Space ab는 알린다"
+text "i"; text "빌드는 백그라운드로"; keys Enter
+wait_for "── 턴 끝 ──" || fail "첫 턴 끝"
+wait_for "↻ 백그라운드 2 · local_bash Build the core · general-purpose Review the diff" || fail "턴이 끝나도 도는 작업 둘이 입력창 밑에 (받은 종류·설명 그대로)"
+has "Review the diff… · Space ab 가기$" || fail "100칸에서는 다 들어가지 않는 진행 수를 빼고 …, 키 안내는 남긴다"
+[ "$(line_of '↻ 백그라운드 2')" = "$(( $(line_of '^porchr · ') - 1 ))" ] || fail "백그라운드 작업 줄은 머리줄 바로 위"
+[ "$(line_of '↻ 백그라운드 2')" = "$(( $(line_of '^└') + 1 ))" ] || fail "입력창 바로 밑"
+wait_for "^porchr · .* effort xhigh" || fail "머리줄 모델 옆 effort (get_settings의 applied.effort)"
+keys Space; text "ab"; sleep 0.3
+screen | grep -q "▌.*Bash cargo build" || fail "Space ab는 대화 창의 첫 작업(백그라운드 명령)을 띄운 블록으로"
+keys Space; text "ab"; sleep 0.3
+screen | grep -q "▌.*Agent Review the diff" || fail "다시 누르면 다음 작업(서브에이전트)을 띄운 블록"
+keys C-j; wait_for "┌ 입력 · NORMAL" || fail "Ctrl+j로 입력창"
+text "i"; text "끝났어?"; keys Enter
+wait_for "둘 다 끝났다." || fail "둘째 턴"
+sleep 0.3; has "↻ 백그라운드" && fail "다 끝나면 줄이 없다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+unset PORCHR_FAKE_EFFORT
+pass "백그라운드 작업 줄: 턴이 끝나도 입력창 밑에, Space ab로 그 블록, 끝나면 사라진다. 머리줄 모델 옆 effort"
+
 # --- 영어 (로드맵 8b, ADR-0028·0032): 설정 파일에 lang이 없으면 porchr-ui 글이 영어다 (셸 로케일은 보지 않는다).
 # 단위 시험은 한국어로 못 박혀 있어서 영어 글은 여기서 본다. 데이터 폴더의 porchr-nvim은 앞 장면이 지웠다 → 사본 ---
 printf '' > "$PORCHR_CONFIG"
