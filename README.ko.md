@@ -311,7 +311,7 @@ cargo build && cargo test
 
 ## 라이선스
 
-Apache-2.0. [LICENSE](LICENSE)를 본다.
+Apache-2.0. [LICENSE](LICENSE)를 본다. Neovim·Vim과 crossterm에서 가져온 코드는 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 [PHILOSOPHY]: https://github.com/porchr/porchr/blob/main/PHILOSOPHY.ko.md
 [config]: https://github.com/porchr/porchr/blob/main/docs/config.ko.md

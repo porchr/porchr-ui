@@ -311,7 +311,7 @@ cargo build && cargo test
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE).
+Apache-2.0. See [LICENSE](LICENSE). Code taken from Neovim·Vim and crossterm: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 [PHILOSOPHY]: https://github.com/porchr/porchr/blob/main/PHILOSOPHY.md
 [config]: https://github.com/porchr/porchr/blob/main/docs/config.md
