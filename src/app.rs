@@ -9,7 +9,7 @@ use porchr_client::mux::MuxClient;
 use porchr_client::paths::Paths;
 use porchr_client::Compat;
 use porchr_proto::rpc::{
-    method, notify, BoardAddParams, BoardChanged, BoardItemResult, BoardRemoveParams, BoardResult, BoardSectionAddParams,
+    method, notify, BoardAddParams, BoardChanged, BoardCopyParams, BoardCopyResult, BoardItemResult, BoardRemoveParams, BoardResult, BoardSectionAddParams,
     BoardSectionRemoveParams, BoardSectionResult, BoardSectionUpdateParams, BoardUpdateParams, CreateParams,
     CreateResult, DeleteResult, ElicitationRespondParams, Notification, PermissionRespondParams, PromptParams, SessionRef,
     SearchResult, SessionRemoved, SubscribeParams, SubscribeResult,
@@ -512,6 +512,29 @@ impl App {
                         self.state.notify(t!("app.followed_clear", new = short_id(&to), old = short_id(&old), hint = hint));
                     }
                     Err(e) => self.state.error(t!("app.follow_clear_failed", new = short_id(&to), error = format!("{e:#}"))),
+                }
+            }
+            Effect::BoardCopyOpen(from) => {
+                match self.client.call_as::<_, BoardResult>(method::BOARD_GET, SessionRef { session_id: from.clone() }).await {
+                    Ok(r) => self.state.open_board_copy(&r.session_id, &r.board),
+                    Err(e) => self.state.error(t!("app.board_copy_read_failed", error = format!("{e:#}"))),
+                }
+            }
+            Effect::BoardCopy { from, ids } => {
+                let params = BoardCopyParams { session_id: sid, from_session_id: from, ids, by: Some(CLIENT_NAME.into()) };
+                match self.client.call_as::<_, BoardCopyResult>(method::BOARD_COPY, params).await {
+                    Ok(r) => {
+                        // 가져온 첫 항목에 커서를 둔다 (보드는 뒤따라 오는 board.changed로 바뀐다)
+                        if let (Some(b), Some(first)) = (self.state.board.as_ref(), r.items.first()) {
+                            self.state.board_pane.reveal(b, &first.id);
+                        }
+                        match (r.items.len(), r.skipped.len()) {
+                            (n, 0) => self.state.notify(t!("app.board_copied", n = n)),
+                            (0, m) => self.state.notify(t!("app.board_copy_all_there", m = m)),
+                            (n, m) => self.state.notify(t!("app.board_copied_skipped", n = n, m = m)),
+                        }
+                    }
+                    Err(e) => self.state.error(t!("app.board_copy_failed", error = format!("{e:#}"))),
                 }
             }
             Effect::SetupOpen => self.load_setup(false).await,

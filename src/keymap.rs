@@ -163,6 +163,8 @@ pub enum Action {
     /// 이 세션에 칸 더하기 (ADR-0021), 커서 줄의 칸·항목 정보
     BoardSectionAdd,
     BoardInfo,
+    /// `/clear` 앞 세션의 보드에서 항목을 골라 복사한다 (ADR-0033)
+    BoardCopyPrev,
     SessionDelete,
     SessionNextWaiting,
     SessionPrev,
@@ -377,6 +379,7 @@ impl Action {
         Action::BoardHalfUp,
         Action::BoardSectionAdd,
         Action::BoardInfo,
+        Action::BoardCopyPrev,
         Action::SessionDelete,
         Action::SessionNextWaiting,
         Action::SessionPrev,
@@ -521,6 +524,7 @@ impl Action {
             Action::BoardHalfUp => "board.half_up",
             Action::BoardSectionAdd => "board.section_add",
             Action::BoardInfo => "board.info",
+            Action::BoardCopyPrev => "board.copy_prev",
             Action::SessionDelete => "session.delete",
             Action::SessionNextWaiting => "session.next_waiting",
             Action::SessionPrev => "session.prev",
@@ -676,6 +680,7 @@ impl Action {
             Action::BoardHalfUp => t!("keymap.board_half_up"),
             Action::BoardSectionAdd => t!("keymap.board_section_add"),
             Action::BoardInfo => t!("keymap.board_info"),
+            Action::BoardCopyPrev => t!("keymap.board_copy_prev"),
             Action::SessionDelete => t!("keymap.session_delete"),
             Action::SessionNextWaiting => t!("keymap.session_next_waiting"),
             Action::SessionPrev => t!("keymap.session_prev"),

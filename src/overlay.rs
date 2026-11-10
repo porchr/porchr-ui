@@ -1,6 +1,6 @@
 //! 떠 있는 창의 내용 (그리기는 view.rs):
-//! - 목록 창: 키맵 목록(`keymap.list`), 지난 알림(`notify.history`), 테마 고르기(`theme.pick`, 커서를 옮기면 미리 본다).
-//!   고르기 창과 같은 모양이고 글로 거른다
+//! - 목록 창: 키맵 목록(`keymap.list`), 지난 알림(`notify.history`), 테마 고르기(`theme.pick`, 커서를 옮기면 미리 본다),
+//!   앞 세션 보드에서 가져오기(`board.copy_prev`, Tab으로 여럿 고른다, ADR-0033). 고르기 창과 같은 모양이고 글로 거른다
 //! - which-key 창: 여러 키 묶음의 앞 키(leader 등)를 누르고 `timeoutlen`이 지나면 다음에 누를 수 있는 키를 보여 준다 (plugin.rs가 채운다)
 //! - 확인 창: 되돌리기 어려운 일(세션 지우기) 앞에서 묻는다. `y`·Enter 예, `n`·Esc·`q` 아니오 (`ui-overhaul.md` 12장 4번)
 
@@ -43,13 +43,23 @@ impl Confirm {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ListRow {
     pub cells: Vec<String>,
+    /// 그리지 않는 값 (고른 줄이 가리키는 것: 보드 항목 id 등)
+    pub key: Option<String>,
 }
 
 impl ListRow {
     pub fn new(cells: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        Self { cells: cells.into_iter().map(Into::into).collect() }
+        Self { cells: cells.into_iter().map(Into::into).collect(), key: None }
+    }
+
+    pub fn keyed(key: impl Into<String>, cells: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self { key: Some(key.into()), ..Self::new(cells) }
     }
 }
+
+/// 앞 세션 보드에서 가져오기 창의 고른 표시 (첫 칸)
+pub const MARK_ON: &str = "✓";
+pub const MARK_OFF: &str = "·";
 
 /// 목록 창이 무엇을 보여 주나
 #[derive(Debug, Clone, PartialEq)]
@@ -59,6 +69,9 @@ pub enum ListKind {
     /// 테마 고르기: 커서 줄의 테마를 바로 입혀 본다. Enter는 그대로 두고, Esc는 `before`로 되돌린다.
     /// 줄의 둘째 칸이 테마 이름이다
     Theme { before: String },
+    /// `/clear` 앞 세션의 보드에서 가져오기 (ADR-0033): 줄의 key가 그 보드의 항목 id. Tab으로 고르고(첫 칸 표시) Enter로 가져온다.
+    /// 고른 것이 없으면 커서 줄
+    BoardCopy { from: String },
 }
 
 #[derive(Debug)]

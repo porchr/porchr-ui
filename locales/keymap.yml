@@ -252,6 +252,9 @@ keymap.board_section_add:
 keymap.board_info:
   en: "Section·item info"
   ko: "칸·항목 정보"
+keymap.board_copy_prev:
+  en: "Copy items from the session before /clear"
+  ko: "/clear 앞 세션에서 항목 가져오기"
 keymap.session_delete:
   en: "Delete session"
   ko: "세션 지우기"
