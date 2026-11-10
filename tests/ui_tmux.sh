@@ -575,12 +575,17 @@ has "Enter 보내기" || fail "기본 플러그인이 없으면 기본 키맵 �
 keys C-q; wait_for "\[ui 끝남\]"
 pass "S8 고장 난 플러그인은 알리고 기본 키맵, --plugin <폴더>, 기본 플러그인이 없으면 내장 키맵"
 
-# --- 한·중·일 입력기 (로드맵 T-3b): porchr-nvim README "한·중·일 입력기"의 예를 그대로 init.lua에 넣는다.
+# --- 한·중·일 입력기 (로드맵 T-3b): porchr-nvim README "CJK input methods"(README.ko.md "한·중·일 입력기")의 예를 그대로 init.lua에 넣는다.
 # 가짜 macism이 불린 것을 적는다: 켤 때(NORMAL), INSERT를 나갈 때, 답 창이 뜰 때. 지난 권한 요청으로는 부르지 않는다 ---
 mkdir -p "$TMP/fakebin"
 printf '#!/bin/sh\necho "$*" >> "%s"\n' "$TMP/macism.log" > "$TMP/fakebin/macism"
 chmod +x "$TMP/fakebin/macism"
-awk '/한·중·일 입력기 \(2026-11-08/{f=1} f&&/^  ```lua$/{b=1;next} b&&/^  ```$/{exit} b{sub(/^  /,"");print}' "$NVIM/README.md" > "$TMP/init.lua"
+# README는 영어(README.md)·한국어(README.ko.md) 둘이다 (로드맵 8c): 영어 쪽 예를 돌리고, 두 예는 주석 말고 같아야 한다
+lua_block() { awk -v h="$1" 'index($0, h){f=1} f&&/^  ```lua$/{b=1;next} b&&/^  ```$/{exit} b{sub(/^  /,"");print}' "$2"; }
+code_only() { sed -e 's/[[:space:]]*--.*$//' -e '/^[[:space:]]*$/d' "$1"; }
+lua_block "CJK input methods (2026-11-08" "$NVIM/README.md" > "$TMP/init.lua"
+lua_block "한·중·일 입력기 (2026-11-08" "$NVIM/README.ko.md" > "$TMP/init.ko.lua"
+[ -s "$TMP/init.ko.lua" ] && [ "$(code_only "$TMP/init.lua")" = "$(code_only "$TMP/init.ko.lua")" ] || fail "README.md와 README.ko.md의 macism 예는 주석 말고 같아야 한다"
 grep -q 'porchr.on_ui("mode"' "$TMP/init.lua" && grep -q 'porchr.on_ui("focus"' "$TMP/init.lua" || fail "porchr-nvim README의 macism 예를 꺼내야 한다: $(cat "$TMP/init.lua")"
 macs() { if [ -f "$TMP/macism.log" ]; then wc -l < "$TMP/macism.log" | tr -d ' '; else echo 0; fi; }
 wait_macs() { for _ in $(seq 1 50); do [ "$(macs)" -ge "$1" ] && return 0; sleep 0.1; done; return 1; }
@@ -1368,6 +1373,13 @@ has "First run · Permission mode" || fail "영어 처음 실행 창 제목"
 keys Escape; sleep 0.3
 text "i"; text "hi"; keys Enter
 wait_for "── Turn end ──" || fail "영어 턴 끝 줄"
+# porchr-nvim 키 설명·묶음 이름도 영어 (로드맵 8c, porchr.lang())
+keys Space; wait_for "a → +agent" || fail "영어 which-key 창에 porchr-nvim 묶음 이름"
+has "q → +quit" || fail "영어 which-key 창의 묶음 이름 (나가기)"
+keys Escape; sleep 0.2
+keys Space; text "sk"; wait_for "Keymap (" || fail "영어 키맵 목록"
+text "background"; wait_for "Space ab  Go to background task" || fail "영어 키맵 목록에 porchr-nvim 설명 (Space ab)"
+keys Escape; sleep 0.2
 keys Space; text "n"; wait_for "Notifications (" || fail "영어 지난 알림 창"
 has "Plugins: " || fail "지난 알림에 영어 기록 (읽은 플러그인)"
 keys Escape; sleep 0.2
@@ -1377,7 +1389,7 @@ ui "$SEN" --plugin "'$TMP/nvim-copy'"
 wait_for "Couldn't read the notification setting, using the bell" || fail "영어 주의 알림"
 has "┌ Warning" || fail "주의 알림은 테두리에 제목 (로드맵 8b I7)"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
-pass "영어 (lang 없음): --help, 입력창 제목, 처음 실행 창, 턴 끝 줄, 지난 알림, 주의 알림 제목"
+pass "영어 (lang 없음): --help, 입력창 제목, 처음 실행 창, 턴 끝 줄, porchr-nvim which-key·키맵 목록, 지난 알림, 주의 알림 제목"
 # 턴 끝 알림 (로드맵 8b I8): UI 창이 뒤에 있을 때 그 세션의 턴이 끝나면 벨. notify_turn_end = false면 울리지 않는다
 bell_after_turn() {
   "${TM[@]}" new-window -d -t ui:1 "sleep 60"
