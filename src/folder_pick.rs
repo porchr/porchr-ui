@@ -1,4 +1,4 @@
-//! 폴더 골라 새 세션 창 (로드맵 5b T8, `porchr-meta/docs/roadmap-review.md` 6-3 T8): 동작 `session.new_folder`.
+//! 폴더 골라 새 세션 창 (로드맵 5b T8, 비공개 설계 기록 `roadmap-review.md` 6-3 T8): 동작 `session.new_folder`.
 //! `session.new`(Ctrl+N, `Space fn`)는 지금 세션의 폴더에, 트리 `a`는 커서 폴더에 바로 만든다. 이 창은 다른 폴더를 고른다.
 //!
 //! - 처음: 세션을 연 적이 있는 폴더가 최근 순 (연 때 있는 폴더만). 치면 거른다 (고르기 창과 같은 키: ↑↓·Ctrl+N/P, Ctrl+W, Ctrl+C)
