@@ -1450,7 +1450,8 @@ grep -q "seq:[0-9]* session:$SCL -->" "$PORCHR_STATE_DIR/sessions/$NEWC/board.md
 keys P; wait_for "가져오기" || fail "다시 열기"
 keys Enter; wait_for "이미 이 보드에 있다" || fail "같은 항목은 다시 가져오지 않는다"
 keys g g; sleep 0.2; keys j; sleep 0.2; keys Enter
-wait_for "── /clear: 새 대화는 세션 ${NEWC:0:8}에서 이어진다 (Enter) ──" || fail "가져온 항목의 Enter는 앞 세션의 그 메시지로"
+wait_for "── /clear: 새 대화는 세션 ${NEWC:0:8}에서 이어진다 (Enter) ──" || fail "가져온 항목의 Enter는 앞 세션으로"
+wait_for "▌.*✓ 보드 + 결정: clear 앞에서 정한 것" || fail "앞 세션의 그 메시지(보드 도구 호출 블록)에 커서 (검토 R8)"
 pass "/clear: 새 세션 보드 창 P로 앞 세션 항목을 골라 가져오고, 가져온 항목의 Enter는 앞 세션의 그 메시지로"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
