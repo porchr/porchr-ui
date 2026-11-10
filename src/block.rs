@@ -1,5 +1,8 @@
 //! 블록 visual (`Ctrl+v`, 로드맵 T-2c). nvim 0.11 ops.c의 블록 연산을 옮겼다.
 //!
+//! Portions translated, with changes, from Neovim 0.11 `src/nvim/ops.c` (code inherited from Vim:
+//! Vim license; Neovim's changes: Apache-2.0). See THIRD-PARTY-NOTICES.md.
+//!
 //! - 블록은 글 줄 `l0..=l1`과 화면 열 `start..=end`다 (nvim `oap->start_vcol` `end_vcol`). `$`로 고르면 줄마다 줄 끝까지(`max`)
 //! - 줄마다 `prep`(nvim `block_prep`)이 블록에 든 글과, 블록 가장자리에 반쯤 걸친 글자(탭·넓은 글자)를 공백 몇 칸으로 셀지 알려 준다.
 //!   연산(지우기 `op_delete`, 복사 `block_yank`, `r` `op_replace`, 대소문자 `op_tilde`, 들여쓰기 `shift_block`, `I` `A` `block_insert`,
