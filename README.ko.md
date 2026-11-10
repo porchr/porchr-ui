@@ -304,14 +304,14 @@ cargo build && cargo test
 ## 참고
 
 - [Toad](https://github.com/batrachianai/toad) (AGPL-3.0): 블록 목록 구조와 스트리밍 Markdown 방식을 설계에서만 참고했다. 코드는 가져오지 않는다
-- [Neovim](https://neovim.io): vim 동작은 Neovim을 따르고 Neovim과 맞대어 시험한다. 블록 visual은 Neovim `ops.c`에서 옮겼다
+- [Neovim](https://neovim.io): vim 동작은 Neovim을 따르고 Neovim과 맞대어 시험한다. 블록 visual(`src/block.rs`)은 Neovim `ops.c`에서 옮겼고 `src/edit.rs`의 글자 갈래 표는 `mbyte.c`에서 가져왔다 (Vim 라이선스, [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md))
 - 쓴 것: [ratatui](https://ratatui.rs), [crossterm](https://github.com/crossterm-rs/crossterm) (0.28.1을 옮겨 한 곳을 고친 판, `vendor/crossterm/PORCHR.md`, MIT), [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark), [mlua](https://github.com/mlua-rs/mlua) (Lua 5.4)
 - 키 동작은 [blink.cmp](https://github.com/Saghen/blink.cmp)(자동완성), [which-key.nvim](https://github.com/folke/which-key.nvim), [neo-tree.nvim](https://github.com/nvim-neo-tree/neo-tree.nvim)(트리), [vim-tmux-navigator](https://github.com/christoomey/vim-tmux-navigator)(창 이동)를 따른다
 - TUI UX 원칙: lazygit [VISION.md](https://github.com/jesseduffield/lazygit/blob/master/VISION.md), [clig.dev](https://clig.dev)
 
 ## 라이선스
 
-Apache-2.0. [LICENSE](LICENSE)를 본다.
+Apache-2.0. [LICENSE](LICENSE)를 본다. Neovim·Vim과 crossterm에서 가져온 코드는 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 [PHILOSOPHY]: https://github.com/porchr/porchr/blob/main/PHILOSOPHY.ko.md
 [config]: https://github.com/porchr/porchr/blob/main/docs/config.ko.md

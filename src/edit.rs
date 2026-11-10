@@ -975,6 +975,7 @@ pub fn indent_str(w: usize) -> String {
 // ---- 단어 ----
 
 /// nvim `utf_class`의 갈래 표 (mbyte.c). (처음, 끝, 갈래). 0 공백, 1 기호, 2 낱말 글자, 그 밖은 문자 갈래
+/// Taken, with one range split, from Neovim 0.11 `src/nvim/mbyte.c` `utf_class` (Vim license). See THIRD-PARTY-NOTICES.md.
 const CLASSES: &[(u32, u32, u32)] = &[
     (0x037e, 0x037e, 1),
     (0x0387, 0x0387, 1),
