@@ -813,9 +813,10 @@ has "proj/sub .*세션 1개" || fail "폴더마다 세션 수"
 text "$SANDBOX/pro"; keys Tab; wait_for "폴더 › .*sandbox/proj/" || fail "Tab으로 경로를 채운다 (하나뿐이면 그 폴더 + /)"
 wait_for "sandbox/proj/sub2" || fail "채우면 그 아래 폴더가 보인다"
 keys Down; keys Down; keys Down; sleep 0.2
-keys Enter; wait_for "새 세션 " || fail "Enter로 그 폴더에 새 세션"
-has "┌ 새 세션 · 폴더 고르기" && fail "고르면 창이 닫힌다"
-NEW5="$("$BIN" ls | grep "proj/sub2" | cut -d' ' -f1)"
+# 새 세션 알림은 기록이라 뜨지 않는다 (로드맵 8b I7): 창이 닫히는 것을 기다린다 ("새 세션 "은 창 제목에도 맞는다)
+keys Enter; for _ in $(seq 1 100); do has "┌ 새 세션 · 폴더 고르기" || break; sleep 0.1; done
+has "┌ 새 세션 · 폴더 고르기" && fail "Enter로 그 폴더에 새 세션을 만들면 창이 닫힌다"
+for _ in $(seq 1 100); do NEW5="$("$BIN" ls | grep "proj/sub2" | cut -d' ' -f1)"; [ -n "$NEW5" ] && break; sleep 0.1; done
 [ -n "$NEW5" ] || fail "새 세션이 고른 폴더(proj/sub2)에 있어야 한다: $("$BIN" ls)"
 wait_for "porchr · ${NEW5:0:8}" || fail "새 세션으로 간다"
 keys Space; text "fN"; wait_for "┌ 새 세션 · 폴더 고르기"
