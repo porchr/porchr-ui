@@ -464,39 +464,15 @@ view.subagent_summary:
 view.raw_result:
   en: "Raw result:\n%{json}"
   ko: "원래 결과:\n%{json}"
-view.output_task_notification:
-  en: "Task notification"
-  ko: "작업 알림"
-view.output_hook_named:
-  en: "Hook %{name}"
-  ko: "훅 %{name}"
-view.output_hook:
-  en: "Hook"
-  ko: "훅"
-view.output_cli_text:
-  en: "Claude Code text"
-  ko: "Claude Code 글"
 view.output_stderr:
   en: "Standard error"
   ko: "표준 에러"
-view.output_unsupported_request:
-  en: "Request porchr couldn't answer"
-  ko: "porchr가 답하지 못한 요청"
-view.output_compact_boundary:
-  en: "Conversation compacted (system/compact_boundary)"
-  ko: "대화 압축 (system/compact_boundary)"
 view.output_not_json:
   en: "Non-JSON output"
   ko: "JSON 아닌 출력"
-view.output_unlisted:
-  en: "Unknown output (%{source})"
-  ko: "모르는 출력 (%{source})"
-view.output_unknown:
-  en: "Agent output (%{source})"
-  ko: "에이전트 출력 (%{source})"
 view.output_answered_error:
-  en: "%{text} → answered with an error"
-  ko: "%{text} → 오류로 답했다"
+  en: "porchr answered with an error"
+  ko: "porchr가 오류로 답했다"
 view.raw_json:
   en: "Raw JSON:\n%{json}"
   ko: "원래 JSON:\n%{json}"
