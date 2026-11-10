@@ -55,7 +55,7 @@ porchr ui [SESSION] [OPTIONS]
 
 ## 내장 키
 
-내장 키맵은 플러그인이 없거나 고장 났을 때 porchr-ui가 쓰는 모드 없는 최소판이다. 기본 플러그인 porchr-nvim은 다른 키를 묶는다: [porchr-nvim README](https://github.com/porchr/porchr-nvim/blob/main/README.ko.md). 내장 키맵은 tmux 설정이 흔히 prefix 없이 잡는 키(Ctrl+h/j/k/l, Ctrl+\\, Ctrl+Shift+h/l/c)를 쓰지 않는다.
+내장 키맵은 플러그인이 없거나 고장 났을 때 porchr-ui가 쓰는 모드 없는 최소판이다. 기본 플러그인 porchr-nvim은 다른 키를 묶는다: [porchr-nvim README](https://github.com/porchr/porchr-nvim/blob/main/README.ko.md). 내장 키맵은 전역 키로는 tmux 설정이 흔히 prefix 없이 잡는 키(Ctrl+h/j/k/l, Ctrl+\\, Ctrl+Shift+h/l/c)를 쓰지 않는다.
 
 | 어디서 | 키 | 동작 |
 |---|---|---|
@@ -259,7 +259,7 @@ porchr-ui는 Lua 5.4를 내장한다. 플러그인은 porchr-ui의 API만 쓰고
 
 - 지금 API는 플러그인 API 2이고 `src/plugin.rs` 맨 위 주석에 있다. 안정판이라고 밝히기 전까지는 바뀔 수 있다
 - 주요한 것: 옵션 `porchr.opt.*`(`leader`, `builtin_keys`, `timeoutlen`, `hintline`, `clipboard`, `tree_width`, `tree_scope`, `board_width`, …), 모드 `porchr.mode.define`·`porchr.mode.set`, 키맵 `porchr.keymap.set(mode, keys, target, opts)`(target은 동작 이름, `"mode.<이름>"`, Lua 함수. `opts.win`은 창 전용 키맵, `opts.hidden`은 which-key와 창 도움말에서 뺀다), `porchr.keymap.group`, `porchr.agentline`, `porchr.on(kind, fn)`(코어 이벤트 그대로), `porchr.on_ui("mode" | "focus", fn)`, `porchr.action`, `porchr.notify`, `porchr.state`, `porchr.sessions`, `porchr.board`, `porchr.commands`, `porchr.lang`
-- `porchr.opt.builtin_keys = false`면 내장 전역 키(Ctrl+Q 등, Tab)와 대화 창 기본 키를 끈다. 입력창 글 편집 키는 남는다. 플러그인이 묶지 않은 키는 내장 키맵으로 넘어간다
+- `porchr.opt.builtin_keys = false`면 내장 전역 키(Ctrl+Q 등, Tab)와 대화 창·세션 트리·맥락 보드 기본 키를 끈다. 입력창 글 편집 키는 남는다. 플러그인이 묶지 않은 키는 내장 키맵으로 넘어간다 (`builtin_keys = false`면 그 입력창 글 편집 키로만)
 - **which-key 창:** 여러 키 묶음의 앞 키(Space 등)를 누르고 `timeoutlen`(기본 300ms)이 지나면 아래 오른쪽에 다음 키와 설명이 뜬다. 묶음 이름은 `porchr.keymap.group`, Esc 그만두기, BS 한 키 뒤로. **키맵 목록**(`keymap.list`): 모드·키·설명, 글로 거른다. 화면의 키 안내("Ctrl+X 멈추기")는 지금 키맵에서 찾는다
 - **숫자 접두** (`3j`, `2}`, `5G`): 글을 받지 않는 모드에서 키 처리기가 센다
 - **동작 이름:** `src/keymap.rs`의 `Action::name`. `src/plugin.rs` 맨 위 주석이 기능마다 늘어놓는다

@@ -55,7 +55,7 @@ From left to right: the session tree, the middle column, the context board. The 
 
 ## Built-in keys
 
-The built-in keymap is the minimal, modeless one porchr-ui uses when no plugin is loaded or a plugin is broken. porchr-nvim (the default) binds different keys: see the [porchr-nvim README](https://github.com/porchr/porchr-nvim). The built-in keymap avoids keys that tmux setups often take without a prefix (Ctrl+h/j/k/l, Ctrl+\\, Ctrl+Shift+h/l/c).
+The built-in keymap is the minimal, modeless one porchr-ui uses when no plugin is loaded or a plugin is broken. porchr-nvim (the default) binds different keys: see the [porchr-nvim README](https://github.com/porchr/porchr-nvim). The built-in keymap avoids, as global keys, the keys that tmux setups often take without a prefix (Ctrl+h/j/k/l, Ctrl+\\, Ctrl+Shift+h/l/c).
 
 | Where | Key | Action |
 |---|---|---|
@@ -152,7 +152,7 @@ The answer pane, the search window, the folder picker, the first-run window and 
 
 - A slash command window opens at `/` (the list the core sends: description, argument hint, aliases; the first row is preselected; a docs window). In the middle of text, `/` offers skills only. Choosing a command inserts `/name ` and shows its argument hint dimmed (it doesn't send). Before a session's first prompt, the list is the one the core remembered for that agent and folder
 - Words (input box > text sent in this session > conversation): the rest of the first candidate shows dimmed. In an empty input box, the next prompt Claude suggests (`prompt_suggestion`) shows dimmed. `completion.accept_ghost` (porchr-nvim and built-in `Tab`) accepts it. The word window opens only when you open it. Prompt suggestions are on by default; `[claude] prompt_suggestions = false` in the config file turns them off
-- The engine is `src/complete.rs`; plugins bind the keys (`completion.*`, `{ win = "completion" }`; the API is in the top comment of `src/plugin.rs`). The behavior follows blink.cmp
+- The engine is `src/complete.rs`; plugins bind the keys (`completion.*`, `{ win = "completion" }`; the API is in the top comment of `src/plugin.rs`, in Korean). The behavior follows blink.cmp
 
 ### First-run window
 
@@ -187,7 +187,7 @@ The answer pane, the search window, the folder picker, the first-run window and 
 
 ### Themes and icons
 
-- Every place that uses color has a **highlight group** (like nvim's). The 13 base groups (`Normal` `NormalFloat` `Dim` `Accent` `Attention` `Ok` `Warn` `Error` `Info` `Visual` `Search` `CurSearch` `Yank`) are the base colors; component groups (`TreeFolder`, `MdCode`, `AgentBusy`, `BoardSection` …) follow a base group by default. The list and the theme file format are in the top comment of `src/theme.rs`
+- Every place that uses color has a **highlight group** (like nvim's). The 13 base groups (`Normal` `NormalFloat` `Dim` `Accent` `Attention` `Ok` `Warn` `Error` `Info` `Visual` `Search` `CurSearch` `Yank`) are the base colors; component groups (`TreeFolder`, `MdCode`, `AgentBusy`, `BoardSection` …) follow a base group by default. The list and the theme file format are in the top comment of `src/theme.rs` (in Korean)
 - **Themes:** built in are `terminal` (default; the terminal's 16 ANSI colors, so it follows the terminal theme), `catppuccin-mocha` and `catppuccin-latte` (24-bit color; they paint the whole screen with the `Normal` background). Theme files (TOML) are read from `~/.config/porchr/themes/*.toml` (next to the config file, read only) and from `themes/*.toml` in plugin folders. With the same name, user beats plugin beats built-in. Example: `themes/catppuccin-mocha.toml`
 - **Choosing:** `[ui] theme` > the plugin's `porchr.opt.theme` > `terminal`. The `theme.pick` action (porchr-nvim `Space uC`) switches the whole screen to the theme under the cursor (preview); Enter chooses, Esc reverts. The choice lasts until this porchr-ui closes (porchr doesn't write to `~/.config`)
 - **Icons:** `[ui] icons = "plain"` (default, glyphs every font has) `| "nerd"` (Nerd Font glyphs: session state, tree folders, tool state and kind, block markers, agent line) > `porchr.opt.icons`. The terminal decides the font. The spinning icon (turn progress on the agent line, running sessions in the tree and pickers) is the same `· ✢ ✳ ✶ ✻ ✽` animation as Claude Code in both sets (120 ms), redrawn on the next frame while visible. Code: `src/icons.rs`
@@ -257,12 +257,12 @@ porchr-ui embeds Lua 5.4. Plugins use only porchr-ui's API and don't connect to 
 
 ### Plugin API
 
-- The current API is plugin API 2, described in the top comment of `src/plugin.rs`. It may change until it is declared stable
+- The current API is plugin API 2, described in the top comment of `src/plugin.rs` (in Korean). It may change until it is declared stable
 - Main parts: options `porchr.opt.*` (`leader`, `builtin_keys`, `timeoutlen`, `hintline`, `clipboard`, `tree_width`, `tree_scope`, `board_width`, …), modes `porchr.mode.define`·`porchr.mode.set`, keymaps `porchr.keymap.set(mode, keys, target, opts)` (target is an action name, `"mode.<name>"` or a Lua function; `opts.win` makes a window-only keymap, `opts.hidden` hides it from which-key and window help), `porchr.keymap.group`, `porchr.agentline`, `porchr.on(kind, fn)` (core events as they are), `porchr.on_ui("mode" | "focus", fn)`, `porchr.action`, `porchr.notify`, `porchr.state`, `porchr.sessions`, `porchr.board`, `porchr.commands`, `porchr.lang`
-- `porchr.opt.builtin_keys = false` turns off the built-in global keys (Ctrl+Q etc., Tab) and the conversation pane's default keys; the input box text editing keys stay. Keys a plugin doesn't bind fall through to the built-in keymap
+- `porchr.opt.builtin_keys = false` turns off the built-in global keys (Ctrl+Q etc., Tab) and the default keys of the conversation pane, session tree and context board; the input box text editing keys stay. Keys a plugin doesn't bind fall through to the built-in keymap (with `builtin_keys = false`, only to those input box editing keys)
 - **which-key window:** press the first key of a multi-key binding (such as Space) and after `timeoutlen` (default 300 ms) the next keys and their descriptions appear at the bottom right. Group names come from `porchr.keymap.group`; Esc cancels, BS goes back one key. **Keymap list** (`keymap.list`): mode, key and description, filtered by typing. Key hints in the UI ("Ctrl+X stop") are looked up in the current keymap
 - **Counts** (`3j`, `2}`, `5G`): the key handler counts them in modes that don't take text
-- **Action names:** `Action::name` in `src/keymap.rs`; the top comment of `src/plugin.rs` lists them by feature
+- **Action names:** `Action::name` in `src/keymap.rs`; the top comment of `src/plugin.rs` lists them by feature (in Korean)
 
 ## Building from source
 
