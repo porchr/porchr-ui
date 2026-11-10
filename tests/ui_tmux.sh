@@ -17,7 +17,8 @@
 #       세션 찾기(단계 6-2: Space sg 창, Ctrl+T 범위, Enter로 다른 세션의 그 블록·/ 찾는 글, 서브에이전트, 보드 항목, Space sw, --seq, 내장 Ctrl+F)
 #       처음 실행 창(7-1a: 셋의 순서·Claude Code 경고·처음엔 고른 줄 없음, Esc는 기억하지 않음, 켤 때 만든 세션도 답을 씀, Space ap, porchr setup과 같은 답),
 #       사용자 init.lua(7-1a: 플러그인 뒤에 읽기, --no-plugins, 고장 나면 빼고), 한·중·일 입력기(T-3b: porchr.on_ui와 README의 macism 예),
-#       설치(7-2: 실행 파일 옆 share의 플러그인, 깐 porchr와 도는 코어의 판 차이), NFD 한글(점검 A: 그릴 때만 완성형), 기본값 tmux(E10: 한글·줄바꿈 키·Esc·Shift+Enter·passthrough)
+#       설치(7-2: 실행 파일 옆 share의 플러그인, 깐 porchr와 도는 코어의 판 차이), NFD 한글(점검 A: 그릴 때만 완성형), 기본값 tmux(E10: 한글·줄바꿈 키·Esc·Shift+Enter·passthrough),
+#       /clear 새 세션(로드맵 9b: 보던 화면이 옮겨 감, 앞뒤 이어짐 줄 Enter, 보드 P로 앞 세션 항목 가져오기·그 메시지로)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -1410,5 +1411,49 @@ ui "$SEN" --plugin "'$TMP/nvim-copy'"; wait_for "┌ Input · NORMAL" || fail "p
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 pass "턴 끝 알림: 뒤에 있는 UI 창의 세션 턴이 끝나면 tmux 벨 표시, notify_turn_end = false면 없음"
+
+# --- /clear 새 세션 (로드맵 9b, ADR-0033): 보던 화면이 새 세션으로 옮겨 간다(쓰던 글도), 맨 위 이어짐 줄 Enter로 앞 세션 끝에,
+#     그 끝 줄 Enter로 다시 새 세션. 새 세션 보드 창 P로 앞 세션 항목을 골라(Tab) 가져오고(Enter), 가져온 항목의 Enter는 앞 세션의 그 메시지로 ---
+"$BIN" stop > /dev/null
+STATE_BEFORE_CLEAR="$PORCHR_STATE_DIR"
+export PORCHR_STATE_DIR="$TMP/state-clear"; answered
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+export PORCHR_FAKE_MCP_CALLS='[{"name":"board_add","arguments":{"kind":"decision","text":"clear 앞에서 정한 것"}},{"name":"board_add","arguments":{"kind":"todo","text":"clear 앞의 할 일"}}]'
+SCL="$("$BIN" new --cwd "$SANDBOX")"
+"$BIN" prompt "$SCL" "첫 질문" --wait > /dev/null
+unset PORCHR_FAKE_MCP_CALLS
+ui "$SCL" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (/clear)"
+keys i; text "이어 쓰던 글"; keys Escape
+# 다른 클라이언트가 /clear를 보내도 이 세션을 보던 UI는 같이 옮겨 간다
+"$BIN" prompt "$SCL" "/clear" --wait > /dev/null
+NEWC="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["clearedTo"][0])' "$PORCHR_STATE_DIR/sessions/$SCL/session.json")"
+wait_for "── /clear: 앞 대화는 세션 ${SCL:0:8}에 있다 (Enter) ──" || fail "보던 화면이 새 세션으로 옮겨 가고 맨 위에 앞 세션을 가리키는 줄"
+has "/clear: 새 대화는 세션 ${NEWC:0:8}다" || fail "옮겨 갔다고 알린다"
+has "이어 쓰던 글" || fail "쓰던 글도 같이 간다"
+has "› 첫 질문" && fail "새 세션에는 앞 대화가 없다"
+keys C-c; keys C-k; sleep 0.2
+keys g g; sleep 0.2; keys Enter
+wait_for "── /clear: 새 대화는 세션 ${NEWC:0:8}에서 이어진다 (Enter) ──" || fail "맨 위 줄 Enter로 앞 세션 (끝에 새 세션을 가리키는 줄)"
+has "› 첫 질문" || fail "앞 세션에는 앞 대화"
+keys C-k; sleep 0.2; keys G; sleep 0.2; keys Enter
+wait_for "── /clear: 앞 대화는 세션 ${SCL:0:8}에 있다 (Enter) ──" || fail "끝 줄 Enter로 다시 새 세션"
+pass "/clear: 보던 화면이 새 세션으로 옮겨 간다(쓰던 글도), 앞뒤 세션을 잇는 줄의 Enter로 오간다"
+keys Space; text "mm"; wait_for "┌ 맥락 보드 0 " || fail "새 세션 보드는 비어 있다"
+keys P; wait_for "첫 질문(/clear 앞)에서 가져오기" || fail "보드 P: 앞 세션 보드에서 가져오기 창"
+has "· *결정 *clear 앞에서 정한 것" || fail "앞 세션의 항목이 칸과 같이 보인다"
+keys Tab; wait_for "✓ *결정 *clear 앞에서 정한 것" || fail "Tab으로 고른다"
+keys Enter; wait_for "1개를 가져왔다" || fail "Enter로 가져온다"
+wait_for "◆ clear 앞에서 정한 것" || fail "가져온 항목이 새 세션 보드에"
+has "clear 앞의 할 일" && fail "고르지 않은 항목은 가져오지 않는다"
+grep -q "seq:[0-9]* session:$SCL -->" "$PORCHR_STATE_DIR/sessions/$NEWC/board.md" || fail "board.md 줄 끝 표시가 앞 세션을 가리킨다: $(cat "$PORCHR_STATE_DIR/sessions/$NEWC/board.md")"
+keys P; wait_for "가져오기" || fail "다시 열기"
+keys Enter; wait_for "이미 이 보드에 있다" || fail "같은 항목은 다시 가져오지 않는다"
+keys g g; sleep 0.2; keys j; sleep 0.2; keys Enter
+wait_for "── /clear: 새 대화는 세션 ${NEWC:0:8}에서 이어진다 (Enter) ──" || fail "가져온 항목의 Enter는 앞 세션의 그 메시지로"
+pass "/clear: 새 세션 보드 창 P로 앞 세션 항목을 골라 가져오고, 가져온 항목의 Enter는 앞 세션의 그 메시지로"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+"$BIN" stop > /dev/null
+export PORCHR_STATE_DIR="$STATE_BEFORE_CLEAR"
 
 echo "PASS"
