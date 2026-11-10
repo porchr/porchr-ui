@@ -1,6 +1,6 @@
 [package]
 name = "porchr-ui"
-description = "porchr UI 클라이언트이자 플러그인 플랫폼 (ADR-0011)"
+description = "porchr UI client and plugin platform"
 version = "0.1.0-dev.0"
 edition = "2021"
 license = "Apache-2.0"
