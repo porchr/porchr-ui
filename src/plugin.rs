@@ -44,7 +44,7 @@
 //!   처음 한 번은 `from = nil`. 핸들러가 바꾼 것도 알린다. 세션을 열 때 지난 이벤트를 다시 받는 동안과 `$EDITOR`가 떠 있는 동안은
 //!   부르지 않는다 (지난 권한 요청마다 답 창이 열렸다 닫히지 않게). 떠 있는 창(고르기 창, `/` 찾기 줄, 보드 더하기 창)은 포커스가 아니라
 //!   알리지 않는다. 권한 요청이 와도 입력창에 쓰던 글이 있으면 포커스가 옮지 않아 `focus`도 없다 (Tab·`Space aa`로 갈 때 온다).
-//!   예: INSERT를 나가거나 답 창으로 가면 입력기를 영문으로 (porchr-nvim README "한·중·일 입력기")
+//!   예: INSERT를 나가거나 답 창으로 가면 입력기를 영문으로 (porchr-nvim README.ko.md "한·중·일 입력기", 영어는 README.md "CJK input methods")
 //! - **숫자 접두** (vim count, `3j`·`2}`·`5G`): 입력을 받지 않는 모드에서 앞 키를 기다리지 않을 때 숫자를 센다 (0은 세기 시작한 뒤에만).
 //!   그 숫자를 이 창·모드에 묶었으면 묶은 쪽이 먼저다. Esc는 센 숫자를 버린다. 세는 동작만 쓴다: `block.next/prev`, `tree.down/up`,
 //!   `tree.prev_folder/next_folder`는 그만큼 움직이고, `block.first/last`·`tree.first/last`는 그 번째로 간다. 다른 동작은 한 번만 한다.
