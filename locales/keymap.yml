@@ -256,7 +256,7 @@ keymap.session_delete:
   en: "Delete session"
   ko: "세션 지우기"
 keymap.session_next_waiting:
-  en: "Session waiting for an answer"
+  en: "Go to session waiting for an answer"
   ko: "답 대기 세션으로"
 keymap.session_prev:
   en: "Previous session"
