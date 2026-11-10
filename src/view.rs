@@ -2146,24 +2146,18 @@ fn tool_lines(t: &ToolItem, width: usize, cwd: &str) -> Vec<ScreenRow> {
     v
 }
 
-/// 에이전트 출력의 이름표 (ADR-0023 `agent_output`). 아는 `source`는 이름을 붙인다 (표현)
+/// 에이전트 출력의 이름표 (ADR-0023 `agent_output`). 에이전트가 낸 JSON 줄은 원래 종류(`type/subtype`)를 두 언어 모두 그대로 쓴다
+/// (2026-11-10 사용자 결정, ADR-0025 "추가"). porchr가 붙인 이름(JSON 줄이 아닌 표준 에러·표준 출력)만 번역한다
 pub fn output_label(o: &OutputItem) -> String {
     match o.kind {
-        AgentOutputKind::TaskNotification => t!("view.output_task_notification").into_owned(),
-        AgentOutputKind::Hook => match o.raw.get("hook_name").and_then(|h| h.as_str()) {
-            Some(h) => t!("view.output_hook_named", name = h).into_owned(),
-            None => t!("view.output_hook").into_owned(),
-        },
-        // 0.1.0의 에이전트는 Claude Code 하나라 이름을 둔다 (다른 어댑터가 생기면 세션의 에이전트 이름으로)
-        AgentOutputKind::CliText | AgentOutputKind::Interrupted => t!("view.output_cli_text").into_owned(),
         AgentOutputKind::Stderr => t!("view.output_stderr").into_owned(),
-        AgentOutputKind::UnsupportedRequest => t!("view.output_unsupported_request").into_owned(),
-        AgentOutputKind::Unlisted => match o.source.as_str() {
-            "system/compact_boundary" => t!("view.output_compact_boundary").into_owned(),
-            "stdout" => t!("view.output_not_json").into_owned(),
-            other => t!("view.output_unlisted", source = other).into_owned(),
+        AgentOutputKind::Unlisted if o.source == "stdout" => t!("view.output_not_json").into_owned(),
+        // 훅은 원래 JSON의 훅 이름을 붙인다 (어느 훅인지)
+        AgentOutputKind::Hook => match o.raw.get("hook_name").and_then(|h| h.as_str()) {
+            Some(h) => format!("{} · {h}", o.source),
+            None => o.source.clone(),
         },
-        AgentOutputKind::Unknown => t!("view.output_unknown", source = o.source).into_owned(),
+        _ => o.source.clone(),
     }
 }
 
@@ -2173,7 +2167,8 @@ fn output_lines(o: &OutputItem, width: usize) -> Vec<ScreenRow> {
     let st = dim();
     if o.collapsed {
         let first = match o.kind {
-            AgentOutputKind::UnsupportedRequest => o.text.as_deref().map(|t| t!("view.output_answered_error", text = t).into_owned()),
+            // 무슨 요청인지는 이름표(`control_request/종류`)에 있다. porchr가 한 일만 붙인다
+            AgentOutputKind::UnsupportedRequest => Some(t!("view.output_answered_error").into_owned()),
             _ => o.text.as_deref().and_then(first_line).map(String::from),
         };
         let line = match first {
@@ -3805,7 +3800,7 @@ mod tests {
         assert!(scr.contains("↳ 서브에이전트 Explore · 도구 2 · 글 0"), "접힌 부모에 요약 한 줄\n{scr}");
         assert!(!scr.contains("head -n 1"), "안쪽 도구는 부모를 펴야 보인다\n{scr}");
         assert!(scr.contains("→ [그림 image/png · 4×3 · 73 B]"), "그림 결과는 종류·크기 한 줄\n{scr}");
-        assert!(scr.contains("· 작업 알림  This agent's report"), "작업 알림은 흐린 한 줄\n{scr}");
+        assert!(scr.contains("· system/task_notification  This agent's report"), "작업 알림은 흐린 한 줄, 이름표는 원래 종류 그대로\n{scr}");
         assert!(!scr.contains("porchr가 claude에 더한 것"), "agent_launch는 화면에 두지 않는다\n{scr}");
         let agent = s.transcript.items.iter().position(|i| matches!(i, Item::Tool(t) if t.name.as_deref() == Some("Agent"))).unwrap();
         s.focus = Focus::Transcript;
@@ -3825,7 +3820,7 @@ mod tests {
         s.selected = note;
         s.handle(Action::BlockToggle);
         let scr = screen(&mut s, 120, 80);
-        assert!(scr.contains("▾ 작업 알림") && scr.contains("원래 JSON:") && scr.contains("\"subtype\": \"task_notification\""), "{scr}");
+        assert!(scr.contains("▾ system/task_notification") && scr.contains("원래 JSON:") && scr.contains("\"subtype\": \"task_notification\""), "{scr}");
     }
 
     #[test]
@@ -3849,12 +3844,13 @@ mod tests {
         s.transcript.last_seq = 7;
         let scr = screen(&mut s, 100, 30);
         for want in [
-            "· 훅 SessionStart:startup  오늘의 할 일: 시험",
-            "· Claude Code 글  [Request interrupted by user]",
+            // 에이전트가 낸 줄의 이름표는 원래 종류(type/subtype) 그대로, porchr가 붙인 말만 번역 (2026-11-10 사용자 결정)
+            "· system/hook_response · SessionStart:startup  오늘의 할 일: 시험",
+            "· user/text  [Request interrupted by user]",
             "· 표준 에러  Warning: 무엇",
-            "· 대화 압축 (system/compact_boundary)",
-            "· 모르는 출력 (system/api_retry)",
-            "· porchr가 답하지 못한 요청  hook_callback → 오류로 답했다",
+            "· system/compact_boundary",
+            "· system/api_retry",
+            "· control_request/hook_callback  porchr가 오류로 답했다",
             "── 중단됨 · 오류 글 1 ──",
         ] {
             assert!(scr.contains(want), "{want}\n{scr}");
