@@ -1,0 +1,327 @@
+# porchr-ui
+
+[English](README.md) · 한국어
+
+porchr-ui는 [porchr](https://github.com/porchr/porchr)의 터미널 UI다. 코딩 에이전트 CLI를 그 CLI의 UI 없이 돌리는 porchr 코어에 붙어서, 모든 에이전트의 대화를 한 모양으로 그린다. 0.1.0의 에이전트는 Claude Code 하나다.
+
+`porchr ui`로 실행한다. [porchr를 설치하면](https://github.com/porchr/porchr/blob/main/README.ko.md#설치) porchr-ui와 기본 플러그인 [porchr-nvim](https://github.com/porchr/porchr-nvim/blob/main/README.ko.md)이 켜진 채로 깔려서 기본 조작이 nvim/LazyVim식이다. porchr-ui가 기능을 갖고 키와 모드는 플러그인이 정한다. Neovim 본체와 LazyVim이 일을 나누는 방식과 같다 ([ADR-0016]).
+
+아래에서 가리키는 설계 기록(ADR)은 porchr 저장소에 있다.
+
+## 하는 것
+
+- **모든 에이전트를 한 렌더러로:** 이벤트는 porchr 공통 모양(ACP `session/update` 기반, [ADR-0014])으로 오고, 종류마다 블록 하나로 그린다. 메시지는 스트리밍 Markdown, 생각은 접는 블록, 도구 호출은 상태와 diff 요약, 계획, 권한 요청과 질문. porchr-ui는 agent CLI의 출력을 고치지 않고 보이는 모양만 바꾼다 ([PHILOSOPHY] 1번)
+- **키보드로 전부:** 창 사이 이동, 대화를 블록 단위로 이동, `/` 찾기, 턴 점프, 마크, 입력창과 읽기 전용 대화 창의 vim 편집 엔진
+- **여러 세션:** 세션 고르기 창, 폴더마다 묶은 세션 트리, 답을 기다리는 세션으로 가기, 터미널 알림
+- **세션 찾기:** 모든 세션의 기록(질문·답·생각·도구 제목·질문 창·보드·에이전트 출력)에서 찾고, 고르면 그 메시지로 간다
+- **맥락 보드:** 결정·정할 것·할 일·메모를 오른쪽 창에 모은다. Claude가 porchr MCP 도구로 적고 사람도 고친다. 항목을 고르면 원래 메시지로 간다
+- **자동완성:** 슬래시 명령, 입력창·보낸 글·대화에 나온 낱말, Claude가 추천한 다음 질문
+- **플러그인:** Lua 5.4 플러그인이 키를 묶고 모드를 정한다. 기본 플러그인은 porchr-nvim이다
+- **테마·아이콘·두 언어:** 색 테마, 보통 아이콘이나 Nerd Font 아이콘, 영어와 한국어 글
+
+## 실행
+
+```sh
+porchr ui [SESSION] [OPTIONS]
+```
+
+`porchr ui`는 `porchr-ui`를 실행하고 인자를 그대로 넘긴다 (`porchr-ui --help`에 다 나온다).
+
+| 인자 | 하는 일 |
+|---|---|
+| `SESSION`, `--session <id>` | 붙을 세션 id (겹치지 않으면 앞 4글자 이상). 없으면 `--cwd`에 새 세션을 만든다 |
+| `--cwd <폴더>` | 새 세션의 작업 폴더 (기본 `.`). 세션 트리가 처음에 보이는 진입 경로이기도 하다 |
+| `--permission-mode <모드>` | 새 세션의 권한 모드. 없으면 설정 파일, 그다음 처음 실행 답, 그것도 없으면 Claude Code 자기 설정 ([ADR-0009], [ADR-0024]) |
+| `--seq <n>` | 이 seq의 메시지 블록에서 연다. 세션과 같이 준다. `porchr search`의 `id:seq`와 짝이다 |
+| `--input show\|hide` | 입력창을 켜 둘지. 없으면 설정 파일의 `[ui] input`, 그것도 없으면 `show` |
+| `--plugin <폴더\|파일.lua>` | 이 Lua 플러그인을 읽는다 (여러 번 줄 수 있다). 그러면 기본 플러그인은 켜지 않는다. `[ui] plugins`가 있으면 그것을 먼저 읽는다 |
+| `--no-plugins` | 플러그인도 `init.lua`도 읽지 않는다: 내장 키맵만 |
+
+- 코어가 돌고 있지 않으면 porchr-ui가 띄운다. porchr-ui를 꺼도 에이전트는 멈추지 않는다: 코어가 에이전트를 맡는다
+- 코어와 연결이 끊기면 머리줄에 `[코어와 연결 끊김]`이 뜨고, 코어가 다시 뜨면 저절로 다시 붙는다 (사용자가 끈 코어를 되살리지는 않는다). `core.reconnect`(내장 Ctrl+R)는 코어가 없으면 띄운다. 어느 쪽이든 마지막으로 받은 이벤트 다음부터 이어받는다 ([ADR-0012])
+- **버전:** 붙을 때마다 `core.hello`를 보낸다. 프로토콜이 다르면 머리줄과 알림으로 알리고 계속 돈다. 깐 porchr(실행 파일 옆이나 PATH의 `porchr --version`)와 도는 코어의 판이 다르면 알림 한 번과 에이전트 줄 `깐 porchr 0.1.1 · 도는 코어 0.1.0 · 도는 턴이 없을 때 porchr stop`으로 알린다 (idle에도). 업그레이드는 도는 코어를 건드리지 않는다 ([ADR-0029]). 코어를 끄는 것은 사용자가 정한다. 플러그인은 state 표의 `core_gap`으로 받는다
+- **설정 파일:** `~/.config/porchr/config.toml` (`PORCHR_CONFIG`). porchr-ui는 맨 위 `lang`과 `[ui]` 표를 읽고, 나머지는 코어가 읽는다. porchr-ui는 `~/.config`에 쓰지 않는다. 모든 키: [설정 문서][config]
+
+## 화면
+
+왼쪽부터 세션 트리, 가운데 열, 맥락 보드. 트리와 보드는 화면 위 끝부터 아래 끝까지이고 처음에는 닫혀 있다. 가운데 열은 위에서부터 대화 창(맨 아래 줄이 에이전트 줄) → 답 창(답을 기다리는 것이 있을 때만) → 입력창 → 백그라운드 작업 줄(작업이 돌 때만) → 머리줄 → 바닥 안내 줄(플러그인이 끄지 않았을 때. porchr-nvim은 끈다).
+
+- **머리줄:** 세션·상태·모델(과 effort)·로그인·권한 모드·문맥·사용률·연결. `/` 찾기 줄이 이 자리에 열린다. 입력창과 머리줄은 화면 세로의 반까지 쓰고, 입력창은 커서 위아래에 4줄을 남기고 스크롤한다
+- **에이전트 줄:** 대화 창의 맨 아래 한 줄. 자리가 있으면 아래 창과 사이를 한 줄 띄운다. 턴 중이면 `✻ 생각 중… 12초 · (도는 도구) · Space ac 멈추기`, 답 대기면 `◆ 권한 대기 1`, 그리고 다른 세션 답 대기, MCP 연결 중(턴 동안만. 턴이 끝난 뒤의 값은 낡았다). idle이면 숨는다. 보이는 키는 지금 키맵에서 찾는다. 경과 시간은 코어 이벤트 시각으로 재서 다시 붙어도 맞다. 플러그인이 `porchr.agentline(fn)`으로 문구를 바꾼다. 입력창이 숨었을 때는 모드가 이 줄 맨 앞에 보인다
+- **입력창:** `[ui] input = "show" | "hide"`, `porchr ui --input hide`, 동작 `input.toggle`(켜면 입력창으로)·`input.open`(열고 글을 받는 첫 모드로). 답 창이 떠 있는 동안은 입력창에 있지 않으면 입력창이 숨는다
+- **곁 창:** 세션 트리는 32칸(`porchr.opt.tree_width`)이고 화면이 100칸보다 좁으면 왼쪽에 떠 있는 창으로 뜬다. 맥락 보드는 36칸(`porchr.opt.board_width`)이고 트리 + 보드 + 대화 60칸이 안 들어가면 오른쪽에 떠 있는 창으로 뜬다. 떠 있는 창은 나가면 닫힌다
+- **창 이동:** 동작 `window.left/down/up/right`. 위에서부터 대화 창 → 답 창 → 입력창. `window.left`는 열린 트리로, `window.right`는 열린 보드로 가고, 거기서 나오면 들어오기 전 창으로 돌아간다. 가장자리에서 더 가면 `tmux select-pane -L/-D/-U/-R` (tmux 안일 때만, vim-tmux-navigator와 같다). 플러그인은 normal 계열 모드에만 묶는다 (INSERT의 Ctrl+h는 지우기). vim-tmux-navigator식 설정은 "tmux에서"
+- porchr-ui 하나는 한 번에 세션 하나를 보인다. 여럿을 같이 보려면 porchr-ui를 여럿 띄운다 (tmux 패인 등)
+
+## 내장 키
+
+내장 키맵은 플러그인이 없거나 고장 났을 때 porchr-ui가 쓰는 모드 없는 최소판이다. 기본 플러그인 porchr-nvim은 다른 키를 묶는다: [porchr-nvim README](https://github.com/porchr/porchr-nvim/blob/main/README.ko.md). 내장 키맵은 전역 키로는 tmux 설정이 흔히 prefix 없이 잡는 키(Ctrl+h/j/k/l, Ctrl+\\, Ctrl+Shift+h/l/c)를 쓰지 않는다.
+
+| 어디서 | 키 | 동작 |
+|---|---|---|
+| 어디서나 | Ctrl+Q | 나가기 (`quit`) |
+| | Ctrl+X | 턴 멈추기 (`agent.cancel`) |
+| | Ctrl+C | 입력 지우기 (`input.clear`. 턴을 멈추지 않는다) |
+| | Ctrl+N | 지금 세션의 폴더에 새 세션 (`session.new`) |
+| | Ctrl+O | 세션 고르기 (`session.pick`) |
+| | Ctrl+T | 세션 트리 (`tree.toggle`) |
+| | Ctrl+P | 맥락 보드 (`board.toggle`) |
+| | Ctrl+F | 세션 찾기 (`search.sessions`) |
+| | Ctrl+G | 답을 기다리는 세션으로 (`session.next_waiting`) |
+| | Ctrl+R | 코어 다시 붙기 (`core.reconnect`) |
+| | Tab / Shift+Tab | 다음·앞 창: 입력창 → 답 창 → 대화 창 → 세션 트리 → 맥락 보드 (보이는 것만). 흐린 글이 있으면 Tab은 받기 |
+| 입력창 | Enter | 보내기 (`prompt.submit`) |
+| | Alt+Enter, Shift+Enter, Ctrl+J | 줄바꿈 |
+| | BS, Ctrl+H / Alt+BS, Ctrl+W / Del | 앞 글자 지우기 / 낱말 지우기 / 뒤 글자 지우기 |
+| | ← → ↑ ↓, Home·Ctrl+A, End·Ctrl+E | 이동 |
+| | Alt+← · Alt+B / Alt+→ · Alt+F | 단어 처음 / 단어 끝 뒤 (셸·macOS의 Option+← →와 같다) |
+| 자동완성 메뉴가 열려 있을 때 | ↑ ↓ / Enter / Esc | 고르기 / 고른 줄 넣기 (고른 줄이 없으면 보내기) / 닫기 |
+| 대화 창 | ↑ ↓ / Home End / PgUp PgDn | 앞·다음 블록 / 처음·끝 블록 / 블록 5개씩 |
+| | Enter, Space / → / ← | 펼치기·접기 / 전부 펴기 / 한 단계 접기 |
+| | Esc | 입력창으로 |
+| 세션 트리 | ↑ ↓ / Home End / PgUp PgDn | 이동 / 처음·끝 / 반 화면 |
+| | ← / → / H | 폴더 접기 / 폴더 펴기 / 모든 세션 ↔ 띄운 폴더 아래 |
+| | Enter / Del / Esc | 세션으로 가기·폴더 접기/펴기 / 지우기 / 입력창으로 |
+| 맥락 보드 | ↑ ↓ / Home End / PgUp PgDn | 이동 / 처음·끝 / 반 화면 |
+| | Enter / Del / Esc | 원래 메시지로 / 지우기 / 입력창으로 |
+
+답 창, 세션 찾기 창, 폴더 고르기 창, 처음 실행 창, 보드 더하기·고치기 창은 자기 키를 먼저 받는다 (각 절). 트리의 여러 개 고르기와 보드 더하기·고치기는 플러그인 키맵으로 한다.
+
+## 기능
+
+### 대화 창
+
+- 이벤트 종류마다 블록 하나: 사용자 글, 에이전트 글, 생각(접힘), 도구 호출(제목, 상태, diff 요약, 결과 첫 줄), 계획(할 일마다 상태), 권한 요청과 질문, 턴 끝 줄(오류 글은 여기서 편다), 오류, 그 밖의 에이전트 출력(흐린 한 줄. 펴면 글 전부와 원래 JSON, [ADR-0023]). 서브에이전트가 하는 일은 부모 도구 블록 안에 보인다. porchr-ui가 모르는 종류(더 새 코어가 보낸 것)는 건너뛴다. 표 전체는 `src/model.rs` 맨 위
+- **Markdown:** 에이전트 글·생각·계획 글을 Markdown으로 그린다 (제목, 목록, 코드 블록, 표, 인용, 링크). 파서는 `pulldown-cmark`, 그리기는 `src/markdown.rs`. 스트리밍 중에는 메시지 전체를 다시 그린다. 한글 옆의 `*` 강조와 `__` 굵게·`~~` 취소선은 CommonMark보다 너그럽게 받는다 (`**굵게(설명)**을`도 굵게, `cjk_friendly`). 홑 `_`·`~`는 그대로라 한국어 물결표(`네~?`)나 식별자가 짝을 짓지 않는다. 표 칸 안의 굵게·기울임·인라인 코드도 그린다
+- **접기:** `block.toggle`은 접힘 ↔ 펼침 (도구는 앞 30줄), `block.full`은 전부 펴기 (도구는 명령·입력 전체·결과 전체·서브에이전트 안쪽까지), `block.close`는 한 단계 접기 (전부 → 30줄 → 접힘). 에이전트 출력·오류 글이 있는 턴 끝 줄도 같이 접고 편다. 블록 동작은 대화 창에 있을 때만 한다
+- 보드 도구 호출(`mcp__porchr__board_*`)은 접혀 있으면 결과 줄 없이 한 줄이다 (`✓ 보드 + 결정: …`)
+- **읽기 전용 버퍼와 복사:** 글을 받지 않는 플러그인 모드에서 대화 창에 글자 커서가 있다. 이동·고르기·복사(`y`)만 하고 글은 못 고친다. 글은 화면에 보이는 글에서 줄 앞 장식(블록 머리표, 인용·코드 막대, 감긴 줄 들여쓰기)을 빼고 화면 폭 때문에 감긴 줄을 다시 이은 것이라, 문단을 `yy`로 복사하면 한 줄로 들어간다 (목록 표시는 남긴다). `j` `k`는 화면 줄 단위
+- 커서는 (블록, 블록 안 위치)로 기억해서 스트리밍·접기·폭 바뀜에도 같은 글자에 있고, 맨 아래 줄이면 새 글을 따라간다. 처음 들어가면 맨 아래 줄. `block.next/prev`는 블록 처음으로, `block.yank`는 블록 원문 복사 (에이전트 글은 Markdown, 도구는 명령·결과 전체). 복사한 곳은 300ms 칠한다. 내장 키맵은 블록 단위로 움직인다. 코드: `src/body.rs`, `src/wrap.rs` (`ScreenRow`)
+- **찾기·턴 점프·마크:** `search.*`(`/` `?` `n` `N` `*` `#`)는 지금 창의 글을 글자 그대로 찾는다. 찾기 줄은 머리줄 자리에 열리고, 치는 동안 따라가고 찾은 곳을 칠한다. 대화 창에서는 접힌 블록도 찾아서 편다. 옵션 `porchr.opt.ignorecase`·`smartcase`·`hlsearch`·`incsearch`·`wrapscan`. `turn.next/prev`는 다음·앞 사용자 질문 블록으로. `mark.*`는 글자 하나를 더 받는다: `a`~`z`와 `'`(뛰기 전 자리), (블록, 위치)로 기억하고 세션마다다. 코드: `src/search.rs`, `src/jump.rs`
+
+### 입력창과 vim 편집
+
+- vim 편집 엔진은 porchr-ui(Rust)에 있고 키는 플러그인이 묶는다 ([ADR-0016]). 글을 받지 않는 플러그인 모드(normal·visual)에서 쓴다. 내장 키맵은 모드가 없어서 vim 동작을 묶지 않는다. 키는 porchr-nvim README에 있다
+- **입력창:** 이동 `motion.*`, 연산자(`op.delete/change/yank` 등) + 이동·텍스트 객체 (연산자 대기, 숫자 접두는 곱한다), 붙이기, 실행 취소, 글자·줄·블록 visual, `.` 되풀이, 레지스터. 코드: `src/edit.rs` (순수 함수), `src/input.rs`
+- **nvim 기본 동작:** nvim `:h index`와 맞대어 입력창·대화 창에서 뜻이 있는 것: 화면 스크롤(`src/screen.rs`), 뛰기 목록·바꾼 곳 목록·입력창 마크(`src/inmarks.rs`), 찾기 잇기(`gn`, `d/글`), 대화 창 접기(`zo` `zR` …), 바꿔 쓰기 모드(`porchr.mode.define`의 `replace = true`), INSERT `Ctrl+o`, `U`, visual 바꾸기의 `.`, 글자 모음(NFD 한글·결합 부호·ZWJ 그림 글자를 글자 하나로, unicode-segmentation), `gx`(macOS `open`으로 연다)
+- **블록 visual** (`src/block.rs`, Neovim `ops.c`의 `block_prep`과 블록 연산을 옮겼다): `porchr.mode.define`의 `visual = "block"`. 블록 레지스터는 폭을 기억한다(`Register.block`). 대화 창에서는 화면 줄 × 화면 열의 네모다. 연산자 뒤 `Ctrl+v`(`op.force_block`). visual에서 커서는 줄 끝 너머 한 칸에 설 수 있고 (nvim과 같다), 탭은 다음 tabstop까지 센다
+- **nvim과 맞댄다:** 같은 글·같은 키를 `nvim --headless --clean`에 넣은 결과와 맞댄다 ("시험")
+- **시스템 클립보드:** `porchr.opt.clipboard = "unnamedplus"`면 `y` `d` `c` `x`가 시스템 클립보드에도 넣고 `p`는 거기서 꺼낸다. 이 컴퓨터에서는 `pbcopy`·`pbpaste`(macOS), SSH로 붙었거나 `pbcopy`가 없으면 OSC 52 (넣기만 한다. 그때 `p`는 porchr 안 레지스터를 붙인다). 코드: `src/clipboard.rs`
+- **세션마다:** 세션을 바꿔도 레지스터와 시스템 클립보드 읽기는 그대로다. 쓰던 글(입력창 글·커서·실행 취소·입력창 마크)은 세션마다 두고 돌아오면 되살린다 (porchr-ui를 닫을 때까지). INSERT에서 바꾸면 나가는 쪽 INSERT를 마무리하고 들어온 쪽에서 다시 연다
+- **단어 키:** 입력창에서 Alt+← / Alt+B는 단어 처음(`motion.word_prev`), Alt+→ / Alt+F는 단어 끝 뒤(`motion.word_end_after`, 셸·macOS의 Option+→. 단어 갈래는 nvim과 같다. 글을 받지 않는 모드와 대화 창에서는 `e`). Ghostty는 Option+← →를 기본 키(`alt+arrow_left=esc:b`)로 Alt+B·Alt+F로 보내고, Option+B·F는 `macos-option-as-alt`를 켰을 때 Alt로 온다. 플러그인이 내장 전역 키를 꺼도 이 키는 남는다
+- `porchr.opt.normal_after_submit` (기본 false): 글을 받는 모드(INSERT)에서 보내고 코어가 받으면 normal로 (턴이 도는 중이라 못 보냈으면 그대로). `porchr.opt.autoindent`·`porchr.opt.shiftwidth`: nvim autoindent·smarttab 같은 들여쓰기
+- **`$EDITOR`:** `editor.open`은 입력창 글을 `$VISUAL`·`$EDITOR`(없으면 nvim, vi)로 편집한다. 화면과 키 읽기를 넘겨주고 그동안 코어 이벤트는 계속 받는다. 편집기가 0으로 끝나면 입력창 글이 바뀐다 (실행 취소 한 번, 보내지 않는다). 코드: `src/editor.rs`, `src/main.rs`의 `external_editor`
+
+### 답 창
+
+- 권한 요청·에이전트의 질문(`AskUserQuestion`)·계획 승인(`ExitPlanMode`)에 답한다. ↑↓·Ctrl+N/P 고르기, 숫자는 바로 답, Enter 확정, Esc 나가기 (요청은 기다린다). 질문은 ←→로 질문 사이를 옮기고 여러 개 고르기는 Space로 체크, 계획은 PgUp/PgDn으로 계획 글을 넘긴다
+- 글자 키는 답이 아니다. 한글 입력 상태에서 친 자모는 확정 키를 누를 때에야 오므로, 글자 바로 뒤의 Enter는 한 번 무시한다 (ㅜ+Enter가 답이 되지 않게). 막 뜬 창은 0.3초 동안 확정을 받지 않는다 (입력창에 치던 Enter가 새 요청의 답이 되지 않게)
+- 답 창의 키는 플러그인 키맵보다 먼저다. 답 창은 영문 상태로 쓴다: 한글 상태의 맨 `ㅜ`는 답도 Ctrl+N도 아니다. 한글 상태의 Ctrl+N/P는 tmux 안이면 "tmux에서"의 두 줄이 있을 때 된다. 코드: `src/ask.rs`
+
+### 세션과 세션 트리
+
+- **세션 고르기 창** (`session.pick`, 내장 Ctrl+O): 답을 기다리는 세션 → 도는 세션 → 최근 순, 글을 치면 이름·폴더·id로 거른다. `session.next_waiting`(내장 Ctrl+G)은 답을 기다리는 세션으로 가고, 에이전트 줄에 `다른 세션 답 대기 n`이 보인다. `session.prev`·`session.next`(만든 순서, 끝에서 돈다), `session.other`(바로 전 세션). 코드: `src/sessions.rs`
+- **세션 트리:** 왼쪽, 화면 위 끝부터 아래 끝까지. 폴더(cwd)마다 묶고 접는다. 폴더는 경로 이름순, 폴더 안은 최근에 만든 세션이 위. 커서는 줄 번호가 아니라 세션을 따라간다 (목록이 바뀌어도 튀지 않고, 지운 줄 자리에는 아래 줄이 올라온다)
+- **보기 범위:** 처음에는 진입 경로(porchr-ui를 띄운 폴더, `--cwd`)와 그 아래 폴더의 세션만 보이고, 지금 세션은 늘 보인다. `tree.scope`가 모든 세션과 오가고, 고른 것은 그 porchr-ui를 닫을 때까지 간다. 처음 범위는 `porchr.opt.tree_scope = "under"`(기본) `| "all"`로 바꾼다 (`~/.config/porchr/init.lua` 등). 숨은 세션이 있으면 제목이 `~/경로 아래 3/12`, 모든 세션이면 `모든 세션 12개`. 답 대기 수와 `session.next_waiting`은 범위와 상관없이 모든 세션
+- **동작:** `tree.toggle`(열면 트리로, 열려 있으면 닫기), `tree.down/up/first/last`, `tree.half_down/half_up`, `tree.prev_folder/next_folder`, `tree.open`(세션이면 그리로 가고 포커스는 대화 쪽, 폴더면 접기/펴기), `tree.collapse`(폴더 줄이면 접기, 세션 줄이면 그 폴더 줄로 올라가 접기), `tree.expand`(접힌 폴더면 펴기, 펼친 폴더면 첫 세션으로), `tree.fold`, `tree.new`(커서 폴더에 새 세션), `tree.yank`(커서 세션의 id 전체, 폴더 줄이면 경로를 레지스터에, `clipboard = "unnamedplus"`면 시스템 클립보드에도), `tree.delete`, `tree.select`·`tree.cancel`, `session.delete`(지금 세션), `keymap.window`(지금 창 전용 키 도움말)
+- **여러 개 고르기:** `tree.select`로 범위를 시작하고 커서로 늘린다. `tree.open`은 범위(없으면 커서 줄)를 고르거나 풀고 범위를 닫는다. `tree.delete`는 고른 것과 범위를 지운다
+- **지우기:** 확인 창(`y`·Enter 예, `n`·Esc·`q` 아니오, 한글 ㅛ·ㅜ도) 뒤에 코어 `session.delete`가 에이전트를 멈추고 기록을 상태 폴더의 `trash/<id>/`로 옮긴다. 도는 턴은 먼저 멈춘다. 보던 세션이 지워지면(다른 UI나 `porchr rm`이 지워도) 바로 전 세션 → 가장 최근 세션 → 같은 폴더의 새 세션으로 간다
+- 트리 코드는 `src/tree.rs` 한 파일이다. 받는 것은 세션 목록, 내놓는 것은 동작 결과와 그릴 줄뿐이다
+
+### 세션 찾기
+
+- 세션을 넘어 코어 색인(`search.query`)에서 찾는 가운데 창. 위에 입력 줄(`찾기 › `), 아래 결과 줄 `시각  세션 이름  종류  …앞뒤 글…` (최신 순, 찾은 말을 칠한다, 서브에이전트 안쪽은 `↳`). 좁으면 시각부터 뺀다. 앞뒤 글은 코어가 자른 요약이다 ([ADR-0023] 예외 3번)
+- 찾는 법은 코어와 같다: 글자 그대로(낱말 가운데도), 대소문자는 가리지 않는다, 띄어 쓴 말은 모두 든 것, `"…"`는 한 말. 치고 0.15초 멈추면 찾는다. 도는 턴의 글은 그 턴이 끝나야 찾힌다 (지금 세션은 `/`로)
+- 창 안 (porchr-ui가 받는다, 키맵을 보지 않는다): ↑↓·Ctrl+N/P 옮기기, Enter 가기, Esc 닫기, Ctrl+T 이 폴더 아래만 ↔ 모든 세션 (창 제목에 범위, 처음은 모든 세션), Ctrl+W 낱말 지우기, Ctrl+C 다 지우기. 닫아도·세션을 바꿔도 말·결과·커서가 남는다 (다시 열면 그대로, 다시 묻지 않는다)
+- **Enter:** 그 세션으로 바꾸고(다르면 그 기록을 받은 뒤) 그 메시지 블록에서 찾은 말 위에 커서를 둔다. 펴야 보이면 펴고, 서브에이전트 안쪽이면 부모 Agent 블록을 전부 편다. 같은 말이 블록에 여럿이면 결과의 앞뒤 글이 맞는 곳. 찾은 말(결과 줄의 첫 칠한 곳)이 `/` 찾는 글이 되어 `n` `N`으로 이어 찾는다. 뛰기 전 자리는 마크 `'` (마크는 세션마다다. 다른 세션에서 왔으면 `session.other`로 돌아간다). 원래 메시지가 없는 보드 항목은 보드 창의 그 항목에 커서
+- **세션 id로:** 말이 세션 id의 앞 4글자 이상(또는 전체 id, 빈칸 없는 한 말, 대소문자 무시)이면 그 세션 줄(`시각  세션 이름  세션  id  폴더`, 시각은 마지막 활동)을 결과 맨 위에 둔다. `porchr ui <id 앞자리>`와 같은 규칙이고, 겹치면 모두(최근에 움직인 것이 위). Enter로 그 세션으로 (지금 세션이면 창만 닫는다). Ctrl+T 범위를 따른다. porchr-ui가 가진 세션 목록에서 맞추니 치는 대로 바로 보이고, 기록 찾기도 같이 한다 (id를 적은 메시지·보드가 아래에)
+- 동작: `search.sessions`(연다), `search.sessions_word`(대화 창·입력창의 커서 낱말, visual이면 고른 글로 연다. 빈칸이 든 고른 글은 `"…"`로 묶는다)
+- `porchr ui <id> --seq <n>`은 그 메시지 블록에서 연다. `porchr search`의 `id:seq`와 짝이다. 코드: `src/search_all.rs`(창·갈 곳 고르기), `src/jump.rs`(`goto_hit`)
+
+### 맥락 보드
+
+- 오른쪽, 화면 위 끝부터 아래 끝까지 (36칸, `porchr.opt.board_width`. 안 들어가면 떠 있는 창, "화면" 참고). 내용은 코어의 세션별 `board.md`이고, Claude(porchr MCP 도구)·다른 UI·편집기가 고치면 바로 바뀐다 (`board.changed`). 커서는 항목을 따라간다
+- **줄:** 칸 넷은 늘 보인다 (`▾ 결정 3`, 할 일은 `2/5` 끝난 수/모두). 항목은 머리표(◆ 결정, ? 정할 것, ○ 할 일, ✓ 끝남, · 메모) + 글(감싼다) + 오른쪽 `#턴`(원래 메시지의 턴), 자세히는 아래에 흐리게 3줄까지. 끝난 항목은 칸 맨 아래에 흐리게
+- **동작:** `board.toggle`(열면 보드로), `board.add_block`(대화 창의 지금 블록, visual이면 고른 글을 채운 더하기 창. 원래 메시지는 그 블록). 보드 안: `board.down/up/first/last/prev_section/next_section`, `board.half_down/half_up`, `board.open`(항목이면 원래 메시지로: 대화 창의 그 블록, 뛰기 전 자리는 마크 `'`. 칸 제목이면 접기·펴기), `board.preview`(대화 창만 옮긴다), `board.add`(커서 칸에), `board.edit`, `board.done`(할 일·정할 것·사용자 칸), `board.delete`(확인 창), `board.fold`
+- **사용자 칸:** 기본 넷 뒤에 설정 칸(설정 파일 `[board] sections`, 모든 세션), 그 뒤에 세션 칸(board.md 제목, 이 세션만). `board.section_add`는 칸 더하기 창 (첫 줄 이름, Alt+Enter 설명). 세션 칸 제목에서 `board.edit`은 이름·설명을 고치고 `board.delete`는 칸을 지운다 (항목은 메모로). 기본·설정 칸에서는 알리기만 한다. `board.info`는 출처·설명 (항목은 원래 메시지). 사용자 칸 항목은 머리표 ▪(nerd: tag)이고 끝 표시를 쓸 수 있다. 더하기 창의 Tab은 사용자 칸까지 돈다
+- **보드를 보며 쓰기:** 대화 창이 맨 아래가 아닌 곳을 보이고 있었으면(보드의 Enter·`p` 뒤, 대화 창에서 위로 간 뒤) 입력창으로 가도 그 자리를 지킨다 (nvim 창처럼). `p`로 미리 본 블록은 입력창에서도 막대(▌)가 남고, 대화 창에 들어가면 커서가 그 블록으로 간다. 보내면 다시 맨 아래(새 답)를 따라간다
+- **더하기·고치기 창** (가운데 위쪽): 첫 줄이 글, Alt·Shift+Enter로 다음 줄부터 자세히, Tab·Shift+Tab 칸 바꾸기, Enter 저장, Esc 그만. 키맵을 보지 않고 porchr-ui가 받는다
+- 대화 쪽에서 `window.right`는 보드로, 보드에서 `window.left`는 돌아온다. 보드의 위·아래·오른쪽은 tmux 패인. 보드가 붙어 있으면 알림 창은 그 왼쪽에 뜬다. 코드: `src/board.rs`(창), `src/board_state.rs`, 그리기는 `src/view.rs`
+
+### 자동완성
+
+- `/`에서 슬래시 명령 창이 열린다 (코어가 낸 목록: 설명·인자 힌트·별칭, 첫 줄을 미리 고른다, 설명 창). 글 가운데의 `/`는 스킬만. 명령을 고르면 `/이름 `까지 넣고 인자 힌트를 흐리게 보인다 (보내지 않는다). 세션의 첫 질문 전에는 코어가 그 에이전트·폴더마다 기억한 목록이다
+- 낱말(입력창 > 이 세션에서 보낸 글 > 대화): 첫 후보의 남은 글자를 흐리게 보인다. 빈 입력창에는 Claude가 추천한 다음 질문(`prompt_suggestion`)을 흐리게 보인다. `completion.accept_ghost`(porchr-nvim·내장 `Tab`)로 받는다. 낱말 창은 손으로 열 때만 뜬다. 다음 질문 추천은 기본으로 켜져 있고, 설정 파일의 `[claude] prompt_suggestions = false`로 끈다
+- 엔진은 `src/complete.rs`, 키는 플러그인이 묶는다 (`completion.*`, `{ win = "completion" }`. API는 `src/plugin.rs` 맨 위 주석). 동작은 blink.cmp를 따른다
+
+### 처음 실행 창
+
+- 켤 때 코어(`setup.get`)가 답도 설정 파일 값도 없다고 하면 가운데에 뜬다. 새 세션을 어떤 권한 모드로 띄울지 manual → auto → bypass에서 고른다 (bypass 아래에 Claude Code 경고 원문). porchr는 답을 Claude Code에 `--permission-mode`로 넘기고 Claude Code 설정 파일은 고치지 않는다 ([ADR-0024])
+- 처음에는 고른 줄이 없다 (추천 표시 없음): ↑↓·Ctrl+N/P·1~3으로 고른 뒤 Enter. Esc는 아무것도 기억하지 않고 닫는다 (다음에 켤 때 다시 묻는다. 그동안은 Claude Code 자기 설정). 창이 모든 키를 먼저 받는다
+- 답은 코어가 상태 폴더에 둔다 (`setup.set`). 켤 때 만든 세션도 첫 질문 때 답을 쓴다. 다른 곳에서 답하면 켤 때 뜬 창은 닫힌다
+- 다시 열기: 동작 `setup.permission` (porchr-nvim `Space ap`, 내장 키 없음, 셸에서는 `porchr setup`). 지금 답에 `(지금)`, 설정 파일 값이 있으면 맨 위에 그것이 이긴다고 보인다. 코드: `src/setup.rs`, 그리기는 `src/view.rs`의 `draw_setup`
+
+### 폴더 골라 새 세션
+
+- 동작 `session.new_folder`. `session.new`(내장 Ctrl+N)는 지금 세션의 폴더에, `tree.new`는 커서 폴더에 바로 만들고, 이 창은 다른 폴더를 고른다. 가운데 창, 위에 입력 줄(`폴더 › `), 아래 폴더 줄 `~/경로  세션 n개` (지금 세션의 폴더는 `지금 세션 폴더`)
+- 처음: 세션을 연 적이 있는 폴더가 최근에 움직인 순 (있는 폴더만). 치면 거른다 (대소문자 무시)
+- `/` `~` `.`로 시작하면 경로다. 끝이 `/`이거나 끝 조각이 `~` `.` `..`이면 그 폴더 자신(맨 위)과 그 아래 폴더, 아니면 끝 조각으로 시작하는 폴더 (이름순, 200개까지, 같은 이름이 맨 위). 이름은 NFC로 맞춘다 (Finder가 만든 NFD 한글 폴더도 맞는다). 친 경로를 OS가 폴더로 열면(대소문자를 가리지 않는 볼륨 등) 이름이 맞지 않아도 맨 위에. 숨은 폴더는 이름을 `.`으로 쳤을 때만. 상대 경로(`.` `..` `./…`)는 지금 세션의 폴더에서, `~`는 집 폴더 (`~사용자`·빈 `HOME`이면 풀지 않는다)
+- 창 안 (porchr-ui가 받는다): ↑↓·Ctrl+N/P 옮기기. Tab은 셸처럼 경로를 채운다: 겹치는 앞부분까지, 하나뿐이면 그 폴더 + `/`, 더 채울 것이 없으면 커서 줄의 폴더 + `/`로 들어간다 (친 모양 `../`를 지킨다). Enter는 커서 줄의 폴더에 새 세션 (실제 경로로 푼다), Esc 닫기, Ctrl+W·Ctrl+C 지우기. 붙여 넣은 글은 한 줄로 (끝 줄바꿈은 뺀다)
+- **없는 폴더는 만들지 않는다:** 알리고 창은 남는다. 폴더를 읽는 것은 친 글이 바뀔 때뿐이다
+- 내장 키맵에는 묶지 않는다 (`porchr ui --cwd <폴더>`가 같은 일을 한다). 코드: `src/folder_pick.rs`, 그리기는 `src/view.rs`
+
+### 백그라운드 작업 줄과 effort
+
+- **백그라운드 작업 줄:** 입력창 밑·머리줄 위 한 줄. Claude Code의 background tasks처럼 지금 도는 서브에이전트·백그라운드 명령을 보인다: `↻ 백그라운드 2 · general-purpose Review the diff (도구 3 · 토큰 41.8k) · local_bash Build the core · Space ab 가기`. 턴이 끝나도 도는 동안 남는다. 종류는 받은 이름 그대로(서브에이전트면 `subagent_type`, 아니면 `task_type`), 설명도 받은 글 그대로, 서브에이전트가 띄운 작업은 `↳`
+- 좁으면 작업 쪽을 `…`로 줄이고 (진행 수는 다 들어갈 때만), 키 안내는 남긴다. 도는 작업이 없으면 줄이 없고, 에이전트 프로세스가 끝나면 비운다
+- 동작 `tasks.jump`: 작업을 띄운 도구 블록으로, 누를 때마다 다음 작업 (내장 키 없음, porchr-nvim `Space ab`). 코어가 Claude Code의 `background_tasks_changed`·`task_started`·`task_progress`를 세션 상태 `backgroundTasks`로 낸다
+- **effort:** 머리줄 모델 옆 `effort xhigh`. 코어가 띄울 때와 `/effort`·`/model` 턴 뒤에 Claude Code에 `get_settings`로 묻는 `applied.effort`(다음 메시지가 쓸 값)만 보인다. effort를 알리지 않는 모델이면 없다. porchr가 설정 파일을 읽어 짐작하지 않는다
+
+### 알림
+
+- **알림 창:** 오른쪽 위 (보드가 붙어 있으면 그 왼쪽). 수준마다 테두리 색이 다르고(`Notify` 정보 · `NotifyWarn` 주의 · `NotifyError` 오류) 주의·오류는 테두리에 제목이 붙는다. 글은 `NormalFloat`. 정보·주의는 5초, 오류는 8초 떠 있다
+- 화면에서 이미 보이는 일(세션을 바꿨다, 플러그인을 읽었다)은 띄우지 않고 지난 알림(`notify.history`, 수준 칸, 최근 200개)에만 남긴다. 플러그인은 `porchr.notify(msg, level)` (`"info"` 기본 · `"warn"` · `"error"` · `"debug"` 지난 알림에만)
+- **터미널 알림** (`[ui] notify`: `"bell"` 기본 · `"osc9"` · `"osc777"` · `"off"`): 새 권한 요청·질문·계획 승인과 턴 끝을 알린다. 벨은 tmux 창 목록에 표시가 붙고, `osc9`·`osc777`은 데스크톱 알림이다 (tmux 안이면 passthrough가 있어야 한다, "tmux에서"). 붙을 때 이미 기다리던 요청은 알리지 않는다
+- **턴 끝:** 보는 세션은 턴 끝 이벤트로 끝남·오류로 끝남·에이전트가 턴 도중에 끝남을 가르고, 멈춘 턴은 알리지 않는다. 다른 세션(`[ui] notify_scope = "all"`)은 상태가 턴 중에서 쉼으로 바뀔 때. 턴 끝은 `[ui] notify_turn_end = false`로 끈다 (기본 켬). `[ui] notify_scope = "this"`(기본) `| "all"`
+- Ghostty는 창에 포커스가 있으면 데스크톱 알림을 3초 뒤 스스로 지운다 (Ghostty 소스 `SurfaceView_AppKit.swift` `showUserNotification`)
+
+### 테마·아이콘
+
+- 색을 쓰는 곳마다 **이름표**(nvim highlight group 같은 것)가 있다. 기본 이름표 13개(`Normal` `NormalFloat` `Dim` `Accent` `Attention` `Ok` `Warn` `Error` `Info` `Visual` `Search` `CurSearch` `Yank`)가 바탕 색이고, 부품 이름표(`TreeFolder`, `MdCode`, `AgentBusy`, `BoardSection` …)는 기본값으로 기본 이름표를 따라간다. 목록과 테마 파일 모양은 `src/theme.rs` 맨 위 주석
+- **테마:** 내장은 `terminal`(기본, 터미널의 ANSI 16색이라 터미널 테마를 따른다), `catppuccin-mocha`, `catppuccin-latte`(24비트 색, 화면 전체를 `Normal` 바탕으로 칠한다). 테마 파일(TOML)은 `~/.config/porchr/themes/*.toml`(설정 파일 옆, 읽기만 한다)과 플러그인 폴더의 `themes/*.toml`에서 읽는다. 이름이 같으면 사용자 → 플러그인 → 내장 순으로 이긴다. 예: `themes/catppuccin-mocha.toml`
+- **고르기:** `[ui] theme` > 플러그인 `porchr.opt.theme` > `terminal`. 동작 `theme.pick`(porchr-nvim `Space uC`)은 커서를 옮기면 화면 전체가 그 테마로 바뀐다 (미리 보기). Enter 정하기, Esc 되돌리기. 고른 것은 이 porchr-ui를 닫을 때까지 간다 (porchr는 `~/.config`에 쓰지 않는다)
+- **아이콘:** `[ui] icons = "plain"`(기본, 어느 글꼴에나 있는 글리프) `| "nerd"`(Nerd Font 글리프: 세션 상태, 트리 폴더, 도구 상태 + 종류, 블록 머리표, 에이전트 줄) > `porchr.opt.icons`. 글꼴은 터미널이 정한다. 도는 아이콘(에이전트 줄의 턴 진행, 트리·고르기 창의 도는 세션)은 두 세트 모두 Claude Code와 같은 `· ✢ ✳ ✶ ✻ ✽` 애니메이션(120ms)이고, 보이는 동안 다음 칸 때 다시 그린다. 코드: `src/icons.rs`
+
+### 글 언어
+
+- 설정 파일 맨 위 `lang = "ko"`면 한국어, 없으면 영어다. 셸 로케일은 보지 않는다 ([ADR-0028], [ADR-0032]). porchr-ui를 띄울 때 한 번 읽는다 (바꾸면 다시 띄운다). 실행 인자 도움말(`--help`), 화면 글, 알림, 처음 실행 창, 터미널 알림이 따른다. 에이전트가 낸 글(대화, Claude Code 경고 원문)은 그대로다
+- 번역은 `locales/<모듈>.yml` (키 하나에 `en`·`ko`). 플러그인은 `porchr.lang()`(`"en"` | `"ko"`)으로 자기 글을 고른다
+
+## 터미널
+
+### tmux에서
+
+porchr-ui는 tmux 설정을 고치지 않는다. 기본값 tmux(설정 없는 tmux 3.5a로 확인)에서 한글, Esc(escape-time 10ms), Alt+Enter·Ctrl+J 줄바꿈, 벨 알림(`[ui] notify = "bell"`, 기본), 창 크기 바꾸기는 그대로 된다. 다른 것은 아래 줄을 tmux 설정에 더한다 (`tests/ui_tmux.sh` 끝 장면이 기본값을 굳혀 둔다).
+
+- **Shift+Enter, 한글 입력 상태의 Ctrl 키(Ctrl+ㅜ = Ctrl+N 등):**
+  ```
+  set -s extended-keys on
+  set -as terminal-features ',xterm*:extkeys'
+  ```
+  이 두 줄이 없으면(기본값 `extended-keys off`) tmux가 Shift+Enter를 그냥 Enter로 보내서 **글이 보내지고**, 한글 상태의 Ctrl+ㅜ는 Ctrl을 빼고 `ㅜ`로 보내서 글자로 들어간다. 그때는 Alt+Enter·Ctrl+J로 줄을 바꾸고, Ctrl 키는 영문 상태로 치거나 답 창·목록에서는 ↓·↑를 쓴다
+- **`[ui] notify = "osc9"`·`"osc777"`, SSH로 붙었을 때의 복사(OSC 52):** tmux를 지나가야 해서 `set -g allow-passthrough on`이 필요하다 (기본은 off라 조용히 사라진다). 이 컴퓨터에서의 복사는 `pbcopy`라 tmux와 상관없다
+- **Esc가 늦으면:** tmux 3.5 전의 기본 escape-time은 500ms다. `set -s escape-time 10`
+- **Ctrl+h/j/k/l 창 이동:** vim-tmux-navigator식 설정이면 `is_vim` 정규식에 `porchr-ui`를 더해야 Ctrl+h/j/k/l이 porchr-ui까지 온다
+- **Ctrl+i:** tmux 안의 porchr-ui는 modifyOtherKeys 1을 요청해서("키보드 확장") Ctrl+i가 Tab(`\t`)으로 온다. 그래서 porchr-nvim의 `Ctrl+i`(뛰기 앞으로)가 Tab(흐린 글 받기)이 된다. tmux 안에서도 가르려면 porchr-ui 패인에만 Ctrl+i를 kitty 모양으로 넣는다 (`extended-keys on`이 있어야 tmux가 Ctrl+i와 Tab을 가른다):
+  ```
+  bind -n C-i if -F '#{==:#{pane_current_command},porchr-ui}' 'send-keys -H 1b 5b 31 30 35 3b 35 75' 'send-keys C-i'
+  ```
+  다른 패인은 tmux가 그 앱의 방식대로 보낸다. 패인 이름으로 고르므로 SSH로 붙은 porchr-ui(이름 `ssh`)와 porchr-ui에서 띄운 `$EDITOR` 동안은 해당하지 않는다
+
+### 키보드 확장
+
+- 터미널이 kitty 키보드 프로토콜을 쓸 수 있으면 그것을, 못 쓰면(tmux 안, kitty가 없는 터미널) xterm modifyOtherKeys 1을 요청한다. 끝날 때·`$EDITOR` 앞·패닉 때 끈다
+- 그러면 tmux(`extended-keys on`)는 Ctrl+글자(n [ h …)·Alt+키·Tab·Esc는 전과 같이 보내고, 그 밖의 수식 키(한글 상태 Ctrl+ㅜ, Shift+Enter, Ctrl+Enter, Ctrl+Tab, Ctrl+숫자·기호, Shift+Tab)를 `CSI 27;수식;코드~`로 넘긴다. 그래서 tmux 밖(kitty)과 같은 키가 된다. Shift+Space·Shift+BS만은 전처럼 Space·BS로 맞춘다 (Space가 leader)
+- 이 모양은 원래 crossterm이 버려서 porchr-ui가 고친 판을 쓴다 (`vendor/crossterm/PORCHR.md`)
+- **Ctrl과 같이 친 한글 자모는 모든 키 처리 앞에서 두벌식 자판의 같은 자리 영문 키로 바꾼다** (Ctrl+ㅜ → Ctrl+n, Ctrl+ㅃ → Ctrl+Shift+q). Ctrl 없는 자모는 글 그대로다 (답 창의 맨 `ㅜ`는 답이 아니다). 코드: `src/termkeys.rs`
+- **한글 상태의 Shift 글자(`A` `I` `V` …)는 가를 수 없다:** 터미널이 Shift를 빼고 자모만 보낸다. NORMAL·답 창을 영문으로 쓰려면 플러그인 API `porchr.on_ui`(모드·포커스가 바뀔 때)로 macOS 입력기를 바꾼다. porchr는 입력기를 바꾸지 않고, macism 예는 [porchr-nvim README.ko.md](https://github.com/porchr/porchr-nvim/blob/main/README.ko.md) "한·중·일 입력기"
+
+### 풀어진(NFD) 한글
+
+- Finder가 만든 파일 이름처럼 자모로 풀어진 한글은 그릴 때만 완성형으로 합쳐 보낸다. tmux 3.5a는 풀어진 가운뎃소리·끝소리를 한 칸씩 세어 뒤 글자가 밀리기 때문이다 (폭은 같은 2칸). 입력창 글·보낸 글·복사·기록은 원래 글 그대로이고, 합칠 완성형이 없는 옛한글은 그대로 그린다 (`view::compose_hangul`)
+
+### 키 기록
+
+- `PORCHR_UI_KEYLOG=<파일>`을 주면 받은 터미널 이벤트를 그때의 포커스와 함께 그 파일 끝에 한 줄씩 적는다 (첫 줄에 `enhanced`·`keys`(kitty·modifyOtherKeys1)·`TERM`·`TMUX`). 터미널·입력기·tmux를 거쳐 키가 어떤 모양으로 오는지 볼 때 쓴다. 적는 것은 자모를 바꾸기 전의 키다. 친 글자가 그대로 남으니 진단할 때만 켠다. 코드: `src/keylog.rs`
+
+## 플러그인
+
+porchr-ui는 Lua 5.4를 내장한다. 플러그인은 porchr-ui의 API만 쓰고 코어에 직접 붙지 않는다. 동작은 porchr-ui가 갖고 키는 플러그인이 묶는다 ([ADR-0016]).
+
+### 플러그인 찾기
+
+1. `--no-plugins`: 하나도 읽지 않는다 (내장 키맵만)
+2. 설정 파일에 `[ui] plugins = [...]`가 있으면 그 목록. 항목은 설치한 플러그인 이름이거나 경로(플러그인 폴더 또는 `.lua` 파일). `[ui] plugins = []`면 내장 키맵만
+3. 그 키가 없으면(설정 파일이 없을 때도) 설치된 기본 플러그인 `porchr-nvim` (깔려 있을 때). `--plugin`을 주면 켜지 않는다
+4. `--plugin <폴더|.lua>`를 그 뒤에 더한다
+5. 설정 파일 옆의 `init.lua`(아래)는 맨 뒤에 늘 읽는다
+
+- 이름으로 찾는 곳은 `~/.local/share/porchr/plugins/<이름>`(설치 스크립트, `PORCHR_DATA_DIR`) 다음 실행 파일 옆 `../share/porchr/plugins/<이름>`(Homebrew가 porchr-ui와 같이 깐 곳. 부른 경로와 링크를 푼 경로 둘 다)이다. 이름이 같으면 읽을 수 있는 앞의 것이다 (앞 것이 옛 API거나 매니페스트가 망가졌으면 알리고 다음 자리의 것, [ADR-0029])
+- 매니페스트 `porchr-plugin.toml`: `name`, `version`, `api`(플러그인 API 버전), `entry`(시작 파일, 기본 `init.lua`). `api`가 2가 아니면 알리고 그 플러그인을 건너뛴다. 같은 시작 파일은 한 번만 읽는다
+- porchr-ui는 `~/.config`에 쓰지 않는다. 설정이 없어도 기본 플러그인이 켜지는 까닭이다
+
+### 사용자 init.lua
+
+- 설정 파일 옆의 `init.lua`(기본 `~/.config/porchr/init.lua`)가 있으면 플러그인 뒤에 늘 읽는다 ([ADR-0027]). 키 하나 바꾸려고 `[ui] plugins`를 다 적지 않아도 된다. `--no-plugins`면 읽지 않는다. 고장 나면 알리고 그 파일만 빼고 돈다. porchr는 이 파일을 만들지 않는다
+- 예: `porchr.keymap.set("normal", "Q", "agent.cancel", "턴 멈추기")`
+
+### 플러그인 API
+
+- 지금 API는 플러그인 API 2이고 `src/plugin.rs` 맨 위 주석에 있다. 안정판이라고 밝히기 전까지는 바뀔 수 있다
+- 주요한 것: 옵션 `porchr.opt.*`(`leader`, `builtin_keys`, `timeoutlen`, `hintline`, `clipboard`, `tree_width`, `tree_scope`, `board_width`, …), 모드 `porchr.mode.define`·`porchr.mode.set`, 키맵 `porchr.keymap.set(mode, keys, target, opts)`(target은 동작 이름, `"mode.<이름>"`, Lua 함수. `opts.win`은 창 전용 키맵, `opts.hidden`은 which-key와 창 도움말에서 뺀다), `porchr.keymap.group`, `porchr.agentline`, `porchr.on(kind, fn)`(코어 이벤트 그대로), `porchr.on_ui("mode" | "focus", fn)`, `porchr.action`, `porchr.notify`, `porchr.state`, `porchr.sessions`, `porchr.board`, `porchr.commands`, `porchr.lang`
+- `porchr.opt.builtin_keys = false`면 내장 전역 키(Ctrl+Q 등, Tab)와 대화 창·세션 트리·맥락 보드 기본 키를 끈다. 입력창 글 편집 키는 남는다. 플러그인이 묶지 않은 키는 내장 키맵으로 넘어간다 (`builtin_keys = false`면 그 입력창 글 편집 키로만)
+- **which-key 창:** 여러 키 묶음의 앞 키(Space 등)를 누르고 `timeoutlen`(기본 300ms)이 지나면 아래 오른쪽에 다음 키와 설명이 뜬다. 묶음 이름은 `porchr.keymap.group`, Esc 그만두기, BS 한 키 뒤로. **키맵 목록**(`keymap.list`): 모드·키·설명, 글로 거른다. 화면의 키 안내("Ctrl+X 멈추기")는 지금 키맵에서 찾는다
+- **숫자 접두** (`3j`, `2}`, `5G`): 글을 받지 않는 모드에서 키 처리기가 센다
+- **동작 이름:** `src/keymap.rs`의 `Action::name`. `src/plugin.rs` 맨 위 주석이 기능마다 늘어놓는다
+
+## 소스에서 빌드
+
+porchr-ui는 코어의 crate `porchr-proto`·`porchr-client`로 코어와 JSON-RPC로 주고받는다 ([ADR-0012]). 이 crate를 경로 의존(`../porchr/crates/porchr-proto`, `../porchr/crates/porchr-client`)으로 붙이므로 porchr를 porchr-ui 옆에 받는다. 시험은 기본 플러그인도 `../porchr-nvim`에서 읽는다. Rust 1.85 이상.
+
+```sh
+git clone https://github.com/porchr/porchr
+git clone https://github.com/porchr/porchr-ui
+git clone https://github.com/porchr/porchr-nvim
+cd porchr-ui
+cargo build && cargo test
+```
+
+### 시험
+
+- `cargo test`: 단위 시험. 글 언어를 한국어로 못 박고, 영어는 화면 시험의 영어 장면이 본다. `locales/`의 모든 키에 두 언어가 있는지도 본다
+- `bash tests/ui_tmux.sh`: 화면 시험. 따로 띄운 tmux 서버(`-L`, 설정 파일 없음)에서 가짜 claude(사용량 없음)로 porchr-ui를 띄운다. 코어는 `../porchr`의 바이너리(먼저 거기서 `cargo build`), porchr-nvim은 `../porchr-nvim`을 쓴다. 사용자의 tmux 서버와 클립보드는 건드리지 않는다
+- **nvim 맞대기:** `tests/vim/cases.txt`(키와 글)와 `tests/vim/screen.txt`(화면 스크롤, 창 높이 10)를 porchr-nvim 키맵으로 입력창에 넣고, 같은 것을 `nvim --headless --clean`에 넣은 결과(`tests/vim/nvim.jsonl`, `tests/vim/screen.jsonl`)와 맞댄다. `cargo test`는 nvim 없이 이 파일만 읽는다. 시험 줄을 고치면 `sh tests/vim_expect.sh`로 다시 만들고 같이 커밋한다. 코드: `src/vim_parity.rs`
+- `bash tests/make_event_fixtures.sh`: 시험이 쓰는 이벤트 녹화(`fixtures/events/*.jsonl`)를 가짜 claude로 다시 만든다 (먼저 `../porchr`를 빌드)
+
+## 하지 않는 것
+
+- 에이전트 프로세스 소유: 코어가 맡는다. 그래서 porchr-ui를 꺼도 에이전트는 계속 돈다
+- LLM API 호출, 로그인 토큰 다루기
+- agent CLI 출력 고치기 (보이는 모양만 바꾼다)
+- `~/.config`에 쓰기, tmux·터미널 설정 고치기
+- 입력기 바꾸기, 폴더 만들기
+
+## 아직 없는 것 (0.1.0 뒤)
+
+- Claude Code 말고 다른 에이전트 (Codex, Grok 등)
+- native 모드 세션: 에이전트의 원래 TUI를 터미널 위젯으로 보이기
+- 에이전트 표정: 동물(고양이, 강아지, 새)이 에이전트 상태를 kitty 그래픽 애니메이션으로 보인다
+- lazygit 같은 TUI를 띄우는 터미널 패인
+- 플러그인용 패널 API (세션 트리와 맥락 보드는 지금 porchr-ui 안에 있다)
+- 플러그인 등록, 설치 명령, 마켓플레이스
+- 코드 블록 구문 강조
+
+## 참고
+
+- [Toad](https://github.com/batrachianai/toad) (AGPL-3.0): 블록 목록 구조와 스트리밍 Markdown 방식을 설계에서만 참고했다. 코드는 가져오지 않는다
+- [Neovim](https://neovim.io): vim 동작은 Neovim을 따르고 Neovim과 맞대어 시험한다. 블록 visual은 Neovim `ops.c`에서 옮겼다
+- 쓴 것: [ratatui](https://ratatui.rs), [crossterm](https://github.com/crossterm-rs/crossterm) (0.28.1을 옮겨 한 곳을 고친 판, `vendor/crossterm/PORCHR.md`, MIT), [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark), [mlua](https://github.com/mlua-rs/mlua) (Lua 5.4)
+- 키 동작은 [blink.cmp](https://github.com/Saghen/blink.cmp)(자동완성), [which-key.nvim](https://github.com/folke/which-key.nvim), [neo-tree.nvim](https://github.com/nvim-neo-tree/neo-tree.nvim)(트리), [vim-tmux-navigator](https://github.com/christoomey/vim-tmux-navigator)(창 이동)를 따른다
+- TUI UX 원칙: lazygit [VISION.md](https://github.com/jesseduffield/lazygit/blob/master/VISION.md), [clig.dev](https://clig.dev)
+
+## 라이선스
+
+Apache-2.0. [LICENSE](LICENSE)를 본다.
+
+[PHILOSOPHY]: https://github.com/porchr/porchr/blob/main/PHILOSOPHY.ko.md
+[config]: https://github.com/porchr/porchr/blob/main/docs/config.ko.md
+[ADR-0009]: https://github.com/porchr/porchr/blob/main/docs/adr/0009-permission-mode-option.md
+[ADR-0012]: https://github.com/porchr/porchr/blob/main/docs/adr/0012-core-ui-protocol.md
+[ADR-0014]: https://github.com/porchr/porchr/blob/main/docs/adr/0014-normalized-events-acp.md
+[ADR-0016]: https://github.com/porchr/porchr/blob/main/docs/adr/0016-ui-plugin-boundary.md
+[ADR-0023]: https://github.com/porchr/porchr/blob/main/docs/adr/0023-agent-io-as-is.md
+[ADR-0024]: https://github.com/porchr/porchr/blob/main/docs/adr/0024-first-run-permission-mode.md
+[ADR-0027]: https://github.com/porchr/porchr/blob/main/docs/adr/0027-user-lua-and-options.md
+[ADR-0028]: https://github.com/porchr/porchr/blob/main/docs/adr/0028-i18n.md
+[ADR-0029]: https://github.com/porchr/porchr/blob/main/docs/adr/0029-install-and-release.md
+[ADR-0032]: https://github.com/porchr/porchr/blob/main/docs/adr/0032-i18n-no-locale.md

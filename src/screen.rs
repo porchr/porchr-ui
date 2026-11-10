@@ -1,4 +1,4 @@
-//! 화면 스크롤 (로드맵 T-2b, `porchr-meta/docs/vim-actions.md` 2-3): `Ctrl+e` `Ctrl+y` `Ctrl+f` `Ctrl+b` `Ctrl+d` `Ctrl+u`,
+//! 화면 스크롤 (로드맵 T-2b, 비공개 설계 기록 `vim-actions.md` 2-3): `Ctrl+e` `Ctrl+y` `Ctrl+f` `Ctrl+b` `Ctrl+d` `Ctrl+u`,
 //! `zt` `zz` `zb` `z+` `z^`, `H` `M` `L` (`H` `M` `L` `Ctrl+f` 등은 nvim 기본값 `nostartofline`처럼 열을 지킨다). 입력창(input.rs의 화면 줄)과 본문(body.rs의 화면 줄)이 같이 쓴다.
 //! 줄은 모두 화면 줄이고 0부터 센다. 동작은 nvim과 맞댄다 (`tests/vim/screen.txt`).
 //!

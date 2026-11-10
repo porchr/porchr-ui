@@ -1,4 +1,4 @@
-//! 처음 실행 창 (ADR-0024, `porchr-meta/docs/first-run.md` 3장): 새 세션을 어떤 권한 모드로 띄울지 고른다.
+//! 처음 실행 창 (ADR-0024, 비공개 설계 기록 `first-run.md` 3장): 새 세션을 어떤 권한 모드로 띄울지 고른다.
 //!
 //! - 켤 때 코어 `setup.get`이 "창이 필요하다"(설정 파일 값도 답도 없다)고 하면 뜬다. 동작 `setup.permission`(porchr-nvim
 //!   `Space ap`)으로 다시 연다. 답은 코어가 state 폴더에 둔다 (`setup.set`). `porchr setup`과 같은 답이다

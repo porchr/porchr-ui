@@ -84,7 +84,7 @@ echo "임시 폴더: $TMP"
 mkdir -p "$PORCHR_DATA_DIR/plugins/porchr-nvim"
 cp "$NVIM/porchr-plugin.toml" "$NVIM/init.lua" "$PORCHR_DATA_DIR/plugins/porchr-nvim/"
 
-# --- 처음 실행 창 (ADR-0024, porchr-meta first-run.md): 설정 파일 값도 답도 없으면 켤 때 뜬다. 아래 장면은 모두 답한 뒤에 돈다 ---
+# --- 처음 실행 창 (ADR-0024, 비공개 설계 기록 first-run.md): 설정 파일 값도 답도 없으면 켤 때 뜬다. 아래 장면은 모두 답한 뒤에 돈다 ---
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002 PORCHR_FAKE_ARGV_LOG="$TMP/argv-setup.log"
 FIRST="claude를 어떤 권한 모드로 띄울까"
 ui --no-plugins --cwd "'$SANDBOX'"
@@ -583,8 +583,8 @@ chmod +x "$TMP/fakebin/macism"
 # README는 영어(README.md)·한국어(README.ko.md) 둘이다 (로드맵 8c): 영어 쪽 예를 돌리고, 두 예는 주석 말고 같아야 한다
 lua_block() { awk -v h="$1" 'index($0, h){f=1} f&&/^  ```lua$/{b=1;next} b&&/^  ```$/{exit} b{sub(/^  /,"");print}' "$2"; }
 code_only() { sed -e 's/[[:space:]]*--.*$//' -e '/^[[:space:]]*$/d' "$1"; }
-lua_block "CJK input methods (2026-11-08" "$NVIM/README.md" > "$TMP/init.lua"
-lua_block "한·중·일 입력기 (2026-11-08" "$NVIM/README.ko.md" > "$TMP/init.ko.lua"
+lua_block "**CJK input methods:**" "$NVIM/README.md" > "$TMP/init.lua"
+lua_block "**한·중·일 입력기:**" "$NVIM/README.ko.md" > "$TMP/init.ko.lua"
 [ -s "$TMP/init.ko.lua" ] && [ "$(code_only "$TMP/init.lua")" = "$(code_only "$TMP/init.ko.lua")" ] || fail "README.md와 README.ko.md의 macism 예는 주석 말고 같아야 한다"
 grep -q 'porchr.on_ui("mode"' "$TMP/init.lua" && grep -q 'porchr.on_ui("focus"' "$TMP/init.lua" || fail "porchr-nvim README의 macism 예를 꺼내야 한다: $(cat "$TMP/init.lua")"
 macs() { if [ -f "$TMP/macism.log" ]; then wc -l < "$TMP/macism.log" | tr -d ' '; else echo 0; fi; }

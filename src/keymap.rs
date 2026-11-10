@@ -10,7 +10,7 @@
 //! 답 창(권한 요청·질문)의 키는 ask.rs가 플러그인 키맵보다 먼저 받는다. 여기 `Focus::Permission`은 답 창이 쓰지 않은 키다.
 //! 세션 트리(`Focus::Tree`, 묶음 C)의 내장 키는 ↑↓ ←(접기) →(펴기) PgUp PgDn(반 화면) H(모든 세션 ↔ 띄운 폴더 아래)
 //! Home End Enter Del Esc뿐이다 (여러 개 고르기는 플러그인 키맵으로).
-//! 맥락 보드(`Focus::Board`, 단계 5-2)도 같다: Ctrl+P 열기/닫기, 보드에서 ↑↓ Home End Enter Del Esc (더하기·고치기는 플러그인 키맵으로).
+//! 맥락 보드(`Focus::Board`, 단계 5-2)도 같다: Ctrl+P 열기/닫기, 보드에서 ↑↓ Home End PgUp PgDn Enter Del Esc (더하기·고치기는 플러그인 키맵으로).
 //! 세션 찾기 창(단계 6-2)은 Ctrl+F로 연다. 창 안의 키(↑↓·Ctrl+N/P·Enter·Esc·Ctrl+T)는 창이 먼저 받는다 (search_all.rs).
 
 use crate::complete::Compl;

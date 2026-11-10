@@ -1,6 +1,6 @@
 //! porchr-ui: porchr 코어에 붙는 UI 클라이언트이자 플러그인 플랫폼 (ADR-0001, ADR-0011).
 //! 코어에 붙는 클라이언트일 뿐이라, 꺼도 에이전트는 계속 돈다. 코어와는 공개 프로토콜(`porchr-proto`)만 쓴다 (ADR-0012).
-//! 설계: porchr-meta/docs/p1-plan.md, ADR-0007(Lua 플러그인), ADR-0014(이벤트 모양), ADR-0015(화면)
+//! 설계: 비공개 설계 기록 p1-plan.md, ADR-0007(Lua 플러그인), ADR-0014(이벤트 모양), ADR-0015(화면)
 
 // 글 두 언어 (ADR-0028·0032): locales/*.yml (키 하나에 en·ko), 고르는 것은 porchr_client::lang (설정 파일 맨 위 `lang` > 영어)
 rust_i18n::i18n!("locales", fallback = "en");

@@ -60,7 +60,7 @@
 //!   - 편집 `edit.insert/append/append_end/insert_start/open_below/open_above`(INSERT로 간다: 글을 받는 첫 모드),
 //!     `edit.delete_char/delete_char_back/delete_to_end/change_to_end`(x X D C), `edit.paste_after/paste_before`(p P),
 //!     `edit.undo/redo`, `visual.swap`(visual에서 o)
-//!   - nvim 기본 동작 (로드맵 T-2, `porchr-meta/docs/vim-actions.md`. 동작은 `tests/vim/cases.txt`를 nvim과 맞댄다):
+//!   - nvim 기본 동작 (로드맵 T-2, 비공개 설계 기록 `vim-actions.md`. 동작은 `tests/vim/cases.txt`를 nvim과 맞댄다):
 //!     이동 `motion.word_end_prev/WORD_end_prev`(ge gE), `motion.match_pair`(%, 숫자면 그 % 줄), `motion.sentence_prev/next`(( )),
 //!     `motion.next_line_first/prev_line_first/line_first_down`(+ - _), `motion.last_nonblank`(g_), `motion.column`(|), `motion.byte`(go),
 //!     화면 줄 `motion.screen_down/screen_up/screen_line_start/screen_first_char/screen_line_end/screen_middle`(gj gk g0 g^ g$ gm),
