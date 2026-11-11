@@ -2622,7 +2622,8 @@ fn message_head(m: &MessageItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
             };
             (Icon::MailReport, text, if odd { hl(Hl::TurnError) } else { hl(Hl::Info) })
         }
-        SessionMessageKind::Message | SessionMessageKind::Unknown => (Icon::Mail, t!("view.mail_from", who = who), hl(Hl::Info)),
+        // 흐름의 앞 단계 보고(handoff)는 P4-3b가 따로 그린다. 그때까지는 받은 글처럼
+        SessionMessageKind::Message | SessionMessageKind::Handoff | SessionMessageKind::Unknown => (Icon::Mail, t!("view.mail_from", who = who), hl(Hl::Info)),
     };
     // Enter로 갈 수 있을 때만 (보낸 세션이 목록에 있다, 검토 R3)
     let text = if cx.session(&m.from).is_some() { format!("{text} (Enter)") } else { text.into_owned() };

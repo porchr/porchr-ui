@@ -299,6 +299,9 @@ pub mod tests {
             parent_session_id: None,
             spawned_by: None,
             queued_messages: 0,
+            flow_id: None,
+            flow_step: None,
+            flow_step_name: None,
         }
     }
 
