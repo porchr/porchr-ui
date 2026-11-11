@@ -1,4 +1,7 @@
 _version: 2
+state.peer_gone:
+  en: "Session %{id} is not in the session list (it may have been deleted)"
+  ko: "세션 %{id}는 세션 목록에 없다 (지웠을 수 있다)"
 # state.rs: 키가 낸 일의 알림(복사·테마·세션 옮기기·트리), 테마 고르기·키맵 창, 세션 지우기 확인 창
 state.block_yanked:
   en: "Copied the block's raw text (%{n} lines)"

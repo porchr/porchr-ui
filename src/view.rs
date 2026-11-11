@@ -526,8 +526,9 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
                 spans.push(Span::styled(format!("{mark:<3}"), mark_style));
                 spans.push(Span::styled(truncate(&crate::sessions::label(i), room), strong(name_style)));
                 spans.push(Span::styled(tail, dim()));
-                spans.push(Span::styled(mail, hl(Hl::Info)));
+                // 좁으면 뒤가 잘린다: 답 대기 수를 먼저 (검토 R6)
                 spans.push(Span::styled(wait, hl(Hl::StateWaiting).add_modifier(Modifier::BOLD)));
+                spans.push(Span::styled(mail, hl(Hl::Info)));
             }
         }
         lines.push(Line::from(spans));
@@ -729,7 +730,6 @@ fn background_line(s: &UiState, width: usize) -> Option<Line<'static>> {
     Some(Line::from(spans))
 }
 
-/// 토큰 수: 1000 미만은 그대로, 넘으면 `41.8k`
 /// 도는 sub 줄 (로드맵 P4-2b): `⇉ 도는 sub 2 · 이름 도는 중 · 이름 답 대기 1 · Space as 가기`. 지금 세션의 main에 딸린 sub 가운데
 /// 턴 중이거나 우편함에 전할 글이 있는 것 (sub에서도 그 main의 sub들, 지금 세션은 지금 색). 폭이 모자라면 뒤를 `…`로 줄이고 수와 키 안내는
 /// 남긴다. 없으면 None
@@ -785,6 +785,7 @@ fn subs_line(s: &UiState, width: usize) -> Option<Line<'static>> {
     Some(Line::from(spans))
 }
 
+/// 토큰 수: 1000 미만은 그대로, 넘으면 `41.8k`
 fn tokens(n: u64) -> String {
     if n < 1000 {
         n.to_string()
@@ -1771,6 +1772,8 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
         }
         if ask.is_plan() {
             h.push(t!("view.ask_hint_plan"));
+        } else if ask.permission().is_some_and(|p| held_from(p).is_some()) {
+            h.push(t!("view.ask_hint_held"));
         }
         h.push(t!("view.ask_hint_leave"));
         h.join(" · ")
@@ -2283,11 +2286,13 @@ fn tool_lines(t: &ToolItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
         let name = subagent_name(t).map(|n| format!(" {n}")).unwrap_or_default();
         t!("view.subagent_summary", name = name, tools = tools, texts = texts).into_owned()
     };
-    // 조율 도구 (로드맵 P4-2b): 가리키는 세션마다 한 줄 (이름·지금 상태). 접혀 있으면 결과 첫 줄 대신이다 (실패면 오류 첫 줄 그대로)
+    // 조율 도구 (로드맵 P4-2b): 가리키는 세션마다 한 줄 (이름·지금 상태). 띄우기는 접혀 있으면 결과 첫 줄 대신이다 (결과는 띄웠다는 말뿐).
+    // 보내기·기다리기는 결과 첫 줄(전함·대기·잡아 둠, 시간이 다 됐다)도 남긴다 (검토 R2). 실패면 대상 줄 없이 오류 첫 줄 그대로
     let targets = if t.status == ToolCallStatus::Failed { vec![] } else { t.session_targets() };
     v.extend(session_target_rows(&targets, width, cx));
+    let spawned = !targets.is_empty() && t.name.as_deref() == Some("mcp__porchr__session_spawn");
     if t.collapsed {
-        if !targets.is_empty() {
+        if spawned {
             // 결과 글은 펴면 보인다
         } else if let Some(first) = t.output.as_deref().and_then(first_line) {
             v.extend(prefixed_rows("  → ", &truncate(first, width.saturating_sub(4)), width, out, out_style));
@@ -2363,13 +2368,13 @@ fn tool_lines(t: &ToolItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
     v
 }
 
-/// 조율 도구 블록의 세션 줄: `  ⇢ sub 1a2b3c4d "이름" · 도는 중 (Enter)`. 하나면 Enter로 간다는 표시, 넷이 넘으면 나머지 수
+/// 조율 도구 블록의 세션 줄: `  ⇢ sub 1a2b3c4d "이름" · 도는 중 (Enter)`. 하나이고 목록에 있으면 Enter로 간다는 표시, 넷이 넘으면 나머지 수
 fn session_target_rows(targets: &[String], width: usize, cx: &Cx) -> Vec<ScreenRow> {
     const MAX: usize = 4;
     let mut v = vec![];
     for id in targets.iter().take(MAX) {
         let mut text = format!("{} · {}", peer_name(id, cx), peer_state(cx.session(id)));
-        if targets.len() == 1 {
+        if targets.len() == 1 && cx.session(id).is_some() {
             text.push_str(" (Enter)");
         }
         v.extend(prefixed_rows("  ⇢ ", &truncate(&text, width.saturating_sub(4)), width, hl(Hl::Info), hl(Hl::Info)));
@@ -2605,7 +2610,7 @@ pub fn peer_name(id: &str, cx: &Cx) -> String {
 }
 
 /// 받은 글·끝 보고 블록의 머리 한 줄 (글은 그 아래에 그대로): `✉ 세션 … 가 보낸 글 (Enter)`, `↩ sub … 의 끝 보고 (Enter)`.
-/// 끝 보고가 보통 끝(`end_turn`)이 아니면 그 까닭을 붙이고 오류 색 (sub의 턴이 멈췄거나 프로세스가 끝났다)
+/// 끝 보고가 보통 끝(`end_turn`)이 아니면 그 까닭을 붙이고 오류 색 (sub의 턴이 멈췄거나 프로세스가 끝났다). 보낸 세션이 목록에 없으면 `(Enter)` 없이
 fn message_head(m: &MessageItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
     let who = peer_name(&m.from, cx);
     let (icon, text, style) = match m.kind {
@@ -2619,6 +2624,8 @@ fn message_head(m: &MessageItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
         }
         SessionMessageKind::Message | SessionMessageKind::Unknown => (Icon::Mail, t!("view.mail_from", who = who), hl(Hl::Info)),
     };
+    // Enter로 갈 수 있을 때만 (보낸 세션이 목록에 있다, 검토 R3)
+    let text = if cx.session(&m.from).is_some() { format!("{text} (Enter)") } else { text.into_owned() };
     prefixed_rows(&format!("{} ", icons::get(icon)), &text, width, style, style.add_modifier(Modifier::BOLD))
 }
 
@@ -3387,13 +3394,16 @@ mod tests {
         assert!(scr.contains("✉ 세션 main-000 \"일을 나눠\"가 보낸 글 (Enter)"), "받은 글 머리: 보낸 세션 이름\n{scr}");
         assert!(scr.contains("  w를 맡아 줘") && scr.contains("  둘째 문단"), "글 전부 (Markdown)\n{scr}");
         assert!(scr.contains("↩ sub sub-0002 \"w를 맡아 줘\"의 끝 보고 (Enter)"), "끝 보고는 sub\n{scr}");
-        assert!(scr.contains("↩ 세션 gone-000의 끝 보고 · cancelled (Enter)"), "목록에 없는 세션은 id만, 보통 끝이 아니면 까닭\n{scr}");
+        assert!(scr.lines().any(|l| l.trim_end() == "  ↩ 세션 gone-000의 끝 보고 · cancelled"), "목록에 없는 세션은 id만·(Enter) 없이, 보통 끝이 아니면 까닭\n{scr}");
         let at = |s: &UiState, from: &str| s.transcript.items.iter().position(|i| i.linked_session() == Some(from)).unwrap();
         let first = at(&s, "main-0001-aaaa");
         assert!(s.transcript.is_turn_start(first) && !s.transcript.is_turn_start(first + 1), "첫 받은 글만 턴을 연다");
         s.focus = crate::keymap::Focus::Transcript;
         s.selected = at(&s, "sub-0002-bbbb");
         assert_eq!(s.handle(Action::BlockToggle), Some(Effect::SwitchSession("sub-0002-bbbb".into())), "Enter로 보낸 세션에");
+        s.selected = at(&s, "gone-0003-cccc");
+        assert_eq!(s.handle(Action::BlockToggle), None, "지운 세션이면 바꾸지 않고");
+        assert!(s.live_notices(1)[0].contains("세션 gone-000는 세션 목록에 없다"), "알린다: {:?}", s.live_notices(1));
         assert_eq!(item_source(&s.transcript.items[first], CWD).as_deref(), Some("**w**를 맡아 줘\n\n둘째 문단"), "블록 원문은 받은 글 그대로");
         assert_eq!(peer_name("sub-0", &Cx::of(&s)), "sub sub-0002 \"w를 맡아 줘\"", "겹치지 않는 앞 4글자 이상이면 그 세션");
         assert_eq!(peer_name("su", &Cx::of(&s)), "세션 su", "4글자보다 짧으면 찾지 않는다");
@@ -3449,7 +3459,11 @@ mod tests {
         let scr = screen(&mut s, 100, 40);
         assert!(scr.contains("  ⇢ sub 709180e8 \"w를 맡아 줘\" · 도는 중 · 우편함 1 (Enter)"), "띄운 sub 줄: 이름·상태·우편함\n{scr}");
         assert!(!scr.contains("spawned sub session"), "접혀 있으면 결과 글 대신 sub 줄\n{scr}");
-        assert!(scr.contains("  ⇢ 세션 ab12cd34 \"다른 일\" · 쉼 (Enter)"), "보내기는 받는 세션 (에이전트가 준 앞부분으로 찾는다)\n{scr}");
+        assert!(scr.contains("  ⇢ 세션 ab12cd34 \"다른 일\" · 쉼 (Enter)"), "보내기는 받는 세션 (결과 글의 전체 id)\n{scr}");
+        assert!(scr.contains("→ delivered to session ab12cd34-0000"), "보내기는 접혀 있어도 결과 첫 줄(전함·대기·잡아 둠)을 남긴다 (검토 R2)\n{scr}");
+        let send = s.transcript.items.iter().rposition(|i| matches!(i, Item::Tool(t) if t.id == "t2")).unwrap();
+        let Item::Tool(sent) = &s.transcript.items[send] else { unreachable!() };
+        assert_eq!(sent.session_targets(), vec!["ab12cd34-0000".to_string()], "에이전트가 준 앞부분 ab12 대신 결과 글의 전체 id (검토 R4)");
         let rows: Vec<&str> = scr.lines().map(str::trim_end).collect();
         assert!(rows.contains(&"    ⇢ sub 709180e8 \"w를 맡아 줘\" · 도는 중 · 우편함 1") && rows.contains(&"    ⇢ 세션 gone-000 · 세션 목록에 없다"), "기다리기는 세션마다 한 줄, 여럿이면 (Enter) 없이\n{scr}");
         assert!(scr.contains("→ inbound is refuse"), "실패면 오류 첫 줄 그대로\n{scr}");
@@ -3544,6 +3558,8 @@ mod tests {
         assert!(scr.contains(" 잡아 둔 글 "), "답 창 제목\n{scr}");
         assert!(scr.contains("다섯째 줄"), "답 창에 글 전부 (권한 요청처럼 세 줄로 줄이지 않는다)\n{scr}");
         assert!(scr.contains("1. 전한다") && scr.contains("2. 버린다"), "{scr}");
+        assert!(!scr.contains("3. ") && !scr.contains("할 말 쓰기"), "버릴 때 쓴 글은 어디에도 가지 않는다: 답은 코어가 준 둘뿐 (검토 R1)\n{scr}");
+        assert!(scr.contains("PgUp/PgDn 글"), "길면 넘기며 본다는 안내 (검토 R7)\n{scr}");
         assert!(!scr.contains("fromSessionId"), "입력 JSON은 보이지 않는다\n{scr}");
         assert!(scr.contains("✉ 잡아 둔 글 · 세션 main-000"), "대화의 블록 머리\n{scr}");
         push(&mut s, EventBody::PermissionResolved(PermissionResolved {

@@ -180,7 +180,17 @@ impl ToolItem {
                 .and_then(|rest| rest.split_whitespace().next())
                 .map(|id| vec![id.to_string()])
                 .unwrap_or_default(),
-            "send" => input("session_id").and_then(Value::as_str).map(|id| vec![id.to_string()]).unwrap_or_default(),
+            // 끝났으면 결과 글의 전체 id (`delivered to session <id>: …`·`queued for session <id>: …`): 에이전트가 준 앞부분은 나중에 겹칠 수 있다 (검토 R4)
+            "send" => self
+                .output
+                .as_deref()
+                .filter(|_| self.status == ToolCallStatus::Completed)
+                .and_then(|o| o.split(" session ").nth(1))
+                .and_then(|rest| rest.split_whitespace().next())
+                .map(|id| id.trim_end_matches([':', '.']).to_string())
+                .or_else(|| input("session_id").and_then(Value::as_str).map(String::from))
+                .map(|id| vec![id])
+                .unwrap_or_default(),
             "wait" => input("session_ids").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect(),
             _ => vec![],
         }
@@ -588,9 +598,22 @@ impl Transcript {
     pub fn is_turn_start(&self, i: usize) -> bool {
         match self.items.get(i) {
             Some(Item::User { .. }) => true,
-            Some(Item::Message(_)) => !matches!(i.checked_sub(1).and_then(|j| self.items.get(j)), Some(Item::Message(_))),
+            Some(Item::Message(_)) => !self.continues_mail(i),
             _ => false,
         }
+    }
+
+    /// 블록 i(받은 글) 앞에 같은 턴의 받은 글이 있나: 코어는 한 턴의 받은 글을 하나씩 내서 그 사이에 에이전트 출력·오류 줄이 낄 수 있다
+    /// (검토 R5). 그런 줄은 건너뛰고, 다른 블록(사용자 글·에이전트 글·도구·턴 끝 …)을 만나면 새 턴이다
+    fn continues_mail(&self, i: usize) -> bool {
+        for it in self.items[..i].iter().rev() {
+            match it {
+                Item::Message(_) => return true,
+                Item::Output(_) | Item::Error { .. } => continue,
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// 턴을 여는 블록들 (오름차순)
@@ -1211,6 +1234,22 @@ pub mod tests {
             })
             .collect();
         assert_eq!(ends, vec!["cancelled", "end_turn"]);
+    }
+
+    #[test]
+    fn output_lines_between_batched_mail_do_not_open_another_turn() {
+        let mut t = Transcript::default();
+        let out = EventBody::AgentOutput(porchr_proto::AgentOutput {
+            kind: AgentOutputKind::Stderr,
+            source: "stderr".into(),
+            text: Some("경고".into()),
+            raw: Value::Null,
+            meta: None,
+        });
+        feed(&mut t, vec![mail("l1", "m", SessionMessageKind::Message, "하나"), out, mail("l2", "m", SessionMessageKind::Message, "둘"), agent("답", Some("a"))]);
+        assert_eq!(t.turn_starts(), vec![0], "한 턴의 받은 글 사이에 낀 출력 줄 (검토 R5)");
+        feed(&mut t, vec![EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", false)), mail("l3", "m", SessionMessageKind::Message, "셋")]);
+        assert_eq!(t.turn_starts(), vec![0, 5], "턴 끝 뒤 받은 글은 새 턴");
     }
 
     /// 시험용 받은 글 이벤트 (로드맵 P4-2b)

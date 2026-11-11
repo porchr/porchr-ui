@@ -364,6 +364,9 @@ view.ask_hint_questions:
 view.ask_hint_plan:
   en: "PgUp/PgDn plan"
   ko: "PgUp/PgDn 계획"
+view.ask_hint_held:
+  en: "PgUp/PgDn message"
+  ko: "PgUp/PgDn 글"
 view.ask_hint_leave:
   en: "Esc leave (the request waits)"
   ko: "Esc 나가기 (요청은 기다린다)"
@@ -594,14 +597,14 @@ view.subs_count:
   en: "%{n} running subs"
   ko: "도는 sub %{n}"
 view.mail_from:
-  en: "Message from %{who} (Enter)"
-  ko: "%{who}가 보낸 글 (Enter)"
+  en: "Message from %{who}"
+  ko: "%{who}가 보낸 글"
 view.mail_result:
-  en: "End report from %{who} (Enter)"
-  ko: "%{who}의 끝 보고 (Enter)"
+  en: "End report from %{who}"
+  ko: "%{who}의 끝 보고"
 view.mail_result_reason:
-  en: "End report from %{who} · %{reason} (Enter)"
-  ko: "%{who}의 끝 보고 · %{reason} (Enter)"
+  en: "End report from %{who} · %{reason}"
+  ko: "%{who}의 끝 보고 · %{reason}"
 view.turn_cancelled:
   en: "── Interrupted%{errors} ──"
   ko: "── 중단됨%{errors} ──"
