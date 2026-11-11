@@ -133,6 +133,8 @@ pub enum Effect {
     FollowCleared(String),
     /// 보던 세션(흐름의 단계)이 다음 단계로 넘어갔다: 다음 단계 세션으로 옮겨 간다. 쓰던 글은 앞 단계 세션에 남는다 (ADR-0036 결정 7, 로드맵 P4-3b)
     FollowFlow(Box<porchr_proto::FlowHandoff>),
+    /// 흐름을 직접 넘긴다 (`flow.handoff`, 로드맵 P4-3b). 입력창의 글이 보고였으면 넘긴 뒤 입력창을 비운다
+    FlowHandoff { report: String, from_input: bool },
     /// 앞 세션(`/clear` 앞)의 보드를 읽어 가져오기 창을 연다 (`board.get`)
     BoardCopyOpen(String),
     /// 그 세션 보드의 항목들을 이 세션 보드에 복사한다 (`board.copy`)
@@ -1242,7 +1244,7 @@ impl UiState {
             lines.push(t!("state.delete_subs_note", n = extra).into_owned());
             vec![Effect::DeleteSessionsKeepSubs(ids.clone())]
         });
-        self.confirm = Some(Confirm { title: t!("state.delete_title", n = ids.len()).into_owned(), lines, yes: vec![Effect::DeleteSessions(ids)], alt });
+        self.confirm = Some(Confirm { title: t!("state.delete_title", n = ids.len()).into_owned(), lines, yes: vec![Effect::DeleteSessions(ids)], alt, hint: None });
     }
 
     /// 트리 `y` (`tree.yank`, 로드맵 T9): 커서 줄의 세션 id 전체(폴더 줄이면 폴더 경로)를 복사한다.
@@ -1818,6 +1820,7 @@ impl UiState {
             Action::TasksJump => self.tasks_jump(),
             Action::SubsJump => return self.subs_jump(),
             Action::FlowView => self.flow_view_open(),
+            Action::FlowHandoff => self.flow_handoff_confirm(),
             Action::NewSessionFolder => self.folder_pick = Some(crate::folder_pick::FolderPick::new(&self.sessions, &self.cwd, std::env::var("HOME").ok())),
             Action::Reconnect => return Some(Effect::Reconnect),
             Action::Quit => return Some(Effect::Quit),

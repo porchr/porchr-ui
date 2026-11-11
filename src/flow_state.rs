@@ -1,10 +1,12 @@
-//! 흐름 화면 (ADR-0036 결정 7, 로드맵 P4-3b): 흐름 보기 창(`flow.view`: 단계 줄·상태·보고 미리 보기, Enter로 그 단계 세션,
-//! Ctrl+G로 보고 파일을 `$EDITOR`로), 단계 표시 글(`② 분석`: 트리 main 줄·머리줄).
+//! 흐름 화면 (ADR-0036 결정 2·7, 로드맵 P4-3b): 흐름 보기 창(`flow.view`: 단계 줄·상태·보고 미리 보기, Enter로 그 단계 세션,
+//! Ctrl+G로 보고 파일을 `$EDITOR`로), 사용자가 직접 넘기기(`flow.handoff`: 입력창의 글이 보고, 비었으면 에이전트의 마지막 글),
+//! 단계 표시 글(`② 분석`: 트리 main 줄·머리줄).
 //!
 //! 흐름 목록은 코어의 `flow.list`·`flows.changed`·`flows.removed`를 세션 목록 곁에 둔다 (`Sessions.flows`). 보고 글은 코어 상태 폴더의
 //! 보고 파일(원본)을 창을 열 때 읽는다
 
-use crate::overlay::{ListKind, ListRow, ListView};
+use crate::model::Item;
+use crate::overlay::{Confirm, ListKind, ListRow, ListView};
 use crate::sessions::Sessions;
 use crate::state::{Effect, UiState};
 use porchr_proto::{FlowInfo, FlowStepInfo, HandoffBy, HandoffState};
@@ -81,7 +83,8 @@ impl UiState {
     /// 흐름 보기 창 (`flow.view`): 지금 세션이 든 흐름의 단계 줄. 커서는 지금 세션의 단계에
     pub fn flow_view_open(&mut self) {
         let Some(flow) = self.current_flow().cloned() else {
-            self.notify(t!("flow_state.no_flow"));
+            let hint = self.hint(crate::keymap::Action::FlowHandoff, &t!("flow_state.hint_handoff"));
+            self.notify(t!("flow_state.no_flow", hint = hint));
             return;
         };
         let rows = flow_rows(&flow, &self.sessions, &self.session_id);
@@ -138,6 +141,50 @@ impl UiState {
                 None
             }
         }
+    }
+
+    /// 사용자가 직접 넘기기 (`flow.handoff`, ADR-0036 결정 2): 입력창의 글이 보고, 비었으면 이 세션 에이전트의 마지막 글
+    /// (`porchr handoff --last`와 같다). 확인 창을 거친다. sub는 넘기지 못한다 (코어도 막는다)
+    pub fn flow_handoff_confirm(&mut self) {
+        if let Some(main) = self.sessions.get(&self.session_id).and_then(|i| i.parent_session_id.clone()) {
+            self.warn(t!("flow_state.sub_cannot", main = crate::sessions::short(&main)));
+            return;
+        }
+        let typed = self.input.text().trim().to_string();
+        let (report, from_input) = if !typed.is_empty() {
+            (self.input.text().to_string(), true)
+        } else {
+            match self.transcript.items.iter().rev().find_map(|i| match i {
+                Item::Agent { text, .. } if !text.trim().is_empty() => Some(text.clone()),
+                _ => None,
+            }) {
+                Some(t) => (t, false),
+                None => {
+                    self.warn(t!("flow_state.no_report_text"));
+                    return;
+                }
+            }
+        };
+        let n = report.trim_end().lines().count().max(1);
+        let what = if from_input { t!("flow_state.confirm_input", n = n) } else { t!("flow_state.confirm_last", n = n) };
+        let step = self.current_flow().and_then(|f| step_of(f, &self.session_id)).map(|s| step_badge(s.index, &s.name));
+        let mut lines = vec![what.into_owned()];
+        lines.push(match step {
+            Some(s) => t!("flow_state.confirm_from_step", step = s).into_owned(),
+            None => t!("flow_state.confirm_new_flow").into_owned(),
+        });
+        if self.transcript.status.state.is_some_and(|s| s.in_turn()) {
+            lines.push(t!("flow_state.confirm_after_turn").into_owned());
+        }
+        let first = report.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+        lines.push(format!("  {}", crate::view::truncate(first, 60)));
+        self.confirm = Some(Confirm {
+            title: t!("flow_state.confirm_title").into_owned(),
+            lines,
+            yes: vec![Effect::FlowHandoff { report, from_input }],
+            alt: None,
+            hint: Some(t!("flow_state.confirm_hint").into_owned()),
+        });
     }
 }
 
@@ -221,7 +268,7 @@ pub mod tests {
     }
 
     #[test]
-    fn no_flow_and_sub_steps_use_the_main_flow() {
+    fn no_flow_says_how_to_start_one_and_sub_steps_use_the_main_flow() {
         let mut s = UiState::new("sub1".into(), "/w".into(), None);
         let mut sub = info("sub1", SessionState::Idle, 2, 2);
         sub.parent_session_id = Some("s1".into());
@@ -230,5 +277,30 @@ pub mod tests {
         assert!(s.list.is_none());
         s.sessions.set_flows(vec![flow(vec![("s1", "요청 파악", None)])]);
         assert_eq!(s.current_flow().map(|f| f.flow_id.as_str()), Some("f1"), "sub는 그 main의 흐름");
+        s.flow_handoff_confirm();
+        assert!(s.confirm.is_none(), "sub는 넘기지 못한다");
+    }
+
+    #[test]
+    fn user_handoff_takes_the_input_or_the_last_agent_text() {
+        use crate::model::tests::raw;
+        use porchr_proto::{ContentChunk, EventBody};
+        let mut s = UiState::new("s1".into(), "/w".into(), None);
+        s.sessions.set_all(vec![info("s1", SessionState::Idle, 1, 1)]);
+        s.flow_handoff_confirm();
+        assert!(s.confirm.is_none(), "보고로 쓸 글이 없으면 묻지 않는다");
+        s.apply_event(&raw(1, EventBody::AgentMessageChunk(ContentChunk::text("## 정리\n끝난 것", Some("m1".into())))));
+        s.flow_handoff_confirm();
+        let c = s.confirm.take().expect("확인 창");
+        assert!(c.lines[0].contains("에이전트의 마지막 글(2줄)"), "{:?}", c.lines);
+        assert!(c.lines[1].contains("새 흐름"), "흐름에 없는 세션은 새 흐름의 1단계: {:?}", c.lines);
+        assert_eq!(c.yes, vec![Effect::FlowHandoff { report: "## 정리\n끝난 것".into(), from_input: false }]);
+        s.input.insert_str("입력창의 보고");
+        s.sessions.set_flows(vec![flow(vec![("s1", "요청 파악", None)])]);
+        s.flow_handoff_confirm();
+        let c = s.confirm.take().expect("확인 창");
+        assert!(c.lines[0].contains("입력창의 글(1줄)"), "{:?}", c.lines);
+        assert!(c.lines[1].contains("① 요청 파악"), "{:?}", c.lines);
+        assert_eq!(c.yes, vec![Effect::FlowHandoff { report: "입력창의 보고".into(), from_input: true }]);
     }
 }

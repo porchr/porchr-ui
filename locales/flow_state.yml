@@ -40,11 +40,41 @@ flow_state.list_hint:
   en: "Enter go to that step · Ctrl+G report in $EDITOR · Esc close"
   ko: "Enter 그 단계 세션 · Ctrl+G 보고를 $EDITOR로 · Esc 닫기"
 flow_state.no_flow:
-  en: "This session is not a step of a flow"
-  ko: "이 세션은 흐름의 단계가 아니다"
+  en: "This session is not a step of a flow. Handing off starts one%{hint}"
+  ko: "이 세션은 흐름의 단계가 아니다. 넘기면 흐름이 생긴다%{hint}"
+flow_state.hint_handoff:
+  en: "hand off"
+  ko: "넘기기"
 flow_state.step_gone:
   en: "The session of that step (%{id}) is gone (deleted)"
   ko: "그 단계의 세션(%{id})이 없다 (지웠다)"
 flow_state.no_report_to_edit:
   en: "This step has no report yet"
   ko: "이 단계는 아직 보고가 없다"
+flow_state.sub_cannot:
+  en: "A sub session cannot hand off a flow: only a main (%{main}) can"
+  ko: "sub 세션은 흐름을 넘기지 못한다: main(%{main})만 넘긴다"
+flow_state.no_report_text:
+  en: "Nothing to hand off: write the report in the input, or the agent's last message becomes the report"
+  ko: "넘길 보고가 없다: 입력창에 보고를 쓰거나, 비워 두면 에이전트의 마지막 글이 보고가 된다"
+flow_state.confirm_title:
+  en: " Flow handoff "
+  ko: " 흐름 넘기기 "
+flow_state.confirm_input:
+  en: "Hand off with the input text (%{n} lines) as the report."
+  ko: "입력창의 글(%{n}줄)을 보고로 넘긴다."
+flow_state.confirm_last:
+  en: "Hand off with the agent's last message (%{n} lines) as the report."
+  ko: "에이전트의 마지막 글(%{n}줄)을 보고로 넘긴다."
+flow_state.confirm_from_step:
+  en: "%{step} ends; the next step is a new main in this folder, starting from the report."
+  ko: "%{step} 단계를 마치고, 같은 폴더에 다음 단계 main이 보고로 시작한다."
+flow_state.confirm_new_flow:
+  en: "A new flow starts with this session as step 1; the next step is a new main in this folder, starting from the report."
+  ko: "이 세션이 1단계인 새 흐름이 생기고, 같은 폴더에 다음 단계 main이 보고로 시작한다."
+flow_state.confirm_hint:
+  en: "y·Enter hand off · n·Esc cancel"
+  ko: "y·Enter 넘기기 · n·Esc 그만두기"
+flow_state.confirm_after_turn:
+  en: "A turn is running: the next step starts when it ends."
+  ko: "턴이 도는 중이다: 그 턴이 끝나면 다음 단계가 뜬다."

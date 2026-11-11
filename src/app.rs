@@ -11,8 +11,8 @@ use porchr_client::Compat;
 use porchr_proto::rpc::{
     method, notify, BoardAddParams, BoardChanged, BoardCopyParams, BoardCopyResult, BoardItemResult, BoardRemoveParams, BoardResult, BoardSectionAddParams,
     BoardSectionRemoveParams, BoardSectionResult, BoardSectionUpdateParams, BoardUpdateParams, CreateParams,
-    CreateResult, DeleteChildren, DeleteParams, DeleteResult, ElicitationRespondParams, FlowListResult, FlowRemoved,
-    Notification, PermissionRespondParams, PromptParams, SessionRef,
+    CreateResult, DeleteChildren, DeleteParams, DeleteResult, ElicitationRespondParams, FlowHandoffParams, FlowHandoffResult, FlowListResult, FlowRemoved,
+    HandoffStatus, Notification, PermissionRespondParams, PromptParams, SessionRef,
     SearchResult, SessionRemoved, SubscribeParams, SubscribeResult,
 };
 use porchr_proto::{RawEvent, SessionInfo};
@@ -575,6 +575,22 @@ impl App {
                         self.state.notify(t!("app.followed_flow", index = h.to.index, name = h.to.name, new = short_id(&to), old = short_id(&old), hint = hint));
                     }
                     Err(e) => self.state.error(t!("app.follow_flow_failed", index = h.to.index, name = h.to.name, new = short_id(&to), error = format!("{e:#}"))),
+                }
+            }
+            Effect::FlowHandoff { report, from_input } => {
+                let params = FlowHandoffParams { session_id: sid, report, next_step: None, step: None, agent: false, launch_id: None };
+                match self.client.call_as::<_, FlowHandoffResult>(method::FLOW_HANDOFF, params).await {
+                    Ok(r) => {
+                        // 입력창의 글이 보고가 됐다 (보고 파일과 다음 단계의 첫 글에 남는다)
+                        if from_input {
+                            self.state.input.clear();
+                        }
+                        let from = crate::flow_state::step_badge(r.from.index, &r.from.name);
+                        let to = crate::flow_state::step_badge(r.next.index, &r.next.name);
+                        let later = if r.status == HandoffStatus::Approved { t!("app.flow_after_turn") } else { "".into() };
+                        self.state.notify(t!("app.flow_handed_off", from = from, to = to, later = later));
+                    }
+                    Err(e) => self.state.error(t!("app.flow_handoff_failed", error = format!("{e:#}"))),
                 }
             }
             Effect::BoardCopyOpen(from) => {

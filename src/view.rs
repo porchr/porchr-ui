@@ -412,7 +412,11 @@ fn draw_confirm(f: &mut Frame, area: Rect, s: &UiState) {
     // 설명 줄은 접는다 (자르면 영어에서 휴지통 자리가 통째로 안 보였다, 검토 R7)
     let mut lines: Vec<Line> = c.lines.iter().flat_map(|l| wrap(l, inner_w)).map(Line::raw).collect();
     lines.push(Line::raw(""));
-    let hint = if c.alt.is_some() { t!("view.confirm_hint_subs") } else { t!("view.confirm_hint") };
+    let hint = match (&c.hint, c.alt.is_some()) {
+        (Some(h), _) => h.into(),
+        (None, true) => t!("view.confirm_hint_subs"),
+        (None, false) => t!("view.confirm_hint"),
+    };
     lines.push(Line::styled(truncate(&hint, inner_w), hl(Hl::FloatHint)));
     let h = (lines.len() as u16 + 2).min(area.height);
     let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
@@ -4505,7 +4509,7 @@ mod tests {
     fn confirm_lines_wrap() {
         let mut s = state_with("multiturn", false);
         let long = "Moves the session to the trash; delete it from there to remove it for good (trash/ in the state folder)";
-        s.confirm = Some(crate::overlay::Confirm { title: " 지우기 ".into(), lines: vec![long.into()], yes: vec![], alt: None });
+        s.confirm = Some(crate::overlay::Confirm { title: " 지우기 ".into(), lines: vec![long.into()], yes: vec![], alt: None, hint: None });
         let scr = screen(&mut s, 100, 30);
         assert!(scr.contains("(trash/ in the state folder)"), "{scr}");
         assert!(!scr.contains('…'), "자르지 않는다\n{scr}");

@@ -85,11 +85,11 @@ app.board_added:
   en: "Board + %{section}: %{text}"
   ko: "보드 + %{section}: %{text}"
 app.board_copied:
-  en: "Copied %{n} items from the session before /clear"
-  ko: "/clear 앞 세션에서 %{n}개를 가져왔다"
+  en: "Copied %{n} items from the session before"
+  ko: "앞 세션에서 %{n}개를 가져왔다"
 app.board_copied_skipped:
-  en: "Copied %{n} items from the session before /clear (%{m} were already here)"
-  ko: "/clear 앞 세션에서 %{n}개를 가져왔다 (%{m}개는 이미 있다)"
+  en: "Copied %{n} items from the session before (%{m} were already here)"
+  ko: "앞 세션에서 %{n}개를 가져왔다 (%{m}개는 이미 있다)"
 app.board_copy_all_there:
   en: "Already on this board (%{m} items)"
   ko: "이미 이 보드에 있다 (%{m}개)"
@@ -114,6 +114,15 @@ app.follow_flow_failed:
 app.flow_list_failed:
   en: "Couldn't read the flow list: %{error}"
   ko: "흐름 목록을 읽지 못했다: %{error}"
+app.flow_handed_off:
+  en: "Flow handed off: %{from} → %{to}%{later}"
+  ko: "흐름을 넘겼다: %{from} → %{to}%{later}"
+app.flow_after_turn:
+  en: " (the next step starts when the running turn ends)"
+  ko: " (도는 턴이 끝나면 다음 단계가 뜬다)"
+app.flow_handoff_failed:
+  en: "Couldn't hand off the flow: %{error}"
+  ko: "흐름을 넘기지 못했다: %{error}"
 app.hint_back:
   en: "back"
   ko: "돌아가기"

@@ -17,6 +17,8 @@ pub struct Confirm {
     pub yes: Vec<Effect>,
     /// 둘째 갈래 (`m`·`ㅡ`): sub가 딸린 main을 지울 때 "main만" (로드맵 P4-1). 있으면 안내 줄도 셋
     pub alt: Option<Vec<Effect>>,
+    /// 아래 안내 줄 (없으면 지우기 확인의 `y·Enter 지우기 · n·Esc 그만두기`)
+    pub hint: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
