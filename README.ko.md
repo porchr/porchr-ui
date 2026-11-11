@@ -46,7 +46,7 @@ porchr ui [SESSION] [OPTIONS]
 
 왼쪽부터 세션 트리, 가운데 열, 맥락 보드. 트리와 보드는 화면 위 끝부터 아래 끝까지이고 처음에는 닫혀 있다. 가운데 열은 위에서부터 대화 창(맨 아래 줄이 에이전트 줄) → 답 창(답을 기다리는 것이 있을 때만) → 입력창 → 백그라운드 작업 줄(작업이 돌 때만) → 머리줄 → 바닥 안내 줄(플러그인이 끄지 않았을 때. porchr-nvim은 끈다).
 
-- **머리줄:** 세션·상태·모델(과 effort)·로그인·권한 모드·문맥·사용률·연결. `/` 찾기 줄이 이 자리에 열린다. 입력창과 머리줄은 화면 세로의 반까지 쓰고, 입력창은 커서 위아래에 4줄을 남기고 스크롤한다
+- **머리줄:** 세션(sub면 `<main 앞 8글자>의 sub`)·상태·모델(과 effort)·로그인·권한 모드·문맥·사용률·연결. `/` 찾기 줄이 이 자리에 열린다. 입력창과 머리줄은 화면 세로의 반까지 쓰고, 입력창은 커서 위아래에 4줄을 남기고 스크롤한다
 - **에이전트 줄:** 대화 창의 맨 아래 한 줄. 자리가 있으면 아래 창과 사이를 한 줄 띄운다. 턴 중이면 `✻ 생각 중… 12초 · (도는 도구) · Space ac 멈추기`, 답 대기면 `◆ 권한 대기 1`, 그리고 다른 세션 답 대기, MCP 연결 중(턴 동안만. 턴이 끝난 뒤의 값은 낡았다). idle이면 숨는다. 보이는 키는 지금 키맵에서 찾는다. 경과 시간은 코어 이벤트 시각으로 재서 다시 붙어도 맞다. 플러그인이 `porchr.agentline(fn)`으로 문구를 바꾼다. 입력창이 숨었을 때는 모드가 이 줄 맨 앞에 보인다
 - **입력창:** `[ui] input = "show" | "hide"`, `porchr ui --input hide`, 동작 `input.toggle`(켜면 입력창으로)·`input.open`(열고 글을 받는 첫 모드로). 답 창이 떠 있는 동안은 입력창에 있지 않으면 입력창이 숨는다
 - **곁 창:** 세션 트리는 32칸(`porchr.opt.tree_width`)이고 화면이 100칸보다 좁으면 왼쪽에 떠 있는 창으로 뜬다. 맥락 보드는 36칸(`porchr.opt.board_width`)이고 트리 + 보드 + 대화 60칸이 안 들어가면 오른쪽에 떠 있는 창으로 뜬다. 떠 있는 창은 나가면 닫힌다
@@ -80,7 +80,7 @@ porchr ui [SESSION] [OPTIONS]
 | | Enter, Space / → / ← | 펼치기·접기 / 전부 펴기 / 한 단계 접기 |
 | | Esc | 입력창으로 |
 | 세션 트리 | ↑ ↓ / Home End / PgUp PgDn | 이동 / 처음·끝 / 반 화면 |
-| | ← / → / H | 폴더 접기 / 폴더 펴기 / 모든 세션 ↔ 띄운 폴더 아래 |
+| | ← / → / H / M | 접기 / 펴기 (폴더·main) / 모든 세션 ↔ 띄운 폴더 아래 / 지금 main만 ↔ 되돌리기 |
 | | Enter / Del / Esc | 세션으로 가기·폴더 접기/펴기 / 지우기 / 입력창으로 |
 | 맥락 보드 | ↑ ↓ / Home End / PgUp PgDn | 이동 / 처음·끝 / 반 화면 |
 | | Enter / Del / Esc | 원래 메시지로 / 지우기 / 입력창으로 |
@@ -121,11 +121,11 @@ porchr ui [SESSION] [OPTIONS]
 ### 세션과 세션 트리
 
 - **세션 고르기 창** (`session.pick`, 내장 Ctrl+O): 답을 기다리는 세션 → 도는 세션 → 최근 순, 글을 치면 이름·폴더·id로 거른다. `session.next_waiting`(내장 Ctrl+G)은 답을 기다리는 세션으로 가고, 에이전트 줄에 `다른 세션 답 대기 n`이 보인다. `session.prev`·`session.next`(만든 순서, 끝에서 돈다), `session.other`(바로 전 세션). 코드: `src/sessions.rs`
-- **세션 트리:** 왼쪽, 화면 위 끝부터 아래 끝까지. 폴더(cwd)마다 묶고 접는다. 폴더는 경로 이름순, 폴더 안은 최근에 만든 세션이 위. 커서는 줄 번호가 아니라 세션을 따라간다 (목록이 바뀌어도 튀지 않고, 지운 줄 자리에는 아래 줄이 올라온다)
-- **보기 범위:** 처음에는 진입 경로(porchr-ui를 띄운 폴더, `--cwd`)와 그 아래 폴더의 세션만 보이고, 지금 세션은 늘 보인다. `tree.scope`가 모든 세션과 오가고, 고른 것은 그 porchr-ui를 닫을 때까지 간다. 처음 범위는 `porchr.opt.tree_scope = "under"`(기본) `| "all"`로 바꾼다 (`~/.config/porchr/init.lua` 등). 숨은 세션이 있으면 제목이 `~/경로 아래 3/12`, 모든 세션이면 `모든 세션 12개`. 답 대기 수와 `session.next_waiting`은 범위와 상관없이 모든 세션
-- **동작:** `tree.toggle`(열면 트리로, 열려 있으면 닫기), `tree.down/up/first/last`, `tree.half_down/half_up`, `tree.prev_folder/next_folder`, `tree.open`(세션이면 그리로 가고 포커스는 대화 쪽, 폴더면 접기/펴기), `tree.collapse`(폴더 줄이면 접기, 세션 줄이면 그 폴더 줄로 올라가 접기), `tree.expand`(접힌 폴더면 펴기, 펼친 폴더면 첫 세션으로), `tree.fold`, `tree.new`(커서 폴더에 새 세션), `tree.yank`(커서 세션의 id 전체, 폴더 줄이면 경로를 레지스터에, `clipboard = "unnamedplus"`면 시스템 클립보드에도), `tree.delete`, `tree.select`·`tree.cancel`, `session.delete`(지금 세션), `keymap.window`(지금 창 전용 키 도움말)
+- **세션 트리:** 왼쪽, 화면 위 끝부터 아래 끝까지. 경로 > main > sub ([ADR-0035] 결정 1). main의 폴더(cwd)마다 묶고 접는다. 폴더는 경로 이름순, 폴더 안은 최근에 만든 main이 위. sub(부모 세션이 있는 세션)는 그 main 바로 아래에 한 칸 더 들여서 그리고, 폴더가 main과 다르면 main 폴더에서의 상대 경로를 흐리게 붙인다. sub가 있는 main 줄은 접는 블록이다 (`▾`·`▸`, 접으면 sub 수와 안쪽까지 합한 답 대기 수). 커서는 줄 번호가 아니라 세션을 따라간다 (목록이 바뀌어도 튀지 않고, 지운 줄 자리에는 아래 줄이 올라온다)
+- **보기 범위:** 처음에는 진입 경로(porchr-ui를 띄운 폴더, `--cwd`)와 그 아래 폴더의 세션만 보이고, 지금 세션은 늘 보인다. `tree.scope`가 모든 세션과 오가고, 고른 것은 그 porchr-ui를 닫을 때까지 간다. 처음 범위는 `porchr.opt.tree_scope = "under"`(기본) `| "all"`로 바꾼다 (`~/.config/porchr/init.lua` 등). 숨은 세션이 있으면 제목이 `~/경로 아래 3/12`, 모든 세션이면 `모든 세션 12개`. sub 하나라도 범위 안이면 그 main과 sub가 다 보인다. `tree.scope_main`(내장 `M`)은 지금 세션의 main과 그 sub만 보이고 다시 누르면 되돌린다 (제목 `지금 main만 3/12`, `tree.scope`는 이것을 끈다). 답 대기 수와 `session.next_waiting`은 범위와 상관없이 모든 세션
+- **동작:** `tree.toggle`(열면 트리로, 열려 있으면 닫기), `tree.down/up/first/last`, `tree.half_down/half_up`, `tree.prev_folder/next_folder`, `tree.open`(세션이면 그리로 가고 포커스는 대화 쪽, 폴더면 접기/펴기), `tree.collapse`(펼친 폴더·main 줄이면 접기, 그 안의 줄이거나 이미 접혔으면 그 폴더·main 줄로 올라가 접기), `tree.expand`(접힌 폴더·main이면 펴기, 펼쳤으면 첫 줄로), `tree.fold`(커서 줄의 폴더나 main 접기·펴기), `tree.new`(커서 폴더에 새 세션), `tree.new_sub`(커서 줄의 main 아래에 sub, sub 줄이면 그 main), `session.new_sub`(지금 세션이 main이면 그 아래, sub면 그 main 아래에 지금 세션의 폴더로), `tree.scope_main`, `tree.yank`(커서 세션의 id 전체, 폴더 줄이면 경로를 레지스터에, `clipboard = "unnamedplus"`면 시스템 클립보드에도), `tree.delete`, `tree.select`·`tree.cancel`, `session.delete`(지금 세션), `keymap.window`(지금 창 전용 키 도움말)
 - **여러 개 고르기:** `tree.select`로 범위를 시작하고 커서로 늘린다. `tree.open`은 범위(없으면 커서 줄)를 고르거나 풀고 범위를 닫는다. `tree.delete`는 고른 것과 범위를 지운다
-- **지우기:** 확인 창(`y`·Enter 예, `n`·Esc·`q` 아니오, 한글 ㅛ·ㅜ도) 뒤에 코어 `session.delete`가 에이전트를 멈추고 기록을 상태 폴더의 `trash/<id>/`로 옮긴다. 도는 턴은 먼저 멈춘다. 보던 세션이 지워지면(다른 UI나 `porchr rm`이 지워도) 바로 전 세션 → 가장 최근 세션 → 같은 폴더의 새 세션으로 간다
+- **지우기:** 확인 창(`y`·Enter 예, `n`·Esc·`q` 아니오, 한글 ㅛ·ㅜ도) 뒤에 코어 `session.delete`가 에이전트를 멈추고 기록을 상태 폴더의 `trash/<id>/`로 옮긴다. sub가 딸린 main이면 갈래가 둘이다: `y`·Enter는 sub도 같이 지우고, `m`(ㅡ)은 main만 지우고 sub를 main으로 올린다 (창에 딸린 sub 수가 보인다). 도는 턴은 먼저 멈춘다. 보던 세션이 지워지면(다른 UI나 `porchr rm`이 지워도) 바로 전 세션 → 가장 최근 세션 → 같은 폴더의 새 세션으로 간다
 - 트리 코드는 `src/tree.rs` 한 파일이다. 받는 것은 세션 목록, 내놓는 것은 동작 결과와 그릴 줄뿐이다
 - **`/clear`:** Claude가 새 대화를 열고 코어가 같은 폴더의 새 세션으로 가른다 ([ADR-0033]). porchr-ui는 보던 세션에서 새 세션으로 옮겨 가고(쓰던 글도 같이) 알림으로 알린다. 앞 세션 끝과 새 세션 맨 위에 서로를 가리키는 줄이 있다 (`── /clear: 새 대화는 세션 5cc15978에서 이어진다 (Enter) ──`). 그 줄에서 Enter로 그 세션에 가고, 복사하면 그 세션 id. 트리에는 같은 폴더에 세션이 하나 더 생긴다. `session.other`로 돌아간다
 
@@ -328,3 +328,4 @@ Apache-2.0. [LICENSE](LICENSE)를 본다. Neovim·Vim과 crossterm에서 가져�
 [ADR-0029]: https://github.com/porchr/porchr/blob/main/docs/adr/0029-install-and-release.md
 [ADR-0032]: https://github.com/porchr/porchr/blob/main/docs/adr/0032-i18n-no-locale.md
 [ADR-0033]: https://github.com/porchr/porchr/blob/main/docs/adr/0033-clear-new-session.md
+[ADR-0035]: https://github.com/porchr/porchr/blob/main/docs/adr/0035-session-orchestration.md

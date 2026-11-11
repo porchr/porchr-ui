@@ -69,6 +69,12 @@ view.confirm_hint:
   en: "y·Enter delete · n·Esc cancel"
   ko: "y·Enter 지우기 · n·Esc 그만두기"
 # 세션 트리
+view.confirm_hint_subs:
+  en: "y·Enter delete with subs · m main only · n·Esc cancel"
+  ko: "y·Enter 같이 지우기 · m main만 · n·Esc 그만두기"
+view.header_sub:
+  en: "sub of %{main}"
+  ko: "%{main}의 sub"
 view.tree_empty:
   en: "No sessions"
   ko: "세션이 없다"
@@ -87,6 +93,9 @@ view.tree_hint_cancel:
 view.tree_title_under:
   en: " Under %{path} %{shown}/%{all} "
   ko: " %{path} 아래 %{shown}/%{all} "
+view.tree_title_main:
+  en: " Current main only %{shown}/%{all} "
+  ko: " 지금 main만 %{shown}/%{all} "
 view.tree_title_all:
   en: " All sessions (%{n}) "
   ko: " 모든 세션 %{n}개 "

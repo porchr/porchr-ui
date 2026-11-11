@@ -69,6 +69,9 @@ app.cancel_failed:
 app.new_session_failed:
   en: "Couldn't create a new session: %{error}"
   ko: "새 세션을 만들지 못했다: %{error}"
+app.new_sub_failed:
+  en: "Couldn't create a sub session: %{error}"
+  ko: "sub 세션을 만들지 못했다: %{error}"
 app.left_removed:
   en: "Session %{old} was deleted elsewhere, moved to %{to}"
   ko: "보던 세션 %{old}이 다른 곳에서 지워져서 %{to}(으)로 옮겼다"

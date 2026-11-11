@@ -1,5 +1,7 @@
 //! 세션 트리 (P1 단계 4 묶음 C, ADR-0017, `ui-overhaul.md` 5장 R8·12장). 왼쪽, 화면 위 끝부터 아래 끝까지.
-//! 폴더(cwd)마다 묶는다. 폴더는 경로 이름순, 폴더 안은 최근에 만든 세션이 위 (활동 순이면 고르는 중에 줄이 움직인다).
+//! 경로 > main > sub (ADR-0018, 로드맵 P4-1). main의 폴더(cwd)마다 묶는다. 폴더는 경로 이름순, 폴더 안은 최근에 만든 main이 위
+//! (활동 순이면 고르는 중에 줄이 움직인다). sub는 그 main 바로 아래에 한 칸 더 들여서, 최근에 만든 것이 위. sub의 폴더는 main의
+//! 폴더이거나 그 아래라서(ADR-0018 규칙 2) main의 폴더 묶음에 그린다. sub가 있는 main 줄은 폴더 줄처럼 접는 블록이다.
 //!
 //! **경계 (ADR-0016 1단계):** 받는 것은 세션 목록(`&Sessions`)과 지금 세션 id뿐이고, 내놓는 것은 동작의 결과([`TreeOut`])와
 //! 그릴 줄([`Row`])이다. 다른 UI 상태는 건드리지 않는다. P3에 패널 API가 생기면 이 파일을 Lua 플러그인(따로 저장소)으로 옮긴다.
@@ -10,7 +12,7 @@
 
 use crate::sessions::Sessions;
 use porchr_proto::SessionInfo;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// 트리 폭 기본값 (`porchr.opt.tree_width`)
 pub const DEFAULT_WIDTH: u16 = 32;
@@ -26,13 +28,31 @@ pub enum Key {
 #[derive(Debug, Clone)]
 pub struct Row<'a> {
     pub key: Key,
+    /// 폴더 줄은 그 폴더, 세션 줄은 그 세션이 묶인 폴더 (sub면 main의 폴더)
     pub cwd: &'a str,
     /// 세션 줄이면 그 세션
     pub session: Option<&'a SessionInfo>,
-    /// 폴더 줄: 세션 수, 접었나, 답을 기다리는 수 (접었을 때 보인다)
+    /// 폴더 줄: 세션 수(sub까지). main 줄: sub 수 (0이면 접는 블록이 아니다)
     pub count: usize,
+    /// 폴더 줄·sub가 있는 main 줄: 접었나
     pub collapsed: bool,
+    /// 답을 기다리는 수. 폴더 줄·main 줄은 안쪽까지 합 (접었을 때 보인다)
     pub waiting: usize,
+    /// sub 줄이면 그 main
+    pub parent: Option<&'a str>,
+}
+
+impl Row<'_> {
+    /// 접는 블록 줄인가 (폴더 줄, sub가 있는 main 줄)
+    pub fn is_block(&self) -> bool {
+        self.session.is_none() || (self.parent.is_none() && self.count > 0)
+    }
+}
+
+/// main 하나와 그 sub들 (sub는 최근에 만든 것이 위)
+struct Family<'a> {
+    main: &'a SessionInfo,
+    subs: Vec<&'a SessionInfo>,
 }
 
 /// 동작의 결과. 상태(state.rs)가 받아서 코어에 보낼 일이나 확인 창으로 바꾼다
@@ -43,6 +63,8 @@ pub enum TreeOut {
     Open(String),
     /// 이 폴더에 새 세션
     New(String),
+    /// 이 main 아래에 sub 세션 (main id, 폴더): ADR-0018
+    NewSub(String, String),
     /// 이 세션들을 지운다 (확인 창을 먼저 띄운다)
     Delete(Vec<String>),
     /// 알린다 (수준: 없다는 정보, 여기서 할 수 없다는 주의)
@@ -64,6 +86,8 @@ pub struct Tree {
     /// 커서 줄의 자리. 커서의 줄이 없어지면(지움) 이 자리 가까이로 간다
     cursor_at: usize,
     collapsed: HashSet<String>,
+    /// 접은 main (세션 id)
+    collapsed_mains: HashSet<String>,
     /// 여러 개 고르기 중이면 Some
     pub select: Option<Select>,
     /// 맨 위에 보이는 줄 (view가 커서가 보이게 고친다)
@@ -74,6 +98,8 @@ pub struct Tree {
     pub root: Option<String>,
     /// 모든 세션을 보나 (`tree.scope`, 기본은 진입 경로 아래만). 그 porchr-ui를 닫을 때까지 기억한다
     pub all: bool,
+    /// 지금 main만 보나 (`tree.scope_main`): 지금 세션의 main과 그 sub. 지금 세션이 목록에 없으면 보통 범위로
+    pub main_only: bool,
     /// 지금 보는 세션 (범위 밖이어도 늘 보인다)
     pub current: Option<String>,
 }
@@ -86,11 +112,13 @@ impl Default for Tree {
             cursor: None,
             cursor_at: 0,
             collapsed: HashSet::new(),
+            collapsed_mains: HashSet::new(),
             select: None,
             top: 0,
             height: 0,
             root: None,
             all: false,
+            main_only: false,
             current: None,
         }
     }
@@ -114,14 +142,69 @@ impl Tree {
         !self.all && self.root.is_some()
     }
 
-    /// (보이는 세션 수, 모든 세션 수)
-    pub fn counts(&self, sessions: &Sessions) -> (usize, usize) {
-        (sessions.list.iter().filter(|i| self.in_scope(i)).count(), sessions.list.len())
+    /// 지금 main만 보는 중인가 (지금 세션이 목록에 있을 때만)
+    pub fn main_only_shown(&self, sessions: &Sessions) -> bool {
+        self.main_only && self.current.as_deref().is_some_and(|id| sessions.get(id).is_some())
     }
 
-    /// `H`: 모든 세션 ↔ 진입 경로 아래. 커서 줄이 숨으면 지금 세션으로
+    /// main과 그 sub로 묶는다. 부모가 목록에 없거나 부모가 sub인 세션은 main으로 (코어가 뜰 때 고치지만 그사이에 올 수 있다)
+    fn families(sessions: &Sessions) -> Vec<Family<'_>> {
+        let by_id: HashMap<&str, &SessionInfo> = sessions.list.iter().map(|i| (i.session_id.as_str(), i)).collect();
+        let main_of = |i: &SessionInfo| -> Option<String> {
+            let p = i.parent_session_id.as_deref().filter(|p| *p != i.session_id)?;
+            let parent = by_id.get(p)?;
+            parent.parent_session_id.as_deref().is_none_or(|g| !by_id.contains_key(g)).then(|| p.to_string())
+        };
+        let mut subs: HashMap<String, Vec<&SessionInfo>> = HashMap::new();
+        let mut mains = vec![];
+        for i in &sessions.list {
+            match main_of(i) {
+                Some(m) => subs.entry(m).or_default().push(i),
+                None => mains.push(i),
+            }
+        }
+        let newest_first = |v: &mut Vec<&SessionInfo>| v.sort_by_key(|i| std::cmp::Reverse((i.created_ts, i.session_id.clone())));
+        newest_first(&mut mains);
+        mains
+            .into_iter()
+            .map(|main| {
+                let mut s = subs.remove(&main.session_id).unwrap_or_default();
+                newest_first(&mut s);
+                Family { main, subs: s }
+            })
+            .collect()
+    }
+
+    /// 보이는 가족들: 지금 main만 보기면 지금 세션의 가족, 아니면 main이나 sub 하나라도 범위 안인 가족 (통째로 보인다)
+    fn shown<'a>(&self, sessions: &'a Sessions) -> Vec<Family<'a>> {
+        let fams = Self::families(sessions);
+        let has = |f: &Family, id: &str| f.main.session_id == id || f.subs.iter().any(|s| s.session_id == id);
+        if self.main_only_shown(sessions) {
+            let current = self.current.as_deref().unwrap_or_default();
+            return fams.into_iter().filter(|f| has(f, current)).collect();
+        }
+        fams.into_iter().filter(|f| self.in_scope(f.main) || f.subs.iter().any(|s| self.in_scope(s))).collect()
+    }
+
+    /// (보이는 세션 수, 모든 세션 수)
+    pub fn counts(&self, sessions: &Sessions) -> (usize, usize) {
+        (self.shown(sessions).iter().map(|f| 1 + f.subs.len()).sum(), sessions.list.len())
+    }
+
+    /// `H`: 모든 세션 ↔ 진입 경로 아래 (지금 main만 보기는 끈다). 커서 줄이 숨으면 지금 세션으로
     pub fn toggle_scope(&mut self, sessions: &Sessions) {
         self.all = !self.all;
+        self.main_only = false;
+        self.keep_cursor_shown(sessions);
+    }
+
+    /// `M`: 지금 main만 ↔ 그 전 범위. 커서 줄이 숨으면 지금 세션으로
+    pub fn toggle_main_only(&mut self, sessions: &Sessions) {
+        self.main_only = !self.main_only;
+        self.keep_cursor_shown(sessions);
+    }
+
+    fn keep_cursor_shown(&mut self, sessions: &Sessions) {
         let rows = self.rows(sessions);
         if self.cursor.as_ref().is_some_and(|k| !rows.iter().any(|r| &r.key == k)) {
             match self.current.clone() {
@@ -131,27 +214,52 @@ impl Tree {
         }
     }
 
-    /// 줄들: 폴더(경로 이름순) → 그 안의 세션(최근에 만든 것이 위). 접은 폴더는 폴더 줄만. 범위 밖 세션은 뺀다 (`in_scope`)
+    /// 줄들: 폴더(main의 경로, 이름순) → 그 안의 main(최근에 만든 것이 위) → 그 main의 sub. 접은 폴더는 폴더 줄만, 접은 main은
+    /// main 줄만. 범위 밖 가족은 뺀다 (`shown`)
     pub fn rows<'a>(&self, sessions: &'a Sessions) -> Vec<Row<'a>> {
-        let mut folders: BTreeMap<&str, Vec<&SessionInfo>> = BTreeMap::new();
-        for i in sessions.list.iter().filter(|i| self.in_scope(i)) {
-            folders.entry(i.cwd.as_str()).or_default().push(i);
+        let mut folders: BTreeMap<&str, Vec<Family<'a>>> = BTreeMap::new();
+        for f in self.shown(sessions) {
+            folders.entry(f.main.cwd.as_str()).or_default().push(f);
         }
         let mut rows = vec![];
-        for (cwd, mut list) in folders {
-            list.sort_by_key(|i| std::cmp::Reverse((i.created_ts, i.session_id.clone())));
+        for (cwd, fams) in folders {
             let collapsed = self.collapsed.contains(cwd);
             rows.push(Row {
                 key: Key::Folder(cwd.to_string()),
                 cwd,
                 session: None,
-                count: list.len(),
+                count: fams.iter().map(|f| 1 + f.subs.len()).sum(),
                 collapsed,
-                waiting: list.iter().map(|i| i.waiting()).sum(),
+                waiting: fams.iter().map(|f| f.main.waiting() + f.subs.iter().map(|s| s.waiting()).sum::<usize>()).sum(),
+                parent: None,
             });
-            if !collapsed {
-                for i in list {
-                    rows.push(Row { key: Key::Session(i.session_id.clone()), cwd, session: Some(i), count: 0, collapsed: false, waiting: i.waiting() });
+            if collapsed {
+                continue;
+            }
+            for f in fams {
+                let main_collapsed = !f.subs.is_empty() && self.collapsed_mains.contains(&f.main.session_id);
+                rows.push(Row {
+                    key: Key::Session(f.main.session_id.clone()),
+                    cwd,
+                    session: Some(f.main),
+                    count: f.subs.len(),
+                    collapsed: main_collapsed,
+                    waiting: f.main.waiting() + f.subs.iter().map(|s| s.waiting()).sum::<usize>(),
+                    parent: None,
+                });
+                if main_collapsed {
+                    continue;
+                }
+                for sub in f.subs {
+                    rows.push(Row {
+                        key: Key::Session(sub.session_id.clone()),
+                        cwd,
+                        session: Some(sub),
+                        count: 0,
+                        collapsed: false,
+                        waiting: sub.waiting(),
+                        parent: Some(f.main.session_id.as_str()),
+                    });
                 }
             }
         }
@@ -173,10 +281,13 @@ impl Tree {
         }
     }
 
-    /// 커서를 그 세션에 둔다 (트리를 열 때: neo-tree가 지금 파일을 보여 주는 것처럼). 접힌 폴더면 편다
+    /// 커서를 그 세션에 둔다 (트리를 열 때: neo-tree가 지금 파일을 보여 주는 것처럼). 접힌 폴더·main이면 편다
     pub fn reveal(&mut self, sessions: &Sessions, id: &str) {
-        if let Some(i) = sessions.get(id) {
-            self.collapsed.remove(&i.cwd);
+        if let Some(f) = Self::families(sessions).into_iter().find(|f| f.main.session_id == id || f.subs.iter().any(|s| s.session_id == id)) {
+            self.collapsed.remove(&f.main.cwd);
+            if f.main.session_id != id {
+                self.collapsed_mains.remove(&f.main.session_id);
+            }
         }
         let rows = self.rows(sessions);
         if let Some(at) = rows.iter().position(|r| r.key == Key::Session(id.to_string())) {
@@ -298,6 +409,7 @@ impl Tree {
             return TreeOut::None;
         }
         match &row.key {
+            // main 줄의 Enter도 그 세션으로 (ADR-0018 4번: 접기는 h·l·za)
             Key::Session(id) => TreeOut::Open(id.clone()),
             Key::Folder(cwd) => {
                 let cwd = cwd.clone();
@@ -307,38 +419,75 @@ impl Tree {
         }
     }
 
-    /// `h`: 폴더 줄이면 접는다. 세션 줄이면 그 폴더 줄로 올라가 접는다. 접힌 폴더 줄은 그대로다 (올라갈 블록이 없다).
-    /// neo-tree·nvim-tree와 같다 (ADR-0018 4번)
+    /// `h`: 펼친 블록 줄(폴더, sub가 있는 main)이면 접는다. 이미 접혔거나 블록 안의 줄이면 그 블록 줄로 올라가 접는다
+    /// (sub 줄 → 그 main, main 줄 → 그 폴더). 접힌 폴더 줄은 그대로다 (올라갈 블록이 없다). neo-tree·nvim-tree와 같다 (ADR-0018 4번)
     pub fn collapse(&mut self, sessions: &Sessions) {
         let rows = self.rows(sessions);
         let Some(row) = rows.get(self.cursor_index(&rows)) else { return };
         let cwd = row.cwd.to_string();
-        self.collapsed.insert(cwd.clone());
-        self.put(sessions, Key::Folder(cwd));
+        match (row.session, row.parent) {
+            (Some(_), Some(main)) => {
+                let main = main.to_string();
+                self.collapsed_mains.insert(main.clone());
+                self.put(sessions, Key::Session(main));
+            }
+            (Some(m), None) if row.is_block() && !row.collapsed => {
+                self.collapsed_mains.insert(m.session_id.clone());
+            }
+            _ => {
+                self.collapsed.insert(cwd.clone());
+                self.put(sessions, Key::Folder(cwd));
+            }
+        }
     }
 
-    /// `l`: 접힌 폴더 줄이면 편다. 펼친 폴더 줄이면 첫 세션으로. 세션 줄이면 아무것도 하지 않는다 (열기는 Enter)
+    /// `l`: 접힌 블록 줄(폴더, sub가 있는 main)이면 편다. 펼친 블록 줄이면 첫 자식 줄로. 블록이 아닌 줄은 아무것도 하지 않는다 (열기는 Enter)
     pub fn expand(&mut self, sessions: &Sessions) {
         let rows = self.rows(sessions);
         let at = self.cursor_index(&rows);
         let Some(row) = rows.get(at) else { return };
-        if row.session.is_some() {
+        if !row.is_block() {
             return;
         }
         if row.collapsed {
-            let cwd = row.cwd.to_string();
-            self.collapsed.remove(&cwd);
-        } else if rows.get(at + 1).is_some_and(|r| r.session.is_some()) {
+            match row.session {
+                Some(m) => self.collapsed_mains.remove(&m.session_id),
+                None => self.collapsed.remove(row.cwd),
+            };
+        } else if rows.get(at + 1).is_some_and(|r| r.session.is_some() && r.cwd == row.cwd) {
             self.move_to(&rows, at + 1);
         }
     }
 
-    /// `za`: 커서 줄의 폴더를 접거나 편다. 세션 줄에서 접으면 커서는 폴더 줄로
+    /// `za`: 커서 줄의 블록을 접거나 편다: 폴더 줄은 폴더, sub가 있는 main 줄은 그 main, sub 줄은 그 main(커서는 main 줄로),
+    /// sub가 없는 main 줄은 그 폴더(커서는 폴더 줄로)
     pub fn fold(&mut self, sessions: &Sessions) {
         let rows = self.rows(sessions);
         let Some(row) = rows.get(self.cursor_index(&rows)) else { return };
-        let cwd = row.cwd.to_string();
-        self.toggle_folder(sessions, &cwd);
+        let main = match (row.session, row.parent) {
+            (Some(_), Some(main)) => Some(main.to_string()),
+            (Some(m), None) if row.is_block() => Some(m.session_id.clone()),
+            _ => None,
+        };
+        match main {
+            Some(main) => self.toggle_main(sessions, &main),
+            None => {
+                let cwd = row.cwd.to_string();
+                self.toggle_folder(sessions, &cwd);
+            }
+        }
+    }
+
+    fn toggle_main(&mut self, sessions: &Sessions, main: &str) {
+        if self.collapsed_mains.remove(main) {
+            return;
+        }
+        let rows = self.rows(sessions);
+        let inside = rows.get(self.cursor_index(&rows)).is_some_and(|r| r.parent == Some(main));
+        self.collapsed_mains.insert(main.to_string());
+        if inside {
+            self.put(sessions, Key::Session(main.to_string()));
+        }
     }
 
     /// 커서를 그 줄에 둔다 (없으면 그대로)
@@ -368,6 +517,19 @@ impl Tree {
         match rows.get(self.cursor_index(&rows)) {
             Some(r) => TreeOut::New(r.cwd.to_string()),
             None => TreeOut::Notify(crate::state::Level::Info, t!("tree.no_sessions").into_owned()),
+        }
+    }
+
+    /// `s`: 커서 줄의 main 아래에 sub (sub 줄이면 그 main, ADR-0018). 폴더는 main의 폴더. 폴더 줄에서는 알리기만
+    pub fn new_sub_here(&self, sessions: &Sessions) -> TreeOut {
+        let rows = self.rows(sessions);
+        let Some(r) = rows.get(self.cursor_index(&rows)) else {
+            return TreeOut::Notify(crate::state::Level::Info, t!("tree.no_sessions").into_owned());
+        };
+        match (r.session, r.parent) {
+            (Some(_), Some(main)) => TreeOut::NewSub(main.to_string(), r.cwd.to_string()),
+            (Some(m), None) => TreeOut::NewSub(m.session_id.clone(), m.cwd.clone()),
+            (None, _) => TreeOut::Notify(crate::state::Level::Warn, t!("tree.sub_needs_session_row").into_owned()),
         }
     }
 
@@ -640,6 +802,116 @@ mod tests {
         // 진입 경로가 / 이면 모두 아래다
         let t = Tree { root: Some("/".into()), ..Tree::default() };
         assert_eq!(t.counts(&s), (4, 4));
+    }
+
+    /// main·sub (ADR-0018): m1 아래 s1·s2(s2는 아래 폴더), m2는 sub 없음, 다른 폴더의 o1
+    fn family() -> Sessions {
+        let mut s = Sessions::default();
+        let at = |id: &str, cwd: &str, created: u64, parent: Option<&str>| SessionInfo {
+            cwd: cwd.into(),
+            parent_session_id: parent.map(String::from),
+            ..info(id, SessionState::Idle, created, created)
+        };
+        s.set_all(vec![
+            at("m1", "/w/a", 1, None),
+            at("s1", "/w/a", 2, Some("m1")),
+            at("s2", "/w/a/deep", 3, Some("m1")),
+            at("m2", "/w/a", 4, None),
+            at("o1", "/w/b", 5, None),
+        ]);
+        s
+    }
+
+    #[test]
+    fn subs_sit_under_their_main_in_the_main_folder() {
+        let mut s = family();
+        let t = Tree::default();
+        assert_eq!(keys(&t, &s), vec!["[/w/a]", "m2", "m1", "s2", "s1", "[/w/b]", "o1"], "아래 폴더의 sub(s2)도 main 폴더 묶음에");
+        let rows = t.rows(&s);
+        assert_eq!((rows[0].count, rows[2].count, rows[2].is_block(), rows[1].is_block()), (4, 2, true, false), "폴더는 sub까지 센다");
+        assert_eq!((rows[3].parent, rows[3].cwd), (Some("m1"), "/w/a"));
+        // 답 대기는 폴더·main 줄에 안쪽까지 합 (접었을 때 보인다)
+        let mut waiting = s.get("s1").unwrap().clone();
+        waiting.pending_permissions = vec![crate::sessions::tests::perm("p")];
+        s.update(waiting);
+        let rows = t.rows(&s);
+        assert_eq!((rows[0].waiting, rows[2].waiting, rows[4].waiting), (1, 1, 1));
+        // 부모가 목록에 없거나 sub인 세션은 main으로
+        let mut lost = info("x1", SessionState::Idle, 9, 9);
+        (lost.cwd, lost.parent_session_id) = ("/w/b".into(), Some("gone".into()));
+        let mut deep = info("x2", SessionState::Idle, 10, 10);
+        (deep.cwd, deep.parent_session_id) = ("/w/b".into(), Some("s1".into()));
+        s.update(lost);
+        s.update(deep);
+        assert_eq!(keys(&t, &s)[5..], ["[/w/b]", "x2", "x1", "o1"]);
+    }
+
+    #[test]
+    fn h_l_za_fold_mains_with_subs() {
+        let s = family();
+        let mut t = Tree::default();
+        t.reveal(&s, "s1");
+        // h: sub 줄이면 그 main 줄로 올라가 접는다
+        t.collapse(&s);
+        assert_eq!((cursor(&t, &s), keys(&t, &s)), ("m1".into(), vec!["[/w/a]".into(), "m2".into(), "m1".into(), "[/w/b]".into(), "o1".into()]));
+        assert!(t.rows(&s)[2].collapsed);
+        // 접힌 main 줄의 h: 그 폴더로 올라가 접는다
+        t.collapse(&s);
+        assert_eq!((cursor(&t, &s), keys(&t, &s).len()), ("[/w/a]".into(), 3));
+        // l: 폴더 펴기 → 첫 main으로, main 줄의 l: 접혔으면 펴기, 펼쳤으면 첫 sub로. sub 없는 main·sub 줄은 그대로
+        t.expand(&s);
+        t.expand(&s);
+        assert_eq!(cursor(&t, &s), "m2");
+        t.expand(&s);
+        assert_eq!(cursor(&t, &s), "m2", "sub 없는 main 줄의 l은 아무것도 하지 않는다");
+        t.step(&s, 1);
+        t.expand(&s);
+        assert_eq!((cursor(&t, &s), keys(&t, &s).len()), ("m1".into(), 7), "접힌 main을 편다");
+        t.expand(&s);
+        assert_eq!(cursor(&t, &s), "s2", "펼친 main이면 첫 sub로");
+        t.expand(&s);
+        assert_eq!(cursor(&t, &s), "s2", "sub 줄의 l은 그대로");
+        // za: sub 줄이면 그 main을 접고 main 줄로, main 줄이면 접기·펴기, sub 없는 main 줄이면 그 폴더
+        t.fold(&s);
+        assert_eq!((cursor(&t, &s), keys(&t, &s).len()), ("m1".into(), 5));
+        t.fold(&s);
+        assert_eq!(keys(&t, &s).len(), 7);
+        t.step(&s, -1);
+        t.fold(&s);
+        assert_eq!((cursor(&t, &s), keys(&t, &s).len()), ("[/w/a]".into(), 3));
+        // 펼친 main 줄의 h는 그 main만 접는다 (커서 그대로)
+        t.reveal(&s, "m1");
+        t.collapse(&s);
+        assert_eq!((cursor(&t, &s), keys(&t, &s).len()), ("m1".into(), 5));
+        // reveal은 접힌 main도 편다, main 줄의 Enter는 그 세션으로
+        t.reveal(&s, "s2");
+        assert_eq!(cursor(&t, &s), "s2");
+        t.step(&s, -1);
+        assert_eq!(t.open_row(&s), TreeOut::Open("m1".into()));
+    }
+
+    #[test]
+    fn main_only_shows_the_current_family_and_scope_takes_whole_families() {
+        let s = family();
+        let mut t = Tree { current: Some("s2".into()), ..Tree::default() };
+        t.reveal(&s, "o1");
+        t.toggle_main_only(&s);
+        assert_eq!(keys(&t, &s), vec!["[/w/a]", "m1", "s2", "s1"], "지금 세션(sub)의 main과 그 sub");
+        assert_eq!((t.counts(&s), t.main_only_shown(&s)), ((3, 5), true));
+        assert_eq!(cursor(&t, &s), "s2", "커서 줄이 숨으면 지금 세션으로");
+        t.toggle_main_only(&s);
+        assert_eq!(keys(&t, &s).len(), 7);
+        // H는 지금 main만 보기를 끈다
+        t.toggle_main_only(&s);
+        t.toggle_scope(&s);
+        assert!(!t.main_only && t.all);
+        // 지금 세션이 목록에 없으면 보통 범위
+        let t = Tree { current: Some("nope".into()), main_only: true, ..Tree::default() };
+        assert_eq!((keys(&t, &s).len(), t.main_only_shown(&s)), (7, false));
+        // 진입 경로 아래만: sub 하나라도 범위 안이면 가족이 통째로 보인다
+        let t = Tree { root: Some("/w/a/deep".into()), ..Tree::default() };
+        assert_eq!(keys(&t, &s), vec!["[/w/a]", "m1", "s2", "s1"]);
+        assert_eq!(t.counts(&s), (3, 5));
     }
 
     #[test]

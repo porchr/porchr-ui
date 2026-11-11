@@ -11,7 +11,7 @@ use porchr_client::Compat;
 use porchr_proto::rpc::{
     method, notify, BoardAddParams, BoardChanged, BoardCopyParams, BoardCopyResult, BoardItemResult, BoardRemoveParams, BoardResult, BoardSectionAddParams,
     BoardSectionRemoveParams, BoardSectionResult, BoardSectionUpdateParams, BoardUpdateParams, CreateParams,
-    CreateResult, DeleteResult, ElicitationRespondParams, Notification, PermissionRespondParams, PromptParams, SessionRef,
+    CreateResult, DeleteChildren, DeleteParams, DeleteResult, ElicitationRespondParams, Notification, PermissionRespondParams, PromptParams, SessionRef,
     SearchResult, SessionRemoved, SubscribeParams, SubscribeResult,
 };
 use porchr_proto::{RawEvent, SessionInfo};
@@ -206,8 +206,13 @@ impl App {
     }
 
     pub async fn create(client: &MuxClient, cwd: &str, permission_mode: Option<String>) -> Result<String> {
+        Self::create_in(client, cwd, permission_mode, None).await
+    }
+
+    /// `parent`가 있으면 그 main의 sub로 (ADR-0018). sub의 권한 모드는 코어가 부모 것으로 정한다 (모드를 주면 부모와 같아야 한다)
+    pub async fn create_in(client: &MuxClient, cwd: &str, permission_mode: Option<String>, parent: Option<String>) -> Result<String> {
         let r: CreateResult = client
-            .call_as(method::SESSION_CREATE, CreateParams { agent: "claude".into(), cwd: cwd.into(), permission_mode })
+            .call_as(method::SESSION_CREATE, CreateParams { agent: "claude".into(), cwd: cwd.into(), permission_mode, parent_session_id: parent })
             .await?;
         Ok(r.session_id)
     }
@@ -433,11 +438,17 @@ impl App {
                 Err(e) => self.state.error(t!("app.cancel_failed", error = format!("{e:#}"))),
             },
             Effect::NewSession(cwd) => {
-                if let Err(e) = self.switch_to_new_session(cwd).await {
+                if let Err(e) = self.switch_to_new_session(cwd, None).await {
                     self.state.error(t!("app.new_session_failed", error = format!("{e:#}")));
                 }
             }
-            Effect::DeleteSessions(ids) => self.delete_sessions(ids).await,
+            Effect::NewSubSession { parent, cwd } => {
+                if let Err(e) = self.switch_to_new_session(Some(cwd), Some(parent)).await {
+                    self.state.error(t!("app.new_sub_failed", error = format!("{e:#}")));
+                }
+            }
+            Effect::DeleteSessions(ids) => self.delete_sessions(ids, DeleteChildren::With).await,
+            Effect::DeleteSessionsKeepSubs(ids) => self.delete_sessions(ids, DeleteChildren::Orphan).await,
             Effect::LeaveRemoved => {
                 let old = short_id(&self.state.session_id);
                 match self.leave_removed().await {
@@ -563,29 +574,47 @@ impl App {
         Flow::Continue
     }
 
-    async fn switch_to_new_session(&mut self, cwd: Option<String>) -> Result<()> {
+    async fn switch_to_new_session(&mut self, cwd: Option<String>, parent: Option<String>) -> Result<()> {
         let old = self.state.session_id.clone();
         let cwd = cwd.unwrap_or_else(|| self.state.cwd.clone());
-        let id = Self::create(&self.client, &cwd, self.new_session_mode.clone()).await?;
+        // sub는 부모의 권한 모드를 따른다: `--permission-mode`로 띄운 porchr-ui의 모드를 넘기지 않는다 (ADR-0035 결정 1)
+        let mode = if parent.is_some() { None } else { self.new_session_mode.clone() };
+        let id = Self::create_in(&self.client, &cwd, mode, parent).await?;
         self.attach(&id).await?;
         // 화면이 바뀌니 기록만 (로드맵 8b I7: 세션을 바꿀 때마다 뜨던 알림이 찾기 창을 덮었다)
         self.state.log(t!("app.new_session", id = short_id(&id), old = short_id(&old)));
         Ok(())
     }
 
-    /// 세션들을 지운다 (확인 창에서 예). 지금 세션이 들어 있으면 다른 세션으로 간다
-    async fn delete_sessions(&mut self, ids: Vec<String>) {
+    /// 세션들을 지운다 (확인 창에서 예). 지금 세션이 들어 있으면 다른 세션으로 간다.
+    /// main의 sub는 `children`대로 (같이 지운 것도 센다). 앞 main과 같이 지워진 것은 건너뛴다
+    async fn delete_sessions(&mut self, ids: Vec<String>, children: DeleteChildren) {
         let mut done = 0;
         let mut errors = vec![];
         let mut trash = None;
         let mut current_gone = false;
+        // 이번에 지운 것 (앞 main과 같이 지워진 고른 sub는 다시 묻지 않는다. 목록에 없는 id는 전처럼 코어에 묻는다, 검토 R6)
+        let mut gone_here: std::collections::HashSet<String> = std::collections::HashSet::new();
         for id in ids {
-            match self.client.call_as::<_, DeleteResult>(method::SESSION_DELETE, SessionRef { session_id: id.clone() }).await {
+            if gone_here.contains(&id) {
+                continue;
+            }
+            match self.client.call_as::<_, DeleteResult>(method::SESSION_DELETE, DeleteParams { session_id: id.clone(), children: Some(children) }).await {
                 Ok(r) => {
-                    done += 1;
-                    current_gone |= r.session_id == self.state.session_id;
-                    self.state.remove_session(&r.session_id);
                     trash = std::path::Path::new(&r.trash_path).parent().map(|p| p.display().to_string());
+                    for gone in std::iter::once(r.session_id).chain(r.deleted_subs.into_iter().map(|d| d.session_id)) {
+                        done += 1;
+                        current_gone |= gone == self.state.session_id;
+                        self.state.remove_session(&gone);
+                        gone_here.insert(gone);
+                    }
+                    // 올린 sub는 목록 알림(sessions.changed)으로도 오지만 트리가 바로 맞게 여기서도
+                    for p in r.promoted_subs {
+                        if let Some(mut i) = self.state.sessions.get(&p).cloned() {
+                            i.parent_session_id = None;
+                            self.state.sessions.update(i);
+                        }
+                    }
                 }
                 Err(e) => errors.push(format!("{}: {e:#}", short_id(&id))),
             }

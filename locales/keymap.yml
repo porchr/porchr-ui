@@ -159,6 +159,9 @@ keymap.tree_open:
 keymap.tree_new:
   en: "New session (this folder)"
   ko: "새 세션 (이 폴더)"
+keymap.tree_new_sub:
+  en: "Sub session (under this main)"
+  ko: "sub 세션 (이 main 아래)"
 keymap.tree_delete:
   en: "Delete"
   ko: "지우기"
@@ -192,6 +195,9 @@ keymap.tree_half_up:
 keymap.tree_scope:
   en: "All sessions ↔ under the launch folder"
   ko: "모든 세션 ↔ 띄운 폴더 아래"
+keymap.tree_scope_main:
+  en: "Current main only ↔ back"
+  ko: "지금 main만 ↔ 되돌리기"
 keymap.tree_yank:
   en: "Copy session id (on a folder: its path)"
   ko: "세션 id 복사 (폴더 줄이면 경로)"
@@ -306,6 +312,9 @@ keymap.new_session:
 keymap.new_session_folder:
   en: "New session (pick folder)"
   ko: "새 세션 (폴더 고르기)"
+keymap.new_sub_session:
+  en: "Sub session (under the current main)"
+  ko: "sub 세션 (지금 main 아래)"
 keymap.tasks_jump:
   en: "Go to background task"
   ko: "백그라운드 작업으로"

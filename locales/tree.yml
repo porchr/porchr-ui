@@ -3,6 +3,9 @@ _version: 2
 tree.no_sessions:
   en: "No sessions"
   ko: "세션이 없다"
+tree.sub_needs_session_row:
+  en: "Put the cursor on a main (or one of its subs) to make a sub"
+  ko: "sub는 main 줄(이나 그 sub 줄)에서 만든다"
 tree.none_selected:
   en: "No sessions selected"
   ko: "고른 세션이 없다"

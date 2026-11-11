@@ -93,10 +93,14 @@ pub enum Effect {
     Cancel,
     /// 새 세션을 만들고 그리로 간다. 폴더가 없으면 지금 세션의 폴더
     NewSession(Option<String>),
+    /// 이 main 아래에 sub 세션을 만들고 그리로 간다 (로드맵 P4-1, ADR-0018). 권한 모드는 코어가 부모 것으로 정한다
+    NewSubSession { parent: String, cwd: String },
     /// 다른 세션으로 바꾼다 (고르기 창, 답 대기 세션으로 이동)
     SwitchSession(String),
-    /// 세션들을 지운다 (`session.delete`). 지금 세션이 들어 있으면 다른 세션으로 간다
+    /// 세션들을 지운다 (`session.delete`). 지금 세션이 들어 있으면 다른 세션으로 간다. main이면 그 sub도 같이
     DeleteSessions(Vec<String>),
+    /// 세션들을 지우되 main의 sub는 남겨 main으로 올린다 (`children: orphan`, 로드맵 P4-1)
+    DeleteSessionsKeepSubs(Vec<String>),
     /// 지금 보던 세션이 (다른 곳에서) 지워졌다: 바로 전 세션 → 가장 최근 세션 → 새 세션으로 간다
     LeaveRemoved,
     /// 코어가 없으면 띄우고 다시 붙는다
@@ -792,11 +796,15 @@ impl UiState {
         if let Some(effects) = self.board_edit_key(key) {
             return Some(effects);
         }
-        if self.confirm.is_some() {
-            return Some(match Confirm::key(key) {
+        if let Some(c) = &self.confirm {
+            return Some(match c.key(key) {
                 ConfirmOutcome::Yes => {
                     self.tree.cancel();
                     self.confirm.take().map(|c| c.yes).unwrap_or_default()
+                }
+                ConfirmOutcome::Alt => {
+                    self.tree.cancel();
+                    self.confirm.take().and_then(|c| c.alt).unwrap_or_default()
                 }
                 ConfirmOutcome::No => {
                     self.confirm = None;
@@ -1175,15 +1183,20 @@ impl UiState {
             .map(|i| i.session_id.clone())
     }
 
-    /// 지우기 확인 창을 띄운다
+    /// 지우기 확인 창을 띄운다. sub가 딸린 main이 있으면 갈래가 둘이다 (로드맵 P4-1, ADR-0018 규칙 3): y 같이 지우기 / m main만
     fn confirm_delete(&mut self, ids: Vec<String>) {
+        let subs_of = |id: &str| self.sessions.list.iter().filter(|i| i.parent_session_id.as_deref() == Some(id)).count();
         let names: Vec<String> = ids
             .iter()
             .map(|id| match self.sessions.get(id) {
                 Some(i) => {
                     let now = if *id == self.session_id { t!("state.delete_current") } else { "".into() };
                     let busy = if i.state.in_turn() { t!("state.delete_in_turn") } else { "".into() };
-                    format!("{}{now}{busy}", crate::sessions::label(i))
+                    let subs = match subs_of(id) {
+                        0 => "".into(),
+                        n => t!("state.delete_with_subs", n = n),
+                    };
+                    format!("{}{now}{busy}{subs}", crate::sessions::label(i))
                 }
                 None => crate::sessions::short(id),
             })
@@ -1194,7 +1207,13 @@ impl UiState {
         }
         lines.push(String::new());
         lines.push(t!("state.delete_note").into_owned());
-        self.confirm = Some(Confirm { title: t!("state.delete_title", n = ids.len()).into_owned(), lines, yes: vec![Effect::DeleteSessions(ids)] });
+        // 고른 것 밖의 sub (고른 sub는 어느 갈래든 지운다)
+        let extra = self.sessions.list.iter().filter(|i| i.parent_session_id.as_ref().is_some_and(|p| ids.contains(p)) && !ids.contains(&i.session_id)).count();
+        let alt = (extra > 0).then(|| {
+            lines.push(t!("state.delete_subs_note", n = extra).into_owned());
+            vec![Effect::DeleteSessionsKeepSubs(ids.clone())]
+        });
+        self.confirm = Some(Confirm { title: t!("state.delete_title", n = ids.len()).into_owned(), lines, yes: vec![Effect::DeleteSessions(ids)], alt });
     }
 
     /// 트리 `y` (`tree.yank`, 로드맵 T9): 커서 줄의 세션 id 전체(폴더 줄이면 폴더 경로)를 복사한다.
@@ -1216,6 +1235,21 @@ impl UiState {
         self.yanked(Some(Register::chars(text)))
     }
 
+    /// `session.new_sub`: 지금 세션이 main이면 그 아래, sub면 그 main 아래에, 지금 세션의 폴더로 (ADR-0018 규칙 2에 맞는다)
+    fn new_sub_session(&mut self) -> Option<Effect> {
+        let cwd = self.sessions.get(&self.session_id).map(|i| i.cwd.clone()).unwrap_or_else(|| self.cwd.clone());
+        let parent = self.main_of(&self.session_id);
+        Some(Effect::NewSubSession { parent, cwd })
+    }
+
+    /// 그 세션의 main (main이면 자기 자신). 부모가 목록에 없으면 자기 자신
+    pub fn main_of(&self, id: &str) -> String {
+        match self.sessions.get(id).and_then(|i| i.parent_session_id.clone()) {
+            Some(p) if self.sessions.get(&p).is_some() => p,
+            _ => id.to_string(),
+        }
+    }
+
     /// 트리 동작의 결과
     fn tree_out(&mut self, out: TreeOut) -> Option<Effect> {
         match out {
@@ -1226,6 +1260,7 @@ impl UiState {
                 (id != self.session_id).then_some(Effect::SwitchSession(id))
             }
             TreeOut::New(cwd) => Some(Effect::NewSession(Some(cwd))),
+            TreeOut::NewSub(parent, cwd) => Some(Effect::NewSubSession { parent, cwd }),
             TreeOut::Delete(ids) => {
                 self.confirm_delete(ids);
                 None
@@ -1592,6 +1627,7 @@ impl UiState {
             | Action::TreeLast
             | Action::TreeOpen
             | Action::TreeNew
+            | Action::TreeNewSub
             | Action::TreeDelete
             | Action::TreeSelect
             | Action::TreeCancel
@@ -1603,6 +1639,7 @@ impl UiState {
             | Action::TreeHalfDown
             | Action::TreeHalfUp
             | Action::TreeScope
+            | Action::TreeScopeMain
             | Action::TreeYank
                 if self.focus != Focus::Tree => {}
             Action::TreeDown => self.tree.step(&self.sessions, n),
@@ -1617,6 +1654,10 @@ impl UiState {
             }
             Action::TreeOpen => {
                 let out = self.tree.open_row(&self.sessions);
+                return self.tree_out(out);
+            }
+            Action::TreeNewSub => {
+                let out = self.tree.new_sub_here(&self.sessions);
                 return self.tree_out(out);
             }
             Action::TreeNew => {
@@ -1634,6 +1675,7 @@ impl UiState {
             Action::TreeFold => self.tree.fold(&self.sessions),
             Action::TreeHalfDown | Action::TreeHalfUp => self.tree.half_page(&self.sessions, a == Action::TreeHalfDown),
             Action::TreeYank => return self.tree_yank(),
+            Action::TreeScopeMain => self.tree.toggle_main_only(&self.sessions),
             Action::TreeScope => {
                 if self.tree.root.is_none() {
                     self.warn(t!("state.tree_scope_unknown"));
@@ -1704,6 +1746,7 @@ impl UiState {
             Action::WindowLeft | Action::WindowDown | Action::WindowUp | Action::WindowRight => return self.window_move(a),
             Action::Cancel => return Some(Effect::Cancel),
             Action::NewSession => return Some(Effect::NewSession(None)),
+            Action::NewSubSession => return self.new_sub_session(),
             // 상대 경로는 지금 세션의 폴더에서, ~는 집 폴더 (folder_pick.rs)
             Action::TasksJump => self.tasks_jump(),
             Action::NewSessionFolder => self.folder_pick = Some(crate::folder_pick::FolderPick::new(&self.sessions, &self.cwd, std::env::var("HOME").ok())),
@@ -2110,6 +2153,32 @@ mod tests {
         // 트리 동작은 트리에 있을 때만
         s.handle(Action::TreeDelete);
         assert!(s.confirm.is_none());
+    }
+
+    /// sub 만들기 (로드맵 P4-1): 지금 세션이 main이면 그 아래, sub면 그 main 아래. 폴더는 지금 세션의 폴더. 트리 s는 커서 줄의 main
+    #[test]
+    fn new_sub_goes_under_the_current_main() {
+        use crate::sessions::tests::info;
+        use porchr_proto::SessionState::Idle;
+        let mut s = fresh();
+        let sub = porchr_proto::SessionInfo { cwd: "/w/deep".into(), parent_session_id: Some("m".into()), ..info("s", Idle, 2, 2) };
+        s.sessions.set_all(vec![info("m", Idle, 1, 1), sub, info("o", Idle, 3, 3)]);
+        assert_eq!(s.handle(Action::NewSubSession), Some(Effect::NewSubSession { parent: "m".into(), cwd: "/w/deep".into() }), "sub면 그 main 아래, 지금 폴더");
+        s.session_id = "m".into();
+        assert_eq!(s.handle(Action::NewSubSession), Some(Effect::NewSubSession { parent: "m".into(), cwd: "/w".into() }));
+        // 트리: 커서 줄의 main (sub 줄이면 그 main), 폴더 줄은 알리기만
+        s.open_tree();
+        s.set_focus(Focus::Tree);
+        // 줄: [/w], o, m, s
+        assert_eq!(s.handle(Action::TreeNewSub), Some(Effect::NewSubSession { parent: "m".into(), cwd: "/w".into() }));
+        s.handle(Action::TreeDown);
+        assert_eq!(s.handle(Action::TreeNewSub), Some(Effect::NewSubSession { parent: "m".into(), cwd: "/w".into() }), "sub 줄이면 그 main");
+        s.handle(Action::TreeFirst);
+        s.handle(Action::TreeDown);
+        assert_eq!(s.handle(Action::TreeNewSub), Some(Effect::NewSubSession { parent: "o".into(), cwd: "/w".into() }), "sub가 없는 main도");
+        s.handle(Action::TreeFirst);
+        assert_eq!(s.handle(Action::TreeNewSub), None, "폴더 줄");
+        assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("main 줄")), "{:?}", s.notice);
     }
 
     #[test]
