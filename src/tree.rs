@@ -63,6 +63,8 @@ pub enum TreeOut {
     Open(String),
     /// 이 폴더에 새 세션
     New(String),
+    /// 이 main 아래에 sub 세션 (main id, 폴더): ADR-0018
+    NewSub(String, String),
     /// 이 세션들을 지운다 (확인 창을 먼저 띄운다)
     Delete(Vec<String>),
     /// 알린다 (수준: 없다는 정보, 여기서 할 수 없다는 주의)
@@ -515,6 +517,19 @@ impl Tree {
         match rows.get(self.cursor_index(&rows)) {
             Some(r) => TreeOut::New(r.cwd.to_string()),
             None => TreeOut::Notify(crate::state::Level::Info, t!("tree.no_sessions").into_owned()),
+        }
+    }
+
+    /// `s`: 커서 줄의 main 아래에 sub (sub 줄이면 그 main, ADR-0018). 폴더는 main의 폴더. 폴더 줄에서는 알리기만
+    pub fn new_sub_here(&self, sessions: &Sessions) -> TreeOut {
+        let rows = self.rows(sessions);
+        let Some(r) = rows.get(self.cursor_index(&rows)) else {
+            return TreeOut::Notify(crate::state::Level::Info, t!("tree.no_sessions").into_owned());
+        };
+        match (r.session, r.parent) {
+            (Some(_), Some(main)) => TreeOut::NewSub(main.to_string(), r.cwd.to_string()),
+            (Some(m), None) => TreeOut::NewSub(m.session_id.clone(), m.cwd.clone()),
+            (None, _) => TreeOut::Notify(crate::state::Level::Warn, t!("tree.sub_needs_session_row").into_owned()),
         }
     }
 

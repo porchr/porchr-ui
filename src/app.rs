@@ -206,8 +206,13 @@ impl App {
     }
 
     pub async fn create(client: &MuxClient, cwd: &str, permission_mode: Option<String>) -> Result<String> {
+        Self::create_in(client, cwd, permission_mode, None).await
+    }
+
+    /// `parent`가 있으면 그 main의 sub로 (ADR-0018). sub의 권한 모드는 코어가 부모 것으로 정한다 (모드를 주면 부모와 같아야 한다)
+    pub async fn create_in(client: &MuxClient, cwd: &str, permission_mode: Option<String>, parent: Option<String>) -> Result<String> {
         let r: CreateResult = client
-            .call_as(method::SESSION_CREATE, CreateParams { agent: "claude".into(), cwd: cwd.into(), permission_mode, parent_session_id: None })
+            .call_as(method::SESSION_CREATE, CreateParams { agent: "claude".into(), cwd: cwd.into(), permission_mode, parent_session_id: parent })
             .await?;
         Ok(r.session_id)
     }
@@ -433,8 +438,13 @@ impl App {
                 Err(e) => self.state.error(t!("app.cancel_failed", error = format!("{e:#}"))),
             },
             Effect::NewSession(cwd) => {
-                if let Err(e) = self.switch_to_new_session(cwd).await {
+                if let Err(e) = self.switch_to_new_session(cwd, None).await {
                     self.state.error(t!("app.new_session_failed", error = format!("{e:#}")));
+                }
+            }
+            Effect::NewSubSession { parent, cwd } => {
+                if let Err(e) = self.switch_to_new_session(Some(cwd), Some(parent)).await {
+                    self.state.error(t!("app.new_sub_failed", error = format!("{e:#}")));
                 }
             }
             Effect::DeleteSessions(ids) => self.delete_sessions(ids).await,
@@ -563,10 +573,12 @@ impl App {
         Flow::Continue
     }
 
-    async fn switch_to_new_session(&mut self, cwd: Option<String>) -> Result<()> {
+    async fn switch_to_new_session(&mut self, cwd: Option<String>, parent: Option<String>) -> Result<()> {
         let old = self.state.session_id.clone();
         let cwd = cwd.unwrap_or_else(|| self.state.cwd.clone());
-        let id = Self::create(&self.client, &cwd, self.new_session_mode.clone()).await?;
+        // sub는 부모의 권한 모드를 따른다: `--permission-mode`로 띄운 porchr-ui의 모드를 넘기지 않는다 (ADR-0035 결정 1)
+        let mode = if parent.is_some() { None } else { self.new_session_mode.clone() };
+        let id = Self::create_in(&self.client, &cwd, mode, parent).await?;
         self.attach(&id).await?;
         // 화면이 바뀌니 기록만 (로드맵 8b I7: 세션을 바꿀 때마다 뜨던 알림이 찾기 창을 덮었다)
         self.state.log(t!("app.new_session", id = short_id(&id), old = short_id(&old)));
