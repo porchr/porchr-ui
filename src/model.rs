@@ -162,7 +162,30 @@ impl ToolItem {
     }
 }
 
+/// porchr 세션 조율 도구 이름의 앞 (ADR-0035): `mcp__porchr__session_spawn` …
+pub const SESSION_TOOL_PREFIX: &str = "mcp__porchr__session_";
+
 impl ToolItem {
+    /// 조율 도구 블록이 가리키는 세션들 (로드맵 P4-2b): `session_spawn`은 띄운 sub(결과 글 `spawned sub session <id>`, porchr의 MCP 서버가
+    /// 쓰는 영어 한 모양), `session_send`는 `session_id`, `session_wait`는 `session_ids`. 앞 4글자 이상의 앞부분일 수 있다.
+    /// 조율 도구가 아니거나 아직 모르면 빈 목록
+    pub fn session_targets(&self) -> Vec<String> {
+        let Some(tool) = self.name.as_deref().and_then(|n| n.strip_prefix(SESSION_TOOL_PREFIX)) else { return vec![] };
+        let input = |k: &str| self.raw_input.as_ref().and_then(|v| v.get(k));
+        match tool {
+            "spawn" if self.status == ToolCallStatus::Completed => self
+                .output
+                .as_deref()
+                .and_then(|o| o.split("spawned sub session ").nth(1))
+                .and_then(|rest| rest.split_whitespace().next())
+                .map(|id| vec![id.to_string()])
+                .unwrap_or_default(),
+            "send" => input("session_id").and_then(Value::as_str).map(|id| vec![id.to_string()]).unwrap_or_default(),
+            "wait" => input("session_ids").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect(),
+            _ => vec![],
+        }
+    }
+
     /// `content`를 반영한다. diff가 있으면 diff를, 글이 있으면 결과 글을 바꾼다
     fn set_content(&mut self, content: &[ToolCallContent]) {
         let diffs: Vec<Diff> = content

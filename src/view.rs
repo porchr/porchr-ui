@@ -2215,8 +2215,13 @@ fn tool_lines(t: &ToolItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
         let name = subagent_name(t).map(|n| format!(" {n}")).unwrap_or_default();
         t!("view.subagent_summary", name = name, tools = tools, texts = texts).into_owned()
     };
+    // 조율 도구 (로드맵 P4-2b): 가리키는 세션마다 한 줄 (이름·지금 상태). 접혀 있으면 결과 첫 줄 대신이다 (실패면 오류 첫 줄 그대로)
+    let targets = if t.status == ToolCallStatus::Failed { vec![] } else { t.session_targets() };
+    v.extend(session_target_rows(&targets, width, cx));
     if t.collapsed {
-        if let Some(first) = t.output.as_deref().and_then(first_line) {
+        if !targets.is_empty() {
+            // 결과 글은 펴면 보인다
+        } else if let Some(first) = t.output.as_deref().and_then(first_line) {
             v.extend(prefixed_rows("  → ", &truncate(first, width.saturating_sub(4)), width, out, out_style));
         } else if let Some(i) = t.images.first() {
             v.extend(prefixed_rows("  → ", &image_line(i), width, out, out));
@@ -2288,6 +2293,43 @@ fn tool_lines(t: &ToolItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
         }
     }
     v
+}
+
+/// 조율 도구 블록의 세션 줄: `  ⇢ sub 1a2b3c4d "이름" · 도는 중 (Enter)`. 하나면 Enter로 간다는 표시, 넷이 넘으면 나머지 수
+fn session_target_rows(targets: &[String], width: usize, cx: &Cx) -> Vec<ScreenRow> {
+    const MAX: usize = 4;
+    let mut v = vec![];
+    for id in targets.iter().take(MAX) {
+        let mut text = format!("{} · {}", peer_name(id, cx), peer_state(cx.session(id)));
+        if targets.len() == 1 {
+            text.push_str(" (Enter)");
+        }
+        v.extend(prefixed_rows("  ⇢ ", &truncate(&text, width.saturating_sub(4)), width, hl(Hl::Info), hl(Hl::Info)));
+    }
+    if targets.len() > MAX {
+        v.extend(prefixed_rows("  ⇢ ", &t!("view.peer_more", n = targets.len() - MAX), width, hl(Hl::Info), dim()));
+    }
+    v
+}
+
+/// 다른 세션의 지금 상태 한마디: 답 대기 n · 도는 중 · 쉼 · 끝남, 우편함에 기다리는 글이 있으면 그 수. 목록에 없으면(지웠다) 그렇다고
+pub fn peer_state(info: Option<&porchr_proto::SessionInfo>) -> String {
+    let Some(i) = info else { return t!("view.peer_gone").into_owned() };
+    let mut s = if i.waiting() > 0 {
+        t!("view.peer_waiting", n = i.waiting()).into_owned()
+    } else {
+        match i.state {
+            SessionState::Running => t!("view.peer_running").into_owned(),
+            SessionState::AwaitingPermission => t!("view.peer_waiting", n = 1).into_owned(),
+            SessionState::Idle => t!("view.peer_idle").into_owned(),
+            SessionState::Exited => t!("view.peer_exited").into_owned(),
+            SessionState::Unknown => i.state.name().to_string(),
+        }
+    };
+    if i.queued_messages > 0 {
+        s.push_str(&format!(" · {}", t!("view.peer_queued", n = i.queued_messages)));
+    }
+    s
 }
 
 /// 에이전트 출력의 이름표 (ADR-0023 `agent_output`). 에이전트가 낸 JSON 줄은 원래 종류(`type/subtype`)를 두 언어 모두 그대로 쓴다
@@ -3276,6 +3318,73 @@ mod tests {
         assert_eq!(item_source(&s.transcript.items[first], CWD).as_deref(), Some("**w**를 맡아 줘\n\n둘째 문단"), "블록 원문은 받은 글 그대로");
         assert_eq!(peer_name("sub-0", &Cx::of(&s)), "sub sub-0002 \"w를 맡아 줘\"", "겹치지 않는 앞 4글자 이상이면 그 세션");
         assert_eq!(peer_name("su", &Cx::of(&s)), "세션 su", "4글자보다 짧으면 찾지 않는다");
+    }
+
+    #[test]
+    fn session_tool_blocks_show_the_target_sessions_and_enter_goes_to_one() {
+        use crate::keymap::Action;
+        use crate::sessions::tests::info;
+        use crate::state::Effect;
+        use porchr_proto::{ContentBlock, ToolCall, ToolCallContent, ToolCallStatus, ToolCallUpdate};
+        let mut s = state_with("multiturn", false);
+        let mut sub = info("709180e8-2cfb-4bfc", SessionState::Running, 2, 2);
+        sub.title = Some("w를 맡아 줘".into());
+        sub.parent_session_id = Some("main".into());
+        sub.queued_messages = 1;
+        let mut other = info("ab12cd34-0000", SessionState::Idle, 3, 3);
+        other.title = Some("다른 일".into());
+        s.sessions.set_all(vec![sub, other]);
+        let call = |id: &str, tool: &str, title: &str, input: serde_json::Value| {
+            EventBody::ToolCall(ToolCall {
+                tool_call_id: id.into(),
+                title: title.into(),
+                name: Some(format!("mcp__porchr__session_{tool}")),
+                kind: None,
+                status: None,
+                content: vec![],
+                locations: vec![],
+                raw_input: Some(input),
+                raw_output: None,
+                meta: None,
+            })
+        };
+        let done = |id: &str, status, text: &str| {
+            EventBody::ToolCallUpdate(ToolCallUpdate {
+                tool_call_id: id.into(),
+                status: Some(status),
+                content: Some(vec![ToolCallContent::Content { content: ContentBlock::text(text) }]),
+                ..Default::default()
+            })
+        };
+        push(&mut s, call("t1", "spawn", "sub 띄우기: w를 맡아 줘", serde_json::json!({"message": "w를 맡아 줘", "cwd": "w"})));
+        let spawn = s.transcript.items.len() - 1;
+        assert!(!screen(&mut s, 100, 40).contains("⇢"), "띄우기가 끝나기 전에는 sub를 모른다");
+        push(&mut s, done("t1", ToolCallStatus::Completed, "spawned sub session 709180e8-2cfb-4bfc in /w/w (permission mode: default). It started working on your message."));
+        push(&mut s, call("t2", "send", "세션 ab12cd34에 보내기: 덧붙임", serde_json::json!({"session_id": "ab12", "message": "덧붙임"})));
+        push(&mut s, done("t2", ToolCallStatus::Completed, "delivered to session ab12cd34-0000: it started a turn with your message."));
+        push(&mut s, call("t3", "wait", "세션 2개 기다리기", serde_json::json!({"session_ids": ["709180e8", "gone-0000"]})));
+        let wait = s.transcript.items.len() - 1;
+        push(&mut s, call("t4", "send", "세션 ab12cd34에 보내기: 실패", serde_json::json!({"session_id": "ab12cd34-0000", "message": "x"})));
+        push(&mut s, done("t4", ToolCallStatus::Failed, "inbound is refuse"));
+        let failed = s.transcript.items.len() - 1;
+        let scr = screen(&mut s, 100, 40);
+        assert!(scr.contains("  ⇢ sub 709180e8 \"w를 맡아 줘\" · 도는 중 · 우편함 1 (Enter)"), "띄운 sub 줄: 이름·상태·우편함\n{scr}");
+        assert!(!scr.contains("spawned sub session"), "접혀 있으면 결과 글 대신 sub 줄\n{scr}");
+        assert!(scr.contains("  ⇢ 세션 ab12cd34 \"다른 일\" · 쉼 (Enter)"), "보내기는 받는 세션 (에이전트가 준 앞부분으로 찾는다)\n{scr}");
+        let rows: Vec<&str> = scr.lines().map(str::trim_end).collect();
+        assert!(rows.contains(&"    ⇢ sub 709180e8 \"w를 맡아 줘\" · 도는 중 · 우편함 1") && rows.contains(&"    ⇢ 세션 gone-000 · 세션 목록에 없다"), "기다리기는 세션마다 한 줄, 여럿이면 (Enter) 없이\n{scr}");
+        assert!(scr.contains("→ inbound is refuse"), "실패면 오류 첫 줄 그대로\n{scr}");
+        s.focus = crate::keymap::Focus::Transcript;
+        s.selected = spawn;
+        assert_eq!(s.handle(Action::BlockToggle), Some(Effect::SwitchSession("709180e8-2cfb-4bfc".into())), "Enter로 띄운 sub에");
+        s.selected = wait;
+        assert_eq!(s.handle(Action::BlockToggle), None, "여럿이면 Enter는 펴기");
+        assert!(!s.transcript.items[wait].collapsed());
+        s.selected = failed;
+        assert_eq!(s.handle(Action::BlockToggle), None, "실패한 블록은 펴기");
+        s.selected = spawn;
+        s.handle(Action::BlockOpen);
+        assert!(screen(&mut s, 100, 40).contains("spawned sub session 709180e8"), "zo로 펴면 결과 글");
     }
 
     fn bg_list(v: Vec<porchr_proto::BackgroundTask>) -> EventBody {

@@ -563,6 +563,27 @@ view.peer_sub:
 view.peer_sub_named:
   en: "sub %{id} \"%{title}\""
   ko: "sub %{id} \"%{title}\""
+view.peer_running:
+  en: "running"
+  ko: "도는 중"
+view.peer_idle:
+  en: "idle"
+  ko: "쉼"
+view.peer_exited:
+  en: "exited"
+  ko: "끝남"
+view.peer_waiting:
+  en: "waiting for you %{n}"
+  ko: "답 대기 %{n}"
+view.peer_queued:
+  en: "inbox %{n}"
+  ko: "우편함 %{n}"
+view.peer_gone:
+  en: "not in the session list"
+  ko: "세션 목록에 없다"
+view.peer_more:
+  en: "%{n} more"
+  ko: "%{n}개 더"
 view.mail_from:
   en: "Message from %{who} (Enter)"
   ko: "%{who}가 보낸 글 (Enter)"

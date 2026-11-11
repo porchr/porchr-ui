@@ -703,6 +703,18 @@ impl UiState {
     }
 
     /// 세션을 바꿀 때: 새 세션의 상태로 시작하고, 세션과 상관없는 것(세션 목록, 곁 창, 버전 경고, 연결)은 그대로 가져간다
+    /// 고른 블록이 조율 도구 블록이고 가리키는 세션이 목록에 하나 있으면 그 세션 id (로드맵 P4-2b)
+    fn tool_session_target(&self) -> Option<String> {
+        let Some(Item::Tool(t)) = self.transcript.items.get(self.selected) else { return None };
+        if t.status == porchr_proto::ToolCallStatus::Failed {
+            return None;
+        }
+        match t.session_targets().as_slice() {
+            [one] => crate::view::Cx::of(self).session(one).map(|i| i.session_id.clone()),
+            _ => None,
+        }
+    }
+
     pub fn for_session(&mut self, info: &porchr_proto::SessionInfo) -> UiState {
         let mut st = UiState::new(info.session_id.clone(), info.cwd.clone(), info.permission_mode.clone());
         st.transcript.status.state = Some(info.state);
@@ -1559,6 +1571,10 @@ impl UiState {
             Action::BlockToggle if self.transcript.items.get(self.selected).and_then(Item::linked_session).is_some() => {
                 let id = self.transcript.items[self.selected].linked_session().unwrap_or_default().to_string();
                 return Some(Effect::SwitchSession(id));
+            }
+            // 조율 도구 블록이 가리키는 세션이 하나면 그 세션으로 (로드맵 P4-2b). 펴기·접기는 zo zc
+            Action::BlockToggle if self.tool_session_target().is_some() => {
+                return self.tool_session_target().map(Effect::SwitchSession);
             }
             Action::BlockToggle | Action::BlockFull | Action::BlockClose => {
                 if let Some(item) = self.transcript.items.get_mut(self.selected) {
