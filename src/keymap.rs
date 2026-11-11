@@ -139,6 +139,8 @@ pub enum Action {
     TreeHalfDown,
     TreeHalfUp,
     TreeScope,
+    /// 지금 main만 보기 ↔ 그 전 범위 (로드맵 P4-1, ADR-0018)
+    TreeScopeMain,
     /// 커서 줄의 세션 id(폴더 줄이면 폴더 경로)를 복사한다 (로드맵 T9)
     TreeYank,
     /// 맥락 보드 (단계 5-2, board.rs): 열기/닫기(열면 보드로), 대화 창의 지금 블록(visual이면 고른 글)을 보드에
@@ -359,6 +361,7 @@ impl Action {
         Action::TreeHalfDown,
         Action::TreeHalfUp,
         Action::TreeScope,
+        Action::TreeScopeMain,
         Action::TreeYank,
         Action::BoardToggle,
         Action::BoardAddBlock,
@@ -504,6 +507,7 @@ impl Action {
             Action::TreeHalfDown => "tree.half_down",
             Action::TreeHalfUp => "tree.half_up",
             Action::TreeScope => "tree.scope",
+            Action::TreeScopeMain => "tree.scope_main",
             Action::TreeYank => "tree.yank",
             Action::BoardToggle => "board.toggle",
             Action::BoardAddBlock => "board.add_block",
@@ -660,6 +664,7 @@ impl Action {
             Action::TreeHalfDown => t!("keymap.tree_half_down"),
             Action::TreeHalfUp => t!("keymap.tree_half_up"),
             Action::TreeScope => t!("keymap.tree_scope"),
+            Action::TreeScopeMain => t!("keymap.tree_scope_main"),
             Action::TreeYank => t!("keymap.tree_yank"),
             Action::BoardToggle => t!("keymap.board_toggle"),
             Action::BoardAddBlock => t!("keymap.board_add_block"),
@@ -811,6 +816,7 @@ pub const BUILTIN: &[(Place, &str, Action)] = &[
     (Place::Win(Focus::Tree), "PgDn", Action::TreeHalfDown),
     (Place::Win(Focus::Tree), "PgUp", Action::TreeHalfUp),
     (Place::Win(Focus::Tree), "H", Action::TreeScope),
+    (Place::Win(Focus::Tree), "M", Action::TreeScopeMain),
     (Place::Win(Focus::Tree), "Enter", Action::TreeOpen),
     (Place::Win(Focus::Tree), "Del", Action::TreeDelete),
     (Place::Win(Focus::Tree), "Esc", Action::FocusInput),
@@ -920,6 +926,7 @@ pub fn default_key(focus: Focus, key: &KeyEvent, global: bool) -> KeyResult {
             K::PageDown => A(Action::TreeHalfDown),
             K::PageUp => A(Action::TreeHalfUp),
             K::Char('H') => A(Action::TreeScope),
+            K::Char('M') => A(Action::TreeScopeMain),
             K::Enter => A(Action::TreeOpen),
             K::Delete => A(Action::TreeDelete),
             K::Esc => A(Action::FocusInput),

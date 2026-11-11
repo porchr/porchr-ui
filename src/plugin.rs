@@ -145,7 +145,8 @@
 //!   - `porchr.commands()`: 슬래시 명령 목록 (읽기만, `{name, description, hint, aliases, skill}`). 글 가운데 `/`에서는 `skill`인 것만 메뉴에 보인다
 //!   - 이름표: `Pmenu` `PmenuSel` `PmenuMatch` `PmenuExtra` `PmenuBorder` `ComplHint`(입력창의 흐린 글: 인자 힌트·낱말·다음 질문 추천)
 //! - `porchr.action(name)`, `porchr.notify(msg, level?)`, `porchr.state()`, `porchr.sessions()` (세션 목록, 읽기만, 만든 순서:
-//!   `{session_id, title, cwd, agent, state, waiting, created_ts, updated_ts, current}`).
+//!   `{session_id, title, cwd, agent, state, waiting, created_ts, updated_ts, current, parent_session_id}`. `parent_session_id`는 sub면
+//!   그 main, main이면 nil: 로드맵 P4-1).
 //!   `level`(로드맵 8b I7, nvim `vim.notify`의 수준): `"info"`(기본) `"warn"` `"error"`는 알림 창에 뜨고(테두리 색, 주의·오류는 제목),
 //!   `"debug"`는 지난 알림(`notify.history`)에만 남는다. 모르는 이름은 오류
 //! - `porchr.lang()` (로드맵 8b, ADR-0028·0032): porchr 글 언어 `"en"` | `"ko"` (설정 파일 맨 위 `lang`, 없으면 `"en"`).
@@ -162,6 +163,8 @@
 //!   `tree.half_down`·`tree.half_up`(반 화면: 보이는 곳과 커서를 같이, 보드와 같다).
 //!   `tree.scope`(모든 세션 ↔ 진입 경로 아래. 진입 경로는 porchr-ui를 띄운 폴더(`--cwd`)이고 기본은 그 아래 세션만,
 //!   지금 세션은 늘 보인다. 고른 것은 그 porchr-ui를 닫을 때까지. 답 대기 수·`session.next_waiting`은 범위와 상관없이 모든 세션).
+//!   로드맵 P4-1 (ADR-0018): 트리는 경로 > main > sub. sub가 있는 main 줄도 `h` `l` `za`로 접는 블록이다 (Enter는 그 세션으로).
+//!   `tree.scope_main`(지금 세션의 main과 그 sub만 ↔ 그 전 범위. `tree.scope`는 이것을 끈다).
 //!   로드맵 5b: `tree.yank`(커서 세션의 id 전체, 폴더 줄이면 폴더 경로. 본문 `y`와 같이 레지스터에, 클립보드를 쓰면 시스템 클립보드에도),
 //!   `session.new_folder`(폴더 골라 새 세션 창, 어디서나. 창 안 키는 porchr-ui가 받는다: folder_pick.rs).
 //!   로드맵 8b3: `tasks.jump`(도는 백그라운드 작업을 띄운 도구 블록으로, 누를 때마다 다음 작업). state 표 `effort`(다음 메시지가 쓸
@@ -1359,6 +1362,7 @@ impl PluginHost {
                     "created_ts": i.created_ts,
                     "updated_ts": i.updated_ts,
                     "current": i.session_id == st.session_id,
+                    "parent_session_id": i.parent_session_id,
                 })
             })
             .collect();

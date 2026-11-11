@@ -493,10 +493,30 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
                 } else {
                     Style::new()
                 };
-                let room = w.saturating_sub(2 + 2 + 3).max(4);
-                spans.push(Span::raw("  "));
+                // main·sub (ADR-0018): sub가 있는 main은 접기 표시(폴더 줄과 같은 자리), sub는 한 칸 더 들여서.
+                // sub의 폴더가 main의 폴더와 다르면 그 상대 경로를 흐리게. 접힌 main에는 sub 수와 안쪽까지 합한 답 대기 수
+                let lead = match (row.parent, row.is_block(), row.collapsed) {
+                    (Some(_), _, _) => "    ",
+                    (None, true, true) => "▸ ",
+                    (None, true, false) => "▾ ",
+                    _ => "  ",
+                };
+                let rel = row
+                    .parent
+                    .and_then(|_| std::path::Path::new(&i.cwd).strip_prefix(row.cwd).ok())
+                    .map(|p| p.display().to_string())
+                    .filter(|p| !p.is_empty())
+                    .map(|p| format!(" · {p}"))
+                    .unwrap_or_default();
+                let count = if row.collapsed { format!(" ({})", row.count) } else { String::new() };
+                let wait = if row.collapsed && row.waiting > 0 { format!(" {}{}", icons::get(Icon::SessionWaiting), row.waiting) } else { String::new() };
+                let tail = format!("{rel}{count}");
+                let room = w.saturating_sub(2 + str_width(lead) + 3 + str_width(&tail) + str_width(&wait)).max(4);
+                spans.push(Span::styled(lead, dim()));
                 spans.push(Span::styled(format!("{mark:<3}"), mark_style));
                 spans.push(Span::styled(truncate(&crate::sessions::label(i), room), strong(name_style)));
+                spans.push(Span::styled(tail, dim()));
+                spans.push(Span::styled(wait, hl(Hl::StateWaiting).add_modifier(Modifier::BOLD)));
             }
         }
         lines.push(Line::from(spans));
@@ -525,6 +545,9 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
 /// 모든 세션 보기면 `모든 세션 n개`. 숨은 것이 없거나 진입 경로를 모르면 전처럼 `세션 n개`
 fn tree_title(s: &UiState, w: usize) -> String {
     let (shown, all) = s.tree.counts(&s.sessions);
+    if s.tree.main_only_shown(&s.sessions) {
+        return t!("view.tree_title_main", shown = shown, all = all).into_owned();
+    }
     match &s.tree.root {
         Some(root) if s.tree.under_root() && shown < all => {
             // 경로 말고 나머지 글의 폭을 빼고 남는 칸에 경로 (언어마다 경로 자리가 다르다)

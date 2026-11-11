@@ -87,6 +87,9 @@ view.tree_hint_cancel:
 view.tree_title_under:
   en: " Under %{path} %{shown}/%{all} "
   ko: " %{path} 아래 %{shown}/%{all} "
+view.tree_title_main:
+  en: " Current main only %{shown}/%{all} "
+  ko: " 지금 main만 %{shown}/%{all} "
 view.tree_title_all:
   en: " All sessions (%{n}) "
   ko: " 모든 세션 %{n}개 "

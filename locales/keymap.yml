@@ -192,6 +192,9 @@ keymap.tree_half_up:
 keymap.tree_scope:
   en: "All sessions ↔ under the launch folder"
   ko: "모든 세션 ↔ 띄운 폴더 아래"
+keymap.tree_scope_main:
+  en: "Current main only ↔ back"
+  ko: "지금 main만 ↔ 되돌리기"
 keymap.tree_yank:
   en: "Copy session id (on a folder: its path)"
   ko: "세션 id 복사 (폴더 줄이면 경로)"

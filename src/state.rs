@@ -1603,6 +1603,7 @@ impl UiState {
             | Action::TreeHalfDown
             | Action::TreeHalfUp
             | Action::TreeScope
+            | Action::TreeScopeMain
             | Action::TreeYank
                 if self.focus != Focus::Tree => {}
             Action::TreeDown => self.tree.step(&self.sessions, n),
@@ -1634,6 +1635,7 @@ impl UiState {
             Action::TreeFold => self.tree.fold(&self.sessions),
             Action::TreeHalfDown | Action::TreeHalfUp => self.tree.half_page(&self.sessions, a == Action::TreeHalfDown),
             Action::TreeYank => return self.tree_yank(),
+            Action::TreeScopeMain => self.tree.toggle_main_only(&self.sessions),
             Action::TreeScope => {
                 if self.tree.root.is_none() {
                     self.warn(t!("state.tree_scope_unknown"));
