@@ -796,8 +796,8 @@ pass "세션 트리 T-1: 띄운 폴더 아래 ↔ H 모든 세션, h l za 접기
 
 # --- main·sub 세션 (로드맵 P4-1, ADR-0018): 트리 경로 > main > sub, sub가 있는 main 줄의 h l za, M 지금 main만,
 #     트리 s·Space fs sub 만들기, 머리줄 sub 표시, 지우기 창 같이(y) / main만(m) ---
-"$BIN" stop > /dev/null
-export PORCHR_STATE_DIR="$TMP/state-sub"; answered
+# 앞 구역의 코어(그 세션들)는 그대로 두고, 따로 쓰는 소켓·상태 폴더로 코어를 하나 더 띄운다 (끝나면 끄고 되돌린다)
+export PORCHR_SOCKET="$TMP/core-sub.sock" PORCHR_STATE_DIR="$TMP/state-sub"; answered
 mkdir -p "$SANDBOX/fam/deep"
 M1="$("$BIN" new --cwd "$SANDBOX/fam")"
 S1="$("$BIN" new --cwd "$SANDBOX/fam" --parent "$M1")"
@@ -816,39 +816,40 @@ has "│    ·  다른 메인" || fail "sub가 없는 main 줄은 전과 같다"
 has "│  ▾ ·  메인 세션" || fail "sub가 있는 main 줄에 접기 표시"
 has "│      ·  sub 둘 · deep" || fail "sub는 main 아래 한 칸 더 들여서, 폴더가 다르면 main 폴더에서의 상대 경로"
 has "│❯     ·  sub 하나" || fail "커서는 지금 세션 (sub)"
-[ "$(line_of "sub 하나")" -gt "$(line_of "메인 세션")" ] && [ "$(line_of "메인 세션")" -gt "$(line_of "다른 메인")" ] || fail "main은 최근 것이 위, sub는 그 main 아래"
+[ "$(line_of "·  sub 하나")" -gt "$(line_of "·  메인 세션")" ] && [ "$(line_of "·  메인 세션")" -gt "$(line_of "·  다른 메인")" ] || fail "main은 최근 것이 위, sub는 그 main 아래"
 text "h"; wait_for "│❯ ▸ ·  메인 세션 (2)" || fail "h: sub 줄이면 그 main 줄로 올라가 접는다 (sub 수)"
-has "sub 하나" && fail "접힌 main의 sub 줄은 숨는다"
+has "·  sub 하나" && fail "접힌 main의 sub 줄은 숨는다"
 text "l"; wait_for "│❯ ▾ ·  메인 세션" || fail "l: 접힌 main을 편다"
 text "l"; wait_for "│❯     ·  sub 둘" || fail "l: 펼친 main이면 첫 sub로"
 text "za"; wait_for "│❯ ▸ ·  메인 세션 (2)" || fail "za: sub 줄이면 그 main을 접는다"
 text "za"; wait_for "│❯ ▾ ·  메인 세션" || fail "za: 편다"
 text "h"; text "h"; wait_for "│❯ ▸ .*fam (4)" || fail "접힌 main 줄의 h는 그 폴더로 올라가 접는다"
-text "l"; text "j"; text "j"; wait_for "│❯ ▾ ·  메인 세션"
-keys Enter; wait_for "^porchr · ${M1:0:8}" || fail "main 줄의 Enter는 main 세션으로 (ADR-0018 4번)"
-has "^porchr · ${M1:0:8} · .*의 sub" && fail "main의 머리줄에는 sub 표시가 없다"
+text "l"; text "jj"; wait_for "│❯ ▸ ·  메인 세션 (2)" || fail "폴더를 다시 펴도 접어 둔 main은 접힌 채"
+text "l"; wait_for "│❯ ▾ ·  메인 세션" || fail "l로 main을 편다"
+keys Enter; wait_for "┘porchr · ${M1:0:8}" || fail "main 줄의 Enter는 main 세션으로 (ADR-0018 4번)"
+has "┘porchr · ${M1:0:8} · .*의 sub" && fail "main의 머리줄에는 sub 표시가 없다"
 keys C-h; text "M"; wait_for "┌ 지금 main만 3/4 " || fail "M: 지금 main과 그 sub만, 제목에 보이는 수/모든 수"
-has "다른 메인" && fail "다른 main은 숨는다"
-has "sub 둘" || fail "지금 main의 sub는 보인다"
+has "·  다른 메인" && fail "다른 main은 숨는다"
+has "·  sub 둘" || fail "지금 main의 sub는 보인다"
 text "M"; wait_for "┌ 세션 4개" || fail "M으로 다시"
 text "?"; wait_for " 트리 키 " || fail "? 트리 키 도움말"
 has "지금 main만" && has "sub 세션 (이 main 아래)" || fail "도움말에 M·s"
 keys Escape; sleep 0.2
 text "gg"; text "j"; wait_for "│❯   ·  다른 메인"
-text "s"; wait_for "│  ▾ ·  다른 메인" || fail "s: 커서 main 아래에 sub를 만든다"
-N1="$("$BIN" ls | grep "부모=${M2:0:8}" | cut -d' ' -f1)"
+text "s"; wait_for "│. ▾ ·  다른 메인" || fail "s: 커서 main 아래에 sub를 만든다"
+N1="$("$BIN" ls | grep "부모=${M2:0:8}" | cut -d' ' -f1 || true)"
 [ -n "$N1" ] || fail "새 sub의 부모는 커서의 main: $("$BIN" ls)"
-wait_for "^porchr · ${N1:0:8} · ${M2:0:8}의 sub" || fail "새 sub로 간다"
+wait_for "┘porchr · ${N1:0:8} · ${M2:0:8}의 sub" || fail "새 sub로 간다"
 keys C-l; keys Space; text "fs"; wait_for "┌ 세션 6개" || fail "Space fs: 지금 세션이 sub면 그 main 아래에 sub"
 [ "$("$BIN" ls | grep -c "부모=${M2:0:8}")" = 2 ] || fail "Space fs로 만든 sub도 같은 main 아래: $("$BIN" ls)"
 pass "main·sub 트리: 경로 > main > sub, sub 줄 들여쓰기·상대 경로, main 줄 h l za·Enter, M 지금 main만, s·Space fs sub 만들기, 머리줄 sub 표시"
-keys C-h; text "gg"; text "jjj"; wait_for "│❯ ▾ ·  메인 세션"
+keys C-h; text "G"; text "h"; wait_for "│❯ ▸ ·  메인 세션 (2)" || fail "G h: 맨 아래 sub에서 그 main으로 올라가 접는다"
 text "d"; wait_for "세션 1개 지우기" || fail "main 지우기 확인 창"
 has "· 메인 세션 · sub 2개" || fail "확인 창에 딸린 sub 수"
 has "m main만" || fail "확인 창에 m main만 (sub는 main으로)"
 text "m"; wait_for "세션 1개를 휴지통으로 옮겼다" || fail "m: main만 지운다"
 [ -d "$PORCHR_STATE_DIR/trash/$M1" ] && [ -d "$PORCHR_STATE_DIR/sessions/$S1" ] || fail "main만 휴지통으로, sub는 남는다"
-wait_for "│    ·  sub 하나" || fail "남은 sub는 main 줄로 올라간다"
+wait_for "│.   ·  sub 하나" || fail "남은 sub는 main 줄로 올라간다"
 "$BIN" ls | grep "^$S2 " | grep -q "부모=" && fail "남은 sub는 코어에서도 main"
 text "gg"; text "j"; wait_for "│❯ ▾ ·  다른 메인"
 text "d"; wait_for "· 다른 메인 · sub 2개" || fail "sub가 있는 main"
@@ -857,6 +858,9 @@ text "y"; wait_for "세션 3개를 휴지통으로 옮겼다" || fail "y: sub까
 wait_for "지금 세션을 지워서 " || fail "지금 세션(sub)이 같이 지워지면 다른 세션으로"
 keys C-l; keys Space; text "qq"; wait_for "\[ui 끝남\]"
 pass "main·sub 지우기: 확인 창의 sub 수, m main만(sub는 main으로), y 같이(지금 세션이 sub여도)"
+# 다음 구역은 앞 트리 구역의 코어와 세션(U1)을 쓴다
+"$BIN" stop > /dev/null
+export PORCHR_SOCKET="$TMP/core.sock" PORCHR_STATE_DIR="$TMP/state-tree"
 
 # --- 새 세션 폴더 지정·작은 것 (로드맵 5b): 트리 y 세션 id 복사(입력창에 P로 붙여 확인), Space sg에 세션 id 앞자리,
 #     Space fN 폴더 골라 새 세션(최근 폴더, 경로 Tab 채우기, 없는 폴더는 만들지 않는다), 트리 A ---
