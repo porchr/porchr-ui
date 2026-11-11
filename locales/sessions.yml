@@ -3,6 +3,9 @@ _version: 2
 sessions.plan_approval:
   en: "Plan approval"
   ko: "계획 승인"
+sessions.held:
+  en: "Held message: %{title}"
+  ko: "잡아 둔 글: %{title}"
 sessions.permission:
   en: "Permission request: %{title}"
   ko: "권한 요청: %{title}"

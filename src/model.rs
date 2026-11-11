@@ -332,6 +332,13 @@ pub fn question_fields(q: &ElicitationRequest) -> Vec<(&String, &ElicitationProp
     v
 }
 
+/// 받는 세션이 우회 모드라 코어가 잡아 둔 우편함 글의 요청이면 보낸 세션 (ADR-0035 결정 9, 로드맵 P4-2b). 요청 id가 `porchr-hold-<글 id>`이고
+/// 입력에 `fromSessionId`·`text`가 있다 (코어가 만든 요청 모양). 답은 코어가 준 둘 (전한다·버린다)
+pub fn held_from(p: &PendingPermission) -> Option<&str> {
+    p.request_id.strip_prefix("porchr-hold-")?;
+    p.tool_call.raw_input.as_ref()?.get("fromSessionId")?.as_str()
+}
+
 /// 권한 요청의 글 내용 (계획 승인이면 계획 글)
 pub fn permission_text(p: &PendingPermission) -> Option<String> {
     let texts: Vec<&str> = p

@@ -310,6 +310,9 @@ view.plan_title:
 view.permission_more_lines:
   en: "… (%{n} more lines, expand the tool block in the conversation)"
   ko: "… (%{n}줄 더, 대화 창의 도구 블록에서 펼친다)"
+view.held_title:
+  en: " Held message%{more} "
+  ko: " 잡아 둔 글%{more} "
 view.permission_title:
   en: " Permission request%{more} "
   ko: " 권한 요청%{more} "
@@ -499,6 +502,9 @@ view.output_answered_error:
 view.raw_json:
   en: "Raw JSON:\n%{json}"
   ko: "원래 JSON:\n%{json}"
+view.held_head:
+  en: "Held message · %{title}"
+  ko: "잡아 둔 글 · %{title}"
 view.permission_head:
   en: "Permission request · %{title}"
   ko: "권한 요청 · %{title}"

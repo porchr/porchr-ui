@@ -5,7 +5,7 @@
 use crate::ask::{AskState, Row, TextPurpose};
 use crate::describe::{first_line, shorten, ToolView};
 use crate::keymap::Focus;
-use crate::model::{permission_text, question_fields, Ask, Item, MessageItem, OutputItem, PermissionItem, QuestionItem, Status, ToolItem};
+use crate::model::{held_from, permission_text, question_fields, Ask, Item, MessageItem, OutputItem, PermissionItem, QuestionItem, Status, ToolItem};
 use crate::state::UiState;
 use crate::icons::{self, Icon};
 use crate::theme::{hl, Hl};
@@ -508,7 +508,9 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
                 };
                 let count = if row.collapsed { format!(" ({})", row.count) } else { String::new() };
                 let wait = if row.collapsed && row.waiting > 0 { format!(" {}{}", icons::get(Icon::SessionWaiting), row.waiting) } else { String::new() };
-                let avail = w.saturating_sub(2 + str_width(lead) + 3 + str_width(&count) + str_width(&wait));
+                // 우편함에 전하기를 기다리는 글 수 (턴이 끝나면 전한다, 로드맵 P4-2b)
+                let mail = if i.queued_messages > 0 { format!(" {}{}", icons::get(Icon::Mail), i.queued_messages) } else { String::new() };
+                let avail = w.saturating_sub(2 + str_width(lead) + 3 + str_width(&count) + str_width(&mail) + str_width(&wait));
                 // 상대 경로는 이름 몫(TREE_NAME_MIN칸)을 남기고 남는 칸에, 넘치면 앞을 자른다 (검토 R5). 6칸도 없으면 뺀다
                 let rel_room = avail.saturating_sub(TREE_NAME_MIN);
                 let rel = row
@@ -524,6 +526,7 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
                 spans.push(Span::styled(format!("{mark:<3}"), mark_style));
                 spans.push(Span::styled(truncate(&crate::sessions::label(i), room), strong(name_style)));
                 spans.push(Span::styled(tail, dim()));
+                spans.push(Span::styled(mail, hl(Hl::Info)));
                 spans.push(Span::styled(wait, hl(Hl::StateWaiting).add_modifier(Modifier::BOLD)));
             }
         }
@@ -1667,6 +1670,12 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
             body.extend(crate::markdown::render(&plan, width, Style::new()));
             t!("view.plan_title", more = more).into_owned()
         }
+        // 잡아 둔 우편함 글 (받는 세션이 우회 모드, 로드맵 P4-2b): 코어가 붙인 제목(보낸 세션)과 글 전부. 길면 계획 글처럼 넘기며 본다
+        Ask::Permission(p) if held_from(p).is_some() => {
+            body.extend(prefixed("", &permission_title(&p.tool_call, &s.cwd), width, Style::new(), Style::new().add_modifier(Modifier::BOLD)));
+            body.extend(styled_lines(&permission_text(p).unwrap_or_default(), width, Style::new()));
+            t!("view.held_title", more = more).into_owned()
+        }
         Ask::Permission(p) => {
             body.extend(prefixed("", &permission_title(&p.tool_call, &s.cwd), width, Style::new(), Style::new().add_modifier(Modifier::BOLD)));
             let detail = permission_detail(&p.tool_call);
@@ -2433,14 +2442,19 @@ fn output_lines(o: &OutputItem, width: usize) -> Vec<ScreenRow> {
 
 fn permission_lines(p: &PermissionItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
     let cwd = cx.cwd;
-    let head = t!("view.permission_head", title = permission_title(&p.request.tool_call, cwd));
-    let mut v = prefixed_rows(&format!("{} ", icons::get(Icon::Permission)), &head, width, hl(Hl::Asking), hl(Hl::Asking));
+    let held = held_from(&p.request).is_some();
+    let (icon, head) = match held {
+        true => (Icon::Mail, t!("view.held_head", title = permission_title(&p.request.tool_call, cwd))),
+        false => (Icon::Permission, t!("view.permission_head", title = permission_title(&p.request.tool_call, cwd))),
+    };
+    let mut v = prefixed_rows(&format!("{} ", icons::get(icon)), &head, width, hl(Hl::Asking), hl(Hl::Asking));
     let who = p.by.clone().unwrap_or_default();
     let why = p.message.clone().map(|m| format!(" {m}")).unwrap_or_default();
     // "이번 세션 동안 허용"처럼 한 번이 아닌 답을 골랐으면 그 이름을 보여 준다
     let chosen = p.option_id.as_ref().and_then(|id| p.request.options.iter().find(|o| &o.option_id == id));
+    // 잡아 둔 글의 답은 코어가 준 이름 그대로 (전한다)
     let allow_name = match chosen {
-        Some(o) if o.kind == PermissionOptionKind::AllowAlways => o.name.clone(),
+        Some(o) if o.kind == PermissionOptionKind::AllowAlways || held => o.name.clone(),
         _ => t!("view.decision_allowed").into_owned(),
     };
     let (text, style) = match p.decision {
@@ -2451,6 +2465,12 @@ fn permission_lines(p: &PermissionItem, width: usize, cx: &Cx) -> Vec<ScreenRow>
         Some(Decision::Unknown) => (t!("view.decision_ended", who = who, why = why).into_owned(), dim()),
     };
     v.extend(prefixed_rows("  ", &text, width, style, style));
+    // 잡아 둔 글은 글 전부를 대화에 남긴다 (무엇을 전했나·버렸나)
+    if held {
+        if let Some(text) = permission_text(&p.request) {
+            v.extend(prefixed_rows("  ", &text, width, Style::new(), Style::new()));
+        }
+    }
     // 계획 승인이면 계획 글을 대화에 남긴다
     if p.request.tool_call.name.as_deref() == Some("ExitPlanMode") {
         if let Some(plan) = permission_text(&p.request) {
@@ -3491,6 +3511,59 @@ mod tests {
         assert_eq!(resting.handle(Action::SubsJump), None);
         let scr = screen(&mut resting, 120, 24);
         assert!(!scr.contains("⇉") && scr.contains("이 main의 도는 sub가 없다"), "도는 sub가 없으면 줄이 없고 누르면 알린다\n{scr}");
+    }
+
+    #[test]
+    fn held_mail_asks_with_the_sender_and_the_whole_text_and_tree_counts_the_inbox() {
+        use crate::keymap::Action;
+        use crate::sessions::tests::info;
+        use porchr_proto::{ContentBlock, PermissionOption, PermissionOptionKind, PermissionRequest, PermissionResolved, ToolCallContent, ToolCallUpdate};
+        let mut s = state_with("multiturn", false);
+        let text = "잡아 둘 글\n둘째 줄\n셋째 줄\n넷째 줄\n다섯째 줄";
+        let req = PermissionRequest {
+            request_id: "porchr-hold-l1".into(),
+            tool_call: ToolCallUpdate {
+                tool_call_id: "porchr-hold-l1".into(),
+                title: Some("세션 main-000 \"일을 나눠\"가 보낸 글 (잡아 둠: 이 세션은 우회 모드다)".into()),
+                content: Some(vec![ToolCallContent::Content { content: ContentBlock::text(text) }]),
+                raw_input: Some(serde_json::json!({"fromSessionId": "main-0001", "messageId": "l1", "text": text})),
+                ..Default::default()
+            },
+            options: vec![
+                PermissionOption { option_id: "deliver".into(), name: "전한다".into(), kind: PermissionOptionKind::AllowOnce },
+                PermissionOption { option_id: "drop".into(), name: "버린다".into(), kind: PermissionOptionKind::RejectOnce },
+            ],
+            meta: None,
+        };
+        let mut news = info("x", SessionState::Idle, 1, 1);
+        s.sessions.set_all(vec![news.clone()]);
+        news.pending_permissions.push(req.pending());
+        assert_eq!(s.sessions.update(news)[0].what, "잡아 둔 글: 세션 main-000 \"일을 나눠\"가 보낸 글 (잡아 둠: 이 세션은 우회 모드다)", "알림 글");
+        push(&mut s, EventBody::PermissionRequest(req));
+        let scr = screen(&mut s, 100, 40);
+        assert!(scr.contains(" 잡아 둔 글 "), "답 창 제목\n{scr}");
+        assert!(scr.contains("다섯째 줄"), "답 창에 글 전부 (권한 요청처럼 세 줄로 줄이지 않는다)\n{scr}");
+        assert!(scr.contains("1. 전한다") && scr.contains("2. 버린다"), "{scr}");
+        assert!(!scr.contains("fromSessionId"), "입력 JSON은 보이지 않는다\n{scr}");
+        assert!(scr.contains("✉ 잡아 둔 글 · 세션 main-000"), "대화의 블록 머리\n{scr}");
+        push(&mut s, EventBody::PermissionResolved(PermissionResolved {
+            request_id: "porchr-hold-l1".into(),
+            decision: Decision::Allow,
+            option_id: Some("deliver".into()),
+            by: "porchr-ui".into(),
+            message: None,
+            sent_message: None,
+        }));
+        let scr = screen(&mut s, 100, 40);
+        assert!(scr.contains("→ 전한다 (porchr-ui)"), "답은 코어가 준 이름 그대로\n{scr}");
+        assert!(scr.contains("  다섯째 줄"), "대화에 무엇을 전했는지 글 전부\n{scr}");
+        // 트리: 우편함에 기다리는 글 수
+        let mut me = info(&s.session_id, SessionState::Running, 1, 1);
+        me.queued_messages = 2;
+        s.sessions.set_all(vec![me]);
+        s.handle(Action::TreeToggle);
+        let scr = screen(&mut s, 120, 20);
+        assert!(scr.lines().any(|l| l.contains(&format!("세션 {}", s.session_id)) && l.contains("✉2")), "트리 세션 줄에 우편함 수\n{scr}");
     }
 
     fn bg_list(v: Vec<porchr_proto::BackgroundTask>) -> EventBody {
