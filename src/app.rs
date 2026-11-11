@@ -207,7 +207,7 @@ impl App {
 
     pub async fn create(client: &MuxClient, cwd: &str, permission_mode: Option<String>) -> Result<String> {
         let r: CreateResult = client
-            .call_as(method::SESSION_CREATE, CreateParams { agent: "claude".into(), cwd: cwd.into(), permission_mode })
+            .call_as(method::SESSION_CREATE, CreateParams { agent: "claude".into(), cwd: cwd.into(), permission_mode, parent_session_id: None })
             .await?;
         Ok(r.session_id)
     }
