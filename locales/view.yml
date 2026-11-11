@@ -591,7 +591,7 @@ view.peer_more:
   en: "%{n} more"
   ko: "%{n}개 더"
 view.subs_count:
-  en: "running subs %{n}"
+  en: "%{n} running subs"
   ko: "도는 sub %{n}"
 view.mail_from:
   en: "Message from %{who} (Enter)"
