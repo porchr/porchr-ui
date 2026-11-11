@@ -24,3 +24,6 @@ search_all.kind_board:
 search_all.kind_output:
   en: "output"
   ko: "출력"
+search_all.kind_message:
+  en: "message"
+  ko: "받은 글"

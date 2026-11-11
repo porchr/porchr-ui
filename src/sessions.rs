@@ -291,6 +291,8 @@ pub mod tests {
             cleared_from: None,
             cleared_to: vec![],
             parent_session_id: None,
+            spawned_by: None,
+            queued_messages: 0,
         }
     }
 
