@@ -52,6 +52,22 @@ pub fn step_of<'a>(flow: &'a FlowInfo, session: &str) -> Option<&'a FlowStepInfo
     flow.steps.iter().find(|s| s.session_id == session || s.earlier_session_ids.iter().any(|e| e == session))
 }
 
+/// 이 세션의 단계를 코어가 넘기지 않을 까닭 (이미 넘겼다, 넘기기가 걸려 있다, `/clear`로 갈린 새 세션이 그 단계를 잇는다)
+fn handoff_refused(flow: &FlowInfo, session: &str) -> Option<String> {
+    let st = step_of(flow, session)?;
+    if st.session_id != session {
+        return Some(t!("flow_state.refused_cleared", id = crate::sessions::short(&st.session_id)).into_owned());
+    }
+    if let Some(next) = flow.steps.iter().find(|x| x.index == st.index + 1) {
+        return Some(t!("flow_state.refused_done", step = step_badge(next.index, &next.name), id = crate::sessions::short(&next.session_id)).into_owned());
+    }
+    match st.handoff.as_ref().map(|h| h.state) {
+        Some(HandoffState::Awaiting) => Some(t!("flow_state.refused_awaiting").into_owned()),
+        Some(HandoffState::Approved) => Some(t!("flow_state.refused_approved").into_owned()),
+        _ => None,
+    }
+}
+
 /// 흐름 보기의 줄들: (보는 세션 표시, `① 요청 파악`, 상태, 세션 이름). key는 단계 세션, 미리 보기는 보고 파일 글
 fn flow_rows(flow: &FlowInfo, sessions: &Sessions, here: &str) -> Vec<ListRow> {
     flow.steps
@@ -59,7 +75,8 @@ fn flow_rows(flow: &FlowInfo, sessions: &Sessions, here: &str) -> Vec<ListRow> {
         .map(|st| {
             let mark = if step_of(flow, here).is_some_and(|h| h.index == st.index) { "●" } else { "" };
             let who = match sessions.get(&st.session_id) {
-                Some(i) => t!("flow_state.session", id = crate::sessions::short(&st.session_id), title = crate::sessions::label(i)).into_owned(),
+                // 이름이 길면 줄인다 (마지막 칸은 감싸서 그린다: 첫 글이 이름인 단계 세션은 길다)
+                Some(i) => t!("flow_state.session", id = crate::sessions::short(&st.session_id), title = crate::view::truncate(&crate::sessions::label(i), 40)).into_owned(),
                 None => t!("flow_state.session_gone", id = crate::sessions::short(&st.session_id)).into_owned(),
             };
             let report = match st.report_path.as_deref() {
@@ -143,18 +160,29 @@ impl UiState {
         }
     }
 
-    /// 사용자가 직접 넘기기 (`flow.handoff`, ADR-0036 결정 2): 입력창의 글이 보고, 비었으면 이 세션 에이전트의 마지막 글
-    /// (`porchr handoff --last`와 같다). 확인 창을 거친다. sub는 넘기지 못한다 (코어도 막는다)
+    /// 사용자가 직접 넘기기 (`flow.handoff`, ADR-0036 결정 2): 입력창의 글이 보고, 비었으면 마지막으로 끝난 턴의 마지막 에이전트 글
+    /// (`porchr handoff --last`처럼 끝난 턴의 글. 턴이 도는 동안은 입력창의 글만: 흘러 들어오는 글이나 중간 글이 보고가 되지 않게, 검토 R1).
+    /// 확인 창을 거친다. 코어가 받지 않을 것(sub, 이미 넘긴 단계, 넘기기가 걸린 단계, `/clear`로 갈린 앞 세션)은 미리 알리기만 (검토 R8)
     pub fn flow_handoff_confirm(&mut self) {
         if let Some(main) = self.sessions.get(&self.session_id).and_then(|i| i.parent_session_id.clone()) {
             self.warn(t!("flow_state.sub_cannot", main = crate::sessions::short(&main)));
             return;
         }
+        if let Some(why) = self.current_flow().and_then(|f| handoff_refused(f, &self.session_id)) {
+            self.warn(why);
+            return;
+        }
         let typed = self.input.text().trim().to_string();
+        let in_turn = self.transcript.status.state.is_some_and(|s| s.in_turn());
         let (report, from_input) = if !typed.is_empty() {
             (self.input.text().to_string(), true)
+        } else if in_turn {
+            self.warn(t!("flow_state.no_report_in_turn"));
+            return;
         } else {
-            match self.transcript.items.iter().rev().find_map(|i| match i {
+            // 마지막 턴(턴을 연 마지막 블록 뒤)의 마지막 에이전트 글
+            let start = self.transcript.turn_starts().last().copied().unwrap_or(0);
+            match self.transcript.items[start..].iter().rev().find_map(|i| match i {
                 Item::Agent { text, .. } if !text.trim().is_empty() => Some(text.clone()),
                 _ => None,
             }) {
@@ -173,7 +201,7 @@ impl UiState {
             Some(s) => t!("flow_state.confirm_from_step", step = s).into_owned(),
             None => t!("flow_state.confirm_new_flow").into_owned(),
         });
-        if self.transcript.status.state.is_some_and(|s| s.in_turn()) {
+        if in_turn {
             lines.push(t!("flow_state.confirm_after_turn").into_owned());
         }
         let first = report.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
@@ -302,5 +330,33 @@ pub mod tests {
         assert!(c.lines[0].contains("입력창의 글(1줄)"), "{:?}", c.lines);
         assert!(c.lines[1].contains("① 요청 파악"), "{:?}", c.lines);
         assert_eq!(c.yes, vec![Effect::FlowHandoff { report: "입력창의 보고".into(), from_input: true }]);
+        // 턴이 도는 동안은 입력창의 글만 (흘러 들어오는 글이 보고가 되지 않게, 검토 R1)
+        s.input.clear();
+        s.apply_event(&raw(2, EventBody::SessionState(porchr_proto::SessionStatePatch { state: Some(SessionState::Running), ..Default::default() })));
+        s.flow_handoff_confirm();
+        assert!(s.confirm.is_none(), "턴 중에 빈 입력창이면 넘기지 않는다");
+        s.input.insert_str("턴 중에 쓴 보고");
+        s.flow_handoff_confirm();
+        let c = s.confirm.take().expect("턴 중에도 입력창의 글이면 넘긴다");
+        assert!(c.lines.iter().any(|l| l.contains("그 턴이 끝나면")), "{:?}", c.lines);
+    }
+
+    /// 코어가 받지 않을 넘기기는 확인 창 없이 알린다 (검토 R8)
+    #[test]
+    fn handoff_refusals_are_told_before_asking() {
+        let mut s = UiState::new("s1".into(), "/w".into(), None);
+        s.sessions.set_all(vec![info("s1", SessionState::Idle, 1, 1), info("s2", SessionState::Idle, 2, 2)]);
+        s.input.insert_str("보고");
+        let done = flow(vec![("s1", "요청 파악", Some(HandoffState::Done)), ("s2", "분석", None)]);
+        assert!(handoff_refused(&done, "s1").is_some_and(|w| w.contains("이미 넘긴 단계") && w.contains("② 분석")));
+        assert!(handoff_refused(&done, "s2").is_none(), "마지막 단계는 넘긴다");
+        let awaiting = flow(vec![("s1", "요청 파악", Some(HandoffState::Awaiting))]);
+        assert!(handoff_refused(&awaiting, "s1").is_some_and(|w| w.contains("승인을 기다린다")));
+        let mut cleared = flow(vec![("s9", "요청 파악", None)]);
+        cleared.steps[0].earlier_session_ids = vec!["s1".into()];
+        assert!(handoff_refused(&cleared, "s1").is_some_and(|w| w.contains("s9")), "/clear로 갈린 앞 세션은 넘기지 않는다");
+        s.sessions.set_flows(vec![done]);
+        s.flow_handoff_confirm();
+        assert!(s.confirm.is_none());
     }
 }

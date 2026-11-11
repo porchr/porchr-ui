@@ -57,6 +57,21 @@ flow_state.sub_cannot:
 flow_state.no_report_text:
   en: "Nothing to hand off: write the report in the input, or the agent's last message becomes the report"
   ko: "넘길 보고가 없다: 입력창에 보고를 쓰거나, 비워 두면 에이전트의 마지막 글이 보고가 된다"
+flow_state.no_report_in_turn:
+  en: "A turn is running: write the report in the input (the agent's text is not finished yet)"
+  ko: "턴이 도는 중이다: 입력창에 보고를 쓴다 (에이전트의 글은 아직 끝나지 않았다)"
+flow_state.refused_cleared:
+  en: "This step continues in session %{id} (opened with /clear): hand off from there"
+  ko: "이 단계는 /clear로 연 세션 %{id}가 잇는다: 거기서 넘긴다"
+flow_state.refused_done:
+  en: "This step is already handed off (the next step %{step}: session %{id})"
+  ko: "이미 넘긴 단계다 (다음 단계 %{step}: 세션 %{id})"
+flow_state.refused_awaiting:
+  en: "A handoff of this step is waiting for your approval (the answer pane)"
+  ko: "이 단계의 넘기기가 승인을 기다린다 (답 창)"
+flow_state.refused_approved:
+  en: "A handoff of this step is approved: the next step starts when the turn ends"
+  ko: "이 단계의 넘기기를 승인했다: 턴이 끝나면 다음 단계가 뜬다"
 flow_state.confirm_title:
   en: " Flow handoff "
   ko: " 흐름 넘기기 "

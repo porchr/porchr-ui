@@ -363,15 +363,7 @@ impl App {
             .then(|| ev.payload.get("clearedTo").and_then(|v| v.as_str()).map(String::from))
             .flatten()
             .map(Effect::FollowCleared);
-        // 보던 단계가 다음 단계로 넘어갔다 (ADR-0036 결정 7): 이 세션이 앞 단계인 이어짐 이벤트면 다음 단계로 옮겨 간다 (`/clear`와 같이 지난 이벤트에서는 아니다)
-        let follow_flow = (ev.seq > self.state.replay_seq && ev.kind == "flow_handoff")
-            .then(|| ev.typed())
-            .flatten()
-            .and_then(|e| match e.body {
-                porchr_proto::EventBody::FlowHandoff(h) if h.from.session_id == ev.session_id && h.to.session_id != ev.session_id => Some(h),
-                _ => None,
-            })
-            .map(|h| Effect::FollowFlow(Box::new(h)));
+        let follow_flow = flow_follow_target(&ev, self.state.replay_seq).map(|h| Effect::FollowFlow(Box::new(h)));
         // 턴 끝 알림 (로드맵 8b I8): 구독한 때의 지난 이벤트를 다시 받는 동안(`replay_seq`까지)은 알리지 않는다
         if ev.seq > self.state.replay_seq && ev.kind == "turn_ended" {
             let ended = ev.typed().and_then(|e| match e.body {
@@ -797,7 +789,39 @@ fn tmux_select_pane(dir: char) {
     let _ = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
 }
 
+/// 보던 단계가 다음 단계로 넘어갔나 (ADR-0036 결정 7, 로드맵 P4-3b): 이 세션이 앞 단계인 실시간 이어짐 이벤트면 다음 단계.
+/// 지난 이벤트를 다시 받는 동안(`replay_seq`까지)은 아니다 (`/clear` 따라가기와 같다). 다음 단계 쪽 이벤트(맨 앞 줄)도 아니다
+pub fn flow_follow_target(ev: &RawEvent, replay_seq: u64) -> Option<porchr_proto::FlowHandoff> {
+    if ev.seq <= replay_seq || ev.kind != "flow_handoff" {
+        return None;
+    }
+    match ev.typed()?.body {
+        porchr_proto::EventBody::FlowHandoff(h) if h.from.session_id == ev.session_id && h.to.session_id != ev.session_id => Some(h),
+        _ => None,
+    }
+}
+
 /// 세션 id 앞 8글자
 pub fn short_id(id: &str) -> String {
     id.chars().take(8).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::tests::{handoff, raw};
+    use porchr_proto::HandoffBy;
+
+    /// 따라가기는 실시간이고 이 세션이 앞 단계인 이벤트만 (로드맵 P4-3b 검토 R11)
+    #[test]
+    fn follows_only_live_handoffs_out_of_this_session() {
+        // 시험 이벤트의 세션은 "s"
+        let out = raw(5, handoff("s", "next-1", HandoffBy::Agent, false));
+        assert_eq!(flow_follow_target(&out, 4).map(|h| h.to.session_id), Some("next-1".into()), "실시간 앞 단계 쪽 이벤트");
+        assert_eq!(flow_follow_target(&out, 5), None, "지난 이벤트를 다시 받는 동안은 아니다");
+        let into = raw(1, handoff("prev-1", "s", HandoffBy::Agent, false));
+        assert_eq!(flow_follow_target(&into, 0), None, "다음 단계 맨 앞 줄로는 옮기지 않는다");
+        let other = raw(6, crate::model::tests::mail("l1", "x", porchr_proto::SessionMessageKind::Message, "글"));
+        assert_eq!(flow_follow_target(&other, 0), None);
+    }
 }

@@ -1624,6 +1624,11 @@ has "보고 파일: " || fail "답 창에 보고 파일 자리"
 has "1\. 승인" && has "2\. 보고를 고쳐서 승인" && has "3\. 거절" || fail "답: 승인·고쳐서 승인·거절"
 settle; keys 2
 wait_for "EDITOR-OPEN" || fail "보고를 고쳐서 승인: \$EDITOR로 보고 파일"
+text "cancel"; keys Enter
+wait_for "승인하지 않았다" || fail "에디터가 0이 아니면(:cq) 승인하지 않는다"
+has "┌ 흐름 넘기기" || fail "문은 그대로 기다린다"
+settle; keys 2
+wait_for "EDITOR-OPEN" || fail "다시 고쳐서 승인"
 text "사용자가 고친 줄"; keys Enter
 wait_for '── 흐름: 단계 2 "분석" · 앞 단계(1 "요청 파악")는 세션 '"${FL1:0:8}"'에 있다 (Enter) ──' || fail "승인하면 보던 화면이 다음 단계로 따라간다 (맨 앞 이어짐 줄)"
 FL2="$(step_of 2)"; [ -n "$FL2" ] || fail "다음 단계 세션"

@@ -920,10 +920,6 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
     // 커서 줄의 미리 보기 (흐름 보기의 보고, 로드맵 P4-3b): 목록은 줄 수만큼(남는 높이의 절반까지), 그 아래 가름 줄과 미리 보기
     let all_h = h.saturating_sub(5) as usize;
     let detail = l.cursor_row().and_then(|r| r.detail.clone());
-    let list_h = match &detail {
-        Some(_) => rows.len().clamp(1, (all_h / 2).max(1)),
-        None => all_h,
-    };
     let ncols = rows.iter().map(|r| r.cells.len()).max().unwrap_or(1);
     // 마지막 칸 앞의 칸 폭 (화면의 절반까지)
     let mut widths: Vec<usize> = (0..ncols.saturating_sub(1)).map(|c| rows.iter().filter_map(|r| r.cells.get(c)).map(|x| str_width(x)).max().unwrap_or(0)).collect();
@@ -957,6 +953,11 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
                 Line::from(spans)
             })
             .collect()
+    };
+    // 미리 보기가 있으면 목록은 그린 줄 수만큼(남는 높이의 절반까지): 감싼 줄도 센다 (실제 claude로 찾음: 긴 세션 이름이 두 줄이 되어 첫 단계가 밀려났다)
+    let list_h = match &detail {
+        Some(_) => rows.iter().enumerate().map(|(i, r)| render(i, r).len()).sum::<usize>().clamp(1, (all_h / 2).max(1)),
+        None => all_h,
     };
     // 커서 줄이 보이게 맨 위 줄을 고친다
     l.top = l.top.min(cursor);
@@ -1330,9 +1331,10 @@ fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
         spans.push(Span::styled(t!("view.header_sub", main = main.chars().take(8).collect::<String>()).into_owned(), hl(Hl::TreeFolder)));
     }
     // 흐름의 단계면 그 단계 (로드맵 P4-3b, ADR-0036 결정 7)
+    // 단계 이름은 에이전트가 정할 수 있어서 길면 줄인다 (뒤의 상태·권한 모드가 밀리지 않게, 검토 R6)
     if let Some((n, name)) = s.sessions.get(&s.session_id).and_then(|i| Some((i.flow_step?, i.flow_step_name.clone().unwrap_or_default()))) {
         spans.push(sep());
-        spans.push(Span::styled(crate::flow_state::step_badge(n, &name), hl(Hl::Info)));
+        spans.push(Span::styled(truncate(&crate::flow_state::step_badge(n, &name), 24), hl(Hl::Info)));
     }
     let state = st.state.unwrap_or(SessionState::Idle);
     let state_hl = match state {
@@ -1708,7 +1710,16 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
         Ask::Permission(p) if flow_gate(p).is_some() => {
             let path = flow_gate(p).map(|g| g.report_path.to_string()).unwrap_or_default();
             body.extend(prefixed("", &permission_title(&p.tool_call, &s.cwd), width, Style::new(), Style::new().add_modifier(Modifier::BOLD)));
-            body.extend(crate::markdown::render(&permission_text(p).unwrap_or_default(), width, Style::new()));
+            // 승인하면 넘어가는 것은 그때의 보고 파일 글이다: 요청 뒤에 파일을 고쳤으면 그 글을 보인다 (검토 R2, PHILOSOPHY 3)
+            let asked = permission_text(p).unwrap_or_default();
+            let report = match s.gate_file.as_ref().filter(|(fp, _)| *fp == path) {
+                Some((_, now)) if now.trim_end() != asked.trim_end() => {
+                    body.extend(styled_lines(&t!("view.flow_gate_changed"), width, hl(Hl::Warn)));
+                    now.clone()
+                }
+                _ => asked,
+            };
+            body.extend(crate::markdown::render(&report, width, Style::new()));
             body.extend(styled_lines(&t!("view.flow_gate_file", path = home_short(&path)), width, dim()));
             t!("view.flow_gate_title", more = more).into_owned()
         }
@@ -2630,14 +2641,22 @@ fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
                 (None, Some(id)) => t!("view.cleared_from", what = what, id = short(id)),
                 (None, None) => t!("view.cleared", what = what),
             };
-            prefixed_rows("── ", &format!("{text} ──"), width, hl(Hl::Info), hl(Hl::Info))
+            prefixed_rows("── ", &format!("{text}{} ──", enter_mark(item.cleared_target(), cx)), width, hl(Hl::Info), hl(Hl::Info))
         }
         Item::Message(m) => {
             let mut v = message_head(m, width, cx);
             v.extend(crate::markdown::render_rows(&m.text, width, Style::new()));
             v
         }
-        Item::Flow(f) => prefixed_rows("── ", &format!("{} ──", flow_link_text(f)), width, hl(Hl::Info), hl(Hl::Info)),
+        Item::Flow(f) => prefixed_rows("── ", &format!("{}{} ──", flow_link_text(f), enter_mark(Some(f.target()), cx)), width, hl(Hl::Info), hl(Hl::Info)),
+    }
+}
+
+/// 이어짐 줄 끝의 ` (Enter)`: 가리키는 세션이 목록에 있을 때만 (지웠으면 Enter는 알리기만, 로드맵 P4-3b 검토 R7)
+fn enter_mark(target: Option<&str>, cx: &Cx) -> &'static str {
+    match target.and_then(|id| cx.session(id)) {
+        Some(_) => " (Enter)",
+        None => "",
     }
 }
 
@@ -3658,6 +3677,27 @@ mod tests {
         assert!(scr.contains("→ 보고를 고쳐서 승인 (porchr-ui)"), "답은 코어가 준 이름 그대로\n{scr}");
     }
 
+    /// 요청 뒤에 보고 파일을 고쳤으면 답 창은 그 글을 보인다: 승인하면 넘어가는 것은 파일이다 (검토 R2)
+    #[test]
+    fn flow_gate_shows_the_report_file_when_it_was_edited() {
+        let dir = std::env::temp_dir().join(format!("porchr-gate-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("01-요청-파악.md");
+        std::fs::write(&path, "처음 보고").unwrap();
+        let mut req = flow_gate_request("처음 보고");
+        req.tool_call.raw_input = Some(serde_json::json!({"reportPath": path.to_string_lossy()}));
+        let mut s = state_with("multiturn", false);
+        push(&mut s, EventBody::PermissionRequest(req));
+        let scr = screen(&mut s, 100, 30);
+        assert!(scr.contains("처음 보고") && !scr.contains("고쳤다: 승인하면"), "같으면 요청 글 그대로\n{scr}");
+        std::fs::write(&path, "고친 보고\n").unwrap();
+        s.tick();
+        let scr = screen(&mut s, 100, 30);
+        assert!(scr.contains("요청 뒤에 보고 파일을 고쳤다: 승인하면 이 글이 넘어간다") && scr.contains("고친 보고"), "{scr}");
+        assert!(!scr.contains("처음 보고"), "{scr}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// 흐름 이어짐 줄과 앞 단계 보고 줄 (로드맵 P4-3b)
     #[test]
     fn flow_link_lines_and_the_report_head() {
@@ -3677,6 +3717,9 @@ mod tests {
         assert_eq!(item_source(&s.transcript.items[0], CWD).as_deref(), Some("prev-0001"), "이어짐 줄을 복사하면 세션 id");
         let mut p = UiState::new("s".into(), CWD.into(), None);
         push(&mut p, handoff("s", "next-0002", HandoffBy::User, false));
+        let scr = screen(&mut p, 120, 10);
+        assert!(scr.contains("── 흐름: 다음 단계(2 \"분석\")는 세션 next-000에서 이어진다 ──"), "가리키는 세션이 목록에 없으면 (Enter)가 없다 (검토 R7)\n{scr}");
+        p.sessions.set_all(vec![info("next-0002", SessionState::Idle, 2, 2)]);
         let scr = screen(&mut p, 120, 10);
         assert!(scr.contains("── 흐름: 다음 단계(2 \"분석\")는 세션 next-000에서 이어진다 (Enter) ──"), "{scr}");
     }

@@ -535,20 +535,30 @@ async fn external_editor(
     let _ = execute!(out, keys.enable());
     terminal.clear()?;
     reader.resume();
-    let Some((status, mut later)) = status else { return Ok(()) };
+    let Some((status, later)) = status else {
+        // 에디터를 띄우지 못했다: 입력창 글을 담은 임시 파일은 지운다 (검토 R5. 파일 그대로 연 것은 지우지 않는다)
+        if then.is_none() {
+            let _ = std::fs::remove_file(&path);
+        }
+        return Ok(());
+    };
     // 파일 그대로 연 것: 읽지도 지우지도 않는다. 0으로 끝났을 때만 딸린 일 (`:cq`면 흐름의 문은 그대로 기다린다)
     if let Some(then) = then {
+        // 딸린 일(흐름의 문에 답)은 에디터가 떠 있는 동안 받은 알림이 만든 일보다 먼저: 그 일이 세션을 바꾸면 답이 다른 세션으로 간다 (검토 R3)
+        let mut effects = vec![];
         match status {
             Err(e) => app.state.error(t!("main.editor_wait_failed", editor = editor, error = e)),
             Ok(s) if !s.success() => {
                 let more = if then.is_some() { t!("main.edit_file_gate_waits") } else { "".into() };
                 app.state.warn(t!("main.edit_file_kept", why = editor::failed_file(&editor, s.code()), more = more));
             }
-            Ok(_) => later.extend(then),
+            Ok(_) => effects.extend(then),
         }
-        // 흐름 보기 창에서 연 보고 파일: 고친 글로 미리 보기를 다시 읽는다
+        effects.extend(later);
+        // 고친 글로 흐름 보기의 미리 보기·문 답 창의 보고를 다시 읽는다
         app.state.flow_view_refresh();
-        let _ = apply(app, later, notes).await;
+        app.state.refresh_gate_file();
+        let _ = apply(app, effects, notes).await;
         return Ok(());
     }
     let text = std::fs::read_to_string(&path);

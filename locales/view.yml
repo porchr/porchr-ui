@@ -317,17 +317,20 @@ view.flow_gate_file:
   en: "Report file: %{path}"
   ko: "보고 파일: %{path}"
 view.flow_gate_edit_desc:
-  en: "opens the report file in $EDITOR, approves when it closes"
-  ko: "$EDITOR로 보고 파일을 열고, 닫으면 승인"
+  en: "opens the report file in $EDITOR, approves when it closes (:cq cancels)"
+  ko: "$EDITOR로 보고 파일을 열고, 닫으면 승인 (:cq는 그만두기)"
+view.flow_gate_changed:
+  en: "The report file was edited after the request: approving hands off this text"
+  ko: "요청 뒤에 보고 파일을 고쳤다: 승인하면 이 글이 넘어간다"
 view.ask_hint_flow:
   en: "PgUp/PgDn report"
   ko: "PgUp/PgDn 보고"
 view.flow_to:
-  en: "Flow: the next step (%{index} \"%{name}\") continues in session %{id} (Enter)"
-  ko: "흐름: 다음 단계(%{index} \"%{name}\")는 세션 %{id}에서 이어진다 (Enter)"
+  en: "Flow: the next step (%{index} \"%{name}\") continues in session %{id}"
+  ko: "흐름: 다음 단계(%{index} \"%{name}\")는 세션 %{id}에서 이어진다"
 view.flow_from:
-  en: "Flow: step %{index} \"%{name}\" · the previous step (%{from} \"%{from_name}\") is in session %{id} (Enter)"
-  ko: "흐름: 단계 %{index} \"%{name}\" · 앞 단계(%{from} \"%{from_name}\")는 세션 %{id}에 있다 (Enter)"
+  en: "Flow: step %{index} \"%{name}\" · the previous step (%{from} \"%{from_name}\") is in session %{id}"
+  ko: "흐름: 단계 %{index} \"%{name}\" · 앞 단계(%{from} \"%{from_name}\")는 세션 %{id}에 있다"
 view.flow_report:
   en: "Report of step %{index} \"%{name}\" (%{how}) · %{who}"
   ko: "단계 %{index} \"%{name}\"의 보고 (%{how}) · %{who}"
@@ -584,11 +587,11 @@ view.turn_end:
   en: "── Turn end%{errors} ──"
   ko: "── 턴 끝%{errors} ──"
 view.cleared_to:
-  en: "%{what}: the new conversation continues in session %{id} (Enter)"
-  ko: "%{what}: 새 대화는 세션 %{id}에서 이어진다 (Enter)"
+  en: "%{what}: the new conversation continues in session %{id}"
+  ko: "%{what}: 새 대화는 세션 %{id}에서 이어진다"
 view.cleared_from:
-  en: "%{what}: the conversation before is in session %{id} (Enter)"
-  ko: "%{what}: 앞 대화는 세션 %{id}에 있다 (Enter)"
+  en: "%{what}: the conversation before is in session %{id}"
+  ko: "%{what}: 앞 대화는 세션 %{id}에 있다"
 view.cleared:
   en: "%{what}: a new conversation"
   ko: "%{what}: 새 대화"

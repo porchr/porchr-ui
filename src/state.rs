@@ -189,6 +189,9 @@ pub struct UiState {
     prev_focus: Focus,
     /// 답 창 (맨 앞의 권한 요청·질문). 없으면 기다리는 것이 없다
     pub ask: Option<AskState>,
+    /// 맨 앞 요청이 흐름의 문이면 그 보고 파일의 지금 글 (경로, 글). 승인하기 전에 고치면 그 글이 넘어가서 답 창이 보여 준다 (로드맵 P4-3b 검토 R2).
+    /// 문이 뜰 때, 0.5초마다(tick), `$EDITOR`에서 돌아올 때 다시 읽는다
+    pub gate_file: Option<(String, String)>,
     /// 답 창이 뜬 뒤 확정을 받지 않는 시간 (시험은 0)
     pub ask_settle: Duration,
     /// 모든 세션 (고르기 창, 곁 창, 다른 세션의 답 대기)
@@ -336,6 +339,7 @@ impl UiState {
             core_gap: None,
             prev_focus: Focus::Input,
             ask: None,
+            gate_file: None,
             ask_settle: SETTLE,
             md_cache: Default::default(),
             sessions: Sessions::default(),
@@ -706,6 +710,7 @@ impl UiState {
             return;
         }
         self.ask = first.map(|a| AskState::new(a, self.ask_settle));
+        self.refresh_gate_file();
     }
 
     /// 고른 블록이 조율 도구 블록이고 가리키는 세션이 목록에 하나 있으면 그 세션 id (로드맵 P4-2b)
@@ -1094,6 +1099,13 @@ impl UiState {
         if self.notice.as_ref().is_some_and(|(_, t)| t.elapsed() > NOTICE_TTL) {
             self.notice = None;
         }
+        self.refresh_gate_file();
+    }
+
+    /// 맨 앞 요청이 흐름의 문이면 보고 파일을 다시 읽는다 (`gate_file`). 읽지 못하면 요청에 담긴 글을 보인다
+    pub fn refresh_gate_file(&mut self) {
+        let path = self.transcript.pending.first().and_then(Ask::permission).and_then(crate::model::flow_gate).map(|g| g.report_path.to_string());
+        self.gate_file = path.and_then(|p| std::fs::read_to_string(&p).ok().map(|t| (p, t)));
     }
 
     /// 내장 키맵으로 키 하나 (플러그인이 없을 때). 자동완성 메뉴가 열려 있으면 ↑↓·Enter·Esc는 메뉴 것
@@ -1618,8 +1630,8 @@ impl UiState {
             // `/clear` 이어짐 줄 (ADR-0033), 받은 글·끝 보고 줄 (보낸 세션, 로드맵 P4-2b): 그 세션으로
             Action::BlockToggle if self.transcript.items.get(self.selected).and_then(Item::linked_session).is_some() => {
                 let id = self.transcript.items[self.selected].linked_session().unwrap_or_default().to_string();
-                // 보낸 세션을 지웠으면 바꾸기 오류 대신 알린다 (검토 R3)
-                if matches!(self.transcript.items[self.selected], Item::Message(_)) && self.sessions.get(&id).is_none() {
+                // 보낸 세션·이어짐 줄이 가리키는 세션을 지웠으면 바꾸기 오류 대신 알린다 (검토 R3, 로드맵 P4-3b 검토 R7)
+                if self.sessions.get(&id).is_none() {
                     self.notify(t!("state.peer_gone", id = crate::sessions::short(&id)));
                     return None;
                 }
