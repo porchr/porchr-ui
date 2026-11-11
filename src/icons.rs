@@ -56,6 +56,9 @@ pub enum Icon {
     /// 받은 글·sub의 끝 보고 블록 머리 (세션 우편함, 로드맵 P4-2b)
     Mail,
     MailReport,
+    /// 흐름: 사용자의 문(권한 요청 블록 머리), 앞 단계 보고 블록 머리 (로드맵 P4-3b)
+    FlowGate,
+    FlowReport,
     /// 입력창 밑 도는 sub 줄 (로드맵 P4-2b)
     Subs,
     /// 맥락 보드 항목 (단계 5-2): 결정, 정할 것, 할 일, 끝난 것(할 일·정할 것), 메모
@@ -93,6 +96,8 @@ impl Icon {
             Icon::Background => "↻",
             Icon::Mail => "✉",
             Icon::MailReport => "↩",
+            Icon::FlowGate => "⇥",
+            Icon::FlowReport => "⇤",
             Icon::Subs => "⇉",
             Icon::BoardDecision => "◆",
             Icon::BoardQuestion => "?",
@@ -128,6 +133,8 @@ impl Icon {
             Icon::Background => "\u{f085}",     // nf-fa-cogs
             Icon::Mail => "\u{f0e0}",           // nf-fa-envelope
             Icon::MailReport => "\u{f112}",     // nf-fa-reply
+            Icon::FlowGate => "\u{f064}",       // nf-fa-share
+            Icon::FlowReport => "\u{f090}",     // nf-fa-sign_in
             Icon::Subs => "\u{f0e8}",           // nf-fa-sitemap
             // 맥락 보드 (2026-11-05 CaskaydiaCove Nerd Font cmap에 있는 것을 확인했다)
             Icon::BoardDecision => "\u{f02e}",  // nf-fa-bookmark
@@ -252,6 +259,8 @@ mod tests {
         Icon::Background,
         Icon::Mail,
         Icon::MailReport,
+        Icon::FlowGate,
+        Icon::FlowReport,
         Icon::Subs,
         Icon::BoardDecision,
         Icon::BoardQuestion,

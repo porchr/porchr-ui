@@ -20,6 +20,7 @@ mod describe;
 mod discover;
 mod edit;
 mod editor;
+mod flow_state;
 mod folder_pick;
 mod icons;
 mod inmarks;
@@ -195,6 +196,7 @@ async fn main() -> Result<()> {
     app.set_input_shown(shown.unwrap_or(true));
     // 맥락 보드 (단계 5-2). 창을 열지 않아도 읽어 둔다 (Space mm을 누르면 바로 보이게)
     app.load_board().await;
+    app.load_flows().await;
     // 처음 실행 창 (7-1a, ADR-0024): 답도 설정 파일 값도 없으면 띄운다
     app.load_setup(true).await;
 
@@ -346,8 +348,8 @@ async fn run(
         if !effects.is_empty() {
             match apply(app, effects, &mut notes).await {
                 After::Quit => return Ok(()),
-                After::Editor => {
-                    external_editor(terminal, app, &mut notes, &reader, keys).await?;
+                After::Editor(target) => {
+                    external_editor(terminal, app, &mut notes, &reader, keys, target).await?;
                     cursor = CursorShape::Default;
                     continue;
                 }
@@ -381,8 +383,8 @@ async fn run(
                         let effects = app.handle_key(&k);
                         match apply(app, effects, &mut notes).await {
                             After::Quit => return Ok(()),
-                            After::Editor => {
-                                external_editor(terminal, app, &mut notes, &reader, keys).await?;
+                            After::Editor(target) => {
+                                external_editor(terminal, app, &mut notes, &reader, keys, target).await?;
                                 cursor = CursorShape::Default;
                             }
                             After::Continue => {}
@@ -440,46 +442,68 @@ async fn run(
 enum After {
     Continue,
     Quit,
-    /// 입력창 글을 `$EDITOR`로
-    Editor,
+    /// `$EDITOR`로 (입력창 글이나 파일)
+    Editor(EditTarget),
+}
+
+/// `$EDITOR`로 무엇을 여나
+enum EditTarget {
+    /// 입력창 글 (임시 파일에 써서 열고, 끝나면 고친 글로 입력창을 바꾼다)
+    Input,
+    /// 파일 그대로 (흐름의 보고 파일, 로드맵 P4-3b). 0으로 끝나면 `then`
+    File { path: std::path::PathBuf, then: Option<Effect> },
 }
 
 /// 일들을 차례로 한다
 async fn apply(app: &mut App, effects: Vec<Effect>, notes: &mut Option<mpsc::Receiver<Notification>>) -> After {
-    let mut editor = false;
+    let mut editor = None;
     for e in effects {
         match app.run_effect(e).await {
             Flow::Continue => {}
             Flow::Quit => return After::Quit,
-            Flow::Editor => editor = true,
+            Flow::Editor => editor = Some(EditTarget::Input),
+            Flow::EditFile { path, then } => editor = Some(EditTarget::File { path: path.into(), then }),
             Flow::Reconnect => match app.reconnect(true).await {
                 Ok(rx) => *notes = Some(rx),
                 Err(e) => app.state.error(t!("main.reconnect_failed", error = format!("{e:#}"))),
             },
         }
     }
-    if editor {
-        After::Editor
-    } else {
-        After::Continue
+    match editor {
+        Some(t) => After::Editor(t),
+        None => After::Continue,
     }
 }
 
 /// 입력창 글을 `$EDITOR`로 편집한다 (묶음 D-3, editor.rs). 화면을 에디터에 넘겨주고(키 읽기도 멈춘다), 끝나면 되찾는다.
-/// 그동안 코어 알림은 계속 받아 상태에 넣는다 (그리지는 않는다. 새 답 대기는 `[ui] notify` 알림으로 알린다)
+/// 그동안 코어 알림은 계속 받아 상태에 넣는다 (그리지는 않는다. 새 답 대기는 `[ui] notify` 알림으로 알린다).
+/// 파일이면(흐름의 보고 파일) 그 파일을 그대로 열고, 0으로 끝나면 딸린 일(흐름의 문에 "고쳐서 승인")을 한다
 async fn external_editor(
     terminal: &mut DefaultTerminal,
     app: &mut App,
     notes: &mut Option<mpsc::Receiver<Notification>>,
     reader: &KeyReader,
     keys: termkeys::KeyMode,
+    target: EditTarget,
 ) -> Result<()> {
     let editor = editor::command();
-    let path = editor::temp_path(&app.state.session_id);
-    if let Err(e) = std::fs::write(&path, app.state.input.text()) {
-        app.state.error(t!("main.temp_write_failed", path = path.display(), error = e));
-        return Ok(());
-    }
+    let (path, then) = match target {
+        EditTarget::Input => {
+            let path = editor::temp_path(&app.state.session_id);
+            if let Err(e) = std::fs::write(&path, app.state.input.text()) {
+                app.state.error(t!("main.temp_write_failed", path = path.display(), error = e));
+                return Ok(());
+            }
+            (path, None)
+        }
+        EditTarget::File { path, then } => {
+            if !path.is_file() {
+                app.state.error(t!("main.edit_file_missing", path = path.display()));
+                return Ok(());
+            }
+            (path, Some(then))
+        }
+    };
     reader.pause().await;
     let mut out = std::io::stdout();
     let _ = execute!(out, keys.disable(), DisableBracketedPaste, SetCursorStyle::DefaultUserShape);
@@ -511,9 +535,34 @@ async fn external_editor(
     let _ = execute!(out, keys.enable());
     terminal.clear()?;
     reader.resume();
+    let Some((status, later)) = status else {
+        // 에디터를 띄우지 못했다: 입력창 글을 담은 임시 파일은 지운다 (검토 R5. 파일 그대로 연 것은 지우지 않는다)
+        if then.is_none() {
+            let _ = std::fs::remove_file(&path);
+        }
+        return Ok(());
+    };
+    // 파일 그대로 연 것: 읽지도 지우지도 않는다. 0으로 끝났을 때만 딸린 일 (`:cq`면 흐름의 문은 그대로 기다린다)
+    if let Some(then) = then {
+        // 딸린 일(흐름의 문에 답)은 에디터가 떠 있는 동안 받은 알림이 만든 일보다 먼저: 그 일이 세션을 바꾸면 답이 다른 세션으로 간다 (검토 R3)
+        let mut effects = vec![];
+        match status {
+            Err(e) => app.state.error(t!("main.editor_wait_failed", editor = editor, error = e)),
+            Ok(s) if !s.success() => {
+                let more = if then.is_some() { t!("main.edit_file_gate_waits") } else { "".into() };
+                app.state.warn(t!("main.edit_file_kept", why = editor::failed_file(&editor, s.code()), more = more));
+            }
+            Ok(_) => effects.extend(then),
+        }
+        effects.extend(later);
+        // 고친 글로 흐름 보기의 미리 보기·문 답 창의 보고를 다시 읽는다
+        app.state.flow_view_refresh();
+        app.state.refresh_gate_file();
+        let _ = apply(app, effects, notes).await;
+        return Ok(());
+    }
     let text = std::fs::read_to_string(&path);
     let _ = std::fs::remove_file(&path);
-    let Some((status, later)) = status else { return Ok(()) };
     match (status, text) {
         (Err(e), _) => app.state.error(t!("main.editor_wait_failed", editor = editor, error = e)),
         (Ok(s), _) if !s.success() => app.state.warn(editor::failed(&editor, s.code())),

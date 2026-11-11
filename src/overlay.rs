@@ -17,6 +17,8 @@ pub struct Confirm {
     pub yes: Vec<Effect>,
     /// 둘째 갈래 (`m`·`ㅡ`): sub가 딸린 main을 지울 때 "main만" (로드맵 P4-1). 있으면 안내 줄도 셋
     pub alt: Option<Vec<Effect>>,
+    /// 아래 안내 줄 (없으면 지우기 확인의 `y·Enter 지우기 · n·Esc 그만두기`)
+    pub hint: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -50,11 +52,13 @@ pub struct ListRow {
     pub cells: Vec<String>,
     /// 그리지 않는 값 (고른 줄이 가리키는 것: 보드 항목 id 등)
     pub key: Option<String>,
+    /// 커서 줄이면 목록 아래에 보이는 글 (Markdown, 흐름 보기의 보고 미리 보기)
+    pub detail: Option<String>,
 }
 
 impl ListRow {
     pub fn new(cells: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        Self { cells: cells.into_iter().map(Into::into).collect(), key: None }
+        Self { cells: cells.into_iter().map(Into::into).collect(), key: None, detail: None }
     }
 
     pub fn keyed(key: impl Into<String>, cells: impl IntoIterator<Item = impl Into<String>>) -> Self {
@@ -77,6 +81,9 @@ pub enum ListKind {
     /// `/clear` 앞 세션의 보드에서 가져오기 (ADR-0033): 줄의 key가 그 보드의 항목 id. Tab으로 고르고(첫 칸 표시) Enter로 가져온다.
     /// 고른 것이 없으면 커서 줄
     BoardCopy { from: String },
+    /// 흐름 보기 (로드맵 P4-3b): 줄의 key가 그 단계 세션. Enter로 그 세션, Ctrl+G로 그 단계의 보고 파일을 `$EDITOR`로.
+    /// 커서 줄의 보고를 목록 아래에 미리 본다 (`detail`)
+    Flow { flow_id: String },
 }
 
 #[derive(Debug)]

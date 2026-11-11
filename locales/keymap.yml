@@ -318,6 +318,12 @@ keymap.new_sub_session:
 keymap.tasks_jump:
   en: "Go to background task"
   ko: "백그라운드 작업으로"
+keymap.flow_view:
+  en: "Flow view (steps, reports)"
+  ko: "흐름 보기 (단계·보고)"
+keymap.flow_handoff:
+  en: "Hand off to the next flow step (the input is the report)"
+  ko: "흐름 다음 단계로 넘기기 (입력창의 글이 보고)"
 keymap.subs_jump:
   en: "Go to running sub session"
   ko: "도는 sub로"

@@ -53,6 +53,15 @@ pub fn failed(editor: &str, code: Option<i32>) -> String {
     }
 }
 
+/// 파일을 그대로 열었던 에디터가 0이 아닌 값으로 끝났을 때 (흐름의 보고 파일, 로드맵 P4-3b)
+pub fn failed_file(editor: &str, code: Option<i32>) -> String {
+    match code {
+        Some(127) => t!("editor.not_found", editor = editor).into(),
+        Some(c) => t!("editor.file_exit_code", code = c, editor = editor).into(),
+        None => t!("editor.file_signal", editor = editor).into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

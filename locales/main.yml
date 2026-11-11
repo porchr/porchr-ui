@@ -69,6 +69,15 @@ main.disconnected:
 main.reconnect_failed:
   en: "Couldn't reconnect: %{error}"
   ko: "다시 붙지 못했다: %{error}"
+main.edit_file_missing:
+  en: "The file is not there (%{path})"
+  ko: "파일이 없다 (%{path})"
+main.edit_file_kept:
+  en: "%{why}%{more}"
+  ko: "%{why}%{more}"
+main.edit_file_gate_waits:
+  en: ": not approved, the flow handoff is still waiting for your answer"
+  ko: ": 승인하지 않았다. 흐름 넘기기는 그대로 답을 기다린다"
 main.temp_write_failed:
   en: "Couldn't write the temp file (%{path}): %{error}"
   ko: "임시 파일을 쓰지 못했다 (%{path}): %{error}"

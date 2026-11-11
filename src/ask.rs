@@ -312,11 +312,17 @@ impl AskState {
     fn confirm(&mut self, ask: &Ask, row: Row) -> Outcome {
         self.warning = None;
         match (ask, row) {
-            (Ask::Permission(p), Row::Option(i)) => Outcome::Effect(Effect::RespondPermission {
-                request_id: p.request_id.clone(),
-                option_id: p.options[i].option_id.clone(),
-                message: None,
-            }),
+            (Ask::Permission(p), Row::Option(i)) => {
+                let respond = Effect::RespondPermission { request_id: p.request_id.clone(), option_id: p.options[i].option_id.clone(), message: None };
+                // 흐름의 문 "보고를 고쳐서 승인" (로드맵 P4-3b): 보고 파일을 `$EDITOR`로 열고, 에디터가 0으로 끝나면 그 답을 보낸다.
+                // 코어는 승인할 때 보고 파일을 다시 읽는다 (ADR-0036 "추가")
+                match crate::model::flow_gate(p) {
+                    Some(g) if p.options[i].option_id == crate::model::FLOW_GATE_EDIT => {
+                        Outcome::Effect(Effect::EditFile { path: g.report_path.to_string(), then: Some(Box::new(respond)) })
+                    }
+                    _ => Outcome::Effect(respond),
+                }
+            }
             (Ask::Permission(_), Row::RejectWithMessage(i)) => {
                 self.text = Some(TextEntry { purpose: TextPurpose::RejectMessage(i), input: TextInput::default() });
                 Outcome::Handled

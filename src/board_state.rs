@@ -87,9 +87,10 @@ impl UiState {
                 self.board_add_block();
                 return None;
             }
-            // 앞 세션은 `/clear`로 이 세션을 연 세션 하나 (ADR-0033)
+            // 앞 세션은 `/clear`로 이 세션을 연 세션 하나 (ADR-0033), 아니면 흐름의 앞 단계 세션 (ADR-0036 결정 7, 로드맵 P4-3b)
             Action::BoardCopyPrev => {
-                match self.sessions.get(&self.session_id).and_then(|i| i.cleared_from.clone()) {
+                let cleared = self.sessions.get(&self.session_id).and_then(|i| i.cleared_from.clone());
+                match cleared.or_else(|| self.prev_step_session()) {
                     Some(from) => return Some(Effect::BoardCopyOpen(from)),
                     None => self.notify(t!("board_state.no_prev_session")),
                 }
@@ -166,6 +167,7 @@ impl UiState {
                         lines: vec![format!("· {}: {}", i.kind.title(porchr_client::lang::current()), i.text), String::new(), t!("board_state.delete_item_note").into_owned()],
                         yes: vec![Effect::BoardRemove(i.id.clone())],
                         alt: None,
+                        hint: None,
                     });
                 }
                 (None, Some(sec)) => match sec.source {
@@ -179,6 +181,7 @@ impl UiState {
                             lines: vec![t!("board_state.delete_section_line", title = sec.title).into_owned(), String::new(), what.into_owned()],
                             yes: vec![Effect::BoardSectionRemove(sec.kind.name().to_string())],
                             alt: None,
+                            hint: None,
                         });
                     }
                 },
@@ -218,6 +221,24 @@ impl UiState {
     }
 
     /// 세션 이름 (목록에 있으면 제목, 없으면 id 앞 8글자)
+    /// 흐름에서 이 세션 단계의 바로 앞 단계 세션 (로드맵 P4-3b)
+    fn prev_step_session(&self) -> Option<String> {
+        let flow = self.sessions.flow_of(&self.session_id)?;
+        let me = crate::flow_state::step_of(flow, &self.session_id)?;
+        flow.steps.iter().find(|s| s.index + 1 == me.index).map(|s| s.session_id.clone())
+    }
+
+    /// 가져오기 창 제목의 "어떤 앞 세션인가": `/clear` 앞, 앞 단계 1 "요청 파악"
+    fn copy_source_why(&self, from: &str) -> String {
+        let step = self.sessions.flow_of(from).and_then(|f| crate::flow_state::step_of(f, from));
+        match step {
+            Some(s) if self.sessions.get(&self.session_id).and_then(|i| i.cleared_from.as_deref()) != Some(from) => {
+                t!("board_state.why_step", index = s.index, name = s.name).into_owned()
+            }
+            _ => t!("board_state.why_clear").into_owned(),
+        }
+    }
+
     pub(crate) fn session_name(&self, id: &str) -> String {
         self.sessions.get(id).map(crate::sessions::label).unwrap_or_else(|| crate::app::short_id(id))
     }
@@ -241,10 +262,10 @@ impl UiState {
             }
         }
         if rows.is_empty() {
-            self.notify(t!("board_state.prev_board_empty", session = self.session_name(from)));
+            self.notify(t!("board_state.prev_board_empty", session = self.session_name(from), why = self.copy_source_why(from)));
             return;
         }
-        let mut l = crate::overlay::ListView::new(t!("board_state.copy_title", session = self.session_name(from)), rows, t!("board_state.copy_empty"));
+        let mut l = crate::overlay::ListView::new(t!("board_state.copy_title", session = self.session_name(from), why = self.copy_source_why(from)), rows, t!("board_state.copy_empty"));
         l.kind = crate::overlay::ListKind::BoardCopy { from: from.to_string() };
         l.hint = t!("board_state.copy_hint").into_owned();
         self.list = Some(l);
@@ -445,12 +466,33 @@ mod tests {
         assert_eq!(s.transcript.items[last].cleared_target(), Some("new-0001"));
         s.set_focus(Focus::Transcript);
         s.selected = last;
+        assert_eq!(s.handle(Action::BlockToggle), None, "가리키는 세션이 목록에 없으면(지웠다) 알리기만 (로드맵 P4-3b 검토 R7)");
+        s.sessions.set_all(vec![crate::sessions::tests::info("new-0001", porchr_proto::SessionState::Idle, 1, 1)]);
         assert_eq!(s.handle(Action::BlockToggle), Some(Effect::SwitchSession("new-0001".into())), "이어짐 줄의 Enter는 그 세션으로");
         assert_eq!(crate::view::item_source(&s.transcript.items[last], "/w").as_deref(), Some("new-0001"), "복사하면 세션 id");
         let mut t = crate::model::Transcript::default();
         t.apply(&raw(1, EventBody::SessionCleared(SessionCleared { cleared_from: Some("old-0001".into()), ..Default::default() })));
         assert_eq!(t.items[0].cleared_target(), Some("old-0001"), "새 세션 맨 앞 줄은 앞 세션으로");
         assert!(!t.items[0].foldable(), "접는 블록이 아니다");
+    }
+
+    /// 흐름의 다음 단계면 앞 단계 세션 보드에서 가져온다 (로드맵 P4-3b, ADR-0036 결정 7). `/clear`로 연 세션이면 그쪽이 먼저
+    #[test]
+    fn copying_from_the_previous_flow_step() {
+        use porchr_proto::SessionState::Idle;
+        let mut s = state();
+        s.screen_width = 140;
+        let f = crate::flow_state::tests::flow(vec![("step-1", "요청 파악", Some(porchr_proto::HandoffState::Done)), ("s", "분석", None)]);
+        s.sessions.set_all(vec![crate::sessions::tests::info("s", Idle, 2, 2), crate::sessions::tests::info("step-1", Idle, 1, 1)]);
+        s.sessions.set_flows(vec![f]);
+        assert_eq!(s.handle(Action::BoardCopyPrev), Some(Effect::BoardCopyOpen("step-1".into())), "앞 단계 세션 보드");
+        s.open_board_copy("step-1", &Board { items: vec![item("b1", BoardKind::Decision, "정한 것", false, Some(3))], ..Default::default() });
+        assert!(s.list.as_ref().is_some_and(|l| l.title.contains("(앞 단계 1 \"요청 파악\")에서 가져오기")), "{:?}", s.list.as_ref().map(|l| &l.title));
+        s.list = None;
+        let mut me = crate::sessions::tests::info("s", Idle, 2, 2);
+        me.cleared_from = Some("old-0001".into());
+        s.sessions.update(me);
+        assert_eq!(s.handle(Action::BoardCopyPrev), Some(Effect::BoardCopyOpen("old-0001".into())), "/clear로 연 세션이면 /clear 앞 세션이 먼저");
     }
 
     /// `/clear` 앞 세션 보드에서 골라 가져오기, 다른 세션을 가리키는 항목 (ADR-0033)

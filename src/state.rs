@@ -11,7 +11,7 @@ use crate::overlay::{Confirm, ConfirmOutcome, ListKind, ListRow, ListView, Which
 use crate::sessions::{Picker, PickerOutcome, Sessions};
 use crate::tree::{Tree, TreeOut};
 use porchr_proto::{ElicitationAction, ElicitationValue, PermissionOptionKind, RawEvent};
-use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
@@ -111,6 +111,8 @@ pub enum Effect {
     Copy(String),
     /// 입력창 글을 `$EDITOR`로 편집한다 (묶음 D-3). main.rs가 화면을 넘겨주고, 끝나면 `set_input_from_editor`
     OpenEditor,
+    /// 파일을 `$EDITOR`로 연다 (흐름의 보고 파일, 로드맵 P4-3b). 에디터가 0으로 끝나면 `then`을 한다 (흐름의 문: 고쳐서 승인)
+    EditFile { path: String, then: Option<Box<Effect>> },
     /// 맥락 보드 (단계 5-2): 코어 `board.add` (UI에서 블록을 더하면 그 블록의 첫 이벤트 seq)
     BoardAdd { kind: porchr_proto::BoardKind, text: String, detail: Option<String>, seq: Option<u64> },
     /// `board.update`: 준 것만 바꾼다 (detail의 빈 글은 자세히 지우기)
@@ -129,6 +131,10 @@ pub enum Effect {
     SetupSet(String, String),
     /// 보던 세션에서 `/clear`로 새 세션이 열렸다: 그리로 옮겨 간다. 쓰던 글도 같이 (ADR-0033)
     FollowCleared(String),
+    /// 보던 세션(흐름의 단계)이 다음 단계로 넘어갔다: 다음 단계 세션으로 옮겨 간다. 쓰던 글은 앞 단계 세션에 남는다 (ADR-0036 결정 7, 로드맵 P4-3b)
+    FollowFlow(Box<porchr_proto::FlowHandoff>),
+    /// 흐름을 직접 넘긴다 (`flow.handoff`, 로드맵 P4-3b). 입력창의 글이 보고였으면 넘긴 뒤 입력창을 비운다
+    FlowHandoff { report: String, from_input: bool },
     /// 앞 세션(`/clear` 앞)의 보드를 읽어 가져오기 창을 연다 (`board.get`)
     BoardCopyOpen(String),
     /// 그 세션 보드의 항목들을 이 세션 보드에 복사한다 (`board.copy`)
@@ -183,6 +189,9 @@ pub struct UiState {
     prev_focus: Focus,
     /// 답 창 (맨 앞의 권한 요청·질문). 없으면 기다리는 것이 없다
     pub ask: Option<AskState>,
+    /// 맨 앞 요청이 흐름의 문이면 그 보고 파일의 지금 글 (경로, 글). 승인하기 전에 고치면 그 글이 넘어가서 답 창이 보여 준다 (로드맵 P4-3b 검토 R2).
+    /// 문이 뜰 때, 0.5초마다(tick), `$EDITOR`에서 돌아올 때 다시 읽는다
+    pub gate_file: Option<(String, String)>,
     /// 답 창이 뜬 뒤 확정을 받지 않는 시간 (시험은 0)
     pub ask_settle: Duration,
     /// 모든 세션 (고르기 창, 곁 창, 다른 세션의 답 대기)
@@ -330,6 +339,7 @@ impl UiState {
             core_gap: None,
             prev_focus: Focus::Input,
             ask: None,
+            gate_file: None,
             ask_settle: SETTLE,
             md_cache: Default::default(),
             sessions: Sessions::default(),
@@ -700,6 +710,7 @@ impl UiState {
             return;
         }
         self.ask = first.map(|a| AskState::new(a, self.ask_settle));
+        self.refresh_gate_file();
     }
 
     /// 고른 블록이 조율 도구 블록이고 가리키는 세션이 목록에 하나 있으면 그 세션 id (로드맵 P4-2b)
@@ -831,6 +842,13 @@ impl UiState {
                 crate::board_state::toggle_copy_mark(l);
                 return Some(vec![]);
             }
+            // 흐름 보기: Ctrl+G로 커서 줄 단계의 보고 파일을 $EDITOR로 (입력창의 Ctrl+G와 같은 키)
+            if let ListKind::Flow { flow_id } = &l.kind {
+                if key.code == KeyCode::Char('g') && key.modifiers == KeyModifiers::CONTROL {
+                    let flow_id = flow_id.clone();
+                    return Some(self.flow_view_edit(&flow_id).into_iter().collect());
+                }
+            }
             let out = l.key(key);
             let picked = l.cursor_row().and_then(|r| r.cells.get(1).cloned());
             let kind = l.kind.clone();
@@ -861,6 +879,12 @@ impl UiState {
                     if !ids.is_empty() {
                         return Some(vec![Effect::BoardCopy { from, ids }]);
                     }
+                }
+                (PickerOutcome::Handled, ListKind::Flow { .. }) => {}
+                (PickerOutcome::Close, ListKind::Flow { .. }) => self.list = None,
+                (PickerOutcome::Select(_), ListKind::Flow { .. }) => {
+                    let to = self.list.take().and_then(|l| l.cursor_row().and_then(|r| r.key.clone()));
+                    return Some(to.and_then(|id| self.flow_view_go(&id)).into_iter().collect());
                 }
             }
             return Some(vec![]);
@@ -1075,6 +1099,13 @@ impl UiState {
         if self.notice.as_ref().is_some_and(|(_, t)| t.elapsed() > NOTICE_TTL) {
             self.notice = None;
         }
+        self.refresh_gate_file();
+    }
+
+    /// 맨 앞 요청이 흐름의 문이면 보고 파일을 다시 읽는다 (`gate_file`). 읽지 못하면 요청에 담긴 글을 보인다
+    pub fn refresh_gate_file(&mut self) {
+        let path = self.transcript.pending.first().and_then(Ask::permission).and_then(crate::model::flow_gate).map(|g| g.report_path.to_string());
+        self.gate_file = path.and_then(|p| std::fs::read_to_string(&p).ok().map(|t| (p, t)));
     }
 
     /// 내장 키맵으로 키 하나 (플러그인이 없을 때). 자동완성 메뉴가 열려 있으면 ↑↓·Enter·Esc는 메뉴 것
@@ -1225,7 +1256,7 @@ impl UiState {
             lines.push(t!("state.delete_subs_note", n = extra).into_owned());
             vec![Effect::DeleteSessionsKeepSubs(ids.clone())]
         });
-        self.confirm = Some(Confirm { title: t!("state.delete_title", n = ids.len()).into_owned(), lines, yes: vec![Effect::DeleteSessions(ids)], alt });
+        self.confirm = Some(Confirm { title: t!("state.delete_title", n = ids.len()).into_owned(), lines, yes: vec![Effect::DeleteSessions(ids)], alt, hint: None });
     }
 
     /// 트리 `y` (`tree.yank`, 로드맵 T9): 커서 줄의 세션 id 전체(폴더 줄이면 폴더 경로)를 복사한다.
@@ -1599,8 +1630,8 @@ impl UiState {
             // `/clear` 이어짐 줄 (ADR-0033), 받은 글·끝 보고 줄 (보낸 세션, 로드맵 P4-2b): 그 세션으로
             Action::BlockToggle if self.transcript.items.get(self.selected).and_then(Item::linked_session).is_some() => {
                 let id = self.transcript.items[self.selected].linked_session().unwrap_or_default().to_string();
-                // 보낸 세션을 지웠으면 바꾸기 오류 대신 알린다 (검토 R3)
-                if matches!(self.transcript.items[self.selected], Item::Message(_)) && self.sessions.get(&id).is_none() {
+                // 보낸 세션·이어짐 줄이 가리키는 세션을 지웠으면 바꾸기 오류 대신 알린다 (검토 R3, 로드맵 P4-3b 검토 R7)
+                if self.sessions.get(&id).is_none() {
                     self.notify(t!("state.peer_gone", id = crate::sessions::short(&id)));
                     return None;
                 }
@@ -1800,6 +1831,8 @@ impl UiState {
             // 상대 경로는 지금 세션의 폴더에서, ~는 집 폴더 (folder_pick.rs)
             Action::TasksJump => self.tasks_jump(),
             Action::SubsJump => return self.subs_jump(),
+            Action::FlowView => self.flow_view_open(),
+            Action::FlowHandoff => self.flow_handoff_confirm(),
             Action::NewSessionFolder => self.folder_pick = Some(crate::folder_pick::FolderPick::new(&self.sessions, &self.cwd, std::env::var("HOME").ok())),
             Action::Reconnect => return Some(Effect::Reconnect),
             Action::Quit => return Some(Effect::Quit),

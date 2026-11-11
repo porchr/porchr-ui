@@ -11,7 +11,8 @@ use porchr_client::Compat;
 use porchr_proto::rpc::{
     method, notify, BoardAddParams, BoardChanged, BoardCopyParams, BoardCopyResult, BoardItemResult, BoardRemoveParams, BoardResult, BoardSectionAddParams,
     BoardSectionRemoveParams, BoardSectionResult, BoardSectionUpdateParams, BoardUpdateParams, CreateParams,
-    CreateResult, DeleteChildren, DeleteParams, DeleteResult, ElicitationRespondParams, Notification, PermissionRespondParams, PromptParams, SessionRef,
+    CreateResult, DeleteChildren, DeleteParams, DeleteResult, ElicitationRespondParams, FlowHandoffParams, FlowHandoffResult, FlowListResult, FlowRemoved,
+    HandoffStatus, Notification, PermissionRespondParams, PromptParams, SessionRef,
     SearchResult, SessionRemoved, SubscribeParams, SubscribeResult,
 };
 use porchr_proto::{RawEvent, SessionInfo};
@@ -38,6 +39,8 @@ pub enum Flow {
     Reconnect,
     /// 입력창 글을 `$EDITOR`로 편집한다 (main.rs가 화면을 넘겨준다)
     Editor,
+    /// 파일을 `$EDITOR`로 연다. 0으로 끝나면 `then` (main.rs)
+    EditFile { path: String, then: Option<Effect> },
 }
 
 pub struct App {
@@ -235,9 +238,21 @@ impl App {
         self.state.connected = true;
         self.state.notify(t!("app.reconnected"));
         self.set_compat(compat);
-        // 끊긴 동안 바뀐 보드
+        // 끊긴 동안 바뀐 보드·흐름
         self.load_board().await;
+        self.load_flows().await;
         Ok(rx)
+    }
+
+    /// 흐름 목록을 읽는다 (붙을 때, 다시 붙을 때, ADR-0036). 그 뒤로는 `flows.changed`·`flows.removed`로 고친다. 옛 코어는 `flow.list`를 모른다
+    pub async fn load_flows(&mut self) {
+        match self.client.call_as::<_, FlowListResult>(method::FLOW_LIST, json!({})).await {
+            Ok(r) => {
+                self.state.sessions.set_flows(r.flows);
+                self.state.flow_view_refresh();
+            }
+            Err(e) => self.state.log(t!("app.flow_list_failed", error = format!("{e:#}"))),
+        }
     }
 
     /// 지금 세션의 맥락 보드를 읽는다 (붙을 때, 세션을 바꿀 때, 다시 붙을 때). 옛 코어는 `board.get`을 모른다
@@ -291,6 +306,21 @@ impl App {
             }
             return vec![];
         }
+        // 흐름 (ADR-0036): 모든 연결에 온다. 흐름 보기 창이 그 흐름이면 다시 그린다
+        if n.method == notify::FLOWS_CHANGED {
+            if let Ok(f) = serde_json::from_value::<porchr_proto::FlowInfo>(n.params) {
+                self.state.sessions.update_flow(f);
+                self.state.flow_view_refresh();
+            }
+            return vec![];
+        }
+        if n.method == notify::FLOWS_REMOVED {
+            if let Ok(r) = serde_json::from_value::<FlowRemoved>(n.params) {
+                self.state.sessions.remove_flow(&r.flow_id);
+                self.state.flow_view_refresh();
+            }
+            return vec![];
+        }
         if n.method == notify::SESSIONS_REMOVED {
             let Ok(r) = serde_json::from_value::<SessionRemoved>(n.params) else { return vec![] };
             self.state.remove_session(&r.session_id);
@@ -333,6 +363,7 @@ impl App {
             .then(|| ev.payload.get("clearedTo").and_then(|v| v.as_str()).map(String::from))
             .flatten()
             .map(Effect::FollowCleared);
+        let follow_flow = flow_follow_target(&ev, self.state.replay_seq).map(|h| Effect::FollowFlow(Box::new(h)));
         // 턴 끝 알림 (로드맵 8b I8): 구독한 때의 지난 이벤트를 다시 받는 동안(`replay_seq`까지)은 알리지 않는다
         if ev.seq > self.state.replay_seq && ev.kind == "turn_ended" {
             let ended = ev.typed().and_then(|e| match e.body {
@@ -349,6 +380,7 @@ impl App {
             None => vec![],
         };
         effects.extend(follow);
+        effects.extend(follow_flow);
         effects
     }
 
@@ -369,6 +401,7 @@ impl App {
             Effect::Quit => return Flow::Quit,
             Effect::Reconnect => return Flow::Reconnect,
             Effect::OpenEditor => return Flow::Editor,
+            Effect::EditFile { path, then } => return Flow::EditFile { path, then: then.map(|b| *b) },
             Effect::TmuxPane(dir) => {
                 tmux_select_pane(dir);
                 return Flow::Continue;
@@ -525,6 +558,33 @@ impl App {
                     Err(e) => self.state.error(t!("app.follow_clear_failed", new = short_id(&to), error = format!("{e:#}"))),
                 }
             }
+            Effect::FollowFlow(h) => {
+                let old = self.state.session_id.clone();
+                let to = h.to.session_id.clone();
+                match self.attach(&to).await {
+                    Ok(()) => {
+                        let hint = self.state.hint(crate::keymap::Action::SessionOther, &t!("app.hint_back"));
+                        self.state.notify(t!("app.followed_flow", index = h.to.index, name = h.to.name, new = short_id(&to), old = short_id(&old), hint = hint));
+                    }
+                    Err(e) => self.state.error(t!("app.follow_flow_failed", index = h.to.index, name = h.to.name, new = short_id(&to), error = format!("{e:#}"))),
+                }
+            }
+            Effect::FlowHandoff { report, from_input } => {
+                let params = FlowHandoffParams { session_id: sid, report, next_step: None, step: None, agent: false, launch_id: None };
+                match self.client.call_as::<_, FlowHandoffResult>(method::FLOW_HANDOFF, params).await {
+                    Ok(r) => {
+                        // 입력창의 글이 보고가 됐다 (보고 파일과 다음 단계의 첫 글에 남는다)
+                        if from_input {
+                            self.state.input.clear();
+                        }
+                        let from = crate::flow_state::step_badge(r.from.index, &r.from.name);
+                        let to = crate::flow_state::step_badge(r.next.index, &r.next.name);
+                        let later = if r.status == HandoffStatus::Approved { t!("app.flow_after_turn") } else { "".into() };
+                        self.state.notify(t!("app.flow_handed_off", from = from, to = to, later = later));
+                    }
+                    Err(e) => self.state.error(t!("app.flow_handoff_failed", error = format!("{e:#}"))),
+                }
+            }
             Effect::BoardCopyOpen(from) => {
                 match self.client.call_as::<_, BoardResult>(method::BOARD_GET, SessionRef { session_id: from.clone() }).await {
                     Ok(r) => self.state.open_board_copy(&r.session_id, &r.board),
@@ -569,7 +629,7 @@ impl App {
                 let res = self.client.call_as::<_, SearchResult>(method::SEARCH_QUERY, r.params()).await.map_err(|e| t!("app.search_failed", error = format!("{e:#}")).into_owned());
                 self.state.search_all.receive(r.gen, res);
             }
-            Effect::Quit | Effect::Reconnect | Effect::OpenEditor | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::Open(_) => unreachable!(),
+            Effect::Quit | Effect::Reconnect | Effect::OpenEditor | Effect::EditFile { .. } | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::Open(_) => unreachable!(),
         }
         Flow::Continue
     }
@@ -729,7 +789,39 @@ fn tmux_select_pane(dir: char) {
     let _ = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
 }
 
+/// 보던 단계가 다음 단계로 넘어갔나 (ADR-0036 결정 7, 로드맵 P4-3b): 이 세션이 앞 단계인 실시간 이어짐 이벤트면 다음 단계.
+/// 지난 이벤트를 다시 받는 동안(`replay_seq`까지)은 아니다 (`/clear` 따라가기와 같다). 다음 단계 쪽 이벤트(맨 앞 줄)도 아니다
+pub fn flow_follow_target(ev: &RawEvent, replay_seq: u64) -> Option<porchr_proto::FlowHandoff> {
+    if ev.seq <= replay_seq || ev.kind != "flow_handoff" {
+        return None;
+    }
+    match ev.typed()?.body {
+        porchr_proto::EventBody::FlowHandoff(h) if h.from.session_id == ev.session_id && h.to.session_id != ev.session_id => Some(h),
+        _ => None,
+    }
+}
+
 /// 세션 id 앞 8글자
 pub fn short_id(id: &str) -> String {
     id.chars().take(8).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::tests::{handoff, raw};
+    use porchr_proto::HandoffBy;
+
+    /// 따라가기는 실시간이고 이 세션이 앞 단계인 이벤트만 (로드맵 P4-3b 검토 R11)
+    #[test]
+    fn follows_only_live_handoffs_out_of_this_session() {
+        // 시험 이벤트의 세션은 "s"
+        let out = raw(5, handoff("s", "next-1", HandoffBy::Agent, false));
+        assert_eq!(flow_follow_target(&out, 4).map(|h| h.to.session_id), Some("next-1".into()), "실시간 앞 단계 쪽 이벤트");
+        assert_eq!(flow_follow_target(&out, 5), None, "지난 이벤트를 다시 받는 동안은 아니다");
+        let into = raw(1, handoff("prev-1", "s", HandoffBy::Agent, false));
+        assert_eq!(flow_follow_target(&into, 0), None, "다음 단계 맨 앞 줄로는 옮기지 않는다");
+        let other = raw(6, crate::model::tests::mail("l1", "x", porchr_proto::SessionMessageKind::Message, "글"));
+        assert_eq!(flow_follow_target(&other, 0), None);
+    }
 }

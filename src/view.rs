@@ -5,7 +5,7 @@
 use crate::ask::{AskState, Row, TextPurpose};
 use crate::describe::{first_line, shorten, ToolView};
 use crate::keymap::Focus;
-use crate::model::{held_from, permission_text, question_fields, Ask, Item, MessageItem, OutputItem, PermissionItem, QuestionItem, Status, ToolItem};
+use crate::model::{flow_gate, held_from, permission_text, question_fields, Ask, Item, MessageItem, OutputItem, PermissionItem, QuestionItem, Status, ToolItem};
 use crate::state::UiState;
 use crate::icons::{self, Icon};
 use crate::theme::{hl, Hl};
@@ -412,7 +412,11 @@ fn draw_confirm(f: &mut Frame, area: Rect, s: &UiState) {
     // 설명 줄은 접는다 (자르면 영어에서 휴지통 자리가 통째로 안 보였다, 검토 R7)
     let mut lines: Vec<Line> = c.lines.iter().flat_map(|l| wrap(l, inner_w)).map(Line::raw).collect();
     lines.push(Line::raw(""));
-    let hint = if c.alt.is_some() { t!("view.confirm_hint_subs") } else { t!("view.confirm_hint") };
+    let hint = match (&c.hint, c.alt.is_some()) {
+        (Some(h), _) => h.into(),
+        (None, true) => t!("view.confirm_hint_subs"),
+        (None, false) => t!("view.confirm_hint"),
+    };
     lines.push(Line::styled(truncate(&hint, inner_w), hl(Hl::FloatHint)));
     let h = (lines.len() as u16 + 2).min(area.height);
     let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
@@ -511,6 +515,10 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
                 // 우편함에 전하기를 기다리는 글 수 (턴이 끝나면 전한다, 로드맵 P4-2b)
                 let mail = if i.queued_messages > 0 { format!(" {}{}", icons::get(Icon::Mail), i.queued_messages) } else { String::new() };
                 let avail = w.saturating_sub(2 + str_width(lead) + 3 + str_width(&count) + str_width(&mail) + str_width(&wait));
+                // 흐름의 단계 (로드맵 P4-3b, ADR-0036 결정 7): 이름 뒤에 `② 분석`. 좁으면 이름 몫(TREE_NAME_MIN칸까지)을 남기고 단계 이름을 줄인다
+                let step = i.flow_step.map(|n| format!(" {}", crate::flow_state::step_badge(n, i.flow_step_name.as_deref().unwrap_or("")))).unwrap_or_default();
+                let step = truncate(&step, avail.saturating_sub(str_width(&crate::sessions::label(i)).min(TREE_NAME_MIN)).max(3));
+                let avail = avail.saturating_sub(str_width(&step));
                 // 상대 경로는 이름 몫(TREE_NAME_MIN칸)을 남기고 남는 칸에, 넘치면 앞을 자른다 (검토 R5). 6칸도 없으면 뺀다
                 let rel_room = avail.saturating_sub(TREE_NAME_MIN);
                 let rel = row
@@ -525,6 +533,7 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
                 spans.push(Span::styled(lead, dim()));
                 spans.push(Span::styled(format!("{mark:<3}"), mark_style));
                 spans.push(Span::styled(truncate(&crate::sessions::label(i), room), strong(name_style)));
+                spans.push(Span::styled(step, hl(Hl::Info)));
                 spans.push(Span::styled(tail, dim()));
                 // 좁으면 뒤가 잘린다: 답 대기 수를 먼저 (검토 R6)
                 spans.push(Span::styled(wait, hl(Hl::StateWaiting).add_modifier(Modifier::BOLD)));
@@ -907,8 +916,10 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
     let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
     clear_rect(f, area, rect);
     let inner_w = w.saturating_sub(4) as usize;
-    let list_h = h.saturating_sub(5) as usize;
     let rows: Vec<crate::overlay::ListRow> = l.visible().into_iter().cloned().collect();
+    // 커서 줄의 미리 보기 (흐름 보기의 보고, 로드맵 P4-3b): 목록은 줄 수만큼(남는 높이의 절반까지), 그 아래 가름 줄과 미리 보기
+    let all_h = h.saturating_sub(5) as usize;
+    let detail = l.cursor_row().and_then(|r| r.detail.clone());
     let ncols = rows.iter().map(|r| r.cells.len()).max().unwrap_or(1);
     // 마지막 칸 앞의 칸 폭 (화면의 절반까지)
     let mut widths: Vec<usize> = (0..ncols.saturating_sub(1)).map(|c| rows.iter().filter_map(|r| r.cells.get(c)).map(|x| str_width(x)).max().unwrap_or(0)).collect();
@@ -943,6 +954,11 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
             })
             .collect()
     };
+    // 미리 보기가 있으면 목록은 그린 줄 수만큼(남는 높이의 절반까지): 감싼 줄도 센다 (실제 claude로 찾음: 긴 세션 이름이 두 줄이 되어 첫 단계가 밀려났다)
+    let list_h = match &detail {
+        Some(_) => rows.iter().enumerate().map(|(i, r)| render(i, r).len()).sum::<usize>().clamp(1, (all_h / 2).max(1)),
+        None => all_h,
+    };
     // 커서 줄이 보이게 맨 위 줄을 고친다
     l.top = l.top.min(cursor);
     loop {
@@ -971,6 +987,14 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
     lines.extend(body);
     while lines.len() < list_h + 1 {
         lines.push(Line::raw(""));
+    }
+    if let Some(d) = detail {
+        let room = all_h.saturating_sub(list_h + 1);
+        lines.push(Line::styled("─".repeat(inner_w), hl(Hl::FloatBorder)));
+        lines.extend(crate::markdown::render(&d, inner_w, Style::new()).into_iter().take(room));
+        while lines.len() < all_h + 1 {
+            lines.push(Line::raw(""));
+        }
     }
     lines.push(Line::raw(""));
     lines.push(Line::styled(truncate(&format!("{} · {}/{}", l.hint, if rows.is_empty() { 0 } else { cursor + 1 }, rows.len()), inner_w), hl(Hl::FloatHint)));
@@ -1162,7 +1186,7 @@ fn state_mark(i: &porchr_proto::SessionInfo) -> (String, Style) {
 }
 
 /// 홈 폴더는 ~로 줄인다
-fn home_short(path: &str) -> String {
+pub(crate) fn home_short(path: &str) -> String {
     match std::env::var("HOME") {
         Ok(h) if !h.is_empty() && path.starts_with(&h) => format!("~{}", &path[h.len()..]),
         _ => path.to_string(),
@@ -1305,6 +1329,12 @@ fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
     if let Some(main) = s.sessions.get(&s.session_id).and_then(|i| i.parent_session_id.as_deref()) {
         spans.push(sep());
         spans.push(Span::styled(t!("view.header_sub", main = main.chars().take(8).collect::<String>()).into_owned(), hl(Hl::TreeFolder)));
+    }
+    // 흐름의 단계면 그 단계 (로드맵 P4-3b, ADR-0036 결정 7)
+    // 단계 이름은 에이전트가 정할 수 있어서 길면 줄인다 (뒤의 상태·권한 모드가 밀리지 않게, 검토 R6)
+    if let Some((n, name)) = s.sessions.get(&s.session_id).and_then(|i| Some((i.flow_step?, i.flow_step_name.clone().unwrap_or_default()))) {
+        spans.push(sep());
+        spans.push(Span::styled(truncate(&crate::flow_state::step_badge(n, &name), 24), hl(Hl::Info)));
     }
     let state = st.state.unwrap_or(SessionState::Idle);
     let state_hl = match state {
@@ -1630,6 +1660,10 @@ fn ask_style(selected: bool) -> Style {
 fn row_text(ask: &Ask, st: &AskState, row: Row) -> (String, Option<String>) {
     let field = st.field(ask).map(|(_, p)| p);
     match (ask, row) {
+        // 흐름의 문 "고쳐서 승인"은 무엇을 하는지 (보고 파일을 $EDITOR로)
+        (Ask::Permission(p), Row::Option(i)) if flow_gate(p).is_some() && p.options[i].option_id == crate::model::FLOW_GATE_EDIT => {
+            (p.options[i].name.clone(), Some(t!("view.flow_gate_edit_desc").into_owned()))
+        }
         (Ask::Permission(p), Row::Option(i)) => (p.options[i].name.clone(), None),
         (Ask::Permission(_), Row::RejectWithMessage(_)) => (t!("view.ask_reject_with_message").into_owned(), None),
         (_, Row::Choice(i)) => {
@@ -1670,6 +1704,24 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
             let plan = permission_text(p).unwrap_or_default();
             body.extend(crate::markdown::render(&plan, width, Style::new()));
             t!("view.plan_title", more = more).into_owned()
+        }
+        // 흐름 넘기기의 사용자의 문 (ADR-0036 결정 3, 로드맵 P4-3b): 코어가 붙인 제목(앞뒤 단계)과 보고 전부(Markdown), 보고 파일 자리.
+        // 길면 계획 글처럼 넘기며 본다. 보고를 고치려면 "고쳐서 승인"($EDITOR로 보고 파일)
+        Ask::Permission(p) if flow_gate(p).is_some() => {
+            let path = flow_gate(p).map(|g| g.report_path.to_string()).unwrap_or_default();
+            body.extend(prefixed("", &permission_title(&p.tool_call, &s.cwd), width, Style::new(), Style::new().add_modifier(Modifier::BOLD)));
+            // 승인하면 넘어가는 것은 그때의 보고 파일 글이다: 요청 뒤에 파일을 고쳤으면 그 글을 보인다 (검토 R2, PHILOSOPHY 3)
+            let asked = permission_text(p).unwrap_or_default();
+            let report = match s.gate_file.as_ref().filter(|(fp, _)| *fp == path) {
+                Some((_, now)) if now.trim_end() != asked.trim_end() => {
+                    body.extend(styled_lines(&t!("view.flow_gate_changed"), width, hl(Hl::Warn)));
+                    now.clone()
+                }
+                _ => asked,
+            };
+            body.extend(crate::markdown::render(&report, width, Style::new()));
+            body.extend(styled_lines(&t!("view.flow_gate_file", path = home_short(&path)), width, dim()));
+            t!("view.flow_gate_title", more = more).into_owned()
         }
         // 잡아 둔 우편함 글 (받는 세션이 우회 모드, 로드맵 P4-2b): 코어가 붙인 제목(보낸 세션)과 글 전부. 길면 계획 글처럼 넘기며 본다
         Ask::Permission(p) if held_from(p).is_some() => {
@@ -1774,6 +1826,8 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
             h.push(t!("view.ask_hint_plan"));
         } else if ask.permission().is_some_and(|p| held_from(p).is_some()) {
             h.push(t!("view.ask_hint_held"));
+        } else if ask.permission().is_some_and(|p| flow_gate(p).is_some()) {
+            h.push(t!("view.ask_hint_flow"));
         }
         h.push(t!("view.ask_hint_leave"));
         h.join(" · ")
@@ -2117,7 +2171,7 @@ fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
     f.render_widget(Paragraph::new(line), area);
 }
 
-fn truncate(s: &str, width: usize) -> String {
+pub(crate) fn truncate(s: &str, width: usize) -> String {
     let one = s.replace('\n', " ");
     if str_width(&one) <= width {
         return one;
@@ -2448,18 +2502,21 @@ fn output_lines(o: &OutputItem, width: usize) -> Vec<ScreenRow> {
 fn permission_lines(p: &PermissionItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
     let cwd = cx.cwd;
     let held = held_from(&p.request).is_some();
-    let (icon, head) = match held {
-        true => (Icon::Mail, t!("view.held_head", title = permission_title(&p.request.tool_call, cwd))),
-        false => (Icon::Permission, t!("view.permission_head", title = permission_title(&p.request.tool_call, cwd))),
+    let gate = flow_gate(&p.request).is_some();
+    let (icon, head) = match (held, gate) {
+        (true, _) => (Icon::Mail, t!("view.held_head", title = permission_title(&p.request.tool_call, cwd))),
+        // 흐름의 문: 코어가 붙인 제목 그대로 (`흐름 넘기기: 단계 1 "…" → 단계 2 "…"`, 로드맵 P4-3b). 보고는 도구 블록 입력과 다음 단계 맨 앞에 있다
+        (_, true) => (Icon::FlowGate, permission_title(&p.request.tool_call, cwd).into()),
+        _ => (Icon::Permission, t!("view.permission_head", title = permission_title(&p.request.tool_call, cwd))),
     };
     let mut v = prefixed_rows(&format!("{} ", icons::get(icon)), &head, width, hl(Hl::Asking), hl(Hl::Asking));
     let who = p.by.clone().unwrap_or_default();
     let why = p.message.clone().map(|m| format!(" {m}")).unwrap_or_default();
     // "이번 세션 동안 허용"처럼 한 번이 아닌 답을 골랐으면 그 이름을 보여 준다
     let chosen = p.option_id.as_ref().and_then(|id| p.request.options.iter().find(|o| &o.option_id == id));
-    // 잡아 둔 글의 답은 코어가 준 이름 그대로 (전한다)
+    // 잡아 둔 글·흐름의 문의 답은 코어가 준 이름 그대로 (전한다, 보고를 고쳐서 승인)
     let allow_name = match chosen {
-        Some(o) if o.kind == PermissionOptionKind::AllowAlways || held => o.name.clone(),
+        Some(o) if o.kind == PermissionOptionKind::AllowAlways || held || gate => o.name.clone(),
         _ => t!("view.decision_allowed").into_owned(),
     };
     let (text, style) = match p.decision {
@@ -2584,14 +2641,34 @@ fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
                 (None, Some(id)) => t!("view.cleared_from", what = what, id = short(id)),
                 (None, None) => t!("view.cleared", what = what),
             };
-            prefixed_rows("── ", &format!("{text} ──"), width, hl(Hl::Info), hl(Hl::Info))
+            prefixed_rows("── ", &format!("{text}{} ──", enter_mark(item.cleared_target(), cx)), width, hl(Hl::Info), hl(Hl::Info))
         }
         Item::Message(m) => {
             let mut v = message_head(m, width, cx);
             v.extend(crate::markdown::render_rows(&m.text, width, Style::new()));
             v
         }
+        Item::Flow(f) => prefixed_rows("── ", &format!("{}{} ──", flow_link_text(f), enter_mark(Some(f.target()), cx)), width, hl(Hl::Info), hl(Hl::Info)),
     }
+}
+
+/// 이어짐 줄 끝의 ` (Enter)`: 가리키는 세션이 목록에 있을 때만 (지웠으면 Enter는 알리기만, 로드맵 P4-3b 검토 R7)
+fn enter_mark(target: Option<&str>, cx: &Cx) -> &'static str {
+    match target.and_then(|id| cx.session(id)) {
+        Some(_) => " (Enter)",
+        None => "",
+    }
+}
+
+/// 흐름 이어짐 줄의 글 (ADR-0036 결정 7, 로드맵 P4-3b): 다음 단계 맨 앞이면 앞 단계를, 앞 단계 끝이면 다음 단계를 가리킨다
+pub fn flow_link_text(f: &crate::model::FlowLink) -> String {
+    let h = &f.handoff;
+    let short = |id: &str| id.chars().take(8).collect::<String>();
+    match f.at_next {
+        true => t!("view.flow_from", index = h.to.index, name = h.to.name, from = h.from.index, from_name = h.from.name, id = short(&h.from.session_id)),
+        false => t!("view.flow_to", index = h.to.index, name = h.to.name, id = short(&h.to.session_id)),
+    }
+    .into_owned()
 }
 
 /// 다른 세션 한 줄 (받은 글·끝 보고·조율 도구 블록, 로드맵 P4-2b): `세션 1a2b3c4d "이름"`, sub면 `sub 1a2b3c4d "이름"`.
@@ -2622,8 +2699,22 @@ fn message_head(m: &MessageItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
             };
             (Icon::MailReport, text, if odd { hl(Hl::TurnError) } else { hl(Hl::Info) })
         }
-        // 흐름의 앞 단계 보고(handoff)는 P4-3b가 따로 그린다. 그때까지는 받은 글처럼
-        SessionMessageKind::Message | SessionMessageKind::Handoff | SessionMessageKind::Unknown => (Icon::Mail, t!("view.mail_from", who = who), hl(Hl::Info)),
+        // 흐름의 앞 단계 보고 (로드맵 P4-3b): 어느 단계의 보고인지, 누가 썼고 고쳤는지 (바로 앞 이어짐 줄의 넘기기)
+        SessionMessageKind::Handoff => {
+            let text = match &m.handoff {
+                Some(h) => {
+                    let how = match (h.by, h.edited) {
+                        (porchr_proto::HandoffBy::User, _) => t!("view.flow_how_user"),
+                        (_, true) => t!("view.flow_how_edited"),
+                        _ => t!("view.flow_how_agent"),
+                    };
+                    t!("view.flow_report", index = h.from.index, name = h.from.name, how = how, who = who)
+                }
+                None => t!("view.flow_report_plain", who = who),
+            };
+            (Icon::FlowReport, text, hl(Hl::Info))
+        }
+        SessionMessageKind::Message | SessionMessageKind::Unknown => (Icon::Mail, t!("view.mail_from", who = who), hl(Hl::Info)),
     };
     // Enter로 갈 수 있을 때만 (보낸 세션이 목록에 있다, 검토 R3)
     let text = if cx.session(&m.from).is_some() { format!("{text} (Enter)") } else { text.into_owned() };
@@ -2709,7 +2800,7 @@ pub fn item_source(item: &Item, cwd: &str) -> Option<String> {
         }
         Item::TurnEnd { errors, .. } if !errors.is_empty() => Some(errors.join("\n")),
         // 이어짐 줄은 그 세션 id (트리 `y`처럼 `claude --resume`·`porchr ui`에 쓴다)
-        Item::Cleared { .. } => item.cleared_target().map(String::from),
+        Item::Cleared { .. } | Item::Flow(_) => item.cleared_target().map(String::from),
         // 받은 글·끝 보고는 글 그대로
         Item::Message(m) => Some(m.text.clone()),
         Item::Plan { entries } => Some(
@@ -3526,6 +3617,111 @@ mod tests {
         assert_eq!(resting.handle(Action::SubsJump), None);
         let scr = screen(&mut resting, 120, 24);
         assert!(!scr.contains("⇉") && scr.contains("이 main의 도는 sub가 없다"), "도는 sub가 없으면 줄이 없고 누르면 알린다\n{scr}");
+    }
+
+    /// 흐름의 문 (ADR-0036 결정 3, 로드맵 P4-3b): 답 창에 앞뒤 단계·보고 전부·보고 파일, "고쳐서 승인"은 $EDITOR로 보고 파일을 열고 닫으면 그 답
+    pub fn flow_gate_request(report: &str) -> porchr_proto::PermissionRequest {
+        use porchr_proto::{ContentBlock, PermissionOption, PermissionOptionKind, PermissionRequest, ToolCallContent, ToolCallUpdate, ToolKind};
+        PermissionRequest {
+            request_id: "porchr-flow-h1".into(),
+            tool_call: ToolCallUpdate {
+                tool_call_id: "porchr-flow-h1".into(),
+                kind: Some(ToolKind::Other),
+                title: Some("흐름 넘기기: 단계 1 \"요청 파악\" → 단계 2 \"분석\"".into()),
+                content: Some(vec![ToolCallContent::Content { content: ContentBlock::text(report) }]),
+                raw_input: Some(serde_json::json!({"flowId": "f1", "handoffId": "h1", "reportPath": "/tmp/f1/01-요청-파악.md", "nextStep": "분석", "report": report})),
+                ..Default::default()
+            },
+            options: vec![
+                PermissionOption { option_id: "approve".into(), name: "승인".into(), kind: PermissionOptionKind::AllowOnce },
+                PermissionOption { option_id: "edit".into(), name: "보고를 고쳐서 승인".into(), kind: PermissionOptionKind::AllowOnce },
+                PermissionOption { option_id: "reject".into(), name: "거절".into(), kind: PermissionOptionKind::RejectOnce },
+            ],
+            meta: None,
+        }
+    }
+
+    #[test]
+    fn flow_gate_shows_the_whole_report_and_edit_opens_the_report_file() {
+        use crate::state::Effect;
+        use porchr_proto::PermissionResolved;
+        let mut s = state_with("multiturn", false);
+        let report = "# 요청 파악 보고\n\n- 하나\n- 둘\n- 셋\n- 넷\n- 다섯째 줄";
+        push(&mut s, EventBody::PermissionRequest(flow_gate_request(report)));
+        let scr = screen(&mut s, 100, 40);
+        assert!(scr.contains("┌ 흐름 넘기기"), "답 창 제목\n{scr}");
+        assert!(scr.contains("흐름 넘기기: 단계 1 \"요청 파악\" → 단계 2 \"분석\""), "코어가 붙인 제목\n{scr}");
+        assert!(scr.contains("다섯째 줄"), "보고 전부 (권한 요청처럼 세 줄로 줄이지 않는다)\n{scr}");
+        assert!(scr.contains("보고 파일: /tmp/f1/01-요청-파악.md"), "{scr}");
+        assert!(scr.contains("2. 보고를 고쳐서 승인  $EDITOR로 보고 파일을 열고, 닫으면 승인"), "{scr}");
+        assert!(scr.contains("3. 거절") && scr.contains("4. 거절하고 할 말 쓰기"), "거절에는 까닭을 쓸 수 있다 (도구 결과로 간다)\n{scr}");
+        assert!(scr.contains("PgUp/PgDn 보고"), "{scr}");
+        assert!(!scr.contains("reportPath"), "입력 JSON은 보이지 않는다\n{scr}");
+        assert!(scr.contains("⇥ 흐름 넘기기: 단계 1"), "대화의 블록 머리는 제목 그대로\n{scr}");
+        s.ask.as_mut().unwrap().settle = std::time::Duration::ZERO;
+        let k = |c| ratatui::crossterm::event::KeyEvent::new(ratatui::crossterm::event::KeyCode::Char(c), ratatui::crossterm::event::KeyModifiers::NONE);
+        let e = s.ask_key(&k('2')).unwrap_or_default();
+        let want = Effect::RespondPermission { request_id: "porchr-flow-h1".into(), option_id: "edit".into(), message: None };
+        assert_eq!(e, vec![Effect::EditFile { path: "/tmp/f1/01-요청-파악.md".into(), then: Some(Box::new(want)) }], "고쳐서 승인: 보고 파일을 열고 닫으면 답");
+        let e = s.ask_key(&k('1')).unwrap_or_default();
+        assert!(matches!(&e[..], [Effect::RespondPermission { option_id, .. }] if option_id == "approve"), "{e:?}");
+        push(&mut s, EventBody::PermissionResolved(PermissionResolved {
+            request_id: "porchr-flow-h1".into(),
+            decision: Decision::Allow,
+            option_id: Some("edit".into()),
+            by: "porchr-ui".into(),
+            message: None,
+            sent_message: None,
+        }));
+        let scr = screen(&mut s, 100, 40);
+        assert!(scr.contains("→ 보고를 고쳐서 승인 (porchr-ui)"), "답은 코어가 준 이름 그대로\n{scr}");
+    }
+
+    /// 요청 뒤에 보고 파일을 고쳤으면 답 창은 그 글을 보인다: 승인하면 넘어가는 것은 파일이다 (검토 R2)
+    #[test]
+    fn flow_gate_shows_the_report_file_when_it_was_edited() {
+        let dir = std::env::temp_dir().join(format!("porchr-gate-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("01-요청-파악.md");
+        std::fs::write(&path, "처음 보고").unwrap();
+        let mut req = flow_gate_request("처음 보고");
+        req.tool_call.raw_input = Some(serde_json::json!({"reportPath": path.to_string_lossy()}));
+        let mut s = state_with("multiturn", false);
+        push(&mut s, EventBody::PermissionRequest(req));
+        let scr = screen(&mut s, 100, 30);
+        assert!(scr.contains("처음 보고") && !scr.contains("고쳤다: 승인하면"), "같으면 요청 글 그대로\n{scr}");
+        std::fs::write(&path, "고친 보고\n").unwrap();
+        s.tick();
+        let scr = screen(&mut s, 100, 30);
+        assert!(scr.contains("요청 뒤에 보고 파일을 고쳤다: 승인하면 이 글이 넘어간다") && scr.contains("고친 보고"), "{scr}");
+        assert!(!scr.contains("처음 보고"), "{scr}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 흐름 이어짐 줄과 앞 단계 보고 줄 (로드맵 P4-3b)
+    #[test]
+    fn flow_link_lines_and_the_report_head() {
+        use crate::model::tests::{handoff, mail};
+        use crate::sessions::tests::info;
+        use porchr_proto::{HandoffBy, SessionMessageKind};
+        let mut s = UiState::new("s".into(), CWD.into(), None);
+        let mut prev = info("prev-0001", SessionState::Idle, 1, 1);
+        prev.title = Some("흐름 시작".into());
+        s.sessions.set_all(vec![prev]);
+        push(&mut s, handoff("prev-0001", "s", HandoffBy::Agent, false));
+        push(&mut s, mail("l1", "prev-0001", SessionMessageKind::Handoff, "보고 첫 줄"));
+        let scr = screen(&mut s, 120, 20);
+        assert!(scr.contains("── 흐름: 단계 2 \"분석\" · 앞 단계(1 \"요청 파악\")는 세션 prev-000에 있다 (Enter) ──"), "{scr}");
+        assert!(scr.contains("⇤ 단계 1 \"요청 파악\"의 보고 (에이전트가 썼다) · 세션 prev-000 \"흐름 시작\" (Enter)"), "{scr}");
+        assert!(scr.contains("  보고 첫 줄"), "보고 그대로\n{scr}");
+        assert_eq!(item_source(&s.transcript.items[0], CWD).as_deref(), Some("prev-0001"), "이어짐 줄을 복사하면 세션 id");
+        let mut p = UiState::new("s".into(), CWD.into(), None);
+        push(&mut p, handoff("s", "next-0002", HandoffBy::User, false));
+        let scr = screen(&mut p, 120, 10);
+        assert!(scr.contains("── 흐름: 다음 단계(2 \"분석\")는 세션 next-000에서 이어진다 ──"), "가리키는 세션이 목록에 없으면 (Enter)가 없다 (검토 R7)\n{scr}");
+        p.sessions.set_all(vec![info("next-0002", SessionState::Idle, 2, 2)]);
+        let scr = screen(&mut p, 120, 10);
+        assert!(scr.contains("── 흐름: 다음 단계(2 \"분석\")는 세션 next-000에서 이어진다 (Enter) ──"), "{scr}");
     }
 
     #[test]
@@ -4356,7 +4552,7 @@ mod tests {
     fn confirm_lines_wrap() {
         let mut s = state_with("multiturn", false);
         let long = "Moves the session to the trash; delete it from there to remove it for good (trash/ in the state folder)";
-        s.confirm = Some(crate::overlay::Confirm { title: " 지우기 ".into(), lines: vec![long.into()], yes: vec![], alt: None });
+        s.confirm = Some(crate::overlay::Confirm { title: " 지우기 ".into(), lines: vec![long.into()], yes: vec![], alt: None, hint: None });
         let scr = screen(&mut s, 100, 30);
         assert!(scr.contains("(trash/ in the state folder)"), "{scr}");
         assert!(!scr.contains('…'), "자르지 않는다\n{scr}");
