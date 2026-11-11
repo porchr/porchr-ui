@@ -53,6 +53,11 @@ pub enum Icon {
     AgentWaiting,
     /// 백그라운드 작업 줄 (로드맵 8b3). 도는 아이콘이 아니다: 턴이 없을 때도 보여서 다시 그릴 때가 없다
     Background,
+    /// 받은 글·sub의 끝 보고 블록 머리 (세션 우편함, 로드맵 P4-2b)
+    Mail,
+    MailReport,
+    /// 입력창 밑 도는 sub 줄 (로드맵 P4-2b)
+    Subs,
     /// 맥락 보드 항목 (단계 5-2): 결정, 정할 것, 할 일, 끝난 것(할 일·정할 것), 메모
     BoardDecision,
     BoardQuestion,
@@ -86,6 +91,9 @@ impl Icon {
             Icon::Error => "!",
             Icon::AgentWaiting => "◆",
             Icon::Background => "↻",
+            Icon::Mail => "✉",
+            Icon::MailReport => "↩",
+            Icon::Subs => "⇉",
             Icon::BoardDecision => "◆",
             Icon::BoardQuestion => "?",
             Icon::BoardTodo => "○",
@@ -118,6 +126,9 @@ impl Icon {
             Icon::Error => "\u{f071}",          // nf-fa-exclamation_triangle
             Icon::AgentWaiting => "\u{f0f3}",   // nf-fa-bell
             Icon::Background => "\u{f085}",     // nf-fa-cogs
+            Icon::Mail => "\u{f0e0}",           // nf-fa-envelope
+            Icon::MailReport => "\u{f112}",     // nf-fa-reply
+            Icon::Subs => "\u{f0e8}",           // nf-fa-sitemap
             // 맥락 보드 (2026-11-05 CaskaydiaCove Nerd Font cmap에 있는 것을 확인했다)
             Icon::BoardDecision => "\u{f02e}",  // nf-fa-bookmark
             Icon::BoardQuestion => "\u{f059}",  // nf-fa-question_circle
@@ -239,6 +250,9 @@ mod tests {
         Icon::AgentBusy,
         Icon::AgentWaiting,
         Icon::Background,
+        Icon::Mail,
+        Icon::MailReport,
+        Icon::Subs,
         Icon::BoardDecision,
         Icon::BoardQuestion,
         Icon::BoardTodo,

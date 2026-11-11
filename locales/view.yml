@@ -310,6 +310,9 @@ view.plan_title:
 view.permission_more_lines:
   en: "… (%{n} more lines, expand the tool block in the conversation)"
   ko: "… (%{n}줄 더, 대화 창의 도구 블록에서 펼친다)"
+view.held_title:
+  en: " Held message%{more} "
+  ko: " 잡아 둔 글%{more} "
 view.permission_title:
   en: " Permission request%{more} "
   ko: " 권한 요청%{more} "
@@ -361,6 +364,9 @@ view.ask_hint_questions:
 view.ask_hint_plan:
   en: "PgUp/PgDn plan"
   ko: "PgUp/PgDn 계획"
+view.ask_hint_held:
+  en: "PgUp/PgDn message"
+  ko: "PgUp/PgDn 글"
 view.ask_hint_leave:
   en: "Esc leave (the request waits)"
   ko: "Esc 나가기 (요청은 기다린다)"
@@ -499,6 +505,9 @@ view.output_answered_error:
 view.raw_json:
   en: "Raw JSON:\n%{json}"
   ko: "원래 JSON:\n%{json}"
+view.held_head:
+  en: "Held message · %{title}"
+  ko: "잡아 둔 글 · %{title}"
 view.permission_head:
   en: "Permission request · %{title}"
   ko: "권한 요청 · %{title}"
@@ -550,6 +559,52 @@ view.cleared_from:
 view.cleared:
   en: "%{what}: a new conversation"
   ko: "%{what}: 새 대화"
+# 세션 우편함 (로드맵 P4-2b, ADR-0035): 다른 세션 한 줄, 받은 글·끝 보고 블록의 머리
+view.peer_session:
+  en: "session %{id}"
+  ko: "세션 %{id}"
+view.peer_session_named:
+  en: "session %{id} \"%{title}\""
+  ko: "세션 %{id} \"%{title}\""
+view.peer_sub:
+  en: "sub %{id}"
+  ko: "sub %{id}"
+view.peer_sub_named:
+  en: "sub %{id} \"%{title}\""
+  ko: "sub %{id} \"%{title}\""
+view.peer_running:
+  en: "running"
+  ko: "도는 중"
+view.peer_idle:
+  en: "idle"
+  ko: "쉼"
+view.peer_exited:
+  en: "exited"
+  ko: "끝남"
+view.peer_waiting:
+  en: "waiting for you %{n}"
+  ko: "답 대기 %{n}"
+view.peer_queued:
+  en: "inbox %{n}"
+  ko: "우편함 %{n}"
+view.peer_gone:
+  en: "not in the session list"
+  ko: "세션 목록에 없다"
+view.peer_more:
+  en: "%{n} more"
+  ko: "%{n}개 더"
+view.subs_count:
+  en: "%{n} running subs"
+  ko: "도는 sub %{n}"
+view.mail_from:
+  en: "Message from %{who}"
+  ko: "%{who}가 보낸 글"
+view.mail_result:
+  en: "End report from %{who}"
+  ko: "%{who}의 끝 보고"
+view.mail_result_reason:
+  en: "End report from %{who} · %{reason}"
+  ko: "%{who}의 끝 보고 · %{reason}"
 view.turn_cancelled:
   en: "── Interrupted%{errors} ──"
   ko: "── 중단됨%{errors} ──"

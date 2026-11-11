@@ -170,6 +170,8 @@
 //!   로드맵 8b3: `tasks.jump`(도는 백그라운드 작업을 띄운 도구 블록으로, 누를 때마다 다음 작업). state 표 `effort`(다음 메시지가 쓸
 //!   effort, 모르거나 보내지 않으면 nil), `background_tasks`(`{task_id, task_type, subagent_type, description, tool_uses, total_tokens}`의 목록,
 //!   값은 에이전트가 준 그대로)
+//!   로드맵 P4-2b (ADR-0035): `subs.jump`(지금 main의 도는 sub로: main이면 첫 sub, 도는 sub면 다음 sub, 끝이면 main. 입력창 밑 도는 sub 줄과
+//!   같은 목록: 턴 중이거나 우편함에 전할 글이 있는 sub). 받은 글·끝 보고 줄과 조율 도구 블록(가리키는 세션이 하나)의 `block.toggle`은 그 세션으로
 //!   트리 안 동작은 트리에 있을 때만 먹는다. state 표: `focus`에 "tree", `tree_open`, `tree_selected`(고르기 중이면 고른 수)
 //! - **맥락 보드** (단계 5-2, board.rs·board_state.rs, ADR-0020, `context-board.md` 9장): 오른쪽 위아래 끝까지 (트리 + 보드 + 대화 60칸이
 //!   안 들어가면 오른쪽에 떠 있는 창, 나가면 닫힌다). 보드 내용은 코어의 `board.md`이고 `board.changed`로 바로 바뀐다.

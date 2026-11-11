@@ -702,6 +702,18 @@ impl UiState {
         self.ask = first.map(|a| AskState::new(a, self.ask_settle));
     }
 
+    /// 고른 블록이 조율 도구 블록이고 가리키는 세션이 목록에 하나 있으면 그 세션 id (로드맵 P4-2b)
+    fn tool_session_target(&self) -> Option<String> {
+        let Some(Item::Tool(t)) = self.transcript.items.get(self.selected) else { return None };
+        if t.status == porchr_proto::ToolCallStatus::Failed {
+            return None;
+        }
+        match t.session_targets().as_slice() {
+            [one] => crate::view::Cx::of(self).session(one).map(|i| i.session_id.clone()),
+            _ => None,
+        }
+    }
+
     /// 세션을 바꿀 때: 새 세션의 상태로 시작하고, 세션과 상관없는 것(세션 목록, 곁 창, 버전 경고, 연결)은 그대로 가져간다
     pub fn for_session(&mut self, info: &porchr_proto::SessionInfo) -> UiState {
         let mut st = UiState::new(info.session_id.clone(), info.cwd.clone(), info.permission_mode.clone());
@@ -1242,6 +1254,35 @@ impl UiState {
         Some(Effect::NewSubSession { parent, cwd })
     }
 
+    /// 지금 세션의 main에 딸린 도는 sub (로드맵 P4-2b, 입력창 밑 줄과 `subs.jump`): 턴 중이거나 우편함에 전할 글이 있는 sub
+    /// (같이 도는 sub 상한이 세는 것과 같다, ADR-0035), 만든 차례
+    pub fn running_subs(&self) -> Vec<&porchr_proto::SessionInfo> {
+        let main = self.main_of(&self.session_id);
+        let mut v: Vec<&porchr_proto::SessionInfo> = self
+            .sessions
+            .list
+            .iter()
+            .filter(|i| i.parent_session_id.as_deref() == Some(main.as_str()) && (i.state.in_turn() || i.queued_messages > 0))
+            .collect();
+        v.sort_by_key(|i| i.created_ts);
+        v
+    }
+
+    /// `subs.jump`: main이면 첫 도는 sub, 도는 sub면 다음 sub (끝이면 main), 쉬는 sub면 첫 도는 sub
+    fn subs_jump(&mut self) -> Option<Effect> {
+        let subs: Vec<String> = self.running_subs().iter().map(|i| i.session_id.clone()).collect();
+        if subs.is_empty() {
+            self.notify(t!("jump.no_running_sub"));
+            return None;
+        }
+        let next = match subs.iter().position(|id| *id == self.session_id) {
+            Some(k) if k + 1 < subs.len() => subs[k + 1].clone(),
+            Some(_) => self.main_of(&self.session_id),
+            None => subs[0].clone(),
+        };
+        (next != self.session_id).then_some(Effect::SwitchSession(next))
+    }
+
     /// 그 세션의 main (main이면 자기 자신). 부모가 목록에 없으면 자기 자신
     pub fn main_of(&self, id: &str) -> String {
         match self.sessions.get(id).and_then(|i| i.parent_session_id.clone()) {
@@ -1555,10 +1596,19 @@ impl UiState {
             Action::BlockLast => self.select(isize::MAX),
             Action::BlockPageUp => self.select(sel - 5),
             Action::BlockPageDown => self.select(sel + 5),
-            // `/clear` 이어짐 줄: 그 세션으로 (ADR-0033)
-            Action::BlockToggle if self.transcript.items.get(self.selected).and_then(Item::cleared_target).is_some() => {
-                let id = self.transcript.items[self.selected].cleared_target().unwrap_or_default().to_string();
+            // `/clear` 이어짐 줄 (ADR-0033), 받은 글·끝 보고 줄 (보낸 세션, 로드맵 P4-2b): 그 세션으로
+            Action::BlockToggle if self.transcript.items.get(self.selected).and_then(Item::linked_session).is_some() => {
+                let id = self.transcript.items[self.selected].linked_session().unwrap_or_default().to_string();
+                // 보낸 세션을 지웠으면 바꾸기 오류 대신 알린다 (검토 R3)
+                if matches!(self.transcript.items[self.selected], Item::Message(_)) && self.sessions.get(&id).is_none() {
+                    self.notify(t!("state.peer_gone", id = crate::sessions::short(&id)));
+                    return None;
+                }
                 return Some(Effect::SwitchSession(id));
+            }
+            // 조율 도구 블록이 가리키는 세션이 하나면 그 세션으로 (로드맵 P4-2b). 펴기·접기는 zo zc
+            Action::BlockToggle if self.tool_session_target().is_some() => {
+                return self.tool_session_target().map(Effect::SwitchSession);
             }
             Action::BlockToggle | Action::BlockFull | Action::BlockClose => {
                 if let Some(item) = self.transcript.items.get_mut(self.selected) {
@@ -1749,6 +1799,7 @@ impl UiState {
             Action::NewSubSession => return self.new_sub_session(),
             // 상대 경로는 지금 세션의 폴더에서, ~는 집 폴더 (folder_pick.rs)
             Action::TasksJump => self.tasks_jump(),
+            Action::SubsJump => return self.subs_jump(),
             Action::NewSessionFolder => self.folder_pick = Some(crate::folder_pick::FolderPick::new(&self.sessions, &self.cwd, std::env::var("HOME").ok())),
             Action::Reconnect => return Some(Effect::Reconnect),
             Action::Quit => return Some(Effect::Quit),

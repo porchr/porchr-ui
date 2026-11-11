@@ -134,7 +134,8 @@ impl AskState {
                 let mut v = vec![];
                 for (i, o) in p.options.iter().enumerate() {
                     v.push(Row::Option(i));
-                    if matches!(o.kind, PermissionOptionKind::RejectOnce) {
+                    // 잡아 둔 우편함 글을 버릴 때 쓴 글은 어느 에이전트에게도 가지 않는다: 답은 코어가 준 둘뿐 (로드맵 P4-2b 검토 R1)
+                    if matches!(o.kind, PermissionOptionKind::RejectOnce) && crate::model::held_from(p).is_none() {
                         v.push(Row::RejectWithMessage(i));
                     }
                 }

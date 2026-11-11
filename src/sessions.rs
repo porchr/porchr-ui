@@ -70,7 +70,13 @@ impl Sessions {
         for p in &info.pending_permissions {
             if self.known.insert(p.request_id.clone()) {
                 let title = p.tool_call.title.clone().or_else(|| p.tool_call.name.clone()).unwrap_or_default();
-                let what = if p.tool_call.name.as_deref() == Some("ExitPlanMode") { t!("sessions.plan_approval") } else { t!("sessions.permission", title = title) };
+                let what = if p.tool_call.name.as_deref() == Some("ExitPlanMode") {
+                    t!("sessions.plan_approval")
+                } else if crate::model::held_from(p).is_some() {
+                    t!("sessions.held", title = title)
+                } else {
+                    t!("sessions.permission", title = title)
+                };
                 news.push(alert(what.into_owned(), AlertKind::Wait));
             }
         }
