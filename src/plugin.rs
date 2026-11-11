@@ -3240,7 +3240,7 @@ mod tests {
         let l = st.list.as_ref().expect("? 도움말");
         assert_eq!(l.title, " 트리 키 ");
         let keys: Vec<&str> = l.rows.iter().map(|r| r.cells[0].as_str()).collect();
-        assert_eq!(keys, vec!["Ctrl+d", "Ctrl+u", "Enter", "h", "l", "za", "H", "a", "A", "y", "d", "V", "Esc", "q", "?"], "{:?}", l.rows);
+        assert_eq!(keys, vec!["Ctrl+d", "Ctrl+u", "Enter", "h", "l", "za", "H", "M", "a", "s", "A", "y", "d", "V", "Esc", "q", "?"], "{:?}", l.rows);
         press(&mut h, &mut st, "<Esc>");
         assert!(st.list.is_none());
         // 대화 창에서도 숫자 접두: 화면 줄 이동, 블록 이동
