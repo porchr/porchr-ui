@@ -385,6 +385,7 @@ pub fn kind_label(h: &SearchHit) -> String {
         SearchKind::Ask => t!("search_all.kind_ask"),
         SearchKind::Board => t!("search_all.kind_board"),
         SearchKind::Output => t!("search_all.kind_output"),
+        SearchKind::Message => t!("search_all.kind_message"),
         SearchKind::Unknown => "?".into(),
     };
     if h.parent_tool_call_id.is_some() {
