@@ -165,6 +165,7 @@ impl UiState {
                         title: t!("board_state.delete_item_title").into_owned(),
                         lines: vec![format!("· {}: {}", i.kind.title(porchr_client::lang::current()), i.text), String::new(), t!("board_state.delete_item_note").into_owned()],
                         yes: vec![Effect::BoardRemove(i.id.clone())],
+                        alt: None,
                     });
                 }
                 (None, Some(sec)) => match sec.source {
@@ -177,6 +178,7 @@ impl UiState {
                             title: t!("board_state.delete_section_title").into_owned(),
                             lines: vec![t!("board_state.delete_section_line", title = sec.title).into_owned(), String::new(), what.into_owned()],
                             yes: vec![Effect::BoardSectionRemove(sec.kind.name().to_string())],
+                            alt: None,
                         });
                     }
                 },

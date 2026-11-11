@@ -809,7 +809,7 @@ M2="$("$BIN" new --cwd "$SANDBOX/fam")"
 "$BIN" prompt "$M2" "다른 메인" --wait > /dev/null
 ui "$S1" --cwd "'$SANDBOX/fam'" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
-has "^porchr · ${S1:0:8} · ${M1:0:8}의 sub" || fail "머리줄에 sub 표시 (부모 main 앞 8글자)"
+has "^porchr · ${S1:0:8} .*· ${M1:0:8}의 sub" || fail "머리줄에 sub 표시 (세션 이름 뒤에 부모 main 앞 8글자)"
 keys Space; text "e"; wait_for "┌ 세션 4개" || fail "Space e 트리"
 has "│  ▾ .*fam (4)" || fail "폴더 줄은 sub까지 센다"
 has "│    ·  다른 메인" || fail "sub가 없는 main 줄은 전과 같다"

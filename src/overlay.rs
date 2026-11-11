@@ -9,30 +9,35 @@ use crate::state::Effect;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 /// 확인 창
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Confirm {
     pub title: String,
     pub lines: Vec<String>,
     /// 예를 고르면 할 일
     pub yes: Vec<Effect>,
+    /// 둘째 갈래 (`m`·`ㅡ`): sub가 딸린 main을 지울 때 "main만" (로드맵 P4-1). 있으면 안내 줄도 셋
+    pub alt: Option<Vec<Effect>>,
 }
 
 #[derive(Debug, PartialEq)]
 pub enum ConfirmOutcome {
     Yes,
+    /// 둘째 갈래 (`alt`가 있을 때만)
+    Alt,
     No,
     /// 다른 키: 창은 그대로 (모든 키를 먼저 받는다)
     Wait,
 }
 
 impl Confirm {
-    /// 한글 상태의 ㅛ·ㅜ도 y·n으로 받는다
-    pub fn key(key: &KeyEvent) -> ConfirmOutcome {
+    /// 한글 상태의 ㅛ·ㅜ·ㅡ도 y·n·m으로 받는다
+    pub fn key(&self, key: &KeyEvent) -> ConfirmOutcome {
         if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
             return ConfirmOutcome::Wait;
         }
         match key.code {
             KeyCode::Enter | KeyCode::Char('y' | 'Y' | 'ㅛ') => ConfirmOutcome::Yes,
+            KeyCode::Char('m' | 'M' | 'ㅡ') if self.alt.is_some() => ConfirmOutcome::Alt,
             KeyCode::Esc | KeyCode::Char('n' | 'N' | 'ㅜ' | 'q' | 'ㅂ') => ConfirmOutcome::No,
             _ => ConfirmOutcome::Wait,
         }

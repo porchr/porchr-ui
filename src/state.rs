@@ -97,8 +97,10 @@ pub enum Effect {
     NewSubSession { parent: String, cwd: String },
     /// 다른 세션으로 바꾼다 (고르기 창, 답 대기 세션으로 이동)
     SwitchSession(String),
-    /// 세션들을 지운다 (`session.delete`). 지금 세션이 들어 있으면 다른 세션으로 간다
+    /// 세션들을 지운다 (`session.delete`). 지금 세션이 들어 있으면 다른 세션으로 간다. main이면 그 sub도 같이
     DeleteSessions(Vec<String>),
+    /// 세션들을 지우되 main의 sub는 남겨 main으로 올린다 (`children: orphan`, 로드맵 P4-1)
+    DeleteSessionsKeepSubs(Vec<String>),
     /// 지금 보던 세션이 (다른 곳에서) 지워졌다: 바로 전 세션 → 가장 최근 세션 → 새 세션으로 간다
     LeaveRemoved,
     /// 코어가 없으면 띄우고 다시 붙는다
@@ -794,11 +796,15 @@ impl UiState {
         if let Some(effects) = self.board_edit_key(key) {
             return Some(effects);
         }
-        if self.confirm.is_some() {
-            return Some(match Confirm::key(key) {
+        if let Some(c) = &self.confirm {
+            return Some(match c.key(key) {
                 ConfirmOutcome::Yes => {
                     self.tree.cancel();
                     self.confirm.take().map(|c| c.yes).unwrap_or_default()
+                }
+                ConfirmOutcome::Alt => {
+                    self.tree.cancel();
+                    self.confirm.take().and_then(|c| c.alt).unwrap_or_default()
                 }
                 ConfirmOutcome::No => {
                     self.confirm = None;
@@ -1177,15 +1183,20 @@ impl UiState {
             .map(|i| i.session_id.clone())
     }
 
-    /// 지우기 확인 창을 띄운다
+    /// 지우기 확인 창을 띄운다. sub가 딸린 main이 있으면 갈래가 둘이다 (로드맵 P4-1, ADR-0018 규칙 3): y 같이 지우기 / m main만
     fn confirm_delete(&mut self, ids: Vec<String>) {
+        let subs_of = |id: &str| self.sessions.list.iter().filter(|i| i.parent_session_id.as_deref() == Some(id)).count();
         let names: Vec<String> = ids
             .iter()
             .map(|id| match self.sessions.get(id) {
                 Some(i) => {
                     let now = if *id == self.session_id { t!("state.delete_current") } else { "".into() };
                     let busy = if i.state.in_turn() { t!("state.delete_in_turn") } else { "".into() };
-                    format!("{}{now}{busy}", crate::sessions::label(i))
+                    let subs = match subs_of(id) {
+                        0 => "".into(),
+                        n => t!("state.delete_with_subs", n = n),
+                    };
+                    format!("{}{now}{busy}{subs}", crate::sessions::label(i))
                 }
                 None => crate::sessions::short(id),
             })
@@ -1196,7 +1207,13 @@ impl UiState {
         }
         lines.push(String::new());
         lines.push(t!("state.delete_note").into_owned());
-        self.confirm = Some(Confirm { title: t!("state.delete_title", n = ids.len()).into_owned(), lines, yes: vec![Effect::DeleteSessions(ids)] });
+        // 고른 것 밖의 sub (고른 sub는 어느 갈래든 지운다)
+        let extra = self.sessions.list.iter().filter(|i| i.parent_session_id.as_ref().is_some_and(|p| ids.contains(p)) && !ids.contains(&i.session_id)).count();
+        let alt = (extra > 0).then(|| {
+            lines.push(t!("state.delete_subs_note", n = extra).into_owned());
+            vec![Effect::DeleteSessionsKeepSubs(ids.clone())]
+        });
+        self.confirm = Some(Confirm { title: t!("state.delete_title", n = ids.len()).into_owned(), lines, yes: vec![Effect::DeleteSessions(ids)], alt });
     }
 
     /// 트리 `y` (`tree.yank`, 로드맵 T9): 커서 줄의 세션 id 전체(폴더 줄이면 폴더 경로)를 복사한다.

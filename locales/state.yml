@@ -36,6 +36,12 @@ state.delete_current:
 state.delete_in_turn:
   en: " · in a turn"
   ko: " · 턴 도는 중"
+state.delete_with_subs:
+  en: " · %{n} subs"
+  ko: " · sub %{n}개"
+state.delete_subs_note:
+  en: "Deleting a main also moves its subs (%{n}) to the trash. m deletes only the main and makes its subs mains"
+  ko: "main을 지우면 그 sub %{n}개도 같이 휴지통으로 간다. m은 main만 지우고 sub는 main으로 올린다"
 state.delete_more:
   en: "· … and %{n} more"
   ko: "· … 외 %{n}개"

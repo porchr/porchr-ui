@@ -11,7 +11,7 @@ use porchr_client::Compat;
 use porchr_proto::rpc::{
     method, notify, BoardAddParams, BoardChanged, BoardCopyParams, BoardCopyResult, BoardItemResult, BoardRemoveParams, BoardResult, BoardSectionAddParams,
     BoardSectionRemoveParams, BoardSectionResult, BoardSectionUpdateParams, BoardUpdateParams, CreateParams,
-    CreateResult, DeleteResult, ElicitationRespondParams, Notification, PermissionRespondParams, PromptParams, SessionRef,
+    CreateResult, DeleteChildren, DeleteParams, DeleteResult, ElicitationRespondParams, Notification, PermissionRespondParams, PromptParams, SessionRef,
     SearchResult, SessionRemoved, SubscribeParams, SubscribeResult,
 };
 use porchr_proto::{RawEvent, SessionInfo};
@@ -447,7 +447,8 @@ impl App {
                     self.state.error(t!("app.new_sub_failed", error = format!("{e:#}")));
                 }
             }
-            Effect::DeleteSessions(ids) => self.delete_sessions(ids).await,
+            Effect::DeleteSessions(ids) => self.delete_sessions(ids, DeleteChildren::With).await,
+            Effect::DeleteSessionsKeepSubs(ids) => self.delete_sessions(ids, DeleteChildren::Orphan).await,
             Effect::LeaveRemoved => {
                 let old = short_id(&self.state.session_id);
                 match self.leave_removed().await {
@@ -585,19 +586,32 @@ impl App {
         Ok(())
     }
 
-    /// 세션들을 지운다 (확인 창에서 예). 지금 세션이 들어 있으면 다른 세션으로 간다
-    async fn delete_sessions(&mut self, ids: Vec<String>) {
+    /// 세션들을 지운다 (확인 창에서 예). 지금 세션이 들어 있으면 다른 세션으로 간다.
+    /// main의 sub는 `children`대로 (같이 지운 것도 센다). 앞 main과 같이 지워진 것은 건너뛴다
+    async fn delete_sessions(&mut self, ids: Vec<String>, children: DeleteChildren) {
         let mut done = 0;
         let mut errors = vec![];
         let mut trash = None;
         let mut current_gone = false;
         for id in ids {
-            match self.client.call_as::<_, DeleteResult>(method::SESSION_DELETE, SessionRef { session_id: id.clone() }).await {
+            if self.state.sessions.get(&id).is_none() {
+                continue;
+            }
+            match self.client.call_as::<_, DeleteResult>(method::SESSION_DELETE, DeleteParams { session_id: id.clone(), children: Some(children) }).await {
                 Ok(r) => {
-                    done += 1;
-                    current_gone |= r.session_id == self.state.session_id;
-                    self.state.remove_session(&r.session_id);
                     trash = std::path::Path::new(&r.trash_path).parent().map(|p| p.display().to_string());
+                    for gone in std::iter::once(r.session_id).chain(r.deleted_subs.into_iter().map(|d| d.session_id)) {
+                        done += 1;
+                        current_gone |= gone == self.state.session_id;
+                        self.state.remove_session(&gone);
+                    }
+                    // 올린 sub는 목록 알림(sessions.changed)으로도 오지만 트리가 바로 맞게 여기서도
+                    for p in r.promoted_subs {
+                        if let Some(mut i) = self.state.sessions.get(&p).cloned() {
+                            i.parent_session_id = None;
+                            self.state.sessions.update(i);
+                        }
+                    }
                 }
                 Err(e) => errors.push(format!("{}: {e:#}", short_id(&id))),
             }

@@ -408,7 +408,8 @@ fn draw_confirm(f: &mut Frame, area: Rect, s: &UiState) {
     // 설명 줄은 접는다 (자르면 영어에서 휴지통 자리가 통째로 안 보였다, 검토 R7)
     let mut lines: Vec<Line> = c.lines.iter().flat_map(|l| wrap(l, inner_w)).map(Line::raw).collect();
     lines.push(Line::raw(""));
-    lines.push(Line::styled(truncate(&t!("view.confirm_hint"), inner_w), hl(Hl::FloatHint)));
+    let hint = if c.alt.is_some() { t!("view.confirm_hint_subs") } else { t!("view.confirm_hint") };
+    lines.push(Line::styled(truncate(&hint, inner_w), hl(Hl::FloatHint)));
     let h = (lines.len() as u16 + 2).min(area.height);
     let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
     clear_rect(f, area, rect);
@@ -1231,6 +1232,11 @@ fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
     spans.push(Span::raw(s.session_id.chars().take(8).collect::<String>()));
     // 세션 이름은 다른 것을 다 넣고 남는 칸에 넣는다 (아래에서)
     let title_at = spans.len();
+    // sub면 그 main (로드맵 P4-1, ADR-0018)
+    if let Some(main) = s.sessions.get(&s.session_id).and_then(|i| i.parent_session_id.as_deref()) {
+        spans.push(sep());
+        spans.push(Span::styled(t!("view.header_sub", main = main.chars().take(8).collect::<String>()).into_owned(), hl(Hl::TreeFolder)));
+    }
     let state = st.state.unwrap_or(SessionState::Idle);
     let state_hl = match state {
         SessionState::Idle => Hl::StateIdle,
@@ -2851,6 +2857,53 @@ mod tests {
         s.sessions.set_all(vec![me, other, info("cccccccc-3", SessionState::Running, 3, 7)]);
     }
 
+    /// main·sub (로드맵 P4-1): 트리 줄의 들여쓰기·접기 표시·상대 경로, 머리줄 sub 표시, 지우기 창의 두 갈래
+    #[test]
+    fn tree_draws_main_sub_and_delete_offers_main_only() {
+        use crate::keymap::Action;
+        use crate::sessions::tests::{info, perm};
+        let mut s = state_with("multiturn", false);
+        let main_id = "mmmmmmmm-1".to_string();
+        let mut me = info(&s.session_id, SessionState::Idle, 2, 5);
+        (me.title, me.cwd, me.parent_session_id) = (Some("지금 sub".into()), "/w/deep/er".into(), Some(main_id.clone()));
+        let mut main = info(&main_id, SessionState::Idle, 1, 5);
+        main.title = Some("메인".into());
+        let mut waiting = info("wwwwwwww-3", SessionState::AwaitingPermission, 3, 5);
+        (waiting.title, waiting.parent_session_id) = (Some("기다리는 sub".into()), Some(main_id.clone()));
+        waiting.pending_permissions.push(perm("r"));
+        s.sessions.set_all(vec![main, me, waiting]);
+        s.handle(Action::TreeToggle);
+        let scr = screen(&mut s, 120, 20);
+        let lines: Vec<&str> = scr.lines().collect();
+        assert!(lines[1].starts_with("│  ▾ /w (3)"), "{scr}");
+        assert!(lines[2].starts_with("│  ▾ ·  메인"), "sub가 있는 main 줄은 접기 표시\n{scr}");
+        assert!(lines[3].starts_with("│      ?1 기다리는 sub"), "sub는 한 칸 더\n{scr}");
+        assert!(lines[4].starts_with("│❯     ·  지금 sub · deep/er"), "폴더가 다른 sub는 main 폴더에서의 상대 경로\n{scr}");
+        // (이 폭에서는 세션 이름이 들어갈 칸이 없다. 이름이 들어가면 id 바로 뒤다)
+        assert!(scr.contains(&format!("porchr · {} · mmmmmmmm의 sub · idle", &s.session_id[..8])), "머리줄: 부모 main\n{scr}");
+        s.handle(Action::TreeCollapse);
+        let scr = screen(&mut s, 120, 20);
+        assert!(scr.lines().nth(2).unwrap().starts_with("│❯ ▸ ·  메인 (2) ?1"), "접힌 main: sub 수와 안쪽까지 합한 답 대기 수\n{scr}");
+        // 지우기: sub가 딸린 main이면 y 같이 / m main만
+        s.key_names.insert(Action::TreeDelete, "d".into());
+        s.handle(Action::TreeDelete);
+        let scr = screen(&mut s, 120, 20);
+        assert!(scr.contains("· 메인 · sub 2개") && scr.contains("sub 2개도 같이 휴지통으로"), "{scr}");
+        assert!(scr.contains("y·Enter 같이 지우기 · m main만 · n·Esc 그만두기"), "{scr}");
+        let k = |c| ratatui::crossterm::event::KeyEvent::new(c, ratatui::crossterm::event::KeyModifiers::NONE);
+        assert_eq!(s.overlay_key(&k(ratatui::crossterm::event::KeyCode::Char('ㅡ'))), Some(vec![crate::Effect::DeleteSessionsKeepSubs(vec![main_id.clone()])]), "한글 상태 ㅡ도 m");
+        s.handle(Action::TreeDelete);
+        assert_eq!(s.overlay_key(&k(ratatui::crossterm::event::KeyCode::Char('y'))), Some(vec![crate::Effect::DeleteSessions(vec![main_id.clone()])]));
+        // sub가 없거나 sub까지 다 고른 것이면 갈래는 하나 (m은 아무것도 하지 않는다)
+        s.handle(Action::TreeExpand);
+        s.handle(Action::TreeDown);
+        s.handle(Action::TreeDelete);
+        let scr = screen(&mut s, 120, 20);
+        assert!(scr.contains("y·Enter 지우기 · n·Esc 그만두기") && !scr.contains("m main만"), "{scr}");
+        assert_eq!(s.overlay_key(&k(ratatui::crossterm::event::KeyCode::Char('m'))), Some(vec![]), "갈래가 하나면 m은 그대로");
+        assert!(s.confirm.is_some());
+    }
+
     #[test]
     fn theme_paints_background_floats_and_search() {
         use crate::keymap::Action;
@@ -3863,7 +3916,7 @@ mod tests {
     fn confirm_lines_wrap() {
         let mut s = state_with("multiturn", false);
         let long = "Moves the session to the trash; delete it from there to remove it for good (trash/ in the state folder)";
-        s.confirm = Some(crate::overlay::Confirm { title: " 지우기 ".into(), lines: vec![long.into()], yes: vec![] });
+        s.confirm = Some(crate::overlay::Confirm { title: " 지우기 ".into(), lines: vec![long.into()], yes: vec![], alt: None });
         let scr = screen(&mut s, 100, 30);
         assert!(scr.contains("(trash/ in the state folder)"), "{scr}");
         assert!(!scr.contains('…'), "자르지 않는다\n{scr}");

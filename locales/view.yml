@@ -69,6 +69,12 @@ view.confirm_hint:
   en: "y·Enter delete · n·Esc cancel"
   ko: "y·Enter 지우기 · n·Esc 그만두기"
 # 세션 트리
+view.confirm_hint_subs:
+  en: "y·Enter delete with subs · m main only · n·Esc cancel"
+  ko: "y·Enter 같이 지우기 · m main만 · n·Esc 그만두기"
+view.header_sub:
+  en: "sub of %{main}"
+  ko: "%{main}의 sub"
 view.tree_empty:
   en: "No sessions"
   ko: "세션이 없다"
