@@ -180,7 +180,7 @@ impl UiState {
         let item = &self.transcript.items[i];
         match (!item.fully_open(), self.body.item_range(i)) {
             (false, Some((s, e))) => std::borrow::Cow::Borrowed(&self.body.text()[s..e]),
-            _ => std::borrow::Cow::Owned(crate::view::full_text(item, self.body_width.max(4), &self.cwd)),
+            _ => std::borrow::Cow::Owned(crate::view::full_text(item, self.body_width.max(4), &crate::view::Cx::of(self))),
         }
     }
 
@@ -581,13 +581,14 @@ impl UiState {
 
     // ---- 턴 점프 ----
 
-    /// `]]` `[[`: 다음·앞 턴 처음 (사용자 질문 블록). `[[`는 턴 가운데면 먼저 그 턴 처음으로.
+    /// `]]` `[[`: 다음·앞 턴 처음 (사용자 질문 블록, 받은 글로 연 턴이면 첫 받은 글). `[[`는 턴 가운데면 먼저 그 턴 처음으로.
     /// 더 없으면 맨 아래·맨 위 줄로 (vim `]]`가 파일 끝으로 가는 것과 같다)
     pub(crate) fn turn_step(&mut self, next: bool, n: usize) {
         if self.focus != Focus::Transcript {
             return;
         }
-        let users: Vec<usize> = self.transcript.items.iter().enumerate().filter(|(_, it)| matches!(it, Item::User { .. })).map(|(i, _)| i).collect();
+        // 턴을 여는 블록: 사용자 질문과 받은 글로 연 턴의 첫 받은 글 (로드맵 P4-2b)
+        let users: Vec<usize> = self.transcript.turn_starts();
         let n = n.max(1);
         if self.body_cursor() && !self.body.is_empty() {
             let cur = self.body.cursor();

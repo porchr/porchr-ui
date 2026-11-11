@@ -1555,9 +1555,9 @@ impl UiState {
             Action::BlockLast => self.select(isize::MAX),
             Action::BlockPageUp => self.select(sel - 5),
             Action::BlockPageDown => self.select(sel + 5),
-            // `/clear` 이어짐 줄: 그 세션으로 (ADR-0033)
-            Action::BlockToggle if self.transcript.items.get(self.selected).and_then(Item::cleared_target).is_some() => {
-                let id = self.transcript.items[self.selected].cleared_target().unwrap_or_default().to_string();
+            // `/clear` 이어짐 줄 (ADR-0033), 받은 글·끝 보고 줄 (보낸 세션, 로드맵 P4-2b): 그 세션으로
+            Action::BlockToggle if self.transcript.items.get(self.selected).and_then(Item::linked_session).is_some() => {
+                let id = self.transcript.items[self.selected].linked_session().unwrap_or_default().to_string();
                 return Some(Effect::SwitchSession(id));
             }
             Action::BlockToggle | Action::BlockFull | Action::BlockClose => {

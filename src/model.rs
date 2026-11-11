@@ -20,10 +20,11 @@
 //! | `available_commands_update` | 블록 없이 목록만 (자동완성, complete.rs) |
 //! | `prompt_suggestion` | 블록 없이 다음 질문 추천만 (입력창에 흐리게, 다음 턴이 시작되면 지운다) |
 //! | `session_cleared` | `/clear`로 갈린 앞뒤 세션을 잇는 한 줄 (Enter로 그 세션에, ADR-0033) |
+//! | `session_message` | 다른 porchr 세션이 보낸 글·sub의 끝 보고 (보낸 세션 한 줄 + 글 전부, Enter로 보낸 세션에, 로드맵 P4-2b). 그 글로 연 턴의 처음이다 |
 
 use porchr_proto::{
     AgentOutputKind, AppliedEffort, AvailableCommand, BackgroundTask, ContentBlock, ContentChunk, Decision, Diff, ElicitationAction, ElicitationProperty, ElicitationRequest,
-    ElicitationValue, EventBody, McpServerStatus, PendingPermission, PlanEntry, RateLimit, RawEvent, SessionState, SessionStatePatch, ToolCallContent,
+    ElicitationValue, EventBody, McpServerStatus, PendingPermission, PlanEntry, RateLimit, RawEvent, SessionMessageKind, SessionState, SessionStatePatch, ToolCallContent,
     ToolCallStatus, ToolKind, UsageUpdate,
 };
 use serde_json::Value;
@@ -74,6 +75,22 @@ pub enum Item {
         /// 에이전트가 알린 까닭 그대로 (`clear`)
         trigger: Option<String>,
     },
+    /// 다른 porchr 세션이 보낸 글이 닿았다 (`session_message`, ADR-0035, 로드맵 P4-2b): 받은 글이나 sub의 끝 보고. 글은 줄이지 않는다
+    Message(MessageItem),
+}
+
+/// 세션 우편함에서 닿은 글 하나 (`session_message` 그대로)
+#[derive(Debug, Clone, PartialEq)]
+pub struct MessageItem {
+    pub message_id: String,
+    /// 보낸 세션
+    pub from: String,
+    pub kind: SessionMessageKind,
+    /// 보낸 글 그대로 (끝 보고면 sub의 마지막 글 그대로)
+    pub text: String,
+    /// 끝 보고만: 그 sub 턴의 끝 까닭과 오류
+    pub stop_reason: Option<String>,
+    pub is_error: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -316,6 +333,14 @@ impl Item {
         }
     }
 
+    /// Enter로 갈 세션이 정해진 줄: `/clear` 이어짐 줄, 받은 글·끝 보고 줄(보낸 세션). 도구 블록은 세션 목록이 있어야 알아서 따로 (state.rs)
+    pub fn linked_session(&self) -> Option<&str> {
+        match self {
+            Item::Message(m) => Some(&m.from),
+            other => other.cleared_target(),
+        }
+    }
+
     /// 접힌 블록인가 (생각·도구·에이전트 출력은 처음에 접혀 있다, 턴 끝 줄은 오류 글이 있을 때만)
     pub fn collapsed(&self) -> bool {
         match self {
@@ -529,9 +554,23 @@ impl Transcript {
         self.items.iter().rposition(|it| holds(it, id))
     }
 
-    /// 블록 i가 몇 번째 턴인가 (1부터, 그 블록까지의 사용자 질문 수). 첫 질문 앞이면 0
+    /// 블록 i가 턴을 여는가: 사용자 질문, 또는 받은 글로 연 턴의 첫 받은 글 (쌓인 글은 한 턴에 묶여 잇달아 온다, 로드맵 P4-2b)
+    pub fn is_turn_start(&self, i: usize) -> bool {
+        match self.items.get(i) {
+            Some(Item::User { .. }) => true,
+            Some(Item::Message(_)) => !matches!(i.checked_sub(1).and_then(|j| self.items.get(j)), Some(Item::Message(_))),
+            _ => false,
+        }
+    }
+
+    /// 턴을 여는 블록들 (오름차순)
+    pub fn turn_starts(&self) -> Vec<usize> {
+        (0..self.items.len()).filter(|&i| self.is_turn_start(i)).collect()
+    }
+
+    /// 블록 i가 몇 번째 턴인가 (1부터, 그 블록까지 턴을 연 블록 수). 첫 턴 앞이면 0
     pub fn turn_of(&self, i: usize) -> usize {
-        self.items.iter().take(i + 1).filter(|x| matches!(x, Item::User { .. })).count()
+        (0..self.items.len().min(i + 1)).filter(|&j| self.is_turn_start(j)).count()
     }
 
     /// 지금 턴에서 도는 도구 (마지막 것)
@@ -610,9 +649,9 @@ impl Transcript {
         }
     }
 
-    /// 지금 턴(마지막 사용자 블록 뒤)의 블록 위치들, 뒤에서부터
+    /// 지금 턴(턴을 연 마지막 블록 뒤)의 블록 위치들, 뒤에서부터
     fn current_turn_rev(&self) -> impl Iterator<Item = usize> + '_ {
-        let start = self.items.iter().rposition(|i| matches!(i, Item::User { .. })).map(|i| i + 1).unwrap_or(0);
+        let start = (0..self.items.len()).rev().find(|&i| self.is_turn_start(i)).map(|i| i + 1).unwrap_or(0);
         (start..self.items.len()).rev()
     }
 
@@ -754,6 +793,18 @@ impl Transcript {
             EventBody::AgentOutput(o) => self.items.push(output_item(o)),
             EventBody::SessionCleared(c) => {
                 self.items.push(Item::Cleared { from: c.cleared_from.clone(), to: c.cleared_to.clone(), trigger: c.trigger.clone() })
+            }
+            // 받은 글로 턴이 열린다: 사용자 글처럼 다음 질문 추천을 지운다
+            EventBody::SessionMessage(m) => {
+                self.suggestion = None;
+                self.items.push(Item::Message(MessageItem {
+                    message_id: m.message_id.clone(),
+                    from: m.from_session_id.clone(),
+                    kind: m.kind,
+                    text: m.text.clone(),
+                    stop_reason: m.stop_reason.clone(),
+                    is_error: m.is_error,
+                }))
             }
             _ => {}
         }
@@ -1130,5 +1181,37 @@ pub mod tests {
             })
             .collect();
         assert_eq!(ends, vec!["cancelled", "end_turn"]);
+    }
+
+    /// 시험용 받은 글 이벤트 (로드맵 P4-2b)
+    pub fn mail(id: &str, from: &str, kind: SessionMessageKind, text: &str) -> EventBody {
+        EventBody::SessionMessage(porchr_proto::SessionMessage {
+            message_id: id.into(),
+            from_session_id: from.into(),
+            kind,
+            text: text.into(),
+            sent_ts: 0,
+            stop_reason: (kind == SessionMessageKind::Result).then(|| "end_turn".into()),
+            is_error: false,
+        })
+    }
+
+    #[test]
+    fn mail_opens_a_turn_and_batched_mail_is_one_turn() {
+        let mut t = Transcript::default();
+        let end = || EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", false));
+        feed(&mut t, vec![EventBody::UserMessageChunk(ContentChunk::text("질문", None)), agent("답", Some("m1")), end()]);
+        t.suggestion = Some("다음".into());
+        // 쌓인 글 둘은 한 턴에 묶여 잇달아 온다
+        feed(&mut t, vec![mail("l1", "main-1", SessionMessageKind::Message, "첫 글\n둘째 줄"), mail("l2", "sub-1", SessionMessageKind::Result, "보고"), agent("받았다", Some("m2")), end()]);
+        assert_eq!(t.suggestion, None, "받은 글로 턴이 열리면 다음 질문 추천은 낡았다");
+        assert!(matches!(&t.items[3], Item::Message(m) if m.from == "main-1" && m.text == "첫 글\n둘째 줄" && m.kind == SessionMessageKind::Message));
+        assert!(matches!(&t.items[4], Item::Message(m) if m.kind == SessionMessageKind::Result && m.stop_reason.as_deref() == Some("end_turn")));
+        assert_eq!(t.turn_starts(), vec![0, 3], "첫 받은 글만 턴을 연다");
+        assert_eq!(t.turn_of(5), 2);
+        assert_eq!(t.items[3].linked_session(), Some("main-1"), "Enter로 보낸 세션에");
+        // 같은 messageId의 글 조각은 지금 턴(받은 글 뒤) 안에서만 모은다
+        feed(&mut t, vec![mail("l3", "main-1", SessionMessageKind::Message, "또"), agent("이어", Some("m2"))]);
+        assert!(matches!(t.items.last(), Some(Item::Agent { text, .. }) if text == "이어"), "앞 턴의 같은 id 글에 붙이지 않는다");
     }
 }
