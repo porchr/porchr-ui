@@ -19,6 +19,7 @@
 #       사용자 init.lua(7-1a: 플러그인 뒤에 읽기, --no-plugins, 고장 나면 빼고), 한·중·일 입력기(T-3b: porchr.on_ui와 README의 macism 예),
 #       설치(7-2: 실행 파일 옆 share의 플러그인, 깐 porchr와 도는 코어의 판 차이), NFD 한글(점검 A: 그릴 때만 완성형), 기본값 tmux(E10: 한글·줄바꿈 키·Esc·Shift+Enter·passthrough),
 #       /clear 새 세션(로드맵 9b: 보던 화면이 옮겨 감, 앞뒤 이어짐 줄 Enter, 보드 P로 앞 세션 항목 가져오기·그 메시지로)
+#       세션 우편함 화면(로드맵 P4-2b: session_spawn 블록의 sub 줄·Enter, 도는 sub 줄·Space as, 받은 글·끝 보고 줄 Enter, 트리 우편함 수, 잡아 둔 글 답 창)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -1524,5 +1525,70 @@ pass "/clear: 새 세션 보드 창 P로 앞 세션 항목을 골라 가져오�
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 export PORCHR_STATE_DIR="$STATE_BEFORE_CLEAR"
+
+# --- 세션 우편함 화면 (로드맵 P4-2b, ADR-0035): main이 띄운 sub의 도구 블록(그 sub 줄, Enter로 sub), 입력창 밑 도는 sub 줄·Space as,
+#     sub 맨 앞 받은 글 줄(Enter로 main), 트리 sub 줄의 우편함 수, 기다리지 않고 쉰 main이 끝 보고로 연 턴(끝 보고 줄, Enter로 sub),
+#     우회 모드 세션의 잡아 둔 글 답 창(전한다 → 받은 글로 턴) ---
+"$BIN" stop > /dev/null
+STATE_BEFORE_MAIL="$PORCHR_STATE_DIR"
+export PORCHR_STATE_DIR="$TMP/state-mail"; answered
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+export PORCHR_FAKE_SCRIPT_DIR="$TMP/mail-script"; mkdir -p "$PORCHR_FAKE_SCRIPT_DIR" "$SANDBOX/mailmain/w" "$SANDBOX/mailbp"
+printf '%s' '{"calls":[{"name":"session_spawn","arguments":{"message":"w를 맡아 줘","cwd":"w"}}],"reply":"기다리지 않고 쉰다"}' > "$PORCHR_FAKE_SCRIPT_DIR/mailmain.0.json"
+printf '%s' '{"reply":"보고 받음"}' > "$PORCHR_FAKE_SCRIPT_DIR/mailmain.1.json"
+printf '%s' '{"sleep":14,"reply":"w 결과 첫 줄\n\nw 결과 둘째 줄"}' > "$PORCHR_FAKE_SCRIPT_DIR/w.0.json"
+printf '%s' '{"reply":"덧붙인 일 끝"}' > "$PORCHR_FAKE_SCRIPT_DIR/w.1.json"
+MM="$("$BIN" new --cwd "$SANDBOX/mailmain")"
+"$BIN" prompt "$MM" "w에게 맡겨" --wait > /dev/null
+SUBW="$(python3 -I - "$PORCHR_STATE_DIR/sessions" "$MM" <<'PY'
+import json, os, sys
+for d in os.listdir(sys.argv[1]):
+    p = os.path.join(sys.argv[1], d, "session.json")
+    if os.path.exists(p) and json.load(open(p)).get("parentSessionId") == sys.argv[2]:
+        print(d)
+PY
+)"
+[ -n "$SUBW" ] || fail "가짜 claude 각본으로 main이 sub를 띄운다"
+ui "$MM" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (우편함)"
+wait_for "⇢ sub ${SUBW:0:8} \"w를 맡아 줘\" · 도는 중 (Enter)" || fail "session_spawn 블록에 띄운 sub 줄 (이름·상태)"
+wait_for "⇉ 도는 sub 1 · w를 맡아 줘 도는 중 · Space as 가기" || fail "입력창 밑에 도는 sub 줄"
+OUT="$("$BIN" send "$SUBW" "끝나면 이것도")"; grep -q "대기" <<<"$OUT" || fail "도는 sub에 보낸 글은 대기: $OUT"
+keys Space; text "e"; wait_for "w를 맡아 줘.*✉1" || fail "트리 sub 줄에 우편함에 기다리는 글 수"
+keys Space; text "e"; sleep 0.3
+keys Space; text "as"
+wait_for "✉ 세션 ${MM:0:8} \"w에게 맡겨\"가 보낸 글 (Enter)" || fail "Space as로 도는 sub에 가고, 맨 앞에 받은 글 줄"
+has "^  w를 맡아 줘" || fail "받은 글 그대로"
+has "의 sub" || fail "sub 머리줄"
+keys C-k; sleep 0.2; keys g g; sleep 0.2; keys Enter
+wait_for "기다리지 않고 쉰다" || fail "받은 글 줄의 Enter로 보낸 세션(main)에"
+keys C-k; sleep 0.2; text "/sub 띄우기"; keys Enter; sleep 0.2; keys Enter
+wait_for "✉ 세션 ${MM:0:8}" || fail "session_spawn 블록의 Enter로 그 sub에"
+wait_for "w 결과 둘째 줄" || wait_for "w 결과 둘째 줄" || fail "sub의 턴이 끝난다"
+keys C-k; sleep 0.2; keys g g; sleep 0.2; keys Enter
+wait_for "↩ sub ${SUBW:0:8} \"w를 맡아 줘\"의 끝 보고 (Enter)" || fail "기다리지 않고 쉰 main은 sub의 끝 보고로 턴을 연다 (끝 보고 줄)"
+wait_for "보고 받음" || fail "끝 보고로 연 main 턴"
+has "^  w 결과 첫 줄" || fail "끝 보고에 sub의 마지막 글 그대로"
+has "⇢ sub ${SUBW:0:8} \"w를 맡아 줘\" · 쉼 (Enter)" || fail "sub 줄 상태가 바뀐다"
+wait_for_gone "⇉ 도는 sub" || fail "도는 sub가 없으면 줄도 없다"
+keys C-k; sleep 0.2; text "/의 끝 보고"; keys Enter; sleep 0.2; keys Enter
+wait_for "✉ 세션 ${MM:0:8}" || fail "끝 보고 줄의 Enter로 그 sub에"
+pass "우편함 화면: session_spawn 블록의 sub 줄(Enter), 도는 sub 줄·Space as, 받은 글 줄·끝 보고 줄(Enter로 보낸 세션), 트리 우편함 수"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+BYP="$("$BIN" new --cwd "$SANDBOX/mailbp" --permission-mode bypassPermissions)"
+"$BIN" send --from "$MM" "$BYP" "잡아 둘 글"$'\n'"둘째 줄" > /dev/null
+ui "$BYP" --plugin "'$TMP/nvim-copy'"
+wait_for "잡아 둔 글" || fail "우회 모드 세션에 다른 세션이 보낸 글은 잡아 둔 글 답 창"
+has "세션 ${MM:0:8} \"w에게 맡겨\"가 보낸 글" || fail "잡아 둔 글 답 창에 보낸 세션"
+has "둘째 줄" || fail "잡아 둔 글 답 창에 글 전부"
+has "1\. 전한다" || fail "답은 전한다·버린다"
+settle; keys Enter
+wait_for "✉ 세션 ${MM:0:8} \"w에게 맡겨\"가 보낸 글 (Enter)" || fail "전하면 받은 글로 턴"
+wait_for "── 턴 끝 ──" || fail "받은 글로 연 턴이 끝난다"
+pass "우편함 화면: 우회 모드 세션의 잡아 둔 글 답 창(보낸 세션·글 전부), 전한다 → 받은 글 줄로 턴"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+"$BIN" stop > /dev/null
+unset PORCHR_FAKE_SCRIPT_DIR
+export PORCHR_STATE_DIR="$STATE_BEFORE_MAIL"
 
 echo "PASS"
