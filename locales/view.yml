@@ -584,6 +584,9 @@ view.peer_gone:
 view.peer_more:
   en: "%{n} more"
   ko: "%{n}개 더"
+view.subs_count:
+  en: "running subs %{n}"
+  ko: "도는 sub %{n}"
 view.mail_from:
   en: "Message from %{who} (Enter)"
   ko: "%{who}가 보낸 글 (Enter)"

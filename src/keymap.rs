@@ -191,6 +191,8 @@ pub enum Action {
     NewSubSession,
     /// 도는 백그라운드 작업을 띄운 도구 블록으로 (로드맵 8b3). 누를 때마다 다음 작업으로 돈다. 내장 키는 없다
     TasksJump,
+    /// 지금 main의 도는 sub로 (로드맵 P4-2b, 입력창 밑 도는 sub 줄). main에서는 첫 sub, sub에서는 다음 sub, 끝이면 main으로. 내장 키는 없다
+    SubsJump,
     Reconnect,
     Quit,
     /// 찾기 (묶음 D-3, search.rs): 지금 창(대화 창·입력창)의 글. `/` `?`는 찾기 줄(머리줄 자리)을 연다
@@ -407,6 +409,7 @@ impl Action {
         Action::NewSessionFolder,
         Action::NewSubSession,
         Action::TasksJump,
+        Action::SubsJump,
         Action::Reconnect,
         Action::Quit,
         Action::SearchForward,
@@ -555,6 +558,7 @@ impl Action {
             Action::NewSessionFolder => "session.new_folder",
             Action::NewSubSession => "session.new_sub",
             Action::TasksJump => "tasks.jump",
+            Action::SubsJump => "subs.jump",
             Action::Reconnect => "core.reconnect",
             Action::Quit => "quit",
             Action::SearchForward => "search.forward",
@@ -714,6 +718,7 @@ impl Action {
             Action::NewSessionFolder => t!("keymap.new_session_folder"),
             Action::NewSubSession => t!("keymap.new_sub_session"),
             Action::TasksJump => t!("keymap.tasks_jump"),
+            Action::SubsJump => t!("keymap.subs_jump"),
             Action::Reconnect => t!("keymap.reconnect"),
             Action::Quit => t!("keymap.quit"),
             Action::SearchForward => t!("keymap.search_forward"),

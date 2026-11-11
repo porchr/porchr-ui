@@ -318,6 +318,9 @@ keymap.new_sub_session:
 keymap.tasks_jump:
   en: "Go to background task"
   ko: "백그라운드 작업으로"
+keymap.subs_jump:
+  en: "Go to running sub session"
+  ko: "도는 sub로"
 keymap.reconnect:
   en: "Reconnect"
   ko: "다시 붙기"

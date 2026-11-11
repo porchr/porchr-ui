@@ -100,7 +100,9 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     let (input_lines, (crow, ccol)) = s.input.layout_hl(inner_w.max(2), &input_found);
     // 백그라운드 작업 줄: 입력창 밑·머리줄 위 한 줄, 도는 작업이 있을 때만 (로드맵 8b3)
     let tasks_line = background_line(s, area.width as usize);
-    let tasks_h: u16 = if tasks_line.is_some() { 1 } else { 0 };
+    // 도는 sub 줄: 그 밑 한 줄, 지금 main의 sub가 돌 때만 (로드맵 P4-2b)
+    let subs_line = subs_line(s, area.width as usize);
+    let tasks_h: u16 = if tasks_line.is_some() { 1 } else { 0 } + if subs_line.is_some() { 1 } else { 0 };
     // 입력창 줄 수: 머리줄 1줄(과 백그라운드 작업 줄)과 테두리 2줄을 빼고 화면의 50%까지
     let input_rows_max = (full.height as usize * INPUT_AREA_MAX_PERCENT / 100).saturating_sub(3 + tasks_h as usize).max(1);
     let input_rows = input_lines.len().clamp(1, input_rows_max);
@@ -125,8 +127,10 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     ])
     .areas(area);
     draw_header(f, header, s);
-    if let Some(line) = tasks_line {
-        f.render_widget(Paragraph::new(line), tasks);
+    let mut lines: Vec<Line> = tasks_line.into_iter().collect();
+    lines.extend(subs_line);
+    if !lines.is_empty() {
+        f.render_widget(Paragraph::new(lines), tasks);
     }
     // 에이전트 줄: 대화 맨 아래 한 줄 (Claude Code가 진행 상태를 보여 주는 자리)
     let body = match agent_line(s) {
@@ -723,6 +727,61 @@ fn background_line(s: &UiState, width: usize) -> Option<Line<'static>> {
 }
 
 /// 토큰 수: 1000 미만은 그대로, 넘으면 `41.8k`
+/// 도는 sub 줄 (로드맵 P4-2b): `⇉ 도는 sub 2 · 이름 도는 중 · 이름 답 대기 1 · Space as 가기`. 지금 세션의 main에 딸린 sub 가운데
+/// 턴 중이거나 우편함에 전할 글이 있는 것 (sub에서도 그 main의 sub들, 지금 세션은 지금 색). 폭이 모자라면 뒤를 `…`로 줄이고 수와 키 안내는
+/// 남긴다. 없으면 None
+fn subs_line(s: &UiState, width: usize) -> Option<Line<'static>> {
+    use crate::keymap::Action;
+    let subs = s.running_subs();
+    if subs.is_empty() {
+        return None;
+    }
+    let head = format!("  {} {}", icons::get(Icon::Subs), t!("view.subs_count", n = subs.len()));
+    let sep = " · ";
+    let tail = s
+        .key_name(Action::SubsJump)
+        .map(|k| format!("{k} {}", t!("view.key_go")))
+        .filter(|t| str_width(&head) + 2 * str_width(sep) + 4 + str_width(t) <= width)
+        .unwrap_or_default();
+    let mut left = width.saturating_sub(str_width(&head) + if tail.is_empty() { 0 } else { str_width(sep) + str_width(&tail) } + 1);
+    let mut spans = vec![Span::styled(head, hl(Hl::AgentBusy))];
+    let mut cut = false;
+    for i in subs {
+        let state = if i.waiting() > 0 {
+            t!("view.peer_waiting", n = i.waiting()).into_owned()
+        } else if i.state.in_turn() {
+            t!("view.peer_running").into_owned()
+        } else {
+            t!("view.peer_queued", n = i.queued_messages).into_owned()
+        };
+        let name = crate::sessions::label(i);
+        let style = if i.session_id == s.session_id { hl(Hl::TreeCurrent) } else { Style::new() };
+        if left < str_width(sep) + 2 {
+            cut = true;
+            break;
+        }
+        spans.push(Span::styled(sep, dim()));
+        left -= str_width(sep);
+        let state = format!(" {state}");
+        if str_width(&name) + str_width(&state) > left {
+            spans.push(Span::styled(truncate(&name, left), style));
+            cut = str_width(&name) <= left;
+            break;
+        }
+        left -= str_width(&name) + str_width(&state);
+        spans.push(Span::styled(name, style));
+        spans.push(Span::styled(state, if i.waiting() > 0 { hl(Hl::StateWaiting) } else { dim() }));
+    }
+    if cut {
+        spans.push(Span::styled("…", dim()));
+    }
+    if !tail.is_empty() {
+        spans.push(Span::styled(sep, dim()));
+        spans.push(Span::styled(tail, dim()));
+    }
+    Some(Line::from(spans))
+}
+
 fn tokens(n: u64) -> String {
     if n < 1000 {
         n.to_string()
@@ -3385,6 +3444,53 @@ mod tests {
         s.selected = spawn;
         s.handle(Action::BlockOpen);
         assert!(screen(&mut s, 100, 40).contains("spawned sub session 709180e8"), "zo로 펴면 결과 글");
+    }
+
+    #[test]
+    fn running_subs_line_and_subs_jump_go_round_the_family() {
+        use crate::keymap::Action;
+        use crate::sessions::tests::{info, perm};
+        use crate::state::Effect;
+        let mut s = state_with("multiturn", false);
+        s.key_names.insert(Action::SubsJump, "Space as".into());
+        let me = s.session_id.clone();
+        let sub = |id: &str, st, created, title: &str| {
+            let mut i = info(id, st, created, created);
+            i.parent_session_id = Some(me.clone());
+            i.title = Some(title.into());
+            i
+        };
+        let mut waiting = sub("sub-b", SessionState::AwaitingPermission, 3, "둘째 일");
+        waiting.pending_permissions.push(perm("r"));
+        let mut queued = sub("sub-c", SessionState::Idle, 4, "셋째 일");
+        queued.queued_messages = 2;
+        let main = info(&me, SessionState::Idle, 1, 1);
+        s.sessions.set_all(vec![main.clone(), sub("sub-a", SessionState::Running, 2, "첫 일"), waiting, queued, sub("sub-d", SessionState::Idle, 5, "쉬는 일")]);
+        let scr = screen(&mut s, 120, 24);
+        let rows: Vec<&str> = scr.lines().collect();
+        let h = rows.iter().position(|l| l.starts_with("porchr · ")).expect(&scr);
+        assert_eq!(rows[h - 1].trim_end(), "  ⇉ 도는 sub 3 · 첫 일 도는 중 · 둘째 일 답 대기 1 · 셋째 일 우편함 2 · Space as 가기", "머리줄 바로 위, 쉬는 sub는 빼고\n{scr}");
+        let narrow = screen(&mut s, 40, 24);
+        let line = narrow.lines().find(|l| l.contains("도는 sub 3")).expect(&narrow).trim_end().to_string();
+        assert!(line.ends_with("… · Space as 가기") && str_width(&line) <= 40, "좁으면 뒤를 줄이고 키 안내는 남긴다: {line:?}");
+        for w in 20..=120u16 {
+            let scr = screen(&mut s, w, 24);
+            let l = scr.lines().find(|l| l.contains("도는 sub")).expect(&scr);
+            assert!(str_width(l.trim_end()) <= w as usize && !l.contains("……"), "{w}: {l:?}");
+        }
+        // main에서는 첫 sub, 도는 sub에서는 다음, 끝이면 main
+        assert_eq!(s.handle(Action::SubsJump), Some(Effect::SwitchSession("sub-a".into())));
+        let mut in_sub = s.for_session(&s.sessions.get("sub-b").unwrap().clone());
+        assert!(screen(&mut in_sub, 120, 24).contains("⇉ 도는 sub 3"), "sub에서도 그 main의 도는 sub 줄");
+        assert_eq!(in_sub.handle(Action::SubsJump), Some(Effect::SwitchSession("sub-c".into())));
+        let mut last = in_sub.for_session(&in_sub.sessions.get("sub-c").unwrap().clone());
+        assert_eq!(last.handle(Action::SubsJump), Some(Effect::SwitchSession(me.clone())), "끝이면 main");
+        let mut resting = last.for_session(&last.sessions.get("sub-d").unwrap().clone());
+        assert_eq!(resting.handle(Action::SubsJump), Some(Effect::SwitchSession("sub-a".into())), "쉬는 sub에서는 첫 도는 sub");
+        resting.sessions.set_all(vec![main]);
+        assert_eq!(resting.handle(Action::SubsJump), None);
+        let scr = screen(&mut resting, 120, 24);
+        assert!(!scr.contains("⇉") && scr.contains("이 main의 도는 sub가 없다"), "도는 sub가 없으면 줄이 없고 누르면 알린다\n{scr}");
     }
 
     fn bg_list(v: Vec<porchr_proto::BackgroundTask>) -> EventBody {
