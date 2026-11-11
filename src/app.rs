@@ -593,8 +593,10 @@ impl App {
         let mut errors = vec![];
         let mut trash = None;
         let mut current_gone = false;
+        // 이번에 지운 것 (앞 main과 같이 지워진 고른 sub는 다시 묻지 않는다. 목록에 없는 id는 전처럼 코어에 묻는다, 검토 R6)
+        let mut gone_here: std::collections::HashSet<String> = std::collections::HashSet::new();
         for id in ids {
-            if self.state.sessions.get(&id).is_none() {
+            if gone_here.contains(&id) {
                 continue;
             }
             match self.client.call_as::<_, DeleteResult>(method::SESSION_DELETE, DeleteParams { session_id: id.clone(), children: Some(children) }).await {
@@ -604,6 +606,7 @@ impl App {
                         done += 1;
                         current_gone |= gone == self.state.session_id;
                         self.state.remove_session(&gone);
+                        gone_here.insert(gone);
                     }
                     // 올린 sub는 목록 알림(sessions.changed)으로도 오지만 트리가 바로 맞게 여기서도
                     for p in r.promoted_subs {

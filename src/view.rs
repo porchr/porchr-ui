@@ -502,17 +502,20 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
                     (None, true, false) => "▾ ",
                     _ => "  ",
                 };
+                let count = if row.collapsed { format!(" ({})", row.count) } else { String::new() };
+                let wait = if row.collapsed && row.waiting > 0 { format!(" {}{}", icons::get(Icon::SessionWaiting), row.waiting) } else { String::new() };
+                let avail = w.saturating_sub(2 + str_width(lead) + 3 + str_width(&count) + str_width(&wait));
+                // 상대 경로는 이름 몫(TREE_NAME_MIN칸)을 남기고 남는 칸에, 넘치면 앞을 자른다 (검토 R5). 6칸도 없으면 뺀다
+                let rel_room = avail.saturating_sub(TREE_NAME_MIN);
                 let rel = row
                     .parent
                     .and_then(|_| std::path::Path::new(&i.cwd).strip_prefix(row.cwd).ok())
                     .map(|p| p.display().to_string())
-                    .filter(|p| !p.is_empty())
-                    .map(|p| format!(" · {p}"))
+                    .filter(|p| !p.is_empty() && rel_room >= 6)
+                    .map(|p| format!(" · {}", truncate_left(&p, rel_room - 3)))
                     .unwrap_or_default();
-                let count = if row.collapsed { format!(" ({})", row.count) } else { String::new() };
-                let wait = if row.collapsed && row.waiting > 0 { format!(" {}{}", icons::get(Icon::SessionWaiting), row.waiting) } else { String::new() };
                 let tail = format!("{rel}{count}");
-                let room = w.saturating_sub(2 + str_width(lead) + 3 + str_width(&tail) + str_width(&wait)).max(4);
+                let room = avail.saturating_sub(str_width(&rel)).max(4);
                 spans.push(Span::styled(lead, dim()));
                 spans.push(Span::styled(format!("{mark:<3}"), mark_style));
                 spans.push(Span::styled(truncate(&crate::sessions::label(i), room), strong(name_style)));
@@ -541,6 +544,9 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
     s.tree.height = h;
     f.render_widget(Paragraph::new(lines).block(panel), area);
 }
+
+/// 트리 sub 줄에서 상대 경로가 넘칠 때 세션 이름에 남기는 칸
+const TREE_NAME_MIN: usize = 10;
 
 /// 트리 제목: 진입 경로 아래만 보는데 숨은 세션이 있으면 `~/경로 아래 보이는 수/모든 수` (세션 찾기 창의 범위 제목과 같은 말),
 /// 모든 세션 보기면 `모든 세션 n개`. 숨은 것이 없거나 진입 경로를 모르면 전처럼 `세션 n개`
@@ -2879,6 +2885,14 @@ mod tests {
         assert!(lines[2].starts_with("│  ▾ ·  메인"), "sub가 있는 main 줄은 접기 표시\n{scr}");
         assert!(lines[3].starts_with("│      ?1 기다리는 sub"), "sub는 한 칸 더\n{scr}");
         assert!(lines[4].starts_with("│❯     ·  지금 sub · deep/er"), "폴더가 다른 sub는 main 폴더에서의 상대 경로\n{scr}");
+        // 긴 상대 경로는 앞을 잘라 이름 몫을 남긴다 (검토 R5): 트리 폭(32) 안, 이름 앞 10칸은 보인다
+        let mut deep = info("dddddddd-4", SessionState::Idle, 4, 5);
+        (deep.title, deep.cwd, deep.parent_session_id) = (Some("깊은 sub 이름".into()), "/w/some/deeply/nested/folder".into(), Some(main_id.clone()));
+        s.sessions.update(deep);
+        let scr = screen(&mut s, 120, 20);
+        let row = scr.lines().find(|l| l.contains("깊은 sub")).unwrap_or_default().to_string();
+        assert!(row.starts_with("│      ·  깊은 sub … · …/folder│"), "이름 10칸, 경로는 앞을 잘라 트리 폭 안 (오른쪽 테두리가 그 자리)\n{row}");
+        s.sessions.list.retain(|i| i.session_id != "dddddddd-4");
         // (이 폭에서는 세션 이름이 들어갈 칸이 없다. 이름이 들어가면 id 바로 뒤다)
         assert!(scr.contains(&format!("porchr · {} · mmmmmmmm의 sub · idle", &s.session_id[..8])), "머리줄: 부모 main\n{scr}");
         s.handle(Action::TreeCollapse);
