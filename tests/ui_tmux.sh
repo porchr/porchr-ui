@@ -1625,28 +1625,28 @@ has "1\. 승인" && has "2\. 보고를 고쳐서 승인" && has "3\. 거절" || 
 settle; keys 2
 wait_for "EDITOR-OPEN" || fail "보고를 고쳐서 승인: \$EDITOR로 보고 파일"
 text "사용자가 고친 줄"; keys Enter
-wait_for '── 흐름: 단계 2 "분석" · 앞 단계 1 "요청 파악"은 세션 '"${FL1:0:8}"'에 있다 (Enter) ──' || fail "승인하면 보던 화면이 다음 단계로 따라간다 (맨 앞 이어짐 줄)"
+wait_for '── 흐름: 단계 2 "분석" · 앞 단계(1 "요청 파악")는 세션 '"${FL1:0:8}"'에 있다 (Enter) ──' || fail "승인하면 보던 화면이 다음 단계로 따라간다 (맨 앞 이어짐 줄)"
 FL2="$(step_of 2)"; [ -n "$FL2" ] || fail "다음 단계 세션"
-has "흐름: 단계 2 \"분석\"(세션 ${FL2:0:8})으로 왔다" || fail "옮겨 왔다고 알린다"
+has "흐름: 다음 단계로 왔다 · 단계 2 \"분석\", 세션 ${FL2:0:8}" || fail "옮겨 왔다고 알린다"
 wait_for '⇤ 단계 1 "요청 파악"의 보고 (사용자가 고쳤다) · 세션 '"${FL1:0:8}"' "흐름 시작" (Enter)' || fail "다음 단계 첫 글은 앞 단계 보고 줄"
 has "사용자가 고친 줄" || fail "고친 보고 그대로"
 wait_for "보고를 받았다" || fail "다음 단계는 보고로 첫 턴"
 has "› 흐름 시작" && fail "다음 단계에는 앞 단계 대화가 없다"
 keys Escape; keys C-k; sleep 0.2; keys g g; sleep 0.2; keys Enter
-wait_for '── 흐름: 단계 2 "분석"은 세션 '"${FL2:0:8}"'에서 이어진다 (Enter) ──' || fail "맨 위 줄 Enter로 앞 단계 (끝에 다음 단계를 가리키는 줄)"
+wait_for '── 흐름: 다음 단계(2 "분석")는 세션 '"${FL2:0:8}"'에서 이어진다 (Enter) ──' || fail "맨 위 줄 Enter로 앞 단계 (끝에 다음 단계를 가리키는 줄)"
 has "→ 보고를 고쳐서 승인 (porchr-ui)" || fail "앞 단계 대화에 문의 답"
 keys C-k; sleep 0.2; keys G; sleep 0.2; keys Enter
-wait_for '── 흐름: 단계 2 "분석" · 앞 단계' || fail "끝 줄 Enter로 다시 다음 단계"
+wait_for '── 흐름: 단계 2 "분석" · 앞 단계(' || fail "끝 줄 Enter로 다시 다음 단계"
 pass "흐름: 사용자의 문 답 창(보고 전부·고쳐서 승인은 \$EDITOR), 승인하면 다음 단계로 따라간다, 앞뒤 단계를 잇는 줄의 Enter로 오간다"
 keys Space; text "af"; wait_for "┌ 흐름 · " || fail "Space af: 흐름 보기"
 has "① 요청 파악 *넘김 · 고침" || fail "흐름 보기에 단계 줄과 상태 (넘김·고침)"
 has "② 분석 *진행 중" || fail "지금 단계"
 keys k; sleep 0.2; wait_for "목표: 화면 시험" || fail "고른 단계의 보고 미리 보기"
-keys Enter; wait_for '── 흐름: 단계 2 "분석"은 세션' || fail "흐름 보기 Enter로 그 단계 세션"
+keys Enter; wait_for '── 흐름: 다음 단계(2 "분석")는 세션' || fail "흐름 보기 Enter로 그 단계 세션"
 keys Space; text "e"; wait_for "흐름 시작 *① 요청 파악" || fail "트리 main 줄에 단계 표시"
 has "② 분석" || fail "다음 단계 줄에도 단계 표시"
 keys Space; text "e"; sleep 0.3
-keys Space; text "bb"; wait_for '── 흐름: 단계 2 "분석" · 앞 단계' || fail "Space bb로 다음 단계에 돌아온다"
+keys Space; text "bb"; wait_for '── 흐름: 단계 2 "분석" · 앞 단계(' || fail "Space bb로 다음 단계에 돌아온다"
 pass "흐름: 흐름 보기(단계 줄·상태·보고 미리 보기, Enter로 그 단계), 트리 main 줄의 단계 표시"
 keys Space; text "mm"; wait_for "┌ 맥락 보드 0 " || fail "다음 단계 보드는 비어 있다"
 keys P; wait_for '앞 단계 1 "요청 파악")에서 가져오기' || fail "보드 P: 앞 단계 보드에서 가져오기 창"
@@ -1659,7 +1659,7 @@ keys C-k; sleep 0.2; keys C-j; sleep 0.2; keys i; text "분석 보고: 사용자
 keys Space; text "ah"; wait_for "┌ 흐름 넘기기" || fail "Space ah: 사용자가 직접 넘기기 확인 창"
 has "입력창의 글(1줄)을 보고로 넘긴다" || fail "입력창의 글이 보고"
 keys y
-wait_for '── 흐름: 단계 3 "리서치" · 앞 단계 2 "분석"은 세션 '"${FL2:0:8}"'에 있다 (Enter) ──' || fail "사용자가 넘기면 쉬던 단계는 바로 다음 단계로 (따라간다)"
+wait_for '── 흐름: 단계 3 "리서치" · 앞 단계(2 "분석")는 세션 '"${FL2:0:8}"'에 있다 (Enter) ──' || fail "사용자가 넘기면 쉬던 단계는 바로 다음 단계로 (따라간다)"
 wait_for '⇤ 단계 2 "분석"의 보고 (사용자가 넘겼다)' || fail "사용자가 넘긴 보고 줄"
 has "^  분석 보고: 사용자가 쓴 것" || fail "입력창의 글 그대로 보고"
 wait_for "리서치를 시작한다" || fail "셋째 단계 첫 턴"

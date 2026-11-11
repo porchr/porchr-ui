@@ -6,6 +6,12 @@ editor.not_found:
 editor.exit_code:
   en: "The editor exited with %{code}, input box left as is (%{editor})"
   ko: "에디터가 %{code}(으)로 끝나서 입력창을 그대로 둔다 (%{editor})"
+editor.file_exit_code:
+  en: "The editor exited with %{code} (%{editor})"
+  ko: "에디터가 %{code}(으)로 끝났다 (%{editor})"
+editor.file_signal:
+  en: "The editor was killed by a signal (%{editor})"
+  ko: "에디터가 신호로 끝났다 (%{editor})"
 editor.signal:
   en: "The editor was killed by a signal, input box left as is (%{editor})"
   ko: "에디터가 신호로 끝나서 입력창을 그대로 둔다 (%{editor})"

@@ -310,6 +310,39 @@ view.plan_title:
 view.permission_more_lines:
   en: "… (%{n} more lines, expand the tool block in the conversation)"
   ko: "… (%{n}줄 더, 대화 창의 도구 블록에서 펼친다)"
+view.flow_gate_title:
+  en: " Flow handoff%{more} "
+  ko: " 흐름 넘기기%{more} "
+view.flow_gate_file:
+  en: "Report file: %{path}"
+  ko: "보고 파일: %{path}"
+view.flow_gate_edit_desc:
+  en: "opens the report file in $EDITOR, approves when it closes"
+  ko: "$EDITOR로 보고 파일을 열고, 닫으면 승인"
+view.ask_hint_flow:
+  en: "PgUp/PgDn report"
+  ko: "PgUp/PgDn 보고"
+view.flow_to:
+  en: "Flow: the next step (%{index} \"%{name}\") continues in session %{id} (Enter)"
+  ko: "흐름: 다음 단계(%{index} \"%{name}\")는 세션 %{id}에서 이어진다 (Enter)"
+view.flow_from:
+  en: "Flow: step %{index} \"%{name}\" · the previous step (%{from} \"%{from_name}\") is in session %{id} (Enter)"
+  ko: "흐름: 단계 %{index} \"%{name}\" · 앞 단계(%{from} \"%{from_name}\")는 세션 %{id}에 있다 (Enter)"
+view.flow_report:
+  en: "Report of step %{index} \"%{name}\" (%{how}) · %{who}"
+  ko: "단계 %{index} \"%{name}\"의 보고 (%{how}) · %{who}"
+view.flow_report_plain:
+  en: "Report of the previous step · %{who}"
+  ko: "앞 단계 보고 · %{who}"
+view.flow_how_agent:
+  en: "written by the agent"
+  ko: "에이전트가 썼다"
+view.flow_how_edited:
+  en: "edited by the user"
+  ko: "사용자가 고쳤다"
+view.flow_how_user:
+  en: "handed off by the user"
+  ko: "사용자가 넘겼다"
 view.held_title:
   en: " Held message%{more} "
   ko: " 잡아 둔 글%{more} "

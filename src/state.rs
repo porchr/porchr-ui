@@ -111,6 +111,8 @@ pub enum Effect {
     Copy(String),
     /// 입력창 글을 `$EDITOR`로 편집한다 (묶음 D-3). main.rs가 화면을 넘겨주고, 끝나면 `set_input_from_editor`
     OpenEditor,
+    /// 파일을 `$EDITOR`로 연다 (흐름의 보고 파일, 로드맵 P4-3b). 에디터가 0으로 끝나면 `then`을 한다 (흐름의 문: 고쳐서 승인)
+    EditFile { path: String, then: Option<Box<Effect>> },
     /// 맥락 보드 (단계 5-2): 코어 `board.add` (UI에서 블록을 더하면 그 블록의 첫 이벤트 seq)
     BoardAdd { kind: porchr_proto::BoardKind, text: String, detail: Option<String>, seq: Option<u64> },
     /// `board.update`: 준 것만 바꾼다 (detail의 빈 글은 자세히 지우기)
@@ -129,6 +131,8 @@ pub enum Effect {
     SetupSet(String, String),
     /// 보던 세션에서 `/clear`로 새 세션이 열렸다: 그리로 옮겨 간다. 쓰던 글도 같이 (ADR-0033)
     FollowCleared(String),
+    /// 보던 세션(흐름의 단계)이 다음 단계로 넘어갔다: 다음 단계 세션으로 옮겨 간다. 쓰던 글은 앞 단계 세션에 남는다 (ADR-0036 결정 7, 로드맵 P4-3b)
+    FollowFlow(Box<porchr_proto::FlowHandoff>),
     /// 앞 세션(`/clear` 앞)의 보드를 읽어 가져오기 창을 연다 (`board.get`)
     BoardCopyOpen(String),
     /// 그 세션 보드의 항목들을 이 세션 보드에 복사한다 (`board.copy`)

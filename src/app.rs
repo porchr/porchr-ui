@@ -38,6 +38,8 @@ pub enum Flow {
     Reconnect,
     /// 입력창 글을 `$EDITOR`로 편집한다 (main.rs가 화면을 넘겨준다)
     Editor,
+    /// 파일을 `$EDITOR`로 연다. 0으로 끝나면 `then` (main.rs)
+    EditFile { path: String, then: Option<Effect> },
 }
 
 pub struct App {
@@ -333,6 +335,15 @@ impl App {
             .then(|| ev.payload.get("clearedTo").and_then(|v| v.as_str()).map(String::from))
             .flatten()
             .map(Effect::FollowCleared);
+        // 보던 단계가 다음 단계로 넘어갔다 (ADR-0036 결정 7): 이 세션이 앞 단계인 이어짐 이벤트면 다음 단계로 옮겨 간다 (`/clear`와 같이 지난 이벤트에서는 아니다)
+        let follow_flow = (ev.seq > self.state.replay_seq && ev.kind == "flow_handoff")
+            .then(|| ev.typed())
+            .flatten()
+            .and_then(|e| match e.body {
+                porchr_proto::EventBody::FlowHandoff(h) if h.from.session_id == ev.session_id && h.to.session_id != ev.session_id => Some(h),
+                _ => None,
+            })
+            .map(|h| Effect::FollowFlow(Box::new(h)));
         // 턴 끝 알림 (로드맵 8b I8): 구독한 때의 지난 이벤트를 다시 받는 동안(`replay_seq`까지)은 알리지 않는다
         if ev.seq > self.state.replay_seq && ev.kind == "turn_ended" {
             let ended = ev.typed().and_then(|e| match e.body {
@@ -349,6 +360,7 @@ impl App {
             None => vec![],
         };
         effects.extend(follow);
+        effects.extend(follow_flow);
         effects
     }
 
@@ -369,6 +381,7 @@ impl App {
             Effect::Quit => return Flow::Quit,
             Effect::Reconnect => return Flow::Reconnect,
             Effect::OpenEditor => return Flow::Editor,
+            Effect::EditFile { path, then } => return Flow::EditFile { path, then: then.map(|b| *b) },
             Effect::TmuxPane(dir) => {
                 tmux_select_pane(dir);
                 return Flow::Continue;
@@ -525,6 +538,17 @@ impl App {
                     Err(e) => self.state.error(t!("app.follow_clear_failed", new = short_id(&to), error = format!("{e:#}"))),
                 }
             }
+            Effect::FollowFlow(h) => {
+                let old = self.state.session_id.clone();
+                let to = h.to.session_id.clone();
+                match self.attach(&to).await {
+                    Ok(()) => {
+                        let hint = self.state.hint(crate::keymap::Action::SessionOther, &t!("app.hint_back"));
+                        self.state.notify(t!("app.followed_flow", index = h.to.index, name = h.to.name, new = short_id(&to), old = short_id(&old), hint = hint));
+                    }
+                    Err(e) => self.state.error(t!("app.follow_flow_failed", index = h.to.index, name = h.to.name, new = short_id(&to), error = format!("{e:#}"))),
+                }
+            }
             Effect::BoardCopyOpen(from) => {
                 match self.client.call_as::<_, BoardResult>(method::BOARD_GET, SessionRef { session_id: from.clone() }).await {
                     Ok(r) => self.state.open_board_copy(&r.session_id, &r.board),
@@ -569,7 +593,7 @@ impl App {
                 let res = self.client.call_as::<_, SearchResult>(method::SEARCH_QUERY, r.params()).await.map_err(|e| t!("app.search_failed", error = format!("{e:#}")).into_owned());
                 self.state.search_all.receive(r.gen, res);
             }
-            Effect::Quit | Effect::Reconnect | Effect::OpenEditor | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::Open(_) => unreachable!(),
+            Effect::Quit | Effect::Reconnect | Effect::OpenEditor | Effect::EditFile { .. } | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::Open(_) => unreachable!(),
         }
         Flow::Continue
     }

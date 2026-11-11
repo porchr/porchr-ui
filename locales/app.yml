@@ -105,6 +105,12 @@ app.followed_clear:
 app.follow_clear_failed:
   en: "/clear opened session %{new}, but could not move there: %{error}"
   ko: "/clear로 세션 %{new}가 열렸지만 그리로 옮기지 못했다: %{error}"
+app.followed_flow:
+  en: "Flow: moved on to step %{index} \"%{name}\", session %{new}. The previous step's session %{old} stays in the tree%{hint}"
+  ko: "흐름: 다음 단계로 왔다 · 단계 %{index} \"%{name}\", 세션 %{new}. 앞 단계 세션 %{old}는 트리에 남는다%{hint}"
+app.follow_flow_failed:
+  en: "The flow moved on to step %{index} \"%{name}\" (session %{new}), but could not move there: %{error}"
+  ko: "흐름이 단계 %{index} \"%{name}\"(세션 %{new})로 넘어갔지만 그리로 옮기지 못했다: %{error}"
 app.hint_back:
   en: "back"
   ko: "돌아가기"

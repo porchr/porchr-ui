@@ -20,6 +20,7 @@
 //! | `available_commands_update` | 블록 없이 목록만 (자동완성, complete.rs) |
 //! | `prompt_suggestion` | 블록 없이 다음 질문 추천만 (입력창에 흐리게, 다음 턴이 시작되면 지운다) |
 //! | `session_cleared` | `/clear`로 갈린 앞뒤 세션을 잇는 한 줄 (Enter로 그 세션에, ADR-0033) |
+//! | `flow_handoff` | 흐름의 앞뒤 단계를 잇는 한 줄 (Enter로 그 단계 세션에, ADR-0036, 로드맵 P4-3b) |
 //! | `session_message` | 다른 porchr 세션이 보낸 글·sub의 끝 보고 (보낸 세션 한 줄 + 글 전부, Enter로 보낸 세션에, 로드맵 P4-2b). 그 글로 연 턴의 처음이다 |
 
 use porchr_proto::{
@@ -77,6 +78,27 @@ pub enum Item {
     },
     /// 다른 porchr 세션이 보낸 글이 닿았다 (`session_message`, ADR-0035, 로드맵 P4-2b): 받은 글이나 sub의 끝 보고. 글은 줄이지 않는다
     Message(MessageItem),
+    /// 흐름의 앞뒤 단계를 잇는 줄 (`flow_handoff`, ADR-0036 결정 7, 로드맵 P4-3b): 앞 단계 세션 끝에는 다음 단계를, 다음 단계 맨 앞에는 앞 단계를 가리킨다
+    Flow(FlowLink),
+}
+
+/// 흐름 이어짐 줄 하나 (`flow_handoff` 그대로와 어느 쪽인지)
+#[derive(Debug, Clone, PartialEq)]
+pub struct FlowLink {
+    pub handoff: porchr_proto::FlowHandoff,
+    /// 이 줄이 든 세션이 다음 단계다 (맨 앞 줄: 앞 단계를 가리킨다). 아니면 앞 단계 세션 끝 줄 (다음 단계를 가리킨다)
+    pub at_next: bool,
+}
+
+impl FlowLink {
+    /// Enter로 갈 세션
+    pub fn target(&self) -> &str {
+        if self.at_next {
+            &self.handoff.from.session_id
+        } else {
+            &self.handoff.to.session_id
+        }
+    }
 }
 
 /// 세션 우편함에서 닿은 글 하나 (`session_message` 그대로)
@@ -91,6 +113,8 @@ pub struct MessageItem {
     /// 끝 보고만: 그 sub 턴의 끝 까닭과 오류
     pub stop_reason: Option<String>,
     pub is_error: bool,
+    /// 흐름의 앞 단계 보고(`handoff`)면 바로 앞 이어짐 줄의 넘기기 (어느 단계의 보고인지, 누가 넘겼고 고쳤는지, 로드맵 P4-3b)
+    pub handoff: Option<porchr_proto::FlowHandoff>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -349,6 +373,21 @@ pub fn held_from(p: &PendingPermission) -> Option<&str> {
     p.tool_call.raw_input.as_ref()?.get("fromSessionId")?.as_str()
 }
 
+/// 흐름 넘기기의 사용자의 문 (ADR-0036 결정 3, 로드맵 P4-3b): 요청 id가 `porchr-flow-<넘기기 id>`이고 입력에 `reportPath`가 있다
+/// (코어가 만든 요청 모양). 답은 코어가 준 셋 (승인·고쳐서 승인·거절). 보고 글은 요청 내용(`permission_text`)이다
+pub struct FlowGate<'a> {
+    /// 보고 파일 (절대 경로). "고쳐서 승인"은 이 파일을 `$EDITOR`로 연다
+    pub report_path: &'a str,
+}
+
+pub fn flow_gate(p: &PendingPermission) -> Option<FlowGate<'_>> {
+    p.request_id.strip_prefix("porchr-flow-")?;
+    Some(FlowGate { report_path: p.tool_call.raw_input.as_ref()?.get("reportPath")?.as_str()? })
+}
+
+/// 흐름의 문에서 보고를 고쳐서 승인하는 답 (코어가 준 id)
+pub const FLOW_GATE_EDIT: &str = "edit";
+
 /// 권한 요청의 글 내용 (계획 승인이면 계획 글)
 pub fn permission_text(p: &PendingPermission) -> Option<String> {
     let texts: Vec<&str> = p
@@ -365,15 +404,16 @@ pub fn permission_text(p: &PendingPermission) -> Option<String> {
 }
 
 impl Item {
-    /// 이어짐 줄이면 그 줄이 가리키는 세션 (Enter로 간다)
+    /// 이어짐 줄이면 그 줄이 가리키는 세션 (Enter로 간다): `/clear` 이어짐 줄, 흐름 이어짐 줄
     pub fn cleared_target(&self) -> Option<&str> {
         match self {
             Item::Cleared { to: Some(id), .. } | Item::Cleared { to: None, from: Some(id), .. } => Some(id),
+            Item::Flow(f) => Some(f.target()),
             _ => None,
         }
     }
 
-    /// Enter로 갈 세션이 정해진 줄: `/clear` 이어짐 줄, 받은 글·끝 보고 줄(보낸 세션). 도구 블록은 세션 목록이 있어야 알아서 따로 (state.rs)
+    /// Enter로 갈 세션이 정해진 줄: `/clear`·흐름 이어짐 줄, 받은 글·끝 보고·앞 단계 보고 줄(보낸 세션). 도구 블록은 세션 목록이 있어야 알아서 따로 (state.rs)
     pub fn linked_session(&self) -> Option<&str> {
         match self {
             Item::Message(m) => Some(&m.from),
@@ -569,7 +609,15 @@ impl Transcript {
                     self.status.turn_started = Some(ev.ts);
                 }
             }
-            self.apply_body(&t.body);
+            match &t.body {
+                // 흐름 이어짐 줄은 이 이벤트가 든 세션이 어느 쪽인지로 그린다 (ADR-0036: 내용이 같은 이벤트가 앞뒤 세션에 하나씩)
+                EventBody::FlowHandoff(h) => {
+                    self.close(true, true);
+                    let at_next = h.to.session_id == ev.session_id && h.from.session_id != ev.session_id;
+                    self.items.push(Item::Flow(FlowLink { handoff: h.clone(), at_next }));
+                }
+                body => self.apply_body(body),
+            }
         }
         // 이 이벤트가 만든 블록 (블록은 뒤에 붙기만 한다)
         while self.seqs.len() < self.items.len() {
@@ -850,6 +898,15 @@ impl Transcript {
             // 받은 글로 턴이 열린다: 사용자 글처럼 다음 질문 추천을 지운다
             EventBody::SessionMessage(m) => {
                 self.suggestion = None;
+                // 앞 단계 보고는 다음 단계 맨 앞 이어짐 줄 바로 뒤에 온다 (코어가 같이 넣는다)
+                let handoff = (m.kind == SessionMessageKind::Handoff)
+                    .then(|| {
+                        self.items.iter().rev().find_map(|i| match i {
+                            Item::Flow(f) if f.at_next && f.handoff.from.session_id == m.from_session_id => Some(f.handoff.clone()),
+                            _ => None,
+                        })
+                    })
+                    .flatten();
                 self.items.push(Item::Message(MessageItem {
                     message_id: m.message_id.clone(),
                     from: m.from_session_id.clone(),
@@ -857,6 +914,7 @@ impl Transcript {
                     text: m.text.clone(),
                     stop_reason: m.stop_reason.clone(),
                     is_error: m.is_error,
+                    handoff,
                 }))
             }
             _ => {}
@@ -1253,6 +1311,39 @@ pub mod tests {
     }
 
     /// 시험용 받은 글 이벤트 (로드맵 P4-2b)
+    /// 흐름 넘기기 이벤트: 단계 1 "요청 파악"(from) → 단계 2 "분석"(to). 시험 이벤트의 세션은 "s"다 (`raw`)
+    pub fn handoff(from: &str, to: &str, by: porchr_proto::HandoffBy, edited: bool) -> EventBody {
+        use porchr_proto::FlowStepRef;
+        EventBody::FlowHandoff(porchr_proto::FlowHandoff {
+            flow_id: "f1".into(),
+            from: FlowStepRef { index: 1, name: "요청 파악".into(), session_id: from.into() },
+            to: FlowStepRef { index: 2, name: "분석".into(), session_id: to.into() },
+            by,
+            edited,
+            report_path: "/tmp/f1/01-요청-파악.md".into(),
+        })
+    }
+
+    /// 흐름 (ADR-0036 결정 7, 로드맵 P4-3b): 다음 단계 맨 앞 줄은 앞 단계를, 앞 단계 끝 줄은 다음 단계를 가리킨다. 앞 단계 보고는 어느 단계의 보고인지 안다
+    #[test]
+    fn flow_links_point_to_the_other_step_and_the_report_knows_its_step() {
+        use porchr_proto::HandoffBy;
+        let mut t = Transcript::default();
+        feed(&mut t, vec![handoff("prev-1", "s", HandoffBy::Agent, true), mail("l1", "prev-1", SessionMessageKind::Handoff, "# 보고"), agent("받았다", Some("m1"))]);
+        assert!(matches!(&t.items[0], Item::Flow(f) if f.at_next && f.target() == "prev-1"), "{:?}", t.items[0]);
+        assert_eq!(t.items[0].linked_session(), Some("prev-1"), "Enter로 앞 단계");
+        assert!(!t.items[0].foldable(), "접는 블록이 아니다");
+        assert!(matches!(&t.items[1], Item::Message(m) if m.handoff.as_ref().is_some_and(|h| h.from.index == 1 && h.edited && h.by == HandoffBy::Agent)), "{:?}", t.items[1]);
+        assert!(t.is_turn_start(1) && !t.is_turn_start(0), "보고로 턴이 열린다 (이어짐 줄은 턴이 아니다)");
+        let mut p = Transcript::default();
+        feed(&mut p, vec![agent("넘겼다", Some("m1")), EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", false)), handoff("s", "next-2", HandoffBy::User, false)]);
+        assert!(matches!(p.items.last(), Some(Item::Flow(f)) if !f.at_next && f.target() == "next-2"), "앞 단계 끝 줄은 다음 단계로");
+        // 이어짐 줄 없이 온 앞 단계 보고 (옛 기록): 단계는 모른다
+        let mut q = Transcript::default();
+        feed(&mut q, vec![mail("l1", "prev-1", SessionMessageKind::Handoff, "보고")]);
+        assert!(matches!(&q.items[0], Item::Message(m) if m.handoff.is_none()));
+    }
+
     pub fn mail(id: &str, from: &str, kind: SessionMessageKind, text: &str) -> EventBody {
         EventBody::SessionMessage(porchr_proto::SessionMessage {
             message_id: id.into(),
