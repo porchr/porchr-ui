@@ -1641,7 +1641,7 @@ pass "흐름: 사용자의 문 답 창(보고 전부·고쳐서 승인은 \$EDIT
 keys Space; text "af"; wait_for "┌ 흐름 · " || fail "Space af: 흐름 보기"
 has "① 요청 파악 *넘김 · 고침" || fail "흐름 보기에 단계 줄과 상태 (넘김·고침)"
 has "② 분석 *진행 중" || fail "지금 단계"
-keys k; sleep 0.2; wait_for "목표: 화면 시험" || fail "고른 단계의 보고 미리 보기"
+keys Up; sleep 0.2; wait_for "목표: 화면 시험" || fail "고른 단계의 보고 미리 보기"
 keys Enter; wait_for '── 흐름: 다음 단계(2 "분석")는 세션' || fail "흐름 보기 Enter로 그 단계 세션"
 keys Space; text "e"; wait_for "흐름 시작 *① 요청 파악" || fail "트리 main 줄에 단계 표시"
 has "② 분석" || fail "다음 단계 줄에도 단계 표시"

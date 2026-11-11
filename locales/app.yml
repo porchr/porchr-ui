@@ -111,6 +111,9 @@ app.followed_flow:
 app.follow_flow_failed:
   en: "The flow moved on to step %{index} \"%{name}\" (session %{new}), but could not move there: %{error}"
   ko: "흐름이 단계 %{index} \"%{name}\"(세션 %{new})로 넘어갔지만 그리로 옮기지 못했다: %{error}"
+app.flow_list_failed:
+  en: "Couldn't read the flow list: %{error}"
+  ko: "흐름 목록을 읽지 못했다: %{error}"
 app.hint_back:
   en: "back"
   ko: "돌아가기"

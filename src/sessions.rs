@@ -15,6 +15,8 @@ use std::collections::HashSet;
 #[derive(Debug, Default)]
 pub struct Sessions {
     pub list: Vec<SessionInfo>,
+    /// 흐름들 (`flow.list`·`flows.changed`·`flows.removed`, ADR-0036, 로드맵 P4-3b). 세션을 바꿔도 남는다
+    pub flows: Vec<porchr_proto::FlowInfo>,
     /// 이미 본 기다리는 요청 id (새로 생긴 것만 알린다)
     known: HashSet<String>,
     /// 마지막으로 본 상태가 턴 중이던 세션 (모르는 상태는 이것을 바꾸지 않는다: 더 새 코어의 턴 중 상태를 거쳐도 끝을 놓치지 않게, 검토 R4)
@@ -103,6 +105,29 @@ impl Sessions {
 
     pub fn get(&self, id: &str) -> Option<&SessionInfo> {
         self.list.iter().find(|i| i.session_id == id)
+    }
+
+    /// 흐름 목록을 통째로 바꾼다 (붙을 때, 다시 붙을 때)
+    pub fn set_flows(&mut self, flows: Vec<porchr_proto::FlowInfo>) {
+        self.flows = flows;
+    }
+
+    /// 흐름 하나가 바뀌었다 (`flows.changed`)
+    pub fn update_flow(&mut self, f: porchr_proto::FlowInfo) {
+        match self.flows.iter_mut().find(|x| x.flow_id == f.flow_id) {
+            Some(old) => *old = f,
+            None => self.flows.push(f),
+        }
+    }
+
+    /// 흐름이 없어졌다 (`flows.removed`: 첫 단계뿐인 흐름에서 거절)
+    pub fn remove_flow(&mut self, flow_id: &str) {
+        self.flows.retain(|f| f.flow_id != flow_id);
+    }
+
+    /// 이 세션이 단계인 흐름 (`/clear` 앞에 그 단계를 쓰던 세션도)
+    pub fn flow_of(&self, session: &str) -> Option<&porchr_proto::FlowInfo> {
+        self.flows.iter().find(|f| crate::flow_state::step_of(f, session).is_some())
     }
 
     /// 고르기 창의 순서: 답을 기다리는 세션 → 턴이 도는 세션 → 최근 활동 순

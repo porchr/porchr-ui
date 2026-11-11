@@ -11,7 +11,7 @@ use crate::overlay::{Confirm, ConfirmOutcome, ListKind, ListRow, ListView, Which
 use crate::sessions::{Picker, PickerOutcome, Sessions};
 use crate::tree::{Tree, TreeOut};
 use porchr_proto::{ElicitationAction, ElicitationValue, PermissionOptionKind, RawEvent};
-use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
@@ -835,6 +835,13 @@ impl UiState {
                 crate::board_state::toggle_copy_mark(l);
                 return Some(vec![]);
             }
+            // 흐름 보기: Ctrl+G로 커서 줄 단계의 보고 파일을 $EDITOR로 (입력창의 Ctrl+G와 같은 키)
+            if let ListKind::Flow { flow_id } = &l.kind {
+                if key.code == KeyCode::Char('g') && key.modifiers == KeyModifiers::CONTROL {
+                    let flow_id = flow_id.clone();
+                    return Some(self.flow_view_edit(&flow_id).into_iter().collect());
+                }
+            }
             let out = l.key(key);
             let picked = l.cursor_row().and_then(|r| r.cells.get(1).cloned());
             let kind = l.kind.clone();
@@ -865,6 +872,12 @@ impl UiState {
                     if !ids.is_empty() {
                         return Some(vec![Effect::BoardCopy { from, ids }]);
                     }
+                }
+                (PickerOutcome::Handled, ListKind::Flow { .. }) => {}
+                (PickerOutcome::Close, ListKind::Flow { .. }) => self.list = None,
+                (PickerOutcome::Select(_), ListKind::Flow { .. }) => {
+                    let to = self.list.take().and_then(|l| l.cursor_row().and_then(|r| r.key.clone()));
+                    return Some(to.and_then(|id| self.flow_view_go(&id)).into_iter().collect());
                 }
             }
             return Some(vec![]);
@@ -1804,6 +1817,7 @@ impl UiState {
             // 상대 경로는 지금 세션의 폴더에서, ~는 집 폴더 (folder_pick.rs)
             Action::TasksJump => self.tasks_jump(),
             Action::SubsJump => return self.subs_jump(),
+            Action::FlowView => self.flow_view_open(),
             Action::NewSessionFolder => self.folder_pick = Some(crate::folder_pick::FolderPick::new(&self.sessions, &self.cwd, std::env::var("HOME").ok())),
             Action::Reconnect => return Some(Effect::Reconnect),
             Action::Quit => return Some(Effect::Quit),

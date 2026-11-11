@@ -193,6 +193,8 @@ pub enum Action {
     TasksJump,
     /// 지금 main의 도는 sub로 (로드맵 P4-2b, 입력창 밑 도는 sub 줄). main에서는 첫 sub, sub에서는 다음 sub, 끝이면 main으로. 내장 키는 없다
     SubsJump,
+    /// 흐름 보기 창 (로드맵 P4-3b, ADR-0036 결정 7): 지금 세션이 든 흐름의 단계 줄·상태·보고 미리 보기. 내장 키는 없다
+    FlowView,
     Reconnect,
     Quit,
     /// 찾기 (묶음 D-3, search.rs): 지금 창(대화 창·입력창)의 글. `/` `?`는 찾기 줄(머리줄 자리)을 연다
@@ -410,6 +412,7 @@ impl Action {
         Action::NewSubSession,
         Action::TasksJump,
         Action::SubsJump,
+        Action::FlowView,
         Action::Reconnect,
         Action::Quit,
         Action::SearchForward,
@@ -559,6 +562,7 @@ impl Action {
             Action::NewSubSession => "session.new_sub",
             Action::TasksJump => "tasks.jump",
             Action::SubsJump => "subs.jump",
+            Action::FlowView => "flow.view",
             Action::Reconnect => "core.reconnect",
             Action::Quit => "quit",
             Action::SearchForward => "search.forward",
@@ -719,6 +723,7 @@ impl Action {
             Action::NewSubSession => t!("keymap.new_sub_session"),
             Action::TasksJump => t!("keymap.tasks_jump"),
             Action::SubsJump => t!("keymap.subs_jump"),
+            Action::FlowView => t!("keymap.flow_view"),
             Action::Reconnect => t!("keymap.reconnect"),
             Action::Quit => t!("keymap.quit"),
             Action::SearchForward => t!("keymap.search_forward"),

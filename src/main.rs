@@ -20,6 +20,7 @@ mod describe;
 mod discover;
 mod edit;
 mod editor;
+mod flow_state;
 mod folder_pick;
 mod icons;
 mod inmarks;
@@ -195,6 +196,7 @@ async fn main() -> Result<()> {
     app.set_input_shown(shown.unwrap_or(true));
     // 맥락 보드 (단계 5-2). 창을 열지 않아도 읽어 둔다 (Space mm을 누르면 바로 보이게)
     app.load_board().await;
+    app.load_flows().await;
     // 처음 실행 창 (7-1a, ADR-0024): 답도 설정 파일 값도 없으면 띄운다
     app.load_setup(true).await;
 
@@ -544,6 +546,8 @@ async fn external_editor(
             }
             Ok(_) => later.extend(then),
         }
+        // 흐름 보기 창에서 연 보고 파일: 고친 글로 미리 보기를 다시 읽는다
+        app.state.flow_view_refresh();
         let _ = apply(app, later, notes).await;
         return Ok(());
     }

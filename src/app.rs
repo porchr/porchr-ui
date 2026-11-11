@@ -11,7 +11,8 @@ use porchr_client::Compat;
 use porchr_proto::rpc::{
     method, notify, BoardAddParams, BoardChanged, BoardCopyParams, BoardCopyResult, BoardItemResult, BoardRemoveParams, BoardResult, BoardSectionAddParams,
     BoardSectionRemoveParams, BoardSectionResult, BoardSectionUpdateParams, BoardUpdateParams, CreateParams,
-    CreateResult, DeleteChildren, DeleteParams, DeleteResult, ElicitationRespondParams, Notification, PermissionRespondParams, PromptParams, SessionRef,
+    CreateResult, DeleteChildren, DeleteParams, DeleteResult, ElicitationRespondParams, FlowListResult, FlowRemoved,
+    Notification, PermissionRespondParams, PromptParams, SessionRef,
     SearchResult, SessionRemoved, SubscribeParams, SubscribeResult,
 };
 use porchr_proto::{RawEvent, SessionInfo};
@@ -237,9 +238,21 @@ impl App {
         self.state.connected = true;
         self.state.notify(t!("app.reconnected"));
         self.set_compat(compat);
-        // 끊긴 동안 바뀐 보드
+        // 끊긴 동안 바뀐 보드·흐름
         self.load_board().await;
+        self.load_flows().await;
         Ok(rx)
+    }
+
+    /// 흐름 목록을 읽는다 (붙을 때, 다시 붙을 때, ADR-0036). 그 뒤로는 `flows.changed`·`flows.removed`로 고친다. 옛 코어는 `flow.list`를 모른다
+    pub async fn load_flows(&mut self) {
+        match self.client.call_as::<_, FlowListResult>(method::FLOW_LIST, json!({})).await {
+            Ok(r) => {
+                self.state.sessions.set_flows(r.flows);
+                self.state.flow_view_refresh();
+            }
+            Err(e) => self.state.log(t!("app.flow_list_failed", error = format!("{e:#}"))),
+        }
     }
 
     /// 지금 세션의 맥락 보드를 읽는다 (붙을 때, 세션을 바꿀 때, 다시 붙을 때). 옛 코어는 `board.get`을 모른다
@@ -290,6 +303,21 @@ impl App {
                 for a in r.agents {
                     self.state.setup.update(a);
                 }
+            }
+            return vec![];
+        }
+        // 흐름 (ADR-0036): 모든 연결에 온다. 흐름 보기 창이 그 흐름이면 다시 그린다
+        if n.method == notify::FLOWS_CHANGED {
+            if let Ok(f) = serde_json::from_value::<porchr_proto::FlowInfo>(n.params) {
+                self.state.sessions.update_flow(f);
+                self.state.flow_view_refresh();
+            }
+            return vec![];
+        }
+        if n.method == notify::FLOWS_REMOVED {
+            if let Ok(r) = serde_json::from_value::<FlowRemoved>(n.params) {
+                self.state.sessions.remove_flow(&r.flow_id);
+                self.state.flow_view_refresh();
             }
             return vec![];
         }

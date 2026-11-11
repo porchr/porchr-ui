@@ -511,6 +511,10 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
                 // 우편함에 전하기를 기다리는 글 수 (턴이 끝나면 전한다, 로드맵 P4-2b)
                 let mail = if i.queued_messages > 0 { format!(" {}{}", icons::get(Icon::Mail), i.queued_messages) } else { String::new() };
                 let avail = w.saturating_sub(2 + str_width(lead) + 3 + str_width(&count) + str_width(&mail) + str_width(&wait));
+                // 흐름의 단계 (로드맵 P4-3b, ADR-0036 결정 7): 이름 뒤에 `② 분석`. 좁으면 이름 몫(TREE_NAME_MIN칸까지)을 남기고 단계 이름을 줄인다
+                let step = i.flow_step.map(|n| format!(" {}", crate::flow_state::step_badge(n, i.flow_step_name.as_deref().unwrap_or("")))).unwrap_or_default();
+                let step = truncate(&step, avail.saturating_sub(str_width(&crate::sessions::label(i)).min(TREE_NAME_MIN)).max(3));
+                let avail = avail.saturating_sub(str_width(&step));
                 // 상대 경로는 이름 몫(TREE_NAME_MIN칸)을 남기고 남는 칸에, 넘치면 앞을 자른다 (검토 R5). 6칸도 없으면 뺀다
                 let rel_room = avail.saturating_sub(TREE_NAME_MIN);
                 let rel = row
@@ -525,6 +529,7 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
                 spans.push(Span::styled(lead, dim()));
                 spans.push(Span::styled(format!("{mark:<3}"), mark_style));
                 spans.push(Span::styled(truncate(&crate::sessions::label(i), room), strong(name_style)));
+                spans.push(Span::styled(step, hl(Hl::Info)));
                 spans.push(Span::styled(tail, dim()));
                 // 좁으면 뒤가 잘린다: 답 대기 수를 먼저 (검토 R6)
                 spans.push(Span::styled(wait, hl(Hl::StateWaiting).add_modifier(Modifier::BOLD)));
@@ -907,8 +912,14 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
     let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
     clear_rect(f, area, rect);
     let inner_w = w.saturating_sub(4) as usize;
-    let list_h = h.saturating_sub(5) as usize;
     let rows: Vec<crate::overlay::ListRow> = l.visible().into_iter().cloned().collect();
+    // 커서 줄의 미리 보기 (흐름 보기의 보고, 로드맵 P4-3b): 목록은 줄 수만큼(남는 높이의 절반까지), 그 아래 가름 줄과 미리 보기
+    let all_h = h.saturating_sub(5) as usize;
+    let detail = l.cursor_row().and_then(|r| r.detail.clone());
+    let list_h = match &detail {
+        Some(_) => rows.len().clamp(1, (all_h / 2).max(1)),
+        None => all_h,
+    };
     let ncols = rows.iter().map(|r| r.cells.len()).max().unwrap_or(1);
     // 마지막 칸 앞의 칸 폭 (화면의 절반까지)
     let mut widths: Vec<usize> = (0..ncols.saturating_sub(1)).map(|c| rows.iter().filter_map(|r| r.cells.get(c)).map(|x| str_width(x)).max().unwrap_or(0)).collect();
@@ -971,6 +982,14 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
     lines.extend(body);
     while lines.len() < list_h + 1 {
         lines.push(Line::raw(""));
+    }
+    if let Some(d) = detail {
+        let room = all_h.saturating_sub(list_h + 1);
+        lines.push(Line::styled("─".repeat(inner_w), hl(Hl::FloatBorder)));
+        lines.extend(crate::markdown::render(&d, inner_w, Style::new()).into_iter().take(room));
+        while lines.len() < all_h + 1 {
+            lines.push(Line::raw(""));
+        }
     }
     lines.push(Line::raw(""));
     lines.push(Line::styled(truncate(&format!("{} · {}/{}", l.hint, if rows.is_empty() { 0 } else { cursor + 1 }, rows.len()), inner_w), hl(Hl::FloatHint)));
@@ -1162,7 +1181,7 @@ fn state_mark(i: &porchr_proto::SessionInfo) -> (String, Style) {
 }
 
 /// 홈 폴더는 ~로 줄인다
-fn home_short(path: &str) -> String {
+pub(crate) fn home_short(path: &str) -> String {
     match std::env::var("HOME") {
         Ok(h) if !h.is_empty() && path.starts_with(&h) => format!("~{}", &path[h.len()..]),
         _ => path.to_string(),
@@ -1305,6 +1324,11 @@ fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
     if let Some(main) = s.sessions.get(&s.session_id).and_then(|i| i.parent_session_id.as_deref()) {
         spans.push(sep());
         spans.push(Span::styled(t!("view.header_sub", main = main.chars().take(8).collect::<String>()).into_owned(), hl(Hl::TreeFolder)));
+    }
+    // 흐름의 단계면 그 단계 (로드맵 P4-3b, ADR-0036 결정 7)
+    if let Some((n, name)) = s.sessions.get(&s.session_id).and_then(|i| Some((i.flow_step?, i.flow_step_name.clone().unwrap_or_default()))) {
+        spans.push(sep());
+        spans.push(Span::styled(crate::flow_state::step_badge(n, &name), hl(Hl::Info)));
     }
     let state = st.state.unwrap_or(SessionState::Idle);
     let state_hl = match state {
@@ -2132,7 +2156,7 @@ fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
     f.render_widget(Paragraph::new(line), area);
 }
 
-fn truncate(s: &str, width: usize) -> String {
+pub(crate) fn truncate(s: &str, width: usize) -> String {
     let one = s.replace('\n', " ");
     if str_width(&one) <= width {
         return one;
