@@ -21,6 +21,7 @@
 #       /clear 새 세션(로드맵 9b: 보던 화면이 옮겨 감, 앞뒤 이어짐 줄 Enter, 보드 P로 앞 세션 항목 가져오기·그 메시지로)
 #       세션 우편함 화면(로드맵 P4-2b: session_spawn 블록의 sub 줄·Enter, 도는 sub 줄·Space as, 받은 글·끝 보고 줄 Enter, 트리 우편함 수, 잡아 둔 글 답 창)
 #       흐름 화면(로드맵 P4-3b: 사용자의 문 답 창·고쳐서 승인은 $EDITOR, 다음 단계로 따라가기, 앞뒤 단계 이어짐 줄 Enter, 앞 단계 보고 줄, Space af 흐름 보기, 트리 단계 표시, 보드 P로 앞 단계, Space ah 직접 넘기기)
+#       Claude Code 자체 세션끼리 메시지(로드맵 P4-4: 다른 Claude 세션의 글로 연 턴의 받은 글 줄, [[로 그 턴 처음, Enter로 에이전트가 받은 글 그대로)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -1675,5 +1676,33 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 unset PORCHR_FAKE_SCRIPT_DIR
 export PORCHR_STATE_DIR="$STATE_BEFORE_FLOW"
+
+# --- Claude Code 자체의 세션끼리 메시지 (로드맵 P4-4, ADR-0035 결정 10): 첫 턴 뒤 쉬던 세션이 다른 Claude 세션의 글(SendMessage)로
+#     스스로 턴을 연다. 보던 화면에 받은 글 줄 `✉ Claude Code 세션 <이름>가 보낸 글`과 글 전부, [[로 그 턴 처음, Enter로 펴면
+#     에이전트가 받은 글 그대로(Claude Code가 붙인 틀)와 원래 JSON ---
+"$BIN" stop > /dev/null
+STATE_BEFORE_PEER="$PORCHR_STATE_DIR"
+export PORCHR_STATE_DIR="$TMP/state-peer"; answered
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+export PORCHR_FAKE_PEER='{"name":"alpha-proj-92","body":"**ping** from alpha","reply":"pong을 보냈다"}'
+SPE="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SPE" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (받은 글)"
+keys i; text "첫 질문"; keys Enter
+wait_for "✉ Claude Code 세션 alpha-proj-92가 보낸 글" || fail "다른 Claude 세션의 글로 연 턴: 받은 글 줄"
+has "^  ping from alpha" || fail "받은 글 전부 (Markdown)"
+wait_for "pong을 보냈다" || fail "받은 글로 연 턴의 답"
+has "cross-session-message" && fail "접혀 있으면 Claude Code가 붙인 틀은 보이지 않는다"
+has "alpha-proj-92가 보낸 글 (Enter)" && fail "porchr 세션이 아니라 갈 곳 표시가 없다"
+keys C-k; sleep 0.2; keys G; sleep 0.2; keys "["; keys "["; sleep 0.2
+wait_for "▌.*✉ Claude Code 세션 alpha-proj-92가 보낸 글" || fail "[[로 받은 글로 연 턴의 처음"
+keys Enter
+wait_for "에이전트가 받은 글 그대로 (그 CLI가 붙인 틀 포함):" || fail "Enter로 펴면 에이전트가 받은 글 그대로"
+has "<cross-session-message from=" || fail "Claude Code가 붙인 틀"
+pass "Claude Code 세션끼리 메시지: 받은 글로 연 턴의 받은 글 줄(보낸 세션 이름·글 전부), [[로 그 턴 처음, Enter로 에이전트가 받은 글 그대로"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+"$BIN" stop > /dev/null
+unset PORCHR_FAKE_PEER
+export PORCHR_STATE_DIR="$STATE_BEFORE_PEER"
 
 echo "PASS"

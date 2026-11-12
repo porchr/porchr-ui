@@ -124,7 +124,38 @@ pub struct OutputItem {
     pub source: String,
     pub text: Option<String>,
     pub raw: Value,
+    /// porchr 확장 (`_meta`): 받은 글이면 보낸 세션 `porchr.peer`
+    pub meta: Option<Value>,
     pub collapsed: bool,
+}
+
+impl OutputItem {
+    /// 받은 글(`peer_message`, 로드맵 P4-4)을 보낸 곳: 이름은 보낸 쪽이 댄 것, 없으면 주소
+    pub fn peer_from(&self) -> Option<PeerFrom> {
+        if self.kind != AgentOutputKind::PeerMessage {
+            return None;
+        }
+        let p = self.meta.as_ref().map(|m| &m["porchr"]["peer"]);
+        let field = |k: &str| p.and_then(|p| p[k].as_str()).filter(|s| !s.is_empty()).map(String::from);
+        let cli = field("cli").unwrap_or_else(|| "?".into());
+        // 같은 세션 안 백그라운드 서브에이전트가 보낸 글·끝 보고 (검토 R5)
+        Some(match field("task") {
+            Some(task) => PeerFrom { cli, name: field("name").unwrap_or(task), subagent: true, handback: p.is_some_and(|p| p["handback"] == true) },
+            None => PeerFrom { cli, name: field("name").or_else(|| field("from")).unwrap_or_else(|| "?".into()), subagent: false, handback: false },
+        })
+    }
+}
+
+/// 받은 글을 보낸 곳 ([`OutputItem::peer_from`])
+#[derive(Debug, Clone, PartialEq)]
+pub struct PeerFrom {
+    /// 그 CLI 이름 (예 "Claude Code")
+    pub cli: String,
+    pub name: String,
+    /// 다른 세션이 아니라 같은 세션 안 백그라운드 서브에이전트
+    pub subagent: bool,
+    /// 그 서브에이전트의 끝 보고
+    pub handback: bool,
 }
 
 /// 도구 결과의 그림 (그림 자체는 그리지 않는다. 종류·크기 한 줄)
@@ -642,11 +673,13 @@ impl Transcript {
         self.items.iter().rposition(|it| holds(it, id))
     }
 
-    /// 블록 i가 턴을 여는가: 사용자 질문, 또는 받은 글로 연 턴의 첫 받은 글 (쌓인 글은 한 턴에 묶여 잇달아 온다, 로드맵 P4-2b)
+    /// 블록 i가 턴을 여는가: 사용자 질문, 또는 받은 글로 연 턴의 첫 받은 글 (쌓인 글은 한 턴에 묶여 잇달아 온다, 로드맵 P4-2b),
+    /// 또는 다른 CLI 세션이 보낸 글 (CLI 자체의 세션끼리 메시지, 로드맵 P4-4)
     pub fn is_turn_start(&self, i: usize) -> bool {
         match self.items.get(i) {
             Some(Item::User { .. }) => true,
             Some(Item::Message(_)) => !self.continues_mail(i),
+            Some(Item::Output(o)) if o.kind == AgentOutputKind::PeerMessage => !self.peer_mid_turn(i),
             _ => false,
         }
     }
@@ -659,6 +692,20 @@ impl Transcript {
                 Item::Message(_) => return true,
                 Item::Output(_) | Item::Error { .. } => continue,
                 _ => return false,
+            }
+        }
+        false
+    }
+
+    /// 블록 i(다른 CLI 세션이 보낸 글)가 턴 가운데인가: Claude Code는 턴 중에 받은 글을 그 턴 가운데에 내고, 쌓인 글은 잇달아 낸다
+    /// (합치기 전 검토 R4). 에이전트 출력·오류 줄은 건너뛰고, 앞이 받은 글이나 턴 안의 블록이면 가운데, 턴 끝·이어짐 줄·맨 앞이면 턴 처음
+    fn peer_mid_turn(&self, i: usize) -> bool {
+        for it in self.items[..i].iter().rev() {
+            match it {
+                Item::Output(o) if o.kind == AgentOutputKind::PeerMessage => return true,
+                Item::Output(_) | Item::Error { .. } => continue,
+                Item::TurnEnd { .. } | Item::Cleared { .. } | Item::Flow(_) => return false,
+                _ => return true,
             }
         }
         false
@@ -891,7 +938,13 @@ impl Transcript {
                 collapsed: true,
             }),
             EventBody::Error(e) => self.items.push(Item::Error { message: e.message.clone() }),
-            EventBody::AgentOutput(o) => self.items.push(output_item(o)),
+            EventBody::AgentOutput(o) => {
+                // 다른 CLI 세션이 보낸 글로 턴이 열린다 (로드맵 P4-4): 받은 글(`session_message`)처럼 다음 질문 추천을 지운다
+                if o.kind == AgentOutputKind::PeerMessage {
+                    self.suggestion = None;
+                }
+                self.items.push(output_item(o))
+            }
             EventBody::SessionCleared(c) => {
                 self.items.push(Item::Cleared { from: c.cleared_from.clone(), to: c.cleared_to.clone(), trigger: c.trigger.clone() })
             }
@@ -978,7 +1031,7 @@ fn replace_tool(t: &mut ToolItem, mut item: ToolItem) {
 }
 
 fn output_item(o: &porchr_proto::AgentOutput) -> Item {
-    Item::Output(OutputItem { kind: o.kind, source: o.source.clone(), text: o.text.clone(), raw: o.raw.clone(), collapsed: true })
+    Item::Output(OutputItem { kind: o.kind, source: o.source.clone(), text: o.text.clone(), raw: o.raw.clone(), meta: o.meta.clone(), collapsed: true })
 }
 
 /// 서브에이전트 안쪽 블록을 부모 안에 넣는다. 글·생각은 같은 `messageId`끼리 모은다 (안쪽 메시지는 조각 없이 한 번에 온다)
