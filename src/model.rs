@@ -124,7 +124,21 @@ pub struct OutputItem {
     pub source: String,
     pub text: Option<String>,
     pub raw: Value,
+    /// porchr 확장 (`_meta`): 받은 글이면 보낸 세션 `porchr.peer`
+    pub meta: Option<Value>,
     pub collapsed: bool,
+}
+
+impl OutputItem {
+    /// 받은 글(`peer_message`, 로드맵 P4-4)의 보낸 CLI와 세션: 이름은 보낸 쪽이 댄 것, 없으면 주소
+    pub fn peer_from(&self) -> Option<(String, String)> {
+        if self.kind != AgentOutputKind::PeerMessage {
+            return None;
+        }
+        let p = self.meta.as_ref().map(|m| &m["porchr"]["peer"]);
+        let field = |k: &str| p.and_then(|p| p[k].as_str()).filter(|s| !s.is_empty()).map(String::from);
+        Some((field("cli").unwrap_or_else(|| "?".into()), field("name").or_else(|| field("from")).unwrap_or_else(|| "?".into())))
+    }
 }
 
 /// 도구 결과의 그림 (그림 자체는 그리지 않는다. 종류·크기 한 줄)
@@ -642,11 +656,13 @@ impl Transcript {
         self.items.iter().rposition(|it| holds(it, id))
     }
 
-    /// 블록 i가 턴을 여는가: 사용자 질문, 또는 받은 글로 연 턴의 첫 받은 글 (쌓인 글은 한 턴에 묶여 잇달아 온다, 로드맵 P4-2b)
+    /// 블록 i가 턴을 여는가: 사용자 질문, 또는 받은 글로 연 턴의 첫 받은 글 (쌓인 글은 한 턴에 묶여 잇달아 온다, 로드맵 P4-2b),
+    /// 또는 다른 CLI 세션이 보낸 글 (CLI 자체의 세션끼리 메시지, 로드맵 P4-4)
     pub fn is_turn_start(&self, i: usize) -> bool {
         match self.items.get(i) {
             Some(Item::User { .. }) => true,
             Some(Item::Message(_)) => !self.continues_mail(i),
+            Some(Item::Output(o)) => o.kind == AgentOutputKind::PeerMessage,
             _ => false,
         }
     }
@@ -891,7 +907,13 @@ impl Transcript {
                 collapsed: true,
             }),
             EventBody::Error(e) => self.items.push(Item::Error { message: e.message.clone() }),
-            EventBody::AgentOutput(o) => self.items.push(output_item(o)),
+            EventBody::AgentOutput(o) => {
+                // 다른 CLI 세션이 보낸 글로 턴이 열린다 (로드맵 P4-4): 받은 글(`session_message`)처럼 다음 질문 추천을 지운다
+                if o.kind == AgentOutputKind::PeerMessage {
+                    self.suggestion = None;
+                }
+                self.items.push(output_item(o))
+            }
             EventBody::SessionCleared(c) => {
                 self.items.push(Item::Cleared { from: c.cleared_from.clone(), to: c.cleared_to.clone(), trigger: c.trigger.clone() })
             }
@@ -978,7 +1000,7 @@ fn replace_tool(t: &mut ToolItem, mut item: ToolItem) {
 }
 
 fn output_item(o: &porchr_proto::AgentOutput) -> Item {
-    Item::Output(OutputItem { kind: o.kind, source: o.source.clone(), text: o.text.clone(), raw: o.raw.clone(), collapsed: true })
+    Item::Output(OutputItem { kind: o.kind, source: o.source.clone(), text: o.text.clone(), raw: o.raw.clone(), meta: o.meta.clone(), collapsed: true })
 }
 
 /// 서브에이전트 안쪽 블록을 부모 안에 넣는다. 글·생각은 같은 `messageId`끼리 모은다 (안쪽 메시지는 조각 없이 한 번에 온다)

@@ -2474,8 +2474,11 @@ pub fn output_label(o: &OutputItem) -> String {
     }
 }
 
-/// 에이전트 출력 블록: 접히면 흐린 한 줄 `· 이름표  글 첫 줄`, 펴면 글 전부와 원래 JSON
+/// 에이전트 출력 블록: 접히면 흐린 한 줄 `· 이름표  글 첫 줄`, 펴면 글 전부와 원래 JSON. 받은 글은 따로 ([`peer_lines`])
 fn output_lines(o: &OutputItem, width: usize) -> Vec<ScreenRow> {
+    if let Some(from) = o.peer_from() {
+        return peer_lines(o, from, width);
+    }
     let label = output_label(o);
     let st = dim();
     if o.collapsed {
@@ -2496,6 +2499,26 @@ fn output_lines(o: &OutputItem, width: usize) -> Vec<ScreenRow> {
     }
     let raw = serde_json::to_string_pretty(&o.raw).unwrap_or_default();
     v.extend(prefixed_rows("  ", &t!("view.raw_json", json = raw), width, Style::new(), st));
+    v
+}
+
+/// 다른 CLI 세션이 그 CLI 자체의 세션끼리 메시지로 보낸 글 (Claude Code의 `SendMessage`, 로드맵 P4-4): 받은 글 줄처럼
+/// `✉ Claude Code 세션 <이름>가 보낸 글` 밑에 글 전부 (Markdown). porchr 세션이 아니라 Enter로 갈 곳이 없다: Enter·za로 펴면
+/// 모델이 받은 글 그대로(그 CLI가 붙인 틀 포함)와 원래 JSON
+fn peer_lines(o: &OutputItem, (cli, name): (String, String), width: usize) -> Vec<ScreenRow> {
+    let style = hl(Hl::Info);
+    let mut v = prefixed_rows(&format!("{} ", icons::get(Icon::Mail)), &t!("view.peer_cli_from", cli = cli, name = name), width, style, style.add_modifier(Modifier::BOLD));
+    if let Some(t) = &o.text {
+        v.extend(crate::markdown::render_rows(t, width, Style::new()));
+    }
+    if !o.collapsed {
+        let st = dim();
+        if let Some(full) = o.raw["message"]["content"].as_str() {
+            v.extend(prefixed_rows("  ", &t!("view.peer_full", text = full), width, Style::new(), st));
+        }
+        let raw = serde_json::to_string_pretty(&o.raw).unwrap_or_default();
+        v.extend(prefixed_rows("  ", &t!("view.raw_json", json = raw), width, Style::new(), st));
+    }
     v
 }
 
@@ -2792,6 +2815,8 @@ pub fn item_source(item: &Item, cwd: &str) -> Option<String> {
             }
             Some(out.join("\n"))
         }
+        // 받은 글은 글 그대로 (받은 글 줄과 같이)
+        Item::Output(o) if o.kind == AgentOutputKind::PeerMessage => o.text.clone(),
         Item::Output(o) => {
             let mut out = vec![output_label(o)];
             out.extend(o.text.clone());
@@ -3499,6 +3524,49 @@ mod tests {
         assert_eq!(item_source(&s.transcript.items[first], CWD).as_deref(), Some("**w**를 맡아 줘\n\n둘째 문단"), "블록 원문은 받은 글 그대로");
         assert_eq!(peer_name("sub-0", &Cx::of(&s)), "sub sub-0002 \"w를 맡아 줘\"", "겹치지 않는 앞 4글자 이상이면 그 세션");
         assert_eq!(peer_name("su", &Cx::of(&s)), "세션 su", "4글자보다 짧으면 찾지 않는다");
+    }
+
+    /// 로드맵 P4-4: Claude Code 자체의 세션끼리 메시지로 받은 글 (`agent_output` `peer_message`)
+    #[test]
+    fn peer_message_shows_the_sending_cli_session_and_the_text_and_expands_to_what_the_agent_got() {
+        use crate::keymap::Action;
+        use porchr_proto::{AgentOutput, AgentOutputKind};
+        let mut s = state_with("multiturn", false);
+        s.transcript.suggestion = Some("다음 질문".into());
+        let full = "Another Claude session sent a message:\n<cross-session-message from=\"uds:/x.sock\" from-name=\"alpha-92\">\n**ping** from alpha\n</cross-session-message>";
+        let peer = |name: Option<&str>| {
+            let mut p = serde_json::json!({"cli": "Claude Code", "from": "uds:/x.sock"});
+            if let Some(n) = name {
+                p["name"] = n.into();
+            }
+            EventBody::AgentOutput(AgentOutput {
+                kind: AgentOutputKind::PeerMessage,
+                source: "user".into(),
+                text: Some("**ping** from alpha\n\n둘째 문단".into()),
+                raw: serde_json::json!({"type": "user", "message": {"role": "user", "content": full}, "isReplay": true, "origin": {"kind": "peer"}}),
+                meta: Some(serde_json::json!({"porchr": {"peer": p}})),
+            })
+        };
+        push(&mut s, peer(Some("alpha-92")));
+        assert_eq!(s.transcript.suggestion, None, "받은 글로 턴이 열린다: 다음 질문 추천을 지운다");
+        push(&mut s, EventBody::AgentMessageChunk(porchr_proto::ContentChunk::text("pong", Some("m-peer".into()))));
+        let scr = screen(&mut s, 100, 40);
+        assert!(scr.contains("✉ Claude Code 세션 alpha-92가 보낸 글"), "머리: 보낸 CLI와 세션\n{scr}");
+        assert!(!scr.contains("alpha-92가 보낸 글 (Enter)"), "porchr 세션이 아니라 갈 곳이 없다\n{scr}");
+        assert!(scr.contains("  ping from alpha") && scr.contains("  둘째 문단"), "글 전부 (Markdown)\n{scr}");
+        assert!(!scr.contains("cross-session-message"), "접혀 있으면 CLI가 붙인 틀은 보이지 않는다\n{scr}");
+        let at = s.transcript.items.iter().position(|i| matches!(i, Item::Output(o) if o.kind == AgentOutputKind::PeerMessage)).unwrap();
+        assert!(s.transcript.is_turn_start(at), "받은 글은 턴을 연다 ([[ ]])");
+        assert_eq!(item_source(&s.transcript.items[at], CWD).as_deref(), Some("**ping** from alpha\n\n둘째 문단"), "블록 원문은 받은 글 그대로");
+        s.focus = crate::keymap::Focus::Transcript;
+        s.selected = at;
+        s.handle(Action::BlockToggle);
+        let scr = screen(&mut s, 100, 60);
+        assert!(scr.contains("에이전트가 받은 글 그대로 (그 CLI가 붙인 틀 포함):"), "펴면 에이전트가 받은 글 그대로\n{scr}");
+        assert!(scr.contains("<cross-session-message from=") && scr.contains("원래 JSON:"), "틀과 원래 JSON\n{scr}");
+        push(&mut s, peer(None));
+        let scr = screen(&mut s, 100, 80);
+        assert!(scr.contains("✉ Claude Code 세션 uds:/x.sock가 보낸 글"), "이름이 없으면 주소\n{scr}");
     }
 
     #[test]
@@ -4772,7 +4840,7 @@ mod tests {
         use crate::model::OutputItem;
         use porchr_proto::AgentOutputKind as K;
         let out = |kind, source: &str, text: Option<&str>| {
-            Item::Output(OutputItem { kind, source: source.into(), text: text.map(String::from), raw: serde_json::json!({"hook_name": "SessionStart:startup"}), collapsed: true })
+            Item::Output(OutputItem { kind, source: source.into(), text: text.map(String::from), raw: serde_json::json!({"hook_name": "SessionStart:startup"}), meta: None, collapsed: true })
         };
         let mut s = UiState::new("s".into(), CWD.into(), None);
         s.transcript.items = vec![
