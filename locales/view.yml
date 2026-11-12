@@ -638,6 +638,12 @@ view.mail_from:
 view.peer_cli_from:
   en: "Message from %{cli} session %{name}"
   ko: "%{cli} 세션 %{name}가 보낸 글"
+view.peer_task_from:
+  en: "Message from %{cli} subagent %{name}"
+  ko: "%{cli} 서브에이전트 %{name}가 보낸 글"
+view.peer_handback:
+  en: "Final report from %{cli} subagent %{name}"
+  ko: "%{cli} 서브에이전트 %{name}의 끝 보고"
 view.peer_full:
   en: "What the agent received, as is (with the frame its CLI added):\n%{text}"
   ko: "에이전트가 받은 글 그대로 (그 CLI가 붙인 틀 포함):\n%{text}"
