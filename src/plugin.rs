@@ -1985,6 +1985,7 @@ mod tests {
                 "<Down>" => KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
                 "<C-Space>" => KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL),
                 t if t.starts_with("<C-") => KeyEvent::new(KeyCode::Char(t.chars().nth(3).unwrap()), KeyModifiers::CONTROL),
+                t if t.starts_with("<A-") => KeyEvent::new(KeyCode::Char(t.chars().nth(3).unwrap()), KeyModifiers::ALT),
                 t => KeyEvent::new(KeyCode::Char(t.chars().next().unwrap()), KeyModifiers::NONE),
             };
             // app.rs와 같은 순서: 떠 있는 창(고르기·목록), 답 창, 그다음 플러그인. 키 뒤에 자동완성을 다시 거른다
@@ -2883,6 +2884,41 @@ mod tests {
         st.which_key.clone().expect("which-key 창")
     }
 
+    /// 로드맵 U-a 키: <A-j> <A-k> 줄 옮기기(NORMAL·visual·INSERT), <leader>br bc by, 트리 r e <A-j>
+    #[test]
+    fn nvim_u_a_keys() {
+        use crate::sessions::tests::info;
+        let mut h = nvim();
+        let mut st = state();
+        h.start(&mut st);
+        st.input.set_text("하나\n둘\n셋");
+        st.input.set_cursor(0);
+        press(&mut h, &mut st, "<A-j>");
+        assert_eq!(st.input.text(), "둘\n하나\n셋", "NORMAL <A-j>");
+        press(&mut h, &mut st, "V<A-k>");
+        assert_eq!(st.input.text(), "하나\n둘\n셋", "visual <A-k>, 고른 채로");
+        assert!(st.input.visual().is_some());
+        press(&mut h, &mut st, "<Esc>i<A-j><A-j>");
+        assert_eq!(st.input.text(), "둘\n셋\n하나", "INSERT에서도, 숫자 없이 두 번");
+        press(&mut h, &mut st, "<Esc>");
+        let me = st.session_id.clone();
+        st.sessions.set_all(vec![info(&me, porchr_proto::SessionState::Idle, 2, 2), info("other", porchr_proto::SessionState::Idle, 1, 1)]);
+        press(&mut h, &mut st, "<leader>br");
+        assert!(st.rename.as_ref().is_some_and(|e| e.session_id == me), "<leader>br 이름 바꾸기");
+        press(&mut h, &mut st, "<Esc>");
+        press(&mut h, &mut st, "<leader>bc");
+        assert!(st.list.as_ref().is_some_and(|l| matches!(l.kind, crate::overlay::ListKind::SessionInfo { .. })), "<leader>bc 세션 정보");
+        press(&mut h, &mut st, "<Esc>");
+        st.clipboard = true;
+        assert_eq!(press(&mut h, &mut st, "<leader>by"), vec![Effect::Copy(me.clone())], "<leader>by id 복사");
+        press(&mut h, &mut st, "<leader>e");
+        assert_eq!(press(&mut h, &mut st, "<A-j>"), vec![Effect::ReorderSession { session_id: me.clone(), with: "other".into() }], "트리 <A-j>");
+        press(&mut h, &mut st, "e");
+        assert!(st.tree.wide, "트리 e 넓게");
+        press(&mut h, &mut st, "r");
+        assert!(st.rename.is_some(), "트리 r 이름 바꾸기");
+    }
+
     #[test]
     fn which_key_waits_then_shows_next_keys() {
         let mut h = nvim();
@@ -3267,7 +3303,7 @@ mod tests {
         let l = st.list.as_ref().expect("? 도움말");
         assert_eq!(l.title, " 트리 키 ");
         let keys: Vec<&str> = l.rows.iter().map(|r| r.cells[0].as_str()).collect();
-        assert_eq!(keys, vec!["Ctrl+d", "Ctrl+u", "Enter", "h", "l", "za", "H", "M", "a", "s", "A", "y", "d", "V", "Esc", "q", "?"], "{:?}", l.rows);
+        assert_eq!(keys, vec!["Ctrl+d", "Ctrl+u", "Enter", "h", "l", "za", "H", "M", "a", "s", "A", "y", "r", "e", "Alt+j", "Alt+k", "d", "V", "Esc", "q", "?"], "{:?}", l.rows);
         press(&mut h, &mut st, "<Esc>");
         assert!(st.list.is_none());
         // 대화 창에서도 숫자 접두: 화면 줄 이동, 블록 이동
