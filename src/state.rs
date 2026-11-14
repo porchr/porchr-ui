@@ -929,11 +929,20 @@ impl UiState {
                 }
                 (PickerOutcome::Handled, ListKind::SessionInfo { .. }) => {}
                 (PickerOutcome::Close, ListKind::SessionInfo { .. }) => self.list = None,
+                // 그 줄의 값 (값이 없는 줄은 복사하지 않는다, 검토 R6). 레지스터에만 들어가면 그렇게 알린다 (검토 R5)
                 (PickerOutcome::Select(_), ListKind::SessionInfo { .. }) => {
-                    let row = self.list.take().and_then(|l| l.cursor_row().map(|r| (r.cells.first().cloned().unwrap_or_default(), r.key.clone().unwrap_or_default())));
-                    if let Some((what, text)) = row {
-                        self.notify(t!("state.tree_yanked", what = what, text = text));
-                        return Some(self.yanked(Some(Register::chars(text))).into_iter().collect());
+                    let row = self.list.take().and_then(|l| l.cursor_row().map(|r| (r.cells.first().cloned().unwrap_or_default(), r.key.clone())));
+                    match row {
+                        Some((what, Some(text))) => {
+                            if self.clipboard {
+                                self.notify(t!("session_edit.copied", what = what, text = text));
+                            } else {
+                                self.notify(t!("session_edit.copied_register", what = what, text = text));
+                            }
+                            return Some(self.yanked(Some(Register::chars(text))).into_iter().collect());
+                        }
+                        Some((what, None)) => self.notify(t!("session_edit.nothing_to_copy", what = what)),
+                        None => {}
                     }
                 }
                 (PickerOutcome::Handled, ListKind::Flow { .. }) => {}
@@ -1315,8 +1324,6 @@ impl UiState {
         self.confirm = Some(Confirm { title: t!("state.delete_title", n = ids.len()).into_owned(), lines, yes: vec![Effect::DeleteSessions(ids)], alt, hint: None });
     }
 
-    /// 트리 `y` (`tree.yank`, 로드맵 T9): 커서 줄의 세션 id 전체(폴더 줄이면 폴더 경로)를 복사한다.
-    /// 본문 `y`와 같은 길이다: 레지스터에 넣고, 클립보드를 쓰면(`porchr.opt.clipboard`) 시스템 클립보드에도. 글자 단위라 입력창에 `p`로 붙는다
     /// 이름 바꾸기 창을 연다 (목록에 없는 세션이면 알린다)
     pub fn open_rename(&mut self, id: &str) {
         match self.sessions.get(id) {
@@ -1361,6 +1368,8 @@ impl UiState {
         self.yanked(Some(Register::chars(id.to_string())))
     }
 
+    /// 트리 `y` (`tree.yank`, 로드맵 T9): 커서 줄의 세션 id 전체(폴더 줄이면 폴더 경로)를 복사한다.
+    /// 본문 `y`와 같은 길이다: 레지스터에 넣고, 클립보드를 쓰면(`porchr.opt.clipboard`) 시스템 클립보드에도. 글자 단위라 입력창에 `p`로 붙는다
     fn tree_yank(&mut self) -> Option<Effect> {
         let (what, text) = match self.tree.cursor_key(&self.sessions) {
             Some(crate::tree::Key::Session(id)) => (t!("state.yank_session_id"), id),

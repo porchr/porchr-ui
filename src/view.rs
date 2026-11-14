@@ -369,25 +369,30 @@ fn draw_board(f: &mut Frame, area: Rect, s: &mut UiState) {
     f.render_widget(Paragraph::new(lines).block(Panel::bordered().title(title).border_style(border)), area);
 }
 
-/// 보드 더하기·고치기 창 (가운데 위쪽). 첫 줄이 글, 다음 줄부터 자세히(흐리게). 터미널 커서도 여기 (한글 조합 글자가 여기에 그려진다)
-/// 세션 이름 바꾸기 창 (로드맵 U-a, session_edit.rs): 한 줄 입력, 아래 테두리에 안내
+/// 세션 이름 바꾸기 창 (로드맵 U-a, session_edit.rs): 한 줄 입력, 아래 테두리에 안내. 넘치면 커서가 보이게 앞을 잘라 그린다
+/// (넓은 글자 가운데에서 자르지 않고, 뒤는 칸 끝에서 그냥 끊는다: 검토 R3)
 fn draw_rename(f: &mut Frame, area: Rect, s: &UiState) {
     let Some(e) = &s.rename else { return };
     let w = area.width.saturating_sub(4).clamp(24, 72).min(area.width);
     let inner_w = (w.saturating_sub(4) as usize).max(2);
-    // 넘치면 커서가 보이게 앞을 잘라 그린다
     let text = e.input.text();
-    let before: String = text[..e.input.cursor().min(text.len())].to_string();
-    let skip = str_width(&before).saturating_sub(inner_w.saturating_sub(1));
-    let mut shown = String::new();
-    let mut col = 0;
-    for ch in text.chars() {
-        let cw = str_width(&ch.to_string());
-        if col >= skip {
-            shown.push(ch);
-        }
-        col += cw;
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let ci = chars.iter().position(|(b, _)| *b >= e.input.cursor()).unwrap_or(chars.len());
+    let cw = |c: &char| str_width(&c.to_string());
+    let mut start = 0;
+    while start < ci && chars[start..ci].iter().map(|(_, c)| cw(c)).sum::<usize>() > inner_w.saturating_sub(1) {
+        start += 1;
     }
+    let mut shown = String::new();
+    let mut used = 0;
+    for (_, c) in &chars[start..] {
+        if used + cw(c) > inner_w {
+            break;
+        }
+        used += cw(c);
+        shown.push(*c);
+    }
+    let cursor_x: usize = chars[start..ci].iter().map(|(_, c)| cw(c)).sum();
     let h = 3;
     let rect = Rect { x: area.x + area.width.saturating_sub(w) / 2, y: area.y + area.height.saturating_sub(h) / 3, width: w, height: h };
     clear_rect(f, area, rect);
@@ -397,11 +402,12 @@ fn draw_rename(f: &mut Frame, area: Rect, s: &UiState) {
         .title_bottom(Line::styled(hint, hl(Hl::FloatHint)))
         .border_style(hl(Hl::FloatBorder).add_modifier(Modifier::BOLD))
         .padding(Padding::horizontal(1));
-    f.render_widget(Paragraph::new(Line::raw(truncate(&shown, inner_w))).block(panel), rect);
-    let x = rect.x + 2 + (str_width(&before) - skip) as u16;
+    f.render_widget(Paragraph::new(Line::raw(shown)).block(panel), rect);
+    let x = rect.x + 2 + cursor_x as u16;
     f.set_cursor_position(Position::new(x.min(rect.x + w.saturating_sub(2)), rect.y + 1));
 }
 
+/// 보드 더하기·고치기 창 (가운데 위쪽). 첫 줄이 글, 다음 줄부터 자세히(흐리게). 터미널 커서도 여기 (한글 조합 글자가 여기에 그려진다)
 fn draw_board_edit(f: &mut Frame, area: Rect, s: &UiState) {
     let Some(e) = &s.board_edit else { return };
     let w = area.width.saturating_sub(4).clamp(24, 72).min(area.width);
@@ -4705,6 +4711,36 @@ mod tests {
         assert!(scr.contains("y 세션 id 복사 · r 이름 바꾸기"), "{scr}");
     }
 
+    /// 이름 창이 넘칠 때: 커서는 보인 글자 바로 뒤, 넓은 글자를 반만 그리거나 커서 글자를 …로 가리지 않는다 (검토 R3)
+    #[test]
+    fn rename_window_cursor_with_wide_text() {
+        use crate::keymap::Action;
+        let mut s = state_with("multiturn", false);
+        with_sessions(&mut s);
+        let long = "가나다라마바사아자차카타파하거너더러머버";
+        let mut list = s.sessions.list.clone();
+        list.iter_mut().find(|i| i.session_id == s.session_id).unwrap().title = Some(long.into());
+        s.sessions.set_all(list);
+        s.handle(Action::SessionRename);
+        let pos = |s: &mut UiState| {
+            let mut t = Terminal::new(TestBackend::new(40, 12)).unwrap();
+            t.draw(|f| draw(f, s)).unwrap();
+            let p = t.get_cursor_position().unwrap();
+            let b = t.backend().buffer().clone();
+            let left = b.cell((p.x - 1, p.y)).map(|c| c.symbol().to_string()).unwrap_or_default();
+            let left2 = b.cell((p.x - 2, p.y)).map(|c| c.symbol().to_string()).unwrap_or_default();
+            let here = b.cell((p.x, p.y)).map(|c| c.symbol().to_string()).unwrap_or_default();
+            (left, left2, here)
+        };
+        let (l1, l2, _) = pos(&mut s);
+        assert!(l2 == "버" || l1 == "버", "끝이면 커서 바로 왼쪽이 마지막 글자: {l2:?} {l1:?}");
+        for _ in 0..3 {
+            s.rename.as_mut().unwrap().input.left();
+        }
+        let (_, _, here) = pos(&mut s);
+        assert_eq!(here, "러", "커서 글자가 보인다 (…로 가리지 않는다)");
+    }
+
     /// 트리 `e`(U7): 넓게 하면 가장 긴 이름을 자르지 않는다 (화면 폭의 60%까지), 다시 누르면 옵션 폭
     #[test]
     fn tree_toggle_width_shows_long_names_up_to_sixty_percent() {
@@ -4736,10 +4772,14 @@ mod tests {
     #[test]
     fn tree_cursor_line_is_painted_to_the_end_only_when_focused() {
         use crate::keymap::Action;
+        assert_eq!(hl(Hl::TreeCursorLine), Style::new(), "terminal 테마는 칠하지 않는다");
+        let (cat, _) = crate::theme::Catalog::load(&[], std::path::Path::new("/없는/폴더"));
+        crate::theme::set_current(cat.get("catppuccin-mocha").unwrap().theme.clone());
         let mut s = state_with("multiturn", false);
         with_sessions(&mut s);
         s.handle(Action::TreeToggle);
         let line_style = hl(Hl::TreeCursorLine);
+        assert!(line_style.bg.is_some(), "catppuccin은 옅은 바탕");
         let paint = |s: &mut UiState| {
             let mut t = Terminal::new(TestBackend::new(120, 20)).unwrap();
             t.draw(|f| draw(f, s)).unwrap();
@@ -4755,7 +4795,9 @@ mod tests {
         s.focus = Focus::Input;
         let (cur, other) = paint(&mut s);
         assert_eq!(cur, other, "포커스가 없으면 칠하지 않는다");
-        assert_ne!(hl(Hl::TreeCurrent), hl(Hl::TreeFolder), "지금 세션과 폴더는 다른 색");
+        assert_ne!(hl(Hl::TreeCurrent).fg, hl(Hl::TreeFolder).fg, "지금 세션과 폴더는 다른 색");
+        assert_ne!(hl(Hl::TreeCurrent).fg, hl(Hl::TreeCursor).fg, "지금 세션과 커서는 다른 색");
+        crate::theme::set_current(std::sync::Arc::new(crate::theme::Theme::terminal()));
     }
 
     #[test]

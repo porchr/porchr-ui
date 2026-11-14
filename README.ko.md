@@ -78,7 +78,7 @@ porchr ui [SESSION] [OPTIONS]
 | | Alt+← · Alt+B / Alt+→ · Alt+F | 단어 처음 / 단어 끝 뒤 (셸·macOS의 Option+← →와 같다) |
 | 자동완성 메뉴가 열려 있을 때 | ↑ ↓ / Enter / Esc | 고르기 / 고른 줄 넣기 (고른 줄이 없으면 보내기) / 닫기 |
 | 대화 창 | ↑ ↓ / Home End / PgUp PgDn | 앞·다음 블록 / 처음·끝 블록 / 블록 5개씩 |
-| | Enter, <leader>/ → / ← | 펼치기·접기 / 전부 펴기 / 한 단계 접기 |
+| | Enter, Space / → / ← | 펼치기·접기 / 전부 펴기 / 한 단계 접기 |
 | | Esc | 입력창으로 |
 | 세션 트리 | ↑ ↓ / Home End / PgUp PgDn | 이동 / 처음·끝 / 반 화면 |
 | | ← / → / H / M | 접기 / 펴기 (폴더·main) / 모든 세션 ↔ 띄운 폴더 아래 / 지금 main만 ↔ 되돌리기 |
@@ -135,7 +135,7 @@ porchr ui [SESSION] [OPTIONS]
 
 - 세션을 넘어 코어 색인(`search.query`)에서 찾는 가운데 창. 위에 입력 줄(`찾기 › `), 아래 결과 줄 `시각  세션 이름  종류  …앞뒤 글…` (최신 순, 찾은 말을 칠한다, 서브에이전트 안쪽은 `↳`). 좁으면 시각부터 뺀다. 앞뒤 글은 코어가 자른 요약이다 ([ADR-0023] 예외 3번)
 - 찾는 법은 코어와 같다: 글자 그대로(낱말 가운데도), 대소문자는 가리지 않는다, 띄어 쓴 말은 모두 든 것, `"…"`는 한 말. 치고 0.15초 멈추면 찾는다. 도는 턴의 글은 그 턴이 끝나야 찾힌다 (지금 세션은 `/`로)
-- 창 안 (porchr-ui가 받는다, 키맵을 보지 않는다): ↑↓·Ctrl+N/P 옮기기, Enter 가기, Esc 닫기, Ctrl+T 이 폴더 아래만 ↔ 모든 세션 (창 제목에 범위, 처음은 모든 세션), Ctrl+W 낱말 지우기, Ctrl+C 다 지우기. 닫아도·세션을 바꿔도 말·결과·커서가 남는다 (다시 열면 그대로, 다시 묻지 않는다)
+- 창 안 (porchr-ui가 받는다, 키맵을 보지 않는다): ↑↓·Ctrl+N/P 옮기기, Ctrl+D·Ctrl+U 목록 반 화면 (목록 창 모두 같다: 키맵, 세션 고르기, 폴더 고르기, 테마, 지난 알림, 보드 가져오기, 흐름 보기), Enter 가기, Esc 닫기, Ctrl+T 이 폴더 아래만 ↔ 모든 세션 (창 제목에 범위, 처음은 모든 세션), Ctrl+W 낱말 지우기, Ctrl+C 다 지우기. 닫아도·세션을 바꿔도 말·결과·커서가 남는다 (다시 열면 그대로, 다시 묻지 않는다)
 - **Enter:** 그 세션으로 바꾸고(다르면 그 기록을 받은 뒤) 그 메시지 블록에서 찾은 말 위에 커서를 둔다. 펴야 보이면 펴고, 서브에이전트 안쪽이면 부모 Agent 블록을 전부 편다. 같은 말이 블록에 여럿이면 결과의 앞뒤 글이 맞는 곳. 찾은 말(결과 줄의 첫 칠한 곳)이 `/` 찾는 글이 되어 `n` `N`으로 이어 찾는다. 뛰기 전 자리는 마크 `'` (마크는 세션마다다. 다른 세션에서 왔으면 `session.other`로 돌아간다). 원래 메시지가 없는 보드 항목은 보드 창의 그 항목에 커서
 - **세션 id로:** 말이 세션 id의 앞 4글자 이상(또는 전체 id, 빈칸 없는 한 말, 대소문자 무시)이면 그 세션 줄(`시각  세션 이름  세션  id  폴더`, 시각은 마지막 활동)을 결과 맨 위에 둔다. `porchr ui <id 앞자리>`와 같은 규칙이고, 겹치면 모두(최근에 움직인 것이 위). Enter로 그 세션으로 (지금 세션이면 창만 닫는다). Ctrl+T 범위를 따른다. porchr-ui가 가진 세션 목록에서 맞추니 치는 대로 바로 보이고, 기록 찾기도 같이 한다 (id를 적은 메시지·보드가 아래에)
 - 동작: `search.sessions`(연다), `search.sessions_word`(대화 창·입력창의 커서 낱말, visual이면 고른 글로 연다. 빈칸이 든 고른 글은 `"…"`로 묶는다)
@@ -170,7 +170,7 @@ porchr ui [SESSION] [OPTIONS]
 - 동작 `session.new_folder`. `session.new`(내장 Ctrl+N)는 지금 세션의 폴더에, `tree.new`는 커서 폴더에 바로 만들고, 이 창은 다른 폴더를 고른다. 가운데 창, 위에 입력 줄(`폴더 › `), 아래 폴더 줄 `~/경로  세션 n개` (지금 세션의 폴더는 `지금 세션 폴더`)
 - 처음: 세션을 연 적이 있는 폴더가 최근에 움직인 순 (있는 폴더만). 치면 거른다 (대소문자 무시)
 - `/` `~` `.`로 시작하면 경로다. 끝이 `/`이거나 끝 조각이 `~` `.` `..`이면 그 폴더 자신(맨 위)과 그 아래 폴더, 아니면 끝 조각으로 시작하는 폴더 (이름순, 200개까지, 같은 이름이 맨 위). 이름은 NFC로 맞춘다 (Finder가 만든 NFD 한글 폴더도 맞는다). 친 경로를 OS가 폴더로 열면(대소문자를 가리지 않는 볼륨 등) 이름이 맞지 않아도 맨 위에. 숨은 폴더는 이름을 `.`으로 쳤을 때만. 상대 경로(`.` `..` `./…`)는 지금 세션의 폴더에서, `~`는 집 폴더 (`~사용자`·빈 `HOME`이면 풀지 않는다)
-- 창 안 (porchr-ui가 받는다): ↑↓·Ctrl+N/P 옮기기. Tab은 셸처럼 경로를 채운다: 겹치는 앞부분까지, 하나뿐이면 그 폴더 + `/`, 더 채울 것이 없으면 커서 줄의 폴더 + `/`로 들어간다 (친 모양 `../`를 지킨다). Enter는 커서 줄의 폴더에 새 세션 (실제 경로로 푼다), Esc 닫기, Ctrl+W·Ctrl+C 지우기. 붙여 넣은 글은 한 줄로 (끝 줄바꿈은 뺀다)
+- 창 안 (porchr-ui가 받는다): ↑↓·Ctrl+N/P 옮기기, Ctrl+D·Ctrl+U 목록 반 화면. Tab은 셸처럼 경로를 채운다: 겹치는 앞부분까지, 하나뿐이면 그 폴더 + `/`, 더 채울 것이 없으면 커서 줄의 폴더 + `/`로 들어간다 (친 모양 `../`를 지킨다). Enter는 커서 줄의 폴더에 새 세션 (실제 경로로 푼다), Esc 닫기, Ctrl+W·Ctrl+C 지우기. 붙여 넣은 글은 한 줄로 (끝 줄바꿈은 뺀다)
 - **없는 폴더는 만들지 않는다:** 알리고 창은 남는다. 폴더를 읽는 것은 친 글이 바뀔 때뿐이다
 - 내장 키맵에는 묶지 않는다 (`porchr ui --cwd <폴더>`가 같은 일을 한다). 코드: `src/folder_pick.rs`, 그리기는 `src/view.rs`
 
@@ -289,7 +289,7 @@ porchr-ui는 Lua 5.4를 내장한다. 플러그인은 porchr-ui의 API만 쓰고
 - 지금 API는 플러그인 API 2이고 `src/plugin.rs` 맨 위 주석에 있다. 안정판이라고 밝히기 전까지는 바뀔 수 있다
 - 주요한 것: 옵션 `porchr.opt.*`(`leader`, `builtin_keys`, `timeoutlen`, `hintline`, `clipboard`, `tree_width`, `tree_scope`, `board_width`, `transcript_padding_top`, …), 모드 `porchr.mode.define`·`porchr.mode.set`, 키맵 `porchr.keymap.set(mode, keys, target, opts)`(target은 동작 이름, `"mode.<이름>"`, Lua 함수. `opts.win`은 창 전용 키맵, `opts.hidden`은 which-key와 창 도움말에서 뺀다), `porchr.keymap.group`, `porchr.agentline`, `porchr.on(kind, fn)`(코어 이벤트 그대로), `porchr.on_ui("mode" | "focus", fn)`, `porchr.action`, `porchr.notify`, `porchr.state`, `porchr.sessions`, `porchr.board`, `porchr.commands`, `porchr.lang`
 - `porchr.opt.builtin_keys = false`면 내장 전역 키(Ctrl+Q 등, Tab)와 대화 창·세션 트리·맥락 보드 기본 키를 끈다. 입력창 글 편집 키는 남는다. 플러그인이 묶지 않은 키는 내장 키맵으로 넘어간다 (`builtin_keys = false`면 그 입력창 글 편집 키로만)
-- **which-key 창:** 여러 키 묶음의 앞 키(Space 등)를 누르고 `timeoutlen`(기본 300ms)이 지나면 아래 오른쪽에 다음 키와 설명이 뜬다. 묶음 이름은 `porchr.keymap.group`, Esc 그만두기, BS 한 키 뒤로. **키맵 목록**(`keymap.list`): 모드·키·설명, 글로 거른다. 화면의 키 안내("Ctrl+X 멈추기")는 지금 키맵에서 찾는다
+- **which-key 창:** 여러 키 묶음의 앞 키(Space 등)를 누르고 `timeoutlen`(기본 300ms)이 지나면 아래 오른쪽에 다음 키와 설명이 뜬다. 묶음 이름은 `porchr.keymap.group`, Esc 그만두기, BS 한 키 뒤로. **키맵 목록**(`keymap.list`): 모드·키·설명, 글로 거른다. 화면의 키 안내("Ctrl+X 멈추기")는 지금 키맵에서 찾는다. leader 아래 묶은 키는 LazyVim 문서처럼 `<leader>ac`로 쓰고, leader가 무엇인지는 키맵 목록 제목에 (`<leader> = Space`, `porchr.opt.leader`)
 - **숫자 접두** (`3j`, `2}`, `5G`): 글을 받지 않는 모드에서 키 처리기가 센다
 - **동작 이름:** `src/keymap.rs`의 `Action::name`. `src/plugin.rs` 맨 위 주석이 기능마다 늘어놓는다
 

@@ -566,9 +566,14 @@ impl Tree {
         let rows = self.rows(sessions);
         let at = self.cursor_index(&rows);
         let me = rows.get(at)?;
+        // 코어의 main은 부모가 없는 세션이다: 부모가 목록에 없어 main으로 그린 세션은 옮기지 않는다 (코어가 거절한다, 검토 R9)
+        let core_main = |r: &Row| r.session.is_some_and(|i| i.parent_session_id.is_none());
+        if me.parent.is_none() && me.session.is_some() && !core_main(me) {
+            return None;
+        }
         let same = |r: &Row| match (&me.key, &r.key) {
             (Key::Folder(_), Key::Folder(_)) => true,
-            (Key::Session(_), Key::Session(_)) => r.session.is_some() && r.parent == me.parent && (me.parent.is_some() || r.cwd == me.cwd),
+            (Key::Session(_), Key::Session(_)) => r.session.is_some() && r.parent == me.parent && (me.parent.is_some() || (r.cwd == me.cwd && core_main(r))),
             _ => false,
         };
         let other = if down { rows[at + 1..].iter().find(|r| same(r)) } else { rows[..at].iter().rev().find(|r| same(r)) }?;

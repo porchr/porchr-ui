@@ -101,58 +101,66 @@ pub struct Live<'a> {
     pub login: Option<&'a str>,
 }
 
-/// 세션 정보 창 (`session.info`): 줄마다 [이름, 값], key는 Enter로 복사할 값
+/// 세션 정보 창 (`session.info`): 줄마다 [이름, 값], key는 Enter로 복사할 맨 값 (값이 없는 줄은 None: 자리 표시 글은 복사하지 않는다)
 pub fn info_list(i: &SessionInfo, main: Option<&SessionInfo>, live: &Live, sessions_dir: Option<&Path>) -> ListView {
     let none = || t!("session_edit.none").into_owned();
-    let mut rows: Vec<(String, String)> = vec![];
+    // (이름, 보이는 값, 복사할 값)
+    let mut rows: Vec<(String, String, Option<String>)> = vec![];
     let name = match &i.title {
-        Some(n) => t!("session_edit.name_value", name = n, source = source_label(i.title_source)).into_owned(),
-        None => t!("session_edit.name_none").into_owned(),
+        Some(n) => (t!("session_edit.name_value", name = n, source = source_label(i.title_source)).into_owned(), Some(n.clone())),
+        None => (t!("session_edit.name_none").into_owned(), None),
     };
-    rows.push((t!("session_edit.name").into(), name));
-    rows.push((t!("session_edit.porchr_id").into(), i.session_id.clone()));
+    rows.push((t!("session_edit.name").into(), name.0, name.1));
+    rows.push((t!("session_edit.porchr_id").into(), i.session_id.clone(), Some(i.session_id.clone())));
     let agent_id = match &i.agent_session_id {
-        Some(a) => a.clone(),
-        None if i.started => t!("session_edit.agent_id_unknown").into_owned(),
-        None => t!("session_edit.agent_id_not_started").into_owned(),
+        Some(a) => (a.clone(), Some(a.clone())),
+        None if i.started => (t!("session_edit.agent_id_unknown").into_owned(), None),
+        None => (t!("session_edit.agent_id_not_started").into_owned(), None),
     };
-    rows.push((t!("session_edit.agent_id", agent = i.agent).into(), agent_id));
-    rows.push((t!("session_edit.folder").into(), i.cwd.clone()));
+    rows.push((t!("session_edit.agent_id", agent = i.agent).into(), agent_id.0, agent_id.1));
+    rows.push((t!("session_edit.folder").into(), i.cwd.clone(), Some(i.cwd.clone())));
     let kind = match (&i.parent_session_id, main) {
-        (Some(p), Some(m)) => t!("session_edit.kind_sub", main = crate::sessions::short(p), name = crate::sessions::label(m)).into_owned(),
-        (Some(p), None) => t!("session_edit.kind_sub", main = crate::sessions::short(p), name = "").trim_end().to_string(),
-        (None, _) => t!("session_edit.kind_main").into_owned(),
+        (Some(p), Some(m)) => (t!("session_edit.kind_sub", main = crate::sessions::short(p), name = crate::sessions::label(m)).into_owned(), Some(p.clone())),
+        (Some(p), None) => (t!("session_edit.kind_sub", main = crate::sessions::short(p), name = "").trim_end().to_string(), Some(p.clone())),
+        (None, _) => (t!("session_edit.kind_main").into_owned(), None),
     };
-    rows.push((t!("session_edit.kind").into(), kind));
+    rows.push((t!("session_edit.kind").into(), kind.0, kind.1));
     if let Some(n) = i.flow_step {
         let badge = crate::flow_state::step_badge(n, i.flow_step_name.as_deref().unwrap_or(""));
         let flow = i.flow_id.as_deref().map(crate::sessions::short).unwrap_or_default();
-        rows.push((t!("session_edit.flow").into(), t!("session_edit.flow_value", step = badge, flow = flow).into_owned()));
+        rows.push((t!("session_edit.flow").into(), t!("session_edit.flow_value", step = badge, flow = flow).into_owned(), i.flow_id.clone()));
     }
-    rows.push((t!("session_edit.created").into(), crate::search_all::local_time(i.created_ts)));
-    rows.push((t!("session_edit.state").into(), crate::view::peer_state(Some(i))));
+    let created = crate::search_all::local_time(i.created_ts);
+    rows.push((t!("session_edit.created").into(), created.clone(), Some(created)));
+    let state = crate::view::peer_state(Some(i));
+    rows.push((t!("session_edit.state").into(), state.clone(), Some(state)));
     let model = match (live.model, live.effort) {
-        (Some(m), Some(e)) => format!("{m} · {e}"),
-        (Some(m), None) => m.to_string(),
-        _ => none(),
+        (Some(m), Some(e)) => (format!("{m} · {e}"), Some(m.to_string())),
+        (Some(m), None) => (m.to_string(), Some(m.to_string())),
+        _ => (none(), None),
     };
-    rows.push((t!("session_edit.model").into(), model));
-    let mode = live.permission_mode.map(str::to_string).or_else(|| i.permission_mode.clone()).unwrap_or_else(|| t!("session_edit.mode_cli").into_owned());
-    rows.push((t!("session_edit.permission_mode").into(), mode));
+    rows.push((t!("session_edit.model").into(), model.0, model.1));
+    let mode = live.permission_mode.map(str::to_string).or_else(|| i.permission_mode.clone());
+    let mode = match mode {
+        Some(m) => (m.clone(), Some(m)),
+        None => (t!("session_edit.mode_cli").into_owned(), None),
+    };
+    rows.push((t!("session_edit.permission_mode").into(), mode.0, mode.1));
     let login = match live.login {
-        Some("subscription") => t!("session_edit.login_subscription").into_owned(),
-        Some(l) => l.to_string(),
-        None => none(),
+        Some("subscription") => (t!("session_edit.login_subscription").into_owned(), Some("subscription".to_string())),
+        Some(l) => (l.to_string(), Some(l.to_string())),
+        None => (none(), None),
     };
-    rows.push((t!("session_edit.login").into(), login));
+    rows.push((t!("session_edit.login").into(), login.0, login.1));
     if let Some(dir) = sessions_dir {
-        rows.push((t!("session_edit.dir").into(), dir.join(&i.session_id).display().to_string()));
+        let d = dir.join(&i.session_id).display().to_string();
+        rows.push((t!("session_edit.dir").into(), d.clone(), Some(d)));
     }
     let rows: Vec<ListRow> = rows
         .into_iter()
-        .map(|(k, v)| {
-            let mut r = ListRow::new([k, v.clone()]);
-            r.key = Some(v);
+        .map(|(k, v, copy)| {
+            let mut r = ListRow::new([k, v]);
+            r.key = copy;
             r
         })
         .collect();
@@ -211,7 +219,13 @@ mod tests {
         assert_eq!(row("종류"), "sub (main mmmm0000 메인)");
         assert_eq!(row("모델"), "claude-opus-5-5 · high");
         assert_eq!(row("세션 폴더"), "/st/sessions/aaaa1111-2222");
-        assert!(l.rows.iter().all(|r| r.key.as_deref() == Some(r.cells[1].as_str())), "Enter는 그 줄의 값을 복사한다");
+        let copy = |k: &str| l.rows.iter().find(|r| r.cells[0].contains(k)).and_then(|r| r.key.clone());
+        assert_eq!(copy("이름").as_deref(), Some("이름"), "Enter는 맨 값을 복사한다 (출처 글 없이)");
+        assert_eq!(copy("porchr 세션 id").as_deref(), Some("aaaa1111-2222"));
+        let fresh = info("bbbb", SessionState::Idle, 1, 1);
+        let l2 = info_list(&SessionInfo { started: false, ..fresh }, None, &Live::default(), None);
+        let none_row = l2.rows.iter().find(|r| r.cells[0].contains("claude 세션 id")).unwrap();
+        assert_eq!(none_row.key, None, "값이 없는 줄은 복사하지 않는다");
         assert!(matches!(l.kind, ListKind::SessionInfo { .. }));
     }
 }

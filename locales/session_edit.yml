@@ -89,6 +89,15 @@ session_edit.rename_title:
 session_edit.rename_hint:
   en: "Enter rename · empty Enter: back to the automatic name · Esc cancel"
   ko: "Enter 바꾸기 · 비우고 Enter면 자동 이름으로 · Esc 그만두기"
+session_edit.copied:
+  en: "Copied (%{what}): %{text}"
+  ko: "복사했다 (%{what}): %{text}"
+session_edit.copied_register:
+  en: "Copied to the register (%{what}, the system clipboard is off): %{text}"
+  ko: "레지스터에 복사했다 (%{what}, 시스템 클립보드는 꺼져 있다): %{text}"
+session_edit.nothing_to_copy:
+  en: "Nothing to copy (%{what})"
+  ko: "복사할 값이 없다 (%{what})"
 session_edit.folder_row:
   en: "A folder row has no name to change"
   ko: "폴더 줄은 바꿀 이름이 없다"

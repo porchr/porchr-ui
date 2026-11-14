@@ -1622,7 +1622,13 @@ impl TextInput {
             lines.insert(at + i, l);
         }
         let text = lines.join("\n");
-        self.save();
+        // INSERT 중이면 옮기기가 실행 취소 한 칸이 되게 앞뒤를 나눈다 (그 전에 친 것 / 옮기기 / 그 뒤에 칠 것. `.`도 옮긴 뒤에 친 것만, 검토 R1)
+        let inserting = self.rec.is_some();
+        if inserting {
+            self.log_move();
+        } else {
+            self.save();
+        }
         self.text = text;
         let shift = |t: &str, (l, c): (usize, usize)| {
             let ls = edit::nth_line_start(t, if down { l + d } else { l - d });
@@ -1631,6 +1637,9 @@ impl TextInput {
         self.cursor = shift(&self.text, cur);
         if let Some((pos, k)) = anchor {
             self.visual = Some((shift(&self.text, pos), k));
+        }
+        if inserting {
+            self.log_move();
         }
         true
     }
@@ -2122,6 +2131,18 @@ mod tests {
         assert!(t.move_lines(false, 2));
         assert_eq!(t.text(), "b\nc\na\nd");
         assert!(!t.move_lines(false, 1), "맨 위에서는 못 옮긴다");
+        // INSERT 중: 옮기기 앞에 친 것과 옮기기가 따로 되돌려진다 (검토 R1, nvim과 같은 차례)
+        let mut t = typed("a\nb");
+        t.cursor = 0;
+        t.begin_insert();
+        t.insert_char('X');
+        assert!(t.move_lines(true, 1));
+        t.end_insert();
+        assert_eq!(t.text(), "b\nXa");
+        t.undo();
+        assert_eq!(t.text(), "Xa\nb", "먼저 옮기기를 되돌린다");
+        t.undo();
+        assert_eq!(t.text(), "a\nb", "그다음 친 글");
     }
 
     #[test]
