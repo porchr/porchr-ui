@@ -32,6 +32,8 @@ pub const SIDE_MIN_WIDTH: u16 = 100;
 const EXPANDED_MAX_LINES: usize = 30;
 /// 대화 창이 이만큼 높아야 아래 창(입력창·답 창)과 한 줄 띄운다
 const TRANSCRIPT_GAP_MIN_HEIGHT: u16 = 6;
+/// 대화 창 위 여백(`porchr.opt.transcript_padding_top`)을 둬도 대화 창에 이만큼은 남긴다. 모자라면 여백을 줄인다
+const TRANSCRIPT_PAD_MIN_ROWS: u16 = 3;
 /// porchr 맥락 보드 MCP 도구 이름의 앞 (대화 창에서 한 줄로 그린다, ADR-0020)
 const BOARD_TOOL_PREFIX: &str = "mcp__porchr__board_";
 
@@ -141,6 +143,13 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         }
         None => body,
     };
+    // 대화 창 맨 위 여백 (`porchr.opt.transcript_padding_top`). 트리·보드는 위 끝까지 그대로고, 빈 줄은 위에서 칠한 Normal 바탕이다.
+    // 대화 창이 낮으면 여백이 먼저 줄어든다 (대화 창과 아래 창 사이 틈은 그 앞에서 정했다)
+    let pad = s.transcript_pad_top.min(body.height.saturating_sub(TRANSCRIPT_PAD_MIN_ROWS));
+    let body = Rect { y: body.y + pad, height: body.height - pad, ..body };
+    // 알림 창도 대화 칸 오른쪽 위에 붙은 그대로 같이 내린다
+    notice_area.y += pad;
+    notice_area.height = notice_area.height.saturating_sub(pad);
     draw_transcript(f, body, s);
     if let Some(v) = ask {
         draw_ask(f, perm, s, v);
@@ -4942,6 +4951,65 @@ mod tests {
         s.handle(crate::keymap::Action::BlockFirst);
         let scr = screen(&mut s, 80, 12);
         assert!(scr.contains("▌ › target.txt"), "첫 블록이 보여야 한다\n{scr}");
+    }
+
+    #[test]
+    fn transcript_padding_top_moves_only_transcript() {
+        // porchr-ui#1 `porchr.opt.transcript_padding_top`: 대화 창만 위에서 내린다. 트리·보드는 그대로 위 끝까지
+        porchr_client::lang::pin(porchr_proto::Lang::Ko);
+        let (w, h) = (160u16, 24u16);
+        let mut s = state_with("multiturn", false);
+        s.tree.open = true;
+        s.set_board(porchr_proto::Board::default());
+        s.board_pane.open = true;
+        // 화면 줄의 [from, to) 칸 (넓은 글자는 두 칸)
+        let cols = |l: &str, from: usize, to: usize| {
+            let mut x = 0;
+            let mut out = String::new();
+            for c in l.chars() {
+                let cw = UnicodeWidthStr::width(c.to_string().as_str());
+                if x >= from && x + cw <= to {
+                    out.push(c);
+                }
+                x += cw;
+            }
+            out
+        };
+        let (tw, bw) = (s.tree.width as usize, s.board_pane.width as usize);
+        let mid = |l: &str| cols(l, tw, w as usize - bw);
+        s.warn("알림 자리 시험");
+        let base = screen(&mut s, w, h);
+        let base_h = s.body_height;
+        let base: Vec<&str> = base.lines().collect();
+        let notice_row = |ls: &[&str]| ls.iter().position(|l| l.contains("알림 자리 시험"));
+        assert!(!mid(base[0]).trim().is_empty(), "여백 0: 대화 창 첫 줄이 화면 맨 위\n{}", base.join("\n"));
+        s.transcript_pad_top = 1;
+        let scr = screen(&mut s, w, h);
+        let lines: Vec<&str> = scr.lines().collect();
+        assert!(mid(lines[0]).trim().is_empty(), "여백 1: 가운데 칸 맨 위 줄은 빈 줄\n{scr}");
+        assert_eq!(mid(lines[1]), mid(base[0]), "대화 창 첫 줄이 한 줄 내려온다\n{scr}");
+        assert_eq!(s.body_height, base_h - 1, "스크롤 계산(본문 높이)도 여백 뺀 높이");
+        assert_eq!(cols(lines[0], 0, tw), cols(base[0], 0, tw), "트리는 위 끝까지 그대로\n{scr}");
+        assert!(cols(lines[0], w as usize - bw, w as usize).starts_with("┌ 맥락 보드"), "보드도 위 끝까지\n{scr}");
+        assert_eq!(lines[h as usize - 5..], base[h as usize - 5..], "입력창·머리줄·안내 줄은 그대로\n{scr}");
+        assert_eq!(notice_row(&lines), notice_row(&base).map(|r| r + 1), "알림 창도 대화 창과 같이 내려온다\n{scr}");
+        // 범위 끝 3, 낮은 화면: 대화 창에 3줄은 남기고 여백을 줄인다
+        s.transcript_pad_top = 3;
+        screen(&mut s, w, h);
+        assert_eq!(s.body_height, base_h - 3);
+        s.transcript_pad_top = 0;
+        screen(&mut s, w, 10);
+        let low_h = s.body_height;
+        assert!((4..6).contains(&low_h), "낮은 화면의 여백 0 본문 높이 {low_h}");
+        s.transcript_pad_top = 3;
+        screen(&mut s, w, 10);
+        assert_eq!(s.body_height, 3, "여백은 대화 창 3줄을 남길 만큼만");
+        s.transcript_pad_top = 0;
+        screen(&mut s, w, 6);
+        let tiny_h = s.body_height;
+        s.transcript_pad_top = 3;
+        screen(&mut s, w, 6);
+        assert_eq!(s.body_height, tiny_h, "대화 창이 3줄도 안 되면 여백 없음");
     }
 
     #[test]

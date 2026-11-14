@@ -233,6 +233,8 @@ pub struct UiState {
     pub input_shown: bool,
     /// 바닥 안내 줄을 그리나 (플러그인이 `porchr.opt.hintline = false`로 끈다. 내장 키맵일 때는 늘 그린다)
     pub footer: bool,
+    /// 대화 창 맨 위 빈 줄 수 (플러그인 `porchr.opt.transcript_padding_top`, 0~3). 트리·보드는 그대로 위 끝까지
+    pub transcript_pad_top: u16,
     /// 지난 알림 (오래된 것부터). 알림 창은 이 중 Debug가 아니고 보이는 시간(`Level::ttl`) 안의 것을 보여 준다
     pub history: Vec<Notice>,
     /// 목록 창 (키맵 목록, 지난 알림). 열려 있으면 모든 키를 먼저 받는다
@@ -360,6 +362,7 @@ impl UiState {
             agentline: None,
             input_shown: true,
             footer: true,
+            transcript_pad_top: 0,
             history: vec![],
             list: None,
             which_key: None,
@@ -743,6 +746,7 @@ impl UiState {
         st.history = std::mem::take(&mut self.history);
         st.notice = self.notice.take();
         st.footer = self.footer;
+        st.transcript_pad_top = self.transcript_pad_top;
         st.key_names = std::mem::take(&mut self.key_names);
         st.keymap_rows = std::mem::take(&mut self.keymap_rows);
         st.input_shown = self.input_shown;

@@ -50,6 +50,7 @@ porchr ui [SESSION] [OPTIONS]
 - **에이전트 줄:** 대화 창의 맨 아래 한 줄. 자리가 있으면 아래 창과 사이를 한 줄 띄운다. 턴 중이면 `✻ 생각 중… 12초 · (도는 도구) · Space ac 멈추기`, 답 대기면 `◆ 권한 대기 1`, 그리고 다른 세션 답 대기, MCP 연결 중(턴 동안만. 턴이 끝난 뒤의 값은 낡았다). idle이면 숨는다. 보이는 키는 지금 키맵에서 찾는다. 경과 시간은 코어 이벤트 시각으로 재서 다시 붙어도 맞다. 플러그인이 `porchr.agentline(fn)`으로 문구를 바꾼다. 입력창이 숨었을 때는 모드가 이 줄 맨 앞에 보인다
 - **입력창:** `[ui] input = "show" | "hide"`, `porchr ui --input hide`, 동작 `input.toggle`(켜면 입력창으로)·`input.open`(열고 글을 받는 첫 모드로). 답 창이 떠 있는 동안은 입력창에 있지 않으면 입력창이 숨는다
 - **곁 창:** 세션 트리는 32칸(`porchr.opt.tree_width`)이고 화면이 100칸보다 좁으면 왼쪽에 떠 있는 창으로 뜬다. 맥락 보드는 36칸(`porchr.opt.board_width`)이고 트리 + 보드 + 대화 60칸이 안 들어가면 오른쪽에 떠 있는 창으로 뜬다. 떠 있는 창은 나가면 닫힌다
+- **위 여백:** `porchr.opt.transcript_padding_top`(기본 `0`, 0~3)만큼 대화 창 위에만 빈 줄을 둔다. 트리·보드는 그대로 화면 위 끝까지. 대화 창이 3줄보다 낮아지면 여백을 줄인다. 대화 칸 오른쪽 위 알림 창도 같이 내려온다
 - **창 이동:** 동작 `window.left/down/up/right`. 위에서부터 대화 창 → 답 창 → 입력창. `window.left`는 열린 트리로, `window.right`는 열린 보드로 가고, 거기서 나오면 들어오기 전 창으로 돌아간다. 가장자리에서 더 가면 `tmux select-pane -L/-D/-U/-R` (tmux 안일 때만, vim-tmux-navigator와 같다). 플러그인은 normal 계열 모드에만 묶는다 (INSERT의 Ctrl+h는 지우기). vim-tmux-navigator식 설정은 "tmux에서"
 - porchr-ui 하나는 한 번에 세션 하나를 보인다. 여럿을 같이 보려면 porchr-ui를 여럿 띄운다 (tmux 패인 등)
 
@@ -284,7 +285,7 @@ porchr-ui는 Lua 5.4를 내장한다. 플러그인은 porchr-ui의 API만 쓰고
 ### 플러그인 API
 
 - 지금 API는 플러그인 API 2이고 `src/plugin.rs` 맨 위 주석에 있다. 안정판이라고 밝히기 전까지는 바뀔 수 있다
-- 주요한 것: 옵션 `porchr.opt.*`(`leader`, `builtin_keys`, `timeoutlen`, `hintline`, `clipboard`, `tree_width`, `tree_scope`, `board_width`, …), 모드 `porchr.mode.define`·`porchr.mode.set`, 키맵 `porchr.keymap.set(mode, keys, target, opts)`(target은 동작 이름, `"mode.<이름>"`, Lua 함수. `opts.win`은 창 전용 키맵, `opts.hidden`은 which-key와 창 도움말에서 뺀다), `porchr.keymap.group`, `porchr.agentline`, `porchr.on(kind, fn)`(코어 이벤트 그대로), `porchr.on_ui("mode" | "focus", fn)`, `porchr.action`, `porchr.notify`, `porchr.state`, `porchr.sessions`, `porchr.board`, `porchr.commands`, `porchr.lang`
+- 주요한 것: 옵션 `porchr.opt.*`(`leader`, `builtin_keys`, `timeoutlen`, `hintline`, `clipboard`, `tree_width`, `tree_scope`, `board_width`, `transcript_padding_top`, …), 모드 `porchr.mode.define`·`porchr.mode.set`, 키맵 `porchr.keymap.set(mode, keys, target, opts)`(target은 동작 이름, `"mode.<이름>"`, Lua 함수. `opts.win`은 창 전용 키맵, `opts.hidden`은 which-key와 창 도움말에서 뺀다), `porchr.keymap.group`, `porchr.agentline`, `porchr.on(kind, fn)`(코어 이벤트 그대로), `porchr.on_ui("mode" | "focus", fn)`, `porchr.action`, `porchr.notify`, `porchr.state`, `porchr.sessions`, `porchr.board`, `porchr.commands`, `porchr.lang`
 - `porchr.opt.builtin_keys = false`면 내장 전역 키(Ctrl+Q 등, Tab)와 대화 창·세션 트리·맥락 보드 기본 키를 끈다. 입력창 글 편집 키는 남는다. 플러그인이 묶지 않은 키는 내장 키맵으로 넘어간다 (`builtin_keys = false`면 그 입력창 글 편집 키로만)
 - **which-key 창:** 여러 키 묶음의 앞 키(Space 등)를 누르고 `timeoutlen`(기본 300ms)이 지나면 아래 오른쪽에 다음 키와 설명이 뜬다. 묶음 이름은 `porchr.keymap.group`, Esc 그만두기, BS 한 키 뒤로. **키맵 목록**(`keymap.list`): 모드·키·설명, 글로 거른다. 화면의 키 안내("Ctrl+X 멈추기")는 지금 키맵에서 찾는다
 - **숫자 접두** (`3j`, `2}`, `5G`): 글을 받지 않는 모드에서 키 처리기가 센다
