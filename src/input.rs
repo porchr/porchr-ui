@@ -1601,6 +1601,40 @@ impl TextInput {
         self.join_from(l, n, spaces)
     }
 
+    /// 줄 옮기기 (LazyVim `<A-j>` `<A-k>`, nvim `:move`): 커서 줄(visual이면 고른 줄들)을 n줄 아래·위로. 끝을 넘으면 끝까지.
+    /// 커서와 visual 시작 자리는 같은 줄 안 자리로 따라간다 (visual은 고른 채로). 옮길 곳이 없으면 false
+    pub fn move_lines(&mut self, down: bool, n: usize) -> bool {
+        let cur = self.line_col(self.cursor);
+        let anchor = self.visual.map(|(a, k)| (self.line_col(a), k));
+        let (a, b) = match anchor {
+            Some(((al, _), _)) => (al.min(cur.0), al.max(cur.0)),
+            None => (cur.0, cur.0),
+        };
+        let mut lines: Vec<&str> = self.text.split('\n').collect();
+        let last = lines.len() - 1;
+        let d = if down { n.min(last - b) } else { n.min(a) };
+        if d == 0 {
+            return false;
+        }
+        let block: Vec<&str> = lines.drain(a..=b).collect();
+        let at = if down { a + d } else { a - d };
+        for (i, l) in block.into_iter().enumerate() {
+            lines.insert(at + i, l);
+        }
+        let text = lines.join("\n");
+        self.save();
+        self.text = text;
+        let shift = |t: &str, (l, c): (usize, usize)| {
+            let ls = edit::nth_line_start(t, if down { l + d } else { l - d });
+            (ls + c).min(edit::line_end(t, ls))
+        };
+        self.cursor = shift(&self.text, cur);
+        if let Some((pos, k)) = anchor {
+            self.visual = Some((shift(&self.text, pos), k));
+        }
+        true
+    }
+
     fn join_from(&mut self, l: usize, n: usize, spaces: bool) -> bool {
         let Some((t, c)) = edit::join_lines(&self.text, l, n, spaces) else { return false };
         self.save();
@@ -2059,6 +2093,35 @@ mod tests {
         let mut t = typed("hello world  ");
         t.delete_word_back();
         assert_eq!(t.text(), "hello ");
+    }
+
+    /// 줄 옮기기 (`<A-j>` `<A-k>`): 같은 줄 안 자리로 따라가고, visual은 고른 채로, 끝을 넘으면 끝까지, 되돌리기 하나
+    #[test]
+    fn move_lines_down_up_with_visual_and_edges() {
+        let mut t = typed("하나\n둘\n셋\n넷");
+        t.cursor = t.at(0, 3); // "하나"의 "나"
+        assert!(t.move_lines(true, 1));
+        assert_eq!(t.text(), "둘\n하나\n셋\n넷");
+        assert_eq!(t.line_col(t.cursor), (1, 3), "커서는 옮긴 줄의 같은 자리");
+        assert!(t.move_lines(true, 5), "끝을 넘으면 끝까지");
+        assert_eq!(t.text(), "둘\n셋\n넷\n하나");
+        assert!(!t.move_lines(true, 1), "맨 아래에서는 못 옮긴다");
+        assert!(t.move_lines(false, 2));
+        assert_eq!(t.text(), "둘\n하나\n셋\n넷");
+        t.undo();
+        assert_eq!(t.text(), "둘\n셋\n넷\n하나", "되돌리기는 한 번에 하나");
+        // visual: 고른 줄들을 같이, 고른 채로
+        let mut t = typed("a\nb\nc\nd");
+        t.cursor = t.at(1, 0);
+        t.visual_start(VisualKind::Line);
+        t.cursor = t.at(2, 0);
+        assert!(t.move_lines(true, 1));
+        assert_eq!(t.text(), "a\nd\nb\nc");
+        assert_eq!(t.visual(), Some(VisualKind::Line), "고른 채로");
+        assert_eq!(t.visual_range().map(|(s, e, _)| t.text()[s..e].to_string()), Some("b\nc".into()));
+        assert!(t.move_lines(false, 2));
+        assert_eq!(t.text(), "b\nc\na\nd");
+        assert!(!t.move_lines(false, 1), "맨 위에서는 못 옮긴다");
     }
 
     #[test]
