@@ -65,6 +65,7 @@ impl App {
         mut plugin: Option<PluginHost>,
     ) -> Self {
         let mut state = UiState::new(info.session_id.clone(), info.cwd.clone(), info.permission_mode.clone());
+        state.sessions_dir = Some(paths.sessions_dir());
         state.transcript.status.state = Some(info.state);
         state.sessions.set_all(all);
         state.clip_read = Some(crate::clipboard::read);
@@ -241,6 +242,7 @@ impl App {
         // 끊긴 동안 바뀐 보드·흐름
         self.load_board().await;
         self.load_flows().await;
+        self.load_folder_order().await;
         Ok(rx)
     }
 
@@ -311,6 +313,12 @@ impl App {
             if let Ok(f) = serde_json::from_value::<porchr_proto::FlowInfo>(n.params) {
                 self.state.sessions.update_flow(f);
                 self.state.flow_view_refresh();
+            }
+            return vec![];
+        }
+        if n.method == notify::FOLDERS_CHANGED {
+            if let Ok(o) = serde_json::from_value::<porchr_proto::rpc::FolderOrder>(n.params) {
+                self.state.sessions.folder_order = o.folders;
             }
             return vec![];
         }
@@ -482,6 +490,28 @@ impl App {
             }
             Effect::DeleteSessions(ids) => self.delete_sessions(ids, DeleteChildren::With).await,
             Effect::DeleteSessionsKeepSubs(ids) => self.delete_sessions(ids, DeleteChildren::Orphan).await,
+            Effect::RenameSession { session_id, title } => self.rename_session(session_id, title).await,
+            Effect::ReorderSession { session_id, with } => {
+                let r = self.client.call_as::<_, porchr_proto::rpc::ReorderResult>(method::SESSION_REORDER, porchr_proto::rpc::ReorderParams { session_id, with }).await;
+                match r {
+                    // 두 세션의 sessions.changed도 오지만 트리가 바로 맞게
+                    Ok(r) => {
+                        for (id, order) in [(r.session_id, r.order), (r.with, r.with_order)] {
+                            if let Some(mut i) = self.state.sessions.get(&id).cloned() {
+                                i.order = Some(order);
+                                self.state.sessions.update(i);
+                            }
+                        }
+                    }
+                    Err(e) => self.reorder_failed(e),
+                }
+            }
+            Effect::ReorderFolder { cwd, with } => {
+                match self.client.call_as::<_, porchr_proto::rpc::FolderOrder>(method::FOLDER_REORDER, porchr_proto::rpc::FolderReorderParams { cwd, with }).await {
+                    Ok(o) => self.state.sessions.folder_order = o.folders,
+                    Err(e) => self.reorder_failed(e),
+                }
+            }
             Effect::LeaveRemoved => {
                 let old = short_id(&self.state.session_id);
                 match self.leave_removed().await {
@@ -644,6 +674,40 @@ impl App {
         // 화면이 바뀌니 기록만 (로드맵 8b I7: 세션을 바꿀 때마다 뜨던 알림이 찾기 창을 덮었다)
         self.state.log(t!("app.new_session", id = short_id(&id), old = short_id(&old)));
         Ok(())
+    }
+
+    /// 트리 차례를 바꾸지 못했다. 옛 코어는 메서드를 모른다
+    fn reorder_failed(&mut self, e: anyhow::Error) {
+        if e.downcast_ref::<porchr_client::mux::CallError>().is_some_and(|c| c.0.code == porchr_proto::rpc::code::METHOD_NOT_FOUND) {
+            self.state.error(t!("app.reorder_unsupported"));
+        } else {
+            self.state.error(t!("app.reorder_failed", error = format!("{e:#}")));
+        }
+    }
+
+    /// 폴더 차례를 읽는다 (붙을 때, 다시 붙을 때, 로드맵 U-a). 그 뒤로는 `folders.changed`로 고친다. 옛 코어는 `folder.order`를 모른다
+    /// (그러면 이름순 그대로)
+    pub async fn load_folder_order(&mut self) {
+        match self.client.call_as::<_, porchr_proto::rpc::FolderOrder>(method::FOLDER_ORDER, json!({})).await {
+            Ok(o) => self.state.sessions.folder_order = o.folders,
+            Err(e) => self.state.log(t!("app.folder_order_failed", error = format!("{e:#}"))),
+        }
+    }
+
+    /// 세션 이름을 바꾼다 (`session.rename`). 바뀐 이름은 `sessions.changed`로도 오지만 트리·머리줄이 바로 맞게 결과로 고친다
+    async fn rename_session(&mut self, session_id: String, title: Option<String>) {
+        let back_to_auto = title.is_none();
+        match self.client.call_as::<_, SessionInfo>(method::SESSION_RENAME, porchr_proto::rpc::RenameParams { session_id, title }).await {
+            Ok(info) => {
+                let name = crate::sessions::label(&info);
+                self.state.sessions.update(info);
+                self.state.notify(if back_to_auto { t!("session_edit.renamed_auto", name = name) } else { t!("session_edit.renamed", name = name) });
+            }
+            Err(e) if e.downcast_ref::<porchr_client::mux::CallError>().is_some_and(|c| c.0.code == porchr_proto::rpc::code::METHOD_NOT_FOUND) => {
+                self.state.error(t!("session_edit.rename_unsupported"));
+            }
+            Err(e) => self.state.error(t!("session_edit.rename_failed", error = format!("{e:#}"))),
+        }
     }
 
     /// 세션들을 지운다 (확인 창에서 예). 지금 세션이 들어 있으면 다른 세션으로 간다.

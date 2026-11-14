@@ -75,7 +75,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     // 바탕 (테마의 Normal에 바탕색이 있으면 화면 전체를 칠한다. terminal은 아무것도 안 한다)
     f.render_widget(Panel::new().style(hl(Hl::Normal)), full);
     let area = if s.tree_visible() && !s.tree_floating() {
-        let [side, main] = Layout::horizontal([Constraint::Length(s.tree.width), Constraint::Min(40)]).areas(full);
+        let [side, main] = Layout::horizontal([Constraint::Length(tree_width(s, full.width)), Constraint::Min(40)]).areas(full);
         draw_tree(f, side, s);
         main
     } else {
@@ -172,7 +172,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     }
     // 떠 있는 창: 트리(좁을 때, 왼쪽) → which-key(아래 오른쪽) → 고르기·목록 창(가운데) → 확인 창 → 알림(위 오른쪽)
     if s.tree_visible() && s.tree_floating() {
-        let rect = Rect { width: s.tree.width.min(full.width.saturating_sub(4)).max(16).min(full.width), ..full };
+        let rect = Rect { width: tree_width(s, full.width).min(full.width.saturating_sub(4)).max(16).min(full.width), ..full };
         clear_rect(f, full, rect);
         draw_tree(f, rect, s);
     }
@@ -194,6 +194,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     draw_list(f, full, s);
     draw_confirm(f, full, s);
     draw_board_edit(f, full, s);
+    draw_rename(f, full, s);
     // 처음 실행 창은 켤 때 다른 것보다 먼저 뜬다 (키도 먼저 받는다)
     if s.setup.open {
         draw_setup(f, full, s);
@@ -368,6 +369,44 @@ fn draw_board(f: &mut Frame, area: Rect, s: &mut UiState) {
     f.render_widget(Paragraph::new(lines).block(Panel::bordered().title(title).border_style(border)), area);
 }
 
+/// 세션 이름 바꾸기 창 (로드맵 U-a, session_edit.rs): 한 줄 입력, 아래 테두리에 안내. 넘치면 커서가 보이게 앞을 잘라 그린다
+/// (넓은 글자 가운데에서 자르지 않고, 뒤는 칸 끝에서 그냥 끊는다: 검토 R3)
+fn draw_rename(f: &mut Frame, area: Rect, s: &UiState) {
+    let Some(e) = &s.rename else { return };
+    let w = area.width.saturating_sub(4).clamp(24, 72).min(area.width);
+    let inner_w = (w.saturating_sub(4) as usize).max(2);
+    let text = e.input.text();
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let ci = chars.iter().position(|(b, _)| *b >= e.input.cursor()).unwrap_or(chars.len());
+    let cw = |c: &char| str_width(&c.to_string());
+    let mut start = 0;
+    while start < ci && chars[start..ci].iter().map(|(_, c)| cw(c)).sum::<usize>() > inner_w.saturating_sub(1) {
+        start += 1;
+    }
+    let mut shown = String::new();
+    let mut used = 0;
+    for (_, c) in &chars[start..] {
+        if used + cw(c) > inner_w {
+            break;
+        }
+        used += cw(c);
+        shown.push(*c);
+    }
+    let cursor_x: usize = chars[start..ci].iter().map(|(_, c)| cw(c)).sum();
+    let h = 3;
+    let rect = Rect { x: area.x + area.width.saturating_sub(w) / 2, y: area.y + area.height.saturating_sub(h) / 3, width: w, height: h };
+    clear_rect(f, area, rect);
+    let hint = truncate(&t!("session_edit.rename_hint"), w.saturating_sub(2) as usize);
+    let panel = Panel::bordered()
+        .title(t!("session_edit.rename_title", id = crate::sessions::short(&e.session_id)).into_owned())
+        .title_bottom(Line::styled(hint, hl(Hl::FloatHint)))
+        .border_style(hl(Hl::FloatBorder).add_modifier(Modifier::BOLD))
+        .padding(Padding::horizontal(1));
+    f.render_widget(Paragraph::new(Line::raw(shown)).block(panel), rect);
+    let x = rect.x + 2 + cursor_x as u16;
+    f.set_cursor_position(Position::new(x.min(rect.x + w.saturating_sub(2)), rect.y + 1));
+}
+
 /// 보드 더하기·고치기 창 (가운데 위쪽). 첫 줄이 글, 다음 줄부터 자세히(흐리게). 터미널 커서도 여기 (한글 조합 글자가 여기에 그려진다)
 fn draw_board_edit(f: &mut Frame, area: Rect, s: &UiState) {
     let Some(e) = &s.board_edit else { return };
@@ -455,6 +494,45 @@ fn truncate_left(s: &str, width: usize) -> String {
     }
     out.reverse();
     format!("…{}", out.into_iter().collect::<String>())
+}
+
+/// 트리 폭: 보통은 `tree_width` 옵션, `tree.toggle_width`로 넓히면 보이는 줄 중 가장 긴 것을 자르지 않는 폭
+/// (화면 폭의 60%까지, 옵션 폭보다 좁아지지 않는다)
+pub fn tree_width(s: &UiState, screen: u16) -> u16 {
+    if !s.tree.wide {
+        return s.tree.width;
+    }
+    let need = s.tree.rows(&s.sessions).iter().map(tree_row_width).max().unwrap_or(0) + 2;
+    let cap = (screen as usize * 60 / 100).max(s.tree.width as usize);
+    need.clamp(s.tree.width as usize, cap) as u16
+}
+
+/// 트리 한 줄을 자르지 않고 그릴 폭 (`draw_tree`와 같은 조각, 테두리 빼고)
+fn tree_row_width(row: &crate::tree::Row) -> usize {
+    let wait = |n: usize| if row.collapsed && n > 0 { 1 + str_width(icons::get(Icon::SessionWaiting)) + n.to_string().len() } else { 0 };
+    let count = |n: usize| if row.collapsed || row.session.is_none() { 3 + n.to_string().len() } else { 0 };
+    match row.session {
+        None => {
+            let folder = match icons::get(if row.collapsed { Icon::FolderClosed } else { Icon::FolderOpen }) {
+                "" => 0,
+                g => str_width(g) + 1,
+            };
+            2 + 2 + folder + str_width(&home_short(row.cwd)) + count(row.count) + wait(row.waiting)
+        }
+        Some(i) => {
+            let lead = if row.parent.is_some() { 4 } else { 2 };
+            let step = i.flow_step.map(|n| 1 + str_width(&crate::flow_state::step_badge(n, i.flow_step_name.as_deref().unwrap_or("")))).unwrap_or(0);
+            let rel = row
+                .parent
+                .and_then(|_| std::path::Path::new(&i.cwd).strip_prefix(row.cwd).ok())
+                .map(|p| p.display().to_string())
+                .filter(|p| !p.is_empty())
+                .map(|p| 3 + str_width(&p))
+                .unwrap_or(0);
+            let mail = if i.queued_messages > 0 { 1 + str_width(icons::get(Icon::Mail)) + i.queued_messages.to_string().len() } else { 0 };
+            2 + lead + 3 + str_width(&crate::sessions::label(i)) + step + rel + count(row.count) + wait(row.waiting) + mail
+        }
+    }
 }
 
 /// 세션 트리: 폴더 줄과 세션 줄 (tree.rs). 커서 줄은 ❯, 고른 줄은 ●
@@ -550,7 +628,16 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
                 spans.push(Span::styled(mail, hl(Hl::Info)));
             }
         }
-        lines.push(Line::from(spans));
+        // 커서 줄 바탕 (포커스가 있을 때): 줄 끝까지 칠한다
+        if here && focused {
+            let used: usize = spans.iter().map(|sp| str_width(&sp.content)).sum();
+            if used < w {
+                spans.push(Span::raw(" ".repeat(w - used)));
+            }
+            lines.push(Line::from(spans).style(hl(Hl::TreeCursorLine)));
+        } else {
+            lines.push(Line::from(spans));
+        }
     }
     let (title, border) = match select {
         Some((n, _)) => (t!("view.tree_selecting", n = n).into_owned(), hl(Hl::TreePicked).add_modifier(Modifier::BOLD)),
@@ -969,6 +1056,7 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
         Some(_) => rows.iter().enumerate().map(|(i, r)| render(i, r).len()).sum::<usize>().clamp(1, (all_h / 2).max(1)),
         None => all_h,
     };
+    l.picker.shown.set(list_h);
     // 커서 줄이 보이게 맨 위 줄을 고친다
     l.top = l.top.min(cursor);
     loop {
@@ -1049,6 +1137,7 @@ fn draw_search_all(f: &mut Frame, area: Rect, s: &mut UiState) {
         notes.push(t!("view.search_indexing").into_owned());
     }
     let list_h = (h as usize).saturating_sub(5 + notes.len()).max(1);
+    s.search_all.picker.shown.set(list_h);
     // 줄: 세션 id 줄(시각은 마지막 활동, 앞뒤 글 자리에 id·폴더, 친 앞자리를 칠한다) → 기록 결과
     let typed = sa.query().trim().chars().count();
     let id_rows: Vec<(String, String, porchr_proto::rpc::SearchHit)> = sa
@@ -1231,6 +1320,7 @@ fn draw_folder_pick(f: &mut Frame, area: Rect, s: &mut UiState) {
     let w = area.width.saturating_sub(4).clamp(20, 100).min(area.width);
     // 낮은 화면에서도 안내 줄이 테두리 안에 (입력 줄·빈 줄·안내 줄·테두리 = 5줄, 검토 R6)
     let list_h = fp.rows.len().max(1).min((area.height as usize).saturating_sub(5).max(1));
+    fp.picker.shown.set(list_h);
     let h = (list_h as u16 + 5).min(area.height);
     let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
     clear_rect(f, area, rect);
@@ -1290,6 +1380,7 @@ fn draw_picker(f: &mut Frame, area: Rect, s: &UiState) {
     let rows = p.rows(&s.sessions);
     let w = area.width.saturating_sub(4).clamp(20, 100);
     let list_h = (rows.len().max(1) as u16).min(area.height.saturating_sub(8).max(3));
+    p.shown.set(list_h as usize);
     let h = (list_h + 5).min(area.height);
     let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
     clear_rect(f, area, rect);
@@ -4598,6 +4689,115 @@ mod tests {
         let first = scr.lines().next().unwrap();
         assert!(first.starts_with("┌ …") && first.contains("정말로 아래 3/4 "), "{scr}");
         assert!(UnicodeWidthStr::width(first) <= 120);
+    }
+
+    /// 이름 바꾸기 창·세션 정보 창 (로드맵 U-a)
+    #[test]
+    fn rename_and_session_info_windows() {
+        use crate::keymap::Action;
+        let mut s = state_with("multiturn", false);
+        with_sessions(&mut s);
+        s.handle(Action::SessionRename);
+        let scr = screen(&mut s, 100, 24);
+        assert!(scr.contains("세션 이름 바꾸기 9da9b80e") && scr.contains("지금 세션 이름"), "{scr}");
+        assert!(scr.contains("Enter 바꾸기 · 비우고 Enter면 자동 이름으로 · Esc 그만두기"), "{scr}");
+        s.rename = None;
+        s.sessions_dir = Some("/st/sessions".into());
+        s.handle(Action::SessionInfo);
+        let scr = screen(&mut s, 120, 30);
+        assert!(scr.contains("세션 정보 · 지금 세션 이름"), "{scr}");
+        assert!(scr.contains("porchr 세션 id") && scr.contains(&s.session_id), "{scr}");
+        assert!(scr.contains("/st/sessions/"), "{scr}");
+        assert!(scr.contains("y 세션 id 복사 · r 이름 바꾸기"), "{scr}");
+    }
+
+    /// 이름 창이 넘칠 때: 커서는 보인 글자 바로 뒤, 넓은 글자를 반만 그리거나 커서 글자를 …로 가리지 않는다 (검토 R3)
+    #[test]
+    fn rename_window_cursor_with_wide_text() {
+        use crate::keymap::Action;
+        let mut s = state_with("multiturn", false);
+        with_sessions(&mut s);
+        let long = "가나다라마바사아자차카타파하거너더러머버";
+        let mut list = s.sessions.list.clone();
+        list.iter_mut().find(|i| i.session_id == s.session_id).unwrap().title = Some(long.into());
+        s.sessions.set_all(list);
+        s.handle(Action::SessionRename);
+        let pos = |s: &mut UiState| {
+            let mut t = Terminal::new(TestBackend::new(40, 12)).unwrap();
+            t.draw(|f| draw(f, s)).unwrap();
+            let p = t.get_cursor_position().unwrap();
+            let b = t.backend().buffer().clone();
+            let left = b.cell((p.x - 1, p.y)).map(|c| c.symbol().to_string()).unwrap_or_default();
+            let left2 = b.cell((p.x - 2, p.y)).map(|c| c.symbol().to_string()).unwrap_or_default();
+            let here = b.cell((p.x, p.y)).map(|c| c.symbol().to_string()).unwrap_or_default();
+            (left, left2, here)
+        };
+        let (l1, l2, _) = pos(&mut s);
+        assert!(l2 == "버" || l1 == "버", "끝이면 커서 바로 왼쪽이 마지막 글자: {l2:?} {l1:?}");
+        for _ in 0..3 {
+            s.rename.as_mut().unwrap().input.left();
+        }
+        let (_, _, here) = pos(&mut s);
+        assert_eq!(here, "러", "커서 글자가 보인다 (…로 가리지 않는다)");
+    }
+
+    /// 트리 `e`(U7): 넓게 하면 가장 긴 이름을 자르지 않는다 (화면 폭의 60%까지), 다시 누르면 옵션 폭
+    #[test]
+    fn tree_toggle_width_shows_long_names_up_to_sixty_percent() {
+        use crate::keymap::Action;
+        let mut s = state_with("multiturn", false);
+        with_sessions(&mut s);
+        let long = "아주 긴 세션 이름이라 트리 폭 서른두 칸에는 다 들어가지 않는다";
+        let mut list = s.sessions.list.clone();
+        list.iter_mut().find(|i| i.session_id == s.session_id).unwrap().title = Some(long.into());
+        s.sessions.set_all(list);
+        s.handle(Action::TreeToggle);
+        let scr = screen(&mut s, 160, 20);
+        assert!(!scr.contains(long), "보통 폭에서는 잘린다\n{scr}");
+        assert_eq!(tree_width(&s, 160), s.tree.width);
+        s.handle(Action::TreeToggleWidth);
+        let w = tree_width(&s, 160);
+        assert!(w > s.tree.width && w <= 96, "{w}");
+        let scr = screen(&mut s, 160, 20);
+        assert!(scr.contains(long), "넓게 하면 다 보인다\n{scr}");
+        assert_eq!(tree_width(&s, 100), 60, "화면 폭의 60%까지");
+        s.handle(Action::TreeToggleWidth);
+        assert_eq!(tree_width(&s, 160), s.tree.width, "다시 누르면 옵션 폭");
+        s.focus = Focus::Input;
+        s.handle(Action::TreeToggleWidth);
+        assert!(!s.tree.wide, "트리 밖에서는 안 먹는다");
+    }
+
+    /// 트리 커서 줄은 포커스가 있을 때 줄 끝까지 바탕을 칠한다 (`TreeCursorLine`), 지금 세션 이름은 폴더와 다른 이름표 (U6)
+    #[test]
+    fn tree_cursor_line_is_painted_to_the_end_only_when_focused() {
+        use crate::keymap::Action;
+        assert_eq!(hl(Hl::TreeCursorLine), Style::new(), "terminal 테마는 칠하지 않는다");
+        let (cat, _) = crate::theme::Catalog::load(&[], std::path::Path::new("/없는/폴더"));
+        crate::theme::set_current(cat.get("catppuccin-mocha").unwrap().theme.clone());
+        let mut s = state_with("multiturn", false);
+        with_sessions(&mut s);
+        s.handle(Action::TreeToggle);
+        let line_style = hl(Hl::TreeCursorLine);
+        assert!(line_style.bg.is_some(), "catppuccin은 옅은 바탕");
+        let paint = |s: &mut UiState| {
+            let mut t = Terminal::new(TestBackend::new(120, 20)).unwrap();
+            t.draw(|f| draw(f, s)).unwrap();
+            let b = t.backend().buffer().clone();
+            // 커서 줄(지금 세션, 4째 줄)의 트리 오른쪽 끝 바로 앞 칸과 그 위 줄의 같은 칸
+            let right = (1..120).find(|&x| b.cell((x, 4)).is_some_and(|c| c.symbol() == "│")).unwrap();
+            (b.cell((right - 1, 4)).unwrap().style(), b.cell((right - 1, 3)).unwrap().style())
+        };
+        let (cur, other) = paint(&mut s);
+        assert!(line_style.add_modifier.is_empty() || cur.add_modifier.contains(line_style.add_modifier), "{cur:?}");
+        assert_eq!(cur.bg, line_style.bg.or(cur.bg));
+        assert_ne!(cur, other, "다른 줄은 칠하지 않는다");
+        s.focus = Focus::Input;
+        let (cur, other) = paint(&mut s);
+        assert_eq!(cur, other, "포커스가 없으면 칠하지 않는다");
+        assert_ne!(hl(Hl::TreeCurrent).fg, hl(Hl::TreeFolder).fg, "지금 세션과 폴더는 다른 색");
+        assert_ne!(hl(Hl::TreeCurrent).fg, hl(Hl::TreeCursor).fg, "지금 세션과 커서는 다른 색");
+        crate::theme::set_current(std::sync::Arc::new(crate::theme::Theme::terminal()));
     }
 
     #[test]

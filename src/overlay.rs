@@ -84,6 +84,8 @@ pub enum ListKind {
     /// 흐름 보기 (로드맵 P4-3b): 줄의 key가 그 단계 세션. Enter로 그 세션, Ctrl+G로 그 단계의 보고 파일을 `$EDITOR`로.
     /// 커서 줄의 보고를 목록 아래에 미리 본다 (`detail`)
     Flow { flow_id: String },
+    /// 세션 정보 (로드맵 U-a, session_edit.rs): Enter로 커서 줄의 값(key) 복사, `y` 세션 id 복사, `r` 이름 바꾸기
+    SessionInfo { session_id: String },
 }
 
 #[derive(Debug)]

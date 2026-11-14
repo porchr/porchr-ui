@@ -588,6 +588,9 @@ pub enum Cmd {
     /// `z+` `z^`: 보이는 곳 바로 아래 줄을 맨 위로, 바로 위 줄을 맨 아래로
     ScrollBelowWindow,
     ScrollAboveWindow,
+    /// 줄 옮기기 (LazyVim `<A-j>` `<A-k>`, `:move`): 커서 줄(visual이면 고른 줄들)을 숫자만큼 아래·위로. NORMAL·VISUAL·INSERT
+    MoveLineDown,
+    MoveLineUp,
 }
 
 impl Cmd {
@@ -650,6 +653,8 @@ impl Cmd {
         Cmd::ScrollBottomFirst,
         Cmd::ScrollBelowWindow,
         Cmd::ScrollAboveWindow,
+        Cmd::MoveLineDown,
+        Cmd::MoveLineUp,
     ];
 
     /// 화면 스크롤 명령 (입력창·본문, screen.rs)
@@ -733,6 +738,8 @@ impl Cmd {
             Cmd::ScrollBottomFirst => "scroll.cursor_bottom_first",
             Cmd::ScrollBelowWindow => "scroll.below_window",
             Cmd::ScrollAboveWindow => "scroll.above_window",
+            Cmd::MoveLineDown => "edit.move_line_down",
+            Cmd::MoveLineUp => "edit.move_line_up",
         }
     }
 
@@ -796,6 +803,8 @@ impl Cmd {
             Cmd::ScrollBottomFirst => t!("edit.cmd_scroll_bottom_first"),
             Cmd::ScrollBelowWindow => t!("edit.cmd_scroll_below_window"),
             Cmd::ScrollAboveWindow => t!("edit.cmd_scroll_above_window"),
+            Cmd::MoveLineDown => t!("edit.cmd_move_line_down"),
+            Cmd::MoveLineUp => t!("edit.cmd_move_line_up"),
         }
     }
 }

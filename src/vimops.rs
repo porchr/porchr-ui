@@ -491,6 +491,10 @@ impl UiState {
             Cmd::DeleteLineBack => self.input.delete_line_back(),
             Cmd::Indent | Cmd::Dedent => self.input.indent_line(c == Cmd::Indent),
             Cmd::CharAbove => self.input.char_above(),
+            // 줄 옮기기: visual이면 고른 채로, INSERT면 INSERT 그대로
+            Cmd::MoveLineDown | Cmd::MoveLineUp => {
+                self.input.move_lines(c == Cmd::MoveLineDown, n);
+            }
             // 화면 스크롤 (Ctrl+e Ctrl+f Ctrl+d zt H …, screen.rs): 보이는 곳을 옮기고 커서를 scrolloff 안쪽으로
             c if c.is_scroll() => {
                 self.scroll_input(c, count);

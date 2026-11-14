@@ -114,6 +114,15 @@ app.follow_flow_failed:
 app.flow_list_failed:
   en: "Couldn't read the flow list: %{error}"
   ko: "흐름 목록을 읽지 못했다: %{error}"
+app.folder_order_failed:
+  en: "Couldn't read the folder order: %{error}"
+  ko: "폴더 차례를 읽지 못했다: %{error}"
+app.reorder_failed:
+  en: "Couldn't move it: %{error}"
+  ko: "옮기지 못했다: %{error}"
+app.reorder_unsupported:
+  en: "This core can't change the tree order (restart the core with the new version: porchr stop)"
+  ko: "이 코어는 트리 차례를 바꾸지 못한다 (새 판 코어로 다시 띄운다: porchr stop)"
 app.flow_handed_off:
   en: "Flow handed off: %{from} → %{to}%{later}"
   ko: "흐름을 넘겼다: %{from} → %{to}%{later}"

@@ -411,3 +411,9 @@ edit.cmd_scroll_below_window:
 edit.cmd_scroll_above_window:
   en: "Line above window to bottom"
   ko: "위 줄을 맨 아래로"
+edit.cmd_move_line_down:
+  en: "Move line down"
+  ko: "줄 아래로 옮기기"
+edit.cmd_move_line_up:
+  en: "Move line up"
+  ko: "줄 위로 옮기기"

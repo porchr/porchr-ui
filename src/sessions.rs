@@ -17,6 +17,8 @@ pub struct Sessions {
     pub list: Vec<SessionInfo>,
     /// 흐름들 (`flow.list`·`flows.changed`·`flows.removed`, ADR-0036, 로드맵 P4-3b). 세션을 바꿔도 남는다
     pub flows: Vec<porchr_proto::FlowInfo>,
+    /// 세션 트리의 폴더 차례 (`folder.order`·`folders.changed`, 로드맵 U-a): 여기 있는 폴더가 이 차례로 위에, 없는 폴더는 그 뒤 이름순
+    pub folder_order: Vec<String>,
     /// 이미 본 기다리는 요청 id (새로 생긴 것만 알린다)
     known: HashSet<String>,
     /// 마지막으로 본 상태가 턴 중이던 세션 (모르는 상태는 이것을 바꾸지 않는다: 더 새 코어의 턴 중 상태를 거쳐도 끝을 놓치지 않게, 검토 R4)
@@ -171,6 +173,8 @@ pub fn turn_end_alert(info: &SessionInfo, t: &porchr_proto::TurnEnded) -> Option
 pub struct Picker {
     pub filter: TextInput,
     pub cursor: usize,
+    /// 마지막으로 그린 목록 높이 (줄 수). Ctrl+d·Ctrl+u가 그 절반씩 뛴다. 그리기 전이면 0
+    pub shown: std::cell::Cell<usize>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -192,6 +196,14 @@ impl Picker {
             .collect()
     }
 
+    /// 반 화면: 그린 높이의 절반 (그리기 전이면 10줄의 절반)
+    fn half(&self) -> usize {
+        match self.shown.get() {
+            0 => 5,
+            h => (h / 2).max(1),
+        }
+    }
+
     pub fn key(&mut self, key: &KeyEvent, rows: usize) -> PickerOutcome {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
@@ -208,6 +220,9 @@ impl Picker {
             KeyCode::Down => moved(1, &mut self.cursor),
             KeyCode::Char('p') if ctrl => moved(-1, &mut self.cursor),
             KeyCode::Char('n') if ctrl => moved(1, &mut self.cursor),
+            // 반 화면 (LazyVim snacks picker의 list_scroll_down·up)
+            KeyCode::Char('d') if ctrl => moved(self.half() as isize, &mut self.cursor),
+            KeyCode::Char('u') if ctrl => moved(-(self.half() as isize), &mut self.cursor),
             KeyCode::Home => self.cursor = 0,
             KeyCode::End => moved(isize::MAX / 2, &mut self.cursor),
             KeyCode::Backspace => {
@@ -318,6 +333,9 @@ pub mod tests {
             pending_permissions: vec![],
             pending_elicitations: vec![],
             title: Some(format!("세션 {id}")),
+            title_source: None,
+            order: None,
+            agent_session_id: None,
             updated_ts: Some(updated),
             cleared_from: None,
             cleared_to: vec![],
@@ -423,6 +441,28 @@ pub mod tests {
         }
         assert_eq!(p.rows(&s).iter().map(|i| i.session_id.as_str()).collect::<Vec<_>>(), vec!["bbbb2222"], "한글 이름으로도 거른다");
         assert_eq!(p.key(&k(KeyCode::Esc), 0), PickerOutcome::Close);
+    }
+
+    /// Ctrl+d·Ctrl+u: 그린 목록 높이의 절반씩 (거르는 글은 그대로)
+    #[test]
+    fn picker_half_page_with_ctrl_d_u() {
+        let mut p = Picker::default();
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        p.shown.set(10);
+        p.key(&ctrl('d'), 30);
+        assert_eq!(p.cursor, 5);
+        p.key(&ctrl('d'), 30);
+        p.key(&ctrl('d'), 30);
+        assert_eq!(p.cursor, 15);
+        p.key(&ctrl('u'), 30);
+        assert_eq!(p.cursor, 10);
+        p.key(&ctrl('d'), 12);
+        assert_eq!(p.cursor, 11, "끝에서 멈춘다");
+        for _ in 0..5 {
+            p.key(&ctrl('u'), 12);
+        }
+        assert_eq!(p.cursor, 0, "처음에서 멈춘다");
+        assert_eq!(p.filter.text(), "", "거르는 글에 들어가지 않는다");
     }
 
     #[test]

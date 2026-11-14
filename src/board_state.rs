@@ -25,7 +25,8 @@ impl UiState {
 
     /// 보드가 떠 있는 창인가: 붙은 트리 + 보드 + 대화 칸(60)이 화면에 안 들어가면 (ADR-0020)
     pub fn board_floating(&self) -> bool {
-        let tree = if self.tree.open && !self.tree_floating() { self.tree.width } else { 0 };
+        // 트리를 넓혔으면(`tree.toggle_width`) 그 폭으로 (검토 R4)
+        let tree = if self.tree.open && !self.tree_floating() { crate::view::tree_width(self, self.screen_width) } else { 0 };
         self.board_pane.open && self.screen_width < tree + self.board_pane.width + crate::board::MAIN_MIN_WIDTH
     }
 

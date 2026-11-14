@@ -24,6 +24,7 @@
 #       Claude Code 자체 세션끼리 메시지(로드맵 P4-4: 다른 Claude 세션의 글로 연 턴의 받은 글 줄, [[로 그 턴 처음, Enter로 에이전트가 받은 글 그대로)
 #       대화 창 위 여백(porchr-ui#1: transcript_padding_top = 1이면 가운데 칸 맨 위 줄만 비고 트리·보드는 위 끝까지)
 #       사용량 한도 자동 이어 가기(로드맵 P4-4b: 기다리는 줄과 취소 키, 이어 간 줄, 보낸 글은 그리지 않는다, [[로 그 턴 처음, Space ac로 취소)
+#       트리 이름·차례·세션 정보(로드맵 U-a: 트리 r 이름 바꾸기, <A-j> <A-k> 같은 폴더 안 자리 맞바꾸기와 코어 차례, <leader>bc, 비우고 Enter면 자동 이름)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -454,18 +455,18 @@ has "플러그인: porchr-nvim" && fail "읽은 플러그인은 알림 창에 �
 has "Enter 보내기" && fail "porchr-nvim은 바닥 안내 줄을 끈다 (hintline = false)"
 keys Space; wait_for "q → +나가기" || fail "Space를 누르고 잠깐 있으면 which-key 창이 떠야 한다"
 has "a → +에이전트" || fail "which-key 창에 묶음 이름"
-text "q"; wait_for "┌ Space q " || fail "묶음으로 들어가면 which-key 창이 바로 바뀐다"
+text "q"; wait_for "┌ <leader>q " || fail "묶음으로 들어가면 which-key 창이 바로 바뀐다"
 keys Escape; sleep 0.2
-has "┌ Space" && fail "Esc로 which-key 창을 닫는다"
+has "┌ <leader>" && fail "Esc로 which-key 창을 닫는다"
 keys C-q; sleep 0.3
 has "\[ui 끝남\]" && fail "porchr-nvim은 내장 전역 키(Ctrl+Q)를 끈다 (builtin_keys = false)"
 keys Space; text "sk"; wait_for "키맵 (" || fail "Space sk 키맵 목록"
 has "NORMAL·VISUAL·V-LINE  *h  *왼쪽" && fail "숨긴 기본 이동은 목록 뒤로 간다"
-text "나가"; wait_for "Space qq  나가기" || fail "키맵 목록을 글로 거른다"
-has "Space ac" && fail "거르면 맞지 않는 줄은 빠진다"
+text "나가"; wait_for "<leader>qq  나가기" || fail "키맵 목록을 글로 거른다"
+has "<leader>ac" && fail "거르면 맞지 않는 줄은 빠진다"
 keys Escape; sleep 0.2
 keys Space; text "sk"; wait_for "키맵 (" || fail "Space sk 키맵 목록 (다시)"
-text "멈추"; wait_for "Space ac  턴 멈추기" || fail "키맵 목록에 Space ac"
+text "멈추"; wait_for "<leader>ac  턴 멈추기" || fail "키맵 목록에 Space ac"
 keys Escape; sleep 0.2
 keys Space; text "sk"; wait_for "키맵 (" || fail "Space sk 키맵 목록 (또)"
 text "다음"; wait_for "NORMAL·VISUAL·V-LINE·V-…  *w  *다음 단어" || fail "같은 키·동작은 모드를 한 줄로 합친다 (V-BLOCK까지 넷, 칸이 모자라 줄인다)"
@@ -1415,7 +1416,7 @@ keys Space; text "ab"; wait_for "도는 백그라운드 작업이 없다" || fai
 text "i"; text "빌드는 백그라운드로"; keys Enter
 wait_for "── 턴 끝 ──" || fail "첫 턴 끝"
 wait_for "↻ 백그라운드 2 · local_bash Build the core · general-purpose Review the diff" || fail "턴이 끝나도 도는 작업 둘이 입력창 밑에 (받은 종류·설명 그대로)"
-has "Review the diff… · Space ab 가기$" || fail "100칸에서는 다 들어가지 않는 진행 수를 빼고 …, 키 안내는 남긴다"
+has "Review the diff… · <leader>ab 가기$" || fail "100칸에서는 다 들어가지 않는 진행 수를 빼고 …, 키 안내는 남긴다"
 [ "$(line_of '↻ 백그라운드 2')" = "$(( $(line_of '^porchr · ') - 1 ))" ] || fail "백그라운드 작업 줄은 머리줄 바로 위"
 [ "$(line_of '↻ 백그라운드 2')" = "$(( $(line_of '^└') + 1 ))" ] || fail "입력창 바로 밑"
 wait_for "^porchr · .* effort xhigh" || fail "머리줄 모델 옆 effort (get_settings의 applied.effort)"
@@ -1452,7 +1453,7 @@ keys Space; wait_for "a → +agent" || fail "영어 which-key 창에 porchr-nvim
 has "q → +quit" || fail "영어 which-key 창의 묶음 이름 (나가기)"
 keys Escape; sleep 0.2
 keys Space; text "sk"; wait_for "Keymap (" || fail "영어 키맵 목록"
-text "background"; wait_for "Space ab  Go to background task" || fail "영어 키맵 목록에 porchr-nvim 설명 (Space ab)"
+text "background"; wait_for "<leader>ab  Go to background task" || fail "영어 키맵 목록에 porchr-nvim 설명 (Space ab)"
 keys Escape; sleep 0.2
 keys Space; text "n"; wait_for "Notifications (" || fail "영어 지난 알림 창"
 has "Plugins: " || fail "지난 알림에 영어 기록 (읽은 플러그인)"
@@ -1556,7 +1557,7 @@ PY
 ui "$MM" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (우편함)"
 wait_for "⇢ sub ${SUBW:0:8} \"w를 맡아 줘\" · 도는 중 (Enter)" || fail "session_spawn 블록에 띄운 sub 줄 (이름·상태)"
-wait_for "⇉ 도는 sub 1 · w를 맡아 줘 도는 중 · Space as 가기" || fail "입력창 밑에 도는 sub 줄"
+wait_for "⇉ 도는 sub 1 · w를 맡아 줘 도는 중 · <leader>as 가기" || fail "입력창 밑에 도는 sub 줄"
 OUT="$("$BIN" send "$SUBW" "끝나면 이것도")"; grep -q "대기" <<<"$OUT" || fail "도는 sub에 보낸 글은 대기: $OUT"
 keys Space; text "e"; wait_for "w를 맡아 줘.*✉1" || fail "트리 sub 줄에 우편함에 기다리는 글 수"
 keys Space; text "e"; sleep 0.3
@@ -1739,10 +1740,10 @@ ui "$SLI" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (자동 이어 가기)"
 keys i; text "긴 작업"; keys Enter
 wait_for "You've hit your limit" || fail "한도 안내 글은 그대로 보인다"
-wait_for "⏸ 사용량 한도 · .*에 풀림 · .*에 자동으로 이어 간다 (1/3) · Space ac 취소" || fail "기다리는 줄과 취소 키"
+wait_for "⏸ 사용량 한도 · .*에 풀림 · .*에 자동으로 이어 간다 (1/3) · <leader>ac 취소" || fail "기다리는 줄과 취소 키"
 wait_for "▶ 사용량 한도가 풀렸다 · 자동으로 이어 간다 (1/3)" || fail "한도가 풀리면 이어 간 줄로 턴이 열린다"
 wait_for "── 턴 끝 ──" || fail "이어 간 턴이 끝난다"
-has "Space ac 취소" && fail "이어 간 뒤 기다리던 줄에는 취소 안내가 없다"
+has "<leader>ac 취소" && fail "이어 간 뒤 기다리던 줄에는 취소 안내가 없다"
 has "Your claude.ai usage limit" && fail "porchr가 보낸 글은 대화에 그리지 않는다"
 keys C-k; sleep 0.2; keys G; sleep 0.2; keys "["; keys "["; sleep 0.2
 wait_for "▌.*▶ 사용량 한도가 풀렸다" || fail "[[로 이어 간 턴의 처음"
@@ -1754,14 +1755,55 @@ SLC="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SLC" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (자동 이어 가기 취소)"
 keys i; text "작업"; keys Enter
-wait_for "· Space ac 취소" || fail "기다리는 줄 (취소)"
+wait_for "· <leader>ac 취소" || fail "기다리는 줄 (취소)"
 keys Escape; sleep 0.2; keys Space; text "ac"
 wait_for "■ 자동으로 이어 가지 않는다: 취소했다" || fail "Space ac로 기다리기를 취소한다"
-has "Space ac 취소" && fail "취소한 기다리기 줄에는 안내가 없다"
+has "<leader>ac 취소" && fail "취소한 기다리기 줄에는 안내가 없다"
 pass "자동 이어 가기: 기다리는 동안 Space ac(턴 멈추기)로 취소"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 unset PORCHR_FAKE_LIMIT PORCHR_TEST_AUTO_CONTINUE_DELAY_MS
 export PORCHR_STATE_DIR="$STATE_BEFORE_LIMIT"
+
+# --- 트리 이름·차례·넓게, 세션 정보 (로드맵 U-a): 코어 RPC 왕복. 트리 r로 이름을 바꾸면 트리·porchr ls에 보이고, <A-j>(tmux M-j)로
+#     같은 폴더의 아래 세션과 자리를 맞바꾸면 코어 차례(porchr ls)도 바뀐다. <leader>bc 세션 정보, 비우고 Enter면 자동 이름으로 ---
+"$BIN" stop > /dev/null
+STATE_BEFORE_UA="$PORCHR_STATE_DIR"
+export PORCHR_STATE_DIR="$TMP/state-ua"; answered
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+UA1="$("$BIN" new --cwd "$SANDBOX")"
+sleep 0.05
+UA2="$("$BIN" new --cwd "$SANDBOX")"
+ui "$UA2" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (U-a)"
+keys Space; text "e"; wait_for "┌ 세션 2개" || fail "트리 (U-a)"
+# 트리 칸 안의 세션 줄만 센다 (오른쪽 알림 상자에도 이름이 보일 수 있다). above A B: A 줄이 B 줄보다 위가 될 때까지 기다린다
+tree_row() { screen | grep -n -- "^│[^│]*·  $1" | head -1 | cut -d: -f1; }
+above() { for _ in $(seq 1 50); do local a b; a="$(tree_row "$1")"; b="$(tree_row "$2")"; [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ] && return 0; sleep 0.1; done; return 1; }
+above "${UA2:0:8}" "${UA1:0:8}" || fail "새 세션이 위: $(screen)"
+text "r"; wait_for "세션 이름 바꾸기 ${UA2:0:8}" || fail "트리 r로 이름 바꾸기 창"
+text "둘째 이름"; keys Enter
+wait_for "이름을 바꿨다: 둘째 이름" || fail "바꾼 이름 알림"
+wait_for "❯.*둘째 이름" || fail "트리에 바꾼 이름 (커서 줄)"
+"$BIN" ls | grep -q "둘째 이름" || fail "코어 목록에도 바꾼 이름: $("$BIN" ls)"
+keys M-j
+above "${UA1:0:8}" "둘째 이름" || fail "<A-j>로 아래 세션과 자리를 맞바꾼다: $(screen)"
+[ "$("$BIN" ls | grep -n "${UA1:0:8}" | cut -d: -f1)" -lt "$("$BIN" ls | grep -n "${UA2:0:8}" | cut -d: -f1)" ] || fail "코어 차례도 바뀐다: $("$BIN" ls)"
+has "❯.*둘째 이름" || fail "커서는 옮긴 세션을 따라간다"
+keys M-k
+above "둘째 이름" "${UA1:0:8}" || fail "<A-k>로 되돌린다: $(screen)"
+pass "트리 r 이름 바꾸기(트리·porchr ls), <A-j> <A-k>로 같은 폴더 안 자리 맞바꾸기(코어 차례), 커서는 세션을 따라간다"
+keys Escape; keys Space; text "bc"
+wait_for "세션 정보 · 둘째 이름" || fail "<leader>bc 세션 정보 창"
+has "둘째 이름 (사용자가 정함)" || fail "이름과 출처"
+has "porchr 세션 id *${UA2}" || fail "porchr 세션 id 전체"
+text "r"; wait_for "세션 이름 바꾸기 ${UA2:0:8}" || fail "정보 창 r로 이름 바꾸기 창"
+keys C-u; keys Enter
+wait_for "자동 이름으로 되돌렸다" || fail "비우고 Enter면 자동 이름으로"
+"$BIN" ls | grep -q "둘째 이름" && fail "코어 목록에서도 사용자 이름이 지워진다: $("$BIN" ls)"
+pass "<leader>bc 세션 정보(이름·출처·id), 창 안 r로 이름 바꾸기, 비우고 Enter면 자동 이름으로"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+"$BIN" stop > /dev/null
+export PORCHR_STATE_DIR="$STATE_BEFORE_UA"
 
 echo "PASS"
