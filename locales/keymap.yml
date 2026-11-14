@@ -267,6 +267,24 @@ keymap.board_copy_prev:
 keymap.session_delete:
   en: "Delete session"
   ko: "세션 지우기"
+keymap.session_rename:
+  en: "Rename session"
+  ko: "세션 이름 바꾸기"
+keymap.session_info:
+  en: "Session info"
+  ko: "세션 정보"
+keymap.session_yank:
+  en: "Copy session id"
+  ko: "세션 id 복사"
+keymap.tree_rename:
+  en: "Rename session"
+  ko: "세션 이름 바꾸기"
+keymap.tree_move_down:
+  en: "Move down (within its folder or main)"
+  ko: "아래로 옮기기 (같은 폴더·main 안에서)"
+keymap.tree_move_up:
+  en: "Move up (within its folder or main)"
+  ko: "위로 옮기기 (같은 폴더·main 안에서)"
 keymap.session_next_waiting:
   en: "Go to session waiting for an answer"
   ko: "답 대기 세션으로"

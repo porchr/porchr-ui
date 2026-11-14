@@ -17,6 +17,8 @@ pub struct Sessions {
     pub list: Vec<SessionInfo>,
     /// 흐름들 (`flow.list`·`flows.changed`·`flows.removed`, ADR-0036, 로드맵 P4-3b). 세션을 바꿔도 남는다
     pub flows: Vec<porchr_proto::FlowInfo>,
+    /// 세션 트리의 폴더 차례 (`folder.order`·`folders.changed`, 로드맵 U-a): 여기 있는 폴더가 이 차례로 위에, 없는 폴더는 그 뒤 이름순
+    pub folder_order: Vec<String>,
     /// 이미 본 기다리는 요청 id (새로 생긴 것만 알린다)
     known: HashSet<String>,
     /// 마지막으로 본 상태가 턴 중이던 세션 (모르는 상태는 이것을 바꾸지 않는다: 더 새 코어의 턴 중 상태를 거쳐도 끝을 놓치지 않게, 검토 R4)
@@ -333,6 +335,7 @@ pub mod tests {
             title: Some(format!("세션 {id}")),
             title_source: None,
             order: None,
+            agent_session_id: None,
             updated_ts: Some(updated),
             cleared_from: None,
             cleared_to: vec![],

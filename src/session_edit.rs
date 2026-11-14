@@ -1,0 +1,217 @@
+//! 세션 이름 바꾸기 창과 세션 정보 창 (로드맵 U-a: 트리 `r`·`session.rename`·`session.info`).
+//!
+//! 이름은 코어가 가진다 (`session.rename`, 사용자가 정한 이름은 자동 이름보다 늘 이긴다). 이 창은 한 줄을 받아 보낼 뿐이고,
+//! 바뀐 이름은 `sessions.changed`로 트리·머리줄에 돌아온다.
+
+use crate::input::TextInput;
+use crate::overlay::{ListKind, ListRow, ListView};
+use porchr_proto::{SessionInfo, TitleSource};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use rust_i18n::t;
+use std::path::Path;
+
+/// 이름 바꾸기 창: 한 줄 입력
+#[derive(Debug)]
+pub struct RenameEdit {
+    pub session_id: String,
+    pub input: TextInput,
+    /// 창을 열 때 보이던 이름 (그대로 Enter면 아무것도 안 한다)
+    before: String,
+    /// 그 이름이 사용자가 정한 것인가 (아니면 비우고 Enter도 아무것도 안 한다: 이미 자동 이름)
+    user: bool,
+}
+
+/// 이름 바꾸기 창에서 키 하나의 결과
+#[derive(Debug, PartialEq)]
+pub enum RenameOut {
+    Handled,
+    Close,
+    /// 이 이름으로 바꾼다 (None이면 자동 이름으로 되돌린다)
+    Submit(Option<String>),
+}
+
+impl RenameEdit {
+    pub fn new(info: &SessionInfo) -> Self {
+        let before = info.title.clone().unwrap_or_default();
+        let mut input = TextInput::default();
+        input.set_text(&before);
+        Self { session_id: info.session_id.clone(), input, before, user: info.title_source == Some(TitleSource::User) }
+    }
+
+    pub fn key(&mut self, key: &KeyEvent) -> RenameOut {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let input = &mut self.input;
+        match key.code {
+            KeyCode::Esc => return RenameOut::Close,
+            KeyCode::Char('c') if ctrl => return RenameOut::Close,
+            KeyCode::Enter => return self.submit(),
+            KeyCode::Backspace if alt => input.delete_word_back(),
+            KeyCode::Char('w') if ctrl => input.delete_word_back(),
+            KeyCode::Char('u') if ctrl => input.delete_to_start(),
+            KeyCode::Backspace => input.backspace(),
+            KeyCode::Char('h') if ctrl => input.backspace(),
+            KeyCode::Delete => input.delete(),
+            KeyCode::Left => input.left(),
+            KeyCode::Right => input.right(),
+            KeyCode::Home => input.home(),
+            KeyCode::Char('a') if ctrl => input.home(),
+            KeyCode::End => input.end(),
+            KeyCode::Char('e') if ctrl => input.end(),
+            KeyCode::Char(c) if !ctrl && !alt => input.insert_char(c),
+            _ => {}
+        }
+        RenameOut::Handled
+    }
+
+    /// 붙여 넣기: 줄바꿈은 공백으로 (이름은 한 줄)
+    pub fn paste(&mut self, text: &str) {
+        self.input.insert_str(&text.replace(['\r', '\n'], " "));
+    }
+
+    fn submit(&self) -> RenameOut {
+        let t = self.input.text().trim();
+        if t.is_empty() {
+            return if self.user { RenameOut::Submit(None) } else { RenameOut::Close };
+        }
+        if t == self.before.trim() {
+            return RenameOut::Close;
+        }
+        RenameOut::Submit(Some(t.to_string()))
+    }
+}
+
+/// 이름의 출처 (정보 창, 알림)
+pub fn source_label(s: Option<TitleSource>) -> String {
+    match s {
+        Some(TitleSource::User) => t!("session_edit.source_user"),
+        Some(TitleSource::Agent) => t!("session_edit.source_agent"),
+        Some(TitleSource::Prompt) | None => t!("session_edit.source_prompt"),
+        Some(TitleSource::Unknown) => t!("session_edit.source_unknown"),
+    }
+    .into_owned()
+}
+
+/// 지금 세션에 대해 화면이 아는 것 (머리줄과 같은 값: 에이전트가 알려 준 것)
+#[derive(Debug, Default)]
+pub struct Live<'a> {
+    pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
+    pub permission_mode: Option<&'a str>,
+    pub login: Option<&'a str>,
+}
+
+/// 세션 정보 창 (`session.info`): 줄마다 [이름, 값], key는 Enter로 복사할 값
+pub fn info_list(i: &SessionInfo, main: Option<&SessionInfo>, live: &Live, sessions_dir: Option<&Path>) -> ListView {
+    let none = || t!("session_edit.none").into_owned();
+    let mut rows: Vec<(String, String)> = vec![];
+    let name = match &i.title {
+        Some(n) => t!("session_edit.name_value", name = n, source = source_label(i.title_source)).into_owned(),
+        None => t!("session_edit.name_none").into_owned(),
+    };
+    rows.push((t!("session_edit.name").into(), name));
+    rows.push((t!("session_edit.porchr_id").into(), i.session_id.clone()));
+    let agent_id = match &i.agent_session_id {
+        Some(a) => a.clone(),
+        None if i.started => t!("session_edit.agent_id_unknown").into_owned(),
+        None => t!("session_edit.agent_id_not_started").into_owned(),
+    };
+    rows.push((t!("session_edit.agent_id", agent = i.agent).into(), agent_id));
+    rows.push((t!("session_edit.folder").into(), i.cwd.clone()));
+    let kind = match (&i.parent_session_id, main) {
+        (Some(p), Some(m)) => t!("session_edit.kind_sub", main = crate::sessions::short(p), name = crate::sessions::label(m)).into_owned(),
+        (Some(p), None) => t!("session_edit.kind_sub", main = crate::sessions::short(p), name = "").trim_end().to_string(),
+        (None, _) => t!("session_edit.kind_main").into_owned(),
+    };
+    rows.push((t!("session_edit.kind").into(), kind));
+    if let Some(n) = i.flow_step {
+        let badge = crate::flow_state::step_badge(n, i.flow_step_name.as_deref().unwrap_or(""));
+        let flow = i.flow_id.as_deref().map(crate::sessions::short).unwrap_or_default();
+        rows.push((t!("session_edit.flow").into(), t!("session_edit.flow_value", step = badge, flow = flow).into_owned()));
+    }
+    rows.push((t!("session_edit.created").into(), crate::search_all::local_time(i.created_ts)));
+    rows.push((t!("session_edit.state").into(), crate::view::peer_state(Some(i))));
+    let model = match (live.model, live.effort) {
+        (Some(m), Some(e)) => format!("{m} · {e}"),
+        (Some(m), None) => m.to_string(),
+        _ => none(),
+    };
+    rows.push((t!("session_edit.model").into(), model));
+    let mode = live.permission_mode.map(str::to_string).or_else(|| i.permission_mode.clone()).unwrap_or_else(|| t!("session_edit.mode_cli").into_owned());
+    rows.push((t!("session_edit.permission_mode").into(), mode));
+    let login = match live.login {
+        Some("subscription") => t!("session_edit.login_subscription").into_owned(),
+        Some(l) => l.to_string(),
+        None => none(),
+    };
+    rows.push((t!("session_edit.login").into(), login));
+    if let Some(dir) = sessions_dir {
+        rows.push((t!("session_edit.dir").into(), dir.join(&i.session_id).display().to_string()));
+    }
+    let rows: Vec<ListRow> = rows
+        .into_iter()
+        .map(|(k, v)| {
+            let mut r = ListRow::new([k, v.clone()]);
+            r.key = Some(v);
+            r
+        })
+        .collect();
+    let mut l = ListView::new(t!("session_edit.info_title", name = crate::sessions::label(i)), rows, "");
+    l.kind = ListKind::SessionInfo { session_id: i.session_id.clone() };
+    l.hint = t!("session_edit.info_hint").into_owned();
+    l
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sessions::tests::info;
+    use porchr_proto::SessionState;
+
+    fn k(c: KeyCode) -> KeyEvent {
+        KeyEvent::new(c, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn rename_submits_only_a_change_and_empty_reverts_a_user_name() {
+        let mut i = info("aaaa1111", SessionState::Idle, 1, 1);
+        i.title = Some("첫 질문".into());
+        i.title_source = Some(TitleSource::Prompt);
+        let mut e = RenameEdit::new(&i);
+        assert_eq!(e.input.text(), "첫 질문", "지금 이름으로 연다");
+        assert_eq!(e.key(&k(KeyCode::Enter)), RenameOut::Close, "그대로면 아무것도 안 한다");
+        e.input.set_text("  ");
+        assert_eq!(e.key(&k(KeyCode::Enter)), RenameOut::Close, "자동 이름을 비우면 이미 자동 이름");
+        e.input.set_text("");
+        for c in "새 이름".chars() {
+            e.key(&k(KeyCode::Char(c)));
+        }
+        e.paste("\n붙임");
+        assert_eq!(e.key(&k(KeyCode::Enter)), RenameOut::Submit(Some("새 이름 붙임".into())), "줄바꿈은 공백");
+        i.title_source = Some(TitleSource::User);
+        let mut e = RenameEdit::new(&i);
+        e.input.set_text("");
+        assert_eq!(e.key(&k(KeyCode::Enter)), RenameOut::Submit(None), "사용자 이름을 비우면 자동 이름으로");
+        assert_eq!(e.key(&k(KeyCode::Esc)), RenameOut::Close);
+    }
+
+    #[test]
+    fn info_rows_have_ids_folder_and_copy_values() {
+        let mut i = info("aaaa1111-2222", SessionState::Idle, 1, 1);
+        (i.title, i.title_source, i.agent_session_id) = (Some("이름".into()), Some(TitleSource::User), Some("cccc3333".into()));
+        let mut m = info("mmmm0000", SessionState::Idle, 1, 1);
+        m.title = Some("메인".into());
+        i.parent_session_id = Some(m.session_id.clone());
+        let live = Live { model: Some("claude-opus-5-5"), effort: Some("high"), permission_mode: Some("auto"), login: Some("subscription") };
+        let l = info_list(&i, Some(&m), &live, Some(Path::new("/st/sessions")));
+        let row = |k: &str| l.rows.iter().find(|r| r.cells[0].contains(k)).map(|r| r.cells[1].clone()).unwrap_or_else(|| panic!("{k}: {:?}", l.rows));
+        assert_eq!(row("이름"), "이름 (사용자가 정함)");
+        assert_eq!(row("porchr 세션 id"), "aaaa1111-2222");
+        assert_eq!(row("claude 세션 id"), "cccc3333");
+        assert_eq!(row("종류"), "sub (main mmmm0000 메인)");
+        assert_eq!(row("모델"), "claude-opus-5-5 · high");
+        assert_eq!(row("세션 폴더"), "/st/sessions/aaaa1111-2222");
+        assert!(l.rows.iter().all(|r| r.key.as_deref() == Some(r.cells[1].as_str())), "Enter는 그 줄의 값을 복사한다");
+        assert!(matches!(l.kind, ListKind::SessionInfo { .. }));
+    }
+}

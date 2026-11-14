@@ -36,6 +36,7 @@ mod search;
 mod screen;
 mod search_all;
 mod setup;
+mod session_edit;
 mod sessions;
 mod theme;
 mod termkeys;
@@ -197,6 +198,7 @@ async fn main() -> Result<()> {
     // 맥락 보드 (단계 5-2). 창을 열지 않아도 읽어 둔다 (Space mm을 누르면 바로 보이게)
     app.load_board().await;
     app.load_flows().await;
+    app.load_folder_order().await;
     // 처음 실행 창 (7-1a, ADR-0024): 답도 설정 파일 값도 없으면 띄운다
     app.load_setup(true).await;
 
@@ -397,6 +399,7 @@ async fn run(
                             && !app.state.search_all.paste(&text, std::time::Instant::now())
                             && !app.state.folder_paste(&text)
                             && !app.state.board_edit_paste(&text)
+                            && !app.state.rename_paste(&text)
                             && !app.state.ask_paste(&text)
                             && app.state.focus == keymap::Focus::Input
                         {

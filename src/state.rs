@@ -101,6 +101,11 @@ pub enum Effect {
     DeleteSessions(Vec<String>),
     /// 세션들을 지우되 main의 sub는 남겨 main으로 올린다 (`children: orphan`, 로드맵 P4-1)
     DeleteSessionsKeepSubs(Vec<String>),
+    /// 트리 차례 (로드맵 U-a): 세션 둘·폴더 둘의 자리를 맞바꾼다 (`session.reorder`·`folder.reorder`)
+    ReorderSession { session_id: String, with: String },
+    ReorderFolder { cwd: String, with: String },
+    /// 세션 이름을 바꾼다 (`session.rename`, 로드맵 U-a). None이면 자동 이름으로
+    RenameSession { session_id: String, title: Option<String> },
     /// 지금 보던 세션이 (다른 곳에서) 지워졌다: 바로 전 세션 → 가장 최근 세션 → 새 세션으로 간다
     LeaveRemoved,
     /// 코어가 없으면 띄우고 다시 붙는다
@@ -211,6 +216,10 @@ pub struct UiState {
     pub(crate) board_return: Focus,
     /// 보드 더하기·고치기 창 (열려 있으면 모든 키를 먼저 받는다)
     pub board_edit: Option<crate::board::BoardEdit>,
+    /// 세션 이름 바꾸기 창 (로드맵 U-a, session_edit.rs)
+    pub rename: Option<crate::session_edit::RenameEdit>,
+    /// 코어의 세션 폴더들이 있는 곳 (세션 정보 창이 보인다). app이 정한다
+    pub sessions_dir: Option<std::path::PathBuf>,
     /// 보드의 미리 보기(`board.preview`): 대화 창이 보여 줄 블록 (막대). 보드를 나가도(입력창으로 가도) 남는다.
     /// 대화 창에 들어가면(커서가 그 블록으로) 또는 보내면 지운다
     pub peek: Option<usize>,
@@ -354,6 +363,8 @@ impl UiState {
             board_pane: Default::default(),
             board_return: Focus::Input,
             board_edit: None,
+            rename: None,
+            sessions_dir: None,
             peek: None,
             body_follow: true,
             confirm: None,
@@ -413,7 +424,7 @@ impl UiState {
 
     /// 터미널 커서 모양: 찾기 줄에 치는 동안은 막대 (nvim 명령줄과 같다)
     pub fn shown_cursor(&self) -> CursorShape {
-        if self.cmdline.is_some() || self.board_edit.is_some() {
+        if self.cmdline.is_some() || self.board_edit.is_some() || self.rename.is_some() {
             CursorShape::Bar
         } else {
             self.cursor_shape
@@ -826,6 +837,19 @@ impl UiState {
         if let Some(effects) = self.board_edit_key(key) {
             return Some(effects);
         }
+        if let Some(e) = self.rename.as_mut() {
+            return Some(match e.key(key) {
+                crate::session_edit::RenameOut::Handled => vec![],
+                crate::session_edit::RenameOut::Close => {
+                    self.rename = None;
+                    vec![]
+                }
+                crate::session_edit::RenameOut::Submit(title) => {
+                    let session_id = self.rename.take().map(|e| e.session_id).unwrap_or_default();
+                    vec![Effect::RenameSession { session_id, title }]
+                }
+            });
+        }
         if let Some(c) = &self.confirm {
             return Some(match c.key(key) {
                 ConfirmOutcome::Yes => {
@@ -844,6 +868,22 @@ impl UiState {
             });
         }
         if let Some(l) = self.list.as_mut() {
+            // 세션 정보: y 세션 id 복사, r 이름 바꾸기 (거르기 글자로 쓰지 않는다)
+            if let ListKind::SessionInfo { session_id } = &l.kind {
+                let id = session_id.clone();
+                match key.code {
+                    KeyCode::Char('y') if key.modifiers.is_empty() => {
+                        self.list = None;
+                        return Some(self.yank_session_id(&id).into_iter().collect());
+                    }
+                    KeyCode::Char('r') if key.modifiers.is_empty() => {
+                        self.list = None;
+                        self.open_rename(&id);
+                        return Some(vec![]);
+                    }
+                    _ => {}
+                }
+            }
             // 앞 세션 보드에서 가져오기: Tab으로 커서 줄을 고르거나 풀고 다음 줄로
             if matches!(l.kind, ListKind::BoardCopy { .. }) && key.code == KeyCode::Tab && key.modifiers.is_empty() {
                 crate::board_state::toggle_copy_mark(l);
@@ -885,6 +925,15 @@ impl UiState {
                     let ids = self.list.take().map(|l| crate::board_state::copy_picked(&l)).unwrap_or_default();
                     if !ids.is_empty() {
                         return Some(vec![Effect::BoardCopy { from, ids }]);
+                    }
+                }
+                (PickerOutcome::Handled, ListKind::SessionInfo { .. }) => {}
+                (PickerOutcome::Close, ListKind::SessionInfo { .. }) => self.list = None,
+                (PickerOutcome::Select(_), ListKind::SessionInfo { .. }) => {
+                    let row = self.list.take().and_then(|l| l.cursor_row().map(|r| (r.cells.first().cloned().unwrap_or_default(), r.key.clone().unwrap_or_default())));
+                    if let Some((what, text)) = row {
+                        self.notify(t!("state.tree_yanked", what = what, text = text));
+                        return Some(self.yanked(Some(Register::chars(text))).into_iter().collect());
                     }
                 }
                 (PickerOutcome::Handled, ListKind::Flow { .. }) => {}
@@ -1268,6 +1317,50 @@ impl UiState {
 
     /// 트리 `y` (`tree.yank`, 로드맵 T9): 커서 줄의 세션 id 전체(폴더 줄이면 폴더 경로)를 복사한다.
     /// 본문 `y`와 같은 길이다: 레지스터에 넣고, 클립보드를 쓰면(`porchr.opt.clipboard`) 시스템 클립보드에도. 글자 단위라 입력창에 `p`로 붙는다
+    /// 이름 바꾸기 창을 연다 (목록에 없는 세션이면 알린다)
+    pub fn open_rename(&mut self, id: &str) {
+        match self.sessions.get(id) {
+            Some(i) => self.rename = Some(crate::session_edit::RenameEdit::new(i)),
+            None => self.notify(t!("state.no_sessions")),
+        }
+    }
+
+    /// 이름 바꾸기 창에 쓰는 중이면 붙여 넣는다
+    pub fn rename_paste(&mut self, text: &str) -> bool {
+        let Some(e) = self.rename.as_mut() else { return false };
+        e.paste(text);
+        true
+    }
+
+    /// 지금 세션 정보 창 (`session.info`). 모델·권한 모드·로그인은 머리줄과 같은 값 (에이전트가 알려 준 것)
+    fn open_session_info(&mut self) {
+        let Some(i) = self.sessions.get(&self.session_id) else {
+            self.notify(t!("state.no_sessions"));
+            return;
+        };
+        let st = &self.transcript.status;
+        let live = crate::session_edit::Live {
+            model: st.model.as_deref(),
+            effort: st.effort.as_ref().and_then(|e| e.level.as_deref()),
+            permission_mode: st.permission_mode.as_deref().or(self.requested_mode.as_deref()),
+            login: st.login.as_deref(),
+        };
+        let main = i.parent_session_id.as_deref().and_then(|p| self.sessions.get(p));
+        let l = crate::session_edit::info_list(i, main, &live, self.sessions_dir.as_deref());
+        self.list = Some(l);
+    }
+
+    /// 세션 id 전체를 복사한다 (`session.yank`, 정보 창 `y`)
+    fn yank_session_id(&mut self, id: &str) -> Option<Effect> {
+        let what = t!("state.yank_session_id");
+        if self.clipboard {
+            self.notify(t!("state.tree_yanked", what = what, text = id));
+        } else {
+            self.notify(t!("state.tree_yanked_register", what = what, text = id));
+        }
+        self.yanked(Some(Register::chars(id.to_string())))
+    }
+
     fn tree_yank(&mut self) -> Option<Effect> {
         let (what, text) = match self.tree.cursor_key(&self.sessions) {
             Some(crate::tree::Key::Session(id)) => (t!("state.yank_session_id"), id),
@@ -1730,6 +1823,9 @@ impl UiState {
             | Action::TreeScopeMain
             | Action::TreeYank
             | Action::TreeToggleWidth
+            | Action::TreeRename
+            | Action::TreeMoveDown
+            | Action::TreeMoveUp
                 if self.focus != Focus::Tree => {}
             Action::TreeDown => self.tree.step(&self.sessions, n),
             Action::TreeUp => self.tree.step(&self.sessions, -n),
@@ -1765,6 +1861,18 @@ impl UiState {
             Action::TreeHalfDown | Action::TreeHalfUp => self.tree.half_page(&self.sessions, a == Action::TreeHalfDown),
             Action::TreeYank => return self.tree_yank(),
             Action::TreeToggleWidth => self.tree.wide = !self.tree.wide,
+            Action::TreeMoveDown | Action::TreeMoveUp => {
+                return match self.tree.move_target(&self.sessions, a == Action::TreeMoveDown) {
+                    Some(crate::tree::MoveTarget::Session { session_id, with }) => Some(Effect::ReorderSession { session_id, with }),
+                    Some(crate::tree::MoveTarget::Folder { cwd, with }) => Some(Effect::ReorderFolder { cwd, with }),
+                    None => None,
+                };
+            }
+            Action::TreeRename => match self.tree.cursor_key(&self.sessions) {
+                Some(crate::tree::Key::Session(id)) => self.open_rename(&id),
+                Some(crate::tree::Key::Folder(_)) => self.notify(t!("session_edit.folder_row")),
+                None => self.notify(t!("state.no_sessions")),
+            },
             Action::TreeScopeMain => self.tree.toggle_main_only(&self.sessions),
             Action::TreeScope => {
                 if self.tree.root.is_none() {
@@ -1795,6 +1903,9 @@ impl UiState {
             | Action::BoardInfo
             | Action::BoardCopyPrev => return self.board_action(a, count),
             Action::SessionDelete => self.confirm_delete(vec![self.session_id.clone()]),
+            Action::SessionRename => self.open_rename(&self.session_id.clone()),
+            Action::SessionInfo => self.open_session_info(),
+            Action::SessionYank => return self.yank_session_id(&self.session_id.clone()),
             Action::SessionNextWaiting => match self.next_waiting() {
                 Some(id) => return Some(Effect::SwitchSession(id)),
                 None => self.notify(t!("state.no_waiting_session")),
@@ -1934,6 +2045,51 @@ mod tests {
             Some(e) => e,
             None => s.handle_key(&k).into_iter().collect(),
         }
+    }
+
+    /// 로드맵 U-a: 지금 세션 이름 바꾸기·정보 창(y id 복사, r 이름 바꾸기, Enter 값 복사)·id 복사, 트리 r·<A-j>
+    #[test]
+    fn rename_info_yank_and_tree_move() {
+        use crate::sessions::tests::info;
+        use porchr_proto::SessionState::Idle;
+        let mut s = fresh();
+        s.clipboard = true;
+        let mut me = info("s", Idle, 2, 2);
+        (me.title, me.title_source) = (Some("첫 질문".into()), Some(porchr_proto::TitleSource::Prompt));
+        s.sessions.set_all(vec![me, info("t", Idle, 1, 1)]);
+        // 이름 바꾸기 창: 지금 이름으로 열고, 고친 이름을 Enter로 보낸다
+        s.handle(Action::SessionRename);
+        assert_eq!(s.rename.as_ref().map(|e| e.input.text().to_string()), Some("첫 질문".into()));
+        assert_eq!(s.shown_cursor(), CursorShape::Bar, "쓰는 동안 막대 커서");
+        press(&mut s, ctrl('u'));
+        typing(&mut s, "새 이름");
+        assert!(s.input.is_empty(), "글자는 입력창에 가지 않는다");
+        assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::RenameSession { session_id: "s".into(), title: Some("새 이름".into()) }]);
+        assert!(s.rename.is_none());
+        // id 복사
+        assert_eq!(s.handle(Action::SessionYank), Some(Effect::Copy("s".into())));
+        // 정보 창: y는 id 복사, r은 이름 바꾸기 창, Enter는 커서 줄의 값
+        s.handle(Action::SessionInfo);
+        assert!(s.list.as_ref().is_some_and(|l| matches!(l.kind, ListKind::SessionInfo { .. })));
+        assert_eq!(press(&mut s, key(KeyCode::Char('y'))), vec![Effect::Copy("s".into())]);
+        assert!(s.list.is_none(), "y는 복사하고 닫는다");
+        s.handle(Action::SessionInfo);
+        press(&mut s, key(KeyCode::Char('r')));
+        assert!(s.list.is_none() && s.rename.as_ref().is_some_and(|e| e.session_id == "s"), "r은 이름 바꾸기 창으로");
+        press(&mut s, key(KeyCode::Esc));
+        s.handle(Action::SessionInfo);
+        press(&mut s, key(KeyCode::Down));
+        assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::Copy("s".into())], "둘째 줄(porchr 세션 id)의 값");
+        // 트리: r은 커서 줄 세션, 폴더 줄은 알린다. <A-j>는 같은 폴더의 아래 세션과 맞바꾸기
+        s.handle(Action::TreeToggle);
+        s.handle(Action::TreeRename);
+        assert_eq!(s.rename.as_ref().map(|e| e.session_id.as_str()), Some("s"), "커서는 지금 세션");
+        press(&mut s, key(KeyCode::Esc));
+        assert_eq!(s.handle(Action::TreeMoveDown), Some(Effect::ReorderSession { session_id: "s".into(), with: "t".into() }));
+        assert_eq!(s.handle(Action::TreeMoveUp), None, "맨 위");
+        s.handle(Action::TreeFirst);
+        s.handle(Action::TreeRename);
+        assert!(s.rename.is_none(), "폴더 줄은 이름이 없다");
     }
 
     /// Ghostty 확인 1~5의 고칠 거리 후보 (로드맵 6-3 T7): 답 창에서 Esc로 입력창에 온 뒤 Tab을 두 번 눌러야 돌아갔다

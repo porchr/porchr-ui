@@ -24,6 +24,13 @@ pub enum Key {
     Session(String),
 }
 
+/// 트리 줄 옮기기의 상대 (`Tree::move_target`)
+#[derive(Debug, Clone, PartialEq)]
+pub enum MoveTarget {
+    Session { session_id: String, with: String },
+    Folder { cwd: String, with: String },
+}
+
 /// 그릴 줄 하나
 #[derive(Debug, Clone)]
 pub struct Row<'a> {
@@ -166,7 +173,8 @@ impl Tree {
                 None => mains.push(i),
             }
         }
-        let newest_first = |v: &mut Vec<&SessionInfo>| v.sort_by_key(|i| std::cmp::Reverse((i.created_ts, i.session_id.clone())));
+        // 코어의 순서 값이 큰 것이 위 (처음엔 만든 시각이라 새것이 위, 사용자가 옮기면 맞바꾼 값. 옛 코어는 만든 시각)
+        let newest_first = |v: &mut Vec<&SessionInfo>| v.sort_by_key(|i| std::cmp::Reverse((i.order.unwrap_or(i.created_ts), i.session_id.clone())));
         newest_first(&mut mains);
         mains
             .into_iter()
@@ -217,13 +225,20 @@ impl Tree {
         }
     }
 
-    /// 줄들: 폴더(main의 경로, 이름순) → 그 안의 main(최근에 만든 것이 위) → 그 main의 sub. 접은 폴더는 폴더 줄만, 접은 main은
-    /// main 줄만. 범위 밖 가족은 뺀다 (`shown`)
+    /// 줄들: 폴더(코어의 폴더 차례, 없는 폴더는 그 뒤 이름순) → 그 안의 main(코어의 순서 값, 처음엔 최근에 만든 것이 위) →
+    /// 그 main의 sub. 접은 폴더는 폴더 줄만, 접은 main은 main 줄만. 범위 밖 가족은 뺀다 (`shown`)
     pub fn rows<'a>(&self, sessions: &'a Sessions) -> Vec<Row<'a>> {
-        let mut folders: BTreeMap<&str, Vec<Family<'a>>> = BTreeMap::new();
+        let mut by_name: BTreeMap<&str, Vec<Family<'a>>> = BTreeMap::new();
         for f in self.shown(sessions) {
-            folders.entry(f.main.cwd.as_str()).or_default().push(f);
+            by_name.entry(f.main.cwd.as_str()).or_default().push(f);
         }
+        let mut folders: Vec<(&str, Vec<Family<'a>>)> = vec![];
+        for cwd in &sessions.folder_order {
+            if let Some((k, v)) = by_name.remove_entry(cwd.as_str()) {
+                folders.push((k, v));
+            }
+        }
+        folders.extend(by_name);
         let mut rows = vec![];
         for (cwd, fams) in folders {
             let collapsed = self.collapsed.contains(cwd);
@@ -542,6 +557,39 @@ impl Tree {
         rows.get(self.cursor_index(&rows)).map(|r| r.key.clone())
     }
 
+    /// `<A-j>` `<A-k>` (로드맵 U-a): 커서 줄과 자리를 맞바꿀, 화면에서 바로 아래·위의 같은 묶음 줄 (폴더끼리, 같은 폴더의 main끼리,
+    /// 같은 main의 sub끼리). 차례는 코어가 가진다 (`session.reorder`·`folder.reorder`). 없으면 None (끝이거나 고르기 중)
+    pub fn move_target(&self, sessions: &Sessions, down: bool) -> Option<MoveTarget> {
+        if self.select.is_some() {
+            return None;
+        }
+        let rows = self.rows(sessions);
+        let at = self.cursor_index(&rows);
+        let me = rows.get(at)?;
+        let same = |r: &Row| match (&me.key, &r.key) {
+            (Key::Folder(_), Key::Folder(_)) => true,
+            (Key::Session(_), Key::Session(_)) => r.session.is_some() && r.parent == me.parent && (me.parent.is_some() || r.cwd == me.cwd),
+            _ => false,
+        };
+        let other = if down { rows[at + 1..].iter().find(|r| same(r)) } else { rows[..at].iter().rev().find(|r| same(r)) }?;
+        // 다른 묶음(다른 폴더·다른 main)을 건너가지 않는다
+        let between = if down { &rows[at + 1..] } else { &rows[..at] };
+        let crosses = |r: &Row| match &me.key {
+            Key::Folder(_) => false,
+            Key::Session(_) if me.parent.is_some() => r.parent.is_none(),
+            Key::Session(_) => matches!(r.key, Key::Folder(_)),
+        };
+        let gap: Vec<&Row> = if down { between.iter().take_while(|r| r.key != other.key).collect() } else { between.iter().rev().take_while(|r| r.key != other.key).collect() };
+        if gap.iter().any(|r| crosses(r)) {
+            return None;
+        }
+        Some(match (&me.key, &other.key) {
+            (Key::Folder(a), Key::Folder(b)) => MoveTarget::Folder { cwd: a.clone(), with: b.clone() },
+            (Key::Session(a), Key::Session(b)) => MoveTarget::Session { session_id: a.clone(), with: b.clone() },
+            _ => return None,
+        })
+    }
+
     /// `d`: 고르기 중이면 고른 것 + 범위, 아니면 커서의 세션
     pub fn delete(&self, sessions: &Sessions) -> TreeOut {
         let rows = self.rows(sessions);
@@ -628,6 +676,47 @@ mod tests {
             Key::Folder(c) => format!("[{c}]"),
             Key::Session(id) => id.clone(),
         }
+    }
+
+    /// 차례는 코어가 (로드맵 U-a): 순서 값이 큰 것이 위, 폴더는 코어의 폴더 차례 → 나머지 이름순.
+    /// `<A-j>` `<A-k>`의 상대는 화면에서 바로 아래·위의 같은 묶음 줄
+    #[test]
+    fn order_values_and_folder_order_and_move_targets() {
+        let mut s = sessions();
+        let mut t = Tree::default();
+        // a1을 a3보다 위로 (코어가 순서 값을 맞바꾼 뒤)
+        for i in s.list.iter_mut() {
+            i.order = Some(match i.session_id.as_str() {
+                "a1" => 4,
+                "a3" => 1,
+                _ => i.created_ts,
+            });
+        }
+        assert_eq!(keys(&t, &s), vec!["[/w/a]", "a1", "a2", "a3", "[/w/b]", "b2", "b1"]);
+        s.folder_order = vec!["/w/b".into(), "/w/gone".into()];
+        assert_eq!(keys(&t, &s), vec!["[/w/b]", "b2", "b1", "[/w/a]", "a1", "a2", "a3"], "코어의 폴더 차례가 먼저, 없는 폴더는 건너뛴다");
+        t.reveal(&s, "a2");
+        assert_eq!(t.move_target(&s, true), Some(MoveTarget::Session { session_id: "a2".into(), with: "a3".into() }));
+        assert_eq!(t.move_target(&s, false), Some(MoveTarget::Session { session_id: "a2".into(), with: "a1".into() }));
+        t.reveal(&s, "a1");
+        assert_eq!(t.move_target(&s, false), None, "폴더 안 맨 위는 다른 폴더로 넘어가지 않는다");
+        t.reveal(&s, "b1");
+        assert_eq!(t.move_target(&s, true), None, "폴더 안 맨 아래");
+        t.goto(&s, 0);
+        assert_eq!(t.move_target(&s, true), Some(MoveTarget::Folder { cwd: "/w/b".into(), with: "/w/a".into() }), "폴더 줄은 폴더끼리");
+        assert_eq!(t.move_target(&s, false), None);
+        // sub는 같은 main의 sub끼리만
+        let mut s2 = Sessions::default();
+        let at = |id: &str, created: u64, parent: Option<&str>| SessionInfo { cwd: "/w".into(), parent_session_id: parent.map(Into::into), ..info(id, SessionState::Idle, created, created) };
+        s2.set_all(vec![at("m1", 1, None), at("m2", 2, None), at("s1", 3, Some("m1")), at("s2", 4, Some("m1")), at("t1", 5, Some("m2"))]);
+        assert_eq!(keys(&t, &s2), vec!["[/w]", "m2", "t1", "m1", "s2", "s1"]);
+        t.reveal(&s2, "s2");
+        assert_eq!(t.move_target(&s2, true), Some(MoveTarget::Session { session_id: "s2".into(), with: "s1".into() }));
+        assert_eq!(t.move_target(&s2, false), None, "main 줄을 넘지 않는다");
+        t.reveal(&s2, "t1");
+        assert_eq!(t.move_target(&s2, true), None, "다른 main의 sub로 넘어가지 않는다");
+        t.reveal(&s2, "m2");
+        assert_eq!(t.move_target(&s2, true), Some(MoveTarget::Session { session_id: "m2".into(), with: "m1".into() }), "main끼리는 sub 줄을 건너뛴다");
     }
 
     #[test]

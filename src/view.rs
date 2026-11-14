@@ -194,6 +194,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     draw_list(f, full, s);
     draw_confirm(f, full, s);
     draw_board_edit(f, full, s);
+    draw_rename(f, full, s);
     // 처음 실행 창은 켤 때 다른 것보다 먼저 뜬다 (키도 먼저 받는다)
     if s.setup.open {
         draw_setup(f, full, s);
@@ -369,6 +370,38 @@ fn draw_board(f: &mut Frame, area: Rect, s: &mut UiState) {
 }
 
 /// 보드 더하기·고치기 창 (가운데 위쪽). 첫 줄이 글, 다음 줄부터 자세히(흐리게). 터미널 커서도 여기 (한글 조합 글자가 여기에 그려진다)
+/// 세션 이름 바꾸기 창 (로드맵 U-a, session_edit.rs): 한 줄 입력, 아래 테두리에 안내
+fn draw_rename(f: &mut Frame, area: Rect, s: &UiState) {
+    let Some(e) = &s.rename else { return };
+    let w = area.width.saturating_sub(4).clamp(24, 72).min(area.width);
+    let inner_w = (w.saturating_sub(4) as usize).max(2);
+    // 넘치면 커서가 보이게 앞을 잘라 그린다
+    let text = e.input.text();
+    let before: String = text[..e.input.cursor().min(text.len())].to_string();
+    let skip = str_width(&before).saturating_sub(inner_w.saturating_sub(1));
+    let mut shown = String::new();
+    let mut col = 0;
+    for ch in text.chars() {
+        let cw = str_width(&ch.to_string());
+        if col >= skip {
+            shown.push(ch);
+        }
+        col += cw;
+    }
+    let h = 3;
+    let rect = Rect { x: area.x + area.width.saturating_sub(w) / 2, y: area.y + area.height.saturating_sub(h) / 3, width: w, height: h };
+    clear_rect(f, area, rect);
+    let hint = truncate(&t!("session_edit.rename_hint"), w.saturating_sub(2) as usize);
+    let panel = Panel::bordered()
+        .title(t!("session_edit.rename_title", id = crate::sessions::short(&e.session_id)).into_owned())
+        .title_bottom(Line::styled(hint, hl(Hl::FloatHint)))
+        .border_style(hl(Hl::FloatBorder).add_modifier(Modifier::BOLD))
+        .padding(Padding::horizontal(1));
+    f.render_widget(Paragraph::new(Line::raw(truncate(&shown, inner_w))).block(panel), rect);
+    let x = rect.x + 2 + (str_width(&before) - skip) as u16;
+    f.set_cursor_position(Position::new(x.min(rect.x + w.saturating_sub(2)), rect.y + 1));
+}
+
 fn draw_board_edit(f: &mut Frame, area: Rect, s: &UiState) {
     let Some(e) = &s.board_edit else { return };
     let w = area.width.saturating_sub(4).clamp(24, 72).min(area.width);
@@ -4650,6 +4683,26 @@ mod tests {
         let first = scr.lines().next().unwrap();
         assert!(first.starts_with("┌ …") && first.contains("정말로 아래 3/4 "), "{scr}");
         assert!(UnicodeWidthStr::width(first) <= 120);
+    }
+
+    /// 이름 바꾸기 창·세션 정보 창 (로드맵 U-a)
+    #[test]
+    fn rename_and_session_info_windows() {
+        use crate::keymap::Action;
+        let mut s = state_with("multiturn", false);
+        with_sessions(&mut s);
+        s.handle(Action::SessionRename);
+        let scr = screen(&mut s, 100, 24);
+        assert!(scr.contains("세션 이름 바꾸기 9da9b80e") && scr.contains("지금 세션 이름"), "{scr}");
+        assert!(scr.contains("Enter 바꾸기 · 비우고 Enter면 자동 이름으로 · Esc 그만두기"), "{scr}");
+        s.rename = None;
+        s.sessions_dir = Some("/st/sessions".into());
+        s.handle(Action::SessionInfo);
+        let scr = screen(&mut s, 120, 30);
+        assert!(scr.contains("세션 정보 · 지금 세션 이름"), "{scr}");
+        assert!(scr.contains("porchr 세션 id") && scr.contains(&s.session_id), "{scr}");
+        assert!(scr.contains("/st/sessions/"), "{scr}");
+        assert!(scr.contains("y 세션 id 복사 · r 이름 바꾸기"), "{scr}");
     }
 
     /// 트리 `e`(U7): 넓게 하면 가장 긴 이름을 자르지 않는다 (화면 폭의 60%까지), 다시 누르면 옵션 폭

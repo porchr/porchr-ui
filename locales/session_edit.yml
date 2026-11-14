@@ -1,0 +1,106 @@
+_version: 2
+session_edit.source_user:
+  en: "set by you"
+  ko: "사용자가 정함"
+session_edit.source_agent:
+  en: "agent title"
+  ko: "에이전트 제목"
+session_edit.source_prompt:
+  en: "first prompt"
+  ko: "첫 질문"
+session_edit.source_unknown:
+  en: "unknown source"
+  ko: "출처 모름"
+session_edit.none:
+  en: "(not known yet)"
+  ko: "(아직 모름)"
+session_edit.name:
+  en: "Name"
+  ko: "이름"
+session_edit.name_value:
+  en: "%{name} (%{source})"
+  ko: "%{name} (%{source})"
+session_edit.name_none:
+  en: "(none yet: the first prompt names it)"
+  ko: "(아직 없음: 첫 질문이 이름이 된다)"
+session_edit.porchr_id:
+  en: "porchr session id"
+  ko: "porchr 세션 id"
+session_edit.agent_id:
+  en: "%{agent} session id"
+  ko: "%{agent} 세션 id"
+session_edit.agent_id_unknown:
+  en: "(the core didn't send it)"
+  ko: "(코어가 보내지 않았다)"
+session_edit.agent_id_not_started:
+  en: "(not started yet)"
+  ko: "(아직 띄우지 않았다)"
+session_edit.folder:
+  en: "Folder"
+  ko: "폴더"
+session_edit.kind:
+  en: "Kind"
+  ko: "종류"
+session_edit.kind_main:
+  en: "main"
+  ko: "main"
+session_edit.kind_sub:
+  en: "sub (main %{main} %{name})"
+  ko: "sub (main %{main} %{name})"
+session_edit.flow:
+  en: "Flow step"
+  ko: "흐름 단계"
+session_edit.flow_value:
+  en: "%{step} (flow %{flow})"
+  ko: "%{step} (흐름 %{flow})"
+session_edit.created:
+  en: "Created"
+  ko: "만든 때"
+session_edit.state:
+  en: "State"
+  ko: "상태"
+session_edit.model:
+  en: "Model · effort"
+  ko: "모델 · effort"
+session_edit.permission_mode:
+  en: "Permission mode"
+  ko: "권한 모드"
+session_edit.mode_cli:
+  en: "(the CLI's own setting)"
+  ko: "(CLI 자기 설정)"
+session_edit.login:
+  en: "Login"
+  ko: "로그인"
+session_edit.login_subscription:
+  en: "subscription"
+  ko: "구독"
+session_edit.dir:
+  en: "Session folder (raw.jsonl, board.md)"
+  ko: "세션 폴더 (원본 raw.jsonl·보드 board.md)"
+session_edit.info_title:
+  en: " Session · %{name} "
+  ko: " 세션 정보 · %{name} "
+session_edit.info_hint:
+  en: "Enter copy this value · y copy session id · r rename · Esc close"
+  ko: "Enter 이 값 복사 · y 세션 id 복사 · r 이름 바꾸기 · Esc 닫기"
+session_edit.rename_title:
+  en: " Rename session %{id} "
+  ko: " 세션 이름 바꾸기 %{id} "
+session_edit.rename_hint:
+  en: "Enter rename · empty Enter: back to the automatic name · Esc cancel"
+  ko: "Enter 바꾸기 · 비우고 Enter면 자동 이름으로 · Esc 그만두기"
+session_edit.folder_row:
+  en: "A folder row has no name to change"
+  ko: "폴더 줄은 바꿀 이름이 없다"
+session_edit.renamed:
+  en: "Renamed: %{name}"
+  ko: "이름을 바꿨다: %{name}"
+session_edit.renamed_auto:
+  en: "Back to the automatic name: %{name}"
+  ko: "자동 이름으로 되돌렸다: %{name}"
+session_edit.rename_failed:
+  en: "Couldn't rename: %{error}"
+  ko: "이름을 바꾸지 못했다: %{error}"
+session_edit.rename_unsupported:
+  en: "This core can't rename sessions (restart the core with the new version: porchr stop)"
+  ko: "이 코어는 세션 이름을 바꾸지 못한다 (새 판 코어로 다시 띄운다: porchr stop)"
