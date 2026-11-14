@@ -79,9 +79,11 @@ line_of() { screen | grep -n -- "$1" | head -1 | cut -d: -f1; }
 keys() { "${TM[@]}" send-keys -t ui "$@"; }
 text() { "${TM[@]}" send-keys -t ui -l "$1"; }
 # UI가 끝나도 화면을 읽을 수 있게 끝난 뒤 잠깐 남겨 둔다
+# 시험 창 높이는 대화 창 위 여백(porchr.opt.transcript_padding_top, 기본 1)만큼 한 줄 높다: 장면의 대화 창 높이는 여백이 기본 0이던 때와
+# 같다 (2026-11-14 기본값을 1로). 여백 자체는 아래 "대화 창 위 여백" 장면과 단위 시험이 본다
 ui() {
   "${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
-  "${TM[@]}" new-session -d -s ui -x 100 -y 34 -c "$SANDBOX" \
+  "${TM[@]}" new-session -d -s ui -x 100 -y 35 -c "$SANDBOX" \
     "env PATH='$PATH' VISUAL='$TMP/fake-editor.sh' EDITOR='$TMP/fake-editor.sh' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' '$UI' $*; echo '[ui 끝남]'; sleep 60"
   wait_for "^porchr · " || fail "UI가 떠야 한다 (머리줄)"
 }
@@ -306,12 +308,12 @@ has "B 세션 작업" || fail "트리에 다른 세션이 보여야 한다"
 keys Up; keys Enter; wait_for "porchr · ${SB:0:8}" || fail "내장 키맵: 트리에서 ↑ Enter로 그 세션으로 (B는 A 뒤에 만들어서 위)"
 keys C-t; sleep 0.3
 has "┌ 세션 [0-9]*개" && fail "Enter 뒤에는 대화 쪽에 있다. 열린 트리를 Ctrl+T로 닫는다"
-"${TM[@]}" resize-window -t ui -x 80 -y 34 >/dev/null 2>&1
+"${TM[@]}" resize-window -t ui -x 80 -y 35 >/dev/null 2>&1
 keys C-t; wait_for "^┌ 세션 [0-9]*개" || fail "80칸이면 트리는 떠 있는 창으로"
 keys Down; keys Enter; wait_for "porchr · ${SA:0:8}" || fail "떠 있는 트리에서 ↓ Enter로 A로 돌아간다"
 sleep 0.3
 has "┌ 세션 [0-9]*개" && fail "떠 있는 트리는 세션을 열면(나가면) 닫힌다"
-"${TM[@]}" resize-window -t ui -x 100 -y 34 >/dev/null 2>&1
+"${TM[@]}" resize-window -t ui -x 100 -y 35 >/dev/null 2>&1
 pass "세션 트리 (내장 키맵): Ctrl+T, ↑ Enter로 바꾸기, 좁으면 떠 있는 창"
 # 벨: UI 창이 뒤에 있을 때 그 세션에 권한 요청이 오면 tmux 창에 벨 표시가 붙는다 (p1-plan 6장 단계 3)
 "${TM[@]}" new-window -d -t ui:1 "sleep 60"
@@ -759,7 +761,7 @@ wait_for "다른 곳에서 지워져서" || fail "보던 세션이 다른 곳에
 wait_for "┌ 세션 1개" || fail "남은 세션이 없으면 같은 폴더에 새 세션을 만든다"
 grep -q "sandbox/other" <<<"$("$BIN" ls)" || fail "새 세션은 지운 세션의 폴더에"
 pass "보던 세션을 다른 곳(porchr rm)에서 지우면 다른 세션으로 (남은 게 없으면 새 세션)"
-"${TM[@]}" resize-window -t ui -x 80 -y 30; sleep 0.3
+"${TM[@]}" resize-window -t ui -x 80 -y 31; sleep 0.3
 keys Escape; keys C-l; sleep 0.2
 has "┌ 세션" && fail "좁으면 트리에서 나갈 때 떠 있는 트리를 닫는다"
 keys Space; text "e"; wait_for "┌ 세션 1개" || fail "좁은 화면에서도 Space e로 (떠 있는) 트리"
@@ -1000,7 +1002,8 @@ wait_for "── 턴 끝 ──" || fail "턴이 끝나야 한다"
 keys Escape; keys C-k; wait_for "▌ ── 턴 끝 ──" || fail "대화 창에 들어가면 커서는 맨 아래 줄 (그 블록에 ▌)"
 [ "$(cur_y)" = "$(( $(line_of "▌ ── 턴 끝 ──") - 1 ))" ] || fail "글자 커서가 맨 아래 줄에 있어야 한다 (커서 줄 $(cur_y))"
 text "{"; wait_for "▌ 정리" || fail "{로 앞 블록(에이전트 글) 처음"
-row() { echo $(( $(line_of "$1") - 1 )); }
+# 화면 줄 → 대화 창 줄 (gg 뒤 j 수): 화면 맨 위 한 줄은 대화 창 위 여백(기본 1)이다
+row() { echo $(( $(line_of "$1") - 2 )); }
 clear_input() { text "ggdG"; sleep 0.2; }
 # 화면에서 감긴 문단: yy → 입력창 P → \$가 둘째 화면 줄로 가면 한 글 줄이다
 text "gg$(row "이 문서는")jyy"; keys C-j; text "P\$"
@@ -1035,7 +1038,7 @@ pass "본문 읽기 전용 버퍼: 맨 아래 줄에서 시작, { 블록, j 화�
 
 # --- 찾기·턴 점프·마크 (묶음 D-3). 같은 대화에서 이어서 ---
 text "gg/항목"; wait_for "^/항목" || fail "/로 찾기 줄이 머리줄 자리(맨 아래 줄)에"
-[ "$(cur_y)" = "33" ] || fail "터미널 커서가 찾기 줄에 있어야 한다 (한글 조합 글자가 여기에 그려진다, 커서 줄 $(cur_y))"
+[ "$(cur_y)" = "$(( $(line_of "^/항목") - 1 ))" ] || fail "터미널 커서가 찾기 줄(맨 아래 줄)에 있어야 한다 (한글 조합 글자가 여기에 그려진다, 커서 줄 $(cur_y))"
 wait_for "\[1/5\]" || fail "치는 동안 찾은 결과"
 keys Escape; sleep 0.2; wait_for "^porchr · " || fail "Esc로 찾기 줄을 닫고 머리줄로"
 text "/항목"; keys Enter; wait_for "/항목 \[1/5\]" || fail "Enter로 찾고 머리줄 오른쪽에 결과"
@@ -1210,7 +1213,7 @@ text "jVk"; keys Space; text "ma"; wait_for "┌ 보드 + 메모 " || fail "visu
 keys Escape; wait_for "입력 · NORMAL" || fail "visual에서 더하면 NORMAL로 (Esc로 창은 그만)"
 pass "맥락 보드: Space ma 지금 블록(첫 줄, 그 턴), visual에서도 (NORMAL로)"
 # 보드에서 고른 메시지를 보며 입력창에 쓴다: p·Enter 뒤 입력창으로 가도 대화 창이 맨 아래로 가지 않는다 (사용자 요청 2026-11-05)
-"${TM[@]}" resize-window -t ui -x 100 -y 14; sleep 0.3
+"${TM[@]}" resize-window -t ui -x 100 -y 15; sleep 0.3
 text "G"; keys C-j; sleep 0.3
 has "› 첫 질문" && fail "낮은 화면이면 첫 질문은 위로 넘어가 있다 (맨 아래를 따라간다)"
 keys C-l; text "G"; wait_for "│❯ · 첫 질문" || fail "보드 맨 아래는 Space ma로 더한 메모"
@@ -1222,7 +1225,7 @@ has "› 첫 질문" || fail "Enter로 원래 메시지에 간 뒤 입력창으�
 keys C-l; text "gg"; keys C-d; wait_for "│❯ · 첫 질문" || fail "보드 Ctrl+d 반 화면 아래"
 keys C-u; wait_for "│❯▾ 결정 1" || fail "보드 Ctrl+u 반 화면 위"
 keys C-h; text "G"; sleep 0.2
-"${TM[@]}" resize-window -t ui -x 100 -y 34; sleep 0.3
+"${TM[@]}" resize-window -t ui -x 100 -y 35; sleep 0.3
 pass "맥락 보드: p·Enter 뒤 입력창에서 써도 대화 창이 그 메시지에 남는다, 보드 Ctrl+d·Ctrl+u"
 # board.md를 직접 고치면 (nvim처럼) 1초쯤 뒤 보드가 바뀐다
 BOARD_M="$("$BIN" board "$SIDM" --path)"
@@ -1247,7 +1250,7 @@ wait_for_gone "▾ 요구사항" || fail "설정에서 빼면 빈 칸은 사라�
 keys C-h; sleep 0.2
 pass "맥락 보드 사용자 칸: A 칸 더하기(설명), 그 칸에 a(▪), K 정보, 설정 파일 칸은 바로 생기고 빼면 사라진다"
 # 좁은 화면(80칸): 오른쪽에 떠 있는 창, 나가면 닫힌다
-"${TM[@]}" resize-window -t ui -x 80 -y 30; sleep 0.3
+"${TM[@]}" resize-window -t ui -x 80 -y 31; sleep 0.3
 has "┌ 맥락 보드" && fail "좁으면 보드에 있지 않을 때는 보드가 숨는다"
 keys Space; text "mm"; wait_for "┌ 맥락 보드 5 " || fail "좁은 화면에서도 Space mm으로 (떠 있는) 보드"
 keys C-h; sleep 0.3
@@ -1355,7 +1358,7 @@ cp -R "$NVIM" "$TMP/brew/Cellar/porchr/9/share/porchr/plugins/porchr-nvim"
 # 깐 porchr인 척: --version만 다른 판으로 답하고 나머지는 진짜에게
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "porchr 9.9.9"; exit 0; }\nexec "%s" "$@"\n' "$BIN" > "$TMP/brew/bin/porchr"; chmod +x "$TMP/brew/bin/porchr"
 "${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
-"${TM[@]}" new-session -d -s ui -x 100 -y 34 -c "$SANDBOX" \
+"${TM[@]}" new-session -d -s ui -x 100 -y 35 -c "$SANDBOX" \
   "env PATH='$PATH' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$TMP/empty-data' '$TMP/brew/bin/porchr-ui' $SIDI; echo '[ui 끝남]'; sleep 60"
 wait_for "^porchr · " || fail "링크로 부른 porchr-ui가 떠야 한다"
 wait_for "입력 · NORMAL" || fail "데이터 폴더가 비어 있으면 실행 파일 옆 ../share/porchr/plugins의 porchr-nvim (Homebrew)"

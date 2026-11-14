@@ -12,7 +12,7 @@
 //! - `porchr.opt.tree_scope` (기본 "under"): 트리의 처음 보기 범위. "under"는 띄운 폴더(`--cwd`)와 그 아래 폴더의 세션, "all"은 모든 세션.
 //!   그 뒤로는 `tree.scope`(porchr-nvim `H`)가 바꾸고 그 porchr-ui를 닫을 때까지 간다 (점검 A 2026-11-09)
 //! - `porchr.opt.board_width` (기본 36, 24~80), `porchr.opt.board_open` (기본 false: true면 처음 띄울 때 맥락 보드를 열어 둔다)
-//! - `porchr.opt.transcript_padding_top` (기본 0, 0~3): 대화 창 맨 위 빈 줄 수. 세션 트리·맥락 보드는 그대로 위 끝까지 닿는다.
+//! - `porchr.opt.transcript_padding_top` (기본 1, 0~3, 0이면 여백 없음. 2026-11-14 사용자 결정으로 0에서 1로): 대화 창 맨 위 빈 줄 수. 세션 트리·맥락 보드는 그대로 위 끝까지 닿는다.
 //!   대화 창이 3줄보다 낮아지면 여백을 줄인다. 대화 칸 오른쪽 위 알림 창도 같이 내려온다 (porchr-ui#1)
 //! - `porchr.opt.clipboard` (기본 ""): "unnamedplus"면 y d c x를 시스템 클립보드에도 넣고 p는 시스템 클립보드에서 꺼낸다
 //!   (nvim `clipboard=unnamedplus`, clipboard.rs)
@@ -225,6 +225,8 @@ use std::time::{Duration, Instant};
 
 /// `porchr.opt.timeoutlen` 기본값 (LazyVim은 300ms)
 const TIMEOUTLEN_MS: u64 = 300;
+/// 대화 창 위 여백의 기본값 (`porchr.opt.transcript_padding_top`, 플러그인 없이 띄워도 같다: `State` 기본값)
+pub const DEFAULT_TRANSCRIPT_PAD_TOP: u16 = 1;
 
 #[derive(Debug, Clone)]
 pub struct ModeDef {
@@ -425,7 +427,7 @@ impl PluginHost {
         };
         let board_width = opt.get::<Option<u16>>("board_width").ok().flatten().unwrap_or(crate::board::DEFAULT_WIDTH).clamp(24, 80);
         let board_open: bool = opt.get("board_open").unwrap_or(false);
-        let transcript_pad_top = opt.get::<Option<u16>>("transcript_padding_top").ok().flatten().unwrap_or(0).clamp(0, 3);
+        let transcript_pad_top = opt.get::<Option<u16>>("transcript_padding_top").ok().flatten().unwrap_or(DEFAULT_TRANSCRIPT_PAD_TOP).clamp(0, 3);
         let clipboard = opt.get::<Option<String>>("clipboard").ok().flatten().is_some_and(|c| c.split(',').any(|x| x.trim() == "unnamedplus"));
         let autoindent: bool = opt.get::<Option<bool>>("autoindent").ok().flatten().unwrap_or(false);
         let normal_after_submit: bool = opt.get::<Option<bool>>("normal_after_submit").ok().flatten().unwrap_or(false);
@@ -1540,7 +1542,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("tree_scope", "under")?;
     opt.set("board_width", crate::board::DEFAULT_WIDTH)?;
     opt.set("board_open", false)?;
-    opt.set("transcript_padding_top", 0)?;
+    opt.set("transcript_padding_top", DEFAULT_TRANSCRIPT_PAD_TOP)?;
     opt.set("clipboard", "")?;
     opt.set("autoindent", false)?;
     opt.set("normal_after_submit", false)?;
@@ -3961,19 +3963,20 @@ mod tests {
 
     #[test]
     fn transcript_padding_top_option() {
-        // porchr-ui#1: 대화 창 위 여백. 기본 0, 0~3으로 자르고, 숫자가 아니면 기본 (tree_width 등 다른 숫자 옵션과 같다)
+        // porchr-ui#1: 대화 창 위 여백. 기본 1 (2026-11-14 사용자 결정), 0~3으로 자르고, 숫자가 아니면 기본 (tree_width 등 다른 숫자 옵션과 같다)
         let pad = |v: &str| {
             let mut h = plugin_src(&format!("{v} porchr.mode.define('n', {{}})")).unwrap();
             let mut st = state();
             h.start(&mut st);
             st.transcript_pad_top
         };
-        assert_eq!(pad(""), 0, "기본 0 (지금 화면 그대로)");
-        assert_eq!(pad("porchr.opt.transcript_padding_top = 1"), 1);
+        assert_eq!(pad(""), 1, "기본 1");
+        assert_eq!(pad("porchr.opt.transcript_padding_top = 0"), 0, "0이면 여백 없음");
         assert_eq!(pad("porchr.opt.transcript_padding_top = 3"), 3);
         assert_eq!(pad("porchr.opt.transcript_padding_top = 99"), 3, "범위 밖은 끝 값으로");
-        assert_eq!(pad("porchr.opt.transcript_padding_top = -1"), 0, "음수는 숫자 옵션처럼 기본으로");
-        assert_eq!(pad("porchr.opt.transcript_padding_top = true"), 0, "숫자가 아니면 기본");
+        assert_eq!(pad("porchr.opt.transcript_padding_top = -1"), 1, "음수는 숫자 옵션처럼 기본으로");
+        assert_eq!(pad("porchr.opt.transcript_padding_top = true"), 1, "숫자가 아니면 기본");
+        assert_eq!(UiState::new("s".into(), "/w".into(), None).transcript_pad_top, 1, "플러그인 없이 띄워도 같은 기본값");
     }
 
     #[test]
