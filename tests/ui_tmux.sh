@@ -24,6 +24,7 @@
 #       Claude Code 자체 세션끼리 메시지(로드맵 P4-4: 다른 Claude 세션의 글로 연 턴의 받은 글 줄, [[로 그 턴 처음, Enter로 에이전트가 받은 글 그대로)
 #       대화 창 위 여백(porchr-ui#1: transcript_padding_top = 1이면 가운데 칸 맨 위 줄만 비고 트리·보드는 위 끝까지)
 #       사용량 한도 자동 이어 가기(로드맵 P4-4b: 기다리는 줄과 취소 키, 이어 간 줄, 보낸 글은 그리지 않는다, [[로 그 턴 처음, Space ac로 취소)
+#       트리 이름·차례·세션 정보(로드맵 U-a: 트리 r 이름 바꾸기, <A-j> <A-k> 같은 폴더 안 자리 맞바꾸기와 코어 차례, <leader>bc, 비우고 Enter면 자동 이름)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -1763,5 +1764,46 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 unset PORCHR_FAKE_LIMIT PORCHR_TEST_AUTO_CONTINUE_DELAY_MS
 export PORCHR_STATE_DIR="$STATE_BEFORE_LIMIT"
+
+# --- 트리 이름·차례·넓게, 세션 정보 (로드맵 U-a): 코어 RPC 왕복. 트리 r로 이름을 바꾸면 트리·porchr ls에 보이고, <A-j>(tmux M-j)로
+#     같은 폴더의 아래 세션과 자리를 맞바꾸면 코어 차례(porchr ls)도 바뀐다. <leader>bc 세션 정보, 비우고 Enter면 자동 이름으로 ---
+"$BIN" stop > /dev/null
+STATE_BEFORE_UA="$PORCHR_STATE_DIR"
+export PORCHR_STATE_DIR="$TMP/state-ua"; answered
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+UA1="$("$BIN" new --cwd "$SANDBOX")"
+sleep 0.05
+UA2="$("$BIN" new --cwd "$SANDBOX")"
+ui "$UA2" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (U-a)"
+keys Space; text "e"; wait_for "┌ 세션 2개" || fail "트리 (U-a)"
+# 트리 칸 안의 세션 줄만 센다 (오른쪽 알림 상자에도 이름이 보일 수 있다). above A B: A 줄이 B 줄보다 위가 될 때까지 기다린다
+tree_row() { screen | grep -n -- "^│[^│]*·  $1" | head -1 | cut -d: -f1; }
+above() { for _ in $(seq 1 50); do local a b; a="$(tree_row "$1")"; b="$(tree_row "$2")"; [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ] && return 0; sleep 0.1; done; return 1; }
+above "${UA2:0:8}" "${UA1:0:8}" || fail "새 세션이 위: $(screen)"
+text "r"; wait_for "세션 이름 바꾸기 ${UA2:0:8}" || fail "트리 r로 이름 바꾸기 창"
+text "둘째 이름"; keys Enter
+wait_for "이름을 바꿨다: 둘째 이름" || fail "바꾼 이름 알림"
+wait_for "❯.*둘째 이름" || fail "트리에 바꾼 이름 (커서 줄)"
+"$BIN" ls | grep -q "둘째 이름" || fail "코어 목록에도 바꾼 이름: $("$BIN" ls)"
+keys M-j
+above "${UA1:0:8}" "둘째 이름" || fail "<A-j>로 아래 세션과 자리를 맞바꾼다: $(screen)"
+[ "$("$BIN" ls | grep -n "${UA1:0:8}" | cut -d: -f1)" -lt "$("$BIN" ls | grep -n "${UA2:0:8}" | cut -d: -f1)" ] || fail "코어 차례도 바뀐다: $("$BIN" ls)"
+has "❯.*둘째 이름" || fail "커서는 옮긴 세션을 따라간다"
+keys M-k
+above "둘째 이름" "${UA1:0:8}" || fail "<A-k>로 되돌린다: $(screen)"
+pass "트리 r 이름 바꾸기(트리·porchr ls), <A-j> <A-k>로 같은 폴더 안 자리 맞바꾸기(코어 차례), 커서는 세션을 따라간다"
+keys Escape; keys Space; text "bc"
+wait_for "세션 정보 · 둘째 이름" || fail "<leader>bc 세션 정보 창"
+has "둘째 이름 (사용자가 정함)" || fail "이름과 출처"
+has "porchr 세션 id *${UA2}" || fail "porchr 세션 id 전체"
+text "r"; wait_for "세션 이름 바꾸기 ${UA2:0:8}" || fail "정보 창 r로 이름 바꾸기 창"
+keys C-u; keys Enter
+wait_for "자동 이름으로 되돌렸다" || fail "비우고 Enter면 자동 이름으로"
+"$BIN" ls | grep -q "둘째 이름" && fail "코어 목록에서도 사용자 이름이 지워진다: $("$BIN" ls)"
+pass "<leader>bc 세션 정보(이름·출처·id), 창 안 r로 이름 바꾸기, 비우고 Enter면 자동 이름으로"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+"$BIN" stop > /dev/null
+export PORCHR_STATE_DIR="$STATE_BEFORE_UA"
 
 echo "PASS"
