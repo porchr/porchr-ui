@@ -243,6 +243,8 @@ pub struct UiState {
     pub which_key: Option<WhichKey>,
     /// 안내 문구에 보여 줄 동작의 키 ("Ctrl+X", "Space ac"). 내장 키맵이면 내장 키, 플러그인이면 플러그인이 묶은 키
     pub key_names: HashMap<Action, String>,
+    /// leader 키의 이름 ("Space", ","): 키맵 목록 제목에 (키 이름은 `<leader>ap`로 쓴다). 플러그인이 정한다
+    pub leader_name: Option<String>,
     /// 키맵 목록 창의 줄 (모드, 키, 설명)
     pub keymap_rows: Vec<ListRow>,
     /// 바로 전에 보던 세션 (`session.other`)
@@ -367,6 +369,7 @@ impl UiState {
             list: None,
             which_key: None,
             key_names: crate::keymap::builtin_key_names().into_iter().collect(),
+            leader_name: None,
             keymap_rows: crate::keymap::BUILTIN.iter().map(|(place, key, a)| ListRow::new([place.label(), (*key).into(), a.label()])).collect(),
             prev_session: None,
             tasks_jump: 0,
@@ -1809,7 +1812,11 @@ impl UiState {
                 self.list = Some(ListView::new(t!("state.window_keys_title", place = place), rows, t!("state.window_keys_empty")));
             }
             Action::KeymapList => {
-                self.list = Some(ListView::new(t!("state.keymap_title", n = self.keymap_rows.len()), self.keymap_rows.clone(), t!("state.keymap_empty")));
+                let title = match &self.leader_name {
+                    Some(l) => t!("state.keymap_title_leader", n = self.keymap_rows.len(), leader = l),
+                    None => t!("state.keymap_title", n = self.keymap_rows.len()),
+                };
+                self.list = Some(ListView::new(title, self.keymap_rows.clone(), t!("state.keymap_empty")));
             }
             Action::NotifyHistory => self.list = Some(self.history_list()),
             Action::ThemePick => self.list = Some(self.theme_list()),

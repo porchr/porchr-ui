@@ -454,18 +454,18 @@ has "플러그인: porchr-nvim" && fail "읽은 플러그인은 알림 창에 �
 has "Enter 보내기" && fail "porchr-nvim은 바닥 안내 줄을 끈다 (hintline = false)"
 keys Space; wait_for "q → +나가기" || fail "Space를 누르고 잠깐 있으면 which-key 창이 떠야 한다"
 has "a → +에이전트" || fail "which-key 창에 묶음 이름"
-text "q"; wait_for "┌ Space q " || fail "묶음으로 들어가면 which-key 창이 바로 바뀐다"
+text "q"; wait_for "┌ <leader>q " || fail "묶음으로 들어가면 which-key 창이 바로 바뀐다"
 keys Escape; sleep 0.2
-has "┌ Space" && fail "Esc로 which-key 창을 닫는다"
+has "┌ <leader>" && fail "Esc로 which-key 창을 닫는다"
 keys C-q; sleep 0.3
 has "\[ui 끝남\]" && fail "porchr-nvim은 내장 전역 키(Ctrl+Q)를 끈다 (builtin_keys = false)"
 keys Space; text "sk"; wait_for "키맵 (" || fail "Space sk 키맵 목록"
 has "NORMAL·VISUAL·V-LINE  *h  *왼쪽" && fail "숨긴 기본 이동은 목록 뒤로 간다"
-text "나가"; wait_for "Space qq  나가기" || fail "키맵 목록을 글로 거른다"
-has "Space ac" && fail "거르면 맞지 않는 줄은 빠진다"
+text "나가"; wait_for "<leader>qq  나가기" || fail "키맵 목록을 글로 거른다"
+has "<leader>ac" && fail "거르면 맞지 않는 줄은 빠진다"
 keys Escape; sleep 0.2
 keys Space; text "sk"; wait_for "키맵 (" || fail "Space sk 키맵 목록 (다시)"
-text "멈추"; wait_for "Space ac  턴 멈추기" || fail "키맵 목록에 Space ac"
+text "멈추"; wait_for "<leader>ac  턴 멈추기" || fail "키맵 목록에 Space ac"
 keys Escape; sleep 0.2
 keys Space; text "sk"; wait_for "키맵 (" || fail "Space sk 키맵 목록 (또)"
 text "다음"; wait_for "NORMAL·VISUAL·V-LINE·V-…  *w  *다음 단어" || fail "같은 키·동작은 모드를 한 줄로 합친다 (V-BLOCK까지 넷, 칸이 모자라 줄인다)"
@@ -1415,7 +1415,7 @@ keys Space; text "ab"; wait_for "도는 백그라운드 작업이 없다" || fai
 text "i"; text "빌드는 백그라운드로"; keys Enter
 wait_for "── 턴 끝 ──" || fail "첫 턴 끝"
 wait_for "↻ 백그라운드 2 · local_bash Build the core · general-purpose Review the diff" || fail "턴이 끝나도 도는 작업 둘이 입력창 밑에 (받은 종류·설명 그대로)"
-has "Review the diff… · Space ab 가기$" || fail "100칸에서는 다 들어가지 않는 진행 수를 빼고 …, 키 안내는 남긴다"
+has "Review the diff… · <leader>ab 가기$" || fail "100칸에서는 다 들어가지 않는 진행 수를 빼고 …, 키 안내는 남긴다"
 [ "$(line_of '↻ 백그라운드 2')" = "$(( $(line_of '^porchr · ') - 1 ))" ] || fail "백그라운드 작업 줄은 머리줄 바로 위"
 [ "$(line_of '↻ 백그라운드 2')" = "$(( $(line_of '^└') + 1 ))" ] || fail "입력창 바로 밑"
 wait_for "^porchr · .* effort xhigh" || fail "머리줄 모델 옆 effort (get_settings의 applied.effort)"
@@ -1452,7 +1452,7 @@ keys Space; wait_for "a → +agent" || fail "영어 which-key 창에 porchr-nvim
 has "q → +quit" || fail "영어 which-key 창의 묶음 이름 (나가기)"
 keys Escape; sleep 0.2
 keys Space; text "sk"; wait_for "Keymap (" || fail "영어 키맵 목록"
-text "background"; wait_for "Space ab  Go to background task" || fail "영어 키맵 목록에 porchr-nvim 설명 (Space ab)"
+text "background"; wait_for "<leader>ab  Go to background task" || fail "영어 키맵 목록에 porchr-nvim 설명 (Space ab)"
 keys Escape; sleep 0.2
 keys Space; text "n"; wait_for "Notifications (" || fail "영어 지난 알림 창"
 has "Plugins: " || fail "지난 알림에 영어 기록 (읽은 플러그인)"
@@ -1556,7 +1556,7 @@ PY
 ui "$MM" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (우편함)"
 wait_for "⇢ sub ${SUBW:0:8} \"w를 맡아 줘\" · 도는 중 (Enter)" || fail "session_spawn 블록에 띄운 sub 줄 (이름·상태)"
-wait_for "⇉ 도는 sub 1 · w를 맡아 줘 도는 중 · Space as 가기" || fail "입력창 밑에 도는 sub 줄"
+wait_for "⇉ 도는 sub 1 · w를 맡아 줘 도는 중 · <leader>as 가기" || fail "입력창 밑에 도는 sub 줄"
 OUT="$("$BIN" send "$SUBW" "끝나면 이것도")"; grep -q "대기" <<<"$OUT" || fail "도는 sub에 보낸 글은 대기: $OUT"
 keys Space; text "e"; wait_for "w를 맡아 줘.*✉1" || fail "트리 sub 줄에 우편함에 기다리는 글 수"
 keys Space; text "e"; sleep 0.3
@@ -1739,10 +1739,10 @@ ui "$SLI" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (자동 이어 가기)"
 keys i; text "긴 작업"; keys Enter
 wait_for "You've hit your limit" || fail "한도 안내 글은 그대로 보인다"
-wait_for "⏸ 사용량 한도 · .*에 풀림 · .*에 자동으로 이어 간다 (1/3) · Space ac 취소" || fail "기다리는 줄과 취소 키"
+wait_for "⏸ 사용량 한도 · .*에 풀림 · .*에 자동으로 이어 간다 (1/3) · <leader>ac 취소" || fail "기다리는 줄과 취소 키"
 wait_for "▶ 사용량 한도가 풀렸다 · 자동으로 이어 간다 (1/3)" || fail "한도가 풀리면 이어 간 줄로 턴이 열린다"
 wait_for "── 턴 끝 ──" || fail "이어 간 턴이 끝난다"
-has "Space ac 취소" && fail "이어 간 뒤 기다리던 줄에는 취소 안내가 없다"
+has "<leader>ac 취소" && fail "이어 간 뒤 기다리던 줄에는 취소 안내가 없다"
 has "Your claude.ai usage limit" && fail "porchr가 보낸 글은 대화에 그리지 않는다"
 keys C-k; sleep 0.2; keys G; sleep 0.2; keys "["; keys "["; sleep 0.2
 wait_for "▌.*▶ 사용량 한도가 풀렸다" || fail "[[로 이어 간 턴의 처음"
@@ -1754,10 +1754,10 @@ SLC="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SLC" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (자동 이어 가기 취소)"
 keys i; text "작업"; keys Enter
-wait_for "· Space ac 취소" || fail "기다리는 줄 (취소)"
+wait_for "· <leader>ac 취소" || fail "기다리는 줄 (취소)"
 keys Escape; sleep 0.2; keys Space; text "ac"
 wait_for "■ 자동으로 이어 가지 않는다: 취소했다" || fail "Space ac로 기다리기를 취소한다"
-has "Space ac 취소" && fail "취소한 기다리기 줄에는 안내가 없다"
+has "<leader>ac 취소" && fail "취소한 기다리기 줄에는 안내가 없다"
 pass "자동 이어 가기: 기다리는 동안 Space ac(턴 멈추기)로 취소"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null

@@ -560,7 +560,7 @@ impl PluginHost {
         }
         let mut merged: Vec<Row> = vec![];
         for m in &r.maps {
-            let keys = display_keys(&m.keys, &self.leader);
+            let keys = display_keys(&m.keys);
             if let Binding::Action(a) = m.binding {
                 names.entry(a).or_insert_with(|| keys.clone());
             }
@@ -591,6 +591,7 @@ impl PluginHost {
         }
         st.key_names = names;
         st.keymap_rows = rows;
+        st.leader_name = Some(key_name(&self.leader));
     }
 
     /// 묶음 하나의 설명: desc, 없으면 동작 이름표
@@ -624,6 +625,11 @@ impl PluginHost {
         }
     }
 
+    /// 누른 키 중 leader 키를 `<leader>`로 (which-key 제목·showcmd)
+    fn as_leader(&self, keys: &[String]) -> Vec<String> {
+        keys.iter().map(|k| if *k == self.leader { "<leader>".to_string() } else { k.clone() }).collect()
+    }
+
     /// 지금 누른 앞 키 다음에 누를 수 있는 키들 (키 순서)
     fn which_key(&self, win: Focus) -> Option<WhichKey> {
         let mode = self.mode.as_ref()?;
@@ -642,7 +648,7 @@ impl PluginHost {
             if entries.iter().any(|(t, _)| *t == token) {
                 continue;
             }
-            let key = display_keys(std::slice::from_ref(&token), &self.leader);
+            let key = display_keys(std::slice::from_ref(next));
             let prefix: Vec<String> = m.keys[..=buf.len()].to_vec();
             let entry = if m.keys.len() == buf.len() + 1 {
                 WhichEntry { key, label: self.describe(&r, m), group: false }
@@ -658,7 +664,7 @@ impl PluginHost {
             // 다음 키가 모두 숨긴 것이면 창을 띄우지 않는다
             return None;
         }
-        Some(WhichKey { prefix: display_keys(buf, &self.leader), entries: entries.into_iter().map(|(_, e)| e).collect() })
+        Some(WhichKey { prefix: display_keys(&self.as_leader(buf)), entries: entries.into_iter().map(|(_, e)| e).collect() })
     }
 
     /// 기다리던 앞 키와 숫자 접두를 버린다 (기다리는 연산자는 남는다)
@@ -682,7 +688,7 @@ impl PluginHost {
         }
         // leader 묶음은 which-key 창이 보여 준다
         if self.pending_keys.first().is_some_and(|k| *k != self.leader) {
-            s.push_str(&display_keys(&self.pending_keys, &self.leader).replace(' ', ""));
+            s.push_str(&display_keys(&self.as_leader(&self.pending_keys)).replace(' ', ""));
         }
         st.showcmd = (!s.is_empty()).then_some(s);
     }
@@ -1041,7 +1047,7 @@ impl PluginHost {
                 Binding::Mode(m) => Run::Mode(m.clone()),
                 Binding::Lua(k) => Run::Lua(self.lua.registry_value::<Function>(k).ok()),
             };
-            (run, display_keys(&r.maps[i].keys, &self.leader).replace(' ', ""))
+            (run, display_keys(&r.maps[i].keys).replace(' ', ""))
         };
         // 연산자 뒤: 이동·텍스트 객체·같은 연산자(dd)만 받는다. 다른 것은 연산자를 그만둔다
         if let Some(p) = self.op.take() {
@@ -1259,7 +1265,7 @@ impl PluginHost {
             .maps
             .iter()
             .filter(|m| m.mode == mode && m.win == Some(st.focus) && !m.hidden)
-            .map(|m| ListRow::new([display_keys(&m.keys, &self.leader), self.describe(&r, m)]))
+            .map(|m| ListRow::new([display_keys(&m.keys), self.describe(&r, m)]))
             .collect();
         // 맨 끝에 모든 키 보기. 트리는 뺀다: porchr-ui·플러그인과 따로 서는 도구로 보고 바깥 키를 보이지 않는다 (로드맵 6-3 T3,
         // 저장소 나누기는 P3)
@@ -1515,7 +1521,7 @@ impl PluginHost {
     pub fn hints(&self, win: Focus) -> Vec<String> {
         let Some(mode) = &self.mode else { return vec![] };
         let r = self.reg.borrow();
-        let line = |m: &Mapping| format!("{} {}", display_keys(&m.keys, &self.leader), self.describe(&r, m));
+        let line = |m: &Mapping| format!("{} {}", display_keys(&m.keys), self.describe(&r, m));
         let local = r.maps.iter().filter(|m| &m.mode == mode && m.win == Some(win)).map(line);
         local.chain(r.maps.iter().filter(|m| &m.mode == mode && m.win.is_none()).map(line)).collect()
     }
@@ -1898,31 +1904,36 @@ fn normalize_named(inner: &str) -> Result<String, String> {
     Ok(compose(c, a, s, &name))
 }
 
-/// 안내에 보여 줄 키 표기: "<leader>c" → "Space c", "<C-d>" → "Ctrl+d", "<CR>" → "Enter"
-fn display_keys(keys: &[String], leader: &str) -> String {
+/// 안내에 보여 줄 키 표기: "<leader>c" → "<leader>c" (LazyVim 문서처럼, leader가 무엇인지는 키맵 목록 제목에), "<C-d>" → "Ctrl+d",
+/// "<CR>" → "Enter", "<Space>"(진짜 Space 키) → "Space"
+fn display_keys(keys: &[String]) -> String {
     // `<` 글자 하나(`<lt>`로 묶은 것)는 이름 붙은 키가 아니다
     let named = |k: &str| k.len() > 2 && k.starts_with('<') && k.ends_with('>');
-    let show = |k: &str| -> String {
-        let k = if k == "<leader>" { leader } else { k };
-        match k {
-            "<Space>" => "Space".into(),
-            "<CR>" => "Enter".into(),
-            "<Esc>" => "Esc".into(),
-            _ if named(k) && k.starts_with("<C-") => format!("Ctrl+{}", &k[3..k.len() - 1]),
-            _ if named(k) && k.starts_with("<A-") => format!("Alt+{}", &k[3..k.len() - 1]),
-            _ if named(k) => k[1..k.len() - 1].to_string(),
-            _ => k.to_string(),
-        }
-    };
     let mut out = String::new();
     for (i, k) in keys.iter().enumerate() {
-        let d = show(k);
-        if i > 0 && (d.chars().count() > 1 || out.chars().last().is_some_and(|_| named(&keys[i - 1]))) {
+        let d = key_name(k);
+        let after_leader = i > 0 && keys[i - 1] == "<leader>";
+        if i > 0 && !after_leader && (d.chars().count() > 1 || out.chars().last().is_some_and(|_| named(&keys[i - 1]))) {
             out.push(' ');
         }
         out.push_str(&d);
     }
     out
+}
+
+/// 키 하나의 이름 (`display_keys`). leader 자체를 보일 때(키맵 목록 제목)도 쓴다
+fn key_name(k: &str) -> String {
+    let named = |k: &str| k.len() > 2 && k.starts_with('<') && k.ends_with('>');
+    match k {
+        "<leader>" => "<leader>".into(),
+        "<Space>" => "Space".into(),
+        "<CR>" => "Enter".into(),
+        "<Esc>" => "Esc".into(),
+        _ if named(k) && k.starts_with("<C-") => format!("Ctrl+{}", &k[3..k.len() - 1]),
+        _ if named(k) && k.starts_with("<A-") => format!("Alt+{}", &k[3..k.len() - 1]),
+        _ if named(k) => k[1..k.len() - 1].to_string(),
+        _ => k.to_string(),
+    }
 }
 
 /// 두벌식 자판에서 한글 자모 → 같은 자리의 영문 키 (입력을 받지 않는 모드에서만 쓴다: S9).
@@ -2009,8 +2020,13 @@ mod tests {
         assert_eq!(k(KeyCode::Char('d'), KeyModifiers::CONTROL), "<C-d>");
         assert_eq!(k(KeyCode::Enter, KeyModifiers::ALT), "<A-CR>");
         assert_eq!(k(KeyCode::Char(' '), KeyModifiers::NONE), "<Space>");
-        assert_eq!(display_keys(&parse_keys("<leader>c").unwrap(), "<Space>"), "Space c");
-        assert_eq!(display_keys(&parse_keys("gg").unwrap(), "<Space>"), "gg");
+        assert_eq!(display_keys(&parse_keys("<leader>c").unwrap()), "<leader>c");
+        assert_eq!(display_keys(&parse_keys("<leader>ap").unwrap()), "<leader>ap");
+        assert_eq!(display_keys(&parse_keys("gg").unwrap()), "gg");
+        assert_eq!(display_keys(&parse_keys("<C-d>").unwrap()), "Ctrl+d");
+        assert_eq!(display_keys(&parse_keys("<Space>x").unwrap()), "Space x", "진짜 Space 키는 그대로");
+        assert_eq!(key_name("<Space>"), "Space");
+        assert_eq!(key_name(","), ",");
     }
 
     #[test]
@@ -2735,7 +2751,7 @@ mod tests {
         let mut st = state();
         h.start(&mut st);
         press(&mut h, &mut st, "<leader>ui");
-        assert!(!st.input_shown && st.focus == Focus::Transcript, "Space ui로 끄면 대화 창으로");
+        assert!(!st.input_shown && st.focus == Focus::Transcript, "<leader>ui로 끄면 대화 창으로");
         assert_eq!(press(&mut h, &mut st, "<C-j>"), vec![Effect::TmuxPane('D')], "입력창이 꺼져 있으면 대화 아래는 tmux");
         press(&mut h, &mut st, "<leader>ui");
         assert!(st.input_shown && st.focus == Focus::Input, "다시 켜면 입력창으로");
@@ -2755,7 +2771,7 @@ mod tests {
         assert!(press(&mut h, &mut st, "<C-x>").is_empty(), "builtin_keys = false: 내장 전역 키(Ctrl+X)는 꺼진다");
         press(&mut h, &mut st, "<Tab>");
         assert_eq!(st.focus, Focus::Input, "Tab(내장 영역 바꾸기)도 꺼진다");
-        assert_eq!(st.key_name(Action::Cancel), Some("Space ac"), "안내 문구는 플러그인이 묶은 키를 쓴다");
+        assert_eq!(st.key_name(Action::Cancel), Some("<leader>ac"), "안내 문구는 플러그인이 묶은 키를 쓴다");
         assert_eq!(st.key_name(Action::FocusNext), None, "묶지 않은 동작은 안내하지 않는다");
         // INSERT의 입력창 글 편집 키는 남는다
         press(&mut h, &mut st, "i");
@@ -2786,7 +2802,7 @@ mod tests {
         press(&mut h, &mut st, "<Esc>");
         assert_eq!(st.focus, Focus::Input, "Esc는 답 창에 오기 전 창(입력창)으로");
         press(&mut h, &mut st, "<leader>aa");
-        assert_eq!(st.focus, Focus::Permission, "Space aa로 답 창에");
+        assert_eq!(st.focus, Focus::Permission, "<leader>aa로 답 창에");
     }
 
     #[test]
@@ -2800,16 +2816,16 @@ mod tests {
         st.sessions.set_all(vec![info("s", porchr_proto::SessionState::Idle, 1, 1), other]);
         assert_eq!(press(&mut h, &mut st, "<leader>aj"), vec![Effect::SwitchSession("other".into())]);
         press(&mut h, &mut st, "<leader>,");
-        assert!(st.picker.is_some(), "Space , 세션 고르기");
+        assert!(st.picker.is_some(), "<leader>, 세션 고르기");
         press(&mut h, &mut st, "jk");
         assert_eq!(st.picker.as_ref().unwrap().filter.text(), "jk", "고르기 창이 열려 있으면 j/k도 거르기 글자다");
         press(&mut h, &mut st, "<Esc>");
         press(&mut h, &mut st, "<leader>e");
-        assert!(st.tree.open && st.focus == Focus::Tree, "Space e 세션 트리 (열면 트리로)");
+        assert!(st.tree.open && st.focus == Focus::Tree, "<leader>e 세션 트리 (열면 트리로)");
         let hints = h.hints(st.focus);
         assert_eq!(hints.first().map(String::as_str), Some("j 아래"), "트리에 있으면 트리 전용 키가 먼저: {hints:?}");
-        assert!(hints.iter().any(|x| x == "Space , 세션 고르기"), "{hints:?}");
-        assert!(hints.iter().any(|x| x == "Space ac 턴 멈추기"), "{hints:?}");
+        assert!(hints.iter().any(|x| x == "<leader>, 세션 고르기"), "{hints:?}");
+        assert!(hints.iter().any(|x| x == "<leader>ac 턴 멈추기"), "{hints:?}");
         // 이벤트는 통신 모양(camelCase) 그대로 플러그인에 간다
         let end = fixture("interrupt").into_iter().find(|e| e.kind == "turn_ended" && e.payload["stopReason"] == "cancelled").unwrap();
         h.on_event(&end, &mut st);
@@ -2875,11 +2891,11 @@ mod tests {
         assert!(!st.footer, "porchr-nvim은 바닥 안내 줄을 끈다");
         assert!(h.deadline(&st).is_none(), "기다리는 앞 키가 없으면 깨울 때도 없다");
         press(&mut h, &mut st, "<leader>");
-        assert!(h.deadline(&st).expect("Space 다음을 기다린다") > Instant::now(), "timeoutlen(300ms) 뒤에 깨운다");
+        assert!(h.deadline(&st).expect("<leader>다음을 기다린다") > Instant::now(), "timeoutlen(300ms) 뒤에 깨운다");
         h.on_deadline(&mut st);
         assert!(st.which_key.is_none(), "시간이 되기 전에는 띄우지 않는다");
         let wk = which_key_now(&mut h, &mut st);
-        assert_eq!(wk.prefix, "Space");
+        assert_eq!(wk.prefix, "<leader>");
         let find = |k: &str| wk.entries.iter().find(|e| e.key == k).map(|e| (e.label.clone(), e.group));
         assert_eq!(find("q"), Some(("나가기".into(), true)));
         assert_eq!(find("a"), Some(("에이전트".into(), true)));
@@ -2888,10 +2904,10 @@ mod tests {
         assert!(h.deadline(&st).is_none(), "창이 뜬 뒤에는 시간 제한 없이 기다린다");
         press(&mut h, &mut st, "a");
         let wk = st.which_key.clone().expect("묶음으로 들어가면 바로 고친다");
-        assert_eq!(wk.prefix, "Space a");
+        assert_eq!(wk.prefix, "<leader>a");
         assert!(wk.entries.iter().any(|e| e.key == "c" && e.label == "턴 멈추기"), "{wk:?}");
         press(&mut h, &mut st, "<BS>");
-        assert_eq!(st.which_key.as_ref().map(|w| w.prefix.as_str()), Some("Space"), "BS는 한 키 뒤로");
+        assert_eq!(st.which_key.as_ref().map(|w| w.prefix.as_str()), Some("<leader>"), "BS는 한 키 뒤로");
         press(&mut h, &mut st, "<Esc>");
         assert!(st.which_key.is_none() && h.pending_keys.is_empty(), "Esc는 그만두기");
         assert!(press(&mut h, &mut st, "q").is_empty(), "그만둔 뒤 q는 묶이지 않은 키");
@@ -2934,8 +2950,9 @@ mod tests {
         let mut st = state();
         h.start(&mut st);
         press(&mut h, &mut st, "<leader>sk");
-        let l = st.list.as_ref().expect("Space sk 키맵 목록");
-        assert!(l.rows.iter().any(|r| r.cells == ["NORMAL", "Space qq", "나가기"]), "{:?}", l.rows);
+        let l = st.list.as_ref().expect("<leader>sk 키맵 목록");
+        assert!(l.title.contains("<leader> = Space"), "제목에 leader가 무엇인지: {}", l.title);
+        assert!(l.rows.iter().any(|r| r.cells == ["NORMAL", "<leader>qq", "나가기"]), "{:?}", l.rows);
         assert!(l.rows.iter().any(|r| r.cells == ["INSERT·REPLACE", "Esc", "NORMAL"]), "모드마다 (같은 키는 모드를 합쳐 한 줄)");
         assert!(!l.rows.iter().any(|r| r.cells[0].starts_with("내장")), "builtin_keys = false면 내장 키는 목록에 없다");
         press(&mut h, &mut st, "qq");
@@ -2945,7 +2962,7 @@ mod tests {
         st.notify("첫 알림");
         st.notify("둘째 알림");
         press(&mut h, &mut st, "<leader>n");
-        let l = st.list.as_ref().expect("Space n 지난 알림");
+        let l = st.list.as_ref().expect("<leader>n 지난 알림");
         assert_eq!(l.rows[0].cells[2], "둘째 알림", "새것부터");
         assert_eq!(l.rows[0].cells[..2], ["0초 전", "정보"]);
     }
@@ -2977,7 +2994,7 @@ mod tests {
         h.start(&mut st);
         assert!(st.footer, "hintline 기본은 true");
         assert_eq!(h.timeoutlen, Duration::from_millis(50));
-        assert_eq!(st.key_name(Action::Quit), Some("Space x"), "플러그인이 묶은 키가 먼저");
+        assert_eq!(st.key_name(Action::Quit), Some("<leader>x"), "플러그인이 묶은 키가 먼저");
         assert_eq!(st.key_name(Action::Cancel), Some("Ctrl+X"), "묶지 않은 동작은 내장 키");
         assert_eq!(press(&mut h, &mut st, "<C-x>"), vec![Effect::Cancel], "builtin_keys 기본(true)이면 내장 전역 키가 남는다");
         assert!(st.keymap_rows.iter().any(|r| r.cells[0] == "내장 · 어디서나"), "키맵 목록에 내장 키도");
@@ -2996,7 +3013,7 @@ mod tests {
         let users: Vec<usize> = st.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, crate::model::Item::User { .. })).map(|(i, _)| i).collect();
         st.set_board(Board { items: vec![item("b1", BoardKind::Decision, "결정", false, Some(st.transcript.seqs[users[0]])), item("b2", BoardKind::Todo, "할 일", false, None)], ..Default::default() });
         press(&mut h, &mut st, "<leader>mm");
-        assert_eq!(st.focus, Focus::Board, "Space mm 열면 보드로");
+        assert_eq!(st.focus, Focus::Board, "<leader>mm 열면 보드로");
         let rows = |st: &UiState| st.board_pane.cursor_index(&st.board_pane.rows(st.board.as_ref().unwrap()));
         press(&mut h, &mut st, "j");
         assert_eq!(rows(&st), 1, "보드에서 j는 보드 줄 (블록이 아니다)");
@@ -3038,7 +3055,7 @@ mod tests {
         assert_eq!(st.focus, Focus::Transcript, "Ctrl+h 대화 쪽으로");
         // Space ma: 지금 블록을 더하는 창 (원래 메시지는 그 블록). visual이면 고른 글을 넣고 NORMAL로
         press(&mut h, &mut st, "<leader>ma");
-        let e = st.board_edit.take().expect("Space ma 더하기 창");
+        let e = st.board_edit.take().expect("<leader>ma 더하기 창");
         assert_eq!(e.target, crate::board::EditTarget::Add { seq: Some(st.transcript.seqs[st.selected]) });
         press(&mut h, &mut st, "q");
         assert!(st.board_pane.open, "보드 밖의 q는 보드를 닫지 않는다");
@@ -3197,7 +3214,7 @@ mod tests {
         let mut st = tree_state();
         h.start(&mut st);
         assert!(press(&mut h, &mut st, "<leader>fN").is_empty());
-        assert!(st.folder_pick.is_some(), "Space fN: 폴더 골라 새 세션 창");
+        assert!(st.folder_pick.is_some(), "<leader>fN: 폴더 골라 새 세션 창");
         // 창이 모든 키를 먼저 받는다 (j는 글자, Esc는 닫기)
         press(&mut h, &mut st, "j");
         assert_eq!(st.folder_pick.as_ref().map(|f| f.text().to_string()).as_deref(), Some("j"));
@@ -3273,13 +3290,13 @@ mod tests {
         h.start(&mut st);
         assert_eq!((h.theme.as_deref(), h.icons.as_deref()), (Some("terminal"), Some("plain")), "porchr-nvim은 정하지 않는다 (기본값 그대로)");
         press(&mut h, &mut st, "<leader>uC");
-        assert!(st.list.as_ref().is_some_and(|l| matches!(l.kind, crate::overlay::ListKind::Theme { .. })), "Space uC 테마 고르기");
+        assert!(st.list.as_ref().is_some_and(|l| matches!(l.kind, crate::overlay::ListKind::Theme { .. })), "<leader>uC 테마 고르기");
         press(&mut h, &mut st, "<C-n>");
         assert_eq!(crate::theme::current().name, "catppuccin-latte", "Ctrl+N으로 미리 보기");
         press(&mut h, &mut st, "<Esc>");
         assert!(st.list.is_none());
         assert_eq!(crate::theme::current().name, "terminal", "Esc는 되돌린다");
-        assert!(st.keymap_rows.iter().any(|r| r.cells.iter().any(|c| c == "Space uC")), "키맵 목록에도");
+        assert!(st.keymap_rows.iter().any(|r| r.cells.iter().any(|c| c == "<leader>uC")), "키맵 목록에도");
         // 플러그인이 정하는 기본값, state 표
         let mut h = plugin_src("porchr.opt.theme = 'catppuccin-mocha' porchr.opt.icons = 'nerd' porchr.mode.define('n', {}) \
             porchr.keymap.set('n', 'x', function() local s = porchr.state() porchr.notify(s.theme .. ' ' .. s.icons) end)")

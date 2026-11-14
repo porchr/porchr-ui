@@ -99,6 +99,9 @@ state.window_keys_empty:
 state.keymap_title:
   en: " Keymap (%{n}) "
   ko: " 키맵 (%{n}개) "
+state.keymap_title_leader:
+  en: " Keymap (%{n}) · <leader> = %{leader} "
+  ko: " 키맵 (%{n}개) · <leader> = %{leader} "
 state.keymap_empty:
   en: "No matching keys"
   ko: "맞는 키가 없다"
