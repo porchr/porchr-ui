@@ -134,6 +134,14 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     if !lines.is_empty() {
         f.render_widget(Paragraph::new(lines), tasks);
     }
+    // 대화 창 맨 위 여백 (`porchr.opt.transcript_padding_top`). 트리·보드는 위 끝까지 그대로고, 빈 줄은 위에서 칠한 Normal 바탕이다.
+    // 대화 창이 낮으면 여백이 먼저 줄어든다 (대화 창과 아래 창 사이 틈은 그 앞에서 정했다). 에이전트 줄을 떼기 전에, 그 한 줄을 늘 남기고
+    // 정한다: 턴이 시작하고 끝날 때 여백이 흔들리지 않게 (검토 R5)
+    let pad = s.transcript_pad_top.min(body.height.saturating_sub(TRANSCRIPT_PAD_MIN_ROWS + 1));
+    let body = Rect { y: body.y + pad, height: body.height - pad, ..body };
+    // 알림 창도 대화 칸 오른쪽 위에 붙은 그대로 같이 내린다
+    notice_area.y += pad;
+    notice_area.height = notice_area.height.saturating_sub(pad);
     // 에이전트 줄: 대화 맨 아래 한 줄 (Claude Code가 진행 상태를 보여 주는 자리)
     let body = match agent_line(s) {
         Some(line) => {
@@ -143,13 +151,6 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         }
         None => body,
     };
-    // 대화 창 맨 위 여백 (`porchr.opt.transcript_padding_top`). 트리·보드는 위 끝까지 그대로고, 빈 줄은 위에서 칠한 Normal 바탕이다.
-    // 대화 창이 낮으면 여백이 먼저 줄어든다 (대화 창과 아래 창 사이 틈은 그 앞에서 정했다)
-    let pad = s.transcript_pad_top.min(body.height.saturating_sub(TRANSCRIPT_PAD_MIN_ROWS));
-    let body = Rect { y: body.y + pad, height: body.height - pad, ..body };
-    // 알림 창도 대화 칸 오른쪽 위에 붙은 그대로 같이 내린다
-    notice_area.y += pad;
-    notice_area.height = notice_area.height.saturating_sub(pad);
     draw_transcript(f, body, s);
     if let Some(v) = ask {
         draw_ask(f, perm, s, v);
@@ -2697,29 +2698,30 @@ fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
         }
         Item::Flow(f) => prefixed_rows("── ", &format!("{}{} ──", flow_link_text(f), enter_mark(Some(f.target()), cx)), width, hl(Hl::Info), hl(Hl::Info)),
         Item::AutoContinue { ev, live } => {
-            let (mark, text, style) = auto_continue_text(ev, *live, cx);
-            prefixed_rows(mark, &text, width, style, style)
+            let (icon, text, style) = auto_continue_text(ev, *live, cx);
+            prefixed_rows(&format!("{} ", icons::get(icon)), &text, width, style, style)
         }
     }
 }
 
 /// 사용량 한도 자동 이어 가기 줄 (로드맵 P4-4b, Claude Code 터미널의 알림 줄처럼): 기다리는 중이면 이어 갈 시각과 취소 키,
 /// 이어 갔으면 몇 번째인지, 그만뒀으면 까닭. porchr가 보낸 글은 그리지 않는다 (기록 `porchr events`에 있다)
-pub fn auto_continue_text(ev: &porchr_proto::AutoContinue, live: bool, cx: &Cx) -> (&'static str, String, Style) {
+pub fn auto_continue_text(ev: &porchr_proto::AutoContinue, live: bool, cx: &Cx) -> (Icon, String, Style) {
     use porchr_proto::{AutoContinueState as S, AutoContinueStop as R};
-    let resets = clock(ev.resets_at * 1000);
+    let resets_ms = ev.resets_at.saturating_mul(1000);
+    let resets = clock(resets_ms);
     let n = ev.attempt.unwrap_or(0);
     match ev.state {
         S::Waiting => {
-            let mut text = t!("view.auto_waiting", resets = resets, at = clock(ev.continue_at.unwrap_or(ev.resets_at * 1000)), n = n, max = ev.max_attempts).into_owned();
+            let mut text = t!("view.auto_waiting", resets = resets, at = clock(ev.continue_at.unwrap_or(resets_ms)), n = n, max = ev.max_attempts).into_owned();
             if live {
                 if let Some(k) = cx.cancel_key {
                     text.push_str(&t!("view.auto_cancel_key", key = k));
                 }
             }
-            ("⏸ ", text, if live { hl(Hl::AgentBusy) } else { dim() })
+            (Icon::AutoWaiting, text, if live { hl(Hl::AgentBusy) } else { dim() })
         }
-        S::Continued => ("▶ ", t!("view.auto_continued", n = n, max = ev.max_attempts).into_owned(), hl(Hl::Info)),
+        S::Continued => (Icon::AutoContinued, t!("view.auto_continued", n = n, max = ev.max_attempts).into_owned(), hl(Hl::Info)),
         S::Stopped | S::Unknown => {
             let why = match ev.reason {
                 Some(R::MaxAttempts) => t!("view.auto_why_max", max = ev.max_attempts),
@@ -2731,7 +2733,7 @@ pub fn auto_continue_text(ev: &porchr_proto::AutoContinue, live: bool, cx: &Cx) 
                 Some(R::Failed) => t!("view.auto_why_failed"),
                 Some(R::Unknown) | None => t!("view.auto_why_unknown"),
             };
-            ("■ ", t!("view.auto_stopped", why = why).into_owned(), dim())
+            (Icon::AutoStopped, t!("view.auto_stopped", why = why).into_owned(), dim())
         }
     }
 }
@@ -4800,6 +4802,17 @@ mod tests {
         assert!(!c.contains("Your claude.ai"), "porchr가 보낸 글은 그리지 않는다");
         let (_, m, _) = auto_continue_text(&ev(auto(S::Stopped, None, Some(R::MaxAttempts))), false, &cx);
         assert_eq!(m, "자동으로 이어 가지 않는다: 잇달아 3번 이어 갔다 (글을 보내면 다시 센다)");
+        let (_, r, _) = auto_continue_text(&ev(auto(S::Stopped, None, Some(R::CoreRestarted))), false, &cx);
+        assert_eq!(r, "자동으로 이어 가지 않는다: 코어가 다시 떴다");
+        // 취소 안내는 그 UI의 실제 턴 멈추기 키 (플러그인 없이는 내장 Ctrl+X, 검토 R7)
+        let s = UiState::new("s".into(), "/".into(), None);
+        let (_, k, _) = auto_continue_text(&ev(auto(S::Waiting, Some(1), None)), true, &Cx::of(&s));
+        assert!(k.ends_with(" · Ctrl+X 취소"), "{k}");
+        // 말이 안 되는 시각에도 멈추지 않는다 (검토 R6)
+        let mut far = ev(auto(S::Waiting, Some(1), None));
+        far.resets_at = u64::MAX;
+        far.continue_at = None;
+        let _ = auto_continue_text(&far, true, &cx);
         // 블록 원문(Y)은 이어 간 줄이면 보낸 글
         let it = Item::AutoContinue { ev: ev(auto(S::Continued, Some(1), None)), live: false };
         assert!(item_source(&it, "/").is_some_and(|t| t.starts_with("Your claude.ai")));
@@ -5078,7 +5091,8 @@ mod tests {
         assert!((4..6).contains(&low_h), "낮은 화면의 여백 0 본문 높이 {low_h}");
         s.transcript_pad_top = 3;
         screen(&mut s, w, 10);
-        assert_eq!(s.body_height, 3, "여백은 대화 창 3줄을 남길 만큼만");
+        // 대화 창 3줄과 에이전트 줄 자리 1줄을 늘 남긴다: 턴이 시작해 에이전트 줄이 생겨도 여백이 흔들리지 않는다 (검토 R5)
+        assert_eq!(s.body_height, 4, "여백은 대화 창 3줄 + 에이전트 줄 자리를 남길 만큼만");
         s.transcript_pad_top = 0;
         screen(&mut s, w, 6);
         let tiny_h = s.body_height;

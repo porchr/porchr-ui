@@ -708,8 +708,10 @@ impl Transcript {
         for it in self.items[..i].iter().rev() {
             match it {
                 Item::Output(o) if o.kind == AgentOutputKind::PeerMessage => return true,
-                Item::Output(_) | Item::Error { .. } => continue,
-                Item::TurnEnd { .. } | Item::Cleared { .. } | Item::Flow(_) | Item::AutoContinue { .. } => return false,
+                // 이어 간 줄은 턴을 연 줄 (사용자 글처럼 턴 가운데), 기다리기·그만둠 줄은 출력 줄처럼 건너뛴다 (검토 R2)
+                Item::AutoContinue { ev, .. } if ev.state == porchr_proto::AutoContinueState::Continued => return true,
+                Item::Output(_) | Item::Error { .. } | Item::AutoContinue { .. } => continue,
+                Item::TurnEnd { .. } | Item::Cleared { .. } | Item::Flow(_) => return false,
                 _ => return true,
             }
         }
@@ -950,13 +952,12 @@ impl Transcript {
                 }
                 self.items.push(output_item(o))
             }
-            // 사용량 한도 자동 이어 가기 (로드맵 P4-4b): 기다리기 뒤에 이어 갔다·그만둠이 오면 앞 기다리기 줄은 끝난 것
+            // 사용량 한도 자동 이어 가기 (로드맵 P4-4b): 코어의 기다리기는 세션마다 하나라서, 새 줄이 오면 앞 기다리기 줄은 끝난 것
+            // (새 기다리기도: 에이전트가 스스로 연 턴이 또 한도로 끝나면 코어는 앞 기다리기를 새것으로 바꾼다, 검토 R1)
             EventBody::AutoContinue(a) => {
-                if a.state != porchr_proto::AutoContinueState::Waiting {
-                    for it in self.items.iter_mut() {
-                        if let Item::AutoContinue { live, .. } = it {
-                            *live = false;
-                        }
+                for it in self.items.iter_mut() {
+                    if let Item::AutoContinue { live, .. } = it {
+                        *live = false;
                     }
                 }
                 if a.state == porchr_proto::AutoContinueState::Continued {
@@ -1406,9 +1407,25 @@ pub mod tests {
         feed(&mut t, vec![auto(S::Continued, Some(1), None), agent("이어서 한다", Some("a"))]);
         assert!(matches!(t.items[2], Item::AutoContinue { live: false, .. }), "이어 간 뒤 기다리기 줄은 끝났다");
         assert_eq!(t.turn_starts(), vec![0, 3], "이어 간 줄이 턴을 연다");
-        assert!(!t.items.iter().any(|i| matches!(i, Item::User { .. } if !matches!(i, Item::User { text, .. } if text == "일"))), "보낸 글은 사용자 글로 그리지 않는다");
+        // 이어 간 줄 바로 뒤에 다른 CLI 세션의 글이 와도 같은 턴 (검토 R2)
+        let peer = EventBody::AgentOutput(porchr_proto::AgentOutput { kind: AgentOutputKind::PeerMessage, source: "user".into(), text: Some("ping".into()), raw: Value::Null, meta: None });
+        let mut u = Transcript::default();
+        feed(&mut u, vec![EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", true)), auto(S::Waiting, Some(1), None), auto(S::Continued, Some(1), None), peer.clone()]);
+        assert_eq!(u.turn_starts(), vec![2], "받은 글은 이어 간 턴 가운데");
+        // 기다리기 줄은 출력 줄처럼 건너뛴다: 턴 끝 뒤 기다리기 줄 다음의 받은 글은 새 턴
+        let mut w = Transcript::default();
+        feed(&mut w, vec![EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", true)), auto(S::Waiting, Some(1), None), peer]);
+        assert_eq!(w.turn_starts(), vec![2]);
         feed(&mut t, vec![EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", true)), auto(S::Waiting, Some(2), None), auto(S::Stopped, None, Some(R::Cancelled))]);
         assert!(!t.items.iter().any(|i| matches!(i, Item::AutoContinue { live: true, .. })), "취소한 기다리기는 끝났다");
+        // 기다리기를 새 기다리기가 바꾸면(에이전트가 스스로 연 턴이 또 한도로 끝났다) 앞 줄은 끝났다 (검토 R1)
+        feed(&mut t, vec![auto(S::Waiting, Some(2), None), agent("스스로 연 턴", Some("b")), EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", true)), auto(S::Waiting, Some(2), None)]);
+        let live: Vec<bool> = t.items.iter().filter_map(|i| if let Item::AutoContinue { live, .. } = i { Some(*live) } else { None }).collect();
+        assert_eq!(live.iter().filter(|l| **l).count(), 1, "{live:?}");
+        assert_eq!(live.last(), Some(&true));
+        // 코어가 다시 뜨면 그만둠(core_restarted)이 온다
+        feed(&mut t, vec![auto(S::Stopped, None, Some(R::CoreRestarted))]);
+        assert!(!t.items.iter().any(|i| matches!(i, Item::AutoContinue { live: true, .. })));
     }
 
     /// 시험용 받은 글 이벤트 (로드맵 P4-2b)
