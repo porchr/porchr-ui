@@ -1038,7 +1038,7 @@ pass "본문 읽기 전용 버퍼: 맨 아래 줄에서 시작, { 블록, j 화�
 
 # --- 찾기·턴 점프·마크 (묶음 D-3). 같은 대화에서 이어서 ---
 text "gg/항목"; wait_for "^/항목" || fail "/로 찾기 줄이 머리줄 자리(맨 아래 줄)에"
-[ "$(cur_y)" = "$(( $(line_of "^/항목") - 1 ))" ] || fail "터미널 커서가 찾기 줄(맨 아래 줄)에 있어야 한다 (한글 조합 글자가 여기에 그려진다, 커서 줄 $(cur_y))"
+[ "$(cur_y)" = "$(( $("${TM[@]}" display -p -t ui '#{pane_height}') - 1 ))" ] && [ "$(cur_y)" = "$(( $(line_of "^/항목") - 1 ))" ] || fail "터미널 커서가 찾기 줄(화면 맨 아래 줄)에 있어야 한다 (한글 조합 글자가 여기에 그려진다, 커서 줄 $(cur_y))"
 wait_for "\[1/5\]" || fail "치는 동안 찾은 결과"
 keys Escape; sleep 0.2; wait_for "^porchr · " || fail "Esc로 찾기 줄을 닫고 머리줄로"
 text "/항목"; keys Enter; wait_for "/항목 \[1/5\]" || fail "Enter로 찾고 머리줄 오른쪽에 결과"
@@ -1712,14 +1712,17 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 unset PORCHR_FAKE_PEER
 export PORCHR_STATE_DIR="$STATE_BEFORE_PEER"
 
-# --- 대화 창 위 여백 (porchr-ui#1): 사용자 init.lua에 porchr.opt.transcript_padding_top = 1이면 가운데 칸(대화 창) 맨 위 한 줄만 비고,
-#     세션 트리·맥락 보드는 그대로 화면 위 끝까지 닿는다. 트리 + 보드 + 대화 60칸이 들어가게 140칸으로 띄운다
+# --- 대화 창 위 여백 (porchr-ui#1): 기본(transcript_padding_top 1, 2026-11-14)이면 가운데 칸(대화 창) 맨 위 한 줄만 비고, 세션 트리·맥락
+#     보드는 그대로 화면 위 끝까지 닿는다. init.lua에 = 0이면 여백 없음. 트리 + 보드 + 대화 60칸이 들어가게 140칸으로 띄운다
 #     (트리가 열려 있어 머리줄은 `┘porchr`로 시작한다. 그래서 ui 대신 직접 띄운다. 깐 porchr-nvim은 앞에서 지웠다: 복사본을 --plugin으로) ---
-printf 'porchr.opt.transcript_padding_top = 1\nporchr.opt.tree_open = true\nporchr.opt.board_open = true\n' > "$TMP/init.lua"
+printf 'porchr.opt.tree_open = true\nporchr.opt.board_open = true\n' > "$TMP/init.lua"
 SPAD="$("$BIN" new --cwd "$SANDBOX")"
-"${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
-"${TM[@]}" new-session -d -s ui -x 140 -y 34 -c "$SANDBOX" \
-  "env PATH='$PATH' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' '$UI' $SPAD --plugin '$TMP/nvim-copy'; echo '[ui 끝남]'; sleep 60"
+ui_pad() {
+  "${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
+  "${TM[@]}" new-session -d -s ui -x 140 -y 34 -c "$SANDBOX" \
+    "env PATH='$PATH' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' '$UI' $SPAD --plugin '$TMP/nvim-copy'; echo '[ui 끝남]'; sleep 60"
+}
+ui_pad
 wait_for "┘porchr · ${SPAD:0:8}" || fail "트리를 연 채 떠야 한다 (위 여백)"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (위 여백)"
 keys i; text "여백 시험"; keys Enter
@@ -1727,7 +1730,14 @@ wait_for "── 턴 끝 ──" || fail "턴이 끝나야 한다 (위 여백)"
 TOP="$(screen | sed -n 1p)"; SECOND="$(screen | sed -n 2p)"
 grep -q '^┌[^┐]*┐ *┌ 맥락 보드 ' <<<"$TOP" || fail "맨 위 줄: 트리·보드는 위 끝부터, 그 사이 가운데 칸은 빈 줄: $TOP"
 grep -q '^│[^│]*│  › 여백 시험' <<<"$SECOND" || fail "대화 창 첫 줄은 둘째 줄로 내려온다: $SECOND"
-pass "대화 창 위 여백: transcript_padding_top = 1이면 가운데 칸 맨 위 줄만 비고 트리·보드는 위 끝까지"
+pass "대화 창 위 여백: 기본(1)이면 가운데 칸 맨 위 줄만 비고 트리·보드는 위 끝까지"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf 'porchr.opt.transcript_padding_top = 0\nporchr.opt.tree_open = true\nporchr.opt.board_open = true\n' > "$TMP/init.lua"
+ui_pad
+wait_for "── 턴 끝 ──" || fail "다시 띄운 UI (여백 0)"
+TOP="$(screen | sed -n 1p)"
+grep -q '^┌[^┐]*┐  › 여백 시험.*┌ 맥락 보드 ' <<<"$TOP" || fail "transcript_padding_top = 0이면 대화 창 첫 줄이 화면 맨 위: $TOP"
+pass "대화 창 위 여백: = 0이면 여백 없음"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 rm "$TMP/init.lua"
 

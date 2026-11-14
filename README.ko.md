@@ -169,7 +169,7 @@ porchr ui [SESSION] [OPTIONS]
 ### 세션 안에서 권한 모드 바꾸기
 
 - 동작 `permission_mode.next` (porchr-nvim 입력창 `Shift+Tab`, NORMAL·INSERT, 내장 키 없음): 지금 세션의 권한 모드를 Claude Code 터미널의 Shift+Tab과 같은 차례로 다음 것으로 바꾼다: default → acceptEdits → plan → bypassPermissions(그렇게 띄운 세션만) → auto(계정에서 켜졌을 때만) → default. Claude Code가 거절한 모드는 건너뛴다 (건너뛴 것은 기록에). 바뀐 모드는 알림과 머리줄에. claude가 아직 안 떴으면 코어가 띄운 뒤 바꾼다 (RPC `session.permission_mode.set`)
-- 새 세션을 어떤 모드로 띄울지는 위의 처음 실행 창이다. 세션 안에서 바꾼 모드는 claude를 다시 띄우면 그 세션에 정한 모드로 돌아간다
+- 새 세션을 어떤 모드로 띄울지는 위의 처음 실행 창이다. 세션 안에서 바꾼 모드는 이어가기로 claude를 다시 띄워도 남는다 (코어가 claude가 마지막으로 알린 모드를 넘긴다: Claude Code의 `--resume`과 같다). 새 대화는 그 세션에 정한 모드로 뜬다
 
 ### 폴더 골라 새 세션
 

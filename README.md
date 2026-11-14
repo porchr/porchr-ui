@@ -169,7 +169,7 @@ The answer pane, the search window, the folder picker, the first-run window and 
 ### Changing the permission mode in a session
 
 - The `permission_mode.next` action (porchr-nvim `Shift+Tab` in the input box, NORMAL·INSERT; no built-in key) moves the current session to the next permission mode in the same order as Shift+Tab in the Claude Code terminal: default → acceptEdits → plan → bypassPermissions (only in a session started that way) → auto (only when your account has it) → default. Modes Claude Code refuses are skipped (the skipped ones go to the log). The new mode shows in a notification and the header. If claude hasn't started yet, the core starts it and then changes the mode (`session.permission_mode.set` RPC)
-- Which mode new sessions start in is the first-run window above. A mode changed in a session goes back to the session's own mode when claude is started again
+- Which mode new sessions start in is the first-run window above. A mode changed in a session stays when claude is started again to resume (the core passes the mode claude last reported, as Claude Code's own `--resume` does); a new conversation starts in the session's own mode
 
 ### New session in a picked folder
 

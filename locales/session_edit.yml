@@ -21,8 +21,8 @@ session_edit.name_value:
   en: "%{name} (%{source})"
   ko: "%{name} (%{source})"
 session_edit.name_none:
-  en: "(none yet: the first prompt names it)"
-  ko: "(아직 없음: 첫 질문이 이름이 된다)"
+  en: "(none: claude names the session after the first prompt)"
+  ko: "(없음: 첫 질문을 보내면 claude가 세션 제목을 짓는다)"
 session_edit.porchr_id:
   en: "porchr session id"
   ko: "porchr 세션 id"
