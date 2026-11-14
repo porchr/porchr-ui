@@ -22,6 +22,8 @@
 #       세션 우편함 화면(로드맵 P4-2b: session_spawn 블록의 sub 줄·Enter, 도는 sub 줄·Space as, 받은 글·끝 보고 줄 Enter, 트리 우편함 수, 잡아 둔 글 답 창)
 #       흐름 화면(로드맵 P4-3b: 사용자의 문 답 창·고쳐서 승인은 $EDITOR, 다음 단계로 따라가기, 앞뒤 단계 이어짐 줄 Enter, 앞 단계 보고 줄, Space af 흐름 보기, 트리 단계 표시, 보드 P로 앞 단계, Space ah 직접 넘기기)
 #       Claude Code 자체 세션끼리 메시지(로드맵 P4-4: 다른 Claude 세션의 글로 연 턴의 받은 글 줄, [[로 그 턴 처음, Enter로 에이전트가 받은 글 그대로)
+#       대화 창 위 여백(porchr-ui#1: transcript_padding_top = 1이면 가운데 칸 맨 위 줄만 비고 트리·보드는 위 끝까지)
+#       사용량 한도 자동 이어 가기(로드맵 P4-4b: 기다리는 줄과 취소 키, 이어 간 줄, 보낸 글은 그리지 않는다, [[로 그 턴 처음, Space ac로 취소)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -1704,5 +1706,62 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 unset PORCHR_FAKE_PEER
 export PORCHR_STATE_DIR="$STATE_BEFORE_PEER"
+
+# --- 대화 창 위 여백 (porchr-ui#1): 사용자 init.lua에 porchr.opt.transcript_padding_top = 1이면 가운데 칸(대화 창) 맨 위 한 줄만 비고,
+#     세션 트리·맥락 보드는 그대로 화면 위 끝까지 닿는다. 트리 + 보드 + 대화 60칸이 들어가게 140칸으로 띄운다
+#     (트리가 열려 있어 머리줄은 `┘porchr`로 시작한다. 그래서 ui 대신 직접 띄운다. 깐 porchr-nvim은 앞에서 지웠다: 복사본을 --plugin으로) ---
+printf 'porchr.opt.transcript_padding_top = 1\nporchr.opt.tree_open = true\nporchr.opt.board_open = true\n' > "$TMP/init.lua"
+SPAD="$("$BIN" new --cwd "$SANDBOX")"
+"${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
+"${TM[@]}" new-session -d -s ui -x 140 -y 34 -c "$SANDBOX" \
+  "env PATH='$PATH' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' '$UI' $SPAD --plugin '$TMP/nvim-copy'; echo '[ui 끝남]'; sleep 60"
+wait_for "┘porchr · ${SPAD:0:8}" || fail "트리를 연 채 떠야 한다 (위 여백)"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (위 여백)"
+keys i; text "여백 시험"; keys Enter
+wait_for "── 턴 끝 ──" || fail "턴이 끝나야 한다 (위 여백)"
+TOP="$(screen | sed -n 1p)"; SECOND="$(screen | sed -n 2p)"
+grep -q '^┌[^┐]*┐ *┌ 맥락 보드 ' <<<"$TOP" || fail "맨 위 줄: 트리·보드는 위 끝부터, 그 사이 가운데 칸은 빈 줄: $TOP"
+grep -q '^│[^│]*│  › 여백 시험' <<<"$SECOND" || fail "대화 창 첫 줄은 둘째 줄로 내려온다: $SECOND"
+pass "대화 창 위 여백: transcript_padding_top = 1이면 가운데 칸 맨 위 줄만 비고 트리·보드는 위 끝까지"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+rm "$TMP/init.lua"
+
+# --- 사용량 한도 자동 이어 가기 (로드맵 P4-4b, porchr#1): 가짜 claude가 첫 턴을 한도로 끝낸다 (PORCHR_FAKE_LIMIT). 대화에 한도 안내 글
+#     그대로와 기다리는 줄(`⏸ … 자동으로 이어 간다 (1/3) · Space ac 취소`), 풀리면 이어 간 줄(`▶ …`)로 턴이 열린다. porchr가 보낸 글은
+#     그리지 않는다. [[는 이어 간 줄을 턴 처음으로 친다. 둘째 세션은 기다리는 동안 Space ac로 취소한다 ---
+"$BIN" stop > /dev/null
+STATE_BEFORE_LIMIT="$PORCHR_STATE_DIR"
+export PORCHR_STATE_DIR="$TMP/state-limit"; answered
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+export PORCHR_FAKE_LIMIT='{"times":1,"resets_in":1}' PORCHR_TEST_AUTO_CONTINUE_DELAY_MS=1500
+SLI="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SLI" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (자동 이어 가기)"
+keys i; text "긴 작업"; keys Enter
+wait_for "You've hit your limit" || fail "한도 안내 글은 그대로 보인다"
+wait_for "⏸ 사용량 한도 · .*에 풀림 · .*에 자동으로 이어 간다 (1/3) · Space ac 취소" || fail "기다리는 줄과 취소 키"
+wait_for "▶ 사용량 한도가 풀렸다 · 자동으로 이어 간다 (1/3)" || fail "한도가 풀리면 이어 간 줄로 턴이 열린다"
+wait_for "── 턴 끝 ──" || fail "이어 간 턴이 끝난다"
+has "Space ac 취소" && fail "이어 간 뒤 기다리던 줄에는 취소 안내가 없다"
+has "Your claude.ai usage limit" && fail "porchr가 보낸 글은 대화에 그리지 않는다"
+keys C-k; sleep 0.2; keys G; sleep 0.2; keys "["; keys "["; sleep 0.2
+wait_for "▌.*▶ 사용량 한도가 풀렸다" || fail "[[로 이어 간 턴의 처음"
+pass "자동 이어 가기: 한도 안내 글, 기다리는 줄과 취소 키, 이어 간 줄로 턴이 열리고 보낸 글은 그리지 않는다, [[로 그 턴 처음"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+"$BIN" stop > /dev/null
+export PORCHR_TEST_AUTO_CONTINUE_DELAY_MS=600000
+SLC="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SLC" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (자동 이어 가기 취소)"
+keys i; text "작업"; keys Enter
+wait_for "· Space ac 취소" || fail "기다리는 줄 (취소)"
+keys Escape; sleep 0.2; keys Space; text "ac"
+wait_for "■ 자동으로 이어 가지 않는다: 취소했다" || fail "Space ac로 기다리기를 취소한다"
+has "Space ac 취소" && fail "취소한 기다리기 줄에는 안내가 없다"
+pass "자동 이어 가기: 기다리는 동안 Space ac(턴 멈추기)로 취소"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+"$BIN" stop > /dev/null
+unset PORCHR_FAKE_LIMIT PORCHR_TEST_AUTO_CONTINUE_DELAY_MS
+export PORCHR_STATE_DIR="$STATE_BEFORE_LIMIT"
 
 echo "PASS"

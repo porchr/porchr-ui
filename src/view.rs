@@ -32,6 +32,8 @@ pub const SIDE_MIN_WIDTH: u16 = 100;
 const EXPANDED_MAX_LINES: usize = 30;
 /// 대화 창이 이만큼 높아야 아래 창(입력창·답 창)과 한 줄 띄운다
 const TRANSCRIPT_GAP_MIN_HEIGHT: u16 = 6;
+/// 대화 창 위 여백(`porchr.opt.transcript_padding_top`)을 둬도 대화 창에 이만큼은 남긴다. 모자라면 여백을 줄인다
+const TRANSCRIPT_PAD_MIN_ROWS: u16 = 3;
 /// porchr 맥락 보드 MCP 도구 이름의 앞 (대화 창에서 한 줄로 그린다, ADR-0020)
 const BOARD_TOOL_PREFIX: &str = "mcp__porchr__board_";
 
@@ -132,6 +134,14 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     if !lines.is_empty() {
         f.render_widget(Paragraph::new(lines), tasks);
     }
+    // 대화 창 맨 위 여백 (`porchr.opt.transcript_padding_top`). 트리·보드는 위 끝까지 그대로고, 빈 줄은 위에서 칠한 Normal 바탕이다.
+    // 대화 창이 낮으면 여백이 먼저 줄어든다 (대화 창과 아래 창 사이 틈은 그 앞에서 정했다). 에이전트 줄을 떼기 전에, 그 한 줄을 늘 남기고
+    // 정한다: 턴이 시작하고 끝날 때 여백이 흔들리지 않게 (검토 R5)
+    let pad = s.transcript_pad_top.min(body.height.saturating_sub(TRANSCRIPT_PAD_MIN_ROWS + 1));
+    let body = Rect { y: body.y + pad, height: body.height - pad, ..body };
+    // 알림 창도 대화 칸 오른쪽 위에 붙은 그대로 같이 내린다
+    notice_area.y += pad;
+    notice_area.height = notice_area.height.saturating_sub(pad);
     // 에이전트 줄: 대화 맨 아래 한 줄 (Claude Code가 진행 상태를 보여 주는 자리)
     let body = match agent_line(s) {
         Some(line) => {
@@ -1469,7 +1479,7 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize
             out.push((ScreenRow::plain(Line::raw("")), None));
         }
         let start = out.len();
-        let cx = Cx { cwd: &s.cwd, sessions: &s.sessions.list };
+        let cx = Cx { cwd: &s.cwd, sessions: &s.sessions.list, cancel_key: s.key_names.get(&crate::keymap::Action::Cancel).map(String::as_str) };
         // 에이전트 글·받은 글은 Markdown. 스트리밍 중에는 글이 길어질 때만 다시 그린다
         let mut md = |text: &str| match s.md_cache.get(&i) {
             Some((len, cw, rs)) if *len == text.len() && *cw == w => rs.clone(),
@@ -2687,6 +2697,55 @@ fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
             v
         }
         Item::Flow(f) => prefixed_rows("── ", &format!("{}{} ──", flow_link_text(f), enter_mark(Some(f.target()), cx)), width, hl(Hl::Info), hl(Hl::Info)),
+        Item::AutoContinue { ev, live } => {
+            let (icon, text, style) = auto_continue_text(ev, *live, cx);
+            prefixed_rows(&format!("{} ", icons::get(icon)), &text, width, style, style)
+        }
+    }
+}
+
+/// 사용량 한도 자동 이어 가기 줄 (로드맵 P4-4b, Claude Code 터미널의 알림 줄처럼): 기다리는 중이면 이어 갈 시각과 취소 키,
+/// 이어 갔으면 몇 번째인지, 그만뒀으면 까닭. porchr가 보낸 글은 그리지 않는다 (기록 `porchr events`에 있다)
+pub fn auto_continue_text(ev: &porchr_proto::AutoContinue, live: bool, cx: &Cx) -> (Icon, String, Style) {
+    use porchr_proto::{AutoContinueState as S, AutoContinueStop as R};
+    let resets_ms = ev.resets_at.saturating_mul(1000);
+    let resets = clock(resets_ms);
+    let n = ev.attempt.unwrap_or(0);
+    match ev.state {
+        S::Waiting => {
+            let mut text = t!("view.auto_waiting", resets = resets, at = clock(ev.continue_at.unwrap_or(resets_ms)), n = n, max = ev.max_attempts).into_owned();
+            if live {
+                if let Some(k) = cx.cancel_key {
+                    text.push_str(&t!("view.auto_cancel_key", key = k));
+                }
+            }
+            (Icon::AutoWaiting, text, if live { hl(Hl::AgentBusy) } else { dim() })
+        }
+        S::Continued => (Icon::AutoContinued, t!("view.auto_continued", n = n, max = ev.max_attempts).into_owned(), hl(Hl::Info)),
+        S::Stopped | S::Unknown => {
+            let why = match ev.reason {
+                Some(R::MaxAttempts) => t!("view.auto_why_max", max = ev.max_attempts),
+                Some(R::TooFar) => t!("view.auto_why_too_far", resets = resets),
+                Some(R::Cancelled) => t!("view.auto_why_cancelled"),
+                Some(R::Prompted) => t!("view.auto_why_prompted"),
+                Some(R::AgentStarted) => t!("view.auto_why_agent_started"),
+                Some(R::Slept) => t!("view.auto_why_slept"),
+                Some(R::CoreRestarted) => t!("view.auto_why_core_restarted"),
+                Some(R::Failed) => t!("view.auto_why_failed"),
+                Some(R::Unknown) | None => t!("view.auto_why_unknown"),
+            };
+            (Icon::AutoStopped, t!("view.auto_stopped", why = why).into_owned(), dim())
+        }
+    }
+}
+
+/// 유닉스 밀리초 → 이 컴퓨터 시간대의 `HH:MM` (오늘이 아니면 `MM-DD HH:MM`)
+fn clock(ms: u64) -> String {
+    let at = crate::search_all::local_time(ms);
+    let today = crate::search_all::local_time(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0));
+    match (at.split_once(' '), today.split_once(' ')) {
+        (Some((d, hm)), Some((td, _))) if d == td => hm.to_string(),
+        _ => at,
     }
 }
 
@@ -2764,17 +2823,19 @@ fn message_head(m: &MessageItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
 pub struct Cx<'a> {
     pub cwd: &'a str,
     pub sessions: &'a [porchr_proto::SessionInfo],
+    /// 턴 멈추기 키 이름 (기다리는 자동 이어 가기 줄의 취소 안내, 로드맵 P4-4b). 묶이지 않았으면 없다
+    pub cancel_key: Option<&'a str>,
 }
 
 impl<'a> Cx<'a> {
     pub fn of(s: &'a UiState) -> Self {
-        Self { cwd: &s.cwd, sessions: &s.sessions.list }
+        Self { cwd: &s.cwd, sessions: &s.sessions.list, cancel_key: s.key_name(crate::keymap::Action::Cancel) }
     }
 
     /// 세션 목록 없이 (시험)
     #[cfg(test)]
     pub fn bare(cwd: &'a str) -> Self {
-        Self { cwd, sessions: &[] }
+        Self { cwd, sessions: &[], cancel_key: None }
     }
 
     /// id나 겹치지 않는 앞부분 (에이전트는 `session_send`·`session_wait`에 앞 4글자 이상만 줄 수 있다)
@@ -2857,6 +2918,8 @@ pub fn item_source(item: &Item, cwd: &str) -> Option<String> {
                 .collect::<Vec<_>>()
                 .join("\n"),
         ),
+        // 이어 간 줄은 porchr가 보낸 글 그대로 (로드맵 P4-4b), 기다리기·그만둠은 보이는 글
+        Item::AutoContinue { ev, .. } => ev.text.clone(),
         Item::Permission(_) | Item::Question(_) | Item::TurnEnd { .. } | Item::Error { .. } => None,
     }
 }
@@ -4721,6 +4784,41 @@ mod tests {
         }
     }
 
+    /// 로드맵 P4-4b: 자동 이어 가기 줄. 취소 키는 아직 기다리는 줄에만
+    #[test]
+    fn auto_continue_lines() {
+        use crate::model::tests::auto;
+        use porchr_proto::{AutoContinueState as S, AutoContinueStop as R};
+        let ev = |e: EventBody| match e {
+            EventBody::AutoContinue(a) => a,
+            _ => unreachable!(),
+        };
+        let cx = Cx { cwd: "/", sessions: &[], cancel_key: Some("Ctrl+X") };
+        let (_, live, _) = auto_continue_text(&ev(auto(S::Waiting, Some(1), None)), true, &cx);
+        assert!(live.contains("(1/3)") && live.ends_with(" · Ctrl+X 취소"), "{live}");
+        let (_, done, _) = auto_continue_text(&ev(auto(S::Waiting, Some(1), None)), false, &cx);
+        assert!(!done.contains("Ctrl+X"), "끝난 기다리기 줄에는 취소 안내가 없다: {done}");
+        let (_, c, _) = auto_continue_text(&ev(auto(S::Continued, Some(2), None)), false, &cx);
+        assert_eq!(c, "사용량 한도가 풀렸다 · 자동으로 이어 간다 (2/3)");
+        assert!(!c.contains("Your claude.ai"), "porchr가 보낸 글은 그리지 않는다");
+        let (_, m, _) = auto_continue_text(&ev(auto(S::Stopped, None, Some(R::MaxAttempts))), false, &cx);
+        assert_eq!(m, "자동으로 이어 가지 않는다: 잇달아 3번 이어 갔다 (글을 보내면 다시 센다)");
+        let (_, r, _) = auto_continue_text(&ev(auto(S::Stopped, None, Some(R::CoreRestarted))), false, &cx);
+        assert_eq!(r, "자동으로 이어 가지 않는다: 코어가 다시 떴다");
+        // 취소 안내는 그 UI의 실제 턴 멈추기 키 (플러그인 없이는 내장 Ctrl+X, 검토 R7)
+        let s = UiState::new("s".into(), "/".into(), None);
+        let (_, k, _) = auto_continue_text(&ev(auto(S::Waiting, Some(1), None)), true, &Cx::of(&s));
+        assert!(k.ends_with(" · Ctrl+X 취소"), "{k}");
+        // 말이 안 되는 시각에도 멈추지 않는다 (검토 R6)
+        let mut far = ev(auto(S::Waiting, Some(1), None));
+        far.resets_at = u64::MAX;
+        far.continue_at = None;
+        let _ = auto_continue_text(&far, true, &cx);
+        // 블록 원문(Y)은 이어 간 줄이면 보낸 글
+        let it = Item::AutoContinue { ev: ev(auto(S::Continued, Some(1), None)), live: false };
+        assert!(item_source(&it, "/").is_some_and(|t| t.starts_with("Your claude.ai")));
+    }
+
     #[test]
     fn cancelled_turn_and_narrow_wrap() {
         let mut s = state_with("interrupt", false);
@@ -4942,6 +5040,66 @@ mod tests {
         s.handle(crate::keymap::Action::BlockFirst);
         let scr = screen(&mut s, 80, 12);
         assert!(scr.contains("▌ › target.txt"), "첫 블록이 보여야 한다\n{scr}");
+    }
+
+    #[test]
+    fn transcript_padding_top_moves_only_transcript() {
+        // porchr-ui#1 `porchr.opt.transcript_padding_top`: 대화 창만 위에서 내린다. 트리·보드는 그대로 위 끝까지
+        porchr_client::lang::pin(porchr_proto::Lang::Ko);
+        let (w, h) = (160u16, 24u16);
+        let mut s = state_with("multiturn", false);
+        s.tree.open = true;
+        s.set_board(porchr_proto::Board::default());
+        s.board_pane.open = true;
+        // 화면 줄의 [from, to) 칸 (넓은 글자는 두 칸)
+        let cols = |l: &str, from: usize, to: usize| {
+            let mut x = 0;
+            let mut out = String::new();
+            for c in l.chars() {
+                let cw = UnicodeWidthStr::width(c.to_string().as_str());
+                if x >= from && x + cw <= to {
+                    out.push(c);
+                }
+                x += cw;
+            }
+            out
+        };
+        let (tw, bw) = (s.tree.width as usize, s.board_pane.width as usize);
+        let mid = |l: &str| cols(l, tw, w as usize - bw);
+        s.warn("알림 자리 시험");
+        let base = screen(&mut s, w, h);
+        let base_h = s.body_height;
+        let base: Vec<&str> = base.lines().collect();
+        let notice_row = |ls: &[&str]| ls.iter().position(|l| l.contains("알림 자리 시험"));
+        assert!(!mid(base[0]).trim().is_empty(), "여백 0: 대화 창 첫 줄이 화면 맨 위\n{}", base.join("\n"));
+        s.transcript_pad_top = 1;
+        let scr = screen(&mut s, w, h);
+        let lines: Vec<&str> = scr.lines().collect();
+        assert!(mid(lines[0]).trim().is_empty(), "여백 1: 가운데 칸 맨 위 줄은 빈 줄\n{scr}");
+        assert_eq!(mid(lines[1]), mid(base[0]), "대화 창 첫 줄이 한 줄 내려온다\n{scr}");
+        assert_eq!(s.body_height, base_h - 1, "스크롤 계산(본문 높이)도 여백 뺀 높이");
+        assert_eq!(cols(lines[0], 0, tw), cols(base[0], 0, tw), "트리는 위 끝까지 그대로\n{scr}");
+        assert!(cols(lines[0], w as usize - bw, w as usize).starts_with("┌ 맥락 보드"), "보드도 위 끝까지\n{scr}");
+        assert_eq!(lines[h as usize - 5..], base[h as usize - 5..], "입력창·머리줄·안내 줄은 그대로\n{scr}");
+        assert_eq!(notice_row(&lines), notice_row(&base).map(|r| r + 1), "알림 창도 대화 창과 같이 내려온다\n{scr}");
+        // 범위 끝 3, 낮은 화면: 대화 창에 3줄은 남기고 여백을 줄인다
+        s.transcript_pad_top = 3;
+        screen(&mut s, w, h);
+        assert_eq!(s.body_height, base_h - 3);
+        s.transcript_pad_top = 0;
+        screen(&mut s, w, 10);
+        let low_h = s.body_height;
+        assert!((4..6).contains(&low_h), "낮은 화면의 여백 0 본문 높이 {low_h}");
+        s.transcript_pad_top = 3;
+        screen(&mut s, w, 10);
+        // 대화 창 3줄과 에이전트 줄 자리 1줄을 늘 남긴다: 턴이 시작해 에이전트 줄이 생겨도 여백이 흔들리지 않는다 (검토 R5)
+        assert_eq!(s.body_height, 4, "여백은 대화 창 3줄 + 에이전트 줄 자리를 남길 만큼만");
+        s.transcript_pad_top = 0;
+        screen(&mut s, w, 6);
+        let tiny_h = s.body_height;
+        s.transcript_pad_top = 3;
+        screen(&mut s, w, 6);
+        assert_eq!(s.body_height, tiny_h, "대화 창이 3줄도 안 되면 여백 없음");
     }
 
     #[test]
