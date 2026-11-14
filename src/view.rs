@@ -3581,6 +3581,7 @@ mod tests {
         let mut s = UiState::new("s".into(), CWD.into(), None);
         s.transcript.items = (0..30).map(|i| Item::User { text: format!("질문 {i:02}"), message_id: None }).collect();
         s.footer = false;
+        s.transcript_pad_top = 0; // 이 시험의 줄 자리는 위 여백 없이 센다
         s.vi_normal = true;
         s.cursor_shape = crate::state::CursorShape::Block;
         // 대화 창 16줄 (짝수라야 위로 h줄 간 곳이 블록 줄이다): 입력창 3, 대화 창과 입력창 사이 1, 머리줄 1
@@ -4926,6 +4927,7 @@ mod tests {
     #[test]
     fn notices_float_top_right_and_footer_keeps_hints() {
         let mut s = state_with("multiturn", false);
+        s.transcript_pad_top = 0; // 알림 창 자리는 위 여백 없이 센다 (여백이 있을 때는 transcript_padding_top_moves_only_transcript)
         s.notify("첫 알림");
         s.notify("둘째 알림은 조금 길다");
         let scr = screen(&mut s, 100, 20);
@@ -5296,6 +5298,8 @@ mod tests {
         let (tw, bw) = (s.tree.width as usize, s.board_pane.width as usize);
         let mid = |l: &str| cols(l, tw, w as usize - bw);
         s.warn("알림 자리 시험");
+        assert_eq!(s.transcript_pad_top, 1, "기본 1 (2026-11-14)");
+        s.transcript_pad_top = 0;
         let base = screen(&mut s, w, h);
         let base_h = s.body_height;
         let base: Vec<&str> = base.lines().collect();
