@@ -179,6 +179,7 @@ The answer pane, the search window, the folder picker, the first-run window and 
 - When the line is narrow, the task part is shortened with `…` (progress counts only when they fit whole) and the key hint stays. With no running tasks there is no line; when the agent process ends, it is cleared
 - Action `tasks.jump`: go to the tool block that started a task, the next task on each press (no built-in key; porchr-nvim `Space ab`). The core turns Claude Code's `background_tasks_changed`, `task_started` and `task_progress` into the session state `backgroundTasks`
 - **effort:** `effort xhigh` next to the model in the header line. It shows only `applied.effort` (the value the next message will use), which the core asks Claude Code for with `get_settings` at launch and after `/effort` and `/model` turns. A model that doesn't report effort shows none. porchr doesn't guess it from settings files
+- **Continuing after a usage limit:** when the core continues a turn that stopped at a usage limit once the limit resets ([ADR-0037], the core's `auto_continue`), the conversation shows one dimmed line each time: while waiting `⏸ Usage limit reached · resets 15:40 · continuing automatically at 15:41 (1/3) · Space ac to cancel` (the cancel key is the stop-turn key, only on a line still waiting), when it continues `▶ Usage limit reset · continuing automatically (1/3)` (the start of that turn, so `[[` stops there), when it stops `■ Not continuing automatically: reason`. The message porchr sent isn't drawn like your message (`porchr events <session>`, `Y` on the continued line copies it)
 
 ### Session mailbox (messages between sessions)
 
@@ -355,3 +356,4 @@ Apache-2.0. See [LICENSE](LICENSE). Code taken from Neovim·Vim and crossterm: [
 [ADR-0033]: https://github.com/porchr/porchr/blob/main/docs/adr/0033-clear-new-session.md
 [ADR-0035]: https://github.com/porchr/porchr/blob/main/docs/adr/0035-session-orchestration.md
 [ADR-0036]: https://github.com/porchr/porchr/blob/main/docs/adr/0036-flow-handoff.md
+[ADR-0037]: https://github.com/porchr/porchr/blob/main/docs/adr/0037-usage-limit-auto-continue.md

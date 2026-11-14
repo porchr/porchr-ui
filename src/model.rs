@@ -22,6 +22,7 @@
 //! | `session_cleared` | `/clear`로 갈린 앞뒤 세션을 잇는 한 줄 (Enter로 그 세션에, ADR-0033) |
 //! | `flow_handoff` | 흐름의 앞뒤 단계를 잇는 한 줄 (Enter로 그 단계 세션에, ADR-0036, 로드맵 P4-3b) |
 //! | `session_message` | 다른 porchr 세션이 보낸 글·sub의 끝 보고 (보낸 세션 한 줄 + 글 전부, Enter로 보낸 세션에, 로드맵 P4-2b). 그 글로 연 턴의 처음이다 |
+//! | `auto_continue` | 사용량 한도 자동 이어 가기의 알림 한 줄 (기다리기·이어 갔다·그만둠, 로드맵 P4-4b). porchr가 보낸 글은 그리지 않는다. 이어 갔다면 그 턴의 처음이다 |
 
 use porchr_proto::{
     AgentOutputKind, AppliedEffort, AvailableCommand, BackgroundTask, ContentBlock, ContentChunk, Decision, Diff, ElicitationAction, ElicitationProperty, ElicitationRequest,
@@ -80,6 +81,8 @@ pub enum Item {
     Message(MessageItem),
     /// 흐름의 앞뒤 단계를 잇는 줄 (`flow_handoff`, ADR-0036 결정 7, 로드맵 P4-3b): 앞 단계 세션 끝에는 다음 단계를, 다음 단계 맨 앞에는 앞 단계를 가리킨다
     Flow(FlowLink),
+    /// 사용량 한도 자동 이어 가기 (`auto_continue`, 로드맵 P4-4b). `live`: 아직 기다리는 중인 `waiting` (뒤에 이어 갔다·그만둠이 오면 false)
+    AutoContinue { ev: porchr_proto::AutoContinue, live: bool },
 }
 
 /// 흐름 이어짐 줄 하나 (`flow_handoff` 그대로와 어느 쪽인지)
@@ -680,6 +683,8 @@ impl Transcript {
             Some(Item::User { .. }) => true,
             Some(Item::Message(_)) => !self.continues_mail(i),
             Some(Item::Output(o)) if o.kind == AgentOutputKind::PeerMessage => !self.peer_mid_turn(i),
+            // 한도가 풀려 porchr가 이어 간 턴 (로드맵 P4-4b): 사용자 글 대신 이 줄로 연다
+            Some(Item::AutoContinue { ev, .. }) => ev.state == porchr_proto::AutoContinueState::Continued,
             _ => false,
         }
     }
@@ -704,7 +709,7 @@ impl Transcript {
             match it {
                 Item::Output(o) if o.kind == AgentOutputKind::PeerMessage => return true,
                 Item::Output(_) | Item::Error { .. } => continue,
-                Item::TurnEnd { .. } | Item::Cleared { .. } | Item::Flow(_) => return false,
+                Item::TurnEnd { .. } | Item::Cleared { .. } | Item::Flow(_) | Item::AutoContinue { .. } => return false,
                 _ => return true,
             }
         }
@@ -944,6 +949,20 @@ impl Transcript {
                     self.suggestion = None;
                 }
                 self.items.push(output_item(o))
+            }
+            // 사용량 한도 자동 이어 가기 (로드맵 P4-4b): 기다리기 뒤에 이어 갔다·그만둠이 오면 앞 기다리기 줄은 끝난 것
+            EventBody::AutoContinue(a) => {
+                if a.state != porchr_proto::AutoContinueState::Waiting {
+                    for it in self.items.iter_mut() {
+                        if let Item::AutoContinue { live, .. } = it {
+                            *live = false;
+                        }
+                    }
+                }
+                if a.state == porchr_proto::AutoContinueState::Continued {
+                    self.suggestion = None;
+                }
+                self.items.push(Item::AutoContinue { ev: a.clone(), live: a.state == porchr_proto::AutoContinueState::Waiting })
             }
             EventBody::SessionCleared(c) => {
                 self.items.push(Item::Cleared { from: c.cleared_from.clone(), to: c.cleared_to.clone(), trigger: c.trigger.clone() })
@@ -1361,6 +1380,35 @@ pub mod tests {
         assert_eq!(t.turn_starts(), vec![0], "한 턴의 받은 글 사이에 낀 출력 줄 (검토 R5)");
         feed(&mut t, vec![EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", false)), mail("l3", "m", SessionMessageKind::Message, "셋")]);
         assert_eq!(t.turn_starts(), vec![0, 5], "턴 끝 뒤 받은 글은 새 턴");
+    }
+
+    /// 사용량 한도 자동 이어 가기 이벤트 (로드맵 P4-4b)
+    pub fn auto(state: porchr_proto::AutoContinueState, attempt: Option<u32>, reason: Option<porchr_proto::AutoContinueStop>) -> EventBody {
+        EventBody::AutoContinue(porchr_proto::AutoContinue {
+            state,
+            resets_at: 1_794_397_800,
+            limit_type: Some("five_hour".into()),
+            continue_at: (state == porchr_proto::AutoContinueState::Waiting).then_some(1_794_397_860_000),
+            attempt,
+            max_attempts: 3,
+            text: (state == porchr_proto::AutoContinueState::Continued).then(|| "Your claude.ai usage limit has reset. …".into()),
+            reason,
+        })
+    }
+
+    /// 로드맵 P4-4b: 기다리기 줄은 이어 갔다·그만둠이 오면 끝난 것(live=false), 이어 간 줄은 그 턴의 처음 (사용자 글은 없다)
+    #[test]
+    fn auto_continue_lines_and_turn_start() {
+        use porchr_proto::{AutoContinueState as S, AutoContinueStop as R};
+        let mut t = Transcript::default();
+        feed(&mut t, vec![EventBody::UserMessageChunk(ContentChunk::text("일", None)), EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", true)), auto(S::Waiting, Some(1), None)]);
+        assert!(matches!(t.items.last(), Some(Item::AutoContinue { live: true, .. })));
+        feed(&mut t, vec![auto(S::Continued, Some(1), None), agent("이어서 한다", Some("a"))]);
+        assert!(matches!(t.items[2], Item::AutoContinue { live: false, .. }), "이어 간 뒤 기다리기 줄은 끝났다");
+        assert_eq!(t.turn_starts(), vec![0, 3], "이어 간 줄이 턴을 연다");
+        assert!(!t.items.iter().any(|i| matches!(i, Item::User { .. } if !matches!(i, Item::User { text, .. } if text == "일"))), "보낸 글은 사용자 글로 그리지 않는다");
+        feed(&mut t, vec![EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", true)), auto(S::Waiting, Some(2), None), auto(S::Stopped, None, Some(R::Cancelled))]);
+        assert!(!t.items.iter().any(|i| matches!(i, Item::AutoContinue { live: true, .. })), "취소한 기다리기는 끝났다");
     }
 
     /// 시험용 받은 글 이벤트 (로드맵 P4-2b)
