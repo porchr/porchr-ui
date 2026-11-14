@@ -124,8 +124,32 @@ fn clean(t: &str, joiner: Option<char>) -> Cow<'_, str> {
 /// 표 칸 하나: 스타일이 붙은 글 조각들
 type Cell = Vec<(String, Style)>;
 
+/// 칸 안의 줄들 (`<br>`이 칸 안에 `\n`을 넣는다)
+fn cell_lines(c: &Cell) -> Vec<Cell> {
+    let mut lines = vec![Cell::new()];
+    for (t, st) in c {
+        for (i, part) in t.split('\n').enumerate() {
+            if i > 0 {
+                lines.push(Cell::new());
+            }
+            if !part.is_empty() {
+                lines.last_mut().expect("한 줄은 있다").push((part.to_string(), *st));
+            }
+        }
+    }
+    lines
+}
+
+/// 가장 넓은 줄의 폭
 fn cell_width(c: &Cell) -> usize {
-    c.iter().map(|(t, _)| str_width(t)).sum()
+    cell_lines(c).iter().map(|l| l.iter().map(|(t, _)| str_width(t)).sum()).max().unwrap_or(0)
+}
+
+/// `<br>`·`<br/>`·`<br />` (대소문자 가리지 않는다): GitHub처럼 줄바꿈으로 그린다 (표현만 바꾼다, PHILOSOPHY 1번)
+fn is_br(html: &str) -> bool {
+    let t = html.trim();
+    let Some(inner) = t.strip_prefix('<').and_then(|t| t.strip_suffix('>')) else { return false };
+    inner.trim_end_matches('/').trim().eq_ignore_ascii_case("br")
 }
 
 struct ListState {
@@ -271,6 +295,13 @@ impl Renderer {
             Event::Text(t) => self.text(&clean(&t, self.joiner), self.style()),
             Event::Code(t) => self.text(&clean(&t, self.joiner), self.style().patch(hl(Hl::MdCode))),
             Event::InlineMath(t) | Event::DisplayMath(t) => self.text(&clean(&t, self.joiner), self.style().patch(hl(Hl::MdCode))),
+            Event::Html(t) | Event::InlineHtml(t) if is_br(&t) => {
+                let style = self.style();
+                match self.table.as_mut() {
+                    Some(tb) => tb.cell.push(("\n".into(), style)),
+                    None => self.text("\n", style),
+                }
+            }
             Event::Html(t) | Event::InlineHtml(t) => self.text(&clean(&t, self.joiner), dim()),
             Event::SoftBreak | Event::HardBreak => self.text("\n", self.style()),
             Event::Rule => {
@@ -516,35 +547,46 @@ impl Renderer {
         let head: Vec<Cell> = t.head.iter().map(|c| c.iter().map(|(s, st)| (s.clone(), st.add_modifier(Modifier::BOLD))).collect()).collect();
         if total <= avail {
             let base = self.base;
-            let row_line = |row: &Vec<Cell>| {
-                let mut spans = cont.clone();
-                for (c, w) in widths.iter().enumerate() {
-                    if c > 0 {
-                        spans.push(Span::styled(" │ ", dim()));
-                    }
-                    let segs = cell(row, c);
-                    let gap = w.saturating_sub(cell_width(&segs));
-                    let (left, right) = match t.aligns.get(c).copied().unwrap_or(Alignment::None) {
-                        Alignment::Right => (gap, 0),
-                        Alignment::Center => (gap / 2, gap - gap / 2),
-                        _ => (0, gap),
-                    };
-                    if left > 0 {
-                        spans.push(Span::styled(" ".repeat(left), base));
-                    }
-                    spans.extend(segs.into_iter().map(|(s, st)| Span::styled(s, st)));
-                    if right > 0 {
-                        spans.push(Span::styled(" ".repeat(right), base));
-                    }
-                }
-                Line::from(spans)
+            // 표의 한 행: 칸 안에 줄이 여럿이면(`<br>`) 가장 많은 칸만큼 화면 줄
+            let row_lines = |row: &Vec<Cell>| -> Vec<Line<'static>> {
+                let cells: Vec<Vec<Cell>> = (0..ncol).map(|c| cell_lines(&cell(row, c))).collect();
+                let height = cells.iter().map(Vec::len).max().unwrap_or(1);
+                (0..height)
+                    .map(|i| {
+                        let mut spans = cont.clone();
+                        for (c, w) in widths.iter().enumerate() {
+                            if c > 0 {
+                                spans.push(Span::styled(" │ ", dim()));
+                            }
+                            let segs = cells[c].get(i).cloned().unwrap_or_default();
+                            let gap = w.saturating_sub(cell_width(&segs));
+                            let (left, right) = match t.aligns.get(c).copied().unwrap_or(Alignment::None) {
+                                Alignment::Right => (gap, 0),
+                                Alignment::Center => (gap / 2, gap - gap / 2),
+                                _ => (0, gap),
+                            };
+                            if left > 0 {
+                                spans.push(Span::styled(" ".repeat(left), base));
+                            }
+                            spans.extend(segs.into_iter().map(|(s, st)| Span::styled(s, st)));
+                            if right > 0 {
+                                spans.push(Span::styled(" ".repeat(right), base));
+                            }
+                        }
+                        Line::from(spans)
+                    })
+                    .collect()
             };
-            self.out.push(ScreenRow::new(row_line(&head), used));
+            for l in row_lines(&head) {
+                self.out.push(ScreenRow::new(l, used));
+            }
             let mut sep = cont.clone();
             sep.push(Span::styled(widths.iter().map(|w| "─".repeat(*w)).collect::<Vec<_>>().join("─┼─"), dim()));
             self.out.push(ScreenRow::new(Line::from(sep), used));
             for r in &t.rows {
-                self.out.push(ScreenRow::new(row_line(r), used));
+                for l in row_lines(r) {
+                    self.out.push(ScreenRow::new(l, used));
+                }
             }
             return;
         }
@@ -750,6 +792,18 @@ mod tests {
         assert!(got.contains(&("ls -la".into(), 2, None)), "코드 막대는 장식: {got:?}");
         let nested = render_rows("1. 첫째\n   - 안쪽", 40, Style::new());
         assert_eq!((nested[1].content(), nested[1].deco), ("◦ 안쪽".into(), 3), "안쪽 목록: 바깥 들여쓰기만 장식");
+    }
+
+    /// `<br>`은 줄바꿈 (표 칸 안에서도, GitHub처럼). 다른 HTML은 흐린 글 그대로
+    #[test]
+    fn br_tags_break_lines_even_in_table_cells() {
+        assert_eq!(plain(&md("하나<br>둘<br/>셋<BR />넷", 40)), vec!["하나", "둘", "셋", "넷"]);
+        assert_eq!(plain(&md("<b>굵게</b>는 그대로", 40)), vec!["<b>굵게</b>는 그대로"]);
+        let t = "| 칸 | 설명 |\n|---|---|\n| 가 | 첫 줄<br>둘째 줄 |\n| 나 | 한 줄 |";
+        assert_eq!(plain(&md(t, 40)), vec!["칸 │ 설명", "───┼────────", "가 │ 첫 줄", "   │ 둘째 줄", "나 │ 한 줄"]);
+        // 좁아서 세로로 풀 때도 줄바꿈
+        let p = plain(&md(t, 11));
+        assert!(p.windows(2).any(|w| w[0] == "설명: 첫 줄" && w[1] == "둘째 줄"), "{p:?}");
     }
 
     #[test]

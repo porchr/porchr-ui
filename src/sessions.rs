@@ -318,6 +318,8 @@ pub mod tests {
             pending_permissions: vec![],
             pending_elicitations: vec![],
             title: Some(format!("세션 {id}")),
+            title_source: None,
+            order: None,
             updated_ts: Some(updated),
             cleared_from: None,
             cleared_to: vec![],
