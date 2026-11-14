@@ -2095,7 +2095,8 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
         }
         // 창보다 긴 경로는 앞을 줄인다 (파일 이름이 보이게)
         let room = label_w.saturating_sub(mark.len());
-        let (label, skip) = if str_width(&e.label) > room && room > 1 {
+        // 앞 줄이기는 파일만 (슬래시 명령·낱말은 전처럼 뒤를 자른다: `plugin:skill`의 앞이 가려지지 않게, 검토 R12)
+        let (label, skip) = if m.kind == Kind::File && str_width(&e.label) > room && room > 1 {
             let chars: Vec<char> = e.label.chars().collect();
             let mut w = 1;
             let mut from = chars.len();

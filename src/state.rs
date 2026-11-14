@@ -325,6 +325,10 @@ pub struct UiState {
     /// `@경로`: 코어에 물을 파일 후보와 마지막 답 (complete.rs, 로드맵 U-b)
     pub file_ask: Option<crate::complete::FileAsk>,
     pub file_answer: Option<crate::complete::FileAnswer>,
+    pub file_answer_at: Option<std::time::Instant>,
+    /// 물었고 답을 기다리는 글 (그 글의 답만 받는다), 이 코어가 후보를 주지 않는다
+    pub file_wanted: Option<String>,
+    pub file_unsupported: bool,
     /// 세션 찾기 창 (단계 6-2, search_all.rs). 열려 있으면 모든 키를 먼저 받는다. 닫아도 말·결과는 남는다
     pub search_all: crate::search_all::SearchAll,
     /// 처음 실행 창 (7-1a, setup.rs). 열려 있으면 모든 키를 먼저 받는다 (세션을 바꿔도 남는다)
@@ -422,6 +426,9 @@ impl UiState {
             compl_ghost: None,
             file_ask: None,
             file_answer: None,
+            file_answer_at: None,
+            file_wanted: None,
+            file_unsupported: false,
             search_all: Default::default(),
             setup: Default::default(),
             folder_pick: None,

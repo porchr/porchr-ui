@@ -143,7 +143,7 @@
 //!   - **`win = "completion"`**: 메뉴가 열려 있을 때만 먹는 키 (blink.cmp keymap, 키 하나만). 다른 키맵보다 먼저 찾는다.
 //!     자동완성 동작이 할 일이 없으면(고른 줄 없이 `accept`, 설명 창이 없는데 `docs_down` 등) 그 키를 원래대로 처리한다
 //!     (blink `fallback`: 고른 줄이 없으면 Enter는 보내기). 보통 키맵에 묶은 자동완성 동작도 할 일이 없으면 같다
-//!   - state 표 `completion`: `{kind = "slash"|"word", selected(1부터|nil), total, item}`, 닫혀 있으면 nil
+//!   - state 표 `completion`: `{kind = "slash"|"word"|"file", selected(1부터|nil), total, item}`, 닫혀 있으면 nil
 //!   - `porchr.commands()`: 슬래시 명령 목록 (읽기만, `{name, description, hint, aliases, skill}`). 글 가운데 `/`에서는 `skill`인 것만 메뉴에 보인다
 //!   - 이름표: `Pmenu` `PmenuSel` `PmenuMatch` `PmenuExtra` `PmenuBorder` `ComplHint`(입력창의 흐린 글: 인자 힌트·낱말·다음 질문 추천)
 //! - `porchr.action(name)`, `porchr.notify(msg, level?)`, `porchr.state()`, `porchr.sessions()` (세션 목록, 읽기만, 만든 순서:
@@ -1337,7 +1337,7 @@ impl PluginHost {
                 "total": st.found.map(|f| f.total),
             })),
             "cmdline": st.cmdline.is_some(),
-            // 자동완성 메뉴 (F5): {kind = "slash"|"word", selected(1부터, 고른 줄이 없으면 nil), total, item}. 닫혀 있으면 nil
+            // 자동완성 메뉴 (F5): {kind = "slash"|"word"|"file", selected(1부터, 고른 줄이 없으면 nil), total, item}. 닫혀 있으면 nil
             "completion": st.completion_state(),
             // 입력창의 흐린 글: {kind = "hint"|"word"|"suggestion", text}, 없으면 nil
             "ghost": st.ghost_state(),
@@ -3678,6 +3678,90 @@ mod tests {
         press(&mut h, &mut st, "<Esc>");
         st.file_suggestions_received(answer("x", &["x.rs"]));
         assert!(st.completion.is_none(), "NORMAL이면 답이 와도 창이 없다");
+    }
+
+    /// 합치기 전 검토 R1~R6·R9 (로드맵 U-b): 들어온 폴더 자신은 빼기, 빈칸이 든 따옴표 경로, 닫은 뒤 늦은 답, 앞 글의 늦은 답,
+    /// 줄 끝의 커서, 붙여 넣은 글, 실패한 답
+    #[test]
+    fn nvim_at_path_late_answers_quotes_and_folders() {
+        use crate::complete::FileAnswer;
+        let mut h = nvim();
+        let mut st = compl_state();
+        h.start(&mut st);
+        let later = || std::time::Instant::now() + std::time::Duration::from_secs(1);
+        let answer = |q: &str, paths: &[&str]| FileAnswer { session_id: "s".into(), query: q.into(), paths: paths.iter().map(|p| p.to_string()).collect() };
+        let labels = |st: &UiState| st.completion.as_ref().map(|m| m.entries.iter().map(|e| e.label.clone()).collect::<Vec<_>>()).unwrap_or_default();
+        // R1: 들어온 폴더 자신은 뺀다
+        press(&mut h, &mut st, "i@do");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("do"));
+        st.file_suggestions_received(answer("do", &["docs/"]));
+        press(&mut h, &mut st, "<CR>");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("docs/"));
+        st.file_suggestions_received(answer("docs/", &["docs/", "docs/a.md"]));
+        assert_eq!(labels(&st), ["docs/a.md"], "R1: docs/ 자신은 빼고 그 안");
+        press(&mut h, &mut st, "<CR>");
+        assert_eq!(st.input.text(), "@docs/a.md ");
+        // R2: 빈칸이 든 따옴표 경로는 빈칸 뒤로도 경로다
+        st.input.clear();
+        press(&mut h, &mut st, "@\"my d");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("my d"), "R2: 닫히지 않은 @\" 뒤는 경로");
+        st.file_suggestions_received(answer("my d", &["my dir/"]));
+        press(&mut h, &mut st, "<CR>");
+        assert_eq!(st.input.text(), "@\"my dir/");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("my dir/"), "R2: 따옴표 폴더 안을 묻는다");
+        st.file_suggestions_received(answer("my dir/", &["my dir/x.md"]));
+        press(&mut h, &mut st, "<CR>");
+        assert_eq!(st.input.text(), "@\"my dir/x.md\" ");
+        // R3: 닫은 뒤 온 답은 메뉴를 열지 않는다
+        st.input.clear();
+        press(&mut h, &mut st, "@sr");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("sr"));
+        st.file_suggestions_received(answer("sr", &["src/"]));
+        press(&mut h, &mut st, "c");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("src"));
+        assert!(st.completion.is_some(), "앞 답으로 거른 메뉴");
+        press(&mut h, &mut st, "<C-e>");
+        assert!(st.completion.is_none());
+        st.file_suggestions_received(answer("src", &["src/"]));
+        assert!(st.completion.is_none(), "R3: 닫은 뒤의 답");
+        // R4: 앞에 물은 글의 답이 늦게 와도 지금 글의 답을 덮지 않는다
+        st.input.clear();
+        press(&mut h, &mut st, "@foo");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("foo"));
+        press(&mut h, &mut st, " @bar");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("bar"));
+        st.file_suggestions_received(answer("bar", &["bar.rs"]));
+        st.file_suggestions_received(answer("foo", &["foo.rs"]));
+        assert_eq!(labels(&st), ["bar.rs"], "R4: 앞 글의 늦은 답은 버린다");
+        // R5: 줄 끝에서 고르면 빈칸을 넣고 커서는 그 줄에
+        st.input.set_text("@sr\n둘째");
+        st.input.set_cursor(3);
+        st.completion_refresh();
+        press(&mut h, &mut st, "c");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("src"));
+        st.file_suggestions_received(answer("src", &["src.rs"]));
+        press(&mut h, &mut st, "<CR>");
+        assert_eq!((st.input.text(), st.input.cursor()), ("@src.rs \n둘째", 8), "R5: 줄바꿈은 빈칸이 아니다");
+        // R6: 붙여 넣은 글로는 묻지 않는다
+        st.input.clear();
+        press(&mut h, &mut st, "@sr");
+        st.paste("c/ma");
+        st.completion_quiet();
+        assert!(st.take_file_ask(later()).is_none(), "R6: 붙여넣기 뒤에는 묻지 않는다");
+        // R9: 실패해도 받은 답은 남고, 옛 코어(메서드 없음)면 이 세션에서는 더 묻지 않는다
+        st.input.clear();
+        press(&mut h, &mut st, "@ba");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("ba"));
+        st.file_suggestions_received(answer("ba", &["bar.rs", "baz.rs"]));
+        press(&mut h, &mut st, "r");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("bar"));
+        st.file_suggestions_failed("s", "bar", false);
+        assert_eq!(labels(&st), ["bar.rs", "baz.rs"], "R9: 실패해도 앞 답으로 거른다 (이어진 것이 먼저)");
+        press(&mut h, &mut st, "x");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("barx"), "다른 글은 다시 묻는다");
+        st.file_suggestions_failed("s", "barx", true);
+        press(&mut h, &mut st, "y");
+        assert!(st.take_file_ask(later()).is_none(), "R9: 옛 코어면 더 묻지 않는다");
     }
 
     /// Shift+Tab (로드맵 U-b): 입력창 NORMAL·INSERT에서 다음 권한 모드 (코어 `session.permission_mode.set`)

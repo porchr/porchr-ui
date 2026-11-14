@@ -63,10 +63,9 @@ pub struct App {
     /// 뒤에서 한 코어 호출의 답 ([`Background`])
     bg_tx: mpsc::UnboundedSender<Background>,
     bg_rx: Option<mpsc::UnboundedReceiver<Background>>,
-    /// 권한 모드 바꾸기가 코어에서 도는 중 (Shift+Tab을 빨리 여러 번 눌러도 하나씩, 코어가 앞 것의 결과에서 다음을 고른다)
-    mode_busy: bool,
-    /// 도는 동안 더 누른 수
-    mode_more: u32,
+    /// 권한 모드 바꾸기가 코어에서 도는 세션과 그동안 더 누른 수 (Shift+Tab을 빨리 여러 번 눌러도 세션마다 하나씩, 코어가 앞 것의
+    /// 결과에서 다음을 고른다. 다른 세션에서 누른 것은 따로 센다, 검토 R7)
+    mode_busy: std::collections::HashMap<String, u32>,
 }
 
 impl App {
@@ -96,7 +95,7 @@ impl App {
             }
         };
         let (bg_tx, bg_rx) = mpsc::unbounded_channel();
-        Self { client, paths, state, new_session_mode, plugin, notifier, bg_tx, bg_rx: Some(bg_rx), mode_busy: false, mode_more: 0 }
+        Self { client, paths, state, new_session_mode, plugin, notifier, bg_tx, bg_rx: Some(bg_rx), mode_busy: Default::default() }
     }
 
     /// 뒤에서 한 코어 호출의 답을 받는 쪽 (main.rs 루프가 한 번 가져간다)
@@ -126,13 +125,17 @@ impl App {
     }
 
     fn next_permission_mode(&mut self) {
-        if self.mode_busy {
-            self.mode_more += 1;
+        let session_id = self.state.session_id.clone();
+        self.next_permission_mode_in(session_id);
+    }
+
+    fn next_permission_mode_in(&mut self, session_id: String) {
+        if let Some(more) = self.mode_busy.get_mut(&session_id) {
+            *more += 1;
             return;
         }
-        self.mode_busy = true;
+        self.mode_busy.insert(session_id.clone(), 0);
         let client = self.client.clone();
-        let session_id = self.state.session_id.clone();
         self.background(async move {
             let params = porchr_proto::rpc::PermissionModeSetParams { session_id: session_id.clone(), mode: None };
             let result = client.call_as(method::SESSION_PERMISSION_MODE_SET, params).await;
@@ -148,45 +151,50 @@ impl App {
                     let paths = r.suggestions.into_iter().map(|s| s.path).collect();
                     self.state.file_suggestions_received(crate::complete::FileAnswer { session_id, query, paths });
                 }
-                // 옛 코어는 메서드를 모른다
+                // 기록만 (알림 창에 뜨지 않는다: 치는 동안 덮지 않게). 옛 코어는 메서드를 모른다: 그 세션에서는 더 묻지 않는다
                 Err(e) => {
                     let unsupported = e.downcast_ref::<porchr_client::mux::CallError>().is_some_and(|c| c.0.code == porchr_proto::rpc::code::METHOD_NOT_FOUND);
                     let msg = if unsupported { t!("app.files_unsupported").into_owned() } else { t!("app.files_failed", error = format!("{e:#}")).into_owned() };
-                    // 기록만 (알림 창에 뜨지 않는다: 치는 동안 덮지 않게)
                     self.state.log(msg);
-                    // 같은 글을 다시 묻지 않게 빈 답으로 둔다
-                    self.state.file_suggestions_received(crate::complete::FileAnswer { session_id, query, paths: vec![] });
+                    self.state.file_suggestions_failed(&session_id, &query, unsupported);
                 }
             },
             Background::PermissionMode { session_id, result } => {
-                self.mode_busy = false;
-                match result {
+                let more = self.mode_busy.remove(&session_id).unwrap_or(0);
+                // 다른 세션으로 옮긴 뒤 온 답이면 알림에 그 세션 이름을 붙인다 (검토 R7)
+                let here = session_id == self.state.session_id;
+                let name: String = self.state.sessions.get(&session_id).map(crate::sessions::label).unwrap_or_else(|| session_id.chars().take(8).collect());
+                let ok = match result {
                     Ok(r) => {
                         if !r.skipped.is_empty() {
                             let skipped: Vec<String> = r.skipped.iter().map(|s| format!("{} ({})", s.mode, s.error)).collect();
                             self.state.log(t!("app.mode_skipped", modes = skipped.join(", ")));
                         }
-                        if session_id == self.state.session_id {
+                        if here {
                             // 머리줄이 바로 맞게 (session_state도 뒤따라 온다)
                             self.state.transcript.status.permission_mode = Some(r.mode.clone());
+                            self.state.notify(t!("app.mode_changed", mode = r.mode));
+                        } else {
+                            self.state.notify(t!("app.mode_changed_in", mode = r.mode, session = name));
                         }
-                        self.state.notify(t!("app.mode_changed", mode = r.mode));
+                        true
                     }
                     Err(e) => {
-                        self.mode_more = 0;
                         let code = e.downcast_ref::<porchr_client::mux::CallError>().map(|c| c.0.code);
                         if code == Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) {
                             self.state.error(t!("app.mode_unsupported"));
                         } else {
                             self.state.error(t!("app.mode_change_failed", error = format!("{e:#}")));
                         }
+                        false
                     }
-                }
-                if self.mode_more > 0 && session_id == self.state.session_id {
-                    self.mode_more -= 1;
-                    self.next_permission_mode();
-                } else {
-                    self.mode_more = 0;
+                };
+                // 도는 동안 더 누른 만큼 이어 간다 (실패하면 그만)
+                if ok && more > 0 {
+                    self.next_permission_mode_in(session_id.clone());
+                    if let Some(m) = self.mode_busy.get_mut(&session_id) {
+                        *m = more - 1;
+                    }
                 }
             }
         }

@@ -37,6 +37,8 @@ const MAX_ITEMS: usize = 200;
 const MIN_WORD_CHARS: usize = 3;
 /// `@` 뒤를 쓰다 이만큼 멈추면 코어에 파일 후보를 묻는다 (치는 글자마다 묻지 않게)
 pub const FILE_ASK_DELAY: Duration = Duration::from_millis(60);
+/// 같은 글의 답을 이만큼 쓴다. 지나면 다시 묻는다 (claude가 떴거나 파일이 생겼을 수 있다)
+const FILE_ANSWER_FRESH: Duration = Duration::from_secs(3);
 /// 고른 줄이 이만큼 머무르면 설명 창을 띄운다 (LazyVim `auto_show_delay_ms`)
 pub const DOCS_DELAY: Duration = Duration::from_millis(200);
 
@@ -259,6 +261,15 @@ pub struct FileAnswer {
 
 pub fn context(text: &str, cursor: usize) -> Context {
     let before = &text[..cursor];
+    // 닫히지 않은 `@"` (같은 줄): 그 뒤의 빈칸은 경로 안이다 (검토 R2)
+    let line_start = before.rfind('\n').map(|i| i + 1).unwrap_or(0);
+    if let Some(p) = before[line_start..].rfind("@\"") {
+        let at = line_start + p;
+        let q = &before[at + 2..];
+        if (at == 0 || before[..at].ends_with(char::is_whitespace)) && !q.contains('"') {
+            return Context::At { start: at, query: q.to_string() };
+        }
+    }
     // 커서 앞 낱말 (빈칸·줄바꿈 뒤부터)
     let tok_start = before.char_indices().rev().find(|(_, c)| c.is_whitespace()).map(|(i, c)| i + c.len_utf8()).unwrap_or(0);
     if let Some(q) = before[tok_start..].strip_prefix('/') {
@@ -488,13 +499,20 @@ fn slash_entries(commands: &[AvailableCommand], q: &str, mid: bool) -> Vec<Entry
 
 /// 파일 후보 줄: 코어가 준 차례 그대로, 친 글과 맞은 글자를 칠한다. 친 글이 답의 것과 다르면(답을 기다리는 중) 친 글로 거른다
 fn file_entries(answer: &FileAnswer, q: &str) -> Vec<Entry> {
+    use unicode_normalization::UnicodeNormalization;
     let exact = answer.query == q;
+    // macOS 파일 이름은 한글이 분해형(NFD)일 수 있다: 맞출 때는 두 쪽 다 완성형으로 (칠할 자리는 이름이 완성형일 때만, 검토 R13)
+    let nq: String = q.nfc().collect();
     let mut v: Vec<(u8, usize, Entry)> = answer
         .paths
         .iter()
         .enumerate()
+        // 들어온 폴더 자신은 뺀다 (`@docs/`를 물으면 `docs/`가 맨 위에 온다: Enter가 아무것도 하지 않았다, 검토 R1)
+        .filter(|(_, p)| !(q.ends_with('/') && p.as_str() == q))
         .filter_map(|(i, p)| {
-            let (tier, matched) = match score(p, q) {
+            let np: String = p.nfc().collect();
+            let scored = score(&np, &nq).map(|(t, m)| (t, if np == *p { m } else { vec![] }));
+            let (tier, matched) = match scored {
                 Some(m) => m,
                 // CLI는 퍼지로 맞춘다: 그 답이면 맞지 않아 보여도 그대로 둔다
                 None if exact => (3, vec![]),
@@ -549,6 +567,7 @@ impl UiState {
             self.completion = None;
             self.compl_ghost = None;
             self.compl_seen = now;
+            self.file_forget();
             return;
         }
         if self.compl_seen == now {
@@ -558,7 +577,9 @@ impl UiState {
         self.compl_seen = now;
         self.compl_ghost = None;
         if !text_changed {
+            // 커서만 옮겼다: 닫고, 묻던 것도 거둔다 (늦게 온 답이 다시 열지 않게, 검토 R3)
             self.completion = None;
+            self.file_forget();
             return;
         }
         // 열려 있던 메뉴는 쓰는 동안 낱말 길이를 보지 않고 다시 거른다 (blink와 같다)
@@ -575,22 +596,50 @@ impl UiState {
     fn file_ask_for_context(&mut self) {
         let text = self.input.text().to_string();
         let Context::At { query, .. } = context(&text, self.input.cursor()) else {
-            self.file_ask = None;
+            self.file_forget();
             return;
         };
-        let answered = self.file_answer.as_ref().is_some_and(|a| a.query == query && a.session_id == self.session_id);
-        if answered || self.file_ask.as_ref().is_some_and(|a| a.query == query) {
+        // 이 코어가 후보를 주지 않는다 (옛 코어): 이 세션에서는 더 묻지 않는다 (검토 R9)
+        if self.file_unsupported {
+            return;
+        }
+        // 같은 글의 답이 막 왔으면 다시 묻지 않는다. 몇 초 지난 답은 다시 묻는다 (claude가 뜨거나 파일이 생겼을 수 있다, 검토 R9)
+        let fresh = self.file_answer.as_ref().is_some_and(|a| a.query == query && a.session_id == self.session_id)
+            && self.file_answer_at.is_some_and(|t| t.elapsed() < FILE_ANSWER_FRESH);
+        if fresh || self.file_ask.as_ref().is_some_and(|a| a.query == query) || self.file_wanted.as_deref() == Some(query.as_str()) {
             return;
         }
         self.file_ask = Some(FileAsk { query, at: Instant::now() + FILE_ASK_DELAY });
     }
 
+    /// 묻기와 기다리던 답을 거둔다: 메뉴를 닫았거나, 커서만 옮겼거나, 붙여 넣었거나, 파일을 골랐거나, 글을 받지 않는 모드다.
+    /// 늦게 온 답은 메뉴를 열지 않는다 (받은 답은 거르기에 쓰려고 둔다)
+    pub fn file_forget(&mut self) {
+        self.file_ask = None;
+        self.file_wanted = None;
+    }
+
     /// 물을 때가 된 파일 후보 (app.rs가 깨어나 묻는다). 꺼내 간다
     pub fn take_file_ask(&mut self, now: Instant) -> Option<String> {
         if self.file_ask.as_ref().is_some_and(|a| a.at <= now) {
-            return self.file_ask.take().map(|a| a.query);
+            let q = self.file_ask.take().map(|a| a.query)?;
+            // 이 글의 답을 기다린다: 앞에 물은 글의 답이 늦게 와도 받지 않는다 (검토 R4)
+            self.file_wanted = Some(q.clone());
+            return Some(q);
         }
         None
+    }
+
+    /// 코어가 답하지 못했다. 같은 글을 바로 다시 묻지 않게 기다리기만 거둔다 (받은 답은 그대로 둔다, 검토 R9). 메서드를 모르는 옛 코어면
+    /// 이 세션에서는 더 묻지 않는다
+    pub fn file_suggestions_failed(&mut self, session_id: &str, query: &str, unsupported: bool) {
+        if session_id != self.session_id {
+            return;
+        }
+        if self.file_wanted.as_deref() == Some(query) {
+            self.file_wanted = None;
+        }
+        self.file_unsupported |= unsupported;
     }
 
     /// 파일 후보를 물을 때 (app.rs가 그때 깨어난다)
@@ -600,11 +649,15 @@ impl UiState {
 
     /// 코어가 파일 후보를 답했다. 지금 세션이고 커서가 아직 `@경로` 위면 메뉴를 다시 만든다 (닫혀 있었으면 연다)
     pub fn file_suggestions_received(&mut self, answer: FileAnswer) {
-        if answer.session_id != self.session_id {
+        // 다른 세션의 답, 기다리지 않는 글의 답(앞에 물은 글, 닫은 뒤)은 버린다 (검토 R3·R4)
+        if answer.session_id != self.session_id || self.file_wanted.as_deref() != Some(answer.query.as_str()) {
             return;
         }
+        self.file_wanted = None;
         self.file_answer = Some(answer);
-        if !self.completion_allowed() {
+        self.file_answer_at = Some(Instant::now());
+        // 다른 떠 있는 창(세션 찾기·처음 실행·이름 바꾸기·폴더 고르기·보드 편집)이 열려 있으면 메뉴를 만들지 않는다 (검토 R8)
+        if !self.completion_allowed() || self.search_all.open || self.setup.open || self.rename.is_some() || self.folder_pick.is_some() || self.board_edit.is_some() {
             return;
         }
         let text = self.input.text().to_string();
@@ -669,6 +722,8 @@ impl UiState {
     /// 메뉴를 닫고 지금 입력을 본 것으로 둔다 (붙여넣기 뒤)
     pub fn completion_quiet(&mut self) {
         self.completion = None;
+        // 붙여 넣은 글로는 파일 후보 창도 띄우지 않는다 (검토 R6)
+        self.file_forget();
         self.compl_seen = (self.input.text().to_string(), self.input.cursor());
     }
 
@@ -764,7 +819,10 @@ impl UiState {
                     self.replace_keyword(0, 0, &s);
                 }
             }
-            Compl::Hide => self.completion = None,
+            Compl::Hide => {
+                self.completion = None;
+                self.file_forget();
+            }
             Compl::Next | Compl::Prev => {
                 let Some(m) = self.completion.as_mut() else { return };
                 let n = m.entries.len();
@@ -851,22 +909,33 @@ impl UiState {
                 self.replace_keyword(m.start, cursor.max(m.start), &label);
             }
             Kind::File => {
-                // `@`부터 그 낱말 끝까지 바꾼다. 폴더는 `@폴더/`까지 넣고 그 안을 다시 묻는다 (메뉴는 답이 오면 다시 뜬다)
-                let end = text[cursor..].find(char::is_whitespace).map(|p| cursor + p).unwrap_or(text.len());
+                // `@`부터 그 낱말 끝까지 바꾼다 (`@"…`면 닫는 따옴표까지). 폴더는 `@폴더/`까지 넣고 그 안을 다시 묻는다 (메뉴는 답이 오면 다시 뜬다)
+                let quoted = text[m.start..].starts_with("@\"");
+                let line_end = text[cursor..].find('\n').map(|p| cursor + p).unwrap_or(text.len());
+                let end = if quoted {
+                    text[cursor..line_end].find('"').map(|p| cursor + p + 1).unwrap_or(line_end)
+                } else {
+                    text[cursor..].find(char::is_whitespace).map(|p| cursor + p).unwrap_or(text.len())
+                };
                 let dir = e.label.ends_with('/');
                 let mut with = at_text(&e.label);
                 if dir && with.ends_with('"') {
                     // 따옴표 안에서 더 친다
                     with.pop();
                 }
-                let space = if dir || text[end..].starts_with(char::is_whitespace) { "" } else { " " };
+                // 뒤에 빈칸이 이미 있으면 더 넣지 않는다. 줄바꿈은 빈칸이 아니다 (검토 R5: 커서가 다음 줄 처음으로 갔다)
+                let spaced = text[end..].starts_with([' ', '\t']);
+                let space = if dir || spaced { "" } else { " " };
                 self.replace_keyword(m.start, end, &format!("{with}{space}"));
                 if dir {
                     self.file_ask_for_context();
-                } else if space.is_empty() {
-                    let after = self.input.cursor() + text[end..].chars().next().map(char::len_utf8).unwrap_or(0);
-                    self.input.set_cursor(after);
-                    self.compl_seen = (self.input.text().to_string(), self.input.cursor());
+                } else {
+                    self.file_forget();
+                    if spaced {
+                        let after = self.input.cursor() + 1;
+                        self.input.set_cursor(after);
+                        self.compl_seen = (self.input.text().to_string(), self.input.cursor());
+                    }
                 }
             }
         }

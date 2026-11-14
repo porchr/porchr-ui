@@ -1827,7 +1827,7 @@ has "── 턴 끝 ──" && fail "Enter로 보내지 않는다"
 pass "@ 경로 창: 코어가 세션 폴더에서 찾은 후보, Enter는 @경로 까지 (보내지 않는다)"
 keys BTab
 wait_for "권한 모드: acceptEdits" || fail "Shift+Tab: claude를 띄운 뒤 다음 모드 (manual = default 다음)"
-wait_for "acceptEdits" || fail "머리줄에 바뀐 모드"
+wait_for "^porchr · .*권한 acceptEdits" || fail "머리줄에 바뀐 모드 (알림 글이 아니라 머리줄, 검토 R10)"
 has "│읽어 @notes/alpha-plan.md" || fail "글은 그대로"
 keys BTab; wait_for "권한 모드: plan" || fail "Shift+Tab 둘째: plan"
 keys BTab; wait_for "권한 모드: auto" || fail "Shift+Tab 셋째: bypass는 CLI가 거절해 건너뛰고 auto"

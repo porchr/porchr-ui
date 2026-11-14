@@ -201,6 +201,9 @@ app.files_failed:
 app.mode_changed:
   en: "Permission mode: %{mode}"
   ko: "권한 모드: %{mode}"
+app.mode_changed_in:
+  en: "Permission mode of %{session}: %{mode}"
+  ko: "%{session}의 권한 모드: %{mode}"
 app.mode_skipped:
   en: "Skipped permission modes the agent refused: %{modes}"
   ko: "에이전트가 거절한 권한 모드를 건너뛰었다: %{modes}"
