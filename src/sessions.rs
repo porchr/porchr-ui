@@ -171,6 +171,8 @@ pub fn turn_end_alert(info: &SessionInfo, t: &porchr_proto::TurnEnded) -> Option
 pub struct Picker {
     pub filter: TextInput,
     pub cursor: usize,
+    /// 마지막으로 그린 목록 높이 (줄 수). Ctrl+d·Ctrl+u가 그 절반씩 뛴다. 그리기 전이면 0
+    pub shown: std::cell::Cell<usize>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -192,6 +194,14 @@ impl Picker {
             .collect()
     }
 
+    /// 반 화면: 그린 높이의 절반 (그리기 전이면 10줄의 절반)
+    fn half(&self) -> usize {
+        match self.shown.get() {
+            0 => 5,
+            h => (h / 2).max(1),
+        }
+    }
+
     pub fn key(&mut self, key: &KeyEvent, rows: usize) -> PickerOutcome {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
@@ -208,6 +218,9 @@ impl Picker {
             KeyCode::Down => moved(1, &mut self.cursor),
             KeyCode::Char('p') if ctrl => moved(-1, &mut self.cursor),
             KeyCode::Char('n') if ctrl => moved(1, &mut self.cursor),
+            // 반 화면 (LazyVim snacks picker의 list_scroll_down·up)
+            KeyCode::Char('d') if ctrl => moved(self.half() as isize, &mut self.cursor),
+            KeyCode::Char('u') if ctrl => moved(-(self.half() as isize), &mut self.cursor),
             KeyCode::Home => self.cursor = 0,
             KeyCode::End => moved(isize::MAX / 2, &mut self.cursor),
             KeyCode::Backspace => {
@@ -425,6 +438,28 @@ pub mod tests {
         }
         assert_eq!(p.rows(&s).iter().map(|i| i.session_id.as_str()).collect::<Vec<_>>(), vec!["bbbb2222"], "한글 이름으로도 거른다");
         assert_eq!(p.key(&k(KeyCode::Esc), 0), PickerOutcome::Close);
+    }
+
+    /// Ctrl+d·Ctrl+u: 그린 목록 높이의 절반씩 (거르는 글은 그대로)
+    #[test]
+    fn picker_half_page_with_ctrl_d_u() {
+        let mut p = Picker::default();
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        p.shown.set(10);
+        p.key(&ctrl('d'), 30);
+        assert_eq!(p.cursor, 5);
+        p.key(&ctrl('d'), 30);
+        p.key(&ctrl('d'), 30);
+        assert_eq!(p.cursor, 15);
+        p.key(&ctrl('u'), 30);
+        assert_eq!(p.cursor, 10);
+        p.key(&ctrl('d'), 12);
+        assert_eq!(p.cursor, 11, "끝에서 멈춘다");
+        for _ in 0..5 {
+            p.key(&ctrl('u'), 12);
+        }
+        assert_eq!(p.cursor, 0, "처음에서 멈춘다");
+        assert_eq!(p.filter.text(), "", "거르는 글에 들어가지 않는다");
     }
 
     #[test]

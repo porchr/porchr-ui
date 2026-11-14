@@ -969,6 +969,7 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
         Some(_) => rows.iter().enumerate().map(|(i, r)| render(i, r).len()).sum::<usize>().clamp(1, (all_h / 2).max(1)),
         None => all_h,
     };
+    l.picker.shown.set(list_h);
     // 커서 줄이 보이게 맨 위 줄을 고친다
     l.top = l.top.min(cursor);
     loop {
@@ -1049,6 +1050,7 @@ fn draw_search_all(f: &mut Frame, area: Rect, s: &mut UiState) {
         notes.push(t!("view.search_indexing").into_owned());
     }
     let list_h = (h as usize).saturating_sub(5 + notes.len()).max(1);
+    s.search_all.picker.shown.set(list_h);
     // 줄: 세션 id 줄(시각은 마지막 활동, 앞뒤 글 자리에 id·폴더, 친 앞자리를 칠한다) → 기록 결과
     let typed = sa.query().trim().chars().count();
     let id_rows: Vec<(String, String, porchr_proto::rpc::SearchHit)> = sa
@@ -1231,6 +1233,7 @@ fn draw_folder_pick(f: &mut Frame, area: Rect, s: &mut UiState) {
     let w = area.width.saturating_sub(4).clamp(20, 100).min(area.width);
     // 낮은 화면에서도 안내 줄이 테두리 안에 (입력 줄·빈 줄·안내 줄·테두리 = 5줄, 검토 R6)
     let list_h = fp.rows.len().max(1).min((area.height as usize).saturating_sub(5).max(1));
+    fp.picker.shown.set(list_h);
     let h = (list_h as u16 + 5).min(area.height);
     let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
     clear_rect(f, area, rect);
@@ -1290,6 +1293,7 @@ fn draw_picker(f: &mut Frame, area: Rect, s: &UiState) {
     let rows = p.rows(&s.sessions);
     let w = area.width.saturating_sub(4).clamp(20, 100);
     let list_h = (rows.len().max(1) as u16).min(area.height.saturating_sub(8).max(3));
+    p.shown.set(list_h as usize);
     let h = (list_h + 5).min(area.height);
     let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
     clear_rect(f, area, rect);
