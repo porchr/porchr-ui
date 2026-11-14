@@ -75,7 +75,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     // 바탕 (테마의 Normal에 바탕색이 있으면 화면 전체를 칠한다. terminal은 아무것도 안 한다)
     f.render_widget(Panel::new().style(hl(Hl::Normal)), full);
     let area = if s.tree_visible() && !s.tree_floating() {
-        let [side, main] = Layout::horizontal([Constraint::Length(s.tree.width), Constraint::Min(40)]).areas(full);
+        let [side, main] = Layout::horizontal([Constraint::Length(tree_width(s, full.width)), Constraint::Min(40)]).areas(full);
         draw_tree(f, side, s);
         main
     } else {
@@ -172,7 +172,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     }
     // 떠 있는 창: 트리(좁을 때, 왼쪽) → which-key(아래 오른쪽) → 고르기·목록 창(가운데) → 확인 창 → 알림(위 오른쪽)
     if s.tree_visible() && s.tree_floating() {
-        let rect = Rect { width: s.tree.width.min(full.width.saturating_sub(4)).max(16).min(full.width), ..full };
+        let rect = Rect { width: tree_width(s, full.width).min(full.width.saturating_sub(4)).max(16).min(full.width), ..full };
         clear_rect(f, full, rect);
         draw_tree(f, rect, s);
     }
@@ -455,6 +455,45 @@ fn truncate_left(s: &str, width: usize) -> String {
     }
     out.reverse();
     format!("…{}", out.into_iter().collect::<String>())
+}
+
+/// 트리 폭: 보통은 `tree_width` 옵션, `tree.toggle_width`로 넓히면 보이는 줄 중 가장 긴 것을 자르지 않는 폭
+/// (화면 폭의 60%까지, 옵션 폭보다 좁아지지 않는다)
+pub fn tree_width(s: &UiState, screen: u16) -> u16 {
+    if !s.tree.wide {
+        return s.tree.width;
+    }
+    let need = s.tree.rows(&s.sessions).iter().map(tree_row_width).max().unwrap_or(0) + 2;
+    let cap = (screen as usize * 60 / 100).max(s.tree.width as usize);
+    need.clamp(s.tree.width as usize, cap) as u16
+}
+
+/// 트리 한 줄을 자르지 않고 그릴 폭 (`draw_tree`와 같은 조각, 테두리 빼고)
+fn tree_row_width(row: &crate::tree::Row) -> usize {
+    let wait = |n: usize| if row.collapsed && n > 0 { 1 + str_width(icons::get(Icon::SessionWaiting)) + n.to_string().len() } else { 0 };
+    let count = |n: usize| if row.collapsed || row.session.is_none() { 3 + n.to_string().len() } else { 0 };
+    match row.session {
+        None => {
+            let folder = match icons::get(if row.collapsed { Icon::FolderClosed } else { Icon::FolderOpen }) {
+                "" => 0,
+                g => str_width(g) + 1,
+            };
+            2 + 2 + folder + str_width(&home_short(row.cwd)) + count(row.count) + wait(row.waiting)
+        }
+        Some(i) => {
+            let lead = if row.parent.is_some() { 4 } else { 2 };
+            let step = i.flow_step.map(|n| 1 + str_width(&crate::flow_state::step_badge(n, i.flow_step_name.as_deref().unwrap_or("")))).unwrap_or(0);
+            let rel = row
+                .parent
+                .and_then(|_| std::path::Path::new(&i.cwd).strip_prefix(row.cwd).ok())
+                .map(|p| p.display().to_string())
+                .filter(|p| !p.is_empty())
+                .map(|p| 3 + str_width(&p))
+                .unwrap_or(0);
+            let mail = if i.queued_messages > 0 { 1 + str_width(icons::get(Icon::Mail)) + i.queued_messages.to_string().len() } else { 0 };
+            2 + lead + 3 + str_width(&crate::sessions::label(i)) + step + rel + count(row.count) + wait(row.waiting) + mail
+        }
+    }
 }
 
 /// 세션 트리: 폴더 줄과 세션 줄 (tree.rs). 커서 줄은 ❯, 고른 줄은 ●
@@ -4611,6 +4650,33 @@ mod tests {
         let first = scr.lines().next().unwrap();
         assert!(first.starts_with("┌ …") && first.contains("정말로 아래 3/4 "), "{scr}");
         assert!(UnicodeWidthStr::width(first) <= 120);
+    }
+
+    /// 트리 `e`(U7): 넓게 하면 가장 긴 이름을 자르지 않는다 (화면 폭의 60%까지), 다시 누르면 옵션 폭
+    #[test]
+    fn tree_toggle_width_shows_long_names_up_to_sixty_percent() {
+        use crate::keymap::Action;
+        let mut s = state_with("multiturn", false);
+        with_sessions(&mut s);
+        let long = "아주 긴 세션 이름이라 트리 폭 서른두 칸에는 다 들어가지 않는다";
+        let mut list = s.sessions.list.clone();
+        list.iter_mut().find(|i| i.session_id == s.session_id).unwrap().title = Some(long.into());
+        s.sessions.set_all(list);
+        s.handle(Action::TreeToggle);
+        let scr = screen(&mut s, 160, 20);
+        assert!(!scr.contains(long), "보통 폭에서는 잘린다\n{scr}");
+        assert_eq!(tree_width(&s, 160), s.tree.width);
+        s.handle(Action::TreeToggleWidth);
+        let w = tree_width(&s, 160);
+        assert!(w > s.tree.width && w <= 96, "{w}");
+        let scr = screen(&mut s, 160, 20);
+        assert!(scr.contains(long), "넓게 하면 다 보인다\n{scr}");
+        assert_eq!(tree_width(&s, 100), 60, "화면 폭의 60%까지");
+        s.handle(Action::TreeToggleWidth);
+        assert_eq!(tree_width(&s, 160), s.tree.width, "다시 누르면 옵션 폭");
+        s.focus = Focus::Input;
+        s.handle(Action::TreeToggleWidth);
+        assert!(!s.tree.wide, "트리 밖에서는 안 먹는다");
     }
 
     /// 트리 커서 줄은 포커스가 있을 때 줄 끝까지 바탕을 칠한다 (`TreeCursorLine`), 지금 세션 이름은 폴더와 다른 이름표 (U6)

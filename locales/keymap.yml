@@ -201,6 +201,9 @@ keymap.tree_scope_main:
 keymap.tree_yank:
   en: "Copy session id (on a folder: its path)"
   ko: "세션 id 복사 (폴더 줄이면 경로)"
+keymap.tree_toggle_width:
+  en: "Widen to the longest row ↔ back"
+  ko: "가장 긴 줄만큼 넓게 ↔ 되돌리기"
 keymap.board_toggle:
   en: "Context board"
   ko: "맥락 보드"

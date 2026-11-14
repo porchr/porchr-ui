@@ -145,6 +145,8 @@ pub enum Action {
     TreeScopeMain,
     /// 커서 줄의 세션 id(폴더 줄이면 폴더 경로)를 복사한다 (로드맵 T9)
     TreeYank,
+    /// 트리 넓게 ↔ 되돌리기 (neo-tree `e` toggle_auto_expand_width): 보이는 줄 중 가장 긴 것에 맞춘다 (화면 폭의 60%까지)
+    TreeToggleWidth,
     /// 맥락 보드 (단계 5-2, board.rs): 열기/닫기(열면 보드로), 대화 창의 지금 블록(visual이면 고른 글)을 보드에
     BoardToggle,
     BoardAddBlock,
@@ -374,6 +376,7 @@ impl Action {
         Action::TreeScope,
         Action::TreeScopeMain,
         Action::TreeYank,
+        Action::TreeToggleWidth,
         Action::BoardToggle,
         Action::BoardAddBlock,
         Action::BoardDown,
@@ -525,6 +528,7 @@ impl Action {
             Action::TreeScope => "tree.scope",
             Action::TreeScopeMain => "tree.scope_main",
             Action::TreeYank => "tree.yank",
+            Action::TreeToggleWidth => "tree.toggle_width",
             Action::BoardToggle => "board.toggle",
             Action::BoardAddBlock => "board.add_block",
             Action::BoardDown => "board.down",
@@ -687,6 +691,7 @@ impl Action {
             Action::TreeScope => t!("keymap.tree_scope"),
             Action::TreeScopeMain => t!("keymap.tree_scope_main"),
             Action::TreeYank => t!("keymap.tree_yank"),
+            Action::TreeToggleWidth => t!("keymap.tree_toggle_width"),
             Action::BoardToggle => t!("keymap.board_toggle"),
             Action::BoardAddBlock => t!("keymap.board_add_block"),
             Action::BoardDown => t!("keymap.board_down"),

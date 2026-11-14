@@ -102,6 +102,8 @@ pub struct Tree {
     pub main_only: bool,
     /// 지금 보는 세션 (범위 밖이어도 늘 보인다)
     pub current: Option<String>,
+    /// 넓게 보나 (`tree.toggle_width`): 보이는 줄 중 가장 긴 것에 맞춘다 (view `tree_width`). 그 porchr-ui를 닫을 때까지
+    pub wide: bool,
 }
 
 impl Default for Tree {
@@ -120,6 +122,7 @@ impl Default for Tree {
             all: false,
             main_only: false,
             current: None,
+            wide: false,
         }
     }
 }
