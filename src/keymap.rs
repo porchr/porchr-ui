@@ -176,6 +176,8 @@ pub enum Action {
     SessionRename,
     SessionInfo,
     SessionYank,
+    /// 권한 모드를 다음 것으로 (Claude Code 터미널의 Shift+Tab 차례, 로드맵 U-b, `session.permission_mode.set`)
+    PermissionModeNext,
     /// 트리 커서 줄 세션의 이름 바꾸기 (neo-tree `r`)
     TreeRename,
     /// 트리 커서 줄을 같은 묶음의 아래·위 줄과 맞바꾼다 (로드맵 U-a, 차례는 코어가 가진다)
@@ -410,6 +412,7 @@ impl Action {
         Action::SessionRename,
         Action::SessionInfo,
         Action::SessionYank,
+        Action::PermissionModeNext,
         Action::TreeRename,
         Action::TreeMoveDown,
         Action::TreeMoveUp,
@@ -567,6 +570,7 @@ impl Action {
             Action::SessionDelete => "session.delete",
             Action::SessionRename => "session.rename",
             Action::SessionInfo => "session.info",
+            Action::PermissionModeNext => "permission_mode.next",
             Action::SessionYank => "session.yank",
             Action::TreeRename => "tree.rename",
             Action::TreeMoveDown => "tree.move_down",
@@ -736,6 +740,7 @@ impl Action {
             Action::SessionDelete => t!("keymap.session_delete"),
             Action::SessionRename => t!("keymap.session_rename"),
             Action::SessionInfo => t!("keymap.session_info"),
+            Action::PermissionModeNext => t!("keymap.permission_mode_next"),
             Action::SessionYank => t!("keymap.session_yank"),
             Action::TreeRename => t!("keymap.tree_rename"),
             Action::TreeMoveDown => t!("keymap.tree_move_down"),

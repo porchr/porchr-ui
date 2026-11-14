@@ -273,6 +273,9 @@ keymap.session_rename:
 keymap.session_info:
   en: "Session info"
   ko: "세션 정보"
+keymap.permission_mode_next:
+  en: "Next permission mode"
+  ko: "다음 권한 모드"
 keymap.session_yank:
   en: "Copy session id"
   ko: "세션 id 복사"

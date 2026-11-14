@@ -31,6 +31,13 @@ pub struct Hello {
     pub gap: Option<porchr_client::VersionGap>,
 }
 
+/// 뒤에서 한 코어 호출의 답 (로드맵 U-b): 루프를 막지 않게 따로 부르고, 답은 main.rs 루프가 [`App::on_background`]로 받는다.
+/// 파일 후보는 CLI가 턴 중에 늦게 답할 수 있고, 권한 모드는 claude를 띄운 뒤에 바꿔서 몇 초 걸릴 수 있다
+pub enum Background {
+    Files { session_id: String, query: String, result: Result<porchr_proto::rpc::FileSuggestionsResult> },
+    PermissionMode { session_id: String, result: Result<porchr_proto::rpc::PermissionModeSetResult> },
+}
+
 /// run_effect 뒤에 루프가 할 일
 pub enum Flow {
     Continue,
@@ -53,6 +60,12 @@ pub struct App {
     plugin: Option<PluginHost>,
     /// 새 권한 요청·질문 알림 (`[ui] notify`)
     notifier: Notifier,
+    /// 뒤에서 한 코어 호출의 답 ([`Background`])
+    bg_tx: mpsc::UnboundedSender<Background>,
+    bg_rx: Option<mpsc::UnboundedReceiver<Background>>,
+    /// 권한 모드 바꾸기가 코어에서 도는 세션과 그동안 더 누른 수 (Shift+Tab을 빨리 여러 번 눌러도 세션마다 하나씩, 코어가 앞 것의
+    /// 결과에서 다음을 고른다. 다른 세션에서 누른 것은 따로 센다, 검토 R7)
+    mode_busy: std::collections::HashMap<String, u32>,
 }
 
 impl App {
@@ -81,7 +94,110 @@ impl App {
                 Notifier { in_tmux: std::env::var_os("TMUX").is_some(), ..Default::default() }
             }
         };
-        Self { client, paths, state, new_session_mode, plugin, notifier }
+        let (bg_tx, bg_rx) = mpsc::unbounded_channel();
+        Self { client, paths, state, new_session_mode, plugin, notifier, bg_tx, bg_rx: Some(bg_rx), mode_busy: Default::default() }
+    }
+
+    /// 뒤에서 한 코어 호출의 답을 받는 쪽 (main.rs 루프가 한 번 가져간다)
+    pub fn take_background(&mut self) -> mpsc::UnboundedReceiver<Background> {
+        self.bg_rx.take().expect("한 번만 가져간다")
+    }
+
+    /// 코어 호출을 뒤에서 한다. 답은 `done`으로 묶어 [`App::on_background`]로
+    fn background<F>(&self, call: F)
+    where
+        F: std::future::Future<Output = Background> + Send + 'static,
+    {
+        let tx = self.bg_tx.clone();
+        tokio::spawn(async move {
+            let _ = tx.send(call.await);
+        });
+    }
+
+    fn ask_files(&self, query: String) {
+        let client = self.client.clone();
+        let session_id = self.state.session_id.clone();
+        self.background(async move {
+            let params = porchr_proto::rpc::FileSuggestionsParams { session_id: session_id.clone(), query: query.clone() };
+            let result = client.call_as(method::SESSION_FILE_SUGGESTIONS, params).await;
+            Background::Files { session_id, query, result }
+        });
+    }
+
+    fn next_permission_mode(&mut self) {
+        let session_id = self.state.session_id.clone();
+        self.next_permission_mode_in(session_id);
+    }
+
+    fn next_permission_mode_in(&mut self, session_id: String) {
+        if let Some(more) = self.mode_busy.get_mut(&session_id) {
+            *more += 1;
+            return;
+        }
+        self.mode_busy.insert(session_id.clone(), 0);
+        let client = self.client.clone();
+        self.background(async move {
+            let params = porchr_proto::rpc::PermissionModeSetParams { session_id: session_id.clone(), mode: None };
+            let result = client.call_as(method::SESSION_PERMISSION_MODE_SET, params).await;
+            Background::PermissionMode { session_id, result }
+        });
+    }
+
+    /// 뒤에서 한 코어 호출의 답
+    pub fn on_background(&mut self, done: Background) {
+        match done {
+            Background::Files { session_id, query, result } => match result {
+                Ok(r) => {
+                    let paths = r.suggestions.into_iter().map(|s| s.path).collect();
+                    self.state.file_suggestions_received(crate::complete::FileAnswer { session_id, query, paths });
+                }
+                // 기록만 (알림 창에 뜨지 않는다: 치는 동안 덮지 않게). 옛 코어는 메서드를 모른다: 그 세션에서는 더 묻지 않는다
+                Err(e) => {
+                    let unsupported = e.downcast_ref::<porchr_client::mux::CallError>().is_some_and(|c| c.0.code == porchr_proto::rpc::code::METHOD_NOT_FOUND);
+                    let msg = if unsupported { t!("app.files_unsupported").into_owned() } else { t!("app.files_failed", error = format!("{e:#}")).into_owned() };
+                    self.state.log(msg);
+                    self.state.file_suggestions_failed(&session_id, &query, unsupported);
+                }
+            },
+            Background::PermissionMode { session_id, result } => {
+                let more = self.mode_busy.remove(&session_id).unwrap_or(0);
+                // 다른 세션으로 옮긴 뒤 온 답이면 알림에 그 세션 이름을 붙인다 (검토 R7)
+                let here = session_id == self.state.session_id;
+                let name: String = self.state.sessions.get(&session_id).map(crate::sessions::label).unwrap_or_else(|| session_id.chars().take(8).collect());
+                let ok = match result {
+                    Ok(r) => {
+                        if !r.skipped.is_empty() {
+                            let skipped: Vec<String> = r.skipped.iter().map(|s| format!("{} ({})", s.mode, s.error)).collect();
+                            self.state.log(t!("app.mode_skipped", modes = skipped.join(", ")));
+                        }
+                        if here {
+                            // 머리줄이 바로 맞게 (session_state도 뒤따라 온다)
+                            self.state.transcript.status.permission_mode = Some(r.mode.clone());
+                            self.state.notify(t!("app.mode_changed", mode = r.mode));
+                        } else {
+                            self.state.notify(t!("app.mode_changed_in", mode = r.mode, session = name));
+                        }
+                        true
+                    }
+                    Err(e) => {
+                        let code = e.downcast_ref::<porchr_client::mux::CallError>().map(|c| c.0.code);
+                        if code == Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) {
+                            self.state.error(t!("app.mode_unsupported"));
+                        } else {
+                            self.state.error(t!("app.mode_change_failed", error = format!("{e:#}")));
+                        }
+                        false
+                    }
+                };
+                // 도는 동안 더 누른 만큼 이어 간다 (실패하면 그만)
+                if ok && more > 0 {
+                    self.next_permission_mode_in(session_id.clone());
+                    if let Some(m) = self.mode_busy.get_mut(&session_id) {
+                        *m = more - 1;
+                    }
+                }
+            }
+        }
     }
 
     /// 키 하나. 답 창이 포커스를 가졌으면 답 창이 먼저 (플러그인 키맵보다 먼저, p0-prototype 9장).
@@ -125,7 +241,7 @@ impl App {
         let plugin = self.plugin.as_ref().and_then(|p| p.deadline(&self.state));
         let spin = self.state.spinning().then(crate::icons::spinner_deadline);
         let docs = self.state.completion.as_ref().and_then(|m| m.docs_deadline());
-        [plugin, self.state.body.flash_deadline(), spin, docs, self.state.search_all.deadline()].into_iter().flatten().min()
+        [plugin, self.state.body.flash_deadline(), spin, docs, self.state.search_all.deadline(), self.state.file_ask_deadline()].into_iter().flatten().min()
     }
 
     /// 깨어났을 때 할 일. 세션 찾기 창이 물을 때가 되었으면 묻는다
@@ -135,7 +251,10 @@ impl App {
             p.on_deadline(&mut self.state);
         }
         let cwd = self.state.cwd.clone();
-        self.state.search_all.fire(std::time::Instant::now(), &cwd).map(Effect::SearchQuery).into_iter().collect()
+        let now = std::time::Instant::now();
+        let mut effects: Vec<Effect> = self.state.search_all.fire(now, &cwd).map(Effect::SearchQuery).into_iter().collect();
+        effects.extend(self.state.take_file_ask(now).map(Effect::FileSuggestions));
+        effects
     }
 
     /// 그리기 전에: 세션 찾기에서 고른 곳으로 가고, 플러그인의 에이전트 줄과 안내를 채운다
@@ -655,6 +774,8 @@ impl App {
                     Err(e) => self.state.error(t!("app.mode_save_failed", error = format!("{e:#}"))),
                 }
             }
+            Effect::FileSuggestions(query) => self.ask_files(query),
+            Effect::PermissionModeNext => self.next_permission_mode(),
             Effect::SearchQuery(r) => {
                 let res = self.client.call_as::<_, SearchResult>(method::SEARCH_QUERY, r.params()).await.map_err(|e| t!("app.search_failed", error = format!("{e:#}")).into_owned());
                 self.state.search_all.receive(r.gen, res);

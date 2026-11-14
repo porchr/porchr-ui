@@ -15,7 +15,7 @@ porchr-ui는 [porchr](https://github.com/porchr/porchr)의 터미널 UI다. 코�
 - **여러 세션:** 세션 고르기 창, 폴더마다 묶은 세션 트리, 답을 기다리는 세션으로 가기, 터미널 알림
 - **세션 찾기:** 모든 세션의 기록(질문·답·생각·도구 제목·질문 창·보드·에이전트 출력)에서 찾고, 고르면 그 메시지로 간다
 - **맥락 보드:** 결정·정할 것·할 일·메모를 오른쪽 창에 모은다. Claude가 porchr MCP 도구로 적고 사람도 고친다. 항목을 고르면 원래 메시지로 간다
-- **자동완성:** 슬래시 명령, 입력창·보낸 글·대화에 나온 낱말, Claude가 추천한 다음 질문
+- **자동완성:** 슬래시 명령, `@` 파일 경로, 입력창·보낸 글·대화에 나온 낱말, Claude가 추천한 다음 질문
 - **플러그인:** Lua 5.4 플러그인이 키를 묶고 모드를 정한다. 기본 플러그인은 porchr-nvim이다
 - **테마·아이콘·두 언어:** 색 테마, 보통 아이콘이나 Nerd Font 아이콘, 영어와 한국어 글
 
@@ -155,6 +155,7 @@ porchr ui [SESSION] [OPTIONS]
 ### 자동완성
 
 - `/`에서 슬래시 명령 창이 열린다 (코어가 낸 목록: 설명·인자 힌트·별칭, 첫 줄을 미리 고른다, 설명 창). 글 가운데의 `/`는 스킬만. 명령을 고르면 `/이름 `까지 넣고 인자 힌트를 흐리게 보인다 (보내지 않는다). 세션의 첫 질문 전에는 코어가 그 에이전트·폴더마다 기억한 목록이다
+- `@`(글 맨 앞이나 빈칸 뒤)에서 파일 경로 창이 열린다. 후보는 코어에 묻는다 (`session.file_suggestions`: Claude Code가 내는 후보로 그 터미널의 `@` 후보와 같다, 15개까지. claude가 아직 안 떴으면 코어가 세션 폴더에서 `.gitignore`를 따라 찾는다). 쓰기를 잠깐 멈추면 묻고, 답이 오기 전에는 앞 답을 친 글로 걸러 보인다. 첫 줄을 미리 고른다. 고르면 `@경로 `까지 넣는다 (보내지 않는다. 파일 내용은 Claude Code가 펼친다). 폴더는 `@폴더/`까지 넣고 그 안을 다시 묻는다. 빈칸이 든 경로는 `@"경로"`
 - 낱말(입력창 > 이 세션에서 보낸 글 > 대화): 첫 후보의 남은 글자를 흐리게 보인다. 빈 입력창에는 Claude가 추천한 다음 질문(`prompt_suggestion`)을 흐리게 보인다. `completion.accept_ghost`(porchr-nvim·내장 `Tab`)로 받는다. 낱말 창은 손으로 열 때만 뜬다. 다음 질문 추천은 기본으로 켜져 있고, 설정 파일의 `[claude] prompt_suggestions = false`로 끈다
 - 엔진은 `src/complete.rs`, 키는 플러그인이 묶는다 (`completion.*`, `{ win = "completion" }`. API는 `src/plugin.rs` 맨 위 주석). 동작은 blink.cmp를 따른다
 
@@ -164,6 +165,11 @@ porchr ui [SESSION] [OPTIONS]
 - 처음에는 고른 줄이 없다 (추천 표시 없음): ↑↓·Ctrl+N/P·1~3으로 고른 뒤 Enter. Esc는 아무것도 기억하지 않고 닫는다 (다음에 켤 때 다시 묻는다. 그동안은 Claude Code 자기 설정). 창이 모든 키를 먼저 받는다
 - 답은 코어가 상태 폴더에 둔다 (`setup.set`). 켤 때 만든 세션도 첫 질문 때 답을 쓴다. 다른 곳에서 답하면 켤 때 뜬 창은 닫힌다
 - 다시 열기: 동작 `setup.permission` (porchr-nvim `<leader>ap`, 내장 키 없음, 셸에서는 `porchr setup`). 지금 답에 `(지금)`, 설정 파일 값이 있으면 맨 위에 그것이 이긴다고 보인다. 코드: `src/setup.rs`, 그리기는 `src/view.rs`의 `draw_setup`
+
+### 세션 안에서 권한 모드 바꾸기
+
+- 동작 `permission_mode.next` (porchr-nvim 입력창 `Shift+Tab`, NORMAL·INSERT, 내장 키 없음): 지금 세션의 권한 모드를 Claude Code 터미널의 Shift+Tab과 같은 차례로 다음 것으로 바꾼다: default → acceptEdits → plan → bypassPermissions(그렇게 띄운 세션만) → auto(계정에서 켜졌을 때만) → default. Claude Code가 거절한 모드는 건너뛴다 (건너뛴 것은 기록에). 바뀐 모드는 알림과 머리줄에. claude가 아직 안 떴으면 코어가 띄운 뒤 바꾼다 (RPC `session.permission_mode.set`)
+- 새 세션을 어떤 모드로 띄울지는 위의 처음 실행 창이다. 세션 안에서 바꾼 모드는 claude를 다시 띄우면 그 세션에 정한 모드로 돌아간다
 
 ### 폴더 골라 새 세션
 

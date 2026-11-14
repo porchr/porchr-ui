@@ -140,6 +140,10 @@ pub enum Effect {
     FollowFlow(Box<porchr_proto::FlowHandoff>),
     /// 흐름을 직접 넘긴다 (`flow.handoff`, 로드맵 P4-3b). 입력창의 글이 보고였으면 넘긴 뒤 입력창을 비운다
     FlowHandoff { report: String, from_input: bool },
+    /// `@경로` 파일 후보를 코어에 묻는다 (`session.file_suggestions`, 로드맵 U-b). 답은 뒤에서 와서 `file_suggestions_received`로
+    FileSuggestions(String),
+    /// 권한 모드를 다음 것으로 (`session.permission_mode.set`, Shift+Tab, 로드맵 U-b). 답은 뒤에서 온다
+    PermissionModeNext,
     /// 앞 세션(`/clear` 앞)의 보드를 읽어 가져오기 창을 연다 (`board.get`)
     BoardCopyOpen(String),
     /// 그 세션 보드의 항목들을 이 세션 보드에 복사한다 (`board.copy`)
@@ -318,6 +322,13 @@ pub struct UiState {
     pub compl_index: Option<crate::complete::WordIndex>,
     /// 흐린 낱말 (첫 후보의 남은 글자, Tab으로 받는다)
     pub compl_ghost: Option<crate::complete::WordGhost>,
+    /// `@경로`: 코어에 물을 파일 후보와 마지막 답 (complete.rs, 로드맵 U-b)
+    pub file_ask: Option<crate::complete::FileAsk>,
+    pub file_answer: Option<crate::complete::FileAnswer>,
+    pub file_answer_at: Option<std::time::Instant>,
+    /// 물었고 답을 기다리는 글 (그 글의 답만 받는다), 이 코어가 후보를 주지 않는다
+    pub file_wanted: Option<String>,
+    pub file_unsupported: bool,
     /// 세션 찾기 창 (단계 6-2, search_all.rs). 열려 있으면 모든 키를 먼저 받는다. 닫아도 말·결과는 남는다
     pub search_all: crate::search_all::SearchAll,
     /// 처음 실행 창 (7-1a, setup.rs). 열려 있으면 모든 키를 먼저 받는다 (세션을 바꿔도 남는다)
@@ -413,6 +424,11 @@ impl UiState {
             compl_seen: Default::default(),
             compl_index: None,
             compl_ghost: None,
+            file_ask: None,
+            file_answer: None,
+            file_answer_at: None,
+            file_wanted: None,
+            file_unsupported: false,
             search_all: Default::default(),
             setup: Default::default(),
             folder_pick: None,
@@ -1914,6 +1930,7 @@ impl UiState {
             Action::SessionDelete => self.confirm_delete(vec![self.session_id.clone()]),
             Action::SessionRename => self.open_rename(&self.session_id.clone()),
             Action::SessionInfo => self.open_session_info(),
+            Action::PermissionModeNext => return Some(Effect::PermissionModeNext),
             Action::SessionYank => return self.yank_session_id(&self.session_id.clone()),
             Action::SessionNextWaiting => match self.next_waiting() {
                 Some(id) => return Some(Effect::SwitchSession(id)),

@@ -342,6 +342,8 @@ async fn run(
     let mut retry = tokio::time::interval(Duration::from_secs(1));
     retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut cursor = CursorShape::Default;
+    // 뒤에서 한 코어 호출의 답 (파일 후보, 권한 모드 바꾸기)
+    let mut background = app.take_background();
     loop {
         app.prepare_draw();
         // 모드·포커스가 바뀌었으면 플러그인에 알린다 (porchr.on_ui, 로드맵 T-3b). 키·알림·세션 바꾸기·$EDITOR에서 돌아오기 뒤 모두
@@ -436,6 +438,7 @@ async fn run(
                     notes = Some(rx);
                 }
             }
+            Some(done) = background.recv() => app.on_background(done),
             _ = tick.tick() => app.state.tick(),
         }
     }

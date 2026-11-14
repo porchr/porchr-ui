@@ -25,6 +25,7 @@
 #       대화 창 위 여백(porchr-ui#1: transcript_padding_top = 1이면 가운데 칸 맨 위 줄만 비고 트리·보드는 위 끝까지)
 #       사용량 한도 자동 이어 가기(로드맵 P4-4b: 기다리는 줄과 취소 키, 이어 간 줄, 보낸 글은 그리지 않는다, [[로 그 턴 처음, Space ac로 취소)
 #       트리 이름·차례·세션 정보(로드맵 U-a: 트리 r 이름 바꾸기, <A-j> <A-k> 같은 폴더 안 자리 맞바꾸기와 코어 차례, <leader>bc, 비우고 Enter면 자동 이름)
+#       Claude Code 제어 요청(로드맵 U-b: @ 경로 창과 Enter, 입력창 Shift+Tab 다음 권한 모드·건너뛰기, 첫 턴 뒤 CLI 제목)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -1805,5 +1806,48 @@ pass "<leader>bc 세션 정보(이름·출처·id), 창 안 r로 이름 바꾸�
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 export PORCHR_STATE_DIR="$STATE_BEFORE_UA"
+
+# --- Claude Code 제어 요청 (로드맵 U-b): @ 경로 창(claude가 뜨기 전에는 코어가 세션 폴더에서, 뜬 뒤에는 CLI 후보), Enter는 @경로 까지,
+#     입력창 Shift+Tab(tmux BTab)이 다음 권한 모드 (claude가 없으면 띄운 뒤, 가짜 claude는 bypass를 거절 = 건너뛴다),
+#     첫 턴 뒤 세션 이름이 CLI 제목으로 ---
+"$BIN" stop > /dev/null
+STATE_BEFORE_UB="$PORCHR_STATE_DIR"
+export PORCHR_STATE_DIR="$TMP/state-ub"; answered
+# 가짜 claude는 PORCHR_FAKE_TITLES가 있을 때만 제목을 만든다 (`제목: <글 앞 20글자>`)
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002 PORCHR_FAKE_TITLES=1
+UBDIR="$TMP/ub-folder"; mkdir -p "$UBDIR/notes"; echo "a" > "$UBDIR/notes/alpha-plan.md"; echo "b" > "$UBDIR/beta.txt"
+UB="$("$BIN" new --cwd "$UBDIR")"
+ui "$UB" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (U-b)"
+keys i; text "읽어 @alpha"
+wait_for "@notes/alpha-plan.md" || fail "@ 뒤를 치면 파일 경로 창 (claude가 뜨기 전: 코어가 세션 폴더에서)"
+keys Enter
+wait_for "│읽어 @notes/alpha-plan.md *│" || fail "Enter는 @경로 까지 넣는다"
+has "── 턴 끝 ──" && fail "Enter로 보내지 않는다"
+pass "@ 경로 창: 코어가 세션 폴더에서 찾은 후보, Enter는 @경로 까지 (보내지 않는다)"
+keys BTab
+wait_for "권한 모드: acceptEdits" || fail "Shift+Tab: claude를 띄운 뒤 다음 모드 (manual = default 다음)"
+wait_for "^porchr · .*권한 acceptEdits" || fail "머리줄에 바뀐 모드 (알림 글이 아니라 머리줄, 검토 R10)"
+has "│읽어 @notes/alpha-plan.md" || fail "글은 그대로"
+keys BTab; wait_for "권한 모드: plan" || fail "Shift+Tab 둘째: plan"
+keys BTab; wait_for "권한 모드: auto" || fail "Shift+Tab 셋째: bypass는 CLI가 거절해 건너뛰고 auto"
+keys BTab; wait_for "권한 모드: default" || fail "Shift+Tab 넷째: default로 돈다"
+"$BIN" raw "$UB" > "$TMP/ub-raw.jsonl"
+grep -c '"subtype":"set_permission_mode"' "$TMP/ub-raw.jsonl" | grep -q '^[5-9]' || fail "원본에 set_permission_mode (건너뛴 것 포함 다섯): $(grep -c set_permission_mode "$TMP/ub-raw.jsonl")"
+pass "Shift+Tab: claude가 없으면 띄운 뒤 바꾸고, acceptEdits → plan → (bypass 건너뜀) auto → default, 머리줄·원본"
+keys C-u; text "@be"
+wait_for "@beta.txt" || fail "claude가 뜬 뒤에도 @ 경로 창 (CLI 후보)"
+keys Escape; keys Escape; sleep 0.2; keys i; keys C-u
+text "암호는 '바나나'야. 'ok'라고만 답해."; keys Enter
+wait_for "── 턴 끝 ──" || fail "턴이 끝나야 한다 (U-b)"
+for _ in $(seq 1 50); do "$BIN" ls | grep -q "${UB:0:8}.*제목: 암호는" && break; sleep 0.1; done
+"$BIN" ls | grep "${UB:0:8}" | grep -q "제목: 암호는" || fail "첫 턴 뒤 세션 이름이 CLI 제목: $("$BIN" ls)"
+keys Escape; keys Space; text "e"
+wait_for "제목: 암호는" || fail "트리에도 CLI 제목 (머리줄은 100칸이면 이름 칸이 남지 않는다)"
+pass "첫 턴이 끝나면 세션 이름 = CLI 제목 (porchr ls, 트리)"
+keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]"
+"$BIN" stop > /dev/null
+unset PORCHR_FAKE_TITLES
+export PORCHR_STATE_DIR="$STATE_BEFORE_UB"
 
 echo "PASS"

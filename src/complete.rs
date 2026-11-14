@@ -11,6 +11,11 @@
 //!   **쓰는 대로는 첫 후보 하나의 남은 글자를 커서 뒤에 흐리게** 보이고(`ghost`, `min_length` 글자부터, 커서가 줄 끝일 때) Tab으로 받는다
 //!   (`completion.accept_ghost`, 사용자 결정 2026-11-04). 창은 `completion.show`(Ctrl+Space·Ctrl+N)로 열 때만 (`auto_show = true`면 쓰는 대로).
 //!   창은 미리 고르지 않는다 (고른 줄이 없으면 Enter는 보내기)
+//! - **`@` 경로 (로드맵 U-b):** 커서 앞 낱말이 `@`로 시작하면 뜬다 (`@`는 글 맨 앞이나 빈칸·줄바꿈 뒤). 후보는 코어에 묻는다
+//!   (`session.file_suggestions`: CLI의 파일 후보, Claude Code 터미널의 `@` 후보와 같다. claude가 안 떴으면 코어가 세션 폴더에서).
+//!   묻는 것은 쓰기를 잠깐 멈췄을 때 ([`FILE_ASK_DELAY`]), 답이 오기 전에는 앞 답을 친 글로 걸러 보인다. 첫 줄을 미리 고른다.
+//!   고르면 `@경로 `까지 넣고 보내지 않는다 (펼치기는 CLI가 한다). 폴더(`/`로 끝)는 `@폴더/`까지 넣고 그 안을 다시 묻는다.
+//!   빈칸이 든 경로는 `@"경로"` (Claude Code와 같다)
 //! - **다음 질문 추천:** 코어가 낸 `prompt_suggestion`을 입력창이 비었고 턴이 아닐 때 흐리게 보이고 Tab으로 넣는다 (보내지 않는다)
 //! - 줄을 옮기면 고른 글을 미리 넣는다 (blink `auto_insert`). 메뉴가 열려 있는 동안 쓰면 다시 거른다
 //! - 동작(`completion.*`)이 할 일이 없으면(고른 줄 없이 accept 등) 키 처리기가 그 키를 원래대로 처리한다 (blink `fallback`)
@@ -30,6 +35,10 @@ pub const MAX_ROWS: usize = 10;
 const MAX_ITEMS: usize = 200;
 /// 낱말로 모으는 가장 짧은 길이 (글자)
 const MIN_WORD_CHARS: usize = 3;
+/// `@` 뒤를 쓰다 이만큼 멈추면 코어에 파일 후보를 묻는다 (치는 글자마다 묻지 않게)
+pub const FILE_ASK_DELAY: Duration = Duration::from_millis(60);
+/// 같은 글의 답을 이만큼 쓴다. 지나면 다시 묻는다 (claude가 떴거나 파일이 생겼을 수 있다)
+const FILE_ANSWER_FRESH: Duration = Duration::from_secs(3);
 /// 고른 줄이 이만큼 머무르면 설명 창을 띄운다 (LazyVim `auto_show_delay_ms`)
 pub const DOCS_DELAY: Duration = Duration::from_millis(200);
 
@@ -107,6 +116,8 @@ impl Default for Opts {
 pub enum Kind {
     Slash,
     Word,
+    /// `@경로` (로드맵 U-b)
+    File,
 }
 
 impl Kind {
@@ -114,6 +125,7 @@ impl Kind {
         match self {
             Kind::Slash => "slash",
             Kind::Word => "word",
+            Kind::File => "file",
         }
     }
 }
@@ -226,17 +238,49 @@ pub enum GhostKind {
 pub enum Context {
     /// `/` 뒤에 친 글: `/`의 자리(바이트), 친 글, 글 가운데인가
     Slash { start: usize, query: String, mid: bool },
+    /// `@` 뒤에 친 글: `@`의 자리(바이트), 친 글 (`@"…`로 시작했으면 따옴표는 뺀 글)
+    At { start: usize, query: String },
     /// 커서 앞 낱말 (시작 바이트, 글). 낱말이 없으면 빈 글
     Word(usize, String),
 }
 
+/// 코어에 물을 파일 후보 (`session.file_suggestions`): 이 때가 지나면 묻는다
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileAsk {
+    pub query: String,
+    pub at: Instant,
+}
+
+/// 코어가 준 파일 후보 (마지막 답 하나)
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileAnswer {
+    pub session_id: String,
+    pub query: String,
+    pub paths: Vec<String>,
+}
+
 pub fn context(text: &str, cursor: usize) -> Context {
     let before = &text[..cursor];
+    // 닫히지 않은 `@"` (같은 줄): 그 뒤의 빈칸은 경로 안이다 (검토 R2)
+    let line_start = before.rfind('\n').map(|i| i + 1).unwrap_or(0);
+    if let Some(p) = before[line_start..].rfind("@\"") {
+        let at = line_start + p;
+        let q = &before[at + 2..];
+        if (at == 0 || before[..at].ends_with(char::is_whitespace)) && !q.contains('"') {
+            return Context::At { start: at, query: q.to_string() };
+        }
+    }
     // 커서 앞 낱말 (빈칸·줄바꿈 뒤부터)
     let tok_start = before.char_indices().rev().find(|(_, c)| c.is_whitespace()).map(|(i, c)| i + c.len_utf8()).unwrap_or(0);
     if let Some(q) = before[tok_start..].strip_prefix('/') {
         if !q.contains('/') {
             return Context::Slash { start: tok_start, query: q.to_string(), mid: tok_start > 0 };
+        }
+    }
+    if let Some(q) = before[tok_start..].strip_prefix('@') {
+        let q = q.strip_prefix('"').unwrap_or(q);
+        if !q.contains('"') {
+            return Context::At { start: tok_start, query: q.to_string() };
         }
     }
     Context::Word(keyword_start(text, cursor), before[keyword_start(text, cursor)..].to_string())
@@ -453,6 +497,45 @@ fn slash_entries(commands: &[AvailableCommand], q: &str, mid: bool) -> Vec<Entry
     v.into_iter().map(|(_, e)| e).collect()
 }
 
+/// 파일 후보 줄: 코어가 준 차례 그대로, 친 글과 맞은 글자를 칠한다. 친 글이 답의 것과 다르면(답을 기다리는 중) 친 글로 거른다
+fn file_entries(answer: &FileAnswer, q: &str) -> Vec<Entry> {
+    use unicode_normalization::UnicodeNormalization;
+    let exact = answer.query == q;
+    // macOS 파일 이름은 한글이 분해형(NFD)일 수 있다: 맞출 때는 두 쪽 다 완성형으로 (칠할 자리는 이름이 완성형일 때만, 검토 R13)
+    let nq: String = q.nfc().collect();
+    let mut v: Vec<(u8, usize, Entry)> = answer
+        .paths
+        .iter()
+        .enumerate()
+        // 들어온 폴더 자신은 뺀다 (`@docs/`를 물으면 `docs/`가 맨 위에 온다: Enter가 아무것도 하지 않았다, 검토 R1)
+        .filter(|(_, p)| !(q.ends_with('/') && p.as_str() == q))
+        .filter_map(|(i, p)| {
+            let np: String = p.nfc().collect();
+            let scored = score(&np, &nq).map(|(t, m)| (t, if np == *p { m } else { vec![] }));
+            let (tier, matched) = match scored {
+                Some(m) => m,
+                // CLI는 퍼지로 맞춘다: 그 답이면 맞지 않아 보여도 그대로 둔다
+                None if exact => (3, vec![]),
+                None => return None,
+            };
+            let e = Entry { label: p.clone(), matched, source: None, hint: None, desc: String::new(), aliases: vec![], via_alias: None, skill: false };
+            Some((if exact { 0 } else { tier }, i, e))
+        })
+        .collect();
+    v.sort_by_key(|(t, i, _)| (*t, *i));
+    v.truncate(MAX_ITEMS);
+    v.into_iter().map(|(_, _, e)| e).collect()
+}
+
+/// 넣을 글: `@경로`, 빈칸이 들면 `@"경로"` (Claude Code 터미널과 같다)
+fn at_text(path: &str) -> String {
+    if path.contains(char::is_whitespace) {
+        format!("@\"{path}\"")
+    } else {
+        format!("@{path}")
+    }
+}
+
 impl UiState {
     /// 자동완성을 쓸 수 있는 때: 입력창에서 글을 받는 모드이고, 떠 있는 창이 없다
     fn completion_allowed(&self) -> bool {
@@ -484,6 +567,7 @@ impl UiState {
             self.completion = None;
             self.compl_ghost = None;
             self.compl_seen = now;
+            self.file_forget();
             return;
         }
         if self.compl_seen == now {
@@ -493,15 +577,103 @@ impl UiState {
         self.compl_seen = now;
         self.compl_ghost = None;
         if !text_changed {
+            // 커서만 옮겼다: 닫고, 묻던 것도 거둔다 (늦게 온 답이 다시 열지 않게, 검토 R3)
             self.completion = None;
+            self.file_forget();
             return;
         }
         // 열려 있던 메뉴는 쓰는 동안 낱말 길이를 보지 않고 다시 거른다 (blink와 같다)
         let open = self.completion.is_some();
         let manual = self.completion.as_ref().is_some_and(|m| m.manual);
         self.completion = self.build_menu(open, manual);
+        self.file_ask_for_context();
         if self.completion.is_none() && self.completion_opts.ghost {
             self.compl_ghost = self.word_ghost();
+        }
+    }
+
+    /// 커서가 `@경로` 위면 그 글의 후보를 물을 때를 잡는다 (이미 그 글의 답이 있으면 묻지 않는다). 아니면 묻기를 거둔다
+    fn file_ask_for_context(&mut self) {
+        let text = self.input.text().to_string();
+        let Context::At { query, .. } = context(&text, self.input.cursor()) else {
+            self.file_forget();
+            return;
+        };
+        // 이 코어가 후보를 주지 않는다 (옛 코어): 이 세션에서는 더 묻지 않는다 (검토 R9)
+        if self.file_unsupported {
+            return;
+        }
+        // 같은 글의 답이 막 왔으면 다시 묻지 않는다. 몇 초 지난 답은 다시 묻는다 (claude가 뜨거나 파일이 생겼을 수 있다, 검토 R9)
+        let fresh = self.file_answer.as_ref().is_some_and(|a| a.query == query && a.session_id == self.session_id)
+            && self.file_answer_at.is_some_and(|t| t.elapsed() < FILE_ANSWER_FRESH);
+        if fresh || self.file_ask.as_ref().is_some_and(|a| a.query == query) || self.file_wanted.as_deref() == Some(query.as_str()) {
+            return;
+        }
+        self.file_ask = Some(FileAsk { query, at: Instant::now() + FILE_ASK_DELAY });
+    }
+
+    /// 묻기와 기다리던 답을 거둔다: 메뉴를 닫았거나, 커서만 옮겼거나, 붙여 넣었거나, 파일을 골랐거나, 글을 받지 않는 모드다.
+    /// 늦게 온 답은 메뉴를 열지 않는다 (받은 답은 거르기에 쓰려고 둔다)
+    pub fn file_forget(&mut self) {
+        self.file_ask = None;
+        self.file_wanted = None;
+    }
+
+    /// 물을 때가 된 파일 후보 (app.rs가 깨어나 묻는다). 꺼내 간다
+    pub fn take_file_ask(&mut self, now: Instant) -> Option<String> {
+        if self.file_ask.as_ref().is_some_and(|a| a.at <= now) {
+            let q = self.file_ask.take().map(|a| a.query)?;
+            // 이 글의 답을 기다린다: 앞에 물은 글의 답이 늦게 와도 받지 않는다 (검토 R4)
+            self.file_wanted = Some(q.clone());
+            return Some(q);
+        }
+        None
+    }
+
+    /// 코어가 답하지 못했다. 같은 글을 바로 다시 묻지 않게 기다리기만 거둔다 (받은 답은 그대로 둔다, 검토 R9). 메서드를 모르는 옛 코어면
+    /// 이 세션에서는 더 묻지 않는다
+    pub fn file_suggestions_failed(&mut self, session_id: &str, query: &str, unsupported: bool) {
+        if session_id != self.session_id {
+            return;
+        }
+        if self.file_wanted.as_deref() == Some(query) {
+            self.file_wanted = None;
+        }
+        self.file_unsupported |= unsupported;
+    }
+
+    /// 파일 후보를 물을 때 (app.rs가 그때 깨어난다)
+    pub fn file_ask_deadline(&self) -> Option<Instant> {
+        self.file_ask.as_ref().map(|a| a.at)
+    }
+
+    /// 코어가 파일 후보를 답했다. 지금 세션이고 커서가 아직 `@경로` 위면 메뉴를 다시 만든다 (닫혀 있었으면 연다)
+    pub fn file_suggestions_received(&mut self, answer: FileAnswer) {
+        // 다른 세션의 답, 기다리지 않는 글의 답(앞에 물은 글, 닫은 뒤)은 버린다 (검토 R3·R4)
+        if answer.session_id != self.session_id || self.file_wanted.as_deref() != Some(answer.query.as_str()) {
+            return;
+        }
+        self.file_wanted = None;
+        self.file_answer = Some(answer);
+        self.file_answer_at = Some(Instant::now());
+        // 다른 떠 있는 창(세션 찾기·처음 실행·이름 바꾸기·폴더 고르기·보드 편집)이 열려 있으면 메뉴를 만들지 않는다 (검토 R8)
+        if !self.completion_allowed() || self.search_all.open || self.setup.open || self.rename.is_some() || self.folder_pick.is_some() || self.board_edit.is_some() {
+            return;
+        }
+        let text = self.input.text().to_string();
+        if !matches!(context(&text, self.input.cursor()), Context::At { .. }) {
+            return;
+        }
+        // 사용자가 옮겨 고른 줄을 지킨다 (같은 경로가 새 답에도 있으면). 미리 고른 첫 줄이면 새 답의 첫 줄
+        let kept = self.completion.as_ref().filter(|m| m.kind == Kind::File && m.selected.is_some_and(|i| i > 0)).and_then(|m| m.current()).map(|e| e.label.clone());
+        self.completion = self.build_menu(true, false);
+        if let (Some(m), Some(k)) = (self.completion.as_mut(), kept) {
+            if let Some(i) = m.entries.iter().position(|e| e.label == k) {
+                m.select(Some(i));
+            }
+        }
+        if self.completion.is_some() {
+            self.compl_ghost = None;
         }
     }
 
@@ -550,6 +722,8 @@ impl UiState {
     /// 메뉴를 닫고 지금 입력을 본 것으로 둔다 (붙여넣기 뒤)
     pub fn completion_quiet(&mut self) {
         self.completion = None;
+        // 붙여 넣은 글로는 파일 후보 창도 띄우지 않는다 (검토 R6)
+        self.file_forget();
         self.compl_seen = (self.input.text().to_string(), self.input.cursor());
     }
 
@@ -559,6 +733,13 @@ impl UiState {
         let cursor = self.input.cursor();
         let (kind, start, mid, entries) = match context(&text, cursor) {
             Context::Slash { start, query, mid } => (Kind::Slash, start, mid, slash_entries(&self.transcript.commands, &query, mid)),
+            Context::At { start, query } => {
+                let entries = match self.file_answer.as_ref().filter(|a| a.session_id == self.session_id) {
+                    Some(a) => file_entries(a, &query),
+                    None => vec![],
+                };
+                (Kind::File, start, false, entries)
+            }
             Context::Word(start, prefix) => {
                 let n = prefix.chars().count();
                 if !open && (!self.completion_opts.auto_show || n < self.completion_opts.min_length.max(1)) {
@@ -587,8 +768,8 @@ impl UiState {
             docs_scroll: 0,
             selected_at: Instant::now(),
         };
-        // 슬래시 명령만 첫 줄을 미리 고른다 (사용자 결정 2026-11-04: 낱말은 Enter가 보내기로 가게)
-        if kind == Kind::Slash {
+        // 슬래시 명령·파일만 첫 줄을 미리 고른다 (사용자 결정 2026-11-04: 낱말은 Enter가 보내기로 가게)
+        if kind != Kind::Word {
             m.select(Some(0));
         }
         Some(m)
@@ -638,7 +819,10 @@ impl UiState {
                     self.replace_keyword(0, 0, &s);
                 }
             }
-            Compl::Hide => self.completion = None,
+            Compl::Hide => {
+                self.completion = None;
+                self.file_forget();
+            }
             Compl::Next | Compl::Prev => {
                 let Some(m) = self.completion.as_mut() else { return };
                 let n = m.entries.len();
@@ -692,6 +876,7 @@ impl UiState {
         let with = match m.kind {
             Kind::Slash => format!("/{}", e.label),
             Kind::Word => e.label.clone(),
+            Kind::File => at_text(&e.label),
         };
         let start = m.start;
         let end = self.input.cursor().max(start);
@@ -722,6 +907,36 @@ impl UiState {
             Kind::Word => {
                 let label = e.label.clone();
                 self.replace_keyword(m.start, cursor.max(m.start), &label);
+            }
+            Kind::File => {
+                // `@`부터 그 낱말 끝까지 바꾼다 (`@"…`면 닫는 따옴표까지). 폴더는 `@폴더/`까지 넣고 그 안을 다시 묻는다 (메뉴는 답이 오면 다시 뜬다)
+                let quoted = text[m.start..].starts_with("@\"");
+                let line_end = text[cursor..].find('\n').map(|p| cursor + p).unwrap_or(text.len());
+                let end = if quoted {
+                    text[cursor..line_end].find('"').map(|p| cursor + p + 1).unwrap_or(line_end)
+                } else {
+                    text[cursor..].find(char::is_whitespace).map(|p| cursor + p).unwrap_or(text.len())
+                };
+                let dir = e.label.ends_with('/');
+                let mut with = at_text(&e.label);
+                if dir && with.ends_with('"') {
+                    // 따옴표 안에서 더 친다
+                    with.pop();
+                }
+                // 뒤에 빈칸이 이미 있으면 더 넣지 않는다. 줄바꿈은 빈칸이 아니다 (검토 R5: 커서가 다음 줄 처음으로 갔다)
+                let spaced = text[end..].starts_with([' ', '\t']);
+                let space = if dir || spaced { "" } else { " " };
+                self.replace_keyword(m.start, end, &format!("{with}{space}"));
+                if dir {
+                    self.file_ask_for_context();
+                } else {
+                    self.file_forget();
+                    if spaced {
+                        let after = self.input.cursor() + 1;
+                        self.input.set_cursor(after);
+                        self.compl_seen = (self.input.text().to_string(), self.input.cursor());
+                    }
+                }
             }
         }
     }
