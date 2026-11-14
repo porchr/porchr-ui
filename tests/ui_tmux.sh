@@ -1844,10 +1844,11 @@ keys Escape; keys Escape; sleep 0.2; keys i; keys C-u
 text "암호는 '바나나'야. 'ok'라고만 답해."; keys Enter
 wait_for "── 턴 끝 ──" || fail "턴이 끝나야 한다 (U-b)"
 for _ in $(seq 1 50); do "$BIN" ls | grep -q "${UB:0:8}.*제목: 암호는" && break; sleep 0.1; done
-"$BIN" ls | grep "${UB:0:8}" | grep -q "제목: 암호는" || fail "첫 턴 뒤 세션 이름이 CLI 제목: $("$BIN" ls)"
+"$BIN" ls | grep "${UB:0:8}" | grep -q "제목: 암호는" || fail "첫 질문 뒤 세션 이름이 CLI 제목: $("$BIN" ls)"
+"$BIN" ls | grep "${UB:0:8}" | grep -q "\"암호는" && fail "첫 질문은 이름이 되지 않는다 (로드맵 U-b2): $("$BIN" ls)"
 keys Escape; keys Space; text "e"
 wait_for "제목: 암호는" || fail "트리에도 CLI 제목 (머리줄은 100칸이면 이름 칸이 남지 않는다)"
-pass "첫 턴이 끝나면 세션 이름 = CLI 제목 (porchr ls, 트리)"
+pass "첫 질문을 보내면 세션 이름 = CLI 제목 (porchr ls, 트리, 첫 질문은 이름이 되지 않는다)"
 keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 unset PORCHR_FAKE_TITLES
