@@ -53,6 +53,9 @@ Yank = { fg = "mantle", bg = "#7ec9d8" }
 HeaderTitle = { fg = "mauve", bold = true }
 UserPrompt = { fg = "sapphire" }
 TreeFolder = { fg = "blue" }
+# 지금 세션은 폴더(blue)·커서(mauve)와 먼 색, 커서 줄은 옅은 바탕
+TreeCurrent = { fg = "peach", bold = true }
+TreeCursorLine = { bg = "surface0" }
 WinBorderNC = { fg = "surface2" }
 MdH1 = { fg = "red", bold = true, underline = true }
 MdH2 = { fg = "peach", bold = true }

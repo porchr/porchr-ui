@@ -550,7 +550,16 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
                 spans.push(Span::styled(mail, hl(Hl::Info)));
             }
         }
-        lines.push(Line::from(spans));
+        // 커서 줄 바탕 (포커스가 있을 때): 줄 끝까지 칠한다
+        if here && focused {
+            let used: usize = spans.iter().map(|sp| str_width(&sp.content)).sum();
+            if used < w {
+                spans.push(Span::raw(" ".repeat(w - used)));
+            }
+            lines.push(Line::from(spans).style(hl(Hl::TreeCursorLine)));
+        } else {
+            lines.push(Line::from(spans));
+        }
     }
     let (title, border) = match select {
         Some((n, _)) => (t!("view.tree_selecting", n = n).into_owned(), hl(Hl::TreePicked).add_modifier(Modifier::BOLD)),
@@ -4602,6 +4611,32 @@ mod tests {
         let first = scr.lines().next().unwrap();
         assert!(first.starts_with("┌ …") && first.contains("정말로 아래 3/4 "), "{scr}");
         assert!(UnicodeWidthStr::width(first) <= 120);
+    }
+
+    /// 트리 커서 줄은 포커스가 있을 때 줄 끝까지 바탕을 칠한다 (`TreeCursorLine`), 지금 세션 이름은 폴더와 다른 이름표 (U6)
+    #[test]
+    fn tree_cursor_line_is_painted_to_the_end_only_when_focused() {
+        use crate::keymap::Action;
+        let mut s = state_with("multiturn", false);
+        with_sessions(&mut s);
+        s.handle(Action::TreeToggle);
+        let line_style = hl(Hl::TreeCursorLine);
+        let paint = |s: &mut UiState| {
+            let mut t = Terminal::new(TestBackend::new(120, 20)).unwrap();
+            t.draw(|f| draw(f, s)).unwrap();
+            let b = t.backend().buffer().clone();
+            // 커서 줄(지금 세션, 4째 줄)의 트리 오른쪽 끝 바로 앞 칸과 그 위 줄의 같은 칸
+            let right = (1..120).find(|&x| b.cell((x, 4)).is_some_and(|c| c.symbol() == "│")).unwrap();
+            (b.cell((right - 1, 4)).unwrap().style(), b.cell((right - 1, 3)).unwrap().style())
+        };
+        let (cur, other) = paint(&mut s);
+        assert!(line_style.add_modifier.is_empty() || cur.add_modifier.contains(line_style.add_modifier), "{cur:?}");
+        assert_eq!(cur.bg, line_style.bg.or(cur.bg));
+        assert_ne!(cur, other, "다른 줄은 칠하지 않는다");
+        s.focus = Focus::Input;
+        let (cur, other) = paint(&mut s);
+        assert_eq!(cur, other, "포커스가 없으면 칠하지 않는다");
+        assert_ne!(hl(Hl::TreeCurrent), hl(Hl::TreeFolder), "지금 세션과 폴더는 다른 색");
     }
 
     #[test]

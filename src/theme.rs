@@ -198,11 +198,13 @@ groups! {
 
     // ── 세션 트리 ──
     TreeCursor = link_bold(Hl::Attention);
+    /// 커서 줄 바탕 (트리에 포커스가 있을 때, neo-tree의 CursorLine). 줄 끝까지 칠한다
+    TreeCursorLine = link(Hl::Visual);
     /// 여러 개 고르기: 고른 줄 ●, 고르기 중 테두리
     TreePicked = link(Hl::Ok);
     TreeFolder = link(Hl::Info);
-    /// 지금 세션 이름 (트리, 고르기 창의 "(지금)")
-    TreeCurrent = link(Hl::Accent);
+    /// 지금 세션 이름 (트리, 고르기 창의 "(지금)"). 폴더(`TreeFolder`)·커서(`TreeCursor`)와 다른 색으로
+    TreeCurrent = link_bold(Hl::Accent);
 
     // ── 맥락 보드 (단계 5-2) ──
     /// 칸 제목 (결정 3, 할 일 2/5)
