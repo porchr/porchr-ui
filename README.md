@@ -15,7 +15,7 @@ The design records (ADR) linked below are in the porchr repository and are writt
 - **Many sessions:** a session picker, a session tree grouped by folder, a jump to the session waiting for an answer, and terminal notifications
 - **Search sessions:** search the records of all sessions (prompts, answers, thoughts, tool titles, question dialogs, boards, agent output) and go to that message
 - **Context board:** decisions, open questions, to-dos and notes in a pane on the right. Claude writes them with porchr's MCP tools and you edit them too. Choosing an item goes to the message it came from
-- **Completion:** slash commands, words from the input box, the text you sent and the conversation, and the next prompt Claude suggests
+- **Completion:** slash commands, `@` file paths, words from the input box, the text you sent and the conversation, and the next prompt Claude suggests
 - **Plugins:** Lua 5.4 plugins bind keys and define modes. The default plugin is porchr-nvim
 - **Themes, icons, two languages:** color themes, plain or Nerd Font icons, English and Korean text
 
@@ -155,6 +155,7 @@ The answer pane, the search window, the folder picker, the first-run window and 
 ### Completion
 
 - A slash command window opens at `/` (the list the core sends: description, argument hint, aliases; the first row is preselected; a docs window). In the middle of text, `/` offers skills only. Choosing a command inserts `/name ` and shows its argument hint dimmed (it doesn't send). Before a session's first prompt, the list is the one the core remembered for that agent and folder
+- A file path window opens at `@` (at the start of the text or after a space). The core gives the candidates (`session.file_suggestions`: the ones Claude Code gives, the same as its terminal's `@` list, up to 15; before claude has started, the core looks in the session folder and follows `.gitignore`). It asks when you pause typing, and until the answer comes it filters the previous answer by what you typed. The first row is preselected. Choosing one inserts `@path ` (it doesn't send; Claude Code expands the file). A folder inserts `@folder/` and asks again inside it. A path with a space becomes `@"path"`
 - Words (input box > text sent in this session > conversation): the rest of the first candidate shows dimmed. In an empty input box, the next prompt Claude suggests (`prompt_suggestion`) shows dimmed. `completion.accept_ghost` (porchr-nvim and built-in `Tab`) accepts it. The word window opens only when you open it. Prompt suggestions are on by default; `[claude] prompt_suggestions = false` in the config file turns them off
 - The engine is `src/complete.rs`; plugins bind the keys (`completion.*`, `{ win = "completion" }`; the API is in the top comment of `src/plugin.rs`, in Korean). The behavior follows blink.cmp
 
@@ -164,6 +165,11 @@ The answer pane, the search window, the folder picker, the first-run window and 
 - No row is chosen at first (there is no recommendation): choose with ↑↓·Ctrl+N/P·1–3, then Enter. Esc closes it without remembering anything (it asks again at the next launch; until then Claude Code uses its own settings). The window takes all keys first
 - The core keeps the answer in the state folder (`setup.set`). A session created at launch also uses the answer at its first prompt. If you answer somewhere else, the window that opened at launch closes
 - Open it again with `setup.permission` (porchr-nvim `<leader>ap`; no built-in key; in the shell `porchr setup`). The current answer is marked `(current)`; if the config file has a value, the top line says that value wins. Code: `src/setup.rs`, drawing in `draw_setup` in `src/view.rs`
+
+### Changing the permission mode in a session
+
+- The `permission_mode.next` action (porchr-nvim `Shift+Tab` in the input box, NORMAL·INSERT; no built-in key) moves the current session to the next permission mode in the same order as Shift+Tab in the Claude Code terminal: default → acceptEdits → plan → bypassPermissions (only in a session started that way) → auto (only when your account has it) → default. Modes Claude Code refuses are skipped (the skipped ones go to the log). The new mode shows in a notification and the header. If claude hasn't started yet, the core starts it and then changes the mode (`session.permission_mode.set` RPC)
+- Which mode new sessions start in is the first-run window above. A mode changed in a session goes back to the session's own mode when claude is started again
 
 ### New session in a picked folder
 

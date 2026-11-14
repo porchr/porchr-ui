@@ -1980,6 +1980,7 @@ mod tests {
                 "<CR>" => KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
                 "<Space>" | "<leader>" => KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE),
                 "<Tab>" => KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
+                "<S-Tab>" => KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT),
                 "<BS>" => KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
                 "<Up>" => KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
                 "<Down>" => KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
@@ -3624,6 +3625,71 @@ mod tests {
         // 흐린 글이 없으면 Tab은 아무것도 하지 않는다
         assert!(press(&mut h, &mut st, "<Tab>").is_empty());
         assert_eq!(st.input.text(), "porcu 뒤");
+    }
+
+    /// `@경로` (로드맵 U-b): 쓰기를 멈추면 코어에 묻고, 답이 오면 첫 줄을 고른 창, Enter는 `@경로 `까지 (보내지 않는다).
+    /// 폴더는 `@폴더/`까지 넣고 그 안을 다시 묻는다, 빈칸이 든 경로는 따옴표, 답을 기다리는 동안은 앞 답을 친 글로 거른다
+    #[test]
+    fn nvim_at_path_asks_core_and_inserts_path() {
+        use crate::complete::{FileAnswer, Kind};
+        let mut h = nvim();
+        let mut st = compl_state();
+        h.start(&mut st);
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        let answer = |q: &str, paths: &[&str]| FileAnswer { session_id: "s".into(), query: q.into(), paths: paths.iter().map(|p| p.to_string()).collect() };
+        press(&mut h, &mut st, "i읽어 @src/ma");
+        assert!(st.completion.is_none(), "답이 오기 전에는 창이 없다");
+        assert!(st.take_file_ask(std::time::Instant::now()).is_none(), "바로 묻지 않는다 (쓰기를 멈출 때)");
+        assert!(st.file_ask_deadline().is_some());
+        assert_eq!(st.take_file_ask(later).as_deref(), Some("src/ma"));
+        assert!(st.take_file_ask(later).is_none(), "한 번만");
+        st.file_suggestions_received(answer("src/ma", &["src/main.rs", "src/markdown.rs", "docs/manual.md"]));
+        let m = st.completion.as_ref().expect("답이 오면 창");
+        assert_eq!((m.kind, m.selected), (Kind::File, Some(0)));
+        assert_eq!(m.entries.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["src/main.rs", "src/markdown.rs", "docs/manual.md"], "CLI 차례 그대로");
+        // 더 치면 앞 답을 거른다 (새 답은 다시 묻는다)
+        press(&mut h, &mut st, "r");
+        assert_eq!(st.completion.as_ref().unwrap().entries.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["src/markdown.rs", "src/main.rs"], "이어진 것이 띄엄띄엄보다 먼저");
+        assert_eq!(st.take_file_ask(later).as_deref(), Some("src/mar"));
+        // 다른 세션의 답은 버린다
+        st.file_suggestions_received(FileAnswer { session_id: "다른".into(), ..answer("src/mar", &["x"]) });
+        assert_eq!(st.completion.as_ref().unwrap().entries[0].label, "src/markdown.rs");
+        assert!(press(&mut h, &mut st, "<CR>").is_empty(), "Enter는 넣기만 (보내지 않는다)");
+        assert_eq!(st.input.text(), "읽어 @src/markdown.rs ");
+        assert!(st.completion.is_none());
+        // 폴더: `@폴더/`까지 넣고 그 안을 다시 묻는다
+        press(&mut h, &mut st, "@do");
+        assert_eq!(st.take_file_ask(later).as_deref(), Some("do"));
+        st.file_suggestions_received(answer("do", &["docs/", "docs/manual.md"]));
+        press(&mut h, &mut st, "<CR>");
+        assert_eq!(st.input.text(), "읽어 @src/markdown.rs @docs/");
+        assert_eq!(st.take_file_ask(later).as_deref(), Some("docs/"), "그 안을 묻는다");
+        st.file_suggestions_received(answer("docs/", &["docs/my notes.md"]));
+        assert!(press(&mut h, &mut st, "<CR>").is_empty());
+        assert_eq!(st.input.text(), "읽어 @src/markdown.rs @\"docs/my notes.md\" ", "빈칸이 든 경로는 따옴표");
+        // 낱말 머리가 아닌 @는 경로가 아니다 (메일 주소 등)
+        st.input.clear();
+        press(&mut h, &mut st, "a@b");
+        assert!(st.take_file_ask(later).is_none());
+        // NORMAL에서는 창을 띄우지 않는다
+        st.input.clear();
+        press(&mut h, &mut st, "@x");
+        assert_eq!(st.take_file_ask(later).as_deref(), Some("x"));
+        press(&mut h, &mut st, "<Esc>");
+        st.file_suggestions_received(answer("x", &["x.rs"]));
+        assert!(st.completion.is_none(), "NORMAL이면 답이 와도 창이 없다");
+    }
+
+    /// Shift+Tab (로드맵 U-b): 입력창 NORMAL·INSERT에서 다음 권한 모드 (코어 `session.permission_mode.set`)
+    #[test]
+    fn nvim_shift_tab_in_input_is_next_permission_mode() {
+        let mut h = nvim();
+        let mut st = compl_state();
+        h.start(&mut st);
+        assert_eq!(press(&mut h, &mut st, "<S-Tab>"), vec![Effect::PermissionModeNext], "NORMAL");
+        press(&mut h, &mut st, "i글");
+        assert_eq!(press(&mut h, &mut st, "<S-Tab>"), vec![Effect::PermissionModeNext], "INSERT");
+        assert_eq!(st.input.text(), "글", "글은 그대로");
     }
 
     #[test]

@@ -192,3 +192,21 @@ app.delete_failed:
 app.new_session_label:
   en: "new session %{id}"
   ko: "새 세션 %{id}"
+app.files_unsupported:
+  en: "This core does not give @ path suggestions (session.file_suggestions). Restart the core with the new porchr"
+  ko: "이 코어는 @ 경로 후보를 주지 않는다 (session.file_suggestions). 새 porchr로 코어를 다시 띄운다"
+app.files_failed:
+  en: "Could not get @ path suggestions: %{error}"
+  ko: "@ 경로 후보를 받지 못했다: %{error}"
+app.mode_changed:
+  en: "Permission mode: %{mode}"
+  ko: "권한 모드: %{mode}"
+app.mode_skipped:
+  en: "Skipped permission modes the agent refused: %{modes}"
+  ko: "에이전트가 거절한 권한 모드를 건너뛰었다: %{modes}"
+app.mode_unsupported:
+  en: "This core cannot change the permission mode in a session (session.permission_mode.set). Restart the core with the new porchr"
+  ko: "이 코어는 세션 안에서 권한 모드를 바꾸지 못한다 (session.permission_mode.set). 새 porchr로 코어를 다시 띄운다"
+app.mode_change_failed:
+  en: "Could not change the permission mode: %{error}"
+  ko: "권한 모드를 바꾸지 못했다: %{error}"

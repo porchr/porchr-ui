@@ -2052,7 +2052,14 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
     let max_inner = (area.width as usize).saturating_sub(4).min(90);
     // 칸 폭: 이름(별칭 포함) · 힌트 · 설명(남는 것)
     let alias = |e: &crate::complete::Entry| e.via_alias.as_ref().map(|a| format!(" ({a})")).unwrap_or_default();
-    let label_w = m.entries.iter().map(|e| str_width(&e.label) + str_width(&alias(e)) + usize::from(m.kind == Kind::Slash)).max().unwrap_or(1).min(32);
+    // 이름 앞 글자: 슬래시 명령 `/`, 파일 `@`. 파일 경로는 길어서 창 폭까지
+    let mark = match m.kind {
+        Kind::Slash => "/",
+        Kind::File => "@",
+        Kind::Word => "",
+    };
+    let label_max = if m.kind == Kind::File { max_inner.saturating_sub(3).max(8) } else { 32 };
+    let label_w = m.entries.iter().map(|e| str_width(&e.label) + str_width(&alias(e)) + mark.len()).max().unwrap_or(1).min(label_max);
     let (hint_w, extra_w) = match m.kind {
         Kind::Slash => {
             let hint_w = m.entries.iter().filter_map(|e| e.hint.as_deref()).map(str_width).max().unwrap_or(0).min(22);
@@ -2062,6 +2069,7 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
         }
         // 낱말 출처 칸은 가장 긴 출처 이름 폭 (한국어는 모두 4칸, 영어는 History가 7칸: 검토 R2)
         Kind::Word => (0, crate::complete::Source::ALL.iter().map(|s| str_width(&s.label())).max().unwrap_or(4)),
+        Kind::File => (0, 0),
     };
     let inner = (1 + label_w + if hint_w > 0 { 2 + hint_w } else { 0 } + if extra_w > 0 { 2 + extra_w } else { 0 } + 1).min(max_inner).max(8);
     let rows = m.entries.len().min(MAX_ROWS);
@@ -2081,15 +2089,34 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
         let pick = |st: Style| if sel { hl(Hl::Pmenu).patch(hl(Hl::PmenuSel)).patch(st) } else { hl(Hl::Pmenu).patch(st) };
         let mut spans = vec![Span::styled(" ", pick(Style::new()))];
         let mut used = 1;
-        if m.kind == Kind::Slash {
-            spans.push(Span::styled("/", pick(Style::new())));
-            used += 1;
+        if !mark.is_empty() {
+            spans.push(Span::styled(mark, pick(Style::new())));
+            used += mark.len();
         }
-        for (j, c) in e.label.chars().enumerate() {
-            let st = if e.matched.contains(&j) { hl(Hl::PmenuMatch) } else { Style::new() };
+        // 창보다 긴 경로는 앞을 줄인다 (파일 이름이 보이게)
+        let room = label_w.saturating_sub(mark.len());
+        let (label, skip) = if str_width(&e.label) > room && room > 1 {
+            let chars: Vec<char> = e.label.chars().collect();
+            let mut w = 1;
+            let mut from = chars.len();
+            while from > 0 && w + str_width(&chars[from - 1].to_string()) <= room {
+                from -= 1;
+                w += str_width(&chars[from].to_string());
+            }
+            (format!("…{}", chars[from..].iter().collect::<String>()), Some(from))
+        } else {
+            (e.label.clone(), None)
+        };
+        for (j, c) in label.chars().enumerate() {
+            let at = match skip {
+                Some(_) if j == 0 => usize::MAX,
+                Some(from) => j - 1 + from,
+                None => j,
+            };
+            let st = if e.matched.contains(&at) { hl(Hl::PmenuMatch) } else { Style::new() };
             spans.push(Span::styled(c.to_string(), pick(st)));
         }
-        used += str_width(&e.label);
+        used += str_width(&label);
         let a = alias(e);
         if !a.is_empty() {
             spans.push(Span::styled(a.clone(), pick(hl(Hl::PmenuExtra))));
@@ -2104,6 +2131,7 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
         let extra = match m.kind {
             Kind::Slash => e.desc.lines().next().unwrap_or("").to_string(),
             Kind::Word => e.source.map(|s| s.label().to_string()).unwrap_or_default(),
+            Kind::File => String::new(),
         };
         if hint_w > 0 {
             pad(&mut used, 1 + label_w + 2, &mut spans);
