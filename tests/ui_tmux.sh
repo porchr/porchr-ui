@@ -26,6 +26,7 @@
 #       사용량 한도 자동 이어 가기(로드맵 P4-4b: 기다리는 줄과 취소 키, 이어 간 줄, 보낸 글은 그리지 않는다, [[로 그 턴 처음, Space ac로 취소)
 #       트리 이름·차례·세션 정보(로드맵 U-a: 트리 r 이름 바꾸기, <A-j> <A-k> 같은 폴더 안 자리 맞바꾸기와 코어 차례, <leader>bc, 비우고 Enter면 자동 이름)
 #       Claude Code 제어 요청(로드맵 U-b: @ 경로 창과 Enter, 입력창 Shift+Tab 다음 권한 모드·건너뛰기, 첫 턴 뒤 CLI 제목)
+#       머리줄·구독 사용량·투명(로드맵 U-c: Claude Code 상태줄 모양의 머리줄과 남은 시간 색, 다른 세션의 턴으로 바뀌는 한도, Space au 창, [ui] transparent)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -43,6 +44,14 @@ export PORCHR_SOCKET="$TMP/core.sock" PORCHR_STATE_DIR="$TMP/state" PORCHR_CONFI
 KO='lang = "ko"\n'
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_CLAUDE_BIN="$CORE/tests/fake_claude.py"
+# 가짜 claude가 턴마다 내는 rate_limit_info (로드맵 U-c: 5시간 비율, 7일 비율). 풀리는 때는 시험을 시작한 때부터 3시간 30분·3일 4시간 30분 뒤 (30분 안에 끝나면 남은 시간 글이 3h…m·3d4h)
+NOW="$(date +%s)"
+usage_file() {
+  printf '{"status":"allowed","resetsAt":%s,"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"org_level_disabled_until","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":%s,"resetsAt":%s,"status":"allowed"},"seven_day":{"utilization":%s,"resetsAt":%s,"status":"allowed"}}}' \
+    $((NOW + 12600)) "$1" $((NOW + 12600)) "$2" $((NOW + 275400)) > "$TMP/fake-usage.json"
+}
+usage_file 0.09 0.22
+export PORCHR_FAKE_USAGE_FILE="$TMP/fake-usage.json"
 # y d c x가 사용자의 시스템 클립보드를 덮지 않게 (porchr-nvim은 clipboard = "unnamedplus")
 export PORCHR_UI_CLIPBOARD=off
 # UI가 코어를 띄울 때(Ctrl+R) 같은 폴더에 porchr가 없으면 PATH에서 찾는다. 개발 중에는 저장소가 달라서 PATH 앞에 둔다
@@ -76,6 +85,18 @@ wait_count() { for _ in $(seq 1 100); do [ "$(count "$1")" -ge "$2" ] && return 
 # 터미널 커서의 줄 (0부터), 글이 처음 보이는 화면 줄 (1부터)
 cur_y() { "${TM[@]}" display -p -t ui '#{cursor_y}'; }
 line_of() { screen | grep -n -- "$1" | head -1 | cut -d: -f1; }
+# 머리줄 (로드맵 U-c): 오른쪽이 `<상태> · … · <세션 이름>`이고 이름이 없으면 세션 id 8자. 트리·보드가 열려 있으면 그 칸 안
+HDR_RE='(idle|running|awaiting_permission|exited|unknown)( · .*)? · '
+header_line() { screen | grep -E -- "$HDR_RE" | tail -1; }
+header_row() { screen | grep -nE -- "$HDR_RE" | tail -1 | cut -d: -f1; }
+wait_header() { for _ in $(seq 1 100); do [ -n "$(header_line)" ] && return 0; sleep 0.1; done; return 1; }
+hdr_has() { header_line | grep -qF -- "$1"; }
+wait_hdr() { for _ in $(seq 1 100); do hdr_has "$1" && return 0; sleep 0.1; done; return 1; }
+# 세션의 보이는 이름 (porchr ls의 "이름", 없으면 id 8자). 머리줄이 그 세션인가
+label_of() { local t; t="$("$BIN" ls | grep "^$1" | sed -n 's/.*  "\(.*\)".*/\1/p')"; if [ -n "$t" ]; then echo "$t"; else echo "${1:0:8}"; fi; }
+# 이름은 남는 칸만큼 줄어든다 (…, 8칸까지는 남는다): 앞 4글자로 맞댄다
+on_header() { local l; l="$(label_of "$1")"; hdr_has " · ${l:0:4}"; }
+wait_session() { for _ in $(seq 1 100); do on_header "$1" && return 0; sleep 0.1; done; return 1; }
 keys() { "${TM[@]}" send-keys -t ui "$@"; }
 text() { "${TM[@]}" send-keys -t ui -l "$1"; }
 # UI가 끝나도 화면을 읽을 수 있게 끝난 뒤 잠깐 남겨 둔다
@@ -85,7 +106,7 @@ ui() {
   "${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
   "${TM[@]}" new-session -d -s ui -x 100 -y 35 -c "$SANDBOX" \
     "env PATH='$PATH' VISUAL='$TMP/fake-editor.sh' EDITOR='$TMP/fake-editor.sh' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' '$UI' $*; echo '[ui 끝남]'; sleep 60"
-  wait_for "^porchr · " || fail "UI가 떠야 한다 (머리줄)"
+  wait_header || fail "UI가 떠야 한다 (머리줄)"
 }
 
 echo "임시 폴더: $TMP"
@@ -158,9 +179,9 @@ wait_for "── 턴 끝 ──" || fail "턴 1이 끝나야 한다"
 [ -z "$(screen | sed -n "$(( $(line_of "┌ 입력") - 1 ))p" | tr -d ' ')" ] || fail "idle이어도 대화 창과 입력창 사이는 한 줄 띄운다"
 has "› 암호는 '바나나'야. 'ok'라고만 답해." || fail "보낸 질문이 한글 그대로 보여야 한다"
 has "^  ok" || fail "답 ok가 보여야 한다"
-has "구독" || fail "상태줄에 구독 로그인이 보여야 한다"
-has "문맥 2%" || fail "상태줄에 문맥 사용량(usage_update)이 보여야 한다"
-has "5h 4% 7d 9%" || fail "상태줄에 5시간·7일 사용률(rate_limit)이 보여야 한다"
+hdr_has "구독" && fail "로그인은 머리줄에 없다 (세션 정보 창, 로드맵 U-c)"
+hdr_has "ctx 2%" || fail "머리줄에 문맥 사용량(usage_update)이 보여야 한다"
+header_line | grep -qE '\| ses 9% \([0-9dhm]+\) \| wk 22% \([0-9dhm]+\)' || fail "머리줄에 5시간·7일 사용률과 남은 시간 (가짜 claude의 rate_limit_event)"
 text "암호가 뭐였지? 단어 하나로만 답해."; keys Enter
 wait_count "── 턴 끝 ──" 2 || fail "턴 2가 끝나야 한다"
 has "^  바나나" || fail "답 바나나가 보여야 한다"
@@ -301,16 +322,16 @@ keys C-o; wait_for "세션 고르기 (" || fail "Ctrl+O로 고르기 창"
 has "│지" && fail "고르기 창 테두리 밖에 넓은 글자 반쪽이 남으면 안 된다"
 text "A 세션"; wait_for "❯ ·  A 세션 작업" || fail "이름으로 걸러야 한다"
 keys Enter
-wait_for "porchr · ${SA:0:8} A 세션" || fail "Enter로 그 세션으로 바꿔야 한다"
+wait_session "$SA" || fail "Enter로 그 세션으로 바꿔야 한다"
 pass "여러 세션: 다른 세션 답 대기 표시 → Ctrl+G로 가서 답하기, Ctrl+O 고르기 창에서 이름으로 거르기"
 keys C-t; wait_for "^┌ 세션 [0-9]*개" || fail "100칸이면 Ctrl+T로 세션 트리를 왼쪽 위 끝에 편다"
 has "B 세션 작업" || fail "트리에 다른 세션이 보여야 한다"
-keys Up; keys Enter; wait_for "porchr · ${SB:0:8}" || fail "내장 키맵: 트리에서 ↑ Enter로 그 세션으로 (B는 A 뒤에 만들어서 위)"
+keys Up; keys Enter; wait_session "$SB" || fail "내장 키맵: 트리에서 ↑ Enter로 그 세션으로 (B는 A 뒤에 만들어서 위)"
 keys C-t; sleep 0.3
 has "┌ 세션 [0-9]*개" && fail "Enter 뒤에는 대화 쪽에 있다. 열린 트리를 Ctrl+T로 닫는다"
 "${TM[@]}" resize-window -t ui -x 80 -y 35 >/dev/null 2>&1
 keys C-t; wait_for "^┌ 세션 [0-9]*개" || fail "80칸이면 트리는 떠 있는 창으로"
-keys Down; keys Enter; wait_for "porchr · ${SA:0:8}" || fail "떠 있는 트리에서 ↓ Enter로 A로 돌아간다"
+keys Down; keys Enter; wait_session "$SA" || fail "떠 있는 트리에서 ↓ Enter로 A로 돌아간다"
 sleep 0.3
 has "┌ 세션 [0-9]*개" && fail "떠 있는 트리는 세션을 열면(나가면) 닫힌다"
 "${TM[@]}" resize-window -t ui -x 100 -y 35 >/dev/null 2>&1
@@ -395,8 +416,8 @@ keys C-c; text "'ok'라고만 답해."; keys Enter
 wait_for "── 턴 끝 ──" || fail "중단 뒤 다음 턴이 돌아야 한다"
 pass "S4 Ctrl+X로 멈추고, 같은 세션에서 다음 턴. 에이전트 줄의 도는 아이콘(1초에 3칸 넘게), 대화 창과 입력창 사이 한 줄"
 keys C-n
-for _ in $(seq 1 100); do has "^porchr · ${SID3:0:8}" || break; sleep 0.1; done
-has "^porchr · ${SID3:0:8}" && fail "Ctrl+N으로 새 세션을 만들면 머리줄이 새 세션으로 바뀌어야 한다"
+for _ in $(seq 1 100); do on_header "$SID3" || break; sleep 0.1; done
+on_header "$SID3" && fail "Ctrl+N으로 새 세션을 만들면 머리줄이 새 세션으로 바뀌어야 한다"
 has "이전 세션" && fail "세션을 바꾼 것은 알림 창에 띄우지 않는다 (지난 알림에만, 로드맵 8b I7)"
 [ "$("$BIN" ls | wc -l | tr -d ' ')" -ge 2 ] || fail "세션이 하나 늘어야 한다"
 pass "Ctrl+N 새 세션 (이전 세션은 남는다)"
@@ -480,8 +501,8 @@ has "│xq" && fail "NORMAL에서는 글자가 입력창에 들어가면 안 된
 text "i"; wait_for "입력 · INSERT" || fail "입력창에서 i로 INSERT가 되어야 한다"
 text "암호는 '바나나'야. 'ok'라고만 답해."; keys Enter
 wait_for "── 턴 끝 ──" || fail "INSERT에서 Enter로 보내야 한다"
-wait_for "· 구독 ·" || fail "머리줄에 구독 로그인이 보여야 한다"
-has "문맥 2%" || fail "머리줄에 문맥 사용량이 보여야 한다"
+wait_hdr "[Opus 5.5] | " || fail "머리줄 맨 앞에 모델 표시 이름 (로그인은 머리줄에 없다, 로드맵 U-c)"
+hdr_has "ctx 2%" || fail "머리줄에 문맥 사용량이 보여야 한다"
 has " NORMAL │" && fail "아래 상태줄은 없앴다"
 keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL이 되어야 한다 (입력창에 남는다)"
 keys C-k; wait_for "▌ ── 턴 끝 ──" || fail "Ctrl+k로 대화 창에 가면 커서가 맨 아래 줄 (마지막 블록)"
@@ -734,14 +755,14 @@ has "새 세션 (이 폴더)" || fail "도움말에 a 새 세션"
 keys Escape; sleep 0.2
 has " 트리 키 " && fail "Esc로 도움말을 닫는다"
 text "k"; wait_for "│❯   ·  둘째 세션"
-keys Enter; wait_for "porchr · ${T2:0:8}" || fail "Enter로 그 세션으로"
+keys Enter; wait_session "$T2" || fail "Enter로 그 세션으로"
 has "┌ 세션 3개" || fail "트리는 열린 채"
 keys C-h; text "G"; wait_for "│❯   ·  셋째 세션" || fail "Ctrl+h로 트리에 들어가서 G로 맨 아래"
 text "a"; wait_for "┌ 세션 4개" || fail "a로 커서 폴더에 새 세션"
 has "│  ▾ .*sandbox/other (2)" || fail "새 세션은 커서가 있던 폴더(other)에"
 NEW="$("$BIN" ls | grep -v -e "$T1" -e "$T2" -e "$T3" | grep sandbox/other | cut -d' ' -f1)"
 [ -n "$NEW" ] || fail "새 세션이 코어 목록에 있어야 한다: $("$BIN" ls)"
-wait_for "porchr · ${NEW:0:8}" || fail "새 세션으로 간다"
+wait_session "$NEW" || fail "새 세션으로 간다"
 text "d"; wait_for "세션 1개 지우기" || fail "d로 확인 창"
 has "· 셋째 세션" || fail "확인 창에 지울 세션 이름"
 text "n"; sleep 0.2
@@ -818,7 +839,7 @@ M2="$("$BIN" new --cwd "$SANDBOX/fam")"
 "$BIN" prompt "$M2" "다른 메인" --wait > /dev/null
 ui "$S1" --cwd "'$SANDBOX/fam'" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
-has "^porchr · ${S1:0:8} .*· ${M1:0:8}의 sub" || fail "머리줄에 sub 표시 (세션 이름 뒤에 부모 main 앞 8글자)"
+hdr_has "· ${M1:0:8}의 sub · $(label_of "$S1")" || fail "머리줄에 sub 표시 (상태 뒤, 세션 이름 앞에 부모 main 앞 8글자)"
 keys Space; text "e"; wait_for "┌ 세션 4개" || fail "Space e 트리"
 has "│  ▾ .*fam (4)" || fail "폴더 줄은 sub까지 센다"
 has "│    ·  다른 메인" || fail "sub가 없는 main 줄은 전과 같다"
@@ -835,8 +856,8 @@ text "za"; wait_for "│❯ ▾ ·  메인 세션" || fail "za: 편다"
 text "h"; text "h"; wait_for "│❯ ▸ .*fam (4)" || fail "접힌 main 줄의 h는 그 폴더로 올라가 접는다"
 text "l"; text "jj"; wait_for "│❯ ▸ ·  메인 세션 (2)" || fail "폴더를 다시 펴도 접어 둔 main은 접힌 채"
 text "l"; wait_for "│❯ ▾ ·  메인 세션" || fail "l로 main을 편다"
-keys Enter; wait_for "┘porchr · ${M1:0:8}" || fail "main 줄의 Enter는 main 세션으로 (ADR-0018 4번)"
-has "┘porchr · ${M1:0:8} · .*의 sub" && fail "main의 머리줄에는 sub 표시가 없다"
+keys Enter; wait_session "$M1" || fail "main 줄의 Enter는 main 세션으로 (ADR-0018 4번)"
+hdr_has "의 sub ·" && fail "main의 머리줄에는 sub 표시가 없다"
 keys C-h; text "M"; wait_for "┌ 지금 main만 3/4 " || fail "M: 지금 main과 그 sub만, 제목에 보이는 수/모든 수"
 has "·  다른 메인" && fail "다른 main은 숨는다"
 has "·  sub 둘" || fail "지금 main의 sub는 보인다"
@@ -848,7 +869,7 @@ text "gg"; text "j"; wait_for "│❯   ·  다른 메인"
 text "s"; wait_for "│. ▾ ·  다른 메인" || fail "s: 커서 main 아래에 sub를 만든다"
 N1="$("$BIN" ls | grep "부모=${M2:0:8}" | cut -d' ' -f1 || true)"
 [ -n "$N1" ] || fail "새 sub의 부모는 커서의 main: $("$BIN" ls)"
-wait_for "┘porchr · ${N1:0:8} · ${M2:0:8}의 sub" || fail "새 sub로 간다"
+wait_session "$N1" && hdr_has "· ${M2:0:8}의 sub ·" || fail "새 sub로 간다"
 keys C-l; keys Space; text "fs"; wait_for "┌ 세션 6개" || fail "Space fs: 지금 세션이 sub면 그 main 아래에 sub"
 [ "$("$BIN" ls | grep -c "부모=${M2:0:8}")" = 2 ] || fail "Space fs로 만든 sub도 같은 main 아래: $("$BIN" ls)"
 pass "main·sub 트리: 경로 > main > sub, sub 줄 들여쓰기·상대 경로, main 줄 h l za·Enter, M 지금 main만, s·Space fs sub 만들기, 머리줄 sub 표시"
@@ -887,7 +908,7 @@ pass "트리 y: 세션 줄은 id 전체(레지스터에도), 폴더 줄은 폴�
 keys Space; text "sg"; wait_for "┌ 세션 찾기 · 모든 세션" || fail "Space sg"
 text "${U3:0:6}"; wait_for "세션  $U3" || fail "세션 id 앞자리(6글자)를 치면 그 세션 줄 (다른 곳 세션도, 범위는 모든 세션)"
 has "다른 곳 세션" || fail "세션 줄에 세션 이름"
-keys Enter; wait_for "porchr · ${U3:0:8}" || fail "Enter로 그 세션으로"
+keys Enter; wait_session "$U3" || fail "Enter로 그 세션으로"
 has "┌ 세션 찾기" && fail "가면 창이 닫힌다"
 pass "세션 찾기: 세션 id 앞자리로 그 세션 줄, Enter로 그 세션"
 keys Space; text "fN"; wait_for "┌ 새 세션 · 폴더 고르기" || fail "Space fN 폴더 골라 새 세션 창"
@@ -901,7 +922,7 @@ keys Enter; for _ in $(seq 1 100); do has "┌ 새 세션 · 폴더 고르기" |
 has "┌ 새 세션 · 폴더 고르기" && fail "Enter로 그 폴더에 새 세션을 만들면 창이 닫힌다"
 for _ in $(seq 1 100); do NEW5="$("$BIN" ls | grep "proj/sub2" | cut -d' ' -f1)"; [ -n "$NEW5" ] && break; sleep 0.1; done
 [ -n "$NEW5" ] || fail "새 세션이 고른 폴더(proj/sub2)에 있어야 한다: $("$BIN" ls)"
-wait_for "porchr · ${NEW5:0:8}" || fail "새 세션으로 간다"
+wait_session "$NEW5" || fail "새 세션으로 간다"
 keys Space; text "fN"; wait_for "┌ 새 세션 · 폴더 고르기"
 text "$SANDBOX/없는폴더"; keys Enter; wait_for "폴더가 없다" || fail "없는 폴더는 알린다"
 [ -e "$SANDBOX/없는폴더" ] && fail "없는 폴더를 만들지 않는다"
@@ -933,7 +954,7 @@ text "\$p"; wait_for "│ bazfoo bar" || fail "\$ p: 지운 글을 줄 끝 뒤�
 text "ㅕ"; wait_for "│ baz " || fail "한글 상태의 ㅕ도 u (실행 취소)"
 keys C-k; text "dd"; keys C-j; sleep 0.2
 has "│ baz " || fail "대화 창의 dd는 입력창을 건드리지 않는다"
-screen | grep -A1 "^└" | tail -1 | grep -q "^porchr · " || fail "머리줄은 입력창 바로 아래 (ADR-0019)"
+screen | grep -A1 "^└" | tail -1 | grep -qE -- "$HDR_RE" || fail "머리줄은 입력창 바로 아래 (ADR-0019)"
 text "A"; keys M-Enter; keys M-Enter; text "둘째 문단"; keys Escape
 text "gg}"; text "dd"; wait_for "│ baz *│" || fail "} 다음 빈 줄로 가서 dd"
 # porchr-nvim은 autoindent (로드맵 T-2): " baz" 아래 새 줄도 한 칸 들여 쓴다
@@ -1040,7 +1061,7 @@ pass "본문 읽기 전용 버퍼: 맨 아래 줄에서 시작, { 블록, j 화�
 text "gg/항목"; wait_for "^/항목" || fail "/로 찾기 줄이 머리줄 자리(맨 아래 줄)에"
 [ "$(cur_y)" = "$(( $("${TM[@]}" display -p -t ui '#{pane_height}') - 1 ))" ] && [ "$(cur_y)" = "$(( $(line_of "^/항목") - 1 ))" ] || fail "터미널 커서가 찾기 줄(화면 맨 아래 줄)에 있어야 한다 (한글 조합 글자가 여기에 그려진다, 커서 줄 $(cur_y))"
 wait_for "\[1/5\]" || fail "치는 동안 찾은 결과"
-keys Escape; sleep 0.2; wait_for "^porchr · " || fail "Esc로 찾기 줄을 닫고 머리줄로"
+keys Escape; sleep 0.2; wait_header || fail "Esc로 찾기 줄을 닫고 머리줄로"
 text "/항목"; keys Enter; wait_for "/항목 \[1/5\]" || fail "Enter로 찾고 머리줄 오른쪽에 결과"
 text "3n"; wait_for "/항목 \[4/5\]" || fail "3n"
 [ "$(cur_y)" = "$(( $(line_of "안쪽 항목 B") - 1 ))" ] || fail "커서가 넷째 찾은 곳 줄에 (커서 줄 $(cur_y))"
@@ -1101,6 +1122,19 @@ text "terminal"; sleep 0.3; keys Enter
 wait_for 'theme = "terminal"' || fail "Enter로 정하면 설정 파일에 적는 법을 알린다"
 sgr | grep -q '48;2;' && fail "terminal 테마는 바탕을 칠하지 않는다 (24비트 색이 없다)"
 pass "테마·아이콘: [ui] theme latte 바탕, [ui] icons nerd 글리프, Space uC 미리 보기(Ctrl+N mocha), Esc 되돌리기, 거르고 Enter로 terminal"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+
+# --- 투명 (로드맵 U-c): [ui] transparent = true면 테마의 Normal 바탕(mocha base)을 칠하지 않는다. 떠 있는 창 바탕(mocha mantle #181825)은 그대로 ---
+MANTLE='48;2;24;24;37'
+printf "$KO"'[ui]\ntheme = "catppuccin-mocha"\ntransparent = true\n' > "$PORCHR_CONFIG"
+ui "$SIDB" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (투명)"
+sgr | grep -q "$MOCHA" && fail "[ui] transparent = true: mocha base 바탕을 칠하지 않는다"
+sgr | grep -q '38;2;' || fail "글 색은 테마 그대로 (24비트 글자색)"
+keys Space; text ","; wait_for "세션 고르기 (" || fail "Space , 세션 고르기 창"
+sgr | grep -q "$MANTLE" || fail "떠 있는 창 바탕(NormalFloat mantle)은 그대로"
+keys Escape
+pass "투명: [ui] transparent = true면 Normal 바탕을 칠하지 않고, 떠 있는 창 바탕·글 색은 테마 그대로"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 
@@ -1298,13 +1332,13 @@ keys C-t; wait_for "질문 *코끼리 첫 질문" || fail "Ctrl+T 다시 모든 
 pass "세션 찾기: Space sg 창, 치고 멈추면 찾기, 질문·보드 결과 줄, 최신 순, Ctrl+T 범위"
 # 둘째 줄(둘째 질문) → 셋째 줄(첫 질문)
 keys C-n; keys C-n; sleep 0.2
-keys Enter; wait_for "^porchr · ${SA:0:8}" || fail "Enter로 그 세션으로 바꾼다"
+keys Enter; wait_session "$SA" || fail "Enter로 그 세션으로 바꾼다"
 has "┌ 세션 찾기" && fail "Enter로 가면 창이 닫힌다"
 wait_for "▌ › 코끼리 첫 질문" || fail "그 메시지 블록으로 간다"
 wait_for "/코끼리 \[1/2\]" || fail "찾은 말이 / 찾는 글이 되고 커서는 첫 질문의 그 말 위 [1/2]"
 text "n"; wait_for "/코끼리 \[2/2\]" || fail "n으로 이어 찾는다"
 has "▌ › 둘째 질문도 코끼리" || fail "n은 둘째 질문으로"
-keys Space; text "bb"; wait_for "^porchr · ${SB:0:8}" || fail "Space bb로 찾기 전 세션에 돌아온다"
+keys Space; text "bb"; wait_session "$SB" || fail "Space bb로 찾기 전 세션에 돌아온다"
 keys Space; text "sg"; wait_for "찾기 › 코끼리" || fail "다시 열면 지난 말이 그대로"
 # 결과 줄은 세션을 바꿀 때 뜬 알림에 덮일 수 있어서 안내 줄로 본다 (셋 중 셋째에 커서)
 has "Esc 닫기 · 3/3" || fail "다시 열면 지난 결과와 커서가 그대로"
@@ -1318,7 +1352,7 @@ has "┌ 세션 찾기" && fail "창이 닫힌다 (서브에이전트)"
 pass "세션 찾기: 서브에이전트 안쪽은 부모 블록을 펴고 그 말 위로"
 # 원래 메시지가 없는 보드 항목: 그 세션의 보드 창에서 그 항목
 keys Space; text "sg"; keys C-c; text "먹이"; wait_for "보드 *코끼리 먹이 사기" || fail "보드 항목 결과"
-keys Enter; wait_for "^porchr · ${SA:0:8}" || fail "보드 항목: 그 세션으로"
+keys Enter; wait_session "$SA" || fail "보드 항목: 그 세션으로"
 wait_for "│❯ ○ 코끼리 먹이 사기" || fail "원래 메시지가 없는 보드 항목은 보드 창의 그 항목에 커서"
 pass "세션 찾기: 원래 메시지가 없는 보드 항목은 보드 창의 그 항목"
 # Space sw: 커서 낱말로 연다 (대화 창에서 /로 낱말 위에 둔다)
@@ -1360,7 +1394,7 @@ printf '#!/bin/sh\n[ "$1" = --version ] && { echo "porchr 9.9.9"; exit 0; }\nexe
 "${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
 "${TM[@]}" new-session -d -s ui -x 100 -y 35 -c "$SANDBOX" \
   "env PATH='$PATH' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$TMP/empty-data' '$TMP/brew/bin/porchr-ui' $SIDI; echo '[ui 끝남]'; sleep 60"
-wait_for "^porchr · " || fail "링크로 부른 porchr-ui가 떠야 한다"
+wait_header || fail "링크로 부른 porchr-ui가 떠야 한다"
 wait_for "입력 · NORMAL" || fail "데이터 폴더가 비어 있으면 실행 파일 옆 ../share/porchr/plugins의 porchr-nvim (Homebrew)"
 wait_for "깐 porchr 9.9.9 · 도는 코어 $("$BIN" --version | cut -d' ' -f2) · 도는 턴이 없을 때 porchr stop" || fail "옆의 porchr가 도는 코어와 판이 다르면 에이전트 줄에 (idle에도)"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
@@ -1421,9 +1455,9 @@ text "i"; text "빌드는 백그라운드로"; keys Enter
 wait_for "── 턴 끝 ──" || fail "첫 턴 끝"
 wait_for "↻ 백그라운드 2 · local_bash Build the core · general-purpose Review the diff" || fail "턴이 끝나도 도는 작업 둘이 입력창 밑에 (받은 종류·설명 그대로)"
 has "Review the diff… · <leader>ab 가기$" || fail "100칸에서는 다 들어가지 않는 진행 수를 빼고 …, 키 안내는 남긴다"
-[ "$(line_of '↻ 백그라운드 2')" = "$(( $(line_of '^porchr · ') - 1 ))" ] || fail "백그라운드 작업 줄은 머리줄 바로 위"
+[ "$(line_of '↻ 백그라운드 2')" = "$(( $(header_row) - 1 ))" ] || fail "백그라운드 작업 줄은 머리줄 바로 위"
 [ "$(line_of '↻ 백그라운드 2')" = "$(( $(line_of '^└') + 1 ))" ] || fail "입력창 바로 밑"
-wait_for "^porchr · .* effort xhigh" || fail "머리줄 모델 옆 effort (get_settings의 applied.effort)"
+wait_hdr "| eff xhigh" || fail "머리줄 왼쪽 끝 effort (get_settings의 applied.effort)"
 keys Space; text "ab"; sleep 0.3
 screen | grep -q "▌.*Bash cargo build" || fail "Space ab는 대화 창의 첫 작업(백그라운드 명령)을 띄운 블록으로"
 keys Space; text "ab"; sleep 0.3
@@ -1723,7 +1757,7 @@ ui_pad() {
     "env PATH='$PATH' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' '$UI' $SPAD --plugin '$TMP/nvim-copy'; echo '[ui 끝남]'; sleep 60"
 }
 ui_pad
-wait_for "┘porchr · ${SPAD:0:8}" || fail "트리를 연 채 떠야 한다 (위 여백)"
+wait_session "$SPAD" && header_line | grep -q "┘" || fail "트리를 연 채 떠야 한다 (위 여백: 머리줄이 트리 아래 모서리 바로 옆)"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (위 여백)"
 keys i; text "여백 시험"; keys Enter
 wait_for "── 턴 끝 ──" || fail "턴이 끝나야 한다 (위 여백)"
@@ -1840,7 +1874,7 @@ has "── 턴 끝 ──" && fail "Enter로 보내지 않는다"
 pass "@ 경로 창: 코어가 세션 폴더에서 찾은 후보, Enter는 @경로 까지 (보내지 않는다)"
 keys BTab
 wait_for "권한 모드: acceptEdits" || fail "Shift+Tab: claude를 띄운 뒤 다음 모드 (manual = default 다음)"
-wait_for "^porchr · .*권한 acceptEdits" || fail "머리줄에 바뀐 모드 (알림 글이 아니라 머리줄, 검토 R10)"
+wait_hdr "권한 acceptEdits" || fail "머리줄에 바뀐 모드 (알림 글이 아니라 머리줄, 검토 R10)"
 has "│읽어 @notes/alpha-plan.md" || fail "글은 그대로"
 keys BTab; wait_for "권한 모드: plan" || fail "Shift+Tab 둘째: plan"
 keys BTab; wait_for "권한 모드: auto" || fail "Shift+Tab 셋째: bypass는 CLI가 거절해 건너뛰고 auto"
@@ -1863,5 +1897,50 @@ keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 unset PORCHR_FAKE_TITLES
 export PORCHR_STATE_DIR="$STATE_BEFORE_UB"
+
+# --- 머리줄·구독 사용량 (로드맵 U-c): 머리줄 왼쪽은 Claude Code 상태줄 모양 [모델 표시 이름] | 폴더 | 브랜치* | ctx | ses | wk | eff,
+#     오른쪽 끝은 세션 이름. 한도는 코어가 모든 세션에서 모은 최근 값이라 다른 세션의 턴으로도 바뀐다 (usage.changed). Space au 사용량 창 ---
+"$BIN" stop > /dev/null
+STATE_BEFORE_UC="$PORCHR_STATE_DIR"
+export PORCHR_STATE_DIR="$TMP/state-uc"; answered
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+usage_file 0.09 0.22
+UCDIR="$TMP/uc-repo"; mkdir -p "$UCDIR"
+git -C "$UCDIR" init -q -b work; git -C "$UCDIR" -c user.name=t -c user.email=t@t commit -q --allow-empty -m a; echo x > "$UCDIR/new.txt"
+UC1="$("$BIN" new --cwd "$UCDIR")"
+UC2="$("$BIN" new --cwd "$UCDIR")"
+ui "$UC1" --plugin "'$TMP/nvim-copy'"
+"${TM[@]}" resize-window -t ui -x 160 -y 35 >/dev/null 2>&1
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (U-c)"
+wait_hdr "uc-repo | work*" || fail "머리줄 왼쪽: 세션 폴더 이름 | git 브랜치 (고친 것이 있으면 *)"
+hdr_has " · ${UC1:0:8}" || fail "오른쪽 끝은 세션 이름 (이름이 없으면 세션 id 8자)"
+has "^porchr · " && fail "porchr 글은 머리줄에 없다"
+keys i; text "암호는 '바나나'야. 'ok'라고만 답해."; keys Enter
+wait_for "── 턴 끝 ──" || fail "턴이 끝나야 한다 (U-c)"
+wait_hdr "[Opus 5.5] | uc-repo | work* | ctx " || fail "맨 앞은 모델 표시 이름 (initialize 답의 models[])"
+header_line | grep -qE '\| ses 9% \(3h[0-9]+m\) \| wk 22% \(3d4h\) \| eff high' || fail "ses·wk와 남은 시간, effort: $(header_line)"
+# 색 (terminal 테마): 12시간 안은 노랑, 그 밖은 흐림, effort high는 노랑
+sgr | grep -qF "$(printf '\033[38;5;3m(3h')" || fail "12시간 안에 풀리는 창의 남은 시간은 노랑 (ResetMid)"
+sgr | grep -qF "$(printf '\033[38;5;8m(3d4h)')" || fail "그 밖은 흐리게 (ResetFar)"
+pass "머리줄: [Opus 5.5] | 폴더 | 브랜치* | ctx | ses·wk(남은 시간·색) | eff, 오른쪽 끝 세션 이름"
+# 다른 세션의 턴이 한도를 바꾸면 이 머리줄도 바뀐다 (코어가 모은다)
+usage_file 0.42 0.25
+"$BIN" prompt "$UC2" "다른 세션" --wait > /dev/null
+wait_hdr "ses 42%" || fail "다른 세션(UC2)이 받은 rate_limit으로 이 머리줄의 ses가 바뀐다: $(header_line)"
+hdr_has "wk 25%" || fail "7일도: $(header_line)"
+"$BIN" usage | grep -q "42%" || fail "porchr usage도 같은 값: $("$BIN" usage)"
+keys Escape; keys Space; text "au"
+wait_for "┌구독 사용량" || fail "Space au 구독 사용량 창"
+has "Claude Code" || fail "에이전트 머리 줄"
+has "5시간 .*42% · 3h[0-9]*m 뒤 풀림" || fail "5시간 창: 쓴 비율 · 남은 시간 · 풀리는 시각"
+has "7일 .*25% · 3d4h 뒤 풀림" || fail "7일 창"
+has "추가 사용량 .*rejected (org_level_disabled_until)" || fail "추가 사용량은 받은 글 그대로"
+has "알린 세션 .*${UC2:0:8}" || fail "알린 세션은 UC2"
+keys Escape; sleep 0.2
+has "┌구독 사용량" && fail "Esc로 닫는다"
+pass "구독 사용량: 다른 세션의 턴으로 머리줄이 바뀐다 (usage.changed), Space au 창 (창마다 비율·남은 시간, 추가 사용량, 알린 세션), porchr usage"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+"$BIN" stop > /dev/null
+export PORCHR_STATE_DIR="$STATE_BEFORE_UC"
 
 echo "PASS"
