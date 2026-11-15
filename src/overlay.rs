@@ -86,6 +86,8 @@ pub enum ListKind {
     Flow { flow_id: String },
     /// 세션 정보 (로드맵 U-a, session_edit.rs): Enter로 커서 줄의 값(key) 복사, `y` 세션 id 복사, `r` 이름 바꾸기
     SessionInfo { session_id: String },
+    /// 구독 사용량 (로드맵 U-c, usage.rs): 보기만 한다. 떠 있는 동안 `usage.changed`가 오면 다시 그린다
+    Usage,
 }
 
 #[derive(Debug)]

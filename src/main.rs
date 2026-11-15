@@ -22,6 +22,7 @@ mod edit;
 mod editor;
 mod flow_state;
 mod folder_pick;
+mod git;
 mod icons;
 mod inmarks;
 mod input;
@@ -43,6 +44,7 @@ mod termkeys;
 mod tree;
 mod state;
 mod ui_config;
+mod usage;
 mod view;
 mod vimops;
 #[cfg(test)]
@@ -199,6 +201,8 @@ async fn main() -> Result<()> {
     app.load_board().await;
     app.load_flows().await;
     app.load_folder_order().await;
+    app.load_usage().await;
+    app.refresh_git();
     // 처음 실행 창 (7-1a, ADR-0024): 답도 설정 파일 값도 없으면 띄운다
     app.load_setup(true).await;
 
@@ -272,6 +276,10 @@ fn choose_look(
             false
         }
     };
+    match ui_config::transparent(&paths.config) {
+        Ok(on) => theme::set_transparent(on),
+        Err(e) => notices.push(t!("main.transparent_setting_failed", error = format!("{e:#}")).into_owned()),
+    }
     (catalog, theme, nerd)
 }
 
@@ -439,7 +447,7 @@ async fn run(
                 }
             }
             Some(done) = background.recv() => app.on_background(done),
-            _ = tick.tick() => app.state.tick(),
+            _ = tick.tick() => app.tick(),
         }
     }
 }

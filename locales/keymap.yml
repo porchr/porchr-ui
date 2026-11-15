@@ -270,6 +270,9 @@ keymap.session_delete:
 keymap.session_rename:
   en: "Rename session"
   ko: "세션 이름 바꾸기"
+keymap.usage_view:
+  en: "Subscription usage"
+  ko: "구독 사용량"
 keymap.session_info:
   en: "Session info"
   ko: "세션 정보"

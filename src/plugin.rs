@@ -2912,6 +2912,9 @@ mod tests {
         press(&mut h, &mut st, "<leader>bc");
         assert!(st.list.as_ref().is_some_and(|l| matches!(l.kind, crate::overlay::ListKind::SessionInfo { .. })), "<leader>bc 세션 정보");
         press(&mut h, &mut st, "<Esc>");
+        assert_eq!(press(&mut h, &mut st, "<leader>au"), vec![Effect::LoadUsage], "<leader>au 구독 사용량 (열고 코어에서 다시 읽는다)");
+        assert!(st.list.as_ref().is_some_and(|l| matches!(l.kind, crate::overlay::ListKind::Usage)));
+        press(&mut h, &mut st, "<Esc>");
         st.clipboard = true;
         assert_eq!(press(&mut h, &mut st, "<leader>by"), vec![Effect::Copy(me.clone())], "<leader>by id 복사");
         press(&mut h, &mut st, "<leader>e");

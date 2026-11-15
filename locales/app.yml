@@ -114,6 +114,9 @@ app.follow_flow_failed:
 app.flow_list_failed:
   en: "Couldn't read the flow list: %{error}"
   ko: "흐름 목록을 읽지 못했다: %{error}"
+app.usage_failed:
+  en: "Couldn't read the subscription usage: %{error}"
+  ko: "구독 사용량을 읽지 못했다: %{error}"
 app.folder_order_failed:
   en: "Couldn't read the folder order: %{error}"
   ko: "폴더 차례를 읽지 못했다: %{error}"

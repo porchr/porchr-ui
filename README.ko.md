@@ -46,7 +46,10 @@ porchr ui [SESSION] [OPTIONS]
 
 왼쪽부터 세션 트리, 가운데 열, 맥락 보드. 트리와 보드는 화면 위 끝부터 아래 끝까지이고 처음에는 닫혀 있다. 가운데 열은 위에서부터 대화 창(맨 아래 줄이 에이전트 줄) → 답 창(답을 기다리는 것이 있을 때만) → 입력창 → 백그라운드 작업 줄(작업이 돌 때만) → 도는 sub 줄(지금 main의 sub가 돌 때만) → 머리줄 → 바닥 안내 줄(플러그인이 끄지 않았을 때. porchr-nvim은 끈다).
 
-- **머리줄:** 세션(sub면 `<main 앞 8글자>의 sub`, 흐름의 단계면 `② 분석`)·상태·모델(과 effort)·로그인·권한 모드·문맥·사용률·연결. `/` 찾기 줄이 이 자리에 열린다. 입력창과 머리줄은 화면 세로의 반까지 쓰고, 입력창은 커서 위아래에 4줄을 남기고 스크롤한다
+- **머리줄:** 왼쪽은 에이전트 값을 Claude Code 상태줄 모양으로 `[Opus 5.5] | porchr-ui | main* | ctx 34% | ses 5% (4h32m) | wk 7% (4d23h) | eff high` (모델 표시 이름 · 세션 폴더 이름 · git 브랜치(고친 것이 있으면 `*`) · 문맥 · 5시간 창 · 7일 창 · effort), 오른쪽은 porchr 것으로 `권한 acceptEdits · idle · <main 앞 8글자>의 sub · ② 분석 · 세션 이름` (권한 모드 · 상태 · sub면 그 main · 흐름의 단계 · 세션 이름은 남는 칸만큼, 이름이 없으면 세션 id 8자). 연결 끊김·프로토콜 차이·찾은 결과는 오른쪽 앞에. 폭이 모자라면 폴더 → 브랜치 → effort → 한도의 남은 시간 괄호 → sub·흐름 → 한도 차례로 뺀다 (이름은 8칸까지 남긴다). 세션 id 전체·로그인은 세션 정보 창(`session.info`). `/` 찾기 줄이 이 자리에 열린다. 입력창과 머리줄은 화면 세로의 반까지 쓰고, 입력창은 커서 위아래에 4줄을 남기고 스크롤한다
+  - 값은 에이전트가 알려 준 것만: 모델 표시 이름은 Claude Code가 `initialize` 답으로 준 이름, 문맥은 `usage_update`, effort는 `get_settings`의 `applied.effort`. 모르는 칸은 빠진다
+  - **한도(`ses`·`wk`)는 코어가 모든 세션에서 모은 가장 최근 값**이다 (지금 세션 것만이 아니다, `usage.get`·`usage.changed`). 괄호는 풀릴 때까지 남은 시간이고 색은 1시간 안(`ResetSoon`, 초록) / 12시간 안(`ResetMid`, 노랑) / 그 밖(`ResetFar`, 흐림). 창이 경고면 `UsageHigh`, 막혔으면 `HeaderAlert`. 풀리는 때가 지난 창은 낡은 값이라 빠지고, 100%를 넘은 값은 100%로 (Claude Code 상태줄과 같다). effort 색은 low 흐림 · medium 보통 · high 노랑 · 그 위 초록
+  - **브랜치:** porchr-ui가 세션 폴더에서 `git --no-optional-locks`로 읽기만 한다 (에이전트 CLI는 브랜치를 알리지 않는다). 켤 때·세션을 바꿀 때·지금 세션의 턴이 끝날 때·1분마다. git 저장소가 아니면 칸이 없다
 - **에이전트 줄:** 대화 창의 맨 아래 한 줄. 자리가 있으면 아래 창과 사이를 한 줄 띄운다. 턴 중이면 `✻ 생각 중… 12초 · (도는 도구) · <leader>ac 멈추기`, 답 대기면 `◆ 권한 대기 1`, 그리고 다른 세션 답 대기, MCP 연결 중(턴 동안만. 턴이 끝난 뒤의 값은 낡았다). idle이면 숨는다. 보이는 키는 지금 키맵에서 찾는다. 경과 시간은 코어 이벤트 시각으로 재서 다시 붙어도 맞다. 플러그인이 `porchr.agentline(fn)`으로 문구를 바꾼다. 입력창이 숨었을 때는 모드가 이 줄 맨 앞에 보인다
 - **입력창:** `[ui] input = "show" | "hide"`, `porchr ui --input hide`, 동작 `input.toggle`(켜면 입력창으로)·`input.open`(열고 글을 받는 첫 모드로). 답 창이 떠 있는 동안은 입력창에 있지 않으면 입력창이 숨는다
 - **곁 창:** 세션 트리는 32칸(`porchr.opt.tree_width`)이고 화면이 100칸보다 좁으면 왼쪽에 떠 있는 창으로 뜬다. 맥락 보드는 36칸(`porchr.opt.board_width`)이고 트리 + 보드 + 대화 60칸이 안 들어가면 오른쪽에 떠 있는 창으로 뜬다. 떠 있는 창은 나가면 닫힌다
@@ -166,6 +169,12 @@ porchr ui [SESSION] [OPTIONS]
 - 답은 코어가 상태 폴더에 둔다 (`setup.set`). 켤 때 만든 세션도 첫 질문 때 답을 쓴다. 다른 곳에서 답하면 켤 때 뜬 창은 닫힌다
 - 다시 열기: 동작 `setup.permission` (porchr-nvim `<leader>ap`, 내장 키 없음, 셸에서는 `porchr setup`). 지금 답에 `(지금)`, 설정 파일 값이 있으면 맨 위에 그것이 이긴다고 보인다. 코드: `src/setup.rs`, 그리기는 `src/view.rs`의 `draw_setup`
 
+### 구독 사용량
+
+- 동작 `usage.view` (porchr-nvim `<leader>au`, 내장 키 없음): 에이전트마다 코어가 모은 가장 최근 구독 사용량을 떠 있는 창에 보인다. Claude Code는 5시간·7일 창(과 계정에 따라 다른 창)마다 쓴 비율 · 풀릴 때까지 남은 시간과 풀리는 시각 · 상태, 추가 사용량(상태와 못 쓰는 까닭), 받은 때, 알린 세션. 창 이름·상태 글은 Claude Code가 준 그대로다. 떠 있는 동안 새 값이 오면 다시 그린다. Esc·Enter로 닫는다
+- 출처는 Claude Code가 API 응답의 한도 값이 바뀌었을 때(1% 단위) 내는 `rate_limit_event`이다 (응답마다가 아니다). 그래서 아무 세션도 API를 부르기 전에는 비어 있다. porchr가 회사 API를 따로 부르지 않는다. Claude Code의 `get_usage` 제어 요청은 "실험, 바뀔 수 있다"라 쓰지 않는다
+- 코어가 다시 떠도 남는다 (코어 state 폴더의 `usage.json`). 옛 코어(`usage.get`이 없다)면 지금 세션의 값만 보인다
+
 ### 세션 안에서 권한 모드 바꾸기
 
 - 동작 `permission_mode.next` (porchr-nvim 입력창 `Shift+Tab`, NORMAL·INSERT, 내장 키 없음): 지금 세션의 권한 모드를 Claude Code 터미널의 Shift+Tab과 같은 차례로 다음 것으로 바꾼다: default → acceptEdits → plan → bypassPermissions(그렇게 띄운 세션만) → auto(계정에서 켜졌을 때만) → default. Claude Code가 거절한 모드는 건너뛴다 (건너뛴 것은 기록에). 바뀐 모드는 알림과 머리줄에. claude가 아직 안 떴으면 코어가 띄운 뒤 바꾼다 (RPC `session.permission_mode.set`)
@@ -185,7 +194,7 @@ porchr ui [SESSION] [OPTIONS]
 - **백그라운드 작업 줄:** 입력창 밑·머리줄 위 한 줄. Claude Code의 background tasks처럼 지금 도는 서브에이전트·백그라운드 명령을 보인다: `↻ 백그라운드 2 · general-purpose Review the diff (도구 3 · 토큰 41.8k) · local_bash Build the core · <leader>ab 가기`. 턴이 끝나도 도는 동안 남는다. 종류는 받은 이름 그대로(서브에이전트면 `subagent_type`, 아니면 `task_type`), 설명도 받은 글 그대로, 서브에이전트가 띄운 작업은 `↳`
 - 좁으면 작업 쪽을 `…`로 줄이고 (진행 수는 다 들어갈 때만), 키 안내는 남긴다. 도는 작업이 없으면 줄이 없고, 에이전트 프로세스가 끝나면 비운다
 - 동작 `tasks.jump`: 작업을 띄운 도구 블록으로, 누를 때마다 다음 작업 (내장 키 없음, porchr-nvim `<leader>ab`). 코어가 Claude Code의 `background_tasks_changed`·`task_started`·`task_progress`를 세션 상태 `backgroundTasks`로 낸다
-- **effort:** 머리줄 모델 옆 `effort xhigh`. 코어가 띄울 때와 `/effort`·`/model` 턴 뒤에 Claude Code에 `get_settings`로 묻는 `applied.effort`(다음 메시지가 쓸 값)만 보인다. effort를 알리지 않는 모델이면 없다. porchr가 설정 파일을 읽어 짐작하지 않는다
+- **effort:** 머리줄 왼쪽 끝 `eff xhigh`. 코어가 띄울 때와 `/effort`·`/model` 턴 뒤에 Claude Code에 `get_settings`로 묻는 `applied.effort`(다음 메시지가 쓸 값)만 보인다. effort를 알리지 않는 모델이면 없다. porchr가 설정 파일을 읽어 짐작하지 않는다
 - **사용량 한도 자동 이어 가기:** 코어가 사용량 한도로 멈춘 턴을 한도가 풀리면 이어 갈 때([ADR-0037], 코어의 `auto_continue`) 대화에 한 줄씩 (기다리는 줄은 주의 색, 이어 간 줄은 알림 색, 끝난 줄은 흐리게): 기다리는 동안 `⏸ 사용량 한도 · 15:40에 풀림 · 15:41에 자동으로 이어 간다 (1/3) · <leader>ac 취소`(취소 키는 턴 멈추기 키, 아직 기다리는 줄에만), 이어 가면 `▶ 사용량 한도가 풀렸다 · 자동으로 이어 간다 (1/3)`(그 턴의 처음이라 `[[`가 친다), 그만두면 `■ 자동으로 이어 가지 않는다: 까닭`. porchr가 보낸 글은 사용자 글처럼 그리지 않는다 (`porchr events <세션>`, 이어 간 줄의 블록 원문 `Y`)
 
 ### 세션 우편함 (세션 사이의 글)
@@ -224,6 +233,7 @@ porchr ui [SESSION] [OPTIONS]
 
 - 색을 쓰는 곳마다 **이름표**(nvim highlight group 같은 것)가 있다. 기본 이름표 13개(`Normal` `NormalFloat` `Dim` `Accent` `Attention` `Ok` `Warn` `Error` `Info` `Visual` `Search` `CurSearch` `Yank`)가 바탕 색이고, 부품 이름표(`TreeFolder`, `MdCode`, `AgentBusy`, `BoardSection` …)는 기본값으로 기본 이름표를 따라간다. 목록과 테마 파일 모양은 `src/theme.rs` 맨 위 주석
 - **테마:** 내장은 `terminal`(기본, 터미널의 ANSI 16색이라 터미널 테마를 따른다), `catppuccin-mocha`, `catppuccin-latte`(24비트 색, 화면 전체를 `Normal` 바탕으로 칠한다). 테마 파일(TOML)은 `~/.config/porchr/themes/*.toml`(설정 파일 옆, 읽기만 한다)과 플러그인 폴더의 `themes/*.toml`에서 읽는다. 이름이 같으면 사용자 → 플러그인 → 내장 순으로 이긴다. 예: `themes/catppuccin-mocha.toml`
+- **투명:** `[ui] transparent = true`(기본 false)면 테마의 바탕색(`Normal`의 bg)을 칠하지 않는다 (catppuccin.nvim `transparent_background`와 같은 뜻). 떠 있는 창·고른 줄·찾기 칠하기 같은 다른 바탕은 그대로. **창의 불투명도는 터미널이 정한다** (Ghostty `background-opacity`): 터미널은 칠한 칸에는 투명도를 주지 않아서 바탕을 칠하는 테마(catppuccin)에서는 비치지 않는데, 이 설정이 그 칸을 칠하지 않는다. `terminal` 테마는 원래 칠하지 않는다. 다른 길: Ghostty `background-opacity-cells = true` (nvim 등 다른 프로그램에도 같이 든다)
 - **고르기:** `[ui] theme` > 플러그인 `porchr.opt.theme` > `terminal`. 동작 `theme.pick`(porchr-nvim `<leader>uC`)은 커서를 옮기면 화면 전체가 그 테마로 바뀐다 (미리 보기). Enter 정하기, Esc 되돌리기. 고른 것은 이 porchr-ui를 닫을 때까지 간다 (porchr는 `~/.config`에 쓰지 않는다)
 - **아이콘:** `[ui] icons = "plain"`(기본, 어느 글꼴에나 있는 글리프) `| "nerd"`(Nerd Font 글리프: 세션 상태, 트리 폴더, 도구 상태 + 종류, 블록 머리표, 에이전트 줄) > `porchr.opt.icons`. 글꼴은 터미널이 정한다. 도는 아이콘(에이전트 줄의 턴 진행, 트리·고르기 창의 도는 세션)은 두 세트 모두 Claude Code와 같은 `· ✢ ✳ ✶ ✻ ✽` 애니메이션(120ms)이고, 보이는 동안 다음 칸 때 다시 그린다. 코드: `src/icons.rs`
 

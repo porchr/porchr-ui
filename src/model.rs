@@ -581,13 +581,16 @@ impl Item {
 pub struct Status {
     pub state: Option<SessionState>,
     pub model: Option<String>,
+    /// 모델 표시 이름 (로드맵 U-c, 머리줄 `[Opus 5.5]`). CLI가 주지 않았으면 None (그때는 `model`)
+    pub model_name: Option<String>,
     pub login: Option<String>,
     pub permission_mode: Option<String>,
     pub tools: Option<u32>,
     pub mcp_servers: Option<Vec<McpServerStatus>>,
     pub agent_version: Option<String>,
-    /// 구독 사용률 5시간·7일 (`rate_limit`)
+    /// 구독 사용률 5시간·7일 (`rate_limit`)과 그 이벤트 시각 (밀리초: 옛 모양은 창이 풀리는 때가 없어서 낡았는지 이것으로 본다)
     pub rate_limit: Option<RateLimit>,
+    pub rate_limit_ts: Option<u64>,
     /// 문맥 창 사용량 (`usage_update`)
     pub context: Option<UsageUpdate>,
     /// 지금 턴이 시작된 때 (코어 이벤트 시각, 유닉스 밀리초). 턴이 아니면 None. 다시 붙어도 이벤트 시각이라 맞다
@@ -649,6 +652,10 @@ impl Transcript {
                     self.close(true, true);
                     let at_next = h.to.session_id == ev.session_id && h.from.session_id != ev.session_id;
                     self.items.push(Item::Flow(FlowLink { handoff: h.clone(), at_next }));
+                }
+                EventBody::RateLimit(r) => {
+                    self.status.rate_limit = Some(r.clone());
+                    self.status.rate_limit_ts = Some(ev.ts);
                 }
                 body => self.apply_body(body),
             }
@@ -766,6 +773,13 @@ impl Transcript {
                 }
                 if p.model.is_some() {
                     s.model = p.model.clone();
+                    // 다른 모델의 표시 이름이 남지 않게 (이름은 같은 상태 이벤트나 뒤에 따로 온다)
+                    if p.model_name.is_none() {
+                        s.model_name = None;
+                    }
+                }
+                if p.model_name.is_some() {
+                    s.model_name = p.model_name.clone();
                 }
                 if p.login.is_some() {
                     s.login = p.login.clone();
