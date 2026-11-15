@@ -1922,7 +1922,12 @@ header_line | grep -qE '\| ses 9% \(3h[0-9]+m\) \| wk 22% \(3d4h\) \| eff high' 
 # 색 (terminal 테마): 12시간 안은 노랑, 그 밖은 흐림, effort high는 노랑
 sgr | grep -qF "$(printf '\033[38;5;3m(3h')" || fail "12시간 안에 풀리는 창의 남은 시간은 노랑 (ResetMid)"
 sgr | grep -qF "$(printf '\033[38;5;8m(3d4h)')" || fail "그 밖은 흐리게 (ResetFar)"
-pass "머리줄: [Opus 5.5] | 폴더 | 브랜치* | ctx | ses·wk(남은 시간·색) | eff, 오른쪽 끝 세션 이름"
+# 턴 끝에 브랜치를 다시 읽는다: 셸에서 커밋한 뒤 턴이 끝나면 * 가 없다 (1분마다 읽기를 기다리지 않는다)
+git -C "$UCDIR" add -A; git -C "$UCDIR" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m b
+keys i; text "암호가 뭐였지? 단어 하나로만 답해."; keys Enter
+wait_count "── 턴 끝 ──" 2 || fail "둘째 턴이 끝나야 한다 (U-c)"
+wait_hdr "uc-repo | work | ctx" || fail "턴 끝에 브랜치를 다시 읽는다 (커밋해서 * 없음): $(header_line)"
+pass "머리줄: [Opus 5.5] | 폴더 | 브랜치* | ctx | ses·wk(남은 시간·색) | eff, 오른쪽 끝 세션 이름, 턴 끝에 브랜치 다시 읽기"
 # 다른 세션의 턴이 한도를 바꾸면 이 머리줄도 바뀐다 (코어가 모은다)
 usage_file 0.42 0.25
 "$BIN" prompt "$UC2" "다른 세션" --wait > /dev/null
