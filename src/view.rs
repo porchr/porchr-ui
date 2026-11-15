@@ -1417,15 +1417,17 @@ fn pct(v: Option<f64>) -> String {
     v.map(|x| format!("{:.0}%", x * 100.0)).unwrap_or_else(|| "?".into())
 }
 
-/// 머리줄 조각 하나. 폭이 모자라면 `keep`이 낮은 것부터 뺀다
+/// 머리줄 조각 하나. 폭이 모자라면 `keep`이 낮은 것부터 뺀다. 짧은 모양(`short`)이 있으면 빼기 전에 그것으로 바꾼다
 struct HeaderPart {
     spans: Vec<Span<'static>>,
     keep: u8,
+    /// (짧은 모양, 그때의 keep): 한도의 남은 시간 괄호를 먼저 뺀다
+    short: Option<(Vec<Span<'static>>, u8)>,
 }
 
 impl HeaderPart {
     fn new(keep: u8, spans: Vec<Span<'static>>) -> Self {
-        Self { spans, keep }
+        Self { spans, keep, short: None }
     }
 
     fn width(&self) -> usize {
@@ -1451,7 +1453,9 @@ fn header_left(s: &UiState, now: u64) -> Vec<HeaderPart> {
     }
     if let Some(r) = st.context_ratio() {
         let style = if r >= 0.8 { hl(Hl::UsageHigh) } else { text };
-        v.push(HeaderPart::new(8, vec![Span::styled(t!("view.header_ctx", pct = pct(Some(r))).into_owned(), style)]));
+        // Claude Code 상태줄처럼 0.5에서 올리고 0~100에서 자른다
+        let ctx = format!("{}%", (r * 100.0 + 0.5).floor().clamp(0.0, 100.0) as u64);
+        v.push(HeaderPart::new(8, vec![Span::styled(t!("view.header_ctx", pct = ctx).into_owned(), style)]));
     }
     let agent = s.sessions.get(&s.session_id).map(|i| i.agent.as_str()).unwrap_or("claude");
     if let Some(r) = s.usage.latest(agent, st.rate_limit.as_ref()) {
@@ -1466,11 +1470,14 @@ fn header_left(s: &UiState, now: u64) -> Vec<HeaderPart> {
             let u = Some(u.min(1.0));
             let label = if name == crate::usage::FIVE_HOUR { t!("view.header_ses", pct = pct(u)) } else { t!("view.header_wk", pct = pct(u)) };
             let mut spans = vec![Span::styled(label.into_owned(), hl(crate::usage::status_hl(w.status.as_deref())))];
+            let short = spans.clone();
             if let Some(Some((t, left))) = left {
                 spans.push(Span::styled(" ", text));
                 spans.push(Span::styled(format!("({left})"), hl(crate::usage::reset_hl(t, now))));
+                v.push(HeaderPart { spans, keep: 5, short: Some((short, 7)) });
+            } else {
+                v.push(HeaderPart::new(7, spans));
             }
-            v.push(HeaderPart::new(7, spans));
         }
     }
     // effort: 에이전트가 알려 준 값만 (로드맵 8b3). 모델을 아직 모르면(새 세션은 첫 init보다 effort 답이 먼저 온다) 기다린다: effort는 모델의 값이다
@@ -1511,11 +1518,11 @@ fn header_right(s: &UiState) -> Vec<HeaderPart> {
     let info = s.sessions.get(&s.session_id);
     // sub면 그 main (로드맵 P4-1, ADR-0018)
     if let Some(main) = info.and_then(|i| i.parent_session_id.as_deref()) {
-        v.push(HeaderPart::new(4, vec![Span::styled(t!("view.header_sub", main = crate::sessions::short(main)).into_owned(), hl(Hl::TreeFolder))]));
+        v.push(HeaderPart::new(6, vec![Span::styled(t!("view.header_sub", main = crate::sessions::short(main)).into_owned(), hl(Hl::TreeFolder))]));
     }
     // 흐름의 단계면 그 단계 (로드맵 P4-3b, ADR-0036 결정 7). 단계 이름은 에이전트가 정할 수 있어서 길면 줄인다 (검토 R6)
     if let Some((n, name)) = info.and_then(|i| Some((i.flow_step?, i.flow_step_name.clone().unwrap_or_default()))) {
-        v.push(HeaderPart::new(4, vec![Span::styled(truncate(&crate::flow_state::step_badge(n, &name), 24), hl(Hl::Info))]));
+        v.push(HeaderPart::new(6, vec![Span::styled(truncate(&crate::flow_state::step_badge(n, &name), 24), hl(Hl::Info))]));
     }
     v
 }
@@ -1536,20 +1543,23 @@ fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
         let rw: usize = r.iter().map(HeaderPart::width).sum::<usize>() + RSEP * r.len() + name_min;
         lw + rw + if l.is_empty() { 0 } else { 2 }
     };
+    // 줄이기: 짧은 모양이 있으면 그것으로, 없으면 뺀다
+    fn shrink(v: &mut Vec<HeaderPart>, i: usize) {
+        match v[i].short.take() {
+            Some((spans, keep)) => (v[i].spans, v[i].keep) = (spans, keep),
+            None => {
+                v.remove(i);
+            }
+        }
+    }
     while total(&left, &right) > width {
         // 가장 덜 중요한 것 (같으면 오른쪽 조각, 그다음 뒤의 것)
         let lmin = left.iter().enumerate().min_by_key(|(i, p)| (p.keep, std::cmp::Reverse(*i)));
         let rmin = right.iter().enumerate().min_by_key(|(i, p)| (p.keep, std::cmp::Reverse(*i)));
         match (lmin.map(|(i, p)| (i, p.keep)), rmin.map(|(i, p)| (i, p.keep))) {
-            (Some((li, lk)), Some((_, rk))) if lk < rk => {
-                left.remove(li);
-            }
-            (_, Some((ri, _))) => {
-                right.remove(ri);
-            }
-            (Some((li, _)), None) => {
-                left.remove(li);
-            }
+            (Some((li, lk)), Some((_, rk))) if lk < rk => shrink(&mut left, li),
+            (_, Some((ri, _))) => shrink(&mut right, ri),
+            (Some((li, _)), None) => shrink(&mut left, li),
             (None, None) => break,
         }
     }
@@ -3609,10 +3619,24 @@ mod tests {
         s.usage.update(AgentUsage { agent: "claude".into(), rate_limit: usage("rejected"), ts: 2, session_id: "bbbbbbbb-2".into() });
         t.draw(|f| draw(f, &mut s)).unwrap();
         assert_eq!(color_of(&t, "ses 9%"), crate::theme::hl(Hl::HeaderAlert).fg.unwrap());
-        // 좁으면: 폴더 → 브랜치 → effort … 차례로 빠지고, 상태·세션 이름(8칸까지)은 남는다
+        // 좁으면: 폴더 → 브랜치 → effort → 남은 시간 괄호 … 차례로 빠지고, 상태·세션 이름(8칸까지)은 남는다
         let narrow = screen(&mut s, 80, 10);
         let (_, h) = header_of(&narrow, "지금 세션");
-        assert!(!h.contains("sandbox") && !h.contains("main*") && h.contains("[Opus 5.5] | ctx 3% | ses 9%"), "{h}");
+        assert!(!h.contains("sandbox") && !h.contains("main*") && !h.contains("eff") && h.contains("[Opus 5.5] | ctx 3% | ses 9%"), "{h}");
+        // effort 다음은 뒤 창의 남은 시간 괄호, 그다음 앞 창의 괄호 (창 % 자체는 더 오래 남는다)
+        let mut shortened = false;
+        for w in 60..=100u16 {
+            let scr = screen(&mut s, w, 10);
+            let (_, h) = header_of(&scr, "지금");
+            if !h.contains("(3d4h)") {
+                assert!(!h.contains("eff"), "{w}칸: {h}");
+                shortened |= h.contains("ses 9% (3h12m) | wk 22%");
+            }
+            if !h.contains("(3h12m)") {
+                assert!(!h.contains("(3d4h)"), "{w}칸: {h}");
+            }
+        }
+        assert!(shortened, "남은 시간 괄호만 빼고 창 %는 남는 폭이 있다");
         assert!(h.contains("idle · 지금 세션") && str_width(h.trim_end()) <= 80, "{h}");
         let tiny = screen(&mut s, 40, 10);
         let line = tiny.lines().find(|l| l.contains(" · 지금 세션")).unwrap_or_else(|| panic!("{tiny}"));
