@@ -27,6 +27,7 @@
 #       트리 이름·차례·세션 정보(로드맵 U-a: 트리 r 이름 바꾸기, <A-j> <A-k> 같은 폴더 안 자리 맞바꾸기와 코어 차례, <leader>bc, 비우고 Enter면 자동 이름)
 #       Claude Code 제어 요청(로드맵 U-b: @ 경로 창과 Enter, 입력창 Shift+Tab 다음 권한 모드·건너뛰기, 첫 턴 뒤 CLI 제목)
 #       머리줄·구독 사용량·투명(로드맵 U-c: Claude Code 상태줄 모양의 머리줄과 남은 시간 색, 다른 세션의 턴으로 바뀌는 한도, Space au 창, [ui] transparent)
+#       에이전트 세션 이어받기·fork(로드맵 U-d2: Space fa 이어받기 창, 앞 대화 블록, 충돌 창 n·f·y, 친 id, Space bf·트리 c fork와 이어짐 줄·보드 P, 막힌 질문을 fork해서 보내기)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -1950,5 +1951,170 @@ pass "구독 사용량: 다른 세션의 턴으로 머리줄이 바뀐다 (usage
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 export PORCHR_STATE_DIR="$STATE_BEFORE_UC"
+
+# --- 에이전트 세션 이어받기·fork (로드맵 U-d2, ADR-0038): <leader>fa 이어받기 창(지금 폴더와 그 아래가 먼저, porchr 세션이 가진 대화는 그 세션 이름이고
+#     Enter로 그 세션, porchr 밖에서 열린 것은 pid), 이어받은 세션 맨 위 이어받음 줄과 앞 대화 블록(접힘, Enter로 펴면 CLI가 내보낸 글 그대로),
+#     열려 있으면 충돌 창(n 그만 · f fork · y 닫은 뒤 다시), 맞는 줄이 없으면 친 id·이름으로, <leader>bf 세션 fork(앞뒤 이어짐 줄 Enter,
+#     보드 P로 앞 세션 항목), 트리 c, 이어 가기가 막히면(밖에서 열림) 충돌 창 f로 fork해서 보내기.
+#     바깥(터미널)의 Claude Code 기록은 손으로 쓴다 (코어 e2e와 같은 모양). 가짜 claude는 PORCHR_FAKE_HISTORY일 때만 시험 HOME의 기록을 읽고 쓴다 ---
+"$BIN" stop > /dev/null
+STATE_BEFORE_UD="$PORCHR_STATE_DIR"
+export PORCHR_STATE_DIR="$TMP/state-ud"; answered
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002 PORCHR_FAKE_HISTORY=1
+mkdir -p "$TMP/ud-here/sub" "$TMP/ud-other"
+UDDIR="$(cd "$TMP/ud-here" && pwd -P)"; UDOTHER="$(cd "$TMP/ud-other" && pwd -P)"
+# ud_record <id> <시작 폴더> <custom 제목|-> <첫 글> <ai 제목|-> <고친 때(유닉스 초)>
+ud_record() {
+  python3 -I - "$HOME/.claude" "$@" <<'PY'
+import json, os, sys, unicodedata
+root, sid, cwd, title, prompt, ai, mtime = sys.argv[1:8]
+b = unicodedata.normalize("NFC", os.path.realpath(cwd)).encode("utf-16-le")
+name = "".join(chr(u) if u < 128 and chr(u).isalnum() else "-" for u in (int.from_bytes(b[i:i + 2], "little") for i in range(0, len(b), 2)))
+d = os.path.join(root, "projects", name)
+os.makedirs(d, exist_ok=True)
+base = {"sessionId": sid, "cwd": cwd, "isSidechain": False, "entrypoint": "cli", "version": "2.1.325", "gitBranch": "main"}
+lines = [{"type": "user", "message": {"role": "user", "content": prompt}, "uuid": "u1", "timestamp": "2026-11-15T01:00:00.000Z", "userType": "external", **base},
+         {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "바깥에서 한 답"}]}, "uuid": "u2", "timestamp": "2026-11-15T01:00:05.000Z", **base}]
+if ai != "-":
+    lines.append({"type": "ai-title", "aiTitle": ai, "sessionId": sid})
+if title != "-":
+    lines.append({"type": "custom-title", "customTitle": title, "sessionId": sid})
+p = os.path.join(d, sid + ".jsonl")
+with open(p, "w", encoding="utf-8") as f:
+    for l in lines:
+        f.write(json.dumps(l, ensure_ascii=False) + "\n")
+os.utime(p, (int(mtime), int(mtime)))
+PY
+}
+# ud_open <pid> <대화 id> <폴더>: porchr 밖에서 그 대화를 연 프로세스 (Claude Code의 sessions/<pid>.json, procStart = `LC_ALL=C TZ=UTC ps -o lstart=`)
+ud_open() {
+  python3 -I - "$HOME/.claude" "$@" <<'PY'
+import json, os, subprocess, sys
+root, pid, sid, cwd = sys.argv[1:5]
+ps = subprocess.run(["ps", "-o", "lstart=", "-p", pid], capture_output=True, text=True, env={**os.environ, "LC_ALL": "C", "TZ": "UTC"}).stdout.strip()
+d = os.path.join(root, "sessions")
+os.makedirs(d, exist_ok=True)
+with open(os.path.join(d, pid + ".json"), "w") as f:
+    json.dump({"pid": int(pid), "sessionId": sid, "cwd": cwd, "startedAt": 0, "procStart": ps, "version": "2.1.325", "kind": "interactive", "entrypoint": "cli", "status": "idle"}, f)
+PY
+}
+# fork할 porchr 세션 (보드 항목 둘, 그 대화도 Claude Code 기록에 남는다: porchr가 만든 세션도 이어받기 창에)
+export PORCHR_FAKE_MCP_CALLS='[{"name":"board_add","arguments":{"kind":"decision","text":"fork 앞에서 정한 것"}},{"name":"board_add","arguments":{"kind":"todo","text":"fork 앞의 할 일"}}]'
+UF="$("$BIN" new --cwd "$UDDIR")"
+"$BIN" prompt "$UF" "fork할 질문" --wait > /dev/null
+unset PORCHR_FAKE_MCP_CALLS
+OD1=bbbbbbbb-0001-4001-8001-000000000001
+OD2=bbbbbbbb-0002-4002-8002-000000000002
+OD3=bbbbbbbb-0003-4003-8003-000000000003
+ud_record "$OD1" "$UDDIR" "바깥 세션" "바깥에서 한 질문" - $((NOW - 600))
+ud_record "$OD2" "$UDDIR/sub" - "열린 세션의 질문" "열린 세션 자동 제목" $((NOW - 1200))
+# 다른 폴더의 것이 가장 최근이어도 지금 폴더와 그 아래가 먼저
+ud_record "$OD3" "$UDOTHER" "다른 폴더 세션" "다른 폴더의 질문" - $((NOW + 60))
+sleep 300 > /dev/null 2>&1 & UD_SLEEP=$!
+ud_open "$UD_SLEEP" "$OD2" "$UDDIR/sub"
+UD0="$("$BIN" new --cwd "$UDDIR")"
+ui "$UD0" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (U-d2)"
+keys Space; text "fa"
+wait_for "에이전트 세션 이어받기 · Claude Code" || fail "<leader>fa 이어받기 창"
+wait_for "바깥 세션" || fail "지금 폴더의 바깥 세션 (Claude Code 기록에서)"
+has "열린 세션 자동 제목" || fail "아래 폴더의 세션 (이름이 없으면 자동 제목)"
+has "다른 폴더 세션" || fail "다른 폴더의 세션도"
+[ "$(line_of '열린 세션 자동 제목')" -lt "$(line_of '다른 폴더 세션')" ] || fail "지금 폴더와 그 아래가 먼저 (다른 폴더가 더 최근이어도)"
+has "열린 세션 자동 제목.*열림 pid $UD_SLEEP" || fail "porchr 밖에서 열린 세션은 pid"
+has "fork할 질문.*porchr fork할 질문" || fail "porchr 세션이 가진 대화는 그 세션 이름"
+pass "이어받기 창: Claude Code 기록의 세션(지금 폴더와 그 아래가 먼저), 열린 것은 pid, porchr 세션이 가진 대화는 그 세션"
+text "바깥"; wait_for "❯ 바깥 세션" || fail "치면 거른다"
+has "$OD1" || fail "커서 줄 자세히: 세션 id 전체"
+keys Enter
+wait_for "── 이어받음: Claude Code 세션 바깥 세션 (${OD1:0:8})" || fail "이어받은 세션 맨 위에 이어받음 줄"
+wait_for "Claude Code가 내보낸 앞 대화 · 마지막 압축 뒤" || fail "앞 대화 블록 (마지막 압축 뒤를 밝힌다)"
+has "❯ 바깥에서 한 질문" && fail "앞 대화 블록은 처음에 접혀 있다"
+has "에이전트 세션 이어받기 · Claude Code" && fail "이어받으면 창이 닫힌다"
+UA="$("$BIN" ls | grep '"바깥 세션"' | awk '{print $1}')"
+[ -n "$UA" ] || fail "porchr ls에 이어받은 세션: $("$BIN" ls)"
+wait_session "$UA" || fail "보던 화면이 이어받은 세션으로: $(header_line)"
+keys C-k; sleep 0.2; keys g g; sleep 0.2; keys "}"; sleep 0.2; keys Enter
+wait_for "❯ 바깥에서 한 질문" || fail "Enter로 펴면 CLI가 내보낸 글 그대로"
+has "⏺ 바깥에서 한 답" || fail "답도 그대로"
+pass "이어받기: Enter로 새 세션, 맨 위 이어받음 줄, 앞 대화 블록(마지막 압축 뒤, 접힘 → Enter로 CLI 글 그대로)"
+keys Space; text "fa"; wait_for "에이전트 세션 이어받기" || fail "다시 연다"
+text "fork할"; wait_for "❯ fork할 질문" || fail "porchr 세션이 가진 대화"
+keys Enter
+wait_session "$UF" || fail "porchr 세션이 가진 대화의 Enter는 그 세션으로: $(header_line)"
+pass "porchr 세션이 가진 대화의 Enter는 그 세션으로 (이어받지 않는다)"
+N0="$("$BIN" ls | wc -l)"
+keys Space; text "fa"; wait_for "에이전트 세션 이어받기" || fail "다시 연다 (열린 세션)"
+text "열린"; wait_for "❯ 열린 세션 자동 제목" || fail "열린 세션 줄"
+keys Enter
+wait_for "┌ porchr 밖에서 열려 있다" || fail "열려 있으면 충돌 창"
+has "pid $UD_SLEEP" || fail "충돌 창에 pid"
+has "f fork" || fail "충돌 창 안내: f fork"
+keys n; sleep 0.3
+has "┌ porchr 밖에서 열려 있다" && fail "n으로 그만"
+[ "$("$BIN" ls | wc -l)" -eq "$N0" ] || fail "그만이면 아무것도 만들지 않는다"
+has "에이전트 세션 이어받기" || fail "그만이면 이어받기 창으로 돌아간다"
+keys Enter; wait_for "┌ porchr 밖에서 열려 있다" || fail "다시 충돌 창"
+keys f
+wait_for "── fork로 이어받음: Claude Code 세션 열린 세션 자동 제목 (${OD2:0:8})" || fail "f로 fork해서 이어받는다 (원래 세션은 그대로)"
+wait_for "Claude Code가 내보낸 앞 대화" || fail "fork해도 앞 대화 블록"
+pass "열린 세션: 충돌 창(pid, n 그만이면 아무것도 안 만든다, f로 fork해서 이어받기)"
+keys Space; text "fa"; wait_for "에이전트 세션 이어받기" || fail "다시 연다 (닫고 다시)"
+text "열린"; wait_for "❯ 열린 세션 자동 제목" || fail "fork해도 원래 세션은 남는다"
+keys Enter; wait_for "┌ porchr 밖에서 열려 있다" || fail "아직 열려 있다"
+kill "$UD_SLEEP"; wait "$UD_SLEEP" 2>/dev/null || true
+keys y
+wait_for "── 이어받음: Claude Code 세션 열린 세션 자동 제목 (${OD2:0:8})" || fail "그 프로세스를 닫고 y면 다시 해서 이어받는다"
+pass "충돌 창 y: 닫은 뒤 다시"
+keys Space; text "fa"; wait_for "에이전트 세션 이어받기" || fail "다시 연다 (친 id)"
+text "cccccccc-9999-4999-8999-999999999999"; wait_for "맞는 세션이 없다" || fail "맞는 줄이 없다"
+keys Enter
+wait_for "을 이어받지 못했다" || fail "맞는 줄이 없으면 친 글(id·이름)로 이어받는다 (코어가 찾지 못했다는 알림)"
+has "에이전트 기록에" || fail "알림은 코어 글 그대로"
+keys Escape; sleep 0.2
+pass "맞는 줄이 없으면 친 id·이름으로 (코어가 찾는다)"
+keys Space; text "fa"; wait_for "에이전트 세션 이어받기" || fail "다시 연다 (UF로)"
+text "fork할"; wait_for "❯ fork할 질문" || fail "UF 줄"; keys Enter
+wait_session "$UF" || fail "UF로"
+keys Space; text "bf"
+wait_for "── fork: 세션 ${UF:0:8}에서 fork했다 (Enter) ──" || fail "<leader>bf: 새 세션 맨 위에 앞 세션을 가리키는 줄"
+has "fork했다: 새 세션" || fail "fork 알림"
+FK="$(python3 -I -c 'import json,os,sys; d=sys.argv[1]; print(next(s for s in os.listdir(d) if json.load(open(os.path.join(d,s,"session.json"))).get("forkedFrom")==sys.argv[2]))' "$PORCHR_STATE_DIR/sessions" "$UF")"
+wait_session "$FK" || fail "보던 화면이 fork한 세션으로: $(header_line)"
+has "› fork할 질문" && fail "fork한 세션에는 porchr 기록이 없다 (첫 질문 때 앞 대화를 이어받아 뜬다)"
+keys Space; text "mm"; wait_for "┌ 맥락 보드 0 " || fail "fork한 세션 보드는 비어 있다"
+keys P; wait_for "fork할 질문(fork 앞)에서 가져오기" || fail "보드 P: fork한 앞 세션 보드에서 가져오기 창"
+has "fork 앞에서 정한 것" || fail "앞 세션 항목"
+keys Enter; wait_for "1개를 가져왔다" || fail "Enter로 가져온다"
+keys Space; text "mm"; sleep 0.2
+keys C-k; sleep 0.2; keys g g; sleep 0.2; keys Enter
+wait_for "── fork: 세션 ${FK:0:8}로 fork했다 (Enter) ──" || fail "맨 위 줄 Enter로 앞 세션 (끝에 fork한 세션을 가리키는 줄)"
+has "› fork할 질문" || fail "앞 세션에는 앞 대화"
+pass "<leader>bf 세션 fork: 보던 화면이 fork한 세션으로, 앞뒤 이어짐 줄 Enter로 오가기, 보드 P로 앞 세션 항목"
+keys Space; text "e"; wait_for "▾ .*ud-here" || fail "트리"
+keys c
+wait_for "── fork: 세션 ${UF:0:8}에서 fork했다 (Enter) ──" || fail "트리 c: 커서 세션을 fork"
+[ "$(grep -l "\"forkedFrom\": *\"$UF\"" "$PORCHR_STATE_DIR"/sessions/*/session.json | wc -l | tr -d ' ')" -eq 2 ] || fail "UF에서 fork한 세션이 둘"
+keys q; sleep 0.2
+pass "트리 c: 커서 세션 fork"
+"$BIN" close "$UA" > /dev/null
+sleep 300 > /dev/null 2>&1 & UD_SLEEP2=$!
+ud_open "$UD_SLEEP2" "$OD1" "$UDDIR"
+keys Space; text "fa"; wait_for "에이전트 세션 이어받기" || fail "다시 연다 (UA로)"
+text "바깥"; wait_for "❯ 바깥 세션.*porchr" || fail "UA가 가진 대화"; keys Enter
+wait_session "$UA" || fail "UA로"
+keys i; text "막힌 질문"; keys Enter
+wait_for "┌ porchr 밖에서 열려 있다" || fail "이어 가기가 밖에서 열려 막히면 충돌 창"
+has "pid $UD_SLEEP2" || fail "충돌 창에 코어 글 (pid)"
+keys f
+wait_for "── fork: 세션 ${UA:0:8}에서 fork했다 (Enter) ──" || fail "f: fork한 세션으로"
+wait_for "› 막힌 질문" || fail "막힌 글을 fork한 세션에 보낸다"
+wait_for "── 턴 끝 ──" || fail "fork한 세션의 턴"
+kill "$UD_SLEEP2"; wait "$UD_SLEEP2" 2>/dev/null || true
+pass "이어 가기가 막히면(밖에서 열림) 충돌 창 f로 fork해서 그 글을 보낸다"
+keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]"
+"$BIN" stop > /dev/null
+unset PORCHR_FAKE_HISTORY
+export PORCHR_STATE_DIR="$STATE_BEFORE_UD"
 
 echo "PASS"
