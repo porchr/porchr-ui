@@ -173,9 +173,11 @@ pub fn panel(usage: &Usage, own: Option<(&str, &RateLimit)>, sessions: &crate::s
             rows.push(ListRow::new([format!("  {}", t!("usage.overage")), v.join(" ")]));
         }
         if let Some(u) = from {
-            let ago = now.saturating_sub(u.ts / 1000);
-            let ago = countdown(now + ago, now).unwrap_or_else(|| t!("usage.just_now").into_owned());
-            rows.push(ListRow::new([format!("  {}", t!("usage.received")), t!("usage.received_value", at = at(u.ts / 1000), ago = ago).into_owned()]));
+            let received = match countdown(now + now.saturating_sub(u.ts / 1000), now) {
+                Some(ago) if ago != "0m" => t!("usage.received_value", at = at(u.ts / 1000), ago = ago),
+                _ => t!("usage.received_just_now", at = at(u.ts / 1000)),
+            };
+            rows.push(ListRow::new([format!("  {}", t!("usage.received")), received.into_owned()]));
             let who = sessions.get(&u.session_id).map(crate::sessions::label).unwrap_or_else(|| crate::sessions::short(&u.session_id));
             rows.push(ListRow::new([format!("  {}", t!("usage.from_session")), format!("{who} ({})", crate::sessions::short(&u.session_id))]));
         } else {

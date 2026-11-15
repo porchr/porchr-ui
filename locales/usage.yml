@@ -27,9 +27,9 @@ usage.received:
 usage.received_value:
   en: "%{at} (%{ago} ago)"
   ko: "%{at} (%{ago} 전)"
-usage.just_now:
-  en: "just now"
-  ko: "방금"
+usage.received_just_now:
+  en: "%{at} (just now)"
+  ko: "%{at} (방금)"
 usage.from_session:
   en: "From session"
   ko: "알린 세션"
