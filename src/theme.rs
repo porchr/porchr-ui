@@ -113,14 +113,25 @@ groups! {
     Yank = Def::Style(s().bg(Color::Yellow).fg(Color::Black));
 
     // ── 머리줄 ──
-    /// 맨 앞 "porchr"
-    HeaderTitle = Def::Style(s().add_modifier(B));
+    /// 머리줄의 보통 글과 ` | ` (로드맵 U-c: 사용자 Claude Code 상태줄처럼 한 톤 가라앉은 색)
+    HeaderText = Def::Style(fg(Color::Gray));
+    /// 맨 앞 모델 이름 `[Opus 5.5]`
+    HeaderTitle = link(Hl::HeaderText);
     /// 버전 경고, 코어와 연결 끊김
     HeaderAlert = link_bold(Hl::Error);
     /// 권한 bypassPermissions
     PermissionDanger = link_bold(Hl::Error);
-    /// 문맥 80% 넘음
+    /// 문맥 80% 넘음, 한도 창이 경고(`allowed_warning`)
     UsageHigh = link(Hl::Warn);
+    /// 한도 창이 풀릴 때까지 남은 시간: 1시간 안 / 12시간 안 / 그 밖 (사용자 Claude Code 상태줄과 같은 셋)
+    ResetSoon = link(Hl::Ok);
+    ResetMid = link(Hl::Warn);
+    ResetFar = link(Hl::Dim);
+    /// effort: low / medium / high / 그 위(xhigh·max). 높을수록 눈에 띄게
+    EffortLow = link(Hl::Dim);
+    EffortMedium = link(Hl::HeaderText);
+    EffortHigh = link(Hl::Warn);
+    EffortMax = link(Hl::Ok);
     /// 찾기가 끝에서 돌았다 (W)
     SearchWrap = link_bold(Hl::Warn);
     /// 세션 상태 (머리줄, 트리, 고르기 창)

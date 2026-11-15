@@ -192,6 +192,10 @@ pub struct UiState {
     pub notice: Option<(String, Instant)>,
     pub connected: bool,
     pub compat: Option<CompatWarning>,
+    /// 에이전트마다 가장 최근 구독 사용량 (로드맵 U-c, `usage.get`·`usage.changed`). 세션과 상관없다
+    pub usage: crate::usage::Usage,
+    /// 폴더 → git 브랜치 (로드맵 U-c 머리줄, git.rs). 읽었는데 저장소가 아니면 None. app.rs가 뒤에서 읽어 채운다
+    pub git_branch: std::collections::HashMap<String, Option<String>>,
     /// 도는 코어와 깐 porchr의 버전이 다르다 (ADR-0029: 업그레이드는 도는 코어를 건드리지 않는다). 에이전트 줄에 늘 보인다
     pub core_gap: Option<porchr_client::VersionGap>,
     /// 답 창으로 옮기기 전의 영역. 답하고 나면 여기로 돌아간다
@@ -360,6 +364,8 @@ impl UiState {
             notice: None,
             connected: true,
             compat: None,
+            usage: Default::default(),
+            git_branch: Default::default(),
             core_gap: None,
             prev_focus: Focus::Input,
             ask: None,
@@ -770,6 +776,8 @@ impl UiState {
         st.board_pane = std::mem::take(&mut self.board_pane);
         st.screen_width = self.screen_width;
         st.compat = self.compat.clone();
+        st.usage = std::mem::take(&mut self.usage);
+        st.git_branch = std::mem::take(&mut self.git_branch);
         st.core_gap = self.core_gap.clone();
         st.connected = self.connected;
         st.ask_settle = self.ask_settle;

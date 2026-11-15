@@ -50,7 +50,8 @@ CurSearch = { fg = "mantle", bg = "red" }
 Yank = { fg = "mantle", bg = "#7ec9d8" }
 
 # 부품 이름표
-HeaderTitle = { fg = "mauve", bold = true }
+HeaderText = { fg = "overlay2" }
+HeaderTitle = { link = "HeaderText" }
 UserPrompt = { fg = "sapphire" }
 TreeFolder = { fg = "blue" }
 # 지금 세션은 폴더(blue)·커서(mauve)와 먼 색, 커서 줄은 옅은 바탕

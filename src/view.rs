@@ -5,7 +5,7 @@
 use crate::ask::{AskState, Row, TextPurpose};
 use crate::describe::{first_line, shorten, ToolView};
 use crate::keymap::Focus;
-use crate::model::{flow_gate, held_from, permission_text, question_fields, Ask, Item, MessageItem, OutputItem, PermissionItem, QuestionItem, Status, ToolItem};
+use crate::model::{flow_gate, held_from, permission_text, question_fields, Ask, Item, MessageItem, OutputItem, PermissionItem, QuestionItem, ToolItem};
 use crate::state::UiState;
 use crate::icons::{self, Icon};
 use crate::theme::{hl, Hl};
@@ -1417,25 +1417,88 @@ fn pct(v: Option<f64>) -> String {
     v.map(|x| format!("{:.0}%", x * 100.0)).unwrap_or_else(|| "?".into())
 }
 
-/// 머리줄: 세션, 상태, 모델, 로그인, 권한 모드, 문맥, 사용률, 연결·버전 문제.
-/// 턴 진행·답 대기·다른 세션 답 대기·MCP 연결 중은 에이전트 줄에 있다 (ADR-0017)
-fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
-    let st = &s.transcript.status;
-    let sep = || Span::styled(" · ", dim());
-    let mut spans = vec![Span::styled("porchr", hl(Hl::HeaderTitle)), sep()];
-    spans.push(Span::raw(s.session_id.chars().take(8).collect::<String>()));
-    // 세션 이름은 다른 것을 다 넣고 남는 칸에 넣는다 (아래에서)
-    let title_at = spans.len();
-    // sub면 그 main (로드맵 P4-1, ADR-0018)
-    if let Some(main) = s.sessions.get(&s.session_id).and_then(|i| i.parent_session_id.as_deref()) {
-        spans.push(sep());
-        spans.push(Span::styled(t!("view.header_sub", main = main.chars().take(8).collect::<String>()).into_owned(), hl(Hl::TreeFolder)));
+/// 머리줄 조각 하나. 폭이 모자라면 `keep`이 낮은 것부터 뺀다
+struct HeaderPart {
+    spans: Vec<Span<'static>>,
+    keep: u8,
+}
+
+impl HeaderPart {
+    fn new(keep: u8, spans: Vec<Span<'static>>) -> Self {
+        Self { spans, keep }
     }
-    // 흐름의 단계면 그 단계 (로드맵 P4-3b, ADR-0036 결정 7)
-    // 단계 이름은 에이전트가 정할 수 있어서 길면 줄인다 (뒤의 상태·권한 모드가 밀리지 않게, 검토 R6)
-    if let Some((n, name)) = s.sessions.get(&s.session_id).and_then(|i| Some((i.flow_step?, i.flow_step_name.clone().unwrap_or_default()))) {
-        spans.push(sep());
-        spans.push(Span::styled(truncate(&crate::flow_state::step_badge(n, &name), 24), hl(Hl::Info)));
+
+    fn width(&self) -> usize {
+        self.spans.iter().map(|sp| str_width(&sp.content)).sum()
+    }
+}
+
+/// 머리줄 왼쪽 (로드맵 U-c, 사용자 Claude Code 상태줄과 같은 차례·색): `[모델] | 폴더 | 브랜치 | ctx | ses | wk | eff`.
+/// 값은 에이전트가 알려 준 것만 (모르는 칸은 빠진다)
+fn header_left(s: &UiState, now: u64) -> Vec<HeaderPart> {
+    let st = &s.transcript.status;
+    let text = hl(Hl::HeaderText);
+    let mut v = vec![];
+    if let Some(m) = st.model_name.as_ref().or(st.model.as_ref()) {
+        v.push(HeaderPart::new(8, vec![Span::styled(format!("[{m}]"), hl(Hl::HeaderTitle))]));
+    }
+    let folder = std::path::Path::new(&s.cwd).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| s.cwd.clone());
+    if !folder.is_empty() {
+        v.push(HeaderPart::new(3, vec![Span::styled(folder, text)]));
+    }
+    if let Some(Some(b)) = s.git_branch.get(&s.cwd) {
+        v.push(HeaderPart::new(4, vec![Span::styled(b.clone(), text)]));
+    }
+    if let Some(r) = st.context_ratio() {
+        let style = if r >= 0.8 { hl(Hl::UsageHigh) } else { text };
+        v.push(HeaderPart::new(8, vec![Span::styled(t!("view.header_ctx", pct = pct(Some(r))).into_owned(), style)]));
+    }
+    let agent = s.sessions.get(&s.session_id).map(|i| i.agent.as_str()).unwrap_or("claude");
+    if let Some(r) = s.usage.latest(agent, st.rate_limit.as_ref()) {
+        for name in [crate::usage::FIVE_HOUR, crate::usage::SEVEN_DAY] {
+            let Some(w) = crate::usage::window(r, name) else { continue };
+            let Some(u) = w.utilization else { continue };
+            // 풀리는 때가 지난 창은 낡은 값이라 뺀다 (Claude Code 상태줄과 같다). 쓴 비율은 100%에서 자른다 (같다)
+            let left = w.resets_at.map(|t| crate::usage::countdown(t, now).map(|l| (t, l)));
+            if matches!(left, Some(None)) {
+                continue;
+            }
+            let u = Some(u.min(1.0));
+            let label = if name == crate::usage::FIVE_HOUR { t!("view.header_ses", pct = pct(u)) } else { t!("view.header_wk", pct = pct(u)) };
+            let mut spans = vec![Span::styled(label.into_owned(), hl(crate::usage::status_hl(w.status.as_deref())))];
+            if let Some(Some((t, left))) = left {
+                spans.push(Span::styled(" ", text));
+                spans.push(Span::styled(format!("({left})"), hl(crate::usage::reset_hl(t, now))));
+            }
+            v.push(HeaderPart::new(7, spans));
+        }
+    }
+    // effort: 에이전트가 알려 준 값만 (로드맵 8b3). 모델을 아직 모르면(새 세션은 첫 init보다 effort 답이 먼저 온다) 기다린다: effort는 모델의 값이다
+    if let (Some(_), Some(l)) = (&st.model, st.effort.as_ref().and_then(|e| e.level.as_deref())) {
+        v.push(HeaderPart::new(5, vec![Span::styled(t!("view.header_eff").into_owned(), text), Span::styled(l.to_string(), hl(crate::usage::effort_hl(l)))]));
+    }
+    v
+}
+
+/// 머리줄 오른쪽 (porchr 것): 찾은 결과·버전 차이·끊김, 권한 모드 · 상태 · sub · 흐름 단계 · 세션 이름(남는 칸, 맨 오른쪽)
+fn header_right(s: &UiState) -> Vec<HeaderPart> {
+    let st = &s.transcript.status;
+    let mut v = vec![];
+    // 찾은 결과 (nvim의 `/글  W [1/12]`). 칠하기를 끄면 사라진다
+    let found = search_info(s);
+    if !found.is_empty() {
+        v.push(HeaderPart::new(9, found));
+    }
+    if let Some(c) = &s.compat {
+        v.push(HeaderPart::new(10, vec![Span::styled(c.tag.clone(), hl(Hl::HeaderAlert))]));
+    }
+    if !s.connected {
+        v.push(HeaderPart::new(10, vec![Span::styled(t!("view.header_disconnected").into_owned(), hl(Hl::HeaderAlert))]));
+    }
+    // 실제 모드(에이전트가 알려 준 것)가 먼저, 아직 모르면 porchr가 넘긴 값
+    if let Some(m) = st.permission_mode.clone().or_else(|| s.requested_mode.clone()) {
+        let style = if m == "bypassPermissions" { hl(Hl::PermissionDanger) } else { Style::new() };
+        v.push(HeaderPart::new(9, vec![Span::styled(t!("view.header_permission_mode", mode = m).into_owned(), style)]));
     }
     let state = st.state.unwrap_or(SessionState::Idle);
     let state_hl = match state {
@@ -1444,56 +1507,74 @@ fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
         SessionState::AwaitingPermission => Hl::StateWaiting,
         SessionState::Exited | SessionState::Unknown => Hl::StateExited,
     };
-    spans.push(sep());
-    spans.push(Span::styled(state.name(), hl(state_hl).add_modifier(Modifier::BOLD)));
-    if let Some(m) = &st.model {
-        spans.push(sep());
-        spans.push(Span::raw(m.clone()));
+    v.push(HeaderPart::new(10, vec![Span::styled(state.name(), hl(state_hl).add_modifier(Modifier::BOLD))]));
+    let info = s.sessions.get(&s.session_id);
+    // sub면 그 main (로드맵 P4-1, ADR-0018)
+    if let Some(main) = info.and_then(|i| i.parent_session_id.as_deref()) {
+        v.push(HeaderPart::new(4, vec![Span::styled(t!("view.header_sub", main = crate::sessions::short(main)).into_owned(), hl(Hl::TreeFolder))]));
     }
-    // effort: 모델 옆에, 에이전트가 알려 준 값만 (로드맵 8b3). effort를 보내지 않으면(level 없음) 보이지 않는다.
-    // 모델을 아직 모르면(새 세션은 첫 init보다 effort 답이 먼저 온다, 검토) 기다린다: effort는 모델의 값이다
-    if let (Some(_), Some(l)) = (&st.model, st.effort.as_ref().and_then(|e| e.level.as_deref())) {
-        spans.push(Span::raw(" "));
-        spans.push(Span::styled(t!("view.header_effort", level = l).into_owned(), dim()));
+    // 흐름의 단계면 그 단계 (로드맵 P4-3b, ADR-0036 결정 7). 단계 이름은 에이전트가 정할 수 있어서 길면 줄인다 (검토 R6)
+    if let Some((n, name)) = info.and_then(|i| Some((i.flow_step?, i.flow_step_name.clone().unwrap_or_default()))) {
+        v.push(HeaderPart::new(4, vec![Span::styled(truncate(&crate::flow_state::step_badge(n, &name), 24), hl(Hl::Info))]));
     }
-    if let Some(l) = &st.login {
-        spans.push(sep());
-        spans.push(Span::raw(if l == "subscription" { t!("view.login_subscription").into_owned() } else { l.clone() }));
-    }
-    // 실제 모드(에이전트가 알려 준 것)가 먼저, 아직 모르면 porchr가 넘긴 값
-    let mode = st.permission_mode.clone().or_else(|| s.requested_mode.clone());
-    if let Some(m) = mode {
-        spans.push(sep());
-        let style = if m == "bypassPermissions" { hl(Hl::PermissionDanger) } else { Style::new() };
-        spans.push(Span::styled(t!("view.header_permission_mode", mode = m).into_owned(), style));
-    }
-    for (text, style) in status_extras(st) {
-        spans.push(sep());
-        spans.push(Span::styled(text, style));
-    }
-    if let Some(c) = &s.compat {
-        spans.push(Span::raw("  "));
-        spans.push(Span::styled(c.tag.clone(), hl(Hl::HeaderAlert)));
-    }
-    if !s.connected {
-        spans.push(Span::raw("  "));
-        spans.push(Span::styled(t!("view.header_disconnected").into_owned(), hl(Hl::HeaderAlert)));
-    }
-    // 찾은 결과는 오른쪽 끝 (nvim의 `/글  W [1/12]`). 칠하기를 끄면 사라진다
-    let found = search_info(s);
-    let found_w: usize = found.iter().map(|sp| str_width(&sp.content)).sum();
-    if let Some(t) = s.sessions.get(&s.session_id).and_then(|i| i.title.clone()) {
-        let used: usize = spans.iter().map(|sp| str_width(&sp.content)).sum::<usize>() + found_w;
-        let room = (area.width as usize).saturating_sub(used + 1).min(30);
-        if room >= 6 {
-            spans.insert(title_at, Span::styled(format!(" {}", truncate(&t, room)), dim()));
+    v
+}
+
+/// 머리줄 (로드맵 U-c): 왼쪽은 에이전트 값(사용자 Claude Code 상태줄 모양), 오른쪽은 porchr 것과 세션 이름.
+/// 턴 진행·답 대기·다른 세션 답 대기·MCP 연결 중은 에이전트 줄에 있다 (ADR-0017). 세션 id 전체·로그인은 세션 정보 창(`session.info`)에
+fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
+    let width = area.width as usize;
+    let mut left = header_left(s, crate::usage::now_secs());
+    let mut right = header_right(s);
+    let name = s.sessions.get(&s.session_id).map(crate::sessions::label).unwrap_or_else(|| crate::sessions::short(&s.session_id));
+    const LSEP: usize = 3; // " | "
+    const RSEP: usize = 3; // " · "
+    // 세션 이름은 8칸(세션 id 8자)까지는 지키고, 남는 칸이 있으면 30칸까지 늘린다
+    let name_min = str_width(&name).min(8);
+    let total = |l: &[HeaderPart], r: &[HeaderPart]| {
+        let lw: usize = l.iter().map(HeaderPart::width).sum::<usize>() + LSEP * l.len().saturating_sub(1);
+        let rw: usize = r.iter().map(HeaderPart::width).sum::<usize>() + RSEP * r.len() + name_min;
+        lw + rw + if l.is_empty() { 0 } else { 2 }
+    };
+    while total(&left, &right) > width {
+        // 가장 덜 중요한 것 (같으면 오른쪽 조각, 그다음 뒤의 것)
+        let lmin = left.iter().enumerate().min_by_key(|(i, p)| (p.keep, std::cmp::Reverse(*i)));
+        let rmin = right.iter().enumerate().min_by_key(|(i, p)| (p.keep, std::cmp::Reverse(*i)));
+        match (lmin.map(|(i, p)| (i, p.keep)), rmin.map(|(i, p)| (i, p.keep))) {
+            (Some((li, lk)), Some((_, rk))) if lk < rk => {
+                left.remove(li);
+            }
+            (_, Some((ri, _))) => {
+                right.remove(ri);
+            }
+            (Some((li, _)), None) => {
+                left.remove(li);
+            }
+            (None, None) => break,
         }
     }
-    f.render_widget(Paragraph::new(Line::from(spans)), area);
-    if found_w > 0 && (found_w as u16) < area.width {
-        let rect = Rect { x: area.x + area.width - found_w as u16, width: found_w as u16, ..area };
-        f.render_widget(Paragraph::new(Line::from(found)), rect);
+    let used = total(&left, &right) - name_min;
+    let room = width.saturating_sub(used).min(30).max(name_min);
+    let sep_l = || Span::styled(" | ", hl(Hl::HeaderText));
+    let sep_r = || Span::styled(" · ", dim());
+    let mut lspans = vec![];
+    for (i, p) in left.into_iter().enumerate() {
+        if i > 0 {
+            lspans.push(sep_l());
+        }
+        lspans.extend(p.spans);
     }
+    let mut rspans = vec![];
+    for p in right {
+        rspans.extend(p.spans);
+        rspans.push(sep_r());
+    }
+    rspans.push(Span::styled(truncate(&name, room), dim()));
+    f.render_widget(Paragraph::new(Line::from(lspans)), area);
+    let rw: usize = rspans.iter().map(|sp| str_width(&sp.content)).sum();
+    let rw = rw.min(width) as u16;
+    let rect = Rect { x: area.x + area.width - rw, width: rw, ..area };
+    f.render_widget(Paragraph::new(Line::from(rspans)), rect);
 }
 
 /// 머리줄 오른쪽의 찾은 결과: ` /글 W [3/12]` (돌았으면 W, nvim과 같다)
@@ -1539,19 +1620,6 @@ fn draw_cmdline(f: &mut Frame, area: Rect, s: &UiState) {
     f.render_widget(Paragraph::new(line).style(hl(Hl::Normal)), area);
     let col = 1 + str_width(&text[shown_from..cl.input.cursor()]);
     f.set_cursor_position(Position::new(area.x + (col as u16).min(area.width.saturating_sub(1)), area.y));
-}
-
-/// 문맥 사용량, 5시간·7일 사용률
-fn status_extras(st: &Status) -> Vec<(String, Style)> {
-    let mut v = vec![];
-    if let Some(r) = st.context_ratio() {
-        let style = if r >= 0.8 { hl(Hl::UsageHigh) } else { Style::new() };
-        v.push((t!("view.header_context", pct = pct(Some(r))).into_owned(), style));
-    }
-    if let Some(u) = &st.rate_limit {
-        v.push((format!("5h {} 7d {}", pct(u.five_hour), pct(u.seven_day)), Style::new()));
-    }
-    v
 }
 
 /// 대화 창. 선택한 블록은 왼쪽에 막대를 그리고, 화면 안에 보이게 스크롤한다
@@ -3127,6 +3195,12 @@ mod tests {
         s.apply_event(&raw(seq, body));
     }
 
+    /// 머리줄 (줄 번호, 줄): 오른쪽 끝이 ` · <세션 이름>` (로드맵 U-c. 이름이 없으면 세션 id 8자). 마지막에 나온 줄
+    fn header_of<'a>(scr: &'a str, label: &str) -> (usize, &'a str) {
+        let mark = format!(" · {label}");
+        scr.lines().enumerate().filter(|(_, l)| l.contains(&mark)).last().unwrap_or_else(|| panic!("머리줄({label})이 없다\n{scr}"))
+    }
+
     #[test]
     fn multiturn_screen() {
         let mut s = state_with("multiturn", false);
@@ -3134,9 +3208,10 @@ mod tests {
         assert!(scr.contains("› 암호는 '바나나'야."), "{scr}");
         assert!(scr.contains("바나나"), "{scr}");
         assert!(scr.contains("── 턴 끝 ──"), "{scr}");
-        assert!(scr.contains("idle") && scr.contains("구독"), "{scr}");
-        assert!(scr.contains("문맥 3%"), "usage_update는 상태줄의 문맥 %로\n{scr}");
-        assert!(scr.contains("5h 4% 7d 9%"), "rate_limit은 5h/7d로\n{scr}");
+        let (_, header) = header_of(&scr, "9da9b80e");
+        assert!(header.contains("idle · 9da9b80e") && !header.contains("구독") && !header.starts_with("porchr"), "로그인·porchr 글은 머리줄에 없다\n{scr}");
+        assert!(header.contains("ctx 3%"), "usage_update는 머리줄의 ctx %로\n{scr}");
+        assert!(header.contains(" | ses 4% | wk 9%"), "rate_limit은 ses/wk로 (옛 기록이라 남은 시간은 없다)\n{scr}");
         assert!(!scr.contains("MCP 연결 중"), "연결 중인 MCP가 없으면 안 보인다\n{scr}");
         assert!(scr.contains("Ctrl+Q 나가기"), "{scr}");
     }
@@ -3148,7 +3223,7 @@ mod tests {
         push(&mut s, EventBody::SessionState(SessionStatePatch { mcp_servers: Some(vec![srv("a", "pending"), srv("b", "connected")]), ..Default::default() }));
         s.compat = Some(CompatWarning { tag: "[프로토콜 다름: 코어 2 · UI 1]".into(), message: "올린다".into() });
         let scr = screen(&mut s, 140, 10);
-        let header = scr.lines().find(|l| l.starts_with("porchr · ")).expect(&scr);
+        let (_, header) = header_of(&scr, "9da9b80e");
         assert!(header.contains("[프로토콜 다름: 코어 2 · UI 1]"), "{header}");
         assert!(!scr.contains("MCP 연결 중"), "턴이 끝난 뒤의 MCP 연결 중은 낡은 값이라 안 보인다\n{scr}");
         push(&mut s, EventBody::SessionState(SessionStatePatch::state(SessionState::Running)));
@@ -3186,7 +3261,7 @@ mod tests {
         s.core_gap = porchr_client::VersionGap::of("0.1.0", "0.1.1");
         let scr = screen(&mut s, 100, 14);
         assert!(scr.contains("  깐 porchr 0.1.1 · 도는 코어 0.1.0 · 도는 턴이 없을 때 porchr stop"), "idle에도 에이전트 줄에 남는다\n{scr}");
-        assert!(!scr.lines().find(|l| l.starts_with("porchr · ")).unwrap().contains("0.1.1"), "머리줄에는 없다\n{scr}");
+        assert!(!header_of(&scr, "9da9b80e").1.contains("0.1.1"), "머리줄에는 없다\n{scr}");
         push(&mut s, EventBody::SessionState(SessionStatePatch::state(SessionState::Running)));
         let scr = screen(&mut s, 140, 14);
         assert!(scr.contains("중…") && scr.contains("깐 porchr 0.1.1"), "턴 동안은 진행 뒤에\n{scr}");
@@ -3419,8 +3494,9 @@ mod tests {
         let row = scr.lines().find(|l| l.contains("깊은 sub")).unwrap_or_default().to_string();
         assert!(row.starts_with("│      ·  깊은 sub … · …/folder│"), "이름 10칸, 경로는 앞을 잘라 트리 폭 안 (오른쪽 테두리가 그 자리)\n{row}");
         s.sessions.list.retain(|i| i.session_id != "dddddddd-4");
-        // (이 폭에서는 세션 이름이 들어갈 칸이 없다. 이름이 들어가면 id 바로 뒤다)
-        assert!(scr.contains(&format!("porchr · {} · mmmmmmmm의 sub · idle", &s.session_id[..8])), "머리줄: 부모 main\n{scr}");
+        let wide = screen(&mut s, 160, 20);
+        assert!(wide.contains("idle · mmmmmmmm의 sub · 지금 sub"), "머리줄: 상태 뒤에 부모 main, 맨 오른쪽에 세션 이름\n{wide}");
+        assert!(!scr.contains("의 sub · 지금 sub") && scr.contains("idle · 지금 sub"), "좁으면 sub 표시를 먼저 뺀다 (트리에 보인다)\n{scr}");
         s.handle(Action::TreeCollapse);
         let scr = screen(&mut s, 120, 20);
         assert!(scr.lines().nth(2).unwrap().starts_with("│❯ ▸ ·  메인 (2) ?1"), "접힌 main: sub 수와 안쪽까지 합한 답 대기 수\n{scr}");
@@ -3498,6 +3574,61 @@ mod tests {
         assert!(!s.set_theme("없는 테마") && s.live_notices(3).iter().any(|n| n.contains("없는 테마")));
     }
 
+    /// 머리줄 (로드맵 U-c): 왼쪽은 사용자 Claude Code 상태줄 차례·색, 한도는 코어가 모은 값, 오른쪽 끝은 세션 이름. 좁으면 덜 중요한 것부터 뺀다
+    #[test]
+    fn header_follows_the_claude_code_status_line() {
+        use porchr_proto::rpc::AgentUsage;
+        use porchr_proto::{RateLimit, RateWindow};
+        let mut s = state_with("multiturn", false);
+        with_sessions(&mut s);
+        push(&mut s, EventBody::SessionState(SessionStatePatch { model_name: Some("Opus 5.5".into()), effort: Some(porchr_proto::AppliedEffort { level: Some("high".into()) }), ..Default::default() }));
+        s.git_branch.insert(CWD.into(), Some("main*".into()));
+        let now = crate::usage::now_secs();
+        let w = |n: &str, u: f64, t: u64, st: &str| RateWindow { name: n.into(), utilization: Some(u), resets_at: Some(t), status: Some(st.into()) };
+        let usage = |five: &str| RateLimit {
+            windows: vec![w("five_hour", 0.09, now + 3 * 3600 + 12 * 60 + 30, five), w("seven_day", 0.22, now + 3 * 86_400 + 4 * 3600 + 30, "allowed")],
+            ..Default::default()
+        };
+        s.usage.update(AgentUsage { agent: "claude".into(), rate_limit: usage("allowed"), ts: 1, session_id: "bbbbbbbb-2".into() });
+        let mut t = Terminal::new(TestBackend::new(160, 10)).unwrap();
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        let scr = screen(&mut s, 160, 10);
+        let (row, header) = header_of(&scr, "지금 세션 이름");
+        assert!(header.starts_with("[Opus 5.5] | sandbox | main* | ctx 3% | ses 9% (3h12m) | wk 22% (3d4h) | eff high "), "이 세션의 rate_limit(4%)이 아니라 코어가 모은 값\n{header}");
+        assert!(header.trim_end().ends_with("권한 default · idle · 지금 세션 이름"), "{header}");
+        // 색: 남은 시간 셋, effort
+        let color_of = |t: &Terminal<TestBackend>, text: &str| {
+            let x = header.find(text).map(|b| UnicodeWidthStr::width(&header[..b])).unwrap() as u16;
+            t.backend().buffer().cell((x + 1, row as u16)).unwrap().fg
+        };
+        assert_eq!(color_of(&t, "(3h12m)"), crate::theme::hl(Hl::Warn).fg.unwrap(), "12시간 안은 주의 색");
+        assert_eq!(color_of(&t, "(3d4h)"), crate::theme::hl(Hl::Dim).fg.unwrap(), "그 밖은 흐리게");
+        assert_eq!(color_of(&t, "high "), crate::theme::hl(Hl::Warn).fg.unwrap(), "effort high");
+        assert_eq!(color_of(&t, "sandbox"), crate::theme::hl(Hl::HeaderText).fg.unwrap());
+        // 막힌 창은 경고 색
+        s.usage.update(AgentUsage { agent: "claude".into(), rate_limit: usage("rejected"), ts: 2, session_id: "bbbbbbbb-2".into() });
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        assert_eq!(color_of(&t, "ses 9%"), crate::theme::hl(Hl::HeaderAlert).fg.unwrap());
+        // 좁으면: 폴더 → 브랜치 → effort … 차례로 빠지고, 상태·세션 이름(8칸까지)은 남는다
+        let narrow = screen(&mut s, 80, 10);
+        let (_, h) = header_of(&narrow, "지금 세션");
+        assert!(!h.contains("sandbox") && !h.contains("main*") && h.contains("[Opus 5.5] | ctx 3% | ses 9%"), "{h}");
+        assert!(h.contains("idle · 지금 세션") && str_width(h.trim_end()) <= 80, "{h}");
+        let tiny = screen(&mut s, 40, 10);
+        let line = tiny.lines().find(|l| l.contains(" · 지금 세션")).unwrap_or_else(|| panic!("{tiny}"));
+        assert!(line.contains("idle") && str_width(line.trim_end()) <= 40, "{line}");
+        // 풀리는 때가 지난 창은 빠지고, 100%를 넘은 값은 100%로 (Claude Code 상태줄과 같다)
+        let mut r = usage("allowed");
+        r.windows[0].resets_at = Some(now - 5);
+        r.windows[1].utilization = Some(1.07);
+        s.usage.update(AgentUsage { agent: "claude".into(), rate_limit: r, ts: 3, session_id: "bbbbbbbb-2".into() });
+        let h = header_of(&screen(&mut s, 160, 10), "지금 세션 이름").1.to_string();
+        assert!(!h.contains("ses ") && h.contains("ctx 3% | wk 100% (3d4h)"), "{h}");
+        // 브랜치를 모르는 폴더(저장소가 아니다)면 칸이 없다
+        s.git_branch.insert(CWD.into(), None);
+        assert!(header_of(&screen(&mut s, 160, 10), "지금 세션 이름").1.starts_with("[Opus 5.5] | sandbox | ctx 3%"));
+    }
+
     #[test]
     fn nerd_icons_replace_glyphs_and_keep_widths() {
         crate::icons::set_nerd(true);
@@ -3531,7 +3662,7 @@ mod tests {
         let lines: Vec<&str> = scr.lines().collect();
         assert!(lines[15].starts_with("┌ 입력"), "입력창 위 테두리는 화면 절반에서\n{scr}");
         assert_eq!(s.input_rows, 12);
-        assert!(lines[28].starts_with("└") && lines[29].starts_with("porchr · "), "{scr}");
+        assert!(lines[28].starts_with("└") && header_of(&scr, "9da9b80e").0 == 29, "{scr}");
         assert!(lines[27].contains("│줄39"), "커서(끝 줄)가 보인다\n{scr}");
         // 위로 가면: 커서가 위 가장자리에서 4줄 안쪽에 닿을 때까지 보이는 곳은 그대로다
         let top0 = s.input_top;
@@ -3885,7 +4016,7 @@ mod tests {
         s.sessions.set_all(vec![main.clone(), sub("sub-a", SessionState::Running, 2, "첫 일"), waiting, queued, sub("sub-d", SessionState::Idle, 5, "쉬는 일")]);
         let scr = screen(&mut s, 120, 24);
         let rows: Vec<&str> = scr.lines().collect();
-        let h = rows.iter().position(|l| l.starts_with("porchr · ")).expect(&scr);
+        let h = header_of(&scr, &crate::sessions::label(&main)).0;
         assert_eq!(rows[h - 1].trim_end(), "  ⇉ 도는 sub 3 · 첫 일 도는 중 · 둘째 일 답 대기 1 · 셋째 일 우편함 2 · Space as 가기", "머리줄 바로 위, 쉬는 sub는 빼고\n{scr}");
         let narrow = screen(&mut s, 40, 24);
         let line = narrow.lines().find(|l| l.contains("도는 sub 3")).expect(&narrow).trim_end().to_string();
@@ -4088,14 +4219,14 @@ mod tests {
         push(&mut s, EventBody::SessionState(SessionStatePatch { effort: Some(porchr_proto::AppliedEffort { level: Some("xhigh".into()) }), ..Default::default() }));
         let scr = screen(&mut s, 120, 24);
         let rows: Vec<&str> = scr.lines().collect();
-        let h = rows.iter().position(|l| l.starts_with("porchr · ")).expect(&scr);
+        let h = header_of(&scr, "9da9b80e").0;
         assert_eq!(
             rows[h - 1].trim_end(),
             "  ↻ 백그라운드 2 · general-purpose Review the diff (도구 3 · 토큰 41.8k) · local_bash Build the core · Space ab 가기",
             "머리줄 바로 위:\n{scr}"
         );
         assert!(rows[h - 2].starts_with('└'), "그 위는 입력창 테두리: {scr}");
-        assert!(rows[h].contains(" effort xhigh"), "머리줄 모델 옆: {}", rows[h]);
+        assert!(rows[h].contains(" | eff xhigh"), "머리줄 왼쪽 끝 (사용자 Claude Code 상태줄과 같은 자리): {}", rows[h]);
         // 좁으면 작업 쪽을 줄이고 수와 키 안내는 남긴다
         let mut line = |w: u16| {
             let scr = screen(&mut s, w, 24);
@@ -4122,13 +4253,18 @@ mod tests {
         assert!(!screen(&mut s, 120, 24).contains("백그라운드"));
         // effort를 보내지 않으면(level 없음) 머리줄에 없다
         push(&mut s, EventBody::SessionState(SessionStatePatch { effort: Some(porchr_proto::AppliedEffort { level: None }), ..Default::default() }));
-        assert!(!screen(&mut s, 120, 24).contains("effort"));
+        assert!(!screen(&mut s, 120, 24).contains("eff "));
         // 새 세션: 첫 init(모델)보다 effort 답이 먼저 온다. 모델을 알 때까지 기다린다
         let mut n = UiState::new("9da9b80e-0000".into(), CWD.into(), None);
         push(&mut n, EventBody::SessionState(SessionStatePatch { effort: Some(porchr_proto::AppliedEffort { level: Some("high".into()) }), ..Default::default() }));
-        assert!(!screen(&mut n, 120, 10).contains("effort"));
+        assert!(!screen(&mut n, 120, 10).contains("eff "));
         push(&mut n, EventBody::SessionState(SessionStatePatch { model: Some("claude-opus-5-5".into()), ..Default::default() }));
-        assert!(screen(&mut n, 120, 10).contains("claude-opus-5-5 effort high"));
+        assert!(screen(&mut n, 120, 10).contains("[claude-opus-5-5] | sandbox | eff high"), "{}", screen(&mut n, 120, 10));
+        // 표시 이름이 오면 그것 (로드맵 U-c). 모델이 바뀌면 옛 이름을 버린다
+        push(&mut n, EventBody::SessionState(SessionStatePatch { model_name: Some("Opus 5.5".into()), ..Default::default() }));
+        assert!(screen(&mut n, 120, 10).contains("[Opus 5.5] | sandbox"));
+        push(&mut n, EventBody::SessionState(SessionStatePatch { model: Some("claude-haiku-5-5".into()), ..Default::default() }));
+        assert!(screen(&mut n, 120, 10).contains("[claude-haiku-5-5] | sandbox"));
     }
 
     #[test]
@@ -4177,8 +4313,8 @@ mod tests {
         let mut s = state_with("multiturn", false);
         with_sessions(&mut s);
         let scr = screen(&mut s, 160, 10);
-        let header = scr.lines().find(|l| l.starts_with("porchr · ")).expect(&scr);
-        assert!(header.contains("9da9b80e 지금 세션 이름"), "{header}");
+        let (_, header) = header_of(&scr, "지금 세션 이름");
+        assert!(header.trim_end().ends_with("idle · 지금 세션 이름") && !header.contains("9da9b80e"), "이름은 맨 오른쪽, 세션 id는 없다 (세션 정보 창에)\n{header}");
     }
 
     #[test]
@@ -4843,7 +4979,7 @@ mod tests {
         let lines: Vec<&str> = scr.lines().collect();
         assert!(lines[0].starts_with("┌ 세션 3개"), "트리는 왼쪽, 화면 맨 위부터\n{scr}");
         assert!(lines[19].starts_with("└"), "화면 맨 아래까지\n{scr}");
-        assert!(lines[18].contains("porchr · 9da9b80e"), "머리줄은 오른쪽 칸 안, 입력창 아래 (바닥 안내 줄 위)\n{scr}");
+        assert!(header_of(&scr, "지금 세션").0 == 18 && lines[18].starts_with("│"), "머리줄은 오른쪽 칸 안, 입력창 아래 (바닥 안내 줄 위). 이름은 남는 칸만큼\n{scr}");
         assert!(lines[17].contains("└"), "머리줄 바로 위는 입력창 아래 테두리\n{scr}");
         assert!(lines[1].starts_with("│  ▾ /w (3)"), "폴더 줄\n{scr}");
         assert!(lines[2].starts_with("│    ✻  세션 cccccccc-3"), "폴더 안은 최근에 만든 것이 위 (도는 세션은 도는 아이콘)\n{scr}");
@@ -4945,7 +5081,7 @@ mod tests {
         let scr = screen(&mut s, 100, 20);
         assert!(!scr.contains("Enter 보내기"), "바닥 줄을 끄면 안 보인다\n{scr}");
         assert!(scr.lines().nth(18).unwrap().starts_with('└'), "그 줄만큼 입력창이 내려온다\n{scr}");
-        assert!(scr.lines().nth(19).unwrap().starts_with("porchr · "), "머리줄은 입력창 아래, 맨 아래 줄 (ADR-0019)\n{scr}");
+        assert_eq!(header_of(&scr, "9da9b80e").0, 19, "머리줄은 입력창 아래, 맨 아래 줄 (ADR-0019)\n{scr}");
     }
 
     /// 확인 창의 긴 설명 줄은 접는다 (검토 R7: 자르면 영어 글의 끝, 휴지통 자리가 안 보였다)
@@ -5378,7 +5514,7 @@ mod tests {
         assert!(right(lines[6]).starts_with("│  ○ MCP 서버 붙이기") && right(lines[7]).starts_with("│    stdio로 코어 소켓에"), "자세히는 아래에\n{scr}");
         assert!(right(lines[8]).starts_with("│  ✓ 문서 읽기") && right(lines[8]).contains("#1"), "끝난 것은 칸 맨 아래\n{scr}");
         assert!(right(lines[10]).starts_with("│  · 손으로 더한 메모") && !right(lines[10]).contains('#'), "손으로 더한 것은 턴이 없다\n{scr}");
-        assert!(lines[22].starts_with("porchr · 9da9b80e"), "머리줄은 가운데 칸 안\n{scr}");
+        assert!(header_of(&scr, "9da9b80e").0 == 22 && !lines[22].starts_with('│'), "머리줄은 가운데 칸 안\n{scr}");
         for line in scr.lines() {
             assert!(UnicodeWidthStr::width(line) <= 140, "넘친 줄: {line}");
         }

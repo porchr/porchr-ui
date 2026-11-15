@@ -36,6 +36,8 @@ pub struct Hello {
 pub enum Background {
     Files { session_id: String, query: String, result: Result<porchr_proto::rpc::FileSuggestionsResult> },
     PermissionMode { session_id: String, result: Result<porchr_proto::rpc::PermissionModeSetResult> },
+    /// 폴더의 git 브랜치 (머리줄, 로드맵 U-c)
+    Git { cwd: String, branch: Option<String> },
 }
 
 /// run_effect 뒤에 루프가 할 일
@@ -62,6 +64,9 @@ pub struct App {
     notifier: Notifier,
     /// 뒤에서 한 코어 호출의 답 ([`Background`])
     bg_tx: mpsc::UnboundedSender<Background>,
+    /// 브랜치를 읽는 중인 폴더, 마지막으로 읽기 시작한 때 (refresh_git)
+    git_busy: std::collections::HashSet<String>,
+    git_at: std::time::Instant,
     bg_rx: Option<mpsc::UnboundedReceiver<Background>>,
     /// 권한 모드 바꾸기가 코어에서 도는 세션과 그동안 더 누른 수 (Shift+Tab을 빨리 여러 번 눌러도 세션마다 하나씩, 코어가 앞 것의
     /// 결과에서 다음을 고른다. 다른 세션에서 누른 것은 따로 센다, 검토 R7)
@@ -95,7 +100,7 @@ impl App {
             }
         };
         let (bg_tx, bg_rx) = mpsc::unbounded_channel();
-        Self { client, paths, state, new_session_mode, plugin, notifier, bg_tx, bg_rx: Some(bg_rx), mode_busy: Default::default() }
+        Self { client, paths, state, new_session_mode, plugin, notifier, bg_tx, bg_rx: Some(bg_rx), mode_busy: Default::default(), git_busy: Default::default(), git_at: std::time::Instant::now() }
     }
 
     /// 뒤에서 한 코어 호출의 답을 받는 쪽 (main.rs 루프가 한 번 가져간다)
@@ -143,9 +148,50 @@ impl App {
         });
     }
 
+    /// 지금 세션 폴더의 git 브랜치를 뒤에서 읽는다 (머리줄, 로드맵 U-c): 켤 때·세션을 바꿀 때·지금 세션의 턴이 끝날 때·1분마다.
+    /// 같은 폴더를 읽는 중이면 다시 부르지 않는다
+    pub fn refresh_git(&mut self) {
+        let cwd = self.state.cwd.clone();
+        if cwd.is_empty() || !self.git_busy.insert(cwd.clone()) {
+            return;
+        }
+        self.git_at = std::time::Instant::now();
+        self.background(async move {
+            let dir = cwd.clone();
+            let branch = tokio::task::spawn_blocking(move || crate::git::branch(std::path::Path::new(&dir))).await.unwrap_or(None);
+            Background::Git { cwd, branch }
+        });
+    }
+
+    /// 0.5초마다 (main.rs): 알림 창 지우기 등과 1분마다 브랜치 다시 읽기 (사용자 Claude Code 상태줄의 refreshInterval 60과 같다)
+    pub fn tick(&mut self) {
+        self.state.tick();
+        if self.git_at.elapsed() >= std::time::Duration::from_secs(60) {
+            self.refresh_git();
+        }
+    }
+
+    /// 구독 사용량을 읽는다 (붙을 때, 다시 붙을 때, 로드맵 U-c). 그 뒤로는 `usage.changed`로 고친다.
+    /// 옛 코어는 `usage.get`을 모른다: 그때는 지금 세션의 값만 쓴다
+    pub async fn load_usage(&mut self) {
+        match self.client.call_as::<_, porchr_proto::rpc::UsageResult>(method::USAGE_GET, json!({})).await {
+            Ok(r) => self.state.usage.set_all(r.agents),
+            Err(e) => {
+                if e.downcast_ref::<porchr_client::mux::CallError>().is_some_and(|c| c.0.code == porchr_proto::rpc::code::METHOD_NOT_FOUND) {
+                    self.state.usage.unsupported = true;
+                }
+                self.state.log(t!("app.usage_failed", error = format!("{e:#}")));
+            }
+        }
+    }
+
     /// 뒤에서 한 코어 호출의 답
     pub fn on_background(&mut self, done: Background) {
         match done {
+            Background::Git { cwd, branch } => {
+                self.git_busy.remove(&cwd);
+                self.state.git_branch.insert(cwd, branch);
+            }
             Background::Files { session_id, query, result } => match result {
                 Ok(r) => {
                     let paths = r.suggestions.into_iter().map(|s| s.path).collect();
@@ -362,6 +408,7 @@ impl App {
         self.load_board().await;
         self.load_flows().await;
         self.load_folder_order().await;
+        self.load_usage().await;
         Ok(rx)
     }
 
@@ -435,6 +482,13 @@ impl App {
             }
             return vec![];
         }
+        // 구독 사용량 (로드맵 U-c): 모든 연결에 온다 (어느 세션이 알렸든)
+        if n.method == notify::USAGE_CHANGED {
+            if let Ok(u) = serde_json::from_value::<porchr_proto::rpc::AgentUsage>(n.params) {
+                self.state.usage.update(u);
+            }
+            return vec![];
+        }
         if n.method == notify::FOLDERS_CHANGED {
             if let Ok(o) = serde_json::from_value::<porchr_proto::rpc::FolderOrder>(n.params) {
                 self.state.sessions.folder_order = o.folders;
@@ -493,6 +547,8 @@ impl App {
         let follow_flow = flow_follow_target(&ev, self.state.replay_seq).map(|h| Effect::FollowFlow(Box::new(h)));
         // 턴 끝 알림 (로드맵 8b I8): 구독한 때의 지난 이벤트를 다시 받는 동안(`replay_seq`까지)은 알리지 않는다
         if ev.seq > self.state.replay_seq && ev.kind == "turn_ended" {
+            // 에이전트가 커밋·브랜치를 바꿨을 수 있다 (머리줄의 브랜치)
+            self.refresh_git();
             let ended = ev.typed().and_then(|e| match e.body {
                 porchr_proto::EventBody::TurnEnded(t) => Some(t),
                 _ => None,
@@ -954,6 +1010,7 @@ impl App {
         let sub = Self::subscribe(&self.client, id).await?;
         self.state.replay_seq = sub.last_seq;
         self.state.check_pending_hit(sub.last_seq);
+        self.refresh_git();
         self.load_board().await;
         Ok(())
     }

@@ -230,10 +230,6 @@ view.picker_none:
 view.picker_hint:
   en: "↑↓ choose · Enter switch · type to filter · Esc close"
   ko: "↑↓ 고르기 · Enter 바꾸기 · 글자로 거르기 · Esc 닫기"
-# 머리줄, 찾기 줄
-view.login_subscription:
-  en: "subscription"
-  ko: "구독"
 view.header_permission_mode:
   en: "Permission %{mode}"
   ko: "권한 %{mode}"
@@ -243,13 +239,19 @@ view.header_disconnected:
 view.cmdline_not_found:
   en: " [none] "
   ko: " [없음] "
-view.header_context:
-  en: "Context %{pct}"
-  ko: "문맥 %{pct}"
-# 머리줄 모델 옆 effort (로드맵 8b3). 값은 Claude Code가 준 이름 그대로 (low·medium·high·xhigh·max)
-view.header_effort:
-  en: "effort %{level}"
-  ko: "effort %{level}"
+# 머리줄 왼쪽 (로드맵 U-c): 사용자 Claude Code 상태줄과 같은 짧은 이름표 (두 언어 같다)
+view.header_ctx:
+  en: "ctx %{pct}"
+  ko: "ctx %{pct}"
+view.header_ses:
+  en: "ses %{pct}"
+  ko: "ses %{pct}"
+view.header_wk:
+  en: "wk %{pct}"
+  ko: "wk %{pct}"
+view.header_eff:
+  en: "eff "
+  ko: "eff "
 # 백그라운드 작업 줄 (로드맵 8b3, 입력창 밑). 작업 종류·설명은 에이전트가 준 글 그대로라 여기 없다
 view.background_count:
   en: "%{n} background"

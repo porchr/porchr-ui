@@ -581,6 +581,8 @@ impl Item {
 pub struct Status {
     pub state: Option<SessionState>,
     pub model: Option<String>,
+    /// 모델 표시 이름 (로드맵 U-c, 머리줄 `[Opus 5.5]`). CLI가 주지 않았으면 None (그때는 `model`)
+    pub model_name: Option<String>,
     pub login: Option<String>,
     pub permission_mode: Option<String>,
     pub tools: Option<u32>,
@@ -766,6 +768,13 @@ impl Transcript {
                 }
                 if p.model.is_some() {
                     s.model = p.model.clone();
+                    // 다른 모델의 표시 이름이 남지 않게 (이름은 같은 상태 이벤트나 뒤에 따로 온다)
+                    if p.model_name.is_none() {
+                        s.model_name = None;
+                    }
+                }
+                if p.model_name.is_some() {
+                    s.model_name = p.model_name.clone();
                 }
                 if p.login.is_some() {
                     s.login = p.login.clone();
