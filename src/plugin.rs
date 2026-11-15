@@ -169,6 +169,8 @@
 //!   `tree.scope_main`(지금 세션의 main과 그 sub만 ↔ 그 전 범위. `tree.scope`는 이것을 끈다).
 //!   로드맵 5b: `tree.yank`(커서 세션의 id 전체, 폴더 줄이면 폴더 경로. 본문 `y`와 같이 레지스터에, 클립보드를 쓰면 시스템 클립보드에도),
 //!   `session.new_folder`(폴더 골라 새 세션 창, 어디서나. 창 안 키는 porchr-ui가 받는다: folder_pick.rs).
+//!   로드맵 U-d2 (ADR-0038): `session.adopt`(에이전트 세션 이어받기 창, 어디서나. 창 안 키와 충돌 창 `y` `f` `n`은 porchr-ui가 받는다: adopt.rs),
+//!   `session.fork`(지금 세션 fork), `tree.fork`(트리 커서 세션 fork, 트리에 있을 때만).
 //!   로드맵 8b3: `tasks.jump`(도는 백그라운드 작업을 띄운 도구 블록으로, 누를 때마다 다음 작업). state 표 `effort`(다음 메시지가 쓸
 //!   effort, 모르거나 보내지 않으면 nil), `background_tasks`(`{task_id, task_type, subagent_type, description, tool_uses, total_tokens}`의 목록,
 //!   값은 에이전트가 준 그대로)
