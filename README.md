@@ -339,7 +339,7 @@ cargo build && cargo test
 ### Tests
 
 - `cargo test`: unit tests. They pin the text language to Korean; English is covered by the English scenes of the screen test. They also check that every key in `locales/` has both languages
-- `bash tests/ui_tmux.sh`: screen test. It runs porchr-ui inside a separate tmux server (`-L`, no config file) with a fake claude (no usage), using the core binary from `../porchr` (run `cargo build` there first) and porchr-nvim from `../porchr-nvim`. It doesn't touch your tmux server or clipboard
+- `bash tests/ui_tmux.sh`: screen test. It runs porchr-ui inside a separate tmux server (`-L`, no config file) with a fake claude (no usage), using the core binary from `../porchr` (run `cargo build` there first) and porchr-nvim from `../porchr-nvim`. It doesn't touch your tmux server or clipboard. When everything passes it deletes its temporary folder (`$TMPDIR/porchr-uitest.*`); on a failure it keeps it (the path is printed first)
 - **nvim parity:** `tests/vim/cases.txt` (keys and text) and `tests/vim/screen.txt` (screen scrolling, window height 10) are fed to the input box with porchr-nvim's keymap and compared with what `nvim --headless --clean` does with them (`tests/vim/nvim.jsonl`, `tests/vim/screen.jsonl`). `cargo test` reads those files without nvim. After changing the cases, regenerate them with `sh tests/vim_expect.sh` and commit them too. Code: `src/vim_parity.rs`
 - `bash tests/make_event_fixtures.sh`: regenerates the recorded events the tests use (`fixtures/events/*.jsonl`) with the fake claude (build `../porchr` first)
 

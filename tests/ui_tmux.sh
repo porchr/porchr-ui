@@ -72,6 +72,8 @@ cleanup() {
   tmux -L "porchr-uitest-nav-$$" kill-server >/dev/null 2>&1 || true
   rm -f "$TMUX_SOCK_DIR/porchr-uitest-$$" "$TMUX_SOCK_DIR/porchr-uitest-ext-$$" "$TMUX_SOCK_DIR/porchr-uitest-nav-$$"
   "$BIN" stop >/dev/null 2>&1 || true
+  # 다 지났으면 임시 폴더를 지운다 (빌드 산출물·상태 폴더가 돌 때마다 쌓여 디스크를 채웠다). 실패하면 남겨 둔다 (화면·기록을 본다)
+  if [ "${UI_TMUX_PASSED:-}" = 1 ]; then rm -rf "$TMP"; fi
 }
 trap cleanup EXIT
 screen() { "${TM[@]}" capture-pane -t ui -p 2>/dev/null || echo "(UI 없음)"; }
@@ -2117,4 +2119,5 @@ keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]"
 unset PORCHR_FAKE_HISTORY
 export PORCHR_STATE_DIR="$STATE_BEFORE_UD"
 
+UI_TMUX_PASSED=1
 echo "PASS"

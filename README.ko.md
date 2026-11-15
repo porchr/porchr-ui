@@ -339,7 +339,7 @@ cargo build && cargo test
 ### 시험
 
 - `cargo test`: 단위 시험. 글 언어를 한국어로 못 박고, 영어는 화면 시험의 영어 장면이 본다. `locales/`의 모든 키에 두 언어가 있는지도 본다
-- `bash tests/ui_tmux.sh`: 화면 시험. 따로 띄운 tmux 서버(`-L`, 설정 파일 없음)에서 가짜 claude(사용량 없음)로 porchr-ui를 띄운다. 코어는 `../porchr`의 바이너리(먼저 거기서 `cargo build`), porchr-nvim은 `../porchr-nvim`을 쓴다. 사용자의 tmux 서버와 클립보드는 건드리지 않는다
+- `bash tests/ui_tmux.sh`: 화면 시험. 따로 띄운 tmux 서버(`-L`, 설정 파일 없음)에서 가짜 claude(사용량 없음)로 porchr-ui를 띄운다. 코어는 `../porchr`의 바이너리(먼저 거기서 `cargo build`), porchr-nvim은 `../porchr-nvim`을 쓴다. 사용자의 tmux 서버와 클립보드는 건드리지 않는다. 다 지나면 임시 폴더(`$TMPDIR/porchr-uitest.*`)를 지우고, 실패하면 남긴다 (그 폴더 경로를 맨 처음에 찍는다)
 - **nvim 맞대기:** `tests/vim/cases.txt`(키와 글)와 `tests/vim/screen.txt`(화면 스크롤, 창 높이 10)를 porchr-nvim 키맵으로 입력창에 넣고, 같은 것을 `nvim --headless --clean`에 넣은 결과(`tests/vim/nvim.jsonl`, `tests/vim/screen.jsonl`)와 맞댄다. `cargo test`는 nvim 없이 이 파일만 읽는다. 시험 줄을 고치면 `sh tests/vim_expect.sh`로 다시 만들고 같이 커밋한다. 코드: `src/vim_parity.rs`
 - `bash tests/make_event_fixtures.sh`: 시험이 쓰는 이벤트 녹화(`fixtures/events/*.jsonl`)를 가짜 claude로 다시 만든다 (먼저 `../porchr`를 빌드)
 
