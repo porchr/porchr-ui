@@ -60,6 +60,9 @@ main.icons_bad_value:
 main.icons_setting_failed:
   en: "Couldn't read the icons setting, using plain: %{error}"
   ko: "아이콘 설정을 읽지 못해 plain으로 돈다: %{error}"
+main.transparent_setting_failed:
+  en: "Couldn't read the transparent setting, painting the background: %{error}"
+  ko: "투명 설정을 읽지 못해 바탕을 칠한다: %{error}"
 main.hint_reconnect:
   en: "start the core and reconnect"
   ko: "코어를 띄우고 붙기"

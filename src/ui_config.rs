@@ -19,6 +19,9 @@
 //! theme = "terminal"
 //! # 아이콘: "plain"(기본) / "nerd"(Nerd Font가 깔린 터미널에서. 글꼴은 터미널이 정한다) (icons.rs)
 //! icons = "plain"
+//! # 투명: true면 테마의 바탕색(Normal의 bg)을 칠하지 않는다 (기본 false). 창의 불투명도는 터미널이 정한다
+//! # (Ghostty background-opacity): 칠한 칸은 터미널이 투명하게 두지 않는다 (theme.rs)
+//! transparent = false
 //! ```
 
 use anyhow::{Context, Result};
@@ -41,6 +44,7 @@ struct UiSection {
     input: Option<String>,
     theme: Option<String>,
     icons: Option<String>,
+    transparent: Option<bool>,
 }
 
 fn read(config: &Path) -> Result<UiSection> {
@@ -98,6 +102,11 @@ pub fn icons(config: &Path) -> Result<Option<bool>> {
         None => Ok(None),
         Some(v) => crate::icons::parse(v).map(Some).ok_or_else(|| anyhow::anyhow!(t!("ui_config.bad_icons", value = v))),
     }
+}
+
+/// `[ui] transparent` (없으면 false)
+pub fn transparent(config: &Path) -> Result<bool> {
+    Ok(read(config)?.transparent.unwrap_or(false))
 }
 
 /// `[ui] plugins`. 설정 파일이 없거나 키가 없으면 None (기본 플러그인을 켠다)

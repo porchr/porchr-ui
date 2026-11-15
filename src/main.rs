@@ -276,6 +276,10 @@ fn choose_look(
             false
         }
     };
+    match ui_config::transparent(&paths.config) {
+        Ok(on) => theme::set_transparent(on),
+        Err(e) => notices.push(t!("main.transparent_setting_failed", error = format!("{e:#}")).into_owned()),
+    }
     (catalog, theme, nerd)
 }
 

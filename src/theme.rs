@@ -23,13 +23,16 @@
 //!   - `Normal`에 바탕색(bg)이 있으면 화면 전체를 그 색으로 칠한다 (터미널이 어두워도 밝은 테마를 읽을 수 있게). 떠 있는 창은 `NormalFloat`
 //! - **찾는 곳** (이름이 같으면 뒤가 이긴다): 내장(`terminal`, `catppuccin-mocha`, `catppuccin-latte`) → 플러그인 폴더의 `themes/*.toml`
 //!   → 사용자 `~/.config/porchr/themes/*.toml` (설정 파일 옆 폴더, 읽기만 한다. ADR-0008)
+//! - **투명 (`[ui] transparent = true`, 로드맵 U-c):** `Normal`의 바탕색을 칠하지 않는다 (catppuccin.nvim `transparent_background`와 같은 뜻).
+//!   `Normal`과 같은 바탕색을 가진 이름표(따라간 것)도 칠하지 않는다. 다른 바탕색(떠 있는 창 `NormalFloat`, 고른 줄, 찾기 칠하기)은 그대로.
+//!   창의 불투명도는 터미널이 정한다 (Ghostty `background-opacity`): 칠한 칸에는 터미널이 투명도를 주지 않아서, 칠하지 않아야 비친다
 //! - **고르는 순서:** `[ui] theme` > 플러그인 `porchr.opt.theme` > `terminal`. `theme.pick`(porchr-nvim `Space uC`)은 미리 보며 고르고,
 //!   고른 것은 이 porchr-ui가 꺼질 때까지만 간다 (porchr는 `~/.config`에 쓰지 않는다)
 //! - 지금 테마는 스레드마다 하나다 (그리기는 메인 스레드에서만 한다. 시험은 스레드마다 `terminal`로 시작한다)
 
 use ratatui::style::{Color, Modifier, Style};
 use serde::Deserialize;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -441,11 +444,25 @@ fn resolve(defs: &[Def], warns: &mut Vec<String>) -> Vec<Style> {
 
 thread_local! {
     static CURRENT: RefCell<Arc<Theme>> = RefCell::new(Arc::new(Theme::terminal()));
+    static TRANSPARENT: Cell<bool> = const { Cell::new(false) };
 }
 
-/// 지금 테마에서 이름표의 스타일
+/// 지금 테마에서 이름표의 스타일. 투명이면 `Normal`과 같은 바탕색은 터미널 기본 바탕으로
 pub fn hl(h: Hl) -> Style {
-    CURRENT.with(|c| c.borrow().style(h))
+    CURRENT.with(|c| {
+        let t = c.borrow();
+        let st = t.style(h);
+        if TRANSPARENT.get() && st.bg.is_some() && st.bg == t.style(Hl::Normal).bg {
+            st.bg(Color::Reset)
+        } else {
+            st
+        }
+    })
+}
+
+/// `[ui] transparent` (켤 때 main.rs가 한 번). 테마를 바꿔도 그대로 간다
+pub fn set_transparent(on: bool) {
+    TRANSPARENT.set(on);
 }
 
 pub fn current() -> Arc<Theme> {

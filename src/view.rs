@@ -3629,6 +3629,30 @@ mod tests {
         assert!(header_of(&screen(&mut s, 160, 10), "지금 세션 이름").1.starts_with("[Opus 5.5] | sandbox | ctx 3%"));
     }
 
+    /// `[ui] transparent` (로드맵 U-c): Normal 바탕은 칠하지 않고, 떠 있는 창·찾기 칠하기 바탕은 그대로
+    #[test]
+    fn transparent_skips_the_normal_background_only() {
+        use crate::keymap::Action;
+        let mut s = state_with("multiturn", false);
+        with_sessions(&mut s);
+        assert!(s.set_theme("catppuccin-mocha"));
+        crate::theme::set_transparent(true);
+        let (base, mantle) = (Color::Rgb(0x1e, 0x1e, 0x2e), Color::Rgb(0x18, 0x18, 0x25));
+        let mut t = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        let painted = |t: &Terminal<TestBackend>, c: Color| t.backend().buffer().content().iter().filter(|x| x.bg == c).count();
+        assert_eq!(painted(&t, base), 0, "Normal 바탕(base)을 칠한 칸이 없다");
+        assert_eq!(t.backend().buffer().cell((0, 0)).unwrap().bg, Color::Reset);
+        assert_eq!(crate::theme::hl(Hl::Normal).fg, crate::theme::current().style(Hl::Normal).fg, "글 색은 그대로");
+        s.handle(Action::SessionPick);
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        assert!(painted(&t, mantle) > 100, "떠 있는 창 바탕은 그대로");
+        crate::theme::set_transparent(false);
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        assert!(painted(&t, base) > 0, "끄면 다시 칠한다");
+        assert!(s.set_theme("terminal"));
+    }
+
     #[test]
     fn nerd_icons_replace_glyphs_and_keep_widths() {
         crate::icons::set_nerd(true);
