@@ -38,6 +38,23 @@ pub enum Background {
     PermissionMode { session_id: String, result: Result<porchr_proto::rpc::PermissionModeSetResult> },
     /// 폴더의 git 브랜치 (머리줄, 로드맵 U-c)
     Git { cwd: String, branch: Option<String> },
+    /// 이어받기 창의 목록 (`agent_session.list`, 로드맵 U-d2)
+    AgentSessions(Result<porchr_proto::rpc::AgentSessionListResult>),
+    /// 이어받기 (`session.adopt`): 물은 것과 답 (열려 있으면 같은 것으로 다시 묻는다)
+    Adopted { agent: String, key: String, label: String, fork: bool, cwd: Option<String>, result: Result<porchr_proto::rpc::AdoptResult> },
+}
+
+/// 코어 오류의 번호 (코어 오류가 아니면 None)
+fn rpc_code(e: &anyhow::Error) -> Option<i64> {
+    e.downcast_ref::<porchr_client::mux::CallError>().map(|c| c.0.code)
+}
+
+/// 코어 오류의 글 그대로 (코어 오류가 아니면 전체 글)
+fn rpc_message(e: &anyhow::Error) -> String {
+    match e.downcast_ref::<porchr_client::mux::CallError>() {
+        Some(c) => c.0.message.clone(),
+        None => format!("{e:#}"),
+    }
 }
 
 /// run_effect 뒤에 루프가 할 일
@@ -201,9 +218,18 @@ impl App {
         self.state.usage_changed();
     }
 
-    /// 뒤에서 한 코어 호출의 답
-    pub fn on_background(&mut self, done: Background) {
+    /// 뒤에서 한 코어 호출의 답. 돌려준 일은 루프가 한다 (이어받은 세션으로 가기)
+    pub fn on_background(&mut self, done: Background) -> Vec<Effect> {
         match done {
+            Background::AgentSessions(result) => {
+                let load = match result {
+                    Ok(r) => crate::adopt::Load::Ready(r),
+                    Err(e) if rpc_code(&e) == Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) => crate::adopt::Load::Failed(t!("app.adopt_unsupported").into_owned()),
+                    Err(e) => crate::adopt::Load::Failed(rpc_message(&e)),
+                };
+                self.state.adopt_loaded(load);
+            }
+            Background::Adopted { agent, key, label, fork, cwd, result } => return self.adopted(agent, key, label, fork, cwd, result),
             Background::Git { cwd, branch } => {
                 self.git_busy.remove(&cwd);
                 self.state.git_branch.insert(cwd.clone(), branch);
@@ -260,6 +286,92 @@ impl App {
                     if let Some(m) = self.mode_busy.get_mut(&session_id) {
                         *m = more - 1;
                     }
+                }
+            }
+        }
+        vec![]
+    }
+
+    /// 이어받기의 답 (ADR-0038): 이어받았으면(fork도) 그 세션으로, 다른 porchr 세션이 가졌으면 그 세션으로, porchr 밖에서 열려 있으면 충돌 창.
+    /// 실패하면 창은 남는다 (다른 줄을 고르거나 id를 고쳐 친다)
+    fn adopted(&mut self, agent: String, key: String, label: String, fork: bool, cwd: Option<String>, result: Result<porchr_proto::rpc::AdoptResult>) -> Vec<Effect> {
+        use porchr_proto::rpc::AdoptStatus;
+        if let Some(ap) = self.state.adopt.as_mut() {
+            ap.busy = None;
+        }
+        match result {
+            Ok(r) => match (r.status, r.session_id) {
+                (AdoptStatus::Adopted | AdoptStatus::Forked, Some(id)) => {
+                    self.state.adopt = None;
+                    let msg = if r.status == AdoptStatus::Forked { t!("app.adopted_fork", name = label, id = short_id(&id)) } else { t!("app.adopted", name = label, id = short_id(&id)) };
+                    self.state.notify(msg);
+                    vec![Effect::SwitchSession(id)]
+                }
+                (AdoptStatus::Taken, Some(id)) => {
+                    self.state.adopt = None;
+                    let owner = self.state.sessions.get(&id).map(crate::sessions::label).unwrap_or_else(|| short_id(&id));
+                    self.state.notify(t!("app.adopt_taken", name = label, owner = owner));
+                    if id == self.state.session_id {
+                        vec![]
+                    } else {
+                        vec![Effect::SwitchSession(id)]
+                    }
+                }
+                (AdoptStatus::OpenElsewhere, _) => {
+                    self.state.adopt_conflict(&agent, &key, &label, cwd, &r.agent_session_id, r.open.as_ref());
+                    vec![]
+                }
+                (status, _) => {
+                    self.state.error(t!("app.adopt_unknown", status = format!("{status:?}"), fork = fork));
+                    vec![]
+                }
+            },
+            Err(e) => {
+                let msg = match rpc_code(&e) {
+                    Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) => t!("app.adopt_unsupported").into_owned(),
+                    _ => t!("app.adopt_failed", name = label, error = rpc_message(&e)).into_owned(),
+                };
+                self.state.error(msg);
+                vec![]
+            }
+        }
+    }
+
+    /// 세션을 fork하고 새 세션으로 간다 (`session.fork`, ADR-0038 결정 5). 새 세션은 프로세스 없이 생기고 첫 질문 때 앞 대화를 이어받아 뜬다.
+    /// `then_prompt`면 그 글을 새 세션에 보낸다 (이어 가기가 막혀 충돌 창에서 fork를 골랐다: 앞 세션 입력창의 그 글은 비운다)
+    async fn fork_session(&mut self, session_id: String, then_prompt: Option<String>) {
+        use porchr_proto::rpc::code;
+        let from = short_id(&session_id);
+        let r = self.client.call_as::<_, porchr_proto::rpc::ForkResult>(method::SESSION_FORK, SessionRef { session_id: session_id.clone() }).await;
+        let r = match r {
+            Ok(r) => r,
+            Err(e) => {
+                let msg = match rpc_code(&e) {
+                    Some(code::SESSION_BUSY) => t!("app.fork_busy", id = from).into_owned(),
+                    Some(code::INVALID_PARAMS) => t!("app.fork_no_conversation", id = from).into_owned(),
+                    Some(code::METHOD_NOT_FOUND) => t!("app.fork_unsupported").into_owned(),
+                    _ => t!("app.fork_failed", id = from, error = rpc_message(&e)).into_owned(),
+                };
+                self.state.error(msg);
+                return;
+            }
+        };
+        if then_prompt.is_some() && session_id == self.state.session_id {
+            self.state.input.clear();
+        }
+        if let Err(e) = self.attach(&r.session_id).await {
+            self.state.error(t!("app.fork_switch_failed", id = short_id(&r.session_id), error = format!("{e:#}")));
+            return;
+        }
+        let hint = self.state.hint(crate::keymap::Action::SessionOther, &t!("app.hint_back"));
+        self.state.notify(t!("app.forked", new = short_id(&r.session_id), old = short_id(&r.forked_from), hint = hint));
+        if let Some(text) = then_prompt {
+            match self.client.call(method::SESSION_PROMPT, PromptParams { session_id: r.session_id.clone(), text: text.clone() }).await {
+                Ok(_) => {}
+                // 보내지 못했으면 그 글은 새 세션 입력창에
+                Err(e) => {
+                    self.state.input.set_text(&text);
+                    self.state.error(t!("app.send_failed", error = format!("{e:#}")));
                 }
             }
         }
@@ -633,7 +745,7 @@ impl App {
         let sid = self.state.session_id.clone();
         match e {
             Effect::Prompt(text) => {
-                match self.client.call(method::SESSION_PROMPT, PromptParams { session_id: sid, text }).await {
+                match self.client.call(method::SESSION_PROMPT, PromptParams { session_id: sid, text: text.clone() }).await {
                     Ok(_) => {
                         self.state.input.clear();
                         // `porchr.opt.normal_after_submit`: INSERT에서 보냈으면 normal로 (보내지 못했으면 그대로)
@@ -641,6 +753,9 @@ impl App {
                             p.after_submit(&mut self.state);
                         }
                     }
+                    // 그 대화가 porchr 밖에서 열려 있어 이어 가지 않았다 (ADR-0038 결정 4): 충돌 창. 글은 입력창에 남는다
+                    Err(e) if rpc_code(&e) == Some(porchr_proto::rpc::code::AGENT_SESSION_OPEN) => self.state.prompt_conflict(text, rpc_message(&e)),
+                    // 기록이 지워졌다·다른 세션이 가졌다: 코어 글(까닭과 할 수 있는 것) 그대로 (세션에도 같은 글의 오류 블록이 남는다)
                     Err(e) => self.state.error(t!("app.send_failed", error = format!("{e:#}"))),
                 }
             }
@@ -853,6 +968,26 @@ impl App {
             }
             Effect::FileSuggestions(query) => self.ask_files(query),
             Effect::PermissionModeNext => self.next_permission_mode(),
+            Effect::LoadAgentSessions(agent) => {
+                let client = self.client.clone();
+                self.background(async move {
+                    let params = porchr_proto::rpc::AgentSessionListParams { agent, cwd: None };
+                    Background::AgentSessions(client.call_as(method::AGENT_SESSION_LIST, params).await)
+                });
+            }
+            Effect::Adopt { agent, key, label, fork, cwd } => {
+                if let Some(ap) = self.state.adopt.as_mut() {
+                    ap.busy = Some(label.clone());
+                }
+                let client = self.client.clone();
+                let permission_mode = self.new_session_mode.clone();
+                self.background(async move {
+                    let params = porchr_proto::rpc::AdoptParams { agent: agent.clone(), agent_session: key.clone(), fork, permission_mode, cwd: cwd.clone() };
+                    let result = client.call_as(method::SESSION_ADOPT, params).await;
+                    Background::Adopted { agent, key, label, fork, cwd, result }
+                });
+            }
+            Effect::ForkSession { session_id, then_prompt } => self.fork_session(session_id, then_prompt).await,
             Effect::SearchQuery(r) => {
                 let res = self.client.call_as::<_, SearchResult>(method::SEARCH_QUERY, r.params()).await.map_err(|e| t!("app.search_failed", error = format!("{e:#}")).into_owned());
                 self.state.search_all.receive(r.gen, res);

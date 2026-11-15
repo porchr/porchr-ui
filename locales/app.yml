@@ -216,3 +216,40 @@ app.mode_unsupported:
 app.mode_change_failed:
   en: "Could not change the permission mode: %{error}"
   ko: "권한 모드를 바꾸지 못했다: %{error}"
+# 에이전트 세션 이어받기·fork (로드맵 U-d2, ADR-0038)
+app.adopted:
+  en: "adopted %{name} → session %{id}"
+  ko: "이어받았다: %{name} → 세션 %{id}"
+app.adopted_fork:
+  en: "adopted %{name} as a fork → session %{id} (the original session is left as it is)"
+  ko: "fork해서 이어받았다: %{name} → 세션 %{id} (원래 세션은 그대로)"
+app.adopt_taken:
+  en: "porchr session %{owner} already has %{name}: went there"
+  ko: "porchr 세션 %{owner}이 이미 %{name}을 가지고 있다: 그리로 갔다"
+app.adopt_unknown:
+  en: "the core answered the adoption with %{status}, which this porchr-ui does not know (fork: %{fork})"
+  ko: "코어가 이어받기에 이 porchr-ui가 모르는 답 %{status}을 했다 (fork: %{fork})"
+app.adopt_failed:
+  en: "did not adopt %{name}: %{error}"
+  ko: "%{name}을 이어받지 못했다: %{error}"
+app.adopt_unsupported:
+  en: "the running core cannot adopt agent sessions (an older core: restart it with `porchr stop` when no turn is running)"
+  ko: "도는 코어가 에이전트 세션 이어받기를 모른다 (옛 코어: 도는 턴이 없을 때 `porchr stop`으로 다시 띄운다)"
+app.forked:
+  en: "forked: new session %{new} (session %{old} is left as it is) · %{hint}"
+  ko: "fork했다: 새 세션 %{new} (앞 세션 %{old}은 그대로) · %{hint}"
+app.fork_busy:
+  en: "did not fork session %{id}: it is in a turn (fork after the turn ends)"
+  ko: "세션 %{id}을 fork하지 않았다: 턴 도중이다 (턴이 끝난 뒤 fork한다)"
+app.fork_no_conversation:
+  en: "did not fork session %{id}: it has no conversation yet (fork after its first prompt)"
+  ko: "세션 %{id}을 fork하지 않았다: 아직 대화가 없다 (첫 질문 뒤에 fork한다)"
+app.fork_unsupported:
+  en: "the running core cannot fork sessions (an older core: restart it with `porchr stop` when no turn is running)"
+  ko: "도는 코어가 세션 fork를 모른다 (옛 코어: 도는 턴이 없을 때 `porchr stop`으로 다시 띄운다)"
+app.fork_failed:
+  en: "did not fork session %{id}: %{error}"
+  ko: "세션 %{id}을 fork하지 못했다: %{error}"
+app.fork_switch_failed:
+  en: "forked to session %{id} but could not open it: %{error}"
+  ko: "세션 %{id}로 fork했지만 열지 못했다: %{error}"

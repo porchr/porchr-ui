@@ -212,6 +212,7 @@ impl UiState {
             yes: vec![Effect::FlowHandoff { report, from_input }],
             alt: None,
             hint: Some(t!("flow_state.confirm_hint").into_owned()),
+            alt_keys: None,
         });
     }
 }

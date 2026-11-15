@@ -17,6 +17,8 @@ pub struct Confirm {
     pub yes: Vec<Effect>,
     /// 둘째 갈래 (`m`·`ㅡ`): sub가 딸린 main을 지울 때 "main만" (로드맵 P4-1). 있으면 안내 줄도 셋
     pub alt: Option<Vec<Effect>>,
+    /// 둘째 갈래의 키 (없으면 `m`·`M`·`ㅡ`). 충돌 창의 fork는 `f`·`F`·`ㄹ` (로드맵 U-d2)
+    pub alt_keys: Option<&'static [char]>,
     /// 아래 안내 줄 (없으면 지우기 확인의 `y·Enter 지우기 · n·Esc 그만두기`)
     pub hint: Option<String>,
 }
@@ -31,6 +33,10 @@ pub enum ConfirmOutcome {
     Wait,
 }
 
+/// 둘째 갈래 키: 지우기의 main만 (기본), 충돌 창의 fork (한글 상태 자모도)
+pub const ALT_MAIN_ONLY: &[char] = &['m', 'M', 'ㅡ'];
+pub const ALT_FORK: &[char] = &['f', 'F', 'ㄹ'];
+
 impl Confirm {
     /// 한글 상태의 ㅛ·ㅜ·ㅡ도 y·n·m으로 받는다
     pub fn key(&self, key: &KeyEvent) -> ConfirmOutcome {
@@ -39,7 +45,7 @@ impl Confirm {
         }
         match key.code {
             KeyCode::Enter | KeyCode::Char('y' | 'Y' | 'ㅛ') => ConfirmOutcome::Yes,
-            KeyCode::Char('m' | 'M' | 'ㅡ') if self.alt.is_some() => ConfirmOutcome::Alt,
+            KeyCode::Char(c) if self.alt.is_some() && self.alt_keys.unwrap_or(ALT_MAIN_ONLY).contains(&c) => ConfirmOutcome::Alt,
             KeyCode::Esc | KeyCode::Char('n' | 'N' | 'ㅜ' | 'q' | 'ㅂ') => ConfirmOutcome::No,
             _ => ConfirmOutcome::Wait,
         }
@@ -157,6 +163,19 @@ pub struct WhichKey {
 mod tests {
     use super::*;
     use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+
+    /// 둘째 갈래 키는 고를 수 있다 (충돌 창의 f fork, 로드맵 U-d2). 기본은 m (지우기의 main만)
+    #[test]
+    fn confirm_alt_keys() {
+        let k = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        let mut c = Confirm { title: String::new(), lines: vec![], yes: vec![], alt: Some(vec![]), hint: None, alt_keys: None };
+        assert_eq!((c.key(&k('m')), c.key(&k('ㅡ')), c.key(&k('f'))), (ConfirmOutcome::Alt, ConfirmOutcome::Alt, ConfirmOutcome::Wait));
+        c.alt_keys = Some(ALT_FORK);
+        assert_eq!((c.key(&k('f')), c.key(&k('ㄹ')), c.key(&k('m'))), (ConfirmOutcome::Alt, ConfirmOutcome::Alt, ConfirmOutcome::Wait));
+        assert_eq!(c.key(&k('y')), ConfirmOutcome::Yes);
+        c.alt = None;
+        assert_eq!(c.key(&k('f')), ConfirmOutcome::Wait, "둘째 갈래가 없으면 그 키도 없다");
+    }
 
     #[test]
     fn list_filters_and_closes() {

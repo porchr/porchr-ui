@@ -191,6 +191,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         draw_search_all(f, full, s);
     }
     draw_folder_pick(f, full, s);
+    draw_adopt(f, full, s);
     draw_list(f, full, s);
     draw_confirm(f, full, s);
     draw_board_edit(f, full, s);
@@ -1369,6 +1370,116 @@ fn draw_folder_pick(f: &mut Frame, area: Rect, s: &mut UiState) {
     lines.push(Line::raw(""));
     let count = if n == 0 { "0/0".to_string() } else { format!("{}/{n}", cursor + 1) };
     lines.push(Line::styled(truncate(&t!("view.folder_hint", count = count), inner_w), hl(Hl::FloatHint)));
+    f.render_widget(Paragraph::new(lines).block(panel), rect);
+    // 입력 줄에 커서 (한글 조합 자리)
+    f.set_cursor_position(Position::new(rect.x + 2 + (str_width(&prompt) + str_width(&shown)) as u16, rect.y + 1));
+}
+
+/// 에이전트 세션 이어받기 창 (로드맵 U-d2, adopt.rs): 고르기 창과 같은 모양. 위에 입력 줄, 줄마다 `이름  폴더 · 고친 때  표시`
+/// (그 대화를 가진 porchr 세션, porchr 밖에서 열림), 아래에 커서 줄 자세히와 Enter가 할 일, 안내 줄 (이어받는 중이면 그것)
+fn draw_adopt(f: &mut Frame, area: Rect, s: &mut UiState) {
+    let Some(ap) = s.adopt.as_mut() else { return };
+    let sessions = &s.sessions;
+    const DETAIL: usize = 4;
+    let w = area.width.saturating_sub(4).clamp(20, 110).min(area.width);
+    // 입력 줄·빈 줄·자세히·빈 줄·안내 줄·테두리
+    let fixed = 1 + 1 + DETAIL + 1 + 1 + 2;
+    let list_h = ap.rows.len().max(1).min((area.height as usize).saturating_sub(fixed).max(1));
+    ap.picker.shown.set(list_h);
+    let h = ((list_h + fixed) as u16).min(area.height);
+    let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
+    clear_rect(f, area, rect);
+    let inner_w = w.saturating_sub(4) as usize;
+    let cli = crate::usage::agent_label(&ap.agent);
+    let panel = Panel::bordered().title(t!("view.adopt_title", cli = cli).into_owned()).border_style(hl(Hl::FloatBorder).add_modifier(Modifier::BOLD)).padding(Padding::horizontal(1));
+    let prompt = t!("view.filter_prompt").into_owned();
+    let shown = truncate_left(ap.text(), inner_w.saturating_sub(str_width(&prompt) + 1));
+    let mut lines = vec![Line::from(vec![Span::styled(prompt.clone(), hl(Hl::PickerPrompt)), Span::raw(shown.clone())])];
+    let n = ap.rows.len();
+    let cursor = ap.picker.cursor.min(n.saturating_sub(1));
+    if n == 0 {
+        let msg = match &ap.load {
+            crate::adopt::Load::Loading => t!("view.adopt_loading", cli = cli).into_owned(),
+            crate::adopt::Load::Failed(e) => t!("view.adopt_list_failed", error = e).into_owned(),
+            crate::adopt::Load::Ready(_) if ap.unreadable().is_some() => t!("view.adopt_unreadable", cli = cli, why = ap.unreadable().unwrap_or_default()).into_owned(),
+            crate::adopt::Load::Ready(_) if ap.text().trim().is_empty() => t!("view.adopt_none", cli = cli).into_owned(),
+            crate::adopt::Load::Ready(_) => t!("view.adopt_no_match").into_owned(),
+        };
+        lines.extend(wrap(&format!("  {msg}"), inner_w).into_iter().take(list_h).map(|l| Line::styled(l, dim())));
+    }
+    let top = ap.top.min(cursor).max(cursor.saturating_sub(list_h.saturating_sub(1)));
+    ap.top = top;
+    let entries = ap.entries();
+    let mark_of = |e: &porchr_proto::rpc::AgentSessionEntry| match (&e.porchr_session_id, &e.open) {
+        (Some(id), _) => {
+            let owner = sessions.get(id).map(crate::sessions::label).unwrap_or_else(|| t!("view.adopt_owner_leaving", id = crate::sessions::short(id)).into_owned());
+            (format!("porchr {owner}"), hl(Hl::TreeCurrent))
+        }
+        (None, Some(o)) => (t!("view.adopt_open_mark", pid = o.pid).into_owned(), hl(Hl::Warn)),
+        (None, None) => (String::new(), Style::new()),
+    };
+    // 표시 칸은 보이는 줄 가운데 가장 넓은 것 (줄마다 이름·폴더 칸이 같은 자리에)
+    let widest = ap.rows.iter().skip(top).take(list_h).map(|&i| str_width(&mark_of(&entries[i]).0)).max().unwrap_or(0);
+    let mark_w = if widest == 0 { 0 } else { (widest + 2).min(inner_w / 3) };
+    for (k, &i) in ap.rows.iter().enumerate().skip(top).take(list_h) {
+        let e = &entries[i];
+        let selected = k == cursor;
+        let (mark_text, mark_style) = mark_of(e);
+        let name_w = ((inner_w.saturating_sub(2 + mark_w)) * 11 / 20).max(8);
+        let name = truncate(&crate::adopt::entry_label(e), name_w);
+        let pad = name_w.saturating_sub(str_width(&name));
+        let tail_w = inner_w.saturating_sub(2 + name_w + mark_w + 2);
+        let tail = truncate(&format!("{} · {}", ap.folder(&e.cwd), crate::search_all::local_time(e.modified_ts)), tail_w);
+        let tail_pad = tail_w.saturating_sub(str_width(&tail));
+        let style = if selected { Style::new().add_modifier(Modifier::BOLD) } else { Style::new() };
+        let cur = if selected { Span::styled("❯ ", hl(Hl::PickerCursor)) } else { Span::raw("  ") };
+        let mut spans = vec![cur, Span::styled(name, style), Span::raw(" ".repeat(pad + 2)), Span::styled(tail, dim())];
+        if !mark_text.is_empty() {
+            spans.push(Span::raw(" ".repeat(tail_pad + 2)));
+            spans.push(Span::styled(truncate(&mark_text, mark_w.saturating_sub(2)), mark_style));
+        }
+        lines.push(Line::from(spans));
+    }
+    while lines.len() < 1 + list_h {
+        lines.push(Line::raw(""));
+    }
+    // 커서 줄 자세히 (네 줄): id·브랜치, 폴더·때, 첫 글, Enter가 할 일
+    lines.push(Line::raw(""));
+    let mut detail: Vec<Line> = vec![];
+    match ap.cursor_entry() {
+        Some(e) => {
+            let branch = e.git_branch.as_deref().map(|b| t!("view.adopt_branch", branch = b).into_owned()).unwrap_or_default();
+            detail.push(Line::styled(truncate(&format!("id {}{branch}", e.agent_session_id), inner_w), dim()));
+            let created = e.created_ts.map(|c| t!("view.adopt_created", at = crate::search_all::local_time(c)).into_owned()).unwrap_or_default();
+            detail.push(Line::styled(truncate(&t!("view.adopt_folder", folder = ap.tilde(&e.cwd), created = created, modified = crate::search_all::local_time(e.modified_ts)), inner_w), dim()));
+            let first = e.first_prompt.as_deref().and_then(|p| p.lines().find(|l| !l.trim().is_empty())).unwrap_or("");
+            detail.push(Line::styled(truncate(&t!("view.adopt_first", text = first), inner_w), dim()));
+            let (todo, st) = match (&e.porchr_session_id, &e.open) {
+                (Some(id), _) if sessions.get(id).is_some() => (t!("view.adopt_enter_owner", name = sessions.get(id).map(crate::sessions::label).unwrap_or_default()).into_owned(), hl(Hl::TreeCurrent)),
+                (Some(id), _) => (t!("view.adopt_enter_leaving", id = crate::sessions::short(id)).into_owned(), hl(Hl::Warn)),
+                (None, Some(o)) => (t!("view.adopt_enter_open", who = crate::adopt::open_text(o, |p| ap.tilde(p))).into_owned(), hl(Hl::Warn)),
+                (None, None) => (t!("view.adopt_enter_adopt").into_owned(), Style::new()),
+            };
+            detail.push(Line::styled(truncate(&todo, inner_w), st));
+        }
+        None if !ap.text().trim().is_empty() => detail.push(Line::styled(truncate(&t!("view.adopt_enter_typed", text = ap.text().trim()), inner_w), Style::new())),
+        None => {}
+    }
+    detail.resize(DETAIL, Line::raw(""));
+    lines.extend(detail);
+    lines.push(Line::raw(""));
+    let foot = match &ap.busy {
+        Some(label) => Line::styled(truncate(&t!("view.adopt_busy", name = label), inner_w), hl(Hl::Info)),
+        None => {
+            let count = if n == 0 { "0/0".to_string() } else { format!("{}/{n}", cursor + 1) };
+            let skipped = match &ap.load {
+                crate::adopt::Load::Ready(r) if r.skipped > 0 => t!("view.adopt_skipped", n = r.skipped).into_owned(),
+                _ => String::new(),
+            };
+            Line::styled(truncate(&t!("view.adopt_hint", count = count, skipped = skipped), inner_w), hl(Hl::FloatHint))
+        }
+    };
+    lines.push(foot);
     f.render_widget(Paragraph::new(lines).block(panel), rect);
     // 입력 줄에 커서 (한글 조합 자리)
     f.set_cursor_position(Position::new(rect.x + 2 + (str_width(&prompt) + str_width(&shown)) as u16, rect.y + 1));
@@ -5241,7 +5352,7 @@ mod tests {
     fn confirm_lines_wrap() {
         let mut s = state_with("multiturn", false);
         let long = "Moves the session to the trash; delete it from there to remove it for good (trash/ in the state folder)";
-        s.confirm = Some(crate::overlay::Confirm { title: " 지우기 ".into(), lines: vec![long.into()], yes: vec![], alt: None, hint: None });
+        s.confirm = Some(crate::overlay::Confirm { title: " 지우기 ".into(), lines: vec![long.into()], yes: vec![], alt: None, hint: None, alt_keys: None });
         let scr = screen(&mut s, 100, 30);
         assert!(scr.contains("(trash/ in the state folder)"), "{scr}");
         assert!(!scr.contains('…'), "자르지 않는다\n{scr}");
