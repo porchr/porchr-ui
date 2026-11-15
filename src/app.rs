@@ -64,8 +64,9 @@ pub struct App {
     notifier: Notifier,
     /// 뒤에서 한 코어 호출의 답 ([`Background`])
     bg_tx: mpsc::UnboundedSender<Background>,
-    /// 브랜치를 읽는 중인 폴더, 마지막으로 읽기 시작한 때 (refresh_git)
+    /// 브랜치를 읽는 중인 폴더, 읽는 중에 또 읽으라고 한 폴더, 마지막으로 읽기 시작한 때 (refresh_git)
     git_busy: std::collections::HashSet<String>,
+    git_again: std::collections::HashSet<String>,
     git_at: std::time::Instant,
     bg_rx: Option<mpsc::UnboundedReceiver<Background>>,
     /// 권한 모드 바꾸기가 코어에서 도는 세션과 그동안 더 누른 수 (Shift+Tab을 빨리 여러 번 눌러도 세션마다 하나씩, 코어가 앞 것의
@@ -100,7 +101,7 @@ impl App {
             }
         };
         let (bg_tx, bg_rx) = mpsc::unbounded_channel();
-        Self { client, paths, state, new_session_mode, plugin, notifier, bg_tx, bg_rx: Some(bg_rx), mode_busy: Default::default(), git_busy: Default::default(), git_at: std::time::Instant::now() }
+        Self { client, paths, state, new_session_mode, plugin, notifier, bg_tx, bg_rx: Some(bg_rx), mode_busy: Default::default(), git_busy: Default::default(), git_again: Default::default(), git_at: std::time::Instant::now() }
     }
 
     /// 뒤에서 한 코어 호출의 답을 받는 쪽 (main.rs 루프가 한 번 가져간다)
@@ -152,7 +153,16 @@ impl App {
     /// 같은 폴더를 읽는 중이면 다시 부르지 않는다
     pub fn refresh_git(&mut self) {
         let cwd = self.state.cwd.clone();
-        if cwd.is_empty() || !self.git_busy.insert(cwd.clone()) {
+        self.refresh_git_in(cwd);
+    }
+
+    /// 읽는 중에 또 부르면 끝난 뒤 한 번 더 읽는다 (턴 끝에 고친 것을 놓치지 않게, 검토 R2)
+    fn refresh_git_in(&mut self, cwd: String) {
+        if cwd.is_empty() {
+            return;
+        }
+        if !self.git_busy.insert(cwd.clone()) {
+            self.git_again.insert(cwd);
             return;
         }
         self.git_at = std::time::Instant::now();
@@ -196,7 +206,10 @@ impl App {
         match done {
             Background::Git { cwd, branch } => {
                 self.git_busy.remove(&cwd);
-                self.state.git_branch.insert(cwd, branch);
+                self.state.git_branch.insert(cwd.clone(), branch);
+                if self.git_again.remove(&cwd) {
+                    self.refresh_git_in(cwd);
+                }
             }
             Background::Files { session_id, query, result } => match result {
                 Ok(r) => {
