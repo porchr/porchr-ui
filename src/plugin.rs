@@ -3274,6 +3274,33 @@ mod tests {
         assert_eq!(st.focus, Focus::Tree, "트리에 남는다 (트리 a와 같다)");
     }
 
+    /// 로드맵 U-d2: `<leader>fa` 이어받기 창 (창이 키를 먼저 받는다), `<leader>bf` 지금 세션 fork, 트리 `c` 커서 세션 fork (트리 밖의 `c`는 바꾸기 연산자 그대로)
+    #[test]
+    fn nvim_adopt_window_and_fork_keys() {
+        let mut h = nvim();
+        let mut st = tree_state();
+        h.start(&mut st);
+        assert_eq!(press(&mut h, &mut st, "<leader>fa"), vec![Effect::LoadAgentSessions("claude".into())], "<leader>fa: 이어받기 창, 목록을 코어에 묻는다");
+        assert!(st.adopt.is_some());
+        press(&mut h, &mut st, "j");
+        assert_eq!(st.adopt.as_ref().map(|a| a.text().to_string()).as_deref(), Some("j"), "창이 모든 키를 먼저 받는다");
+        press(&mut h, &mut st, "<Esc>");
+        assert!(st.adopt.is_none(), "Esc로 닫는다");
+        assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
+        let me = st.session_id.clone();
+        assert_eq!(press(&mut h, &mut st, "<leader>bf"), vec![Effect::ForkSession { session_id: me.clone(), then_prompt: None }], "<leader>bf: 지금 세션 fork");
+        press(&mut h, &mut st, "<leader>e");
+        assert_eq!(press(&mut h, &mut st, "c"), vec![Effect::ForkSession { session_id: me, then_prompt: None }], "트리 c: 커서 세션 (처음엔 지금 세션)");
+        press(&mut h, &mut st, "gg");
+        assert!(press(&mut h, &mut st, "c").is_empty(), "폴더 줄이면 알리기만");
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("세션 줄")), "{:?}", st.notice);
+        press(&mut h, &mut st, "q");
+        press(&mut h, &mut st, "i");
+        press(&mut h, &mut st, "ab cd<Esc>0");
+        press(&mut h, &mut st, "cwxy<Esc>");
+        assert_eq!(st.input.text(), "xy cd", "트리 밖의 c는 바꾸기 연산자 그대로");
+    }
+
     #[test]
     fn nvim_tree_counts_arrows_folders_and_help() {
         let mut h = nvim();
@@ -3311,7 +3338,7 @@ mod tests {
         let l = st.list.as_ref().expect("? 도움말");
         assert_eq!(l.title, " 트리 키 ");
         let keys: Vec<&str> = l.rows.iter().map(|r| r.cells[0].as_str()).collect();
-        assert_eq!(keys, vec!["Ctrl+d", "Ctrl+u", "Enter", "h", "l", "za", "H", "M", "a", "s", "A", "y", "r", "e", "Alt+j", "Alt+k", "d", "V", "Esc", "q", "?"], "{:?}", l.rows);
+        assert_eq!(keys, vec!["Ctrl+d", "Ctrl+u", "Enter", "h", "l", "za", "H", "M", "a", "s", "A", "y", "r", "e", "c", "Alt+j", "Alt+k", "d", "V", "Esc", "q", "?"], "{:?}", l.rows);
         press(&mut h, &mut st, "<Esc>");
         assert!(st.list.is_none());
         // 대화 창에서도 숫자 접두: 화면 줄 이동, 블록 이동
