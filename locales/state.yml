@@ -105,3 +105,6 @@ state.keymap_title_leader:
 state.keymap_empty:
   en: "No matching keys"
   ko: "맞는 키가 없다"
+state.fork_folder_row:
+  en: "Fork works on a session row (this is a folder)"
+  ko: "fork는 세션 줄에서 한다 (폴더 줄이다)"

@@ -342,6 +342,15 @@ keymap.new_session_folder:
 keymap.new_sub_session:
   en: "Sub session (under the current main)"
   ko: "sub 세션 (지금 main 아래)"
+keymap.session_adopt:
+  en: "Adopt an agent session"
+  ko: "에이전트 세션 이어받기"
+keymap.session_fork:
+  en: "Fork session"
+  ko: "세션 fork"
+keymap.tree_fork:
+  en: "Fork session"
+  ko: "세션 fork"
 keymap.tasks_jump:
   en: "Go to background task"
   ko: "백그라운드 작업으로"

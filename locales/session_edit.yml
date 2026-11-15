@@ -29,9 +29,15 @@ session_edit.porchr_id:
 session_edit.agent_id:
   en: "%{agent} session id"
   ko: "%{agent} 세션 id"
+session_edit.agent_id_fork:
+  en: "%{id} at the first prompt (forked: the conversation before comes along)"
+  ko: "첫 질문 때 %{id} (fork: 앞 대화를 이어받아 뜬다)"
+session_edit.forked_from:
+  en: "Forked from"
+  ko: "fork한 앞 세션"
 session_edit.agent_id_unknown:
-  en: "(the core didn't send it)"
-  ko: "(코어가 보내지 않았다)"
+  en: "(not known yet: shown after the first turn ends)"
+  ko: "(아직 모른다: 첫 턴이 끝나면 보인다)"
 session_edit.agent_id_not_started:
   en: "(not started yet)"
   ko: "(아직 띄우지 않았다)"

@@ -21,6 +21,7 @@ mod discover;
 mod edit;
 mod editor;
 mod flow_state;
+mod adopt;
 mod folder_pick;
 mod git;
 mod icons;
@@ -408,6 +409,7 @@ async fn run(
                             && !app.state.cmdline_paste(&text)
                             && !app.state.search_all.paste(&text, std::time::Instant::now())
                             && !app.state.folder_paste(&text)
+                            && !app.state.adopt_paste(&text)
                             && !app.state.board_edit_paste(&text)
                             && !app.state.rename_paste(&text)
                             && !app.state.ask_paste(&text)
@@ -446,7 +448,12 @@ async fn run(
                     notes = Some(rx);
                 }
             }
-            Some(done) = background.recv() => app.on_background(done),
+            Some(done) = background.recv() => {
+                let effects = app.on_background(done);
+                if let After::Quit = apply(app, effects, &mut notes).await {
+                    return Ok(());
+                }
+            }
             _ = tick.tick() => app.tick(),
         }
     }

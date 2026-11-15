@@ -182,6 +182,8 @@ pub enum Action {
     PermissionModeNext,
     /// 트리 커서 줄 세션의 이름 바꾸기 (neo-tree `r`)
     TreeRename,
+    /// 트리 커서 줄 세션을 fork (로드맵 U-d2, ADR-0038 결정 5): 같은 폴더에 새 세션, 그 대화는 커서 세션의 대화를 이어받는다
+    TreeFork,
     /// 트리 커서 줄을 같은 묶음의 아래·위 줄과 맞바꾼다 (로드맵 U-a, 차례는 코어가 가진다)
     TreeMoveDown,
     TreeMoveUp,
@@ -202,6 +204,10 @@ pub enum Action {
     NewSession,
     /// 폴더를 골라 새 세션 (로드맵 5b T8, folder_pick.rs): 세션을 연 폴더(최근 순)나 경로를 친다. 내장 키는 없다
     NewSessionFolder,
+    /// 에이전트 세션 이어받기 창 (로드맵 U-d2, ADR-0038, adopt.rs): 그 CLI 기록의 세션을 고르거나 id·이름을 친다. 내장 키는 없다
+    SessionAdopt,
+    /// 지금 세션 fork (로드맵 U-d2, ADR-0038 결정 5): 같은 폴더에 새 세션, 그 대화는 이 세션의 대화를 이어받는다. 내장 키는 없다
+    SessionFork,
     /// 지금 세션의 폴더에 sub 세션: 지금 세션이 main이면 그 아래, sub면 그 main 아래 (로드맵 P4-1, ADR-0018). 내장 키는 없다
     NewSubSession,
     /// 도는 백그라운드 작업을 띄운 도구 블록으로 (로드맵 8b3). 누를 때마다 다음 작업으로 돈다. 내장 키는 없다
@@ -417,6 +423,7 @@ impl Action {
         Action::UsageView,
         Action::PermissionModeNext,
         Action::TreeRename,
+        Action::TreeFork,
         Action::TreeMoveDown,
         Action::TreeMoveUp,
         Action::SessionNextWaiting,
@@ -436,6 +443,8 @@ impl Action {
         Action::NewSession,
         Action::NewSessionFolder,
         Action::NewSubSession,
+        Action::SessionAdopt,
+        Action::SessionFork,
         Action::TasksJump,
         Action::SubsJump,
         Action::FlowView,
@@ -577,6 +586,7 @@ impl Action {
             Action::PermissionModeNext => "permission_mode.next",
             Action::SessionYank => "session.yank",
             Action::TreeRename => "tree.rename",
+            Action::TreeFork => "tree.fork",
             Action::TreeMoveDown => "tree.move_down",
             Action::TreeMoveUp => "tree.move_up",
             Action::SessionNextWaiting => "session.next_waiting",
@@ -596,6 +606,8 @@ impl Action {
             Action::NewSession => "session.new",
             Action::NewSessionFolder => "session.new_folder",
             Action::NewSubSession => "session.new_sub",
+            Action::SessionAdopt => "session.adopt",
+            Action::SessionFork => "session.fork",
             Action::TasksJump => "tasks.jump",
             Action::SubsJump => "subs.jump",
             Action::FlowView => "flow.view",
@@ -748,6 +760,7 @@ impl Action {
             Action::PermissionModeNext => t!("keymap.permission_mode_next"),
             Action::SessionYank => t!("keymap.session_yank"),
             Action::TreeRename => t!("keymap.tree_rename"),
+            Action::TreeFork => t!("keymap.tree_fork"),
             Action::TreeMoveDown => t!("keymap.tree_move_down"),
             Action::TreeMoveUp => t!("keymap.tree_move_up"),
             Action::SessionNextWaiting => t!("keymap.session_next_waiting"),
@@ -767,6 +780,8 @@ impl Action {
             Action::NewSession => t!("keymap.new_session"),
             Action::NewSessionFolder => t!("keymap.new_session_folder"),
             Action::NewSubSession => t!("keymap.new_sub_session"),
+            Action::SessionAdopt => t!("keymap.session_adopt"),
+            Action::SessionFork => t!("keymap.session_fork"),
             Action::TasksJump => t!("keymap.tasks_jump"),
             Action::SubsJump => t!("keymap.subs_jump"),
             Action::FlowView => t!("keymap.flow_view"),

@@ -146,6 +146,14 @@ pub enum Effect {
     FileSuggestions(String),
     /// 권한 모드를 다음 것으로 (`session.permission_mode.set`, Shift+Tab, 로드맵 U-b). 답은 뒤에서 온다
     PermissionModeNext,
+    /// 이어받기 창의 목록을 코어에 묻는다 (`agent_session.list`, 뒤에서. 답은 `adopt_loaded`): 에이전트 이름
+    LoadAgentSessions(String),
+    /// 에이전트 세션을 이어받는다 (`session.adopt`, 뒤에서: 앞 대화를 받을 때까지 30초까지 걸린다). `key`는 id나 이름, `label`은 보이는 이름,
+    /// `fork`면 원래 세션은 그대로 두고 fork해서, `cwd`는 기록을 읽지 못했을 때 그 세션의 시작 폴더로 줄 폴더
+    Adopt { agent: String, key: String, label: String, fork: bool, cwd: Option<String> },
+    /// 세션을 fork하고 새 세션으로 간다 (`session.fork`, 로드맵 U-d2, ADR-0038 결정 5). `then_prompt`: 그 글을 새 세션에 보낸다
+    /// (이어 가기가 막혀 충돌 창에서 fork를 골랐다: 보내려던 글. 앞 세션의 입력창은 비운다)
+    ForkSession { session_id: String, then_prompt: Option<String> },
     /// 앞 세션(`/clear` 앞)의 보드를 읽어 가져오기 창을 연다 (`board.get`)
     BoardCopyOpen(String),
     /// 그 세션 보드의 항목들을 이 세션 보드에 복사한다 (`board.copy`)
@@ -341,6 +349,8 @@ pub struct UiState {
     pub setup: crate::setup::SetupWin,
     /// 폴더 골라 새 세션 창 (로드맵 5b T8, folder_pick.rs). 열려 있으면 모든 키를 먼저 받는다
     pub folder_pick: Option<crate::folder_pick::FolderPick>,
+    /// 에이전트 세션 이어받기 창 (로드맵 U-d2, adopt.rs). 열려 있으면 모든 키를 먼저 받는다 (충돌 창이 그 위에 뜬다)
+    pub adopt: Option<crate::adopt::AdoptPick>,
     /// 세션 찾기 창에서 고른 곳 (그 세션의 그 seq가 오면 간다). 다른 세션이면 그 세션으로 바꾼 뒤에 (`--seq`도)
     pub pending_hit: Option<porchr_proto::rpc::SearchHit>,
     /// 고른 곳으로 가기 전에 이 seq까지 받는다 (구독한 때의 마지막 seq: 그 메시지의 뒷조각까지 온 뒤에 찾는다)
@@ -440,6 +450,7 @@ impl UiState {
             search_all: Default::default(),
             setup: Default::default(),
             folder_pick: None,
+            adopt: None,
             pending_hit: None,
             pending_wait: 0,
             replay_seq: 0,
@@ -997,6 +1008,9 @@ impl UiState {
                 }
             });
         }
+        if let Some(effects) = self.adopt_key(key) {
+            return Some(effects);
+        }
         self.picker_key(key)
     }
 
@@ -1347,7 +1361,7 @@ impl UiState {
             lines.push(t!("state.delete_subs_note", n = extra).into_owned());
             vec![Effect::DeleteSessionsKeepSubs(ids.clone())]
         });
-        self.confirm = Some(Confirm { title: t!("state.delete_title", n = ids.len()).into_owned(), lines, yes: vec![Effect::DeleteSessions(ids)], alt, hint: None });
+        self.confirm = Some(Confirm { title: t!("state.delete_title", n = ids.len()).into_owned(), lines, yes: vec![Effect::DeleteSessions(ids)], alt, hint: None, alt_keys: None });
     }
 
     /// 이름 바꾸기 창을 연다 (목록에 없는 세션이면 알린다)
@@ -1878,6 +1892,7 @@ impl UiState {
             | Action::TreeYank
             | Action::TreeToggleWidth
             | Action::TreeRename
+            | Action::TreeFork
             | Action::TreeMoveDown
             | Action::TreeMoveUp
                 if self.focus != Focus::Tree => {}
@@ -1925,6 +1940,11 @@ impl UiState {
             Action::TreeRename => match self.tree.cursor_key(&self.sessions) {
                 Some(crate::tree::Key::Session(id)) => self.open_rename(&id),
                 Some(crate::tree::Key::Folder(_)) => self.notify(t!("session_edit.folder_row")),
+                None => self.notify(t!("state.no_sessions")),
+            },
+            Action::TreeFork => match self.tree.cursor_key(&self.sessions) {
+                Some(crate::tree::Key::Session(id)) => return Some(Effect::ForkSession { session_id: id, then_prompt: None }),
+                Some(crate::tree::Key::Folder(_)) => self.notify(t!("state.fork_folder_row")),
                 None => self.notify(t!("state.no_sessions")),
             },
             Action::TreeScopeMain => self.tree.toggle_main_only(&self.sessions),
@@ -2012,6 +2032,8 @@ impl UiState {
             Action::Cancel => return Some(Effect::Cancel),
             Action::NewSession => return Some(Effect::NewSession(None)),
             Action::NewSubSession => return self.new_sub_session(),
+            Action::SessionFork => return Some(Effect::ForkSession { session_id: self.session_id.clone(), then_prompt: None }),
+            Action::SessionAdopt => return self.open_adopt(),
             // 상대 경로는 지금 세션의 폴더에서, ~는 집 폴더 (folder_pick.rs)
             Action::TasksJump => self.tasks_jump(),
             Action::SubsJump => return self.subs_jump(),
@@ -2522,6 +2544,29 @@ mod tests {
         s.handle(Action::TreeFirst);
         assert_eq!(s.handle(Action::TreeNewSub), None, "폴더 줄");
         assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("main 줄")), "{:?}", s.notice);
+    }
+
+    /// fork (로드맵 U-d2, ADR-0038 결정 5): `session.fork`는 지금 세션, 트리 `tree.fork`(porchr-nvim `c`)는 커서 줄 세션 (폴더 줄은 알리기만, 트리 밖에서는 아무것도)
+    #[test]
+    fn fork_the_current_or_the_cursor_session() {
+        use crate::sessions::tests::info;
+        use porchr_proto::SessionState::Idle;
+        let mut s = fresh();
+        s.sessions.set_all(vec![info("s", Idle, 1, 1), info("o", Idle, 2, 2)]);
+        assert_eq!(s.handle(Action::SessionFork), Some(Effect::ForkSession { session_id: "s".into(), then_prompt: None }));
+        assert_eq!(s.handle(Action::TreeFork), None, "트리 밖에서는 트리 동작을 하지 않는다");
+        s.open_tree();
+        s.set_focus(Focus::Tree);
+        assert_eq!(s.handle(Action::TreeFork), Some(Effect::ForkSession { session_id: "s".into(), then_prompt: None }), "커서 줄 세션 (처음엔 지금 세션)");
+        s.handle(Action::TreeFirst);
+        assert_eq!(s.handle(Action::TreeFork), None, "폴더 줄");
+        assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("세션 줄")), "{:?}", s.notice);
+        assert_eq!(s.handle(Action::SessionAdopt), Some(Effect::LoadAgentSessions("claude".into())), "이어받기 창");
+        assert!(s.adopt.is_some());
+        assert_eq!(press(&mut s, key(KeyCode::Char('x'))), vec![], "열려 있으면 글자는 창으로");
+        assert!(s.input.is_empty());
+        press(&mut s, key(KeyCode::Esc));
+        assert!(s.adopt.is_none(), "Esc로 닫는다");
     }
 
     #[test]

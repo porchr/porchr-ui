@@ -88,10 +88,12 @@ impl UiState {
                 self.board_add_block();
                 return None;
             }
-            // 앞 세션은 `/clear`로 이 세션을 연 세션 하나 (ADR-0033), 아니면 흐름의 앞 단계 세션 (ADR-0036 결정 7, 로드맵 P4-3b)
+            // 앞 세션은 `/clear`로 이 세션을 연 세션 하나 (ADR-0033), fork한 앞 세션 (ADR-0038 결정 5, 로드맵 U-d2),
+            // 아니면 흐름의 앞 단계 세션 (ADR-0036 결정 7, 로드맵 P4-3b)
             Action::BoardCopyPrev => {
-                let cleared = self.sessions.get(&self.session_id).and_then(|i| i.cleared_from.clone());
-                match cleared.or_else(|| self.prev_step_session()) {
+                let me = self.sessions.get(&self.session_id);
+                let before = me.and_then(|i| i.cleared_from.clone()).or_else(|| me.and_then(|i| i.forked_from.clone()));
+                match before.or_else(|| self.prev_step_session()) {
                     Some(from) => return Some(Effect::BoardCopyOpen(from)),
                     None => self.notify(t!("board_state.no_prev_session")),
                 }
@@ -169,6 +171,7 @@ impl UiState {
                         yes: vec![Effect::BoardRemove(i.id.clone())],
                         alt: None,
                         hint: None,
+                        alt_keys: None,
                     });
                 }
                 (None, Some(sec)) => match sec.source {
@@ -183,6 +186,7 @@ impl UiState {
                             yes: vec![Effect::BoardSectionRemove(sec.kind.name().to_string())],
                             alt: None,
                             hint: None,
+                            alt_keys: None,
                         });
                     }
                 },
@@ -229,11 +233,15 @@ impl UiState {
         flow.steps.iter().find(|s| s.index + 1 == me.index).map(|s| s.session_id.clone())
     }
 
-    /// 가져오기 창 제목의 "어떤 앞 세션인가": `/clear` 앞, 앞 단계 1 "요청 파악"
+    /// 가져오기 창 제목의 "어떤 앞 세션인가": `/clear` 앞, fork 앞, 앞 단계 1 "요청 파악"
     fn copy_source_why(&self, from: &str) -> String {
+        let me = self.sessions.get(&self.session_id);
+        if me.and_then(|i| i.cleared_from.as_deref()) != Some(from) && me.and_then(|i| i.forked_from.as_deref()) == Some(from) {
+            return t!("board_state.why_fork").into_owned();
+        }
         let step = self.sessions.flow_of(from).and_then(|f| crate::flow_state::step_of(f, from));
         match step {
-            Some(s) if self.sessions.get(&self.session_id).and_then(|i| i.cleared_from.as_deref()) != Some(from) => {
+            Some(s) if me.and_then(|i| i.cleared_from.as_deref()) != Some(from) => {
                 t!("board_state.why_step", index = s.index, name = s.name).into_owned()
             }
             _ => t!("board_state.why_clear").into_owned(),
@@ -475,6 +483,26 @@ mod tests {
         t.apply(&raw(1, EventBody::SessionCleared(SessionCleared { cleared_from: Some("old-0001".into()), ..Default::default() })));
         assert_eq!(t.items[0].cleared_target(), Some("old-0001"), "새 세션 맨 앞 줄은 앞 세션으로");
         assert!(!t.items[0].foldable(), "접는 블록이 아니다");
+    }
+
+    /// fork (ADR-0038 결정 5, 로드맵 U-d2): 이어짐 줄은 `/clear` 줄처럼 Enter로 그 세션에, fork한 세션의 보드 P는 앞 세션에서 가져온다
+    #[test]
+    fn fork_link_line_and_board_copy_from_the_forked_session() {
+        use porchr_proto::{SessionForked, SessionState::Idle};
+        let mut s = state();
+        s.screen_width = 140;
+        let mut t = crate::model::Transcript::default();
+        t.apply(&raw(1, EventBody::SessionForked(SessionForked { forked_from: Some("aaaa0001".into()), ..Default::default() })));
+        t.apply(&raw(2, EventBody::SessionForked(SessionForked { forked_to: Some("bbbb0002".into()), ..Default::default() })));
+        assert_eq!((t.items[0].cleared_target(), t.items[1].cleared_target()), (Some("aaaa0001"), Some("bbbb0002")), "새 세션 맨 앞은 앞 세션, 앞 세션 끝은 새 세션");
+        assert_eq!(crate::view::item_source(&t.items[0], "/w").as_deref(), Some("aaaa0001"), "복사하면 세션 id");
+        assert!(!t.items[0].foldable());
+        let mut me = crate::sessions::tests::info("s", Idle, 1, 1);
+        me.forked_from = Some("aaaa0001".into());
+        s.sessions.set_all(vec![me, crate::sessions::tests::info("aaaa0001", Idle, 1, 1)]);
+        assert_eq!(s.handle(Action::BoardCopyPrev), Some(Effect::BoardCopyOpen("aaaa0001".into())), "fork한 앞 세션 보드");
+        s.open_board_copy("aaaa0001", &Board { items: vec![item("b1", BoardKind::Decision, "정한 것", false, Some(3))], ..Default::default() });
+        assert!(s.list.as_ref().is_some_and(|l| l.title.contains("(fork 앞)에서 가져오기")), "{:?}", s.list.as_ref().map(|l| &l.title));
     }
 
     /// 흐름의 다음 단계면 앞 단계 세션 보드에서 가져온다 (로드맵 P4-3b, ADR-0036 결정 7). `/clear`로 연 세션이면 그쪽이 먼저

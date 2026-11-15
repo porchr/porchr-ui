@@ -1,0 +1,29 @@
+_version: 2
+# 에이전트 세션 이어받기 창 (로드맵 U-d2, ADR-0038, adopt.rs)
+adopt.type_id:
+  en: "Type the agent session id or name (Claude Code `/status` shows both), then Enter"
+  ko: "에이전트 세션 id나 이름을 치고 Enter (Claude Code `/status`에 둘 다 보인다)"
+adopt.owner_leaving:
+  en: "porchr session %{id} is being removed and its claude is still writing this conversation: try again after it is removed"
+  ko: "지우는 중인 porchr 세션 %{id}의 claude가 아직 이 대화를 쓴다: 지우기가 끝난 뒤 다시 한다"
+adopt.owner_is_here:
+  en: "This session already has that conversation"
+  ko: "지금 세션이 이미 그 대화를 가지고 있다"
+adopt.open_unknown:
+  en: "A process outside porchr"
+  ko: "porchr 밖의 프로세스"
+adopt.conflict_title:
+  en: " open outside porchr "
+  ko: " porchr 밖에서 열려 있다 "
+adopt.conflict_line:
+  en: "Agent session %{name} (%{id}) is open outside porchr: %{who}"
+  ko: "에이전트 세션 %{name} (%{id})이 porchr 밖에서 열려 있다: %{who}"
+adopt.conflict_why:
+  en: "Continuing it here too would mix the two conversations. Close that process and try again, or fork it: a new conversation that carries this one (the original is left as it is)."
+  ko: "여기서도 이으면 두 대화가 섞인다. 그 프로세스를 닫은 뒤 다시 하거나, fork로 이 대화를 이어받은 새 대화를 낸다 (원래 세션은 그대로)."
+adopt.conflict_hint:
+  en: "Y·Enter again (after closing it) · f fork · n·Esc cancel"
+  ko: "y·Enter 닫은 뒤 다시 · f fork · n·Esc 그만"
+adopt.prompt_conflict_hint:
+  en: "Y·Enter send again (after closing it) · f fork and send · n·Esc cancel"
+  ko: "y·Enter 닫은 뒤 다시 보내기 · f fork해서 보내기 · n·Esc 그만"
