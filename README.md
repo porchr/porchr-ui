@@ -172,7 +172,7 @@ The answer pane, the search window, the folder picker, the first-run window and 
 ### Subscription usage
 
 - Action `usage.view` (porchr-nvim `<leader>au`, no built-in key): a floating window with the latest subscription usage the core collected, per agent. For Claude Code: per window (5-hour, 7-day, and others depending on the account) the used share · time left and reset time · state, extra usage (its state and why it is off), when it was received, and which session reported it. Window names and state words are exactly what Claude Code gave. New values redraw it while it is open. Esc or Enter closes it
-- The source is the `rate_limit_event` Claude Code emits when it calls its API (only when a value changes at 1% granularity). So it is empty until some session has called the API. porchr does not call the provider's API itself. Claude Code's `get_usage` control request is marked "experimental, may change", so it isn't used
+- The source is the `rate_limit_event` Claude Code emits when the limit values in an API response change (at 1% granularity; not on every response). So it is empty until some session has called the API. porchr does not call the provider's API itself. Claude Code's `get_usage` control request is marked "experimental, may change", so it isn't used
 - It survives a core restart (`usage.json` in the core's state folder). With an old core (no `usage.get`) only the current session's value shows
 
 ### Changing the permission mode in a session

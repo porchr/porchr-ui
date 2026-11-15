@@ -172,7 +172,7 @@ porchr ui [SESSION] [OPTIONS]
 ### 구독 사용량
 
 - 동작 `usage.view` (porchr-nvim `<leader>au`, 내장 키 없음): 에이전트마다 코어가 모은 가장 최근 구독 사용량을 떠 있는 창에 보인다. Claude Code는 5시간·7일 창(과 계정에 따라 다른 창)마다 쓴 비율 · 풀릴 때까지 남은 시간과 풀리는 시각 · 상태, 추가 사용량(상태와 못 쓰는 까닭), 받은 때, 알린 세션. 창 이름·상태 글은 Claude Code가 준 그대로다. 떠 있는 동안 새 값이 오면 다시 그린다. Esc·Enter로 닫는다
-- 출처는 Claude Code가 API를 부를 때마다 내는 `rate_limit_event`이다 (값이 1% 단위로 바뀔 때만 온다). 그래서 아무 세션도 API를 부르기 전에는 비어 있다. porchr가 회사 API를 따로 부르지 않는다. Claude Code의 `get_usage` 제어 요청은 "실험, 바뀔 수 있다"라 쓰지 않는다
+- 출처는 Claude Code가 API 응답의 한도 값이 바뀌었을 때(1% 단위) 내는 `rate_limit_event`이다 (응답마다가 아니다). 그래서 아무 세션도 API를 부르기 전에는 비어 있다. porchr가 회사 API를 따로 부르지 않는다. Claude Code의 `get_usage` 제어 요청은 "실험, 바뀔 수 있다"라 쓰지 않는다
 - 코어가 다시 떠도 남는다 (코어 state 폴더의 `usage.json`). 옛 코어(`usage.get`이 없다)면 지금 세션의 값만 보인다
 
 ### 세션 안에서 권한 모드 바꾸기
