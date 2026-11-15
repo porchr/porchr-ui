@@ -116,8 +116,9 @@ groups! {
     Yank = Def::Style(s().bg(Color::Yellow).fg(Color::Black));
 
     // ── 머리줄 ──
-    /// 머리줄의 보통 글과 ` | ` (로드맵 U-c: 사용자 Claude Code 상태줄처럼 한 톤 가라앉은 색)
-    HeaderText = Def::Style(fg(Color::Gray));
+    /// 머리줄의 보통 글과 ` | ` (로드맵 U-c). 기본은 보통 글을 따라간다 (터미널 팔레트의 고정 색이면 밝은 터미널에서 안 보인다, 검토 R1).
+    /// 내장 catppuccin 둘은 사용자 Claude Code 상태줄처럼 한 톤 가라앉은 색(overlay2)
+    HeaderText = link(Hl::Normal);
     /// 맨 앞 모델 이름 `[Opus 5.5]`
     HeaderTitle = link(Hl::HeaderText);
     /// 버전 경고, 코어와 연결 끊김

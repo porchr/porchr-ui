@@ -33,11 +33,6 @@ impl Usage {
     pub fn update(&mut self, u: AgentUsage) {
         self.agents.insert(u.agent.clone(), u);
     }
-
-    /// 이 에이전트의 가장 최근 값. 코어가 모은 것이 없으면 `own`(지금 세션이 받은 것)
-    pub fn latest<'a>(&'a self, agent: &str, own: Option<&'a RateLimit>) -> Option<&'a RateLimit> {
-        self.agents.get(agent).map(|u| &u.rate_limit).or(own)
-    }
 }
 
 /// 창 하나의 값 (새 모양 `windows`가 먼저, 옛 기록이면 `fiveHour`·`sevenDay`)
@@ -68,6 +63,16 @@ pub fn windows(r: &RateLimit) -> Vec<(String, WindowView)> {
         return r.windows.iter().map(|w| (w.name.clone(), WindowView { utilization: w.utilization, resets_at: w.resets_at, status: w.status.clone() })).collect();
     }
     [FIVE_HOUR, SEVEN_DAY].iter().filter_map(|n| window(r, n).map(|w| (n.to_string(), w))).collect()
+}
+
+/// 풀리는 때가 없는 옛 기록(U-c 전)의 창이 낡았나: 받은 때에서 그 창의 길이(5시간·7일)가 지났다
+pub fn stale_legacy(name: &str, received: u64, now: u64) -> bool {
+    let len = match name {
+        FIVE_HOUR => 5 * 3_600,
+        SEVEN_DAY => 7 * 86_400,
+        _ => return false,
+    };
+    received + len <= now
 }
 
 /// 풀릴 때까지 남은 시간: `2d5h`, `3h12m`, `12m` (사용자 Claude Code 상태줄과 같은 모양). 지났으면 None
@@ -234,17 +239,10 @@ mod tests {
         assert_eq!(window(&old, SEVEN_DAY).unwrap().resets_at, None);
         assert_eq!(windows(&old).len(), 2);
         assert_eq!(window(&RateLimit::default(), FIVE_HOUR), None);
-    }
-
-    #[test]
-    fn latest_prefers_the_core_value() {
-        let mut u = Usage::default();
-        let own = RateLimit { five_hour: Some(0.01), ..Default::default() };
-        assert_eq!(u.latest("claude", Some(&own)), Some(&own), "코어가 모은 것이 없으면 이 세션 값");
-        let core = RateLimit { five_hour: Some(0.3), ..Default::default() };
-        u.update(AgentUsage { agent: "claude".into(), rate_limit: core.clone(), ts: 1, session_id: "s".into() });
-        assert_eq!(u.latest("claude", Some(&own)), Some(&core));
-        assert_eq!(u.latest("other", None), None);
+        // 옛 기록의 창은 받은 때에서 창 길이가 지나면 낡았다 (검토 R6)
+        assert!(!stale_legacy(FIVE_HOUR, 1_000, 1_000 + 5 * 3_600 - 1) && stale_legacy(FIVE_HOUR, 1_000, 1_000 + 5 * 3_600));
+        assert!(!stale_legacy(SEVEN_DAY, 0, 6 * 86_400) && stale_legacy(SEVEN_DAY, 0, 7 * 86_400));
+        assert!(!stale_legacy("other", 0, u64::MAX / 2));
     }
 
     #[test]
@@ -269,5 +267,10 @@ mod tests {
         assert!(matches!(l.kind, ListKind::Usage));
         let none = panel(&Usage::default(), None, &crate::sessions::Sessions::default(), now);
         assert!(none.rows.is_empty() && none.empty.contains("아직"), "{}", none.empty);
+        let old = Usage { unsupported: true, ..Default::default() };
+        assert!(panel(&old, None, &crate::sessions::Sessions::default(), now).empty.contains("usage.get을 모른다"), "옛 코어");
+        let own = RateLimit { five_hour: Some(0.04), ..Default::default() };
+        let rows = panel(&old, Some(("claude", &own)), &crate::sessions::Sessions::default(), now).rows;
+        assert!(rows.iter().any(|r| r.cells.join("|") == "  5시간|4%") && rows.iter().any(|r| r.cells[1].contains("이 세션 값만")), "옛 코어면 이 세션 값");
     }
 }

@@ -1452,19 +1452,25 @@ fn header_left(s: &UiState, now: u64) -> Vec<HeaderPart> {
         v.push(HeaderPart::new(4, vec![Span::styled(b.clone(), text)]));
     }
     if let Some(r) = st.context_ratio() {
-        let style = if r >= 0.8 { hl(Hl::UsageHigh) } else { text };
-        // Claude Code 상태줄처럼 0.5에서 올리고 0~100에서 자른다
-        let ctx = format!("{}%", (r * 100.0 + 0.5).floor().clamp(0.0, 100.0) as u64);
-        v.push(HeaderPart::new(8, vec![Span::styled(t!("view.header_ctx", pct = ctx).into_owned(), style)]));
+        // Claude Code 상태줄처럼 0.5에서 올리고 0~100에서 자른다. 색도 보이는 값으로 (검토 R9)
+        let ctx = (r * 100.0 + 0.5).floor().clamp(0.0, 100.0) as u64;
+        let style = if ctx >= 80 { hl(Hl::UsageHigh) } else { text };
+        v.push(HeaderPart::new(8, vec![Span::styled(t!("view.header_ctx", pct = format!("{ctx}%")).into_owned(), style)]));
     }
     let agent = s.sessions.get(&s.session_id).map(|i| i.agent.as_str()).unwrap_or("claude");
-    if let Some(r) = s.usage.latest(agent, st.rate_limit.as_ref()) {
+    // 코어가 모은 값, 없으면(옛 코어, 올린 직후) 이 세션이 받은 값. (값, 받은 때 초)
+    let limits = match s.usage.agents.get(agent) {
+        Some(u) => Some((&u.rate_limit, u.ts / 1000)),
+        None => st.rate_limit.as_ref().map(|r| (r, st.rate_limit_ts.unwrap_or(0) / 1000)),
+    };
+    if let Some((r, received)) = limits {
         for name in [crate::usage::FIVE_HOUR, crate::usage::SEVEN_DAY] {
             let Some(w) = crate::usage::window(r, name) else { continue };
             let Some(u) = w.utilization else { continue };
-            // 풀리는 때가 지난 창은 낡은 값이라 뺀다 (Claude Code 상태줄과 같다). 쓴 비율은 100%에서 자른다 (같다)
+            // 풀리는 때가 지난 창은 낡은 값이라 뺀다 (Claude Code 상태줄과 같다). 쓴 비율은 100%에서 자른다 (같다).
+            // 풀리는 때가 없는 옛 기록(U-c 전)은 받은 때에서 창 길이가 지났으면 뺀다 (검토 R6)
             let left = w.resets_at.map(|t| crate::usage::countdown(t, now).map(|l| (t, l)));
-            if matches!(left, Some(None)) {
+            if matches!(left, Some(None)) || (left.is_none() && crate::usage::stale_legacy(name, received, now)) {
                 continue;
             }
             let u = Some(u.min(1.0));
@@ -3197,6 +3203,10 @@ mod tests {
                 break;
             }
         }
+        // 녹화의 rate_limit은 풀리는 때가 없는 옛 모양이라 받은 때가 오래면 머리줄에서 빠진다: 방금 받은 것으로 친다
+        if s.transcript.status.rate_limit.is_some() {
+            s.transcript.status.rate_limit_ts = Some(crate::usage::now_secs() * 1000);
+        }
         s
     }
 
@@ -3614,7 +3624,7 @@ mod tests {
         assert_eq!(color_of(&t, "(3h12m)"), crate::theme::hl(Hl::Warn).fg.unwrap(), "12시간 안은 주의 색");
         assert_eq!(color_of(&t, "(3d4h)"), crate::theme::hl(Hl::Dim).fg.unwrap(), "그 밖은 흐리게");
         assert_eq!(color_of(&t, "high "), crate::theme::hl(Hl::Warn).fg.unwrap(), "effort high");
-        assert_eq!(color_of(&t, "sandbox"), crate::theme::hl(Hl::HeaderText).fg.unwrap());
+        assert_eq!(color_of(&t, "sandbox"), Color::Reset, "글은 보통 글 색 (terminal 테마는 터미널 기본 글자색, 검토 R1)");
         // 막힌 창은 경고 색
         s.usage.update(AgentUsage { agent: "claude".into(), rate_limit: usage("rejected"), ts: 2, session_id: "bbbbbbbb-2".into() });
         t.draw(|f| draw(f, &mut s)).unwrap();
@@ -3648,6 +3658,11 @@ mod tests {
         s.usage.update(AgentUsage { agent: "claude".into(), rate_limit: r, ts: 3, session_id: "bbbbbbbb-2".into() });
         let h = header_of(&screen(&mut s, 160, 10), "지금 세션 이름").1.to_string();
         assert!(!h.contains("ses ") && h.contains("ctx 3% | wk 100% (3d4h)"), "{h}");
+        // 코어가 모은 값이 없으면 이 세션 값. 풀리는 때가 없는 옛 기록은 받은 때에서 창 길이가 지나면 뺀다 (검토 R6)
+        s.usage.agents.clear();
+        s.transcript.status.rate_limit_ts = Some((now - 6 * 3600) * 1000);
+        let h = header_of(&screen(&mut s, 160, 10), "지금 세션 이름").1.to_string();
+        assert!(!h.contains("ses ") && h.contains("ctx 3% | wk 9% | eff"), "옛 5시간 값은 6시간 뒤면 빠지고 7일 값은 남는다: {h}");
         // 브랜치를 모르는 폴더(저장소가 아니다)면 칸이 없다
         s.git_branch.insert(CWD.into(), None);
         assert!(header_of(&screen(&mut s, 160, 10), "지금 세션 이름").1.starts_with("[Opus 5.5] | sandbox | ctx 3%"));

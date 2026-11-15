@@ -177,8 +177,13 @@ impl App {
         match self.client.call_as::<_, porchr_proto::rpc::UsageResult>(method::USAGE_GET, json!({})).await {
             Ok(r) => self.state.usage.set_all(r.agents),
             Err(e) => {
+                // 옛 코어: 앞 코어(더 새 것)에서 받은 값을 버리고 이 세션의 값으로 (굳지 않게), 기록은 한 번만 (검토 R5)
                 if e.downcast_ref::<porchr_client::mux::CallError>().is_some_and(|c| c.0.code == porchr_proto::rpc::code::METHOD_NOT_FOUND) {
-                    self.state.usage.unsupported = true;
+                    self.state.usage.agents.clear();
+                    if std::mem::replace(&mut self.state.usage.unsupported, true) {
+                        self.state.usage_changed();
+                        return;
+                    }
                 }
                 self.state.log(t!("app.usage_failed", error = format!("{e:#}")));
             }
