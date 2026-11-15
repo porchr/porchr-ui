@@ -133,7 +133,7 @@ fn window_label(name: &str) -> String {
 }
 
 /// 에이전트 이름의 보이는 글
-fn agent_label(agent: &str) -> String {
+pub(crate) fn agent_label(agent: &str) -> String {
     match agent {
         "claude" => "Claude Code".into(),
         other => other.to_string(),

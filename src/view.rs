@@ -1654,7 +1654,8 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize
             out.push((ScreenRow::plain(Line::raw("")), None));
         }
         let start = out.len();
-        let cx = Cx { cwd: &s.cwd, sessions: &s.sessions.list, cancel_key: s.key_names.get(&crate::keymap::Action::Cancel).map(String::as_str) };
+        let session_agent = s.sessions.get(&s.session_id).map(|i| i.agent.as_str());
+        let cx = Cx { cwd: &s.cwd, sessions: &s.sessions.list, cancel_key: s.key_names.get(&crate::keymap::Action::Cancel).map(String::as_str), session_agent };
         // 에이전트 글·받은 글은 Markdown. 스트리밍 중에는 글이 길어질 때만 다시 그린다
         let mut md = |text: &str| match s.md_cache.get(&i) {
             Some((len, cw, rs)) if *len == text.len() && *cw == w => rs.clone(),
@@ -2905,7 +2906,56 @@ fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
             let (icon, text, style) = auto_continue_text(ev, *live, cx);
             prefixed_rows(&format!("{} ", icons::get(icon)), &text, width, style, style)
         }
+        Item::Adopted(a) => prefixed_rows("── ", &format!("{} ──", adopted_text(a, cx)), width, hl(Hl::Info), hl(Hl::Info)),
+        Item::Prior(p) => prior_lines(p, width, cx),
+        Item::Forked { from, to } => {
+            let short = |id: &str| id.chars().take(8).collect::<String>();
+            let text = match (to, from) {
+                (Some(id), _) => t!("view.forked_to", id = short(id)),
+                (None, Some(id)) => t!("view.forked_from", id = short(id)),
+                (None, None) => t!("view.forked"),
+            };
+            prefixed_rows("── ", &format!("{text}{} ──", enter_mark(item.cleared_target(), cx)), width, hl(Hl::Info), hl(Hl::Info))
+        }
     }
+}
+
+/// 에이전트 이름의 보이는 글 (`claude` → Claude Code). 이 세션의 에이전트 (이어받기·앞 대화는 그 CLI의 것)
+fn agent_display(cx: &Cx) -> String {
+    crate::usage::agent_label(cx.agent())
+}
+
+/// 이어받음 줄 (`agent_session_adopted`, ADR-0038): 그 CLI 세션의 이름(없으면 id 8자)과 id 8자, 폴더. fork면 원래 세션은 그대로라고
+fn adopted_text(a: &porchr_proto::AgentSessionAdopted, cx: &Cx) -> String {
+    let short: String = a.agent_session_id.chars().take(8).collect();
+    let name = a.title.clone().unwrap_or_else(|| short.clone());
+    let cli = agent_display(cx);
+    if a.fork {
+        t!("view.adopted_fork", cli = cli, name = name, id = short).into_owned()
+    } else {
+        t!("view.adopted", cli = cli, name = name, id = short, cwd = home_short(&a.cwd)).into_owned()
+    }
+}
+
+/// 그 CLI가 내보낸 앞 대화 블록 (`prior_conversation`, ADR-0038 결정 1). 머리 줄에 무엇인지(그 CLI의 내보내기, 마지막 압축 뒤만)와
+/// 줄 수, 펴면 글 그대로 (Markdown으로 풀지 않는다: `❯`·`⏺` 줄과 80칸 줄바꿈이 그 CLI의 모양이다). 맨 앞의 빈 줄만 그리지 않는다.
+/// 받지 못했으면 그 까닭 한 줄 (펼 것이 없다)
+fn prior_lines(p: &crate::model::PriorItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
+    let cli = agent_display(cx);
+    let Some(text) = &p.ev.text else {
+        let why = p.ev.error.clone().unwrap_or_default();
+        return prefixed_rows(&format!("{} ", icons::get(Icon::Error)), &t!("view.prior_failed", cli = cli, error = why), width, hl(Hl::Warn), hl(Hl::Warn));
+    };
+    let body = text.trim_start_matches('\n').trim_end_matches('\n');
+    let n = body.lines().count();
+    let head = t!("view.prior_head", cli = cli, n = n).into_owned();
+    let style = hl(Hl::Info);
+    if p.collapsed {
+        return vec![marked("▸ ", head, style)];
+    }
+    let mut v = vec![marked("▾ ", head, style)];
+    v.extend(prefixed_rows("  ", body, width, Style::new(), Style::new()));
+    v
 }
 
 /// 사용량 한도 자동 이어 가기 줄 (로드맵 P4-4b, Claude Code 터미널의 알림 줄처럼): 기다리는 중이면 이어 갈 시각과 취소 키,
@@ -3029,17 +3079,25 @@ pub struct Cx<'a> {
     pub sessions: &'a [porchr_proto::SessionInfo],
     /// 턴 멈추기 키 이름 (기다리는 자동 이어 가기 줄의 취소 안내, 로드맵 P4-4b). 묶이지 않았으면 없다
     pub cancel_key: Option<&'a str>,
+    /// 이 세션의 에이전트 (`claude`): 이어받음 줄·앞 대화 블록의 CLI 이름 (로드맵 U-d2)
+    pub session_agent: Option<&'a str>,
 }
 
 impl<'a> Cx<'a> {
     pub fn of(s: &'a UiState) -> Self {
-        Self { cwd: &s.cwd, sessions: &s.sessions.list, cancel_key: s.key_name(crate::keymap::Action::Cancel) }
+        let session_agent = s.sessions.get(&s.session_id).map(|i| i.agent.as_str());
+        Self { cwd: &s.cwd, sessions: &s.sessions.list, cancel_key: s.key_name(crate::keymap::Action::Cancel), session_agent }
+    }
+
+    /// 이 세션의 에이전트 (목록에 없으면 0.1.0의 하나뿐인 에이전트 `claude`)
+    pub fn agent(&self) -> &str {
+        self.session_agent.unwrap_or("claude")
     }
 
     /// 세션 목록 없이 (시험)
     #[cfg(test)]
     pub fn bare(cwd: &'a str) -> Self {
-        Self { cwd, sessions: &[], cancel_key: None }
+        Self { cwd, sessions: &[], cancel_key: None, session_agent: None }
     }
 
     /// id나 겹치지 않는 앞부분 (에이전트는 `session_send`·`session_wait`에 앞 4글자 이상만 줄 수 있다)
@@ -3105,7 +3163,10 @@ pub fn item_source(item: &Item, cwd: &str) -> Option<String> {
         }
         Item::TurnEnd { errors, .. } if !errors.is_empty() => Some(errors.join("\n")),
         // 이어짐 줄은 그 세션 id (트리 `y`처럼 `claude --resume`·`porchr ui`에 쓴다)
-        Item::Cleared { .. } | Item::Flow(_) => item.cleared_target().map(String::from),
+        Item::Cleared { .. } | Item::Flow(_) | Item::Forked { .. } => item.cleared_target().map(String::from),
+        // 이어받음 줄은 그 에이전트 세션 id (`claude --resume <id>`), 앞 대화는 그 CLI가 내보낸 글 그대로 (받지 못했으면 그 까닭)
+        Item::Adopted(a) => Some(a.agent_session_id.clone()),
+        Item::Prior(p) => p.ev.text.clone().or_else(|| p.ev.error.clone()),
         // 받은 글·끝 보고는 글 그대로
         Item::Message(m) => Some(m.text.clone()),
         Item::Plan { entries } => Some(
@@ -3219,6 +3280,34 @@ mod tests {
     fn header_of<'a>(scr: &'a str, label: &str) -> (usize, &'a str) {
         let mark = format!(" · {label}");
         scr.lines().enumerate().filter(|(_, l)| l.contains(&mark)).last().unwrap_or_else(|| panic!("머리줄({label})이 없다\n{scr}"))
+    }
+
+    /// 이어받음 줄·앞 대화 블록 (로드맵 U-d2, ADR-0038): 앞 대화는 처음에 접히고(머리 줄에 CLI 이름·마지막 압축 뒤·줄 수), 펴면 CLI가 내보낸
+    /// 글 그대로 (맨 앞 빈 줄만 그리지 않는다), 받지 못했으면 그 까닭 한 줄 (접을 것이 없다). 복사하면 글 그대로
+    #[test]
+    fn adopted_line_and_prior_conversation_block() {
+        use crate::model::{tests::raw, Transcript};
+        use porchr_proto::{AgentSessionAdopted, EventBody, PriorConversation};
+        let text_of = |rows: Vec<ScreenRow>| rows.iter().map(|r| r.line.spans.iter().map(|s| s.content.as_ref()).collect::<String>()).collect::<Vec<_>>();
+        let cx = Cx::bare("/w");
+        let mut t = Transcript::default();
+        t.apply(&raw(1, EventBody::AgentSessionAdopted(AgentSessionAdopted { agent_session_id: "aaaa1111-2222".into(), cwd: "/w/x".into(), fork: false, title: Some("바깥".into()) })));
+        let export = "\n❯ 바깥에서 한 질문\n\n⏺ 답\n".to_string();
+        t.apply(&raw(2, EventBody::PriorConversation(PriorConversation { agent_session_id: "aaaa1111-2222".into(), text: Some(export.clone()), default_filename: None, error: None })));
+        let adopted = text_of(item_lines(&t.items[0], 80, &cx)).join("");
+        assert!(adopted.contains("이어받음: Claude Code 세션 바깥 (aaaa1111) · /w/x"), "{adopted}");
+        assert!(t.items[1].collapsed() && t.items[1].foldable(), "앞 대화는 처음에 접혀 있다");
+        let shut = text_of(item_lines(&t.items[1], 80, &cx));
+        assert_eq!(shut, vec!["▸ Claude Code가 내보낸 앞 대화 · 마지막 압축 뒤 · 3줄".to_string()]);
+        assert!(t.items[1].toggle());
+        let open = text_of(item_lines(&t.items[1], 80, &cx));
+        assert_eq!(open[1..], ["  ❯ 바깥에서 한 질문".to_string(), "  ".to_string(), "  ⏺ 답".to_string()], "글 그대로 (맨 앞 빈 줄은 그리지 않는다): {open:?}");
+        assert_eq!(item_source(&t.items[1], "/w").as_deref(), Some(export.as_str()), "복사하면 CLI가 준 글 그대로");
+        t.apply(&raw(3, EventBody::AgentSessionAdopted(AgentSessionAdopted { agent_session_id: "bbbb3333".into(), cwd: "/w".into(), fork: true, title: None })));
+        assert!(text_of(item_lines(&t.items[2], 120, &cx)).join("").contains("fork로 이어받음: Claude Code 세션 bbbb3333 (bbbb3333) · 원래 세션은 그대로"));
+        t.apply(&raw(4, EventBody::PriorConversation(PriorConversation { agent_session_id: "bbbb3333".into(), text: None, default_filename: None, error: Some("답이 없었다".into()) })));
+        assert!(!t.items[3].foldable() && !t.items[3].collapsed(), "받지 못했으면 펼 것이 없다");
+        assert!(text_of(item_lines(&t.items[3], 120, &cx)).join("").contains("앞 대화를 받지 못했다: 답이 없었다"));
     }
 
     #[test]
@@ -5223,7 +5312,7 @@ mod tests {
             EventBody::AutoContinue(a) => a,
             _ => unreachable!(),
         };
-        let cx = Cx { cwd: "/", sessions: &[], cancel_key: Some("Ctrl+X") };
+        let cx = Cx { cwd: "/", sessions: &[], cancel_key: Some("Ctrl+X"), session_agent: None };
         let (_, live, _) = auto_continue_text(&ev(auto(S::Waiting, Some(1), None)), true, &cx);
         assert!(live.contains("(1/3)") && live.ends_with(" · Ctrl+X 취소"), "{live}");
         let (_, done, _) = auto_continue_text(&ev(auto(S::Waiting, Some(1), None)), false, &cx);

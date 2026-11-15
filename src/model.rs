@@ -23,6 +23,9 @@
 //! | `flow_handoff` | 흐름의 앞뒤 단계를 잇는 한 줄 (Enter로 그 단계 세션에, ADR-0036, 로드맵 P4-3b) |
 //! | `session_message` | 다른 porchr 세션이 보낸 글·sub의 끝 보고 (보낸 세션 한 줄 + 글 전부, Enter로 보낸 세션에, 로드맵 P4-2b). 그 글로 연 턴의 처음이다 |
 //! | `auto_continue` | 사용량 한도 자동 이어 가기의 알림 한 줄 (기다리기·이어 갔다·그만둠, 로드맵 P4-4b). porchr가 보낸 글은 그리지 않는다. 이어 갔다면 그 턴의 처음이다 |
+//! | `agent_session_adopted` | porchr 밖의 에이전트 세션을 이어받았다는 한 줄 (fork였는지, ADR-0038, 로드맵 U-d2). porchr 세션이 아니라 Enter로 갈 곳이 없다 |
+//! | `prior_conversation` | 그 CLI가 내보낸 앞 대화 블록 (처음에 접힘, 펴면 글 그대로. 받지 못했으면 그 까닭) |
+//! | `session_forked` | porchr 세션 fork로 이어진 앞뒤 세션을 잇는 한 줄 (Enter로 그 세션에, `/clear` 이어짐 줄과 같다) |
 
 use porchr_proto::{
     AgentOutputKind, AppliedEffort, AvailableCommand, BackgroundTask, ContentBlock, ContentChunk, Decision, Diff, ElicitationAction, ElicitationProperty, ElicitationRequest,
@@ -83,6 +86,20 @@ pub enum Item {
     Flow(FlowLink),
     /// 사용량 한도 자동 이어 가기 (`auto_continue`, 로드맵 P4-4b). `live`: 아직 기다리는 중인 `waiting` (뒤에 이어 갔다·그만둠이 오면 false)
     AutoContinue { ev: porchr_proto::AutoContinue, live: bool },
+    /// porchr 밖의 에이전트 세션을 이어받았다 (`agent_session_adopted`, ADR-0038, 로드맵 U-d2)
+    Adopted(porchr_proto::AgentSessionAdopted),
+    /// 그 CLI가 내보낸 앞 대화 (`prior_conversation`, ADR-0038 결정 1): 글은 고치지 않고 그대로 (PHILOSOPHY 1번)
+    Prior(PriorItem),
+    /// porchr 세션 fork로 이어진 세션을 잇는 줄 (`session_forked`, ADR-0038 결정 5): 앞 세션 끝에는 `to`, 새 세션 맨 앞에는 `from`
+    Forked { from: Option<String>, to: Option<String> },
+}
+
+/// 그 CLI가 내보낸 앞 대화 블록 하나 (`prior_conversation` 그대로와 접힘)
+#[derive(Debug, Clone, PartialEq)]
+pub struct PriorItem {
+    pub ev: porchr_proto::PriorConversation,
+    /// 처음에 접혀 있다 (Claude Code 내보내기는 길 수 있다: 이어받은 세션의 새 대화가 아래로 밀리지 않게)
+    pub collapsed: bool,
 }
 
 /// 흐름 이어짐 줄 하나 (`flow_handoff` 그대로와 어느 쪽인지)
@@ -442,6 +459,7 @@ impl Item {
     pub fn cleared_target(&self) -> Option<&str> {
         match self {
             Item::Cleared { to: Some(id), .. } | Item::Cleared { to: None, from: Some(id), .. } => Some(id),
+            Item::Forked { to: Some(id), .. } | Item::Forked { to: None, from: Some(id) } => Some(id),
             Item::Flow(f) => Some(f.target()),
             _ => None,
         }
@@ -459,6 +477,7 @@ impl Item {
     pub fn collapsed(&self) -> bool {
         match self {
             Item::Thought { collapsed, .. } | Item::Tool(ToolItem { collapsed, .. }) | Item::Output(OutputItem { collapsed, .. }) => *collapsed,
+            Item::Prior(PriorItem { collapsed, ev }) => *collapsed && ev.text.is_some(),
             Item::TurnEnd { collapsed, errors, .. } => *collapsed && !errors.is_empty(),
             _ => false,
         }
@@ -467,6 +486,7 @@ impl Item {
     fn collapsed_mut(&mut self) -> Option<&mut bool> {
         match self {
             Item::Thought { collapsed, .. } | Item::Tool(ToolItem { collapsed, .. }) | Item::Output(OutputItem { collapsed, .. }) => Some(collapsed),
+            Item::Prior(PriorItem { collapsed, ev }) if ev.text.is_some() => Some(collapsed),
             Item::TurnEnd { collapsed, errors, .. } if !errors.is_empty() => Some(collapsed),
             _ => None,
         }
@@ -498,6 +518,7 @@ impl Item {
     pub fn foldable(&self) -> bool {
         match self {
             Item::Thought { .. } | Item::Tool(_) | Item::Output(_) => true,
+            Item::Prior(p) => p.ev.text.is_some(),
             Item::TurnEnd { errors, .. } => !errors.is_empty(),
             _ => false,
         }
@@ -982,6 +1003,9 @@ impl Transcript {
             EventBody::SessionCleared(c) => {
                 self.items.push(Item::Cleared { from: c.cleared_from.clone(), to: c.cleared_to.clone(), trigger: c.trigger.clone() })
             }
+            EventBody::AgentSessionAdopted(a) => self.items.push(Item::Adopted(a.clone())),
+            EventBody::PriorConversation(p) => self.items.push(Item::Prior(PriorItem { ev: p.clone(), collapsed: true })),
+            EventBody::SessionForked(f) => self.items.push(Item::Forked { from: f.forked_from.clone(), to: f.forked_to.clone() }),
             // 받은 글로 턴이 열린다: 사용자 글처럼 다음 질문 추천을 지운다
             EventBody::SessionMessage(m) => {
                 self.suggestion = None;
