@@ -44,6 +44,9 @@ export PORCHR_SOCKET="$TMP/core.sock" PORCHR_STATE_DIR="$TMP/state" PORCHR_CONFI
 KO='lang = "ko"\n'
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_CLAUDE_BIN="$CORE/tests/fake_claude.py"
+# HOME은 빈 시험 폴더로: 코어는 claude를 이어 가기 전에 Claude Code 기록(claude가 보는 HOME/.claude)에 그 대화가 있는지, 다른 곳에서
+# 열려 있는지 본다 (이어받기·fork). 진짜 ~/.claude를 읽으면 가짜 세션은 기록이 없어 이어 가지 못한다 (기록 폴더가 없으면 "모름"으로 띄운다)
+export HOME="$TMP/home"; mkdir -p "$HOME"
 # 가짜 claude가 턴마다 내는 rate_limit_info (로드맵 U-c: 5시간 비율, 7일 비율). 풀리는 때는 시험을 시작한 때부터 3시간 30분·3일 4시간 30분 뒤 (30분 안에 끝나면 남은 시간 글이 3h…m·3d4h)
 NOW="$(date +%s)"
 usage_file() {
