@@ -1,10 +1,11 @@
 //! 구독 사용량 (로드맵 U-c): 코어가 모든 세션의 `rate_limit` 이벤트에서 모은 에이전트마다 가장 최근 값
-//! (`usage.get`, `usage.changed`). 머리줄의 `ses 5% (4h32m) | wk 7% (4d23h)`가 쓴다.
+//! (`usage.get`, `usage.changed`). 머리줄의 `ses 5% (4h32m) | wk 7% (4d23h)`와 사용량 창(`usage.view`)이 쓴다.
 //!
 //! - 값은 에이전트 CLI가 준 그대로 그린다 (PHILOSOPHY 1번: 바꾸는 것은 표현뿐). 창 이름·상태 글도 받은 그대로
 //! - 남은 시간 글과 색 셋은 사용자 Claude Code 상태줄과 같다: 1시간 안(`ResetSoon`) / 12시간 안(`ResetMid`) / 그 밖(`ResetFar`)
 //! - 옛 코어(`usage.get`을 모른다)면 지금 세션의 `rate_limit`만 쓴다
 
+use crate::overlay::{ListKind, ListRow, ListView};
 use crate::theme::Hl;
 use porchr_proto::rpc::AgentUsage;
 use porchr_proto::RateLimit;
@@ -61,6 +62,14 @@ pub fn window(r: &RateLimit, name: &str) -> Option<WindowView> {
     Some(WindowView { utilization: Some(legacy), resets_at, status: None })
 }
 
+/// 모든 창 (받은 차례 그대로. 옛 모양이면 5시간·7일)
+pub fn windows(r: &RateLimit) -> Vec<(String, WindowView)> {
+    if !r.windows.is_empty() {
+        return r.windows.iter().map(|w| (w.name.clone(), WindowView { utilization: w.utilization, resets_at: w.resets_at, status: w.status.clone() })).collect();
+    }
+    [FIVE_HOUR, SEVEN_DAY].iter().filter_map(|n| window(r, n).map(|w| (n.to_string(), w))).collect()
+}
+
 /// 풀릴 때까지 남은 시간: `2d5h`, `3h12m`, `12m` (사용자 Claude Code 상태줄과 같은 모양). 지났으면 None
 pub fn countdown(resets_at: u64, now: u64) -> Option<String> {
     let left = resets_at.checked_sub(now).filter(|l| *l > 0)?;
@@ -109,6 +118,76 @@ pub fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// 창 이름의 보이는 글 (Claude의 둘만 옮긴다, 나머지는 받은 이름 그대로)
+fn window_label(name: &str) -> String {
+    match name {
+        FIVE_HOUR => t!("usage.window_five_hour").into_owned(),
+        SEVEN_DAY => t!("usage.window_seven_day").into_owned(),
+        other => other.to_string(),
+    }
+}
+
+/// 에이전트 이름의 보이는 글
+fn agent_label(agent: &str) -> String {
+    match agent {
+        "claude" => "Claude Code".into(),
+        other => other.to_string(),
+    }
+}
+
+/// 시각 (`MM-DD HH:MM`, 초는 버린다)
+fn at(secs: u64) -> String {
+    crate::search_all::local_time(secs * 1000)
+}
+
+/// 사용량 창 (`usage.view`): 에이전트마다 머리 줄 하나, 창마다 한 줄, 추가 사용량, 받은 때, 알린 세션.
+/// `own`은 코어가 모은 값이 없을 때(옛 코어) 지금 세션의 값
+pub fn panel(usage: &Usage, own: Option<(&str, &RateLimit)>, sessions: &crate::sessions::Sessions, now: u64) -> ListView {
+    let mut rows = vec![];
+    let mut agents: Vec<(String, &RateLimit, Option<&AgentUsage>)> = usage.agents.values().map(|u| (u.agent.clone(), &u.rate_limit, Some(u))).collect();
+    if agents.is_empty() {
+        if let Some((a, r)) = own {
+            agents.push((a.to_string(), r, None));
+        }
+    }
+    for (agent, r, from) in agents {
+        rows.push(ListRow::new([agent_label(&agent), String::new()]));
+        for (name, w) in windows(r) {
+            let pct = w.utilization.map(|u| format!("{:.0}%", u * 100.0)).unwrap_or_else(|| "?".into());
+            let reset = w.resets_at.map(|t| match countdown(t, now) {
+                Some(left) => t!("usage.resets_in", left = left, at = at(t)).into_owned(),
+                None => t!("usage.reset_passed", at = at(t)).into_owned(),
+            });
+            let mut v = vec![pct];
+            v.extend(reset);
+            v.extend(w.status.clone());
+            rows.push(ListRow::new([format!("  {}", window_label(&name)), v.join(" · ")]));
+        }
+        if r.overage_status.is_some() || r.using_overage.is_some() {
+            let mut v = vec![];
+            v.extend(r.overage_status.clone());
+            v.extend(r.overage_disabled_reason.clone().map(|x| format!("({x})")));
+            if r.using_overage == Some(true) {
+                v.push(t!("usage.using_overage").into_owned());
+            }
+            rows.push(ListRow::new([format!("  {}", t!("usage.overage")), v.join(" ")]));
+        }
+        if let Some(u) = from {
+            let ago = now.saturating_sub(u.ts / 1000);
+            let ago = countdown(now + ago, now).unwrap_or_else(|| t!("usage.just_now").into_owned());
+            rows.push(ListRow::new([format!("  {}", t!("usage.received")), t!("usage.received_value", at = at(u.ts / 1000), ago = ago).into_owned()]));
+            let who = sessions.get(&u.session_id).map(crate::sessions::label).unwrap_or_else(|| crate::sessions::short(&u.session_id));
+            rows.push(ListRow::new([format!("  {}", t!("usage.from_session")), format!("{who} ({})", crate::sessions::short(&u.session_id))]));
+        } else {
+            rows.push(ListRow::new([format!("  {}", t!("usage.received")), t!("usage.this_session_only").into_owned()]));
+        }
+    }
+    let empty = if usage.unsupported { t!("usage.unsupported") } else { t!("usage.empty") };
+    let mut l = ListView::new(t!("usage.title"), rows, empty);
+    l.kind = ListKind::Usage;
+    l
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,11 +224,13 @@ mod tests {
         let w = |n: &str, u: f64, t: u64| RateWindow { name: n.into(), utilization: Some(u), resets_at: Some(t), status: Some("allowed".into()) };
         let new = RateLimit { five_hour: Some(0.5), windows: vec![w("seven_day", 0.22, 20), w("five_hour", 0.09, 10)], ..Default::default() };
         assert_eq!(window(&new, FIVE_HOUR), Some(WindowView { utilization: Some(0.09), resets_at: Some(10), status: Some("allowed".into()) }), "windows가 먼저");
+        assert_eq!(windows(&new).iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["seven_day", "five_hour"], "받은 차례 그대로");
         let old = RateLimit { five_hour: Some(0.04), seven_day: Some(0.09), resets_at: Some(99), limit_type: None, ..Default::default() };
         assert_eq!(window(&old, FIVE_HOUR), Some(WindowView { utilization: Some(0.04), resets_at: None, status: None }), "옛 resets_at은 어느 창 것인지 모르면 쓰지 않는다");
         let old = RateLimit { limit_type: Some("five_hour".into()), ..old };
         assert_eq!(window(&old, FIVE_HOUR).unwrap().resets_at, Some(99));
         assert_eq!(window(&old, SEVEN_DAY).unwrap().resets_at, None);
+        assert_eq!(windows(&old).len(), 2);
         assert_eq!(window(&RateLimit::default(), FIVE_HOUR), None);
     }
 
@@ -162,5 +243,29 @@ mod tests {
         u.update(AgentUsage { agent: "claude".into(), rate_limit: core.clone(), ts: 1, session_id: "s".into() });
         assert_eq!(u.latest("claude", Some(&own)), Some(&core));
         assert_eq!(u.latest("other", None), None);
+    }
+
+    #[test]
+    fn panel_rows() {
+        let now = 1_794_720_000;
+        let r = RateLimit {
+            windows: vec![RateWindow { name: "five_hour".into(), utilization: Some(0.09), resets_at: Some(now + 3 * 3_600 + 12 * 60), status: Some("allowed".into()) }],
+            overage_status: Some("rejected".into()),
+            overage_disabled_reason: Some("org_level_disabled_until".into()),
+            using_overage: Some(false),
+            ..Default::default()
+        };
+        let mut u = Usage::default();
+        u.update(AgentUsage { agent: "claude".into(), rate_limit: r, ts: (now - 125) * 1000, session_id: "9da9b80e-0000".into() });
+        let l = panel(&u, None, &crate::sessions::Sessions::default(), now);
+        let rows: Vec<String> = l.rows.iter().map(|r| r.cells.join(" | ")).collect();
+        assert_eq!(rows[0], "Claude Code | ");
+        assert!(rows[1].starts_with("  5시간 | 9% · 3h12m 뒤 풀림 (") && rows[1].ends_with(") · allowed"), "{rows:?}");
+        assert_eq!(rows[2], "  추가 사용량 | rejected (org_level_disabled_until)");
+        assert!(rows[3].starts_with("  받은 때 | ") && rows[3].ends_with("(2m 전)"), "{rows:?}");
+        assert_eq!(rows[4], "  알린 세션 | 9da9b80e (9da9b80e)");
+        assert!(matches!(l.kind, ListKind::Usage));
+        let none = panel(&Usage::default(), None, &crate::sessions::Sessions::default(), now);
+        assert!(none.rows.is_empty() && none.empty.contains("아직"), "{}", none.empty);
     }
 }

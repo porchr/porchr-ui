@@ -1,0 +1,44 @@
+_version: 2
+# 구독 사용량 창 (로드맵 U-c, usage.rs). 창 이름·상태 글(allowed 등)은 에이전트가 준 그대로라 여기 없다
+usage.title:
+  en: "Subscription usage"
+  ko: "구독 사용량"
+usage.window_five_hour:
+  en: "5-hour"
+  ko: "5시간"
+usage.window_seven_day:
+  en: "7-day"
+  ko: "7일"
+usage.resets_in:
+  en: "resets in %{left} (%{at})"
+  ko: "%{left} 뒤 풀림 (%{at})"
+usage.reset_passed:
+  en: "reset time passed (%{at})"
+  ko: "풀리는 때가 지났다 (%{at})"
+usage.overage:
+  en: "Extra usage"
+  ko: "추가 사용량"
+usage.using_overage:
+  en: "in use"
+  ko: "쓰는 중"
+usage.received:
+  en: "Received"
+  ko: "받은 때"
+usage.received_value:
+  en: "%{at} (%{ago} ago)"
+  ko: "%{at} (%{ago} 전)"
+usage.just_now:
+  en: "just now"
+  ko: "방금"
+usage.from_session:
+  en: "From session"
+  ko: "알린 세션"
+usage.this_session_only:
+  en: "this session only (the core does not collect usage)"
+  ko: "이 세션 값만 (코어가 사용량을 모으지 않는다)"
+usage.empty:
+  en: "No usage yet (it arrives after the agent calls its API once)"
+  ko: "아직 받은 사용량이 없다 (에이전트가 API를 한 번 부르면 온다)"
+usage.unsupported:
+  en: "This core does not know usage.get (restart the core with the new version)"
+  ko: "이 코어는 usage.get을 모른다 (새 판으로 코어를 다시 띄운다)"

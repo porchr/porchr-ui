@@ -84,6 +84,8 @@ pub enum CursorShape {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     Prompt(String),
+    /// 구독 사용량을 코어에서 다시 읽는다 (`usage.get`, 로드맵 U-c)
+    LoadUsage,
     /// 주소·경로를 여는 프로그램으로 연다 (`gx`, macOS `open`, 그 밖은 `xdg-open`)
     Open(String),
     /// 권한 요청에 답한다 (고른 답, 거절이면 에이전트에게 보여 줄 말)
@@ -924,8 +926,8 @@ impl UiState {
             let picked = l.cursor_row().and_then(|r| r.cells.get(1).cloned());
             let kind = l.kind.clone();
             match (out, kind) {
-                (PickerOutcome::Handled, ListKind::Plain) => {}
-                (_, ListKind::Plain) => self.list = None,
+                (PickerOutcome::Handled, ListKind::Plain | ListKind::Usage) => {}
+                (_, ListKind::Plain | ListKind::Usage) => self.list = None,
                 // 테마 고르기: 커서를 옮기면 바로 입혀 본다 (거르는 글이 바뀌어 커서 줄이 바뀔 때도)
                 (PickerOutcome::Handled, ListKind::Theme { .. }) => {
                     if let Some(n) = picked {
@@ -1379,6 +1381,25 @@ impl UiState {
         let main = i.parent_session_id.as_deref().and_then(|p| self.sessions.get(p));
         let l = crate::session_edit::info_list(i, main, &live, self.sessions_dir.as_deref());
         self.list = Some(l);
+    }
+
+    /// 구독 사용량 창 (`usage.view`, 로드맵 U-c)
+    pub fn open_usage(&mut self) {
+        let agent = self.sessions.get(&self.session_id).map(|i| i.agent.clone()).unwrap_or_else(|| "claude".into());
+        let own = self.transcript.status.rate_limit.as_ref().map(|r| (agent.as_str(), r));
+        self.list = Some(crate::usage::panel(&self.usage, own, &self.sessions, crate::usage::now_secs()));
+    }
+
+    /// 사용량이 바뀌었다: 사용량 창이 떠 있으면 다시 그린다 (커서·거르는 글은 그대로)
+    pub fn usage_changed(&mut self) {
+        if let Some(mut l) = self.list.take_if(|l| matches!(l.kind, ListKind::Usage)) {
+            let (picker, top) = (std::mem::take(&mut l.picker), l.top);
+            self.open_usage();
+            if let Some(l) = self.list.as_mut() {
+                l.picker = picker;
+                l.top = top;
+            }
+        }
     }
 
     /// 세션 id 전체를 복사한다 (`session.yank`, 정보 창 `y`)
@@ -1938,6 +1959,11 @@ impl UiState {
             Action::SessionDelete => self.confirm_delete(vec![self.session_id.clone()]),
             Action::SessionRename => self.open_rename(&self.session_id.clone()),
             Action::SessionInfo => self.open_session_info(),
+            Action::UsageView => {
+                self.open_usage();
+                // 받은 때를 새로 (같은 값이면 알림이 오지 않는다)
+                return Some(Effect::LoadUsage);
+            }
             Action::PermissionModeNext => return Some(Effect::PermissionModeNext),
             Action::SessionYank => return self.yank_session_id(&self.session_id.clone()),
             Action::SessionNextWaiting => match self.next_waiting() {
@@ -2068,6 +2094,36 @@ mod tests {
         typing(&mut s, "질문");
         assert_eq!(s.handle_key(&key(KeyCode::Enter)), Some(Effect::Prompt("질문".into())));
         assert_eq!(s.handle_key(&ctrl('x')), Some(Effect::Cancel));
+    }
+
+    /// 구독 사용량 창 (로드맵 U-c): 열면 코어에서 다시 읽고, 떠 있는 동안 받은 값으로 다시 그린다 (커서 그대로), Esc로 닫는다
+    #[test]
+    fn usage_view_opens_refreshes_and_closes() {
+        use porchr_proto::rpc::AgentUsage;
+        use porchr_proto::{RateLimit, RateWindow};
+        let mut s = UiState::new("s".into(), "/w".into(), None);
+        assert_eq!(s.handle(Action::UsageView), Some(Effect::LoadUsage), "받은 때를 새로 읽는다");
+        assert!(s.list.as_ref().is_some_and(|l| matches!(l.kind, ListKind::Usage) && l.rows.is_empty()), "받은 것이 없으면 빈 창");
+        let u = |pct: f64| AgentUsage {
+            agent: "claude".into(),
+            rate_limit: RateLimit { windows: vec![RateWindow { name: "five_hour".into(), utilization: Some(pct), resets_at: None, status: None }], ..Default::default() },
+            ts: 1,
+            session_id: "s".into(),
+        };
+        s.usage.update(u(0.1));
+        s.usage_changed();
+        press(&mut s, key(KeyCode::Down));
+        let rows = |s: &UiState| s.list.as_ref().unwrap().rows.iter().map(|r| r.cells.join("|")).collect::<Vec<_>>();
+        assert!(rows(&s).iter().any(|r| r == "  5시간|10%"), "{:?}", rows(&s));
+        s.usage.update(u(0.2));
+        s.usage_changed();
+        assert!(rows(&s).iter().any(|r| r == "  5시간|20%") && s.list.as_ref().unwrap().picker.cursor == 1, "다시 그려도 커서 그대로");
+        assert!(press(&mut s, key(KeyCode::Enter)).is_empty() && s.list.is_none(), "보기만 하는 창: Enter도 닫는다");
+        s.usage_changed();
+        assert!(s.list.is_none(), "닫힌 창은 다시 열지 않는다");
+        s.handle(Action::UsageView);
+        press(&mut s, key(KeyCode::Esc));
+        assert!(s.list.is_none());
     }
 
     /// app.rs와 같은 순서: 떠 있는 창(고르기·목록), 답 창, 내장 키맵

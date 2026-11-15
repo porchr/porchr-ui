@@ -171,7 +171,7 @@ impl App {
         }
     }
 
-    /// 구독 사용량을 읽는다 (붙을 때, 다시 붙을 때, 로드맵 U-c). 그 뒤로는 `usage.changed`로 고친다.
+    /// 구독 사용량을 읽는다 (붙을 때, 다시 붙을 때, 사용량 창을 열 때, 로드맵 U-c). 그 뒤로는 `usage.changed`로 고친다.
     /// 옛 코어는 `usage.get`을 모른다: 그때는 지금 세션의 값만 쓴다
     pub async fn load_usage(&mut self) {
         match self.client.call_as::<_, porchr_proto::rpc::UsageResult>(method::USAGE_GET, json!({})).await {
@@ -183,6 +183,7 @@ impl App {
                 self.state.log(t!("app.usage_failed", error = format!("{e:#}")));
             }
         }
+        self.state.usage_changed();
     }
 
     /// 뒤에서 한 코어 호출의 답
@@ -486,6 +487,7 @@ impl App {
         if n.method == notify::USAGE_CHANGED {
             if let Ok(u) = serde_json::from_value::<porchr_proto::rpc::AgentUsage>(n.params) {
                 self.state.usage.update(u);
+                self.state.usage_changed();
             }
             return vec![];
         }
@@ -687,6 +689,7 @@ impl App {
                     Err(e) => self.reorder_failed(e),
                 }
             }
+            Effect::LoadUsage => self.load_usage().await,
             Effect::LeaveRemoved => {
                 let old = short_id(&self.state.session_id);
                 match self.leave_removed().await {
