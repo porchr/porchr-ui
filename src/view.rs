@@ -1401,6 +1401,7 @@ fn draw_adopt(f: &mut Frame, area: Rect, s: &mut UiState) {
         let msg = match &ap.load {
             crate::adopt::Load::Loading => t!("view.adopt_loading", cli = cli).into_owned(),
             crate::adopt::Load::Failed(e) => t!("view.adopt_list_failed", error = e).into_owned(),
+            crate::adopt::Load::Unsupported(why) => why.clone(),
             crate::adopt::Load::Ready(_) if ap.unreadable().is_some() => t!("view.adopt_unreadable", cli = cli, why = ap.unreadable().unwrap_or_default()).into_owned(),
             crate::adopt::Load::Ready(_) if ap.text().trim().is_empty() => t!("view.adopt_none", cli = cli).into_owned(),
             crate::adopt::Load::Ready(_) => t!("view.adopt_no_match").into_owned(),
@@ -1469,7 +1470,7 @@ fn draw_adopt(f: &mut Frame, area: Rect, s: &mut UiState) {
     lines.extend(detail);
     lines.push(Line::raw(""));
     let foot = match &ap.busy {
-        Some(label) => Line::styled(truncate(&t!("view.adopt_busy", name = label), inner_w), hl(Hl::Info)),
+        Some((_, label)) => Line::styled(truncate(&t!("view.adopt_busy", name = label), inner_w), hl(Hl::Info)),
         None => {
             let count = if n == 0 { "0/0".to_string() } else { format!("{}/{n}", cursor + 1) };
             let skipped = match &ap.load {
@@ -3039,12 +3040,16 @@ fn agent_display(cx: &Cx) -> String {
 /// 이어받음 줄 (`agent_session_adopted`, ADR-0038): 그 CLI 세션의 이름(없으면 id 8자)과 id 8자, 폴더. fork면 원래 세션은 그대로라고
 fn adopted_text(a: &porchr_proto::AgentSessionAdopted, cx: &Cx) -> String {
     let short: String = a.agent_session_id.chars().take(8).collect();
-    let name = a.title.clone().unwrap_or_else(|| short.clone());
+    // 이름이 없으면 id만 (`세션 bbbb3333 (bbbb3333)`처럼 겹치지 않게, 검토 R7)
+    let name = match &a.title {
+        Some(t) => format!("{t} ({short})"),
+        None => short,
+    };
     let cli = agent_display(cx);
     if a.fork {
-        t!("view.adopted_fork", cli = cli, name = name, id = short).into_owned()
+        t!("view.adopted_fork", cli = cli, name = name).into_owned()
     } else {
-        t!("view.adopted", cli = cli, name = name, id = short, cwd = home_short(&a.cwd)).into_owned()
+        t!("view.adopted", cli = cli, name = name, cwd = home_short(&a.cwd)).into_owned()
     }
 }
 
@@ -3415,7 +3420,8 @@ mod tests {
         assert_eq!(open[1..], ["  ❯ 바깥에서 한 질문".to_string(), "  ".to_string(), "  ⏺ 답".to_string()], "글 그대로 (맨 앞 빈 줄은 그리지 않는다): {open:?}");
         assert_eq!(item_source(&t.items[1], "/w").as_deref(), Some(export.as_str()), "복사하면 CLI가 준 글 그대로");
         t.apply(&raw(3, EventBody::AgentSessionAdopted(AgentSessionAdopted { agent_session_id: "bbbb3333".into(), cwd: "/w".into(), fork: true, title: None })));
-        assert!(text_of(item_lines(&t.items[2], 120, &cx)).join("").contains("fork로 이어받음: Claude Code 세션 bbbb3333 (bbbb3333) · 원래 세션은 그대로"));
+        let fork_line = text_of(item_lines(&t.items[2], 120, &cx)).join("");
+        assert!(fork_line.contains("fork로 이어받음: Claude Code 세션 bbbb3333 · 원래 세션은 그대로"), "이름이 없으면 id만 (겹치지 않게): {fork_line}");
         t.apply(&raw(4, EventBody::PriorConversation(PriorConversation { agent_session_id: "bbbb3333".into(), text: None, default_filename: None, error: Some("답이 없었다".into()) })));
         assert!(!t.items[3].foldable() && !t.items[3].collapsed(), "받지 못했으면 펼 것이 없다");
         assert!(text_of(item_lines(&t.items[3], 120, &cx)).join("").contains("앞 대화를 받지 못했다: 답이 없었다"));

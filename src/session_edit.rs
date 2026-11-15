@@ -116,6 +116,7 @@ pub fn info_list(i: &SessionInfo, main: Option<&SessionInfo>, live: &Live, sessi
         Some(a) => (a.clone(), Some(a.clone())),
         // fork한 세션은 첫 질문 때 앞 대화를 이어받은 새 대화로 뜬다: 그 id는 이 세션 id (ADR-0038 결정 5)
         None if i.forked_from.is_some() => (t!("session_edit.agent_id_fork", id = i.session_id).into_owned(), None),
+        // 이어받은 세션(fork로 이어받은 것도)은 코어가 첫 턴 끝에 알린다 (검토 R6)
         None if i.started => (t!("session_edit.agent_id_unknown").into_owned(), None),
         None => (t!("session_edit.agent_id_not_started").into_owned(), None),
     };

@@ -40,8 +40,8 @@ pub enum Background {
     Git { cwd: String, branch: Option<String> },
     /// 이어받기 창의 목록 (`agent_session.list`, 로드맵 U-d2)
     AgentSessions(Result<porchr_proto::rpc::AgentSessionListResult>),
-    /// 이어받기 (`session.adopt`): 물은 것과 답 (열려 있으면 같은 것으로 다시 묻는다)
-    Adopted { agent: String, key: String, label: String, fork: bool, cwd: Option<String>, result: Result<porchr_proto::rpc::AdoptResult> },
+    /// 이어받기 (`session.adopt`): 번호표·물은 것과 답 (열려 있으면 같은 것으로 다시 묻는다)
+    Adopted { ticket: u64, agent: String, key: String, label: String, fork: bool, cwd: Option<String>, result: Result<porchr_proto::rpc::AdoptResult> },
 }
 
 /// 코어 오류의 번호 (코어 오류가 아니면 None)
@@ -85,6 +85,8 @@ pub struct App {
     git_busy: std::collections::HashSet<String>,
     git_again: std::collections::HashSet<String>,
     git_at: std::time::Instant,
+    /// 마지막으로 건 이어받기의 번호표 (`Effect::Adopt`마다 하나씩 는다)
+    adopt_seq: u64,
     bg_rx: Option<mpsc::UnboundedReceiver<Background>>,
     /// 권한 모드 바꾸기가 코어에서 도는 세션과 그동안 더 누른 수 (Shift+Tab을 빨리 여러 번 눌러도 세션마다 하나씩, 코어가 앞 것의
     /// 결과에서 다음을 고른다. 다른 세션에서 누른 것은 따로 센다, 검토 R7)
@@ -118,7 +120,7 @@ impl App {
             }
         };
         let (bg_tx, bg_rx) = mpsc::unbounded_channel();
-        Self { client, paths, state, new_session_mode, plugin, notifier, bg_tx, bg_rx: Some(bg_rx), mode_busy: Default::default(), git_busy: Default::default(), git_again: Default::default(), git_at: std::time::Instant::now() }
+        Self { client, paths, state, new_session_mode, plugin, notifier, bg_tx, bg_rx: Some(bg_rx), mode_busy: Default::default(), git_busy: Default::default(), git_again: Default::default(), git_at: std::time::Instant::now(), adopt_seq: 0 }
     }
 
     /// 뒤에서 한 코어 호출의 답을 받는 쪽 (main.rs 루프가 한 번 가져간다)
@@ -224,12 +226,15 @@ impl App {
             Background::AgentSessions(result) => {
                 let load = match result {
                     Ok(r) => crate::adopt::Load::Ready(r),
-                    Err(e) if rpc_code(&e) == Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) => crate::adopt::Load::Failed(t!("app.adopt_unsupported").into_owned()),
+                    Err(e) if rpc_code(&e) == Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) => crate::adopt::Load::Unsupported(t!("app.adopt_unsupported").into_owned()),
                     Err(e) => crate::adopt::Load::Failed(rpc_message(&e)),
                 };
                 self.state.adopt_loaded(load);
             }
-            Background::Adopted { agent, key, label, fork, cwd, result } => return self.adopted(agent, key, label, fork, cwd, result),
+            Background::Adopted { ticket, agent, key, label, fork, cwd, result } => {
+                let answer = result.map_err(|e| (rpc_code(&e), rpc_message(&e)));
+                return self.state.adopt_answered(crate::adopt::Asked { ticket, agent, key, label, fork, cwd }, answer);
+            }
             Background::Git { cwd, branch } => {
                 self.git_busy.remove(&cwd);
                 self.state.git_branch.insert(cwd.clone(), branch);
@@ -292,76 +297,27 @@ impl App {
         vec![]
     }
 
-    /// 이어받기의 답 (ADR-0038): 이어받았으면(fork도) 그 세션으로, 다른 porchr 세션이 가졌으면 그 세션으로, porchr 밖에서 열려 있으면 충돌 창.
-    /// 실패하면 창은 남는다 (다른 줄을 고르거나 id를 고쳐 친다)
-    fn adopted(&mut self, agent: String, key: String, label: String, fork: bool, cwd: Option<String>, result: Result<porchr_proto::rpc::AdoptResult>) -> Vec<Effect> {
-        use porchr_proto::rpc::AdoptStatus;
-        if let Some(ap) = self.state.adopt.as_mut() {
-            ap.busy = None;
-        }
-        match result {
-            Ok(r) => match (r.status, r.session_id) {
-                (AdoptStatus::Adopted | AdoptStatus::Forked, Some(id)) => {
-                    self.state.adopt = None;
-                    let msg = if r.status == AdoptStatus::Forked { t!("app.adopted_fork", name = label, id = short_id(&id)) } else { t!("app.adopted", name = label, id = short_id(&id)) };
-                    self.state.notify(msg);
-                    vec![Effect::SwitchSession(id)]
-                }
-                (AdoptStatus::Taken, Some(id)) => {
-                    self.state.adopt = None;
-                    let owner = self.state.sessions.get(&id).map(crate::sessions::label).unwrap_or_else(|| short_id(&id));
-                    self.state.notify(t!("app.adopt_taken", name = label, owner = owner));
-                    if id == self.state.session_id {
-                        vec![]
-                    } else {
-                        vec![Effect::SwitchSession(id)]
-                    }
-                }
-                (AdoptStatus::OpenElsewhere, _) => {
-                    self.state.adopt_conflict(&agent, &key, &label, cwd, &r.agent_session_id, r.open.as_ref());
-                    vec![]
-                }
-                (status, _) => {
-                    self.state.error(t!("app.adopt_unknown", status = format!("{status:?}"), fork = fork));
-                    vec![]
-                }
-            },
-            Err(e) => {
-                let msg = match rpc_code(&e) {
-                    Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) => t!("app.adopt_unsupported").into_owned(),
-                    _ => t!("app.adopt_failed", name = label, error = rpc_message(&e)).into_owned(),
-                };
-                self.state.error(msg);
-                vec![]
-            }
-        }
-    }
-
     /// 세션을 fork하고 새 세션으로 간다 (`session.fork`, ADR-0038 결정 5). 새 세션은 프로세스 없이 생기고 첫 질문 때 앞 대화를 이어받아 뜬다.
     /// `then_prompt`면 그 글을 새 세션에 보낸다 (이어 가기가 막혀 충돌 창에서 fork를 골랐다: 앞 세션 입력창의 그 글은 비운다)
     async fn fork_session(&mut self, session_id: String, then_prompt: Option<String>) {
-        use porchr_proto::rpc::code;
-        let from = short_id(&session_id);
         let r = self.client.call_as::<_, porchr_proto::rpc::ForkResult>(method::SESSION_FORK, SessionRef { session_id: session_id.clone() }).await;
         let r = match r {
             Ok(r) => r,
             Err(e) => {
-                let msg = match rpc_code(&e) {
-                    Some(code::SESSION_BUSY) => t!("app.fork_busy", id = from).into_owned(),
-                    Some(code::INVALID_PARAMS) => t!("app.fork_no_conversation", id = from).into_owned(),
-                    Some(code::METHOD_NOT_FOUND) => t!("app.fork_unsupported").into_owned(),
-                    _ => t!("app.fork_failed", id = from, error = rpc_message(&e)).into_owned(),
-                };
-                self.state.error(msg);
+                self.state.error(crate::adopt::fork_error_text(rpc_code(&e), &rpc_message(&e), &session_id));
                 return;
             }
         };
-        if then_prompt.is_some() && session_id == self.state.session_id {
-            self.state.input.clear();
-        }
         if let Err(e) = self.attach(&r.session_id).await {
+            // 옮기지 못했으면 막혔던 글은 앞 세션 입력창에 그대로 (검토 R2)
             self.state.error(t!("app.fork_switch_failed", id = short_id(&r.session_id), error = format!("{e:#}")));
             return;
+        }
+        // 막혔던 글은 새 세션에 보낸다: 앞 세션 입력창(세션을 바꿀 때 맡겨 둔 글)은 비운다. 그냥 fork면 쓰던 글은 앞 세션에 남는다
+        if then_prompt.is_some() {
+            if let Some((input, _)) = self.state.other_inputs.get_mut(&session_id) {
+                input.clear();
+            }
         }
         let hint = self.state.hint(crate::keymap::Action::SessionOther, &t!("app.hint_back"));
         self.state.notify(t!("app.forked", new = short_id(&r.session_id), old = short_id(&r.forked_from), hint = hint));
@@ -976,15 +932,18 @@ impl App {
                 });
             }
             Effect::Adopt { agent, key, label, fork, cwd } => {
+                // 번호표: 이어받기 창이 이 이어받기를 기다리는 동안만 답이 화면을 옮긴다 (닫았거나 다른 것을 걸었으면 알리기만, 검토 R1)
+                self.adopt_seq += 1;
+                let ticket = self.adopt_seq;
                 if let Some(ap) = self.state.adopt.as_mut() {
-                    ap.busy = Some(label.clone());
+                    ap.busy = Some((ticket, label.clone()));
                 }
                 let client = self.client.clone();
                 let permission_mode = self.new_session_mode.clone();
                 self.background(async move {
                     let params = porchr_proto::rpc::AdoptParams { agent: agent.clone(), agent_session: key.clone(), fork, permission_mode, cwd: cwd.clone() };
                     let result = client.call_as(method::SESSION_ADOPT, params).await;
-                    Background::Adopted { agent, key, label, fork, cwd, result }
+                    Background::Adopted { ticket, agent, key, label, fork, cwd, result }
                 });
             }
             Effect::ForkSession { session_id, then_prompt } => self.fork_session(session_id, then_prompt).await,

@@ -7,13 +7,14 @@
 //!   그 CLI의 고르는 창에는 porchr가 만든 세션이 보이지 않지만 여기에는 있다 (지운 porchr 세션의 대화를 다시 붙이는 길)
 //! - Enter: 가진 porchr 세션이 있으면 그 세션으로 (이어받지 않는다), 아니면 이어받는다(`session.adopt`). 맞는 줄이 없으면 친 글을
 //!   id·이름으로 이어받는다 (목록은 빠질 수 있다: 늘 되는 길은 id·이름, ADR-0038 결정 2). 열려 있으면 코어가 알리고 충돌 창이 뜬다
-//! - 이어받는 동안(앞 대화를 받는 동안, 30초까지) 창 아래에 그렇게 보이고 Enter를 받지 않는다. Esc로 닫아도 이어받기는 이어 간다
+//! - 이어받는 동안(앞 대화를 받는 동안, 30초까지) 창 아래에 그렇게 보이고 Enter를 받지 않는다. 창이 그 이어받기를 기다리는 동안만 답이
+//!   화면을 옮긴다: Esc로 닫았거나 다른 이어받기를 걸었으면 이어받기는 그대로 끝나고 알리기만 한다 (번호표)
 //! - 기록을 읽지 못했으면(`unreadable`) 목록은 비고, 친 id는 지금 세션의 폴더를 그 세션의 시작 폴더로 준다 (`cwd`, 기록에서 찾으면 코어가 쓰지 않는다)
 
 use crate::overlay::{Confirm, ALT_FORK};
 use crate::sessions::{Picker, PickerOutcome, Sessions};
 use crate::state::{Effect, UiState};
-use porchr_proto::rpc::{AgentSessionEntry, AgentSessionListResult, AgentSessionOpen};
+use porchr_proto::rpc::{AdoptResult, AdoptStatus, AgentSessionEntry, AgentSessionListResult, AgentSessionOpen};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 /// 목록을 읽었나
@@ -21,9 +22,25 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent};
 pub enum Load {
     Loading,
     Ready(AgentSessionListResult),
-    /// 코어에 묻지 못했다 (옛 코어 등): 까닭 글. 친 id·이름으로는 이어받는다
+    /// 코어에 묻지 못했다: 까닭 글. 친 id·이름으로는 이어받는다
     Failed(String),
+    /// 도는 코어가 이어받기를 모른다 (옛 코어): 까닭 글. 친 id·이름도 되지 않는다 (검토 R5)
+    Unsupported(String),
 }
+
+/// 건 이어받기 (답과 같이 돌아온다): 번호표와 물은 것
+#[derive(Debug, Clone, PartialEq)]
+pub struct Asked {
+    pub ticket: u64,
+    pub agent: String,
+    pub key: String,
+    pub label: String,
+    pub fork: bool,
+    pub cwd: Option<String>,
+}
+
+/// 코어 오류 (번호, 글 그대로)
+pub type RpcFail = (Option<i64>, String);
 
 /// 키 하나의 결과
 #[derive(Debug, PartialEq)]
@@ -52,13 +69,15 @@ pub struct AdoptPick {
     built_for: Option<String>,
     /// 맨 위에 보이는 줄 (view가 커서가 보이게 고친다)
     pub top: usize,
-    /// 이어받는 중인 세션의 보이는 이름: 그동안 Enter를 받지 않는다
-    pub busy: Option<String>,
+    /// 이어받는 중: (번호표, 보이는 이름). 그동안 Enter를 받지 않는다
+    pub busy: Option<(u64, String)>,
 }
 
 impl AdoptPick {
+    /// `base`는 실제 경로로 풀어 둔다 (그 CLI 기록의 시작 폴더는 실제 경로: `/tmp`·링크로 연 세션에서도 "지금 폴더와 그 아래"가 맞게, 검토 R10)
     pub fn new(agent: &str, base: &str, home: Option<String>) -> Self {
-        Self { picker: Picker::default(), agent: agent.to_string(), base: base.to_string(), home, load: Load::Loading, rows: vec![], built_for: None, top: 0, busy: None }
+        let base = std::fs::canonicalize(base).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| base.to_string());
+        Self { picker: Picker::default(), agent: agent.to_string(), base, home, load: Load::Loading, rows: vec![], built_for: None, top: 0, busy: None }
     }
 
     pub fn text(&self) -> &str {
@@ -133,20 +152,22 @@ impl AdoptPick {
 
     /// 키 하나 (열려 있으면 모든 키를 먼저 받는다)
     pub fn key(&mut self, key: &KeyEvent, sessions: &Sessions) -> Out {
-        if key.code == KeyCode::Enter && key.modifiers.is_empty() {
-            if self.busy.is_some() {
-                return Out::Handled;
+        // 이어받는 중에는 수식키가 붙은 Enter도 받지 않는다 (고르기 창은 그것도 고르기로 받는다, 검토 R3)
+        if key.code == KeyCode::Enter && self.busy.is_some() {
+            return Out::Handled;
+        }
+        if let (KeyCode::Enter, Load::Unsupported(why)) = (key.code, &self.load) {
+            return Out::Notify(why.clone());
+        }
+        if key.code == KeyCode::Enter && key.modifiers.is_empty() && self.rows.is_empty() {
+            let typed = self.text().trim().to_string();
+            if typed.is_empty() {
+                return match &self.load {
+                    Load::Loading => Out::Handled,
+                    _ => Out::Notify(t!("adopt.type_id").into_owned()),
+                };
             }
-            if self.rows.is_empty() {
-                let typed = self.text().trim().to_string();
-                if typed.is_empty() {
-                    return match &self.load {
-                        Load::Loading => Out::Handled,
-                        _ => Out::Notify(t!("adopt.type_id").into_owned()),
-                    };
-                }
-                return Out::Adopt { label: typed.clone(), key: typed };
-            }
+            return Out::Adopt { label: typed.clone(), key: typed };
         }
         match self.picker.key(key, self.rows.len()) {
             PickerOutcome::Close => Out::Close,
@@ -200,7 +221,91 @@ pub fn open_text(o: &AgentSessionOpen, tilde: impl Fn(&str) -> String) -> String
     parts.join(" · ")
 }
 
+/// fork 오류의 알림 글 (`session.fork`): 턴 도중·아직 대화 없음·옛 코어는 까닭을, 그 밖은 코어 글 그대로
+pub fn fork_error_text(code: Option<i64>, message: &str, session_id: &str) -> String {
+    use porchr_proto::rpc::code;
+    let id = crate::sessions::short(session_id);
+    match code {
+        Some(code::SESSION_BUSY) => t!("app.fork_busy", id = id).into_owned(),
+        Some(code::INVALID_PARAMS) => t!("app.fork_no_conversation", id = id).into_owned(),
+        Some(code::METHOD_NOT_FOUND) => t!("app.fork_unsupported").into_owned(),
+        _ => t!("app.fork_failed", id = id, error = message).into_owned(),
+    }
+}
+
 impl UiState {
+    /// 이어받기의 답 (ADR-0038). 창이 이 이어받기를 기다리고 있었으면: 이어받았으면(fork도) 그 세션으로, 다른 porchr 세션이 가졌으면 그
+    /// 세션으로, porchr 밖에서 열려 있으면 충돌 창. 창을 닫았거나 다른 이어받기를 걸었으면(늦은 답) 화면은 그대로 두고 알리기만 한다
+    /// (보던 세션을 몰래 바꾸지 않고, 그 사이 연 다른 확인 창을 덮지 않는다, 검토 R1). 실패하면 창은 남는다
+    pub fn adopt_answered(&mut self, asked: Asked, answer: Result<AdoptResult, RpcFail>) -> Vec<Effect> {
+        let waiting = self.adopt.as_ref().and_then(|a| a.busy.as_ref()).is_some_and(|(t, _)| *t == asked.ticket);
+        if waiting {
+            if let Some(ap) = self.adopt.as_mut() {
+                ap.busy = None;
+            }
+        }
+        let label = asked.label.as_str();
+        let name_of = |s: &Self, id: &str| s.sessions.get(id).map(crate::sessions::label).unwrap_or_else(|| crate::sessions::short(id));
+        match answer {
+            Ok(r) => match (r.status, r.session_id) {
+                (AdoptStatus::Adopted | AdoptStatus::Forked, Some(id)) => {
+                    let short = crate::sessions::short(&id);
+                    let msg = if r.status == AdoptStatus::Forked { t!("app.adopted_fork", name = label, id = short) } else { t!("app.adopted", name = label, id = short) };
+                    if waiting {
+                        self.adopt = None;
+                        self.notify(msg);
+                        vec![Effect::SwitchSession(id)]
+                    } else {
+                        let hint = self.hint(crate::keymap::Action::SessionPick, &t!("app.hint_go"));
+                        self.notify(format!("{msg}{hint}"));
+                        vec![]
+                    }
+                }
+                (AdoptStatus::Taken, Some(id)) if id == self.session_id => {
+                    if waiting {
+                        self.adopt = None;
+                    }
+                    self.notify(t!("adopt.owner_is_here"));
+                    vec![]
+                }
+                (AdoptStatus::Taken, Some(id)) => {
+                    let owner = name_of(self, &id);
+                    if waiting {
+                        self.adopt = None;
+                        self.notify(t!("app.adopt_taken", name = label, owner = owner));
+                        vec![Effect::SwitchSession(id)]
+                    } else {
+                        self.notify(t!("app.adopt_taken_later", name = label, owner = owner));
+                        vec![]
+                    }
+                }
+                (AdoptStatus::OpenElsewhere, _) if waiting && self.confirm.is_none() => {
+                    self.adopt_conflict(&asked.agent, &asked.key, label, asked.cwd.clone(), &r.agent_session_id, r.open.as_ref());
+                    vec![]
+                }
+                (AdoptStatus::OpenElsewhere, _) => {
+                    let home = std::env::var("HOME").ok();
+                    let who = r.open.as_ref().map(|o| open_text(o, |p| tilde_with(home.as_deref(), p))).unwrap_or_else(|| t!("adopt.open_unknown").into_owned());
+                    self.warn(t!("app.adopt_open_later", name = label, who = who));
+                    vec![]
+                }
+                (status, id) => {
+                    let status = serde_json::to_value(status).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_else(|| "?".into());
+                    self.error(t!("app.adopt_unknown", status = status, id = id.as_deref().unwrap_or("-")));
+                    vec![]
+                }
+            },
+            Err((code, message)) => {
+                let msg = match code {
+                    Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) => t!("app.adopt_unsupported").into_owned(),
+                    _ => t!("app.adopt_failed", name = label, error = message).into_owned(),
+                };
+                self.error(msg);
+                vec![]
+            }
+        }
+    }
+
     /// 이어받기 창을 연다. 목록은 코어에 묻는다 (뒤에서, 답은 `adopt_loaded`)
     pub(crate) fn open_adopt(&mut self) -> Option<Effect> {
         let agent = self.sessions.get(&self.session_id).map(|i| i.agent.clone()).unwrap_or_else(|| "claude".into());
@@ -355,7 +460,7 @@ mod tests {
         }
         assert!(p.rows.is_empty());
         assert_eq!(p.key(&k(KeyCode::Enter), &s), Out::Adopt { key: "없는-id".into(), label: "없는-id".into() }, "맞는 줄이 없으면 친 글로");
-        p.busy = Some("x".into());
+        p.busy = Some((1, "x".into()));
         assert_eq!(p.key(&k(KeyCode::Enter), &s), Out::Handled, "이어받는 중에는 Enter를 받지 않는다");
         assert_eq!(p.key(&k(KeyCode::Esc), &s), Out::Close);
     }
@@ -390,8 +495,10 @@ mod tests {
         assert_eq!(tail_col(&scr, "바깥"), tail_col(&scr, "열린 것"), "폴더·때 칸은 줄마다 같은 자리: {scr}");
         assert!(scr.contains("건너뛴 기록 2"), "{scr}");
         assert_eq!(s.adopt_key(&k(KeyCode::Enter)), Some(vec![Effect::Adopt { agent: "claude".into(), key: "a1".into(), label: "바깥".into(), fork: false, cwd: None }]));
-        s.adopt.as_mut().unwrap().busy = Some("바깥".into());
+        s.adopt.as_mut().unwrap().busy = Some((1, "바깥".into()));
         assert!(crate::view::screen(&mut s, 100, 30).contains("이어받는 중: 바깥"));
+        let shift_enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT);
+        assert_eq!(s.adopt_key(&shift_enter), Some(vec![]), "이어받는 중에는 수식키가 붙은 Enter도 받지 않는다 (검토 R3)");
         s.adopt.as_mut().unwrap().busy = None;
         for _ in 0..2 {
             s.adopt_key(&k(KeyCode::Down));
@@ -432,6 +539,84 @@ mod tests {
         let c = s.confirm.as_ref().unwrap();
         assert_eq!(c.yes, vec![Effect::Prompt("막힌 질문".into())]);
         assert_eq!(c.alt, Some(vec![Effect::ForkSession { session_id: "s".into(), then_prompt: Some("막힌 질문".into()) }]));
+    }
+
+    fn asked(ticket: u64) -> Asked {
+        Asked { ticket, agent: "claude".into(), key: "a1".into(), label: "바깥".into(), fork: false, cwd: None }
+    }
+
+    fn answer(status: AdoptStatus, id: Option<&str>) -> Result<AdoptResult, RpcFail> {
+        Ok(AdoptResult { status, session_id: id.map(String::from), agent_session_id: "aaaa1111-x".into(), open: None })
+    }
+
+    /// 이어받기의 답 (ADR-0038, 검토 R1·R4·R8·R11): 창이 그 이어받기를 기다리고 있을 때만 화면을 옮기고 충돌 창을 띄운다.
+    /// 늦은 답(창을 닫았다·다른 이어받기를 걸었다)은 알리기만 하고 다른 확인 창을 덮지 않는다
+    #[test]
+    fn adopt_answers_move_the_screen_only_for_the_one_being_waited_for() {
+        use porchr_proto::SessionState::Idle;
+        let mut s = UiState::new("s".into(), "/w".into(), None);
+        s.sessions.set_all(vec![crate::sessions::tests::info("s", Idle, 1, 1), crate::sessions::tests::info("own-0001", Idle, 1, 1)]);
+        let wait = |s: &mut UiState, t: u64| {
+            s.open_adopt();
+            s.adopt.as_mut().unwrap().busy = Some((t, "바깥".into()));
+        };
+        wait(&mut s, 1);
+        assert_eq!(s.adopt_answered(asked(1), answer(AdoptStatus::Adopted, Some("new-0001"))), vec![Effect::SwitchSession("new-0001".into())]);
+        assert!(s.adopt.is_none() && s.notice.as_ref().is_some_and(|(m, _)| m.contains("이어받았다: 바깥 → 세션 new-0001")));
+        // 닫은 뒤 온 답: 화면은 그대로, 알리기만
+        assert_eq!(s.adopt_answered(asked(2), answer(AdoptStatus::Forked, Some("new-0002"))), vec![]);
+        assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("fork해서 이어받았다")), "{:?}", s.notice);
+        // 다른 이어받기를 기다리는 창: 앞 답이 그것의 "이어받는 중"을 풀지 않는다 (검토 R1 c)
+        wait(&mut s, 4);
+        assert_eq!(s.adopt_answered(asked(3), answer(AdoptStatus::Adopted, Some("new-0003"))), vec![]);
+        assert_eq!(s.adopt.as_ref().and_then(|a| a.busy.clone()), Some((4, "바깥".into())));
+        // 가진 세션이 지금 세션이면 움직이지 않고 그렇게 알린다 (검토 R4)
+        assert_eq!(s.adopt_answered(asked(4), answer(AdoptStatus::Taken, Some("s"))), vec![]);
+        assert!(s.adopt.is_none() && s.notice.as_ref().is_some_and(|(m, _)| m.contains("지금 세션이 이미")));
+        wait(&mut s, 5);
+        assert_eq!(s.adopt_answered(asked(5), answer(AdoptStatus::Taken, Some("own-0001"))), vec![Effect::SwitchSession("own-0001".into())]);
+        // 열려 있다: 기다리던 것이면 충돌 창, 다른 확인 창이 떠 있으면 덮지 않고 알리기만 (검토 R1 b)
+        wait(&mut s, 6);
+        assert_eq!(s.adopt_answered(asked(6), answer(AdoptStatus::OpenElsewhere, None)), vec![]);
+        assert!(s.confirm.as_ref().is_some_and(|c| c.alt_keys == Some(crate::overlay::ALT_FORK)), "충돌 창");
+        s.confirm = Some(Confirm { title: "지우기".into(), lines: vec![], yes: vec![Effect::DeleteSessions(vec!["x".into()])], alt: None, hint: None, alt_keys: None });
+        s.adopt.as_mut().unwrap().busy = Some((7, "바깥".into()));
+        s.adopt_answered(asked(7), answer(AdoptStatus::OpenElsewhere, None));
+        assert_eq!(s.confirm.as_ref().map(|c| c.yes.clone()), Some(vec![Effect::DeleteSessions(vec!["x".into()])]), "지우기 확인 창은 그대로");
+        assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("porchr 밖에서 열려 있다")), "{:?}", s.notice);
+        s.confirm = None;
+        // 모르는 답·답에 세션이 없음은 오류 (검토 R8), 옛 코어·코어 오류 글
+        s.adopt_answered(asked(7), answer(AdoptStatus::Adopted, None));
+        assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("상태 adopted, 세션 -")), "{:?}", s.notice);
+        s.adopt_answered(asked(7), answer(AdoptStatus::Unknown, Some("z")));
+        assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("알 수 없다")));
+        s.adopt_answered(asked(7), Err((Some(porchr_proto::rpc::code::METHOD_NOT_FOUND), "Method not found".into())));
+        assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("옛 코어")));
+        s.adopt_answered(asked(7), Err((Some(porchr_proto::rpc::code::AGENT_SESSION_TAKEN), "이어받지 않았다: 지우는 중인 …".into())));
+        assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("바깥을 이어받지 못했다: 이어받지 않았다: 지우는 중인")), "코어 글 그대로: {:?}", s.notice);
+    }
+
+    /// fork 오류 글 (검토 R11): 턴 도중·아직 대화 없음·옛 코어는 까닭, 그 밖은 코어 글 그대로
+    #[test]
+    fn fork_error_texts() {
+        use porchr_proto::rpc::code;
+        assert!(fork_error_text(Some(code::SESSION_BUSY), "busy", "abcdefgh-1").contains("턴 도중"));
+        assert!(fork_error_text(Some(code::INVALID_PARAMS), "x", "abcdefgh-1").contains("아직 대화가 없다"));
+        assert!(fork_error_text(Some(code::METHOD_NOT_FOUND), "x", "abcdefgh-1").contains("옛 코어"));
+        let missing = fork_error_text(Some(code::AGENT_SESSION_MISSING), "fork하지 않았다: fork할 에이전트 대화 …의 기록이 없다", "abcdefgh-1");
+        assert!(missing.contains("abcdefgh") && missing.contains("기록이 없다"), "{missing}");
+    }
+
+    /// 옛 코어 (검토 R5): 목록 자리에 그 까닭만, Enter는 이어받으려 하지 않는다
+    #[test]
+    fn old_core_does_not_offer_typed_ids() {
+        let s = Sessions::default();
+        let mut p = AdoptPick::new("claude", "/w", None);
+        p.loaded(Load::Unsupported("옛 코어".into()), &s);
+        for c in "abcd".chars() {
+            p.key(&k(KeyCode::Char(c)), &s);
+        }
+        assert_eq!(p.key(&k(KeyCode::Enter), &s), Out::Notify("옛 코어".into()));
     }
 
     #[test]
