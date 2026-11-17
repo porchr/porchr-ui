@@ -248,8 +248,8 @@ porchr 밖(터미널)에서 만든 Claude Code 세션이나, 지운 porchr 세�
 
 - 색을 쓰는 곳마다 **이름표**(nvim highlight group 같은 것)가 있다. 기본 이름표 13개(`Normal` `NormalFloat` `Dim` `Accent` `Attention` `Ok` `Warn` `Error` `Info` `Visual` `Search` `CurSearch` `Yank`)가 바탕 색이고, 부품 이름표(`TreeFolder`, `MdCode`, `AgentBusy`, `BoardSection` …)는 기본값으로 기본 이름표를 따라간다. 목록과 테마 파일 모양은 `src/theme.rs` 맨 위 주석
 - **테마:** 내장은 `terminal`(기본, 터미널의 ANSI 16색이라 터미널 테마를 따른다), `catppuccin-mocha`, `catppuccin-latte`(24비트 색, 화면 전체를 `Normal` 바탕으로 칠한다). 테마 파일(TOML)은 `~/.config/porchr/themes/*.toml`(설정 파일 옆, 읽기만 한다)과 플러그인 폴더의 `themes/*.toml`에서 읽는다. 이름이 같으면 사용자 → 플러그인 → 내장 순으로 이긴다. 예: `themes/catppuccin-mocha.toml`
-- **투명:** `[ui] transparent = true`(기본 false)면 테마의 바탕색(`Normal`의 bg)을 칠하지 않는다 (catppuccin.nvim `transparent_background`와 같은 뜻). 떠 있는 창·고른 줄·찾기 칠하기 같은 다른 바탕은 그대로. **창의 불투명도는 터미널이 정한다** (Ghostty `background-opacity`): 터미널은 칠한 칸에는 투명도를 주지 않아서 바탕을 칠하는 테마(catppuccin)에서는 비치지 않는데, 이 설정이 그 칸을 칠하지 않는다. `terminal` 테마는 원래 칠하지 않는다. 다른 길: Ghostty `background-opacity-cells = true` (nvim 등 다른 프로그램에도 같이 든다)
 - **고르기:** `[ui] theme` > 플러그인 `porchr.opt.theme` > `terminal`. 동작 `theme.pick`(porchr-nvim `<leader>uC`)은 커서를 옮기면 화면 전체가 그 테마로 바뀐다 (미리 보기). Enter 정하기, Esc 되돌리기. 고른 것은 이 porchr-ui를 닫을 때까지 간다 (porchr는 `~/.config`에 쓰지 않는다)
+- **투명:** `[ui] transparent = true`(기본 false)면 테마의 바탕색(`Normal`의 bg)을 칠하지 않는다 (catppuccin.nvim `transparent_background`와 같은 뜻). 떠 있는 창·고른 줄·찾기 칠하기 같은 다른 바탕은 그대로. **창의 불투명도는 터미널이 정한다** (Ghostty `background-opacity`): 터미널은 칠한 칸에는 투명도를 주지 않아서 바탕을 칠하는 테마(catppuccin)에서는 비치지 않는데, 이 설정이 그 칸을 칠하지 않는다. `terminal` 테마는 원래 칠하지 않는다. 다른 길: Ghostty `background-opacity-cells = true` (nvim 등 다른 프로그램에도 같이 든다)
 - **아이콘:** `[ui] icons = "plain"`(기본, 어느 글꼴에나 있는 글리프) `| "nerd"`(Nerd Font 글리프: 세션 상태, 트리 폴더, 도구 상태 + 종류, 블록 머리표, 에이전트 줄) > `porchr.opt.icons`. 글꼴은 터미널이 정한다. 도는 아이콘(에이전트 줄의 턴 진행, 트리·고르기 창의 도는 세션)은 두 세트 모두 Claude Code와 같은 `· ✢ ✳ ✶ ✻ ✽` 애니메이션(120ms)이고, 보이는 동안 다음 칸 때 다시 그린다. 코드: `src/icons.rs`
 
 ### 글 언어
