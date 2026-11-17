@@ -44,7 +44,7 @@ porchr ui [SESSION] [OPTIONS]
 
 ## 화면
 
-왼쪽부터 세션 트리, 가운데 열, 맥락 보드. 트리와 보드는 화면 위 끝부터 아래 끝까지이고 처음에는 닫혀 있다. 가운데 열은 위에서부터 대화 창(맨 아래 줄이 에이전트 줄) → 답 창(답을 기다리는 것이 있을 때만) → 입력창 → 백그라운드 작업 줄(작업이 돌 때만) → 도는 sub 줄(지금 main의 sub가 돌 때만) → 머리줄 → 바닥 안내 줄(플러그인이 끄지 않았을 때. porchr-nvim은 끈다).
+왼쪽부터 세션 트리, 가운데 열, 맥락 보드. 트리와 보드는 화면 위 끝부터 아래 끝까지이고 처음에는 닫혀 있다 (`porchr.opt.tree_open = true`·`porchr.opt.board_open = true`면 띄울 때 열어 둔다. 그리로 가지는 않는다). 가운데 열은 위에서부터 대화 창(맨 아래 줄이 에이전트 줄) → 답 창(답을 기다리는 것이 있을 때만) → 입력창 → 백그라운드 작업 줄(작업이 돌 때만) → 도는 sub 줄(지금 main의 sub가 돌 때만) → 머리줄 → 바닥 안내 줄(플러그인이 끄지 않았을 때. porchr-nvim은 끈다).
 
 - **머리줄:** 왼쪽은 에이전트 값을 Claude Code 상태줄 모양으로 `[Opus 5.5] | porchr-ui | main* | ctx 34% | ses 5% (4h32m) | wk 7% (4d23h) | eff high` (모델 표시 이름 · 세션 폴더 이름 · git 브랜치(고친 것이 있으면 `*`) · 문맥 · 5시간 창 · 7일 창 · effort), 오른쪽은 porchr 것으로 `권한 acceptEdits · idle · <main 앞 8글자>의 sub · ② 분석 · 세션 이름` (권한 모드 · 상태 · sub면 그 main · 흐름의 단계 · 세션 이름은 남는 칸만큼, 이름이 없으면 세션 id 8자). 연결 끊김·프로토콜 차이·찾은 결과는 오른쪽 앞에. 폭이 모자라면 폴더 → 브랜치 → effort → 한도의 남은 시간 괄호 → sub·흐름 → 한도 차례로 뺀다 (이름은 8칸까지 남긴다). 세션 id 전체·로그인은 세션 정보 창(`session.info`). `/` 찾기 줄이 이 자리에 열린다. 입력창과 머리줄은 화면 세로의 반까지 쓰고, 입력창은 커서 위아래에 4줄을 남기고 스크롤한다
   - 값은 에이전트가 알려 준 것만: 모델 표시 이름은 Claude Code가 `initialize` 답으로 준 이름, 문맥은 `usage_update`, effort는 `get_settings`의 `applied.effort`. 모르는 칸은 빠진다
@@ -318,7 +318,7 @@ porchr-ui는 Lua 5.4를 내장한다. 플러그인은 porchr-ui의 API만 쓰고
 ### 플러그인 API
 
 - 지금 API는 플러그인 API 2이고 `src/plugin.rs` 맨 위 주석에 있다. 안정판이라고 밝히기 전까지는 바뀔 수 있다
-- 주요한 것: 옵션 `porchr.opt.*`(`leader`, `builtin_keys`, `timeoutlen`, `hintline`, `clipboard`, `tree_width`, `tree_scope`, `board_width`, `transcript_padding_top`, …), 모드 `porchr.mode.define`·`porchr.mode.set`, 키맵 `porchr.keymap.set(mode, keys, target, opts)`(target은 동작 이름, `"mode.<이름>"`, Lua 함수. `opts.win`은 창 전용 키맵, `opts.hidden`은 which-key와 창 도움말에서 뺀다), `porchr.keymap.group`, `porchr.agentline`, `porchr.on(kind, fn)`(코어 이벤트 그대로), `porchr.on_ui("mode" | "focus", fn)`, `porchr.action`, `porchr.notify`, `porchr.state`, `porchr.sessions`, `porchr.board`, `porchr.commands`, `porchr.lang`
+- 주요한 것: 옵션 `porchr.opt.*`(`leader`, `builtin_keys`, `timeoutlen`, `hintline`, `clipboard`, `tree_width`, `tree_open`, `tree_scope`, `board_width`, `board_open`, `transcript_padding_top`, …), 모드 `porchr.mode.define`·`porchr.mode.set`, 키맵 `porchr.keymap.set(mode, keys, target, opts)`(target은 동작 이름, `"mode.<이름>"`, Lua 함수. `opts.win`은 창 전용 키맵, `opts.hidden`은 which-key와 창 도움말에서 뺀다), `porchr.keymap.group`, `porchr.agentline`, `porchr.on(kind, fn)`(코어 이벤트 그대로), `porchr.on_ui("mode" | "focus", fn)`, `porchr.action`, `porchr.notify`, `porchr.state`, `porchr.sessions`, `porchr.board`, `porchr.commands`, `porchr.lang`
 - `porchr.opt.builtin_keys = false`면 내장 전역 키(Ctrl+Q 등, Tab)와 대화 창·세션 트리·맥락 보드 기본 키를 끈다. 입력창 글 편집 키는 남는다. 플러그인이 묶지 않은 키는 내장 키맵으로 넘어간다 (`builtin_keys = false`면 그 입력창 글 편집 키로만)
 - **which-key 창:** 여러 키 묶음의 앞 키(Space 등)를 누르고 `timeoutlen`(기본 300ms)이 지나면 아래 오른쪽에 다음 키와 설명이 뜬다. 묶음 이름은 `porchr.keymap.group`, Esc 그만두기, BS 한 키 뒤로. **키맵 목록**(`keymap.list`): 모드·키·설명, 글로 거른다. 화면의 키 안내("Ctrl+X 멈추기")는 지금 키맵에서 찾는다. leader 아래 묶은 키는 LazyVim 문서처럼 `<leader>ac`로 쓰고, leader가 무엇인지는 키맵 목록 제목에 (`<leader> = Space`, `porchr.opt.leader`)
 - **숫자 접두** (`3j`, `2}`, `5G`): 글을 받지 않는 모드에서 키 처리기가 센다
