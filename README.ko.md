@@ -283,7 +283,7 @@ porchr-ui는 tmux 설정을 고치지 않는다. 기본값 tmux(설정 없는 tm
 - 터미널이 kitty 키보드 프로토콜을 쓸 수 있으면 그것을, 못 쓰면(tmux 안, kitty가 없는 터미널) xterm modifyOtherKeys 1을 요청한다. 끝날 때·`$EDITOR` 앞·패닉 때 끈다
 - 그러면 tmux(`extended-keys on`)는 Ctrl+글자(n [ h …)·Alt+키·Tab·Esc는 전과 같이 보내고, 그 밖의 수식 키(한글 상태 Ctrl+ㅜ, Shift+Enter, Ctrl+Enter, Ctrl+Tab, Ctrl+숫자·기호, Shift+Tab)를 `CSI 27;수식;코드~`로 넘긴다. 그래서 tmux 밖(kitty)과 같은 키가 된다. Shift+Space·Shift+BS만은 전처럼 Space·BS로 맞춘다 (Space가 leader)
 - 이 모양은 원래 crossterm이 버려서 porchr-ui가 고친 판을 쓴다 (`vendor/crossterm/PORCHR.md`)
-- **Ctrl과 같이 친 한글 자모는 모든 키 처리 앞에서 두벌식 자판의 같은 자리 영문 키로 바꾼다** (Ctrl+ㅜ → Ctrl+n, Ctrl+ㅃ → Ctrl+Shift+q). Ctrl 없는 자모는 글 그대로다 (답 창의 맨 `ㅜ`는 답이 아니다). 코드: `src/termkeys.rs`
+- **Ctrl과 같이 친 한글 자모는 모든 키 처리 앞에서 두벌식 자판의 같은 자리 영문 키로 바꾼다** (Ctrl+ㅜ → Ctrl+n, Ctrl+ㅃ → Ctrl+Shift+q). Ctrl 없는 자모는 글 그대로다 (답 창의 맨 `ㅜ`는 답이 아니다). 다만 `porchr.opt.hangul_keys = true`(기본 false, porchr-nvim은 켠다)면 글을 받지 않는 모드의 키맵은 Ctrl 없는 자모도 같은 자리 영문 키로 본다 (`ㅇㅇ` = `dd`). 코드: `src/termkeys.rs`
 - **한글 상태의 Shift 글자(`A` `I` `V` …)는 가를 수 없다:** 터미널이 Shift를 빼고 자모만 보낸다. NORMAL·답 창을 영문으로 쓰려면 플러그인 API `porchr.on_ui`(모드·포커스가 바뀔 때)로 macOS 입력기를 바꾼다. porchr는 입력기를 바꾸지 않고, macism 예는 [porchr-nvim README.ko.md](https://github.com/porchr/porchr-nvim/blob/main/README.ko.md) "한·중·일 입력기"
 
 ### 풀어진(NFD) 한글
@@ -318,7 +318,7 @@ porchr-ui는 Lua 5.4를 내장한다. 플러그인은 porchr-ui의 API만 쓰고
 ### 플러그인 API
 
 - 지금 API는 플러그인 API 2이고 `src/plugin.rs` 맨 위 주석에 있다. 안정판이라고 밝히기 전까지는 바뀔 수 있다
-- 주요한 것: 옵션 `porchr.opt.*`(`leader`, `builtin_keys`, `timeoutlen`, `hintline`, `clipboard`, `tree_width`, `tree_open`, `tree_scope`, `board_width`, `board_open`, `transcript_padding_top`, …), 모드 `porchr.mode.define`·`porchr.mode.set`, 키맵 `porchr.keymap.set(mode, keys, target, opts)`(target은 동작 이름, `"mode.<이름>"`, Lua 함수. `opts.win`은 창 전용 키맵, `opts.hidden`은 which-key와 창 도움말에서 뺀다), `porchr.keymap.group`, `porchr.agentline`, `porchr.on(kind, fn)`(코어 이벤트 그대로), `porchr.on_ui("mode" | "focus", fn)`, `porchr.action`, `porchr.notify`, `porchr.state`, `porchr.sessions`, `porchr.board`, `porchr.commands`, `porchr.lang`
+- 주요한 것: 옵션 `porchr.opt.*`(`leader`, `builtin_keys`, `hangul_keys`, `timeoutlen`, `hintline`, `clipboard`, `tree_width`, `tree_open`, `tree_scope`, `board_width`, `board_open`, `transcript_padding_top`, …), 모드 `porchr.mode.define`·`porchr.mode.set`, 키맵 `porchr.keymap.set(mode, keys, target, opts)`(target은 동작 이름, `"mode.<이름>"`, Lua 함수. `opts.win`은 창 전용 키맵, `opts.hidden`은 which-key와 창 도움말에서 뺀다), `porchr.keymap.group`, `porchr.agentline`, `porchr.on(kind, fn)`(코어 이벤트 그대로), `porchr.on_ui("mode" | "focus", fn)`, `porchr.action`, `porchr.notify`, `porchr.state`, `porchr.sessions`, `porchr.board`, `porchr.commands`, `porchr.lang`
 - `porchr.opt.builtin_keys = false`면 내장 전역 키(Ctrl+Q 등, Tab)와 대화 창·세션 트리·맥락 보드 기본 키를 끈다. 입력창 글 편집 키는 남는다. 플러그인이 묶지 않은 키는 내장 키맵으로 넘어간다 (`builtin_keys = false`면 그 입력창 글 편집 키로만)
 - **which-key 창:** 여러 키 묶음의 앞 키(Space 등)를 누르고 `timeoutlen`(기본 300ms)이 지나면 아래 오른쪽에 다음 키와 설명이 뜬다. 묶음 이름은 `porchr.keymap.group`, Esc 그만두기, BS 한 키 뒤로. **키맵 목록**(`keymap.list`): 모드·키·설명, 글로 거른다. 화면의 키 안내("Ctrl+X 멈추기")는 지금 키맵에서 찾는다. leader 아래 묶은 키는 LazyVim 문서처럼 `<leader>ac`로 쓰고, leader가 무엇인지는 키맵 목록 제목에 (`<leader> = Space`, `porchr.opt.leader`)
 - **숫자 접두** (`3j`, `2}`, `5G`): 글을 받지 않는 모드에서 키 처리기가 센다
