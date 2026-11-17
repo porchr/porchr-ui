@@ -1285,10 +1285,12 @@ fn state_mark(i: &porchr_proto::SessionInfo) -> (String, Style) {
     }
 }
 
-/// 홈 폴더는 ~로 줄인다
+/// 홈 폴더는 ~로 줄인다 (홈이 `/Users/a`면 `/Users/ab`는 그대로)
 pub(crate) fn home_short(path: &str) -> String {
-    match std::env::var("HOME") {
-        Ok(h) if !h.is_empty() && path.starts_with(&h) => format!("~{}", &path[h.len()..]),
+    let home = std::env::var("HOME").unwrap_or_default();
+    let home = home.trim_end_matches('/');
+    match path.strip_prefix(home) {
+        Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => format!("~{rest}"),
         _ => path.to_string(),
     }
 }
@@ -2268,7 +2270,14 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
         Kind::Word => (0, crate::complete::Source::ALL.iter().map(|s| str_width(&s.label())).max().unwrap_or(4)),
         Kind::File => (0, 0),
     };
-    let inner = (1 + label_w + if hint_w > 0 { 2 + hint_w } else { 0 } + if extra_w > 0 { 2 + extra_w } else { 0 } + 1).min(max_inner).max(8);
+    // 파일 후보의 기준 폴더가 세션 폴더와 다르면 제목에 (Claude Code는 에이전트가 cd한 폴더 기준으로 후보를 낸다).
+    // 창은 제목이 들어가게 넓히고(창 폭까지), 그래도 넘치면 폴더 앞을 줄인다
+    let dir_title = m.dir.as_deref().filter(|_| m.kind == Kind::File).map(|d| {
+        let rest = str_width(&t!("view.completion_dir", dir = ""));
+        t!("view.completion_dir", dir = truncate_left(d, max_inner.saturating_sub(rest).max(4))).into_owned()
+    });
+    let title_w = dir_title.as_deref().map(str_width).unwrap_or(0).min(max_inner);
+    let inner = (1 + label_w + if hint_w > 0 { 2 + hint_w } else { 0 } + if extra_w > 0 { 2 + extra_w } else { 0 } + 1).min(max_inner).max(8).max(title_w);
     let rows = m.entries.len().min(MAX_ROWS);
     let (w, h) = (inner as u16 + 2, rows as u16 + 2);
     // 이름 첫 글자를 바꿀 낱말 첫 글자에 맞춘다 (테두리 한 칸, 빈칸 한 칸, 슬래시는 `/`부터)
@@ -2353,6 +2362,9 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
         None => format!(" {} ", m.entries.len()),
     };
     let mut panel = Panel::bordered().border_style(hl(Hl::PmenuBorder)).title_bottom(Line::from(count).right_aligned()).style(hl(Hl::Pmenu));
+    if let Some(t) = dir_title {
+        panel = panel.title(Line::from(t).left_aligned());
+    }
     // 글 가운데는 스킬만 보인다 (내장 명령은 글 맨 앞에서만 돈다)
     if m.mid && m.entries.iter().all(|e| e.skill) {
         panel = panel.title_bottom(Line::from(t!("view.completion_skills").into_owned()).left_aligned());
@@ -5511,6 +5523,30 @@ mod tests {
             for line in screen(&mut s, w, h).lines() {
                 assert!(UnicodeWidthStr::width(line) <= w as usize, "{w}x{h} 넘친 줄: {line}");
             }
+        }
+    }
+
+    /// `@` 후보의 기준 폴더가 세션 폴더와 다르면 창 제목에: 창을 제목만큼 넓히고, 화면이 좁으면 폴더 앞을 줄인다
+    #[test]
+    fn file_menu_title_shows_a_folder_other_than_the_session() {
+        let mut s = UiState::new("s".into(), CWD.into(), None);
+        let answer = |cwd: &str| crate::complete::FileAnswer { session_id: "s".into(), query: "ma".into(), paths: vec!["main.rs".into()], cwd: Some(cwd.into()) };
+        for c in "@ma".chars() {
+            s.input.insert_char(c);
+        }
+        s.file_answer = Some(answer(CWD));
+        s.completion_refresh();
+        let scr = screen(&mut s, 80, 20);
+        assert!(scr.contains("@main.rs") && !scr.contains("@ ·"), "세션 폴더면 제목이 없다\n{scr}");
+        s.file_answer = Some(answer(&format!("{CWD}/porchr-meta/docs/deeper")));
+        s.completion = None;
+        s.completion_action(crate::complete::Compl::Show);
+        let scr = screen(&mut s, 80, 20);
+        assert!(scr.contains("┌ @ · ./porchr-meta/docs/deeper ┐"), "창을 제목만큼 넓힌다\n{scr}");
+        let scr = screen(&mut s, 24, 12);
+        assert!(scr.contains("┌ @ · …a/docs/deeper ┐"), "좁으면 폴더 앞을 줄인다\n{scr}");
+        for line in scr.lines() {
+            assert!(UnicodeWidthStr::width(line) <= 24, "넘친 줄: {line}");
         }
     }
 

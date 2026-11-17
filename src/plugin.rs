@@ -3685,7 +3685,7 @@ mod tests {
         let mut st = compl_state();
         h.start(&mut st);
         let later = std::time::Instant::now() + std::time::Duration::from_secs(1);
-        let answer = |q: &str, paths: &[&str]| FileAnswer { session_id: "s".into(), query: q.into(), paths: paths.iter().map(|p| p.to_string()).collect() };
+        let answer = |q: &str, paths: &[&str]| FileAnswer { session_id: "s".into(), query: q.into(), paths: paths.iter().map(|p| p.to_string()).collect(), cwd: None };
         press(&mut h, &mut st, "i읽어 @src/ma");
         assert!(st.completion.is_none(), "답이 오기 전에는 창이 없다");
         assert!(st.take_file_ask(std::time::Instant::now()).is_none(), "바로 묻지 않는다 (쓰기를 멈출 때)");
@@ -3729,6 +3729,34 @@ mod tests {
         assert!(st.completion.is_none(), "NORMAL이면 답이 와도 창이 없다");
     }
 
+    /// `@` 후보의 기준 폴더 (Claude Code는 에이전트가 cd한 폴더 기준으로 후보를 낸다): 세션 폴더와 다를 때만 창에 싣고,
+    /// 답을 기다리며 앞 답으로 거르는 동안은 앞 답의 폴더 그대로
+    #[test]
+    fn nvim_at_path_menu_carries_the_folder_of_its_answer() {
+        use crate::complete::FileAnswer;
+        let mut h = nvim();
+        let mut st = compl_state();
+        st.cwd = "/없는/묶음".into();
+        h.start(&mut st);
+        let later = || std::time::Instant::now() + std::time::Duration::from_secs(1);
+        let answer = |q: &str, cwd: Option<&str>| FileAnswer { session_id: "s".into(), query: q.into(), paths: vec!["main.rs".into(), "manual.md".into()], cwd: cwd.map(String::from) };
+        let dir = |st: &UiState| st.completion.as_ref().expect("창").dir.clone();
+        press(&mut h, &mut st, "i@m");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("m"));
+        st.file_suggestions_received(answer("m", Some("/없는/묶음")));
+        assert_eq!(dir(&st), None, "세션 폴더면 제목 그대로");
+        press(&mut h, &mut st, "a");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("ma"));
+        st.file_suggestions_received(answer("ma", Some("/없는/묶음/porchr-meta")));
+        assert_eq!(dir(&st).as_deref(), Some("./porchr-meta"), "에이전트가 cd한 폴더");
+        press(&mut h, &mut st, "i");
+        assert_eq!(labels(&st), ["main.rs"], "답을 기다리며 앞 답을 거른다");
+        assert_eq!(dir(&st).as_deref(), Some("./porchr-meta"), "앞 답의 폴더 그대로");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("mai"));
+        st.file_suggestions_received(answer("mai", None));
+        assert_eq!(dir(&st), None, "폴더를 싣지 않은 답 (옛 코어)");
+    }
+
     /// 합치기 전 검토 R1~R6·R9 (로드맵 U-b): 들어온 폴더 자신은 빼기, 빈칸이 든 따옴표 경로, 닫은 뒤 늦은 답, 앞 글의 늦은 답,
     /// 줄 끝의 커서, 붙여 넣은 글, 실패한 답
     #[test]
@@ -3738,7 +3766,7 @@ mod tests {
         let mut st = compl_state();
         h.start(&mut st);
         let later = || std::time::Instant::now() + std::time::Duration::from_secs(1);
-        let answer = |q: &str, paths: &[&str]| FileAnswer { session_id: "s".into(), query: q.into(), paths: paths.iter().map(|p| p.to_string()).collect() };
+        let answer = |q: &str, paths: &[&str]| FileAnswer { session_id: "s".into(), query: q.into(), paths: paths.iter().map(|p| p.to_string()).collect(), cwd: None };
         let labels = |st: &UiState| st.completion.as_ref().map(|m| m.entries.iter().map(|e| e.label.clone()).collect::<Vec<_>>()).unwrap_or_default();
         // R1: 들어온 폴더 자신은 뺀다
         press(&mut h, &mut st, "i@do");

@@ -15,7 +15,8 @@
 //!   (`session.file_suggestions`: CLI의 파일 후보, Claude Code 터미널의 `@` 후보와 같다. claude가 안 떴으면 코어가 세션 폴더에서).
 //!   묻는 것은 쓰기를 잠깐 멈췄을 때 ([`FILE_ASK_DELAY`]), 답이 오기 전에는 앞 답을 친 글로 걸러 보인다. 첫 줄을 미리 고른다.
 //!   고르면 `@경로 `까지 넣고 보내지 않는다 (펼치기는 CLI가 한다). 폴더(`/`로 끝)는 `@폴더/`까지 넣고 그 안을 다시 묻는다.
-//!   빈칸이 든 경로는 `@"경로"` (Claude Code와 같다)
+//!   빈칸이 든 경로는 `@"경로"` (Claude Code와 같다). Claude Code는 후보와 `@경로` 붙이기를 세션을 띄운 폴더가 아니라 에이전트 셸이
+//!   작업 폴더 안에서 마지막으로 `cd`한 폴더 기준으로 한다: 답에 실린 그 폴더(`cwd`)가 세션 폴더와 다르면 창 제목에 보인다 ([`shown_dir`])
 //! - **다음 질문 추천:** 코어가 낸 `prompt_suggestion`을 입력창이 비었고 턴이 아닐 때 흐리게 보이고 Tab으로 넣는다 (보내지 않는다)
 //! - 줄을 옮기면 고른 글을 미리 넣는다 (blink `auto_insert`). 메뉴가 열려 있는 동안 쓰면 다시 거른다
 //! - 동작(`completion.*`)이 할 일이 없으면(고른 줄 없이 accept 등) 키 처리기가 그 키를 원래대로 처리한다 (blink `fallback`)
@@ -182,6 +183,8 @@ pub struct Menu {
     pub docs: bool,
     pub docs_scroll: usize,
     pub selected_at: Instant,
+    /// 파일 후보의 기준 폴더가 세션 폴더와 다를 때 제목에 보일 모양 ([`shown_dir`]). 거르는 데 쓴 답의 것이다
+    pub dir: Option<String>,
 }
 
 impl Menu {
@@ -257,6 +260,29 @@ pub struct FileAnswer {
     pub session_id: String,
     pub query: String,
     pub paths: Vec<String>,
+    /// 후보 경로의 기준 폴더 (코어가 실은 절대 경로, 없을 수 있다)
+    pub cwd: Option<String>,
+}
+
+/// `@` 후보의 기준 폴더를 창 제목에 보일 모양. 세션 폴더와 같으면 None: 실제 경로로 풀어 비교한다 (`/tmp`와 `/private/tmp`는
+/// 같다. 풀지 못하면 글자 그대로). 세션 폴더 아래면 `./상대경로`, 밖이면 홈을 `~`로 줄인 절대 경로
+pub fn shown_dir(cwd: &str, session: &str) -> Option<String> {
+    use std::path::PathBuf;
+    if cwd.is_empty() {
+        return None;
+    }
+    let real = |p: &str| std::fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p));
+    let (c, s) = (real(cwd), real(session));
+    if c == s {
+        return None;
+    }
+    match c.strip_prefix(&s) {
+        Ok(rel) if s.is_absolute() => Some(format!("./{}", rel.display())),
+        _ => {
+            let t = cwd.trim_end_matches('/');
+            Some(crate::view::home_short(if t.is_empty() { "/" } else { t }))
+        }
+    }
 }
 
 pub fn context(text: &str, cursor: usize) -> Context {
@@ -731,11 +757,16 @@ impl UiState {
     fn build_menu(&mut self, open: bool, manual: bool) -> Option<Menu> {
         let text = self.input.text().to_string();
         let cursor = self.input.cursor();
+        let mut dir = None;
         let (kind, start, mid, entries) = match context(&text, cursor) {
             Context::Slash { start, query, mid } => (Kind::Slash, start, mid, slash_entries(&self.transcript.commands, &query, mid)),
             Context::At { start, query } => {
+                // 답을 기다리는 동안 앞 답으로 거르면 폴더도 앞 답의 것
                 let entries = match self.file_answer.as_ref().filter(|a| a.session_id == self.session_id) {
-                    Some(a) => file_entries(a, &query),
+                    Some(a) => {
+                        dir = a.cwd.as_deref().and_then(|c| shown_dir(c, &self.cwd));
+                        file_entries(a, &query)
+                    }
                     None => vec![],
                 };
                 (Kind::File, start, false, entries)
@@ -767,6 +798,7 @@ impl UiState {
             docs: self.completion_opts.docs,
             docs_scroll: 0,
             selected_at: Instant::now(),
+            dir,
         };
         // 슬래시 명령·파일만 첫 줄을 미리 고른다 (사용자 결정 2026-11-04: 낱말은 Enter가 보내기로 가게)
         if kind != Kind::Word {
@@ -1017,6 +1049,39 @@ mod tests {
             meta: None,
         }
         .with_aliases(aliases.iter().map(|a| a.to_string()).collect())
+    }
+
+    /// `@` 후보의 기준 폴더: 세션 폴더와 같으면(같은 폴더의 다른 이름도) 없고, 아래면 `./상대`, 밖이면 `~`로 줄인 절대 경로
+    #[test]
+    fn shown_dir_only_when_not_the_session_folder() {
+        let d = crate::testdir::TestDir::new("shown-dir");
+        let session = d.join("묶음");
+        std::fs::create_dir_all(session.join("porchr-meta/docs")).unwrap();
+        std::fs::create_dir_all(d.join("other")).unwrap();
+        std::os::unix::fs::symlink(&session, d.join("링크")).unwrap();
+        let path = |p: std::path::PathBuf| p.to_str().unwrap().to_string();
+        let s = path(session.clone());
+        let link = path(d.join("링크"));
+        assert_eq!(shown_dir(&s, &s), None, "같은 폴더");
+        assert_eq!(shown_dir(&format!("{s}/"), &s), None);
+        assert_eq!(shown_dir("", &s), None, "빈 글은 없는 것");
+        assert_eq!(shown_dir(&link, &s), None, "같은 폴더의 다른 이름 (/tmp와 /private/tmp처럼)");
+        assert_eq!(shown_dir(&s, &link), None);
+        assert_eq!(shown_dir(&format!("{s}/porchr-meta"), &s).as_deref(), Some("./porchr-meta"), "아래면 상대 경로");
+        assert_eq!(shown_dir(&format!("{link}/porchr-meta/docs/"), &s).as_deref(), Some("./porchr-meta/docs"), "링크를 거쳐도");
+        let other = path(d.join("other"));
+        assert_eq!(shown_dir(&other, &s), Some(crate::view::home_short(&other)), "밖이면 절대 경로");
+        assert_eq!(shown_dir(&path(d.to_path_buf()), &s), Some(crate::view::home_short(&path(d.to_path_buf()))), "위 폴더도 밖");
+        // 풀지 못하면 글자 그대로
+        assert_eq!(shown_dir("/없는/곳", "/없는/곳/"), None);
+        assert_eq!(shown_dir("/없는/곳/안", "/없는/곳").as_deref(), Some("./안"));
+        assert_eq!(shown_dir("/없는/곳2", "/없는/곳").as_deref(), Some("/없는/곳2"), "이름 앞부분만 같은 폴더는 밖");
+        assert_eq!(shown_dir("/없는/곳", "").as_deref(), Some("/없는/곳"), "세션 폴더를 모르면 절대 경로");
+        // 홈 아래는 ~로, 홈 이름 앞부분만 같은 폴더는 그대로
+        if let Some(home) = std::env::var("HOME").ok().map(|h| h.trim_end_matches('/').to_string()).filter(|h| !h.is_empty()) {
+            assert_eq!(shown_dir(&format!("{home}/없는-폴더"), "/없는/곳").as_deref(), Some("~/없는-폴더"));
+            assert_eq!(shown_dir(&format!("{home}x/y"), "/없는/곳"), Some(format!("{home}x/y")));
+        }
     }
 
     #[test]
