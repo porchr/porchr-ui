@@ -1969,12 +1969,27 @@ mod tests {
         assert!(entry.is_file(), "porchr-nvim이 없다: {} (PORCHR_NVIM_DIR로 위치를 알려 준다)", entry.display());
         PluginHost::load(&[PluginSource { label: "porchr-nvim".into(), entry }]).expect("porchr-nvim을 읽어야 한다")
     }
-    fn plugin_src(src: &str) -> Result<PluginHost> {
-        let dir = std::env::temp_dir().join(format!("porchr-plugin-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join(format!("p{}.lua", src.len()));
+    /// 시험 플러그인과 그 파일의 폴더 (시험이 지나면 지운다, 실패하면 남긴다). PluginHost처럼 쓴다
+    struct Loaded {
+        host: PluginHost,
+        _dir: crate::testdir::TestDir,
+    }
+    impl std::ops::Deref for Loaded {
+        type Target = PluginHost;
+        fn deref(&self) -> &PluginHost {
+            &self.host
+        }
+    }
+    impl std::ops::DerefMut for Loaded {
+        fn deref_mut(&mut self) -> &mut PluginHost {
+            &mut self.host
+        }
+    }
+    fn plugin_src(src: &str) -> Result<Loaded> {
+        let dir = crate::testdir::TestDir::new("plugin-test");
+        let p = dir.join("p.lua");
         std::fs::write(&p, src).unwrap();
-        PluginHost::load(&[PluginSource { label: "시험".into(), entry: p }])
+        PluginHost::load(&[PluginSource { label: "시험".into(), entry: p }]).map(|host| Loaded { host, _dir: dir })
     }
     fn press(h: &mut PluginHost, st: &mut UiState, keys: &str) -> Vec<Effect> {
         let mut effects = vec![];
@@ -3398,13 +3413,13 @@ mod tests {
     }
 
     /// porchr-nvim 뒤에 사용자 init.lua를 읽는다 (main.rs와 같은 순서, ADR-0027)
-    fn nvim_with_user(src: &str) -> PluginHost {
-        let dir = std::env::temp_dir().join(format!("porchr-plugin-user-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let user = dir.join(format!("init{}.lua", src.len()));
+    fn nvim_with_user(src: &str) -> Loaded {
+        let dir = crate::testdir::TestDir::new("plugin-user");
+        let user = dir.join("init.lua");
         std::fs::write(&user, src).unwrap();
         let nvim = PluginSource { label: "porchr-nvim".into(), entry: nvim_dir().join("init.lua") };
-        PluginHost::load(&[nvim, PluginSource { label: "init.lua".into(), entry: user }]).expect("읽어야 한다")
+        let host = PluginHost::load(&[nvim, PluginSource { label: "init.lua".into(), entry: user }]).expect("읽어야 한다");
+        Loaded { host, _dir: dir }
     }
 
     #[test]

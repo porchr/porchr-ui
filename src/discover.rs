@@ -235,18 +235,11 @@ fn short_label(p: &Path) -> String {
 mod tests {
     use super::*;
 
-    struct Tmp(PathBuf);
-    impl Drop for Tmp {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn tmp(tag: &str) -> Tmp {
-        let d = std::env::temp_dir().join(format!("porchr-discover-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+    /// 시험 폴더 (`plugins`가 들어 있다). 시험이 지나면 지운다 (실패하면 남긴다)
+    fn tmp(tag: &str) -> crate::testdir::TestDir {
+        let d = crate::testdir::TestDir::new(&format!("discover-{tag}"));
         std::fs::create_dir_all(d.join("plugins")).unwrap();
-        Tmp(d)
+        d
     }
 
     fn install(root: &Path, name: &str, api: u32) -> PathBuf {
@@ -268,40 +261,40 @@ mod tests {
     #[test]
     fn default_plugin_when_no_config() {
         let t = tmp("default");
-        assert!(run(&t.0, false, &[]).plugins.is_empty(), "설치되지 않았으면 내장 키맵, 알림도 없다");
-        assert!(run(&t.0, false, &[]).notices.is_empty());
-        install(&t.0, "porchr-nvim", PLUGIN_API);
-        let f = run(&t.0, false, &[]);
+        assert!(run(&t, false, &[]).plugins.is_empty(), "설치되지 않았으면 내장 키맵, 알림도 없다");
+        assert!(run(&t, false, &[]).notices.is_empty());
+        install(&t, "porchr-nvim", PLUGIN_API);
+        let f = run(&t, false, &[]);
         assert_eq!(labels(&f), vec!["porchr-nvim 0.1.0"]);
-        assert_eq!(f.plugins[0].entry, t.0.join("plugins/porchr-nvim/init.lua"));
-        assert!(run(&t.0, true, &[]).plugins.is_empty(), "--no-plugins는 기본 플러그인도 끈다");
+        assert_eq!(f.plugins[0].entry, t.join("plugins/porchr-nvim/init.lua"));
+        assert!(run(&t, true, &[]).plugins.is_empty(), "--no-plugins는 기본 플러그인도 끈다");
         // 설정 파일이 있어도 [ui] plugins 키가 없으면 기본 플러그인
-        std::fs::write(t.0.join("config.toml"), "[claude]\n").unwrap();
-        assert_eq!(labels(&run(&t.0, false, &[])), vec!["porchr-nvim 0.1.0"]);
+        std::fs::write(t.join("config.toml"), "[claude]\n").unwrap();
+        assert_eq!(labels(&run(&t, false, &[])), vec!["porchr-nvim 0.1.0"]);
     }
 
     #[test]
     fn plugins_next_to_the_binary_after_the_data_dir() {
         // Homebrew: <prefix>/bin/porchr-ui, <prefix>/share/porchr/plugins/porchr-nvim (ADR-0029)
         let t = tmp("brew");
-        let brew = t.0.join("Cellar/porchr/0.1.0");
+        let brew = t.join("Cellar/porchr/0.1.0");
         std::fs::create_dir_all(brew.join("bin")).unwrap();
         std::fs::write(brew.join("bin/porchr-ui"), "").unwrap();
-        std::fs::create_dir_all(t.0.join("bin")).unwrap();
-        std::os::unix::fs::symlink(brew.join("bin/porchr-ui"), t.0.join("bin/porchr-ui")).unwrap();
-        let data = t.0.join("data/plugins");
-        let dirs = plugin_dirs(data.clone(), Some(t.0.join("bin/porchr-ui")));
+        std::fs::create_dir_all(t.join("bin")).unwrap();
+        std::os::unix::fs::symlink(brew.join("bin/porchr-ui"), t.join("bin/porchr-ui")).unwrap();
+        let data = t.join("data/plugins");
+        let dirs = plugin_dirs(data.clone(), Some(t.join("bin/porchr-ui")));
         assert_eq!(dirs.len(), 3, "{dirs:?}");
         assert_eq!(dirs[0], data, "데이터 폴더가 먼저");
         assert_eq!(dirs[1], std::fs::canonicalize(&brew).unwrap().join("share/porchr/plugins"), "링크를 푼 실행 파일 옆");
-        assert_eq!(dirs[2], t.0.join("share/porchr/plugins"), "부른 경로 옆 (brew가 share를 prefix에 링크한다)");
+        assert_eq!(dirs[2], t.join("share/porchr/plugins"), "부른 경로 옆 (brew가 share를 prefix에 링크한다)");
         // ~/.local/bin/porchr-ui 옆은 데이터 폴더와 같은 곳이라 한 번만
-        std::fs::create_dir_all(t.0.join("home/.local/share/porchr/plugins")).unwrap();
-        std::fs::create_dir_all(t.0.join("home/.local/bin")).unwrap();
-        let local = t.0.join("home/.local/share/porchr/plugins");
-        assert_eq!(plugin_dirs(local.clone(), Some(t.0.join("home/.local/bin/porchr-ui"))), vec![local]);
+        std::fs::create_dir_all(t.join("home/.local/share/porchr/plugins")).unwrap();
+        std::fs::create_dir_all(t.join("home/.local/bin")).unwrap();
+        let local = t.join("home/.local/share/porchr/plugins");
+        assert_eq!(plugin_dirs(local.clone(), Some(t.join("home/.local/bin/porchr-ui"))), vec![local]);
 
-        let found = |dirs: &[PathBuf]| discover(&Request { no_plugins: false, cli: &[], config: &t.0.join("config.toml"), plugins_dirs: dirs });
+        let found = |dirs: &[PathBuf]| discover(&Request { no_plugins: false, cli: &[], config: &t.join("config.toml"), plugins_dirs: dirs });
         let in_brew = brew.join("share/porchr/plugins/porchr-nvim");
         std::fs::create_dir_all(&in_brew).unwrap();
         std::fs::write(in_brew.join(MANIFEST), format!("name = \"porchr-nvim\"\nversion = \"0.1.0\"\napi = {PLUGIN_API}\n")).unwrap();
@@ -309,23 +302,23 @@ mod tests {
         let f = found(&dirs);
         assert_eq!(f.plugins.len(), 1, "{f:?}");
         assert!(f.plugins[0].entry.ends_with("Cellar/porchr/0.1.0/share/porchr/plugins/porchr-nvim/init.lua"), "{f:?}");
-        std::fs::write(t.0.join("config.toml"), "[ui]\nplugins = [\"porchr-nvim\"]\n").unwrap();
+        std::fs::write(t.join("config.toml"), "[ui]\nplugins = [\"porchr-nvim\"]\n").unwrap();
         assert_eq!(found(&dirs).plugins.len(), 1, "이름으로 고른 것도 실행 파일 옆에서 찾는다");
-        std::fs::remove_file(t.0.join("config.toml")).unwrap();
+        std::fs::remove_file(t.join("config.toml")).unwrap();
         // 데이터 폴더에도 있으면 그것 (사용자가 깐 것이 먼저)
         std::fs::create_dir_all(data.parent().unwrap()).unwrap();
-        let mine = install(&t.0.join("data"), "porchr-nvim", PLUGIN_API);
+        let mine = install(&t.join("data"), "porchr-nvim", PLUGIN_API);
         assert_eq!(found(&dirs).plugins[0].entry, mine.join("init.lua"));
         // 앞 폴더의 것을 읽을 수 없으면(옛 API, brew로 옮기고 남은 복사본) 알리고 다음 폴더의 것 (검토 U1)
-        install(&t.0.join("data"), "porchr-nvim", PLUGIN_API - 1);
+        install(&t.join("data"), "porchr-nvim", PLUGIN_API - 1);
         let f = found(&dirs);
         assert_eq!(f.plugins.len(), 1, "{f:?}");
         assert!(f.plugins[0].entry.ends_with("Cellar/porchr/0.1.0/share/porchr/plugins/porchr-nvim/init.lua"), "{f:?}");
         assert_eq!(f.notices.len(), 1, "{f:?}");
         assert!(f.notices[0].contains(&format!("API {}", PLUGIN_API - 1)) && f.notices[0].contains("Cellar/porchr/0.1.0/share"), "건너뛴 까닭과 대신 읽은 곳: {f:?}");
-        std::fs::write(t.0.join("config.toml"), "[ui]\nplugins = [\"porchr-nvim\"]\n").unwrap();
+        std::fs::write(t.join("config.toml"), "[ui]\nplugins = [\"porchr-nvim\"]\n").unwrap();
         assert!(found(&dirs).plugins[0].entry.ends_with("share/porchr/plugins/porchr-nvim/init.lua"), "이름으로 고른 것도");
-        std::fs::remove_file(t.0.join("config.toml")).unwrap();
+        std::fs::remove_file(t.join("config.toml")).unwrap();
         // 어디서도 읽을 수 없으면 앞 폴더의 까닭 하나만
         std::fs::remove_dir_all(&in_brew).unwrap();
         let f = found(&dirs);
@@ -336,14 +329,14 @@ mod tests {
     #[test]
     fn config_list_names_and_paths() {
         let t = tmp("config");
-        install(&t.0, "porchr-nvim", PLUGIN_API);
-        let other = install(&t.0, "other", PLUGIN_API);
-        let lua = t.0.join("mine.lua");
+        install(&t, "porchr-nvim", PLUGIN_API);
+        let other = install(&t, "other", PLUGIN_API);
+        let lua = t.join("mine.lua");
         std::fs::write(&lua, "-- 내 것").unwrap();
-        std::fs::write(t.0.join("config.toml"), "[ui]\nplugins = []\n").unwrap();
-        assert!(run(&t.0, false, &[]).plugins.is_empty(), "빈 목록이면 기본 플러그인도 켜지 않는다");
-        std::fs::write(t.0.join("config.toml"), format!("[ui]\nplugins = [\"other\", \"./mine.lua\", \"{}\", \"없음\"]\n", other.display())).unwrap();
-        let f = run(&t.0, false, &[]);
+        std::fs::write(t.join("config.toml"), "[ui]\nplugins = []\n").unwrap();
+        assert!(run(&t, false, &[]).plugins.is_empty(), "빈 목록이면 기본 플러그인도 켜지 않는다");
+        std::fs::write(t.join("config.toml"), format!("[ui]\nplugins = [\"other\", \"./mine.lua\", \"{}\", \"없음\"]\n", other.display())).unwrap();
+        let f = run(&t, false, &[]);
         assert_eq!(labels(&f), vec!["other 0.1.0", &short_label(&lua)], "같은 플러그인은 한 번만");
         assert_eq!(f.notices.len(), 1, "{:?}", f.notices);
         assert!(f.notices[0].contains("없음"), "{:?}", f.notices);
@@ -352,12 +345,12 @@ mod tests {
     #[test]
     fn api_mismatch_is_skipped_with_notice() {
         let t = tmp("api");
-        install(&t.0, "porchr-nvim", 3);
-        let f = run(&t.0, false, &[]);
+        install(&t, "porchr-nvim", 3);
+        let f = run(&t, false, &[]);
         assert!(f.plugins.is_empty());
         assert!(f.notices[0].contains("API 3") && f.notices[0].contains("API 2"), "{:?}", f.notices);
         // --plugin으로 시작 파일을 직접 줘도 옆의 매니페스트를 본다
-        let f = run(&t.0, false, &[t.0.join("plugins/porchr-nvim/init.lua")]);
+        let f = run(&t, false, &[t.join("plugins/porchr-nvim/init.lua")]);
         assert!(f.plugins.is_empty(), "{:?}", f.plugins);
         assert!(f.notices[0].contains("API 3"));
     }
@@ -365,35 +358,35 @@ mod tests {
     #[test]
     fn cli_plugin_replaces_default_and_adds_to_config() {
         let t = tmp("cli");
-        install(&t.0, "porchr-nvim", PLUGIN_API);
-        let lua = t.0.join("x.lua");
+        install(&t, "porchr-nvim", PLUGIN_API);
+        let lua = t.join("x.lua");
         std::fs::write(&lua, "-- x").unwrap();
-        let f = run(&t.0, false, std::slice::from_ref(&lua));
+        let f = run(&t, false, std::slice::from_ref(&lua));
         assert_eq!(f.plugins.len(), 1, "--plugin을 주면 기본 플러그인은 켜지 않는다");
         assert!(f.plugins[0].entry.ends_with("x.lua"));
-        std::fs::write(t.0.join("config.toml"), "[ui]\nplugins = [\"porchr-nvim\"]\n").unwrap();
-        let f = run(&t.0, false, &[lua.clone(), t.0.join("plugins/porchr-nvim/init.lua")]);
+        std::fs::write(t.join("config.toml"), "[ui]\nplugins = [\"porchr-nvim\"]\n").unwrap();
+        let f = run(&t, false, &[lua.clone(), t.join("plugins/porchr-nvim/init.lua")]);
         assert_eq!(labels(&f), vec!["porchr-nvim 0.1.0", &short_label(&std::fs::canonicalize(&lua).unwrap())], "설정 목록 뒤에 더하고 겹치면 한 번");
-        std::fs::remove_file(t.0.join("config.toml")).unwrap();
-        let f = run(&t.0, false, &[t.0.join("없는.lua")]);
+        std::fs::remove_file(t.join("config.toml")).unwrap();
+        let f = run(&t, false, &[t.join("없는.lua")]);
         assert!(f.plugins.is_empty() && f.notices[0].contains("없어서"), "{f:?}");
     }
 
     #[test]
     fn broken_manifest_and_entry() {
         let t = tmp("broken");
-        let dir = t.0.join("plugins/porchr-nvim");
+        let dir = t.join("plugins/porchr-nvim");
         std::fs::create_dir_all(&dir).unwrap();
-        assert!(run(&t.0, false, &[]).notices[0].contains("매니페스트"), "매니페스트가 없다");
+        assert!(run(&t, false, &[]).notices[0].contains("매니페스트"), "매니페스트가 없다");
         std::fs::write(dir.join(MANIFEST), "name = \"porchr-nvim\"\n").unwrap();
-        assert!(run(&t.0, false, &[]).notices[0].contains("잘못"), "필수 필드가 없다");
+        assert!(run(&t, false, &[]).notices[0].contains("잘못"), "필수 필드가 없다");
         std::fs::write(dir.join(MANIFEST), "name = \"porchr-nvim\"\nversion = \"1\"\napi = 2\nentry = \"../x.lua\"\n").unwrap();
-        assert!(run(&t.0, false, &[]).notices[0].contains("상대 경로"));
+        assert!(run(&t, false, &[]).notices[0].contains("상대 경로"));
         std::fs::write(dir.join(MANIFEST), "name = \"porchr-nvim\"\nversion = \"1\"\napi = 2\n").unwrap();
-        assert!(run(&t.0, false, &[]).notices[0].contains("시작 파일"), "entry 기본값 init.lua가 없다");
-        std::fs::write(t.0.join("config.toml"), "[ui]\nplugin = []\n").unwrap();
+        assert!(run(&t, false, &[]).notices[0].contains("시작 파일"), "entry 기본값 init.lua가 없다");
+        std::fs::write(t.join("config.toml"), "[ui]\nplugin = []\n").unwrap();
         std::fs::write(dir.join("init.lua"), "").unwrap();
-        let f = run(&t.0, false, &[]);
+        let f = run(&t, false, &[]);
         assert!(f.notices[0].contains("설정 파일 오류"), "{:?}", f.notices);
         assert_eq!(labels(&f), vec!["porchr-nvim 1"], "설정이 고장 나면 기본값으로");
     }
@@ -401,20 +394,20 @@ mod tests {
     #[test]
     fn user_init_lua_next_to_the_config_is_read_last_unless_no_plugins() {
         let t = tmp("user-init");
-        install(&t.0, "porchr-nvim", PLUGIN_API);
-        assert!(run(&t.0, false, &[]).user_init.is_none(), "없으면 없다 (porchr는 만들지 않는다)");
-        let user = t.0.join(USER_INIT);
+        install(&t, "porchr-nvim", PLUGIN_API);
+        assert!(run(&t, false, &[]).user_init.is_none(), "없으면 없다 (porchr는 만들지 않는다)");
+        let user = t.join(USER_INIT);
         std::fs::write(&user, "-- 내 키").unwrap();
-        let f = run(&t.0, false, &[]);
+        let f = run(&t, false, &[]);
         assert_eq!(f.user_init.as_ref().map(|u| u.entry.clone()), Some(user.clone()), "기본 플러그인과 같이");
         assert_eq!(f.plugins.len(), 1);
-        assert!(run(&t.0, true, &[]).user_init.is_none(), "--no-plugins면 읽지 않는다");
-        let other = install(&t.0, "other", PLUGIN_API);
-        assert!(run(&t.0, false, &[other]).user_init.is_some(), "--plugin만 줘도 읽는다");
-        std::fs::write(t.0.join("config.toml"), "[ui]\nplugins = []\n").unwrap();
-        assert!(run(&t.0, false, &[]).user_init.is_some(), "플러그인을 껐어도 사용자 파일은 읽는다 (내장 키맵 위에)");
-        std::fs::write(t.0.join("config.toml"), "[ui]\nplugins = [\"./init.lua\"]\n").unwrap();
-        let f = run(&t.0, false, &[]);
+        assert!(run(&t, true, &[]).user_init.is_none(), "--no-plugins면 읽지 않는다");
+        let other = install(&t, "other", PLUGIN_API);
+        assert!(run(&t, false, &[other]).user_init.is_some(), "--plugin만 줘도 읽는다");
+        std::fs::write(t.join("config.toml"), "[ui]\nplugins = []\n").unwrap();
+        assert!(run(&t, false, &[]).user_init.is_some(), "플러그인을 껐어도 사용자 파일은 읽는다 (내장 키맵 위에)");
+        std::fs::write(t.join("config.toml"), "[ui]\nplugins = [\"./init.lua\"]\n").unwrap();
+        let f = run(&t, false, &[]);
         assert!(f.user_init.is_none() && f.plugins.len() == 1, "목록에 이미 있으면 두 번 읽지 않는다: {f:?}");
     }
 }

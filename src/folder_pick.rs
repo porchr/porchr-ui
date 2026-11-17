@@ -323,29 +323,15 @@ mod tests {
         KeyEvent::new(c, KeyModifiers::NONE)
     }
 
-    /// 시험 폴더 (시험이 끝나면 지운다, 검토 R11)
-    struct Root(PathBuf);
-    impl std::ops::Deref for Root {
-        type Target = Path;
-        fn deref(&self) -> &Path {
-            &self.0
-        }
-    }
-    impl Drop for Root {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    /// 시험 폴더: <tmp>/home/{dev/{porchr, porchr-meta, porchr-ui/src, .hidden, notes.txt}, other}, gone은 없다
-    fn tree() -> Root {
-        let root = std::env::temp_dir().join(format!("porchr-folder-pick-{}-{:?}", std::process::id(), std::thread::current().id()));
-        let _ = std::fs::remove_dir_all(&root);
+    /// 시험 폴더: <tmp>/home/{dev/{porchr, porchr-meta, porchr-ui/src, .hidden, notes.txt}, other}, gone은 없다.
+    /// 실제 경로로 푼 것이고, 시험이 지나면 지운다 (실패하면 남긴다)
+    fn tree() -> crate::testdir::TestDir {
+        let root = crate::testdir::TestDir::new("folder-pick");
         for d in ["home/dev/porchr", "home/dev/porchr-meta", "home/dev/porchr-ui/src", "home/dev/.hidden", "home/other"] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
         std::fs::write(root.join("home/dev/notes.txt"), "").unwrap();
-        Root(std::fs::canonicalize(root).unwrap())
+        root
     }
 
     fn s(p: &Path) -> String {

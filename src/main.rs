@@ -42,6 +42,8 @@ mod session_edit;
 mod sessions;
 mod theme;
 mod termkeys;
+#[cfg(test)]
+mod testdir;
 mod tree;
 mod state;
 mod ui_config;
