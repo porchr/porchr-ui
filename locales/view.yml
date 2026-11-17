@@ -418,6 +418,9 @@ view.input_title:
 view.completion_skills:
   en: " Skills "
   ko: " 스킬 "
+view.completion_dir:
+  en: " @ · %{dir} "
+  ko: " @ · %{dir} "
 view.completion_no_desc:
   en: "(no description)"
   ko: "(설명 없음)"

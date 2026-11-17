@@ -37,7 +37,18 @@ BIN="$CORE/target/debug/porchr"
 UI="$UI_ROOT/target/debug/porchr-ui"
 [ -x "$BIN" ] || { echo "코어 바이너리가 없다: $BIN (../porchr에서 cargo build)"; exit 1; }
 [ -x "$UI" ] || { echo "porchr-ui 바이너리가 없다: $UI (cargo build)"; exit 1; }
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/porchr-uitest.XXXXXX")"
+# 임시 폴더 (코어 저장소의 tests/test_tmp.sh): 다 지나면 지우고(아래 cleanup) 실패하면 남긴다. 앞 회차가 SIGKILL로 끊겨(trap이 돌지
+# 않아) 남긴 시험 코어는 먼저 끈다 (그 회차를 돌린 셸이 없는 폴더만)
+. "$CORE/tests/test_tmp.sh"
+# 끊긴 회차의 tmux 서버도 끈다 (그 안의 porchr-ui는 코어가 꺼져도 다시 붙기를 기다리며 남는다). 서버 이름은 그 회차의 셸 pid로 짓는다 (아래)
+test_tmp_on_stale() {
+  local n
+  for n in "porchr-uitest-$2" "porchr-uitest-ext-$2" "porchr-uitest-nav-$2"; do
+    tmux -L "$n" kill-server >/dev/null 2>&1 || true
+    rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$n"
+  done
+}
+TMP="$(test_tmp_new porchr-uitest "$BIN")"
 SANDBOX="$TMP/sandbox"; mkdir -p "$SANDBOX"
 export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
 export PORCHR_SOCKET="$TMP/core.sock" PORCHR_STATE_DIR="$TMP/state" PORCHR_CONFIG="$TMP/config.toml" PORCHR_DATA_DIR="$TMP/data"
@@ -73,7 +84,7 @@ cleanup() {
   rm -f "$TMUX_SOCK_DIR/porchr-uitest-$$" "$TMUX_SOCK_DIR/porchr-uitest-ext-$$" "$TMUX_SOCK_DIR/porchr-uitest-nav-$$"
   "$BIN" stop >/dev/null 2>&1 || true
   # 다 지났으면 임시 폴더를 지운다 (빌드 산출물·상태 폴더가 돌 때마다 쌓여 디스크를 채웠다). 실패하면 남겨 둔다 (화면·기록을 본다)
-  if [ "${UI_TMUX_PASSED:-}" = 1 ]; then rm -rf "$TMP"; fi
+  test_tmp_done "$TMP" "${UI_TMUX_PASSED:-}"
 }
 trap cleanup EXIT
 screen() { "${TM[@]}" capture-pane -t ui -p 2>/dev/null || echo "(UI 없음)"; }

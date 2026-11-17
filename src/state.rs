@@ -339,6 +339,8 @@ pub struct UiState {
     /// `@경로`: 코어에 물을 파일 후보와 마지막 답 (complete.rs, 로드맵 U-b)
     pub file_ask: Option<crate::complete::FileAsk>,
     pub file_answer: Option<crate::complete::FileAnswer>,
+    /// 파일 후보의 기준 폴더를 제목에 보일 모양을 (기준 폴더, 세션 폴더)마다 한 번만 푼다: 글자를 칠 때마다 다시 거르므로
+    pub file_dir_memo: Option<((String, String), Option<String>)>,
     pub file_answer_at: Option<std::time::Instant>,
     /// 물었고 답을 기다리는 글 (그 글의 답만 받는다), 이 코어가 후보를 주지 않는다
     pub file_wanted: Option<String>,
@@ -444,6 +446,7 @@ impl UiState {
             compl_ghost: None,
             file_ask: None,
             file_answer: None,
+            file_dir_memo: None,
             file_answer_at: None,
             file_wanted: None,
             file_unsupported: false,
