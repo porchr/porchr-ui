@@ -22,8 +22,8 @@ adopt.conflict_why:
   en: "Continuing it here too would mix the two conversations. Close that process and try again, or fork it: a new conversation that carries this one (the original is left as it is)."
   ko: "여기서도 이으면 두 대화가 섞인다. 그 프로세스를 닫은 뒤 다시 하거나, fork로 이 대화를 이어받은 새 대화를 낸다 (원래 세션은 그대로)."
 adopt.conflict_hint:
-  en: "Y·Enter again (after closing it) · f fork · n·Esc cancel"
+  en: "y·Enter again (after closing it) · f fork · n·Esc cancel"
   ko: "y·Enter 닫은 뒤 다시 · f fork · n·Esc 그만"
 adopt.prompt_conflict_hint:
-  en: "Y·Enter send again (after closing it) · f fork and send · n·Esc cancel"
+  en: "y·Enter send again (after closing it) · f fork and send · n·Esc cancel"
   ko: "y·Enter 닫은 뒤 다시 보내기 · f fork해서 보내기 · n·Esc 그만"
