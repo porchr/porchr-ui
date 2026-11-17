@@ -44,7 +44,7 @@ porchr ui [SESSION] [OPTIONS]
 
 ## 화면
 
-왼쪽부터 세션 트리, 가운데 열, 맥락 보드. 트리와 보드는 화면 위 끝부터 아래 끝까지이고 처음에는 닫혀 있다. 가운데 열은 위에서부터 대화 창(맨 아래 줄이 에이전트 줄) → 답 창(답을 기다리는 것이 있을 때만) → 입력창 → 백그라운드 작업 줄(작업이 돌 때만) → 도는 sub 줄(지금 main의 sub가 돌 때만) → 머리줄 → 바닥 안내 줄(플러그인이 끄지 않았을 때. porchr-nvim은 끈다).
+왼쪽부터 세션 트리, 가운데 열, 맥락 보드. 트리와 보드는 화면 위 끝부터 아래 끝까지이고 처음에는 닫혀 있다 (`porchr.opt.tree_open = true`·`porchr.opt.board_open = true`면 띄울 때 열어 둔다. 그리로 가지는 않는다). 가운데 열은 위에서부터 대화 창(맨 아래 줄이 에이전트 줄) → 답 창(답을 기다리는 것이 있을 때만) → 입력창 → 백그라운드 작업 줄(작업이 돌 때만) → 도는 sub 줄(지금 main의 sub가 돌 때만) → 머리줄 → 바닥 안내 줄(플러그인이 끄지 않았을 때. porchr-nvim은 끈다).
 
 - **머리줄:** 왼쪽은 에이전트 값을 Claude Code 상태줄 모양으로 `[Opus 5.5] | porchr-ui | main* | ctx 34% | ses 5% (4h32m) | wk 7% (4d23h) | eff high` (모델 표시 이름 · 세션 폴더 이름 · git 브랜치(고친 것이 있으면 `*`) · 문맥 · 5시간 창 · 7일 창 · effort), 오른쪽은 porchr 것으로 `권한 acceptEdits · idle · <main 앞 8글자>의 sub · ② 분석 · 세션 이름` (권한 모드 · 상태 · sub면 그 main · 흐름의 단계 · 세션 이름은 남는 칸만큼, 이름이 없으면 세션 id 8자). 연결 끊김·프로토콜 차이·찾은 결과는 오른쪽 앞에. 폭이 모자라면 폴더 → 브랜치 → effort → 한도의 남은 시간 괄호 → sub·흐름 → 한도 차례로 뺀다 (이름은 8칸까지 남긴다). 세션 id 전체·로그인은 세션 정보 창(`session.info`). `/` 찾기 줄이 이 자리에 열린다. 입력창과 머리줄은 화면 세로의 반까지 쓰고, 입력창은 커서 위아래에 4줄을 남기고 스크롤한다
   - 값은 에이전트가 알려 준 것만: 모델 표시 이름은 Claude Code가 `initialize` 답으로 준 이름, 문맥은 `usage_update`, effort는 `get_settings`의 `applied.effort`. 모르는 칸은 빠진다
@@ -89,13 +89,13 @@ porchr ui [SESSION] [OPTIONS]
 | 맥락 보드 | ↑ ↓ / Home End / PgUp PgDn | 이동 / 처음·끝 / 반 화면 |
 | | Enter / Del / Esc | 원래 메시지로 / 지우기 / 입력창으로 |
 
-답 창, 세션 찾기 창, 폴더 고르기 창, 처음 실행 창, 보드 더하기·고치기 창은 자기 키를 먼저 받는다 (각 절). 트리의 여러 개 고르기와 보드 더하기·고치기는 플러그인 키맵으로 한다.
+답 창, 세션 찾기 창, 폴더 고르기 창, 이어받기 창, 처음 실행 창, 보드 더하기·고치기 창, 이름 바꾸기 창, 확인 창, 목록 창은 자기 키를 먼저 받는다 (각 절). 트리의 여러 개 고르기와 보드 더하기·고치기는 플러그인 키맵으로 한다.
 
 ## 기능
 
 ### 대화 창
 
-- 이벤트 종류마다 블록 하나: 사용자 글, 에이전트 글, 생각(접힘), 도구 호출(제목, 상태, diff 요약, 결과 첫 줄), 계획(할 일마다 상태), 권한 요청과 질문, 턴 끝 줄(오류 글은 여기서 편다), 오류, 그 밖의 에이전트 출력(흐린 한 줄. 펴면 글 전부와 원래 JSON, [ADR-0023]). 서브에이전트가 하는 일은 부모 도구 블록 안에 보인다. porchr-ui가 모르는 종류(더 새 코어가 보낸 것)는 건너뛴다. 표 전체는 `src/model.rs` 맨 위
+- 이벤트 종류마다 블록 하나: 사용자 글, 에이전트 글, 생각(접힘), 도구 호출(제목, 상태, diff 요약, 결과 첫 줄), 계획(할 일마다 상태), 권한 요청과 질문, 턴 끝 줄(오류 글은 여기서 편다), 오류, 그 밖의 에이전트 출력(흐린 한 줄. 이름표는 두 언어 모두 원래 종류 그대로(`system/task_notification`), porchr가 붙인 이름표(표준 에러, JSON 아닌 출력)만 번역한다. 펴면 글 전부와 원래 JSON, [ADR-0023]). 서브에이전트가 하는 일은 부모 도구 블록 안에 보인다. porchr-ui가 모르는 종류(더 새 코어가 보낸 것)는 건너뛴다. 표 전체는 `src/model.rs` 맨 위
 - **Markdown:** 에이전트 글·생각·계획 글을 Markdown으로 그린다 (제목, 목록, 코드 블록, 표, 인용, 링크). HTML은 흐린 글 그대로 그리되 `<br>`·`<br/>`·`<br />`은 줄바꿈이다 (표 칸 안에서도, GitHub처럼). 파서는 `pulldown-cmark`, 그리기는 `src/markdown.rs`. 스트리밍 중에는 메시지 전체를 다시 그린다. 한글 옆의 `*` 강조와 `__` 굵게·`~~` 취소선은 CommonMark보다 너그럽게 받는다 (`**굵게(설명)**을`도 굵게, `cjk_friendly`). 홑 `_`·`~`는 그대로라 한국어 물결표(`네~?`)나 식별자가 짝을 짓지 않는다. 표 칸 안의 굵게·기울임·인라인 코드도 그린다
 - **접기:** `block.toggle`은 접힘 ↔ 펼침 (도구는 앞 30줄), `block.full`은 전부 펴기 (도구는 명령·입력 전체·결과 전체·서브에이전트 안쪽까지), `block.close`는 한 단계 접기 (전부 → 30줄 → 접힘). 에이전트 출력·오류 글이 있는 턴 끝 줄도 같이 접고 편다. 블록 동작은 대화 창에 있을 때만 한다
 - 보드 도구 호출(`mcp__porchr__board_*`)은 접혀 있으면 결과 줄 없이 한 줄이다 (`✓ 보드 + 결정: …`)
@@ -126,10 +126,10 @@ porchr ui [SESSION] [OPTIONS]
 ### 세션과 세션 트리
 
 - **세션 고르기 창** (`session.pick`, 내장 Ctrl+O): 답을 기다리는 세션 → 도는 세션 → 최근 순, 글을 치면 이름·폴더·id로 거른다. `session.next_waiting`(내장 Ctrl+G)은 답을 기다리는 세션으로 가고, 에이전트 줄에 `다른 세션 답 대기 n`이 보인다. `session.prev`·`session.next`(만든 순서, 끝에서 돈다), `session.other`(바로 전 세션). 코드: `src/sessions.rs`
-- **세션 트리:** 왼쪽, 화면 위 끝부터 아래 끝까지. 경로 > main > sub ([ADR-0035] 결정 1). main의 폴더(cwd)마다 묶고 접는다. 차례는 코어가 가져서 모든 UI에 같다: 폴더는 코어의 폴더 차례(`folder.order`, 옮긴 적 없는 폴더는 그 뒤 경로 이름순), 폴더 안의 main과 main 안의 sub는 코어의 순서 값(`order`: 처음엔 만든 시각이라 최근 것이 위, 옮기면 값을 맞바꾼다). `tree.move_down`·`tree.move_up`은 커서 줄을 화면에서 바로 아래·위의 같은 묶음 줄(폴더끼리, 폴더 안 main끼리, main 안 sub끼리)과 맞바꾼다 (`session.reorder`·`folder.reorder`). sub(부모 세션이 있는 세션)는 그 main 바로 아래에 한 칸 더 들여서 그리고, 폴더가 main과 다르면 main 폴더에서의 상대 경로를 흐리게 붙인다. sub가 있는 main 줄은 접는 블록이다 (`▾`·`▸`, 접으면 sub 수와 안쪽까지 합한 답 대기 수). 세션 우편함에서 전하기를 기다리는 글이 있으면 그 줄에 `✉2`. 흐름의 단계 세션은 이름 뒤에 `② 분석` (좁으면 단계 이름을 줄인다). 커서는 줄 번호가 아니라 세션을 따라간다 (목록이 바뀌어도 튀지 않고, 지운 줄 자리에는 아래 줄이 올라온다)
+- **세션 트리:** 왼쪽, 화면 위 끝부터 아래 끝까지. 경로 > main > sub ([ADR-0035] 결정 1). main의 폴더(cwd)마다 묶고 접는다. 차례는 코어가 가져서 모든 UI에 같다: 폴더는 코어의 폴더 차례(`folder.order`, 옮긴 적 없는 폴더는 그 뒤 경로 이름순), 폴더 안의 main과 main 안의 sub는 코어의 순서 값(`order`: 처음엔 만든 시각이라 최근 것이 위, 옮기면 값을 맞바꾼다). `tree.move_down`·`tree.move_up`은 커서 줄을 화면에서 바로 아래·위의 같은 묶음 줄(폴더끼리, 폴더 안 main끼리, main 안 sub끼리)과 맞바꾼다 (`session.reorder`·`folder.reorder`). sub(부모 세션이 있는 세션)는 그 main 바로 아래에 한 칸 더 들여서 그리고, 폴더가 main과 다르면 main 폴더에서의 상대 경로를 흐리게 붙인다. sub가 있는 main 줄은 접는 블록이다 (`▾`·`▸`, 접으면 sub 수와 안쪽까지 합한 답 대기 수). 세션 우편함에서 전하기를 기다리는 글이 있으면 그 줄에 `✉2`. 흐름의 단계 세션은 이름 뒤에 `② 분석` (좁으면 단계 이름을 줄인다). 커서는 줄 번호가 아니라 세션을 따라간다 (목록이 바뀌어도 튀지 않고, 지운 줄 자리에는 아래 줄이 올라온다). 트리에 있으면 커서 줄을 줄 끝까지 칠하고(`TreeCursorLine`, 바탕색이 있는 테마에서. 기본 `terminal` 테마는 칠하지 않는다), 지금 세션 이름은 폴더·커서와 다른 색의 굵은 글이다(`TreeCurrent`)
 - **보기 범위:** 처음에는 진입 경로(porchr-ui를 띄운 폴더, `--cwd`)와 그 아래 폴더의 세션만 보이고, 지금 세션은 늘 보인다. `tree.scope`가 모든 세션과 오가고, 고른 것은 그 porchr-ui를 닫을 때까지 간다. 처음 범위는 `porchr.opt.tree_scope = "under"`(기본) `| "all"`로 바꾼다 (`~/.config/porchr/init.lua` 등). 숨은 세션이 있으면 제목이 `~/경로 아래 3/12`, 모든 세션이면 `모든 세션 12개`. sub 하나라도 범위 안이면 그 main과 sub가 다 보인다. `tree.scope_main`(내장 `M`)은 지금 세션의 main과 그 sub만 보이고 다시 누르면 되돌린다 (제목 `지금 main만 3/12`, `tree.scope`는 이것을 끈다). 답 대기 수와 `session.next_waiting`은 범위와 상관없이 모든 세션
 - **동작:** `tree.toggle`(열면 트리로, 열려 있으면 닫기), `tree.down/up/first/last`, `tree.half_down/half_up`, `tree.prev_folder/next_folder`, `tree.open`(세션이면 그리로 가고 포커스는 대화 쪽, 폴더면 접기/펴기), `tree.collapse`(펼친 폴더·main 줄이면 접기, 그 안의 줄이거나 이미 접혔으면 그 폴더·main 줄로 올라가 접기), `tree.expand`(접힌 폴더·main이면 펴기, 펼쳤으면 첫 줄로), `tree.fold`(커서 줄의 폴더나 main 접기·펴기), `tree.new`(커서 폴더에 새 세션), `tree.new_sub`(커서 줄의 main 아래에 sub, sub 줄이면 그 main), `session.new_sub`(지금 세션이 main이면 그 아래, sub면 그 main 아래에 지금 세션의 폴더로), `tree.scope_main`, `tree.yank`(커서 세션의 id 전체, 폴더 줄이면 경로를 레지스터에, `clipboard = "unnamedplus"`면 시스템 클립보드에도), `tree.delete`, `tree.select`·`tree.cancel`, `tree.rename`(커서 세션 이름 바꾸기), `tree.toggle_width`(가장 긴 줄만큼 넓게, 화면 폭의 60%까지 ↔ `tree_width`로), `tree.move_down`·`tree.move_up`, `tree.fork`(커서 세션 fork, 아래 "에이전트 세션 이어받기·fork"), `session.delete`(지금 세션), `keymap.window`(지금 창 전용 키 도움말)
-- **이름:** 세션 이름과 그 출처(`titleSource`: 에이전트 제목, 사용자. 제목이 없는 세션은 id를 보이고, 첫 질문은 이름이 되지 않는다)는 코어가 가진다. `session.rename`·`tree.rename`은 지금 이름이 든 한 줄 창을 열고, Enter로 바꾼다(RPC `session.rename`). 비우고 Enter면 자동 이름으로 되돌린다. 사용자가 정한 이름이 늘 이긴다. `session.info`는 지금 세션의 이름과 출처, porchr 세션 id, 에이전트(claude) 세션 id, 폴더, main·sub, 흐름 단계, 만든 때, 상태, 모델·effort, 권한 모드, 로그인, 세션 폴더를 보인다. `Enter` 그 줄의 값 복사, `y` 세션 id 복사, `r` 이름 바꾸기. `session.yank`는 지금 세션 id 복사. 코드: `src/session_edit.rs`
+- **이름:** 세션 이름과 그 출처(`titleSource`: 에이전트 제목, 사용자)는 코어가 가진다. 에이전트 제목은 첫 질문을 보내면 claude가 짓는 세션 제목이다 (답이 없으면 그 턴 끝이나 다음 질문 때 다시, 제목 없음(`null`)이면 다음 질문의 글로 다시, 합쳐 3번까지. 코어 README의 `generate_session_title`). 제목이 없는 세션은 id를 보이고, 첫 질문은 이름이 되지 않는다. `session.rename`·`tree.rename`은 지금 이름이 든 한 줄 창을 열고, Enter로 바꾼다(RPC `session.rename`, claude에도 알린다). 비우고 Enter면 자동 이름으로 되돌린다. 사용자가 정한 이름이 늘 이긴다. `session.info`는 지금 세션의 이름과 출처, porchr 세션 id, 에이전트(claude) 세션 id, 폴더, main·sub, fork한 앞 세션(fork면), 흐름 단계, 만든 때, 상태, 모델·effort, 권한 모드, 로그인, 세션 폴더를 보인다. `Enter` 그 줄의 값 복사, `y` 세션 id 복사, `r` 이름 바꾸기. `session.yank`는 지금 세션 id 복사. 코드: `src/session_edit.rs`
 - **여러 개 고르기:** `tree.select`로 범위를 시작하고 커서로 늘린다. `tree.open`은 범위(없으면 커서 줄)를 고르거나 풀고 범위를 닫는다. `tree.delete`는 고른 것과 범위를 지운다
 - **지우기:** 확인 창(`y`·Enter 예, `n`·Esc·`q` 아니오, 한글 ㅛ·ㅜ도) 뒤에 코어 `session.delete`가 에이전트를 멈추고 기록을 상태 폴더의 `trash/<id>/`로 옮긴다. sub가 딸린 main이면 갈래가 둘이다: `y`·Enter는 sub도 같이 지우고, `m`(ㅡ)은 main만 지우고 sub를 main으로 올린다 (창에 딸린 sub 수가 보인다). 도는 턴은 먼저 멈춘다. 보던 세션이 지워지면(다른 UI나 `porchr rm`이 지워도) 바로 전 세션 → 가장 최근 세션 → 같은 폴더의 새 세션으로 간다
 - 트리 코드는 `src/tree.rs` 한 파일이다. 받는 것은 세션 목록, 내놓는 것은 동작 결과와 그릴 줄뿐이다
@@ -139,7 +139,7 @@ porchr ui [SESSION] [OPTIONS]
 
 - 세션을 넘어 코어 색인(`search.query`)에서 찾는 가운데 창. 위에 입력 줄(`찾기 › `), 아래 결과 줄 `시각  세션 이름  종류  …앞뒤 글…` (최신 순, 찾은 말을 칠한다, 서브에이전트 안쪽은 `↳`). 좁으면 시각부터 뺀다. 앞뒤 글은 코어가 자른 요약이다 ([ADR-0023] 예외 3번)
 - 찾는 법은 코어와 같다: 글자 그대로(낱말 가운데도), 대소문자는 가리지 않는다, 띄어 쓴 말은 모두 든 것, `"…"`는 한 말. 치고 0.15초 멈추면 찾는다. 도는 턴의 글은 그 턴이 끝나야 찾힌다 (지금 세션은 `/`로)
-- 창 안 (porchr-ui가 받는다, 키맵을 보지 않는다): ↑↓·Ctrl+N/P 옮기기, Ctrl+D·Ctrl+U 목록 반 화면 (목록 창 모두 같다: 키맵, 세션 고르기, 폴더 고르기, 테마, 지난 알림, 보드 가져오기, 흐름 보기), Enter 가기, Esc 닫기, Ctrl+T 이 폴더 아래만 ↔ 모든 세션 (창 제목에 범위, 처음은 모든 세션), Ctrl+W 낱말 지우기, Ctrl+C 다 지우기. 닫아도·세션을 바꿔도 말·결과·커서가 남는다 (다시 열면 그대로, 다시 묻지 않는다)
+- 창 안 (porchr-ui가 받는다, 키맵을 보지 않는다): ↑↓·Ctrl+N/P 옮기기, Ctrl+D·Ctrl+U 목록 반 화면 (목록 창 모두 같다: 이 창, 키맵, 세션 고르기, 폴더 고르기, 이어받기, 테마, 지난 알림, 보드 가져오기, 흐름 보기, 세션 정보, 구독 사용량), Enter 가기, Esc 닫기, Ctrl+T 이 폴더 아래만 ↔ 모든 세션 (창 제목에 범위, 처음은 모든 세션), Ctrl+W 낱말 지우기, Ctrl+C 다 지우기. 닫아도·세션을 바꿔도 말·결과·커서가 남는다 (다시 열면 그대로, 다시 묻지 않는다)
 - **Enter:** 그 세션으로 바꾸고(다르면 그 기록을 받은 뒤) 그 메시지 블록에서 찾은 말 위에 커서를 둔다. 펴야 보이면 펴고, 서브에이전트 안쪽이면 부모 Agent 블록을 전부 편다. 같은 말이 블록에 여럿이면 결과의 앞뒤 글이 맞는 곳. 찾은 말(결과 줄의 첫 칠한 곳)이 `/` 찾는 글이 되어 `n` `N`으로 이어 찾는다. 뛰기 전 자리는 마크 `'` (마크는 세션마다다. 다른 세션에서 왔으면 `session.other`로 돌아간다). 원래 메시지가 없는 보드 항목은 보드 창의 그 항목에 커서
 - **세션 id로:** 말이 세션 id의 앞 4글자 이상(또는 전체 id, 빈칸 없는 한 말, 대소문자 무시)이면 그 세션 줄(`시각  세션 이름  세션  id  폴더`, 시각은 마지막 활동)을 결과 맨 위에 둔다. `porchr ui <id 앞자리>`와 같은 규칙이고, 겹치면 모두(최근에 움직인 것이 위). Enter로 그 세션으로 (지금 세션이면 창만 닫는다). Ctrl+T 범위를 따른다. porchr-ui가 가진 세션 목록에서 맞추니 치는 대로 바로 보이고, 기록 찾기도 같이 한다 (id를 적은 메시지·보드가 아래에)
 - 동작: `search.sessions`(연다), `search.sessions_word`(대화 창·입력창의 커서 낱말, visual이면 고른 글로 연다. 빈칸이 든 고른 글은 `"…"`로 묶는다)
@@ -150,7 +150,7 @@ porchr ui [SESSION] [OPTIONS]
 - 오른쪽, 화면 위 끝부터 아래 끝까지 (36칸, `porchr.opt.board_width`. 안 들어가면 떠 있는 창, "화면" 참고). 내용은 코어의 세션별 `board.md`이고, Claude(porchr MCP 도구)·다른 UI·편집기가 고치면 바로 바뀐다 (`board.changed`). 커서는 항목을 따라간다
 - **줄:** 칸 넷은 늘 보인다 (`▾ 결정 3`, 할 일은 `2/5` 끝난 수/모두). 항목은 머리표(◆ 결정, ? 정할 것, ○ 할 일, ✓ 끝남, · 메모) + 글(감싼다) + 오른쪽 `#턴`(원래 메시지의 턴), 자세히는 아래에 흐리게 3줄까지. 끝난 항목은 칸 맨 아래에 흐리게
 - **동작:** `board.toggle`(열면 보드로), `board.add_block`(대화 창의 지금 블록, visual이면 고른 글을 채운 더하기 창. 원래 메시지는 그 블록). 보드 안: `board.down/up/first/last/prev_section/next_section`, `board.half_down/half_up`, `board.open`(항목이면 원래 메시지로: 대화 창의 그 블록, 뛰기 전 자리는 마크 `'`. 칸 제목이면 접기·펴기), `board.preview`(대화 창만 옮긴다), `board.add`(커서 칸에), `board.edit`, `board.done`(할 일·정할 것·사용자 칸), `board.delete`(확인 창), `board.fold`
-- **앞 세션에서 (`/clear` 앞, 흐름의 앞 단계):** `board.copy_prev`는 이 세션을 `/clear`로 연 앞 세션의 보드(아니면 흐름의 바로 앞 단계 세션의 보드)의 항목 목록 창을 연다. 창 제목에 어느 쪽인지 (`(/clear 앞)`, `(앞 단계 1 "요청 파악")`). Tab으로 여럿 고르고 Enter로 가져온다 (고른 것이 없으면 커서 줄). 칸·글·자세히·끝 표시·원래 메시지 그대로 복사하고, 이미 있는 항목은 건너뛴다. 가져온 항목의 원래 메시지는 앞 세션에 있다: `board.open`은 그 세션으로 바꾸고 그 메시지로, `board.preview`는 알리기만, `board.info`는 그 세션 이름. 내장 키맵에는 키가 없다 (porchr-nvim: 보드에서 `P`)
+- **앞 세션에서 (`/clear` 앞, fork 앞, 흐름의 앞 단계):** `board.copy_prev`는 이 세션을 `/clear`로 연 앞 세션, 아니면 fork한 앞 세션, 아니면 흐름의 바로 앞 단계 세션의 보드에서 항목 목록 창을 연다. 창 제목에 어느 쪽인지 (`(/clear 앞)`, `(fork 앞)`, `(앞 단계 1 "요청 파악")`). Tab으로 여럿 고르고 Enter로 가져온다 (고른 것이 없으면 커서 줄). 칸·글·자세히·끝 표시·원래 메시지 그대로 복사하고, 이미 있는 항목은 건너뛴다. 가져온 항목의 원래 메시지는 앞 세션에 있다: `board.open`은 그 세션으로 바꾸고 그 메시지로, `board.preview`는 알리기만, `board.info`는 그 세션 이름. 내장 키맵에는 키가 없다 (porchr-nvim: 보드에서 `P`)
 - **사용자 칸:** 기본 넷 뒤에 설정 칸(설정 파일 `[board] sections`, 모든 세션), 그 뒤에 세션 칸(board.md 제목, 이 세션만). `board.section_add`는 칸 더하기 창 (첫 줄 이름, Alt+Enter 설명). 세션 칸 제목에서 `board.edit`은 이름·설명을 고치고 `board.delete`는 칸을 지운다 (항목은 메모로). 기본·설정 칸에서는 알리기만 한다. `board.info`는 출처·설명 (항목은 원래 메시지). 사용자 칸 항목은 머리표 ▪(nerd: tag)이고 끝 표시를 쓸 수 있다. 더하기 창의 Tab은 사용자 칸까지 돈다
 - **보드를 보며 쓰기:** 대화 창이 맨 아래가 아닌 곳을 보이고 있었으면(보드의 Enter·`p` 뒤, 대화 창에서 위로 간 뒤) 입력창으로 가도 그 자리를 지킨다 (nvim 창처럼). `p`로 미리 본 블록은 입력창에서도 막대(▌)가 남고, 대화 창에 들어가면 커서가 그 블록으로 간다. 보내면 다시 맨 아래(새 답)를 따라간다
 - **더하기·고치기 창** (가운데 위쪽): 첫 줄이 글, Alt·Shift+Enter로 다음 줄부터 자세히, Tab·Shift+Tab 칸 바꾸기, Enter 저장, Esc 그만. 키맵을 보지 않고 porchr-ui가 받는다
@@ -175,11 +175,12 @@ porchr ui [SESSION] [OPTIONS]
 - 동작 `usage.view` (porchr-nvim `<leader>au`, 내장 키 없음): 에이전트마다 코어가 모은 가장 최근 구독 사용량을 떠 있는 창에 보인다. Claude Code는 5시간·7일 창(과 계정에 따라 다른 창)마다 쓴 비율 · 풀릴 때까지 남은 시간과 풀리는 시각 · 상태, 추가 사용량(상태와 못 쓰는 까닭), 받은 때, 알린 세션. 창 이름·상태 글은 Claude Code가 준 그대로다. 떠 있는 동안 새 값이 오면 다시 그린다. Esc·Enter로 닫는다
 - 출처는 Claude Code가 API 응답의 한도 값이 바뀌었을 때(1% 단위) 내는 `rate_limit_event`이다 (응답마다가 아니다). 그래서 아무 세션도 API를 부르기 전에는 비어 있다. porchr가 회사 API를 따로 부르지 않는다. Claude Code의 `get_usage` 제어 요청은 "실험, 바뀔 수 있다"라 쓰지 않는다
 - 코어가 다시 떠도 남는다 (코어 state 폴더의 `usage.json`). 옛 코어(`usage.get`이 없다)면 지금 세션의 값만 보인다
+- **사용량 한도 자동 이어 가기:** 코어가 사용량 한도로 멈춘 턴을 한도가 풀리면 이어 갈 때([ADR-0037], 코어의 `auto_continue`) 대화에 한 줄씩 (기다리는 줄은 주의 색, 이어 간 줄은 알림 색, 끝난 줄은 흐리게): 기다리는 동안 `⏸ 사용량 한도 · 15:40에 풀림 · 15:41에 자동으로 이어 간다 (1/3) · <leader>ac 취소`(취소 키는 턴 멈추기 키, 아직 기다리는 줄에만), 이어 가면 `▶ 사용량 한도가 풀렸다 · 자동으로 이어 간다 (1/3)`(그 턴의 처음이라 `[[`가 친다), 그만두면 `■ 자동으로 이어 가지 않는다: 까닭`. porchr가 보낸 글은 사용자 글처럼 그리지 않는다 (`porchr events <세션>`, 이어 간 줄의 블록 원문 `Y`)
 
 ### 세션 안에서 권한 모드 바꾸기
 
 - 동작 `permission_mode.next` (porchr-nvim 입력창 `Shift+Tab`, NORMAL·INSERT, 내장 키 없음): 지금 세션의 권한 모드를 Claude Code 터미널의 Shift+Tab과 같은 차례로 다음 것으로 바꾼다: default → acceptEdits → plan → bypassPermissions(그렇게 띄운 세션만) → auto(계정에서 켜졌을 때만) → default. Claude Code가 거절한 모드는 건너뛴다 (건너뛴 것은 기록에). 바뀐 모드는 알림과 머리줄에. claude가 아직 안 떴으면 코어가 띄운 뒤 바꾼다 (RPC `session.permission_mode.set`)
-- 새 세션을 어떤 모드로 띄울지는 위의 처음 실행 창이다. 세션 안에서 바꾼 모드는 이어가기로 claude를 다시 띄워도 남는다 (코어가 claude가 마지막으로 알린 모드를 넘긴다: Claude Code의 `--resume`과 같다). 새 대화는 그 세션에 정한 모드로 뜬다
+- 새 세션을 어떤 모드로 띄울지는 위의 처음 실행 창이다. 세션 안에서 바꾼 모드는 이어가기로 claude를 다시 띄워도 남는다 (코어가 claude가 마지막으로 알린 모드를 넘긴다: Claude Code의 `--resume`과 같다). 새 대화는 그 세션에 정한 모드로 뜬다. sub는 만들 때 main의 지금 모드를 이어받는다 (main에서 첫 질문 전에 바꾼 모드도. 계획 모드는 빼고 main에 정한 모드: 계획 모드 sub는 일을 하지 못한다)
 
 ### 폴더 골라 새 세션
 
@@ -194,13 +195,13 @@ porchr ui [SESSION] [OPTIONS]
 
 porchr 밖(터미널)에서 만든 Claude Code 세션이나, 지운 porchr 세션의 대화를 새 porchr 세션으로 잇는다 ([ADR-0038]). 한 에이전트 세션은 porchr 세션 하나에만 붙고(휴지통의 세션은 세지 않는다), 다른 곳에서 열려 있는 대화는 같이 잇지 않는다 (두 프로세스가 같은 기록에 덧붙여 대화가 섞인다). 무엇을 읽는지는 porchr README "porchr가 읽는 Claude Code 파일"
 
-- **이어받기 창** (동작 `session.adopt`, 내장 키 없음): 연 때 코어에 그 CLI 기록의 세션 목록을 묻는다 (RPC `agent_session.list`). 고친 때가 늦은 것부터, **지금 세션의 폴더와 그 아래에서 시작한 것이 먼저**, 그 뒤 다른 폴더. 줄마다 이름(그 CLI가 보이는 이름, 없으면 첫 글) · 폴더(`.`·`./아래`·`~/경로`) · 고친 때, 그 대화를 가진 porchr 세션이 있으면 `porchr <이름>`(지우는 중이면 그렇게), porchr 밖에서 열려 있으면 `열림 pid …`. 목록 아래에 커서 줄 자세히(id·브랜치, 폴더·만든 때·고친 때, 첫 글, Enter가 할 일)
+- **이어받기 창** (동작 `session.adopt`, 내장 키 없음, porchr-nvim `<leader>fa`): 연 때 코어에 그 CLI 기록의 세션 목록을 묻는다 (RPC `agent_session.list`). 고친 때가 늦은 것부터, **지금 세션의 폴더와 그 아래에서 시작한 것이 먼저**, 그 뒤 다른 폴더. 줄마다 이름(그 CLI가 보이는 이름, 없으면 첫 글) · 폴더(`.`·`./아래`·`~/경로`) · 고친 때, 그 대화를 가진 porchr 세션이 있으면 `porchr <이름>`(지우는 중이면 그렇게), porchr 밖에서 열려 있으면 `열림 pid …`. 목록 아래에 커서 줄 자세히(id·브랜치, 폴더·만든 때·고친 때, 첫 글, Enter가 할 일)
 - 목록에는 porchr가 만든 세션도 있다 (Claude Code 터미널의 `claude --resume` 고르는 창에는 보이지 않는 것: 지운 porchr 세션의 대화를 다시 붙이는 길)
 - 창 안 (porchr-ui가 받는다): 치면 거른다(이름·첫 글·폴더·브랜치·id·가진 porchr 세션 이름), ↑↓·Ctrl+N/P·Ctrl+D/U, Esc 닫기, 붙여 넣은 글은 한 줄로. **Enter:** 그 대화를 가진 porchr 세션이 있으면 그 세션으로 (이어받지 않는다), 아니면 새 porchr 세션으로 이어받는다 (`session.adopt`). **맞는 줄이 없으면 친 글을 세션 id·이름으로** 이어받는다: 목록은 기록을 읽기만 해서 빠질 수 있고, 늘 되는 길은 id·이름이다 (Claude Code `/status`에 둘 다 보인다). 기록을 읽지 못하면 목록은 비고, 친 id는 지금 세션의 폴더를 그 세션의 시작 폴더로 같이 준다
 - 이어받기는 코어가 claude를 띄워 앞 대화를 받을 때까지 걸린다 (보통 1초 안, 30초까지): 그동안 창 아래 `이어받는 중: …`, Enter는 받지 않는다. 이어받았으면 그 세션으로 간다 (그 사이 창을 닫았거나 다른 것을 이어받으려 했으면 화면은 그대로 두고 알리기만 한다). 맨 위에 `이어받음: Claude Code 세션 <이름> (<id 8자>) · <폴더>` 줄(이름이 없으면 id만)과 **앞 대화 블록** `▸ Claude Code가 내보낸 앞 대화 · 마지막 압축 뒤 · N줄` (처음에 접힘, `block.toggle`로 펴면 그 CLI가 내보낸 글 그대로: Claude Code `/export`와 같은 글이고, 마지막 압축 뒤의 대화만, 도구는 접힌 한 줄, 생각은 빠진다). 이름은 그 CLI의 이름, 권한 모드는 새 세션처럼 정한다
-- **충돌 창** (`porchr 밖에서 열려 있다`): 이어받으려는 대화를 porchr 밖의 프로세스가 열고 있으면 그 프로세스(pid·종류·폴더)를 보이고 고르게 한다. `y`·Enter 그 프로세스를 닫은 뒤 다시 (porchr는 남의 프로세스를 끄지 않는다: 터미널에서 닫고 누른다), `f` fork (원래 세션은 그대로 두고 그 대화를 이어받은 새 대화로, 맨 위 줄은 `fork로 이어받음`), `n`·Esc 그만 (아무것도 만들지 않았다)
-- **이어 가기·보내기가 막히면:** 이어받은 세션(어느 세션이든)에 질문을 보냈는데 그 대화가 porchr 밖에서 열려 있으면 코어 글 그대로의 같은 충돌 창 (그 세션의 porchr claude가 떠 있어도: Claude Code는 터미널에서 같은 대화를 다시 열어도 막지 않아서 코어가 보낼 때마다 본다). 그 세션의 porchr claude가 내내 떠 있었으면 닫은 뒤의 `y`는 그 claude로 보내는데 그 claude는 바깥에서 한 턴을 모른다: 먼저 끝낸다 (`porchr close <세션>`): `y`·Enter 닫은 뒤 다시 보내기, `f` 이 세션을 fork해서 그 글을 새 세션에 보내기, `n`·Esc 그만 (글은 입력창에 남는다). 그 CLI가 오래된 기록을 지워 이어 갈 대화가 없거나(Claude Code `cleanupPeriodDays`, 기본 30일) 다른 porchr 세션이 그 대화를 가졌으면 코어 글 그대로 알린다 (세션에도 같은 오류 블록)
-- **세션 fork** (동작 `session.fork`는 지금 세션, 트리 `tree.fork`는 커서 세션, 내장 키 없음): 같은 폴더에 새 porchr 세션을 만들고 그리로 간다. 그 대화는 첫 질문 때 앞 세션의 대화를 이어받은 새 대화로 뜨고 (Claude: `--resume <앞> --fork-session --session-id <새 세션 id>`), 앞 세션은 그대로 쓸 수 있다. 새 세션 맨 위에 `fork: 세션 <앞>에서 fork했다 (Enter)`, 앞 세션 끝에 `fork: 세션 <새>로 fork했다 (Enter)`. 이름·권한 모드는 앞 세션의 것. 쓰던 입력창 글은 앞 세션에 남는다 (`/clear`로 옮겨 갈 때와 다르다: 앞 세션을 그대로 쓰기 때문이다). 턴 도중이거나 아직 대화가 없으면 하지 않고 알린다
+- **충돌 창** (`porchr 밖에서 열려 있다`): 이어받으려는 대화를 porchr 밖의 프로세스가 열고 있으면 그 프로세스(pid·종류·폴더)를 보이고 고르게 한다. `y`·Enter 그 프로세스를 닫은 뒤 다시 (porchr는 남의 프로세스를 끄지 않는다: 터미널에서 닫고 누른다), `f` fork (원래 세션은 그대로 두고 그 대화를 이어받은 새 대화로, 맨 위 줄은 `fork로 이어받음`), `n`·Esc 그만 (아무것도 만들지 않았다). 한글 ㅛ·ㄹ·ㅜ도 된다
+- **이어 가기·보내기가 막히면:** 어느 세션이든(이어받은 세션만이 아니다) 질문을 보냈는데 그 대화가 porchr 밖에서 열려 있으면 코어 글 그대로의 같은 충돌 창이 뜬다 (그 세션의 porchr claude가 떠 있어도: Claude Code는 터미널에서 같은 대화를 다시 열어도 막지 않아서 코어가 보낼 때마다 본다): `y`·Enter 닫은 뒤 다시 보내기, `f` 이 세션을 fork해서 그 글을 새 세션에 보내기, `n`·Esc 그만 (글은 입력창에 남는다). 그 세션의 porchr claude가 내내 떠 있었으면 `y` 앞에 그 claude도 끝낸다 (`porchr close <세션>`): 떠 있던 claude는 바깥에서 한 턴을 모르고, 그것이 한 번 쓰면 기록이 두 갈래가 된다. 그 CLI가 오래된 기록을 지워 이어 갈 대화가 없거나(Claude Code `cleanupPeriodDays`, 기본 30일) 다른 porchr 세션이 그 대화를 가졌으면 코어 글 그대로 알린다 (세션에도 같은 오류 블록)
+- **세션 fork** (동작 `session.fork`는 지금 세션, 트리 `tree.fork`는 커서 세션, 내장 키 없음, porchr-nvim `<leader>bf`·트리 `c`): 같은 폴더에 새 porchr 세션을 만들고 그리로 간다. 그 대화는 첫 질문 때 앞 세션의 대화를 이어받은 새 대화로 뜨고 (Claude: `--resume <앞> --fork-session --session-id <새 세션 id>`), 앞 세션은 그대로 쓸 수 있다. 새 세션 맨 위에 `fork: 세션 <앞>에서 fork했다 (Enter)`, 앞 세션 끝에 `fork: 세션 <새>로 fork했다 (Enter)`. 이름·권한 모드는 앞 세션의 것 (제목은 첫 질문 때 다시 물어서, 새 대화의 제목이 오면 앞 세션에 사용자가 붙인 이름도 그것으로 바뀐다). 쓰던 입력창 글은 앞 세션에 남는다 (`/clear`로 옮겨 갈 때와 다르다: 앞 세션을 그대로 쓰기 때문이다). 턴 도중이거나 아직 대화가 없으면 하지 않고 알린다
 - fork한 세션의 보드는 비어서 시작한다: 보드 창 `board.copy_prev`(porchr-nvim `P`)로 앞 세션 보드에서 골라 가져온다 (창 제목 `(fork 앞)`). 세션 정보 창(`session.info`)에 `fork한 앞 세션` 줄
 - 코드: `src/adopt.rs`(창·충돌 창), 그리기는 `src/view.rs`, 코어 호출은 `src/app.rs`
 
@@ -210,7 +211,6 @@ porchr 밖(터미널)에서 만든 Claude Code 세션이나, 지운 porchr 세�
 - 좁으면 작업 쪽을 `…`로 줄이고 (진행 수는 다 들어갈 때만), 키 안내는 남긴다. 도는 작업이 없으면 줄이 없고, 에이전트 프로세스가 끝나면 비운다
 - 동작 `tasks.jump`: 작업을 띄운 도구 블록으로, 누를 때마다 다음 작업 (내장 키 없음, porchr-nvim `<leader>ab`). 코어가 Claude Code의 `background_tasks_changed`·`task_started`·`task_progress`를 세션 상태 `backgroundTasks`로 낸다
 - **effort:** 머리줄 왼쪽 끝 `eff xhigh`. 코어가 띄울 때와 `/effort`·`/model` 턴 뒤에 Claude Code에 `get_settings`로 묻는 `applied.effort`(다음 메시지가 쓸 값)만 보인다. effort를 알리지 않는 모델이면 없다. porchr가 설정 파일을 읽어 짐작하지 않는다
-- **사용량 한도 자동 이어 가기:** 코어가 사용량 한도로 멈춘 턴을 한도가 풀리면 이어 갈 때([ADR-0037], 코어의 `auto_continue`) 대화에 한 줄씩 (기다리는 줄은 주의 색, 이어 간 줄은 알림 색, 끝난 줄은 흐리게): 기다리는 동안 `⏸ 사용량 한도 · 15:40에 풀림 · 15:41에 자동으로 이어 간다 (1/3) · <leader>ac 취소`(취소 키는 턴 멈추기 키, 아직 기다리는 줄에만), 이어 가면 `▶ 사용량 한도가 풀렸다 · 자동으로 이어 간다 (1/3)`(그 턴의 처음이라 `[[`가 친다), 그만두면 `■ 자동으로 이어 가지 않는다: 까닭`. porchr가 보낸 글은 사용자 글처럼 그리지 않는다 (`porchr events <세션>`, 이어 간 줄의 블록 원문 `Y`)
 
 ### 세션 우편함 (세션 사이의 글)
 
@@ -248,8 +248,8 @@ porchr 밖(터미널)에서 만든 Claude Code 세션이나, 지운 porchr 세�
 
 - 색을 쓰는 곳마다 **이름표**(nvim highlight group 같은 것)가 있다. 기본 이름표 13개(`Normal` `NormalFloat` `Dim` `Accent` `Attention` `Ok` `Warn` `Error` `Info` `Visual` `Search` `CurSearch` `Yank`)가 바탕 색이고, 부품 이름표(`TreeFolder`, `MdCode`, `AgentBusy`, `BoardSection` …)는 기본값으로 기본 이름표를 따라간다. 목록과 테마 파일 모양은 `src/theme.rs` 맨 위 주석
 - **테마:** 내장은 `terminal`(기본, 터미널의 ANSI 16색이라 터미널 테마를 따른다), `catppuccin-mocha`, `catppuccin-latte`(24비트 색, 화면 전체를 `Normal` 바탕으로 칠한다). 테마 파일(TOML)은 `~/.config/porchr/themes/*.toml`(설정 파일 옆, 읽기만 한다)과 플러그인 폴더의 `themes/*.toml`에서 읽는다. 이름이 같으면 사용자 → 플러그인 → 내장 순으로 이긴다. 예: `themes/catppuccin-mocha.toml`
-- **투명:** `[ui] transparent = true`(기본 false)면 테마의 바탕색(`Normal`의 bg)을 칠하지 않는다 (catppuccin.nvim `transparent_background`와 같은 뜻). 떠 있는 창·고른 줄·찾기 칠하기 같은 다른 바탕은 그대로. **창의 불투명도는 터미널이 정한다** (Ghostty `background-opacity`): 터미널은 칠한 칸에는 투명도를 주지 않아서 바탕을 칠하는 테마(catppuccin)에서는 비치지 않는데, 이 설정이 그 칸을 칠하지 않는다. `terminal` 테마는 원래 칠하지 않는다. 다른 길: Ghostty `background-opacity-cells = true` (nvim 등 다른 프로그램에도 같이 든다)
 - **고르기:** `[ui] theme` > 플러그인 `porchr.opt.theme` > `terminal`. 동작 `theme.pick`(porchr-nvim `<leader>uC`)은 커서를 옮기면 화면 전체가 그 테마로 바뀐다 (미리 보기). Enter 정하기, Esc 되돌리기. 고른 것은 이 porchr-ui를 닫을 때까지 간다 (porchr는 `~/.config`에 쓰지 않는다)
+- **투명:** `[ui] transparent = true`(기본 false)면 테마의 바탕색(`Normal`의 bg)을 칠하지 않는다 (catppuccin.nvim `transparent_background`와 같은 뜻). 떠 있는 창·고른 줄·찾기 칠하기 같은 다른 바탕은 그대로. **창의 불투명도는 터미널이 정한다** (Ghostty `background-opacity`): 터미널은 칠한 칸에는 투명도를 주지 않아서 바탕을 칠하는 테마(catppuccin)에서는 비치지 않는데, 이 설정이 그 칸을 칠하지 않는다. `terminal` 테마는 원래 칠하지 않는다. 다른 길: Ghostty `background-opacity-cells = true` (nvim 등 다른 프로그램에도 같이 든다)
 - **아이콘:** `[ui] icons = "plain"`(기본, 어느 글꼴에나 있는 글리프) `| "nerd"`(Nerd Font 글리프: 세션 상태, 트리 폴더, 도구 상태 + 종류, 블록 머리표, 에이전트 줄) > `porchr.opt.icons`. 글꼴은 터미널이 정한다. 도는 아이콘(에이전트 줄의 턴 진행, 트리·고르기 창의 도는 세션)은 두 세트 모두 Claude Code와 같은 `· ✢ ✳ ✶ ✻ ✽` 애니메이션(120ms)이고, 보이는 동안 다음 칸 때 다시 그린다. 코드: `src/icons.rs`
 
 ### 글 언어
@@ -283,7 +283,7 @@ porchr-ui는 tmux 설정을 고치지 않는다. 기본값 tmux(설정 없는 tm
 - 터미널이 kitty 키보드 프로토콜을 쓸 수 있으면 그것을, 못 쓰면(tmux 안, kitty가 없는 터미널) xterm modifyOtherKeys 1을 요청한다. 끝날 때·`$EDITOR` 앞·패닉 때 끈다
 - 그러면 tmux(`extended-keys on`)는 Ctrl+글자(n [ h …)·Alt+키·Tab·Esc는 전과 같이 보내고, 그 밖의 수식 키(한글 상태 Ctrl+ㅜ, Shift+Enter, Ctrl+Enter, Ctrl+Tab, Ctrl+숫자·기호, Shift+Tab)를 `CSI 27;수식;코드~`로 넘긴다. 그래서 tmux 밖(kitty)과 같은 키가 된다. Shift+Space·Shift+BS만은 전처럼 Space·BS로 맞춘다 (Space가 leader)
 - 이 모양은 원래 crossterm이 버려서 porchr-ui가 고친 판을 쓴다 (`vendor/crossterm/PORCHR.md`)
-- **Ctrl과 같이 친 한글 자모는 모든 키 처리 앞에서 두벌식 자판의 같은 자리 영문 키로 바꾼다** (Ctrl+ㅜ → Ctrl+n, Ctrl+ㅃ → Ctrl+Shift+q). Ctrl 없는 자모는 글 그대로다 (답 창의 맨 `ㅜ`는 답이 아니다). 코드: `src/termkeys.rs`
+- **Ctrl과 같이 친 한글 자모는 모든 키 처리 앞에서 두벌식 자판의 같은 자리 영문 키로 바꾼다** (Ctrl+ㅜ → Ctrl+n, Ctrl+ㅃ → Ctrl+Shift+q). Ctrl 없는 자모는 글 그대로다 (답 창의 맨 `ㅜ`는 답이 아니다). 다만 `porchr.opt.hangul_keys = true`(기본 false, porchr-nvim은 켠다)면 글을 받지 않는 모드의 키맵은 Ctrl 없는 자모도 같은 자리 영문 키로 본다 (`ㅇㅇ` = `dd`). 코드: `src/termkeys.rs`
 - **한글 상태의 Shift 글자(`A` `I` `V` …)는 가를 수 없다:** 터미널이 Shift를 빼고 자모만 보낸다. NORMAL·답 창을 영문으로 쓰려면 플러그인 API `porchr.on_ui`(모드·포커스가 바뀔 때)로 macOS 입력기를 바꾼다. porchr는 입력기를 바꾸지 않고, macism 예는 [porchr-nvim README.ko.md](https://github.com/porchr/porchr-nvim/blob/main/README.ko.md) "한·중·일 입력기"
 
 ### 풀어진(NFD) 한글
@@ -318,7 +318,7 @@ porchr-ui는 Lua 5.4를 내장한다. 플러그인은 porchr-ui의 API만 쓰고
 ### 플러그인 API
 
 - 지금 API는 플러그인 API 2이고 `src/plugin.rs` 맨 위 주석에 있다. 안정판이라고 밝히기 전까지는 바뀔 수 있다
-- 주요한 것: 옵션 `porchr.opt.*`(`leader`, `builtin_keys`, `timeoutlen`, `hintline`, `clipboard`, `tree_width`, `tree_scope`, `board_width`, `transcript_padding_top`, …), 모드 `porchr.mode.define`·`porchr.mode.set`, 키맵 `porchr.keymap.set(mode, keys, target, opts)`(target은 동작 이름, `"mode.<이름>"`, Lua 함수. `opts.win`은 창 전용 키맵, `opts.hidden`은 which-key와 창 도움말에서 뺀다), `porchr.keymap.group`, `porchr.agentline`, `porchr.on(kind, fn)`(코어 이벤트 그대로), `porchr.on_ui("mode" | "focus", fn)`, `porchr.action`, `porchr.notify`, `porchr.state`, `porchr.sessions`, `porchr.board`, `porchr.commands`, `porchr.lang`
+- 주요한 것: 옵션 `porchr.opt.*`(`leader`, `builtin_keys`, `hangul_keys`, `timeoutlen`, `hintline`, `clipboard`, `tree_width`, `tree_open`, `tree_scope`, `board_width`, `board_open`, `transcript_padding_top`, …), 모드 `porchr.mode.define`·`porchr.mode.set`, 키맵 `porchr.keymap.set(mode, keys, target, opts)`(target은 동작 이름, `"mode.<이름>"`, Lua 함수. `opts.win`은 창 전용 키맵, `opts.hidden`은 which-key와 창 도움말에서 뺀다), `porchr.keymap.group`, `porchr.agentline`, `porchr.on(kind, fn)`(코어 이벤트 그대로), `porchr.on_ui("mode" | "focus", fn)`, `porchr.action`, `porchr.notify`, `porchr.state`, `porchr.sessions`, `porchr.board`, `porchr.commands`, `porchr.lang`
 - `porchr.opt.builtin_keys = false`면 내장 전역 키(Ctrl+Q 등, Tab)와 대화 창·세션 트리·맥락 보드 기본 키를 끈다. 입력창 글 편집 키는 남는다. 플러그인이 묶지 않은 키는 내장 키맵으로 넘어간다 (`builtin_keys = false`면 그 입력창 글 편집 키로만)
 - **which-key 창:** 여러 키 묶음의 앞 키(Space 등)를 누르고 `timeoutlen`(기본 300ms)이 지나면 아래 오른쪽에 다음 키와 설명이 뜬다. 묶음 이름은 `porchr.keymap.group`, Esc 그만두기, BS 한 키 뒤로. **키맵 목록**(`keymap.list`): 모드·키·설명, 글로 거른다. 화면의 키 안내("Ctrl+X 멈추기")는 지금 키맵에서 찾는다. leader 아래 묶은 키는 LazyVim 문서처럼 `<leader>ac`로 쓰고, leader가 무엇인지는 키맵 목록 제목에 (`<leader> = Space`, `porchr.opt.leader`)
 - **숫자 접두** (`3j`, `2}`, `5G`): 글을 받지 않는 모드에서 키 처리기가 센다
@@ -338,8 +338,8 @@ cargo build && cargo test
 
 ### 시험
 
-- `cargo test`: 단위 시험. 글 언어를 한국어로 못 박고, 영어는 화면 시험의 영어 장면이 본다. `locales/`의 모든 키에 두 언어가 있는지도 본다
-- `bash tests/ui_tmux.sh`: 화면 시험. 따로 띄운 tmux 서버(`-L`, 설정 파일 없음)에서 가짜 claude(사용량 없음)로 porchr-ui를 띄운다. 코어는 `../porchr`의 바이너리(먼저 거기서 `cargo build`), porchr-nvim은 `../porchr-nvim`을 쓴다. 사용자의 tmux 서버와 클립보드는 건드리지 않는다. 다 지나면 임시 폴더(`$TMPDIR/porchr-uitest.*`)를 지우고, 실패하면 남긴다 (그 폴더 경로를 맨 처음에 찍는다)
+- `cargo test`: 단위 시험. 글 언어를 한국어로 못 박고, 영어는 화면 시험의 영어 장면이 본다. `locales/`의 모든 키에 두 언어가 있는지도 본다. 시험마다 쓴 임시 폴더(`$TMPDIR/porchr-<이름>-<pid>-<n>`)는 지나면 지우고, 실패하면 남긴다
+- `bash tests/ui_tmux.sh`: 화면 시험. 따로 띄운 tmux 서버(`-L`, 설정 파일 없음)에서 가짜 claude(사용량 없음)로 porchr-ui를 띄운다. 코어는 `../porchr`의 바이너리(먼저 거기서 `cargo build`), porchr-nvim은 `../porchr-nvim`을 쓴다. 사용자의 tmux 서버와 클립보드는 건드리지 않는다. 다 지나면 임시 폴더(`$TMPDIR/porchr-uitest.*`)를 지우고, 실패하면 남긴다 (그 폴더 경로를 맨 처음에 찍는다). 앞 회차가 끊겨(SIGKILL) 남긴 시험 코어와 tmux 서버는 새 회차가 먼저 끈다 (코어 저장소의 `tests/test_tmp.sh`)
 - **nvim 맞대기:** `tests/vim/cases.txt`(키와 글)와 `tests/vim/screen.txt`(화면 스크롤, 창 높이 10)를 porchr-nvim 키맵으로 입력창에 넣고, 같은 것을 `nvim --headless --clean`에 넣은 결과(`tests/vim/nvim.jsonl`, `tests/vim/screen.jsonl`)와 맞댄다. `cargo test`는 nvim 없이 이 파일만 읽는다. 시험 줄을 고치면 `sh tests/vim_expect.sh`로 다시 만들고 같이 커밋한다. 코드: `src/vim_parity.rs`
 - `bash tests/make_event_fixtures.sh`: 시험이 쓰는 이벤트 녹화(`fixtures/events/*.jsonl`)를 가짜 claude로 다시 만든다 (먼저 `../porchr`를 빌드)
 
