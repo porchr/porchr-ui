@@ -753,6 +753,19 @@ impl UiState {
         self.compl_seen = (self.input.text().to_string(), self.input.cursor());
     }
 
+    /// 파일 후보의 기준 폴더를 제목에 보일 모양 ([`shown_dir`]). 실제 경로 풀기는 (기준 폴더, 세션 폴더)가 바뀔 때만
+    fn answer_dir(&mut self, cwd: String) -> Option<String> {
+        let key = (cwd, self.cwd.clone());
+        if let Some((k, v)) = &self.file_dir_memo {
+            if *k == key {
+                return v.clone();
+            }
+        }
+        let v = shown_dir(&key.0, &key.1);
+        self.file_dir_memo = Some((key, v.clone()));
+        v
+    }
+
     /// 지금 맥락으로 메뉴를 만든다. `open`이면 낱말 길이·auto_show를 보지 않는다 (손으로 열었거나 이미 열려 있다)
     fn build_menu(&mut self, open: bool, manual: bool) -> Option<Menu> {
         let text = self.input.text().to_string();
@@ -762,13 +775,10 @@ impl UiState {
             Context::Slash { start, query, mid } => (Kind::Slash, start, mid, slash_entries(&self.transcript.commands, &query, mid)),
             Context::At { start, query } => {
                 // 답을 기다리는 동안 앞 답으로 거르면 폴더도 앞 답의 것
-                let entries = match self.file_answer.as_ref().filter(|a| a.session_id == self.session_id) {
-                    Some(a) => {
-                        dir = a.cwd.as_deref().and_then(|c| shown_dir(c, &self.cwd));
-                        file_entries(a, &query)
-                    }
-                    None => vec![],
-                };
+                let answer = self.file_answer.as_ref().filter(|a| a.session_id == self.session_id);
+                let entries = answer.map(|a| file_entries(a, &query)).unwrap_or_default();
+                let cwd = answer.and_then(|a| a.cwd.clone());
+                dir = cwd.and_then(|c| self.answer_dir(c));
                 (Kind::File, start, false, entries)
             }
             Context::Word(start, prefix) => {
