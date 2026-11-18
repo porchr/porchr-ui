@@ -215,8 +215,9 @@ impl crate::layout::Query for BuiltinWins<'_> {
 /// 창 이동의 기하 (Ctrl+h/j/k/l): 마지막으로 그린 화면 크기로 내장 배치를 푼다. 떠 있는 창은 붙었을 때의 자리, 답 창 때문에 숨은
 /// 입력창도 그 자리에 친다 (layout `Mode::Nav`). 키를 누를 때만 푼다
 pub(crate) fn nav_layout(s: &UiState) -> Vec<(crate::wins::WinName, Rect)> {
-    // 아직 그리지 않았으면 넓은 화면으로 친다 (`screen_width`의 처음 값처럼 곁 창이 붙는다)
-    let screen = if s.wins.screen.area() > 0 { s.wins.screen } else { Rect::new(0, 0, 400, 100) };
+    // 옆 창인지는 자리의 앞뒤·겹침만 본다: 적어도 400×100의 넉넉한 화면에서 푼다 (아주 낮거나 좁은 화면에서 창이 화면 밖으로 밀려
+    // 곁 창과 겹치지 않게 되지 않게. 아직 그리지 않았을 때도)
+    let screen = Rect::new(0, 0, s.wins.screen.width.max(400), s.wins.screen.height.max(100));
     let root = builtin_layout(s, screen);
     let mut q = BuiltinWins::new(s);
     crate::layout::resolve(&root, screen, &mut q, crate::layout::Mode::Nav).into_iter().map(|p| (p.name, p.rect)).collect()
@@ -6344,6 +6345,21 @@ mod tests {
             assert_eq!(s.handle(Action::WindowUp), None);
             assert_eq!(s.focus, WinName::TRANSCRIPT, "그 위는 대화 창");
             assert!(matches!(s.handle(Action::WindowUp), Some(crate::state::Effect::TmuxPane('U'))), "가장자리면 tmux");
+        }
+        // 트리·보드가 열린 낮은 화면: 입력창 왼쪽은 트리, 오른쪽은 보드
+        for (w, h) in [(100u16, 8u16), (220, 8), (220, 50)] {
+            let mut s = state_with("permission", true);
+            s.open_tree();
+            s.set_board(porchr_proto::Board::default());
+            s.board_pane.open = true;
+            s.focus = WinName::INPUT;
+            screen(&mut s, w, h);
+            assert_eq!(s.handle(Action::WindowLeft), None, "{w}x{h}");
+            assert_eq!(s.focus, WinName::TREE, "{w}x{h}");
+            assert_eq!(s.handle(Action::WindowRight), None);
+            assert_eq!(s.focus, WinName::INPUT, "트리에서 오른쪽은 들어오기 전 창 ({w}x{h})");
+            assert_eq!(s.handle(Action::WindowRight), None);
+            assert_eq!(s.focus, WinName::BOARD, "{w}x{h}");
         }
         let mut s = state_with("multiturn", false);
         s.handle(Action::TreeToggle);

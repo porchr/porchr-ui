@@ -5,6 +5,7 @@
 #   bash tests/ui_scene.sh --list              장면 번호와 제목
 #   bash tests/ui_scene.sh 12 15-17 "세션 트리"  번호·범위·제목 조각 (조각은 그 글이 든 장면 모두)
 #   bash tests/ui_scene.sh --all               전체 (ui_tmux.sh와 같다)
+#   PORCHR_UI_BIN=<바이너리> bash tests/ui_scene.sh …   다른 자리에 빌드한 porchr-ui로
 #
 # 도는 동안 저장소의 파일·바이너리를 고쳐도 되게, 고른 장면으로 만든 스크립트와 porchr-ui 바이너리를 임시 폴더에 베껴 그것으로 돌린다
 # (bash는 돌면서 스크립트 파일을 이어 읽는다). 다 지나면 임시 폴더를 지우고, 실패하면 남긴다.
@@ -52,7 +53,8 @@ done
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/porchr-ui-scene.XXXXXX")"
 mkdir -p "$WORK/bin"
-cp "$UI_ROOT/target/debug/porchr-ui" "$WORK/bin/porchr-ui"
+# 다른 자리에 빌드했으면 (CARGO_TARGET_DIR) PORCHR_UI_BIN으로 그 바이너리를 준다
+cp "${PORCHR_UI_BIN:-$UI_ROOT/target/debug/porchr-ui}" "$WORK/bin/porchr-ui"
 OUT="$WORK/ui_tmux.sh"
 sed -n "1,$((HEADS[0] - 1))p" "$SRC" > "$OUT"
 for i in $(seq 1 "$N"); do
