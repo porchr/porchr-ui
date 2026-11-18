@@ -535,7 +535,7 @@ fn tree_row_width(row: &crate::tree::Row) -> usize {
                 .map(|p| 3 + str_width(&p))
                 .unwrap_or(0);
             let mail = if i.queued_messages > 0 { 1 + str_width(icons::get(Icon::Mail)) + i.queued_messages.to_string().len() } else { 0 };
-            2 + lead + 3 + str_width(&crate::sessions::label(i)) + step + rel + count(row.count) + wait(row.waiting) + mail
+            2 + lead + 3 + str_width(&crate::sessions::label_with_icon(i)) + step + rel + count(row.count) + wait(row.waiting) + mail
         }
     }
 }
@@ -610,7 +610,7 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
                 let avail = w.saturating_sub(2 + str_width(lead) + 3 + str_width(&count) + str_width(&mail) + str_width(&wait));
                 // 흐름의 단계 (로드맵 P4-3b, ADR-0036 결정 7): 이름 뒤에 `② 분석`. 좁으면 이름 몫(TREE_NAME_MIN칸까지)을 남기고 단계 이름을 줄인다
                 let step = i.flow_step.map(|n| format!(" {}", crate::flow_state::step_badge(n, i.flow_step_name.as_deref().unwrap_or("")))).unwrap_or_default();
-                let step = truncate(&step, avail.saturating_sub(str_width(&crate::sessions::label(i)).min(TREE_NAME_MIN)).max(3));
+                let step = truncate(&step, avail.saturating_sub(str_width(&crate::sessions::label_with_icon(i)).min(TREE_NAME_MIN)).max(3));
                 let avail = avail.saturating_sub(str_width(&step));
                 // 상대 경로는 이름 몫(TREE_NAME_MIN칸)을 남기고 남는 칸에, 넘치면 앞을 자른다 (검토 R5). 6칸도 없으면 뺀다
                 let rel_room = avail.saturating_sub(TREE_NAME_MIN);
@@ -625,7 +625,8 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
                 let room = avail.saturating_sub(str_width(&rel)).max(4);
                 spans.push(Span::styled(lead, dim()));
                 spans.push(Span::styled(format!("{mark:<3}"), mark_style));
-                spans.push(Span::styled(truncate(&crate::sessions::label(i), room), strong(name_style)));
+                // 이름 앞 출처 아이콘 (⑂ fork, ⤷ 이어받기, porchr#10)
+                spans.push(Span::styled(truncate(&crate::sessions::label_with_icon(i), room), strong(name_style)));
                 spans.push(Span::styled(step, hl(Hl::Info)));
                 spans.push(Span::styled(tail, dim()));
                 // 좁으면 뒤가 잘린다: 답 대기 수를 먼저 (검토 R6)
@@ -1022,7 +1023,8 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
     let mut widths: Vec<usize> = (0..ncols.saturating_sub(1)).map(|c| rows.iter().filter_map(|r| r.cells.get(c)).map(|x| str_width(x)).max().unwrap_or(0)).collect();
     let mut budget = inner_w / 2;
     for wd in widths.iter_mut() {
-        *wd = (*wd).min(budget.saturating_sub(2)).min(24);
+        // 28칸까지: 세션 정보 창의 `fork로 이어받은 Claude 세션`(27칸, porchr#10)이 잘리지 않게
+        *wd = (*wd).min(budget.saturating_sub(2)).min(28);
         budget = budget.saturating_sub(*wd + 2);
     }
     let lead: usize = 2 + widths.iter().map(|w| w + 2).sum::<usize>();
@@ -1304,7 +1306,8 @@ pub(crate) fn home_short(path: &str) -> String {
 fn session_line(i: &porchr_proto::SessionInfo, current: bool, selected: bool, width: usize, with_cwd: bool) -> Line<'static> {
     let (mark, mark_style) = state_mark(i);
     let cursor = if selected { "❯ " } else { "  " };
-    let name = crate::sessions::label(i);
+    // 이름 앞 출처 아이콘 (porchr#10)
+    let name = crate::sessions::label_with_icon(i);
     let mut spans = vec![Span::styled(cursor, hl(Hl::PickerCursor)), Span::styled(format!("{mark:<3}"), mark_style)];
     let name_style = if current { hl(Hl::TreeCurrent).add_modifier(Modifier::BOLD) } else if selected { Style::new().add_modifier(Modifier::BOLD) } else { Style::new() };
     let used = 2 + 3;
@@ -4013,6 +4016,37 @@ mod tests {
         t.draw(|f| draw(f, &mut s)).unwrap();
         assert!(painted(&t, base) > 0, "끄면 다시 칠한다");
         assert!(s.set_theme("terminal"));
+    }
+
+    /// 이름 앞 출처 아이콘 (porchr#10): 트리·세션 고르기 창. 이어받기 ⤷, fork(세션 fork·fork로 이어받기) ⑂, 앞 세션 쪽(forkedTo)은 없다.
+    /// nerd 아이콘이면 nf-md-import·nf-oct-repo_forked
+    #[test]
+    fn tree_and_picker_show_origin_icons() {
+        use crate::keymap::Action;
+        let mut s = state_with("multiturn", false);
+        with_sessions(&mut s);
+        s.sessions.list[0].forked_to = vec!["bbbbbbbb-2".into()];
+        s.sessions.list[1].forked_from = Some(s.session_id.clone());
+        s.sessions.list[2].title = Some("바깥 이름".into());
+        s.sessions.list[2].adopted_from = Some(porchr_proto::AdoptedFrom { agent_session_id: "dddd".into(), fork: false, title: None });
+        s.handle(Action::TreeToggle);
+        let scr = screen(&mut s, 120, 30);
+        assert!(scr.contains("⑂ 다른 일") && scr.contains("⤷ 바깥 이름"), "트리\n{scr}");
+        assert!(!scr.contains("⑂ 지금 세션 이름") && !scr.contains("⤷ 지금"), "앞 세션 쪽에는 아이콘이 없다\n{scr}");
+        s.handle(Action::TreeToggle);
+        s.handle(Action::SessionPick);
+        let scr = screen(&mut s, 120, 30);
+        assert!(scr.contains("⑂ 다른 일") && scr.contains("⤷ 바깥 이름"), "세션 고르기 창\n{scr}");
+        s.sessions.list[2].adopted_from.as_mut().unwrap().fork = true;
+        crate::icons::set_nerd(true);
+        let scr = screen(&mut s, 120, 30);
+        crate::icons::set_nerd(false);
+        assert!(scr.contains("\u{f402} 다른 일") && scr.contains("\u{f402} 바깥 이름"), "nerd: fork로 이어받기도 fork 아이콘\n{scr}");
+        s.sessions.list[2].adopted_from.as_mut().unwrap().fork = false;
+        crate::icons::set_nerd(true);
+        let scr = screen(&mut s, 120, 30);
+        crate::icons::set_nerd(false);
+        assert!(scr.contains("\u{f02fa} 바깥 이름"), "nerd: 이어받기\n{scr}");
     }
 
     #[test]

@@ -35,6 +35,15 @@ session_edit.agent_id_fork:
 session_edit.forked_from:
   en: "Forked from"
   ko: "fork한 앞 세션"
+session_edit.forked_to:
+  en: "Forked to"
+  ko: "fork해 간 세션"
+session_edit.adopted_from:
+  en: "Adopted %{agent} session"
+  ko: "이어받은 %{agent} 세션"
+session_edit.adopted_fork_from:
+  en: "Adopted %{agent} session (fork)"
+  ko: "fork로 이어받은 %{agent} 세션"
 session_edit.agent_id_unknown:
   en: "(not known yet: shown after the first turn ends)"
   ko: "(아직 모른다: 첫 턴이 끝나면 보인다)"

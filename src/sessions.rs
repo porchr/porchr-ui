@@ -67,6 +67,14 @@ pub fn origin_icon(i: &SessionInfo) -> Option<&'static str> {
     }
 }
 
+/// 출처 아이콘을 붙인 이름 (트리·세션 고르기): `⑂ 이름`
+pub fn label_with_icon(i: &SessionInfo) -> String {
+    match origin_icon(i) {
+        Some(ic) => format!("{ic} {}", label(i)),
+        None => label(i),
+    }
+}
+
 impl Sessions {
     /// 목록을 통째로 바꾼다. 지금 기다리는 것은 알리지 않는다
     pub fn set_all(&mut self, list: Vec<SessionInfo>) {

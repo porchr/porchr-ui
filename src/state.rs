@@ -1411,7 +1411,8 @@ impl UiState {
             login: st.login.as_deref(),
         };
         let main = i.parent_session_id.as_deref().and_then(|p| self.sessions.get(p));
-        let l = crate::session_edit::info_list(i, main, &live, self.sessions_dir.as_deref());
+        let title_of = |id: &str| self.sessions.get(id).and_then(|s| s.title.clone());
+        let l = crate::session_edit::info_list(i, main, &title_of, &live, self.sessions_dir.as_deref());
         self.list = Some(l);
     }
 
