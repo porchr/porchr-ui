@@ -1,6 +1,6 @@
 //! 본문(대화 창) 읽기 전용 버퍼 (묶음 D-2, ADR-0016, `ui-overhaul.md` 5장 R7·14장).
 //!
-//! - 글은 화면에 보이는 글에서 줄 앞 장식(블록 머리표 `›` `✓`, 인용·코드 막대, 감긴 줄 들여쓰기)을 빼고, 화면 폭 때문에
+//! - 글은 화면에 보이는 글에서 줄 앞 장식(블록 머리표 `❯` `✓`, 인용·코드 막대, 감긴 줄 들여쓰기)을 빼고, 화면 폭 때문에
 //!   감긴 줄은 다시 이은 것이다 (view.rs가 블록마다 그린 줄로 만든다). 그래서 문단을 `yy`·`V y`로 복사하면 한 줄로 들어간다.
 //!   목록 표시(`•` `1.`)는 글로 남긴다 (사용자 결정 2026-11-04). 블록 사이에는 빈 줄 하나
 //! - 커서·고르기·복사는 입력창과 같은 엔진(input.rs `TextInput`, edit.rs)을 쓴다. 글은 고치지 않는다
@@ -242,6 +242,8 @@ impl Body {
             Some(&p) => {
                 self.buf.set_cursor(p);
                 self.want = None;
+                // 앞서 아직 그리지 않은 블록으로 가라고 했던 것은 낡았다 (다음에 다시 만들 때 커서를 끌어가지 않게)
+                self.pending_item = None;
             }
             None => self.pending_item = Some(i),
         }
@@ -262,23 +264,6 @@ impl Body {
         }
     }
 
-    /// `{` `}`: 앞·다음 블록 처음으로 (n번). `{`는 블록 가운데면 먼저 그 블록 처음으로 (vim 문단 이동처럼). 간 블록을 돌려준다
-    pub fn block_step(&mut self, next: bool, n: usize) -> usize {
-        if self.item_start.is_empty() {
-            return 0;
-        }
-        let cur = self.cursor();
-        let i = self.item_of(cur);
-        let last = self.item_start.len() - 1;
-        let t = if next {
-            (i + n).min(last)
-        } else {
-            let n = if cur > self.item_start[i] { n - 1 } else { n };
-            i.saturating_sub(n)
-        };
-        self.goto_item(t);
-        t
-    }
 
     /// 대화 창에 들어올 때 (그때까지 맨 아래를 보이고 있었다): 기억한 커서가 화면을 움직이지 않고 보이면 그대로,
     /// 아니면 맨 아래 줄 처음으로
@@ -731,12 +716,10 @@ mod tests {
 
     #[test]
     fn blocks_and_entering() {
+        // `{` `}`는 state.rs가 고른다 (숨긴 도구 블록을 자리 줄 하나로 센다, porchr#9): 여기는 블록 처음으로 가기만
         let mut b = sample();
-        assert_eq!(b.block_step(true, 1), 1);
+        b.goto_item(1);
         assert_eq!(b.cursor(), b.text().find("──").unwrap());
-        b.motion(Motion::Right, None);
-        assert_eq!(b.block_step(false, 1), 1, "{{는 블록 가운데면 먼저 그 블록 처음으로");
-        assert_eq!(b.block_step(false, 1), 0);
         // 화면 2줄: 맨 아래 2줄만 보이던 화면에 커서(첫 줄)가 없으니 맨 아래 줄로
         b.enter(2, 0);
         assert_eq!(b.row_of(b.cursor()), 4);

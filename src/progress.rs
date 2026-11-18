@@ -1,4 +1,4 @@
-//! 진행 줄과 턴 끝 줄의 글 (로드맵 U-e, porchr#8): Claude Code 2.1.326 터미널의 진행 줄(`✳ Mulling… (9s · ↓ 1.2k tokens)`)과
+//! 진행 줄과 턴 끝 줄의 글 (porchr#8): Claude Code 2.1.326 터미널의 진행 줄(`✳ Mulling… (9s · ↓ 1.2k tokens)`)과
 //! 턴 끝 줄(`✻ Worked for 30s · done 3:10 AM`) 모양을 따른다.
 //!
 //! **설정 `lang`과 상관없이 영어 하나다** (ADR-0028 "추가 (2026-11-18)"): 그래서 이 파일의 글은 `locales/`에 두지 않는다.
@@ -95,7 +95,8 @@ fn local(ms: u64) -> Option<Local> {
 /// 턴 끝 줄 한 줄. `took_ms`는 턴 시작부터 턴 끝까지(이벤트 시각), `at_ms`는 턴 끝 시각. 모르면 그 칸을 뺀다.
 /// 오류 글이 있으면 ` · errors 2` (펴면 글 전부, ADR-0023)
 pub fn turn_end(stop_reason: &str, is_error: bool, errors: usize, took_ms: Option<u64>, at_ms: Option<u64>, now_ms: u64) -> String {
-    let took = took_ms.map(duration);
+    // 코어가 다시 떠서 닫은 턴은 새 코어가 뜰 때 끝난다: 그 사이 코어가 꺼져 있던 시간은 일한 시간이 아니라 걸린 시간을 뺀다
+    let took = took_ms.filter(|_| stop_reason != "core_restarted").map(duration);
     let at = at_ms.map(|t| clock(t, now_ms));
     let (head, after) = match stop_reason {
         "end_turn" if !is_error => ("Worked".to_string(), false),
@@ -227,6 +228,7 @@ mod tests {
         assert_eq!(turn_end("cancelled", false, 1, Some(12_000), Some(now), now), format!("✻ Interrupted after 12s · {at} · errors 1"));
         assert_eq!(turn_end("process_exited", true, 0, Some(1_000), None, now), "✻ The agent process exited after 1s");
         assert_eq!(turn_end("core_restarted", true, 0, None, None, now), "✻ The porchr core restarted");
+        assert_eq!(turn_end("core_restarted", true, 0, Some(10_800_000), Some(now), now), format!("✻ The porchr core restarted · {at}"), "꺼져 있던 시간은 걸린 시간이 아니다");
         assert_eq!(turn_end("max_tokens", true, 2, None, Some(now), now), format!("✻ Ended with an error (max_tokens) · {at} · errors 2"));
         assert_eq!(turn_end("refusal", false, 0, Some(2_000), None, now), "✻ Ended (refusal) after 2s");
         assert_eq!(turn_end("end_turn", false, 0, None, Some(now), now), format!("✻ Worked · done {at}"), "시작을 모르면 걸린 시간 없이");

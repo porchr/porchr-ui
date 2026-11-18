@@ -96,7 +96,7 @@ answered() { mkdir -p "$PORCHR_STATE_DIR"; cp "$TMP/state/setup.json" "$PORCHR_S
 has() { local s; s="$(screen)"; grep -q -- "$1" <<<"$s"; }
 count() { local s; s="$(screen)"; grep -c -- "$1" <<<"$s" || true; }
 wait_for() { for _ in $(seq 1 100); do has "$1" && return 0; sleep 0.1; done; return 1; }
-# 에이전트 줄(진행 줄)의 도는 아이콘 (아무 칸이나) + 하는 일. 설정 lang과 상관없이 영어 하나 ("Thinking…", "Writing…", "Running a tool…", 로드맵 U-e)
+# 에이전트 줄(진행 줄)의 도는 아이콘 (아무 칸이나) + 하는 일. 설정 lang과 상관없이 영어 하나 ("Thinking…", "Writing…", "Running a tool…", porchr#8)
 SPIN='^  [·✢✳✶✻✽] [A-Z][a-z ]*…'
 # 턴 끝 줄 (Claude Code 모양 `✻ Worked for 3s · done 3:10 AM`, 영어 하나)
 TE='✻ Worked for '
@@ -119,11 +119,12 @@ wait_session() { for _ in $(seq 1 100); do on_header "$1" && return 0; sleep 0.1
 keys() { "${TM[@]}" send-keys -t ui "$@"; }
 text() { "${TM[@]}" send-keys -t ui -l "$1"; }
 # UI가 끝나도 화면을 읽을 수 있게 끝난 뒤 잠깐 남겨 둔다
-# 시험 창 높이는 대화 창 위 여백(porchr.opt.transcript_padding_top, 기본 1)만큼 한 줄 높다: 장면의 대화 창 높이는 여백이 기본 0이던 때와
-# 같다 (2026-11-14 기본값을 1로). 여백 자체는 아래 "대화 창 위 여백" 장면과 단위 시험이 본다
+# 시험 창 높이는 대화 창 위 여백(porchr.opt.transcript_padding_top, 기본 1)만큼, 그리고 진행 줄 위 빈 줄(porchr#8)만큼 두 줄 높다:
+# 장면의 대화 창 높이는 둘 다 없던 때와 같다 (2026-11-14 여백 기본값을 1로, 2026-11-18 진행 줄 위 빈 줄). 여백 자체는 아래 "대화 창 위 여백"
+# 장면과 단위 시험이, 빈 줄은 "대화 창 모양" 장면이 본다
 ui() {
   "${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
-  "${TM[@]}" new-session -d -s ui -x 100 -y 35 -c "$SANDBOX" \
+  "${TM[@]}" new-session -d -s ui -x 100 -y 36 -c "$SANDBOX" \
     "env PATH='$PATH' VISUAL='$TMP/fake-editor.sh' EDITOR='$TMP/fake-editor.sh' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' '$UI' $*; echo '[ui 끝남]'; sleep 60"
   wait_header || fail "UI가 떠야 한다 (머리줄)"
 }
@@ -348,12 +349,12 @@ has "B 세션 작업" || fail "트리에 다른 세션이 보여야 한다"
 keys Up; keys Enter; wait_session "$SB" || fail "내장 키맵: 트리에서 ↑ Enter로 그 세션으로 (B는 A 뒤에 만들어서 위)"
 keys C-t; sleep 0.3
 has "┌ 세션 [0-9]*개" && fail "Enter 뒤에는 대화 쪽에 있다. 열린 트리를 Ctrl+T로 닫는다"
-"${TM[@]}" resize-window -t ui -x 80 -y 35 >/dev/null 2>&1
+"${TM[@]}" resize-window -t ui -x 80 -y 36 >/dev/null 2>&1
 keys C-t; wait_for "^┌ 세션 [0-9]*개" || fail "80칸이면 트리는 떠 있는 창으로"
 keys Down; keys Enter; wait_session "$SA" || fail "떠 있는 트리에서 ↓ Enter로 A로 돌아간다"
 sleep 0.3
 has "┌ 세션 [0-9]*개" && fail "떠 있는 트리는 세션을 열면(나가면) 닫힌다"
-"${TM[@]}" resize-window -t ui -x 100 -y 35 >/dev/null 2>&1
+"${TM[@]}" resize-window -t ui -x 100 -y 36 >/dev/null 2>&1
 pass "세션 트리 (내장 키맵): Ctrl+T, ↑ Enter로 바꾸기, 좁으면 떠 있는 창"
 # 벨: UI 창이 뒤에 있을 때 그 세션에 권한 요청이 오면 tmux 창에 벨 표시가 붙는다 (p1-plan 6장 단계 3)
 "${TM[@]}" new-window -d -t ui:1 "sleep 60"
@@ -1124,9 +1125,8 @@ printf "$KO"'[ui]\ntheme = "catppuccin-latte"\nicons = "nerd"\n' > "$PORCHR_CONF
 ui "$SIDB" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
 sgr | grep -q "$LATTE" || fail "[ui] theme = catppuccin-latte: 화면 바탕이 latte base"
-# nf-fa-user (U+F007). macOS의 bash 3.2는 $'\u…'를 몰라서 UTF-8 바이트로 적는다
-USER_ICON="$(printf '\357\200\207')"
-keys C-k; text "gg"; wait_for "$USER_ICON Markdown으로만" || fail "[ui] icons = nerd: 사용자 글 머리표가 nerd 글리프 (대화 맨 위)"
+# 사용자 글 머리표는 아이콘 세트와 상관없이 ❯ (porchr-ui#8, Claude Code와 같다)
+keys C-k; text "gg"; wait_for "❯ Markdown으로만" || fail "[ui] icons = nerd: 사용자 글 머리표는 nerd여도 ❯ (대화 맨 위)"
 keys C-j
 keys Space; text "uC"; wait_for "테마 고르기 (3개)" || fail "Space uC로 테마 고르기 창"
 has "catppuccin-latte .*지금 테마" || fail "지금 테마 표시"
@@ -1278,7 +1278,7 @@ has "❯ 첫 질문" || fail "Enter로 원래 메시지에 간 뒤 입력창으�
 keys C-l; text "gg"; keys C-d; wait_for "│❯ · 첫 질문" || fail "보드 Ctrl+d 반 화면 아래"
 keys C-u; wait_for "│❯▾ 결정 1" || fail "보드 Ctrl+u 반 화면 위"
 keys C-h; text "G"; sleep 0.2
-"${TM[@]}" resize-window -t ui -x 100 -y 35; sleep 0.3
+"${TM[@]}" resize-window -t ui -x 100 -y 36; sleep 0.3
 pass "맥락 보드: p·Enter 뒤 입력창에서 써도 대화 창이 그 메시지에 남는다, 보드 Ctrl+d·Ctrl+u"
 # board.md를 직접 고치면 (nvim처럼) 1초쯤 뒤 보드가 바뀐다
 BOARD_M="$("$BIN" board "$SIDM" --path)"
@@ -1411,7 +1411,7 @@ cp -R "$NVIM" "$TMP/brew/Cellar/porchr/9/share/porchr/plugins/porchr-nvim"
 # 깐 porchr인 척: --version만 다른 판으로 답하고 나머지는 진짜에게
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "porchr 9.9.9"; exit 0; }\nexec "%s" "$@"\n' "$BIN" > "$TMP/brew/bin/porchr"; chmod +x "$TMP/brew/bin/porchr"
 "${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
-"${TM[@]}" new-session -d -s ui -x 100 -y 35 -c "$SANDBOX" \
+"${TM[@]}" new-session -d -s ui -x 100 -y 36 -c "$SANDBOX" \
   "env PATH='$PATH' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$TMP/empty-data' '$TMP/brew/bin/porchr-ui' $SIDI; echo '[ui 끝남]'; sleep 60"
 wait_header || fail "링크로 부른 porchr-ui가 떠야 한다"
 wait_for "입력 · NORMAL" || fail "데이터 폴더가 비어 있으면 실행 파일 옆 ../share/porchr/plugins의 porchr-nvim (Homebrew)"
@@ -1929,7 +1929,7 @@ git -C "$UCDIR" init -q -b work; git -C "$UCDIR" -c user.name=t -c user.email=t@
 UC1="$("$BIN" new --cwd "$UCDIR")"
 UC2="$("$BIN" new --cwd "$UCDIR")"
 ui "$UC1" --plugin "'$TMP/nvim-copy'"
-"${TM[@]}" resize-window -t ui -x 160 -y 35 >/dev/null 2>&1
+"${TM[@]}" resize-window -t ui -x 160 -y 36 >/dev/null 2>&1
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (U-c)"
 wait_hdr "uc-repo | work*" || fail "머리줄 왼쪽: 세션 폴더 이름 | git 브랜치 (고친 것이 있으면 *)"
 hdr_has " · ${UC1:0:8}" || fail "오른쪽 끝은 세션 이름 (이름이 없으면 세션 id 8자)"
@@ -2132,7 +2132,7 @@ keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]"
 unset PORCHR_FAKE_HISTORY
 export PORCHR_STATE_DIR="$STATE_BEFORE_UD"
 
-# --- 대화 창 모양 (로드맵 U-e, porchr#8·porchr#9·porchr-ui#8): 진행 줄은 설정 lang = "ko"여도 영어 하나 `✻ Writing… (Ns · ↓ N tokens) · <키> to stop`
+# --- 대화 창 모양 (porchr#8·porchr#9·porchr-ui#8): 진행 줄은 설정 lang = "ko"여도 영어 하나 `✻ Writing… (Ns · ↓ N tokens) · <키> to stop`
 #     (토큰은 코어 turnChars ÷ 4), 본문과 진행 줄 사이 빈 줄, 턴 끝 줄 `✻ Worked for Ns · done H:MM AM`(흐린 회색 246), 사용자 글 `❯ `와
 #     줄 끝까지 바탕 237(terminal 테마), porchr-nvim <leader>ut로 끝난 도구 블록을 자리 줄 `⋯ 도구 2 숨김`으로 숨기고 다시 보이기 ---
 "$BIN" stop > /dev/null

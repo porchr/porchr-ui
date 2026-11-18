@@ -78,6 +78,7 @@ impl UiState {
         let pattern = crate::search_all::hit_word(hit).map(|w| Pattern::word(&w, false, search::Opts { ignorecase: true, ..self.search_opts }));
         self.peek = None;
         self.set_focus(Focus::Transcript);
+        self.reveal_block(item);
         crate::view::rebuild_body(self);
         self.found = None;
         // 그 블록을 "전부" 편 글에서 (`/`와 같은 글) 그 말이 나오는 곳. 여럿이면 결과의 앞뒤 글이 가장 잘 맞는 곳
@@ -141,6 +142,7 @@ impl UiState {
         self.tasks_jump = k + 1;
         self.peek = None;
         self.set_focus(Focus::Transcript);
+        self.reveal_block(item);
         self.body_jump(|s| {
             s.selected = item;
             if s.body_cursor() {
@@ -179,7 +181,7 @@ impl UiState {
     fn item_find_text(&self, i: usize) -> std::borrow::Cow<'_, str> {
         let item = &self.transcript.items[i];
         // 숨긴 도구 블록(porchr#9)의 본문은 자리 줄이다: 그 블록 글로 찾는다
-        let hidden = self.hide_tools && item.hideable();
+        let hidden = self.is_hidden(i);
         match (!item.fully_open() || hidden, self.body.item_range(i)) {
             (false, Some((s, e))) => std::borrow::Cow::Borrowed(&self.body.text()[s..e]),
             _ => std::borrow::Cow::Owned(crate::view::full_text(item, self.body_width.max(4), &crate::view::Cx::of(self))),
@@ -199,7 +201,16 @@ impl UiState {
     /// 블록 안 위치로 커서를 옮긴다. 다 펴지지 않은 블록이면 전부 펴고 본문을 다시 만든다. 편 블록과 펴기 전 단계를 돌려준다
     pub(crate) fn goto_in_item(&mut self, item: usize, off: usize, open: bool) -> Option<(usize, crate::model::Fold)> {
         let mut opened = None;
-        let hidden = self.hide_tools && self.transcript.items.get(item).is_some_and(Item::hideable);
+        let hidden = self.is_hidden(item);
+        // 숨긴 블록이면 펴지 않아도(접힌 채 찍은 마크) 그 블록은 보이게 한다
+        if !open && hidden {
+            let before = self.transcript.items[item].fold();
+            if let Item::Tool(t) = &mut self.transcript.items[item] {
+                t.revealed = true;
+            }
+            crate::view::rebuild_body(self);
+            opened = Some((item, before));
+        }
         if open && (hidden || self.transcript.items.get(item).is_some_and(|i| !i.fully_open())) {
             let before = self.transcript.items[item].fold();
             self.transcript.items[item].open_full();

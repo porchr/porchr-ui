@@ -707,7 +707,15 @@ impl UiState {
     /// 블록 원문 복사 (`block.yank`): 에이전트 글은 Markdown, 사용자 글은 보낸 글, 도구는 명령·결과 전체. 그 밖의 블록은 보이는 글
     fn block_yank(&mut self) -> Option<Effect> {
         let item = self.transcript.items.get(self.selected)?;
-        let text = crate::view::item_source(item, &self.cwd).or_else(|| self.body.item_range(self.selected).map(|(s, e)| self.body.text()[s..e].to_string()))?;
+        // 숨긴 도구 블록의 자리 줄(porchr#9)이면 숨긴 블록들의 원문을 다 이어서
+        let text = match self.tool_cover().get(self.selected) {
+            Some(crate::model::Cover::Head(k)) => {
+                let srcs: Vec<String> = self.transcript.items.iter().skip(self.selected).take(*k).filter_map(|it| crate::view::item_source(it, &self.cwd)).collect();
+                Some(srcs.join("\n")).filter(|t| !t.is_empty())
+            }
+            _ => None,
+        };
+        let text = text.or_else(|| crate::view::item_source(item, &self.cwd)).or_else(|| self.body.item_range(self.selected).map(|(s, e)| self.body.text()[s..e].to_string()))?;
         let text = text.trim_end_matches('\n').to_string();
         let n = text.lines().count().max(1);
         self.body.flash_item(self.selected);
@@ -1674,7 +1682,32 @@ impl UiState {
 
     /// 도구 블록 숨기기에서 블록마다 어떻게 보이나 (porchr#9)
     pub fn tool_cover(&self) -> Vec<crate::model::Cover> {
-        crate::model::tool_cover(&self.transcript.items, self.hide_tools)
+        let running: Vec<&str> = self.transcript.status.background_tasks.iter().filter_map(|t| t.tool_call_id.as_deref()).collect();
+        crate::model::tool_cover(&self.transcript.items, self.hide_tools, &running)
+    }
+
+    /// 블록 i가 숨어 있나 (자리 줄의 맨 앞 블록이거나 그 뒤로 덮였다)
+    pub fn is_hidden(&self, i: usize) -> bool {
+        self.tool_cover().get(i).is_some_and(|c| *c != crate::model::Cover::Shown)
+    }
+
+    /// 블록 i로 뛰기 전에: 숨긴 도구 블록이면 그 블록만 보이게 한다 (보드의 원래 메시지·백그라운드 작업 블록·세션 찾기 결과로 갈 때,
+    /// 원문을 보러 가는 길이다). 바뀌었으면 본문을 다시 만든다
+    pub(crate) fn reveal_block(&mut self, i: usize) {
+        if !self.is_hidden(i) {
+            return;
+        }
+        if let Some(Item::Tool(t)) = self.transcript.items.get_mut(i) {
+            t.revealed = true;
+        }
+        crate::view::rebuild_body(self);
+    }
+
+    /// k번째(0부터) 보이는 블록 (숫자 `G`·`gg`: 자리 줄은 한 블록)
+    fn nth_shown(&self, k: usize) -> usize {
+        let cover = self.tool_cover();
+        let shown: Vec<usize> = (0..cover.len()).filter(|&j| cover[j] != crate::model::Cover::Covered).collect();
+        shown.get(k).or(shown.last()).copied().unwrap_or(0)
     }
 
     /// 블록 i가 숨긴 블록의 둘째부터라 줄이 없으면 그 자리 줄의 블록(이어진 숨긴 블록의 맨 앞)
@@ -1710,9 +1743,11 @@ impl UiState {
             }
         }
         self.selected = self.shown_block(self.selected);
+        // 글자 커서가 있던 블록이 그대로 보이면 그 자리에 둔다 (본문을 다시 만들 때 블록 안 자리를 지킨다). 숨었으면 자리 줄로
+        let cursor_item = (self.body_cursor() && !self.body.is_empty()).then(|| self.body.item_of(self.body.cursor()));
         crate::view::rebuild_body(self);
-        if self.body_cursor() && !self.body.is_empty() {
-            self.body.goto_item(self.selected);
+        if let Some(i) = cursor_item.filter(|&i| self.is_hidden(i)) {
+            self.body.goto_item(self.shown_block(i));
         }
         self.notify(if self.hide_tools { t!("state.tools_hidden") } else { t!("state.tools_shown") });
     }
@@ -1853,11 +1888,20 @@ impl UiState {
                 if self.focus != Focus::Transcript => {}
             // 글자 커서 모드: 커서를 블록 처음으로. `{`는 블록 가운데면 먼저 그 블록 처음으로 (vim 문단 이동처럼)
             Action::BlockNext | Action::BlockPrev if self.body_cursor() && !self.body.is_empty() => {
-                self.body_jump(|s| s.selected = s.body.block_step(a == Action::BlockNext, n as usize));
+                // 숨긴 도구 블록(porchr#9)은 자리 줄 하나로 센다. `{`는 블록 가운데면 먼저 그 블록 처음으로 (vim 문단 이동처럼)
+                let next = a == Action::BlockNext;
+                self.body_jump(|s| {
+                    let cur = s.body.item_of(s.body.cursor());
+                    let mid = s.body.item_start(cur).is_some_and(|st| s.body.cursor() > st);
+                    let steps = if !next && mid { n - 1 } else { n };
+                    let t = s.block_step_shown(cur, if next { steps } else { -steps }) as usize;
+                    s.body.goto_item(t);
+                    s.selected = t;
+                });
             }
             Action::BlockNext => self.select(self.block_step_shown(self.selected, n)),
             Action::BlockPrev => self.select(self.block_step_shown(self.selected, -n)),
-            Action::BlockFirst | Action::BlockLast if count.is_some() => self.select(n - 1),
+            Action::BlockFirst | Action::BlockLast if count.is_some() => self.select(self.nth_shown(n as usize - 1) as isize),
             Action::BlockFirst => self.select(0),
             Action::BlockLast => self.select(isize::MAX),
             Action::BlockPageUp => self.select(self.block_step_shown(self.selected, -5)),

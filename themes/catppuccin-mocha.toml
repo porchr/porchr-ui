@@ -52,7 +52,7 @@ Yank = { fg = "mantle", bg = "#7ec9d8" }
 # 부품 이름표
 HeaderText = { fg = "overlay2" }
 HeaderTitle = { link = "HeaderText" }
-# 사용자 글은 Claude Code처럼 줄 끝까지 옅은 바탕, 진행 줄의 상태 말은 Claude Code의 주황 쪽 (로드맵 U-e)
+# 사용자 글은 Claude Code처럼 줄 끝까지 옅은 바탕, 진행 줄의 상태 말은 Claude Code의 주황 쪽 (porchr#8·porchr-ui#8)
 UserPrompt = { fg = "text" }
 UserPromptMark = { fg = "overlay2" }
 UserPromptBg = { bg = "surface0" }

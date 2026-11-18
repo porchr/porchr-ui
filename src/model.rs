@@ -211,19 +211,21 @@ pub enum Cover {
     Covered,
 }
 
-/// 블록마다 [`Cover`]. 숨기기가 꺼져 있으면 모두 보인다
-pub fn tool_cover(items: &[Item], hide: bool) -> Vec<Cover> {
+/// 블록마다 [`Cover`]. 숨기기가 꺼져 있으면 모두 보인다. `running`은 도는 백그라운드 작업을 띄운 도구 호출: 도구 상태는 끝났어도
+/// (백그라운드 명령·서브에이전트는 띄우자마자 결과가 온다) 일은 도는 중이라 숨기지 않는다 ("도는 도구는 늘 보인다")
+pub fn tool_cover(items: &[Item], hide: bool, running: &[&str]) -> Vec<Cover> {
     let mut out = vec![Cover::Shown; items.len()];
     if !hide {
         return out;
     }
+    let hidden = |it: &Item| it.hideable() && !matches!(it, Item::Tool(t) if running.contains(&t.id.as_str()));
     let mut i = 0;
     while i < items.len() {
-        if !items[i].hideable() {
+        if !hidden(&items[i]) {
             i += 1;
             continue;
         }
-        let end = (i..items.len()).find(|&j| !items[j].hideable()).unwrap_or(items.len());
+        let end = (i..items.len()).find(|&j| !hidden(&items[j])).unwrap_or(items.len());
         out[i] = Cover::Head(end - i);
         for c in &mut out[i + 1..end] {
             *c = Cover::Covered;
@@ -669,7 +671,7 @@ pub struct Status {
     pub background_tasks: Vec<BackgroundTask>,
     /// 다음 메시지가 쓸 effort (로드맵 8b3, 머리줄의 모델 옆). 에이전트가 알려 준 값만
     pub effort: Option<AppliedEffort>,
-    /// 이번 턴에 받은 글자 수 (코어 `turnChars`, 로드맵 U-e 진행 줄의 `↓ 1.2k tokens`). 턴 동안 온 값만, 턴이 바뀌면 지운다
+    /// 이번 턴에 받은 글자 수 (코어 `turnChars`, porchr#8 진행 줄의 `↓ 1.2k tokens`). 턴 동안 온 값만, 턴이 바뀌면 지운다
     pub turn_chars: Option<u64>,
 }
 
@@ -1460,7 +1462,7 @@ pub mod tests {
         assert_eq!(t.last_seq, future.seq);
     }
 
-    /// 턴 끝 줄의 걸린 시간·시각은 이벤트 시각 (로드맵 U-e), 받은 글자 수는 턴 동안 온 값만
+    /// 턴 끝 줄의 걸린 시간·시각은 이벤트 시각 (porchr#8), 받은 글자 수는 턴 동안 온 값만
     #[test]
     fn turn_end_time_and_turn_chars_follow_event_times() {
         let mut t = Transcript::default();

@@ -34,7 +34,7 @@ const EXPANDED_MAX_LINES: usize = 30;
 const TRANSCRIPT_GAP_MIN_HEIGHT: u16 = 6;
 /// 대화 창 위 여백(`porchr.opt.transcript_padding_top`)을 둬도 대화 창에 이만큼은 남긴다. 모자라면 여백을 줄인다
 const TRANSCRIPT_PAD_MIN_ROWS: u16 = 3;
-/// 진행 줄 위에 빈 줄을 두는 대화 창 높이 (진행 줄 포함, 이보다 낮으면 빈 줄 없이)
+/// 진행 줄 위에 빈 줄을 두는 대화 창 높이 (진행 줄 포함, 이 높이 이하면 빈 줄 없이)
 const AGENT_LINE_GAP_MIN_HEIGHT: u16 = 4;
 /// porchr 맥락 보드 MCP 도구 이름의 앞 (대화 창에서 한 줄로 그린다, ADR-0020)
 const BOARD_TOOL_PREFIX: &str = "mcp__porchr__board_";
@@ -1759,7 +1759,7 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize
     let mut ranges = Vec::new();
     let mut b = BodyBuilder::default();
     // 도구 블록 숨기기 (porchr#9): 이어진 숨긴 블록은 맨 앞 블록의 자리 줄 하나, 둘째부터는 줄이 없다
-    let cover = crate::model::tool_cover(&s.transcript.items, s.hide_tools);
+    let cover = s.tool_cover();
     // 마지막으로 줄을 낸 블록 (블록 사이 빈 줄은 그 블록에 든다)
     let mut owner: Option<usize> = None;
     for (i, item) in s.transcript.items.iter().enumerate() {
@@ -2979,7 +2979,10 @@ fn user_rows(text: &str, width: usize) -> Vec<ScreenRow> {
 /// 숨긴 도구 블록 n개의 자리 줄 `⋯ 도구 3 숨김` (porchr#9): 흐리게. 숨겼다는 것이 늘 보인다 (PHILOSOPHY 1·2번: 바꾸는 것은 표현뿐)
 fn hidden_tools_row(n: usize) -> ScreenRow {
     let text = if n == 1 { t!("view.tools_hidden_one").into_owned() } else { t!("view.tools_hidden", n = n).into_owned() };
-    marked("⋯ ", text, dim())
+    // 줄 전부가 장식이다: 본문 글이 아니라 `/` 찾기·복사에 걸리지 않는다 (찾기는 숨긴 블록의 글로 찾는다)
+    let mut r = marked("⋯ ", text, dim());
+    r.deco = r.line.width();
+    r
 }
 
 /// 머리표(장식) + 글 한 줄
@@ -3353,6 +3356,8 @@ pub fn item_source(item: &Item, cwd: &str) -> Option<String> {
 
 /// 줄의 화면 열 `[from, to)`에 스타일을 더한다 (고르기, 복사 칠하기). 줄보다 넓으면 빈칸으로 채운다
 fn paint(line: Line<'static>, (from, to): (usize, usize), style: Style) -> Line<'static> {
+    // 줄의 스타일(사용자 글 바탕, 턴 끝 줄 색)은 그대로 둔다 (칠한 칸만 바꾼다)
+    let line_style = line.style;
     let mut out: Vec<Span<'static>> = vec![];
     let mut col = 0;
     let push = |out: &mut Vec<Span<'static>>, c: char, st: Style| match out.last_mut() {
@@ -3374,7 +3379,7 @@ fn paint(line: Line<'static>, (from, to): (usize, usize), style: Style) -> Line<
         }
         col += 1;
     }
-    Line::from(out)
+    Line::from(out).style(line_style)
 }
 
 /// 시험용: 그린 화면을 글로 (넓은 글자는 한 번만). 그리면서 본문 버퍼도 만든다
@@ -5726,6 +5731,59 @@ mod tests {
         s.handle(Action::TranscriptToggleTools);
         s.handle(Action::TranscriptToggleTools);
         assert!(screen(&mut s, 80, 30).contains("⋯ 도구 2 숨김"));
+    }
+
+    /// 합치기 전 검토 R1·R4·R5·R6·R7: 글자 커서의 `{ }`와 숫자, 켜고 끌 때 커서 자리, 자리 줄 복사, 자리 줄은 본문 글이 아니다,
+    /// 도는 백그라운드 작업의 블록은 숨기지 않는다
+    #[test]
+    fn hidden_tools_with_the_text_cursor() {
+        use crate::keymap::Action;
+        let mut s = tools_state();
+        s.hide_tools = true;
+        s.vi_normal = true;
+        let _ = screen(&mut s, 80, 30);
+        s.set_focus(Focus::Transcript);
+        // 도는 명령(3)에서 { 는 자리 줄(1)로, 한 번 더면 사용자 글(0)로 (덮인 블록 2에서 멈추지 않는다)
+        s.body.goto_item(3);
+        s.handle(Action::BlockPrev);
+        assert_eq!((s.selected, s.body.item_of(s.body.cursor())), (1, 1));
+        s.handle(Action::BlockPrev);
+        assert_eq!(s.selected, 0);
+        // 3}: 보이는 블록 셋째 (자리 줄 1 → 도는 명령 3 → 실패한 명령 4)
+        s.handle_n(Action::BlockNext, Some(3));
+        assert_eq!(s.selected, 4);
+        assert!(!s.body.text().contains("숨김"), "자리 줄은 장식: 찾기·복사에 걸리지 않는다 {:?}", s.body.text());
+        // 숨기기를 끄고 켜도 보이는 블록 안 커서 자리는 그대로
+        s.body.goto_item(5);
+        s.body.motion(crate::edit::Motion::Right, None);
+        let here = |s: &UiState| (s.body.item_of(s.body.cursor()), s.body.text()[s.body.cursor()..].lines().next().unwrap_or("").to_string());
+        let before = here(&s);
+        assert_eq!(before, (5, " 글".to_string()));
+        s.handle(Action::TranscriptToggleTools);
+        assert_eq!(here(&s), before, "끄면 그 자리");
+        s.handle(Action::TranscriptToggleTools);
+        assert_eq!(here(&s), before, "켜도 그 자리");
+        // 자리 줄에서 블록 원문 복사는 숨긴 블록 둘 다
+        s.selected = 1;
+        s.handle(Action::BlockYank);
+        assert!(s.register.text.contains("읽기 하나") && s.register.text.contains("읽기 둘"), "{:?}", s.register.text);
+        // 도는 백그라운드 작업을 띄운 도구는 끝났어도 보인다
+        s.transcript.status.background_tasks = vec![bg_task("t1", "local_bash", None, "서버", Some("b"), None)];
+        let scr = screen(&mut s, 80, 30);
+        assert!(scr.contains("읽기 둘") && scr.contains("⋯ 도구 1 숨김") && !scr.contains("읽기 하나"), "{scr}");
+        // 보드의 원래 메시지 등으로 숨긴 블록에 가면 그 블록만 보인다
+        s.transcript.status.background_tasks.clear();
+        s.reveal_block(6);
+        assert!(screen(&mut s, 80, 30).contains("마지막 읽기"));
+    }
+
+    #[test]
+    fn painting_keeps_the_line_style() {
+        // 합치기 전 검토 R3: 찾기·visual·복사 칠하기가 닿은 줄도 사용자 글 바탕·턴 끝 줄 색을 지킨다
+        let bg = Style::new().bg(Color::Indexed(237));
+        let l = paint(Line::from("ab").style(bg), (0, 1), Style::new().bg(Color::Yellow));
+        assert_eq!(l.style, bg);
+        assert_eq!(l.spans[0].style.bg, Some(Color::Yellow));
     }
 
     #[test]

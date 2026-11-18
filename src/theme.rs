@@ -4,7 +4,7 @@
 //! - **기본 이름표 13개**(`Normal` … `Yank`)가 바탕 색이고, **부품 이름표**는 기본값으로 기본 이름표를 따라간다 (nvim `link`).
 //!   테마 파일은 기본 이름표만 정해도 되고, 부품 이름표를 하나씩 바꿀 수도 있다
 //! - **`terminal` 테마**는 코드 안의 기본값이다. 터미널의 ANSI 16색을 써서 터미널 테마(Ghostty 등)를 따른다. 묶음 E 전과 같은 화면이다.
-//!   다만 Claude Code 터미널을 따라간 몇 이름표(진행 줄·턴 끝 줄·사용자 글, 로드맵 U-e)는 Claude Code 어두운 테마의 256색 값이다
+//!   다만 Claude Code 터미널을 따라간 몇 이름표(진행 줄·턴 끝 줄·사용자 글, porchr#8·porchr-ui#8)는 Claude Code 어두운 테마의 256색 값이다
 //!   ([`TERMINAL_CLAUDE_CODE`]). 밝은 터미널이면 `catppuccin-latte`를 고른다. 테마 파일의 기본값은 이것이 아니라 아래 `link` 그대로다
 //! - **테마 파일(TOML)**:
 //!   ```toml
@@ -159,7 +159,7 @@ groups! {
     AgentMode = link_bold(Hl::Accent);
 
     // ── 대화 블록 ──
-    /// 사용자 글 (Claude Code처럼 `❯ 글`이 줄 끝까지 바탕, 로드맵 U-e). 글 (terminal 테마는 256색 231)
+    /// 사용자 글 (Claude Code처럼 `❯ 글`이 줄 끝까지 바탕, porchr-ui#8). 글 (terminal 테마는 256색 231)
     UserPrompt = link(Hl::Accent);
     /// 사용자 글의 머리표 `❯` (terminal 테마는 246)
     UserPromptMark = link(Hl::UserPrompt);
@@ -292,7 +292,7 @@ groups! {
     ComplHint = link(Hl::Dim);
 }
 
-/// `terminal` 테마에서만 기본값 대신 쓰는 값: Claude Code 2.1.326 터미널 어두운 테마의 256색 (로드맵 U-e, porchr#8·porchr-ui#8).
+/// `terminal` 테마에서만 기본값 대신 쓰는 값: Claude Code 2.1.326 터미널 어두운 테마의 256색 (porchr#8·porchr-ui#8).
 /// 진행 줄 글리프·상태 말 174, 괄호·키 안내 246, 턴 끝 줄 246, 사용자 글 바탕 237·`❯` 246·글 231
 const TERMINAL_CLAUDE_CODE: &[(Hl, Def)] = &[
     (Hl::AgentVerb, Def::Style(fg(Color::Indexed(174)))),
