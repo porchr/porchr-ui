@@ -156,15 +156,15 @@ fn bare_urls(t: &str) -> Vec<Range<usize>> {
         let body = &t[start + skip..];
         let stop = body.find(|c: char| !c.is_ascii() || c.is_ascii_whitespace() || c.is_ascii_control() || matches!(c, '<' | '>' | '"' | '`')).unwrap_or(body.len());
         let mut end = start + skip + stop;
+        // 주소는 `//`로 끝나는 머리 뒤에서만 줄어든다 (빼는 글자에 `/`가 없다)
         loop {
             let u = &t[start..end];
-            if u.ends_with(['.', ',', ':', ';', '!', '?', '*', '_', '~', '\'']) {
-                end -= 1;
-            } else if u.ends_with(')') && u.matches(')').count() > u.matches('(').count() {
-                end -= 1;
-            } else {
+            let punct = u.ends_with(['.', ',', ':', ';', '!', '?', '*', '_', '~', '\'']);
+            let unpaired = u.ends_with(')') && u.matches(')').count() > u.matches('(').count();
+            if !(punct || unpaired) {
                 break;
             }
+            end -= 1;
         }
         if end > start + skip {
             out.push(start..end);
