@@ -1103,9 +1103,12 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
     lines.push(Line::raw(""));
     lines.push(Line::styled(truncate(&format!("{} · {}/{}", l.hint, if rows.is_empty() { 0 } else { cursor + 1 }, rows.len()), inner_w), hl(Hl::FloatHint)));
     f.render_widget(Paragraph::new(lines).block(panel), rect);
-    // 거르기 칸에 커서 (거르기 줄이 없으면 터미널 커서를 숨긴다)
+    // 터미널 커서: 거르기 칸 (한글 조합 자리). 거르기 줄이 없으면 커서 줄의 ❯ 자리 (안 정하면 아래 창이 정한 자리에 커서가 남는다)
     if filter_rows > 0 {
         f.set_cursor_position(Position::new(rect.x + 2 + prompt_w + str_width(&filter) as u16, rect.y + 1));
+    } else if !rows.is_empty() {
+        let above: usize = rows.iter().enumerate().skip(l.top).take(cursor.saturating_sub(l.top)).map(|(i, r)| render(i, r).len()).sum();
+        f.set_cursor_position(Position::new(rect.x + 2, rect.y + 1 + above.min(list_h.saturating_sub(1)) as u16));
     }
 }
 
@@ -5374,7 +5377,27 @@ mod tests {
         assert!(scr.contains("세션 정보 · 지금 세션 이름"), "{scr}");
         assert!(scr.contains("porchr 세션 id") && scr.contains(&s.session_id), "{scr}");
         assert!(scr.contains("/st/sessions/"), "{scr}");
-        assert!(scr.contains("y 세션 id 복사 · r 이름 바꾸기"), "{scr}");
+        assert!(scr.contains("y id 복사 · r 이름 바꾸기 · j k · q 닫기"), "{scr}");
+        // 거르기 줄이 없는 창의 터미널 커서는 커서 줄의 ❯ 자리 (아래 창이 정한 자리에 남지 않는다, porchr-ui#7 검토 R2)
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let k = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        s.focus = Focus::Input;
+        s.overlay_key(&k('j'));
+        s.overlay_key(&k('ㅓ'));
+        let mut t = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        let p = t.get_cursor_position().unwrap();
+        let scr = screen(&mut s, 120, 30);
+        let row: Vec<&str> = scr.lines().collect();
+        assert!(row[p.y as usize].contains("❯ claude 세션 id"), "커서 y가 ❯ 줄: {p:?}\n{scr}");
+        assert_eq!(row[p.y as usize].chars().take(p.x as usize + 1).last(), Some('❯'), "커서 x가 ❯: {p:?}");
+        // y·r는 두벌식 자모도 (j k g q와 같다, 검토 R4): ㄱ로 이름 바꾸기 창
+        s.overlay_key(&k('ㄱ'));
+        assert!(s.list.is_none() && s.rename.is_some(), "ㄱ = r");
+        // 영어 출처 줄 이름은 앞 칸(28칸)에 다 들어간다 (검토 R3)
+        let wide = t!("session_edit.adopted_fork_from", locale = "en", agent = "Claude").into_owned();
+        assert!(wide.starts_with("Fork-adopted"), "{wide}");
+        assert!(UnicodeWidthStr::width(wide.as_str()) <= 28, "{wide}");
     }
 
     /// 이름 창이 넘칠 때: 커서는 보인 글자 바로 뒤, 넓은 글자를 반만 그리거나 커서 글자를 …로 가리지 않는다 (검토 R3)
