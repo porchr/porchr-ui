@@ -263,15 +263,15 @@ impl App {
                 let ok = match result {
                     Ok(r) => {
                         if !r.skipped.is_empty() {
-                            let skipped: Vec<String> = r.skipped.iter().map(|s| format!("{} ({})", s.mode, s.error)).collect();
+                            let skipped: Vec<String> = r.skipped.iter().map(|s| format!("{} ({})", crate::view::mode_name(&s.mode), s.error)).collect();
                             self.state.log(t!("app.mode_skipped", modes = skipped.join(", ")));
                         }
                         if here {
                             // 머리줄이 바로 맞게 (session_state도 뒤따라 온다)
                             self.state.transcript.status.permission_mode = Some(r.mode.clone());
-                            self.state.notify(t!("app.mode_changed", mode = r.mode));
+                            self.state.notify(t!("app.mode_changed", mode = crate::view::mode_name(&r.mode)));
                         } else {
-                            self.state.notify(t!("app.mode_changed_in", mode = r.mode, session = name));
+                            self.state.notify(t!("app.mode_changed_in", mode = crate::view::mode_name(&r.mode), session = name));
                         }
                         true
                     }
