@@ -24,6 +24,7 @@ mod flow_state;
 mod adopt;
 mod folder_pick;
 mod git;
+mod hyperlink;
 mod icons;
 mod inmarks;
 mod input;
@@ -66,7 +67,7 @@ use ratatui::crossterm::cursor::SetCursorStyle;
 use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event as TermEvent, KeyEventKind};
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::supports_keyboard_enhancement;
-use ratatui::DefaultTerminal;
+use hyperlink::UiTerminal;
 use state::{CursorShape, Effect};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -210,7 +211,20 @@ async fn main() -> Result<()> {
     // 처음 실행 창 (7-1a, ADR-0024): 답도 설정 파일 값도 없으면 띄운다
     app.load_setup(true).await;
 
-    let mut terminal = ratatui::init();
+    // 대화 창 링크의 OSC 8 (로드맵 U-h): [ui] hyperlinks, 기본 auto (터미널을 본다, hyperlink.rs)
+    let links = match ui_config::hyperlinks(&paths.config) {
+        Ok(m) => m.unwrap_or(hyperlink::Mode::Auto),
+        Err(e) => {
+            app.state.warn(t!("main.hyperlinks_setting_failed", error = format!("{e:#}")));
+            hyperlink::Mode::Auto
+        }
+    }
+    .enabled();
+    let shared = hyperlink::Shared::default();
+    if links {
+        app.state.hyperlinks = Some(shared.clone());
+    }
+    let mut terminal = hyperlink::init(links, shared)?;
     let mut out = std::io::stdout();
     let _ = execute!(out, EnableBracketedPaste);
     // Shift+Enter, 한글 상태의 Ctrl+N을 가르려면 키보드 확장이 필요하다: kitty 프로토콜, 안 되면(tmux 안)
@@ -340,7 +354,7 @@ impl KeyReader {
 }
 
 async fn run(
-    terminal: &mut DefaultTerminal,
+    terminal: &mut UiTerminal,
     app: &mut App,
     first: mpsc::Receiver<Notification>,
     keylog: &mut keylog::KeyLog,
@@ -503,7 +517,7 @@ async fn apply(app: &mut App, effects: Vec<Effect>, notes: &mut Option<mpsc::Rec
 /// 그동안 코어 알림은 계속 받아 상태에 넣는다 (그리지는 않는다. 새 답 대기는 `[ui] notify` 알림으로 알린다).
 /// 파일이면(흐름의 보고 파일) 그 파일을 그대로 열고, 0으로 끝나면 딸린 일(흐름의 문에 "고쳐서 승인")을 한다
 async fn external_editor(
-    terminal: &mut DefaultTerminal,
+    terminal: &mut UiTerminal,
     app: &mut App,
     notes: &mut Option<mpsc::Receiver<Notification>>,
     reader: &KeyReader,

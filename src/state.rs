@@ -248,6 +248,10 @@ pub struct UiState {
     pub confirm: Option<Confirm>,
     /// 마지막으로 그린 화면 폭 (view가 적는다)
     pub screen_width: u16,
+    /// 대화 창 링크의 OSC 8 (로드맵 U-h): 켰으면 view가 그린 프레임의 링크 칸을 여기 적고 백엔드가 읽는다 (hyperlink.rs)
+    pub hyperlinks: Option<crate::hyperlink::Shared>,
+    /// 대화 창을 그릴 때 남긴 링크 칸과 그때의 칸 (그 뒤 떠 있는 창이 덮은 칸은 빼고 적는다, view.rs)
+    pub link_cells: Vec<((u16, u16), std::sync::Arc<crate::hyperlink::LinkKey>, ratatui::buffer::Cell)>,
     /// 그린 Markdown (블록 위치 → 글 길이, 폭, 줄). 글이 길어지거나 폭이 바뀌면 다시 그린다 (view.rs)
     pub md_cache: std::collections::HashMap<usize, (usize, usize, Vec<crate::wrap::ScreenRow>)>,
     /// 플러그인이 채운다: 모드 이름, 커서 모양, 바닥 줄 안내
@@ -403,6 +407,8 @@ impl UiState {
             body_follow: true,
             confirm: None,
             screen_width: u16::MAX,
+            hyperlinks: None,
+            link_cells: vec![],
             mode_label: None,
             cursor_shape: CursorShape::Default,
             hints: None,
@@ -816,6 +822,7 @@ impl UiState {
         st.footer = self.footer;
         st.transcript_pad_top = self.transcript_pad_top;
         st.hide_tools = self.hide_tools;
+        st.hyperlinks = self.hyperlinks.clone();
         st.key_names = std::mem::take(&mut self.key_names);
         st.keymap_rows = std::mem::take(&mut self.keymap_rows);
         st.input_shown = self.input_shown;

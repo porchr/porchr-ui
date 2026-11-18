@@ -8,13 +8,18 @@
 //! - 표가 폭보다 넓으면 행마다 "머리: 값"으로 세로로 푼다. 칸 안의 굵게·인라인 코드 같은 스타일은 그대로 둔다
 //! - 한글·한자·가나 옆의 `*` 강조와 `__` 굵게·`~~` 취소선은 CommonMark보다 너그럽게 받는다 (`cjk_friendly`)
 //! - 구문 강조는 하지 않는다 (0.1.0 뒤)
+//! - 링크 (로드맵 U-h): 링크 글·보이는 ` (주소)`·표 안 링크 글과 글 속 맨 주소(`http(s)://…`)의 칸을 줄마다 남긴다
+//!   (`ScreenRow::links`, 한 링크는 한 번호). 대화 창이 그 칸에 OSC 8 하이퍼링크를 싣는다 (hyperlink.rs). 주소가
+//!   `http://`·`https://`가 아니면 남기지 않는다 (상대 경로·`mailto:` 등은 지금처럼 글만)
 
-use crate::wrap::{char_width, str_width, wrap_spans, ScreenRow};
+use crate::wrap::{char_width, str_width, wrap_spans, RowLink, ScreenRow, Seg};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use crate::theme::{hl, Hl};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::borrow::Cow;
+use std::ops::Range;
+use std::sync::Arc;
 
 pub fn render(text: &str, width: usize, base: Style) -> Vec<Line<'static>> {
     render_rows(text, width, base).into_iter().map(|r| r.line).collect()
@@ -121,19 +126,131 @@ fn clean(t: &str, joiner: Option<char>) -> Cow<'_, str> {
     }
 }
 
+/// 링크로 남기는 주소: `http://`·`https://` (Claude Code 2.1.327도 이것만 링크로 연다)
+fn linkable(url: &str) -> bool {
+    let l = url.get(..8).unwrap_or(url).to_ascii_lowercase();
+    l.starts_with("http://") || l.starts_with("https://")
+}
+
+/// 글 속의 맨 주소 (GFM 자동 링크처럼, `http://`·`https://`로 시작하는 것): 바이트 범위들.
+/// 주소는 공백·제어 문자·`<` `>` `"` `` ` ``·한중일 문장부호와 전각 기호(`。` `「` `，` …) 앞에서 끝난다. ASCII 밖의 글자는
+/// `/` `=` `#` `?` `&` 바로 뒤면 주소로 받고(`/wiki/한글`, `?q=한글`. 그 뒤로는 공백까지), 낱말에 붙어 있으면 거기서 끝낸다
+/// (한국어 조사: `https://a.b에서`, 검토 R1). `/` 바로 뒤가 조사 하나뿐이면(`…:3000/으로 접속`) 그 앞에서 끝낸다 (다시 본 검토 N3).
+/// 끝의 문장부호(`. , : ; ! ? * _ ~ '`)와 짝 없는 `)` `]`는 뺀다. 앞 글자가 글자·숫자면(`xhttp://`) 주소가 아니다
+fn bare_urls(t: &str) -> Vec<Range<usize>> {
+    let mut out = vec![];
+    let mut from = 0;
+    while let Some(rel) = t.get(from..).and_then(|r| r.to_ascii_lowercase().find("http")) {
+        let start = from + rel;
+        let head = t[start..].get(..8).unwrap_or(&t[start..]).to_ascii_lowercase();
+        let skip = if head.starts_with("https://") {
+            8
+        } else if head.starts_with("http://") {
+            7
+        } else {
+            from = start + 4;
+            continue;
+        };
+        if t[..start].chars().next_back().is_some_and(char::is_alphanumeric) {
+            from = start + skip;
+            continue;
+        }
+        let body = &t[start + skip..];
+        let mut stop = body.len();
+        let (mut prev, mut wide) = ('/', false);
+        for (i, c) in body.char_indices() {
+            if url_wall(c) || (!c.is_ascii() && !wide && (!matches!(prev, '/' | '=' | '#' | '?' | '&') || prev == '/' && particle_after(&body[i..]))) {
+                stop = i;
+                break;
+            }
+            wide |= !c.is_ascii();
+            prev = c;
+        }
+        let mut end = start + skip + stop;
+        // 주소는 `//`로 끝나는 머리 뒤에서만 줄어든다 (빼는 글자에 `/`가 없다)
+        loop {
+            let u = &t[start..end];
+            let punct = u.ends_with(['.', ',', ':', ';', '!', '?', '*', '_', '~', '\'']);
+            let unpaired = u.ends_with(')') && u.matches(')').count() > u.matches('(').count()
+                || u.ends_with(']') && u.matches(']').count() > u.matches('[').count();
+            if !(punct || unpaired) {
+                break;
+            }
+            end -= 1;
+        }
+        if end > start + skip {
+            out.push(start..end);
+        }
+        from = end.max(start + skip);
+    }
+    out
+}
+
+/// 맨 주소가 끝나는 글자: 공백, 제어 문자, `<` `>` `"` `` ` ``, 한중일 문장부호(U+3000~303F)와 전각 기호
+fn url_wall(c: char) -> bool {
+    c.is_whitespace()
+        || c.is_control()
+        || matches!(c, '<' | '>' | '"' | '`')
+        || matches!(c as u32, 0x3000..=0x303F | 0xFF01..=0xFF0F | 0xFF1A..=0xFF20 | 0xFF3B..=0xFF40 | 0xFF5B..=0xFF65)
+            // 글자처럼 쓰는 `々` `〆` `〇` `〻`는 벽이 아니다 (`/wiki/佐々木`)
+            && !matches!(c, '\u{3005}' | '\u{3006}' | '\u{3007}' | '\u{303B}')
+}
+
+/// `/` 바로 뒤의 ASCII 밖 글자 덩이가 한국어 조사 하나뿐인가 (`…:3000/으로 접속`, `github.com/에서`). 한 글자 길이의 쪽 이름(`/wiki/가`)도
+/// 조사로 보는 것은 알고 둔다
+fn particle_after(rest: &str) -> bool {
+    const PARTICLES: [&str; 31] = [
+        "에서", "으로", "로", "에", "을", "를", "은", "는", "이", "가", "의", "와", "과", "도", "만", "까지", "부터", "에게", "처럼", "이나", "나",
+        "에는", "에도", "으로는", "로는", "이고", "이며", "이에요", "예요", "입니다", "이다",
+    ];
+    let run: String = rest.chars().take_while(|c| !c.is_ascii() && !url_wall(*c)).collect();
+    // 덩이 뒤로 경로가 더 이어지면(`/가/c`) 쪽 이름이다: 글 끝·벽·문장부호 앞일 때만 조사로 본다
+    let after = rest[run.len()..].chars().next();
+    let ends = after.is_none_or(|c| url_wall(c) || c.is_ascii_punctuation() && !matches!(c, '/' | '?' | '#' | '&' | '=' | '_' | '-' | '~' | '%' | '+'));
+    ends && PARTICLES.contains(&run.as_str())
+}
+
+/// 링크 글이 주소처럼 보이는데(그 안의 `https://…`·`www.…`) 다른 곳(호스트)을 가리키나: 그러면 링크를 싣지 않는다 (검토 R2·N1).
+/// 표 안에서는 주소가 보이지 않아 `[https://good.com](https://evil.com)`이 good.com처럼 보이고 evil.com을 연다. 싣지 않으면 터미널이
+/// 보이는 글에서 주소를 찾아 보이는 곳을 연다. 글 속 주소는 맨 주소처럼 찾고(앞뒤 낱말·괄호·그림 글 안도), `www.`는 떼고,
+/// `user@`는 넘고 맞댄다. 알고 두는 것: scheme 없는 도메인 글(`[good.com](https://evil.com)`)은 `README.md` 같은 파일 이름과 가를 수 없어 본다
+fn misleading(text: &str, url: &str) -> bool {
+    let host = |u: &str| -> Option<String> {
+        let l = u.trim().to_ascii_lowercase();
+        let rest = l.strip_prefix("https://").or_else(|| l.strip_prefix("http://")).or_else(|| l.starts_with("www.").then_some(l.as_str()))?;
+        let auth = rest.split(['/', '?', '#', '\\']).next()?;
+        let h = auth.rsplit('@').next()?.split(':').next()?;
+        Some(h.strip_prefix("www.").unwrap_or(h).to_string())
+    };
+    let Some(dest) = host(url) else { return false };
+    // 글 속 모든 `http://`·`https://`·`www.` 자리에서 (앞 글자에 붙어 있어도: `바로가기https://…`, 다시 본 검토 M1). ASCII 밖 글자(조사)에서 끊는다
+    let lower = text.to_ascii_lowercase();
+    let mut shown: Vec<&str> = vec![];
+    for pat in ["http://", "https://", "www."] {
+        let mut from = 0;
+        while let Some(i) = lower[from..].find(pat) {
+            let rest = &text[from + i..];
+            let end = rest.find(|c: char| !c.is_ascii() || url_wall(c) || matches!(c, '(' | ')' | '[' | ']')).unwrap_or(rest.len());
+            shown.push(&rest[..end]);
+            from += i + pat.len();
+        }
+    }
+    shown.into_iter().filter_map(|u| host(u.trim_end_matches(['.', ',', ':', ';', '!', '?']))).filter(|h| !h.is_empty()).any(|h| h != dest)
+}
+
 /// 표 칸 하나: 스타일이 붙은 글 조각들
-type Cell = Vec<(String, Style)>;
+type Cell = Vec<Seg>;
 
 /// 칸 안의 줄들 (`<br>`이 칸 안에 `\n`을 넣는다)
 fn cell_lines(c: &Cell) -> Vec<Cell> {
     let mut lines = vec![Cell::new()];
-    for (t, st) in c {
-        for (i, part) in t.split('\n').enumerate() {
+    for seg in c {
+        for (i, part) in seg.text.split('\n').enumerate() {
             if i > 0 {
                 lines.push(Cell::new());
             }
             if !part.is_empty() {
-                lines.last_mut().expect("한 줄은 있다").push((part.to_string(), *st));
+                lines.last_mut().expect("한 줄은 있다").push(Seg { text: part.to_string(), ..seg.clone() });
             }
         }
     }
@@ -142,7 +259,7 @@ fn cell_lines(c: &Cell) -> Vec<Cell> {
 
 /// 가장 넓은 줄의 폭
 fn cell_width(c: &Cell) -> usize {
-    cell_lines(c).iter().map(|l| l.iter().map(|(t, _)| str_width(t)).sum()).max().unwrap_or(0)
+    cell_lines(c).iter().map(|l| l.iter().map(|s| str_width(&s.text)).sum()).max().unwrap_or(0)
 }
 
 /// `<br>`·`<br/>`·`<br />` (대소문자 가리지 않는다): GitHub처럼 줄바꿈으로 그린다 (표현만 바꾼다, PHILOSOPHY 1번)
@@ -175,7 +292,9 @@ struct Renderer {
     joiner: Option<char>,
     out: Vec<ScreenRow>,
     /// 지금 블록에 흘러 들어온 글
-    inline: Vec<(String, Style)>,
+    inline: Vec<Seg>,
+    /// 링크 밖에서 이어 온 글 (스타일): 파서가 한 글을 여러 Text로 나눠 보내도 맨 주소를 한 번에 찾는다
+    run: Option<(String, Style)>,
     styles: Vec<Style>,
     lists: Vec<ListState>,
     /// 열린 인용마다, 그 인용이 시작할 때 열려 있던 목록 수 (줄 앞 막대를 겹친 순서대로 붙이려고)
@@ -186,8 +305,10 @@ struct Renderer {
     /// 코드 블록 (언어, 글)
     code: Option<(String, String)>,
     table: Option<TableState>,
-    /// 링크 (글이 시작한 inline 위치, 주소)
-    links: Vec<(usize, String)>,
+    /// 열린 링크 (글이 시작한 inline 위치, 표 칸 위치, 링크 번호(남기는 주소일 때), 주소)
+    links: Vec<(usize, usize, Option<u32>, String)>,
+    /// 링크 번호 → 주소 (빈 주소는 싣지 않는 링크, `misleading`)
+    urls: Vec<Arc<str>>,
 }
 
 impl Renderer {
@@ -198,6 +319,7 @@ impl Renderer {
             joiner: None,
             out: vec![],
             inline: vec![],
+            run: None,
             styles: vec![],
             lists: vec![],
             quotes: vec![],
@@ -206,6 +328,7 @@ impl Renderer {
             code: None,
             table: None,
             links: vec![],
+            urls: vec![],
         }
     }
 
@@ -219,11 +342,52 @@ impl Renderer {
     }
 
     fn text(&mut self, t: &str, style: Style) {
+        let link = self.links.last().and_then(|(_, _, n, _)| *n);
+        self.seg(Seg::linked(t, style, link));
+    }
+
+    fn seg(&mut self, seg: Seg) {
         if let Some(tb) = self.table.as_mut() {
-            tb.cell.push((t.replace('\n', " "), style));
+            tb.cell.push(Seg { text: seg.text.replace('\n', " "), ..seg });
             return;
         }
-        self.inline.push((t.to_string(), style));
+        self.inline.push(seg);
+    }
+
+    fn new_link(&mut self, url: &str) -> u32 {
+        self.urls.push(Arc::from(url));
+        (self.urls.len() - 1) as u32
+    }
+
+    /// 글 (Text): 링크 안이면 그 링크로, 밖이면 이어 모았다가 맨 주소를 찾는다 (`flush_run`)
+    fn plain_text(&mut self, t: &str, style: Style) {
+        if !self.links.is_empty() {
+            return self.text(t, style);
+        }
+        match self.run.as_mut() {
+            Some((r, st)) if *st == style => r.push_str(t),
+            _ => {
+                self.flush_run();
+                self.run = Some((t.to_string(), style));
+            }
+        }
+    }
+
+    /// 모은 글을 내보낸다. 맨 주소는 링크 번호를 단 조각으로 나누고, 나눈 조각은 앞 조각에 붙인다 (그 사이에서 줄을 감지 않게)
+    fn flush_run(&mut self) {
+        let Some((t, style)) = self.run.take() else { return };
+        let mut at = 0;
+        for r in bare_urls(&t) {
+            if r.start > at {
+                self.seg(Seg { text: t[at..r.start].to_string(), style, link: None, glue: at > 0 });
+            }
+            let n = self.new_link(&t[r.clone()]);
+            self.seg(Seg { text: t[r.clone()].to_string(), style, link: Some(n), glue: r.start > 0 });
+            at = r.end;
+        }
+        if at < t.len() {
+            self.seg(Seg { text: t[at..].to_string(), style, link: None, glue: at > 0 });
+        }
     }
 
     /// 블록 앞의 빈 줄
@@ -268,17 +432,21 @@ impl Renderer {
     }
 
     fn flush(&mut self) {
-        if self.inline.iter().all(|(t, _)| t.trim().is_empty()) {
+        self.flush_run();
+        if self.inline.iter().all(|s| s.text.trim().is_empty()) {
             self.inline.clear();
             return;
         }
         self.begin_block();
         let segs = std::mem::take(&mut self.inline);
         let (first, deco, cont) = self.prefixes(true);
-        self.out.extend(wrap_spans(&segs, self.width, first, deco, cont));
+        self.out.extend(wrap_spans(&segs, &self.urls, self.width, first, deco, cont));
     }
 
     fn event(&mut self, ev: Event) {
+        if !matches!(ev, Event::Text(_)) {
+            self.flush_run();
+        }
         if let Some((_, body)) = self.code.as_mut() {
             match ev {
                 Event::Text(t) => {
@@ -292,13 +460,13 @@ impl Renderer {
         match ev {
             Event::Start(tag) => self.start(tag),
             Event::End(tag) => self.end(tag),
-            Event::Text(t) => self.text(&clean(&t, self.joiner), self.style()),
+            Event::Text(t) => self.plain_text(&clean(&t, self.joiner), self.style()),
             Event::Code(t) => self.text(&clean(&t, self.joiner), self.style().patch(hl(Hl::MdCode))),
             Event::InlineMath(t) | Event::DisplayMath(t) => self.text(&clean(&t, self.joiner), self.style().patch(hl(Hl::MdCode))),
             Event::Html(t) | Event::InlineHtml(t) if is_br(&t) => {
                 let style = self.style();
                 match self.table.as_mut() {
-                    Some(tb) => tb.cell.push(("\n".into(), style)),
+                    Some(tb) => tb.cell.push(Seg::new("\n", style)),
                     None => self.text("\n", style),
                 }
             }
@@ -394,7 +562,10 @@ impl Renderer {
             Tag::Strong => self.push_style(|s| s.add_modifier(Modifier::BOLD)),
             Tag::Strikethrough => self.push_style(|s| s.add_modifier(Modifier::CROSSED_OUT)),
             Tag::Link { dest_url, .. } => {
-                self.links.push((self.inline.len(), clean(&dest_url, self.joiner).into_owned()));
+                let url = clean(&dest_url, self.joiner).into_owned();
+                let n = linkable(&url).then(|| self.new_link(&url));
+                let cell_at = self.table.as_ref().map_or(0, |t| t.cell.len());
+                self.links.push((self.inline.len(), cell_at, n, url));
                 self.push_style(|s| s.patch(hl(Hl::MdLink)));
             }
             Tag::Image { .. } => self.text(&t!("markdown.image"), dim()),
@@ -461,13 +632,13 @@ impl Renderer {
                 if let Some(t) = self.table.as_mut() {
                     let mut cell = std::mem::take(&mut t.cell);
                     // 칸 앞뒤 공백을 뺀다 (첫 조각의 앞, 마지막 조각의 뒤)
-                    if let Some((s, _)) = cell.first_mut() {
-                        *s = s.trim_start().to_string();
+                    if let Some(s) = cell.first_mut() {
+                        s.text = s.text.trim_start().to_string();
                     }
-                    if let Some((s, _)) = cell.last_mut() {
-                        *s = s.trim_end().to_string();
+                    if let Some(s) = cell.last_mut() {
+                        s.text = s.text.trim_end().to_string();
                     }
-                    cell.retain(|(s, _)| !s.is_empty());
+                    cell.retain(|s| !s.text.is_empty());
                     t.row.push(cell);
                 }
             }
@@ -476,10 +647,19 @@ impl Renderer {
             }
             TagEnd::Link => {
                 self.styles.pop();
-                if let Some((start, url)) = self.links.pop() {
-                    let shown: String = self.inline.get(start..).unwrap_or_default().iter().map(|(t, _)| t.as_str()).collect();
+                if let Some((start, cell_at, mut n, url)) = self.links.pop() {
+                    let segs = match self.table.as_ref() {
+                        Some(t) => t.cell.get(cell_at..).unwrap_or_default(),
+                        None => self.inline.get(start..).unwrap_or_default(),
+                    };
+                    let shown: String = segs.iter().map(|s| s.text.as_str()).collect();
+                    if let Some(k) = n.filter(|_| misleading(&shown, &url)) {
+                        self.urls[k as usize] = Arc::from("");
+                        n = None;
+                    }
                     if !url.is_empty() && !url.starts_with('#') && shown.trim() != url && self.table.is_none() {
-                        self.text(&format!(" ({url})"), dim());
+                        // 보이는 주소도 같은 링크 (링크 글과 그 사이 공백까지 한 링크로 밑줄이 그어진다)
+                        self.seg(Seg::linked(format!(" ({url})"), dim(), n));
                     }
                 }
             }
@@ -544,19 +724,23 @@ impl Renderer {
         let total = widths.iter().sum::<usize>() + 3 * (ncol - 1);
         let bold = self.base.add_modifier(Modifier::BOLD);
         // 머리 칸은 칸 안의 스타일에 굵게를 더한다
-        let head: Vec<Cell> = t.head.iter().map(|c| c.iter().map(|(s, st)| (s.clone(), st.add_modifier(Modifier::BOLD))).collect()).collect();
+        let head: Vec<Cell> = t.head.iter().map(|c| c.iter().map(|s| Seg { style: s.style.add_modifier(Modifier::BOLD), ..s.clone() }).collect()).collect();
         if total <= avail {
             let base = self.base;
-            // 표의 한 행: 칸 안에 줄이 여럿이면(`<br>`) 가장 많은 칸만큼 화면 줄
-            let row_lines = |row: &Vec<Cell>| -> Vec<Line<'static>> {
+            let urls = &self.urls;
+            // 표의 한 행: 칸 안에 줄이 여럿이면(`<br>`) 가장 많은 칸만큼 화면 줄. 칸 안 링크는 그 칸 열에 남긴다
+            let row_lines = |row: &Vec<Cell>| -> Vec<ScreenRow> {
                 let cells: Vec<Vec<Cell>> = (0..ncol).map(|c| cell_lines(&cell(row, c))).collect();
                 let height = cells.iter().map(Vec::len).max().unwrap_or(1);
                 (0..height)
                     .map(|i| {
                         let mut spans = cont.clone();
+                        let mut col = used;
+                        let mut links: Vec<RowLink> = vec![];
                         for (c, w) in widths.iter().enumerate() {
                             if c > 0 {
                                 spans.push(Span::styled(" │ ", dim()));
+                                col += 3;
                             }
                             let segs = cells[c].get(i).cloned().unwrap_or_default();
                             let gap = w.saturating_sub(cell_width(&segs));
@@ -567,27 +751,36 @@ impl Renderer {
                             };
                             if left > 0 {
                                 spans.push(Span::styled(" ".repeat(left), base));
+                                col += left;
                             }
-                            spans.extend(segs.into_iter().map(|(s, st)| Span::styled(s, st)));
+                            for s in segs {
+                                let sw = str_width(&s.text);
+                                if let Some(url) = s.link.and_then(|n| urls.get(n as usize).filter(|u| !u.is_empty()).map(|u| (n, u))) {
+                                    match links.last_mut() {
+                                        Some(l) if l.n == url.0 && l.end == col => l.end += sw,
+                                        _ => links.push(RowLink { start: col, end: col + sw, n: url.0, url: url.1.clone() }),
+                                    }
+                                }
+                                col += sw;
+                                spans.push(Span::styled(s.text, s.style));
+                            }
                             if right > 0 {
                                 spans.push(Span::styled(" ".repeat(right), base));
+                                col += right;
                             }
                         }
-                        Line::from(spans)
+                        ScreenRow { links, ..ScreenRow::new(Line::from(spans), used) }
                     })
                     .collect()
             };
-            for l in row_lines(&head) {
-                self.out.push(ScreenRow::new(l, used));
-            }
+            let mut rows = row_lines(&head);
             let mut sep = cont.clone();
             sep.push(Span::styled(widths.iter().map(|w| "─".repeat(*w)).collect::<Vec<_>>().join("─┼─"), dim()));
-            self.out.push(ScreenRow::new(Line::from(sep), used));
+            rows.push(ScreenRow::new(Line::from(sep), used));
             for r in &t.rows {
-                for l in row_lines(r) {
-                    self.out.push(ScreenRow::new(l, used));
-                }
+                rows.extend(row_lines(r));
             }
+            self.out.extend(rows);
             return;
         }
         // 넓으면 행마다 "머리: 값"
@@ -597,14 +790,15 @@ impl Renderer {
             }
             for c in 0..ncol {
                 let mut segs = cell(&head, c);
-                segs.push((": ".into(), bold));
+                segs.push(Seg::new(": ", bold));
                 segs.extend(cell(r, c));
-                self.out.extend(wrap_spans(&segs, self.width, cont.clone(), used, cont.clone()));
+                self.out.extend(wrap_spans(&segs, &self.urls, self.width, cont.clone(), used, cont.clone()));
             }
         }
     }
 
     fn finish(mut self) -> Vec<ScreenRow> {
+        self.flush_run();
         if let Some((lang, body)) = self.code.take() {
             self.code_block(&lang, &body);
         }
@@ -804,6 +998,118 @@ mod tests {
         // 좁아서 세로로 풀 때도 줄바꿈
         let p = plain(&md(t, 11));
         assert!(p.windows(2).any(|w| w[0] == "설명: 첫 줄" && w[1] == "둘째 줄"), "{p:?}");
+    }
+
+    /// 줄마다 (줄 번호, 그 줄에서 링크 칸의 글, 번호, 주소) (로드맵 U-h)
+    fn links_of(text: &str, width: usize) -> Vec<(usize, String, u32, String)> {
+        let rows = render_rows(text, width, Style::new());
+        let mut out = vec![];
+        for (i, r) in rows.iter().enumerate() {
+            let chars: Vec<(usize, char)> = {
+                let mut col = 0;
+                r.line.spans.iter().flat_map(|s| s.content.chars()).map(|c| {
+                    let at = col;
+                    col += char_width(c);
+                    (at, c)
+                }).collect()
+            };
+            for l in &r.links {
+                let t: String = chars.iter().filter(|(c, _)| *c >= l.start && *c < l.end).map(|(_, ch)| *ch).collect();
+                out.push((i, t, l.n, l.url.to_string()));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn links_keep_their_columns() {
+        // 링크 글 + 보이는 주소가 한 링크 (사이 공백도), 링크 뒤 공백은 아니다. 자동 링크(글 = 주소)는 주소만
+        let l = links_of("[문서 보기](https://a.b) 와 <https://c.d>", 60);
+        assert_eq!(l, vec![(0, "문서 보기 (https://a.b)".into(), 0, "https://a.b".into()), (0, "https://c.d".into(), 1, "https://c.d".into())]);
+        // 목록 표시 뒤의 열
+        let rows = render_rows("- [a](https://x.y)", 40, Style::new());
+        assert_eq!((rows[0].links[0].start, rows[0].links[0].end), (2, 2 + "a (https://x.y)".len()));
+        // 두 줄로 나뉜 링크는 줄마다 같은 번호
+        let l = links_of("앞 [아주 긴 링크 글이 여기 있다](https://example.com/long/path) 뒤", 34);
+        assert!(l.len() == 2 && l.iter().all(|(_, _, n, u)| *n == 0 && u == "https://example.com/long/path"), "{l:?}");
+        let joined: String = l.iter().map(|(_, t, _, _)| t.as_str()).collect::<Vec<_>>().join(" ");
+        assert_eq!(joined, "아주 긴 링크 글이 여기 있다 (https://example.com/long/path)", "나뉜 곳의 공백만 빠진다");
+        // 폭보다 긴 주소는 글자 단위로 나뉘어도 줄마다 이어진다
+        let url = format!("https://example.com/{}", "a".repeat(30));
+        let l = links_of(&format!("<{url}>"), 12);
+        assert_eq!(l.iter().map(|(_, t, _, _)| t.as_str()).collect::<String>(), url);
+        assert!(l.iter().all(|(_, _, n, _)| *n == 0));
+    }
+
+    #[test]
+    fn table_links_and_plain_urls() {
+        // 표 안 링크 글 (표에서는 주소를 보이지 않는다)
+        let l = links_of("| 이름 | 곳 |\n|---|---|\n| 가 | [문서](https://a.b/x) |", 40);
+        assert_eq!(l, vec![(2, "문서".into(), 0, "https://a.b/x".into())]);
+        // 좁아서 세로로 풀어도
+        let l = links_of("| 이름 | 곳 |\n|---|---|\n| 가 | [문서](https://a.b/x) |", 8);
+        assert!(l.iter().any(|(_, t, _, u)| t == "문서" && u == "https://a.b/x"), "{l:?}");
+        // 글 속 맨 주소: 끝 문장부호는 빼고, 파서가 나눠 보낸 글(`_`·`&`)도 한 주소
+        let l = links_of("보기: https://example.com/a_b?c=1&d=2. 끝", 80);
+        assert_eq!(l, vec![(0, "https://example.com/a_b?c=1&d=2".into(), 0, "https://example.com/a_b?c=1&d=2".into())]);
+        // 한국어 조사 앞에서 끝난다. 조사와 주소 사이에서는 지금처럼 감지 않는다
+        assert_eq!(links_of("https://a.b에서 봐", 40)[0].1, "https://a.b");
+        assert_eq!(plain(&md("가 https://a.b에서", 16)), vec!["가", "https://a.b에서"]);
+        // 괄호: 짝이 맞으면 남기고, 짝 없는 닫는 괄호는 뺀다
+        assert_eq!(links_of("(참고 https://a.b/c_(d))", 40)[0].1, "https://a.b/c_(d)");
+        assert_eq!(links_of("(참고 https://a.b)", 40)[0].1, "https://a.b");
+        // `/` 바로 뒤가 조사뿐이면 그 앞에서, 한중일 문장부호·전각 기호 앞에서 끝난다 (다시 본 검토 N3)
+        assert_eq!(links_of("http://localhost:3000/으로 접속", 60)[0].1, "http://localhost:3000/");
+        assert_eq!(links_of("https://github.com/에서 받기", 60)[0].1, "https://github.com/");
+        assert_eq!(links_of("https://a.b/한글。다음", 60)[0].1, "https://a.b/한글");
+        assert_eq!(links_of("「https://a.b/위키」 참고", 60)[0].1, "https://a.b/위키");
+        assert_eq!(links_of("https://a.b/한글，그리고", 60)[0].1, "https://a.b/한글");
+        // 글자처럼 쓰는 々는 벽이 아니다, 조사와 같은 한 글자 쪽 이름 뒤로 경로가 이어지면 쪽 이름 (다시 본 검토 M2·M3)
+        assert_eq!(links_of("https://ja.wikipedia.org/wiki/佐々木 참고", 60)[0].1, "https://ja.wikipedia.org/wiki/佐々木");
+        assert_eq!(links_of("https://a.b/가/c 참고", 60)[0].1, "https://a.b/가/c");
+        assert_eq!(links_of("http://localhost:3000/으로. 접속", 60)[0].1, "http://localhost:3000/");
+        // 경로·물음 안의 한글은 주소로, 낱말에 붙은 한글은 조사로 (검토 R1). 짝 없는 ]는 뺀다 (검토 R3)
+        assert_eq!(links_of("참고 https://ko.wikipedia.org/wiki/한글_문서 를", 60)[0].1, "https://ko.wikipedia.org/wiki/한글_문서");
+        assert_eq!(links_of("검색 https://a.b/s?q=한글&x=1 끝", 60)[0].1, "https://a.b/s?q=한글&x=1");
+        assert_eq!(links_of("주소 https://a.b/x에서", 60)[0].1, "https://a.b/x");
+        assert_eq!(links_of("참고 [https://a.b] 끝", 60)[0].1, "https://a.b");
+        assert_eq!(links_of("참고 [보기](https://a.b/[x]) 끝", 60)[0].3, "https://a.b/[x]", "짝이 맞는 []는 남는다");
+        // 링크가 아닌 것: 코드 안, 코드 블록, 글자 뒤에 붙은 것, http가 아닌 주소 (보이는 글은 그대로)
+        assert!(links_of("`https://a.b` 그리고\n\n```\nhttps://c.d\n```\n\nxhttps://e.f", 40).is_empty());
+        let rows = render_rows("[파일](src/a.rs) [메일](mailto:a@b.c)", 60, Style::new());
+        assert!(rows[0].links.is_empty());
+        assert_eq!(plain(&md("[파일](src/a.rs)", 60)), vec!["파일 (src/a.rs)"]);
+        // 보이는 글은 링크가 있어도 그대로
+        assert_eq!(plain(&md("[문서](https://a.b) 와 <https://c.d>", 60)), vec!["문서 (https://a.b) 와 https://c.d"]);
+    }
+
+    /// 주소처럼 보이는 링크 글이 다른 곳을 가리키면 링크를 싣지 않는다 (검토 R2: 표 안에서는 주소가 보이지 않는다)
+    #[test]
+    fn misleading_link_text_gets_no_link() {
+        assert!(links_of("| 곳 |\n|---|\n| [https://good.com](https://evil.com) |", 40).is_empty());
+        assert!(links_of("[https://good.com](https://evil.com)", 60).is_empty());
+        assert_eq!(plain(&md("[https://good.com](https://evil.com)", 60)), vec!["https://good.com (https://evil.com)"], "보이는 글은 그대로");
+        assert!(links_of("[www.good.com](https://evil.com)", 60).is_empty());
+        assert!(links_of("[https://good.com](https://good.com@evil.com)", 60).is_empty(), "user@ 뒤가 호스트");
+        // 다른 모양으로 감싸도 (앞 낱말, 괄호, 그림 글, www. 낱말, 다시 본 검토 N1)
+        for t in ["[보기 https://good.com](https://evil.com)", "[(https://good.com)](https://evil.com)", "[![https://good.com](x.png)](https://evil.com)", "[보기 www.good.com](https://evil.com)"] {
+            assert!(links_of(&format!("| 곳 |\n|---|\n| {t} |"), 60).is_empty(), "{t}");
+        }
+        // 같은 곳을 가리키면 그대로 (다시 본 검토 N2: 주소 뒤 낱말, 끝 문장부호)
+        assert_eq!(links_of("[https://good.com 문서](https://good.com/doc)", 80).len(), 1);
+        assert_eq!(links_of("[https://a.b.](https://a.b)", 80).len(), 1);
+        // 글자에 붙여 써도 (다시 본 검토 M1). 조사가 붙은 같은 곳은 그대로
+        for t in ["[바로가기https://good.com](https://evil.com)", "[xhttps://good.com](https://evil.com)", "[보기www.good.com](https://evil.com)"] {
+            assert!(links_of(&format!("| 곳 |\n|---|\n| {t} |"), 60).is_empty(), "{t}");
+        }
+        assert_eq!(links_of("[https://good.com에서 보기](https://good.com/x)", 80).len(), 1);
+        // `\`는 호스트를 끊는다 (다시 본 검토 N4: 브라우저는 `\`를 `/`로 읽는다)
+        assert!(links_of("[https://good.com](https://evil.com\\\\@good.com)", 80).is_empty());
+        // 같은 곳이면 그대로 (경로가 달라도, www.는 떼고)
+        assert_eq!(links_of("[https://github.com/a](https://github.com/a/blob/main)", 80).len(), 1);
+        assert_eq!(links_of("| 곳 |\n|---|\n| [https://good.com](https://www.good.com/x) |", 60).len(), 1);
+        // 주소처럼 보이지 않는 글은 그대로 링크 (README.md, 문서)
+        assert_eq!(links_of("[README.md](https://github.com/a/README.md) [문서](https://x.y)", 80).len(), 2);
     }
 
     #[test]

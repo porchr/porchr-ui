@@ -29,6 +29,7 @@
 #       머리줄·구독 사용량·투명(로드맵 U-c: Claude Code 상태줄 모양의 머리줄과 남은 시간 색, 다른 세션의 턴으로 바뀌는 한도, Space au 창, [ui] transparent)
 #       에이전트 세션 이어받기·fork(로드맵 U-d2: Space fa 이어받기 창, 앞 대화 블록, 충돌 창 n·f·y, 친 id, Space bf·트리 c fork와 이어짐 줄·보드 P, 막힌 질문을 fork해서 보내기)
 #       세션 표시(porchr-ui#9·porchr#10·porchr-ui#7: 머리줄 권한 글리프·세션 id·색, 세션 정보·구독 사용량 창 j k q, 이어받기·fork 아이콘 ⤷ ⑂·세션 정보 출처 줄)
+#       대화 창 링크(porchr-ui#10: 링크 글·(주소)·맨 주소·표 안 링크 글의 OSC 8, 두 줄로 나뉜 링크는 한 id, 화면이 밀려도 그 칸에만, never)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -2293,6 +2294,111 @@ pass "nerd 아이콘: 이어받기 nf-md-import, fork nf-oct-repo_forked"
 "$BIN" stop > /dev/null
 unset PORCHR_FAKE_TITLES PORCHR_FAKE_HISTORY
 export PORCHR_STATE_DIR="$STATE_BEFORE_UF"
+
+# --- 대화 창 링크 (porchr-ui#10): 링크 글과 보이는 (주소)·글 속 맨 주소·표 안 링크 글에 OSC 8 하이퍼링크. 한 링크는 한 id(두 줄로
+#     나뉘어도), 보이는 글은 그대로. 이 tmux(3.4 이상) 안이면 [ui] hyperlinks = auto로 켜진다: tmux가 받아 두어 capture-pane -e에 남는다
+#     (바깥 터미널까지 넘기는 것은 사용자 tmux.conf의 hyperlinks 줄). 턴이 더해져 화면이 밀려도 링크는 그 글 칸에만, never면 없다 ---
+"$BIN" stop > /dev/null
+STATE_BEFORE_UH="$PORCHR_STATE_DIR"
+export PORCHR_STATE_DIR="$TMP/state-uh"; answered
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+export PORCHR_FAKE_SCRIPT_DIR="$TMP/uh-script"; mkdir -p "$PORCHR_FAKE_SCRIPT_DIR" "$SANDBOX/uhlinks"
+python3 -I - "$PORCHR_FAKE_SCRIPT_DIR" <<'PY'
+import json, os, sys
+reply = ("문서는 [설치 안내](https://example.com/install) 보기.\n\n"
+         "주소만: https://example.com/a_b?c=1&d=2 끝.\n\n"
+         "아주 긴 [링크 글 하나가 여기서 줄을 넘어 다음 줄까지 가는 아주 길고 긴 글입니다 정말로](https://example.com/long) 뒤\n\n"
+         "| 이름 | 곳 |\n|---|---|\n| 표 | [표 링크](https://example.com/table) |")
+json.dump({"reply": reply}, open(os.path.join(sys.argv[1], "uhlinks.0.json"), "w"), ensure_ascii=False)
+json.dump({"reply": "\n\n".join(f"줄 {i}" for i in range(1, 41))}, open(os.path.join(sys.argv[1], "uhlinks.1.json"), "w"), ensure_ascii=False)
+PY
+# capture-pane -e에서 OSC 8 구간을 뽑는다: 줄마다 "id<TAB>주소<TAB>글" (SGR은 뺀다)
+osc_links() {
+  "${TM[@]}" capture-pane -t ui -p -e | python3 -I -c '
+import re, sys
+tok = re.compile(r"\x1b\]8;([^;\x1b\x07]*);([^\x1b\x07]*)(?:\x1b\\|\x07)|\x1b\[[0-9;:]*m|(.)", re.S)
+for line in sys.stdin.read().split("\n"):
+    cur, buf = None, ""
+    for m in tok.finditer(line):
+        if m.group(3) is not None:
+            if cur:
+                buf += m.group(3)
+        elif m.group(0).startswith("\x1b]8"):
+            if cur and buf:
+                print(cur[0], cur[1], buf, sep="\t")
+            cur, buf = ((m.group(1), m.group(2)) if m.group(2) else None), ""
+    if cur and buf:
+        print(cur[0], cur[1], buf, sep="\t")
+'
+}
+# 뽑은 링크가 기대와 맞는지: 주소마다 이은 글, 한 주소는 한 id, 모르는 주소·글 없음
+check_links() {
+  osc_links | python3 -I -c '
+import sys
+want = {"https://example.com/install": "설치 안내 (https://example.com/install)",
+        "https://example.com/a_b?c=1&d=2": "https://example.com/a_b?c=1&d=2",
+        "https://example.com/long": "링크 글 하나가 여기서 줄을 넘어 다음 줄까지 가는 아주 길고 긴 글입니다 정말로 (https://example.com/long)",
+        "https://example.com/table": "표 링크"}
+got = {}
+for line in sys.stdin.read().splitlines():
+    p, u, t = line.split("\t")
+    got.setdefault(u, []).append((p, t))
+bad = []
+for u, segs in got.items():
+    if u not in want:
+        bad.append(f"모르는 주소 {u}: {segs}")
+        continue
+    ids = {p for p, _ in segs}
+    if len(ids) != 1 or not next(iter(ids)).startswith("id="):
+        bad.append(f"{u}: id가 하나가 아니다 {ids}")
+    text = " ".join(t for _, t in segs)
+    if text != want[u]:
+        bad.append(f"{u}: 글 {text!r} != {want[u]!r}")
+for u in sys.argv[1:]:
+    if u not in got:
+        bad.append(f"{u} 링크가 없다")
+    elif u == "https://example.com/long" and len(got[u]) < 2:
+        bad.append(f"긴 링크는 두 줄: {got[u]}")
+if len({next(iter({p for p, _ in s})) for s in got.values()}) != len(got):
+    bad.append("다른 링크는 다른 id")
+print("\n".join(bad))
+sys.exit(1 if bad else 0)
+' "$@"
+}
+UH="$("$BIN" new --cwd "$SANDBOX/uhlinks")"
+"$BIN" prompt "$UH" "링크 보여 줘" --wait > /dev/null
+ui "$UH" --no-plugins
+wait_for "설치 안내 (https://example.com/install) 보기" || fail "링크 글과 보이는 주소는 그대로"
+has "표   │ 표 링크" || fail "표 안 링크는 글만 (주소는 보이지 않는다)"
+R="$(check_links https://example.com/install https://example.com/a_b?c=1\&d=2 https://example.com/long https://example.com/table)" || fail "OSC 8 링크: $R"
+pass "대화 창 링크: 링크 글과 (주소)·맨 주소·두 줄로 나뉜 링크(한 id)·표 안 링크 글에 OSC 8, 보이는 글은 그대로"
+# 긴 둘째 답(80줄)이 첫 답을 화면 밖으로 밀어낸다: 밀려 나간 링크가 다른 글 칸에 남지 않는다. 다시 첫 답 블록을 고르면(↑) 다른 줄에서 링크가 맞다
+y1="$(line_of '설치 안내 (https')"
+text "더 써 줘"; keys Enter
+wait_for "줄 40" || fail "긴 둘째 답"
+wait_for "$TE" || fail "둘째 턴이 끝나야 한다"
+has "설치 안내 (https" && fail "긴 둘째 답에 첫 답이 밀려 올라가야 한다"
+R="$(check_links)" || fail "밀려 나간 링크가 다른 글 칸에 남지 않는다: $R"
+keys Tab; for _ in 1 2 3 4 5 6 7 8; do has "▌ 문서는 설치 안내" && break; keys Up; sleep 0.15; done
+has "▌ 문서는 설치 안내" || fail "↑로 첫 답 블록을 고른다"
+y2="$(line_of '설치 안내 (https')"
+[ "$y2" != "$y1" ] || fail "첫 답이 다른 줄에 보여야 한다 ($y1 → $y2)"
+R="$(check_links https://example.com/install https://example.com/a_b?c=1\&d=2 https://example.com/long https://example.com/table)" || fail "옮겨 보인 링크도 그 글 칸에: $R"
+keys Escape
+keys C-q; wait_for "\[ui 끝남\]"
+printf "$KO"'[ui]\nhyperlinks = "never"\n' > "$PORCHR_CONFIG"
+ui "$UH" --no-plugins
+wait_for "줄 40" || fail "never (다시 켬)"
+keys Tab; for _ in 1 2 3 4 5 6 7 8; do has "▌ 문서는 설치 안내" && break; keys Up; sleep 0.15; done
+has "▌ 문서는 설치 안내 (https://example.com/install) 보기" || fail "never여도 글은 그대로"
+[ "$("${TM[@]}" capture-pane -t ui -p -e | grep -c $'\e\\]8;' || true)" = 0 ] || fail "[ui] hyperlinks = never면 OSC 8이 없다"
+keys Escape
+keys C-q; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+pass "대화 창 링크: 긴 답에 밀려 나간 링크는 남지 않고 다시 보이면 그 글 칸에, [ui] hyperlinks = never면 없다"
+"$BIN" stop > /dev/null
+unset PORCHR_FAKE_SCRIPT_DIR
+export PORCHR_STATE_DIR="$STATE_BEFORE_UH"
 
 UI_TMUX_PASSED=1
 echo "PASS"

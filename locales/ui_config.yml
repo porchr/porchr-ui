@@ -18,3 +18,6 @@ ui_config.bad_input:
 ui_config.bad_icons:
   en: "[ui] icons must be nerd or plain: %{value}"
   ko: "[ui] icons는 nerd나 plain이다: %{value}"
+ui_config.bad_hyperlinks:
+  en: "[ui] hyperlinks must be auto, always or never: %{value}"
+  ko: "[ui] hyperlinks는 auto·always·never 가운데 하나다: %{value}"

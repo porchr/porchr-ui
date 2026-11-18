@@ -22,6 +22,9 @@
 //! # 투명: true면 테마의 바탕색(Normal의 bg)을 칠하지 않는다 (기본 false). 창의 불투명도는 터미널이 정한다
 //! # (Ghostty background-opacity): 칠한 칸은 터미널이 투명하게 두지 않는다 (theme.rs)
 //! transparent = false
+//! # 대화 창 링크를 OSC 8 하이퍼링크로 (Cmd+클릭으로 연다): "auto"(기본, 터미널을 본다), "always", "never" (hyperlink.rs).
+//! # tmux 안에서는 tmux.conf에 `set -as terminal-features ',xterm-ghostty:hyperlinks'` 같은 줄이 있어야 바깥 터미널까지 간다
+//! hyperlinks = "auto"
 //! ```
 
 use anyhow::{Context, Result};
@@ -45,6 +48,15 @@ struct UiSection {
     theme: Option<String>,
     icons: Option<String>,
     transparent: Option<bool>,
+    hyperlinks: Option<Flag>,
+}
+
+/// 글 값이거나 bool (`hyperlinks = false`처럼 쓰기 쉬워서 받는다, 검토 R5)
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum Flag {
+    Bool(bool),
+    Text(String),
 }
 
 fn read(config: &Path) -> Result<UiSection> {
@@ -109,6 +121,16 @@ pub fn transparent(config: &Path) -> Result<bool> {
     Ok(read(config)?.transparent.unwrap_or(false))
 }
 
+/// `[ui] hyperlinks` (없으면 None). `true`·`false`는 always·never. 모르는 값은 오류로 알린다 (부르는 쪽은 auto로 돈다)
+pub fn hyperlinks(config: &Path) -> Result<Option<crate::hyperlink::Mode>> {
+    use crate::hyperlink::Mode;
+    match read(config)?.hyperlinks {
+        None => Ok(None),
+        Some(Flag::Bool(on)) => Ok(Some(if on { Mode::Always } else { Mode::Never })),
+        Some(Flag::Text(v)) => Mode::parse(&v).map(Some).ok_or_else(|| anyhow::anyhow!(t!("ui_config.bad_hyperlinks", value = v))),
+    }
+}
+
 /// `[ui] plugins`. 설정 파일이 없거나 키가 없으면 None (기본 플러그인을 켠다)
 pub fn plugin_entries(config: &Path) -> Result<Option<Vec<String>>> {
     Ok(read(config)?.plugins)
@@ -165,6 +187,15 @@ mod tests {
         std::fs::write(&f, "[ui]\nicons = \"emoji\"\n").unwrap();
         assert!(icons(&f).is_err());
         assert_eq!((theme(&dir.join("없음.toml")).unwrap(), icons(&dir.join("없음.toml")).unwrap()), (None, None));
+        use crate::hyperlink::Mode;
+        for (v, want) in [("\"never\"", Some(Mode::Never)), ("\"always\"", Some(Mode::Always)), ("false", Some(Mode::Never)), ("true", Some(Mode::Always))] {
+            std::fs::write(&f, format!("[ui]\nhyperlinks = {v}\n")).unwrap();
+            assert_eq!(hyperlinks(&f).unwrap(), want, "{v}");
+            assert_eq!(theme(&f).unwrap(), None, "bool로 써도 [ui]의 다른 설정을 버리지 않는다 (검토 R5)");
+        }
+        std::fs::write(&f, "[ui]\nhyperlinks = \"on\"\n").unwrap();
+        assert!(hyperlinks(&f).is_err());
+        assert_eq!(hyperlinks(&dir.join("없음.toml")).unwrap(), None);
         assert_eq!(expand("nvim/init.lua", &dir), dir.join("nvim/init.lua"));
         assert_eq!(expand("/abs/x.lua", &dir), PathBuf::from("/abs/x.lua"));
         std::fs::remove_dir_all(&dir).ok();
