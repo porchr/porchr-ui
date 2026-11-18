@@ -1022,9 +1022,10 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
     // 마지막 칸 앞의 칸 폭 (화면의 절반까지)
     let mut widths: Vec<usize> = (0..ncols.saturating_sub(1)).map(|c| rows.iter().filter_map(|r| r.cells.get(c)).map(|x| str_width(x)).max().unwrap_or(0)).collect();
     let mut budget = inner_w / 2;
+    // 앞 칸은 24칸까지. 세션 정보 창만 28칸까지: `fork로 이어받은 Claude 세션`(27칸, porchr#10)이 잘리지 않게 (다른 창의 모양은 그대로)
+    let cap = if matches!(l.kind, crate::overlay::ListKind::SessionInfo { .. }) { 28 } else { 24 };
     for wd in widths.iter_mut() {
-        // 28칸까지: 세션 정보 창의 `fork로 이어받은 Claude 세션`(27칸, porchr#10)이 잘리지 않게
-        *wd = (*wd).min(budget.saturating_sub(2)).min(28);
+        *wd = (*wd).min(budget.saturating_sub(2)).min(cap);
         budget = budget.saturating_sub(*wd + 2);
     }
     let lead: usize = 2 + widths.iter().map(|w| w + 2).sum::<usize>();
