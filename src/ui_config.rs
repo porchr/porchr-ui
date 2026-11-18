@@ -48,7 +48,15 @@ struct UiSection {
     theme: Option<String>,
     icons: Option<String>,
     transparent: Option<bool>,
-    hyperlinks: Option<String>,
+    hyperlinks: Option<Flag>,
+}
+
+/// 글 값이거나 bool (`hyperlinks = false`처럼 쓰기 쉬워서 받는다, 검토 R5)
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum Flag {
+    Bool(bool),
+    Text(String),
 }
 
 fn read(config: &Path) -> Result<UiSection> {
@@ -113,11 +121,13 @@ pub fn transparent(config: &Path) -> Result<bool> {
     Ok(read(config)?.transparent.unwrap_or(false))
 }
 
-/// `[ui] hyperlinks` (없으면 None). 모르는 값은 오류로 알린다 (부르는 쪽은 auto로 돈다)
+/// `[ui] hyperlinks` (없으면 None). `true`·`false`는 always·never. 모르는 값은 오류로 알린다 (부르는 쪽은 auto로 돈다)
 pub fn hyperlinks(config: &Path) -> Result<Option<crate::hyperlink::Mode>> {
-    match read(config)?.hyperlinks.as_deref() {
+    use crate::hyperlink::Mode;
+    match read(config)?.hyperlinks {
         None => Ok(None),
-        Some(v) => crate::hyperlink::Mode::parse(v).map(Some).ok_or_else(|| anyhow::anyhow!(t!("ui_config.bad_hyperlinks", value = v))),
+        Some(Flag::Bool(on)) => Ok(Some(if on { Mode::Always } else { Mode::Never })),
+        Some(Flag::Text(v)) => Mode::parse(&v).map(Some).ok_or_else(|| anyhow::anyhow!(t!("ui_config.bad_hyperlinks", value = v))),
     }
 }
 
@@ -177,6 +187,15 @@ mod tests {
         std::fs::write(&f, "[ui]\nicons = \"emoji\"\n").unwrap();
         assert!(icons(&f).is_err());
         assert_eq!((theme(&dir.join("없음.toml")).unwrap(), icons(&dir.join("없음.toml")).unwrap()), (None, None));
+        use crate::hyperlink::Mode;
+        for (v, want) in [("\"never\"", Some(Mode::Never)), ("\"always\"", Some(Mode::Always)), ("false", Some(Mode::Never)), ("true", Some(Mode::Always))] {
+            std::fs::write(&f, format!("[ui]\nhyperlinks = {v}\n")).unwrap();
+            assert_eq!(hyperlinks(&f).unwrap(), want, "{v}");
+            assert_eq!(theme(&f).unwrap(), None, "bool로 써도 [ui]의 다른 설정을 버리지 않는다 (검토 R5)");
+        }
+        std::fs::write(&f, "[ui]\nhyperlinks = \"on\"\n").unwrap();
+        assert!(hyperlinks(&f).is_err());
+        assert_eq!(hyperlinks(&dir.join("없음.toml")).unwrap(), None);
         assert_eq!(expand("nvim/init.lua", &dir), dir.join("nvim/init.lua"));
         assert_eq!(expand("/abs/x.lua", &dir), PathBuf::from("/abs/x.lua"));
         std::fs::remove_dir_all(&dir).ok();
