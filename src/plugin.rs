@@ -4064,6 +4064,23 @@ mod tests {
     }
 
     #[test]
+    fn hide_tools_option_applies_once_at_first_start() {
+        // porchr#9: 처음 띄울 때만 정하고, 그 뒤로는 transcript.toggle_tools가 바꾼 값이 세션을 바꿔도 간다
+        let mut h = plugin_src("porchr.opt.hide_tools = true porchr.mode.define('n', {})").unwrap();
+        let mut st = state();
+        h.start(&mut st);
+        assert!(st.hide_tools, "true면 숨긴 채로 시작");
+        st.handle(crate::keymap::Action::TranscriptToggleTools);
+        assert!(!st.hide_tools);
+        h.start(&mut st);
+        assert!(!st.hide_tools, "세션을 바꿔 다시 시작해도 옵션이 덮지 않는다");
+        let mut h = plugin_src("porchr.mode.define('n', {})").unwrap();
+        let mut st = state();
+        h.start(&mut st);
+        assert!(!st.hide_tools, "기본은 꺼짐");
+    }
+
+    #[test]
     fn tree_scope_option_sets_first_scope_only() {
         // 점검 A 고칠 것 7: 트리 보기 범위의 기본 (사용자 init.lua). 그 뒤로는 H(tree.scope)가 바꾼다
         let scoped = || {
