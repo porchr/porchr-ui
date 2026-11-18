@@ -258,7 +258,7 @@ mod tests {
             ..Default::default()
         };
         let mut u = Usage::default();
-        u.update(AgentUsage { agent: "claude".into(), rate_limit: r, ts: (now - 125) * 1000, session_id: "9da9b80e-0000".into() });
+        u.update(AgentUsage { agent: "claude".into(), rate_limit: r, ts: (now - 125) * 1000, session_id: "9da9b80e-0000".into(), source: Default::default() });
         let l = panel(&u, None, &crate::sessions::Sessions::default(), now);
         let rows: Vec<String> = l.rows.iter().map(|r| r.cells.join(" | ")).collect();
         assert_eq!(rows[0], "Claude Code | ");

@@ -2256,6 +2256,7 @@ mod tests {
             rate_limit: RateLimit { windows: vec![RateWindow { name: "five_hour".into(), utilization: Some(pct), resets_at: None, status: None }], ..Default::default() },
             ts: 1,
             session_id: "s".into(),
+            source: Default::default(),
         };
         s.usage.update(u(0.1));
         s.usage_changed();
