@@ -8,6 +8,7 @@
 //!
 //! 더하기·고치기 창([`BoardEdit`]): 첫 줄이 글, 다음 줄부터가 자세히. Tab·Shift+Tab으로 칸을 바꾼다.
 
+use crate::wins::WinView;
 use crate::input::TextInput;
 use porchr_proto::{Board, BoardItem, BoardKind, BoardSection, SectionSource};
 use std::collections::HashSet;
@@ -70,16 +71,14 @@ pub struct BoardPane {
     /// 커서 줄의 자리. 커서의 줄이 없어지면(지움) 이 자리 가까이로 간다
     cursor_at: usize,
     collapsed: HashSet<BoardKind>,
-    /// 맨 위에 보이는 화면 줄 (view가 커서가 보이게 고친다)
-    pub top: usize,
-    /// 마지막으로 그린 화면 줄마다 그 줄이 든 보드 줄 (`usize::MAX`는 안내 줄)과 보이는 줄 수 (view가 적는다. 반 화면 이동이 쓴다)
+    /// 마지막으로 그린 화면 줄마다 그 줄이 든 보드 줄 (`usize::MAX`는 안내 줄, view가 적는다. 반 화면 이동이 쓴다).
+    /// 보이는 줄 수·맨 위 줄은 보드 창의 보이는 곳 (창 저장소 `wins.view(board)`)
     pub lines: Vec<usize>,
-    pub height: usize,
 }
 
 impl Default for BoardPane {
     fn default() -> Self {
-        Self { open: false, width: DEFAULT_WIDTH, cursor: None, cursor_at: 0, collapsed: HashSet::new(), top: 0, lines: vec![], height: 0 }
+        Self { open: false, width: DEFAULT_WIDTH, cursor: None, cursor_at: 0, collapsed: HashSet::new(), lines: vec![] }
     }
 }
 
@@ -176,13 +175,13 @@ impl BoardPane {
 
     /// Ctrl+d·Ctrl+u: 반 화면 아래·위 (vim과 같다: 보이는 곳과 커서를 같이 반 화면씩). 항목은 여러 화면 줄일 수 있어서
     /// 화면 줄로 세고, 커서는 그 줄이 든 항목으로 간다. 아직 그린 적이 없으면 반 화면 = 5줄
-    pub fn half_page(&mut self, board: &Board, down: bool) {
+    pub fn half_page(&mut self, board: &Board, view: &mut WinView, down: bool) {
         let rows = self.rows(board);
         if rows.is_empty() {
             return;
         }
         let cur = self.cursor_index(&rows);
-        let half = (self.height / 2).max(1);
+        let half = (view.height / 2).max(1);
         let valid: Vec<(usize, usize)> = self.lines.iter().copied().enumerate().filter(|(_, r)| *r < rows.len()).collect();
         if valid.is_empty() {
             self.step(board, if down { 5 } else { -5 });
@@ -198,8 +197,8 @@ impl BoardPane {
             to = cur.saturating_sub(1);
         }
         self.move_to(&rows, to);
-        let max_top = self.lines.len().saturating_sub(self.height.max(1));
-        self.top = if down { (self.top + half).min(max_top) } else { self.top.saturating_sub(half) };
+        let max_top = self.lines.len().saturating_sub(view.height.max(1));
+        view.top = if down { (view.top + half).min(max_top) } else { view.top.saturating_sub(half) };
     }
 
     /// `}`: 다음 칸 제목으로 (없으면 끝 줄). `{`: 항목이면 그 칸 제목으로, 제목이면 앞 칸 제목으로 (트리의 폴더 이동과 같다)
@@ -507,23 +506,24 @@ pub mod tests {
     fn half_page_moves_by_screen_lines() {
         let b = Board { items: (1..=20).map(|n| item(&format!("b{n}"), BoardKind::Note, "메모", false, None)).collect(), ..Default::default() };
         let mut p = BoardPane::default();
-        p.half_page(&b, true);
+        let mut v = WinView::default();
+        p.half_page(&b, &mut v, true);
         assert_eq!(cursor(&p, &b), "b2", "그린 적이 없으면 다섯 줄 (빈 칸 제목 셋, 메모 제목, b1 다음)");
         // 그린 모양: 한 줄짜리 줄들, 보이는 줄 10
         p.lines = (0..p.rows(&b).len()).collect();
-        p.height = 10;
+        v.height = 10;
         p.first(&b);
-        p.half_page(&b, true);
-        assert_eq!((cursor(&p, &b), p.top), ("b2".to_string(), 5), "반 화면(5줄) 아래, 보이는 곳도");
-        p.half_page(&b, false);
-        assert_eq!((cursor(&p, &b), p.top), ("[결정]".to_string(), 0));
+        p.half_page(&b, &mut v, true);
+        assert_eq!((cursor(&p, &b), v.top), ("b2".to_string(), 5), "반 화면(5줄) 아래, 보이는 곳도");
+        p.half_page(&b, &mut v, false);
+        assert_eq!((cursor(&p, &b), v.top), ("[결정]".to_string(), 0));
         p.last(&b);
-        p.half_page(&b, true);
+        p.half_page(&b, &mut v, true);
         assert_eq!(cursor(&p, &b), "b20", "끝에서 멈춘다");
         // 감긴 항목: 한 보드 줄이 여러 화면 줄이어도 커서는 그 항목으로
         p.lines = vec![0, 1, 1, 1, 1, 1, 1, 2, 3, 4];
         p.first(&b);
-        p.half_page(&b, true);
+        p.half_page(&b, &mut v, true);
         assert_eq!(cursor(&p, &b), "[정할 것]", "보드 줄 1이 여섯 화면 줄이면 다섯 줄 아래는 그 줄");
     }
 

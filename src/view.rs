@@ -225,7 +225,8 @@ pub(crate) fn nav_layout(s: &UiState) -> Vec<(crate::wins::WinName, Rect)> {
 fn draw_frame(f: &mut Frame, s: &mut UiState) {
     use crate::wins::WinName as W;
     let full = f.area();
-    s.screen_width = full.width;
+    // 화면 크기는 배치 전에 (좁으면 떠 있는 트리·보드: `tree_floating`·`board_floating`이 이 폭을 본다)
+    s.wins.screen = full;
     s.wins.note_focus(s.focus);
     // 바탕 (테마의 Normal에 바탕색이 있으면 화면 전체를 칠한다. terminal은 아무것도 안 한다)
     f.render_widget(Panel::new().style(hl(Hl::Normal)), full);
@@ -474,14 +475,13 @@ fn draw_board(f: &mut Frame, area: Rect, s: &mut UiState) {
     // 커서 줄(감긴 줄과 자세히까지)이 보이게 넘긴다
     let first = out.iter().position(|(_, r)| *r == cursor).unwrap_or(0);
     let last = out.iter().rposition(|(_, r)| *r == cursor).unwrap_or(first);
-    let mut top = s.board_pane.top.min(out.len().saturating_sub(h));
+    let mut top = s.wins.view(crate::wins::WinName::BOARD).top.min(out.len().saturating_sub(h));
     if first < top {
         top = first;
     } else if h > 0 && last >= top + h {
         top = (last + 1 - h).min(first);
     }
-    s.board_pane.top = top;
-    s.board_pane.height = h;
+    *s.wins.view_mut(crate::wins::WinName::BOARD) = crate::wins::WinView { width: w, height: h, top };
     s.board_pane.lines = out.iter().map(|(_, r)| *r).collect();
     let lines: Vec<Line> = out.into_iter().skip(top).take(h).map(|(l, _)| l).collect();
     let title = t!("view.board_title_count", n = board.items.len()).into_owned();
@@ -663,7 +663,7 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
     let h = area.height.saturating_sub(2) as usize;
     let w = area.width.saturating_sub(2) as usize;
     // 커서 줄이 보이게 넘긴다
-    let mut top = s.tree.top.min(rows.len().saturating_sub(h));
+    let mut top = s.wins.view(crate::wins::WinName::TREE).top.min(rows.len().saturating_sub(h));
     if cursor < top {
         top = cursor;
     } else if h > 0 && cursor >= top + h {
@@ -774,8 +774,7 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
             panel = panel.title_bottom(Line::styled(truncate(&format!(" {} ", hint.join(" · ")), w), hl(Hl::TreePicked)));
         }
     }
-    s.tree.top = top;
-    s.tree.height = h;
+    *s.wins.view_mut(crate::wins::WinName::TREE) = crate::wins::WinView { width: w, height: h, top };
     f.render_widget(Paragraph::new(lines).block(panel), area);
 }
 
@@ -2007,8 +2006,8 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize
 
 /// 본문 버퍼를 지금 대화 기록으로 다시 만든다 (찾기·마크가 접힌 블록을 펴고 바로 커서를 옮길 때, jump.rs). 그린 적이 없으면 하지 않는다
 pub fn rebuild_body(s: &mut UiState) {
-    if s.body_width > 0 {
-        let w = s.body_width;
+    let w = s.body_view().width;
+    if w > 0 {
         let _ = transcript_rows(s, w);
     }
 }
@@ -2028,8 +2027,10 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     let width = area.width.saturating_sub(2) as usize;
     let focused = s.focus == WinName::TRANSCRIPT;
     let h = area.height as usize;
-    s.body_height = h;
-    s.body_width = width.max(4);
+    let view = s.wins.view_mut(crate::wins::WinName::TRANSCRIPT);
+    view.height = h;
+    view.width = width.max(4);
+    let mut top = view.top;
     let (rows, ranges) = transcript_rows(s, width.max(4));
     if rows.is_empty() {
         let keys = format!("{}{}", s.hint(crate::keymap::Action::FocusNext, &t!("view.hint_focus_next")), s.hint(crate::keymap::Action::KeymapList, &t!("view.hint_all_keys")));
@@ -2041,29 +2042,30 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     s.sync_selected();
     let max_scroll = rows.len().saturating_sub(h);
     if cursor {
-        s.scroll = s.body.scroll_for_cursor(s.scroll, h, input_scrolloff(h));
+        top = s.body.scroll_for_cursor(top, h, input_scrolloff(h));
     } else if focused {
         // 블록 단위 (내장 키맵): 고른 블록이 다 보이게, 넘치면 처음부터
         if let Some(&(start, end)) = ranges.get(s.selected) {
-            if start < s.scroll {
-                s.scroll = start;
-            } else if end > s.scroll + h {
-                s.scroll = end.saturating_sub(h).min(start);
+            if start < top {
+                top = start;
+            } else if end > top + h {
+                top = end.saturating_sub(h).min(start);
             }
         }
-        s.scroll = s.scroll.min(max_scroll);
+        top = top.min(max_scroll);
     } else if let Some(&(start, _)) = s.peek.and_then(|i| ranges.get(i)) {
         // 보드의 미리 보기: 그 블록이 위쪽에 보이게 (앞 몇 줄을 남긴다). 입력창으로 가도 남는다
-        s.scroll = start.saturating_sub(input_scrolloff(h)).min(max_scroll);
+        top = start.saturating_sub(input_scrolloff(h)).min(max_scroll);
     } else if s.body_follow {
         // 입력 중에는 맨 아래(새 글)를 보여 준다
-        s.scroll = max_scroll;
+        top = max_scroll;
     } else {
         // 대화 창에서 맨 아래가 아닌 곳을 보다 나왔다: 그 자리를 지킨다 (보내면 다시 맨 아래)
-        s.scroll = s.scroll.min(max_scroll);
+        top = top.min(max_scroll);
     }
+    s.wins.view_mut(crate::wins::WinName::TRANSCRIPT).top = top;
     if focused || s.peek.is_some() {
-        s.body_follow = s.scroll >= max_scroll;
+        s.body_follow = top >= max_scroll;
     }
     let peek = if focused { None } else { s.peek };
     // 고른 범위(뒤집기)와 방금 복사한 곳(잠깐 노랑)
@@ -2073,7 +2075,7 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     let flash = s.body.flash.filter(|(_, _, t)| t.elapsed() < FLASH).map(|(a, b, _)| (a, b));
     let flash_style = hl(Hl::Yank);
     // 찾은 곳 (보이는 곳만 찾는다). 커서가 처음에 있는 것은 CurSearch
-    let found: Vec<(usize, usize)> = match (s.hl_pattern(), s.body.visible_range(s.scroll, h)) {
+    let found: Vec<(usize, usize)> = match (s.hl_pattern(), s.body.visible_range(top, h)) {
         (Some(p), Some((a, b))) => crate::search::find_in(s.body.text(), a, b, &p),
         _ => vec![],
     };
@@ -2084,12 +2086,12 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     let visible: Vec<Line> = rows
         .into_iter()
         .enumerate()
-        .skip(s.scroll)
+        .skip(top)
         .take(h)
         .map(|(ri, (row, item))| {
             if want_links && !row.links.is_empty() {
                 if let Some(i) = item {
-                    row_links.push(((ri - s.scroll) as u16, i, row.links.clone()));
+                    row_links.push(((ri - top) as u16, i, row.links.clone()));
                 }
             }
             let gutter = match item {
@@ -2129,9 +2131,9 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     if cursor {
         let p = s.body.cursor();
         let r = s.body.row_of(p);
-        if r >= s.scroll && r < s.scroll + h {
+        if r >= top && r < top + h {
             let col = (s.body.col_of(p) as u16).min(area.width.saturating_sub(1));
-            f.set_cursor_position(Position::new(area.x + col, area.y + (r - s.scroll) as u16));
+            f.set_cursor_position(Position::new(area.x + col, area.y + (r - top) as u16));
         }
     }
 }
@@ -4263,26 +4265,26 @@ mod tests {
         let scr = screen(&mut s, 100, 30);
         let lines: Vec<&str> = scr.lines().collect();
         assert!(lines[15].starts_with("┌ 입력"), "입력창 위 테두리는 화면 절반에서\n{scr}");
-        assert_eq!(s.input_rows, 12);
+        assert_eq!(s.input_view().height, 12);
         assert!(lines[28].starts_with("└") && header_of(&scr, "9da9b80e").0 == 29, "{scr}");
         assert!(lines[27].contains("│줄39"), "커서(끝 줄)가 보인다\n{scr}");
         // 위로 가면: 커서가 위 가장자리에서 4줄 안쪽에 닿을 때까지 보이는 곳은 그대로다
-        let top0 = s.input_top;
+        let top0 = s.input_view().top;
         for _ in 0..7 {
             s.input.up();
         }
         screen(&mut s, 100, 30);
-        assert_eq!(s.input_top, top0, "커서가 보이는 곳 가운데에 있으면 움직이지 않는다");
+        assert_eq!(s.input_view().top, top0, "커서가 보이는 곳 가운데에 있으면 움직이지 않는다");
         s.input.up();
         screen(&mut s, 100, 30);
-        assert_eq!(s.input_top, top0 - 1, "위에서 4줄 안쪽을 넘으면 한 줄씩 따라 올라간다");
-        assert_eq!(31 - s.input_top, 4, "커서(줄31) 위에 4줄");
+        assert_eq!(s.input_view().top, top0 - 1, "위에서 4줄 안쪽을 넘으면 한 줄씩 따라 올라간다");
+        assert_eq!(31 - s.input_view().top, 4, "커서(줄31) 위에 4줄");
         // 아래로 갈 때도 같다
         for _ in 0..3 {
             s.input.down();
         }
         screen(&mut s, 100, 30);
-        assert_eq!(s.input_top, top0 - 1, "아래로 갈 때도 가운데에서는 움직이지 않는다");
+        assert_eq!(s.input_view().top, top0 - 1, "아래로 갈 때도 가운데에서는 움직이지 않는다");
         // Ctrl+d·Ctrl+u: 반 화면(6줄)씩 보이는 곳과 커서를 같이
         s.input.clear();
         s.input.insert_str(&text);
@@ -4290,11 +4292,11 @@ mod tests {
             s.input.up();
         }
         screen(&mut s, 100, 30);
-        assert_eq!(s.input_top, 0);
+        assert_eq!(s.input_view().top, 0);
         s.vi_normal = true;
         s.handle(crate::keymap::Action::Edit(crate::edit::Cmd::HalfPageDown));
         screen(&mut s, 100, 30);
-        let at = |s: &UiState| (s.input_top, crate::edit::line_of(s.input.text(), s.input.cursor()));
+        let at = |s: &UiState| (s.input_view().top, crate::edit::line_of(s.input.text(), s.input.cursor()));
         assert_eq!(at(&s), (6, 10), "보이는 곳은 6줄 내려가고, 커서는 위 가장자리 4줄 안쪽으로");
         s.handle(crate::keymap::Action::Edit(crate::edit::Cmd::HalfPageUp));
         screen(&mut s, 100, 30);
@@ -4322,7 +4324,7 @@ mod tests {
         t.draw(|f| draw(f, &mut s)).unwrap();
         s.set_focus(WinName::TRANSCRIPT);
         t.draw(|f| draw(f, &mut s)).unwrap();
-        let h = s.body_height;
+        let h = s.body_view().height;
         let last = s.body.rows.len() - 1;
         // 맨 아래 줄 "▌ › 질문 29": 여백 2칸 + 머리표 2칸 뒤에 커서
         assert_eq!(t.get_cursor_position().unwrap(), Position::new(4, (h - 1) as u16));
@@ -4331,12 +4333,12 @@ mod tests {
         s.handle_n(Action::Motion(Motion::Up), Some(h));
         t.draw(|f| draw(f, &mut s)).unwrap();
         let r = s.body.row_of(s.body.cursor());
-        assert_eq!((r, r - s.scroll), (last - h, 4));
+        assert_eq!((r, r - s.body_view().top), (last - h, 4));
         // v l l: 고른 세 칸이 뒤집힌다 (여백·머리표는 아니다)
         s.visual_start(VisualKind::Char);
         s.handle_n(Action::Motion(Motion::Right), Some(2));
         t.draw(|f| draw(f, &mut s)).unwrap();
-        let y = (r - s.scroll) as u16;
+        let y = (r - s.body_view().top) as u16;
         let cell = |t: &Terminal<TestBackend>, x: u16| t.backend().buffer().cell((x, y)).unwrap().clone();
         assert!(!cell(&t, 2).modifier.contains(Modifier::REVERSED), "머리표는 고르지 않는다");
         // 넓은 글자는 앞 칸에 스타일이 있다 (질 4, 문 6, 빈칸 8)
@@ -4353,7 +4355,7 @@ mod tests {
         t.draw(|f| draw(f, &mut s)).unwrap();
         assert_eq!(s.body.row_of(s.body.cursor()), last - h + h / 2);
         // 화면 스크롤 (T-2b, screen.rs): Ctrl+y는 맨 위 한 줄, zt는 커서 줄을 위에서 scrolloff 줄로, L은 아래에서 scrolloff, H는 위에서
-        let at = |s: &UiState| (s.scroll, s.body.row_of(s.body.cursor()));
+        let at = |s: &UiState| (s.body_view().top, s.body.row_of(s.body.cursor()));
         s.handle_n(Action::Motion(Motion::Up), Some(h));
         t.draw(|f| draw(f, &mut s)).unwrap();
         let (top, _) = at(&s);
@@ -5330,7 +5332,7 @@ mod tests {
         assert_eq!(s.overlay_key(&enter), Some(vec![Effect::SwitchSession("bbbbbbbb-2".into())]));
         let mut t = s.for_session(&crate::sessions::tests::info("bbbbbbbb-2", SessionState::Idle, 2, 2));
         assert_eq!(t.pending_hit.as_ref().map(|h| h.session_id.as_str()), Some("bbbbbbbb-2"), "그 세션으로 가져간다");
-        assert!(t.body_width > 0, "본문 폭도 가져간다");
+        assert!(t.body_view().width > 0, "본문 폭도 가져간다");
         t.vi_normal = true;
         // 구독: 마지막 seq 14. 그만큼 받기 전에는 가지 않는다 (그 메시지의 뒷조각이 아직일 수 있다)
         t.check_pending_hit(14);
@@ -5462,7 +5464,7 @@ mod tests {
         for name in ["multiturn", "permission", "markdown", "plan", "question", "interrupt", "subagent"] {
             let s0 = normal_drawn(name);
             for i in 1..s0.transcript.items.len() {
-                let text = full_text(&s0.transcript.items[i], s0.body_width, &Cx::bare(CWD));
+                let text = full_text(&s0.transcript.items[i], s0.body_view().width, &Cx::bare(CWD));
                 let mut words: Vec<String> = text.split_whitespace().filter(|w| w.chars().count() >= 2 && w.chars().all(char::is_alphanumeric)).map(String::from).collect();
                 words.dedup();
                 for word in words.into_iter().take(3) {
@@ -6386,7 +6388,7 @@ mod tests {
         assert_eq!(s.transcript_pad_top, 1, "기본 1 (2026-11-14)");
         s.transcript_pad_top = 0;
         let base = screen(&mut s, w, h);
-        let base_h = s.body_height;
+        let base_h = s.body_view().height;
         let base: Vec<&str> = base.lines().collect();
         let notice_row = |ls: &[&str]| ls.iter().position(|l| l.contains("알림 자리 시험"));
         assert!(!mid(base[0]).trim().is_empty(), "여백 0: 대화 창 첫 줄이 화면 맨 위\n{}", base.join("\n"));
@@ -6395,7 +6397,7 @@ mod tests {
         let lines: Vec<&str> = scr.lines().collect();
         assert!(mid(lines[0]).trim().is_empty(), "여백 1: 가운데 칸 맨 위 줄은 빈 줄\n{scr}");
         assert_eq!(mid(lines[1]), mid(base[0]), "대화 창 첫 줄이 한 줄 내려온다\n{scr}");
-        assert_eq!(s.body_height, base_h - 1, "스크롤 계산(본문 높이)도 여백 뺀 높이");
+        assert_eq!(s.body_view().height, base_h - 1, "스크롤 계산(본문 높이)도 여백 뺀 높이");
         assert_eq!(cols(lines[0], 0, tw), cols(base[0], 0, tw), "트리는 위 끝까지 그대로\n{scr}");
         assert!(cols(lines[0], w as usize - bw, w as usize).starts_with("┌ 맥락 보드"), "보드도 위 끝까지\n{scr}");
         assert_eq!(lines[h as usize - 5..], base[h as usize - 5..], "입력창·머리줄·안내 줄은 그대로\n{scr}");
@@ -6403,21 +6405,21 @@ mod tests {
         // 범위 끝 3, 낮은 화면: 대화 창에 3줄은 남기고 여백을 줄인다
         s.transcript_pad_top = 3;
         screen(&mut s, w, h);
-        assert_eq!(s.body_height, base_h - 3);
+        assert_eq!(s.body_view().height, base_h - 3);
         s.transcript_pad_top = 0;
         screen(&mut s, w, 10);
-        let low_h = s.body_height;
+        let low_h = s.body_view().height;
         assert!((4..6).contains(&low_h), "낮은 화면의 여백 0 본문 높이 {low_h}");
         s.transcript_pad_top = 3;
         screen(&mut s, w, 10);
         // 대화 창 3줄과 에이전트 줄 자리 1줄을 늘 남긴다: 턴이 시작해 에이전트 줄이 생겨도 여백이 흔들리지 않는다 (검토 R5)
-        assert_eq!(s.body_height, 4, "여백은 대화 창 3줄 + 에이전트 줄 자리를 남길 만큼만");
+        assert_eq!(s.body_view().height, 4, "여백은 대화 창 3줄 + 에이전트 줄 자리를 남길 만큼만");
         s.transcript_pad_top = 0;
         screen(&mut s, w, 6);
-        let tiny_h = s.body_height;
+        let tiny_h = s.body_view().height;
         s.transcript_pad_top = 3;
         screen(&mut s, w, 6);
-        assert_eq!(s.body_height, tiny_h, "대화 창이 3줄도 안 되면 여백 없음");
+        assert_eq!(s.body_view().height, tiny_h, "대화 창이 3줄도 안 되면 여백 없음");
     }
 
     #[test]

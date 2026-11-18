@@ -155,9 +155,9 @@ impl UiState {
     fn search_origin(&self) -> Option<Origin> {
         match self.focus {
             WinName::TRANSCRIPT if self.body_cursor() && !self.body.is_empty() => {
-                Some(Origin::Transcript { anchor: self.body.anchor_of(self.body.cursor()), scroll: self.scroll })
+                Some(Origin::Transcript { anchor: self.body.anchor_of(self.body.cursor()), scroll: self.body_view().top })
             }
-            WinName::INPUT => Some(Origin::Input { cursor: self.input.cursor(), top: self.input_top }),
+            WinName::INPUT => Some(Origin::Input { cursor: self.input.cursor(), top: self.input_view().top }),
             _ => None,
         }
     }
@@ -167,12 +167,12 @@ impl UiState {
             Origin::Transcript { anchor, scroll } => {
                 let p = self.body.pos_of(anchor);
                 self.body.jump_to(p);
-                self.scroll = scroll;
+                self.wins.view_mut(WinName::TRANSCRIPT).top = scroll;
                 self.sync_selected();
             }
             Origin::Input { cursor, top } => {
                 self.input.set_cursor(cursor);
-                self.input_top = top;
+                self.wins.view_mut(WinName::INPUT).top = top;
             }
         }
     }
@@ -184,7 +184,7 @@ impl UiState {
         let hidden = self.is_hidden(i);
         match (!item.fully_open() || hidden, self.body.item_range(i)) {
             (false, Some((s, e))) => std::borrow::Cow::Borrowed(&self.body.text()[s..e]),
-            _ => std::borrow::Cow::Owned(crate::view::full_text(item, self.body_width.max(4), &crate::view::Cx::of(self))),
+            _ => std::borrow::Cow::Owned(crate::view::full_text(item, self.body_view().width.max(4), &crate::view::Cx::of(self))),
         }
     }
 

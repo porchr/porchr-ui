@@ -26,8 +26,8 @@ impl UiState {
     /// 보드가 떠 있는 창인가: 붙은 트리 + 보드 + 대화 칸(60)이 화면에 안 들어가면 (ADR-0020)
     pub fn board_floating(&self) -> bool {
         // 트리를 넓혔으면(`tree.toggle_width`) 그 폭으로 (검토 R4)
-        let tree = if self.tree.open && !self.tree_floating() { crate::view::tree_width(self, self.screen_width) } else { 0 };
-        self.board_pane.open && self.screen_width < tree + self.board_pane.width + crate::board::MAIN_MIN_WIDTH
+        let tree = if self.tree.open && !self.tree_floating() { crate::view::tree_width(self, self.screen_width()) } else { 0 };
+        self.board_pane.open && self.screen_width() < tree + self.board_pane.width + crate::board::MAIN_MIN_WIDTH
     }
 
     /// 보드를 그리나. 떠 있는 창이면 보드에 있을 때만 보인다
@@ -122,7 +122,7 @@ impl UiState {
                 }
             }
             Action::BoardFold => pane.fold(&board),
-            Action::BoardHalfDown | Action::BoardHalfUp => pane.half_page(&board, a == Action::BoardHalfDown),
+            Action::BoardHalfDown | Action::BoardHalfUp => pane.half_page(&board, self.wins.view_mut(WinName::BOARD), a == Action::BoardHalfDown),
             Action::BoardOpen => match pane.open_row(&board) {
                 BoardOut::Jump(seq, Some(sid)) if sid != self.session_id => return self.board_jump_other(&sid, seq),
                 BoardOut::Jump(seq, _) => self.board_jump(seq),
@@ -443,7 +443,7 @@ mod tests {
     #[test]
     fn toggle_moves_focus_and_window_keys_go_around() {
         let mut s = state();
-        s.screen_width = 140;
+        s.wins.screen.width = 140;
         s.handle(Action::BoardToggle);
         assert!(s.board_pane.open && s.focus == WinName::BOARD, "열면 보드로");
         assert_eq!(s.handle(Action::WindowRight), Some(Effect::TmuxPane('R')), "보드 오른쪽은 tmux 패인");
@@ -455,14 +455,14 @@ mod tests {
         s.handle(Action::BoardToggle);
         assert!(!s.board_pane.open && s.focus == WinName::INPUT, "보드에서 닫으면 오기 전 창으로");
         // 좁으면 떠 있는 창: 나가면 닫힌다
-        s.screen_width = 90;
+        s.wins.screen.width = 90;
         s.tree.open = true;
         s.handle(Action::BoardToggle);
         assert!(s.board_floating() && s.board_visible());
         s.handle(Action::WindowLeft);
         assert!(!s.board_pane.open && !s.board_visible(), "떠 있는 보드는 나가면 닫힌다");
         // 트리가 붙어 있으면 트리 + 보드 + 60칸이 들어가야 붙는다
-        s.screen_width = 120;
+        s.wins.screen.width = 120;
         s.board_pane.open = true;
         assert!(!s.tree_floating() && s.board_floating(), "32 + 36 + 60 > 120");
         s.tree.open = false;
@@ -495,7 +495,7 @@ mod tests {
     fn fork_link_line_and_board_copy_from_the_forked_session() {
         use porchr_proto::{SessionForked, SessionState::Idle};
         let mut s = state();
-        s.screen_width = 140;
+        s.wins.screen.width = 140;
         let mut t = crate::model::Transcript::default();
         t.apply(&raw(1, EventBody::SessionForked(SessionForked { forked_from: Some("aaaa0001".into()), ..Default::default() })));
         t.apply(&raw(2, EventBody::SessionForked(SessionForked { forked_to: Some("bbbb0002".into()), ..Default::default() })));
@@ -515,7 +515,7 @@ mod tests {
     fn copying_from_the_previous_flow_step() {
         use porchr_proto::SessionState::Idle;
         let mut s = state();
-        s.screen_width = 140;
+        s.wins.screen.width = 140;
         let f = crate::flow_state::tests::flow(vec![("step-1", "요청 파악", Some(porchr_proto::HandoffState::Done)), ("s", "분석", None)]);
         s.sessions.set_all(vec![crate::sessions::tests::info("s", Idle, 2, 2), crate::sessions::tests::info("step-1", Idle, 1, 1)]);
         s.sessions.set_flows(vec![f]);
@@ -534,7 +534,7 @@ mod tests {
     fn copying_from_the_session_before_clear() {
         use crate::overlay::{ListKind, MARK_ON};
         let mut s = state();
-        s.screen_width = 140;
+        s.wins.screen.width = 140;
 
         // 앞 세션이 없으면 알리기만
         assert_eq!(s.handle(Action::BoardCopyPrev), None);
@@ -590,7 +590,7 @@ mod tests {
     #[test]
     fn enter_jumps_to_the_original_block_and_preview_stays() {
         let mut s = state();
-        s.screen_width = 140;
+        s.wins.screen.width = 140;
         // 둘째 사용자 질문 블록의 seq
         let users: Vec<usize> = s.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, crate::model::Item::User { .. })).map(|(i, _)| i).collect();
         let second = users[1];
@@ -611,7 +611,7 @@ mod tests {
     #[test]
     fn board_keys_make_effects_and_edit_box_takes_keys() {
         let mut s = state();
-        s.screen_width = 140;
+        s.wins.screen.width = 140;
         s.set_board(Board { items: vec![item("b1", BoardKind::Todo, "할 것", false, Some(3)), item("b2", BoardKind::Note, "메모", false, None)], ..Default::default() });
         s.handle(Action::BoardDown);
         assert_eq!(s.board_pane.cursor_index(&s.board_pane.rows(s.board.as_ref().unwrap())), 0, "보드 밖에서는 보드 동작을 먹지 않는다");
@@ -668,7 +668,7 @@ mod tests {
     fn user_section_keys() {
         use porchr_proto::{BoardSection, SectionSource};
         let mut s = state();
-        s.screen_width = 140;
+        s.wins.screen.width = 140;
         let req = BoardKind::Custom("요구사항".into());
         let risk = BoardKind::Custom("위험".into());
         let mut sections: Vec<BoardSection> = BoardKind::ALL.into_iter().map(|k| BoardSection::builtin(k, porchr_proto::Lang::Ko)).collect();

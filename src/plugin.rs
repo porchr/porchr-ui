@@ -3076,7 +3076,7 @@ mod tests {
         use porchr_proto::{Board, BoardKind};
         let mut h = nvim();
         let mut st = state();
-        st.screen_width = 140;
+        st.wins.screen.width = 140;
         h.start(&mut st);
         let users: Vec<usize> = st.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, crate::model::Item::User { .. })).map(|(i, _)| i).collect();
         st.set_board(Board { items: vec![item("b1", BoardKind::Decision, "결정", false, Some(st.transcript.seqs[users[0]])), item("b2", BoardKind::Todo, "할 일", false, None)], ..Default::default() });
@@ -3235,7 +3235,7 @@ mod tests {
         h.on_key(&KeyEvent::new(KeyCode::Right, KeyModifiers::NONE), &mut st);
         assert_eq!(n(&st), 6, "→ 펴기");
         // Ctrl+d·Ctrl+u: 반 화면 (보이는 줄 넷이면 둘)
-        st.tree.height = 4;
+        st.wins.view_mut(WinName::TREE).height = 4;
         press(&mut h, &mut st, "gg<C-d>");
         assert_eq!(tree_cursor(&st), "s");
         press(&mut h, &mut st, "<C-u>");

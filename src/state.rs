@@ -193,12 +193,8 @@ pub struct UiState {
     pub focus: WinName,
     /// 대화 창에서 고른 블록. 플러그인의 글자 커서 모드(normal·visual)에서는 본문 커서가 있는 블록이다
     pub selected: usize,
-    /// 대화 창 맨 위 줄 (view가 정한다)
-    pub scroll: usize,
     /// 본문(대화 창) 읽기 전용 버퍼 (묶음 D-2, body.rs). 그릴 때마다 view가 다시 만든다
     pub body: Body,
-    /// 대화 창에 보이는 줄 수 (view가 적는다. Ctrl+d·Ctrl+u와 들어올 때 커서 자리가 쓴다)
-    pub body_height: usize,
     pub notice: Option<(String, Instant)>,
     pub connected: bool,
     pub compat: Option<CompatWarning>,
@@ -246,8 +242,6 @@ pub struct UiState {
     pub body_follow: bool,
     /// 확인 창 (열려 있으면 모든 키를 먼저 받는다)
     pub confirm: Option<Confirm>,
-    /// 마지막으로 그린 화면 폭 (view가 적는다)
-    pub screen_width: u16,
     /// 창 저장소: 창마다 마지막으로 푼 자리와 보이는 곳 (로드맵 UP-2a1, wins.rs). 세션을 바꿔도 남는다
     pub wins: crate::wins::Wins,
     /// 대화 창 링크의 OSC 8 (로드맵 U-h): 켰으면 view가 그린 프레임의 링크 칸을 여기 적고 백엔드가 읽는다 (hyperlink.rs)
@@ -301,9 +295,7 @@ pub struct UiState {
     pub enter_insert: bool,
     /// 누르는 중인 키 (vim showcmd: 연산자, 숫자 접두). 입력창 제목에 보인다
     pub showcmd: Option<String>,
-    /// 입력창 맨 위에 보이는 화면 줄과 보이는 줄 수 (view가 적는다. Ctrl+d·Ctrl+u가 쓴다)
-    pub input_top: usize,
-    pub input_rows: usize,
+    /// 입력창 글의 화면 줄 수 (view가 적는다. 보이는 줄 수·맨 위 줄은 창의 보이는 곳 `wins.view(input)`)
     /// `Ctrl+d` `Ctrl+u`가 옮기는 줄 수 (숫자를 주면 그 뒤에도 남는다, vim `scroll`). None이면 반 화면
     pub scroll_amount: Option<usize>,
     /// `R`: 편집 동작 뒤 INSERT 대신 바꿔 쓰기 모드로 (enter_insert와 같이 켠다)
@@ -331,8 +323,6 @@ pub struct UiState {
     /// 다른 세션에서 쓰던 글 (입력창 글·커서·실행 취소와 입력창 마크). 세션을 바꿨다가 돌아오면 되살린다.
     /// porchr-ui를 닫을 때까지만 (점검 A 2026-11-09: 세션을 바꾸면 쓰던 글이 사라졌다)
     pub other_inputs: HashMap<String, (TextInput, crate::inmarks::InputMarks)>,
-    /// 대화 창 글의 폭 (view가 적는다. 찾기가 접힌 블록을 편 모양으로 그려 볼 때)
-    pub body_width: usize,
     /// 쓸 수 있는 테마 (묶음 E, theme.rs). 지금 테마는 `theme::current()`
     pub themes: std::sync::Arc<crate::theme::Catalog>,
     /// 자동완성 메뉴 (단계 4 F5, complete.rs). 열려 있으면 `win = "completion"` 키맵을 먼저 찾는다
@@ -381,9 +371,7 @@ impl UiState {
             input: TextInput::default(),
             focus: WinName::INPUT,
             selected: 0,
-            scroll: 0,
             body: Body::default(),
-            body_height: 0,
             notice: None,
             connected: true,
             compat: None,
@@ -408,7 +396,6 @@ impl UiState {
             peek: None,
             body_follow: true,
             confirm: None,
-            screen_width: u16::MAX,
             wins: Default::default(),
             hyperlinks: None,
             link_cells: vec![],
@@ -435,8 +422,6 @@ impl UiState {
             vi_normal: false,
             enter_insert: false,
             showcmd: None,
-            input_top: 0,
-            input_rows: 1,
             scroll_amount: None,
             enter_replace: false,
             input_total: 1,
@@ -450,7 +435,6 @@ impl UiState {
             input_marks: Default::default(),
             other_marks: HashMap::new(),
             other_inputs: HashMap::new(),
-            body_width: 0,
             themes: Default::default(),
             completion: None,
             completion_opts: Default::default(),
@@ -492,12 +476,27 @@ impl UiState {
         self.input.replace_all(text, self.vi_normal);
     }
 
+    /// 대화 창의 보이는 곳 (글 칸 폭·높이, 맨 위 줄, 창 저장소). 그린 적이 없으면 0
+    pub fn body_view(&self) -> crate::wins::WinView {
+        self.wins.view(WinName::TRANSCRIPT)
+    }
+
+    /// 입력창의 보이는 곳 (테두리 안 줄 수, 맨 위 줄)
+    pub fn input_view(&self) -> crate::wins::WinView {
+        self.wins.view(WinName::INPUT)
+    }
+
+    /// 마지막으로 그린 화면 폭. 아직 그리지 않았으면 아주 넓게 친다 (곁 창이 붙는다)
+    pub fn screen_width(&self) -> u16 {
+        if self.wins.screen.width == 0 { u16::MAX } else { self.wins.screen.width }
+    }
+
     /// 입력창 맨 위 화면 줄을 정한다 (vim `scrolloff`): 커서 위·아래에 늘 몇 줄을 남기고, 끝에서는 빈 줄 없이 채운다.
     /// 커서가 그 안에 있으면 움직이지 않는다 (위로 갈 때와 아래로 갈 때가 같다)
     pub fn input_scroll(&mut self, crow: usize, rows: usize, total: usize) -> usize {
         let rows = rows.max(1);
         let so = crate::view::input_scrolloff(rows);
-        let mut top = self.input_top;
+        let mut top = self.wins.view(WinName::INPUT).top;
         if crow < top + so {
             top = crow.saturating_sub(so);
         }
@@ -505,8 +504,9 @@ impl UiState {
             top = crow + so + 1 - rows;
         }
         top = top.min(total.saturating_sub(rows));
-        self.input_top = top;
-        self.input_rows = rows;
+        let v = self.wins.view_mut(WinName::INPUT);
+        v.top = top;
+        v.height = rows;
         self.input_total = total;
         top
     }
@@ -813,7 +813,6 @@ impl UiState {
         st.tree.current = Some(info.session_id.clone());
         // 보드 창(열림·폭·접은 칸)은 그대로, 보드 내용은 새 세션 것을 코어에서 읽는다 (app.rs)
         st.board_pane = std::mem::take(&mut self.board_pane);
-        st.screen_width = self.screen_width;
         st.wins = std::mem::take(&mut self.wins);
         st.compat = self.compat.clone();
         st.usage = std::mem::take(&mut self.usage);
@@ -854,7 +853,6 @@ impl UiState {
         st.setup = std::mem::take(&mut self.setup);
         // 그 세션으로 바꿀 때만 고른 곳을 가져간다. 본문 폭도 가져가서 그리기 전에도 커서를 옮긴다
         st.pending_hit = self.pending_hit.take().filter(|h| h.session_id == info.session_id);
-        st.body_width = self.body_width;
         st.themes = self.themes.clone();
         st.completion_opts = self.completion_opts;
         let mut other = std::mem::take(&mut self.other_marks);
@@ -1307,7 +1305,7 @@ impl UiState {
 
     /// 트리가 떠 있는 창인가 (화면이 좁을 때, ADR-0017)
     pub fn tree_floating(&self) -> bool {
-        self.tree.open && self.screen_width < crate::view::SIDE_MIN_WIDTH
+        self.tree.open && self.screen_width() < crate::view::SIDE_MIN_WIDTH
     }
 
     /// 트리를 그리나. 떠 있는 창이면 트리에 있을 때만 보인다
@@ -1588,7 +1586,8 @@ impl UiState {
         // 떠나는 창도 적는다 (창 이동이 최근에 있던 창을 고른다: 바꾸기 전 포커스를 그리기 전에 바꿨어도)
         self.wins.note_focus(self.focus);
         if f == WinName::TRANSCRIPT && self.focus != WinName::TRANSCRIPT {
-            let so = crate::view::input_scrolloff(self.body_height);
+            let view = self.body_view();
+            let so = crate::view::input_scrolloff(view.height);
             if let Some(i) = self.peek.take().filter(|i| *i < self.transcript.items.len()) {
                 // 보드에서 미리 보던 블록으로 (대화 창이 그 블록을 보이고 있었다)
                 self.selected = i;
@@ -1598,16 +1597,16 @@ impl UiState {
             } else if !self.body_follow && !self.body.is_empty() {
                 // 맨 아래가 아닌 곳을 보이고 있었다: 보이는 곳은 그대로, 커서는 보이는 곳 안으로
                 if self.vi_normal {
-                    self.body.enter_view(self.scroll, self.body_height, so);
+                    self.body.enter_view(view.top, view.height, so);
                     self.selected = self.body.item_of(self.body.cursor());
                 } else {
-                    self.selected = self.body.rows.get(self.scroll).map(|r| r.item).unwrap_or(self.transcript.items.len().saturating_sub(1));
+                    self.selected = self.body.rows.get(view.top).map(|r| r.item).unwrap_or(self.transcript.items.len().saturating_sub(1));
                 }
             } else {
                 // 대화 창에 들어오면 마지막 블록부터. 본문 커서는 기억한 자리가 지금 화면에 보이면 그대로, 아니면 맨 아래 줄
                 self.selected = self.transcript.items.len().saturating_sub(1);
                 if self.vi_normal && !self.body.is_empty() {
-                    self.body.enter(self.body_height, so);
+                    self.body.enter(view.height, so);
                     self.selected = self.body.item_of(self.body.cursor());
                 }
             }
@@ -2012,7 +2011,7 @@ impl UiState {
             Action::TreeCollapse => self.tree.collapse(&self.sessions),
             Action::TreeExpand => self.tree.expand(&self.sessions),
             Action::TreeFold => self.tree.fold(&self.sessions),
-            Action::TreeHalfDown | Action::TreeHalfUp => self.tree.half_page(&self.sessions, a == Action::TreeHalfDown),
+            Action::TreeHalfDown | Action::TreeHalfUp => self.tree.half_page(&self.sessions, self.wins.view_mut(WinName::TREE), a == Action::TreeHalfDown),
             Action::TreeYank => return self.tree_yank(),
             Action::TreeToggleWidth => self.tree.wide = !self.tree.wide,
             Action::TreeMoveDown | Action::TreeMoveUp => {

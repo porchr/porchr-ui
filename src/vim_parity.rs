@@ -187,7 +187,7 @@ fn run_in(keys: &str, raw: &str, top: Option<usize>) -> (Outcome, usize) {
     // nvim은 글을 파일로 읽는다: 바꾼 곳·마크 없이 시작
     st.input_marks.reset(st.input.text(), st.input.generation());
     if let Some(top) = top {
-        st.input_top = top - 1;
+        st.wins.view_mut(crate::wins::WinName::INPUT).top = top - 1;
         draw_input(&mut st, ROWS);
         for tok in parse_keys(keys).unwrap_or_else(|e| panic!("키 {keys}: {e}")) {
             let tok = if tok.starts_with('<') && tok.len() > 1 { tok } else { tok.replace('<', "<lt>") };
@@ -213,7 +213,7 @@ fn run_in(keys: &str, raw: &str, top: Option<usize>) -> (Outcome, usize) {
         Some("V-BLOCK") => "\u{16}",
         other => panic!("모르는 모드 {other:?}"),
     };
-    (Outcome { text: mark(&t, line, col), mode: mode.into(), reg: st.register.text.clone(), linewise: st.register.linewise, block: st.register.block }, st.input_top + 1)
+    (Outcome { text: mark(&t, line, col), mode: mode.into(), reg: st.register.text.clone(), linewise: st.register.linewise, block: st.register.block }, st.input_view().top + 1)
 }
 
 #[test]
