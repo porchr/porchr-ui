@@ -104,8 +104,8 @@ wait_count() { for _ in $(seq 1 100); do [ "$(count "$1")" -ge "$2" ] && return 
 # 터미널 커서의 줄 (0부터), 글이 처음 보이는 화면 줄 (1부터)
 cur_y() { "${TM[@]}" display -p -t ui '#{cursor_y}'; }
 line_of() { screen | grep -n -- "$1" | head -1 | cut -d: -f1; }
-# 머리줄 (로드맵 U-c): 오른쪽이 `<상태> · … · <세션 이름>`이고 이름이 없으면 세션 id 8자. 트리·보드가 열려 있으면 그 칸 안
-HDR_RE='(idle|running|awaiting_permission|exited|unknown)( · .*)? · '
+# 머리줄 (로드맵 U-c, porchr-ui#9): 오른쪽이 `<권한 글리프 모드> · <세션 id 8자> · <상태> · … · <세션 이름>`(이름이 없으면 이름 칸이 빈다). 트리·보드가 열려 있으면 그 칸 안
+HDR_RE='[0-9a-f]{8} · (idle|running|awaiting_permission|exited|unknown)'
 header_line() { screen | grep -E -- "$HDR_RE" | tail -1; }
 header_row() { screen | grep -nE -- "$HDR_RE" | tail -1 | cut -d: -f1; }
 wait_header() { for _ in $(seq 1 100); do [ -n "$(header_line)" ] && return 0; sleep 0.1; done; return 1; }
@@ -1893,7 +1893,7 @@ has "$TE" && fail "Enter로 보내지 않는다"
 pass "@ 경로 창: 코어가 세션 폴더에서 찾은 후보, Enter는 @경로 까지 (보내지 않는다)"
 keys BTab
 wait_for "권한 모드: acceptEdits" || fail "Shift+Tab: claude를 띄운 뒤 다음 모드 (manual = default 다음)"
-wait_hdr "권한 acceptEdits" || fail "머리줄에 바뀐 모드 (알림 글이 아니라 머리줄, 검토 R10)"
+wait_hdr "⏵⏵ acceptEdits" || fail "머리줄에 바뀐 모드 (알림 글이 아니라 머리줄, 검토 R10)"
 has "│읽어 @notes/alpha-plan.md" || fail "글은 그대로"
 keys BTab; wait_for "권한 모드: plan" || fail "Shift+Tab 둘째: plan"
 keys BTab; wait_for "권한 모드: auto" || fail "Shift+Tab 셋째: bypass는 CLI가 거절해 건너뛰고 auto"

@@ -60,6 +60,9 @@ pub enum Icon {
     FlowReport,
     /// 입력창 밑 도는 sub 줄 (로드맵 P4-2b)
     Subs,
+    /// 이름 앞 세션 출처 (트리·머리줄·세션 고르기, porchr#10): fork한 세션(porchr 세션 fork, fork로 이어받기), 이어받은 세션
+    Forked,
+    Adopted,
     /// 사용량 한도 자동 이어 가기 줄 (로드맵 P4-4b): 기다리는 중, 이어 갔다, 그만둠
     AutoWaiting,
     AutoContinued,
@@ -101,6 +104,8 @@ impl Icon {
             Icon::FlowGate => "⇥",
             Icon::FlowReport => "⇤",
             Icon::Subs => "⇉",
+            Icon::Forked => "⑂",
+            Icon::Adopted => "⤷",
             Icon::AutoWaiting => "⏸",
             Icon::AutoContinued => "▶",
             Icon::AutoStopped => "■",
@@ -140,6 +145,8 @@ impl Icon {
             Icon::FlowGate => "\u{f064}",       // nf-fa-share
             Icon::FlowReport => "\u{f090}",     // nf-fa-sign_in
             Icon::Subs => "\u{f0e8}",           // nf-fa-sitemap
+            Icon::Forked => "\u{f402}",         // nf-oct-repo_forked
+            Icon::Adopted => "\u{f02fa}",       // nf-md-import (Supplementary PUA, 2026-11-18 CaskaydiaCove Nerd Font에 있다)
             Icon::AutoWaiting => "\u{f252}",    // nf-fa-hourglass_half
             Icon::AutoContinued => "\u{f04b}",  // nf-fa-play
             Icon::AutoStopped => "\u{f04d}",    // nf-fa-stop
@@ -268,6 +275,8 @@ mod tests {
         Icon::FlowGate,
         Icon::FlowReport,
         Icon::Subs,
+        Icon::Forked,
+        Icon::Adopted,
         Icon::BoardDecision,
         Icon::BoardQuestion,
         Icon::BoardTodo,
