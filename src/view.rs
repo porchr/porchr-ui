@@ -2628,7 +2628,7 @@ fn styled_lines(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
 
 /// 장식 없이 폭에 맞춰 나눈 줄 (감긴 줄은 버린 글을 기억한다: 본문 버퍼가 다시 잇는다)
 fn styled_rows(text: &str, width: usize, style: Style) -> Vec<ScreenRow> {
-    wrap_joints(text, width).into_iter().map(|(l, joint)| ScreenRow { line: Line::styled(l, style), deco: 0, joint }).collect()
+    wrap_joints(text, width).into_iter().map(|(l, joint)| ScreenRow { line: Line::styled(l, style), deco: 0, joint, links: vec![] }).collect()
 }
 
 /// 첫 줄에 머리표를 붙이고, 다음 줄은 같은 폭만큼 들여 쓴다
@@ -2644,7 +2644,7 @@ fn prefixed_rows(prefix: &str, text: &str, width: usize, prefix_style: Style, st
         .enumerate()
         .map(|(i, (l, joint))| {
             let head = if i == 0 { Span::styled(prefix.to_string(), prefix_style) } else { Span::raw(" ".repeat(pw)) };
-            ScreenRow { line: Line::from(vec![head, Span::styled(l, style)]), deco: pw, joint }
+            ScreenRow { line: Line::from(vec![head, Span::styled(l, style)]), deco: pw, joint, links: vec![] }
         })
         .collect()
 }
@@ -2733,13 +2733,7 @@ fn child_summary(it: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
 
 /// 앞에 n칸을 더 들여 쓴다
 fn indent_rows(rows: Vec<ScreenRow>, n: usize) -> Vec<ScreenRow> {
-    rows.into_iter()
-        .map(|r| {
-            let mut spans = vec![Span::raw(" ".repeat(n))];
-            spans.extend(r.line.spans);
-            ScreenRow { line: Line::from(spans), deco: r.deco + n, joint: r.joint }
-        })
-        .collect()
+    rows.into_iter().map(|r| r.indent(n)).collect()
 }
 
 /// 서브에이전트 이름 (부모 Agent 도구의 입력 `subagent_type`)
@@ -3017,9 +3011,7 @@ fn permission_lines(p: &PermissionItem, width: usize, cx: &Cx) -> Vec<ScreenRow>
 
 /// 앞에 2칸을 더 들여 쓴다 (장식)
 fn indented(r: ScreenRow) -> ScreenRow {
-    let mut spans = vec![Span::raw("  ")];
-    spans.extend(r.line.spans);
-    ScreenRow { line: Line::from(spans), deco: r.deco + 2, joint: r.joint }
+    r.indent(2)
 }
 
 fn question_lines(q: &QuestionItem, width: usize) -> Vec<ScreenRow> {
