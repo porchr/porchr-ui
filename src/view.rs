@@ -1761,12 +1761,21 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize
     let mut out: Vec<TranscriptRow> = Vec::new();
     let mut ranges = Vec::new();
     let mut b = BodyBuilder::default();
+    // 도구 블록 숨기기 (porchr#9): 이어진 숨긴 블록은 맨 앞 블록의 자리 줄 하나, 둘째부터는 줄이 없다
+    let cover = crate::model::tool_cover(&s.transcript.items, s.hide_tools);
+    // 마지막으로 줄을 낸 블록 (블록 사이 빈 줄은 그 블록에 든다)
+    let mut owner: Option<usize> = None;
     for (i, item) in s.transcript.items.iter().enumerate() {
-        if i > 0 {
+        if cover[i] == crate::model::Cover::Covered {
+            ranges.push((out.len(), out.len()));
+            continue;
+        }
+        if let Some(prev) = owner {
             // 블록 사이 빈 줄 (앞 블록에 든다). 커서가 다른 줄과 같은 열(여백 2칸 뒤)에 서게 장식 폭은 2
-            b.row("", 2, None, i - 1);
+            b.row("", 2, None, prev);
             out.push((ScreenRow::plain(Line::raw("")), None));
         }
+        owner = Some(i);
         let start = out.len();
         let session_agent = s.sessions.get(&s.session_id).map(|i| i.agent.as_str());
         let cx = Cx { cwd: &s.cwd, sessions: &s.sessions.list, cancel_key: s.key_names.get(&crate::keymap::Action::Cancel).map(String::as_str), session_agent };
@@ -1780,6 +1789,10 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize
             }
         };
         let rows = match item {
+            _ if matches!(cover[i], crate::model::Cover::Head(_)) => {
+                let crate::model::Cover::Head(n) = cover[i] else { unreachable!() };
+                vec![hidden_tools_row(n)]
+            }
             Item::Agent { text, .. } => md(text),
             Item::Message(m) => {
                 let mut v = message_head(m, w, &cx);
@@ -2945,6 +2958,12 @@ fn question_lines(q: &QuestionItem, width: usize) -> Vec<ScreenRow> {
         Some(ElicitationAction::Cancel | ElicitationAction::Unknown) => v.push(line(t!("view.decision_closed", who = who, why = why).into_owned(), dim())),
     }
     v
+}
+
+/// 숨긴 도구 블록 n개의 자리 줄 `⋯ 도구 3 숨김` (porchr#9): 흐리게. 숨겼다는 것이 늘 보인다 (PHILOSOPHY 1·2번: 바꾸는 것은 표현뿐)
+fn hidden_tools_row(n: usize) -> ScreenRow {
+    let text = if n == 1 { t!("view.tools_hidden_one").into_owned() } else { t!("view.tools_hidden", n = n).into_owned() };
+    marked("⋯ ", text, dim())
 }
 
 /// 머리표(장식) + 글 한 줄
@@ -5611,6 +5630,98 @@ mod tests {
         assert!(full_text(&s.transcript.items[0], 78, &Cx::bare(CWD)).contains("줄 50"));
         // 원문 복사도 숨은 입력 칸까지
         assert!(item_source(&s.transcript.items[0], CWD).unwrap().contains("description: 목록"));
+    }
+
+    /// 도구 블록 숨기기 (porchr#9): 이어진 끝난 도구는 자리 줄 하나, 도는·실패한 도구와 다른 블록은 그대로, 끄면 그대로 돌아온다
+    fn tools_state() -> UiState {
+        let mut s = UiState::new("s".into(), CWD.into(), None);
+        let tool = |id: &str, title: &str, st: ToolCallStatus| {
+            let mut t = crate::model::ToolItem::new(id.into(), title.into());
+            t.status = st;
+            Item::Tool(t)
+        };
+        s.transcript.items = vec![
+            Item::User { text: "질문".into(), message_id: None },
+            tool("a", "읽기 하나", ToolCallStatus::Completed),
+            tool("b", "읽기 둘", ToolCallStatus::Completed),
+            tool("c", "도는 명령", ToolCallStatus::InProgress),
+            tool("d", "실패한 명령", ToolCallStatus::Failed),
+            Item::Agent { text: "답 글".into(), message_id: None, open: false },
+            tool("e", "마지막 읽기", ToolCallStatus::Completed),
+        ];
+        let n = s.transcript.items.len() as u64;
+        s.transcript.seqs = (1..=n).collect();
+        s.transcript.last_seq = n;
+        s
+    }
+
+    #[test]
+    fn hidden_tools_leave_one_row_per_run() {
+        use crate::keymap::Action;
+        let mut s = tools_state();
+        let scr = screen(&mut s, 80, 30);
+        assert!(scr.contains("읽기 하나") && scr.contains("마지막 읽기") && !scr.contains("숨김"), "{scr}");
+        s.handle(Action::TranscriptToggleTools);
+        assert!(s.hide_tools);
+        let scr = screen(&mut s, 80, 30);
+        assert!(scr.contains("⋯ 도구 2 숨김") && scr.contains("⋯ 도구 1 숨김"), "이어진 끝난 도구는 자리 줄 하나\n{scr}");
+        assert!(!scr.contains("읽기 하나") && !scr.contains("읽기 둘") && !scr.contains("마지막 읽기"), "{scr}");
+        assert!(scr.contains("도는 명령") && scr.contains("실패한 명령") && scr.contains("질문") && scr.contains("답 글"), "도는·실패한 도구, 다른 블록은 보인다\n{scr}");
+        // 블록 사이 빈 줄은 하나씩 그대로 (자리 줄 뒤에도)
+        let rows: Vec<&str> = scr.lines().map(str::trim_end).collect();
+        let at = rows.iter().position(|l| l.contains("⋯ 도구 2 숨김")).unwrap();
+        // (오른쪽에 숨겼다는 알림 창이 떠 있다)
+        assert!(!rows[at + 1].contains("명령") && rows[at + 2].contains("도는 명령"), "{scr}");
+        s.handle(Action::TranscriptToggleTools);
+        let scr = screen(&mut s, 80, 30);
+        assert!(!s.hide_tools && scr.contains("읽기 하나") && scr.contains("읽기 둘") && !scr.contains("숨김"), "끄면 그대로\n{scr}");
+    }
+
+    #[test]
+    fn hidden_tools_count_as_one_block_and_open_from_the_row() {
+        use crate::keymap::Action;
+        let mut s = tools_state();
+        s.hide_tools = true;
+        let _ = screen(&mut s, 80, 30);
+        s.focus = Focus::Transcript;
+        s.selected = 0;
+        s.handle(Action::BlockNext);
+        assert_eq!(s.selected, 1, "자리 줄이 한 블록");
+        s.handle(Action::BlockNext);
+        assert_eq!(s.selected, 3, "둘째 숨긴 블록은 건너뛴다");
+        s.handle(Action::BlockPrev);
+        assert_eq!(s.selected, 1);
+        s.handle(Action::BlockLast);
+        assert_eq!(s.selected, 6, "맨 끝 블록도 자리 줄");
+        // 자리 줄에서 Enter: 그 블록들만 보인다 (숨기기는 켠 채)
+        s.selected = 1;
+        s.handle(Action::BlockToggle);
+        let scr = screen(&mut s, 80, 30);
+        assert!(s.hide_tools && scr.contains("읽기 하나") && scr.contains("읽기 둘") && scr.contains("⋯ 도구 1 숨김") && !scr.contains("도구 2 숨김"), "{scr}");
+        // 숨기기를 다시 켜면 편 블록도 다시 숨는다
+        s.handle(Action::TranscriptToggleTools);
+        s.handle(Action::TranscriptToggleTools);
+        assert!(screen(&mut s, 80, 30).contains("⋯ 도구 2 숨김"));
+    }
+
+    #[test]
+    fn search_opens_a_hidden_tool_block() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut s = tools_state();
+        s.hide_tools = true;
+        s.vi_normal = true;
+        let _ = screen(&mut s, 80, 30);
+        s.set_focus(Focus::Transcript);
+        s.body.goto_item(0);
+        s.search_open(false, None);
+        for c in "읽기 둘".chars() {
+            s.cmdline_key(&KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        s.cmdline_key(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let scr = screen(&mut s, 80, 30);
+        assert!(s.hide_tools && scr.contains("읽기 둘"), "찾은 곳이 숨긴 블록 안이면 그 블록을 편다\n{scr}");
+        assert!(scr.contains("⋯ 도구 1 숨김") && !scr.contains("읽기 하나"), "그 블록만 (앞 블록은 자리 줄)\n{scr}");
+        assert_eq!(s.body.item_of(s.body.cursor()), 2, "커서는 그 블록");
     }
 
     #[test]

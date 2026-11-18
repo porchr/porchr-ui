@@ -192,6 +192,41 @@ pub struct ImageInfo {
 pub struct Fold {
     pub collapsed: bool,
     pub full: bool,
+    /// 도구 블록 숨기기 동안에도 보이게 폈다 ([`ToolItem::revealed`])
+    pub revealed: bool,
+}
+
+/// 도구 블록 숨기기(`transcript.toggle_tools`, porchr#9)에서 블록 하나가 어떻게 보이나
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cover {
+    /// 그대로 보인다
+    Shown,
+    /// 이어진 숨긴 블록 n개의 맨 앞: 자리 줄 `⋯ 도구 n 숨김` 하나로 보인다
+    Head(usize),
+    /// 숨긴 블록의 둘째부터: 줄이 없다 (자리 줄이 맨 앞 블록에 있다)
+    Covered,
+}
+
+/// 블록마다 [`Cover`]. 숨기기가 꺼져 있으면 모두 보인다
+pub fn tool_cover(items: &[Item], hide: bool) -> Vec<Cover> {
+    let mut out = vec![Cover::Shown; items.len()];
+    if !hide {
+        return out;
+    }
+    let mut i = 0;
+    while i < items.len() {
+        if !items[i].hideable() {
+            i += 1;
+            continue;
+        }
+        let end = (i..items.len()).find(|&j| !items[j].hideable()).unwrap_or(items.len());
+        out[i] = Cover::Head(end - i);
+        for c in &mut out[i + 1..end] {
+            *c = Cover::Covered;
+        }
+        i = end;
+    }
+    out
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -215,6 +250,8 @@ pub struct ToolItem {
     pub images: Vec<ImageInfo>,
     /// 서브에이전트 안쪽 블록 (이 도구 호출이 부모다)
     pub children: Vec<Item>,
+    /// 도구 블록 숨기기(porchr#9) 동안에도 보인다: 찾기가 이 블록 안에서 맞았거나, 자리 줄을 폈다. 숨기기를 켜고 끌 때 지운다
+    pub revealed: bool,
 }
 
 impl ToolItem {
@@ -233,6 +270,7 @@ impl ToolItem {
             raw_output: None,
             images: vec![],
             children: vec![],
+            revealed: false,
         }
     }
 }
@@ -585,12 +623,19 @@ impl Item {
     }
 
     pub fn fold(&self) -> Fold {
-        Fold { collapsed: self.collapsed(), full: matches!(self, Item::Tool(t) if t.full) }
+        Fold { collapsed: self.collapsed(), full: matches!(self, Item::Tool(t) if t.full), revealed: matches!(self, Item::Tool(t) if t.revealed) }
+    }
+
+    /// 도구 블록 숨기기(porchr#9)가 숨기는 블록인가: 끝난 도구 블록 (Bash 포함, 서브에이전트 블록도). 도는 도구·실패한 도구·상태를 모르는
+    /// 도구는 늘 보인다 (권한 요청·질문은 다른 블록이라 늘 보인다). 찾기 등으로 편 블록(`revealed`)도 보인다
+    pub fn hideable(&self) -> bool {
+        matches!(self, Item::Tool(t) if t.status == ToolCallStatus::Completed && !t.revealed)
     }
 
     pub fn set_fold(&mut self, f: Fold) {
         if let Item::Tool(t) = self {
             t.full = f.full;
+            t.revealed = f.revealed;
         }
         if let Some(c) = self.collapsed_mut() {
             *c = f.collapsed;

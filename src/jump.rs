@@ -178,7 +178,9 @@ impl UiState {
     /// 찾기가 보는 블록 i의 글: 다 펴진 블록은 본문 그대로, 아니면 "전부" 편 모양
     fn item_find_text(&self, i: usize) -> std::borrow::Cow<'_, str> {
         let item = &self.transcript.items[i];
-        match (!item.fully_open(), self.body.item_range(i)) {
+        // 숨긴 도구 블록(porchr#9)의 본문은 자리 줄이다: 그 블록 글로 찾는다
+        let hidden = self.hide_tools && item.hideable();
+        match (!item.fully_open() || hidden, self.body.item_range(i)) {
             (false, Some((s, e))) => std::borrow::Cow::Borrowed(&self.body.text()[s..e]),
             _ => std::borrow::Cow::Owned(crate::view::full_text(item, self.body_width.max(4), &crate::view::Cx::of(self))),
         }
@@ -197,9 +199,14 @@ impl UiState {
     /// 블록 안 위치로 커서를 옮긴다. 다 펴지지 않은 블록이면 전부 펴고 본문을 다시 만든다. 편 블록과 펴기 전 단계를 돌려준다
     pub(crate) fn goto_in_item(&mut self, item: usize, off: usize, open: bool) -> Option<(usize, crate::model::Fold)> {
         let mut opened = None;
-        if open && self.transcript.items.get(item).is_some_and(|i| !i.fully_open()) {
+        let hidden = self.hide_tools && self.transcript.items.get(item).is_some_and(Item::hideable);
+        if open && (hidden || self.transcript.items.get(item).is_some_and(|i| !i.fully_open())) {
             let before = self.transcript.items[item].fold();
             self.transcript.items[item].open_full();
+            // 숨긴 도구 블록이면 그 블록만 보이게 (porchr#9, 접힌 블록을 펴는 것과 같다)
+            if let Item::Tool(t) = &mut self.transcript.items[item] {
+                t.revealed |= hidden;
+            }
             crate::view::rebuild_body(self);
             opened = Some((item, before));
         }

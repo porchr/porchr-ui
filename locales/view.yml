@@ -795,3 +795,9 @@ view.auto_why_failed:
 view.auto_why_unknown:
   en: "unknown reason"
   ko: "모르는 까닭"
+view.tools_hidden_one:
+  en: "1 tool hidden"
+  ko: "도구 1 숨김"
+view.tools_hidden:
+  en: "%{n} tools hidden"
+  ko: "도구 %{n} 숨김"

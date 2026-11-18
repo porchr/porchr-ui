@@ -108,3 +108,9 @@ state.keymap_empty:
 state.fork_folder_row:
   en: "Fork works on a session row (this is a folder)"
   ko: "fork는 세션 줄에서 한다 (폴더 줄이다)"
+state.tools_hidden:
+  en: "Finished tool blocks are hidden"
+  ko: "끝난 도구 블록을 숨긴다"
+state.tools_shown:
+  en: "Tool blocks are shown"
+  ko: "도구 블록을 다시 보인다"
