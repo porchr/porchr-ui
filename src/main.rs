@@ -31,6 +31,7 @@ mod input;
 mod jump;
 mod keylog;
 mod keymap;
+mod layout;
 mod markdown;
 mod model;
 mod overlay;
@@ -54,6 +55,7 @@ mod view;
 mod vimops;
 #[cfg(test)]
 mod vim_parity;
+mod wins;
 mod wrap;
 
 use anyhow::{Context, Result};
