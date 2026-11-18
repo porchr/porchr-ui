@@ -139,9 +139,10 @@ pub(crate) fn builtin_layout(s: &UiState, screen: Rect) -> crate::layout::Node {
     ])
 }
 
-/// 내장 부품 창의 크기·보임을 배치에 알려 준다 (그릴 때). 원하는 크기를 셀 때 만든 것(입력창 줄, 답 창, 작업 줄)은 그대로 그린다
-struct BuiltinWins<'a> {
-    s: &'a mut UiState,
+/// 내장 부품 창의 크기·보임을 배치에 알려 준다. 그릴 때는 원하는 크기를 셀 때 만든 것(입력창 줄, 답 창, 작업 줄)을 그대로 그리고,
+/// 창 이동의 기하(`nav_layout`)도 같은 것으로 푼다 (상태를 바꾸지 않는다)
+pub(crate) struct BuiltinWins<'a> {
+    s: &'a UiState,
     progress: bool,
     found: Vec<(usize, usize)>,
     memo: std::collections::HashMap<(crate::wins::WinName, u16), u16>,
@@ -150,10 +151,18 @@ struct BuiltinWins<'a> {
     tasks: Vec<Line<'static>>,
 }
 
+impl<'a> BuiltinWins<'a> {
+    pub(crate) fn new(s: &'a UiState) -> Self {
+        // 찾은 곳 칠하기 (hlsearch, 치는 동안은 incsearch): 입력창 글은 짧아서 다 찾는다
+        let found = s.hl_pattern().as_ref().map(|p| crate::search::find_all(s.input.text(), p)).unwrap_or_default();
+        BuiltinWins { s, progress: agent_line(s).is_some(), found, memo: Default::default(), input: None, ask: None, tasks: vec![] }
+    }
+}
+
 impl crate::layout::Query for BuiltinWins<'_> {
     fn shown(&mut self, w: crate::wins::WinName, mode: crate::layout::Mode) -> bool {
         use crate::wins::WinName as W;
-        let s = &*self.s;
+        let s = self.s;
         match w {
             W::TREE => s.tree.open,
             W::BOARD => s.board_pane.open,
@@ -175,7 +184,6 @@ impl crate::layout::Query for BuiltinWins<'_> {
             W::INPUT => {
                 // 입력창 줄 수: 테두리 2줄 안의 글 줄
                 let iw = (cross as usize).saturating_sub(2).max(2);
-                self.s.input.set_wrap_width(iw);
                 let (lines, cur) = self.s.input.layout_hl(iw, &self.found);
                 let n = lines.len().max(1) + 2;
                 self.input = Some((lines, cur));
@@ -204,19 +212,27 @@ impl crate::layout::Query for BuiltinWins<'_> {
     }
 }
 
+/// 창 이동의 기하 (Ctrl+h/j/k/l): 마지막으로 그린 화면 크기로 내장 배치를 푼다. 떠 있는 창은 붙었을 때의 자리, 답 창 때문에 숨은
+/// 입력창도 그 자리에 친다 (layout `Mode::Nav`). 키를 누를 때만 푼다
+pub(crate) fn nav_layout(s: &UiState) -> Vec<(crate::wins::WinName, Rect)> {
+    // 아직 그리지 않았으면 넓은 화면으로 친다 (`screen_width`의 처음 값처럼 곁 창이 붙는다)
+    let screen = if s.wins.screen.area() > 0 { s.wins.screen } else { Rect::new(0, 0, 400, 100) };
+    let root = builtin_layout(s, screen);
+    let mut q = BuiltinWins::new(s);
+    crate::layout::resolve(&root, screen, &mut q, crate::layout::Mode::Nav).into_iter().map(|p| (p.name, p.rect)).collect()
+}
+
 fn draw_frame(f: &mut Frame, s: &mut UiState) {
     use crate::wins::WinName as W;
     let full = f.area();
     s.screen_width = full.width;
+    s.wins.note_focus(s.focus);
     // 바탕 (테마의 Normal에 바탕색이 있으면 화면 전체를 칠한다. terminal은 아무것도 안 한다)
     f.render_widget(Panel::new().style(hl(Hl::Normal)), full);
     let root = builtin_layout(s, full);
-    // 찾은 곳 칠하기 (hlsearch, 치는 동안은 incsearch): 입력창 글은 짧아서 다 찾는다
-    let found = s.hl_pattern().as_ref().map(|p| crate::search::find_all(s.input.text(), p)).unwrap_or_default();
-    let progress = agent_line(s).is_some();
-    let mut q = BuiltinWins { s, progress, found, memo: Default::default(), input: None, ask: None, tasks: vec![] };
+    let mut q = BuiltinWins::new(s);
     let placed = crate::layout::resolve(&root, full, &mut q, crate::layout::Mode::Draw);
-    let BuiltinWins { s, input: input_lines, ask, tasks: tasks_lines, .. } = q;
+    let BuiltinWins { input: input_lines, ask, tasks: tasks_lines, .. } = q;
     let at = |w: W| placed.iter().find(|p| p.name == w);
     let rect = |w: W| at(w).map(|p| p.rect).unwrap_or_default();
     let docked = |w: W| at(w).filter(|p| !p.floating).map(|p| p.rect);
@@ -302,7 +318,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         draw_setup(f, full, s);
     }
     draw_notices(f, notice_area, s);
-    s.wins.set_layout(full, &placed, &[]);
+    s.wins.set_layout(full, &placed);
 }
 
 /// 처음 실행 창 (7-1a, setup.rs, ADR-0024): 셋을 manual → auto → bypass로 한 줄씩, bypass 아래에 Claude Code 경고 원문.
@@ -6310,6 +6326,27 @@ mod tests {
         s.vi_normal = true;
         s.focus = WinName::TRANSCRIPT;
         assert!(!s.completion_applies(Compl::AcceptGhost));
+    }
+
+    /// 창 이동은 화면 위 자리로 (로드맵 UP-2a1, layout.rs): 아주 낮은 화면에서 답 창이 0줄이어도 건너뛰지 않는다 (기하는 자르지 않는다).
+    /// 처음 그리는 좁은 화면에서도 트리는 떠 있는 창이다 (화면 폭을 배치 전에 안다: 붙은 트리 32칸이 30칸 화면 밖을 그리지 않게)
+    #[test]
+    fn window_moves_by_geometry_on_low_and_narrow_screens() {
+        use crate::keymap::Action;
+        for (w, h) in [(100u16, 8u16), (80, 7), (30, 6), (100, 36)] {
+            let mut s = state_with("permission", true);
+            s.focus = WinName::INPUT;
+            screen(&mut s, w, h);
+            assert_eq!(s.handle(Action::WindowUp), None, "{w}x{h}");
+            assert_eq!(s.focus, WinName::PERMISSION, "입력창 위는 답 창 ({w}x{h})");
+            assert_eq!(s.handle(Action::WindowUp), None);
+            assert_eq!(s.focus, WinName::TRANSCRIPT, "그 위는 대화 창");
+            assert!(matches!(s.handle(Action::WindowUp), Some(crate::state::Effect::TmuxPane('U'))), "가장자리면 tmux");
+        }
+        let mut s = state_with("multiturn", false);
+        s.handle(Action::TreeToggle);
+        let scr = screen(&mut s, 30, 6);
+        assert!(s.tree_floating() && s.tree_visible(), "{scr}");
     }
 
     #[test]

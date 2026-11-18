@@ -119,7 +119,8 @@ pub trait Query {
 pub enum Mode {
     /// 그릴 자리
     Draw,
-    /// 창 이동의 기하: 떠 있는 창도 붙었을 때의 자리, 남은 것 마디도 `min`까지는 (좁아도 창끼리 겹치지 않게)
+    /// 창 이동의 기하: 떠 있는 창도 붙었을 때의 자리, 남은 것 마디도 `min`까지는, 내용 크기는 남은 칸으로 자르지 않는다
+    /// (좁고 낮아도 창끼리 겹치거나 0칸이 되지 않게. 화면 밖으로 나가도 된다)
     Nav,
 }
 
@@ -231,7 +232,8 @@ fn place(n: &Node, rect: Rect, q: &mut dyn Query, mode: Mode, out: &mut Vec<Plac
             Some(Size::Content) => {
                 let want = content_of(c, d, cross, q, mode);
                 let cap = c.max.iter().filter_map(|m| m.cells(main)).max().unwrap_or(u16::MAX);
-                let avail = main.saturating_sub(used).saturating_sub(grow_min);
+                // 창 이동의 기하에서는 남은 칸으로 자르지 않는다 (아주 낮은 화면에서도 0줄이 되어 건너뛰지 않게)
+                let avail = if mode == Mode::Nav { u16::MAX } else { main.saturating_sub(used).saturating_sub(grow_min) };
                 let s = want.min(cap).min(avail).max(floor_of(c, want, main));
                 // 크기가 정해진 나누기 마디는 안 마디를 놓아 본 크기 (안에서 min이 이기면 정한 것보다 클 수 있다)
                 if let Kind::Split(..) = c.kind {
@@ -328,9 +330,9 @@ pub enum Side {
     Right,
 }
 
-/// `from`에서 `side` 쪽 바로 옆 창 (nvim `wincmd`). 그쪽에 겹치는 창 중 가장 가까운 줄의 창들에서, 최근에 있던 창(`recent`가 클수록 최근)
-/// → 많이 겹치는 창 차례로 고른다. 없으면 None (가장자리: tmux로 넘긴다)
-pub fn neighbor(wins: &[(WinName, Rect)], from: WinName, side: Side, recent: &dyn Fn(WinName) -> Option<usize>) -> Option<WinName> {
+/// `from`에서 `side` 쪽 바로 옆 창 (nvim `wincmd`). 그쪽에 겹치는 창 중 가장 가까운 줄의 창들에서, `prefer`가 큰 창(창 저장소:
+/// 최근에 있던 창, 없으면 Tab 차례가 앞인 창) → 많이 겹치는 창 차례로 고른다. 없으면 None (가장자리: tmux로 넘긴다)
+pub fn neighbor(wins: &[(WinName, Rect)], from: WinName, side: Side, prefer: &dyn Fn(WinName) -> i64) -> Option<WinName> {
     let a = wins.iter().find(|(n, _)| *n == from)?.1;
     let overlap = |lo1: u16, hi1: u16, lo2: u16, hi2: u16| hi1.min(hi2).saturating_sub(lo1.max(lo2));
     let mut best: Vec<(WinName, u16, u16)> = vec![]; // 이름, 거리 기준 칸, 겹침
@@ -350,7 +352,7 @@ pub fn neighbor(wins: &[(WinName, Rect)], from: WinName, side: Side, recent: &dy
     }
     let nearest = best.iter().map(|b| b.1).min()?;
     best.retain(|b| b.1 == nearest);
-    best.sort_by(|x, y| recent(y.0).cmp(&recent(x.0)).then(y.2.cmp(&x.2)));
+    best.sort_by(|x, y| prefer(y.0).cmp(&prefer(x.0)).then(y.2.cmp(&x.2)));
     best.first().map(|b| b.0)
 }
 
@@ -496,7 +498,7 @@ mod tests {
             (WinName::INPUT, r(32, 31, 100, 5)),
             (WinName::BOARD, r(132, 0, 36, 40)),
         ];
-        let none = |_: WinName| None;
+        let none = |_: WinName| 0;
         assert_eq!(neighbor(&wins, WinName::INPUT, Side::Up, &none), Some(WinName::PERMISSION));
         assert_eq!(neighbor(&wins, WinName::TRANSCRIPT, Side::Down, &none), Some(WinName::PERMISSION));
         assert_eq!(neighbor(&wins, WinName::TRANSCRIPT, Side::Up, &none), None, "가장자리");
@@ -505,7 +507,7 @@ mod tests {
         assert_eq!(neighbor(&wins, WinName::TREE, Side::Left, &none), None);
         // 트리에서 오른쪽: 바로 옆 줄 셋 중 최근에 있던 창, 없으면 많이 겹치는 창
         assert_eq!(neighbor(&wins, WinName::TREE, Side::Right, &none), Some(WinName::TRANSCRIPT));
-        let recent = |w: WinName| (w == WinName::INPUT).then_some(7);
+        let recent = |w: WinName| if w == WinName::INPUT { 7 } else { 0 };
         assert_eq!(neighbor(&wins, WinName::TREE, Side::Right, &recent), Some(WinName::INPUT));
         assert_eq!(neighbor(&wins, WinName::BOARD, Side::Left, &recent), Some(WinName::INPUT), "보드에서 왼쪽은 바로 옆 줄 (트리는 멀다)");
     }

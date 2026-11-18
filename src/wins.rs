@@ -2,7 +2,7 @@
 //! 엔진 창 둘(`transcript` 대화 글, `input` 입력 글)과, 옮기는 동안의 내장 부품 창(트리·보드·답 창·머리줄·진행 줄·작업 줄·바닥 줄)이
 //! 배치 나무(layout.rs) 위에 이름으로 놓인다. UP-3부터 부품 창이 하나씩 플러그인의 Lua 창으로 옮겨 간다.
 //!
-//! 창 저장소는 창마다 마지막으로 푼 자리(그린 자리, 창 이동 기하의 붙은 자리)와 보이는 곳(`WinView`: 글 칸의 폭·높이, 맨 위 줄)을 갖는다.
+//! 창 저장소는 창마다 마지막으로 그린 자리와 보이는 곳(`WinView`: 글 칸의 폭·높이, 맨 위 줄)을 갖는다.
 //! 그려지는 것이 크기와 맨 위 줄을 정하고, 키 처리(반 화면 넘기기·스크롤)가 그것을 읽는다. 세션을 바꿔도 남는다.
 
 use crate::layout::{Placed, Side};
@@ -94,8 +94,6 @@ pub struct WinView {
 pub struct Win {
     /// 그린 자리 (보이지 않으면 0칸)
     pub rect: Rect,
-    /// 창 이동 기하의 자리: 떠 있는 창도 붙었을 때의 자리, 숨은 입력창도 (layout `Mode::Nav`)
-    pub dock: Rect,
     pub floating: bool,
     /// 이번 화면에 그렸나
     pub shown: bool,
@@ -112,10 +110,6 @@ pub struct Wins {
 }
 
 impl Wins {
-    pub fn get(&self, n: WinName) -> Option<&Win> {
-        self.map.get(&n)
-    }
-
     pub fn view(&self, n: WinName) -> WinView {
         self.map.get(&n).map(|w| w.view).unwrap_or_default()
     }
@@ -124,12 +118,11 @@ impl Wins {
         &mut self.map.entry(n).or_default().view
     }
 
-    /// 배치를 푼 결과를 적는다. 보이는 곳(`view`)은 남긴다
-    pub fn set_layout(&mut self, screen: Rect, draw: &[Placed], nav: &[Placed]) {
+    /// 그릴 배치를 푼 결과를 적는다. 보이는 곳(`view`)은 남긴다
+    pub fn set_layout(&mut self, screen: Rect, draw: &[Placed]) {
         self.screen = screen;
         for w in self.map.values_mut() {
             w.rect = Rect::default();
-            w.dock = Rect::default();
             w.shown = false;
             w.floating = false;
         }
@@ -138,9 +131,6 @@ impl Wins {
             w.rect = p.rect;
             w.floating = p.floating;
             w.shown = true;
-        }
-        for p in nav {
-            self.map.entry(p.name).or_default().dock = p.rect;
         }
     }
 
@@ -157,9 +147,41 @@ impl Wins {
         self.hist.iter().position(|h| *h == n)
     }
 
-    /// `from`에서 `side` 쪽 옆 창 (포커스를 받고 `open`인 창 중에서, 붙은 자리의 기하로)
-    pub fn neighbor(&self, from: WinName, side: Side, open: &dyn Fn(WinName) -> bool) -> Option<WinName> {
-        let wins: Vec<(WinName, Rect)> = self.map.iter().filter(|(n, w)| n.focusable() && (**n == from || open(**n)) && w.dock.area() > 0).map(|(n, w)| (*n, w.dock)).collect();
-        crate::layout::neighbor(&wins, from, side, &|n| self.recent(n))
+    /// `from`에서 `side` 쪽 옆 창: `nav`(창 이동의 기하, `view::nav_layout`)에서 포커스를 받고 `open`인 창 중에서
+    pub fn neighbor(&self, nav: &[(WinName, Rect)], from: WinName, side: Side, open: &dyn Fn(WinName) -> bool) -> Option<WinName> {
+        let wins: Vec<(WinName, Rect)> = nav.iter().filter(|(n, _)| n.focusable() && (*n == from || open(*n))).copied().collect();
+        // 최근에 있던 창이 먼저, 한 번도 없던 창끼리는 Tab 차례가 앞인 창 (처음 포커스는 입력창: 전에 돌아갈 창의 기본값이 입력창이었다)
+        let prefer = |n: WinName| match self.recent(n) {
+            Some(r) => 1_000_000 + r as i64,
+            None => -(n.tab().unwrap_or(u16::MAX) as i64),
+        };
+        crate::layout::neighbor(&wins, from, side, &prefer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::Side;
+
+    #[test]
+    fn neighbor_prefers_recent_then_tab_order() {
+        let r = |x, y, w, h| Rect::new(x, y, w, h);
+        let nav = vec![
+            (WinName::TREE, r(0, 0, 32, 40)),
+            (WinName::TRANSCRIPT, r(32, 0, 100, 30)),
+            (WinName::INPUT, r(32, 31, 100, 5)),
+            (WinName::HEADER, r(32, 36, 100, 1)),
+        ];
+        let all = |_: WinName| true;
+        let mut w = Wins::default();
+        // 한 번도 있던 적이 없으면 Tab 차례가 앞인 창 (입력창), 머리줄은 포커스를 받지 않는다
+        assert_eq!(w.neighbor(&nav, WinName::TREE, Side::Right, &all), Some(WinName::INPUT));
+        w.note_focus(WinName::INPUT);
+        w.note_focus(WinName::TRANSCRIPT);
+        w.note_focus(WinName::TREE);
+        assert_eq!(w.neighbor(&nav, WinName::TREE, Side::Right, &all), Some(WinName::TRANSCRIPT), "최근에 있던 창");
+        assert_eq!(w.neighbor(&nav, WinName::TREE, Side::Right, &|n| n != WinName::TRANSCRIPT), Some(WinName::INPUT), "닫힌 창은 빼고");
+        assert_eq!(w.neighbor(&nav, WinName::INPUT, Side::Down, &all), None, "머리줄 쪽은 가장자리");
     }
 }

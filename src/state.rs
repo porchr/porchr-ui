@@ -1286,24 +1286,12 @@ impl UiState {
         }
     }
 
+    /// Tab 차례: 지금 있는 창을 창의 Tab 차례(`WinName::tab`)로. 화면 아래에서 위로 (입력창 → 답 창 → 대화 창), 그다음 곁 창.
+    /// 답 창에서 Esc로 입력창에 온 뒤 Tab 한 번에 돌아간다 (에이전트 줄의 "Tab 답 창으로", 로드맵 6-3 T7)
     fn focus_order(&self) -> Vec<WinName> {
-        // 화면 아래에서 위로 (입력창 → 답 창 → 대화 창), 그다음 곁 창. 답 창에서 Esc로 입력창에 온 뒤 Tab 한 번에 돌아간다
-        // (에이전트 줄의 "Tab 답 창으로", 로드맵 6-3 T7)
-        let mut v = vec![];
-        if self.input_shown {
-            v.push(WinName::INPUT);
-        }
-        if !self.transcript.pending.is_empty() {
-            v.push(WinName::PERMISSION);
-        }
-        v.push(WinName::TRANSCRIPT);
-        if self.tree.open {
-            v.push(WinName::TREE);
-        }
-        if self.board_pane.open {
-            v.push(WinName::BOARD);
-        }
-        v
+        let mut v: Vec<(u16, WinName)> = crate::wins::BUILTIN.iter().filter_map(|b| b.tab.map(|t| (t, b.name))).filter(|(_, w)| self.usable(*w) == *w).collect();
+        v.sort();
+        v.into_iter().map(|(_, w)| w).collect()
     }
 
     /// 돌아가려는 창이 지금 없으면 대화 창 (트리를 닫았거나, 입력창을 껐거나, 답 창이 없어졌을 때)
@@ -1552,75 +1540,34 @@ impl UiState {
         self.input_shown && (self.transcript.pending.is_empty() || self.focus == WinName::INPUT)
     }
 
-    /// 위에서 아래로 놓인 창들 (porchr-ui 안 창 이동, ADR-0017). 세션 트리는 그 왼쪽에 위아래 끝까지 있다
-    fn window_column(&self) -> Vec<WinName> {
-        let mut v = vec![WinName::TRANSCRIPT];
-        if !self.transcript.pending.is_empty() {
-            v.push(WinName::PERMISSION);
-        }
-        if self.input_shown {
-            v.push(WinName::INPUT);
-        }
-        v
-    }
-
-    /// Ctrl+h/j/k/l: porchr-ui 안 옆 창으로. 가장자리면 tmux 패인으로 넘긴다
+    /// Ctrl+h/j/k/l: 그쪽 옆 창으로 (화면 위 자리로, nvim `wincmd`, 로드맵 UP-2a1). 그쪽 가장 가까운 줄에 창이 여럿이면 최근에 있던 창
+    /// (트리에서 오른쪽은 들어오기 전 창). 떠 있는 트리·보드는 붙었을 때의 자리로 친다 (좁은 화면에서도 Ctrl+h로 트리에 들어간다).
+    /// 가장자리면 tmux 패인으로 넘긴다 (ADR-0017)
     fn window_move(&mut self, a: Action) -> Option<Effect> {
-        // 맥락 보드는 오른쪽 위아래 끝까지 닿아서 위·아래·오른쪽은 tmux 패인이다 (ADR-0020)
-        if self.focus == WinName::BOARD {
-            if a == Action::WindowLeft {
-                self.leave_board();
-                return None;
-            }
-            return Some(Effect::TmuxPane(match a {
-                Action::WindowDown => 'D',
-                Action::WindowUp => 'U',
-                _ => 'R',
-            }));
-        }
-        if a == Action::WindowRight && self.board_pane.open && self.focus != WinName::TREE {
-            self.set_focus(WinName::BOARD);
-            return None;
-        }
-        if self.focus == WinName::TREE {
-            // 트리는 위아래 끝까지 닿아서 위·아래·왼쪽은 tmux 패인이다
-            if a == Action::WindowRight {
-                self.leave_tree();
-                return None;
-            }
-        } else if a == Action::WindowLeft && self.tree.open {
-            self.set_focus(WinName::TREE);
-            return None;
-        }
-        if self.focus == WinName::TREE {
-            return Some(Effect::TmuxPane(match a {
-                Action::WindowLeft => 'L',
-                Action::WindowDown => 'D',
-                _ => 'U',
-            }));
-        }
-        let col = self.window_column();
-        let i = col.iter().position(|f| *f == self.focus).unwrap_or(0);
-        let target = match a {
-            Action::WindowUp if i > 0 => Some(col[i - 1]),
-            Action::WindowDown if i + 1 < col.len() => Some(col[i + 1]),
-            _ => None,
+        use crate::layout::Side;
+        let side = match a {
+            Action::WindowLeft => Side::Left,
+            Action::WindowDown => Side::Down,
+            Action::WindowUp => Side::Up,
+            _ => Side::Right,
         };
-        match target {
+        self.wins.note_focus(self.focus);
+        let nav = crate::view::nav_layout(self);
+        match self.wins.neighbor(&nav, self.focus, side, &|w| self.usable(w) == w) {
             Some(WinName::PERMISSION) => {
                 self.prev_focus = self.focus;
                 self.set_focus(WinName::PERMISSION);
                 None
             }
-            Some(f) => {
-                self.set_focus(f);
+            Some(w) => {
+                self.set_focus(w);
                 None
             }
-            None => Some(Effect::TmuxPane(match a {
-                Action::WindowLeft => 'L',
-                Action::WindowDown => 'D',
-                Action::WindowUp => 'U',
-                _ => 'R',
+            None => Some(Effect::TmuxPane(match side {
+                Side::Left => 'L',
+                Side::Down => 'D',
+                Side::Up => 'U',
+                Side::Right => 'R',
             })),
         }
     }
@@ -1638,6 +1585,8 @@ impl UiState {
     }
 
     pub fn set_focus(&mut self, f: WinName) {
+        // 떠나는 창도 적는다 (창 이동이 최근에 있던 창을 고른다: 바꾸기 전 포커스를 그리기 전에 바꿨어도)
+        self.wins.note_focus(self.focus);
         if f == WinName::TRANSCRIPT && self.focus != WinName::TRANSCRIPT {
             let so = crate::view::input_scrolloff(self.body_height);
             if let Some(i) = self.peek.take().filter(|i| *i < self.transcript.items.len()) {
@@ -1684,6 +1633,7 @@ impl UiState {
             }
         }
         self.focus = f;
+        self.wins.note_focus(f);
     }
 
     fn select(&mut self, i: isize) {
