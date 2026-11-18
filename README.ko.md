@@ -97,6 +97,7 @@ porchr ui [SESSION] [OPTIONS]
 
 - 이벤트 종류마다 블록 하나: 사용자 글(Claude Code 모양 `❯ 글`, 줄 끝까지 바탕, 여러 줄은 머리표 폭만큼 들여 쓴다. 칠한 칸은 복사되지 않는다), 에이전트 글, 생각(접힘), 도구 호출(제목, 상태, diff 요약, 결과 첫 줄), 계획(할 일마다 상태), 권한 요청과 질문, 턴 끝 줄(Claude Code 모양 `✻ Worked for 30s · done 3:10 AM`, 영어 하나. 걸린 시간은 턴 시작부터 턴 끝까지의 이벤트 시각이라 지난 세션도 같고, 오늘이 아니면 시각 앞에 날짜. 멈춤 `✻ Interrupted after 12s · …`·프로세스 끝남·코어 다시 뜸·오류로 끝남은 다른 말·색, 오류 글이 있으면 ` · errors 2`이고 그 글은 여기서 편다), 오류, 그 밖의 에이전트 출력(흐린 한 줄. 이름표는 두 언어 모두 원래 종류 그대로(`system/task_notification`), porchr가 붙인 이름표(표준 에러, JSON 아닌 출력)만 번역한다. 펴면 글 전부와 원래 JSON, [ADR-0023]). 서브에이전트가 하는 일은 부모 도구 블록 안에 보인다. porchr-ui가 모르는 종류(더 새 코어가 보낸 것)는 건너뛴다. 표 전체는 `src/model.rs` 맨 위
 - **Markdown:** 에이전트 글·생각·계획 글을 Markdown으로 그린다 (제목, 목록, 코드 블록, 표, 인용, 링크). HTML은 흐린 글 그대로 그리되 `<br>`·`<br/>`·`<br />`은 줄바꿈이다 (표 칸 안에서도, GitHub처럼). 파서는 `pulldown-cmark`, 그리기는 `src/markdown.rs`. 스트리밍 중에는 메시지 전체를 다시 그린다. 한글 옆의 `*` 강조와 `__` 굵게·`~~` 취소선은 CommonMark보다 너그럽게 받는다 (`**굵게(설명)**을`도 굵게, `cjk_friendly`). 홑 `_`·`~`는 그대로라 한국어 물결표(`네~?`)나 식별자가 짝을 짓지 않는다. 표 칸 안의 굵게·기울임·인라인 코드도 그린다
+- **링크 (OSC 8):** 링크 글과 보이는 ` (주소)`, 표 칸 안 링크 글, 글 속 맨 `http(s)://` 주소에 OSC 8 하이퍼링크를 실어서 Cmd+클릭(Ghostty)으로 연다. 터미널이 스스로 찾지 못하는 링크 글, 다음 줄로 넘어간 주소(한 링크 한 id), 표 안 링크도 된다. 주소는 `http://`·`https://`만이고, 맨 주소는 공백·ASCII 밖의 글자(`https://a.b에서`) 앞에서 끝나며 끝의 문장부호와 짝 없는 `)`는 뺀다. 코드 안은 아니다. 보이는 글은 그대로이고 `gx`도 그대로 커서 밑 주소를 연다. `[ui] hyperlinks = "auto"`(기본: Claude Code 2.1.327이 하이퍼링크를 쓰는 터미널에서 켠다. Ghostty·iTerm2·WezTerm·kitty·VS Code·Alacritty·Windows Terminal·VTE 0.50 이상, tmux 3.4 이상 안. `FORCE_HYPERLINK=0`·`1`이 먼저) `| "always" | "never"`. tmux 안이면 바깥 터미널까지 가는 데 tmux 한 줄이 필요하다: "tmux에서". ratatui는 OSC 8을 몰라서 백엔드를 감싼다: 프레임 차이로 나가는 링크 칸을 OSC 8 안에 쓰고, 글은 같은데 링크만 바뀐 칸은 다시 쓴다. 코드: `src/hyperlink.rs`
 - **접기:** `block.toggle`은 접힘 ↔ 펼침 (도구는 앞 30줄), `block.full`은 전부 펴기 (도구는 명령·입력 전체·결과 전체·서브에이전트 안쪽까지), `block.close`는 한 단계 접기 (전부 → 30줄 → 접힘). 에이전트 출력·오류 글이 있는 턴 끝 줄도 같이 접고 편다. 블록 동작은 대화 창에 있을 때만 한다
 - **도구 블록 숨기기:** `transcript.toggle_tools`(porchr-nvim `<leader>ut`)는 끝난 도구 블록(Bash·서브에이전트 블록도)을 숨기고, 이어진 숨긴 블록은 흐린 자리 줄 하나 `⋯ 도구 3 숨김`으로 남긴다 (통째로 지우지 않는다: 숨겼다는 것이 늘 보이고 다시 누르면 그대로). 도는·실패한 도구(도는 백그라운드 작업을 띄운 도구도), 권한 요청·질문은 늘 보인다. 블록 이동은 자리 줄을 한 블록으로 세고, 자리 줄에서 `block.toggle`·펴기면 그 블록들이 보인다. `/` 찾기가 숨긴 블록 안에서 맞으면 그 블록을 편다. 그 porchr-ui 전체에 걸리고(세션을 바꿔도 그대로) 켤 때마다 꺼진 채로 시작한다. 늘 켜려면 `porchr.opt.hide_tools = true`. 화면에서만 뜻이 있어 코어는 그대로다
 - 보드 도구 호출(`mcp__porchr__board_*`)은 접혀 있으면 결과 줄 없이 한 줄이다 (`✓ 보드 + 결정: …`)
@@ -263,7 +264,7 @@ porchr 밖(터미널)에서 만든 Claude Code 세션이나, 지운 porchr 세�
 
 ### tmux에서
 
-porchr-ui는 tmux 설정을 고치지 않는다. 기본값 tmux(설정 없는 tmux 3.5a로 확인)에서 한글, Esc(escape-time 10ms), Alt+Enter·Ctrl+J 줄바꿈, 벨 알림(`[ui] notify = "bell"`, 기본), 창 크기 바꾸기는 그대로 된다. 다른 것은 아래 줄을 tmux 설정에 더한다 (`tests/ui_tmux.sh` 끝 장면이 기본값을 굳혀 둔다).
+porchr-ui는 tmux 설정을 고치지 않는다. 기본값 tmux(설정 없는 tmux 3.5a로 확인)에서 한글, Esc(escape-time 10ms), Alt+Enter·Ctrl+J 줄바꿈, 벨 알림(`[ui] notify = "bell"`, 기본), 창 크기 바꾸기는 그대로 된다. 다른 것은 아래 줄을 tmux 설정에 더한다 (`tests/ui_tmux.sh`의 "기본값 tmux" 장면이 기본값을 굳혀 둔다).
 
 - **Shift+Enter, 한글 입력 상태의 Ctrl 키(Ctrl+ㅜ = Ctrl+N 등):**
   ```
@@ -271,6 +272,11 @@ porchr-ui는 tmux 설정을 고치지 않는다. 기본값 tmux(설정 없는 tm
   set -as terminal-features ',xterm*:extkeys'
   ```
   이 두 줄이 없으면(기본값 `extended-keys off`) tmux가 Shift+Enter를 그냥 Enter로 보내서 **글이 보내지고**, 한글 상태의 Ctrl+ㅜ는 Ctrl을 빼고 `ㅜ`로 보내서 글자로 들어간다. 그때는 Alt+Enter·Ctrl+J로 줄을 바꾸고, Ctrl 키는 영문 상태로 치거나 답 창·목록에서는 ↓·↑를 쓴다
+- **링크 Cmd+클릭 (OSC 8):** tmux 3.4 이상은 porchr-ui의 하이퍼링크를 받아 두지만, 바깥 터미널에 `hyperlinks` 기능이 있을 때만 넘긴다 (tmux 기본값의 `xterm*`에는 없다). Ghostty(`TERM=xterm-ghostty`)면:
+  ```
+  set -as terminal-features ',xterm-ghostty:hyperlinks'
+  ```
+  다른 터미널은 그 `TERM`(tmux 밖에서 `echo $TERM`)으로. 클라이언트가 붙을 때 적용되니 떼었다가 다시 붙는다. 이 줄이 없으면 Cmd+클릭은 터미널이 화면 글에서 주소를 스스로 찾는 곳만 된다 (Ghostty `link-url`): 링크 글, 두 줄로 나뉜 주소, 표 안 링크는 안 된다. tmux 안의 Claude Code도 같다
 - **`[ui] notify = "osc9"`·`"osc777"`, SSH로 붙었을 때의 복사(OSC 52):** tmux를 지나가야 해서 `set -g allow-passthrough on`이 필요하다 (기본은 off라 조용히 사라진다). 이 컴퓨터에서의 복사는 `pbcopy`라 tmux와 상관없다
 - **Esc가 늦으면:** tmux 3.5 전의 기본 escape-time은 500ms다. `set -s escape-time 10`
 - **Ctrl+h/j/k/l 창 이동:** vim-tmux-navigator식 설정이면 `is_vim` 정규식에 `porchr-ui`를 더해야 Ctrl+h/j/k/l이 porchr-ui까지 온다
