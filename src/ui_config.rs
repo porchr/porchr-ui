@@ -22,6 +22,9 @@
 //! # 투명: true면 테마의 바탕색(Normal의 bg)을 칠하지 않는다 (기본 false). 창의 불투명도는 터미널이 정한다
 //! # (Ghostty background-opacity): 칠한 칸은 터미널이 투명하게 두지 않는다 (theme.rs)
 //! transparent = false
+//! # 대화 창 링크를 OSC 8 하이퍼링크로 (Cmd+클릭으로 연다): "auto"(기본, 터미널을 본다), "always", "never" (hyperlink.rs).
+//! # tmux 안에서는 tmux.conf에 `set -as terminal-features ',xterm-ghostty:hyperlinks'` 같은 줄이 있어야 바깥 터미널까지 간다
+//! hyperlinks = "auto"
 //! ```
 
 use anyhow::{Context, Result};
@@ -45,6 +48,7 @@ struct UiSection {
     theme: Option<String>,
     icons: Option<String>,
     transparent: Option<bool>,
+    hyperlinks: Option<String>,
 }
 
 fn read(config: &Path) -> Result<UiSection> {
@@ -107,6 +111,14 @@ pub fn icons(config: &Path) -> Result<Option<bool>> {
 /// `[ui] transparent` (없으면 false)
 pub fn transparent(config: &Path) -> Result<bool> {
     Ok(read(config)?.transparent.unwrap_or(false))
+}
+
+/// `[ui] hyperlinks` (없으면 None). 모르는 값은 오류로 알린다 (부르는 쪽은 auto로 돈다)
+pub fn hyperlinks(config: &Path) -> Result<Option<crate::hyperlink::Mode>> {
+    match read(config)?.hyperlinks.as_deref() {
+        None => Ok(None),
+        Some(v) => crate::hyperlink::Mode::parse(v).map(Some).ok_or_else(|| anyhow::anyhow!(t!("ui_config.bad_hyperlinks", value = v))),
+    }
 }
 
 /// `[ui] plugins`. 설정 파일이 없거나 키가 없으면 None (기본 플러그인을 켠다)
