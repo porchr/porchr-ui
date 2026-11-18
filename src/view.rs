@@ -1012,8 +1012,10 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
     clear_rect(f, area, rect);
     let inner_w = w.saturating_sub(4) as usize;
     let rows: Vec<crate::overlay::ListRow> = l.visible().into_iter().cloned().collect();
+    // 맨 위 거르기 줄 (세션 정보·구독 사용량 창은 없다, porchr-ui#7)
+    let filter_rows = usize::from(l.filterable());
     // 커서 줄의 미리 보기 (흐름 보기의 보고, 로드맵 P4-3b): 목록은 줄 수만큼(남는 높이의 절반까지), 그 아래 가름 줄과 미리 보기
-    let all_h = h.saturating_sub(5) as usize;
+    let all_h = (h as usize).saturating_sub(4 + filter_rows);
     let detail = l.cursor_row().and_then(|r| r.detail.clone());
     let ncols = rows.iter().map(|r| r.cells.len()).max().unwrap_or(1);
     // 마지막 칸 앞의 칸 폭 (화면의 절반까지)
@@ -1068,7 +1070,10 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
     let filter = l.picker.filter.text().to_string();
     let prompt = t!("view.filter_prompt").into_owned();
     let prompt_w = str_width(&prompt) as u16;
-    let mut lines = vec![Line::from(vec![Span::styled(prompt, hl(Hl::PickerPrompt)), Span::raw(filter.clone())])];
+    let mut lines = vec![];
+    if filter_rows > 0 {
+        lines.push(Line::from(vec![Span::styled(prompt, hl(Hl::PickerPrompt)), Span::raw(filter.clone())]));
+    }
     if rows.is_empty() {
         lines.push(Line::styled(format!("  {}", l.empty), dim()));
     }
@@ -1081,21 +1086,24 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
     }
     body.truncate(list_h);
     lines.extend(body);
-    while lines.len() < list_h + 1 {
+    while lines.len() < list_h + filter_rows {
         lines.push(Line::raw(""));
     }
     if let Some(d) = detail {
         let room = all_h.saturating_sub(list_h + 1);
         lines.push(Line::styled("─".repeat(inner_w), hl(Hl::FloatBorder)));
         lines.extend(crate::markdown::render(&d, inner_w, Style::new()).into_iter().take(room));
-        while lines.len() < all_h + 1 {
+        while lines.len() < all_h + filter_rows {
             lines.push(Line::raw(""));
         }
     }
     lines.push(Line::raw(""));
     lines.push(Line::styled(truncate(&format!("{} · {}/{}", l.hint, if rows.is_empty() { 0 } else { cursor + 1 }, rows.len()), inner_w), hl(Hl::FloatHint)));
     f.render_widget(Paragraph::new(lines).block(panel), rect);
-    f.set_cursor_position(Position::new(rect.x + 2 + prompt_w + str_width(&filter) as u16, rect.y + 1));
+    // 거르기 칸에 커서 (거르기 줄이 없으면 터미널 커서를 숨긴다)
+    if filter_rows > 0 {
+        f.set_cursor_position(Position::new(rect.x + 2 + prompt_w + str_width(&filter) as u16, rect.y + 1));
+    }
 }
 
 /// 세션 찾기 창 (단계 6-2, search_all.rs): 위에 입력 줄, 아래 결과 줄 `시각  세션 이름  종류  …앞뒤 글…`, 찾은 말을 칠한다.

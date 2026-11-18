@@ -192,6 +192,8 @@ pub fn panel(usage: &Usage, own: Option<(&str, &RateLimit)>, sessions: &crate::s
     let empty = if usage.unsupported { t!("usage.unsupported") } else { t!("usage.empty") };
     let mut l = ListView::new(t!("usage.title"), rows, empty);
     l.kind = ListKind::Usage;
+    // 거르기 줄이 없는 창 (porchr-ui#7)
+    l.hint = t!("usage.hint").into_owned();
     l
 }
 

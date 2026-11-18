@@ -337,6 +337,8 @@ pub mod tests {
             order: None,
             agent_session_id: None,
             forked_from: None,
+            adopted_from: None,
+            forked_to: vec![],
             updated_ts: Some(updated),
             cleared_from: None,
             cleared_to: vec![],

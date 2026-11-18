@@ -3,6 +3,9 @@ _version: 2
 usage.title:
   en: "Subscription usage"
   ko: "구독 사용량"
+usage.hint:
+  en: "j k move · q close"
+  ko: "j k 움직이기 · q 닫기"
 usage.window_five_hour:
   en: "5-hour"
   ko: "5시간"

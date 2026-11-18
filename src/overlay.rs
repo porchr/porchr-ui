@@ -109,11 +109,18 @@ pub struct ListView {
     pub top: usize,
     /// 줄이 없을 때 보이는 말
     pub empty: String,
+    /// 거르기 줄이 없는 창에서 `g`를 눌렀다 (다음 `g`면 맨 위)
+    pending_g: bool,
 }
 
 impl ListView {
     pub fn new(title: impl Into<String>, rows: Vec<ListRow>, empty: impl Into<String>) -> Self {
-        Self { title: title.into(), rows, kind: ListKind::Plain, hint: t!("overlay.list_hint").into(), picker: Picker::default(), top: 0, empty: empty.into() }
+        Self { title: title.into(), rows, kind: ListKind::Plain, hint: t!("overlay.list_hint").into(), picker: Picker::default(), top: 0, empty: empty.into(), pending_g: false }
+    }
+
+    /// 거르기 줄이 있나. 세션 정보·구독 사용량 창은 몇 줄뿐이라 거를 일이 없어 거르기 줄 없이 `j` `k`로 움직인다 (porchr-ui#7)
+    pub fn filterable(&self) -> bool {
+        !matches!(self.kind, ListKind::SessionInfo { .. } | ListKind::Usage)
     }
 
     /// 걸러진 줄: 칸 중 하나에 거르는 글이 들어 있다 (대소문자 무시)
@@ -125,12 +132,47 @@ impl ListView {
     /// 키 하나. Esc는 `Close`, Enter는 `Select`(걸러진 줄의 위치), 나머지는 `Handled`
     pub fn key(&mut self, key: &KeyEvent) -> PickerOutcome {
         let n = self.visible().len();
+        if !self.filterable() {
+            return self.browse_key(key, n);
+        }
         let before = self.picker.filter.text().to_string();
         let out = self.picker.key(key, n);
         if self.picker.filter.text() != before {
             self.top = 0;
         }
         out
+    }
+
+    /// 거르기 줄이 없는 창의 키 (porchr-ui#7): `j` `k` `gg` `G`로 움직이고 `q`로 닫는다. 다른 글자는 아무것도 하지 않는다 (두벌식 자모는
+    /// 같은 자리 영문 키로). 그 밖의 키(`Ctrl+N`·`Ctrl+P`·화살표·`Ctrl+D`·`Ctrl+U`·Home·End·Enter·Esc)는 고르기 창과 같다
+    fn browse_key(&mut self, key: &KeyEvent, n: usize) -> PickerOutcome {
+        let g = std::mem::take(&mut self.pending_g);
+        let shift_only = key.modifiers.difference(KeyModifiers::SHIFT).is_empty();
+        if let (KeyCode::Char(c), true) = (key.code, shift_only) {
+            let c = match crate::termkeys::qwerty_of(c) {
+                Some(q) if key.modifiers.contains(KeyModifiers::SHIFT) => q.to_ascii_uppercase(),
+                Some(q) => q,
+                None => c,
+            };
+            let last = n.saturating_sub(1);
+            match c {
+                'j' => self.picker.cursor = (self.picker.cursor + 1).min(last),
+                'k' => self.picker.cursor = self.picker.cursor.min(last).saturating_sub(1),
+                'G' => self.picker.cursor = last,
+                'g' if g => self.picker.cursor = 0,
+                'g' => self.pending_g = true,
+                'q' => return PickerOutcome::Close,
+                _ => {}
+            }
+            return PickerOutcome::Handled;
+        }
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            // 거를 글이 없다: 지우기 키가 커서를 맨 위로 돌리지 않게
+            KeyCode::Backspace => PickerOutcome::Handled,
+            KeyCode::Char('w' | 'c') if ctrl => PickerOutcome::Handled,
+            _ => self.picker.key(key, n),
+        }
     }
 
     /// 커서가 있는 줄 (걸러진 줄이 없으면 None)
@@ -175,6 +217,53 @@ mod tests {
         assert_eq!(c.key(&k('y')), ConfirmOutcome::Yes);
         c.alt = None;
         assert_eq!(c.key(&k('f')), ConfirmOutcome::Wait, "둘째 갈래가 없으면 그 키도 없다");
+    }
+
+    /// 세션 정보·구독 사용량 창 (porchr-ui#7): 거르기 없이 j k gg G, q로 닫기, 글자는 거르지 않는다, 자모는 같은 자리 키
+    #[test]
+    fn info_and_usage_lists_browse_without_filter() {
+        let rows = || (0..5).map(|i| ListRow::new([format!("이름{i}"), format!("값{i}")])).collect::<Vec<_>>();
+        let k = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        let shift = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT);
+        for kind in [ListKind::SessionInfo { session_id: "s".into() }, ListKind::Usage] {
+            let mut l = ListView::new("창", rows(), "");
+            l.kind = kind;
+            assert!(!l.filterable());
+            assert_eq!(l.key(&k('j')), PickerOutcome::Handled);
+            assert_eq!(l.key(&k('j')), PickerOutcome::Handled);
+            assert_eq!(l.cursor_row().unwrap().cells[0], "이름2", "j j");
+            l.key(&k('k'));
+            assert_eq!(l.picker.cursor, 1, "k");
+            l.key(&shift('G'));
+            assert_eq!(l.picker.cursor, 4, "G 맨 아래");
+            l.key(&k('j'));
+            assert_eq!(l.picker.cursor, 4, "맨 아래에서 j는 그대로");
+            l.key(&k('g'));
+            assert_eq!(l.picker.cursor, 4, "g 하나는 기다린다");
+            l.key(&k('g'));
+            assert_eq!(l.picker.cursor, 0, "gg 맨 위");
+            l.key(&k('ㅓ'));
+            assert_eq!(l.picker.cursor, 1, "ㅓ는 j 자리");
+            l.key(&shift('ㅎ'));
+            assert_eq!(l.picker.cursor, 4, "Shift+ㅎ는 G");
+            for c in "x이름".chars() {
+                assert_eq!(l.key(&k(c)), PickerOutcome::Handled);
+            }
+            assert_eq!(l.picker.filter.text(), "", "글자는 거르지 않는다");
+            assert_eq!(l.visible().len(), 5);
+            l.key(&KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+            assert_eq!(l.picker.cursor, 4, "지우기 키가 커서를 돌리지 않는다");
+            l.key(&KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+            assert_eq!(l.picker.cursor, 3, "Ctrl+P도 그대로");
+            assert_eq!(l.key(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)), PickerOutcome::Select(3));
+            assert_eq!(l.key(&k('q')), PickerOutcome::Close, "q로 닫는다");
+            assert_eq!(l.key(&k('ㅂ')), PickerOutcome::Close, "ㅂ도 q");
+            assert_eq!(l.key(&KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)), PickerOutcome::Close);
+        }
+        let mut l = ListView::new("키맵", rows(), "");
+        assert!(l.filterable(), "다른 목록 창은 거르기 그대로");
+        l.key(&k('j'));
+        assert_eq!(l.picker.filter.text(), "j");
     }
 
     #[test]
