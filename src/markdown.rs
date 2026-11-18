@@ -192,6 +192,8 @@ fn url_wall(c: char) -> bool {
         || c.is_control()
         || matches!(c, '<' | '>' | '"' | '`')
         || matches!(c as u32, 0x3000..=0x303F | 0xFF01..=0xFF0F | 0xFF1A..=0xFF20 | 0xFF3B..=0xFF40 | 0xFF5B..=0xFF65)
+            // 글자처럼 쓰는 `々` `〆` `〇` `〻`는 벽이 아니다 (`/wiki/佐々木`)
+            && !matches!(c, '\u{3005}' | '\u{3006}' | '\u{3007}' | '\u{303B}')
 }
 
 /// `/` 바로 뒤의 ASCII 밖 글자 덩이가 한국어 조사 하나뿐인가 (`…:3000/으로 접속`, `github.com/에서`). 한 글자 길이의 쪽 이름(`/wiki/가`)도
@@ -202,7 +204,10 @@ fn particle_after(rest: &str) -> bool {
         "에는", "에도", "으로는", "로는", "이고", "이며", "이에요", "예요", "입니다", "이다",
     ];
     let run: String = rest.chars().take_while(|c| !c.is_ascii() && !url_wall(*c)).collect();
-    PARTICLES.contains(&run.as_str())
+    // 덩이 뒤로 경로가 더 이어지면(`/가/c`) 쪽 이름이다: 글 끝·벽·문장부호 앞일 때만 조사로 본다
+    let after = rest[run.len()..].chars().next();
+    let ends = after.is_none_or(|c| url_wall(c) || c.is_ascii_punctuation() && !matches!(c, '/' | '?' | '#' | '&' | '=' | '_' | '-' | '~' | '%' | '+'));
+    ends && PARTICLES.contains(&run.as_str())
 }
 
 /// 링크 글이 주소처럼 보이는데(그 안의 `https://…`·`www.…`) 다른 곳(호스트)을 가리키나: 그러면 링크를 싣지 않는다 (검토 R2·N1).
@@ -218,9 +223,19 @@ fn misleading(text: &str, url: &str) -> bool {
         Some(h.strip_prefix("www.").unwrap_or(h).to_string())
     };
     let Some(dest) = host(url) else { return false };
-    let mut shown: Vec<&str> = bare_urls(text).into_iter().map(|r| &text[r]).collect();
-    shown.extend(text.split(|c: char| url_wall(c) || matches!(c, '(' | ')' | '[' | ']')).filter(|w| w.to_ascii_lowercase().starts_with("www.")));
-    shown.into_iter().filter_map(|u| host(u.trim_end_matches(['.', ',', ':', ';', '!', '?']))).any(|h| h != dest)
+    // 글 속 모든 `http://`·`https://`·`www.` 자리에서 (앞 글자에 붙어 있어도: `바로가기https://…`, 다시 본 검토 M1). ASCII 밖 글자(조사)에서 끊는다
+    let lower = text.to_ascii_lowercase();
+    let mut shown: Vec<&str> = vec![];
+    for pat in ["http://", "https://", "www."] {
+        let mut from = 0;
+        while let Some(i) = lower[from..].find(pat) {
+            let rest = &text[from + i..];
+            let end = rest.find(|c: char| !c.is_ascii() || url_wall(c) || matches!(c, '(' | ')' | '[' | ']')).unwrap_or(rest.len());
+            shown.push(&rest[..end]);
+            from += i + pat.len();
+        }
+    }
+    shown.into_iter().filter_map(|u| host(u.trim_end_matches(['.', ',', ':', ';', '!', '?']))).filter(|h| !h.is_empty()).any(|h| h != dest)
 }
 
 /// 표 칸 하나: 스타일이 붙은 글 조각들
@@ -1049,6 +1064,10 @@ mod tests {
         assert_eq!(links_of("https://a.b/한글。다음", 60)[0].1, "https://a.b/한글");
         assert_eq!(links_of("「https://a.b/위키」 참고", 60)[0].1, "https://a.b/위키");
         assert_eq!(links_of("https://a.b/한글，그리고", 60)[0].1, "https://a.b/한글");
+        // 글자처럼 쓰는 々는 벽이 아니다, 조사와 같은 한 글자 쪽 이름 뒤로 경로가 이어지면 쪽 이름 (다시 본 검토 M2·M3)
+        assert_eq!(links_of("https://ja.wikipedia.org/wiki/佐々木 참고", 60)[0].1, "https://ja.wikipedia.org/wiki/佐々木");
+        assert_eq!(links_of("https://a.b/가/c 참고", 60)[0].1, "https://a.b/가/c");
+        assert_eq!(links_of("http://localhost:3000/으로. 접속", 60)[0].1, "http://localhost:3000/");
         // 경로·물음 안의 한글은 주소로, 낱말에 붙은 한글은 조사로 (검토 R1). 짝 없는 ]는 뺀다 (검토 R3)
         assert_eq!(links_of("참고 https://ko.wikipedia.org/wiki/한글_문서 를", 60)[0].1, "https://ko.wikipedia.org/wiki/한글_문서");
         assert_eq!(links_of("검색 https://a.b/s?q=한글&x=1 끝", 60)[0].1, "https://a.b/s?q=한글&x=1");
@@ -1079,6 +1098,11 @@ mod tests {
         // 같은 곳을 가리키면 그대로 (다시 본 검토 N2: 주소 뒤 낱말, 끝 문장부호)
         assert_eq!(links_of("[https://good.com 문서](https://good.com/doc)", 80).len(), 1);
         assert_eq!(links_of("[https://a.b.](https://a.b)", 80).len(), 1);
+        // 글자에 붙여 써도 (다시 본 검토 M1). 조사가 붙은 같은 곳은 그대로
+        for t in ["[바로가기https://good.com](https://evil.com)", "[xhttps://good.com](https://evil.com)", "[보기www.good.com](https://evil.com)"] {
+            assert!(links_of(&format!("| 곳 |\n|---|\n| {t} |"), 60).is_empty(), "{t}");
+        }
+        assert_eq!(links_of("[https://good.com에서 보기](https://good.com/x)", 80).len(), 1);
         // `\`는 호스트를 끊는다 (다시 본 검토 N4: 브라우저는 `\`를 `/`로 읽는다)
         assert!(links_of("[https://good.com](https://evil.com\\\\@good.com)", 80).is_empty());
         // 같은 곳이면 그대로 (경로가 달라도, www.는 떼고)
