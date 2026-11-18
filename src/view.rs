@@ -3955,7 +3955,7 @@ mod tests {
             windows: vec![w("five_hour", 0.09, now + 3 * 3600 + 12 * 60 + 30, five), w("seven_day", 0.22, now + 3 * 86_400 + 4 * 3600 + 30, "allowed")],
             ..Default::default()
         };
-        s.usage.update(AgentUsage { agent: "claude".into(), rate_limit: usage("allowed"), ts: 1, session_id: "bbbbbbbb-2".into() });
+        s.usage.update(AgentUsage { agent: "claude".into(), rate_limit: usage("allowed"), ts: 1, session_id: "bbbbbbbb-2".into(), source: Default::default() });
         let mut t = Terminal::new(TestBackend::new(160, 10)).unwrap();
         t.draw(|f| draw(f, &mut s)).unwrap();
         let scr = screen(&mut s, 160, 10);
@@ -3972,7 +3972,7 @@ mod tests {
         assert_eq!(color_of(&t, "high "), crate::theme::hl(Hl::Warn).fg.unwrap(), "effort high");
         assert_eq!(color_of(&t, "sandbox"), Color::Reset, "글은 보통 글 색 (terminal 테마는 터미널 기본 글자색, 검토 R1)");
         // 막힌 창은 경고 색
-        s.usage.update(AgentUsage { agent: "claude".into(), rate_limit: usage("rejected"), ts: 2, session_id: "bbbbbbbb-2".into() });
+        s.usage.update(AgentUsage { agent: "claude".into(), rate_limit: usage("rejected"), ts: 2, session_id: "bbbbbbbb-2".into(), source: Default::default() });
         t.draw(|f| draw(f, &mut s)).unwrap();
         assert_eq!(color_of(&t, "ses 9%"), crate::theme::hl(Hl::HeaderAlert).fg.unwrap());
         // 좁으면: 폴더 → 브랜치 → effort → 남은 시간 괄호 … 차례로 빠지고, 권한·id·상태·세션 이름(8칸까지)은 남는다 (이 폭에서는)
@@ -4001,7 +4001,7 @@ mod tests {
         let mut r = usage("allowed");
         r.windows[0].resets_at = Some(now - 5);
         r.windows[1].utilization = Some(1.07);
-        s.usage.update(AgentUsage { agent: "claude".into(), rate_limit: r, ts: 3, session_id: "bbbbbbbb-2".into() });
+        s.usage.update(AgentUsage { agent: "claude".into(), rate_limit: r, ts: 3, session_id: "bbbbbbbb-2".into(), source: Default::default() });
         let h = header_of(&screen(&mut s, 160, 10), "지금 세션 이름").1.to_string();
         assert!(!h.contains("ses ") && h.contains("ctx 3% | wk 100% (3d4h)"), "{h}");
         // 코어가 모은 값이 없으면 이 세션 값. 풀리는 때가 없는 옛 기록은 받은 때에서 창 길이가 지나면 뺀다 (검토 R6)
