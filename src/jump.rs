@@ -9,7 +9,7 @@
 //!   porchr-ui를 끄면 사라진다
 
 use crate::edit::{self, Motion};
-use crate::keymap::{Action, Focus};
+use crate::keymap::{Action, WinName};
 use crate::model::Item;
 use crate::overlay::{WhichEntry, WhichKey};
 use crate::search::{self, Cmdline, Found, LastSearch, Origin, Pattern};
@@ -77,7 +77,7 @@ impl UiState {
         // 대소문자는 가리지 않는다 (코어 검색과 같게)
         let pattern = crate::search_all::hit_word(hit).map(|w| Pattern::word(&w, false, search::Opts { ignorecase: true, ..self.search_opts }));
         self.peek = None;
-        self.set_focus(Focus::Transcript);
+        self.set_focus(WinName::TRANSCRIPT);
         self.reveal_block(item);
         crate::view::rebuild_body(self);
         self.found = None;
@@ -141,7 +141,7 @@ impl UiState {
         };
         self.tasks_jump = k + 1;
         self.peek = None;
-        self.set_focus(Focus::Transcript);
+        self.set_focus(WinName::TRANSCRIPT);
         self.reveal_block(item);
         self.body_jump(|s| {
             s.selected = item;
@@ -154,10 +154,10 @@ impl UiState {
     /// 찾기를 할 수 있는 창이면 지금 자리 (대화 창은 글자 커서 모드일 때만)
     fn search_origin(&self) -> Option<Origin> {
         match self.focus {
-            Focus::Transcript if self.body_cursor() && !self.body.is_empty() => {
+            WinName::TRANSCRIPT if self.body_cursor() && !self.body.is_empty() => {
                 Some(Origin::Transcript { anchor: self.body.anchor_of(self.body.cursor()), scroll: self.scroll })
             }
-            Focus::Input => Some(Origin::Input { cursor: self.input.cursor(), top: self.input_top }),
+            WinName::INPUT => Some(Origin::Input { cursor: self.input.cursor(), top: self.input_top }),
             _ => None,
         }
     }
@@ -263,8 +263,8 @@ impl UiState {
 
     /// 찾은 곳으로 뛴다: 뛰기 전 자리를 기억하고(대화 창), 못 찾으면 알린다
     fn search_jump(&mut self, p: &Pattern, forward: bool, count: Option<usize>, from: Option<Origin>) {
-        let here = (self.focus == Focus::Transcript && self.body_cursor() && !self.body.is_empty()).then(|| self.mark_here());
-        let input_here = (self.focus == Focus::Input).then(|| self.input.cursor());
+        let here = (self.focus == WinName::TRANSCRIPT && self.body_cursor() && !self.body.is_empty()).then(|| self.mark_here());
+        let input_here = (self.focus == WinName::INPUT).then(|| self.input.cursor());
         match self.search_go(p, forward, count.unwrap_or(1).max(1), from) {
             Ok((f, _)) => {
                 self.found = Some(f);
@@ -504,7 +504,7 @@ impl UiState {
 
     /// 연산자 뒤 `/` `?` (`d/글<CR>`, 로드맵 T-2b): 찾기 줄을 열고 Enter에 그 연산자를 한다 (입력창만)
     pub(crate) fn search_open_op(&mut self, backward: bool, op: crate::edit::Operator, count: Option<usize>) {
-        if self.focus != Focus::Input && !(self.focus == Focus::Transcript && op == crate::edit::Operator::Yank) {
+        if self.focus != WinName::INPUT && !(self.focus == WinName::TRANSCRIPT && op == crate::edit::Operator::Yank) {
             return;
         }
         if let Some(o) = self.search_origin() {
@@ -519,8 +519,8 @@ impl UiState {
     fn matches_here(&self) -> Option<(Vec<(usize, usize)>, usize)> {
         let p = &self.last_search.as_ref()?.pattern;
         match self.focus {
-            Focus::Input => Some((search::find_all(self.input.text(), p), self.input.cursor())),
-            Focus::Transcript if self.body_cursor() => Some((search::find_all(self.body.text(), p), self.body.cursor())),
+            WinName::INPUT => Some((search::find_all(self.input.text(), p), self.input.cursor())),
+            WinName::TRANSCRIPT if self.body_cursor() => Some((search::find_all(self.body.text(), p), self.body.cursor())),
             _ => None,
         }
     }
@@ -546,7 +546,7 @@ impl UiState {
     pub(crate) fn match_range(&self, forward: bool, beyond: bool) -> Option<(usize, usize)> {
         let (ms, cur) = self.matches_here()?;
         // visual이면 커서 다음 칸부터 (nvim `current_search`: 고른 곳을 늘린다. 한 글자만 골랐고 커서가 찾은 곳 처음이면 그 곳)
-        let t = if self.focus == Focus::Input { self.input.text() } else { self.body.text() };
+        let t = if self.focus == WinName::INPUT { self.input.text() } else { self.body.text() };
         let hit = match (forward, beyond) {
             (true, false) => ms.iter().find(|(_, e)| *e > cur),
             (true, true) => ms.iter().find(|(_, e)| *e > edit::next(t, cur)),
@@ -602,7 +602,7 @@ impl UiState {
     /// `]]` `[[`: 다음·앞 턴 처음 (사용자 질문 블록, 받은 글로 연 턴이면 첫 받은 글). `[[`는 턴 가운데면 먼저 그 턴 처음으로.
     /// 더 없으면 맨 아래·맨 위 줄로 (vim `]]`가 파일 끝으로 가는 것과 같다)
     pub(crate) fn turn_step(&mut self, next: bool, n: usize) {
-        if self.focus != Focus::Transcript {
+        if self.focus != WinName::TRANSCRIPT {
             return;
         }
         // 턴을 여는 블록: 사용자 질문과 받은 글로 연 턴의 첫 받은 글 (로드맵 P4-2b)
@@ -662,7 +662,7 @@ impl UiState {
     /// 글자 하나를 받는 마크 동작 (`ma`, `'a`, `` `a ``, `''`). 입력창과 대화 창의 글자 커서 모드에서.
     /// 입력창은 특별 마크(`'[ '] '< '> '^ '. '( ') '{ '}`)도 된다 (로드맵 T-2b, inmarks.rs)
     pub fn mark_char(&mut self, a: Action, c: char) {
-        if self.focus == Focus::Input {
+        if self.focus == WinName::INPUT {
             return self.input_mark_char(a, c);
         }
         if !self.body_cursor() {
@@ -715,7 +715,7 @@ impl UiState {
     /// 마크로 가는 이동 (연산자 뒤 `d'a` `` y`a ``): 입력창은 글 위치, 대화 창은 본문 위치
     pub(crate) fn mark_motion(&mut self, a: Action, c: char) -> Option<Motion> {
         let line = a == Action::MarkJumpLine;
-        let (text, p) = if self.focus == Focus::Input {
+        let (text, p) = if self.focus == WinName::INPUT {
             (self.input.text().to_string(), self.input_mark_pos(c)?)
         } else {
             let m = self.body_mark(c)?;

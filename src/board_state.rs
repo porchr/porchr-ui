@@ -4,7 +4,7 @@
 //! `/clear` 앞 세션의 보드에서 골라 가져오기(`board.copy_prev`, ADR-0033).
 
 use crate::board::{one_line, BoardEdit, BoardOut, EditSubmit, BLOCK_TEXT_MAX, SELECTION_TEXT_MAX};
-use crate::keymap::{Action, Focus};
+use crate::keymap::{Action, WinName};
 use crate::overlay::Confirm;
 use crate::state::{Effect, UiState};
 use porchr_proto::{Board, BoardKind, SectionSource};
@@ -32,12 +32,12 @@ impl UiState {
 
     /// 보드를 그리나. 떠 있는 창이면 보드에 있을 때만 보인다
     pub fn board_visible(&self) -> bool {
-        self.board_pane.open && (!self.board_floating() || self.focus == Focus::Board)
+        self.board_pane.open && (!self.board_floating() || self.focus == WinName::BOARD)
     }
 
     /// 보드에서 대화 쪽(들어오기 전 창)으로 나간다. 보드는 위아래 끝까지 닿아서 왼쪽은 늘 대화 쪽이다
     pub(crate) fn leave_board(&mut self) {
-        let back = if matches!(self.board_return, Focus::Board | Focus::Tree) { Focus::Transcript } else { self.board_return };
+        let back = if matches!(self.board_return, WinName::BOARD | WinName::TREE) { WinName::TRANSCRIPT } else { self.board_return };
         let back = self.usable(back);
         self.set_focus(back);
     }
@@ -56,8 +56,8 @@ impl UiState {
         }
         self.board_pane.open = true;
         self.board_pane.reveal(&board, id);
-        if self.focus != Focus::Board {
-            self.set_focus(Focus::Board);
+        if self.focus != WinName::BOARD {
+            self.set_focus(WinName::BOARD);
         }
     }
 
@@ -65,12 +65,12 @@ impl UiState {
     fn board_toggle(&mut self) {
         if !self.board_pane.open {
             self.board_pane.open = true;
-            self.set_focus(Focus::Board);
-        } else if self.focus == Focus::Board {
+            self.set_focus(WinName::BOARD);
+        } else if self.focus == WinName::BOARD {
             self.leave_board();
             self.board_pane.open = false;
         } else if self.board_floating() {
-            self.set_focus(Focus::Board);
+            self.set_focus(WinName::BOARD);
         } else {
             self.board_pane.open = false;
         }
@@ -99,7 +99,7 @@ impl UiState {
                 }
                 return None;
             }
-            _ if self.focus != Focus::Board => return None,
+            _ if self.focus != WinName::BOARD => return None,
             _ => {}
         }
         let Some(board) = self.board.clone() else {
@@ -291,7 +291,7 @@ impl UiState {
         };
         // 전에 미리 보던 블록이 아니라 지금 커서 자리에서 뛴다 (뛰기 전 자리가 맞게)
         self.peek = None;
-        self.set_focus(Focus::Transcript);
+        self.set_focus(WinName::TRANSCRIPT);
         self.reveal_block(i);
         self.body_jump(|s| {
             s.selected = i;
@@ -304,7 +304,7 @@ impl UiState {
     /// 대화 창의 지금 블록(visual이면 고른 글)을 보드에 더하는 창을 연다. 칸은 메모부터 (Tab으로 바꾼다).
     /// 원래 메시지는 그 블록의 첫 이벤트
     fn board_add_block(&mut self) {
-        if self.focus != Focus::Transcript || self.transcript.items.is_empty() {
+        if self.focus != WinName::TRANSCRIPT || self.transcript.items.is_empty() {
             self.warn(t!("board_state.add_block_where"));
             return;
         }
@@ -422,7 +422,7 @@ pub(crate) fn copy_picked(l: &crate::overlay::ListView) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use crate::board::tests::item;
-    use crate::keymap::{Action, Focus};
+    use crate::keymap::{Action, WinName};
     use crate::model::tests::{fixture, raw};
     use crate::state::{Effect, UiState};
     use porchr_proto::{Board, BoardKind, ContentChunk, EventBody};
@@ -445,15 +445,15 @@ mod tests {
         let mut s = state();
         s.screen_width = 140;
         s.handle(Action::BoardToggle);
-        assert!(s.board_pane.open && s.focus == Focus::Board, "열면 보드로");
+        assert!(s.board_pane.open && s.focus == WinName::BOARD, "열면 보드로");
         assert_eq!(s.handle(Action::WindowRight), Some(Effect::TmuxPane('R')), "보드 오른쪽은 tmux 패인");
         assert_eq!(s.handle(Action::WindowUp), Some(Effect::TmuxPane('U')));
         assert_eq!(s.handle(Action::WindowLeft), None);
-        assert_eq!(s.focus, Focus::Input, "Ctrl+h는 보드에 오기 전 창으로");
+        assert_eq!(s.focus, WinName::INPUT, "Ctrl+h는 보드에 오기 전 창으로");
         assert_eq!(s.handle(Action::WindowRight), None);
-        assert_eq!(s.focus, Focus::Board, "Ctrl+l로 보드에");
+        assert_eq!(s.focus, WinName::BOARD, "Ctrl+l로 보드에");
         s.handle(Action::BoardToggle);
-        assert!(!s.board_pane.open && s.focus == Focus::Input, "보드에서 닫으면 오기 전 창으로");
+        assert!(!s.board_pane.open && s.focus == WinName::INPUT, "보드에서 닫으면 오기 전 창으로");
         // 좁으면 떠 있는 창: 나가면 닫힌다
         s.screen_width = 90;
         s.tree.open = true;
@@ -478,7 +478,7 @@ mod tests {
         s.apply_event(&raw(next, EventBody::SessionCleared(SessionCleared { cleared_to: Some("new-0001".into()), trigger: Some("clear".into()), ..Default::default() })));
         let last = s.transcript.items.len() - 1;
         assert_eq!(s.transcript.items[last].cleared_target(), Some("new-0001"));
-        s.set_focus(Focus::Transcript);
+        s.set_focus(WinName::TRANSCRIPT);
         s.selected = last;
         assert_eq!(s.handle(Action::BlockToggle), None, "가리키는 세션이 목록에 없으면(지웠다) 알리기만 (로드맵 P4-3b 검토 R7)");
         s.sessions.set_all(vec![crate::sessions::tests::info("new-0001", porchr_proto::SessionState::Idle, 1, 1)]);
@@ -576,7 +576,7 @@ mod tests {
         gone.seq_session = Some("gone-0001".into());
         s.set_board(Board { items: vec![copied, gone], ..Default::default() });
         s.handle(Action::BoardToggle);
-        assert_eq!(s.focus, Focus::Board);
+        assert_eq!(s.focus, WinName::BOARD);
         s.handle(Action::BoardFirst);
         s.handle(Action::BoardDown);
         assert_eq!(s.handle(Action::BoardPreview), None, "미리 보기는 알리기만 (다른 세션)");
@@ -599,13 +599,13 @@ mod tests {
         s.handle(Action::BoardToggle);
         s.handle(Action::BoardDown);
         s.handle(Action::BoardPreview);
-        assert_eq!((s.peek, s.focus), (Some(second), Focus::Board), "p는 대화 창만 옮기고 보드에 남는다");
+        assert_eq!((s.peek, s.focus), (Some(second), WinName::BOARD), "p는 대화 창만 옮기고 보드에 남는다");
         s.handle(Action::BoardOpen);
-        assert_eq!((s.focus, s.selected, s.peek), (Focus::Transcript, second, None), "Enter는 대화 창의 그 블록으로");
+        assert_eq!((s.focus, s.selected, s.peek), (WinName::TRANSCRIPT, second, None), "Enter는 대화 창의 그 블록으로");
         assert_eq!(s.transcript.turn_of(second), 2);
         // 붙어 있는 보드를 다른 창에서 토글하면 닫는다 (트리와 같다)
         s.handle(Action::BoardToggle);
-        assert!(!s.board_pane.open && s.focus == Focus::Transcript);
+        assert!(!s.board_pane.open && s.focus == WinName::TRANSCRIPT);
     }
 
     #[test]
@@ -652,7 +652,7 @@ mod tests {
         let n = s.transcript.items.len();
         s.handle(Action::BoardAddBlock);
         assert!(s.board_edit.is_none(), "대화 창에서만");
-        s.set_focus(Focus::Transcript);
+        s.set_focus(WinName::TRANSCRIPT);
         // 그리지 않았으면 본문 버퍼가 없어서 블록 원문의 첫 줄
         let seq = s.transcript.last_seq + 1;
         s.apply_event(&raw(seq, EventBody::UserMessageChunk(ContentChunk::text("첫 줄 질문\n둘째 줄", None))));

@@ -4,7 +4,7 @@
 
 use crate::ask::{AskState, Row, TextPurpose};
 use crate::describe::{first_line, shorten, ToolView};
-use crate::keymap::Focus;
+use crate::keymap::WinName;
 use crate::model::{flow_gate, held_from, permission_text, question_fields, Ask, Item, MessageItem, OutputItem, PermissionItem, QuestionItem, ToolItem};
 use crate::state::UiState;
 use crate::icons::{self, Icon};
@@ -200,7 +200,7 @@ impl crate::layout::Query for BuiltinWins<'_> {
     }
 
     fn focused(&self, w: crate::wins::WinName) -> bool {
-        self.s.focus.name() == w.name()
+        self.s.focus == w
     }
 }
 
@@ -261,7 +261,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     if let (Some((input, top)), Some((lines, (crow, ccol)))) = (input_view, &input_lines) {
         draw_input(f, input, s, lines, (*crow, *ccol), top);
         // 자동완성 창은 커서 줄 위에 (입력창이 아래에 있어서). 다른 떠 있는 창보다 아래 층
-        if s.focus == Focus::Input && *crow >= top {
+        if s.focus == WinName::INPUT && *crow >= top {
             let cursor = Position::new(input.x + 1 + *ccol as u16, input.y + 1 + (crow - top) as u16);
             draw_completion(f, full, s, cursor, input);
         }
@@ -376,7 +376,7 @@ fn draw_setup(f: &mut Frame, area: Rect, s: &mut UiState) {
 fn draw_board(f: &mut Frame, area: Rect, s: &mut UiState) {
     use crate::keymap::Action;
     use porchr_proto::BoardKind;
-    let focused = s.focus == Focus::Board;
+    let focused = s.focus == WinName::BOARD;
     let h = area.height.saturating_sub(2) as usize;
     let w = area.width.saturating_sub(2) as usize;
     let border = if focused { hl(Hl::WinBorder) } else { hl(Hl::WinBorderNC) };
@@ -641,7 +641,7 @@ fn tree_row_width(row: &crate::tree::Row) -> usize {
 /// 세션 트리: 폴더 줄과 세션 줄 (tree.rs). 커서 줄은 ❯, 고른 줄은 ●
 fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
     use crate::keymap::Action;
-    let focused = s.focus == Focus::Tree;
+    let focused = s.focus == WinName::TREE;
     let rows = s.tree.rows(&s.sessions);
     let cursor = s.tree.cursor_index(&rows);
     let h = area.height.saturating_sub(2) as usize;
@@ -801,7 +801,7 @@ fn agent_line(s: &UiState) -> Option<Line<'static>> {
     if let Some(ask) = s.transcript.pending.first() {
         let (plan, question) = (ask.is_plan(), matches!(ask, crate::model::Ask::Question(_)));
         parts.push(vec![Span::styled(format!("{} {}", icons::get(Icon::AgentWaiting), p::waiting(plan, question, s.transcript.pending.len())), hl(Hl::AgentWaiting))]);
-        if s.focus != Focus::Permission {
+        if s.focus != WinName::PERMISSION {
             parts.extend(key(Action::AskFocus, "answer").map(|k| vec![k]));
         }
     } else if s.in_turn() {
@@ -2010,7 +2010,7 @@ pub fn full_text(item: &Item, width: usize, cx: &Cx) -> String {
 
 fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     let width = area.width.saturating_sub(2) as usize;
-    let focused = s.focus == Focus::Transcript;
+    let focused = s.focus == WinName::TRANSCRIPT;
     let h = area.height as usize;
     s.body_height = h;
     s.body_width = width.max(4);
@@ -2200,7 +2200,7 @@ fn number_range(min: Option<f64>, max: Option<f64>) -> Option<String> {
 fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
     let ask = s.transcript.pending.first()?;
     let st = s.ask.as_ref()?;
-    let focused = s.focus == Focus::Permission;
+    let focused = s.focus == WinName::PERMISSION;
     let width = width.max(8);
     let more = if s.transcript.pending.len() > 1 { t!("view.ask_more", n = s.transcript.pending.len() - 1).into_owned() } else { String::new() };
     let mut body = vec![];
@@ -2343,7 +2343,7 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
 }
 
 fn draw_ask(f: &mut Frame, area: Rect, s: &mut UiState, v: AskView) {
-    let focused = s.focus == Focus::Permission;
+    let focused = s.focus == WinName::PERMISSION;
     let border = if focused { hl(Hl::AskBorder).add_modifier(Modifier::BOLD) } else { hl(Hl::AskBorder) };
     let panel = Panel::bordered().title(v.title.clone()).border_style(border).padding(Padding::horizontal(1));
     let inner_h = area.height.saturating_sub(2) as usize;
@@ -2397,7 +2397,7 @@ fn fit_hints<S: AsRef<str>>(items: &[(u8, S)], width: usize) -> String {
 
 /// 입력창. 제목에 모드와 누르는 중인 키(vim showcmd: `d2`), visual로 고른 글은 뒤집어 칠한다
 fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::MarkedLine], (crow, ccol): (usize, usize), top: usize) {
-    let focused = s.focus == Focus::Input;
+    let focused = s.focus == WinName::INPUT;
     let border = if focused { hl(Hl::WinBorder) } else { hl(Hl::WinBorderNC) };
     let mode = s.mode_label.as_ref().map(|m| format!(" · {m}")).unwrap_or_default();
     let showcmd = s.showcmd.as_ref().filter(|_| focused).map(|k| format!(" · {k}")).unwrap_or_default();
@@ -2644,7 +2644,7 @@ fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
             ),
             hl(Hl::ErrorMsg),
         ),
-        _ if s.focus == Focus::Permission && s.hints.is_none() => Line::styled(
+        _ if s.focus == WinName::PERMISSION && s.hints.is_none() => Line::styled(
             fit_hints(
                 &[(0, t!("view.footer_answer_pane")), (1, t!("view.footer_leave")), (2, t!("view.footer_elsewhere")), (3, t!("view.footer_stop")), (1, t!("view.footer_quit"))],
                 area.width as usize,
@@ -2667,7 +2667,7 @@ fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
         _ => {
             // (중요도, 안내). 숫자가 작을수록 먼저 넣는다
             let items: Vec<(u8, std::borrow::Cow<'static, str>)> = match s.focus {
-                Focus::Input => vec![
+                WinName::INPUT => vec![
                     (0, t!("view.footer_send")),
                     (4, t!("view.footer_newline")),
                     (2, t!("view.footer_to_transcript")),
@@ -2678,7 +2678,7 @@ fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
                     (8, t!("view.footer_tree")),
                     (1, t!("view.footer_quit")),
                 ],
-                Focus::Transcript => vec![
+                WinName::TRANSCRIPT => vec![
                     (0, t!("view.footer_blocks")),
                     (3, t!("view.footer_first_last")),
                     (2, t!("view.footer_fold")),
@@ -2686,14 +2686,14 @@ fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
                     (4, t!("view.footer_stop")),
                     (1, t!("view.footer_quit")),
                 ],
-                Focus::Permission => vec![
+                WinName::PERMISSION => vec![
                     (0, t!("view.footer_choose")),
                     (0, t!("view.footer_confirm")),
                     (1, t!("view.footer_leave")),
                     (1, t!("view.footer_elsewhere")),
                     (2, t!("view.footer_stop")),
                 ],
-                Focus::Tree => vec![
+                WinName::TREE => vec![
                     (0, t!("view.footer_choose")),
                     (0, t!("view.footer_open")),
                     (2, t!("view.footer_delete")),
@@ -2701,7 +2701,7 @@ fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
                     (3, t!("view.footer_close_tree")),
                     (1, t!("view.footer_quit")),
                 ],
-                Focus::Board => vec![
+                WinName::BOARD => vec![
                     (0, t!("view.footer_choose")),
                     (0, t!("view.footer_to_source")),
                     (2, t!("view.footer_delete")),
@@ -2709,6 +2709,7 @@ fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
                     (3, t!("view.footer_close_board")),
                     (1, t!("view.footer_quit")),
                 ],
+                _ => vec![(1, t!("view.footer_quit"))],
             };
             Line::styled(fit_hints(&items, area.width as usize), dim())
         }
@@ -3822,7 +3823,7 @@ mod tests {
     fn input_hides_while_ask_window_is_up_and_mode_moves_to_agent_line() {
         let mut s = state_with("permission", true);
         s.mode_label = Some("NORMAL".into());
-        assert_eq!(s.focus, Focus::Permission);
+        assert_eq!(s.focus, WinName::PERMISSION);
         let scr = screen(&mut s, 100, 30);
         assert!(!scr.contains("┌ 입력"), "답 창이 뜨면 입력창을 숨긴다\n{scr}");
         assert!(scr.contains("  NORMAL · ◆ Waiting for permission (1)"), "숨었을 때 모드는 에이전트 줄 맨 앞\n{scr}");
@@ -4303,7 +4304,7 @@ mod tests {
         // 대화 창 16줄 (짝수라야 위로 h줄 간 곳이 블록 줄이다): 입력창 3, 대화 창과 입력창 사이 1, 머리줄 1
         let mut t = Terminal::new(TestBackend::new(40, 21)).unwrap();
         t.draw(|f| draw(f, &mut s)).unwrap();
-        s.set_focus(Focus::Transcript);
+        s.set_focus(WinName::TRANSCRIPT);
         t.draw(|f| draw(f, &mut s)).unwrap();
         let h = s.body_height;
         let last = s.body.rows.len() - 1;
@@ -4381,7 +4382,7 @@ mod tests {
         let mut t = Terminal::new(TestBackend::new(60, 30)).unwrap();
         s.handle(crate::keymap::Action::FocusNext);
         t.draw(|f| draw(f, &mut s)).unwrap();
-        assert_eq!(s.focus, Focus::Transcript);
+        assert_eq!(s.focus, WinName::TRANSCRIPT);
         assert!(t.get_cursor_position().is_err() || !s.vi_normal, "커서를 두지 않는다");
         s.handle(crate::keymap::Action::BlockPrev);
         assert_eq!(s.selected, s.transcript.items.len() - 2);
@@ -4430,7 +4431,7 @@ mod tests {
         let at = |s: &UiState, from: &str| s.transcript.items.iter().position(|i| i.linked_session() == Some(from)).unwrap();
         let first = at(&s, "main-0001-aaaa");
         assert!(s.transcript.is_turn_start(first) && !s.transcript.is_turn_start(first + 1), "첫 받은 글만 턴을 연다");
-        s.focus = crate::keymap::Focus::Transcript;
+        s.focus = crate::keymap::WinName::TRANSCRIPT;
         s.selected = at(&s, "sub-0002-bbbb");
         assert_eq!(s.handle(Action::BlockToggle), Some(Effect::SwitchSession("sub-0002-bbbb".into())), "Enter로 보낸 세션에");
         s.selected = at(&s, "gone-0003-cccc");
@@ -4473,7 +4474,7 @@ mod tests {
         let at = s.transcript.items.iter().position(|i| matches!(i, Item::Output(o) if o.kind == AgentOutputKind::PeerMessage)).unwrap();
         assert!(s.transcript.is_turn_start(at), "받은 글은 턴을 연다 ([[ ]])");
         assert_eq!(item_source(&s.transcript.items[at], CWD).as_deref(), Some("**ping** from alpha\n\n둘째 문단"), "블록 원문은 받은 글 그대로");
-        s.focus = crate::keymap::Focus::Transcript;
+        s.focus = crate::keymap::WinName::TRANSCRIPT;
         s.selected = at;
         s.handle(Action::BlockToggle);
         let scr = screen(&mut s, 100, 60);
@@ -4566,7 +4567,7 @@ mod tests {
         let rows: Vec<&str> = scr.lines().map(str::trim_end).collect();
         assert!(rows.contains(&"    ⇢ sub 709180e8 \"w를 맡아 줘\" · 도는 중 · 우편함 1") && rows.contains(&"    ⇢ 세션 gone-000 · 세션 목록에 없다"), "기다리기는 세션마다 한 줄, 여럿이면 (Enter) 없이\n{scr}");
         assert!(scr.contains("→ inbound is refuse"), "실패면 오류 첫 줄 그대로\n{scr}");
-        s.focus = crate::keymap::Focus::Transcript;
+        s.focus = crate::keymap::WinName::TRANSCRIPT;
         s.selected = spawn;
         assert_eq!(s.handle(Action::BlockToggle), Some(Effect::SwitchSession("709180e8-2cfb-4bfc".into())), "Enter로 띄운 sub에");
         s.selected = wait;
@@ -4883,7 +4884,7 @@ mod tests {
             bg_task("a1", "local_agent", Some("general-purpose"), "Review", Some("toolu_a"), None),
         ]));
         s.handle(Action::TasksJump);
-        assert_eq!((s.focus, s.selected), (Focus::Transcript, b), "첫 작업의 블록");
+        assert_eq!((s.focus, s.selected), (WinName::TRANSCRIPT, b), "첫 작업의 블록");
         s.handle(Action::TasksJump);
         assert_eq!(s.selected, a, "블록을 못 찾는 작업은 건너뛴다");
         s.handle(Action::TasksJump);
@@ -5207,7 +5208,7 @@ mod tests {
         let second = s.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, Item::User { .. })).nth(1).map(|(i, _)| i).unwrap();
         let hit = search_hit(Some(s.transcript.seqs[second]), "암호가 뭐였지? 단어 하나로만 답해.", "뭐였지");
         assert_eq!(s.goto_hit(&hit), HitOutcome::Done);
-        assert_eq!(s.focus, Focus::Transcript, "대화 창으로");
+        assert_eq!(s.focus, WinName::TRANSCRIPT, "대화 창으로");
         assert_eq!(s.body.item_of(s.body.cursor()), second, "그 메시지 블록");
         assert!(s.body.text()[s.body.cursor()..].starts_with("뭐였지"), "찾은 말 위: {:?}", &s.body.text()[s.body.cursor()..]);
         let l = s.last_search.clone().expect("찾은 말이 / 찾는 글이 된다");
@@ -5277,7 +5278,7 @@ mod tests {
         let _ = screen(&mut s, 100, 40);
         let second = s.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, Item::User { .. })).nth(1).map(|(i, _)| i).unwrap();
         assert_eq!(s.goto_hit(&search_hit(Some(s.transcript.seqs[second]), "뭐였지", "뭐였지")), HitOutcome::Done);
-        assert_eq!((s.focus, s.selected), (Focus::Transcript, second));
+        assert_eq!((s.focus, s.selected), (WinName::TRANSCRIPT, second));
     }
 
     #[test]
@@ -5332,7 +5333,7 @@ mod tests {
         }
         t.try_pending_hit();
         assert_eq!(t.pending_hit, None, "다 받으면 간다");
-        assert_eq!(t.focus, Focus::Transcript);
+        assert_eq!(t.focus, WinName::TRANSCRIPT);
         // 그 seq가 그 세션에 없으면 알리고 그만둔다
         let mut u = UiState::new("cccccccc-3".into(), CWD.into(), None);
         let mut far = search_hit(Some(99), "x", "x");
@@ -5362,13 +5363,13 @@ mod tests {
         s.try_pending_hit();
         assert_eq!(s.pending_hit, None, "기다리지 않는다");
         assert!(s.live_notices(1)[0].contains("보드를 읽지 못해") && s.live_notices(1)[0].contains("board.md를 읽지 못했다"), "{:?}", s.live_notices(1));
-        assert_ne!(s.focus, Focus::Board);
+        assert_ne!(s.focus, WinName::BOARD);
         s.board_err = None;
         s.pending_hit = Some(hit.clone());
         s.set_board(Board { items: vec![item("b1", BoardKind::Decision, "결정", false, None), item("b2", BoardKind::Todo, "코끼리 먹이 사기", false, None)], ..Default::default() });
         s.try_pending_hit();
         assert_eq!(s.pending_hit, None);
-        assert_eq!(s.focus, Focus::Board, "보드 창으로");
+        assert_eq!(s.focus, WinName::BOARD, "보드 창으로");
         assert!(s.board_pane.open);
         let scr = screen(&mut s, 140, 24);
         assert!(scr.contains("❯ ○ 코끼리 먹이 사기"), "그 항목에 커서: {scr}");
@@ -5402,7 +5403,7 @@ mod tests {
         s.search_all.close();
         // 입력창 (normal)
         let mut s = normal_drawn("multiturn");
-        s.focus = Focus::Input;
+        s.focus = WinName::INPUT;
         s.input.set_text("porchr 검색 화면");
         s.input.set_cursor("porchr ".len());
         s.handle(Action::SearchSessionsWord);
@@ -5431,7 +5432,7 @@ mod tests {
         s.check_pending_hit(s.transcript.last_seq);
         s.try_pending_hit();
         assert_eq!(s.pending_hit, None);
-        assert_eq!((s.focus, s.body.item_of(s.body.cursor())), (Focus::Transcript, second), "그 메시지 블록");
+        assert_eq!((s.focus, s.body.item_of(s.body.cursor())), (WinName::TRANSCRIPT, second), "그 메시지 블록");
         assert_eq!(s.body.item_start(second), Some(s.body.cursor()), "블록 처음");
         assert!(s.last_search.is_none(), "찾는 글은 바꾸지 않는다");
     }
@@ -5455,7 +5456,7 @@ mod tests {
                     assert_eq!(a.goto_hit(&hit), crate::jump::HitOutcome::Done, "{name} 블록 {i} {word}");
                     // 세션 안 / 쪽: 앞 블록을 다 펴고(접힌 곳도 찾으니까) 그 끝으로 가서 앞으로 찾는다
                     let mut b = normal_drawn(name);
-                    b.focus = Focus::Transcript;
+                    b.focus = WinName::TRANSCRIPT;
                     b.transcript.items[i - 1].open_full();
                     rebuild_body(&mut b);
                     let (_, prev_end) = b.body.item_range(i - 1).unwrap();
@@ -5561,7 +5562,7 @@ mod tests {
         // 거르기 줄이 없는 창의 터미널 커서는 커서 줄의 ❯ 자리 (아래 창이 정한 자리에 남지 않는다, porchr-ui#7 검토 R2)
         use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let k = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
-        s.focus = Focus::Input;
+        s.focus = WinName::INPUT;
         s.overlay_key(&k('j'));
         s.overlay_key(&k('ㅓ'));
         let mut t = Terminal::new(TestBackend::new(120, 30)).unwrap();
@@ -5642,7 +5643,7 @@ mod tests {
         assert_eq!(tree_width(&s, 100), 60, "화면 폭의 60%까지");
         s.handle(Action::TreeToggleWidth);
         assert_eq!(tree_width(&s, 160), s.tree.width, "다시 누르면 옵션 폭");
-        s.focus = Focus::Input;
+        s.focus = WinName::INPUT;
         s.handle(Action::TreeToggleWidth);
         assert!(!s.tree.wide, "트리 밖에서는 안 먹는다");
     }
@@ -5671,7 +5672,7 @@ mod tests {
         assert!(line_style.add_modifier.is_empty() || cur.add_modifier.contains(line_style.add_modifier), "{cur:?}");
         assert_eq!(cur.bg, line_style.bg.or(cur.bg));
         assert_ne!(cur, other, "다른 줄은 칠하지 않는다");
-        s.focus = Focus::Input;
+        s.focus = WinName::INPUT;
         let (cur, other) = paint(&mut s);
         assert_eq!(cur, other, "포커스가 없으면 칠하지 않는다");
         assert_ne!(hl(Hl::TreeCurrent).fg, hl(Hl::TreeFolder).fg, "지금 세션과 폴더는 다른 색");
@@ -5686,7 +5687,7 @@ mod tests {
         with_sessions(&mut s);
         // 넓으면 왼쪽에 붙는다: 화면 맨 위부터 맨 아래까지, 머리줄은 오른쪽 칸 안
         s.handle(Action::TreeToggle);
-        assert_eq!(s.focus, Focus::Tree);
+        assert_eq!(s.focus, WinName::TREE);
         assert!(s.spinning(), "트리에 도는 세션이 보이면 도는 아이콘 때문에 다시 그린다 (idle 세션이어도)");
         let scr = screen(&mut s, 120, 20);
         let lines: Vec<&str> = scr.lines().collect();
@@ -5729,7 +5730,7 @@ mod tests {
         assert!(scr.lines().next().unwrap().starts_with("┌ 세션 3개"), "{scr}");
         assert!(scr.lines().nth(1).unwrap().contains("│  ▾ /w (3)"), "{scr}");
         assert_eq!(s.handle(Action::WindowRight), None);
-        assert!(!s.tree.open && s.focus != Focus::Tree, "떠 있는 트리는 나가면 닫힌다");
+        assert!(!s.tree.open && s.focus != WinName::TREE, "떠 있는 트리는 나가면 닫힌다");
         assert!(!screen(&mut s, 80, 20).contains("세션 3개"));
     }
 
@@ -6019,7 +6020,7 @@ mod tests {
         s.transcript.items.push(Item::Tool(t));
         s.transcript.seqs.push(1);
         s.transcript.last_seq = 1;
-        s.focus = Focus::Transcript;
+        s.focus = WinName::TRANSCRIPT;
         s.selected = 0;
         // Enter·za: 접힘 → 앞 30줄 (숨은 입력 칸은 아직)
         s.handle(Action::BlockToggle);
@@ -6096,7 +6097,7 @@ mod tests {
         let mut s = tools_state();
         s.hide_tools = true;
         let _ = screen(&mut s, 80, 30);
-        s.focus = Focus::Transcript;
+        s.focus = WinName::TRANSCRIPT;
         s.selected = 0;
         s.handle(Action::BlockNext);
         assert_eq!(s.selected, 1, "자리 줄이 한 블록");
@@ -6126,7 +6127,7 @@ mod tests {
         s.hide_tools = true;
         s.vi_normal = true;
         let _ = screen(&mut s, 80, 30);
-        s.set_focus(Focus::Transcript);
+        s.set_focus(WinName::TRANSCRIPT);
         // 도는 명령(3)에서 { 는 자리 줄(1)로, 한 번 더면 사용자 글(0)로 (덮인 블록 2에서 멈추지 않는다)
         s.body.goto_item(3);
         s.handle(Action::BlockPrev);
@@ -6177,7 +6178,7 @@ mod tests {
         s.hide_tools = true;
         s.vi_normal = true;
         let _ = screen(&mut s, 80, 30);
-        s.set_focus(Focus::Transcript);
+        s.set_focus(WinName::TRANSCRIPT);
         s.body.goto_item(0);
         s.search_open(false, None);
         for c in "읽기 둘".chars() {
@@ -6230,7 +6231,7 @@ mod tests {
         assert!(scr.contains("· system/task_notification  This agent's report"), "작업 알림은 흐린 한 줄, 이름표는 원래 종류 그대로\n{scr}");
         assert!(!scr.contains("porchr가 claude에 더한 것"), "agent_launch는 화면에 두지 않는다\n{scr}");
         let agent = s.transcript.items.iter().position(|i| matches!(i, Item::Tool(t) if t.name.as_deref() == Some("Agent"))).unwrap();
-        s.focus = Focus::Transcript;
+        s.focus = WinName::TRANSCRIPT;
         s.selected = agent;
         // 30줄: 안쪽 것마다 한 줄
         s.handle(Action::BlockToggle);
@@ -6307,7 +6308,7 @@ mod tests {
         let mut s = UiState::new("s".into(), CWD.into(), None);
         s.transcript.suggestion = Some("x".into());
         s.vi_normal = true;
-        s.focus = Focus::Transcript;
+        s.focus = WinName::TRANSCRIPT;
         assert!(!s.completion_applies(Compl::AcceptGhost));
     }
 
@@ -6434,7 +6435,7 @@ mod tests {
         s.handle(Action::BoardPreview);
         let scr = screen(&mut s, 140, 24);
         assert!(scr.contains("▌ ❯ 암호가 뭐였지?"), "미리 보기 블록에 막대\n{scr}");
-        assert_eq!(s.focus, Focus::Board);
+        assert_eq!(s.focus, WinName::BOARD);
         // a: 더하기 창 (가운데 위쪽, 커서 칸)
         s.handle(Action::BoardAdd);
         s.board_edit.as_mut().unwrap().input.set_text("새 결정\n자세히 줄");
@@ -6492,18 +6493,18 @@ mod tests {
         s.handle(Action::BoardPreview);
         assert!(screen(&mut s, 140, 12).contains(&format!("▌ {first}")));
         s.handle(Action::WindowLeft);
-        assert_eq!(s.focus, Focus::Input);
+        assert_eq!(s.focus, WinName::INPUT);
         s.input.insert_str("보드를 보며 쓰는 중");
         let scr = screen(&mut s, 140, 12);
         assert!(scr.contains(&format!("▌ {first}")) && scr.contains("보드를 보며 쓰는 중"), "입력창으로 가도 미리 본 블록에 남는다\n{scr}");
         // 대화 창에 들어가면 그 블록으로 (미리 보기는 끝)
-        s.set_focus(Focus::Transcript);
+        s.set_focus(WinName::TRANSCRIPT);
         assert_eq!((s.selected, s.peek), (0, None));
         // Enter로 원래 메시지에 간 뒤 입력창으로 가도 그 자리를 지킨다
-        s.set_focus(Focus::Board);
+        s.set_focus(WinName::BOARD);
         s.handle(Action::BoardOpen);
         screen(&mut s, 140, 12);
-        s.set_focus(Focus::Input);
+        s.set_focus(WinName::INPUT);
         let scr = screen(&mut s, 140, 12);
         assert!(scr.contains(first) && !s.body_follow, "Enter 뒤 입력창으로 가도 화면이 맨 아래로 가지 않는다\n{scr}");
         // 보내면 다시 맨 아래 (새 답을 따라간다)

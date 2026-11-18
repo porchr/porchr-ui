@@ -430,8 +430,8 @@ impl App {
     /// 입력창을 켜 두나 (`--input`, `[ui] input`). 숨기면 대화 창에서 시작한다
     pub fn set_input_shown(&mut self, shown: bool) {
         self.state.input_shown = shown;
-        if !shown && self.state.focus == crate::keymap::Focus::Input {
-            self.state.set_focus(crate::keymap::Focus::Transcript);
+        if !shown && self.state.focus == crate::keymap::WinName::INPUT {
+            self.state.set_focus(crate::keymap::WinName::TRANSCRIPT);
         }
     }
 

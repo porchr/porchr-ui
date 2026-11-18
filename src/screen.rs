@@ -138,7 +138,7 @@ pub fn place(v: Viewport, p: Place, count: Option<usize>, op: bool) -> usize {
 // ---- 입력창·본문에 쓰기 ----
 
 use crate::edit::{self, Cmd, Motion};
-use crate::keymap::Focus;
+use crate::keymap::WinName;
 use crate::state::UiState;
 
 impl UiState {
@@ -210,7 +210,7 @@ impl UiState {
             Motion::WindowBottom => Place::Bottom,
             m => return m,
         };
-        let (text, start) = if self.focus == Focus::Transcript {
+        let (text, start) = if self.focus == WinName::TRANSCRIPT {
             let v = self.body_viewport();
             let r = place(v, p, count, op);
             (self.body.text(), self.body.rows.get(r).map(|r| r.start).unwrap_or(0))
@@ -227,8 +227,8 @@ impl UiState {
     /// 지금 창의 글과 커서 (입력창, 대화 창의 글자 커서)
     fn text_here(&self) -> Option<(&str, usize)> {
         match self.focus {
-            Focus::Input => Some((self.input.text(), self.input.cursor())),
-            Focus::Transcript if self.body_cursor() && !self.body.is_empty() => Some((self.body.text(), self.body.cursor())),
+            WinName::INPUT => Some((self.input.text(), self.input.cursor())),
+            WinName::TRANSCRIPT if self.body_cursor() && !self.body.is_empty() => Some((self.body.text(), self.body.cursor())),
             _ => None,
         }
     }

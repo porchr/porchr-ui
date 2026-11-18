@@ -432,7 +432,7 @@ async fn run(
                             && !app.state.board_edit_paste(&text)
                             && !app.state.rename_paste(&text)
                             && !app.state.ask_paste(&text)
-                            && app.state.focus == keymap::Focus::Input
+                            && app.state.focus == keymap::WinName::INPUT
                         {
                             app.state.paste(&text);
                             // 붙여 넣은 글로는 자동완성 메뉴를 띄우지 않는다

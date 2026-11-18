@@ -5,7 +5,7 @@ use crate::ask::{AskState, Outcome, SETTLE};
 use crate::body::Body;
 use crate::edit::{Cmd, Motion, Operator, Register, TextObj, VisualKind};
 use crate::input::TextInput;
-use crate::keymap::{default_key, Action, Focus, KeyResult};
+use crate::keymap::{default_key, Action, WinName, KeyResult};
 use crate::model::{Ask, Item, Transcript};
 use crate::overlay::{Confirm, ConfirmOutcome, ListKind, ListRow, ListView, WhichKey};
 use crate::sessions::{Picker, PickerOutcome, Sessions};
@@ -190,7 +190,7 @@ pub struct UiState {
     pub requested_mode: Option<String>,
     pub transcript: Transcript,
     pub input: TextInput,
-    pub focus: Focus,
+    pub focus: WinName,
     /// 대화 창에서 고른 블록. 플러그인의 글자 커서 모드(normal·visual)에서는 본문 커서가 있는 블록이다
     pub selected: usize,
     /// 대화 창 맨 위 줄 (view가 정한다)
@@ -209,7 +209,7 @@ pub struct UiState {
     /// 도는 코어와 깐 porchr의 버전이 다르다 (ADR-0029: 업그레이드는 도는 코어를 건드리지 않는다). 에이전트 줄에 늘 보인다
     pub core_gap: Option<porchr_client::VersionGap>,
     /// 답 창으로 옮기기 전의 영역. 답하고 나면 여기로 돌아간다
-    prev_focus: Focus,
+    prev_focus: WinName,
     /// 답 창 (맨 앞의 권한 요청·질문). 없으면 기다리는 것이 없다
     pub ask: Option<AskState>,
     /// 맨 앞 요청이 흐름의 문이면 그 보고 파일의 지금 글 (경로, 글). 승인하기 전에 고치면 그 글이 넘어가서 답 창이 보여 준다 (로드맵 P4-3b 검토 R2).
@@ -224,14 +224,14 @@ pub struct UiState {
     /// 세션 트리 (왼쪽, tree.rs). 화면이 좁으면 떠 있는 창으로 뜬다
     pub tree: Tree,
     /// 트리에서 오른쪽(Ctrl+l)으로 나갈 때 돌아갈 창 (트리에 들어오기 전 창)
-    tree_return: Focus,
+    tree_return: WinName,
     /// 맥락 보드 (단계 5-2, board.rs·board_state.rs): 코어가 보낸 보드 (아직 못 읽었으면 None), 읽지 못한 까닭
     pub board: Option<porchr_proto::Board>,
     pub board_err: Option<String>,
     /// 보드 창 (오른쪽, 좁으면 떠 있는 창). 세션을 바꿔도 열림·폭·접은 칸은 그대로 간다
     pub board_pane: crate::board::BoardPane,
     /// 보드에서 왼쪽(Ctrl+h)으로 나갈 때 돌아갈 창
-    pub(crate) board_return: Focus,
+    pub(crate) board_return: WinName,
     /// 보드 더하기·고치기 창 (열려 있으면 모든 키를 먼저 받는다)
     pub board_edit: Option<crate::board::BoardEdit>,
     /// 세션 이름 바꾸기 창 (로드맵 U-a, session_edit.rs)
@@ -379,7 +379,7 @@ impl UiState {
             requested_mode,
             transcript: Transcript::default(),
             input: TextInput::default(),
-            focus: Focus::Input,
+            focus: WinName::INPUT,
             selected: 0,
             scroll: 0,
             body: Body::default(),
@@ -390,18 +390,18 @@ impl UiState {
             usage: Default::default(),
             git_branch: Default::default(),
             core_gap: None,
-            prev_focus: Focus::Input,
+            prev_focus: WinName::INPUT,
             ask: None,
             gate_file: None,
             ask_settle: SETTLE,
             md_cache: Default::default(),
             sessions: Sessions::default(),
             picker: None,
-            tree_return: Focus::Input,
+            tree_return: WinName::INPUT,
             board: None,
             board_err: None,
             board_pane: Default::default(),
-            board_return: Focus::Input,
+            board_return: WinName::INPUT,
             board_edit: None,
             rename: None,
             sessions_dir: None,
@@ -486,8 +486,8 @@ impl UiState {
     pub fn set_input_from_editor(&mut self, text: String) {
         self.input_shown = true;
         self.visual_stop();
-        if self.focus != Focus::Input {
-            self.set_focus(Focus::Input);
+        if self.focus != WinName::INPUT {
+            self.set_focus(WinName::INPUT);
         }
         self.input.replace_all(text, self.vi_normal);
     }
@@ -533,7 +533,7 @@ impl UiState {
         };
         // dgn cgn: 찾은 곳 (`.`는 다음 찾은 곳에 되풀이한다: 기록하는 것은 텍스트 객체 그대로)
         if let OpTarget::TextObj(TextObj::Match { forward }) = target {
-            if self.focus != Focus::Input {
+            if self.focus != WinName::INPUT {
                 return None;
             }
             let (s, e) = self.match_range(forward, false)?;
@@ -545,7 +545,7 @@ impl UiState {
             return self.yanked(reg);
         }
         // 본문은 읽기 전용: 복사(y)만
-        if self.focus == Focus::Transcript && op == Operator::Yank {
+        if self.focus == WinName::TRANSCRIPT && op == Operator::Yank {
             let reg = match target {
                 OpTarget::Motion(m) => self.body.yank_motion(m, count),
                 OpTarget::TextObj(o) => self.body.yank_textobj(o, count),
@@ -555,7 +555,7 @@ impl UiState {
             self.sync_selected();
             return self.yanked(reg);
         }
-        if self.focus != Focus::Input {
+        if self.focus != WinName::INPUT {
             return None;
         }
         let (reg, insert) = match target {
@@ -582,7 +582,7 @@ impl UiState {
     /// 지금 창의 visual 고르기 (입력창이나 대화 창)
     pub fn visual(&self) -> Option<VisualKind> {
         match self.focus {
-            Focus::Transcript => self.body.visual(),
+            WinName::TRANSCRIPT => self.body.visual(),
             _ => self.input.visual(),
         }
     }
@@ -590,7 +590,7 @@ impl UiState {
     /// visual 고르기를 지금 창에서 시작한다 (이미 고르는 중이면 종류만 바꾼다: v ↔ V)
     pub fn visual_start(&mut self, kind: VisualKind) {
         match self.focus {
-            Focus::Transcript => self.body.visual_start(kind),
+            WinName::TRANSCRIPT => self.body.visual_start(kind),
             _ => self.input.visual_start(kind),
         }
     }
@@ -603,7 +603,7 @@ impl UiState {
     /// 본문 글자 커서를 쓰는가: 대화 창에 있고 플러그인의 글을 받지 않는 모드(normal·visual)일 때.
     /// 내장 키맵(모드 없음)은 전처럼 블록 단위로만 움직인다 (ADR-0016)
     pub fn body_cursor(&self) -> bool {
-        self.focus == Focus::Transcript && self.vi_normal
+        self.focus == WinName::TRANSCRIPT && self.vi_normal
     }
 
     /// 고른 블록을 본문 커서가 있는 블록으로 맞춘다
@@ -770,11 +770,11 @@ impl UiState {
         }
         let has_pending = !self.transcript.pending.is_empty();
         // 권한 요청·질문이 새로 오면, 입력창이 비어 있을 때만 답 창으로 옮긴다. 쓰던 글이 끊기지 않게
-        if !had_pending && has_pending && self.input.is_empty() && self.focus != Focus::Permission {
+        if !had_pending && has_pending && self.input.is_empty() && self.focus != WinName::PERMISSION {
             self.prev_focus = self.focus;
-            self.focus = Focus::Permission;
+            self.focus = WinName::PERMISSION;
         }
-        if !has_pending && self.focus == Focus::Permission {
+        if !has_pending && self.focus == WinName::PERMISSION {
             self.focus = self.usable(self.prev_focus);
         }
         self.sync_ask();
@@ -831,17 +831,17 @@ impl UiState {
         st.keymap_rows = std::mem::take(&mut self.keymap_rows);
         st.input_shown = self.input_shown;
         if !st.input_shown {
-            st.focus = Focus::Transcript;
+            st.focus = WinName::TRANSCRIPT;
         }
         // 트리에서 ]b·지우기 등으로 바꿨으면 트리에 남는다 (Enter로 열면 tree.open이 먼저 대화 쪽으로 옮겨 둔다).
         // 커서는 그대로 둔다: 지운 뒤에는 지운 자리 가까이에 있어야 이어서 지우기 편하다
-        if self.focus == Focus::Tree && st.tree.open {
+        if self.focus == WinName::TREE && st.tree.open {
             st.tree_return = st.focus;
-            st.focus = Focus::Tree;
+            st.focus = WinName::TREE;
         }
-        if self.focus == Focus::Board && st.board_pane.open {
+        if self.focus == WinName::BOARD && st.board_pane.open {
             st.board_return = st.focus;
-            st.focus = Focus::Board;
+            st.focus = WinName::BOARD;
         }
         st.prev_session = Some(self.session_id.clone()).filter(|old| *old != info.session_id).or_else(|| self.prev_session.take());
         // 찾기는 vim처럼 하나 (마지막으로 찾은 것, 지난 찾기, 칠하기). 마크는 세션마다
@@ -1083,7 +1083,7 @@ impl UiState {
 
     /// 답 창이 포커스를 가졌을 때 먼저 받는 키 (플러그인 키맵보다 먼저). 쓰지 않는 키면 None
     pub fn ask_key(&mut self, key: &KeyEvent) -> Option<Vec<Effect>> {
-        if self.focus != Focus::Permission {
+        if self.focus != WinName::PERMISSION {
             return None;
         }
         let ask = self.transcript.pending.first()?.clone();
@@ -1093,7 +1093,7 @@ impl UiState {
             Outcome::Handled => Some(vec![]),
             Outcome::Effect(e) => Some(vec![e]),
             Outcome::Leave => {
-                let back = if self.prev_focus == Focus::Permission { Focus::Input } else { self.prev_focus };
+                let back = if self.prev_focus == WinName::PERMISSION { WinName::INPUT } else { self.prev_focus };
                 self.focus = self.usable(back);
                 Some(vec![])
             }
@@ -1102,7 +1102,7 @@ impl UiState {
 
     /// 답 창에 글을 쓰는 중이면 붙여 넣는다
     pub fn ask_paste(&mut self, text: &str) -> bool {
-        self.focus == Focus::Permission && self.ask.as_mut().is_some_and(|a| a.paste(text))
+        self.focus == WinName::PERMISSION && self.ask.as_mut().is_some_and(|a| a.paste(text))
     }
 
 
@@ -1286,33 +1286,33 @@ impl UiState {
         }
     }
 
-    fn focus_order(&self) -> Vec<Focus> {
+    fn focus_order(&self) -> Vec<WinName> {
         // 화면 아래에서 위로 (입력창 → 답 창 → 대화 창), 그다음 곁 창. 답 창에서 Esc로 입력창에 온 뒤 Tab 한 번에 돌아간다
         // (에이전트 줄의 "Tab 답 창으로", 로드맵 6-3 T7)
         let mut v = vec![];
         if self.input_shown {
-            v.push(Focus::Input);
+            v.push(WinName::INPUT);
         }
         if !self.transcript.pending.is_empty() {
-            v.push(Focus::Permission);
+            v.push(WinName::PERMISSION);
         }
-        v.push(Focus::Transcript);
+        v.push(WinName::TRANSCRIPT);
         if self.tree.open {
-            v.push(Focus::Tree);
+            v.push(WinName::TREE);
         }
         if self.board_pane.open {
-            v.push(Focus::Board);
+            v.push(WinName::BOARD);
         }
         v
     }
 
     /// 돌아가려는 창이 지금 없으면 대화 창 (트리를 닫았거나, 입력창을 껐거나, 답 창이 없어졌을 때)
-    pub(crate) fn usable(&self, f: Focus) -> Focus {
+    pub(crate) fn usable(&self, f: WinName) -> WinName {
         match f {
-            Focus::Tree if !self.tree.open => Focus::Transcript,
-            Focus::Board if !self.board_pane.open => Focus::Transcript,
-            Focus::Input if !self.input_shown => Focus::Transcript,
-            Focus::Permission if self.transcript.pending.is_empty() => Focus::Transcript,
+            WinName::TREE if !self.tree.open => WinName::TRANSCRIPT,
+            WinName::BOARD if !self.board_pane.open => WinName::TRANSCRIPT,
+            WinName::INPUT if !self.input_shown => WinName::TRANSCRIPT,
+            WinName::PERMISSION if self.transcript.pending.is_empty() => WinName::TRANSCRIPT,
             f => f,
         }
     }
@@ -1324,7 +1324,7 @@ impl UiState {
 
     /// 트리를 그리나. 떠 있는 창이면 트리에 있을 때만 보인다
     pub fn tree_visible(&self) -> bool {
-        self.tree.open && (!self.tree_floating() || self.focus == Focus::Tree)
+        self.tree.open && (!self.tree_floating() || self.focus == WinName::TREE)
     }
 
     /// 트리를 열고 지금 세션에 커서를 둔다 (neo-tree가 지금 파일을 보여 주는 것처럼)
@@ -1335,7 +1335,7 @@ impl UiState {
 
     /// 트리에서 대화 쪽(들어오기 전 창)으로 나간다
     fn leave_tree(&mut self) {
-        let back = self.usable(if self.tree_return == Focus::Tree { Focus::Transcript } else { self.tree_return });
+        let back = self.usable(if self.tree_return == WinName::TREE { WinName::TRANSCRIPT } else { self.tree_return });
         self.set_focus(back);
     }
 
@@ -1549,17 +1549,17 @@ impl UiState {
     /// 입력창을 그리나. 켜 두었어도 답 창(권한 요청·질문·계획 승인)이 뜨면 숨긴다.
     /// 입력창에 있는 동안(INSERT로 쓰는 중)은 둔다: 쓰던 글이 손 밑에서 사라지지 않게. Esc 등으로 나가면 숨는다 (ADR-0017)
     pub fn input_visible(&self) -> bool {
-        self.input_shown && (self.transcript.pending.is_empty() || self.focus == Focus::Input)
+        self.input_shown && (self.transcript.pending.is_empty() || self.focus == WinName::INPUT)
     }
 
     /// 위에서 아래로 놓인 창들 (porchr-ui 안 창 이동, ADR-0017). 세션 트리는 그 왼쪽에 위아래 끝까지 있다
-    fn window_column(&self) -> Vec<Focus> {
-        let mut v = vec![Focus::Transcript];
+    fn window_column(&self) -> Vec<WinName> {
+        let mut v = vec![WinName::TRANSCRIPT];
         if !self.transcript.pending.is_empty() {
-            v.push(Focus::Permission);
+            v.push(WinName::PERMISSION);
         }
         if self.input_shown {
-            v.push(Focus::Input);
+            v.push(WinName::INPUT);
         }
         v
     }
@@ -1567,7 +1567,7 @@ impl UiState {
     /// Ctrl+h/j/k/l: porchr-ui 안 옆 창으로. 가장자리면 tmux 패인으로 넘긴다
     fn window_move(&mut self, a: Action) -> Option<Effect> {
         // 맥락 보드는 오른쪽 위아래 끝까지 닿아서 위·아래·오른쪽은 tmux 패인이다 (ADR-0020)
-        if self.focus == Focus::Board {
+        if self.focus == WinName::BOARD {
             if a == Action::WindowLeft {
                 self.leave_board();
                 return None;
@@ -1578,21 +1578,21 @@ impl UiState {
                 _ => 'R',
             }));
         }
-        if a == Action::WindowRight && self.board_pane.open && self.focus != Focus::Tree {
-            self.set_focus(Focus::Board);
+        if a == Action::WindowRight && self.board_pane.open && self.focus != WinName::TREE {
+            self.set_focus(WinName::BOARD);
             return None;
         }
-        if self.focus == Focus::Tree {
+        if self.focus == WinName::TREE {
             // 트리는 위아래 끝까지 닿아서 위·아래·왼쪽은 tmux 패인이다
             if a == Action::WindowRight {
                 self.leave_tree();
                 return None;
             }
         } else if a == Action::WindowLeft && self.tree.open {
-            self.set_focus(Focus::Tree);
+            self.set_focus(WinName::TREE);
             return None;
         }
-        if self.focus == Focus::Tree {
+        if self.focus == WinName::TREE {
             return Some(Effect::TmuxPane(match a {
                 Action::WindowLeft => 'L',
                 Action::WindowDown => 'D',
@@ -1607,9 +1607,9 @@ impl UiState {
             _ => None,
         };
         match target {
-            Some(Focus::Permission) => {
+            Some(WinName::PERMISSION) => {
                 self.prev_focus = self.focus;
-                self.set_focus(Focus::Permission);
+                self.set_focus(WinName::PERMISSION);
                 None
             }
             Some(f) => {
@@ -1637,8 +1637,8 @@ impl UiState {
         self.transcript.running_tool().map(|t| crate::describe::shorten(&t.title, &self.cwd))
     }
 
-    pub fn set_focus(&mut self, f: Focus) {
-        if f == Focus::Transcript && self.focus != Focus::Transcript {
+    pub fn set_focus(&mut self, f: WinName) {
+        if f == WinName::TRANSCRIPT && self.focus != WinName::TRANSCRIPT {
             let so = crate::view::input_scrolloff(self.body_height);
             if let Some(i) = self.peek.take().filter(|i| *i < self.transcript.items.len()) {
                 // 보드에서 미리 보던 블록으로 (대화 창이 그 블록을 보이고 있었다)
@@ -1663,21 +1663,21 @@ impl UiState {
                 }
             }
         }
-        if f == Focus::Tree && self.focus != Focus::Tree {
+        if f == WinName::TREE && self.focus != WinName::TREE {
             self.tree_return = self.focus;
             if !self.tree.open {
                 self.open_tree();
             }
         }
-        if f != Focus::Tree && self.focus == Focus::Tree && self.tree_floating() {
+        if f != WinName::TREE && self.focus == WinName::TREE && self.tree_floating() {
             // 떠 있는 트리는 나가면 닫는다 (neo-tree float와 같다)
             self.tree.open = false;
         }
-        if f == Focus::Board && self.focus != Focus::Board {
+        if f == WinName::BOARD && self.focus != WinName::BOARD {
             self.board_return = self.focus;
             self.board_pane.open = true;
         }
-        if f != Focus::Board && self.focus == Focus::Board {
+        if f != WinName::BOARD && self.focus == WinName::BOARD {
             // 떠 있는 보드는 나가면 닫는다. 미리 보기는 남는다 (보드를 보며 입력창에 쓸 때 대화 창이 그 블록에 있게)
             if self.board_floating() {
                 self.board_pane.open = false;
@@ -1830,11 +1830,11 @@ impl UiState {
             }
             Action::FocusInput => {
                 self.input_shown = true;
-                self.set_focus(Focus::Input);
+                self.set_focus(WinName::INPUT);
             }
             // 대화 창은 읽기 전용 버퍼 (묶음 D-2): 이동·고르기·복사만. 다른 창에서 vim 편집은 먹지 않는다
-            a if a.is_edit() && self.focus == Focus::Transcript => return self.body_edit(a, count),
-            a if a.is_edit() && self.focus != Focus::Input => {}
+            a if a.is_edit() && self.focus == WinName::TRANSCRIPT => return self.body_edit(a, count),
+            a if a.is_edit() && self.focus != WinName::INPUT => {}
             Action::Motion(m) => {
                 if let Some(m) = self.resolve_motion(m) {
                     let jump = m.is_jump() && self.vi_normal;
@@ -1878,8 +1878,8 @@ impl UiState {
                 }
             }
             Action::Edit(c) => return self.edit_cmd(c, count),
-            Action::BlockNext if self.focus == Focus::Permission => self.ask_move(n),
-            Action::BlockPrev if self.focus == Focus::Permission => self.ask_move(-n),
+            Action::BlockNext if self.focus == WinName::PERMISSION => self.ask_move(n),
+            Action::BlockPrev if self.focus == WinName::PERMISSION => self.ask_move(-n),
             // 블록 동작은 대화 창에서만 (입력창에 있을 때 j/k·Enter가 보이지 않는 블록을 건드리지 않게)
             Action::BlockNext
             | Action::BlockPrev
@@ -1901,7 +1901,7 @@ impl UiState {
             | Action::BlockFoldStart
             | Action::BlockFoldEnd
             | Action::BlockReveal
-                if self.focus != Focus::Transcript => {}
+                if self.focus != WinName::TRANSCRIPT => {}
             // 글자 커서 모드: 커서를 블록 처음으로. `{`는 블록 가운데면 먼저 그 블록 처음으로 (vim 문단 이동처럼)
             Action::BlockNext | Action::BlockPrev if self.body_cursor() && !self.body.is_empty() => {
                 // 숨긴 도구 블록(porchr#9)은 자리 줄 하나로 센다. `{`는 블록 가운데면 먼저 그 블록 처음으로 (vim 문단 이동처럼)
@@ -1979,10 +1979,10 @@ impl UiState {
             Action::AskFocus => {
                 if self.transcript.pending.is_empty() {
                     self.notify(t!("state.no_pending"));
-                } else if self.focus != Focus::Permission {
+                } else if self.focus != WinName::PERMISSION {
                     // 답 창에서 Esc를 누르면 여기로 돌아온다 (Tab으로 들어오면 처음 자리로)
                     self.prev_focus = self.focus;
-                    self.set_focus(Focus::Permission);
+                    self.set_focus(WinName::PERMISSION);
                 }
             }
             Action::SessionPick => {
@@ -1994,12 +1994,12 @@ impl UiState {
             Action::TreeToggle => {
                 if !self.tree.open {
                     self.open_tree();
-                    self.set_focus(Focus::Tree);
-                } else if self.focus == Focus::Tree {
+                    self.set_focus(WinName::TREE);
+                } else if self.focus == WinName::TREE {
                     self.leave_tree();
                     self.tree.open = false;
                 } else if self.tree_floating() {
-                    self.set_focus(Focus::Tree);
+                    self.set_focus(WinName::TREE);
                 } else {
                     self.tree.open = false;
                 }
@@ -2030,7 +2030,7 @@ impl UiState {
             | Action::TreeFork
             | Action::TreeMoveDown
             | Action::TreeMoveUp
-                if self.focus != Focus::Tree => {}
+                if self.focus != WinName::TREE => {}
             Action::TreeDown => self.tree.step(&self.sessions, n),
             Action::TreeUp => self.tree.step(&self.sessions, -n),
             Action::TreeFirst | Action::TreeLast if count.is_some() => self.tree.goto(&self.sessions, n as usize - 1),
@@ -2154,15 +2154,15 @@ impl UiState {
             Action::InputToggle => {
                 self.input_shown = !self.input_shown;
                 if self.input_shown {
-                    self.set_focus(Focus::Input);
-                } else if self.focus == Focus::Input {
-                    self.set_focus(Focus::Transcript);
+                    self.set_focus(WinName::INPUT);
+                } else if self.focus == WinName::INPUT {
+                    self.set_focus(WinName::TRANSCRIPT);
                 }
             }
             // 글을 받는 모드로 바꾸는 일은 플러그인 호스트가 한다 (plugin.rs)
             Action::InputOpen => {
                 self.input_shown = true;
-                self.set_focus(Focus::Input);
+                self.set_focus(WinName::INPUT);
             }
             Action::WindowLeft | Action::WindowDown | Action::WindowUp | Action::WindowRight => return self.window_move(a),
             Action::Cancel => return Some(Effect::Cancel),
@@ -2346,23 +2346,23 @@ mod tests {
     fn builtin_tab_goes_from_input_to_the_ask_window_first() {
         let mut s = fresh();
         up_to_first_permission(&mut s);
-        assert_eq!(s.focus, Focus::Permission);
+        assert_eq!(s.focus, WinName::PERMISSION);
         press(&mut s, key(KeyCode::Esc));
-        assert_eq!(s.focus, Focus::Input, "Esc는 오기 전 창(입력창)으로");
+        assert_eq!(s.focus, WinName::INPUT, "Esc는 오기 전 창(입력창)으로");
         assert_eq!(s.key_name(Action::AskFocus), Some("Tab"), "에이전트 줄 안내는 'Tab 답 창으로'");
         press(&mut s, key(KeyCode::Tab));
-        assert_eq!(s.focus, Focus::Permission, "Tab 한 번에 답 창");
+        assert_eq!(s.focus, WinName::PERMISSION, "Tab 한 번에 답 창");
         press(&mut s, key(KeyCode::Tab));
-        assert_eq!(s.focus, Focus::Transcript, "화면 아래에서 위로: 입력창 → 답 창 → 대화 창");
+        assert_eq!(s.focus, WinName::TRANSCRIPT, "화면 아래에서 위로: 입력창 → 답 창 → 대화 창");
         press(&mut s, KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
-        assert_eq!(s.focus, Focus::Permission, "Shift+Tab은 거꾸로");
+        assert_eq!(s.focus, WinName::PERMISSION, "Shift+Tab은 거꾸로");
     }
 
     #[test]
     fn permission_takes_focus_only_when_input_is_empty() {
         let mut s = fresh();
         up_to_first_permission(&mut s);
-        assert_eq!(s.focus, Focus::Permission);
+        assert_eq!(s.focus, WinName::PERMISSION);
         for c in "abcyㅛ".chars() {
             assert!(press(&mut s, key(KeyCode::Char(c))).is_empty(), "글자는 답이 아니다 (y·ㅛ도)");
         }
@@ -2376,13 +2376,13 @@ mod tests {
         let mut s = fresh();
         typing(&mut s, "쓰는 중");
         up_to_first_permission(&mut s);
-        assert_eq!(s.focus, Focus::Input, "쓰던 글이 있으면 포커스를 뺏지 않는다");
+        assert_eq!(s.focus, WinName::INPUT, "쓰던 글이 있으면 포커스를 뺏지 않는다");
         press(&mut s, key(KeyCode::Tab));
-        assert_eq!(s.focus, Focus::Permission, "Tab 한 번에 답 창 (입력창 다음이 답 창)");
+        assert_eq!(s.focus, WinName::PERMISSION, "Tab 한 번에 답 창 (입력창 다음이 답 창)");
         let e = press(&mut s, key(KeyCode::Char('3')));
         assert!(matches!(&e[..], [Effect::RespondPermission { option_id, .. }] if option_id == "reject"), "{e:?}");
         press(&mut s, key(KeyCode::Esc));
-        assert_eq!(s.focus, Focus::Input, "Esc로 원래 영역에");
+        assert_eq!(s.focus, WinName::INPUT, "Esc로 원래 영역에");
         assert_eq!(s.input.text(), "쓰는 중");
     }
 
@@ -2452,7 +2452,7 @@ mod tests {
         press(&mut s, key(KeyCode::Esc));
         assert!(s.picker.is_none());
         press(&mut s, ctrl('t'));
-        assert!(s.tree.open && s.focus == Focus::Tree, "Ctrl+T 세션 트리 (열면 트리로)");
+        assert!(s.tree.open && s.focus == WinName::TREE, "Ctrl+T 세션 트리 (열면 트리로)");
     }
 
     #[test]
@@ -2538,7 +2538,7 @@ mod tests {
         assert!(matches!(s.handle(Action::PermissionDeny), Some(Effect::RespondPermission { option_id, .. }) if option_id == "reject"));
         s.handle(Action::FocusInput);
         s.handle(Action::AskFocus);
-        assert_eq!(s.focus, Focus::Permission);
+        assert_eq!(s.focus, WinName::PERMISSION);
     }
 
     #[test]
@@ -2549,9 +2549,9 @@ mod tests {
         for ev in &evs[..resolved] {
             s.apply_event(ev);
         }
-        assert_eq!(s.focus, Focus::Permission);
+        assert_eq!(s.focus, WinName::PERMISSION);
         s.apply_event(&evs[resolved]);
-        assert_eq!(s.focus, Focus::Input, "답하고 나면 원래 영역으로");
+        assert_eq!(s.focus, WinName::INPUT, "답하고 나면 원래 영역으로");
         assert!(!s.apply_event(&evs[resolved]), "이미 본 이벤트");
     }
 
@@ -2573,7 +2573,7 @@ mod tests {
             s.apply_event(&ev);
         }
         s.handle_key(&key(KeyCode::Tab));
-        assert_eq!(s.focus, Focus::Transcript);
+        assert_eq!(s.focus, WinName::TRANSCRIPT);
         let last = s.transcript.items.len() - 1;
         assert_eq!(s.selected, last);
         s.handle_key(&key(KeyCode::Home));
@@ -2616,7 +2616,7 @@ mod tests {
         assert_eq!(s.search_all.scope, crate::search_all::Scope::Here);
         press(&mut s, key(KeyCode::Esc));
         assert!(!s.search_all.open, "Esc로 닫는다");
-        assert_eq!(s.focus, Focus::Input, "창을 닫으면 원래 창");
+        assert_eq!(s.focus, WinName::INPUT, "창을 닫으면 원래 창");
         // 세션을 바꿔도 말·범위는 남는다
         let t = s.for_session(&info("t", Idle, 2, 2));
         assert_eq!(t.search_all.query(), "코끼리");
@@ -2630,28 +2630,28 @@ mod tests {
         let mut s = fresh();
         s.sessions.set_all(vec![info("s", Idle, 1, 1), info("t", Idle, 2, 2)]);
         press(&mut s, ctrl('t'));
-        assert_eq!(s.focus, Focus::Tree);
+        assert_eq!(s.focus, WinName::TREE);
         // 줄: [/w], t, s (최근에 만든 것이 위). 커서는 지금 세션 s
         press(&mut s, key(KeyCode::Up));
         assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::SwitchSession("t".into())], "Enter 그 세션으로");
-        assert_eq!(s.focus, Focus::Input, "트리에 오기 전 창으로");
+        assert_eq!(s.focus, WinName::INPUT, "트리에 오기 전 창으로");
         press(&mut s, key(KeyCode::BackTab));
-        assert_eq!(s.focus, Focus::Tree, "Tab 순서에 트리가 들어 있다 (입력창 → 대화 → 트리)");
+        assert_eq!(s.focus, WinName::TREE, "Tab 순서에 트리가 들어 있다 (입력창 → 대화 → 트리)");
         assert!(press(&mut s, key(KeyCode::Delete)).is_empty());
         assert!(s.confirm.is_some(), "Del은 확인 창");
         assert!(press(&mut s, key(KeyCode::Char('ㅜ'))).is_empty() && s.confirm.is_none(), "한글 상태의 ㅜ도 아니오");
         press(&mut s, key(KeyCode::Delete));
         assert_eq!(press(&mut s, key(KeyCode::Char('ㅛ'))), vec![Effect::DeleteSessions(vec!["t".into()])], "ㅛ도 예");
         press(&mut s, key(KeyCode::Esc));
-        assert_eq!(s.focus, Focus::Input, "트리의 Esc는 입력창");
+        assert_eq!(s.focus, WinName::INPUT, "트리의 Esc는 입력창");
         // 답 창에서 Esc로 돌아갈 창이 트리인데 그사이 트리를 닫았으면 대화 창으로
         assert_eq!(s.handle(Action::WindowLeft), None, "트리가 열려 있으면 왼쪽은 트리");
-        assert_eq!(s.focus, Focus::Tree);
+        assert_eq!(s.focus, WinName::TREE);
         up_to_first_permission(&mut s);
-        assert_eq!(s.focus, Focus::Permission);
+        assert_eq!(s.focus, WinName::PERMISSION);
         s.tree.open = false;
         press(&mut s, key(KeyCode::Esc));
-        assert_eq!(s.focus, Focus::Transcript);
+        assert_eq!(s.focus, WinName::TRANSCRIPT);
         // 트리 동작은 트리에 있을 때만
         s.handle(Action::TreeDelete);
         assert!(s.confirm.is_none());
@@ -2670,7 +2670,7 @@ mod tests {
         assert_eq!(s.handle(Action::NewSubSession), Some(Effect::NewSubSession { parent: "m".into(), cwd: "/w".into() }));
         // 트리: 커서 줄의 main (sub 줄이면 그 main), 폴더 줄은 알리기만
         s.open_tree();
-        s.set_focus(Focus::Tree);
+        s.set_focus(WinName::TREE);
         // 줄: [/w], o, m, s
         assert_eq!(s.handle(Action::TreeNewSub), Some(Effect::NewSubSession { parent: "m".into(), cwd: "/w".into() }));
         s.handle(Action::TreeDown);
@@ -2693,7 +2693,7 @@ mod tests {
         assert_eq!(s.handle(Action::SessionFork), Some(Effect::ForkSession { session_id: "s".into(), then_prompt: None }));
         assert_eq!(s.handle(Action::TreeFork), None, "트리 밖에서는 트리 동작을 하지 않는다");
         s.open_tree();
-        s.set_focus(Focus::Tree);
+        s.set_focus(WinName::TREE);
         assert_eq!(s.handle(Action::TreeFork), Some(Effect::ForkSession { session_id: "s".into(), then_prompt: None }), "커서 줄 세션 (처음엔 지금 세션)");
         s.handle(Action::TreeFirst);
         assert_eq!(s.handle(Action::TreeFork), None, "폴더 줄");
@@ -2709,7 +2709,7 @@ mod tests {
     #[test]
     fn folder_window_takes_every_key_first_and_its_answer_is_a_new_session() {
         let mut s = fresh();
-        assert!(matches!(crate::keymap::default_key(Focus::Input, &ctrl('n'), true), KeyResult::Action(Action::NewSession)), "내장 Ctrl+N은 그대로 (지금 폴더에 바로)");
+        assert!(matches!(crate::keymap::default_key(WinName::INPUT, &ctrl('n'), true), KeyResult::Action(Action::NewSession)), "내장 Ctrl+N은 그대로 (지금 폴더에 바로)");
         assert_eq!(s.handle(Action::NewSessionFolder), None);
         assert!(s.folder_pick.is_some());
         for c in "/".chars() {

@@ -7,10 +7,10 @@
 //! 내장 키맵은 사용자 tmux가 prefix 없이 잡는 키(Ctrl+h/j/k/l, Ctrl+\, Ctrl+Shift+h/l/c)와 prefix(Ctrl+B)를 쓰지 않는다
 //! (ADR-0015). 플러그인은 normal 계열 모드에 Ctrl+h/j/k/l을 묶는다 (ADR-0017, 사용자 tmux `is_vim`에 porchr-ui).
 //! 입력창의 Ctrl+J(줄바꿈)는 사용자 tmux에서는 오지 않지만 Alt+Enter·Shift+Enter가 있다.
-//! 답 창(권한 요청·질문)의 키는 ask.rs가 플러그인 키맵보다 먼저 받는다. 여기 `Focus::Permission`은 답 창이 쓰지 않은 키다.
-//! 세션 트리(`Focus::Tree`, 묶음 C)의 내장 키는 ↑↓ ←(접기) →(펴기) PgUp PgDn(반 화면) H(모든 세션 ↔ 띄운 폴더 아래)
+//! 답 창(권한 요청·질문)의 키는 ask.rs가 플러그인 키맵보다 먼저 받는다. 여기 `WinName::PERMISSION`은 답 창이 쓰지 않은 키다.
+//! 세션 트리(`WinName::TREE`, 묶음 C)의 내장 키는 ↑↓ ←(접기) →(펴기) PgUp PgDn(반 화면) H(모든 세션 ↔ 띄운 폴더 아래)
 //! Home End Enter Del Esc뿐이다 (여러 개 고르기는 플러그인 키맵으로).
-//! 맥락 보드(`Focus::Board`, 단계 5-2)도 같다: Ctrl+P 열기/닫기, 보드에서 ↑↓ Home End PgUp PgDn Enter Del Esc (더하기·고치기는 플러그인 키맵으로).
+//! 맥락 보드(`WinName::BOARD`, 단계 5-2)도 같다: Ctrl+P 열기/닫기, 보드에서 ↑↓ Home End PgUp PgDn Enter Del Esc (더하기·고치기는 플러그인 키맵으로).
 //! 세션 찾기 창(단계 6-2)은 Ctrl+F로 연다. 창 안의 키(↑↓·Ctrl+N/P·Enter·Esc·Ctrl+T)는 창이 먼저 받는다 (search_all.rs).
 
 use crate::complete::Compl;
@@ -18,55 +18,19 @@ use crate::edit::{Cmd, Motion, Operator, TextObj};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::borrow::Cow;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Focus {
-    Input,
-    Transcript,
-    Permission,
-    /// 세션 트리 (왼쪽, 묶음 C)
-    Tree,
-    /// 맥락 보드 (오른쪽, 단계 5-2)
-    Board,
-}
-
-impl Focus {
-    /// 플러그인 API에서 쓰는 이름 (`porchr.state().focus`, 창 전용 키맵의 `win`)
-    pub fn name(self) -> &'static str {
-        match self {
-            Focus::Input => "input",
-            Focus::Transcript => "transcript",
-            Focus::Permission => "permission",
-            Focus::Tree => "tree",
-            Focus::Board => "board",
-        }
-    }
-
-    pub fn from_name(name: &str) -> Option<Focus> {
-        [Focus::Input, Focus::Transcript, Focus::Permission, Focus::Tree, Focus::Board].into_iter().find(|f| f.name() == name)
-    }
-
-    /// 키맵 목록에 보일 이름
-    pub fn label(self) -> Cow<'static, str> {
-        match self {
-            Focus::Input => t!("keymap.win_input"),
-            Focus::Transcript => t!("keymap.win_transcript"),
-            Focus::Permission => t!("keymap.win_permission"),
-            Focus::Tree => t!("keymap.win_tree"),
-            Focus::Board => t!("keymap.win_board"),
-        }
-    }
-}
+/// 포커스는 창 이름이다 (로드맵 UP-2a1, wins.rs). 창 전용 키맵(`win=`)·`mode.define{focus}`도 같은 이름
+pub use crate::wins::WinName;
 
 /// 내장 키맵 표의 "어디서": 어디서나, 자동완성 창이 떠 있을 때, 그 창
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
     Global,
     Completion,
-    Win(Focus),
+    Win(WinName),
 }
 
 impl Place {
-    /// 키맵 목록에 보일 이름 (창이면 `Focus::label`)
+    /// 키맵 목록에 보일 이름 (창이면 `WinName::label`)
     pub fn label(self) -> Cow<'static, str> {
         match self {
             Place::Global => t!("keymap.place_global"),
@@ -859,63 +823,63 @@ pub const BUILTIN: &[(Place, &str, Action)] = &[
     (Place::Global, "Ctrl+C", Action::ClearInput),
     (Place::Global, "Tab", Action::FocusNext),
     (Place::Global, "Shift+Tab", Action::FocusPrev),
-    (Place::Win(Focus::Input), "Enter", Action::Submit),
-    (Place::Win(Focus::Input), "Alt+Enter", Action::Newline),
-    (Place::Win(Focus::Input), "Shift+Enter", Action::Newline),
-    (Place::Win(Focus::Input), "Ctrl+J", Action::Newline),
-    (Place::Win(Focus::Input), "BS", Action::Backspace),
-    (Place::Win(Focus::Input), "Ctrl+H", Action::Backspace),
-    (Place::Win(Focus::Input), "Alt+BS", Action::DeleteWordBack),
-    (Place::Win(Focus::Input), "Ctrl+W", Action::DeleteWordBack),
-    (Place::Win(Focus::Input), "Del", Action::Delete),
-    (Place::Win(Focus::Input), "←", Action::Left),
-    (Place::Win(Focus::Input), "→", Action::Right),
-    (Place::Win(Focus::Input), "Alt+← / Alt+B", Action::Motion(Motion::WordPrev)),
-    (Place::Win(Focus::Input), "Alt+→ / Alt+F", Action::Motion(Motion::WordEndAfter)),
-    (Place::Win(Focus::Input), "Home", Action::Home),
-    (Place::Win(Focus::Input), "Ctrl+A", Action::Home),
-    (Place::Win(Focus::Input), "End", Action::End),
-    (Place::Win(Focus::Input), "Ctrl+E", Action::End),
-    (Place::Win(Focus::Input), "↑", Action::Up),
-    (Place::Win(Focus::Input), "↓", Action::Down),
+    (Place::Win(WinName::INPUT), "Enter", Action::Submit),
+    (Place::Win(WinName::INPUT), "Alt+Enter", Action::Newline),
+    (Place::Win(WinName::INPUT), "Shift+Enter", Action::Newline),
+    (Place::Win(WinName::INPUT), "Ctrl+J", Action::Newline),
+    (Place::Win(WinName::INPUT), "BS", Action::Backspace),
+    (Place::Win(WinName::INPUT), "Ctrl+H", Action::Backspace),
+    (Place::Win(WinName::INPUT), "Alt+BS", Action::DeleteWordBack),
+    (Place::Win(WinName::INPUT), "Ctrl+W", Action::DeleteWordBack),
+    (Place::Win(WinName::INPUT), "Del", Action::Delete),
+    (Place::Win(WinName::INPUT), "←", Action::Left),
+    (Place::Win(WinName::INPUT), "→", Action::Right),
+    (Place::Win(WinName::INPUT), "Alt+← / Alt+B", Action::Motion(Motion::WordPrev)),
+    (Place::Win(WinName::INPUT), "Alt+→ / Alt+F", Action::Motion(Motion::WordEndAfter)),
+    (Place::Win(WinName::INPUT), "Home", Action::Home),
+    (Place::Win(WinName::INPUT), "Ctrl+A", Action::Home),
+    (Place::Win(WinName::INPUT), "End", Action::End),
+    (Place::Win(WinName::INPUT), "Ctrl+E", Action::End),
+    (Place::Win(WinName::INPUT), "↑", Action::Up),
+    (Place::Win(WinName::INPUT), "↓", Action::Down),
     (Place::Completion, "↑", Action::Compl(Compl::Prev)),
     (Place::Completion, "↓", Action::Compl(Compl::Next)),
     (Place::Completion, "Enter", Action::Compl(Compl::Accept)),
     (Place::Completion, "Esc", Action::Compl(Compl::Hide)),
     (Place::Completion, "Tab", Action::Compl(Compl::AcceptGhost)),
-    (Place::Win(Focus::Transcript), "↑", Action::BlockPrev),
-    (Place::Win(Focus::Transcript), "↓", Action::BlockNext),
-    (Place::Win(Focus::Transcript), "Home", Action::BlockFirst),
-    (Place::Win(Focus::Transcript), "End", Action::BlockLast),
-    (Place::Win(Focus::Transcript), "PgUp", Action::BlockPageUp),
-    (Place::Win(Focus::Transcript), "PgDn", Action::BlockPageDown),
-    (Place::Win(Focus::Transcript), "Enter", Action::BlockToggle),
-    (Place::Win(Focus::Transcript), "Space", Action::BlockToggle),
-    (Place::Win(Focus::Transcript), "→", Action::BlockFull),
-    (Place::Win(Focus::Transcript), "←", Action::BlockClose),
-    (Place::Win(Focus::Transcript), "Esc", Action::FocusInput),
-    (Place::Win(Focus::Tree), "↑", Action::TreeUp),
-    (Place::Win(Focus::Tree), "↓", Action::TreeDown),
-    (Place::Win(Focus::Tree), "Home", Action::TreeFirst),
-    (Place::Win(Focus::Tree), "End", Action::TreeLast),
-    (Place::Win(Focus::Tree), "←", Action::TreeCollapse),
-    (Place::Win(Focus::Tree), "→", Action::TreeExpand),
-    (Place::Win(Focus::Tree), "PgDn", Action::TreeHalfDown),
-    (Place::Win(Focus::Tree), "PgUp", Action::TreeHalfUp),
-    (Place::Win(Focus::Tree), "H", Action::TreeScope),
-    (Place::Win(Focus::Tree), "M", Action::TreeScopeMain),
-    (Place::Win(Focus::Tree), "Enter", Action::TreeOpen),
-    (Place::Win(Focus::Tree), "Del", Action::TreeDelete),
-    (Place::Win(Focus::Tree), "Esc", Action::FocusInput),
-    (Place::Win(Focus::Board), "↑", Action::BoardUp),
-    (Place::Win(Focus::Board), "↓", Action::BoardDown),
-    (Place::Win(Focus::Board), "Home", Action::BoardFirst),
-    (Place::Win(Focus::Board), "End", Action::BoardLast),
-    (Place::Win(Focus::Board), "PgDn", Action::BoardHalfDown),
-    (Place::Win(Focus::Board), "PgUp", Action::BoardHalfUp),
-    (Place::Win(Focus::Board), "Enter", Action::BoardOpen),
-    (Place::Win(Focus::Board), "Del", Action::BoardDelete),
-    (Place::Win(Focus::Board), "Esc", Action::FocusInput),
+    (Place::Win(WinName::TRANSCRIPT), "↑", Action::BlockPrev),
+    (Place::Win(WinName::TRANSCRIPT), "↓", Action::BlockNext),
+    (Place::Win(WinName::TRANSCRIPT), "Home", Action::BlockFirst),
+    (Place::Win(WinName::TRANSCRIPT), "End", Action::BlockLast),
+    (Place::Win(WinName::TRANSCRIPT), "PgUp", Action::BlockPageUp),
+    (Place::Win(WinName::TRANSCRIPT), "PgDn", Action::BlockPageDown),
+    (Place::Win(WinName::TRANSCRIPT), "Enter", Action::BlockToggle),
+    (Place::Win(WinName::TRANSCRIPT), "Space", Action::BlockToggle),
+    (Place::Win(WinName::TRANSCRIPT), "→", Action::BlockFull),
+    (Place::Win(WinName::TRANSCRIPT), "←", Action::BlockClose),
+    (Place::Win(WinName::TRANSCRIPT), "Esc", Action::FocusInput),
+    (Place::Win(WinName::TREE), "↑", Action::TreeUp),
+    (Place::Win(WinName::TREE), "↓", Action::TreeDown),
+    (Place::Win(WinName::TREE), "Home", Action::TreeFirst),
+    (Place::Win(WinName::TREE), "End", Action::TreeLast),
+    (Place::Win(WinName::TREE), "←", Action::TreeCollapse),
+    (Place::Win(WinName::TREE), "→", Action::TreeExpand),
+    (Place::Win(WinName::TREE), "PgDn", Action::TreeHalfDown),
+    (Place::Win(WinName::TREE), "PgUp", Action::TreeHalfUp),
+    (Place::Win(WinName::TREE), "H", Action::TreeScope),
+    (Place::Win(WinName::TREE), "M", Action::TreeScopeMain),
+    (Place::Win(WinName::TREE), "Enter", Action::TreeOpen),
+    (Place::Win(WinName::TREE), "Del", Action::TreeDelete),
+    (Place::Win(WinName::TREE), "Esc", Action::FocusInput),
+    (Place::Win(WinName::BOARD), "↑", Action::BoardUp),
+    (Place::Win(WinName::BOARD), "↓", Action::BoardDown),
+    (Place::Win(WinName::BOARD), "Home", Action::BoardFirst),
+    (Place::Win(WinName::BOARD), "End", Action::BoardLast),
+    (Place::Win(WinName::BOARD), "PgDn", Action::BoardHalfDown),
+    (Place::Win(WinName::BOARD), "PgUp", Action::BoardHalfUp),
+    (Place::Win(WinName::BOARD), "Enter", Action::BoardOpen),
+    (Place::Win(WinName::BOARD), "Del", Action::BoardDelete),
+    (Place::Win(WinName::BOARD), "Esc", Action::FocusInput),
 ];
 
 /// 안내 문구에 쓰는 내장 키 이름: "Ctrl+X" (전역 키만, 처음 것)
@@ -939,7 +903,7 @@ pub enum KeyResult {
 }
 
 /// 내장 키맵. `global`이 false면(플러그인이 builtin_keys를 껐을 때) 입력창 글 편집 키만 쓴다
-pub fn default_key(focus: Focus, key: &KeyEvent, global: bool) -> KeyResult {
+pub fn default_key(focus: WinName, key: &KeyEvent, global: bool) -> KeyResult {
     use KeyCode as K;
     use KeyResult::Action as A;
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -964,7 +928,7 @@ pub fn default_key(focus: Focus, key: &KeyEvent, global: bool) -> KeyResult {
         }
     }
     match focus {
-        Focus::Input => match key.code {
+        WinName::INPUT => match key.code {
             K::Enter if alt || shift => A(Action::Newline),
             K::Char('j') if ctrl => A(Action::Newline),
             K::Enter => A(Action::Submit),
@@ -988,8 +952,8 @@ pub fn default_key(focus: Focus, key: &KeyEvent, global: bool) -> KeyResult {
             K::Char(c) if !ctrl && !alt => KeyResult::Char(c),
             _ => KeyResult::None,
         },
-        Focus::Transcript if !global => KeyResult::None,
-        Focus::Transcript => match key.code {
+        WinName::TRANSCRIPT if !global => KeyResult::None,
+        WinName::TRANSCRIPT => match key.code {
             K::Up => A(Action::BlockPrev),
             K::Down => A(Action::BlockNext),
             K::Home => A(Action::BlockFirst),
@@ -1002,8 +966,8 @@ pub fn default_key(focus: Focus, key: &KeyEvent, global: bool) -> KeyResult {
             K::Esc => A(Action::FocusInput),
             _ => KeyResult::None,
         },
-        Focus::Tree if !global => KeyResult::None,
-        Focus::Tree => match key.code {
+        WinName::TREE if !global => KeyResult::None,
+        WinName::TREE => match key.code {
             K::Up => A(Action::TreeUp),
             K::Down => A(Action::TreeDown),
             K::Home => A(Action::TreeFirst),
@@ -1019,8 +983,8 @@ pub fn default_key(focus: Focus, key: &KeyEvent, global: bool) -> KeyResult {
             K::Esc => A(Action::FocusInput),
             _ => KeyResult::None,
         },
-        Focus::Board if !global => KeyResult::None,
-        Focus::Board => match key.code {
+        WinName::BOARD if !global => KeyResult::None,
+        WinName::BOARD => match key.code {
             K::Up => A(Action::BoardUp),
             K::Down => A(Action::BoardDown),
             K::Home => A(Action::BoardFirst),
@@ -1032,8 +996,8 @@ pub fn default_key(focus: Focus, key: &KeyEvent, global: bool) -> KeyResult {
             K::Esc => A(Action::FocusInput),
             _ => KeyResult::None,
         },
-        // 답 창이 쓰지 않은 키. 글자는 무시한다 (실수로 답하지 않게, y/n·ㅛ/ㅜ도 답이 아니다)
-        Focus::Permission => KeyResult::None,
+        // 답 창이 쓰지 않은 키. 글자는 무시한다 (실수로 답하지 않게, y/n·ㅛ/ㅜ도 답이 아니다). 다른 창은 내장 키가 없다
+        _ => KeyResult::None,
     }
 }
 
@@ -1052,12 +1016,12 @@ mod tests {
     #[test]
     fn builtin_keys_off_keeps_only_input_editing() {
         let k = |c, m| KeyEvent::new(c, m);
-        assert!(matches!(default_key(Focus::Input, &k(KeyCode::Char('q'), KeyModifiers::CONTROL), false), KeyResult::None));
-        assert!(matches!(default_key(Focus::Input, &k(KeyCode::Tab, KeyModifiers::NONE), false), KeyResult::None));
-        assert!(matches!(default_key(Focus::Transcript, &k(KeyCode::Up, KeyModifiers::NONE), false), KeyResult::None));
-        assert!(matches!(default_key(Focus::Input, &k(KeyCode::Enter, KeyModifiers::NONE), false), KeyResult::Action(Action::Submit)));
-        assert!(matches!(default_key(Focus::Input, &k(KeyCode::Backspace, KeyModifiers::NONE), false), KeyResult::Action(Action::Backspace)));
-        assert!(matches!(default_key(Focus::Input, &k(KeyCode::Char('q'), KeyModifiers::CONTROL), true), KeyResult::Action(Action::Quit)));
+        assert!(matches!(default_key(WinName::INPUT, &k(KeyCode::Char('q'), KeyModifiers::CONTROL), false), KeyResult::None));
+        assert!(matches!(default_key(WinName::INPUT, &k(KeyCode::Tab, KeyModifiers::NONE), false), KeyResult::None));
+        assert!(matches!(default_key(WinName::TRANSCRIPT, &k(KeyCode::Up, KeyModifiers::NONE), false), KeyResult::None));
+        assert!(matches!(default_key(WinName::INPUT, &k(KeyCode::Enter, KeyModifiers::NONE), false), KeyResult::Action(Action::Submit)));
+        assert!(matches!(default_key(WinName::INPUT, &k(KeyCode::Backspace, KeyModifiers::NONE), false), KeyResult::Action(Action::Backspace)));
+        assert!(matches!(default_key(WinName::INPUT, &k(KeyCode::Char('q'), KeyModifiers::CONTROL), true), KeyResult::Action(Action::Quit)));
     }
 
     #[test]
@@ -1066,25 +1030,25 @@ mod tests {
         let alt = |c| KeyEvent::new(c, KeyModifiers::ALT);
         for global in [true, false] {
             for c in [KeyCode::Left, KeyCode::Char('b')] {
-                assert!(matches!(default_key(Focus::Input, &alt(c), global), KeyResult::Action(Action::Motion(Motion::WordPrev))), "{c:?}");
+                assert!(matches!(default_key(WinName::INPUT, &alt(c), global), KeyResult::Action(Action::Motion(Motion::WordPrev))), "{c:?}");
             }
             for c in [KeyCode::Right, KeyCode::Char('f')] {
-                assert!(matches!(default_key(Focus::Input, &alt(c), global), KeyResult::Action(Action::Motion(Motion::WordEndAfter))), "{c:?}");
+                assert!(matches!(default_key(WinName::INPUT, &alt(c), global), KeyResult::Action(Action::Motion(Motion::WordEndAfter))), "{c:?}");
             }
         }
         // Alt 없는 화살표는 그대로 한 글자
-        assert!(matches!(default_key(Focus::Input, &KeyEvent::new(KeyCode::Left, KeyModifiers::NONE), false), KeyResult::Action(Action::Left)));
+        assert!(matches!(default_key(WinName::INPUT, &KeyEvent::new(KeyCode::Left, KeyModifiers::NONE), false), KeyResult::Action(Action::Left)));
         assert_eq!(Action::from_name("motion.word_end_after"), Some(Action::Motion(Motion::WordEndAfter)));
     }
 
     #[test]
     fn builtin_tree_arrows_fold_and_pages() {
         let k = |c| KeyEvent::new(c, KeyModifiers::NONE);
-        assert!(matches!(default_key(Focus::Tree, &k(KeyCode::Left), true), KeyResult::Action(Action::TreeCollapse)));
-        assert!(matches!(default_key(Focus::Tree, &k(KeyCode::Right), true), KeyResult::Action(Action::TreeExpand)));
-        assert!(matches!(default_key(Focus::Tree, &k(KeyCode::PageDown), true), KeyResult::Action(Action::TreeHalfDown)));
+        assert!(matches!(default_key(WinName::TREE, &k(KeyCode::Left), true), KeyResult::Action(Action::TreeCollapse)));
+        assert!(matches!(default_key(WinName::TREE, &k(KeyCode::Right), true), KeyResult::Action(Action::TreeExpand)));
+        assert!(matches!(default_key(WinName::TREE, &k(KeyCode::PageDown), true), KeyResult::Action(Action::TreeHalfDown)));
         let shift_h = KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT);
-        assert!(matches!(default_key(Focus::Tree, &shift_h, true), KeyResult::Action(Action::TreeScope)));
-        assert!(matches!(default_key(Focus::Tree, &k(KeyCode::Left), false), KeyResult::None), "플러그인이 내장 키를 끄면 없다");
+        assert!(matches!(default_key(WinName::TREE, &shift_h, true), KeyResult::Action(Action::TreeScope)));
+        assert!(matches!(default_key(WinName::TREE, &k(KeyCode::Left), false), KeyResult::None), "플러그인이 내장 키를 끄면 없다");
     }
 }
