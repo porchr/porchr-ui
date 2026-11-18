@@ -483,7 +483,7 @@ CORE_PID="$(grep '코어 시작' "$TMP/state/logs/core.log" | tail -1 | grep -o 
 kill -9 "$CORE_PID"
 wait_for "코어와 연결 끊김" || fail "코어가 죽으면 UI가 알려야 한다"
 "$BIN" ls > /dev/null
-wait_for "✻ The porchr core restarted after" || fail "다시 뜬 코어가 끊긴 턴을 닫고 UI에 보여야 한다"
+wait_for "✻ The porchr core restarted · [0-9]*:[0-9][0-9] [AP]M" || fail "다시 뜬 코어가 끊긴 턴을 닫고 UI에 보여야 한다"
 has "running" && fail "상태가 running으로 남으면 안 된다"
 LS="$("$BIN" ls)"; grep "$SID5" <<<"$LS" | grep -q " exited " || fail "세션은 exited여야 한다: $LS"
 pass "턴 도중 코어가 죽어도(kill -9) 다시 뜬 코어가 턴을 닫고(core_restarted), UI는 저절로 맞춰진다"
