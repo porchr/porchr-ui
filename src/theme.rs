@@ -125,8 +125,16 @@ groups! {
     HeaderTitle = link(Hl::HeaderText);
     /// 버전 경고, 코어와 연결 끊김
     HeaderAlert = link_bold(Hl::Error);
-    /// 권한 bypassPermissions
+    /// 권한 bypassPermissions (머리줄 `⏵⏵ bypass`, porchr-ui#9: 빨강 그대로)
     PermissionDanger = link_bold(Hl::Error);
+    /// 머리줄 권한 모드 `⏵⏵ auto` (porchr-ui#9, Claude Code 모드 줄의 노랑. terminal 테마는 256색 220)
+    PermissionAuto = link(Hl::Warn);
+    /// `⏸ plan` (terminal 테마는 Claude Code의 73)
+    PermissionPlan = link(Hl::Accent);
+    /// `⏵⏵ acceptEdits` (terminal 테마는 Claude Code의 147)
+    PermissionAcceptEdits = link(Hl::Info);
+    /// `⏵ default`와 그 밖의 모드 `⏵ <받은 값>` (terminal 테마는 Claude Code의 246)
+    PermissionDefault = link(Hl::Dim);
     /// 문맥 80% 넘음, 한도 창이 경고(`allowed_warning`)
     UsageHigh = link(Hl::Warn);
     /// 한도 창이 풀릴 때까지 남은 시간: 1시간 안 / 12시간 안 / 그 밖 (사용자 Claude Code 상태줄과 같은 셋)
@@ -293,8 +301,13 @@ groups! {
 }
 
 /// `terminal` 테마에서만 기본값 대신 쓰는 값: Claude Code 2.1.326 터미널 어두운 테마의 256색 (porchr#8·porchr-ui#8).
-/// 진행 줄 글리프·상태 말 174, 괄호·키 안내 246, 턴 끝 줄 246, 사용자 글 바탕 237·`❯` 246·글 231
+/// 진행 줄 글리프·상태 말 174, 괄호·키 안내 246, 턴 끝 줄 246, 사용자 글 바탕 237·`❯` 246·글 231.
+/// 머리줄 권한 모드는 2.1.327 모드 줄 색 (porchr-ui#9): auto 220, plan 73, acceptEdits 147, default 246 (bypass는 Claude Code의 211 대신 빨강 그대로)
 const TERMINAL_CLAUDE_CODE: &[(Hl, Def)] = &[
+    (Hl::PermissionAuto, Def::Style(fg(Color::Indexed(220)))),
+    (Hl::PermissionPlan, Def::Style(fg(Color::Indexed(73)))),
+    (Hl::PermissionAcceptEdits, Def::Style(fg(Color::Indexed(147)))),
+    (Hl::PermissionDefault, Def::Style(fg(Color::Indexed(246)))),
     (Hl::AgentVerb, Def::Style(fg(Color::Indexed(174)))),
     (Hl::AgentDetail, Def::Style(fg(Color::Indexed(246)))),
     (Hl::TurnEnd, Def::Style(fg(Color::Indexed(246)))),

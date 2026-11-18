@@ -56,6 +56,25 @@ pub fn short(id: &str) -> String {
     id.chars().take(8).collect()
 }
 
+/// 이름 앞 출처 아이콘 (트리·머리줄·세션 고르기, porchr#10): fork한 세션(porchr 세션 fork, fork로 이어받기)은 ⑂, 이어받은 세션은 ⤷.
+/// 앞 세션 쪽(`forkedTo`)과 `/clear`로 갈린 세션은 없다
+pub fn origin_icon(i: &SessionInfo) -> Option<&'static str> {
+    use crate::icons::{get, Icon};
+    match &i.adopted_from {
+        Some(a) if a.fork => Some(get(Icon::Forked)),
+        Some(_) => Some(get(Icon::Adopted)),
+        None => i.forked_from.as_ref().map(|_| get(Icon::Forked)),
+    }
+}
+
+/// 출처 아이콘을 붙인 이름 (트리·세션 고르기): `⑂ 이름`
+pub fn label_with_icon(i: &SessionInfo) -> String {
+    match origin_icon(i) {
+        Some(ic) => format!("{ic} {}", label(i)),
+        None => label(i),
+    }
+}
+
 impl Sessions {
     /// 목록을 통째로 바꾼다. 지금 기다리는 것은 알리지 않는다
     pub fn set_all(&mut self, list: Vec<SessionInfo>) {
@@ -337,6 +356,8 @@ pub mod tests {
             order: None,
             agent_session_id: None,
             forked_from: None,
+            adopted_from: None,
+            forked_to: vec![],
             updated_ts: Some(updated),
             cleared_from: None,
             cleared_to: vec![],

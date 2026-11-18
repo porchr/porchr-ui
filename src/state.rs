@@ -923,10 +923,14 @@ impl UiState {
             });
         }
         if let Some(l) = self.list.as_mut() {
-            // 세션 정보: y 세션 id 복사, r 이름 바꾸기 (거르기 글자로 쓰지 않는다)
+            // 세션 정보: y 세션 id 복사, r 이름 바꾸기 (거르기 줄이 없는 창이라 두벌식 자모 ㅛ·ㄱ도: j k g q와 같다, porchr-ui#7)
             if let ListKind::SessionInfo { session_id } = &l.kind {
                 let id = session_id.clone();
-                match key.code {
+                let code = match key.code {
+                    KeyCode::Char(c) => KeyCode::Char(crate::termkeys::qwerty_of(c).unwrap_or(c)),
+                    other => other,
+                };
+                match code {
                     KeyCode::Char('y') if key.modifiers.is_empty() => {
                         self.list = None;
                         return Some(self.yank_session_id(&id).into_iter().collect());
@@ -1411,7 +1415,8 @@ impl UiState {
             login: st.login.as_deref(),
         };
         let main = i.parent_session_id.as_deref().and_then(|p| self.sessions.get(p));
-        let l = crate::session_edit::info_list(i, main, &live, self.sessions_dir.as_deref());
+        let title_of = |id: &str| self.sessions.get(id).and_then(|s| s.title.clone());
+        let l = crate::session_edit::info_list(i, main, &title_of, &live, self.sessions_dir.as_deref());
         self.list = Some(l);
     }
 

@@ -191,9 +191,6 @@ view.picker_none:
 view.picker_hint:
   en: "↑↓ choose · Enter switch · type to filter · Esc close"
   ko: "↑↓ 고르기 · Enter 바꾸기 · 글자로 거르기 · Esc 닫기"
-view.header_permission_mode:
-  en: "Permission %{mode}"
-  ko: "권한 %{mode}"
 view.header_disconnected:
   en: "[Disconnected from the core]"
   ko: "[코어와 연결 끊김]"

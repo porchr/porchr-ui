@@ -35,6 +35,15 @@ session_edit.agent_id_fork:
 session_edit.forked_from:
   en: "Forked from"
   ko: "fork한 앞 세션"
+session_edit.forked_to:
+  en: "Forked to"
+  ko: "fork해 간 세션"
+session_edit.adopted_from:
+  en: "Adopted %{agent} session"
+  ko: "이어받은 %{agent} 세션"
+session_edit.adopted_fork_from:
+  en: "Fork-adopted %{agent} session"
+  ko: "fork로 이어받은 %{agent} 세션"
 session_edit.agent_id_unknown:
   en: "(not known yet: shown after the first turn ends)"
   ko: "(아직 모른다: 첫 턴이 끝나면 보인다)"
@@ -87,8 +96,8 @@ session_edit.info_title:
   en: " Session · %{name} "
   ko: " 세션 정보 · %{name} "
 session_edit.info_hint:
-  en: "Enter copy this value · y copy session id · r rename · Esc close"
-  ko: "Enter 이 값 복사 · y 세션 id 복사 · r 이름 바꾸기 · Esc 닫기"
+  en: "Enter copy value · y copy id · r rename · j k · q close"
+  ko: "Enter 값 복사 · y id 복사 · r 이름 바꾸기 · j k · q 닫기"
 session_edit.rename_title:
   en: " Rename session %{id} "
   ko: " 세션 이름 바꾸기 %{id} "

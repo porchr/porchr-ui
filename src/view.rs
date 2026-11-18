@@ -535,7 +535,7 @@ fn tree_row_width(row: &crate::tree::Row) -> usize {
                 .map(|p| 3 + str_width(&p))
                 .unwrap_or(0);
             let mail = if i.queued_messages > 0 { 1 + str_width(icons::get(Icon::Mail)) + i.queued_messages.to_string().len() } else { 0 };
-            2 + lead + 3 + str_width(&crate::sessions::label(i)) + step + rel + count(row.count) + wait(row.waiting) + mail
+            2 + lead + 3 + str_width(&crate::sessions::label_with_icon(i)) + step + rel + count(row.count) + wait(row.waiting) + mail
         }
     }
 }
@@ -610,7 +610,7 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
                 let avail = w.saturating_sub(2 + str_width(lead) + 3 + str_width(&count) + str_width(&mail) + str_width(&wait));
                 // 흐름의 단계 (로드맵 P4-3b, ADR-0036 결정 7): 이름 뒤에 `② 분석`. 좁으면 이름 몫(TREE_NAME_MIN칸까지)을 남기고 단계 이름을 줄인다
                 let step = i.flow_step.map(|n| format!(" {}", crate::flow_state::step_badge(n, i.flow_step_name.as_deref().unwrap_or("")))).unwrap_or_default();
-                let step = truncate(&step, avail.saturating_sub(str_width(&crate::sessions::label(i)).min(TREE_NAME_MIN)).max(3));
+                let step = truncate(&step, avail.saturating_sub(str_width(&crate::sessions::label_with_icon(i)).min(TREE_NAME_MIN)).max(3));
                 let avail = avail.saturating_sub(str_width(&step));
                 // 상대 경로는 이름 몫(TREE_NAME_MIN칸)을 남기고 남는 칸에, 넘치면 앞을 자른다 (검토 R5). 6칸도 없으면 뺀다
                 let rel_room = avail.saturating_sub(TREE_NAME_MIN);
@@ -625,7 +625,8 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
                 let room = avail.saturating_sub(str_width(&rel)).max(4);
                 spans.push(Span::styled(lead, dim()));
                 spans.push(Span::styled(format!("{mark:<3}"), mark_style));
-                spans.push(Span::styled(truncate(&crate::sessions::label(i), room), strong(name_style)));
+                // 이름 앞 출처 아이콘 (⑂ fork, ⤷ 이어받기, porchr#10)
+                spans.push(Span::styled(truncate(&crate::sessions::label_with_icon(i), room), strong(name_style)));
                 spans.push(Span::styled(step, hl(Hl::Info)));
                 spans.push(Span::styled(tail, dim()));
                 // 좁으면 뒤가 잘린다: 답 대기 수를 먼저 (검토 R6)
@@ -1012,15 +1013,21 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
     clear_rect(f, area, rect);
     let inner_w = w.saturating_sub(4) as usize;
     let rows: Vec<crate::overlay::ListRow> = l.visible().into_iter().cloned().collect();
+    // 맨 위 거르기 줄 (세션 정보·구독 사용량 창은 없다, porchr-ui#7)
+    let filter_rows = usize::from(l.filterable());
     // 커서 줄의 미리 보기 (흐름 보기의 보고, 로드맵 P4-3b): 목록은 줄 수만큼(남는 높이의 절반까지), 그 아래 가름 줄과 미리 보기
-    let all_h = h.saturating_sub(5) as usize;
+    let all_h = (h as usize).saturating_sub(4 + filter_rows);
     let detail = l.cursor_row().and_then(|r| r.detail.clone());
     let ncols = rows.iter().map(|r| r.cells.len()).max().unwrap_or(1);
     // 마지막 칸 앞의 칸 폭 (화면의 절반까지)
     let mut widths: Vec<usize> = (0..ncols.saturating_sub(1)).map(|c| rows.iter().filter_map(|r| r.cells.get(c)).map(|x| str_width(x)).max().unwrap_or(0)).collect();
     let mut budget = inner_w / 2;
+    // 앞 칸은 24칸까지. 세션 정보 창만, 28칸이면 다 들어가는 이름이 있을 때 28칸까지: `fork로 이어받은 Claude 세션`(27칸, porchr#10)이
+    // 잘리지 않게. 그 줄이 없으면 값 칸이 옮겨 가지 않는다 (`세션 폴더 (원본 …)`는 어차피 잘린다)
+    let fits_wider = |r: &crate::overlay::ListRow| r.cells.first().is_some_and(|c| (25..=28).contains(&str_width(c)));
+    let cap = if matches!(l.kind, crate::overlay::ListKind::SessionInfo { .. }) && rows.iter().any(fits_wider) { 28 } else { 24 };
     for wd in widths.iter_mut() {
-        *wd = (*wd).min(budget.saturating_sub(2)).min(24);
+        *wd = (*wd).min(budget.saturating_sub(2)).min(cap);
         budget = budget.saturating_sub(*wd + 2);
     }
     let lead: usize = 2 + widths.iter().map(|w| w + 2).sum::<usize>();
@@ -1068,7 +1075,10 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
     let filter = l.picker.filter.text().to_string();
     let prompt = t!("view.filter_prompt").into_owned();
     let prompt_w = str_width(&prompt) as u16;
-    let mut lines = vec![Line::from(vec![Span::styled(prompt, hl(Hl::PickerPrompt)), Span::raw(filter.clone())])];
+    let mut lines = vec![];
+    if filter_rows > 0 {
+        lines.push(Line::from(vec![Span::styled(prompt, hl(Hl::PickerPrompt)), Span::raw(filter.clone())]));
+    }
     if rows.is_empty() {
         lines.push(Line::styled(format!("  {}", l.empty), dim()));
     }
@@ -1081,21 +1091,30 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
     }
     body.truncate(list_h);
     lines.extend(body);
-    while lines.len() < list_h + 1 {
+    while lines.len() < list_h + filter_rows {
         lines.push(Line::raw(""));
     }
     if let Some(d) = detail {
         let room = all_h.saturating_sub(list_h + 1);
         lines.push(Line::styled("─".repeat(inner_w), hl(Hl::FloatBorder)));
         lines.extend(crate::markdown::render(&d, inner_w, Style::new()).into_iter().take(room));
-        while lines.len() < all_h + 1 {
+        while lines.len() < all_h + filter_rows {
             lines.push(Line::raw(""));
         }
     }
     lines.push(Line::raw(""));
     lines.push(Line::styled(truncate(&format!("{} · {}/{}", l.hint, if rows.is_empty() { 0 } else { cursor + 1 }, rows.len()), inner_w), hl(Hl::FloatHint)));
     f.render_widget(Paragraph::new(lines).block(panel), rect);
-    f.set_cursor_position(Position::new(rect.x + 2 + prompt_w + str_width(&filter) as u16, rect.y + 1));
+    // 터미널 커서: 거르기 칸 (한글 조합 자리). 거르기 줄이 없으면 커서 줄의 ❯ 자리 (안 정하면 아래 창이 정한 자리에 커서가 남는다)
+    if filter_rows > 0 {
+        f.set_cursor_position(Position::new(rect.x + 2 + prompt_w + str_width(&filter) as u16, rect.y + 1));
+    } else if rows.is_empty() {
+        // 줄이 없으면 빈 창 글 줄 (검토 N1)
+        f.set_cursor_position(Position::new(rect.x + 2, rect.y + 1));
+    } else {
+        let above: usize = rows.iter().enumerate().skip(l.top).take(cursor.saturating_sub(l.top)).map(|(i, r)| render(i, r).len()).sum();
+        f.set_cursor_position(Position::new(rect.x + 2, rect.y + 1 + above.min(list_h.saturating_sub(1)) as u16));
+    }
 }
 
 /// 세션 찾기 창 (단계 6-2, search_all.rs): 위에 입력 줄, 아래 결과 줄 `시각  세션 이름  종류  …앞뒤 글…`, 찾은 말을 칠한다.
@@ -1148,7 +1167,8 @@ fn draw_search_all(f: &mut Frame, area: Rect, s: &mut UiState) {
                 matches: vec![porchr_proto::rpc::SearchSpan { start: 0, end: typed }],
                 ..crate::search_all::seq_hit(&i.session_id, 0)
             };
-            (crate::sessions::label(i), t!("view.search_kind_session").into_owned(), row)
+            // 이름 앞 출처 아이콘 (porchr#10)
+            (crate::sessions::label_with_icon(i), t!("view.search_kind_session").into_owned(), row)
         })
         .collect();
     let n = id_rows.len() + sa.hits.len();
@@ -1164,7 +1184,7 @@ fn draw_search_all(f: &mut Frame, area: Rect, s: &mut UiState) {
         lines.push(Line::styled(truncate(&format!("  {msg}"), inner_w), dim()));
     } else {
         let name_of = |hit: &porchr_proto::rpc::SearchHit| {
-            s.sessions.get(&hit.session_id).map(crate::sessions::label).or_else(|| hit.title.clone()).unwrap_or_else(|| crate::sessions::short(&hit.session_id))
+            s.sessions.get(&hit.session_id).map(crate::sessions::label_with_icon).or_else(|| hit.title.clone()).unwrap_or_else(|| crate::sessions::short(&hit.session_id))
         };
         let rows: Vec<(String, String, &porchr_proto::rpc::SearchHit)> =
             id_rows.iter().map(|(nm, k, h)| (nm.clone(), k.clone(), h)).chain(sa.hits.iter().map(|h| (name_of(h), kind_label(h), h))).collect();
@@ -1296,7 +1316,8 @@ pub(crate) fn home_short(path: &str) -> String {
 fn session_line(i: &porchr_proto::SessionInfo, current: bool, selected: bool, width: usize, with_cwd: bool) -> Line<'static> {
     let (mark, mark_style) = state_mark(i);
     let cursor = if selected { "❯ " } else { "  " };
-    let name = crate::sessions::label(i);
+    // 이름 앞 출처 아이콘 (porchr#10)
+    let name = crate::sessions::label_with_icon(i);
     let mut spans = vec![Span::styled(cursor, hl(Hl::PickerCursor)), Span::styled(format!("{mark:<3}"), mark_style)];
     let name_style = if current { hl(Hl::TreeCurrent).add_modifier(Modifier::BOLD) } else if selected { Style::new().add_modifier(Modifier::BOLD) } else { Style::new() };
     let used = 2 + 3;
@@ -1604,7 +1625,8 @@ fn header_left(s: &UiState, now: u64) -> Vec<HeaderPart> {
     v
 }
 
-/// 머리줄 오른쪽 (porchr 것): 찾은 결과·버전 차이·끊김, 권한 모드 · 상태 · sub · 흐름 단계 · 세션 이름(남는 칸, 맨 오른쪽)
+/// 머리줄 오른쪽 (porchr 것): 찾은 결과·버전 차이·끊김, 권한 모드 · 세션 id · 상태 · sub · 흐름 단계. 세션 이름(남는 칸, 맨 오른쪽)은
+/// `draw_header`가 붙인다
 fn header_right(s: &UiState) -> Vec<HeaderPart> {
     let st = &s.transcript.status;
     let mut v = vec![];
@@ -1619,11 +1641,13 @@ fn header_right(s: &UiState) -> Vec<HeaderPart> {
     if !s.connected {
         v.push(HeaderPart::new(10, vec![Span::styled(t!("view.header_disconnected").into_owned(), hl(Hl::HeaderAlert))]));
     }
-    // 실제 모드(에이전트가 알려 준 것)가 먼저, 아직 모르면 porchr가 넘긴 값
+    // 실제 모드(에이전트가 알려 준 것)가 먼저, 아직 모르면 porchr가 넘긴 값. 둘 다 모르면(CLI 설정을 따른다) 글리프 없이 id부터 (porchr-ui#9)
     if let Some(m) = st.permission_mode.clone().or_else(|| s.requested_mode.clone()) {
-        let style = if m == "bypassPermissions" { hl(Hl::PermissionDanger) } else { Style::new() };
-        v.push(HeaderPart::new(9, vec![Span::styled(t!("view.header_permission_mode", mode = m).into_owned(), style)]));
+        let (text, h) = permission_badge(&m);
+        v.push(HeaderPart::new(9, vec![Span::styled(text, hl(h))]));
     }
+    // 세션 id 8자: 늘, 흐리게, 권한 바로 오른쪽 (porchr-ui#9). 이름이 없어도 id는 여기 한 번만 (이름 칸에 다시 쓰지 않는다)
+    v.push(HeaderPart::new(10, vec![Span::styled(crate::sessions::short(&s.session_id), dim())]));
     let state = st.state.unwrap_or(SessionState::Idle);
     let state_hl = match state {
         SessionState::Idle => Hl::StateIdle,
@@ -1644,21 +1668,43 @@ fn header_right(s: &UiState) -> Vec<HeaderPart> {
     v
 }
 
-/// 머리줄 (로드맵 U-c): 왼쪽은 에이전트 값(사용자 Claude Code 상태줄 모양), 오른쪽은 porchr 것과 세션 이름.
-/// 턴 진행·답 대기·다른 세션 답 대기·MCP 연결 중은 에이전트 줄에 있다 (ADR-0017). 세션 id 전체·로그인은 세션 정보 창(`session.info`)에
+/// 머리줄의 권한 모드 (porchr-ui#9): Claude Code 터미널 모드 줄의 글리프 + 모드 이름 (`⏵⏵ auto`·`⏸ plan`·`⏵⏵ acceptEdits`·`⏵⏵ bypass`·
+/// `⏵ default`, 그 밖은 `⏵ <받은 값>`)과 그 색 이름표. 글리프는 아이콘 세트(plain·nerd)와 상관없이 같다
+pub(crate) fn permission_badge(mode: &str) -> (String, Hl) {
+    let (glyph, name, h) = match mode {
+        "auto" => ("⏵⏵", "auto", Hl::PermissionAuto),
+        "plan" => ("⏸", "plan", Hl::PermissionPlan),
+        "acceptEdits" => ("⏵⏵", "acceptEdits", Hl::PermissionAcceptEdits),
+        "bypassPermissions" => ("⏵⏵", "bypass", Hl::PermissionDanger),
+        other => ("⏵", other, Hl::PermissionDefault),
+    };
+    (format!("{glyph} {name}"), h)
+}
+
+/// 머리줄 (로드맵 U-c, porchr-ui#9): 왼쪽은 에이전트 값(사용자 Claude Code 상태줄 모양), 오른쪽은 porchr 것과 세션 이름.
+/// 턴 진행·답 대기·다른 세션 답 대기·MCP 연결 중은 에이전트 줄에 있다 (ADR-0017). 세션 id 전체·로그인은 세션 정보 창(`session.info`)에.
+/// 이름은 이름 앞 출처 아이콘(⑂ ⤷, porchr#10)과 이름(없으면 비운다: id는 오른쪽 조각에 늘 있다). 좁으면 이름이 먼저 준다:
+/// 남는 칸이 있으면 30칸까지, 모자라면 8칸까지 줄고, 그래도 모자라 권한·id·상태(keep 9 이상)까지 빼야 하면 이름을 먼저 뺀다.
+/// 그 뒤 다른 조각(권한 등)까지 빠져 3칸 이상 남으면 이름이 그 칸을 쓴다: 세션 id와 상태가 아직 보일 때만 (id는 남는다)
 fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
     let width = area.width as usize;
     let mut left = header_left(s, crate::usage::now_secs());
     let mut right = header_right(s);
-    let name = s.sessions.get(&s.session_id).map(crate::sessions::label).unwrap_or_else(|| crate::sessions::short(&s.session_id));
+    let st_name = s.transcript.status.state.unwrap_or(SessionState::Idle).name();
+    let info = s.sessions.get(&s.session_id);
+    let icon = info.and_then(crate::sessions::origin_icon);
+    let title = info.and_then(|i| i.title.clone()).unwrap_or_default();
+    // 아이콘 뒤에는 늘 빈칸 (icons.rs: 글리프가 한 칸보다 넓게 그려져도 다음 글자를 덮지 않게)
+    let icon_w = icon.map(|ic| str_width(ic) + 1).unwrap_or(0);
+    let name_w = icon_w + str_width(&title);
     const LSEP: usize = 3; // " | "
     const RSEP: usize = 3; // " · "
-    // 세션 이름은 8칸(세션 id 8자)까지는 지키고, 남는 칸이 있으면 30칸까지 늘린다
-    let name_min = str_width(&name).min(8);
-    let total = |l: &[HeaderPart], r: &[HeaderPart]| {
+    let mut name_min = name_w.min(8);
+    let total = |l: &[HeaderPart], r: &[HeaderPart], name_min: usize| {
         let lw: usize = l.iter().map(HeaderPart::width).sum::<usize>() + LSEP * l.len().saturating_sub(1);
-        let rw: usize = r.iter().map(HeaderPart::width).sum::<usize>() + RSEP * r.len() + name_min;
-        lw + rw + if l.is_empty() { 0 } else { 2 }
+        let rw: usize = r.iter().map(HeaderPart::width).sum::<usize>() + RSEP * r.len().saturating_sub(1);
+        let nw = if name_min > 0 { name_min + if r.is_empty() { 0 } else { RSEP } } else { 0 };
+        lw + rw + nw + if l.is_empty() { 0 } else { 2 }
     };
     // 줄이기: 짧은 모양이 있으면 그것으로, 없으면 뺀다
     fn shrink(v: &mut Vec<HeaderPart>, i: usize) {
@@ -1669,10 +1715,16 @@ fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
             }
         }
     }
-    while total(&left, &right) > width {
+    while total(&left, &right, name_min) > width {
         // 가장 덜 중요한 것 (같으면 오른쪽 조각, 그다음 뒤의 것)
         let lmin = left.iter().enumerate().min_by_key(|(i, p)| (p.keep, std::cmp::Reverse(*i)));
         let rmin = right.iter().enumerate().min_by_key(|(i, p)| (p.keep, std::cmp::Reverse(*i)));
+        let least = lmin.map(|(_, p)| p.keep).into_iter().chain(rmin.map(|(_, p)| p.keep)).min();
+        // 권한·id·상태를 빼기 전에 이름을 뺀다 (porchr-ui#9: 좁으면 이름이 먼저 줄고 id는 남는다)
+        if name_min > 0 && least.is_none_or(|k| k >= 9) {
+            name_min = 0;
+            continue;
+        }
         match (lmin.map(|(i, p)| (i, p.keep)), rmin.map(|(i, p)| (i, p.keep))) {
             (Some((li, lk)), Some((_, rk))) if lk < rk => shrink(&mut left, li),
             (_, Some((ri, _))) => shrink(&mut right, ri),
@@ -1680,8 +1732,13 @@ fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
             (None, None) => break,
         }
     }
-    let used = total(&left, &right) - name_min;
-    let room = width.saturating_sub(used).min(30).max(name_min);
+    // 이름 칸: 남는 칸(30칸까지). 줄이기에서 이름을 뺐어도(name_min 0) 그 뒤 다른 조각을 빼서 칸이 남았으면 쓴다 (3칸부터). 다만 세션 id나
+    // 상태까지 빠졌으면 쓰지 않는다: 이름이 id보다 오래 남지 않게 (검토 N2)
+    let kept = |text: &str| right.iter().any(|p| p.spans.iter().any(|sp| sp.content == text));
+    let id_and_state = kept(&crate::sessions::short(&s.session_id)) && kept(st_name);
+    let sep = if right.is_empty() { 0 } else { RSEP };
+    let room = width.saturating_sub(total(&left, &right, 0) + sep).min(30).max(name_min);
+    let room = if room < name_w.min(3) || (name_min == 0 && !id_and_state) { 0 } else { room };
     let sep_l = || Span::styled(" | ", hl(Hl::HeaderText));
     let sep_r = || Span::styled(" · ", dim());
     let mut lspans = vec![];
@@ -1692,11 +1749,26 @@ fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
         lspans.extend(p.spans);
     }
     let mut rspans = vec![];
-    for p in right {
+    let has_right = !right.is_empty();
+    for (i, p) in right.into_iter().enumerate() {
+        if i > 0 {
+            rspans.push(sep_r());
+        }
         rspans.extend(p.spans);
-        rspans.push(sep_r());
     }
-    rspans.push(Span::styled(truncate(&name, room), dim()));
+    if name_w > 0 && room > 0 {
+        if has_right {
+            rspans.push(sep_r());
+        }
+        let mut name = String::new();
+        // 아이콘 뒤에는 이름이 없어도 빈칸 (name_w가 그 칸을 센다)
+        if let Some(ic) = icon.filter(|_| room >= icon_w) {
+            name.push_str(ic);
+            name.push(' ');
+        }
+        name.push_str(&truncate(&title, room.saturating_sub(str_width(&name))));
+        rspans.push(Span::styled(name, dim()));
+    }
     f.render_widget(Paragraph::new(Line::from(lspans)), area);
     let rw: usize = rspans.iter().map(|sp| str_width(&sp.content)).sum();
     let rw = rw.min(width) as u16;
@@ -3443,7 +3515,7 @@ mod tests {
         s.apply_event(&raw(seq, body));
     }
 
-    /// 머리줄 (줄 번호, 줄): 오른쪽 끝이 ` · <세션 이름>` (로드맵 U-c. 이름이 없으면 세션 id 8자). 마지막에 나온 줄
+    /// 머리줄 (줄 번호, 줄): ` · <label>`이 든 마지막 줄 (세션 이름, 또는 이름 칸이 비었을 때 권한 모드 뒤의 세션 id 8자, porchr-ui#9)
     fn header_of<'a>(scr: &'a str, label: &str) -> (usize, &'a str) {
         let mark = format!(" · {label}");
         scr.lines().enumerate().filter(|(_, l)| l.contains(&mark)).last().unwrap_or_else(|| panic!("머리줄({label})이 없다\n{scr}"))
@@ -3486,7 +3558,7 @@ mod tests {
         assert!(scr.contains("바나나"), "{scr}");
         assert!(scr.contains("✻ Worked"), "{scr}");
         let (_, header) = header_of(&scr, "9da9b80e");
-        assert!(header.contains("idle · 9da9b80e") && !header.contains("구독") && !header.starts_with("porchr"), "로그인·porchr 글은 머리줄에 없다\n{scr}");
+        assert!(header.contains("9da9b80e · idle") && !header.contains("구독") && !header.starts_with("porchr"), "로그인·porchr 글은 머리줄에 없다\n{scr}");
         assert!(header.contains("ctx 3%"), "usage_update는 머리줄의 ctx %로\n{scr}");
         assert!(header.contains(" | ses 4% | wk 9%"), "rate_limit은 ses/wk로 (옛 기록이라 남은 시간은 없다)\n{scr}");
         assert!(!scr.contains("MCP 연결 중"), "연결 중인 MCP가 없으면 안 보인다\n{scr}");
@@ -3669,7 +3741,7 @@ mod tests {
         let scr = screen(&mut s, 100, 80);
         assert!(scr.contains("→ 승인하고 이번 세션 동안 편집은 묻지 않기 (porchr-cli)"), "{scr}");
         assert!(scr.contains("hello.txt 생성"), "{scr}");
-        assert!(scr.contains("권한 default"), "승인 뒤 바뀐 권한 모드가 머리줄에\n{scr}");
+        assert!(scr.contains("⏵ default · "), "승인 뒤 바뀐 권한 모드가 머리줄에\n{scr}");
     }
 
     #[test]
@@ -3881,7 +3953,7 @@ mod tests {
         let scr = screen(&mut s, 160, 10);
         let (row, header) = header_of(&scr, "지금 세션 이름");
         assert!(header.starts_with("[Opus 5.5] | sandbox | main* | ctx 3% | ses 9% (3h12m) | wk 22% (3d4h) | eff high "), "이 세션의 rate_limit(4%)이 아니라 코어가 모은 값\n{header}");
-        assert!(header.trim_end().ends_with("권한 default · idle · 지금 세션 이름"), "{header}");
+        assert!(header.trim_end().ends_with("⏵ default · 9da9b80e · idle · 지금 세션 이름"), "{header}");
         // 색: 남은 시간 셋, effort
         let color_of = |t: &Terminal<TestBackend>, text: &str| {
             let x = header.find(text).map(|b| UnicodeWidthStr::width(&header[..b])).unwrap() as u16;
@@ -3895,7 +3967,7 @@ mod tests {
         s.usage.update(AgentUsage { agent: "claude".into(), rate_limit: usage("rejected"), ts: 2, session_id: "bbbbbbbb-2".into() });
         t.draw(|f| draw(f, &mut s)).unwrap();
         assert_eq!(color_of(&t, "ses 9%"), crate::theme::hl(Hl::HeaderAlert).fg.unwrap());
-        // 좁으면: 폴더 → 브랜치 → effort → 남은 시간 괄호 … 차례로 빠지고, 상태·세션 이름(8칸까지)은 남는다
+        // 좁으면: 폴더 → 브랜치 → effort → 남은 시간 괄호 … 차례로 빠지고, 권한·id·상태·세션 이름(8칸까지)은 남는다 (이 폭에서는)
         let narrow = screen(&mut s, 80, 10);
         let (_, h) = header_of(&narrow, "지금 세션");
         assert!(!h.contains("sandbox") && !h.contains("main*") && !h.contains("eff") && h.contains("[Opus 5.5] | ctx 3% | ses 9%"), "{h}");
@@ -3956,6 +4028,37 @@ mod tests {
         t.draw(|f| draw(f, &mut s)).unwrap();
         assert!(painted(&t, base) > 0, "끄면 다시 칠한다");
         assert!(s.set_theme("terminal"));
+    }
+
+    /// 이름 앞 출처 아이콘 (porchr#10): 트리·세션 고르기 창. 이어받기 ⤷, fork(세션 fork·fork로 이어받기) ⑂, 앞 세션 쪽(forkedTo)은 없다.
+    /// nerd 아이콘이면 nf-md-import·nf-oct-repo_forked
+    #[test]
+    fn tree_and_picker_show_origin_icons() {
+        use crate::keymap::Action;
+        let mut s = state_with("multiturn", false);
+        with_sessions(&mut s);
+        s.sessions.list[0].forked_to = vec!["bbbbbbbb-2".into()];
+        s.sessions.list[1].forked_from = Some(s.session_id.clone());
+        s.sessions.list[2].title = Some("바깥 이름".into());
+        s.sessions.list[2].adopted_from = Some(porchr_proto::AdoptedFrom { agent_session_id: "dddd".into(), fork: false, title: None });
+        s.handle(Action::TreeToggle);
+        let scr = screen(&mut s, 120, 30);
+        assert!(scr.contains("⑂ 다른 일") && scr.contains("⤷ 바깥 이름"), "트리\n{scr}");
+        assert!(!scr.contains("⑂ 지금 세션 이름") && !scr.contains("⤷ 지금"), "앞 세션 쪽에는 아이콘이 없다\n{scr}");
+        s.handle(Action::TreeToggle);
+        s.handle(Action::SessionPick);
+        let scr = screen(&mut s, 120, 30);
+        assert!(scr.contains("⑂ 다른 일") && scr.contains("⤷ 바깥 이름"), "세션 고르기 창\n{scr}");
+        s.sessions.list[2].adopted_from.as_mut().unwrap().fork = true;
+        crate::icons::set_nerd(true);
+        let scr = screen(&mut s, 120, 30);
+        crate::icons::set_nerd(false);
+        assert!(scr.contains("\u{f402} 다른 일") && scr.contains("\u{f402} 바깥 이름"), "nerd: fork로 이어받기도 fork 아이콘\n{scr}");
+        s.sessions.list[2].adopted_from.as_mut().unwrap().fork = false;
+        crate::icons::set_nerd(true);
+        let scr = screen(&mut s, 120, 30);
+        crate::icons::set_nerd(false);
+        assert!(scr.contains("\u{f02fa} 바깥 이름"), "nerd: 이어받기\n{scr}");
     }
 
     #[test]
@@ -4643,7 +4746,99 @@ mod tests {
         with_sessions(&mut s);
         let scr = screen(&mut s, 160, 10);
         let (_, header) = header_of(&scr, "지금 세션 이름");
-        assert!(header.trim_end().ends_with("idle · 지금 세션 이름") && !header.contains("9da9b80e"), "이름은 맨 오른쪽, 세션 id는 없다 (세션 정보 창에)\n{header}");
+        assert!(header.trim_end().ends_with("9da9b80e · idle · 지금 세션 이름"), "이름은 맨 오른쪽, 세션 id 8자는 권한 바로 오른쪽 (porchr-ui#9)\n{header}");
+        assert_eq!(header.matches("9da9b80e").count(), 1, "{header}");
+    }
+
+    /// 머리줄 오른쪽 (porchr-ui#9): 글 "권한" 없이 글리프 + 모드 이름(색은 모드마다), 세션 id 8자는 늘 흐리게, 이름이 없으면 이름 칸을 비운다
+    /// (id를 두 번 쓰지 않는다), 좁으면 이름이 먼저 줄고 빠지며 id는 남는다, 모드를 모르면 id부터. 이름 앞 출처 아이콘 (porchr#10)
+    #[test]
+    fn header_shows_mode_glyph_session_id_and_name() {
+        let mut s = state_with("multiturn", false);
+        with_sessions(&mut s);
+        let header = |s: &mut UiState, w: u16| -> (String, Terminal<TestBackend>, usize) {
+            let mut t = Terminal::new(TestBackend::new(w, 10)).unwrap();
+            t.draw(|f| draw(f, s)).unwrap();
+            let scr = screen(s, w, 10);
+            let (row, h) = scr.lines().enumerate().filter(|(_, l)| l.contains("9da9b80e · ")).last().map(|(r, l)| (r, l.to_string())).unwrap_or_else(|| panic!("{scr}"));
+            (h, t, row)
+        };
+        for (mode, shown, h) in [
+            ("auto", "⏵⏵ auto", Hl::PermissionAuto),
+            ("plan", "⏸ plan", Hl::PermissionPlan),
+            ("acceptEdits", "⏵⏵ acceptEdits", Hl::PermissionAcceptEdits),
+            ("bypassPermissions", "⏵⏵ bypass", Hl::PermissionDanger),
+            ("default", "⏵ default", Hl::PermissionDefault),
+            ("dontAsk", "⏵ dontAsk", Hl::PermissionDefault),
+        ] {
+            s.transcript.status.permission_mode = Some(mode.into());
+            let (line, t, row) = header(&mut s, 160);
+            assert!(line.trim_end().ends_with(&format!("{shown} · 9da9b80e · idle · 지금 세션 이름")), "{mode}: {line}");
+            assert!(!line.contains("권한"), "{line}");
+            let x = UnicodeWidthStr::width(&line[..line.find(shown).unwrap()]) as u16;
+            assert_eq!(t.backend().buffer().cell((x, row as u16)).unwrap().fg, crate::theme::hl(h).fg.unwrap_or(Color::Reset), "{mode} 색");
+            let id_x = UnicodeWidthStr::width(&line[..line.find("9da9b80e").unwrap()]) as u16;
+            assert_eq!(t.backend().buffer().cell((id_x, row as u16)).unwrap().fg, crate::theme::hl(Hl::Dim).fg.unwrap(), "세션 id는 흐리게");
+        }
+        // terminal 테마의 Claude Code 색 (2.1.327 모드 줄)
+        let terminal = crate::theme::Theme::terminal();
+        for (h, c) in [(Hl::PermissionAuto, 220), (Hl::PermissionPlan, 73), (Hl::PermissionAcceptEdits, 147), (Hl::PermissionDefault, 246)] {
+            assert_eq!(terminal.style(h).fg, Some(Color::Indexed(c)), "{h:?}");
+        }
+        // 이름이 없으면 이름 칸이 빈다: id는 한 번, 끝에 가름점이 없다
+        s.transcript.status.permission_mode = Some("auto".into());
+        s.sessions.list[0].title = None;
+        let (line, _, _) = header(&mut s, 160);
+        assert!(line.trim_end().ends_with("⏵⏵ auto · 9da9b80e · idle"), "{line}");
+        assert_eq!(line.matches("9da9b80e").count(), 1, "{line}");
+        // 좁으면 이름이 먼저 준다: 30칸까지 → 8칸까지 → 권한·id·상태를 빼기 전에 이름을 뺀다
+        s.sessions.list[0].title = Some("아주 긴 세션 이름 하나 둘 셋 넷 다섯 여섯".into());
+        let (wide, _, _) = header(&mut s, 160);
+        assert!(wide.contains("· 아주 긴 세션") && !wide.contains("여섯"), "30칸까지: {wide}");
+        let (narrow, _, _) = header(&mut s, 40);
+        let name_part = narrow.trim_end().rsplit(" · ").next().unwrap();
+        assert!(narrow.contains("⏵⏵ auto · 9da9b80e · idle · 아주") && name_part.ends_with('…') && UnicodeWidthStr::width(name_part) <= 12, "남는 칸만큼 (40 - 권한·id·상태 28): {narrow}");
+        let (tight, _, _) = header(&mut s, 28);
+        assert!(tight.trim_end().ends_with("⏵⏵ auto · 9da9b80e · idle") && !tight.contains("아주"), "이름부터 빠지고 id는 남는다: {tight}");
+        // 이름을 뺀 뒤 다른 조각까지 빼서 칸이 남으면 이름이 그 칸을 쓴다 (검토 R8a): 이름이 없으면 빈칸은 가름점 + 3칸보다 적다
+        s.transcript.status.model = Some("claude-opus-5-5".into());
+        for w in 24..=90u16 {
+            let mut t = Terminal::new(TestBackend::new(w, 10)).unwrap();
+            t.draw(|f| draw(f, &mut s)).unwrap();
+            let scr = screen(&mut s, w, 10);
+            let Some(line) = scr.lines().rfind(|l| l.contains(" · idle")) else { continue };
+            if !line.contains("아주") {
+                // 왼쪽·오른쪽 사이 2칸 + 가름점 3칸 + 이름 3칸이 남으면 빈칸이 8칸 넘게 이어진다
+                let run = line.trim_end().split(|c| c != ' ').map(str::len).max().unwrap_or(0);
+                assert!(run < 2 + 3 + 3, "{w}칸: 남는 칸이 있는데 이름이 없다: [{line}]");
+            }
+        }
+        s.transcript.status.model = None;
+        // 연결이 끊겨 조각이 많아도 이름은 세션 id·상태보다 오래 남지 않는다 (검토 N2)
+        s.connected = false;
+        for w in 18..=120u16 {
+            let scr = screen(&mut s, w, 10);
+            let Some(line) = scr.lines().rfind(|l| l.contains("[코어와 연결 끊김]")) else { continue };
+            if line.contains("아주") {
+                assert!(line.contains("9da9b80e") && line.contains("idle"), "{w}칸: 이름이 id·상태보다 오래 남았다: [{line}]");
+            }
+        }
+        s.connected = true;
+        // 모드를 모르면(아직 띄우지 않았고 CLI 설정을 따른다) 글리프 없이 id부터
+        s.transcript.status.permission_mode = None;
+        s.requested_mode = None;
+        let (line, _, _) = header(&mut s, 160);
+        assert!(!line.contains('⏵') && !line.contains('⏸') && line.contains("9da9b80e · idle"), "{line}");
+        // 이름 앞 출처 아이콘 (porchr#10): 이어받기 ⤷, fork(세션 fork·fork로 이어받기) ⑂, 이름이 없으면 아이콘만
+        s.sessions.list[0].title = Some("바깥 이름".into());
+        s.sessions.list[0].adopted_from = Some(porchr_proto::AdoptedFrom { agent_session_id: "dddd".into(), fork: false, title: None });
+        assert!(header(&mut s, 160).0.trim_end().ends_with("9da9b80e · idle · ⤷ 바깥 이름"));
+        s.sessions.list[0].adopted_from.as_mut().unwrap().fork = true;
+        assert!(header(&mut s, 160).0.trim_end().ends_with("· idle · ⑂ 바깥 이름"));
+        s.sessions.list[0].adopted_from = None;
+        s.sessions.list[0].forked_from = Some("bbbbbbbb-2".into());
+        s.sessions.list[0].title = None;
+        assert!(header(&mut s, 160).0.trim_end().ends_with("9da9b80e · idle · ⑂"), "이름이 없으면 아이콘만");
     }
 
     #[test]
@@ -4778,6 +4973,11 @@ mod tests {
         let hit = scr.lines().position(|l| l.contains("bbbb를 적은 글")).expect("기록 결과도 아래에");
         assert!(first < hit, "세션 줄이 기록 결과보다 위: {scr}");
         assert!(scr.contains("1/2"), "수는 세션 줄까지: {scr}");
+        // 이름 앞 출처 아이콘 (porchr#10): 세션 줄과 기록 결과의 세션 이름
+        s.sessions.list[1].forked_from = Some(s.session_id.clone());
+        s.sessions.list[0].adopted_from = Some(porchr_proto::AdoptedFrom { agent_session_id: "dddd".into(), fork: false, title: None });
+        let scr = screen(&mut s, 100, 24);
+        assert!(scr.contains("⑂ 다른 일") && scr.contains("⤷ 지금 세션"), "세션 줄과 기록 결과의 세션 이름: {scr}");
         // 찾은 앞자리를 칠한다
         let mut t = Terminal::new(TestBackend::new(100, 24)).unwrap();
         t.draw(|f| draw(f, &mut s)).unwrap();
@@ -5203,7 +5403,37 @@ mod tests {
         assert!(scr.contains("세션 정보 · 지금 세션 이름"), "{scr}");
         assert!(scr.contains("porchr 세션 id") && scr.contains(&s.session_id), "{scr}");
         assert!(scr.contains("/st/sessions/"), "{scr}");
-        assert!(scr.contains("y 세션 id 복사 · r 이름 바꾸기"), "{scr}");
+        assert!(scr.contains("y id 복사 · r 이름 바꾸기 · j k · q 닫기"), "{scr}");
+        // 거르기 줄이 없는 창의 터미널 커서는 커서 줄의 ❯ 자리 (아래 창이 정한 자리에 남지 않는다, porchr-ui#7 검토 R2)
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let k = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        s.focus = Focus::Input;
+        s.overlay_key(&k('j'));
+        s.overlay_key(&k('ㅓ'));
+        let mut t = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        let p = t.get_cursor_position().unwrap();
+        let scr = screen(&mut s, 120, 30);
+        let row: Vec<&str> = scr.lines().collect();
+        assert!(row[p.y as usize].contains("❯ claude 세션 id"), "커서 y가 ❯ 줄: {p:?}\n{scr}");
+        assert_eq!(row[p.y as usize].chars().take(p.x as usize + 1).last(), Some('❯'), "커서 x가 ❯: {p:?}");
+        // y·r는 두벌식 자모도 (j k g q와 같다, 검토 R4): ㄱ로 이름 바꾸기 창
+        s.overlay_key(&k('ㄱ'));
+        assert!(s.list.is_none() && s.rename.is_some(), "ㄱ = r");
+        // 영어 출처 줄 이름은 앞 칸(28칸)에 다 들어간다 (검토 R3)
+        // 줄이 없는 창(받은 값이 없는 구독 사용량)도 커서는 그 창 안 (검토 N1)
+        s.rename = None;
+        (s.transcript.status.rate_limit, s.usage) = (None, Default::default());
+        s.open_usage();
+        let mut t = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        let p = t.get_cursor_position().unwrap();
+        let scr = screen(&mut s, 120, 30);
+        assert!(scr.lines().nth(p.y as usize).is_some_and(|l| l.contains("구독 사용량") || l.contains("받은 사용량")), "빈 창 글 줄: {p:?}\n{scr}");
+        s.list = None;
+        let wide = t!("session_edit.adopted_fork_from", locale = "en", agent = "Claude").into_owned();
+        assert!(wide.starts_with("Fork-adopted"), "{wide}");
+        assert!(UnicodeWidthStr::width(wide.as_str()) <= 28, "{wide}");
     }
 
     /// 이름 창이 넘칠 때: 커서는 보인 글자 바로 뒤, 넓은 글자를 반만 그리거나 커서 글자를 …로 가리지 않는다 (검토 R3)

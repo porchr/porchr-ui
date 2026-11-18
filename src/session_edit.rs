@@ -101,8 +101,23 @@ pub struct Live<'a> {
     pub login: Option<&'a str>,
 }
 
-/// 세션 정보 창 (`session.info`): 줄마다 [이름, 값], key는 Enter로 복사할 맨 값 (값이 없는 줄은 None: 자리 표시 글은 복사하지 않는다)
-pub fn info_list(i: &SessionInfo, main: Option<&SessionInfo>, live: &Live, sessions_dir: Option<&Path>) -> ListView {
+/// 출처 줄의 값 `<id> (<이름>)` (이름이 없으면 id만, porchr#10)
+fn with_name(id: &str, name: Option<&str>) -> String {
+    match name.filter(|n| !n.is_empty()) {
+        Some(n) => format!("{id} ({n})"),
+        None => id.to_string(),
+    }
+}
+
+/// 출처 줄에 쓰는 에이전트 이름: 첫 글자만 대문자 (`claude` → `Claude`, porchr#10의 "이어받은 Claude 세션")
+fn agent_title(agent: &str) -> String {
+    let mut c = agent.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// 세션 정보 창 (`session.info`): 줄마다 [이름, 값], key는 Enter로 복사할 맨 값 (값이 없는 줄은 None: 자리 표시 글은 복사하지 않는다).
+/// `title_of`는 다른 porchr 세션의 이름 (출처 줄에 붙인다. 지워진 세션·이름이 없는 세션은 None)
+pub fn info_list(i: &SessionInfo, main: Option<&SessionInfo>, title_of: &dyn Fn(&str) -> Option<String>, live: &Live, sessions_dir: Option<&Path>) -> ListView {
     let none = || t!("session_edit.none").into_owned();
     // (이름, 보이는 값, 복사할 값)
     let mut rows: Vec<(String, String, Option<String>)> = vec![];
@@ -128,8 +143,16 @@ pub fn info_list(i: &SessionInfo, main: Option<&SessionInfo>, live: &Live, sessi
         (None, _) => (t!("session_edit.kind_main").into_owned(), None),
     };
     rows.push((t!("session_edit.kind").into(), kind.0, kind.1));
+    // 출처 (porchr#10): 이어받은(fork로 이어받은) 에이전트 세션, fork한 앞 세션, fork해 간 세션(연 차례). Enter는 id를 복사한다
+    if let Some(a) = &i.adopted_from {
+        let label = if a.fork { t!("session_edit.adopted_fork_from", agent = agent_title(&i.agent)) } else { t!("session_edit.adopted_from", agent = agent_title(&i.agent)) };
+        rows.push((label.into_owned(), with_name(&a.agent_session_id, a.title.as_deref()), Some(a.agent_session_id.clone())));
+    }
     if let Some(from) = &i.forked_from {
-        rows.push((t!("session_edit.forked_from").into(), from.clone(), Some(from.clone())));
+        rows.push((t!("session_edit.forked_from").into(), with_name(from, title_of(from).as_deref()), Some(from.clone())));
+    }
+    for to in &i.forked_to {
+        rows.push((t!("session_edit.forked_to").into(), with_name(to, title_of(to).as_deref()), Some(to.clone())));
     }
     if let Some(n) = i.flow_step {
         let badge = crate::flow_state::step_badge(n, i.flow_step_name.as_deref().unwrap_or(""));
@@ -217,7 +240,7 @@ mod tests {
         m.title = Some("메인".into());
         i.parent_session_id = Some(m.session_id.clone());
         let live = Live { model: Some("claude-opus-5-5"), effort: Some("high"), permission_mode: Some("auto"), login: Some("subscription") };
-        let l = info_list(&i, Some(&m), &live, Some(Path::new("/st/sessions")));
+        let l = info_list(&i, Some(&m), &|_| None, &live, Some(Path::new("/st/sessions")));
         let row = |k: &str| l.rows.iter().find(|r| r.cells[0].contains(k)).map(|r| r.cells[1].clone()).unwrap_or_else(|| panic!("{k}: {:?}", l.rows));
         assert_eq!(row("이름"), "이름 (사용자가 정함)");
         assert_eq!(row("porchr 세션 id"), "aaaa1111-2222");
@@ -229,9 +252,42 @@ mod tests {
         assert_eq!(copy("이름").as_deref(), Some("이름"), "Enter는 맨 값을 복사한다 (출처 글 없이)");
         assert_eq!(copy("porchr 세션 id").as_deref(), Some("aaaa1111-2222"));
         let fresh = info("bbbb", SessionState::Idle, 1, 1);
-        let l2 = info_list(&SessionInfo { started: false, ..fresh }, None, &Live::default(), None);
+        let l2 = info_list(&SessionInfo { started: false, ..fresh }, None, &|_| None, &Live::default(), None);
         let none_row = l2.rows.iter().find(|r| r.cells[0].contains("claude 세션 id")).unwrap();
         assert_eq!(none_row.key, None, "값이 없는 줄은 복사하지 않는다");
         assert!(matches!(l.kind, ListKind::SessionInfo { .. }));
+        assert!(!l.rows.iter().any(|r| r.cells[0].contains("fork") || r.cells[0].contains("이어받은")), "출처가 없으면 출처 줄도 없다");
+    }
+
+    /// 출처 줄 (porchr#10): 이어받은·fork로 이어받은 Claude 세션, fork한 앞 세션, fork해 간 세션(여럿이면 줄마다), 값은 `<id> (<이름>)`, Enter는 id
+    #[test]
+    fn info_rows_show_where_the_session_came_from() {
+        let names = |id: &str| match id {
+            "aaaa0000" => Some("앞 세션".to_string()),
+            "cccc0001" => Some("간 세션".to_string()),
+            _ => None,
+        };
+        let rows_of = |i: &SessionInfo| info_list(i, None, &names, &Live::default(), None).rows;
+        let row = |rows: &[ListRow], k: &str| rows.iter().filter(|r| r.cells[0] == k).map(|r| (r.cells[1].clone(), r.key.clone())).collect::<Vec<_>>();
+        let mut a = info("bbbb1111", SessionState::Idle, 1, 1);
+        a.adopted_from = Some(porchr_proto::AdoptedFrom { agent_session_id: "dddd2222".into(), fork: false, title: Some("바깥 이름".into()) });
+        assert_eq!(row(&rows_of(&a), "이어받은 Claude 세션"), vec![("dddd2222 (바깥 이름)".to_string(), Some("dddd2222".to_string()))]);
+        a.adopted_from = Some(porchr_proto::AdoptedFrom { agent_session_id: "dddd2222".into(), fork: true, title: None });
+        let r = rows_of(&a);
+        assert_eq!(row(&r, "fork로 이어받은 Claude 세션"), vec![("dddd2222".to_string(), Some("dddd2222".to_string()))], "이름이 없으면 id만");
+        assert!(row(&r, "이어받은 Claude 세션").is_empty());
+        let mut b = info("bbbb3333", SessionState::Idle, 1, 1);
+        b.forked_from = Some("aaaa0000".into());
+        b.forked_to = vec!["cccc0001".into(), "cccc0002".into()];
+        let r = rows_of(&b);
+        assert_eq!(row(&r, "fork한 앞 세션"), vec![("aaaa0000 (앞 세션)".to_string(), Some("aaaa0000".to_string()))]);
+        assert_eq!(
+            row(&r, "fork해 간 세션"),
+            vec![("cccc0001 (간 세션)".to_string(), Some("cccc0001".to_string())), ("cccc0002".to_string(), Some("cccc0002".to_string()))],
+            "연 차례로 줄마다, 지워진 세션은 id만"
+        );
+        let order: Vec<&str> = r.iter().map(|r| r.cells[0].as_str()).collect();
+        let at = |k: &str| order.iter().position(|o| *o == k).unwrap();
+        assert!(at("종류") < at("fork한 앞 세션") && at("fork한 앞 세션") < at("fork해 간 세션") && at("fork해 간 세션") < at("만든 때"), "종류 바로 뒤: {order:?}");
     }
 }

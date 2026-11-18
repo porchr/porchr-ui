@@ -28,6 +28,7 @@
 #       Claude Code 제어 요청(로드맵 U-b: @ 경로 창과 Enter, 입력창 Shift+Tab 다음 권한 모드·건너뛰기, 첫 턴 뒤 CLI 제목)
 #       머리줄·구독 사용량·투명(로드맵 U-c: Claude Code 상태줄 모양의 머리줄과 남은 시간 색, 다른 세션의 턴으로 바뀌는 한도, Space au 창, [ui] transparent)
 #       에이전트 세션 이어받기·fork(로드맵 U-d2: Space fa 이어받기 창, 앞 대화 블록, 충돌 창 n·f·y, 친 id, Space bf·트리 c fork와 이어짐 줄·보드 P, 막힌 질문을 fork해서 보내기)
+#       세션 표시(porchr-ui#9·porchr#10·porchr-ui#7: 머리줄 권한 글리프·세션 id·색, 세션 정보·구독 사용량 창 j k q, 이어받기·fork 아이콘 ⤷ ⑂·세션 정보 출처 줄)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
 set -euo pipefail
 UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -104,8 +105,8 @@ wait_count() { for _ in $(seq 1 100); do [ "$(count "$1")" -ge "$2" ] && return 
 # 터미널 커서의 줄 (0부터), 글이 처음 보이는 화면 줄 (1부터)
 cur_y() { "${TM[@]}" display -p -t ui '#{cursor_y}'; }
 line_of() { screen | grep -n -- "$1" | head -1 | cut -d: -f1; }
-# 머리줄 (로드맵 U-c): 오른쪽이 `<상태> · … · <세션 이름>`이고 이름이 없으면 세션 id 8자. 트리·보드가 열려 있으면 그 칸 안
-HDR_RE='(idle|running|awaiting_permission|exited|unknown)( · .*)? · '
+# 머리줄 (로드맵 U-c, porchr-ui#9): 오른쪽이 `<권한 글리프 모드> · <세션 id 8자> · <상태> · … · <세션 이름>`(이름이 없으면 이름 칸이 빈다). 트리·보드가 열려 있으면 그 칸 안
+HDR_RE='[0-9a-f]{8} · (idle|running|awaiting_permission|exited|unknown)'
 header_line() { screen | grep -E -- "$HDR_RE" | tail -1; }
 header_row() { screen | grep -nE -- "$HDR_RE" | tail -1 | cut -d: -f1; }
 wait_header() { for _ in $(seq 1 100); do [ -n "$(header_line)" ] && return 0; sleep 0.1; done; return 1; }
@@ -113,11 +114,35 @@ hdr_has() { header_line | grep -qF -- "$1"; }
 wait_hdr() { for _ in $(seq 1 100); do hdr_has "$1" && return 0; sleep 0.1; done; return 1; }
 # 세션의 보이는 이름 (porchr ls의 "이름", 없으면 id 8자). 머리줄이 그 세션인가
 label_of() { local t; t="$("$BIN" ls | grep "^$1" | sed -n 's/.*  "\(.*\)".*/\1/p')"; if [ -n "$t" ]; then echo "$t"; else echo "${1:0:8}"; fi; }
-# 이름은 남는 칸만큼 줄어든다 (…, 8칸까지는 남는다): 앞 4글자로 맞댄다
-on_header() { local l; l="$(label_of "$1")"; hdr_has " · ${l:0:4}"; }
+# 이름은 남는 칸만큼 줄어든다 (…, 8칸까지는 남는다): 앞 4글자로 맞댄다. 이어받은 세션·fork한 세션은 이름 앞에 아이콘 (⤷ ⑂, porchr#10).
+# 이름이 없는 세션은 세션 id 8자 (권한 모드 바로 뒤, 모드를 모르면 맨 앞, porchr-ui#9)
+on_header() { local l; l="$(label_of "$1")"; hdr_has " · ${l:0:4}" || hdr_has "⤷ ${l:0:4}" || hdr_has "⑂ ${l:0:4}" || hdr_has "${l:0:8} · "; }
 wait_session() { for _ in $(seq 1 100); do on_header "$1" && return 0; sleep 0.1; done; return 1; }
 keys() { "${TM[@]}" send-keys -t ui "$@"; }
 text() { "${TM[@]}" send-keys -t ui -l "$1"; }
+# 바깥(터미널)의 Claude Code 기록을 손으로 쓴다 (이어받기·fork 장면, 코어 e2e와 같은 모양). ud_record <id> <시작 폴더> <custom 제목|-> <첫 글> <ai 제목|-> <고친 때(유닉스 초)>
+ud_record() {
+  python3 -I - "$HOME/.claude" "$@" <<'PY'
+import json, os, sys, unicodedata
+root, sid, cwd, title, prompt, ai, mtime = sys.argv[1:8]
+b = unicodedata.normalize("NFC", os.path.realpath(cwd)).encode("utf-16-le")
+name = "".join(chr(u) if u < 128 and chr(u).isalnum() else "-" for u in (int.from_bytes(b[i:i + 2], "little") for i in range(0, len(b), 2)))
+d = os.path.join(root, "projects", name)
+os.makedirs(d, exist_ok=True)
+base = {"sessionId": sid, "cwd": cwd, "isSidechain": False, "entrypoint": "cli", "version": "2.1.325", "gitBranch": "main"}
+lines = [{"type": "user", "message": {"role": "user", "content": prompt}, "uuid": "u1", "timestamp": "2026-11-15T01:00:00.000Z", "userType": "external", **base},
+         {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "바깥에서 한 답"}]}, "uuid": "u2", "timestamp": "2026-11-15T01:00:05.000Z", **base}]
+if ai != "-":
+    lines.append({"type": "ai-title", "aiTitle": ai, "sessionId": sid})
+if title != "-":
+    lines.append({"type": "custom-title", "customTitle": title, "sessionId": sid})
+p = os.path.join(d, sid + ".jsonl")
+with open(p, "w", encoding="utf-8") as f:
+    for l in lines:
+        f.write(json.dumps(l, ensure_ascii=False) + "\n")
+os.utime(p, (int(mtime), int(mtime)))
+PY
+}
 # UI가 끝나도 화면을 읽을 수 있게 끝난 뒤 잠깐 남겨 둔다
 # 시험 창 높이는 대화 창 위 여백(porchr.opt.transcript_padding_top, 기본 1)만큼, 그리고 진행 줄 위 빈 줄(porchr#8)만큼 두 줄 높다:
 # 장면의 대화 창 높이는 둘 다 없던 때와 같다 (2026-11-14 여백 기본값을 1로, 2026-11-18 진행 줄 위 빈 줄). 여백 자체는 아래 "대화 창 위 여백"
@@ -889,7 +914,7 @@ text "gg"; text "j"; wait_for "│❯   ·  다른 메인"
 text "s"; wait_for "│. ▾ ·  다른 메인" || fail "s: 커서 main 아래에 sub를 만든다"
 N1="$("$BIN" ls | grep "부모=${M2:0:8}" | cut -d' ' -f1 || true)"
 [ -n "$N1" ] || fail "새 sub의 부모는 커서의 main: $("$BIN" ls)"
-wait_session "$N1" && hdr_has "· ${M2:0:8}의 sub ·" || fail "새 sub로 간다"
+wait_session "$N1" && hdr_has "${N1:0:8} · idle · ${M2:0:8}의 sub" || fail "새 sub로 간다 (이름이 없는 sub: 이름 칸이 빈다)"
 keys C-l; keys Space; text "fs"; wait_for "┌ 세션 6개" || fail "Space fs: 지금 세션이 sub면 그 main 아래에 sub"
 [ "$("$BIN" ls | grep -c "부모=${M2:0:8}")" = 2 ] || fail "Space fs로 만든 sub도 같은 main 아래: $("$BIN" ls)"
 pass "main·sub 트리: 경로 > main > sub, sub 줄 들여쓰기·상대 경로, main 줄 h l za·Enter, M 지금 main만, s·Space fs sub 만들기, 머리줄 sub 표시"
@@ -1893,7 +1918,7 @@ has "$TE" && fail "Enter로 보내지 않는다"
 pass "@ 경로 창: 코어가 세션 폴더에서 찾은 후보, Enter는 @경로 까지 (보내지 않는다)"
 keys BTab
 wait_for "권한 모드: acceptEdits" || fail "Shift+Tab: claude를 띄운 뒤 다음 모드 (manual = default 다음)"
-wait_hdr "권한 acceptEdits" || fail "머리줄에 바뀐 모드 (알림 글이 아니라 머리줄, 검토 R10)"
+wait_hdr "⏵⏵ acceptEdits" || fail "머리줄에 바뀐 모드 (알림 글이 아니라 머리줄, 검토 R10)"
 has "│읽어 @notes/alpha-plan.md" || fail "글은 그대로"
 keys BTab; wait_for "권한 모드: plan" || fail "Shift+Tab 둘째: plan"
 keys BTab; wait_for "권한 모드: auto" || fail "Shift+Tab 셋째: bypass는 CLI가 거절해 건너뛰고 auto"
@@ -1918,7 +1943,7 @@ unset PORCHR_FAKE_TITLES
 export PORCHR_STATE_DIR="$STATE_BEFORE_UB"
 
 # --- 머리줄·구독 사용량 (로드맵 U-c): 머리줄 왼쪽은 Claude Code 상태줄 모양 [모델 표시 이름] | 폴더 | 브랜치* | ctx | ses | wk | eff,
-#     오른쪽 끝은 세션 이름. 한도는 코어가 모든 세션에서 모은 최근 값이라 다른 세션의 턴으로도 바뀐다 (usage.changed). Space au 사용량 창 ---
+#     오른쪽은 [권한 모드 ·] 세션 id · 상태 · 세션 이름 (porchr-ui#9). 한도는 코어가 모든 세션에서 모은 최근 값이라 다른 세션의 턴으로도 바뀐다 (usage.changed). Space au 사용량 창 ---
 "$BIN" stop > /dev/null
 STATE_BEFORE_UC="$PORCHR_STATE_DIR"
 export PORCHR_STATE_DIR="$TMP/state-uc"; answered
@@ -1932,7 +1957,7 @@ ui "$UC1" --plugin "'$TMP/nvim-copy'"
 "${TM[@]}" resize-window -t ui -x 160 -y 36 >/dev/null 2>&1
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (U-c)"
 wait_hdr "uc-repo | work*" || fail "머리줄 왼쪽: 세션 폴더 이름 | git 브랜치 (고친 것이 있으면 *)"
-hdr_has " · ${UC1:0:8}" || fail "오른쪽 끝은 세션 이름 (이름이 없으면 세션 id 8자)"
+hdr_has "${UC1:0:8} · idle" || fail "오른쪽: 세션 id · 상태 (띄우기 전이라 권한 모드가 없고, 이름이 없으면 이름 칸이 빈다)"
 has "^porchr · " && fail "porchr 글은 머리줄에 없다"
 keys i; text "암호는 '바나나'야. 'ok'라고만 답해."; keys Enter
 wait_for "$TE" || fail "턴이 끝나야 한다 (U-c)"
@@ -1978,29 +2003,6 @@ export PORCHR_STATE_DIR="$TMP/state-ud"; answered
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002 PORCHR_FAKE_HISTORY=1
 mkdir -p "$TMP/ud-here/sub" "$TMP/ud-other"
 UDDIR="$(cd "$TMP/ud-here" && pwd -P)"; UDOTHER="$(cd "$TMP/ud-other" && pwd -P)"
-# ud_record <id> <시작 폴더> <custom 제목|-> <첫 글> <ai 제목|-> <고친 때(유닉스 초)>
-ud_record() {
-  python3 -I - "$HOME/.claude" "$@" <<'PY'
-import json, os, sys, unicodedata
-root, sid, cwd, title, prompt, ai, mtime = sys.argv[1:8]
-b = unicodedata.normalize("NFC", os.path.realpath(cwd)).encode("utf-16-le")
-name = "".join(chr(u) if u < 128 and chr(u).isalnum() else "-" for u in (int.from_bytes(b[i:i + 2], "little") for i in range(0, len(b), 2)))
-d = os.path.join(root, "projects", name)
-os.makedirs(d, exist_ok=True)
-base = {"sessionId": sid, "cwd": cwd, "isSidechain": False, "entrypoint": "cli", "version": "2.1.325", "gitBranch": "main"}
-lines = [{"type": "user", "message": {"role": "user", "content": prompt}, "uuid": "u1", "timestamp": "2026-11-15T01:00:00.000Z", "userType": "external", **base},
-         {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "바깥에서 한 답"}]}, "uuid": "u2", "timestamp": "2026-11-15T01:00:05.000Z", **base}]
-if ai != "-":
-    lines.append({"type": "ai-title", "aiTitle": ai, "sessionId": sid})
-if title != "-":
-    lines.append({"type": "custom-title", "customTitle": title, "sessionId": sid})
-p = os.path.join(d, sid + ".jsonl")
-with open(p, "w", encoding="utf-8") as f:
-    for l in lines:
-        f.write(json.dumps(l, ensure_ascii=False) + "\n")
-os.utime(p, (int(mtime), int(mtime)))
-PY
-}
 # ud_open <pid> <대화 id> <폴더>: porchr 밖에서 그 대화를 연 프로세스 (Claude Code의 sessions/<pid>.json, procStart = `LC_ALL=C TZ=UTC ps -o lstart=`)
 ud_open() {
   python3 -I - "$HOME/.claude" "$@" <<'PY'
@@ -2178,6 +2180,119 @@ keys Space; text "ut"; wait_for "↳ 서브에이전트" || fail "<leader>ut 다
 has "도구 2 숨김" && fail "다시 누르면 자리 줄이 없다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 pass "도구 블록 숨기기: <leader>ut로 끝난 도구를 자리 줄 하나로, 다시 누르면 그대로"
+
+# --- 세션 표시 (porchr-ui#9·porchr#10·porchr-ui#7): 머리줄 오른쪽 `⏵⏵ auto · <세션 id 8자, 흐리게> · idle · <이름>` (글 "권한" 없음, 이름이 없으면
+#     이름 칸이 비고 id는 한 번), 모드 글리프·이름은 Claude Code 2.1.327 모드 줄 색(terminal 테마 256색: auto 220, acceptEdits 147, plan 73, default 246),
+#     좁으면 이름이 먼저 줄고 id는 남는다. 세션 정보·구독 사용량 창은 거르기 줄이 없고 j k gg G로 움직이고 q로 닫는다 (글자는 거르지 않는다).
+#     이어받은 세션은 이름 앞에 ⤷, fork(세션 fork·fork로 이어받기)는 ⑂ (트리·머리줄·세션 고르기, nerd 아이콘이면 nf-md-import·nf-oct-repo_forked),
+#     세션 정보 창의 출처 줄 (이어받은·fork로 이어받은 Claude 세션, fork한 앞 세션, fork해 간 세션) ---
+"$BIN" stop > /dev/null
+STATE_BEFORE_UF="$PORCHR_STATE_DIR"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002 PORCHR_FAKE_TITLES=1 PORCHR_FAKE_HISTORY=1
+# 처음 실행 답은 auto로 (앞 장면들이 고른 답과 상관없이: 첫 턴 뒤 머리줄이 ⏵⏵ auto). porchr setup이 코어를 띄우니 환경을 먼저 정한다
+export PORCHR_STATE_DIR="$TMP/state-uf"; "$BIN" setup --permission-mode auto > /dev/null
+# 트리는 porchr-ui를 띄운 폴더($SANDBOX) 아래만 보인다 (porchr.opt.tree_scope 기본)
+mkdir -p "$SANDBOX/uf-here"; UFDIR="$(cd "$SANDBOX/uf-here" && pwd -P)"
+# 이 장면만 돌려도 되게 (porchr-nvim 사본은 앞 장면 "porchr-nvim"이 만든다)
+[ -d "$TMP/nvim-copy" ] || cp -r "$NVIM" "$TMP/nvim-copy"
+sgr() { "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null; }
+UF1="$("$BIN" new --cwd "$UFDIR")"
+ui "$UF1" --plugin "'$TMP/nvim-copy'"
+"${TM[@]}" resize-window -t ui -x 160 -y 36 >/dev/null 2>&1
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (U-f)"
+# 권한 모드는 claude를 처음 띄울 때 정한다 (ADR-0024): 그전에는 글리프 없이 id부터. 이름이 없으면 이름 칸이 빈다 (id를 두 번 쓰지 않는다)
+wait_hdr "${UF1:0:8} · idle" || fail "머리줄: 세션 id 8자 · 상태: $(header_line)"
+header_line | grep -qE "^ *uf-here +${UF1:0:8} · idle *$" || fail "띄우기 전에는 모드 없이 id부터, 이름 칸은 빈다: $(header_line)"
+keys i; text "세션 표시 질문"; keys Enter
+wait_for "$TE" || fail "턴이 끝나야 한다 (U-f)"
+wait_hdr "⏵⏵ auto · ${UF1:0:8} · idle · 제목: 세션 표시 질문" || fail "글리프 + 모드 이름 · 세션 id · 상태 · 이름: $(header_line)"
+hdr_has "권한" && fail "글 '권한'은 없다: $(header_line)"
+[ "$(header_line | grep -o "${UF1:0:8}" | wc -l | tr -d ' ')" = 1 ] || fail "세션 id는 한 번: $(header_line)"
+sgr | grep -qF "$(printf '\033[38;5;220m⏵⏵ auto')" || fail "auto는 Claude Code 노랑 220: $(sgr | grep -F "${UF1:0:8}" | cat -v)"
+sgr | grep -qF "$(printf '\033[38;5;8m') · ${UF1:0:8}" || fail "세션 id는 흐리게: $(sgr | grep -F "${UF1:0:8}" | cat -v)"
+# Shift+Tab: Claude Code 차례 default → acceptEdits → plan → bypass(가짜 claude는 거절: 건너뛴다) → auto
+keys i; keys BTab
+wait_hdr "⏵ default · ${UF1:0:8}" || fail "Shift+Tab: auto 다음은 ⏵ default: $(header_line)"
+sgr | grep -qF "$(printf '\033[38;5;246m⏵ default')" || fail "default는 246: $(sgr | grep -F "${UF1:0:8}" | cat -v)"
+keys BTab; wait_hdr "⏵⏵ acceptEdits · ${UF1:0:8}" || fail "⏵⏵ acceptEdits: $(header_line)"
+sgr | grep -qF "$(printf '\033[38;5;147m⏵⏵ acceptEdits')" || fail "acceptEdits는 147: $(sgr | grep -F "${UF1:0:8}" | cat -v)"
+keys BTab; wait_hdr "⏸ plan · ${UF1:0:8}" || fail "⏸ plan: $(header_line)"
+sgr | grep -qF "$(printf '\033[38;5;73m⏸ plan')" || fail "plan은 73: $(sgr | grep -F "${UF1:0:8}" | cat -v)"
+keys BTab; wait_hdr "⏵⏵ auto · ${UF1:0:8}" || fail "bypass는 건너뛰고 auto로 돌아온다: $(header_line)"
+keys Escape
+"${TM[@]}" resize-window -t ui -x 72 -y 36 >/dev/null 2>&1; sleep 0.3
+wait_hdr "⏵⏵ auto · ${UF1:0:8} · idle" || fail "좁아도 모드·id·상태는 남는다: $(header_line)"
+hdr_has "제목: 세션 표시 질문" && fail "좁으면 이름이 먼저 준다: $(header_line)"
+"${TM[@]}" resize-window -t ui -x 160 -y 36 >/dev/null 2>&1; sleep 0.3
+pass "머리줄: ⏵⏵ auto · 세션 id(흐리게, 한 번) · 상태 · 이름, 글 '권한' 없음, 모드마다 글리프·Claude Code 색, 좁으면 이름부터 준다"
+keys Space; text "bc"
+wait_for "세션 정보 · 제목: 세션 표시 질문" || fail "<leader>bc 세션 정보 창"
+has "거르기 ›" && fail "세션 정보 창에는 거르기 줄이 없다"
+has "❯ 이름 " || fail "커서는 첫 줄"
+keys j; wait_for "❯ porchr 세션 id" || fail "j로 아래"
+text "G"; wait_for "❯ 세션 폴더" || fail "G로 맨 아래"
+keys k; wait_for "❯ 로그인" || fail "k로 위"
+text "gg"; wait_for "❯ 이름 " || fail "gg로 맨 위"
+text "x"; sleep 0.2; has "❯ 이름 " || fail "글자는 거르지 않는다"
+has "j k · q 닫기" || fail "안내 줄에 j k·q"
+text "q"; sleep 0.3; has "세션 정보 ·" && fail "q로 닫는다"
+keys Space; text "au"
+wait_for "┌구독 사용량" || fail "<leader>au 구독 사용량 창"
+has "거르기 ›" && fail "구독 사용량 창에는 거르기 줄이 없다"
+text "q"; sleep 0.3; has "┌구독 사용량" && fail "q로 닫는다 (구독 사용량)"
+pass "세션 정보·구독 사용량 창: 거르기 줄 없음, j k gg G, 글자는 거르지 않는다, q로 닫는다"
+OA=cccccccc-0001-4001-8001-000000000001
+OB=cccccccc-0002-4002-8002-000000000002
+ud_record "$OA" "$UFDIR" "바깥 이름" "바깥 질문" - $((NOW - 600))
+ud_record "$OB" "$UFDIR" "fork할 바깥" "fork할 질문" - $((NOW - 900))
+UFA="$("$BIN" new --agent-session "$OA")"
+UFB="$("$BIN" new --agent-session "$OB" --fork)"
+UFC="$("$BIN" fork "$UF1")"
+keys Space; text "e"; wait_for "▾ .*uf-here" || fail "트리 (U-f)"
+wait_for "⤷ 바깥 이름" || fail "트리: 이어받은 세션 이름 앞에 ⤷"
+has "⑂ fork할 바깥" || fail "트리: fork로 이어받은 세션 이름 앞에 ⑂"
+has "⑂ 제목: 세션 표시 질문" || fail "트리: fork한 세션 이름 앞에 ⑂"
+[ "$(count "⤷ \|⑂ ")" = 3 ] || fail "아이콘은 그 셋만 (앞 세션 UF1은 없다): $(screen)"
+keys Escape; keys Space; text ","
+wait_for "⤷ 바깥 이름" || fail "세션 고르기 창: 이름 앞 ⤷"
+has "⑂ fork할 바깥" || fail "세션 고르기 창: ⑂"
+text "바깥 이름"; wait_for "❯ .*⤷ 바깥 이름" || fail "골라서"; keys Enter
+wait_session "$UFA" || fail "이어받은 세션으로: $(header_line)"
+hdr_has "· ⤷ 바깥 이름" || fail "머리줄: 이름 앞 ⤷: $(header_line)"
+keys Space; text "bc"; wait_for "세션 정보 · " || fail "세션 정보 (이어받은)"
+has "이어받은 Claude 세션 *$OA (바깥 이름)" || fail "이어받은 Claude 세션 줄"
+text "q"; sleep 0.2
+keys Space; text ","; text "fork할 바깥"; wait_for "❯ .*⑂ fork할 바깥" || fail "UFB 고르기"; keys Enter
+wait_session "$UFB" || fail "fork로 이어받은 세션으로: $(header_line)"
+hdr_has "· ⑂ fork할 바깥" || fail "머리줄: 이름 앞 ⑂: $(header_line)"
+keys Space; text "bc"; wait_for "세션 정보 · " || fail "세션 정보 (fork로 이어받은)"
+has "fork로 이어받은 Claude 세션 *$OB (fork할 바깥)" || fail "fork로 이어받은 Claude 세션 줄"
+text "q"; sleep 0.2
+keys Space; text ","; text "${UFC:0:8}"; wait_for "❯ .*⑂ 제목: 세션 표시" || fail "UFC 고르기"; keys Enter
+wait_session "$UFC" || fail "fork한 세션으로: $(header_line)"
+keys Space; text "bc"; wait_for "세션 정보 · " || fail "세션 정보 (fork한)"
+has "fork한 앞 세션 *$UF1 (제목: 세션 표시 질문)" || fail "fork한 앞 세션 줄: id (이름)"
+text "q"; sleep 0.2
+keys Space; text ","; text "${UF1:0:8}"; wait_for "❯ .*${UF1:0:8}" || fail "UF1 고르기"; keys Enter
+wait_session "$UF1" || fail "앞 세션으로: $(header_line)"
+keys Space; text "bc"; wait_for "세션 정보 · " || fail "세션 정보 (앞 세션)"
+has "fork해 간 세션 *$UFC (제목: 세션 표시 질문)" || fail "fork해 간 세션 줄"
+keys j; keys j; keys j; keys j; keys j; keys Enter
+wait_for "복사했다 (fork해 간 세션.*${UFC:0:8}" || fail "출처 줄에서 Enter: 그 줄의 값(세션 id) 복사"
+pass "이어받기·fork 출처: 트리·세션 고르기·머리줄의 이름 앞 ⤷ ⑂, 세션 정보 줄(이어받은·fork로 이어받은 Claude 세션, fork한 앞 세션, fork해 간 세션)"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO"'[ui]\nicons = "nerd"\n' > "$PORCHR_CONFIG"
+ui "$UFA" --plugin "'$TMP/nvim-copy'"
+"${TM[@]}" resize-window -t ui -x 160 -y 36 >/dev/null 2>&1
+wait_for "입력 · NORMAL" || fail "porchr-nvim (U-f nerd)"
+wait_hdr "$(python3 -I -c 'print(chr(0xF02FA), end="")') 바깥 이름" || fail "nerd: 이어받기는 nf-md-import: $(header_line)"
+keys Space; text "e"; wait_for "$(python3 -I -c 'print(chr(0xF402), end="")') fork할 바깥" || fail "nerd: fork는 nf-oct-repo_forked"
+keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+pass "nerd 아이콘: 이어받기 nf-md-import, fork nf-oct-repo_forked"
+"$BIN" stop > /dev/null
+unset PORCHR_FAKE_TITLES PORCHR_FAKE_HISTORY
+export PORCHR_STATE_DIR="$STATE_BEFORE_UF"
 
 UI_TMUX_PASSED=1
 echo "PASS"
