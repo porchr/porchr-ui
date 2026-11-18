@@ -3561,8 +3561,8 @@ mod tests {
         assert_eq!(scr.lines().position(|l| l.contains("Thinking…")), Some(input_top - 2), "대화 창 맨 아래, 대화 창과 입력창 사이는 한 줄\n{scr}");
         assert!(scr.lines().nth(input_top - 1).unwrap().trim().is_empty(), "띄운 줄은 비어 있다\n{scr}");
         assert!(scr.lines().nth(input_top - 3).unwrap().trim().is_empty(), "본문과 진행 줄 사이도 빈 줄 하나 (Claude Code와 같다)\n{scr}");
-        // 받은 글자 수 ÷ 4가 토큰 (코어 turnChars)
-        push(&mut s, EventBody::SessionState(SessionStatePatch { turn_chars: Some(4_800), ..Default::default() }));
+        // 응답 길이 ÷ 4가 토큰 (코어 알림 session.turn_progress)
+        s.transcript.status.set_turn_chars(4_800);
         let scr = screen(&mut s, 100, 14);
         assert!(scr.contains("✻ Thinking… (1m 15s · ↓ 1.2k tokens) · Ctrl+X to stop"), "{scr}");
         // idle이어도 대화 창과 입력창 사이는 한 줄

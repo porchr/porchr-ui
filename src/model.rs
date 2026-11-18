@@ -671,11 +671,18 @@ pub struct Status {
     pub background_tasks: Vec<BackgroundTask>,
     /// 다음 메시지가 쓸 effort (로드맵 8b3, 머리줄의 모델 옆). 에이전트가 알려 준 값만
     pub effort: Option<AppliedEffort>,
-    /// 이번 턴에 받은 글자 수 (코어 `turnChars`, porchr#8 진행 줄의 `↓ 1.2k tokens`). 턴 동안 온 값만, 턴이 바뀌면 지운다
+    /// 이번 턴의 응답 길이 (코어 알림 `session.turn_progress`, porchr#8 진행 줄의 `↓ 1.2k tokens`). 턴 동안 온 값만, 턴이 바뀌면 지운다
     pub turn_chars: Option<u64>,
 }
 
 impl Status {
+    /// 코어 알림 `session.turn_progress`의 값: 턴 동안 온 값만 쓴다 (알림은 이벤트와 차례가 섞일 수 있어 턴이 끝난 뒤에 온 값은 낡았다)
+    pub fn set_turn_chars(&mut self, n: u64) {
+        if self.state.is_some_and(|s| s.in_turn()) {
+            self.turn_chars = Some(n);
+        }
+    }
+
     /// 아직 연결 중인 MCP 서버 수. 첫 턴에는 연결 전일 수 있다 (post-p0-review 8-1)
     pub fn mcp_pending(&self) -> usize {
         self.mcp_servers.iter().flatten().filter(|s| s.status == "pending").count()
@@ -891,10 +898,6 @@ impl Transcript {
                 }
                 if p.effort.is_some() {
                     s.effort = p.effort.clone();
-                }
-                // 턴 밖에 온 값은 낡았다 (proto `turnChars`)
-                if let Some(c) = p.turn_chars.filter(|_| s.state.is_some_and(|x| x.in_turn())) {
-                    s.turn_chars = Some(c);
                 }
             }
             EventBody::RateLimit(r) => self.status.rate_limit = Some(r.clone()),
@@ -1467,16 +1470,17 @@ pub mod tests {
     fn turn_end_time_and_turn_chars_follow_event_times() {
         let mut t = Transcript::default();
         let at = |seq: u64, ts: u64, body: EventBody| RawEvent { ts, ..raw(seq, body) };
-        let chars = |n: u64| EventBody::SessionState(SessionStatePatch { turn_chars: Some(n), ..Default::default() });
-        t.apply(&at(1, 500, chars(40)));
+        t.status.set_turn_chars(40);
         assert_eq!(t.status.turn_chars, None, "턴 밖에 온 값은 낡았다");
         t.apply(&at(2, 1_000, EventBody::SessionState(SessionStatePatch::state(SessionState::Running))));
-        t.apply(&at(3, 2_000, chars(4_800)));
+        t.status.set_turn_chars(4_800);
         assert_eq!(t.status.turn_chars, Some(4_800));
         t.apply(&at(4, 31_000, EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", false))));
         assert!(matches!(t.items.last(), Some(Item::TurnEnd { took_ms: Some(30_000), at_ms: Some(31_000), .. })), "{:?}", t.items.last());
         t.apply(&at(5, 31_001, EventBody::SessionState(SessionStatePatch::state(SessionState::Idle))));
         assert_eq!(t.status.turn_chars, None, "턴이 끝나면 지운다");
+        t.status.set_turn_chars(5_000);
+        assert_eq!(t.status.turn_chars, None, "턴이 끝난 뒤에 온 알림은 버린다");
         t.apply(&at(6, 40_000, EventBody::SessionState(SessionStatePatch::state(SessionState::Running))));
         assert_eq!(t.status.turn_chars, None, "새 턴은 0부터");
         // 턴 시작을 모르면(시작 상태를 받지 않았다) 걸린 시간은 없다

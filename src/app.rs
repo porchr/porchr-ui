@@ -577,6 +577,15 @@ impl App {
             }
             return vec![];
         }
+        // 도는 턴의 응답 길이 (porchr#8, 진행 줄의 토큰 수): 구독한 세션 것만 온다. 기록에 남지 않는 알림이다
+        if n.method == notify::TURN_PROGRESS {
+            if let Ok(p) = serde_json::from_value::<porchr_proto::rpc::TurnProgress>(n.params) {
+                if p.session_id == self.state.session_id {
+                    self.state.transcript.status.set_turn_chars(p.turn_chars);
+                }
+            }
+            return vec![];
+        }
         if n.method == notify::FOLDERS_CHANGED {
             if let Ok(o) = serde_json::from_value::<porchr_proto::rpc::FolderOrder>(n.params) {
                 self.state.sessions.folder_order = o.folders;
