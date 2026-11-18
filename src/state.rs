@@ -248,6 +248,8 @@ pub struct UiState {
     pub confirm: Option<Confirm>,
     /// 마지막으로 그린 화면 폭 (view가 적는다)
     pub screen_width: u16,
+    /// 창 저장소: 창마다 마지막으로 푼 자리와 보이는 곳 (로드맵 UP-2a1, wins.rs). 세션을 바꿔도 남는다
+    pub wins: crate::wins::Wins,
     /// 대화 창 링크의 OSC 8 (로드맵 U-h): 켰으면 view가 그린 프레임의 링크 칸을 여기 적고 백엔드가 읽는다 (hyperlink.rs)
     pub hyperlinks: Option<crate::hyperlink::Shared>,
     /// 대화 창을 그릴 때 남긴 링크 칸과 그때의 칸 (그 뒤 떠 있는 창이 덮은 칸은 빼고 적는다, view.rs)
@@ -407,6 +409,7 @@ impl UiState {
             body_follow: true,
             confirm: None,
             screen_width: u16::MAX,
+            wins: Default::default(),
             hyperlinks: None,
             link_cells: vec![],
             mode_label: None,
@@ -811,6 +814,7 @@ impl UiState {
         // 보드 창(열림·폭·접은 칸)은 그대로, 보드 내용은 새 세션 것을 코어에서 읽는다 (app.rs)
         st.board_pane = std::mem::take(&mut self.board_pane);
         st.screen_width = self.screen_width;
+        st.wins = std::mem::take(&mut self.wins);
         st.compat = self.compat.clone();
         st.usage = std::mem::take(&mut self.usage);
         st.git_branch = std::mem::take(&mut self.git_branch);

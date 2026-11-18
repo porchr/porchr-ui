@@ -16,7 +16,7 @@ use porchr_proto::{
     AgentOutputKind,
     Decision, ElicitationAction, ElicitationProperty, PermissionOptionKind, PlanEntryStatus, SessionMessageKind, SessionState, ToolCallStatus, ToolCallUpdate,
 };
-use ratatui::layout::{Constraint, Layout, Position, Rect};
+use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block as Panel, Clear, Padding, Paragraph};
@@ -103,122 +103,187 @@ fn compose_hangul(buf: &mut ratatui::buffer::Buffer) {
     }
 }
 
+/// 내장 기본 배치 (로드맵 UP-2a1, layout.rs): 지금 화면 그대로. 왼쪽 트리(좁으면 떠 있는 창) | 가운데 칸 | 오른쪽 보드(트리 + 보드 +
+/// 대화 60칸이 안 들어가면 떠 있는 창, ADR-0017·0020). 가운데 칸은 위에서 아래로 [대화 칸(위 여백, 대화 창, 진행 줄) / 사이 줄 / 답 창 /
+/// 입력창 + 작업 줄 + 머리줄 (화면의 50%까지, ADR-0019) / 바닥 줄]. 아래 것이 먼저 자리를 잡고 대화 창이 남은 칸을 갖는다.
+/// 플러그인 배치(`porchr.layout.set`, UP-2a2)가 없을 때 쓴다
+pub(crate) fn builtin_layout(s: &UiState, screen: Rect) -> crate::layout::Node {
+    use crate::layout::{Node, Size::*};
+    use crate::wins::WinName as W;
+    let ask = s.transcript.pending.first().is_some() && s.ask.is_some();
+    let progress = agent_line(s).is_some();
+    // 대화 칸: 진행 줄 위 빈 줄은 대화 칸이 아주 낮으면 없다 (porchr#8). 위 여백은 대화 창 3줄과 진행 줄 자리 1줄을 늘 남기고 준다
+    // (진행 줄이 숨어도 센다: 턴이 시작하고 끝날 때 여백이 흔들리지 않게, 검토 R5)
+    let mut region = vec![Node::win(W::TRANSCRIPT).min(Cells(TRANSCRIPT_PAD_MIN_ROWS))];
+    if progress {
+        region.push(Node::gap(1, AGENT_LINE_GAP_MIN_HEIGHT - 1));
+    }
+    region.push(Node::win(W::PROGRESS).size(Cells(1)));
+    let mut col = vec![Node::col(region).min(Cells(3)).pad_top(s.transcript_pad_top)];
+    // 대화 창과 아래 창(입력창·답 창) 사이는 한 줄 띄운다 (사용자 요청 2026-11-04). 대화 창이 아주 낮아지면 띄우지 않는다
+    if ask || s.input_visible() {
+        col.push(Node::gap(1, TRANSCRIPT_GAP_MIN_HEIGHT));
+    }
+    // 답 창: 내용만큼, 화면의 60%까지 (낮은 화면에서도 8줄까지는, 대화 창 3줄은 남게)
+    col.push(Node::win(W::PERMISSION).size(Content).max(Pct(60)).max(Cells(8)));
+    col.push(
+        Node::col(vec![Node::win(W::INPUT).size(Content).min(Cells(3)), Node::win(W::TASKS).size(Content), Node::win(W::HEADER).size(Cells(1))])
+            .size(Content)
+            .max(Pct(INPUT_AREA_MAX_PERCENT as u16)),
+    );
+    col.push(Node::win(W::FOOTER).size(Cells(1)));
+    Node::row(vec![
+        Node::win(W::TREE).size(Cells(tree_width(s, screen.width))).min(Cells(16)).float_if(s.tree_floating()),
+        Node::col(col).min(Cells(40)),
+        Node::win(W::BOARD).size(Cells(s.board_pane.width)).min(Cells(20)).float_if(s.board_floating()),
+    ])
+}
+
+/// 내장 부품 창의 크기·보임을 배치에 알려 준다 (그릴 때). 원하는 크기를 셀 때 만든 것(입력창 줄, 답 창, 작업 줄)은 그대로 그린다
+struct BuiltinWins<'a> {
+    s: &'a mut UiState,
+    progress: bool,
+    found: Vec<(usize, usize)>,
+    memo: std::collections::HashMap<(crate::wins::WinName, u16), u16>,
+    input: Option<(Vec<crate::input::MarkedLine>, (usize, usize))>,
+    ask: Option<AskView>,
+    tasks: Vec<Line<'static>>,
+}
+
+impl crate::layout::Query for BuiltinWins<'_> {
+    fn shown(&mut self, w: crate::wins::WinName, mode: crate::layout::Mode) -> bool {
+        use crate::wins::WinName as W;
+        let s = &*self.s;
+        match w {
+            W::TREE => s.tree.open,
+            W::BOARD => s.board_pane.open,
+            W::PROGRESS => self.progress,
+            W::PERMISSION => s.transcript.pending.first().is_some() && s.ask.is_some(),
+            // 창 이동의 기하에서는 답 창 때문에 숨은 입력창도 그 자리에 있다
+            W::INPUT => if mode == crate::layout::Mode::Nav { s.input_shown } else { s.input_visible() },
+            W::FOOTER => s.footer,
+            _ => true,
+        }
+    }
+
+    fn content(&mut self, w: crate::wins::WinName, _: crate::layout::Dir, cross: u16) -> u16 {
+        use crate::wins::WinName as W;
+        if let Some(n) = self.memo.get(&(w, cross)) {
+            return *n;
+        }
+        let n = match w {
+            W::INPUT => {
+                // 입력창 줄 수: 테두리 2줄 안의 글 줄
+                let iw = (cross as usize).saturating_sub(2).max(2);
+                self.s.input.set_wrap_width(iw);
+                let (lines, cur) = self.s.input.layout_hl(iw, &self.found);
+                let n = lines.len().max(1) + 2;
+                self.input = Some((lines, cur));
+                n
+            }
+            W::PERMISSION => {
+                let v = ask_view(self.s, (cross as usize).saturating_sub(4));
+                let n = v.as_ref().map(|v| v.body.len() + v.rest.len() + 2).unwrap_or(0);
+                self.ask = v;
+                n
+            }
+            W::TASKS => {
+                // 백그라운드 작업 줄(로드맵 8b3)과 그 밑 도는 sub 줄(로드맵 P4-2b): 있을 때만
+                self.tasks = background_line(self.s, cross as usize).into_iter().chain(subs_line(self.s, cross as usize)).collect();
+                self.tasks.len()
+            }
+            _ => 0,
+        };
+        let n = n.min(u16::MAX as usize) as u16;
+        self.memo.insert((w, cross), n);
+        n
+    }
+
+    fn focused(&self, w: crate::wins::WinName) -> bool {
+        self.s.focus.name() == w.name()
+    }
+}
+
 fn draw_frame(f: &mut Frame, s: &mut UiState) {
+    use crate::wins::WinName as W;
     let full = f.area();
     s.screen_width = full.width;
     // 바탕 (테마의 Normal에 바탕색이 있으면 화면 전체를 칠한다. terminal은 아무것도 안 한다)
     f.render_widget(Panel::new().style(hl(Hl::Normal)), full);
-    let area = if s.tree_visible() && !s.tree_floating() {
-        let [side, main] = Layout::horizontal([Constraint::Length(tree_width(s, full.width)), Constraint::Min(40)]).areas(full);
-        draw_tree(f, side, s);
-        main
-    } else {
-        full
-    };
-    // 맥락 보드: 오른쪽 위아래 끝까지 (ADR-0020). 트리 + 보드 + 대화 60칸이 안 들어가면 떠 있는 창 (아래).
-    // 알림 창은 붙은 보드를 가리지 않게 그 왼쪽(대화 칸 오른쪽 위)에 뜬다
-    let mut notice_area = full;
-    let area = if s.board_visible() && !s.board_floating() {
-        let w = s.board_pane.width.min(area.width.saturating_sub(20));
-        let [main, side] = Layout::horizontal([Constraint::Min(20), Constraint::Length(w)]).areas(area);
-        draw_board(f, side, s);
-        notice_area.width = full.width.saturating_sub(w);
-        main
-    } else {
-        area
-    };
-    let inner_w = area.width.saturating_sub(2) as usize;
-    let show_input = s.input_visible();
+    let root = builtin_layout(s, full);
     // 찾은 곳 칠하기 (hlsearch, 치는 동안은 incsearch): 입력창 글은 짧아서 다 찾는다
-    let pat = s.hl_pattern();
-    let input_found = pat.as_ref().map(|p| crate::search::find_all(s.input.text(), p)).unwrap_or_default();
-    s.input.set_wrap_width(inner_w.max(2));
-    let (input_lines, (crow, ccol)) = s.input.layout_hl(inner_w.max(2), &input_found);
-    // 백그라운드 작업 줄: 입력창 밑·머리줄 위 한 줄, 도는 작업이 있을 때만 (로드맵 8b3)
-    let tasks_line = background_line(s, area.width as usize);
-    // 도는 sub 줄: 그 밑 한 줄, 지금 main의 sub가 돌 때만 (로드맵 P4-2b)
-    let subs_line = subs_line(s, area.width as usize);
-    let tasks_h: u16 = if tasks_line.is_some() { 1 } else { 0 } + if subs_line.is_some() { 1 } else { 0 };
-    // 입력창 줄 수: 머리줄 1줄(과 백그라운드 작업 줄)과 테두리 2줄을 빼고 화면의 50%까지
-    let input_rows_max = (full.height as usize * INPUT_AREA_MAX_PERCENT / 100).saturating_sub(3 + tasks_h as usize).max(1);
-    let input_rows = input_lines.len().clamp(1, input_rows_max);
-    let input_h = if show_input { input_rows as u16 + 2 } else { 0 };
-    let input_top = s.input_scroll(crow, input_rows, input_lines.len());
-    let footer_h = if s.footer { 1 } else { 0 };
-    // 답 창: 내용만큼, 화면의 60%까지 (대화 창이 3줄은 남게)
-    let ask = ask_view(s, area.width.saturating_sub(4) as usize);
-    let ask_max = ((area.height as usize * 6) / 10).max(8).min((area.height as usize).saturating_sub(input_h as usize + tasks_h as usize + footer_h as usize + 4));
-    let ask_h = ask.as_ref().map(|v| (v.body.len() + v.rest.len() + 2).min(ask_max)).unwrap_or(0) as u16;
-    // 대화 창과 아래 창(입력창·답 창) 사이는 늘 한 줄 띄운다 (사용자 요청 2026-11-04). 대화 창이 아주 낮아지면 띄우지 않는다
-    let below = ask_h + input_h + tasks_h + 1 + footer_h;
-    let gap = if (ask_h > 0 || input_h > 0) && area.height.saturating_sub(below) > TRANSCRIPT_GAP_MIN_HEIGHT { 1 } else { 0 };
-    let [body, _gap, perm, input, tasks, header, footer] = Layout::vertical([
-        Constraint::Min(3),
-        Constraint::Length(gap),
-        Constraint::Length(ask_h),
-        Constraint::Length(input_h),
-        Constraint::Length(tasks_h),
-        Constraint::Length(1),
-        Constraint::Length(footer_h),
-    ])
-    .areas(area);
-    draw_header(f, header, s);
-    let mut lines: Vec<Line> = tasks_line.into_iter().collect();
-    lines.extend(subs_line);
-    if !lines.is_empty() {
-        f.render_widget(Paragraph::new(lines), tasks);
+    let found = s.hl_pattern().as_ref().map(|p| crate::search::find_all(s.input.text(), p)).unwrap_or_default();
+    let progress = agent_line(s).is_some();
+    let mut q = BuiltinWins { s, progress, found, memo: Default::default(), input: None, ask: None, tasks: vec![] };
+    let placed = crate::layout::resolve(&root, full, &mut q, crate::layout::Mode::Draw);
+    let BuiltinWins { s, input: input_lines, ask, tasks: tasks_lines, .. } = q;
+    let at = |w: W| placed.iter().find(|p| p.name == w);
+    let rect = |w: W| at(w).map(|p| p.rect).unwrap_or_default();
+    let docked = |w: W| at(w).filter(|p| !p.floating).map(|p| p.rect);
+    // 입력창 글 폭은 가운데 칸 폭으로 (입력창이 숨어 있어도: 보이면 바로 그 폭으로 움직인다)
+    let middle_w = rect(W::TRANSCRIPT).width;
+    s.input.set_wrap_width((middle_w.saturating_sub(2) as usize).max(2));
+    if let Some(r) = docked(W::TREE) {
+        draw_tree(f, r, s);
     }
-    // 대화 창 맨 위 여백 (`porchr.opt.transcript_padding_top`). 트리·보드는 위 끝까지 그대로고, 빈 줄은 위에서 칠한 Normal 바탕이다.
-    // 대화 창이 낮으면 여백이 먼저 줄어든다 (대화 창과 아래 창 사이 틈은 그 앞에서 정했다). 에이전트 줄을 떼기 전에, 그 한 줄을 늘 남기고
-    // 정한다: 턴이 시작하고 끝날 때 여백이 흔들리지 않게 (검토 R5)
-    let pad = s.transcript_pad_top.min(body.height.saturating_sub(TRANSCRIPT_PAD_MIN_ROWS + 1));
-    let body = Rect { y: body.y + pad, height: body.height - pad, ..body };
-    // 알림 창도 대화 칸 오른쪽 위에 붙은 그대로 같이 내린다
+    // 알림 창은 붙은 보드를 가리지 않게 그 왼쪽(대화 칸 오른쪽 위)에 뜬다. 대화 창 위 여백만큼 같이 내린다
+    let mut notice_area = full;
+    if let Some(r) = docked(W::BOARD) {
+        draw_board(f, r, s);
+        notice_area.width = full.width.saturating_sub(r.width);
+    }
+    let input_rect = docked(W::INPUT);
+    let input_view = match (&input_lines, input_rect) {
+        (Some((lines, cur)), Some(r)) => {
+            let rows = r.height.saturating_sub(2) as usize;
+            let top = s.input_scroll(cur.0, rows, lines.len());
+            Some((r, top))
+        }
+        _ => None,
+    };
+    let header = rect(W::HEADER);
+    draw_header(f, header, s);
+    if !tasks_lines.is_empty() {
+        f.render_widget(Paragraph::new(tasks_lines), rect(W::TASKS));
+    }
+    let body = rect(W::TRANSCRIPT);
+    let pad = body.y.saturating_sub(full.y);
     notice_area.y += pad;
     notice_area.height = notice_area.height.saturating_sub(pad);
-    // 에이전트 줄(진행 줄): 대화 맨 아래 한 줄 (Claude Code가 진행 상태를 보여 주는 자리). 본문과 사이에 빈 줄 하나
-    // (Claude Code와 같다, porchr#8): 대화 창이 아주 낮으면 빈 줄 없이
-    let body = match agent_line(s) {
-        Some(line) => {
-            let gap = if body.height > AGENT_LINE_GAP_MIN_HEIGHT { 1 } else { 0 };
-            let [rest, _gap, bottom] = Layout::vertical([Constraint::Min(1), Constraint::Length(gap), Constraint::Length(1)]).areas(body);
-            f.render_widget(Paragraph::new(line), bottom);
-            rest
-        }
-        None => body,
-    };
-    draw_transcript(f, body, s);
-    if let Some(v) = ask {
-        draw_ask(f, perm, s, v);
+    // 진행 줄: 대화 맨 아래 한 줄 (Claude Code가 진행 상태를 보여 주는 자리)
+    if let (Some(r), Some(line)) = (docked(W::PROGRESS), agent_line(s)) {
+        f.render_widget(Paragraph::new(line), r);
     }
-    if show_input {
-        draw_input(f, input, s, &input_lines, (crow, ccol), input_top);
+    draw_transcript(f, body, s);
+    if let (Some(v), Some(r)) = (ask, docked(W::PERMISSION)) {
+        draw_ask(f, r, s, v);
+    }
+    if let (Some((input, top)), Some((lines, (crow, ccol)))) = (input_view, &input_lines) {
+        draw_input(f, input, s, lines, (*crow, *ccol), top);
         // 자동완성 창은 커서 줄 위에 (입력창이 아래에 있어서). 다른 떠 있는 창보다 아래 층
-        if s.focus == Focus::Input && crow >= input_top {
-            let cursor = Position::new(input.x + 1 + ccol as u16, input.y + 1 + (crow - input_top) as u16);
+        if s.focus == Focus::Input && *crow >= top {
+            let cursor = Position::new(input.x + 1 + *ccol as u16, input.y + 1 + (crow - top) as u16);
             draw_completion(f, full, s, cursor, input);
         }
     }
-    if s.footer {
-        draw_footer(f, footer, s);
+    let footer = docked(W::FOOTER);
+    if let Some(r) = footer {
+        draw_footer(f, r, s);
     }
     // 찾기 줄은 머리줄 자리에 (vim 명령줄 자리, LazyVim noice bottom_search). 터미널 커서도 여기로 (한글 조합 글자가 여기에 그려진다)
     if s.cmdline.is_some() {
         draw_cmdline(f, header, s);
     }
-    // 떠 있는 창: 트리(좁을 때, 왼쪽) → which-key(아래 오른쪽) → 고르기·목록 창(가운데) → 확인 창 → 알림(위 오른쪽)
-    if s.tree_visible() && s.tree_floating() {
-        let rect = Rect { width: tree_width(s, full.width).min(full.width.saturating_sub(4)).max(16).min(full.width), ..full };
-        clear_rect(f, full, rect);
-        draw_tree(f, rect, s);
+    // 떠 있는 창: 트리(좁을 때, 왼쪽) → 보드(좁을 때, 오른쪽) → which-key(아래 오른쪽) → 고르기·목록 창(가운데) → 확인 창 → 알림(위 오른쪽)
+    for p in placed.iter().filter(|p| p.floating) {
+        clear_rect(f, full, p.rect);
+        match p.name {
+            W::TREE => draw_tree(f, p.rect, s),
+            W::BOARD => draw_board(f, p.rect, s),
+            _ => {}
+        }
     }
-    if s.board_visible() && s.board_floating() {
-        let w = s.board_pane.width.min(full.width.saturating_sub(4)).max(20).min(full.width);
-        let rect = Rect { x: full.x + full.width - w, width: w, ..full };
-        clear_rect(f, full, rect);
-        draw_board(f, rect, s);
-    }
-    let above_footer = Rect { height: full.height.saturating_sub(footer_h), ..full };
+    let above_footer = Rect { height: full.height.saturating_sub(footer.map(|r| r.height).unwrap_or(0)), ..full };
     draw_which_key(f, above_footer, s);
     if s.picker.is_some() {
         draw_picker(f, full, s);
@@ -237,6 +302,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         draw_setup(f, full, s);
     }
     draw_notices(f, notice_area, s);
+    s.wins.set_layout(full, &placed, &[]);
 }
 
 /// 처음 실행 창 (7-1a, setup.rs, ADR-0024): 셋을 manual → auto → bypass로 한 줄씩, bypass 아래에 Claude Code 경고 원문.
