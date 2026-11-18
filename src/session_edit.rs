@@ -169,7 +169,8 @@ pub fn info_list(i: &SessionInfo, main: Option<&SessionInfo>, title_of: &dyn Fn(
         _ => (none(), None),
     };
     rows.push((t!("session_edit.model").into(), model.0, model.1));
-    let mode = live.permission_mode.map(str::to_string).or_else(|| i.permission_mode.clone());
+    // Claude Code 안쪽 값 default는 manual로 (`view::mode_name`: 보이는 값도 복사하는 값도, `--permission-mode manual`)
+    let mode = live.permission_mode.or(i.permission_mode.as_deref()).map(|m| crate::view::mode_name(m).to_string());
     let mode = match mode {
         Some(m) => (m.clone(), Some(m)),
         None => (t!("session_edit.mode_cli").into_owned(), None),
@@ -257,6 +258,11 @@ mod tests {
         assert_eq!(none_row.key, None, "값이 없는 줄은 복사하지 않는다");
         assert!(matches!(l.kind, ListKind::SessionInfo { .. }));
         assert!(!l.rows.iter().any(|r| r.cells[0].contains("fork") || r.cells[0].contains("이어받은")), "출처가 없으면 출처 줄도 없다");
+        // Claude Code 안쪽 값 default는 사람에게 manual로 (보이는 값·복사 값 모두: `--permission-mode manual`)
+        let live = Live { permission_mode: Some("default"), ..live };
+        let l3 = info_list(&i, Some(&m), &|_| None, &live, None);
+        let mode = l3.rows.iter().find(|r| r.cells[0].contains("권한 모드")).unwrap();
+        assert_eq!((mode.cells[1].as_str(), mode.key.as_deref()), ("manual", Some("manual")));
     }
 
     /// 출처 줄 (porchr#10): 이어받은·fork로 이어받은 Claude 세션, fork한 앞 세션, fork해 간 세션(여럿이면 줄마다), 값은 `<id> (<이름>)`, Enter는 id

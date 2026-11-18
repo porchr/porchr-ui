@@ -133,7 +133,7 @@ groups! {
     PermissionPlan = link(Hl::Accent);
     /// `⏵⏵ acceptEdits` (terminal 테마는 Claude Code의 147)
     PermissionAcceptEdits = link(Hl::Info);
-    /// `⏵ default`와 그 밖의 모드 `⏵ <받은 값>` (terminal 테마는 Claude Code의 246)
+    /// `⏸ manual`(Claude Code의 `default`)과 그 밖의 모드 `⏵ <받은 값>` (terminal 테마는 Claude Code의 246)
     PermissionDefault = link(Hl::Dim);
     /// 문맥 80% 넘음, 한도 창이 경고(`allowed_warning`)
     UsageHigh = link(Hl::Warn);
@@ -302,7 +302,7 @@ groups! {
 
 /// `terminal` 테마에서만 기본값 대신 쓰는 값: Claude Code 2.1.326 터미널 어두운 테마의 256색 (porchr#8·porchr-ui#8).
 /// 진행 줄 글리프·상태 말 174, 괄호·키 안내 246, 턴 끝 줄 246, 사용자 글 바탕 237·`❯` 246·글 231.
-/// 머리줄 권한 모드는 2.1.327 모드 줄 색 (porchr-ui#9): auto 220, plan 73, acceptEdits 147, default 246 (bypass는 Claude Code의 211 대신 빨강 그대로)
+/// 머리줄 권한 모드는 2.1.327 모드 줄 색 (porchr-ui#9): auto 220, plan 73, acceptEdits 147, manual(default) 246 (bypass는 Claude Code의 211 대신 빨강 그대로)
 const TERMINAL_CLAUDE_CODE: &[(Hl, Def)] = &[
     (Hl::PermissionAuto, Def::Style(fg(Color::Indexed(220)))),
     (Hl::PermissionPlan, Def::Style(fg(Color::Indexed(73)))),

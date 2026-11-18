@@ -1922,10 +1922,10 @@ wait_hdr "⏵⏵ acceptEdits" || fail "머리줄에 바뀐 모드 (알림 글이
 has "│읽어 @notes/alpha-plan.md" || fail "글은 그대로"
 keys BTab; wait_for "권한 모드: plan" || fail "Shift+Tab 둘째: plan"
 keys BTab; wait_for "권한 모드: auto" || fail "Shift+Tab 셋째: bypass는 CLI가 거절해 건너뛰고 auto"
-keys BTab; wait_for "권한 모드: default" || fail "Shift+Tab 넷째: default로 돈다"
+keys BTab; wait_for "권한 모드: manual" || fail "Shift+Tab 넷째: default(사람에게는 manual)로 돈다"
 "$BIN" raw "$UB" > "$TMP/ub-raw.jsonl"
 grep -c '"subtype":"set_permission_mode"' "$TMP/ub-raw.jsonl" | grep -q '^[5-9]' || fail "원본에 set_permission_mode (건너뛴 것 포함 다섯): $(grep -c set_permission_mode "$TMP/ub-raw.jsonl")"
-pass "Shift+Tab: claude가 없으면 띄운 뒤 바꾸고, acceptEdits → plan → (bypass 건너뜀) auto → default, 머리줄·원본"
+pass "Shift+Tab: claude가 없으면 띄운 뒤 바꾸고, acceptEdits → plan → (bypass 건너뜀) auto → manual(Claude Code의 default), 머리줄·원본"
 keys C-u; text "@be"
 wait_for "@beta.txt" || fail "claude가 뜬 뒤에도 @ 경로 창 (CLI 후보)"
 keys Escape; keys Escape; sleep 0.2; keys i; keys C-u
@@ -2210,10 +2210,10 @@ hdr_has "권한" && fail "글 '권한'은 없다: $(header_line)"
 [ "$(header_line | grep -o "${UF1:0:8}" | wc -l | tr -d ' ')" = 1 ] || fail "세션 id는 한 번: $(header_line)"
 sgr | grep -qF "$(printf '\033[38;5;220m⏵⏵ auto')" || fail "auto는 Claude Code 노랑 220: $(sgr | grep -F "${UF1:0:8}" | cat -v)"
 sgr | grep -qF "$(printf '\033[38;5;8m') · ${UF1:0:8}" || fail "세션 id는 흐리게: $(sgr | grep -F "${UF1:0:8}" | cat -v)"
-# Shift+Tab: Claude Code 차례 default → acceptEdits → plan → bypass(가짜 claude는 거절: 건너뛴다) → auto
+# Shift+Tab: Claude Code 차례 default(manual) → acceptEdits → plan → bypass(가짜 claude는 거절: 건너뛴다) → auto
 keys i; keys BTab
-wait_hdr "⏵ default · ${UF1:0:8}" || fail "Shift+Tab: auto 다음은 ⏵ default: $(header_line)"
-sgr | grep -qF "$(printf '\033[38;5;246m⏵ default')" || fail "default는 246: $(sgr | grep -F "${UF1:0:8}" | cat -v)"
+wait_hdr "⏸ manual · ${UF1:0:8}" || fail "Shift+Tab: auto 다음은 ⏸ manual (Claude Code의 default): $(header_line)"
+sgr | grep -qF "$(printf '\033[38;5;246m⏸ manual')" || fail "manual은 246: $(sgr | grep -F "${UF1:0:8}" | cat -v)"
 keys BTab; wait_hdr "⏵⏵ acceptEdits · ${UF1:0:8}" || fail "⏵⏵ acceptEdits: $(header_line)"
 sgr | grep -qF "$(printf '\033[38;5;147m⏵⏵ acceptEdits')" || fail "acceptEdits는 147: $(sgr | grep -F "${UF1:0:8}" | cat -v)"
 keys BTab; wait_hdr "⏸ plan · ${UF1:0:8}" || fail "⏸ plan: $(header_line)"

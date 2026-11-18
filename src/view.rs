@@ -1668,14 +1668,22 @@ fn header_right(s: &UiState) -> Vec<HeaderPart> {
     v
 }
 
+/// 사람에게 보이는 권한 모드 이름: Claude Code 안쪽 값 `default`(stream-json `init`·settings.json·`set_permission_mode` 답)는
+/// `manual`로. Claude Code 2.1.327의 `--permission-mode` 고르기와 터미널 모드 줄(`⏸ manual mode on`)이 쓰는 이름이고
+/// porchr 처음 실행 창도 manual이다. 기록·프로토콜 값은 받은 그대로 둔다 (표현만 바꾼다)
+pub(crate) fn mode_name(mode: &str) -> &str {
+    if mode == "default" { "manual" } else { mode }
+}
+
 /// 머리줄의 권한 모드 (porchr-ui#9): Claude Code 터미널 모드 줄의 글리프 + 모드 이름 (`⏵⏵ auto`·`⏸ plan`·`⏵⏵ acceptEdits`·`⏵⏵ bypass`·
-/// `⏵ default`, 그 밖은 `⏵ <받은 값>`)과 그 색 이름표. 글리프는 아이콘 세트(plain·nerd)와 상관없이 같다
+/// `⏸ manual`(Claude Code의 `default`), 그 밖은 `⏵ <받은 값>`)과 그 색 이름표. 글리프는 아이콘 세트(plain·nerd)와 상관없이 같다
 pub(crate) fn permission_badge(mode: &str) -> (String, Hl) {
     let (glyph, name, h) = match mode {
         "auto" => ("⏵⏵", "auto", Hl::PermissionAuto),
         "plan" => ("⏸", "plan", Hl::PermissionPlan),
         "acceptEdits" => ("⏵⏵", "acceptEdits", Hl::PermissionAcceptEdits),
         "bypassPermissions" => ("⏵⏵", "bypass", Hl::PermissionDanger),
+        "default" | "manual" => ("⏸", "manual", Hl::PermissionDefault),
         other => ("⏵", other, Hl::PermissionDefault),
     };
     (format!("{glyph} {name}"), h)
@@ -3741,7 +3749,7 @@ mod tests {
         let scr = screen(&mut s, 100, 80);
         assert!(scr.contains("→ 승인하고 이번 세션 동안 편집은 묻지 않기 (porchr-cli)"), "{scr}");
         assert!(scr.contains("hello.txt 생성"), "{scr}");
-        assert!(scr.contains("⏵ default · "), "승인 뒤 바뀐 권한 모드가 머리줄에\n{scr}");
+        assert!(scr.contains("⏸ manual · "), "승인 뒤 바뀐 권한 모드가 머리줄에 (Claude Code의 default는 manual로)\n{scr}");
     }
 
     #[test]
@@ -3953,7 +3961,7 @@ mod tests {
         let scr = screen(&mut s, 160, 10);
         let (row, header) = header_of(&scr, "지금 세션 이름");
         assert!(header.starts_with("[Opus 5.5] | sandbox | main* | ctx 3% | ses 9% (3h12m) | wk 22% (3d4h) | eff high "), "이 세션의 rate_limit(4%)이 아니라 코어가 모은 값\n{header}");
-        assert!(header.trim_end().ends_with("⏵ default · 9da9b80e · idle · 지금 세션 이름"), "{header}");
+        assert!(header.trim_end().ends_with("⏸ manual · 9da9b80e · idle · 지금 세션 이름"), "{header}");
         // 색: 남은 시간 셋, effort
         let color_of = |t: &Terminal<TestBackend>, text: &str| {
             let x = header.find(text).map(|b| UnicodeWidthStr::width(&header[..b])).unwrap() as u16;
@@ -4768,7 +4776,8 @@ mod tests {
             ("plan", "⏸ plan", Hl::PermissionPlan),
             ("acceptEdits", "⏵⏵ acceptEdits", Hl::PermissionAcceptEdits),
             ("bypassPermissions", "⏵⏵ bypass", Hl::PermissionDanger),
-            ("default", "⏵ default", Hl::PermissionDefault),
+            ("default", "⏸ manual", Hl::PermissionDefault),
+            ("manual", "⏸ manual", Hl::PermissionDefault),
             ("dontAsk", "⏵ dontAsk", Hl::PermissionDefault),
         ] {
             s.transcript.status.permission_mode = Some(mode.into());
