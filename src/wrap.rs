@@ -332,7 +332,7 @@ impl Wrapper<'_> {
             .cur_links
             .drain(..)
             .filter_map(|(a, b, n)| {
-                let url = self.urls.get(n as usize)?.clone();
+                let url = self.urls.get(n as usize).filter(|u| !u.is_empty())?.clone();
                 (a < used).then(|| RowLink { start: pw + a, end: pw + b.min(used), n, url })
             })
             .collect();

@@ -133,8 +133,9 @@ fn linkable(url: &str) -> bool {
 }
 
 /// 글 속의 맨 주소 (GFM 자동 링크처럼, `http://`·`https://`로 시작하는 것): 바이트 범위들.
-/// 주소는 공백·제어 문자·`<` `>` `"` `` ` ``·ASCII 밖의 글자 앞에서 끝난다 (한국어는 조사가 주소에 붙는다: `https://a.b에서`).
-/// 끝의 문장부호(`. , : ; ! ? * _ ~ '`)와 짝 없는 `)`는 뺀다. 앞 글자가 글자·숫자면(`xhttp://`) 주소가 아니다
+/// 주소는 공백·제어 문자·`<` `>` `"` `` ` `` 앞에서 끝난다. ASCII 밖의 글자는 `/` `=` `#` `?` `&` 바로 뒤면 주소로 받고
+/// (`/wiki/한글`, `?q=한글`. 그 뒤로는 공백까지), 낱말에 붙어 있으면 거기서 끝낸다 (한국어 조사: `https://a.b에서`, 검토 R1).
+/// 끝의 문장부호(`. , : ; ! ? * _ ~ '`)와 짝 없는 `)` `]`는 뺀다. 앞 글자가 글자·숫자면(`xhttp://`) 주소가 아니다
 fn bare_urls(t: &str) -> Vec<Range<usize>> {
     let mut out = vec![];
     let mut from = 0;
@@ -154,13 +155,24 @@ fn bare_urls(t: &str) -> Vec<Range<usize>> {
             continue;
         }
         let body = &t[start + skip..];
-        let stop = body.find(|c: char| !c.is_ascii() || c.is_ascii_whitespace() || c.is_ascii_control() || matches!(c, '<' | '>' | '"' | '`')).unwrap_or(body.len());
+        let mut stop = body.len();
+        let (mut prev, mut wide) = ('/', false);
+        for (i, c) in body.char_indices() {
+            let wall = c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '`');
+            if wall || (!c.is_ascii() && !wide && !matches!(prev, '/' | '=' | '#' | '?' | '&')) {
+                stop = i;
+                break;
+            }
+            wide |= !c.is_ascii();
+            prev = c;
+        }
         let mut end = start + skip + stop;
         // 주소는 `//`로 끝나는 머리 뒤에서만 줄어든다 (빼는 글자에 `/`가 없다)
         loop {
             let u = &t[start..end];
             let punct = u.ends_with(['.', ',', ':', ';', '!', '?', '*', '_', '~', '\'']);
-            let unpaired = u.ends_with(')') && u.matches(')').count() > u.matches('(').count();
+            let unpaired = u.ends_with(')') && u.matches(')').count() > u.matches('(').count()
+                || u.ends_with(']') && u.matches(']').count() > u.matches('[').count();
             if !(punct || unpaired) {
                 break;
             }
@@ -172,6 +184,20 @@ fn bare_urls(t: &str) -> Vec<Range<usize>> {
         from = end.max(start + skip);
     }
     out
+}
+
+/// 주소처럼 보이는 링크 글(`https://…`, `www.…`)이 다른 곳(호스트)을 가리키나: 그러면 링크를 싣지 않는다 (검토 R2).
+/// 표 안에서는 주소가 보이지 않아 `[https://good.com](https://evil.com)`이 good.com처럼 보이고 evil.com을 연다.
+/// 싣지 않으면 터미널이 보이는 글에서 주소를 찾아 보이는 곳을 연다. `www.`는 떼고, `user@`는 넘고 맞댄다
+fn misleading(text: &str, url: &str) -> bool {
+    let host = |u: &str| -> Option<String> {
+        let l = u.trim().to_ascii_lowercase();
+        let rest = l.strip_prefix("https://").or_else(|| l.strip_prefix("http://")).or_else(|| l.starts_with("www.").then_some(l.as_str()))?;
+        let auth = rest.split(['/', '?', '#']).next()?;
+        let h = auth.rsplit('@').next()?.split(':').next()?;
+        Some(h.strip_prefix("www.").unwrap_or(h).to_string())
+    };
+    matches!((host(text), host(url)), (Some(a), Some(b)) if a != b)
 }
 
 /// 표 칸 하나: 스타일이 붙은 글 조각들
@@ -241,9 +267,9 @@ struct Renderer {
     /// 코드 블록 (언어, 글)
     code: Option<(String, String)>,
     table: Option<TableState>,
-    /// 열린 링크 (글이 시작한 inline 위치, 링크 번호(남기는 주소일 때), 주소)
-    links: Vec<(usize, Option<u32>, String)>,
-    /// 링크 번호 → 주소
+    /// 열린 링크 (글이 시작한 inline 위치, 표 칸 위치, 링크 번호(남기는 주소일 때), 주소)
+    links: Vec<(usize, usize, Option<u32>, String)>,
+    /// 링크 번호 → 주소 (빈 주소는 싣지 않는 링크, `misleading`)
     urls: Vec<Arc<str>>,
 }
 
@@ -278,7 +304,7 @@ impl Renderer {
     }
 
     fn text(&mut self, t: &str, style: Style) {
-        let link = self.links.last().and_then(|(_, n, _)| *n);
+        let link = self.links.last().and_then(|(_, _, n, _)| *n);
         self.seg(Seg::linked(t, style, link));
     }
 
@@ -500,7 +526,8 @@ impl Renderer {
             Tag::Link { dest_url, .. } => {
                 let url = clean(&dest_url, self.joiner).into_owned();
                 let n = linkable(&url).then(|| self.new_link(&url));
-                self.links.push((self.inline.len(), n, url));
+                let cell_at = self.table.as_ref().map_or(0, |t| t.cell.len());
+                self.links.push((self.inline.len(), cell_at, n, url));
                 self.push_style(|s| s.patch(hl(Hl::MdLink)));
             }
             Tag::Image { .. } => self.text(&t!("markdown.image"), dim()),
@@ -582,8 +609,16 @@ impl Renderer {
             }
             TagEnd::Link => {
                 self.styles.pop();
-                if let Some((start, n, url)) = self.links.pop() {
-                    let shown: String = self.inline.get(start..).unwrap_or_default().iter().map(|s| s.text.as_str()).collect();
+                if let Some((start, cell_at, mut n, url)) = self.links.pop() {
+                    let segs = match self.table.as_ref() {
+                        Some(t) => t.cell.get(cell_at..).unwrap_or_default(),
+                        None => self.inline.get(start..).unwrap_or_default(),
+                    };
+                    let shown: String = segs.iter().map(|s| s.text.as_str()).collect();
+                    if let Some(k) = n.filter(|_| misleading(&shown, &url)) {
+                        self.urls[k as usize] = Arc::from("");
+                        n = None;
+                    }
                     if !url.is_empty() && !url.starts_with('#') && shown.trim() != url && self.table.is_none() {
                         // 보이는 주소도 같은 링크 (링크 글과 그 사이 공백까지 한 링크로 밑줄이 그어진다)
                         self.seg(Seg::linked(format!(" ({url})"), dim(), n));
@@ -682,7 +717,7 @@ impl Renderer {
                             }
                             for s in segs {
                                 let sw = str_width(&s.text);
-                                if let Some(url) = s.link.and_then(|n| urls.get(n as usize).map(|u| (n, u))) {
+                                if let Some(url) = s.link.and_then(|n| urls.get(n as usize).filter(|u| !u.is_empty()).map(|u| (n, u))) {
                                     match links.last_mut() {
                                         Some(l) if l.n == url.0 && l.end == col => l.end += sw,
                                         _ => links.push(RowLink { start: col, end: col + sw, n: url.0, url: url.1.clone() }),
@@ -985,6 +1020,12 @@ mod tests {
         // 괄호: 짝이 맞으면 남기고, 짝 없는 닫는 괄호는 뺀다
         assert_eq!(links_of("(참고 https://a.b/c_(d))", 40)[0].1, "https://a.b/c_(d)");
         assert_eq!(links_of("(참고 https://a.b)", 40)[0].1, "https://a.b");
+        // 경로·물음 안의 한글은 주소로, 낱말에 붙은 한글은 조사로 (검토 R1). 짝 없는 ]는 뺀다 (검토 R3)
+        assert_eq!(links_of("참고 https://ko.wikipedia.org/wiki/한글_문서 를", 60)[0].1, "https://ko.wikipedia.org/wiki/한글_문서");
+        assert_eq!(links_of("검색 https://a.b/s?q=한글&x=1 끝", 60)[0].1, "https://a.b/s?q=한글&x=1");
+        assert_eq!(links_of("주소 https://a.b/x에서", 60)[0].1, "https://a.b/x");
+        assert_eq!(links_of("참고 [https://a.b] 끝", 60)[0].1, "https://a.b");
+        assert_eq!(links_of("참고 [보기](https://a.b/[x]) 끝", 60)[0].3, "https://a.b/[x]", "짝이 맞는 []는 남는다");
         // 링크가 아닌 것: 코드 안, 코드 블록, 글자 뒤에 붙은 것, http가 아닌 주소 (보이는 글은 그대로)
         assert!(links_of("`https://a.b` 그리고\n\n```\nhttps://c.d\n```\n\nxhttps://e.f", 40).is_empty());
         let rows = render_rows("[파일](src/a.rs) [메일](mailto:a@b.c)", 60, Style::new());
@@ -992,6 +1033,21 @@ mod tests {
         assert_eq!(plain(&md("[파일](src/a.rs)", 60)), vec!["파일 (src/a.rs)"]);
         // 보이는 글은 링크가 있어도 그대로
         assert_eq!(plain(&md("[문서](https://a.b) 와 <https://c.d>", 60)), vec!["문서 (https://a.b) 와 https://c.d"]);
+    }
+
+    /// 주소처럼 보이는 링크 글이 다른 곳을 가리키면 링크를 싣지 않는다 (검토 R2: 표 안에서는 주소가 보이지 않는다)
+    #[test]
+    fn misleading_link_text_gets_no_link() {
+        assert!(links_of("| 곳 |\n|---|\n| [https://good.com](https://evil.com) |", 40).is_empty());
+        assert!(links_of("[https://good.com](https://evil.com)", 60).is_empty());
+        assert_eq!(plain(&md("[https://good.com](https://evil.com)", 60)), vec!["https://good.com (https://evil.com)"], "보이는 글은 그대로");
+        assert!(links_of("[www.good.com](https://evil.com)", 60).is_empty());
+        assert!(links_of("[https://good.com](https://good.com@evil.com)", 60).is_empty(), "user@ 뒤가 호스트");
+        // 같은 곳이면 그대로 (경로가 달라도, www.는 떼고)
+        assert_eq!(links_of("[https://github.com/a](https://github.com/a/blob/main)", 80).len(), 1);
+        assert_eq!(links_of("| 곳 |\n|---|\n| [https://good.com](https://www.good.com/x) |", 60).len(), 1);
+        // 주소처럼 보이지 않는 글은 그대로 링크 (README.md, 문서)
+        assert_eq!(links_of("[README.md](https://github.com/a/README.md) [문서](https://x.y)", 80).len(), 2);
     }
 
     #[test]
