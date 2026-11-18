@@ -67,6 +67,10 @@ pub enum Item {
         /// 에이전트가 턴 끝에 낸 오류 글 (`TurnEnded.errors`). 있으면 펴서 본다
         errors: Vec<String>,
         collapsed: bool,
+        /// 턴 시작부터 턴 끝까지 (코어 이벤트 시각, 밀리초: 지난 세션도 같게 보인다). 시작을 모르면 None
+        took_ms: Option<u64>,
+        /// 턴 끝 시각 (`turn_ended` 이벤트 시각, 유닉스 밀리초)
+        at_ms: Option<u64>,
     },
     Error {
         message: String,
@@ -192,6 +196,43 @@ pub struct ImageInfo {
 pub struct Fold {
     pub collapsed: bool,
     pub full: bool,
+    /// 도구 블록 숨기기 동안에도 보이게 폈다 ([`ToolItem::revealed`])
+    pub revealed: bool,
+}
+
+/// 도구 블록 숨기기(`transcript.toggle_tools`, porchr#9)에서 블록 하나가 어떻게 보이나
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cover {
+    /// 그대로 보인다
+    Shown,
+    /// 이어진 숨긴 블록 n개의 맨 앞: 자리 줄 `⋯ 도구 n 숨김` 하나로 보인다
+    Head(usize),
+    /// 숨긴 블록의 둘째부터: 줄이 없다 (자리 줄이 맨 앞 블록에 있다)
+    Covered,
+}
+
+/// 블록마다 [`Cover`]. 숨기기가 꺼져 있으면 모두 보인다. `running`은 도는 백그라운드 작업을 띄운 도구 호출: 도구 상태는 끝났어도
+/// (백그라운드 명령·서브에이전트는 띄우자마자 결과가 온다) 일은 도는 중이라 숨기지 않는다 ("도는 도구는 늘 보인다")
+pub fn tool_cover(items: &[Item], hide: bool, running: &[&str]) -> Vec<Cover> {
+    let mut out = vec![Cover::Shown; items.len()];
+    if !hide {
+        return out;
+    }
+    let hidden = |it: &Item| it.hideable() && !matches!(it, Item::Tool(t) if running.contains(&t.id.as_str()));
+    let mut i = 0;
+    while i < items.len() {
+        if !hidden(&items[i]) {
+            i += 1;
+            continue;
+        }
+        let end = (i..items.len()).find(|&j| !hidden(&items[j])).unwrap_or(items.len());
+        out[i] = Cover::Head(end - i);
+        for c in &mut out[i + 1..end] {
+            *c = Cover::Covered;
+        }
+        i = end;
+    }
+    out
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -215,6 +256,8 @@ pub struct ToolItem {
     pub images: Vec<ImageInfo>,
     /// 서브에이전트 안쪽 블록 (이 도구 호출이 부모다)
     pub children: Vec<Item>,
+    /// 도구 블록 숨기기(porchr#9) 동안에도 보인다: 찾기가 이 블록 안에서 맞았거나, 자리 줄을 폈다. 숨기기를 켜고 끌 때 지운다
+    pub revealed: bool,
 }
 
 impl ToolItem {
@@ -233,6 +276,7 @@ impl ToolItem {
             raw_output: None,
             images: vec![],
             children: vec![],
+            revealed: false,
         }
     }
 }
@@ -585,12 +629,19 @@ impl Item {
     }
 
     pub fn fold(&self) -> Fold {
-        Fold { collapsed: self.collapsed(), full: matches!(self, Item::Tool(t) if t.full) }
+        Fold { collapsed: self.collapsed(), full: matches!(self, Item::Tool(t) if t.full), revealed: matches!(self, Item::Tool(t) if t.revealed) }
+    }
+
+    /// 도구 블록 숨기기(porchr#9)가 숨기는 블록인가: 끝난 도구 블록 (Bash 포함, 서브에이전트 블록도). 도는 도구·실패한 도구·상태를 모르는
+    /// 도구는 늘 보인다 (권한 요청·질문은 다른 블록이라 늘 보인다). 찾기 등으로 편 블록(`revealed`)도 보인다
+    pub fn hideable(&self) -> bool {
+        matches!(self, Item::Tool(t) if t.status == ToolCallStatus::Completed && !t.revealed)
     }
 
     pub fn set_fold(&mut self, f: Fold) {
         if let Item::Tool(t) = self {
             t.full = f.full;
+            t.revealed = f.revealed;
         }
         if let Some(c) = self.collapsed_mut() {
             *c = f.collapsed;
@@ -620,9 +671,18 @@ pub struct Status {
     pub background_tasks: Vec<BackgroundTask>,
     /// 다음 메시지가 쓸 effort (로드맵 8b3, 머리줄의 모델 옆). 에이전트가 알려 준 값만
     pub effort: Option<AppliedEffort>,
+    /// 이번 턴의 응답 길이 (코어 알림 `session.turn_progress`, porchr#8 진행 줄의 `↓ 1.2k tokens`). 턴 동안 온 값만, 턴이 바뀌면 지운다
+    pub turn_chars: Option<u64>,
 }
 
 impl Status {
+    /// 코어 알림 `session.turn_progress`의 값: 턴 동안 온 값만 쓴다 (알림은 이벤트와 차례가 섞일 수 있어 턴이 끝난 뒤에 온 값은 낡았다)
+    pub fn set_turn_chars(&mut self, n: u64) {
+        if self.state.is_some_and(|s| s.in_turn()) {
+            self.turn_chars = Some(n);
+        }
+    }
+
     /// 아직 연결 중인 MCP 서버 수. 첫 턴에는 연결 전일 수 있다 (post-p0-review 8-1)
     pub fn mcp_pending(&self) -> usize {
         self.mcp_servers.iter().flatten().filter(|s| s.status == "pending").count()
@@ -662,9 +722,11 @@ impl Transcript {
                 let was = self.status.state.is_some_and(|x| x.in_turn());
                 if !s.in_turn() {
                     self.status.turn_started = None;
+                    self.status.turn_chars = None;
                 } else if !was || self.status.turn_started.is_none() {
                     // 처음부터 다시 받을 때는 지금 상태(running)가 미리 들어 있어도 첫 시작 이벤트에서 잰다
                     self.status.turn_started = Some(ev.ts);
+                    self.status.turn_chars = None;
                 }
             }
             match &t.body {
@@ -678,7 +740,17 @@ impl Transcript {
                     self.status.rate_limit = Some(r.clone());
                     self.status.rate_limit_ts = Some(ev.ts);
                 }
-                body => self.apply_body(body),
+                body => {
+                    self.apply_body(body);
+                    // 턴 끝 줄의 걸린 시간·시각은 이벤트 시각으로 (턴 시작은 아직 지우지 않았다: 쉼 상태는 턴 끝 뒤에 온다)
+                    if matches!(body, EventBody::TurnEnded(_)) {
+                        let started = self.status.turn_started;
+                        if let Some(Item::TurnEnd { took_ms, at_ms, .. }) = self.items.last_mut() {
+                            *at_ms = Some(ev.ts);
+                            *took_ms = started.map(|s| ev.ts.saturating_sub(s));
+                        }
+                    }
+                }
             }
         }
         // 이 이벤트가 만든 블록 (블록은 뒤에 붙기만 한다)
@@ -978,6 +1050,8 @@ impl Transcript {
                 is_error: t.is_error,
                 errors: t.errors.clone().unwrap_or_default(),
                 collapsed: true,
+                took_ms: None,
+                at_ms: None,
             }),
             EventBody::Error(e) => self.items.push(Item::Error { message: e.message.clone() }),
             EventBody::AgentOutput(o) => {
@@ -1389,6 +1463,30 @@ pub mod tests {
         assert!(t.apply(&future));
         assert_eq!(t.items.len(), n);
         assert_eq!(t.last_seq, future.seq);
+    }
+
+    /// 턴 끝 줄의 걸린 시간·시각은 이벤트 시각 (porchr#8), 받은 글자 수는 턴 동안 온 값만
+    #[test]
+    fn turn_end_time_and_turn_chars_follow_event_times() {
+        let mut t = Transcript::default();
+        let at = |seq: u64, ts: u64, body: EventBody| RawEvent { ts, ..raw(seq, body) };
+        t.status.set_turn_chars(40);
+        assert_eq!(t.status.turn_chars, None, "턴 밖에 온 값은 낡았다");
+        t.apply(&at(2, 1_000, EventBody::SessionState(SessionStatePatch::state(SessionState::Running))));
+        t.status.set_turn_chars(4_800);
+        assert_eq!(t.status.turn_chars, Some(4_800));
+        t.apply(&at(4, 31_000, EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", false))));
+        assert!(matches!(t.items.last(), Some(Item::TurnEnd { took_ms: Some(30_000), at_ms: Some(31_000), .. })), "{:?}", t.items.last());
+        t.apply(&at(5, 31_001, EventBody::SessionState(SessionStatePatch::state(SessionState::Idle))));
+        assert_eq!(t.status.turn_chars, None, "턴이 끝나면 지운다");
+        t.status.set_turn_chars(5_000);
+        assert_eq!(t.status.turn_chars, None, "턴이 끝난 뒤에 온 알림은 버린다");
+        t.apply(&at(6, 40_000, EventBody::SessionState(SessionStatePatch::state(SessionState::Running))));
+        assert_eq!(t.status.turn_chars, None, "새 턴은 0부터");
+        // 턴 시작을 모르면(시작 상태를 받지 않았다) 걸린 시간은 없다
+        let mut u = Transcript::default();
+        u.apply(&at(1, 9_000, EventBody::TurnEnded(porchr_proto::TurnEnded::new("cancelled", false))));
+        assert!(matches!(u.items.last(), Some(Item::TurnEnd { took_ms: None, at_ms: Some(9_000), .. })));
     }
 
     #[test]

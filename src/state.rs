@@ -262,6 +262,9 @@ pub struct UiState {
     pub footer: bool,
     /// 대화 창 맨 위 빈 줄 수 (플러그인 `porchr.opt.transcript_padding_top`, 0~3, 기본 1). 트리·보드는 그대로 위 끝까지
     pub transcript_pad_top: u16,
+    /// 끝난 도구 블록을 숨기나 (`transcript.toggle_tools`, porchr#9). 그 porchr-ui 전체: 세션을 바꿔도 그대로다.
+    /// 플러그인 `porchr.opt.hide_tools = true`면 켠 채로 시작한다
+    pub hide_tools: bool,
     /// 지난 알림 (오래된 것부터). 알림 창은 이 중 Debug가 아니고 보이는 시간(`Level::ttl`) 안의 것을 보여 준다
     pub history: Vec<Notice>,
     /// 목록 창 (키맵 목록, 지난 알림). 열려 있으면 모든 키를 먼저 받는다
@@ -407,6 +410,7 @@ impl UiState {
             input_shown: true,
             footer: true,
             transcript_pad_top: crate::plugin::DEFAULT_TRANSCRIPT_PAD_TOP,
+            hide_tools: false,
             history: vec![],
             list: None,
             which_key: None,
@@ -643,6 +647,7 @@ impl UiState {
     fn fold_action(&mut self, a: Action, count: Option<usize>) {
         let n = count.unwrap_or(1).max(1);
         let cur = self.selected;
+        let cover = self.tool_cover();
         let items = &mut self.transcript.items;
         if cur >= items.len() {
             return;
@@ -668,7 +673,8 @@ impl UiState {
             Action::BlockNextFold | Action::BlockPrevFold => {
                 let mut i = cur;
                 for _ in 0..n {
-                    let found = if a == Action::BlockNextFold { (i + 1..items.len()).find(|j| items[*j].foldable()) } else { (0..i).rev().find(|j| items[*j].foldable()) };
+                    let fold_at = |j: &usize| items[*j].foldable() && cover[*j] != crate::model::Cover::Covered;
+                    let found = if a == Action::BlockNextFold { (i + 1..items.len()).find(fold_at) } else { (0..i).rev().find(fold_at) };
                     match found {
                         Some(j) => i = j,
                         None => break,
@@ -701,7 +707,15 @@ impl UiState {
     /// 블록 원문 복사 (`block.yank`): 에이전트 글은 Markdown, 사용자 글은 보낸 글, 도구는 명령·결과 전체. 그 밖의 블록은 보이는 글
     fn block_yank(&mut self) -> Option<Effect> {
         let item = self.transcript.items.get(self.selected)?;
-        let text = crate::view::item_source(item, &self.cwd).or_else(|| self.body.item_range(self.selected).map(|(s, e)| self.body.text()[s..e].to_string()))?;
+        // 숨긴 도구 블록의 자리 줄(porchr#9)이면 숨긴 블록들의 원문을 다 이어서
+        let text = match self.tool_cover().get(self.selected) {
+            Some(crate::model::Cover::Head(k)) => {
+                let srcs: Vec<String> = self.transcript.items.iter().skip(self.selected).take(*k).filter_map(|it| crate::view::item_source(it, &self.cwd)).collect();
+                Some(srcs.join("\n")).filter(|t| !t.is_empty())
+            }
+            _ => None,
+        };
+        let text = text.or_else(|| crate::view::item_source(item, &self.cwd)).or_else(|| self.body.item_range(self.selected).map(|(s, e)| self.body.text()[s..e].to_string()))?;
         let text = text.trim_end_matches('\n').to_string();
         let n = text.lines().count().max(1);
         self.body.flash_item(self.selected);
@@ -801,6 +815,7 @@ impl UiState {
         st.notice = self.notice.take();
         st.footer = self.footer;
         st.transcript_pad_top = self.transcript_pad_top;
+        st.hide_tools = self.hide_tools;
         st.key_names = std::mem::take(&mut self.key_names);
         st.keymap_rows = std::mem::take(&mut self.keymap_rows);
         st.input_shown = self.input_shown;
@@ -1658,10 +1673,95 @@ impl UiState {
     fn select(&mut self, i: isize) {
         let n = self.transcript.items.len();
         if n > 0 {
-            self.selected = i.clamp(0, n as isize - 1) as usize;
+            self.selected = self.shown_block(i.clamp(0, n as isize - 1) as usize);
             if self.body_cursor() {
                 self.body.goto_item(self.selected);
             }
+        }
+    }
+
+    /// 도구 블록 숨기기에서 블록마다 어떻게 보이나 (porchr#9)
+    pub fn tool_cover(&self) -> Vec<crate::model::Cover> {
+        let running: Vec<&str> = self.transcript.status.background_tasks.iter().filter_map(|t| t.tool_call_id.as_deref()).collect();
+        crate::model::tool_cover(&self.transcript.items, self.hide_tools, &running)
+    }
+
+    /// 블록 i가 숨어 있나 (자리 줄의 맨 앞 블록이거나 그 뒤로 덮였다)
+    pub fn is_hidden(&self, i: usize) -> bool {
+        self.tool_cover().get(i).is_some_and(|c| *c != crate::model::Cover::Shown)
+    }
+
+    /// 블록 i로 뛰기 전에: 숨긴 도구 블록이면 그 블록만 보이게 한다 (보드의 원래 메시지·백그라운드 작업 블록·세션 찾기 결과로 갈 때,
+    /// 원문을 보러 가는 길이다). 바뀌었으면 본문을 다시 만든다
+    pub(crate) fn reveal_block(&mut self, i: usize) {
+        if !self.is_hidden(i) {
+            return;
+        }
+        if let Some(Item::Tool(t)) = self.transcript.items.get_mut(i) {
+            t.revealed = true;
+        }
+        crate::view::rebuild_body(self);
+    }
+
+    /// k번째(0부터) 보이는 블록 (숫자 `G`·`gg`: 자리 줄은 한 블록)
+    fn nth_shown(&self, k: usize) -> usize {
+        let cover = self.tool_cover();
+        let shown: Vec<usize> = (0..cover.len()).filter(|&j| cover[j] != crate::model::Cover::Covered).collect();
+        shown.get(k).or(shown.last()).copied().unwrap_or(0)
+    }
+
+    /// 블록 i가 숨긴 블록의 둘째부터라 줄이 없으면 그 자리 줄의 블록(이어진 숨긴 블록의 맨 앞)
+    fn shown_block(&self, i: usize) -> usize {
+        let cover = self.tool_cover();
+        (0..=i.min(cover.len().saturating_sub(1))).rev().find(|&j| cover[j] != crate::model::Cover::Covered).unwrap_or(i)
+    }
+
+    /// 보이는 블록으로 n번 (`j` `k` 블록 이동): 숨긴 블록은 자리 줄 하나로 센다 (porchr#9). 끝이면 거기서 멈춘다
+    fn block_step_shown(&self, from: usize, delta: isize) -> isize {
+        let cover = self.tool_cover();
+        let mut at = self.shown_block(from);
+        for _ in 0..delta.unsigned_abs() {
+            let next = if delta > 0 {
+                (at + 1..cover.len()).find(|&j| cover[j] != crate::model::Cover::Covered)
+            } else {
+                (0..at).rev().find(|&j| cover[j] != crate::model::Cover::Covered)
+            };
+            match next {
+                Some(j) => at = j,
+                None => break,
+            }
+        }
+        at as isize
+    }
+
+    /// 끝난 도구 블록 숨기기를 켜고 끈다 (`transcript.toggle_tools`, porchr#9). 찾기·자리 줄로 편 블록도 다시 숨는다
+    fn toggle_tools(&mut self) {
+        self.hide_tools = !self.hide_tools;
+        for it in &mut self.transcript.items {
+            if let Item::Tool(t) = it {
+                t.revealed = false;
+            }
+        }
+        self.selected = self.shown_block(self.selected);
+        // 글자 커서가 있던 블록이 그대로 보이면 그 자리에 둔다 (본문을 다시 만들 때 블록 안 자리를 지킨다). 숨었으면 자리 줄로
+        let cursor_item = (self.body_cursor() && !self.body.is_empty()).then(|| self.body.item_of(self.body.cursor()));
+        crate::view::rebuild_body(self);
+        if let Some(i) = cursor_item.filter(|&i| self.is_hidden(i)) {
+            self.body.goto_item(self.shown_block(i));
+        }
+        self.notify(if self.hide_tools { t!("state.tools_hidden") } else { t!("state.tools_shown") });
+    }
+
+    /// 자리 줄(이어진 숨긴 블록 n개)을 편다: 그 블록들은 숨기기를 끌 때까지 보인다 (porchr#9)
+    fn reveal_run(&mut self, head: usize, n: usize) {
+        for it in self.transcript.items.iter_mut().skip(head).take(n) {
+            if let Item::Tool(t) = it {
+                t.revealed = true;
+            }
+        }
+        crate::view::rebuild_body(self);
+        if self.body_cursor() && !self.body.is_empty() {
+            self.body.goto_item(head);
         }
     }
 
@@ -1672,7 +1772,6 @@ impl UiState {
     /// 숫자 접두(vim count)와 함께. 세는 동작만 쓴다: 줄·블록 이동은 그만큼 움직이고, 처음·끝(`gg`·`G`)은 그 번째 줄로 간다.
     /// 다른 동작은 한 번만 한다 (`3 Space fn`이 세션을 셋 만들지 않게)
     pub fn handle_n(&mut self, a: Action, count: Option<usize>) -> Option<Effect> {
-        let sel = self.selected as isize;
         let n = count.unwrap_or(1).max(1) as isize;
         match a {
             Action::Submit => {
@@ -1789,15 +1888,32 @@ impl UiState {
                 if self.focus != Focus::Transcript => {}
             // 글자 커서 모드: 커서를 블록 처음으로. `{`는 블록 가운데면 먼저 그 블록 처음으로 (vim 문단 이동처럼)
             Action::BlockNext | Action::BlockPrev if self.body_cursor() && !self.body.is_empty() => {
-                self.body_jump(|s| s.selected = s.body.block_step(a == Action::BlockNext, n as usize));
+                // 숨긴 도구 블록(porchr#9)은 자리 줄 하나로 센다. `{`는 블록 가운데면 먼저 그 블록 처음으로 (vim 문단 이동처럼)
+                let next = a == Action::BlockNext;
+                self.body_jump(|s| {
+                    let cur = s.body.item_of(s.body.cursor());
+                    let mid = s.body.item_start(cur).is_some_and(|st| s.body.cursor() > st);
+                    let steps = if !next && mid { n - 1 } else { n };
+                    let t = s.block_step_shown(cur, if next { steps } else { -steps }) as usize;
+                    s.body.goto_item(t);
+                    s.selected = t;
+                });
             }
-            Action::BlockNext => self.select(sel + n),
-            Action::BlockPrev => self.select(sel - n),
-            Action::BlockFirst | Action::BlockLast if count.is_some() => self.select(n - 1),
+            Action::BlockNext => self.select(self.block_step_shown(self.selected, n)),
+            Action::BlockPrev => self.select(self.block_step_shown(self.selected, -n)),
+            Action::BlockFirst | Action::BlockLast if count.is_some() => self.select(self.nth_shown(n as usize - 1) as isize),
             Action::BlockFirst => self.select(0),
             Action::BlockLast => self.select(isize::MAX),
-            Action::BlockPageUp => self.select(sel - 5),
-            Action::BlockPageDown => self.select(sel + 5),
+            Action::BlockPageUp => self.select(self.block_step_shown(self.selected, -5)),
+            Action::BlockPageDown => self.select(self.block_step_shown(self.selected, 5)),
+            // 숨긴 도구 블록의 자리 줄 (porchr#9): 펴면 그 블록들이 보인다
+            Action::BlockToggle | Action::BlockFull | Action::BlockOpen | Action::BlockToggleAll | Action::BlockReveal
+                if matches!(self.tool_cover().get(self.selected), Some(crate::model::Cover::Head(_))) =>
+            {
+                if let Some(crate::model::Cover::Head(k)) = self.tool_cover().get(self.selected).copied() {
+                    self.reveal_run(self.selected, k);
+                }
+            }
             // `/clear` 이어짐 줄 (ADR-0033), 받은 글·끝 보고 줄 (보낸 세션, 로드맵 P4-2b): 그 세션으로
             Action::BlockToggle if self.transcript.items.get(self.selected).and_then(Item::linked_session).is_some() => {
                 let id = self.transcript.items[self.selected].linked_session().unwrap_or_default().to_string();
@@ -1989,6 +2105,7 @@ impl UiState {
             }
             Action::PermissionModeNext => return Some(Effect::PermissionModeNext),
             Action::SessionYank => return self.yank_session_id(&self.session_id.clone()),
+            Action::TranscriptToggleTools => self.toggle_tools(),
             Action::SessionNextWaiting => match self.next_waiting() {
                 Some(id) => return Some(Effect::SwitchSession(id)),
                 None => self.notify(t!("state.no_waiting_session")),

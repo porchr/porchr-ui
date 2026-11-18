@@ -34,6 +34,8 @@ const EXPANDED_MAX_LINES: usize = 30;
 const TRANSCRIPT_GAP_MIN_HEIGHT: u16 = 6;
 /// 대화 창 위 여백(`porchr.opt.transcript_padding_top`)을 둬도 대화 창에 이만큼은 남긴다. 모자라면 여백을 줄인다
 const TRANSCRIPT_PAD_MIN_ROWS: u16 = 3;
+/// 진행 줄 위에 빈 줄을 두는 대화 창 높이 (진행 줄 포함, 이 높이 이하면 빈 줄 없이)
+const AGENT_LINE_GAP_MIN_HEIGHT: u16 = 4;
 /// porchr 맥락 보드 MCP 도구 이름의 앞 (대화 창에서 한 줄로 그린다, ADR-0020)
 const BOARD_TOOL_PREFIX: &str = "mcp__porchr__board_";
 
@@ -142,10 +144,12 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     // 알림 창도 대화 칸 오른쪽 위에 붙은 그대로 같이 내린다
     notice_area.y += pad;
     notice_area.height = notice_area.height.saturating_sub(pad);
-    // 에이전트 줄: 대화 맨 아래 한 줄 (Claude Code가 진행 상태를 보여 주는 자리)
+    // 에이전트 줄(진행 줄): 대화 맨 아래 한 줄 (Claude Code가 진행 상태를 보여 주는 자리). 본문과 사이에 빈 줄 하나
+    // (Claude Code와 같다, porchr#8): 대화 창이 아주 낮으면 빈 줄 없이
     let body = match agent_line(s) {
         Some(line) => {
-            let [rest, bottom] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(body);
+            let gap = if body.height > AGENT_LINE_GAP_MIN_HEIGHT { 1 } else { 0 };
+            let [rest, _gap, bottom] = Layout::vertical([Constraint::Min(1), Constraint::Length(gap), Constraint::Length(1)]).areas(body);
             f.render_widget(Paragraph::new(line), bottom);
             rest
         }
@@ -682,15 +686,6 @@ fn tree_title(s: &UiState, w: usize) -> String {
     }
 }
 
-/// "12초", "3분 5초"
-fn secs(n: u64) -> String {
-    if n < 60 {
-        t!("view.secs", s = n).into_owned()
-    } else {
-        t!("view.mins_secs", m = n / 60, s = n % 60).into_owned()
-    }
-}
-
 /// 에이전트 줄: 턴 진행(생각 중·경과·도는 도구·멈추기 키), 답 대기, 다른 세션 답 대기, 깐 porchr와 도는 코어의 버전 차이,
 /// MCP 연결 중(턴 동안만).
 /// 입력창이 숨었으면 맨 앞에 모드. 보여 줄 것이 없으면(idle) None. 플러그인이 `porchr.agentline`으로 문구를 바꿀 수 있다
@@ -699,46 +694,48 @@ fn agent_line(s: &UiState) -> Option<Line<'static>> {
     if let Some(over) = &s.agentline {
         return over.as_ref().map(|t| Line::from(vec![Span::raw("  "), Span::styled(t.clone(), hl(Hl::AgentBusy))]));
     }
+    use crate::progress::{self as p, Doing};
+    // 글은 설정 lang과 상관없이 영어 하나 (Claude Code 진행 줄 모양, progress.rs, ADR-0028 추가). 에이전트가 보낸 도구 제목은 그대로
+    let detail = hl(Hl::AgentDetail);
     let mut parts: Vec<Vec<Span<'static>>> = vec![];
-    let key = |a: Action, verb: &str| s.key_name(a).map(|k| Span::styled(format!("{k} {verb}"), dim()));
+    let key = |a: Action, what: &str| s.key_name(a).map(|k| Span::styled(p::key_hint(k, what), detail));
     if let Some(ask) = s.transcript.pending.first() {
-        let what = match ask {
-            crate::model::Ask::Permission(_) if ask.is_plan() => t!("view.waiting_plan"),
-            crate::model::Ask::Permission(_) => t!("view.waiting_permission"),
-            crate::model::Ask::Question(_) => t!("view.waiting_question"),
-        };
-        parts.push(vec![Span::styled(format!("{} {what} {}", icons::get(Icon::AgentWaiting), s.transcript.pending.len()), hl(Hl::AgentWaiting))]);
+        let (plan, question) = (ask.is_plan(), matches!(ask, crate::model::Ask::Question(_)));
+        parts.push(vec![Span::styled(format!("{} {}", icons::get(Icon::AgentWaiting), p::waiting(plan, question, s.transcript.pending.len())), hl(Hl::AgentWaiting))]);
         if s.focus != Focus::Permission {
-            parts.extend(key(Action::AskFocus, &t!("view.key_answer_pane")).map(|k| vec![k]));
+            parts.extend(key(Action::AskFocus, "answer").map(|k| vec![k]));
         }
     } else if s.in_turn() {
         let tool = s.running_tool();
         let doing = match s.transcript.items.last() {
-            _ if tool.is_some() => t!("view.doing_tool"),
-            Some(Item::Agent { open: true, .. }) => t!("view.doing_writing"),
-            _ => t!("view.doing_thinking"),
+            _ if tool.is_some() => Doing::Tool,
+            Some(Item::Agent { open: true, .. }) => Doing::Writing,
+            _ => Doing::Thinking,
         };
-        let elapsed = s.turn_seconds().map(|n| format!(" {}", secs(n))).unwrap_or_default();
-        parts.push(vec![Span::styled(format!("{} {doing}…{elapsed}", icons::get(Icon::AgentBusy)), hl(Hl::AgentBusy).add_modifier(Modifier::BOLD))]);
-        if let Some(t) = tool {
-            parts.push(vec![Span::styled(t, hl(Hl::AgentBusy))]);
+        let mut head = vec![Span::styled(format!("{} {}…", icons::get(Icon::AgentBusy), doing.word()), hl(Hl::AgentVerb))];
+        if let Some(d) = p::detail(s.turn_seconds(), s.transcript.status.turn_chars) {
+            head.push(Span::styled(format!(" ({d})"), detail));
         }
-        parts.extend(key(Action::Cancel, &t!("view.key_stop")).map(|k| vec![k]));
+        parts.push(head);
+        if let Some(t) = tool {
+            parts.push(vec![Span::styled(t, detail)]);
+        }
+        parts.extend(key(Action::Cancel, "stop").map(|k| vec![k]));
     }
     let others = s.sessions.waiting_others(&s.session_id).len();
     if others > 0 {
-        parts.push(vec![Span::styled(t!("view.others_waiting", n = others).into_owned(), hl(Hl::AgentWaiting))]);
-        parts.extend(key(Action::SessionNextWaiting, &t!("view.key_go")).map(|k| vec![k]));
+        parts.push(vec![Span::styled(p::others_waiting(others), hl(Hl::AgentWaiting))]);
+        parts.extend(key(Action::SessionNextWaiting, "go").map(|k| vec![k]));
     }
     // 새 porchr를 깔았는데 코어는 옛것이 돈다 (ADR-0029). 코어를 끄는 것은 사용자가 정한다 (도는 턴이 끊긴다)
     if let Some(g) = &s.core_gap {
-        parts.push(vec![Span::styled(t!("view.core_gap", installed = g.installed, running = g.running).into_owned(), hl(Hl::AgentWaiting))]);
-        parts.push(vec![Span::styled(t!("view.core_gap_hint").into_owned(), dim())]);
+        parts.push(vec![Span::styled(p::core_gap(&g.installed, &g.running), hl(Hl::AgentWaiting))]);
+        parts.push(vec![Span::styled(p::CORE_GAP_HINT, detail)]);
     }
     // MCP 연결 상태는 턴을 시작할 때 온다. 턴이 끝난 뒤의 "연결 중"은 낡은 값이라 보이지 않는다
     let mcp = s.transcript.status.mcp_pending();
     if mcp > 0 && s.in_turn() {
-        parts.push(vec![Span::styled(t!("view.mcp_connecting", n = mcp).into_owned(), hl(Hl::AgentBusy))]);
+        parts.push(vec![Span::styled(p::mcp_connecting(mcp), detail)]);
     }
     if !s.input_visible() {
         if let Some(m) = &s.mode_label {
@@ -749,11 +746,11 @@ fn agent_line(s: &UiState) -> Option<Line<'static>> {
         return None;
     }
     let mut spans = vec![Span::raw("  ")];
-    for (i, p) in parts.into_iter().enumerate() {
+    for (i, part) in parts.into_iter().enumerate() {
         if i > 0 {
-            spans.push(Span::styled(" · ", dim()));
+            spans.push(Span::styled(" · ", detail));
         }
-        spans.extend(p);
+        spans.extend(part);
     }
     Some(Line::from(spans))
 }
@@ -1761,12 +1758,21 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize
     let mut out: Vec<TranscriptRow> = Vec::new();
     let mut ranges = Vec::new();
     let mut b = BodyBuilder::default();
+    // 도구 블록 숨기기 (porchr#9): 이어진 숨긴 블록은 맨 앞 블록의 자리 줄 하나, 둘째부터는 줄이 없다
+    let cover = s.tool_cover();
+    // 마지막으로 줄을 낸 블록 (블록 사이 빈 줄은 그 블록에 든다)
+    let mut owner: Option<usize> = None;
     for (i, item) in s.transcript.items.iter().enumerate() {
-        if i > 0 {
+        if cover[i] == crate::model::Cover::Covered {
+            ranges.push((out.len(), out.len()));
+            continue;
+        }
+        if let Some(prev) = owner {
             // 블록 사이 빈 줄 (앞 블록에 든다). 커서가 다른 줄과 같은 열(여백 2칸 뒤)에 서게 장식 폭은 2
-            b.row("", 2, None, i - 1);
+            b.row("", 2, None, prev);
             out.push((ScreenRow::plain(Line::raw("")), None));
         }
+        owner = Some(i);
         let start = out.len();
         let session_agent = s.sessions.get(&s.session_id).map(|i| i.agent.as_str());
         let cx = Cx { cwd: &s.cwd, sessions: &s.sessions.list, cancel_key: s.key_names.get(&crate::keymap::Action::Cancel).map(String::as_str), session_agent };
@@ -1780,6 +1786,10 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize
             }
         };
         let rows = match item {
+            _ if matches!(cover[i], crate::model::Cover::Head(_)) => {
+                let crate::model::Cover::Head(n) = cover[i] else { unreachable!() };
+                vec![hidden_tools_row(n)]
+            }
             Item::Agent { text, .. } => md(text),
             Item::Message(m) => {
                 let mut v = message_head(m, w, &cx);
@@ -1885,9 +1895,15 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
                 Some(i) if (focused && i == s.selected) || peek == Some(i) => Span::styled("▌ ", hl(Hl::BlockBar)),
                 Some(_) => Span::raw("  "),
             };
+            // 줄의 스타일(`Line::styled`, 사용자 글 바탕)은 그 줄에 그대로 둔다. 바탕이 있으면 남은 칸까지 칠한다 (사용자 글, porchr-ui#8)
+            let line_style = row.line.style;
+            let used = 2 + str_width(&row.line.spans.iter().map(|sp| sp.content.as_ref()).collect::<String>());
             let mut spans = vec![gutter];
             spans.extend(row.line.spans);
-            let mut line = Line::from(spans);
+            if line_style.bg.is_some() && used < area.width as usize {
+                spans.push(Span::raw(" ".repeat(area.width as usize - used)));
+            }
+            let mut line = Line::from(spans).style(line_style);
             for &(a, b) in &found {
                 let style = if Some((a, b)) == cur_found { hl(Hl::CurSearch) } else { hl(Hl::Search) };
                 if let Some(cols) = s.body.cols(ri, a, b) {
@@ -2947,6 +2963,28 @@ fn question_lines(q: &QuestionItem, width: usize) -> Vec<ScreenRow> {
     v
 }
 
+/// 사용자 글 (porchr-ui#8, Claude Code 모양): `❯ 글`, 여러 줄이면 머리표 폭만큼 들여 쓰고, 줄마다 줄 끝까지 바탕 (`UserPromptBg`:
+/// 줄의 스타일로 두고 대화 창이 남은 칸을 칠한다. 칠한 칸은 본문 글이 아니라 복사되지 않는다). 아이콘 세트와 상관없이 `❯`
+fn user_rows(text: &str, width: usize) -> Vec<ScreenRow> {
+    let bg = hl(Hl::UserPromptBg);
+    prefixed_rows("❯ ", text, width, hl(Hl::UserPromptMark), hl(Hl::UserPrompt))
+        .into_iter()
+        .map(|mut r| {
+            r.line.style = bg;
+            r
+        })
+        .collect()
+}
+
+/// 숨긴 도구 블록 n개의 자리 줄 `⋯ 도구 3 숨김` (porchr#9): 흐리게. 숨겼다는 것이 늘 보인다 (PHILOSOPHY 1·2번: 바꾸는 것은 표현뿐)
+fn hidden_tools_row(n: usize) -> ScreenRow {
+    let text = if n == 1 { t!("view.tools_hidden_one").into_owned() } else { t!("view.tools_hidden", n = n).into_owned() };
+    // 줄 전부가 장식이다: 본문 글이 아니라 `/` 찾기·복사에 걸리지 않는다 (찾기는 숨긴 블록의 글로 찾는다)
+    let mut r = marked("⋯ ", text, dim());
+    r.deco = r.line.width();
+    r
+}
+
 /// 머리표(장식) + 글 한 줄
 fn marked(mark: &str, text: String, style: Style) -> ScreenRow {
     ScreenRow::new(Line::from(vec![Span::styled(mark.to_string(), style), Span::styled(text, style)]), str_width(mark))
@@ -2954,9 +2992,7 @@ fn marked(mark: &str, text: String, style: Style) -> ScreenRow {
 
 fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
     match item {
-        Item::User { text, .. } => {
-            prefixed_rows(&format!("{} ", icons::get(Icon::User)), text, width, hl(Hl::UserPrompt).add_modifier(Modifier::BOLD), hl(Hl::UserPrompt))
-        }
+        Item::User { text, .. } => user_rows(text, width),
         Item::Agent { text, .. } => crate::markdown::render_rows(text, width, Style::new()),
         Item::Thought { text, collapsed, .. } => {
             let style = hl(Hl::Thinking);
@@ -2984,19 +3020,20 @@ fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
         }
         Item::Permission(p) => permission_lines(p, width, cx),
         Item::Question(q) => question_lines(q, width),
-        Item::TurnEnd { stop_reason, is_error, errors, collapsed } => {
+        Item::TurnEnd { stop_reason, is_error, errors, collapsed, took_ms, at_ms } => {
+            // Claude Code 모양 `✻ Worked for 30s · done 3:10 AM`, 설정 lang과 상관없이 영어 하나 (progress.rs, ADR-0028 추가).
             // 오류 글이 있으면 줄에 수를 붙이고, 펴면 글 전부 (TurnEnded.errors)
-            let n = if errors.is_empty() { String::new() } else { t!("view.turn_error_count", n = errors.len()).into_owned() };
-            let (text, style) = match stop_reason.as_str() {
-                "end_turn" if !is_error => (t!("view.turn_end", errors = n), hl(Hl::TurnEnd)),
-                "cancelled" => (t!("view.turn_cancelled", errors = n), hl(Hl::TurnCancelled)),
-                "process_exited" => (t!("view.turn_process_exited", errors = n), hl(Hl::TurnError)),
-                "core_restarted" => (t!("view.turn_core_restarted", errors = n), hl(Hl::TurnError)),
-                other if *is_error => (t!("view.turn_end_error", reason = other, errors = n), hl(Hl::TurnError)),
-                other => (t!("view.turn_end_reason", reason = other, errors = n), hl(Hl::TurnEnd)),
+            let style = match stop_reason.as_str() {
+                "end_turn" if !is_error => hl(Hl::TurnEnd),
+                "cancelled" => hl(Hl::TurnCancelled),
+                "process_exited" | "core_restarted" => hl(Hl::TurnError),
+                _ if *is_error => hl(Hl::TurnError),
+                _ => hl(Hl::TurnEnd),
             };
-            let text = text.into_owned();
-            let mut v = vec![ScreenRow::plain(Line::styled(text, style))];
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+            let text = crate::progress::turn_end(stop_reason, *is_error, errors.len(), *took_ms, *at_ms, now);
+            // 좁으면 감는다 (자르지 않는다)
+            let mut v = styled_rows(&text, width, style);
             if !*collapsed {
                 for e in errors {
                     v.extend(prefixed_rows("  ", e, width, dim(), dim()));
@@ -3319,6 +3356,8 @@ pub fn item_source(item: &Item, cwd: &str) -> Option<String> {
 
 /// 줄의 화면 열 `[from, to)`에 스타일을 더한다 (고르기, 복사 칠하기). 줄보다 넓으면 빈칸으로 채운다
 fn paint(line: Line<'static>, (from, to): (usize, usize), style: Style) -> Line<'static> {
+    // 줄의 스타일(사용자 글 바탕, 턴 끝 줄 색)은 그대로 둔다 (칠한 칸만 바꾼다)
+    let line_style = line.style;
     let mut out: Vec<Span<'static>> = vec![];
     let mut col = 0;
     let push = |out: &mut Vec<Span<'static>>, c: char, st: Style| match out.last_mut() {
@@ -3340,7 +3379,7 @@ fn paint(line: Line<'static>, (from, to): (usize, usize), style: Style) -> Line<
         }
         col += 1;
     }
-    Line::from(out)
+    Line::from(out).style(line_style)
 }
 
 /// 시험용: 그린 화면을 글로 (넓은 글자는 한 번만). 그리면서 본문 버퍼도 만든다
@@ -3443,9 +3482,9 @@ mod tests {
     fn multiturn_screen() {
         let mut s = state_with("multiturn", false);
         let scr = screen(&mut s, 100, 24);
-        assert!(scr.contains("› 암호는 '바나나'야."), "{scr}");
+        assert!(scr.contains("❯ 암호는 '바나나'야."), "{scr}");
         assert!(scr.contains("바나나"), "{scr}");
-        assert!(scr.contains("── 턴 끝 ──"), "{scr}");
+        assert!(scr.contains("✻ Worked"), "{scr}");
         let (_, header) = header_of(&scr, "9da9b80e");
         assert!(header.contains("idle · 9da9b80e") && !header.contains("구독") && !header.starts_with("porchr"), "로그인·porchr 글은 머리줄에 없다\n{scr}");
         assert!(header.contains("ctx 3%"), "usage_update는 머리줄의 ctx %로\n{scr}");
@@ -3463,10 +3502,10 @@ mod tests {
         let scr = screen(&mut s, 140, 10);
         let (_, header) = header_of(&scr, "9da9b80e");
         assert!(header.contains("[프로토콜 다름: 코어 2 · UI 1]"), "{header}");
-        assert!(!scr.contains("MCP 연결 중"), "턴이 끝난 뒤의 MCP 연결 중은 낡은 값이라 안 보인다\n{scr}");
+        assert!(!scr.contains("Connecting MCP"), "턴이 끝난 뒤의 MCP 연결 중은 낡은 값이라 안 보인다\n{scr}");
         push(&mut s, EventBody::SessionState(SessionStatePatch::state(SessionState::Running)));
         let scr = screen(&mut s, 140, 10);
-        assert!(scr.contains("MCP 연결 중 1"), "턴 동안은 에이전트 줄에\n{scr}");
+        assert!(scr.contains("Connecting MCP servers (1)"), "턴 동안은 에이전트 줄에\n{scr}");
         assert!(!scr.lines().next().unwrap().contains("MCP"), "머리줄에는 없다\n{scr}");
     }
 
@@ -3495,14 +3534,14 @@ mod tests {
         let mut s = state_with("multiturn", false);
         s.core_gap = porchr_client::VersionGap::of("0.1.0", "0.1.0");
         assert!(s.core_gap.is_none(), "판이 같으면 차이가 없다");
-        assert!(!screen(&mut s, 100, 14).contains("깐 porchr"), "판이 같으면 줄이 없다 (검토 U4)");
+        assert!(!screen(&mut s, 100, 14).contains("installed"), "판이 같으면 줄이 없다 (검토 U4)");
         s.core_gap = porchr_client::VersionGap::of("0.1.0", "0.1.1");
         let scr = screen(&mut s, 100, 14);
-        assert!(scr.contains("  깐 porchr 0.1.1 · 도는 코어 0.1.0 · 도는 턴이 없을 때 porchr stop"), "idle에도 에이전트 줄에 남는다\n{scr}");
+        assert!(scr.contains("  porchr 0.1.1 installed · core 0.1.0 running · porchr stop when no turn is running"), "idle에도 에이전트 줄에 남는다\n{scr}");
         assert!(!header_of(&scr, "9da9b80e").1.contains("0.1.1"), "머리줄에는 없다\n{scr}");
         push(&mut s, EventBody::SessionState(SessionStatePatch::state(SessionState::Running)));
         let scr = screen(&mut s, 140, 14);
-        assert!(scr.contains("중…") && scr.contains("깐 porchr 0.1.1"), "턴 동안은 진행 뒤에\n{scr}");
+        assert!(scr.contains("Thinking…") && scr.contains("porchr 0.1.1 installed"), "턴 동안은 진행 뒤에\n{scr}");
     }
 
     #[test]
@@ -3510,38 +3549,44 @@ mod tests {
         use crate::keymap::Action;
         let mut s = state_with("multiturn", false);
         let scr = screen(&mut s, 100, 14);
-        assert!(!scr.contains('✻') && !scr.contains('◆'), "idle이면 에이전트 줄이 없다\n{scr}");
+        assert!(!scr.contains("Thinking…") && !scr.contains('◆'), "idle이면 에이전트 줄이 없다\n{scr}");
         let mut ev = raw(s.transcript.last_seq + 1, EventBody::SessionState(SessionStatePatch::state(SessionState::Running)));
         ev.ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 - 75_000;
         s.apply_event(&ev);
         let scr = screen(&mut s, 100, 14);
-        let line = scr.lines().find(|l| l.contains('✻')).expect(&scr);
-        assert!(line.contains("✻ 생각 중… 1분 15초") && line.contains("Ctrl+X 멈추기"), "{line}");
+        let line = scr.lines().find(|l| l.contains("Thinking…")).expect(&scr);
+        // 설정 lang(시험은 한국어)과 상관없이 영어 하나 (Claude Code 진행 줄 모양, ADR-0028 추가)
+        assert!(line.contains("✻ Thinking… (1m 15s) · Ctrl+X to stop"), "{line}");
         let input_top = scr.lines().position(|l| l.starts_with("┌ 입력")).unwrap();
-        assert_eq!(scr.lines().position(|l| l.contains('✻')), Some(input_top - 2), "대화 창 맨 아래, 대화 창과 입력창 사이는 한 줄\n{scr}");
+        assert_eq!(scr.lines().position(|l| l.contains("Thinking…")), Some(input_top - 2), "대화 창 맨 아래, 대화 창과 입력창 사이는 한 줄\n{scr}");
         assert!(scr.lines().nth(input_top - 1).unwrap().trim().is_empty(), "띄운 줄은 비어 있다\n{scr}");
+        assert!(scr.lines().nth(input_top - 3).unwrap().trim().is_empty(), "본문과 진행 줄 사이도 빈 줄 하나 (Claude Code와 같다)\n{scr}");
+        // 응답 길이 ÷ 4가 토큰 (코어 알림 session.turn_progress)
+        s.transcript.status.set_turn_chars(4_800);
+        let scr = screen(&mut s, 100, 14);
+        assert!(scr.contains("✻ Thinking… (1m 15s · ↓ 1.2k tokens) · Ctrl+X to stop"), "{scr}");
         // idle이어도 대화 창과 입력창 사이는 한 줄
         let mut idle = state_with("multiturn", false);
         let scr = screen(&mut idle, 100, 14);
         let input_top = scr.lines().position(|l| l.starts_with("┌ 입력")).unwrap();
         assert!(scr.lines().nth(input_top - 1).unwrap().trim().is_empty(), "idle: 입력창 바로 위는 빈 줄\n{scr}");
-        assert!(scr.lines().nth(input_top - 2).unwrap().contains("── 턴 끝 ──"), "idle: 그 위가 대화 마지막 줄\n{scr}");
+        assert!(scr.lines().nth(input_top - 2).unwrap().contains("✻ Worked"), "idle: 그 위가 대화 마지막 줄\n{scr}");
         assert!(s.spinning(), "턴 중에는 도는 아이콘이 있다 (다시 그린다)");
         // 대화 창이 아주 낮으면 띄우지 않는다
         let scr = screen(&mut s, 100, 9);
         let input_top = scr.lines().position(|l| l.starts_with("┌ 입력")).unwrap();
-        assert_eq!(scr.lines().position(|l| l.contains('✻')), Some(input_top - 1), "낮은 화면\n{scr}");
+        assert_eq!(scr.lines().position(|l| l.contains("Thinking…")), Some(input_top - 1), "낮은 화면\n{scr}");
         // 다른 세션 답 대기도 에이전트 줄에, 플러그인 키로 안내
         with_sessions(&mut s);
         s.key_names.insert(Action::SessionNextWaiting, "Space aj".into());
         let scr = screen(&mut s, 160, 14);
-        assert!(scr.contains("다른 세션 답 대기 1 · Space aj 가기"), "{scr}");
-        assert!(!scr.lines().next().unwrap().contains("다른 세션"), "머리줄에서는 뺐다\n{scr}");
+        assert!(scr.contains("1 other session waiting · Space aj to go"), "{scr}");
+        assert!(!scr.lines().next().unwrap().contains("other session"), "머리줄에서는 뺐다\n{scr}");
         // 도는 도구
         let mut s = state_with("permission", true);
         let scr = screen(&mut s, 100, 30);
-        assert!(scr.contains("◆ 권한 대기 1"), "답 대기\n{scr}");
-        assert!(!scr.contains("Tab 답 창으로"), "답 창에 있으면 답 창 키는 안내하지 않는다\n{scr}");
+        assert!(scr.contains("◆ Waiting for permission (1)"), "답 대기\n{scr}");
+        assert!(!scr.contains("Tab to answer"), "답 창에 있으면 답 창 키는 안내하지 않는다\n{scr}");
         s.agentline = Some(Some("플러그인 문구".into()));
         assert!(screen(&mut s, 100, 30).contains("  플러그인 문구"), "플러그인이 문구를 바꾼다");
         s.agentline = Some(None);
@@ -3555,7 +3600,7 @@ mod tests {
         assert_eq!(s.focus, Focus::Permission);
         let scr = screen(&mut s, 100, 30);
         assert!(!scr.contains("┌ 입력"), "답 창이 뜨면 입력창을 숨긴다\n{scr}");
-        assert!(scr.contains("  NORMAL · ◆ 권한 대기 1"), "숨었을 때 모드는 에이전트 줄 맨 앞\n{scr}");
+        assert!(scr.contains("  NORMAL · ◆ Waiting for permission (1)"), "숨었을 때 모드는 에이전트 줄 맨 앞\n{scr}");
         s.handle(crate::keymap::Action::FocusInput);
         let scr = screen(&mut s, 100, 30);
         assert!(scr.contains("┌ 입력 · NORMAL"), "입력창에 가면 보인다\n{scr}");
@@ -3785,7 +3830,9 @@ mod tests {
             }
             v
         };
-        assert!(bgs(&t).iter().all(|c| *c == base), "Normal 바탕이 화면 전체에");
+        // 사용자 글 줄은 제 바탕 (porchr-ui#8)
+        let user_bg = crate::theme::hl(Hl::UserPromptBg).bg;
+        assert!(bgs(&t).iter().all(|c| *c == base || Some(*c) == user_bg), "Normal 바탕이 화면 전체에");
         assert!(!s.md_cache.is_empty());
         // 떠 있는 창은 NormalFloat 바탕, 양옆 한 칸과 바깥은 Normal
         s.handle(Action::SessionPick);
@@ -3808,7 +3855,8 @@ mod tests {
         assert!(s.md_cache.is_empty(), "테마를 바꾸면 Markdown 캐시를 비운다");
         s.hl_on = false;
         t.draw(|f| draw(f, &mut s)).unwrap();
-        assert!(bgs(&t).iter().all(|c| *c == Color::Reset));
+        // 사용자 글 줄만 Claude Code의 바탕 237 (porchr-ui#8)
+        assert!(bgs(&t).iter().all(|c| *c == Color::Reset || *c == Color::Indexed(237)));
         assert!(!s.set_theme("없는 테마") && s.live_notices(3).iter().any(|n| n.contains("없는 테마")));
     }
 
@@ -3918,10 +3966,10 @@ mod tests {
         s.handle(crate::keymap::Action::TreeToggle);
         let scr = screen(&mut s, 120, 30);
         crate::icons::set_nerd(false);
-        assert!(scr.contains("\u{f0f3} 권한 대기 1"), "에이전트 줄의 답 대기\n{scr}");
+        assert!(scr.contains("\u{f0f3} Waiting for permission (1)"), "에이전트 줄의 답 대기\n{scr}");
         assert!(scr.contains("\u{f023} 권한 요청 · Write"), "권한 요청 블록\n{scr}");
         assert!(scr.contains("\u{f252} \u{f040} Write"), "도구 블록: 상태 + 종류(고치기)\n{scr}");
-        assert!(scr.contains("\u{f007} "), "사용자 글 머리표\n{scr}");
+        assert!(scr.contains("❯ target.txt"), "사용자 글 머리표는 아이콘 세트와 상관없이 ❯ (porchr-ui#8)\n{scr}");
         assert!(scr.contains("▾ \u{e5fe} /w (3)"), "트리 폴더 아이콘\n{scr}");
         assert!(scr.contains("✻  세션 cccccccc-3") && scr.contains("\u{f059}1 다른 일"), "세션 상태: 도는 세션은 에이전트 줄과 같은 도는 아이콘\n{scr}");
         assert!(scr.contains("\u{f444}  지금 세션 이름"), "쉬는 세션은 작은 점 (nf-oct-dot_fill)\n{scr}");
@@ -3929,7 +3977,7 @@ mod tests {
             assert!(UnicodeWidthStr::width(line) <= 120, "넘친 줄: {line}");
         }
         let scr = screen(&mut s, 120, 30);
-        assert!(scr.contains("◆ 권한 대기 1") && scr.contains("⚑ 권한 요청"), "plain으로 돌아온다\n{scr}");
+        assert!(scr.contains("◆ Waiting for permission (1)") && scr.contains("⚑ 권한 요청"), "plain으로 돌아온다\n{scr}");
     }
 
     #[test]
@@ -5085,7 +5133,7 @@ mod tests {
         for line in scr.lines() {
             assert!(UnicodeWidthStr::width(line) <= 100, "넘친 줄: {line}");
         }
-        let rows: Vec<&str> = scr.lines().filter(|l| l.contains("?1") || l.contains("✻") || l.contains("(지금)")).collect();
+        let rows: Vec<&str> = scr.lines().filter(|l| l.contains("?1") || (l.contains("✻") && !l.contains("Worked")) || l.contains("(지금)")).collect();
         assert!(rows[0].contains("❯ ?1") && rows[0].contains("다른 일"), "답 대기가 맨 위, 처음 선택: {rows:?}");
         assert!(rows.iter().any(|r| r.contains("지금 세션 이름 (지금)")), "{rows:?}");
         let k = |c| ratatui::crossterm::event::KeyEvent::new(c, ratatui::crossterm::event::KeyModifiers::NONE);
@@ -5471,7 +5519,7 @@ mod tests {
     fn cancelled_turn_and_narrow_wrap() {
         let mut s = state_with("interrupt", false);
         let scr = screen(&mut s, 40, 20);
-        assert!(scr.contains("── 중단됨 · 오류 글 1 ──"), "턴 오류 글이 있으면 수를 붙인다\n{scr}");
+        assert!(scr.contains("✻ Interrupted after") && scr.contains("errors 1"), "턴 오류 글이 있으면 수를 붙인다 (영어 하나, 좁으면 감는다)\n{scr}");
         for line in scr.lines() {
             assert!(UnicodeWidthStr::width(line) <= 40, "넘친 줄: {line}");
         }
@@ -5613,6 +5661,180 @@ mod tests {
         assert!(item_source(&s.transcript.items[0], CWD).unwrap().contains("description: 목록"));
     }
 
+    /// 도구 블록 숨기기 (porchr#9): 이어진 끝난 도구는 자리 줄 하나, 도는·실패한 도구와 다른 블록은 그대로, 끄면 그대로 돌아온다
+    fn tools_state() -> UiState {
+        let mut s = UiState::new("s".into(), CWD.into(), None);
+        let tool = |id: &str, title: &str, st: ToolCallStatus| {
+            let mut t = crate::model::ToolItem::new(id.into(), title.into());
+            t.status = st;
+            Item::Tool(t)
+        };
+        s.transcript.items = vec![
+            Item::User { text: "질문".into(), message_id: None },
+            tool("a", "읽기 하나", ToolCallStatus::Completed),
+            tool("b", "읽기 둘", ToolCallStatus::Completed),
+            tool("c", "도는 명령", ToolCallStatus::InProgress),
+            tool("d", "실패한 명령", ToolCallStatus::Failed),
+            Item::Agent { text: "답 글".into(), message_id: None, open: false },
+            tool("e", "마지막 읽기", ToolCallStatus::Completed),
+        ];
+        let n = s.transcript.items.len() as u64;
+        s.transcript.seqs = (1..=n).collect();
+        s.transcript.last_seq = n;
+        s
+    }
+
+    #[test]
+    fn hidden_tools_leave_one_row_per_run() {
+        use crate::keymap::Action;
+        let mut s = tools_state();
+        let scr = screen(&mut s, 80, 30);
+        assert!(scr.contains("읽기 하나") && scr.contains("마지막 읽기") && !scr.contains("숨김"), "{scr}");
+        s.handle(Action::TranscriptToggleTools);
+        assert!(s.hide_tools);
+        let scr = screen(&mut s, 80, 30);
+        assert!(scr.contains("⋯ 도구 2 숨김") && scr.contains("⋯ 도구 1 숨김"), "이어진 끝난 도구는 자리 줄 하나\n{scr}");
+        assert!(!scr.contains("읽기 하나") && !scr.contains("읽기 둘") && !scr.contains("마지막 읽기"), "{scr}");
+        assert!(scr.contains("도는 명령") && scr.contains("실패한 명령") && scr.contains("질문") && scr.contains("답 글"), "도는·실패한 도구, 다른 블록은 보인다\n{scr}");
+        // 블록 사이 빈 줄은 하나씩 그대로 (자리 줄 뒤에도)
+        let rows: Vec<&str> = scr.lines().map(str::trim_end).collect();
+        let at = rows.iter().position(|l| l.contains("⋯ 도구 2 숨김")).unwrap();
+        // (오른쪽에 숨겼다는 알림 창이 떠 있다)
+        assert!(!rows[at + 1].contains("명령") && rows[at + 2].contains("도는 명령"), "{scr}");
+        s.handle(Action::TranscriptToggleTools);
+        let scr = screen(&mut s, 80, 30);
+        assert!(!s.hide_tools && scr.contains("읽기 하나") && scr.contains("읽기 둘") && !scr.contains("숨김"), "끄면 그대로\n{scr}");
+    }
+
+    #[test]
+    fn hidden_tools_count_as_one_block_and_open_from_the_row() {
+        use crate::keymap::Action;
+        let mut s = tools_state();
+        s.hide_tools = true;
+        let _ = screen(&mut s, 80, 30);
+        s.focus = Focus::Transcript;
+        s.selected = 0;
+        s.handle(Action::BlockNext);
+        assert_eq!(s.selected, 1, "자리 줄이 한 블록");
+        s.handle(Action::BlockNext);
+        assert_eq!(s.selected, 3, "둘째 숨긴 블록은 건너뛴다");
+        s.handle(Action::BlockPrev);
+        assert_eq!(s.selected, 1);
+        s.handle(Action::BlockLast);
+        assert_eq!(s.selected, 6, "맨 끝 블록도 자리 줄");
+        // 자리 줄에서 Enter: 그 블록들만 보인다 (숨기기는 켠 채)
+        s.selected = 1;
+        s.handle(Action::BlockToggle);
+        let scr = screen(&mut s, 80, 30);
+        assert!(s.hide_tools && scr.contains("읽기 하나") && scr.contains("읽기 둘") && scr.contains("⋯ 도구 1 숨김") && !scr.contains("도구 2 숨김"), "{scr}");
+        // 숨기기를 다시 켜면 편 블록도 다시 숨는다
+        s.handle(Action::TranscriptToggleTools);
+        s.handle(Action::TranscriptToggleTools);
+        assert!(screen(&mut s, 80, 30).contains("⋯ 도구 2 숨김"));
+    }
+
+    /// 합치기 전 검토 R1·R4·R5·R6·R7: 글자 커서의 `{ }`와 숫자, 켜고 끌 때 커서 자리, 자리 줄 복사, 자리 줄은 본문 글이 아니다,
+    /// 도는 백그라운드 작업의 블록은 숨기지 않는다
+    #[test]
+    fn hidden_tools_with_the_text_cursor() {
+        use crate::keymap::Action;
+        let mut s = tools_state();
+        s.hide_tools = true;
+        s.vi_normal = true;
+        let _ = screen(&mut s, 80, 30);
+        s.set_focus(Focus::Transcript);
+        // 도는 명령(3)에서 { 는 자리 줄(1)로, 한 번 더면 사용자 글(0)로 (덮인 블록 2에서 멈추지 않는다)
+        s.body.goto_item(3);
+        s.handle(Action::BlockPrev);
+        assert_eq!((s.selected, s.body.item_of(s.body.cursor())), (1, 1));
+        s.handle(Action::BlockPrev);
+        assert_eq!(s.selected, 0);
+        // 3}: 보이는 블록 셋째 (자리 줄 1 → 도는 명령 3 → 실패한 명령 4)
+        s.handle_n(Action::BlockNext, Some(3));
+        assert_eq!(s.selected, 4);
+        assert!(!s.body.text().contains("숨김"), "자리 줄은 장식: 찾기·복사에 걸리지 않는다 {:?}", s.body.text());
+        // 숨기기를 끄고 켜도 보이는 블록 안 커서 자리는 그대로
+        s.body.goto_item(5);
+        s.body.motion(crate::edit::Motion::Right, None);
+        let here = |s: &UiState| (s.body.item_of(s.body.cursor()), s.body.text()[s.body.cursor()..].lines().next().unwrap_or("").to_string());
+        let before = here(&s);
+        assert_eq!(before, (5, " 글".to_string()));
+        s.handle(Action::TranscriptToggleTools);
+        assert_eq!(here(&s), before, "끄면 그 자리");
+        s.handle(Action::TranscriptToggleTools);
+        assert_eq!(here(&s), before, "켜도 그 자리");
+        // 자리 줄에서 블록 원문 복사는 숨긴 블록 둘 다
+        s.selected = 1;
+        s.handle(Action::BlockYank);
+        assert!(s.register.text.contains("읽기 하나") && s.register.text.contains("읽기 둘"), "{:?}", s.register.text);
+        // 도는 백그라운드 작업을 띄운 도구는 끝났어도 보인다
+        s.transcript.status.background_tasks = vec![bg_task("t1", "local_bash", None, "서버", Some("b"), None)];
+        let scr = screen(&mut s, 80, 30);
+        assert!(scr.contains("읽기 둘") && scr.contains("⋯ 도구 1 숨김") && !scr.contains("읽기 하나"), "{scr}");
+        // 보드의 원래 메시지 등으로 숨긴 블록에 가면 그 블록만 보인다
+        s.transcript.status.background_tasks.clear();
+        s.reveal_block(6);
+        assert!(screen(&mut s, 80, 30).contains("마지막 읽기"));
+    }
+
+    #[test]
+    fn painting_keeps_the_line_style() {
+        // 합치기 전 검토 R3: 찾기·visual·복사 칠하기가 닿은 줄도 사용자 글 바탕·턴 끝 줄 색을 지킨다
+        let bg = Style::new().bg(Color::Indexed(237));
+        let l = paint(Line::from("ab").style(bg), (0, 1), Style::new().bg(Color::Yellow));
+        assert_eq!(l.style, bg);
+        assert_eq!(l.spans[0].style.bg, Some(Color::Yellow));
+    }
+
+    #[test]
+    fn search_opens_a_hidden_tool_block() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut s = tools_state();
+        s.hide_tools = true;
+        s.vi_normal = true;
+        let _ = screen(&mut s, 80, 30);
+        s.set_focus(Focus::Transcript);
+        s.body.goto_item(0);
+        s.search_open(false, None);
+        for c in "읽기 둘".chars() {
+            s.cmdline_key(&KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        s.cmdline_key(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let scr = screen(&mut s, 80, 30);
+        assert!(s.hide_tools && scr.contains("읽기 둘"), "찾은 곳이 숨긴 블록 안이면 그 블록을 편다\n{scr}");
+        assert!(scr.contains("⋯ 도구 1 숨김") && !scr.contains("읽기 하나"), "그 블록만 (앞 블록은 자리 줄)\n{scr}");
+        assert_eq!(s.body.item_of(s.body.cursor()), 2, "커서는 그 블록");
+    }
+
+    /// 사용자 글은 `❯ 글`이 줄 끝까지 바탕 (porchr-ui#8, terminal 테마는 Claude Code 값), 칠한 칸은 본문 글이 아니다.
+    /// 턴 끝 줄은 흐린 회색 (줄의 스타일을 대화 창이 그대로 그린다)
+    #[test]
+    fn user_prompt_fills_the_row_and_turn_end_is_dim() {
+        use ratatui::{backend::TestBackend, Terminal};
+        let mut s = UiState::new("s".into(), CWD.into(), None);
+        s.transcript.items = vec![
+            Item::User { text: "첫 줄\n둘째 줄".into(), message_id: None },
+            Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true, took_ms: Some(3_000), at_ms: Some(1_763_400_000_000) },
+        ];
+        s.transcript.seqs = vec![1, 2];
+        s.transcript.last_seq = 2;
+        let mut t = Terminal::new(TestBackend::new(60, 16)).unwrap();
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        let buf = t.backend().buffer().clone();
+        let scr = screen(&mut s, 60, 16);
+        let row_of = |want: &str| scr.lines().position(|l| l.contains(want)).unwrap_or_else(|| panic!("{want}\n{scr}")) as u16;
+        for (y, text) in [(row_of("❯ 첫 줄"), "❯ 첫 줄"), (row_of("  둘째 줄"), "둘째 줄")] {
+            assert_eq!(buf.cell((59, y)).unwrap().bg, Color::Indexed(237), "{text}: 줄 끝까지 바탕");
+            let x = (0..60u16).find(|&x| buf.cell((x, y)).unwrap().symbol() == "❯" || buf.cell((x, y)).unwrap().symbol() == "둘").unwrap();
+            let fg = buf.cell((x, y)).unwrap().fg;
+            assert_eq!(fg, if text.starts_with('❯') { Color::Indexed(246) } else { Color::Indexed(231) }, "{text}");
+        }
+        let end = row_of("Worked for 3s");
+        let x = (0..60u16).find(|&x| buf.cell((x, end)).unwrap().symbol() == "W").unwrap();
+        assert_eq!(buf.cell((x, end)).unwrap().fg, Color::Indexed(246), "턴 끝 줄은 흐린 회색");
+        assert!(s.body.text().starts_with("첫 줄\n둘째 줄\n"), "본문 글(복사)에는 머리표·칠한 칸이 없다: {:?}", s.body.text());
+    }
+
     #[test]
     fn subagent_inside_parent_image_and_agent_output() {
         use crate::keymap::Action;
@@ -5659,7 +5881,7 @@ mod tests {
             out(K::Unlisted, "system/compact_boundary", None),
             out(K::Unlisted, "system/api_retry", None),
             out(K::UnsupportedRequest, "control_request/hook_callback", Some("hook_callback")),
-            Item::TurnEnd { stop_reason: "cancelled".into(), is_error: false, errors: vec!["[ede_diagnostic] 무엇".into()], collapsed: true },
+            Item::TurnEnd { stop_reason: "cancelled".into(), is_error: false, errors: vec!["[ede_diagnostic] 무엇".into()], collapsed: true, took_ms: None, at_ms: None },
         ];
         s.transcript.seqs = (1..=7).collect();
         s.transcript.last_seq = 7;
@@ -5672,7 +5894,7 @@ mod tests {
             "· system/compact_boundary",
             "· system/api_retry",
             "· control_request/hook_callback  porchr가 오류로 답했다",
-            "── 중단됨 · 오류 글 1 ──",
+            "✻ Interrupted · errors 1",
         ] {
             assert!(scr.contains(want), "{want}\n{scr}");
         }
@@ -5711,7 +5933,7 @@ mod tests {
         s.handle(crate::keymap::Action::FocusNext);
         s.handle(crate::keymap::Action::BlockFirst);
         let scr = screen(&mut s, 80, 12);
-        assert!(scr.contains("▌ › target.txt"), "첫 블록이 보여야 한다\n{scr}");
+        assert!(scr.contains("▌ ❯ target.txt"), "첫 블록이 보여야 한다\n{scr}");
     }
 
     #[test]
@@ -5827,7 +6049,7 @@ mod tests {
         s.handle(Action::BoardDown);
         s.handle(Action::BoardPreview);
         let scr = screen(&mut s, 140, 24);
-        assert!(scr.contains("▌ › 암호가 뭐였지?"), "미리 보기 블록에 막대\n{scr}");
+        assert!(scr.contains("▌ ❯ 암호가 뭐였지?"), "미리 보기 블록에 막대\n{scr}");
         assert_eq!(s.focus, Focus::Board);
         // a: 더하기 창 (가운데 위쪽, 커서 칸)
         s.handle(Action::BoardAdd);
@@ -5878,7 +6100,7 @@ mod tests {
         let mut s = state_with("multiturn", false);
         s.set_board(Board { items: vec![item("b1", BoardKind::Decision, "암호는 바나나", false, Some(s.transcript.seqs[0]))], ..Default::default() });
         // 낮은 화면: 대화가 넘쳐서 맨 아래(둘째 턴)만 보인다
-        let first = "› 암호는 '바나나'야";
+        let first = "❯ 암호는 '바나나'야";
         assert!(!screen(&mut s, 140, 12).contains(first));
         // p로 미리 보고 입력창으로 가서 써도 그 블록이 그대로 보인다 (막대도)
         s.handle(Action::BoardToggle);
@@ -5941,7 +6163,9 @@ mod tests {
         assert!(at("1. manual  묻는다") < at("2. auto  따져 본다") && at("2. auto") < at("3. bypass  묻지 않는다"), "manual → auto → bypass\n{scr}");
         assert!(at("3. bypass") < at("WARNING: Claude Code") && at("WARNING") < at("sandboxed container/VM"), "bypass 아래에 경고 원문\n{scr}");
         assert!(scr.contains("Claude Code 2.1.319 bypass 경고 창에서 그대로 옮겼다"), "{scr}");
-        assert!(!scr.contains('❯'), "처음에는 고른 줄이 없다\n{scr}");
+        // (뒤 대화 창의 사용자 글 머리표 ❯는 빼고 본다)
+        let choices: Vec<&str> = scr.lines().filter(|l| l.contains(". manual") || l.contains(". auto") || l.contains(". bypass")).collect();
+        assert!(choices.len() == 3 && !choices.iter().any(|l| l.contains('❯')), "처음에는 고른 줄이 없다\n{scr}");
         assert!(scr.contains("나중에 바꾸기: porchr setup"), "키가 없으면 CLI만 (내장 키맵)\n{scr}");
         assert!(scr.contains("Esc 다음에 다시"), "{scr}");
         s.setup.key(&KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));

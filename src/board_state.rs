@@ -135,7 +135,10 @@ impl UiState {
                     self.notify(t!("board_state.source_in_other_session", session = self.session_name(&sid), hint = hint));
                 }
                 Some((Some(seq), _)) => match self.transcript.item_at_seq(seq) {
-                    Some(i) => self.peek = Some(i),
+                    Some(i) => {
+                        self.reveal_block(i);
+                        self.peek = Some(i);
+                    }
                     None => self.notify(t!("board_state.source_not_found")),
                 },
                 Some((None, _)) => self.notify(t!("board_state.no_source")),
@@ -289,6 +292,7 @@ impl UiState {
         // 전에 미리 보던 블록이 아니라 지금 커서 자리에서 뛴다 (뛰기 전 자리가 맞게)
         self.peek = None;
         self.set_focus(Focus::Transcript);
+        self.reveal_block(i);
         self.body_jump(|s| {
             s.selected = i;
             if s.body_cursor() {
@@ -314,7 +318,8 @@ impl UiState {
             Some(p) => p,
             None => {
                 let i = self.selected.min(self.transcript.items.len() - 1);
-                let shown = self.body.item_range(i).map(|(s, e)| self.body.text()[s..e].to_string());
+                // 숨긴 도구 블록의 자리 줄(porchr#9)이면 보인 글(자리 줄) 대신 그 블록의 원문
+                let shown = self.body.item_range(i).map(|(s, e)| self.body.text()[s..e].to_string()).filter(|_| !self.is_hidden(i));
                 let src = shown.or_else(|| crate::view::item_source(&self.transcript.items[i], &self.cwd)).unwrap_or_default();
                 let first = src.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
                 (one_line(first, BLOCK_TEXT_MAX), i)

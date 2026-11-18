@@ -115,6 +115,8 @@ pub enum Action {
     BlockFoldStart,
     BlockFoldEnd,
     BlockReveal,
+    /// 끝난 도구 블록 숨기기를 켜고 끈다 (porchr#9): 이어진 숨긴 블록은 자리 줄 하나로 남는다
+    TranscriptToggleTools,
     /// 커서가 있는 블록의 원문(에이전트 글은 Markdown, 도구는 명령과 결과 전체)을 복사한다 (묶음 D-2, 대화 창에서만)
     BlockYank,
     PermissionAllow,
@@ -369,6 +371,7 @@ impl Action {
         Action::BlockFoldStart,
         Action::BlockFoldEnd,
         Action::BlockReveal,
+        Action::TranscriptToggleTools,
         Action::BlockYank,
         Action::PermissionAllow,
         Action::PermissionDeny,
@@ -532,6 +535,7 @@ impl Action {
             Action::BlockFoldStart => "block.fold_start",
             Action::BlockFoldEnd => "block.fold_end",
             Action::BlockReveal => "block.reveal",
+            Action::TranscriptToggleTools => "transcript.toggle_tools",
             Action::BlockYank => "block.yank",
             Action::PermissionAllow => "permission.allow",
             Action::PermissionDeny => "permission.deny",
@@ -706,6 +710,7 @@ impl Action {
             Action::BlockFoldStart => t!("keymap.block_fold_start"),
             Action::BlockFoldEnd => t!("keymap.block_fold_end"),
             Action::BlockReveal => t!("keymap.block_reveal"),
+            Action::TranscriptToggleTools => t!("keymap.transcript_toggle_tools"),
             Action::BlockYank => t!("keymap.block_yank"),
             Action::PermissionAllow => t!("keymap.permission_allow"),
             Action::PermissionDeny => t!("keymap.permission_deny"),

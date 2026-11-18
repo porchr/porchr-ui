@@ -14,6 +14,8 @@
 //! - `porchr.opt.board_width` (기본 36, 24~80), `porchr.opt.board_open` (기본 false: true면 처음 띄울 때 맥락 보드를 열어 둔다)
 //! - `porchr.opt.transcript_padding_top` (기본 1, 0~3, 0이면 여백 없음. 2026-11-14 사용자 결정으로 0에서 1로): 대화 창 맨 위 빈 줄 수. 세션 트리·맥락 보드는 그대로 위 끝까지 닿는다.
 //!   대화 창이 3줄보다 낮아지면 여백을 줄인다. 대화 칸 오른쪽 위 알림 창도 같이 내려온다 (porchr-ui#1)
+//! - `porchr.opt.hide_tools` (기본 false): true면 처음 띄울 때 끝난 도구 블록을 숨긴 채로 시작한다 (`transcript.toggle_tools`, porchr#9).
+//!   그 뒤로는 동작이 켜고 끄고, 세션을 바꿔도 그대로 그 porchr-ui를 닫을 때까지 간다
 //! - `porchr.opt.clipboard` (기본 ""): "unnamedplus"면 y d c x를 시스템 클립보드에도 넣고 p는 시스템 클립보드에서 꺼낸다
 //!   (nvim `clipboard=unnamedplus`, clipboard.rs)
 //! - `porchr.opt.autoindent` (기본 false): true면 nvim 기본 `autoindent`·`smarttab`처럼 새 줄(o O, INSERT 줄바꿈)이 윗줄 들여쓰기를
@@ -375,6 +377,8 @@ pub struct PluginHost {
     board_open: bool,
     /// `porchr.opt.transcript_padding_top` (대화 창 위 여백)
     transcript_pad_top: u16,
+    /// `porchr.opt.hide_tools` (처음 띄울 때 끝난 도구 블록을 숨긴다, porchr#9)
+    hide_tools: bool,
     started: bool,
     /// `porchr.on_ui`에 마지막으로 알린 (모드, 포커스). None이면 아직 한 번도 알리지 않았다
     ui_last: Option<(Option<String>, Focus)>,
@@ -430,6 +434,7 @@ impl PluginHost {
         let board_width = opt.get::<Option<u16>>("board_width").ok().flatten().unwrap_or(crate::board::DEFAULT_WIDTH).clamp(24, 80);
         let board_open: bool = opt.get("board_open").unwrap_or(false);
         let transcript_pad_top = opt.get::<Option<u16>>("transcript_padding_top").ok().flatten().unwrap_or(DEFAULT_TRANSCRIPT_PAD_TOP).clamp(0, 3);
+        let hide_tools: bool = opt.get::<Option<bool>>("hide_tools").ok().flatten().unwrap_or(false);
         let clipboard = opt.get::<Option<String>>("clipboard").ok().flatten().is_some_and(|c| c.split(',').any(|x| x.trim() == "unnamedplus"));
         let autoindent: bool = opt.get::<Option<bool>>("autoindent").ok().flatten().unwrap_or(false);
         let normal_after_submit: bool = opt.get::<Option<bool>>("normal_after_submit").ok().flatten().unwrap_or(false);
@@ -498,6 +503,7 @@ impl PluginHost {
             board_width,
             board_open,
             transcript_pad_top,
+            hide_tools,
             started: false,
             ui_last: None,
             loaded,
@@ -531,6 +537,7 @@ impl PluginHost {
             if self.board_open {
                 st.board_pane.open = true;
             }
+            st.hide_tools = self.hide_tools;
         }
         self.sync_keys(st);
         if let Some(m) = self.mode.clone() {
@@ -1545,6 +1552,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("board_width", crate::board::DEFAULT_WIDTH)?;
     opt.set("board_open", false)?;
     opt.set("transcript_padding_top", DEFAULT_TRANSCRIPT_PAD_TOP)?;
+    opt.set("hide_tools", false)?;
     opt.set("clipboard", "")?;
     opt.set("autoindent", false)?;
     opt.set("normal_after_submit", false)?;
@@ -2209,7 +2217,7 @@ mod tests {
         st.transcript.items = vec![
             Item::User { text: "질문".into(), message_id: None },
             Item::Agent { text: md.into(), message_id: None, open: false },
-            Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true },
+            Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true, took_ms: None, at_ms: None },
         ];
         h.start(&mut st);
         crate::view::screen(&mut st, 60, 30);
@@ -2217,7 +2225,7 @@ mod tests {
         let row = |st: &UiState| st.body.row_of(st.body.cursor());
         let row_starting = |st: &UiState, s: &str| st.body.rows.iter().position(|r| st.body.text()[r.start..].starts_with(s)).unwrap();
         press(&mut h, &mut st, "<C-k>");
-        assert!(at(&st).starts_with("── 턴 끝"), "들어가면 맨 아래 줄: {}", at(&st));
+        assert!(at(&st).starts_with("✻ Worked"), "들어가면 맨 아래 줄: {}", at(&st));
         assert_eq!(st.selected, 2);
         press(&mut h, &mut st, "{");
         assert!(at(&st).starts_with("첫 문단") && st.selected == 1, "{{는 앞 블록 처음");
@@ -2405,7 +2413,7 @@ mod tests {
         let mut st = UiState::new("s".into(), "/".into(), None);
         let agent = |t: &str| Item::Agent { text: t.into(), message_id: None, open: false };
         let user = |t: &str| Item::User { text: t.into(), message_id: None };
-        let end = || Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true };
+        let end = || Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true, took_ms: None, at_ms: None };
         st.transcript.items = vec![
             user("첫 질문 alpha"),
             agent("답 하나 Alpha beta"),
@@ -2423,6 +2431,7 @@ mod tests {
                 raw_output: None,
                 images: vec![],
                 children: vec![],
+                revealed: false,
             }),
             end(),
             user("둘째 질문"),
@@ -4052,6 +4061,23 @@ mod tests {
         assert_eq!(pad("porchr.opt.transcript_padding_top = -1"), 1, "음수는 숫자 옵션처럼 기본으로");
         assert_eq!(pad("porchr.opt.transcript_padding_top = true"), 1, "숫자가 아니면 기본");
         assert_eq!(UiState::new("s".into(), "/w".into(), None).transcript_pad_top, 1, "플러그인 없이 띄워도 같은 기본값");
+    }
+
+    #[test]
+    fn hide_tools_option_applies_once_at_first_start() {
+        // porchr#9: 처음 띄울 때만 정하고, 그 뒤로는 transcript.toggle_tools가 바꾼 값이 세션을 바꿔도 간다
+        let mut h = plugin_src("porchr.opt.hide_tools = true porchr.mode.define('n', {})").unwrap();
+        let mut st = state();
+        h.start(&mut st);
+        assert!(st.hide_tools, "true면 숨긴 채로 시작");
+        st.handle(crate::keymap::Action::TranscriptToggleTools);
+        assert!(!st.hide_tools);
+        h.start(&mut st);
+        assert!(!st.hide_tools, "세션을 바꿔 다시 시작해도 옵션이 덮지 않는다");
+        let mut h = plugin_src("porchr.mode.define('n', {})").unwrap();
+        let mut st = state();
+        h.start(&mut st);
+        assert!(!st.hide_tools, "기본은 꺼짐");
     }
 
     #[test]

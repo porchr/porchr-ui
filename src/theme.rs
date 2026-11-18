@@ -3,7 +3,9 @@
 //! - **이름표**(nvim highlight group 같은 것): 색을 쓰는 곳마다 이름이 있다 (`Hl`). 그리는 쪽은 `hl(Hl::Search)`로 지금 테마의 스타일을 받는다
 //! - **기본 이름표 13개**(`Normal` … `Yank`)가 바탕 색이고, **부품 이름표**는 기본값으로 기본 이름표를 따라간다 (nvim `link`).
 //!   테마 파일은 기본 이름표만 정해도 되고, 부품 이름표를 하나씩 바꿀 수도 있다
-//! - **`terminal` 테마**는 코드 안의 기본값이다. 터미널의 ANSI 16색을 써서 터미널 테마(Ghostty 등)를 따른다. 묶음 E 전과 같은 화면이다
+//! - **`terminal` 테마**는 코드 안의 기본값이다. 터미널의 ANSI 16색을 써서 터미널 테마(Ghostty 등)를 따른다. 묶음 E 전과 같은 화면이다.
+//!   다만 Claude Code 터미널을 따라간 몇 이름표(진행 줄·턴 끝 줄·사용자 글, porchr#8·porchr-ui#8)는 Claude Code 어두운 테마의 256색 값이다
+//!   ([`TERMINAL_CLAUDE_CODE`]). 밝은 터미널이면 `catppuccin-latte`를 고른다. 테마 파일의 기본값은 이것이 아니라 아래 `link` 그대로다
 //! - **테마 파일(TOML)**:
 //!   ```toml
 //!   name = "catppuccin-mocha"   # 없으면 파일 이름
@@ -144,17 +146,25 @@ groups! {
     StateWaiting = link(Hl::Attention);
     StateExited = link(Hl::Dim);
 
-    // ── 에이전트 줄 ──
-    /// 턴 진행 (생각 중·도구 실행 중), 플러그인 문구
+    // ── 에이전트 줄 (진행 줄) ──
+    /// 플러그인 문구, MCP 연결 중
     AgentBusy = link(Hl::Warn);
+    /// 진행 줄의 도는 글리프와 상태 말 `✻ Thinking…` (Claude Code의 주황, terminal 테마는 256색 174)
+    AgentVerb = link(Hl::AgentBusy);
+    /// 진행 줄의 괄호 `(9s · ↓ 1.2k tokens)`, 도는 도구, 키 안내, 구분점 (terminal 테마는 Claude Code의 흐린 회색 246)
+    AgentDetail = link(Hl::Dim);
     /// 답 대기, 다른 세션 답 대기
     AgentWaiting = link_bold(Hl::Attention);
     /// 입력창이 숨었을 때 보이는 모드
     AgentMode = link_bold(Hl::Accent);
 
     // ── 대화 블록 ──
-    /// 사용자 글 (머리표는 굵게)
+    /// 사용자 글 (Claude Code처럼 `❯ 글`이 줄 끝까지 바탕, porchr-ui#8). 글 (terminal 테마는 256색 231)
     UserPrompt = link(Hl::Accent);
+    /// 사용자 글의 머리표 `❯` (terminal 테마는 246)
+    UserPromptMark = link(Hl::UserPrompt);
+    /// 사용자 글 줄의 바탕 (줄 끝까지 칠한다. `[ui] transparent`여도 칠한다: 창 바탕이 아니라 글 바탕이다). terminal 테마는 237, 기본은 없다
+    UserPromptBg = Def::Style(s());
     /// 생각 블록
     Thinking = Def::Link(Hl::Dim, s().add_modifier(I));
     /// 도구 상태 머리표
@@ -176,7 +186,7 @@ groups! {
     /// 계획 항목
     PlanDone = link(Hl::Ok);
     PlanActive = link(Hl::Warn);
-    /// 턴 끝 줄
+    /// 턴 끝 줄 `✻ Worked for 30s · done 3:10 AM` (terminal 테마는 Claude Code의 흐린 회색 246). 멈춤·오류는 아래 둘
     TurnEnd = link(Hl::Dim);
     TurnCancelled = link(Hl::Warn);
     TurnError = link(Hl::Error);
@@ -282,6 +292,17 @@ groups! {
     ComplHint = link(Hl::Dim);
 }
 
+/// `terminal` 테마에서만 기본값 대신 쓰는 값: Claude Code 2.1.326 터미널 어두운 테마의 256색 (porchr#8·porchr-ui#8).
+/// 진행 줄 글리프·상태 말 174, 괄호·키 안내 246, 턴 끝 줄 246, 사용자 글 바탕 237·`❯` 246·글 231
+const TERMINAL_CLAUDE_CODE: &[(Hl, Def)] = &[
+    (Hl::AgentVerb, Def::Style(fg(Color::Indexed(174)))),
+    (Hl::AgentDetail, Def::Style(fg(Color::Indexed(246)))),
+    (Hl::TurnEnd, Def::Style(fg(Color::Indexed(246)))),
+    (Hl::UserPrompt, Def::Style(fg(Color::Indexed(231)))),
+    (Hl::UserPromptMark, Def::Style(fg(Color::Indexed(246)))),
+    (Hl::UserPromptBg, Def::Style(s().bg(Color::Indexed(237)))),
+];
+
 impl Hl {
     pub fn from_name(name: &str) -> Option<Hl> {
         Hl::ALL.iter().copied().find(|h| h.name() == name)
@@ -320,7 +341,10 @@ pub struct Theme {
 impl Theme {
     /// 내장 `terminal` 테마 (ANSI 16색, 기본값 그대로)
     pub fn terminal() -> Self {
-        let defs: Vec<Def> = Hl::ALL.iter().map(|h| h.default_def()).collect();
+        let mut defs: Vec<Def> = Hl::ALL.iter().map(|h| h.default_def()).collect();
+        for (h, d) in TERMINAL_CLAUDE_CODE {
+            defs[*h as usize] = *d;
+        }
         Self { name: TERMINAL.into(), background: None, styles: resolve(&defs, &mut vec![]) }
     }
 
