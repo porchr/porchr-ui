@@ -914,7 +914,7 @@ text "gg"; text "j"; wait_for "│❯   ·  다른 메인"
 text "s"; wait_for "│. ▾ ·  다른 메인" || fail "s: 커서 main 아래에 sub를 만든다"
 N1="$("$BIN" ls | grep "부모=${M2:0:8}" | cut -d' ' -f1 || true)"
 [ -n "$N1" ] || fail "새 sub의 부모는 커서의 main: $("$BIN" ls)"
-wait_session "$N1" && hdr_has "· ${M2:0:8}의 sub ·" || fail "새 sub로 간다"
+wait_session "$N1" && hdr_has "${N1:0:8} · idle · ${M2:0:8}의 sub" || fail "새 sub로 간다 (이름이 없는 sub: 이름 칸이 빈다)"
 keys C-l; keys Space; text "fs"; wait_for "┌ 세션 6개" || fail "Space fs: 지금 세션이 sub면 그 main 아래에 sub"
 [ "$("$BIN" ls | grep -c "부모=${M2:0:8}")" = 2 ] || fail "Space fs로 만든 sub도 같은 main 아래: $("$BIN" ls)"
 pass "main·sub 트리: 경로 > main > sub, sub 줄 들여쓰기·상대 경로, main 줄 h l za·Enter, M 지금 main만, s·Space fs sub 만들기, 머리줄 sub 표시"
@@ -1943,7 +1943,7 @@ unset PORCHR_FAKE_TITLES
 export PORCHR_STATE_DIR="$STATE_BEFORE_UB"
 
 # --- 머리줄·구독 사용량 (로드맵 U-c): 머리줄 왼쪽은 Claude Code 상태줄 모양 [모델 표시 이름] | 폴더 | 브랜치* | ctx | ses | wk | eff,
-#     오른쪽 끝은 세션 이름. 한도는 코어가 모든 세션에서 모은 최근 값이라 다른 세션의 턴으로도 바뀐다 (usage.changed). Space au 사용량 창 ---
+#     오른쪽은 [권한 모드 ·] 세션 id · 상태 · 세션 이름 (porchr-ui#9). 한도는 코어가 모든 세션에서 모은 최근 값이라 다른 세션의 턴으로도 바뀐다 (usage.changed). Space au 사용량 창 ---
 "$BIN" stop > /dev/null
 STATE_BEFORE_UC="$PORCHR_STATE_DIR"
 export PORCHR_STATE_DIR="$TMP/state-uc"; answered
@@ -1957,7 +1957,7 @@ ui "$UC1" --plugin "'$TMP/nvim-copy'"
 "${TM[@]}" resize-window -t ui -x 160 -y 36 >/dev/null 2>&1
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (U-c)"
 wait_hdr "uc-repo | work*" || fail "머리줄 왼쪽: 세션 폴더 이름 | git 브랜치 (고친 것이 있으면 *)"
-hdr_has " · ${UC1:0:8}" || fail "오른쪽 끝은 세션 이름 (이름이 없으면 세션 id 8자)"
+hdr_has "${UC1:0:8} · idle" || fail "오른쪽: 세션 id · 상태 (띄우기 전이라 권한 모드가 없고, 이름이 없으면 이름 칸이 빈다)"
 has "^porchr · " && fail "porchr 글은 머리줄에 없다"
 keys i; text "암호는 '바나나'야. 'ok'라고만 답해."; keys Enter
 wait_for "$TE" || fail "턴이 끝나야 한다 (U-c)"
@@ -2233,7 +2233,7 @@ text "G"; wait_for "❯ 세션 폴더" || fail "G로 맨 아래"
 keys k; wait_for "❯ 로그인" || fail "k로 위"
 text "gg"; wait_for "❯ 이름 " || fail "gg로 맨 위"
 text "x"; sleep 0.2; has "❯ 이름 " || fail "글자는 거르지 않는다"
-has "j k 움직이기" || fail "안내 줄에 j k"
+has "j k · q 닫기" || fail "안내 줄에 j k·q"
 text "q"; sleep 0.3; has "세션 정보 ·" && fail "q로 닫는다"
 keys Space; text "au"
 wait_for "┌구독 사용량" || fail "<leader>au 구독 사용량 창"
