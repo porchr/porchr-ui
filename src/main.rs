@@ -34,6 +34,7 @@ mod markdown;
 mod model;
 mod overlay;
 mod plugin;
+mod progress;
 mod search;
 mod screen;
 mod search_all;

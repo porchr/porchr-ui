@@ -103,51 +103,12 @@ view.tree_title:
   en: " Sessions (%{n}) "
   ko: " 세션 %{n}개 "
 # 에이전트 줄 (턴 진행, 답 대기, 판 차이, MCP)
-view.secs:
-  en: "%{s}s"
-  ko: "%{s}초"
-view.mins_secs:
-  en: "%{m}m %{s}s"
-  ko: "%{m}분 %{s}초"
-view.waiting_plan:
-  en: "Plan approval pending"
-  ko: "계획 승인 대기"
-view.waiting_permission:
-  en: "Permission pending"
-  ko: "권한 대기"
-view.waiting_question:
-  en: "Question pending"
-  ko: "질문 대기"
 view.key_answer_pane:
   en: "to answer pane"
   ko: "답 창으로"
-view.doing_tool:
-  en: "Running a tool"
-  ko: "도구 실행 중"
-view.doing_writing:
-  en: "Writing"
-  ko: "답 쓰는 중"
-view.doing_thinking:
-  en: "Thinking"
-  ko: "생각 중"
-view.key_stop:
-  en: "stop"
-  ko: "멈추기"
-view.others_waiting:
-  en: "Other sessions waiting %{n}"
-  ko: "다른 세션 답 대기 %{n}"
 view.key_go:
   en: "go"
   ko: "가기"
-view.core_gap:
-  en: "Installed porchr %{installed} · running core %{running}"
-  ko: "깐 porchr %{installed} · 도는 코어 %{running}"
-view.core_gap_hint:
-  en: "porchr stop when no turn is running"
-  ko: "도는 턴이 없을 때 porchr stop"
-view.mcp_connecting:
-  en: "MCP connecting %{n}"
-  ko: "MCP 연결 중 %{n}"
 # which-key 창, 목록·고르기 창
 view.which_key_bottom:
   en: " Esc cancel · BS back "
@@ -585,12 +546,6 @@ view.thought:
 view.plan_progress:
   en: "Plan (%{done} of %{n} done)"
   ko: "계획 (%{n}개 중 %{done}개 끝)"
-view.turn_error_count:
-  en: " · errors %{n}"
-  ko: " · 오류 글 %{n}"
-view.turn_end:
-  en: "── Turn end%{errors} ──"
-  ko: "── 턴 끝%{errors} ──"
 view.cleared_to:
   en: "%{what}: the new conversation continues in session %{id}"
   ko: "%{what}: 새 대화는 세션 %{id}에서 이어진다"
@@ -741,21 +696,6 @@ view.mail_result:
 view.mail_result_reason:
   en: "End report from %{who} · %{reason}"
   ko: "%{who}의 끝 보고 · %{reason}"
-view.turn_cancelled:
-  en: "── Interrupted%{errors} ──"
-  ko: "── 중단됨%{errors} ──"
-view.turn_process_exited:
-  en: "── The agent process exited%{errors} ──"
-  ko: "── 에이전트 프로세스가 끝났다%{errors} ──"
-view.turn_core_restarted:
-  en: "── The core restarted and cut off the turn%{errors} ──"
-  ko: "── 코어가 다시 떠서 턴이 끊겼다%{errors} ──"
-view.turn_end_error:
-  en: "── Turn end · error (%{reason})%{errors} ──"
-  ko: "── 턴 끝 · 오류 (%{reason})%{errors} ──"
-view.turn_end_reason:
-  en: "── Turn end · %{reason}%{errors} ──"
-  ko: "── 턴 끝 · %{reason}%{errors} ──"
 view.auto_waiting:
   en: "Usage limit reached · resets %{resets} · continuing automatically at %{at} (%{n}/%{max})"
   ko: "사용량 한도 · %{resets}에 풀림 · %{at}에 자동으로 이어 간다 (%{n}/%{max})"

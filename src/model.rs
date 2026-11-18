@@ -67,6 +67,10 @@ pub enum Item {
         /// 에이전트가 턴 끝에 낸 오류 글 (`TurnEnded.errors`). 있으면 펴서 본다
         errors: Vec<String>,
         collapsed: bool,
+        /// 턴 시작부터 턴 끝까지 (코어 이벤트 시각, 밀리초: 지난 세션도 같게 보인다). 시작을 모르면 None
+        took_ms: Option<u64>,
+        /// 턴 끝 시각 (`turn_ended` 이벤트 시각, 유닉스 밀리초)
+        at_ms: Option<u64>,
     },
     Error {
         message: String,
@@ -665,6 +669,8 @@ pub struct Status {
     pub background_tasks: Vec<BackgroundTask>,
     /// 다음 메시지가 쓸 effort (로드맵 8b3, 머리줄의 모델 옆). 에이전트가 알려 준 값만
     pub effort: Option<AppliedEffort>,
+    /// 이번 턴에 받은 글자 수 (코어 `turnChars`, 로드맵 U-e 진행 줄의 `↓ 1.2k tokens`). 턴 동안 온 값만, 턴이 바뀌면 지운다
+    pub turn_chars: Option<u64>,
 }
 
 impl Status {
@@ -707,9 +713,11 @@ impl Transcript {
                 let was = self.status.state.is_some_and(|x| x.in_turn());
                 if !s.in_turn() {
                     self.status.turn_started = None;
+                    self.status.turn_chars = None;
                 } else if !was || self.status.turn_started.is_none() {
                     // 처음부터 다시 받을 때는 지금 상태(running)가 미리 들어 있어도 첫 시작 이벤트에서 잰다
                     self.status.turn_started = Some(ev.ts);
+                    self.status.turn_chars = None;
                 }
             }
             match &t.body {
@@ -723,7 +731,17 @@ impl Transcript {
                     self.status.rate_limit = Some(r.clone());
                     self.status.rate_limit_ts = Some(ev.ts);
                 }
-                body => self.apply_body(body),
+                body => {
+                    self.apply_body(body);
+                    // 턴 끝 줄의 걸린 시간·시각은 이벤트 시각으로 (턴 시작은 아직 지우지 않았다: 쉼 상태는 턴 끝 뒤에 온다)
+                    if matches!(body, EventBody::TurnEnded(_)) {
+                        let started = self.status.turn_started;
+                        if let Some(Item::TurnEnd { took_ms, at_ms, .. }) = self.items.last_mut() {
+                            *at_ms = Some(ev.ts);
+                            *took_ms = started.map(|s| ev.ts.saturating_sub(s));
+                        }
+                    }
+                }
             }
         }
         // 이 이벤트가 만든 블록 (블록은 뒤에 붙기만 한다)
@@ -871,6 +889,10 @@ impl Transcript {
                 }
                 if p.effort.is_some() {
                     s.effort = p.effort.clone();
+                }
+                // 턴 밖에 온 값은 낡았다 (proto `turnChars`)
+                if let Some(c) = p.turn_chars.filter(|_| s.state.is_some_and(|x| x.in_turn())) {
+                    s.turn_chars = Some(c);
                 }
             }
             EventBody::RateLimit(r) => self.status.rate_limit = Some(r.clone()),
@@ -1023,6 +1045,8 @@ impl Transcript {
                 is_error: t.is_error,
                 errors: t.errors.clone().unwrap_or_default(),
                 collapsed: true,
+                took_ms: None,
+                at_ms: None,
             }),
             EventBody::Error(e) => self.items.push(Item::Error { message: e.message.clone() }),
             EventBody::AgentOutput(o) => {
@@ -1434,6 +1458,29 @@ pub mod tests {
         assert!(t.apply(&future));
         assert_eq!(t.items.len(), n);
         assert_eq!(t.last_seq, future.seq);
+    }
+
+    /// 턴 끝 줄의 걸린 시간·시각은 이벤트 시각 (로드맵 U-e), 받은 글자 수는 턴 동안 온 값만
+    #[test]
+    fn turn_end_time_and_turn_chars_follow_event_times() {
+        let mut t = Transcript::default();
+        let at = |seq: u64, ts: u64, body: EventBody| RawEvent { ts, ..raw(seq, body) };
+        let chars = |n: u64| EventBody::SessionState(SessionStatePatch { turn_chars: Some(n), ..Default::default() });
+        t.apply(&at(1, 500, chars(40)));
+        assert_eq!(t.status.turn_chars, None, "턴 밖에 온 값은 낡았다");
+        t.apply(&at(2, 1_000, EventBody::SessionState(SessionStatePatch::state(SessionState::Running))));
+        t.apply(&at(3, 2_000, chars(4_800)));
+        assert_eq!(t.status.turn_chars, Some(4_800));
+        t.apply(&at(4, 31_000, EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", false))));
+        assert!(matches!(t.items.last(), Some(Item::TurnEnd { took_ms: Some(30_000), at_ms: Some(31_000), .. })), "{:?}", t.items.last());
+        t.apply(&at(5, 31_001, EventBody::SessionState(SessionStatePatch::state(SessionState::Idle))));
+        assert_eq!(t.status.turn_chars, None, "턴이 끝나면 지운다");
+        t.apply(&at(6, 40_000, EventBody::SessionState(SessionStatePatch::state(SessionState::Running))));
+        assert_eq!(t.status.turn_chars, None, "새 턴은 0부터");
+        // 턴 시작을 모르면(시작 상태를 받지 않았다) 걸린 시간은 없다
+        let mut u = Transcript::default();
+        u.apply(&at(1, 9_000, EventBody::TurnEnded(porchr_proto::TurnEnded::new("cancelled", false))));
+        assert!(matches!(u.items.last(), Some(Item::TurnEnd { took_ms: None, at_ms: Some(9_000), .. })));
     }
 
     #[test]

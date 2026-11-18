@@ -43,7 +43,6 @@ pub enum Icon {
     ToolFailed,
     ToolUnknown,
     /// 블록 머리표
-    User,
     Plan,
     Permission,
     Question,
@@ -91,7 +90,6 @@ impl Icon {
             Icon::ToolDone => "✓",
             Icon::ToolFailed => "✗",
             Icon::ToolUnknown => "?",
-            Icon::User => "›",
             Icon::Plan => "☰",
             Icon::Permission => "⚑",
             Icon::Question => "?",
@@ -131,7 +129,6 @@ impl Icon {
             Icon::ToolDone => "\u{f00c}",       // nf-fa-check
             Icon::ToolFailed => "\u{f00d}",     // nf-fa-times
             Icon::ToolUnknown => "\u{f128}",    // nf-fa-question
-            Icon::User => "\u{f007}",           // nf-fa-user
             Icon::Plan => "\u{f0ae}",           // nf-fa-tasks
             Icon::Permission => "\u{f023}",     // nf-fa-lock
             Icon::Question => "\u{f059}",       // nf-fa-question_circle
@@ -259,7 +256,6 @@ mod tests {
         Icon::ToolDone,
         Icon::ToolFailed,
         Icon::ToolUnknown,
-        Icon::User,
         Icon::Plan,
         Icon::Permission,
         Icon::Question,

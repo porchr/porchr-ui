@@ -96,8 +96,10 @@ answered() { mkdir -p "$PORCHR_STATE_DIR"; cp "$TMP/state/setup.json" "$PORCHR_S
 has() { local s; s="$(screen)"; grep -q -- "$1" <<<"$s"; }
 count() { local s; s="$(screen)"; grep -c -- "$1" <<<"$s" || true; }
 wait_for() { for _ in $(seq 1 100); do has "$1" && return 0; sleep 0.1; done; return 1; }
-# 에이전트 줄의 도는 아이콘 (아무 칸이나) + 하는 일 ("생각 중…", "답 쓰는 중…", "도구 실행 중…")
-SPIN='^  [·✢✳✶✻✽] .*중…'
+# 에이전트 줄(진행 줄)의 도는 아이콘 (아무 칸이나) + 하는 일. 설정 lang과 상관없이 영어 하나 ("Thinking…", "Writing…", "Running a tool…", 로드맵 U-e)
+SPIN='^  [·✢✳✶✻✽] [A-Z][a-z ]*…'
+# 턴 끝 줄 (Claude Code 모양 `✻ Worked for 3s · done 3:10 AM`, 영어 하나)
+TE='✻ Worked for '
 wait_count() { for _ in $(seq 1 100); do [ "$(count "$1")" -ge "$2" ] && return 0; sleep 0.1; done; return 1; }
 # 터미널 커서의 줄 (0부터), 글이 처음 보이는 화면 줄 (1부터)
 cur_y() { "${TM[@]}" display -p -t ui '#{cursor_y}'; }
@@ -156,7 +158,7 @@ keys Enter; sleep 0.3
 has "$FIRST" && fail "Enter로 정하면 닫힌다"
 grep -q '"auto"' "$TMP/state/setup.json" || fail "답은 state 폴더에"
 text "hi"; keys Enter
-wait_for "── 턴 끝 ──" || fail "턴이 끝나야 한다"
+wait_for "$TE" || fail "턴이 끝나야 한다"
 tail -1 "$TMP/argv-setup.log" | grep -q -- '"--permission-mode", "auto"' || fail "켤 때 만든 세션(창에 답하기 전)도 첫 질문 때 답을 쓴다: $(tail -1 "$TMP/argv-setup.log")"
 keys C-q; wait_for "\[ui 끝남\]"
 ui --no-plugins --cwd "'$SANDBOX'"
@@ -192,15 +194,15 @@ SID="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SID" --no-plugins
 has "· NORMAL" && fail "--no-plugins면 설치된 기본 플러그인도 켜지 않는다"
 text "암호는 '바나나'야. 'ok'라고만 답해."; keys Enter
-wait_for "── 턴 끝 ──" || fail "턴 1이 끝나야 한다"
+wait_for "$TE" || fail "턴 1이 끝나야 한다"
 [ -z "$(screen | sed -n "$(( $(line_of "┌ 입력") - 1 ))p" | tr -d ' ')" ] || fail "idle이어도 대화 창과 입력창 사이는 한 줄 띄운다"
-has "› 암호는 '바나나'야. 'ok'라고만 답해." || fail "보낸 질문이 한글 그대로 보여야 한다"
+has "❯ 암호는 '바나나'야. 'ok'라고만 답해." || fail "보낸 질문이 한글 그대로 보여야 한다"
 has "^  ok" || fail "답 ok가 보여야 한다"
 hdr_has "구독" && fail "로그인은 머리줄에 없다 (세션 정보 창, 로드맵 U-c)"
 hdr_has "ctx 2%" || fail "머리줄에 문맥 사용량(usage_update)이 보여야 한다"
 header_line | grep -qE '\| ses 9% \([0-9dhm]+\) \| wk 22% \([0-9dhm]+\)' || fail "머리줄에 5시간·7일 사용률과 남은 시간 (가짜 claude의 rate_limit_event)"
 text "암호가 뭐였지? 단어 하나로만 답해."; keys Enter
-wait_count "── 턴 끝 ──" 2 || fail "턴 2가 끝나야 한다"
+wait_count "$TE" 2 || fail "턴 2가 끝나야 한다"
 has "^  바나나" || fail "답 바나나가 보여야 한다"
 pass "S1·S2 UI에서 질문 → 답이 그려지고, 둘째 턴도 앞 대화를 기억. 상태줄에 문맥·사용률"
 
@@ -212,9 +214,9 @@ LS="$("$BIN" ls)"; grep "$SID" <<<"$LS" | grep -q " idle " || fail "Ctrl+C가 �
 pass "Alt+Enter 줄바꿈, Ctrl+C는 입력만 지우고 에이전트는 그대로 (불만 ④)"
 
 keys Tab; wait_for "↑↓ 블록" || fail "Tab으로 대화 창에 가야 한다"
-has "▌ ── 턴 끝 ──" || fail "대화 창에 들어가면 마지막 블록이 골라져야 한다"
+has "▌ $TE" || fail "대화 창에 들어가면 마지막 블록이 골라져야 한다"
 keys Up; keys Up; sleep 0.2
-has "▌ › 암호가 뭐였지?" || fail "↑로 블록을 옮겨야 한다"
+has "▌ ❯ 암호가 뭐였지?" || fail "↑로 블록을 옮겨야 한다"
 keys Escape; wait_for "Enter 보내기" || fail "Esc로 입력창에 돌아와야 한다"
 pass "Tab·↑↓·Esc로 대화 창의 블록을 오간다"
 
@@ -247,7 +249,7 @@ has "글자 키는 답이 아니다" || fail "한글 ㅛ+Enter는 답이 되지 
 has "기다리는 중" || fail "ㅛ+Enter로 답하면 안 된다"
 keys Enter
 wait_for "→ 허용 (porchr-ui)" || fail "Enter로 처음 선택(허용)을 골라야 한다"
-wait_for "── 턴 끝 ──" || fail "허용 뒤 턴이 끝나야 한다"
+wait_for "$TE" || fail "허용 뒤 턴이 끝나야 한다"
 has "✓ Write" || fail "허용한 도구는 끝난 표시(✓)여야 한다"
 text "이번엔 target.txt 내용을 denied 한 단어로 바꿔줘."; keys Enter
 wait_for "쓸 내용: denied" || fail "두 번째 답 창이 떠야 한다"
@@ -255,7 +257,7 @@ settle
 keys 4; wait_for "거절 이유" || fail "4로 거절 이유 쓰기"
 text "다른 파일로 해"; keys Enter
 wait_for "→ 거절 (porchr-ui) 다른 파일로 해" || fail "거절 이유가 같이 가야 한다"
-wait_count "── 턴 끝 ──" 2 || fail "거절 뒤 턴이 끝나야 한다"
+wait_count "$TE" 2 || fail "거절 뒤 턴이 끝나야 한다"
 has "✗ Write" || fail "거절된 도구는 실패 표시(✗)여야 한다"
 grep -q '"behavior":"deny","message":"다른 파일로 해"' "$TMP/state/sessions/$SID2/raw.jsonl" || fail "claude에 거절 이유를 보내야 한다"
 pass "S3 답 창: Enter 허용, 4 거절하고 이유 쓰기, 한글 ㅛ+Enter는 답이 아님. 도구 블록에 상태와 diff 요약"
@@ -274,7 +276,7 @@ settle
 keys Down; keys Enter
 wait_for "색상: 파랑" || fail "↓ Enter로 파랑을 골라야 한다"
 has "→ 답함 (porchr-ui)" || fail "누가 답했는지 보여야 한다"
-wait_for "── 턴 끝 ──" || fail "답한 뒤 턴이 끝나야 한다"
+wait_for "$TE" || fail "답한 뒤 턴이 끝나야 한다"
 grep -q '"answers":{"좋아하는 색은 무엇인가요?":"파랑"}' "$TMP/state/sessions/$SIDQ/raw.jsonl" || fail "claude에 answers를 보내야 한다"
 pass "질문: 답 창에서 고르면 claude에 answers로 가고, 대화에 질문과 답이 남는다"
 keys C-q; wait_for "\[ui 끝남\]"
@@ -294,7 +296,7 @@ grep -q '"updatedPermissions":\[{"destination":"session","mode":"acceptEdits","t
 wait_for "쓸 내용: hi" || fail "녹화의 Write 권한 요청이 떠야 한다"
 settle
 keys 1
-wait_for "── 턴 끝 ──" || fail "턴이 끝나야 한다"
+wait_for "$TE" || fail "턴이 끝나야 한다"
 pass "계획 승인: 계획 글, 2 = 승인하고 편집은 묻지 않기(setMode acceptEdits)"
 keys C-q; wait_for "\[ui 끝남\]"
 
@@ -304,7 +306,7 @@ export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/markdown.jsonl" PORCHR_FAKE_DE
 SIDM="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SIDM" --no-plugins
 text "Markdown으로만 답해."; keys Enter
-wait_for "── 턴 끝 ──" || fail "턴이 끝나야 한다"
+wait_for "$TE" || fail "턴이 끝나야 한다"
 has "^  정리" || fail "제목은 # 없이"
 has "• 첫 번째 항목" || fail "글머리 목록"
 has "╭ rust" || fail "코드 블록 언어"
@@ -327,14 +329,14 @@ ui "$SA" --no-plugins
 wait_for "A 세션 작업" || fail "머리줄에 세션 이름(첫 질문)이 보여야 한다"
 "$BIN" prompt "$SB" "B 세션 작업: target.txt를 allowed로" --wait > /dev/null &
 PB=$!
-wait_for "다른 세션 답 대기 1 · Ctrl+G 가기" || fail "다른 세션이 권한을 기다리면 에이전트 줄에 보여야 한다"
+wait_for "1 other session waiting · Ctrl+G to go" || fail "다른 세션이 권한을 기다리면 에이전트 줄에 보여야 한다"
 has "다른 세션이 답을 기다린다" || fail "알림 줄로도 알려야 한다"
 keys C-g
 wait_for "B 세션 작업" || fail "Ctrl+G로 답을 기다리는 세션으로 가야 한다"
 wait_for "❯ 1. 허용" || fail "간 세션의 답 창이 보여야 한다"
 settle; keys Enter
 wait "$PB" || fail "B의 턴이 끝나야 한다"
-has "다른 세션 답 대기" && fail "답하면 대기 표시가 없어져야 한다"
+has "other session waiting" && fail "답하면 대기 표시가 없어져야 한다"
 keys C-o; wait_for "세션 고르기 (" || fail "Ctrl+O로 고르기 창"
 has "│지" && fail "고르기 창 테두리 밖에 넓은 글자 반쪽이 남으면 안 된다"
 text "A 세션"; wait_for "❯ ·  A 세션 작업" || fail "이름으로 걸러야 한다"
@@ -396,12 +398,12 @@ has "요청은 기다린다 (Tab 답 창으로)" || fail "나와도 요청은 �
 keys Tab; wait_for "❯ 2. 이번 세션" || fail "Tab 한 번으로 답 창에 돌아오면 고른 줄이 그대로 (입력창 다음이 답 창, 로드맵 T7)"
 keys 1
 wait_for "→ 허용 (porchr-ui)" || fail "숫자 1로 바로 허용"
-wait_count "── 턴 끝 ──" 1 || fail "턴이 끝나야 한다"
+wait_count "$TE" 1 || fail "턴이 끝나야 한다"
 # 입력창: Shift+Enter는 줄바꿈 (modifyOtherKeys 1이면 tmux가 CSI 27;2;13~로 보낸다), 한글 상태 Ctrl+ㅊ은 Ctrl+C(입력 지우기)
 text "가나다"; keys S-Enter; text "둘째"
 wait_for "│둘째" || fail "extended-keys on인 tmux에서 Shift+Enter는 줄바꿈 (로드맵 T-3 전에는 Enter로 와서 보내졌다)"
 has "│가나다" || fail "Shift+Enter 앞 줄도 입력창에"
-has "› 가나다" && fail "Shift+Enter로 보내면 안 된다"
+has "❯ 가나다" && fail "Shift+Enter로 보내면 안 된다"
 keys C-ㅊ; sleep 0.3
 has "│둘째" && fail "한글 상태 Ctrl+ㅊ은 Ctrl+C: 입력을 지운다"
 has "ㅊ" && fail "Ctrl과 같이 친 자모는 글자로 들어가지 않는다"
@@ -428,9 +430,9 @@ text "기다리는 동안 쓴 글"; keys Enter; sleep 0.2
 has "턴이 도는 중이다" || fail "턴 중에 보내면 안내해야 한다"
 has "기다리는 동안 쓴 글" || fail "보내지 못한 글은 입력창에 남아야 한다"
 keys C-x
-wait_for "── 중단됨 · 오류 글 1 ──" || fail "Ctrl+X로 턴이 멈춰야 한다 (가짜 claude는 중단 때 오류 글 하나를 낸다)"
+wait_for "✻ Interrupted after [0-9]*s · [0-9]*:[0-9][0-9] [AP]M · errors 1" || fail "Ctrl+X로 턴이 멈춰야 한다 (가짜 claude는 중단 때 오류 글 하나를 낸다)"
 keys C-c; text "'ok'라고만 답해."; keys Enter
-wait_for "── 턴 끝 ──" || fail "중단 뒤 다음 턴이 돌아야 한다"
+wait_for "$TE" || fail "중단 뒤 다음 턴이 돌아야 한다"
 pass "S4 Ctrl+X로 멈추고, 같은 세션에서 다음 턴. 에이전트 줄의 도는 아이콘(1초에 3칸 넘게), 대화 창과 입력창 사이 한 줄"
 keys C-n
 for _ in $(seq 1 100); do on_header "$SID3" || break; sleep 0.1; done
@@ -446,7 +448,7 @@ export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_D
 SID4="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SID4" --no-plugins
 text "암호는 '바나나'야. 'ok'라고만 답해."; keys Enter
-wait_for "── 턴 끝 ──" || fail "턴 1이 끝나야 한다"
+wait_for "$TE" || fail "턴 1이 끝나야 한다"
 "$BIN" stop > /dev/null
 wait_for "코어와 연결 끊김" || fail "코어가 꺼지면 UI가 알려야 한다"
 text "끊긴 동안 쓴 글"; keys Enter; sleep 0.2
@@ -458,7 +460,7 @@ has "코어에 다시 붙었다" && fail "사용자가 끈 코어를 UI가 혼�
 wait_for "코어에 다시 붙었다" || fail "코어가 다시 뜨면 UI가 저절로 다시 붙어야 한다"
 has "프로토콜 다름" && fail "같은 프로토콜이면 버전 경고가 없어야 한다"
 text "암호가 뭐였지? 단어 하나로만 답해."; keys Enter
-wait_count "── 턴 끝 ──" 2 || fail "다시 붙은 뒤 질문이 돌아야 한다"
+wait_count "$TE" 2 || fail "다시 붙은 뒤 질문이 돌아야 한다"
 sed -n 2p "$TMP/argv4.log" | grep -q -- '"--resume"' || fail "코어가 다시 뜬 뒤에는 --resume으로 이어가야 한다"
 pass "코어를 껐다 켜면 UI가 저절로 다시 붙고(혼자 되살리지는 않음, core.hello로 버전 확인), 다음 질문은 --resume"
 
@@ -480,7 +482,7 @@ CORE_PID="$(grep '코어 시작' "$TMP/state/logs/core.log" | tail -1 | grep -o 
 kill -9 "$CORE_PID"
 wait_for "코어와 연결 끊김" || fail "코어가 죽으면 UI가 알려야 한다"
 "$BIN" ls > /dev/null
-wait_for "── 코어가 다시 떠서 턴이 끊겼다 ──" || fail "다시 뜬 코어가 끊긴 턴을 닫고 UI에 보여야 한다"
+wait_for "✻ The porchr core restarted after" || fail "다시 뜬 코어가 끊긴 턴을 닫고 UI에 보여야 한다"
 has "running" && fail "상태가 running으로 남으면 안 된다"
 LS="$("$BIN" ls)"; grep "$SID5" <<<"$LS" | grep -q " exited " || fail "세션은 exited여야 한다: $LS"
 pass "턴 도중 코어가 죽어도(kill -9) 다시 뜬 코어가 턴을 닫고(core_restarted), UI는 저절로 맞춰진다"
@@ -517,18 +519,18 @@ text "xq"; sleep 0.2
 has "│xq" && fail "NORMAL에서는 글자가 입력창에 들어가면 안 된다"
 text "i"; wait_for "입력 · INSERT" || fail "입력창에서 i로 INSERT가 되어야 한다"
 text "암호는 '바나나'야. 'ok'라고만 답해."; keys Enter
-wait_for "── 턴 끝 ──" || fail "INSERT에서 Enter로 보내야 한다"
+wait_for "$TE" || fail "INSERT에서 Enter로 보내야 한다"
 wait_hdr "[Opus 5.5] | " || fail "머리줄 맨 앞에 모델 표시 이름 (로그인은 머리줄에 없다, 로드맵 U-c)"
 hdr_has "ctx 2%" || fail "머리줄에 문맥 사용량이 보여야 한다"
 has " NORMAL │" && fail "아래 상태줄은 없앴다"
 keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL이 되어야 한다 (입력창에 남는다)"
-keys C-k; wait_for "▌ ── 턴 끝 ──" || fail "Ctrl+k로 대화 창에 가면 커서가 맨 아래 줄 (마지막 블록)"
+keys C-k; wait_for "▌ $TE" || fail "Ctrl+k로 대화 창에 가면 커서가 맨 아래 줄 (마지막 블록)"
 text "i"; sleep 0.2
 has "입력 · INSERT" && fail "본문에서 i는 아무것도 하지 않는다"
 text "{"; wait_for "▌ ok" || fail "{로 앞 블록"
-text "gg"; wait_for "▌ › 암호는" || fail "gg로 맨 위 줄"
+text "gg"; wait_for "▌ ❯ 암호는" || fail "gg로 맨 위 줄"
 text "ㅓㅓ"; wait_for "▌ ok" || fail "한글 입력 상태의 ㅓ도 j로 먹어야 한다 (S9, 화면 줄 이동)"
-text "G"; wait_for "▌ ── 턴 끝 ──" || fail "G로 맨 아래 줄"
+text "G"; wait_for "▌ $TE" || fail "G로 맨 아래 줄"
 pass "S8 기본 플러그인 찾기 + porchr-nvim: NORMAL/INSERT, Ctrl+k, { gg j G (본문 글자 커서), 본문 i 없음 / S9 한글 자모 ㅓ→j"
 keys Space; text "ui"; sleep 0.3
 has "┌ 입력" && fail "Space ui로 입력창을 끈다"
@@ -549,7 +551,7 @@ ui "$SIDN"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
 text "i"; text "target.txt를 allowed로 바꿔줘."; keys Enter; keys Escape
 wait_for "❯ 1. 허용" || fail "답 창이 떠야 한다"
-wait_for "◆ 권한 대기 1" || fail "에이전트 줄에 권한 대기"
+wait_for "◆ Waiting for permission (1)" || fail "에이전트 줄에 권한 대기"
 has "┌ 입력" && fail "답 창이 뜨면 입력창을 숨긴다"
 settle
 text "j"; wait_for "❯ 2. 이번 세션" || fail "답 창에서 j는 답 줄 이동"
@@ -664,7 +666,7 @@ wait_macs $((MAC0 + 2)) || fail "답 창이 뜨면 영문으로 (on_ui focus = p
 settle; [ "$(macs)" = $((MAC0 + 2)) ] || fail "보낼 때 한 번, 답 창이 뜰 때 한 번 ($(macs), 전 $MAC0)"
 keys 1
 wait_for "→ 허용 (porchr-ui)" || fail "숫자 1로 허용"
-wait_count "── 턴 끝 ──" 1 || fail "턴이 끝나야 한다"
+wait_count "$TE" 1 || fail "턴이 끝나야 한다"
 settle; [ "$(macs)" = $((MAC0 + 2)) ] || fail "답한 뒤 입력창(NORMAL)으로 돌아올 때는 바꾸지 않는다 ($(macs))"
 text "i"; wait_for "입력 · INSERT" || fail "INSERT"
 keys Escape; wait_macs $((MAC0 + 3)) || fail "Esc로 NORMAL이면 영문으로"
@@ -708,8 +710,8 @@ ps -o state= -o comm= -t "$UI_TTY" | grep -iqE '^[^TXZ ]+ +(\S+\/)?g?(view|l?n?v
 SLEEP_TTY="$("${TM[@]}" display -p -t ui:0.1 '#{pane_tty}')"
 ps -o state= -o comm= -t "$SLEEP_TTY" | grep -iqE '^[^TXZ ]+ +(\S+\/)?g?(view|l?n?vim?x?|fzf|porchr-ui)(diff)?$' && fail "is_vim이 다른 패인에서는 거짓이어야 한다"
 [ "$(active)" = 0 ] || fail "처음에는 porchr-ui 패인"
-keys i; text "안녕"; keys Enter; wait_for "── 턴 끝 ──" || fail "턴이 끝나야 한다"
-keys Escape; keys C-k; wait_for "▌ ── 턴 끝 ──" || fail "Ctrl+k로 대화 창"
+keys i; text "안녕"; keys Enter; wait_for "$TE" || fail "턴이 끝나야 한다"
+keys Escape; keys C-k; wait_for "▌ $TE" || fail "Ctrl+k로 대화 창"
 [ "$(active)" = 0 ] || fail "porchr-ui 안에서 옮겼으면 tmux 패인은 그대로"
 keys C-j; sleep 0.3
 [ "$(active)" = 0 ] || fail "대화 창에서 Ctrl+j는 porchr-ui 안 입력창으로"
@@ -1036,9 +1038,9 @@ SIDB="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SIDB" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
 text "iMarkdown으로만 답해."; keys Enter
-wait_for "── 턴 끝 ──" || fail "턴이 끝나야 한다"
-keys Escape; keys C-k; wait_for "▌ ── 턴 끝 ──" || fail "대화 창에 들어가면 커서는 맨 아래 줄 (그 블록에 ▌)"
-[ "$(cur_y)" = "$(( $(line_of "▌ ── 턴 끝 ──") - 1 ))" ] || fail "글자 커서가 맨 아래 줄에 있어야 한다 (커서 줄 $(cur_y))"
+wait_for "$TE" || fail "턴이 끝나야 한다"
+keys Escape; keys C-k; wait_for "▌ $TE" || fail "대화 창에 들어가면 커서는 맨 아래 줄 (그 블록에 ▌)"
+[ "$(cur_y)" = "$(( $(line_of "▌ $TE") - 1 ))" ] || fail "글자 커서가 맨 아래 줄에 있어야 한다 (커서 줄 $(cur_y))"
 text "{"; wait_for "▌ 정리" || fail "{로 앞 블록(에이전트 글) 처음"
 # 화면 줄 → 대화 창 줄 (gg 뒤 j 수): 화면 맨 위 한 줄은 대화 창 위 여백(기본 1)이다
 row() { echo $(( $(line_of "$1") - 2 )); }
@@ -1084,11 +1086,11 @@ text "3n"; wait_for "/항목 \[4/5\]" || fail "3n"
 [ "$(cur_y)" = "$(( $(line_of "안쪽 항목 B") - 1 ))" ] || fail "커서가 넷째 찾은 곳 줄에 (커서 줄 $(cur_y))"
 text "nn"; wait_for "W \[1/5\]" || fail "끝에서 처음으로 돌면 W (nvim과 같다)"
 keys Escape; sleep 0.3; has "\[1/5\]" && fail "normal Esc로 칠하기와 결과를 끈다"
-text "G[["; wait_for "▌ › Markdown으로만" || fail "[[로 턴 처음 (사용자 질문)"
-text "]]"; wait_for "▌ ── 턴 끝 ──" || fail "]]는 다음 턴이 없으면 맨 아래 줄"
+text "G[["; wait_for "▌ ❯ Markdown으로만" || fail "[[로 턴 처음 (사용자 질문)"
+text "]]"; wait_for "▌ $TE" || fail "]]는 다음 턴이 없으면 맨 아래 줄"
 text "[[}ma"; text "G'a"; wait_for "▌ 정리" || fail "ma 뒤 'a로 마크 줄"
-text "''"; wait_for "▌ ── 턴 끝 ──" || fail "''로 뛰기 전 자리"
-text "gg"; keys C-o; wait_for "▌ ── 턴 끝 ──" || fail "Ctrl+o로 뛰기 목록 앞 자리 (로드맵 T-2b)"
+text "''"; wait_for "▌ $TE" || fail "''로 뛰기 전 자리"
+text "gg"; keys C-o; wait_for "▌ $TE" || fail "Ctrl+o로 뛰기 목록 앞 자리 (로드맵 T-2b)"
 pass "찾기·턴 점프·마크: / 찾기 줄(맨 아래 줄, 커서), 치는 동안 [1/5], Esc, Enter, 3n, W, Esc 칠하기 끄기, [[ ]], ma 'a '', Ctrl+o"
 
 # --- $EDITOR (묶음 D-3): 화면과 키를 에디터에 넘겨준다. 가짜 에디터는 터미널에서 한 줄을 읽어 덧붙인다 (cancel이면 1로 끝난다) ---
@@ -1105,7 +1107,7 @@ wait_for "EDITOR-OPEN" || fail "Ctrl+G로 에디터에 화면을 넘겨준다"
 text "에디터에서 쓴 글"; keys Enter
 wait_for "│에디터에서 쓴 글" || fail "에디터가 끝나면 입력창 글이 바뀐다 (키가 porchr-ui가 아니라 에디터로 갔다)"
 has "│원래 글" || fail "에디터는 입력창 글을 받았다"
-has "── 턴 끝 ──" || fail "돌아오면 다시 그린다"
+has "$TE" || fail "돌아오면 다시 그린다"
 text "u"; sleep 0.3; has "│에디터에서 쓴 글" && fail "u로 되돌린다 (실행 취소 한 번)"
 keys C-g; wait_for "EDITOR-OPEN" || fail "다시 Ctrl+G"
 text "cancel"; keys Enter
@@ -1173,14 +1175,14 @@ has "┌ 입력 · INSERT" || fail "커서가 입력창 첫 줄이면 메뉴는 
 keys C-n; wait_for "│/computer-use" || fail "Ctrl+N으로 다음 줄, 고른 글을 미리 넣는다"
 keys C-p; wait_for "│/compact" || fail "Ctrl+P로 앞 줄"
 keys Enter; wait_for "│/compact <optional custom summarization instructions>" || fail "Enter는 /이름 까지 넣고 인자 힌트를 흐리게 보인다 (보내지 않는다)"
-has "── 턴 끝 ──" && fail "Enter 한 번으로는 보내지 않는다"
-keys Enter; wait_for "── 턴 끝 ──" || fail "Enter를 한 번 더 누르면 보낸다"
-has "› /compact" || fail "보낸 글은 /compact"
+has "$TE" && fail "Enter 한 번으로는 보내지 않는다"
+keys Enter; wait_for "$TE" || fail "Enter를 한 번 더 누르면 보낸다"
+has "❯ /compact" || fail "보낸 글은 /compact"
 pass "자동완성 슬래시 명령: 첫 질문 전에도 설명·인자 힌트, 설명 창, Ctrl+N/P 미리 넣기, Enter는 넣기만 → 다시 Enter로 보내기"
 wait_for "│다음엔 시험을 돌려 줘" || fail "턴이 끝나면 다음 질문 추천이 빈 입력창에 흐리게 (--prompt-suggestions)"
 has "┌ 입력 · NORMAL" || fail "INSERT에서 보내면 NORMAL (porchr-nvim normal_after_submit, 점검 A 2026-11-09)"
 keys Tab; text "A!"; wait_for "│다음엔 시험을 돌려 줘!" || fail "NORMAL Tab으로 다음 질문 추천을 넣는다 (보내지 않는다)"
-[ "$(count '── 턴 끝 ──')" -ge 2 ] && fail "Tab은 보내지 않는다"
+[ "$(count "$TE")" -ge 2 ] && fail "Tab은 보내지 않는다"
 keys Escape; text "cc"; sleep 0.2
 pass "다음 질문 추천: 턴 끝 뒤 빈 입력창에 흐리게, Tab으로 넣기"
 text "co"; wait_for "│compact" || fail "낱말: 보낸 글의 첫 후보를 두 글자부터 커서 뒤에 흐리게"
@@ -1195,7 +1197,7 @@ keys C-Space; wait_for "compact *기록" || fail "Ctrl+Space로 다시 연다"
 keys C-n; wait_for "│compact" || fail "Ctrl+N으로 고르면 미리 넣는다"
 keys Enter; sleep 0.3
 has "compact *기록" && fail "고른 줄이 있으면 Enter는 넣고 닫는다"
-[ "$(count '── 턴 끝 ──')" -ge 2 ] && fail "고른 줄이 있으면 Enter는 보내지 않는다"
+[ "$(count "$TE")" -ge 2 ] && fail "고른 줄이 있으면 Enter는 보내지 않는다"
 keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL"
 text "cc"; text "xx /comp"; wait_for "/computer-use" || fail "글 가운데 /: 스킬 메뉴 (가짜 claude의 init에 스킬 52개)"
 has "/compact .*Free up" && fail "글 가운데에서는 내장 명령(compact)을 보이지 않는다"
@@ -1266,13 +1268,13 @@ pass "맥락 보드: Space ma 지금 블록(첫 줄, 그 턴), visual에서도 (
 # 보드에서 고른 메시지를 보며 입력창에 쓴다: p·Enter 뒤 입력창으로 가도 대화 창이 맨 아래로 가지 않는다 (사용자 요청 2026-11-05)
 "${TM[@]}" resize-window -t ui -x 100 -y 15; sleep 0.3
 text "G"; keys C-j; sleep 0.3
-has "› 첫 질문" && fail "낮은 화면이면 첫 질문은 위로 넘어가 있다 (맨 아래를 따라간다)"
+has "❯ 첫 질문" && fail "낮은 화면이면 첫 질문은 위로 넘어가 있다 (맨 아래를 따라간다)"
 keys C-l; text "G"; wait_for "│❯ · 첫 질문" || fail "보드 맨 아래는 Space ma로 더한 메모"
-text "p"; wait_for "▌ › 첫 질문" || fail "p로 첫 질문 블록을 미리 본다"
+text "p"; wait_for "▌ ❯ 첫 질문" || fail "p로 첫 질문 블록을 미리 본다"
 keys C-h; text "i"; text "보며 쓰기"; wait_for "│보며 쓰기" || fail "Ctrl+h로 입력창에 가서 쓴다"
-has "▌ › 첫 질문" || fail "입력창에서 써도 미리 본 블록이 그대로 보인다"
+has "▌ ❯ 첫 질문" || fail "입력창에서 써도 미리 본 블록이 그대로 보인다"
 keys Escape; text "dd"; keys C-l; keys Enter; sleep 0.3; keys C-j; sleep 0.3
-has "› 첫 질문" || fail "Enter로 원래 메시지에 간 뒤 입력창으로 가도 그 자리를 지킨다"
+has "❯ 첫 질문" || fail "Enter로 원래 메시지에 간 뒤 입력창으로 가도 그 자리를 지킨다"
 keys C-l; text "gg"; keys C-d; wait_for "│❯ · 첫 질문" || fail "보드 Ctrl+d 반 화면 아래"
 keys C-u; wait_for "│❯▾ 결정 1" || fail "보드 Ctrl+u 반 화면 위"
 keys C-h; text "G"; sleep 0.2
@@ -1351,10 +1353,10 @@ pass "세션 찾기: Space sg 창, 치고 멈추면 찾기, 질문·보드 결�
 keys C-n; keys C-n; sleep 0.2
 keys Enter; wait_session "$SA" || fail "Enter로 그 세션으로 바꾼다"
 has "┌ 세션 찾기" && fail "Enter로 가면 창이 닫힌다"
-wait_for "▌ › 코끼리 첫 질문" || fail "그 메시지 블록으로 간다"
+wait_for "▌ ❯ 코끼리 첫 질문" || fail "그 메시지 블록으로 간다"
 wait_for "/코끼리 \[1/2\]" || fail "찾은 말이 / 찾는 글이 되고 커서는 첫 질문의 그 말 위 [1/2]"
 text "n"; wait_for "/코끼리 \[2/2\]" || fail "n으로 이어 찾는다"
-has "▌ › 둘째 질문도 코끼리" || fail "n은 둘째 질문으로"
+has "▌ ❯ 둘째 질문도 코끼리" || fail "n은 둘째 질문으로"
 keys Space; text "bb"; wait_session "$SB" || fail "Space bb로 찾기 전 세션에 돌아온다"
 keys Space; text "sg"; wait_for "찾기 › 코끼리" || fail "다시 열면 지난 말이 그대로"
 # 결과 줄은 세션을 바꿀 때 뜬 알림에 덮일 수 있어서 안내 줄로 본다 (셋 중 셋째에 커서)
@@ -1384,10 +1386,10 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 # porchr ui <id> --seq <n>: 그 자리에서 연다 (세션은 앞 인자나 --session)
 SEQ1="$("$BIN" search 첫 --session "$SA" --kind user --json | python3 -I -c 'import json,sys; print(json.loads(sys.stdin.readline())["seq"])')"
 ui "$SA" --seq "$SEQ1" --plugin "'$TMP/nvim-copy'"
-wait_for "▌ › 코끼리 첫 질문" || fail "--seq로 그 메시지 블록에서 연다"
+wait_for "▌ ❯ 코끼리 첫 질문" || fail "--seq로 그 메시지 블록에서 연다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 ui --session "$SA" --seq "$SEQ1" --plugin "'$TMP/nvim-copy'"
-wait_for "▌ › 코끼리 첫 질문" || fail "--session <id> --seq도"
+wait_for "▌ ❯ 코끼리 첫 질문" || fail "--session <id> --seq도"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 pass "세션 찾기: porchr ui <id> --seq <n> (--session도)"
 # 내장 키맵 (플러그인 없이): Ctrl+F
@@ -1413,7 +1415,7 @@ printf '#!/bin/sh\n[ "$1" = --version ] && { echo "porchr 9.9.9"; exit 0; }\nexe
   "env PATH='$PATH' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$TMP/empty-data' '$TMP/brew/bin/porchr-ui' $SIDI; echo '[ui 끝남]'; sleep 60"
 wait_header || fail "링크로 부른 porchr-ui가 떠야 한다"
 wait_for "입력 · NORMAL" || fail "데이터 폴더가 비어 있으면 실행 파일 옆 ../share/porchr/plugins의 porchr-nvim (Homebrew)"
-wait_for "깐 porchr 9.9.9 · 도는 코어 $("$BIN" --version | cut -d' ' -f2) · 도는 턴이 없을 때 porchr stop" || fail "옆의 porchr가 도는 코어와 판이 다르면 에이전트 줄에 (idle에도)"
+wait_for "porchr 9.9.9 installed · core $("$BIN" --version | cut -d' ' -f2) running · porchr stop when no turn is running" || fail "옆의 porchr가 도는 코어와 판이 다르면 에이전트 줄에 (idle에도)"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 pass "설치: 실행 파일 옆 share의 플러그인(Homebrew 자리), 깐 porchr와 도는 코어의 판 차이는 에이전트 줄에"
 
@@ -1447,7 +1449,7 @@ wait_for "│셋째" || fail "Alt+Enter·Ctrl+J는 기본값 tmux에서도 줄�
 keys C-ㅜ; wait_for "│셋째ㅜ" || fail "기본값 tmux는 한글 상태 Ctrl+ㅜ를 맨 ㅜ로 보낸다 (README의 안내가 맞는지)"
 keys BSpace; sleep 0.3; has "│셋째ㅜ" && fail "BS로 ㅜ를 지운다"
 has "│둘째" || fail "Alt+Enter 줄바꿈"
-has "› 가나다" && fail "줄바꿈 키로 보내면 안 된다"
+has "❯ 가나다" && fail "줄바꿈 키로 보내면 안 된다"
 T0="$(python3 -c 'import time; print(time.time())')"
 keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL"
 ESC_MS="$(python3 -c "import time; print(int((time.time() - $T0) * 1000))")"
@@ -1455,8 +1457,8 @@ ESC_MS="$(python3 -c "import time; print(int((time.time() - $T0) * 1000))")"
 [ "$ESC_MS" -lt 400 ] || fail "Esc는 0.4초 안에 먹어야 한다 (${ESC_MS}ms, escape-time $ESC_TIME. README: 3.5 전 tmux면 escape-time 10)"
 # Shift+Enter: extended-keys가 꺼져 있으면 tmux가 그냥 Enter로 보낸다 → 글이 보내진다 (README에 적는다)
 keys S-Enter
-wait_for "› 가나다 한글" || fail "기본값 tmux의 Shift+Enter는 Enter로 온다 (README의 안내가 맞는지)"
-wait_count "── 턴 끝 ──" 1 || fail "턴이 끝나야 한다"
+wait_for "❯ 가나다 한글" || fail "기본값 tmux의 Shift+Enter는 Enter로 온다 (README의 안내가 맞는지)"
+wait_count "$TE" 1 || fail "턴이 끝나야 한다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 pass "기본값 tmux ($TV, escape-time $ESC_TIME): 한글, Alt+Enter·Ctrl+J 줄바꿈, Esc ${ESC_MS}ms, Shift+Enter는 Enter로·한글 상태 Ctrl+ㅜ는 ㅜ로 옴 (extended-keys off), allow-passthrough off"
 
@@ -1469,7 +1471,7 @@ ui "$SBG" --plugin "'$TMP/nvim-copy'"
 wait_for "┌ 입력 · NORMAL" || fail "porchr-nvim"
 keys Space; text "ab"; wait_for "도는 백그라운드 작업이 없다" || fail "작업이 없으면 Space ab는 알린다"
 text "i"; text "빌드는 백그라운드로"; keys Enter
-wait_for "── 턴 끝 ──" || fail "첫 턴 끝"
+wait_for "$TE" || fail "첫 턴 끝"
 wait_for "↻ 백그라운드 2 · local_bash Build the core · general-purpose Review the diff" || fail "턴이 끝나도 도는 작업 둘이 입력창 밑에 (받은 종류·설명 그대로)"
 has "Review the diff… · <leader>ab 가기$" || fail "100칸에서는 다 들어가지 않는 진행 수를 빼고 …, 키 안내는 남긴다"
 [ "$(line_of '↻ 백그라운드 2')" = "$(( $(header_row) - 1 ))" ] || fail "백그라운드 작업 줄은 머리줄 바로 위"
@@ -1502,7 +1504,7 @@ wait_for "Which permission mode should claude start in?" || fail "영어 처음 
 has "First run · Permission mode" || fail "영어 처음 실행 창 제목"
 keys Escape; sleep 0.3
 text "i"; text "hi"; keys Enter
-wait_for "── Turn end ──" || fail "영어 턴 끝 줄"
+wait_for "$TE" || fail "영어 턴 끝 줄"
 # porchr-nvim 키 설명·묶음 이름도 영어 (로드맵 8c, porchr.lang())
 keys Space; wait_for "a → +agent" || fail "영어 which-key 창에 porchr-nvim 묶음 이름"
 has "q → +quit" || fail "영어 which-key 창의 묶음 이름 (나가기)"
@@ -1560,11 +1562,11 @@ NEWC="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["clea
 wait_for "── /clear: 앞 대화는 세션 ${SCL:0:8}에 있다 (Enter) ──" || fail "보던 화면이 새 세션으로 옮겨 가고 맨 위에 앞 세션을 가리키는 줄"
 has "/clear: 새 대화는 세션 ${NEWC:0:8}다" || fail "옮겨 갔다고 알린다"
 has "이어 쓰던 글" || fail "쓰던 글도 같이 간다"
-has "› 첫 질문" && fail "새 세션에는 앞 대화가 없다"
+has "❯ 첫 질문" && fail "새 세션에는 앞 대화가 없다"
 keys C-c; keys C-k; sleep 0.2
 keys g g; sleep 0.2; keys Enter
 wait_for "── /clear: 새 대화는 세션 ${NEWC:0:8}에서 이어진다 (Enter) ──" || fail "맨 위 줄 Enter로 앞 세션 (끝에 새 세션을 가리키는 줄)"
-has "› 첫 질문" || fail "앞 세션에는 앞 대화"
+has "❯ 첫 질문" || fail "앞 세션에는 앞 대화"
 keys C-k; sleep 0.2; keys G; sleep 0.2; keys Enter
 wait_for "── /clear: 앞 대화는 세션 ${SCL:0:8}에 있다 (Enter) ──" || fail "끝 줄 Enter로 다시 새 세션"
 pass "/clear: 보던 화면이 새 세션으로 옮겨 간다(쓰던 글도), 앞뒤 세션을 잇는 줄의 Enter로 오간다"
@@ -1644,7 +1646,7 @@ has "둘째 줄" || fail "잡아 둔 글 답 창에 글 전부"
 has "1\. 전한다" || fail "답은 전한다·버린다"
 settle; keys Enter
 wait_for "✉ 세션 ${MM:0:8} \"w에게 맡겨\"가 보낸 글 (Enter)" || fail "전하면 받은 글로 턴"
-wait_for "── 턴 끝 ──" || fail "받은 글로 연 턴이 끝난다"
+wait_for "$TE" || fail "받은 글로 연 턴이 끝난다"
 pass "우편함 화면: 우회 모드 세션의 잡아 둔 글 답 창(보낸 세션·글 전부), 전한다 → 받은 글 줄로 턴"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
@@ -1695,7 +1697,7 @@ has "흐름: 다음 단계로 왔다 · 단계 2 \"분석\", 세션 ${FL2:0:8}" 
 wait_for '⇤ 단계 1 "요청 파악"의 보고 (사용자가 고쳤다) · 세션 '"${FL1:0:8}"' "흐름 시작" (Enter)' || fail "다음 단계 첫 글은 앞 단계 보고 줄"
 has "사용자가 고친 줄" || fail "고친 보고 그대로"
 wait_for "보고를 받았다" || fail "다음 단계는 보고로 첫 턴"
-has "› 흐름 시작" && fail "다음 단계에는 앞 단계 대화가 없다"
+has "❯ 흐름 시작" && fail "다음 단계에는 앞 단계 대화가 없다"
 keys Escape; keys C-k; sleep 0.2; keys g g; sleep 0.2; keys Enter
 wait_for '── 흐름: 다음 단계(2 "분석")는 세션 '"${FL2:0:8}"'에서 이어진다 (Enter) ──' || fail "맨 위 줄 Enter로 앞 단계 (끝에 다음 단계를 가리키는 줄)"
 has "→ 보고를 고쳐서 승인 (porchr-ui)" || fail "앞 단계 대화에 문의 답"
@@ -1777,17 +1779,17 @@ ui_pad
 wait_session "$SPAD" && header_line | grep -q "┘" || fail "트리를 연 채 떠야 한다 (위 여백: 머리줄이 트리 아래 모서리 바로 옆)"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (위 여백)"
 keys i; text "여백 시험"; keys Enter
-wait_for "── 턴 끝 ──" || fail "턴이 끝나야 한다 (위 여백)"
+wait_for "$TE" || fail "턴이 끝나야 한다 (위 여백)"
 TOP="$(screen | sed -n 1p)"; SECOND="$(screen | sed -n 2p)"
 grep -q '^┌[^┐]*┐ *┌ 맥락 보드 ' <<<"$TOP" || fail "맨 위 줄: 트리·보드는 위 끝부터, 그 사이 가운데 칸은 빈 줄: $TOP"
-grep -q '^│[^│]*│  › 여백 시험' <<<"$SECOND" || fail "대화 창 첫 줄은 둘째 줄로 내려온다: $SECOND"
+grep -q '^│[^│]*│  ❯ 여백 시험' <<<"$SECOND" || fail "대화 창 첫 줄은 둘째 줄로 내려온다: $SECOND"
 pass "대화 창 위 여백: 기본(1)이면 가운데 칸 맨 위 줄만 비고 트리·보드는 위 끝까지"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 printf 'porchr.opt.transcript_padding_top = 0\nporchr.opt.tree_open = true\nporchr.opt.board_open = true\n' > "$TMP/init.lua"
 ui_pad
-wait_for "── 턴 끝 ──" || fail "다시 띄운 UI (여백 0)"
+wait_for "$TE" || fail "다시 띄운 UI (여백 0)"
 TOP="$(screen | sed -n 1p)"
-grep -q '^┌[^┐]*┐  › 여백 시험.*┌ 맥락 보드 ' <<<"$TOP" || fail "transcript_padding_top = 0이면 대화 창 첫 줄이 화면 맨 위: $TOP"
+grep -q '^┌[^┐]*┐  ❯ 여백 시험.*┌ 맥락 보드 ' <<<"$TOP" || fail "transcript_padding_top = 0이면 대화 창 첫 줄이 화면 맨 위: $TOP"
 pass "대화 창 위 여백: = 0이면 여백 없음"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 rm "$TMP/init.lua"
@@ -1807,7 +1809,7 @@ keys i; text "긴 작업"; keys Enter
 wait_for "You've hit your limit" || fail "한도 안내 글은 그대로 보인다"
 wait_for "⏸ 사용량 한도 · .*에 풀림 · .*에 자동으로 이어 간다 (1/3) · <leader>ac 취소" || fail "기다리는 줄과 취소 키"
 wait_for "▶ 사용량 한도가 풀렸다 · 자동으로 이어 간다 (1/3)" || fail "한도가 풀리면 이어 간 줄로 턴이 열린다"
-wait_for "── 턴 끝 ──" || fail "이어 간 턴이 끝난다"
+wait_for "$TE" || fail "이어 간 턴이 끝난다"
 has "<leader>ac 취소" && fail "이어 간 뒤 기다리던 줄에는 취소 안내가 없다"
 has "Your claude.ai usage limit" && fail "porchr가 보낸 글은 대화에 그리지 않는다"
 keys C-k; sleep 0.2; keys G; sleep 0.2; keys "["; keys "["; sleep 0.2
@@ -1887,7 +1889,7 @@ keys i; text "읽어 @alpha"
 wait_for "@notes/alpha-plan.md" || fail "@ 뒤를 치면 파일 경로 창 (claude가 뜨기 전: 코어가 세션 폴더에서)"
 keys Enter
 wait_for "│읽어 @notes/alpha-plan.md *│" || fail "Enter는 @경로 까지 넣는다"
-has "── 턴 끝 ──" && fail "Enter로 보내지 않는다"
+has "$TE" && fail "Enter로 보내지 않는다"
 pass "@ 경로 창: 코어가 세션 폴더에서 찾은 후보, Enter는 @경로 까지 (보내지 않는다)"
 keys BTab
 wait_for "권한 모드: acceptEdits" || fail "Shift+Tab: claude를 띄운 뒤 다음 모드 (manual = default 다음)"
@@ -1903,7 +1905,7 @@ keys C-u; text "@be"
 wait_for "@beta.txt" || fail "claude가 뜬 뒤에도 @ 경로 창 (CLI 후보)"
 keys Escape; keys Escape; sleep 0.2; keys i; keys C-u
 text "암호는 '바나나'야. 'ok'라고만 답해."; keys Enter
-wait_for "── 턴 끝 ──" || fail "턴이 끝나야 한다 (U-b)"
+wait_for "$TE" || fail "턴이 끝나야 한다 (U-b)"
 for _ in $(seq 1 50); do "$BIN" ls | grep -q "${UB:0:8}.*제목: 암호는" && break; sleep 0.1; done
 "$BIN" ls | grep "${UB:0:8}" | grep -q "제목: 암호는" || fail "첫 질문 뒤 세션 이름이 CLI 제목: $("$BIN" ls)"
 "$BIN" ls | grep "${UB:0:8}" | grep -q "\"암호는" && fail "첫 질문은 이름이 되지 않는다 (로드맵 U-b2): $("$BIN" ls)"
@@ -1933,7 +1935,7 @@ wait_hdr "uc-repo | work*" || fail "머리줄 왼쪽: 세션 폴더 이름 | git
 hdr_has " · ${UC1:0:8}" || fail "오른쪽 끝은 세션 이름 (이름이 없으면 세션 id 8자)"
 has "^porchr · " && fail "porchr 글은 머리줄에 없다"
 keys i; text "암호는 '바나나'야. 'ok'라고만 답해."; keys Enter
-wait_for "── 턴 끝 ──" || fail "턴이 끝나야 한다 (U-c)"
+wait_for "$TE" || fail "턴이 끝나야 한다 (U-c)"
 wait_hdr "[Opus 5.5] | uc-repo | work* | ctx " || fail "맨 앞은 모델 표시 이름 (initialize 답의 models[])"
 header_line | grep -qE '\| ses 9% \(3h[0-9]+m\) \| wk 22% \(3d4h\) \| eff high' || fail "ses·wk와 남은 시간, effort: $(header_line)"
 # 색 (terminal 테마): 12시간 안은 노랑, 그 밖은 흐림, effort high는 노랑
@@ -1942,7 +1944,7 @@ sgr | grep -qF "$(printf '\033[38;5;8m(3d4h)')" || fail "그 밖은 흐리게 (R
 # 턴 끝에 브랜치를 다시 읽는다: 셸에서 커밋한 뒤 턴이 끝나면 * 가 없다 (1분마다 읽기를 기다리지 않는다)
 git -C "$UCDIR" add -A; git -C "$UCDIR" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m b
 keys i; text "암호가 뭐였지? 단어 하나로만 답해."; keys Enter
-wait_count "── 턴 끝 ──" 2 || fail "둘째 턴이 끝나야 한다 (U-c)"
+wait_count "$TE" 2 || fail "둘째 턴이 끝나야 한다 (U-c)"
 wait_hdr "uc-repo | work | ctx" || fail "턴 끝에 브랜치를 다시 읽는다 (커밋해서 * 없음): $(header_line)"
 pass "머리줄: [Opus 5.5] | 폴더 | 브랜치* | ctx | ses·wk(남은 시간·색) | eff, 오른쪽 끝 세션 이름, 턴 끝에 브랜치 다시 읽기"
 # 다른 세션의 턴이 한도를 바꾸면 이 머리줄도 바뀐다 (코어가 모은다)
@@ -2094,7 +2096,7 @@ wait_for "── fork: 세션 ${UF:0:8}에서 fork했다 (Enter) ──" || fail
 has "fork했다: 새 세션" || fail "fork 알림"
 FK="$(python3 -I -c 'import json,os,sys; d=sys.argv[1]; print(next(s for s in os.listdir(d) if json.load(open(os.path.join(d,s,"session.json"))).get("forkedFrom")==sys.argv[2]))' "$PORCHR_STATE_DIR/sessions" "$UF")"
 wait_session "$FK" || fail "보던 화면이 fork한 세션으로: $(header_line)"
-has "› fork할 질문" && fail "fork한 세션에는 porchr 기록이 없다 (첫 질문 때 앞 대화를 이어받아 뜬다)"
+has "❯ fork할 질문" && fail "fork한 세션에는 porchr 기록이 없다 (첫 질문 때 앞 대화를 이어받아 뜬다)"
 keys Space; text "mm"; wait_for "┌ 맥락 보드 0 " || fail "fork한 세션 보드는 비어 있다"
 keys P; wait_for "fork할 질문(fork 앞)에서 가져오기" || fail "보드 P: fork한 앞 세션 보드에서 가져오기 창"
 has "fork 앞에서 정한 것" || fail "앞 세션 항목"
@@ -2102,7 +2104,7 @@ keys Enter; wait_for "1개를 가져왔다" || fail "Enter로 가져온다"
 keys Space; text "mm"; sleep 0.2
 keys C-k; sleep 0.2; keys g g; sleep 0.2; keys Enter
 wait_for "── fork: 세션 ${FK:0:8}로 fork했다 (Enter) ──" || fail "맨 위 줄 Enter로 앞 세션 (끝에 fork한 세션을 가리키는 줄)"
-has "› fork할 질문" || fail "앞 세션에는 앞 대화"
+has "❯ fork할 질문" || fail "앞 세션에는 앞 대화"
 pass "<leader>bf 세션 fork: 보던 화면이 fork한 세션으로, 앞뒤 이어짐 줄 Enter로 오가기, 보드 P로 앞 세션 항목"
 keys Space; text "e"; wait_for "▾ .*ud-here" || fail "트리"
 keys c
@@ -2121,14 +2123,61 @@ wait_for "┌ porchr 밖에서 열려 있다" || fail "이어 가기가 밖에�
 has "pid $UD_SLEEP2" || fail "충돌 창에 코어 글 (pid)"
 keys f
 wait_for "── fork: 세션 ${UA:0:8}에서 fork했다 (Enter) ──" || fail "f: fork한 세션으로"
-wait_for "› 막힌 질문" || fail "막힌 글을 fork한 세션에 보낸다"
-wait_for "── 턴 끝 ──" || fail "fork한 세션의 턴"
+wait_for "❯ 막힌 질문" || fail "막힌 글을 fork한 세션에 보낸다"
+wait_for "$TE" || fail "fork한 세션의 턴"
 kill "$UD_SLEEP2"; wait "$UD_SLEEP2" 2>/dev/null || true
 pass "이어 가기가 막히면(밖에서 열림) 충돌 창 f로 fork해서 그 글을 보낸다"
 keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 unset PORCHR_FAKE_HISTORY
 export PORCHR_STATE_DIR="$STATE_BEFORE_UD"
+
+# --- 대화 창 모양 (로드맵 U-e, porchr#8·porchr#9·porchr-ui#8): 진행 줄은 설정 lang = "ko"여도 영어 하나 `✻ Writing… (Ns · ↓ N tokens) · <키> to stop`
+#     (토큰은 코어 turnChars ÷ 4), 본문과 진행 줄 사이 빈 줄, 턴 끝 줄 `✻ Worked for Ns · done H:MM AM`(흐린 회색 246), 사용자 글 `❯ `와
+#     줄 끝까지 바탕 237(terminal 테마), porchr-nvim <leader>ut로 끝난 도구 블록을 자리 줄 `⋯ 도구 2 숨김`으로 숨기고 다시 보이기 ---
+"$BIN" stop > /dev/null
+printf "$KO" > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/markdown.jsonl" PORCHR_FAKE_DELAY=0.05
+UE1="$("$BIN" new --cwd "$SANDBOX")"
+ui "$UE1" --no-plugins
+text "모양 시험 질문"; keys Enter
+wait_for "$SPIN"' (' || fail "진행 줄: 글리프 + 영어 상태 말 + 괄호 (경과)"
+wait_for "$SPIN"' ([0-9]*s · ↓ [0-9.]*k* tokens) · Ctrl+X to stop' || fail "진행 줄: 받은 글자 수 ÷ 4 토큰 (코어 turnChars), 멈추기 키도 영어"
+screen | grep "$SPIN" | grep -q "생각\|쓰는\|멈추기" && fail "lang = ko여도 진행 줄에 한국어가 없다 (바닥 안내 줄은 lang을 따른다)"
+agent_row=$(line_of "$SPIN")
+[ -z "$(screen | sed -n "$((agent_row - 1))p" | tr -d ' ')" ] || fail "본문과 진행 줄 사이 빈 줄 (Claude Code와 같다)"
+wait_for "${TE}[0-9]*s · done [0-9]*:[0-9][0-9] [AP]M" || fail "턴 끝 줄: Claude Code 모양"
+has "$SPIN" && fail "턴이 끝나면 진행 줄이 없다"
+keys C-q; wait_for "\[ui 끝남\]"
+# 짧은 답으로 사용자 글과 턴 끝 줄을 한 화면에 (위 답은 길어서 사용자 글이 위로 넘어갔다)
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+UE3="$("$BIN" new --cwd "$SANDBOX")"
+ui "$UE3" --no-plugins
+text "모양 시험 질문"; keys Enter
+wait_for "$TE" || fail "턴이 끝나야 한다 (짧은 답)"
+has "❯ 모양 시험 질문" || fail "사용자 글 앞머리 ❯"
+# -N: 줄 끝 공백도 (칠한 바탕을 본다)
+E="$("${TM[@]}" capture-pane -t ui -p -e -N)"
+grep "Worked for" <<<"$E" | grep -q '38;5;246m' || fail "턴 끝 줄은 흐린 회색 246: $(grep "Worked for" <<<"$E" | cat -v)"
+grep "모양 시험 질문" <<<"$E" | grep -q '48;5;237m' || fail "사용자 글 줄 바탕 237: $(grep "모양 시험 질문" <<<"$E" | cat -v)"
+grep "모양 시험 질문" <<<"$E" | grep -q '질문[^ ]* \{20,\}' || fail "사용자 글 바탕은 줄 끝까지: $(grep "모양 시험 질문" <<<"$E" | cat -v)"
+keys C-q; wait_for "\[ui 끝남\]"
+pass "대화 창 모양: 진행 줄 영어 하나·괄호 안 경과와 토큰·본문과 사이 빈 줄, 턴 끝 줄 Claude Code 모양·흐린 회색, 사용자 글 ❯·줄 끝까지 바탕"
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/subagent_image.jsonl" PORCHR_FAKE_DELAY=0.002
+UE2="$("$BIN" new --cwd "$SANDBOX")"
+"$BIN" prompt "$UE2" "서브에이전트로 txt 파일을 읽어 줘" --wait > /dev/null
+ui "$UE2" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (도구 숨기기)"
+wait_for "↳ 서브에이전트" || fail "끝난 도구 블록이 보인다 (서브에이전트 블록)"
+keys Space; text "ut"; wait_for "⋯ 도구 2 숨김" || fail "<leader>ut: 이어진 끝난 도구 둘(Agent·Read)이 자리 줄 하나"
+has "↳ 서브에이전트" && fail "숨기면 도구 블록 줄이 없다"
+has "I opened dot.png" || fail "에이전트 글은 그대로"
+keys Space; text "ut"; wait_for "↳ 서브에이전트" || fail "<leader>ut 다시: 그대로 돌아온다"
+has "도구 2 숨김" && fail "다시 누르면 자리 줄이 없다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+pass "도구 블록 숨기기: <leader>ut로 끝난 도구를 자리 줄 하나로, 다시 누르면 그대로"
 
 UI_TMUX_PASSED=1
 echo "PASS"

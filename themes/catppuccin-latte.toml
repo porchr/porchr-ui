@@ -52,7 +52,11 @@ Yank = { fg = "mantle", bg = "#1cade7" }
 # 부품 이름표
 HeaderText = { fg = "overlay2" }
 HeaderTitle = { link = "HeaderText" }
-UserPrompt = { fg = "sapphire" }
+# 사용자 글은 Claude Code처럼 줄 끝까지 옅은 바탕, 진행 줄의 상태 말은 Claude Code의 주황 쪽 (로드맵 U-e)
+UserPrompt = { fg = "text" }
+UserPromptMark = { fg = "overlay2" }
+UserPromptBg = { bg = "surface0" }
+AgentVerb = { fg = "peach" }
 TreeFolder = { fg = "blue" }
 # 지금 세션은 폴더(blue)·커서(mauve)와 먼 색, 커서 줄은 옅은 바탕
 TreeCurrent = { fg = "peach", bold = true }

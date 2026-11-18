@@ -2217,7 +2217,7 @@ mod tests {
         st.transcript.items = vec![
             Item::User { text: "질문".into(), message_id: None },
             Item::Agent { text: md.into(), message_id: None, open: false },
-            Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true },
+            Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true, took_ms: None, at_ms: None },
         ];
         h.start(&mut st);
         crate::view::screen(&mut st, 60, 30);
@@ -2225,7 +2225,7 @@ mod tests {
         let row = |st: &UiState| st.body.row_of(st.body.cursor());
         let row_starting = |st: &UiState, s: &str| st.body.rows.iter().position(|r| st.body.text()[r.start..].starts_with(s)).unwrap();
         press(&mut h, &mut st, "<C-k>");
-        assert!(at(&st).starts_with("── 턴 끝"), "들어가면 맨 아래 줄: {}", at(&st));
+        assert!(at(&st).starts_with("✻ Worked"), "들어가면 맨 아래 줄: {}", at(&st));
         assert_eq!(st.selected, 2);
         press(&mut h, &mut st, "{");
         assert!(at(&st).starts_with("첫 문단") && st.selected == 1, "{{는 앞 블록 처음");
@@ -2413,7 +2413,7 @@ mod tests {
         let mut st = UiState::new("s".into(), "/".into(), None);
         let agent = |t: &str| Item::Agent { text: t.into(), message_id: None, open: false };
         let user = |t: &str| Item::User { text: t.into(), message_id: None };
-        let end = || Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true };
+        let end = || Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true, took_ms: None, at_ms: None };
         st.transcript.items = vec![
             user("첫 질문 alpha"),
             agent("답 하나 Alpha beta"),
