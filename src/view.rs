@@ -1162,7 +1162,8 @@ fn draw_search_all(f: &mut Frame, area: Rect, s: &mut UiState) {
                 matches: vec![porchr_proto::rpc::SearchSpan { start: 0, end: typed }],
                 ..crate::search_all::seq_hit(&i.session_id, 0)
             };
-            (crate::sessions::label(i), t!("view.search_kind_session").into_owned(), row)
+            // 이름 앞 출처 아이콘 (porchr#10)
+            (crate::sessions::label_with_icon(i), t!("view.search_kind_session").into_owned(), row)
         })
         .collect();
     let n = id_rows.len() + sa.hits.len();
@@ -1178,7 +1179,7 @@ fn draw_search_all(f: &mut Frame, area: Rect, s: &mut UiState) {
         lines.push(Line::styled(truncate(&format!("  {msg}"), inner_w), dim()));
     } else {
         let name_of = |hit: &porchr_proto::rpc::SearchHit| {
-            s.sessions.get(&hit.session_id).map(crate::sessions::label).or_else(|| hit.title.clone()).unwrap_or_else(|| crate::sessions::short(&hit.session_id))
+            s.sessions.get(&hit.session_id).map(crate::sessions::label_with_icon).or_else(|| hit.title.clone()).unwrap_or_else(|| crate::sessions::short(&hit.session_id))
         };
         let rows: Vec<(String, String, &porchr_proto::rpc::SearchHit)> =
             id_rows.iter().map(|(nm, k, h)| (nm.clone(), k.clone(), h)).chain(sa.hits.iter().map(|h| (name_of(h), kind_label(h), h))).collect();
@@ -4952,6 +4953,11 @@ mod tests {
         let hit = scr.lines().position(|l| l.contains("bbbb를 적은 글")).expect("기록 결과도 아래에");
         assert!(first < hit, "세션 줄이 기록 결과보다 위: {scr}");
         assert!(scr.contains("1/2"), "수는 세션 줄까지: {scr}");
+        // 이름 앞 출처 아이콘 (porchr#10): 세션 줄과 기록 결과의 세션 이름
+        s.sessions.list[1].forked_from = Some(s.session_id.clone());
+        s.sessions.list[0].adopted_from = Some(porchr_proto::AdoptedFrom { agent_session_id: "dddd".into(), fork: false, title: None });
+        let scr = screen(&mut s, 100, 24);
+        assert!(scr.contains("⑂ 다른 일") && scr.contains("⤷ 지금 세션"), "세션 줄과 기록 결과의 세션 이름: {scr}");
         // 찾은 앞자리를 칠한다
         let mut t = Terminal::new(TestBackend::new(100, 24)).unwrap();
         t.draw(|f| draw(f, &mut s)).unwrap();
