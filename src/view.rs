@@ -1108,7 +1108,10 @@ fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
     // 터미널 커서: 거르기 칸 (한글 조합 자리). 거르기 줄이 없으면 커서 줄의 ❯ 자리 (안 정하면 아래 창이 정한 자리에 커서가 남는다)
     if filter_rows > 0 {
         f.set_cursor_position(Position::new(rect.x + 2 + prompt_w + str_width(&filter) as u16, rect.y + 1));
-    } else if !rows.is_empty() {
+    } else if rows.is_empty() {
+        // 줄이 없으면 빈 창 글 줄 (검토 N1)
+        f.set_cursor_position(Position::new(rect.x + 2, rect.y + 1));
+    } else {
         let above: usize = rows.iter().enumerate().skip(l.top).take(cursor.saturating_sub(l.top)).map(|(i, r)| render(i, r).len()).sum();
         f.set_cursor_position(Position::new(rect.x + 2, rect.y + 1 + above.min(list_h.saturating_sub(1)) as u16));
     }
@@ -1681,11 +1684,13 @@ pub(crate) fn permission_badge(mode: &str) -> (String, Hl) {
 /// 머리줄 (로드맵 U-c, porchr-ui#9): 왼쪽은 에이전트 값(사용자 Claude Code 상태줄 모양), 오른쪽은 porchr 것과 세션 이름.
 /// 턴 진행·답 대기·다른 세션 답 대기·MCP 연결 중은 에이전트 줄에 있다 (ADR-0017). 세션 id 전체·로그인은 세션 정보 창(`session.info`)에.
 /// 이름은 이름 앞 출처 아이콘(⑂ ⤷, porchr#10)과 이름(없으면 비운다: id는 오른쪽 조각에 늘 있다). 좁으면 이름이 먼저 준다:
-/// 남는 칸이 있으면 30칸까지, 모자라면 8칸까지 줄고, 그래도 모자라 권한·id·상태(keep 9 이상)까지 빼야 하면 이름을 먼저 뺀다
+/// 남는 칸이 있으면 30칸까지, 모자라면 8칸까지 줄고, 그래도 모자라 권한·id·상태(keep 9 이상)까지 빼야 하면 이름을 먼저 뺀다.
+/// 그 뒤 다른 조각(권한 등)까지 빠져 3칸 이상 남으면 이름이 그 칸을 쓴다: 세션 id와 상태가 아직 보일 때만 (id는 남는다)
 fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
     let width = area.width as usize;
     let mut left = header_left(s, crate::usage::now_secs());
     let mut right = header_right(s);
+    let st_name = s.transcript.status.state.unwrap_or(SessionState::Idle).name();
     let info = s.sessions.get(&s.session_id);
     let icon = info.and_then(crate::sessions::origin_icon);
     let title = info.and_then(|i| i.title.clone()).unwrap_or_default();
@@ -1727,10 +1732,13 @@ fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
             (None, None) => break,
         }
     }
-    // 이름 칸: 남는 칸(30칸까지). 줄이기에서 이름을 뺐어도(name_min 0) 그 뒤 다른 조각을 빼서 칸이 남았으면 쓴다 (3칸부터)
+    // 이름 칸: 남는 칸(30칸까지). 줄이기에서 이름을 뺐어도(name_min 0) 그 뒤 다른 조각을 빼서 칸이 남았으면 쓴다 (3칸부터). 다만 세션 id나
+    // 상태까지 빠졌으면 쓰지 않는다: 이름이 id보다 오래 남지 않게 (검토 N2)
+    let kept = |text: &str| right.iter().any(|p| p.spans.iter().any(|sp| sp.content == text));
+    let id_and_state = kept(&crate::sessions::short(&s.session_id)) && kept(st_name);
     let sep = if right.is_empty() { 0 } else { RSEP };
     let room = width.saturating_sub(total(&left, &right, 0) + sep).min(30).max(name_min);
-    let room = if room < name_w.min(3) { 0 } else { room };
+    let room = if room < name_w.min(3) || (name_min == 0 && !id_and_state) { 0 } else { room };
     let sep_l = || Span::styled(" | ", hl(Hl::HeaderText));
     let sep_r = || Span::styled(" · ", dim());
     let mut lspans = vec![];
@@ -3959,7 +3967,7 @@ mod tests {
         s.usage.update(AgentUsage { agent: "claude".into(), rate_limit: usage("rejected"), ts: 2, session_id: "bbbbbbbb-2".into() });
         t.draw(|f| draw(f, &mut s)).unwrap();
         assert_eq!(color_of(&t, "ses 9%"), crate::theme::hl(Hl::HeaderAlert).fg.unwrap());
-        // 좁으면: 폴더 → 브랜치 → effort → 남은 시간 괄호 … 차례로 빠지고, 상태·세션 이름(8칸까지)은 남는다
+        // 좁으면: 폴더 → 브랜치 → effort → 남은 시간 괄호 … 차례로 빠지고, 권한·id·상태·세션 이름(8칸까지)은 남는다 (이 폭에서는)
         let narrow = screen(&mut s, 80, 10);
         let (_, h) = header_of(&narrow, "지금 세션");
         assert!(!h.contains("sandbox") && !h.contains("main*") && !h.contains("eff") && h.contains("[Opus 5.5] | ctx 3% | ses 9%"), "{h}");
@@ -4798,7 +4806,7 @@ mod tests {
             let mut t = Terminal::new(TestBackend::new(w, 10)).unwrap();
             t.draw(|f| draw(f, &mut s)).unwrap();
             let scr = screen(&mut s, w, 10);
-            let Some(line) = scr.lines().filter(|l| l.contains(" · idle")).last() else { continue };
+            let Some(line) = scr.lines().rfind(|l| l.contains(" · idle")) else { continue };
             if !line.contains("아주") {
                 // 왼쪽·오른쪽 사이 2칸 + 가름점 3칸 + 이름 3칸이 남으면 빈칸이 8칸 넘게 이어진다
                 let run = line.trim_end().split(|c| c != ' ').map(str::len).max().unwrap_or(0);
@@ -4806,6 +4814,16 @@ mod tests {
             }
         }
         s.transcript.status.model = None;
+        // 연결이 끊겨 조각이 많아도 이름은 세션 id·상태보다 오래 남지 않는다 (검토 N2)
+        s.connected = false;
+        for w in 18..=120u16 {
+            let scr = screen(&mut s, w, 10);
+            let Some(line) = scr.lines().rfind(|l| l.contains("[코어와 연결 끊김]")) else { continue };
+            if line.contains("아주") {
+                assert!(line.contains("9da9b80e") && line.contains("idle"), "{w}칸: 이름이 id·상태보다 오래 남았다: [{line}]");
+            }
+        }
+        s.connected = true;
         // 모드를 모르면(아직 띄우지 않았고 CLI 설정을 따른다) 글리프 없이 id부터
         s.transcript.status.permission_mode = None;
         s.requested_mode = None;
@@ -5403,6 +5421,16 @@ mod tests {
         s.overlay_key(&k('ㄱ'));
         assert!(s.list.is_none() && s.rename.is_some(), "ㄱ = r");
         // 영어 출처 줄 이름은 앞 칸(28칸)에 다 들어간다 (검토 R3)
+        // 줄이 없는 창(받은 값이 없는 구독 사용량)도 커서는 그 창 안 (검토 N1)
+        s.rename = None;
+        (s.transcript.status.rate_limit, s.usage) = (None, Default::default());
+        s.open_usage();
+        let mut t = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        let p = t.get_cursor_position().unwrap();
+        let scr = screen(&mut s, 120, 30);
+        assert!(scr.lines().nth(p.y as usize).is_some_and(|l| l.contains("구독 사용량") || l.contains("받은 사용량")), "빈 창 글 줄: {p:?}\n{scr}");
+        s.list = None;
         let wide = t!("session_edit.adopted_fork_from", locale = "en", agent = "Claude").into_owned();
         assert!(wide.starts_with("Fork-adopted"), "{wide}");
         assert!(UnicodeWidthStr::width(wide.as_str()) <= 28, "{wide}");
