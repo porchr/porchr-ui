@@ -2188,8 +2188,9 @@ pass "도구 블록 숨기기: <leader>ut로 끝난 도구를 자리 줄 하나�
 #     세션 정보 창의 출처 줄 (이어받은·fork로 이어받은 Claude 세션, fork한 앞 세션, fork해 간 세션) ---
 "$BIN" stop > /dev/null
 STATE_BEFORE_UF="$PORCHR_STATE_DIR"
-export PORCHR_STATE_DIR="$TMP/state-uf"; answered
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002 PORCHR_FAKE_TITLES=1 PORCHR_FAKE_HISTORY=1
+# 처음 실행 답은 auto로 (앞 장면들이 고른 답과 상관없이: 첫 턴 뒤 머리줄이 ⏵⏵ auto). porchr setup이 코어를 띄우니 환경을 먼저 정한다
+export PORCHR_STATE_DIR="$TMP/state-uf"; "$BIN" setup --permission-mode auto > /dev/null
 # 트리는 porchr-ui를 띄운 폴더($SANDBOX) 아래만 보인다 (porchr.opt.tree_scope 기본)
 mkdir -p "$SANDBOX/uf-here"; UFDIR="$(cd "$SANDBOX/uf-here" && pwd -P)"
 # 이 장면만 돌려도 되게 (porchr-nvim 사본은 앞 장면 "porchr-nvim"이 만든다)
