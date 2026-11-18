@@ -813,7 +813,10 @@ impl UiState {
         st.tree.current = Some(info.session_id.clone());
         // 보드 창(열림·폭·접은 칸)은 그대로, 보드 내용은 새 세션 것을 코어에서 읽는다 (app.rs)
         st.board_pane = std::mem::take(&mut self.board_pane);
+        // 창 저장소(자리·폭)는 그대로, 대화 창·입력창의 맨 위 줄은 새 세션의 글로 다시 (트리·보드는 세션과 상관없어 그대로)
         st.wins = std::mem::take(&mut self.wins);
+        st.wins.view_mut(WinName::TRANSCRIPT).top = 0;
+        st.wins.view_mut(WinName::INPUT).top = 0;
         st.compat = self.compat.clone();
         st.usage = std::mem::take(&mut self.usage);
         st.git_branch = std::mem::take(&mut self.git_branch);
@@ -1553,7 +1556,10 @@ impl UiState {
         let nav = crate::view::nav_layout(self);
         match self.wins.neighbor(&nav, self.focus, side, &|w| self.usable(w) == w) {
             Some(WinName::PERMISSION) => {
-                self.prev_focus = self.focus;
+                // 답 창에서 나가면 돌아갈 창 (Esc). 곁 창(트리·보드)에서 들어오면 그 앞의 것을 그대로 둔다 (곁 창을 나가는 길이었다)
+                if !matches!(self.focus, WinName::TREE | WinName::BOARD) {
+                    self.prev_focus = self.focus;
+                }
                 self.set_focus(WinName::PERMISSION);
                 None
             }
@@ -2182,6 +2188,34 @@ mod tests {
         s.ask_settle = Duration::ZERO;
         s
     }
+    /// 세션을 바꾸면 대화 창·입력창의 맨 위 줄은 새 세션 것으로 (검토 R4: 창 저장소는 넘기지만 맨 위 줄은 앞 세션 글의 자리다)
+    #[test]
+    fn session_switch_resets_transcript_and_input_tops() {
+        let mut s = fresh();
+        s.wins.view_mut(WinName::INPUT).top = 28;
+        s.wins.view_mut(WinName::TRANSCRIPT).top = 50;
+        s.wins.view_mut(WinName::TREE).top = 3;
+        let info = crate::sessions::tests::info("b", porchr_proto::SessionState::Idle, 1, 1);
+        let t = s.for_session(&info);
+        assert_eq!((t.input_view().top, t.body_view().top, t.wins.view(WinName::TREE).top), (0, 0, 3));
+    }
+
+    /// 곁 창(트리)에서 Ctrl+l로 답 창에 들어가도 답 창에서 나갈 때 돌아갈 창은 그 앞의 것 (검토 R5: 옛 동작과 같게)
+    #[test]
+    fn entering_the_ask_from_the_tree_keeps_where_esc_returns() {
+        let mut s = fresh();
+        up_to_first_permission(&mut s);
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 30)).unwrap();
+        s.set_focus(WinName::INPUT);
+        s.set_focus(WinName::PERMISSION);
+        s.prev_focus = WinName::INPUT;
+        s.set_focus(WinName::TREE);
+        t.draw(|f| crate::view::draw(f, &mut s)).unwrap();
+        assert_eq!(s.handle(Action::WindowRight), None);
+        assert_eq!(s.focus, WinName::PERMISSION, "트리 오른쪽은 들어오기 전 창 (답 창)");
+        assert_eq!(s.prev_focus, WinName::INPUT, "Esc는 트리가 아니라 그 앞의 입력창으로");
+    }
+
     fn up_to_first_permission(s: &mut UiState) {
         for ev in fixture("permission") {
             let stop = ev.kind == "permission_request";

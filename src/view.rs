@@ -132,10 +132,16 @@ pub(crate) fn builtin_layout(s: &UiState, screen: Rect) -> crate::layout::Node {
             .max(Pct(INPUT_AREA_MAX_PERCENT as u16)),
     );
     col.push(Node::win(W::FOOTER).size(Cells(1)));
+    // 붙은 트리는 가운데 칸 40칸을, 붙은 보드는 그 나머지에서 20칸을 남긴다 (`tree_width` 옵션이 아주 클 때. 떠 있으면 제 폭)
+    let (tree_float, board_float) = (s.tree_floating(), s.board_floating());
+    let tw = tree_width(s, screen.width);
+    let tree_w = if tree_float { tw } else { tw.min(screen.width.saturating_sub(40)) };
+    let rest = if s.tree.open && !tree_float { screen.width.saturating_sub(tree_w) } else { screen.width };
+    let board_w = if board_float { s.board_pane.width } else { s.board_pane.width.min(rest.saturating_sub(20)) };
     Node::row(vec![
-        Node::win(W::TREE).size(Cells(tree_width(s, screen.width))).min(Cells(16)).float_if(s.tree_floating()),
+        Node::win(W::TREE).size(Cells(tree_w)).min(Cells(16)).float_if(tree_float),
         Node::col(col).min(Cells(40)),
-        Node::win(W::BOARD).size(Cells(s.board_pane.width)).min(Cells(20)).float_if(s.board_floating()),
+        Node::win(W::BOARD).size(Cells(board_w)).min(Cells(20)).float_if(board_float),
     ])
 }
 
@@ -235,7 +241,8 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     let mut q = BuiltinWins::new(s);
     let placed = crate::layout::resolve(&root, full, &mut q, crate::layout::Mode::Draw);
     let BuiltinWins { input: input_lines, ask, tasks: tasks_lines, .. } = q;
-    let at = |w: W| placed.iter().find(|p| p.name == w);
+    // 0칸 창은 그리지 않는다 (아주 낮은 화면에서 잘려 나간 창)
+    let at = |w: W| placed.iter().find(|p| p.name == w && p.rect.area() > 0);
     let rect = |w: W| at(w).map(|p| p.rect).unwrap_or_default();
     let docked = |w: W| at(w).filter(|p| !p.floating).map(|p| p.rect);
     // 입력창 글 폭은 가운데 칸 폭으로 (입력창이 숨어 있어도: 보이면 바로 그 폭으로 움직인다)
@@ -260,7 +267,9 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         _ => None,
     };
     let header = rect(W::HEADER);
-    draw_header(f, header, s);
+    if header.area() > 0 {
+        draw_header(f, header, s);
+    }
     if !tasks_lines.is_empty() {
         f.render_widget(Paragraph::new(tasks_lines), rect(W::TASKS));
     }
@@ -289,7 +298,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         draw_footer(f, r, s);
     }
     // 찾기 줄은 머리줄 자리에 (vim 명령줄 자리, LazyVim noice bottom_search). 터미널 커서도 여기로 (한글 조합 글자가 여기에 그려진다)
-    if s.cmdline.is_some() {
+    if s.cmdline.is_some() && header.area() > 0 {
         draw_cmdline(f, header, s);
     }
     // 떠 있는 창: 트리(좁을 때, 왼쪽) → 보드(좁을 때, 오른쪽) → which-key(아래 오른쪽) → 고르기·목록 창(가운데) → 확인 창 → 알림(위 오른쪽)
@@ -6365,6 +6374,39 @@ mod tests {
         s.handle(Action::TreeToggle);
         let scr = screen(&mut s, 30, 6);
         assert!(s.tree_floating() && s.tree_visible(), "{scr}");
+    }
+
+    /// 아주 낮고 좁은 화면에서도 버퍼 밖을 그리지 않는다 (로드맵 UP-2a1 검토 R1: 고정 크기·입력창 3줄이 화면보다 크면 자리를 화면 안으로 자른다)
+    #[test]
+    fn tiny_screens_do_not_draw_outside() {
+        for name in ["multiturn", "permission"] {
+            for footer in [false, true] {
+                for focus in [WinName::INPUT, WinName::TRANSCRIPT, WinName::PERMISSION] {
+                    for (w, h) in [(1u16, 1u16), (20, 2), (80, 3), (80, 4), (120, 5), (131, 6), (80, 7), (101, 8), (30, 1)] {
+                        let mut s = state_with(name, name == "permission");
+                        s.footer = footer;
+                        s.focus = if s.usable(focus) == focus { focus } else { WinName::INPUT };
+                        s.input.insert_str(&"줄\n".repeat(40));
+                        screen(&mut s, w, h);
+                        screen(&mut s, w, h);
+                    }
+                }
+            }
+        }
+    }
+
+    /// 붙은 트리는 가운데 칸 40칸을 남긴다 (검토 R2: `porchr.opt.tree_width`가 61~80이고 화면이 100~119칸일 때)
+    #[test]
+    fn wide_tree_option_leaves_forty_columns() {
+        let mut s = state_with("multiturn", false);
+        s.tree.width = 80;
+        s.open_tree();
+        let scr = screen(&mut s, 100, 30);
+        let first = scr.lines().next().unwrap();
+        assert_eq!(first.find('┐').map(|i| str_width(&first[..i]) + 1), Some(60), "트리는 60칸\n{scr}");
+        assert_eq!(s.body_view().width, 40 - 2, "가운데 칸 40 (블록 여백 2)");
+        let _ = screen(&mut s, 119, 30);
+        assert_eq!(s.body_view().width, 40 - 2);
     }
 
     #[test]

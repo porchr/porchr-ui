@@ -119,8 +119,8 @@ pub trait Query {
 pub enum Mode {
     /// 그릴 자리
     Draw,
-    /// 창 이동의 기하: 떠 있는 창도 붙었을 때의 자리, 남은 것 마디도 `min`까지는, 내용 크기는 남은 칸으로 자르지 않는다
-    /// (좁고 낮아도 창끼리 겹치거나 0칸이 되지 않게. 화면 밖으로 나가도 된다)
+    /// 창 이동의 기하: 떠 있는 창도 붙었을 때의 자리, 남은 것 마디도 `min`까지는 (좁아도 창끼리 겹치지 않게.
+    /// 아주 낮은 화면에서 0칸이 되지 않게 넉넉한 화면에서 푼다: `view::nav_layout`)
     Nav,
 }
 
@@ -135,7 +135,7 @@ pub struct Placed {
 pub fn resolve(root: &Node, area: Rect, q: &mut dyn Query, mode: Mode) -> Vec<Placed> {
     let mut out = vec![];
     let mut floats = vec![];
-    place(root, area, q, mode, &mut out, &mut floats);
+    place(root, area, q, mode, true, &mut out, &mut floats);
     out.extend(floats);
     out
 }
@@ -185,8 +185,9 @@ fn floor_of(n: &Node, want: u16, parent: u16) -> u16 {
     n.min.and_then(|m| m.cells(parent)).unwrap_or(0).min(want)
 }
 
-/// 나누기 마디 하나를 푼다
-fn place(n: &Node, rect: Rect, q: &mut dyn Query, mode: Mode, out: &mut Vec<Placed>, floats: &mut Vec<Placed>) {
+/// 나누기 마디 하나를 푼다. `clip`이면 안 마디를 이 마디 자리 안으로 자른다 (고정 크기·min이 남은 칸보다 클 때: 아주 낮은 화면에서
+/// 머리줄이 화면 밖에, 진행 줄이 0줄인 대화 칸 밖에 놓이지 않게). 크기를 재 볼 때(`measure`)만 자르지 않는다
+fn place(n: &Node, rect: Rect, q: &mut dyn Query, mode: Mode, clip: bool, out: &mut Vec<Placed>, floats: &mut Vec<Placed>) {
     let (d, ch) = match &n.kind {
         Kind::Win(w) => {
             out.push(Placed { name: *w, rect, floating: false });
@@ -232,8 +233,7 @@ fn place(n: &Node, rect: Rect, q: &mut dyn Query, mode: Mode, out: &mut Vec<Plac
             Some(Size::Content) => {
                 let want = content_of(c, d, cross, q, mode);
                 let cap = c.max.iter().filter_map(|m| m.cells(main)).max().unwrap_or(u16::MAX);
-                // 창 이동의 기하에서는 남은 칸으로 자르지 않는다 (아주 낮은 화면에서도 0줄이 되어 건너뛰지 않게)
-                let avail = if mode == Mode::Nav { u16::MAX } else { main.saturating_sub(used).saturating_sub(grow_min) };
+                let avail = main.saturating_sub(used).saturating_sub(grow_min);
                 let s = want.min(cap).min(avail).max(floor_of(c, want, main));
                 // 크기가 정해진 나누기 마디는 안 마디를 놓아 본 크기 (안에서 min이 이기면 정한 것보다 클 수 있다)
                 if let Kind::Split(..) = c.kind {
@@ -282,7 +282,7 @@ fn place(n: &Node, rect: Rect, q: &mut dyn Query, mode: Mode, out: &mut Vec<Plac
         let Some(s) = sizes[i] else { continue };
         let r = sub_rect(rect, d, at, s);
         at = at.saturating_add(s);
-        place(c, r, q, mode, out, floats);
+        place(c, if clip { clip_to(r, rect) } else { r }, q, mode, clip, out, floats);
     }
     // 5. 떠 있는 창 (Draw만): 포커스가 있을 때만
     if mode == Mode::Draw {
@@ -309,9 +309,16 @@ fn place(n: &Node, rect: Rect, q: &mut dyn Query, mode: Mode, out: &mut Vec<Plac
 /// 나누기 마디를 `rect`에 놓아 보고 실제로 쓴 칸 (안 마디의 min이 이기면 rect보다 크다)
 fn measure(n: &Node, rect: Rect, q: &mut dyn Query, mode: Mode, out: &mut Vec<Placed>, floats: &mut Vec<Placed>) -> u16 {
     let Kind::Split(d, _) = n.kind else { return 0 };
-    place(n, rect, q, mode, out, floats);
+    place(n, rect, q, mode, false, out, floats);
     let start = if d == Dir::Col { rect.y } else { rect.x };
-    out.iter().map(|p| if d == Dir::Col { p.rect.y + p.rect.height } else { p.rect.x + p.rect.width }).max().map(|e| e.saturating_sub(start)).unwrap_or(0)
+    out.iter().map(|p| if d == Dir::Col { p.rect.y.saturating_add(p.rect.height) } else { p.rect.x.saturating_add(p.rect.width) }).max().map(|e| e.saturating_sub(start)).unwrap_or(0)
+}
+
+/// `r`을 `to` 안으로 자른다 (밖이면 0칸, 자리는 `to`의 끝)
+fn clip_to(r: Rect, to: Rect) -> Rect {
+    let x = r.x.clamp(to.x, to.right());
+    let y = r.y.clamp(to.y, to.bottom());
+    Rect { x, y, width: r.right().min(to.right()).saturating_sub(x), height: r.bottom().min(to.bottom()).saturating_sub(y) }
 }
 
 fn sub_rect(r: Rect, d: Dir, at: u16, len: u16) -> Rect {
@@ -341,10 +348,10 @@ pub fn neighbor(wins: &[(WinName, Rect)], from: WinName, side: Side, prefer: &dy
             continue;
         }
         let (ok, edge, ov) = match side {
-            Side::Left => (r.x + r.width <= a.x, u16::MAX - (r.x + r.width), overlap(a.y, a.y + a.height, r.y, r.y + r.height)),
-            Side::Right => (r.x >= a.x + a.width, r.x, overlap(a.y, a.y + a.height, r.y, r.y + r.height)),
-            Side::Up => (r.y + r.height <= a.y, u16::MAX - (r.y + r.height), overlap(a.x, a.x + a.width, r.x, r.x + r.width)),
-            Side::Down => (r.y >= a.y + a.height, r.y, overlap(a.x, a.x + a.width, r.x, r.x + r.width)),
+            Side::Left => (r.right() <= a.x, u16::MAX - r.right(), overlap(a.y, a.bottom(), r.y, r.bottom())),
+            Side::Right => (r.x >= a.right(), r.x, overlap(a.y, a.bottom(), r.y, r.bottom())),
+            Side::Up => (r.bottom() <= a.y, u16::MAX - r.bottom(), overlap(a.x, a.right(), r.x, r.right())),
+            Side::Down => (r.y >= a.bottom(), r.y, overlap(a.x, a.right(), r.x, r.right())),
         };
         if ok && ov > 0 {
             best.push((*n, edge, ov));
@@ -482,10 +489,29 @@ mod tests {
         assert_eq!(p.last().map(|x| (x.name, x.rect, x.floating)), Some((WinName::TREE, Rect::new(0, 0, 32, 20), true)), "왼쪽 가장자리에 떠서 맨 뒤에 그린다");
         let p = resolve(&tree_float(true), Rect::new(0, 0, 30, 20), &mut q, Mode::Draw);
         assert_eq!(at(&p, WinName::TREE), Some((0, 0, 26, 20)), "좁으면 화면 - 4, 적어도 min");
-        // 이동 기하에서는 붙은 자리 (좁아도 남은 것은 min까지)
+        // 이동 기하에서는 붙은 자리, 남은 것은 min까지 (화면 안으로는 자른다: view::nav_layout은 넉넉한 화면에서 푼다)
         let p = resolve(&tree_float(true), Rect::new(0, 0, 60, 20), &mut q, Mode::Nav);
         assert_eq!(at(&p, WinName::TREE), Some((0, 0, 32, 20)));
-        assert_eq!(at(&p, WinName::TRANSCRIPT).map(|r| (r.0, r.2)), Some((32, 40)));
+        assert_eq!(at(&p, WinName::TRANSCRIPT).map(|r| (r.0, r.2)), Some((32, 28)));
+        let p = resolve(&tree_float(true), Rect::new(0, 0, 400, 20), &mut q, Mode::Nav);
+        assert_eq!(at(&p, WinName::TRANSCRIPT).map(|r| (r.0, r.2)), Some((32, 368)));
+    }
+
+    /// 아주 큰 내용 크기(65,535줄 넘는 입력)도 넘치지 않는다 (검토 R6)
+    #[test]
+    fn huge_content_does_not_overflow() {
+        let mut q = q(&[(WinName::INPUT, u16::MAX), (WinName::TASKS, u16::MAX), (WinName::PERMISSION, u16::MAX)]);
+        for mode in [Mode::Draw, Mode::Nav] {
+            let p = resolve(&screen_like(1, true), Rect::new(0, 0, 400, 100), &mut q, mode);
+            assert!(p.iter().all(|x| x.rect.bottom() <= 100 && x.rect.right() <= 400), "{p:?}");
+            let wins: Vec<(WinName, Rect)> = p.iter().map(|x| (x.name, x.rect)).collect();
+            for side in [Side::Left, Side::Right, Side::Up, Side::Down] {
+                let _ = neighbor(&wins, WinName::INPUT, side, &|_| 0);
+            }
+        }
+        // 화면보다 큰 고정 크기는 화면 안으로 잘린다 (높이 1: 머리줄도 화면 안)
+        let p = resolve(&screen_like(1, true), Rect::new(0, 0, 200, 1), &mut q, Mode::Draw);
+        assert!(p.iter().all(|x| x.rect.bottom() <= 1), "{p:?}");
     }
 
     #[test]
