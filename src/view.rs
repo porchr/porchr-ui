@@ -1616,7 +1616,8 @@ fn header_left(s: &UiState, now: u64) -> Vec<HeaderPart> {
     v
 }
 
-/// 머리줄 오른쪽 (porchr 것): 찾은 결과·버전 차이·끊김, 권한 모드 · 상태 · sub · 흐름 단계 · 세션 이름(남는 칸, 맨 오른쪽)
+/// 머리줄 오른쪽 (porchr 것): 찾은 결과·버전 차이·끊김, 권한 모드 · 세션 id · 상태 · sub · 흐름 단계. 세션 이름(남는 칸, 맨 오른쪽)은
+/// `draw_header`가 붙인다
 fn header_right(s: &UiState) -> Vec<HeaderPart> {
     let st = &s.transcript.status;
     let mut v = vec![];
@@ -1720,13 +1721,10 @@ fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
             (None, None) => break,
         }
     }
-    // 이름 칸: 남는 칸(30칸까지). 줄이기에서 뺐으면(name_min 0) 남는 칸이 없다
-    let room = if name_min == 0 && name_w > name_min {
-        0
-    } else {
-        let sep = if right.is_empty() { 0 } else { RSEP };
-        width.saturating_sub(total(&left, &right, 0) + sep).min(30).max(name_min)
-    };
+    // 이름 칸: 남는 칸(30칸까지). 줄이기에서 이름을 뺐어도(name_min 0) 그 뒤 다른 조각을 빼서 칸이 남았으면 쓴다 (3칸부터)
+    let sep = if right.is_empty() { 0 } else { RSEP };
+    let room = width.saturating_sub(total(&left, &right, 0) + sep).min(30).max(name_min);
+    let room = if room < name_w.min(3) { 0 } else { room };
     let sep_l = || Span::styled(" | ", hl(Hl::HeaderText));
     let sep_r = || Span::styled(" · ", dim());
     let mut lspans = vec![];
@@ -1749,11 +1747,10 @@ fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
             rspans.push(sep_r());
         }
         let mut name = String::new();
+        // 아이콘 뒤에는 이름이 없어도 빈칸 (name_w가 그 칸을 센다)
         if let Some(ic) = icon.filter(|_| room >= icon_w) {
             name.push_str(ic);
-            if !title.is_empty() {
-                name.push(' ');
-            }
+            name.push(' ');
         }
         name.push_str(&truncate(&title, room.saturating_sub(str_width(&name))));
         rspans.push(Span::styled(name, dim()));
@@ -3504,7 +3501,7 @@ mod tests {
         s.apply_event(&raw(seq, body));
     }
 
-    /// 머리줄 (줄 번호, 줄): 오른쪽 끝이 ` · <세션 이름>` (로드맵 U-c. 이름이 없으면 세션 id 8자). 마지막에 나온 줄
+    /// 머리줄 (줄 번호, 줄): ` · <label>`이 든 마지막 줄 (세션 이름, 또는 이름 칸이 비었을 때 권한 모드 뒤의 세션 id 8자, porchr-ui#9)
     fn header_of<'a>(scr: &'a str, label: &str) -> (usize, &'a str) {
         let mark = format!(" · {label}");
         scr.lines().enumerate().filter(|(_, l)| l.contains(&mark)).last().unwrap_or_else(|| panic!("머리줄({label})이 없다\n{scr}"))
@@ -4789,6 +4786,20 @@ mod tests {
         assert!(narrow.contains("⏵⏵ auto · 9da9b80e · idle · 아주") && name_part.ends_with('…') && UnicodeWidthStr::width(name_part) <= 12, "남는 칸만큼 (40 - 권한·id·상태 28): {narrow}");
         let (tight, _, _) = header(&mut s, 28);
         assert!(tight.trim_end().ends_with("⏵⏵ auto · 9da9b80e · idle") && !tight.contains("아주"), "이름부터 빠지고 id는 남는다: {tight}");
+        // 이름을 뺀 뒤 다른 조각까지 빼서 칸이 남으면 이름이 그 칸을 쓴다 (검토 R8a): 이름이 없으면 빈칸은 가름점 + 3칸보다 적다
+        s.transcript.status.model = Some("claude-opus-5-5".into());
+        for w in 24..=90u16 {
+            let mut t = Terminal::new(TestBackend::new(w, 10)).unwrap();
+            t.draw(|f| draw(f, &mut s)).unwrap();
+            let scr = screen(&mut s, w, 10);
+            let Some(line) = scr.lines().filter(|l| l.contains(" · idle")).last() else { continue };
+            if !line.contains("아주") {
+                // 왼쪽·오른쪽 사이 2칸 + 가름점 3칸 + 이름 3칸이 남으면 빈칸이 8칸 넘게 이어진다
+                let run = line.trim_end().split(|c| c != ' ').map(str::len).max().unwrap_or(0);
+                assert!(run < 2 + 3 + 3, "{w}칸: 남는 칸이 있는데 이름이 없다: [{line}]");
+            }
+        }
+        s.transcript.status.model = None;
         // 모드를 모르면(아직 띄우지 않았고 CLI 설정을 따른다) 글리프 없이 id부터
         s.transcript.status.permission_mode = None;
         s.requested_mode = None;
