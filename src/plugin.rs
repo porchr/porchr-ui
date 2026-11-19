@@ -403,6 +403,11 @@ pub struct PluginHost {
     started: bool,
     /// `porchr.on_ui`에 마지막으로 알린 (모드, 포커스). None이면 아직 한 번도 알리지 않았다
     ui_last: Option<(Option<String>, WinName)>,
+    /// `on_ui`의 resize·session·win·cursor에 마지막으로 알린 것 (화면 크기, 보는 세션, Lua 창마다 글 칸 크기·커서 줄)
+    ui_screen: Option<(u16, u16)>,
+    ui_session: Option<String>,
+    ui_wins: HashMap<WinName, (usize, usize)>,
+    ui_cursors: HashMap<WinName, usize>,
     /// 읽은 플러그인 이름 (알림용)
     pub loaded: Vec<String>,
     /// `porchr.opt.theme`, `porchr.opt.icons` (main.rs가 설정 파일 다음으로 본다)
@@ -411,7 +416,7 @@ pub struct PluginHost {
 }
 
 /// `porchr.on_ui`가 받는 종류
-const UI_KINDS: &[&str] = &["mode", "focus"];
+const UI_KINDS: &[&str] = &["mode", "focus", "win", "cursor", "resize", "session"];
 
 fn rt(msg: impl Into<String>) -> mlua::Error {
     mlua::Error::RuntimeError(msg.into())
@@ -537,6 +542,10 @@ impl PluginHost {
             hide_tools,
             started: false,
             ui_last: None,
+            ui_screen: None,
+            ui_session: None,
+            ui_wins: HashMap::new(),
+            ui_cursors: HashMap::new(),
             loaded,
             theme,
             icons,
@@ -1657,10 +1666,13 @@ impl PluginHost {
     /// (main.rs 루프 한 곳: 그사이 여러 번 바뀌어도 끝 모양 한 번. `$EDITOR`가 떠 있는 동안은 루프가 돌지 않아 부르지 않는다, 검토 R1). 처음 부를 때는 지금 모양을 `from = nil`로 알린다.
     /// 구독한 때의 지난 이벤트를 다시 받는 동안(`replay_seq`까지)은 부르지 않는다: 지난 권한 요청마다 답 창이 열렸다 닫히지 않게
     pub fn fire_ui(&mut self, st: &mut UiState, screen: ratatui::layout::Rect) -> Vec<Effect> {
-        let mut effects = self.prepare_layout(st, screen);
-        // 핸들러가 모드·포커스를 바꾸면(porchr.mode.set) 그것도 알린다. 서로 바꾸며 끝없이 돌지 않게 네 번까지
+        let mut effects = vec![];
+        // 고리 한 번 (2-7): 배치 함수 → 배치를 풀어 Lua 창의 크기를 적는다 → on_ui → 그리기. 핸들러가 바꾼 것(모드·포커스·창 열기·
+        // 줄 채우기)도 다시 풀어 알린다. 서로 바꾸며 끝없이 돌지 않게 네 번까지
         for _ in 0..4 {
-            match self.fire_ui_once(st) {
+            effects.extend(self.prepare_layout(st, screen));
+            crate::view::measure_panels(st, screen);
+            match self.fire_ui_once(st, screen) {
                 Some(e) => effects.extend(e),
                 None => break,
             }
@@ -1669,13 +1681,49 @@ impl PluginHost {
     }
 
     /// 바뀐 것이 없으면 None
-    fn fire_ui_once(&mut self, st: &mut UiState) -> Option<Vec<Effect>> {
+    fn fire_ui_once(&mut self, st: &mut UiState, screen: ratatui::layout::Rect) -> Option<Vec<Effect>> {
         if st.transcript.last_seq < st.replay_seq || self.reg.borrow().ui_handlers.is_empty() {
             return None;
         }
         let now = (self.mode.clone(), st.focus);
         let last = self.ui_last.replace(now.clone());
         let mut events = vec![];
+        // 화면 크기 (처음 한 번과 바뀔 때)
+        let size = (screen.width, screen.height);
+        if self.ui_screen.replace(size) != Some(size) {
+            events.push(("resize", json!({ "kind": "resize", "width": size.0, "height": size.1 })));
+        }
+        // 보는 세션
+        if self.ui_session.as_deref() != Some(st.session_id.as_str()) {
+            let from = self.ui_session.replace(st.session_id.clone());
+            events.push(("session", json!({ "kind": "session", "from": from, "to": st.session_id })));
+        }
+        // Lua 창의 글 칸 크기 (처음 열림·바뀜)와 커서 줄 (처음·옮김). 닫힌 창은 잊는다
+        let (wins, cursors) = {
+            let p = self.panels.borrow();
+            let open: Vec<(WinName, (usize, usize), Option<usize>)> = p
+                .wins()
+                .iter()
+                .filter(|w| !w.hidden)
+                .map(|w| (w.name, (w.view.width, w.view.height), (w.cfg.cursor != crate::panel::CursorMode::None).then_some(w.cursor)))
+                .collect();
+            self.ui_wins.retain(|n, _| open.iter().any(|(o, _, _)| o == n));
+            self.ui_cursors.retain(|n, _| open.iter().any(|(o, _, c)| o == n && c.is_some()));
+            let mut wins = vec![];
+            let mut cursors = vec![];
+            for (n, sz, cur) in open {
+                if self.ui_wins.insert(n, sz) != Some(sz) {
+                    wins.push(json!({ "kind": "win", "name": n.name(), "width": sz.0, "height": sz.1 }));
+                }
+                if let Some(c) = cur {
+                    if self.ui_cursors.insert(n, c) != Some(c) {
+                        cursors.push(json!({ "kind": "cursor", "win": n.name(), "row": c }));
+                    }
+                }
+            }
+            (wins, cursors)
+        };
+        events.extend(wins.into_iter().map(|e| ("win", e)));
         if let Some(to) = now.0.as_ref().filter(|_| last.as_ref().map(|l| &l.0) != Some(&now.0)) {
             let input = self.current_mode().is_some_and(|m| m.input);
             let from = last.as_ref().and_then(|l| l.0.clone());
@@ -1687,6 +1735,7 @@ impl PluginHost {
             let from = last.as_ref().map(|l| l.1.name());
             events.push(("focus", json!({ "kind": "focus", "from": from, "to": now.1.name() })));
         }
+        events.extend(cursors.into_iter().map(|e| ("cursor", e)));
         if events.is_empty() {
             return None;
         }
@@ -3215,6 +3264,43 @@ mod tests {
         st.set_focus(WinName::INPUT);
         press(&mut h, &mut st, "S");
         assert_eq!(st.focus, WinName::INPUT, "그 창이 없으면 옮기지 않는다");
+    }
+
+    /// 시험 플러그인 fixtures/plugins/panel (화면 시험 "Lua 패널"과 같은 것)
+    fn panel_fixture() -> PathBuf {
+        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/plugins/panel/init.lua"))
+    }
+
+    /// 고리 순서 (2-7, 로드맵 UP-2a2): 그리기 전에 배치를 풀어 on_ui("win")이 최종 크기를 알리고, 핸들러가 그 크기로 채운 줄이 첫 그림에
+    /// 나온다. resize·session·focus는 처음 한 번, cursor는 엔진 커서가 옮을 때, 핸들러가 바꾼 것도 같은 프레임 안에
+    #[test]
+    fn on_ui_win_cursor_resize_session_before_drawing() {
+        let nvim = nvim_dir().join("init.lua");
+        let mut h = PluginHost::load(&[PluginSource { label: "porchr-nvim".into(), entry: nvim }, PluginSource { label: "panel".into(), entry: panel_fixture() }]).unwrap();
+        let mut st = UiState::new("c26a1e32-3dfe".into(), "/".into(), None);
+        h.start(&mut st);
+        let full = ratatui::layout::Rect::new(0, 0, 100, 36);
+        h.fire_ui(&mut st, full);
+        let out = crate::view::screen(&mut st, 100, 36);
+        for want in ["┌ 패널 ", "size=22x34", "resize=100x36", "session=c26a1e32", "focus=input", "긴 줄은 창 폭에 맞춰 …"] {
+            assert!(out.contains(want), "첫 그림에 {want}:\n{out}");
+        }
+        press(&mut h, &mut st, "<C-h>");
+        h.fire_ui(&mut st, full);
+        assert_eq!(st.focus, WinName::intern("panel"), "Ctrl+h로 Lua 창");
+        press(&mut h, &mut st, "3");
+        press(&mut h, &mut st, "j");
+        h.fire_ui(&mut st, full);
+        let out = crate::view::screen(&mut st, 100, 36);
+        assert!(out.contains("focus=panel") && out.contains("❯ 참외 melon 2"), "숫자 접두 + 창 키 j → on_ui(cursor):\n{out}");
+        // 화면이 좁아지면 resize, panel은 떠 있는 창 (포커스가 있으니 보인다), 글 칸 크기는 그대로 알린다
+        let narrow = ratatui::layout::Rect::new(0, 0, 80, 36);
+        h.fire_ui(&mut st, narrow);
+        let out = crate::view::screen(&mut st, 80, 36);
+        assert!(out.contains("resize=80x36") && out.contains("사과 apple"), "{out}");
+        press(&mut h, &mut st, "<C-l>");
+        h.fire_ui(&mut st, narrow);
+        assert!(!crate::view::screen(&mut st, 80, 36).contains("사과 apple"), "떠 있는 panel을 나가면 안 보인다");
     }
 
     /// 엔진의 내장 기본 배치를 그대로 옮긴 배치 함수 (시험 플러그인 fixtures/plugins/panel의 배치에서 panel 칸만 뺀 것)

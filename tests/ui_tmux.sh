@@ -2419,7 +2419,7 @@ wait_for "size=22x" || fail "on_ui(\"win\")로 창의 글 칸 크기 (24칸 - �
 wait_for "resize=100x36" || fail "on_ui(\"resize\") 처음 한 번"
 has "session=${SLP:0:8}" || fail "on_ui(\"session\") 처음 한 번: 보는 세션"
 has "focus=input" || fail "처음 포커스는 입력창 (on_ui focus)"
-has "긴 줄은 창 폭에 맞춰 자른…" || fail "porchr.str.truncate로 창 폭(22칸)에 맞춰 자른다"
+has "긴 줄은 창 폭에 맞춰 …" || fail "porchr.str.truncate로 창 폭(22칸)에 맞춰 자른다"
 [ "$(line_of '┌ 패널 ')" = 1 ] || fail "panel은 화면 위 끝부터 (붙은 창)"
 screen | grep -q '^│  사과 apple' || fail "panel은 왼쪽 끝 (엔진 커서 표시 ❯는 플러그인이 on_ui(cursor)로)"
 keys C-h; wait_for "focus=panel" || fail "Ctrl+h로 입력창(Rust 창)에서 panel(Lua 창)로"

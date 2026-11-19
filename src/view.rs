@@ -226,6 +226,54 @@ impl crate::layout::Query for BuiltinWins<'_> {
     }
 }
 
+/// 배치를 풀 때 모든 창에 포커스가 있다고 친다 (`float_if`로 숨은 Lua 창도 떴을 때의 크기를 재려고)
+struct AllFocused<'q, 'a>(&'q mut BuiltinWins<'a>);
+
+impl crate::layout::Query for AllFocused<'_, '_> {
+    fn shown(&mut self, w: crate::wins::WinName, mode: crate::layout::Mode) -> bool {
+        self.0.shown(w, mode)
+    }
+    fn content(&mut self, w: crate::wins::WinName, dir: crate::layout::Dir, cross: u16) -> u16 {
+        self.0.content(w, dir, cross)
+    }
+    fn focused(&self, _: crate::wins::WinName) -> bool {
+        true
+    }
+}
+
+/// 그리기 전에 배치를 풀어 Lua 창마다 글 칸 크기를 적는다 (2-7: `on_ui("win")`이 그리기 전에 최종 크기를 알린다, `porchr.win.get_view`).
+/// 떠 있는 창은 그 자리, `float_if`로 숨은 붙은 창은 떴을 때의 크기. 배치에 없는 붙은 창은 0
+pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
+    if s.panels.borrow().wins().is_empty() || screen.area() == 0 {
+        return;
+    }
+    s.wins.screen = screen;
+    let root = active_layout(s, screen);
+    let placed = {
+        let mut q = BuiltinWins::new(s);
+        crate::layout::resolve(&root, screen, &mut AllFocused(&mut q), crate::layout::Mode::Draw)
+    };
+    let mut rects: Vec<(crate::wins::WinName, Rect)> = placed.iter().filter(|p| !p.name.is_builtin()).map(|p| (p.name, p.rect)).collect();
+    rects.extend(lua_floats(s, screen, &placed));
+    let mut p = s.panels.borrow_mut();
+    let names: Vec<crate::wins::WinName> = p.wins().iter().map(|w| w.name).collect();
+    for n in names {
+        let Some(w) = p.win_mut(n) else { continue };
+        let (wd, ht) = match rects.iter().find(|(x, _)| *x == n) {
+            Some((_, r)) => {
+                let (list, _) = panel_inner(&w.cfg, w.prompt.as_ref(), *r);
+                (list.width as usize, list.height as usize)
+            }
+            None => (0, 0),
+        };
+        w.view.width = wd;
+        w.view.height = ht;
+        if w.cfg.cursor == crate::panel::CursorMode::Engine {
+            crate::panel::follow_cursor(w);
+        }
+    }
+}
+
 /// 창 이동의 기하 (Ctrl+h/j/k/l): 마지막으로 그린 화면 크기로 내장 배치를 푼다. 떠 있는 창은 붙었을 때의 자리, 답 창 때문에 숨은
 /// 입력창도 그 자리에 친다 (layout `Mode::Nav`). 키를 누를 때만 푼다
 pub(crate) fn nav_layout(s: &UiState) -> Vec<(crate::wins::WinName, Rect)> {
