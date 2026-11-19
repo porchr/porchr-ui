@@ -52,6 +52,7 @@ mod termkeys;
 #[cfg(test)]
 mod testdir;
 mod state;
+mod status_api;
 mod ui_config;
 mod usage;
 mod view;

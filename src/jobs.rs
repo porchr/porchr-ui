@@ -1,5 +1,5 @@
 //! 플러그인 API 3의 타이머·비동기 작업 (로드맵 UP-2b, ADR-0039): `porchr.timer.start(ms, fn, { rep })`·`stop(t)`,
-//! `porchr.system(argv, { cwd, env, stdin, timeout }, fn(res))` (nvim `vim.system` 모양). Lua는 그리는 길에 없다: 타이머는 고리가 그 때에
+//! `porchr.system(argv, { cwd, env, stdin, timeout }, fn(res))` (nvim `vim.system` 모양. `env`의 값이 `false`면 물려주지 않는다). Lua는 그리는 길에 없다: 타이머는 고리가 그 때에
 //! 깨어나 부르고(`App::deadline`), 작업은 뒤 스레드에서 돌다가 끝나면 고리에 알린다(main.rs). 읽다가 고장 난 플러그인의 타이머·작업은
 //! 지우고 끈다.
 //!
@@ -151,7 +151,8 @@ fn read_capped(mut r: impl Read) -> (Vec<u8>, bool) {
 struct Spec {
     argv: Vec<String>,
     cwd: Option<String>,
-    env: Vec<(String, String)>,
+    /// None이면 물려주지 않는다
+    env: Vec<(String, Option<String>)>,
     stdin: Option<String>,
     timeout: Option<Duration>,
 }
@@ -169,7 +170,10 @@ fn spawn(id: u64, spec: Spec, kill: Arc<AtomicBool>, tx: tokio::sync::mpsc::Unbo
         cmd.current_dir(d);
     }
     for (k, v) in env {
-        cmd.env(k, v);
+        match v {
+            Some(v) => cmd.env(k, v),
+            None => cmd.env_remove(k),
+        };
     }
     let mut child = cmd.spawn().map_err(|e| t!("jobs.spawn_failed", program = prog, error = e).into_owned())?;
     let pid = child.id();
@@ -279,8 +283,18 @@ pub fn install(lua: &Lua, porchr: &Table, jobs: &Rc<RefCell<Async>>) -> mlua::Re
             let cwd = get_s("cwd")?;
             let stdin = get_s("stdin")?;
             let timeout = opts.as_ref().map(|o| o.get::<Option<u64>>("timeout")).transpose()?.flatten().map(Duration::from_millis);
-            let env: Vec<(String, String)> = match opts.as_ref().map(|o| o.get::<Option<Table>>("env")).transpose()?.flatten() {
-                Some(t) => t.pairs::<String, String>().collect::<mlua::Result<_>>()?,
+            // 값이 false면 그 변수를 물려주지 않는다 (git의 GIT_DIR처럼 띄운 환경의 변수가 작업을 바꿀 때, 로드맵 UP-5a)
+            let env: Vec<(String, Option<String>)> = match opts.as_ref().map(|o| o.get::<Option<Table>>("env")).transpose()?.flatten() {
+                Some(t) => t
+                    .pairs::<String, LuaValue>()
+                    .map(|kv| {
+                        let (k, v) = kv?;
+                        match v {
+                            LuaValue::Boolean(false) => Ok((k, None)),
+                            v => Ok((k, Some(lua.unpack::<String>(v)?))),
+                        }
+                    })
+                    .collect::<mlua::Result<_>>()?,
                 None => vec![],
             };
             let kill = Arc::new(AtomicBool::new(false));

@@ -447,6 +447,9 @@ impl App {
     /// 다음에 깨어나야 할 때 (which-key 창, 본문에서 복사한 곳 칠하기가 끝날 때, 도는 아이콘의 다음 칸)
     pub fn deadline(&self) -> Option<std::time::Instant> {
         let plugin = self.plugin.as_ref().and_then(|p| p.deadline(&self.state));
+        // 턴 중에는 경과 초가 바뀔 때 (진행 줄을 그리는 플러그인이 on_ui("status")로 받는다, 로드맵 UP-5a)
+        let second = self.plugin.as_ref().and_then(|_| crate::status_api::next_second(&self.state));
+        let plugin = [plugin, second].into_iter().flatten().min();
         let spin = self.state.spinning().then(crate::icons::spinner_deadline);
         let docs = self.state.completion.as_ref().and_then(|m| m.docs_deadline());
         [plugin, self.state.body.flash_deadline(), spin, docs, self.state.search_all.deadline(), self.state.file_ask_deadline(), self.state.anim_due].into_iter().flatten().min()
