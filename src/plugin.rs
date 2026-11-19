@@ -164,6 +164,36 @@
 //! - `on_ui("sessions", { ended })`: `ended` = 지난번 뒤로 턴을 마친 세션 `{ {session_id, state = "idle"|"exited"}, … }` (턴 중 → 쉼·끝남,
 //!   코어가 알린 차례대로. 붙을 때 이미 쉬던 세션·처음 보는 세션은 아니다). 끝나자마자 다음 턴이 이어져 목록이 그대로여도 부른다
 //!
+//! 로드맵 UP-6a에서 더한 것 (답 고르기를 화면 묶음 porchr-code의 ask 플러그인으로 옮기며, 엔진 일반):
+//! - 창 설정 `keys_first = true`: 그 창에 포커스가 있으면 modal 창처럼 숫자 접두·연산자보다 그 창의 키맵을 먼저 본다 (모드와 상관없이).
+//!   묶지 않은 키는 삼키지 않고 보통 차례로 간다 (leader·Tab·Ctrl+h/j/k/l이 그대로). 글 받는 줄이 없으면 한글 자모는 같은 자리 영문 키로 찾는다
+//! - **창 키맵의 Lua 함수가 `false`를 돌려주면** 그 키를 받지 않은 것이다: 글 받는 줄 → modal이면 삼키기 → 보통 차례로 간다
+//!   (`keys_first`·modal·글 받는 줄 창의 키맵. 같은 키가 지금 상태에 따라 할 일이 있을 때만 받는다)
+//! - 창 설정 `content_height = n | false`: 배치의 `"content"`가 셀 글 줄 수 (없으면 버퍼 줄 수). 보이는 만큼만 줄을 채우는 창이 다 보이면
+//!   몇 줄인지 알린다 (답 창: 본문을 넘기며 보여도 창은 다 보일 높이를 바란다)
+//! - 글 받는 줄 `row = n`(n ≥ 1): 버퍼 위 n줄 아래에 (0은 위 줄, 음수는 아래 줄 그대로). `wrap = true`: 줄바꿈 키는 받지 않고 글 칸 폭으로 감는다.
+//!   `set_config`에 `text` 없이 준 글 받는 줄은 쓰던 글·커서를 그대로 둔다 (자리·머리만 바꿀 때)
+//! - `porchr.markdown.lines(text, width, base?)` → 엔진의 대화 창 Markdown으로 그린 줄들 (줄마다 `{ {글, 꾸밈 표}, … }`, 꾸밈은 지금 테마로 푼 색)
+//! - `on_ui("sessions", { ended, waits })`: `waits` = 지난번 뒤로 새로 생긴 답 대기 `{ {session_id, request_id, kind = "permission"|"plan"|
+//!   "held"|"question", text}, … }` (text는 권한 요청의 도구 제목·질문 글. 붙을 때 이미 기다리던 것은 아니다). 알림을 내는 플러그인이 받는다
+//! - **답 고르기** (ask_api.rs): 답 창은 이름이 `permission`인 Lua 창 하나다. `porchr.asks()` → 기다리는 요청 (맨 앞이 먼저):
+//!   `{ request_id, kind = "permission"|"plan"|"flow_gate"|"held"|"question" }` + 권한 요청 계열은 `title`·`detail`(엔진 글: 대화 창 블록
+//!   제목과 같다)·`text`(계획·보고·잡아 둔 글)·`options = { {option_id, name, kind = "allow_once"|"allow_always"|"reject_once"|"reject_always"} }`,
+//!   흐름 문은 `report`(그때의 보고 파일 글)·`report_changed`·`report_path`·`edit_option_id`, 질문은 `message`·`fields = { {key, kind =
+//!   "choice"|"string"|"number"|"multi", title, description, hint, required, allow_other, options = { {value, title, description} }, minimum,
+//!   maximum, default} }`. `on_ui("asks")`: 요청 목록·보는 세션·흐름 문의 보고 파일 글이 바뀌면 (지난 이벤트를 다시 받는 동안은 아니다).
+//!   `porchr.ask.claim(request_id)`: permission 창이 그 요청을 맡는다. **맨 앞 요청을 맡아 보이는 permission 창이 없으면** 엔진의 최소판
+//!   답 고르기가 그 창 위에(그 이름의 창이 없으면 그 자리에) 뜨고 키·마우스·붙여넣기를 받는다. `porchr.ask.respond(request_id, answer)`
+//!   (권한 요청 `{ option_id, message? }`, 질문 `{ action = "accept"|"decline", content = { 칸 = 글|수|글 목록 } }`)·`porchr.ask.edit_report(request_id)`
+//!   (흐름 문: 보고 파일을 `$EDITOR`로 열고 0으로 끝나면 "고쳐서 승인")·`porchr.ask.ready(request_id)` → `true` | `false, 까닭`.
+//!   엔진이 답을 받지 않는 때: 맡은 창에 지금 보이는 맨 앞 요청이 아니다 (창이 창 커서를 쓰면(`cursor = "plugin"`) 그 줄, 곧 고른 답 줄이
+//!   보여야 한다), 보이기 시작한 뒤 0.3초 안, 그 0.3초 안에(또는 보이기 전에) 답 창 키가 왔으면 그 뒤 첫 확정, 답 창이 받지 않은 글자 키
+//!   바로 뒤의 Enter로 불렀다 (한글 상태 ㅛ+Enter), 사용자가 누른 키·마우스를 처리하는 중이 아니다 (타이머·고리 안). 맡기는 그 on_ui 함수가
+//!   오류 없이 끝나야 된다. 새 요청이 오면 입력창이 비어 있을 때 포커스를 답 창으로 옮기는 것은 엔진이 한다 (최소판과 같다), 답 창에서 나가기는
+//!   엔진 동작 `ask.leave` (답 창에 오기 전 창으로). 엔진 동작 `permission.allow`·`permission.deny`도 사용자 키·마우스로, 답 창에 보인 지 0.3초가
+//!   지난 맨 앞 요청에만. `porchr.state().ask_minimal`: 엔진 최소판이 그 창 위에 떠 키를 받는 중 (플러그인 창 키는 그것에 넘긴다: `j` `k`는
+//!   엔진 동작 `block.next`·`block.prev`가 최소판의 답 줄을 옮긴다)
+//!
 //! API 2부터 있던 것 (그대로):
 //! - `porchr.opt.leader` (기본 " "), `porchr.opt.hangul_keys` (기본 false: 입력을 받지 않는 모드에서 한글 자모를 QWERTY 자리로)
 //! - `porchr.opt.builtin_keys` (기본 true): false면 내장 전역 키(Ctrl+Q 등, Tab)와 대화 창 기본 키를 끈다.
@@ -629,6 +659,10 @@ pub(crate) enum Cmd {
     InputShown(bool),
     /// 데스크톱 알림·벨 (`porchr.desktop_notify`, 로드맵 UP-5c)
     DesktopNotify(String, String),
+    /// 답 창의 답 (`porchr.ask.respond`·`edit_report`, 로드맵 UP-6a): 요청 id, 답
+    Ask(String, crate::ask_api::Answer),
+    /// 답 창이 요청을 맡는다 (`porchr.ask.claim`): 부른 on_ui 함수가 오류로 끝나면 버린다
+    Claim(String),
 }
 
 enum Run {
@@ -649,6 +683,12 @@ pub struct PluginHost {
     panels: Rc<RefCell<crate::panel::Panels>>,
     /// 대화 창 꾸미기 고리 (`porchr.transcript.decorate`, 로드맵 UP-5b, decor.rs). `UiState::decor`도 같은 것을 가리킨다
     decor: Rc<crate::decor::Decor>,
+    /// 답 고르기의 맡기·받을 수 있나 (ask_api.rs, 로드맵 UP-6a). `UiState::ask_gate`도 같은 것을 가리킨다
+    ask_gate: Rc<RefCell<crate::ask_api::Gate>>,
+    /// `on_ui("asks")`를 마지막으로 부른 요청 목록 지문
+    ui_asks: Option<u64>,
+    /// `porchr.asks()`에 마지막으로 넣은 지문
+    pushed_asks: RefCell<Option<u64>>,
     /// 타이머·비동기 작업 (jobs.rs)
     jobs: Rc<RefCell<crate::jobs::Async>>,
     /// 끝난 작업을 받는 쪽 (main.rs 고리가 한 번 가져간다)
@@ -665,6 +705,12 @@ pub struct PluginHost {
     panel_keys: Vec<KeyEvent>,
     /// 키 하나를 처리하는 중 (사용자가 누른 키의 함수가 쌓은 일인가)
     in_key: bool,
+    /// 창 키맵의 Lua 함수가 false를 돌려줬다 (그 키를 받지 않았다: 다음 차례로, 로드맵 UP-6a)
+    declined: bool,
+    /// 받지 않은 함수가 그래도 낸 일 (보통 차례의 일 앞에 붙인다)
+    declined_effects: Vec<Effect>,
+    /// 이번 키를 포커스 창의 키맵·글 받는 줄이 받았다 (답 창의 "묶이지 않은 글자 키"를 가린다, ask_api.rs)
+    win_consumed: bool,
     /// 숫자 접두 (vim count: `3j`). 입력을 받지 않는 모드에서 센다
     count: Option<usize>,
     /// 지금 부르는 Lua 함수에 넘길 숫자 접두 (`porchr.state().count`)
@@ -736,7 +782,7 @@ pub struct PluginHost {
 }
 
 /// `porchr.on_ui`가 받는 종류
-const UI_KINDS: &[&str] = &["mode", "focus", "keys", "win", "cursor", "scroll", "resize", "session", "sessions", "board", "status", "usage", "search"];
+const UI_KINDS: &[&str] = &["mode", "focus", "keys", "win", "cursor", "scroll", "resize", "session", "sessions", "board", "status", "usage", "search", "asks"];
 
 /// 세션 하나의 표 (`porchr.sessions()`와 `porchr.fetch("sessions")`가 같은 모양, Lua식 snake_case)
 pub fn session_json(i: &porchr_proto::SessionInfo, st: &UiState) -> serde_json::Value {
@@ -823,6 +869,9 @@ impl PluginHost {
         let (jobs, job_rx) = crate::jobs::Async::new();
         let jobs = Rc::new(RefCell::new(jobs));
         install_api(&lua, &reg, &cmds, &panels).map_err(lua_err)?;
+        // 답 고르기 (로드맵 UP-6a): 맡기·답을 받을 수 있나는 UI 상태와 같은 것을 본다
+        let ask_gate: Rc<RefCell<crate::ask_api::Gate>> = Default::default();
+        crate::ask_api::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &cmds, &ask_gate).map_err(lua_err)?;
         let decor = Rc::new(crate::decor::Decor::default());
         {
             // 꾸미기 함수 안에서 쌓인 동작·알림은 버린다 (decor.rs). 버린 동작·fetch의 콜백도 지운다
@@ -995,6 +1044,9 @@ impl PluginHost {
             cmds,
             panels,
             decor,
+            ask_gate,
+            ui_asks: None,
+            pushed_asks: RefCell::new(None),
             jobs,
             job_rx: Some(job_rx),
             mode: start,
@@ -1005,6 +1057,9 @@ impl PluginHost {
             pending_keys: vec![],
             panel_keys: vec![],
             in_key: false,
+            declined: false,
+            declined_effects: vec![],
+            win_consumed: false,
             pending_since: None,
             count: None,
             call_count: None,
@@ -1054,6 +1109,7 @@ impl PluginHost {
         let restarted = self.started;
         st.panels = self.panels.clone();
         st.decor = self.decor.clone();
+        st.ask_gate = self.ask_gate.clone();
         st.clipboard = self.clipboard;
         st.input.set_indent_opts(self.autoindent, self.shiftwidth);
         st.search_opts = self.search_opts;
@@ -1377,6 +1433,10 @@ impl PluginHost {
     /// 이 키들을 어느 키맵에서 찾나: 지금 창 전용 묶음 중에 맞는 것(딱 맞거나 앞부분)이 있으면 그 창, 없으면 보통 키맵(None).
     /// 그래서 창 전용 묶음은 같은 키로 시작하는 보통 묶음을 가린다 (nvim buffer-local + nowait, neo-tree와 같다)
     fn scope_for(&self, r: &Registry, mode: &str, win: WinName, buf: &[String]) -> Option<WinName> {
+        // `keys_first` 창의 키맵은 키 차례 4에서 이미 봤다 (받지 않은 키가 여기 온다: 그 창의 묶음이 보통 키맵·leader를 가리지 않게, 로드맵 UP-6a)
+        if self.panels.borrow().win(win).is_some_and(|w| w.cfg.keys_first) {
+            return None;
+        }
         let hit = r.maps.iter().any(|mp| mp.mode == mode && mp.win == Some(win) && mp.keys.len() >= buf.len() && self.starts_with(&mp.keys, buf));
         hit.then_some(win)
     }
@@ -1431,7 +1491,19 @@ impl PluginHost {
 
     pub fn on_key(&mut self, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
         let was = std::mem::replace(&mut self.in_key, true);
+        // 플러그인의 답 창(맡아 보이는 Lua 창 permission)에 포커스가 있으면: 창이 받지 않은 글자 키 바로 뒤의 Enter로 부른 답은 받지 않는다
+        // (한글 상태 ㅛ+Enter, ask_api.rs. 플러그인은 그 글자를 보지 못한다). 최소판이면 ask.rs가 같은 것을 한다
+        let answering = !was && st.focus == WinName::PERMISSION && !st.ask_minimal_keys() && self.panels.borrow().win(WinName::PERMISSION).is_some();
+        let plain = !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        if answering {
+            self.ask_gate.borrow_mut().key_begin(key.code == KeyCode::Enter && plain);
+        }
+        self.win_consumed = false;
         let effects = self.on_key_inner(key, st);
+        if answering {
+            let letter = matches!(key.code, KeyCode::Char(_)) && plain && !self.win_consumed;
+            self.ask_gate.borrow_mut().key_end(letter);
+        }
         self.in_key = was;
         // 모드가 없으면(조작 플러그인 없이) 키는 내장 키맵이 받았다: 플러그인이 없을 때와 같게 뒤처리도 하지 않는다
         if self.mode.is_none() {
@@ -1450,13 +1522,28 @@ impl PluginHost {
     fn on_key_inner(&mut self, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
         // 키 차례 4: 포커스 창이 modal이거나 글 받는 줄이 있으면 (Lua 고르기 창) 입력 모드처럼 숫자 접두·leader·연산자·
         // 자모 바꾸기를 건너뛰고 그 창의 키맵 → 글 받는 줄 → modal이면 삼킨다. 아니면 아래 보통 차례로 (보통 키맵 → 내장 키맵)
+        // `keys_first` 창(답 창, 로드맵 UP-6a)도 그 창의 키맵을 먼저 보고, 묶지 않은 키는 삼키지 않고 아래 보통 차례로
         let f = st.focus;
-        let panel = self.panels.borrow().win(f).map(|w| (w.cfg.modal, w.prompt.is_some())).filter(|(m, p)| *m || *p);
+        let panel = self.panels.borrow().win(f).map(|w| (w.cfg.modal, w.prompt.is_some(), w.cfg.keys_first)).filter(|(m, p, k)| *m || *p || *k).map(|(m, p, _)| (m, p));
+        // `keys_first` 창(modal·글 받는 줄 없이)에서 보통 차례가 시작한 묶음(leader 등)을 이어 누르는 중이면 그 차례로 잇는다 (`Space e`)
+        let regular_pending = !self.pending_keys.is_empty() && self.panel_keys.len() != self.pending_keys.len();
+        let panel = panel.filter(|(m, p)| *m || *p || !regular_pending);
         if let Some((modal, prompt)) = panel {
             if let Some(effects) = self.panel_key(key, st, f, modal, prompt) {
                 return effects;
             }
+            let before = std::mem::take(&mut self.declined_effects);
+            if !before.is_empty() {
+                let mut effects = before;
+                effects.extend(self.on_key_regular(key, st));
+                return effects;
+            }
         }
+        self.on_key_regular(key, st)
+    }
+
+    /// 키 차례 5~7: 보통 키맵(한 글자 더 받기·자동완성·자모·숫자·앞 키·연산자·포커스 창 키맵·모드 키맵) → 내장 키맵
+    fn on_key_regular(&mut self, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
         // 키를 묶은 플러그인이 없으면(`--no-keymap`) 내장 키맵. 그 동작도 화면 플러그인이 등록한 것을 먼저 찾는다 (`act`와 같다)
         let Some(mode) = self.current_mode() else {
             return match st.builtin_key(key) {
@@ -1594,7 +1681,11 @@ impl PluginHost {
 
     /// modal·글 받는 줄 창의 키 (키 차례 4). None이면 보통 차례로 넘긴다 (modal이 아닌 창의 묶이지 않은 키)
     fn panel_key(&mut self, key: &KeyEvent, st: &mut UiState, win: WinName, modal: bool, prompt: bool) -> Option<Vec<Effect>> {
-        let tok = key_token(key);
+        let mut tok = key_token(key);
+        // 글을 받지 않는 `keys_first` 창(답 창)은 입력 안 받는 모드의 보통 차례처럼 한글 자모를 같은 자리 영문 키로 (nvim 조작의 j k가 한글 상태에서도)
+        if !modal && !prompt && self.hangul_keys && !self.current_mode().is_some_and(|m| m.input) {
+            tok = hangul_to_qwerty(&tok);
+        }
         // 이 창 밖에서 기다리던 것(앞 키·연산자·숫자·글자 하나)은 버린다: 창을 닫고 돌아와 친 키가 그것과 이어지지 않게 (검토 R9)
         if self.panel_keys.len() != self.pending_keys.len() || self.op.is_some() || self.char_wait.is_some() || self.count.is_some() {
             self.op = None;
@@ -1626,7 +1717,25 @@ impl PluginHost {
         self.clear_pending(st);
         let typed = std::mem::take(&mut self.panel_keys);
         if let Some(i) = exact {
-            return Some(self.run_binding(i, st, None));
+            // 창 키맵의 Lua 함수가 false를 돌려주면 그 키를 묶지 않은 것처럼 다음 차례로 (글 받는 줄 → modal이면 삼키기 → 보통 차례, 로드맵 UP-6a)
+            self.declined = false;
+            let effects = self.run_binding(i, st, None);
+            if !std::mem::take(&mut self.declined) {
+                self.win_consumed = true;
+                return Some(effects);
+            }
+            if prompt {
+                if let Some(more) = self.prompt_key(key, st, win) {
+                    self.win_consumed = true;
+                    return Some(effects.into_iter().chain(more).collect());
+                }
+            }
+            if modal {
+                return Some(effects);
+            }
+            // 보통 차례로 (함수가 낸 일은 그 뒤에 이어 붙인다)
+            self.declined_effects = effects;
+            return None;
         }
         if buf.len() > 1 {
             // 묶음이 끊겼다: 앞 키들은 글 받는 줄에 (vim에서 맞지 않은 앞 키가 글이 되는 것처럼), 이 키는 혼자 다시
@@ -1641,6 +1750,7 @@ impl PluginHost {
         }
         if prompt {
             if let Some(effects) = self.prompt_key(key, st, win) {
+                self.win_consumed = true;
                 return Some(effects);
             }
         }
@@ -1886,8 +1996,11 @@ impl PluginHost {
                 self.call_count = count;
                 self.push_state(st);
                 self.call_count = None;
-                if let Err(e) = f.call::<()>(()) {
-                    st.error(t!("plugin.error", error = e));
+                match f.call::<LuaValue>(()) {
+                    // 창 키맵의 함수가 false: 이 키를 받지 않았다 (panel_key가 다음 차례로 넘긴다)
+                    Ok(LuaValue::Boolean(false)) => self.declined = true,
+                    Ok(_) => {}
+                    Err(e) => st.error(t!("plugin.error", error = e)),
                 }
                 self.drain(st)
             }
@@ -2073,7 +2186,7 @@ impl PluginHost {
                     // 답을 기다리는 답 창의 포커스는 이벤트·창 열기로는 빼앗지 않는다 (검토 R1: 플러그인 창이 답 창 앞에서 키를 받지 않게).
                     // 사용자가 누른 키의 함수가 옮기는 것은 된다 (검토 N4). 내장 창이 지금 없으면 대화 창으로 (`porchr.win.focus("input")`)
                     let answering = st.focus == WinName::PERMISSION && st.usable(WinName::PERMISSION) == WinName::PERMISSION;
-                    let w = if w.is_builtin() { st.usable(w) } else { w };
+                    let w = if w.is_builtin() || w == WinName::PERMISSION { st.usable(w) } else { w };
                     let w = if w.is_builtin() && !w.focusable() { st.focus } else { w };
                     if st.usable(w) == w && (!answering || self.in_key) {
                         st.set_focus(w);
@@ -2094,6 +2207,12 @@ impl PluginHost {
                 Cmd::Peek(seq) => st.transcript_peek(seq),
                 Cmd::Register(text) => effects.extend(st.yanked(Some(crate::edit::Register::chars(text)))),
                 Cmd::DesktopNotify(title, body) => effects.push(Effect::DesktopNotify { title, body }),
+                // 답: 맨 앞 요청이고 그 답이 있을 때만 코어에 (받을 수 있나는 부를 때 이미 봤다)
+                Cmd::Ask(id, answer) => match crate::ask_api::effect(st, &id, answer) {
+                    Ok(e) => effects.push(e),
+                    Err(m) => st.warn(m),
+                },
+                Cmd::Claim(id) => st.ask_gate.borrow_mut().claimed = Some(id),
                 Cmd::InputShown(shown) => {
                     st.input_shown = shown;
                     // 숨기면 포커스는 그 앞에 있던 창으로 (보일 때는 포커스를 옮기지 않는다: Lua 창 숨김 풀기와 같다)
@@ -2224,6 +2343,8 @@ impl PluginHost {
         snap["effort"] = json!(s.effort.as_ref().and_then(|e| e.level.clone()));
         // 띄운 폴더 (`--cwd`, 트리의 처음 범위, 플러그인 API 3), 레지스터를 시스템 클립보드에도 넣나 (`porchr.opt.clipboard`에 unnamedplus)
         snap["launch_cwd"] = json!(st.launch_cwd);
+        // 엔진의 최소판 답 고르기가 답 창 키를 받는 중 (답 창 플러그인 창 위에 떴다, 로드맵 UP-6a): 그동안 플러그인 창 키는 그 최소판에 넘긴다
+        snap["ask_minimal"] = json!(st.ask_minimal_keys());
         snap["clipboard"] = json!(st.clipboard);
         // 알림 설정 (`[ui] notify`·`notify_scope`·`notify_turn_end`): 턴 끝 알림을 내는 화면 플러그인이 따른다 (로드맵 UP-5c)
         snap["notify"] = json!({ "method": st.notifier.method_name(), "scope": st.notifier.scope_name(), "turn_end": st.notifier.turn_end });
@@ -2253,6 +2374,15 @@ impl PluginHost {
             if let Ok(v) = self.to_lua(&crate::status_api::usage(st)) {
                 let _ = p.set("_usage", v);
             }
+            // porchr.asks(): 기다리는 요청 (로드맵 UP-6a, ask_api.rs). 요청 목록·흐름 문의 보고 파일 글이 바뀌었을 때만 다시 만든다
+            let fp = crate::ask_api::fingerprint(st);
+            if *self.pushed_asks.borrow() != Some(fp) {
+                if let Ok(v) = self.to_lua(&crate::ask_api::asks(st)) {
+                    let _ = p.set("_asks", v);
+                    *self.pushed_asks.borrow_mut() = Some(fp);
+                }
+            }
+            self.ask_gate.borrow_mut().settle = st.ask_settle;
             // porchr.keymap.hints(): 지금 모드에서 지금 창에 묶인 키 안내 (바닥 안내 줄). 키를 묶은 플러그인이 없으면 nil (내장 키맵).
             // (모드, 포커스, 키맵)이 바뀌었을 때만 다시 만든다 (키·이벤트·타이머마다 Lua를 부를 때 쓰지 않는 글을 만들지 않게)
             let key = { let r = self.reg.borrow(); (self.mode.clone(), st.focus, r.maps.len(), r.modes.len(), r.generation) };
@@ -2411,6 +2541,8 @@ impl PluginHost {
     fn fire_ui_once(&mut self, st: &mut UiState, screen: ratatui::layout::Rect) -> Option<Vec<Effect>> {
         // 턴을 마친 세션 (on_ui sessions의 ended): 받는 함수가 없어도 비운다 (쌓이지 않게)
         let ended = std::mem::take(&mut st.sessions.ended);
+        // 새로 생긴 답 대기 (on_ui sessions의 waits, 로드맵 UP-6a): 이것도 받는 함수가 없어도 비운다
+        let waits = std::mem::take(&mut st.sessions.waits);
         if self.reg.borrow().ui_handlers.is_empty() {
             return None;
         }
@@ -2493,9 +2625,12 @@ impl PluginHost {
         if wants("sessions") {
             let fp = sessions_fingerprint(st);
             // 목록이 바뀌었거나 턴을 마친 세션이 있으면 (끝나자마자 다음 턴이 이어져 목록이 그대로여도, 로드맵 UP-5c)
-            if self.ui_sessions.replace(fp) != Some(fp) || !ended.is_empty() {
+            if self.ui_sessions.replace(fp) != Some(fp) || !ended.is_empty() || !waits.is_empty() {
                 let ended: Vec<serde_json::Value> = ended.iter().map(|(id, s)| json!({ "session_id": id, "state": s.name() })).collect();
-                events.push(("sessions", json!({ "kind": "sessions", "ended": ended })));
+                // 새로 생긴 답 대기: 세션, 요청 id, 종류(permission·plan·held·question), 사실 글(도구 제목·질문 글). 붙을 때 이미 기다리던 것은 없다
+                let waits: Vec<serde_json::Value> =
+                    waits.iter().map(|w| json!({ "session_id": w.session_id, "request_id": w.request_id, "kind": w.kind, "text": w.text })).collect();
+                events.push(("sessions", json!({ "kind": "sessions", "ended": ended, "waits": waits })));
             }
         }
         // 상태 묶음·사용량·찾은 결과 (머리줄·진행 줄, 로드맵 UP-5a). 턴 중에는 경과 초가 바뀔 때마다 상태가 바뀐다
@@ -2518,6 +2653,14 @@ impl PluginHost {
                 events.push(("search", json!({ "kind": "search" })));
             }
         }
+        // 기다리는 요청 (답 창, 로드맵 UP-6a): 요청 목록·보는 세션·흐름 문의 보고 파일 글이 바뀌면. 지난 이벤트를 다시 받는 동안은 알리지 않는다
+        // (지난 요청마다 답 창이 열렸다 닫히지 않게: 끝난 뒤 남은 요청으로 한 번)
+        if wants("asks") && !replaying {
+            let fp = crate::ask_api::fingerprint(st);
+            if self.ui_asks.replace(fp) != Some(fp) {
+                events.push(("asks", json!({ "kind": "asks" })));
+            }
+        }
         if wants("board") {
             // 보드와 읽지 못한 까닭 (보드 창이 "읽는 중"·오류 글을 바꾼다, 로드맵 UP-4)
             let fp = fingerprint(&(&st.board, &st.board_err, self.board_turns(st)));
@@ -2536,8 +2679,14 @@ impl PluginHost {
             };
             let Ok(arg) = self.to_lua(&ev) else { continue };
             for f in funcs {
+                let mark = self.cmds.borrow().len();
                 if let Err(e) = f.call::<()>(arg.clone()) {
                     st.error(t!("plugin.error_on_ui", kind = kind, error = e));
+                    // 오류로 끝난 함수가 한 맡기는 버린다 (그 창은 새 요청을 그리지 못했을 수 있다: 엔진 최소판이 뜬다)
+                    let mut c = self.cmds.borrow_mut();
+                    let from = mark.min(c.len());
+                    let tail: Vec<Cmd> = c.drain(from..).filter(|x| !matches!(x, Cmd::Claim(_))).collect();
+                    c.extend(tail);
                 }
             }
         }
@@ -2579,6 +2728,15 @@ impl PluginHost {
     /// `click`이 있으면 그 동작·함수, 없으면 창의 `on_click(ev)`. ev = `{win, row(버퍼 줄, 0부터), col(글 칸 안 칸), button, kind, data}`
     pub fn mouse_click(&mut self, st: &mut UiState, win: WinName, x: u16, y: u16) -> Vec<Effect> {
         let was = std::mem::replace(&mut self.in_key, true);
+        // 사용자가 누른 마우스: 답 창 플러그인의 답을 받는다 (ask_api.rs)
+        self.ask_gate.borrow_mut().user_input(true);
+        let effects = self.mouse_click_inner(st, win, x, y);
+        self.ask_gate.borrow_mut().user_input(false);
+        self.in_key = was;
+        effects
+    }
+
+    fn mouse_click_inner(&mut self, st: &mut UiState, win: WinName, x: u16, y: u16) -> Vec<Effect> {
         if self.panels.borrow().focus_ok(win) {
             self.cmds.borrow_mut().push(Cmd::Focus(win));
         }
@@ -2618,7 +2776,6 @@ impl PluginHost {
                 effects.extend(self.drain(st));
             }
         }
-        self.in_key = was;
         effects
     }
 
@@ -3378,7 +3535,7 @@ mod tests {
     use std::path::PathBuf;
 
     /// 기본 플러그인은 옆 저장소(묶음 폴더의 porchr-nvim)에 있다. 다른 곳이면 PORCHR_NVIM_DIR로 알려 준다
-    fn nvim_dir() -> PathBuf {
+    pub(crate) fn nvim_dir() -> PathBuf {
         match std::env::var_os("PORCHR_NVIM_DIR") {
             Some(d) => PathBuf::from(d),
             None => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../porchr-nvim")),
@@ -3406,8 +3563,8 @@ mod tests {
         found.plugins
     }
     /// 시험 플러그인과 그 파일의 폴더 (시험이 지나면 지운다, 실패하면 남긴다). PluginHost처럼 쓴다
-    struct Loaded {
-        host: PluginHost,
+    pub(crate) struct Loaded {
+        pub(crate) host: PluginHost,
         _dir: crate::testdir::TestDir,
     }
     impl std::ops::Deref for Loaded {
@@ -3421,7 +3578,7 @@ mod tests {
             &mut self.host
         }
     }
-    fn plugin_src(src: &str) -> Result<Loaded> {
+    pub(crate) fn plugin_src(src: &str) -> Result<Loaded> {
         let dir = crate::testdir::TestDir::new("plugin-test");
         let p = dir.join("p.lua");
         std::fs::write(&p, src).unwrap();
@@ -4136,6 +4293,7 @@ mod tests {
         st.ask_settle = std::time::Duration::ZERO;
         feed(&mut h, &mut st, &first_turn[..10]);
         ui_log(&h);
+        crate::view::screen(&mut st, 100, 30);
         press(&mut h, &mut st, "<Esc>");
         h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(ui_log(&h), vec!["focus permission>input"]);
@@ -4365,6 +4523,8 @@ mod tests {
         }
         assert_eq!(st.focus, WinName::PERMISSION, "입력이 비어 있으면 답 창으로");
         assert!(!st.input_visible(), "답 창이 뜨면 입력창을 숨긴다");
+        // 그린다: 엔진 최소판 답 고르기는 그린 뒤에 키를 받는다
+        crate::view::screen(&mut st, 100, 30);
         press(&mut h, &mut st, "<C-k>");
         assert_eq!(st.focus, WinName::TRANSCRIPT);
         press(&mut h, &mut st, "<C-j>");
@@ -4426,8 +4586,10 @@ mod tests {
             }
         }
         assert_eq!(st.focus, WinName::PERMISSION, "NORMAL에서 입력이 비어 있으면 답 창으로");
+        crate::view::screen(&mut st, 100, 30);
         assert!(press(&mut h, &mut st, "y").is_empty(), "y는 답이 아니다");
         assert!(press(&mut h, &mut st, "<CR>").is_empty(), "글자 바로 뒤 Enter는 무시 (플러그인의 <CR> 묶음보다 답 창이 먼저)");
+        // 화면 묶음 없이 porchr-nvim만이면 엔진 최소판 답 고르기: j도 답 줄 이동 (porchr-nvim의 답 창 j k. 화면 묶음 ask 플러그인이 있으면 그것이 다시 묶는다)
         press(&mut h, &mut st, "j");
         assert_eq!(st.ask.as_ref().unwrap().cursor, 1, "답 창에서 j는 답 줄 이동");
         assert!(matches!(press(&mut h, &mut st, "<CR>").as_slice(), [Effect::RespondPermission { option_id, .. }] if option_id == "allow_session"));
@@ -4470,6 +4632,131 @@ mod tests {
         st.apply_event(&ev);
         h.on_event(&ev, &mut st);
         assert!(st.notice.as_ref().is_some_and(|(m, _)| m == "보드 결정"), "{:?}", st.notice);
+    }
+
+    /// `keys_first` 창 (로드맵 UP-6a): porchr-nvim normal에서도 창 키맵이 숫자 접두보다 먼저, 묶지 않은 키는 삼키지 않고 보통 차례로
+    /// (leader 묶음이 그대로 된다). 창 키맵의 함수가 false를 돌려주면 그 키를 묶지 않은 것처럼 (글 받는 줄 → 보통 차례).
+    /// 버퍼 줄 사이의 글 받는 줄(`row = n`)·감기(`wrap`), 글 없이 바꾼 글 받는 줄은 쓰던 글을 둔다, `content_height`가 배치의 "content"
+    #[test]
+    fn keys_first_windows_decline_and_middle_prompt() {
+        let src = r#"
+          got = { n = {} }
+          local b = porchr.buf.create()
+          porchr.buf.set_lines(b, { "위 하나", "위 둘", "아래" })
+          porchr.keymap.set("normal", "3", function() got.three = (got.three or 0) + 1 end, { win = "ans" })
+          porchr.keymap.set("normal", "<Space>", function() if not got.multi then return false end got.space = true end, { win = "ans" })
+          porchr.keymap.set("normal", "x", function() return false end, { win = "ans" })
+          porchr.win.open(b, { name = "ans", float = { width = 40, height = 8 }, enter = true, keys_first = true, content_height = 9 })
+          function texting()
+            porchr.win.set_config("ans", { prompt = { prefix = "› ", row = 2, wrap = true, on_submit = function(t) got.sent = t end } })
+          end
+        "#;
+        let mut h = nvim_with_user(src);
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        let ans = WinName::intern("ans");
+        assert_eq!(st.focus, ans);
+        press(&mut h, &mut st, "3");
+        let g = |h: &PluginHost, k: &str| h.lua.load(format!("return got.{k}")).eval::<LuaValue>().unwrap();
+        assert_eq!(g(&h, "three").as_integer(), Some(1), "창 키맵이 숫자 접두보다 먼저");
+        assert!(st.showcmd.is_none(), "숫자 접두가 아니다");
+        press(&mut h, &mut st, "<Space>");
+        assert!(g(&h, "space").is_nil(), "false를 돌려준 함수는 받지 않았다");
+        assert!(st.which_key.is_some() || h.pending_since.is_some(), "Space는 보통 차례의 leader로 간다");
+        press(&mut h, &mut st, "<Esc>");
+        h.lua.load("got.multi = true").exec().unwrap();
+        press(&mut h, &mut st, "<Space>");
+        assert_eq!(g(&h, "space").as_boolean(), Some(true), "받으면 leader가 아니다");
+        assert!(h.pending_keys.is_empty() && st.which_key.is_none());
+        // 배치의 "content": 플러그인이 알린 줄 수 (버퍼는 3줄)
+        assert_eq!(crate::view::panel_content(&st.panels.borrow(), ans, crate::layout::Dir::Col, 40), 9);
+        // 버퍼 둘째 줄 아래 글 받는 줄, 감기
+        // 창 키맵이 글 받는 줄보다 먼저: 받지 않으면(false) 글로 간다
+        h.lua.load("got.multi = false; texting()").exec().unwrap();
+        press(&mut h, &mut st, "x");
+        assert_eq!(st.panels.borrow().win(ans).unwrap().prompt.as_ref().unwrap().input.text(), "x", "받지 않은 키는 글 받는 줄로");
+        let long = "아주 긴 글이 창 폭을 넘어 다음 줄로 감긴다 abc";
+        for c in long.chars() {
+            let k = KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+            h.on_key(&k, &mut st);
+        }
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 16)).unwrap();
+        for _ in 0..2 {
+            h.fire_ui(&mut st, ratatui::layout::Rect::new(0, 0, 60, 16));
+            term.draw(|f| crate::view::draw(f, &mut st)).unwrap();
+        }
+        let rows: Vec<String> = (0..16u16)
+            .map(|y| {
+                let mut line = String::new();
+                let mut skip = 0;
+                for x in 0..60u16 {
+                    if skip > 0 {
+                        skip -= 1;
+                        continue;
+                    }
+                    let sym = term.backend().buffer()[(x, y)].symbol().to_string();
+                    skip = unicode_width::UnicodeWidthStr::width(sym.as_str()).saturating_sub(1);
+                    line.push_str(&sym);
+                }
+                line
+            })
+            .collect();
+        let at = |t: &str| rows.iter().position(|r| r.contains(t)).unwrap_or_else(|| panic!("{t}:\n{}", rows.join("\n")));
+        assert!(at("위 하나") < at("위 둘") && at("위 둘") < at("› x아주") && at("› x아주") < at("아래"), "버퍼 둘째 줄 아래에 글 받는 줄:\n{}", rows.join("\n"));
+        assert!(at("아래") > at("› x아주") + 1, "감긴 줄만큼 아래 줄이 내려간다:\n{}", rows.join("\n"));
+        // 글을 주지 않고 글 받는 줄을 다시 정하면 쓰던 글은 그대로
+        h.lua.load("porchr.win.set_config('ans', { prompt = { prefix = '» ', row = 1, wrap = true } })").exec().unwrap();
+        assert_eq!(st.panels.borrow().win(ans).unwrap().prompt.as_ref().unwrap().input.text(), format!("x{long}"));
+        press(&mut h, &mut st, "<CR>");
+        assert!(g(&h, "sent").is_nil(), "on_submit 없는 새 글 받는 줄");
+    }
+
+    /// `porchr.markdown.lines` (로드맵 UP-6a): 엔진 Markdown으로 그린 줄, 조각의 꾸밈 표는 `porchr.buf`가 받는 모양 그대로 돌아간다
+    #[test]
+    fn markdown_lines_round_trip_styles() {
+        use ratatui::style::{Modifier, Style};
+        let h = plugin_src(
+            r##"
+            md = porchr.markdown.lines("# 제목\n\n- 하나 `code`\n- **굵게**", 30)
+            local b = porchr.buf.create()
+            porchr.buf.set_lines(b, md)
+          "##,
+        )
+        .unwrap();
+        let rows: Vec<String> = h.lua.load("local out = {} for _, l in ipairs(md) do local t = '' for _, c in ipairs(l) do t = t .. c[1] end out[#out + 1] = t end return out").eval().unwrap();
+        let want: Vec<String> = crate::markdown::render("# 제목\n\n- 하나 `code`\n- **굵게**", 30, Style::new()).iter().map(|l| l.spans.iter().map(|s| s.content.to_string()).collect()).collect();
+        assert_eq!(rows, want, "글은 엔진 Markdown 그대로");
+        // 꾸밈: 색 이름·번호·#rrggbb가 style_from으로 그대로 돌아간다
+        for st in [Style::new().fg(ratatui::style::Color::LightRed).add_modifier(Modifier::BOLD), Style::new().fg(ratatui::style::Color::Indexed(246)).bg(ratatui::style::Color::Rgb(1, 2, 255)), Style::new().add_modifier(Modifier::DIM | Modifier::ITALIC)] {
+            let t = crate::panel_api::style_table(&h.lua, st).unwrap();
+            assert_eq!(crate::panel_api::style_from(&t).unwrap(), st);
+        }
+    }
+
+    /// 새로 생긴 답 대기는 `on_ui("sessions", { waits })` (로드맵 UP-6a): 요청 id·종류·사실 글, 붙을 때 이미 기다리던 것은 없다
+    #[test]
+    fn sessions_ui_event_carries_new_waits() {
+        use crate::sessions::tests::{info, perm};
+        let h = plugin_src(
+            r#"
+            got = {}
+            porchr.on_ui("sessions", function(ev) for _, w in ipairs(ev.waits or {}) do got[#got + 1] = w.session_id .. "/" .. w.request_id .. "/" .. w.kind .. "/" .. w.text end end)
+          "#,
+        );
+        let mut h = h.unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        let mut a = info("a", porchr_proto::SessionState::AwaitingPermission, 1, 1);
+        a.pending_permissions.push(perm("old"));
+        st.sessions.set_all(vec![a.clone()]);
+        h.start(&mut st);
+        h.fire_ui(&mut st, ratatui::layout::Rect::new(0, 0, 80, 24));
+        a.pending_permissions.push(perm("new"));
+        st.sessions.update(a);
+        h.fire_ui(&mut st, ratatui::layout::Rect::new(0, 0, 80, 24));
+        let got: Vec<String> = h.lua.load("return got").eval().unwrap();
+        assert_eq!(got.len(), 1, "붙을 때 기다리던 것은 없다: {got:?}");
+        assert!(got[0].starts_with("a/new/permission/"), "{got:?}");
+        assert!(st.sessions.waits.is_empty(), "넘긴 뒤 비운다");
     }
 
     /// 글 받는 줄·modal 창의 키 (키 차례 4, 로드맵 UP-2a2): porchr-nvim normal에서도 숫자·Space·한글은 글 받는 줄로 (숫자 접두·leader·
@@ -6366,3 +6653,13 @@ mod code_notify_tests;
 #[cfg(test)]
 #[path = "decor_tests.rs"]
 mod decor_tests;
+
+/// 답 고르기의 맡기·엔진이 지키는 것·최소판 시험 (로드맵 UP-6a, ask_api.rs)
+#[cfg(test)]
+#[path = "ask_claim_tests.rs"]
+mod ask_claim_tests;
+
+/// 화면 묶음 porchr-code의 답 고르기 플러그인 시험 (로드맵 UP-6a)
+#[cfg(test)]
+#[path = "code_ask_tests.rs"]
+mod code_ask_tests;

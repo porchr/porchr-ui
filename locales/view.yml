@@ -284,6 +284,9 @@ view.ask_body_more:
   en: "… %{shown}/%{all} lines (PgDn for more)"
   ko: "… %{shown}/%{all}줄 (PgDn 더 보기)"
 # 입력창, 자동완성 창
+view.status_others_waiting:
+  en: "%{n} other waiting"
+  ko: "다른 세션 %{n} 답 대기"
 view.input_title:
   en: " Input "
   ko: " 입력 "

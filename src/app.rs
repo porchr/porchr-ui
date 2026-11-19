@@ -307,8 +307,11 @@ impl App {
     pub fn handle_key(&mut self, key: &ratatui::crossterm::event::KeyEvent) -> Vec<Effect> {
         // 한글 입력 상태의 Ctrl+ㅜ는 Ctrl+n이다 (termkeys.rs, 로드맵 T-3). 모든 키 처리 앞에서 바꾼다
         let key = &crate::termkeys::normalize(key);
+        // 사용자가 누른 키: 답(답 창 플러그인·엔진 동작 permission.allow 등)을 받을 수 있는 때 (로드맵 UP-6a, ask_api.rs)
+        self.state.ask_gate.borrow_mut().user_input(true);
         // 떠 있는 창(고르기 창, 목록 창)이 열려 있으면 모든 키를 먼저 받는다
         let effects = self.handle_key_inner(key);
+        self.state.ask_gate.borrow_mut().user_input(false);
         // 글이 바뀌었으면 자동완성 메뉴를 다시 만든다 (complete.rs)
         self.state.completion_refresh();
         effects
@@ -322,6 +325,7 @@ impl App {
             None => {
                 // 턴을 마친 세션은 화면 플러그인에 넘길 것 (on_ui sessions): 받을 플러그인이 없으면 버린다 (쌓이지 않게)
                 self.state.sessions.ended.clear();
+                self.state.sessions.waits.clear();
                 // 플러그인이 하나도 없으면(--no-plugins) 부를 부품 동작은 알리기만 한다 (쌓이지 않게)
                 for (name, _, quiet) in std::mem::take(&mut self.state.component_calls) {
                     if !quiet {
@@ -354,6 +358,14 @@ impl App {
     /// 마우스 (로드맵 UP-2b): 왼쪽 단추 누르기는 누른 창으로 포커스·버튼·`on_click`, 휠은 그 창을 넘긴다. 맨 위 창부터 찾는다.
     /// 옮기는 동안의 내장 떠 있는 창이 열려 있으면 받지 않는다. 대화 창·입력창 안의 글자 커서·끌어 고르기는 아직 없다 (porchr-ui#11)
     pub fn handle_mouse(&mut self, ev: &ratatui::crossterm::event::MouseEvent) -> Vec<Effect> {
+        // 사용자가 누른 마우스도 답을 받을 수 있는 때 (로드맵 UP-6a)
+        self.state.ask_gate.borrow_mut().user_input(true);
+        let effects = self.handle_mouse_inner(ev);
+        self.state.ask_gate.borrow_mut().user_input(false);
+        effects
+    }
+
+    fn handle_mouse_inner(&mut self, ev: &ratatui::crossterm::event::MouseEvent) -> Vec<Effect> {
         use ratatui::crossterm::event::{MouseButton, MouseEventKind};
         if !self.mouse_wanted() || self.state.overlay_open() {
             return vec![];
@@ -363,8 +375,10 @@ impl App {
             return vec![];
         }
         let Some(win) = self.state.mouse_wins.iter().rev().find(|(_, r)| r.contains(at)).map(|(n, _)| *n) else { return vec![] };
+        // 엔진의 최소판 답 고르기는 엔진이 받는다 (그 밑에 맡지 않은 플러그인 답 창이 있어도, 로드맵 UP-6a)
+        let lua = !win.is_builtin() && !(win == crate::wins::WinName::PERMISSION && self.state.ask_minimal_keys());
         match ev.kind {
-            MouseEventKind::Down(MouseButton::Left) if !win.is_builtin() => match self.plugin.as_mut() {
+            MouseEventKind::Down(MouseButton::Left) if lua => match self.plugin.as_mut() {
                 Some(p) => p.mouse_click(&mut self.state, win, ev.column, ev.row),
                 None => vec![],
             },
@@ -378,7 +392,7 @@ impl App {
             MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
                 let down = ev.kind == MouseEventKind::ScrollDown;
                 match self.plugin.as_mut() {
-                    Some(p) if !win.is_builtin() => p.mouse_scroll(win, down),
+                    Some(p) if lua => p.mouse_scroll(win, down),
                     _ => self.state.wheel(win, down),
                 }
                 vec![]
@@ -656,14 +670,9 @@ impl App {
         }
         if n.method == notify::SESSIONS_CHANGED {
             if let Ok(info) = serde_json::from_value::<SessionInfo>(n.params) {
-                // 답 대기 알림 (권한 요청·질문). 턴을 마친 세션은 sessions.ended에 적혀 화면 플러그인이 받는다 (로드맵 UP-5c)
-                for w in self.state.sessions.update(info) {
-                    self.ring(&w);
-                    if w.session_id != self.state.session_id {
-                        let hint = self.state.hint(crate::keymap::Action::SessionNextWaiting, &t!("app.hint_go"));
-                        self.state.notify(t!("app.other_waiting", label = w.label, what = w.what, hint = hint));
-                    }
-                }
+                // 새로 생긴 답 대기(권한 요청·질문)는 sessions.waits에, 턴을 마친 세션은 sessions.ended에 적혀 화면 플러그인이 받는다
+                // (언제·어떤 글로 알릴지는 플러그인: 화면 묶음 porchr-code의 notify, 로드맵 UP-5c·UP-6a)
+                self.state.sessions.update(info);
             }
             return vec![];
         }
@@ -692,17 +701,6 @@ impl App {
         effects.extend(follow);
         effects.extend(follow_flow);
         effects
-    }
-
-    /// 터미널 알림 (벨·OSC 9·OSC 777): `[ui] notify`·`notify_scope`가 바라면 (답 대기, 로드맵 UP-6a까지 엔진에)
-    fn ring(&self, w: &crate::sessions::NewWait) {
-        if self.notifier.wants(w, &self.state.session_id) {
-            if let Some(seq) = self.notifier.sequence(w) {
-                let mut out = std::io::stdout();
-                let _ = out.write_all(seq.as_bytes());
-                let _ = out.flush();
-            }
-        }
     }
 
     /// 코어에 보낼 일을 한다

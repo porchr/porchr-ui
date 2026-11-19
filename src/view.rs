@@ -184,7 +184,8 @@ impl crate::layout::Query for BuiltinWins<'_> {
         use crate::wins::WinName as W;
         let s = self.s;
         match w {
-            W::PERMISSION => !s.transcript.pending.is_empty() && s.ask.is_some(),
+            // 답 창 자리: 화면 플러그인의 Lua 창 (아래 Lua 창 줄), 그 이름의 창이 없으면 엔진의 최소판 답 고르기 (로드맵 UP-6a)
+            W::PERMISSION if s.panels.borrow().win(W::PERMISSION).is_none() => !s.transcript.pending.is_empty() && s.ask.is_some(),
             // 창 이동의 기하에서는 답 창 때문에 숨은 입력창도 그 자리에 있다
             W::INPUT => if mode == crate::layout::Mode::Nav { s.input_shown } else { s.input_visible() },
             // 머리줄 자리: 화면 플러그인의 Lua 창, 그 이름의 창이 없으면 엔진의 최소 상태 한 줄 (로드맵 UP-5a)
@@ -210,7 +211,7 @@ impl crate::layout::Query for BuiltinWins<'_> {
                 self.input = Some((lines, cur));
                 n
             }
-            W::PERMISSION => {
+            W::PERMISSION if self.s.panels.borrow().win(W::PERMISSION).is_none() => {
                 let v = ask_view(self.s, (cross as usize).saturating_sub(4));
                 let n = v.as_ref().map(|v| v.body.len() + v.rest.len() + 2).unwrap_or(0);
                 self.ask = v;
@@ -349,8 +350,14 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     if let Some(r) = docked(W::BOARD) {
         notice_area.width = full.width.saturating_sub(r.width);
     }
+    // 지난 이벤트를 다시 받는 동안 맨 앞 요청이 아닌 요청을 맡은 답 창 플러그인 창은 그리지 않는다 (세션을 바꾼 뒤 앞 세션의 요청이 이 세션의
+    // 답 창처럼 보이지 않게: 플러그인은 다 받은 뒤 on_ui("asks")로 다시 맡는다, 로드맵 UP-6a)
+    let stale_ask = s.transcript.last_seq < s.replay_seq
+        && s.panels.borrow().win(W::PERMISSION).is_some()
+        && s.ask_gate.borrow().claimed.as_deref() != s.transcript.pending.first().map(|a| a.request_id());
+    let skip = |n: W| stale_ask && n == W::PERMISSION;
     // 플러그인의 Lua 창 중 붙은 것 (로드맵 UP-2a2)
-    for p in placed.iter().filter(|p| !p.floating && !p.name.is_builtin() && p.rect.area() > 0) {
+    for p in placed.iter().filter(|p| !p.floating && !p.name.is_builtin() && p.rect.area() > 0 && !skip(p.name)) {
         draw_lua_win(f, p.rect, s, p.name, false);
     }
     let input_rect = docked(W::INPUT);
@@ -384,8 +391,10 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         v.width = (body_inner.width.saturating_sub(2) as usize).max(4);
         v.height = 0;
     }
+    // 최소판을 그 자리에 그렸고 답할 줄이 보였나 (아래에서 키를 받을지 정한다)
+    let mut slot_answerable = false;
     if let (Some(v), Some(r)) = (ask, docked(W::PERMISSION)) {
-        draw_ask(f, r, s, v);
+        slot_answerable = draw_ask(f, r, s, v);
     }
     if let (Some((input, inner, top)), Some((lines, (crow, ccol)))) = (input_view, &input_lines) {
         draw_input(f, input, s, lines, (*crow, *ccol), top);
@@ -404,31 +413,89 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     for p in placed.iter().filter(|p| p.floating) {
         clear_rect(f, full, p.rect);
         match p.name {
-            w if !w.is_builtin() => draw_lua_win(f, p.rect, s, w, true),
+            w if !w.is_builtin() && !skip(w) => draw_lua_win(f, p.rect, s, w, true),
             _ => {}
         }
     }
     // 플러그인의 떠 있는 Lua 창: zindex가 큰 것이 위, 같으면 늦게 연 것이 위 (옮기는 동안의 내장 떠 있는 창은 그보다 위)
     let floats: Vec<(crate::wins::WinName, Rect)> = lua_floats(s, full, &placed);
     let any_float = !floats.is_empty();
+    // 답 창 (로드맵 UP-6a, ask_api.rs): 맨 앞 요청을 맡아 보이는 플러그인 창(이름이 permission인 Lua 창)이 있나. 없으면 엔진의 최소판 답 고르기:
+    // 그 이름의 Lua 창이 없으면 그 자리에 (위에서 그렸다), 있으면(숨음·크기 0·맡지 않음·옛 요청을 맡음) 그 창 위를 덮어 띄운다 (아래)
+    let front = s.transcript.pending.first().map(|a| a.request_id().to_string());
+    let lua_ask = s.panels.borrow().win(W::PERMISSION).map(|w| w.hidden);
+    let ask_rect = placed.iter().find(|p| p.name == W::PERMISSION && p.rect.area() > 0).map(|p| (p.rect, p.floating)).or_else(|| floats.iter().find(|(n, r)| *n == W::PERMISSION && r.area() > 0).map(|(_, r)| (*r, true)));
+    // 보인다 = 창에 자리가 있고 글 칸이 있다 (테두리만 남은 낮은 창은 아니다)
+    // 창 커서를 쓰는 답 창(`cursor = "plugin"`: 고른 답 줄)이면 그 줄이 보여야 한다 (낮은 창에서 보이지 않는 줄을 확정하지 않게)
+    let lua_ask_seen = s.panels.borrow().win(W::PERMISSION).is_some_and(|w| {
+        w.view.height > 0 && (w.cfg.cursor == crate::panel::CursorMode::None || (w.cursor >= w.view.top && w.cursor < w.view.top + w.view.height))
+    });
+    let plugin_shows = front.is_some() && s.ask_gate.borrow().claimed == front && lua_ask == Some(false) && ask_rect.is_some() && lua_ask_seen;
+    s.ask_gate.borrow_mut().note_visible(if plugin_shows { front.as_deref() } else { None });
+    let replaying = s.transcript.last_seq < s.replay_seq;
+    let minimal = front.is_some() && !plugin_shows && s.ask.is_some() && (lua_ask.is_none() || !replaying);
     // 마우스가 누를 창 (그린 차례: 붙은 창 → 떠 있는 트리·보드 → 떠 있는 Lua 창. 옮기는 동안의 내장 떠 있는 창이 열려 있으면 마우스를 받지 않는다)
-    let mut mouse_wins: Vec<(W, Rect)> = placed.iter().filter(|p| !p.floating && p.rect.area() > 0).map(|p| (p.name, p.rect)).collect();
-    mouse_wins.extend(placed.iter().filter(|p| p.floating && p.rect.area() > 0).map(|p| (p.name, p.rect)));
-    mouse_wins.extend(floats.iter().copied());
+    let mut mouse_wins: Vec<(W, Rect)> = placed.iter().filter(|p| !p.floating && p.rect.area() > 0 && !skip(p.name)).map(|p| (p.name, p.rect)).collect();
+    mouse_wins.extend(placed.iter().filter(|p| p.floating && p.rect.area() > 0 && !skip(p.name)).map(|p| (p.name, p.rect)));
+    mouse_wins.extend(floats.iter().copied().filter(|(n, _)| !skip(*n)));
     s.mouse_wins = mouse_wins;
-    for (w, r) in floats {
+    for (w, r) in floats.iter().copied().filter(|(n, _)| !skip(*n)) {
         clear_rect(f, full, r);
         draw_lua_win(f, r, s, w, true);
     }
-    // 답 창에 포커스가 있으면 플러그인의 떠 있는 창이 가리지 않게 다시 위에 그린다 (검토 R1, PHILOSOPHY 8)
-    if let (true, true, Some(r)) = (any_float, s.focus == W::PERMISSION, docked(W::PERMISSION)) {
-        if let Some(v) = ask_view(s, (r.width as usize).saturating_sub(4)) {
-            f.render_widget(Clear, r);
-            draw_ask(f, r, s, v);
-            // 다시 그린 답 창이 맨 위다: 마우스도 그 밑의 플러그인 창을 누르지 않게 (검토 R1)
-            s.mouse_wins.push((W::PERMISSION, r));
+    // 답 창에 포커스가 있으면 플러그인의 떠 있는 창이 가리지 않게 다시 위에 그린다 (PHILOSOPHY 8). 다시 그린 답 창이 맨 위다:
+    // 마우스도 그 밑의 플러그인 창을 누르지 않게
+    let mut minimal_rect = None;
+    // 최소판의 자리: 그 이름의 Lua 창이 없고 배치에 글 칸이 있는 자리가 있으면 그 자리 (위에서 그렸다), 아니면 띄운다 (배치 함수가 답 창 자리를
+    // 놓지 않았거나 너무 낮다)
+    let slot = docked(W::PERMISSION).filter(|_| lua_ask.is_none() && slot_answerable);
+    if minimal && slot.is_some() {
+        minimal_rect = slot;
+        if let (true, true, Some(r)) = (any_float, s.focus == W::PERMISSION, minimal_rect) {
+            if let Some(v) = ask_view(s, (r.width as usize).saturating_sub(4)) {
+                f.render_widget(Clear, r);
+                let _ = draw_ask(f, r, s, v);
+                s.mouse_wins.push((W::PERMISSION, r));
+            }
+        }
+    } else if minimal {
+        // 플러그인 창이 맨 앞 요청을 맡아 보이지 않는다: 최소판을 그 창 위(없으면 입력창 위)에 띄운다. 옛 글이 답할 요청처럼 보이지 않게 그 창을 다 덮는다
+        let (col_x, col_w) = match ask_rect {
+            Some((r, _)) => (r.x, r.width),
+            None => (body.x, body.width),
+        };
+        let bottom = match (ask_rect, docked(W::INPUT)) {
+            (Some((r, _)), _) => r.y + r.height,
+            (None, Some(i)) => i.y,
+            (None, None) => body.y + body.height,
+        };
+        if let Some(v) = ask_view(s, (col_w as usize).saturating_sub(4)) {
+            let want = (v.body.len() + v.rest.len() + 2) as u16;
+            let cap = ((full.height as u32 * 60 / 100) as u16).max(8);
+            let h = want.min(cap).max(ask_rect.map(|(r, _)| r.height).unwrap_or(0)).min(bottom.saturating_sub(full.y)).max(1);
+            let r = Rect { x: col_x, y: bottom.saturating_sub(h), width: col_w, height: h };
+            if r.area() > 0 {
+                clear_rect(f, full, r);
+                let answerable = draw_ask(f, r, s, v);
+                s.mouse_wins.push((W::PERMISSION, r));
+                // 답할 줄이 보이지 않으면(낮은 화면) 보인 것이 아니다: 키를 받지 않는다
+                minimal_rect = Some(r).filter(|_| answerable);
+            }
+        }
+    } else if let (true, true, Some((r, floating))) = (any_float, s.focus == W::PERMISSION && plugin_shows, ask_rect) {
+        // 플러그인 답 창도 포커스가 있으면 다른 떠 있는 창 위에
+        f.render_widget(Clear, r);
+        draw_lua_win(f, r, s, W::PERMISSION, floating);
+        s.mouse_wins.push((W::PERMISSION, r));
+    }
+    // 최소판이 새로 뜨면 그때부터 확정을 받지 않는 시간을 잰다 (플러그인 창이 고장 나서 뒤늦게 떠도)
+    let minimal_shown = minimal && minimal_rect.is_some();
+    if minimal_shown && !s.ask_minimal_shown {
+        if let Some(a) = s.ask.as_mut() {
+            a.shown_at = std::time::Instant::now();
         }
     }
+    s.ask_minimal_shown = minimal_shown;
     let above_footer = Rect { height: full.height.saturating_sub(footer.map(|r| r.height).unwrap_or(0)), ..full };
     s.mouse_block = draw_which_key(f, above_footer, s).into_iter().collect();
     if s.picker.is_some() {
@@ -525,6 +592,10 @@ pub(crate) fn panel_inner(cfg: &crate::panel::WinCfg, prompt: Option<&crate::pan
     let Some(pr) = prompt else { return (inner, None) };
     let rows = pr.rows(inner.height, inner.width, alone);
     let list_h = inner.height - rows;
+    // 버퍼 줄 사이의 글 받는 줄 (`row = n`): 줄 칸은 글 받는 줄을 뺀 높이, 글 받는 줄의 자리는 그릴 때 보이는 줄로 정한다 (draw_lua_win)
+    if pr.line.is_some() {
+        return (Rect { height: list_h, ..inner }, Some(Rect { height: rows, ..inner }));
+    }
     if pr.bottom {
         (Rect { height: list_h, ..inner }, Some(Rect { y: inner.y + list_h, height: rows, ..inner }))
     } else {
@@ -540,7 +611,9 @@ pub(crate) fn panel_content(p: &crate::panel::Panels, w: crate::wins::WinName, d
     let n = match dir {
         crate::layout::Dir::Col => {
             let inner_w = cross.saturating_sub(x.cfg.frame_h()) as usize;
-            lines.len() + x.prompt.as_ref().map(|pr| pr.want_rows(inner_w)).unwrap_or(0) + x.cfg.frame_v() as usize
+            // 플러그인이 알린 글 줄 수가 있으면 그것 (보이는 만큼만 줄을 채우는 창, 로드맵 UP-6a)
+            let body = x.cfg.content_height.map(usize::from).unwrap_or(lines.len());
+            body + x.prompt.as_ref().map(|pr| pr.want_rows(inner_w)).unwrap_or(0) + x.cfg.frame_v() as usize
         }
         crate::layout::Dir::Row => {
             let widest = lines.iter().map(|l| str_width(&l.text())).max().unwrap_or(0);
@@ -666,13 +739,14 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
     let prompt_view = x.prompt.as_ref().map(|pr| (chunk_spans(&pr.prefix, wh, Style::new()), pr.input.text().to_string(), pr.input.cursor()));
     // 여러 줄 글 받는 줄 (로드맵 UP-4): 글 칸 폭으로 감은 화면 줄, 커서 (줄, 칸), 첫 글 줄의 화면 줄 수, 본문 꾸밈
     let multi_view = match (x.prompt.as_ref(), prompt_rect) {
-        (Some(pr), Some(r)) if pr.multiline => {
+        (Some(pr), Some(r)) if pr.wraps() => {
             let (lines, cur) = pr.layout(r.width as usize);
             Some((lines, cur, pr.head_rows(r.width as usize), pr.body_hl.as_deref().map(|n| hl_named(n, wh)).unwrap_or_default()))
         }
         _ => None,
     };
     let term_cursor = x.term_cursor;
+    let prompt_line = x.prompt.as_ref().and_then(|pr| pr.line);
     // 보이는 곳: 엔진 커서면 커서 줄이 보이게(scrolloff), 아니면 플러그인이 정한 맨 위 줄을 줄 수 안으로.
     // 먼저 정해서 보이는 줄만 조각으로 바꾼다 (세션 트리처럼 줄이 많은 창이 프레임마다 모든 줄을 바꾸지 않게, 로드맵 UP-3)
     let x = pb.win_mut(name).expect("위에서 찾은 창");
@@ -706,11 +780,22 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
         .flat_map(|i| lines[i].chunks.iter().enumerate().filter_map(move |(ci, c)| c.link.clone().map(|u| ((i, ci), u))))
         .collect();
     drop(pb);
+    // 버퍼 줄 사이의 글 받는 줄 (`row = n`, 로드맵 UP-6a): 버퍼 n줄 앞까지 보인 화면 줄 아래에 놓고, 그 뒤 줄은 글 받는 줄만큼 내린다
+    let split = prompt_line.map(|n| visible.iter().take_while(|(i, _)| *i < n).count()).unwrap_or(visible.len());
+    let gap = match (prompt_line, prompt_rect) {
+        (Some(_), Some(r)) => r.height,
+        _ => 0,
+    };
+    let prompt_rect = match (prompt_line, prompt_rect) {
+        (Some(_), Some(r)) => Some(Rect { y: list.y + split as u16, ..r }),
+        _ => prompt_rect,
+    };
+    let row_y = |k: usize| list.y + k as u16 + if k >= split { gap } else { 0 };
     let cl = hl_named("CursorLine", wh);
     // 마우스가 누를 조각의 자리 (화면 줄마다), 링크 칸
     let mut link_spans: Vec<(u16, u16, u16, String, String)> = vec![];
     for (k, (i, spans)) in visible.iter().enumerate() {
-        let y = list.y + k as u16;
+        let y = row_y(k);
         let mut x = list.x;
         let mut chunks = vec![];
         for (sp, ci) in spans {
@@ -743,7 +828,16 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
         })
         .collect();
     f.render_widget(block, rect);
-    f.render_widget(Paragraph::new(shown), list);
+    if gap > 0 {
+        // 글 받는 줄 앞뒤 줄을 따로 그린다
+        let after = shown.len().saturating_sub(split) as u16;
+        let mut shown = shown;
+        let tail = shown.split_off(split.min(shown.len()));
+        f.render_widget(Paragraph::new(shown), Rect { height: split as u16, ..list });
+        f.render_widget(Paragraph::new(tail), Rect { y: list.y + split as u16 + gap, height: after, ..list });
+    } else {
+        f.render_widget(Paragraph::new(shown), list);
+    }
     // 조각의 링크 (OSC 8, 대화 창 링크와 같은 길: 그 뒤 떠 있는 창이 덮은 칸은 publish_links가 뺀다)
     for (y, a, b, id, url) in link_spans {
         let key = std::sync::Arc::new(crate::hyperlink::LinkKey::new(&id, &url));
@@ -757,10 +851,12 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
     if let (Some((mut prefix, _, _)), Some(pr), Some((lines, (crow, ccol), head, body))) = (prompt_view.clone(), prompt_rect, multi_view) {
         // 여러 줄: 감은 줄 중 커서 줄이 보이게 넘기고, 첫 글 줄 다음 줄들은 본문 꾸밈
         let pw: usize = prefix.iter().map(|sp| str_width(&sp.content)).sum();
+        // 감긴 다음 줄의 들여쓰기는 머리 조각 꾸밈 그대로 빈칸으로
+        let indent: Vec<Span<'static>> = prefix.iter().map(|sp| Span::styled(" ".repeat(str_width(&sp.content)), sp.style)).collect();
         let top = (crow + 1).saturating_sub(pr.height as usize);
         let mut plines: Vec<Line> = vec![];
         for (k, l) in lines.into_iter().enumerate().skip(top).take(pr.height as usize) {
-            let mut spans = if k == 0 { std::mem::take(&mut prefix) } else { vec![Span::raw(" ".repeat(pw))] };
+            let mut spans = if k == 0 { std::mem::take(&mut prefix) } else { indent.clone() };
             spans.push(Span::styled(clean(&l), if k >= head { body } else { Style::new() }));
             plines.push(Line::from(spans));
         }
@@ -1621,6 +1717,11 @@ fn draw_status(f: &mut Frame, area: Rect, s: &UiState) {
         let style = if m == "bypassPermissions" { Style::new().add_modifier(Modifier::REVERSED) } else { Style::new() };
         spans.push(Span::styled(mode_name(m).to_string(), style));
     }
+    // 답을 기다리는 다른 세션 (최소판에는 다른 세션 알림이 없다: 화면 묶음의 notify가 낸다, 로드맵 UP-6a)
+    let others = s.sessions.waiting_others(&s.session_id).len();
+    if others > 0 {
+        spans.push(Span::raw(format!(" · {}", t!("view.status_others_waiting", n = others))));
+    }
     if !s.connected {
         spans.push(Span::raw(format!(" · {}", t!("view.header_disconnected"))));
         // 다시 붙는 키 (바닥 안내 줄이 없는 최소판에서도 보이게)
@@ -1865,13 +1966,13 @@ fn tool_view(t: &ToolCallUpdate) -> ToolView<'_> {
 }
 
 /// 권한 요청의 제목: 도구 제목, 없으면 도구 이름
-fn permission_title(t: &ToolCallUpdate, cwd: &str) -> String {
+pub(crate) fn permission_title(t: &ToolCallUpdate, cwd: &str) -> String {
     let title = t.title.clone().or_else(|| t.name.clone()).unwrap_or_else(|| "?".into());
     shorten(&title, cwd)
 }
 
 /// 권한 요청에서 무엇을 하려는가. diff는 ToolCallUpdate의 content에 있다
-fn permission_detail(t: &ToolCallUpdate) -> String {
+pub(crate) fn permission_detail(t: &ToolCallUpdate) -> String {
     let diffs: Vec<porchr_proto::Diff> = t
         .content
         .iter()
@@ -1884,7 +1985,9 @@ fn permission_detail(t: &ToolCallUpdate) -> String {
     ToolView { diffs: &diffs, ..tool_view(t) }.detail()
 }
 
-/// 답 창의 내용. 본문(계획 글 등)은 높이가 모자라면 줄여서 넘기며 본다
+/// 엔진의 최소판 답 고르기 (로드맵 UP-6a, ADR-0039 최소판): 화면 플러그인의 답 창(이름이 permission인 Lua 창)이 맨 앞 요청을 맡아
+/// 보이지 않을 때 뜬다. 줄·글 받는 칸·키는 옛 답 창 그대로(ask.rs), 색 없이 (굵게·흐리게만: 테마와 상관없다), 계획·보고는 Markdown으로
+/// 꾸미지 않은 글 그대로. 본문(계획 글 등)은 높이가 모자라면 줄여서 넘기며 본다
 struct AskView {
     title: String,
     body: Vec<Line<'static>>,
@@ -1892,11 +1995,29 @@ struct AskView {
     rest: Vec<Line<'static>>,
     /// 쓰기 칸의 커서 (rest 안의 줄, 칸)
     cursor: Option<(usize, usize)>,
+    /// 답할 줄 (rest 안): 고른 답 줄의 첫 줄, 쓰는 중이면 쓰기 칸의 커서 줄. 이 줄이 보여야 답을 받는다 (낮은 창에서 보이지 않는 줄을 확정하지 않게)
+    focus_line: Option<usize>,
 }
 
+/// 처음 실행 창의 고른 줄 (처음 실행 창은 아직 엔진이 그린다: 로드맵 UP-6c)
 fn ask_style(selected: bool) -> Style {
     if selected {
         hl(Hl::AskSelected)
+    } else {
+        Style::new()
+    }
+}
+
+/// 최소판의 꾸밈: 고른 줄·질문 머리·주의는 굵게, 안내·설명은 흐리게 (색 없이)
+fn min_bold() -> Style {
+    Style::new().add_modifier(Modifier::BOLD)
+}
+fn min_dim() -> Style {
+    Style::new().add_modifier(Modifier::DIM)
+}
+fn min_row(selected: bool) -> Style {
+    if selected {
+        min_bold()
     } else {
         Style::new()
     }
@@ -1946,9 +2067,9 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
     let mut body = vec![];
     let title = match ask {
         Ask::Permission(p) if ask.is_plan() => {
-            body.push(Line::styled(t!("view.plan_wants_approval").into_owned(), Style::new().add_modifier(Modifier::BOLD)));
+            body.push(Line::styled(t!("view.plan_wants_approval").into_owned(), min_bold()));
             let plan = permission_text(p).unwrap_or_default();
-            body.extend(crate::markdown::render(&plan, width, Style::new()));
+            body.extend(styled_lines(&plan, width, Style::new()));
             t!("view.plan_title", more = more).into_owned()
         }
         // 흐름 넘기기의 사용자의 문 (ADR-0036 결정 3, 로드맵 P4-3b): 코어가 붙인 제목(앞뒤 단계)과 보고 전부(Markdown), 보고 파일 자리.
@@ -1960,13 +2081,13 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
             let asked = permission_text(p).unwrap_or_default();
             let report = match s.gate_file.as_ref().filter(|(fp, _)| *fp == path) {
                 Some((_, now)) if now.trim_end() != asked.trim_end() => {
-                    body.extend(styled_lines(&t!("view.flow_gate_changed"), width, hl(Hl::Warn)));
+                    body.extend(styled_lines(&t!("view.flow_gate_changed"), width, min_bold()));
                     now.clone()
                 }
                 _ => asked,
             };
-            body.extend(crate::markdown::render(&report, width, Style::new()));
-            body.extend(styled_lines(&t!("view.flow_gate_file", path = home_short(&path)), width, dim()));
+            body.extend(styled_lines(&report, width, Style::new()));
+            body.extend(styled_lines(&t!("view.flow_gate_file", path = home_short(&path)), width, min_dim()));
             t!("view.flow_gate_title", more = more).into_owned()
         }
         // 잡아 둔 우편함 글 (받는 세션이 우회 모드, 로드맵 P4-2b): 코어가 붙인 제목(보낸 세션)과 글 전부. 길면 계획 글처럼 넘기며 본다
@@ -1978,11 +2099,11 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
         Ask::Permission(p) => {
             body.extend(prefixed("", &permission_title(&p.tool_call, &s.cwd), width, Style::new(), Style::new().add_modifier(Modifier::BOLD)));
             let detail = permission_detail(&p.tool_call);
-            let mut d = styled_lines(&detail, width, dim());
+            let mut d = styled_lines(&detail, width, min_dim());
             if d.len() > 4 {
                 let extra = d.len() - 3;
                 d.truncate(3);
-                d.push(Line::styled(t!("view.permission_more_lines", n = extra).into_owned(), dim()));
+                d.push(Line::styled(t!("view.permission_more_lines", n = extra).into_owned(), min_dim()));
             }
             if !detail.is_empty() {
                 body.extend(d);
@@ -1998,13 +2119,13 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
                     None if n > 1 => t!("view.question_n", i = st.question + 1, n = n).into_owned(),
                     None => t!("view.question").into_owned(),
                 };
-                body.push(Line::styled(head, hl(Hl::Asking)));
+                body.push(Line::styled(head, min_bold()));
                 body.extend(prefixed("", prop.description().unwrap_or(""), width, Style::new(), Style::new().add_modifier(Modifier::BOLD)));
                 if let Some(hint) = prop.meta().and_then(|m| m.pointer("/porchr/hint")).and_then(|h| h.as_str()) {
-                    body.extend(styled_lines(hint, width, dim()));
+                    body.extend(styled_lines(hint, width, min_dim()));
                 }
                 if matches!(prop, ElicitationProperty::Array(_)) {
-                    body.push(Line::styled(t!("view.question_multi").into_owned(), dim()));
+                    body.push(Line::styled(t!("view.question_multi").into_owned(), min_dim()));
                 }
             }
             t!("view.question_title", more = more).into_owned()
@@ -2013,8 +2134,12 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
     let mut rest = vec![Line::raw("")];
     let multi = matches!(st.field(ask), Some((_, ElicitationProperty::Array(_))));
     let rows = st.rows(ask);
+    let mut focus_line = None;
     for (i, &row) in rows.iter().enumerate() {
         let selected = i == st.cursor && st.text.is_none();
+        if selected {
+            focus_line = Some(rest.len());
+        }
         let mark = if selected && focused { "❯ " } else { "  " };
         let check = match row {
             Row::Choice(j) if multi => if st.checked.contains(&j) { "[x] " } else { "[ ] " },
@@ -2026,11 +2151,11 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
             Some(d) => format!("{label}  {d}"),
             None => label.clone(),
         };
-        let lines = prefixed(&head, &text, width, ask_style(selected), ask_style(selected));
+        let lines = prefixed(&head, &text, width, min_row(selected), min_row(selected));
         // 설명은 흐리게: 첫 줄의 이름 뒤를 나눠 그리지 않고, 설명만 있는 줄은 통째로 흐리게
         for (k, mut l) in lines.into_iter().enumerate() {
             if k > 0 && desc.is_some() && !selected {
-                l = l.style(dim());
+                l = l.style(min_dim());
             }
             rest.push(l);
         }
@@ -2042,17 +2167,18 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
             TextPurpose::Other => t!("view.text_other"),
             TextPurpose::Answer => t!("view.text_answer"),
         };
-        rest.push(Line::styled(t!("view.text_hint", label = label).into_owned(), dim()));
+        rest.push(Line::styled(t!("view.text_hint", label = label).into_owned(), min_dim()));
         let (lines, (crow, ccol)) = entry.input.layout(width.saturating_sub(2).max(2));
         let start = rest.len();
         for (k, l) in lines.iter().enumerate() {
             let head = if k == 0 { "› " } else { "  " };
-            rest.push(Line::from(vec![Span::styled(head, hl(Hl::AskHint)), Span::raw(l.clone())]));
+            rest.push(Line::from(vec![Span::raw(head), Span::raw(l.clone())]));
         }
         cursor = Some((start + crow, 2 + ccol));
+        focus_line = Some(start + crow);
     }
     if let Some(w) = &st.warning {
-        rest.extend(styled_lines(w, width, hl(Hl::Warn)));
+        rest.extend(styled_lines(w, width, min_bold()));
     }
     let hint = if !focused {
         t!("view.ask_waits", hint = s.hint(crate::keymap::Action::AskFocus, &t!("view.key_answer_pane"))).into_owned()
@@ -2078,13 +2204,14 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
         h.push(t!("view.ask_hint_leave"));
         h.join(" · ")
     };
-    rest.extend(styled_lines(&hint, width, hl(Hl::AskHint)));
-    Some(AskView { title, body, rest, cursor })
+    rest.extend(styled_lines(&hint, width, min_dim()));
+    Some(AskView { title, body, rest, cursor, focus_line })
 }
 
-fn draw_ask(f: &mut Frame, area: Rect, s: &mut UiState, v: AskView) {
+/// 최소판을 그린다. 답할 줄(고른 답 줄·쓰기 칸)이 보였으면 true (아니면 키를 받지 않는다)
+fn draw_ask(f: &mut Frame, area: Rect, s: &mut UiState, v: AskView) -> bool {
     let focused = s.focus == WinName::PERMISSION;
-    let border = if focused { hl(Hl::AskBorder).add_modifier(Modifier::BOLD) } else { hl(Hl::AskBorder) };
+    let border = if focused { min_bold() } else { Style::new() };
     let panel = Panel::bordered().title(v.title.clone()).border_style(border).padding(Padding::horizontal(1));
     let inner_h = area.height.saturating_sub(2) as usize;
     // 본문은 남는 높이만큼. 넘치면 넘기며 본다 (PgUp/PgDn)
@@ -2101,22 +2228,26 @@ fn draw_ask(f: &mut Frame, area: Rect, s: &mut UiState, v: AskView) {
     if max_scroll > 0 && body_h > 0 {
         let shown_end = scroll + body_h;
         if let Some(last) = lines.last_mut() {
-            *last = Line::styled(t!("view.ask_body_more", shown = shown_end, all = shown_end + max_scroll - scroll).into_owned(), dim());
+            *last = Line::styled(t!("view.ask_body_more", shown = shown_end, all = shown_end + max_scroll - scroll).into_owned(), min_dim());
         }
     }
     let rest_start = lines.len();
     lines.extend(v.rest);
-    let lines: Vec<Line> = lines.into_iter().take(inner_h).collect();
+    // 답할 줄(고른 답 줄·쓰기 칸)이 창 밖이면 그 줄이 맨 아래에 보이게 위를 넘긴다 (보이지 않는 줄을 확정하지 않고, 고른 줄을 옮겨도 답할 수 있게)
+    let skip = v.focus_line.map(|l| (rest_start + l + 1).saturating_sub(inner_h)).unwrap_or(0);
+    let answerable = inner_h > 0 && v.focus_line.is_some();
+    let lines: Vec<Line> = lines.into_iter().skip(skip).take(inner_h).collect();
     f.render_widget(Paragraph::new(lines).block(panel), area);
     if focused {
         if let Some((row, col)) = v.cursor {
-            let y = rest_start + row;
+            let y = (rest_start + row).saturating_sub(skip);
             if y < inner_h {
                 // 한글 조합 중인 글자는 터미널이 이 자리에 그린다
                 f.set_cursor_position(Position::new(area.x + 2 + col as u16, area.y + 1 + y as u16));
             }
         }
     }
+    answerable
 }
 
 /// 엔진 창(입력창·대화 창)의 틀 (로드맵 UP-5c): 플러그인이 정한 것(`porchr.win.set_config`), 없으면 엔진 기본.
@@ -3666,7 +3797,7 @@ pub(crate) mod tests {
         let prompt = prompt.map(|t| {
             let mut input = crate::input::TextInput::default();
             input.set_text(t);
-            Prompt { input, prefix: vec![Chunk::plain("> ")], bottom: false, multiline: false, body_hl: None, on_change: None, on_submit: None }
+            Prompt { input, prefix: vec![Chunk::plain("> ")], bottom: false, line: None, multiline: false, wrap: false, body_hl: None, on_change: None, on_submit: None }
         });
         p.win_open(name, b, cfg, prompt).unwrap();
     }
@@ -3943,6 +4074,7 @@ pub(crate) mod tests {
         let mut s = state_with("permission", true);
         s.ask.as_mut().unwrap().settle = std::time::Duration::ZERO;
         let k = |c| ratatui::crossterm::event::KeyEvent::new(ratatui::crossterm::event::KeyCode::Char(c), ratatui::crossterm::event::KeyModifiers::NONE);
+        screen(&mut s, 100, 30);
         s.ask_key(&k('4'));
         for c in "다른 파일로".chars() {
             s.ask_key(&k(c));
@@ -4684,7 +4816,8 @@ pub(crate) mod tests {
         let mut news = info("x", SessionState::Idle, 1, 1);
         s.sessions.set_all(vec![news.clone()]);
         news.pending_permissions.push(req.pending());
-        assert_eq!(s.sessions.update(news)[0].what, "잡아 둔 글: 세션 main-000 \"일을 나눠\"가 보낸 글 (잡아 둠: 이 세션은 우회 모드다)", "알림 글");
+        let w = &s.sessions.update(news)[0];
+        assert_eq!((w.kind, w.text.as_str()), ("held", "세션 main-000 \"일을 나눠\"가 보낸 글 (잡아 둠: 이 세션은 우회 모드다)"), "알림의 사실 (글은 화면 플러그인 notify)");
         push(&mut s, EventBody::PermissionRequest(req));
         let scr = screen(&mut s, 100, 40);
         assert!(scr.contains(" 잡아 둔 글 "), "답 창 제목\n{scr}");

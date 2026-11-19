@@ -19,6 +19,9 @@ pub struct WinName(&'static str);
 impl WinName {
     pub const INPUT: WinName = WinName("input");
     pub const TRANSCRIPT: WinName = WinName("transcript");
+    /// 답 창 (권한 요청·질문·계획 승인·흐름 문·잡아 둔 글). 화면 플러그인의 Lua 창이다 (로드맵 UP-6a, porchr-code의 ask 플러그인):
+    /// 그 이름의 Lua 창이 없거나 맨 앞 요청을 맡아 보이지 않으면 엔진의 최소판 답 고르기가 이 이름으로 뜬다 (머리줄 자리와 같은 길).
+    /// 요청이 있는 동안만 포커스를 받는 자리 이름이고 Tab 차례는 늘 2 (입력창 다음)
     pub const PERMISSION: WinName = WinName("permission");
     /// 세션 트리 (왼쪽). 화면 플러그인의 Lua 창이다 (로드맵 UP-3, porchr-code의 tree 플러그인): 내장 창이 아니라 이름만 엔진이 안다
     /// (내장 키맵의 트리 키, 키맵 목록의 창 이름, 보드가 붙은 트리 폭을 볼 때)
@@ -83,8 +86,12 @@ impl WinName {
         }
     }
 
-    /// Tab 차례 (작은 것 먼저, None이면 Tab이 들르지 않는다). 지금 차례: 입력 → 답 → 대화 → 트리 → 보드
+    /// Tab 차례 (작은 것 먼저, None이면 Tab이 들르지 않는다). 지금 차례: 입력 → 답 → 대화 → 트리 → 보드.
+    /// 답 창은 Lua 창이어도 엔진이 정한 차례 (2)
     pub fn tab(self) -> Option<u16> {
+        if self == WinName::PERMISSION {
+            return Some(PERMISSION_TAB);
+        }
         BUILTIN.iter().find(|b| b.name == self).and_then(|b| b.tab)
     }
 
@@ -103,11 +110,10 @@ pub struct Builtin {
     pub tab: Option<u16>,
 }
 
-pub const BUILTIN: &[Builtin] = &[
-    Builtin { name: WinName::INPUT, tab: Some(1) },
-    Builtin { name: WinName::PERMISSION, tab: Some(2) },
-    Builtin { name: WinName::TRANSCRIPT, tab: Some(3) },
-];
+pub const BUILTIN: &[Builtin] = &[Builtin { name: WinName::INPUT, tab: Some(1) }, Builtin { name: WinName::TRANSCRIPT, tab: Some(3) }];
+
+/// 답 창(`permission`)의 Tab 차례: 입력창 다음 (로드맵 6-3 T7, 에이전트 줄의 "Tab 답 창으로")
+pub const PERMISSION_TAB: u16 = 2;
 
 /// 창의 보이는 곳: 글 칸의 폭·높이 (테두리·여백 안), 맨 위에 보이는 줄
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

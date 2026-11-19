@@ -7,7 +7,7 @@
 //! 내장 키맵은 사용자 tmux가 prefix 없이 잡는 키(Ctrl+h/j/k/l, Ctrl+\, Ctrl+Shift+h/l/c)와 prefix(Ctrl+B)를 쓰지 않는다
 //! (ADR-0015). 플러그인은 normal 계열 모드에 Ctrl+h/j/k/l을 묶는다 (ADR-0017, 사용자 tmux `is_vim`에 porchr-ui).
 //! 입력창의 Ctrl+J(줄바꿈)는 사용자 tmux에서는 오지 않지만 Alt+Enter·Shift+Enter가 있다.
-//! 답 창(권한 요청·질문)의 키는 ask.rs가 플러그인 키맵보다 먼저 받는다. 여기 `WinName::PERMISSION`은 답 창이 쓰지 않은 키다.
+//! 답 창(권한 요청·질문)의 키는 화면 플러그인의 답 창(porchr-code ask, keys_first 창 키맵)이나 엔진 최소판(ask.rs)이 플러그인 키맵보다 먼저 받는다. 여기 `WinName::PERMISSION`은 답 창이 쓰지 않은 키다.
 //! 세션 트리(`WinName::TREE`)는 화면 플러그인의 Lua 창이다 (로드맵 UP-3, porchr-code의 tree 플러그인). 내장 키맵은 Ctrl+T와 트리 안
 //! ↑↓ ←(접기) →(펴기) PgUp PgDn(반 화면) H(모든 세션 ↔ 띄운 폴더 아래) M Home End Enter Del Esc를 부품 동작 이름(`tree.*`, [`Bind::Component`])으로
 //! 묶는다: 누를 때 화면 플러그인이 등록한 동작을 부른다 (여러 개 고르기 등은 그 플러그인의 키로).
@@ -88,6 +88,8 @@ pub enum Action {
     PermissionAllow,
     PermissionDeny,
     AskFocus,
+    /// 답 창에서 나간다 (요청은 기다린다): 답 창에 오기 전 창으로 (곁 창을 지나 들어왔으면 그 앞 창, 로드맵 UP-6a: 답 창 플러그인의 Esc)
+    AskLeave,
     SessionPick,
     /// 포커스가 있는 Lua 창의 엔진 커서 (플러그인 API 3, `cursor = "engine"`, 로드맵 UP-2a2). 숫자 접두를 센다
     WinCursorDown,
@@ -317,6 +319,7 @@ impl Action {
         Action::PermissionAllow,
         Action::PermissionDeny,
         Action::AskFocus,
+        Action::AskLeave,
         Action::SessionPick,
         Action::WinCursorDown,
         Action::WinCursorUp,
@@ -441,6 +444,7 @@ impl Action {
             Action::PermissionAllow => "permission.allow",
             Action::PermissionDeny => "permission.deny",
             Action::AskFocus => "ask.focus",
+            Action::AskLeave => "ask.leave",
             Action::SessionPick => "session.pick",
             Action::WinCursorDown => "win.cursor_down",
             Action::WinCursorUp => "win.cursor_up",
@@ -576,6 +580,7 @@ impl Action {
             Action::PermissionAllow => t!("keymap.permission_allow"),
             Action::PermissionDeny => t!("keymap.permission_deny"),
             Action::AskFocus => t!("keymap.ask_focus"),
+            Action::AskLeave => t!("keymap.ask_leave"),
             Action::SessionPick => t!("keymap.session_pick"),
             Action::WinCursorDown => t!("keymap.win_cursor_down"),
             Action::WinCursorUp => t!("keymap.win_cursor_up"),

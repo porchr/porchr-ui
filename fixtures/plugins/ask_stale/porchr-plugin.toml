@@ -1,0 +1,6 @@
+# 시험 플러그인 (화면 시험 "답 창 플러그인 오류", 단위 시험): 답 창 이름(permission)의 Lua 창을 열어 두고 요청을 맡지 않는다
+name = "ask_stale"
+version = "0.0.0"
+api = 3
+kind = "screen"
+entry = "init.lua"

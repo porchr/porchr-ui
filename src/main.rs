@@ -10,6 +10,7 @@ extern crate rust_i18n;
 
 mod app;
 mod ask;
+mod ask_api;
 mod block;
 mod board;
 mod board_state;
@@ -480,12 +481,13 @@ async fn run(
                             || app.state.folder_paste(&text)
                             || app.state.adopt_paste(&text)
                             || app.state.rename_paste(&text);
-                        if taken {
+                        // 엔진의 최소판 답 고르기가 글을 받는 중이면 그것이 먼저 (그 밑에 맡지 않은 플러그인 답 창이 있어도, 로드맵 UP-6a)
+                        if taken || app.state.ask_paste(&text) {
                         } else if let Some(effects) = app.prompt_paste(&text) {
                             if let After::Quit = apply(app, effects, &mut notes).await {
                                 return Ok(());
                             }
-                        } else if !app.state.ask_paste(&text) && app.state.focus == keymap::WinName::INPUT {
+                        } else if app.state.focus == keymap::WinName::INPUT {
                             app.state.paste(&text);
                             // 붙여 넣은 글로는 자동완성 메뉴를 띄우지 않는다
                             app.state.completion_quiet();

@@ -2834,5 +2834,115 @@ keys C-q; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 pass "엔진 창 틀: 입력창·대화 창 틀은 플러그인이, 입력창 제목의 모드·누르는 키는 porchr-code statusline(끄면 엔진 최소 제목), 턴 끝 벨은 porchr-code notify"
 
+# --- 답 고르기는 화면 플러그인 (로드맵 UP-6a, ADR-0039): 답 창(권한·질문·계획 승인·흐름 문·잡아 둔 글)은 화면 묶음 porchr-code의 ask
+#     플러그인이 porchr.asks()를 읽어 그리고 porchr.ask.claim으로 맡는다 (위 답 창 장면들이 그것을 본다: 테마 색 그대로). 그것을 끄거나
+#     --no-plugins면 엔진의 최소판 답 고르기: 같은 줄·글 받는 칸, 색 없이. 엔진이 지키는 것(글자 바로 뒤 Enter는 답이 아니다)은 어느 쪽이든.
+#     권한 요청·질문 데스크톱 알림은 porchr-code의 notify 플러그인이 낸다: 그것을 끄면 벨이 없다 ---
+"$BIN" stop > /dev/null
+printf "$KO" > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/permission_stdio.jsonl" PORCHR_FAKE_DELAY=0.002
+settle() { sleep 0.4; }
+ASK_ESC=$'\e'
+# 그 글이 든 화면 줄에 글자색(SGR 30~37·38·90~97)이 있나
+ask_colored() { "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | grep -- "$1" | head -1 | grep -qE "${ASK_ESC}\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]"; }
+SAK="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SAK" --no-keymap
+text "target.txt 파일의 내용을 정확히 allowed 한 단어로 바꿔줘."; keys Enter
+wait_for "❯ 1. 허용" || fail "porchr-code ask 플러그인의 답 창"
+ask_colored "┌ 권한 요청" || fail "ask 플러그인의 답 창 테두리는 테마 색 (terminal: AskBorder = Attention)"
+settle; keys Enter
+wait_for "→ 허용 (porchr-ui)" || fail "ask 플러그인 답 창에서 Enter로 허용"
+wait_for "$TE" || fail "허용 뒤 턴이 끝나야 한다"
+keys C-q; wait_for "\[ui 끝남\]"
+printf "$KO"'[ui]\ndisable = ["porchr-code.ask"]\n' > "$PORCHR_CONFIG"
+ui "$SAK" --no-keymap
+text "이번엔 target.txt 내용을 denied 한 단어로 바꿔줘."; keys Enter
+wait_for "쓸 내용: denied" || fail "ask 플러그인을 끄면 엔진 최소판 답 고르기 (요청 글)"
+has "❯ 1. 허용" || fail "최소판도 같은 줄 (처음 선택은 허용)"
+ask_colored "┌ 권한 요청" && fail "최소판 답 고르기는 색이 없다 (테두리)"
+ask_colored "❯ 1. 허용" && fail "최소판 답 고르기는 색이 없다 (고른 줄)"
+settle
+text "ㅛ"; keys Enter; sleep 0.3
+has "글자 키는 답이 아니다" || fail "최소판도 한글 ㅛ+Enter는 답이 아니다"
+keys 4; wait_for "거절 이유" || fail "최소판: 4로 거절 이유 쓰기"
+text "다른 파일로 해"; keys Enter
+wait_for "→ 거절 (porchr-ui) 다른 파일로 해" || fail "최소판: 거절 이유가 같이 간다"
+wait_count "$TE" 2 || fail "거절 뒤 턴이 끝나야 한다"
+keys C-q; wait_for "\[ui 끝남\]"
+# 질문도 최소판으로 (글 받는 칸: 직접 쓰기)
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/ask_user_question.jsonl"
+SAQ="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SAQ" --no-keymap
+text "좋아하는 색을 물어봐"; keys Enter
+wait_for "Claude의 질문" || fail "최소판 질문 창"
+has "1. 빨강  빨간색" || fail "최소판 질문: 답과 설명"
+ask_colored "Claude의 질문" && fail "최소판 질문 창은 색이 없다"
+settle; keys 3; wait_for "직접 쓴 답" || fail "최소판 질문: 3으로 직접 쓰기"
+text "초록"; keys Enter
+wait_for "→ 답함 (porchr-ui)" || fail "최소판 질문: 직접 쓴 답을 보낸다"
+grep -q '"answers":{"좋아하는 색은 무엇인가요?":"초록"}' "$PORCHR_STATE_DIR/sessions/$SAQ/raw.jsonl" || fail "직접 쓴 답이 claude에 간다"
+keys C-q; wait_for "\[ui 끝남\]"
+# 권한 요청 벨은 porchr-code notify: ask 플러그인을 꺼도 울리고, notify를 끄면 울리지 않는다
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/permission_stdio.jsonl"
+SAB="$("$BIN" new --cwd "$SANDBOX")"
+ask_bell() {
+  "${TM[@]}" new-window -d -t ui:1 "sleep 60"
+  "${TM[@]}" select-window -t ui:1
+  "$BIN" prompt "$SAB" "$1" --wait > /dev/null &
+  ASK_BG=$!
+  for _ in $(seq 1 30); do [ "$("${TM[@]}" display -p -t ui:0 '#{window_bell_flag}')" = 1 ] && break; sleep 0.1; done
+  ASK_BELL="$("${TM[@]}" display -p -t ui:0 '#{window_bell_flag}')"
+  "${TM[@]}" select-window -t ui:0
+  "${TM[@]}" kill-window -t ui:1
+}
+ui "$SAB" --no-keymap
+ask_bell "target.txt 파일의 내용을 정확히 allowed 한 단어로 바꿔줘."
+[ "$ASK_BELL" = 1 ] || fail "ask 플러그인을 꺼도 권한 요청 벨은 notify 플러그인이 낸다"
+wait_for "❯ 1. 허용" || fail "뒤에서 온 요청도 최소판 답 고르기"
+settle; keys 1
+wait "$ASK_BG" || fail "1로 허용하면 턴이 끝난다"
+keys C-q; wait_for "\[ui 끝남\]"
+printf "$KO"'[ui]\ndisable = ["porchr-code.ask", "porchr-code.notify"]\n' > "$PORCHR_CONFIG"
+ui "$SAB" --no-keymap
+ask_bell "이번엔 target.txt 내용을 denied 한 단어로 바꿔줘."
+[ "$ASK_BELL" = 0 ] || fail "notify 플러그인을 끄면 권한 요청 벨이 없다"
+wait_for "❯ 1. 허용" || fail "벨이 없어도 최소판 답 고르기는 뜬다"
+settle; keys 3
+wait "$ASK_BG" || fail "3으로 거절하면 턴이 끝난다"
+keys C-q; wait_for "\[ui 끝남\]"
+# --no-plugins (아무것도 없음): 최소판
+printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+SAN="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SAN" --no-plugins
+text "target.txt 파일의 내용을 정확히 allowed 한 단어로 바꿔줘."; keys Enter
+wait_for "❯ 1. 허용" || fail "--no-plugins면 최소판 답 고르기"
+settle; keys 1
+wait_for "→ 허용 (porchr-ui)" || fail "--no-plugins 최소판에서 1로 허용"
+keys C-q; wait_for "\[ui 끝남\]"
+"$BIN" stop > /dev/null
+pass "답 고르기: porchr-code ask 플러그인(테마 색), 끄거나 --no-plugins면 엔진 최소판(색 없이 같은 줄·거절 이유·직접 쓰기·ㅛ+Enter 막기), 요청 벨은 notify 플러그인"
+
+# --- 답 창 플러그인 오류 (로드맵 UP-6a, ADR-0039): 답 창 이름(permission)의 Lua 창을 연 시험 플러그인(fixtures/plugins/ask_stale)이 요청을 맡지 않으면
+#     엔진이 최소판 답 고르기를 그 창 위에 띄운다. 옛 글이 답할 요청처럼 보이지 않고, 권한 요청이 안 보인 채 멈추지 않는다 ---
+printf "$KO"'[ui]\ndisable = ["porchr-code.ask"]\n' > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/permission_stdio.jsonl" PORCHR_FAKE_DELAY=0.002
+STALE="$UI_ROOT/fixtures/plugins/ask_stale"
+SAS="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SAS" --no-keymap --plugin "'$STALE'"
+wait_for "STALE 옛 답 창" || fail "시험 플러그인이 답 창 이름(permission)의 Lua 창을 연다"
+text "target.txt 파일의 내용을 정확히 allowed 한 단어로 바꿔줘."; keys Enter
+wait_for "❯ 1. 허용" || fail "맡은 창이 없으면 엔진 최소판 답 고르기"
+has "STALE" && fail "최소판이 맡지 않은 답 창을 덮는다 (옛 글이 보이면 안 된다)"
+settle; keys Enter
+wait_for "→ 허용 (porchr-ui)" || fail "최소판에서 Enter로 허용"
+wait_for "STALE 옛 답 창 (시험 플러그인) · 요청 0" || fail "답하면 최소판이 사라지고 플러그인 창이 다시 보인다"
+keys C-q; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+pass "답 창 플러그인 오류: 요청을 맡지 않은 permission 창 위에 엔진 최소판 답 고르기"
+
 UI_TMUX_PASSED=1
 echo "PASS"
