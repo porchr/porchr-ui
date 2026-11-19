@@ -151,7 +151,7 @@
 //!   테두리 이름표는 포커스면 `WinBorder` 아니면 `WinBorderNC`(Lua 창과 같다). `winhl`은 틀(`Normal`·`WinBorder`·`WinBorderNC`)과
 //!   입력창 글의 칠하기(`Visual`·`Search`·`CurSearch`·`ComplHint`)를 바꾼다 (대화 글 안의 이름표는 바꾸지 않는다).
 //!   `porchr.win.hide("input", true|false)`는 입력창 켜고 끄기(`input.toggle`)와 같은 것을 바꾼다 (숨기면 포커스는 그 앞 창으로, 다시 보여도
-//!   포커스는 옮기지 않는다, 모드는 그대로: 글을 받는 모드에서 숨겼으면 조작 플러그인이 모드를 바꾼다). 읽힐 때 숨기면 켤 때부터 숨는다
+//!   포커스는 옮기지 않는다). 모드는 그대로다: 글을 받는 모드에서 숨겼을 때 모드를 바꾸는 것은 조작 플러그인의 몫이다 (porchr-nvim은 아직 바꾸지 않는다). 읽힐 때 숨기면 켤 때부터 숨는다
 //!   (`--input`·설정 `[ui] input`이 있으면 그것이 이긴다). 대화 창은 숨기지 않는다 (배치에서 빼면 된다). 읽다가 고장 난 플러그인이 바꾼 틀은 되돌린다
 //! - `on_ui("keys", { showcmd })`: 누르는 중인 키(vim showcmd: 연산자·숫자 접두·앞 키 `d2`, 없으면 nil)가 바뀔 때와 처음 한 번.
 //!   `porchr.state().showcmd`도 같은 값. `on_ui("mode")`는 모드 이름표만 바뀌어도 부른다 (INSERT Ctrl+o 동안의 `(INSERT)`: `from`과 `to`가 같다)

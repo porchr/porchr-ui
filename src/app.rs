@@ -470,9 +470,13 @@ impl App {
 
     /// 입력창을 켜 두나 (`--input`, `[ui] input`). 숨기면 대화 창에서 시작한다
     pub fn set_input_shown(&mut self, shown: bool) {
+        // 플러그인이 읽힐 때 숨겨 포커스가 대화 창으로 갔는데 `--input show`·`[ui] input = "show"`가 이기면 입력창으로 되돌린다
+        let was_hidden = !self.state.input_shown;
         self.state.input_shown = shown;
         if !shown && self.state.focus == crate::keymap::WinName::INPUT {
             self.state.set_focus(crate::keymap::WinName::TRANSCRIPT);
+        } else if shown && was_hidden && self.state.focus == crate::keymap::WinName::TRANSCRIPT {
+            self.state.set_focus(crate::keymap::WinName::INPUT);
         }
     }
 
