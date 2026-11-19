@@ -13,12 +13,12 @@
 //!   `get_cursor(w)`, `reveal(w, first, last?)`, `get_view(w)` → `{width, height, top}`(마지막으로 푼 글 칸, 처음 크기는 그리기 전
 //!   `on_ui("win")`으로), `focus(w)`, `hide(w, true|false)`, `set_term_cursor(w, row?, col?)`, `get_prompt(w)`, `set_prompt(w, text)`.
 //!   창은 번호나 이름으로 가리킨다. opts: `name`(하나뿐, 엔진·내장 창 이름은 안 된다), `float`(nil이면 붙은 창: 자리는 배치가 정한다.
-//!   떠 있는 창은 `{ relative = "screen"|"cursor"|"win", win, row, col, width, height, max_height, anchor = "NW"|"NE"|"SW"|"SE"|"center",
+//!   떠 있는 창은 `{ relative = "screen"|"cursor"|"win", win, row, col, width, height, max_height, anchor = "NW"|"NE"|"SW"|"SE"|"center"|"upper",
 //!   zindex = 50 }`, 폭·높이는 칸 수 | "60%" | 높이만 "content"), `border`("none"|"single"|"rounded"|"thick"|여덟 글자 표), `title`·`footer`
 //!   (조각)과 `title_pos`·`footer_pos`, `padding`(수 | {위아래, 양옆} | {위, 오른쪽, 아래, 왼쪽}), `winhl`(이 창 안 이름표 바꾸기),
 //!   `cursor`("engine": 엔진이 줄 커서를 갖고 `win.cursor_*`가 옮긴다 | "plugin" | "none"), `cursorline`(이름표 `CursorLine`), `wrap`,
 //!   `scrolloff`, `focusable`, `enter`(열며 포커스), `modal`, `tab`(Tab 차례), `prompt`(글 받는 줄 `{ text, prefix, row = 0 | -1, multiline,
-//!   on_change = fn(text), on_submit = fn(text) }`). 떠 있는 창은 zindex·연 차례로 쌓이고, 옮기는 동안의 내장 떠 있는 창(고르기 창 등)이 그 위다.
+//!   body_hl, on_change = fn(text), on_submit = fn(text) }`). 떠 있는 창은 zindex·연 차례로 쌓이고, 옮기는 동안의 내장 떠 있는 창(고르기 창 등)이 그 위다.
 //!   닫히거나 숨으면 포커스는 그 앞에 있던 창으로. 동작 `win.cursor_down/up/first/last/half_down/half_up`(포커스 창의 엔진 커서, 숫자 접두)
 //! - **배치 `porchr.layout.set(fn(screen) -> 나무)`**·`refresh()`: 마디는 `{ win = "이름" }` | `{ dir = "row"|"col", 마디, … }` |
 //!   `{ gap = n, when_min, when_shown = 이름|{이름…} }`, 크기 `size`(칸 | "N%" | "content")·`min`·`max`(하나나 여럿: 큰 것까지)·`grow`·
@@ -78,6 +78,12 @@
 //!   엔진 아이콘은 plain 글리프, 부품 아이콘은 기본값. 도는 아이콘(`SessionRunning`)은 지금 칸. 그래서 엔진 아이콘 이름의 오타(`ToolDon`)도
 //!   부품 아이콘 이름으로 받아 알리지 않는다
 //! - `porchr.sessions()`는 세션 목록이 바뀌었을 때만 다시 만든다 (같은 표를 돌려준다: 읽기만)
+//!
+//! 로드맵 UP-4에서 더한 것 (API 3 그대로, 맥락 보드를 화면 묶음 porchr-code의 board 플러그인으로 옮기며):
+//! - **여러 줄 글 받는 줄** (`prompt.multiline`): 글 칸 폭으로 감고(입력창과 같은 감기) 커서 줄이 보이게 넘긴다, 높이는 감은 줄 수
+//!   (떠 있는 창 `height = "content"`·배치 `"content"`), 버퍼에 줄이 없는 창이면 창 높이까지 쓴다. Alt·Shift+Enter·Ctrl+J 줄바꿈, ↑↓는
+//!   글 줄 사이. `body_hl`: 첫 글 줄 다음 줄들의 이름표
+//! - 떠 있는 창 `anchor = "upper"`: 가운데 위쪽 (가로는 가운데, 세로는 남는 칸의 1/3. 엔진의 고르기·확인·이름 창과 같은 자리)
 //! - 지난 이벤트를 다시 받는 동안에도 `on_ui`의 `sessions`·`session`·`resize`·`win`·`cursor`는 부른다 (`mode`·`focus`만 끝난 뒤 한 번).
 //!   `porchr.win.get_view`에 `floating`(마지막 배치에서 떠 있는 창이었나)·`placed`, `porchr.state().clipboard`(레지스터가 시스템 클립보드에도 가나)
 //! - **세션 트리는 화면 플러그인의 Lua 창 "tree"**: 엔진에는 트리가 없다 (내장 기본 배치에도 없다, 트리 동작·옵션·이름표 `TreeCursor`·`TreePicked`·
@@ -1512,7 +1518,8 @@ impl PluginHost {
     }
 
     /// 글 받는 줄의 키 (엔진이 받는다): 글자(한글 그대로, 자모를 영문으로 바꾸지 않는다), BS·Del, Ctrl+W·Ctrl+U, ←→·Home·End·
-    /// Ctrl+A·Ctrl+E, 여러 줄이면 Alt·Shift+Enter 줄바꿈, Enter는 `on_submit`. ↑↓·Ctrl+N/P·Tab·Esc는 받지 않는다 (창 키맵)
+    /// Ctrl+A·Ctrl+E, 여러 줄이면 Alt·Shift+Enter·Ctrl+J 줄바꿈과 ↑↓(글 줄 사이), Enter는 `on_submit`. Ctrl+H는 받지 않는다 (창 이동).
+    /// 한 줄이면 ↑↓도, Ctrl+N/P·Tab·Esc는 늘 받지 않는다 (창 키맵)
     fn prompt_key(&mut self, key: &KeyEvent, st: &mut UiState, win: WinName) -> Option<Vec<Effect>> {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
@@ -1521,9 +1528,17 @@ impl PluginHost {
             let mut p = self.panels.borrow_mut();
             let pr = p.win_mut(win)?.prompt.as_mut()?;
             let before = pr.input.text().to_string();
+            let multi = pr.multiline;
             let input = &mut pr.input;
             match key.code {
-                KeyCode::Enter if (alt || shift) && pr.multiline => input.insert_char('\n'),
+                KeyCode::Enter if (alt || shift) && multi => input.insert_char('\n'),
+                KeyCode::Char('j') if ctrl && multi => input.insert_char('\n'),
+                KeyCode::Up if multi && !ctrl && !alt => {
+                    input.up();
+                }
+                KeyCode::Down if multi && !ctrl && !alt => {
+                    input.down();
+                }
                 KeyCode::Enter if !ctrl && !alt && !shift => {}
                 KeyCode::Backspace if alt => input.delete_word_back(),
                 KeyCode::Char('w') if ctrl => input.delete_word_back(),

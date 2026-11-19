@@ -149,6 +149,7 @@ fn float_from(t: &Table) -> mlua::Result<Float> {
         Some("SW") => Anchor::SW,
         Some("SE") => Anchor::SE,
         Some("center") => Anchor::Center,
+        Some("upper") => Anchor::Upper,
         Some(o) => return Err(rt(t!("panel.bad_value", key = "anchor", value = o))),
     };
     let width = match t.get::<LuaValue>("width")? {
@@ -211,6 +212,7 @@ fn prompt_from(lua: &Lua, t: &Table) -> mlua::Result<Prompt> {
         prefix: chunks_from(lua, t.get::<LuaValue>("prefix")?)?,
         bottom: t.get::<Option<i64>>("row")?.is_some_and(|r| r < 0),
         multiline: t.get::<Option<bool>>("multiline")?.unwrap_or(false),
+        body_hl: t.get::<Option<String>>("body_hl")?,
         on_change: func("on_change")?,
         on_submit: func("on_submit")?,
     })

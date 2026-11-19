@@ -214,7 +214,7 @@ impl crate::layout::Query for BuiltinWins<'_> {
                 self.tasks = background_line(self.s, cross as usize).into_iter().chain(subs_line(self.s, cross as usize)).collect();
                 self.tasks.len()
             }
-            w if !w.is_builtin() => panel_content(&self.s.panels.borrow(), w, dir) as usize,
+            w if !w.is_builtin() => panel_content(&self.s.panels.borrow(), w, dir, cross) as usize,
             _ => 0,
         };
         let n = n.min(u16::MAX as usize) as u16;
@@ -271,13 +271,14 @@ pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
     let mut p = s.panels.borrow_mut();
     let names: Vec<crate::wins::WinName> = p.wins().iter().map(|w| w.name).collect();
     for n in names {
+        let alone = p.win(n).is_some_and(|w| p.lines_of(w).is_empty());
         let Some(w) = p.win_mut(n) else { continue };
         let found = rects.iter().find(|(x, _, _)| *x == n);
         w.placed = Some(found.is_some());
         w.floating = found.is_some_and(|(_, _, f)| *f);
         let (wd, ht) = match found {
             Some((_, r, _)) => {
-                let (list, _) = panel_inner(&w.cfg, w.prompt.as_ref(), *r);
+                let (list, _) = panel_inner(&w.cfg, w.prompt.as_ref(), *r, alone);
                 (list.width as usize, list.height as usize)
             }
             None => (0, 0),
@@ -496,8 +497,9 @@ fn wrap_spans(spans: Vec<(Span<'static>, usize)>, width: usize) -> Vec<Vec<(Span
     rows
 }
 
-/// Lua 창의 글 칸과 글 받는 줄 칸 (테두리·여백 안). 그릴 때와 배치를 풀 때(크기 알리기)가 같은 셈을 쓴다
-pub(crate) fn panel_inner(cfg: &crate::panel::WinCfg, prompt: Option<&crate::panel::Prompt>, rect: Rect) -> (Rect, Option<Rect>) {
+/// Lua 창의 글 칸과 글 받는 줄 칸 (테두리·여백 안). 그릴 때와 배치를 풀 때(크기 알리기)가 같은 셈을 쓴다.
+/// `alone`: 버퍼에 줄이 없다 (여러 줄 글 받는 줄이 창 높이까지 쓴다)
+pub(crate) fn panel_inner(cfg: &crate::panel::WinCfg, prompt: Option<&crate::panel::Prompt>, rect: Rect, alone: bool) -> (Rect, Option<Rect>) {
     let b = cfg.border_cells();
     let inner = Rect {
         x: rect.x + b.saturating_add(cfg.padding[3]).min(rect.width),
@@ -506,7 +508,7 @@ pub(crate) fn panel_inner(cfg: &crate::panel::WinCfg, prompt: Option<&crate::pan
         height: rect.height.saturating_sub(cfg.frame_v()),
     };
     let Some(pr) = prompt else { return (inner, None) };
-    let rows = pr.rows(inner.height);
+    let rows = pr.rows(inner.height, inner.width, alone);
     let list_h = inner.height - rows;
     if pr.bottom {
         (Rect { height: list_h, ..inner }, Some(Rect { y: inner.y + list_h, height: rows, ..inner }))
@@ -515,12 +517,16 @@ pub(crate) fn panel_inner(cfg: &crate::panel::WinCfg, prompt: Option<&crate::pan
     }
 }
 
-/// Lua 창이 원하는 크기 (배치의 `"content"`): 세로면 줄 수(+ 글 받는 줄), 가로면 가장 넓은 줄. 테두리·여백 포함
-pub(crate) fn panel_content(p: &crate::panel::Panels, w: crate::wins::WinName, dir: crate::layout::Dir) -> u16 {
+/// Lua 창이 원하는 크기 (배치의 `"content"`): 세로면 줄 수(+ 글 받는 줄: 여러 줄이면 `cross` 폭으로 감은 줄 수), 가로면 가장 넓은 줄.
+/// 테두리·여백 포함
+pub(crate) fn panel_content(p: &crate::panel::Panels, w: crate::wins::WinName, dir: crate::layout::Dir, cross: u16) -> u16 {
     let Some(x) = p.win(w) else { return 0 };
     let lines = p.lines_of(x);
     let n = match dir {
-        crate::layout::Dir::Col => lines.len() + x.prompt.as_ref().map(|pr| if pr.multiline { pr.input.text().split('\n').count() } else { 1 }).unwrap_or(0) + x.cfg.frame_v() as usize,
+        crate::layout::Dir::Col => {
+            let inner_w = cross.saturating_sub(x.cfg.frame_h()) as usize;
+            lines.len() + x.prompt.as_ref().map(|pr| pr.want_rows(inner_w)).unwrap_or(0) + x.cfg.frame_v() as usize
+        }
         crate::layout::Dir::Row => {
             let widest = lines.iter().map(|l| str_width(&l.text())).max().unwrap_or(0);
             let prompt = x.prompt.as_ref().map(|pr| pr.prefix.iter().map(|c| str_width(&c.text)).sum::<usize>() + str_width(pr.input.text()) + 1).unwrap_or(0);
@@ -548,9 +554,10 @@ pub(crate) fn float_rect(x: &crate::panel::PWin, lines: usize, screen: Rect, cur
         Dim::Pct(p) => (whole as u32 * p as u32 / 100) as u16,
         Dim::Content => content,
     };
-    let prompt_rows = x.prompt.as_ref().map(|pr| if pr.multiline { pr.input.text().split('\n').count() } else { 1 }).unwrap_or(0);
-    let rows = (lines + prompt_rows).min(fl.max_height.map(usize::from).unwrap_or(usize::MAX)).min(u16::MAX as usize) as u16;
     let w = size(fl.width, pct.width, pct.width / 2).clamp(1, screen.width);
+    // 여러 줄 글 받는 줄은 창 폭으로 감은 줄 수
+    let prompt_rows = x.prompt.as_ref().map(|pr| pr.want_rows(w.saturating_sub(x.cfg.frame_h()) as usize)).unwrap_or(0);
+    let rows = (lines + prompt_rows).min(fl.max_height.map(usize::from).unwrap_or(usize::MAX)).min(u16::MAX as usize) as u16;
     let h = size(fl.height, pct.height, rows.saturating_add(x.cfg.frame_v())).clamp(1, screen.height);
     let (col, row) = (fl.col as i64, fl.row as i64);
     let (ax, ay) = (base.x as i64 + col, base.y as i64 + row);
@@ -560,6 +567,8 @@ pub(crate) fn float_rect(x: &crate::panel::PWin, lines: usize, screen: Rect, cur
         Anchor::SW => (ax, ay - h as i64),
         Anchor::SE => (ax - w as i64, ay - h as i64),
         Anchor::Center => (base.x as i64 + (base.width as i64 - w as i64) / 2 + col, base.y as i64 + (base.height as i64 - h as i64) / 2 + row),
+        // 가운데 위쪽: 엔진의 고르기·확인·이름 창과 같은 자리 (남는 칸의 1/3, 음수면 0)
+        Anchor::Upper => (base.x as i64 + (base.width as i64 - w as i64).max(0) / 2 + col, base.y as i64 + (base.height as i64 - h as i64).max(0) / 3 + row),
     };
     let x0 = x0.clamp(screen.x as i64, (screen.x + screen.width - w) as i64) as u16;
     let y0 = y0.clamp(screen.y as i64, (screen.y + screen.height - h) as i64) as u16;
@@ -625,12 +634,20 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
             block = block.title_bottom(Line::from(chunk_spans(&cfg.footer, wh, border_style)).alignment(align(cfg.footer_pos)));
         }
     }
-    let (list, prompt_rect) = panel_inner(&cfg, x.prompt.as_ref(), rect);
     let total = pb.lines_of(x).len();
+    let (list, prompt_rect) = panel_inner(&cfg, x.prompt.as_ref(), rect, total == 0);
     let width = list.width as usize;
     let height = list.height as usize;
     let cursor_line = (cfg.cursor != CursorMode::None).then_some(x.cursor);
     let prompt_view = x.prompt.as_ref().map(|pr| (chunk_spans(&pr.prefix, wh, Style::new()), pr.input.text().to_string(), pr.input.cursor()));
+    // 여러 줄 글 받는 줄 (로드맵 UP-4): 글 칸 폭으로 감은 화면 줄, 커서 (줄, 칸), 첫 글 줄의 화면 줄 수, 본문 꾸밈
+    let multi_view = match (x.prompt.as_ref(), prompt_rect) {
+        (Some(pr), Some(r)) if pr.multiline => {
+            let (lines, cur) = pr.layout(r.width as usize);
+            Some((lines, cur, pr.head_rows(r.width as usize), pr.body_hl.as_deref().map(|n| hl_named(n, wh)).unwrap_or_default()))
+        }
+        _ => None,
+    };
     let term_cursor = x.term_cursor;
     // 보이는 곳: 엔진 커서면 커서 줄이 보이게(scrolloff), 아니면 플러그인이 정한 맨 위 줄을 줄 수 안으로.
     // 먼저 정해서 보이는 줄만 조각으로 바꾼다 (세션 트리처럼 줄이 많은 창이 프레임마다 모든 줄을 바꾸지 않게, 로드맵 UP-3)
@@ -713,7 +730,19 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
         }
     }
     let mut cursor_at = None;
-    if let (Some((mut prefix, text, cur)), Some(pr)) = (prompt_view, prompt_rect) {
+    if let (Some((mut prefix, _, _)), Some(pr), Some((lines, (crow, ccol), head, body))) = (prompt_view.clone(), prompt_rect, multi_view) {
+        // 여러 줄: 감은 줄 중 커서 줄이 보이게 넘기고, 첫 글 줄 다음 줄들은 본문 꾸밈
+        let pw: usize = prefix.iter().map(|sp| str_width(&sp.content)).sum();
+        let top = (crow + 1).saturating_sub(pr.height as usize);
+        let mut plines: Vec<Line> = vec![];
+        for (k, l) in lines.into_iter().enumerate().skip(top).take(pr.height as usize) {
+            let mut spans = if k == 0 { std::mem::take(&mut prefix) } else { vec![Span::raw(" ".repeat(pw))] };
+            spans.push(Span::styled(clean(&l), if k >= head { body } else { Style::new() }));
+            plines.push(Line::from(spans));
+        }
+        f.render_widget(Paragraph::new(plines), pr);
+        cursor_at = Some(Position::new((pr.x as usize + pw + ccol).min((pr.x + pr.width).saturating_sub(1) as usize) as u16, pr.y + (crow - top) as u16));
+    } else if let (Some((mut prefix, text, cur)), Some(pr)) = (prompt_view, prompt_rect) {
         let pw: usize = prefix.iter().map(|sp| str_width(&sp.content)).sum();
         // 한 줄이 넘치면 커서가 보이게 앞을 자른다
         let room = (pr.width as usize).saturating_sub(pw + 1);
@@ -3902,7 +3931,7 @@ mod tests {
         let prompt = prompt.map(|t| {
             let mut input = crate::input::TextInput::default();
             input.set_text(t);
-            Prompt { input, prefix: vec![Chunk::plain("> ")], bottom: false, multiline: false, on_change: None, on_submit: None }
+            Prompt { input, prefix: vec![Chunk::plain("> ")], bottom: false, multiline: false, body_hl: None, on_change: None, on_submit: None }
         });
         p.win_open(name, b, cfg, prompt).unwrap();
     }
@@ -3942,6 +3971,40 @@ mod tests {
         let out = screen(&mut s, 60, 20);
         let mid = out.lines().nth(top + 2).unwrap();
         assert!(mid.contains("│위"), "zindex가 큰 창이 위: {mid}");
+    }
+
+    /// 여러 줄 글 받는 줄만 있는 떠 있는 창 (로드맵 UP-4, 보드 더하기·고치기 창): 글 칸 폭으로 감고, 높이는 감은 줄 수(`max_height`까지),
+    /// 커서 줄이 보이게 넘기고, 첫 글 줄 다음 줄들은 `body_hl`. 가운데 위쪽(`upper`)은 남는 칸의 1/3
+    #[test]
+    fn lua_multiline_prompt_wraps_scrolls_and_styles_the_body() {
+        use crate::panel::{Anchor, Border, Dim, Float, Relative, WinCfg};
+        let mut s = UiState::new("9da9b80e-0000".into(), CWD.into(), None);
+        let fl = Float { relative: Relative::Screen, row: 0, col: 0, width: Dim::Cells(14), height: Dim::Content, max_height: Some(3), anchor: Anchor::Upper, zindex: 50 };
+        lua_win(&s, "edit", &[], WinCfg { float: Some(fl), border: Border::Single, padding: [0, 1, 0, 1], ..Default::default() }, Some(""));
+        let n = WinName::intern("edit");
+        {
+            let mut p = s.panels.borrow_mut();
+            let pr = p.win_mut(n).unwrap().prompt.as_mut().unwrap();
+            pr.prefix.clear();
+            pr.multiline = true;
+            pr.body_hl = Some("Dim".into());
+            pr.input.set_text("가나다라마바\n자세히 한 줄");
+        }
+        s.set_focus(n);
+        let mut t = Terminal::new(TestBackend::new(40, 20)).unwrap();
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        let out = screen(&mut s, 40, 20);
+        let text: Vec<&str> = out.lines().collect();
+        // 글 칸 폭 10: 첫 줄 "가나다라마"(10칸) + "바", 자세히 "자세히 한 " + "줄" = 4줄 → 높이 3까지, 커서(끝)가 보이게 아래 3줄
+        let top = text.iter().position(|l| l.contains('┌')).unwrap();
+        assert_eq!(top, (20 - 5) / 3, "가운데 위쪽: (20 - 5) / 3\n{out}");
+        assert!(text[top + 1].contains("│ 바") && text[top + 2].contains("│ 자세히 한") && text[top + 3].contains("│ 줄"), "감고 커서 줄이 보이게:\n{out}");
+        let c = t.get_cursor_position().unwrap();
+        assert_eq!((c.y as usize, c.x), (top + 3, (40 - 14) / 2 + 2 + 2), "커서는 끝 줄 '줄' 뒤");
+        let buf = t.backend().buffer().clone();
+        let x = (40 - 14) / 2 + 2;
+        assert_eq!(buf[(x as u16, (top + 2) as u16)].fg, crate::theme::hl(crate::theme::Hl::Dim).fg.unwrap_or_default(), "자세히 줄은 body_hl");
+        assert_ne!(buf[(x as u16, (top + 1) as u16)].style(), buf[(x as u16, (top + 2) as u16)].style(), "첫 글 줄(감긴 줄도)은 꾸미지 않는다");
     }
 
     /// 검토 R6·R11: 터무니없는 padding·터미널 커서 자리에도 패닉 없이, 줄의 제어 문자는 그리지 않는다
