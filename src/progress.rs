@@ -1,11 +1,9 @@
-//! 진행 줄과 턴 끝 줄의 글 (porchr#8): Claude Code 2.1.326 터미널의 진행 줄(`✳ Mulling… (9s · ↓ 1.2k tokens)`)과
-//! 턴 끝 줄(`✻ Worked for 30s · done 3:10 AM`) 모양을 따른다.
+//! 턴 끝 줄의 글 (porchr#8): Claude Code 2.1.326 터미널의 턴 끝 줄(`✻ Worked for 30s · done 3:10 AM`) 모양을 따른다.
+//! 진행 줄(`✳ Mulling… (9s · ↓ 1.2k tokens)`)은 화면 플러그인이 그린다 (로드맵 UP-5a, porchr-code statusline).
 //!
 //! **설정 `lang`과 상관없이 영어 하나다** (ADR-0028 "추가 (2026-11-18)"): 그래서 이 파일의 글은 `locales/`에 두지 않는다.
-//! 상태 말은 porchr가 아는 상태(`Thinking`·`Writing`·`Running a tool`)이고 Claude Code가 고르는 동사 목록은 옮기지 않는다.
-//! 에이전트가 보낸 글(도는 도구의 제목)은 받은 그대로 (PHILOSOPHY 1번)
 
-/// 진행 줄·턴 끝 줄 맨 앞 글리프 (턴 끝 줄은 아이콘 세트와 상관없이 이것, Claude Code와 같다)
+/// 턴 끝 줄 맨 앞 글리프 (턴 끝 줄은 아이콘 세트와 상관없이 이것, Claude Code와 같다)
 pub const GLYPH: &str = "✻";
 
 /// 걸린 시간 (Claude Code `formatDuration`): `30s`, `1m 5s`, `1h 2m 3s`, `1d 2h 3m`
@@ -35,24 +33,6 @@ pub fn duration(ms: u64) -> String {
         format!("{m}m {s}s")
     } else {
         format!("{s}s")
-    }
-}
-
-/// 받은 글자 수에서 토큰 수 (Claude Code 진행 줄과 같은 셈: 글자 수 ÷ 4, 반올림)
-pub fn tokens_of_chars(chars: u64) -> u64 {
-    (chars + 2) / 4
-}
-
-/// 토큰 수 글 (Claude Code `formatNumber`: 1000 아래는 그대로, 위는 소수 한 자리까지 `1.2k`·`12.3k`·`1.2m`, 끝 `.0`은 뺀다)
-pub fn count(n: u64) -> String {
-    let short = |v: f64, unit: &str| {
-        let t = format!("{:.1}", (v * 10.0).round() / 10.0);
-        format!("{}{unit}", t.strip_suffix(".0").unwrap_or(&t))
-    };
-    match n {
-        0..=999 => n.to_string(),
-        1_000..=999_949 => short(n as f64 / 1e3, "k"),
-        _ => short(n as f64 / 1e6, "m"),
     }
 }
 
@@ -121,74 +101,6 @@ pub fn turn_end(stop_reason: &str, is_error: bool, errors: usize, took_ms: Optio
     out
 }
 
-/// 진행 줄에서 지금 하는 일
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Doing {
-    Thinking,
-    Writing,
-    Tool,
-}
-
-impl Doing {
-    pub fn word(self) -> &'static str {
-        match self {
-            Doing::Thinking => "Thinking",
-            Doing::Writing => "Writing",
-            Doing::Tool => "Running a tool",
-        }
-    }
-}
-
-/// 진행 줄의 괄호 안 `9s · ↓ 1.2k tokens` (경과는 알 때, 토큰은 받은 것이 있을 때). 둘 다 없으면 None
-pub fn detail(elapsed_secs: Option<u64>, turn_chars: Option<u64>) -> Option<String> {
-    let mut parts = vec![];
-    if let Some(n) = elapsed_secs {
-        parts.push(duration(n * 1000));
-    }
-    if let Some(t) = turn_chars.map(tokens_of_chars).filter(|t| *t > 0) {
-        parts.push(format!("↓ {} tokens", count(t)));
-    }
-    (!parts.is_empty()).then(|| parts.join(" · "))
-}
-
-/// 답 대기 (첫 요청의 종류와 기다리는 수)
-pub fn waiting(plan: bool, question: bool, n: usize) -> String {
-    let what = if plan {
-        "Waiting for plan approval"
-    } else if question {
-        "Waiting for your answer"
-    } else {
-        "Waiting for permission"
-    };
-    format!("{what} ({n})")
-}
-
-/// 다른 세션 답 대기
-pub fn others_waiting(n: usize) -> String {
-    if n == 1 {
-        "1 other session waiting".into()
-    } else {
-        format!("{n} other sessions waiting")
-    }
-}
-
-/// 깐 porchr와 도는 코어의 판 차이 (ADR-0029)
-pub fn core_gap(installed: &str, running: &str) -> String {
-    format!("porchr {installed} installed · core {running} running")
-}
-
-pub const CORE_GAP_HINT: &str = "porchr stop when no turn is running";
-
-/// MCP 서버 연결 중
-pub fn mcp_connecting(n: usize) -> String {
-    format!("Connecting MCP servers ({n})")
-}
-
-/// 키 안내 `Ctrl+C to stop`
-pub fn key_hint(key: &str, what: &str) -> String {
-    format!("{key} to {what}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,21 +113,6 @@ mod tests {
         assert_eq!(duration(65_000), "1m 5s");
         assert_eq!(duration(3_723_000), "1h 2m 3s");
         assert_eq!(duration(93_780_000), "1d 2h 3m");
-    }
-
-    #[test]
-    fn token_counts_like_claude_code() {
-        assert_eq!(tokens_of_chars(4_800), 1200);
-        assert_eq!(tokens_of_chars(6), 2, "반올림");
-        assert_eq!(count(999), "999");
-        assert_eq!(count(1000), "1k");
-        assert_eq!(count(1234), "1.2k");
-        assert_eq!(count(12_345), "12.3k");
-        assert_eq!(count(999_960), "1m");
-        assert_eq!(count(1_250_000), "1.3m");
-        assert_eq!(detail(Some(9), Some(4_800)).as_deref(), Some("9s · ↓ 1.2k tokens"));
-        assert_eq!(detail(Some(9), Some(1)).as_deref(), Some("9s"), "토큰 0은 보이지 않는다");
-        assert_eq!(detail(None, None), None);
     }
 
     #[test]
@@ -235,16 +132,5 @@ mod tests {
         // 다른 날은 날짜를 붙인다
         let old = clock(now - 3 * 86_400_000, now);
         assert!(MONTHS.iter().any(|m| old.starts_with(m)) && (old.ends_with(" AM") || old.ends_with(" PM")), "{old}");
-    }
-
-    #[test]
-    fn agent_line_words_are_english() {
-        assert_eq!(waiting(false, false, 1), "Waiting for permission (1)");
-        assert_eq!(waiting(true, false, 2), "Waiting for plan approval (2)");
-        assert_eq!(waiting(false, true, 1), "Waiting for your answer (1)");
-        assert_eq!(others_waiting(1), "1 other session waiting");
-        assert_eq!(others_waiting(3), "3 other sessions waiting");
-        assert_eq!(key_hint("Ctrl+C", "stop"), "Ctrl+C to stop");
-        assert_eq!(Doing::Tool.word(), "Running a tool");
     }
 }

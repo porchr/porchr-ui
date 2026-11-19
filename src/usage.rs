@@ -1,12 +1,12 @@
 //! 구독 사용량 (로드맵 U-c): 코어가 모든 세션의 `rate_limit` 이벤트에서 모은 에이전트마다 가장 최근 값
-//! (`usage.get`, `usage.changed`). 머리줄의 `ses 5% (4h32m) | wk 7% (4d23h)`와 사용량 창(`usage.view`)이 쓴다.
+//! (`usage.get`, `usage.changed`). 사용량 창(`usage.view`)이 쓰고, 화면 플러그인이 `porchr.usage()`로 읽는다 (머리줄의 `ses 5% (4h32m) | wk 7% (4d23h)`,
+//! 로드맵 UP-5a, porchr-code statusline).
 //!
 //! - 값은 에이전트 CLI가 준 그대로 그린다 (PHILOSOPHY 1번: 바꾸는 것은 표현뿐). 창 이름·상태 글도 받은 그대로
-//! - 남은 시간 글과 색 셋은 사용자 Claude Code 상태줄과 같다: 1시간 안(`ResetSoon`) / 12시간 안(`ResetMid`) / 그 밖(`ResetFar`)
+//! - 남은 시간 글은 사용자 Claude Code 상태줄과 같다 (머리줄의 색 셋은 화면 플러그인 것)
 //! - 옛 코어(`usage.get`을 모른다)면 지금 세션의 `rate_limit`만 쓴다
 
 use crate::overlay::{ListKind, ListRow, ListView};
-use crate::theme::Hl;
 use porchr_proto::rpc::AgentUsage;
 use porchr_proto::RateLimit;
 use std::collections::BTreeMap;
@@ -65,16 +65,6 @@ pub fn windows(r: &RateLimit) -> Vec<(String, WindowView)> {
     [FIVE_HOUR, SEVEN_DAY].iter().filter_map(|n| window(r, n).map(|w| (n.to_string(), w))).collect()
 }
 
-/// 풀리는 때가 없는 옛 기록(U-c 전)의 창이 낡았나: 받은 때에서 그 창의 길이(5시간·7일)가 지났다
-pub fn stale_legacy(name: &str, received: u64, now: u64) -> bool {
-    let len = match name {
-        FIVE_HOUR => 5 * 3_600,
-        SEVEN_DAY => 7 * 86_400,
-        _ => return false,
-    };
-    received + len <= now
-}
-
 /// 풀릴 때까지 남은 시간: `2d5h`, `3h12m`, `12m` (사용자 Claude Code 상태줄과 같은 모양). 지났으면 None
 pub fn countdown(resets_at: u64, now: u64) -> Option<String> {
     let left = resets_at.checked_sub(now).filter(|l| *l > 0)?;
@@ -86,37 +76,6 @@ pub fn countdown(resets_at: u64, now: u64) -> Option<String> {
         (_, h, m) if h > 0 => format!("{h}h{m}m"),
         (_, _, m) => format!("{m}m"),
     })
-}
-
-/// 남은 시간의 색: 1시간 안 / 12시간 안 / 그 밖
-pub fn reset_hl(resets_at: u64, now: u64) -> Hl {
-    let left = resets_at.saturating_sub(now);
-    if left < 3_600 {
-        Hl::ResetSoon
-    } else if left < 43_200 {
-        Hl::ResetMid
-    } else {
-        Hl::ResetFar
-    }
-}
-
-/// 쓴 비율의 색: 에이전트가 알린 창 상태로 (막힘은 경고 색, 경고는 주의 색)
-pub fn status_hl(status: Option<&str>) -> Hl {
-    match status {
-        Some("rejected") => Hl::HeaderAlert,
-        Some("allowed_warning") => Hl::UsageHigh,
-        _ => Hl::HeaderText,
-    }
-}
-
-/// effort 글의 색: 높을수록 눈에 띄게 (사용자 Claude Code 상태줄과 같다)
-pub fn effort_hl(level: &str) -> Hl {
-    match level {
-        "low" => Hl::EffortLow,
-        "medium" => Hl::EffortMedium,
-        "high" => Hl::EffortHigh,
-        _ => Hl::EffortMax,
-    }
 }
 
 pub fn now_secs() -> u64 {
@@ -216,19 +175,6 @@ mod tests {
     }
 
     #[test]
-    fn reset_color_tiers_and_effort_colors() {
-        let now = 0;
-        assert_eq!(reset_hl(3_599, now), Hl::ResetSoon);
-        assert_eq!(reset_hl(3_600, now), Hl::ResetMid);
-        assert_eq!(reset_hl(43_199, now), Hl::ResetMid);
-        assert_eq!(reset_hl(43_200, now), Hl::ResetFar);
-        assert_eq!([effort_hl("low"), effort_hl("medium"), effort_hl("high"), effort_hl("xhigh"), effort_hl("max")], [Hl::EffortLow, Hl::EffortMedium, Hl::EffortHigh, Hl::EffortMax, Hl::EffortMax]);
-        assert_eq!(status_hl(Some("rejected")), Hl::HeaderAlert);
-        assert_eq!(status_hl(Some("allowed_warning")), Hl::UsageHigh);
-        assert_eq!(status_hl(Some("allowed")), Hl::HeaderText);
-    }
-
-    #[test]
     fn windows_prefer_the_new_shape_and_fall_back_to_old_records() {
         let w = |n: &str, u: f64, t: u64| RateWindow { name: n.into(), utilization: Some(u), resets_at: Some(t), status: Some("allowed".into()) };
         let new = RateLimit { five_hour: Some(0.5), windows: vec![w("seven_day", 0.22, 20), w("five_hour", 0.09, 10)], ..Default::default() };
@@ -241,10 +187,6 @@ mod tests {
         assert_eq!(window(&old, SEVEN_DAY).unwrap().resets_at, None);
         assert_eq!(windows(&old).len(), 2);
         assert_eq!(window(&RateLimit::default(), FIVE_HOUR), None);
-        // 옛 기록의 창은 받은 때에서 창 길이가 지나면 낡았다 (검토 R6)
-        assert!(!stale_legacy(FIVE_HOUR, 1_000, 1_000 + 5 * 3_600 - 1) && stale_legacy(FIVE_HOUR, 1_000, 1_000 + 5 * 3_600));
-        assert!(!stale_legacy(SEVEN_DAY, 0, 6 * 86_400) && stale_legacy(SEVEN_DAY, 0, 7 * 86_400));
-        assert!(!stale_legacy("other", 0, u64::MAX / 2));
     }
 
     #[test]

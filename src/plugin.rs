@@ -104,13 +104,30 @@
 //!   그 자리를 덮거나 세션을 바꿔 확인 창이 닫히면 부르지 않는다
 //! - `porchr.win.focus`는 내장 창 이름도 받는다 (그 창이 지금 없으면 대화 창), `cursorline`은 줄 끝까지 칠한다
 //!
+//! 로드맵 UP-5a에서 더한 것 (API 3 그대로, 머리줄·진행 줄·작업 줄·바닥 줄을 화면 묶음 porchr-code의 statusline 플러그인으로 옮기며):
+//! - **상태 읽기** (status_api.rs): 세션 상태의 원본은 `porchr.status()`다. `porchr.state()`에 남은 같은 이름 칸은 옛 모양 그대로다
+//!   (`permission_mode`는 아직 모르면 porchr가 넘긴 값으로 채운 것, `rate_limit`은 `{five_hour, seven_day}`). `porchr.status()` → 지금 세션의 상태 묶음 `{session_id, agent, cwd, state, in_turn, model, model_name,
+//!   context(0~1), effort, permission_mode(에이전트가 알린 것), requested_mode(porchr가 넘긴 것), rate_limit(이 세션이 받은 한도
+//!   `{ts, windows}`), turn(`{started, seconds, chars, doing = "thinking"|"writing"|"tool", tool}`, 턴이 아니면 nil), asks(`{kind =
+//!   "permission"|"plan"|"question", count}`), waiting_others, mcp_pending, background_tasks(`{task_id, parent_task_id, task_type,
+//!   subagent_type, description, tool_uses, total_tokens}`), connected, compat(`{tag, message}`), core_gap(`{installed, running}`)}`.
+//!   `porchr.usage()` → 에이전트 이름 → 코어가 모은 가장 최근 값 `{ts(밀리초), windows = { {name, utilization, resets_at, status} },
+//!   session_id, source}`. `windows`는 받은 차례 (옛 기록이면 5시간·7일)
+//! - `on_ui("status")`(상태 묶음이 바뀜: 턴 중에는 경과 초가 바뀔 때마다, 엔진이 그때 깨어난다)·`on_ui("usage")`·`on_ui("search")`
+//!   (`porchr.state().search`가 바뀜, 칸 `wrapped` 더함). `on_ui("win")`은 엔진 창(`input`·`transcript`·`permission`)의 자리 크기가
+//!   바뀌어도 부른다 (`engine = true`, 테두리 포함, 숨었으면 0: 입력창을 끄거나 답 창이 뜨면)
+//! - `porchr.keymap.hints()` → 지금 모드에서 지금 창에 묶인 키의 안내 글 목록 (창 전용 키가 먼저, "키 설명"). 키를 묶은 플러그인이 없으면 nil
+//!   (내장 키맵: 화면 플러그인이 제 안내를 쓴다). `porchr.keymap.lookup`은 엔진 동작이면 안내 글의 키 이름 (내장 키맵은 전역 키, 답 창은 Tab)
+//! - `porchr.system`의 `env` 값이 `false`면 그 변수를 물려주지 않는다 (git의 `GIT_DIR`처럼)
+//!
 //! API 2부터 있던 것 (그대로):
 //! - `porchr.opt.leader` (기본 " "), `porchr.opt.hangul_keys` (기본 false: 입력을 받지 않는 모드에서 한글 자모를 QWERTY 자리로)
 //! - `porchr.opt.builtin_keys` (기본 true): false면 내장 전역 키(Ctrl+Q 등, Tab)와 대화 창 기본 키를 끈다.
 //!   묶이지 않은 키는 아무것도 하지 않는다. 입력창 글 편집 키(Enter 보내기, BS, 화살표 등)는 남는다 (keymap.rs)
 //! - `porchr.opt.timeoutlen` (기본 300, ms): 여러 키 묶음의 앞 키를 누르고 이만큼 지나면 which-key 창을 띄운다.
 //!   창이 뜬 뒤에는 시간 제한 없이 다음 키를 기다린다. Esc는 그만두기, BS는 한 키 뒤로
-//! - `porchr.opt.hintline` (기본 true): false면 바닥 안내 줄을 그리지 않는다 (키 안내는 which-key 창과 키맵 목록이 맡는다)
+//! - (로드맵 UP-5a부터) `porchr.opt.hintline`은 엔진 옵션이 아니라 화면 묶음 porchr-code의 statusline 플러그인 옵션이다
+//!   (이름·기본값·뜻은 그대로: 기본 true, false면 바닥 안내 줄을 그리지 않는다)
 //! - (로드맵 UP-3부터) `porchr.opt.tree_width`·`tree_open`·`tree_scope`는 엔진 옵션이 아니라 화면 묶음 porchr-code의 tree 플러그인 옵션이다
 //!   (이름·기본값·뜻은 그대로: 32(16~80) / false / "under"|"all")
 //! - (로드맵 UP-4부터) `porchr.opt.board_width`·`board_open`은 엔진 옵션이 아니라 화면 묶음 porchr-code의 board 플러그인 옵션이다
@@ -138,10 +155,8 @@
 //!   **창 전용 키맵** (`win` = 창 이름: "input" "transcript" "permission" "tree" "board" 또는 플러그인의 Lua 창): 그 창에 있을 때 먼저 찾는다.
 //!   그 창 전용 묶음 중에 지금 누른 키로 시작하는 것이 있으면 보통 묶음은 보지 않는다 (nvim buffer-local + nowait, neo-tree `window.mappings`)
 //! - `porchr.keymap.group(prefix, name)`: which-key 창에 보일 묶음 이름 (`porchr.keymap.group("<leader>q", "나가기")`)
-//! - `porchr.agentline(fn(state) -> string?)`: 대화 맨 아래 에이전트 줄의 문구를 바꾼다. nil이나 빈 글이면 줄을 숨긴다.
-//!   부르지 않으면 porchr-ui 기본 모양 (턴 진행, 답 대기, 다른 세션 답 대기, 깐 porchr와 도는 코어의 버전 차이, MCP 연결 중).
-//!   state 표는 [`PluginHost::push_state`] (버전 차이는 `core_gap = {installed, running}`, 같으면 nil).
-//!   API 1의 `porchr.statusline`(아래 상태줄)은 없앴다 (ADR-0017)
+//! - `porchr.agentline`(프레임마다 부르던 진행 줄 문구 함수)은 없앴다 (로드맵 UP-5a, ADR-0039: 그리는 길에 Lua가 없다). 진행 줄은 화면 플러그인의
+//!   Lua 창 "progress"이고 `porchr.status()`·`on_ui("status")`로 그린다. API 1의 `porchr.statusline`(아래 상태줄)도 없앴다 (ADR-0017)
 //! - `porchr.on(kind | "*", fn(event))`: event는 코어가 보낸 모양 그대로다 (`{seq, sessionId, ts, kind, payload}`, camelCase,
 //!   ADR-0014). porchr-ui가 모르는 종류도 넘긴다. 세션을 열 때 지난 이벤트도 처음부터 다시 넘긴다
 //! - `porchr.on_ui(kind, fn(ev))` (로드맵 T-3b): UI 쪽이 바뀌면. kind는 `"mode"`(`{from, to, input, label}`: 모드 이름,
@@ -416,12 +431,13 @@ struct Registry {
     maps: Vec<Mapping>,
     /// which-key 묶음 이름 (앞 키들, 이름)
     groups: Vec<(Vec<String>, String)>,
-    agentline: Option<RegistryKey>,
     handlers: Vec<(String, RegistryKey)>,
     /// `porchr.on_ui(kind, fn)`: UI 쪽 바뀜 (`mode`, `focus`)
     ui_handlers: Vec<(String, RegistryKey)>,
     /// 키맵이 바뀌었다 (안내 문구와 키맵 목록을 다시 만든다)
     changed: bool,
+    /// 키맵·동작이 바뀐 수 (바뀔 때마다 는다: `porchr.keymap.hints()`를 다시 만들 때)
+    generation: u64,
     /// 지금 읽는 플러그인 (차례 번호)
     loading: Option<usize>,
     /// 플러그인이 등록한 동작 (`porchr.action.register`): 키맵·`porchr.action`·버튼이 엔진 동작보다 먼저 찾는다
@@ -429,10 +445,9 @@ struct Registry {
     /// 콜백 (`porchr.action(name, args, fn)`의 fn, `porchr.fetch`의 fn): 번호 → 함수
     callbacks: HashMap<u64, RegistryKey>,
     next_cb: u64,
-    /// 읽는 플러그인이 덮어 지운 키 묶음과 바꾼 에이전트 줄 함수 (그 플러그인이 고장 나면 되살린다)
+    /// 읽는 플러그인이 덮어 지운 키 묶음·동작 (그 플러그인이 고장 나면 되살린다)
     replaced_maps: Vec<Mapping>,
     replaced_actions: Vec<LuaAction>,
-    replaced_agentline: Option<Option<RegistryKey>>,
 }
 
 /// 플러그인이 등록한 동작 하나
@@ -592,7 +607,6 @@ pub struct PluginHost {
     leader: String,
     hangul_keys: bool,
     builtin_keys: bool,
-    hintline: bool,
     timeoutlen: Duration,
     pending_keys: Vec<String>,
     /// 첫 앞 키를 누른 때 (which-key 창을 띄울 때를 잰다)
@@ -629,7 +643,6 @@ pub struct PluginHost {
     /// `porchr.opt.normal_after_submit`: INSERT에서 보낸 뒤 normal로
     normal_after_submit: bool,
     shiftwidth: usize,
-    agentline_broken: bool,
     /// `porchr.opt.transcript_padding_top` (대화 창 위 여백)
     transcript_pad_top: u16,
     /// `porchr.opt.hide_tools` (처음 띄울 때 끝난 도구 블록을 숨긴다, porchr#9)
@@ -646,15 +659,23 @@ pub struct PluginHost {
     ui_cursors: HashMap<WinName, usize>,
     /// `on_ui("scroll")`에 마지막으로 알린 Lua 창마다 맨 위 줄 (로드맵 UP-4)
     ui_tops: HashMap<WinName, usize>,
+    /// `on_ui("win")`에 마지막으로 알린 엔진 창의 자리 크기 (로드맵 UP-5a)
+    ui_engine: HashMap<WinName, (u16, u16)>,
     /// `on_ui("sessions")`·`on_ui("board")`에 마지막으로 알린 세션 목록·보드의 지문
     ui_sessions: Option<u64>,
     ui_board: Option<u64>,
+    /// `on_ui("status")`·`on_ui("usage")`·`on_ui("search")`에 마지막으로 알린 상태 묶음·사용량·찾은 결과의 지문 (로드맵 UP-5a)
+    ui_status: Option<u64>,
+    ui_usage: Option<u64>,
+    ui_search: Option<u64>,
     /// 턴을 여는 블록의 seq(`Registry::turns`)를 적은 때의 (블록 수, 마지막 seq)
     pushed_turns: RefCell<Option<(usize, u64)>>,
     /// `porchr.sessions()`에 마지막으로 넣은 세션 목록의 지문 (바뀌었을 때만 다시 만든다: 세션이 많으면 Lua를 부를 때마다 들었다)
     pushed_sessions: RefCell<Option<u64>>,
     /// `porchr.board()`·`board_sections()`를 만든 때의 보드 지문 (바뀌었을 때만 다시, 로드맵 UP-4)
     pushed_board: RefCell<Option<u64>>,
+    /// `porchr.keymap.hints()`를 만든 때의 (모드, 포커스, 키맵 수, 모드 수, 키맵 판) (로드맵 UP-5a)
+    pushed_hints: RefCell<Option<(Option<String>, WinName, usize, usize, u64)>>,
     /// 읽은 플러그인 이름 (알림용)
     pub loaded: Vec<String>,
     /// `porchr.opt.theme`, `porchr.opt.icons` (main.rs가 설정 파일 다음으로 본다)
@@ -663,7 +684,7 @@ pub struct PluginHost {
 }
 
 /// `porchr.on_ui`가 받는 종류
-const UI_KINDS: &[&str] = &["mode", "focus", "win", "cursor", "scroll", "resize", "session", "sessions", "board"];
+const UI_KINDS: &[&str] = &["mode", "focus", "win", "cursor", "scroll", "resize", "session", "sessions", "board", "status", "usage", "search"];
 
 /// 세션 하나의 표 (`porchr.sessions()`와 `porchr.fetch("sessions")`가 같은 모양, Lua식 snake_case)
 pub fn session_json(i: &porchr_proto::SessionInfo, st: &UiState) -> serde_json::Value {
@@ -785,7 +806,6 @@ impl PluginHost {
                 r.loading = Some(i);
                 r.replaced_maps.clear();
                 r.replaced_actions.clear();
-                r.replaced_agentline = None;
                 (r.modes.clone(), r.groups.clone(), r.handlers.len(), r.ui_handlers.len())
             };
             let ncmds = cmds.borrow().len();
@@ -817,10 +837,8 @@ impl PluginHost {
                     r.groups = groups;
                     r.handlers.truncate(handlers);
                     r.ui_handlers.truncate(ui_handlers);
-                    if let Some(old) = r.replaced_agentline.take() {
-                        r.agentline = old;
-                    }
                     r.changed = true;
+                    r.generation += 1;
                     drop(r);
                     cmds.borrow_mut().truncate(ncmds);
                     match (&opt_ref, &opt_saved) {
@@ -844,7 +862,6 @@ impl PluginHost {
             r.loading = None;
             r.replaced_maps.clear();
             r.replaced_actions.clear();
-            r.replaced_agentline = None;
         }
         panels.borrow_mut().loading = None;
         crate::theme::plugin_begin(None);
@@ -856,7 +873,6 @@ impl PluginHost {
         let leader = parse_keys(&leader_raw).ok().and_then(|v| v.into_iter().next()).unwrap_or_else(|| "<Space>".into());
         let hangul_keys: bool = opt.get("hangul_keys").unwrap_or(false);
         let builtin_keys: bool = opt.get("builtin_keys").unwrap_or(true);
-        let hintline: bool = opt.get("hintline").unwrap_or(true);
         let timeoutlen = Duration::from_millis(opt.get::<Option<u64>>("timeoutlen").ok().flatten().unwrap_or(TIMEOUTLEN_MS));
         let transcript_pad_top = opt.get::<Option<u16>>("transcript_padding_top").ok().flatten().unwrap_or(DEFAULT_TRANSCRIPT_PAD_TOP).clamp(0, 3);
         let hide_tools: bool = opt.get::<Option<bool>>("hide_tools").ok().flatten().unwrap_or(false);
@@ -912,7 +928,6 @@ impl PluginHost {
             leader,
             hangul_keys,
             builtin_keys,
-            hintline,
             timeoutlen,
             pending_keys: vec![],
             panel_keys: vec![],
@@ -933,7 +948,6 @@ impl PluginHost {
             autoindent,
             normal_after_submit,
             shiftwidth,
-            agentline_broken: false,
             transcript_pad_top,
             hide_tools,
             mouse,
@@ -944,11 +958,16 @@ impl PluginHost {
             ui_wins: HashMap::new(),
             ui_cursors: HashMap::new(),
             ui_tops: HashMap::new(),
+            ui_engine: HashMap::new(),
             ui_sessions: None,
             ui_board: None,
+            ui_status: None,
+            ui_usage: None,
+            ui_search: None,
             pushed_turns: RefCell::new(None),
             pushed_sessions: RefCell::new(None),
             pushed_board: RefCell::new(None),
+            pushed_hints: RefCell::new(None),
             loaded,
             theme,
             icons,
@@ -960,7 +979,6 @@ impl PluginHost {
     pub fn start(&mut self, st: &mut UiState) -> Vec<Effect> {
         let restarted = self.started;
         st.panels = self.panels.clone();
-        st.footer = self.hintline;
         st.clipboard = self.clipboard;
         st.input.set_indent_opts(self.autoindent, self.shiftwidth);
         st.search_opts = self.search_opts;
@@ -2103,6 +2121,8 @@ impl PluginHost {
                 "backward": l.backward,
                 "index": st.found.map(|f| f.index),
                 "total": st.found.map(|f| f.total),
+                // 끝에서 돌아 찾았나 (nvim `W`)
+                "wrapped": st.found.map(|f| f.wrapped),
             })),
             "cmdline": st.cmdline.is_some(),
             // 자동완성 메뉴 (F5): {kind = "slash"|"word"|"file", selected(1부터, 고른 줄이 없으면 nil), total, item}. 닫혀 있으면 nil
@@ -2136,6 +2156,23 @@ impl PluginHost {
         if let Ok(p) = self.lua.globals().get::<Table>("porchr") {
             if let Ok(v) = self.to_lua(&snap) {
                 let _ = p.set("_state", v);
+            }
+            // porchr.status()·porchr.usage(): 지금 세션의 상태 묶음, 에이전트마다 구독 사용량 (로드맵 UP-5a, status_api.rs)
+            if let Ok(v) = self.to_lua(&crate::status_api::status(st)) {
+                let _ = p.set("_status", v);
+            }
+            if let Ok(v) = self.to_lua(&crate::status_api::usage(st)) {
+                let _ = p.set("_usage", v);
+            }
+            // porchr.keymap.hints(): 지금 모드에서 지금 창에 묶인 키 안내 (바닥 안내 줄). 키를 묶은 플러그인이 없으면 nil (내장 키맵).
+            // (모드, 포커스, 키맵)이 바뀌었을 때만 다시 만든다 (키·이벤트·타이머마다 Lua를 부를 때 쓰지 않는 글을 만들지 않게)
+            let key = { let r = self.reg.borrow(); (self.mode.clone(), st.focus, r.maps.len(), r.modes.len(), r.generation) };
+            if self.pushed_hints.borrow().as_ref() != Some(&key) {
+                let hints = self.has_keys().then(|| self.hints(st.focus));
+                if let Ok(v) = self.to_lua(&json!(hints)) {
+                    let _ = p.set("_hints", v);
+                    *self.pushed_hints.borrow_mut() = Some(key);
+                }
             }
             // porchr.theme.list(): 쓸 수 있는 테마 (고르기 창 차례). 목록이 바뀌었을 때만 다시 만든다
             if !self.pushed_themes.borrow().as_ref().is_some_and(|t| std::sync::Arc::ptr_eq(t, &st.themes)) {
@@ -2335,6 +2372,12 @@ impl PluginHost {
             (wins, cursors, scrolls)
         };
         events.extend(wins.into_iter().map(|e| ("win", e)));
+        // 엔진 창(입력창·대화 창·답 창)의 자리 크기: 처음과 바뀔 때 (입력창을 끄면 0, 로드맵 UP-5a: 진행 줄이 모드를 보인다)
+        for (n, sz) in st.engine_sizes.clone() {
+            if self.ui_engine.insert(n, sz) != Some(sz) {
+                events.push(("win", json!({ "kind": "win", "name": n.name(), "width": sz.0, "height": sz.1, "engine": true })));
+            }
+        }
         if let Some(to) = now.0.as_ref().filter(|_| !replaying && last.as_ref().map(|l| &l.0) != Some(&now.0)) {
             let input = self.current_mode().is_some_and(|m| m.input);
             let from = last.as_ref().and_then(|l| l.0.clone());
@@ -2354,6 +2397,26 @@ impl PluginHost {
             let fp = sessions_fingerprint(st);
             if self.ui_sessions.replace(fp) != Some(fp) {
                 events.push(("sessions", json!({ "kind": "sessions" })));
+            }
+        }
+        // 상태 묶음·사용량·찾은 결과 (머리줄·진행 줄, 로드맵 UP-5a). 턴 중에는 경과 초가 바뀔 때마다 상태가 바뀐다
+        if wants("status") {
+            let fp = crate::status_api::fingerprint(&crate::status_api::status(st));
+            if self.ui_status.replace(fp) != Some(fp) {
+                events.push(("status", json!({ "kind": "status" })));
+            }
+        }
+        if wants("usage") {
+            let fp = crate::status_api::fingerprint(&crate::status_api::usage(st));
+            if self.ui_usage.replace(fp) != Some(fp) {
+                events.push(("usage", json!({ "kind": "usage" })));
+            }
+        }
+        if wants("search") {
+            let found = st.last_search.as_ref().filter(|_| st.hl_on).map(|l| (l.pattern.display(), l.backward, st.found.map(|f| (f.index, f.total, f.wrapped))));
+            let fp = fingerprint(&found);
+            if self.ui_search.replace(fp) != Some(fp) {
+                events.push(("search", json!({ "kind": "search" })));
             }
         }
         if wants("board") {
@@ -2411,28 +2474,6 @@ impl PluginHost {
             }
         }
         self.drain(st)
-    }
-
-    /// 플러그인 에이전트 줄 (`porchr.agentline`). None: 함수가 없거나 고장 나서 기본 모양, Some(None): 숨김.
-    /// 오류가 나면 알리고 그 뒤로는 부르지 않는다
-    pub fn agentline(&mut self, st: &mut UiState) -> Option<Option<String>> {
-        if self.agentline_broken {
-            return None;
-        }
-        let f = {
-            let r = self.reg.borrow();
-            r.agentline.as_ref().and_then(|k| self.lua.registry_value::<Function>(k).ok())
-        }?;
-        self.push_state(st);
-        let arg = self.lua.globals().get::<Table>("porchr").and_then(|p| p.get::<LuaValue>("_state")).unwrap_or(LuaValue::Nil);
-        match f.call::<Option<String>>(arg) {
-            Ok(s) => Some(s.filter(|s| !s.is_empty())),
-            Err(e) => {
-                self.agentline_broken = true;
-                st.error(t!("plugin.error_agentline", error = e));
-                None
-            }
-        }
     }
 
     /// 마우스로 Lua 창을 눌렀다 (로드맵 UP-2b): 포커스를 받는 창이면 그 창으로 (사용자가 누른 것이라 답 창에서도 옮긴다), 누른 조각에
@@ -2621,7 +2662,6 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("leader", " ")?;
     opt.set("hangul_keys", false)?;
     opt.set("builtin_keys", true)?;
-    opt.set("hintline", true)?;
     opt.set("timeoutlen", TIMEOUTLEN_MS)?;
     opt.set("transcript_padding_top", DEFAULT_TRANSCRIPT_PAD_TOP)?;
     opt.set("hide_tools", false)?;
@@ -2688,6 +2728,9 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                 let mut r = reg.borrow_mut();
                 r.modes.retain(|m| m.name != name);
                 r.modes.push(ModeDef { name, label, input, focus, cursor, visual, replace });
+                // 이름표가 바뀌었을 수 있다 (키 안내·키맵 목록의 모드 이름)
+                r.changed = true;
+                r.generation += 1;
                 Ok(())
             })?,
         )?;
@@ -2777,6 +2820,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                     let owner = r.loading;
                     r.maps.push(Mapping { mode, keys: keys.clone(), binding, desc: desc.clone(), win, hidden, menu, owner });
                     r.changed = true;
+                    r.generation += 1;
                 }
                 Ok(())
             })?,
@@ -2810,27 +2854,22 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                     return Ok(Some(display_keys(&m.keys)));
                 }
                 let builtin = lua.globals().get::<Table>("porchr")?.get::<Table>("opt")?.get::<Option<bool>>("builtin_keys")?.unwrap_or(true);
-                Ok(builtin.then(|| crate::keymap::BUILTIN.iter().find(|(_, _, a)| a.name() == name).map(|(_, k, _)| k.to_string())).flatten())
+                if !builtin {
+                    return Ok(None);
+                }
+                // 엔진 동작은 안내 글의 키 이름과 같게: 내장 키맵의 전역 키 (답 창은 Tab으로 돌아서 간다, 로드맵 UP-5a 진행 줄).
+                // 전역 키가 없는 동작(창 안 키만 있는 것)은 내장 키맵에서 처음 묶은 키
+                if let Some(k) = Action::from_name(&name).and_then(|a| crate::keymap::builtin_key_names().into_iter().find(|(x, _)| *x == a).map(|(_, k)| k)) {
+                    return Ok(Some(k));
+                }
+                Ok(crate::keymap::BUILTIN.iter().find(|(_, _, a)| a.name() == name).map(|(_, k, _)| k.to_string()))
             })?,
         )?;
     }
+    // 바닥 안내 줄의 글: 지금 모드에서 지금 창에 묶인 키(창 전용 키가 먼저, "키 설명"), 키를 묶은 플러그인이 없으면 nil (로드맵 UP-5a)
+    keymap.set("hints", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_hints"))?)?;
     porchr.set("keymap", keymap)?;
 
-    {
-        let reg = reg.clone();
-        porchr.set(
-            "agentline",
-            lua.create_function(move |lua, f: Function| {
-                let key = lua.create_registry_value(f)?;
-                let mut r = reg.borrow_mut();
-                let old = r.agentline.replace(key);
-                if r.loading.is_some() && r.replaced_agentline.is_none() {
-                    r.replaced_agentline = Some(old);
-                }
-                Ok(())
-            })?,
-        )?;
-    }
     {
         let reg = reg.clone();
         porchr.set(
@@ -2880,6 +2919,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                 }
                 r.actions.push(LuaAction { name, func, desc, count, owner });
                 r.changed = true;
+                r.generation += 1;
                 Ok(())
             })?,
         )?;
@@ -2977,6 +3017,9 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     porchr.set("commands", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_commands"))?)?;
     porchr.set("board", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_board"))?)?;
     porchr.set("board_sections", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_board_sections"))?)?;
+    // 지금 세션의 상태 묶음, 에이전트마다 구독 사용량 (로드맵 UP-5a, status_api.rs)
+    porchr.set("status", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_status"))?)?;
+    porchr.set("usage", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_usage"))?)?;
     // 대화 글 읽기 (로드맵 UP-2b): turn_of(seq) → 몇 번째 턴(1부터, 첫 턴 앞이거나 아직 받지 않은 seq면 0), current_block() → {seq, text, kind} | nil,
     // jump(seq, session?)·peek(seq): 그 블록으로(다른 세션이면 그 세션의 그 메시지로) / 미리 보기 (보드 창 Enter·p와 같다. 설계의 goto는 Lua 예약어라 jump)
     let transcript = lua.create_table()?;
@@ -3717,8 +3760,7 @@ mod tests {
         // Enter로 찾고 n N, 머리줄 오른쪽에 결과
         press(&mut h, &mut st, "/alpha<CR>");
         assert_eq!((item(&st), st.found.map(|f| (f.index, f.total, f.wrapped))), (0, Some((1, 3, true))));
-        let scr = crate::view::screen(&mut st, 60, 30);
-        assert!(scr.contains("/alpha W [1/3]"), "{scr}");
+        // 머리줄 오른쪽의 찾은 결과는 화면 플러그인 (code_statusline_tests.rs)
         press(&mut h, &mut st, "n");
         assert!(item(&st) == 1 && at(&st).starts_with("Alpha"), "대소문자를 가리지 않는다");
         press(&mut h, &mut st, "n");
@@ -4082,7 +4124,6 @@ mod tests {
             }
         }
         assert_eq!(st.focus, WinName::PERMISSION, "NORMAL에서 입력이 비어 있으면 답 창으로");
-        assert!(h.agentline(&mut st).is_none(), "porchr-nvim은 에이전트 줄을 바꾸지 않는다 (porchr-ui 기본 모양)");
         assert!(press(&mut h, &mut st, "y").is_empty(), "y는 답이 아니다");
         assert!(press(&mut h, &mut st, "<CR>").is_empty(), "글자 바로 뒤 Enter는 무시 (플러그인의 <CR> 묶음보다 답 창이 먼저)");
         press(&mut h, &mut st, "j");
@@ -4127,22 +4168,6 @@ mod tests {
         st.apply_event(&ev);
         h.on_event(&ev, &mut st);
         assert!(st.notice.as_ref().is_some_and(|(m, _)| m == "보드 결정"), "{:?}", st.notice);
-    }
-
-    #[test]
-    fn agentline_override_and_state() {
-        let mut h = plugin_src(
-            "porchr.agentline(function(s) if s.in_turn then return 'T ' .. tostring(s.turn_seconds) .. ' ' .. tostring(s.running_tool) else return nil end end)",
-        )
-        .unwrap();
-        let mut st = state();
-        h.start(&mut st);
-        assert_eq!(h.agentline(&mut st), Some(None), "nil이면 줄을 숨긴다");
-        let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 - 3_000;
-        let mut ev = crate::model::tests::raw(st.transcript.last_seq + 1, porchr_proto::EventBody::SessionState(porchr_proto::SessionStatePatch::state(porchr_proto::SessionState::Running)));
-        ev.ts = ts;
-        st.apply_event(&ev);
-        assert_eq!(h.agentline(&mut st), Some(Some("T 3 nil".into())), "턴 몇 초째인지 (이벤트 시각으로 잰다)");
     }
 
     /// 글 받는 줄·modal 창의 키 (키 차례 4, 로드맵 UP-2a2): porchr-nvim normal에서도 숫자·Space·한글은 글 받는 줄로 (숫자 접두·leader·
@@ -4291,7 +4316,8 @@ mod tests {
         assert!(fails[0].error.starts_with("broken 0.0.0: ") && fails[0].error.contains("broken/init.lua:7: 일부러 낸 오류"), "이름, 폴더/파일:줄, 오류: {}", fails[0].error);
         assert!(!fails[0].error.contains("traceback"), "첫 줄만");
         assert_eq!(h.loaded, ["porchr-nvim", "panel"], "읽은 것만");
-        assert!(!h.hintline, "고장 난 플러그인이 켠 옵션은 되돌린다 (porchr-nvim의 false)");
+        let hintline: bool = h.lua.globals().get::<Table>("porchr").unwrap().get::<Table>("opt").unwrap().get("hintline").unwrap();
+        assert!(!hintline, "고장 난 플러그인이 켠 옵션은 되돌린다 (porchr-nvim의 false)");
         {
             let r = h.reg.borrow();
             assert!(!r.maps.iter().any(|m| m.keys == ["Q"]), "고장 난 플러그인의 키는 없다");
@@ -4713,7 +4739,7 @@ error('x')
     #[test]
     fn system_runs_in_the_background_with_timeout_stdin_and_kill() {
         let mut h = plugin_src(r#"
-            porchr.system({ "sh", "-c", "printf 'out:'; cat; printf err >&2; exit 3" }, { stdin = "들어간 글", env = { X = "1" } }, function(r) A = r end)
+            porchr.system({ "sh", "-c", "printf 'out:'; cat; printf ':%s:%s' \"$X\" \"${HOME-unset}\"; printf err >&2; exit 3" }, { stdin = "들어간 글", env = { X = "1", HOME = false } }, function(r) A = r end)
             porchr.system({ "sleep", "5" }, { timeout = 100 }, function(r) B = r end)
             local j = porchr.system({ "sleep", "5" }, {}, function(r) C = r end)
             j:kill()
@@ -4730,7 +4756,7 @@ error('x')
         }
         assert!(started.elapsed() < std::time::Duration::from_secs(3), "시간 넘김·kill은 기다리지 않는다");
         let a: Table = h.lua.globals().get("A").unwrap();
-        assert_eq!((a.get::<String>("stdout").unwrap(), a.get::<String>("stderr").unwrap(), a.get::<i64>("code").unwrap()), ("out:들어간 글".into(), "err".into(), 3));
+        assert_eq!((a.get::<String>("stdout").unwrap(), a.get::<String>("stderr").unwrap(), a.get::<i64>("code").unwrap()), ("out:들어간 글:1:unset".into(), "err".into(), 3), "env: 값은 넣고 false는 물려주지 않는다");
         assert!(!a.get::<bool>("timed_out").unwrap() && !a.get::<bool>("truncated").unwrap());
         let b: Table = h.lua.globals().get("B").unwrap();
         assert!(b.get::<bool>("timed_out").unwrap(), "시간 넘김");
@@ -4911,6 +4937,47 @@ error('x')
     }
 
     #[test]
+    fn read_apis_for_the_status_lines() {
+        // 로드맵 UP-5a (머리줄·진행 줄·바닥 줄이 쓰는 읽기): status()·usage()·keymap.hints()·lookup의 엔진 동작 키,
+        // on_ui("status"/"usage"/"search")는 바뀔 때만
+        let mut h = plugin_src(r##"
+            ST, US, SE = 0, 0, 0
+            porchr.on_ui("status", function() ST = ST + 1 end)
+            porchr.on_ui("usage", function() US = US + 1 end)
+            porchr.on_ui("search", function() SE = SE + 1 end)
+            function READ()
+                local s = porchr.status()
+                local u = porchr.usage().claude
+                STATE = tostring(s.state) .. "|" .. tostring(s.in_turn) .. "|" .. tostring(s.asks and s.asks.kind) .. "|" .. tostring(s.turn and s.turn.doing)
+                USAGE = u and (u.ts .. "|" .. u.windows[1].name .. "=" .. u.windows[1].utilization) or "nil"
+                HINTS = tostring(porchr.keymap.hints())
+                STOP = tostring(porchr.keymap.lookup("agent.cancel")) .. "|" .. tostring(porchr.keymap.lookup("ask.focus")) .. "|" .. tostring(porchr.keymap.lookup("prompt.submit"))
+            end
+        "##).unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        let _ = h.fire_ui(&mut st, TEST_SCREEN);
+        let g = |h: &PluginHost, n: &str| h.lua.globals().get::<i64>(n).unwrap();
+        let gs = |h: &PluginHost, n: &str| h.lua.globals().get::<String>(n).unwrap();
+        assert_eq!((g(&h, "ST"), g(&h, "US"), g(&h, "SE")), (1, 1, 1), "처음 한 번");
+        let _ = h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!((g(&h, "ST"), g(&h, "US"), g(&h, "SE")), (1, 1, 1), "바뀌지 않으면 부르지 않는다");
+        let rl = porchr_proto::RateLimit { five_hour: Some(0.4), ..Default::default() };
+        st.usage.update(porchr_proto::rpc::AgentUsage { agent: "claude".into(), rate_limit: rl, ts: 9_000, session_id: "s".into(), source: Default::default() });
+        // 권한 요청까지 (seq 11: 답하기 전)
+        for ev in fixture("permission").into_iter().take_while(|e| e.seq <= 11) {
+            st.apply_event(&ev);
+        }
+        let _ = h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!((g(&h, "ST"), g(&h, "US"), g(&h, "SE")), (2, 2, 1), "상태·사용량이 바뀌면");
+        h.lua.globals().get::<Function>("READ").unwrap().call::<()>(()).unwrap();
+        assert_eq!(gs(&h, "STATE"), "awaiting_permission|true|permission|tool");
+        assert_eq!(gs(&h, "USAGE"), "9000|five_hour=0.4");
+        assert_eq!(gs(&h, "HINTS"), "nil", "키를 묶은 플러그인이 없으면 nil (내장 키맵 안내)");
+        assert_eq!(gs(&h, "STOP"), "Ctrl+X|Tab|Enter", "엔진 동작은 안내 글의 키 이름 (답 창은 Tab), 전역 키가 없으면 창 안 내장 키");
+    }
+
+    #[test]
     fn read_apis_for_tree_and_board() {
         // 로드맵 UP-2b ⑨ (UP-3 트리·UP-4 보드가 쓰는 읽기): sessions() 칸, state().launch_cwd, transcript.*, register.set,
         // on_ui("sessions")·on_ui("board")
@@ -5084,17 +5151,12 @@ error('x')
         assert!(plugin_src("porchr.keymap.set('n', 'j', 'no.such.action')").is_ok(), "동작 이름은 누를 때 푼다 (2-10)");
         assert!(plugin_src("this is not lua").is_err());
         assert!(plugin_src("porchr.statusline(function() return '' end)").is_err(), "API 1의 statusline은 없다");
-        let mut h = plugin_src(
-            "porchr.mode.define('n', {}) porchr.keymap.set('n', 'x', function() error('일부러') end) porchr.agentline(function() return nil + 1 end)",
-        )
-        .unwrap();
+        assert!(plugin_src("porchr.agentline(function() return '' end)").is_err(), "프레임마다 부르던 agentline은 없앴다 (로드맵 UP-5a)");
+        let mut h = plugin_src("porchr.mode.define('n', {}) porchr.keymap.set('n', 'x', function() error('일부러') end)").unwrap();
         let mut st = UiState::new("s".into(), "/".into(), None);
         h.start(&mut st);
         press(&mut h, &mut st, "x");
         assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("플러그인 오류") && m.contains("일부러")));
-        assert!(h.agentline(&mut st).is_none(), "고장 나면 기본 모양");
-        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("에이전트 줄 오류")));
-        assert!(h.agentline(&mut st).is_none(), "고장 난 에이전트 줄은 다시 부르지 않는다");
     }
 
     /// 시간이 지난 것으로 치고 which-key 창을 띄운다
@@ -5141,7 +5203,8 @@ error('x')
         let mut h = nvim();
         let mut st = state();
         h.start(&mut st);
-        assert!(!st.footer, "porchr-nvim은 바닥 안내 줄을 끈다");
+        let hintline: bool = h.lua.globals().get::<Table>("porchr").unwrap().get::<Table>("opt").unwrap().get("hintline").unwrap();
+        assert!(!hintline, "porchr-nvim은 바닥 안내 줄을 끈다 (statusline 플러그인의 옵션)");
         assert!(h.deadline(&st).is_none(), "기다리는 앞 키가 없으면 깨울 때도 없다");
         press(&mut h, &mut st, "<leader>");
         assert!(h.deadline(&st).expect("<leader>다음을 기다린다") > Instant::now(), "timeoutlen(300ms) 뒤에 깨운다");
@@ -5245,7 +5308,6 @@ error('x')
         let mut h = plugin_src("porchr.mode.define('n', {}) porchr.keymap.set('n', '<leader>x', 'quit', '끝') porchr.opt.timeoutlen = 50").unwrap();
         let mut st = UiState::new("s".into(), "/".into(), None);
         h.start(&mut st);
-        assert!(st.footer, "hintline 기본은 true");
         assert_eq!(h.timeoutlen, Duration::from_millis(50));
         assert_eq!(st.key_name(Action::Quit), Some("<leader>x"), "플러그인이 묶은 키가 먼저");
         assert_eq!(st.key_name(Action::Cancel), Some("Ctrl+X"), "묶지 않은 동작은 내장 키");
@@ -5985,3 +6047,7 @@ mod code_tree_tests;
 #[cfg(test)]
 #[path = "code_board_tests.rs"]
 mod code_board_tests;
+
+#[cfg(test)]
+#[path = "code_statusline_tests.rs"]
+mod code_statusline_tests;

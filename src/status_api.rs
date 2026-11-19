@@ -1,0 +1,155 @@
+//! 플러그인 API 3의 상태 읽기 (로드맵 UP-5a, ADR-0039): `porchr.status()`(지금 세션의 상태 묶음)와 `porchr.usage()`(에이전트마다
+//! 구독 사용량). 머리줄·진행 줄·작업 줄을 그리는 화면 플러그인(porchr-code statusline)이 읽는다. 값은 에이전트가 알린 것·엔진이 센 것
+//! 그대로이고 글로 바꾸는 것(남은 시간, 토큰 수, 색)은 플러그인이 한다. 바뀌면 `on_ui("status")`·`on_ui("usage")` (plugin.rs).
+//!
+//! 표는 UI API라 Lua식 snake_case다. JSON null은 Lua nil.
+
+use crate::model::{Ask, Item};
+use crate::state::UiState;
+use porchr_proto::RateLimit;
+use serde_json::{json, Value};
+
+/// 한도 창들 (`windows`: 받은 차례. 옛 기록이면 5시간·7일) + 받은 때 `ts`(밀리초). `usage.rs`의 `windows`와 같은 풀이
+fn limits(r: &RateLimit, ts: u64) -> Value {
+    let windows: Vec<Value> = crate::usage::windows(r)
+        .into_iter()
+        .map(|(name, w)| json!({"name": name, "utilization": w.utilization, "resets_at": w.resets_at, "status": w.status}))
+        .collect();
+    json!({"ts": ts, "windows": windows})
+}
+
+/// `porchr.status()`: 지금 세션의 상태 묶음
+pub fn status(st: &UiState) -> Value {
+    let s = &st.transcript.status;
+    let agent = st.sessions.get(&st.session_id).map(|i| i.agent.clone()).unwrap_or_else(|| "claude".into());
+    // 턴 진행: 몇 초째, 받은 글자 수(코어 알림 session.turn_progress), 하는 일(도는 도구가 있으면 tool, 쓰는 중인 답 글이면 writing, 그 밖은 thinking)
+    let turn = st.in_turn().then(|| {
+        let tool = st.running_tool();
+        let doing = match st.transcript.items.last() {
+            _ if tool.is_some() => "tool",
+            Some(Item::Agent { open: true, .. }) => "writing",
+            _ => "thinking",
+        };
+        json!({"started": s.turn_started, "seconds": st.turn_seconds(), "chars": s.turn_chars, "doing": doing, "tool": tool})
+    });
+    // 기다리는 요청: 맨 앞의 종류와 수
+    let asks = st.transcript.pending.first().map(|a| {
+        let kind = match a {
+            Ask::Permission(_) if a.is_plan() => "plan",
+            Ask::Permission(_) => "permission",
+            Ask::Question(_) => "question",
+        };
+        json!({"kind": kind, "count": st.transcript.pending.len()})
+    });
+    let tasks: Vec<Value> = s
+        .background_tasks
+        .iter()
+        .map(|t| {
+            json!({
+                "task_id": t.task_id,
+                "parent_task_id": t.parent_task_id,
+                "task_type": t.task_type,
+                "subagent_type": t.subagent_type,
+                "description": t.description,
+                "tool_uses": t.progress.as_ref().and_then(|p| p.tool_uses),
+                "total_tokens": t.progress.as_ref().and_then(|p| p.total_tokens),
+            })
+        })
+        .collect();
+    let mut v = json!({
+        "session_id": st.session_id,
+        "agent": agent,
+        "cwd": st.cwd,
+        "state": s.state.map(|x| x.name()),
+        "in_turn": st.in_turn(),
+        "model": s.model,
+        "model_name": s.model_name,
+        "context": s.context_ratio(),
+        "effort": s.effort.as_ref().and_then(|e| e.level.clone()),
+        // 에이전트가 알린 지금 권한 모드, porchr가 넘긴(넘길) 모드
+        "permission_mode": s.permission_mode,
+        "requested_mode": st.requested_mode,
+        // 이 세션이 받은 한도 (코어가 모은 값이 없을 때 쓴다: 옛 코어, 올린 직후)
+        "rate_limit": s.rate_limit.as_ref().map(|r| limits(r, s.rate_limit_ts.unwrap_or(0))),
+        "turn": turn,
+        "asks": asks,
+        "waiting_others": st.sessions.waiting_others(&st.session_id).len(),
+        "mcp_pending": s.mcp_pending(),
+    });
+    // json! 매크로 한도에 닿지 않게 따로
+    v["background_tasks"] = Value::Array(tasks);
+    v["connected"] = json!(st.connected);
+    // 코어와 프로토콜 판이 맞지 않는다 (머리줄 표 tag, 알림 글 message)
+    v["compat"] = json!(st.compat.as_ref().map(|c| json!({"tag": c.tag, "message": c.message})));
+    // 깐 porchr와 도는 코어의 버전 차이 (ADR-0029)
+    v["core_gap"] = json!(st.core_gap.as_ref().map(|g| json!({"installed": g.installed, "running": g.running})));
+    v
+}
+
+/// `porchr.usage()`: 에이전트 이름 → 코어가 모든 세션에서 모은 가장 최근 값 (`{ts, windows, session_id, source}`)
+pub fn usage(st: &UiState) -> Value {
+    let mut out = serde_json::Map::new();
+    for (agent, u) in &st.usage.agents {
+        let mut v = limits(&u.rate_limit, u.ts);
+        v["session_id"] = json!(u.session_id);
+        v["source"] = serde_json::to_value(u.source).unwrap_or(Value::Null);
+        out.insert(agent.clone(), v);
+    }
+    Value::Object(out)
+}
+
+/// 바뀌었나를 보는 지문
+pub fn fingerprint(v: &Value) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    v.to_string().hash(&mut h);
+    h.finish()
+}
+
+/// 턴이 도는 동안 다음 초가 바뀌는 때 (`status().turn.seconds`가 바뀌면 `on_ui("status")`: 진행 줄의 경과)
+pub fn next_second(st: &UiState) -> Option<std::time::Instant> {
+    let start = st.transcript.status.turn_started.filter(|_| st.in_turn())?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).ok()?;
+    let elapsed = now.saturating_sub(start);
+    let wait = 1000 - elapsed % 1000;
+    Some(std::time::Instant::now() + std::time::Duration::from_millis(wait))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_has_the_turn_asks_and_limits() {
+        let mut st = UiState::new("s1".into(), "/w".into(), None);
+        let v = status(&st);
+        assert_eq!(v["session_id"], "s1");
+        assert_eq!(v["agent"], "claude", "세션 목록에 없으면 claude");
+        assert!(v["turn"].is_null() && v["asks"].is_null() && v["rate_limit"].is_null());
+        assert_eq!(v["connected"], true);
+        // 권한 요청까지 (seq 11: 답하기 전)
+        for ev in crate::model::tests::fixture("permission").into_iter().take_while(|e| e.seq <= 11) {
+            st.apply_event(&ev);
+        }
+        let v = status(&st);
+        assert_eq!(v["asks"]["kind"], "permission");
+        assert_eq!(v["asks"]["count"], 1);
+        assert_eq!(v["turn"]["doing"], "tool", "권한을 기다리는 도구가 돈다");
+        let w = &v["rate_limit"]["windows"];
+        assert!(w.is_null() || w.is_array());
+    }
+
+    #[test]
+    fn usage_is_keyed_by_agent_with_windows() {
+        let mut st = UiState::new("s1".into(), "/w".into(), None);
+        let rl = RateLimit { five_hour: Some(0.3), seven_day: Some(0.1), ..Default::default() };
+        st.usage.update(porchr_proto::rpc::AgentUsage { agent: "claude".into(), rate_limit: rl, ts: 5_000, session_id: "s2".into(), source: Default::default() });
+        let v = usage(&st);
+        assert_eq!(v["claude"]["ts"], 5_000);
+        assert_eq!(v["claude"]["session_id"], "s2");
+        assert_eq!(v["claude"]["source"], "event");
+        assert_eq!(v["claude"]["windows"][0]["name"], "five_hour");
+        assert_eq!(v["claude"]["windows"][0]["utilization"], 0.3);
+        assert_eq!(v["claude"]["windows"][1]["name"], "seven_day");
+    }
+}

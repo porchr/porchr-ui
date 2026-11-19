@@ -237,8 +237,8 @@ pass "Space ap로 다시 고르기 (지금 답, 설정 파일이 이기면 알�
 # --- 여러 턴, 입력창, 블록 이동, 나가기와 다시 켜기 ---
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 SID="$("$BIN" new --cwd "$SANDBOX")"
-ui "$SID" --no-plugins
-has "· NORMAL" && fail "--no-plugins면 설치된 기본 플러그인도 켜지 않는다"
+ui "$SID" --no-keymap
+has "· NORMAL" && fail "--no-keymap이면 설치된 조작 플러그인을 켜지 않는다"
 text "암호는 '바나나'야. 'ok'라고만 답해."; keys Enter
 wait_for "$TE" || fail "턴 1이 끝나야 한다"
 [ -z "$(screen | sed -n "$(( $(line_of "┌ 입력") - 1 ))p" | tr -d ' ')" ] || fail "idle이어도 대화 창과 입력창 사이는 한 줄 띄운다"
@@ -607,8 +607,8 @@ wait_for "┌ 입력 · NORMAL" || fail "답하면 입력창이 돌아온다"
 pass "porchr-nvim + 답 창: j로 줄 이동, Enter로 답 (플러그인 키맵보다 답 창이 먼저), 답 창 동안 입력창 숨김"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 
-ui "$SID6" --no-plugins
-has "· NORMAL" && fail "--no-plugins면 모드가 없어야 한다"
+ui "$SID6" --no-keymap
+has "· NORMAL" && fail "--no-keymap이면 모드가 없어야 한다"
 has "Enter 보내기" || fail "플러그인 없이는 기본 키맵 안내"
 keys C-q; wait_for "\[ui 끝남\]"
 printf "$KO"'[ui]\nplugins = []\n' > "$PORCHR_CONFIG"
@@ -620,7 +620,7 @@ printf "$KO"'[ui]\nplugins = ["porchr-nvim"]\n' > "$PORCHR_CONFIG"
 ui "$SID6"
 wait_for "입력 · NORMAL" || fail "[ui] plugins의 이름은 설치 폴더에서 찾는다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
-pass "플러그인 찾기: --no-plugins, [ui] plugins = [] (끄기), [ui] plugins = [\"porchr-nvim\"] (이름)"
+pass "플러그인 찾기: --no-keymap, [ui] plugins = [] (끄기), [ui] plugins = [\"porchr-nvim\"] (이름)"
 
 mkdir -p "$PORCHR_DATA_DIR/plugins/future"
 printf 'name = "future"\nversion = "9.0.0"\napi = 4\nentry = "init.lua"\n' > "$PORCHR_DATA_DIR/plugins/future/porchr-plugin.toml"
@@ -2240,7 +2240,7 @@ ui "$UF1" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (U-f)"
 # 권한 모드는 claude를 처음 띄울 때 정한다 (ADR-0024): 그전에는 글리프 없이 id부터. 이름이 없으면 이름 칸이 빈다 (id를 두 번 쓰지 않는다)
 wait_hdr "${UF1:0:8} · idle" || fail "머리줄: 세션 id 8자 · 상태: $(header_line)"
-header_line | grep -qE "^ *uf-here +${UF1:0:8} · idle *$" || fail "띄우기 전에는 모드 없이 id부터, 이름 칸은 빈다: $(header_line)"
+header_line | grep -qE "^◧ uf-here +${UF1:0:8} · idle ◨$" || fail "띄우기 전에는 모드 없이 id부터, 이름 칸은 빈다 (양 끝은 트리·보드 버튼, 로드맵 UP-5a): $(header_line)"
 keys i; text "세션 표시 질문"; keys Enter
 wait_for "$TE" || fail "턴이 끝나야 한다 (U-f)"
 wait_hdr "⏵⏵ auto · ${UF1:0:8} · idle · 제목: 세션 표시 질문" || fail "글리프 + 모드 이름 · 세션 id · 상태 · 이름: $(header_line)"
@@ -2684,6 +2684,52 @@ echo "      보드 항목 300개: 열기 ${t_open}ms, j 40번 + gg ${t_move}ms, 
 [ "$t_move" -lt 4000 ] && [ "$t_jump" -lt 3000 ] && [ "$t_fold" -lt 3000 ] && [ "$t_open" -lt 3000 ] || fail "보드 항목 300개에서 보드 키가 느리다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 pass "보드 항목 300개: 열기·j 40번·G·gg·za가 시간 안에"
+
+# --- 머리줄·진행 줄·바닥 줄은 화면 플러그인 (로드맵 UP-5a, ADR-0039): 머리줄·진행 줄·작업 줄·바닥 안내 줄은 화면 묶음 porchr-code의
+#     statusline 플러그인이 그린다. statusline 플러그인을 끄거나([ui] disable) --no-plugins면 머리줄 자리에 엔진의 최소 상태 한 줄
+#     `<세션 id 8자> · <상태> · <권한 모드>`(폴더·모델·사용량 없음)만 남고 바닥 안내 줄도 없다 ---
+SSL="$("$BIN" new --cwd "$SANDBOX")"
+printf "$KO"'[ui]\ndisable = ["porchr-code.statusline"]\n' > "$PORCHR_CONFIG"
+ui "$SSL" --no-keymap
+header_line | grep -qE "^ *${SSL:0:8} · idle *$" || fail "statusline 플러그인을 끄면 머리줄 자리에 최소 상태 한 줄만 (세션 id · 상태): $(header_line)"
+has "Enter 보내기" && fail "statusline 플러그인을 끄면 바닥 안내 줄도 없다"
+keys C-q; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+ui "$SSL" --no-plugins
+header_line | grep -qE "^ *${SSL:0:8} · idle *$" || fail "--no-plugins(최소판)도 최소 상태 한 줄: $(header_line)"
+has "Enter 보내기" && fail "최소판에는 바닥 안내 줄이 없다"
+keys C-q; wait_for "\[ui 끝남\]"
+ui "$SSL" --no-keymap
+header_line | grep -qE "^◧ sandbox .* ${SSL:0:8} · idle ◨$" || fail "statusline 플러그인이 켜져 있으면 머리줄 왼쪽에 폴더 (양 끝은 트리·보드 버튼): $(header_line)"
+has "Enter 보내기" || fail "statusline 플러그인의 바닥 안내 줄 (내장 키맵)"
+keys C-q; wait_for "\[ui 끝남\]"
+pass "머리줄·바닥 줄은 화면 플러그인: statusline을 끄거나 --no-plugins면 엔진의 최소 상태 한 줄만, 켜져 있으면 폴더·바닥 안내 줄"
+
+# --- 트리·보드 켜기 버튼 (로드맵 UP-5a): 마우스는 기본으로 켜져 있다. 머리줄 왼쪽 끝 ◧를 누르면 세션 트리, 오른쪽 끝 ◨를 누르면
+#     맥락 보드가 열리고 닫힌다 (등록한 tree.toggle·board.toggle을 부른다: 키와 같다, 열면 그 창으로) ---
+click_text() {
+  local row col
+  row="$(screen | grep -nF -- "$1" | tail -1 | cut -d: -f1)"
+  [ -n "$row" ] || fail "누를 글이 없다: $1"
+  col="$(screen | sed -n "${row}p" | python3 -I -c 'import sys, unicodedata
+l = sys.stdin.read(); i = l.index(sys.argv[1])
+print(1 + sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in l[:i]))' "$1")"
+  keys -l $'\e[<0;'"$col;$row"'M'
+  keys -l $'\e[<0;'"$col;$row"'m'
+}
+SBT="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SBT" --no-keymap
+"${TM[@]}" resize-window -t ui -x 160 -y 36 >/dev/null 2>&1; sleep 0.3
+header_line | grep -q "^◧ " || fail "머리줄 왼쪽 끝에 트리 버튼 ◧: $(header_line)"
+header_line | grep -q " ◨$" || fail "머리줄 오른쪽 끝에 보드 버튼 ◨: $(header_line)"
+click_text "◧"; wait_for "┌ 세션 [0-9]*개" || fail "◧를 누르면 세션 트리가 열린다"
+click_text "◧"; sleep 0.3
+has "┌ 세션 [0-9]*개" && fail "다시 누르면 트리가 닫힌다"
+click_text "◨"; wait_for "┌ 맥락 보드" || fail "◨를 누르면 맥락 보드가 열린다"
+click_text "◨"; sleep 0.3
+has "┌ 맥락 보드" && fail "다시 누르면 보드가 닫힌다"
+keys C-q; wait_for "\[ui 끝남\]"
+pass "트리·보드 켜기 버튼: 머리줄 양 끝 ◧ ◨를 누르면 트리·보드가 열리고 닫힌다"
 
 UI_TMUX_PASSED=1
 echo "PASS"

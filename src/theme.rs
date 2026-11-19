@@ -118,54 +118,15 @@ groups! {
     /// 방금 복사한 곳 (잠깐)
     Yank = Def::Style(s().add_modifier(Modifier::REVERSED));
 
-    // ── 머리줄 ──
-    /// 머리줄의 보통 글과 ` | ` (로드맵 U-c). 기본은 보통 글을 따라간다 (터미널 팔레트의 고정 색이면 밝은 터미널에서 안 보인다, 검토 R1).
-    /// 내장 catppuccin 둘은 사용자 Claude Code 상태줄처럼 한 톤 가라앉은 색(overlay2)
-    HeaderText = link(Hl::Normal);
-    /// 맨 앞 모델 이름 `[Opus 5.5]`
-    HeaderTitle = link(Hl::HeaderText);
-    /// 버전 경고, 코어와 연결 끊김
-    HeaderAlert = link_bold(Hl::Error);
-    /// 권한 bypassPermissions (머리줄 `⏵⏵ bypass`, porchr-ui#9: 빨강 그대로)
-    PermissionDanger = link_bold(Hl::Error);
-    /// 머리줄 권한 모드 `⏵⏵ auto` (porchr-ui#9, Claude Code 모드 줄의 노랑. terminal 테마는 256색 220)
-    PermissionAuto = link(Hl::Warn);
-    /// `⏸ plan` (terminal 테마는 Claude Code의 73)
-    PermissionPlan = link(Hl::Accent);
-    /// `⏵⏵ acceptEdits` (terminal 테마는 Claude Code의 147)
-    PermissionAcceptEdits = link(Hl::Info);
-    /// `⏸ manual`(Claude Code의 `default`)과 그 밖의 모드 `⏵ <받은 값>` (terminal 테마는 Claude Code의 246)
-    PermissionDefault = link(Hl::Dim);
-    /// 문맥 80% 넘음, 한도 창이 경고(`allowed_warning`)
-    UsageHigh = link(Hl::Warn);
-    /// 한도 창이 풀릴 때까지 남은 시간: 1시간 안 / 12시간 안 / 그 밖 (사용자 Claude Code 상태줄과 같은 셋)
-    ResetSoon = link(Hl::Ok);
-    ResetMid = link(Hl::Warn);
-    ResetFar = link(Hl::Dim);
-    /// effort: low / medium / high / 그 위(xhigh·max). 높을수록 눈에 띄게
-    EffortLow = link(Hl::Dim);
-    EffortMedium = link(Hl::HeaderText);
-    EffortHigh = link(Hl::Warn);
-    EffortMax = link(Hl::Ok);
-    /// 찾기가 끝에서 돌았다 (W)
-    SearchWrap = link_bold(Hl::Warn);
-    /// 세션 상태 (머리줄, 트리, 고르기 창)
+    // ── 머리줄·진행 줄·작업 줄 (화면 플러그인 porchr-code의 statusline이 그린다, 로드맵 UP-5a. `Header*`·`Permission*`·`Usage*`·`Reset*`·
+    //    `Effort*`·`SearchWrap`·`AgentVerb`·`AgentDetail`·`AgentWaiting`·`AgentMode` 이름표는 그 플러그인이 기본값을 놓는다) ──
+    /// 세션 상태 (트리, 고르기 창, 머리줄)
     StateIdle = link(Hl::Ok);
     StateRunning = link(Hl::Warn);
     StateWaiting = link(Hl::Attention);
     StateExited = link(Hl::Dim);
-
-    // ── 에이전트 줄 (진행 줄) ──
-    /// 플러그인 문구, MCP 연결 중
+    /// 작업 줄·sub 줄의 머리, 사용량 한도 자동 이어 가기를 기다리는 줄
     AgentBusy = link(Hl::Warn);
-    /// 진행 줄의 도는 글리프와 상태 말 `✻ Thinking…` (Claude Code의 주황, terminal 테마는 256색 174)
-    AgentVerb = link(Hl::AgentBusy);
-    /// 진행 줄의 괄호 `(9s · ↓ 1.2k tokens)`, 도는 도구, 키 안내, 구분점 (terminal 테마는 Claude Code의 흐린 회색 246)
-    AgentDetail = link(Hl::Dim);
-    /// 답 대기, 다른 세션 답 대기
-    AgentWaiting = link_bold(Hl::Attention);
-    /// 입력창이 숨었을 때 보이는 모드
-    AgentMode = link_bold(Hl::Accent);
 
     // ── 대화 블록 ──
     /// 사용자 글 (Claude Code처럼 `❯ 글`이 줄 끝까지 바탕, porchr-ui#8). 글 (terminal 테마는 256색 231)
@@ -894,11 +855,11 @@ mod tests {
         assert_eq!(t.style(Hl::Search), Style::new().bg(Color::Yellow).fg(Color::Black));
         assert_eq!(t.style(Hl::CurSearch).bg, Some(Color::LightRed));
         // 따라가는 이름표: 기본 이름표 색 + 더한 꾸밈
-        assert_eq!(t.style(Hl::AgentWaiting), Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD));
+        assert_eq!(t.style(Hl::AskSelected), Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD));
         assert_eq!(t.style(Hl::Thinking), Style::new().fg(Color::DarkGray).add_modifier(Modifier::ITALIC));
         assert_eq!(t.style(Hl::NormalFloat), Style::new());
         assert!(!t.paints_background());
-        assert!(Hl::Yank.is_base() && !Hl::HeaderTitle.is_base());
+        assert!(Hl::Yank.is_base() && !Hl::TreeFolder.is_base());
         assert_eq!(Hl::ALL.iter().filter(|h| h.is_base()).count(), 13);
     }
 
@@ -912,7 +873,7 @@ mod tests {
             [hl]
             Normal = { fg = "black", bg = "base" }
             Warn = { fg = "red" }
-            AgentWaiting = { link = "Warn", bold = false, italic = true }
+            AskSelected = { link = "Warn", bold = false, italic = true }
             Info = { fg = "12" }
             Dim = { fg = "none" }
         "##;
@@ -924,7 +885,7 @@ mod tests {
         assert!(t.paints_background());
         // Warn을 바꾸면 Warn을 따라가는 부품 이름표도 바뀐다
         assert_eq!(t.style(Hl::MdCode).fg, Some(Color::Rgb(0xd2, 0x0f, 0x39)));
-        let aw = t.style(Hl::AgentWaiting);
+        let aw = t.style(Hl::AskSelected);
         assert_eq!(aw.fg, Some(Color::Rgb(0xd2, 0x0f, 0x39)));
         assert!(aw.add_modifier.contains(Modifier::ITALIC) && !aw.add_modifier.contains(Modifier::BOLD));
         assert_eq!(t.style(Hl::Info).fg, Some(Color::Indexed(12)));
@@ -993,7 +954,8 @@ mod tests {
             let mut f = line.splitn(3, '\t');
             let (theme, name, want) = (f.next().unwrap(), f.next().unwrap(), f.next().unwrap());
             let t = &cat.get(theme).unwrap_or_else(|| panic!("{theme} 테마가 없다")).theme;
-            // 부품 플러그인으로 옮긴 이름표는 그 플러그인을 읽고 맞댄다 (트리: code_tree_tests.rs, 보드: code_board_tests.rs)
+            // 부품 플러그인으로 옮긴 이름표는 그 플러그인을 읽고 맞댄다 (트리: code_tree_tests.rs, 보드: code_board_tests.rs, 상태 줄:
+            // code_statusline_tests.rs)
             let Some(h) = Hl::from_name(name) else {
                 moved.insert(name);
                 continue;
@@ -1004,7 +966,12 @@ mod tests {
         assert_eq!(n, 3 * Hl::ALL.len(), "테마 셋 × 이름표 모두");
         assert_eq!(
             moved.into_iter().collect::<Vec<_>>(),
-            ["BoardCursor", "BoardCustom", "BoardDecision", "BoardDetail", "BoardDone", "BoardNote", "BoardQuestion", "BoardSection", "BoardTodo", "BoardTurn", "TreeCursor", "TreePicked"],
+            [
+                "AgentDetail", "AgentMode", "AgentVerb", "AgentWaiting", "BoardCursor", "BoardCustom", "BoardDecision", "BoardDetail", "BoardDone", "BoardNote",
+                "BoardQuestion", "BoardSection", "BoardTodo", "BoardTurn", "EffortHigh", "EffortLow", "EffortMax", "EffortMedium", "HeaderAlert", "HeaderText",
+                "HeaderTitle", "PermissionAcceptEdits", "PermissionAuto", "PermissionDanger", "PermissionDefault", "PermissionPlan", "ResetFar", "ResetMid",
+                "ResetSoon", "SearchWrap", "TreeCursor", "TreePicked", "UsageHigh",
+            ],
             "엔진에서 뺀 이름표"
         );
     }

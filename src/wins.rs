@@ -1,6 +1,6 @@
 //! 창 이름과 창 저장소 (로드맵 UP-2a1, ADR-0039). 포커스·창 전용 키맵(`win=`)·배치가 모두 창 이름을 쓴다.
-//! 엔진 창 둘(`transcript` 대화 글, `input` 입력 글)과, 옮기는 동안의 내장 부품 창(트리·보드·답 창·머리줄·진행 줄·작업 줄·바닥 줄)이
-//! 배치 나무(layout.rs) 위에 이름으로 놓인다. UP-3부터 부품 창이 하나씩 플러그인의 Lua 창으로 옮겨 간다.
+//! 엔진 창 둘(`transcript` 대화 글, `input` 입력 글)과, 옮기는 동안의 내장 부품 창(답 창)이 배치 나무(layout.rs) 위에 이름으로 놓인다.
+//! UP-3부터 부품 창이 하나씩 플러그인의 Lua 창으로 옮겨 갔다 (트리·보드·머리줄·진행 줄·작업 줄·바닥 줄: 이름만 엔진이 안다).
 //!
 //! 플러그인의 Lua 창(UP-2a2, panel.rs)도 같은 이름 칸을 쓴다: 이름은 [`WinName::intern`]으로 한 번만 남겨(leak) `Copy` 그대로다.
 //!
@@ -26,13 +26,15 @@ impl WinName {
     /// 맥락 보드 (오른쪽). 화면 플러그인의 Lua 창이다 (로드맵 UP-4, porchr-code의 board 플러그인): 이름만 엔진이 안다
     /// (내장 키맵의 보드 키, 키맵 목록의 창 이름, 바닥 안내 줄)
     pub const BOARD: WinName = WinName("board");
-    /// 진행 줄 (대화 창 맨 아래, 턴이 도는 동안)
+    /// 진행 줄 (대화 창 맨 아래, 턴이 도는 동안). 화면 플러그인의 Lua 창이다 (로드맵 UP-5a, porchr-code의 statusline 플러그인):
+    /// 이름만 엔진이 안다 (내장 기본 배치의 자리)
     pub const PROGRESS: WinName = WinName("progress");
-    /// 백그라운드 작업 줄·도는 sub 줄 (입력창 밑)
+    /// 백그라운드 작업 줄·도는 sub 줄 (입력창 밑). 화면 플러그인의 Lua 창 (UP-5a)
     pub const TASKS: WinName = WinName("tasks");
-    /// 머리줄 (입력창 아래, ADR-0019)
+    /// 머리줄 (입력창 아래, ADR-0019). 화면 플러그인의 Lua 창 (UP-5a). 그 이름의 창이 없으면 엔진이 그 자리에 최소 상태 한 줄을
+    /// 그린다 (`view::draw_status`). 찾기 줄(`/`)도 이 자리에 뜬다
     pub const HEADER: WinName = WinName("header");
-    /// 바닥 안내 줄 (내장 키맵일 때)
+    /// 바닥 안내 줄. 화면 플러그인의 Lua 창 (UP-5a)
     pub const FOOTER: WinName = WinName("footer");
 
     /// 플러그인 API에서 쓰는 이름 (`porchr.state().focus`, 창 전용 키맵의 `win`)
@@ -105,10 +107,6 @@ pub const BUILTIN: &[Builtin] = &[
     Builtin { name: WinName::INPUT, tab: Some(1) },
     Builtin { name: WinName::PERMISSION, tab: Some(2) },
     Builtin { name: WinName::TRANSCRIPT, tab: Some(3) },
-    Builtin { name: WinName::PROGRESS, tab: None },
-    Builtin { name: WinName::TASKS, tab: None },
-    Builtin { name: WinName::HEADER, tab: None },
-    Builtin { name: WinName::FOOTER, tab: None },
 ];
 
 /// 창의 보이는 곳: 글 칸의 폭·높이 (테두리·여백 안), 맨 위에 보이는 줄

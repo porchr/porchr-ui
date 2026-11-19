@@ -108,22 +108,21 @@ fn compose_hangul(buf: &mut ratatui::buffer::Buffer) {
     }
 }
 
-/// 내장 기본 배치 (로드맵 UP-2a1, layout.rs): 지금 화면 그대로. 왼쪽 트리(좁으면 떠 있는 창) | 가운데 칸 | 오른쪽 보드(트리 + 보드 +
-/// 대화 60칸이 안 들어가면 떠 있는 창, ADR-0017·0020). 가운데 칸은 위에서 아래로 [대화 칸(위 여백, 대화 창, 진행 줄) / 사이 줄 / 답 창 /
+/// 내장 기본 배치 (로드맵 UP-2a1, layout.rs): 가운데 칸만 위에서 아래로 [대화 칸(위 여백, 대화 창, 진행 줄) / 사이 줄 / 답 창 /
 /// 입력창 + 작업 줄 + 머리줄 (화면의 50%까지, ADR-0019) / 바닥 줄]. 아래 것이 먼저 자리를 잡고 대화 창이 남은 칸을 갖는다.
-/// 플러그인 배치(`porchr.layout.set`, UP-2a2)가 없을 때 쓴다
+/// 진행 줄·작업 줄·머리줄·바닥 줄은 화면 플러그인의 Lua 창이다 (로드맵 UP-5a, porchr-code statusline): 그 창이 없으면 0칸이고, 머리줄
+/// 자리만 엔진의 최소 상태 한 줄이 맡는다 (`draw_status`). 플러그인 배치(`porchr.layout.set`, UP-2a2)가 없을 때 쓴다
 pub(crate) fn builtin_layout(s: &UiState, screen: Rect) -> crate::layout::Node {
     use crate::layout::{Node, Size::*};
     use crate::wins::WinName as W;
     let ask = !s.transcript.pending.is_empty() && s.ask.is_some();
-    let progress = agent_line(s).is_some();
-    // 대화 칸: 진행 줄 위 빈 줄은 대화 칸이 아주 낮으면 없다 (porchr#8). 위 여백은 대화 창 3줄과 진행 줄 자리 1줄을 늘 남기고 준다
-    // (진행 줄이 숨어도 센다: 턴이 시작하고 끝날 때 여백이 흔들리지 않게, 검토 R5)
-    let mut region = vec![Node::win(W::TRANSCRIPT).min(Cells(TRANSCRIPT_PAD_MIN_ROWS))];
-    if progress {
-        region.push(Node::gap(1, AGENT_LINE_GAP_MIN_HEIGHT - 1));
-    }
-    region.push(Node::win(W::PROGRESS).size(Cells(1)));
+    // 대화 칸: 진행 줄 위 빈 줄은 진행 줄이 보일 때만, 대화 칸이 아주 낮으면 없다 (porchr#8). 위 여백은 대화 창 3줄과 진행 줄 자리 1줄을
+    // 늘 남기고 준다 (진행 줄이 숨어도 센다: 턴이 시작하고 끝날 때 여백이 흔들리지 않게, 검토 R5)
+    let region = vec![
+        Node::win(W::TRANSCRIPT).min(Cells(TRANSCRIPT_PAD_MIN_ROWS)),
+        Node::gap(1, AGENT_LINE_GAP_MIN_HEIGHT - 1).when_shown(vec![W::PROGRESS]),
+        Node::win(W::PROGRESS).size(Cells(1)),
+    ];
     let mut col = vec![Node::col(region).min(Cells(3)).pad_top(s.transcript_pad_top)];
     // 대화 창과 아래 창(입력창·답 창) 사이는 한 줄 띄운다 (사용자 요청 2026-11-04). 대화 창이 아주 낮아지면 띄우지 않는다
     if ask || s.input_visible() {
@@ -151,19 +150,17 @@ pub(crate) fn active_layout(s: &UiState, screen: Rect) -> crate::layout::Node {
 /// 창 이동의 기하(`nav_layout`)도 같은 것으로 푼다 (상태를 바꾸지 않는다)
 pub(crate) struct BuiltinWins<'a> {
     s: &'a UiState,
-    progress: bool,
     found: Vec<(usize, usize)>,
     memo: std::collections::HashMap<(crate::wins::WinName, u16), u16>,
     input: Option<(Vec<crate::input::MarkedLine>, (usize, usize))>,
     ask: Option<AskView>,
-    tasks: Vec<Line<'static>>,
 }
 
 impl<'a> BuiltinWins<'a> {
     pub(crate) fn new(s: &'a UiState) -> Self {
         // 찾은 곳 칠하기 (hlsearch, 치는 동안은 incsearch): 입력창 글은 짧아서 다 찾는다
         let found = s.hl_pattern().as_ref().map(|p| crate::search::find_all(s.input.text(), p)).unwrap_or_default();
-        BuiltinWins { s, progress: agent_line(s).is_some(), found, memo: Default::default(), input: None, ask: None, tasks: vec![] }
+        BuiltinWins { s, found, memo: Default::default(), input: None, ask: None }
     }
 }
 
@@ -172,11 +169,11 @@ impl crate::layout::Query for BuiltinWins<'_> {
         use crate::wins::WinName as W;
         let s = self.s;
         match w {
-            W::PROGRESS => self.progress,
             W::PERMISSION => !s.transcript.pending.is_empty() && s.ask.is_some(),
             // 창 이동의 기하에서는 답 창 때문에 숨은 입력창도 그 자리에 있다
             W::INPUT => if mode == crate::layout::Mode::Nav { s.input_shown } else { s.input_visible() },
-            W::FOOTER => s.footer,
+            // 머리줄 자리: 화면 플러그인의 Lua 창, 그 이름의 창이 없으면 엔진의 최소 상태 한 줄 (로드맵 UP-5a)
+            W::HEADER if s.panels.borrow().win(W::HEADER).is_none() => true,
             // 플러그인의 Lua 창: 열렸고 숨지 않은 붙은 창 (떠 있는 창 설정이면 배치에 자리를 갖지 않는다)
             w if !w.is_builtin() => s.panels.borrow().win(w).is_some_and(|x| !x.hidden && x.cfg.float.is_none()),
             _ => true,
@@ -203,11 +200,7 @@ impl crate::layout::Query for BuiltinWins<'_> {
                 self.ask = v;
                 n
             }
-            W::TASKS => {
-                // 백그라운드 작업 줄(로드맵 8b3)과 그 밑 도는 sub 줄(로드맵 P4-2b): 있을 때만
-                self.tasks = background_line(self.s, cross as usize).into_iter().chain(subs_line(self.s, cross as usize)).collect();
-                self.tasks.len()
-            }
+            W::HEADER if self.s.panels.borrow().win(W::HEADER).is_none() => 1,
             w if !w.is_builtin() => panel_content(&self.s.panels.borrow(), w, dir, cross) as usize,
             _ => 0,
         };
@@ -244,7 +237,7 @@ impl crate::layout::Query for AllFocused<'_, '_> {
 /// 그리기 전에 배치를 풀어 Lua 창마다 글 칸 크기를 적는다 (`on_ui("win")`이 그리기 전에 최종 크기를 알린다, `porchr.win.get_view`).
 /// 떠 있는 창은 그 자리, `float_if`로 숨은 붙은 창은 떴을 때의 크기. 배치에 없는 붙은 창은 0
 pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
-    if s.panels.borrow().wins().is_empty() || screen.area() == 0 {
+    if screen.area() == 0 {
         return;
     }
     s.wins.screen = screen;
@@ -264,6 +257,14 @@ pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
                 w.cursor_anchor = cur;
             }
         }
+    }
+    // 엔진 창의 자리 크기 (입력창을 끄거나 답 창이 뜨면 0: 진행 줄이 모드를 보인다)
+    s.engine_sizes = [crate::wins::WinName::INPUT, crate::wins::WinName::TRANSCRIPT, crate::wins::WinName::PERMISSION]
+        .into_iter()
+        .map(|n| (n, placed.iter().find(|p| p.name == n).map(|p| (p.rect.width, p.rect.height)).unwrap_or((0, 0))))
+        .collect();
+    if s.panels.borrow().wins().is_empty() {
+        return;
     }
     let mut rects: Vec<(crate::wins::WinName, Rect, bool)> = placed.iter().filter(|p| !p.name.is_builtin()).map(|p| (p.name, p.rect, p.floating)).collect();
     rects.extend(lua_floats(s, screen, &placed).into_iter().map(|(n, r)| (n, r, true)));
@@ -312,7 +313,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     let root = active_layout(s, full);
     let mut q = BuiltinWins::new(s);
     let placed = crate::layout::resolve(&root, full, &mut q, crate::layout::Mode::Draw);
-    let BuiltinWins { input: input_lines, ask, tasks: tasks_lines, .. } = q;
+    let BuiltinWins { input: input_lines, ask, .. } = q;
     // 0칸 창은 그리지 않는다 (아주 낮은 화면에서 잘려 나간 창)
     let at = |w: W| placed.iter().find(|p| p.name == w && p.rect.area() > 0);
     let rect = |w: W| at(w).map(|p| p.rect).unwrap_or_default();
@@ -341,20 +342,14 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         }
         _ => None,
     };
+    // 머리줄 자리를 맡은 Lua 창이 없으면 엔진의 최소 상태 한 줄 (화면 플러그인이 없거나 statusline을 껐을 때, ADR-0039 최소판)
     let header = rect(W::HEADER);
-    if header.area() > 0 {
-        draw_header(f, header, s);
-    }
-    if !tasks_lines.is_empty() {
-        f.render_widget(Paragraph::new(tasks_lines), rect(W::TASKS));
+    if header.area() > 0 && s.panels.borrow().win(W::HEADER).is_none() {
+        draw_status(f, header, s);
     }
     let pad = body.y.saturating_sub(full.y);
     notice_area.y += pad;
     notice_area.height = notice_area.height.saturating_sub(pad);
-    // 진행 줄: 대화 맨 아래 한 줄 (Claude Code가 진행 상태를 보여 주는 자리)
-    if let (Some(r), Some(line)) = (docked(W::PROGRESS), agent_line(s)) {
-        f.render_widget(Paragraph::new(line), r);
-    }
     if body.area() > 0 {
         draw_transcript(f, body, s);
     } else {
@@ -375,9 +370,6 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         }
     }
     let footer = docked(W::FOOTER);
-    if let Some(r) = footer {
-        draw_footer(f, r, s);
-    }
     // 찾기 줄은 머리줄 자리에 (vim 명령줄 자리, LazyVim noice bottom_search). 터미널 커서도 여기로 (한글 조합 글자가 여기에 그려진다)
     if s.cmdline.is_some() && header.area() > 0 {
         draw_cmdline(f, header, s);
@@ -922,218 +914,6 @@ fn truncate_left(s: &str, width: usize) -> String {
     }
     out.reverse();
     format!("…{}", out.into_iter().collect::<String>())
-}
-
-/// 에이전트 줄: 턴 진행(생각 중·경과·도는 도구·멈추기 키), 답 대기, 다른 세션 답 대기, 깐 porchr와 도는 코어의 버전 차이,
-/// MCP 연결 중(턴 동안만).
-/// 입력창이 숨었으면 맨 앞에 모드. 보여 줄 것이 없으면(idle) None. 플러그인이 `porchr.agentline`으로 문구를 바꿀 수 있다
-fn agent_line(s: &UiState) -> Option<Line<'static>> {
-    use crate::keymap::Action;
-    if let Some(over) = &s.agentline {
-        return over.as_ref().map(|t| Line::from(vec![Span::raw("  "), Span::styled(t.clone(), hl(Hl::AgentBusy))]));
-    }
-    use crate::progress::{self as p, Doing};
-    // 글은 설정 lang과 상관없이 영어 하나 (Claude Code 진행 줄 모양, progress.rs, ADR-0028 추가). 에이전트가 보낸 도구 제목은 그대로
-    let detail = hl(Hl::AgentDetail);
-    let mut parts: Vec<Vec<Span<'static>>> = vec![];
-    let key = |a: Action, what: &str| s.key_name(a).map(|k| Span::styled(p::key_hint(k, what), detail));
-    if let Some(ask) = s.transcript.pending.first() {
-        let (plan, question) = (ask.is_plan(), matches!(ask, crate::model::Ask::Question(_)));
-        parts.push(vec![Span::styled(format!("{} {}", icons::get(Icon::AgentWaiting), p::waiting(plan, question, s.transcript.pending.len())), hl(Hl::AgentWaiting))]);
-        if s.focus != WinName::PERMISSION {
-            parts.extend(key(Action::AskFocus, "answer").map(|k| vec![k]));
-        }
-    } else if s.in_turn() {
-        let tool = s.running_tool();
-        let doing = match s.transcript.items.last() {
-            _ if tool.is_some() => Doing::Tool,
-            Some(Item::Agent { open: true, .. }) => Doing::Writing,
-            _ => Doing::Thinking,
-        };
-        let mut head = vec![Span::styled(format!("{} {}…", icons::get(Icon::AgentBusy), doing.word()), hl(Hl::AgentVerb))];
-        if let Some(d) = p::detail(s.turn_seconds(), s.transcript.status.turn_chars) {
-            head.push(Span::styled(format!(" ({d})"), detail));
-        }
-        parts.push(head);
-        if let Some(t) = tool {
-            parts.push(vec![Span::styled(t, detail)]);
-        }
-        parts.extend(key(Action::Cancel, "stop").map(|k| vec![k]));
-    }
-    let others = s.sessions.waiting_others(&s.session_id).len();
-    if others > 0 {
-        parts.push(vec![Span::styled(p::others_waiting(others), hl(Hl::AgentWaiting))]);
-        parts.extend(key(Action::SessionNextWaiting, "go").map(|k| vec![k]));
-    }
-    // 새 porchr를 깔았는데 코어는 옛것이 돈다 (ADR-0029). 코어를 끄는 것은 사용자가 정한다 (도는 턴이 끊긴다)
-    if let Some(g) = &s.core_gap {
-        parts.push(vec![Span::styled(p::core_gap(&g.installed, &g.running), hl(Hl::AgentWaiting))]);
-        parts.push(vec![Span::styled(p::CORE_GAP_HINT, detail)]);
-    }
-    // MCP 연결 상태는 턴을 시작할 때 온다. 턴이 끝난 뒤의 "연결 중"은 낡은 값이라 보이지 않는다
-    let mcp = s.transcript.status.mcp_pending();
-    if mcp > 0 && s.in_turn() {
-        parts.push(vec![Span::styled(p::mcp_connecting(mcp), detail)]);
-    }
-    if !s.input_visible() {
-        if let Some(m) = &s.mode_label {
-            parts.insert(0, vec![Span::styled(m.clone(), hl(Hl::AgentMode))]);
-        }
-    }
-    if parts.is_empty() {
-        return None;
-    }
-    let mut spans = vec![Span::raw("  ")];
-    for (i, part) in parts.into_iter().enumerate() {
-        if i > 0 {
-            spans.push(Span::styled(" · ", detail));
-        }
-        spans.extend(part);
-    }
-    Some(Line::from(spans))
-}
-
-/// 백그라운드 작업 줄 (로드맵 8b3, Claude Code의 background tasks처럼): `↻ 백그라운드 2 · 종류 설명 (도구 3 · 토큰 41.8k) · … · Space ab 가기`.
-/// 종류는 받은 이름 그대로 (서브에이전트면 `subagent_type`, 아니면 `task_type`: 8b2 이름표와 같다), 설명도 받은 글 그대로.
-/// 서브에이전트가 띄운 작업은 `↳`. 폭이 모자라면 작업 쪽 끝을 `…`로 줄이고 앞(수)과 키 안내는 남긴다. 도는 작업이 없으면 None
-fn background_line(s: &UiState, width: usize) -> Option<Line<'static>> {
-    use crate::keymap::Action;
-    let tasks = &s.transcript.status.background_tasks;
-    if tasks.is_empty() {
-        return None;
-    }
-    let head = format!("  {} {}", icons::get(Icon::Background), t!("view.background_count", n = tasks.len()));
-    let sep = " · ";
-    // 키 안내는 수 뒤에 작업 하나의 앞 몇 칸이라도 들어갈 때만
-    let tail = s
-        .key_name(Action::TasksJump)
-        .map(|k| format!("{k} {}", t!("view.key_go")))
-        .filter(|t| str_width(&head) + 2 * str_width(sep) + 4 + str_width(t) <= width)
-        .unwrap_or_default();
-    // 작업 쪽 칸: 앞(수)과 키 안내를 빼고, 줄였다는 `…` 한 칸을 남긴다
-    let room = width.saturating_sub(str_width(&head) + if tail.is_empty() { 0 } else { str_width(sep) + str_width(&tail) } + 1);
-    // 작업마다 (종류, 설명, 진행). 종류·설명은 줄일 수 있고, 진행은 다 들어갈 때만 붙인다 (괄호 안에서 자르지 않는다)
-    let ids: std::collections::HashSet<&str> = tasks.iter().map(|t| t.task_id.as_str()).collect();
-    let mut spans = vec![Span::styled(head, hl(Hl::AgentBusy))];
-    let mut left = room;
-    let mut cut = false;
-    for t in tasks {
-        let child = t.parent_task_id.as_deref().is_some_and(|p| ids.contains(p));
-        let kind = format!("{}{}", if child { "↳ " } else { "" }, t.subagent_type.as_deref().unwrap_or(&t.task_type));
-        let desc = t.description.clone().filter(|d| !d.is_empty()).map(|d| format!(" {d}")).unwrap_or_default();
-        let mut nums = vec![];
-        if let Some(p) = &t.progress {
-            if let Some(n) = p.tool_uses {
-                nums.push(t!("view.background_tools", n = n).into_owned());
-            }
-            if let Some(n) = p.total_tokens {
-                nums.push(t!("view.background_tokens", n = tokens(n)).into_owned());
-            }
-        }
-        let prog = if nums.is_empty() { String::new() } else { format!(" ({})", nums.join(" · ")) };
-        // 구분 + 종류 앞 두 칸도 못 들어가면 이 작업부터 뺀다
-        if left < str_width(sep) + 2 {
-            cut = true;
-            break;
-        }
-        spans.push(Span::styled(sep, dim()));
-        left -= str_width(sep);
-        if str_width(&kind) > left {
-            spans.push(Span::raw(truncate(&kind, left)));
-            break;
-        }
-        left -= str_width(&kind);
-        spans.push(Span::raw(kind));
-        if str_width(&desc) > left {
-            if left > 1 {
-                spans.push(Span::styled(truncate(&desc, left), dim()));
-            } else {
-                cut = true;
-            }
-            break;
-        }
-        left -= str_width(&desc);
-        spans.push(Span::styled(desc, dim()));
-        // 진행 수가 다 들어가지 않으면 거기서 멈춘다: 뒤 작업을 이어 붙이면 진행 수가 말없이 빠지고 `…`가 겹친다 (검토 R2)
-        if str_width(&prog) > left {
-            cut = true;
-            break;
-        }
-        left -= str_width(&prog);
-        spans.push(Span::styled(prog, dim()));
-    }
-    if cut {
-        spans.push(Span::styled("…", dim()));
-    }
-    if !tail.is_empty() {
-        spans.push(Span::styled(sep, dim()));
-        spans.push(Span::styled(tail, dim()));
-    }
-    Some(Line::from(spans))
-}
-
-/// 도는 sub 줄 (로드맵 P4-2b): `⇉ 도는 sub 2 · 이름 도는 중 · 이름 답 대기 1 · Space as 가기`. 지금 세션의 main에 딸린 sub 가운데
-/// 턴 중이거나 우편함에 전할 글이 있는 것 (sub에서도 그 main의 sub들, 지금 세션은 지금 색). 폭이 모자라면 뒤를 `…`로 줄이고 수와 키 안내는
-/// 남긴다. 없으면 None
-fn subs_line(s: &UiState, width: usize) -> Option<Line<'static>> {
-    use crate::keymap::Action;
-    let subs = s.running_subs();
-    if subs.is_empty() {
-        return None;
-    }
-    let head = format!("  {} {}", icons::get(Icon::Subs), t!("view.subs_count", n = subs.len()));
-    let sep = " · ";
-    let tail = s
-        .key_name(Action::SubsJump)
-        .map(|k| format!("{k} {}", t!("view.key_go")))
-        .filter(|t| str_width(&head) + 2 * str_width(sep) + 4 + str_width(t) <= width)
-        .unwrap_or_default();
-    let mut left = width.saturating_sub(str_width(&head) + if tail.is_empty() { 0 } else { str_width(sep) + str_width(&tail) } + 1);
-    let mut spans = vec![Span::styled(head, hl(Hl::AgentBusy))];
-    let mut cut = false;
-    for i in subs {
-        let state = if i.waiting() > 0 {
-            t!("view.peer_waiting", n = i.waiting()).into_owned()
-        } else if i.state.in_turn() {
-            t!("view.peer_running").into_owned()
-        } else {
-            t!("view.peer_queued", n = i.queued_messages).into_owned()
-        };
-        let name = crate::sessions::label(i);
-        let style = if i.session_id == s.session_id { hl(Hl::TreeCurrent) } else { Style::new() };
-        if left < str_width(sep) + 2 {
-            cut = true;
-            break;
-        }
-        spans.push(Span::styled(sep, dim()));
-        left -= str_width(sep);
-        let state = format!(" {state}");
-        if str_width(&name) + str_width(&state) > left {
-            spans.push(Span::styled(truncate(&name, left), style));
-            cut = str_width(&name) <= left;
-            break;
-        }
-        left -= str_width(&name) + str_width(&state);
-        spans.push(Span::styled(name, style));
-        spans.push(Span::styled(state, if i.waiting() > 0 { hl(Hl::StateWaiting) } else { dim() }));
-    }
-    if cut {
-        spans.push(Span::styled("…", dim()));
-    }
-    if !tail.is_empty() {
-        spans.push(Span::styled(sep, dim()));
-        spans.push(Span::styled(tail, dim()));
-    }
-    Some(Line::from(spans))
-}
-
-/// 토큰 수: 1000 미만은 그대로, 넘으면 `41.8k`
-fn tokens(n: u64) -> String {
-    if n < 1000 {
-        n.to_string()
-    } else {
-        format!("{:.1}k", n as f64 / 1000.0)
-    }
 }
 
 /// 떠 있는 창 자리를 지우고 `NormalFloat` 바탕으로 칠한다. 양옆 한 칸도 지운다(그 칸은 `Normal`): 밑의 넓은 글자(한글)가
@@ -1787,129 +1567,6 @@ fn dim() -> Style {
     hl(Hl::Dim)
 }
 
-fn pct(v: Option<f64>) -> String {
-    v.map(|x| format!("{:.0}%", x * 100.0)).unwrap_or_else(|| "?".into())
-}
-
-/// 머리줄 조각 하나. 폭이 모자라면 `keep`이 낮은 것부터 뺀다. 짧은 모양(`short`)이 있으면 빼기 전에 그것으로 바꾼다
-struct HeaderPart {
-    spans: Vec<Span<'static>>,
-    keep: u8,
-    /// (짧은 모양, 그때의 keep): 한도의 남은 시간 괄호를 먼저 뺀다
-    short: Option<(Vec<Span<'static>>, u8)>,
-}
-
-impl HeaderPart {
-    fn new(keep: u8, spans: Vec<Span<'static>>) -> Self {
-        Self { spans, keep, short: None }
-    }
-
-    fn width(&self) -> usize {
-        self.spans.iter().map(|sp| str_width(&sp.content)).sum()
-    }
-}
-
-/// 머리줄 왼쪽 (로드맵 U-c, 사용자 Claude Code 상태줄과 같은 차례·색): `[모델] | 폴더 | 브랜치 | ctx | ses | wk | eff`.
-/// 값은 에이전트가 알려 준 것만 (모르는 칸은 빠진다)
-fn header_left(s: &UiState, now: u64) -> Vec<HeaderPart> {
-    let st = &s.transcript.status;
-    let text = hl(Hl::HeaderText);
-    let mut v = vec![];
-    if let Some(m) = st.model_name.as_ref().or(st.model.as_ref()) {
-        v.push(HeaderPart::new(8, vec![Span::styled(format!("[{m}]"), hl(Hl::HeaderTitle))]));
-    }
-    let folder = std::path::Path::new(&s.cwd).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| s.cwd.clone());
-    if !folder.is_empty() {
-        v.push(HeaderPart::new(3, vec![Span::styled(folder, text)]));
-    }
-    if let Some(Some(b)) = s.git_branch.get(&s.cwd) {
-        v.push(HeaderPart::new(4, vec![Span::styled(b.clone(), text)]));
-    }
-    if let Some(r) = st.context_ratio() {
-        // Claude Code 상태줄처럼 0.5에서 올리고 0~100에서 자른다. 색도 보이는 값으로 (검토 R9)
-        let ctx = (r * 100.0 + 0.5).floor().clamp(0.0, 100.0) as u64;
-        let style = if ctx >= 80 { hl(Hl::UsageHigh) } else { text };
-        v.push(HeaderPart::new(8, vec![Span::styled(t!("view.header_ctx", pct = format!("{ctx}%")).into_owned(), style)]));
-    }
-    let agent = s.sessions.get(&s.session_id).map(|i| i.agent.as_str()).unwrap_or("claude");
-    // 코어가 모은 값, 없으면(옛 코어, 올린 직후) 이 세션이 받은 값. (값, 받은 때 초)
-    let limits = match s.usage.agents.get(agent) {
-        Some(u) => Some((&u.rate_limit, u.ts / 1000)),
-        None => st.rate_limit.as_ref().map(|r| (r, st.rate_limit_ts.unwrap_or(0) / 1000)),
-    };
-    if let Some((r, received)) = limits {
-        for name in [crate::usage::FIVE_HOUR, crate::usage::SEVEN_DAY] {
-            let Some(w) = crate::usage::window(r, name) else { continue };
-            let Some(u) = w.utilization else { continue };
-            // 풀리는 때가 지난 창은 낡은 값이라 뺀다 (Claude Code 상태줄과 같다). 쓴 비율은 100%에서 자른다 (같다).
-            // 풀리는 때가 없는 옛 기록(U-c 전)은 받은 때에서 창 길이가 지났으면 뺀다 (검토 R6)
-            let left = w.resets_at.map(|t| crate::usage::countdown(t, now).map(|l| (t, l)));
-            if matches!(left, Some(None)) || (left.is_none() && crate::usage::stale_legacy(name, received, now)) {
-                continue;
-            }
-            let u = Some(u.min(1.0));
-            let label = if name == crate::usage::FIVE_HOUR { t!("view.header_ses", pct = pct(u)) } else { t!("view.header_wk", pct = pct(u)) };
-            let mut spans = vec![Span::styled(label.into_owned(), hl(crate::usage::status_hl(w.status.as_deref())))];
-            let short = spans.clone();
-            if let Some(Some((t, left))) = left {
-                spans.push(Span::styled(" ", text));
-                spans.push(Span::styled(format!("({left})"), hl(crate::usage::reset_hl(t, now))));
-                v.push(HeaderPart { spans, keep: 5, short: Some((short, 7)) });
-            } else {
-                v.push(HeaderPart::new(7, spans));
-            }
-        }
-    }
-    // effort: 에이전트가 알려 준 값만 (로드맵 8b3). 모델을 아직 모르면(새 세션은 첫 init보다 effort 답이 먼저 온다) 기다린다: effort는 모델의 값이다
-    if let (Some(_), Some(l)) = (&st.model, st.effort.as_ref().and_then(|e| e.level.as_deref())) {
-        v.push(HeaderPart::new(5, vec![Span::styled(t!("view.header_eff").into_owned(), text), Span::styled(l.to_string(), hl(crate::usage::effort_hl(l)))]));
-    }
-    v
-}
-
-/// 머리줄 오른쪽 (porchr 것): 찾은 결과·버전 차이·끊김, 권한 모드 · 세션 id · 상태 · sub · 흐름 단계. 세션 이름(남는 칸, 맨 오른쪽)은
-/// `draw_header`가 붙인다
-fn header_right(s: &UiState) -> Vec<HeaderPart> {
-    let st = &s.transcript.status;
-    let mut v = vec![];
-    // 찾은 결과 (nvim의 `/글  W [1/12]`). 칠하기를 끄면 사라진다
-    let found = search_info(s);
-    if !found.is_empty() {
-        v.push(HeaderPart::new(9, found));
-    }
-    if let Some(c) = &s.compat {
-        v.push(HeaderPart::new(10, vec![Span::styled(c.tag.clone(), hl(Hl::HeaderAlert))]));
-    }
-    if !s.connected {
-        v.push(HeaderPart::new(10, vec![Span::styled(t!("view.header_disconnected").into_owned(), hl(Hl::HeaderAlert))]));
-    }
-    // 실제 모드(에이전트가 알려 준 것)가 먼저, 아직 모르면 porchr가 넘긴 값. 둘 다 모르면(CLI 설정을 따른다) 글리프 없이 id부터 (porchr-ui#9)
-    if let Some(m) = st.permission_mode.clone().or_else(|| s.requested_mode.clone()) {
-        let (text, h) = permission_badge(&m);
-        v.push(HeaderPart::new(9, vec![Span::styled(text, hl(h))]));
-    }
-    // 세션 id 8자: 늘, 흐리게, 권한 바로 오른쪽 (porchr-ui#9). 이름이 없어도 id는 여기 한 번만 (이름 칸에 다시 쓰지 않는다)
-    v.push(HeaderPart::new(10, vec![Span::styled(crate::sessions::short(&s.session_id), dim())]));
-    let state = st.state.unwrap_or(SessionState::Idle);
-    let state_hl = match state {
-        SessionState::Idle => Hl::StateIdle,
-        SessionState::Running => Hl::StateRunning,
-        SessionState::AwaitingPermission => Hl::StateWaiting,
-        SessionState::Exited | SessionState::Unknown => Hl::StateExited,
-    };
-    v.push(HeaderPart::new(10, vec![Span::styled(state.name(), hl(state_hl).add_modifier(Modifier::BOLD))]));
-    let info = s.sessions.get(&s.session_id);
-    // sub면 그 main (로드맵 P4-1, ADR-0018)
-    if let Some(main) = info.and_then(|i| i.parent_session_id.as_deref()) {
-        v.push(HeaderPart::new(6, vec![Span::styled(t!("view.header_sub", main = crate::sessions::short(main)).into_owned(), hl(Hl::TreeFolder))]));
-    }
-    // 흐름의 단계면 그 단계 (로드맵 P4-3b, ADR-0036 결정 7). 단계 이름은 에이전트가 정할 수 있어서 길면 줄인다 (검토 R6)
-    if let Some((n, name)) = info.and_then(|i| Some((i.flow_step?, i.flow_step_name.clone().unwrap_or_default()))) {
-        v.push(HeaderPart::new(6, vec![Span::styled(truncate(&crate::flow_state::step_badge(n, &name), 24), hl(Hl::Info))]));
-    }
-    v
-}
-
 /// 사람에게 보이는 권한 모드 이름: Claude Code 안쪽 값 `default`(stream-json `init`·settings.json·`set_permission_mode` 답)는
 /// `manual`로. Claude Code 2.1.327의 `--permission-mode` 고르기와 터미널 모드 줄(`⏸ manual mode on`)이 쓰는 이름이고
 /// porchr 처음 실행 창도 manual이다. 기록·프로토콜 값은 받은 그대로 둔다 (표현만 바꾼다)
@@ -1917,125 +1574,26 @@ pub(crate) fn mode_name(mode: &str) -> &str {
     if mode == "default" { "manual" } else { mode }
 }
 
-/// 머리줄의 권한 모드 (porchr-ui#9): Claude Code 터미널 모드 줄의 글리프 + 모드 이름 (`⏵⏵ auto`·`⏸ plan`·`⏵⏵ acceptEdits`·`⏵⏵ bypass`·
-/// `⏸ manual`(Claude Code의 `default`), 그 밖은 `⏵ <받은 값>`)과 그 색 이름표. 글리프는 아이콘 세트(plain·nerd)와 상관없이 같다
-pub(crate) fn permission_badge(mode: &str) -> (String, Hl) {
-    let (glyph, name, h) = match mode {
-        "auto" => ("⏵⏵", "auto", Hl::PermissionAuto),
-        "plan" => ("⏸", "plan", Hl::PermissionPlan),
-        "acceptEdits" => ("⏵⏵", "acceptEdits", Hl::PermissionAcceptEdits),
-        "bypassPermissions" => ("⏵⏵", "bypass", Hl::PermissionDanger),
-        "default" | "manual" => ("⏸", "manual", Hl::PermissionDefault),
-        other => ("⏵", other, Hl::PermissionDefault),
-    };
-    (format!("{glyph} {name}"), h)
-}
-
-/// 머리줄 (로드맵 U-c, porchr-ui#9): 왼쪽은 에이전트 값(사용자 Claude Code 상태줄 모양), 오른쪽은 porchr 것과 세션 이름.
-/// 턴 진행·답 대기·다른 세션 답 대기·MCP 연결 중은 에이전트 줄에 있다 (ADR-0017). 세션 id 전체·로그인은 세션 정보 창(`session.info`)에.
-/// 이름은 이름 앞 출처 아이콘(⑂ ⤷, porchr#10)과 이름(없으면 비운다: id는 오른쪽 조각에 늘 있다). 좁으면 이름이 먼저 준다:
-/// 남는 칸이 있으면 30칸까지, 모자라면 8칸까지 줄고, 그래도 모자라 권한·id·상태(keep 9 이상)까지 빼야 하면 이름을 먼저 뺀다.
-/// 그 뒤 다른 조각(권한 등)까지 빠져 3칸 이상 남으면 이름이 그 칸을 쓴다: 세션 id와 상태가 아직 보일 때만 (id는 남는다)
-fn draw_header(f: &mut Frame, area: Rect, s: &UiState) {
-    let width = area.width as usize;
-    let mut left = header_left(s, crate::usage::now_secs());
-    let mut right = header_right(s);
-    let st_name = s.transcript.status.state.unwrap_or(SessionState::Idle).name();
-    let info = s.sessions.get(&s.session_id);
-    let icon = info.and_then(crate::sessions::origin_icon);
-    let title = info.and_then(|i| i.title.clone()).unwrap_or_default();
-    // 아이콘 뒤에는 늘 빈칸 (icons.rs: 글리프가 한 칸보다 넓게 그려져도 다음 글자를 덮지 않게)
-    let icon_w = icon.map(|ic| str_width(ic) + 1).unwrap_or(0);
-    let name_w = icon_w + str_width(&title);
-    const LSEP: usize = 3; // " | "
-    const RSEP: usize = 3; // " · "
-    let mut name_min = name_w.min(8);
-    let total = |l: &[HeaderPart], r: &[HeaderPart], name_min: usize| {
-        let lw: usize = l.iter().map(HeaderPart::width).sum::<usize>() + LSEP * l.len().saturating_sub(1);
-        let rw: usize = r.iter().map(HeaderPart::width).sum::<usize>() + RSEP * r.len().saturating_sub(1);
-        let nw = if name_min > 0 { name_min + if r.is_empty() { 0 } else { RSEP } } else { 0 };
-        lw + rw + nw + if l.is_empty() { 0 } else { 2 }
-    };
-    // 줄이기: 짧은 모양이 있으면 그것으로, 없으면 뺀다
-    fn shrink(v: &mut Vec<HeaderPart>, i: usize) {
-        match v[i].short.take() {
-            Some((spans, keep)) => (v[i].spans, v[i].keep) = (spans, keep),
-            None => {
-                v.remove(i);
-            }
+/// 최소 상태 한 줄 (로드맵 UP-5a, ADR-0039 최소판): 머리줄 자리를 맡은 화면 플러그인 창이 없을 때 `<세션 id 8자> · <상태> · <권한 모드>`.
+/// 색 없이, bypass만 뒤집어 눈에 띄게. 권한 모드는 에이전트가 알린 것이 먼저, 모르면 porchr가 넘긴 값, 둘 다 모르면 빠진다. 코어와
+/// 끊겼으면 끝에 알리고 다시 붙는 키를 붙인다
+fn draw_status(f: &mut Frame, area: Rect, s: &UiState) {
+    let st = &s.transcript.status;
+    let state = st.state.unwrap_or(SessionState::Idle).name();
+    let mut spans = vec![Span::raw(format!("{} · {state}", crate::sessions::short(&s.session_id)))];
+    if let Some(m) = st.permission_mode.as_deref().or(s.requested_mode.as_deref()) {
+        spans.push(Span::raw(" · "));
+        let style = if m == "bypassPermissions" { Style::new().add_modifier(Modifier::REVERSED) } else { Style::new() };
+        spans.push(Span::styled(mode_name(m).to_string(), style));
+    }
+    if !s.connected {
+        spans.push(Span::raw(format!(" · {}", t!("view.header_disconnected"))));
+        // 다시 붙는 키 (바닥 안내 줄이 없는 최소판에서도 보이게)
+        if let Some(k) = s.key_name(crate::keymap::Action::Reconnect) {
+            spans.push(Span::raw(format!(" · {}", t!("view.status_reconnect", key = k))));
         }
     }
-    while total(&left, &right, name_min) > width {
-        // 가장 덜 중요한 것 (같으면 오른쪽 조각, 그다음 뒤의 것)
-        let lmin = left.iter().enumerate().min_by_key(|(i, p)| (p.keep, std::cmp::Reverse(*i)));
-        let rmin = right.iter().enumerate().min_by_key(|(i, p)| (p.keep, std::cmp::Reverse(*i)));
-        let least = lmin.map(|(_, p)| p.keep).into_iter().chain(rmin.map(|(_, p)| p.keep)).min();
-        // 권한·id·상태를 빼기 전에 이름을 뺀다 (porchr-ui#9: 좁으면 이름이 먼저 줄고 id는 남는다)
-        if name_min > 0 && least.is_none_or(|k| k >= 9) {
-            name_min = 0;
-            continue;
-        }
-        match (lmin.map(|(i, p)| (i, p.keep)), rmin.map(|(i, p)| (i, p.keep))) {
-            (Some((li, lk)), Some((_, rk))) if lk < rk => shrink(&mut left, li),
-            (_, Some((ri, _))) => shrink(&mut right, ri),
-            (Some((li, _)), None) => shrink(&mut left, li),
-            (None, None) => break,
-        }
-    }
-    // 이름 칸: 남는 칸(30칸까지). 줄이기에서 이름을 뺐어도(name_min 0) 그 뒤 다른 조각을 빼서 칸이 남았으면 쓴다 (3칸부터). 다만 세션 id나
-    // 상태까지 빠졌으면 쓰지 않는다: 이름이 id보다 오래 남지 않게 (검토 N2)
-    let kept = |text: &str| right.iter().any(|p| p.spans.iter().any(|sp| sp.content == text));
-    let id_and_state = kept(&crate::sessions::short(&s.session_id)) && kept(st_name);
-    let sep = if right.is_empty() { 0 } else { RSEP };
-    let room = width.saturating_sub(total(&left, &right, 0) + sep).min(30).max(name_min);
-    let room = if room < name_w.min(3) || (name_min == 0 && !id_and_state) { 0 } else { room };
-    let sep_l = || Span::styled(" | ", hl(Hl::HeaderText));
-    let sep_r = || Span::styled(" · ", dim());
-    let mut lspans = vec![];
-    for (i, p) in left.into_iter().enumerate() {
-        if i > 0 {
-            lspans.push(sep_l());
-        }
-        lspans.extend(p.spans);
-    }
-    let mut rspans = vec![];
-    let has_right = !right.is_empty();
-    for (i, p) in right.into_iter().enumerate() {
-        if i > 0 {
-            rspans.push(sep_r());
-        }
-        rspans.extend(p.spans);
-    }
-    if name_w > 0 && room > 0 {
-        if has_right {
-            rspans.push(sep_r());
-        }
-        let mut name = String::new();
-        // 아이콘 뒤에는 이름이 없어도 빈칸 (name_w가 그 칸을 센다)
-        if let Some(ic) = icon.filter(|_| room >= icon_w) {
-            name.push_str(ic);
-            name.push(' ');
-        }
-        name.push_str(&truncate(&title, room.saturating_sub(str_width(&name))));
-        rspans.push(Span::styled(name, dim()));
-    }
-    f.render_widget(Paragraph::new(Line::from(lspans)), area);
-    let rw: usize = rspans.iter().map(|sp| str_width(&sp.content)).sum();
-    let rw = rw.min(width) as u16;
-    let rect = Rect { x: area.x + area.width - rw, width: rw, ..area };
-    f.render_widget(Paragraph::new(Line::from(rspans)), rect);
-}
-
-/// 머리줄 오른쪽의 찾은 결과: ` /글 W [3/12]` (돌았으면 W, nvim과 같다)
-fn search_info(s: &UiState) -> Vec<Span<'static>> {
-    let (Some(f), Some(l), true) = (s.found, &s.last_search, s.hl_on) else { return vec![] };
-    let prompt = if l.backward { '?' } else { '/' };
-    let mut v = vec![Span::raw("  "), Span::styled(format!("{prompt}{}", truncate(&l.pattern.display(), 24)), dim()), Span::raw(" ")];
-    if f.wrapped {
-        v.push(Span::styled("W ", hl(Hl::SearchWrap)));
-    }
-    v.push(Span::raw(format!("[{}/{}]", f.index, f.total)));
-    v
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
 /// 찾기 줄 (`/글`, 머리줄 자리). 오른쪽은 치는 동안 찾은 결과
@@ -2526,22 +2084,6 @@ fn draw_ask(f: &mut Frame, area: Rect, s: &mut UiState, v: AskView) {
     }
 }
 
-/// 바닥 줄 안내. 폭이 모자라면 중요한 것부터 넣고, 보여 줄 때는 원래 순서로 둔다
-fn fit_hints<S: AsRef<str>>(items: &[(u8, S)], width: usize) -> String {
-    let mut by_priority: Vec<usize> = (0..items.len()).collect();
-    by_priority.sort_by_key(|&i| items[i].0);
-    let mut chosen = vec![false; items.len()];
-    let mut used = 0;
-    for i in by_priority {
-        let w = str_width(items[i].1.as_ref()) + if used == 0 { 0 } else { 3 };
-        if used + w <= width {
-            chosen[i] = true;
-            used += w;
-        }
-    }
-    items.iter().zip(chosen).filter(|(_, c)| *c).map(|((_, s), _)| s.as_ref()).collect::<Vec<_>>().join(" · ")
-}
-
 /// 입력창. 제목에 모드와 누르는 중인 키(vim showcmd: `d2`), visual로 고른 글은 뒤집어 칠한다
 fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::MarkedLine], (crow, ccol): (usize, usize), top: usize) {
     let focused = s.focus == WinName::INPUT;
@@ -2779,89 +2321,6 @@ fn draw_completion_docs(f: &mut Frame, area: Rect, menu: Rect, e: &crate::comple
         .padding(Padding::horizontal(1))
         .style(hl(Hl::Pmenu));
     f.render_widget(Paragraph::new(text.into_iter().skip(scroll).take(body_h).collect::<Vec<_>>()).block(panel), rect);
-}
-
-/// 바닥 안내 줄 (알림은 알림 창에 뜬다)
-fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
-    let line = match () {
-        _ if !s.connected => Line::styled(
-            fit_hints(
-                &[(0, t!("view.footer_disconnected")), (2, t!("view.footer_retrying")), (1, t!("view.footer_restart_core")), (1, t!("view.footer_quit"))],
-                area.width as usize,
-            ),
-            hl(Hl::ErrorMsg),
-        ),
-        _ if s.focus == WinName::PERMISSION && s.hints.is_none() => Line::styled(
-            fit_hints(
-                &[(0, t!("view.footer_answer_pane")), (1, t!("view.footer_leave")), (2, t!("view.footer_elsewhere")), (3, t!("view.footer_stop")), (1, t!("view.footer_quit"))],
-                area.width as usize,
-            ),
-            dim(),
-        ),
-        _ if s.hints.is_some() => {
-            // 플러그인 모드: 이 모드에 묶인 키를 정의한 순서대로 보여 준다
-            let hints = s.hints.as_ref().expect("있다");
-            let mut items: Vec<(u8, &str)> = hints.iter().enumerate().map(|(i, h)| (i.min(200) as u8, h.as_str())).collect();
-            // 플러그인이 설명을 따로 주지 않은 줄과 같은 모양 (`키 동작 이름표`): 이미 있으면 더하지 않는다
-            let quit = s.key_name(crate::keymap::Action::Quit).map(|k| format!("{k} {}", crate::keymap::Action::Quit.label()));
-            if let Some(q) = &quit {
-                if !hints.iter().any(|h| h == q) {
-                    items.push((0, q));
-                }
-            }
-            Line::styled(fit_hints(&items, area.width as usize), dim())
-        }
-        _ => {
-            // (중요도, 안내). 숫자가 작을수록 먼저 넣는다
-            let items: Vec<(u8, std::borrow::Cow<'static, str>)> = match s.focus {
-                WinName::INPUT => vec![
-                    (0, t!("view.footer_send")),
-                    (4, t!("view.footer_newline")),
-                    (2, t!("view.footer_to_transcript")),
-                    (5, t!("view.footer_clear")),
-                    (3, t!("view.footer_stop")),
-                    (6, t!("view.footer_sessions")),
-                    (7, t!("view.footer_new_session")),
-                    (8, t!("view.footer_tree")),
-                    (1, t!("view.footer_quit")),
-                ],
-                WinName::TRANSCRIPT => vec![
-                    (0, t!("view.footer_blocks")),
-                    (3, t!("view.footer_first_last")),
-                    (2, t!("view.footer_fold")),
-                    (1, t!("view.footer_to_input")),
-                    (4, t!("view.footer_stop")),
-                    (1, t!("view.footer_quit")),
-                ],
-                WinName::PERMISSION => vec![
-                    (0, t!("view.footer_choose")),
-                    (0, t!("view.footer_confirm")),
-                    (1, t!("view.footer_leave")),
-                    (1, t!("view.footer_elsewhere")),
-                    (2, t!("view.footer_stop")),
-                ],
-                WinName::TREE => vec![
-                    (0, t!("view.footer_choose")),
-                    (0, t!("view.footer_open")),
-                    (2, t!("view.footer_delete")),
-                    (1, t!("view.footer_to_input")),
-                    (3, t!("view.footer_close_tree")),
-                    (1, t!("view.footer_quit")),
-                ],
-                WinName::BOARD => vec![
-                    (0, t!("view.footer_choose")),
-                    (0, t!("view.footer_to_source")),
-                    (2, t!("view.footer_delete")),
-                    (1, t!("view.footer_to_input")),
-                    (3, t!("view.footer_close_board")),
-                    (1, t!("view.footer_quit")),
-                ],
-                _ => vec![(1, t!("view.footer_quit"))],
-            };
-            Line::styled(fit_hints(&items, area.width as usize), dim())
-        }
-    };
-    f.render_widget(Paragraph::new(line), area);
 }
 
 pub(crate) fn truncate(s: &str, width: usize) -> String {
@@ -3737,21 +3196,20 @@ pub fn screen(s: &mut UiState, w: u16, h: u16) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use ratatui::style::Color;
     use crate::model::tests::{fixture, raw};
-    use crate::state::CompatWarning;
-    use porchr_proto::{ContentChunk, EventBody, McpServerStatus, Plan, PlanEntry, PlanEntryPriority, SessionStatePatch};
+    use porchr_proto::{ContentChunk, EventBody, Plan, PlanEntry, PlanEntryPriority, SessionStatePatch};
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
     use unicode_width::UnicodeWidthStr;
 
     /// 녹화의 도구 경로는 /work/sandbox 로 가려 두었다
-    const CWD: &str = "/work/sandbox";
+    pub(crate) const CWD: &str = "/work/sandbox";
 
     /// stop_at_first_permission: 첫 권한 요청 뒤 awaiting_permission 상태가 된 곳에서 멈춘다
-    fn state_with(name: &str, stop_at_first_permission: bool) -> UiState {
+    pub(crate) fn state_with(name: &str, stop_at_first_permission: bool) -> UiState {
         let mut s = UiState::new("9da9b80e-0000".into(), CWD.into(), None);
         for ev in fixture(name) {
             let stop = stop_at_first_permission
@@ -3768,7 +3226,7 @@ mod tests {
         s
     }
 
-    fn push(s: &mut UiState, body: EventBody) {
+    pub(crate) fn push(s: &mut UiState, body: EventBody) {
         let seq = s.transcript.last_seq + 1;
         s.apply_event(&raw(seq, body));
     }
@@ -3966,7 +3424,7 @@ mod tests {
     }
 
     /// 머리줄 (줄 번호, 줄): ` · <label>`이 든 마지막 줄 (세션 이름, 또는 이름 칸이 비었을 때 권한 모드 뒤의 세션 id 8자, porchr-ui#9)
-    fn header_of<'a>(scr: &'a str, label: &str) -> (usize, &'a str) {
+    pub(crate) fn header_of<'a>(scr: &'a str, label: &str) -> (usize, &'a str) {
         let mark = format!(" · {label}");
         scr.lines().enumerate().filter(|(_, l)| l.contains(&mark)).last().unwrap_or_else(|| panic!("머리줄({label})이 없다\n{scr}"))
     }
@@ -4007,28 +3465,8 @@ mod tests {
         assert!(scr.contains("❯ 암호는 '바나나'야."), "{scr}");
         assert!(scr.contains("바나나"), "{scr}");
         assert!(scr.contains("✻ Worked"), "{scr}");
-        let (_, header) = header_of(&scr, "9da9b80e");
-        assert!(header.contains("9da9b80e · idle") && !header.contains("구독") && !header.starts_with("porchr"), "로그인·porchr 글은 머리줄에 없다\n{scr}");
-        assert!(header.contains("ctx 3%"), "usage_update는 머리줄의 ctx %로\n{scr}");
-        assert!(header.contains(" | ses 4% | wk 9%"), "rate_limit은 ses/wk로 (옛 기록이라 남은 시간은 없다)\n{scr}");
-        assert!(!scr.contains("MCP 연결 중"), "연결 중인 MCP가 없으면 안 보인다\n{scr}");
-        assert!(scr.contains("Ctrl+Q 나가기"), "{scr}");
-    }
-
-    #[test]
-    fn compat_warning_in_header_and_mcp_in_agent_line_only_during_turn() {
-        let mut s = state_with("multiturn", false);
-        let srv = |n: &str, st: &str| McpServerStatus { name: n.into(), status: st.into() };
-        push(&mut s, EventBody::SessionState(SessionStatePatch { mcp_servers: Some(vec![srv("a", "pending"), srv("b", "connected")]), ..Default::default() }));
-        s.compat = Some(CompatWarning { tag: "[프로토콜 다름: 코어 2 · UI 1]".into(), message: "올린다".into() });
-        let scr = screen(&mut s, 140, 10);
-        let (_, header) = header_of(&scr, "9da9b80e");
-        assert!(header.contains("[프로토콜 다름: 코어 2 · UI 1]"), "{header}");
-        assert!(!scr.contains("Connecting MCP"), "턴이 끝난 뒤의 MCP 연결 중은 낡은 값이라 안 보인다\n{scr}");
-        push(&mut s, EventBody::SessionState(SessionStatePatch::state(SessionState::Running)));
-        let scr = screen(&mut s, 140, 10);
-        assert!(scr.contains("Connecting MCP servers (1)"), "턴 동안은 에이전트 줄에\n{scr}");
-        assert!(!scr.lines().next().unwrap().contains("MCP"), "머리줄에는 없다\n{scr}");
+        // 머리줄·바닥 줄은 화면 플러그인 (code_statusline_tests.rs). 플러그인이 없으면 머리줄 자리에 엔진의 최소 상태 한 줄
+        assert!(header_of(&scr, "idle").1.starts_with("9da9b80e · idle"), "{scr}");
     }
 
     #[test]
@@ -4049,91 +3487,6 @@ mod tests {
         plain.input.insert_str("[보고서_최종.txt]");
         let p = screen(&mut plain, 100, 24);
         assert_eq!(at(line), at(p.lines().find(|l| l.contains(".txt]")).unwrap()), "폭은 NFC로 친 글과 같다");
-    }
-
-    #[test]
-    fn version_gap_stays_in_agent_line_even_when_idle() {
-        let mut s = state_with("multiturn", false);
-        s.core_gap = porchr_client::VersionGap::of("0.1.0", "0.1.0");
-        assert!(s.core_gap.is_none(), "판이 같으면 차이가 없다");
-        assert!(!screen(&mut s, 100, 14).contains("installed"), "판이 같으면 줄이 없다 (검토 U4)");
-        s.core_gap = porchr_client::VersionGap::of("0.1.0", "0.1.1");
-        let scr = screen(&mut s, 100, 14);
-        assert!(scr.contains("  porchr 0.1.1 installed · core 0.1.0 running · porchr stop when no turn is running"), "idle에도 에이전트 줄에 남는다\n{scr}");
-        assert!(!header_of(&scr, "9da9b80e").1.contains("0.1.1"), "머리줄에는 없다\n{scr}");
-        push(&mut s, EventBody::SessionState(SessionStatePatch::state(SessionState::Running)));
-        let scr = screen(&mut s, 140, 14);
-        assert!(scr.contains("Thinking…") && scr.contains("porchr 0.1.1 installed"), "턴 동안은 진행 뒤에\n{scr}");
-    }
-
-    #[test]
-    fn agent_line_shows_turn_progress_and_waits() {
-        use crate::keymap::Action;
-        let mut s = state_with("multiturn", false);
-        let scr = screen(&mut s, 100, 14);
-        assert!(!scr.contains("Thinking…") && !scr.contains('◆'), "idle이면 에이전트 줄이 없다\n{scr}");
-        let mut ev = raw(s.transcript.last_seq + 1, EventBody::SessionState(SessionStatePatch::state(SessionState::Running)));
-        ev.ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 - 75_000;
-        s.apply_event(&ev);
-        let scr = screen(&mut s, 100, 14);
-        let line = scr.lines().find(|l| l.contains("Thinking…")).expect(&scr);
-        // 설정 lang(시험은 한국어)과 상관없이 영어 하나 (Claude Code 진행 줄 모양, ADR-0028 추가)
-        assert!(line.contains("✻ Thinking… (1m 15s) · Ctrl+X to stop"), "{line}");
-        let input_top = scr.lines().position(|l| l.starts_with("┌ 입력")).unwrap();
-        assert_eq!(scr.lines().position(|l| l.contains("Thinking…")), Some(input_top - 2), "대화 창 맨 아래, 대화 창과 입력창 사이는 한 줄\n{scr}");
-        assert!(scr.lines().nth(input_top - 1).unwrap().trim().is_empty(), "띄운 줄은 비어 있다\n{scr}");
-        assert!(scr.lines().nth(input_top - 3).unwrap().trim().is_empty(), "본문과 진행 줄 사이도 빈 줄 하나 (Claude Code와 같다)\n{scr}");
-        // 응답 길이 ÷ 4가 토큰 (코어 알림 session.turn_progress)
-        s.transcript.status.set_turn_chars(4_800);
-        let scr = screen(&mut s, 100, 14);
-        assert!(scr.contains("✻ Thinking… (1m 15s · ↓ 1.2k tokens) · Ctrl+X to stop"), "{scr}");
-        // idle이어도 대화 창과 입력창 사이는 한 줄
-        let mut idle = state_with("multiturn", false);
-        let scr = screen(&mut idle, 100, 14);
-        let input_top = scr.lines().position(|l| l.starts_with("┌ 입력")).unwrap();
-        assert!(scr.lines().nth(input_top - 1).unwrap().trim().is_empty(), "idle: 입력창 바로 위는 빈 줄\n{scr}");
-        assert!(scr.lines().nth(input_top - 2).unwrap().contains("✻ Worked"), "idle: 그 위가 대화 마지막 줄\n{scr}");
-        assert!(s.spinning(), "턴 중에는 도는 아이콘이 있다 (다시 그린다)");
-        // 대화 창이 아주 낮으면 띄우지 않는다
-        let scr = screen(&mut s, 100, 9);
-        let input_top = scr.lines().position(|l| l.starts_with("┌ 입력")).unwrap();
-        assert_eq!(scr.lines().position(|l| l.contains("Thinking…")), Some(input_top - 1), "낮은 화면\n{scr}");
-        // 다른 세션 답 대기도 에이전트 줄에, 플러그인 키로 안내
-        with_sessions(&mut s);
-        s.key_names.insert(Action::SessionNextWaiting, "Space aj".into());
-        let scr = screen(&mut s, 160, 14);
-        assert!(scr.contains("1 other session waiting · Space aj to go"), "{scr}");
-        assert!(!scr.lines().next().unwrap().contains("other session"), "머리줄에서는 뺐다\n{scr}");
-        // 도는 도구
-        let mut s = state_with("permission", true);
-        let scr = screen(&mut s, 100, 30);
-        assert!(scr.contains("◆ Waiting for permission (1)"), "답 대기\n{scr}");
-        assert!(!scr.contains("Tab to answer"), "답 창에 있으면 답 창 키는 안내하지 않는다\n{scr}");
-        s.agentline = Some(Some("플러그인 문구".into()));
-        assert!(screen(&mut s, 100, 30).contains("  플러그인 문구"), "플러그인이 문구를 바꾼다");
-        s.agentline = Some(None);
-        assert!(!screen(&mut s, 100, 30).contains('◆'), "플러그인이 nil을 주면 숨긴다");
-    }
-
-    #[test]
-    fn input_hides_while_ask_window_is_up_and_mode_moves_to_agent_line() {
-        let mut s = state_with("permission", true);
-        s.mode_label = Some("NORMAL".into());
-        assert_eq!(s.focus, WinName::PERMISSION);
-        let scr = screen(&mut s, 100, 30);
-        assert!(!scr.contains("┌ 입력"), "답 창이 뜨면 입력창을 숨긴다\n{scr}");
-        assert!(scr.contains("  NORMAL · ◆ Waiting for permission (1)"), "숨었을 때 모드는 에이전트 줄 맨 앞\n{scr}");
-        s.handle(crate::keymap::Action::FocusInput);
-        let scr = screen(&mut s, 100, 30);
-        assert!(scr.contains("┌ 입력 · NORMAL"), "입력창에 가면 보인다\n{scr}");
-        // 꺼 둔 입력창
-        let mut s = state_with("multiturn", false);
-        s.mode_label = Some("NORMAL".into());
-        s.handle(crate::keymap::Action::InputToggle);
-        let scr = screen(&mut s, 100, 14);
-        assert!(!scr.contains("┌ 입력"), "{scr}");
-        assert!(scr.lines().nth(11).unwrap().contains("NORMAL"), "idle이어도 모드는 대화 맨 아래 에이전트 줄에 (머리줄·바닥 안내 줄 위. 아래 창이 없으면 띄우지 않는다)\n{scr}");
-        assert!(!s.spinning(), "idle이면 돌지 않는다");
     }
 
     #[test]
@@ -4191,7 +3544,7 @@ mod tests {
         let scr = screen(&mut s, 100, 80);
         assert!(scr.contains("→ 승인하고 이번 세션 동안 편집은 묻지 않기 (porchr-cli)"), "{scr}");
         assert!(scr.contains("hello.txt 생성"), "{scr}");
-        assert!(scr.contains("⏸ manual · "), "승인 뒤 바뀐 권한 모드가 머리줄에 (Claude Code의 default는 manual로)\n{scr}");
+        assert!(scr.contains("9da9b80e · idle · manual"), "승인 뒤 바뀐 권한 모드가 머리줄 자리에 (Claude Code의 default는 manual로, 최소 상태 줄)\n{scr}");
     }
 
     #[test]
@@ -4259,7 +3612,7 @@ mod tests {
         assert!(s.md_cache[&agent].2.len() > wide, "폭이 바뀌면 다시 나눈다");
     }
 
-    fn with_sessions(s: &mut UiState) {
+    pub(crate) fn with_sessions(s: &mut UiState) {
         use crate::sessions::tests::{info, perm};
         let mut me = info(&s.session_id, SessionState::Idle, 1, 5);
         me.title = Some("지금 세션 이름".into());
@@ -4326,80 +3679,6 @@ mod tests {
         assert!(!s.set_theme("없는 테마") && s.live_notices(3).iter().any(|n| n.contains("없는 테마")));
     }
 
-    /// 머리줄 (로드맵 U-c): 왼쪽은 사용자 Claude Code 상태줄 차례·색, 한도는 코어가 모은 값, 오른쪽 끝은 세션 이름. 좁으면 덜 중요한 것부터 뺀다
-    #[test]
-    fn header_follows_the_claude_code_status_line() {
-        use porchr_proto::rpc::AgentUsage;
-        use porchr_proto::{RateLimit, RateWindow};
-        let mut s = state_with("multiturn", false);
-        with_sessions(&mut s);
-        push(&mut s, EventBody::SessionState(SessionStatePatch { model_name: Some("Opus 5.5".into()), effort: Some(porchr_proto::AppliedEffort { level: Some("high".into()) }), ..Default::default() }));
-        s.git_branch.insert(CWD.into(), Some("main*".into()));
-        let now = crate::usage::now_secs();
-        let w = |n: &str, u: f64, t: u64, st: &str| RateWindow { name: n.into(), utilization: Some(u), resets_at: Some(t), status: Some(st.into()) };
-        let usage = |five: &str| RateLimit {
-            windows: vec![w("five_hour", 0.09, now + 3 * 3600 + 12 * 60 + 30, five), w("seven_day", 0.22, now + 3 * 86_400 + 4 * 3600 + 30, "allowed")],
-            ..Default::default()
-        };
-        s.usage.update(AgentUsage { agent: "claude".into(), rate_limit: usage("allowed"), ts: 1, session_id: "bbbbbbbb-2".into(), source: Default::default() });
-        let mut t = Terminal::new(TestBackend::new(160, 10)).unwrap();
-        t.draw(|f| draw(f, &mut s)).unwrap();
-        let scr = screen(&mut s, 160, 10);
-        let (row, header) = header_of(&scr, "지금 세션 이름");
-        assert!(header.starts_with("[Opus 5.5] | sandbox | main* | ctx 3% | ses 9% (3h12m) | wk 22% (3d4h) | eff high "), "이 세션의 rate_limit(4%)이 아니라 코어가 모은 값\n{header}");
-        assert!(header.trim_end().ends_with("⏸ manual · 9da9b80e · idle · 지금 세션 이름"), "{header}");
-        // 색: 남은 시간 셋, effort
-        let color_of = |t: &Terminal<TestBackend>, text: &str| {
-            let x = header.find(text).map(|b| UnicodeWidthStr::width(&header[..b])).unwrap() as u16;
-            t.backend().buffer().cell((x + 1, row as u16)).unwrap().fg
-        };
-        assert_eq!(color_of(&t, "(3h12m)"), crate::theme::hl(Hl::Warn).fg.unwrap(), "12시간 안은 주의 색");
-        assert_eq!(color_of(&t, "(3d4h)"), crate::theme::hl(Hl::Dim).fg.unwrap(), "그 밖은 흐리게");
-        assert_eq!(color_of(&t, "high "), crate::theme::hl(Hl::Warn).fg.unwrap(), "effort high");
-        assert_eq!(color_of(&t, "sandbox"), Color::Reset, "글은 보통 글 색 (terminal 테마는 터미널 기본 글자색, 검토 R1)");
-        // 막힌 창은 경고 색
-        s.usage.update(AgentUsage { agent: "claude".into(), rate_limit: usage("rejected"), ts: 2, session_id: "bbbbbbbb-2".into(), source: Default::default() });
-        t.draw(|f| draw(f, &mut s)).unwrap();
-        assert_eq!(color_of(&t, "ses 9%"), crate::theme::hl(Hl::HeaderAlert).fg.unwrap());
-        // 좁으면: 폴더 → 브랜치 → effort → 남은 시간 괄호 … 차례로 빠지고, 권한·id·상태·세션 이름(8칸까지)은 남는다 (이 폭에서는)
-        let narrow = screen(&mut s, 80, 10);
-        let (_, h) = header_of(&narrow, "지금 세션");
-        assert!(!h.contains("sandbox") && !h.contains("main*") && !h.contains("eff") && h.contains("[Opus 5.5] | ctx 3% | ses 9%"), "{h}");
-        // effort 다음은 뒤 창의 남은 시간 괄호, 그다음 앞 창의 괄호 (창 % 자체는 더 오래 남는다)
-        let mut shortened = false;
-        for w in 60..=100u16 {
-            let scr = screen(&mut s, w, 10);
-            let (_, h) = header_of(&scr, "지금");
-            if !h.contains("(3d4h)") {
-                assert!(!h.contains("eff"), "{w}칸: {h}");
-                shortened |= h.contains("ses 9% (3h12m) | wk 22%");
-            }
-            if !h.contains("(3h12m)") {
-                assert!(!h.contains("(3d4h)"), "{w}칸: {h}");
-            }
-        }
-        assert!(shortened, "남은 시간 괄호만 빼고 창 %는 남는 폭이 있다");
-        assert!(h.contains("idle · 지금 세션") && str_width(h.trim_end()) <= 80, "{h}");
-        let tiny = screen(&mut s, 40, 10);
-        let line = tiny.lines().find(|l| l.contains(" · 지금 세션")).unwrap_or_else(|| panic!("{tiny}"));
-        assert!(line.contains("idle") && str_width(line.trim_end()) <= 40, "{line}");
-        // 풀리는 때가 지난 창은 빠지고, 100%를 넘은 값은 100%로 (Claude Code 상태줄과 같다)
-        let mut r = usage("allowed");
-        r.windows[0].resets_at = Some(now - 5);
-        r.windows[1].utilization = Some(1.07);
-        s.usage.update(AgentUsage { agent: "claude".into(), rate_limit: r, ts: 3, session_id: "bbbbbbbb-2".into(), source: Default::default() });
-        let h = header_of(&screen(&mut s, 160, 10), "지금 세션 이름").1.to_string();
-        assert!(!h.contains("ses ") && h.contains("ctx 3% | wk 100% (3d4h)"), "{h}");
-        // 코어가 모은 값이 없으면 이 세션 값. 풀리는 때가 없는 옛 기록은 받은 때에서 창 길이가 지나면 뺀다 (검토 R6)
-        s.usage.agents.clear();
-        s.transcript.status.rate_limit_ts = Some((now - 6 * 3600) * 1000);
-        let h = header_of(&screen(&mut s, 160, 10), "지금 세션 이름").1.to_string();
-        assert!(!h.contains("ses ") && h.contains("ctx 3% | wk 9% | eff"), "옛 5시간 값은 6시간 뒤면 빠지고 7일 값은 남는다: {h}");
-        // 브랜치를 모르는 폴더(저장소가 아니다)면 칸이 없다
-        s.git_branch.insert(CWD.into(), None);
-        assert!(header_of(&screen(&mut s, 160, 10), "지금 세션 이름").1.starts_with("[Opus 5.5] | sandbox | ctx 3%"));
-    }
-
     /// `[ui] transparent` (로드맵 U-c): Normal 바탕은 칠하지 않고, 떠 있는 창·찾기 칠하기 바탕은 그대로
     #[test]
     fn transparent_skips_the_normal_background_only() {
@@ -4457,7 +3736,6 @@ mod tests {
         with_sessions(&mut s);
         let scr = screen(&mut s, 120, 30);
         crate::icons::use_test_nerd(false);
-        assert!(scr.contains("\u{f0f3} Waiting for permission (1)"), "에이전트 줄의 답 대기\n{scr}");
         assert!(scr.contains("\u{f023} 권한 요청 · Write"), "권한 요청 블록\n{scr}");
         assert!(scr.contains("\u{f252} \u{f040} Write"), "도구 블록: 상태 + 종류(고치기)\n{scr}");
         assert!(scr.contains("❯ target.txt"), "사용자 글 머리표는 아이콘 세트와 상관없이 ❯ (porchr-ui#8)\n{scr}");
@@ -4465,13 +3743,12 @@ mod tests {
             assert!(UnicodeWidthStr::width(line) <= 120, "넘친 줄: {line}");
         }
         let scr = screen(&mut s, 120, 30);
-        assert!(scr.contains("◆ Waiting for permission (1)") && scr.contains("⚑ 권한 요청"), "plain으로 돌아온다\n{scr}");
+        assert!(scr.contains("⚑ 권한 요청"), "plain으로 돌아온다 (진행 줄의 답 대기 아이콘은 화면 플러그인 것)\n{scr}");
     }
 
     #[test]
     fn input_area_grows_to_half_and_scrolls_with_scrolloff() {
         let mut s = state_with("multiturn", false);
-        s.footer = false;
         let text: String = (0..40).map(|i| format!("줄{i}")).collect::<Vec<_>>().join("\n");
         s.input.insert_str(&text);
         // 높이 30: 입력창 + 머리줄은 15줄까지 → 입력창 안 12줄 (테두리 2, 머리줄 1)
@@ -4479,7 +3756,7 @@ mod tests {
         let lines: Vec<&str> = scr.lines().collect();
         assert!(lines[15].starts_with("┌ 입력"), "입력창 위 테두리는 화면 절반에서\n{scr}");
         assert_eq!(s.input_view().height, 12);
-        assert!(lines[28].starts_with("└") && header_of(&scr, "9da9b80e").0 == 29, "{scr}");
+        assert!(lines[28].starts_with("└") && header_of(&scr, "idle").0 == 29, "{scr}");
         assert!(lines[27].contains("│줄39"), "커서(끝 줄)가 보인다\n{scr}");
         // 위로 가면: 커서가 위 가장자리에서 4줄 안쪽에 닿을 때까지 보이는 곳은 그대로다
         let top0 = s.input_view().top;
@@ -4528,7 +3805,6 @@ mod tests {
         use crate::keymap::Action;
         let mut s = UiState::new("s".into(), CWD.into(), None);
         s.transcript.items = (0..30).map(|i| Item::User { text: format!("질문 {i:02}"), message_id: None }).collect();
-        s.footer = false;
         s.transcript_pad_top = 0; // 이 시험의 줄 자리는 위 여백 없이 센다
         s.vi_normal = true;
         s.cursor_shape = crate::state::CursorShape::Block;
@@ -4620,7 +3896,7 @@ mod tests {
     }
 
     /// 백그라운드 작업 (로드맵 8b3): Claude Code 2.1.319 기록의 모양
-    fn bg_task(id: &str, ty: &str, sub: Option<&str>, desc: &str, tool: Option<&str>, progress: Option<(u64, u64)>) -> porchr_proto::BackgroundTask {
+    pub(crate) fn bg_task(id: &str, ty: &str, sub: Option<&str>, desc: &str, tool: Option<&str>, progress: Option<(u64, u64)>) -> porchr_proto::BackgroundTask {
         porchr_proto::BackgroundTask {
             task_id: id.into(),
             task_type: ty.into(),
@@ -4812,7 +4088,7 @@ mod tests {
     }
 
     #[test]
-    fn running_subs_line_and_subs_jump_go_round_the_family() {
+    fn subs_jump_goes_round_the_family() {
         use crate::keymap::Action;
         use crate::sessions::tests::{info, perm};
         use crate::state::Effect;
@@ -4831,22 +4107,9 @@ mod tests {
         queued.queued_messages = 2;
         let main = info(&me, SessionState::Idle, 1, 1);
         s.sessions.set_all(vec![main.clone(), sub("sub-a", SessionState::Running, 2, "첫 일"), waiting, queued, sub("sub-d", SessionState::Idle, 5, "쉬는 일")]);
-        let scr = screen(&mut s, 120, 24);
-        let rows: Vec<&str> = scr.lines().collect();
-        let h = header_of(&scr, &crate::sessions::label(&main)).0;
-        assert_eq!(rows[h - 1].trim_end(), "  ⇉ 도는 sub 3 · 첫 일 도는 중 · 둘째 일 답 대기 1 · 셋째 일 우편함 2 · Space as 가기", "머리줄 바로 위, 쉬는 sub는 빼고\n{scr}");
-        let narrow = screen(&mut s, 40, 24);
-        let line = narrow.lines().find(|l| l.contains("도는 sub 3")).expect(&narrow).trim_end().to_string();
-        assert!(line.ends_with("… · Space as 가기") && str_width(&line) <= 40, "좁으면 뒤를 줄이고 키 안내는 남긴다: {line:?}");
-        for w in 20..=120u16 {
-            let scr = screen(&mut s, w, 24);
-            let l = scr.lines().find(|l| l.contains("도는 sub")).expect(&scr);
-            assert!(str_width(l.trim_end()) <= w as usize && !l.contains("……"), "{w}: {l:?}");
-        }
-        // main에서는 첫 sub, 도는 sub에서는 다음, 끝이면 main
+        // 도는 sub 줄은 화면 플러그인 (code_statusline_tests.rs). main에서는 첫 sub, 도는 sub에서는 다음, 끝이면 main
         assert_eq!(s.handle(Action::SubsJump), Some(Effect::SwitchSession("sub-a".into())));
         let mut in_sub = s.for_session(&s.sessions.get("sub-b").unwrap().clone());
-        assert!(screen(&mut in_sub, 120, 24).contains("⇉ 도는 sub 3"), "sub에서도 그 main의 도는 sub 줄");
         assert_eq!(in_sub.handle(Action::SubsJump), Some(Effect::SwitchSession("sub-c".into())));
         let mut last = in_sub.for_session(&in_sub.sessions.get("sub-c").unwrap().clone());
         assert_eq!(last.handle(Action::SubsJump), Some(Effect::SwitchSession(me.clone())), "끝이면 main");
@@ -4855,7 +4118,7 @@ mod tests {
         resting.sessions.set_all(vec![main]);
         assert_eq!(resting.handle(Action::SubsJump), None);
         let scr = screen(&mut resting, 120, 24);
-        assert!(!scr.contains("⇉") && scr.contains("이 main의 도는 sub가 없다"), "도는 sub가 없으면 줄이 없고 누르면 알린다\n{scr}");
+        assert!(scr.contains("이 main의 도는 sub가 없다"), "도는 sub가 없으면 누르면 알린다\n{scr}");
     }
 
     /// 흐름의 문 (ADR-0036 결정 3, 로드맵 P4-3b): 답 창에 앞뒤 단계·보고 전부·보고 파일, "고쳐서 승인"은 $EDITOR로 보고 파일을 열고 닫으면 그 답
@@ -5014,70 +4277,8 @@ mod tests {
         s.sessions.set_all(vec![me]);
     }
 
-    fn bg_list(v: Vec<porchr_proto::BackgroundTask>) -> EventBody {
+    pub(crate) fn bg_list(v: Vec<porchr_proto::BackgroundTask>) -> EventBody {
         EventBody::SessionState(SessionStatePatch { background_tasks: Some(v), ..Default::default() })
-    }
-
-    #[test]
-    fn background_tasks_line_sits_under_the_input_and_effort_by_the_model() {
-        use crate::keymap::Action;
-        let mut s = state_with("multiturn", false);
-        s.key_names.insert(Action::TasksJump, "Space ab".into());
-        let before = screen(&mut s, 120, 24);
-        assert!(!before.contains("백그라운드"), "도는 작업이 없으면 줄이 없다: {before}");
-        push(&mut s, bg_list(vec![
-            bg_task("a1", "local_agent", Some("general-purpose"), "Review the diff", Some("toolu_a"), Some((3, 41787))),
-            bg_task("b1", "local_bash", None, "Build the core", Some("toolu_b"), None),
-        ]));
-        push(&mut s, EventBody::SessionState(SessionStatePatch { effort: Some(porchr_proto::AppliedEffort { level: Some("xhigh".into()) }), ..Default::default() }));
-        let scr = screen(&mut s, 120, 24);
-        let rows: Vec<&str> = scr.lines().collect();
-        let h = header_of(&scr, "9da9b80e").0;
-        assert_eq!(
-            rows[h - 1].trim_end(),
-            "  ↻ 백그라운드 2 · general-purpose Review the diff (도구 3 · 토큰 41.8k) · local_bash Build the core · Space ab 가기",
-            "머리줄 바로 위:\n{scr}"
-        );
-        assert!(rows[h - 2].starts_with('└'), "그 위는 입력창 테두리: {scr}");
-        assert!(rows[h].contains(" | eff xhigh"), "머리줄 왼쪽 끝 (사용자 Claude Code 상태줄과 같은 자리): {}", rows[h]);
-        // 좁으면 작업 쪽을 줄이고 수와 키 안내는 남긴다
-        let mut line = |w: u16| {
-            let scr = screen(&mut s, w, 24);
-            scr.lines().find(|l| l.contains("백그라운드 2")).expect(&scr).trim_end().to_string()
-        };
-        // 진행 수는 다 들어갈 때만 (괄호 안에서 자르지 않는다), 뺀 것이 있으면 …
-        assert_eq!(line(100), "  ↻ 백그라운드 2 · general-purpose Review the diff (도구 3 · 토큰 41.8k) · local_b… · Space ab 가기");
-        assert_eq!(line(90), "  ↻ 백그라운드 2 · general-purpose Review the diff (도구 3 · 토큰 41.8k)… · Space ab 가기", "다음 작업이 통째로 빠지면 …");
-        assert_eq!(line(60), "  ↻ 백그라운드 2 · general-purpose Review … · Space ab 가기");
-        assert_eq!(line(40), "  ↻ 백그라운드 2 · gen… · Space ab 가기");
-        assert_eq!(line(30), "  ↻ 백그라운드 2 · general-p…", "아주 좁으면 키 안내를 뺀다");
-        // 진행 수가 들어가지 않으면 거기서 멈춘다 (뒤 작업을 이어 붙여 `……`가 되지 않게, 검토 R2)
-        for w in 30..=130u16 {
-            let l = line(w);
-            assert!(!l.contains("……") && str_width(&l) <= w as usize, "{w}: {l:?}");
-        }
-        assert_eq!(line(88), "  ↻ 백그라운드 2 · general-purpose Review the diff… · Space ab 가기");
-        // 서브에이전트가 띄운 작업은 ↳, 프로세스가 끝나면 줄이 없다
-        let mut child = bg_task("c1", "local_bash", None, "Run tests", None, None);
-        child.parent_task_id = Some("a1".into());
-        push(&mut s, bg_list(vec![bg_task("a1", "local_agent", Some("Explore"), "Look", None, None), child]));
-        assert!(screen(&mut s, 120, 24).contains("Explore Look · ↳ local_bash Run tests"));
-        push(&mut s, EventBody::SessionState(SessionStatePatch::state(SessionState::Exited)));
-        assert!(!screen(&mut s, 120, 24).contains("백그라운드"));
-        // effort를 보내지 않으면(level 없음) 머리줄에 없다
-        push(&mut s, EventBody::SessionState(SessionStatePatch { effort: Some(porchr_proto::AppliedEffort { level: None }), ..Default::default() }));
-        assert!(!screen(&mut s, 120, 24).contains("eff "));
-        // 새 세션: 첫 init(모델)보다 effort 답이 먼저 온다. 모델을 알 때까지 기다린다
-        let mut n = UiState::new("9da9b80e-0000".into(), CWD.into(), None);
-        push(&mut n, EventBody::SessionState(SessionStatePatch { effort: Some(porchr_proto::AppliedEffort { level: Some("high".into()) }), ..Default::default() }));
-        assert!(!screen(&mut n, 120, 10).contains("eff "));
-        push(&mut n, EventBody::SessionState(SessionStatePatch { model: Some("claude-opus-5-5".into()), ..Default::default() }));
-        assert!(screen(&mut n, 120, 10).contains("[claude-opus-5-5] | sandbox | eff high"), "{}", screen(&mut n, 120, 10));
-        // 표시 이름이 오면 그것 (로드맵 U-c). 모델이 바뀌면 옛 이름을 버린다
-        push(&mut n, EventBody::SessionState(SessionStatePatch { model_name: Some("Opus 5.5".into()), ..Default::default() }));
-        assert!(screen(&mut n, 120, 10).contains("[Opus 5.5] | sandbox"));
-        push(&mut n, EventBody::SessionState(SessionStatePatch { model: Some("claude-haiku-5-5".into()), ..Default::default() }));
-        assert!(screen(&mut n, 120, 10).contains("[claude-haiku-5-5] | sandbox"));
     }
 
     #[test]
@@ -5119,108 +4320,6 @@ mod tests {
         push(&mut s, bg_list(vec![bg_task("x1", "local_bash", None, "모르는 블록", None, None)]));
         s.handle(Action::TasksJump);
         assert!(s.live_notices(1)[0].contains("띄운 블록을 찾지 못했다"), "{:?}", s.live_notices(1));
-    }
-
-    #[test]
-    fn header_shows_title() {
-        let mut s = state_with("multiturn", false);
-        with_sessions(&mut s);
-        let scr = screen(&mut s, 160, 10);
-        let (_, header) = header_of(&scr, "지금 세션 이름");
-        assert!(header.trim_end().ends_with("9da9b80e · idle · 지금 세션 이름"), "이름은 맨 오른쪽, 세션 id 8자는 권한 바로 오른쪽 (porchr-ui#9)\n{header}");
-        assert_eq!(header.matches("9da9b80e").count(), 1, "{header}");
-    }
-
-    /// 머리줄 오른쪽 (porchr-ui#9): 글 "권한" 없이 글리프 + 모드 이름(색은 모드마다), 세션 id 8자는 늘 흐리게, 이름이 없으면 이름 칸을 비운다
-    /// (id를 두 번 쓰지 않는다), 좁으면 이름이 먼저 줄고 빠지며 id는 남는다, 모드를 모르면 id부터. 이름 앞 출처 아이콘 (porchr#10)
-    #[test]
-    fn header_shows_mode_glyph_session_id_and_name() {
-        let mut s = state_with("multiturn", false);
-        with_sessions(&mut s);
-        let header = |s: &mut UiState, w: u16| -> (String, Terminal<TestBackend>, usize) {
-            let mut t = Terminal::new(TestBackend::new(w, 10)).unwrap();
-            t.draw(|f| draw(f, s)).unwrap();
-            let scr = screen(s, w, 10);
-            let (row, h) = scr.lines().enumerate().filter(|(_, l)| l.contains("9da9b80e · ")).last().map(|(r, l)| (r, l.to_string())).unwrap_or_else(|| panic!("{scr}"));
-            (h, t, row)
-        };
-        for (mode, shown, h) in [
-            ("auto", "⏵⏵ auto", Hl::PermissionAuto),
-            ("plan", "⏸ plan", Hl::PermissionPlan),
-            ("acceptEdits", "⏵⏵ acceptEdits", Hl::PermissionAcceptEdits),
-            ("bypassPermissions", "⏵⏵ bypass", Hl::PermissionDanger),
-            ("default", "⏸ manual", Hl::PermissionDefault),
-            ("manual", "⏸ manual", Hl::PermissionDefault),
-            ("dontAsk", "⏵ dontAsk", Hl::PermissionDefault),
-        ] {
-            s.transcript.status.permission_mode = Some(mode.into());
-            let (line, t, row) = header(&mut s, 160);
-            assert!(line.trim_end().ends_with(&format!("{shown} · 9da9b80e · idle · 지금 세션 이름")), "{mode}: {line}");
-            assert!(!line.contains("권한"), "{line}");
-            let x = UnicodeWidthStr::width(&line[..line.find(shown).unwrap()]) as u16;
-            assert_eq!(t.backend().buffer().cell((x, row as u16)).unwrap().fg, crate::theme::hl(h).fg.unwrap_or(Color::Reset), "{mode} 색");
-            let id_x = UnicodeWidthStr::width(&line[..line.find("9da9b80e").unwrap()]) as u16;
-            assert_eq!(t.backend().buffer().cell((id_x, row as u16)).unwrap().fg, crate::theme::hl(Hl::Dim).fg.unwrap(), "세션 id는 흐리게");
-        }
-        // terminal 테마의 Claude Code 색 (2.1.327 모드 줄)
-        let terminal = crate::theme::test_terminal();
-        for (h, c) in [(Hl::PermissionAuto, 220), (Hl::PermissionPlan, 73), (Hl::PermissionAcceptEdits, 147), (Hl::PermissionDefault, 246)] {
-            assert_eq!(terminal.style(h).fg, Some(Color::Indexed(c)), "{h:?}");
-        }
-        // 이름이 없으면 이름 칸이 빈다: id는 한 번, 끝에 가름점이 없다
-        s.transcript.status.permission_mode = Some("auto".into());
-        s.sessions.list[0].title = None;
-        let (line, _, _) = header(&mut s, 160);
-        assert!(line.trim_end().ends_with("⏵⏵ auto · 9da9b80e · idle"), "{line}");
-        assert_eq!(line.matches("9da9b80e").count(), 1, "{line}");
-        // 좁으면 이름이 먼저 준다: 30칸까지 → 8칸까지 → 권한·id·상태를 빼기 전에 이름을 뺀다
-        s.sessions.list[0].title = Some("아주 긴 세션 이름 하나 둘 셋 넷 다섯 여섯".into());
-        let (wide, _, _) = header(&mut s, 160);
-        assert!(wide.contains("· 아주 긴 세션") && !wide.contains("여섯"), "30칸까지: {wide}");
-        let (narrow, _, _) = header(&mut s, 40);
-        let name_part = narrow.trim_end().rsplit(" · ").next().unwrap();
-        assert!(narrow.contains("⏵⏵ auto · 9da9b80e · idle · 아주") && name_part.ends_with('…') && UnicodeWidthStr::width(name_part) <= 12, "남는 칸만큼 (40 - 권한·id·상태 28): {narrow}");
-        let (tight, _, _) = header(&mut s, 28);
-        assert!(tight.trim_end().ends_with("⏵⏵ auto · 9da9b80e · idle") && !tight.contains("아주"), "이름부터 빠지고 id는 남는다: {tight}");
-        // 이름을 뺀 뒤 다른 조각까지 빼서 칸이 남으면 이름이 그 칸을 쓴다 (검토 R8a): 이름이 없으면 빈칸은 가름점 + 3칸보다 적다
-        s.transcript.status.model = Some("claude-opus-5-5".into());
-        for w in 24..=90u16 {
-            let mut t = Terminal::new(TestBackend::new(w, 10)).unwrap();
-            t.draw(|f| draw(f, &mut s)).unwrap();
-            let scr = screen(&mut s, w, 10);
-            let Some(line) = scr.lines().rfind(|l| l.contains(" · idle")) else { continue };
-            if !line.contains("아주") {
-                // 왼쪽·오른쪽 사이 2칸 + 가름점 3칸 + 이름 3칸이 남으면 빈칸이 8칸 넘게 이어진다
-                let run = line.trim_end().split(|c| c != ' ').map(str::len).max().unwrap_or(0);
-                assert!(run < 2 + 3 + 3, "{w}칸: 남는 칸이 있는데 이름이 없다: [{line}]");
-            }
-        }
-        s.transcript.status.model = None;
-        // 연결이 끊겨 조각이 많아도 이름은 세션 id·상태보다 오래 남지 않는다 (검토 N2)
-        s.connected = false;
-        for w in 18..=120u16 {
-            let scr = screen(&mut s, w, 10);
-            let Some(line) = scr.lines().rfind(|l| l.contains("[코어와 연결 끊김]")) else { continue };
-            if line.contains("아주") {
-                assert!(line.contains("9da9b80e") && line.contains("idle"), "{w}칸: 이름이 id·상태보다 오래 남았다: [{line}]");
-            }
-        }
-        s.connected = true;
-        // 모드를 모르면(아직 띄우지 않았고 CLI 설정을 따른다) 글리프 없이 id부터
-        s.transcript.status.permission_mode = None;
-        s.requested_mode = None;
-        let (line, _, _) = header(&mut s, 160);
-        assert!(!line.contains('⏵') && !line.contains('⏸') && line.contains("9da9b80e · idle"), "{line}");
-        // 이름 앞 출처 아이콘 (porchr#10): 이어받기 ⤷, fork(세션 fork·fork로 이어받기) ⑂, 이름이 없으면 아이콘만
-        s.sessions.list[0].title = Some("바깥 이름".into());
-        s.sessions.list[0].adopted_from = Some(porchr_proto::AdoptedFrom { agent_session_id: "dddd".into(), fork: false, title: None });
-        assert!(header(&mut s, 160).0.trim_end().ends_with("9da9b80e · idle · ⤷ 바깥 이름"));
-        s.sessions.list[0].adopted_from.as_mut().unwrap().fork = true;
-        assert!(header(&mut s, 160).0.trim_end().ends_with("· idle · ⑂ 바깥 이름"));
-        s.sessions.list[0].adopted_from = None;
-        s.sessions.list[0].forked_from = Some("bbbbbbbb-2".into());
-        s.sessions.list[0].title = None;
-        assert!(header(&mut s, 160).0.trim_end().ends_with("9da9b80e · idle · ⑂"), "이름이 없으면 아이콘만");
     }
 
     #[test]
@@ -5831,40 +4930,6 @@ mod tests {
         assert!(scr.contains("✓ 읽기") && scr.contains("▸ 고치기") && scr.contains("○ 시험"), "{scr}");
     }
 
-    #[test]
-    fn footer_keeps_important_hints_when_narrow() {
-        let mut s = state_with("multiturn", false);
-        for w in [60u16, 80, 120] {
-            let scr = screen(&mut s, w, 20);
-            let footer = scr.lines().last().unwrap();
-            assert!(footer.contains("Enter 보내기") && footer.contains("Ctrl+Q 나가기"), "{w}칸: {footer}");
-        }
-    }
-
-    #[test]
-    fn notices_float_top_right_and_footer_keeps_hints() {
-        let mut s = state_with("multiturn", false);
-        s.transcript_pad_top = 0; // 알림 창 자리는 위 여백 없이 센다 (여백이 있을 때는 transcript_padding_top_moves_only_transcript)
-        s.notify("첫 알림");
-        s.notify("둘째 알림은 조금 길다");
-        let scr = screen(&mut s, 100, 20);
-        let lines: Vec<&str> = scr.lines().collect();
-        let second = lines.iter().position(|l| l.contains("둘째 알림은 조금 길다")).expect(&scr);
-        let first = lines.iter().position(|l| l.contains("첫 알림")).expect(&scr);
-        assert!(second < first, "새 알림이 위에\n{scr}");
-        assert_eq!(second, 2, "머리줄 아래 테두리 다음 줄\n{scr}");
-        assert!(lines[second].trim_end().ends_with('│'), "오른쪽 끝에 붙는다\n{scr}");
-        assert!(lines.last().unwrap().contains("Enter 보내기"), "알림이 떠도 바닥 줄은 안내를 보여 준다\n{scr}");
-        s.history.iter_mut().for_each(|n| n.at -= crate::state::ERROR_TTL * 2);
-        let scr = screen(&mut s, 100, 20);
-        assert!(!scr.contains("첫 알림"), "시간이 지나면 사라진다\n{scr}");
-        s.footer = false;
-        let scr = screen(&mut s, 100, 20);
-        assert!(!scr.contains("Enter 보내기"), "바닥 줄을 끄면 안 보인다\n{scr}");
-        assert!(scr.lines().nth(18).unwrap().starts_with('└'), "그 줄만큼 입력창이 내려온다\n{scr}");
-        assert_eq!(header_of(&scr, "9da9b80e").0, 19, "머리줄은 입력창 아래, 맨 아래 줄 (ADR-0019)\n{scr}");
-    }
-
     /// 확인 창의 긴 설명 줄은 접는다 (검토 R7: 자르면 영어 글의 끝, 휴지통 자리가 안 보였다)
     #[test]
     fn confirm_lines_wrap() {
@@ -6401,18 +5466,15 @@ mod tests {
     #[test]
     fn tiny_screens_do_not_draw_outside() {
         for name in ["multiturn", "permission"] {
-            for footer in [false, true] {
-                for focus in [WinName::INPUT, WinName::TRANSCRIPT, WinName::PERMISSION] {
-                    for (w, h) in [(1u16, 1u16), (20, 2), (80, 3), (80, 4), (120, 5), (131, 6), (80, 7), (101, 8), (30, 1)] {
-                        let mut s = state_with(name, name == "permission");
-                        s.footer = footer;
-                        s.focus = if s.usable(focus) == focus { focus } else { WinName::INPUT };
-                        s.input.insert_str(&"줄\n".repeat(40));
-                        screen(&mut s, w, h);
-                        screen(&mut s, w, h);
-                        // 대화 칸이 0줄로 잘려도 글 폭은 가운데 칸 폭 (검토 N1)
-                        assert_eq!(s.body_view().width, (w as usize).saturating_sub(2).max(4), "{name} {w}x{h}");
-                    }
+            for focus in [WinName::INPUT, WinName::TRANSCRIPT, WinName::PERMISSION] {
+                for (w, h) in [(1u16, 1u16), (20, 2), (80, 3), (80, 4), (120, 5), (131, 6), (80, 7), (101, 8), (30, 1)] {
+                    let mut s = state_with(name, name == "permission");
+                    s.focus = if s.usable(focus) == focus { focus } else { WinName::INPUT };
+                    s.input.insert_str(&"줄\n".repeat(40));
+                    screen(&mut s, w, h);
+                    screen(&mut s, w, h);
+                    // 대화 칸이 0줄로 잘려도 글 폭은 가운데 칸 폭 (검토 N1)
+                    assert_eq!(s.body_view().width, (w as usize).saturating_sub(2).max(4), "{name} {w}x{h}");
                 }
             }
         }
@@ -6471,7 +5533,7 @@ mod tests {
         s.transcript_pad_top = 0;
         screen(&mut s, w, 10);
         let low_h = s.body_view().height;
-        assert!((4..6).contains(&low_h), "낮은 화면의 여백 0 본문 높이 {low_h}");
+        assert!((5..7).contains(&low_h), "낮은 화면의 여백 0 본문 높이 {low_h} (바닥 줄은 화면 플러그인 것이라 없다)");
         s.transcript_pad_top = 3;
         screen(&mut s, w, 10);
         // 대화 창 3줄과 에이전트 줄 자리 1줄을 늘 남긴다: 턴이 시작해 에이전트 줄이 생겨도 여백이 흔들리지 않는다 (검토 R5)

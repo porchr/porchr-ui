@@ -205,9 +205,7 @@ pub struct UiState {
     pub compat: Option<CompatWarning>,
     /// 에이전트마다 가장 최근 구독 사용량 (로드맵 U-c, `usage.get`·`usage.changed`). 세션과 상관없다
     pub usage: crate::usage::Usage,
-    /// 폴더 → git 브랜치 (로드맵 U-c 머리줄, git.rs). 읽었는데 저장소가 아니면 None. app.rs가 뒤에서 읽어 채운다
-    pub git_branch: std::collections::HashMap<String, Option<String>>,
-    /// 도는 코어와 깐 porchr의 버전이 다르다 (ADR-0029: 업그레이드는 도는 코어를 건드리지 않는다). 에이전트 줄에 늘 보인다
+    /// 도는 코어와 깐 porchr의 버전이 다르다 (ADR-0029: 업그레이드는 도는 코어를 건드리지 않는다). 진행 줄에 늘 보인다 (`porchr.status().core_gap`)
     pub core_gap: Option<porchr_client::VersionGap>,
     /// 답 창으로 옮기기 전의 영역. 답하고 나면 여기로 돌아간다
     pub(crate) prev_focus: WinName,
@@ -253,6 +251,8 @@ pub struct UiState {
     pub click_rows: Vec<crate::panel::ClickRow>,
     /// 마지막 그림의 창 자리 (그린 차례: 뒤가 위. 마우스가 누른 창을 찾는다)
     pub mouse_wins: Vec<(WinName, ratatui::layout::Rect)>,
+    /// 엔진 창(입력창·대화 창·답 창)의 자리 크기 (테두리 포함, 숨었으면 0): 그리기 전에 배치를 풀 때 적는다 (`on_ui("win")`, 로드맵 UP-5a)
+    pub engine_sizes: Vec<(WinName, (u16, u16))>,
     /// 마지막 그림에서 창 위에 뜬 것(which-key·알림): 마우스가 그 밑의 창을 누르지 않는다
     pub mouse_block: Vec<ratatui::layout::Rect>,
     /// 화면에 보이는 도는 글(`anim`)의 다음 칸 때 (그때 깨어나 다시 그린다)
@@ -263,16 +263,11 @@ pub struct UiState {
     pub md_cache: std::collections::HashMap<usize, (usize, usize, Vec<crate::wrap::ScreenRow>)>,
     /// `md_cache`를 그린 때의 테마·이름표 판 (`theme::generation`, 바뀌면 비운다)
     pub theme_gen: u64,
-    /// 플러그인이 채운다: 모드 이름, 커서 모양, 바닥 줄 안내
+    /// 플러그인이 채운다: 모드 이름, 커서 모양
     pub mode_label: Option<String>,
     pub cursor_shape: CursorShape,
-    pub hints: Option<Vec<String>>,
-    /// 플러그인의 에이전트 줄 (`porchr.agentline`): None이면 porchr-ui 기본 모양, Some(None)이면 숨김
-    pub agentline: Option<Option<String>>,
     /// 입력창을 켜 두었나 (`[ui] input`, `--input`, `input.toggle`). 답 창이 뜨면 켜 두었어도 숨는다 (`input_visible`)
     pub input_shown: bool,
-    /// 바닥 안내 줄을 그리나 (플러그인이 `porchr.opt.hintline = false`로 끈다. 내장 키맵일 때는 늘 그린다)
-    pub footer: bool,
     /// 대화 창 맨 위 빈 줄 수 (플러그인 `porchr.opt.transcript_padding_top`, 0~3, 기본 1). 트리·보드는 그대로 위 끝까지
     pub transcript_pad_top: u16,
     /// 끝난 도구 블록을 숨기나 (`transcript.toggle_tools`, porchr#9). 그 porchr-ui 전체: 세션을 바꿔도 그대로다.
@@ -389,7 +384,6 @@ impl UiState {
             connected: true,
             compat: None,
             usage: Default::default(),
-            git_branch: Default::default(),
             core_gap: None,
             prev_focus: WinName::INPUT,
             ask: None,
@@ -398,6 +392,7 @@ impl UiState {
             md_cache: Default::default(),
             click_rows: vec![],
             mouse_wins: vec![],
+            engine_sizes: vec![],
             mouse_block: vec![],
             anim_due: None,
             theme_gen: crate::theme::generation(),
@@ -417,10 +412,7 @@ impl UiState {
             link_cells: vec![],
             mode_label: None,
             cursor_shape: CursorShape::Default,
-            hints: None,
-            agentline: None,
             input_shown: true,
-            footer: true,
             transcript_pad_top: crate::plugin::DEFAULT_TRANSCRIPT_PAD_TOP,
             hide_tools: false,
             history: vec![],
@@ -832,13 +824,11 @@ impl UiState {
         st.wins.view_mut(WinName::INPUT).top = 0;
         st.compat = self.compat.clone();
         st.usage = std::mem::take(&mut self.usage);
-        st.git_branch = std::mem::take(&mut self.git_branch);
         st.core_gap = self.core_gap.clone();
         st.connected = self.connected;
         st.ask_settle = self.ask_settle;
         st.history = std::mem::take(&mut self.history);
         st.notice = self.notice.take();
-        st.footer = self.footer;
         st.transcript_pad_top = self.transcript_pad_top;
         st.hide_tools = self.hide_tools;
         st.hyperlinks = self.hyperlinks.clone();
@@ -1142,14 +1132,12 @@ impl UiState {
         self.transcript.status.state.map(|s| s.in_turn()).unwrap_or(false)
     }
 
-    /// 도는 아이콘이 화면에 있나 (있으면 다음 칸 때 다시 그린다, icons.rs): 에이전트 줄의 턴 진행,
-    /// 트리·고르기 창의 도는 세션 (답을 기다리는 세션은 `?n`이라 돌지 않는다)
+    /// 도는 아이콘이 화면에 있나 (있으면 다음 칸 때 다시 그린다, icons.rs): 고르기 창의 도는 세션 (답을 기다리는 세션은 `?n`이라
+    /// 돌지 않는다). 진행 줄·트리의 도는 아이콘은 화면 플러그인이 조각의 `anim`으로 돌린다
     pub fn spinning(&self) -> bool {
-        let agent = self.agentline.is_none() && self.transcript.pending.is_empty() && self.in_turn();
         let busy = |i: &porchr_proto::SessionInfo| i.waiting() == 0 && matches!(i.state, porchr_proto::SessionState::Running | porchr_proto::SessionState::AwaitingPermission);
-        // 고르기 창은 모든 세션 (세션 트리는 화면 플러그인이 조각의 `anim`으로 돌린다)
-        let listed = self.picker.is_some() && self.sessions.list.iter().any(busy);
-        agent || listed
+        // 고르기 창은 모든 세션
+        self.picker.is_some() && self.sessions.list.iter().any(busy)
     }
 
     /// 알림 (정보): 알림 창에 잠깐 뜨고 지난 알림(`notify.history`)에 남는다

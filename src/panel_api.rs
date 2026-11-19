@@ -560,6 +560,10 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
                     Some(n) => n,
                     None => win_ref(&p.borrow(), &w)?,
                 };
+                // 포커스를 받지 않는 Lua 창 (`focusable = false`: 머리줄·진행 줄 같은 화면 플러그인 창)도 내장 창과 같다 (로드맵 UP-5a)
+                if p.borrow().win(n).is_some_and(|x| !x.cfg.focusable) {
+                    return Err(rt(t!("panel.win_not_focusable", win = n.name())));
+                }
                 c.borrow_mut().push(Cmd::Focus(n));
                 Ok(())
             })?,
