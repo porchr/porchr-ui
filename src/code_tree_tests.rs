@@ -622,3 +622,25 @@ fn win_focus_takes_only_focusable_builtin_windows() {
     t.h.run_named("x.go", &mut t.st, None);
     assert_eq!(t.st.focus, WinName::TRANSCRIPT, "답 창이 없으면 대화 창");
 }
+
+/// 사용자 init.lua의 작은 패널 (점검 D의 예 그대로): porchr-code 배치를 받아 가운데 칸 맨 위에 세션 수 상자
+#[test]
+fn a_small_user_panel_on_top_of_the_code_layout() {
+    let user = r#"
+local base = require("porchr_code.layout").layout
+local b = porchr.buf.create()
+local function draw() porchr.buf.set_lines(b, { "세션 " .. #(porchr.sessions() or {}) .. "개" }) end
+draw()
+porchr.win.open(b, { name = "mine", border = "rounded", title = " 내 패널 ", focusable = false })
+porchr.on_ui("sessions", draw)
+porchr.layout.set(function(s) local l = base(s) table.insert(l[2], 1, { win = "mine", size = 3 }) return l end)
+"#;
+    let mut t = T::new(true, Some(user), state());
+    let scr = t.frame();
+    let lines: Vec<&str> = scr.lines().collect();
+    assert!(lines[0].starts_with("╭ 내 패널 "), "{scr}");
+    assert!(lines[1].starts_with("│세션 4개"), "{scr}");
+    t.press("<Space>e");
+    let scr = t.frame();
+    assert!(scr.lines().next().unwrap().contains("┐╭ 내 패널 "), "트리를 열면 그 오른쪽\n{scr}");
+}

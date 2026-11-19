@@ -75,13 +75,15 @@
 //!   꼭 있어야 하는 인자가 없거나 모양이 틀리면 바로 Lua 오류
 //! - `porchr.keymap.lookup(동작 이름)` → 그 동작에 묶인 키의 보이는 이름 ("Enter", "Space aa") | nil (플러그인 키맵에서 처음 묶은 것, 없으면 내장 키맵)
 //! - `porchr.icons.get(name, 기본값?)` → 지금 세트의 글리프. 아이콘 세트는 부품 플러그인의 이름도 받는다 (이름표와 같은 꼴): 세트에 없으면
-//!   엔진 아이콘은 plain 글리프, 부품 아이콘은 기본값. 도는 아이콘(`SessionRunning`)은 지금 칸
+//!   엔진 아이콘은 plain 글리프, 부품 아이콘은 기본값. 도는 아이콘(`SessionRunning`)은 지금 칸. 그래서 엔진 아이콘 이름의 오타(`ToolDon`)도
+//!   부품 아이콘 이름으로 받아 알리지 않는다
 //! - `porchr.sessions()`는 세션 목록이 바뀌었을 때만 다시 만든다 (같은 표를 돌려준다: 읽기만)
 //! - 지난 이벤트를 다시 받는 동안에도 `on_ui`의 `sessions`·`session`·`resize`·`win`·`cursor`는 부른다 (`mode`·`focus`만 끝난 뒤 한 번).
 //!   `porchr.win.get_view`에 `floating`(마지막 배치에서 떠 있는 창이었나)·`placed`, `porchr.state().clipboard`(레지스터가 시스템 클립보드에도 가나)
 //! - **세션 트리는 화면 플러그인의 Lua 창 "tree"**: 엔진에는 트리가 없다 (내장 기본 배치에도 없다, 트리 동작·옵션·이름표 `TreeCursor`·`TreePicked`·
 //!   아이콘 `FolderOpen`·`FolderClosed`·`Picked`도 플러그인 것). 내장 키맵이 묶은 부품 동작을 등록한 플러그인이 없으면 알리기만 한다.
-//!   `session.delete{ids}`에 콜백을 주면 확인 창에 답한 뒤 부른다 (ok = 지우기로 했다, 값 = "all" | "main_only")
+//!   `session.delete{ids}`에 콜백을 주면 확인 창에 답한 뒤 부른다 (ok = 지우기로 했다, 값 = "all" | "main_only"). 답하기 전에 다른 확인 창이
+//!   그 자리를 덮거나 세션을 바꿔 확인 창이 닫히면 부르지 않는다
 //! - `porchr.win.focus`는 내장 창 이름도 받는다 (그 창이 지금 없으면 대화 창), `cursorline`은 줄 끝까지 칠한다
 //!
 //! API 2부터 있던 것 (그대로):
