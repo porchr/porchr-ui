@@ -818,6 +818,29 @@ impl Transcript {
         false
     }
 
+    /// 블록의 종류 이름 (플러그인 읽기 API: `porchr.transcript.current_block().kind`)
+    pub fn kind_name(item: &Item) -> &'static str {
+        match item {
+            Item::User { .. } => "user",
+            Item::Agent { .. } => "agent",
+            Item::Thought { .. } => "thought",
+            Item::Tool(_) => "tool",
+            Item::Plan { .. } => "plan",
+            Item::Permission(_) => "permission",
+            Item::Question(_) => "question",
+            Item::TurnEnd { .. } => "turn_end",
+            Item::Error { .. } => "error",
+            Item::Output(_) => "output",
+            Item::Cleared { .. } => "cleared",
+            Item::Message(_) => "message",
+            Item::Flow(_) => "flow",
+            Item::AutoContinue { .. } => "auto_continue",
+            Item::Adopted(_) => "adopted",
+            Item::Prior(_) => "prior",
+            Item::Forked { .. } => "forked",
+        }
+    }
+
     /// 턴을 여는 블록들 (오름차순)
     pub fn turn_starts(&self) -> Vec<usize> {
         (0..self.items.len()).filter(|&i| self.is_turn_start(i)).collect()

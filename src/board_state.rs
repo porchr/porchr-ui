@@ -308,11 +308,22 @@ impl UiState {
             self.warn(t!("board_state.add_block_where"));
             return;
         }
+        let Some((seq, text, _)) = self.current_block() else { return };
+        let kinds = self.board.as_ref().map(kinds).unwrap_or_else(|| BoardKind::ALL.to_vec());
+        self.board_edit = Some(BoardEdit::add(BoardKind::Note, kinds, &text, seq));
+    }
+
+    /// 지금 블록 (보드 더하기가 쓰는 것, 플러그인 `porchr.transcript.current_block()`): (seq, 한 줄 글, 블록 번호).
+    /// 대화 창에서 고른 범위가 있으면 그 글, 아니면 고른 블록의 첫 줄. 블록이 없으면 None
+    pub fn current_block(&self) -> Option<(Option<u64>, String, usize)> {
+        if self.transcript.items.is_empty() {
+            return None;
+        }
         // 고른 범위는 [a, b) (줄 단위면 끝 줄의 줄 끝까지)
         let picked = self
             .body
             .visual_range()
-            .filter(|_| self.body_cursor())
+            .filter(|_| self.focus == WinName::TRANSCRIPT && self.body_cursor())
             .and_then(|(a, _, _)| Some((one_line(&self.body.visual_text()?, SELECTION_TEXT_MAX), self.body.item_of(a))));
         let (text, item) = match picked {
             Some(p) => p,
@@ -325,9 +336,23 @@ impl UiState {
                 (one_line(first, BLOCK_TEXT_MAX), i)
             }
         };
-        let seq = self.transcript.seqs.get(item).copied();
-        let kinds = self.board.as_ref().map(kinds).unwrap_or_else(|| BoardKind::ALL.to_vec());
-        self.board_edit = Some(BoardEdit::add(BoardKind::Note, kinds, &text, seq));
+        Some((self.transcript.seqs.get(item).copied(), text, item))
+    }
+
+    /// 플러그인 `porchr.transcript.jump(seq)`: 그 메시지 블록으로 (보드 창 Enter와 같다)
+    pub fn transcript_goto(&mut self, seq: u64) {
+        self.board_jump(seq);
+    }
+
+    /// 플러그인 `porchr.transcript.peek(seq)`: 그 블록을 보이고 미리 보기 (보드 창 `p`와 같다)
+    pub fn transcript_peek(&mut self, seq: u64) {
+        match self.transcript.item_at_seq(seq) {
+            Some(i) => {
+                self.reveal_block(i);
+                self.peek = Some(i);
+            }
+            None => self.notify(t!("board_state.source_not_found")),
+        }
     }
 
     /// 더하기·고치기 창이 열려 있으면 먼저 받는 키 (모든 키)

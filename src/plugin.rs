@@ -413,6 +413,11 @@ pub(crate) enum Cmd {
     WinGone(WinName),
     /// 테마를 바꾼다 (`porchr.theme.set`, 이 porchr-ui가 꺼질 때까지)
     Theme(String),
+    /// 대화 창을 그 메시지 블록으로 (`porchr.transcript.jump`) / 미리 보기 (`peek`)
+    Goto(u64),
+    Peek(u64),
+    /// 레지스터에 (`porchr.register.set`, 클립보드 옵션이면 시스템 클립보드도)
+    Register(String),
 }
 
 enum Run {
@@ -498,6 +503,11 @@ pub struct PluginHost {
     ui_session: Option<String>,
     ui_wins: HashMap<WinName, (usize, usize)>,
     ui_cursors: HashMap<WinName, usize>,
+    /// `on_ui("sessions")`·`on_ui("board")`에 마지막으로 알린 세션 목록·보드의 지문
+    ui_sessions: Option<u64>,
+    ui_board: Option<u64>,
+    /// `porchr._turns`(턴을 여는 블록의 seq)를 만든 때의 (블록 수, 마지막 seq)
+    pushed_turns: RefCell<Option<(usize, u64)>>,
     /// 읽은 플러그인 이름 (알림용)
     pub loaded: Vec<String>,
     /// `porchr.opt.theme`, `porchr.opt.icons` (main.rs가 설정 파일 다음으로 본다)
@@ -506,7 +516,15 @@ pub struct PluginHost {
 }
 
 /// `porchr.on_ui`가 받는 종류
-const UI_KINDS: &[&str] = &["mode", "focus", "win", "cursor", "resize", "session"];
+const UI_KINDS: &[&str] = &["mode", "focus", "win", "cursor", "resize", "session", "sessions", "board"];
+
+/// 값의 지문 (바뀌었나만 본다): JSON의 해시
+fn fingerprint<T: serde::Serialize>(v: &T) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    serde_json::to_vec(v).unwrap_or_default().hash(&mut h);
+    h.finish()
+}
 
 fn rt(msg: impl Into<String>) -> mlua::Error {
     mlua::Error::RuntimeError(msg.into())
@@ -748,6 +766,9 @@ impl PluginHost {
             ui_session: None,
             ui_wins: HashMap::new(),
             ui_cursors: HashMap::new(),
+            ui_sessions: None,
+            ui_board: None,
+            pushed_turns: RefCell::new(None),
             loaded,
             theme,
             icons,
@@ -1771,6 +1792,9 @@ impl PluginHost {
                 Cmd::Theme(name) => {
                     st.set_theme(&name);
                 }
+                Cmd::Goto(seq) => st.transcript_goto(seq),
+                Cmd::Peek(seq) => st.transcript_peek(seq),
+                Cmd::Register(text) => effects.extend(st.yanked(Some(crate::edit::Register::chars(text)))),
             }
         }
         effects
@@ -1866,6 +1890,8 @@ impl PluginHost {
         });
         // 다음 메시지가 쓸 effort (모르거나 보내지 않으면 nil), 도는 백그라운드 작업 (로드맵 8b3). 위 json!이 매크로 한도에 닿아 따로 넣는다
         snap["effort"] = json!(s.effort.as_ref().and_then(|e| e.level.clone()));
+        // 띄운 폴더 (`--cwd`, 트리의 처음 범위, 플러그인 API 3)
+        snap["launch_cwd"] = json!(st.tree.root);
         snap["background_tasks"] = s
             .background_tasks
             .iter()
@@ -1897,6 +1923,21 @@ impl PluginHost {
                     "updated_ts": i.updated_ts,
                     "current": i.session_id == st.session_id,
                     "parent_session_id": i.parent_session_id,
+                    // 플러그인 API 3 (로드맵 UP-2b): 코어 SessionInfo의 나머지
+                    "order": i.order,
+                    "folder_order": st.sessions.folder_order.iter().position(|f| *f == i.cwd),
+                    "flow_step": i.flow_id.as_ref().map(|f| json!({"flow_id": f, "index": i.flow_step, "name": i.flow_step_name})),
+                    "queued_messages": i.queued_messages,
+                    "title_source": i.title_source,
+                    "agent_session_id": i.agent_session_id,
+                    "adopted_from": i.adopted_from.as_ref().map(|a| json!({"agent_session_id": a.agent_session_id, "fork": a.fork, "title": a.title})),
+                    "forked_from": i.forked_from,
+                    "forked_to": i.forked_to,
+                    "cleared_from": i.cleared_from,
+                    "cleared_to": i.cleared_to,
+                    "permission_mode": i.permission_mode,
+                    "spawned_by": i.spawned_by,
+                    "started": i.started,
                 })
             })
             .collect();
@@ -1919,6 +1960,20 @@ impl PluginHost {
             }
             if let Ok(v) = self.to_lua(&serde_json::Value::Array(sessions)) {
                 let _ = p.set("_sessions", v);
+            }
+            // porchr.transcript.turn_of(seq)가 쓰는 턴을 여는 블록의 seq (블록이 바뀌었을 때만 다시)
+            let key = (st.transcript.items.len(), st.transcript.last_seq);
+            if *self.pushed_turns.borrow() != Some(key) {
+                let starts: Vec<u64> = st.transcript.turn_starts().into_iter().filter_map(|i| st.transcript.seqs.get(i).copied()).collect();
+                if let Ok(v) = self.to_lua(&json!(starts)) {
+                    let _ = p.set("_turns", v);
+                    *self.pushed_turns.borrow_mut() = Some(key);
+                }
+            }
+            // porchr.transcript.current_block(): 지금 블록 {seq, text, kind} (보드 더하기와 같은 것), 없으면 nil
+            let cur = st.current_block().map(|(seq, text, i)| json!({"seq": seq, "text": text, "kind": crate::model::Transcript::kind_name(&st.transcript.items[i])}));
+            if let Ok(v) = self.to_lua(&cur.unwrap_or(serde_json::Value::Null)) {
+                let _ = p.set("_current_block", v);
             }
             // porchr.board(): 지금 세션의 맥락 보드 항목 (읽기만, 칸 순서). 플러그인 API 3에서도 같은 이름 (ADR-0039)
             let board: Vec<serde_json::Value> = st
@@ -2053,6 +2108,20 @@ impl PluginHost {
             events.push(("focus", json!({ "kind": "focus", "from": from, "to": now.1.name() })));
         }
         events.extend(cursors.into_iter().map(|e| ("cursor", e)));
+        // 세션 목록·보드가 바뀌었으면 (그 이벤트를 받는 함수가 있을 때만 지문을 센다)
+        let wants = |k: &str| self.reg.borrow().ui_handlers.iter().any(|(x, _)| x == k);
+        if wants("sessions") {
+            let fp = fingerprint(&st.sessions.list);
+            if self.ui_sessions.replace(fp) != Some(fp) {
+                events.push(("sessions", json!({ "kind": "sessions" })));
+            }
+        }
+        if wants("board") {
+            let fp = fingerprint(&st.board);
+            if self.ui_board.replace(fp) != Some(fp) {
+                events.push(("board", json!({ "kind": "board" })));
+            }
+        }
         if events.is_empty() {
             return None;
         }
@@ -2603,6 +2672,45 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     porchr.set("sessions", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_sessions"))?)?;
     porchr.set("commands", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_commands"))?)?;
     porchr.set("board", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_board"))?)?;
+    // 대화 글 읽기 (2-12, 로드맵 UP-2b): turn_of(seq) → 몇 번째 턴(1부터, 첫 턴 앞이면 0), current_block() → {seq, text, kind} | nil,
+    // jump(seq)·peek(seq): 그 블록으로 / 미리 보기 (보드 창 Enter·p와 같다. 설계의 goto는 Lua 예약어라 jump)
+    let transcript = lua.create_table()?;
+    transcript.set(
+        "turn_of",
+        lua.create_function(|lua, seq: u64| {
+            let starts: Vec<u64> = match lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_turns")? {
+                LuaValue::Table(t) => t.sequence_values::<u64>().collect::<mlua::Result<_>>()?,
+                _ => vec![],
+            };
+            Ok(starts.iter().filter(|s| **s <= seq).count())
+        })?,
+    )?;
+    transcript.set("current_block", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_current_block"))?)?;
+    {
+        let cmds = cmds.clone();
+        transcript.set("jump", lua.create_function(move |_, seq: u64| {
+            cmds.borrow_mut().push(Cmd::Goto(seq));
+            Ok(())
+        })?)?;
+    }
+    {
+        let cmds = cmds.clone();
+        transcript.set("peek", lua.create_function(move |_, seq: u64| {
+            cmds.borrow_mut().push(Cmd::Peek(seq));
+            Ok(())
+        })?)?;
+    }
+    porchr.set("transcript", transcript)?;
+    // 레지스터 (2-12): set(text) (클립보드 옵션이면 시스템 클립보드도, 트리 y)
+    let register = lua.create_table()?;
+    {
+        let cmds = cmds.clone();
+        register.set("set", lua.create_function(move |_, text: String| {
+            cmds.borrow_mut().push(Cmd::Register(text));
+            Ok(())
+        })?)?;
+    }
+    porchr.set("register", register)?;
     crate::panel_api::install(lua, &porchr, panels, cmds)?;
     crate::look_api::install(lua, &porchr, panels, cmds)?;
     lua.globals().set("porchr", porchr)?;
@@ -4386,6 +4494,61 @@ error('x')
         let done = h.take_jobs().unwrap().blocking_recv().unwrap();
         assert_eq!(done.stdout, "hello");
         crate::theme::reset_plugin_hls();
+    }
+
+    #[test]
+    fn read_apis_for_tree_and_board() {
+        // 로드맵 UP-2b ⑨ (2-12, 3-1의 트리·보드가 쓰는 것): sessions() 칸, state().launch_cwd, transcript.*, register.set,
+        // on_ui("sessions")·on_ui("board")
+        let mut h = plugin_src(r##"
+            SESS, BOARD = 0, 0
+            porchr.on_ui("sessions", function() SESS = SESS + 1 end)
+            porchr.on_ui("board", function() BOARD = BOARD + 1 end)
+            porchr.mode.define("n", {})
+            porchr.keymap.set("n", "r", function()
+                local me
+                for _, s in ipairs(porchr.sessions()) do if s.session_id == "s" then me = s end end
+                ROW = me.order .. "|" .. me.queued_messages .. "|" .. me.flow_step.name .. "#" .. me.flow_step.index .. "|" .. tostring(me.adopted_from.fork) .. "|" .. me.agent_session_id
+                CWD = porchr.state().launch_cwd
+                TURN1 = porchr.transcript.turn_of(1)
+                TURN_LAST = porchr.transcript.turn_of(999999)
+                local b = porchr.transcript.current_block()
+                BLOCK = b and (b.kind .. ":" .. b.text)
+                porchr.register.set("넣은 글")
+                porchr.transcript.jump(1)
+            end)
+        "##).unwrap();
+        let mut st = state();
+        st.tree.root = Some("/w".into());
+        let mut me = crate::sessions::tests::info("s", porchr_proto::SessionState::Idle, 1, 1);
+        me.order = Some(7);
+        me.queued_messages = 2;
+        me.flow_id = Some("f".into());
+        me.flow_step = Some(3);
+        me.flow_step_name = Some("분석".into());
+        me.agent_session_id = Some("claude-id".into());
+        me.adopted_from = Some(porchr_proto::AdoptedFrom { agent_session_id: "x".into(), fork: true, title: None });
+        st.sessions.set_all(vec![me]);
+        h.start(&mut st);
+        let _ = h.fire_ui(&mut st, TEST_SCREEN);
+        let g = |h: &PluginHost, n: &str| h.lua.globals().get::<i64>(n).unwrap();
+        assert_eq!((g(&h, "SESS"), g(&h, "BOARD")), (1, 1), "처음 한 번");
+        let _ = h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!((g(&h, "SESS"), g(&h, "BOARD")), (1, 1), "바뀌지 않으면 부르지 않는다");
+        st.sessions.list[0].title = Some("새 이름".into());
+        st.board = Some(porchr_proto::Board::default());
+        let _ = h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!((g(&h, "SESS"), g(&h, "BOARD")), (2, 2), "세션 목록·보드가 바뀌면");
+        st.selected = st.transcript.items.len() - 1;
+        let effects = press(&mut h, &mut st, "r");
+        assert_eq!(h.lua.globals().get::<String>("ROW").unwrap(), "7|2|분석#3|true|claude-id");
+        assert_eq!(h.lua.globals().get::<String>("CWD").unwrap(), "/w");
+        let turns = st.transcript.turn_starts().len() as i64;
+        assert!(turns >= 1);
+        assert_eq!((g(&h, "TURN1"), g(&h, "TURN_LAST")), (if st.transcript.seqs.first() == Some(&1) && st.transcript.is_turn_start(0) { 1 } else { 0 }, turns));
+        assert!(h.lua.globals().get::<String>("BLOCK").unwrap().contains(':'), "지금 블록 종류:글");
+        assert_eq!(st.register.text, "넣은 글", "레지스터");
+        assert!(effects.is_empty(), "클립보드 옵션이 없으면 시스템 클립보드는 그대로");
     }
 
     #[test]
