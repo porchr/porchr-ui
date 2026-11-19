@@ -125,6 +125,9 @@ view.picker_none:
 view.picker_hint:
   en: "↑↓ choose · Enter switch · type to filter · Esc close"
   ko: "↑↓ 고르기 · Enter 바꾸기 · 글자로 거르기 · Esc 닫기"
+view.status_reconnect:
+  en: "%{key} start the core and attach"
+  ko: "%{key} 코어를 띄우고 붙기"
 view.header_disconnected:
   en: "[Disconnected from the core]"
   ko: "[코어와 연결 끊김]"

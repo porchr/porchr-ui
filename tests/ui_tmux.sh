@@ -2240,7 +2240,7 @@ ui "$UF1" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (U-f)"
 # 권한 모드는 claude를 처음 띄울 때 정한다 (ADR-0024): 그전에는 글리프 없이 id부터. 이름이 없으면 이름 칸이 빈다 (id를 두 번 쓰지 않는다)
 wait_hdr "${UF1:0:8} · idle" || fail "머리줄: 세션 id 8자 · 상태: $(header_line)"
-header_line | grep -qE "^◧ uf-here +${UF1:0:8} · idle ◨$" || fail "띄우기 전에는 모드 없이 id부터, 이름 칸은 빈다 (양 끝은 트리·보드 버튼, 로드맵 UP-5a F2): $(header_line)"
+header_line | grep -qE "^◧ uf-here +${UF1:0:8} · idle ◨$" || fail "띄우기 전에는 모드 없이 id부터, 이름 칸은 빈다 (양 끝은 트리·보드 버튼, 로드맵 UP-5a): $(header_line)"
 keys i; text "세션 표시 질문"; keys Enter
 wait_for "$TE" || fail "턴이 끝나야 한다 (U-f)"
 wait_hdr "⏵⏵ auto · ${UF1:0:8} · idle · 제목: 세션 표시 질문" || fail "글리프 + 모드 이름 · 세션 id · 상태 · 이름: $(header_line)"
@@ -2705,7 +2705,7 @@ has "Enter 보내기" || fail "statusline 플러그인의 바닥 안내 줄 (내
 keys C-q; wait_for "\[ui 끝남\]"
 pass "머리줄·바닥 줄은 화면 플러그인: statusline을 끄거나 --no-plugins면 엔진의 최소 상태 한 줄만, 켜져 있으면 폴더·바닥 안내 줄"
 
-# --- 트리·보드 켜기 버튼 (로드맵 UP-5a, 물음 F2): 마우스는 기본으로 켜져 있다. 머리줄 왼쪽 끝 ◧를 누르면 세션 트리, 오른쪽 끝 ◨를 누르면
+# --- 트리·보드 켜기 버튼 (로드맵 UP-5a): 마우스는 기본으로 켜져 있다. 머리줄 왼쪽 끝 ◧를 누르면 세션 트리, 오른쪽 끝 ◨를 누르면
 #     맥락 보드가 열리고 닫힌다 (등록한 tree.toggle·board.toggle을 부른다: 키와 같다, 열면 그 창으로) ---
 click_text() {
   local row col

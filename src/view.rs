@@ -237,7 +237,7 @@ impl crate::layout::Query for AllFocused<'_, '_> {
 /// 그리기 전에 배치를 풀어 Lua 창마다 글 칸 크기를 적는다 (`on_ui("win")`이 그리기 전에 최종 크기를 알린다, `porchr.win.get_view`).
 /// 떠 있는 창은 그 자리, `float_if`로 숨은 붙은 창은 떴을 때의 크기. 배치에 없는 붙은 창은 0
 pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
-    if s.panels.borrow().wins().is_empty() || screen.area() == 0 {
+    if screen.area() == 0 {
         return;
     }
     s.wins.screen = screen;
@@ -263,6 +263,9 @@ pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
         .into_iter()
         .map(|n| (n, placed.iter().find(|p| p.name == n).map(|p| (p.rect.width, p.rect.height)).unwrap_or((0, 0))))
         .collect();
+    if s.panels.borrow().wins().is_empty() {
+        return;
+    }
     let mut rects: Vec<(crate::wins::WinName, Rect, bool)> = placed.iter().filter(|p| !p.name.is_builtin()).map(|p| (p.name, p.rect, p.floating)).collect();
     rects.extend(lua_floats(s, screen, &placed).into_iter().map(|(n, r)| (n, r, true)));
     let mut p = s.panels.borrow_mut();
@@ -1573,7 +1576,7 @@ pub(crate) fn mode_name(mode: &str) -> &str {
 
 /// 최소 상태 한 줄 (로드맵 UP-5a, ADR-0039 최소판): 머리줄 자리를 맡은 화면 플러그인 창이 없을 때 `<세션 id 8자> · <상태> · <권한 모드>`.
 /// 색 없이, bypass만 뒤집어 눈에 띄게. 권한 모드는 에이전트가 알린 것이 먼저, 모르면 porchr가 넘긴 값, 둘 다 모르면 빠진다. 코어와
-/// 끊겼으면 끝에 알린다
+/// 끊겼으면 끝에 알리고 다시 붙는 키를 붙인다
 fn draw_status(f: &mut Frame, area: Rect, s: &UiState) {
     let st = &s.transcript.status;
     let state = st.state.unwrap_or(SessionState::Idle).name();
@@ -1585,6 +1588,10 @@ fn draw_status(f: &mut Frame, area: Rect, s: &UiState) {
     }
     if !s.connected {
         spans.push(Span::raw(format!(" · {}", t!("view.header_disconnected"))));
+        // 다시 붙는 키 (바닥 안내 줄이 없는 최소판에서도 보이게)
+        if let Some(k) = s.key_name(crate::keymap::Action::Reconnect) {
+            spans.push(Span::raw(format!(" · {}", t!("view.status_reconnect", key = k))));
+        }
     }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }

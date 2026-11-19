@@ -105,7 +105,8 @@
 //! - `porchr.win.focus`는 내장 창 이름도 받는다 (그 창이 지금 없으면 대화 창), `cursorline`은 줄 끝까지 칠한다
 //!
 //! 로드맵 UP-5a에서 더한 것 (API 3 그대로, 머리줄·진행 줄·작업 줄·바닥 줄을 화면 묶음 porchr-code의 statusline 플러그인으로 옮기며):
-//! - **상태 읽기** (status_api.rs): `porchr.status()` → 지금 세션의 상태 묶음 `{session_id, agent, cwd, state, in_turn, model, model_name,
+//! - **상태 읽기** (status_api.rs): 세션 상태의 원본은 `porchr.status()`다. `porchr.state()`에 남은 같은 이름 칸은 옛 모양 그대로다
+//!   (`permission_mode`는 아직 모르면 porchr가 넘긴 값으로 채운 것, `rate_limit`은 `{five_hour, seven_day}`). `porchr.status()` → 지금 세션의 상태 묶음 `{session_id, agent, cwd, state, in_turn, model, model_name,
 //!   context(0~1), effort, permission_mode(에이전트가 알린 것), requested_mode(porchr가 넘긴 것), rate_limit(이 세션이 받은 한도
 //!   `{ts, windows}`), turn(`{started, seconds, chars, doing = "thinking"|"writing"|"tool", tool}`, 턴이 아니면 nil), asks(`{kind =
 //!   "permission"|"plan"|"question", count}`), waiting_others, mcp_pending, background_tasks(`{task_id, parent_task_id, task_type,
@@ -435,6 +436,8 @@ struct Registry {
     ui_handlers: Vec<(String, RegistryKey)>,
     /// 키맵이 바뀌었다 (안내 문구와 키맵 목록을 다시 만든다)
     changed: bool,
+    /// 키맵·동작이 바뀐 수 (바뀔 때마다 는다: `porchr.keymap.hints()`를 다시 만들 때)
+    generation: u64,
     /// 지금 읽는 플러그인 (차례 번호)
     loading: Option<usize>,
     /// 플러그인이 등록한 동작 (`porchr.action.register`): 키맵·`porchr.action`·버튼이 엔진 동작보다 먼저 찾는다
@@ -671,6 +674,8 @@ pub struct PluginHost {
     pushed_sessions: RefCell<Option<u64>>,
     /// `porchr.board()`·`board_sections()`를 만든 때의 보드 지문 (바뀌었을 때만 다시, 로드맵 UP-4)
     pushed_board: RefCell<Option<u64>>,
+    /// `porchr.keymap.hints()`를 만든 때의 (모드, 포커스, 키맵 수, 모드 수, 키맵 판) (로드맵 UP-5a)
+    pushed_hints: RefCell<Option<(Option<String>, WinName, usize, usize, u64)>>,
     /// 읽은 플러그인 이름 (알림용)
     pub loaded: Vec<String>,
     /// `porchr.opt.theme`, `porchr.opt.icons` (main.rs가 설정 파일 다음으로 본다)
@@ -833,6 +838,7 @@ impl PluginHost {
                     r.handlers.truncate(handlers);
                     r.ui_handlers.truncate(ui_handlers);
                     r.changed = true;
+                    r.generation += 1;
                     drop(r);
                     cmds.borrow_mut().truncate(ncmds);
                     match (&opt_ref, &opt_saved) {
@@ -961,6 +967,7 @@ impl PluginHost {
             pushed_turns: RefCell::new(None),
             pushed_sessions: RefCell::new(None),
             pushed_board: RefCell::new(None),
+            pushed_hints: RefCell::new(None),
             loaded,
             theme,
             icons,
@@ -2157,10 +2164,15 @@ impl PluginHost {
             if let Ok(v) = self.to_lua(&crate::status_api::usage(st)) {
                 let _ = p.set("_usage", v);
             }
-            // porchr.keymap.hints(): 지금 모드에서 지금 창에 묶인 키 안내 (바닥 안내 줄). 키를 묶은 플러그인이 없으면 nil (내장 키맵)
-            let hints = self.has_keys().then(|| self.hints(st.focus));
-            if let Ok(v) = self.to_lua(&json!(hints)) {
-                let _ = p.set("_hints", v);
+            // porchr.keymap.hints(): 지금 모드에서 지금 창에 묶인 키 안내 (바닥 안내 줄). 키를 묶은 플러그인이 없으면 nil (내장 키맵).
+            // (모드, 포커스, 키맵)이 바뀌었을 때만 다시 만든다 (키·이벤트·타이머마다 Lua를 부를 때 쓰지 않는 글을 만들지 않게)
+            let key = { let r = self.reg.borrow(); (self.mode.clone(), st.focus, r.maps.len(), r.modes.len(), r.generation) };
+            if self.pushed_hints.borrow().as_ref() != Some(&key) {
+                let hints = self.has_keys().then(|| self.hints(st.focus));
+                if let Ok(v) = self.to_lua(&json!(hints)) {
+                    let _ = p.set("_hints", v);
+                    *self.pushed_hints.borrow_mut() = Some(key);
+                }
             }
             // porchr.theme.list(): 쓸 수 있는 테마 (고르기 창 차례). 목록이 바뀌었을 때만 다시 만든다
             if !self.pushed_themes.borrow().as_ref().is_some_and(|t| std::sync::Arc::ptr_eq(t, &st.themes)) {
@@ -2805,6 +2817,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                     let owner = r.loading;
                     r.maps.push(Mapping { mode, keys: keys.clone(), binding, desc: desc.clone(), win, hidden, menu, owner });
                     r.changed = true;
+                    r.generation += 1;
                 }
                 Ok(())
             })?,
@@ -2841,9 +2854,10 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                 if !builtin {
                     return Ok(None);
                 }
-                // 엔진 동작은 안내 글의 키 이름과 같게: 내장 키맵의 전역 키 (답 창은 Tab으로 돌아서 간다, 로드맵 UP-5a 진행 줄)
-                if let Some(a) = Action::from_name(&name) {
-                    return Ok(crate::keymap::builtin_key_names().into_iter().find(|(x, _)| *x == a).map(|(_, k)| k));
+                // 엔진 동작은 안내 글의 키 이름과 같게: 내장 키맵의 전역 키 (답 창은 Tab으로 돌아서 간다, 로드맵 UP-5a 진행 줄).
+                // 전역 키가 없는 동작(창 안 키만 있는 것)은 내장 키맵에서 처음 묶은 키
+                if let Some(k) = Action::from_name(&name).and_then(|a| crate::keymap::builtin_key_names().into_iter().find(|(x, _)| *x == a).map(|(_, k)| k)) {
+                    return Ok(Some(k));
                 }
                 Ok(crate::keymap::BUILTIN.iter().find(|(_, _, a)| a.name() == name).map(|(_, k, _)| k.to_string()))
             })?,
@@ -2902,6 +2916,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                 }
                 r.actions.push(LuaAction { name, func, desc, count, owner });
                 r.changed = true;
+                r.generation += 1;
                 Ok(())
             })?,
         )?;
@@ -4933,7 +4948,7 @@ error('x')
                 STATE = tostring(s.state) .. "|" .. tostring(s.in_turn) .. "|" .. tostring(s.asks and s.asks.kind) .. "|" .. tostring(s.turn and s.turn.doing)
                 USAGE = u and (u.ts .. "|" .. u.windows[1].name .. "=" .. u.windows[1].utilization) or "nil"
                 HINTS = tostring(porchr.keymap.hints())
-                STOP = tostring(porchr.keymap.lookup("agent.cancel")) .. "|" .. tostring(porchr.keymap.lookup("ask.focus"))
+                STOP = tostring(porchr.keymap.lookup("agent.cancel")) .. "|" .. tostring(porchr.keymap.lookup("ask.focus")) .. "|" .. tostring(porchr.keymap.lookup("prompt.submit"))
             end
         "##).unwrap();
         let mut st = UiState::new("s".into(), "/".into(), None);
@@ -4956,7 +4971,7 @@ error('x')
         assert_eq!(gs(&h, "STATE"), "awaiting_permission|true|permission|tool");
         assert_eq!(gs(&h, "USAGE"), "9000|five_hour=0.4");
         assert_eq!(gs(&h, "HINTS"), "nil", "키를 묶은 플러그인이 없으면 nil (내장 키맵 안내)");
-        assert_eq!(gs(&h, "STOP"), "Ctrl+X|Tab", "엔진 동작은 안내 글의 키 이름 (답 창은 Tab)");
+        assert_eq!(gs(&h, "STOP"), "Ctrl+X|Tab|Enter", "엔진 동작은 안내 글의 키 이름 (답 창은 Tab), 전역 키가 없으면 창 안 내장 키");
     }
 
     #[test]

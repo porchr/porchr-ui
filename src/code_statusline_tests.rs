@@ -42,9 +42,9 @@ struct S {
 }
 
 impl S {
-    /// 머리줄 양 끝 버튼(F2)은 끄고 본다: 옮겨 온 머리줄 시험은 버튼이 없던 때의 줄이다 (버튼은 `buttons_at_both_ends_of_the_header`)
+    /// 머리줄 양 끝 트리·보드 버튼은 끄고 본다: 옮겨 온 머리줄 시험은 버튼이 없던 때의 줄이다 (버튼은 `buttons_at_both_ends_of_the_header`)
     fn new(nvim: bool, st: UiState) -> S {
-        let mut s = S::with_buttons(nvim, st);
+        let s = S::with_buttons(nvim, st);
         s.h.lua.load("porchr.opt.header_buttons = false").exec().unwrap();
         s
     }
@@ -534,7 +534,7 @@ fn engine_status_line_without_the_plugin() {
     s.transcript.status.permission_mode = Some("default".into());
     s.connected = false;
     let scr = crate::view::screen(&mut s, 100, 20);
-    assert!(scr.contains("9da9b80e · idle · manual · [코어와 연결 끊김]"), "{scr}");
+    assert!(scr.contains("9da9b80e · idle · manual · [코어와 연결 끊김] · Ctrl+R 코어를 띄우고 붙기"), "끊기면 다시 붙는 키도 (바닥 안내 줄이 없다)\n{scr}");
     s.transcript.status.permission_mode = Some("bypassPermissions".into());
     let mut t = Terminal::new(TestBackend::new(100, 20)).unwrap();
     t.draw(|f| crate::view::draw(f, &mut s)).unwrap();
@@ -607,7 +607,7 @@ fn search_result_on_the_header() {
     assert!(!header_of(&s.screen(100, 20), "9da9b80e").1.contains("alpha"), "칠하기를 끄면 없다");
 }
 
-/// 머리줄 양 끝의 세션 트리·맥락 보드 켜기 버튼 (F2): ◧ ◨, 열려 있으면 다른 색, 누르면 tree.toggle·board.toggle. 버튼 칸만큼 가운데가 좁다
+/// 머리줄 양 끝의 세션 트리·맥락 보드 켜기 버튼: ◧ ◨, 열려 있으면 다른 색, 누르면 tree.toggle·board.toggle. 버튼 칸만큼 가운데가 좁다
 #[test]
 fn buttons_at_both_ends_of_the_header() {
     let mut s = S::with_buttons(false, state_with("multiturn", false));
