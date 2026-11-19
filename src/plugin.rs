@@ -1518,6 +1518,9 @@ impl PluginHost {
         // `keys_first` 창(답 창, 로드맵 UP-6a)도 그 창의 키맵을 먼저 보고, 묶지 않은 키는 삼키지 않고 아래 보통 차례로
         let f = st.focus;
         let panel = self.panels.borrow().win(f).map(|w| (w.cfg.modal, w.prompt.is_some(), w.cfg.keys_first)).filter(|(m, p, k)| *m || *p || *k).map(|(m, p, _)| (m, p));
+        // `keys_first` 창(modal·글 받는 줄 없이)에서 보통 차례가 시작한 묶음(leader 등)을 이어 누르는 중이면 그 차례로 잇는다 (`Space e`)
+        let regular_pending = !self.pending_keys.is_empty() && self.panel_keys.len() != self.pending_keys.len();
+        let panel = panel.filter(|(m, p)| *m || *p || !regular_pending);
         if let Some((modal, prompt)) = panel {
             if let Some(effects) = self.panel_key(key, st, f, modal, prompt) {
                 return effects;

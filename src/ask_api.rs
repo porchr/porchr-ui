@@ -116,6 +116,8 @@ fn one(st: &UiState, a: &Ask) -> Value {
                 let now = st.gate_file.as_ref().filter(|(fp, _)| fp == g.report_path).map(|(_, t)| t.clone());
                 let changed = now.as_ref().is_some_and(|t| t.trim_end() != asked.trim_end());
                 v["report_path"] = json!(g.report_path);
+                // 보이는 자리 (홈 폴더는 ~)
+                v["report_path_short"] = json!(crate::view::home_short(g.report_path));
                 v["report"] = json!(if changed { now.unwrap_or_default() } else { asked });
                 v["report_changed"] = json!(changed);
                 v["edit_option_id"] = json!(crate::model::FLOW_GATE_EDIT);
