@@ -2089,7 +2089,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                     let same = |m: &Mapping| m.mode == mode && m.keys == keys && m.win == win && m.menu == menu;
                     // 읽는 동안 앞 플러그인의 묶음을 덮으면 남겨 둔다 (이 플러그인이 고장 나면 되살린다)
                     if let Some(i) = r.loading {
-                        let (gone, keep): (Vec<Mapping>, Vec<Mapping>) = std::mem::take(&mut r.maps).into_iter().partition(|m| same(m));
+                        let (gone, keep): (Vec<Mapping>, Vec<Mapping>) = std::mem::take(&mut r.maps).into_iter().partition(same);
                         r.maps = keep;
                         r.replaced_maps.extend(gone.into_iter().filter(|m| m.owner != Some(i)));
                     } else {

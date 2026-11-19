@@ -630,7 +630,9 @@ mod tests {
         (lua, panels)
     }
 
-    fn lua_cmds() -> (Lua, Rc<RefCell<Panels>>, Rc<RefCell<Vec<Cmd>>>) {
+    type Shared = (Lua, Rc<RefCell<Panels>>, Rc<RefCell<Vec<Cmd>>>);
+
+    fn lua_cmds() -> Shared {
         let lua = Lua::new();
         let panels = Rc::new(RefCell::new(Panels::default()));
         let cmds = Rc::new(RefCell::new(vec![]));
