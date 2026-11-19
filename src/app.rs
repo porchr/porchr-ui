@@ -354,6 +354,43 @@ impl App {
         }
     }
 
+    /// 마우스를 받나 (`porchr.opt.mouse`, 기본 true. 플러그인이 없어도 켠다)
+    pub fn mouse_wanted(&self) -> bool {
+        self.plugin.as_ref().is_none_or(|p| p.mouse)
+    }
+
+    /// 마우스 (로드맵 UP-2b, 2-8): 왼쪽 단추 누르기는 누른 창으로 포커스·버튼·`on_click`, 휠은 그 창을 넘긴다. 맨 위 창부터 찾는다.
+    /// 옮기는 동안의 내장 떠 있는 창이 열려 있으면 받지 않는다. 대화 창·입력창 안의 글자 커서·끌어 고르기는 아직 없다 (porchr-ui#11)
+    pub fn handle_mouse(&mut self, ev: &ratatui::crossterm::event::MouseEvent) -> Vec<Effect> {
+        use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+        if !self.mouse_wanted() || self.state.overlay_open() {
+            return vec![];
+        }
+        let at = ratatui::layout::Position::new(ev.column, ev.row);
+        let Some(win) = self.state.mouse_wins.iter().rev().find(|(_, r)| r.contains(at)).map(|(n, _)| *n) else { return vec![] };
+        match ev.kind {
+            MouseEventKind::Down(MouseButton::Left) if !win.is_builtin() => match self.plugin.as_mut() {
+                Some(p) => p.mouse_click(&mut self.state, win, ev.column, ev.row),
+                None => vec![],
+            },
+            MouseEventKind::Down(MouseButton::Left) => {
+                if self.state.usable(win) == win {
+                    self.state.set_focus(win);
+                }
+                vec![]
+            }
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+                let down = ev.kind == MouseEventKind::ScrollDown;
+                match self.plugin.as_mut() {
+                    Some(p) if !win.is_builtin() => p.mouse_scroll(win, down),
+                    _ => self.state.wheel(win, down),
+                }
+                vec![]
+            }
+            _ => vec![],
+        }
+    }
+
     /// 붙여 넣은 글을 포커스 창의 글 받는 줄로 (플러그인의 Lua 창, 플러그인 API 3). 글 받는 줄이 없으면 None
     pub fn prompt_paste(&mut self, text: &str) -> Option<Vec<Effect>> {
         self.plugin.as_mut()?.prompt_paste(&mut self.state, text)
@@ -380,7 +417,7 @@ impl App {
         let plugin = self.plugin.as_ref().and_then(|p| p.deadline(&self.state));
         let spin = self.state.spinning().then(crate::icons::spinner_deadline);
         let docs = self.state.completion.as_ref().and_then(|m| m.docs_deadline());
-        [plugin, self.state.body.flash_deadline(), spin, docs, self.state.search_all.deadline(), self.state.file_ask_deadline()].into_iter().flatten().min()
+        [plugin, self.state.body.flash_deadline(), spin, docs, self.state.search_all.deadline(), self.state.file_ask_deadline(), self.state.anim_due].into_iter().flatten().min()
     }
 
     /// 깨어났을 때 할 일. 세션 찾기 창이 물을 때가 되었으면 묻는다

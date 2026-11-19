@@ -13,18 +13,66 @@ use ratatui::style::Style;
 use std::collections::BTreeMap;
 
 /// 줄 조각: 글과 이름표(`"TreeFolder"`) 또는 꾸밈 (`{ fg = "#89b4fa", bold = true }`). 이름표는 그릴 때 테마로 푼다
-/// (모르는 이름은 꾸밈 없이. 플러그인이 정하는 이름표 `porchr.hl.set`은 UP-2b)
+/// (엔진·테마·`porchr.hl.set` 이름표, 모르는 이름은 꾸밈 없이). 더 붙일 것 (로드맵 UP-2b, 2-2): `click`(버튼), `anim`(도는 글), `link`(OSC 8)
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Chunk {
     pub text: String,
     pub hl: Option<String>,
     pub style: Style,
+    /// 누르면 부르는 것 (`click = "동작 이름" | fn`)
+    pub click: Option<Click>,
+    /// 도는 글 (`anim = { frames = {…}, ms = 120 }`): 엔진이 시각으로 칸을 고르고, 화면에 있는 동안만 깨어난다. 글 대신 그린다
+    pub anim: Option<Anim>,
+    /// 하이퍼링크 (`link = "https://…"`, http(s)만): 대화 창 링크와 같은 OSC 8
+    pub link: Option<String>,
+}
+
+/// 버튼이 부르는 것: 동작 이름(등록한 Lua 동작이나 엔진 동작, 누를 때 푼다) 또는 Lua 함수(`fn(ev)`)
+#[derive(Debug, Clone)]
+pub enum Click {
+    Action(String),
+    Lua(std::rc::Rc<RegistryKey>),
+}
+
+impl PartialEq for Click {
+    fn eq(&self, o: &Self) -> bool {
+        match (self, o) {
+            (Click::Action(a), Click::Action(b)) => a == b,
+            (Click::Lua(a), Click::Lua(b)) => std::rc::Rc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Anim {
+    pub frames: Vec<String>,
+    pub ms: u64,
+}
+
+impl Anim {
+    /// 지금 칸 (모든 도는 글이 같은 시각으로 돈다: 엔진의 도는 아이콘과 같은 시작)
+    pub fn frame(&self) -> &str {
+        let i = crate::icons::tick(self.ms) % self.frames.len().max(1);
+        self.frames.get(i).map(String::as_str).unwrap_or("")
+    }
 }
 
 impl Chunk {
     pub fn plain(text: impl Into<String>) -> Chunk {
         Chunk { text: text.into(), ..Default::default() }
     }
+}
+
+/// 마지막 그림에서 Lua 창의 화면 줄 하나 (마우스 누르기로 줄·조각을 찾는다): 창, 화면 줄, 버퍼 줄, 조각마다 (시작 칸, 끝 칸, 조각 번호)
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClickRow {
+    pub win: WinName,
+    pub y: u16,
+    /// 글 칸의 왼쪽 끝 (누른 칸의 `col`은 여기부터)
+    pub x: u16,
+    pub line: usize,
+    pub chunks: Vec<(u16, u16, usize)>,
 }
 
 /// 버퍼의 줄 하나: 조각들과 플러그인이 붙인 값(`data`: 아무 Lua 값, 엔진은 들고만 있다)
@@ -219,6 +267,8 @@ pub struct PWin {
     pub placed: Option<bool>,
     /// `relative = "cursor"` 떠 있는 창의 기준 자리: 처음 놓을 때의 터미널 커서로 정해 두고 움직이지 않는다 (검토 R3)
     pub cursor_anchor: Option<(u16, u16)>,
+    /// 창을 누르면 (`on_click = fn(ev)`, 누른 조각에 `click`이 없을 때)
+    pub on_click: Option<std::rc::Rc<RegistryKey>>,
     /// 연 플러그인 (읽는 동안만 안다)
     owner: Option<usize>,
 }
@@ -295,7 +345,7 @@ impl Panels {
         }
         self.next_win += 1;
         self.layout_dirty = true;
-        self.wins.push(PWin { id: self.next_win, name: n, buf, cfg, cursor: 0, hidden: false, prompt, view: WinView::default(), term_cursor: None, placed: None, cursor_anchor: None, owner: self.loading });
+        self.wins.push(PWin { id: self.next_win, name: n, buf, cfg, cursor: 0, hidden: false, prompt, view: WinView::default(), term_cursor: None, placed: None, cursor_anchor: None, on_click: None, owner: self.loading });
         Ok(self.next_win)
     }
 

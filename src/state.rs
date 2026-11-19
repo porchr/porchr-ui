@@ -248,6 +248,12 @@ pub struct UiState {
     pub panels: std::rc::Rc<std::cell::RefCell<crate::panel::Panels>>,
     /// 대화 창 링크의 OSC 8 (로드맵 U-h): 켰으면 view가 그린 프레임의 링크 칸을 여기 적고 백엔드가 읽는다 (hyperlink.rs)
     pub hyperlinks: Option<crate::hyperlink::Shared>,
+    /// 마지막 그림의 Lua 창 화면 줄 (마우스 누르기로 줄·조각을 찾는다, 로드맵 UP-2b)
+    pub click_rows: Vec<crate::panel::ClickRow>,
+    /// 마지막 그림의 창 자리 (그린 차례: 뒤가 위. 마우스가 누른 창을 찾는다)
+    pub mouse_wins: Vec<(WinName, ratatui::layout::Rect)>,
+    /// 화면에 보이는 도는 글(`anim`)의 다음 칸 때 (그때 깨어나 다시 그린다)
+    pub anim_due: Option<Instant>,
     /// 대화 창을 그릴 때 남긴 링크 칸과 그때의 칸 (그 뒤 떠 있는 창이 덮은 칸은 빼고 적는다, view.rs)
     pub link_cells: Vec<((u16, u16), std::sync::Arc<crate::hyperlink::LinkKey>, ratatui::buffer::Cell)>,
     /// 그린 Markdown (블록 위치 → 글 길이, 폭, 줄). 글이 길어지거나 폭이 바뀌면 다시 그린다 (view.rs)
@@ -387,6 +393,9 @@ impl UiState {
             gate_file: None,
             ask_settle: SETTLE,
             md_cache: Default::default(),
+            click_rows: vec![],
+            mouse_wins: vec![],
+            anim_due: None,
             theme_gen: crate::theme::generation(),
             sessions: Sessions::default(),
             picker: None,
@@ -894,6 +903,40 @@ impl UiState {
     }
 
     /// 떠 있는 창(확인 창, 목록 창, 고르기 창, 세션 찾기 창)이 열려 있으면 먼저 받는 키 (모든 키)
+    /// 옮기는 동안의 내장 떠 있는 창(모든 키를 먼저 받는 창)이 열려 있나: 그동안은 마우스를 받지 않는다
+    pub fn overlay_open(&self) -> bool {
+        self.setup.open
+            || self.cmdline.is_some()
+            || self.search_all.open
+            || self.board_edit.is_some()
+            || self.rename.is_some()
+            || self.confirm.is_some()
+            || self.list.is_some()
+            || self.folder_pick.is_some()
+            || self.adopt.is_some()
+            || self.picker.is_some()
+    }
+
+    /// 마우스 휠: 대화 창·트리·보드 (Lua 창은 플러그인 호스트가). 대화 창은 본문 버퍼면 세 줄, 내장 키맵이면 블록 하나
+    pub fn wheel(&mut self, win: WinName, down: bool) {
+        match win {
+            WinName::TRANSCRIPT if self.vi_normal => {
+                let c = if down { crate::edit::Cmd::ScrollLineDown } else { crate::edit::Cmd::ScrollLineUp };
+                self.scroll_body(c, Some(3));
+            }
+            WinName::TRANSCRIPT => {
+                let _ = self.handle(if down { Action::BlockNext } else { Action::BlockPrev });
+            }
+            WinName::TREE => {
+                let _ = self.handle_n(if down { Action::TreeDown } else { Action::TreeUp }, Some(3));
+            }
+            WinName::BOARD => {
+                let _ = self.handle_n(if down { Action::BoardDown } else { Action::BoardUp }, Some(3));
+            }
+            _ => {}
+        }
+    }
+
     pub fn overlay_key(&mut self, key: &KeyEvent) -> Option<Vec<Effect>> {
         // 처음 실행 창이 맨 먼저 (켤 때 다른 것보다 먼저 뜬다)
         if self.setup.open {

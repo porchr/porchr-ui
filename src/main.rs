@@ -256,11 +256,15 @@ async fn main() -> Result<()> {
     // modifyOtherKeys 1 (termkeys.rs). 둘 다 안 되는 터미널이면 Alt+Enter를 쓴다
     let keys = termkeys::KeyMode::pick(matches!(supports_keyboard_enhancement(), Ok(true)));
     let _ = execute!(out, keys.enable());
+    // 마우스 (porchr.opt.mouse, 기본 켬, ADR-0039): 누르기·끌기와 SGR 좌표만 (움직임은 받지 않는다: 움직일 때마다 다시 그리지 않게)
+    let mouse = app.mouse_wanted();
+    mouse_mode(mouse);
     // 패닉하면 ratatui 훅(raw 모드·대체 화면)보다 먼저 끈다. modifyOtherKeys는 tmux 창에 남아서, 끄지 않으면
     // 같은 창의 셸에 Shift+Enter가 `[27;2;13~`로 찍힌다 (검토 R1)
     let ratatui_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = execute!(std::io::stdout(), keys.disable());
+        mouse_mode(false);
         ratatui_hook(info);
     }));
     let (mut keylog, keylog_err) = keylog::KeyLog::from_env();
@@ -278,6 +282,7 @@ async fn main() -> Result<()> {
     ));
     let result = run(&mut terminal, &mut app, notes, &mut keylog, keys).await;
     let _ = execute!(out, keys.disable());
+    mouse_mode(false);
     let _ = execute!(out, SetCursorStyle::DefaultUserShape);
     let _ = execute!(out, DisableBracketedPaste);
     ratatui::restore();
@@ -286,6 +291,14 @@ async fn main() -> Result<()> {
         println!("{}", t!("main.closed", id = id));
     }
     result
+}
+
+/// 터미널 마우스 보고를 켜고 끈다: 누르기(1000)·끌기(1002)·SGR 좌표(1006). 끌 때는 늘 보낸다 (켜지 않았어도 해가 없다)
+fn mouse_mode(on: bool) {
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let _ = out.write_all(if on { b"\x1b[?1000h\x1b[?1002h\x1b[?1006h" } else { b"\x1b[?1006l\x1b[?1002l\x1b[?1000l" });
+    let _ = out.flush();
 }
 
 /// 쓸 수 있는 테마들과 처음 테마 이름(없으면 테마 없이), 아이콘 세트 이름. 알릴 것은 `notices`에 넣는다.
@@ -446,6 +459,12 @@ async fn run(
                             After::Continue => {}
                         }
                     }
+                    TermEvent::Mouse(m) => {
+                        let effects = app.handle_mouse(&m);
+                        if let After::Quit = apply(app, effects, &mut notes).await {
+                            return Ok(());
+                        }
+                    }
                     TermEvent::Paste(text) => {
                         // 처음 실행 창이 열려 있으면 붙여 넣은 글은 버린다 (뒤의 입력창으로 가지 않게).
                         // 옮기는 동안의 내장 떠 있는 창 → 포커스 창의 글 받는 줄(플러그인 Lua 창) → 답 창 → 입력창 (키 차례 2-6과 같다)
@@ -575,6 +594,7 @@ async fn external_editor(
     reader.pause().await;
     let mut out = std::io::stdout();
     let _ = execute!(out, keys.disable(), DisableBracketedPaste, SetCursorStyle::DefaultUserShape);
+    mouse_mode(false);
     ratatui::restore();
     let status = match editor::shell_command(&editor, &path).kill_on_drop(true).spawn() {
         Ok(mut child) => {
@@ -601,6 +621,7 @@ async fn external_editor(
     ratatui::crossterm::terminal::enable_raw_mode()?;
     execute!(out, ratatui::crossterm::terminal::EnterAlternateScreen, EnableBracketedPaste)?;
     let _ = execute!(out, keys.enable());
+    mouse_mode(app.mouse_wanted());
     terminal.clear()?;
     reader.resume();
     let Some((status, later)) = status else {

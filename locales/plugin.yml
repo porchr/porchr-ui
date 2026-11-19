@@ -108,3 +108,6 @@ plugin.unknown_modifier:
 plugin.unknown_key:
   en: "Unknown key name: <%{key}>"
   ko: "모르는 키 이름: <%{key}>"
+plugin.unknown_action_clicked:
+  en: "The button calls an action that doesn't exist: %{name}"
+  ko: "버튼이 없는 동작을 부른다: %{name}"

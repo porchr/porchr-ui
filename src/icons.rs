@@ -227,6 +227,21 @@ pub fn spinner_deadline() -> Instant {
     start() + Duration::from_millis(next as u64)
 }
 
+/// 도는 글(플러그인 조각의 `anim`)의 지금 칸 번호: `ms`마다 하나씩 (도는 아이콘과 같은 시작. 시험은 0에 멈춰 둔다)
+pub fn tick(ms: u64) -> usize {
+    if FROZEN.with(|f| f.get()).is_some() {
+        return 0;
+    }
+    (start().elapsed().as_millis() / ms.max(1) as u128) as usize
+}
+
+/// 도는 글의 다음 칸 때
+pub fn tick_deadline(ms: u64) -> Instant {
+    let step = ms.max(1) as u128;
+    let next = (start().elapsed().as_millis() / step + 1) * step;
+    start() + Duration::from_millis(next as u64)
+}
+
 #[cfg(test)]
 pub fn freeze_spinner(at: Option<usize>) {
     FROZEN.with(|f| f.set(at));

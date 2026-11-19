@@ -1,7 +1,7 @@
 //! 플러그인 API 3의 패널 쪽 Lua 함수 (로드맵 UP-2a2, ADR-0039): `porchr.buf`·`porchr.str`. 저장소는 panel.rs.
 //! 이 함수들은 저장소를 바로 바꾼다 (그래서 Lua가 바로 읽어도 맞다). UI 상태를 바꾸는 일은 plugin.rs의 `Cmd`로 쌓는다.
 
-use crate::panel::{Anchor, Border, Chunk, CursorMode, Dim, Float, PLine, Panels, Prompt, Relative, TitlePos, WinCfg};
+use crate::panel::{Anchor, Anim, Border, Chunk, Click, CursorMode, Dim, Float, PLine, Panels, Prompt, Relative, TitlePos, WinCfg};
 use crate::plugin::Cmd;
 use crate::wins::WinName;
 use mlua::{Function, Lua, Table, Value as LuaValue};
@@ -43,8 +43,8 @@ pub fn style_from(t: &Table) -> mlua::Result<Style> {
     Ok(st)
 }
 
-/// 조각 하나: `"글"` 또는 `{ "글", "이름표" | 꾸밈 표 }`
-pub fn chunk_from(v: LuaValue) -> mlua::Result<Chunk> {
+/// 조각 하나: `"글"` 또는 `{ "글", "이름표" | 꾸밈 표, click = "동작" | fn, anim = { frames, ms }, link = "https://…" }`
+pub fn chunk_from(lua: &Lua, v: LuaValue) -> mlua::Result<Chunk> {
     match v {
         LuaValue::String(s) => Ok(Chunk::plain(s.to_string_lossy())),
         LuaValue::Table(t) => {
@@ -56,6 +56,24 @@ pub fn chunk_from(v: LuaValue) -> mlua::Result<Chunk> {
                 LuaValue::Table(s) => c.style = style_from(&s)?,
                 other => return Err(rt(t!("panel.bad_chunk", kind = other.type_name()))),
             }
+            c.click = match t.get::<LuaValue>("click")? {
+                LuaValue::Nil => None,
+                LuaValue::String(a) if !a.to_string_lossy().is_empty() => Some(Click::Action(a.to_string_lossy())),
+                LuaValue::Function(f) => Some(Click::Lua(Rc::new(lua.create_registry_value(f)?))),
+                other => return Err(rt(t!("panel.bad_value", key = "click", value = other.type_name()))),
+            };
+            c.anim = match t.get::<Option<Table>>("anim")? {
+                None => None,
+                Some(a) => {
+                    let frames: Vec<String> = a.get::<Option<Table>>("frames")?.map(|f| f.sequence_values::<String>().collect()).transpose()?.unwrap_or_default();
+                    let ms = a.get::<Option<u64>>("ms")?.unwrap_or(120).clamp(16, 60_000);
+                    if frames.is_empty() {
+                        return Err(rt(t!("panel.bad_value", key = "anim.frames", value = "{}")));
+                    }
+                    Some(Anim { frames, ms })
+                }
+            };
+            c.link = t.get::<Option<String>>("link")?.filter(|u| u.starts_with("https://") || u.starts_with("http://"));
             Ok(c)
         }
         other => Err(rt(t!("panel.bad_chunk", kind = other.type_name()))),
@@ -63,11 +81,11 @@ pub fn chunk_from(v: LuaValue) -> mlua::Result<Chunk> {
 }
 
 /// 조각 목록: `"글"` 또는 `{ 조각, … }` (창 제목·바닥 글·글 받는 줄 머리)
-pub fn chunks_from(v: LuaValue) -> mlua::Result<Vec<Chunk>> {
+pub fn chunks_from(lua: &Lua, v: LuaValue) -> mlua::Result<Vec<Chunk>> {
     match v {
         LuaValue::Nil => Ok(vec![]),
         LuaValue::String(s) => Ok(vec![Chunk::plain(s.to_string_lossy())]),
-        LuaValue::Table(t) => t.sequence_values::<LuaValue>().map(|c| chunk_from(c?)).collect(),
+        LuaValue::Table(t) => t.sequence_values::<LuaValue>().map(|c| chunk_from(lua, c?)).collect(),
         other => Err(rt(t!("panel.bad_chunk", kind = other.type_name()))),
     }
 }
@@ -77,7 +95,7 @@ fn line_from(lua: &Lua, v: LuaValue) -> mlua::Result<PLine> {
     match v {
         LuaValue::String(s) => Ok(PLine { chunks: vec![Chunk::plain(s.to_string_lossy())], data: None }),
         LuaValue::Table(t) => {
-            let chunks = t.clone().sequence_values::<LuaValue>().map(|c| chunk_from(c?)).collect::<mlua::Result<_>>()?;
+            let chunks = t.clone().sequence_values::<LuaValue>().map(|c| chunk_from(lua, c?)).collect::<mlua::Result<_>>()?;
             let data = match t.get::<LuaValue>("data")? {
                 LuaValue::Nil => None,
                 d => Some(lua.create_registry_value(d)?),
@@ -190,7 +208,7 @@ fn prompt_from(lua: &Lua, t: &Table) -> mlua::Result<Prompt> {
     let func = |k: &str| -> mlua::Result<Option<mlua::RegistryKey>> { t.get::<Option<Function>>(k)?.map(|f| lua.create_registry_value(f)).transpose() };
     Ok(Prompt {
         input,
-        prefix: chunks_from(t.get::<LuaValue>("prefix")?)?,
+        prefix: chunks_from(lua, t.get::<LuaValue>("prefix")?)?,
         bottom: t.get::<Option<i64>>("row")?.is_some_and(|r| r < 0),
         multiline: t.get::<Option<bool>>("multiline")?.unwrap_or(false),
         on_change: func("on_change")?,
@@ -211,10 +229,10 @@ fn apply_cfg(lua: &Lua, cfg: &mut WinCfg, t: &Table) -> mlua::Result<Option<Opti
         v => cfg.border = border_from(v)?,
     }
     if t.contains_key("title")? {
-        cfg.title = chunks_from(t.get("title")?)?;
+        cfg.title = chunks_from(lua, t.get("title")?)?;
     }
     if t.contains_key("footer")? {
-        cfg.footer = chunks_from(t.get("footer")?)?;
+        cfg.footer = chunks_from(lua, t.get("footer")?)?;
     }
     if let Some(p) = pos_from(t.get("title_pos")?, "title_pos")? {
         cfg.title_pos = p;
@@ -404,7 +422,13 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
                 let mut cfg = WinCfg::default();
                 let prompt = apply_cfg(lua, &mut cfg, &opts)?.flatten();
                 let enter = opts.get::<Option<bool>>("enter")?.unwrap_or(false) && cfg.focusable;
+                let on_click = opts.get::<Option<Function>>("on_click")?.map(|f| lua.create_registry_value(f)).transpose()?;
                 let id = p.borrow_mut().win_open(&name, b, cfg, prompt).map_err(rt)?;
+                if let Some(k) = on_click {
+                    if let Some(x) = p.borrow_mut().win_mut(WinName::intern(&name)) {
+                        x.on_click = Some(Rc::new(k));
+                    }
+                }
                 if enter {
                     c.borrow_mut().push(Cmd::Focus(WinName::intern(&name)));
                 }
@@ -420,6 +444,12 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
                 let n = win_ref(&p.borrow(), &w)?;
                 let mut cfg = p.borrow().win(n).map(|x| x.cfg.clone()).unwrap_or_default();
                 let prompt = apply_cfg(lua, &mut cfg, &opts)?;
+                let on_click = match opts.get::<LuaValue>("on_click")? {
+                    LuaValue::Nil => None,
+                    LuaValue::Boolean(false) => Some(None),
+                    LuaValue::Function(f) => Some(Some(Rc::new(lua.create_registry_value(f)?))),
+                    other => return Err(rt(t!("panel.bad_value", key = "on_click", value = other.type_name()))),
+                };
                 let mut pb = p.borrow_mut();
                 let x = pb.win_mut(n).ok_or_else(|| rt(t!("panel.no_win", win = n.name())))?;
                 let lost_focus = x.cfg.focusable && !cfg.focusable;
@@ -430,6 +460,9 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
                 x.placed = None;
                 if let Some(pr) = prompt {
                     x.prompt = pr;
+                }
+                if let Some(oc) = on_click {
+                    x.on_click = oc;
                 }
                 pb.layout_dirty = true;
                 if lost_focus {

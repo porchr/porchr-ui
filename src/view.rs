@@ -48,6 +48,8 @@ pub fn input_scrolloff(rows: usize) -> usize {
 /// 머리줄은 입력창 아래에 둔다 (ADR-0019). 입력창 + 머리줄은 화면 세로의 50%까지 자란다. 플러그인 상태줄은 없다 (ADR-0017)
 pub fn draw(f: &mut Frame, s: &mut UiState) {
     s.link_cells.clear();
+    s.click_rows.clear();
+    s.anim_due = None;
     // 테마·이름표가 바뀌었으면(테마 고르기, 플러그인 `porchr.hl.set`) 그린 Markdown을 다시 그린다
     if s.theme_gen != crate::theme::generation() {
         s.theme_gen = crate::theme::generation();
@@ -401,6 +403,11 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     // 플러그인의 떠 있는 Lua 창: zindex가 큰 것이 위, 같으면 늦게 연 것이 위 (옮기는 동안의 내장 떠 있는 창은 그보다 위, 2-5)
     let floats: Vec<(crate::wins::WinName, Rect)> = lua_floats(s, full, &placed);
     let any_float = !floats.is_empty();
+    // 마우스가 누를 창 (그린 차례: 붙은 창 → 떠 있는 트리·보드 → 떠 있는 Lua 창. 옮기는 동안의 내장 떠 있는 창이 열려 있으면 마우스를 받지 않는다)
+    let mut mouse_wins: Vec<(W, Rect)> = placed.iter().filter(|p| !p.floating && p.rect.area() > 0).map(|p| (p.name, p.rect)).collect();
+    mouse_wins.extend(placed.iter().filter(|p| p.floating && p.rect.area() > 0).map(|p| (p.name, p.rect)));
+    mouse_wins.extend(floats.iter().copied());
+    s.mouse_wins = mouse_wins;
     for (w, r) in floats {
         clear_rect(f, full, r);
         draw_lua_win(f, r, s, w, true);
@@ -446,22 +453,41 @@ fn clean(s: &str) -> String {
 }
 
 fn chunk_spans(chunks: &[crate::panel::Chunk], winhl: &[(String, String)], base: Style) -> Vec<Span<'static>> {
-    chunks.iter().map(|c| Span::styled(clean(&c.text), base.patch(c.hl.as_deref().map(|h| hl_named(h, winhl)).unwrap_or_default()).patch(c.style))).collect()
+    chunk_spans_idx(chunks, winhl, base, &mut None).into_iter().map(|(sp, _)| sp).collect()
 }
 
-/// 조각 줄을 폭으로 감는다 (글자 모음 단위, 꾸밈은 조각마다 그대로)
-fn wrap_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'static>>> {
+/// 조각 → (글 조각, 조각 번호). 도는 글(`anim`)은 지금 칸을 그리고 다음 칸 때를 `due`에 (가장 이른 것)
+fn chunk_spans_idx(chunks: &[crate::panel::Chunk], winhl: &[(String, String)], base: Style, due: &mut Option<std::time::Instant>) -> Vec<(Span<'static>, usize)> {
+    chunks
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let text = match &c.anim {
+                Some(a) => {
+                    let d = crate::icons::tick_deadline(a.ms);
+                    *due = Some(due.map_or(d, |x| x.min(d)));
+                    a.frame()
+                }
+                None => &c.text,
+            };
+            (Span::styled(clean(text), base.patch(c.hl.as_deref().map(|h| hl_named(h, winhl)).unwrap_or_default()).patch(c.style)), i)
+        })
+        .collect()
+}
+
+/// 조각 줄을 폭으로 감는다 (글자 모음 단위, 꾸밈과 조각 번호는 조각마다 그대로)
+fn wrap_spans(spans: Vec<(Span<'static>, usize)>, width: usize) -> Vec<Vec<(Span<'static>, usize)>> {
     use unicode_segmentation::UnicodeSegmentation;
     let width = width.max(1);
-    let mut rows: Vec<Vec<Span<'static>>> = vec![vec![]];
+    let mut rows: Vec<Vec<(Span<'static>, usize)>> = vec![vec![]];
     let mut w = 0;
-    for sp in spans {
+    for (sp, ci) in spans {
         let mut cur = String::new();
         for g in sp.content.graphemes(true) {
             let gw = crate::wrap::cluster_width(g);
             if w + gw > width && w > 0 {
                 if !cur.is_empty() {
-                    rows.last_mut().unwrap().push(Span::styled(std::mem::take(&mut cur), sp.style));
+                    rows.last_mut().unwrap().push((Span::styled(std::mem::take(&mut cur), sp.style), ci));
                 }
                 rows.push(vec![]);
                 w = 0;
@@ -470,7 +496,7 @@ fn wrap_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'static>>
             w += gw;
         }
         if !cur.is_empty() {
-            rows.last_mut().unwrap().push(Span::styled(cur, sp.style));
+            rows.last_mut().unwrap().push((Span::styled(cur, sp.style), ci));
         }
     }
     rows
@@ -610,16 +636,19 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
     let total = lines.len();
     let width = list.width as usize;
     let height = list.height as usize;
-    // 줄 → 화면 줄 (감으면 여럿)
-    let rows: Vec<(usize, Vec<Span<'static>>)> = lines
+    // 줄 → 화면 줄 (감으면 여럿). 조각마다 번호를 달고 간다 (누른 조각, 링크 칸)
+    let mut due = None;
+    let rows: Vec<(usize, Vec<(Span<'static>, usize)>)> = lines
         .iter()
         .enumerate()
         .flat_map(|(i, l)| {
-            let spans = chunk_spans(&l.chunks, wh, Style::new());
+            let spans = chunk_spans_idx(&l.chunks, wh, Style::new(), &mut due);
             let rs = if cfg.wrap { wrap_spans(spans, width) } else { vec![spans] };
-            rs.into_iter().map(move |r| (i, r))
+            rs.into_iter().map(move |r| (i, r)).collect::<Vec<_>>()
         })
         .collect();
+    // 링크가 있는 조각 (줄, 조각 번호) → 주소
+    let links: Vec<((usize, usize), String)> = lines.iter().enumerate().flat_map(|(i, l)| l.chunks.iter().enumerate().filter_map(move |(ci, c)| c.link.clone().map(|u| ((i, ci), u)))).collect();
     let cursor_line = (cfg.cursor != CursorMode::None).then_some(x.cursor);
     let prompt_view = x.prompt.as_ref().map(|pr| (chunk_spans(&pr.prefix, wh, Style::new()), pr.input.text().to_string(), pr.input.cursor()));
     let term_cursor = x.term_cursor;
@@ -634,12 +663,30 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
     let top = x.view.top;
     drop(pb);
     let cl = hl_named("CursorLine", wh);
-    let shown: Vec<Line> = rows
+    let visible: Vec<(usize, Vec<(Span<'static>, usize)>)> = rows.into_iter().skip_while(|(i, _)| *i < top).take(height).collect();
+    // 마우스가 누를 조각의 자리 (화면 줄마다), 링크 칸
+    let mut link_spans: Vec<(u16, u16, u16, String, String)> = vec![];
+    for (k, (i, spans)) in visible.iter().enumerate() {
+        let y = list.y + k as u16;
+        let mut x = list.x;
+        let mut chunks = vec![];
+        for (sp, ci) in spans {
+            let w = (str_width(&sp.content) as u16).min((list.x + list.width).saturating_sub(x));
+            chunks.push((x, x + w, *ci));
+            if let Some((_, url)) = links.iter().find(|(at, _)| *at == (*i, *ci)) {
+                link_spans.push((y, x, x + w, format!("lua.{}.{i}.{ci}", name.name()), url.clone()));
+            }
+            x += w;
+        }
+        s.click_rows.push(crate::panel::ClickRow { win: name, y, x: list.x, line: *i, chunks });
+    }
+    if let Some(d) = due {
+        s.anim_due = Some(s.anim_due.map_or(d, |x| x.min(d)));
+    }
+    let shown: Vec<Line> = visible
         .into_iter()
-        .skip_while(|(i, _)| *i < top)
-        .take(height)
         .map(|(i, spans)| {
-            let l = Line::from(spans);
+            let l = Line::from(spans.into_iter().map(|(sp, _)| sp).collect::<Vec<_>>());
             if cfg.cursorline && cursor_line == Some(i) {
                 l.style(cl)
             } else {
@@ -649,6 +696,15 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
         .collect();
     f.render_widget(block, rect);
     f.render_widget(Paragraph::new(shown), list);
+    // 조각의 링크 (OSC 8, 대화 창 링크와 같은 길: 그 뒤 떠 있는 창이 덮은 칸은 publish_links가 뺀다)
+    for (y, a, b, id, url) in link_spans {
+        let key = std::sync::Arc::new(crate::hyperlink::LinkKey::new(&id, &url));
+        for x in a..b {
+            if let Some(cell) = f.buffer_mut().cell((x, y)) {
+                s.link_cells.push(((x, y), key.clone(), cell.clone()));
+            }
+        }
+    }
     let mut cursor_at = None;
     if let (Some((mut prefix, text, cur)), Some(pr)) = (prompt_view, prompt_rect) {
         let pw: usize = prefix.iter().map(|sp| str_width(&sp.content)).sum();
