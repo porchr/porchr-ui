@@ -402,7 +402,8 @@ impl App {
         self.state.try_pending_hit();
         if let Some(p) = self.plugin.as_mut() {
             self.state.agentline = p.agentline(&mut self.state);
-            self.state.hints = Some(p.hints(self.state.focus));
+            // 키를 묶은 플러그인이 없으면 바닥 안내 줄은 내장 키맵의 것 (플러그인이 없을 때와 같다)
+            self.state.hints = p.has_keys().then(|| p.hints(self.state.focus));
         }
     }
 

@@ -96,6 +96,10 @@ struct Args {
     plugin: Vec<PathBuf>,
     #[arg(long, help = t!("main.arg_no_plugins").into_owned())]
     no_plugins: bool,
+    #[arg(long, conflicts_with = "no_plugins", help = t!("main.arg_no_keymap").into_owned())]
+    no_keymap: bool,
+    #[arg(long, value_name = "DIR", conflicts_with = "no_plugins", help = t!("main.arg_screen").into_owned())]
+    screen: Option<PathBuf>,
     #[arg(long, value_parser = ["show", "hide"], help = t!("main.arg_input").into_owned())]
     input: Option<String>,
     #[arg(long = "session", value_name = "SESSION", conflicts_with = "session", help = t!("main.arg_session_flag").into_owned())]
@@ -116,7 +120,7 @@ impl Args {
 }
 
 /// 플러그인과 사용자 init.lua(맨 뒤)를 읽는다 (ADR-0027). 고장 난 것은 하나씩 알리고 그것만 빼고 돈다 (플러그인 API 3, 2-17).
-/// 하나도 읽지 못하면 기본 키맵으로 돈다 (ADR-0007)
+/// 고른 플러그인(화면 묶음 밖)을 하나도 읽지 못하면 "기본 키맵으로 돈다"고 알린다 (ADR-0007). 아무것도 읽지 못하면 플러그인 없이
 fn load_plugins(plugins: &[discover::PluginSource], user_init: Option<&discover::PluginSource>, notices: &mut Vec<String>) -> Option<PluginHost> {
     let mut all = plugins.to_vec();
     all.extend(user_init.cloned());
@@ -131,18 +135,20 @@ fn load_plugins(plugins: &[discover::PluginSource], user_init: Option<&discover:
             return None;
         }
     };
-    let none_left = fails.len() == all.len();
+    // 화면 묶음은 조작(키)이 아니라서 "기본 키맵으로" 알림은 고른 플러그인으로만 가린다
+    let chosen: Vec<usize> = (0..plugins.len()).filter(|i| plugins[*i].bundle.is_none()).collect();
+    let none_left = !chosen.is_empty() && chosen.iter().all(|i| fails.iter().any(|f| f.index == *i));
     for f in &fails {
         let n = if Some(f.index) == user_at {
             t!("main.user_init_failed", error = f.error)
-        } else if none_left {
+        } else if none_left && chosen.contains(&f.index) {
             t!("main.plugins_failed", error = f.error)
         } else {
             t!("main.plugin_failed_one", error = f.error)
         };
         notices.push(n.into_owned());
     }
-    (!none_left).then_some(host)
+    (fails.len() < all.len()).then_some(host)
 }
 
 #[tokio::main]
@@ -169,9 +175,13 @@ async fn main() -> Result<()> {
     let all = App::session_list(&client).await?;
     let info = all.iter().find(|i| i.session_id == sub.session_id).cloned().ok_or_else(|| anyhow::anyhow!("{}", t!("main.no_session", id = sub.session_id)))?;
     // 플러그인: 찾지 못하거나 읽지 못하면 내장 키맵으로 돌고 이유를 알린다 (ADR-0007, ADR-0011)
+    // 화면 묶음 폴더: --screen > PORCHR_SCREEN_DIR > 설치한 porchr-code (ADR-0039)
+    let screen = args.screen.clone().or_else(|| std::env::var_os("PORCHR_SCREEN_DIR").filter(|v| !v.is_empty()).map(PathBuf::from));
     let found = discover::discover(&discover::Request {
         no_plugins: args.no_plugins,
+        no_keymap: args.no_keymap,
         cli: &args.plugin,
+        screen: screen.as_deref(),
         config: &paths.config,
         plugins_dirs: &discover::plugin_dirs(paths.plugins_dir(), std::env::current_exe().ok()),
     });

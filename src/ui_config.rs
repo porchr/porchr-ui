@@ -6,6 +6,8 @@
 //! # 켤 플러그인. 설치한 플러그인 이름이거나 경로(플러그인 폴더 또는 .lua). 비워 두면 내장 키맵만 쓴다.
 //! # 이 키가 없으면 설치된 기본 플러그인(porchr-nvim)을 켠다
 //! plugins = ["porchr-nvim"]
+//! # 화면 묶음(기본 porchr-code)에서 끌 플러그인 "<묶음>.<폴더>", 또는 묶음 이름으로 묶음 전체 (읽기 전에 알아야 해서 설정 파일에 둔다)
+//! disable = ["porchr-code.theme"]
 //! # 새 권한 요청·질문을 알리는 방법: "bell"(기본, tmux 창 목록에 표시), "osc9", "osc777"(데스크톱 알림), "off"
 //! notify = "bell"
 //! # 어느 세션의 것을 알리나: "this"(기본, 이 UI가 보는 세션), "all"(모든 세션)
@@ -41,6 +43,7 @@ struct File {
 #[serde(deny_unknown_fields)]
 struct UiSection {
     plugins: Option<Vec<String>>,
+    disable: Option<Vec<String>>,
     notify: Option<String>,
     notify_scope: Option<String>,
     notify_turn_end: Option<bool>,
@@ -134,6 +137,11 @@ pub fn hyperlinks(config: &Path) -> Result<Option<crate::hyperlink::Mode>> {
 /// `[ui] plugins`. 설정 파일이 없거나 키가 없으면 None (기본 플러그인을 켠다)
 pub fn plugin_entries(config: &Path) -> Result<Option<Vec<String>>> {
     Ok(read(config)?.plugins)
+}
+
+/// `[ui] disable`: 화면 묶음에서 끌 플러그인 (`porchr-code.theme`) 또는 묶음 (`porchr-code`). 없으면 빈 것
+pub fn disabled(config: &Path) -> Result<Vec<String>> {
+    Ok(read(config)?.disable.unwrap_or_default())
 }
 
 /// 경로를 푼다. `~/`는 HOME으로, 상대 경로는 `base`(설정 파일이 있는 폴더) 기준으로

@@ -512,8 +512,21 @@ impl PluginHost {
             .map_err(lua_err)?;
         let mut fails = vec![];
         let mut loaded = vec![];
+        // porchr.style(): 읽는 조작 플러그인의 조작 모양 (화면 플러그인이 읽을 때 자기 기본 키를 고른다, 2-16). 그 플러그인이 고장 나면 nil
+        {
+            let porchr: Table = lua.globals().get("porchr").map_err(lua_err)?;
+            let style = sources.iter().find_map(|s| s.keymap.clone()).filter(|s| !s.is_empty());
+            porchr.set("_style", style).map_err(lua_err)?;
+        }
         for (i, s) in sources.iter().enumerate() {
             let porchr: Table = lua.globals().get("porchr").map_err(lua_err)?;
+            // 플러그인 폴더의 lua/ 모듈 (`require("porchr_code.x")`, 2-16): 폴더 플러그인이면 package.path 앞에 둔다 (읽은 뒤에도 남는다)
+            if let Some(dir) = s.entry.parent().filter(|d| d.join(crate::discover::MANIFEST).is_file()) {
+                let package: Table = lua.globals().get("package").map_err(lua_err)?;
+                let old: String = package.get("path").unwrap_or_default();
+                let lua_dir = dir.join("lua");
+                package.set("path", format!("{0}/?.lua;{0}/?/init.lua;{old}", lua_dir.display())).map_err(lua_err)?;
+            }
             let opt_ref: LuaValue = porchr.get("opt").map_err(lua_err)?;
             let opt_saved: LuaValue = copy.call(opt_ref.clone()).map_err(lua_err)?;
             let (modes, groups, handlers, ui_handlers) = {
@@ -562,6 +575,9 @@ impl PluginHost {
                     }
                     panels.borrow_mut().drop_owner(i);
                     crate::theme::plugin_drop(i);
+                    if s.keymap.is_some() {
+                        porchr.set("_style", LuaValue::Nil).map_err(lua_err)?;
+                    }
                     fails.push(LoadFail { index: i, error });
                 }
             }
@@ -711,7 +727,10 @@ impl PluginHost {
             }
             st.hide_tools = self.hide_tools;
         }
-        self.sync_keys(st);
+        // 키를 묶은 플러그인이 없으면(조작 플러그인 없이 화면 묶음만, `--no-keymap`) 안내 키·키맵 목록은 엔진의 내장 키맵 그대로
+        if self.has_keys() {
+            self.sync_keys(st);
+        }
         if let Some(m) = self.mode.clone() {
             self.set_mode(&m, st);
         }
@@ -722,6 +741,12 @@ impl PluginHost {
         }
         // 읽는 동안 연 창의 포커스 (`enter = true`)
         let _ = self.drain(st);
+    }
+
+    /// 키를 묶은 플러그인이 있나 (모드나 키맵). 없으면 키는 엔진의 내장 키맵이 그대로 받는다 (플러그인이 없을 때와 같다)
+    pub fn has_keys(&self) -> bool {
+        let r = self.reg.borrow();
+        !r.modes.is_empty() || !r.maps.is_empty()
     }
 
     /// 안내 문구의 키(`key_names`)와 키맵 목록 줄을 지금 키맵으로 맞춘다
@@ -1034,6 +1059,10 @@ impl PluginHost {
         let was = std::mem::replace(&mut self.in_key, true);
         let effects = self.on_key_inner(key, st);
         self.in_key = was;
+        // 모드가 없으면(조작 플러그인 없이) 키는 내장 키맵이 받았다: 플러그인이 없을 때와 같게 뒤처리도 하지 않는다
+        if self.mode.is_none() {
+            return effects;
+        }
         // 입력창 마크를 글에 맞춘다 (inmarks.rs): INSERT는 나올 때 한 번 (그 INSERT가 바꾼 곳 하나).
         // INSERT Ctrl+o의 명령 뒤에 INSERT로 돌아가기 전에 맞춘다 (검토 R1: 복사한 곳이 INSERT 동안 남았다)
         if !self.current_mode().is_some_and(|m| m.input) {
@@ -2232,6 +2261,8 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
         )?;
     }
     porchr.set("lang", lua.create_function(|_, ()| Ok(porchr_client::lang::current().code()))?)?;
+    // 읽은 조작 플러그인의 조작 모양 이름 ("nvim" | "normal" | nil: 조작 플러그인 없이 내장 키맵, 2-16)
+    porchr.set("style", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_style"))?)?;
     porchr.set("state", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_state"))?)?;
     porchr.set("sessions", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_sessions"))?)?;
     porchr.set("commands", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_commands"))?)?;
@@ -2435,7 +2466,7 @@ mod tests {
     fn nvim() -> PluginHost {
         let entry = nvim_dir().join("init.lua");
         assert!(entry.is_file(), "porchr-nvim이 없다: {} (PORCHR_NVIM_DIR로 위치를 알려 준다)", entry.display());
-        PluginHost::load(&[PluginSource { label: "porchr-nvim".into(), entry }]).expect("porchr-nvim을 읽어야 한다")
+        PluginHost::load(&[PluginSource::new("porchr-nvim", entry)]).expect("porchr-nvim을 읽어야 한다")
     }
     /// 시험 플러그인과 그 파일의 폴더 (시험이 지나면 지운다, 실패하면 남긴다). PluginHost처럼 쓴다
     struct Loaded {
@@ -2457,7 +2488,7 @@ mod tests {
         let dir = crate::testdir::TestDir::new("plugin-test");
         let p = dir.join("p.lua");
         std::fs::write(&p, src).unwrap();
-        PluginHost::load(&[PluginSource { label: "시험".into(), entry: p }]).map(|host| Loaded { host, _dir: dir })
+        PluginHost::load(&[PluginSource::new("시험", p)]).map(|host| Loaded { host, _dir: dir })
     }
     fn press(h: &mut PluginHost, st: &mut UiState, keys: &str) -> Vec<Effect> {
         let mut effects = vec![];
@@ -3423,7 +3454,7 @@ mod tests {
             porchr.buf.set_lines(b, { "a", "b", "c" })
             porchr.win.open(b, { name = "later" })
         "#).unwrap();
-        let mut h = PluginHost::load(&[PluginSource { label: "first".into(), entry: first }, PluginSource { label: "second".into(), entry: second }]).unwrap();
+        let mut h = PluginHost::load(&[PluginSource::new("first", first), PluginSource::new("second", second)]).unwrap();
         let mut st = UiState::new("s".into(), "/".into(), None);
         h.start(&mut st);
         let later = WinName::intern("later");
@@ -3451,7 +3482,7 @@ mod tests {
     #[test]
     fn on_ui_win_cursor_resize_session_before_drawing() {
         let nvim = nvim_dir().join("init.lua");
-        let mut h = PluginHost::load(&[PluginSource { label: "porchr-nvim".into(), entry: nvim }, PluginSource { label: "panel".into(), entry: panel_fixture() }]).unwrap();
+        let mut h = PluginHost::load(&[PluginSource::new("porchr-nvim", nvim), PluginSource::new("panel", panel_fixture())]).unwrap();
         let mut st = UiState::new("c26a1e32-3dfe".into(), "/".into(), None);
         h.start(&mut st);
         let full = ratatui::layout::Rect::new(0, 0, 100, 36);
@@ -3484,9 +3515,9 @@ mod tests {
     fn a_broken_plugin_is_rolled_back_alone() {
         let broken = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/plugins/broken/init.lua"));
         let srcs = [
-            PluginSource { label: "porchr-nvim".into(), entry: nvim_dir().join("init.lua") },
-            PluginSource { label: "broken 0.0.0".into(), entry: broken },
-            PluginSource { label: "panel".into(), entry: panel_fixture() },
+            PluginSource::new("porchr-nvim", nvim_dir().join("init.lua")),
+            PluginSource::new("broken 0.0.0", broken),
+            PluginSource::new("panel", panel_fixture()),
         ];
         let (mut h, fails) = PluginHost::load_each(&srcs).unwrap();
         assert_eq!(fails.len(), 1);
@@ -3514,7 +3545,7 @@ mod tests {
         let dir = crate::testdir::TestDir::new("plugin-user-broken");
         let user = dir.join("init.lua");
         std::fs::write(&user, "porchr.opt.leader = ','\nporchr.keymap.set('normal', 'Z', 'quit')\nerror('사용자 오류')\n").unwrap();
-        let (h, fails) = PluginHost::load_each(&[srcs[0].clone(), PluginSource { label: "init.lua".into(), entry: user }]).unwrap();
+        let (h, fails) = PluginHost::load_each(&[srcs[0].clone(), PluginSource::new("init.lua", user)]).unwrap();
         assert_eq!(fails.len(), 1);
         assert_eq!(h.leader, "<Space>", "porchr.opt를 되돌린다");
         // 앞 플러그인이 잡아 둔 porchr.opt 표가 그대로 맞다 (표를 바꿔 끼우지 않고 그 자리에 다시 채운다)
@@ -3526,7 +3557,7 @@ porchr.opt.tree_width = 40
         std::fs::write(&b, "porchr.opt = { tree_width = 50 }
 error('x')
 ").unwrap();
-        let (h, fails) = PluginHost::load_each(&[PluginSource { label: "a".into(), entry: a }, PluginSource { label: "b".into(), entry: b }]).unwrap();
+        let (h, fails) = PluginHost::load_each(&[PluginSource::new("a", a), PluginSource::new("b", b)]).unwrap();
         assert_eq!(fails.len(), 1);
         assert!(h.lua.load("return keep == porchr.opt and porchr.opt.tree_width == 40").eval::<bool>().unwrap(), "앞 플러그인의 표 그대로");
         assert_eq!(h.tree_width, 40);
@@ -3747,6 +3778,55 @@ error('x')
             let mut plain = state();
             assert_eq!(crate::view::screen(&mut st, 100, 30).lines().last(), crate::view::screen(&mut plain, 100, 30).lines().last());
         }
+    }
+
+    #[test]
+    fn a_host_without_keys_behaves_like_no_plugins() {
+        // 조작 플러그인 없이 화면 묶음만 (`--no-keymap`): 키는 엔진의 내장 키맵이 그대로 받고, 안내·키맵 목록도 그대로 (ADR-0039 2-16)
+        let mut h = plugin_src("porchr.hl.set('ScreenOnly', { fg = 'red' })").unwrap();
+        assert!(!h.has_keys());
+        let (mut st, mut plain) = (state(), state());
+        h.start(&mut st);
+        assert_eq!(st.key_names, plain.key_names);
+        assert_eq!(st.keymap_rows.iter().map(|r| r.cells.clone()).collect::<Vec<_>>(), plain.keymap_rows.iter().map(|r| r.cells.clone()).collect::<Vec<_>>());
+        assert_eq!(st.leader_name, plain.leader_name);
+        st.focus = WinName::INPUT;
+        plain.focus = WinName::INPUT;
+        press(&mut h, &mut st, "ab<BS>c");
+        for k in [KeyCode::Char('a'), KeyCode::Char('b'), KeyCode::Backspace, KeyCode::Char('c')] {
+            let _ = plain.handle_key(&KeyEvent::new(k, KeyModifiers::NONE));
+        }
+        assert_eq!(st.input.text(), plain.input.text());
+        assert_eq!(st.input.text(), "ac");
+        crate::theme::reset_plugin_hls();
+    }
+
+    #[test]
+    fn style_names_the_keymap_plugin_and_lua_modules_load() {
+        // porchr.style(): 읽는 조작 플러그인의 모양 (화면 플러그인이 읽을 때 안다), 그 플러그인이 고장 나면 nil. 폴더 플러그인의 lua/ 모듈
+        let dir = crate::testdir::TestDir::new("plugin-style");
+        let km = dir.join("km");
+        std::fs::create_dir_all(&km).unwrap();
+        std::fs::write(km.join(crate::discover::MANIFEST), "name = \"km\"\nversion = \"0\"\napi = 3\nkind = \"keymap\"\nstyle = \"nvim\"\n").unwrap();
+        std::fs::write(km.join("init.lua"), "porchr.mode.define('n', {})").unwrap();
+        let sc = dir.join("sc");
+        std::fs::create_dir_all(sc.join("lua/sc_mod")).unwrap();
+        std::fs::write(sc.join(crate::discover::MANIFEST), "name = \"sc\"\nversion = \"0\"\napi = 3\nkind = \"screen\"\n").unwrap();
+        std::fs::write(sc.join("lua/sc_mod/init.lua"), "return { answer = 42 }").unwrap();
+        std::fs::write(sc.join("init.lua"), "SEEN_STYLE = porchr.style(); SEEN_MOD = require('sc_mod').answer").unwrap();
+        let src = |d: &std::path::Path, keymap: Option<&str>| PluginSource { label: "x".into(), entry: d.join("init.lua"), keymap: keymap.map(String::from), bundle: None };
+        let h = PluginHost::load(&[src(&km, Some("nvim")), src(&sc, None)]).unwrap();
+        assert_eq!(h.lua.globals().get::<String>("SEEN_STYLE").unwrap(), "nvim");
+        assert_eq!(h.lua.globals().get::<i64>("SEEN_MOD").unwrap(), 42);
+        assert_eq!(h.lua.load("return porchr.style()").eval::<String>().unwrap(), "nvim");
+        // 조작 플러그인이 고장 나면 nil
+        std::fs::write(km.join("init.lua"), "error('x')").unwrap();
+        let (h, fails) = PluginHost::load_each(&[src(&km, Some("nvim")), src(&sc, None)]).unwrap();
+        assert_eq!(fails.len(), 1);
+        assert!(h.lua.globals().get::<Option<String>>("SEEN_STYLE").unwrap().is_none());
+        // 조작 플러그인이 없으면 nil
+        let h = PluginHost::load(&[src(&sc, None)]).unwrap();
+        assert!(h.lua.load("return porchr.style()").eval::<Option<String>>().unwrap().is_none());
     }
 
     #[test]
@@ -4287,8 +4367,8 @@ error('x')
         let dir = crate::testdir::TestDir::new("plugin-user");
         let user = dir.join("init.lua");
         std::fs::write(&user, src).unwrap();
-        let nvim = PluginSource { label: "porchr-nvim".into(), entry: nvim_dir().join("init.lua") };
-        let host = PluginHost::load(&[nvim, PluginSource { label: "init.lua".into(), entry: user }]).expect("읽어야 한다");
+        let nvim = PluginSource::new("porchr-nvim", nvim_dir().join("init.lua"));
+        let host = PluginHost::load(&[nvim, PluginSource::new("init.lua", user)]).expect("읽어야 한다");
         Loaded { host, _dir: dir }
     }
 
