@@ -2219,7 +2219,13 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
     });
     let title_w = dir_title.as_deref().map(str_width).unwrap_or(0).min(max_inner);
     let inner = (1 + label_w + if hint_w > 0 { 2 + hint_w } else { 0 } + if extra_w > 0 { 2 + extra_w } else { 0 } + 1).min(max_inner).max(8).max(title_w);
-    let rows = m.entries.len().min(MAX_ROWS);
+    // 낮은 화면이면 화면 높이까지 (테두리 두 줄 빼고): 넘치면 화면 밖에 그리다 멈췄다
+    let rows = m.entries.len().min(MAX_ROWS).min((area.height as usize).saturating_sub(2));
+    // 다 보이지 않으면 고른 줄이 보이게
+    let top = match m.selected {
+        Some(sel) if sel >= m.top + rows => sel + 1 - rows,
+        _ => m.top,
+    };
     let (w, h) = (inner as u16 + 2, rows as u16 + 2);
     // 이름 첫 글자를 바꿀 낱말 첫 글자에 맞춘다 (테두리 한 칸, 빈칸 한 칸, 슬래시는 `/`부터)
     let keyword_w = str_width(s.input.text().get(m.start..s.input.cursor().max(m.start)).unwrap_or(""));
@@ -2231,7 +2237,7 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
     let rect = Rect { x, y, width: w, height: h };
     clear_rect(f, area, rect);
     let mut lines = vec![];
-    for (i, e) in m.entries.iter().enumerate().skip(m.top).take(rows) {
+    for (i, e) in m.entries.iter().enumerate().skip(top).take(rows) {
         let sel = m.selected == Some(i);
         let pick = |st: Style| if sel { hl(Hl::Pmenu).patch(hl(Hl::PmenuSel)).patch(st) } else { hl(Hl::Pmenu).patch(st) };
         let mut spans = vec![Span::styled(" ", pick(Style::new()))];
@@ -5523,6 +5529,18 @@ pub(crate) mod tests {
                 assert!(UnicodeWidthStr::width(line) <= w as usize, "{w}x{h} 넘친 줄: {line}");
             }
         }
+        // 화면보다 후보가 많으면 메뉴를 화면 높이까지 (넘치면 화면 밖에 그리다 멈췄다), 고른 줄은 보인다
+        s.transcript.commands = (0..12).map(|i| AvailableCommand::named(format!("cmd{i:02}"))).collect();
+        s.input.clear();
+        s.input.insert_char('/');
+        s.completion_refresh();
+        for _ in 0..9 {
+            s.completion_action(crate::complete::Compl::Next);
+        }
+        let scr = screen(&mut s, 40, 10);
+        assert!(scr.contains("/cmd09"), "고른 줄이 보인다\n{scr}");
+        let scr = screen(&mut s, 40, 6);
+        assert!(scr.lines().count() == 6, "{scr}");
     }
 
     /// `@` 후보의 기준 폴더가 세션 폴더와 다르면 창 제목에: 창을 제목만큼 넓히고, 화면이 좁으면 폴더 앞을 줄인다
