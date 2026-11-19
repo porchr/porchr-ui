@@ -143,6 +143,27 @@
 //!   `transcript.jump` …)은 하지 않는다(한 번 알린다, 그 콜백도 지운다). 창·버퍼를 바꾸거나 타이머·`porchr.system`을 열지 않는다 (막지는 않는다). 조각의 `click`·`link`는 쓰지 않고 `anim`은 그릴 때의 칸만.
 //!   원문 보기(`Y`)·대화 글은 엔진 그대로
 //!
+//! 로드맵 UP-5c에서 더한 것 (엔진 창의 틀, ADR-0039 A4):
+//! - **엔진 창 `"input"`·`"transcript"`의 틀** `porchr.win.set_config("input"|"transcript", opts)`: 글은 엔진이 채우고 플러그인은 틀만 정한다.
+//!   받는 칸은 `border`·`title`·`title_pos`·`footer`·`footer_pos`·`padding`·`winhl`뿐 (다른 칸은 오류). 준 칸만 바뀐다 (Lua 창과 같다).
+//!   엔진 기본: 입력창은 한 줄 테두리와 최소 제목 ` 입력 `(모드·누르는 중인 키는 화면 플러그인이 제목에: 화면 묶음 porchr-code의 statusline),
+//!   대화 창은 틀 없음 (위 여백은 배치의 `pad_top`). 제목·바닥 글은 테두리가 있을 때만,
+//!   테두리 이름표는 포커스면 `WinBorder` 아니면 `WinBorderNC`(Lua 창과 같다). `winhl`은 틀(`Normal`·`WinBorder`·`WinBorderNC`)과
+//!   입력창 글의 칠하기(`Visual`·`Search`·`CurSearch`·`ComplHint`)를 바꾼다 (대화 글 안의 이름표는 바꾸지 않는다).
+//!   `porchr.win.hide("input", true|false)`는 입력창 켜고 끄기(`input.toggle`)와 같은 것을 바꾼다 (숨기면 포커스는 그 앞 창으로, 다시 보여도
+//!   포커스는 옮기지 않는다). 모드는 그대로다: 글을 받는 모드에서 숨겼을 때 모드를 바꾸는 것은 조작 플러그인의 몫이다 (porchr-nvim은 아직 바꾸지 않는다). 읽힐 때 숨기면 켤 때부터 숨는다
+//!   (`--input`·설정 `[ui] input`이 있으면 그것이 이긴다). 대화 창은 숨기지 않는다 (배치에서 빼면 된다). 읽다가 고장 난 플러그인이 바꾼 틀은 되돌린다
+//! - `on_ui("keys", { showcmd })`: 누르는 중인 키(vim showcmd: 연산자·숫자 접두·앞 키 `d2`, 없으면 nil)가 바뀔 때와 처음 한 번.
+//!   `porchr.state().showcmd`도 같은 값. `on_ui("mode")`는 모드 이름표만 바뀌어도 부른다 (INSERT Ctrl+o 동안의 `(INSERT)`: `from`과 `to`가 같다)
+//! - **데스크톱 알림 `porchr.desktop_notify(title, body?)`**: 언제·어떤 글로 낼지는 플러그인이, 방법(설정 파일 `[ui] notify`: 벨·OSC 9·
+//!   OSC 777·끔)과 tmux 안의 감싸기는 엔진이 정한다. 벨이면 글은 쓰지 않는다. 제어 문자는 빼고 `;`는 `,`로 (OSC 구분자), 200자까지.
+//!   알림 설정은 `porchr.state().notify` = `{ method = "bell"|"osc9"|"osc777"|"off", scope = "this"|"all", turn_end }` (설정 파일
+//!   `[ui] notify`·`notify_scope`·`notify_turn_end`: 그것을 따르는 것은 알림을 내는 플러그인의 몫이다). **턴 끝 알림은 엔진이 내지 않는다**
+//!   (화면 묶음 porchr-code의 notify 플러그인이 낸다). 권한 요청·질문·계획 승인 알림은 아직 엔진이 낸다
+//! - `porchr.state().replay_seq`: 이 seq까지의 이벤트는 세션을 열 때 다시 받는 지난 이벤트다 (`porchr.on`의 `ev.seq`와 맞대어 지난 턴 끝을 건너뛴다)
+//! - `on_ui("sessions", { ended })`: `ended` = 지난번 뒤로 턴을 마친 세션 `{ {session_id, state = "idle"|"exited"}, … }` (턴 중 → 쉼·끝남,
+//!   코어가 알린 차례대로. 붙을 때 이미 쉬던 세션·처음 보는 세션은 아니다). 끝나자마자 다음 턴이 이어져 목록이 그대로여도 부른다
+//!
 //! API 2부터 있던 것 (그대로):
 //! - `porchr.opt.leader` (기본 " "), `porchr.opt.hangul_keys` (기본 false: 입력을 받지 않는 모드에서 한글 자모를 QWERTY 자리로)
 //! - `porchr.opt.builtin_keys` (기본 true): false면 내장 전역 키(Ctrl+Q 등, Tab)와 대화 창 기본 키를 끈다.
@@ -604,6 +625,10 @@ pub(crate) enum Cmd {
     Peek(u64),
     /// 레지스터에 (`porchr.register.set`, 클립보드 옵션이면 시스템 클립보드도)
     Register(String),
+    /// 입력창을 켜고 끈다 (`porchr.win.hide("input", …)`, 로드맵 UP-5c: 입력창 켜고 끄기 `input.toggle`과 같은 것)
+    InputShown(bool),
+    /// 데스크톱 알림·벨 (`porchr.desktop_notify`, 로드맵 UP-5c)
+    DesktopNotify(String, String),
 }
 
 enum Run {
@@ -675,8 +700,10 @@ pub struct PluginHost {
     /// `porchr.opt.mouse` (기본 true): 마우스를 받는다 (터미널의 글 고르기는 Shift+끌기)
     pub mouse: bool,
     started: bool,
-    /// `porchr.on_ui`에 마지막으로 알린 (모드, 포커스). None이면 아직 한 번도 알리지 않았다
-    ui_last: Option<(Option<String>, WinName)>,
+    /// `porchr.on_ui`에 마지막으로 알린 (모드, 모드 이름표, 포커스). None이면 아직 한 번도 알리지 않았다
+    ui_last: Option<(Option<String>, Option<String>, WinName)>,
+    /// `on_ui("keys")`에 마지막으로 알린 누르는 중인 키 (showcmd, 로드맵 UP-5c). None이면 아직 알리지 않았다
+    ui_keys: Option<Option<String>>,
     /// `on_ui`의 resize·session·win·cursor에 마지막으로 알린 것 (화면 크기, 보는 세션, Lua 창마다 글 칸 크기·커서 줄)
     ui_screen: Option<(u16, u16)>,
     ui_session: Option<String>,
@@ -709,7 +736,7 @@ pub struct PluginHost {
 }
 
 /// `porchr.on_ui`가 받는 종류
-const UI_KINDS: &[&str] = &["mode", "focus", "win", "cursor", "scroll", "resize", "session", "sessions", "board", "status", "usage", "search"];
+const UI_KINDS: &[&str] = &["mode", "focus", "keys", "win", "cursor", "scroll", "resize", "session", "sessions", "board", "status", "usage", "search"];
 
 /// 세션 하나의 표 (`porchr.sessions()`와 `porchr.fetch("sessions")`가 같은 모양, Lua식 snake_case)
 pub fn session_json(i: &porchr_proto::SessionInfo, st: &UiState) -> serde_json::Value {
@@ -958,7 +985,7 @@ impl PluginHost {
                 start = Some(m.clone());
                 false
             }
-            Cmd::Focus(_) | Cmd::WinGone(_) | Cmd::Fetch { .. } | Cmd::Call { cb: Some(_), .. } => true,
+            Cmd::Focus(_) | Cmd::WinGone(_) | Cmd::Fetch { .. } | Cmd::Call { cb: Some(_), .. } | Cmd::InputShown(_) => true,
             _ => false,
         });
         let start = start.or_else(|| reg.borrow().modes.first().map(|m| m.name.clone()));
@@ -999,6 +1026,7 @@ impl PluginHost {
             mouse,
             started: false,
             ui_last: None,
+            ui_keys: None,
             ui_screen: None,
             ui_session: None,
             ui_wins: HashMap::new(),
@@ -2065,6 +2093,14 @@ impl PluginHost {
                 Cmd::Goto(seq, _) => st.transcript_goto(seq),
                 Cmd::Peek(seq) => st.transcript_peek(seq),
                 Cmd::Register(text) => effects.extend(st.yanked(Some(crate::edit::Register::chars(text)))),
+                Cmd::DesktopNotify(title, body) => effects.push(Effect::DesktopNotify { title, body }),
+                Cmd::InputShown(shown) => {
+                    st.input_shown = shown;
+                    // 숨기면 포커스는 그 앞에 있던 창으로 (보일 때는 포커스를 옮기지 않는다: Lua 창 숨김 풀기와 같다)
+                    if !shown && st.focus == WinName::INPUT {
+                        st.window_gone(WinName::INPUT);
+                    }
+                }
             }
         }
         if answering && st.focus != WinName::PERMISSION && st.usable(WinName::PERMISSION) == WinName::PERMISSION {
@@ -2117,6 +2153,10 @@ impl PluginHost {
         let mut snap = json!({
             "mode": self.mode,
             "mode_label": st.mode_label,
+            // 누르는 중인 키 (vim showcmd: `d2`, 없으면 nil, 로드맵 UP-5c)
+            "showcmd": st.showcmd,
+            // 이 seq까지의 이벤트는 세션을 열 때 다시 받는 지난 이벤트다 (`porchr.on`이 받은 이벤트의 seq와 맞댄다, 로드맵 UP-5c)
+            "replay_seq": st.replay_seq,
             "focus": st.focus.name(),
             "session_id": st.session_id,
             "session_state": s.state.map(|x| x.name()),
@@ -2185,6 +2225,8 @@ impl PluginHost {
         // 띄운 폴더 (`--cwd`, 트리의 처음 범위, 플러그인 API 3), 레지스터를 시스템 클립보드에도 넣나 (`porchr.opt.clipboard`에 unnamedplus)
         snap["launch_cwd"] = json!(st.launch_cwd);
         snap["clipboard"] = json!(st.clipboard);
+        // 알림 설정 (`[ui] notify`·`notify_scope`·`notify_turn_end`): 턴 끝 알림을 내는 화면 플러그인이 따른다 (로드맵 UP-5c)
+        snap["notify"] = json!({ "method": st.notifier.method_name(), "scope": st.notifier.scope_name(), "turn_end": st.notifier.turn_end });
         snap["background_tasks"] = s
             .background_tasks
             .iter()
@@ -2367,13 +2409,16 @@ impl PluginHost {
 
     /// 바뀐 것이 없으면 None
     fn fire_ui_once(&mut self, st: &mut UiState, screen: ratatui::layout::Rect) -> Option<Vec<Effect>> {
+        // 턴을 마친 세션 (on_ui sessions의 ended): 받는 함수가 없어도 비운다 (쌓이지 않게)
+        let ended = std::mem::take(&mut st.sessions.ended);
         if self.reg.borrow().ui_handlers.is_empty() {
             return None;
         }
         // 지난 이벤트를 다시 받는 동안은 mode·focus를 알리지 않는다 (지난 권한 요청마다 답 창이 열렸다 닫히지 않게: 끝난 뒤 끝 모양으로 한 번).
         // 세션 목록·보는 세션·창 크기·커서는 알린다 (세션 트리 같은 패널이 그동안 지운 세션을 그린 채 멈추지 않게, 로드맵 UP-3)
         let replaying = st.transcript.last_seq < st.replay_seq;
-        let now = (self.mode.clone(), st.focus);
+        // 모드 이름표만 바뀌어도 (INSERT Ctrl+o의 `(INSERT)`) 모드를 알린다: 입력창 제목·진행 줄이 이름표를 보인다 (로드맵 UP-5c)
+        let now = (self.mode.clone(), st.mode_label.clone(), st.focus);
         let last = if replaying { self.ui_last.clone() } else { self.ui_last.replace(now.clone()) };
         let mut events = vec![];
         // 화면 크기 (처음 한 번과 바뀔 때)
@@ -2425,16 +2470,21 @@ impl PluginHost {
                 events.push(("win", json!({ "kind": "win", "name": n.name(), "width": sz.0, "height": sz.1, "engine": true })));
             }
         }
-        if let Some(to) = now.0.as_ref().filter(|_| !replaying && last.as_ref().map(|l| &l.0) != Some(&now.0)) {
+        if let Some(to) = now.0.as_ref().filter(|_| !replaying && last.as_ref().map(|l| (&l.0, &l.1)) != Some((&now.0, &now.1))) {
             let input = self.current_mode().is_some_and(|m| m.input);
             let from = last.as_ref().and_then(|l| l.0.clone());
             // INSERT Ctrl+o: 명령 하나만 normal이고 INSERT로 돌아온다 (입력기를 바꾸지 않을 때 거른다, 검토 R2)
             let once = self.normal_once.is_some();
             events.push(("mode", json!({ "kind": "mode", "from": from, "to": to, "input": input, "label": st.mode_label, "once": once })));
         }
-        if !replaying && last.as_ref().map(|l| l.1) != Some(now.1) {
-            let from = last.as_ref().map(|l| l.1.name());
-            events.push(("focus", json!({ "kind": "focus", "from": from, "to": now.1.name() })));
+        if !replaying && last.as_ref().map(|l| l.2) != Some(now.2) {
+            let from = last.as_ref().map(|l| l.2.name());
+            events.push(("focus", json!({ "kind": "focus", "from": from, "to": now.2.name() })));
+        }
+        // 누르는 중인 키 (vim showcmd: 연산자·숫자 접두·앞 키, 로드맵 UP-5c): 처음 한 번과 바뀔 때. 입력창 제목에 보이는 화면 플러그인이 받는다
+        if self.reg.borrow().ui_handlers.iter().any(|(k, _)| k == "keys") && self.ui_keys.as_ref() != Some(&st.showcmd) {
+            self.ui_keys = Some(st.showcmd.clone());
+            events.push(("keys", json!({ "kind": "keys", "showcmd": st.showcmd })));
         }
         events.extend(cursors.into_iter().map(|e| ("cursor", e)));
         events.extend(scrolls.into_iter().map(|e| ("scroll", e)));
@@ -2442,8 +2492,10 @@ impl PluginHost {
         let wants = |k: &str| self.reg.borrow().ui_handlers.iter().any(|(x, _)| x == k);
         if wants("sessions") {
             let fp = sessions_fingerprint(st);
-            if self.ui_sessions.replace(fp) != Some(fp) {
-                events.push(("sessions", json!({ "kind": "sessions" })));
+            // 목록이 바뀌었거나 턴을 마친 세션이 있으면 (끝나자마자 다음 턴이 이어져 목록이 그대로여도, 로드맵 UP-5c)
+            if self.ui_sessions.replace(fp) != Some(fp) || !ended.is_empty() {
+                let ended: Vec<serde_json::Value> = ended.iter().map(|(id, s)| json!({ "session_id": id, "state": s.name() })).collect();
+                events.push(("sessions", json!({ "kind": "sessions", "ended": ended })));
             }
         }
         // 상태 묶음·사용량·찾은 결과 (머리줄·진행 줄, 로드맵 UP-5a). 턴 중에는 경과 초가 바뀔 때마다 상태가 바뀐다
@@ -3067,6 +3119,17 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                     Some(l) => crate::state::Level::parse(l).ok_or_else(|| rt(t!("plugin.notify_bad_level", level = l)))?,
                 };
                 cmds.borrow_mut().push(Cmd::Notify(level, msg));
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let cmds = cmds.clone();
+        // 데스크톱 알림·벨 (로드맵 UP-5c): 언제·어떤 글로 낼지는 플러그인이, 방법(`[ui] notify`)과 tmux 감싸기는 엔진이
+        porchr.set(
+            "desktop_notify",
+            lua.create_function(move |_, (title, body): (String, Option<String>)| {
+                cmds.borrow_mut().push(Cmd::DesktopNotify(title, body.unwrap_or_default()));
                 Ok(())
             })?,
         )?;
@@ -4097,6 +4160,183 @@ mod tests {
         }
         h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(ui_log(&h), vec!["focus input>permission", "mode normal>insert true INSERT"]);
+    }
+
+    /// 누르는 중인 키 (로드맵 UP-5c): on_ui("keys")는 처음 한 번과 showcmd가 바뀔 때, porchr.state().showcmd. 모드 이름표만 바뀌어도
+    /// (INSERT Ctrl+o 뒤 명령 하나 동안의 `(INSERT)`) 모드를 알린다
+    #[test]
+    fn on_ui_keys_reports_showcmd() {
+        let mut h = nvim();
+        h.lua
+            .load(r#"_G.ui_log = {}
+                porchr.on_ui("keys", function(ev) table.insert(ui_log, "keys " .. tostring(ev.showcmd) .. " " .. tostring(porchr.state().showcmd)) end)"#)
+            .exec()
+            .unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!(ui_log(&h), vec!["keys nil nil"], "처음 한 번");
+        h.fire_ui(&mut st, TEST_SCREEN);
+        assert!(ui_log(&h).is_empty(), "바뀐 것이 없으면 부르지 않는다");
+        press(&mut h, &mut st, "d");
+        h.fire_ui(&mut st, TEST_SCREEN);
+        press(&mut h, &mut st, "2");
+        h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!(ui_log(&h), vec!["keys d d", "keys d2 d2"]);
+        press(&mut h, &mut st, "<Esc>");
+        h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!(ui_log(&h), vec!["keys nil nil"], "Esc로 그만두면 비운다");
+    }
+
+    #[test]
+    fn on_ui_mode_reports_label_only_changes() {
+        let mut h = nvim();
+        hook_ui(&h);
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
+        ui_log(&h);
+        // 이름표만 바뀌었다 (모드 이름은 그대로)
+        st.mode_label = Some("(INSERT)".into());
+        h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!(ui_log(&h), vec!["mode normal>normal false (INSERT)"]);
+        h.fire_ui(&mut st, TEST_SCREEN);
+        assert!(ui_log(&h).is_empty());
+    }
+
+    /// 데스크톱 알림·벨 (로드맵 UP-5c): `porchr.desktop_notify`는 엔진 일(방법·tmux 감싸기는 app.rs), `porchr.state()`의 알림 설정·
+    /// 지난 이벤트 경계, `on_ui("sessions")`의 턴을 마친 세션 (끝나자마자 다음 턴이 이어져 목록이 그대로여도)
+    #[test]
+    fn desktop_notify_and_ended_sessions() {
+        use crate::sessions::tests::info;
+        use porchr_proto::SessionState;
+        let mut h = plugin_src(
+            r#"_G.log = {}
+            porchr.on_ui("sessions", function(ev)
+              for _, e in ipairs(ev.ended) do table.insert(log, e.session_id .. " " .. e.state) end
+            end)
+            function _G.notify_now()
+              local s = porchr.state()
+              porchr.desktop_notify("porchr · 시험", s.notify.method .. " " .. s.notify.scope .. " " .. tostring(s.notify.turn_end) .. " " .. s.replay_seq)
+            end"#,
+        )
+        .unwrap();
+        let mut st = UiState::new("me".into(), "/".into(), None);
+        st.notifier.scope = crate::sessions::NotifyScope::All;
+        st.replay_seq = 7;
+        st.sessions.set_all(vec![info("me", SessionState::Idle, 1, 1), info("o", SessionState::Running, 2, 2)]);
+        h.start(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
+        h.push_state(&st);
+        h.lua.load("notify_now()").exec().unwrap();
+        let effects = h.drain(&mut st);
+        assert!(
+            effects.iter().any(|e| matches!(e, Effect::DesktopNotify { title, body } if title == "porchr · 시험" && body == "bell all true 7")),
+            "{effects:?}"
+        );
+        let log = |h: &PluginHost| -> Vec<String> { h.lua.load("local t = _G.log _G.log = {} return t").eval().unwrap() };
+        log(&h);
+        st.sessions.update(info("o", SessionState::Idle, 2, 3));
+        st.sessions.update(info("o", SessionState::Running, 2, 4));
+        h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!(log(&h), vec!["o idle"], "목록이 그대로여도 턴을 마친 세션을 넘긴다");
+        h.fire_ui(&mut st, TEST_SCREEN);
+        assert!(log(&h).is_empty(), "한 번만");
+        assert!(st.sessions.ended.is_empty());
+    }
+
+    /// 엔진 창의 틀 (로드맵 UP-5c, ADR-0039 A4): 시험 플러그인 frames가 입력창·대화 창의 테두리·제목·바닥 글·여백을 정하고 엔진은 그 안에
+    /// 글을 채운다 (터미널 커서·흐린 글도 틀 안). 엔진 창은 틀 칸만 받는다, 입력창 숨기기는 입력창 켜고 끄기, 대화 창은 숨기지 않는다
+    #[test]
+    fn engine_window_frames() {
+        use ratatui::backend::Backend;
+        let frames = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/plugins/frames/init.lua"));
+        let mut h = PluginHost::load(&[PluginSource::new("frames", frames)]).unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        for ev in fixture("multiturn") {
+            st.apply_event(&ev);
+        }
+        h.start(&mut st);
+        st.input.set_text("abc");
+        let (w, ht) = (60u16, 20u16);
+        h.fire_ui(&mut st, ratatui::layout::Rect::new(0, 0, w, ht));
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, ht)).unwrap();
+        t.draw(|f| crate::view::draw(f, &mut st)).unwrap();
+        let out = crate::view::screen(&mut st, w, ht);
+        let rows: Vec<&str> = out.lines().collect();
+        let input_top = rows.iter().position(|l| l.starts_with("╭ 글 쓰는 곳 ─")).unwrap_or_else(|| panic!("둥근 테두리·제목:\n{out}"));
+        assert!(rows[input_top + 1].starts_with("│ abc"), "왼쪽 여백 1칸 뒤에 글:\n{out}");
+        assert!(rows[input_top + 2].starts_with("╰ 틀 아래 ─"), "바닥 글:\n{out}");
+        let top = rows.iter().position(|l| l.starts_with("┌ 대화 틀 ─")).unwrap_or_else(|| panic!("대화 창 틀:\n{out}"));
+        let bottom = rows.iter().position(|l| l.starts_with("└─")).unwrap_or_else(|| panic!("대화 창 아래 테두리:\n{out}"));
+        assert!(top < bottom && bottom < input_top, "{out}");
+        assert!(rows[top + 1..bottom].iter().all(|l| l.starts_with('│') && l.trim_end().ends_with('│')), "대화 글은 틀 안:\n{out}");
+        assert!(rows[top + 1..bottom].iter().any(|l| l.trim_matches(|c: char| c == '│' || c == ' ').len() > 0), "대화 글이 있다:\n{out}");
+        assert!(!out.contains("입력"), "플러그인이 정한 제목이 엔진 제목 대신:\n{out}");
+        let cur = t.backend_mut().get_cursor_position().unwrap();
+        assert_eq!((cur.x, cur.y), (5, input_top as u16 + 1), "터미널 커서도 틀 안 (테두리 1 + 여백 1 + abc)");
+        assert_eq!(st.wins.view(WinName::TRANSCRIPT).width, (w as usize) - 2 - 2, "대화 글 폭은 대화 창 틀 안 (테두리 둘 + 엔진의 양옆 한 칸)");
+        // 엔진 창은 틀 칸만 받는다
+        for bad in [r#"porchr.win.set_config("input", { float = { row = 1 } })"#, r#"porchr.win.set_config("transcript", { cursorline = true })"#, r#"porchr.win.set_config("input", { prompt = {} })"#] {
+            let e = h.lua.load(bad).exec().err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(e.contains("틀(border"), "{bad}: {e}");
+        }
+        let e = h.lua.load(r#"porchr.win.hide("transcript", true)"#).exec().err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(e.contains("숨기지 않는다"), "{e}");
+        // 입력창 숨기기 = 입력창 켜고 끄기: 포커스는 그 앞 창으로
+        st.set_focus(WinName::INPUT);
+        h.lua.load(r#"porchr.win.hide("input", true)"#).exec().unwrap();
+        h.drain(&mut st);
+        assert!(!st.input_shown && st.focus != WinName::INPUT, "{:?}", st.focus);
+        h.lua.load(r#"porchr.win.hide("input", false)"#).exec().unwrap();
+        h.drain(&mut st);
+        assert!(st.input_shown && st.focus != WinName::INPUT, "다시 보여도 포커스는 옮기지 않는다");
+        // 틀을 다시 정하면 준 칸만 바뀐다 (제목은 그대로)
+        h.lua.load(r#"porchr.win.set_config("input", { border = "single", padding = 0 })"#).exec().unwrap();
+        let out = crate::view::screen(&mut st, w, ht);
+        assert!(out.lines().any(|l| l.starts_with("┌ 글 쓰는 곳 ─")) && out.lines().any(|l| l.starts_with("│abc")), "{out}");
+    }
+
+    /// 읽힐 때 부른 `porchr.win.hide("input", true)`는 켤 때부터 (main.rs가 기본값으로 덮지 않는다). 여백이 창보다 커도
+    /// 터미널 커서는 입력창 안
+    #[test]
+    fn engine_input_hidden_at_load_and_cursor_inside() {
+        use ratatui::backend::Backend;
+        let mut h = plugin_src(r#"porchr.win.hide("input", true)"#).unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        assert!(!st.input_shown, "읽힐 때 숨긴 입력창");
+        let mut h = plugin_src(r#"porchr.win.set_config("input", { padding = 30 })"#).unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        st.input.set_text("abc");
+        for (w, ht) in [(30u16, 10u16), (60, 20)] {
+            h.fire_ui(&mut st, ratatui::layout::Rect::new(0, 0, w, ht));
+            let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, ht)).unwrap();
+            t.draw(|f| crate::view::draw(f, &mut st)).unwrap();
+            let c = t.backend_mut().get_cursor_position().unwrap();
+            let out = crate::view::screen(&mut st, w, ht);
+            let rows: Vec<&str> = out.lines().collect();
+            let top = rows.iter().position(|l| l.starts_with("┌ 입력")).unwrap_or_else(|| panic!("{out}"));
+            let bottom = rows.iter().rposition(|l| l.starts_with('└')).unwrap();
+            assert!(c.x < w && (top as u16..=bottom as u16).contains(&c.y), "{w}x{ht} 커서 {c:?}:\n{out}");
+        }
+    }
+
+    /// 엔진 창 틀 되돌리기 (로드맵 UP-5c, 플러그인마다 따로 버리기): 읽다가 고장 난 플러그인이 바꾼 틀은 그 앞 것으로, 앞 플러그인이 정한 것은 남는다
+    #[test]
+    fn a_broken_plugin_engine_frames_are_rolled_back() {
+        let dir = crate::testdir::TestDir::new("plugin-engine-frame");
+        let a = dir.join("a.lua");
+        let b = dir.join("b.lua");
+        std::fs::write(&a, r#"porchr.win.set_config("input", { title = " 앞 " })"#).unwrap();
+        std::fs::write(&b, "porchr.win.set_config(\"input\", { title = \" 뒤 \", border = \"thick\" })\nporchr.win.set_config(\"transcript\", { border = \"single\" })\nerror(\"일부러\")").unwrap();
+        let (h, fails) = PluginHost::load_each(&[PluginSource::new("a", a), PluginSource::new("b", b)]).unwrap();
+        assert_eq!(fails.len(), 1);
+        let p = h.panels.borrow();
+        let inp = p.engine_frame(WinName::INPUT);
+        assert_eq!((inp.cfg.title.first().map(|c| c.text.as_str()), &inp.cfg.border), (Some(" 앞 "), &crate::panel::Border::Single), "앞 플러그인의 것");
+        assert_eq!(p.engine_frame(WinName::TRANSCRIPT).cfg.border, crate::panel::Border::None, "아무도 정하지 않았으면 엔진 기본");
     }
 
     #[test]
@@ -6117,6 +6357,10 @@ mod code_statusline_tests;
 #[cfg(test)]
 #[path = "code_transcript_tests.rs"]
 mod code_transcript_tests;
+
+#[cfg(test)]
+#[path = "code_notify_tests.rs"]
+mod code_notify_tests;
 
 /// 대화 창 꾸미기 고리 시험 (로드맵 UP-5b, decor.rs)
 #[cfg(test)]

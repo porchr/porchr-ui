@@ -1,0 +1,115 @@
+//! 화면 묶음 porchr-code의 데스크톱 알림 플러그인 시험 (로드맵 UP-5c, ADR-0039): 턴 끝 알림을 언제·어떤 글로 낼지. 내보내기
+//! (`[ui] notify` 방법·tmux 감싸기)는 엔진(sessions.rs `Notifier::sequence_for`). 옆 저장소 porchr-code(`PORCHR_CODE_DIR`)를
+//! 찾기(discover.rs)대로 읽은 호스트로 본다. 턴 끝 알림이 엔진(sessions.rs `turn_end_alert`·`Sessions::update`)에 있었을 때의 단위 시험을 옮겼다
+use super::*;
+use crate::sessions::tests::info;
+use crate::sessions::{NotifyMode, NotifyScope};
+use porchr_proto::{EventBody, SessionState, TurnEnded};
+use ratatui::layout::Rect;
+use std::path::PathBuf;
+
+fn code_dir() -> PathBuf {
+    match std::env::var_os("PORCHR_CODE_DIR") {
+        Some(d) => PathBuf::from(d),
+        None => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../porchr-code")),
+    }
+}
+
+/// 화면 묶음 porchr-code만 (조작 플러그인 없이 내장 키맵), 보는 세션 "s"(이름 "세션 s")와 다른 세션 "o"(돌던 중)
+fn setup() -> (PluginHost, UiState) {
+    porchr_client::lang::pin(porchr_proto::Lang::Ko);
+    let code = code_dir();
+    let missing = code.join("없는-설정.toml");
+    let found = crate::discover::discover(&crate::discover::Request { no_plugins: false, no_keymap: true, cli: &[], screen: Some(&code), config: &missing, plugins_dirs: &[] });
+    assert!(found.notices.is_empty(), "{:?}", found.notices);
+    let mut h = PluginHost::load(&found.plugins).expect("porchr-code를 읽어야 한다");
+    let mut st = UiState::new("s".into(), "/".into(), None);
+    st.sessions.set_all(vec![info("s", SessionState::Running, 1, 1), info("o", SessionState::Running, 2, 2)]);
+    h.start(&mut st);
+    h.fire_ui(&mut st, Rect::new(0, 0, 80, 24));
+    (h, st)
+}
+
+/// 낸 데스크톱 알림 (제목, 글)
+fn notes(effects: Vec<Effect>) -> Vec<(String, String)> {
+    effects
+        .into_iter()
+        .filter_map(|e| match e {
+            Effect::DesktopNotify { title, body } => Some((title, body)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn turn_end(h: &mut PluginHost, st: &mut UiState, seq: u64, reason: &str, is_error: bool) -> Vec<(String, String)> {
+    let ev = crate::model::tests::raw(seq, EventBody::TurnEnded(TurnEnded::new(reason, is_error)));
+    st.apply_event(&ev);
+    notes(h.on_event(&ev, st))
+}
+
+/// 보는 세션의 턴 끝 이벤트: 끝남·오류로 끝남·에이전트가 턴 도중에 끝남을 가르고, 멈춘 턴은 알리지 않는다. 에이전트 글은 넣지 않는다
+#[test]
+fn turn_end_event_of_the_viewed_session() {
+    let (mut h, mut st) = setup();
+    let t = || "porchr · 세션 s".to_string();
+    assert_eq!(turn_end(&mut h, &mut st, 1, "end_turn", false), vec![(t(), "턴이 끝났다".into())]);
+    assert_eq!(turn_end(&mut h, &mut st, 2, "cancelled", false), vec![], "멈춘 턴은 알리지 않는다");
+    assert_eq!(turn_end(&mut h, &mut st, 3, "process_exited", true), vec![(t(), "에이전트가 턴 도중에 끝났다".into())]);
+    assert_eq!(turn_end(&mut h, &mut st, 4, "max_turn_requests", true), vec![(t(), "턴이 오류로 끝났다".into())]);
+    // 이름이 없는 세션은 세션 id 앞 8글자
+    let mut me = info("s", SessionState::Idle, 1, 5);
+    me.title = None;
+    st.sessions.update(me);
+    h.fire_ui(&mut st, Rect::new(0, 0, 80, 24));
+    assert_eq!(turn_end(&mut h, &mut st, 5, "end_turn", false), vec![("porchr · s".into(), "턴이 끝났다".into())]);
+}
+
+/// 세션을 열 때 다시 받는 지난 이벤트(`replay_seq`까지)는 알리지 않는다, `[ui] notify_turn_end = false`·`notify = "off"`면 알리지 않는다
+#[test]
+fn replayed_turn_ends_and_settings() {
+    let (mut h, mut st) = setup();
+    st.replay_seq = 3;
+    assert_eq!(turn_end(&mut h, &mut st, 3, "end_turn", false), vec![], "지난 이벤트 (마지막 것까지)");
+    assert_eq!(turn_end(&mut h, &mut st, 4, "end_turn", false).len(), 1, "그 뒤 이벤트");
+    st.notifier.turn_end = false;
+    assert_eq!(turn_end(&mut h, &mut st, 5, "end_turn", false), vec![], "notify_turn_end = false");
+    st.notifier.turn_end = true;
+    st.notifier.mode = NotifyMode::Off;
+    assert_eq!(turn_end(&mut h, &mut st, 6, "end_turn", false), vec![], "notify = off");
+}
+
+/// 다른 세션은 `[ui] notify_scope = "all"`일 때 엔진이 알려 준 턴을 마친 세션으로 (쉼이면 턴 끝, 끝남이면 에이전트가 턴 도중에 끝남).
+/// 보는 세션은 턴 끝 이벤트가 알리므로 여기서는 빼고, 끝나자마자 다음 턴이 이어져도 알린다
+#[test]
+fn other_sessions_turn_ends_with_scope_all() {
+    let (mut h, mut st) = setup();
+    let fire = |h: &mut PluginHost, st: &mut UiState| notes(h.fire_ui(st, Rect::new(0, 0, 80, 24)));
+    st.sessions.update(info("o", SessionState::Idle, 2, 3));
+    assert_eq!(fire(&mut h, &mut st), vec![], "notify_scope = this(기본)면 다른 세션은 알리지 않는다");
+    st.notifier.scope = NotifyScope::All;
+    st.sessions.update(info("o", SessionState::Running, 2, 4));
+    st.sessions.update(info("o", SessionState::Idle, 2, 5));
+    st.sessions.update(info("o", SessionState::Running, 2, 6));
+    st.sessions.update(info("s", SessionState::Idle, 1, 6));
+    assert_eq!(fire(&mut h, &mut st), vec![("porchr · 세션 o".into(), "턴이 끝났다".into())], "보는 세션 s는 빼고, 다음 턴이 이어져도");
+    st.sessions.update(info("o", SessionState::Exited, 2, 7));
+    assert_eq!(fire(&mut h, &mut st), vec![("porchr · 세션 o".into(), "에이전트가 턴 도중에 끝났다".into())]);
+    assert_eq!(fire(&mut h, &mut st), vec![], "한 번만");
+}
+
+/// 세션을 바꿔도 알림 설정은 설정 파일 값 그대로 (`porchr.state().notify`: 기본값으로 돌아가면 notify_turn_end = false가 풀린다)
+#[test]
+fn settings_survive_a_session_switch() {
+    let (mut h, mut st) = setup();
+    st.notifier.turn_end = false;
+    st.notifier.scope = NotifyScope::All;
+    let o = st.sessions.get("o").cloned().unwrap();
+    let mut st = st.for_session(&o);
+    h.start(&mut st);
+    h.fire_ui(&mut st, Rect::new(0, 0, 80, 24));
+    assert_eq!((st.notifier.turn_end, st.notifier.scope), (false, NotifyScope::All));
+    let mut ev = crate::model::tests::raw(9, EventBody::TurnEnded(TurnEnded::new("end_turn", false)));
+    ev.session_id = "o".into();
+    st.apply_event(&ev);
+    assert_eq!(notes(h.on_event(&ev, &mut st)), vec![], "notify_turn_end = false는 세션을 바꿔도");
+}

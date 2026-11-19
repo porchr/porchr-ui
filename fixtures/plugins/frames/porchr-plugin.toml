@@ -1,0 +1,6 @@
+# 시험 플러그인 (화면 시험 "엔진 창 틀·턴 끝 알림", 단위 시험): 엔진 창 input·transcript의 틀을 정하고, 턴이 끝나면 데스크톱 알림을 낸다
+name = "frames"
+version = "0.0.0"
+api = 3
+kind = "screen"
+entry = "init.lua"

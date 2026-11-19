@@ -221,7 +221,7 @@ async fn main() -> Result<()> {
         app.state.warn(n);
     }
     app.set_compat(compat);
-    // 입력창: --input이 먼저, 그다음 설정 [ui] input, 기본은 켜 둔다
+    // 입력창: --input이 먼저, 그다음 설정 [ui] input, 그다음 플러그인이 읽힐 때 정한 것(`porchr.win.hide("input")`), 기본은 켜 둔다
     let shown = match args.input.as_deref() {
         Some(v) => ui_config::parse_input(Some(v)).ok().flatten(),
         None => ui_config::input_shown(&paths.config).unwrap_or_else(|e| {
@@ -229,7 +229,9 @@ async fn main() -> Result<()> {
             None
         }),
     };
-    app.set_input_shown(shown.unwrap_or(true));
+    if let Some(shown) = shown {
+        app.set_input_shown(shown);
+    }
     // 맥락 보드 (단계 5-2). 창을 열지 않아도 읽어 둔다 (Space mm을 누르면 바로 보이게)
     app.load_board().await;
     app.load_flows().await;

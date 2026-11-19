@@ -202,10 +202,11 @@ impl crate::layout::Query for BuiltinWins<'_> {
         }
         let n = match w {
             W::INPUT => {
-                // 입력창 줄 수: 테두리 2줄 안의 글 줄
-                let iw = (cross as usize).saturating_sub(2).max(2);
+                // 입력창 줄 수: 틀(테두리·여백, 엔진 창 설정) 안의 글 줄
+                let cfg = self.s.panels.borrow().engine_frame(W::INPUT).cfg;
+                let iw = (cross.saturating_sub(cfg.frame_h()) as usize).max(2);
                 let (lines, cur) = self.s.input.layout_hl(iw, &self.found);
-                let n = lines.len().max(1) + 2;
+                let n = lines.len().max(1) + cfg.frame_v() as usize;
                 self.input = Some((lines, cur));
                 n
             }
@@ -335,9 +336,13 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     let docked = |w: W| at(w).filter(|p| !p.floating).map(|p| p.rect);
     // 대화 창 자리는 0줄로 잘려도 폭이 있다 (아주 낮은 화면): 입력창 글 폭·대화 창 글 폭은 그 폭으로
     let body = placed.iter().find(|p| p.name == W::TRANSCRIPT).map(|p| p.rect).unwrap_or_default();
+    // 엔진 창의 틀 (로드맵 UP-5c): 대화 글은 대화 창 틀 안에, 입력창 글 폭은 입력창 틀 안
+    let tcfg = engine_cfg(s, W::TRANSCRIPT);
+    let body_inner = panel_inner(&tcfg, None, body, false).0;
+    let input_frame_h = s.panels.borrow().engine_frame(W::INPUT).cfg.frame_h();
     // 입력창 글 폭은 가운데 칸 폭으로 (입력창이 숨어 있어도: 보이면 바로 그 폭으로 움직인다)
     let middle_w = body.width;
-    s.input.set_wrap_width((middle_w.saturating_sub(2) as usize).max(2));
+    s.input.set_wrap_width((middle_w.saturating_sub(input_frame_h) as usize).max(2));
     // 알림 창은 붙은 보드를 가리지 않게 그 왼쪽(대화 칸 오른쪽 위)에 뜬다. 대화 창 위 여백만큼 같이 내린다
     let mut notice_area = full;
     // 맥락 보드는 화면 플러그인의 Lua 창 (로드맵 UP-4): 아래 붙은 Lua 창과 같이 그린다
@@ -351,9 +356,9 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     let input_rect = docked(W::INPUT);
     let input_view = match (&input_lines, input_rect) {
         (Some((lines, cur)), Some(r)) => {
-            let rows = r.height.saturating_sub(2) as usize;
-            let top = s.input_scroll(cur.0, rows, lines.len());
-            Some((r, top))
+            let inner = panel_inner(&engine_cfg(s, W::INPUT), None, r, false).0;
+            let top = s.input_scroll(cur.0, inner.height as usize, lines.len());
+            Some((r, inner, top))
         }
         _ => None,
     };
@@ -362,26 +367,32 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     if header.area() > 0 && s.panels.borrow().win(W::HEADER).is_none() {
         draw_status(f, header, s);
     }
-    let pad = body.y.saturating_sub(full.y);
+    let pad = body_inner.y.saturating_sub(full.y);
     notice_area.y += pad;
     notice_area.height = notice_area.height.saturating_sub(pad);
     if body.area() > 0 {
-        draw_transcript(f, body, s);
+        // 대화 창 틀 (플러그인이 정했을 때만: 엔진 기본은 틀이 없다. `winhl`의 Normal 바탕도)
+        if tcfg.border != crate::panel::Border::None || tcfg.padding != [0; 4] || !tcfg.winhl.is_empty() {
+            f.render_widget(frame_block(&tcfg, s.focus == W::TRANSCRIPT, false), body);
+        }
+    }
+    if body_inner.area() > 0 {
+        draw_transcript(f, body_inner, s);
     } else {
         // 그리지 않아도 글 폭은 남긴다 (찾기·뛰기·본문 버퍼가 이 폭으로 센다, 검토 N1)
         let v = s.wins.view_mut(W::TRANSCRIPT);
-        v.width = (body.width.saturating_sub(2) as usize).max(4);
+        v.width = (body_inner.width.saturating_sub(2) as usize).max(4);
         v.height = 0;
     }
     if let (Some(v), Some(r)) = (ask, docked(W::PERMISSION)) {
         draw_ask(f, r, s, v);
     }
-    if let (Some((input, top)), Some((lines, (crow, ccol)))) = (input_view, &input_lines) {
+    if let (Some((input, inner, top)), Some((lines, (crow, ccol)))) = (input_view, &input_lines) {
         draw_input(f, input, s, lines, (*crow, *ccol), top);
         // 자동완성 창은 커서 줄 위에 (입력창이 아래에 있어서). 다른 떠 있는 창보다 아래 층
         if s.focus == WinName::INPUT && *crow >= top {
-            let cursor = Position::new(input.x + 1 + *ccol as u16, input.y + 1 + (crow - top) as u16);
-            draw_completion(f, full, s, cursor, input);
+            let cursor = Position::new(inner.x + *ccol as u16, inner.y + (crow - top) as u16);
+            draw_completion(f, full, s, cursor, input, inner.y);
         }
     }
     let footer = docked(W::FOOTER);
@@ -596,15 +607,12 @@ pub(crate) fn lua_floats(s: &UiState, screen: Rect, placed: &[crate::layout::Pla
 
 /// 플러그인의 Lua 창 하나 (로드맵 UP-2a2, panel.rs): 틀(테두리·제목·바닥 글·여백·이름표 바꾸기), 글 받는 줄, 줄(감기·커서 줄).
 /// 보이는 곳(폭·높이·맨 위 줄)을 저장소에 적는다. 포커스가 있으면 터미널 커서를 글 받는 줄(또는 플러그인이 놓은 자리)에
-fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::WinName, floating: bool) {
-    use crate::panel::{Border, CursorMode, TitlePos};
+/// 창의 틀 (테두리·제목·바닥 글·여백·바탕): Lua 창과 엔진 창(입력창·대화 창, 로드맵 UP-5c)이 같은 셈으로 그린다 (ADR-0039 A4).
+/// 제목·바닥 글은 테두리가 있을 때만, 그 조각의 바탕 꾸밈은 테두리 꾸밈이다. 이름표는 창의 `winhl`로 바꾼다
+fn frame_block(cfg: &crate::panel::WinCfg, focused: bool, floating: bool) -> Panel<'static> {
+    use crate::panel::{Border, TitlePos};
     use ratatui::layout::Alignment;
     use ratatui::widgets::{BorderType, Borders};
-    let focused = s.focus == name;
-    let panels = s.panels.clone();
-    let mut pb = panels.borrow_mut();
-    let Some(x) = pb.win(name) else { return };
-    let cfg = x.cfg.clone();
     let wh = &cfg.winhl;
     let base = hl_named(if floating { "NormalFloat" } else { "Normal" }, wh);
     let border_style = hl_named(if floating && cfg.float.is_some() { "FloatBorder" } else if focused { "WinBorder" } else { "WinBorderNC" }, wh);
@@ -638,6 +646,18 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
             block = block.title_bottom(Line::from(chunk_spans(&cfg.footer, wh, border_style)).alignment(align(cfg.footer_pos)));
         }
     }
+    block
+}
+
+fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::WinName, floating: bool) {
+    use crate::panel::CursorMode;
+    let focused = s.focus == name;
+    let panels = s.panels.clone();
+    let mut pb = panels.borrow_mut();
+    let Some(x) = pb.win(name) else { return };
+    let cfg = x.cfg.clone();
+    let wh = &cfg.winhl;
+    let block = frame_block(&cfg, focused, floating);
     let total = pb.lines_of(x).len();
     let (list, prompt_rect) = panel_inner(&cfg, x.prompt.as_ref(), rect, total == 0);
     let width = list.width as usize;
@@ -2099,14 +2119,25 @@ fn draw_ask(f: &mut Frame, area: Rect, s: &mut UiState, v: AskView) {
     }
 }
 
-/// 입력창. 제목에 모드와 누르는 중인 키(vim showcmd: `d2`), visual로 고른 글은 뒤집어 칠한다
+/// 엔진 창(입력창·대화 창)의 틀 (로드맵 UP-5c): 플러그인이 정한 것(`porchr.win.set_config`), 없으면 엔진 기본.
+/// 입력창 제목을 플러그인이 정하지 않았으면 엔진의 최소 제목 ` 입력 ` (ADR-0039 최소판: 모드·누르는 중인 키는 화면 플러그인이 제목에,
+/// porchr-code statusline)
+pub(crate) fn engine_cfg(s: &UiState, n: WinName) -> crate::panel::WinCfg {
+    let f = s.panels.borrow().engine_frame(n);
+    let mut cfg = f.cfg;
+    if n == WinName::INPUT && !f.title {
+        cfg.title = vec![crate::panel::Chunk::plain(t!("view.input_title"))];
+    }
+    cfg
+}
+
+/// 입력창. 틀은 엔진 창 설정(`engine_cfg`), 글은 그 안에. visual로 고른 글은 뒤집어 칠한다
 fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::MarkedLine], (crow, ccol): (usize, usize), top: usize) {
     let focused = s.focus == WinName::INPUT;
-    let border = if focused { hl(Hl::WinBorder) } else { hl(Hl::WinBorderNC) };
-    let mode = s.mode_label.as_ref().map(|m| format!(" · {m}")).unwrap_or_default();
-    let showcmd = s.showcmd.as_ref().filter(|_| focused).map(|k| format!(" · {k}")).unwrap_or_default();
-    let title = t!("view.input_title", mode = mode, showcmd = showcmd).into_owned();
-    let visible_h = (area.height.saturating_sub(2)) as usize;
+    let cfg = engine_cfg(s, WinName::INPUT);
+    let wh = &cfg.winhl;
+    let inner = panel_inner(&cfg, None, area, false).0;
+    let visible_h = inner.height as usize;
     let shown: Vec<Line> = lines
         .iter()
         .skip(top)
@@ -2116,9 +2147,9 @@ fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::Mar
                 l.iter()
                     .map(|(t, m)| {
                         let style = match m {
-                            Mark::Visual => hl(Hl::Visual),
-                            Mark::CurSearch if focused => hl(Hl::CurSearch),
-                            Mark::Search | Mark::CurSearch => hl(Hl::Search),
+                            Mark::Visual => hl_named("Visual", wh),
+                            Mark::CurSearch if focused => hl_named("CurSearch", wh),
+                            Mark::Search | Mark::CurSearch => hl_named("Search", wh),
                             Mark::None => Style::new(),
                         };
                         Span::styled(t.clone(), style)
@@ -2127,32 +2158,34 @@ fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::Mar
             )
         })
         .collect();
-    f.render_widget(Paragraph::new(shown).block(Panel::bordered().title(title).border_style(border)), area);
+    f.render_widget(Paragraph::new(shown).block(frame_block(&cfg, focused, false)), area);
     // 흐린 글 (커서 자리부터): 인자 힌트(`/compact ` 뒤), 낱말의 남은 글자, 다음 질문 추천(빈 입력창). Claude Code와 같다.
     // 다음 질문 추천은 입력창에 있지 않아도 보이고, 첫 줄만 (넘치면 …)
     if let Some((kind, ghost)) = s.input_ghost() {
         let shown = focused || kind == crate::complete::GhostKind::Suggestion;
-        let x = area.x + 1 + ccol as u16;
-        let right = area.x + area.width.saturating_sub(1);
+        let x = inner.x + ccol as u16;
+        let right = inner.x + inner.width;
         if shown && crow >= top && crow - top < visible_h && x < right {
             let w = (right - x) as usize;
             let mut text = ghost.lines().next().unwrap_or("").to_string();
             if ghost.lines().nth(1).is_some() {
                 text.push('…');
             }
-            let rect = Rect { x, y: area.y + 1 + (crow - top) as u16, width: w as u16, height: 1 };
-            f.render_widget(Paragraph::new(Line::styled(truncate(&text, w), hl(Hl::ComplHint))), rect);
+            let rect = Rect { x, y: inner.y + (crow - top) as u16, width: w as u16, height: 1 };
+            f.render_widget(Paragraph::new(Line::styled(truncate(&text, w), hl_named("ComplHint", wh))), rect);
         }
     }
     if focused {
-        // 한글 조합 중인 글자는 터미널이 이 자리에 그린다
-        f.set_cursor_position(Position::new(area.x + 1 + ccol as u16, area.y + 1 + (crow - top) as u16));
+        // 한글 조합 중인 글자는 터미널이 이 자리에 그린다. 여백이 창보다 커도 입력창 밖으로 나가지 않게
+        let x = (inner.x + ccol as u16).min((area.x + area.width).saturating_sub(1));
+        let y = (inner.y + crow.saturating_sub(top) as u16).min((area.y + area.height).saturating_sub(1));
+        f.set_cursor_position(Position::new(x, y));
     }
 }
 
 /// 자동완성 창 (blink.cmp 모양): 바꿀 낱말의 첫 글자와 줄을 맞춰 커서 줄 위에, 자리가 없으면 아래에. 최대 10줄.
 /// 슬래시 명령은 `/이름  인자 힌트  설명`, 낱말은 `낱말  출처`. 고른 슬래시 명령의 설명 창은 오른쪽(없으면 왼쪽·위)에
-fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, input: Rect) {
+fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, input: Rect, first_row: u16) {
     use crate::complete::{Kind, MAX_ROWS};
     let Some(m) = &s.completion else { return };
     if area.width < 20 || area.height < 6 {
@@ -2188,19 +2221,25 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
     });
     let title_w = dir_title.as_deref().map(str_width).unwrap_or(0).min(max_inner);
     let inner = (1 + label_w + if hint_w > 0 { 2 + hint_w } else { 0 } + if extra_w > 0 { 2 + extra_w } else { 0 } + 1).min(max_inner).max(8).max(title_w);
-    let rows = m.entries.len().min(MAX_ROWS);
+    // 낮은 화면이면 화면 높이까지 (테두리 두 줄 빼고): 넘치면 화면 밖에 그리다 멈췄다
+    let rows = m.entries.len().min(MAX_ROWS).min((area.height as usize).saturating_sub(2));
+    // 다 보이지 않으면 고른 줄이 보이게
+    let top = match m.selected {
+        Some(sel) if sel >= m.top + rows => sel + 1 - rows,
+        _ => m.top,
+    };
     let (w, h) = (inner as u16 + 2, rows as u16 + 2);
     // 이름 첫 글자를 바꿀 낱말 첫 글자에 맞춘다 (테두리 한 칸, 빈칸 한 칸, 슬래시는 `/`부터)
     let keyword_w = str_width(s.input.text().get(m.start..s.input.cursor().max(m.start)).unwrap_or(""));
     let anchor = cursor.x.saturating_sub(keyword_w as u16);
     let x = anchor.saturating_sub(2).max(area.x).min((area.x + area.width).saturating_sub(w));
-    // 커서가 입력창 첫 줄이면 입력창 테두리(제목: 모드) 위에 둔다. 아래 줄이면 바로 위 줄들을 덮는다 (blink와 같다)
-    let bottom = if cursor.y == input.y + 1 { input.y } else { cursor.y };
+    // 커서가 입력창 첫 글 줄이면 입력창 틀(제목: 모드) 위에 둔다. 아래 줄이면 바로 위 줄들을 덮는다 (blink와 같다)
+    let bottom = if cursor.y == first_row { input.y } else { cursor.y };
     let y = if bottom >= area.y + h { bottom - h } else { (cursor.y + 1).min((area.y + area.height).saturating_sub(h)) };
     let rect = Rect { x, y, width: w, height: h };
     clear_rect(f, area, rect);
     let mut lines = vec![];
-    for (i, e) in m.entries.iter().enumerate().skip(m.top).take(rows) {
+    for (i, e) in m.entries.iter().enumerate().skip(top).take(rows) {
         let sel = m.selected == Some(i);
         let pick = |st: Style| if sel { hl(Hl::Pmenu).patch(hl(Hl::PmenuSel)).patch(st) } else { hl(Hl::Pmenu).patch(st) };
         let mut spans = vec![Span::styled(" ", pick(Style::new()))];
@@ -5492,6 +5531,18 @@ pub(crate) mod tests {
                 assert!(UnicodeWidthStr::width(line) <= w as usize, "{w}x{h} 넘친 줄: {line}");
             }
         }
+        // 화면보다 후보가 많으면 메뉴를 화면 높이까지 (넘치면 화면 밖에 그리다 멈췄다), 고른 줄은 보인다
+        s.transcript.commands = (0..12).map(|i| AvailableCommand::named(format!("cmd{i:02}"))).collect();
+        s.input.clear();
+        s.input.insert_char('/');
+        s.completion_refresh();
+        for _ in 0..9 {
+            s.completion_action(crate::complete::Compl::Next);
+        }
+        let scr = screen(&mut s, 40, 10);
+        assert!(scr.contains("/cmd09"), "고른 줄이 보인다\n{scr}");
+        let scr = screen(&mut s, 40, 6);
+        assert!(scr.lines().count() == 6, "{scr}");
     }
 
     /// `@` 후보의 기준 폴더가 세션 폴더와 다르면 창 제목에: 창을 제목만큼 넓히고, 화면이 좁으면 폴더 앞을 줄인다
@@ -5891,6 +5942,18 @@ pub(crate) mod tests {
         s.handle(crate::keymap::Action::BlockFirst);
         let scr = screen(&mut s, 80, 12);
         assert!(scr.contains("▌ ❯ target.txt"), "첫 블록이 보여야 한다\n{scr}");
+    }
+
+    /// 입력창 제목 (로드맵 UP-5c): 화면 플러그인이 제목을 정하지 않으면 엔진의 최소 제목 ` 입력 ` (모드·누르는 중인 키는 porchr-code statusline,
+    /// code_statusline_tests.rs). 테두리는 엔진 기본 한 줄
+    #[test]
+    fn engine_input_title_is_minimal_without_screen_plugins() {
+        let mut s = UiState::new("s".into(), "/".into(), None);
+        s.mode_label = Some("NORMAL".into());
+        s.showcmd = Some("d2".into());
+        let out = screen(&mut s, 60, 16);
+        assert!(out.lines().any(|l| l.starts_with("┌ 입력 ─")), "{out}");
+        assert!(!out.contains("NORMAL") && !out.contains("d2"), "{out}");
     }
 
     #[test]

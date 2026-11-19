@@ -82,6 +82,8 @@ pub enum CursorShape {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
+    /// 데스크톱 알림·벨 (`porchr.desktop_notify(title, body)`, 로드맵 UP-5c): 방법은 `[ui] notify`, tmux 안이면 감싸서
+    DesktopNotify { title: String, body: String },
     /// 플러그인 콜백을 부른다 (`porchr.action(name, args, fn)`: 그 동작의 일이 다 돈 뒤, `porchr.fetch`: 코어의 답). 로드맵 UP-2b
     PluginCallback { id: u64, ok: bool, value: Option<serde_json::Value> },
     /// 플러그인이 코어에 묻는 읽기 (`porchr.fetch`, 이름은 엔진이 정한다). 답은 `PluginCallback`으로
@@ -233,6 +235,8 @@ pub struct UiState {
     pub rename: Option<crate::session_edit::RenameEdit>,
     /// 코어의 세션 폴더들이 있는 곳 (세션 정보 창이 보인다). app이 정한다
     pub sessions_dir: Option<std::path::PathBuf>,
+    /// 알림 설정 (`[ui] notify`·`notify_scope`·`notify_turn_end`): `porchr.state().notify`로 화면 플러그인이 읽는다 (로드맵 UP-5c)
+    pub notifier: crate::sessions::Notifier,
     /// 보드의 미리 보기(`board.preview`): 대화 창이 보여 줄 블록 (막대). 보드를 나가도(입력창으로 가도) 남는다.
     /// 대화 창에 들어가면(커서가 그 블록으로) 또는 보내면 지운다
     pub peek: Option<usize>,
@@ -405,6 +409,7 @@ impl UiState {
             component_calls: vec![],
             rename: None,
             sessions_dir: None,
+            notifier: Default::default(),
             peek: None,
             body_follow: true,
             confirm: None,
@@ -835,6 +840,8 @@ impl UiState {
         st.transcript_pad_top = self.transcript_pad_top;
         st.hide_tools = self.hide_tools;
         st.hyperlinks = self.hyperlinks.clone();
+        // 알림 설정 (`porchr.state().notify`): 세션을 바꿔도 설정 파일 값 그대로 (기본값으로 돌아가면 notify_turn_end = false가 풀린다)
+        st.notifier = self.notifier.clone();
         st.key_names = std::mem::take(&mut self.key_names);
         st.keymap_rows = std::mem::take(&mut self.keymap_rows);
         st.input_shown = self.input_shown;

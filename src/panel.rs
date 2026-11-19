@@ -306,6 +306,23 @@ pub struct PWin {
     owner: Option<usize>,
 }
 
+/// 엔진 창(입력창 `input`·대화 창 `transcript`)의 틀 (`porchr.win.set_config("input"|"transcript", …)`, 로드맵 UP-5c, ADR-0039 A4).
+/// 글은 엔진이 채우고 플러그인은 틀(테두리·제목·바닥 글·여백·이름표 바꾸기)만 정한다
+#[derive(Debug, Clone)]
+pub struct EngineFrame {
+    pub cfg: WinCfg,
+    /// 제목을 플러그인이 정했나 (아니면 엔진의 기본 제목: 입력창 ` 입력 `)
+    pub title: bool,
+}
+
+impl EngineFrame {
+    /// 엔진 기본 틀: 입력창은 한 줄 테두리, 대화 창은 틀 없음 (위 여백은 배치의 `pad_top`)
+    pub fn default_for(n: WinName) -> Self {
+        let border = if n == WinName::INPUT { Border::Single } else { Border::None };
+        EngineFrame { cfg: WinCfg { border, ..WinCfg::default() }, title: false }
+    }
+}
+
 #[derive(Default)]
 pub struct Panels {
     bufs: BTreeMap<u32, Buf>,
@@ -327,6 +344,11 @@ pub struct Panels {
     /// 배치 함수를 정한 플러그인, 지금 읽는 플러그인이 바꾸기 전의 것 (그 플러그인이 고장 나면 되살린다)
     layout_owner: Option<usize>,
     layout_prev: Option<(Option<RegistryKey>, Option<usize>)>,
+    /// 플러그인이 정한 엔진 창의 틀 (없으면 엔진 기본)
+    engine: BTreeMap<WinName, EngineFrame>,
+    /// 엔진 창 틀을 마지막으로 정한 플러그인, 지금 읽는 플러그인이 바꾸기 전의 것 (그 플러그인이 고장 나면 되살린다)
+    engine_owner: BTreeMap<WinName, Option<usize>>,
+    engine_prev: BTreeMap<WinName, (Option<EngineFrame>, Option<usize>)>,
 }
 
 impl Panels {
@@ -433,10 +455,25 @@ impl Panels {
         }
     }
 
+    /// 엔진 창의 틀 (플러그인이 정하지 않았으면 엔진 기본)
+    pub fn engine_frame(&self, n: WinName) -> EngineFrame {
+        self.engine.get(&n).cloned().unwrap_or_else(|| EngineFrame::default_for(n))
+    }
+
+    /// 엔진 창의 틀을 정한다 (`set_config`). 읽는 동안이면 바꾸기 전 것을 적어 둔다 (그 플러그인이 고장 나면 되살린다)
+    pub fn set_engine_frame(&mut self, n: WinName, f: EngineFrame) {
+        let old = self.engine.insert(n, f);
+        let old_owner = self.engine_owner.insert(n, self.loading).flatten();
+        if self.loading.is_some() {
+            self.engine_prev.entry(n).or_insert((old, old_owner));
+        }
+    }
+
     /// 플러그인 하나를 읽기 시작한다
     pub fn begin_plugin(&mut self, i: usize) {
         self.loading = Some(i);
         self.layout_prev = None;
+        self.engine_prev.clear();
     }
 
     /// 읽다가 고장 난 플러그인이 연 창·만든 버퍼·정한 배치 함수를 되돌린다
@@ -447,6 +484,16 @@ impl Panels {
             if let Some((k, o)) = self.layout_prev.take() {
                 self.layout_fn = k;
                 self.layout_owner = o;
+            }
+        }
+        // 그 플러그인이 바꾼 엔진 창 틀은 읽기 전 것으로 (읽기 전에 아무도 정하지 않았으면 엔진 기본)
+        for (n, (f, o)) in std::mem::take(&mut self.engine_prev) {
+            if self.engine_owner.get(&n).copied().flatten() == Some(i) {
+                match f {
+                    Some(f) => self.engine.insert(n, f),
+                    None => self.engine.remove(&n),
+                };
+                self.engine_owner.insert(n, o);
             }
         }
         self.layout_dirty = true;
