@@ -3511,7 +3511,7 @@ mod tests {
     use std::path::PathBuf;
 
     /// 기본 플러그인은 옆 저장소(묶음 폴더의 porchr-nvim)에 있다. 다른 곳이면 PORCHR_NVIM_DIR로 알려 준다
-    fn nvim_dir() -> PathBuf {
+    pub(crate) fn nvim_dir() -> PathBuf {
         match std::env::var_os("PORCHR_NVIM_DIR") {
             Some(d) => PathBuf::from(d),
             None => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../porchr-nvim")),
@@ -4561,8 +4561,9 @@ mod tests {
         assert_eq!(st.focus, WinName::PERMISSION, "NORMAL에서 입력이 비어 있으면 답 창으로");
         assert!(press(&mut h, &mut st, "y").is_empty(), "y는 답이 아니다");
         assert!(press(&mut h, &mut st, "<CR>").is_empty(), "글자 바로 뒤 Enter는 무시 (플러그인의 <CR> 묶음보다 답 창이 먼저)");
-        press(&mut h, &mut st, "j");
-        assert_eq!(st.ask.as_ref().unwrap().cursor, 1, "답 창에서 j는 답 줄 이동");
+        // 화면 묶음 없이 porchr-nvim만이면 엔진 최소판 답 고르기: ↓로 옮긴다 (j k는 화면 묶음 porchr-code의 ask 플러그인 키, code_ask_tests.rs)
+        press(&mut h, &mut st, "<Down>");
+        assert_eq!(st.ask.as_ref().unwrap().cursor, 1, "최소판에서 ↓는 답 줄 이동");
         assert!(matches!(press(&mut h, &mut st, "<CR>").as_slice(), [Effect::RespondPermission { option_id, .. }] if option_id == "allow_session"));
         assert!(matches!(press(&mut h, &mut st, "1").as_slice(), [Effect::RespondPermission { option_id, .. }] if option_id == "allow"));
         press(&mut h, &mut st, "<Esc>");
@@ -6629,3 +6630,8 @@ mod decor_tests;
 #[cfg(test)]
 #[path = "ask_claim_tests.rs"]
 mod ask_claim_tests;
+
+/// 화면 묶음 porchr-code의 답 고르기 플러그인 시험 (로드맵 UP-6a)
+#[cfg(test)]
+#[path = "code_ask_tests.rs"]
+mod code_ask_tests;

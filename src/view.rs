@@ -1700,6 +1700,11 @@ fn draw_status(f: &mut Frame, area: Rect, s: &UiState) {
         let style = if m == "bypassPermissions" { Style::new().add_modifier(Modifier::REVERSED) } else { Style::new() };
         spans.push(Span::styled(mode_name(m).to_string(), style));
     }
+    // 답을 기다리는 다른 세션 (최소판에는 다른 세션 알림이 없다: 화면 묶음의 notify가 낸다, 로드맵 UP-6a)
+    let others = s.sessions.waiting_others(&s.session_id).len();
+    if others > 0 {
+        spans.push(Span::raw(format!(" · {}", t!("view.status_others_waiting", n = others))));
+    }
     if !s.connected {
         spans.push(Span::raw(format!(" · {}", t!("view.header_disconnected"))));
         // 다시 붙는 키 (바닥 안내 줄이 없는 최소판에서도 보이게)
@@ -1963,7 +1968,9 @@ pub(crate) fn permission_detail(t: &ToolCallUpdate) -> String {
     ToolView { diffs: &diffs, ..tool_view(t) }.detail()
 }
 
-/// 답 창의 내용. 본문(계획 글 등)은 높이가 모자라면 줄여서 넘기며 본다
+/// 엔진의 최소판 답 고르기 (로드맵 UP-6a, ADR-0039 최소판): 화면 플러그인의 답 창(이름이 permission인 Lua 창)이 맨 앞 요청을 맡아
+/// 보이지 않을 때 뜬다. 줄·글 받는 칸·키는 옛 답 창 그대로(ask.rs), 색 없이 (굵게·흐리게만: 테마와 상관없다), 계획·보고는 Markdown으로
+/// 꾸미지 않은 글 그대로. 본문(계획 글 등)은 높이가 모자라면 줄여서 넘기며 본다
 struct AskView {
     title: String,
     body: Vec<Line<'static>>,
@@ -1973,9 +1980,25 @@ struct AskView {
     cursor: Option<(usize, usize)>,
 }
 
+/// 처음 실행 창의 고른 줄 (처음 실행 창은 아직 엔진이 그린다: 로드맵 UP-6c)
 fn ask_style(selected: bool) -> Style {
     if selected {
         hl(Hl::AskSelected)
+    } else {
+        Style::new()
+    }
+}
+
+/// 최소판의 꾸밈: 고른 줄·질문 머리·주의는 굵게, 안내·설명은 흐리게 (색 없이)
+fn min_bold() -> Style {
+    Style::new().add_modifier(Modifier::BOLD)
+}
+fn min_dim() -> Style {
+    Style::new().add_modifier(Modifier::DIM)
+}
+fn min_row(selected: bool) -> Style {
+    if selected {
+        min_bold()
     } else {
         Style::new()
     }
@@ -2025,9 +2048,9 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
     let mut body = vec![];
     let title = match ask {
         Ask::Permission(p) if ask.is_plan() => {
-            body.push(Line::styled(t!("view.plan_wants_approval").into_owned(), Style::new().add_modifier(Modifier::BOLD)));
+            body.push(Line::styled(t!("view.plan_wants_approval").into_owned(), min_bold()));
             let plan = permission_text(p).unwrap_or_default();
-            body.extend(crate::markdown::render(&plan, width, Style::new()));
+            body.extend(styled_lines(&plan, width, Style::new()));
             t!("view.plan_title", more = more).into_owned()
         }
         // 흐름 넘기기의 사용자의 문 (ADR-0036 결정 3, 로드맵 P4-3b): 코어가 붙인 제목(앞뒤 단계)과 보고 전부(Markdown), 보고 파일 자리.
@@ -2039,13 +2062,13 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
             let asked = permission_text(p).unwrap_or_default();
             let report = match s.gate_file.as_ref().filter(|(fp, _)| *fp == path) {
                 Some((_, now)) if now.trim_end() != asked.trim_end() => {
-                    body.extend(styled_lines(&t!("view.flow_gate_changed"), width, hl(Hl::Warn)));
+                    body.extend(styled_lines(&t!("view.flow_gate_changed"), width, min_bold()));
                     now.clone()
                 }
                 _ => asked,
             };
-            body.extend(crate::markdown::render(&report, width, Style::new()));
-            body.extend(styled_lines(&t!("view.flow_gate_file", path = home_short(&path)), width, dim()));
+            body.extend(styled_lines(&report, width, Style::new()));
+            body.extend(styled_lines(&t!("view.flow_gate_file", path = home_short(&path)), width, min_dim()));
             t!("view.flow_gate_title", more = more).into_owned()
         }
         // 잡아 둔 우편함 글 (받는 세션이 우회 모드, 로드맵 P4-2b): 코어가 붙인 제목(보낸 세션)과 글 전부. 길면 계획 글처럼 넘기며 본다
@@ -2057,11 +2080,11 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
         Ask::Permission(p) => {
             body.extend(prefixed("", &permission_title(&p.tool_call, &s.cwd), width, Style::new(), Style::new().add_modifier(Modifier::BOLD)));
             let detail = permission_detail(&p.tool_call);
-            let mut d = styled_lines(&detail, width, dim());
+            let mut d = styled_lines(&detail, width, min_dim());
             if d.len() > 4 {
                 let extra = d.len() - 3;
                 d.truncate(3);
-                d.push(Line::styled(t!("view.permission_more_lines", n = extra).into_owned(), dim()));
+                d.push(Line::styled(t!("view.permission_more_lines", n = extra).into_owned(), min_dim()));
             }
             if !detail.is_empty() {
                 body.extend(d);
@@ -2077,13 +2100,13 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
                     None if n > 1 => t!("view.question_n", i = st.question + 1, n = n).into_owned(),
                     None => t!("view.question").into_owned(),
                 };
-                body.push(Line::styled(head, hl(Hl::Asking)));
+                body.push(Line::styled(head, min_bold()));
                 body.extend(prefixed("", prop.description().unwrap_or(""), width, Style::new(), Style::new().add_modifier(Modifier::BOLD)));
                 if let Some(hint) = prop.meta().and_then(|m| m.pointer("/porchr/hint")).and_then(|h| h.as_str()) {
-                    body.extend(styled_lines(hint, width, dim()));
+                    body.extend(styled_lines(hint, width, min_dim()));
                 }
                 if matches!(prop, ElicitationProperty::Array(_)) {
-                    body.push(Line::styled(t!("view.question_multi").into_owned(), dim()));
+                    body.push(Line::styled(t!("view.question_multi").into_owned(), min_dim()));
                 }
             }
             t!("view.question_title", more = more).into_owned()
@@ -2105,11 +2128,11 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
             Some(d) => format!("{label}  {d}"),
             None => label.clone(),
         };
-        let lines = prefixed(&head, &text, width, ask_style(selected), ask_style(selected));
+        let lines = prefixed(&head, &text, width, min_row(selected), min_row(selected));
         // 설명은 흐리게: 첫 줄의 이름 뒤를 나눠 그리지 않고, 설명만 있는 줄은 통째로 흐리게
         for (k, mut l) in lines.into_iter().enumerate() {
             if k > 0 && desc.is_some() && !selected {
-                l = l.style(dim());
+                l = l.style(min_dim());
             }
             rest.push(l);
         }
@@ -2121,17 +2144,17 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
             TextPurpose::Other => t!("view.text_other"),
             TextPurpose::Answer => t!("view.text_answer"),
         };
-        rest.push(Line::styled(t!("view.text_hint", label = label).into_owned(), dim()));
+        rest.push(Line::styled(t!("view.text_hint", label = label).into_owned(), min_dim()));
         let (lines, (crow, ccol)) = entry.input.layout(width.saturating_sub(2).max(2));
         let start = rest.len();
         for (k, l) in lines.iter().enumerate() {
             let head = if k == 0 { "› " } else { "  " };
-            rest.push(Line::from(vec![Span::styled(head, hl(Hl::AskHint)), Span::raw(l.clone())]));
+            rest.push(Line::from(vec![Span::raw(head), Span::raw(l.clone())]));
         }
         cursor = Some((start + crow, 2 + ccol));
     }
     if let Some(w) = &st.warning {
-        rest.extend(styled_lines(w, width, hl(Hl::Warn)));
+        rest.extend(styled_lines(w, width, min_bold()));
     }
     let hint = if !focused {
         t!("view.ask_waits", hint = s.hint(crate::keymap::Action::AskFocus, &t!("view.key_answer_pane"))).into_owned()
@@ -2157,13 +2180,13 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
         h.push(t!("view.ask_hint_leave"));
         h.join(" · ")
     };
-    rest.extend(styled_lines(&hint, width, hl(Hl::AskHint)));
+    rest.extend(styled_lines(&hint, width, min_dim()));
     Some(AskView { title, body, rest, cursor })
 }
 
 fn draw_ask(f: &mut Frame, area: Rect, s: &mut UiState, v: AskView) {
     let focused = s.focus == WinName::PERMISSION;
-    let border = if focused { hl(Hl::AskBorder).add_modifier(Modifier::BOLD) } else { hl(Hl::AskBorder) };
+    let border = if focused { min_bold() } else { Style::new() };
     let panel = Panel::bordered().title(v.title.clone()).border_style(border).padding(Padding::horizontal(1));
     let inner_h = area.height.saturating_sub(2) as usize;
     // 본문은 남는 높이만큼. 넘치면 넘기며 본다 (PgUp/PgDn)
@@ -2180,7 +2203,7 @@ fn draw_ask(f: &mut Frame, area: Rect, s: &mut UiState, v: AskView) {
     if max_scroll > 0 && body_h > 0 {
         let shown_end = scroll + body_h;
         if let Some(last) = lines.last_mut() {
-            *last = Line::styled(t!("view.ask_body_more", shown = shown_end, all = shown_end + max_scroll - scroll).into_owned(), dim());
+            *last = Line::styled(t!("view.ask_body_more", shown = shown_end, all = shown_end + max_scroll - scroll).into_owned(), min_dim());
         }
     }
     let rest_start = lines.len();
@@ -4763,7 +4786,8 @@ pub(crate) mod tests {
         let mut news = info("x", SessionState::Idle, 1, 1);
         s.sessions.set_all(vec![news.clone()]);
         news.pending_permissions.push(req.pending());
-        assert_eq!(s.sessions.update(news)[0].what, "잡아 둔 글: 세션 main-000 \"일을 나눠\"가 보낸 글 (잡아 둠: 이 세션은 우회 모드다)", "알림 글");
+        let w = &s.sessions.update(news)[0];
+        assert_eq!((w.kind, w.text.as_str()), ("held", "세션 main-000 \"일을 나눠\"가 보낸 글 (잡아 둠: 이 세션은 우회 모드다)"), "알림의 사실 (글은 화면 플러그인 notify)");
         push(&mut s, EventBody::PermissionRequest(req));
         let scr = screen(&mut s, 100, 40);
         assert!(scr.contains(" 잡아 둔 글 "), "답 창 제목\n{scr}");

@@ -113,3 +113,58 @@ fn settings_survive_a_session_switch() {
     st.apply_event(&ev);
     assert_eq!(notes(h.on_event(&ev, &mut st)), vec![], "notify_turn_end = false는 세션을 바꿔도");
 }
+
+/// 새로 생긴 답 대기 (로드맵 UP-6a: 엔진의 `Notifier::wants`·`sequence`에서 옮겼다): 보는 세션 것은 데스크톱 알림, notify_scope = "all"이면
+/// 다른 세션 것도. 다른 세션 것은 화면 알림으로도 (다음 답 대기 세션으로 가는 키와). 붙을 때 이미 기다리던 것은 알리지 않는다,
+/// notify_turn_end = false여도 답 대기는 알린다, notify = "off"면 데스크톱 알림이 없다 (화면 알림은 있다)
+#[test]
+fn new_waits_are_notified() {
+    use crate::sessions::tests::perm;
+    let (mut h, mut st) = setup();
+    let fire = |h: &mut PluginHost, st: &mut UiState| notes(h.fire_ui(st, Rect::new(0, 0, 80, 24)));
+    let mut me = info("s", SessionState::AwaitingPermission, 1, 2);
+    me.pending_permissions.push(perm("p1"));
+    st.sessions.update(me.clone());
+    assert_eq!(fire(&mut h, &mut st), vec![("porchr · 세션 s".into(), "권한 요청: Bash ls".into())]);
+    assert_eq!(fire(&mut h, &mut st), vec![], "한 번만");
+    st.notifier.turn_end = false;
+    me.pending_elicitations.push(porchr_proto::PendingElicitation { request_id: "q1".into(), tool_call_id: None, message: "색은?".into() });
+    st.sessions.update(me.clone());
+    assert_eq!(fire(&mut h, &mut st), vec![("porchr · 세션 s".into(), "질문: 색은?".into())], "notify_turn_end는 답 대기와 상관없다");
+    // 다른 세션: 화면 알림은 늘, 데스크톱 알림은 notify_scope = "all"일 때
+    let mut o = info("o", SessionState::AwaitingPermission, 2, 3);
+    o.pending_permissions.push(perm("p2"));
+    st.sessions.update(o.clone());
+    assert_eq!(fire(&mut h, &mut st), vec![], "notify_scope = this");
+    assert!(st.notice.as_ref().is_some_and(|(m, _)| m == "다른 세션이 답을 기다린다: 세션 o · 권한 요청: Bash ls (Ctrl+G 가기)"), "{:?}", st.notice);
+    st.notifier.scope = NotifyScope::All;
+    o.pending_permissions.push(perm("p3"));
+    st.sessions.update(o.clone());
+    assert_eq!(fire(&mut h, &mut st), vec![("porchr · 세션 o".into(), "권한 요청: Bash ls".into())]);
+    st.notifier.mode = NotifyMode::Off;
+    o.pending_permissions.push(perm("p4"));
+    st.sessions.update(o);
+    assert_eq!(fire(&mut h, &mut st), vec![], "notify = off");
+    assert!(st.notice.as_ref().is_some_and(|(m, _)| m.starts_with("다른 세션이 답을 기다린다")));
+}
+
+/// 답 대기 알림의 터미널 바이트 (엔진의 `Notifier::sequence`가 쓰던 것과 같다): 방법·tmux 감싸기·제어 문자와 구분자 빼기는 엔진
+#[test]
+fn wait_notification_bytes() {
+    use crate::sessions::tests::perm;
+    let (mut h, mut st) = setup();
+    let mut me = info("s", SessionState::AwaitingPermission, 1, 2);
+    me.title = Some("작업;하나".into());
+    let mut p = perm("p1");
+    p.tool_call.title = Some("Bash\nls".into());
+    me.pending_permissions.push(p);
+    st.sessions.update(me);
+    let (title, body) = notes(h.fire_ui(&mut st, Rect::new(0, 0, 80, 24))).into_iter().next().expect("알림");
+    let mut n = crate::sessions::Notifier::default();
+    assert_eq!(n.sequence_for(&title, &body).as_deref(), Some("\x07"));
+    n.mode = NotifyMode::Osc9;
+    assert_eq!(n.sequence_for(&title, &body).as_deref(), Some("\x1b]9;porchr · 작업,하나: 권한 요청: Bashls\x07"));
+    n.mode = NotifyMode::Osc777;
+    n.in_tmux = true;
+    assert_eq!(n.sequence_for(&title, &body).as_deref(), Some("\x1bPtmux;\x1b\x1b]777;notify;porchr · 작업,하나;권한 요청: Bashls\x07\x1b\\"));
+}

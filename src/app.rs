@@ -659,14 +659,9 @@ impl App {
         }
         if n.method == notify::SESSIONS_CHANGED {
             if let Ok(info) = serde_json::from_value::<SessionInfo>(n.params) {
-                // 답 대기 알림 (권한 요청·질문). 턴을 마친 세션은 sessions.ended에 적혀 화면 플러그인이 받는다 (로드맵 UP-5c)
-                for w in self.state.sessions.update(info) {
-                    self.ring(&w);
-                    if w.session_id != self.state.session_id {
-                        let hint = self.state.hint(crate::keymap::Action::SessionNextWaiting, &t!("app.hint_go"));
-                        self.state.notify(t!("app.other_waiting", label = w.label, what = w.what, hint = hint));
-                    }
-                }
+                // 새로 생긴 답 대기(권한 요청·질문)는 sessions.waits에, 턴을 마친 세션은 sessions.ended에 적혀 화면 플러그인이 받는다
+                // (언제·어떤 글로 알릴지는 플러그인: 화면 묶음 porchr-code의 notify, 로드맵 UP-5c·UP-6a)
+                self.state.sessions.update(info);
             }
             return vec![];
         }
@@ -695,17 +690,6 @@ impl App {
         effects.extend(follow);
         effects.extend(follow_flow);
         effects
-    }
-
-    /// 터미널 알림 (벨·OSC 9·OSC 777): `[ui] notify`·`notify_scope`가 바라면 (답 대기, 로드맵 UP-6a까지 엔진에)
-    fn ring(&self, w: &crate::sessions::NewWait) {
-        if self.notifier.wants(w, &self.state.session_id) {
-            if let Some(seq) = self.notifier.sequence(w) {
-                let mut out = std::io::stdout();
-                let _ = out.write_all(seq.as_bytes());
-                let _ = out.flush();
-            }
-        }
     }
 
     /// 코어에 보낼 일을 한다

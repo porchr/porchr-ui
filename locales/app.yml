@@ -39,9 +39,6 @@ app.setup_open_failed:
 app.hint_go:
   en: "go"
   ko: "가기"
-app.other_waiting:
-  en: "Another session is waiting for an answer: %{label} · %{what}%{hint}"
-  ko: "다른 세션이 답을 기다린다: %{label} · %{what}%{hint}"
 app.opened:
   en: "Opened: %{target}"
   ko: "열었다: %{target}"

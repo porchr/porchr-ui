@@ -30,18 +30,15 @@ pub struct Sessions {
     pub waits: Vec<NewWait>,
 }
 
-/// 알릴 일: 새로 생긴 답 대기 (권한 요청·질문·계획 승인)
+/// 알릴 일: 새로 생긴 답 대기 (권한 요청·질문·계획 승인·잡아 둔 글). 화면 플러그인이 `on_ui("sessions", { waits })`로 받아
+/// 언제·어떤 글로 알릴지 정한다 (로드맵 UP-6a: 화면 묶음 porchr-code의 notify)
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewWait {
     pub session_id: String,
-    /// 세션 이름 (없으면 id 앞 8글자)
-    pub label: String,
-    /// 무엇인가 ("권한 요청: Bash ls", "질문: …")
-    pub what: String,
-    /// 요청 id, 종류("permission" | "plan" | "held" | "question"), 사실 글(권한 요청은 도구 제목, 질문은 질문 글):
-    /// 화면 플러그인이 `on_ui("sessions", { waits })`로 받아 알림 글을 고른다 (로드맵 UP-6a)
     pub request_id: String,
+    /// "permission" | "plan" | "held" | "question"
     pub kind: &'static str,
+    /// 사실 글: 권한 요청은 도구 제목(없으면 도구 이름), 질문은 질문 글
     pub text: String,
 }
 
@@ -90,30 +87,23 @@ impl Sessions {
     pub fn update(&mut self, info: SessionInfo) -> Vec<NewWait> {
         use porchr_proto::SessionState;
         let mut news = vec![];
-        let alert = |what: String, request_id: &str, kind: &'static str, text: &str| NewWait {
-            session_id: info.session_id.clone(),
-            label: label(&info),
-            what,
-            request_id: request_id.to_string(),
-            kind,
-            text: text.to_string(),
-        };
+        let alert = |request_id: &str, kind: &'static str, text: &str| NewWait { session_id: info.session_id.clone(), request_id: request_id.to_string(), kind, text: text.to_string() };
         for p in &info.pending_permissions {
             if self.known.insert(p.request_id.clone()) {
                 let title = p.tool_call.title.clone().or_else(|| p.tool_call.name.clone()).unwrap_or_default();
-                let (what, kind) = if p.tool_call.name.as_deref() == Some("ExitPlanMode") {
-                    (t!("sessions.plan_approval"), "plan")
+                let kind = if p.tool_call.name.as_deref() == Some("ExitPlanMode") {
+                    "plan"
                 } else if crate::model::held_from(p).is_some() {
-                    (t!("sessions.held", title = title), "held")
+                    "held"
                 } else {
-                    (t!("sessions.permission", title = title), "permission")
+                    "permission"
                 };
-                news.push(alert(what.into_owned(), &p.request_id, kind, &title));
+                news.push(alert(&p.request_id, kind, &title));
             }
         }
         for e in &info.pending_elicitations {
             if self.known.insert(e.request_id.clone()) {
-                news.push(alert(t!("sessions.question", message = e.message).into_owned(), &e.request_id, "question", &e.message));
+                news.push(alert(&e.request_id, "question", &e.message));
             }
         }
         self.waits.extend(news.iter().cloned());
@@ -306,15 +296,6 @@ impl Default for Notifier {
 }
 
 impl Notifier {
-    pub fn wants(&self, w: &NewWait, current: &str) -> bool {
-        self.mode != NotifyMode::Off && (self.scope == NotifyScope::All || w.session_id == current)
-    }
-
-    /// 터미널에 쓸 글 (없으면 알리지 않는다)
-    pub fn sequence(&self, w: &NewWait) -> Option<String> {
-        self.wrap(&format!("porchr · {}", clean(&w.label)), &clean(&w.what))
-    }
-
     /// 플러그인이 낸 데스크톱 알림 (`porchr.desktop_notify(title, body)`, 로드맵 UP-5c): 방법(`[ui] notify`)과 tmux 감싸기는 엔진이 정한다.
     /// 벨이면 글은 쓰지 않는다
     pub fn sequence_for(&self, title: &str, body: &str) -> Option<String> {
@@ -408,11 +389,10 @@ pub mod tests {
         a.pending_permissions.push(perm("new"));
         let news = s.update(a.clone());
         assert_eq!(news.len(), 1);
-        assert_eq!(news[0].what, "권한 요청: Bash ls");
-        assert_eq!(news[0].label, "세션 a");
+        assert_eq!((news[0].request_id.as_str(), news[0].kind, news[0].text.as_str()), ("new", "permission", "Bash ls"));
         let mut b = info("b", SessionState::AwaitingPermission, 2, 2);
         b.pending_elicitations.push(PendingElicitation { request_id: "q".into(), tool_call_id: None, message: "색은?".into() });
-        assert_eq!(s.update(b).first().map(|n| n.what.as_str()), Some("질문: 색은?"));
+        assert_eq!(s.update(b).first().map(|n| (n.kind, n.text.as_str())), Some(("question", "색은?")));
         assert!(s.update(info("c", SessionState::Idle, 3, 3)).is_empty());
         assert_eq!(s.list.len(), 3, "새 세션은 목록에 더한다");
     }
@@ -506,22 +486,4 @@ pub mod tests {
         assert_eq!(p.filter.text(), "", "거르는 글에 들어가지 않는다");
     }
 
-    #[test]
-    fn notification_sequences() {
-        let w = NewWait { session_id: "a".into(), label: "작업;하나".into(), what: "권한 요청: Bash\nls".into(), request_id: "r".into(), kind: "permission", text: "Bash\nls".into() };
-        let mut n = Notifier::default();
-        assert_eq!(n.sequence(&w).as_deref(), Some("\x07"));
-        n.mode = NotifyMode::Osc9;
-        assert_eq!(n.sequence(&w).as_deref(), Some("\x1b]9;porchr · 작업,하나: 권한 요청: Bashls\x07"));
-        n.mode = NotifyMode::Osc777;
-        n.in_tmux = true;
-        assert_eq!(n.sequence(&w).as_deref(), Some("\x1bPtmux;\x1b\x1b]777;notify;porchr · 작업,하나;권한 요청: Bashls\x07\x1b\\"));
-        assert!(n.wants(&w, "a") && !n.wants(&w, "b"), "기본은 이 세션만");
-        n.scope = NotifyScope::All;
-        assert!(n.wants(&w, "b"));
-        n.turn_end = false;
-        assert!(n.wants(&w, "a"), "notify_turn_end는 답 대기와 상관없다 (턴 끝은 화면 플러그인)");
-        n.mode = NotifyMode::Off;
-        assert!(!n.wants(&w, "a"));
-    }
 }
