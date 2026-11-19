@@ -117,6 +117,36 @@ fn win_ref(p: &Panels, v: &LuaValue) -> mlua::Result<WinName> {
     found.ok_or_else(|| rt(t!("panel.no_win", win = format!("{v:?}"))))
 }
 
+/// 엔진 창 이름(`"input"`·`"transcript"`)이면 그 창 (로드맵 UP-5c: 틀만 바꾼다). 번호·다른 이름은 None
+fn engine_win(v: &LuaValue) -> Option<WinName> {
+    match v {
+        LuaValue::String(s) => WinName::lookup(&s.to_string_lossy()).filter(|n| *n == WinName::INPUT || *n == WinName::TRANSCRIPT),
+        _ => None,
+    }
+}
+
+/// 엔진 창의 틀 설정 칸 (그 밖의 칸은 오류: 엔진 창의 글·커서·포커스는 엔진이 갖는다)
+const FRAME_KEYS: &[&str] = &["border", "title", "title_pos", "footer", "footer_pos", "padding", "winhl"];
+
+/// 엔진 창의 틀을 바꾼다 (`set_config("input"|"transcript", opts)`): 준 칸만, 틀 칸이 아닌 것은 오류
+fn apply_frame(lua: &Lua, n: WinName, f: &mut crate::panel::EngineFrame, t: &Table) -> mlua::Result<()> {
+    for k in t.clone().pairs::<LuaValue, LuaValue>() {
+        let (k, _) = k?;
+        let name = match &k {
+            LuaValue::String(s) => s.to_string_lossy(),
+            other => other.type_name().to_string(),
+        };
+        if !FRAME_KEYS.contains(&name.as_str()) {
+            return Err(rt(t!("panel.engine_win_key", win = n.name(), key = name)));
+        }
+    }
+    apply_cfg(lua, &mut f.cfg, t)?;
+    if t.contains_key("title")? {
+        f.title = true;
+    }
+    Ok(())
+}
+
 /// 칸 수 | `"60%"` | `"content"`(높이만)
 fn dim(v: LuaValue, key: &str, content_ok: bool) -> mlua::Result<Dim> {
     match v {
@@ -443,6 +473,13 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
         win.set(
             "set_config",
             lua.create_function(move |lua, (w, opts): (LuaValue, Table)| {
+                // 엔진 창(입력창·대화 창)은 틀만 (로드맵 UP-5c, ADR-0039 A4): 글은 엔진이 채운다
+                if let Some(n) = engine_win(&w) {
+                    let mut f = p.borrow().engine_frame(n);
+                    apply_frame(lua, n, &mut f, &opts)?;
+                    p.borrow_mut().set_engine_frame(n, f);
+                    return Ok(());
+                }
                 let n = win_ref(&p.borrow(), &w)?;
                 let mut cfg = p.borrow().win(n).map(|x| x.cfg.clone()).unwrap_or_default();
                 let prompt = apply_cfg(lua, &mut cfg, &opts)?;
@@ -574,8 +611,17 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
         win.set(
             "hide",
             lua.create_function(move |_, (w, hide): (LuaValue, Option<bool>)| {
-                let n = win_ref(&p.borrow(), &w)?;
                 let hide = hide.unwrap_or(true);
+                // 입력창 숨기기는 입력창 켜고 끄기(`input.toggle`)와 같은 것을 바꾼다. 대화 창은 숨기지 않는다 (배치 함수가 놓지 않으면 된다)
+                match engine_win(&w) {
+                    Some(WinName::INPUT) => {
+                        c.borrow_mut().push(Cmd::InputShown(!hide));
+                        return Ok(());
+                    }
+                    Some(n) => return Err(rt(t!("panel.engine_win_hide", win = n.name()))),
+                    None => {}
+                }
+                let n = win_ref(&p.borrow(), &w)?;
                 let mut pb = p.borrow_mut();
                 if let Some(x) = pb.win_mut(n) {
                     x.hidden = hide;

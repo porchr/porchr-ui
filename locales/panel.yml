@@ -21,6 +21,12 @@ panel.win_not_focusable:
 panel.no_win:
   en: "No window %{win}"
   ko: "창 %{win}이 없다"
+panel.engine_win_key:
+  en: "%{win} is an engine window: only its frame (border, title, title_pos, footer, footer_pos, padding, winhl) can be set, not %{key}"
+  ko: "%{win}은 엔진 창이라 틀(border, title, title_pos, footer, footer_pos, padding, winhl)만 정한다: %{key}는 안 된다"
+panel.engine_win_hide:
+  en: "%{win} can't be hidden (leave it out of the layout instead)"
+  ko: "%{win}은 숨기지 않는다 (배치에서 빼면 된다)"
 panel.win_needs_name:
   en: "A window needs a name (name = \"…\")"
   ko: "창에는 이름이 있어야 한다 (name = \"…\")"
