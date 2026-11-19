@@ -45,6 +45,9 @@ plugin.error_event:
 plugin.error_on_ui:
   en: "Plugin error (on_ui %{kind}): %{error}"
   ko: "플러그인 오류 (on_ui %{kind}): %{error}"
+plugin.unknown_action_pressed:
+  en: "No action named %{name} (key %{keys})"
+  ko: "%{name} 동작이 없다 (키 %{keys})"
 plugin.error_prompt:
   en: "Plugin error (prompt of window %{win}): %{error}"
   ko: "플러그인 오류 (창 %{win}의 글 받는 줄): %{error}"
@@ -55,8 +58,8 @@ plugin.error_agentline:
   en: "Plugin agent line error (back to the default look): %{error}"
   ko: "플러그인 에이전트 줄 오류 (기본 모양으로 돌아간다): %{error}"
 plugin.bad_focus:
-  en: "focus must be one of input, transcript, tree, board: %{value}"
-  ko: "focus는 input, transcript, tree, board 중 하나다: %{value}"
+  en: "focus is a window name (input, transcript, tree, board, a plugin window): %{value}"
+  ko: "focus는 창 이름(input, transcript, tree, board, 플러그인 창)이다: %{value}"
 plugin.bad_cursor:
   en: "cursor must be one of bar, block, underline: %{value}"
   ko: "cursor는 bar, block, underline 중 하나다: %{value}"

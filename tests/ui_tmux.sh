@@ -640,7 +640,8 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 rm "$TMP/init.lua"
 pass "사용자 init.lua: 플러그인 뒤에 읽는다 (--plugin일 때도), --no-plugins면 안 읽는다, 고장 나면 알리고 빼고 돈다"
 
-printf 'porchr.keymap.set("normal", "j", "no.such.action")\n' > "$TMP/bad.lua"
+# 동작 이름은 누를 때 푼다 (플러그인 API 3): 모르는 이름은 읽을 때 오류가 아니라서 읽다가 오류를 일부러 낸다
+printf 'porchr.keymap.set("normal", "j", "no.such.action")\nerror("일부러 낸 오류")\n' > "$TMP/bad.lua"
 ui "$SID6" --plugin "'$TMP/bad.lua'"
 wait_for "플러그인을 읽지 못해 기본 키맵으로 돈다" || fail "고장 난 플러그인이면 알리고 기본 키맵으로 돌아야 한다"
 wait_for "Enter 보내기" || fail "기본 키맵이어야 한다 (알림이 사라진 뒤)"

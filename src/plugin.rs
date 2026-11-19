@@ -282,10 +282,21 @@ fn mul(a: Option<usize>, b: Option<usize>) -> Option<usize> {
     }
 }
 
+/// 키가 부르는 것. 동작 이름은 누를 때 푼다 (2-10: 먼저 읽는 조작 플러그인이 나중에 읽는 화면 플러그인의 동작·창에 키를 묶어도 된다)
 enum Binding {
-    Action(Action),
+    Action(String),
     Mode(String),
     Lua(RegistryKey),
+}
+
+impl Binding {
+    /// 동작 이름이면 지금 푼 동작 (모르는 이름이면 None)
+    fn action(&self) -> Option<Action> {
+        match self {
+            Binding::Action(n) => Action::from_name(n),
+            _ => None,
+        }
+    }
 }
 
 struct Mapping {
@@ -330,6 +341,8 @@ enum Run {
     Action(Action),
     Mode(String),
     Lua(Option<Function>),
+    /// 누를 때 없는 동작 이름
+    Unknown(String),
 }
 
 pub struct PluginHost {
@@ -593,7 +606,7 @@ impl PluginHost {
         let mut merged: Vec<Row> = vec![];
         for m in &r.maps {
             let keys = display_keys(&m.keys);
-            if let Binding::Action(a) = m.binding {
+            if let Some(a) = m.binding.action() {
                 names.entry(a).or_insert_with(|| keys.clone());
             }
             let desc = self.describe(&r, m);
@@ -629,7 +642,7 @@ impl PluginHost {
     /// 묶음 하나의 설명: desc, 없으면 동작 이름표
     fn describe(&self, r: &Registry, m: &Mapping) -> String {
         m.desc.clone().unwrap_or_else(|| match &m.binding {
-            Binding::Action(a) => a.label().to_string(),
+            Binding::Action(n) => Action::from_name(n).map(|a| a.label().to_string()).unwrap_or_else(|| n.clone()),
             Binding::Mode(name) => r.modes.iter().find(|x| &x.name == name).map(|x| x.label.clone()).unwrap_or_else(|| name.clone()),
             Binding::Lua(_) => t!("plugin.lua_function").into_owned(),
         })
@@ -742,7 +755,9 @@ impl PluginHost {
         st.mode_label = Some(m.label.clone());
         st.cursor_shape = m.cursor;
         if let Some(f) = m.focus {
-            if st.focus != WinName::PERMISSION {
+            // 내장 창은 전처럼 (답 창은 요청이 있을 때만), Lua 창은 열렸고 포커스를 받을 때만
+            let ok = if f.is_builtin() { f != WinName::PERMISSION || st.usable(f) == f } else { st.usable(f) == f };
+            if st.focus != WinName::PERMISSION && ok {
                 st.set_focus(f);
             }
         }
@@ -1221,7 +1236,7 @@ impl PluginHost {
 
     /// 이 묶음이 지금 할 일이 없는 자동완성 동작인가 (그러면 키를 원래대로 처리한다)
     fn compl_falls(&self, i: usize, st: &UiState) -> bool {
-        matches!(self.reg.borrow().maps[i].binding, Binding::Action(Action::Compl(c)) if !st.completion_applies(c))
+        matches!(self.reg.borrow().maps[i].binding.action(), Some(Action::Compl(c)) if !st.completion_applies(c))
     }
 
     fn run_binding(&mut self, i: usize, st: &mut UiState, count: Option<usize>) -> Vec<Effect> {
@@ -1229,7 +1244,7 @@ impl PluginHost {
         let (run, keys) = {
             let r = self.reg.borrow();
             let run = match &r.maps[i].binding {
-                Binding::Action(a) => Run::Action(*a),
+                Binding::Action(n) => Action::from_name(n).map(Run::Action).unwrap_or_else(|| Run::Unknown(n.clone())),
                 Binding::Mode(m) => Run::Mode(m.clone()),
                 Binding::Lua(k) => Run::Lua(self.lua.registry_value::<Function>(k).ok()),
             };
@@ -1298,6 +1313,10 @@ impl PluginHost {
                 self.drain(st)
             }
             Run::Lua(None) => vec![],
+            Run::Unknown(n) => {
+                st.error(t!("plugin.unknown_action_pressed", name = n, keys = self.binding_keys));
+                vec![]
+            }
         };
         self.binding_keys.clear();
         effects
@@ -1795,13 +1814,11 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                 let get_s = |k: &str| -> mlua::Result<Option<String>> { opts.as_ref().map(|o| o.get::<Option<String>>(k)).transpose().map(Option::flatten) };
                 let label = get_s("label")?.unwrap_or_else(|| name.to_uppercase());
                 let input = opts.as_ref().map(|o| o.get::<Option<bool>>("input")).transpose()?.flatten().unwrap_or(false);
+                // 아무 창 이름 (플러그인의 Lua 창도, 2-5). 그 모드로 갈 때 그 창이 있으면 그리로
                 let focus = match get_s("focus")?.as_deref() {
                     None => None,
-                    Some("input") => Some(WinName::INPUT),
-                    Some("transcript") => Some(WinName::TRANSCRIPT),
-                    Some("tree") => Some(WinName::TREE),
-                    Some("board") => Some(WinName::BOARD),
-                    Some(other) => return Err(rt(t!("plugin.bad_focus", value = other))),
+                    Some("") => return Err(rt(t!("plugin.bad_focus", value = ""))),
+                    Some(w) => Some(WinName::intern(w)),
                 };
                 let cursor = match get_s("cursor")?.as_deref() {
                     None => CursorShape::Default,
@@ -1898,7 +1915,9 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                             let s = s.to_string_lossy();
                             match s.strip_prefix("mode.") {
                                 Some(m) => Binding::Mode(m.to_string()),
-                                None => Binding::Action(Action::from_name(&s).ok_or_else(|| rt(t!("plugin.unknown_action", name = s)))?),
+                                // 동작 이름은 누를 때 푼다 (2-10)
+                                None if !s.is_empty() => Binding::Action(s),
+                                None => return Err(rt(t!("plugin.unknown_action", name = s))),
                             }
                         }
                         LuaValue::Function(f) => Binding::Lua(lua.create_registry_value(f.clone())?),
@@ -3160,6 +3179,44 @@ mod tests {
         assert_eq!(g(&h, "global").as_boolean(), Some(true), "보통 키맵");
     }
 
+    /// 키맵의 동작·창 이름은 누를 때 푼다 (2-10, 로드맵 UP-2a2): 먼저 읽는 플러그인이 나중 플러그인의 창에 키를 묶어도 되고,
+    /// 누를 때 없는 동작이면 알린다 (키 이름과 같이). 모드의 focus도 아무 창 이름 (그 창이 없으면 옮기지 않는다)
+    #[test]
+    fn keymap_names_resolve_when_pressed() {
+        let dir = crate::testdir::TestDir::new("plugin-late");
+        let first = dir.join("first.lua");
+        let second = dir.join("second.lua");
+        std::fs::write(&first, r#"
+            porchr.mode.define("normal", { label = "N" })
+            porchr.mode.define("side", { label = "S", focus = "later" })
+            porchr.keymap.set("normal", "J", "win.cursor_down", { win = "later" })
+            porchr.keymap.set("normal", "Q", "no.such.action", "없는 동작")
+            porchr.keymap.set("normal", "S", "mode.side")
+            porchr.keymap.set("side", "N", "mode.normal")
+        "#).unwrap();
+        std::fs::write(&second, r#"
+            local b = porchr.buf.create()
+            porchr.buf.set_lines(b, { "a", "b", "c" })
+            porchr.win.open(b, { name = "later" })
+        "#).unwrap();
+        let mut h = PluginHost::load(&[PluginSource { label: "first".into(), entry: first }, PluginSource { label: "second".into(), entry: second }]).unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        let later = WinName::intern("later");
+        press(&mut h, &mut st, "S");
+        assert_eq!(st.focus, later, "모드의 focus = 나중 플러그인의 Lua 창");
+        press(&mut h, &mut st, "N");
+        press(&mut h, &mut st, "J");
+        assert_eq!(st.panels.borrow().win(later).unwrap().cursor, 1, "앞 플러그인이 묶은 창 키");
+        press(&mut h, &mut st, "Q");
+        let n = st.notice.as_ref().map(|n| n.0.clone()).unwrap_or_default();
+        assert!(n.contains("no.such.action") && n.contains("Q"), "누를 때 없는 동작은 알린다: {n}");
+        st.panels.borrow_mut().win_close(later);
+        st.set_focus(WinName::INPUT);
+        press(&mut h, &mut st, "S");
+        assert_eq!(st.focus, WinName::INPUT, "그 창이 없으면 옮기지 않는다");
+    }
+
     /// 엔진의 내장 기본 배치를 그대로 옮긴 배치 함수 (시험 플러그인 fixtures/plugins/panel의 배치에서 panel 칸만 뺀 것)
     const BUILTIN_LIKE_LAYOUT: &str = r#"
         porchr.layout.set(function(screen)
@@ -3242,7 +3299,7 @@ mod tests {
 
     #[test]
     fn plugin_errors_do_not_crash() {
-        assert!(plugin_src("porchr.keymap.set('n', 'j', 'no.such.action')").is_err(), "모르는 동작은 읽을 때 오류");
+        assert!(plugin_src("porchr.keymap.set('n', 'j', 'no.such.action')").is_ok(), "동작 이름은 누를 때 푼다 (2-10)");
         assert!(plugin_src("this is not lua").is_err());
         assert!(plugin_src("porchr.statusline(function() return '' end)").is_err(), "API 1의 statusline은 없다");
         let mut h = plugin_src(
