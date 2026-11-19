@@ -35,7 +35,9 @@ porchr ui [SESSION] [OPTIONS]
 | `--seq <n>` | Open at the message block of this seq. Needs a session. It pairs with `id:seq` from `porchr search` |
 | `--input show\|hide` | Show the input box or not. Without it, `[ui] input` in the config file, then `show` |
 | `--plugin <folder\|file.lua>` | Load this Lua plugin (may be repeated). The default plugin is then not turned on. `[ui] plugins`, if set, loads before it |
-| `--no-plugins` | Load no plugins and no `init.lua`: built-in keymap only |
+| `--no-keymap` | Don't load the keymap plugin (porchr-nvim): built-in keymap. The screen bundle, other plugins and `init.lua` still load |
+| `--screen <folder>` | Load this screen bundle folder (porchr-code) instead of the installed one (for development; also `PORCHR_SCREEN_DIR`) |
+| `--no-plugins` | Load no plugins at all, not even the screen bundle or `init.lua` (no theme, so the minimal look without colors; built-in keymap) |
 
 - If the core isn't running, porchr-ui starts it. Closing porchr-ui doesn't stop agents: the core owns them
 - If the connection to the core drops, the header line shows `[Disconnected from the core]` and porchr-ui attaches again when the core is back (it doesn't restart a core you stopped). `core.reconnect` (built-in Ctrl+R) starts the core if needed. Either way it continues after the last event it received ([ADR-0012])
@@ -250,10 +252,11 @@ In the core's flows ([ADR-0036]) one step is one main session. Handing off, repo
 ### Themes and icons
 
 - Every place that uses color has a **highlight group** (like nvim's). The 13 base groups (`Normal` `NormalFloat` `Dim` `Accent` `Attention` `Ok` `Warn` `Error` `Info` `Visual` `Search` `CurSearch` `Yank`) are the base colors; component groups (`TreeFolder`, `MdCode`, `AgentBusy`, `BoardSection` …) follow a base group by default. The list and the theme file format are in the top comment of `src/theme.rs` (in Korean)
-- **Themes:** built in are `terminal` (default; the terminal's 16 ANSI colors, so it follows the terminal theme. The groups that follow Claude Code for the progress line, the turn-end line and your messages, `AgentVerb` `AgentDetail` `TurnEnd` `UserPrompt` `UserPromptMark` `UserPromptBg`, use Claude Code's dark-theme 256 colors 174·246·246·231·246·237, and the header line's permission modes `PermissionAuto` `PermissionPlan` `PermissionAcceptEdits` `PermissionDefault` the mode line's 220·73·147·246, so on a light terminal choose `catppuccin-latte`), `catppuccin-mocha` and `catppuccin-latte` (24-bit color; they paint the whole screen with the `Normal` background). Theme files (TOML) are read from `~/.config/porchr/themes/*.toml` (next to the config file, read only) and from `themes/*.toml` in plugin folders. With the same name, user beats plugin beats built-in. Example: `themes/catppuccin-mocha.toml`
-- **Choosing:** `[ui] theme` > the plugin's `porchr.opt.theme` > `terminal`. The `theme.pick` action (porchr-nvim `<leader>uC`) switches the whole screen to the theme under the cursor (preview); Enter chooses, Esc reverts. The choice lasts until this porchr-ui closes (porchr doesn't write to `~/.config`)
+- **Themes:** porchr-ui has no themes inside. The default set is in the theme plugin of the screen bundle [porchr-code](https://github.com/porchr/porchr-code): `terminal` (default; the terminal's 16 ANSI colors, so it follows the terminal theme. The groups that follow Claude Code for the progress line, the turn-end line and your messages, `AgentVerb` `AgentDetail` `TurnEnd` `UserPrompt` `UserPromptMark` `UserPromptBg`, use Claude Code's dark-theme 256 colors 174·246·246·231·246·237, and the header line's permission modes `PermissionAuto` `PermissionPlan` `PermissionAcceptEdits` `PermissionDefault` the mode line's 220·73·147·246, so on a light terminal choose `catppuccin-latte`), `catppuccin-mocha` and `catppuccin-latte` (24-bit color; they paint the whole screen with the `Normal` background). Theme files (TOML) are read from `~/.config/porchr/themes/*.toml` (next to the config file, read only) and from `themes/*.toml` in the folders of loaded plugins. With the same name, yours wins. Without a theme (no screen bundle, `--no-plugins`, a name that doesn't exist) porchr-ui draws its default look without colors (bold, reverse, dim). Plugins add and change highlight groups with `porchr.hl.set`
+- **Choosing:** `[ui] theme` > the plugin's `porchr.opt.theme` (porchr-code's theme plugin sets `terminal`) > no theme. The `theme.pick` action (porchr-nvim `<leader>uC`) switches the whole screen to the theme under the cursor (preview); Enter picks, Esc goes back. The pick lasts until this porchr-ui closes (porchr doesn't write to `~/.config`)
 - **Transparent:** with `[ui] transparent = true` (default false) the theme's background (`Normal`'s bg) isn't painted (the same idea as catppuccin.nvim `transparent_background`). Other backgrounds (floating windows, the selected line, search highlights, your message lines `UserPromptBg`) stay. **The window opacity is the terminal's** (Ghostty `background-opacity`): a terminal doesn't make painted cells transparent, so a theme that paints its background (catppuccin) hides it; this setting leaves those cells unpainted. The `terminal` theme never paints it. Another way: Ghostty `background-opacity-cells = true` (it also applies to nvim and other programs)
-- **Icons:** `[ui] icons = "plain"` (default, glyphs every font has) `| "nerd"` (Nerd Font glyphs: session state, tree folders, tool state and kind, block markers, agent line) > `porchr.opt.icons`. The terminal decides the font. The spinning icon (turn progress on the agent line, running sessions in the tree and pickers) is the same `· ✢ ✳ ✶ ✻ ✽` animation as Claude Code in both sets (120 ms), redrawn on the next frame while visible. Code: `src/icons.rs`
+- **Icons:** `[ui] icons = "plain"` (default; porchr-ui's glyphs every font has) `| "nerd"` (Nerd Font glyphs defined by porchr-code's theme plugin: session state, tree folders, tool state and kind, block markers, agent line) > `porchr.opt.icons`. Any set name a plugin defined with `porchr.icons.set` works; an unknown set gives a warning and plain. The terminal decides the font. The spinning icon (turn progress on the agent line, running sessions in the tree and pickers) is the same `· ✢ ✳ ✶ ✻ ✽` animation as Claude Code in every set (120 ms), redrawn on the next frame while visible. Code: `src/icons.rs`
+- **Mouse:** on by default (`porchr.opt.mouse`; `false` turns it off). A click focuses that window or presses a button in a plugin window; the wheel scrolls that window. So **selecting text in the terminal (drag to copy) is Shift+drag** (Ghostty). Dragging to select inside the conversation and the input box isn't there yet (use Shift+drag or visual `y`)
 
 ### Text language
 
@@ -308,19 +311,21 @@ porchr-ui embeds Lua 5.4. Plugins use only porchr-ui's API and don't connect to 
 
 ### How plugins are found
 
-1. `--no-plugins`: none (built-in keymap only)
-2. `[ui] plugins = [...]` in the config file: that list. An entry is an installed plugin's name or a path (a plugin folder or a `.lua` file). `[ui] plugins = []` means the built-in keymap only
+1. `--no-plugins`: none (not the screen bundle, not `init.lua`: the minimal look without colors and the built-in keymap)
+2. `[ui] plugins = [...]` in the config file: that list. An entry is an installed plugin's name or a path (a plugin folder or a `.lua` file). `[ui] plugins = []` means no keymap plugin, so the built-in keymap (the screen bundle still loads)
 3. Without that key (also without a config file): the installed default plugin `porchr-nvim`, if it is installed. Not when `--plugin` is given
 4. `--plugin <folder|.lua>` is added after that
-5. `init.lua` next to the config file (below) is always read last
+5. **Only one keymap plugin** (manifest `kind = "keymap"`, porchr-nvim): with two, the later one loads and the earlier one is skipped with a warning. Not with `--no-keymap`
+6. **The screen bundle** (default [porchr-code](https://github.com/porchr/porchr-code), `porchr-bundle.toml` at its top) is found separately: `--screen <folder>`·`PORCHR_SCREEN_DIR` > `porchr-code` in the install places. `--plugin` and `[ui] plugins` don't turn it off. Plugins in the bundle are named like `porchr-code.theme`; to turn one off, `[ui] disable = ["porchr-code.theme"]` in the config file (the whole bundle: `["porchr-code"]`)
+7. Load order: keymap plugin → screen bundle → other chosen plugins → `init.lua` next to the config file (below, always last)
 
 - Installed plugins are looked up by name in `~/.local/share/porchr/plugins/<name>` (the install script, `PORCHR_DATA_DIR`), then in `../share/porchr/plugins/<name>` next to the executable (where Homebrew installs it with porchr-ui; both the called path and the resolved link). With the same name in both, the first readable one wins (if the first has an old API or a broken manifest, porchr-ui says so and uses the next one, [ADR-0029])
-- Manifest `porchr-plugin.toml`: `name`, `version`, `api` (plugin API version), `entry` (start file, default `init.lua`). If `api` isn't 3, porchr-ui says so and skips that plugin. The same start file is read only once
+- Manifest `porchr-plugin.toml`: `name`, `version`, `api` (plugin API version), `entry` (start file, default `init.lua`), `kind` (`keymap` | `screen` | `theme`), `style` (a keymap plugin's style name, `porchr.style()`). If `api` isn't 3, porchr-ui says so and skips that plugin. The same start file is read only once
 - porchr-ui doesn't write to `~/.config`, which is why the default plugin turns on without any config
 
 ### User init.lua
 
-- If there is an `init.lua` next to the config file (default `~/.config/porchr/init.lua`), porchr-ui always reads it after the plugins ([ADR-0027]), so you don't have to write out `[ui] plugins` just to change one key. It isn't read with `--no-plugins`. If it is broken, porchr-ui says so and runs without just that file. porchr doesn't create this file
+- If there is an `init.lua` next to the config file (default `~/.config/porchr/init.lua`), porchr-ui always reads it after the plugins ([ADR-0027]), so you don't have to write out `[ui] plugins` just to change one key. It isn't read with `--no-plugins` (it is with `--no-keymap`). If it is broken, porchr-ui says so and runs without just that file. porchr doesn't create this file
 - Example: `porchr.keymap.set("normal", "Q", "agent.cancel", "Stop turn")`
 
 ### Plugin API
