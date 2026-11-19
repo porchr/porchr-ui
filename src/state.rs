@@ -840,7 +840,7 @@ impl UiState {
         st.transcript_pad_top = self.transcript_pad_top;
         st.hide_tools = self.hide_tools;
         st.hyperlinks = self.hyperlinks.clone();
-        // 알림 설정 (`porchr.state().notify`): 세션을 바꿔도 설정 파일 값 그대로 (검토 R1: 기본값으로 돌아가 notify_turn_end = false가 풀렸다)
+        // 알림 설정 (`porchr.state().notify`): 세션을 바꿔도 설정 파일 값 그대로 (기본값으로 돌아가면 notify_turn_end = false가 풀린다)
         st.notifier = self.notifier.clone();
         st.key_names = std::mem::take(&mut self.key_names);
         st.keymap_rows = std::mem::take(&mut self.keymap_rows);

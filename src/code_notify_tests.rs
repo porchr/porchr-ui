@@ -97,7 +97,7 @@ fn other_sessions_turn_ends_with_scope_all() {
     assert_eq!(fire(&mut h, &mut st), vec![], "한 번만");
 }
 
-/// 세션을 바꿔도 알림 설정은 설정 파일 값 그대로 (`porchr.state().notify`, 검토 R1: 기본값으로 돌아가 notify_turn_end = false가 풀렸다)
+/// 세션을 바꿔도 알림 설정은 설정 파일 값 그대로 (`porchr.state().notify`: 기본값으로 돌아가면 notify_turn_end = false가 풀린다)
 #[test]
 fn settings_survive_a_session_switch() {
     let (mut h, mut st) = setup();

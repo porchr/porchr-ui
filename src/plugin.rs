@@ -4297,8 +4297,8 @@ mod tests {
         assert!(out.lines().any(|l| l.starts_with("┌ 글 쓰는 곳 ─")) && out.lines().any(|l| l.starts_with("│abc")), "{out}");
     }
 
-    /// 읽힐 때 부른 `porchr.win.hide("input", true)`는 켤 때부터 (검토 R2: main.rs가 기본값으로 덮었다). 여백이 창보다 커도 터미널 커서는
-    /// 입력창 안 (검토 N1)
+    /// 읽힐 때 부른 `porchr.win.hide("input", true)`는 켤 때부터 (main.rs가 기본값으로 덮지 않는다). 여백이 창보다 커도
+    /// 터미널 커서는 입력창 안
     #[test]
     fn engine_input_hidden_at_load_and_cursor_inside() {
         use ratatui::backend::Backend;
