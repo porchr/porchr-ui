@@ -322,6 +322,7 @@ impl App {
             None => {
                 // 턴을 마친 세션은 화면 플러그인에 넘길 것 (on_ui sessions): 받을 플러그인이 없으면 버린다 (쌓이지 않게)
                 self.state.sessions.ended.clear();
+                self.state.sessions.waits.clear();
                 // 플러그인이 하나도 없으면(--no-plugins) 부를 부품 동작은 알리기만 한다 (쌓이지 않게)
                 for (name, _, quiet) in std::mem::take(&mut self.state.component_calls) {
                     if !quiet {

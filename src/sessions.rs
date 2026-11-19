@@ -26,6 +26,8 @@ pub struct Sessions {
     /// 턴을 마친 세션 (턴 중 → 쉼·끝남, 알림이 온 차례대로): 화면 플러그인에 `on_ui("sessions", { ended })`로 넘기고 비운다 (로드맵 UP-5c).
     /// 그릴 때 본 목록끼리 맞대면 끝나자마자 다음 턴이 이어진 것(쌓인 글)을 놓친다
     pub ended: Vec<(String, porchr_proto::SessionState)>,
+    /// 새로 생긴 답 대기 (알림이 온 차례대로): 화면 플러그인에 `on_ui("sessions", { waits })`로 넘기고 비운다 (로드맵 UP-6a)
+    pub waits: Vec<NewWait>,
 }
 
 /// 알릴 일: 새로 생긴 답 대기 (권한 요청·질문·계획 승인)
@@ -36,6 +38,11 @@ pub struct NewWait {
     pub label: String,
     /// 무엇인가 ("권한 요청: Bash ls", "질문: …")
     pub what: String,
+    /// 요청 id, 종류("permission" | "plan" | "held" | "question"), 사실 글(권한 요청은 도구 제목, 질문은 질문 글):
+    /// 화면 플러그인이 `on_ui("sessions", { waits })`로 받아 알림 글을 고른다 (로드맵 UP-6a)
+    pub request_id: String,
+    pub kind: &'static str,
+    pub text: String,
 }
 
 fn pending_ids(i: &SessionInfo) -> impl Iterator<Item = &String> {
@@ -83,25 +90,33 @@ impl Sessions {
     pub fn update(&mut self, info: SessionInfo) -> Vec<NewWait> {
         use porchr_proto::SessionState;
         let mut news = vec![];
-        let alert = |what: String| NewWait { session_id: info.session_id.clone(), label: label(&info), what };
+        let alert = |what: String, request_id: &str, kind: &'static str, text: &str| NewWait {
+            session_id: info.session_id.clone(),
+            label: label(&info),
+            what,
+            request_id: request_id.to_string(),
+            kind,
+            text: text.to_string(),
+        };
         for p in &info.pending_permissions {
             if self.known.insert(p.request_id.clone()) {
                 let title = p.tool_call.title.clone().or_else(|| p.tool_call.name.clone()).unwrap_or_default();
-                let what = if p.tool_call.name.as_deref() == Some("ExitPlanMode") {
-                    t!("sessions.plan_approval")
+                let (what, kind) = if p.tool_call.name.as_deref() == Some("ExitPlanMode") {
+                    (t!("sessions.plan_approval"), "plan")
                 } else if crate::model::held_from(p).is_some() {
-                    t!("sessions.held", title = title)
+                    (t!("sessions.held", title = title), "held")
                 } else {
-                    t!("sessions.permission", title = title)
+                    (t!("sessions.permission", title = title), "permission")
                 };
-                news.push(alert(what.into_owned()));
+                news.push(alert(what.into_owned(), &p.request_id, kind, &title));
             }
         }
         for e in &info.pending_elicitations {
             if self.known.insert(e.request_id.clone()) {
-                news.push(alert(t!("sessions.question", message = e.message).into_owned()));
+                news.push(alert(t!("sessions.question", message = e.message).into_owned(), &e.request_id, "question", &e.message));
             }
         }
+        self.waits.extend(news.iter().cloned());
         // 턴 끝 (맨 위 주석): 턴 중이던 세션이 쉼·끝남이 됐다 (처음 보는 세션은 아니다, 모르는 상태는 턴 중을 바꾸지 않는다)
         match info.state {
             s if s.in_turn() => {
@@ -493,7 +508,7 @@ pub mod tests {
 
     #[test]
     fn notification_sequences() {
-        let w = NewWait { session_id: "a".into(), label: "작업;하나".into(), what: "권한 요청: Bash\nls".into() };
+        let w = NewWait { session_id: "a".into(), label: "작업;하나".into(), what: "권한 요청: Bash\nls".into(), request_id: "r".into(), kind: "permission", text: "Bash\nls".into() };
         let mut n = Notifier::default();
         assert_eq!(n.sequence(&w).as_deref(), Some("\x07"));
         n.mode = NotifyMode::Osc9;

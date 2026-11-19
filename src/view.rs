@@ -525,6 +525,10 @@ pub(crate) fn panel_inner(cfg: &crate::panel::WinCfg, prompt: Option<&crate::pan
     let Some(pr) = prompt else { return (inner, None) };
     let rows = pr.rows(inner.height, inner.width, alone);
     let list_h = inner.height - rows;
+    // 버퍼 줄 사이의 글 받는 줄 (`row = n`): 줄 칸은 글 받는 줄을 뺀 높이, 글 받는 줄의 자리는 그릴 때 보이는 줄로 정한다 (draw_lua_win)
+    if pr.line.is_some() {
+        return (Rect { height: list_h, ..inner }, Some(Rect { height: rows, ..inner }));
+    }
     if pr.bottom {
         (Rect { height: list_h, ..inner }, Some(Rect { y: inner.y + list_h, height: rows, ..inner }))
     } else {
@@ -540,7 +544,9 @@ pub(crate) fn panel_content(p: &crate::panel::Panels, w: crate::wins::WinName, d
     let n = match dir {
         crate::layout::Dir::Col => {
             let inner_w = cross.saturating_sub(x.cfg.frame_h()) as usize;
-            lines.len() + x.prompt.as_ref().map(|pr| pr.want_rows(inner_w)).unwrap_or(0) + x.cfg.frame_v() as usize
+            // 플러그인이 알린 글 줄 수가 있으면 그것 (보이는 만큼만 줄을 채우는 창, 로드맵 UP-6a)
+            let body = x.cfg.content_height.map(usize::from).unwrap_or(lines.len());
+            body + x.prompt.as_ref().map(|pr| pr.want_rows(inner_w)).unwrap_or(0) + x.cfg.frame_v() as usize
         }
         crate::layout::Dir::Row => {
             let widest = lines.iter().map(|l| str_width(&l.text())).max().unwrap_or(0);
@@ -666,13 +672,14 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
     let prompt_view = x.prompt.as_ref().map(|pr| (chunk_spans(&pr.prefix, wh, Style::new()), pr.input.text().to_string(), pr.input.cursor()));
     // 여러 줄 글 받는 줄 (로드맵 UP-4): 글 칸 폭으로 감은 화면 줄, 커서 (줄, 칸), 첫 글 줄의 화면 줄 수, 본문 꾸밈
     let multi_view = match (x.prompt.as_ref(), prompt_rect) {
-        (Some(pr), Some(r)) if pr.multiline => {
+        (Some(pr), Some(r)) if pr.wraps() => {
             let (lines, cur) = pr.layout(r.width as usize);
             Some((lines, cur, pr.head_rows(r.width as usize), pr.body_hl.as_deref().map(|n| hl_named(n, wh)).unwrap_or_default()))
         }
         _ => None,
     };
     let term_cursor = x.term_cursor;
+    let prompt_line = x.prompt.as_ref().and_then(|pr| pr.line);
     // 보이는 곳: 엔진 커서면 커서 줄이 보이게(scrolloff), 아니면 플러그인이 정한 맨 위 줄을 줄 수 안으로.
     // 먼저 정해서 보이는 줄만 조각으로 바꾼다 (세션 트리처럼 줄이 많은 창이 프레임마다 모든 줄을 바꾸지 않게, 로드맵 UP-3)
     let x = pb.win_mut(name).expect("위에서 찾은 창");
@@ -706,11 +713,22 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
         .flat_map(|i| lines[i].chunks.iter().enumerate().filter_map(move |(ci, c)| c.link.clone().map(|u| ((i, ci), u))))
         .collect();
     drop(pb);
+    // 버퍼 줄 사이의 글 받는 줄 (`row = n`, 로드맵 UP-6a): 버퍼 n줄 앞까지 보인 화면 줄 아래에 놓고, 그 뒤 줄은 글 받는 줄만큼 내린다
+    let split = prompt_line.map(|n| visible.iter().take_while(|(i, _)| *i < n).count()).unwrap_or(visible.len());
+    let gap = match (prompt_line, prompt_rect) {
+        (Some(_), Some(r)) => r.height,
+        _ => 0,
+    };
+    let prompt_rect = match (prompt_line, prompt_rect) {
+        (Some(_), Some(r)) => Some(Rect { y: list.y + split as u16, ..r }),
+        _ => prompt_rect,
+    };
+    let row_y = |k: usize| list.y + k as u16 + if k >= split { gap } else { 0 };
     let cl = hl_named("CursorLine", wh);
     // 마우스가 누를 조각의 자리 (화면 줄마다), 링크 칸
     let mut link_spans: Vec<(u16, u16, u16, String, String)> = vec![];
     for (k, (i, spans)) in visible.iter().enumerate() {
-        let y = list.y + k as u16;
+        let y = row_y(k);
         let mut x = list.x;
         let mut chunks = vec![];
         for (sp, ci) in spans {
@@ -743,7 +761,16 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
         })
         .collect();
     f.render_widget(block, rect);
-    f.render_widget(Paragraph::new(shown), list);
+    if gap > 0 {
+        // 글 받는 줄 앞뒤 줄을 따로 그린다
+        let after = shown.len().saturating_sub(split) as u16;
+        let mut shown = shown;
+        let tail = shown.split_off(split.min(shown.len()));
+        f.render_widget(Paragraph::new(shown), Rect { height: split as u16, ..list });
+        f.render_widget(Paragraph::new(tail), Rect { y: list.y + split as u16 + gap, height: after, ..list });
+    } else {
+        f.render_widget(Paragraph::new(shown), list);
+    }
     // 조각의 링크 (OSC 8, 대화 창 링크와 같은 길: 그 뒤 떠 있는 창이 덮은 칸은 publish_links가 뺀다)
     for (y, a, b, id, url) in link_spans {
         let key = std::sync::Arc::new(crate::hyperlink::LinkKey::new(&id, &url));
@@ -3666,7 +3693,7 @@ pub(crate) mod tests {
         let prompt = prompt.map(|t| {
             let mut input = crate::input::TextInput::default();
             input.set_text(t);
-            Prompt { input, prefix: vec![Chunk::plain("> ")], bottom: false, multiline: false, body_hl: None, on_change: None, on_submit: None }
+            Prompt { input, prefix: vec![Chunk::plain("> ")], bottom: false, line: None, multiline: false, wrap: false, body_hl: None, on_change: None, on_submit: None }
         });
         p.win_open(name, b, cfg, prompt).unwrap();
     }

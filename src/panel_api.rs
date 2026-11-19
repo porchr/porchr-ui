@@ -43,6 +43,37 @@ pub fn style_from(t: &Table) -> mlua::Result<Style> {
     Ok(st)
 }
 
+/// 꾸밈 → 꾸밈 표 (`style_from`의 거꾸로): 색은 `porchr.hl`·조각이 받는 글 ("#rrggbb", "0"~"255", 색 이름, "none")
+pub fn style_table(lua: &Lua, st: Style) -> mlua::Result<Table> {
+    use ratatui::style::Color;
+    let name = |c: Color| match c {
+        Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+        Color::Indexed(n) => n.to_string(),
+        Color::Reset => "none".into(),
+        c => format!("{c:?}").to_lowercase(),
+    };
+    let t = lua.create_table()?;
+    if let Some(c) = st.fg {
+        t.set("fg", name(c))?;
+    }
+    if let Some(c) = st.bg {
+        t.set("bg", name(c))?;
+    }
+    for (key, m) in [
+        ("bold", Modifier::BOLD),
+        ("italic", Modifier::ITALIC),
+        ("underline", Modifier::UNDERLINED),
+        ("strikethrough", Modifier::CROSSED_OUT),
+        ("reverse", Modifier::REVERSED),
+        ("dim", Modifier::DIM),
+    ] {
+        if st.add_modifier.contains(m) {
+            t.set(key, true)?;
+        }
+    }
+    Ok(t)
+}
+
 /// 조각 하나: `"글"` 또는 `{ "글", "이름표" | 꾸밈 표, click = "동작" | fn, anim = { frames, ms }, link = "https://…" }`
 pub fn chunk_from(lua: &Lua, v: LuaValue) -> mlua::Result<Chunk> {
     match v {
@@ -237,11 +268,15 @@ fn prompt_from(lua: &Lua, t: &Table) -> mlua::Result<Prompt> {
     let mut input = crate::input::TextInput::default();
     input.set_text(&t.get::<Option<String>>("text")?.unwrap_or_default());
     let func = |k: &str| -> mlua::Result<Option<mlua::RegistryKey>> { t.get::<Option<Function>>(k)?.map(|f| lua.create_registry_value(f)).transpose() };
+    let row = t.get::<Option<i64>>("row")?;
     Ok(Prompt {
         input,
         prefix: chunks_from(lua, t.get::<LuaValue>("prefix")?)?,
-        bottom: t.get::<Option<i64>>("row")?.is_some_and(|r| r < 0),
+        bottom: row.is_some_and(|r| r < 0),
+        // `row = n`(n ≥ 1): 버퍼 n줄 아래에 (위 n줄과 그 아래 줄 사이)
+        line: row.filter(|r| *r > 0).map(|r| r as usize),
         multiline: t.get::<Option<bool>>("multiline")?.unwrap_or(false),
+        wrap: t.get::<Option<bool>>("wrap")?.unwrap_or(false),
         body_hl: t.get::<Option<String>>("body_hl")?,
         on_change: func("on_change")?,
         on_submit: func("on_submit")?,
@@ -306,6 +341,12 @@ fn apply_cfg(lua: &Lua, cfg: &mut WinCfg, t: &Table) -> mlua::Result<Option<Opti
     flag("wrap", &mut cfg.wrap)?;
     flag("focusable", &mut cfg.focusable)?;
     flag("modal", &mut cfg.modal)?;
+    flag("keys_first", &mut cfg.keys_first)?;
+    match t.get::<LuaValue>("content_height")? {
+        LuaValue::Nil => {}
+        LuaValue::Boolean(false) => cfg.content_height = None,
+        v => cfg.content_height = Some(lua.unpack::<u16>(v)?),
+    }
     if let Some(n) = t.get::<Option<u16>>("scrolloff")? {
         cfg.scrolloff = n;
     }
@@ -497,7 +538,12 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
                 }
                 x.cfg = cfg;
                 x.placed = None;
-                if let Some(pr) = prompt {
+                // 글을 주지 않은 글 받는 줄은 쓰던 글·커서를 그대로 둔다 (자리·머리만 바꿀 때, 답 창의 글 받는 칸, 로드맵 UP-6a)
+                let keep_text = opts.get::<Option<Table>>("prompt")?.map(|t| t.contains_key("text")).transpose()?.is_some_and(|has| !has);
+                if let Some(mut pr) = prompt {
+                    if let (true, Some(new), Some(old)) = (keep_text, pr.as_mut(), x.prompt.as_ref()) {
+                        new.input = old.input.clone();
+                    }
                     x.prompt = pr;
                 }
                 if let Some(oc) = on_click {
@@ -706,6 +752,29 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
     s.set("pad", lua.create_function(|_, (t, w): (String, usize)| Ok(crate::panel::pad(&t, w)))?)?;
     s.set("wrap", lua.create_function(|_, (t, w): (String, usize)| Ok(crate::wrap::wrap(&t, w)))?)?;
     porchr.set("str", s)?;
+
+    // Markdown: 엔진의 대화 창 Markdown으로 그린 줄 (로드맵 UP-6a: 답 창의 계획·보고). 줄마다 조각 표 `{ {글, 꾸밈 표}, … }`,
+    // 꾸밈은 그릴 때의 테마로 푼 색(`fg`·`bg`: "#rrggbb"·"0"~"255"·색 이름)과 굵게 등이다. `base`(꾸밈 표)는 글 바탕 꾸밈
+    let md = lua.create_table()?;
+    md.set(
+        "lines",
+        lua.create_function(|lua, (text, width, base): (String, usize, Option<Table>)| {
+            let base = base.as_ref().map(style_from).transpose()?.unwrap_or_default();
+            let out = lua.create_table()?;
+            for (i, line) in crate::markdown::render(&text, width.max(1), base).into_iter().enumerate() {
+                let row = lua.create_table()?;
+                for (k, sp) in line.spans.iter().enumerate() {
+                    let c = lua.create_table()?;
+                    c.set(1, sp.content.to_string())?;
+                    c.set(2, style_table(lua, line.style.patch(sp.style))?)?;
+                    row.set(k + 1, c)?;
+                }
+                out.set(i + 1, row)?;
+            }
+            Ok(out)
+        })?,
+    )?;
+    porchr.set("markdown", md)?;
 
     // 거르기 도우미: 엔진의 슬래시 명령 거르기 그대로 (앞부분 → 가운데 → 띄엄띄엄, 같은 등급은 원래 차례). 항목은 글이나 표(`key` 칸, 기본 "text")
     let fuzzy = lua.create_table()?;

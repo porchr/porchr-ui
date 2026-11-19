@@ -184,6 +184,10 @@ pub struct WinCfg {
     pub modal: bool,
     /// Tab 차례 (작은 것 먼저, None이면 Tab이 들르지 않는다)
     pub tab: Option<u16>,
+    /// 이 창의 키맵을 숫자 접두·자모 바꾸기·연산자보다 먼저 본다 (modal처럼). 묶지 않은 키는 삼키지 않고 보통 차례로 간다 (답 창, 로드맵 UP-6a)
+    pub keys_first: bool,
+    /// 배치의 `"content"`가 셀 글 줄 수 (없으면 버퍼 줄 수 + 글 받는 줄). 보이는 만큼만 줄을 채우는 창이 다 보이면 몇 줄인지 알린다 (답 창의 본문 넘기기)
+    pub content_height: Option<u16>,
 }
 
 impl Default for WinCfg {
@@ -204,6 +208,8 @@ impl Default for WinCfg {
             focusable: true,
             modal: false,
             tab: None,
+            keys_first: false,
+            content_height: None,
         }
     }
 }
@@ -235,8 +241,12 @@ pub struct Prompt {
     pub prefix: Vec<Chunk>,
     /// 창의 아래 줄이면 true (기본은 위 줄)
     pub bottom: bool,
+    /// 버퍼의 이 줄 앞에 (`row = n`, n ≥ 1: 위 n줄 아래. 답 창의 글 받는 칸, 로드맵 UP-6a). None이면 `bottom`대로 위·아래 줄
+    pub line: Option<usize>,
     /// Alt·Shift+Enter·Ctrl+J로 줄바꿈, ↑↓는 글 줄 사이. 글 칸 폭으로 감고 커서가 보이게 넘긴다 (로드맵 UP-4)
     pub multiline: bool,
+    /// 줄바꿈 키는 받지 않고 글 칸 폭으로 감기만 한다 (`multiline`이면 늘 감는다, 로드맵 UP-6a)
+    pub wrap: bool,
     /// 여러 줄이면 첫 글 줄 다음 줄들의 이름표 (보드 더하기 창의 자세히처럼 "첫 줄 = 제목, 다음 줄 = 본문", 로드맵 UP-4)
     pub body_hl: Option<String>,
     pub on_change: Option<RegistryKey>,
@@ -261,9 +271,14 @@ impl Prompt {
         t.layout(width.saturating_sub(self.prefix_width()).max(2)).0.len().max(1)
     }
 
-    /// 원하는 줄 수: 한 줄이면 1, 여러 줄이면 감은 줄 수
+    /// 감아서 그리나 (여러 줄이거나 `wrap`)
+    pub fn wraps(&self) -> bool {
+        self.multiline || self.wrap
+    }
+
+    /// 원하는 줄 수: 한 줄이면 1, 여러 줄·감기면 감은 줄 수
     pub fn want_rows(&self, width: usize) -> usize {
-        if self.multiline {
+        if self.wraps() {
             self.layout(width).0.len().max(1)
         } else {
             1
