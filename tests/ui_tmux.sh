@@ -2783,6 +2783,8 @@ export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_D
 SFR="$("$BIN" new --cwd "$SANDBOX")"
 "$BIN" prompt "$SFR" "틀 장면 첫 질문" --wait > /dev/null
 FRAMES="$UI_ROOT/fixtures/plugins/frames"
+# 입력창 제목은 statusline 플러그인도 정한다 (모드): 시험 플러그인의 제목을 보려고 그것을 끈다
+printf "$KO"'[ui]\ndisable = ["porchr-code.statusline"]\n' > "$PORCHR_CONFIG"
 ui "$SFR" --no-keymap --plugin "'$FRAMES'"
 wait_for "╭ 글 쓰는 곳 ─" || fail "입력창 틀: 둥근 테두리·제목을 플러그인이 정한다"
 has "╰ 틀 아래 ─" || fail "입력창 틀: 바닥 글"
@@ -2793,6 +2795,7 @@ text "abc"; wait_for "│ abc" || fail "입력창 글은 왼쪽 여백 1칸 뒤�
 [ "$("${TM[@]}" display -p -t ui '#{cursor_x}')" = 5 ] || fail "터미널 커서도 틀 안 (테두리 1 + 여백 1 + abc): $("${TM[@]}" display -p -t ui '#{cursor_x}')"
 keys C-q; wait_for "\[ui 끝남\]"
 # 입력창 제목의 모드·누르는 중인 키: porchr-code statusline
+printf "$KO" > "$PORCHR_CONFIG"
 ui "$SFR" --plugin "'$NVIM'"
 wait_for "┌ 입력 · NORMAL ─" || fail "porchr-code statusline이 입력창 제목에 모드"
 text "d2"; wait_for "┌ 입력 · NORMAL · d2 ─" || fail "누르는 중인 키도 입력창 제목에 (on_ui keys)"
