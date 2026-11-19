@@ -110,7 +110,7 @@ fn compose_hangul(buf: &mut ratatui::buffer::Buffer) {
 pub(crate) fn builtin_layout(s: &UiState, screen: Rect) -> crate::layout::Node {
     use crate::layout::{Node, Size::*};
     use crate::wins::WinName as W;
-    let ask = s.transcript.pending.first().is_some() && s.ask.is_some();
+    let ask = !s.transcript.pending.is_empty() && s.ask.is_some();
     let progress = agent_line(s).is_some();
     // 대화 칸: 진행 줄 위 빈 줄은 대화 칸이 아주 낮으면 없다 (porchr#8). 위 여백은 대화 창 3줄과 진행 줄 자리 1줄을 늘 남기고 준다
     // (진행 줄이 숨어도 센다: 턴이 시작하고 끝날 때 여백이 흔들리지 않게, 검토 R5)
@@ -173,7 +173,7 @@ impl crate::layout::Query for BuiltinWins<'_> {
             W::TREE => s.tree.open,
             W::BOARD => s.board_pane.open,
             W::PROGRESS => self.progress,
-            W::PERMISSION => s.transcript.pending.first().is_some() && s.ask.is_some(),
+            W::PERMISSION => !s.transcript.pending.is_empty() && s.ask.is_some(),
             // 창 이동의 기하에서는 답 창 때문에 숨은 입력창도 그 자리에 있다
             W::INPUT => if mode == crate::layout::Mode::Nav { s.input_shown } else { s.input_visible() },
             W::FOOTER => s.footer,
