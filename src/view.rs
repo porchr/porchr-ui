@@ -266,16 +266,17 @@ pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
             }
         }
     }
-    let mut rects: Vec<(crate::wins::WinName, Rect)> = placed.iter().filter(|p| !p.name.is_builtin()).map(|p| (p.name, p.rect)).collect();
-    rects.extend(lua_floats(s, screen, &placed));
+    let mut rects: Vec<(crate::wins::WinName, Rect, bool)> = placed.iter().filter(|p| !p.name.is_builtin()).map(|p| (p.name, p.rect, p.floating)).collect();
+    rects.extend(lua_floats(s, screen, &placed).into_iter().map(|(n, r)| (n, r, true)));
     let mut p = s.panels.borrow_mut();
     let names: Vec<crate::wins::WinName> = p.wins().iter().map(|w| w.name).collect();
     for n in names {
         let Some(w) = p.win_mut(n) else { continue };
-        let found = rects.iter().find(|(x, _)| *x == n);
+        let found = rects.iter().find(|(x, _, _)| *x == n);
         w.placed = Some(found.is_some());
+        w.floating = found.is_some_and(|(_, _, f)| *f);
         let (wd, ht) = match found {
-            Some((_, r)) => {
+            Some((_, r, _)) => {
                 let (list, _) = panel_inner(&w.cfg, w.prompt.as_ref(), *r);
                 (list.width as usize, list.height as usize)
             }

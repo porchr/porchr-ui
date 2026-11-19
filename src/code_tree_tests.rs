@@ -560,3 +560,65 @@ fn without_the_tree_plugin_ctrl_t_only_tells() {
     assert!(!t.open());
     assert!(t.notice().contains("기본 화면 플러그인"), "{:?}", t.notice());
 }
+
+/// 지난 이벤트를 다시 받는 동안에도 세션 목록은 트리에 닿는다 (지운 세션을 그린 채 멈춰 `d`가 지운 세션을 겨누지 않게, 검토 R1)
+#[test]
+fn replay_still_updates_the_tree() {
+    let mut t = T::new(true, None, state());
+    t.press("<Space>e");
+    assert_eq!(t.cursor(), "s");
+    t.st.replay_seq = t.st.transcript.last_seq + 50;
+    t.st.remove_session("s");
+    t.frame();
+    assert_eq!(keys_of(&t.rows()), ["[/w/a]", "a2", "[/w/b]", "b2", "b1"], "다시 받는 동안에도 지운 세션은 빠진다");
+    assert_eq!(t.cursor(), "[/w/b]", "지운 줄 자리에 올라오는 줄");
+    t.press("d");
+    assert!(t.st.confirm.is_none(), "폴더 줄은 지우지 않는다 (지운 세션을 겨누지 않는다)");
+    // 이벤트를 놓쳐도 동작이 시작할 때 세션 목록을 다시 읽는다
+    let mut t = T::new(true, None, state());
+    t.press("<Space>e");
+    t.st.remove_session("s");
+    t.press("j");
+    assert!(!t.rows().iter().any(|r| row_key(r) == "s"), "{:?}", t.rows());
+}
+
+/// 사용자 배치가 좁은 화면에서도 트리를 붙이면, 트리는 엔진이 푼 자리로 떠 있나를 안다 (나가도 닫지 않는다, 검토 R3)
+#[test]
+fn floating_follows_the_actual_layout() {
+    let user = "local base = require('porchr_code.layout').layout\nporchr.layout.set(function(s) local l = base(s) l[1].float_if = false return l end)";
+    let mut t = T::new(true, Some(user), state());
+    t.w = 90;
+    t.frame();
+    t.press("<Space>e");
+    assert!(t.frame().lines().nth(1).unwrap().starts_with("│  ▾ /w/a"), "붙은 트리");
+    t.press("<C-l>");
+    assert!(t.open(), "붙은 트리는 나가도 닫지 않는다");
+}
+
+/// layout 플러그인을 끄면 트리 칸이 없다: 보이지 않는 창으로 두지 않고 알리고 닫는다 (검토 R4)
+#[test]
+fn without_a_layout_the_tree_tells_and_closes() {
+    let dir = crate::testdir::TestDir::new("code-tree-nolayout");
+    let cfg = dir.join("config.toml");
+    std::fs::write(&cfg, "lang = \"ko\"\n[ui]\ndisable = [\"porchr-code.layout\"]\n").unwrap();
+    let code = code_dir();
+    let found = crate::discover::discover(&crate::discover::Request { no_plugins: false, no_keymap: false, cli: &[nvim_dir()], screen: Some(&code), config: &cfg, plugins_dirs: &[] });
+    let h = PluginHost::load(&found.plugins).unwrap();
+    let mut t = T { h, st: state(), w: 120, ht: 30, _dir: None };
+    t.h.start(&mut t.st);
+    t.frame();
+    t.press("<Space>e");
+    assert!(!t.open(), "닫는다");
+    assert!(t.notice().contains("세션 트리를 놓을 자리가 없다"), "{:?}", t.notice());
+    assert_eq!(t.st.focus, WinName::INPUT);
+}
+
+/// `porchr.win.focus`는 포커스를 받는 내장 창 이름만 (검토 R6), 그 창이 지금 없으면 대화 창
+#[test]
+fn win_focus_takes_only_focusable_builtin_windows() {
+    let mut t = T::new(false, None, state());
+    assert!(t.h.lua.load("return pcall(porchr.win.focus, 'header')").eval::<bool>().is_ok_and(|ok| !ok), "머리줄은 포커스를 받지 않는다");
+    t.h.lua.load("porchr.action.register('x.go', function() porchr.win.focus('permission') end)").exec().unwrap();
+    t.h.run_named("x.go", &mut t.st, None);
+    assert_eq!(t.st.focus, WinName::TRANSCRIPT, "답 창이 없으면 대화 창");
+}

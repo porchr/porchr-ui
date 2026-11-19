@@ -265,6 +265,8 @@ pub struct PWin {
     pub term_cursor: Option<(u16, u16)>,
     /// 마지막으로 배치를 풀었을 때 화면에 자리가 있었나 (None: 아직 풀지 않았다). 자리가 없는 창은 포커스를 받지 않는다 (검토 R2)
     pub placed: Option<bool>,
+    /// 마지막으로 배치를 풀었을 때 떠 있는 창이었나 (`float` 설정이거나 배치의 `float_if`, `porchr.win.get_view`)
+    pub floating: bool,
     /// `relative = "cursor"` 떠 있는 창의 기준 자리: 처음 놓을 때의 터미널 커서로 정해 두고 움직이지 않는다 (검토 R3)
     pub cursor_anchor: Option<(u16, u16)>,
     /// 창을 누르면 (`on_click = fn(ev)`, 누른 조각에 `click`이 없을 때)
@@ -345,7 +347,7 @@ impl Panels {
         }
         self.next_win += 1;
         self.layout_dirty = true;
-        self.wins.push(PWin { id: self.next_win, name: n, buf, cfg, cursor: 0, hidden: false, prompt, view: WinView::default(), term_cursor: None, placed: None, cursor_anchor: None, on_click: None, owner: self.loading });
+        self.wins.push(PWin { id: self.next_win, name: n, buf, cfg, cursor: 0, hidden: false, prompt, view: WinView::default(), term_cursor: None, placed: None, floating: false, cursor_anchor: None, on_click: None, owner: self.loading });
         Ok(self.next_win)
     }
 

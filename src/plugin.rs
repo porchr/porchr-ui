@@ -77,6 +77,8 @@
 //! - `porchr.icons.get(name, 기본값?)` → 지금 세트의 글리프. 아이콘 세트는 부품 플러그인의 이름도 받는다 (이름표와 같은 꼴): 세트에 없으면
 //!   엔진 아이콘은 plain 글리프, 부품 아이콘은 기본값. 도는 아이콘(`SessionRunning`)은 지금 칸
 //! - `porchr.sessions()`는 세션 목록이 바뀌었을 때만 다시 만든다 (같은 표를 돌려준다: 읽기만)
+//! - 지난 이벤트를 다시 받는 동안에도 `on_ui`의 `sessions`·`session`·`resize`·`win`·`cursor`는 부른다 (`mode`·`focus`만 끝난 뒤 한 번).
+//!   `porchr.win.get_view`에 `floating`(마지막 배치에서 떠 있는 창이었나)·`placed`, `porchr.state().clipboard`(레지스터가 시스템 클립보드에도 가나)
 //! - **세션 트리는 화면 플러그인의 Lua 창 "tree"**: 엔진에는 트리가 없다 (내장 기본 배치에도 없다, 트리 동작·옵션·이름표 `TreeCursor`·`TreePicked`·
 //!   아이콘 `FolderOpen`·`FolderClosed`·`Picked`도 플러그인 것). 내장 키맵이 묶은 부품 동작을 등록한 플러그인이 없으면 알리기만 한다.
 //!   `session.delete{ids}`에 콜백을 주면 확인 창에 답한 뒤 부른다 (ok = 지우기로 했다, 값 = "all" | "main_only")
@@ -1289,7 +1291,7 @@ impl PluginHost {
                 return effects;
             }
         }
-        // 키를 묶은 플러그인이 없으면(`--no-keymap`) 내장 키맵. 그 동작도 화면 플러그인이 등록한 것을 먼저 찾는다 (`act`, 검토 R8)
+        // 키를 묶은 플러그인이 없으면(`--no-keymap`) 내장 키맵. 그 동작도 화면 플러그인이 등록한 것을 먼저 찾는다 (`act`와 같다)
         let Some(mode) = self.current_mode() else {
             return match st.builtin_key(key) {
                 Some(Bind::Act(a)) => self.registered(a.name(), st, None).unwrap_or_else(|| st.handle(a).into_iter().collect()),
@@ -1735,7 +1737,7 @@ impl PluginHost {
     /// `keymap.window`는 지금 창 전용 키맵을 도움말 창으로 띄운다 (숨긴 것은 빼고)
     fn act(&mut self, a: Action, st: &mut UiState, count: Option<usize>) -> Vec<Effect> {
         // 플러그인이 같은 이름으로 등록한 동작이 먼저 (부품 동작을 덮는다). 묶이지 않은 키의 내장 키맵도 여기로 와서
-        // 화면 플러그인의 트리·보드를 부른다 (설계 "내장 키맵도 누를 때 푼다", 검토 R8)
+        // 화면 플러그인의 트리·보드를 부른다 (내장 키맵도 동작 이름을 누를 때 푼다: 옮긴 부품의 키가 그대로 간다)
         if let Some(effects) = self.registered(a.name(), st, count) {
             self.binding_keys.clear();
             return effects;
@@ -1893,6 +1895,7 @@ impl PluginHost {
                     // 사용자가 누른 키의 함수가 옮기는 것은 된다 (검토 N4). 내장 창이 지금 없으면 대화 창으로 (`porchr.win.focus("input")`)
                     let answering = st.focus == WinName::PERMISSION && st.usable(WinName::PERMISSION) == WinName::PERMISSION;
                     let w = if w.is_builtin() { st.usable(w) } else { w };
+                    let w = if w.is_builtin() && !w.focusable() { st.focus } else { w };
                     if st.usable(w) == w && (!answering || self.in_key) {
                         st.set_focus(w);
                         // modal·글 받는 줄 창으로 들어가면 그 밖에서 기다리던 것은 버린다 (검토 N3: 키 없이 닫혀도 남지 않게)
@@ -2005,8 +2008,9 @@ impl PluginHost {
         });
         // 다음 메시지가 쓸 effort (모르거나 보내지 않으면 nil), 도는 백그라운드 작업 (로드맵 8b3). 위 json!이 매크로 한도에 닿아 따로 넣는다
         snap["effort"] = json!(s.effort.as_ref().and_then(|e| e.level.clone()));
-        // 띄운 폴더 (`--cwd`, 트리의 처음 범위, 플러그인 API 3)
+        // 띄운 폴더 (`--cwd`, 트리의 처음 범위, 플러그인 API 3), 레지스터를 시스템 클립보드에도 넣나 (`porchr.opt.clipboard`에 unnamedplus)
         snap["launch_cwd"] = json!(st.launch_cwd);
+        snap["clipboard"] = json!(st.clipboard);
         snap["background_tasks"] = s
             .background_tasks
             .iter()
@@ -2120,7 +2124,8 @@ impl PluginHost {
 
     /// `porchr.on_ui` (로드맵 T-3b): 마지막으로 알린 뒤 모드나 포커스가 바뀌었으면 그 함수들을 부른다. 화면을 그리기 직전에 부른다
     /// (main.rs 루프 한 곳: 그사이 여러 번 바뀌어도 끝 모양 한 번. `$EDITOR`가 떠 있는 동안은 루프가 돌지 않아 부르지 않는다, 검토 R1). 처음 부를 때는 지금 모양을 `from = nil`로 알린다.
-    /// 구독한 때의 지난 이벤트를 다시 받는 동안(`replay_seq`까지)은 부르지 않는다: 지난 권한 요청마다 답 창이 열렸다 닫히지 않게
+    /// 구독한 때의 지난 이벤트를 다시 받는 동안(`replay_seq`까지)은 mode·focus를 알리지 않는다: 지난 권한 요청마다 답 창이 열렸다 닫히지 않게
+    /// (세션 목록·보는 세션·창 크기·커서는 알린다)
     pub fn fire_ui(&mut self, st: &mut UiState, screen: ratatui::layout::Rect) -> Vec<Effect> {
         let mut effects = vec![];
         // 고리 한 번: 배치 함수 → 배치를 풀어 Lua 창의 크기를 적는다 → on_ui → 그리기. 핸들러가 바꾼 것(모드·포커스·창 열기·
@@ -2143,11 +2148,14 @@ impl PluginHost {
 
     /// 바뀐 것이 없으면 None
     fn fire_ui_once(&mut self, st: &mut UiState, screen: ratatui::layout::Rect) -> Option<Vec<Effect>> {
-        if st.transcript.last_seq < st.replay_seq || self.reg.borrow().ui_handlers.is_empty() {
+        if self.reg.borrow().ui_handlers.is_empty() {
             return None;
         }
+        // 지난 이벤트를 다시 받는 동안은 mode·focus를 알리지 않는다 (지난 권한 요청마다 답 창이 열렸다 닫히지 않게: 끝난 뒤 끝 모양으로 한 번).
+        // 세션 목록·보는 세션·창 크기·커서는 알린다 (세션 트리 같은 패널이 그동안 지운 세션을 그린 채 멈추지 않게, 로드맵 UP-3)
+        let replaying = st.transcript.last_seq < st.replay_seq;
         let now = (self.mode.clone(), st.focus);
-        let last = self.ui_last.replace(now.clone());
+        let last = if replaying { self.ui_last.clone() } else { self.ui_last.replace(now.clone()) };
         let mut events = vec![];
         // 화면 크기 (처음 한 번과 바뀔 때)
         let size = (screen.width, screen.height);
@@ -2185,14 +2193,14 @@ impl PluginHost {
             (wins, cursors)
         };
         events.extend(wins.into_iter().map(|e| ("win", e)));
-        if let Some(to) = now.0.as_ref().filter(|_| last.as_ref().map(|l| &l.0) != Some(&now.0)) {
+        if let Some(to) = now.0.as_ref().filter(|_| !replaying && last.as_ref().map(|l| &l.0) != Some(&now.0)) {
             let input = self.current_mode().is_some_and(|m| m.input);
             let from = last.as_ref().and_then(|l| l.0.clone());
             // INSERT Ctrl+o: 명령 하나만 normal이고 INSERT로 돌아온다 (입력기를 바꾸지 않을 때 거른다, 검토 R2)
             let once = self.normal_once.is_some();
             events.push(("mode", json!({ "kind": "mode", "from": from, "to": to, "input": input, "label": st.mode_label, "once": once })));
         }
-        if last.as_ref().map(|l| l.1) != Some(now.1) {
+        if !replaying && last.as_ref().map(|l| l.1) != Some(now.1) {
             let from = last.as_ref().map(|l| l.1.name());
             events.push(("focus", json!({ "kind": "focus", "from": from, "to": now.1.name() })));
         }
@@ -4615,7 +4623,7 @@ error('x')
         }
     }
 
-    /// 검토 R8: 내장 키맵의 키도 누를 때 플러그인이 등록한 동작을 먼저 찾는다 (화면 플러그인의 트리·보드). 키를 묶은 플러그인이 없는
+    /// 내장 키맵의 키도 누를 때 플러그인이 등록한 동작을 먼저 찾는다 (화면 플러그인의 트리·보드). 키를 묶은 플러그인이 없는
     /// 호스트(`--no-keymap`)와, 모드를 가진 플러그인에서 묶지 않은 키(내장 키맵으로 떨어진다) 둘 다
     #[test]
     fn builtin_keys_call_registered_component_actions() {
