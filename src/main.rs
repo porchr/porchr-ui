@@ -27,6 +27,7 @@ mod git;
 mod hyperlink;
 mod icons;
 mod inmarks;
+mod jobs;
 mod input;
 mod jump;
 mod keylog;
@@ -408,6 +409,8 @@ async fn run(
     let mut cursor = CursorShape::Default;
     // 뒤에서 한 코어 호출의 답 (파일 후보, 권한 모드 바꾸기)
     let mut background = app.take_background();
+    // 플러그인 작업(porchr.system)이 끝난 것
+    let mut jobs = app.take_jobs();
     loop {
         app.prepare_draw();
         // 모드·포커스가 바뀌었으면 플러그인에 알린다 (porchr.on_ui, 로드맵 T-3b). 키·알림·세션 바꾸기·$EDITOR에서 돌아오기 뒤 모두
@@ -512,6 +515,12 @@ async fn run(
             _ = retry.tick(), if !app.state.connected => {
                 if let Ok(rx) = app.reconnect(false).await {
                     notes = Some(rx);
+                }
+            }
+            Some(done) = recv_job(&mut jobs) => {
+                let effects = app.on_job(done);
+                if let After::Quit = apply(app, effects, &mut notes).await {
+                    return Ok(());
                 }
             }
             Some(done) = background.recv() => {
@@ -667,6 +676,14 @@ async fn external_editor(
 async fn sleep_until(t: Option<std::time::Instant>) {
     match t {
         Some(t) => tokio::time::sleep_until(tokio::time::Instant::from_std(t)).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// 플러그인이 있으면 다음 끝난 작업, 없으면 영영 기다린다
+async fn recv_job(rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<jobs::JobDone>>) -> Option<jobs::JobDone> {
+    match rx {
+        Some(r) => r.recv().await,
         None => std::future::pending().await,
     }
 }

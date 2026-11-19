@@ -405,6 +405,10 @@ pub struct PluginHost {
     cmds: Rc<RefCell<Vec<Cmd>>>,
     /// Lua 패널의 버퍼·창 저장소 (플러그인 API 3, panel.rs). `UiState::panels`도 같은 것을 가리킨다
     panels: Rc<RefCell<crate::panel::Panels>>,
+    /// 타이머·비동기 작업 (jobs.rs)
+    jobs: Rc<RefCell<crate::jobs::Async>>,
+    /// 끝난 작업을 받는 쪽 (main.rs 고리가 한 번 가져간다)
+    job_rx: Option<tokio::sync::mpsc::UnboundedReceiver<crate::jobs::JobDone>>,
     mode: Option<String>,
     leader: String,
     hangul_keys: bool,
@@ -505,7 +509,10 @@ impl PluginHost {
         let reg = Rc::new(RefCell::new(Registry::default()));
         let cmds = Rc::new(RefCell::new(Vec::new()));
         let panels = Rc::new(RefCell::new(crate::panel::Panels::default()));
+        let (jobs, job_rx) = crate::jobs::Async::new();
+        let jobs = Rc::new(RefCell::new(jobs));
         install_api(&lua, &reg, &cmds, &panels).map_err(lua_err)?;
+        crate::jobs::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &jobs).map_err(lua_err)?;
         // porchr.opt를 통째로 베끼는 함수와, 베낀 것을 그 표 자리에 다시 채우는 함수 (되돌릴 때: 앞 플러그인이 `local o = porchr.opt`로
         // 잡아 둔 표가 그대로 맞게, 검토 R10)
         let copy: Function = lua
@@ -546,6 +553,7 @@ impl PluginHost {
             panels.borrow_mut().begin_plugin(i);
             crate::theme::plugin_begin(Some(i));
             crate::icons::plugin_begin(Some(i));
+            jobs.borrow_mut().loading = Some(i);
             let p = &s.entry;
             // Lua 오류 글의 자리는 "플러그인 폴더/파일:줄" (긴 경로는 Lua가 잘라 무엇인지 알 수 없었다). 알림은 오류의 첫 줄만 (stack traceback 없이)
             let short = match (p.parent().and_then(|d| d.file_name()), p.file_name()) {
@@ -583,6 +591,7 @@ impl PluginHost {
                     panels.borrow_mut().drop_owner(i);
                     crate::theme::plugin_drop(i);
                     crate::icons::plugin_drop(i);
+                    jobs.borrow_mut().drop_owner(i);
                     if s.keymap.is_some() {
                         porchr.set("_style", LuaValue::Nil).map_err(lua_err)?;
                     }
@@ -597,6 +606,7 @@ impl PluginHost {
         panels.borrow_mut().loading = None;
         crate::theme::plugin_begin(None);
         crate::icons::plugin_begin(None);
+        jobs.borrow_mut().loading = None;
         let porchr: Table = lua.globals().get("porchr").map_err(lua_err)?;
         let opt: Table = porchr.get("opt").map_err(lua_err)?;
         let leader_raw: String = opt.get("leader").unwrap_or_else(|_| " ".into());
@@ -665,6 +675,8 @@ impl PluginHost {
             reg,
             cmds,
             panels,
+            jobs,
+            job_rx: Some(job_rx),
             mode: start,
             leader,
             hangul_keys,
@@ -827,10 +839,43 @@ impl PluginHost {
 
     /// which-key 창을 띄울 때 (기다리는 앞 키가 있고 창이 아직 없을 때)
     pub fn deadline(&self, st: &UiState) -> Option<Instant> {
-        if st.which_key.is_some() {
-            return None;
+        let timers = self.jobs.borrow().deadline();
+        let which = if st.which_key.is_some() { None } else { self.pending_since.map(|t| t + self.timeoutlen) };
+        [timers, which].into_iter().flatten().min()
+    }
+
+    /// 끝난 작업을 받는 쪽 (main.rs 고리, 한 번)
+    pub fn take_jobs(&mut self) -> Option<tokio::sync::mpsc::UnboundedReceiver<crate::jobs::JobDone>> {
+        self.job_rx.take()
+    }
+
+    /// 때가 된 타이머의 함수를 부른다. 오류가 난 타이머는 알리고 멈춘다 (되풀이 타이머가 오류를 쏟지 않게)
+    pub fn fire_timers(&mut self, st: &mut UiState) -> Vec<Effect> {
+        let due = self.jobs.borrow_mut().take_due(Instant::now());
+        if due.is_empty() {
+            return vec![];
         }
-        self.pending_since.map(|t| t + self.timeoutlen)
+        self.push_state(st);
+        for (id, k) in due {
+            let Ok(f) = self.lua.registry_value::<Function>(&k) else { continue };
+            if let Err(e) = f.call::<()>(()) {
+                self.jobs.borrow_mut().stop_timer(id);
+                st.error(t!("plugin.error_timer", error = e));
+            }
+        }
+        self.drain(st)
+    }
+
+    /// 작업이 끝났다: 그 콜백을 부른다 (`fn(res)`)
+    pub fn job_done(&mut self, done: crate::jobs::JobDone, st: &mut UiState) -> Vec<Effect> {
+        let Some(Some(k)) = self.jobs.borrow_mut().finish(done.id) else { return vec![] };
+        let Ok(f) = self.lua.registry_value::<Function>(&k) else { return vec![] };
+        self.push_state(st);
+        let res = crate::jobs::result_table(&self.lua, &done);
+        if let Err(e) = res.and_then(|r| f.call::<()>(r)) {
+            st.error(t!("plugin.error_job", error = e));
+        }
+        self.drain(st)
     }
 
     /// 시간이 됐으면 which-key 창을 띄운다. 마크 글자를 기다리면(`'` `` ` ``) 마크 목록 (LazyVim which-key의 marks).
@@ -4012,6 +4057,68 @@ error('x')
         assert!(cur >= top, "엔진 커서는 보이는 곳 안으로 따라온다");
         h.mouse_scroll(win, false);
         assert_eq!(h.panels.borrow().win(win).unwrap().view.top, 16);
+    }
+
+    #[test]
+    fn timers_fire_repeat_stop_and_stop_on_error() {
+        let mut h = plugin_src(r#"
+            ONCE, REP, BAD = 0, 0, 0
+            porchr.timer.start(1, function() ONCE = ONCE + 1 end)
+            local t = porchr.timer.start(1, function() REP = REP + 1 end, { rep = true })
+            porchr.timer.start(1, function() BAD = BAD + 1; error("x") end, { rep = true })
+            STOP = function() return porchr.timer.stop(t) end
+        "#).unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        assert!(h.deadline(&st).is_some(), "타이머 때에 깨어난다");
+        for _ in 0..3 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            h.fire_timers(&mut st);
+        }
+        let g = |n: &str| h.lua.globals().get::<i64>(n).unwrap();
+        assert_eq!(g("ONCE"), 1, "한 번");
+        assert_eq!(g("REP"), 3, "되풀이");
+        assert_eq!(g("BAD"), 1, "오류가 난 타이머는 멈춘다");
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("타이머")), "{:?}", st.notice);
+        assert!(h.lua.load("return STOP()").eval::<bool>().unwrap());
+        assert!(h.deadline(&st).is_none(), "멈추면 깨어날 때가 없다");
+        // 읽다가 고장 난 플러그인의 타이머는 지운다 (2-17)
+        let dir = crate::testdir::TestDir::new("plugin-timer-broken");
+        let bad = dir.join("bad.lua");
+        std::fs::write(&bad, "porchr.timer.start(1, function() end, { rep = true }); porchr.hl.set('BrokenHl', { fg = 'red' }); error('x')").unwrap();
+        let (h2, fails) = PluginHost::load_each(&[PluginSource::new("bad", bad)]).unwrap();
+        assert_eq!(fails.len(), 1);
+        assert!(h2.deadline(&st).is_none(), "고장 난 플러그인의 타이머는 남지 않는다");
+        assert_eq!(crate::theme::hl_name("BrokenHl"), ratatui::style::Style::new(), "이름표도");
+    }
+
+    #[test]
+    fn system_runs_in_the_background_with_timeout_stdin_and_kill() {
+        let mut h = plugin_src(r#"
+            porchr.system({ "sh", "-c", "printf 'out:'; cat; printf err >&2; exit 3" }, { stdin = "들어간 글", env = { X = "1" } }, function(r) A = r end)
+            porchr.system({ "sleep", "5" }, { timeout = 100 }, function(r) B = r end)
+            local j = porchr.system({ "sleep", "5" }, {}, function(r) C = r end)
+            j:kill()
+            OK, ERR = pcall(porchr.system, { "/없는/프로그램" }, {}, function() end)
+        "#).unwrap();
+        assert!(!h.lua.globals().get::<bool>("OK").unwrap(), "띄우지 못하면 바로 Lua 오류");
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        let mut rx = h.take_jobs().unwrap();
+        let started = std::time::Instant::now();
+        for _ in 0..3 {
+            let done = rx.blocking_recv().unwrap();
+            h.job_done(done, &mut st);
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(3), "시간 넘김·kill은 기다리지 않는다");
+        let a: Table = h.lua.globals().get("A").unwrap();
+        assert_eq!((a.get::<String>("stdout").unwrap(), a.get::<String>("stderr").unwrap(), a.get::<i64>("code").unwrap()), ("out:들어간 글".into(), "err".into(), 3));
+        assert!(!a.get::<bool>("timed_out").unwrap() && !a.get::<bool>("truncated").unwrap());
+        let b: Table = h.lua.globals().get("B").unwrap();
+        assert!(b.get::<bool>("timed_out").unwrap(), "시간 넘김");
+        assert!(b.get::<Option<i64>>("code").unwrap().is_none() && b.get::<Option<i64>>("signal").unwrap().is_some(), "꺼서 끝났다");
+        let c: Table = h.lua.globals().get("C").unwrap();
+        assert!(!c.get::<bool>("timed_out").unwrap() && c.get::<Option<i64>>("signal").unwrap().is_some(), "job:kill()");
     }
 
     #[test]

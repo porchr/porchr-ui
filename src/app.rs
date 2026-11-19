@@ -354,6 +354,19 @@ impl App {
         }
     }
 
+    /// 플러그인 작업(`porchr.system`)이 끝난 것을 받는 쪽 (main.rs 고리가 한 번 가져간다. 플러그인이 없으면 None)
+    pub fn take_jobs(&mut self) -> Option<tokio::sync::mpsc::UnboundedReceiver<crate::jobs::JobDone>> {
+        self.plugin.as_mut()?.take_jobs()
+    }
+
+    /// 플러그인 작업이 끝났다
+    pub fn on_job(&mut self, done: crate::jobs::JobDone) -> Vec<Effect> {
+        match self.plugin.as_mut() {
+            Some(p) => p.job_done(done, &mut self.state),
+            None => vec![],
+        }
+    }
+
     /// 마우스를 받나 (`porchr.opt.mouse`, 기본 true. 플러그인이 없어도 켠다)
     pub fn mouse_wanted(&self) -> bool {
         self.plugin.as_ref().is_none_or(|p| p.mouse)
@@ -423,12 +436,15 @@ impl App {
     /// 깨어났을 때 할 일. 세션 찾기 창이 물을 때가 되었으면 묻는다
     pub fn on_deadline(&mut self) -> Vec<Effect> {
         self.state.body.clear_expired_flash();
+        let mut effects: Vec<Effect> = vec![];
         if let Some(p) = self.plugin.as_mut() {
             p.on_deadline(&mut self.state);
+            // 플러그인 타이머 (porchr.timer, 로드맵 UP-2b)
+            effects.extend(p.fire_timers(&mut self.state));
         }
         let cwd = self.state.cwd.clone();
         let now = std::time::Instant::now();
-        let mut effects: Vec<Effect> = self.state.search_all.fire(now, &cwd).map(Effect::SearchQuery).into_iter().collect();
+        effects.extend(self.state.search_all.fire(now, &cwd).map(Effect::SearchQuery));
         effects.extend(self.state.take_file_ask(now).map(Effect::FileSuggestions));
         effects
     }

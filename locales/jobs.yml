@@ -1,0 +1,8 @@
+_version: 2
+# jobs.rs: porchr.system 오류 (Lua 오류 글)
+jobs.empty_argv:
+  en: "porchr.system: give the program and its arguments as a list"
+  ko: "porchr.system: 프로그램과 인자를 목록으로 준다"
+jobs.spawn_failed:
+  en: "porchr.system: couldn't start %{program}: %{error}"
+  ko: "porchr.system: %{program}을(를) 띄우지 못했다: %{error}"

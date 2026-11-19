@@ -111,3 +111,9 @@ plugin.unknown_key:
 plugin.unknown_action_clicked:
   en: "The button calls an action that doesn't exist: %{name}"
   ko: "버튼이 없는 동작을 부른다: %{name}"
+plugin.error_timer:
+  en: "Plugin timer error (stopped it): %{error}"
+  ko: "플러그인 타이머 오류 (그 타이머는 멈췄다): %{error}"
+plugin.error_job:
+  en: "Plugin job callback error: %{error}"
+  ko: "플러그인 작업 콜백 오류: %{error}"
