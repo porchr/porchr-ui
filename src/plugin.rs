@@ -1,7 +1,44 @@
 //! Lua 플러그인 호스트 (ADR-0007). porchr-ui 안에 Lua 5.4를 내장한다. 플러그인은 UI의 API만 쓰고 코어에 직접 붙지 않는다.
 //! 어떤 플러그인을 읽을지는 discover.rs가 정한다 (매니페스트, API 버전, 기본 플러그인).
 //!
-//! 플러그인 API 2 (`porchr` 전역 표, ADR-0016). P3까지 바뀔 수 있다. API 1과는 호환하지 않는다:
+//! 플러그인 API 3 (`porchr` 전역 표, ADR-0039: porchr-ui는 그리는 엔진, 화면은 플러그인). P3까지 바뀔 수 있다. 판이 다르면 읽지 않는다
+//! (2와 3을 같이 받지 않는다). API 2에서 바뀐 것 (로드맵 UP-2a2):
+//! - **버퍼 `porchr.buf`** (panel.rs·panel_api.rs): `create()` → 번호, `set_lines(b, lines, { start = 0, stop = -1 })`(nvim 범위, 줄 번호는 모두
+//!   0부터, 음수는 끝에서), `get_lines(b, start?, stop?)`, `line_count(b)`, `get_data(b, row)`, `delete(b)`. 줄은 글이나 조각 목록
+//!   `{ { "▾ ", "TreeFolder" }, { "~/x", { fg = "#89b4fa", bold = true } }, data = 값 }`: 조각 = 글 | `{글, 이름표 | 꾸밈 표}`, 꾸밈 표는
+//!   `fg` `bg`(테마 색 글) `bold` `italic` `underline` `strikethrough` `reverse` `dim`, `data`는 엔진이 들고만 있는 아무 Lua 값.
+//!   이름표는 그릴 때 테마로 푼다 (모르는 이름은 꾸밈 없이). 버퍼·창 저장소는 Lua가 바로 바꿔서 바로 읽어도 맞고, 세션을 바꿔도 남는다
+//! - **글자 `porchr.str`**: `width(s)`, `truncate(s, w, tail = "…")`, `pad(s, w)`, `wrap(s, w)` (엔진의 폭: 한글 두 칸, 글자 모음은 한 덩어리)
+//! - **창 `porchr.win`**: `open(buf, opts)` → 번호, `set_config(w, opts)`(준 칸만), `close(w)`, `get(name)` → 번호|nil, `set_cursor(w, row)`,
+//!   `get_cursor(w)`, `reveal(w, first, last?)`, `get_view(w)` → `{width, height, top}`(마지막으로 푼 글 칸, 처음 크기는 그리기 전
+//!   `on_ui("win")`으로), `focus(w)`, `hide(w, true|false)`, `set_term_cursor(w, row?, col?)`, `get_prompt(w)`, `set_prompt(w, text)`.
+//!   창은 번호나 이름으로 가리킨다. opts: `name`(하나뿐, 엔진·내장 창 이름은 안 된다), `float`(nil이면 붙은 창: 자리는 배치가 정한다.
+//!   떠 있는 창은 `{ relative = "screen"|"cursor"|"win", win, row, col, width, height, max_height, anchor = "NW"|"NE"|"SW"|"SE"|"center",
+//!   zindex = 50 }`, 폭·높이는 칸 수 | "60%" | 높이만 "content"), `border`("none"|"single"|"rounded"|"thick"|여덟 글자 표), `title`·`footer`
+//!   (조각)과 `title_pos`·`footer_pos`, `padding`(수 | {위아래, 양옆} | {위, 오른쪽, 아래, 왼쪽}), `winhl`(이 창 안 이름표 바꾸기),
+//!   `cursor`("engine": 엔진이 줄 커서를 갖고 `win.cursor_*`가 옮긴다 | "plugin" | "none"), `cursorline`(이름표 `CursorLine`), `wrap`,
+//!   `scrolloff`, `focusable`, `enter`(열며 포커스), `modal`, `tab`(Tab 차례), `prompt`(글 받는 줄 `{ text, prefix, row = 0 | -1, multiline,
+//!   on_change = fn(text), on_submit = fn(text) }`). 떠 있는 창은 zindex·연 차례로 쌓이고, 옮기는 동안의 내장 떠 있는 창(고르기 창 등)이 그 위다.
+//!   닫히거나 숨으면 포커스는 그 앞에 있던 창으로. 동작 `win.cursor_down/up/first/last/half_down/half_up`(포커스 창의 엔진 커서, 숫자 접두)
+//! - **배치 `porchr.layout.set(fn(screen) -> 나무)`**·`refresh()`: 마디는 `{ win = "이름" }` | `{ dir = "row"|"col", 마디, … }` |
+//!   `{ gap = n, when_min, when_shown = 이름|{이름…} }`, 크기 `size`(칸 | "N%" | "content")·`min`·`max`(하나나 여럿: 큰 것까지)·`grow`·
+//!   `float_if`(붙이지 않고 떠 있는 창, 포커스가 있을 때만 보인다)·`pad_top`. 마지막으로 부른 것이 이긴다. 함수는 화면 크기가 바뀔 때,
+//!   Lua 창이 열리고 닫히고 숨을 때, `refresh()` 때만 부르고 나무를 크기로 푸는 것은 고리마다. 오류면 알리고 내장 기본 배치로.
+//!   없으면 엔진의 내장 기본 배치 (지금 화면 그대로, 엔진 창 `transcript`·`input`과 내장 부품 창 `tree` `board` `permission` `progress`
+//!   `tasks` `header` `footer`)
+//! - **거르기 `porchr.fuzzy.filter(items, query, { key = "text" })`**: 엔진의 슬래시 명령 거르기 (앞부분 → 가운데 → 띄엄띄엄)
+//! - **창 이름은 아무 이름이나**: 창 전용 키맵 `win`, `mode.define{focus}`, `on_ui("focus")`의 값, `porchr.state().focus`가 모두 같은 창 이름
+//! - **키맵의 동작 이름은 누를 때 푼다**: 먼저 읽는 조작 플러그인이 나중에 읽는 화면 플러그인의 동작·창에 키를 묶어도 된다. 누를 때 없으면 알린다
+//! - **키 차례**: 포커스 창이 `modal`이거나 글 받는 줄이 있으면 숫자 접두·leader·연산자·자모 바꾸기 앞에서 그 창 키맵(모드와 상관없이,
+//!   지금 모드에 묶은 것이 먼저) → 글 받는 줄(글자·한글 그대로, BS·Del, Ctrl+W·U·H, ←→·Home·End·Ctrl+A·E, 여러 줄이면 Alt·Shift+Enter,
+//!   Enter는 `on_submit`, 붙여 넣기도) → `modal`이면 남은 키를 삼키고 아니면 보통 키맵. 그 밖에는 아래 차례 그대로
+//! - **`porchr.on_ui` 종류 더함**: `"win"`(`{name, width, height}`: Lua 창이 처음 열리거나 글 칸 크기가 바뀔 때), `"cursor"`(`{win, row}`),
+//!   `"resize"`(`{width, height}`), `"session"`(`{from, to}`). 고리 한 번: 배치 함수 → 배치를 풀어 창 크기를 적는다 → on_ui
+//!   (resize → session → win → mode → focus → cursor, 핸들러가 바꾼 것도 네 번까지) → 그리기. 그래서 창의 최종 크기를 그리기 전에 안다
+//! - **플러그인마다 따로 버린다**: 읽다가 오류가 난 플러그인이 등록한 것(키맵·덮은 키·모드·묶음 이름·이벤트 함수·에이전트 줄·`porchr.opt`·
+//!   창·버퍼·배치 함수)만 되돌리고 알린 뒤 다음 플러그인을 읽는다
+//!
+//! API 2부터 있던 것 (그대로):
 //! - `porchr.opt.leader` (기본 " "), `porchr.opt.hangul_keys` (기본 false: 입력을 받지 않는 모드에서 한글 자모를 QWERTY 자리로)
 //! - `porchr.opt.builtin_keys` (기본 true): false면 내장 전역 키(Ctrl+Q 등, Tab)와 대화 창 기본 키를 끈다.
 //!   묶이지 않은 키는 아무것도 하지 않는다. 입력창 글 편집 키(Enter 보내기, BS, 화살표 등)는 남는다 (keymap.rs)
@@ -23,7 +60,7 @@
 //! - `porchr.opt.shiftwidth` (기본 2, 1~16): `>>` `<<`, INSERT `edit.indent/dedent`, smarttab BS의 칸 수. 들여쓰기는 늘 공백 (expandtab)
 //! - `porchr.opt.normal_after_submit` (기본 false): true면 글을 받는 모드(INSERT)에서 보낸 뒤 코어가 받으면 normal 모드(글을 받지 않고
 //!   visual도 아닌 첫 모드)로 간다. 턴이 도는 중이라 보내지 못했으면 그대로 (점검 A 2026-11-09, porchr-nvim은 켠다)
-//! - `porchr.mode.define(name, {label, input, focus = "input"|"transcript"|"tree"|"board", cursor = "bar"|"block"|"underline", visual = "char"|"line"|"block", replace})`,
+//! - `porchr.mode.define(name, {label, input, focus = 창 이름, cursor = "bar"|"block"|"underline", visual = "char"|"line"|"block", replace})`,
 //!   `replace = true`면 바꿔 쓰기 모드다 (글을 받는 모드만, nvim Replace: 친 글자가 커서 글자를 덮고 BS는 되살린다. `edit.replace_mode`(R)가 이 모드로 간다),
 //!   `porchr.mode.set(name)`. `visual` 모드(글을 받지 않는다)에 들어가면 입력창에서 고르기를 시작하고(v ↔ V는 시작 자리를 지킨다),
 //!   나가면 끝낸다. 글을 받지 않는 모드에서 받는 모드로 가면 INSERT 하나가 시작된다 (실행 취소 한 번, 나올 때 커서는 한 칸 왼쪽)
@@ -32,9 +69,8 @@
 //!   target은 동작 이름("block.next"), "mode.<이름>", 또는 Lua 함수. opts는 설명 글이나 표 `{ desc = "…", win = "tree", hidden = true }`
 //!   (nvim `vim.keymap.set`의 opts 모양). desc는 which-key 창과 키맵 목록에 보인다. `hidden`이면 which-key 창과 창 도움말
 //!   (`keymap.window`)에서 뺀다 (기본 vim 이동처럼 다 아는 키. 전체 키맵 목록에는 남는다).
-//!   **창 전용 키맵** (`win` = "input"|"transcript"|"permission"|"tree"|"board"): 그 창에 있을 때 먼저 찾는다. 그 창 전용 묶음 중에
-//!   지금 누른 키로 시작하는 것이 있으면 보통 묶음은 보지 않는다 (nvim buffer-local + nowait, neo-tree `window.mappings`).
-//!   P3 패널 API의 "그 창의 키"가 이것이다 (ADR-0016)
+//!   **창 전용 키맵** (`win` = 창 이름: "input" "transcript" "permission" "tree" "board" 또는 플러그인의 Lua 창): 그 창에 있을 때 먼저 찾는다.
+//!   그 창 전용 묶음 중에 지금 누른 키로 시작하는 것이 있으면 보통 묶음은 보지 않는다 (nvim buffer-local + nowait, neo-tree `window.mappings`)
 //! - `porchr.keymap.group(prefix, name)`: which-key 창에 보일 묶음 이름 (`porchr.keymap.group("<leader>q", "나가기")`)
 //! - `porchr.agentline(fn(state) -> string?)`: 대화 맨 아래 에이전트 줄의 문구를 바꾼다. nil이나 빈 글이면 줄을 숨긴다.
 //!   부르지 않으면 porchr-ui 기본 모양 (턴 진행, 답 대기, 다른 세션 답 대기, 깐 porchr와 도는 코어의 버전 차이, MCP 연결 중).
@@ -44,7 +80,7 @@
 //!   ADR-0014). porchr-ui가 모르는 종류도 넘긴다. 세션을 열 때 지난 이벤트도 처음부터 다시 넘긴다
 //! - `porchr.on_ui(kind, fn(ev))` (로드맵 T-3b): UI 쪽이 바뀌면. kind는 `"mode"`(`{from, to, input, label}`: 모드 이름,
 //!   `input`은 글을 받는 모드인가, `label`은 머리줄 이름 "INSERT"(INSERT Ctrl+o 동안은 "(INSERT)"), `once`는 INSERT Ctrl+o의 명령 하나뿐인 normal)
-//!   또는 `"focus"`(`{from, to}`: "input" "transcript" "permission"(답 창) "tree" "board"). 화면을 그리기 전에, 바뀌었을 때만 한 번(끝 모양),
+//!   또는 `"focus"`(`{from, to}`: 창 이름 "input" "transcript" "permission"(답 창) "tree" "board", Lua 창). 화면을 그리기 전에, 바뀌었을 때만 한 번(끝 모양),
 //!   처음 한 번은 `from = nil`. 핸들러가 바꾼 것도 알린다. 세션을 열 때 지난 이벤트를 다시 받는 동안과 `$EDITOR`가 떠 있는 동안은
 //!   부르지 않는다 (지난 권한 요청마다 답 창이 열렸다 닫히지 않게). 떠 있는 창(고르기 창, `/` 찾기 줄, 보드 더하기 창)은 포커스가 아니라
 //!   알리지 않는다. 권한 요청이 와도 입력창에 쓰던 글이 있으면 포커스가 옮지 않아 `focus`도 없다 (Tab·`Space aa`로 갈 때 온다).
@@ -53,7 +89,7 @@
 //!   그 숫자를 이 창·모드에 묶었으면 묶은 쪽이 먼저다. Esc는 센 숫자를 버린다. 세는 동작만 쓴다: `block.next/prev`, `tree.down/up`,
 //!   `tree.prev_folder/next_folder`는 그만큼 움직이고, `block.first/last`·`tree.first/last`는 그 번째로 간다. 다른 동작은 한 번만 한다.
 //!   Lua 함수는 `porchr.state().count`로 받는다 (없으면 nil)
-//! - **입력창 vim 편집** (묶음 D-1, edit.rs·input.rs. ADR-0016: 엔진은 porchr-ui, 키는 플러그인). 편집 동작은 입력창에 있을 때만 먹는다:
+//! - **입력창 vim 편집** (묶음 D-1, edit.rs·input.rs. ADR-0039: 엔진은 porchr-ui, 키는 플러그인). 편집 동작은 입력창에 있을 때만 먹는다:
 //!   - 이동 `motion.left/right/up/down`, `motion.word_next/word_prev/word_end`, `motion.WORD_next/WORD_prev/WORD_end`,
 //!     `motion.line_start/first_char/line_end`, `motion.first_line/last_line`(숫자면 그 줄), `motion.paragraph_prev/next`(`{` `}`: 앞·다음 빈 줄).
 //!     단어는 nvim처럼 글자 갈래로 나눈다 (한글은 영문과 다른 단어). `scroll.half_down/half_up`(Ctrl+d·Ctrl+u: 보이는 곳과 커서를 반 화면씩.
@@ -210,7 +246,7 @@
 //!
 //! 플러그인이 묶지 않은 키는 내장 키맵으로 넘어간다 (`builtin_keys = false`면 입력창 글 편집 키만).
 //! 입력을 받지 않는 모드(normal)에서는 글자를 입력창에 넣지 않는다.
-//! 플러그인 오류는 알림으로 보여 주고 UI는 계속 돈다. 읽다가 오류가 나면 플러그인 없이(내장 키맵으로) 돈다.
+//! 플러그인 오류는 알림으로 보여 주고 UI는 계속 돈다. 읽다가 오류가 나면 그 플러그인만 되돌리고, 하나도 읽지 못하면 내장 키맵으로 돈다.
 
 use crate::discover::PluginSource;
 use crate::edit::{Cmd as EditCmd, Motion, Operator, VisualKind};
@@ -1658,7 +1694,7 @@ impl PluginHost {
                 })
             })
             .collect();
-        // porchr.sessions(): 세션 목록 (읽기만, 만든 순서). P3 패널 API에서도 같은 이름으로 쓴다 (ADR-0016)
+        // porchr.sessions(): 세션 목록 (읽기만, 만든 순서). 플러그인 API 3에서도 같은 이름 (ADR-0039)
         let mut list: Vec<&porchr_proto::SessionInfo> = st.sessions.list.iter().collect();
         list.sort_by_key(|i| i.created_ts);
         let sessions: Vec<serde_json::Value> = list
@@ -1685,7 +1721,7 @@ impl PluginHost {
             if let Ok(v) = self.to_lua(&serde_json::Value::Array(sessions)) {
                 let _ = p.set("_sessions", v);
             }
-            // porchr.board(): 지금 세션의 맥락 보드 항목 (읽기만, 칸 순서). P3 패널 API에서도 같은 이름 (ADR-0016)
+            // porchr.board(): 지금 세션의 맥락 보드 항목 (읽기만, 칸 순서). 플러그인 API 3에서도 같은 이름 (ADR-0039)
             let board: Vec<serde_json::Value> = st
                 .board
                 .iter()
