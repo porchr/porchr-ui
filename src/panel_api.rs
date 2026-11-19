@@ -423,6 +423,7 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
                     x.cursor_anchor = None;
                 }
                 x.cfg = cfg;
+                x.placed = None;
                 if let Some(pr) = prompt {
                     x.prompt = pr;
                 }
@@ -520,6 +521,8 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
                 let mut pb = p.borrow_mut();
                 if let Some(x) = pb.win_mut(n) {
                     x.hidden = hide;
+                    // 다시 보이면 자리는 다음 배치 풀기까지 모름 (검토 N1)
+                    x.placed = None;
                 }
                 pb.layout_dirty = true;
                 drop(pb);
@@ -584,7 +587,9 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
     {
         let p = panels.clone();
         layout.set("refresh", lua.create_function(move |_, ()| {
-            p.borrow_mut().layout_dirty = true;
+            let mut pb = p.borrow_mut();
+            pb.layout_dirty = true;
+            pb.forget_places();
             Ok(())
         })?)?;
     }

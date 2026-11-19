@@ -340,6 +340,14 @@ impl Panels {
             self.layout_prev = Some((old, old_owner));
         }
         self.layout_dirty = true;
+        self.forget_places();
+    }
+
+    /// 모든 창의 자리를 "모름"으로 (배치 함수를 바꾸거나 다시 부를 때: 다시 보인 창이 그리기 전에도 포커스를 받게, 검토 N1)
+    pub fn forget_places(&mut self) {
+        for w in &mut self.wins {
+            w.placed = None;
+        }
     }
 
     /// 플러그인 하나를 읽기 시작한다

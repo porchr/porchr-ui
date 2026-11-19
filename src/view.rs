@@ -258,9 +258,10 @@ pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
         let cur = crate::hyperlink::last_cursor().map(|c| (c.x, c.y));
         let mut p = s.panels.borrow_mut();
         let names: Vec<crate::wins::WinName> = p.wins().iter().filter(|w| w.cursor_anchor.is_none() && w.cfg.float.as_ref().is_some_and(|f| f.relative == crate::panel::Relative::Cursor)).map(|w| w.name).collect();
-        for n in names {
+        // 지난 프레임에 커서가 없었으면 정하지 않고 다음 프레임에 다시 (그동안은 화면 기준, 검토 N5)
+        for n in names.into_iter().filter(|_| cur.is_some()) {
             if let Some(w) = p.win_mut(n) {
-                w.cursor_anchor = Some(cur.unwrap_or((screen.x, screen.y)));
+                w.cursor_anchor = cur;
             }
         }
     }

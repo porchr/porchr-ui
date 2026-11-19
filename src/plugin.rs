@@ -31,7 +31,8 @@
 //! - **키맵의 동작 이름은 누를 때 푼다**: 먼저 읽는 조작 플러그인이 나중에 읽는 화면 플러그인의 동작·창에 키를 묶어도 된다. 누를 때 없으면 알린다
 //! - **키 차례**: 포커스 창이 `modal`이거나 글 받는 줄이 있으면 숫자 접두·leader·연산자·자모 바꾸기 앞에서 그 창 키맵(모드와 상관없이,
 //!   지금 모드에 묶은 것이 먼저) → 글 받는 줄(글자·한글 그대로, BS·Del, Ctrl+W·U, ←→·Home·End·Ctrl+A·E, 여러 줄이면 Alt·Shift+Enter,
-//!   Enter는 `on_submit`, 붙여 넣기도) → `modal`이면 남은 키를 삼키고 아니면 보통 키맵. 그 밖에는 아래 차례 그대로
+//!   Enter는 `on_submit`, 붙여 넣기도) → `modal`이면 남은 키를 삼키고(창이 묶지 않은 Esc는 창은 두고 포커스만 앞 창으로) 아니면 보통 키맵.
+//!   권한 요청이 와도 이런 창의 포커스는 가져가지 않는다 (에이전트 줄이 답 대기를 보인다). 그 밖에는 아래 차례 그대로
 //! - **`porchr.on_ui` 종류 더함**: `"win"`(`{name, width, height}`: Lua 창이 처음 열리거나 글 칸 크기가 바뀔 때), `"cursor"`(`{win, row}`),
 //!   `"resize"`(`{width, height}`), `"session"`(`{from, to}`). 고리 한 번: 배치 함수 → 배치를 풀어 창 크기를 적는다 → on_ui
 //!   (resize → session → win → mode → focus → cursor, 핸들러가 바꾼 것도 네 번까지) → 그리기. 그래서 창의 최종 크기를 그리기 전에 안다
@@ -413,6 +414,8 @@ pub struct PluginHost {
     pending_since: Option<Instant>,
     /// modal·글 받는 줄 창에서 창 키맵 묶음의 앞 키로 기다리는 키 (묶음이 끊기면 앞 키들을 글 받는 줄에 넣는다)
     panel_keys: Vec<KeyEvent>,
+    /// 키 하나를 처리하는 중 (사용자가 누른 키의 함수가 쌓은 일인가)
+    in_key: bool,
     /// 숫자 접두 (vim count: `3j`). 입력을 받지 않는 모드에서 센다
     count: Option<usize>,
     /// 지금 부르는 Lua 함수에 넘길 숫자 접두 (`porchr.state().count`)
@@ -641,6 +644,7 @@ impl PluginHost {
             timeoutlen,
             pending_keys: vec![],
             panel_keys: vec![],
+            in_key: false,
             pending_since: None,
             count: None,
             call_count: None,
@@ -1024,7 +1028,9 @@ impl PluginHost {
     }
 
     pub fn on_key(&mut self, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
+        let was = std::mem::replace(&mut self.in_key, true);
         let effects = self.on_key_inner(key, st);
+        self.in_key = was;
         // 입력창 마크를 글에 맞춘다 (inmarks.rs): INSERT는 나올 때 한 번 (그 INSERT가 바꾼 곳 하나).
         // INSERT Ctrl+o의 명령 뒤에 INSERT로 돌아가기 전에 맞춘다 (검토 R1: 복사한 곳이 INSERT 동안 남았다)
         if !self.current_mode().is_some_and(|m| m.input) {
@@ -1224,9 +1230,10 @@ impl PluginHost {
                 return Some(effects);
             }
         }
-        // modal이 삼키지 않는 엔진 키 하나: 창이 묶지 않은 Ctrl+Q는 나가기 (Esc를 묶지 않은 창에 갇히지 않게, 검토 R2)
-        if modal && key.code == KeyCode::Char('q') && key.modifiers == KeyModifiers::CONTROL {
-            return Some(self.act(Action::Quit, st, None));
+        // modal이 삼키지 않는 엔진 키 하나: 창이 묶지 않은 Esc는 창은 두고 포커스만 그 앞 창으로 (Esc를 묶지 않은 창에 갇히지 않게, 검토 R2·N2)
+        if modal && key.code == KeyCode::Esc && key.modifiers.is_empty() {
+            st.window_gone(win);
+            return Some(vec![]);
         }
         modal.then(Vec::new)
     }
@@ -1603,10 +1610,17 @@ impl PluginHost {
                 Cmd::Mode(m) => self.set_mode(&m, st),
                 Cmd::Notify(level, m) => st.notify_at(level, m),
                 Cmd::Focus(w) => {
-                    // 답을 기다리는 답 창의 포커스는 빼앗지 않는다 (검토 R1: 플러그인 창이 답 창 앞에서 키를 받지 않게)
+                    // 답을 기다리는 답 창의 포커스는 이벤트·창 열기로는 빼앗지 않는다 (검토 R1: 플러그인 창이 답 창 앞에서 키를 받지 않게).
+                    // 사용자가 누른 키의 함수가 옮기는 것은 된다 (검토 N4)
                     let answering = st.focus == WinName::PERMISSION && st.usable(WinName::PERMISSION) == WinName::PERMISSION;
-                    if st.usable(w) == w && !answering {
+                    if st.usable(w) == w && (!answering || self.in_key) {
                         st.set_focus(w);
+                        // modal·글 받는 줄 창으로 들어가면 그 밖에서 기다리던 것은 버린다 (검토 N3: 키 없이 닫혀도 남지 않게)
+                        if self.panels.borrow().win(w).is_some_and(|x| x.cfg.modal || x.prompt.is_some()) {
+                            self.op = None;
+                            self.panel_keys.clear();
+                            self.clear_pending(st);
+                        }
                     }
                 }
                 Cmd::WinGone(w) => st.window_gone(w),
@@ -3566,10 +3580,17 @@ error('x')
         // R7: Ctrl+H는 글 받는 줄의 지우기가 아니다
         press(&mut h, &mut st, "<C-h>");
         assert_eq!(text(&st), "ga", "R7");
-        // R2: 묶지 않은 Ctrl+Q는 modal 창에서도 나가기
-        let effects = press(&mut h, &mut st, "<C-q>");
-        assert!(effects.iter().any(|e| matches!(e, Effect::Quit)), "R2: Ctrl+Q: {}", effects.len());
         press(&mut h, &mut st, "<Esc>");
+        // R2·N2: Esc를 묶지 않은 modal 창에서 Esc는 창은 두고 포커스만 앞 창으로
+        h.lua.load("porchr.win.open(b, { name = 'trap', float = { width = 20, height = 4 }, enter = true, modal = true })").exec().unwrap();
+        let _ = h.drain(&mut st);
+        assert_eq!(st.focus, WinName::intern("trap"));
+        let effects = press(&mut h, &mut st, "<C-q><Esc>");
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Quit)), "N2: Ctrl+Q는 나가기가 아니다 (modal이 삼킨다)");
+        assert_eq!(st.focus, WinName::INPUT, "N2: 묶지 않은 Esc는 포커스만 앞 창으로");
+        assert!(st.panels.borrow().win(WinName::intern("trap")).is_some(), "창은 그대로");
+        h.lua.load("porchr.win.close('trap')").exec().unwrap();
+        let _ = h.drain(&mut st);
         // R9: 입력창 NORMAL에서 d를 친 뒤 창이 열리고 닫히면 그 d는 버린다
         st.set_focus(WinName::INPUT);
         st.input.set_text("한 줄\n두 줄\n세 줄");
@@ -3581,6 +3602,14 @@ error('x')
         assert_eq!(st.focus, WinName::INPUT);
         press(&mut h, &mut st, "j");
         assert_eq!(st.input.text(), "한 줄\n두 줄\n세 줄", "R9: 기다리던 연산자를 버린다");
+        // N3: 플러그인이 연 창(이벤트)을 키를 치기 전에 닫아도(다른 이벤트) 그 d는 버린다
+        press(&mut h, &mut st, "d");
+        h.lua.load("open()").exec().unwrap();
+        let _ = h.drain(&mut st);
+        h.lua.load("porchr.win.close('pick')").exec().unwrap();
+        let _ = h.drain(&mut st);
+        press(&mut h, &mut st, "j");
+        assert_eq!(st.input.text(), "한 줄\n두 줄\n세 줄", "N3");
         // R2: 배치에 없는 붙은 창(enter, modal)은 그리기 전에 포커스를 잃는다
         h.lua.load("porchr.win.open(porchr.buf.create(), { name = 'ghost', enter = true, modal = true })").exec().unwrap();
         let _ = h.drain(&mut st);
@@ -3588,6 +3617,39 @@ error('x')
         h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(st.focus, WinName::INPUT, "R2: 화면에 없는 창은 포커스를 갖지 않는다");
         assert_eq!(st.usable(WinName::intern("ghost")), WinName::TRANSCRIPT);
+        // N1: 배치 함수가 그 창을 넣고 refresh하면 그리기 전에도 포커스를 받는다
+        h.lua.load("porchr.layout.set(function() return { dir = 'row', { win = 'ghost', size = 10 }, { dir = 'col', { win = 'transcript' }, { win = 'input', size = 'content' } } } end)").exec().unwrap();
+        h.lua.load("porchr.win.focus('ghost')").exec().unwrap();
+        let _ = h.drain(&mut st);
+        assert_eq!(st.focus, WinName::intern("ghost"), "N1: 배치를 바꾸면 자리는 모름이라 포커스를 받는다");
+        h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!(st.focus, WinName::intern("ghost"), "배치에 있으니 그대로");
+        h.lua.load("porchr.win.hide('ghost') porchr.win.hide('ghost', false) porchr.win.focus('ghost')").exec().unwrap();
+        let _ = h.drain(&mut st);
+        assert_eq!(st.focus, WinName::intern("ghost"), "N1: 숨겼다 다시 보이면 같은 처리 안에서도");
+    }
+
+    /// 검토 N4: 답 창에 있어도 사용자가 누른 키의 함수는 Lua 창으로 옮길 수 있다 (이벤트·창 열기는 막는다)
+    #[test]
+    fn review_n4_user_key_can_leave_the_answer_pane() {
+        let mut h = nvim_with_user(r#"
+          local b = porchr.buf.create()
+          porchr.win.open(b, { name = "side", float = { width = 20, height = 4 } })
+          porchr.keymap.set("normal", "<leader>z", function() porchr.win.focus("side") end, { win = "permission" })
+        "#);
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        st.ask_settle = std::time::Duration::ZERO;
+        h.start(&mut st);
+        for ev in fixture("permission").into_iter().filter(|e| e.seq <= 10) {
+            st.apply_event(&ev);
+        }
+        h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!(st.focus, WinName::PERMISSION);
+        h.lua.load("porchr.win.focus('side')").exec().unwrap();
+        let _ = h.drain(&mut st);
+        assert_eq!(st.focus, WinName::PERMISSION, "키 밖(이벤트·타이머)에서는 막는다");
+        press(&mut h, &mut st, "<leader>z");
+        assert_eq!(st.focus, WinName::intern("side"), "사용자가 누른 키");
     }
 
     /// porchr-nvim이 묶은 동작 이름은 모두 엔진 동작이다 (검토 R5: 이름은 누를 때 풀어서 읽을 때 오류가 나지 않는다. 오타·이름 바뀜을 여기서 잡는다)
