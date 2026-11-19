@@ -232,13 +232,11 @@ groups! {
     /// 답 창 안내 줄, 쓰기 칸 머리표
     AskHint = link(Hl::Attention);
 
-    // ── 세션 트리 ──
-    TreeCursor = link_bold(Hl::Attention);
+    // ── 세션 트리 (화면 플러그인 porchr-code의 tree가 그린다, 로드맵 UP-3. 커서 ❯ `TreeCursor`·고른 줄 `TreePicked`는 그 플러그인이
+    //    `default = true`로 놓는다. 아래 셋은 엔진의 고르기 창·머리줄도 쓴다) ──
     /// 커서 줄 바탕 (트리에 포커스가 있을 때, neo-tree의 CursorLine). 줄 끝까지 칠한다. terminal 테마는 바탕을 모르니 칠하지 않는다
     /// (Visual의 반전은 칸마다 글자색이 바탕이 되어 줄무늬가 된다, 검토 R8). 팔레트가 있는 테마가 정한다
     TreeCursorLine = Def::Style(s());
-    /// 여러 개 고르기: 고른 줄 ●, 고르기 중 테두리
-    TreePicked = link(Hl::Ok);
     TreeFolder = link(Hl::Info);
     /// 지금 세션 이름 (트리, 고르기 창의 "(지금)"). 폴더(`TreeFolder`)·커서(`TreeCursor`)와 다른 색으로
     TreeCurrent = link_bold(Hl::Accent);
@@ -1005,15 +1003,21 @@ mod tests {
         let cat = Catalog::for_tests();
         let snap = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/theme-snapshot.tsv")).unwrap();
         let mut n = 0;
+        let mut moved = std::collections::BTreeSet::new();
         for line in snap.lines() {
             let mut f = line.splitn(3, '\t');
             let (theme, name, want) = (f.next().unwrap(), f.next().unwrap(), f.next().unwrap());
             let t = &cat.get(theme).unwrap_or_else(|| panic!("{theme} 테마가 없다")).theme;
-            let h = Hl::from_name(name).unwrap_or_else(|| panic!("{name}"));
+            // 부품 플러그인으로 옮긴 이름표는 그 플러그인을 읽고 맞댄다 (트리: code_tree_tests.rs)
+            let Some(h) = Hl::from_name(name) else {
+                moved.insert(name);
+                continue;
+            };
             assert_eq!(format!("{:?}", t.style(h)), want, "{theme} {name}");
             n += 1;
         }
         assert_eq!(n, 3 * Hl::ALL.len(), "테마 셋 × 이름표 모두");
+        assert_eq!(moved.into_iter().collect::<Vec<_>>(), ["TreeCursor", "TreePicked"], "엔진에서 뺀 이름표");
     }
 
     #[test]

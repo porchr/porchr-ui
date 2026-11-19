@@ -15,6 +15,9 @@ panel.bad_chunk:
 panel.bad_color:
   en: "%{key}: %{error}"
   ko: "%{key}: %{error}"
+panel.win_not_focusable:
+  en: "Window %{win} doesn't take focus"
+  ko: "창 %{win}은(는) 포커스를 받지 않는다"
 panel.no_win:
   en: "No window %{win}"
   ko: "창 %{win}이 없다"

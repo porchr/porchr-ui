@@ -376,6 +376,7 @@ impl UiState {
             alt: Some(vec![again(true)]),
             hint: Some(t!("adopt.conflict_hint").into_owned()),
             alt_keys: Some(ALT_FORK),
+            cb: None,
         });
     }
 
@@ -389,6 +390,7 @@ impl UiState {
             alt: Some(vec![Effect::ForkSession { session_id: self.session_id.clone(), then_prompt: Some(text) }]),
             hint: Some(t!("adopt.prompt_conflict_hint").into_owned()),
             alt_keys: Some(ALT_FORK),
+            cb: None,
         });
     }
 }
@@ -579,7 +581,7 @@ mod tests {
         wait(&mut s, 6);
         assert_eq!(s.adopt_answered(asked(6), answer(AdoptStatus::OpenElsewhere, None)), vec![]);
         assert!(s.confirm.as_ref().is_some_and(|c| c.alt_keys == Some(crate::overlay::ALT_FORK)), "충돌 창");
-        s.confirm = Some(Confirm { title: "지우기".into(), lines: vec![], yes: vec![Effect::DeleteSessions(vec!["x".into()])], alt: None, hint: None, alt_keys: None });
+        s.confirm = Some(Confirm { title: "지우기".into(), lines: vec![], yes: vec![Effect::DeleteSessions(vec!["x".into()])], alt: None, hint: None, alt_keys: None, cb: None });
         s.adopt.as_mut().unwrap().busy = Some((7, "바깥".into()));
         s.adopt_answered(asked(7), answer(AdoptStatus::OpenElsewhere, None));
         assert_eq!(s.confirm.as_ref().map(|c| c.yes.clone()), Some(vec![Effect::DeleteSessions(vec!["x".into()])]), "지우기 확인 창은 그대로");

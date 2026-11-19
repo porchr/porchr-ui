@@ -113,9 +113,6 @@ session_edit.copied_register:
 session_edit.nothing_to_copy:
   en: "Nothing to copy (%{what})"
   ko: "복사할 값이 없다 (%{what})"
-session_edit.folder_row:
-  en: "A folder row has no name to change"
-  ko: "폴더 줄은 바꿀 이름이 없다"
 session_edit.renamed:
   en: "Renamed: %{name}"
   ko: "이름을 바꿨다: %{name}"

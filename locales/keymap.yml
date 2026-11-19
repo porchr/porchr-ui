@@ -159,36 +159,15 @@ keymap.tree_last:
 keymap.tree_open:
   en: "Open · toggle folder"
   ko: "열기 · 폴더 접기/펴기"
-keymap.tree_new:
-  en: "New session (this folder)"
-  ko: "새 세션 (이 폴더)"
-keymap.tree_new_sub:
-  en: "Sub session (under this main)"
-  ko: "sub 세션 (이 main 아래)"
 keymap.tree_delete:
   en: "Delete"
   ko: "지우기"
-keymap.tree_select:
-  en: "Select multiple"
-  ko: "여러 개 고르기"
-keymap.tree_cancel:
-  en: "Stop selecting"
-  ko: "고르기 그만"
-keymap.tree_prev_folder:
-  en: "Previous folder"
-  ko: "앞 폴더"
-keymap.tree_next_folder:
-  en: "Next folder"
-  ko: "다음 폴더"
 keymap.tree_collapse:
   en: "Close folder (on a session: go to its folder)"
   ko: "폴더 접기 (세션 줄이면 그 폴더로)"
 keymap.tree_expand:
   en: "Open folder (if open: go to its first session)"
   ko: "폴더 펴기 (펼쳤으면 첫 세션으로)"
-keymap.tree_fold:
-  en: "Toggle folder"
-  ko: "폴더 접기/펴기"
 keymap.tree_half_down:
   en: "Half page down"
   ko: "반 화면 아래"
@@ -213,12 +192,6 @@ keymap.tree_scope:
 keymap.tree_scope_main:
   en: "Current main only ↔ back"
   ko: "지금 main만 ↔ 되돌리기"
-keymap.tree_yank:
-  en: "Copy session id (on a folder: its path)"
-  ko: "세션 id 복사 (폴더 줄이면 경로)"
-keymap.tree_toggle_width:
-  en: "Widen to the longest row ↔ back"
-  ko: "가장 긴 줄만큼 넓게 ↔ 되돌리기"
 keymap.board_toggle:
   en: "Context board"
   ko: "맥락 보드"
@@ -297,15 +270,6 @@ keymap.permission_mode_next:
 keymap.session_yank:
   en: "Copy session id"
   ko: "세션 id 복사"
-keymap.tree_rename:
-  en: "Rename session"
-  ko: "세션 이름 바꾸기"
-keymap.tree_move_down:
-  en: "Move down (within its folder or main)"
-  ko: "아래로 옮기기 (같은 폴더·main 안에서)"
-keymap.tree_move_up:
-  en: "Move up (within its folder or main)"
-  ko: "위로 옮기기 (같은 폴더·main 안에서)"
 keymap.session_next_waiting:
   en: "Go to session waiting for an answer"
   ko: "답 대기 세션으로"
@@ -361,9 +325,6 @@ keymap.session_adopt:
   en: "Adopt an agent session"
   ko: "에이전트 세션 이어받기"
 keymap.session_fork:
-  en: "Fork session"
-  ko: "세션 fork"
-keymap.tree_fork:
   en: "Fork session"
   ko: "세션 fork"
 keymap.tasks_jump:

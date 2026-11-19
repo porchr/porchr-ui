@@ -6,9 +6,6 @@ plugin.notify_bad_level:
 plugin.read_failed:
   en: "Couldn't read the plugin: %{path}"
   ko: "플러그인을 읽을 수 없다: %{path}"
-plugin.tree_scope_bad:
-  en: "porchr.opt.tree_scope must be under or all: %{value}"
-  ko: "porchr.opt.tree_scope는 under나 all이다: %{value}"
 plugin.operator_mode:
   en: "Operator-pending"
   ko: "연산자 뒤"
@@ -126,6 +123,9 @@ plugin.action_no_args:
 plugin.action_arg_missing:
   en: "Action %{name} needs the argument %{arg}"
   ko: "동작 %{name}에 인자 %{arg}이(가) 있어야 한다"
+plugin.action_unknown_session:
+  en: "%{name}: no session %{id}"
+  ko: "%{name}: 세션 %{id}이(가) 없다"
 plugin.unknown_fetch:
   en: "Unknown porchr.fetch name %{name} (%{names})"
   ko: "porchr.fetch 이름 %{name}을(를) 모른다 (%{names})"

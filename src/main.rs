@@ -51,7 +51,6 @@ mod theme;
 mod termkeys;
 #[cfg(test)]
 mod testdir;
-mod tree;
 mod state;
 mod ui_config;
 mod usage;
@@ -197,7 +196,7 @@ async fn main() -> Result<()> {
     let mut app = App::new(client, paths.clone(), &info, all, args.permission_mode, plugin);
     app.state.replay_seq = sub.last_seq;
     // 트리의 진입 경로: 띄운 폴더 (`--cwd`, 기본은 지금 폴더). 기본은 그 아래 세션만 보인다 (로드맵 T2)
-    app.state.tree.root = std::fs::canonicalize(&args.cwd).ok().map(|p| p.to_string_lossy().into_owned());
+    app.state.launch_cwd = std::fs::canonicalize(&args.cwd).ok().map(|p| p.to_string_lossy().into_owned());
     // --seq: 그 메시지 블록에서 연다 (세션 찾기의 Enter와 같은 길, 이벤트가 그 seq까지 오면 간다)
     if let Some(seq) = args.seq {
         app.state.pending_hit = Some(search_all::seq_hit(&sub.session_id, seq));

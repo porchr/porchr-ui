@@ -1,0 +1,646 @@
+//! 화면 묶음 porchr-code의 세션 트리 플러그인 시험 (로드맵 UP-3, ADR-0039). 옆 저장소 porchr-code(`PORCHR_CODE_DIR`)와 porchr-nvim
+//! (`PORCHR_NVIM_DIR`)을 찾기(discover.rs)대로 읽은 호스트로 키·동작·그림을 본다. 트리가 Rust(tree.rs)였을 때의 단위 시험을 옮겼다.
+//! 키 하나마다 고리 한 번(on_ui → 그리기)을 돈다 (main.rs와 같다)
+use super::*;
+use crate::sessions::tests::info;
+use porchr_proto::{SessionInfo, SessionState};
+use ratatui::layout::Rect;
+use std::path::PathBuf;
+
+fn nvim_dir() -> PathBuf {
+    match std::env::var_os("PORCHR_NVIM_DIR") {
+        Some(d) => PathBuf::from(d),
+        None => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../porchr-nvim")),
+    }
+}
+
+fn code_dir() -> PathBuf {
+    match std::env::var_os("PORCHR_CODE_DIR") {
+        Some(d) => PathBuf::from(d),
+        None => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../porchr-code")),
+    }
+}
+
+/// 조작 플러그인 porchr-nvim(`nvim`이 true면) → 화면 묶음 porchr-code → 덧붙인 시험 Lua(`extra`, 사용자 init.lua 자리)
+fn host(nvim: bool, extra: Option<&str>) -> (PluginHost, Option<crate::testdir::TestDir>) {
+    let cli = if nvim { vec![nvim_dir()] } else { vec![] };
+    let code = code_dir();
+    let missing = code.join("없는-설정.toml");
+    let found = crate::discover::discover(&crate::discover::Request { no_plugins: false, no_keymap: !nvim, cli: &cli, screen: Some(&code), config: &missing, plugins_dirs: &[] });
+    assert!(found.notices.is_empty(), "{:?}", found.notices);
+    let mut srcs = found.plugins;
+    let dir = extra.map(|src| {
+        let d = crate::testdir::TestDir::new("code-tree");
+        let p = d.join("init.lua");
+        std::fs::write(&p, src).unwrap();
+        srcs.push(PluginSource::new("init.lua", p));
+        d
+    });
+    (PluginHost::load(&srcs).expect("porchr-code를 읽어야 한다"), dir)
+}
+
+/// 이름 없는 세션 (트리 줄에 세션 id 앞 8자): 시험 도우미 `info`는 이름 "세션 <id>"를 붙인다
+fn bare(id: &str, cwd: &str, created: u64, parent: Option<&str>) -> SessionInfo {
+    SessionInfo { cwd: cwd.into(), title: None, parent_session_id: parent.map(String::from), ..info(id, SessionState::Idle, created, created) }
+}
+
+/// 세션 넷: [/w/a] a2 s / [/w/b] b2 b1 (최근에 만든 것이 위). 지금 세션은 s
+fn sessions(st: &mut UiState) {
+    let at = |id: &str, cwd: &str, created: u64| bare(id, cwd, created, None);
+    st.sessions.set_all(vec![at("s", "/w/a", 1), at("b1", "/w/b", 2), at("a2", "/w/a", 3), at("b2", "/w/b", 4)]);
+}
+
+fn state() -> UiState {
+    porchr_client::lang::pin(porchr_proto::Lang::Ko);
+    let mut st = UiState::new("s".into(), "/w/a".into(), None);
+    st.ask_settle = Duration::ZERO;
+    sessions(&mut st);
+    st
+}
+
+struct T {
+    h: PluginHost,
+    st: UiState,
+    w: u16,
+    ht: u16,
+    _dir: Option<crate::testdir::TestDir>,
+}
+
+impl T {
+    fn new(nvim: bool, extra: Option<&str>, st: UiState) -> T {
+        let (h, dir) = host(nvim, extra);
+        let mut t = T { h, st, w: 120, ht: 30, _dir: dir };
+        t.h.start(&mut t.st);
+        t.frame();
+        t
+    }
+
+    /// 고리 한 번: on_ui → 그리기 (그린 글)
+    fn frame(&mut self) -> String {
+        self.h.fire_ui(&mut self.st, Rect::new(0, 0, self.w, self.ht));
+        crate::view::screen(&mut self.st, self.w, self.ht)
+    }
+
+    fn key(&mut self, ev: KeyEvent) -> Vec<Effect> {
+        let st = &mut self.st;
+        let effects = if let Some(e) = st.overlay_key(&ev) {
+            e
+        } else {
+            match st.ask_key(&ev) {
+                Some(e) => e,
+                None => self.h.on_key(&ev, st),
+            }
+        };
+        self.frame();
+        effects
+    }
+
+    /// 키 글: 글자 하나씩, `<CR>` `<Esc>` `<Space>` `<Up>` `<Down>` `<Left>` `<Right>` `<Del>` `<S-Tab>` `<C-x>` `<A-x>`
+    fn press(&mut self, keys: &str) -> Vec<Effect> {
+        let mut effects = vec![];
+        let mut rest = keys;
+        while let Some(c) = rest.chars().next() {
+            let (ev, len) = if c == '<' && rest.contains('>') {
+                let end = rest.find('>').unwrap();
+                let tok = &rest[1..end];
+                let ev = match tok {
+                    "CR" => KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+                    "Esc" => KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+                    "Space" => KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE),
+                    "Up" => KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
+                    "Down" => KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
+                    "Left" => KeyEvent::new(KeyCode::Left, KeyModifiers::NONE),
+                    "Right" => KeyEvent::new(KeyCode::Right, KeyModifiers::NONE),
+                    "Del" => KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE),
+                    "S-Tab" => KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT),
+                    t if t.starts_with("C-") => KeyEvent::new(KeyCode::Char(t.chars().nth(2).unwrap()), KeyModifiers::CONTROL),
+                    t if t.starts_with("A-") => KeyEvent::new(KeyCode::Char(t.chars().nth(2).unwrap()), KeyModifiers::ALT),
+                    t => panic!("모르는 키 {t}"),
+                };
+                (ev, end + 1)
+            } else {
+                (KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE), c.len_utf8())
+            };
+            effects.extend(self.key(ev));
+            rest = &rest[len..];
+        }
+        effects
+    }
+
+    /// 트리 창의 줄 (없으면 빈 것)
+    fn rows(&self) -> Vec<String> {
+        let p = self.st.panels.borrow();
+        p.win(WinName::TREE).map(|w| p.lines_of(w).iter().map(|l| l.text()).collect()).unwrap_or_default()
+    }
+
+    /// 커서 줄: 폴더 줄이면 "[폴더]", 세션 줄이면 이름
+    fn cursor(&self) -> String {
+        let p = self.st.panels.borrow();
+        let w = p.win(WinName::TREE).expect("트리 창");
+        let text = p.lines_of(w)[w.cursor].text();
+        row_key(&text)
+    }
+
+    fn open(&self) -> bool {
+        self.st.panels.borrow().win(WinName::TREE).is_some()
+    }
+
+    fn notice(&self) -> String {
+        self.st.notice.as_ref().map(|(m, _)| m.clone()).unwrap_or_default()
+    }
+}
+
+/// 줄 글 → "[폴더]" | 세션 이름. 줄: 커서 칸·고른 칸 다음에 폴더 줄은 `▾ /폴더 (n)`, 세션 줄은 들여쓰기·접기 표시, 상태 세 칸, 이름
+fn row_key(text: &str) -> String {
+    let body: String = text.chars().skip(2).collect();
+    let b = body.trim_start_matches(['▾', '▸', ' ']);
+    if b.starts_with('/') {
+        return format!("[{}]", b.split(" (").next().unwrap());
+    }
+    let name: String = b.chars().skip(3).collect();
+    name.split(" (").next().unwrap().split(" · ").next().unwrap().trim_end().to_string()
+}
+
+/// 그 글자가 처음 나오는 화면 칸 (한글은 두 칸)
+fn cell_of(line: &str, c: char) -> usize {
+    unicode_width::UnicodeWidthStr::width(&line[..line.find(c).unwrap()])
+}
+
+fn keys_of(rows: &[String]) -> Vec<String> {
+    rows.iter().map(|r| row_key(r)).collect()
+}
+
+/// porchr-nvim 키: 숫자 접두·화살표·폴더 이동·? 도움말 (옛 nvim_tree_counts_arrows_folders_and_help)
+#[test]
+fn nvim_counts_arrows_folders_and_help() {
+    let mut t = T::new(true, None, state());
+    t.press("<Space>e");
+    assert!(t.open() && t.st.focus == WinName::TREE, "Space e로 트리를 열고 트리로");
+    assert_eq!(keys_of(&t.rows()), ["[/w/a]", "a2", "s", "[/w/b]", "b2", "b1"]);
+    assert_eq!(t.cursor(), "s", "커서는 지금 세션");
+    t.press("gg3j");
+    assert_eq!(t.cursor(), "[/w/b]", "3j는 세 줄 아래");
+    t.press("2k");
+    assert_eq!(t.cursor(), "a2");
+    t.press("<Down>");
+    assert_eq!(t.cursor(), "s", "화살표 ↓도 줄 이동");
+    t.press("<Up>");
+    assert_eq!(t.cursor(), "a2");
+    t.press("}");
+    assert_eq!(t.cursor(), "[/w/b]", "}} 다음 폴더");
+    t.press("{");
+    assert_eq!(t.cursor(), "[/w/a]", "{{ 앞 폴더");
+    t.press("2}");
+    assert_eq!(t.cursor(), "b1", "2}}: 다음 폴더 → (더 없으면) 끝 줄");
+    t.press("5G");
+    assert_eq!(t.cursor(), "b2", "5G는 다섯째 줄");
+    t.press("1gg");
+    assert_eq!(t.cursor(), "[/w/a]", "1gg는 첫째 줄");
+    t.press("10j");
+    assert_eq!(t.cursor(), "b1", "두 자리 수 (넘치면 끝에서 멈춘다)");
+    t.press("3<Esc>j");
+    assert_eq!(t.cursor(), "b1", "Esc는 숫자 접두를 버린다");
+    t.press("0k");
+    assert_eq!(t.cursor(), "b2", "0으로 시작하면 숫자 접두가 아니다");
+    assert_eq!(t.press("3a"), vec![Effect::NewSession(Some("/w/b".into()))], "세지 않는 동작은 한 번만");
+    // ? 이 창의 키: 숨긴 기본 이동은 빼고, 트리 밖의 키는 없다
+    t.press("?");
+    let l = t.st.list.as_ref().expect("? 도움말");
+    assert_eq!(l.title, " 트리 키 ");
+    let keys: Vec<&str> = l.rows.iter().map(|r| r.cells[0].as_str()).collect();
+    assert_eq!(keys, ["Ctrl+d", "Ctrl+u", "Enter", "h", "l", "za", "H", "M", "a", "s", "A", "y", "r", "e", "c", "Alt+j", "Alt+k", "d", "V", "Esc", "q", "?"], "{:?}", l.rows);
+    t.press("<Esc>");
+    assert!(t.st.list.is_none());
+    // 트리에 있으면 트리 전용 키가 먼저 (바닥 안내)
+    assert_eq!(t.h.hints(WinName::TREE).first().map(String::as_str), Some("j 아래"));
+    // <leader>e는 이 플러그인이 묶는다 (porchr-nvim은 트리 키를 묶지 않는다): 키맵 목록에 그 설명
+    assert!(t.st.keymap_rows.iter().any(|r| r.cells.iter().any(|c| c == "<leader>e") && r.cells.iter().any(|c| c == "세션 트리")), "{:?}", t.st.keymap_rows.iter().filter(|r| r.cells.iter().any(|c| c.contains("트리"))).collect::<Vec<_>>());
+    // q로 닫으면 들어오기 전 창
+    t.press("q");
+    assert!(!t.open() && t.st.focus == WinName::INPUT, "q는 닫고 들어오기 전 창으로");
+}
+
+/// h l za ← →, Ctrl+d·Ctrl+u, H (옛 nvim_tree_fold_half_page_and_scope)
+#[test]
+fn nvim_fold_half_page_and_scope() {
+    let mut st = state();
+    st.launch_cwd = Some("/w/a".into());
+    let mut t = T::new(true, None, st);
+    t.press("<Space>e");
+    assert_eq!(keys_of(&t.rows()), ["[/w/a]", "a2", "s"], "기본은 띄운 폴더 아래");
+    assert!(t.frame().contains("┌ /w/a 아래 2/4 "), "제목에 보이는 수/모든 수");
+    t.press("H");
+    assert_eq!(t.rows().len(), 6, "H 모든 세션");
+    assert!(t.frame().contains("┌ 모든 세션 4개 "));
+    t.press("h");
+    assert_eq!((t.cursor(), t.rows().len()), ("[/w/a]".into(), 4), "h: 그 폴더 줄로 올라가 접기");
+    t.press("l");
+    assert_eq!((t.cursor(), t.rows().len()), ("[/w/a]".into(), 6), "l: 접힌 폴더 펴기");
+    t.press("l");
+    assert_eq!(t.cursor(), "a2", "l: 펼친 폴더면 첫 세션으로");
+    t.press("za");
+    assert_eq!((t.cursor(), t.rows().len()), ("[/w/a]".into(), 4), "za: 세션 줄이면 그 폴더 접기");
+    t.press("za");
+    assert_eq!(t.rows().len(), 6);
+    t.press("<Left>");
+    assert_eq!(t.rows().len(), 4, "← 접기");
+    t.press("<Right>");
+    assert_eq!(t.rows().len(), 6, "→ 펴기");
+    // Ctrl+d·Ctrl+u: 반 화면 (보이는 줄 넷이면 둘)
+    t.ht = 6;
+    t.frame();
+    t.press("gg<C-d>");
+    assert_eq!(t.cursor(), "s");
+    t.press("<C-u>");
+    assert_eq!(t.cursor(), "[/w/a]");
+    t.ht = 30;
+    t.press("H");
+    assert_eq!(t.rows().len(), 3, "H로 다시 아래만");
+}
+
+/// y r e c s A <A-j> (옛 y 복사·U-a·fork·sub·폴더 고르기 시험)
+#[test]
+fn nvim_yank_rename_wide_fork_sub_move_and_folder_pick() {
+    let mut t = T::new(true, None, state());
+    t.st.clipboard = true;
+    t.press("<Space>e");
+    t.press("y");
+    assert_eq!(t.notice(), "세션 id를 복사했다: s", "y: 커서 세션의 id (레지스터에도)");
+    t.press("gg");
+    t.press("y");
+    assert_eq!(t.notice(), "폴더 경로를 복사했다: /w/a");
+    t.press("r");
+    assert!(t.st.rename.is_none() && t.notice().contains("폴더 줄은 바꿀 이름이 없다"), "폴더 줄의 r");
+    assert!(t.press("c").is_empty() && t.notice().contains("세션 줄"), "폴더 줄의 c는 알리기만");
+    assert!(t.press("s").is_empty() && t.notice().contains("main 줄"), "폴더 줄의 s");
+    t.press("j");
+    t.press("r");
+    assert_eq!(t.st.rename.as_ref().map(|e| e.session_id.as_str()), Some("a2"), "r: 커서 세션 이름 바꾸기 창");
+    t.press("<Esc>");
+    assert_eq!(t.press("c"), vec![Effect::ForkSession { session_id: "a2".into(), then_prompt: None }], "c: 커서 세션 fork");
+    assert_eq!(t.press("s"), vec![Effect::NewSubSession { parent: "a2".into(), cwd: "/w/a".into() }], "s: 커서 main 아래 sub");
+    assert_eq!(t.press("<A-j>"), vec![Effect::ReorderSession { session_id: "a2".into(), with: "s".into() }], "<A-j> 같은 폴더의 아래 세션과");
+    assert!(t.press("<A-k>").is_empty(), "폴더 안 맨 위");
+    // e: 넓게 (가장 긴 줄만큼, 화면 폭의 60%까지)
+    let before = t.frame();
+    let width = |s: &str| cell_of(s.lines().next().unwrap(), '┐');
+    t.st.sessions.list[2].title = Some("아주아주 긴 세션 이름이 여기에 들어간다 끝".into());
+    t.frame();
+    t.press("e");
+    let wide = t.frame();
+    assert!(width(&wide) > width(&before), "넓게:\n{wide}");
+    assert!(wide.contains("아주아주 긴 세션 이름이 여기에 들어간다 끝"), "{wide}");
+    t.press("e");
+    assert_eq!(width(&t.frame()), width(&before), "다시 누르면 옵션 폭");
+    // A: 폴더 골라 새 세션, 고른 뒤에도 트리에 남는다
+    t.press("A");
+    assert!(t.st.folder_pick.is_some(), "트리 A");
+    assert_eq!(t.press("/<CR>"), vec![Effect::NewSession(Some("/".into()))]);
+    assert_eq!(t.st.focus, WinName::TREE, "트리에 남는다");
+    // 트리 밖의 c는 바꾸기 연산자 그대로
+    t.press("q");
+    t.press("iab cd<Esc>0cwxy<Esc>");
+    assert_eq!(t.st.input.text(), "xy cd");
+}
+
+/// 내장 키맵만으로 (조작 플러그인 없이, 옛 builtin_tree_keys_and_focus_returns): Ctrl+T, ↑ Enter, Shift+Tab 차례, Del 확인 창, Esc
+#[test]
+fn builtin_keys_without_a_keymap_plugin() {
+    let mut st = state();
+    st.sessions.set_all(vec![bare("s", "/w", 1, None), bare("t", "/w", 2, None)]);
+    let mut t = T::new(false, None, st);
+    t.press("<C-t>");
+    assert!(t.open() && t.st.focus == WinName::TREE, "Ctrl+T 세션 트리 (열면 트리로)");
+    // 줄: [/w], t, s
+    t.press("<Up>");
+    assert_eq!(t.press("<CR>"), vec![Effect::SwitchSession("t".into())], "Enter 그 세션으로");
+    assert_eq!(t.st.focus, WinName::INPUT, "트리에 오기 전 창으로");
+    assert!(t.open(), "트리는 열린 채");
+    t.press("<S-Tab>");
+    assert_eq!(t.st.focus, WinName::TREE, "Tab 차례에 트리 (입력창 → 대화 → 트리)");
+    assert!(t.press("<Del>").is_empty());
+    assert!(t.st.confirm.is_some(), "Del은 확인 창");
+    t.key(KeyEvent::new(KeyCode::Char('ㅜ'), KeyModifiers::NONE));
+    assert!(t.st.confirm.is_none(), "한글 상태의 ㅜ도 아니오");
+    t.press("<Del>");
+    assert_eq!(t.key(KeyEvent::new(KeyCode::Char('ㅛ'), KeyModifiers::NONE)).first(), Some(&Effect::DeleteSessions(vec!["t".into()])), "ㅛ도 예");
+    t.press("<Esc>");
+    assert_eq!(t.st.focus, WinName::INPUT, "트리의 Esc는 입력창");
+    assert_eq!(t.st.handle(Action::WindowLeft), None, "트리가 열려 있으면 왼쪽은 트리");
+    t.frame();
+    assert_eq!(t.st.focus, WinName::TREE);
+    t.press("<C-t>");
+    assert!(!t.open() && t.st.focus == WinName::INPUT, "트리에서 Ctrl+T는 닫고 들어오기 전 창으로");
+}
+
+/// 트리에서 Ctrl+l로 답 창에 들어가도 답 창에서 나갈 때 돌아갈 창은 그 앞의 것 (트리는 나가는 길이었다)
+#[test]
+fn entering_the_ask_from_the_tree_keeps_where_esc_returns() {
+    let mut st = UiState::new("s".into(), "/w".into(), None);
+    st.ask_settle = Duration::ZERO;
+    for ev in crate::model::tests::fixture("permission") {
+        let stop = ev.kind == "permission_request";
+        st.apply_event(&ev);
+        if stop {
+            break;
+        }
+    }
+    st.sessions.set_all(vec![bare("s", "/w", 1, None)]);
+    let mut t = T::new(true, None, st);
+    t.w = 140;
+    t.st.set_focus(WinName::INPUT);
+    t.st.set_focus(WinName::PERMISSION);
+    t.st.prev_focus = WinName::INPUT;
+    t.press("<Space>e");
+    assert_eq!(t.st.focus, WinName::TREE);
+    t.press("<C-l>");
+    assert_eq!(t.st.focus, WinName::PERMISSION, "트리 오른쪽은 답 창");
+    assert_eq!(t.st.prev_focus, WinName::INPUT, "Esc는 트리가 아니라 그 앞의 입력창으로");
+}
+
+/// porchr.opt.tree_open·tree_width·tree_scope (옛 tree_options… · tree_scope_option… 시험): 사용자 init.lua 자리에서
+#[test]
+fn options_open_width_and_scope() {
+    let mut st = state();
+    st.launch_cwd = Some("/w/a".into());
+    let mut t = T::new(true, Some("porchr.opt.tree_open = true porchr.opt.tree_width = 40 porchr.opt.tree_scope = 'all'"), st);
+    assert!(t.open() && t.st.focus == WinName::INPUT, "tree_open은 열기만 하고 트리로 가지 않는다");
+    let scr = t.frame();
+    assert_eq!(cell_of(scr.lines().next().unwrap(), '┐'), 39, "tree_width 40\n{scr}");
+    assert_eq!(t.rows().len(), 6, "tree_scope = all이면 처음부터 모든 세션");
+    // 세션을 바꿔도(start를 다시) 다시 열지 않고, 고른 범위 그대로. 열린 트리에서 Space e는 닫기라 Ctrl+h로 들어간다
+    t.press("<C-h>");
+    assert_eq!(t.st.focus, WinName::TREE);
+    t.press("H");
+    assert_eq!(t.rows().len(), 3);
+    t.press("q");
+    t.h.start(&mut t.st);
+    t.frame();
+    assert!(!t.open(), "tree_open은 처음 한 번만");
+    t.press("<Space>e");
+    assert_eq!(t.rows().len(), 3, "고른 범위 그대로");
+    // 모르는 값은 알리고 기본 (글이 아닌 값도)
+    for (v, shown) in [("'everything'", "everything"), ("true", "true")] {
+        let mut st = state();
+        st.launch_cwd = Some("/w/a".into());
+        let t = T::new(true, Some(&format!("porchr.opt.tree_scope = {v}")), st);
+        assert_eq!(t.notice(), format!("porchr.opt.tree_scope는 under나 all이다: {shown}"));
+    }
+}
+
+/// main·sub 그리기, 여러 개 고르기·확인 창 (옛 tree_draws_main_sub… · session_tree_docked_floating_select_and_confirm)
+#[test]
+fn draws_main_sub_and_selects_and_confirms() {
+    let mut st = UiState::new("s1".into(), "/w/a".into(), None);
+    st.ask_settle = Duration::ZERO;
+    let at = bare;
+    st.sessions.set_all(vec![at("m1", "/w/a", 1, None), at("s1", "/w/a", 2, Some("m1")), at("s2", "/w/a/deep", 3, Some("m1")), at("m2", "/w/a", 4, None), at("o1", "/w/b", 5, None)]);
+    let mut t = T::new(true, None, st);
+    t.press("<Space>e");
+    let scr = t.frame();
+    for want in ["│  ▾ /w/a (4)", "│    ·  m2", "│  ▾ ·  m1", "│      ·  s2 · deep", "│❯     ·  s1", "│  ▾ /w/b (1)"] {
+        assert!(scr.contains(want), "{want}\n{scr}");
+    }
+    // h: sub 줄이면 그 main으로 올라가 접는다 (sub 수)
+    t.press("h");
+    assert!(t.frame().contains("│❯ ▸ ·  m1 (2)"));
+    // M: 지금 main만
+    t.press("lj");
+    t.press("M");
+    assert!(t.frame().contains("┌ 지금 main만 3/5 "));
+    t.press("M");
+    // V 범위 + d → 확인 창, 예면 고르기를 끝낸다
+    t.press("ggjV");
+    t.press("j");
+    let scr = t.frame();
+    assert!(scr.contains("┌ 고르기 2개 "), "{scr}");
+    assert!(scr.lines().nth(29).unwrap().starts_with("└ Enter 고르기/풀기 · d 지우기"), "고르기 중에는 쓸 키를 아래 테두리에 (좁으면 잘린다)\n{scr}");
+    assert!(t.press("d").is_empty());
+    let c = t.st.confirm.as_ref().expect("확인 창");
+    assert!(c.title.contains('2'), "{}", c.title);
+    // 아니오면 고른 것은 그대로
+    t.press("n");
+    assert!(t.frame().contains("┌ 고르기 2개 "));
+    t.press("d");
+    let effects = t.press("y");
+    assert!(effects.iter().any(|e| matches!(e, Effect::DeleteSessions(ids) if ids == &vec!["m2".to_string(), "m1".to_string()])), "{effects:?}");
+    let cb = effects.iter().find_map(|e| match e { Effect::PluginCallback { id, ok: true, value } => Some((*id, value.clone())), _ => None }).expect("확인 창 콜백");
+    assert_eq!(cb.1, Some(serde_json::json!("all")));
+    t.h.callback(cb.0, true, cb.1, &mut t.st);
+    assert!(t.frame().contains("┌ 세션 5개 "), "예로 지우면 고르기를 끝낸다");
+}
+
+/// 좁은 화면: 떠 있는 트리, 나가면 닫힌다 (옛 좁은 화면 시험)
+#[test]
+fn narrow_screen_floats_and_closes_on_leave() {
+    let mut t = T::new(true, None, state());
+    t.w = 80;
+    t.frame();
+    t.press("<Space>e");
+    let scr = t.frame();
+    assert!(scr.lines().next().unwrap().starts_with("┌ 세션 4개 "), "왼쪽에 떠 있는 트리\n{scr}");
+    t.press("<C-l>");
+    assert!(!t.open(), "떠 있는 트리는 나가면 닫힌다");
+    t.press("<Space>e");
+    t.press("<CR>");
+    assert!(!t.open() && t.st.focus == WinName::INPUT, "Enter로 세션을 열어도 (지금 세션) 나가며 닫힌다");
+}
+
+/// 커서 줄 바탕은 트리에 있을 때만, 줄 끝까지 (TreeCursorLine). 커서 ❯는 트리에 있을 때 TreeCursor, 아니면 흐리게
+#[test]
+fn cursor_line_is_painted_only_when_focused() {
+    let mut t = T::new(true, None, state());
+    t.press("<Space>e");
+    let theme = crate::theme::Catalog::for_tests().get("catppuccin-mocha").unwrap().theme.clone();
+    crate::theme::set_current(theme);
+    let cell = |t: &mut T, x: u16, y: u16| {
+        t.h.fire_ui(&mut t.st, Rect::new(0, 0, t.w, t.ht));
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(t.w, t.ht)).unwrap();
+        term.draw(|f| crate::view::draw(f, &mut t.st)).unwrap();
+        term.backend().buffer()[(x, y)].clone()
+    };
+    // 줄: [/w/a] a2 s → 커서는 넷째 화면 줄(테두리 다음 셋째 줄)
+    let line_bg = crate::theme::hl_name("TreeCursorLine").bg;
+    assert!(line_bg.is_some());
+    assert_eq!(Some(cell(&mut t, 30, 3).bg), line_bg, "줄 끝까지 칠한다");
+    assert_eq!(Some(cell(&mut t, 1, 3).fg), crate::theme::hl_name("TreeCursor").fg, "❯는 TreeCursor");
+    t.press("<C-l>");
+    assert_ne!(Some(cell(&mut t, 30, 3).bg), line_bg, "트리 밖이면 칠하지 않는다");
+    crate::theme::set_current(crate::theme::test_terminal());
+}
+
+/// 그림: nerd 폴더 아이콘, 출처 아이콘(⑂ ⤷), 우편함 수, 흐름 단계, 도는 세션은 엔진과 같은 도는 아이콘
+#[test]
+fn icons_mail_step_and_spinner() {
+    let mut st = state();
+    st.sessions.list[1].forked_from = Some("s".into());
+    st.sessions.list[1].title = Some("다른 일".into());
+    st.sessions.list[2].adopted_from = Some(porchr_proto::AdoptedFrom { agent_session_id: "dddd".into(), fork: false, title: None });
+    st.sessions.list[2].title = Some("바깥 이름".into());
+    st.sessions.list[3].queued_messages = 2;
+    st.sessions.list[3].flow_id = Some("f".into());
+    st.sessions.list[3].flow_step = Some(2);
+    st.sessions.list[3].flow_step_name = Some("분석".into());
+    st.sessions.list[0].state = SessionState::Running;
+    let mut t = T::new(true, None, st);
+    t.press("<Space>e");
+    let scr = t.frame();
+    assert!(scr.contains("⑂ 다른 일") && scr.contains("⤷ 바깥 이름"), "{scr}");
+    assert!(scr.contains("b2 ② 분석") && scr.contains("✉2"), "{scr}");
+    assert!(scr.contains("❯ ·  s") || scr.contains("❯   ·  s"), "도는 세션: 시험은 도는 글의 첫 칸에 멈춰 둔다\n{scr}");
+    let anim = {
+        let p = t.st.panels.borrow();
+        let w = p.win(WinName::TREE).unwrap();
+        p.lines_of(w).iter().flat_map(|l| l.chunks.iter()).find_map(|c| c.anim.clone()).expect("도는 세션의 anim")
+    };
+    assert_eq!((anim.ms, anim.frames.len(), anim.frames[4].as_str()), (120, 12, "✻  "), "엔진의 도는 아이콘과 같은 칸·시간");
+    crate::icons::use_test_nerd(true);
+    t.press("q");
+    t.press("<Space>e");
+    let scr = t.frame();
+    crate::icons::use_test_nerd(false);
+    assert!(scr.contains("▾ \u{e5fe} /w/a (2)"), "nerd 폴더 아이콘 (theme 플러그인의 nerd 세트)\n{scr}");
+}
+
+/// 트리 플러그인이 놓은 이름표 기본값은 엔진에 있던 때(UP-2b 전)와 테마마다 같다 (`fixtures/theme-snapshot.tsv`)
+#[test]
+fn component_highlights_match_the_old_snapshot() {
+    let _t = T::new(false, None, state());
+    let cat = crate::theme::Catalog::for_tests();
+    let snap = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/theme-snapshot.tsv")).unwrap();
+    let mut n = 0;
+    for line in snap.lines() {
+        let mut f = line.splitn(3, '\t');
+        let (theme, name, want) = (f.next().unwrap(), f.next().unwrap(), f.next().unwrap());
+        if crate::theme::Hl::from_name(name).is_some() {
+            continue;
+        }
+        crate::theme::set_current(cat.get(theme).unwrap().theme.clone());
+        assert_eq!(format!("{:?}", crate::theme::hl_name(name)), want, "{theme} {name}");
+        n += 1;
+    }
+    crate::theme::set_current(crate::theme::test_terminal());
+    assert_eq!(n, 6, "TreeCursor·TreePicked × 테마 셋");
+}
+
+/// 세션이 지워지면 커서는 그 자리에 올라오는 줄로 (옛 cursor_follows_the_session_and_stays_near_when_it_goes)
+#[test]
+fn cursor_follows_and_stays_near_when_a_session_goes() {
+    let mut t = T::new(true, None, state());
+    t.press("<Space>e");
+    t.press("k");
+    assert_eq!(t.cursor(), "a2");
+    t.st.sessions.update(bare("a9", "/w/a", 9, None));
+    t.frame();
+    assert_eq!(t.cursor(), "a2", "새 세션이 위에 생겨도 커서는 그 세션");
+    t.st.remove_session("a2");
+    t.frame();
+    assert_eq!(t.cursor(), "s", "지운 줄 자리에 올라오는 줄");
+    t.press("G");
+    t.st.remove_session("b1");
+    t.frame();
+    assert_eq!(t.cursor(), "b2", "끝 줄이면 윗줄");
+}
+
+/// 트리 플러그인을 끄면(`[ui] disable`) 내장 Ctrl+T는 알리기만 (트리 창이 없다)
+#[test]
+fn without_the_tree_plugin_ctrl_t_only_tells() {
+    let dir = crate::testdir::TestDir::new("code-tree-off");
+    let cfg = dir.join("config.toml");
+    std::fs::write(&cfg, "lang = \"ko\"\n[ui]\ndisable = [\"porchr-code.tree\"]\n").unwrap();
+    let code = code_dir();
+    let found = crate::discover::discover(&crate::discover::Request { no_plugins: false, no_keymap: true, cli: &[], screen: Some(&code), config: &cfg, plugins_dirs: &[] });
+    assert!(found.notices.is_empty(), "{:?}", found.notices);
+    assert!(found.plugins.iter().all(|p| !p.label.contains(".tree")), "{:?}", found.plugins);
+    let h = PluginHost::load(&found.plugins).unwrap();
+    let mut t = T { h, st: state(), w: 120, ht: 30, _dir: None };
+    t.h.start(&mut t.st);
+    t.frame();
+    t.press("<C-t>");
+    assert!(!t.open());
+    assert!(t.notice().contains("기본 화면 플러그인"), "{:?}", t.notice());
+}
+
+/// 지난 이벤트를 다시 받는 동안에도 세션 목록은 트리에 닿는다 (지운 세션을 그린 채 멈춰 `d`가 지운 세션을 겨누지 않게)
+#[test]
+fn replay_still_updates_the_tree() {
+    let mut t = T::new(true, None, state());
+    t.press("<Space>e");
+    assert_eq!(t.cursor(), "s");
+    t.st.replay_seq = t.st.transcript.last_seq + 50;
+    t.st.remove_session("s");
+    t.frame();
+    assert_eq!(keys_of(&t.rows()), ["[/w/a]", "a2", "[/w/b]", "b2", "b1"], "다시 받는 동안에도 지운 세션은 빠진다");
+    assert_eq!(t.cursor(), "[/w/b]", "지운 줄 자리에 올라오는 줄");
+    t.press("d");
+    assert!(t.st.confirm.is_none(), "폴더 줄은 지우지 않는다 (지운 세션을 겨누지 않는다)");
+    // 이벤트를 놓쳐도 동작이 시작할 때 세션 목록을 다시 읽는다
+    let mut t = T::new(true, None, state());
+    t.press("<Space>e");
+    t.st.remove_session("s");
+    t.press("j");
+    assert!(!t.rows().iter().any(|r| row_key(r) == "s"), "{:?}", t.rows());
+}
+
+/// 사용자 배치가 좁은 화면에서도 트리를 붙이면, 트리는 엔진이 푼 자리로 떠 있나를 안다 (나가도 닫지 않는다)
+#[test]
+fn floating_follows_the_actual_layout() {
+    let user = "local base = require('porchr_code.layout').layout\nporchr.layout.set(function(s) local l = base(s) l[1].float_if = false return l end)";
+    let mut t = T::new(true, Some(user), state());
+    t.w = 90;
+    t.frame();
+    t.press("<Space>e");
+    assert!(t.frame().lines().nth(1).unwrap().starts_with("│  ▾ /w/a"), "붙은 트리");
+    t.press("<C-l>");
+    assert!(t.open(), "붙은 트리는 나가도 닫지 않는다");
+}
+
+/// layout 플러그인을 끄면 트리 칸이 없다: 보이지 않는 창으로 두지 않고 알리고 닫는다
+#[test]
+fn without_a_layout_the_tree_tells_and_closes() {
+    let dir = crate::testdir::TestDir::new("code-tree-nolayout");
+    let cfg = dir.join("config.toml");
+    std::fs::write(&cfg, "lang = \"ko\"\n[ui]\ndisable = [\"porchr-code.layout\"]\n").unwrap();
+    let code = code_dir();
+    let found = crate::discover::discover(&crate::discover::Request { no_plugins: false, no_keymap: false, cli: &[nvim_dir()], screen: Some(&code), config: &cfg, plugins_dirs: &[] });
+    let h = PluginHost::load(&found.plugins).unwrap();
+    let mut t = T { h, st: state(), w: 120, ht: 30, _dir: None };
+    t.h.start(&mut t.st);
+    t.frame();
+    t.press("<Space>e");
+    assert!(!t.open(), "닫는다");
+    assert!(t.notice().contains("세션 트리를 놓을 자리가 없다"), "{:?}", t.notice());
+    assert_eq!(t.st.focus, WinName::INPUT);
+}
+
+/// `porchr.win.focus`는 포커스를 받는 내장 창 이름만, 그 창이 지금 없으면 대화 창
+#[test]
+fn win_focus_takes_only_focusable_builtin_windows() {
+    let mut t = T::new(false, None, state());
+    assert!(t.h.lua.load("return pcall(porchr.win.focus, 'header')").eval::<bool>().is_ok_and(|ok| !ok), "머리줄은 포커스를 받지 않는다");
+    t.h.lua.load("porchr.action.register('x.go', function() porchr.win.focus('permission') end)").exec().unwrap();
+    t.h.run_named("x.go", &mut t.st, None);
+    assert_eq!(t.st.focus, WinName::TRANSCRIPT, "답 창이 없으면 대화 창");
+}
+
+/// 사용자 init.lua의 작은 패널 (사용자 안내에 쓰는 예 그대로): porchr-code 배치를 받아 가운데 칸 맨 위에 세션 수 상자
+#[test]
+fn a_small_user_panel_on_top_of_the_code_layout() {
+    let user = r#"
+local base = require("porchr_code.layout").layout
+local b = porchr.buf.create()
+local function draw() porchr.buf.set_lines(b, { "세션 " .. #(porchr.sessions() or {}) .. "개" }) end
+draw()
+porchr.win.open(b, { name = "mine", border = "rounded", title = " 내 패널 ", focusable = false })
+porchr.on_ui("sessions", draw)
+porchr.layout.set(function(s) local l = base(s) table.insert(l[2], 1, { win = "mine", size = 3 }) return l end)
+"#;
+    let mut t = T::new(true, Some(user), state());
+    let scr = t.frame();
+    let lines: Vec<&str> = scr.lines().collect();
+    assert!(lines[0].starts_with("╭ 내 패널 "), "{scr}");
+    assert!(lines[1].starts_with("│세션 4개"), "{scr}");
+    t.press("<Space>e");
+    let scr = t.frame();
+    assert!(scr.lines().next().unwrap().contains("┐╭ 내 패널 "), "트리를 열면 그 오른쪽\n{scr}");
+}

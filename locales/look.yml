@@ -7,8 +7,8 @@ icons.bad_set:
   en: "Not an icon set name: %{name}"
   ko: "아이콘 세트 이름이 아니다: %{name}"
 icons.unknown:
-  en: "Unknown icon name: %{name}"
-  ko: "모르는 아이콘 이름: %{name}"
+  en: "Not an icon name (an uppercase letter, then letters and digits): %{name}"
+  ko: "아이콘 이름이 아니다 (대문자 하나, 그다음 영문자·숫자): %{name}"
 icons.too_wide:
   en: "Icon %{name}: a glyph must be one cell or empty: %{glyph}"
   ko: "아이콘 %{name}: 글리프는 한 칸이거나 빈 글이어야 한다: %{glyph}"

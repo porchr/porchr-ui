@@ -528,11 +528,15 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
             lua.create_function(move |lua, w: LuaValue| {
                 let pb = p.borrow();
                 let n = win_ref(&pb, &w)?;
-                let v = pb.win(n).map(|x| x.view).unwrap_or_default();
+                let x = pb.win(n);
+                let v = x.map(|x| x.view).unwrap_or_default();
                 let t = lua.create_table()?;
                 t.set("width", v.width)?;
                 t.set("height", v.height)?;
                 t.set("top", v.top)?;
+                // 마지막으로 푼 배치에서 떠 있는 창이었나 (`float`이거나 배치의 `float_if`), 배치에 자리가 있었나 (모르면 nil)
+                t.set("floating", x.map(|x| x.floating).unwrap_or(false))?;
+                t.set("placed", x.and_then(|x| x.placed))?;
                 Ok(t)
             })?,
         )?;
@@ -542,7 +546,18 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
         win.set(
             "focus",
             lua.create_function(move |_, w: LuaValue| {
-                let n = win_ref(&p.borrow(), &w)?;
+                // 내장 창 이름도 받는다 ("input" "transcript" "permission" "board"): 그 창이 지금 없으면 대화 창 (로드맵 UP-3, 트리에서 나갈 때)
+                let builtin = match &w {
+                    LuaValue::String(s) => WinName::lookup(&s.to_string_lossy()).filter(|n| n.is_builtin()),
+                    _ => None,
+                };
+                if let Some(n) = builtin.filter(|n| !n.focusable()) {
+                    return Err(rt(t!("panel.win_not_focusable", win = n.name())));
+                }
+                let n = match builtin {
+                    Some(n) => n,
+                    None => win_ref(&p.borrow(), &w)?,
+                };
                 c.borrow_mut().push(Cmd::Focus(n));
                 Ok(())
             })?,
