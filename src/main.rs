@@ -23,7 +23,6 @@ mod editor;
 mod flow_state;
 mod adopt;
 mod folder_pick;
-mod git;
 mod hyperlink;
 mod icons;
 mod inmarks;
@@ -236,7 +235,6 @@ async fn main() -> Result<()> {
     app.load_flows().await;
     app.load_folder_order().await;
     app.load_usage().await;
-    app.refresh_git();
     // 처음 실행 창 (7-1a, ADR-0024): 답도 설정 파일 값도 없으면 띄운다
     app.load_setup(true).await;
 

@@ -237,8 +237,8 @@ pass "Space ap로 다시 고르기 (지금 답, 설정 파일이 이기면 알�
 # --- 여러 턴, 입력창, 블록 이동, 나가기와 다시 켜기 ---
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 SID="$("$BIN" new --cwd "$SANDBOX")"
-ui "$SID" --no-plugins
-has "· NORMAL" && fail "--no-plugins면 설치된 기본 플러그인도 켜지 않는다"
+ui "$SID" --no-keymap
+has "· NORMAL" && fail "--no-keymap이면 설치된 조작 플러그인을 켜지 않는다"
 text "암호는 '바나나'야. 'ok'라고만 답해."; keys Enter
 wait_for "$TE" || fail "턴 1이 끝나야 한다"
 [ -z "$(screen | sed -n "$(( $(line_of "┌ 입력") - 1 ))p" | tr -d ' ')" ] || fail "idle이어도 대화 창과 입력창 사이는 한 줄 띄운다"
@@ -607,8 +607,8 @@ wait_for "┌ 입력 · NORMAL" || fail "답하면 입력창이 돌아온다"
 pass "porchr-nvim + 답 창: j로 줄 이동, Enter로 답 (플러그인 키맵보다 답 창이 먼저), 답 창 동안 입력창 숨김"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 
-ui "$SID6" --no-plugins
-has "· NORMAL" && fail "--no-plugins면 모드가 없어야 한다"
+ui "$SID6" --no-keymap
+has "· NORMAL" && fail "--no-keymap이면 모드가 없어야 한다"
 has "Enter 보내기" || fail "플러그인 없이는 기본 키맵 안내"
 keys C-q; wait_for "\[ui 끝남\]"
 printf "$KO"'[ui]\nplugins = []\n' > "$PORCHR_CONFIG"
@@ -620,7 +620,7 @@ printf "$KO"'[ui]\nplugins = ["porchr-nvim"]\n' > "$PORCHR_CONFIG"
 ui "$SID6"
 wait_for "입력 · NORMAL" || fail "[ui] plugins의 이름은 설치 폴더에서 찾는다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
-pass "플러그인 찾기: --no-plugins, [ui] plugins = [] (끄기), [ui] plugins = [\"porchr-nvim\"] (이름)"
+pass "플러그인 찾기: --no-keymap, [ui] plugins = [] (끄기), [ui] plugins = [\"porchr-nvim\"] (이름)"
 
 mkdir -p "$PORCHR_DATA_DIR/plugins/future"
 printf 'name = "future"\nversion = "9.0.0"\napi = 4\nentry = "init.lua"\n' > "$PORCHR_DATA_DIR/plugins/future/porchr-plugin.toml"

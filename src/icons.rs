@@ -47,19 +47,12 @@ pub enum Icon {
     Permission,
     Question,
     Error,
-    /// 에이전트 줄: 턴 진행, 답 대기
-    AgentBusy,
-    AgentWaiting,
-    /// 백그라운드 작업 줄 (로드맵 8b3). 도는 아이콘이 아니다: 턴이 없을 때도 보여서 다시 그릴 때가 없다
-    Background,
     /// 받은 글·sub의 끝 보고 블록 머리 (세션 우편함, 로드맵 P4-2b)
     Mail,
     MailReport,
     /// 흐름: 사용자의 문(권한 요청 블록 머리), 앞 단계 보고 블록 머리 (로드맵 P4-3b)
     FlowGate,
     FlowReport,
-    /// 입력창 밑 도는 sub 줄 (로드맵 P4-2b)
-    Subs,
     /// 이름 앞 세션 출처 (트리·머리줄·세션 고르기, porchr#10): fork한 세션(porchr 세션 fork, fork로 이어받기), 이어받은 세션
     Forked,
     Adopted,
@@ -72,7 +65,8 @@ pub enum Icon {
     NotifyError,
 }
 
-/// 세트가 바꿀 수 있는 아이콘의 이름 (`porchr.icons.set`의 키). 도는 아이콘(SessionRunning·AgentBusy)은 없다
+/// 세트가 바꿀 수 있는 아이콘의 이름 (`porchr.icons.set`의 키). 도는 아이콘(SessionRunning)은 없다. 진행 줄·작업 줄의 아이콘
+/// (`AgentWaiting`·`Background`·`Subs`)은 화면 플러그인 porchr-code statusline의 것이다 (로드맵 UP-5a)
 const NAMES: &[(&str, Icon)] = &[
     ("SessionIdle", Icon::SessionIdle),
     ("SessionWaiting", Icon::SessionWaiting),
@@ -85,13 +79,10 @@ const NAMES: &[(&str, Icon)] = &[
     ("Permission", Icon::Permission),
     ("Question", Icon::Question),
     ("Error", Icon::Error),
-    ("AgentWaiting", Icon::AgentWaiting),
-    ("Background", Icon::Background),
     ("Mail", Icon::Mail),
     ("MailReport", Icon::MailReport),
     ("FlowGate", Icon::FlowGate),
     ("FlowReport", Icon::FlowReport),
-    ("Subs", Icon::Subs),
     ("Forked", Icon::Forked),
     ("Adopted", Icon::Adopted),
     ("AutoWaiting", Icon::AutoWaiting),
@@ -128,9 +119,9 @@ pub fn set_name_ok(n: &str) -> bool {
 }
 
 /// 이름으로 지금 세트의 글리프 (`porchr.icons.get`): 세트에 있으면 그것, 엔진 아이콘이면 plain 글리프, 아니면 None.
-/// 도는 아이콘(SessionRunning·AgentBusy)은 지금 칸
+/// 도는 아이콘(SessionRunning)은 지금 칸
 pub fn get_named(n: &str) -> Option<&'static str> {
-    if n == "SessionRunning" || n == "AgentBusy" {
+    if n == "SessionRunning" {
         return Some(spinner());
     }
     active_glyph(n).or_else(|| NAMES.iter().find(|(k, _)| *k == n).map(|(_, i)| i.plain()))
@@ -140,7 +131,7 @@ impl Icon {
     fn plain(self) -> &'static str {
         match self {
             Icon::SessionIdle => "·",
-            Icon::SessionRunning | Icon::AgentBusy => spinner(),
+            Icon::SessionRunning => spinner(),
             Icon::SessionWaiting => "?",
             Icon::SessionExited => "○",
             Icon::ToolRunning => "…",
@@ -151,13 +142,10 @@ impl Icon {
             Icon::Permission => "⚑",
             Icon::Question => "?",
             Icon::Error => "!",
-            Icon::AgentWaiting => "◆",
-            Icon::Background => "↻",
             Icon::Mail => "✉",
             Icon::MailReport => "↩",
             Icon::FlowGate => "⇥",
             Icon::FlowReport => "⇤",
-            Icon::Subs => "⇉",
             Icon::Forked => "⑂",
             Icon::Adopted => "⤷",
             Icon::AutoWaiting => "⏸",
@@ -309,7 +297,7 @@ fn active_glyph(key: &str) -> Option<&'static str> {
 
 /// 지금 세트의 아이콘 (세트에 없으면 plain)
 pub fn get(i: Icon) -> &'static str {
-    if matches!(i, Icon::SessionRunning | Icon::AgentBusy) {
+    if matches!(i, Icon::SessionRunning) {
         return spinner();
     }
     NAMES.iter().find(|(_, x)| *x == i).and_then(|(k, _)| active_glyph(k)).unwrap_or_else(|| i.plain())
@@ -359,22 +347,17 @@ mod tests {
         Icon::Permission,
         Icon::Question,
         Icon::Error,
-        Icon::AgentBusy,
-        Icon::AgentWaiting,
-        Icon::Background,
         Icon::Mail,
         Icon::MailReport,
         Icon::FlowGate,
         Icon::FlowReport,
-        Icon::Subs,
         Icon::Forked,
         Icon::Adopted,
     ];
 
     #[test]
     fn spinner_turns_like_claude_code() {
-        assert_eq!(get(Icon::AgentBusy), "✻", "시험에서는 ✻에 멈춰 있다");
-        assert_eq!(get(Icon::SessionRunning), get(Icon::AgentBusy), "트리의 도는 세션도 같은 아이콘");
+        assert_eq!(get(Icon::SessionRunning), "✻", "시험에서는 ✻에 멈춰 있다");
         use_test_nerd(true);
         assert_eq!(get(Icon::SessionRunning), "✻", "nerd도 같은 애니메이션");
         use_test_nerd(false);

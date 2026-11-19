@@ -36,8 +36,6 @@ pub struct Hello {
 pub enum Background {
     Files { session_id: String, query: String, result: Result<porchr_proto::rpc::FileSuggestionsResult> },
     PermissionMode { session_id: String, result: Result<porchr_proto::rpc::PermissionModeSetResult> },
-    /// 폴더의 git 브랜치 (머리줄, 로드맵 U-c)
-    Git { cwd: String, branch: Option<String> },
     /// 이어받기 창의 목록 (`agent_session.list`, 로드맵 U-d2)
     AgentSessions(Result<porchr_proto::rpc::AgentSessionListResult>),
     /// 이어받기 (`session.adopt`): 번호표·물은 것과 답 (열려 있으면 같은 것으로 다시 묻는다)
@@ -83,10 +81,6 @@ pub struct App {
     notifier: Notifier,
     /// 뒤에서 한 코어 호출의 답 ([`Background`])
     bg_tx: mpsc::UnboundedSender<Background>,
-    /// 브랜치를 읽는 중인 폴더, 읽는 중에 또 읽으라고 한 폴더, 마지막으로 읽기 시작한 때 (refresh_git)
-    git_busy: std::collections::HashSet<String>,
-    git_again: std::collections::HashSet<String>,
-    git_at: std::time::Instant,
     /// 마지막으로 건 이어받기의 번호표 (`Effect::Adopt`마다 하나씩 는다)
     adopt_seq: u64,
     bg_rx: Option<mpsc::UnboundedReceiver<Background>>,
@@ -126,7 +120,7 @@ impl App {
                 Notifier { in_tmux: std::env::var_os("TMUX").is_some(), ..Default::default() }
             }
         };
-        Self { client, paths, state, new_session_mode, plugin, notifier, bg_tx, bg_rx: Some(bg_rx), mode_busy: Default::default(), git_busy: Default::default(), git_again: Default::default(), git_at: std::time::Instant::now(), adopt_seq: 0 }
+        Self { client, paths, state, new_session_mode, plugin, notifier, bg_tx, bg_rx: Some(bg_rx), mode_busy: Default::default(), adopt_seq: 0 }
     }
 
     /// 뒤에서 한 코어 호출의 답을 받는 쪽 (main.rs 루프가 한 번 가져간다)
@@ -174,36 +168,9 @@ impl App {
         });
     }
 
-    /// 지금 세션 폴더의 git 브랜치를 뒤에서 읽는다 (머리줄, 로드맵 U-c): 켤 때·세션을 바꿀 때·지금 세션의 턴이 끝날 때·1분마다.
-    /// 같은 폴더를 읽는 중이면 다시 부르지 않는다
-    pub fn refresh_git(&mut self) {
-        let cwd = self.state.cwd.clone();
-        self.refresh_git_in(cwd);
-    }
-
-    /// 읽는 중에 또 부르면 끝난 뒤 한 번 더 읽는다 (턴 끝에 고친 것을 놓치지 않게, 검토 R2)
-    fn refresh_git_in(&mut self, cwd: String) {
-        if cwd.is_empty() {
-            return;
-        }
-        if !self.git_busy.insert(cwd.clone()) {
-            self.git_again.insert(cwd);
-            return;
-        }
-        self.git_at = std::time::Instant::now();
-        self.background(async move {
-            let dir = cwd.clone();
-            let branch = tokio::task::spawn_blocking(move || crate::git::branch(std::path::Path::new(&dir))).await.unwrap_or(None);
-            Background::Git { cwd, branch }
-        });
-    }
-
-    /// 0.5초마다 (main.rs): 알림 창 지우기 등과 1분마다 브랜치 다시 읽기 (사용자 Claude Code 상태줄의 refreshInterval 60과 같다)
+    /// 0.5초마다 (main.rs): 알림 창 지우기 등. 머리줄의 git 브랜치는 화면 플러그인이 읽는다 (로드맵 UP-5a, porchr-code statusline)
     pub fn tick(&mut self) {
         self.state.tick();
-        if self.git_at.elapsed() >= std::time::Duration::from_secs(60) {
-            self.refresh_git();
-        }
     }
 
     /// 구독 사용량을 읽는다 (붙을 때, 다시 붙을 때, 사용량 창을 열 때, 로드맵 U-c). 그 뒤로는 `usage.changed`로 고친다.
@@ -241,13 +208,6 @@ impl App {
             Background::Adopted { ticket, agent, key, label, fork, cwd, result } => {
                 let answer = result.map_err(|e| (rpc_code(&e), rpc_message(&e)));
                 return self.state.adopt_answered(crate::adopt::Asked { ticket, agent, key, label, fork, cwd }, answer);
-            }
-            Background::Git { cwd, branch } => {
-                self.git_busy.remove(&cwd);
-                self.state.git_branch.insert(cwd.clone(), branch);
-                if self.git_again.remove(&cwd) {
-                    self.refresh_git_in(cwd);
-                }
             }
             Background::Files { session_id, query, result } => match result {
                 Ok(r) => {
@@ -471,15 +431,10 @@ impl App {
         effects
     }
 
-    /// 그리기 전에: 세션 찾기에서 고른 곳으로 가고, 플러그인의 에이전트 줄과 안내를 채운다
+    /// 그리기 전에: 세션 찾기에서 고른 곳으로 간다
     pub fn prepare_draw(&mut self) {
         // 세션 찾기에서 고른 곳의 이벤트가 왔으면 간다
         self.state.try_pending_hit();
-        if let Some(p) = self.plugin.as_mut() {
-            self.state.agentline = p.agentline(&mut self.state);
-            // 키를 묶은 플러그인이 없으면 바닥 안내 줄은 내장 키맵의 것 (플러그인이 없을 때와 같다)
-            self.state.hints = p.has_keys().then(|| p.hints(self.state.focus));
-        }
     }
 
     /// `core.hello`로 프로토콜 버전을 맞춰 본다 (ADR-0012). 맞지 않으면 경고를 돌려주고, UI는 그대로 돈다.
@@ -727,8 +682,6 @@ impl App {
         let follow_flow = flow_follow_target(&ev, self.state.replay_seq).map(|h| Effect::FollowFlow(Box::new(h)));
         // 턴 끝 알림 (로드맵 8b I8): 구독한 때의 지난 이벤트를 다시 받는 동안(`replay_seq`까지)은 알리지 않는다
         if ev.seq > self.state.replay_seq && ev.kind == "turn_ended" {
-            // 에이전트가 커밋·브랜치를 바꿨을 수 있다 (머리줄의 브랜치)
-            self.refresh_git();
             let ended = ev.typed().and_then(|e| match e.body {
                 porchr_proto::EventBody::TurnEnded(t) => Some(t),
                 _ => None,
@@ -1272,7 +1225,6 @@ impl App {
         let sub = Self::subscribe(&self.client, id).await?;
         self.state.replay_seq = sub.last_seq;
         self.state.check_pending_hit(sub.last_seq);
-        self.refresh_git();
         self.load_board().await;
         Ok(())
     }

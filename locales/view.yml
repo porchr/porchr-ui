@@ -1,5 +1,5 @@
 _version: 2
-# view.rs: 그리기 (창 제목·안내 줄·블록 머리·에이전트 줄·머리줄). 코어·에이전트가 준 글은 여기 없다
+# view.rs: 그리기 (창 제목·안내 줄·블록 머리·최소 상태 줄). 코어·에이전트가 준 글은 여기 없다. 머리줄·진행 줄·바닥 줄은 화면 플러그인 것
 # 처음 실행 창 (권한 모드). bypass 경고 원문은 코어가 준 Claude Code 글이라 여기 없다
 view.setup_question:
   en: "Which permission mode should %{agent} start in?"
@@ -39,16 +39,10 @@ view.confirm_hint:
 view.confirm_hint_subs:
   en: "y·Enter delete with subs · m main only · n·Esc cancel"
   ko: "y·Enter 같이 지우기 · m main만 · n·Esc 그만두기"
-view.header_sub:
-  en: "sub of %{main}"
-  ko: "%{main}의 sub"
-# 에이전트 줄 (턴 진행, 답 대기, 판 차이, MCP)
+# 답 창으로 가는 키 안내
 view.key_answer_pane:
   en: "to answer pane"
   ko: "답 창으로"
-view.key_go:
-  en: "go"
-  ko: "가기"
 # which-key 창, 목록·고르기 창
 view.which_key_bottom:
   en: " Esc cancel · BS back "
@@ -137,29 +131,6 @@ view.header_disconnected:
 view.cmdline_not_found:
   en: " [none] "
   ko: " [없음] "
-# 머리줄 왼쪽 (로드맵 U-c): 사용자 Claude Code 상태줄과 같은 짧은 이름표 (두 언어 같다)
-view.header_ctx:
-  en: "ctx %{pct}"
-  ko: "ctx %{pct}"
-view.header_ses:
-  en: "ses %{pct}"
-  ko: "ses %{pct}"
-view.header_wk:
-  en: "wk %{pct}"
-  ko: "wk %{pct}"
-view.header_eff:
-  en: "eff "
-  ko: "eff "
-# 백그라운드 작업 줄 (로드맵 8b3, 입력창 밑). 작업 종류·설명은 에이전트가 준 글 그대로라 여기 없다
-view.background_count:
-  en: "%{n} background"
-  ko: "백그라운드 %{n}"
-view.background_tools:
-  en: "%{n} tools"
-  ko: "도구 %{n}"
-view.background_tokens:
-  en: "%{n} tokens"
-  ko: "토큰 %{n}"
 # 빈 대화 창
 view.hint_focus_next:
   en: "input box ↔ conversation"
@@ -328,85 +299,6 @@ view.completion_args:
 view.completion_aliases:
   en: "Aliases: %{aliases}"
   ko: "다른 이름: %{aliases}"
-# 바닥 안내 줄 (내장 키맵)
-view.footer_disconnected:
-  en: "Disconnected from the core"
-  ko: "코어와 연결 끊김"
-view.footer_retrying:
-  en: "Retrying every second"
-  ko: "1초마다 다시 붙어 본다"
-view.footer_restart_core:
-  en: "Ctrl+R start the core and attach"
-  ko: "Ctrl+R 코어를 띄우고 붙기"
-view.footer_quit:
-  en: "Ctrl+Q quit"
-  ko: "Ctrl+Q 나가기"
-view.footer_answer_pane:
-  en: "Answer pane: ↑↓·number·Enter"
-  ko: "답 창: ↑↓·숫자·Enter"
-view.footer_leave:
-  en: "Esc leave"
-  ko: "Esc 나가기"
-view.footer_elsewhere:
-  en: "Tab elsewhere"
-  ko: "Tab 다른 곳으로"
-view.footer_stop:
-  en: "Ctrl+X stop"
-  ko: "Ctrl+X 멈추기"
-view.footer_send:
-  en: "Enter send"
-  ko: "Enter 보내기"
-view.footer_newline:
-  en: "Alt+Enter newline"
-  ko: "Alt+Enter 줄바꿈"
-view.footer_to_transcript:
-  en: "Tab conversation"
-  ko: "Tab 대화 창"
-view.footer_clear:
-  en: "Ctrl+C clear"
-  ko: "Ctrl+C 지우기"
-view.footer_sessions:
-  en: "Ctrl+O sessions"
-  ko: "Ctrl+O 세션"
-view.footer_new_session:
-  en: "Ctrl+N new session"
-  ko: "Ctrl+N 새 세션"
-view.footer_tree:
-  en: "Ctrl+T session tree"
-  ko: "Ctrl+T 세션 트리"
-view.footer_blocks:
-  en: "↑↓ blocks"
-  ko: "↑↓ 블록"
-view.footer_first_last:
-  en: "Home/End first/last"
-  ko: "Home/End 처음/끝"
-view.footer_fold:
-  en: "Enter expand/collapse"
-  ko: "Enter 펼치기/접기"
-view.footer_to_input:
-  en: "Esc input box"
-  ko: "Esc 입력창"
-view.footer_choose:
-  en: "↑↓ choose"
-  ko: "↑↓ 고르기"
-view.footer_confirm:
-  en: "Enter confirm"
-  ko: "Enter 확정"
-view.footer_open:
-  en: "Enter open"
-  ko: "Enter 열기"
-view.footer_delete:
-  en: "Del delete"
-  ko: "Del 지우기"
-view.footer_close_tree:
-  en: "Ctrl+T close"
-  ko: "Ctrl+T 닫기"
-view.footer_to_source:
-  en: "Enter original message"
-  ko: "Enter 원래 메시지로"
-view.footer_close_board:
-  en: "Ctrl+P close"
-  ko: "Ctrl+P 닫기"
 # 대화 창의 블록 (도구, 에이전트 출력, 권한 요청, 질문, 생각, 계획, 턴 끝). 블록 원문 복사에도 쓰인다
 view.more_lines_open_full:
   en: "… (%{n} more lines · open full)"
@@ -609,9 +501,6 @@ view.peer_gone:
 view.peer_more:
   en: "%{n} more"
   ko: "%{n}개 더"
-view.subs_count:
-  en: "%{n} running subs"
-  ko: "도는 sub %{n}"
 view.mail_from:
   en: "Message from %{who}"
   ko: "%{who}가 보낸 글"
