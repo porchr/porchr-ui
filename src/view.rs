@@ -280,6 +280,20 @@ pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
         .into_iter()
         .map(|n| (n, placed.iter().find(|p| p.name == n).map(|p| (p.rect.width, p.rect.height)).unwrap_or((0, 0))))
         .collect();
+    // 엔진 창의 화면 자리와 틀 안 (`porchr.win.get_view("transcript")`, 로드맵 UP-6a2: 알림 창은 대화 창 글 칸 오른쪽 위에 뜬다)
+    {
+        let rects: Vec<(crate::wins::WinName, Rect, Rect)> = [crate::wins::WinName::INPUT, crate::wins::WinName::TRANSCRIPT]
+            .into_iter()
+            .map(|n| {
+                let r = placed.iter().find(|p| p.name == n).map(|p| p.rect).unwrap_or_default();
+                (n, r, engine_cfg(s, n).inside(r))
+            })
+            .collect();
+        let mut p = s.panels.borrow_mut();
+        for (n, r, i) in rects {
+            p.engine_rects.insert(n, (r, i));
+        }
+    }
     if s.panels.borrow().wins().is_empty() {
         return;
     }
@@ -293,6 +307,8 @@ pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
         let found = rects.iter().find(|(x, _, _)| *x == n);
         w.placed = Some(found.is_some());
         w.floating = found.is_some_and(|(_, _, f)| *f);
+        w.rect = found.map(|(_, r, _)| *r).unwrap_or_default();
+        w.inner = w.cfg.inside(w.rect);
         let (wd, ht) = match found {
             Some((_, r, _)) => {
                 let (list, _) = panel_inner(&w.cfg, w.prompt.as_ref(), *r, alone);
@@ -417,8 +433,13 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
             _ => {}
         }
     }
-    // 플러그인의 떠 있는 Lua 창: zindex가 큰 것이 위, 같으면 늦게 연 것이 위 (옮기는 동안의 내장 떠 있는 창은 그보다 위)
-    let floats: Vec<(crate::wins::WinName, Rect)> = lua_floats(s, full, &placed);
+    // 플러그인의 떠 있는 Lua 창: zindex가 큰 것이 위, 같으면 늦게 연 것이 위 (옮기는 동안의 내장 떠 있는 창은 그보다 위).
+    // zindex가 TOP_Z 이상인 창은 맨 위 층: 내장 떠 있는 창들 위에 맨 나중에 그린다 (알림 창, 로드맵 UP-6a2)
+    let (floats, top_floats): (Vec<(crate::wins::WinName, Rect)>, Vec<(crate::wins::WinName, Rect)>) = {
+        let all = lua_floats(s, full, &placed);
+        let p = s.panels.borrow();
+        all.into_iter().partition(|(n, _)| !p.win(*n).and_then(|w| w.cfg.float.as_ref()).is_some_and(|f| f.zindex >= TOP_Z))
+    };
     let any_float = !floats.is_empty();
     // 답 창 (로드맵 UP-6a, ask_api.rs): 맨 앞 요청을 맡아 보이는 플러그인 창(이름이 permission인 Lua 창)이 있나. 없으면 엔진의 최소판 답 고르기:
     // 그 이름의 Lua 창이 없으면 그 자리에 (위에서 그렸다), 있으면(숨음·크기 0·맡지 않음·옛 요청을 맡음) 그 창 위를 덮어 띄운다 (아래)
@@ -515,8 +536,17 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     }
     let notices = draw_notices(f, notice_area, s);
     s.mouse_block.extend(notices);
+    // 맨 위 층의 Lua 창 (알림 창): 마우스도 맨 위
+    for (w, r) in top_floats.iter().copied().filter(|(n, _)| !skip(*n)) {
+        clear_rect(f, full, r);
+        draw_lua_win(f, r, s, w, true);
+        s.mouse_wins.push((w, r));
+    }
     s.wins.set_layout(full, &placed);
 }
+
+/// 이 zindex 이상인 떠 있는 Lua 창은 맨 위 층: 옮기는 동안의 내장 떠 있는 창(고르기·목록·확인 창 …) 위에 그린다 (로드맵 UP-6a2, 알림 창)
+pub const TOP_Z: i32 = 200;
 
 /// 이름표 이름 → 꾸밈 (창의 이름표 바꾸기 `winhl`을 먼저 본다). 엔진·테마·플러그인 이름표(`porchr.hl.set`), 모르는 이름은 꾸밈 없이
 fn hl_named(name: &str, winhl: &[(String, String)]) -> Style {

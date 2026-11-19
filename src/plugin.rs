@@ -194,6 +194,11 @@
 //!   지난 맨 앞 요청에만. `porchr.state().ask_minimal`: 엔진 최소판이 그 창 위에 떠 키를 받는 중 (플러그인 창 키는 그것에 넘긴다: `j` `k`는
 //!   엔진 동작 `block.next`·`block.prev`가 최소판의 답 줄을 옮긴다)
 //!
+//! 로드맵 UP-6a2에서 더한 것 (확인 창·알림 창을 화면 묶음으로 옮기며, 엔진 일반):
+//! - `porchr.win.get_view(w)`에 `rect`(틀까지)·`inner`(틀 안) = `{ row, col, width, height }` (화면 칸, 0부터: 그리기 전에 푼 자리, 자리가 없으면 0칸).
+//!   엔진 창 `"transcript"`·`"input"`도 (`width`·`height`는 틀 안 크기, `top`은 없다). `porchr.state().screen` = `{ width, height }`
+//! - 떠 있는 창의 `zindex`가 200 이상이면 맨 위 층: 옮기는 동안의 내장 떠 있는 창(고르기·목록·확인 창 …) 위에 그린다 (알림 창)
+//!
 //! API 2부터 있던 것 (그대로):
 //! - `porchr.opt.leader` (기본 " "), `porchr.opt.hangul_keys` (기본 false: 입력을 받지 않는 모드에서 한글 자모를 QWERTY 자리로)
 //! - `porchr.opt.builtin_keys` (기본 true): false면 내장 전역 키(Ctrl+Q 등, Tab)와 대화 창 기본 키를 끈다.
@@ -2343,6 +2348,8 @@ impl PluginHost {
         snap["effort"] = json!(s.effort.as_ref().and_then(|e| e.level.clone()));
         // 띄운 폴더 (`--cwd`, 트리의 처음 범위, 플러그인 API 3), 레지스터를 시스템 클립보드에도 넣나 (`porchr.opt.clipboard`에 unnamedplus)
         snap["launch_cwd"] = json!(st.launch_cwd);
+        // 마지막으로 그린 화면 크기 (로드맵 UP-6a2: 화면 기준 떠 있는 창의 자리를 셀 때)
+        snap["screen"] = json!({ "width": st.wins.screen.width, "height": st.wins.screen.height });
         // 엔진의 최소판 답 고르기가 답 창 키를 받는 중 (답 창 플러그인 창 위에 떴다, 로드맵 UP-6a): 그동안 플러그인 창 키는 그 최소판에 넘긴다
         snap["ask_minimal"] = json!(st.ask_minimal_keys());
         snap["clipboard"] = json!(st.clipboard);
@@ -4855,6 +4862,44 @@ mod tests {
     /// 시험 플러그인 fixtures/plugins/panel (화면 시험 "Lua 패널"과 같은 것)
     fn panel_fixture() -> PathBuf {
         PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/plugins/panel/init.lua"))
+    }
+
+    /// 창의 화면 자리 (로드맵 UP-6a2): `get_view`의 `rect`(틀까지)·`inner`(틀 안)는 Lua 창과 엔진 창(대화 창·입력창) 모두, 그리기 전에 푼 것.
+    /// `state().screen`은 화면 크기. zindex 200 이상인 떠 있는 Lua 창은 옮기는 동안의 내장 떠 있는 창(목록 창) 위에 그린다
+    #[test]
+    fn window_rects_screen_and_top_layer() {
+        let mut h = plugin_src(
+            r#"
+            local b = porchr.buf.create()
+            porchr.buf.set_lines(b, { "맨 위 층 창" })
+            porchr.win.open(b, { name = "top", float = { relative = "screen", anchor = "center", width = 20, height = 3, zindex = 200 }, border = "single", padding = { 0, 1 }, focusable = false })
+            porchr.on_ui("resize", function()
+              local v, t, i, s = porchr.win.get_view("top"), porchr.win.get_view("transcript"), porchr.win.get_view("input"), porchr.state().screen
+              _G.seen = string.format("top %d,%d %dx%d in %d,%d %dx%d | tr %d,%d %dx%d | in %d,%d %dx%d in %d,%d | %dx%d",
+                v.rect.row, v.rect.col, v.rect.width, v.rect.height, v.inner.row, v.inner.col, v.inner.width, v.inner.height,
+                t.rect.row, t.rect.col, t.rect.width, t.rect.height, i.rect.row, i.rect.col, i.rect.width, i.rect.height, i.inner.row, i.inner.col,
+                s.width, s.height)
+            end)
+            "#,
+        )
+        .unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
+        let seen: String = h.lua.globals().get("seen").unwrap();
+        // 내장 기본 배치 (100×30): 대화 창 위 여백 1, 대화 창과 입력창 사이 한 줄, 입력창 3줄(한 줄 테두리)·최소 상태 한 줄
+        assert_eq!(seen, "top 13,40 20x3 in 14,42 16x1 | tr 1,0 100x24 | in 26,0 100x3 in 27,1 | 100x30", "그리기 전에 푼 자리");
+        // 목록 창(내장 떠 있는 창)이 열려도 맨 위 층 창은 그 위에
+        let _ = st.handle(Action::NotifyHistory);
+        let out = crate::view::screen(&mut st, 100, 30);
+        assert!(out.contains("맨 위 층 창") && out.contains("지난 알림"), "{out}");
+        // zindex를 낮추면 목록 창 밑 (전처럼)
+        h.lua.load(r#"porchr.win.set_config("top", { float = { relative = "screen", anchor = "center", width = 20, height = 3, zindex = 50 } })"#).exec().unwrap();
+        st.list = None;
+        h.fire_ui(&mut st, TEST_SCREEN);
+        let _ = st.handle(Action::NotifyHistory);
+        let out = crate::view::screen(&mut st, 100, 30);
+        assert!(!out.contains("맨 위 층 창"), "{out}");
     }
 
     /// 고리 순서 (로드맵 UP-2a2): 그리기 전에 배치를 풀어 on_ui("win")이 최종 크기를 알리고, 핸들러가 그 크기로 채운 줄이 첫 그림에

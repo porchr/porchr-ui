@@ -224,6 +224,14 @@ impl WinCfg {
         }
     }
 
+    /// 틀 안 (테두리·여백을 뺀 자리). 모자라면 0칸
+    pub fn inside(&self, r: ratatui::layout::Rect) -> ratatui::layout::Rect {
+        let b = self.border_cells();
+        let x = r.x.saturating_add(b + self.padding[3]);
+        let y = r.y.saturating_add(b + self.padding[0]);
+        ratatui::layout::Rect::new(x, y, r.width.saturating_sub(self.frame_h()), r.height.saturating_sub(self.frame_v()))
+    }
+
     /// 글 칸 밖의 세로 칸 (테두리 + 위·아래 여백)
     pub fn frame_v(&self) -> u16 {
         (2 * self.border_cells()).saturating_add(self.padding[0]).saturating_add(self.padding[2])
@@ -307,6 +315,10 @@ pub struct PWin {
     pub prompt: Option<Prompt>,
     /// 마지막으로 푼 글 칸의 크기와 맨 위 줄 (`porchr.win.get_view`)
     pub view: WinView,
+    /// 마지막으로 배치를 풀었을 때 화면 자리 (틀까지)와 틀 안 (테두리·여백 안). 자리가 없으면 0칸 (`porchr.win.get_view`의 `rect`·`inner`,
+    /// 로드맵 UP-6a2: 다른 창 옆에 떠 있는 창을 놓을 때)
+    pub rect: ratatui::layout::Rect,
+    pub inner: ratatui::layout::Rect,
     /// 플러그인이 놓은 터미널 커서 (글 칸 안의 줄, 칸)
     pub term_cursor: Option<(u16, u16)>,
     /// 마지막으로 배치를 풀었을 때 화면에 자리가 있었나 (None: 아직 풀지 않았다). 자리가 없는 창은 포커스를 받지 않는다 (검토 R2)
@@ -361,6 +373,8 @@ pub struct Panels {
     layout_prev: Option<(Option<RegistryKey>, Option<usize>)>,
     /// 플러그인이 정한 엔진 창의 틀 (없으면 엔진 기본)
     engine: BTreeMap<WinName, EngineFrame>,
+    /// 엔진 창(입력창·대화 창)의 마지막 화면 자리와 틀 안 (`porchr.win.get_view("transcript")`, 로드맵 UP-6a2). 없으면 0칸
+    pub engine_rects: BTreeMap<WinName, (ratatui::layout::Rect, ratatui::layout::Rect)>,
     /// 엔진 창 틀을 마지막으로 정한 플러그인, 지금 읽는 플러그인이 바꾸기 전의 것 (그 플러그인이 고장 나면 되살린다)
     engine_owner: BTreeMap<WinName, Option<usize>>,
     engine_prev: BTreeMap<WinName, (Option<EngineFrame>, Option<usize>)>,
@@ -415,7 +429,7 @@ impl Panels {
         }
         self.next_win += 1;
         self.layout_dirty = true;
-        self.wins.push(PWin { id: self.next_win, name: n, buf, cfg, cursor: 0, hidden: false, prompt, view: WinView::default(), term_cursor: None, placed: None, floating: false, cursor_anchor: None, on_click: None, owner: self.loading });
+        self.wins.push(PWin { id: self.next_win, name: n, buf, cfg, cursor: 0, hidden: false, prompt, view: WinView::default(), rect: Default::default(), inner: Default::default(), term_cursor: None, placed: None, floating: false, cursor_anchor: None, on_click: None, owner: self.loading });
         Ok(self.next_win)
     }
 
