@@ -2728,6 +2728,9 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                 let mut r = reg.borrow_mut();
                 r.modes.retain(|m| m.name != name);
                 r.modes.push(ModeDef { name, label, input, focus, cursor, visual, replace });
+                // 이름표가 바뀌었을 수 있다 (키 안내·키맵 목록의 모드 이름)
+                r.changed = true;
+                r.generation += 1;
                 Ok(())
             })?,
         )?;
