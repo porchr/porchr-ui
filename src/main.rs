@@ -35,6 +35,8 @@ mod layout;
 mod markdown;
 mod model;
 mod overlay;
+mod panel;
+mod panel_api;
 mod plugin;
 mod progress;
 mod search;

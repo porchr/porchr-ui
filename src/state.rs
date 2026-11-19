@@ -244,6 +244,8 @@ pub struct UiState {
     pub confirm: Option<Confirm>,
     /// 창 저장소: 창마다 마지막으로 푼 자리와 보이는 곳 (로드맵 UP-2a1, wins.rs). 세션을 바꿔도 남는다
     pub wins: crate::wins::Wins,
+    /// Lua 패널의 버퍼·창 저장소 (플러그인 API 3, panel.rs). 플러그인 호스트가 가진 것을 가리킨다 (`PluginHost::start`), 플러그인이 없으면 빈 것
+    pub panels: std::rc::Rc<std::cell::RefCell<crate::panel::Panels>>,
     /// 대화 창 링크의 OSC 8 (로드맵 U-h): 켰으면 view가 그린 프레임의 링크 칸을 여기 적고 백엔드가 읽는다 (hyperlink.rs)
     pub hyperlinks: Option<crate::hyperlink::Shared>,
     /// 대화 창을 그릴 때 남긴 링크 칸과 그때의 칸 (그 뒤 떠 있는 창이 덮은 칸은 빼고 적는다, view.rs)
@@ -397,6 +399,7 @@ impl UiState {
             body_follow: true,
             confirm: None,
             wins: Default::default(),
+            panels: Default::default(),
             hyperlinks: None,
             link_cells: vec![],
             mode_label: None,
@@ -815,6 +818,7 @@ impl UiState {
         st.board_pane = std::mem::take(&mut self.board_pane);
         // 창 저장소(자리·폭)는 그대로, 대화 창·입력창의 맨 위 줄은 새 세션의 글로 다시 (트리·보드는 세션과 상관없어 그대로)
         st.wins = std::mem::take(&mut self.wins);
+        st.panels = self.panels.clone();
         st.wins.view_mut(WinName::TRANSCRIPT).top = 0;
         st.wins.view_mut(WinName::INPUT).top = 0;
         st.compat = self.compat.clone();

@@ -448,6 +448,11 @@ fn spec_def(spec: &Spec, palette: &HashMap<String, Color>) -> Result<Def, String
     }
 }
 
+/// 색 글 하나 (`none`, ANSI 이름, 0~255, `#rrggbb`): 플러그인 API의 꾸밈 표 (`{ fg = "#89b4fa" }`, panel_api.rs)
+pub fn color(c: &str) -> Result<Color, String> {
+    parse_color(c, &HashMap::new())
+}
+
 /// 색 하나: palette 이름이 먼저, 그다음 `none`, ANSI 이름·0~255·`#rrggbb` (ratatui)
 fn parse_color(c: &str, palette: &HashMap<String, Color>) -> Result<Color, String> {
     if let Some(p) = palette.get(c) {

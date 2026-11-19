@@ -332,6 +332,8 @@ pub struct PluginHost {
     lua: Lua,
     reg: Rc<RefCell<Registry>>,
     cmds: Rc<RefCell<Vec<Cmd>>>,
+    /// Lua 패널의 버퍼·창 저장소 (플러그인 API 3, panel.rs). `UiState::panels`도 같은 것을 가리킨다
+    panels: Rc<RefCell<crate::panel::Panels>>,
     mode: Option<String>,
     leader: String,
     hangul_keys: bool,
@@ -406,12 +408,15 @@ impl PluginHost {
         let lua = Lua::new();
         let reg = Rc::new(RefCell::new(Registry::default()));
         let cmds = Rc::new(RefCell::new(Vec::new()));
-        install_api(&lua, &reg, &cmds).map_err(lua_err)?;
-        for s in sources {
+        let panels = Rc::new(RefCell::new(crate::panel::Panels::default()));
+        install_api(&lua, &reg, &cmds, &panels).map_err(lua_err)?;
+        for (i, s) in sources.iter().enumerate() {
+            panels.borrow_mut().loading = Some(i);
             let p = &s.entry;
             let src = std::fs::read_to_string(p).with_context(|| t!("plugin.read_failed", path = p.display()))?;
             lua.load(&src).set_name(p.display().to_string()).exec().map_err(|e| anyhow!("{} ({}): {e}", s.label, p.display()))?;
         }
+        panels.borrow_mut().loading = None;
         let porchr: Table = lua.globals().get("porchr").map_err(lua_err)?;
         let opt: Table = porchr.get("opt").map_err(lua_err)?;
         let leader_raw: String = opt.get("leader").unwrap_or_else(|_| " ".into());
@@ -474,6 +479,7 @@ impl PluginHost {
             lua,
             reg,
             cmds,
+            panels,
             mode: start,
             leader,
             hangul_keys,
@@ -515,6 +521,7 @@ impl PluginHost {
     /// 첫 모드로 들어간다. 안내 문구의 키와 키맵 목록도 채운다
     pub fn start(&mut self, st: &mut UiState) {
         let restarted = self.started;
+        st.panels = self.panels.clone();
         st.footer = self.hintline;
         st.clipboard = self.clipboard;
         st.input.set_indent_opts(self.autoindent, self.shiftwidth);
@@ -1538,7 +1545,7 @@ impl PluginHost {
     }
 }
 
-fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd>>>) -> mlua::Result<()> {
+fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd>>>, panels: &Rc<RefCell<crate::panel::Panels>>) -> mlua::Result<()> {
     let porchr = lua.create_table()?;
     let opt = lua.create_table()?;
     opt.set("leader", " ")?;
@@ -1780,6 +1787,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     porchr.set("sessions", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_sessions"))?)?;
     porchr.set("commands", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_commands"))?)?;
     porchr.set("board", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_board"))?)?;
+    crate::panel_api::install(lua, &porchr, panels)?;
     lua.globals().set("porchr", porchr)?;
     Ok(())
 }

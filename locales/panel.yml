@@ -1,0 +1,17 @@
+_version: 2
+# panel.rs·panel_api.rs: Lua 패널의 버퍼·창·배치 (플러그인 API 3, 로드맵 UP-2a2)
+panel.no_buf:
+  en: "No buffer %{id}"
+  ko: "버퍼 %{id}가 없다"
+panel.bad_range:
+  en: "Line range %{start}..%{stop} is outside the buffer (%{len} lines)"
+  ko: "줄 범위 %{start}..%{stop}가 버퍼(%{len}줄) 밖이다"
+panel.bad_line:
+  en: "A line is a string or a list of chunks ({text, highlight}): got %{kind}"
+  ko: "줄은 글이나 조각 목록({글, 이름표})이다: %{kind}를 받았다"
+panel.bad_chunk:
+  en: "A chunk is a string or {text, highlight name | style table}: got %{kind}"
+  ko: "조각은 글이나 {글, 이름표 | 꾸밈 표}다: %{kind}를 받았다"
+panel.bad_color:
+  en: "%{key}: %{error}"
+  ko: "%{key}: %{error}"
