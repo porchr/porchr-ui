@@ -2624,6 +2624,9 @@ pass "세션 500개 트리: 열기·j 40번·G·gg·H가 시간 안에"
 #     --no-plugins면 알리기만. 세션 찾기에서 고른 원래 메시지 없는 보드 항목도 보드 플러그인이 연다 ---
 SBP="$("$BIN" new --cwd "$SANDBOX")"
 printf '## 할 일\n\n- [ ] 보드 플러그인이 여는 항목\n' > "$("$BIN" board "$SBP" --path)"
+# 코어를 다시 띄우면 색인에 든다 (세션 찾기 장면과 같다)
+"$BIN" stop > /dev/null
+for _ in $(seq 1 50); do grep -q "플러그인이 여는" <<<"$("$BIN" search "플러그인이 여는" 2>/dev/null)" && break; sleep 0.1; done
 printf 'porchr.action.register("board.toggle", function() porchr.notify("init.lua의 보드 동작") end)\n' > "$TMP/init.lua"
 ui "$SBP" --no-keymap
 keys C-p; wait_for "init.lua의 보드 동작" || fail "내장 키맵의 Ctrl+P도 누를 때 등록한 동작을 찾는다 (뒤에 읽은 init.lua가 이긴다)"

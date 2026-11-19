@@ -241,23 +241,8 @@ groups! {
     /// 지금 세션 이름 (트리, 고르기 창의 "(지금)"). 폴더(`TreeFolder`)·커서(`TreeCursor`)와 다른 색으로
     TreeCurrent = link_bold(Hl::Accent);
 
-    // ── 맥락 보드 (단계 5-2) ──
-    /// 칸 제목 (결정 3, 할 일 2/5)
-    BoardSection = link_bold(Hl::Info);
-    /// 항목 머리표: 결정, 정할 것, 할 일, 메모
-    BoardDecision = link(Hl::Ok);
-    BoardQuestion = link(Hl::Attention);
-    BoardTodo = link(Hl::Warn);
-    BoardNote = link(Hl::Dim);
-    /// 사용자 칸의 항목 머리표 (ADR-0021)
-    BoardCustom = link(Hl::Info);
-    /// 끝난 항목 (머리표와 글)
-    BoardDone = link(Hl::Dim);
-    /// 항목의 자세히, 오른쪽 턴 번호(#4)
-    BoardDetail = link(Hl::Dim);
-    BoardTurn = link(Hl::Dim);
-    /// 커서 ❯
-    BoardCursor = link_bold(Hl::Attention);
+    // ── 맥락 보드 (보드 창은 화면 플러그인 porchr-code의 board가 그린다, 로드맵 UP-4. 칸 제목·머리표·커서 등 `Board*` 이름표는 그 플러그인이
+    // 기본값을 놓는다) ──
     /// 대화 창의 보드 도구 호출 한 줄 (`보드 + 결정: …`)
     BoardTool = link(Hl::Info);
 
@@ -1008,7 +993,7 @@ mod tests {
             let mut f = line.splitn(3, '\t');
             let (theme, name, want) = (f.next().unwrap(), f.next().unwrap(), f.next().unwrap());
             let t = &cat.get(theme).unwrap_or_else(|| panic!("{theme} 테마가 없다")).theme;
-            // 부품 플러그인으로 옮긴 이름표는 그 플러그인을 읽고 맞댄다 (트리: code_tree_tests.rs)
+            // 부품 플러그인으로 옮긴 이름표는 그 플러그인을 읽고 맞댄다 (트리: code_tree_tests.rs, 보드: code_board_tests.rs)
             let Some(h) = Hl::from_name(name) else {
                 moved.insert(name);
                 continue;
@@ -1017,7 +1002,11 @@ mod tests {
             n += 1;
         }
         assert_eq!(n, 3 * Hl::ALL.len(), "테마 셋 × 이름표 모두");
-        assert_eq!(moved.into_iter().collect::<Vec<_>>(), ["TreeCursor", "TreePicked"], "엔진에서 뺀 이름표");
+        assert_eq!(
+            moved.into_iter().collect::<Vec<_>>(),
+            ["BoardCursor", "BoardCustom", "BoardDecision", "BoardDetail", "BoardDone", "BoardNote", "BoardQuestion", "BoardSection", "BoardTodo", "BoardTurn", "TreeCursor", "TreePicked"],
+            "엔진에서 뺀 이름표"
+        );
     }
 
     #[test]

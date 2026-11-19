@@ -7,7 +7,7 @@
 //! 아이콘 뒤에는 늘 빈칸을 둔다 (글꼴에 따라 글리프가 한 칸보다 조금 넓게 그려져도 다음 글자를 덮지 않게).
 //! 도구 종류 아이콘(`ToolKindRead` …, 없는 종류는 `ToolKindOther`)은 세트가 정했을 때만 상태 아이콘 뒤에 붙는다 (plain에는 없다).
 //! 커서 ❯, 블록 막대 ▌, 구분선, 표·코드 틀, 생각 블록 ▸ ▾, 계획 항목은 세트와 상관없다.
-//! 부품 플러그인의 아이콘은 그 플러그인 것이다: 세트가 부품 아이콘 이름도 받아(트리의 `FolderOpen`·`FolderClosed`·`Picked`) 플러그인이
+//! 부품 플러그인의 아이콘은 그 플러그인 것이다: 세트가 부품 아이콘 이름도 받아(트리의 `FolderOpen`·`FolderClosed`·`Picked`, 보드의 `BoardDecision` 등) 플러그인이
 //! `porchr.icons.get(이름, 기본값)`으로 읽는다. 옮기는 동안의 내장 부품(보드·알림)은 여기 이름을 쓴다
 //!
 //! **도는 아이콘** (에이전트 줄의 턴 진행, 트리·고르기 창의 도는 세션): 모든 세트가 Claude Code와 같은 글리프 애니메이션
@@ -67,14 +67,6 @@ pub enum Icon {
     AutoWaiting,
     AutoContinued,
     AutoStopped,
-    /// 맥락 보드 항목 (단계 5-2): 결정, 정할 것, 할 일, 끝난 것(할 일·정할 것), 메모
-    BoardDecision,
-    BoardQuestion,
-    BoardTodo,
-    BoardDone,
-    BoardNote,
-    /// 사용자 칸의 항목 (ADR-0021)
-    BoardCustom,
     /// 알림 창 제목 (주의·오류. plain에는 없다)
     NotifyWarn,
     NotifyError,
@@ -105,12 +97,6 @@ const NAMES: &[(&str, Icon)] = &[
     ("AutoWaiting", Icon::AutoWaiting),
     ("AutoContinued", Icon::AutoContinued),
     ("AutoStopped", Icon::AutoStopped),
-    ("BoardDecision", Icon::BoardDecision),
-    ("BoardQuestion", Icon::BoardQuestion),
-    ("BoardTodo", Icon::BoardTodo),
-    ("BoardDone", Icon::BoardDone),
-    ("BoardNote", Icon::BoardNote),
-    ("BoardCustom", Icon::BoardCustom),
     ("NotifyWarn", Icon::NotifyWarn),
     ("NotifyError", Icon::NotifyError),
 ];
@@ -177,12 +163,6 @@ impl Icon {
             Icon::AutoWaiting => "⏸",
             Icon::AutoContinued => "▶",
             Icon::AutoStopped => "■",
-            Icon::BoardDecision => "◆",
-            Icon::BoardQuestion => "?",
-            Icon::BoardTodo => "○",
-            Icon::BoardDone => "✓",
-            Icon::BoardNote => "·",
-            Icon::BoardCustom => "▪",
             Icon::NotifyWarn | Icon::NotifyError => "",
         }
     }
@@ -389,12 +369,6 @@ mod tests {
         Icon::Subs,
         Icon::Forked,
         Icon::Adopted,
-        Icon::BoardDecision,
-        Icon::BoardQuestion,
-        Icon::BoardTodo,
-        Icon::BoardDone,
-        Icon::BoardNote,
-        Icon::BoardCustom,
     ];
 
     #[test]

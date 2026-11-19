@@ -195,9 +195,6 @@ keymap.tree_scope_main:
 keymap.board_toggle:
   en: "Context board"
   ko: "맥락 보드"
-keymap.board_add_block:
-  en: "Add this block to the board"
-  ko: "지금 블록을 보드에"
 keymap.board_down:
   en: "Down"
   ko: "아래"
@@ -210,48 +207,18 @@ keymap.board_first:
 keymap.board_last:
   en: "Bottom"
   ko: "맨 아래"
-keymap.board_prev_section:
-  en: "Previous section"
-  ko: "앞 칸"
-keymap.board_next_section:
-  en: "Next section"
-  ko: "다음 칸"
 keymap.board_open:
   en: "Go to original message · toggle section"
   ko: "원래 메시지로 · 칸 접기/펴기"
-keymap.board_preview:
-  en: "Preview (moves only the conversation)"
-  ko: "미리 보기 (대화 창만 옮긴다)"
-keymap.board_add:
-  en: "Add (to this section)"
-  ko: "더하기 (이 칸에)"
-keymap.board_edit:
-  en: "Edit"
-  ko: "고치기"
-keymap.board_done:
-  en: "Mark done"
-  ko: "끝 표시"
 keymap.board_delete:
   en: "Delete"
   ko: "지우기"
-keymap.board_fold:
-  en: "Toggle section"
-  ko: "칸 접기/펴기"
 keymap.board_half_down:
   en: "Half page down"
   ko: "반 화면 아래"
 keymap.board_half_up:
   en: "Half page up"
   ko: "반 화면 위"
-keymap.board_section_add:
-  en: "Add section (this session)"
-  ko: "칸 더하기 (이 세션)"
-keymap.board_info:
-  en: "Section·item info"
-  ko: "칸·항목 정보"
-keymap.board_copy_prev:
-  en: "Copy items from the session before (/clear, fork, previous step)"
-  ko: "앞 세션(/clear 앞·fork 앞·앞 단계)에서 항목 가져오기"
 keymap.session_delete:
   en: "Delete session"
   ko: "세션 지우기"

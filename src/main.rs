@@ -478,7 +478,6 @@ async fn run(
                             || app.state.search_all.paste(&text, std::time::Instant::now())
                             || app.state.folder_paste(&text)
                             || app.state.adopt_paste(&text)
-                            || app.state.board_edit_paste(&text)
                             || app.state.rename_paste(&text);
                         if taken {
                         } else if let Some(effects) = app.prompt_paste(&text) {

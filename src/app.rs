@@ -589,7 +589,8 @@ impl App {
             Ok(_) => {}
             Err(e) => {
                 let msg = t!("app.board_read_failed", error = format!("{e:#}")).into_owned();
-                if self.state.board_pane.open {
+                // 보드 창(화면 플러그인)이 열려 있으면 알린다 (닫혀 있으면 열 때 창에 보인다)
+                if self.state.panels.borrow().win(crate::wins::WinName::BOARD).is_some() {
                     self.state.error(msg.clone());
                 }
                 self.state.board_err = Some(msg);
@@ -907,17 +908,8 @@ impl App {
             Effect::BoardAdd { kind, text, detail, seq, cb } => {
                 let params = BoardAddParams { session_id: sid, kind, text, detail, seq, tool_call_id: None, by: Some(CLIENT_NAME.into()), launch_id: None };
                 match self.client.call_as::<_, BoardItemResult>(method::BOARD_ADD, params).await {
-                    // 플러그인이 더했으면 더한 항목(커서를 둘 곳)을 콜백에 (보드 창 플러그인, 로드맵 UP-4)
-                    Ok(r) if cb.is_some() => self.plugin_answer(cb, true, json!({"id": r.item.id, "kind": r.item.kind.name(), "text": r.item.text})),
-                    Ok(r) => {
-                        // 더한 항목에 커서를 둔다 (보드는 뒤따라 오는 board.changed로 바뀐다)
-                        if let Some(b) = self.state.board.as_ref() {
-                            self.state.board_pane.reveal(b, &r.item.id);
-                        }
-                        if !self.state.board_visible() {
-                            self.state.notify(t!("app.board_added", section = r.item.kind.title(porchr_client::lang::current()), text = r.item.text));
-                        }
-                    }
+                    // 더한 항목(커서를 둘 곳)을 콜백에: 보드 창 플러그인이 그 항목에 커서를 두고, 보드가 안 보이면 알린다 (로드맵 UP-4)
+                    Ok(r) => self.plugin_answer(cb, true, json!({"id": r.item.id, "kind": r.item.kind.name(), "text": r.item.text})),
                     Err(e) => {
                         let m = t!("app.board_add_failed", error = format!("{e:#}")).into_owned();
                         self.state.error(m.clone());
@@ -946,7 +938,6 @@ impl App {
                 let params = BoardSectionAddParams { session_id: sid, name, desc, by: Some(CLIENT_NAME.into()) };
                 match self.client.call_as::<_, BoardSectionResult>(method::BOARD_SECTION_ADD, params).await {
                     Ok(r) => {
-                        self.state.board_pane.reveal_section(r.section.kind.clone());
                         self.state.notify(t!("app.section_added", name = r.section.title));
                         self.plugin_answer(cb, true, json!({"name": r.section.kind.name(), "title": r.section.title}));
                     }
@@ -960,10 +951,7 @@ impl App {
             Effect::BoardSectionUpdate { name, new_name, desc, cb } => {
                 let params = BoardSectionUpdateParams { session_id: sid, name, new_name, desc, by: Some(CLIENT_NAME.into()) };
                 match self.client.call_as::<_, BoardSectionResult>(method::BOARD_SECTION_UPDATE, params).await {
-                    Ok(r) => {
-                        self.state.board_pane.reveal_section(r.section.kind.clone());
-                        self.plugin_answer(cb, true, json!({"name": r.section.kind.name(), "title": r.section.title}));
-                    }
+                    Ok(r) => self.plugin_answer(cb, true, json!({"name": r.section.kind.name(), "title": r.section.title})),
                     Err(e) => {
                         let m = t!("app.section_update_failed", error = format!("{e:#}")).into_owned();
                         self.state.error(m.clone());
@@ -1028,9 +1016,9 @@ impl App {
                 let params = BoardCopyParams { session_id: sid, from_session_id: from, ids, by: Some(CLIENT_NAME.into()) };
                 match self.client.call_as::<_, BoardCopyResult>(method::BOARD_COPY, params).await {
                     Ok(r) => {
-                        // 가져온 첫 항목에 커서를 둔다 (보드는 뒤따라 오는 board.changed로 바뀐다)
-                        if let (Some(b), Some(first)) = (self.state.board.as_ref(), r.items.first()) {
-                            self.state.board_pane.reveal(b, &first.id);
+                        // 가져온 첫 항목에 커서를 둔다: 보드 플러그인의 board.show (보드는 뒤따라 오는 board.changed로 바뀐다)
+                        if let Some(first) = r.items.first() {
+                            self.state.component_calls.push(("board.show".into(), json!({ "id": first.id }), true));
                         }
                         match (r.items.len(), r.skipped.len()) {
                             (n, 0) => self.state.notify(t!("app.board_copied", n = n)),

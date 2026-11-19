@@ -224,15 +224,13 @@ pub struct UiState {
     pub picker: Option<Picker>,
     /// porchr-ui를 띄운 폴더 (`--cwd`, 실제 경로). 세션 트리 플러그인의 처음 보기 범위 (`porchr.state().launch_cwd`)
     pub launch_cwd: Option<String>,
-    /// 맥락 보드 (단계 5-2, board.rs·board_state.rs): 코어가 보낸 보드 (아직 못 읽었으면 None), 읽지 못한 까닭
+    /// 맥락 보드 (단계 5-2, board.rs·board_state.rs): 코어가 보낸 보드 (아직 못 읽었으면 None), 읽지 못한 까닭.
+    /// 보드 창은 화면 플러그인이 그린다 (로드맵 UP-4)
     pub board: Option<porchr_proto::Board>,
     pub board_err: Option<String>,
-    /// 보드 창 (오른쪽, 좁으면 떠 있는 창). 세션을 바꿔도 열림·폭·접은 칸은 그대로 간다
-    pub board_pane: crate::board::BoardPane,
-    /// 보드에서 왼쪽(Ctrl+h)으로 나갈 때 돌아갈 창
-    pub(crate) board_return: WinName,
-    /// 보드 더하기·고치기 창 (열려 있으면 모든 키를 먼저 받는다)
-    pub board_edit: Option<crate::board::BoardEdit>,
+    /// 엔진이 부를 화면 플러그인의 부품 동작 (이름, 인자, 없으면 알리지 않는다): 세션 찾기의 보드 항목·가져온 첫 항목 → `board.show{id}`.
+    /// 플러그인 호스트가 다음 고리(`fire_ui`)에서 부른다 (로드맵 UP-4)
+    pub component_calls: Vec<(String, serde_json::Value, bool)>,
     /// 세션 이름 바꾸기 창 (로드맵 U-a, session_edit.rs)
     pub rename: Option<crate::session_edit::RenameEdit>,
     /// 코어의 세션 폴더들이 있는 곳 (세션 정보 창이 보인다). app이 정한다
@@ -407,9 +405,7 @@ impl UiState {
             picker: None,
             board: None,
             board_err: None,
-            board_pane: Default::default(),
-            board_return: WinName::INPUT,
-            board_edit: None,
+            component_calls: vec![],
             rename: None,
             sessions_dir: None,
             peek: None,
@@ -479,7 +475,8 @@ impl UiState {
 
     /// 터미널 커서 모양: 찾기 줄에 치는 동안은 막대 (nvim 명령줄과 같다)
     pub fn shown_cursor(&self) -> CursorShape {
-        if self.cmdline.is_some() || self.board_edit.is_some() || self.rename.is_some() {
+        // 글 받는 줄이 있는 플러그인 창(보드 더하기 창, 고르기 창의 거르기 칸)에 있을 때도 (옛 내장 글 칸과 같다, 로드맵 UP-4)
+        if self.cmdline.is_some() || self.rename.is_some() || self.panels.borrow().win(self.focus).is_some_and(|w| w.prompt.is_some()) {
             CursorShape::Bar
         } else {
             self.cursor_shape
@@ -504,11 +501,6 @@ impl UiState {
     /// 입력창의 보이는 곳 (테두리 안 줄 수, 맨 위 줄)
     pub fn input_view(&self) -> crate::wins::WinView {
         self.wins.view(WinName::INPUT)
-    }
-
-    /// 마지막으로 그린 화면 폭. 아직 그리지 않았으면 아주 넓게 친다 (곁 창이 붙는다)
-    pub fn screen_width(&self) -> u16 {
-        if self.wins.screen.width == 0 { u16::MAX } else { self.wins.screen.width }
     }
 
     /// 입력창 맨 위 화면 줄을 정한다 (vim `scrolloff`): 커서 위·아래에 늘 몇 줄을 남기고, 끝에서는 빈 줄 없이 채운다.
@@ -831,8 +823,8 @@ impl UiState {
         st.transcript.status.state = Some(info.state);
         st.sessions = std::mem::take(&mut self.sessions);
         st.launch_cwd = self.launch_cwd.clone();
-        // 보드 창(열림·폭·접은 칸)은 그대로, 보드 내용은 새 세션 것을 코어에서 읽는다 (app.rs)
-        st.board_pane = std::mem::take(&mut self.board_pane);
+        // 보드 창(화면 플러그인)은 그대로, 보드 내용은 새 세션 것을 코어에서 읽는다 (app.rs). 부를 부품 동작도 가져간다
+        st.component_calls = std::mem::take(&mut self.component_calls);
         // 창 저장소(자리·폭)는 그대로, 대화 창·입력창의 맨 위 줄은 새 세션의 글로 다시 (트리·보드는 세션과 상관없어 그대로)
         st.wins = std::mem::take(&mut self.wins);
         st.panels = self.panels.clone();
@@ -856,12 +848,8 @@ impl UiState {
         if !st.input_shown {
             st.focus = WinName::TRANSCRIPT;
         }
-        if self.focus == WinName::BOARD && st.board_pane.open {
-            st.board_return = st.focus;
-            st.focus = WinName::BOARD;
-        }
-        // 플러그인의 Lua 창에 있었으면 그 창에 남는다 (저장소는 세션을 바꿔도 같다, 검토 R4). 세션 트리(화면 플러그인)에서 ]b·지우기 등으로
-        // 바꿨으면 트리에 남는다
+        // 플러그인의 Lua 창에 있었으면 그 창에 남는다 (저장소는 세션을 바꿔도 같다, 검토 R4). 세션 트리·맥락 보드(화면 플러그인)에서 ]b·지우기
+        // 등으로 바꿨으면 그 창에 남는다
         if !self.focus.is_builtin() && st.panels.borrow().focus_ok(self.focus) {
             st.focus = self.focus;
         }
@@ -906,7 +894,6 @@ impl UiState {
         self.setup.open
             || self.cmdline.is_some()
             || self.search_all.open
-            || self.board_edit.is_some()
             || self.rename.is_some()
             || self.confirm.is_some()
             || self.list.is_some()
@@ -915,7 +902,7 @@ impl UiState {
             || self.picker.is_some()
     }
 
-    /// 마우스 휠: 대화 창·트리·보드 (Lua 창은 플러그인 호스트가). 대화 창은 본문 버퍼면 세 줄, 내장 키맵이면 블록 하나
+    /// 마우스 휠: 대화 창 (트리·보드 같은 Lua 창은 플러그인 호스트가). 본문 버퍼면 세 줄, 내장 키맵이면 블록 하나
     pub fn wheel(&mut self, win: WinName, down: bool) {
         match win {
             WinName::TRANSCRIPT if self.vi_normal => {
@@ -924,9 +911,6 @@ impl UiState {
             }
             WinName::TRANSCRIPT => {
                 let _ = self.handle(if down { Action::BlockNext } else { Action::BlockPrev });
-            }
-            WinName::BOARD => {
-                let _ = self.handle_n(if down { Action::BoardDown } else { Action::BoardUp }, Some(3));
             }
             _ => {}
         }
@@ -951,9 +935,6 @@ impl UiState {
                 // 세션 id 줄 (로드맵 T10): 그 세션으로. 지금 세션이면 창만 닫는다 (고르기 창과 같다)
                 crate::search_all::KeyOut::Session(id) => (id != self.session_id).then_some(Effect::SwitchSession(id)).into_iter().collect(),
             });
-        }
-        if let Some(effects) = self.board_edit_key(key) {
-            return Some(effects);
         }
         if let Some(e) = self.rename.as_mut() {
             return Some(match e.key(key) {
@@ -1422,7 +1403,6 @@ impl UiState {
     /// 돌아가려는 창이 지금 없으면 대화 창 (트리를 닫았거나, 입력창을 껐거나, 답 창이 없어졌을 때)
     pub(crate) fn usable(&self, f: WinName) -> WinName {
         match f {
-            WinName::BOARD if !self.board_pane.open => WinName::TRANSCRIPT,
             WinName::INPUT if !self.input_shown => WinName::TRANSCRIPT,
             WinName::PERMISSION if self.transcript.pending.is_empty() => WinName::TRANSCRIPT,
             // 플러그인의 Lua 창: 닫혔거나 숨었거나 포커스를 받지 않으면
@@ -1681,16 +1661,6 @@ impl UiState {
                     self.body.enter(view.height, so);
                     self.selected = self.body.item_of(self.body.cursor());
                 }
-            }
-        }
-        if f == WinName::BOARD && self.focus != WinName::BOARD {
-            self.board_return = self.focus;
-            self.board_pane.open = true;
-        }
-        if f != WinName::BOARD && self.focus == WinName::BOARD {
-            // 떠 있는 보드는 나가면 닫는다. 미리 보기는 남는다 (보드를 보며 입력창에 쓸 때 대화 창이 그 블록에 있게)
-            if self.board_floating() {
-                self.board_pane.open = false;
             }
         }
         self.focus = f;
@@ -2002,27 +1972,6 @@ impl UiState {
             Action::SearchSessions => self.search_all.open(None, &self.cwd, Instant::now()),
             Action::SearchSessionsWord => self.search_all_word(),
             Action::WinCursorDown | Action::WinCursorUp | Action::WinCursorFirst | Action::WinCursorLast | Action::WinCursorHalfDown | Action::WinCursorHalfUp => self.panel_cursor(a, count),
-            // 맥락 보드 (board_state.rs). 보드 안 동작은 보드에 있을 때만 먹는다
-            Action::BoardToggle
-            | Action::BoardAddBlock
-            | Action::BoardDown
-            | Action::BoardUp
-            | Action::BoardFirst
-            | Action::BoardLast
-            | Action::BoardPrevSection
-            | Action::BoardNextSection
-            | Action::BoardOpen
-            | Action::BoardPreview
-            | Action::BoardAdd
-            | Action::BoardEdit
-            | Action::BoardDone
-            | Action::BoardDelete
-            | Action::BoardFold
-            | Action::BoardHalfDown
-            | Action::BoardHalfUp
-            | Action::BoardSectionAdd
-            | Action::BoardInfo
-            | Action::BoardCopyPrev => return self.board_action(a, count),
             Action::SessionDelete => self.confirm_delete(vec![self.session_id.clone()]),
             Action::SessionRename => self.open_rename(&self.session_id.clone()),
             Action::SessionInfo => self.open_session_info(),

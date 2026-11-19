@@ -24,7 +24,7 @@
 //!   `{ gap = n, when_min, when_shown = 이름|{이름…} }`, 크기 `size`(칸 | "N%" | "content")·`min`·`max`(하나나 여럿: 큰 것까지)·`grow`·
 //!   `float_if`(붙이지 않고 떠 있는 창, 포커스가 있을 때만 보인다)·`pad_top`. 마지막으로 부른 것이 이긴다. 함수는 화면 크기가 바뀔 때,
 //!   Lua 창이 열리고 닫히고 숨을 때, `refresh()` 때만 부르고 나무를 크기로 푸는 것은 고리마다. 오류면 알리고 내장 기본 배치로.
-//!   없으면 엔진의 내장 기본 배치 (지금 화면 그대로, 엔진 창 `transcript`·`input`과 내장 부품 창 `tree` `board` `permission` `progress`
+//!   없으면 엔진의 내장 기본 배치 (엔진 창 `transcript`·`input`과 내장 부품 창 `permission` `progress`
 //!   `tasks` `header` `footer`)
 //! - **거르기 `porchr.fuzzy.filter(items, query, { key = "text" })`**: 엔진의 슬래시 명령 거르기 (앞부분 → 가운데 → 띄엄띄엄)
 //! - **창 이름은 아무 이름이나**: 창 전용 키맵 `win`, `mode.define{focus}`, `on_ui("focus")`의 값, `porchr.state().focus`가 모두 같은 창 이름
@@ -92,6 +92,9 @@
 //! - **보드 읽기**: `porchr.board_sections()` → `{ kind, title, desc, source = "builtin"|"config"|"session" }` (기본 넷 → 설정 칸 → 세션 칸,
 //!   칸이 없는 항목의 칸은 뒤에), `porchr.state().board_error`(보드를 읽지 못한 까닭), `on_ui("board")`는 그 글이 바뀌어도.
 //!   `porchr.transcript.turn_of(seq)`는 아직 받지 않은 seq면 0, `porchr.transcript.jump(seq, session?)`는 다른 세션이면 그 세션의 그 메시지로
+//! - `on_ui("scroll", {win, top})`: Lua 창의 맨 위 줄이 바뀌었다 (nvim WinScrolled: 휠·`reveal`, 처음 열 때는 알리지 않는다). 커서를 스스로 갖는
+//!   창(`cursor = "plugin"`)이 휠로 넘긴 뒤 커서를 보이는 곳 안으로 옮기는 데 쓴다
+//! - 글 받는 줄이 있는 창에 포커스가 있으면 터미널 커서는 막대 (찾기 줄·이름 창과 같다)
 //! - 지난 이벤트를 다시 받는 동안에도 `on_ui`의 `sessions`·`session`·`resize`·`win`·`cursor`는 부른다 (`mode`·`focus`만 끝난 뒤 한 번).
 //!   `porchr.win.get_view`에 `floating`(마지막 배치에서 떠 있는 창이었나)·`placed`, `porchr.state().clipboard`(레지스터가 시스템 클립보드에도 가나)
 //! - **세션 트리는 화면 플러그인의 Lua 창 "tree"**: 엔진에는 트리가 없다 (내장 기본 배치에도 없다, 트리 동작·옵션·이름표 `TreeCursor`·`TreePicked`·
@@ -109,7 +112,8 @@
 //! - `porchr.opt.hintline` (기본 true): false면 바닥 안내 줄을 그리지 않는다 (키 안내는 which-key 창과 키맵 목록이 맡는다)
 //! - (로드맵 UP-3부터) `porchr.opt.tree_width`·`tree_open`·`tree_scope`는 엔진 옵션이 아니라 화면 묶음 porchr-code의 tree 플러그인 옵션이다
 //!   (이름·기본값·뜻은 그대로: 32(16~80) / false / "under"|"all")
-//! - `porchr.opt.board_width` (기본 36, 24~80), `porchr.opt.board_open` (기본 false: true면 처음 띄울 때 맥락 보드를 열어 둔다)
+//! - (로드맵 UP-4부터) `porchr.opt.board_width`·`board_open`은 엔진 옵션이 아니라 화면 묶음 porchr-code의 board 플러그인 옵션이다
+//!   (이름·기본값·뜻은 그대로: 36(24~80) / false)
 //! - `porchr.opt.transcript_padding_top` (기본 1, 0~3, 0이면 여백 없음. 2026-11-14 사용자 결정으로 0에서 1로): 대화 창 맨 위 빈 줄 수. 세션 트리·맥락 보드는 그대로 위 끝까지 닿는다.
 //!   대화 창이 3줄보다 낮아지면 여백을 줄인다. 대화 칸 오른쪽 위 알림 창도 같이 내려온다 (porchr-ui#1)
 //! - `porchr.opt.hide_tools` (기본 false): true면 처음 띄울 때 끝난 도구 블록을 숨긴 채로 시작한다 (`transcript.toggle_tools`, porchr#9).
@@ -278,27 +282,16 @@
 //!   로드맵 P4-2b (ADR-0035): `subs.jump`(지금 main의 도는 sub로: main이면 첫 sub, 도는 sub면 다음 sub, 끝이면 main. 입력창 밑 도는 sub 줄과
 //!   같은 목록: 턴 중이거나 우편함에 전할 글이 있는 sub). 받은 글·끝 보고 줄과 조율 도구 블록(가리키는 세션이 하나)의 `block.toggle`은 그 세션으로
 //!   트리 안 동작은 트리에 있을 때만 먹는다. state 표 `focus`에 "tree" (UP-3에서 `tree_open`·`tree_selected`는 없앴다: `porchr.win.get("tree")`)
-//! - **맥락 보드** (단계 5-2, board.rs·board_state.rs, ADR-0020, `context-board.md` 9장): 오른쪽 위아래 끝까지 (트리 + 보드 + 대화 60칸이
-//!   안 들어가면 오른쪽에 떠 있는 창, 나가면 닫힌다). 보드 내용은 코어의 `board.md`이고 `board.changed`로 바로 바뀐다.
-//!   - `board.toggle`(열면 보드로, 열려 있으면 닫기), `board.add_block`(대화 창의 지금 블록, visual이면 고른 글을 미리 채운 더하기 창.
-//!     원래 메시지는 그 블록의 첫 이벤트. 플러그인이 visual을 끝낸다)
-//!   - 보드 안 동작 (보드에 있을 때만): `board.down`·`board.up`·`board.first`·`board.last`·`board.prev_section`·`board.next_section`
-//!     (숫자 접두), `board.open`(항목이면 원래 메시지로: 대화 창의 그 블록 처음, 뛰기 전 자리는 마크 `'`. 칸 제목이면 접기·펴기),
-//!     `board.preview`(대화 창만 그 블록으로 옮기고 보드에 남는다. 입력창으로 가도 남고, 대화 창에 들어가면 그 블록으로),
-//!     `board.add`(커서 칸에), `board.edit`, `board.done`(할 일·정할 것), `board.delete`(확인 창), `board.fold`(커서 칸 접기·펴기),
-//!     `board.half_down`·`board.half_up`(반 화면: 보이는 곳과 커서를 같이)
-//!   - **사용자 칸 (ADR-0021):** 칸은 기본 넷 → 설정 칸(설정 파일 `[board] sections`, 모든 세션) → 세션 칸(board.md 제목, 이 세션만).
-//!     `board.section_add`(이 세션에 칸 더하기 창: 첫 줄 이름, 다음 줄 설명), 세션 칸 제목에서 `board.edit`(이름·설명)·`board.delete`
-//!     (칸 지우기, 항목은 메모로). 기본·설정 칸 제목에서는 알리기만. `board.info`(칸의 출처·설명, 항목의 id·원래 메시지).
-//!     사용자 칸의 항목은 `board.done`을 쓸 수 있다. 더하기·고치기 창의 Tab은 사용자 칸까지 돈다
+//! - **맥락 보드** (단계 5-2, ADR-0020): 로드맵 UP-4부터 보드 창·더하기/고치기 창은 화면 묶음 porchr-code의 board 플러그인이 그리고
+//!   `board.*` 동작(`board.toggle`·`board.add_block`·보드 안 동작·`board.section_add`·`board.info`·`board.copy_prev`, 이름·뜻은 그대로)도
+//!   그 플러그인이 등록한다. 내장 키맵의 Ctrl+P·보드 안 화살표가 누를 때 그것을 부른다. 엔진에 남은 것은 보드 데이터 동작·보드 읽기(UP-4에서
+//!   더한 것, 위)와 지우기 확인 창·가져오기 목록 창(그 창들이 플러그인으로 갈 때까지).
 //!   - 대화 창은 맨 아래가 아닌 곳을 보이고 있었으면(보드의 Enter·`p` 뒤, 대화 창에서 위로 간 뒤) 입력창으로 가도 그 자리를 지킨다.
 //!     보내면(`prompt.submit`) 다시 맨 아래를 따라간다
-//!   - 더하기·고치기 창은 porchr-ui가 받는다 (키맵을 보지 않는다): 첫 줄이 글, Alt·Shift+Enter로 다음 줄부터 자세히, Tab·Shift+Tab 칸,
-//!     Enter 저장, Esc·Ctrl+C 그만. 창 이동 Ctrl+h는 보드에서 대화 쪽으로, 대화 쪽에서 Ctrl+l은 보드로 (보드의 위·아래·오른쪽은 tmux 패인)
-//!   - state 표: `focus`에 "board", `board_open`, `board_count`(못 읽었으면 nil). `porchr.board()`: 항목 목록
+//!   - state 표: `focus`에 "board", `board_count`(못 읽었으면 nil), `board_error`. `porchr.board()`: 항목 목록
 //!     (읽기만, `{id, kind = "decision"|"question"|"todo"|"note"|사용자 칸 이름, text, detail, done, seq, seq_session}`.
 //!     `seq_session`이 있으면 `seq`는 그 세션의 이벤트다: `/clear` 앞 세션에서 가져온 항목, ADR-0033)
-//!   - 이름표: `BoardSection` `BoardDecision` `BoardQuestion` `BoardTodo` `BoardNote` `BoardCustom` `BoardDone` `BoardDetail` `BoardTurn` `BoardCursor` `BoardTool`
+//!   - 엔진 이름표: `BoardTool`(대화 창의 보드 도구 한 줄). 보드 창의 이름표(`BoardSection` 등)는 board 플러그인이 정한다
 //! - **세션 찾기** (단계 6-2, search_all.rs, ADR-0026): 세션을 넘어 코어 색인(`search.query`)에서 찾는 가운데 창.
 //!   `search.sessions`(연다. 지난 말·결과가 그대로), `search.sessions_word`(대화 창 글자 커서·입력창의 커서 낱말, visual이면 고른 글로
 //!   연다. 빈칸이 든 고른 글은 `"…"`로 묶어 한 말로. 낱말이 없으면 지난 말 그대로. 플러그인이 visual을 끝낸다). 창은 porchr-ui가 받는다 (키맵을 보지 않는다): 글자는 입력 줄, 0.15초 멈추면 찾는다,
@@ -415,6 +408,9 @@ struct Mapping {
 
 #[derive(Default)]
 struct Registry {
+    /// `porchr.transcript.turn_of(seq)`가 쓰는 턴을 여는 블록의 seq와 마지막 seq (push_state가 블록이 바뀌었을 때만 적는다: Lua 표를
+    /// 부를 때마다 풀지 않게, 보드 항목이 많을 때 그리기마다 부른다. 로드맵 UP-4)
+    turns: (Vec<u64>, u64),
     modes: Vec<ModeDef>,
     maps: Vec<Mapping>,
     /// which-key 묶음 이름 (앞 키들, 이름)
@@ -633,9 +629,6 @@ pub struct PluginHost {
     normal_after_submit: bool,
     shiftwidth: usize,
     agentline_broken: bool,
-    /// `porchr.opt.board_width`, `porchr.opt.board_open` (맥락 보드, 처음 한 번만 연다)
-    board_width: u16,
-    board_open: bool,
     /// `porchr.opt.transcript_padding_top` (대화 창 위 여백)
     transcript_pad_top: u16,
     /// `porchr.opt.hide_tools` (처음 띄울 때 끝난 도구 블록을 숨긴다, porchr#9)
@@ -650,13 +643,17 @@ pub struct PluginHost {
     ui_session: Option<String>,
     ui_wins: HashMap<WinName, (usize, usize)>,
     ui_cursors: HashMap<WinName, usize>,
+    /// `on_ui("scroll")`에 마지막으로 알린 Lua 창마다 맨 위 줄 (로드맵 UP-4)
+    ui_tops: HashMap<WinName, usize>,
     /// `on_ui("sessions")`·`on_ui("board")`에 마지막으로 알린 세션 목록·보드의 지문
     ui_sessions: Option<u64>,
     ui_board: Option<u64>,
-    /// `porchr._turns`(턴을 여는 블록의 seq)를 만든 때의 (블록 수, 마지막 seq)
+    /// 턴을 여는 블록의 seq(`Registry::turns`)를 적은 때의 (블록 수, 마지막 seq)
     pushed_turns: RefCell<Option<(usize, u64)>>,
     /// `porchr.sessions()`에 마지막으로 넣은 세션 목록의 지문 (바뀌었을 때만 다시 만든다: 세션이 많으면 Lua를 부를 때마다 들었다)
     pushed_sessions: RefCell<Option<u64>>,
+    /// `porchr.board()`·`board_sections()`를 만든 때의 보드 지문 (바뀌었을 때만 다시, 로드맵 UP-4)
+    pushed_board: RefCell<Option<u64>>,
     /// 읽은 플러그인 이름 (알림용)
     pub loaded: Vec<String>,
     /// `porchr.opt.theme`, `porchr.opt.icons` (main.rs가 설정 파일 다음으로 본다)
@@ -665,7 +662,7 @@ pub struct PluginHost {
 }
 
 /// `porchr.on_ui`가 받는 종류
-const UI_KINDS: &[&str] = &["mode", "focus", "win", "cursor", "resize", "session", "sessions", "board"];
+const UI_KINDS: &[&str] = &["mode", "focus", "win", "cursor", "scroll", "resize", "session", "sessions", "board"];
 
 /// 세션 하나의 표 (`porchr.sessions()`와 `porchr.fetch("sessions")`가 같은 모양, Lua식 snake_case)
 pub fn session_json(i: &porchr_proto::SessionInfo, st: &UiState) -> serde_json::Value {
@@ -860,8 +857,6 @@ impl PluginHost {
         let builtin_keys: bool = opt.get("builtin_keys").unwrap_or(true);
         let hintline: bool = opt.get("hintline").unwrap_or(true);
         let timeoutlen = Duration::from_millis(opt.get::<Option<u64>>("timeoutlen").ok().flatten().unwrap_or(TIMEOUTLEN_MS));
-        let board_width = opt.get::<Option<u16>>("board_width").ok().flatten().unwrap_or(crate::board::DEFAULT_WIDTH).clamp(24, 80);
-        let board_open: bool = opt.get("board_open").unwrap_or(false);
         let transcript_pad_top = opt.get::<Option<u16>>("transcript_padding_top").ok().flatten().unwrap_or(DEFAULT_TRANSCRIPT_PAD_TOP).clamp(0, 3);
         let hide_tools: bool = opt.get::<Option<bool>>("hide_tools").ok().flatten().unwrap_or(false);
         let mouse: bool = opt.get::<Option<bool>>("mouse").ok().flatten().unwrap_or(true);
@@ -938,8 +933,6 @@ impl PluginHost {
             normal_after_submit,
             shiftwidth,
             agentline_broken: false,
-            board_width,
-            board_open,
             transcript_pad_top,
             hide_tools,
             mouse,
@@ -949,10 +942,12 @@ impl PluginHost {
             ui_session: None,
             ui_wins: HashMap::new(),
             ui_cursors: HashMap::new(),
+            ui_tops: HashMap::new(),
             ui_sessions: None,
             ui_board: None,
             pushed_turns: RefCell::new(None),
             pushed_sessions: RefCell::new(None),
+            pushed_board: RefCell::new(None),
             loaded,
             theme,
             icons,
@@ -969,14 +964,10 @@ impl PluginHost {
         st.input.set_indent_opts(self.autoindent, self.shiftwidth);
         st.search_opts = self.search_opts;
         st.completion_opts = self.completion_opts;
-        st.board_pane.width = self.board_width;
         st.transcript_pad_top = self.transcript_pad_top;
         if !self.started {
-            // 세션을 바꿀 때마다 다시 열지 않는다 (트리·보드는 세션을 바꿔도 그대로 간다)
+            // 세션을 바꿀 때마다 다시 하지 않는다
             self.started = true;
-            if self.board_open {
-                st.board_pane.open = true;
-            }
             st.hide_tools = self.hide_tools;
         }
         // 키를 묶은 플러그인이 없으면(조작 플러그인 없이 화면 묶음만, `--no-keymap`) 안내 키·키맵 목록은 엔진의 내장 키맵 그대로
@@ -998,7 +989,8 @@ impl PluginHost {
     /// 키를 묶은 플러그인이 있나 (모드나 키맵). 없으면 키는 엔진의 내장 키맵이 그대로 받는다 (플러그인이 없을 때와 같다)
     pub fn has_keys(&self) -> bool {
         let r = self.reg.borrow();
-        !r.modes.is_empty() || !r.maps.is_empty()
+        // 창 전용 키맵만 있으면 (화면 플러그인이 제 창 안 키만 묶었다: 보드 더하기 창의 Esc·Tab, 로드맵 UP-4) 키를 묶은 플러그인이 아니다
+        !r.modes.is_empty() || r.maps.iter().any(|m| m.win.is_none())
     }
 
     /// 안내 문구의 키(`key_names`)와 키맵 목록 줄을 지금 키맵으로 맞춘다
@@ -2054,7 +2046,6 @@ impl PluginHost {
             "waiting_others": st.sessions.waiting_others(&st.session_id).len(),
             "session_title": st.sessions.get(&st.session_id).and_then(|i| i.title.clone()),
             // 맥락 보드: 열렸나, 항목 수 (아직 읽지 못했으면 nil)
-            "board_open": st.board_pane.open,
             "board_count": st.board.as_ref().map(|b| b.items.len()),
             // 보드를 읽지 못한 까닭 (읽었거나 아직 읽는 중이면 nil, 로드맵 UP-4)
             "board_error": st.board_err,
@@ -2152,18 +2143,19 @@ impl PluginHost {
             let key = (st.transcript.items.len(), st.transcript.last_seq);
             if *self.pushed_turns.borrow() != Some(key) {
                 let starts: Vec<u64> = st.transcript.turn_starts().into_iter().filter_map(|i| st.transcript.seqs.get(i).copied()).collect();
-                if let Ok(v) = self.to_lua(&json!(starts)) {
-                    let _ = p.set("_turns", v);
-                    let _ = p.set("_last_seq", st.transcript.last_seq);
-                    *self.pushed_turns.borrow_mut() = Some(key);
-                }
+                self.reg.borrow_mut().turns = (starts, st.transcript.last_seq);
+                *self.pushed_turns.borrow_mut() = Some(key);
             }
             // porchr.transcript.current_block(): 지금 블록 {seq, text, kind} (보드 더하기와 같은 것), 없으면 nil
             let cur = st.current_block().map(|(seq, text, i)| json!({"seq": seq, "text": text, "kind": crate::model::Transcript::kind_name(&st.transcript.items[i])}));
             if let Ok(v) = self.to_lua(&cur.unwrap_or(serde_json::Value::Null)) {
                 let _ = p.set("_current_block", v);
             }
-            // porchr.board(): 지금 세션의 맥락 보드 항목 (읽기만, 칸 순서). 플러그인 API 3에서도 같은 이름 (ADR-0039)
+            // porchr.board(): 지금 세션의 맥락 보드 항목 (읽기만, 칸 순서). 플러그인 API 3에서도 같은 이름 (ADR-0039).
+            // 보드가 바뀌었을 때만 Lua 표를 다시 만든다 (같은 표를 돌려준다: 읽기만, 로드맵 UP-4)
+            let fp = fingerprint(&st.board);
+            if *self.pushed_board.borrow() != Some(fp) {
+            *self.pushed_board.borrow_mut() = Some(fp);
             let board: Vec<serde_json::Value> = st
                 .board
                 .iter()
@@ -2186,6 +2178,7 @@ impl PluginHost {
                 .collect();
             if let Ok(v) = self.to_lua(&serde_json::Value::Array(sections)) {
                 let _ = p.set("_board_sections", v);
+            }
             }
             // porchr.commands(): 슬래시 명령 목록. 바뀌었을 때만 Lua 표를 다시 만든다 (88개쯤이고 설명이 길다)
             if self.pushed_commands.borrow().as_ref() != Some(&st.transcript.commands) {
@@ -2237,6 +2230,22 @@ impl PluginHost {
     /// (세션 목록·보는 세션·창 크기·커서는 알린다)
     pub fn fire_ui(&mut self, st: &mut UiState, screen: ratatui::layout::Rect) -> Vec<Effect> {
         let mut effects = vec![];
+        // 엔진이 부를 부품 동작 (세션 찾기의 보드 항목 → board.show 등): 화면 플러그인이 등록한 것을 인자와 함께. 없으면 알린다 (조용한 것은 빼고)
+        for (name, args, quiet) in std::mem::take(&mut st.component_calls) {
+            let found = self.reg.borrow().actions.iter().rev().find(|a| a.name == name).map(|a| a.func.clone());
+            match found {
+                Some(k) => {
+                    let args = self.to_lua(&args).unwrap_or(LuaValue::Nil);
+                    let (res, more) = self.call_lua_action(&k, None, args, st);
+                    if let Err(e) = res {
+                        st.error(t!("plugin.error", error = e));
+                    }
+                    effects.extend(more);
+                }
+                None if !quiet => st.component_missing(&name),
+                None => {}
+            }
+        }
         // 고리 한 번: 배치 함수 → 배치를 풀어 Lua 창의 크기를 적는다 → on_ui → 그리기. 핸들러가 바꾼 것(모드·포커스·창 열기·
         // 줄 채우기)도 다시 풀어 알린다. 서로 바꾸며 끝없이 돌지 않게 네 번까지
         for _ in 0..4 {
@@ -2277,19 +2286,21 @@ impl PluginHost {
             events.push(("session", json!({ "kind": "session", "from": from, "to": st.session_id })));
         }
         // Lua 창의 글 칸 크기 (처음 열림·바뀜)와 커서 줄 (처음·옮김). 닫힌 창은 잊는다
-        let (wins, cursors) = {
+        let (wins, cursors, scrolls) = {
             let p = self.panels.borrow();
-            let open: Vec<(WinName, (usize, usize), Option<usize>)> = p
+            let open: Vec<(WinName, (usize, usize), Option<usize>, usize)> = p
                 .wins()
                 .iter()
                 .filter(|w| !w.hidden)
-                .map(|w| (w.name, (w.view.width, w.view.height), (w.cfg.cursor != crate::panel::CursorMode::None).then_some(w.cursor)))
+                .map(|w| (w.name, (w.view.width, w.view.height), (w.cfg.cursor != crate::panel::CursorMode::None).then_some(w.cursor), w.view.top))
                 .collect();
-            self.ui_wins.retain(|n, _| open.iter().any(|(o, _, _)| o == n));
-            self.ui_cursors.retain(|n, _| open.iter().any(|(o, _, c)| o == n && c.is_some()));
+            self.ui_wins.retain(|n, _| open.iter().any(|(o, _, _, _)| o == n));
+            self.ui_cursors.retain(|n, _| open.iter().any(|(o, _, c, _)| o == n && c.is_some()));
+            self.ui_tops.retain(|n, _| open.iter().any(|(o, _, _, _)| o == n));
             let mut wins = vec![];
             let mut cursors = vec![];
-            for (n, sz, cur) in open {
+            let mut scrolls = vec![];
+            for (n, sz, cur, top) in open {
                 if self.ui_wins.insert(n, sz) != Some(sz) {
                     wins.push(json!({ "kind": "win", "name": n.name(), "width": sz.0, "height": sz.1 }));
                 }
@@ -2298,8 +2309,13 @@ impl PluginHost {
                         cursors.push(json!({ "kind": "cursor", "win": n.name(), "row": c }));
                     }
                 }
+                // 맨 위 줄이 바뀌었다 (nvim WinScrolled: 휠·reveal·커서 따라가기, 처음 열 때는 알리지 않는다). 커서를 스스로 갖는 창(보드)이
+                // 휠로 넘긴 뒤 커서를 보이는 곳 안으로 옮긴다
+                if self.ui_tops.insert(n, top).is_some_and(|old| old != top) {
+                    scrolls.push(json!({ "kind": "scroll", "win": n.name(), "top": top }));
+                }
             }
-            (wins, cursors)
+            (wins, cursors, scrolls)
         };
         events.extend(wins.into_iter().map(|e| ("win", e)));
         if let Some(to) = now.0.as_ref().filter(|_| !replaying && last.as_ref().map(|l| &l.0) != Some(&now.0)) {
@@ -2314,6 +2330,7 @@ impl PluginHost {
             events.push(("focus", json!({ "kind": "focus", "from": from, "to": now.1.name() })));
         }
         events.extend(cursors.into_iter().map(|e| ("cursor", e)));
+        events.extend(scrolls.into_iter().map(|e| ("scroll", e)));
         // 세션 목록·보드가 바뀌었으면 (그 이벤트를 받는 함수가 있을 때만 지문을 센다)
         let wants = |k: &str| self.reg.borrow().ui_handlers.iter().any(|(x, _)| x == k);
         if wants("sessions") {
@@ -2589,8 +2606,6 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("builtin_keys", true)?;
     opt.set("hintline", true)?;
     opt.set("timeoutlen", TIMEOUTLEN_MS)?;
-    opt.set("board_width", crate::board::DEFAULT_WIDTH)?;
-    opt.set("board_open", false)?;
     opt.set("transcript_padding_top", DEFAULT_TRANSCRIPT_PAD_TOP)?;
     opt.set("hide_tools", false)?;
     opt.set("mouse", true)?;
@@ -2948,20 +2963,20 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     // 대화 글 읽기 (로드맵 UP-2b): turn_of(seq) → 몇 번째 턴(1부터, 첫 턴 앞이거나 아직 받지 않은 seq면 0), current_block() → {seq, text, kind} | nil,
     // jump(seq, session?)·peek(seq): 그 블록으로(다른 세션이면 그 세션의 그 메시지로) / 미리 보기 (보드 창 Enter·p와 같다. 설계의 goto는 Lua 예약어라 jump)
     let transcript = lua.create_table()?;
-    transcript.set(
-        "turn_of",
-        lua.create_function(|lua, seq: u64| {
-            let p = lua.globals().get::<Table>("porchr")?;
-            if p.get::<Option<u64>>("_last_seq")?.is_some_and(|last| seq > last) {
-                return Ok(0);
-            }
-            let starts: Vec<u64> = match p.get::<LuaValue>("_turns")? {
-                LuaValue::Table(t) => t.sequence_values::<u64>().collect::<mlua::Result<_>>()?,
-                _ => vec![],
-            };
-            Ok(starts.iter().filter(|s| **s <= seq).count())
-        })?,
-    )?;
+    {
+        let reg = reg.clone();
+        transcript.set(
+            "turn_of",
+            lua.create_function(move |_, seq: u64| {
+                let r = reg.borrow();
+                let (starts, last) = &r.turns;
+                if seq > *last {
+                    return Ok(0);
+                }
+                Ok(starts.partition_point(|s| *s <= seq))
+            })?,
+        )?;
+    }
     transcript.set("current_block", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_current_block"))?)?;
     {
         let cmds = cmds.clone();
@@ -4294,7 +4309,6 @@ error('x')
         let (h, fails) = PluginHost::load_each(&[PluginSource::new("a", a), PluginSource::new("b", b)]).unwrap();
         assert_eq!(fails.len(), 1);
         assert!(h.lua.load("return keep == porchr.opt and porchr.opt.board_width == 40").eval::<bool>().unwrap(), "앞 플러그인의 표 그대로");
-        assert_eq!(h.board_width, 40);
         assert!(!h.reg.borrow().maps.iter().any(|m| m.keys == ["Z"]));
     }
 
@@ -4455,27 +4469,25 @@ error('x')
               },
               { win = "footer", size = 1 },
             },
-            { win = "board", size = math.min(o.board_width, screen.width - 20), min = 20, float_if = screen.width < o.board_width + 60 },
+            { win = "board", size = math.min(o.board_width or 36, screen.width - 20), min = 20, float_if = screen.width < (o.board_width or 36) + 60 },
           }
         end)
     "#;
 
-    /// 배치 함수 (플러그인 API 3, `porchr.layout.set`): 내장 기본 배치를 그대로 옮긴 나무는 같은 화면을 그린다 (답 창·보드·
-    /// 좁은 화면·낮은 화면), 왼쪽에 Lua 창을 더하면 그 자리에 붙는다
+    /// 배치 함수 (플러그인 API 3, `porchr.layout.set`): 내장 기본 배치를 그대로 옮긴 나무는 같은 화면을 그린다 (답 창·
+    /// 좁은 화면·낮은 화면. 보드 칸은 보드 창이 없으면 0칸), 왼쪽에 Lua 창을 더하면 그 자리에 붙는다
     #[test]
     fn layout_function_matches_builtin_and_places_lua_windows() {
         let mut h = plugin_src(BUILTIN_LIKE_LAYOUT).unwrap();
-        for (w, ht, board) in [(100u16, 30u16, false), (140, 30, true), (80, 24, true), (100, 9, true)] {
+        for (w, ht) in [(100u16, 30u16), (140, 30), (80, 24), (100, 9)] {
             let mut st = state();
-            st.board_pane.open = board;
             let mut plain = state();
-            plain.board_pane.open = board;
             let want = crate::view::screen(&mut plain, w, ht);
             h.start(&mut st);
             h.panels.borrow_mut().layout_dirty = true;
             h.fire_ui(&mut st, ratatui::layout::Rect::new(0, 0, w, ht));
             assert!(st.panels.borrow().tree.is_some(), "배치 함수가 나무를 돌려준다");
-            assert_eq!(crate::view::screen(&mut st, w, ht), want, "{w}x{ht} 보드 {board}");
+            assert_eq!(crate::view::screen(&mut st, w, ht), want, "{w}x{ht}");
         }
         // 왼쪽에 Lua 창
         let src = format!("{BUILTIN_LIKE_LAYOUT}\nlocal b = porchr.buf.create()\nporchr.buf.set_lines(b, {{ 'Lua 줄' }})\nporchr.win.open(b, {{ name = 'side', border = 'single', title = ' 곁 ' }})\n")
@@ -4591,7 +4603,7 @@ error('x')
         // 로드맵 UP-2b ⑥: 조각의 click(Lua 함수·엔진 동작 이름), 창의 on_click(ev), 휠, anim(지금 칸), link(OSC 8 칸)
         let mut h = plugin_src(r#"
             local b = porchr.buf.create()
-            local rows = { { { "[fn]", click = function(ev) FN_ROW = ev.row end }, " ", { "[board]", click = "board.toggle" } },
+            local rows = { { { "[fn]", click = function(ev) FN_ROW = ev.row end }, " ", { "[input]", click = "input.toggle" } },
                            { { "line one", data = 7 }, data = { id = "x" } },
                            { { "spin", anim = { frames = { "A", "B" }, ms = 100 } }, " ", { "site", link = "https://example.com" }, " ", { "bad", link = "file:///etc" } } }
             for i = 1, 20 do rows[#rows + 1] = "row " .. i end
@@ -4620,10 +4632,10 @@ error('x')
         h.mouse_click(&mut st, win, x + 1, y);
         assert_eq!(h.lua.globals().get::<i64>("FN_ROW").unwrap(), 0, "Lua 함수 버튼 (ev.row는 0부터)");
         assert!(h.lua.globals().get::<Option<String>>("ON_CLICK").unwrap().is_none(), "버튼이면 창 on_click은 부르지 않는다");
-        let (x, y) = find(&st, "[board]");
-        assert!(!st.board_pane.open);
+        let (x, y) = find(&st, "[input]");
+        assert!(st.input_shown);
         h.mouse_click(&mut st, win, x, y);
-        assert!(st.board_pane.open, "엔진 동작 이름 버튼 (board.toggle)");
+        assert!(!st.input_shown, "엔진 동작 이름 버튼 (input.toggle)");
         let (x, y) = find(&st, "line one");
         h.mouse_click(&mut st, win, x + 2, y);
         assert_eq!(h.lua.globals().get::<String>("ON_CLICK").unwrap(), "clicky:1:2:x", "조각에 click이 없으면 창 on_click, data는 줄 data");
@@ -4750,9 +4762,12 @@ error('x')
             h.start(&mut st);
             press(&mut h, &mut st, "<C-t>");
             assert_eq!(h.lua.globals().get::<i64>("TREE").unwrap(), 1, "Ctrl+T는 등록한 tree.toggle ({src:?})");
-            // 등록하지 않은 동작은 엔진 것 그대로 (Ctrl+P 보드)
+            // 등록하지 않은 창 동작은 엔진 것 그대로 (Ctrl+O 세션 고르기), 등록하지 않은 부품 동작은 알리기만 (Ctrl+P 보드: 화면 플러그인의 것)
+            press(&mut h, &mut st, "<C-o>");
+            assert!(st.picker.is_some(), "등록하지 않은 동작은 엔진 동작 ({src:?})");
+            st.picker = None;
             press(&mut h, &mut st, "<C-p>");
-            assert!(st.board_pane.open, "등록하지 않은 동작은 엔진 동작 ({src:?})");
+            assert!(st.notice.as_ref().is_some_and(|(n, _)| n.contains("board.toggle")), "부품 동작은 알리기만 ({src:?}): {:?}", st.notice);
         }
     }
 
@@ -5011,7 +5026,7 @@ error('x')
         let mut h = plugin_src(r#"
             porchr.fetch("sessions", nil, function(ok) FETCHED = ok end)
             porchr.action("session.new", { cwd = "/x" }, function(ok) MADE = ok end)
-            porchr.action("board.toggle")
+            porchr.action("input.toggle")
             local b = porchr.buf.create()
             porchr.buf.set_lines(b, { { { "덮는 창", click = "permission.allow" } } })
             porchr.win.open(b, { name = "cover", float = { relative = "screen", row = 0, col = 0, width = "100%", height = "100%" }, focusable = false })
@@ -5033,7 +5048,7 @@ error('x')
         assert!(effects.iter().any(|e| matches!(e, Effect::Fetch { name, .. } if name == "sessions")), "{effects:?}");
         assert!(effects.contains(&Effect::NewSession(Some("/x".into()))), "{effects:?}");
         assert!(effects.iter().any(|e| matches!(e, Effect::PluginCallback { ok: true, .. })), "{effects:?}");
-        assert!(!st.board_pane.open, "콜백 없는 동작은 읽는 동안에는 버린다");
+        assert!(st.input_shown, "콜백 없는 동작은 읽는 동안에는 버린다");
         // R1: 답 창에 포커스가 있으면 떠 있는 Lua 창 위에 다시 그린 답 창이 마우스 목록의 맨 위
         assert!(!st.transcript.pending.is_empty(), "답을 기다리는 권한 요청이 있다");
         st.set_focus(WinName::PERMISSION);
@@ -5221,69 +5236,6 @@ error('x')
         assert!(st.keymap_rows.iter().any(|r| r.cells[0] == "내장 · 어디서나"), "키맵 목록에 내장 키도");
         press(&mut h, &mut st, "<leader>");
         assert_eq!(which_key_now(&mut h, &mut st).entries, vec![WhichEntry { key: "x".into(), label: "끝".into(), group: false }]);
-    }
-
-    #[test]
-    fn nvim_context_board_keys() {
-        use crate::board::tests::item;
-        use porchr_proto::{Board, BoardKind};
-        let mut h = nvim();
-        let mut st = state();
-        st.wins.screen.width = 140;
-        h.start(&mut st);
-        let users: Vec<usize> = st.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, crate::model::Item::User { .. })).map(|(i, _)| i).collect();
-        st.set_board(Board { items: vec![item("b1", BoardKind::Decision, "결정", false, Some(st.transcript.seqs[users[0]])), item("b2", BoardKind::Todo, "할 일", false, None)], ..Default::default() });
-        press(&mut h, &mut st, "<leader>mm");
-        assert_eq!(st.focus, WinName::BOARD, "<leader>mm 열면 보드로");
-        let rows = |st: &UiState| st.board_pane.cursor_index(&st.board_pane.rows(st.board.as_ref().unwrap()));
-        press(&mut h, &mut st, "j");
-        assert_eq!(rows(&st), 1, "보드에서 j는 보드 줄 (블록이 아니다)");
-        press(&mut h, &mut st, "G");
-        assert_eq!(rows(&st), 5, "G 맨 아래 (칸 넷 + 항목 둘, 끝은 빈 메모 칸 제목)");
-        press(&mut h, &mut st, "{");
-        assert_eq!(rows(&st), 3, "{{ 칸 제목이면 앞 칸 제목");
-        press(&mut h, &mut st, "gg<C-d>");
-        assert_eq!(rows(&st), 5, "Ctrl+d 반 화면 아래 (그린 적이 없으면 다섯 줄, 끝에서 멈춘다)");
-        press(&mut h, &mut st, "<C-u>");
-        assert_eq!(rows(&st), 0, "Ctrl+u 반 화면 위 (보드에서는 대화 창의 반 화면이 아니다)");
-        press(&mut h, &mut st, "G{");
-        press(&mut h, &mut st, "j");
-        assert_eq!(press(&mut h, &mut st, "x"), vec![Effect::BoardUpdate { id: "b2".into(), kind: None, text: None, detail: None, done: Some(true), cb: None }]);
-        assert!(press(&mut h, &mut st, "d").is_empty() && st.confirm.is_some(), "d 확인 창");
-        assert_eq!(press(&mut h, &mut st, "y"), vec![Effect::BoardRemove("b2".into())]);
-        // a: 더하기 창은 키맵보다 먼저 받는다 (j도 글자다). 한글 그대로
-        press(&mut h, &mut st, "a");
-        assert!(st.board_edit.is_some());
-        press(&mut h, &mut st, "jk");
-        for c in "한글".chars() {
-            st.board_edit_key(&KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
-        }
-        assert_eq!(press(&mut h, &mut st, "<CR>"), vec![Effect::BoardAdd { kind: BoardKind::Todo, text: "jk한글".into(), detail: None, seq: None, cb: None }]);
-        assert_eq!(st.mode_label.as_deref(), Some("NORMAL"), "a는 INSERT로 가지 않는다");
-        // ? 이 창의 키
-        press(&mut h, &mut st, "?");
-        assert!(st.list.as_ref().is_some_and(|l| l.title.contains("맥락 보드 키") && l.rows.iter().any(|r| r.cells[1].contains("원래 메시지로"))));
-        assert_eq!(st.list.as_ref().and_then(|l| l.rows.last()).map(|r| r.cells[1].as_str()), Some("모든 키 보기"), "보드 도움말에는 남는다");
-        press(&mut h, &mut st, "<Esc>");
-        // Enter: 원래 메시지로 (대화 창의 그 블록), Ctrl+l로 다시 보드
-        press(&mut h, &mut st, "gg");
-        press(&mut h, &mut st, "j");
-        press(&mut h, &mut st, "<CR>");
-        assert_eq!((st.focus, st.selected), (WinName::TRANSCRIPT, users[0]), "Enter는 원래 메시지 블록으로");
-        press(&mut h, &mut st, "<C-l>");
-        assert_eq!(st.focus, WinName::BOARD, "Ctrl+l 보드로");
-        press(&mut h, &mut st, "<C-h>");
-        assert_eq!(st.focus, WinName::TRANSCRIPT, "Ctrl+h 대화 쪽으로");
-        // Space ma: 지금 블록을 더하는 창 (원래 메시지는 그 블록). visual이면 고른 글을 넣고 NORMAL로
-        press(&mut h, &mut st, "<leader>ma");
-        let e = st.board_edit.take().expect("<leader>ma 더하기 창");
-        assert_eq!(e.target, crate::board::EditTarget::Add { seq: Some(st.transcript.seqs[st.selected]) });
-        press(&mut h, &mut st, "q");
-        assert!(st.board_pane.open, "보드 밖의 q는 보드를 닫지 않는다");
-        press(&mut h, &mut st, "<leader>mm");
-        assert!(!st.board_pane.open, "다른 창에서 Space mm은 닫기");
-        let snap = { h.push_state(&st); h.lua.load("local s = porchr.state() return tostring(s.board_open) .. ' ' .. tostring(s.board_count) .. ' ' .. porchr.board()[1].kind").eval::<String>().unwrap() };
-        assert_eq!(snap, "false 2 decision", "state 표와 porchr.board()");
     }
 
     #[test]
@@ -6012,3 +5964,7 @@ error('x')
 #[cfg(test)]
 #[path = "code_tree_tests.rs"]
 mod code_tree_tests;
+
+#[cfg(test)]
+#[path = "code_board_tests.rs"]
+mod code_board_tests;
