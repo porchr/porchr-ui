@@ -67,6 +67,17 @@
 //! - **매니페스트·찾기** (discover.rs): `kind = "keymap" | "screen" | "theme"`, `style`. 조작 플러그인은 하나만, 화면 묶음
 //!   (`porchr-bundle.toml`, `--screen`·`PORCHR_SCREEN_DIR`·`[ui] disable`), `--no-keymap`. 폴더 플러그인의 `lua/?.lua`·`lua/?/init.lua`를 `require`로
 //!
+//! 로드맵 UP-3에서 더한 것 (API 3 그대로, 세션 트리를 화면 묶음 porchr-code의 tree 플러그인으로 옮기며):
+//! - **내장 키맵도 등록한 동작을 먼저 찾는다**: 키를 묶은 플러그인이 없는 호스트(`--no-keymap`)의 키와 플러그인이 묶지 않은 키도
+//!   플러그인이 같은 이름으로 등록한 동작(부품 동작)을 엔진 동작보다 먼저 부른다 (Ctrl+T가 화면 플러그인의 `tree.toggle`)
+//! - **인자를 받는 엔진 동작 더함**: `session.new_sub{parent, cwd?}`(sub를 주면 그 main, 폴더는 main의 폴더), `session.delete{ids}`(엔진의
+//!   지우기 확인 창), `session.fork{id}`, `session.rename{id}`(이름 바꾸기 창), `session.order.move{id, with}`, `folder.order.move{cwd, with}`.
+//!   꼭 있어야 하는 인자가 없거나 모양이 틀리면 바로 Lua 오류
+//! - `porchr.keymap.lookup(동작 이름)` → 그 동작에 묶인 키의 보이는 이름 ("Enter", "Space aa") | nil (플러그인 키맵에서 처음 묶은 것, 없으면 내장 키맵)
+//! - `porchr.icons.get(name, 기본값?)` → 지금 세트의 글리프. 아이콘 세트는 부품 플러그인의 이름도 받는다 (이름표와 같은 꼴): 세트에 없으면
+//!   엔진 아이콘은 plain 글리프, 부품 아이콘은 기본값. 도는 아이콘(`SessionRunning`)은 지금 칸
+//! - `porchr.sessions()`는 세션 목록이 바뀌었을 때만 다시 만든다 (같은 표를 돌려준다: 읽기만)
+//!
 //! API 2부터 있던 것 (그대로):
 //! - `porchr.opt.leader` (기본 " "), `porchr.opt.hangul_keys` (기본 false: 입력을 받지 않는 모드에서 한글 자모를 QWERTY 자리로)
 //! - `porchr.opt.builtin_keys` (기본 true): false면 내장 전역 키(Ctrl+Q 등, Tab)와 대화 창 기본 키를 끈다.
@@ -414,8 +425,33 @@ struct LuaAction {
     owner: Option<usize>,
 }
 
-/// 인자를 받는 엔진 동작 (`porchr.action(name, { … })`). 옮기는 단계마다 늘린다
-const ARG_ACTIONS: &[&str] = &["session.switch", "session.new"];
+/// 인자를 받는 엔진 동작과 꼭 있어야 하는 인자 (`porchr.action(name, { … })`). 옮기는 단계마다 늘린다.
+/// 트리(로드맵 UP-3)가 쓰는 것: sub 만들기·지우기(엔진의 확인 창을 띄운다)·fork·이름 바꾸기 창·차례 옮기기
+const ARG_ACTIONS: &[(&str, &[&str])] = &[
+    ("session.switch", &["id"]),
+    ("session.new", &[]),
+    ("session.new_sub", &["parent"]),
+    ("session.delete", &["ids"]),
+    ("session.fork", &["id"]),
+    ("session.rename", &["id"]),
+    ("session.order.move", &["id", "with"]),
+    ("folder.order.move", &["cwd", "with"]),
+];
+
+/// 인자를 받는 엔진 동작인가
+fn arg_action(name: &str) -> Option<&'static [&'static str]> {
+    ARG_ACTIONS.iter().find(|(n, _)| *n == name).map(|(_, a)| *a)
+}
+
+/// 인자 검사: 꼭 있어야 하는 칸이 없거나 모양이 틀리면 그 칸 이름 (`ids`는 글의 목록, 나머지는 글)
+fn missing_arg(name: &str, args: &serde_json::Value) -> Option<&'static str> {
+    arg_action(name)?.iter().copied().find(|k| match (*k, args.get(k)) {
+        ("ids", Some(serde_json::Value::Array(v))) => !v.iter().all(|x| x.is_string()),
+        ("ids", _) => true,
+        (_, Some(v)) => !v.is_string(),
+        (_, None) => true,
+    })
+}
 /// `porchr.fetch`의 이름 (엔진이 정한다. 옮기는 단계마다 늘린다)
 pub const FETCH_NAMES: &[&str] = &["sessions"];
 
@@ -536,6 +572,8 @@ pub struct PluginHost {
     ui_board: Option<u64>,
     /// `porchr._turns`(턴을 여는 블록의 seq)를 만든 때의 (블록 수, 마지막 seq)
     pushed_turns: RefCell<Option<(usize, u64)>>,
+    /// `porchr.sessions()`에 마지막으로 넣은 세션 목록의 지문 (바뀌었을 때만 다시 만든다: 세션이 많으면 Lua를 부를 때마다 들었다)
+    pushed_sessions: RefCell<Option<u64>>,
     /// 읽은 플러그인 이름 (알림용)
     pub loaded: Vec<String>,
     /// `porchr.opt.theme`, `porchr.opt.icons` (main.rs가 설정 파일 다음으로 본다)
@@ -844,6 +882,7 @@ impl PluginHost {
             ui_sessions: None,
             ui_board: None,
             pushed_turns: RefCell::new(None),
+            pushed_sessions: RefCell::new(None),
             loaded,
             theme,
             icons,
@@ -1271,7 +1310,13 @@ impl PluginHost {
                 return effects;
             }
         }
-        let Some(mode) = self.current_mode() else { return st.handle_key(key).into_iter().collect() };
+        // 키를 묶은 플러그인이 없으면(`--no-keymap`) 내장 키맵. 그 동작도 화면 플러그인이 등록한 것을 먼저 찾는다 (`act`, 검토 R8)
+        let Some(mode) = self.current_mode() else {
+            return match st.builtin_key(key) {
+                Some(a) => self.registered(a.name(), st, None).unwrap_or_else(|| st.handle(a).into_iter().collect()),
+                None => vec![],
+            };
+        };
         let raw = key_token(key);
         let mut tok = raw.clone();
         if self.hangul_keys && !mode.input {
@@ -1708,6 +1753,12 @@ impl PluginHost {
     /// 동작 하나. `input.open`은 입력창을 열고 글을 받는 첫 모드(`input = true`)로 바꾼다.
     /// `keymap.window`는 지금 창 전용 키맵을 도움말 창으로 띄운다 (숨긴 것은 빼고)
     fn act(&mut self, a: Action, st: &mut UiState, count: Option<usize>) -> Vec<Effect> {
+        // 플러그인이 같은 이름으로 등록한 동작이 먼저 (부품 동작을 덮는다). 묶이지 않은 키의 내장 키맵도 여기로 와서
+        // 화면 플러그인의 트리·보드를 부른다 (설계 "내장 키맵도 누를 때 푼다", 검토 R8)
+        if let Some(effects) = self.registered(a.name(), st, count) {
+            self.binding_keys.clear();
+            return effects;
+        }
         let keys = std::mem::take(&mut self.binding_keys);
         if a == Action::KeymapWindow {
             st.list = Some(self.window_help(st));
@@ -1988,9 +2039,6 @@ impl PluginHost {
             })
             .collect();
         // porchr.sessions(): 세션 목록 (읽기만, 만든 순서). 플러그인 API 3에서도 같은 이름 (ADR-0039)
-        let mut list: Vec<&porchr_proto::SessionInfo> = st.sessions.list.iter().collect();
-        list.sort_by_key(|i| i.created_ts);
-        let sessions: Vec<serde_json::Value> = list.into_iter().map(|i| session_json(i, st)).collect();
         if let Ok(p) = self.lua.globals().get::<Table>("porchr") {
             if let Ok(v) = self.to_lua(&snap) {
                 let _ = p.set("_state", v);
@@ -2008,8 +2056,16 @@ impl PluginHost {
                     *self.pushed_themes.borrow_mut() = Some(st.themes.clone());
                 }
             }
-            if let Ok(v) = self.to_lua(&serde_json::Value::Array(sessions)) {
-                let _ = p.set("_sessions", v);
+            // 세션 목록은 바뀌었을 때만 다시 만든다 (세션 500개면 키 하나마다 표 만 개가 들었다)
+            let fp = sessions_fingerprint(st);
+            if *self.pushed_sessions.borrow() != Some(fp) {
+                let mut list: Vec<&porchr_proto::SessionInfo> = st.sessions.list.iter().collect();
+                list.sort_by_key(|i| i.created_ts);
+                let sessions: Vec<serde_json::Value> = list.into_iter().map(|i| session_json(i, st)).collect();
+                if let Ok(v) = self.to_lua(&serde_json::Value::Array(sessions)) {
+                    let _ = p.set("_sessions", v);
+                    *self.pushed_sessions.borrow_mut() = Some(fp);
+                }
             }
             // porchr.transcript.turn_of(seq)가 쓰는 턴을 여는 블록의 seq (블록이 바뀌었을 때만 다시)
             let key = (st.transcript.items.len(), st.transcript.last_seq);
@@ -2291,8 +2347,18 @@ impl PluginHost {
         effects
     }
 
+    /// 플러그인이 이 이름으로 등록한 동작이 있으면 부른다 (없으면 None: 엔진 동작으로)
+    fn registered(&mut self, name: &str, st: &mut UiState, count: Option<usize>) -> Option<Vec<Effect>> {
+        let (k, takes_count) = self.reg.borrow().actions.iter().rev().find(|a| a.name == name).map(|a| (a.func.clone(), a.count))?;
+        let (res, effects) = self.call_lua_action(&k, if takes_count { count } else { None }, LuaValue::Nil, st);
+        if let Err(e) = res {
+            st.error(t!("plugin.error", error = e));
+        }
+        Some(effects)
+    }
+
     /// 동작 이름을 부른다 (버튼): 플러그인이 등록한 동작, 그다음 엔진 동작. 없는 이름이면 알린다
-    fn run_named(&mut self, name: &str, st: &mut UiState, count: Option<usize>) -> Vec<Effect> {
+    pub(crate) fn run_named(&mut self, name: &str, st: &mut UiState, count: Option<usize>) -> Vec<Effect> {
         let lua = self.reg.borrow().actions.iter().rev().find(|a| a.name == name).map(|a| (a.func.clone(), a.count));
         if let Some((k, takes_count)) = lua {
             let (res, effects) = self.call_lua_action(&k, if takes_count { count } else { None }, LuaValue::Nil, st);
@@ -2327,13 +2393,43 @@ impl PluginHost {
 
     /// 엔진 동작을 부른다 (`porchr.action`): 인자가 없으면 이름의 엔진 동작, 있으면 인자를 받는 엔진 동작 (`ARG_ACTIONS`)
     fn call_engine(&mut self, name: &str, args: Option<serde_json::Value>, st: &mut UiState) -> Result<Vec<Effect>, String> {
-        let s = |k: &str| args.as_ref().and_then(|a| a.get(k)).and_then(|v| v.as_str()).map(String::from);
+        if let Some(a) = &args {
+            if arg_action(name).is_none() {
+                return Err(t!("plugin.action_no_args", name = name).into_owned());
+            }
+            if let Some(k) = missing_arg(name, a) {
+                return Err(t!("plugin.action_arg_missing", name = name, arg = k).into_owned());
+            }
+        }
+        let s = |k: &str| args.as_ref().and_then(|a| a.get(k)).and_then(|v| v.as_str()).map(String::from).unwrap_or_default();
         match (name, &args) {
             ("session.switch", Some(_)) => {
-                let id = s("id").ok_or_else(|| t!("plugin.action_arg_missing", name = name, arg = "id").into_owned())?;
+                let id = s("id");
                 Ok((id != st.session_id).then_some(Effect::SwitchSession(id)).into_iter().collect())
             }
-            ("session.new", Some(_)) => Ok(vec![Effect::NewSession(s("cwd"))]),
+            ("session.new", Some(a)) => Ok(vec![Effect::NewSession(a.get("cwd").and_then(|v| v.as_str()).map(String::from))]),
+            // sub는 그 세션의 main 아래에 (sub를 주면 그 main: ADR-0018 한 단계), 폴더는 주지 않으면 main의 폴더
+            ("session.new_sub", Some(a)) => {
+                let parent = st.main_of(&s("parent"));
+                let cwd = a.get("cwd").and_then(|v| v.as_str()).map(String::from).or_else(|| st.sessions.get(&parent).map(|i| i.cwd.clone()));
+                match cwd {
+                    Some(cwd) => Ok(vec![Effect::NewSubSession { parent, cwd }]),
+                    None => Err(t!("plugin.action_unknown_session", name = name, id = parent).into_owned()),
+                }
+            }
+            // 지우기는 엔진의 확인 창을 띄운다 (sub가 딸린 main이면 같이 / main만 갈래)
+            ("session.delete", Some(a)) => {
+                let ids: Vec<String> = a["ids"].as_array().map(|v| v.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+                st.confirm_delete(ids);
+                Ok(vec![])
+            }
+            ("session.fork", Some(_)) => Ok(vec![Effect::ForkSession { session_id: s("id"), then_prompt: None }]),
+            ("session.rename", Some(_)) => {
+                st.open_rename(&s("id"));
+                Ok(vec![])
+            }
+            ("session.order.move", Some(_)) => Ok(vec![Effect::ReorderSession { session_id: s("id"), with: s("with") }]),
+            ("folder.order.move", Some(_)) => Ok(vec![Effect::ReorderFolder { cwd: s("cwd"), with: s("with") }]),
             (_, Some(_)) => Err(t!("plugin.action_no_args", name = name).into_owned()),
             (_, None) => Action::from_name(name).map(|a| self.act(a, st, None)).ok_or_else(|| t!("plugin.unknown_action", name = name).into_owned()),
         }
@@ -2562,6 +2658,22 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
             })?,
         )?;
     }
+    {
+        // lookup(동작 이름): 그 동작에 묶인 키의 보이는 이름 ("Enter", "Space aa"). 플러그인 키맵에서 처음 묶은 것, 없으면 내장 키맵
+        // (`porchr.opt.builtin_keys`가 켜져 있을 때), 없으면 nil. 안내 글("Enter 고르기 · d 지우기")에 쓴다 (로드맵 UP-3 트리)
+        let reg = reg.clone();
+        keymap.set(
+            "lookup",
+            lua.create_function(move |lua, name: String| {
+                let r = reg.borrow();
+                if let Some(m) = r.maps.iter().find(|m| matches!(&m.binding, Binding::Action(n) if *n == name)) {
+                    return Ok(Some(display_keys(&m.keys)));
+                }
+                let builtin = lua.globals().get::<Table>("porchr")?.get::<Table>("opt")?.get::<Option<bool>>("builtin_keys")?.unwrap_or(true);
+                Ok(builtin.then(|| crate::keymap::BUILTIN.iter().find(|(_, _, a)| a.name() == name).map(|(_, k, _)| k.to_string())).flatten())
+            })?,
+        )?;
+    }
     porchr.set("keymap", keymap)?;
 
     {
@@ -2654,12 +2766,14 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                 v => Some(lua.from_value::<serde_json::Value>(v)?),
             };
             match &args {
-                Some(_) if !ARG_ACTIONS.contains(&name.as_str()) => return Err(rt(t!("plugin.action_no_args", name = name))),
-                Some(a) if name == "session.switch" && a.get("id").and_then(|v| v.as_str()).is_none() => {
-                    return Err(rt(t!("plugin.action_arg_missing", name = name, arg = "id")))
+                Some(_) if arg_action(&name).is_none() => return Err(rt(t!("plugin.action_no_args", name = name))),
+                Some(a) => {
+                    if let Some(k) = missing_arg(&name, a) {
+                        return Err(rt(t!("plugin.action_arg_missing", name = name, arg = k)));
+                    }
                 }
                 None if Action::from_name(&name).is_none() => return Err(rt(t!("plugin.unknown_action", name = name))),
-                _ => {}
+                None => {}
             }
             let cb = match cb {
                 Some(f) => {
@@ -4502,6 +4616,71 @@ error('x')
         unsafe {
             libc::kill(pid, libc::SIGKILL);
         }
+    }
+
+    /// 검토 R8: 내장 키맵의 키도 누를 때 플러그인이 등록한 동작을 먼저 찾는다 (화면 플러그인의 트리·보드). 키를 묶은 플러그인이 없는
+    /// 호스트(`--no-keymap`)와, 모드를 가진 플러그인에서 묶지 않은 키(내장 키맵으로 떨어진다) 둘 다
+    #[test]
+    fn builtin_keys_call_registered_component_actions() {
+        for src in ["", "porchr.mode.define('n', {})"] {
+            let mut h = plugin_src(&format!("{src}\nporchr.action.register('tree.toggle', function(ctx) TREE = (TREE or 0) + 1 end)")).unwrap();
+            let mut st = UiState::new("s".into(), "/".into(), None);
+            h.start(&mut st);
+            press(&mut h, &mut st, "<C-t>");
+            assert_eq!(h.lua.globals().get::<i64>("TREE").unwrap(), 1, "Ctrl+T는 등록한 tree.toggle ({src:?})");
+            assert!(!st.tree.open, "엔진의 트리는 열리지 않는다 ({src:?})");
+            // 등록하지 않은 동작은 엔진 것 그대로 (Ctrl+P 보드)
+            press(&mut h, &mut st, "<C-p>");
+            assert!(st.board_pane.open, "등록하지 않은 동작은 엔진 동작 ({src:?})");
+        }
+    }
+
+    /// 트리가 쓰는 인자 동작 (로드맵 UP-3): sub 만들기(sub를 주면 그 main, 폴더는 main의 폴더)·fork·차례 옮기기·지우기(엔진의 확인 창)·
+    /// 이름 바꾸기 창, 인자 검사, `porchr.keymap.lookup`(플러그인 키맵 → 내장 키맵 → nil)
+    #[test]
+    fn tree_arg_actions_and_keymap_lookup() {
+        let mut h = plugin_src(r#"
+            porchr.mode.define("n", {})
+            porchr.keymap.set("n", "<CR>", "tree.open", { win = "tree" })
+            porchr.keymap.set("n", "x", function()
+                porchr.action("session.new_sub", { parent = "sub1" })
+                porchr.action("session.fork", { id = "m1" })
+                porchr.action("session.order.move", { id = "m1", with = "m2" })
+                porchr.action("folder.order.move", { cwd = "/a", with = "/b" })
+                BAD1 = pcall(porchr.action, "session.delete", { ids = "m1" })
+                BAD2 = pcall(porchr.action, "session.order.move", { id = "m1" })
+                BAD3 = pcall(porchr.action, "session.fork", { id = 3 })
+                LOOK = porchr.keymap.lookup("tree.open") .. "|" .. porchr.keymap.lookup("tree.toggle") .. "|" .. tostring(porchr.keymap.lookup("없는.동작"))
+            end)
+            porchr.keymap.set("n", "d", function() porchr.action("session.delete", { ids = { "m1", "sub1" } }) end)
+            porchr.keymap.set("n", "r", function() porchr.action("session.rename", { id = "m2" }) end)
+        "#).unwrap();
+        let mut st = UiState::new("m1".into(), "/w".into(), None);
+        let at = |id: &str, cwd: &str, parent: Option<&str>| porchr_proto::SessionInfo {
+            cwd: cwd.into(),
+            parent_session_id: parent.map(String::from),
+            ..crate::sessions::tests::info(id, porchr_proto::SessionState::Idle, 1, 1)
+        };
+        st.sessions.set_all(vec![at("m1", "/w", None), at("sub1", "/w/deep", Some("m1")), at("m2", "/w", None)]);
+        h.start(&mut st);
+        let effects = press(&mut h, &mut st, "x");
+        for want in [
+            Effect::NewSubSession { parent: "m1".into(), cwd: "/w".into() },
+            Effect::ForkSession { session_id: "m1".into(), then_prompt: None },
+            Effect::ReorderSession { session_id: "m1".into(), with: "m2".into() },
+            Effect::ReorderFolder { cwd: "/a".into(), with: "/b".into() },
+        ] {
+            assert!(effects.contains(&want), "{want:?} in {effects:?}");
+        }
+        for n in ["BAD1", "BAD2", "BAD3"] {
+            assert!(matches!(h.lua.globals().get::<LuaValue>(n).unwrap(), LuaValue::Boolean(false)), "{n}: 인자 모양이 틀리면 Lua 오류");
+        }
+        assert_eq!(h.lua.globals().get::<String>("LOOK").unwrap(), "Enter|Ctrl+T|nil");
+        press(&mut h, &mut st, "d");
+        let c = st.confirm.take().expect("지우기는 엔진의 확인 창");
+        assert!(c.title.contains('2'), "{}", c.title);
+        press(&mut h, &mut st, "r");
+        assert!(st.rename.is_some(), "이름 바꾸기 창");
     }
 
     #[test]

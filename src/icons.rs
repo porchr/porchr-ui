@@ -137,9 +137,24 @@ const KINDS: &[(&str, ToolKind)] = &[
 /// 다른 종류·모르는 종류
 const KIND_OTHER: &str = "ToolKindOther";
 
-/// 세트가 받는 이름인가 (아이콘 이름이나 도구 종류 이름)
+/// 엔진이 아는 이름인가 (아이콘 이름이나 도구 종류 이름)
 pub fn known_name(n: &str) -> bool {
     NAMES.iter().any(|(k, _)| *k == n) || KINDS.iter().any(|(k, _)| *k == n) || n == KIND_OTHER
+}
+
+/// 세트가 받는 이름인가: 엔진 이름이거나 부품 플러그인의 아이콘 이름 (이름표와 같은 꼴 `[A-Z][A-Za-z0-9]*`, 로드맵 UP-3).
+/// 부품 아이콘(트리의 `FolderOpen` 등)은 그 플러그인이 `porchr.icons.get(이름, 기본값)`으로 읽는다
+pub fn set_name_ok(n: &str) -> bool {
+    known_name(n) || (n.chars().next().is_some_and(|c| c.is_ascii_uppercase()) && n.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
+/// 이름으로 지금 세트의 글리프 (`porchr.icons.get`): 세트에 있으면 그것, 엔진 아이콘이면 plain 글리프, 아니면 None.
+/// 도는 아이콘(SessionRunning·AgentBusy)은 지금 칸
+pub fn get_named(n: &str) -> Option<&'static str> {
+    if n == "SessionRunning" || n == "AgentBusy" {
+        return Some(spinner());
+    }
+    active_glyph(n).or_else(|| NAMES.iter().find(|(k, _)| *k == n).map(|(_, i)| i.plain()))
 }
 
 impl Icon {
@@ -254,7 +269,7 @@ pub fn define(set: &str, glyphs: Vec<(String, String)>) -> Result<(), String> {
     }
     let mut m = HashMap::new();
     for (k, v) in glyphs {
-        if !known_name(&k) {
+        if !set_name_ok(&k) {
             return Err(t!("icons.unknown", name = k).into_owned());
         }
         if v.chars().any(char::is_control) || crate::wrap::str_width(&v) > 1 {
@@ -447,7 +462,10 @@ mod tests {
         plugin_drop(1);
         plugin_begin(None);
         assert_eq!(get(Icon::ToolDone), "o", "고장 난 플러그인의 층만 지운다");
-        assert!(define("emoji", vec![("Nope".into(), "x".into())]).is_err(), "모르는 이름");
+        assert!(define("emoji", vec![("nope".into(), "x".into())]).is_err(), "이름 꼴이 아니다");
+        // 부품 플러그인의 아이콘 이름도 받는다 (로드맵 UP-3): 이름으로 읽고, 세트에 없으면 엔진 아이콘은 plain 글리프, 부품 아이콘은 없다
+        define("emoji", vec![("FolderOpen".into(), "f".into())]).unwrap();
+        assert_eq!((get_named("FolderOpen"), get_named("Mail"), get_named("Plan"), get_named("PanelThing")), (Some("f"), Some("m"), Some("☰"), None));
         assert!(define("emoji", vec![("Mail".into(), "가".into())]).is_err(), "두 칸 글리프");
         assert!(define("emoji", vec![("Mail".into(), "\u{1b}".into())]).is_err(), "제어 문자");
         assert!(define("", vec![]).is_err());

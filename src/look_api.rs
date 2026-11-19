@@ -123,6 +123,8 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
             crate::icons::define(&name, list).map_err(rt)
         })?,
     )?;
+    // get(name, 기본값?): 지금 세트의 글리프. 세트에 없으면 엔진 아이콘은 plain 글리프, 부품 아이콘은 기본값(없으면 "")
+    icons.set("get", lua.create_function(|_, (name, def): (String, Option<String>)| Ok(crate::icons::get_named(&name).map(String::from).or(def).unwrap_or_default()))?)?;
     porchr.set("icons", icons)?;
     Ok(())
 }
@@ -190,7 +192,12 @@ mod tests {
         let lua = lua();
         lua.load(r#"porchr.icons.set("lua-set", { ToolDone = "d", ToolKindRead = "r" })"#).exec().unwrap();
         assert_eq!(crate::icons::glyph_in("lua-set", "ToolDone"), Some("d"));
-        assert!(lua.load(r#"porchr.icons.set("lua-set", { Nope = "x" })"#).exec().is_err());
+        assert!(lua.load(r#"porchr.icons.set("lua-set", { nope = "x" })"#).exec().is_err(), "이름 꼴이 아니다");
+        // 부품 아이콘 이름 (로드맵 UP-3): get(이름, 기본값)
+        lua.load(r#"porchr.icons.set("lua-set", { TreeThing = "t" })"#).exec().unwrap();
+        assert!(crate::icons::set_active("lua-set"));
+        assert_eq!(lua.load(r#"return porchr.icons.get("TreeThing", "x") .. porchr.icons.get("Other", "y") .. porchr.icons.get("ToolDone") .. porchr.icons.get("Plan") .. porchr.icons.get("Nope")"#).eval::<String>().unwrap(), "tyd☰");
+        crate::icons::set_active("plain");
         assert!(lua.load(r#"porchr.icons.set("lua-set", { Mail = "두칸" })"#).exec().is_err());
     }
 

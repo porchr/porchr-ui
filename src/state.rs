@@ -1314,6 +1314,13 @@ impl UiState {
     /// 내장 키맵으로 키 하나 (플러그인이 없을 때). 자동완성 메뉴가 열려 있으면 ↑↓·Enter·Esc는 메뉴 것
     /// (Enter는 고른 줄이 있을 때만. 없으면 보내기). 흐린 글이 있으면 Tab은 받기
     pub fn handle_key(&mut self, key: &KeyEvent) -> Option<Effect> {
+        let a = self.builtin_key(key)?;
+        self.handle(a)
+    }
+
+    /// 내장 키맵의 앞부분: 흐린 글 Tab, 자동완성 메뉴, 입력창 글자는 여기서 하고, 남은 동작을 돌려준다.
+    /// 플러그인 호스트는 그 동작을 플러그인이 같은 이름으로 등록했으면 그것을 부른다 (화면 플러그인의 부품 동작, plugin.rs)
+    pub fn builtin_key(&mut self, key: &KeyEvent) -> Option<Action> {
         // 흐린 글이 있으면 Tab은 받기 (없으면 다음 영역)
         if key.code == ratatui::crossterm::event::KeyCode::Tab && self.completion_applies(crate::complete::Compl::AcceptGhost) {
             self.completion_action(crate::complete::Compl::AcceptGhost);
@@ -1335,7 +1342,7 @@ impl UiState {
             }
         }
         match default_key(self.focus, key, true) {
-            KeyResult::Action(a) => self.handle(a),
+            KeyResult::Action(a) => Some(a),
             KeyResult::Char(c) => {
                 self.input.insert_char(c);
                 None
@@ -1476,7 +1483,7 @@ impl UiState {
     }
 
     /// 지우기 확인 창을 띄운다. sub가 딸린 main이 있으면 갈래가 둘이다 (로드맵 P4-1, ADR-0018 규칙 3): y 같이 지우기 / m main만
-    fn confirm_delete(&mut self, ids: Vec<String>) {
+    pub(crate) fn confirm_delete(&mut self, ids: Vec<String>) {
         let subs_of = |id: &str| self.sessions.list.iter().filter(|i| i.parent_session_id.as_deref() == Some(id)).count();
         let names: Vec<String> = ids
             .iter()
