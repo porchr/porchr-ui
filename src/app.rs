@@ -357,7 +357,15 @@ impl App {
     pub fn fire_ui(&mut self, screen: ratatui::layout::Rect) -> Vec<Effect> {
         match self.plugin.as_mut() {
             Some(p) => p.fire_ui(&mut self.state, screen),
-            None => vec![],
+            None => {
+                // 플러그인이 하나도 없으면(--no-plugins) 부를 부품 동작은 알리기만 한다 (쌓이지 않게)
+                for (name, _, quiet) in std::mem::take(&mut self.state.component_calls) {
+                    if !quiet {
+                        self.state.component_missing(&name);
+                    }
+                }
+                vec![]
+            }
         }
     }
 
@@ -1016,9 +1024,9 @@ impl App {
                 let params = BoardCopyParams { session_id: sid, from_session_id: from, ids, by: Some(CLIENT_NAME.into()) };
                 match self.client.call_as::<_, BoardCopyResult>(method::BOARD_COPY, params).await {
                     Ok(r) => {
-                        // 가져온 첫 항목에 커서를 둔다: 보드 플러그인의 board.show (보드는 뒤따라 오는 board.changed로 바뀐다)
+                        // 가져온 첫 항목에 커서를 둔다: 보드 플러그인의 board.show (포커스는 그대로, 보드는 뒤따라 오는 board.changed로 바뀐다)
                         if let Some(first) = r.items.first() {
-                            self.state.component_calls.push(("board.show".into(), json!({ "id": first.id }), true));
+                            self.state.component_calls.push(("board.show".into(), json!({ "id": first.id, "focus": false }), true));
                         }
                         match (r.items.len(), r.skipped.len()) {
                             (n, 0) => self.state.notify(t!("app.board_copied", n = n)),

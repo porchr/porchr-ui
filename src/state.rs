@@ -848,7 +848,7 @@ impl UiState {
         if !st.input_shown {
             st.focus = WinName::TRANSCRIPT;
         }
-        // 플러그인의 Lua 창에 있었으면 그 창에 남는다 (저장소는 세션을 바꿔도 같다, 검토 R4). 세션 트리·맥락 보드(화면 플러그인)에서 ]b·지우기
+        // 플러그인의 Lua 창에 있었으면 그 창에 남는다 (저장소는 세션을 바꿔도 같다). 세션 트리·맥락 보드(화면 플러그인)에서 ]b·지우기
         // 등으로 바꿨으면 그 창에 남는다
         if !self.focus.is_builtin() && st.panels.borrow().focus_ok(self.focus) {
             st.focus = self.focus;

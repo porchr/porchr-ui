@@ -90,7 +90,8 @@
 //!   `board.section.remove{name}`(엔진의 확인 창, 기본 칸·설정 칸은 알리기만), `board.copy{from}`(그 세션 보드의 엔진 가져오기 목록 창).
 //!   코어에 가는 것의 콜백은 코어의 답과 함께 부른다 (코어가 거절하면 ok = false, 값은 알린 글). 있어도 되는 인자도 모양이 틀리면 Lua 오류
 //! - **보드 읽기**: `porchr.board_sections()` → `{ kind, title, desc, source = "builtin"|"config"|"session" }` (기본 넷 → 설정 칸 → 세션 칸,
-//!   칸이 없는 항목의 칸은 뒤에), `porchr.state().board_error`(보드를 읽지 못한 까닭), `on_ui("board")`는 그 글이 바뀌어도.
+//!   칸이 없는 항목의 칸은 뒤에), `porchr.state().board_error`(보드를 읽지 못한 까닭), `on_ui("board")`는 그 글이 바뀌어도, 항목의 원래
+//!   메시지의 턴이 바뀌어도 (보드보다 늦게 온 대화 이벤트).
 //!   `porchr.transcript.turn_of(seq)`는 아직 받지 않은 seq면 0, `porchr.transcript.jump(seq, session?)`는 다른 세션이면 그 세션의 그 메시지로
 //! - `on_ui("scroll", {win, top})`: Lua 창의 맨 위 줄이 바뀌었다 (nvim WinScrolled: 휠·`reveal`, 처음 열 때는 알리지 않는다). 커서를 스스로 갖는
 //!   창(`cursor = "plugin"`)이 휠로 넘긴 뒤 커서를 보이는 곳 안으로 옮기는 데 쓴다
@@ -1959,9 +1960,11 @@ impl PluginHost {
                         effects.extend(e);
                         // 지우기 확인 창을 띄웠으면 콜백은 답한 뒤 (ok = 지우기로 했다, 세션 지우기의 값 = "all" | "main_only").
                         // 코어에 가는 보드 동작은 콜백을 일에 실어 코어의 답과 함께 부른다 (`call_engine`이 가져갔다)
-                        let confirms = matches!(name.as_str(), "session.delete" | "board.item.remove" | "board.section.remove");
-                        match st.confirm.as_mut().filter(|_| confirms && args.is_some()) {
+                        // 확인 창을 띄우지 않았으면(항목이 없다, 기본 칸·설정 칸) 한 일이 없다: ok = false
+                        let confirms = matches!(name.as_str(), "session.delete" | "board.item.remove" | "board.section.remove") && args.is_some();
+                        match st.confirm.as_mut().filter(|_| confirms) {
                             Some(c) if cb.is_some() => c.cb = cb,
+                            None if confirms => effects.extend(cb.map(|id| Effect::PluginCallback { id, ok: false, value: None })),
                             _ => effects.extend(cb.map(|id| Effect::PluginCallback { id, ok: true, value: None })),
                         }
                     }
@@ -2025,6 +2028,25 @@ impl PluginHost {
 
     /// `porchr.state()`(와 에이전트 줄 함수의 인자)가 돌려줄 표를 넣어 둔다. JSON null은 Lua nil이 된다.
     /// 이 표는 UI API라 Lua식 snake_case다 (코어 이벤트는 통신 모양 그대로 camelCase)
+    /// 턴을 여는 블록의 seq와 마지막 seq (`porchr.transcript.turn_of`): 블록이 바뀌었을 때만 다시 센다
+    fn refresh_turns(&self, st: &UiState) {
+        let key = (st.transcript.items.len(), st.transcript.last_seq);
+        if *self.pushed_turns.borrow() != Some(key) {
+            let starts: Vec<u64> = st.transcript.turn_starts().into_iter().filter_map(|i| st.transcript.seqs.get(i).copied()).collect();
+            self.reg.borrow_mut().turns = (starts, st.transcript.last_seq);
+            *self.pushed_turns.borrow_mut() = Some(key);
+        }
+    }
+
+    /// 보드 항목마다 원래 메시지의 턴 (`turn_of`와 같은 셈: 아직 받지 않은 seq면 0). 보드보다 늦게 온 대화 이벤트로 `#n`이 생기면
+    /// `on_ui("board")`를 부르려고 보드 지문에 넣는다 (세션을 바꿀 때 보드가 지난 이벤트보다 먼저 온다)
+    fn board_turns(&self, st: &UiState) -> Vec<usize> {
+        self.refresh_turns(st);
+        let r = self.reg.borrow();
+        let (starts, last) = &r.turns;
+        st.board.iter().flat_map(|b| b.items.iter()).map(|i| i.seq.filter(|q| q <= last).map(|q| starts.partition_point(|s| *s <= q)).unwrap_or(0)).collect()
+    }
+
     fn push_state(&self, st: &UiState) {
         let s = &st.transcript.status;
         let mut snap = json!({
@@ -2140,12 +2162,7 @@ impl PluginHost {
                 }
             }
             // porchr.transcript.turn_of(seq)가 쓰는 턴을 여는 블록의 seq (블록이 바뀌었을 때만 다시)
-            let key = (st.transcript.items.len(), st.transcript.last_seq);
-            if *self.pushed_turns.borrow() != Some(key) {
-                let starts: Vec<u64> = st.transcript.turn_starts().into_iter().filter_map(|i| st.transcript.seqs.get(i).copied()).collect();
-                self.reg.borrow_mut().turns = (starts, st.transcript.last_seq);
-                *self.pushed_turns.borrow_mut() = Some(key);
-            }
+            self.refresh_turns(st);
             // porchr.transcript.current_block(): 지금 블록 {seq, text, kind} (보드 더하기와 같은 것), 없으면 nil
             let cur = st.current_block().map(|(seq, text, i)| json!({"seq": seq, "text": text, "kind": crate::model::Transcript::kind_name(&st.transcript.items[i])}));
             if let Ok(v) = self.to_lua(&cur.unwrap_or(serde_json::Value::Null)) {
@@ -2341,7 +2358,7 @@ impl PluginHost {
         }
         if wants("board") {
             // 보드와 읽지 못한 까닭 (보드 창이 "읽는 중"·오류 글을 바꾼다, 로드맵 UP-4)
-            let fp = fingerprint(&(&st.board, &st.board_err));
+            let fp = fingerprint(&(&st.board, &st.board_err, self.board_turns(st)));
             if self.ui_board.replace(fp) != Some(fp) {
                 events.push(("board", json!({ "kind": "board" })));
             }

@@ -666,3 +666,101 @@ fn nerd_icons_come_from_the_theme_set() {
     assert!(scr.contains("\u{f02e} 권한 모드는"), "nerd 결정 아이콘\n{scr}");
 }
 
+
+impl T {
+    /// 세션을 바꾼다 (app.rs `attach`와 같은 길: before_switch → for_session → start → 고리)
+    fn switch(&mut self, id: &str, board: Option<Board>) {
+        let info = crate::sessions::tests::info(id, porchr_proto::SessionState::Idle, 9, 9);
+        self.h.before_switch(&mut self.st);
+        let mut st = self.st.for_session(&info);
+        if let Some(b) = board {
+            st.set_board(b);
+        }
+        self.st = st;
+        let more = self.h.start(&mut self.st);
+        self.effects.extend(more);
+        self.frame();
+    }
+}
+
+/// 검토 R1: 세션을 바꾸면 더하기·고치기 창은 닫힌다 (그 창의 항목 id·seq는 앞 세션 것: 새 세션의 같은 id 항목에 내지 않게)
+#[test]
+fn edit_box_closes_when_the_session_changes() {
+    let mut st = state();
+    st.set_board(sample(&st));
+    let mut t = T::new(true, st);
+    t.press("<Space>mmj");
+    t.press("r");
+    assert!(t.edit_text().is_some());
+    let other = Board { items: vec![item("b1", BoardKind::Decision, "다른 세션의 b1", false, None)], ..Default::default() };
+    t.switch("other-0001", Some(other));
+    assert!(t.edit_text().is_none(), "세션을 바꾸면 닫힌다");
+    let e = t.press(" 바꿈<CR>");
+    assert!(!e.iter().any(|e| matches!(e, Effect::BoardUpdate { .. })), "새 세션 보드에 내지 않는다: {e:?}");
+}
+
+/// 검토 R2: 보드가 대화 이벤트보다 먼저 와도 늦게 온 이벤트로 `#n`이 생기고, 그 뒤 커서만 옮겨도 줄이 어긋나지 않는다
+#[test]
+fn turn_numbers_follow_late_events() {
+    let full = state();
+    let seq = full.transcript.seqs[second_user(&full)];
+    let mut st = UiState::new("s".into(), "/w".into(), None);
+    st.ask_settle = Duration::ZERO;
+    st.set_board(Board { items: vec![item("b1", BoardKind::Decision, "가나다라마바사아자차카타파", false, Some(seq))], ..Default::default() });
+    let mut t = T::new(true, st);
+    t.press("<Space>mm");
+    assert!(!t.rows().iter().any(|r| r.contains("#2")), "아직 받지 않은 이벤트: 턴이 없다");
+    for ev in crate::model::tests::fixture("multiturn") {
+        t.st.apply_event(&ev);
+    }
+    t.frame();
+    assert!(t.rows().iter().any(|r| r.contains("#2")), "늦게 온 이벤트로 #2가 생긴다: {:?}", t.rows());
+    t.press("j");
+    let keys: Vec<String> = t.rows().iter().map(|r| r.trim_start_matches(['❯', ' ']).to_string()).collect();
+    assert!(keys.iter().any(|k| k.starts_with("▾ 정할 것 0")), "칸 제목이 사라지지 않는다: {keys:?}");
+    assert_eq!(t.cursor(), "가나다라마바사아자차카타파");
+}
+
+/// 검토 R3: 더하기 창 밖을 누르면(포커스가 다른 창으로) 그만둔다 (Esc와 같다)
+#[test]
+fn edit_box_closes_when_focus_leaves_it() {
+    let mut st = state();
+    st.set_board(sample(&st));
+    let mut t = T::new(true, st);
+    t.press("<Space>mma");
+    assert!(t.edit_text().is_some());
+    t.st.set_focus(WinName::TRANSCRIPT); // 마우스로 대화 창을 누른 것과 같은 길
+    t.frame();
+    assert!(t.edit_text().is_none(), "밖을 누르면 그만둔다");
+    assert!(t.open(), "붙은 보드는 그대로");
+}
+
+/// 검토 R4: 가져온 첫 항목(board.show{focus = false})은 커서만 옮긴다: 닫힌 보드를 열거나 포커스를 가져가지 않는다
+#[test]
+fn copied_first_item_moves_only_the_cursor() {
+    let mut st = state();
+    st.set_board(sample(&st));
+    let mut t = T::new(true, st);
+    t.st.component_calls.push(("board.show".into(), serde_json::json!({ "id": "b4", "focus": false }), true));
+    t.frame();
+    assert!(!t.open() && t.st.focus == WinName::INPUT, "닫힌 보드는 그대로, 포커스도 그대로");
+    t.press("<Space>mm");
+    assert_eq!(t.cursor(), "손으로 더한 메모", "열면 그 항목에 커서");
+}
+
+/// 검토 R7·R8: 전각 빈칸만 친 글은 빈 글이다, 확인 창을 띄우지 않은 지우기 동작의 콜백은 ok = false
+#[test]
+fn wide_spaces_and_remove_callbacks() {
+    let mut st = state();
+    st.set_board(sample(&st));
+    let mut t = T::new(true, st);
+    t.press("<Space>mma\u{3000}\u{3000}<CR>");
+    assert!(t.edit_text().is_some() && t.notice().contains("글이 비었다"), "{}", t.notice());
+    t.press("<Esc>");
+    t.h.lua.load(r#"porchr.action("board.item.remove", { id = "없는" }, function(ok) GONE = ok end)"#).exec().unwrap();
+    let effects = t.h.drain(&mut t.st);
+    let (id, ok) = effects.iter().find_map(|e| match e { Effect::PluginCallback { id, ok, .. } => Some((*id, *ok)), _ => None }).expect("콜백");
+    assert!(!ok && t.st.confirm.is_none(), "확인 창이 없으면 한 일이 없다");
+    t.h.callback(id, ok, None, &mut t.st);
+    assert_eq!(t.h.lua.globals().get::<bool>("GONE").unwrap(), false);
+}
