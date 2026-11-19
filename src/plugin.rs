@@ -113,7 +113,8 @@
 //!   `porchr.usage()` → 에이전트 이름 → 코어가 모은 가장 최근 값 `{ts(밀리초), windows = { {name, utilization, resets_at, status} },
 //!   session_id, source}`. `windows`는 받은 차례 (옛 기록이면 5시간·7일)
 //! - `on_ui("status")`(상태 묶음이 바뀜: 턴 중에는 경과 초가 바뀔 때마다, 엔진이 그때 깨어난다)·`on_ui("usage")`·`on_ui("search")`
-//!   (`porchr.state().search`가 바뀜, 칸 `wrapped` 더함)
+//!   (`porchr.state().search`가 바뀜, 칸 `wrapped` 더함). `on_ui("win")`은 엔진 창(`input`·`transcript`·`permission`)의 자리 크기가
+//!   바뀌어도 부른다 (`engine = true`, 테두리 포함, 숨었으면 0: 입력창을 끄거나 답 창이 뜨면)
 //! - `porchr.keymap.hints()` → 지금 모드에서 지금 창에 묶인 키의 안내 글 목록 (창 전용 키가 먼저, "키 설명"). 키를 묶은 플러그인이 없으면 nil
 //!   (내장 키맵: 화면 플러그인이 제 안내를 쓴다). `porchr.keymap.lookup`은 엔진 동작이면 안내 글의 키 이름 (내장 키맵은 전역 키, 답 창은 Tab)
 //! - `porchr.system`의 `env` 값이 `false`면 그 변수를 물려주지 않는다 (git의 `GIT_DIR`처럼)
@@ -660,6 +661,8 @@ pub struct PluginHost {
     ui_cursors: HashMap<WinName, usize>,
     /// `on_ui("scroll")`에 마지막으로 알린 Lua 창마다 맨 위 줄 (로드맵 UP-4)
     ui_tops: HashMap<WinName, usize>,
+    /// `on_ui("win")`에 마지막으로 알린 엔진 창의 자리 크기 (로드맵 UP-5a)
+    ui_engine: HashMap<WinName, (u16, u16)>,
     /// `on_ui("sessions")`·`on_ui("board")`에 마지막으로 알린 세션 목록·보드의 지문
     ui_sessions: Option<u64>,
     ui_board: Option<u64>,
@@ -962,6 +965,7 @@ impl PluginHost {
             ui_wins: HashMap::new(),
             ui_cursors: HashMap::new(),
             ui_tops: HashMap::new(),
+            ui_engine: HashMap::new(),
             ui_sessions: None,
             ui_board: None,
             ui_status: None,
@@ -2370,6 +2374,12 @@ impl PluginHost {
             (wins, cursors, scrolls)
         };
         events.extend(wins.into_iter().map(|e| ("win", e)));
+        // 엔진 창(입력창·대화 창·답 창)의 자리 크기: 처음과 바뀔 때 (입력창을 끄면 0, 로드맵 UP-5a: 진행 줄이 모드를 보인다)
+        for (n, sz) in st.engine_sizes.clone() {
+            if self.ui_engine.insert(n, sz) != Some(sz) {
+                events.push(("win", json!({ "kind": "win", "name": n.name(), "width": sz.0, "height": sz.1, "engine": true })));
+            }
+        }
         if let Some(to) = now.0.as_ref().filter(|_| !replaying && last.as_ref().map(|l| &l.0) != Some(&now.0)) {
             let input = self.current_mode().is_some_and(|m| m.input);
             let from = last.as_ref().and_then(|l| l.0.clone());

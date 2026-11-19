@@ -265,6 +265,11 @@ pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
             }
         }
     }
+    // 엔진 창의 자리 크기 (입력창을 끄거나 답 창이 뜨면 0: 진행 줄이 모드를 보인다)
+    s.engine_sizes = [crate::wins::WinName::INPUT, crate::wins::WinName::TRANSCRIPT, crate::wins::WinName::PERMISSION]
+        .into_iter()
+        .map(|n| (n, placed.iter().find(|p| p.name == n).map(|p| (p.rect.width, p.rect.height)).unwrap_or((0, 0))))
+        .collect();
     let mut rects: Vec<(crate::wins::WinName, Rect, bool)> = placed.iter().filter(|p| !p.name.is_builtin()).map(|p| (p.name, p.rect, p.floating)).collect();
     rects.extend(lua_floats(s, screen, &placed).into_iter().map(|(n, r)| (n, r, true)));
     let mut p = s.panels.borrow_mut();

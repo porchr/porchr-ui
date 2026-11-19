@@ -253,6 +253,8 @@ pub struct UiState {
     pub click_rows: Vec<crate::panel::ClickRow>,
     /// 마지막 그림의 창 자리 (그린 차례: 뒤가 위. 마우스가 누른 창을 찾는다)
     pub mouse_wins: Vec<(WinName, ratatui::layout::Rect)>,
+    /// 엔진 창(입력창·대화 창·답 창)의 자리 크기 (테두리 포함, 숨었으면 0): 그리기 전에 배치를 풀 때 적는다 (`on_ui("win")`, 로드맵 UP-5a)
+    pub engine_sizes: Vec<(WinName, (u16, u16))>,
     /// 마지막 그림에서 창 위에 뜬 것(which-key·알림): 마우스가 그 밑의 창을 누르지 않는다
     pub mouse_block: Vec<ratatui::layout::Rect>,
     /// 화면에 보이는 도는 글(`anim`)의 다음 칸 때 (그때 깨어나 다시 그린다)
@@ -398,6 +400,7 @@ impl UiState {
             md_cache: Default::default(),
             click_rows: vec![],
             mouse_wins: vec![],
+            engine_sizes: vec![],
             mouse_block: vec![],
             anim_due: None,
             theme_gen: crate::theme::generation(),
