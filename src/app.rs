@@ -413,6 +413,12 @@ impl App {
             }
             return effects;
         }
+        // 화면 플러그인의 확인 창이 맡아 보이면 키는 모두 그 창으로 (로드맵 UP-6a2: 옛 엔진 확인 창처럼 확인 창이 먼저)
+        if self.state.confirm_by_plugin() {
+            if let Some(p) = self.plugin.as_mut() {
+                return p.confirm_key(key, &mut self.state);
+            }
+        }
         if let Some(effects) = self.state.ask_key(key) {
             return effects;
         }

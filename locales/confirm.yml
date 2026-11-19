@@ -1,0 +1,8 @@
+_version: 2
+# confirm_api.rs: 확인 창(세션 지우기·보드 항목·칸 지우기·흐름 넘기기·이어받기 충돌)의 답을 받지 않을 때
+confirm.not_shown:
+  en: "The confirm window isn't fully shown yet, so this key wasn't taken as an answer (n·Esc cancels)"
+  ko: "확인 창이 아직 다 보이지 않아 답으로 받지 않았다 (n·Esc는 그만두기)"
+confirm.closed:
+  en: "That confirm window is already closed"
+  ko: "그 확인 창은 이미 닫혔다"

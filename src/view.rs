@@ -371,7 +371,10 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     let stale_ask = s.transcript.last_seq < s.replay_seq
         && s.panels.borrow().win(W::PERMISSION).is_some()
         && s.ask_gate.borrow().claimed.as_deref() != s.transcript.pending.first().map(|a| a.request_id());
-    let skip = |n: W| stale_ask && n == W::PERMISSION;
+    // 확인 창이 떠 있는 동안 이름이 confirm인 Lua 창은 지금 확인 창을 맡았을 때 확인 창 자리(아래)에서만 그린다 (로드맵 UP-6a2: 옛 글이 지금
+    // 확인 창처럼 보이지 않게, 맡았으면 옛 엔진 확인 창과 같은 층에)
+    let confirm_open = s.confirm.is_some();
+    let skip = |n: W| (stale_ask && n == W::PERMISSION) || (confirm_open && n == W::CONFIRM);
     // 플러그인의 Lua 창 중 붙은 것 (로드맵 UP-2a2)
     for p in placed.iter().filter(|p| !p.floating && !p.name.is_builtin() && p.rect.area() > 0 && !skip(p.name)) {
         draw_lua_win(f, p.rect, s, p.name, false);
@@ -528,7 +531,34 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     draw_folder_pick(f, full, s);
     draw_adopt(f, full, s);
     draw_list(f, full, s);
-    draw_confirm(f, full, s);
+    // 확인 창 (로드맵 UP-6a2, confirm_api.rs): 지금 확인 창을 맡은 confirm Lua 창이 다 보이면 그 창, 아니면 엔진 최소판. 다 보인 것을 적어 둔다
+    // (예·둘째 갈래는 지난 그림에 다 보인 확인 창에만)
+    let (mut confirm_seen, mut confirm_min) = (None, None);
+    if let Some(id) = s.confirm.as_ref().map(|c| c.id) {
+        let claimed = s.confirm_gate.borrow().claimed == Some(id);
+        let hidden = s.panels.borrow().win(W::CONFIRM).map(|w| w.hidden);
+        let at = placed
+            .iter()
+            .find(|p| p.name == W::CONFIRM && p.rect.area() > 0)
+            .map(|p| (p.rect, p.floating))
+            .or_else(|| floats.iter().chain(top_floats.iter()).find(|(n, r)| *n == W::CONFIRM && r.area() > 0).map(|(_, r)| (*r, true)));
+        if let (true, Some(false), Some((r, floating))) = (claimed, hidden, at) {
+            // 글이 다 들어갈 때만 그린다 (잘린 확인 창 위에 최소판이 겹쳐 둘이 보이지 않게)
+            if lua_win_fits(s, W::CONFIRM, r) {
+                clear_rect(f, full, r);
+                draw_lua_win(f, r, s, W::CONFIRM, floating);
+                confirm_seen = Some(id);
+            }
+        }
+        if confirm_seen.is_none() && draw_confirm(f, full, s) {
+            confirm_min = Some(id);
+        }
+    }
+    {
+        let mut g = s.confirm_gate.borrow_mut();
+        g.visible = confirm_seen;
+        g.minimal = confirm_min;
+    }
     draw_rename(f, full, s);
     // 처음 실행 창은 켤 때 다른 것보다 먼저 뜬다 (키도 먼저 받는다)
     if s.setup.open {
@@ -1034,9 +1064,21 @@ fn draw_rename(f: &mut Frame, area: Rect, s: &UiState) {
     f.set_cursor_position(Position::new(x.min(rect.x + w.saturating_sub(2)), rect.y + 1));
 }
 
-/// 확인 창 (가운데)
-fn draw_confirm(f: &mut Frame, area: Rect, s: &UiState) {
-    let Some(c) = &s.confirm else { return };
+/// Lua 창을 그 자리에 그리면 글이 다 보이나: 글 칸이 있고 버퍼 줄이 모두 들어간다 (감는 창이면 감은 줄까지, 아니면 줄마다 폭 안).
+/// 확인 창은 무엇을 지우는지 다 보일 때만 그리고 답을 받는다 (로드맵 UP-6a2)
+fn lua_win_fits(s: &UiState, n: crate::wins::WinName, rect: Rect) -> bool {
+    let p = s.panels.borrow();
+    let Some(w) = p.win(n) else { return false };
+    let lines = p.lines_of(w);
+    let (list, _) = panel_inner(&w.cfg, w.prompt.as_ref(), rect, lines.is_empty());
+    let (width, height) = (list.width as usize, list.height as usize);
+    let rows: usize = if w.cfg.wrap { lines.iter().map(|l| str_width(&l.text()).div_ceil(width.max(1)).max(1)).sum() } else { lines.len() };
+    height > 0 && rows <= height && (w.cfg.wrap || lines.iter().all(|l| str_width(&l.text()) <= width))
+}
+
+/// 확인 창 (가운데). 다 그렸나를 돌려준다 (글 줄이 모두 들어갔다: 아니면 예·둘째 갈래를 받지 않는다, 로드맵 UP-6a2)
+fn draw_confirm(f: &mut Frame, area: Rect, s: &UiState) -> bool {
+    let Some(c) = &s.confirm else { return false };
     let w = area.width.saturating_sub(4).clamp(20, 64);
     let inner_w = w.saturating_sub(4) as usize;
     // 설명 줄은 접는다 (자르면 영어에서 휴지통 자리가 통째로 안 보였다, 검토 R7)
@@ -1048,7 +1090,8 @@ fn draw_confirm(f: &mut Frame, area: Rect, s: &UiState) {
         (None, false) => t!("view.confirm_hint"),
     };
     lines.push(Line::styled(truncate(&hint, inner_w), hl(Hl::FloatHint)));
-    let h = (lines.len() as u16 + 2).min(area.height);
+    let want = lines.len() + 2;
+    let h = (want as u16).min(area.height);
     let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
     clear_rect(f, area, rect);
     let panel = Panel::bordered()
@@ -1056,6 +1099,7 @@ fn draw_confirm(f: &mut Frame, area: Rect, s: &UiState) {
         .border_style(hl(Hl::ConfirmBorder))
         .padding(Padding::horizontal(1));
     f.render_widget(Paragraph::new(lines).block(panel), rect);
+    want <= area.height as usize && w <= area.width
 }
 
 /// 왼쪽 끝을 잘라 폭에 맞춘다 (긴 폴더 경로는 뒤쪽이 중요하다)
@@ -5539,7 +5583,7 @@ pub(crate) mod tests {
     fn confirm_lines_wrap() {
         let mut s = state_with("multiturn", false);
         let long = "Moves the session to the trash; delete it from there to remove it for good (trash/ in the state folder)";
-        s.confirm = Some(crate::overlay::Confirm { title: " 지우기 ".into(), lines: vec![long.into()], yes: vec![], alt: None, hint: None, alt_keys: None, cb: None });
+        s.confirm = Some(crate::overlay::Confirm { title: " 지우기 ".into(), lines: vec![long.into()], ..Default::default() });
         let scr = screen(&mut s, 100, 30);
         assert!(scr.contains("(trash/ in the state folder)"), "{scr}");
         assert!(!scr.contains('…'), "자르지 않는다\n{scr}");

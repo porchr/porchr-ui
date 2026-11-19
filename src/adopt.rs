@@ -369,28 +369,30 @@ impl UiState {
         let tilde = |p: &str| tilde_with(home.as_deref(), p);
         let who = open.map(|o| open_text(o, tilde)).unwrap_or_else(|| t!("adopt.open_unknown").into_owned());
         let again = |fork| Effect::Adopt { agent: agent.to_string(), key: key.to_string(), label: label.to_string(), fork, cwd: cwd.clone() };
-        self.confirm = Some(Confirm {
+        self.open_confirm(Confirm {
+            kind: "adopt_open",
             title: t!("adopt.conflict_title").into_owned(),
             lines: vec![t!("adopt.conflict_line", name = label, id = short, who = who).into_owned(), String::new(), t!("adopt.conflict_why").into_owned()],
             yes: vec![again(false)],
             alt: Some(vec![again(true)]),
             hint: Some(t!("adopt.conflict_hint").into_owned()),
             alt_keys: Some(ALT_FORK),
-            cb: None,
+            ..Default::default()
         });
     }
 
     /// 이어 가기가 막혔다 (`prompt`가 `AGENT_SESSION_OPEN`, ADR-0038 결정 4): 그 대화가 porchr 밖에서 열려 있다. 코어 글(pid·폴더) 그대로.
     /// y·Enter 그 프로세스를 닫은 뒤 다시 보내기, f 이 세션을 fork해서 그 글을 새 세션에 보내기, n·Esc 그만 (글은 입력창에 남는다)
     pub fn prompt_conflict(&mut self, text: String, message: String) {
-        self.confirm = Some(Confirm {
+        self.open_confirm(Confirm {
+            kind: "prompt_open",
             title: t!("adopt.conflict_title").into_owned(),
             lines: vec![message],
             yes: vec![Effect::Prompt(text.clone())],
             alt: Some(vec![Effect::ForkSession { session_id: self.session_id.clone(), then_prompt: Some(text) }]),
             hint: Some(t!("adopt.prompt_conflict_hint").into_owned()),
             alt_keys: Some(ALT_FORK),
-            cb: None,
+            ..Default::default()
         });
     }
 }
@@ -581,7 +583,7 @@ mod tests {
         wait(&mut s, 6);
         assert_eq!(s.adopt_answered(asked(6), answer(AdoptStatus::OpenElsewhere, None)), vec![]);
         assert!(s.confirm.as_ref().is_some_and(|c| c.alt_keys == Some(crate::overlay::ALT_FORK)), "충돌 창");
-        s.confirm = Some(Confirm { title: "지우기".into(), lines: vec![], yes: vec![Effect::DeleteSessions(vec!["x".into()])], alt: None, hint: None, alt_keys: None, cb: None });
+        s.confirm = Some(Confirm { title: "지우기".into(), yes: vec![Effect::DeleteSessions(vec!["x".into()])], ..Default::default() });
         s.adopt.as_mut().unwrap().busy = Some((7, "바깥".into()));
         s.adopt_answered(asked(7), answer(AdoptStatus::OpenElsewhere, None));
         assert_eq!(s.confirm.as_ref().map(|c| c.yes.clone()), Some(vec![Effect::DeleteSessions(vec!["x".into()])]), "지우기 확인 창은 그대로");

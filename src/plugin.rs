@@ -198,6 +198,14 @@
 //! - `porchr.win.get_view(w)`에 `rect`(틀까지)·`inner`(틀 안) = `{ row, col, width, height }` (화면 칸, 0부터: 그리기 전에 푼 자리, 자리가 없으면 0칸).
 //!   엔진 창 `"transcript"`·`"input"`도 (`width`·`height`는 틀 안 크기, `top`은 없다). `porchr.state().screen` = `{ width, height }`
 //! - 떠 있는 창의 `zindex`가 200 이상이면 맨 위 층: 옮기는 동안의 내장 떠 있는 창(고르기·목록·확인 창 …) 위에 그린다 (알림 창)
+//! - **확인 창** (confirm_api.rs): 엔진 동작이 연 확인 창(세션 지우기·보드 항목·칸 지우기·흐름 넘기기·이어받기와 보내기 충돌)을
+//!   `porchr.confirm.get()` → `{ id, kind = "delete"|"board_item"|"board_section"|"flow_handoff"|"adopt_open"|"prompt_open", title, lines,
+//!   hint, alt = nil | { key = "m"|"f", keys = {…} } }`(엔진 글, 없으면 nil)로 읽는다. `on_ui("confirm")`: 확인 창이 열리고 닫히고 바뀌면.
+//!   창은 이름이 `confirm`인 Lua 창 하나: `porchr.confirm.claim(id)`로 맡고, 답은 `porchr.confirm.answer(id, "yes"|"alt"|"no")` → `true` |
+//!   `false, 까닭` (할 일은 엔진이 갖고 있다: 플러그인은 그리기와 키만). **지금 확인 창을 맡아 글이 다 보이는 confirm 창이 없으면** 엔진의
+//!   최소판 확인 창이 뜨고 그 창은 그리지 않는다. 확인 창이 떠 있는 동안 키는 모두 확인 창으로 간다 (맡아 보이면 포커스와 상관없이 그 창의
+//!   키맵, 묶지 않은 키는 삼킨다). 예·둘째 갈래는 지난 그림에 다 보인 그 확인 창에만(최소판도), 사용자가 누른 키·마우스로만. 아니오는 늘 된다.
+//!   맡기는 그 on_ui 함수가 오류 없이 끝나야 된다. 확인 창이 떠 있는 동안 마우스는 받지 않는다 (옛 엔진 확인 창과 같다)
 //!
 //! API 2부터 있던 것 (그대로):
 //! - `porchr.opt.leader` (기본 " "), `porchr.opt.hangul_keys` (기본 false: 입력을 받지 않는 모드에서 한글 자모를 QWERTY 자리로)
@@ -668,6 +676,10 @@ pub(crate) enum Cmd {
     Ask(String, crate::ask_api::Answer),
     /// 답 창이 요청을 맡는다 (`porchr.ask.claim`): 부른 on_ui 함수가 오류로 끝나면 버린다
     Claim(String),
+    /// 확인 창 플러그인이 지금 확인 창을 맡는다 (`porchr.confirm.claim`, 로드맵 UP-6a2): 부른 on_ui 함수가 오류로 끝나면 버린다
+    ConfirmClaim(u64),
+    /// 확인 창의 답 (`porchr.confirm.answer`): 확인 창 번호, 고른 것
+    ConfirmAnswer(u64, crate::overlay::ConfirmOutcome),
 }
 
 enum Run {
@@ -694,6 +706,12 @@ pub struct PluginHost {
     ui_asks: Option<u64>,
     /// `porchr.asks()`에 마지막으로 넣은 지문
     pushed_asks: RefCell<Option<u64>>,
+    /// 확인 창의 맡기·보였나 (confirm_api.rs, 로드맵 UP-6a2). `UiState::confirm_gate`도 같은 것을 가리킨다
+    confirm_gate: Rc<RefCell<crate::confirm_api::Gate>>,
+    /// `on_ui("confirm")`을 마지막으로 부른 확인 창 번호 (없으면 0)
+    ui_confirm: Option<u64>,
+    /// `porchr.confirm.get()`에 마지막으로 넣은 확인 창 번호
+    pushed_confirm: RefCell<Option<u64>>,
     /// 타이머·비동기 작업 (jobs.rs)
     jobs: Rc<RefCell<crate::jobs::Async>>,
     /// 끝난 작업을 받는 쪽 (main.rs 고리가 한 번 가져간다)
@@ -787,7 +805,7 @@ pub struct PluginHost {
 }
 
 /// `porchr.on_ui`가 받는 종류
-const UI_KINDS: &[&str] = &["mode", "focus", "keys", "win", "cursor", "scroll", "resize", "session", "sessions", "board", "status", "usage", "search", "asks"];
+const UI_KINDS: &[&str] = &["mode", "focus", "keys", "win", "cursor", "scroll", "resize", "session", "sessions", "board", "status", "usage", "search", "asks", "confirm"];
 
 /// 세션 하나의 표 (`porchr.sessions()`와 `porchr.fetch("sessions")`가 같은 모양, Lua식 snake_case)
 pub fn session_json(i: &porchr_proto::SessionInfo, st: &UiState) -> serde_json::Value {
@@ -877,6 +895,8 @@ impl PluginHost {
         // 답 고르기 (로드맵 UP-6a): 맡기·답을 받을 수 있나는 UI 상태와 같은 것을 본다
         let ask_gate: Rc<RefCell<crate::ask_api::Gate>> = Default::default();
         crate::ask_api::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &cmds, &ask_gate).map_err(lua_err)?;
+        let confirm_gate: Rc<RefCell<crate::confirm_api::Gate>> = Default::default();
+        crate::confirm_api::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &cmds, &confirm_gate, &ask_gate).map_err(lua_err)?;
         let decor = Rc::new(crate::decor::Decor::default());
         {
             // 꾸미기 함수 안에서 쌓인 동작·알림은 버린다 (decor.rs). 버린 동작·fetch의 콜백도 지운다
@@ -1052,6 +1072,9 @@ impl PluginHost {
             ask_gate,
             ui_asks: None,
             pushed_asks: RefCell::new(None),
+            confirm_gate,
+            ui_confirm: None,
+            pushed_confirm: RefCell::new(None),
             jobs,
             job_rx: Some(job_rx),
             mode: start,
@@ -1115,6 +1138,7 @@ impl PluginHost {
         st.panels = self.panels.clone();
         st.decor = self.decor.clone();
         st.ask_gate = self.ask_gate.clone();
+        st.confirm_gate = self.confirm_gate.clone();
         st.clipboard = self.clipboard;
         st.input.set_indent_opts(self.autoindent, self.shiftwidth);
         st.search_opts = self.search_opts;
@@ -1521,6 +1545,16 @@ impl PluginHost {
         }
         self.normal_once_done(st);
         self.update_showcmd(st);
+        effects
+    }
+
+    /// 화면 플러그인의 확인 창이 지금 확인 창을 맡아 다 보이는 동안의 키 (로드맵 UP-6a2, confirm_api.rs): 포커스와 상관없이 모두 그 창
+    /// (이름이 confirm인 Lua 창)의 키맵으로, 묶지 않은 키는 삼킨다 (옛 엔진 확인 창처럼 확인 창이 모든 키를 먼저 받는다)
+    pub fn confirm_key(&mut self, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
+        let was = std::mem::replace(&mut self.in_key, true);
+        self.win_consumed = false;
+        let effects = self.panel_key(key, st, WinName::CONFIRM, true, false).unwrap_or_default();
+        self.in_key = was;
         effects
     }
 
@@ -2218,6 +2252,12 @@ impl PluginHost {
                     Err(m) => st.warn(m),
                 },
                 Cmd::Claim(id) => st.ask_gate.borrow_mut().claimed = Some(id),
+                Cmd::ConfirmClaim(id) => st.confirm_gate.borrow_mut().claimed = Some(id),
+                // 확인 창의 답: 지금 확인 창일 때만 (받을 수 있나는 부를 때 이미 봤다)
+                Cmd::ConfirmAnswer(id, o) => match st.confirm.as_ref().map(|c| c.id) {
+                    Some(now) if now == id => effects.extend(st.confirm_answer(o)),
+                    _ => st.warn(t!("confirm.closed")),
+                },
                 Cmd::InputShown(shown) => {
                     st.input_shown = shown;
                     // 숨기면 포커스는 그 앞에 있던 창으로 (보일 때는 포커스를 옮기지 않는다: Lua 창 숨김 풀기와 같다)
@@ -2390,6 +2430,14 @@ impl PluginHost {
                 }
             }
             self.ask_gate.borrow_mut().settle = st.ask_settle;
+            // porchr.confirm.get(): 지금 확인 창 (로드맵 UP-6a2, confirm_api.rs). 확인 창이 바뀌었을 때만 다시 만든다
+            let fp = crate::confirm_api::fingerprint(st);
+            if *self.pushed_confirm.borrow() != Some(fp) {
+                if let Ok(v) = self.to_lua(&crate::confirm_api::get(st)) {
+                    let _ = p.set("_confirm", v);
+                    *self.pushed_confirm.borrow_mut() = Some(fp);
+                }
+            }
             // porchr.keymap.hints(): 지금 모드에서 지금 창에 묶인 키 안내 (바닥 안내 줄). 키를 묶은 플러그인이 없으면 nil (내장 키맵).
             // (모드, 포커스, 키맵)이 바뀌었을 때만 다시 만든다 (키·이벤트·타이머마다 Lua를 부를 때 쓰지 않는 글을 만들지 않게)
             let key = { let r = self.reg.borrow(); (self.mode.clone(), st.focus, r.maps.len(), r.modes.len(), r.generation) };
@@ -2668,6 +2716,13 @@ impl PluginHost {
                 events.push(("asks", json!({ "kind": "asks" })));
             }
         }
+        // 확인 창 (로드맵 UP-6a2): 열리거나 닫히거나 다른 확인 창으로 바뀌면
+        if wants("confirm") {
+            let fp = crate::confirm_api::fingerprint(st);
+            if self.ui_confirm.replace(fp) != Some(fp) {
+                events.push(("confirm", json!({ "kind": "confirm" })));
+            }
+        }
         if wants("board") {
             // 보드와 읽지 못한 까닭 (보드 창이 "읽는 중"·오류 글을 바꾼다, 로드맵 UP-4)
             let fp = fingerprint(&(&st.board, &st.board_err, self.board_turns(st)));
@@ -2692,7 +2747,7 @@ impl PluginHost {
                     // 오류로 끝난 함수가 한 맡기는 버린다 (그 창은 새 요청을 그리지 못했을 수 있다: 엔진 최소판이 뜬다)
                     let mut c = self.cmds.borrow_mut();
                     let from = mark.min(c.len());
-                    let tail: Vec<Cmd> = c.drain(from..).filter(|x| !matches!(x, Cmd::Claim(_))).collect();
+                    let tail: Vec<Cmd> = c.drain(from..).filter(|x| !matches!(x, Cmd::Claim(_) | Cmd::ConfirmClaim(_))).collect();
                     c.extend(tail);
                 }
             }
@@ -6708,3 +6763,8 @@ mod ask_claim_tests;
 #[cfg(test)]
 #[path = "code_ask_tests.rs"]
 mod code_ask_tests;
+
+/// 확인 창의 맡기·엔진이 지키는 것·최소판 시험 (로드맵 UP-6a2, confirm_api.rs)
+#[cfg(test)]
+#[path = "confirm_claim_tests.rs"]
+mod confirm_claim_tests;

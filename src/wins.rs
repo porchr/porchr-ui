@@ -39,6 +39,10 @@ impl WinName {
     pub const HEADER: WinName = WinName("header");
     /// 바닥 안내 줄. 화면 플러그인의 Lua 창 (UP-5a)
     pub const FOOTER: WinName = WinName("footer");
+    /// 확인 창 (세션 지우기·보드 항목·칸 지우기·흐름 넘기기·이어받기 충돌). 화면 플러그인의 Lua 창이다 (로드맵 UP-6a2, porchr-code의
+    /// confirm 플러그인): 확인 창이 떠 있는 동안 그 이름의 창이 지금 확인 창을 맡아 다 보이면 키는 모두 그 창으로, 아니면 엔진의 최소판
+    /// 확인 창 (그 창은 그리지 않는다)
+    pub const CONFIRM: WinName = WinName("confirm");
 
     /// 플러그인 API에서 쓰는 이름 (`porchr.state().focus`, 창 전용 키맵의 `win`)
     pub fn name(self) -> &'static str {
