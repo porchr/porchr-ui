@@ -1,9 +1,13 @@
-//! 플러그인 API 3의 모양 쪽 Lua 함수 (로드맵 UP-2b, ADR-0039): 이름표 `porchr.hl`. 이름표는 theme.rs가 갖는다
+//! 플러그인 API 3의 모양 쪽 Lua 함수 (로드맵 UP-2b, ADR-0039): 이름표 `porchr.hl`, 테마 `porchr.theme`. 이름표는 theme.rs가 갖는다
 //! (스레드마다 하나, 그릴 때 테마와 같이 푼다). 읽는 동안 정한 이름표는 그 플러그인이 고장 나면 되돌린다 (plugin.rs `load_each`).
 
+use crate::panel::Panels;
 use crate::panel_api::style_from;
+use crate::plugin::Cmd;
 use crate::theme::HlDef;
 use mlua::{Lua, Table, Value as LuaValue};
+use std::cell::RefCell;
+use std::rc::Rc;
 use ratatui::style::{Color, Modifier, Style};
 
 fn rt(msg: impl Into<String>) -> mlua::Error {
@@ -54,7 +58,7 @@ fn style_table(lua: &Lua, st: Style, link: Option<String>) -> mlua::Result<Table
     Ok(t)
 }
 
-pub fn install(lua: &Lua, porchr: &Table) -> mlua::Result<()> {
+pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &Rc<RefCell<Vec<Cmd>>>) -> mlua::Result<()> {
     // 이름표 (2-11): set(name, { fg, bg, sp, bold, italic, underline, undercurl, strikethrough, reverse, dim, link, default }), get(name), list()
     let hl = lua.create_table()?;
     hl.set(
@@ -76,6 +80,38 @@ pub fn install(lua: &Lua, porchr: &Table) -> mlua::Result<()> {
     )?;
     hl.set("list", lua.create_function(|lua, ()| lua.create_sequence_from(crate::theme::names()))?)?;
     porchr.set("hl", hl)?;
+
+    // 테마 (2-11): list() → { {name, background, desc, source}, … } (고르기 창 차례. 플러그인을 다 읽은 뒤에 찬다: 읽는 동안은 빈 표),
+    // set(name): 이 porchr-ui가 꺼질 때까지 그 테마로. 읽는 동안이면 기본 테마(`porchr.opt.theme`)를 놓는다
+    let theme = lua.create_table()?;
+    theme.set(
+        "list",
+        lua.create_function(|lua, ()| match lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_themes")? {
+            LuaValue::Nil => Ok(LuaValue::Table(lua.create_table()?)),
+            v => Ok(v),
+        })?,
+    )?;
+    {
+        let (panels, cmds) = (panels.clone(), cmds.clone());
+        theme.set(
+            "set",
+            lua.create_function(move |lua, name: String| {
+                if panels.borrow().loading.is_some() {
+                    return lua.globals().get::<Table>("porchr")?.get::<Table>("opt")?.set("theme", name);
+                }
+                let known = match lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_themes")? {
+                    LuaValue::Table(t) => t.sequence_values::<Table>().any(|e| e.ok().and_then(|e| e.get::<String>("name").ok()).as_deref() == Some(name.as_str())),
+                    _ => false,
+                };
+                if !known {
+                    return Err(rt(t!("look.no_theme", name = name)));
+                }
+                cmds.borrow_mut().push(Cmd::Theme(name));
+                Ok(())
+            })?,
+        )?;
+    }
+    porchr.set("theme", theme)?;
     Ok(())
 }
 
@@ -86,7 +122,7 @@ mod tests {
     fn lua() -> Lua {
         let lua = Lua::new();
         let p = lua.create_table().unwrap();
-        install(&lua, &p).unwrap();
+        install(&lua, &p, &Default::default(), &Default::default()).unwrap();
         lua.globals().set("porchr", p).unwrap();
         lua
     }
@@ -136,7 +172,7 @@ mod tests {
         crate::theme::plugin_set("Dim", HlDef { link: None, style: Style::new().fg(Color::Red) }, true).unwrap();
         assert_ne!(crate::theme::hl(crate::theme::Hl::Dim).fg, Some(Color::Red), "default는 엔진 기본값이 있는 이름표를 덮지 않는다");
         crate::theme::reset_plugin_hls();
-        crate::theme::set_current(std::sync::Arc::new(crate::theme::Theme::terminal()));
+        crate::theme::set_current(crate::theme::test_terminal());
     }
 
     #[test]

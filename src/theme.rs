@@ -53,9 +53,6 @@ enum Def {
 const fn s() -> Style {
     Style::new()
 }
-const fn fg(c: Color) -> Style {
-    Style::new().fg(c)
-}
 const fn link(h: Hl) -> Def {
     Def::Link(h, Style::new())
 }
@@ -306,37 +303,6 @@ groups! {
     ComplHint = link(Hl::Dim);
 }
 
-/// 옮기는 동안의 내장 `terminal` 테마의 기본 이름표 (로드맵 UP-2b에서 porchr-code theme 플러그인의 `themes/terminal.toml`로 옮긴다):
-/// 묶음 E 전과 같은 ANSI 16색
-const TERMINAL_BASE: &[(Hl, Def)] = &[
-    (Hl::Dim, Def::Style(fg(Color::DarkGray))),
-    (Hl::Accent, Def::Style(fg(Color::Cyan))),
-    (Hl::Attention, Def::Style(fg(Color::Magenta))),
-    (Hl::Ok, Def::Style(fg(Color::Green))),
-    (Hl::Warn, Def::Style(fg(Color::Yellow))),
-    (Hl::Error, Def::Style(fg(Color::Red))),
-    (Hl::Info, Def::Style(fg(Color::Blue))),
-    (Hl::Search, Def::Style(s().bg(Color::Yellow).fg(Color::Black))),
-    (Hl::CurSearch, Def::Style(s().bg(Color::LightRed).fg(Color::Black))),
-    (Hl::Yank, Def::Style(s().bg(Color::Yellow).fg(Color::Black))),
-];
-
-/// `terminal` 테마에서만 기본값 대신 쓰는 값: Claude Code 2.1.326 터미널 어두운 테마의 256색 (porchr#8·porchr-ui#8).
-/// 진행 줄 글리프·상태 말 174, 괄호·키 안내 246, 턴 끝 줄 246, 사용자 글 바탕 237·`❯` 246·글 231.
-/// 머리줄 권한 모드는 2.1.327 모드 줄 색 (porchr-ui#9): auto 220, plan 73, acceptEdits 147, manual(default) 246 (bypass는 Claude Code의 211 대신 빨강 그대로)
-const TERMINAL_CLAUDE_CODE: &[(Hl, Def)] = &[
-    (Hl::PermissionAuto, Def::Style(fg(Color::Indexed(220)))),
-    (Hl::PermissionPlan, Def::Style(fg(Color::Indexed(73)))),
-    (Hl::PermissionAcceptEdits, Def::Style(fg(Color::Indexed(147)))),
-    (Hl::PermissionDefault, Def::Style(fg(Color::Indexed(246)))),
-    (Hl::AgentVerb, Def::Style(fg(Color::Indexed(174)))),
-    (Hl::AgentDetail, Def::Style(fg(Color::Indexed(246)))),
-    (Hl::TurnEnd, Def::Style(fg(Color::Indexed(246)))),
-    (Hl::UserPrompt, Def::Style(fg(Color::Indexed(231)))),
-    (Hl::UserPromptMark, Def::Style(fg(Color::Indexed(246)))),
-    (Hl::UserPromptBg, Def::Style(s().bg(Color::Indexed(237)))),
-];
-
 impl Hl {
     pub fn from_name(name: &str) -> Option<Hl> {
         Hl::ALL.iter().copied().find(|h| h.name() == name)
@@ -414,7 +380,6 @@ pub struct Theme {
 
 impl Theme {
     /// 테마가 없을 때 (플러그인이 없을 때, 고른 테마가 없을 때): 엔진 기본값 그대로, 색 없는 꾸밈 (ADR-0039)
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn empty() -> Self {
         let mut t = Self { name: String::new(), background: None, desc: None, defs: vec![], styles: vec![] };
         t.styles = resolve(&t, &HashMap::new(), &HashMap::new(), &mut vec![]).0;
@@ -508,8 +473,6 @@ impl Theme {
         self.style(Hl::Normal).bg.is_some_and(|c| c != Color::Reset)
     }
 }
-
-pub const TERMINAL: &str = "terminal";
 
 fn spec_def(spec: &Spec, palette: &HashMap<String, Color>) -> Result<HlDef, String> {
     let mut st = Style::new();
@@ -623,12 +586,44 @@ struct Resolved {
 }
 
 thread_local! {
-    static CURRENT: RefCell<Arc<Theme>> = RefCell::new(Arc::new(Theme::terminal()));
+    static CURRENT: RefCell<Arc<Theme>> = RefCell::new(default_theme());
     static TRANSPARENT: Cell<bool> = const { Cell::new(false) };
     static PLUGIN: RefCell<PluginHls> = RefCell::new(PluginHls::default());
     static RESOLVED: RefCell<Option<std::rc::Rc<Resolved>>> = const { RefCell::new(None) };
     /// 테마·이름표가 바뀔 때마다 하나씩 는다 (그린 Markdown 캐시를 비울 때를 안다)
     static GENERATION: Cell<u64> = const { Cell::new(0) };
+}
+
+/// 처음 테마: 없음 (색 없는 기본). 단위 시험은 porchr-code의 `terminal` 테마로 시작한다 (지금 화면과 같은 색을 맞대게)
+#[cfg(not(test))]
+fn default_theme() -> Arc<Theme> {
+    Arc::new(Theme::empty())
+}
+
+#[cfg(test)]
+fn default_theme() -> Arc<Theme> {
+    test_terminal()
+}
+
+/// 시험: 화면 묶음 porchr-code의 theme 플러그인 폴더 (옆 저장소. 다른 곳이면 `PORCHR_CODE_DIR`로 알려 준다)
+#[cfg(test)]
+pub fn code_theme_dir() -> PathBuf {
+    let root = match std::env::var_os("PORCHR_CODE_DIR") {
+        Some(d) => PathBuf::from(d),
+        None => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../porchr-code")),
+    };
+    let dir = root.join("theme/themes");
+    assert!(dir.is_dir(), "porchr-code가 없다: {} (PORCHR_CODE_DIR로 위치를 알려 준다)", dir.display());
+    dir
+}
+
+/// 시험: porchr-code의 `terminal` 테마
+#[cfg(test)]
+pub fn test_terminal() -> Arc<Theme> {
+    let text = std::fs::read_to_string(code_theme_dir().join("terminal.toml")).expect("terminal.toml");
+    let (t, w) = Theme::parse("terminal", &text).expect("terminal.toml을 읽어야 한다");
+    assert!(w.is_empty(), "{w:?}");
+    Arc::new(t)
 }
 
 fn resolved() -> std::rc::Rc<Resolved> {
@@ -780,21 +775,9 @@ pub fn reset_plugin_hls() {
     changed();
 }
 
-impl Theme {
-    /// 옮기는 동안의 내장 `terminal` 테마 (ANSI 16색 + Claude Code 256색 이름표)
-    pub fn terminal() -> Self {
-        let defs = TERMINAL_BASE.iter().chain(TERMINAL_CLAUDE_CODE).map(|(h, d)| (h.name().to_string(), d.hl_def())).collect();
-        let desc = Some(Desc::ByLang { en: "Follows the terminal colors (ANSI 16)".into(), ko: Some("터미널 색을 따른다 (ANSI 16색)".into()) });
-        let mut t = Self { name: TERMINAL.into(), background: None, desc, defs, styles: vec![] };
-        t.styles = resolve(&t, &HashMap::new(), &HashMap::new(), &mut vec![]).0;
-        t
-    }
-}
-
 /// 테마가 어디서 왔나
 #[derive(Debug, Clone, PartialEq)]
 pub enum Source {
-    Builtin,
     /// 플러그인 이름
     Plugin(String),
     /// 사용자 폴더 (`~/.config/porchr/themes/`)
@@ -804,7 +787,6 @@ pub enum Source {
 impl Source {
     pub fn label(&self) -> String {
         match self {
-            Source::Builtin => t!("theme.source_builtin").into_owned(),
             Source::Plugin(p) => t!("theme.source_plugin", name = p).into_owned(),
             Source::User => t!("theme.source_user").into_owned(),
         }
@@ -817,56 +799,48 @@ pub struct Entry {
     pub source: Source,
 }
 
-/// 쓸 수 있는 테마들 (이름 순, `terminal`이 맨 앞)
-#[derive(Debug, Clone)]
+/// 쓸 수 있는 테마들 (이름 순, 플러그인의 기본 테마가 맨 앞). porchr-ui 안에는 테마가 없다: 테마 플러그인의 `themes/`와 사용자 폴더
+#[derive(Debug, Clone, Default)]
 pub struct Catalog {
     pub entries: Vec<Entry>,
 }
 
-impl Default for Catalog {
-    fn default() -> Self {
-        Self::builtin(&mut vec![])
-    }
-}
-
-/// 내장 테마 파일 (실행 파일 안에 넣는다)
-const BUILTIN: &[(&str, &str)] = &[
-    ("catppuccin-mocha", include_str!("../themes/catppuccin-mocha.toml")),
-    ("catppuccin-latte", include_str!("../themes/catppuccin-latte.toml")),
-];
-
 impl Catalog {
-    fn builtin(warns: &mut Vec<String>) -> Self {
-        let mut entries = vec![Entry { theme: Arc::new(Theme::terminal()), source: Source::Builtin }];
-        for (name, text) in BUILTIN {
-            match Theme::parse(name, text) {
-                Ok((t, w)) => {
-                    warns.extend(w.into_iter().map(|w| t!("theme.builtin_warn", name = name, warning = w).into_owned()));
-                    entries.push(Entry { theme: Arc::new(t), source: Source::Builtin });
-                }
-                Err(e) => warns.push(t!("theme.builtin_warn", name = name, warning = e).into_owned()),
-            }
-        }
-        let mut cat = Self { entries };
-        cat.sort();
-        cat
-    }
-
-    /// 이름 순, `terminal`이 맨 앞
-    fn sort(&mut self) {
-        self.entries.sort_by(|a, b| (a.theme.name != TERMINAL, &a.theme.name).cmp(&(b.theme.name != TERMINAL, &b.theme.name)));
-    }
-
-    /// 내장 → 플러그인 폴더(`<플러그인>/themes/`) → 사용자 폴더 순으로 읽는다. 이름이 같으면 뒤가 이긴다. 알릴 것을 같이 낸다
+    /// 플러그인 폴더(`<플러그인>/themes/`) → 사용자 폴더 순으로 읽는다. 이름이 같으면 뒤가 이긴다. 이름 순. 알릴 것을 같이 낸다
     pub fn load(plugin_dirs: &[(String, PathBuf)], user_dir: &Path) -> (Self, Vec<String>) {
         let mut warns = vec![];
-        let mut cat = Self::builtin(&mut warns);
+        let mut cat = Self::default();
         for (plugin, dir) in plugin_dirs {
             cat.read_dir(dir, Source::Plugin(plugin.clone()), &mut warns);
         }
         cat.read_dir(user_dir, Source::User, &mut warns);
-        cat.sort();
+        cat.entries.sort_by(|a, b| a.theme.name.cmp(&b.theme.name));
         (cat, warns)
+    }
+
+    /// 이 테마를 맨 앞으로 (플러그인이 놓은 기본 테마 `porchr.opt.theme`: 고르기 창의 첫 줄)
+    pub fn put_first(&mut self, name: &str) {
+        if let Some(i) = self.entries.iter().position(|e| e.theme.name == name) {
+            let e = self.entries.remove(i);
+            self.entries.insert(0, e);
+        }
+    }
+
+    /// 처음 목록: 비었다 (main.rs가 플러그인을 읽은 뒤 채운다). 단위 시험은 porchr-code의 테마 셋
+    pub fn initial() -> Self {
+        #[cfg(test)]
+        return Self::for_tests();
+        #[cfg(not(test))]
+        Self::default()
+    }
+
+    /// 시험: porchr-code의 테마 셋 (`terminal`이 맨 앞, porchr-code theme 플러그인이 기본으로 놓는 것처럼)
+    #[cfg(test)]
+    pub fn for_tests() -> Self {
+        let (mut c, w) = Self::load(&[("porchr-code.theme".into(), code_theme_dir())], Path::new("/없는/폴더"));
+        assert!(w.is_empty(), "{w:?}");
+        c.put_first("terminal");
+        c
     }
 
     fn read_dir(&mut self, dir: &Path, source: Source, warns: &mut Vec<String>) {
@@ -928,7 +902,7 @@ mod tests {
 
     #[test]
     fn terminal_is_the_old_ansi_look() {
-        let t = Theme::terminal();
+        let t = test_terminal();
         assert_eq!(t.style(Hl::Normal), Style::new());
         assert_eq!(t.style(Hl::Dim).fg, Some(Color::DarkGray));
         assert_eq!(t.style(Hl::Search), Style::new().bg(Color::Yellow).fg(Color::Black));
@@ -1004,10 +978,11 @@ mod tests {
     }
 
     #[test]
-    fn builtin_themes_parse_cleanly_and_paint_background() {
-        let (cat, w) = Catalog::load(&[], Path::new("/없는/폴더"));
-        assert!(w.is_empty(), "{w:?}");
+    fn code_themes_parse_cleanly_and_paint_background() {
+        // 테마는 화면 묶음 porchr-code의 theme 플러그인에 있다 (ADR-0039: porchr-ui 안에는 없다)
+        let cat = Catalog::for_tests();
         assert_eq!(cat.names(), vec!["terminal", "catppuccin-latte", "catppuccin-mocha"]);
+        assert!(cat.entries.iter().all(|e| e.source == Source::Plugin("porchr-code.theme".into())));
         for name in ["catppuccin-mocha", "catppuccin-latte"] {
             let t = &cat.get(name).unwrap().theme;
             assert!(t.paints_background(), "{name}");
@@ -1016,6 +991,26 @@ mod tests {
         }
         assert_eq!(cat.get("catppuccin-mocha").unwrap().theme.background.as_deref(), Some("dark"));
         assert_eq!(cat.get("catppuccin-latte").unwrap().theme.background.as_deref(), Some("light"));
+        assert_eq!(cat.get("terminal").unwrap().theme.desc().as_deref(), Some("터미널 색을 따른다 (ANSI 16색)"));
+        assert!(Catalog::default().entries.is_empty(), "플러그인이 없으면 테마도 없다");
+    }
+
+    /// porchr-code로 옮긴 테마 셋은 porchr-ui 안에 있던 때(UP-2b 전 main)와 이름표마다 같은 스타일이다 (`fixtures/theme-snapshot.tsv`:
+    /// 옮기기 전 판으로 뜬 테마 × 이름표 × 스타일). 테마 색을 일부러 바꾸면 그 줄도 같이 고친다
+    #[test]
+    fn code_themes_match_the_old_builtin_snapshot() {
+        let cat = Catalog::for_tests();
+        let snap = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/theme-snapshot.tsv")).unwrap();
+        let mut n = 0;
+        for line in snap.lines() {
+            let mut f = line.splitn(3, '\t');
+            let (theme, name, want) = (f.next().unwrap(), f.next().unwrap(), f.next().unwrap());
+            let t = &cat.get(theme).unwrap_or_else(|| panic!("{theme} 테마가 없다")).theme;
+            let h = Hl::from_name(name).unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(format!("{:?}", t.style(h)), want, "{theme} {name}");
+            n += 1;
+        }
+        assert_eq!(n, 3 * Hl::ALL.len(), "테마 셋 × 이름표 모두");
     }
 
     #[test]
@@ -1030,13 +1025,13 @@ mod tests {
         std::fs::write(ud.join("catppuccin-mocha.toml"), "background = \"dark\"\n").unwrap();
         std::fs::write(ud.join("broken.toml"), "[[[").unwrap();
         std::fs::write(ud.join("notes.txt"), "테마 아님").unwrap();
-        let (cat, w) = Catalog::load(&[("porchr-nvim".into(), pd)], &ud);
+        let (cat, w) = Catalog::load(&[("porchr-nvim".into(), pd), ("porchr-code.theme".into(), code_theme_dir())], &ud);
         assert!(w.iter().any(|x| x.contains("broken.toml")), "{w:?}");
-        assert_eq!(cat.names(), vec!["terminal", "catppuccin-latte", "catppuccin-mocha", "mine"]);
+        assert_eq!(cat.names(), vec!["catppuccin-latte", "catppuccin-mocha", "mine", "terminal"], "이름 순");
         let mine = cat.get("mine").unwrap();
         assert_eq!(mine.source, Source::User, "사용자 폴더가 플러그인보다 먼저");
         assert_eq!(mine.theme.style(Hl::Accent).fg, Some(Color::Green));
-        assert_eq!(cat.get("catppuccin-mocha").unwrap().source, Source::User, "같은 이름의 내장 테마를 바꾼다");
+        assert_eq!(cat.get("catppuccin-mocha").unwrap().source, Source::User, "같은 이름의 플러그인 테마를 바꾼다");
         assert!(!cat.get("catppuccin-mocha").unwrap().theme.paints_background());
         std::fs::remove_dir_all(&d).ok();
     }
@@ -1066,6 +1061,6 @@ mod tests {
         assert_eq!(hl(Hl::Accent).fg, Some(Color::Red));
         assert_eq!(current().name, "t");
         std::thread::spawn(|| assert_eq!(hl(Hl::Accent).fg, Some(Color::Cyan), "다른 스레드는 terminal")).join().unwrap();
-        set_current(Arc::new(Theme::terminal()));
+        set_current(test_terminal());
     }
 }

@@ -5435,7 +5435,7 @@ mod tests {
             assert_eq!(t.backend().buffer().cell((id_x, row as u16)).unwrap().fg, crate::theme::hl(Hl::Dim).fg.unwrap(), "세션 id는 흐리게");
         }
         // terminal 테마의 Claude Code 색 (2.1.327 모드 줄)
-        let terminal = crate::theme::Theme::terminal();
+        let terminal = crate::theme::test_terminal();
         for (h, c) in [(Hl::PermissionAuto, 220), (Hl::PermissionPlan, 73), (Hl::PermissionAcceptEdits, 147), (Hl::PermissionDefault, 246)] {
             assert_eq!(terminal.style(h).fg, Some(Color::Indexed(c)), "{h:?}");
         }
@@ -6152,7 +6152,7 @@ mod tests {
     fn tree_cursor_line_is_painted_to_the_end_only_when_focused() {
         use crate::keymap::Action;
         assert_eq!(hl(Hl::TreeCursorLine), Style::new(), "terminal 테마는 칠하지 않는다");
-        let (cat, _) = crate::theme::Catalog::load(&[], std::path::Path::new("/없는/폴더"));
+        let cat = crate::theme::Catalog::for_tests();
         crate::theme::set_current(cat.get("catppuccin-mocha").unwrap().theme.clone());
         let mut s = state_with("multiturn", false);
         with_sessions(&mut s);
@@ -6176,7 +6176,7 @@ mod tests {
         assert_eq!(cur, other, "포커스가 없으면 칠하지 않는다");
         assert_ne!(hl(Hl::TreeCurrent).fg, hl(Hl::TreeFolder).fg, "지금 세션과 폴더는 다른 색");
         assert_ne!(hl(Hl::TreeCurrent).fg, hl(Hl::TreeCursor).fg, "지금 세션과 커서는 다른 색");
-        crate::theme::set_current(std::sync::Arc::new(crate::theme::Theme::terminal()));
+        crate::theme::set_current(crate::theme::test_terminal());
     }
 
     #[test]

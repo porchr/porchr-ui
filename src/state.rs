@@ -441,7 +441,7 @@ impl UiState {
             input_marks: Default::default(),
             other_marks: HashMap::new(),
             other_inputs: HashMap::new(),
-            themes: Default::default(),
+            themes: std::sync::Arc::new(crate::theme::Catalog::initial()),
             completion: None,
             completion_opts: Default::default(),
             compl_seen: Default::default(),
@@ -2492,14 +2492,14 @@ mod tests {
 
     #[test]
     fn theme_pick_previews_keeps_and_reverts() {
-        use crate::theme::{current, TERMINAL};
+        use crate::theme::current;
         let mut s = fresh();
         s.md_cache.insert(0, (1, 1, vec![]));
         s.handle(Action::ThemePick);
         let l = s.list.as_ref().expect("테마 고르기 창");
         assert_eq!(l.rows.iter().map(|r| r.cells[1].as_str()).collect::<Vec<_>>(), ["terminal", "catppuccin-latte", "catppuccin-mocha"]);
         assert_eq!(l.rows[0].cells[2], "터미널 색을 따른다 (ANSI 16색) · 지금 테마");
-        assert_eq!((l.rows[1].cells[0].as_str(), l.rows[1].cells[2].as_str()), ("내장", "밝은 바탕"));
+        assert_eq!((l.rows[1].cells[0].as_str(), l.rows[1].cells[2].as_str()), ("플러그인 porchr-code.theme", "밝은 바탕"));
         assert_eq!(l.picker.cursor, 0, "커서는 지금 테마에서");
         // ↓: 커서 줄의 테마를 바로 입혀 본다 (그린 Markdown은 다시 그린다)
         press(&mut s, key(KeyCode::Down));
@@ -2510,7 +2510,7 @@ mod tests {
         // Esc: 원래 테마로
         press(&mut s, key(KeyCode::Esc));
         assert!(s.list.is_none());
-        assert_eq!(current().name, TERMINAL);
+        assert_eq!(current().name, "terminal");
         // 글자로 거르면 걸러진 첫 줄을 입혀 보고, Enter로 정하면 알린다
         s.handle(Action::ThemePick);
         typing(&mut s, "mocha");
@@ -2528,7 +2528,7 @@ mod tests {
         // 세션을 바꿔도 테마 목록은 따라간다
         let st = s.for_session(&crate::sessions::tests::info("t", porchr_proto::SessionState::Idle, 2, 2));
         assert_eq!(st.themes.entries.len(), 3);
-        crate::theme::set_current(std::sync::Arc::new(crate::theme::Theme::terminal()));
+        crate::theme::set_current(crate::theme::test_terminal());
     }
 
     #[test]

@@ -387,6 +387,8 @@ pub(crate) enum Cmd {
     Focus(WinName),
     /// 이 창이 닫히거나 숨었다: 포커스가 있었으면 그 앞에 있던 창으로 (포커스 쌓기)
     WinGone(WinName),
+    /// 테마를 바꾼다 (`porchr.theme.set`, 이 porchr-ui가 꺼질 때까지)
+    Theme(String),
 }
 
 enum Run {
@@ -429,6 +431,8 @@ pub struct PluginHost {
     completion_opts: crate::complete::Opts,
     /// `porchr.commands()`에 마지막으로 넣은 목록
     pushed_commands: RefCell<Option<Vec<porchr_proto::AvailableCommand>>>,
+    /// `porchr.theme.list()`에 마지막으로 넣은 테마 목록
+    pushed_themes: RefCell<Option<std::sync::Arc<crate::theme::Catalog>>>,
     /// 지금 실행하는 묶음의 키 (연산자 대기의 showcmd)
     binding_keys: String,
     /// visual 모드에 들어오기 전 모드 (visual에서 연산자를 쓰고 돌아갈 곳)
@@ -672,6 +676,7 @@ impl PluginHost {
             search_opts,
             completion_opts,
             pushed_commands: RefCell::new(None),
+            pushed_themes: RefCell::new(None),
             binding_keys: String::new(),
             visual_return: None,
             normal_once: None,
@@ -1656,6 +1661,9 @@ impl PluginHost {
                     }
                 }
                 Cmd::WinGone(w) => st.window_gone(w),
+                Cmd::Theme(name) => {
+                    st.set_theme(&name);
+                }
             }
         }
         effects
@@ -1722,7 +1730,7 @@ impl PluginHost {
             "running_tool": st.running_tool(),
             "connected": st.connected,
             // 지금 테마 이름, 아이콘 세트 (묶음 E)
-            "theme": crate::theme::current().name.clone(),
+            "theme": Some(crate::theme::current().name.clone()).filter(|n| !n.is_empty()),
             "icons": crate::icons::name(),
             // 숫자 접두 (vim의 v:count). Lua 함수를 부를 때만 있고, 없으면 nil
             "count": self.call_count,
@@ -1788,6 +1796,19 @@ impl PluginHost {
         if let Ok(p) = self.lua.globals().get::<Table>("porchr") {
             if let Ok(v) = self.to_lua(&snap) {
                 let _ = p.set("_state", v);
+            }
+            // porchr.theme.list(): 쓸 수 있는 테마 (고르기 창 차례). 목록이 바뀌었을 때만 다시 만든다
+            if !self.pushed_themes.borrow().as_ref().is_some_and(|t| std::sync::Arc::ptr_eq(t, &st.themes)) {
+                let themes: Vec<serde_json::Value> = st
+                    .themes
+                    .entries
+                    .iter()
+                    .map(|e| json!({"name": e.theme.name, "background": e.theme.background, "desc": e.theme.desc(), "source": e.source.label()}))
+                    .collect();
+                if let Ok(v) = self.to_lua(&serde_json::Value::Array(themes)) {
+                    let _ = p.set("_themes", v);
+                    *self.pushed_themes.borrow_mut() = Some(st.themes.clone());
+                }
             }
             if let Ok(v) = self.to_lua(&serde_json::Value::Array(sessions)) {
                 let _ = p.set("_sessions", v);
@@ -2026,7 +2047,6 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("autoindent", false)?;
     opt.set("normal_after_submit", false)?;
     opt.set("shiftwidth", 2)?;
-    opt.set("theme", crate::theme::TERMINAL)?;
     opt.set("icons", "plain")?;
     let d = crate::search::Opts::default();
     opt.set("ignorecase", d.ignorecase)?;
@@ -2268,7 +2288,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     porchr.set("commands", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_commands"))?)?;
     porchr.set("board", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_board"))?)?;
     crate::panel_api::install(lua, &porchr, panels, cmds)?;
-    crate::look_api::install(lua, &porchr)?;
+    crate::look_api::install(lua, &porchr, panels, cmds)?;
     lua.globals().set("porchr", porchr)?;
     Ok(())
 }
@@ -3830,6 +3850,33 @@ error('x')
     }
 
     #[test]
+    fn theme_list_and_set_from_lua() {
+        // 읽는 동안 porchr.theme.set은 기본 테마(porchr.opt.theme)를 놓고, 다 읽은 뒤에는 이 porchr-ui의 테마를 바꾼다
+        let mut h = plugin_src(r#"
+            porchr.theme.set("catppuccin-latte")
+            LOADING_LIST = #porchr.theme.list()
+            porchr.mode.define("n", {})
+            porchr.keymap.set("n", "t", function()
+                local l = porchr.theme.list()
+                NAMES = l[1].name .. "," .. l[2].name .. "," .. l[3].name
+                SOURCE = l[1].source
+                porchr.theme.set("catppuccin-mocha")
+                BAD = pcall(porchr.theme.set, "없는 테마")
+            end)
+        "#).unwrap();
+        assert_eq!(h.theme.as_deref(), Some("catppuccin-latte"));
+        assert_eq!(h.lua.globals().get::<i64>("LOADING_LIST").unwrap(), 0, "읽는 동안은 빈 목록");
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        press(&mut h, &mut st, "t");
+        assert_eq!(h.lua.globals().get::<String>("NAMES").unwrap(), "terminal,catppuccin-latte,catppuccin-mocha");
+        assert_eq!(h.lua.globals().get::<String>("SOURCE").unwrap(), "플러그인 porchr-code.theme");
+        assert!(!h.lua.globals().get::<bool>("BAD").unwrap(), "없는 테마는 Lua 오류");
+        assert_eq!(crate::theme::current().name, "catppuccin-mocha");
+        crate::theme::set_current(crate::theme::test_terminal());
+    }
+
+    #[test]
     fn plugin_errors_do_not_crash() {
         assert!(plugin_src("porchr.keymap.set('n', 'j', 'no.such.action')").is_ok(), "동작 이름은 누를 때 푼다 (2-10)");
         assert!(plugin_src("this is not lua").is_err());
@@ -4324,7 +4371,7 @@ error('x')
         let mut h = nvim();
         let mut st = UiState::new("s".into(), "/".into(), None);
         h.start(&mut st);
-        assert_eq!((h.theme.as_deref(), h.icons.as_deref()), (Some("terminal"), Some("plain")), "porchr-nvim은 정하지 않는다 (기본값 그대로)");
+        assert_eq!((h.theme.as_deref(), h.icons.as_deref()), (None, Some("plain")), "porchr-nvim은 정하지 않는다 (기본값 그대로: 테마는 화면 묶음의 theme 플러그인이 놓는다)");
         press(&mut h, &mut st, "<leader>uC");
         assert!(st.list.as_ref().is_some_and(|l| matches!(l.kind, crate::overlay::ListKind::Theme { .. })), "<leader>uC 테마 고르기");
         press(&mut h, &mut st, "<C-n>");

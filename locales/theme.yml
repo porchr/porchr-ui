@@ -24,18 +24,12 @@ theme.not_color:
 theme.link_cycle:
   en: "%{name}: the links form a cycle"
   ko: "%{name}: link가 고리를 이룬다"
-theme.source_builtin:
-  en: "Built-in"
-  ko: "내장"
 theme.source_plugin:
   en: "Plugin %{name}"
   ko: "플러그인 %{name}"
 theme.source_user:
   en: "User"
   ko: "사용자"
-theme.builtin_warn:
-  en: "Built-in theme %{name}: %{warning}"
-  ko: "내장 테마 %{name}: %{warning}"
 theme.read_failed:
   en: "Couldn't read the theme file (%{path}): %{error}"
   ko: "테마 파일을 읽을 수 없다 (%{path}): %{error}"

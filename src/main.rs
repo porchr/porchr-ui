@@ -202,11 +202,13 @@ async fn main() -> Result<()> {
     let (catalog, theme_name, nerd) = look;
     icons::set_nerd(nerd);
     app.state.themes = std::sync::Arc::new(catalog);
-    // 없는 테마는 켤 때의 글 하나로 알린다 (set_theme도 알려서 두 번 뜨던 것)
-    if app.state.themes.get(&theme_name).is_some() {
-        app.state.set_theme(&theme_name);
-    } else {
-        notices.push(t!("main.theme_missing", name = theme_name).into_owned());
+    // 테마가 없으면 엔진의 색 없는 기본 (ADR-0039). 없는 이름은 켤 때의 글 하나로 알린다 (set_theme도 알려서 두 번 뜨던 것)
+    match theme_name {
+        Some(n) if app.state.themes.get(&n).is_some() => {
+            app.state.set_theme(&n);
+        }
+        Some(n) => notices.push(t!("main.theme_missing", name = n).into_owned()),
+        None => {}
     }
     // 켤 때 모은 알림은 모두 설정·플러그인 문제라 주의로 (로드맵 8b I7). 중요한 것(버전 경고)이 마지막에 남게 한다
     for n in notices {
@@ -283,15 +285,20 @@ async fn main() -> Result<()> {
     result
 }
 
-/// 쓸 수 있는 테마들과 처음 테마 이름, nerd 아이콘을 켤지. 알릴 것은 `notices`에 넣는다
+/// 쓸 수 있는 테마들과 처음 테마 이름(없으면 테마 없이), nerd 아이콘을 켤지. 알릴 것은 `notices`에 넣는다.
+/// 테마는 `[ui] theme` > 플러그인 `porchr.opt.theme`(porchr-code theme 플러그인이 terminal로 놓는다) > 없음
 fn choose_look(
     paths: &Paths,
     plugins: &[discover::PluginSource],
     plugin: Option<&PluginHost>,
     notices: &mut Vec<String>,
-) -> (theme::Catalog, String, bool) {
-    let (catalog, warns) = theme::Catalog::load(&theme::plugin_theme_dirs(plugins), &theme::user_dir(&paths.config));
+) -> (theme::Catalog, Option<String>, bool) {
+    let (mut catalog, warns) = theme::Catalog::load(&theme::plugin_theme_dirs(plugins), &theme::user_dir(&paths.config));
     notices.extend(warns);
+    // 플러그인이 놓은 기본 테마가 고르기 창의 첫 줄
+    if let Some(t) = plugin.and_then(|p| p.theme.as_deref()) {
+        catalog.put_first(t);
+    }
     let theme = match ui_config::theme(&paths.config) {
         Ok(t) => t,
         Err(e) => {
@@ -299,7 +306,7 @@ fn choose_look(
             None
         }
     };
-    let theme = theme.or_else(|| plugin.and_then(|p| p.theme.clone())).unwrap_or_else(|| theme::TERMINAL.into());
+    let theme = theme.or_else(|| plugin.and_then(|p| p.theme.clone()));
     let nerd = match ui_config::icons(&paths.config) {
         Ok(Some(v)) => v,
         Ok(None) => match plugin.and_then(|p| p.icons.as_deref()) {
