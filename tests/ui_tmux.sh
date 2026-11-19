@@ -36,6 +36,8 @@
 #       화면 묶음(로드맵 UP-2b: 테마는 porchr-code theme 플러그인, --no-plugins면 테마도 없다, 실행 파일 옆 share의 묶음)
 #       세션 트리는 화면 플러그인(로드맵 UP-3: 내장 Ctrl+T도 등록한 tree.toggle, 트리 플러그인을 끄면 알리기만), 세션 500개 트리(키 반응 시간)
 #       맥락 보드는 화면 플러그인(로드맵 UP-4: 내장 Ctrl+P도 등록한 board.toggle, 보드 플러그인을 끄면 알리기만, 찾기의 보드 항목), 보드 항목 300개(키 반응 시간)
+#       머리줄·진행 줄·바닥 줄은 화면 플러그인(로드맵 UP-5a: statusline을 끄면 엔진의 최소 상태 한 줄), 트리·보드 켜기 버튼(머리줄 양 끝 ◧ ◨)
+#       대화 창 꾸미기 고리(로드맵 UP-5b: 시험 플러그인의 머리표·접힌 줄·도구 요약·턴 끝 줄, 기본 턴 끝 줄은 porchr-code transcript, 끄면 엔진 최소 줄)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -180,7 +182,7 @@ install_code() {
 }
 install_code "$PORCHR_DATA_DIR/plugins"
 
-# --- 처음 실행 창 (ADR-0024, 비공개 설계 기록 first-run.md): 설정 파일 값도 답도 없으면 켤 때 뜬다. 아래 장면은 모두 답한 뒤에 돈다 ---
+# --- 처음 실행 창 (ADR-0024): 설정 파일 값도 답도 없으면 켤 때 뜬다. 아래 장면은 모두 답한 뒤에 돈다 ---
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002 PORCHR_FAKE_ARGV_LOG="$TMP/argv-setup.log"
 FIRST="claude를 어떤 권한 모드로 띄울까"
 ui --no-keymap --cwd "'$SANDBOX'"
@@ -2730,6 +2732,44 @@ click_text "◨"; sleep 0.3
 has "┌ 맥락 보드" && fail "다시 누르면 보드가 닫힌다"
 keys C-q; wait_for "\[ui 끝남\]"
 pass "트리·보드 켜기 버튼: 머리줄 양 끝 ◧ ◨를 누르면 트리·보드가 열리고 닫힌다"
+
+# --- 대화 창 꾸미기 고리 (로드맵 UP-5b, ADR-0039): 블록 머리표·접힌 줄 글·도구 요약 줄·턴 끝 줄은 플러그인이 porchr.transcript.decorate로
+#     바꾼다 (시험 플러그인 fixtures/plugins/decorate, nil이면 엔진 기본). 턴 끝 줄의 기본 모양 `✻ Worked for Ns · done H:MM AM`은 화면 묶음
+#     porchr-code의 transcript 플러그인이 놓는다: 그것을 끄거나([ui] disable) --no-plugins면 엔진의 최소 턴 끝 줄 `턴 끝 (end_turn) · N초` ---
+"$BIN" stop > /dev/null
+printf "$KO" > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/subagent_image.jsonl" PORCHR_FAKE_DELAY=0.002
+SDC="$("$BIN" new --cwd "$SANDBOX")"
+"$BIN" prompt "$SDC" "서브에이전트로 txt 파일을 읽어 줘" --wait > /dev/null
+DECOR="$UI_ROOT/fixtures/plugins/decorate"
+ui "$SDC" --no-keymap --plugin "'$DECOR'"
+wait_for "== END end_turn errors=0 ==" || fail "turn_end 고리: 턴 끝 줄을 플러그인이 정한다"
+has "$TE" && fail "turn_end 고리를 놓으면 기본 턴 끝 줄 대신"
+has "^  » 서브에이전트로 txt" || fail "block_marker 고리: 사용자 글 머리표 »"
+has "\[completed\] " || fail "block_marker 고리: 도구 블록 머리표에 상태 이름"
+has "=> sub tools=2 texts=0" || fail "tool_summary 고리: 접힌 서브에이전트 도구 블록의 요약 줄"
+has "↳ 서브에이전트" && fail "tool_summary 고리가 돌려준 줄이 엔진 기본 요약 줄 대신"
+keys C-q; wait_for "\[ui 끝남\]"
+ui "$SDC" --plugin "'$NVIM'" --plugin "'$DECOR'"
+wait_for "== END end_turn" || fail "porchr-nvim과 같이 읽어도 꾸미기 고리"
+keys Space; text "ut"; wait_for "~~ 2 hidden ~~" || fail "fold_summary 고리: 숨긴 도구 자리 줄"
+has "도구 2 숨김" && fail "fold_summary 고리가 돌려준 글이 엔진 기본 글 대신"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO"'[ui]\ndisable = ["porchr-code.transcript"]\n' > "$PORCHR_CONFIG"
+ui "$SDC" --no-keymap
+wait_for "턴 끝 (end_turn) · [0-9]*초" || fail "transcript 플러그인을 끄면 엔진의 최소 턴 끝 줄"
+has "$TE" && fail "transcript 플러그인을 끄면 Claude Code 모양 턴 끝 줄이 없다"
+has "↳ 서브에이전트" || fail "고리가 없으면 엔진 기본 요약 줄"
+keys C-q; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+ui "$SDC" --no-plugins
+wait_for "턴 끝 (end_turn) · [0-9]*초" || fail "--no-plugins(최소판)도 엔진의 최소 턴 끝 줄"
+keys C-q; wait_for "\[ui 끝남\]"
+ui "$SDC" --no-keymap
+wait_for "${TE}[0-9]*s · done [0-9]*:[0-9][0-9] [AP]M" || fail "porchr-code transcript 플러그인이 켜져 있으면 Claude Code 모양 턴 끝 줄"
+keys C-q; wait_for "\[ui 끝남\]"
+"$BIN" stop > /dev/null
+pass "대화 창 꾸미기 고리: 머리표·접힌 줄·도구 요약·턴 끝 줄을 플러그인이, 기본 턴 끝 줄은 porchr-code transcript, 끄거나 --no-plugins면 엔진 최소 줄"
 
 UI_TMUX_PASSED=1
 echo "PASS"

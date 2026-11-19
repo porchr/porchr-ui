@@ -120,6 +120,29 @@
 //!   (내장 키맵: 화면 플러그인이 제 안내를 쓴다). `porchr.keymap.lookup`은 엔진 동작이면 안내 글의 키 이름 (내장 키맵은 전역 키, 답 창은 Tab)
 //! - `porchr.system`의 `env` 값이 `false`면 그 변수를 물려주지 않는다 (git의 `GIT_DIR`처럼)
 //!
+//! 로드맵 UP-5b에서 더한 것 (대화 창 꾸미기 고리, decor.rs):
+//! - `porchr.transcript.decorate(kind, fn(ctx) → 조각 | nil)`: 대화 글은 엔진이 그리고 그 둘레의 꾸밈 넷을 플러그인이 정한다.
+//!   - `"block_marker"`: 블록 머리 줄 맨 앞 장식, 조각 한 줄 (감긴 줄은 그 폭만큼 들여 쓴다, 줄 폭의 반을 넘으면 줄인다). ctx `{block =
+//!     "user"|"thought"|"tool"|"plan"|"permission"|"question"|"error"|"output"|"peer"|"message"|"prior"|"auto_continue", open, nested,
+//!     status, tool_name, tool_kind, variant, decided, state, live, failed, source}` (블록마다 있는 칸만). 이어짐 줄 `── … ──`은 없다
+//!   - `"fold_summary"`: 접힌 블록 줄의 글, 조각 한 줄 (넘치면 자른다). ctx `{block = "thought"(chars, nested)|"output"(label, first,
+//!     source)|"prior"(cli, lines)|"tools_hidden"(count)}`. tools_hidden은 머리표 `⋯ `까지 줄 전부이고 빈 글이면 엔진 기본
+//!   - `"tool_summary"`: 접힌 도구 블록의 머리 아래 줄들 (diff 요약·결과 첫 줄·그림·서브에이전트 요약 대신, 조율 도구의 세션 줄은 그 앞에 그대로).
+//!     **줄 목록** `{ 줄, … }`, 줄 = `"글"` 또는 `{ 조각, …, cut = true? }`: 조각이 둘 이상이면 첫 조각은 머리(장식: 찾기·복사에 걸리지
+//!     않는다), 하나면 앞 공백만 장식. 넘치면 감고, `cut = true`면 한 줄로 자른다. 조각 하나짜리 줄도 `{ { "글", "Hl" } }`처럼 줄 목록으로 싼다.
+//!     ctx `{status, tool_name, tool_kind, title, board, first, image = {mime, bytes, width, height}, subagent = {name, tools, texts}, diff}`
+//!   - `"turn_end"`: 턴 끝 줄, 조각 한 줄 (넘치면 엔진이 감는다, 펼친 오류 글은 엔진). ctx `{stop_reason, is_error, errors(수), took_ms,
+//!     at_ms, day = "YYYY-MM-DD"(이 컴퓨터의 오늘: 날이 바뀌면 다시 부른다)}`
+//!   - 모든 ctx에 엔진 기본 모양 `default` (조각, tool_summary는 줄 목록: 결과 첫 줄은 `cut = true`). 머리표·접힌 줄·턴 끝 줄 ctx에는
+//!     이름표 이름 `hl`과 아이콘 이름 `icon`(있으면). `ctx.default`를 그대로 돌려주면 엔진 기본과 같은 줄
+//! - **같은 ctx면 같은 결과로 본다**: 처음 그릴 때만 부르고 담아 둔다 (그릴 때마다 부르지 않는다. ctx는 화면 폭과 상관없다).
+//!   64 프레임 동안 쓰지 않은 결과는 버린다. nil이면 엔진 기본, 오류면 알리고 그 고리를 빼서 앞에 놓은 고리(없으면 엔진 기본)로.
+//!   `fn`이 nil이면 그 종류를 모두 뺀다. 같은 종류는 뒤가 이기고, 같은 플러그인이 다시 놓으면 바꾼다 (읽은 뒤에 놓은 것은 어느
+//!   플러그인 것이든 읽은 뒤에 놓은 것끼리 바꾼다. 담아 둔 것도 비운다: 옵션이 바뀌면 다시 놓는다). 읽다가 고장 난 플러그인이 놓거나 뺀 것은 되돌린다
+//! - 그리는 중에 부르니 글만 돌려준다: 그 안에서 `porchr.transcript.decorate`는 오류, 쌓은 동작·알림(`porchr.action`·`notify`·
+//!   `transcript.jump` …)은 하지 않는다(한 번 알린다, 그 콜백도 지운다). 창·버퍼를 바꾸거나 타이머·`porchr.system`을 열지 않는다 (막지는 않는다). 조각의 `click`·`link`는 쓰지 않고 `anim`은 그릴 때의 칸만.
+//!   원문 보기(`Y`)·대화 글은 엔진 그대로
+//!
 //! API 2부터 있던 것 (그대로):
 //! - `porchr.opt.leader` (기본 " "), `porchr.opt.hangul_keys` (기본 false: 입력을 받지 않는 모드에서 한글 자모를 QWERTY 자리로)
 //! - `porchr.opt.builtin_keys` (기본 true): false면 내장 전역 키(Ctrl+Q 등, Tab)와 대화 창 기본 키를 끈다.
@@ -599,6 +622,8 @@ pub struct PluginHost {
     cmds: Rc<RefCell<Vec<Cmd>>>,
     /// Lua 패널의 버퍼·창 저장소 (플러그인 API 3, panel.rs). `UiState::panels`도 같은 것을 가리킨다
     panels: Rc<RefCell<crate::panel::Panels>>,
+    /// 대화 창 꾸미기 고리 (`porchr.transcript.decorate`, 로드맵 UP-5b, decor.rs). `UiState::decor`도 같은 것을 가리킨다
+    decor: Rc<crate::decor::Decor>,
     /// 타이머·비동기 작업 (jobs.rs)
     jobs: Rc<RefCell<crate::jobs::Async>>,
     /// 끝난 작업을 받는 쪽 (main.rs 고리가 한 번 가져간다)
@@ -771,6 +796,25 @@ impl PluginHost {
         let (jobs, job_rx) = crate::jobs::Async::new();
         let jobs = Rc::new(RefCell::new(jobs));
         install_api(&lua, &reg, &cmds, &panels).map_err(lua_err)?;
+        let decor = Rc::new(crate::decor::Decor::default());
+        {
+            // 꾸미기 함수 안에서 쌓인 동작·알림은 버린다 (decor.rs). 버린 동작·fetch의 콜백도 지운다
+            let (a, b, r) = (cmds.clone(), cmds.clone(), reg.clone());
+            let truncate = move |n: usize| {
+                let dropped: Vec<Cmd> = b.borrow_mut().drain(n..).collect();
+                let mut r = r.borrow_mut();
+                for c in dropped {
+                    match c {
+                        Cmd::Call { cb: Some(id), .. } | Cmd::Fetch { cb: id, .. } => {
+                            r.callbacks.remove(&id);
+                        }
+                        _ => {}
+                    }
+                }
+            };
+            decor.attach(&lua, crate::decor::Fence { len: Box::new(move || a.borrow().len()), truncate: Box::new(truncate) });
+        }
+        install_decorate(&lua, &reg, &decor).map_err(lua_err)?;
         crate::jobs::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &jobs).map_err(lua_err)?;
         // porchr.opt를 통째로 베끼는 함수와, 베낀 것을 그 표 자리에 다시 채우는 함수 (되돌릴 때: 앞 플러그인이 `local o = porchr.opt`로
         // 잡아 둔 표가 그대로 맞게, 검토 R10)
@@ -849,6 +893,7 @@ impl PluginHost {
                         _ => porchr.set("opt", opt_saved).map_err(lua_err)?,
                     }
                     panels.borrow_mut().drop_owner(i);
+                    decor.drop_owner(i);
                     crate::theme::plugin_drop(i);
                     crate::icons::plugin_drop(i);
                     jobs.borrow_mut().drop_owner(i);
@@ -922,6 +967,7 @@ impl PluginHost {
             reg,
             cmds,
             panels,
+            decor,
             jobs,
             job_rx: Some(job_rx),
             mode: start,
@@ -979,6 +1025,7 @@ impl PluginHost {
     pub fn start(&mut self, st: &mut UiState) -> Vec<Effect> {
         let restarted = self.started;
         st.panels = self.panels.clone();
+        st.decor = self.decor.clone();
         st.clipboard = self.clipboard;
         st.input.set_indent_opts(self.autoindent, self.shiftwidth);
         st.search_opts = self.search_opts;
@@ -2656,6 +2703,21 @@ impl PluginHost {
     }
 }
 
+/// `porchr.transcript.decorate(kind, fn)` (로드맵 UP-5b, decor.rs): 대화 창 꾸미기 고리를 놓는다 (`fn`이 nil이면 그 종류를 모두 뺀다)
+fn install_decorate(lua: &Lua, reg: &Rc<RefCell<Registry>>, decor: &Rc<crate::decor::Decor>) -> mlua::Result<()> {
+    let transcript: Table = lua.globals().get::<Table>("porchr")?.get("transcript")?;
+    let reg = reg.clone();
+    let decor = decor.clone();
+    transcript.set(
+        "decorate",
+        lua.create_function(move |lua, (kind, f): (String, Option<Function>)| {
+            let k = crate::decor::Kind::parse(&kind).ok_or_else(|| mlua::Error::runtime(t!("plugin.decorate_kind", kind = kind)))?;
+            let key = f.map(|f| lua.create_registry_value(f)).transpose()?;
+            decor.set(k, key, reg.borrow().loading).map_err(mlua::Error::runtime)
+        })?,
+    )
+}
+
 fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd>>>, panels: &Rc<RefCell<crate::panel::Panels>>) -> mlua::Result<()> {
     let porchr = lua.create_table()?;
     let opt = lua.create_table()?;
@@ -3528,7 +3590,7 @@ mod tests {
         let row = |st: &UiState| st.body.row_of(st.body.cursor());
         let row_starting = |st: &UiState, s: &str| st.body.rows.iter().position(|r| st.body.text()[r.start..].starts_with(s)).unwrap();
         press(&mut h, &mut st, "<C-k>");
-        assert!(at(&st).starts_with("✻ Worked"), "들어가면 맨 아래 줄: {}", at(&st));
+        assert!(at(&st).starts_with("턴 끝 (end_turn)"), "들어가면 맨 아래 줄 (화면 묶음 없이: 엔진의 최소 턴 끝 줄): {}", at(&st));
         assert_eq!(st.selected, 2);
         press(&mut h, &mut st, "{");
         assert!(at(&st).starts_with("첫 문단") && st.selected == 1, "{{는 앞 블록 처음");
@@ -6051,3 +6113,12 @@ mod code_board_tests;
 #[cfg(test)]
 #[path = "code_statusline_tests.rs"]
 mod code_statusline_tests;
+
+#[cfg(test)]
+#[path = "code_transcript_tests.rs"]
+mod code_transcript_tests;
+
+/// 대화 창 꾸미기 고리 시험 (로드맵 UP-5b, decor.rs)
+#[cfg(test)]
+#[path = "decor_tests.rs"]
+mod decor_tests;

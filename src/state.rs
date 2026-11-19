@@ -245,6 +245,8 @@ pub struct UiState {
     pub wins: crate::wins::Wins,
     /// Lua 패널의 버퍼·창 저장소 (플러그인 API 3, panel.rs). 플러그인 호스트가 가진 것을 가리킨다 (`PluginHost::start`), 플러그인이 없으면 빈 것
     pub panels: std::rc::Rc<std::cell::RefCell<crate::panel::Panels>>,
+    /// 대화 창 꾸미기 고리 (`porchr.transcript.decorate`, 로드맵 UP-5b, decor.rs). 플러그인 호스트가 가진 것을 가리킨다, 플러그인이 없으면 빈 것
+    pub decor: std::rc::Rc<crate::decor::Decor>,
     /// 대화 창 링크의 OSC 8 (로드맵 U-h): 켰으면 view가 그린 프레임의 링크 칸을 여기 적고 백엔드가 읽는다 (hyperlink.rs)
     pub hyperlinks: Option<crate::hyperlink::Shared>,
     /// 마지막 그림의 Lua 창 화면 줄 (마우스 누르기로 줄·조각을 찾는다, 로드맵 UP-2b)
@@ -408,6 +410,7 @@ impl UiState {
             confirm: None,
             wins: Default::default(),
             panels: Default::default(),
+            decor: Default::default(),
             hyperlinks: None,
             link_cells: vec![],
             mode_label: None,

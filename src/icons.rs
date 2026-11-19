@@ -295,6 +295,16 @@ fn active_glyph(key: &str) -> Option<&'static str> {
     })
 }
 
+/// 아이콘의 이름 (`porchr.icons.set`의 키, 꾸미기 고리 ctx의 `icon`). 도는 아이콘처럼 이름이 없으면 None
+pub fn icon_name(i: Icon) -> Option<&'static str> {
+    NAMES.iter().find(|(_, x)| *x == i).map(|(k, _)| *k)
+}
+
+/// 도구 종류 아이콘의 이름 (`ToolKindRead` …, 모르는 종류는 `ToolKindOther`)
+pub fn tool_kind_name(kind: Option<ToolKind>) -> &'static str {
+    KINDS.iter().find(|(_, k)| Some(*k) == kind).map(|(n, _)| *n).unwrap_or(KIND_OTHER)
+}
+
 /// 지금 세트의 아이콘 (세트에 없으면 plain)
 pub fn get(i: Icon) -> &'static str {
     if matches!(i, Icon::SessionRunning) {
