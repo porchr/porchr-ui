@@ -660,4 +660,14 @@ fn input_title_shows_mode_and_pending_keys() {
     // 조작 플러그인이 없으면 모드가 없다
     let mut b = S::new(false, UiState::new("9da9b80e-0000".into(), CWD.into(), None));
     assert_eq!(title(&b.screen(60, 20)), "┌ 입력 ");
+    // porchr.opt.input_title = false면 정하지 않는다: 사용자 init.lua가 읽힐 때 정한 제목이 남는다 (검토 R3)
+    let mut u = S::new(true, UiState::new("9da9b80e-0000".into(), CWD.into(), None));
+    u.h.lua.load(r#"porchr.opt.input_title = false porchr.win.set_config("input", { title = " 내 제목 " })"#).exec().unwrap();
+    assert_eq!(title_of(&u.screen(60, 20), "┌ 내 제목"), "┌ 내 제목 ");
+    let _ = u.h.on_key(&KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE), &mut u.st);
+    assert_eq!(title_of(&u.screen(60, 20), "┌ 내 제목"), "┌ 내 제목 ", "모드가 바뀌어도");
+}
+
+fn title_of(out: &str, head: &str) -> String {
+    out.lines().find(|l| l.starts_with(head)).map(|l| l.trim_end_matches(['─', '┐']).to_string()).unwrap_or_else(|| panic!("{head}:\n{out}"))
 }

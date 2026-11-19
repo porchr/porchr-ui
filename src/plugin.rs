@@ -151,7 +151,8 @@
 //!   테두리 이름표는 포커스면 `WinBorder` 아니면 `WinBorderNC`(Lua 창과 같다). `winhl`은 틀(`Normal`·`WinBorder`·`WinBorderNC`)과
 //!   입력창 글의 칠하기(`Visual`·`Search`·`CurSearch`·`ComplHint`)를 바꾼다 (대화 글 안의 이름표는 바꾸지 않는다).
 //!   `porchr.win.hide("input", true|false)`는 입력창 켜고 끄기(`input.toggle`)와 같은 것을 바꾼다 (숨기면 포커스는 그 앞 창으로, 다시 보여도
-//!   포커스는 옮기지 않는다). 대화 창은 숨기지 않는다 (배치에서 빼면 된다). 읽다가 고장 난 플러그인이 바꾼 틀은 되돌린다
+//!   포커스는 옮기지 않는다, 모드는 그대로: 글을 받는 모드에서 숨겼으면 조작 플러그인이 모드를 바꾼다). 읽힐 때 숨기면 켤 때부터 숨는다
+//!   (`--input`·설정 `[ui] input`이 있으면 그것이 이긴다). 대화 창은 숨기지 않는다 (배치에서 빼면 된다). 읽다가 고장 난 플러그인이 바꾼 틀은 되돌린다
 //! - `on_ui("keys", { showcmd })`: 누르는 중인 키(vim showcmd: 연산자·숫자 접두·앞 키 `d2`, 없으면 nil)가 바뀔 때와 처음 한 번.
 //!   `porchr.state().showcmd`도 같은 값. `on_ui("mode")`는 모드 이름표만 바뀌어도 부른다 (INSERT Ctrl+o 동안의 `(INSERT)`: `from`과 `to`가 같다)
 //! - **데스크톱 알림 `porchr.desktop_notify(title, body?)`**: 언제·어떤 글로 낼지는 플러그인이, 방법(설정 파일 `[ui] notify`: 벨·OSC 9·
@@ -4296,7 +4297,33 @@ mod tests {
         assert!(out.lines().any(|l| l.starts_with("┌ 글 쓰는 곳 ─")) && out.lines().any(|l| l.starts_with("│abc")), "{out}");
     }
 
-    /// 엔진 창 틀 되돌리기 (로드맵 UP-5c, 2-17): 읽다가 고장 난 플러그인이 바꾼 틀은 그 앞 것으로, 앞 플러그인이 정한 것은 남는다
+    /// 읽힐 때 부른 `porchr.win.hide("input", true)`는 켤 때부터 (검토 R2: main.rs가 기본값으로 덮었다). 여백이 창보다 커도 터미널 커서는
+    /// 입력창 안 (검토 N1)
+    #[test]
+    fn engine_input_hidden_at_load_and_cursor_inside() {
+        use ratatui::backend::Backend;
+        let mut h = plugin_src(r#"porchr.win.hide("input", true)"#).unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        assert!(!st.input_shown, "읽힐 때 숨긴 입력창");
+        let mut h = plugin_src(r#"porchr.win.set_config("input", { padding = 30 })"#).unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        st.input.set_text("abc");
+        for (w, ht) in [(30u16, 10u16), (60, 20)] {
+            h.fire_ui(&mut st, ratatui::layout::Rect::new(0, 0, w, ht));
+            let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, ht)).unwrap();
+            t.draw(|f| crate::view::draw(f, &mut st)).unwrap();
+            let c = t.backend_mut().get_cursor_position().unwrap();
+            let out = crate::view::screen(&mut st, w, ht);
+            let rows: Vec<&str> = out.lines().collect();
+            let top = rows.iter().position(|l| l.starts_with("┌ 입력")).unwrap_or_else(|| panic!("{out}"));
+            let bottom = rows.iter().rposition(|l| l.starts_with('└')).unwrap();
+            assert!(c.x < w && (top as u16..=bottom as u16).contains(&c.y), "{w}x{ht} 커서 {c:?}:\n{out}");
+        }
+    }
+
+    /// 엔진 창 틀 되돌리기 (로드맵 UP-5c, 플러그인마다 따로 버리기): 읽다가 고장 난 플러그인이 바꾼 틀은 그 앞 것으로, 앞 플러그인이 정한 것은 남는다
     #[test]
     fn a_broken_plugin_engine_frames_are_rolled_back() {
         let dir = crate::testdir::TestDir::new("plugin-engine-frame");

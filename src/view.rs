@@ -371,8 +371,8 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     notice_area.y += pad;
     notice_area.height = notice_area.height.saturating_sub(pad);
     if body.area() > 0 {
-        // 대화 창 틀 (플러그인이 정했을 때만: 엔진 기본은 틀이 없다)
-        if tcfg.border != crate::panel::Border::None || tcfg.padding != [0; 4] {
+        // 대화 창 틀 (플러그인이 정했을 때만: 엔진 기본은 틀이 없다. `winhl`의 Normal 바탕도, 검토 N2)
+        if tcfg.border != crate::panel::Border::None || tcfg.padding != [0; 4] || !tcfg.winhl.is_empty() {
             f.render_widget(frame_block(&tcfg, s.focus == W::TRANSCRIPT, false), body);
         }
     }
@@ -2176,8 +2176,10 @@ fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::Mar
         }
     }
     if focused {
-        // 한글 조합 중인 글자는 터미널이 이 자리에 그린다
-        f.set_cursor_position(Position::new(inner.x + ccol as u16, inner.y + crow.saturating_sub(top) as u16));
+        // 한글 조합 중인 글자는 터미널이 이 자리에 그린다. 여백이 창보다 커도 입력창 밖으로 나가지 않게 (검토 N1)
+        let x = (inner.x + ccol as u16).min((area.x + area.width).saturating_sub(1));
+        let y = (inner.y + crow.saturating_sub(top) as u16).min((area.y + area.height).saturating_sub(1));
+        f.set_cursor_position(Position::new(x, y));
     }
 }
 

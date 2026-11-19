@@ -96,3 +96,20 @@ fn other_sessions_turn_ends_with_scope_all() {
     assert_eq!(fire(&mut h, &mut st), vec![("porchr · 세션 o".into(), "에이전트가 턴 도중에 끝났다".into())]);
     assert_eq!(fire(&mut h, &mut st), vec![], "한 번만");
 }
+
+/// 세션을 바꿔도 알림 설정은 설정 파일 값 그대로 (`porchr.state().notify`, 검토 R1: 기본값으로 돌아가 notify_turn_end = false가 풀렸다)
+#[test]
+fn settings_survive_a_session_switch() {
+    let (mut h, mut st) = setup();
+    st.notifier.turn_end = false;
+    st.notifier.scope = NotifyScope::All;
+    let o = st.sessions.get("o").cloned().unwrap();
+    let mut st = st.for_session(&o);
+    h.start(&mut st);
+    h.fire_ui(&mut st, Rect::new(0, 0, 80, 24));
+    assert_eq!((st.notifier.turn_end, st.notifier.scope), (false, NotifyScope::All));
+    let mut ev = crate::model::tests::raw(9, EventBody::TurnEnded(TurnEnded::new("end_turn", false)));
+    ev.session_id = "o".into();
+    st.apply_event(&ev);
+    assert_eq!(notes(h.on_event(&ev, &mut st)), vec![], "notify_turn_end = false는 세션을 바꿔도");
+}
