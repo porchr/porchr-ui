@@ -42,7 +42,14 @@ struct S {
 }
 
 impl S {
-    fn new(nvim: bool, mut st: UiState) -> S {
+    /// 머리줄 양 끝 버튼(F2)은 끄고 본다: 옮겨 온 머리줄 시험은 버튼이 없던 때의 줄이다 (버튼은 `buttons_at_both_ends_of_the_header`)
+    fn new(nvim: bool, st: UiState) -> S {
+        let mut s = S::with_buttons(nvim, st);
+        s.h.lua.load("porchr.opt.header_buttons = false").exec().unwrap();
+        s
+    }
+
+    fn with_buttons(nvim: bool, mut st: UiState) -> S {
         porchr_client::lang::pin(porchr_proto::Lang::Ko);
         let mut h = host(nvim);
         h.start(&mut st);
@@ -598,4 +605,34 @@ fn search_result_on_the_header() {
     assert!(header_of(&s.screen(100, 20), "9da9b80e").1.contains("?alpha [2/3]"), "뒤로 찾았으면 ?");
     s.st.hl_on = false;
     assert!(!header_of(&s.screen(100, 20), "9da9b80e").1.contains("alpha"), "칠하기를 끄면 없다");
+}
+
+/// 머리줄 양 끝의 세션 트리·맥락 보드 켜기 버튼 (F2): ◧ ◨, 열려 있으면 다른 색, 누르면 tree.toggle·board.toggle. 버튼 칸만큼 가운데가 좁다
+#[test]
+fn buttons_at_both_ends_of_the_header() {
+    let mut s = S::with_buttons(false, state_with("multiturn", false));
+    let t = s.term(120, 20);
+    let scr = s.screen(120, 20);
+    let (row, h) = header_of(&scr, "9da9b80e");
+    assert!(h.starts_with("◧ ") && h.trim_end().ends_with(" ◨"), "{h}");
+    assert_eq!(crate::wrap::str_width(h.trim_end()), 120, "버튼이 양 끝에: {h}");
+    assert_eq!(fg_at(&t, h, "◧", row), color("HeaderButton"), "닫혀 있으면 흐리게");
+    // 누르면 그 동작 (트리 플러그인의 tree.toggle)
+    let _ = s.h.mouse_click(&mut s.st, WinName::HEADER, 0, row as u16);
+    let scr = s.screen(120, 20);
+    assert!(s.st.panels.borrow().win(WinName::TREE).is_some(), "◧를 누르면 트리가 열린다\n{scr}");
+    let t = s.term(120, 20);
+    let scr = s.screen(120, 20);
+    let (row, h) = header_of(&scr, "9da9b80e");
+    assert_eq!(fg_at(&t, h, "◧", row), color("HeaderButtonOn"), "열려 있으면 다른 색\n{h}");
+    // 좁아도 머리줄은 폭을 넘지 않는다
+    for w in 20..=100u16 {
+        let scr = s.screen(w, 20);
+        if let Some(l) = scr.lines().rfind(|l| l.contains("◨")) {
+            assert!(crate::wrap::str_width(l.trim_end()) <= w as usize, "{w}: {l}");
+        }
+    }
+    // 끌 수 있다 (porchr.opt.header_buttons = false)
+    s.h.lua.load(r#"porchr.opt.header_buttons = false; require("porchr_code.statusline").render()"#).exec().unwrap();
+    assert!(!s.screen(120, 20).contains('◨'));
 }
