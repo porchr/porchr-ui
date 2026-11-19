@@ -38,11 +38,6 @@ impl WinName {
         self.0
     }
 
-    /// 포커스를 받는 내장 창의 이름 → 창
-    pub fn from_name(name: &str) -> Option<WinName> {
-        BUILTIN.iter().filter(|b| b.tab.is_some()).map(|b| b.name).find(|w| w.0 == name)
-    }
-
     /// 아무 창 이름 → 창 (플러그인의 Lua 창, 창 전용 키맵의 `win`). 내장 창 이름이면 그 창이고, 처음 보는 이름은 한 번만 남겨 둔다
     /// (창 이름은 플러그인이 정하는 몇 개뿐이다)
     pub fn intern(name: &str) -> WinName {

@@ -595,6 +595,30 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
     s.set("pad", lua.create_function(|_, (t, w): (String, usize)| Ok(crate::panel::pad(&t, w)))?)?;
     s.set("wrap", lua.create_function(|_, (t, w): (String, usize)| Ok(crate::wrap::wrap(&t, w)))?)?;
     porchr.set("str", s)?;
+
+    // 거르기 도우미 (2-6): 엔진의 슬래시 명령 거르기 그대로 (앞부분 → 가운데 → 띄엄띄엄, 같은 등급은 원래 차례). 항목은 글이나 표(`key` 칸, 기본 "text")
+    let fuzzy = lua.create_table()?;
+    fuzzy.set(
+        "filter",
+        lua.create_function(|lua, (items, query, opts): (Table, String, Option<Table>)| {
+            let key = opts.map(|o| o.get::<Option<String>>("key")).transpose()?.flatten().unwrap_or_else(|| "text".into());
+            let mut hits: Vec<(u8, usize, LuaValue)> = vec![];
+            for (i, v) in items.sequence_values::<LuaValue>().enumerate() {
+                let v = v?;
+                let text = match &v {
+                    LuaValue::String(s) => s.to_string_lossy(),
+                    LuaValue::Table(t) => t.get::<Option<String>>(key.as_str())?.unwrap_or_default(),
+                    _ => continue,
+                };
+                if let Some((tier, _)) = crate::complete::score(&text, &query) {
+                    hits.push((tier, i, v));
+                }
+            }
+            hits.sort_by_key(|(t, i, _)| (*t, *i));
+            lua.create_sequence_from(hits.into_iter().map(|(_, _, v)| v))
+        })?,
+    )?;
+    porchr.set("fuzzy", fuzzy)?;
     Ok(())
 }
 
@@ -718,6 +742,21 @@ mod tests {
             assert!(lua.load(bad).exec().is_err(), "{bad}");
         }
         assert!(lua.load("porchr.buf.line_count(99)").exec().is_err());
+    }
+
+    #[test]
+    fn fuzzy_filter_keeps_engine_order() {
+        let (lua, _) = lua_with();
+        let r: Vec<String> = lua.load(r#"return porchr.fuzzy.filter({ "사과 apple", "바나나 banana", "체리", "apex" }, "ap")"#).eval().unwrap();
+        assert_eq!(r, ["apex", "사과 apple"], "앞부분이 먼저, 그다음 가운데");
+        let r: Vec<String> = lua.load(r#"return porchr.fuzzy.filter({ "abc", "xbyc" }, "bc")"#).eval().unwrap();
+        assert_eq!(r, ["abc", "xbyc"], "가운데 → 띄엄띄엄");
+        let n: usize = lua.load(r#"return #porchr.fuzzy.filter({ { text = "a1", id = 1 }, { text = "b2" }, { name = "a3" } }, "a")"#).eval().unwrap();
+        assert_eq!(n, 1, "표는 text 칸");
+        let id: i64 = lua.load(r#"return porchr.fuzzy.filter({ { name = "zz", id = 7 } }, "z", { key = "name" })[1].id"#).eval().unwrap();
+        assert_eq!(id, 7, "key로 칸을 고르고 표를 그대로 돌려준다");
+        let all: usize = lua.load(r#"return #porchr.fuzzy.filter({ "a", "b" }, "")"#).eval().unwrap();
+        assert_eq!(all, 2, "빈 글이면 모두");
     }
 
     #[test]

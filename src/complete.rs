@@ -464,7 +464,7 @@ fn word_entries(index: &WordIndex, input: &str, skip: (usize, usize), prefix: &s
 }
 
 /// 이름 하나와 친 글 맞추기: (등급, 맞은 글자 자리). 0 앞부분, 1 가운데, 2 띄엄띄엄
-fn score(name: &str, q: &str) -> Option<(u8, Vec<usize>)> {
+pub(crate) fn score(name: &str, q: &str) -> Option<(u8, Vec<usize>)> {
     let lname: Vec<char> = name.to_lowercase().chars().collect();
     let lq: Vec<char> = q.to_lowercase().chars().collect();
     if lq.is_empty() {

@@ -354,6 +354,11 @@ impl App {
         }
     }
 
+    /// 붙여 넣은 글을 포커스 창의 글 받는 줄로 (플러그인의 Lua 창, 플러그인 API 3). 글 받는 줄이 없으면 None
+    pub fn prompt_paste(&mut self, text: &str) -> Option<Vec<Effect>> {
+        self.plugin.as_mut()?.prompt_paste(&mut self.state, text)
+    }
+
     fn handle_key_inner(&mut self, key: &ratatui::crossterm::event::KeyEvent) -> Vec<Effect> {
         if let Some(effects) = self.state.overlay_key(key) {
             if let Some(p) = self.plugin.as_mut() {

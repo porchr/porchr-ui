@@ -426,17 +426,21 @@ async fn run(
                         }
                     }
                     TermEvent::Paste(text) => {
-                        // 처음 실행 창이 열려 있으면 붙여 넣은 글은 버린다 (뒤의 입력창으로 가지 않게)
-                        if !app.state.setup.open
-                            && !app.state.cmdline_paste(&text)
-                            && !app.state.search_all.paste(&text, std::time::Instant::now())
-                            && !app.state.folder_paste(&text)
-                            && !app.state.adopt_paste(&text)
-                            && !app.state.board_edit_paste(&text)
-                            && !app.state.rename_paste(&text)
-                            && !app.state.ask_paste(&text)
-                            && app.state.focus == keymap::WinName::INPUT
-                        {
+                        // 처음 실행 창이 열려 있으면 붙여 넣은 글은 버린다 (뒤의 입력창으로 가지 않게).
+                        // 옮기는 동안의 내장 떠 있는 창 → 포커스 창의 글 받는 줄(플러그인 Lua 창) → 답 창 → 입력창 (키 차례 2-6과 같다)
+                        let taken = app.state.setup.open
+                            || app.state.cmdline_paste(&text)
+                            || app.state.search_all.paste(&text, std::time::Instant::now())
+                            || app.state.folder_paste(&text)
+                            || app.state.adopt_paste(&text)
+                            || app.state.board_edit_paste(&text)
+                            || app.state.rename_paste(&text);
+                        if taken {
+                        } else if let Some(effects) = app.prompt_paste(&text) {
+                            if let After::Quit = apply(app, effects, &mut notes).await {
+                                return Ok(());
+                            }
+                        } else if !app.state.ask_paste(&text) && app.state.focus == keymap::WinName::INPUT {
                             app.state.paste(&text);
                             // 붙여 넣은 글로는 자동완성 메뉴를 띄우지 않는다
                             app.state.completion_quiet();

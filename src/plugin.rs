@@ -347,6 +347,8 @@ pub struct PluginHost {
     pending_keys: Vec<String>,
     /// 첫 앞 키를 누른 때 (which-key 창을 띄울 때를 잰다)
     pending_since: Option<Instant>,
+    /// modal·글 받는 줄 창에서 창 키맵 묶음의 앞 키로 기다리는 키 (묶음이 끊기면 앞 키들을 글 받는 줄에 넣는다)
+    panel_keys: Vec<KeyEvent>,
     /// 숫자 접두 (vim count: `3j`). 입력을 받지 않는 모드에서 센다
     count: Option<usize>,
     /// 지금 부르는 Lua 함수에 넘길 숫자 접두 (`porchr.state().count`)
@@ -471,13 +473,18 @@ impl PluginHost {
                 None => d,
             }
         };
-        // 읽는 동안 mode.set을 불렀으면 그것이 첫 모드, 아니면 처음 정의한 모드
-        let start = cmds
-            .borrow_mut()
-            .drain(..)
-            .filter_map(|c| if let Cmd::Mode(m) = c { Some(m) } else { None })
-            .next_back()
-            .or_else(|| reg.borrow().modes.first().map(|m| m.name.clone()));
+        // 읽는 동안 mode.set을 불렀으면 그것이 첫 모드, 아니면 처음 정의한 모드. 창 포커스(`enter = true`·`win.focus`)는 `start`에서
+        // 한다. 동작·알림은 전처럼 버린다 (읽는 동안에는 화면이 없다)
+        let mut start = None;
+        cmds.borrow_mut().retain(|c| match c {
+            Cmd::Mode(m) => {
+                start = Some(m.clone());
+                false
+            }
+            Cmd::Focus(_) | Cmd::WinGone(_) => true,
+            _ => false,
+        });
+        let start = start.or_else(|| reg.borrow().modes.first().map(|m| m.name.clone()));
         let loaded = sources.iter().map(|s| s.label.clone()).collect();
         Ok(Self {
             lua,
@@ -491,6 +498,7 @@ impl PluginHost {
             hintline,
             timeoutlen,
             pending_keys: vec![],
+            panel_keys: vec![],
             pending_since: None,
             count: None,
             call_count: None,
@@ -559,6 +567,8 @@ impl PluginHost {
             st.begin_insert();
             st.input.set_replace(m.replace);
         }
+        // 읽는 동안 연 창의 포커스 (`enter = true`)
+        let _ = self.drain(st);
     }
 
     /// 안내 문구의 키(`key_names`)와 키맵 목록 줄을 지금 키맵으로 맞춘다
@@ -877,6 +887,15 @@ impl PluginHost {
     }
 
     fn on_key_inner(&mut self, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
+        // 키 차례 4 (2-6): 포커스 창이 modal이거나 글 받는 줄이 있으면 (Lua 고르기 창) 입력 모드처럼 숫자 접두·leader·연산자·
+        // 자모 바꾸기를 건너뛰고 그 창의 키맵 → 글 받는 줄 → modal이면 삼킨다. 아니면 아래 보통 차례로 (보통 키맵 → 내장 키맵)
+        let f = st.focus;
+        let panel = self.panels.borrow().win(f).map(|w| (w.cfg.modal, w.prompt.is_some())).filter(|(m, p)| *m || *p);
+        if let Some((modal, prompt)) = panel {
+            if let Some(effects) = self.panel_key(key, st, f, modal, prompt) {
+                return effects;
+            }
+        }
         let Some(mode) = self.current_mode() else { return st.handle_key(key).into_iter().collect() };
         let raw = key_token(key);
         let mut tok = raw.clone();
@@ -1002,6 +1021,151 @@ impl PluginHost {
             }
             _ => vec![],
         }
+    }
+
+    /// modal·글 받는 줄 창의 키 (2-6 차례 4). None이면 보통 차례로 넘긴다 (modal이 아닌 창의 묶이지 않은 키)
+    fn panel_key(&mut self, key: &KeyEvent, st: &mut UiState, win: WinName, modal: bool, prompt: bool) -> Option<Vec<Effect>> {
+        let tok = key_token(key);
+        // 앞 키를 기다리는 중의 Esc·BS는 그만두기·한 키 뒤로 (which-key와 같다)
+        if !self.pending_keys.is_empty() && matches!(tok.as_str(), "<Esc>" | "<BS>") {
+            if tok == "<BS>" && self.pending_keys.len() > 1 {
+                self.pending_keys.pop();
+            } else {
+                self.clear_pending(st);
+            }
+            return Some(vec![]);
+        }
+        if self.pending_keys.is_empty() {
+            self.panel_keys.clear();
+        }
+        self.pending_keys.push(tok);
+        self.panel_keys.push(*key);
+        let buf = self.pending_keys.clone();
+        let (exact, more) = self.lookup_win(win, &buf);
+        if more {
+            self.pending_since.get_or_insert_with(Instant::now);
+            return Some(vec![]);
+        }
+        self.clear_pending(st);
+        let typed = std::mem::take(&mut self.panel_keys);
+        if let Some(i) = exact {
+            return Some(self.run_binding(i, st, None));
+        }
+        if buf.len() > 1 {
+            // 묶음이 끊겼다: 앞 키들은 글 받는 줄에 (vim에서 맞지 않은 앞 키가 글이 되는 것처럼), 이 키는 혼자 다시
+            let mut effects = vec![];
+            for k in &typed[..typed.len() - 1] {
+                if prompt {
+                    effects.extend(self.prompt_key(k, st, win).unwrap_or_default());
+                }
+            }
+            effects.extend(self.on_key_inner(key, st));
+            return Some(effects);
+        }
+        if prompt {
+            if let Some(effects) = self.prompt_key(key, st, win) {
+                return Some(effects);
+            }
+        }
+        modal.then(Vec::new)
+    }
+
+    /// 이 창 전용 키맵에서 찾는다 (modal·글 받는 줄 창: 모드를 보지 않고, 지금 모드에 묶은 것이 먼저). 여러 키 묶음은 이 창 안에서만
+    fn lookup_win(&self, win: WinName, buf: &[String]) -> (Option<usize>, bool) {
+        let mode = self.mode.clone().unwrap_or_default();
+        let r = self.reg.borrow();
+        for this_mode in [true, false] {
+            let mut hit = (None, false);
+            for (i, mp) in r.maps.iter().enumerate() {
+                if mp.menu || mp.win != Some(win) || (this_mode && mp.mode != mode) || mp.keys.len() < buf.len() || !self.starts_with(&mp.keys, buf) {
+                    continue;
+                }
+                if mp.keys.len() == buf.len() {
+                    hit.0.get_or_insert(i);
+                } else {
+                    hit.1 = true;
+                }
+            }
+            if hit != (None, false) {
+                return hit;
+            }
+        }
+        (None, false)
+    }
+
+    /// 글 받는 줄의 키 (엔진이 받는다, 2-6): 글자(한글 그대로, 자모를 영문으로 바꾸지 않는다), BS·Del, Ctrl+W·Ctrl+U·Ctrl+H, ←→·Home·End·
+    /// Ctrl+A·Ctrl+E, 여러 줄이면 Alt·Shift+Enter 줄바꿈, Enter는 `on_submit`. ↑↓·Ctrl+N/P·Tab·Esc는 받지 않는다 (창 키맵)
+    fn prompt_key(&mut self, key: &KeyEvent, st: &mut UiState, win: WinName) -> Option<Vec<Effect>> {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        let submit = {
+            let mut p = self.panels.borrow_mut();
+            let pr = p.win_mut(win)?.prompt.as_mut()?;
+            let before = pr.input.text().to_string();
+            let input = &mut pr.input;
+            match key.code {
+                KeyCode::Enter if (alt || shift) && pr.multiline => input.insert_char('\n'),
+                KeyCode::Enter if !ctrl && !alt && !shift => {}
+                KeyCode::Backspace if alt => input.delete_word_back(),
+                KeyCode::Char('w') if ctrl => input.delete_word_back(),
+                KeyCode::Char('u') if ctrl => input.delete_to_start(),
+                KeyCode::Char('h') if ctrl => input.backspace(),
+                KeyCode::Char('a') if ctrl => input.home(),
+                KeyCode::Char('e') if ctrl => input.end(),
+                KeyCode::Backspace => input.backspace(),
+                KeyCode::Delete => input.delete(),
+                KeyCode::Left if !ctrl && !alt => input.left(),
+                KeyCode::Right if !ctrl && !alt => input.right(),
+                KeyCode::Home => input.home(),
+                KeyCode::End => input.end(),
+                KeyCode::Char(c) if !ctrl && !alt => input.insert_char(c),
+                _ => return None,
+            }
+            if key.code == KeyCode::Enter && !ctrl && !alt && !shift {
+                Some(before)
+            } else if pr.input.text() != before {
+                None
+            } else {
+                return Some(vec![]);
+            }
+        };
+        Some(match submit {
+            Some(text) => self.prompt_call(st, win, true, text),
+            None => {
+                let text = self.panels.borrow().win(win).and_then(|w| w.prompt.as_ref()).map(|p| p.input.text().to_string()).unwrap_or_default();
+                self.prompt_call(st, win, false, text)
+            }
+        })
+    }
+
+    /// 글 받는 줄에 붙여 넣기 (포커스 창에 글 받는 줄이 있으면). 여러 줄이 아니면 줄바꿈은 빈칸으로
+    pub fn prompt_paste(&mut self, st: &mut UiState, text: &str) -> Option<Vec<Effect>> {
+        let win = st.focus;
+        let now = {
+            let mut p = self.panels.borrow_mut();
+            let pr = p.win_mut(win)?.prompt.as_mut()?;
+            let t = if pr.multiline { text.replace("\r\n", "\n").replace('\r', "\n") } else { text.replace(['\r', '\n'], " ") };
+            pr.input.insert_str(&t);
+            pr.input.text().to_string()
+        };
+        Some(self.prompt_call(st, win, false, now))
+    }
+
+    /// 글 받는 줄의 `on_change`(바뀐 글)·`on_submit`(Enter)을 부른다
+    fn prompt_call(&mut self, st: &mut UiState, win: WinName, submit: bool, text: String) -> Vec<Effect> {
+        let f = {
+            let p = self.panels.borrow();
+            let pr = p.win(win).and_then(|w| w.prompt.as_ref());
+            let key = pr.and_then(|pr| if submit { pr.on_submit.as_ref() } else { pr.on_change.as_ref() });
+            key.and_then(|k| self.lua.registry_value::<Function>(k).ok())
+        };
+        let Some(f) = f else { return vec![] };
+        self.push_state(st);
+        if let Err(e) = f.call::<()>(text) {
+            st.error(t!("plugin.error_prompt", win = win.name(), error = e));
+        }
+        self.drain(st)
     }
 
     /// INSERT `Ctrl+o`: normal로 가서 명령 하나를 기다린다. 커서는 그 자리 (Esc처럼 왼쪽으로 가지 않는다. 줄 끝이면 끝 글자)
@@ -1713,7 +1877,9 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                                 menu = true;
                                 None
                             }
-                            Some(w) => Some(WinName::from_name(&w).ok_or_else(|| rt(t!("plugin.bad_win", value = w)))?),
+                            // 아무 창 이름 (플러그인의 Lua 창도, 플러그인 API 3): 그 창에 포커스가 있을 때만 맞는다
+                            Some(w) if !w.is_empty() => Some(WinName::intern(&w)),
+                            Some(w) => return Err(rt(t!("plugin.bad_win", value = w))),
                         };
                         (desc, win)
                     }
@@ -2937,6 +3103,61 @@ mod tests {
         ev.ts = ts;
         st.apply_event(&ev);
         assert_eq!(h.agentline(&mut st), Some(Some("T 3 nil".into())), "턴 몇 초째인지 (이벤트 시각으로 잰다)");
+    }
+
+    /// 글 받는 줄·modal 창의 키 (2-6 차례 4, 로드맵 UP-2a2): porchr-nvim normal에서도 숫자·Space·한글은 글 받는 줄로 (숫자 접두·leader·
+    /// 자모 바꾸기가 아니다), 창 키맵이 먼저 (모드와 상관없이, 여러 키 묶음은 창 안에서), Enter는 on_submit, modal은 남은 키를 삼키고
+    /// 아니면 보통 키맵으로. 붙여 넣기도 글 받는 줄로. 읽는 동안 연 창(enter = true)이 처음 포커스
+    #[test]
+    fn prompt_window_keys_come_before_count_leader_and_hangul() {
+        let src = r#"
+          got = {}
+          local b = porchr.buf.create()
+          porchr.buf.set_lines(b, { "a", "b", "c" })
+          porchr.keymap.set("normal", "<C-n>", "win.cursor_down", { win = "pick" })
+          porchr.keymap.set("insert", "gx", function() got.gx = true end, { win = "pick" })
+          porchr.keymap.set("normal", "<Esc>", function() porchr.win.close("pick") end, { win = "pick" })
+          porchr.keymap.set("normal", "<C-y>", function() got.global = true end)
+          function open(modal)
+            porchr.win.open(b, { name = "pick", float = { width = 30, height = 6 }, enter = true, modal = modal,
+              prompt = { on_change = function(t) got.change = t end, on_submit = function(t) got.submit = t; got.row = porchr.win.get_cursor("pick") end } })
+          end
+          open(true)
+        "#;
+        let mut h = nvim_with_user(src);
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        let pick = WinName::intern("pick");
+        assert_eq!(st.focus, pick, "읽는 동안 연 창(enter)이 포커스");
+        let text = |st: &UiState| st.panels.borrow().win(WinName::intern("pick")).and_then(|w| w.prompt.as_ref()).map(|p| p.input.text().to_string()).unwrap_or_default();
+        press(&mut h, &mut st, "3");
+        press(&mut h, &mut st, "<Space>");
+        press(&mut h, &mut st, "ㅂ");
+        assert_eq!(text(&st), "3 ㅂ", "숫자·Space·한글은 글 받는 줄로");
+        assert!(st.which_key.is_none() && st.showcmd.is_none(), "leader·숫자 접두가 아니다");
+        let g = |h: &PluginHost, k: &str| h.lua.load(format!("return got.{k}")).eval::<LuaValue>().unwrap();
+        assert_eq!(g(&h, "change").as_string().map(|s| s.to_string_lossy()), Some("3 ㅂ".into()), "on_change");
+        press(&mut h, &mut st, "<C-n>");
+        assert_eq!(st.panels.borrow().win(pick).unwrap().cursor, 1, "창 키맵 (normal 모드에 묶은 것)");
+        press(&mut h, &mut st, "gx");
+        assert!(g(&h, "gx").as_boolean() == Some(true) && text(&st) == "3 ㅂ", "창 안 여러 키 묶음은 다른 모드에 묶었어도");
+        press(&mut h, &mut st, "ga");
+        assert_eq!(text(&st), "3 ㅂga", "끊긴 묶음의 앞 키는 글 받는 줄에");
+        press(&mut h, &mut st, "<BS><BS><Tab><C-y>");
+        assert!(g(&h, "global").is_nil() && st.focus == pick, "modal은 남은 키를 삼킨다");
+        assert!(h.prompt_paste(&mut st, "붙인\n글").is_some());
+        assert_eq!(text(&st), "3 ㅂ붙인 글", "붙여 넣기 (한 줄이면 줄바꿈은 빈칸)");
+        press(&mut h, &mut st, "<CR>");
+        assert_eq!(g(&h, "submit").as_string().map(|s| s.to_string_lossy()), Some("3 ㅂ붙인 글".into()));
+        assert_eq!(g(&h, "row").as_integer(), Some(1));
+        press(&mut h, &mut st, "<Esc>");
+        assert!(st.panels.borrow().win(pick).is_none() && st.focus == WinName::INPUT, "창 키 Esc로 닫으면 앞 창으로");
+        // modal이 아니면 묶이지 않은 키는 보통 키맵으로
+        h.lua.load("open(false)").exec().unwrap();
+        let _ = h.drain(&mut st);
+        assert_eq!(st.focus, pick);
+        press(&mut h, &mut st, "<C-y>");
+        assert_eq!(g(&h, "global").as_boolean(), Some(true), "보통 키맵");
     }
 
     /// 엔진의 내장 기본 배치를 그대로 옮긴 배치 함수 (시험 플러그인 fixtures/plugins/panel의 배치에서 panel 칸만 뺀 것)
@@ -4173,7 +4394,8 @@ mod tests {
         st.handle(Action::TreeToggle);
         press(&mut h, &mut st, "x");
         assert_eq!(tree_cursor(&st), "[/w/b]", "트리에서는 창 전용 묶음(tree.down)이 먼저 (s 다음 줄)");
-        assert!(plugin_src("porchr.keymap.set('n', 'x', 'quit', { win = 'side' })").is_err(), "모르는 창");
+        assert!(plugin_src("porchr.keymap.set('n', 'x', 'quit', { win = 'side' })").is_ok(), "아무 창 이름 (플러그인의 Lua 창, 그 창에 있을 때만 맞는다)");
+        assert!(plugin_src("porchr.keymap.set('n', 'x', 'quit', { win = '' })").is_err(), "빈 이름");
     }
 
     #[test]
