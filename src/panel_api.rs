@@ -542,7 +542,15 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
         win.set(
             "focus",
             lua.create_function(move |_, w: LuaValue| {
-                let n = win_ref(&p.borrow(), &w)?;
+                // 내장 창 이름도 받는다 ("input" "transcript" "permission" "board"): 그 창이 지금 없으면 대화 창 (로드맵 UP-3, 트리에서 나갈 때)
+                let builtin = match &w {
+                    LuaValue::String(s) => WinName::lookup(&s.to_string_lossy()).filter(|n| n.is_builtin()),
+                    _ => None,
+                };
+                let n = match builtin {
+                    Some(n) => n,
+                    None => win_ref(&p.borrow(), &w)?,
+                };
                 c.borrow_mut().push(Cmd::Focus(n));
                 Ok(())
             })?,

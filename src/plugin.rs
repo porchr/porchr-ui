@@ -625,7 +625,8 @@ fn sessions_fingerprint(st: &UiState) -> u64 {
         (&i.session_id, &i.title, &i.cwd, &i.agent, i.state.name(), i.waiting(), i.created_ts, i.updated_ts, &i.parent_session_id).hash(&mut h);
         (i.order, &i.flow_id, i.flow_step, &i.flow_step_name, i.queued_messages, &i.agent_session_id, &i.forked_from, &i.forked_to, &i.cleared_from, &i.cleared_to).hash(&mut h);
         (&i.permission_mode, &i.spawned_by, i.started, i.adopted_from.as_ref().map(|a| (&a.agent_session_id, a.fork, &a.title))).hash(&mut h);
-        serde_json::to_string(&i.title_source).unwrap_or_default().hash(&mut h);
+        // 이름 출처는 데이터 없는 enum: 갈래만 센다 (세션마다 글을 만들지 않게)
+        i.title_source.as_ref().map(std::mem::discriminant).hash(&mut h);
     }
     h.finish()
 }
@@ -1905,8 +1906,9 @@ impl PluginHost {
                 Cmd::Notify(level, m) => st.notify_at(level, m),
                 Cmd::Focus(w) => {
                     // 답을 기다리는 답 창의 포커스는 이벤트·창 열기로는 빼앗지 않는다 (검토 R1: 플러그인 창이 답 창 앞에서 키를 받지 않게).
-                    // 사용자가 누른 키의 함수가 옮기는 것은 된다 (검토 N4)
+                    // 사용자가 누른 키의 함수가 옮기는 것은 된다 (검토 N4). 내장 창이 지금 없으면 대화 창으로 (`porchr.win.focus("input")`)
                     let answering = st.focus == WinName::PERMISSION && st.usable(WinName::PERMISSION) == WinName::PERMISSION;
+                    let w = if w.is_builtin() { st.usable(w) } else { w };
                     if st.usable(w) == w && (!answering || self.in_key) {
                         st.set_focus(w);
                         // modal·글 받는 줄 창으로 들어가면 그 밖에서 기다리던 것은 버린다 (검토 N3: 키 없이 닫혀도 남지 않게)

@@ -635,28 +635,14 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
         }
     }
     let (list, prompt_rect) = panel_inner(&cfg, x.prompt.as_ref(), rect);
-    let lines = pb.lines_of(x);
-    let total = lines.len();
+    let total = pb.lines_of(x).len();
     let width = list.width as usize;
     let height = list.height as usize;
-    // 줄 → 화면 줄 (감으면 여럿). 조각마다 번호를 달고 간다 (누른 조각, 링크 칸)
-    // 도는 글(anim)은 화면에 보이는 줄의 것만 깨운다 (줄마다 가장 이른 다음 칸 때)
-    let line_due: Vec<Option<std::time::Instant>> = lines.iter().map(|l| l.chunks.iter().filter_map(|c| c.anim.as_ref()).map(|a| crate::icons::tick_deadline(a.ms)).min()).collect();
-    let rows: Vec<(usize, Vec<(Span<'static>, usize)>)> = lines
-        .iter()
-        .enumerate()
-        .flat_map(|(i, l)| {
-            let spans = chunk_spans_idx(&l.chunks, wh, Style::new(), &mut None);
-            let rs = if cfg.wrap { wrap_spans(spans, width) } else { vec![spans] };
-            rs.into_iter().map(move |r| (i, r)).collect::<Vec<_>>()
-        })
-        .collect();
-    // 링크가 있는 조각 (줄, 조각 번호) → 주소
-    let links: Vec<((usize, usize), String)> = lines.iter().enumerate().flat_map(|(i, l)| l.chunks.iter().enumerate().filter_map(move |(ci, c)| c.link.clone().map(|u| ((i, ci), u)))).collect();
     let cursor_line = (cfg.cursor != CursorMode::None).then_some(x.cursor);
     let prompt_view = x.prompt.as_ref().map(|pr| (chunk_spans(&pr.prefix, wh, Style::new()), pr.input.text().to_string(), pr.input.cursor()));
     let term_cursor = x.term_cursor;
-    // 보이는 곳: 엔진 커서면 커서 줄이 보이게(scrolloff), 아니면 플러그인이 정한 맨 위 줄을 줄 수 안으로
+    // 보이는 곳: 엔진 커서면 커서 줄이 보이게(scrolloff), 아니면 플러그인이 정한 맨 위 줄을 줄 수 안으로.
+    // 먼저 정해서 보이는 줄만 조각으로 바꾼다 (세션 트리처럼 줄이 많은 창이 프레임마다 모든 줄을 바꾸지 않게, 로드맵 UP-3)
     let x = pb.win_mut(name).expect("위에서 찾은 창");
     x.view.width = width;
     x.view.height = height;
@@ -665,9 +651,30 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
     }
     x.view.top = x.view.top.min(if cfg.wrap { total.saturating_sub(1) } else { total.saturating_sub(height) });
     let top = x.view.top;
+    let x = pb.win(name).expect("위에서 찾은 창");
+    let lines = pb.lines_of(x);
+    // 맨 위 줄부터 화면 줄로 (감으면 한 줄이 여럿). 조각마다 번호를 달고 간다 (누른 조각, 링크 칸)
+    let mut visible: Vec<(usize, Vec<(Span<'static>, usize)>)> = vec![];
+    for (i, l) in lines.iter().enumerate().skip(top) {
+        if visible.len() >= height {
+            break;
+        }
+        let spans = chunk_spans_idx(&l.chunks, wh, Style::new(), &mut None);
+        let rs = if cfg.wrap { wrap_spans(spans, width) } else { vec![spans] };
+        visible.extend(rs.into_iter().map(|r| (i, r)).take(height - visible.len()));
+    }
+    // 도는 글(anim)은 화면에 보이는 줄의 것만 깨운다 (가장 이른 다음 칸 때)
+    let due = visible.iter().filter_map(|(i, _)| lines[*i].chunks.iter().filter_map(|c| c.anim.as_ref()).map(|a| crate::icons::tick_deadline(a.ms)).min()).min();
+    // 보이는 줄의 링크가 있는 조각 (줄, 조각 번호) → 주소
+    let links: Vec<((usize, usize), String)> = visible
+        .iter()
+        .map(|(i, _)| *i)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .flat_map(|i| lines[i].chunks.iter().enumerate().filter_map(move |(ci, c)| c.link.clone().map(|u| ((i, ci), u))))
+        .collect();
     drop(pb);
     let cl = hl_named("CursorLine", wh);
-    let visible: Vec<(usize, Vec<(Span<'static>, usize)>)> = rows.into_iter().skip_while(|(i, _)| *i < top).take(height).collect();
     // 마우스가 누를 조각의 자리 (화면 줄마다), 링크 칸
     let mut link_spans: Vec<(u16, u16, u16, String, String)> = vec![];
     for (k, (i, spans)) in visible.iter().enumerate() {
@@ -684,17 +691,22 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
         }
         s.click_rows.push(crate::panel::ClickRow { win: name, y, x: list.x, line: *i, chunks });
     }
-    if let Some(d) = visible.iter().filter_map(|(i, _)| line_due.get(*i).copied().flatten()).min() {
+    if let Some(d) = due {
         s.anim_due = Some(s.anim_due.map_or(d, |x| x.min(d)));
     }
     let shown: Vec<Line> = visible
         .into_iter()
         .map(|(i, spans)| {
-            let l = Line::from(spans.into_iter().map(|(sp, _)| sp).collect::<Vec<_>>());
+            let mut spans: Vec<Span> = spans.into_iter().map(|(sp, _)| sp).collect();
             if cfg.cursorline && cursor_line == Some(i) {
-                l.style(cl)
+                // 줄 끝까지 칠한다 (Paragraph는 줄 꾸밈을 글자에만 칠한다)
+                let used: usize = spans.iter().map(|sp| str_width(&sp.content)).sum();
+                if used < width {
+                    spans.push(Span::raw(" ".repeat(width - used)));
+                }
+                Line::from(spans).style(cl)
             } else {
-                l
+                Line::from(spans)
             }
         })
         .collect();
