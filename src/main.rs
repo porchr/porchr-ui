@@ -35,6 +35,8 @@ mod layout;
 mod markdown;
 mod model;
 mod overlay;
+mod panel;
+mod panel_api;
 mod plugin;
 mod progress;
 mod search;
@@ -112,29 +114,34 @@ impl Args {
     }
 }
 
-/// 플러그인과 사용자 init.lua(맨 뒤)를 읽는다. init.lua가 고장 나면 알리고 그것만 빼고 다시 읽는다 (ADR-0027).
-/// 플러그인이 고장 나면 기본 키맵으로 돈다 (ADR-0007)
+/// 플러그인과 사용자 init.lua(맨 뒤)를 읽는다 (ADR-0027). 고장 난 것은 하나씩 알리고 그것만 빼고 돈다 (플러그인 API 3, 2-17).
+/// 하나도 읽지 못하면 기본 키맵으로 돈다 (ADR-0007)
 fn load_plugins(plugins: &[discover::PluginSource], user_init: Option<&discover::PluginSource>, notices: &mut Vec<String>) -> Option<PluginHost> {
-    let without_user = |notices: &mut Vec<String>| {
-        if plugins.is_empty() {
+    let mut all = plugins.to_vec();
+    all.extend(user_init.cloned());
+    if all.is_empty() {
+        return None;
+    }
+    let user_at = user_init.map(|_| all.len() - 1);
+    let (host, fails) = match PluginHost::load_each(&all) {
+        Ok(v) => v,
+        Err(e) => {
+            notices.push(t!("main.plugins_failed", error = format!("{e:#}")).into_owned());
             return None;
         }
-        PluginHost::load(plugins).map_err(|e| notices.push(t!("main.plugins_failed", error = format!("{e:#}")).into_owned())).ok()
     };
-    let Some(user) = user_init else { return without_user(notices) };
-    let mut all = plugins.to_vec();
-    all.push(user.clone());
-    match PluginHost::load(&all) {
-        Ok(p) => Some(p),
-        Err(e) => {
-            // 플러그인만으로 되면 init.lua 탓이다. 플러그인도 안 되면 그 오류만 알린다
-            let p = without_user(notices);
-            if p.is_some() || plugins.is_empty() {
-                notices.push(t!("main.user_init_failed", error = format!("{e:#}")).into_owned());
-            }
-            p
-        }
+    let none_left = fails.len() == all.len();
+    for f in &fails {
+        let n = if Some(f.index) == user_at {
+            t!("main.user_init_failed", error = f.error)
+        } else if none_left {
+            t!("main.plugins_failed", error = f.error)
+        } else {
+            t!("main.plugin_failed_one", error = f.error)
+        };
+        notices.push(n.into_owned());
     }
+    (!none_left).then_some(host)
 }
 
 #[tokio::main]
@@ -376,7 +383,8 @@ async fn run(
         app.prepare_draw();
         // 모드·포커스가 바뀌었으면 플러그인에 알린다 (porchr.on_ui, 로드맵 T-3b). 키·알림·세션 바꾸기·$EDITOR에서 돌아오기 뒤 모두
         // 이 한 곳이다. $EDITOR가 떠 있는 동안은 루프가 여기 오지 않는다
-        let effects = app.fire_ui();
+        let size = terminal.size().unwrap_or_default();
+        let effects = app.fire_ui(ratatui::layout::Rect::new(0, 0, size.width, size.height));
         if !effects.is_empty() {
             match apply(app, effects, &mut notes).await {
                 After::Quit => return Ok(()),
@@ -423,17 +431,21 @@ async fn run(
                         }
                     }
                     TermEvent::Paste(text) => {
-                        // 처음 실행 창이 열려 있으면 붙여 넣은 글은 버린다 (뒤의 입력창으로 가지 않게)
-                        if !app.state.setup.open
-                            && !app.state.cmdline_paste(&text)
-                            && !app.state.search_all.paste(&text, std::time::Instant::now())
-                            && !app.state.folder_paste(&text)
-                            && !app.state.adopt_paste(&text)
-                            && !app.state.board_edit_paste(&text)
-                            && !app.state.rename_paste(&text)
-                            && !app.state.ask_paste(&text)
-                            && app.state.focus == keymap::WinName::INPUT
-                        {
+                        // 처음 실행 창이 열려 있으면 붙여 넣은 글은 버린다 (뒤의 입력창으로 가지 않게).
+                        // 옮기는 동안의 내장 떠 있는 창 → 포커스 창의 글 받는 줄(플러그인 Lua 창) → 답 창 → 입력창 (키 차례 2-6과 같다)
+                        let taken = app.state.setup.open
+                            || app.state.cmdline_paste(&text)
+                            || app.state.search_all.paste(&text, std::time::Instant::now())
+                            || app.state.folder_paste(&text)
+                            || app.state.adopt_paste(&text)
+                            || app.state.board_edit_paste(&text)
+                            || app.state.rename_paste(&text);
+                        if taken {
+                        } else if let Some(effects) = app.prompt_paste(&text) {
+                            if let After::Quit = apply(app, effects, &mut notes).await {
+                                return Ok(());
+                            }
+                        } else if !app.state.ask_paste(&text) && app.state.focus == keymap::WinName::INPUT {
                             app.state.paste(&text);
                             // 붙여 넣은 글로는 자동완성 메뉴를 띄우지 않는다
                             app.state.completion_quiet();

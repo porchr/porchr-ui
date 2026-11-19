@@ -315,7 +315,7 @@ porchr-ui는 Lua 5.4를 내장한다. 플러그인은 porchr-ui의 API만 쓰고
 5. 설정 파일 옆의 `init.lua`(아래)는 맨 뒤에 늘 읽는다
 
 - 이름으로 찾는 곳은 `~/.local/share/porchr/plugins/<이름>`(설치 스크립트, `PORCHR_DATA_DIR`) 다음 실행 파일 옆 `../share/porchr/plugins/<이름>`(Homebrew가 porchr-ui와 같이 깐 곳. 부른 경로와 링크를 푼 경로 둘 다)이다. 이름이 같으면 읽을 수 있는 앞의 것이다 (앞 것이 옛 API거나 매니페스트가 망가졌으면 알리고 다음 자리의 것, [ADR-0029])
-- 매니페스트 `porchr-plugin.toml`: `name`, `version`, `api`(플러그인 API 버전), `entry`(시작 파일, 기본 `init.lua`). `api`가 2가 아니면 알리고 그 플러그인을 건너뛴다. 같은 시작 파일은 한 번만 읽는다
+- 매니페스트 `porchr-plugin.toml`: `name`, `version`, `api`(플러그인 API 버전), `entry`(시작 파일, 기본 `init.lua`). `api`가 3이 아니면 알리고 그 플러그인을 건너뛴다. 같은 시작 파일은 한 번만 읽는다
 - porchr-ui는 `~/.config`에 쓰지 않는다. 설정이 없어도 기본 플러그인이 켜지는 까닭이다
 
 ### 사용자 init.lua
@@ -325,7 +325,7 @@ porchr-ui는 Lua 5.4를 내장한다. 플러그인은 porchr-ui의 API만 쓰고
 
 ### 플러그인 API
 
-- 지금 API는 플러그인 API 2이고 `src/plugin.rs` 맨 위 주석에 있다. 안정판이라고 밝히기 전까지는 바뀔 수 있다
+- 지금 API는 플러그인 API 3이고 `src/plugin.rs` 맨 위 주석에 있다. 안정판이라고 밝히기 전까지는 바뀔 수 있다
 - 주요한 것: 옵션 `porchr.opt.*`(`leader`, `builtin_keys`, `hangul_keys`, `timeoutlen`, `hintline`, `clipboard`, `tree_width`, `tree_open`, `tree_scope`, `board_width`, `board_open`, `transcript_padding_top`, `hide_tools`, …), 모드 `porchr.mode.define`·`porchr.mode.set`, 키맵 `porchr.keymap.set(mode, keys, target, opts)`(target은 동작 이름, `"mode.<이름>"`, Lua 함수. `opts.win`은 창 전용 키맵, `opts.hidden`은 which-key와 창 도움말에서 뺀다), `porchr.keymap.group`, `porchr.agentline`, `porchr.on(kind, fn)`(코어 이벤트 그대로), `porchr.on_ui("mode" | "focus", fn)`, `porchr.action`, `porchr.notify`, `porchr.state`, `porchr.sessions`, `porchr.board`, `porchr.commands`, `porchr.lang`
 - `porchr.opt.builtin_keys = false`면 내장 전역 키(Ctrl+Q 등, Tab)와 대화 창·세션 트리·맥락 보드 기본 키를 끈다. 입력창 글 편집 키는 남는다. 플러그인이 묶지 않은 키는 내장 키맵으로 넘어간다 (`builtin_keys = false`면 그 입력창 글 편집 키로만)
 - **which-key 창:** 여러 키 묶음의 앞 키(Space 등)를 누르고 `timeoutlen`(기본 300ms)이 지나면 아래 오른쪽에 다음 키와 설명이 뜬다. 묶음 이름은 `porchr.keymap.group`, Esc 그만두기, BS 한 키 뒤로. **키맵 목록**(`keymap.list`): 모드·키·설명, 글로 거른다. 화면의 키 안내("Ctrl+X 멈추기")는 지금 키맵에서 찾는다. leader 아래 묶은 키는 LazyVim 문서처럼 `<leader>ac`로 쓰고, leader가 무엇인지는 키맵 목록 제목에 (`<leader> = Space`, `porchr.opt.leader`)

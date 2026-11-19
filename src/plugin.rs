@@ -1,7 +1,45 @@
 //! Lua 플러그인 호스트 (ADR-0007). porchr-ui 안에 Lua 5.4를 내장한다. 플러그인은 UI의 API만 쓰고 코어에 직접 붙지 않는다.
 //! 어떤 플러그인을 읽을지는 discover.rs가 정한다 (매니페스트, API 버전, 기본 플러그인).
 //!
-//! 플러그인 API 2 (`porchr` 전역 표, ADR-0016). P3까지 바뀔 수 있다. API 1과는 호환하지 않는다:
+//! 플러그인 API 3 (`porchr` 전역 표, ADR-0039: porchr-ui는 그리는 엔진, 화면은 플러그인). P3까지 바뀔 수 있다. 판이 다르면 읽지 않는다
+//! (2와 3을 같이 받지 않는다). API 2에서 바뀐 것 (로드맵 UP-2a2):
+//! - **버퍼 `porchr.buf`** (panel.rs·panel_api.rs): `create()` → 번호, `set_lines(b, lines, { start = 0, stop = -1 })`(nvim 범위, 줄 번호는 모두
+//!   0부터, 음수는 끝에서), `get_lines(b, start?, stop?)`, `line_count(b)`, `get_data(b, row)`, `delete(b)`. 줄은 글이나 조각 목록
+//!   `{ { "▾ ", "TreeFolder" }, { "~/x", { fg = "#89b4fa", bold = true } }, data = 값 }`: 조각 = 글 | `{글, 이름표 | 꾸밈 표}`, 꾸밈 표는
+//!   `fg` `bg`(테마 색 글) `bold` `italic` `underline` `strikethrough` `reverse` `dim`, `data`는 엔진이 들고만 있는 아무 Lua 값.
+//!   이름표는 그릴 때 테마로 푼다 (모르는 이름은 꾸밈 없이). 버퍼·창 저장소는 Lua가 바로 바꿔서 바로 읽어도 맞고, 세션을 바꿔도 남는다
+//! - **글자 `porchr.str`**: `width(s)`, `truncate(s, w, tail = "…")`, `pad(s, w)`, `wrap(s, w)` (엔진의 폭: 한글 두 칸, 글자 모음은 한 덩어리)
+//! - **창 `porchr.win`**: `open(buf, opts)` → 번호, `set_config(w, opts)`(준 칸만), `close(w)`, `get(name)` → 번호|nil, `set_cursor(w, row)`,
+//!   `get_cursor(w)`, `reveal(w, first, last?)`, `get_view(w)` → `{width, height, top}`(마지막으로 푼 글 칸, 처음 크기는 그리기 전
+//!   `on_ui("win")`으로), `focus(w)`, `hide(w, true|false)`, `set_term_cursor(w, row?, col?)`, `get_prompt(w)`, `set_prompt(w, text)`.
+//!   창은 번호나 이름으로 가리킨다. opts: `name`(하나뿐, 엔진·내장 창 이름은 안 된다), `float`(nil이면 붙은 창: 자리는 배치가 정한다.
+//!   떠 있는 창은 `{ relative = "screen"|"cursor"|"win", win, row, col, width, height, max_height, anchor = "NW"|"NE"|"SW"|"SE"|"center",
+//!   zindex = 50 }`, 폭·높이는 칸 수 | "60%" | 높이만 "content"), `border`("none"|"single"|"rounded"|"thick"|여덟 글자 표), `title`·`footer`
+//!   (조각)과 `title_pos`·`footer_pos`, `padding`(수 | {위아래, 양옆} | {위, 오른쪽, 아래, 왼쪽}), `winhl`(이 창 안 이름표 바꾸기),
+//!   `cursor`("engine": 엔진이 줄 커서를 갖고 `win.cursor_*`가 옮긴다 | "plugin" | "none"), `cursorline`(이름표 `CursorLine`), `wrap`,
+//!   `scrolloff`, `focusable`, `enter`(열며 포커스), `modal`, `tab`(Tab 차례), `prompt`(글 받는 줄 `{ text, prefix, row = 0 | -1, multiline,
+//!   on_change = fn(text), on_submit = fn(text) }`). 떠 있는 창은 zindex·연 차례로 쌓이고, 옮기는 동안의 내장 떠 있는 창(고르기 창 등)이 그 위다.
+//!   닫히거나 숨으면 포커스는 그 앞에 있던 창으로. 동작 `win.cursor_down/up/first/last/half_down/half_up`(포커스 창의 엔진 커서, 숫자 접두)
+//! - **배치 `porchr.layout.set(fn(screen) -> 나무)`**·`refresh()`: 마디는 `{ win = "이름" }` | `{ dir = "row"|"col", 마디, … }` |
+//!   `{ gap = n, when_min, when_shown = 이름|{이름…} }`, 크기 `size`(칸 | "N%" | "content")·`min`·`max`(하나나 여럿: 큰 것까지)·`grow`·
+//!   `float_if`(붙이지 않고 떠 있는 창, 포커스가 있을 때만 보인다)·`pad_top`. 마지막으로 부른 것이 이긴다. 함수는 화면 크기가 바뀔 때,
+//!   Lua 창이 열리고 닫히고 숨을 때, `refresh()` 때만 부르고 나무를 크기로 푸는 것은 고리마다. 오류면 알리고 내장 기본 배치로.
+//!   없으면 엔진의 내장 기본 배치 (지금 화면 그대로, 엔진 창 `transcript`·`input`과 내장 부품 창 `tree` `board` `permission` `progress`
+//!   `tasks` `header` `footer`)
+//! - **거르기 `porchr.fuzzy.filter(items, query, { key = "text" })`**: 엔진의 슬래시 명령 거르기 (앞부분 → 가운데 → 띄엄띄엄)
+//! - **창 이름은 아무 이름이나**: 창 전용 키맵 `win`, `mode.define{focus}`, `on_ui("focus")`의 값, `porchr.state().focus`가 모두 같은 창 이름
+//! - **키맵의 동작 이름은 누를 때 푼다**: 먼저 읽는 조작 플러그인이 나중에 읽는 화면 플러그인의 동작·창에 키를 묶어도 된다. 누를 때 없으면 알린다
+//! - **키 차례**: 포커스 창이 `modal`이거나 글 받는 줄이 있으면 숫자 접두·leader·연산자·자모 바꾸기 앞에서 그 창 키맵(모드와 상관없이,
+//!   지금 모드에 묶은 것이 먼저) → 글 받는 줄(글자·한글 그대로, BS·Del, Ctrl+W·U, ←→·Home·End·Ctrl+A·E, 여러 줄이면 Alt·Shift+Enter,
+//!   Enter는 `on_submit`, 붙여 넣기도) → `modal`이면 남은 키를 삼키고(창이 묶지 않은 Esc는 창은 두고 포커스만 앞 창으로) 아니면 보통 키맵.
+//!   권한 요청이 와도 이런 창의 포커스는 가져가지 않는다 (에이전트 줄이 답 대기를 보인다). 그 밖에는 아래 차례 그대로
+//! - **`porchr.on_ui` 종류 더함**: `"win"`(`{name, width, height}`: Lua 창이 처음 열리거나 글 칸 크기가 바뀔 때), `"cursor"`(`{win, row}`),
+//!   `"resize"`(`{width, height}`), `"session"`(`{from, to}`). 고리 한 번: 배치 함수 → 배치를 풀어 창 크기를 적는다 → on_ui
+//!   (resize → session → win → mode → focus → cursor, 핸들러가 바꾼 것도 네 번까지) → 그리기. 그래서 창의 최종 크기를 그리기 전에 안다
+//! - **플러그인마다 따로 버린다**: 읽다가 오류가 난 플러그인이 등록한 것(키맵·덮은 키·모드·묶음 이름·이벤트 함수·에이전트 줄·`porchr.opt`·
+//!   창·버퍼·배치 함수)만 되돌리고 알린 뒤 다음 플러그인을 읽는다
+//!
+//! API 2부터 있던 것 (그대로):
 //! - `porchr.opt.leader` (기본 " "), `porchr.opt.hangul_keys` (기본 false: 입력을 받지 않는 모드에서 한글 자모를 QWERTY 자리로)
 //! - `porchr.opt.builtin_keys` (기본 true): false면 내장 전역 키(Ctrl+Q 등, Tab)와 대화 창 기본 키를 끈다.
 //!   묶이지 않은 키는 아무것도 하지 않는다. 입력창 글 편집 키(Enter 보내기, BS, 화살표 등)는 남는다 (keymap.rs)
@@ -23,7 +61,7 @@
 //! - `porchr.opt.shiftwidth` (기본 2, 1~16): `>>` `<<`, INSERT `edit.indent/dedent`, smarttab BS의 칸 수. 들여쓰기는 늘 공백 (expandtab)
 //! - `porchr.opt.normal_after_submit` (기본 false): true면 글을 받는 모드(INSERT)에서 보낸 뒤 코어가 받으면 normal 모드(글을 받지 않고
 //!   visual도 아닌 첫 모드)로 간다. 턴이 도는 중이라 보내지 못했으면 그대로 (점검 A 2026-11-09, porchr-nvim은 켠다)
-//! - `porchr.mode.define(name, {label, input, focus = "input"|"transcript"|"tree"|"board", cursor = "bar"|"block"|"underline", visual = "char"|"line"|"block", replace})`,
+//! - `porchr.mode.define(name, {label, input, focus = 창 이름, cursor = "bar"|"block"|"underline", visual = "char"|"line"|"block", replace})`,
 //!   `replace = true`면 바꿔 쓰기 모드다 (글을 받는 모드만, nvim Replace: 친 글자가 커서 글자를 덮고 BS는 되살린다. `edit.replace_mode`(R)가 이 모드로 간다),
 //!   `porchr.mode.set(name)`. `visual` 모드(글을 받지 않는다)에 들어가면 입력창에서 고르기를 시작하고(v ↔ V는 시작 자리를 지킨다),
 //!   나가면 끝낸다. 글을 받지 않는 모드에서 받는 모드로 가면 INSERT 하나가 시작된다 (실행 취소 한 번, 나올 때 커서는 한 칸 왼쪽)
@@ -32,9 +70,8 @@
 //!   target은 동작 이름("block.next"), "mode.<이름>", 또는 Lua 함수. opts는 설명 글이나 표 `{ desc = "…", win = "tree", hidden = true }`
 //!   (nvim `vim.keymap.set`의 opts 모양). desc는 which-key 창과 키맵 목록에 보인다. `hidden`이면 which-key 창과 창 도움말
 //!   (`keymap.window`)에서 뺀다 (기본 vim 이동처럼 다 아는 키. 전체 키맵 목록에는 남는다).
-//!   **창 전용 키맵** (`win` = "input"|"transcript"|"permission"|"tree"|"board"): 그 창에 있을 때 먼저 찾는다. 그 창 전용 묶음 중에
-//!   지금 누른 키로 시작하는 것이 있으면 보통 묶음은 보지 않는다 (nvim buffer-local + nowait, neo-tree `window.mappings`).
-//!   P3 패널 API의 "그 창의 키"가 이것이다 (ADR-0016)
+//!   **창 전용 키맵** (`win` = 창 이름: "input" "transcript" "permission" "tree" "board" 또는 플러그인의 Lua 창): 그 창에 있을 때 먼저 찾는다.
+//!   그 창 전용 묶음 중에 지금 누른 키로 시작하는 것이 있으면 보통 묶음은 보지 않는다 (nvim buffer-local + nowait, neo-tree `window.mappings`)
 //! - `porchr.keymap.group(prefix, name)`: which-key 창에 보일 묶음 이름 (`porchr.keymap.group("<leader>q", "나가기")`)
 //! - `porchr.agentline(fn(state) -> string?)`: 대화 맨 아래 에이전트 줄의 문구를 바꾼다. nil이나 빈 글이면 줄을 숨긴다.
 //!   부르지 않으면 porchr-ui 기본 모양 (턴 진행, 답 대기, 다른 세션 답 대기, 깐 porchr와 도는 코어의 버전 차이, MCP 연결 중).
@@ -44,7 +81,7 @@
 //!   ADR-0014). porchr-ui가 모르는 종류도 넘긴다. 세션을 열 때 지난 이벤트도 처음부터 다시 넘긴다
 //! - `porchr.on_ui(kind, fn(ev))` (로드맵 T-3b): UI 쪽이 바뀌면. kind는 `"mode"`(`{from, to, input, label}`: 모드 이름,
 //!   `input`은 글을 받는 모드인가, `label`은 머리줄 이름 "INSERT"(INSERT Ctrl+o 동안은 "(INSERT)"), `once`는 INSERT Ctrl+o의 명령 하나뿐인 normal)
-//!   또는 `"focus"`(`{from, to}`: "input" "transcript" "permission"(답 창) "tree" "board"). 화면을 그리기 전에, 바뀌었을 때만 한 번(끝 모양),
+//!   또는 `"focus"`(`{from, to}`: 창 이름 "input" "transcript" "permission"(답 창) "tree" "board", Lua 창). 화면을 그리기 전에, 바뀌었을 때만 한 번(끝 모양),
 //!   처음 한 번은 `from = nil`. 핸들러가 바꾼 것도 알린다. 세션을 열 때 지난 이벤트를 다시 받는 동안과 `$EDITOR`가 떠 있는 동안은
 //!   부르지 않는다 (지난 권한 요청마다 답 창이 열렸다 닫히지 않게). 떠 있는 창(고르기 창, `/` 찾기 줄, 보드 더하기 창)은 포커스가 아니라
 //!   알리지 않는다. 권한 요청이 와도 입력창에 쓰던 글이 있으면 포커스가 옮지 않아 `focus`도 없다 (Tab·`Space aa`로 갈 때 온다).
@@ -53,7 +90,7 @@
 //!   그 숫자를 이 창·모드에 묶었으면 묶은 쪽이 먼저다. Esc는 센 숫자를 버린다. 세는 동작만 쓴다: `block.next/prev`, `tree.down/up`,
 //!   `tree.prev_folder/next_folder`는 그만큼 움직이고, `block.first/last`·`tree.first/last`는 그 번째로 간다. 다른 동작은 한 번만 한다.
 //!   Lua 함수는 `porchr.state().count`로 받는다 (없으면 nil)
-//! - **입력창 vim 편집** (묶음 D-1, edit.rs·input.rs. ADR-0016: 엔진은 porchr-ui, 키는 플러그인). 편집 동작은 입력창에 있을 때만 먹는다:
+//! - **입력창 vim 편집** (묶음 D-1, edit.rs·input.rs. ADR-0039: 엔진은 porchr-ui, 키는 플러그인). 편집 동작은 입력창에 있을 때만 먹는다:
 //!   - 이동 `motion.left/right/up/down`, `motion.word_next/word_prev/word_end`, `motion.WORD_next/WORD_prev/WORD_end`,
 //!     `motion.line_start/first_char/line_end`, `motion.first_line/last_line`(숫자면 그 줄), `motion.paragraph_prev/next`(`{` `}`: 앞·다음 빈 줄).
 //!     단어는 nvim처럼 글자 갈래로 나눈다 (한글은 영문과 다른 단어). `scroll.half_down/half_up`(Ctrl+d·Ctrl+u: 보이는 곳과 커서를 반 화면씩.
@@ -210,14 +247,14 @@
 //!
 //! 플러그인이 묶지 않은 키는 내장 키맵으로 넘어간다 (`builtin_keys = false`면 입력창 글 편집 키만).
 //! 입력을 받지 않는 모드(normal)에서는 글자를 입력창에 넣지 않는다.
-//! 플러그인 오류는 알림으로 보여 주고 UI는 계속 돈다. 읽다가 오류가 나면 플러그인 없이(내장 키맵으로) 돈다.
+//! 플러그인 오류는 알림으로 보여 주고 UI는 계속 돈다. 읽다가 오류가 나면 그 플러그인만 되돌리고, 하나도 읽지 못하면 내장 키맵으로 돈다.
 
 use crate::discover::PluginSource;
 use crate::edit::{Cmd as EditCmd, Motion, Operator, VisualKind};
 use crate::keymap::{default_key, Action, WinName, KeyResult};
 use crate::overlay::{ListRow, WhichEntry, WhichKey};
 use crate::state::{CursorShape, Effect, OpTarget, UiState};
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
 use mlua::{Function, Lua, LuaSerdeExt, RegistryKey, SerializeOptions, Table, Value as LuaValue};
 use porchr_proto::RawEvent;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -282,10 +319,21 @@ fn mul(a: Option<usize>, b: Option<usize>) -> Option<usize> {
     }
 }
 
+/// 키가 부르는 것. 동작 이름은 누를 때 푼다 (2-10: 먼저 읽는 조작 플러그인이 나중에 읽는 화면 플러그인의 동작·창에 키를 묶어도 된다)
 enum Binding {
-    Action(Action),
+    Action(String),
     Mode(String),
     Lua(RegistryKey),
+}
+
+impl Binding {
+    /// 동작 이름이면 지금 푼 동작 (모르는 이름이면 None)
+    fn action(&self) -> Option<Action> {
+        match self {
+            Binding::Action(n) => Action::from_name(n),
+            _ => None,
+        }
+    }
 }
 
 struct Mapping {
@@ -299,6 +347,8 @@ struct Mapping {
     hidden: bool,
     /// 자동완성 메뉴가 열려 있을 때만 먹는 키 (`{ win = "completion" }`, blink.cmp keymap). 키 하나짜리만 된다
     menu: bool,
+    /// 읽는 동안 묶은 플러그인 (그 플러그인이 고장 나면 같이 되돌린다, 2-17)
+    owner: Option<usize>,
 }
 
 #[derive(Default)]
@@ -313,25 +363,46 @@ struct Registry {
     ui_handlers: Vec<(String, RegistryKey)>,
     /// 키맵이 바뀌었다 (안내 문구와 키맵 목록을 다시 만든다)
     changed: bool,
+    /// 지금 읽는 플러그인 (차례 번호)
+    loading: Option<usize>,
+    /// 읽는 플러그인이 덮어 지운 키 묶음과 바꾼 에이전트 줄 함수 (그 플러그인이 고장 나면 되살린다)
+    replaced_maps: Vec<Mapping>,
+    replaced_agentline: Option<Option<RegistryKey>>,
+}
+
+/// 읽다가 오류가 난 플러그인 (그것만 되돌렸다)
+pub struct LoadFail {
+    /// 읽을 차례 번호
+    pub index: usize,
+    /// "이름: 오류 첫 줄" (자리는 플러그인 폴더/파일:줄)
+    pub error: String,
 }
 
 /// Lua 함수가 부른 일. Lua를 부른 뒤에 Rust가 꺼내서 한다 (Lua 안에서 UI 상태를 직접 건드리지 않게)
-enum Cmd {
+pub(crate) enum Cmd {
     Action(Action),
     Mode(String),
     Notify(crate::state::Level, String),
+    /// 이 창으로 포커스 (`porchr.win.focus`, `enter = true`)
+    Focus(WinName),
+    /// 이 창이 닫히거나 숨었다: 포커스가 있었으면 그 앞에 있던 창으로 (포커스 쌓기)
+    WinGone(WinName),
 }
 
 enum Run {
     Action(Action),
     Mode(String),
     Lua(Option<Function>),
+    /// 누를 때 없는 동작 이름
+    Unknown(String),
 }
 
 pub struct PluginHost {
     lua: Lua,
     reg: Rc<RefCell<Registry>>,
     cmds: Rc<RefCell<Vec<Cmd>>>,
+    /// Lua 패널의 버퍼·창 저장소 (플러그인 API 3, panel.rs). `UiState::panels`도 같은 것을 가리킨다
+    panels: Rc<RefCell<crate::panel::Panels>>,
     mode: Option<String>,
     leader: String,
     hangul_keys: bool,
@@ -341,6 +412,10 @@ pub struct PluginHost {
     pending_keys: Vec<String>,
     /// 첫 앞 키를 누른 때 (which-key 창을 띄울 때를 잰다)
     pending_since: Option<Instant>,
+    /// modal·글 받는 줄 창에서 창 키맵 묶음의 앞 키로 기다리는 키 (묶음이 끊기면 앞 키들을 글 받는 줄에 넣는다)
+    panel_keys: Vec<KeyEvent>,
+    /// 키 하나를 처리하는 중 (사용자가 누른 키의 함수가 쌓은 일인가)
+    in_key: bool,
     /// 숫자 접두 (vim count: `3j`). 입력을 받지 않는 모드에서 센다
     count: Option<usize>,
     /// 지금 부르는 Lua 함수에 넘길 숫자 접두 (`porchr.state().count`)
@@ -382,6 +457,11 @@ pub struct PluginHost {
     started: bool,
     /// `porchr.on_ui`에 마지막으로 알린 (모드, 포커스). None이면 아직 한 번도 알리지 않았다
     ui_last: Option<(Option<String>, WinName)>,
+    /// `on_ui`의 resize·session·win·cursor에 마지막으로 알린 것 (화면 크기, 보는 세션, Lua 창마다 글 칸 크기·커서 줄)
+    ui_screen: Option<(u16, u16)>,
+    ui_session: Option<String>,
+    ui_wins: HashMap<WinName, (usize, usize)>,
+    ui_cursors: HashMap<WinName, usize>,
     /// 읽은 플러그인 이름 (알림용)
     pub loaded: Vec<String>,
     /// `porchr.opt.theme`, `porchr.opt.icons` (main.rs가 설정 파일 다음으로 본다)
@@ -390,7 +470,7 @@ pub struct PluginHost {
 }
 
 /// `porchr.on_ui`가 받는 종류
-const UI_KINDS: &[&str] = &["mode", "focus"];
+const UI_KINDS: &[&str] = &["mode", "focus", "win", "cursor", "resize", "session"];
 
 fn rt(msg: impl Into<String>) -> mlua::Error {
     mlua::Error::RuntimeError(msg.into())
@@ -401,17 +481,94 @@ fn lua_err(e: mlua::Error) -> anyhow::Error {
 }
 
 impl PluginHost {
-    /// 플러그인들을 한 Lua 상태에 차례로 읽는다. 하나라도 오류가 나면 전부 버린다 (반쯤 등록된 키맵이 남지 않게)
+    /// 플러그인들을 읽는다. 하나라도 오류면 Err (시험용: main.rs는 하나씩 버리는 [`PluginHost::load_each`])
+    #[cfg(test)]
     pub fn load(sources: &[PluginSource]) -> Result<Self> {
+        let (h, fails) = Self::load_each(sources)?;
+        match fails.into_iter().next() {
+            Some(f) => Err(anyhow!("{}", f.error)),
+            None => Ok(h),
+        }
+    }
+
+    /// 플러그인들을 한 Lua 상태에 차례로 읽는다. 하나가 오류면 그것이 등록한 것(키맵·모드·묶음 이름·이벤트 함수·에이전트 줄·
+    /// `porchr.opt`·창·버퍼·배치 함수·쌓인 일)만 되돌리고 다음 것을 읽는다 (2-17: 남의 플러그인 하나가 다른 플러그인까지 내리지 않는다).
+    /// Lua를 띄우지 못할 때만 Err
+    pub fn load_each(sources: &[PluginSource]) -> Result<(Self, Vec<LoadFail>)> {
         let lua = Lua::new();
         let reg = Rc::new(RefCell::new(Registry::default()));
         let cmds = Rc::new(RefCell::new(Vec::new()));
-        install_api(&lua, &reg, &cmds).map_err(lua_err)?;
-        for s in sources {
+        let panels = Rc::new(RefCell::new(crate::panel::Panels::default()));
+        install_api(&lua, &reg, &cmds, &panels).map_err(lua_err)?;
+        // porchr.opt를 통째로 베끼는 함수와, 베낀 것을 그 표 자리에 다시 채우는 함수 (되돌릴 때: 앞 플러그인이 `local o = porchr.opt`로
+        // 잡아 둔 표가 그대로 맞게, 검토 R10)
+        let copy: Function = lua
+            .load("local function c(t, d) if type(t) ~= 'table' or d > 8 then return t end local r = {} for k, v in pairs(t) do r[k] = c(v, d + 1) end return r end return function(t) return c(t, 0) end")
+            .eval()
+            .map_err(lua_err)?;
+        let refill: Function = lua
+            .load("return function(dst, src) for k in pairs(dst) do dst[k] = nil end for k, v in pairs(src) do dst[k] = v end end")
+            .eval()
+            .map_err(lua_err)?;
+        let mut fails = vec![];
+        let mut loaded = vec![];
+        for (i, s) in sources.iter().enumerate() {
+            let porchr: Table = lua.globals().get("porchr").map_err(lua_err)?;
+            let opt_ref: LuaValue = porchr.get("opt").map_err(lua_err)?;
+            let opt_saved: LuaValue = copy.call(opt_ref.clone()).map_err(lua_err)?;
+            let (modes, groups, handlers, ui_handlers) = {
+                let mut r = reg.borrow_mut();
+                r.loading = Some(i);
+                r.replaced_maps.clear();
+                r.replaced_agentline = None;
+                (r.modes.clone(), r.groups.clone(), r.handlers.len(), r.ui_handlers.len())
+            };
+            let ncmds = cmds.borrow().len();
+            panels.borrow_mut().begin_plugin(i);
             let p = &s.entry;
-            let src = std::fs::read_to_string(p).with_context(|| t!("plugin.read_failed", path = p.display()))?;
-            lua.load(&src).set_name(p.display().to_string()).exec().map_err(|e| anyhow!("{} ({}): {e}", s.label, p.display()))?;
+            // Lua 오류 글의 자리는 "플러그인 폴더/파일:줄" (긴 경로는 Lua가 잘라 무엇인지 알 수 없었다). 알림은 오류의 첫 줄만 (stack traceback 없이)
+            let short = match (p.parent().and_then(|d| d.file_name()), p.file_name()) {
+                (Some(d), Some(f)) => format!("@{}/{}", d.to_string_lossy(), f.to_string_lossy()),
+                _ => format!("@{}", p.display()),
+            };
+            let res = std::fs::read_to_string(p)
+                .map_err(|e| format!("{}: {e}", t!("plugin.read_failed", path = p.display())))
+                .and_then(|src| lua.load(&src).set_name(short).exec().map_err(|e| format!("{}: {}", s.label, e.to_string().lines().next().unwrap_or_default())));
+            match res {
+                Ok(()) => loaded.push(s.label.clone()),
+                Err(error) => {
+                    // 이 플러그인이 등록한 것만 되돌린다
+                    let mut r = reg.borrow_mut();
+                    r.maps.retain(|m| m.owner != Some(i));
+                    let back = std::mem::take(&mut r.replaced_maps);
+                    r.maps.extend(back);
+                    r.modes = modes;
+                    r.groups = groups;
+                    r.handlers.truncate(handlers);
+                    r.ui_handlers.truncate(ui_handlers);
+                    if let Some(old) = r.replaced_agentline.take() {
+                        r.agentline = old;
+                    }
+                    r.changed = true;
+                    drop(r);
+                    cmds.borrow_mut().truncate(ncmds);
+                    match (&opt_ref, &opt_saved) {
+                        (LuaValue::Table(_), LuaValue::Table(_)) => {
+                            refill.call::<()>((opt_ref.clone(), opt_saved)).map_err(lua_err)?;
+                            porchr.set("opt", opt_ref).map_err(lua_err)?;
+                        }
+                        _ => porchr.set("opt", opt_saved).map_err(lua_err)?,
+                    }
+                    panels.borrow_mut().drop_owner(i);
+                    fails.push(LoadFail { index: i, error });
+                }
+            }
+            let mut r = reg.borrow_mut();
+            r.loading = None;
+            r.replaced_maps.clear();
+            r.replaced_agentline = None;
         }
+        panels.borrow_mut().loading = None;
         let porchr: Table = lua.globals().get("porchr").map_err(lua_err)?;
         let opt: Table = porchr.get("opt").map_err(lua_err)?;
         let leader_raw: String = opt.get("leader").unwrap_or_else(|_| " ".into());
@@ -462,18 +619,23 @@ impl PluginHost {
                 None => d,
             }
         };
-        // 읽는 동안 mode.set을 불렀으면 그것이 첫 모드, 아니면 처음 정의한 모드
-        let start = cmds
-            .borrow_mut()
-            .drain(..)
-            .filter_map(|c| if let Cmd::Mode(m) = c { Some(m) } else { None })
-            .next_back()
-            .or_else(|| reg.borrow().modes.first().map(|m| m.name.clone()));
-        let loaded = sources.iter().map(|s| s.label.clone()).collect();
-        Ok(Self {
+        // 읽는 동안 mode.set을 불렀으면 그것이 첫 모드, 아니면 처음 정의한 모드. 창 포커스(`enter = true`·`win.focus`)는 `start`에서
+        // 한다. 동작·알림은 전처럼 버린다 (읽는 동안에는 화면이 없다)
+        let mut start = None;
+        cmds.borrow_mut().retain(|c| match c {
+            Cmd::Mode(m) => {
+                start = Some(m.clone());
+                false
+            }
+            Cmd::Focus(_) | Cmd::WinGone(_) => true,
+            _ => false,
+        });
+        let start = start.or_else(|| reg.borrow().modes.first().map(|m| m.name.clone()));
+        Ok((Self {
             lua,
             reg,
             cmds,
+            panels,
             mode: start,
             leader,
             hangul_keys,
@@ -481,6 +643,8 @@ impl PluginHost {
             hintline,
             timeoutlen,
             pending_keys: vec![],
+            panel_keys: vec![],
+            in_key: false,
             pending_since: None,
             count: None,
             call_count: None,
@@ -506,15 +670,20 @@ impl PluginHost {
             hide_tools,
             started: false,
             ui_last: None,
+            ui_screen: None,
+            ui_session: None,
+            ui_wins: HashMap::new(),
+            ui_cursors: HashMap::new(),
             loaded,
             theme,
             icons,
-        })
+        }, fails))
     }
 
     /// 첫 모드로 들어간다. 안내 문구의 키와 키맵 목록도 채운다
     pub fn start(&mut self, st: &mut UiState) {
         let restarted = self.started;
+        st.panels = self.panels.clone();
         st.footer = self.hintline;
         st.clipboard = self.clipboard;
         st.input.set_indent_opts(self.autoindent, self.shiftwidth);
@@ -548,6 +717,8 @@ impl PluginHost {
             st.begin_insert();
             st.input.set_replace(m.replace);
         }
+        // 읽는 동안 연 창의 포커스 (`enter = true`)
+        let _ = self.drain(st);
     }
 
     /// 안내 문구의 키(`key_names`)와 키맵 목록 줄을 지금 키맵으로 맞춘다
@@ -572,7 +743,7 @@ impl PluginHost {
         let mut merged: Vec<Row> = vec![];
         for m in &r.maps {
             let keys = display_keys(&m.keys);
-            if let Binding::Action(a) = m.binding {
+            if let Some(a) = m.binding.action() {
                 names.entry(a).or_insert_with(|| keys.clone());
             }
             let desc = self.describe(&r, m);
@@ -608,7 +779,7 @@ impl PluginHost {
     /// 묶음 하나의 설명: desc, 없으면 동작 이름표
     fn describe(&self, r: &Registry, m: &Mapping) -> String {
         m.desc.clone().unwrap_or_else(|| match &m.binding {
-            Binding::Action(a) => a.label().to_string(),
+            Binding::Action(n) => Action::from_name(n).map(|a| a.label().to_string()).unwrap_or_else(|| n.clone()),
             Binding::Mode(name) => r.modes.iter().find(|x| &x.name == name).map(|x| x.label.clone()).unwrap_or_else(|| name.clone()),
             Binding::Lua(_) => t!("plugin.lua_function").into_owned(),
         })
@@ -651,9 +822,10 @@ impl PluginHost {
         let r = self.reg.borrow();
         let same = |a: &[String], b: &[String]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x == y || (x == "<leader>" && *y == self.leader) || (y == "<leader>" && *x == self.leader));
         let mut entries: Vec<(String, WhichEntry)> = vec![];
-        // 창 전용 묶음이 이 앞 키를 쓰면 그것만 보인다 (lookup과 같다)
-        let scope = self.scope_for(&r, mode, win, buf);
-        for m in r.maps.iter().filter(|m| !m.menu && &m.mode == mode && m.win == scope && !m.hidden && m.keys.len() > buf.len() && same(&m.keys[..buf.len()], buf)) {
+        // 창 전용 묶음이 이 앞 키를 쓰면 그것만 보인다 (lookup과 같다). modal·글 받는 줄 창은 그 창 키맵을 모드와 상관없이 (lookup_win과 같다)
+        let panel = self.panels.borrow().win(win).is_some_and(|w| w.cfg.modal || w.prompt.is_some());
+        let scope = if panel { Some(win) } else { self.scope_for(&r, mode, win, buf) };
+        for m in r.maps.iter().filter(|m| !m.menu && (panel || &m.mode == mode) && m.win == scope && !m.hidden && m.keys.len() > buf.len() && same(&m.keys[..buf.len()], buf)) {
             let next = &m.keys[buf.len()];
             let token = if next == "<leader>" { self.leader.clone() } else { next.clone() };
             if entries.iter().any(|(t, _)| *t == token) {
@@ -721,7 +893,9 @@ impl PluginHost {
         st.mode_label = Some(m.label.clone());
         st.cursor_shape = m.cursor;
         if let Some(f) = m.focus {
-            if st.focus != WinName::PERMISSION {
+            // 내장 창은 전처럼 (답 창은 요청이 있을 때만), Lua 창은 열렸고 포커스를 받을 때만
+            let ok = if f.is_builtin() { f != WinName::PERMISSION || st.usable(f) == f } else { st.usable(f) == f };
+            if st.focus != WinName::PERMISSION && ok {
                 st.set_focus(f);
             }
         }
@@ -854,7 +1028,9 @@ impl PluginHost {
     }
 
     pub fn on_key(&mut self, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
+        let was = std::mem::replace(&mut self.in_key, true);
         let effects = self.on_key_inner(key, st);
+        self.in_key = was;
         // 입력창 마크를 글에 맞춘다 (inmarks.rs): INSERT는 나올 때 한 번 (그 INSERT가 바꾼 곳 하나).
         // INSERT Ctrl+o의 명령 뒤에 INSERT로 돌아가기 전에 맞춘다 (검토 R1: 복사한 곳이 INSERT 동안 남았다)
         if !self.current_mode().is_some_and(|m| m.input) {
@@ -866,6 +1042,15 @@ impl PluginHost {
     }
 
     fn on_key_inner(&mut self, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
+        // 키 차례 4 (2-6): 포커스 창이 modal이거나 글 받는 줄이 있으면 (Lua 고르기 창) 입력 모드처럼 숫자 접두·leader·연산자·
+        // 자모 바꾸기를 건너뛰고 그 창의 키맵 → 글 받는 줄 → modal이면 삼킨다. 아니면 아래 보통 차례로 (보통 키맵 → 내장 키맵)
+        let f = st.focus;
+        let panel = self.panels.borrow().win(f).map(|w| (w.cfg.modal, w.prompt.is_some())).filter(|(m, p)| *m || *p);
+        if let Some((modal, prompt)) = panel {
+            if let Some(effects) = self.panel_key(key, st, f, modal, prompt) {
+                return effects;
+            }
+        }
         let Some(mode) = self.current_mode() else { return st.handle_key(key).into_iter().collect() };
         let raw = key_token(key);
         let mut tok = raw.clone();
@@ -993,6 +1178,163 @@ impl PluginHost {
         }
     }
 
+    /// modal·글 받는 줄 창의 키 (2-6 차례 4). None이면 보통 차례로 넘긴다 (modal이 아닌 창의 묶이지 않은 키)
+    fn panel_key(&mut self, key: &KeyEvent, st: &mut UiState, win: WinName, modal: bool, prompt: bool) -> Option<Vec<Effect>> {
+        let tok = key_token(key);
+        // 이 창 밖에서 기다리던 것(앞 키·연산자·숫자·글자 하나)은 버린다: 창을 닫고 돌아와 친 키가 그것과 이어지지 않게 (검토 R9)
+        if self.panel_keys.len() != self.pending_keys.len() || self.op.is_some() || self.char_wait.is_some() || self.count.is_some() {
+            self.op = None;
+            self.panel_keys.clear();
+            self.clear_pending(st);
+        }
+        // 앞 키를 기다리는 중의 Esc·BS는 그만두기·한 키 뒤로 (which-key와 같다)
+        if !self.pending_keys.is_empty() && matches!(tok.as_str(), "<Esc>" | "<BS>") {
+            if tok == "<BS>" && self.pending_keys.len() > 1 {
+                self.pending_keys.pop();
+                self.panel_keys.pop();
+                if st.which_key.is_some() {
+                    st.which_key = self.which_key(win);
+                }
+            } else {
+                self.panel_keys.clear();
+                self.clear_pending(st);
+            }
+            return Some(vec![]);
+        }
+        self.pending_keys.push(tok);
+        self.panel_keys.push(*key);
+        let buf = self.pending_keys.clone();
+        let (exact, more) = self.lookup_win(win, &buf);
+        if more {
+            self.pending_since.get_or_insert_with(Instant::now);
+            return Some(vec![]);
+        }
+        self.clear_pending(st);
+        let typed = std::mem::take(&mut self.panel_keys);
+        if let Some(i) = exact {
+            return Some(self.run_binding(i, st, None));
+        }
+        if buf.len() > 1 {
+            // 묶음이 끊겼다: 앞 키들은 글 받는 줄에 (vim에서 맞지 않은 앞 키가 글이 되는 것처럼), 이 키는 혼자 다시
+            let mut effects = vec![];
+            for k in &typed[..typed.len() - 1] {
+                if prompt {
+                    effects.extend(self.prompt_key(k, st, win).unwrap_or_default());
+                }
+            }
+            effects.extend(self.on_key_inner(key, st));
+            return Some(effects);
+        }
+        if prompt {
+            if let Some(effects) = self.prompt_key(key, st, win) {
+                return Some(effects);
+            }
+        }
+        // modal이 삼키지 않는 엔진 키 하나: 창이 묶지 않은 Esc는 창은 두고 포커스만 그 앞 창으로 (Esc를 묶지 않은 창에 갇히지 않게, 검토 R2·N2)
+        if modal && key.code == KeyCode::Esc && key.modifiers.is_empty() {
+            st.window_gone(win);
+            return Some(vec![]);
+        }
+        modal.then(Vec::new)
+    }
+
+    /// 이 창 전용 키맵에서 찾는다 (modal·글 받는 줄 창: 모드를 보지 않고, 지금 모드에 묶은 것이 먼저). 여러 키 묶음은 이 창 안에서만
+    fn lookup_win(&self, win: WinName, buf: &[String]) -> (Option<usize>, bool) {
+        let mode = self.mode.clone().unwrap_or_default();
+        let r = self.reg.borrow();
+        for this_mode in [true, false] {
+            let mut hit = (None, false);
+            for (i, mp) in r.maps.iter().enumerate() {
+                if mp.menu || mp.win != Some(win) || (this_mode && mp.mode != mode) || mp.keys.len() < buf.len() || !self.starts_with(&mp.keys, buf) {
+                    continue;
+                }
+                if mp.keys.len() == buf.len() {
+                    hit.0.get_or_insert(i);
+                } else {
+                    hit.1 = true;
+                }
+            }
+            if hit != (None, false) {
+                return hit;
+            }
+        }
+        (None, false)
+    }
+
+    /// 글 받는 줄의 키 (엔진이 받는다, 2-6): 글자(한글 그대로, 자모를 영문으로 바꾸지 않는다), BS·Del, Ctrl+W·Ctrl+U, ←→·Home·End·
+    /// Ctrl+A·Ctrl+E, 여러 줄이면 Alt·Shift+Enter 줄바꿈, Enter는 `on_submit`. ↑↓·Ctrl+N/P·Tab·Esc는 받지 않는다 (창 키맵)
+    fn prompt_key(&mut self, key: &KeyEvent, st: &mut UiState, win: WinName) -> Option<Vec<Effect>> {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        let submit = {
+            let mut p = self.panels.borrow_mut();
+            let pr = p.win_mut(win)?.prompt.as_mut()?;
+            let before = pr.input.text().to_string();
+            let input = &mut pr.input;
+            match key.code {
+                KeyCode::Enter if (alt || shift) && pr.multiline => input.insert_char('\n'),
+                KeyCode::Enter if !ctrl && !alt && !shift => {}
+                KeyCode::Backspace if alt => input.delete_word_back(),
+                KeyCode::Char('w') if ctrl => input.delete_word_back(),
+                KeyCode::Char('u') if ctrl => input.delete_to_start(),
+                KeyCode::Char('a') if ctrl => input.home(),
+                KeyCode::Char('e') if ctrl => input.end(),
+                KeyCode::Backspace => input.backspace(),
+                KeyCode::Delete => input.delete(),
+                KeyCode::Left if !ctrl && !alt => input.left(),
+                KeyCode::Right if !ctrl && !alt => input.right(),
+                KeyCode::Home => input.home(),
+                KeyCode::End => input.end(),
+                KeyCode::Char(c) if !ctrl && !alt => input.insert_char(c),
+                _ => return None,
+            }
+            if key.code == KeyCode::Enter && !ctrl && !alt && !shift {
+                Some(before)
+            } else if pr.input.text() != before {
+                None
+            } else {
+                return Some(vec![]);
+            }
+        };
+        Some(match submit {
+            Some(text) => self.prompt_call(st, win, true, text),
+            None => {
+                let text = self.panels.borrow().win(win).and_then(|w| w.prompt.as_ref()).map(|p| p.input.text().to_string()).unwrap_or_default();
+                self.prompt_call(st, win, false, text)
+            }
+        })
+    }
+
+    /// 글 받는 줄에 붙여 넣기 (포커스 창에 글 받는 줄이 있으면). 여러 줄이 아니면 줄바꿈은 빈칸으로
+    pub fn prompt_paste(&mut self, st: &mut UiState, text: &str) -> Option<Vec<Effect>> {
+        let win = st.focus;
+        let now = {
+            let mut p = self.panels.borrow_mut();
+            let pr = p.win_mut(win)?.prompt.as_mut()?;
+            let t = if pr.multiline { text.replace("\r\n", "\n").replace('\r', "\n") } else { text.replace(['\r', '\n'], " ") };
+            pr.input.insert_str(&t);
+            pr.input.text().to_string()
+        };
+        Some(self.prompt_call(st, win, false, now))
+    }
+
+    /// 글 받는 줄의 `on_change`(바뀐 글)·`on_submit`(Enter)을 부른다
+    fn prompt_call(&mut self, st: &mut UiState, win: WinName, submit: bool, text: String) -> Vec<Effect> {
+        let f = {
+            let p = self.panels.borrow();
+            let pr = p.win(win).and_then(|w| w.prompt.as_ref());
+            let key = pr.and_then(|pr| if submit { pr.on_submit.as_ref() } else { pr.on_change.as_ref() });
+            key.and_then(|k| self.lua.registry_value::<Function>(k).ok())
+        };
+        let Some(f) = f else { return vec![] };
+        self.push_state(st);
+        if let Err(e) = f.call::<()>(text) {
+            st.error(t!("plugin.error_prompt", win = win.name(), error = e));
+        }
+        self.drain(st)
+    }
+
     /// INSERT `Ctrl+o`: normal로 가서 명령 하나를 기다린다. 커서는 그 자리 (Esc처럼 왼쪽으로 가지 않는다. 줄 끝이면 끝 글자)
     fn normal_once(&mut self, st: &mut UiState) {
         let Some(cur) = self.current_mode().filter(|m| m.input) else { return };
@@ -1046,7 +1388,7 @@ impl PluginHost {
 
     /// 이 묶음이 지금 할 일이 없는 자동완성 동작인가 (그러면 키를 원래대로 처리한다)
     fn compl_falls(&self, i: usize, st: &UiState) -> bool {
-        matches!(self.reg.borrow().maps[i].binding, Binding::Action(Action::Compl(c)) if !st.completion_applies(c))
+        matches!(self.reg.borrow().maps[i].binding.action(), Some(Action::Compl(c)) if !st.completion_applies(c))
     }
 
     fn run_binding(&mut self, i: usize, st: &mut UiState, count: Option<usize>) -> Vec<Effect> {
@@ -1054,7 +1396,7 @@ impl PluginHost {
         let (run, keys) = {
             let r = self.reg.borrow();
             let run = match &r.maps[i].binding {
-                Binding::Action(a) => Run::Action(*a),
+                Binding::Action(n) => Action::from_name(n).map(Run::Action).unwrap_or_else(|| Run::Unknown(n.clone())),
                 Binding::Mode(m) => Run::Mode(m.clone()),
                 Binding::Lua(k) => Run::Lua(self.lua.registry_value::<Function>(k).ok()),
             };
@@ -1123,6 +1465,10 @@ impl PluginHost {
                 self.drain(st)
             }
             Run::Lua(None) => vec![],
+            Run::Unknown(n) => {
+                st.error(t!("plugin.unknown_action_pressed", name = n, keys = self.binding_keys));
+                vec![]
+            }
         };
         self.binding_keys.clear();
         effects
@@ -1263,6 +1609,21 @@ impl PluginHost {
                 Cmd::Action(a) => effects.extend(self.act(a, st, None)),
                 Cmd::Mode(m) => self.set_mode(&m, st),
                 Cmd::Notify(level, m) => st.notify_at(level, m),
+                Cmd::Focus(w) => {
+                    // 답을 기다리는 답 창의 포커스는 이벤트·창 열기로는 빼앗지 않는다 (검토 R1: 플러그인 창이 답 창 앞에서 키를 받지 않게).
+                    // 사용자가 누른 키의 함수가 옮기는 것은 된다 (검토 N4)
+                    let answering = st.focus == WinName::PERMISSION && st.usable(WinName::PERMISSION) == WinName::PERMISSION;
+                    if st.usable(w) == w && (!answering || self.in_key) {
+                        st.set_focus(w);
+                        // modal·글 받는 줄 창으로 들어가면 그 밖에서 기다리던 것은 버린다 (검토 N3: 키 없이 닫혀도 남지 않게)
+                        if self.panels.borrow().win(w).is_some_and(|x| x.cfg.modal || x.prompt.is_some()) {
+                            self.op = None;
+                            self.panel_keys.clear();
+                            self.clear_pending(st);
+                        }
+                    }
+                }
+                Cmd::WinGone(w) => st.window_gone(w),
             }
         }
         effects
@@ -1372,7 +1733,7 @@ impl PluginHost {
                 })
             })
             .collect();
-        // porchr.sessions(): 세션 목록 (읽기만, 만든 순서). P3 패널 API에서도 같은 이름으로 쓴다 (ADR-0016)
+        // porchr.sessions(): 세션 목록 (읽기만, 만든 순서). 플러그인 API 3에서도 같은 이름 (ADR-0039)
         let mut list: Vec<&porchr_proto::SessionInfo> = st.sessions.list.iter().collect();
         list.sort_by_key(|i| i.created_ts);
         let sessions: Vec<serde_json::Value> = list
@@ -1399,7 +1760,7 @@ impl PluginHost {
             if let Ok(v) = self.to_lua(&serde_json::Value::Array(sessions)) {
                 let _ = p.set("_sessions", v);
             }
-            // porchr.board(): 지금 세션의 맥락 보드 항목 (읽기만, 칸 순서). P3 패널 API에서도 같은 이름 (ADR-0016)
+            // porchr.board(): 지금 세션의 맥락 보드 항목 (읽기만, 칸 순서). 플러그인 API 3에서도 같은 이름 (ADR-0039)
             let board: Vec<serde_json::Value> = st
                 .board
                 .iter()
@@ -1456,11 +1817,19 @@ impl PluginHost {
     /// `porchr.on_ui` (로드맵 T-3b): 마지막으로 알린 뒤 모드나 포커스가 바뀌었으면 그 함수들을 부른다. 화면을 그리기 직전에 부른다
     /// (main.rs 루프 한 곳: 그사이 여러 번 바뀌어도 끝 모양 한 번. `$EDITOR`가 떠 있는 동안은 루프가 돌지 않아 부르지 않는다, 검토 R1). 처음 부를 때는 지금 모양을 `from = nil`로 알린다.
     /// 구독한 때의 지난 이벤트를 다시 받는 동안(`replay_seq`까지)은 부르지 않는다: 지난 권한 요청마다 답 창이 열렸다 닫히지 않게
-    pub fn fire_ui(&mut self, st: &mut UiState) -> Vec<Effect> {
+    pub fn fire_ui(&mut self, st: &mut UiState, screen: ratatui::layout::Rect) -> Vec<Effect> {
         let mut effects = vec![];
-        // 핸들러가 모드·포커스를 바꾸면(porchr.mode.set) 그것도 알린다. 서로 바꾸며 끝없이 돌지 않게 네 번까지
+        // 고리 한 번 (2-7): 배치 함수 → 배치를 풀어 Lua 창의 크기를 적는다 → on_ui → 그리기. 핸들러가 바꾼 것(모드·포커스·창 열기·
+        // 줄 채우기)도 다시 풀어 알린다. 서로 바꾸며 끝없이 돌지 않게 네 번까지
         for _ in 0..4 {
-            match self.fire_ui_once(st) {
+            effects.extend(self.prepare_layout(st, screen));
+            crate::view::measure_panels(st, screen);
+            // 화면에 자리가 없는 Lua 창(배치에 없다, 숨었다)은 포커스를 갖지 않는다: 그 앞에 있던 창으로 (검토 R2)
+            let f = st.focus;
+            if !f.is_builtin() && st.usable(f) != f {
+                st.window_gone(f);
+            }
+            match self.fire_ui_once(st, screen) {
                 Some(e) => effects.extend(e),
                 None => break,
             }
@@ -1469,13 +1838,49 @@ impl PluginHost {
     }
 
     /// 바뀐 것이 없으면 None
-    fn fire_ui_once(&mut self, st: &mut UiState) -> Option<Vec<Effect>> {
+    fn fire_ui_once(&mut self, st: &mut UiState, screen: ratatui::layout::Rect) -> Option<Vec<Effect>> {
         if st.transcript.last_seq < st.replay_seq || self.reg.borrow().ui_handlers.is_empty() {
             return None;
         }
         let now = (self.mode.clone(), st.focus);
         let last = self.ui_last.replace(now.clone());
         let mut events = vec![];
+        // 화면 크기 (처음 한 번과 바뀔 때)
+        let size = (screen.width, screen.height);
+        if self.ui_screen.replace(size) != Some(size) {
+            events.push(("resize", json!({ "kind": "resize", "width": size.0, "height": size.1 })));
+        }
+        // 보는 세션
+        if self.ui_session.as_deref() != Some(st.session_id.as_str()) {
+            let from = self.ui_session.replace(st.session_id.clone());
+            events.push(("session", json!({ "kind": "session", "from": from, "to": st.session_id })));
+        }
+        // Lua 창의 글 칸 크기 (처음 열림·바뀜)와 커서 줄 (처음·옮김). 닫힌 창은 잊는다
+        let (wins, cursors) = {
+            let p = self.panels.borrow();
+            let open: Vec<(WinName, (usize, usize), Option<usize>)> = p
+                .wins()
+                .iter()
+                .filter(|w| !w.hidden)
+                .map(|w| (w.name, (w.view.width, w.view.height), (w.cfg.cursor != crate::panel::CursorMode::None).then_some(w.cursor)))
+                .collect();
+            self.ui_wins.retain(|n, _| open.iter().any(|(o, _, _)| o == n));
+            self.ui_cursors.retain(|n, _| open.iter().any(|(o, _, c)| o == n && c.is_some()));
+            let mut wins = vec![];
+            let mut cursors = vec![];
+            for (n, sz, cur) in open {
+                if self.ui_wins.insert(n, sz) != Some(sz) {
+                    wins.push(json!({ "kind": "win", "name": n.name(), "width": sz.0, "height": sz.1 }));
+                }
+                if let Some(c) = cur {
+                    if self.ui_cursors.insert(n, c) != Some(c) {
+                        cursors.push(json!({ "kind": "cursor", "win": n.name(), "row": c }));
+                    }
+                }
+            }
+            (wins, cursors)
+        };
+        events.extend(wins.into_iter().map(|e| ("win", e)));
         if let Some(to) = now.0.as_ref().filter(|_| last.as_ref().map(|l| &l.0) != Some(&now.0)) {
             let input = self.current_mode().is_some_and(|m| m.input);
             let from = last.as_ref().and_then(|l| l.0.clone());
@@ -1487,6 +1892,7 @@ impl PluginHost {
             let from = last.as_ref().map(|l| l.1.name());
             events.push(("focus", json!({ "kind": "focus", "from": from, "to": now.1.name() })));
         }
+        events.extend(cursors.into_iter().map(|e| ("cursor", e)));
         if events.is_empty() {
             return None;
         }
@@ -1504,6 +1910,37 @@ impl PluginHost {
             }
         }
         Some(self.drain(st))
+    }
+
+    /// 배치 함수(`porchr.layout.set`)를 부를 때면 부르고 돌려준 나무를 저장소에 둔다: 화면 크기가 바뀌었거나, 창이 열리고 닫히고
+    /// 숨었거나, `porchr.layout.refresh()`를 불렀을 때 (2-4). 오류면 알리고 내장 기본 배치로 (다음에 다시 부를 때까지)
+    fn prepare_layout(&mut self, st: &mut UiState, screen: ratatui::layout::Rect) -> Vec<Effect> {
+        let f = {
+            let mut p = self.panels.borrow_mut();
+            let size = (screen.width, screen.height);
+            if p.layout_fn.is_none() || (!p.layout_dirty && p.tree_screen == Some(size)) {
+                return vec![];
+            }
+            p.layout_dirty = false;
+            p.tree_screen = Some(size);
+            p.layout_fn.as_ref().and_then(|k| self.lua.registry_value::<Function>(k).ok())
+        };
+        let Some(f) = f else { return vec![] };
+        self.push_state(st);
+        let arg = self.lua.create_table().and_then(|t| {
+            t.set("width", screen.width)?;
+            t.set("height", screen.height)?;
+            Ok(t)
+        });
+        let tree = arg.and_then(|a| f.call::<LuaValue>(a)).and_then(|v| crate::panel_api::node_from(v, 0));
+        match tree {
+            Ok(n) => self.panels.borrow_mut().tree = Some(n),
+            Err(e) => {
+                self.panels.borrow_mut().tree = None;
+                st.error(t!("plugin.error_layout", error = e));
+            }
+        }
+        self.drain(st)
     }
 
     /// 플러그인 에이전트 줄 (`porchr.agentline`). None: 함수가 없거나 고장 나서 기본 모양, Some(None): 숨김.
@@ -1538,7 +1975,7 @@ impl PluginHost {
     }
 }
 
-fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd>>>) -> mlua::Result<()> {
+fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd>>>, panels: &Rc<RefCell<crate::panel::Panels>>) -> mlua::Result<()> {
     let porchr = lua.create_table()?;
     let opt = lua.create_table()?;
     opt.set("leader", " ")?;
@@ -1583,13 +2020,11 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                 let get_s = |k: &str| -> mlua::Result<Option<String>> { opts.as_ref().map(|o| o.get::<Option<String>>(k)).transpose().map(Option::flatten) };
                 let label = get_s("label")?.unwrap_or_else(|| name.to_uppercase());
                 let input = opts.as_ref().map(|o| o.get::<Option<bool>>("input")).transpose()?.flatten().unwrap_or(false);
+                // 아무 창 이름 (플러그인의 Lua 창도, 2-5). 그 모드로 갈 때 그 창이 있으면 그리로
                 let focus = match get_s("focus")?.as_deref() {
                     None => None,
-                    Some("input") => Some(WinName::INPUT),
-                    Some("transcript") => Some(WinName::TRANSCRIPT),
-                    Some("tree") => Some(WinName::TREE),
-                    Some("board") => Some(WinName::BOARD),
-                    Some(other) => return Err(rt(t!("plugin.bad_focus", value = other))),
+                    Some("") => return Err(rt(t!("plugin.bad_focus", value = ""))),
+                    Some(w) => Some(WinName::intern(w)),
                 };
                 let cursor = match get_s("cursor")?.as_deref() {
                     None => CursorShape::Default,
@@ -1665,7 +2100,9 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                                 menu = true;
                                 None
                             }
-                            Some(w) => Some(WinName::from_name(&w).ok_or_else(|| rt(t!("plugin.bad_win", value = w)))?),
+                            // 아무 창 이름 (플러그인의 Lua 창도, 플러그인 API 3): 그 창에 포커스가 있을 때만 맞는다
+                            Some(w) if !w.is_empty() => Some(WinName::intern(&w)),
+                            Some(w) => return Err(rt(t!("plugin.bad_win", value = w))),
                         };
                         (desc, win)
                     }
@@ -1684,15 +2121,26 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                             let s = s.to_string_lossy();
                             match s.strip_prefix("mode.") {
                                 Some(m) => Binding::Mode(m.to_string()),
-                                None => Binding::Action(Action::from_name(&s).ok_or_else(|| rt(t!("plugin.unknown_action", name = s)))?),
+                                // 동작 이름은 누를 때 푼다 (2-10)
+                                None if !s.is_empty() => Binding::Action(s),
+                                None => return Err(rt(t!("plugin.unknown_action", name = s))),
                             }
                         }
                         LuaValue::Function(f) => Binding::Lua(lua.create_registry_value(f.clone())?),
                         _ => return Err(rt(t!("plugin.bad_target_arg"))),
                     };
                     let mut r = reg.borrow_mut();
-                    r.maps.retain(|m| !(m.mode == mode && m.keys == keys && m.win == win && m.menu == menu));
-                    r.maps.push(Mapping { mode, keys: keys.clone(), binding, desc: desc.clone(), win, hidden, menu });
+                    let same = |m: &Mapping| m.mode == mode && m.keys == keys && m.win == win && m.menu == menu;
+                    // 읽는 동안 앞 플러그인의 묶음을 덮으면 남겨 둔다 (이 플러그인이 고장 나면 되살린다)
+                    if let Some(i) = r.loading {
+                        let (gone, keep): (Vec<Mapping>, Vec<Mapping>) = std::mem::take(&mut r.maps).into_iter().partition(same);
+                        r.maps = keep;
+                        r.replaced_maps.extend(gone.into_iter().filter(|m| m.owner != Some(i)));
+                    } else {
+                        r.maps.retain(|m| !same(m));
+                    }
+                    let owner = r.loading;
+                    r.maps.push(Mapping { mode, keys: keys.clone(), binding, desc: desc.clone(), win, hidden, menu, owner });
                     r.changed = true;
                 }
                 Ok(())
@@ -1722,7 +2170,12 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
         porchr.set(
             "agentline",
             lua.create_function(move |lua, f: Function| {
-                reg.borrow_mut().agentline = Some(lua.create_registry_value(f)?);
+                let key = lua.create_registry_value(f)?;
+                let mut r = reg.borrow_mut();
+                let old = r.agentline.replace(key);
+                if r.loading.is_some() && r.replaced_agentline.is_none() {
+                    r.replaced_agentline = Some(old);
+                }
                 Ok(())
             })?,
         )?;
@@ -1780,6 +2233,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     porchr.set("sessions", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_sessions"))?)?;
     porchr.set("commands", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_commands"))?)?;
     porchr.set("board", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_board"))?)?;
+    crate::panel_api::install(lua, &porchr, panels, cmds)?;
     lua.globals().set("porchr", porchr)?;
     Ok(())
 }
@@ -1962,6 +2416,8 @@ fn hangul_to_qwerty(tok: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 시험 화면 크기 (배치 함수가 받는다)
+    const TEST_SCREEN: ratatui::layout::Rect = ratatui::layout::Rect { x: 0, y: 0, width: 100, height: 30 };
     use crate::model::tests::fixture;
     use std::path::PathBuf;
 
@@ -2632,35 +3088,35 @@ mod tests {
         hook_ui(&h);
         let mut st = UiState::new("s".into(), "/".into(), None);
         h.start(&mut st);
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(ui_log(&h), vec!["mode nil>normal false NORMAL", "focus nil>input"], "처음 한 번은 지금 모양");
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert!(ui_log(&h).is_empty(), "바뀐 것이 없으면 부르지 않는다");
         press(&mut h, &mut st, "i");
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(ui_log(&h), vec!["mode normal>insert true INSERT"]);
         press(&mut h, &mut st, "abc<Esc>");
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(ui_log(&h), vec!["mode insert>normal false NORMAL"], "Esc로 나오면 input = false");
         press(&mut h, &mut st, "v");
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(ui_log(&h), vec!["mode normal>visual false VISUAL"]);
         // INSERT Ctrl+o (명령 하나만 normal): once = true라 README 예는 입력기를 바꾸지 않는다 (검토 R2)
         press(&mut h, &mut st, "<Esc>i");
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         ui_log(&h);
         press(&mut h, &mut st, "<C-o>");
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(ui_log(&h), vec!["mode insert>normal false (INSERT) once"]);
         press(&mut h, &mut st, "0");
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(ui_log(&h), vec!["mode normal>insert true INSERT"], "명령 하나 뒤 INSERT로 돌아온다");
         // 세션을 바꿔도(start를 다시 불러도) 같은 모드면 부르지 않는다
         press(&mut h, &mut st, "<Esc>");
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         ui_log(&h);
         h.start(&mut st);
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert!(ui_log(&h).is_empty());
     }
 
@@ -2674,14 +3130,14 @@ mod tests {
             hook_ui(&h);
             let mut st = UiState::new("s".into(), "/".into(), None);
             h.start(&mut st);
-            h.fire_ui(&mut st);
+            h.fire_ui(&mut st, TEST_SCREEN);
             ui_log(&h);
             (h, st)
         };
         let feed = |h: &mut PluginHost, st: &mut UiState, evs: &[RawEvent]| {
             for ev in evs {
                 st.apply_event(ev);
-                h.fire_ui(st);
+                h.fire_ui(st, TEST_SCREEN);
             }
         };
         // ① 지난 요청 (다시 받는 동안 열렸다 닫혔다): 한 번도 부르지 않는다
@@ -2710,10 +3166,10 @@ mod tests {
         feed(&mut h, &mut st, &first_turn[..10]);
         ui_log(&h);
         press(&mut h, &mut st, "<Esc>");
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(ui_log(&h), vec!["focus permission>input"]);
         press(&mut h, &mut st, " aa");
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(st.focus, WinName::PERMISSION);
         assert_eq!(ui_log(&h), vec!["focus input>permission"]);
     }
@@ -2726,12 +3182,12 @@ mod tests {
         h.lua.load(r#"porchr.on_ui("focus", function(ev) if ev.to == "permission" then porchr.mode.set("insert") end end)"#).exec().unwrap();
         let mut st = UiState::new("s".into(), "/".into(), None);
         h.start(&mut st);
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         ui_log(&h);
         for ev in fixture("permission").iter().filter(|e| e.seq <= 10) {
             st.apply_event(ev);
         }
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(ui_log(&h), vec!["focus input>permission", "mode normal>insert true INSERT"]);
     }
 
@@ -2888,9 +3344,410 @@ mod tests {
         assert_eq!(h.agentline(&mut st), Some(Some("T 3 nil".into())), "턴 몇 초째인지 (이벤트 시각으로 잰다)");
     }
 
+    /// 글 받는 줄·modal 창의 키 (2-6 차례 4, 로드맵 UP-2a2): porchr-nvim normal에서도 숫자·Space·한글은 글 받는 줄로 (숫자 접두·leader·
+    /// 자모 바꾸기가 아니다), 창 키맵이 먼저 (모드와 상관없이, 여러 키 묶음은 창 안에서), Enter는 on_submit, modal은 남은 키를 삼키고
+    /// 아니면 보통 키맵으로. 붙여 넣기도 글 받는 줄로. 읽는 동안 연 창(enter = true)이 처음 포커스
+    #[test]
+    fn prompt_window_keys_come_before_count_leader_and_hangul() {
+        let src = r#"
+          got = {}
+          local b = porchr.buf.create()
+          porchr.buf.set_lines(b, { "a", "b", "c" })
+          porchr.keymap.set("normal", "<C-n>", "win.cursor_down", { win = "pick" })
+          porchr.keymap.set("insert", "gx", function() got.gx = true end, { win = "pick" })
+          porchr.keymap.set("normal", "<Esc>", function() porchr.win.close("pick") end, { win = "pick" })
+          porchr.keymap.set("normal", "<C-y>", function() got.global = true end)
+          function open(modal)
+            porchr.win.open(b, { name = "pick", float = { width = 30, height = 6 }, enter = true, modal = modal,
+              prompt = { on_change = function(t) got.change = t end, on_submit = function(t) got.submit = t; got.row = porchr.win.get_cursor("pick") end } })
+          end
+          open(true)
+        "#;
+        let mut h = nvim_with_user(src);
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        let pick = WinName::intern("pick");
+        assert_eq!(st.focus, pick, "읽는 동안 연 창(enter)이 포커스");
+        let text = |st: &UiState| st.panels.borrow().win(WinName::intern("pick")).and_then(|w| w.prompt.as_ref()).map(|p| p.input.text().to_string()).unwrap_or_default();
+        press(&mut h, &mut st, "3");
+        press(&mut h, &mut st, "<Space>");
+        press(&mut h, &mut st, "ㅂ");
+        assert_eq!(text(&st), "3 ㅂ", "숫자·Space·한글은 글 받는 줄로");
+        assert!(st.which_key.is_none() && st.showcmd.is_none(), "leader·숫자 접두가 아니다");
+        let g = |h: &PluginHost, k: &str| h.lua.load(format!("return got.{k}")).eval::<LuaValue>().unwrap();
+        assert_eq!(g(&h, "change").as_string().map(|s| s.to_string_lossy()), Some("3 ㅂ".into()), "on_change");
+        press(&mut h, &mut st, "<C-n>");
+        assert_eq!(st.panels.borrow().win(pick).unwrap().cursor, 1, "창 키맵 (normal 모드에 묶은 것)");
+        press(&mut h, &mut st, "gx");
+        assert!(g(&h, "gx").as_boolean() == Some(true) && text(&st) == "3 ㅂ", "창 안 여러 키 묶음은 다른 모드에 묶었어도");
+        press(&mut h, &mut st, "ga");
+        assert_eq!(text(&st), "3 ㅂga", "끊긴 묶음의 앞 키는 글 받는 줄에");
+        press(&mut h, &mut st, "<BS><BS><Tab><C-y>");
+        assert!(g(&h, "global").is_nil() && st.focus == pick, "modal은 남은 키를 삼킨다");
+        assert!(h.prompt_paste(&mut st, "붙인\n글").is_some());
+        assert_eq!(text(&st), "3 ㅂ붙인 글", "붙여 넣기 (한 줄이면 줄바꿈은 빈칸)");
+        press(&mut h, &mut st, "<CR>");
+        assert_eq!(g(&h, "submit").as_string().map(|s| s.to_string_lossy()), Some("3 ㅂ붙인 글".into()));
+        assert_eq!(g(&h, "row").as_integer(), Some(1));
+        press(&mut h, &mut st, "<Esc>");
+        assert!(st.panels.borrow().win(pick).is_none() && st.focus == WinName::INPUT, "창 키 Esc로 닫으면 앞 창으로");
+        // modal이 아니면 묶이지 않은 키는 보통 키맵으로
+        h.lua.load("open(false)").exec().unwrap();
+        let _ = h.drain(&mut st);
+        assert_eq!(st.focus, pick);
+        press(&mut h, &mut st, "<C-y>");
+        assert_eq!(g(&h, "global").as_boolean(), Some(true), "보통 키맵");
+    }
+
+    /// 키맵의 동작·창 이름은 누를 때 푼다 (2-10, 로드맵 UP-2a2): 먼저 읽는 플러그인이 나중 플러그인의 창에 키를 묶어도 되고,
+    /// 누를 때 없는 동작이면 알린다 (키 이름과 같이). 모드의 focus도 아무 창 이름 (그 창이 없으면 옮기지 않는다)
+    #[test]
+    fn keymap_names_resolve_when_pressed() {
+        let dir = crate::testdir::TestDir::new("plugin-late");
+        let first = dir.join("first.lua");
+        let second = dir.join("second.lua");
+        std::fs::write(&first, r#"
+            porchr.mode.define("normal", { label = "N" })
+            porchr.mode.define("side", { label = "S", focus = "later" })
+            porchr.keymap.set("normal", "J", "win.cursor_down", { win = "later" })
+            porchr.keymap.set("normal", "Q", "no.such.action", "없는 동작")
+            porchr.keymap.set("normal", "S", "mode.side")
+            porchr.keymap.set("side", "N", "mode.normal")
+        "#).unwrap();
+        std::fs::write(&second, r#"
+            local b = porchr.buf.create()
+            porchr.buf.set_lines(b, { "a", "b", "c" })
+            porchr.win.open(b, { name = "later" })
+        "#).unwrap();
+        let mut h = PluginHost::load(&[PluginSource { label: "first".into(), entry: first }, PluginSource { label: "second".into(), entry: second }]).unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        let later = WinName::intern("later");
+        press(&mut h, &mut st, "S");
+        assert_eq!(st.focus, later, "모드의 focus = 나중 플러그인의 Lua 창");
+        press(&mut h, &mut st, "N");
+        press(&mut h, &mut st, "J");
+        assert_eq!(st.panels.borrow().win(later).unwrap().cursor, 1, "앞 플러그인이 묶은 창 키");
+        press(&mut h, &mut st, "Q");
+        let n = st.notice.as_ref().map(|n| n.0.clone()).unwrap_or_default();
+        assert!(n.contains("no.such.action") && n.contains("Q"), "누를 때 없는 동작은 알린다: {n}");
+        st.panels.borrow_mut().win_close(later);
+        st.set_focus(WinName::INPUT);
+        press(&mut h, &mut st, "S");
+        assert_eq!(st.focus, WinName::INPUT, "그 창이 없으면 옮기지 않는다");
+    }
+
+    /// 시험 플러그인 fixtures/plugins/panel (화면 시험 "Lua 패널"과 같은 것)
+    fn panel_fixture() -> PathBuf {
+        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/plugins/panel/init.lua"))
+    }
+
+    /// 고리 순서 (2-7, 로드맵 UP-2a2): 그리기 전에 배치를 풀어 on_ui("win")이 최종 크기를 알리고, 핸들러가 그 크기로 채운 줄이 첫 그림에
+    /// 나온다. resize·session·focus는 처음 한 번, cursor는 엔진 커서가 옮을 때, 핸들러가 바꾼 것도 같은 프레임 안에
+    #[test]
+    fn on_ui_win_cursor_resize_session_before_drawing() {
+        let nvim = nvim_dir().join("init.lua");
+        let mut h = PluginHost::load(&[PluginSource { label: "porchr-nvim".into(), entry: nvim }, PluginSource { label: "panel".into(), entry: panel_fixture() }]).unwrap();
+        let mut st = UiState::new("c26a1e32-3dfe".into(), "/".into(), None);
+        h.start(&mut st);
+        let full = ratatui::layout::Rect::new(0, 0, 100, 36);
+        h.fire_ui(&mut st, full);
+        let out = crate::view::screen(&mut st, 100, 36);
+        for want in ["┌ 패널 ", "size=22x34", "resize=100x36", "session=c26a1e32", "focus=input", "긴 줄은 창 폭에 맞춰 …"] {
+            assert!(out.contains(want), "첫 그림에 {want}:\n{out}");
+        }
+        press(&mut h, &mut st, "<C-h>");
+        h.fire_ui(&mut st, full);
+        assert_eq!(st.focus, WinName::intern("panel"), "Ctrl+h로 Lua 창");
+        press(&mut h, &mut st, "3");
+        press(&mut h, &mut st, "j");
+        h.fire_ui(&mut st, full);
+        let out = crate::view::screen(&mut st, 100, 36);
+        assert!(out.contains("focus=panel") && out.contains("❯ 참외 melon 2"), "숫자 접두 + 창 키 j → on_ui(cursor):\n{out}");
+        // 화면이 좁아지면 resize, panel은 떠 있는 창 (포커스가 있으니 보인다), 글 칸 크기는 그대로 알린다
+        let narrow = ratatui::layout::Rect::new(0, 0, 80, 36);
+        h.fire_ui(&mut st, narrow);
+        let out = crate::view::screen(&mut st, 80, 36);
+        assert!(out.contains("resize=80x36") && out.contains("사과 apple"), "{out}");
+        press(&mut h, &mut st, "<C-l>");
+        h.fire_ui(&mut st, narrow);
+        assert!(!crate::view::screen(&mut st, 80, 36).contains("사과 apple"), "떠 있는 panel을 나가면 안 보인다");
+    }
+
+    /// 고장 난 플러그인 하나 (2-17, 로드맵 UP-2a2): fixtures/plugins/broken이 등록하던 것(키·덮은 키·옵션·창·이벤트·쌓인 일)만
+    /// 되돌리고 앞(porchr-nvim)·뒤(panel) 플러그인은 그대로. 사용자 init.lua 차례의 오류도 그것만
+    #[test]
+    fn a_broken_plugin_is_rolled_back_alone() {
+        let broken = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/plugins/broken/init.lua"));
+        let srcs = [
+            PluginSource { label: "porchr-nvim".into(), entry: nvim_dir().join("init.lua") },
+            PluginSource { label: "broken 0.0.0".into(), entry: broken },
+            PluginSource { label: "panel".into(), entry: panel_fixture() },
+        ];
+        let (mut h, fails) = PluginHost::load_each(&srcs).unwrap();
+        assert_eq!(fails.len(), 1);
+        assert_eq!(fails[0].index, 1);
+        assert!(fails[0].error.starts_with("broken 0.0.0: ") && fails[0].error.contains("broken/init.lua:7: 일부러 낸 오류"), "이름, 폴더/파일:줄, 오류: {}", fails[0].error);
+        assert!(!fails[0].error.contains("traceback"), "첫 줄만");
+        assert_eq!(h.loaded, ["porchr-nvim", "panel"], "읽은 것만");
+        assert!(!h.hintline, "고장 난 플러그인이 켠 옵션은 되돌린다 (porchr-nvim의 false)");
+        {
+            let r = h.reg.borrow();
+            assert!(!r.maps.iter().any(|m| m.keys == ["Q"]), "고장 난 플러그인의 키는 없다");
+            let j: Vec<_> = r.maps.iter().filter(|m| m.mode == "normal" && m.keys == ["j"] && m.win.is_none()).collect();
+            assert_eq!(j.len(), 1);
+            assert_eq!(j[0].owner, Some(0), "덮은 porchr-nvim의 j를 되살린다");
+        }
+        assert!(h.panels.borrow().win(WinName::intern("broken")).is_none(), "고장 난 플러그인의 창은 없다");
+        assert!(h.panels.borrow().win(WinName::intern("panel")).is_some(), "뒤 플러그인의 창은 있다");
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
+        press(&mut h, &mut st, "<C-h>");
+        h.fire_ui(&mut st, TEST_SCREEN);
+        assert!(!st.history.iter().any(|n| n.msg.contains("고장 난 플러그인")), "고장 난 플러그인의 이벤트 함수는 없다");
+        // 사용자 init.lua 차례만 고장: 그것만
+        let dir = crate::testdir::TestDir::new("plugin-user-broken");
+        let user = dir.join("init.lua");
+        std::fs::write(&user, "porchr.opt.leader = ','\nporchr.keymap.set('normal', 'Z', 'quit')\nerror('사용자 오류')\n").unwrap();
+        let (h, fails) = PluginHost::load_each(&[srcs[0].clone(), PluginSource { label: "init.lua".into(), entry: user }]).unwrap();
+        assert_eq!(fails.len(), 1);
+        assert_eq!(h.leader, "<Space>", "porchr.opt를 되돌린다");
+        // 앞 플러그인이 잡아 둔 porchr.opt 표가 그대로 맞다 (표를 바꿔 끼우지 않고 그 자리에 다시 채운다)
+        let dir2 = crate::testdir::TestDir::new("plugin-opt-ref");
+        let (a, b) = (dir2.join("a.lua"), dir2.join("b.lua"));
+        std::fs::write(&a, "keep = porchr.opt
+porchr.opt.tree_width = 40
+").unwrap();
+        std::fs::write(&b, "porchr.opt = { tree_width = 50 }
+error('x')
+").unwrap();
+        let (h, fails) = PluginHost::load_each(&[PluginSource { label: "a".into(), entry: a }, PluginSource { label: "b".into(), entry: b }]).unwrap();
+        assert_eq!(fails.len(), 1);
+        assert!(h.lua.load("return keep == porchr.opt and porchr.opt.tree_width == 40").eval::<bool>().unwrap(), "앞 플러그인의 표 그대로");
+        assert_eq!(h.tree_width, 40);
+        assert!(!h.reg.borrow().maps.iter().any(|m| m.keys == ["Z"]));
+    }
+
+    /// 검토 R1: 권한 요청이 와도 고르기 창(modal·글 받는 줄)의 포커스를 가져가지 않는다 (거르려고 치던 숫자가 답이 되지 않게),
+    /// 답 창에 있는 동안 플러그인이 연 창(enter)은 포커스를 빼앗지 않는다. R2: 화면에 자리가 없는 창은 포커스를 갖지 않고, modal 창이 묶지
+    /// 않은 Ctrl+Q는 나가기. R7: 글 받는 줄의 Ctrl+H는 지우기가 아니다. R8: 창 키 묶음을 기다리다 BS로 지운 키는 글 받는 줄에 들어가지 않는다.
+    /// R9: 창 밖에서 기다리던 연산자는 버린다
+    #[test]
+    fn review_r1_r2_r7_r8_r9_prompt_windows() {
+        let src = r#"
+          b = porchr.buf.create()
+          porchr.buf.set_lines(b, { "a", "b" })
+          porchr.keymap.set("normal", "gxy", function() end, { win = "pick" })
+          porchr.keymap.set("normal", "<Esc>", function() porchr.win.close("pick") end, { win = "pick" })
+          function open() porchr.win.open(b, { name = "pick", float = { width = 30, height = 6 }, enter = true, modal = true, prompt = {} }) end
+        "#;
+        let mut h = nvim_with_user(src);
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        let pick = WinName::intern("pick");
+        let text = |st: &UiState| st.panels.borrow().win(WinName::intern("pick")).and_then(|w| w.prompt.as_ref()).map(|p| p.input.text().to_string()).unwrap_or_default();
+        h.lua.load("open()").exec().unwrap();
+        let _ = h.drain(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!(st.focus, pick);
+        press(&mut h, &mut st, "x");
+        st.ask_settle = std::time::Duration::ZERO;
+        for ev in fixture("permission").into_iter().filter(|e| e.seq <= 10) {
+            st.apply_event(&ev);
+        }
+        assert!(!st.transcript.pending.is_empty(), "권한 요청이 있다");
+        assert_eq!(st.focus, pick, "R1: 고르기 창에 있으면 답 창으로 옮기지 않는다");
+        let effects = press(&mut h, &mut st, "1");
+        assert!(!effects.iter().any(|e| matches!(e, Effect::RespondPermission { .. })), "R1: 숫자가 답이 되지 않는다");
+        assert_eq!(text(&st), "x1");
+        // 답 창에 있으면 플러그인이 연 창은 포커스를 빼앗지 않는다
+        press(&mut h, &mut st, "<Esc>");
+        st.set_focus(WinName::PERMISSION);
+        h.lua.load("open()").exec().unwrap();
+        let _ = h.drain(&mut st);
+        assert_eq!(st.focus, WinName::PERMISSION, "R1: 답 창의 포커스를 빼앗지 않는다");
+        h.lua.load("porchr.win.close('pick')").exec().unwrap();
+        let _ = h.drain(&mut st);
+        // R8: g x BS a → "ga" (지운 x는 들어가지 않는다)
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        h.lua.load("open()").exec().unwrap();
+        let _ = h.drain(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
+        press(&mut h, &mut st, "gx<BS>a");
+        assert_eq!(text(&st), "ga", "R8");
+        // R7: Ctrl+H는 글 받는 줄의 지우기가 아니다
+        press(&mut h, &mut st, "<C-h>");
+        assert_eq!(text(&st), "ga", "R7");
+        press(&mut h, &mut st, "<Esc>");
+        // R2·N2: Esc를 묶지 않은 modal 창에서 Esc는 창은 두고 포커스만 앞 창으로
+        h.lua.load("porchr.win.open(b, { name = 'trap', float = { width = 20, height = 4 }, enter = true, modal = true })").exec().unwrap();
+        let _ = h.drain(&mut st);
+        assert_eq!(st.focus, WinName::intern("trap"));
+        let effects = press(&mut h, &mut st, "<C-q><Esc>");
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Quit)), "N2: Ctrl+Q는 나가기가 아니다 (modal이 삼킨다)");
+        assert_eq!(st.focus, WinName::INPUT, "N2: 묶지 않은 Esc는 포커스만 앞 창으로");
+        assert!(st.panels.borrow().win(WinName::intern("trap")).is_some(), "창은 그대로");
+        h.lua.load("porchr.win.close('trap')").exec().unwrap();
+        let _ = h.drain(&mut st);
+        // R9: 입력창 NORMAL에서 d를 친 뒤 창이 열리고 닫히면 그 d는 버린다
+        st.set_focus(WinName::INPUT);
+        st.input.set_text("한 줄\n두 줄\n세 줄");
+        st.input.set_cursor(0);
+        press(&mut h, &mut st, "d");
+        h.lua.load("open()").exec().unwrap();
+        let _ = h.drain(&mut st);
+        press(&mut h, &mut st, "a<Esc>");
+        assert_eq!(st.focus, WinName::INPUT);
+        press(&mut h, &mut st, "j");
+        assert_eq!(st.input.text(), "한 줄\n두 줄\n세 줄", "R9: 기다리던 연산자를 버린다");
+        // N3: 플러그인이 연 창(이벤트)을 키를 치기 전에 닫아도(다른 이벤트) 그 d는 버린다
+        press(&mut h, &mut st, "d");
+        h.lua.load("open()").exec().unwrap();
+        let _ = h.drain(&mut st);
+        h.lua.load("porchr.win.close('pick')").exec().unwrap();
+        let _ = h.drain(&mut st);
+        press(&mut h, &mut st, "j");
+        assert_eq!(st.input.text(), "한 줄\n두 줄\n세 줄", "N3");
+        // R2: 배치에 없는 붙은 창(enter, modal)은 그리기 전에 포커스를 잃는다
+        h.lua.load("porchr.win.open(porchr.buf.create(), { name = 'ghost', enter = true, modal = true })").exec().unwrap();
+        let _ = h.drain(&mut st);
+        assert_eq!(st.focus, WinName::intern("ghost"));
+        h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!(st.focus, WinName::INPUT, "R2: 화면에 없는 창은 포커스를 갖지 않는다");
+        assert_eq!(st.usable(WinName::intern("ghost")), WinName::TRANSCRIPT);
+        // N1: 배치 함수가 그 창을 넣고 refresh하면 그리기 전에도 포커스를 받는다
+        h.lua.load("porchr.layout.set(function() return { dir = 'row', { win = 'ghost', size = 10 }, { dir = 'col', { win = 'transcript' }, { win = 'input', size = 'content' } } } end)").exec().unwrap();
+        h.lua.load("porchr.win.focus('ghost')").exec().unwrap();
+        let _ = h.drain(&mut st);
+        assert_eq!(st.focus, WinName::intern("ghost"), "N1: 배치를 바꾸면 자리는 모름이라 포커스를 받는다");
+        h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!(st.focus, WinName::intern("ghost"), "배치에 있으니 그대로");
+        h.lua.load("porchr.win.hide('ghost') porchr.win.hide('ghost', false) porchr.win.focus('ghost')").exec().unwrap();
+        let _ = h.drain(&mut st);
+        assert_eq!(st.focus, WinName::intern("ghost"), "N1: 숨겼다 다시 보이면 같은 처리 안에서도");
+    }
+
+    /// 검토 N4: 답 창에 있어도 사용자가 누른 키의 함수는 Lua 창으로 옮길 수 있다 (이벤트·창 열기는 막는다)
+    #[test]
+    fn review_n4_user_key_can_leave_the_answer_pane() {
+        let mut h = nvim_with_user(r#"
+          local b = porchr.buf.create()
+          porchr.win.open(b, { name = "side", float = { width = 20, height = 4 } })
+          porchr.keymap.set("normal", "<leader>z", function() porchr.win.focus("side") end, { win = "permission" })
+        "#);
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        st.ask_settle = std::time::Duration::ZERO;
+        h.start(&mut st);
+        for ev in fixture("permission").into_iter().filter(|e| e.seq <= 10) {
+            st.apply_event(&ev);
+        }
+        h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!(st.focus, WinName::PERMISSION);
+        h.lua.load("porchr.win.focus('side')").exec().unwrap();
+        let _ = h.drain(&mut st);
+        assert_eq!(st.focus, WinName::PERMISSION, "키 밖(이벤트·타이머)에서는 막는다");
+        press(&mut h, &mut st, "<leader>z");
+        assert_eq!(st.focus, WinName::intern("side"), "사용자가 누른 키");
+    }
+
+    /// porchr-nvim이 묶은 동작 이름은 모두 엔진 동작이다 (검토 R5: 이름은 누를 때 풀어서 읽을 때 오류가 나지 않는다. 오타·이름 바뀜을 여기서 잡는다)
+    #[test]
+    fn nvim_binds_only_known_action_names() {
+        let h = nvim();
+        let r = h.reg.borrow();
+        let unknown: Vec<String> = r.maps.iter().filter_map(|m| match &m.binding {
+            Binding::Action(n) if Action::from_name(n).is_none() => Some(format!("{} {}", m.mode, n)),
+            _ => None,
+        }).collect();
+        assert!(unknown.is_empty(), "모르는 동작 이름: {unknown:?}");
+        assert!(r.maps.len() > 500, "porchr-nvim 키맵을 읽었다");
+    }
+
+    /// 엔진의 내장 기본 배치를 그대로 옮긴 배치 함수 (시험 플러그인 fixtures/plugins/panel의 배치에서 panel 칸만 뺀 것)
+    const BUILTIN_LIKE_LAYOUT: &str = r#"
+        porchr.layout.set(function(screen)
+          local o = porchr.opt
+          -- 보드는 트리 + 보드 + 대화 60칸이 안 들어가면 떠 있는 창 (엔진의 내장 기본 배치와 같다)
+          local tree_w = (porchr.state().tree_open and screen.width >= 100) and o.tree_width or 0
+          return { dir = "row",
+            { win = "tree", size = o.tree_width, min = 16, float_if = screen.width < 100 },
+            { dir = "col", min = 40,
+              { dir = "col", min = 3, pad_top = o.transcript_padding_top,
+                { win = "transcript", min = 3 },
+                { gap = 1, when_min = 3, when_shown = "progress" },
+                { win = "progress", size = 1 },
+              },
+              { gap = 1, when_min = 6, when_shown = { "permission", "input" } },
+              { win = "permission", size = "content", max = { "60%", 8 } },
+              { dir = "col", size = "content", max = "50%",
+                { win = "input", size = "content", min = 3 },
+                { win = "tasks", size = "content" },
+                { win = "header", size = 1 },
+              },
+              { win = "footer", size = 1 },
+            },
+            { win = "board", size = o.board_width, min = 20, float_if = screen.width < tree_w + o.board_width + 60 },
+          }
+        end)
+    "#;
+
+    /// 배치 함수 (플러그인 API 3, `porchr.layout.set`): 내장 기본 배치를 그대로 옮긴 나무는 같은 화면을 그린다 (답 창·트리·보드·
+    /// 좁은 화면·낮은 화면), 왼쪽에 Lua 창을 더하면 그 자리에 붙는다
+    #[test]
+    fn layout_function_matches_builtin_and_places_lua_windows() {
+        let mut h = plugin_src(BUILTIN_LIKE_LAYOUT).unwrap();
+        for (w, ht, tree, board) in [(100u16, 30u16, false, false), (140, 30, true, true), (80, 24, true, false), (100, 9, false, true)] {
+            let mut st = state();
+            st.tree.open = tree;
+            st.board_pane.open = board;
+            let mut plain = state();
+            plain.tree.open = tree;
+            plain.board_pane.open = board;
+            let want = crate::view::screen(&mut plain, w, ht);
+            h.start(&mut st);
+            h.panels.borrow_mut().layout_dirty = true;
+            h.fire_ui(&mut st, ratatui::layout::Rect::new(0, 0, w, ht));
+            assert!(st.panels.borrow().tree.is_some(), "배치 함수가 나무를 돌려준다");
+            assert_eq!(crate::view::screen(&mut st, w, ht), want, "{w}x{ht} 트리 {tree} 보드 {board}");
+        }
+        // 왼쪽에 Lua 창
+        let src = format!("{BUILTIN_LIKE_LAYOUT}\nlocal b = porchr.buf.create()\nporchr.buf.set_lines(b, {{ 'Lua 줄' }})\nporchr.win.open(b, {{ name = 'side', border = 'single', title = ' 곁 ' }})\n")
+            .replace("return { dir = \"row\",", "return { dir = \"row\", { win = \"side\", size = 20 },");
+        let mut h = plugin_src(&src).unwrap();
+        let mut st = state();
+        h.start(&mut st);
+        h.fire_ui(&mut st, ratatui::layout::Rect::new(0, 0, 100, 30));
+        let out = crate::view::screen(&mut st, 100, 30);
+        assert!(out.lines().next().unwrap().starts_with("┌ 곁 ─"), "왼쪽 위 끝:\n{out}");
+        assert!(out.lines().nth(1).unwrap().starts_with("│Lua 줄"), "{out}");
+        let v = st.panels.borrow().win(WinName::intern("side")).unwrap().view;
+        assert_eq!((v.width, v.height), (18, 28));
+        // 창을 숨기면 배치 함수를 다시 부르고 그 칸은 0 (대화 칸이 넓어진다)
+        h.lua.load("porchr.win.hide('side')").exec().unwrap();
+        h.fire_ui(&mut st, ratatui::layout::Rect::new(0, 0, 100, 30));
+        assert!(!crate::view::screen(&mut st, 100, 30).contains("Lua 줄"));
+    }
+
+    /// 배치 함수가 오류면 알리고 내장 기본 배치로 (다음에 다시 부를 때까지)
+    #[test]
+    fn layout_function_errors_fall_back_to_builtin() {
+        for src in ["porchr.layout.set(function() error('일부러') end)", "porchr.layout.set(function() return { dir = 'diag' } end)", "porchr.layout.set(function() return 3 end)"] {
+            let mut h = plugin_src(src).unwrap();
+            let mut st = state();
+            h.start(&mut st);
+            h.fire_ui(&mut st, ratatui::layout::Rect::new(0, 0, 100, 30));
+            assert!(st.panels.borrow().tree.is_none(), "{src}");
+            assert!(st.notice.as_ref().is_some_and(|n| n.0.contains("배치")), "알린다: {src}");
+            let mut plain = state();
+            assert_eq!(crate::view::screen(&mut st, 100, 30).lines().last(), crate::view::screen(&mut plain, 100, 30).lines().last());
+        }
+    }
+
     #[test]
     fn plugin_errors_do_not_crash() {
-        assert!(plugin_src("porchr.keymap.set('n', 'j', 'no.such.action')").is_err(), "모르는 동작은 읽을 때 오류");
+        assert!(plugin_src("porchr.keymap.set('n', 'j', 'no.such.action')").is_ok(), "동작 이름은 누를 때 푼다 (2-10)");
         assert!(plugin_src("this is not lua").is_err());
         assert!(plugin_src("porchr.statusline(function() return '' end)").is_err(), "API 1의 statusline은 없다");
         let mut h = plugin_src(
@@ -4042,7 +4899,8 @@ mod tests {
         st.handle(Action::TreeToggle);
         press(&mut h, &mut st, "x");
         assert_eq!(tree_cursor(&st), "[/w/b]", "트리에서는 창 전용 묶음(tree.down)이 먼저 (s 다음 줄)");
-        assert!(plugin_src("porchr.keymap.set('n', 'x', 'quit', { win = 'side' })").is_err(), "모르는 창");
+        assert!(plugin_src("porchr.keymap.set('n', 'x', 'quit', { win = 'side' })").is_ok(), "아무 창 이름 (플러그인의 Lua 창, 그 창에 있을 때만 맞는다)");
+        assert!(plugin_src("porchr.keymap.set('n', 'x', 'quit', { win = '' })").is_err(), "빈 이름");
     }
 
     #[test]

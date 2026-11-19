@@ -195,6 +195,18 @@ keymap.tree_half_down:
 keymap.tree_half_up:
   en: "Half page up"
   ko: "반 화면 위"
+keymap.win_cursor_down:
+  en: "Next line"
+  ko: "아래 줄"
+keymap.win_cursor_up:
+  en: "Previous line"
+  ko: "위 줄"
+keymap.win_cursor_first:
+  en: "First line"
+  ko: "맨 위 줄"
+keymap.win_cursor_last:
+  en: "Last line"
+  ko: "맨 아래 줄"
 keymap.tree_scope:
   en: "All sessions ↔ under the launch folder"
   ko: "모든 세션 ↔ 띄운 폴더 아래"

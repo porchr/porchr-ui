@@ -222,6 +222,8 @@ groups! {
     WinBorder = link(Hl::Accent);
     /// 포커스가 없는 창의 테두리
     WinBorderNC = link(Hl::Dim);
+    /// 플러그인 Lua 창의 커서 줄 (`cursorline = true`, 플러그인 API 3). 줄 끝까지 칠한다. 트리 커서 줄과 같은 색
+    CursorLine = link(Hl::TreeCursorLine);
 
     // ── 답 창 ──
     AskBorder = link(Hl::Attention);
@@ -446,6 +448,11 @@ fn spec_def(spec: &Spec, palette: &HashMap<String, Color>) -> Result<Def, String
         Some(l) => Hl::from_name(l).map(|h| Def::Link(h, st)).ok_or_else(|| t!("theme.unknown_link", name = l).into_owned()),
         None => Ok(Def::Style(st)),
     }
+}
+
+/// 색 글 하나 (`none`, ANSI 이름, 0~255, `#rrggbb`): 플러그인 API의 꾸밈 표 (`{ fg = "#89b4fa" }`, panel_api.rs)
+pub fn color(c: &str) -> Result<Color, String> {
+    parse_color(c, &HashMap::new())
 }
 
 /// 색 하나: palette 이름이 먼저, 그다음 `none`, ANSI 이름·0~255·`#rrggbb` (ratatui)

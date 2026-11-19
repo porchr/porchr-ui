@@ -33,6 +33,9 @@ main.seq_needs_session:
 main.plugins_failed:
   en: "Couldn't load plugins, using the built-in keys: %{error}"
   ko: "플러그인을 읽지 못해 기본 키맵으로 돈다: %{error}"
+main.plugin_failed_one:
+  en: "Couldn't load one plugin, running without it: %{error}"
+  ko: "플러그인 하나를 읽지 못해 그것만 빼고 돈다: %{error}"
 main.user_init_failed:
   en: "Couldn't load your init.lua, running without it: %{error}"
   ko: "사용자 init.lua를 읽지 못해 빼고 돈다: %{error}"

@@ -21,7 +21,7 @@ use serde::Deserialize;
 use std::path::{Component, Path, PathBuf};
 
 /// 이 porchr-ui가 아는 플러그인 API 버전. API는 P3까지 바뀔 수 있다 (ADR-0007)
-pub const PLUGIN_API: u32 = 2;
+pub const PLUGIN_API: u32 = 3;
 pub const MANIFEST: &str = "porchr-plugin.toml";
 /// 설치하면 켜진 채로 깔리는 기본 플러그인 (ADR-0011)
 pub const DEFAULT_PLUGIN: &str = "porchr-nvim";
@@ -345,14 +345,14 @@ mod tests {
     #[test]
     fn api_mismatch_is_skipped_with_notice() {
         let t = tmp("api");
-        install(&t, "porchr-nvim", 3);
+        install(&t, "porchr-nvim", PLUGIN_API + 1);
         let f = run(&t, false, &[]);
         assert!(f.plugins.is_empty());
-        assert!(f.notices[0].contains("API 3") && f.notices[0].contains("API 2"), "{:?}", f.notices);
+        assert!(f.notices[0].contains(&format!("API {}", PLUGIN_API + 1)) && f.notices[0].contains(&format!("API {PLUGIN_API}")), "{:?}", f.notices);
         // --plugin으로 시작 파일을 직접 줘도 옆의 매니페스트를 본다
         let f = run(&t, false, &[t.join("plugins/porchr-nvim/init.lua")]);
         assert!(f.plugins.is_empty(), "{:?}", f.plugins);
-        assert!(f.notices[0].contains("API 3"));
+        assert!(f.notices[0].contains(&format!("API {}", PLUGIN_API + 1)));
     }
 
     #[test]
@@ -380,9 +380,9 @@ mod tests {
         assert!(run(&t, false, &[]).notices[0].contains("매니페스트"), "매니페스트가 없다");
         std::fs::write(dir.join(MANIFEST), "name = \"porchr-nvim\"\n").unwrap();
         assert!(run(&t, false, &[]).notices[0].contains("잘못"), "필수 필드가 없다");
-        std::fs::write(dir.join(MANIFEST), "name = \"porchr-nvim\"\nversion = \"1\"\napi = 2\nentry = \"../x.lua\"\n").unwrap();
+        std::fs::write(dir.join(MANIFEST), format!("name = \"porchr-nvim\"\nversion = \"1\"\napi = {PLUGIN_API}\nentry = \"../x.lua\"\n")).unwrap();
         assert!(run(&t, false, &[]).notices[0].contains("상대 경로"));
-        std::fs::write(dir.join(MANIFEST), "name = \"porchr-nvim\"\nversion = \"1\"\napi = 2\n").unwrap();
+        std::fs::write(dir.join(MANIFEST), format!("name = \"porchr-nvim\"\nversion = \"1\"\napi = {PLUGIN_API}\n")).unwrap();
         assert!(run(&t, false, &[]).notices[0].contains("시작 파일"), "entry 기본값 init.lua가 없다");
         std::fs::write(t.join("config.toml"), "[ui]\nplugin = []\n").unwrap();
         std::fs::write(dir.join("init.lua"), "").unwrap();

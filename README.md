@@ -315,7 +315,7 @@ porchr-ui embeds Lua 5.4. Plugins use only porchr-ui's API and don't connect to 
 5. `init.lua` next to the config file (below) is always read last
 
 - Installed plugins are looked up by name in `~/.local/share/porchr/plugins/<name>` (the install script, `PORCHR_DATA_DIR`), then in `../share/porchr/plugins/<name>` next to the executable (where Homebrew installs it with porchr-ui; both the called path and the resolved link). With the same name in both, the first readable one wins (if the first has an old API or a broken manifest, porchr-ui says so and uses the next one, [ADR-0029])
-- Manifest `porchr-plugin.toml`: `name`, `version`, `api` (plugin API version), `entry` (start file, default `init.lua`). If `api` isn't 2, porchr-ui says so and skips that plugin. The same start file is read only once
+- Manifest `porchr-plugin.toml`: `name`, `version`, `api` (plugin API version), `entry` (start file, default `init.lua`). If `api` isn't 3, porchr-ui says so and skips that plugin. The same start file is read only once
 - porchr-ui doesn't write to `~/.config`, which is why the default plugin turns on without any config
 
 ### User init.lua
@@ -325,7 +325,7 @@ porchr-ui embeds Lua 5.4. Plugins use only porchr-ui's API and don't connect to 
 
 ### Plugin API
 
-- The current API is plugin API 2, described in the top comment of `src/plugin.rs` (in Korean). It may change until it is declared stable
+- The current API is plugin API 3, described in the top comment of `src/plugin.rs` (in Korean). It may change until it is declared stable
 - Main parts: options `porchr.opt.*` (`leader`, `builtin_keys`, `hangul_keys`, `timeoutlen`, `hintline`, `clipboard`, `tree_width`, `tree_open`, `tree_scope`, `board_width`, `board_open`, `transcript_padding_top`, `hide_tools`, …), modes `porchr.mode.define`·`porchr.mode.set`, keymaps `porchr.keymap.set(mode, keys, target, opts)` (target is an action name, `"mode.<name>"` or a Lua function; `opts.win` makes a window-only keymap, `opts.hidden` hides it from which-key and window help), `porchr.keymap.group`, `porchr.agentline`, `porchr.on(kind, fn)` (core events as they are), `porchr.on_ui("mode" | "focus", fn)`, `porchr.action`, `porchr.notify`, `porchr.state`, `porchr.sessions`, `porchr.board`, `porchr.commands`, `porchr.lang`
 - `porchr.opt.builtin_keys = false` turns off the built-in global keys (Ctrl+Q etc., Tab) and the default keys of the conversation pane, session tree and context board; the input box text editing keys stay. Keys a plugin doesn't bind fall through to the built-in keymap (with `builtin_keys = false`, only to those input box editing keys)
 - **which-key window:** press the first key of a multi-key binding (such as Space) and after `timeoutlen` (default 300 ms) the next keys and their descriptions appear at the bottom right. Group names come from `porchr.keymap.group`; Esc cancels, BS goes back one key. **Keymap list** (`keymap.list`): mode, key and description, filtered by typing. Key hints in the UI ("Ctrl+X stop") are looked up in the current keymap. Keys bound under the leader are written like LazyVim's docs (`<leader>ac`), and the keymap list title says what the leader is (`<leader> = Space`, `porchr.opt.leader`)
