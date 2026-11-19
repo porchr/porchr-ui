@@ -245,8 +245,10 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     let at = |w: W| placed.iter().find(|p| p.name == w && p.rect.area() > 0);
     let rect = |w: W| at(w).map(|p| p.rect).unwrap_or_default();
     let docked = |w: W| at(w).filter(|p| !p.floating).map(|p| p.rect);
+    // 대화 창 자리는 0줄로 잘려도 폭이 있다 (아주 낮은 화면): 입력창 글 폭·대화 창 글 폭은 그 폭으로
+    let body = placed.iter().find(|p| p.name == W::TRANSCRIPT).map(|p| p.rect).unwrap_or_default();
     // 입력창 글 폭은 가운데 칸 폭으로 (입력창이 숨어 있어도: 보이면 바로 그 폭으로 움직인다)
-    let middle_w = rect(W::TRANSCRIPT).width;
+    let middle_w = body.width;
     s.input.set_wrap_width((middle_w.saturating_sub(2) as usize).max(2));
     if let Some(r) = docked(W::TREE) {
         draw_tree(f, r, s);
@@ -273,7 +275,6 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     if !tasks_lines.is_empty() {
         f.render_widget(Paragraph::new(tasks_lines), rect(W::TASKS));
     }
-    let body = rect(W::TRANSCRIPT);
     let pad = body.y.saturating_sub(full.y);
     notice_area.y += pad;
     notice_area.height = notice_area.height.saturating_sub(pad);
@@ -281,7 +282,14 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     if let (Some(r), Some(line)) = (docked(W::PROGRESS), agent_line(s)) {
         f.render_widget(Paragraph::new(line), r);
     }
-    draw_transcript(f, body, s);
+    if body.area() > 0 {
+        draw_transcript(f, body, s);
+    } else {
+        // 그리지 않아도 글 폭은 남긴다 (찾기·뛰기·본문 버퍼가 이 폭으로 센다, 검토 N1)
+        let v = s.wins.view_mut(W::TRANSCRIPT);
+        v.width = (body.width.saturating_sub(2) as usize).max(4);
+        v.height = 0;
+    }
     if let (Some(v), Some(r)) = (ask, docked(W::PERMISSION)) {
         draw_ask(f, r, s, v);
     }
@@ -6389,6 +6397,8 @@ mod tests {
                         s.input.insert_str(&"줄\n".repeat(40));
                         screen(&mut s, w, h);
                         screen(&mut s, w, h);
+                        // 대화 칸이 0줄로 잘려도 글 폭은 가운데 칸 폭 (검토 N1)
+                        assert_eq!(s.body_view().width, (w as usize).saturating_sub(2).max(4), "{name} {w}x{h}");
                     }
                 }
             }
