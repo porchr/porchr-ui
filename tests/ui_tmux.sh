@@ -34,6 +34,7 @@
 #       고장 난 플러그인 하나(로드맵 UP-2a2: 그것만 빼고 앞뒤 플러그인은 돈다),
 #       버튼(로드맵 UP-2b: 마우스 기본 켬, 누르면 등록한 동작·Lua 함수, 이름표 default, porchr.system, porchr.style), 타이머(1초마다 바뀌는 패널)
 #       화면 묶음(로드맵 UP-2b: 테마는 porchr-code theme 플러그인, --no-plugins면 테마도 없다, 실행 파일 옆 share의 묶음)
+#       세션 트리는 화면 플러그인(로드맵 UP-3: 내장 Ctrl+T도 등록한 tree.toggle, 트리 플러그인을 끄면 알리기만), 세션 500개 트리(키 반응 시간)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -2567,6 +2568,55 @@ wait_for "tick 2" || fail "다시 1초 뒤 tick 2"
 wait_for "tick 3" || fail "되풀이 타이머 (rep = true)"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 pass "타이머: 1초마다 바뀌는 패널 (엔진이 타이머 때에 깨어난다)"
+
+# --- 세션 트리는 화면 플러그인 (로드맵 UP-3, ADR-0039): 트리는 화면 묶음 porchr-code의 tree 플러그인이 그린다. 내장 키맵(--no-keymap)의 Ctrl+T도
+#     누를 때 플러그인이 등록한 tree.toggle을 찾는다(뒤에 읽는 init.lua가 덮으면 그것), 트리 플러그인을 끄면([ui] disable)·--no-plugins면 알리기만 ---
+SUT="$("$BIN" new --cwd "$SANDBOX")"
+printf 'porchr.action.register("tree.toggle", function() porchr.notify("init.lua의 트리 동작") end)\n' > "$TMP/init.lua"
+ui "$SUT" --no-keymap
+keys C-t; wait_for "init.lua의 트리 동작" || fail "내장 키맵의 Ctrl+T도 누를 때 등록한 동작을 찾는다 (뒤에 읽은 init.lua가 이긴다)"
+has "┌ 세션 [0-9]*개" && fail "덮은 동작만 돈다 (트리는 열리지 않는다)"
+keys C-q; wait_for "\[ui 끝남\]"
+rm "$TMP/init.lua"
+printf "$KO"'[ui]\ndisable = ["porchr-code.tree"]\n' > "$PORCHR_CONFIG"
+ui "$SUT" --no-keymap
+keys C-t; wait_for "기본 화면 플러그인" || fail "트리 플러그인을 끄면 Ctrl+T는 알리기만 (기본 화면 플러그인이 맡는 동작)"
+has "┌ 세션 [0-9]*개" && fail "트리 플러그인이 없으면 트리도 없다"
+keys C-q; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+ui "$SUT" --no-plugins
+keys C-t; wait_for "기본 화면 플러그인" || fail "--no-plugins(최소판)에서도 Ctrl+T는 알리기만"
+has "┌ 세션 [0-9]*개" && fail "최소판에는 트리가 없다"
+keys C-q; wait_for "\[ui 끝남\]"
+pass "세션 트리는 화면 플러그인: 내장 Ctrl+T도 등록한 tree.toggle(init.lua가 덮으면 그것), 트리 플러그인을 끄거나 --no-plugins면 알리기만"
+
+# --- 세션 500개 트리 (로드맵 UP-3): 트리를 Lua로 옮겨도 세션이 많을 때 키 반응이 비슷하다. 따로 쓰는 코어에 세션 500개(폴더 20개),
+#     porchr-nvim으로 트리를 열고 j 40번 + gg, G, H를 시간 안에 (걸린 시간을 찍는다) ---
+STATE_BEFORE_MANY="$PORCHR_STATE_DIR"
+export PORCHR_SOCKET="$TMP/core-many.sock" PORCHR_STATE_DIR="$TMP/state-many"; answered
+for f in $(seq 1 20); do mkdir -p "$SANDBOX/many/f$f"; done
+MANY0="$("$BIN" new --cwd "$SANDBOX/many/f1")"
+seq 2 500 | xargs -P 8 -I{} sh -c '"$0" new --cwd "$1/many/f$(( {} % 20 + 1 ))" > /dev/null' "$BIN" "$SANDBOX"
+[ "$("$BIN" ls | grep -c .)" = 500 ] || fail "세션 500개를 만든다: $("$BIN" ls | grep -c .)"
+ui "$MANY0" --cwd "'$SANDBOX/many'" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
+t0="$(ms)"; keys Space; text "e"; wait_for "┌ 세션 500개" || fail "세션 500개 트리"
+t_open=$(( $(ms) - t0 ))
+t0="$(ms)"; text "jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj"; text "gg"; wait_for "│❯ ▾ .*many/f" || fail "j 40번 뒤 gg로 맨 위 폴더 줄"
+t_move=$(( $(ms) - t0 ))
+t0="$(ms)"; text "G"; wait_for "│❯   ·  " || fail "G로 맨 아래 세션 줄"
+text "gg"; wait_for "│❯ ▾ .*many/f" || fail "gg로 다시 맨 위"
+t_jump=$(( $(ms) - t0 ))
+t0="$(ms)"; text "H"; wait_for "┌ 모든 세션 500개" || fail "H 모든 세션"
+text "H"; wait_for "┌ 세션 500개" || fail "H로 다시"
+t_scope=$(( $(ms) - t0 ))
+echo "      세션 500개: 열기 ${t_open}ms, j 40번 + gg ${t_move}ms, G + gg ${t_jump}ms, H 두 번 ${t_scope}ms"
+[ "$t_move" -lt 4000 ] && [ "$t_jump" -lt 3000 ] && [ "$t_scope" -lt 3000 ] && [ "$t_open" -lt 3000 ] || fail "세션 500개에서 트리 키가 느리다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+"$BIN" stop > /dev/null
+export PORCHR_SOCKET="$TMP/core.sock" PORCHR_STATE_DIR="$STATE_BEFORE_MANY"
+pass "세션 500개 트리: 열기·j 40번·G·gg·H가 시간 안에"
 
 UI_TMUX_PASSED=1
 echo "PASS"
