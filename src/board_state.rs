@@ -161,40 +161,14 @@ impl UiState {
             Action::BoardDone => match pane.cursor_item(&board) {
                 // 사용자 칸은 끝 표시를 늘 쓸 수 있다 (ADR-0021)
                 Some(i) if i.kind.has_checkbox() || i.kind.is_custom() => {
-                    return Some(Effect::BoardUpdate { id: i.id.clone(), kind: None, text: None, detail: None, done: Some(!i.done) });
+                    return Some(Effect::BoardUpdate { id: i.id.clone(), kind: None, text: None, detail: None, done: Some(!i.done), cb: None });
                 }
                 Some(_) => self.warn(t!("board_state.done_not_here")),
                 None => self.warn(t!("board_state.done_on_item")),
             },
-            Action::BoardDelete => match (pane.cursor_item(&board), pane.cursor_section(&board)) {
-                (Some(i), _) => {
-                    self.confirm = Some(Confirm {
-                        title: t!("board_state.delete_item_title").into_owned(),
-                        lines: vec![format!("· {}: {}", i.kind.title(porchr_client::lang::current()), i.text), String::new(), t!("board_state.delete_item_note").into_owned()],
-                        yes: vec![Effect::BoardRemove(i.id.clone())],
-                        alt: None,
-                        hint: None,
-                        alt_keys: None,
-                        cb: None,
-                    });
-                }
-                (None, Some(sec)) => match sec.source {
-                    SectionSource::Builtin => self.warn(t!("board_state.builtin_no_delete")),
-                    SectionSource::Config => self.warn(t!("board_state.config_section_delete", title = sec.title)),
-                    _ => {
-                        let n = board.of_kind(&sec.kind).count();
-                        let what = if n > 0 { t!("board_state.delete_section_moves", n = n) } else { t!("board_state.delete_section_empty") };
-                        self.confirm = Some(Confirm {
-                            title: t!("board_state.delete_section_title").into_owned(),
-                            lines: vec![t!("board_state.delete_section_line", title = sec.title).into_owned(), String::new(), what.into_owned()],
-                            yes: vec![Effect::BoardSectionRemove(sec.kind.name().to_string())],
-                            alt: None,
-                            hint: None,
-                            alt_keys: None,
-                            cb: None,
-                        });
-                    }
-                },
+            Action::BoardDelete => match (pane.cursor_item(&board).map(|i| i.id.clone()), pane.cursor_section(&board)) {
+                (Some(id), _) => self.confirm_board_remove(&id),
+                (None, Some(sec)) => self.confirm_section_remove(sec.kind.name()),
                 (None, None) => {}
             },
             Action::BoardInfo => {
@@ -228,6 +202,52 @@ impl UiState {
             _ => {}
         }
         None
+    }
+
+    /// 보드 항목 지우기 확인 창 (`board.delete`, 플러그인 `board.item.remove{id}`): 예면 코어 `board.remove`. 보드에 없으면 알리기만
+    pub(crate) fn confirm_board_remove(&mut self, id: &str) {
+        let Some(i) = self.board.as_ref().and_then(|b| b.get(id)).cloned() else {
+            self.notify(t!("board_state.no_item"));
+            return;
+        };
+        self.confirm = Some(Confirm {
+            title: t!("board_state.delete_item_title").into_owned(),
+            lines: vec![format!("· {}: {}", i.kind.title(porchr_client::lang::current()), i.text), String::new(), t!("board_state.delete_item_note").into_owned()],
+            yes: vec![Effect::BoardRemove(i.id.clone())],
+            alt: None,
+            hint: None,
+            alt_keys: None,
+            cb: None,
+        });
+    }
+
+    /// 이 세션의 칸 지우기 확인 창 (`board.delete`, 플러그인 `board.section.remove{name}`): 항목은 메모로. 기본 칸·설정 파일 칸은 알리기만
+    pub(crate) fn confirm_section_remove(&mut self, name: &str) {
+        let Some(board) = self.board.clone() else {
+            self.notify(t!("board_state.not_loaded"));
+            return;
+        };
+        let Some(sec) = crate::board::sections(&board).into_iter().find(|s| s.kind.name() == name) else {
+            self.notify(t!("board_state.no_item"));
+            return;
+        };
+        match sec.source {
+            SectionSource::Builtin => self.warn(t!("board_state.builtin_no_delete")),
+            SectionSource::Config => self.warn(t!("board_state.config_section_delete", title = sec.title)),
+            _ => {
+                let n = board.of_kind(&sec.kind).count();
+                let what = if n > 0 { t!("board_state.delete_section_moves", n = n) } else { t!("board_state.delete_section_empty") };
+                self.confirm = Some(Confirm {
+                    title: t!("board_state.delete_section_title").into_owned(),
+                    lines: vec![t!("board_state.delete_section_line", title = sec.title).into_owned(), String::new(), what.into_owned()],
+                    yes: vec![Effect::BoardSectionRemove(sec.kind.name().to_string())],
+                    alt: None,
+                    hint: None,
+                    alt_keys: None,
+                    cb: None,
+                });
+            }
+        }
     }
 
     /// 세션 이름 (목록에 있으면 제목, 없으면 id 앞 8글자)
@@ -346,6 +366,12 @@ impl UiState {
         self.board_jump(seq);
     }
 
+    /// 플러그인 `porchr.transcript.jump(seq, session)`: 다른 세션의 그 메시지로 (앞 세션에서 가져온 보드 항목, 세션 찾기의 Enter와 같은 길).
+    /// 그 세션이 목록에 없으면(지웠다) 알리기만
+    pub fn transcript_goto_other(&mut self, session: &str, seq: u64) -> Vec<Effect> {
+        self.board_jump_other(session, seq).into_iter().collect()
+    }
+
     /// 플러그인 `porchr.transcript.peek(seq)`: 그 블록을 보이고 미리 보기 (보드 창 `p`와 같다)
     pub fn transcript_peek(&mut self, seq: u64) {
         match self.transcript.item_at_seq(seq) {
@@ -374,10 +400,10 @@ impl UiState {
                     Ok(s) => {
                         self.board_edit = None;
                         match s {
-                            EditSubmit::Add { kind, text, detail, seq } => vec![Effect::BoardAdd { kind, text, detail, seq }],
-                            EditSubmit::Update { id, kind, text, detail } => vec![Effect::BoardUpdate { id, kind, text, detail, done: None }],
-                            EditSubmit::SectionAdd { name, desc } => vec![Effect::BoardSectionAdd { name, desc }],
-                            EditSubmit::SectionUpdate { name, new_name, desc } => vec![Effect::BoardSectionUpdate { name, new_name, desc }],
+                            EditSubmit::Add { kind, text, detail, seq } => vec![Effect::BoardAdd { kind, text, detail, seq, cb: None }],
+                            EditSubmit::Update { id, kind, text, detail } => vec![Effect::BoardUpdate { id, kind, text, detail, done: None, cb: None }],
+                            EditSubmit::SectionAdd { name, desc } => vec![Effect::BoardSectionAdd { name, desc, cb: None }],
+                            EditSubmit::SectionUpdate { name, new_name, desc } => vec![Effect::BoardSectionUpdate { name, new_name, desc, cb: None }],
                             EditSubmit::Nothing => vec![],
                         }
                     }
@@ -647,7 +673,7 @@ mod tests {
         s.handle(Action::BoardToggle);
         // 할 일 칸: 결정(0) 정할 것(1) 할 일(2) b1(3)
         s.handle_n(Action::BoardDown, Some(3));
-        assert_eq!(s.handle(Action::BoardDone), Some(Effect::BoardUpdate { id: "b1".into(), kind: None, text: None, detail: None, done: Some(true) }));
+        assert_eq!(s.handle(Action::BoardDone), Some(Effect::BoardUpdate { id: "b1".into(), kind: None, text: None, detail: None, done: Some(true), cb: None }));
         assert_eq!(s.handle(Action::BoardDelete), None);
         assert!(s.confirm.as_ref().is_some_and(|c| c.yes == vec![Effect::BoardRemove("b1".into())]), "지우기는 확인 창");
         s.confirm = None;
@@ -664,7 +690,7 @@ mod tests {
         s.board_edit_paste("자세히");
         assert_eq!(
             s.board_edit_key(&key(KeyCode::Enter)),
-            Some(vec![Effect::BoardAdd { kind: BoardKind::Decision, text: "새 일".into(), detail: Some("자세히".into()), seq: None }])
+            Some(vec![Effect::BoardAdd { kind: BoardKind::Decision, text: "새 일".into(), detail: Some("자세히".into()), seq: None, cb: None }])
         );
         assert!(s.board_edit.is_none());
         // r: 고치기 창은 지금 글로 시작한다. Esc는 그만두기
@@ -711,7 +737,7 @@ mod tests {
         for c in "일정".chars() {
             s.board_edit_key(&key(KeyCode::Char(c)));
         }
-        assert_eq!(s.board_edit_key(&key(KeyCode::Enter)), Some(vec![Effect::BoardSectionAdd { name: "일정".into(), desc: None }]));
+        assert_eq!(s.board_edit_key(&key(KeyCode::Enter)), Some(vec![Effect::BoardSectionAdd { name: "일정".into(), desc: None, cb: None }]));
         // 기본 칸 제목: r·d는 알리기만
         s.handle(Action::BoardFirst);
         assert_eq!((s.handle(Action::BoardEdit), s.board_edit.is_none()), (None, true));
@@ -734,6 +760,6 @@ mod tests {
         assert_eq!(c.yes, vec![Effect::BoardSectionRemove("위험".into())]);
         // 사용자 칸의 항목은 끝 표시를 쓸 수 있다
         s.handle(Action::BoardDown);
-        assert_eq!(s.handle(Action::BoardDone), Some(Effect::BoardUpdate { id: "b1".into(), kind: None, text: None, detail: None, done: Some(true) }));
+        assert_eq!(s.handle(Action::BoardDone), Some(Effect::BoardUpdate { id: "b1".into(), kind: None, text: None, detail: None, done: Some(true), cb: None }));
     }
 }

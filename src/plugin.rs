@@ -84,6 +84,14 @@
 //!   (떠 있는 창 `height = "content"`·배치 `"content"`), 버퍼에 줄이 없는 창이면 창 높이까지 쓴다. Alt·Shift+Enter·Ctrl+J 줄바꿈, ↑↓는
 //!   글 줄 사이. `body_hl`: 첫 글 줄 다음 줄들의 이름표
 //! - 떠 있는 창 `anchor = "upper"`: 가운데 위쪽 (가로는 가운데, 세로는 남는 칸의 1/3. 엔진의 고르기·확인·이름 창과 같은 자리)
+//! - **보드 데이터 동작** (인자를 받는 엔진 동작): `board.item.add{kind, text, detail?, seq?}`(콜백 값 `{id, kind, text}`),
+//!   `board.item.update{id, kind?, text?, detail?, done?}`(준 것만, detail의 빈 글은 자세히 지우기), `board.item.remove{id}`(엔진의 확인 창,
+//!   콜백은 답한 뒤), `board.section.add{name, desc?}`(콜백 값 `{name, title}`), `board.section.update{name, new_name?, desc?}`,
+//!   `board.section.remove{name}`(엔진의 확인 창, 기본 칸·설정 칸은 알리기만), `board.copy{from}`(그 세션 보드의 엔진 가져오기 목록 창).
+//!   코어에 가는 것의 콜백은 코어의 답과 함께 부른다 (코어가 거절하면 ok = false, 값은 알린 글). 있어도 되는 인자도 모양이 틀리면 Lua 오류
+//! - **보드 읽기**: `porchr.board_sections()` → `{ kind, title, desc, source = "builtin"|"config"|"session" }` (기본 넷 → 설정 칸 → 세션 칸,
+//!   칸이 없는 항목의 칸은 뒤에), `porchr.state().board_error`(보드를 읽지 못한 까닭), `on_ui("board")`는 그 글이 바뀌어도.
+//!   `porchr.transcript.turn_of(seq)`는 아직 받지 않은 seq면 0, `porchr.transcript.jump(seq, session?)`는 다른 세션이면 그 세션의 그 메시지로
 //! - 지난 이벤트를 다시 받는 동안에도 `on_ui`의 `sessions`·`session`·`resize`·`win`·`cursor`는 부른다 (`mode`·`focus`만 끝난 뒤 한 번).
 //!   `porchr.win.get_view`에 `floating`(마지막 배치에서 떠 있는 창이었나)·`placed`, `porchr.state().clipboard`(레지스터가 시스템 클립보드에도 가나)
 //! - **세션 트리는 화면 플러그인의 Lua 창 "tree"**: 엔진에는 트리가 없다 (내장 기본 배치에도 없다, 트리 동작·옵션·이름표 `TreeCursor`·`TreePicked`·
@@ -451,21 +459,84 @@ const ARG_ACTIONS: &[(&str, &[&str])] = &[
     ("session.rename", &["id"]),
     ("session.order.move", &["id", "with"]),
     ("folder.order.move", &["cwd", "with"]),
+    // 맥락 보드 (로드맵 UP-4): 보드 데이터 동작. 지우기 둘은 엔진의 확인 창을 띄운다 (확인 창이 플러그인으로 갈 때까지),
+    // 가져오기는 그 세션 보드의 엔진 목록 창을 연다 (목록 창이 플러그인으로 갈 때까지)
+    ("board.item.add", &["kind", "text"]),
+    ("board.item.update", &["id"]),
+    ("board.item.remove", &["id"]),
+    ("board.section.add", &["name"]),
+    ("board.section.update", &["name"]),
+    ("board.section.remove", &["name"]),
+    ("board.copy", &["from"]),
 ];
+
+/// 보드 데이터 동작 (로드맵 UP-4, `board.item.*`·`board.section.*`·`board.copy`). 꼭 있어야 하는 칸은 `missing_arg`가 봤다.
+/// 있어도 되는 칸: 글은 글이나 nil, `seq`는 수, `done`은 참·거짓. 모양이 틀리면 Lua 오류
+fn board_call(name: &str, a: &serde_json::Value, st: &mut UiState, cb: &mut Option<u64>) -> Result<Vec<Effect>, String> {
+    use porchr_proto::BoardKind;
+    let bad = |k: &str| t!("plugin.action_arg_missing", name = name, arg = k).into_owned();
+    let req = |k: &str| a.get(k).and_then(|v| v.as_str()).map(String::from).unwrap_or_default();
+    let opt = |k: &str| -> Result<Option<String>, String> {
+        match a.get(k) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(serde_json::Value::String(v)) => Ok(Some(v.clone())),
+            Some(_) => Err(bad(k)),
+        }
+    };
+    let seq = match a.get("seq") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => Some(v.as_u64().ok_or_else(|| bad("seq"))?),
+    };
+    let done = match a.get("done") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => Some(v.as_bool().ok_or_else(|| bad("done"))?),
+    };
+    Ok(match name {
+        "board.item.add" => vec![Effect::BoardAdd { kind: BoardKind::from_name(&req("kind")), text: req("text"), detail: opt("detail")?, seq, cb: cb.take() }],
+        "board.item.update" => {
+            let kind = opt("kind")?.map(|k| BoardKind::from_name(&k));
+            vec![Effect::BoardUpdate { id: req("id"), kind, text: opt("text")?, detail: opt("detail")?, done, cb: cb.take() }]
+        }
+        "board.item.remove" => {
+            st.confirm_board_remove(&req("id"));
+            vec![]
+        }
+        "board.section.add" => vec![Effect::BoardSectionAdd { name: req("name"), desc: opt("desc")?, cb: cb.take() }],
+        "board.section.update" => vec![Effect::BoardSectionUpdate { name: req("name"), new_name: opt("new_name")?, desc: opt("desc")?, cb: cb.take() }],
+        "board.section.remove" => {
+            st.confirm_section_remove(&req("name"));
+            vec![]
+        }
+        "board.copy" => vec![Effect::BoardCopyOpen(req("from"))],
+        _ => return Err(t!("plugin.action_no_args", name = name).into_owned()),
+    })
+}
 
 /// 인자를 받는 엔진 동작인가
 fn arg_action(name: &str) -> Option<&'static [&'static str]> {
     ARG_ACTIONS.iter().find(|(n, _)| *n == name).map(|(_, a)| *a)
 }
 
-/// 인자 검사: 꼭 있어야 하는 칸이 없거나 모양이 틀리면 그 칸 이름 (`ids`는 글의 목록, 나머지는 글)
-fn missing_arg(name: &str, args: &serde_json::Value) -> Option<&'static str> {
-    arg_action(name)?.iter().copied().find(|k| match (*k, args.get(k)) {
-        ("ids", Some(serde_json::Value::Array(v))) => !v.iter().all(|x| x.is_string()),
+/// 인자 검사: 꼭 있어야 하는 칸이 없거나 모양이 틀리면 그 칸 이름 (`ids`는 글의 목록, 나머지는 글). 있어도 되는 칸도 모양을 본다:
+/// `seq`는 0 이상의 수, `done`은 참·거짓, 그 밖은 글 (nil은 없는 것과 같다)
+fn missing_arg(name: &str, args: &serde_json::Value) -> Option<String> {
+    use serde_json::Value as V;
+    let need = arg_action(name)?.iter().copied().find(|k| match (*k, args.get(k)) {
+        ("ids", Some(V::Array(v))) => !v.iter().all(|x| x.is_string()),
         ("ids", _) => true,
         (_, Some(v)) => !v.is_string(),
         (_, None) => true,
-    })
+    });
+    if let Some(k) = need {
+        return Some(k.to_string());
+    }
+    args.as_object()?.iter().find(|(k, v)| match (k.as_str(), v) {
+        (_, V::Null) => false,
+        ("ids", V::Array(_)) => false,
+        ("seq", v) => v.as_u64().is_none(),
+        ("done", v) => !v.is_boolean(),
+        (_, v) => !v.is_string(),
+    }).map(|(k, _)| k.clone())
 }
 /// `porchr.fetch`의 이름 (엔진이 정한다. 옮기는 단계마다 늘린다)
 pub const FETCH_NAMES: &[&str] = &["sessions"];
@@ -493,7 +564,8 @@ pub(crate) enum Cmd {
     /// 테마를 바꾼다 (`porchr.theme.set`, 이 porchr-ui가 꺼질 때까지)
     Theme(String),
     /// 대화 창을 그 메시지 블록으로 (`porchr.transcript.jump`) / 미리 보기 (`peek`)
-    Goto(u64),
+    /// 그 메시지 블록으로 (둘째 값: 그 메시지가 있는 다른 세션)
+    Goto(u64, Option<String>),
     Peek(u64),
     /// 레지스터에 (`porchr.register.set`, 클립보드 옵션이면 시스템 클립보드도)
     Register(String),
@@ -1890,11 +1962,13 @@ impl PluginHost {
         let answering = !self.in_key && st.focus == WinName::PERMISSION && st.usable(WinName::PERMISSION) == WinName::PERMISSION;
         for c in cmds {
             match c {
-                Cmd::Call { name, args, cb } => match self.call_engine(&name, args.clone(), st) {
+                Cmd::Call { name, args, mut cb } => match self.call_engine(&name, args.clone(), st, &mut cb) {
                     Ok(e) => {
                         effects.extend(e);
-                        // 지우기 확인 창을 띄웠으면 콜백은 답한 뒤 (ok = 지우기로 했다, 값 = "all" | "main_only")
-                        match st.confirm.as_mut().filter(|_| name == "session.delete" && args.is_some()) {
+                        // 지우기 확인 창을 띄웠으면 콜백은 답한 뒤 (ok = 지우기로 했다, 세션 지우기의 값 = "all" | "main_only").
+                        // 코어에 가는 보드 동작은 콜백을 일에 실어 코어의 답과 함께 부른다 (`call_engine`이 가져갔다)
+                        let confirms = matches!(name.as_str(), "session.delete" | "board.item.remove" | "board.section.remove");
+                        match st.confirm.as_mut().filter(|_| confirms && args.is_some()) {
                             Some(c) if cb.is_some() => c.cb = cb,
                             _ => effects.extend(cb.map(|id| Effect::PluginCallback { id, ok: true, value: None })),
                         }
@@ -1927,7 +2001,8 @@ impl PluginHost {
                 Cmd::Theme(name) => {
                     st.set_theme(&name);
                 }
-                Cmd::Goto(seq) => st.transcript_goto(seq),
+                Cmd::Goto(seq, Some(sid)) if sid != st.session_id => effects.extend(st.transcript_goto_other(&sid, seq)),
+                Cmd::Goto(seq, _) => st.transcript_goto(seq),
                 Cmd::Peek(seq) => st.transcript_peek(seq),
                 Cmd::Register(text) => effects.extend(st.yanked(Some(crate::edit::Register::chars(text)))),
             }
@@ -1981,6 +2056,8 @@ impl PluginHost {
             // 맥락 보드: 열렸나, 항목 수 (아직 읽지 못했으면 nil)
             "board_open": st.board_pane.open,
             "board_count": st.board.as_ref().map(|b| b.items.len()),
+            // 보드를 읽지 못한 까닭 (읽었거나 아직 읽는 중이면 nil, 로드맵 UP-4)
+            "board_error": st.board_err,
             // 맨 앞에 기다리는 것: "permission", "plan"(계획 승인), "question". 없으면 nil
             "ask_kind": st.transcript.pending.first().map(|a| match a {
                 crate::model::Ask::Permission(_) if a.is_plan() => "plan",
@@ -2077,6 +2154,7 @@ impl PluginHost {
                 let starts: Vec<u64> = st.transcript.turn_starts().into_iter().filter_map(|i| st.transcript.seqs.get(i).copied()).collect();
                 if let Ok(v) = self.to_lua(&json!(starts)) {
                     let _ = p.set("_turns", v);
+                    let _ = p.set("_last_seq", st.transcript.last_seq);
                     *self.pushed_turns.borrow_mut() = Some(key);
                 }
             }
@@ -2094,6 +2172,20 @@ impl PluginHost {
                 .collect();
             if let Ok(v) = self.to_lua(&serde_json::Value::Array(board)) {
                 let _ = p.set("_board", v);
+            }
+            // porchr.board_sections(): 보드의 칸 (기본 넷 → 설정 칸 → 세션 칸, 칸이 없는 항목의 칸은 뒤에. 로드맵 UP-4)
+            let sections: Vec<serde_json::Value> = st
+                .board
+                .iter()
+                .flat_map(crate::board::sections)
+                .map(|c| json!({"kind": c.kind.name(), "title": c.title, "desc": c.desc, "source": match c.source {
+                    porchr_proto::SectionSource::Builtin => "builtin",
+                    porchr_proto::SectionSource::Config => "config",
+                    _ => "session",
+                }}))
+                .collect();
+            if let Ok(v) = self.to_lua(&serde_json::Value::Array(sections)) {
+                let _ = p.set("_board_sections", v);
             }
             // porchr.commands(): 슬래시 명령 목록. 바뀌었을 때만 Lua 표를 다시 만든다 (88개쯤이고 설명이 길다)
             if self.pushed_commands.borrow().as_ref() != Some(&st.transcript.commands) {
@@ -2231,7 +2323,8 @@ impl PluginHost {
             }
         }
         if wants("board") {
-            let fp = fingerprint(&st.board);
+            // 보드와 읽지 못한 까닭 (보드 창이 "읽는 중"·오류 글을 바꾼다, 로드맵 UP-4)
+            let fp = fingerprint(&(&st.board, &st.board_err));
             if self.ui_board.replace(fp) != Some(fp) {
                 events.push(("board", json!({ "kind": "board" })));
             }
@@ -2407,8 +2500,9 @@ impl PluginHost {
         (res, self.drain(st))
     }
 
-    /// 엔진 동작을 부른다 (`porchr.action`): 인자가 없으면 이름의 엔진 동작, 있으면 인자를 받는 엔진 동작 (`ARG_ACTIONS`)
-    fn call_engine(&mut self, name: &str, args: Option<serde_json::Value>, st: &mut UiState) -> Result<Vec<Effect>, String> {
+    /// 엔진 동작을 부른다 (`porchr.action`): 인자가 없으면 이름의 엔진 동작, 있으면 인자를 받는 엔진 동작 (`ARG_ACTIONS`).
+    /// 코어의 답을 콜백에 줄 동작(보드 더하기 등)은 `cb`를 가져가 일에 싣는다
+    fn call_engine(&mut self, name: &str, args: Option<serde_json::Value>, st: &mut UiState, cb: &mut Option<u64>) -> Result<Vec<Effect>, String> {
         if let Some(a) = &args {
             if arg_action(name).is_none() {
                 return Err(t!("plugin.action_no_args", name = name).into_owned());
@@ -2446,6 +2540,7 @@ impl PluginHost {
             }
             ("session.order.move", Some(_)) => Ok(vec![Effect::ReorderSession { session_id: s("id"), with: s("with") }]),
             ("folder.order.move", Some(_)) => Ok(vec![Effect::ReorderFolder { cwd: s("cwd"), with: s("with") }]),
+            (n, Some(a)) if n.starts_with("board.") => board_call(n, a, st, cb),
             (_, Some(_)) => Err(t!("plugin.action_no_args", name = name).into_owned()),
             (_, None) => Action::from_name(name).map(|a| self.act(a, st, None)).ok_or_else(|| t!("plugin.unknown_action", name = name).into_owned()),
         }
@@ -2849,13 +2944,18 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     porchr.set("sessions", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_sessions"))?)?;
     porchr.set("commands", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_commands"))?)?;
     porchr.set("board", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_board"))?)?;
-    // 대화 글 읽기 (로드맵 UP-2b): turn_of(seq) → 몇 번째 턴(1부터, 첫 턴 앞이면 0), current_block() → {seq, text, kind} | nil,
-    // jump(seq)·peek(seq): 그 블록으로 / 미리 보기 (보드 창 Enter·p와 같다. 설계의 goto는 Lua 예약어라 jump)
+    porchr.set("board_sections", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_board_sections"))?)?;
+    // 대화 글 읽기 (로드맵 UP-2b): turn_of(seq) → 몇 번째 턴(1부터, 첫 턴 앞이거나 아직 받지 않은 seq면 0), current_block() → {seq, text, kind} | nil,
+    // jump(seq, session?)·peek(seq): 그 블록으로(다른 세션이면 그 세션의 그 메시지로) / 미리 보기 (보드 창 Enter·p와 같다. 설계의 goto는 Lua 예약어라 jump)
     let transcript = lua.create_table()?;
     transcript.set(
         "turn_of",
         lua.create_function(|lua, seq: u64| {
-            let starts: Vec<u64> = match lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_turns")? {
+            let p = lua.globals().get::<Table>("porchr")?;
+            if p.get::<Option<u64>>("_last_seq")?.is_some_and(|last| seq > last) {
+                return Ok(0);
+            }
+            let starts: Vec<u64> = match p.get::<LuaValue>("_turns")? {
                 LuaValue::Table(t) => t.sequence_values::<u64>().collect::<mlua::Result<_>>()?,
                 _ => vec![],
             };
@@ -2865,8 +2965,8 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     transcript.set("current_block", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_current_block"))?)?;
     {
         let cmds = cmds.clone();
-        transcript.set("jump", lua.create_function(move |_, seq: u64| {
-            cmds.borrow_mut().push(Cmd::Goto(seq));
+        transcript.set("jump", lua.create_function(move |_, (seq, session): (u64, Option<String>)| {
+            cmds.borrow_mut().push(Cmd::Goto(seq, session));
             Ok(())
         })?)?;
     }
@@ -4793,7 +4893,7 @@ error('x')
                 ROW = me.order .. "|" .. me.queued_messages .. "|" .. me.flow_step.name .. "#" .. me.flow_step.index .. "|" .. tostring(me.adopted_from.fork) .. "|" .. me.agent_session_id
                 CWD = porchr.state().launch_cwd
                 TURN1 = porchr.transcript.turn_of(1)
-                TURN_LAST = porchr.transcript.turn_of(999999)
+                TURN_LAST = porchr.transcript.turn_of(LAST_SEQ)
                 local b = porchr.transcript.current_block()
                 BLOCK = b and (b.kind .. ":" .. b.text)
                 porchr.register.set("넣은 글")
@@ -4822,6 +4922,7 @@ error('x')
         let _ = h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!((g(&h, "SESS"), g(&h, "BOARD")), (2, 2), "세션 목록·보드가 바뀌면");
         st.selected = st.transcript.items.len() - 1;
+        h.lua.globals().set("LAST_SEQ", st.transcript.last_seq).unwrap();
         let effects = press(&mut h, &mut st, "r");
         assert_eq!(h.lua.globals().get::<String>("ROW").unwrap(), "7|2|분석#3|true|claude-id");
         assert_eq!(h.lua.globals().get::<String>("CWD").unwrap(), "/w");
@@ -4831,6 +4932,77 @@ error('x')
         assert!(h.lua.globals().get::<String>("BLOCK").unwrap().contains(':'), "지금 블록 종류:글");
         assert_eq!(st.register.text, "넣은 글", "레지스터");
         assert!(effects.is_empty(), "클립보드 옵션이 없으면 시스템 클립보드는 그대로");
+    }
+
+    /// 로드맵 UP-4: 보드 데이터 동작(인자 검사, 콜백은 일에 실려 코어의 답과 함께, 지우기 둘은 엔진의 확인 창 뒤), 보드 칸 읽기·읽지 못한
+    /// 까닭, 아직 받지 않은 seq의 턴은 0, 다른 세션의 메시지로 뛰기
+    #[test]
+    fn board_data_actions_and_reads() {
+        use porchr_proto::{Board, BoardKind, BoardSection, SectionSource};
+        let mut h = plugin_src(r##"
+            porchr.mode.define("n", {})
+            porchr.keymap.set("n", "a", function()
+                porchr.action("board.item.add", { kind = "todo", text = "새 일", seq = 3 }, function(ok, v) ADDED = tostring(ok) .. ":" .. v.id end)
+            end)
+            porchr.keymap.set("n", "u", function()
+                porchr.action("board.item.update", { id = "b1", done = true, detail = "" }, function(ok) UPDATED = ok end)
+            end)
+            porchr.keymap.set("n", "d", function() porchr.action("board.item.remove", { id = "b1" }, function(ok) REMOVED = ok end) end)
+            porchr.keymap.set("n", "D", function() porchr.action("board.section.remove", { name = "위험" }) end)
+            porchr.keymap.set("n", "c", function() porchr.action("board.copy", { from = "old-0001" }) end)
+            porchr.keymap.set("n", "s", function()
+                local secs = {}
+                for _, c in ipairs(porchr.board_sections()) do secs[#secs + 1] = c.kind .. "=" .. c.title .. "/" .. c.source end
+                SECS = table.concat(secs, ",")
+                ERR = tostring(porchr.state().board_error)
+                FUTURE = porchr.transcript.turn_of(999999)
+            end)
+            porchr.keymap.set("n", "o", function() porchr.transcript.jump(12, "old-0001") end)
+            BAD_SEQ = pcall(porchr.action, "board.item.add", { kind = "todo", text = "x", seq = "셋" })
+            BAD_MISSING = pcall(porchr.action, "board.item.add", { kind = "todo" })
+        "##)
+        .unwrap();
+        let mut st = state();
+        let mut secs: Vec<BoardSection> = BoardKind::ALL.into_iter().map(|k| BoardSection::builtin(k, porchr_proto::Lang::Ko)).collect();
+        secs.push(BoardSection { kind: BoardKind::Custom("위험".into()), title: "위험".into(), desc: None, source: SectionSource::Session });
+        st.board = Some(Board { items: vec![crate::board::tests::item("b1", BoardKind::Todo, "할 것", false, Some(3)), crate::board::tests::item("b2", BoardKind::Custom("고아".into()), "칸 없는 항목", false, None)], sections: secs });
+        st.board_err = Some("읽지 못했다".into());
+        h.start(&mut st);
+        let g = |h: &PluginHost, n: &str| h.lua.globals().get::<LuaValue>(n).unwrap();
+        assert!(matches!((g(&h, "BAD_SEQ"), g(&h, "BAD_MISSING")), (LuaValue::Boolean(false), LuaValue::Boolean(false))), "모양이 틀리거나 없는 인자는 Lua 오류");
+        // 더하기: 콜백은 일에 실린다 (따로 PluginCallback이 붙지 않는다)
+        let effects = press(&mut h, &mut st, "a");
+        let cb = match effects.as_slice() {
+            [Effect::BoardAdd { kind: BoardKind::Todo, text, seq: Some(3), cb: Some(id), .. }] if text == "새 일" => *id,
+            other => panic!("{other:?}"),
+        };
+        let _ = h.callback(cb, true, Some(json!({"id": "b9", "kind": "todo", "text": "새 일"})), &mut st);
+        assert_eq!(h.lua.globals().get::<String>("ADDED").unwrap(), "true:b9", "코어의 답과 함께");
+        let effects = press(&mut h, &mut st, "u");
+        assert!(matches!(effects.as_slice(), [Effect::BoardUpdate { id, done: Some(true), detail: Some(d), kind: None, text: None, cb: Some(_) }] if id == "b1" && d.is_empty()), "{effects:?}");
+        // 지우기: 엔진의 확인 창, 콜백은 답한 뒤
+        assert!(press(&mut h, &mut st, "d").is_empty());
+        let c = st.confirm.as_ref().expect("확인 창");
+        assert!(c.yes == vec![Effect::BoardRemove("b1".into())] && c.cb.is_some() && c.lines[0] == "· 할 일: 할 것", "{:?}", c.lines);
+        st.confirm = None;
+        press(&mut h, &mut st, "D");
+        assert!(st.confirm.as_ref().is_some_and(|c| c.yes == vec![Effect::BoardSectionRemove("위험".into())]), "세션 칸 지우기 확인 창");
+        st.confirm = None;
+        assert_eq!(press(&mut h, &mut st, "c"), vec![Effect::BoardCopyOpen("old-0001".into())], "가져오기는 엔진 목록 창 (그 보드를 읽고 연다)");
+        // 읽기
+        press(&mut h, &mut st, "s");
+        assert_eq!(
+            h.lua.globals().get::<String>("SECS").unwrap(),
+            "decision=결정/builtin,question=정할 것/builtin,todo=할 일/builtin,note=메모/builtin,위험=위험/session,고아=고아/session",
+            "칸 차례, 칸 없는 항목의 칸은 뒤에"
+        );
+        assert_eq!(h.lua.globals().get::<String>("ERR").unwrap(), "읽지 못했다");
+        assert_eq!(h.lua.globals().get::<i64>("FUTURE").unwrap(), 0, "아직 받지 않은 seq의 턴은 0");
+        // 다른 세션의 메시지로: 목록에 없으면 알리기만, 있으면 그 세션으로
+        assert!(press(&mut h, &mut st, "o").is_empty());
+        st.sessions.set_all(vec![crate::sessions::tests::info("old-0001", porchr_proto::SessionState::Exited, 0, 0)]);
+        assert_eq!(press(&mut h, &mut st, "o"), vec![Effect::SwitchSession("old-0001".into())]);
+        assert_eq!(st.pending_hit.as_ref().map(|x| x.seq), Some(Some(12)));
     }
 
     #[test]
@@ -5076,7 +5248,7 @@ error('x')
         assert_eq!(rows(&st), 0, "Ctrl+u 반 화면 위 (보드에서는 대화 창의 반 화면이 아니다)");
         press(&mut h, &mut st, "G{");
         press(&mut h, &mut st, "j");
-        assert_eq!(press(&mut h, &mut st, "x"), vec![Effect::BoardUpdate { id: "b2".into(), kind: None, text: None, detail: None, done: Some(true) }]);
+        assert_eq!(press(&mut h, &mut st, "x"), vec![Effect::BoardUpdate { id: "b2".into(), kind: None, text: None, detail: None, done: Some(true), cb: None }]);
         assert!(press(&mut h, &mut st, "d").is_empty() && st.confirm.is_some(), "d 확인 창");
         assert_eq!(press(&mut h, &mut st, "y"), vec![Effect::BoardRemove("b2".into())]);
         // a: 더하기 창은 키맵보다 먼저 받는다 (j도 글자다). 한글 그대로
@@ -5086,7 +5258,7 @@ error('x')
         for c in "한글".chars() {
             st.board_edit_key(&KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
         }
-        assert_eq!(press(&mut h, &mut st, "<CR>"), vec![Effect::BoardAdd { kind: BoardKind::Todo, text: "jk한글".into(), detail: None, seq: None }]);
+        assert_eq!(press(&mut h, &mut st, "<CR>"), vec![Effect::BoardAdd { kind: BoardKind::Todo, text: "jk한글".into(), detail: None, seq: None, cb: None }]);
         assert_eq!(st.mode_label.as_deref(), Some("NORMAL"), "a는 INSERT로 가지 않는다");
         // ? 이 창의 키
         press(&mut h, &mut st, "?");

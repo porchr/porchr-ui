@@ -123,15 +123,17 @@ pub enum Effect {
     OpenEditor,
     /// 파일을 `$EDITOR`로 연다 (흐름의 보고 파일, 로드맵 P4-3b). 에디터가 0으로 끝나면 `then`을 한다 (흐름의 문: 고쳐서 승인)
     EditFile { path: String, then: Option<Box<Effect>> },
-    /// 맥락 보드 (단계 5-2): 코어 `board.add` (UI에서 블록을 더하면 그 블록의 첫 이벤트 seq)
-    BoardAdd { kind: porchr_proto::BoardKind, text: String, detail: Option<String>, seq: Option<u64> },
+    /// 맥락 보드 (단계 5-2): 코어 `board.add` (UI에서 블록을 더하면 그 블록의 첫 이벤트 seq).
+    /// `cb`: 플러그인 동작(`porchr.action("board.item.add", …, fn)`)의 콜백, 코어의 답(`{id, kind, text}`)과 함께 부른다 (로드맵 UP-4)
+    BoardAdd { kind: porchr_proto::BoardKind, text: String, detail: Option<String>, seq: Option<u64>, cb: Option<u64> },
     /// `board.update`: 준 것만 바꾼다 (detail의 빈 글은 자세히 지우기)
-    BoardUpdate { id: String, kind: Option<porchr_proto::BoardKind>, text: Option<String>, detail: Option<String>, done: Option<bool> },
+    BoardUpdate { id: String, kind: Option<porchr_proto::BoardKind>, text: Option<String>, detail: Option<String>, done: Option<bool>, cb: Option<u64> },
     /// `board.remove` (확인 창에서 예)
     BoardRemove(String),
-    /// 이 세션의 칸 (ADR-0021): `board.section_add`, `board.section_update`(준 것만, desc의 빈 글은 설명 지우기), `board.section_remove`
-    BoardSectionAdd { name: String, desc: Option<String> },
-    BoardSectionUpdate { name: String, new_name: Option<String>, desc: Option<String> },
+    /// 이 세션의 칸 (ADR-0021): `board.section_add`, `board.section_update`(준 것만, desc의 빈 글은 설명 지우기), `board.section_remove`.
+    /// `cb`는 코어의 답(`{name, title}`)과 함께
+    BoardSectionAdd { name: String, desc: Option<String>, cb: Option<u64> },
+    BoardSectionUpdate { name: String, new_name: Option<String>, desc: Option<String>, cb: Option<u64> },
     BoardSectionRemove(String),
     /// 세션 찾기 창이 코어에 묻는다 (`search.query`). 답은 `search_all.receive`로
     SearchQuery(crate::search_all::Request),
