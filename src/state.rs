@@ -218,6 +218,10 @@ pub struct UiState {
     pub gate_file: Option<(String, String)>,
     /// 답 창이 뜬 뒤 확정을 받지 않는 시간 (시험은 0)
     pub ask_settle: Duration,
+    /// 플러그인 답 창의 맡기·답을 받을 수 있나 (ask_api.rs, 로드맵 UP-6a). 플러그인 호스트와 같은 것을 가리킨다
+    pub ask_gate: std::rc::Rc<std::cell::RefCell<crate::ask_api::Gate>>,
+    /// 지난 그림에서 엔진의 최소판 답 고르기를 그렸다 (새로 뜨면 그때부터 확정을 받지 않는 시간을 잰다)
+    pub ask_minimal_shown: bool,
     /// 모든 세션 (고르기 창, 곁 창, 다른 세션의 답 대기)
     pub sessions: Sessions,
     /// 세션 고르기 창 (열려 있으면 모든 키를 먼저 받는다)
@@ -395,6 +399,8 @@ impl UiState {
             ask: None,
             gate_file: None,
             ask_settle: SETTLE,
+            ask_gate: Default::default(),
+            ask_minimal_shown: false,
             md_cache: Default::default(),
             click_rows: vec![],
             mouse_wins: vec![],
@@ -835,6 +841,7 @@ impl UiState {
         st.core_gap = self.core_gap.clone();
         st.connected = self.connected;
         st.ask_settle = self.ask_settle;
+        st.ask_gate = self.ask_gate.clone();
         st.history = std::mem::take(&mut self.history);
         st.notice = self.notice.take();
         st.transcript_pad_top = self.transcript_pad_top;
@@ -1113,9 +1120,10 @@ impl UiState {
         self.sessions.waiting_others(&self.session_id).first().map(|i| i.session_id.clone())
     }
 
-    /// 답 창이 포커스를 가졌을 때 먼저 받는 키 (플러그인 키맵보다 먼저). 쓰지 않는 키면 None
+    /// 엔진의 최소판 답 고르기가 포커스를 가졌을 때 먼저 받는 키 (플러그인 키맵보다 먼저). 쓰지 않는 키면 None.
+    /// 플러그인의 답 창(맡아 보이는 창)이면 None: 그 창의 키맵이 받는다 (로드맵 UP-6a)
     pub fn ask_key(&mut self, key: &KeyEvent) -> Option<Vec<Effect>> {
-        if self.focus != WinName::PERMISSION {
+        if self.focus != WinName::PERMISSION || !self.ask_minimal() {
             return None;
         }
         let ask = self.transcript.pending.first()?.clone();
@@ -1132,9 +1140,18 @@ impl UiState {
         }
     }
 
-    /// 답 창에 글을 쓰는 중이면 붙여 넣는다
+    /// 맨 앞 요청을 엔진의 최소판 답 고르기가 맡는다: 맨 앞 요청을 맡아 지난 그림에 보인 플러그인 답 창(이름이 permission인 Lua 창)이
+    /// 없다 (로드맵 UP-6a, ask_api.rs). 아직 그리지 않았으면 최소판
+    pub fn ask_minimal(&self) -> bool {
+        let Some(front) = self.transcript.pending.first() else { return false };
+        let g = self.ask_gate.borrow();
+        let shown = g.claimed.as_deref() == Some(front.request_id()) && g.visible.as_ref().is_some_and(|(id, _)| id == front.request_id());
+        !(shown && self.panels.borrow().win(WinName::PERMISSION).is_some_and(|w| !w.hidden))
+    }
+
+    /// 최소판 답 고르기에 글을 쓰는 중이면 붙여 넣는다
     pub fn ask_paste(&mut self, text: &str) -> bool {
-        self.focus == WinName::PERMISSION && self.ask.as_mut().is_some_and(|a| a.paste(text))
+        self.focus == WinName::PERMISSION && self.ask_minimal() && self.ask.as_mut().is_some_and(|a| a.paste(text))
     }
 
 
@@ -1338,14 +1355,21 @@ impl UiState {
     /// 답 창에서 Esc로 입력창에 온 뒤 Tab 한 번에 돌아간다 (에이전트 줄의 "Tab 답 창으로", 로드맵 6-3 T7)
     fn focus_order(&self) -> Vec<WinName> {
         let mut v: Vec<(u16, WinName)> = crate::wins::BUILTIN.iter().filter_map(|b| b.tab.map(|t| (t, b.name))).filter(|(_, w)| self.usable(*w) == *w).collect();
+        // 답 창은 요청이 있을 때 차례 2 (플러그인의 Lua 창이든 최소판이든, 로드맵 UP-6a)
+        if self.usable(WinName::PERMISSION) == WinName::PERMISSION {
+            v.push((crate::wins::PERMISSION_TAB, WinName::PERMISSION));
+        }
         // 플러그인의 Lua 창은 `tab`을 준 것만 (같은 차례면 내장 창이 먼저)
-        v.extend(self.panels.borrow().wins().iter().filter(|w| !w.hidden && w.cfg.focusable).filter_map(|w| w.cfg.tab.map(|t| (t, w.name))));
-        v.sort_by_key(|(t, w)| (*t, !w.is_builtin()));
+        v.extend(self.panels.borrow().wins().iter().filter(|w| !w.hidden && w.cfg.focusable && w.name != WinName::PERMISSION).filter_map(|w| w.cfg.tab.map(|t| (t, w.name))));
+        v.sort_by_key(|(t, w)| (*t, !w.is_builtin() && *w != WinName::PERMISSION));
         v.into_iter().map(|(_, w)| w).collect()
     }
 
     /// 포커스를 받는 창인가 (내장 창은 Tab 차례가 있는 창, Lua 창은 열렸고 숨지 않았고 `focusable`)
     pub(crate) fn win_focusable(&self, w: WinName) -> bool {
+        if w == WinName::PERMISSION {
+            return !self.transcript.pending.is_empty();
+        }
         if w.is_builtin() {
             w.focusable()
         } else {
@@ -1355,7 +1379,7 @@ impl UiState {
 
     /// 창의 Tab 차례 (Lua 창은 플러그인이 정한다)
     pub(crate) fn win_tab(&self, w: WinName) -> Option<u16> {
-        if w.is_builtin() {
+        if w.is_builtin() || w == WinName::PERMISSION {
             w.tab()
         } else {
             self.panels.borrow().tab(w)
@@ -1402,7 +1426,9 @@ impl UiState {
     pub(crate) fn usable(&self, f: WinName) -> WinName {
         match f {
             WinName::INPUT if !self.input_shown => WinName::TRANSCRIPT,
+            // 답 창은 요청이 있는 동안 늘 쓸 수 있다: 플러그인의 Lua 창이 맡아 보이거나, 아니면 엔진의 최소판 (로드맵 UP-6a)
             WinName::PERMISSION if self.transcript.pending.is_empty() => WinName::TRANSCRIPT,
+            WinName::PERMISSION => WinName::PERMISSION,
             // 플러그인의 Lua 창: 닫혔거나 숨었거나 포커스를 받지 않으면
             f if !f.is_builtin() && !self.panels.borrow().focus_ok(f) => WinName::TRANSCRIPT,
             f => f,

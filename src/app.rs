@@ -364,8 +364,10 @@ impl App {
             return vec![];
         }
         let Some(win) = self.state.mouse_wins.iter().rev().find(|(_, r)| r.contains(at)).map(|(n, _)| *n) else { return vec![] };
+        // 엔진의 최소판 답 고르기는 엔진이 받는다 (그 밑에 맡지 않은 플러그인 답 창이 있어도, 로드맵 UP-6a)
+        let lua = !win.is_builtin() && !(win == crate::wins::WinName::PERMISSION && self.state.ask_minimal());
         match ev.kind {
-            MouseEventKind::Down(MouseButton::Left) if !win.is_builtin() => match self.plugin.as_mut() {
+            MouseEventKind::Down(MouseButton::Left) if lua => match self.plugin.as_mut() {
                 Some(p) => p.mouse_click(&mut self.state, win, ev.column, ev.row),
                 None => vec![],
             },
@@ -379,7 +381,7 @@ impl App {
             MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
                 let down = ev.kind == MouseEventKind::ScrollDown;
                 match self.plugin.as_mut() {
-                    Some(p) if !win.is_builtin() => p.mouse_scroll(win, down),
+                    Some(p) if lua => p.mouse_scroll(win, down),
                     _ => self.state.wheel(win, down),
                 }
                 vec![]

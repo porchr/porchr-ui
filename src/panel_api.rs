@@ -633,7 +633,8 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
             lua.create_function(move |_, w: LuaValue| {
                 // 내장 창 이름도 받는다 ("input" "transcript" "permission" "board"): 그 창이 지금 없으면 대화 창 (로드맵 UP-3, 트리에서 나갈 때)
                 let builtin = match &w {
-                    LuaValue::String(s) => WinName::lookup(&s.to_string_lossy()).filter(|n| n.is_builtin()),
+                    // 답 창(permission)도 엔진이 아는 자리 이름: 요청이 없으면 대화 창 (로드맵 UP-6a)
+                    LuaValue::String(s) => WinName::lookup(&s.to_string_lossy()).filter(|n| n.is_builtin() || *n == WinName::PERMISSION),
                     _ => None,
                 };
                 if let Some(n) = builtin.filter(|n| !n.focusable()) {

@@ -184,7 +184,8 @@ impl crate::layout::Query for BuiltinWins<'_> {
         use crate::wins::WinName as W;
         let s = self.s;
         match w {
-            W::PERMISSION => !s.transcript.pending.is_empty() && s.ask.is_some(),
+            // 답 창 자리: 화면 플러그인의 Lua 창 (아래 Lua 창 줄), 그 이름의 창이 없으면 엔진의 최소판 답 고르기 (로드맵 UP-6a)
+            W::PERMISSION if s.panels.borrow().win(W::PERMISSION).is_none() => !s.transcript.pending.is_empty() && s.ask.is_some(),
             // 창 이동의 기하에서는 답 창 때문에 숨은 입력창도 그 자리에 있다
             W::INPUT => if mode == crate::layout::Mode::Nav { s.input_shown } else { s.input_visible() },
             // 머리줄 자리: 화면 플러그인의 Lua 창, 그 이름의 창이 없으면 엔진의 최소 상태 한 줄 (로드맵 UP-5a)
@@ -210,7 +211,7 @@ impl crate::layout::Query for BuiltinWins<'_> {
                 self.input = Some((lines, cur));
                 n
             }
-            W::PERMISSION => {
+            W::PERMISSION if self.s.panels.borrow().win(W::PERMISSION).is_none() => {
                 let v = ask_view(self.s, (cross as usize).saturating_sub(4));
                 let n = v.as_ref().map(|v| v.body.len() + v.rest.len() + 2).unwrap_or(0);
                 self.ask = v;
@@ -411,6 +412,15 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     // 플러그인의 떠 있는 Lua 창: zindex가 큰 것이 위, 같으면 늦게 연 것이 위 (옮기는 동안의 내장 떠 있는 창은 그보다 위)
     let floats: Vec<(crate::wins::WinName, Rect)> = lua_floats(s, full, &placed);
     let any_float = !floats.is_empty();
+    // 답 창 (로드맵 UP-6a, ask_api.rs): 맨 앞 요청을 맡아 보이는 플러그인 창(이름이 permission인 Lua 창)이 있나. 없으면 엔진의 최소판 답 고르기:
+    // 그 이름의 Lua 창이 없으면 그 자리에 (위에서 그렸다), 있으면(숨음·크기 0·맡지 않음·옛 요청을 맡음) 그 창 위를 덮어 띄운다 (아래)
+    let front = s.transcript.pending.first().map(|a| a.request_id().to_string());
+    let lua_ask = s.panels.borrow().win(W::PERMISSION).map(|w| w.hidden);
+    let ask_rect = placed.iter().find(|p| p.name == W::PERMISSION && p.rect.area() > 0).map(|p| (p.rect, p.floating)).or_else(|| floats.iter().find(|(n, r)| *n == W::PERMISSION && r.area() > 0).map(|(_, r)| (*r, true)));
+    let plugin_shows = front.is_some() && s.ask_gate.borrow().claimed == front && lua_ask == Some(false) && ask_rect.is_some();
+    s.ask_gate.borrow_mut().note_visible(if plugin_shows { front.as_deref() } else { None });
+    let replaying = s.transcript.last_seq < s.replay_seq;
+    let minimal = front.is_some() && !plugin_shows && s.ask.is_some() && (lua_ask.is_none() || !replaying);
     // 마우스가 누를 창 (그린 차례: 붙은 창 → 떠 있는 트리·보드 → 떠 있는 Lua 창. 옮기는 동안의 내장 떠 있는 창이 열려 있으면 마우스를 받지 않는다)
     let mut mouse_wins: Vec<(W, Rect)> = placed.iter().filter(|p| !p.floating && p.rect.area() > 0).map(|p| (p.name, p.rect)).collect();
     mouse_wins.extend(placed.iter().filter(|p| p.floating && p.rect.area() > 0).map(|p| (p.name, p.rect)));
@@ -420,15 +430,55 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         clear_rect(f, full, r);
         draw_lua_win(f, r, s, w, true);
     }
-    // 답 창에 포커스가 있으면 플러그인의 떠 있는 창이 가리지 않게 다시 위에 그린다 (검토 R1, PHILOSOPHY 8)
-    if let (true, true, Some(r)) = (any_float, s.focus == W::PERMISSION, docked(W::PERMISSION)) {
-        if let Some(v) = ask_view(s, (r.width as usize).saturating_sub(4)) {
-            f.render_widget(Clear, r);
-            draw_ask(f, r, s, v);
-            // 다시 그린 답 창이 맨 위다: 마우스도 그 밑의 플러그인 창을 누르지 않게 (검토 R1)
-            s.mouse_wins.push((W::PERMISSION, r));
+    // 답 창에 포커스가 있으면 플러그인의 떠 있는 창이 가리지 않게 다시 위에 그린다 (검토 R1, PHILOSOPHY 8). 다시 그린 답 창이 맨 위다:
+    // 마우스도 그 밑의 플러그인 창을 누르지 않게
+    let mut minimal_rect = None;
+    if minimal && lua_ask.is_none() {
+        minimal_rect = docked(W::PERMISSION);
+        if let (true, true, Some(r)) = (any_float, s.focus == W::PERMISSION, minimal_rect) {
+            if let Some(v) = ask_view(s, (r.width as usize).saturating_sub(4)) {
+                f.render_widget(Clear, r);
+                draw_ask(f, r, s, v);
+                s.mouse_wins.push((W::PERMISSION, r));
+            }
+        }
+    } else if minimal {
+        // 플러그인 창이 맨 앞 요청을 맡아 보이지 않는다: 최소판을 그 창 위(없으면 입력창 위)에 띄운다. 옛 글이 답할 요청처럼 보이지 않게 그 창을 다 덮는다
+        let (col_x, col_w) = match ask_rect {
+            Some((r, _)) => (r.x, r.width),
+            None => (body.x, body.width),
+        };
+        let bottom = match (ask_rect, docked(W::INPUT)) {
+            (Some((r, _)), _) => r.y + r.height,
+            (None, Some(i)) => i.y,
+            (None, None) => body.y + body.height,
+        };
+        if let Some(v) = ask_view(s, (col_w as usize).saturating_sub(4)) {
+            let want = (v.body.len() + v.rest.len() + 2) as u16;
+            let cap = ((full.height as u32 * 60 / 100) as u16).max(8);
+            let h = want.min(cap).max(ask_rect.map(|(r, _)| r.height).unwrap_or(0)).min(bottom.saturating_sub(full.y)).max(1);
+            let r = Rect { x: col_x, y: bottom.saturating_sub(h), width: col_w, height: h };
+            if r.area() > 0 {
+                clear_rect(f, full, r);
+                draw_ask(f, r, s, v);
+                s.mouse_wins.push((W::PERMISSION, r));
+                minimal_rect = Some(r);
+            }
+        }
+    } else if let (true, true, Some((r, floating))) = (any_float, s.focus == W::PERMISSION && plugin_shows, ask_rect) {
+        // 플러그인 답 창도 포커스가 있으면 다른 떠 있는 창 위에
+        f.render_widget(Clear, r);
+        draw_lua_win(f, r, s, W::PERMISSION, floating);
+        s.mouse_wins.push((W::PERMISSION, r));
+    }
+    // 최소판이 새로 뜨면 그때부터 확정을 받지 않는 시간을 잰다 (플러그인 창이 고장 나서 뒤늦게 떠도)
+    let minimal_shown = minimal && minimal_rect.is_some();
+    if minimal_shown && !s.ask_minimal_shown {
+        if let Some(a) = s.ask.as_mut() {
+            a.shown_at = std::time::Instant::now();
         }
     }
+    s.ask_minimal_shown = minimal_shown;
     let above_footer = Rect { height: full.height.saturating_sub(footer.map(|r| r.height).unwrap_or(0)), ..full };
     s.mouse_block = draw_which_key(f, above_footer, s).into_iter().collect();
     if s.picker.is_some() {
@@ -1892,13 +1942,13 @@ fn tool_view(t: &ToolCallUpdate) -> ToolView<'_> {
 }
 
 /// 권한 요청의 제목: 도구 제목, 없으면 도구 이름
-fn permission_title(t: &ToolCallUpdate, cwd: &str) -> String {
+pub(crate) fn permission_title(t: &ToolCallUpdate, cwd: &str) -> String {
     let title = t.title.clone().or_else(|| t.name.clone()).unwrap_or_else(|| "?".into());
     shorten(&title, cwd)
 }
 
 /// 권한 요청에서 무엇을 하려는가. diff는 ToolCallUpdate의 content에 있다
-fn permission_detail(t: &ToolCallUpdate) -> String {
+pub(crate) fn permission_detail(t: &ToolCallUpdate) -> String {
     let diffs: Vec<porchr_proto::Diff> = t
         .content
         .iter()
