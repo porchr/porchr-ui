@@ -137,7 +137,7 @@ fn load_plugins(plugins: &[discover::PluginSource], user_init: Option<&discover:
         } else if none_left {
             t!("main.plugins_failed", error = f.error)
         } else {
-            t!("main.plugin_failed_one", name = f.label, error = f.error)
+            t!("main.plugin_failed_one", error = f.error)
         };
         notices.push(n.into_owned());
     }

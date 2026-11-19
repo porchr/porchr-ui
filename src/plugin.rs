@@ -337,7 +337,7 @@ struct Registry {
 pub struct LoadFail {
     /// 읽을 차례 번호
     pub index: usize,
-    pub label: String,
+    /// "이름: 오류 첫 줄" (자리는 플러그인 폴더/파일:줄)
     pub error: String,
 }
 
@@ -481,9 +481,14 @@ impl PluginHost {
             let ncmds = cmds.borrow().len();
             panels.borrow_mut().begin_plugin(i);
             let p = &s.entry;
+            // Lua 오류 글의 자리는 "플러그인 폴더/파일:줄" (긴 경로는 Lua가 잘라 무엇인지 알 수 없었다). 알림은 오류의 첫 줄만 (stack traceback 없이)
+            let short = match (p.parent().and_then(|d| d.file_name()), p.file_name()) {
+                (Some(d), Some(f)) => format!("@{}/{}", d.to_string_lossy(), f.to_string_lossy()),
+                _ => format!("@{}", p.display()),
+            };
             let res = std::fs::read_to_string(p)
                 .map_err(|e| format!("{}: {e}", t!("plugin.read_failed", path = p.display())))
-                .and_then(|src| lua.load(&src).set_name(p.display().to_string()).exec().map_err(|e| format!("{} ({}): {e}", s.label, p.display())));
+                .and_then(|src| lua.load(&src).set_name(short).exec().map_err(|e| format!("{}: {}", s.label, e.to_string().lines().next().unwrap_or_default())));
             match res {
                 Ok(()) => loaded.push(s.label.clone()),
                 Err(error) => {
@@ -505,7 +510,7 @@ impl PluginHost {
                     let restored: LuaValue = copy.call(opt_saved).map_err(lua_err)?;
                     porchr.set("opt", restored).map_err(lua_err)?;
                     panels.borrow_mut().drop_owner(i);
-                    fails.push(LoadFail { index: i, label: s.label.clone(), error });
+                    fails.push(LoadFail { index: i, error });
                 }
             }
             let mut r = reg.borrow_mut();
@@ -3401,8 +3406,9 @@ mod tests {
         ];
         let (mut h, fails) = PluginHost::load_each(&srcs).unwrap();
         assert_eq!(fails.len(), 1);
-        assert_eq!((fails[0].index, fails[0].label.as_str()), (1, "broken 0.0.0"));
-        assert!(fails[0].error.contains("일부러 낸 오류"), "{}", fails[0].error);
+        assert_eq!(fails[0].index, 1);
+        assert!(fails[0].error.starts_with("broken 0.0.0: ") && fails[0].error.contains("broken/init.lua:7: 일부러 낸 오류"), "이름, 폴더/파일:줄, 오류: {}", fails[0].error);
+        assert!(!fails[0].error.contains("traceback"), "첫 줄만");
         assert_eq!(h.loaded, ["porchr-nvim", "panel"], "읽은 것만");
         assert!(!h.hintline, "고장 난 플러그인이 켠 옵션은 되돌린다 (porchr-nvim의 false)");
         {

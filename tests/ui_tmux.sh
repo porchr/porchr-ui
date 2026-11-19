@@ -2421,7 +2421,7 @@ has "session=${SLP:0:8}" || fail "on_ui(\"session\") 처음 한 번: 보는 세�
 has "focus=input" || fail "처음 포커스는 입력창 (on_ui focus)"
 has "긴 줄은 창 폭에 맞춰 …" || fail "porchr.str.truncate로 창 폭(22칸)에 맞춰 자른다"
 [ "$(line_of '┌ 패널 ')" = 1 ] || fail "panel은 화면 위 끝부터 (붙은 창)"
-screen | grep -q '^│  사과 apple' || fail "panel은 왼쪽 끝 (엔진 커서 표시 ❯는 플러그인이 on_ui(cursor)로)"
+screen | grep -q '^│❯ 사과 apple' || fail "panel은 왼쪽 끝, 커서 줄 표시 ❯는 플러그인이 on_ui(cursor)로"
 keys C-h; wait_for "focus=panel" || fail "Ctrl+h로 입력창(Rust 창)에서 panel(Lua 창)로"
 keys j; wait_for "❯ 바나나 banana" || fail "창 키맵 j = win.cursor_down, on_ui(\"cursor\")"
 keys 3 j; wait_for "❯ 포도 grape 22" || fail "숫자 접두 3j (끝에서 멈춘다)"
@@ -2436,7 +2436,7 @@ keys 2; wait_for "> 2" || fail "숫자는 숫자 접두가 아니라 글 받는 
 [ "$(count '포도 grape 22')" = 2 ] && [ "$(count '참외 melon 2')" = 2 ] || fail "on_change로 거른다 (2): 둘은 고르기 창에도"
 [ "$(count '사과 apple')" = 1 ] || fail "거른 목록에 사과는 없다 (panel 줄 하나만)"
 keys Space; text "x"; wait_for "> 2 x" || fail "Space는 leader가 아니라 글 받는 줄로"
-sleep 0.5; has "<leader>" && fail "Space로 which-key 창이 뜨지 않는다"
+sleep 0.5; has "q → +나가기" && fail "Space로 which-key 창이 뜨지 않는다"
 keys BSpace BSpace BSpace; sleep 0.2
 [ "$(count '사과 apple')" = 2 ] || fail "BS로 다 지우면 목록 전부"
 text "참"; wait_for "> 참" || fail "한글은 영문 자리로 바뀌지 않고 글 받는 줄로"
@@ -2453,16 +2453,17 @@ keys Escape; sleep 0.3
 has "╭ 고르기 " && fail "창 키 Esc로 닫는다"
 has "붙인 글" && fail "붙여 넣은 글은 입력창으로 가지 않았다"
 wait_for "focus=panel" || fail "Esc로 닫아도 연 창으로"
-keys C-l; wait_for "focus=input" || fail "panel에서 입력창으로"
+keys C-l; wait_for "focus=transcript" || fail "panel에서 Ctrl+l은 가운데 줄의 최근 창(대화 창)으로"
 "${TM[@]}" resize-window -t ui -x 80 -y 36 >/dev/null 2>&1
-wait_for "resize=80x36" || fail "on_ui(\"resize\") 바뀔 때"
-sleep 0.3; has "사과 apple" && fail "좁으면 panel은 떠 있는 창: 포커스가 없으면 안 보인다"
+sleep 0.5; has "사과 apple" && fail "좁으면 panel은 떠 있는 창: 포커스가 없으면 안 보인다"
 keys C-h; wait_for "사과 apple" || fail "좁아도 Ctrl+h로 떠 있는 panel에 들어간다"
 has "focus=panel" || fail "떠 있는 panel이 포커스"
+has "resize=80x36" || fail "on_ui(\"resize\") 바뀔 때"
 keys C-l; sleep 0.3
 has "사과 apple" && fail "떠 있는 panel을 나가면 안 보인다"
 "${TM[@]}" resize-window -t ui -x 100 -y 36 >/dev/null 2>&1
 wait_for "사과 apple" || fail "넓히면 다시 붙은 창"
+keys C-j; wait_for "focus=input" || fail "대화 창에서 Ctrl+j로 입력창"
 keys i; text "엔진 입력창"; wait_for "엔진 입력창" || fail "Rust 입력창은 그대로 글을 받는다"
 keys Escape
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
@@ -2470,6 +2471,7 @@ pass "Lua 패널: 붙은 창·크기 이벤트·창 키맵·숫자 접두·엔�
 
 # --- 고장 난 플러그인 하나 (로드맵 UP-2a2): porchr-nvim, fixtures/plugins/broken(키·옵션·창·이벤트를 등록하다가 오류), 시험 플러그인 panel 차례로 읽는다.
 #     고장 난 것만 알리고 뺀다: 그것이 등록한 키(Q, j 덮기)·옵션(hintline)·창·이벤트는 남지 않고 앞뒤 플러그인은 그대로 돈다 ---
+PANEL="$UI_ROOT/fixtures/plugins/panel"
 SBR="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SBR" --plugin "'$NVIM'" --plugin "'$UI_ROOT/fixtures/plugins/broken'" --plugin "'$PANEL'"
 wait_for "broken" || fail "고장 난 플러그인의 이름을 알린다"
