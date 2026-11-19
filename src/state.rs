@@ -83,6 +83,10 @@ pub enum CursorShape {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
+    /// 플러그인 콜백을 부른다 (`porchr.action(name, args, fn)`: 그 동작의 일이 다 돈 뒤, `porchr.fetch`: 코어의 답). 로드맵 UP-2b
+    PluginCallback { id: u64, ok: bool, value: Option<serde_json::Value> },
+    /// 플러그인이 코어에 묻는 읽기 (`porchr.fetch`, 이름은 엔진이 정한다). 답은 `PluginCallback`으로
+    Fetch { name: String, args: serde_json::Value, id: u64 },
     Prompt(String),
     /// 구독 사용량을 코어에서 다시 읽는다 (`usage.get`, 로드맵 U-c)
     LoadUsage,

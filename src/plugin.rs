@@ -365,10 +365,31 @@ struct Registry {
     changed: bool,
     /// 지금 읽는 플러그인 (차례 번호)
     loading: Option<usize>,
+    /// 플러그인이 등록한 동작 (`porchr.action.register`): 키맵·`porchr.action`·버튼이 엔진 동작보다 먼저 찾는다
+    actions: Vec<LuaAction>,
+    /// 콜백 (`porchr.action(name, args, fn)`의 fn, `porchr.fetch`의 fn): 번호 → 함수
+    callbacks: HashMap<u64, RegistryKey>,
+    next_cb: u64,
     /// 읽는 플러그인이 덮어 지운 키 묶음과 바꾼 에이전트 줄 함수 (그 플러그인이 고장 나면 되살린다)
     replaced_maps: Vec<Mapping>,
+    replaced_actions: Vec<LuaAction>,
     replaced_agentline: Option<Option<RegistryKey>>,
 }
+
+/// 플러그인이 등록한 동작 하나
+struct LuaAction {
+    name: String,
+    func: Rc<RegistryKey>,
+    desc: Option<String>,
+    /// 숫자 접두를 받는가 (`count = false`면 `ctx.count`는 늘 nil)
+    count: bool,
+    owner: Option<usize>,
+}
+
+/// 인자를 받는 엔진 동작 (`porchr.action(name, { … })`, 2-10). 옮기는 단계마다 3-1 표대로 늘린다
+const ARG_ACTIONS: &[&str] = &["session.switch", "session.new"];
+/// `porchr.fetch`의 이름 (엔진이 정한다. 옮기는 단계마다 3-1 표대로 늘린다)
+pub const FETCH_NAMES: &[&str] = &["sessions"];
 
 /// 읽다가 오류가 난 플러그인 (그것만 되돌렸다)
 pub struct LoadFail {
@@ -380,7 +401,10 @@ pub struct LoadFail {
 
 /// Lua 함수가 부른 일. Lua를 부른 뒤에 Rust가 꺼내서 한다 (Lua 안에서 UI 상태를 직접 건드리지 않게)
 pub(crate) enum Cmd {
-    Action(Action),
+    /// 엔진 동작 (인자가 있으면 인자를 받는 엔진 동작). 끝나면 콜백 번호로 알린다
+    Call { name: String, args: Option<serde_json::Value>, cb: Option<u64> },
+    /// 코어에 묻는 읽기 (`porchr.fetch`)
+    Fetch { name: String, args: serde_json::Value, cb: u64 },
     Mode(String),
     Notify(crate::state::Level, String),
     /// 이 창으로 포커스 (`porchr.win.focus`, `enter = true`)
@@ -393,6 +417,8 @@ pub(crate) enum Cmd {
 
 enum Run {
     Action(Action),
+    /// 플러그인이 등록한 동작 (함수, 숫자 접두를 받는가)
+    LuaAction(Rc<RegistryKey>, bool),
     Mode(String),
     Lua(Option<Function>),
     /// 누를 때 없는 동작 이름
@@ -546,6 +572,7 @@ impl PluginHost {
                 let mut r = reg.borrow_mut();
                 r.loading = Some(i);
                 r.replaced_maps.clear();
+                r.replaced_actions.clear();
                 r.replaced_agentline = None;
                 (r.modes.clone(), r.groups.clone(), r.handlers.len(), r.ui_handlers.len())
             };
@@ -571,6 +598,9 @@ impl PluginHost {
                     r.maps.retain(|m| m.owner != Some(i));
                     let back = std::mem::take(&mut r.replaced_maps);
                     r.maps.extend(back);
+                    r.actions.retain(|a| a.owner != Some(i));
+                    let back = std::mem::take(&mut r.replaced_actions);
+                    r.actions.extend(back);
                     r.modes = modes;
                     r.groups = groups;
                     r.handlers.truncate(handlers);
@@ -601,6 +631,7 @@ impl PluginHost {
             let mut r = reg.borrow_mut();
             r.loading = None;
             r.replaced_maps.clear();
+            r.replaced_actions.clear();
             r.replaced_agentline = None;
         }
         panels.borrow_mut().loading = None;
@@ -831,7 +862,10 @@ impl PluginHost {
     /// 묶음 하나의 설명: desc, 없으면 동작 이름표
     fn describe(&self, r: &Registry, m: &Mapping) -> String {
         m.desc.clone().unwrap_or_else(|| match &m.binding {
-            Binding::Action(n) => Action::from_name(n).map(|a| a.label().to_string()).unwrap_or_else(|| n.clone()),
+            Binding::Action(n) => match r.actions.iter().rev().find(|a| &a.name == n) {
+                Some(a) => a.desc.clone().unwrap_or_else(|| n.clone()),
+                None => Action::from_name(n).map(|a| a.label().to_string()).unwrap_or_else(|| n.clone()),
+            },
             Binding::Mode(name) => r.modes.iter().find(|x| &x.name == name).map(|x| x.label.clone()).unwrap_or_else(|| name.clone()),
             Binding::Lua(_) => t!("plugin.lua_function").into_owned(),
         })
@@ -1485,7 +1519,11 @@ impl PluginHost {
         let (run, keys) = {
             let r = self.reg.borrow();
             let run = match &r.maps[i].binding {
-                Binding::Action(n) => Action::from_name(n).map(Run::Action).unwrap_or_else(|| Run::Unknown(n.clone())),
+                // 플러그인이 등록한 동작이 엔진 동작보다 먼저 (부품 동작을 덮는다, 2-10)
+                Binding::Action(n) => match r.actions.iter().rev().find(|a| &a.name == n) {
+                    Some(a) => Run::LuaAction(a.func.clone(), a.count),
+                    None => Action::from_name(n).map(Run::Action).unwrap_or_else(|| Run::Unknown(n.clone())),
+                },
                 Binding::Mode(m) => Run::Mode(m.clone()),
                 Binding::Lua(k) => Run::Lua(self.lua.registry_value::<Function>(k).ok()),
             };
@@ -1554,6 +1592,13 @@ impl PluginHost {
                 self.drain(st)
             }
             Run::Lua(None) => vec![],
+            Run::LuaAction(k, takes_count) => {
+                let (res, effects) = self.call_lua_action(&k, if takes_count { count } else { None }, LuaValue::Nil, st);
+                if let Err(e) = res {
+                    st.error(t!("plugin.error", error = e));
+                }
+                effects
+            }
             Run::Unknown(n) => {
                 st.error(t!("plugin.unknown_action_pressed", name = n, keys = self.binding_keys));
                 vec![]
@@ -1695,7 +1740,17 @@ impl PluginHost {
         let mut effects = vec![];
         for c in cmds {
             match c {
-                Cmd::Action(a) => effects.extend(self.act(a, st, None)),
+                Cmd::Call { name, args, cb } => match self.call_engine(&name, args, st) {
+                    Ok(e) => {
+                        effects.extend(e);
+                        effects.extend(cb.map(|id| Effect::PluginCallback { id, ok: true, value: None }));
+                    }
+                    Err(m) => match cb {
+                        Some(id) => effects.push(Effect::PluginCallback { id, ok: false, value: Some(json!(m)) }),
+                        None => st.error(m),
+                    },
+                },
+                Cmd::Fetch { name, args, cb } => effects.push(Effect::Fetch { name, args, id: cb }),
                 Cmd::Mode(m) => self.set_mode(&m, st),
                 Cmd::Notify(level, m) => st.notify_at(level, m),
                 Cmd::Focus(w) => {
@@ -2117,8 +2172,16 @@ impl PluginHost {
         effects
     }
 
-    /// 동작 이름을 부른다 (버튼): 엔진 동작. 없는 이름이면 알린다
+    /// 동작 이름을 부른다 (버튼): 플러그인이 등록한 동작, 그다음 엔진 동작. 없는 이름이면 알린다
     fn run_named(&mut self, name: &str, st: &mut UiState, count: Option<usize>) -> Vec<Effect> {
+        let lua = self.reg.borrow().actions.iter().rev().find(|a| a.name == name).map(|a| (a.func.clone(), a.count));
+        if let Some((k, takes_count)) = lua {
+            let (res, effects) = self.call_lua_action(&k, if takes_count { count } else { None }, LuaValue::Nil, st);
+            if let Err(e) = res {
+                st.error(t!("plugin.error", error = e));
+            }
+            return effects;
+        }
         match Action::from_name(name) {
             Some(a) => self.act(a, st, count),
             None => {
@@ -2126,6 +2189,47 @@ impl PluginHost {
                 vec![]
             }
         }
+    }
+
+    /// 플러그인이 등록한 동작을 부른다: `fn(ctx)`, ctx = `{ count, args }`. (돌려준 값 | 오류 글, 쌓인 일)
+    fn call_lua_action(&mut self, k: &RegistryKey, count: Option<usize>, args: LuaValue, st: &mut UiState) -> (Result<serde_json::Value, String>, Vec<Effect>) {
+        let Ok(f) = self.lua.registry_value::<Function>(k) else { return (Ok(serde_json::Value::Null), vec![]) };
+        self.call_count = count;
+        self.push_state(st);
+        self.call_count = None;
+        let ctx = self.lua.create_table().and_then(|t| {
+            t.set("count", count)?;
+            t.set("args", args)?;
+            Ok(t)
+        });
+        let res = ctx.and_then(|c| f.call::<LuaValue>(c)).map_err(|e| e.to_string()).map(|v| self.lua.from_value::<serde_json::Value>(v).unwrap_or(serde_json::Value::Null));
+        (res, self.drain(st))
+    }
+
+    /// 엔진 동작을 부른다 (`porchr.action`): 인자가 없으면 이름의 엔진 동작, 있으면 인자를 받는 엔진 동작 (`ARG_ACTIONS`)
+    fn call_engine(&mut self, name: &str, args: Option<serde_json::Value>, st: &mut UiState) -> Result<Vec<Effect>, String> {
+        let s = |k: &str| args.as_ref().and_then(|a| a.get(k)).and_then(|v| v.as_str()).map(String::from);
+        match (name, &args) {
+            ("session.switch", Some(_)) => {
+                let id = s("id").ok_or_else(|| t!("plugin.action_arg_missing", name = name, arg = "id").into_owned())?;
+                Ok((id != st.session_id).then_some(Effect::SwitchSession(id)).into_iter().collect())
+            }
+            ("session.new", Some(_)) => Ok(vec![Effect::NewSession(s("cwd"))]),
+            (_, Some(_)) => Err(t!("plugin.action_no_args", name = name).into_owned()),
+            (_, None) => Action::from_name(name).map(|a| self.act(a, st, None)).ok_or_else(|| t!("plugin.unknown_action", name = name).into_owned()),
+        }
+    }
+
+    /// 콜백을 부른다 (`PluginCallback`, app.rs): `fn(ok, 값)`. 한 번 부르면 지운다
+    pub fn callback(&mut self, id: u64, ok: bool, value: Option<serde_json::Value>, st: &mut UiState) -> Vec<Effect> {
+        let Some(k) = self.reg.borrow_mut().callbacks.remove(&id) else { return vec![] };
+        let Ok(f) = self.lua.registry_value::<Function>(&k) else { return vec![] };
+        self.push_state(st);
+        let v = value.as_ref().and_then(|v| self.to_lua(v).ok()).unwrap_or(LuaValue::Nil);
+        if let Err(e) = f.call::<()>((ok, v)) {
+            st.error(t!("plugin.error", error = e));
+        }
+        self.drain(st)
     }
 
     /// 마우스 휠로 Lua 창을 세 줄 넘긴다. 엔진 커서는 보이는 곳 안으로 따라온다 (nvim처럼)
@@ -2379,13 +2483,101 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
             })?,
         )?;
     }
+    // 동작 (2-10): porchr.action(name, args?, fn(ok, 값)?)로 부르고, porchr.action.register(name, fn(ctx), { desc, count })로 등록한다.
+    // 플러그인이 등록한 동작이 먼저(뒤에 등록한 것이 이긴다), 그다음 엔진 동작. 엔진 동작은 "부품 동작"만 덮는다
+    let action = lua.create_table()?;
     {
-        let cmds = cmds.clone();
+        let reg = reg.clone();
+        action.set(
+            "register",
+            lua.create_function(move |lua, (name, f, opts): (String, Function, Option<Table>)| {
+                if name.is_empty() || name.starts_with("mode.") {
+                    return Err(rt(t!("plugin.unknown_action", name = name)));
+                }
+                if Action::from_name(&name).is_some_and(|a| !a.is_component()) {
+                    return Err(rt(t!("plugin.action_engine_taken", name = name)));
+                }
+                let desc = opts.as_ref().map(|o| o.get::<Option<String>>("desc")).transpose()?.flatten();
+                let count = opts.as_ref().map(|o| o.get::<Option<bool>>("count")).transpose()?.flatten().unwrap_or(true);
+                let func = Rc::new(lua.create_registry_value(f)?);
+                let mut r = reg.borrow_mut();
+                let owner = r.loading;
+                let (gone, keep): (Vec<LuaAction>, Vec<LuaAction>) = std::mem::take(&mut r.actions).into_iter().partition(|a| a.name == name);
+                r.actions = keep;
+                if let Some(i) = owner {
+                    r.replaced_actions.extend(gone.into_iter().filter(|a| a.owner != Some(i)));
+                }
+                r.actions.push(LuaAction { name, func, desc, count, owner });
+                r.changed = true;
+                Ok(())
+            })?,
+        )?;
+    }
+    let call = {
+        let (reg, cmds) = (reg.clone(), cmds.clone());
+        lua.create_function(move |lua, (_, name, args, cb): (LuaValue, String, LuaValue, Option<Function>)| {
+            let lua_action = reg.borrow().actions.iter().rev().find(|a| a.name == name).map(|a| a.func.clone());
+            if let Some(k) = lua_action {
+                // 등록한 동작: 바로 부른다 (ctx.count는 nil)
+                let f: Function = lua.registry_value(&k)?;
+                let ctx = lua.create_table()?;
+                ctx.set("args", args)?;
+                let res = f.call::<LuaValue>(ctx);
+                return match (res, cb) {
+                    (Ok(v), Some(cb)) => cb.call::<()>((true, v)),
+                    (Err(e), Some(cb)) => cb.call::<()>((false, e.to_string())),
+                    (Ok(_), None) => Ok(()),
+                    (Err(e), None) => Err(e),
+                };
+            }
+            let args = match args {
+                LuaValue::Nil => None,
+                v => Some(lua.from_value::<serde_json::Value>(v)?),
+            };
+            match &args {
+                Some(_) if !ARG_ACTIONS.contains(&name.as_str()) => return Err(rt(t!("plugin.action_no_args", name = name))),
+                Some(a) if name == "session.switch" && a.get("id").and_then(|v| v.as_str()).is_none() => {
+                    return Err(rt(t!("plugin.action_arg_missing", name = name, arg = "id")))
+                }
+                None if Action::from_name(&name).is_none() => return Err(rt(t!("plugin.unknown_action", name = name))),
+                _ => {}
+            }
+            let cb = match cb {
+                Some(f) => {
+                    let mut r = reg.borrow_mut();
+                    r.next_cb += 1;
+                    let id = r.next_cb;
+                    r.callbacks.insert(id, lua.create_registry_value(f)?);
+                    Some(id)
+                }
+                None => None,
+            };
+            cmds.borrow_mut().push(Cmd::Call { name, args, cb });
+            Ok(())
+        })?
+    };
+    let mt = lua.create_table()?;
+    mt.set("__call", call)?;
+    action.set_metatable(Some(mt));
+    porchr.set("action", action)?;
+    {
+        // 코어에 묻는 읽기 (2-10): porchr.fetch(name, args?, fn(ok, 값)). 이름은 엔진이 정한다 (FETCH_NAMES)
+        let (reg, cmds) = (reg.clone(), cmds.clone());
         porchr.set(
-            "action",
-            lua.create_function(move |_, name: String| {
-                let a = Action::from_name(&name).ok_or_else(|| rt(t!("plugin.unknown_action", name = name)))?;
-                cmds.borrow_mut().push(Cmd::Action(a));
+            "fetch",
+            lua.create_function(move |lua, (name, args, cb): (String, LuaValue, Function)| {
+                if !FETCH_NAMES.contains(&name.as_str()) {
+                    return Err(rt(t!("plugin.unknown_fetch", name = name, names = FETCH_NAMES.join(", "))));
+                }
+                let args = match args {
+                    LuaValue::Nil => serde_json::Value::Null,
+                    v => lua.from_value::<serde_json::Value>(v)?,
+                };
+                let mut r = reg.borrow_mut();
+                r.next_cb += 1;
+                let id = r.next_cb;
+                r.callbacks.insert(id, lua.create_registry_value(cb)?);
+                cmds.borrow_mut().push(Cmd::Fetch { name, args, cb: id });
                 Ok(())
             })?,
         )?;
@@ -4119,6 +4311,81 @@ error('x')
         assert!(b.get::<Option<i64>>("code").unwrap().is_none() && b.get::<Option<i64>>("signal").unwrap().is_some(), "꺼서 끝났다");
         let c: Table = h.lua.globals().get("C").unwrap();
         assert!(!c.get::<bool>("timed_out").unwrap() && c.get::<Option<i64>>("signal").unwrap().is_some(), "job:kill()");
+    }
+
+    #[test]
+    fn registered_actions_args_callbacks_and_fetch() {
+        let mut h = plugin_src(r#"
+            porchr.mode.define("n", {})
+            porchr.action.register("my.count", function(ctx) LAST = ctx.count or 0; return "돌려준 값" end, { desc = "내 동작" })
+            porchr.action.register("my.once", function(ctx) ONCE = ctx.count end, { count = false })
+            porchr.action.register("tree.toggle", function() TREE = (TREE or 0) + 1 end)
+            ENGINE_OK = pcall(porchr.action.register, "quit", function() end)
+            porchr.keymap.set("n", "c", "my.count")
+            porchr.keymap.set("n", "o", "my.once")
+            porchr.keymap.set("n", "t", "tree.toggle")
+            porchr.keymap.set("n", "x", function()
+                porchr.action("my.count", { a = 1 }, function(ok, v) DIRECT = tostring(ok) .. ":" .. v end)
+                porchr.action("session.switch", { id = "다른" }, function(ok) SWITCHED = ok end)
+                NOARGS = pcall(porchr.action, "tree.down", { x = 1 })
+                UNKNOWN = pcall(porchr.action, "없는.동작")
+                MISSING = pcall(porchr.action, "session.switch", { nope = 1 })
+                porchr.fetch("sessions", nil, function(ok, list) FETCHED = tostring(ok) .. ":" .. #list end)
+                BADFETCH = pcall(porchr.fetch, "모름", nil, function() end)
+            end)
+        "#).unwrap();
+        let g = |h: &PluginHost, n: &str| h.lua.globals().get::<LuaValue>(n).unwrap();
+        assert!(matches!(g(&h, "ENGINE_OK"), LuaValue::Boolean(false)), "엔진 동작(부품 동작이 아닌 것)은 덮지 못한다");
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        press(&mut h, &mut st, "3c");
+        assert_eq!(h.lua.globals().get::<i64>("LAST").unwrap(), 3, "키맵의 동작 이름은 등록한 Lua 동작이 먼저, ctx.count");
+        press(&mut h, &mut st, "3o");
+        assert!(matches!(g(&h, "ONCE"), LuaValue::Nil), "count = false면 숫자 접두를 넘기지 않는다");
+        press(&mut h, &mut st, "t");
+        assert_eq!(h.lua.globals().get::<i64>("TREE").unwrap(), 1, "부품 동작(tree.toggle)은 플러그인 것이 엔진 것을 덮는다");
+        assert!(!st.tree.open, "엔진의 트리는 열리지 않았다");
+        assert!(st.keymap_rows.iter().any(|r| r.cells.iter().any(|c| c == "내 동작")), "키맵 목록에 등록한 동작의 desc");
+        let effects = press(&mut h, &mut st, "x");
+        assert_eq!(h.lua.globals().get::<String>("DIRECT").unwrap(), "true:돌려준 값", "등록한 동작은 바로 부르고 콜백에 돌려준 값");
+        for n in ["NOARGS", "UNKNOWN", "MISSING", "BADFETCH"] {
+            assert!(matches!(g(&h, n), LuaValue::Boolean(false)), "{n}: Lua 오류");
+        }
+        let cb = effects.iter().find_map(|e| match e { Effect::PluginCallback { id, ok: true, value: None } => Some(*id), _ => None }).expect("콜백 일");
+        assert!(effects.contains(&Effect::SwitchSession("다른".into())), "인자를 받는 엔진 동작: {effects:?}");
+        let pos = |want: &dyn Fn(&Effect) -> bool| effects.iter().position(|e| want(e)).unwrap();
+        assert!(pos(&|e| matches!(e, Effect::SwitchSession(_))) < pos(&|e| matches!(e, Effect::PluginCallback { .. })), "콜백은 그 동작의 일 뒤에");
+        h.callback(cb, true, None, &mut st);
+        assert!(matches!(g(&h, "SWITCHED"), LuaValue::Boolean(true)));
+        let fetch = effects.iter().find_map(|e| match e { Effect::Fetch { name, id, .. } if name == "sessions" => Some(*id), _ => None }).expect("fetch 일");
+        h.callback(fetch, true, Some(serde_json::json!([{"sessionId": "a"}, {"sessionId": "b"}])), &mut st);
+        assert_eq!(h.lua.globals().get::<String>("FETCHED").unwrap(), "true:2", "fetch 답은 콜백으로");
+        assert!(h.callback(fetch, true, None, &mut st).is_empty(), "콜백은 한 번만");
+    }
+
+    #[test]
+    fn a_broken_plugin_rolls_back_its_actions() {
+        let dir = crate::testdir::TestDir::new("plugin-actions-broken");
+        let (a, b) = (dir.join("a.lua"), dir.join("b.lua"));
+        std::fs::write(&a, "porchr.action.register('shared', function() WHO = 'a' end)").unwrap();
+        std::fs::write(&b, "porchr.action.register('shared', function() WHO = 'b' end); porchr.action.register('only_b', function() end); error('x')").unwrap();
+        let (h, fails) = PluginHost::load_each(&[PluginSource::new("a", a), PluginSource::new("b", b)]).unwrap();
+        assert_eq!(fails.len(), 1);
+        h.lua.load("porchr.action('shared')").exec().unwrap();
+        assert_eq!(h.lua.globals().get::<String>("WHO").unwrap(), "a", "고장 난 플러그인이 덮은 앞 플러그인의 동작을 되살린다");
+        assert!(h.lua.load("porchr.action('only_b')").exec().is_err(), "고장 난 플러그인의 동작은 남지 않는다");
+    }
+
+    #[test]
+    fn clock_fixture_loads() {
+        // 화면 시험 "버튼"·"타이머"의 시험 플러그인이 API 3 함수로 읽힌다
+        let p = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/plugins/clock/init.lua"));
+        let mut h = PluginHost::load(&[PluginSource::new("clock", p)]).expect("clock");
+        assert!(h.panels.borrow().win(WinName::lookup("clock").unwrap()).is_some());
+        assert!(h.deadline(&UiState::new("s".into(), "/".into(), None)).is_some(), "타이머");
+        let done = h.take_jobs().unwrap().blocking_recv().unwrap();
+        assert_eq!(done.stdout, "hello");
+        crate::theme::reset_plugin_hls();
     }
 
     #[test]

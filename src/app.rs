@@ -42,6 +42,8 @@ pub enum Background {
     AgentSessions(Result<porchr_proto::rpc::AgentSessionListResult>),
     /// 이어받기 (`session.adopt`): 번호표·물은 것과 답 (열려 있으면 같은 것으로 다시 묻는다)
     Adopted { ticket: u64, agent: String, key: String, label: String, fork: bool, cwd: Option<String>, result: Result<porchr_proto::rpc::AdoptResult> },
+    /// 다음 고리에서 할 일 (플러그인 콜백이 쌓은 일)
+    Effects(Vec<Effect>),
 }
 
 /// 코어 오류의 번호 (코어 오류가 아니면 None)
@@ -223,6 +225,7 @@ impl App {
     /// 뒤에서 한 코어 호출의 답. 돌려준 일은 루프가 한다 (이어받은 세션으로 가기)
     pub fn on_background(&mut self, done: Background) -> Vec<Effect> {
         match done {
+            Background::Effects(e) => return e,
             Background::AgentSessions(result) => {
                 let load = match result {
                     Ok(r) => crate::adopt::Load::Ready(r),
@@ -760,6 +763,38 @@ impl App {
                 }
                 return Flow::Continue;
             }
+            // 플러그인 콜백: 그 함수가 쌓은 일은 다음 고리에서 한다 (일을 하는 중이라)
+            Effect::PluginCallback { id, ok, value } => {
+                if let Some(p) = self.plugin.as_mut() {
+                    let more = p.callback(id, ok, value, &mut self.state);
+                    if !more.is_empty() {
+                        let _ = self.bg_tx.send(Background::Effects(more));
+                    }
+                }
+                return Flow::Continue;
+            }
+            // 플러그인이 코어에 묻는 읽기 (porchr.fetch): 답이나 오류를 콜백으로
+            Effect::Fetch { name, args: _, id } => {
+                let answer = if !self.state.connected {
+                    Err(t!("app.fetch_disconnected").into_owned())
+                } else {
+                    match name.as_str() {
+                        "sessions" => Self::session_list(&self.client).await.map_err(|e| format!("{e:#}")).and_then(|l| serde_json::to_value(l).map_err(|e| e.to_string())),
+                        other => Err(other.to_string()),
+                    }
+                };
+                let (ok, value) = match answer {
+                    Ok(v) => (true, v),
+                    Err(m) => (false, json!(m)),
+                };
+                if let Some(p) = self.plugin.as_mut() {
+                    let more = p.callback(id, ok, Some(value), &mut self.state);
+                    if !more.is_empty() {
+                        let _ = self.bg_tx.send(Background::Effects(more));
+                    }
+                }
+                return Flow::Continue;
+            }
             _ if !self.state.connected => {
                 let hint = self.state.hint(crate::keymap::Action::Reconnect, &t!("app.hint_reconnect"));
                 self.state.warn(t!("app.disconnected", hint = hint));
@@ -1020,7 +1055,7 @@ impl App {
                 let res = self.client.call_as::<_, SearchResult>(method::SEARCH_QUERY, r.params()).await.map_err(|e| t!("app.search_failed", error = format!("{e:#}")).into_owned());
                 self.state.search_all.receive(r.gen, res);
             }
-            Effect::Quit | Effect::Reconnect | Effect::OpenEditor | Effect::EditFile { .. } | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::Open(_) => unreachable!(),
+            Effect::Quit | Effect::Reconnect | Effect::OpenEditor | Effect::EditFile { .. } | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::Open(_) | Effect::PluginCallback { .. } | Effect::Fetch { .. } => unreachable!(),
         }
         Flow::Continue
     }
