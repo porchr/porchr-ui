@@ -57,14 +57,20 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     draw_frame(f, s);
     publish_links(f.buffer_mut(), s);
     compose_hangul(f.buffer_mut());
-    // 꾸미기 고리의 오류 (그리는 중에 났다: 그 고리는 빠졌다). 알리고 바로 다시 그린다 (알림 창이 보이게)
-    let errors = s.decor.take_errors();
-    if !errors.is_empty() {
-        for e in errors {
-            s.error(e);
+    // 꾸미기 고리가 그리는 중에 낸 알릴 것 (오류: 그 고리는 빠졌다, 주의: 꾸미기 함수 안에서 부른 동작을 버렸다). 알리고 바로 다시 그린다
+    // (알림 창이 보이게). 오래 쓰지 않은 꾸밈은 버린다
+    let notes = s.decor.take_notes();
+    if !notes.is_empty() {
+        for (warn, msg) in notes {
+            if warn {
+                s.warn(msg);
+            } else {
+                s.error(msg);
+            }
         }
         s.anim_due = Some(std::time::Instant::now());
     }
+    s.decor.end_frame();
 }
 
 /// 대화 창 링크 칸을 백엔드에 넘긴다 (로드맵 U-h, hyperlink.rs). 대화 창을 그린 뒤 떠 있는 창(알림·목록·which-key 등)이
@@ -1664,7 +1670,7 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize
         owner = Some(i);
         let start = out.len();
         let session_agent = s.sessions.get(&s.session_id).map(|i| i.agent.as_str());
-        let cx = Cx { cwd: &s.cwd, sessions: &s.sessions.list, cancel_key: s.key_names.get(&crate::keymap::Action::Cancel).map(String::as_str), session_agent, decor: Some(&s.decor) };
+        let cx = Cx { cwd: &s.cwd, sessions: &s.sessions.list, cancel_key: s.key_names.get(&crate::keymap::Action::Cancel).map(String::as_str), session_agent, decor: Some(&s.decor), nested: false };
         // 에이전트 글·받은 글은 Markdown. 스트리밍 중에는 글이 길어질 때만 다시 그린다
         let mut md = |text: &str| match s.md_cache.get(&i) {
             Some((len, cw, rs)) if *len == text.len() && *cw == w => rs.clone(),
@@ -2369,7 +2375,8 @@ fn prefixed_rows(prefix: &str, text: &str, width: usize, prefix_style: Style, st
 
 /// 머리 조각(머리표) + 글: 첫 줄에 머리 조각, 다음 줄은 그 폭만큼 들여 쓴다 (머리와 들여쓰기는 장식)
 fn head_rows(head: Vec<Span<'static>>, text: &str, width: usize, style: Style) -> Vec<ScreenRow> {
-    let pw: usize = head.iter().map(|sp| str_width(&sp.content)).sum();
+    let head = cap_head(head, width);
+    let pw = spans_width(&head);
     let mut head = Some(head);
     wrap_joints(text, width.saturating_sub(pw).max(1))
         .into_iter()
@@ -2419,7 +2426,7 @@ struct SummaryFacts<'a> {
 }
 
 /// 접힌 도구 블록의 요약 줄 (`tool_summary`): 고리가 돌려준 줄들, 없으면 None (엔진 기본 줄). 보드 도구는 `facts`가 None (실패면 오류 첫 줄)
-fn tool_summary(cx: &Cx, t: &ToolItem, facts: Option<SummaryFacts>, default: &[Vec<(&str, Option<&str>)>], width: usize) -> Option<Vec<ScreenRow>> {
+fn tool_summary(cx: &Cx, t: &ToolItem, facts: Option<SummaryFacts>, default: &[Vec<(&str, Option<&str>)>], cut: &[usize], width: usize) -> Option<Vec<ScreenRow>> {
     let ctx = || {
         let board = facts.is_none();
         let f = facts.unwrap_or(SummaryFacts { first: t.output.as_deref().and_then(first_line).filter(|_| t.status == ToolCallStatus::Failed), image: None, sub: None, diff: None });
@@ -2434,17 +2441,20 @@ fn tool_summary(cx: &Cx, t: &ToolItem, facts: Option<SummaryFacts>, default: &[V
             "subagent": f.sub.map(|(name, (tools, texts))| serde_json::json!({ "name": name, "tools": tools, "texts": texts })),
             "diff": f.diff,
             "default": default.iter().map(|l| crate::decor::chunks_json(l)).collect::<Vec<_>>(),
+            // 한 줄로 자르는 기본 줄 (1부터): decor.rs가 그 줄 표에 `cut = true`로 넣는다
+            "default_cut": cut,
         })
     };
     match cx.decorate(Kind::ToolSummary, ctx) {
-        Out::Lines(lines) => Some(lines.iter().map(|l| chunk_row(l, width)).collect()),
+        Out::Lines(lines) => Some(lines.iter().flat_map(|(l, cut)| summary_rows(l, *cut, width)).collect()),
         _ => None,
     }
 }
 
 /// 도구 블록 머리표 (`block_marker`, block = "tool"): 엔진 기본은 상태 아이콘(nerd면 도구 종류 아이콘도)과 상태 이름표
-fn tool_marker(t: &ToolItem, cx: &Cx, nested: bool) -> Vec<Span<'static>> {
+fn tool_marker(t: &ToolItem, cx: &Cx) -> Vec<Span<'static>> {
     let (icon, st) = tool_icon(t);
+    let nested = cx.nested;
     let facts = || {
         serde_json::json!({
             "block": "tool",
@@ -2513,13 +2523,15 @@ fn extra_input(t: &ToolItem, shown_command: bool) -> Option<String> {
 /// 서브에이전트 안쪽 블록 한 줄 (도구 블록 "30줄" 단계)
 fn child_summary(it: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
     match it {
-        Item::Tool(c) => head_rows(tool_marker(c, cx, true), &truncate(&shorten(&c.title, cx.cwd), width.saturating_sub(6)), width, hl(Hl::ToolTitle)),
+        Item::Tool(c) => head_rows(tool_marker(c, cx), &truncate(&shorten(&c.title, cx.cwd), width.saturating_sub(6)), width, hl(Hl::ToolTitle)),
         Item::Agent { text, .. } => prefixed_rows("", &truncate(first_line(text).unwrap_or(""), width), width, Style::new(), Style::new()),
         Item::Thought { text, .. } => {
             let style = hl(Hl::Thinking);
             let n = text.chars().count();
-            let head = marker(cx, || serde_json::json!({ "block": "thought", "open": false, "nested": true }), "▸ ", style, Some(Hl::Thinking.name()), None);
-            vec![marked_spans(head, fold_text(cx, || serde_json::json!({ "block": "thought", "chars": n, "nested": true }), &t!("view.thought_chars", n = n), style, Some(Hl::Thinking.name())))]
+            let nested = cx.nested;
+            let head = marker(cx, || serde_json::json!({ "block": "thought", "open": false, "nested": nested }), "▸ ", style, Some(Hl::Thinking.name()), None);
+            let room = width.saturating_sub(spans_width(&head));
+            vec![marked_spans(head, fold_text(cx, || serde_json::json!({ "block": "thought", "chars": n, "nested": nested }), &t!("view.thought_chars", n = n), style, Some(Hl::Thinking.name()), room), width)]
         }
         other => item_lines(other, width, cx).into_iter().take(1).collect(),
     }
@@ -2537,7 +2549,7 @@ fn subagent_name(t: &ToolItem) -> Option<&str> {
 
 fn tool_lines(t: &ToolItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
     let cwd = cx.cwd;
-    let head = tool_marker(t, cx, false);
+    let head = tool_marker(t, cx);
     let failed_first = || t.output.as_deref().and_then(first_line).filter(|_| t.status == ToolCallStatus::Failed);
     // porchr 맥락 보드 도구 (`보드 + 결정: …`, 코어가 붙인 제목): 접혀 있으면 결과 줄 없이 한 줄 (실패면 오류 첫 줄). 펴면 다른 도구처럼
     if t.collapsed && t.name.as_deref().is_some_and(|n| n.starts_with(BOARD_TOOL_PREFIX)) {
@@ -2546,7 +2558,8 @@ fn tool_lines(t: &ToolItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
         if let Some(first) = failed_first() {
             default.push(vec![("  → ", Some(Hl::ToolOutput.name())), (first, Some(Hl::ToolFailed.name()))]);
         }
-        if let Some(rows) = tool_summary(cx, t, None, &default, width) {
+        let cut: Vec<usize> = (1..=default.len()).collect();
+        if let Some(rows) = tool_summary(cx, t, None, &default, &cut, width) {
             v.extend(rows);
             return v;
         }
@@ -2585,9 +2598,12 @@ fn tool_lines(t: &ToolItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
         if let Some(sum) = &diff {
             default.push(vec![("  ", None), (sum.as_str(), Some(Hl::ToolOutput.name()))]);
         }
+        // 결과 첫 줄은 한 줄로 자른다 (그림 줄은 감는다: 엔진 기본과 같다)
+        let mut cut = vec![];
         if let Some(f) = first {
             let st = if t.status == ToolCallStatus::Failed { Hl::ToolFailed } else { Hl::ToolOutput };
             default.push(vec![("  → ", Some(Hl::ToolOutput.name())), (f, Some(st.name()))]);
+            cut.push(default.len());
         } else if let Some(i) = &image_text {
             default.push(vec![("  → ", Some(Hl::ToolOutput.name())), (i.as_str(), Some(Hl::ToolOutput.name()))]);
         }
@@ -2595,7 +2611,7 @@ fn tool_lines(t: &ToolItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
             default.push(vec![("  ", None), (sh.as_str(), Some(Hl::Dim.name()))]);
         }
         let facts = SummaryFacts { first, image, sub: (!t.children.is_empty()).then(|| (subagent_name(t), sub_counts())), diff: diff.as_deref() };
-        if let Some(rows) = tool_summary(cx, t, Some(facts), &default, width) {
+        if let Some(rows) = tool_summary(cx, t, Some(facts), &default, &cut, width) {
             v.extend(session_target_rows(&targets, width, cx));
             v.extend(rows);
             return v;
@@ -2668,13 +2684,15 @@ fn tool_lines(t: &ToolItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
     if !t.children.is_empty() {
         v.extend(prefixed_rows("  ", &sub_head(), width, Style::new(), dim()));
         let inner = width.saturating_sub(4).max(8);
+        // 서브에이전트 안쪽 블록 (꾸미기 고리 ctx의 nested)
+        let ncx = Cx { nested: true, ..*cx };
         for c in &t.children {
             let rows = if t.full {
                 let mut c = c.clone();
                 c.open_full();
-                item_lines(&c, inner, cx)
+                item_lines(&c, inner, &ncx)
             } else {
-                child_summary(c, inner, cx)
+                child_summary(c, inner, &ncx)
             };
             v.extend(indent_rows(rows, 4));
         }
@@ -2753,12 +2771,13 @@ fn output_lines(o: &OutputItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
             Some(f) => format!("{label}  {f}"),
             None => label.clone(),
         };
-        let mw: usize = mark.iter().map(|sp| str_width(&sp.content)).sum();
-        let text = fold_text(cx, || serde_json::json!({ "block": "output", "label": label, "first": first, "source": o.source }), &line, st, Some(Hl::Dim.name()));
+        let mark = cap_head(mark, width);
+        let room = width.saturating_sub(spans_width(&mark));
+        let text = fold_text(cx, || serde_json::json!({ "block": "output", "label": label, "first": first, "source": o.source }), &line, st, Some(Hl::Dim.name()), room);
         return match text.as_slice() {
             // 엔진 기본: 고리가 생기기 전과 같은 줄
-            [one] if one.content == line && one.style == st => head_rows(mark, &truncate(&line, width.saturating_sub(mw)), width, st),
-            _ => vec![marked_spans(mark, truncate_spans(text, width.saturating_sub(mw)))],
+            [one] if one.content == line.replace('\t', "    ") && one.style == st => head_rows(mark, &truncate(&line, room), width, st),
+            _ => vec![marked_spans(mark, text, width)],
         };
     }
     let mut v = head_rows(mark, &label, width, st);
@@ -2912,9 +2931,10 @@ fn hidden_tools_row(n: usize, width: usize, cx: &Cx) -> ScreenRow {
     // 줄 전부가 장식이다: 본문 글이 아니라 `/` 찾기·복사에 걸리지 않는다 (찾기는 숨긴 블록의 글로 찾는다).
     // 접힌 줄 글 고리(`fold_summary`, block = "tools_hidden")는 머리표 `⋯ `까지 줄 전부를 정한다
     let full = format!("⋯ {text}");
-    let ctx = || decor_ctx(serde_json::json!({ "block": "tools_hidden", "count": n }), &[(full.as_str(), Some(Hl::Dim.name()))], Some(Hl::Dim.name()), None);
+    let ctx = || decor_ctx(serde_json::json!({ "block": "tools_hidden", "count": n }), crate::decor::chunks_json(&[(full.as_str(), Some(Hl::Dim.name()))]), Some(Hl::Dim.name()), None);
     let mut r = match cx.decorate(Kind::FoldSummary, ctx) {
-        Out::Line(chunks) => ScreenRow::new(Line::from(truncate_spans(chunk_spans(&chunks, &[], Style::new()), width)), 0),
+        // 빈 글이면 엔진 기본 (숨겼다는 것이 늘 보이게)
+        Out::Line(chunks) if !crate::decor::text_of(&chunks).trim().is_empty() => ScreenRow::new(Line::from(truncate_spans(expand_tabs(hook_spans(&chunks)), width)), 0),
         _ => marked("⋯ ", text, dim()),
     };
     r.deco = r.line.width();
@@ -2926,9 +2946,10 @@ fn marked(mark: &str, text: String, style: Style) -> ScreenRow {
     ScreenRow::new(Line::from(vec![Span::styled(mark.to_string(), style), Span::styled(text, style)]), str_width(mark))
 }
 
-/// 머리 조각(장식) + 글 조각, 한 줄
-fn marked_spans(head: Vec<Span<'static>>, text: Vec<Span<'static>>) -> ScreenRow {
-    let deco = head.iter().map(|sp| str_width(&sp.content)).sum();
+/// 머리 조각(장식) + 글 조각, 한 줄 (고리가 준 넓은 머리는 줄인다)
+fn marked_spans(head: Vec<Span<'static>>, text: Vec<Span<'static>>, width: usize) -> ScreenRow {
+    let head = cap_head(head, width);
+    let deco = spans_width(&head);
     let mut spans = head;
     spans.extend(text);
     ScreenRow::new(Line::from(spans), deco)
@@ -2938,9 +2959,9 @@ fn marked_spans(head: Vec<Span<'static>>, text: Vec<Span<'static>>) -> ScreenRow
 // 고리가 없으면 아래 함수들은 엔진 기본 모양을 그대로 낸다 (조각 하나 = 고리가 생기기 전과 같은 줄)
 
 /// ctx 표: 블록의 사실(객체)에 엔진 기본 모양을 더한다 (`default` 조각, 이름표 `hl`, 아이콘 이름 `icon`)
-fn decor_ctx(mut facts: serde_json::Value, default: &[(&str, Option<&str>)], hl_name: Option<&str>, icon: Option<Icon>) -> serde_json::Value {
+fn decor_ctx(mut facts: serde_json::Value, default: serde_json::Value, hl_name: Option<&str>, icon: Option<Icon>) -> serde_json::Value {
     if let Some(o) = facts.as_object_mut() {
-        o.insert("default".into(), crate::decor::chunks_json(default));
+        o.insert("default".into(), default);
         if let Some(h) = hl_name {
             o.insert("hl".into(), h.into());
         }
@@ -2953,16 +2974,21 @@ fn decor_ctx(mut facts: serde_json::Value, default: &[(&str, Option<&str>)], hl_
 
 /// 블록 머리표 (`block_marker`): 고리가 돌려준 조각, 없으면 엔진 기본 `text`(꾸밈 `style`, ctx에는 이름표 이름 `hl_name`·아이콘 이름)
 fn marker(cx: &Cx, facts: impl FnOnce() -> serde_json::Value, text: &str, style: Style, hl_name: Option<&str>, icon: Option<Icon>) -> Vec<Span<'static>> {
-    match cx.decorate(Kind::BlockMarker, || decor_ctx(facts(), &[(text, hl_name)], hl_name, icon)) {
-        Out::Line(chunks) => chunk_spans(&chunks, &[], Style::new()),
+    // 기본 조각: 이름표가 없는 굵은 머리표(계획)는 꾸밈 표로 (`ctx.default`를 그대로 돌려주면 엔진 기본과 같게)
+    let default = || match hl_name {
+        None if style.add_modifier.contains(Modifier::BOLD) => serde_json::json!([[text, { "bold": true }]]),
+        _ => crate::decor::chunks_json(&[(text, hl_name)]),
+    };
+    match cx.decorate(Kind::BlockMarker, || decor_ctx(facts(), default(), hl_name, icon)) {
+        Out::Line(chunks) => expand_tabs(hook_spans(&chunks)),
         _ => vec![Span::styled(text.to_string(), style)],
     }
 }
 
-/// 접힌 줄 글 (`fold_summary`): 고리가 돌려준 조각, 없으면 엔진 기본 `text`
-fn fold_text(cx: &Cx, facts: impl FnOnce() -> serde_json::Value, text: &str, style: Style, hl_name: Option<&str>) -> Vec<Span<'static>> {
-    match cx.decorate(Kind::FoldSummary, || decor_ctx(facts(), &[(text, hl_name)], hl_name, None)) {
-        Out::Line(chunks) => chunk_spans(&chunks, &[], Style::new()),
+/// 접힌 줄 글 (`fold_summary`): 고리가 돌려준 조각(`room` 칸에 맞게 자른다), 없으면 엔진 기본 `text`
+fn fold_text(cx: &Cx, facts: impl FnOnce() -> serde_json::Value, text: &str, style: Style, hl_name: Option<&str>, room: usize) -> Vec<Span<'static>> {
+    match cx.decorate(Kind::FoldSummary, || decor_ctx(facts(), crate::decor::chunks_json(&[(text, hl_name)]), hl_name, None)) {
+        Out::Line(chunks) => truncate_spans(expand_tabs(hook_spans(&chunks)), room),
         _ => vec![Span::styled(text.to_string(), style)],
     }
 }
@@ -2995,23 +3021,92 @@ fn truncate_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Span<'static>>
     out
 }
 
-/// 고리가 돌려준 줄 하나 (도구 요약 줄): 앞 공백은 장식(들여쓰기), 폭에 맞게 자른다
-fn chunk_row(chunks: &[crate::panel::Chunk], width: usize) -> ScreenRow {
-    let text = crate::decor::text_of(chunks);
-    let deco = str_width(&text[..text.len() - text.trim_start_matches(' ').len()]);
-    let spans = truncate_spans(chunk_spans(chunks, &[], Style::new()), width);
-    ScreenRow::new(Line::from(spans), deco.min(width))
+/// 조각들의 폭
+fn spans_width(spans: &[Span]) -> usize {
+    spans.iter().map(|sp| str_width(&sp.content)).sum()
+}
+
+/// 고리가 준 머리표가 줄 폭의 반(적어도 8칸)을 넘으면 줄인다 (본문이 한 글자씩 감기지 않게). 엔진 기본 머리표는 넘지 않는다
+fn cap_head(head: Vec<Span<'static>>, width: usize) -> Vec<Span<'static>> {
+    let max = (width / 2).max(8);
+    if spans_width(&head) > max {
+        truncate_spans(head, max)
+    } else {
+        head
+    }
+}
+
+/// 고리가 준 조각 → 글 조각. 제어 문자는 빼고(모델이 쓴 글의 escape가 터미널로 나가지 않게) 탭은 남긴다: 엔진의 글 감기(`wrap_joints`)가
+/// 탭을 네 칸으로 편다 (엔진 기본 글과 같게). 줄에 그대로 넣는 조각은 `expand_tabs`로
+fn hook_spans(chunks: &[crate::panel::Chunk]) -> Vec<Span<'static>> {
+    chunks
+        .iter()
+        .map(|c| {
+            let text = match &c.anim {
+                Some(a) => a.frame(),
+                None => &c.text,
+            };
+            let text: String = text.chars().filter(|ch| *ch == '\t' || !ch.is_control()).collect();
+            Span::styled(text, Style::new().patch(c.hl.as_deref().map(|h| hl_named(h, &[])).unwrap_or_default()).patch(c.style))
+        })
+        .collect()
+}
+
+/// 탭을 네 칸으로 (엔진의 글 감기와 같다)
+fn expand_tabs(spans: Vec<Span<'static>>) -> Vec<Span<'static>> {
+    spans.into_iter().map(|sp| if sp.content.contains('\t') { Span::styled(sp.content.replace('\t', "    "), sp.style) } else { sp }).collect()
+}
+
+/// 고리가 돌려준 도구 요약 줄 하나: 조각이 둘 이상이면 첫 조각이 머리(장식: 찾기·복사에 걸리지 않는다, 감긴 줄은 그 폭만큼 들여 쓴다),
+/// 하나면 앞 공백만 장식. 넘치면 감고, 줄 표에 `cut = true`면 한 줄로 자른다 (`…`). 엔진 기본 줄(`{"  → ", 이름표}, {글, 이름표}`,
+/// 결과 첫 줄은 `cut`)을 그대로 돌려주면 엔진 기본과 같은 줄
+fn summary_rows(chunks: &[crate::panel::Chunk], cut: bool, width: usize) -> Vec<ScreenRow> {
+    let mut spans = hook_spans(chunks);
+    let head = if spans.len() >= 2 {
+        vec![spans.remove(0)]
+    } else {
+        match spans.first_mut() {
+            Some(sp) => {
+                let t = sp.content.to_string();
+                let rest = t.trim_start_matches(' ');
+                let lead = t.len() - rest.len();
+                let h = vec![Span::styled(t[..lead].to_string(), sp.style)];
+                *sp = Span::styled(rest.to_string(), sp.style);
+                if lead > 0 {
+                    h
+                } else {
+                    vec![]
+                }
+            }
+            None => vec![],
+        }
+    };
+    let head = cap_head(expand_tabs(head), width);
+    let hw = spans_width(&head);
+    let room = width.saturating_sub(hw);
+    match spans.first().map(|sp| sp.style) {
+        Some(st) if spans.iter().all(|sp| sp.style == st) => {
+            let text: String = spans.iter().map(|sp| sp.content.as_ref()).collect();
+            head_rows(head, &if cut { truncate(&text, room) } else { text }, width, st)
+        }
+        None => head_rows(head, "", width, Style::new()),
+        _ if cut => vec![marked_spans(head, truncate_spans(expand_tabs(spans), room), width)],
+        _ => {
+            let segs: Vec<crate::wrap::Seg> = expand_tabs(spans).into_iter().map(|sp| crate::wrap::Seg::new(sp.content.into_owned(), sp.style)).collect();
+            crate::wrap::wrap_spans(&segs, &[], width, head, hw, vec![Span::raw(" ".repeat(hw))])
+        }
+    }
 }
 
 /// 고리가 돌려준 조각 한 줄을 폭으로 감는다 (턴 끝 줄): 꾸밈이 하나면 엔진의 글 감기 그대로 (`styled_rows`와 같은 줄)
 fn chunk_rows(chunks: &[crate::panel::Chunk], width: usize) -> Vec<ScreenRow> {
-    let spans = chunk_spans(chunks, &[], Style::new());
+    let spans = hook_spans(chunks);
     let text: String = spans.iter().map(|sp| sp.content.as_ref()).collect();
     match spans.first().map(|sp| sp.style) {
         Some(st) if spans.iter().all(|sp| sp.style == st) => styled_rows(&text, width, st),
         None => styled_rows("", width, Style::new()),
         _ => {
-            let segs: Vec<crate::wrap::Seg> = spans.into_iter().map(|sp| crate::wrap::Seg::new(sp.content.into_owned(), sp.style)).collect();
+            let segs: Vec<crate::wrap::Seg> = expand_tabs(spans).into_iter().map(|sp| crate::wrap::Seg::new(sp.content.into_owned(), sp.style)).collect();
             crate::wrap::wrap_spans(&segs, &[], width, vec![], 0, vec![])
         }
     }
@@ -3024,12 +3119,14 @@ fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
         Item::Thought { text, collapsed, .. } => {
             let style = hl(Hl::Thinking);
             let open = !*collapsed;
-            let head = marker(cx, || serde_json::json!({ "block": "thought", "open": open, "nested": false }), if open { "▾ " } else { "▸ " }, style, Some(Hl::Thinking.name()), None);
+            let nested = cx.nested;
+            let head = marker(cx, || serde_json::json!({ "block": "thought", "open": open, "nested": nested }), if open { "▾ " } else { "▸ " }, style, Some(Hl::Thinking.name()), None);
             if *collapsed {
                 let n = text.chars().count();
-                vec![marked_spans(head, fold_text(cx, || serde_json::json!({ "block": "thought", "chars": n, "nested": false }), &t!("view.thought_chars", n = n), style, Some(Hl::Thinking.name())))]
+                let room = width.saturating_sub(spans_width(&head));
+                vec![marked_spans(head, fold_text(cx, || serde_json::json!({ "block": "thought", "chars": n, "nested": nested }), &t!("view.thought_chars", n = n), style, Some(Hl::Thinking.name()), room), width)]
             } else {
-                let mut v = vec![marked_spans(head, vec![Span::styled(t!("view.thought").into_owned(), style)])];
+                let mut v = vec![marked_spans(head, vec![Span::styled(t!("view.thought").into_owned(), style)], width)];
                 v.extend(crate::markdown::render_rows(text, width, style));
                 v
             }
@@ -3039,7 +3136,7 @@ fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
             let done = entries.iter().filter(|e| e.status == PlanEntryStatus::Completed).count();
             let bold = Style::new().add_modifier(Modifier::BOLD);
             let head = marker(cx, || serde_json::json!({ "block": "plan" }), &format!("{} ", icons::get(Icon::Plan)), bold, None, Some(Icon::Plan));
-            let mut v = vec![marked_spans(head, vec![Span::styled(t!("view.plan_progress", done = done, n = entries.len()).into_owned(), bold)])];
+            let mut v = vec![marked_spans(head, vec![Span::styled(t!("view.plan_progress", done = done, n = entries.len()).into_owned(), bold)], width)];
             for e in entries {
                 let (mark, mark_style, style) = match e.status {
                     PlanEntryStatus::Completed => ("  ✓ ", hl(Hl::PlanDone), dim()),
@@ -3069,7 +3166,7 @@ fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
             // 턴 끝 줄 고리 (`turn_end`): 사실(까닭·오류 수·걸린 시간·끝난 때)과 오늘 날(날이 바뀌면 다시 부른다)
             let ctx = || {
                 let facts = serde_json::json!({ "stop_reason": stop_reason, "is_error": is_error, "errors": errors.len(), "took_ms": took_ms, "at_ms": at_ms, "day": crate::decor::day(now) });
-                decor_ctx(facts, &[(text.as_str(), Some(h.name()))], Some(h.name()), None)
+                decor_ctx(facts, crate::decor::chunks_json(&[(text.as_str(), Some(h.name()))]), Some(h.name()), None)
             };
             // 좁으면 감는다 (자르지 않는다)
             let mut v = match cx.decorate(Kind::TurnEnd, ctx) {
@@ -3110,12 +3207,13 @@ fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
         Item::Flow(f) => prefixed_rows("── ", &format!("{}{} ──", flow_link_text(f), enter_mark(Some(f.target()), cx)), width, hl(Hl::Info), hl(Hl::Info)),
         Item::AutoContinue { ev, live } => {
             let (icon, text, style) = auto_continue_text(ev, *live, cx);
-            let state = match icon {
-                Icon::AutoWaiting => "waiting",
-                Icon::AutoContinued => "continued",
-                _ => "stopped",
+            let (state, h) = match icon {
+                Icon::AutoWaiting if *live => ("waiting", Hl::AgentBusy),
+                Icon::AutoWaiting => ("waiting", Hl::Dim),
+                Icon::AutoContinued => ("continued", Hl::Info),
+                _ => ("stopped", Hl::Dim),
             };
-            let mark = marker(cx, || serde_json::json!({ "block": "auto_continue", "state": state, "live": live }), &format!("{} ", icons::get(icon)), style, None, Some(icon));
+            let mark = marker(cx, || serde_json::json!({ "block": "auto_continue", "state": state, "live": live }), &format!("{} ", icons::get(icon)), style, Some(h.name()), Some(icon));
             head_rows(mark, &text, width, style)
         }
         Item::Adopted(a) => prefixed_rows("── ", &format!("{} ──", adopted_text(a, cx)), width, hl(Hl::Info), hl(Hl::Info)),
@@ -3170,9 +3268,10 @@ fn prior_lines(p: &crate::model::PriorItem, width: usize, cx: &Cx) -> Vec<Screen
     let open = !p.collapsed;
     let mark = marker(cx, || serde_json::json!({ "block": "prior", "failed": false, "open": open }), if open { "▾ " } else { "▸ " }, style, Some(Hl::Info.name()), None);
     if p.collapsed {
-        return vec![marked_spans(mark, fold_text(cx, || serde_json::json!({ "block": "prior", "cli": cli, "lines": n }), &head, style, Some(Hl::Info.name())))];
+        let room = width.saturating_sub(spans_width(&cap_head(mark.clone(), width)));
+        return vec![marked_spans(mark, fold_text(cx, || serde_json::json!({ "block": "prior", "cli": cli, "lines": n }), &head, style, Some(Hl::Info.name()), room), width)];
     }
-    let mut v = vec![marked_spans(mark, vec![Span::styled(head, style)])];
+    let mut v = vec![marked_spans(mark, vec![Span::styled(head, style)], width)];
     v.extend(prefixed_rows("  ", body, width, Style::new(), Style::new()));
     v
 }
@@ -3309,12 +3408,14 @@ pub struct Cx<'a> {
     pub session_agent: Option<&'a str>,
     /// 대화 창 꾸미기 고리 (로드맵 UP-5b, decor.rs). 없으면 엔진 기본 모양
     pub decor: Option<&'a crate::decor::Decor>,
+    /// 서브에이전트 블록 안쪽을 그리는 중 (꾸미기 고리 ctx의 `nested`)
+    pub nested: bool,
 }
 
 impl<'a> Cx<'a> {
     pub fn of(s: &'a UiState) -> Self {
         let session_agent = s.sessions.get(&s.session_id).map(|i| i.agent.as_str());
-        Self { cwd: &s.cwd, sessions: &s.sessions.list, cancel_key: s.key_name(crate::keymap::Action::Cancel), session_agent, decor: Some(&s.decor) }
+        Self { cwd: &s.cwd, sessions: &s.sessions.list, cancel_key: s.key_name(crate::keymap::Action::Cancel), session_agent, decor: Some(&s.decor), nested: false }
     }
 
     /// 꾸미기 고리를 부른 결과 (그 종류의 고리가 없으면 ctx도 만들지 않고 엔진 기본)
@@ -3333,7 +3434,7 @@ impl<'a> Cx<'a> {
     /// 세션 목록 없이 (시험)
     #[cfg(test)]
     pub fn bare(cwd: &'a str) -> Self {
-        Self { cwd, sessions: &[], cancel_key: None, session_agent: None, decor: None }
+        Self { cwd, sessions: &[], cancel_key: None, session_agent: None, decor: None, nested: false }
     }
 
     /// id나 겹치지 않는 앞부분 (에이전트는 `session_send`·`session_wait`에 앞 4글자 이상만 줄 수 있다)
@@ -5296,7 +5397,7 @@ pub(crate) mod tests {
             EventBody::AutoContinue(a) => a,
             _ => unreachable!(),
         };
-        let cx = Cx { cwd: "/", sessions: &[], cancel_key: Some("Ctrl+X"), session_agent: None, decor: None };
+        let cx = Cx { cwd: "/", sessions: &[], cancel_key: Some("Ctrl+X"), session_agent: None, decor: None, nested: false };
         let (_, live, _) = auto_continue_text(&ev(auto(S::Waiting, Some(1), None)), true, &cx);
         assert!(live.contains("(1/3)") && live.ends_with(" · Ctrl+X 취소"), "{live}");
         let (_, done, _) = auto_continue_text(&ev(auto(S::Waiting, Some(1), None)), false, &cx);

@@ -5,13 +5,14 @@
 //!
 //! - 엔진은 블록의 사실과 엔진 기본 모양(`default`)을 담은 표(ctx)를 만든다. ctx는 화면 폭과 상관없다 (감기·자르기는 엔진)
 //! - **같은 ctx면 같은 결과로 본다**: 처음 그 ctx를 그릴 때만 Lua를 부르고 결과를 담아 둔다 (프레임마다 부르지 않는다: 블록이
-//!   바뀌어 ctx가 달라질 때만 다시). 고리를 놓거나 빼면 담아 둔 것을 비운다
-//! - 함수가 nil이면 엔진 기본 모양. 오류면 알리고 그 고리를 빼서 엔진 기본으로 돈다 (같은 오류를 그릴 때마다 알리지 않게)
-//! - 꾸미기 함수는 글만 돌려준다 (그리는 중에 부른다: 창·버퍼를 바꾸거나 동작을 부르지 않는다)
-//! - 같은 종류를 둘이 놓으면 뒤가 이긴다 (ADR-0022). 읽다가 고장 난 플러그인이 놓은 것은 되돌린다
+//!   바뀌어 ctx가 달라질 때만 다시). 64 프레임 동안 쓰지 않은 것은 버린다 (블록이 아무리 많아도 한 프레임에 쓰는 것은 남는다).
+//!   고리를 놓거나 빼면 담아 둔 것을 비운다 (그래서 같은 함수를 다시 놓으면 다시 부른다)
+//! - 함수가 nil이면 엔진 기본 모양. 오류면 알리고 그 고리를 빼서 앞에 놓은 고리(없으면 엔진 기본)로 돈다
+//! - 꾸미기 함수는 글만 돌려준다 (그리는 중에 부른다): 그 안에서 `porchr.transcript.decorate`는 오류, 쌓은 동작·알림은 버린다(한 번 알린다)
+//! - 같은 종류를 둘이 놓으면 뒤가 이긴다 (ADR-0022). 같은 플러그인이 다시 놓으면 바꾼다. 읽다가 고장 난 플러그인이 놓거나 뺀 것은 되돌린다
 
 use crate::panel::Chunk;
-use mlua::{Function, Lua, LuaSerdeExt, RegistryKey, SerializeOptions, Value as LuaValue};
+use mlua::{Function, Lua, LuaSerdeExt, RegistryKey, SerializeOptions, Value as LuaValue, WeakLua};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -52,28 +53,44 @@ pub enum Out {
     Default,
     /// 조각 한 줄 (머리표·접힌 줄·턴 끝 줄)
     Line(Vec<Chunk>),
-    /// 줄 목록 (도구 요약 줄)
-    Lines(Vec<Vec<Chunk>>),
+    /// 줄 목록 (도구 요약 줄): (조각들, 한 줄로 자르나: 줄 표의 `cut = true`)
+    Lines(Vec<(Vec<Chunk>, bool)>),
 }
 
 struct Hook {
-    /// 놓은 플러그인 (읽는 차례 번호). 읽은 뒤 init 밖에서 놓았으면 None
+    /// 놓은 플러그인 (읽는 차례 번호). 읽은 뒤(이벤트 함수 안 등)에 놓았으면 None
     owner: Option<usize>,
     func: Rc<RegistryKey>,
 }
 
-/// 담아 두는 결과 수의 상한 (넘으면 비우고 다시 담는다: 턴 끝 줄은 턴마다 ctx가 달라 쌓인다)
-const CACHE_MAX: usize = 8192;
+/// 담아 둔 결과를 몇 프레임 동안 쓰지 않으면 버리나 (그만큼마다 한 번 훑는다)
+const KEEP_FRAMES: u64 = 64;
+
+/// 꾸미기 함수가 부르는 동안 쌓인 일(동작·알림)을 버리는 길: 쌓인 일의 수를 읽고, 그 수로 되돌린다 (플러그인 호스트가 준다)
+pub struct Fence {
+    pub len: Box<dyn Fn() -> usize>,
+    pub truncate: Box<dyn Fn(usize)>,
+}
 
 /// 꾸미기 고리 저장소. 플러그인 호스트와 `UiState`가 같은 것을 가리킨다 (Lua가 놓고 엔진이 그릴 때 읽는다)
 #[derive(Default)]
 pub struct Decor {
-    lua: RefCell<Option<Lua>>,
+    /// Lua (약하게 쥔다: Lua 안의 `decorate` 함수가 이것을 쥐어서 서로 쥐면 Lua가 풀리지 않는다)
+    lua: RefCell<Option<WeakLua>>,
     /// 종류마다 놓은 고리 (뒤가 이긴다)
     hooks: RefCell<[Vec<Hook>; 4]>,
-    cache: RefCell<HashMap<(Kind, String), Out>>,
-    /// 알릴 오류 (그린 뒤 엔진이 가져가 알린다)
-    errors: RefCell<Vec<String>>,
+    /// 읽는 동안 `decorate(kind, nil)`로 뺀 고리: (뺀 플러그인, 종류, 뺀 고리들). 그 플러그인이 고장 나면 되살린다
+    removed: RefCell<Vec<(usize, Kind, Vec<Hook>)>>,
+    /// (종류, ctx JSON) → (결과, 마지막으로 쓴 프레임)
+    cache: RefCell<HashMap<(Kind, String), (Out, u64)>>,
+    frame: Cell<u64>,
+    /// 꾸미기 함수를 부르는 중
+    decorating: Cell<bool>,
+    fence: RefCell<Option<Fence>>,
+    /// 꾸미기 함수 안에서 쌓은 일을 버렸다고 알렸나 (한 번만)
+    fence_told: Cell<bool>,
+    /// 알릴 것 (그린 뒤 엔진이 가져가 알린다): (주의인가, 글)
+    notes: RefCell<Vec<(bool, String)>>,
     /// Lua를 부른 수 (시험: 같은 ctx는 다시 부르지 않는다)
     pub calls: Cell<u64>,
 }
@@ -86,27 +103,51 @@ impl std::fmt::Debug for Decor {
 }
 
 impl Decor {
-    /// 플러그인 호스트가 읽기 전에 Lua를 준다
-    pub fn attach(&self, lua: &Lua) {
-        *self.lua.borrow_mut() = Some(lua.clone());
+    /// 플러그인 호스트가 읽기 전에 Lua와 쌓인 일을 버리는 길을 준다
+    pub fn attach(&self, lua: &Lua, fence: Fence) {
+        *self.lua.borrow_mut() = Some(lua.weak());
+        *self.fence.borrow_mut() = Some(fence);
     }
 
-    /// `porchr.transcript.decorate(kind, fn)`. fn이 None이면 그 종류의 고리를 모두 뺀다 (엔진 기본으로)
-    pub fn set(&self, kind: Kind, func: Option<RegistryKey>, owner: Option<usize>) {
+    /// `porchr.transcript.decorate(kind, fn)`. 같은 플러그인(읽은 뒤면 읽은 뒤에 놓은 것끼리)이 다시 놓으면 바꾼다.
+    /// fn이 None이면 그 종류의 고리를 모두 뺀다 (엔진 기본으로). 꾸미기 함수 안에서는 오류
+    pub fn set(&self, kind: Kind, func: Option<RegistryKey>, owner: Option<usize>) -> Result<(), String> {
+        if self.decorating.get() {
+            return Err(t!("plugin.decorate_nested").into_owned());
+        }
         let mut hooks = self.hooks.borrow_mut();
+        let v = &mut hooks[kind.index()];
         match func {
-            Some(f) => hooks[kind.index()].push(Hook { owner, func: Rc::new(f) }),
-            None => hooks[kind.index()].clear(),
+            Some(f) => {
+                v.retain(|h| h.owner != owner);
+                v.push(Hook { owner, func: Rc::new(f) });
+            }
+            None => {
+                let taken = std::mem::take(v);
+                if let Some(o) = owner {
+                    self.removed.borrow_mut().push((o, kind, taken));
+                }
+            }
         }
         drop(hooks);
         self.cache.borrow_mut().clear();
+        Ok(())
     }
 
-    /// 읽다가 고장 난 플러그인이 놓은 고리를 되돌린다
+    /// 읽다가 고장 난 플러그인이 놓은 고리를 빼고, 그 플러그인이 뺀 고리는 되살린다
     pub fn drop_owner(&self, owner: usize) {
         let mut hooks = self.hooks.borrow_mut();
         for v in hooks.iter_mut() {
             v.retain(|h| h.owner != Some(owner));
+        }
+        let mut removed = self.removed.borrow_mut();
+        // 뒤에 뺀 것부터 앞에 다시 끼운다 (뺀 차례를 거꾸로: 처음 모양으로)
+        while let Some(pos) = removed.iter().rposition(|(o, _, _)| *o == owner) {
+            let (_, kind, back) = removed.remove(pos);
+            let v = &mut hooks[kind.index()];
+            let rest = std::mem::take(v);
+            *v = back;
+            v.extend(rest);
         }
         drop(hooks);
         self.cache.borrow_mut().clear();
@@ -123,50 +164,85 @@ impl Decor {
             return Out::Default;
         }
         let key = (kind, ctx.to_string());
-        if let Some(o) = self.cache.borrow().get(&key) {
-            return o.clone();
+        let frame = self.frame.get();
+        if let Some(e) = self.cache.borrow_mut().get_mut(&key) {
+            e.1 = frame;
+            return e.0.clone();
         }
         // 오류 난 고리는 빠졌다: 그 앞에 놓은 고리(없으면 엔진 기본)로 다시 (오류 결과를 담아 두면 앞 고리가 다시 이기지 못한다)
         let Some(out) = self.call(kind, ctx) else { return self.get(kind, ctx) };
-        let mut cache = self.cache.borrow_mut();
-        if cache.len() >= CACHE_MAX {
-            cache.clear();
-        }
-        cache.insert(key, out.clone());
+        self.cache.borrow_mut().insert(key, (out.clone(), frame));
         out
+    }
+
+    /// 한 프레임을 다 그렸다: 오래 쓰지 않은 결과를 버린다 (`KEEP_FRAMES`마다 한 번 훑는다)
+    pub fn end_frame(&self) {
+        let f = self.frame.get() + 1;
+        self.frame.set(f);
+        if f % KEEP_FRAMES == 0 {
+            self.cache.borrow_mut().retain(|_, (_, used)| *used + KEEP_FRAMES >= f);
+        }
     }
 
     /// 맨 뒤 고리를 부른다. 오류면 그 고리를 빼고 None
     fn call(&self, kind: Kind, ctx: &serde_json::Value) -> Option<Out> {
-        let Some(lua) = self.lua.borrow().clone() else { return Some(Out::Default) };
+        let Some(lua) = self.lua.borrow().as_ref().and_then(|w| w.try_upgrade()) else { return Some(Out::Default) };
         let Some(func) = self.hooks.borrow()[kind.index()].last().map(|h| h.func.clone()) else { return Some(Out::Default) };
         self.calls.set(self.calls.get() + 1);
+        let queued = self.fence.borrow().as_ref().map(|f| (f.len)());
+        self.decorating.set(true);
         let res = (|| -> mlua::Result<Out> {
             let f: Function = lua.registry_value(&func)?;
             // JSON null은 Lua nil로 (`if ctx.first then`이 맞게: 플러그인 호스트의 다른 표와 같다)
             let ctx = lua.to_value_with(ctx, SerializeOptions::new().serialize_none_to_null(false).serialize_unit_to_null(false))?;
+            // 도구 요약 줄의 엔진 기본 줄 중 한 줄로 자르는 것(결과 첫 줄)은 그 줄 표에 `cut = true` (JSON 배열에는 키를 달 수 없어 `default_cut`으로 받는다)
+            if let (Kind::ToolSummary, LuaValue::Table(t)) = (kind, &ctx) {
+                if let LuaValue::Table(cuts) = t.get::<LuaValue>("default_cut")? {
+                    let def: mlua::Table = t.get("default")?;
+                    for i in cuts.sequence_values::<i64>() {
+                        def.get::<mlua::Table>(i?)?.set("cut", true)?;
+                    }
+                    t.set("default_cut", LuaValue::Nil)?;
+                }
+            }
             let v = f.call::<LuaValue>(ctx)?;
             parse(&lua, kind, v)
         })();
+        self.decorating.set(false);
+        // 꾸미기 함수 안에서 쌓은 동작·알림은 하지 않는다 (그리는 중에 불렀다: 다음 키 때 엉뚱하게 돈다)
+        if let (Some(n), Some(f)) = (queued, self.fence.borrow().as_ref()) {
+            if (f.len)() > n {
+                (f.truncate)(n);
+                if !self.fence_told.replace(true) {
+                    self.notes.borrow_mut().push((true, t!("plugin.decorate_side_effect", kind = kind.name()).into_owned()));
+                }
+            }
+        }
         match res {
             Ok(o) => Some(o),
             Err(e) => {
-                // 그 고리를 빼고 엔진 기본으로 (그린 뒤 알린다). 앞에 놓은 고리가 있으면 그것이 다시 이긴다
+                // 그 고리를 빼고 앞 고리·엔진 기본으로 (그린 뒤 알린다)
                 self.hooks.borrow_mut()[kind.index()].retain(|h| !Rc::ptr_eq(&h.func, &func));
                 self.cache.borrow_mut().retain(|(k, _), _| *k != kind);
-                self.errors.borrow_mut().push(t!("plugin.error_decorate", kind = kind.name(), error = e.to_string().lines().next().unwrap_or_default()).into_owned());
+                self.notes.borrow_mut().push((false, t!("plugin.error_decorate", kind = kind.name(), error = e.to_string().lines().next().unwrap_or_default()).into_owned()));
                 None
             }
         }
     }
 
-    /// 그리는 동안 난 오류 (알린 뒤 비운다)
-    pub fn take_errors(&self) -> Vec<String> {
-        std::mem::take(&mut *self.errors.borrow_mut())
+    /// 그리는 동안 생긴 알릴 것: (주의인가(아니면 오류), 글). 가져가면 비운다
+    pub fn take_notes(&self) -> Vec<(bool, String)> {
+        std::mem::take(&mut *self.notes.borrow_mut())
+    }
+
+    /// 시험: 담아 둔 결과 수
+    #[cfg(test)]
+    pub fn cached(&self) -> usize {
+        self.cache.borrow().len()
     }
 }
 
-/// 함수가 돌려준 값: nil → 엔진 기본, 조각 한 줄(`"글"`·`{ 조각, … }`), 도구 요약 줄은 줄 목록(`{ 줄, … }`, 줄은 `"글"`·`{ 조각, … }`)
+/// 함수가 돌려준 값: nil → 엔진 기본, 조각 한 줄(`"글"`·`{ 조각, … }`), 도구 요약 줄은 줄 목록(`{ 줄, … }`, 줄은 `"글"`·`{ 조각, …, cut = true? }`)
 fn parse(lua: &Lua, kind: Kind, v: LuaValue) -> mlua::Result<Out> {
     if v.is_nil() {
         return Ok(Out::Default);
@@ -176,7 +252,12 @@ fn parse(lua: &Lua, kind: Kind, v: LuaValue) -> mlua::Result<Out> {
             LuaValue::Table(t) => {
                 let mut lines = vec![];
                 for line in t.sequence_values::<LuaValue>() {
-                    lines.push(crate::panel_api::chunks_from(lua, line?)?);
+                    let line = line?;
+                    let cut = match &line {
+                        LuaValue::Table(l) => l.get::<Option<bool>>("cut")?.unwrap_or(false),
+                        _ => false,
+                    };
+                    lines.push((crate::panel_api::chunks_from(lua, line)?, cut));
                 }
                 Ok(Out::Lines(lines))
             }

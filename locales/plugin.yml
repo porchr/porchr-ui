@@ -43,8 +43,14 @@ plugin.error_on_ui:
   en: "Plugin error (on_ui %{kind}): %{error}"
   ko: "플러그인 오류 (on_ui %{kind}): %{error}"
 plugin.error_decorate:
-  en: "Plugin error (transcript.decorate %{kind}, drawing the engine default instead): %{error}"
-  ko: "플러그인 오류 (transcript.decorate %{kind}, 엔진 기본 모양으로 그린다): %{error}"
+  en: "Plugin error (transcript.decorate %{kind}, dropped: drawing with the one set before it or the engine default): %{error}"
+  ko: "플러그인 오류 (transcript.decorate %{kind}, 그 고리를 빼고 앞에 놓은 고리나 엔진 기본으로 그린다): %{error}"
+plugin.decorate_nested:
+  en: "porchr.transcript.decorate can't be called inside a decoration function"
+  ko: "꾸미기 함수 안에서는 porchr.transcript.decorate를 부를 수 없다"
+plugin.decorate_side_effect:
+  en: "Actions and notices called inside a decoration function (transcript.decorate %{kind}) are not run: a decoration function only returns text"
+  ko: "꾸미기 함수(transcript.decorate %{kind}) 안에서 부른 동작·알림은 하지 않는다: 꾸미기 함수는 글만 돌려준다"
 plugin.decorate_lines:
   en: "tool_summary returns a list of lines (got %{kind})"
   ko: "tool_summary는 줄 목록을 돌려준다 (받은 것: %{kind})"

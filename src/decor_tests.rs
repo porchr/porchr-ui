@@ -1,8 +1,10 @@
 //! 대화 창 꾸미기 고리 시험 (로드맵 UP-5b, decor.rs): `porchr.transcript.decorate`의 네 종류, 같은 ctx는 다시 부르지 않기,
 //! nil·오류·빼기·고장 난 플러그인 되돌리기. 시험 플러그인 fixtures/plugins/decorate (화면 시험 "대화 창 꾸미기 고리"와 같은 것)
 use super::*;
+use crate::model::Item;
 use crate::view::tests::{push, state_with};
 use porchr_proto::{EventBody, TurnEnded};
+use ratatui::layout::Rect;
 use std::path::PathBuf;
 
 const TEST_SCREEN: ratatui::layout::Rect = ratatui::layout::Rect { x: 0, y: 0, width: 100, height: 40 };
@@ -156,4 +158,203 @@ fn without_hooks_the_transcript_is_the_engine_default() {
     push(&mut st, EventBody::TurnEnded(TurnEnded::new("end_turn", false)));
     assert_eq!(screen(&mut h, &mut st), before);
     assert_eq!(st.decor.calls.get(), 0, "고리가 없으면 Lua를 부르지 않는다");
+}
+
+/// 턴 끝 블록만 n개 (끝난 때가 모두 달라 ctx도 n개)
+fn many_turn_ends(n: u64) -> UiState {
+    let mut st = UiState::new("s".into(), "/w".into(), None);
+    st.transcript.items = (0..n)
+        .map(|i| crate::model::Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true, took_ms: Some(i), at_ms: Some(1_763_400_000_000 + i) })
+        .collect();
+    st.transcript.seqs = (1..=n).collect();
+    st.transcript.last_seq = n;
+    st
+}
+
+/// 블록이 아무리 많아도 한 프레임에 쓰는 결과는 남아 다음 프레임에 다시 부르지 않는다 (옛 상한 8192보다 많아도).
+/// 오래(64 프레임) 쓰지 않은 결과는 버린다 (스트리밍 중인 블록처럼 ctx가 자꾸 바뀌어도 쌓이지 않게)
+#[test]
+fn a_frame_keeps_what_it_uses_and_stale_results_are_dropped() {
+    let (mut h, _) = loaded(&[PluginSource::new("decorate", decorate_fixture())]);
+    let mut st = many_turn_ends(9000);
+    h.start(&mut st);
+    crate::view::screen(&mut st, 60, 20);
+    let first = st.decor.calls.get();
+    assert!(first >= 9000, "{first}");
+    crate::view::screen(&mut st, 60, 20);
+    crate::view::screen(&mut st, 60, 20);
+    assert_eq!(st.decor.calls.get(), first, "다음 프레임은 담아 둔 것");
+    // 블록 하나만 남기면, 64 프레임 뒤에는 그것만 남는다
+    st.transcript.items.truncate(1);
+    st.transcript.seqs.truncate(1);
+    st.transcript.last_seq = 1;
+    for _ in 0..130 {
+        crate::view::screen(&mut st, 60, 20);
+    }
+    assert!(st.decor.cached() <= 4, "오래 쓰지 않은 결과는 버린다: {}", st.decor.cached());
+}
+
+/// 읽다가 고장 난 플러그인이 `decorate(kind, nil)`로 뺀 앞 플러그인의 고리는 되살린다
+#[test]
+fn a_broken_plugins_removal_is_undone() {
+    let dir = crate::testdir::TestDir::new("decor-broken-nil");
+    let broken = dir.join("init.lua");
+    std::fs::write(&broken, "porchr.transcript.decorate('turn_end', nil)\nerror('일부러')\n").unwrap();
+    let (mut h, fails) = PluginHost::load_each(&[PluginSource::new("decorate", decorate_fixture()), PluginSource::new("broken", broken)]).unwrap();
+    assert_eq!(fails.len(), 1);
+    let mut st = state_with("subagent", false);
+    h.start(&mut st);
+    let out = screen(&mut h, &mut st);
+    assert!(out.contains("== END end_turn"), "앞 플러그인의 turn_end가 되살아난다: {out}");
+}
+
+/// 같은 플러그인(읽은 뒤면 읽은 뒤에 놓은 것끼리)이 같은 종류를 다시 놓으면 바꾼다 (쌓이지 않는다), 다시 놓으면 다시 부른다
+#[test]
+fn setting_the_same_kind_again_replaces_it() {
+    let (mut h, mut st) = loaded(&[PluginSource::new("decorate", decorate_fixture())]);
+    for i in 0..50 {
+        h.lua.load(format!("porchr.transcript.decorate('turn_end', function() return 'AGAIN {i}' end)")).exec().unwrap();
+    }
+    assert!(format!("{:?}", st.decor).contains("(\"turn_end\", 2)"), "시험 플러그인 것 + 읽은 뒤 놓은 것 하나: {:?}", st.decor);
+    let out = screen(&mut h, &mut st);
+    assert!(out.contains("AGAIN 49"), "{out}");
+    let calls = st.decor.calls.get();
+    h.lua.load("porchr.transcript.decorate('turn_end', function() return 'AGAIN 50' end)").exec().unwrap();
+    let out = screen(&mut h, &mut st);
+    assert!(out.contains("AGAIN 50") && st.decor.calls.get() > calls, "다시 놓으면 담아 둔 것을 비우고 다시 부른다: {out}");
+}
+
+/// 꾸미기 함수 안에서: `decorate`는 오류, 쌓은 동작·알림은 하지 않고 한 번 알린다
+#[test]
+fn a_decoration_function_only_returns_text() {
+    let (mut h, mut st) = loaded(&[PluginSource::new("decorate", decorate_fixture())]);
+    h.lua
+        .load(
+            r#"
+            NESTED = nil
+            porchr.transcript.decorate("turn_end", function(ctx)
+              local ok, e = pcall(porchr.transcript.decorate, "turn_end", nil)
+              NESTED = tostring(e)
+              porchr.notify("꾸미기 안에서 낸 알림")
+              return "END " .. ctx.stop_reason
+            end)
+            "#,
+        )
+        .exec()
+        .unwrap();
+    let out = screen(&mut h, &mut st);
+    assert!(out.contains("END end_turn"), "{out}");
+    let nested: String = h.lua.globals().get("NESTED").unwrap();
+    assert!(nested.contains("꾸미기 함수 안에서는 porchr.transcript.decorate를 부를 수 없다"), "{nested}");
+    screen(&mut h, &mut st);
+    let msgs: Vec<&str> = st.history.iter().map(|n| n.msg.as_str()).collect();
+    assert!(!msgs.iter().any(|m| m.contains("꾸미기 안에서 낸 알림")), "쌓은 알림은 버린다: {msgs:?}");
+    assert_eq!(msgs.iter().filter(|m| m.contains("안에서 부른 동작·알림은 하지 않는다")).count(), 1, "한 번 알린다: {msgs:?}");
+    assert!(format!("{:?}", st.decor).contains("(\"turn_end\", 2)"), "고리는 그대로: {:?}", st.decor);
+}
+
+/// 서브에이전트 블록을 전부 펴도 안쪽 블록의 ctx는 nested = true (접힘·30줄 단계와 같다)
+#[test]
+fn inner_blocks_of_a_fully_opened_subagent_are_nested() {
+    let (mut h, mut st) = loaded(&[PluginSource::new("decorate", decorate_fixture())]);
+    h.lua
+        .load(
+            r#"
+            NESTED_TOOLS = {}
+            porchr.transcript.decorate("block_marker", function(ctx)
+              if ctx.block == "tool" then NESTED_TOOLS[#NESTED_TOOLS + 1] = (ctx.tool_name or "?") .. "=" .. tostring(ctx.nested) end
+            end)
+            "#,
+        )
+        .exec()
+        .unwrap();
+    let agent = st.transcript.items.iter().position(|i| matches!(i, Item::Tool(t) if t.name.as_deref() == Some("Agent"))).unwrap();
+    st.transcript.items[agent].open_full();
+    screen(&mut h, &mut st);
+    let seen: Vec<String> = h.lua.globals().get::<Table>("NESTED_TOOLS").unwrap().sequence_values::<String>().map(|v| v.unwrap()).collect();
+    assert!(seen.contains(&"Agent=false".to_string()), "{seen:?}");
+    let inner: Vec<&String> = seen.iter().filter(|s| !s.starts_with("Agent=") && !s.starts_with("Read=")).collect();
+    assert!(!inner.is_empty() && inner.iter().all(|s| s.ends_with("=true")), "안쪽 도구는 nested: {seen:?}");
+}
+
+fn returning_default(fixture: &str, w: u16) -> (String, String, String, String) {
+    let mut plain = state_with(fixture, false);
+    let before = crate::view::screen(&mut plain, w, 60);
+    let (mut h, _) = loaded(&[]);
+    let mut st = state_with(fixture, false);
+    h.start(&mut st);
+    h.lua
+        .load(
+            r#"
+            for _, k in ipairs({ "block_marker", "fold_summary", "tool_summary", "turn_end" }) do
+              porchr.transcript.decorate(k, function(ctx) return ctx.default end)
+            end
+            "#,
+        )
+        .exec()
+        .unwrap();
+    h.fire_ui(&mut st, Rect::new(0, 0, w, 60));
+    let after = crate::view::screen(&mut st, w, 60);
+    assert!(st.decor.calls.get() > 0);
+    (before, after, plain.body.text().to_string(), st.body.text().to_string())
+}
+
+/// `ctx.default`를 그대로 돌려주면 엔진 기본과 같다 (화면 글·꾸밈·본문 버퍼: 장식 폭, 탭, 한 줄로 자르는 결과 첫 줄까지)
+#[test]
+fn returning_the_default_draws_the_engine_default() {
+    for fixture in ["subagent", "permission", "plan", "question", "interrupt", "markdown", "multiturn"] {
+        for w in [100, 50] {
+            let (before, after, body_before, body_after) = returning_default(fixture, w);
+            assert_eq!(after, before, "{fixture} {w}");
+            assert_eq!(body_after, body_before, "{fixture} {w}: 본문 버퍼 (장식 폭)");
+        }
+    }
+}
+
+/// 고리가 준 요약 줄: 첫 조각은 머리(장식), `cut`이 없으면 넘치는 줄을 감는다 (글을 잃지 않는다), `cut = true`면 한 줄로
+#[test]
+fn summary_lines_wrap_unless_cut() {
+    let (mut h, mut st) = loaded(&[]);
+    h.lua
+        .load(
+            r#"
+            porchr.transcript.decorate("tool_summary", function(ctx)
+              if ctx.first then
+                return { { { "  ⇒ ", "ToolOutput" }, { ctx.first, "ToolOutput" } }, { { "  ✂ ", "Dim" }, { ctx.first, "Dim" }, cut = true } }
+              end
+            end)
+            "#,
+        )
+        .exec()
+        .unwrap();
+    h.fire_ui(&mut st, Rect::new(0, 0, 100, 60));
+    let out = crate::view::screen(&mut st, 100, 60);
+    assert!(out.contains("    ⇒ Async agent launched successfully.") && out.contains("paste any part of it"), "감는다: {out}");
+    assert!(out.contains("    ✂ Async agent") && out.contains("never quote or pa…"), "cut은 한 줄로: {out}");
+    assert!(!st.body.text().contains('⇒') && !st.body.text().contains('✂'), "머리 조각은 장식: {}", st.body.text());
+}
+
+/// 잘못 돌려준 값은 오류 (알리고 엔진 기본), 고리가 준 넓은 머리표는 줄 폭의 반까지
+#[test]
+fn bad_values_and_wide_markers() {
+    let (mut h, mut st) = loaded(&[]);
+    h.lua
+        .load(
+            r#"
+            porchr.transcript.decorate("turn_end", function() return 42 end)
+            porchr.transcript.decorate("tool_summary", function() return "한 줄 글" end)
+            porchr.transcript.decorate("block_marker", function(ctx) if ctx.block == "user" then return string.rep("x", 96) end end)
+            "#,
+        )
+        .exec()
+        .unwrap();
+    let out = screen(&mut h, &mut st);
+    let msgs: Vec<&str> = st.history.iter().map(|n| n.msg.as_str()).collect();
+    assert!(msgs.iter().any(|m| m.contains("transcript.decorate turn_end")), "{msgs:?}");
+    assert!(msgs.iter().any(|m| m.contains("tool_summary는 줄 목록을 돌려준다")), "{msgs:?}");
+    assert!(out.contains("턴 끝 (end_turn)"), "{out}");
+    let user = out.lines().find(|l| l.contains("xxxx")).unwrap();
+    let xs = user.chars().filter(|c| *c == 'x').count();
+    assert!(xs <= 50, "머리표는 줄 폭의 반까지: {xs}\n{out}");
+    assert!(user.contains('…'), "{user}");
 }
