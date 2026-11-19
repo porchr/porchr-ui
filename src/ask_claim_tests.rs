@@ -178,3 +178,117 @@ fn asks_carry_the_engine_text_and_options() {
     assert_eq!(a[0]["report"], "보고");
     assert_eq!(a[0]["edit_option_id"], "edit");
 }
+
+/// 지난 이벤트를 다시 받는 동안: 그리지 않은 최소판은 키를 받지 않는다 (보이지 않는 요청에 답하지 않게), 맨 앞 요청이 아닌 요청을 맡은
+/// 플러그인 창은 그리지 않는다 (세션을 바꾼 뒤 앞 세션의 요청이 이 세션의 답 창처럼 보이지 않게)
+#[test]
+fn replay_takes_no_answer_and_hides_a_stale_pane() {
+    for mode in ["none", "old"] {
+        let (mut l, mut st) = host(mode);
+        st.replay_seq = st.transcript.last_seq + 100;
+        let scr = frame(&mut l.host, &mut st);
+        assert!(!scr.contains("❯ 1. 허용"), "{mode}: 다시 받는 동안 최소판을 띄우지 않는다\n{scr}");
+        if mode == "old" {
+            assert!(!scr.contains("시험 답 창 "), "옛 요청을 맡은 창은 그리지 않는다\n{scr}");
+        }
+        assert!(!st.ask_minimal_keys(), "{mode}");
+        let e = key(&mut l.host, &mut st, ch('2'));
+        assert!(!e.iter().any(|x| matches!(x, Effect::RespondPermission { .. })), "{mode}: 보이지 않는 요청에 답하지 않는다 {e:?}");
+        // 다 받으면 최소판이 뜨고 키를 받는다
+        st.replay_seq = 0;
+        let scr = frame(&mut l.host, &mut st);
+        assert!(scr.contains("❯ 1. 허용"), "{mode}\n{scr}");
+        assert_eq!(key(&mut l.host, &mut st, ch('2')).len(), 1, "{mode}");
+    }
+}
+
+/// 맡은 뒤 그리다 오류가 난 on_ui 함수의 맡기는 버린다: 옛 글이 남은 창이 새 요청을 맡지 않아 최소판이 뜬다
+#[test]
+fn a_claim_from_a_failing_handler_is_dropped() {
+    let mut l = crate::plugin::tests::plugin_src(&format!("{PLUGIN}\nmode = \"none\"\nporchr.on_ui('asks', function() local a = (porchr.asks() or {{}})[1] if a then porchr.ask.claim(a.request_id) error('그리다 고장') end end)")).expect("읽기");
+    let mut st = state_with("permission", true);
+    st.ask_settle = std::time::Duration::ZERO;
+    if let Some(a) = st.ask.as_mut() {
+        a.settle = std::time::Duration::ZERO;
+    }
+    l.host.start(&mut st);
+    let scr = frame(&mut l.host, &mut st);
+    assert!(scr.contains("❯ 1. 허용"), "오류로 끝난 함수의 맡기는 없다: 최소판\n{scr}");
+    assert!(st.ask_minimal_keys());
+}
+
+/// 글 칸이 없는 낮은 답 창은 보인 것이 아니다, 배치 함수가 답 창 자리를 놓지 않아도 최소판은 뜬다 (못 그리면 키를 받지 않는다)
+#[test]
+fn tiny_or_missing_slots() {
+    let (mut l, mut st) = host("claim");
+    for h in [6u16, 4] {
+        l.host.fire_ui(&mut st, Rect::new(0, 0, 100, h));
+        let scr = crate::view::screen(&mut st, 100, h);
+        assert!(st.ask_minimal(), "{h}줄: 테두리만 남은 플러그인 창은 맡아 보인 것이 아니다\n{scr}");
+        // 최소판은 글 칸이 있으면 (고른 첫 줄이 보이면) 키를 받고, 없으면 받지 않는다
+        assert_eq!(st.ask_minimal_keys(), scr.contains("❯ 1. 허용"), "{h}줄\n{scr}");
+    }
+    assert!(!st.ask_minimal_keys(), "4줄이면 최소판도 글 칸이 없다");
+    assert!(key(&mut l.host, &mut st, enter()).iter().all(|e| !matches!(e, Effect::RespondPermission { .. })));
+    // 배치에 답 창 자리가 없다 (플러그인 창도 없다)
+    let mut l2 = crate::plugin::tests::plugin_src("porchr.layout.set(function() return { dir = 'col', { win = 'transcript' }, { win = 'input', size = 3 } } end)").expect("읽기");
+    let mut st = state_with("permission", true);
+    if let Some(a) = st.ask.as_mut() {
+        a.settle = std::time::Duration::ZERO;
+    }
+    l2.host.start(&mut st);
+    let scr = frame(&mut l2.host, &mut st);
+    assert!(scr.contains("❯ 1. 허용"), "자리가 없으면 띄운다\n{scr}");
+    assert_eq!(key(&mut l2.host, &mut st, enter()).len(), 1, "그린 최소판은 키를 받는다");
+}
+
+/// 답은 사용자가 누른 키·마우스를 처리하는 동안에만: 고리·타이머 안의 답은 받지 않는다
+#[test]
+fn answers_only_from_user_input() {
+    let (mut l, mut st) = host("claim");
+    frame(&mut l.host, &mut st);
+    l.host.lua.load("porchr.on_ui('win', function() local a = (porchr.asks() or {})[1] if a then last.ok, last.why = porchr.ask.respond(a.request_id, { option_id = 'allow' }) end end)").exec().unwrap();
+    let e = l.host.fire_ui(&mut st, Rect::new(0, 0, 90, 30));
+    assert!(!e.iter().any(|x| matches!(x, Effect::RespondPermission { .. })), "{e:?}");
+    let (ok, why) = last(&l.host);
+    assert_eq!(ok, Some(false));
+    assert!(why.unwrap_or_default().contains("사용자가 누른"));
+}
+
+/// 보이기 시작한 뒤 잠깐 안에 무슨 키든 왔으면 그 뒤 첫 확정은 한 번 받지 않는다 (모르고 친 j 뒤 Enter). 플러그인 창과 최소판 둘 다
+#[test]
+fn keys_right_after_it_shows_block_the_next_confirm_once() {
+    let (mut l, mut st) = host("claim");
+    st.ask_settle = std::time::Duration::from_millis(150);
+    frame(&mut l.host, &mut st);
+    key(&mut l.host, &mut st, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(key(&mut l.host, &mut st, enter()).is_empty(), "잠깐 안에 친 키 뒤 첫 Enter");
+    assert_eq!(key(&mut l.host, &mut st, enter()).len(), 1, "그다음 Enter는 받는다");
+    // 최소판
+    let (mut l, mut st) = host("none");
+    if let Some(a) = st.ask.as_mut() {
+        a.settle = std::time::Duration::from_millis(150);
+    }
+    frame(&mut l.host, &mut st);
+    if let Some(a) = st.ask.as_mut() {
+        a.shown_at = std::time::Instant::now();
+    }
+    key(&mut l.host, &mut st, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(key(&mut l.host, &mut st, enter()).is_empty(), "최소판도");
+    assert_eq!(key(&mut l.host, &mut st, enter()).len(), 1);
+}
+
+/// 엔진 동작 permission.allow·deny(답 창을 거치지 않는 답)도 답 창에 보인 지 잠깐이 지난 맨 앞 요청에만, 세션을 바꾸면 답 창 포커스는 가져가지 않는다
+#[test]
+fn direct_permission_actions_and_session_switch() {
+    let (mut l, mut st) = host("claim");
+    assert_eq!(st.handle(crate::keymap::Action::PermissionAllow), None, "그리기 전 (보이지 않았다)");
+    frame(&mut l.host, &mut st);
+    assert!(matches!(st.handle(crate::keymap::Action::PermissionAllow), Some(Effect::RespondPermission { .. })));
+    let other = crate::sessions::tests::info("other", porchr_proto::SessionState::Idle, 2, 2);
+    let mut next = st.for_session(&other);
+    l.host.start(&mut next);
+    assert_ne!(next.focus, WinName::PERMISSION, "답 창 포커스는 세션을 넘어가지 않는다");
+}

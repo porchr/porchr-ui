@@ -40,3 +40,6 @@ ask.not_flow_gate:
 ask.wrong_answer_kind:
   en: "This answer doesn't fit the request (a permission request takes option_id, a question takes action)"
   ko: "요청에 맞지 않는 답이다 (권한 요청은 option_id, 질문은 action)"
+ask.not_user:
+  en: "Answers come only from a key or click you press"
+  ko: "답은 사용자가 누른 키·마우스로만 받는다"

@@ -350,8 +350,14 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     if let Some(r) = docked(W::BOARD) {
         notice_area.width = full.width.saturating_sub(r.width);
     }
+    // 지난 이벤트를 다시 받는 동안 맨 앞 요청이 아닌 요청을 맡은 답 창 플러그인 창은 그리지 않는다 (세션을 바꾼 뒤 앞 세션의 요청이 이 세션의
+    // 답 창처럼 보이지 않게: 플러그인은 다 받은 뒤 on_ui("asks")로 다시 맡는다, 로드맵 UP-6a)
+    let stale_ask = s.transcript.last_seq < s.replay_seq
+        && s.panels.borrow().win(W::PERMISSION).is_some()
+        && s.ask_gate.borrow().claimed.as_deref() != s.transcript.pending.first().map(|a| a.request_id());
+    let skip = |n: W| stale_ask && n == W::PERMISSION;
     // 플러그인의 Lua 창 중 붙은 것 (로드맵 UP-2a2)
-    for p in placed.iter().filter(|p| !p.floating && !p.name.is_builtin() && p.rect.area() > 0) {
+    for p in placed.iter().filter(|p| !p.floating && !p.name.is_builtin() && p.rect.area() > 0 && !skip(p.name)) {
         draw_lua_win(f, p.rect, s, p.name, false);
     }
     let input_rect = docked(W::INPUT);
@@ -385,8 +391,10 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         v.width = (body_inner.width.saturating_sub(2) as usize).max(4);
         v.height = 0;
     }
+    // 최소판을 그 자리에 그렸고 답할 줄이 보였나 (아래에서 키를 받을지 정한다)
+    let mut slot_answerable = false;
     if let (Some(v), Some(r)) = (ask, docked(W::PERMISSION)) {
-        draw_ask(f, r, s, v);
+        slot_answerable = draw_ask(f, r, s, v);
     }
     if let (Some((input, inner, top)), Some((lines, (crow, ccol)))) = (input_view, &input_lines) {
         draw_input(f, input, s, lines, (*crow, *ccol), top);
@@ -405,7 +413,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     for p in placed.iter().filter(|p| p.floating) {
         clear_rect(f, full, p.rect);
         match p.name {
-            w if !w.is_builtin() => draw_lua_win(f, p.rect, s, w, true),
+            w if !w.is_builtin() && !skip(w) => draw_lua_win(f, p.rect, s, w, true),
             _ => {}
         }
     }
@@ -417,28 +425,36 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     let front = s.transcript.pending.first().map(|a| a.request_id().to_string());
     let lua_ask = s.panels.borrow().win(W::PERMISSION).map(|w| w.hidden);
     let ask_rect = placed.iter().find(|p| p.name == W::PERMISSION && p.rect.area() > 0).map(|p| (p.rect, p.floating)).or_else(|| floats.iter().find(|(n, r)| *n == W::PERMISSION && r.area() > 0).map(|(_, r)| (*r, true)));
-    let plugin_shows = front.is_some() && s.ask_gate.borrow().claimed == front && lua_ask == Some(false) && ask_rect.is_some();
+    // 보인다 = 창에 자리가 있고 글 칸이 있다 (테두리만 남은 낮은 창은 아니다)
+    // 창 커서를 쓰는 답 창(`cursor = "plugin"`: 고른 답 줄)이면 그 줄이 보여야 한다 (낮은 창에서 보이지 않는 줄을 확정하지 않게)
+    let lua_ask_seen = s.panels.borrow().win(W::PERMISSION).is_some_and(|w| {
+        w.view.height > 0 && (w.cfg.cursor == crate::panel::CursorMode::None || (w.cursor >= w.view.top && w.cursor < w.view.top + w.view.height))
+    });
+    let plugin_shows = front.is_some() && s.ask_gate.borrow().claimed == front && lua_ask == Some(false) && ask_rect.is_some() && lua_ask_seen;
     s.ask_gate.borrow_mut().note_visible(if plugin_shows { front.as_deref() } else { None });
     let replaying = s.transcript.last_seq < s.replay_seq;
     let minimal = front.is_some() && !plugin_shows && s.ask.is_some() && (lua_ask.is_none() || !replaying);
     // 마우스가 누를 창 (그린 차례: 붙은 창 → 떠 있는 트리·보드 → 떠 있는 Lua 창. 옮기는 동안의 내장 떠 있는 창이 열려 있으면 마우스를 받지 않는다)
-    let mut mouse_wins: Vec<(W, Rect)> = placed.iter().filter(|p| !p.floating && p.rect.area() > 0).map(|p| (p.name, p.rect)).collect();
-    mouse_wins.extend(placed.iter().filter(|p| p.floating && p.rect.area() > 0).map(|p| (p.name, p.rect)));
-    mouse_wins.extend(floats.iter().copied());
+    let mut mouse_wins: Vec<(W, Rect)> = placed.iter().filter(|p| !p.floating && p.rect.area() > 0 && !skip(p.name)).map(|p| (p.name, p.rect)).collect();
+    mouse_wins.extend(placed.iter().filter(|p| p.floating && p.rect.area() > 0 && !skip(p.name)).map(|p| (p.name, p.rect)));
+    mouse_wins.extend(floats.iter().copied().filter(|(n, _)| !skip(*n)));
     s.mouse_wins = mouse_wins;
-    for (w, r) in floats {
+    for (w, r) in floats.iter().copied().filter(|(n, _)| !skip(*n)) {
         clear_rect(f, full, r);
         draw_lua_win(f, r, s, w, true);
     }
-    // 답 창에 포커스가 있으면 플러그인의 떠 있는 창이 가리지 않게 다시 위에 그린다 (검토 R1, PHILOSOPHY 8). 다시 그린 답 창이 맨 위다:
+    // 답 창에 포커스가 있으면 플러그인의 떠 있는 창이 가리지 않게 다시 위에 그린다 (PHILOSOPHY 8). 다시 그린 답 창이 맨 위다:
     // 마우스도 그 밑의 플러그인 창을 누르지 않게
     let mut minimal_rect = None;
-    if minimal && lua_ask.is_none() {
-        minimal_rect = docked(W::PERMISSION);
+    // 최소판의 자리: 그 이름의 Lua 창이 없고 배치에 글 칸이 있는 자리가 있으면 그 자리 (위에서 그렸다), 아니면 띄운다 (배치 함수가 답 창 자리를
+    // 놓지 않았거나 너무 낮다)
+    let slot = docked(W::PERMISSION).filter(|_| lua_ask.is_none() && slot_answerable);
+    if minimal && slot.is_some() {
+        minimal_rect = slot;
         if let (true, true, Some(r)) = (any_float, s.focus == W::PERMISSION, minimal_rect) {
             if let Some(v) = ask_view(s, (r.width as usize).saturating_sub(4)) {
                 f.render_widget(Clear, r);
-                draw_ask(f, r, s, v);
+                let _ = draw_ask(f, r, s, v);
                 s.mouse_wins.push((W::PERMISSION, r));
             }
         }
@@ -460,9 +476,10 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
             let r = Rect { x: col_x, y: bottom.saturating_sub(h), width: col_w, height: h };
             if r.area() > 0 {
                 clear_rect(f, full, r);
-                draw_ask(f, r, s, v);
+                let answerable = draw_ask(f, r, s, v);
                 s.mouse_wins.push((W::PERMISSION, r));
-                minimal_rect = Some(r);
+                // 답할 줄이 보이지 않으면(낮은 화면) 보인 것이 아니다: 키를 받지 않는다
+                minimal_rect = Some(r).filter(|_| answerable);
             }
         }
     } else if let (true, true, Some((r, floating))) = (any_float, s.focus == W::PERMISSION && plugin_shows, ask_rect) {
@@ -1978,6 +1995,8 @@ struct AskView {
     rest: Vec<Line<'static>>,
     /// 쓰기 칸의 커서 (rest 안의 줄, 칸)
     cursor: Option<(usize, usize)>,
+    /// 답할 줄 (rest 안): 고른 답 줄의 첫 줄, 쓰는 중이면 쓰기 칸의 커서 줄. 이 줄이 보여야 답을 받는다 (낮은 창에서 보이지 않는 줄을 확정하지 않게)
+    focus_line: Option<usize>,
 }
 
 /// 처음 실행 창의 고른 줄 (처음 실행 창은 아직 엔진이 그린다: 로드맵 UP-6c)
@@ -2115,8 +2134,12 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
     let mut rest = vec![Line::raw("")];
     let multi = matches!(st.field(ask), Some((_, ElicitationProperty::Array(_))));
     let rows = st.rows(ask);
+    let mut focus_line = None;
     for (i, &row) in rows.iter().enumerate() {
         let selected = i == st.cursor && st.text.is_none();
+        if selected {
+            focus_line = Some(rest.len());
+        }
         let mark = if selected && focused { "❯ " } else { "  " };
         let check = match row {
             Row::Choice(j) if multi => if st.checked.contains(&j) { "[x] " } else { "[ ] " },
@@ -2152,6 +2175,7 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
             rest.push(Line::from(vec![Span::raw(head), Span::raw(l.clone())]));
         }
         cursor = Some((start + crow, 2 + ccol));
+        focus_line = Some(start + crow);
     }
     if let Some(w) = &st.warning {
         rest.extend(styled_lines(w, width, min_bold()));
@@ -2181,10 +2205,11 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
         h.join(" · ")
     };
     rest.extend(styled_lines(&hint, width, min_dim()));
-    Some(AskView { title, body, rest, cursor })
+    Some(AskView { title, body, rest, cursor, focus_line })
 }
 
-fn draw_ask(f: &mut Frame, area: Rect, s: &mut UiState, v: AskView) {
+/// 최소판을 그린다. 답할 줄(고른 답 줄·쓰기 칸)이 보였으면 true (아니면 키를 받지 않는다)
+fn draw_ask(f: &mut Frame, area: Rect, s: &mut UiState, v: AskView) -> bool {
     let focused = s.focus == WinName::PERMISSION;
     let border = if focused { min_bold() } else { Style::new() };
     let panel = Panel::bordered().title(v.title.clone()).border_style(border).padding(Padding::horizontal(1));
@@ -2207,6 +2232,7 @@ fn draw_ask(f: &mut Frame, area: Rect, s: &mut UiState, v: AskView) {
         }
     }
     let rest_start = lines.len();
+    let answerable = v.focus_line.is_some_and(|l| rest_start + l < inner_h);
     lines.extend(v.rest);
     let lines: Vec<Line> = lines.into_iter().take(inner_h).collect();
     f.render_widget(Paragraph::new(lines).block(panel), area);
@@ -2219,6 +2245,7 @@ fn draw_ask(f: &mut Frame, area: Rect, s: &mut UiState, v: AskView) {
             }
         }
     }
+    answerable
 }
 
 /// 엔진 창(입력창·대화 창)의 틀 (로드맵 UP-5c): 플러그인이 정한 것(`porchr.win.set_config`), 없으면 엔진 기본.
@@ -4045,6 +4072,7 @@ pub(crate) mod tests {
         let mut s = state_with("permission", true);
         s.ask.as_mut().unwrap().settle = std::time::Duration::ZERO;
         let k = |c| ratatui::crossterm::event::KeyEvent::new(ratatui::crossterm::event::KeyCode::Char(c), ratatui::crossterm::event::KeyModifiers::NONE);
+        screen(&mut s, 100, 30);
         s.ask_key(&k('4'));
         for c in "다른 파일로".chars() {
             s.ask_key(&k(c));

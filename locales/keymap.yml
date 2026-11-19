@@ -138,6 +138,9 @@ keymap.permission_deny:
 keymap.ask_focus:
   en: "Go to answer pane"
   ko: "답 창으로"
+keymap.ask_leave:
+  en: "Leave the answer pane (the request waits)"
+  ko: "답 창에서 나가기 (요청은 기다린다)"
 keymap.session_pick:
   en: "Pick session"
   ko: "세션 고르기"

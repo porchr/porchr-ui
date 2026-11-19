@@ -88,6 +88,8 @@ pub enum Action {
     PermissionAllow,
     PermissionDeny,
     AskFocus,
+    /// 답 창에서 나간다 (요청은 기다린다): 답 창에 오기 전 창으로 (곁 창을 지나 들어왔으면 그 앞 창, 로드맵 UP-6a: 답 창 플러그인의 Esc)
+    AskLeave,
     SessionPick,
     /// 포커스가 있는 Lua 창의 엔진 커서 (플러그인 API 3, `cursor = "engine"`, 로드맵 UP-2a2). 숫자 접두를 센다
     WinCursorDown,
@@ -317,6 +319,7 @@ impl Action {
         Action::PermissionAllow,
         Action::PermissionDeny,
         Action::AskFocus,
+        Action::AskLeave,
         Action::SessionPick,
         Action::WinCursorDown,
         Action::WinCursorUp,
@@ -441,6 +444,7 @@ impl Action {
             Action::PermissionAllow => "permission.allow",
             Action::PermissionDeny => "permission.deny",
             Action::AskFocus => "ask.focus",
+            Action::AskLeave => "ask.leave",
             Action::SessionPick => "session.pick",
             Action::WinCursorDown => "win.cursor_down",
             Action::WinCursorUp => "win.cursor_up",
@@ -576,6 +580,7 @@ impl Action {
             Action::PermissionAllow => t!("keymap.permission_allow"),
             Action::PermissionDeny => t!("keymap.permission_deny"),
             Action::AskFocus => t!("keymap.ask_focus"),
+            Action::AskLeave => t!("keymap.ask_leave"),
             Action::SessionPick => t!("keymap.session_pick"),
             Action::WinCursorDown => t!("keymap.win_cursor_down"),
             Action::WinCursorUp => t!("keymap.win_cursor_up"),

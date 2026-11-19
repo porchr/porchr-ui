@@ -255,3 +255,29 @@ fn nvim_j_k_digits_and_leader() {
     t.press("<Space>e");
     assert!(t.st.panels.borrow().win(WinName::TREE).is_some(), "Space는 leader (Space e 트리)");
 }
+
+/// Esc(엔진 동작 ask.leave)는 답 창에 오기 전 창으로: 곁 창(트리)을 지나 창 이동으로 들어왔으면 그 앞 창, 그 창이 없으면(숨은 Lua 창) 대화 창
+#[test]
+fn esc_returns_like_the_engine_pane() {
+    let mut t = T::new(true, state_with("permission", true));
+    t.press("<Esc>");
+    assert_eq!(t.st.focus, WinName::INPUT);
+    t.press("<Space>aa");
+    assert_eq!(t.st.focus, WinName::PERMISSION);
+    t.press("<Space>e");
+    assert_eq!(t.st.focus, WinName::TREE, "트리로");
+    t.key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
+    assert_eq!(t.st.focus, WinName::PERMISSION, "트리 오른쪽은 답 창");
+    t.press("<Esc>");
+    assert_eq!(t.st.focus, WinName::INPUT, "트리는 지나는 길이었다");
+    // 돌아갈 창이 숨은 Lua 창이면 대화 창
+    t.h.lua.load("local b = porchr.buf.create(); porchr.buf.set_lines(b, {'x'}); porchr.win.open(b, { name = 'side', float = { width = 10, height = 3 }, enter = true })").exec().unwrap();
+    t.frame();
+    assert_eq!(t.st.focus, WinName::intern("side"));
+    t.st.prev_focus = WinName::intern("side");
+    t.st.set_focus(WinName::PERMISSION);
+    t.h.lua.load("porchr.win.hide('side', true)").exec().unwrap();
+    t.frame();
+    t.press("<Esc>");
+    assert_eq!(t.st.focus, WinName::TRANSCRIPT, "숨은 창이면 대화 창 (입력창은 답 창이 떠 있는 동안 숨는다: usable)");
+}

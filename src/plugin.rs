@@ -186,8 +186,11 @@
 //!   답 고르기가 그 창 위에(그 이름의 창이 없으면 그 자리에) 뜨고 키·마우스·붙여넣기를 받는다. `porchr.ask.respond(request_id, answer)`
 //!   (권한 요청 `{ option_id, message? }`, 질문 `{ action = "accept"|"decline", content = { 칸 = 글|수|글 목록 } }`)·`porchr.ask.edit_report(request_id)`
 //!   (흐름 문: 보고 파일을 `$EDITOR`로 열고 0으로 끝나면 "고쳐서 승인")·`porchr.ask.ready(request_id)` → `true` | `false, 까닭`.
-//!   엔진이 답을 받지 않는 때: 맡은 창에 지금 보이는 맨 앞 요청이 아니다, 보이기 시작한 뒤 0.3초 안, 답 창이 받지 않은 글자 키 바로 뒤의
-//!   Enter로 불렀다 (한글 상태 ㅛ+Enter). 새 요청이 오면 입력창이 비어 있을 때 포커스를 답 창으로 옮기는 것은 엔진이 한다 (최소판과 같다)
+//!   엔진이 답을 받지 않는 때: 맡은 창에 지금 보이는 맨 앞 요청이 아니다 (창이 창 커서를 쓰면(`cursor = "plugin"`) 그 줄, 곧 고른 답 줄이
+//!   보여야 한다), 보이기 시작한 뒤 0.3초 안, 그 0.3초 안에(또는 보이기 전에) 답 창 키가 왔으면 그 뒤 첫 확정, 답 창이 받지 않은 글자 키
+//!   바로 뒤의 Enter로 불렀다 (한글 상태 ㅛ+Enter), 사용자가 누른 키·마우스를 처리하는 중이 아니다 (타이머·고리 안). 맡기는 그 on_ui 함수가
+//!   오류 없이 끝나야 된다. 새 요청이 오면 입력창이 비어 있을 때 포커스를 답 창으로 옮기는 것은 엔진이 한다 (최소판과 같다), 답 창에서 나가기는
+//!   엔진 동작 `ask.leave` (답 창에 오기 전 창으로). 엔진 동작 `permission.allow`·`permission.deny`도 답 창에 보인 지 0.3초가 지난 맨 앞 요청에만
 //!
 //! API 2부터 있던 것 (그대로):
 //! - `porchr.opt.leader` (기본 " "), `porchr.opt.hangul_keys` (기본 false: 입력을 받지 않는 모드에서 한글 자모를 QWERTY 자리로)
@@ -656,6 +659,8 @@ pub(crate) enum Cmd {
     DesktopNotify(String, String),
     /// 답 창의 답 (`porchr.ask.respond`·`edit_report`, 로드맵 UP-6a): 요청 id, 답
     Ask(String, crate::ask_api::Answer),
+    /// 답 창이 요청을 맡는다 (`porchr.ask.claim`): 부른 on_ui 함수가 오류로 끝나면 버린다
+    Claim(String),
 }
 
 enum Run {
@@ -1486,7 +1491,7 @@ impl PluginHost {
         let was = std::mem::replace(&mut self.in_key, true);
         // 플러그인의 답 창(맡아 보이는 Lua 창 permission)에 포커스가 있으면: 창이 받지 않은 글자 키 바로 뒤의 Enter로 부른 답은 받지 않는다
         // (한글 상태 ㅛ+Enter, ask_api.rs. 플러그인은 그 글자를 보지 못한다). 최소판이면 ask.rs가 같은 것을 한다
-        let answering = !was && st.focus == WinName::PERMISSION && !st.ask_minimal() && self.panels.borrow().win(WinName::PERMISSION).is_some();
+        let answering = !was && st.focus == WinName::PERMISSION && !st.ask_minimal_keys() && self.panels.borrow().win(WinName::PERMISSION).is_some();
         let plain = !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         if answering {
             self.ask_gate.borrow_mut().key_begin(key.code == KeyCode::Enter && plain);
@@ -2205,6 +2210,7 @@ impl PluginHost {
                     Ok(e) => effects.push(e),
                     Err(m) => st.warn(m),
                 },
+                Cmd::Claim(id) => st.ask_gate.borrow_mut().claimed = Some(id),
                 Cmd::InputShown(shown) => {
                     st.input_shown = shown;
                     // 숨기면 포커스는 그 앞에 있던 창으로 (보일 때는 포커스를 옮기지 않는다: Lua 창 숨김 풀기와 같다)
@@ -2669,8 +2675,14 @@ impl PluginHost {
             };
             let Ok(arg) = self.to_lua(&ev) else { continue };
             for f in funcs {
+                let mark = self.cmds.borrow().len();
                 if let Err(e) = f.call::<()>(arg.clone()) {
                     st.error(t!("plugin.error_on_ui", kind = kind, error = e));
+                    // 오류로 끝난 함수가 한 맡기는 버린다 (그 창은 새 요청을 그리지 못했을 수 있다: 엔진 최소판이 뜬다)
+                    let mut c = self.cmds.borrow_mut();
+                    let from = mark.min(c.len());
+                    let tail: Vec<Cmd> = c.drain(from..).filter(|x| !matches!(x, Cmd::Claim(_))).collect();
+                    c.extend(tail);
                 }
             }
         }
@@ -2712,6 +2724,15 @@ impl PluginHost {
     /// `click`이 있으면 그 동작·함수, 없으면 창의 `on_click(ev)`. ev = `{win, row(버퍼 줄, 0부터), col(글 칸 안 칸), button, kind, data}`
     pub fn mouse_click(&mut self, st: &mut UiState, win: WinName, x: u16, y: u16) -> Vec<Effect> {
         let was = std::mem::replace(&mut self.in_key, true);
+        // 사용자가 누른 마우스: 답 창 플러그인의 답을 받는다 (ask_api.rs)
+        self.ask_gate.borrow_mut().user_input(true);
+        let effects = self.mouse_click_inner(st, win, x, y);
+        self.ask_gate.borrow_mut().user_input(false);
+        self.in_key = was;
+        effects
+    }
+
+    fn mouse_click_inner(&mut self, st: &mut UiState, win: WinName, x: u16, y: u16) -> Vec<Effect> {
         if self.panels.borrow().focus_ok(win) {
             self.cmds.borrow_mut().push(Cmd::Focus(win));
         }
@@ -2751,7 +2772,6 @@ impl PluginHost {
                 effects.extend(self.drain(st));
             }
         }
-        self.in_key = was;
         effects
     }
 
@@ -4269,6 +4289,7 @@ mod tests {
         st.ask_settle = std::time::Duration::ZERO;
         feed(&mut h, &mut st, &first_turn[..10]);
         ui_log(&h);
+        crate::view::screen(&mut st, 100, 30);
         press(&mut h, &mut st, "<Esc>");
         h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(ui_log(&h), vec!["focus permission>input"]);
@@ -4498,6 +4519,8 @@ mod tests {
         }
         assert_eq!(st.focus, WinName::PERMISSION, "입력이 비어 있으면 답 창으로");
         assert!(!st.input_visible(), "답 창이 뜨면 입력창을 숨긴다");
+        // 그린다: 엔진 최소판 답 고르기는 그린 뒤에 키를 받는다
+        crate::view::screen(&mut st, 100, 30);
         press(&mut h, &mut st, "<C-k>");
         assert_eq!(st.focus, WinName::TRANSCRIPT);
         press(&mut h, &mut st, "<C-j>");
@@ -4559,11 +4582,12 @@ mod tests {
             }
         }
         assert_eq!(st.focus, WinName::PERMISSION, "NORMAL에서 입력이 비어 있으면 답 창으로");
+        crate::view::screen(&mut st, 100, 30);
         assert!(press(&mut h, &mut st, "y").is_empty(), "y는 답이 아니다");
         assert!(press(&mut h, &mut st, "<CR>").is_empty(), "글자 바로 뒤 Enter는 무시 (플러그인의 <CR> 묶음보다 답 창이 먼저)");
-        // 화면 묶음 없이 porchr-nvim만이면 엔진 최소판 답 고르기: ↓로 옮긴다 (j k는 화면 묶음 porchr-code의 ask 플러그인 키, code_ask_tests.rs)
-        press(&mut h, &mut st, "<Down>");
-        assert_eq!(st.ask.as_ref().unwrap().cursor, 1, "최소판에서 ↓는 답 줄 이동");
+        // 화면 묶음 없이 porchr-nvim만이면 엔진 최소판 답 고르기: j도 답 줄 이동 (porchr-nvim의 답 창 j k. 화면 묶음 ask 플러그인이 있으면 그것이 다시 묶는다)
+        press(&mut h, &mut st, "j");
+        assert_eq!(st.ask.as_ref().unwrap().cursor, 1, "답 창에서 j는 답 줄 이동");
         assert!(matches!(press(&mut h, &mut st, "<CR>").as_slice(), [Effect::RespondPermission { option_id, .. }] if option_id == "allow_session"));
         assert!(matches!(press(&mut h, &mut st, "1").as_slice(), [Effect::RespondPermission { option_id, .. }] if option_id == "allow"));
         press(&mut h, &mut st, "<Esc>");

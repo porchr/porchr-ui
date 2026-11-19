@@ -4,9 +4,11 @@
 //! - 답 창은 이름이 `permission`인 창 하나다 (porchr-nvim·README·사용자 `init.lua`가 기대는 이름). 화면 플러그인(porchr-code ask)이 그 이름의
 //!   Lua 창을 열고 맨 앞 요청을 맡는다. **맨 앞 요청을 맡아 보이는 창이 없으면**(플러그인이 없다·오류·맡지 않았다·창이 닫힘·숨음·크기 0)
 //!   엔진이 최소판 답 고르기(ask.rs의 줄·키, view.rs)를 띄운다: 권한 요청이 안 보인 채 멈추지 않게. 지난 이벤트를 다시 받는 동안은 따지지 않는다
-//! - 엔진이 지키는 것 셋: ① 답은 맡은 창에 **지금 보이는** 맨 앞 요청에만 ② 보이기 시작한 뒤 [`crate::ask::SETTLE`] 동안은 받지 않는다
+//! - 엔진이 지키는 것: ① 답은 맡은 창에 **지금 보이는** 맨 앞 요청에만 ② 보이기 시작한 뒤 [`crate::ask::SETTLE`] 동안은 받지 않는다
 //!   ③ 답 창에 포커스가 있을 때 창이 받지 않은 글자 키 바로 뒤의 Enter로 부른 답은 받지 않는다 (한글 상태 ㅛ+Enter: 플러그인은 그 글자를
-//!   보지 못한다). 어느 답 창 플러그인이든. 답은 코어 동작으로만 간다 (코어가 원본에 남긴다)
+//!   보지 못한다) ④ 보이기 시작한 뒤 잠깐 안에 무슨 키든 왔으면 그 뒤 첫 확정을 한 번 받지 않는다 (요청이 뜨는 줄 모르고 치던 `j` Enter)
+//!   ⑤ 답은 사용자가 누른 키·마우스를 처리하는 동안에만 (타이머·고리 안의 답은 받지 않는다). 어느 답 창 플러그인이든.
+//!   답은 코어 동작으로만 간다 (코어가 원본에 남긴다)
 //! - 표는 UI API라 Lua식 snake_case다. 보이는 글(권한 제목·자세히)은 대화 창의 블록 제목과 같은 엔진 글이다
 
 use crate::model::{flow_gate, held_from, permission_text, question_fields, Ask};
@@ -28,29 +30,49 @@ pub struct Gate {
     pub guard: bool,
     /// 지금 처리하는 키가 그 글자 바로 뒤의 Enter다 (이 키로 부른 답은 받지 않는다)
     pub enter_guard: bool,
+    /// 사용자가 누른 키·마우스를 처리하는 중 (답은 이때만 받는다)
+    pub user: bool,
+    /// 보이기 시작한 뒤 잠깐 안에(또는 보이기 전에) 답 창 키가 왔다: 그 뒤 첫 확정을 한 번 받지 않는다
+    pub early: bool,
+    /// 이번 키에서 `early`로 확정을 막았다 (키가 끝나면 `early`를 푼다)
+    early_hit: bool,
 }
 
 impl Default for Gate {
     fn default() -> Self {
-        Gate { settle: crate::ask::SETTLE, claimed: None, visible: None, guard: false, enter_guard: false }
+        Gate { settle: crate::ask::SETTLE, claimed: None, visible: None, guard: false, enter_guard: false, user: false, early: false, early_hit: false }
     }
 }
 
 impl Gate {
     /// 그 요청에 지금 답해도 되나. 안 되면 까닭 (답 창에 보일 글)
-    pub fn check(&self, request_id: &str) -> Result<(), String> {
+    pub fn check(&mut self, request_id: &str) -> Result<(), String> {
+        if !self.user {
+            return Err(t!("ask.not_user").into_owned());
+        }
         if self.enter_guard {
             return Err(t!("ask.letter_not_answer").into_owned());
         }
         match &self.visible {
             Some((id, at)) if id == request_id => {
-                if at.elapsed() >= self.settle {
-                    Ok(())
-                } else {
-                    Err(t!("ask.just_shown").into_owned())
+                if at.elapsed() < self.settle {
+                    return Err(t!("ask.just_shown").into_owned());
                 }
             }
-            _ => Err(t!("ask.not_shown").into_owned()),
+            _ => return Err(t!("ask.not_shown").into_owned()),
+        }
+        if self.early {
+            self.early_hit = true;
+            return Err(t!("ask.just_shown").into_owned());
+        }
+        Ok(())
+    }
+
+    /// 사용자가 누른 마우스를 처리하는 동안 (키는 [`Self::key_begin`])
+    pub fn user_input(&mut self, on: bool) {
+        self.user = on;
+        if !on && std::mem::take(&mut self.early_hit) {
+            self.early = false;
         }
     }
 
@@ -63,15 +85,20 @@ impl Gate {
         }
     }
 
-    /// 답 창 키 하나를 처리하기 전: Enter(꾸밈 키 없이)면 앞의 글자 키를 본다
+    /// 답 창 키 하나를 처리하기 전: Enter(꾸밈 키 없이)면 앞의 글자 키를 본다. 보이기 시작한 뒤 잠깐 안(이나 보이기 전)의 키면 `early`
     pub fn key_begin(&mut self, enter: bool) {
+        self.user = true;
         self.enter_guard = enter && self.guard;
+        if self.visible.as_ref().is_none_or(|(_, at)| at.elapsed() < self.settle) {
+            self.early = true;
+        }
     }
 
     /// 답 창 키 하나를 처리한 뒤: 창이 받지 않은 글자 키였나
     pub fn key_end(&mut self, unbound_letter: bool) {
         self.enter_guard = false;
         self.guard = unbound_letter;
+        self.user_input(false);
     }
 }
 
@@ -204,12 +231,13 @@ pub fn install(lua: &mlua::Lua, porchr: &mlua::Table, cmds: &std::rc::Rc<std::ce
     porchr.set("asks", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_asks"))?)?;
     let ask = lua.create_table()?;
     {
-        let g = gate.clone();
-        // 맨 앞 요청을 이름이 permission인 Lua 창이 맡는다. 그 창이 보이는 동안 엔진은 최소판을 띄우지 않는다
+        let c = cmds.clone();
+        // 맨 앞 요청을 이름이 permission인 Lua 창이 맡는다. 그 창이 보이는 동안 엔진은 최소판을 띄우지 않는다.
+        // 맡기는 부른 함수가 오류 없이 끝나야 된다 (그리다 오류가 난 창의 옛 글로 새 요청에 답하지 않게: plugin.rs on_ui)
         ask.set(
             "claim",
             lua.create_function(move |_, id: String| {
-                g.borrow_mut().claimed = Some(id);
+                c.borrow_mut().push(crate::plugin::Cmd::Claim(id));
                 Ok(())
             })?,
         )?;
@@ -219,7 +247,7 @@ pub fn install(lua: &mlua::Lua, porchr: &mlua::Table, cmds: &std::rc::Rc<std::ce
         // 지금 답해도 되나: true | false, 까닭 (답 창에 보일 글)
         ask.set(
             "ready",
-            lua.create_function(move |_, id: String| match g.borrow().check(&id) {
+            lua.create_function(move |_, id: String| match g.borrow_mut().check(&id) {
                 Ok(()) => Ok((true, None)),
                 Err(m) => Ok((false, Some(m))),
             })?,
@@ -260,7 +288,7 @@ pub fn install(lua: &mlua::Lua, porchr: &mlua::Table, cmds: &std::rc::Rc<std::ce
             "respond",
             lua.create_function(move |lua, (id, t): (String, Table)| {
                 let a = answer(lua, &t)?;
-                if let Err(m) = g.borrow().check(&id) {
+                if let Err(m) = g.borrow_mut().check(&id) {
                     return Ok((false, Some(m)));
                 }
                 c.borrow_mut().push(crate::plugin::Cmd::Ask(id, a));
@@ -274,7 +302,7 @@ pub fn install(lua: &mlua::Lua, porchr: &mlua::Table, cmds: &std::rc::Rc<std::ce
         ask.set(
             "edit_report",
             lua.create_function(move |_, id: String| {
-                if let Err(m) = g.borrow().check(&id) {
+                if let Err(m) = g.borrow_mut().check(&id) {
                     return Ok((false, Some(m)));
                 }
                 c.borrow_mut().push(crate::plugin::Cmd::Ask(id, Answer::EditReport));
