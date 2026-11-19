@@ -316,10 +316,14 @@ struct Registry {
 }
 
 /// Lua 함수가 부른 일. Lua를 부른 뒤에 Rust가 꺼내서 한다 (Lua 안에서 UI 상태를 직접 건드리지 않게)
-enum Cmd {
+pub(crate) enum Cmd {
     Action(Action),
     Mode(String),
     Notify(crate::state::Level, String),
+    /// 이 창으로 포커스 (`porchr.win.focus`, `enter = true`)
+    Focus(WinName),
+    /// 이 창이 닫히거나 숨었다: 포커스가 있었으면 그 앞에 있던 창으로 (포커스 쌓기)
+    WinGone(WinName),
 }
 
 enum Run {
@@ -1270,6 +1274,12 @@ impl PluginHost {
                 Cmd::Action(a) => effects.extend(self.act(a, st, None)),
                 Cmd::Mode(m) => self.set_mode(&m, st),
                 Cmd::Notify(level, m) => st.notify_at(level, m),
+                Cmd::Focus(w) => {
+                    if st.usable(w) == w {
+                        st.set_focus(w);
+                    }
+                }
+                Cmd::WinGone(w) => st.window_gone(w),
             }
         }
         effects
@@ -1787,7 +1797,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     porchr.set("sessions", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_sessions"))?)?;
     porchr.set("commands", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_commands"))?)?;
     porchr.set("board", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_board"))?)?;
-    crate::panel_api::install(lua, &porchr, panels)?;
+    crate::panel_api::install(lua, &porchr, panels, cmds)?;
     lua.globals().set("porchr", porchr)?;
     Ok(())
 }

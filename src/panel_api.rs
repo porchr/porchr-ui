@@ -1,8 +1,10 @@
 //! 플러그인 API 3의 패널 쪽 Lua 함수 (로드맵 UP-2a2, ADR-0039): `porchr.buf`·`porchr.str`. 저장소는 panel.rs.
 //! 이 함수들은 저장소를 바로 바꾼다 (그래서 Lua가 바로 읽어도 맞다). UI 상태를 바꾸는 일은 plugin.rs의 `Cmd`로 쌓는다.
 
-use crate::panel::{Chunk, PLine, Panels};
-use mlua::{Lua, Table, Value as LuaValue};
+use crate::panel::{Anchor, Border, Chunk, CursorMode, Dim, Float, PLine, Panels, Prompt, Relative, TitlePos, WinCfg};
+use crate::plugin::Cmd;
+use crate::wins::WinName;
+use mlua::{Function, Lua, Table, Value as LuaValue};
 use ratatui::style::{Modifier, Style};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -56,6 +58,16 @@ pub fn chunk_from(v: LuaValue) -> mlua::Result<Chunk> {
     }
 }
 
+/// 조각 목록: `"글"` 또는 `{ 조각, … }` (창 제목·바닥 글·글 받는 줄 머리)
+pub fn chunks_from(v: LuaValue) -> mlua::Result<Vec<Chunk>> {
+    match v {
+        LuaValue::Nil => Ok(vec![]),
+        LuaValue::String(s) => Ok(vec![Chunk::plain(s.to_string_lossy())]),
+        LuaValue::Table(t) => t.sequence_values::<LuaValue>().map(|c| chunk_from(c?)).collect(),
+        other => Err(rt(t!("panel.bad_chunk", kind = other.type_name()))),
+    }
+}
+
 /// 줄 하나: `"글"` 또는 `{ 조각, …, data = 값 }`
 fn line_from(lua: &Lua, v: LuaValue) -> mlua::Result<PLine> {
     match v {
@@ -72,7 +84,191 @@ fn line_from(lua: &Lua, v: LuaValue) -> mlua::Result<PLine> {
     }
 }
 
-pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>) -> mlua::Result<()> {
+/// 창 가리키기: 번호(`porchr.win.open`이 돌려준 것) 또는 이름
+fn win_ref(p: &Panels, v: &LuaValue) -> mlua::Result<WinName> {
+    let found = match v {
+        LuaValue::Integer(id) => p.win_by_id(*id as u32).map(|w| w.name),
+        LuaValue::Number(id) => p.win_by_id(*id as u32).map(|w| w.name),
+        LuaValue::String(s) => Some(WinName::intern(&s.to_string_lossy())).filter(|n| p.win(*n).is_some()),
+        _ => None,
+    };
+    found.ok_or_else(|| rt(t!("panel.no_win", win = format!("{v:?}"))))
+}
+
+/// 칸 수 | `"60%"` | `"content"`(높이만)
+fn dim(v: LuaValue, key: &str, content_ok: bool) -> mlua::Result<Dim> {
+    match v {
+        LuaValue::Integer(n) if n >= 0 => Ok(Dim::Cells(n.min(u16::MAX as i64) as u16)),
+        LuaValue::Number(n) if n >= 0.0 => Ok(Dim::Cells(n.min(u16::MAX as f64) as u16)),
+        LuaValue::String(s) => {
+            let s = s.to_string_lossy();
+            if content_ok && s == "content" {
+                return Ok(Dim::Content);
+            }
+            match s.strip_suffix('%').and_then(|p| p.trim().parse::<u16>().ok()) {
+                Some(p) if p <= 100 => Ok(Dim::Pct(p)),
+                _ => Err(rt(t!("panel.bad_size", key = key, value = s))),
+            }
+        }
+        other => Err(rt(t!("panel.bad_size", key = key, value = other.type_name()))),
+    }
+}
+
+fn float_from(t: &Table) -> mlua::Result<Float> {
+    let relative = match t.get::<Option<String>>("relative")?.as_deref() {
+        None | Some("screen") => Relative::Screen,
+        Some("cursor") => Relative::Cursor,
+        Some("win") => Relative::Win(WinName::intern(&t.get::<Option<String>>("win")?.unwrap_or_else(|| "transcript".into()))),
+        Some(o) => return Err(rt(t!("panel.bad_value", key = "relative", value = o))),
+    };
+    let anchor = match t.get::<Option<String>>("anchor")?.as_deref() {
+        None | Some("NW") => Anchor::NW,
+        Some("NE") => Anchor::NE,
+        Some("SW") => Anchor::SW,
+        Some("SE") => Anchor::SE,
+        Some("center") => Anchor::Center,
+        Some(o) => return Err(rt(t!("panel.bad_value", key = "anchor", value = o))),
+    };
+    let width = match t.get::<LuaValue>("width")? {
+        LuaValue::Nil => Dim::Pct(50),
+        v => dim(v, "width", false)?,
+    };
+    let height = match t.get::<LuaValue>("height")? {
+        LuaValue::Nil => Dim::Content,
+        v => dim(v, "height", true)?,
+    };
+    Ok(Float {
+        relative,
+        row: t.get::<Option<i32>>("row")?.unwrap_or(0),
+        col: t.get::<Option<i32>>("col")?.unwrap_or(0),
+        width,
+        height,
+        max_height: t.get::<Option<u16>>("max_height")?,
+        anchor,
+        zindex: t.get::<Option<i32>>("zindex")?.unwrap_or(50),
+    })
+}
+
+fn border_from(v: LuaValue) -> mlua::Result<Border> {
+    match v {
+        LuaValue::String(s) => match s.to_string_lossy().as_str() {
+            "none" => Ok(Border::None),
+            "single" => Ok(Border::Single),
+            "rounded" => Ok(Border::Rounded),
+            "thick" => Ok(Border::Thick),
+            o => Err(rt(t!("panel.bad_value", key = "border", value = o))),
+        },
+        LuaValue::Table(t) => {
+            let v: Vec<String> = t.sequence_values::<String>().collect::<mlua::Result<_>>()?;
+            if v.len() != 8 {
+                return Err(rt(t!("panel.bad_border")));
+            }
+            let l = |i: usize| crate::panel::static_str(&v[i]);
+            Ok(Border::Custom([l(0), l(1), l(2), l(3), l(4), l(5), l(6), l(7)]))
+        }
+        other => Err(rt(t!("panel.bad_value", key = "border", value = other.type_name()))),
+    }
+}
+
+fn pos_from(v: Option<String>, key: &str) -> mlua::Result<Option<TitlePos>> {
+    match v.as_deref() {
+        None => Ok(None),
+        Some("left") => Ok(Some(TitlePos::Left)),
+        Some("center") => Ok(Some(TitlePos::Center)),
+        Some("right") => Ok(Some(TitlePos::Right)),
+        Some(o) => Err(rt(t!("panel.bad_value", key = key, value = o))),
+    }
+}
+
+fn prompt_from(lua: &Lua, t: &Table) -> mlua::Result<Prompt> {
+    let mut input = crate::input::TextInput::default();
+    input.set_text(&t.get::<Option<String>>("text")?.unwrap_or_default());
+    let func = |k: &str| -> mlua::Result<Option<mlua::RegistryKey>> { t.get::<Option<Function>>(k)?.map(|f| lua.create_registry_value(f)).transpose() };
+    Ok(Prompt {
+        input,
+        prefix: chunks_from(t.get::<LuaValue>("prefix")?)?,
+        bottom: t.get::<Option<i64>>("row")?.is_some_and(|r| r < 0),
+        multiline: t.get::<Option<bool>>("multiline")?.unwrap_or(false),
+        on_change: func("on_change")?,
+        on_submit: func("on_submit")?,
+    })
+}
+
+/// 창 설정 칸 중 표에 있는 것만 바꾼다 (`open`은 기본값에, `set_config`는 지금 설정에). `prompt`가 있으면 (Some(새 줄 | 없앰))
+fn apply_cfg(lua: &Lua, cfg: &mut WinCfg, t: &Table) -> mlua::Result<Option<Option<Prompt>>> {
+    match t.get::<LuaValue>("float")? {
+        LuaValue::Nil => {}
+        LuaValue::Boolean(false) => cfg.float = None,
+        LuaValue::Table(f) => cfg.float = Some(float_from(&f)?),
+        other => return Err(rt(t!("panel.bad_value", key = "float", value = other.type_name()))),
+    }
+    match t.get::<LuaValue>("border")? {
+        LuaValue::Nil => {}
+        v => cfg.border = border_from(v)?,
+    }
+    if t.contains_key("title")? {
+        cfg.title = chunks_from(t.get("title")?)?;
+    }
+    if t.contains_key("footer")? {
+        cfg.footer = chunks_from(t.get("footer")?)?;
+    }
+    if let Some(p) = pos_from(t.get("title_pos")?, "title_pos")? {
+        cfg.title_pos = p;
+    }
+    if let Some(p) = pos_from(t.get("footer_pos")?, "footer_pos")? {
+        cfg.footer_pos = p;
+    }
+    match t.get::<LuaValue>("padding")? {
+        LuaValue::Nil => {}
+        LuaValue::Integer(n) => cfg.padding = [n.clamp(0, 99) as u16; 4],
+        LuaValue::Table(p) => {
+            let v: Vec<u16> = p.sequence_values::<u16>().collect::<mlua::Result<_>>()?;
+            cfg.padding = match v.as_slice() {
+                [a] => [*a; 4],
+                [v, h] => [*v, *h, *v, *h],
+                [a, b, c, d] => [*a, *b, *c, *d],
+                _ => return Err(rt(t!("panel.bad_padding"))),
+            };
+        }
+        other => return Err(rt(t!("panel.bad_value", key = "padding", value = other.type_name()))),
+    }
+    if let Some(w) = t.get::<Option<Table>>("winhl")? {
+        cfg.winhl = w.pairs::<String, String>().collect::<mlua::Result<_>>()?;
+    }
+    match t.get::<Option<String>>("cursor")?.as_deref() {
+        None => {}
+        Some("engine") => cfg.cursor = CursorMode::Engine,
+        Some("plugin") => cfg.cursor = CursorMode::Plugin,
+        Some("none") => cfg.cursor = CursorMode::None,
+        Some(o) => return Err(rt(t!("panel.bad_value", key = "cursor", value = o))),
+    }
+    let flag = |k: &str, to: &mut bool| -> mlua::Result<()> {
+        if let Some(b) = t.get::<Option<bool>>(k)? {
+            *to = b;
+        }
+        Ok(())
+    };
+    flag("cursorline", &mut cfg.cursorline)?;
+    flag("wrap", &mut cfg.wrap)?;
+    flag("focusable", &mut cfg.focusable)?;
+    flag("modal", &mut cfg.modal)?;
+    if let Some(n) = t.get::<Option<u16>>("scrolloff")? {
+        cfg.scrolloff = n;
+    }
+    match t.get::<LuaValue>("tab")? {
+        LuaValue::Nil => {}
+        LuaValue::Boolean(false) => cfg.tab = None,
+        v => cfg.tab = Some(lua.unpack::<u16>(v)?),
+    }
+    Ok(match t.get::<LuaValue>("prompt")? {
+        LuaValue::Nil => None,
+        LuaValue::Boolean(false) => Some(None),
+        LuaValue::Table(p) => Some(Some(prompt_from(lua, &p)?)),
+        other => return Err(rt(t!("panel.bad_value", key = "prompt", value = other.type_name()))),
+    })
+}
+
+pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &Rc<RefCell<Vec<Cmd>>>) -> mlua::Result<()> {
     let buf = lua.create_table()?;
     {
         let p = panels.clone();
@@ -128,6 +324,178 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>) -> mlua:
     }
     porchr.set("buf", buf)?;
 
+    let win = lua.create_table()?;
+    {
+        let (p, c) = (panels.clone(), cmds.clone());
+        win.set(
+            "open",
+            lua.create_function(move |lua, (b, opts): (u32, Table)| {
+                let name: String = opts.get::<Option<String>>("name")?.unwrap_or_default();
+                let mut cfg = WinCfg::default();
+                let prompt = apply_cfg(lua, &mut cfg, &opts)?.flatten();
+                let enter = opts.get::<Option<bool>>("enter")?.unwrap_or(false) && cfg.focusable;
+                let id = p.borrow_mut().win_open(&name, b, cfg, prompt).map_err(rt)?;
+                if enter {
+                    c.borrow_mut().push(Cmd::Focus(WinName::intern(&name)));
+                }
+                Ok(id)
+            })?,
+        )?;
+    }
+    {
+        let (p, c) = (panels.clone(), cmds.clone());
+        win.set(
+            "set_config",
+            lua.create_function(move |lua, (w, opts): (LuaValue, Table)| {
+                let n = win_ref(&p.borrow(), &w)?;
+                let mut cfg = p.borrow().win(n).map(|x| x.cfg.clone()).unwrap_or_default();
+                let prompt = apply_cfg(lua, &mut cfg, &opts)?;
+                let mut pb = p.borrow_mut();
+                let x = pb.win_mut(n).ok_or_else(|| rt(t!("panel.no_win", win = n.name())))?;
+                let lost_focus = x.cfg.focusable && !cfg.focusable;
+                x.cfg = cfg;
+                if let Some(pr) = prompt {
+                    x.prompt = pr;
+                }
+                if lost_focus {
+                    c.borrow_mut().push(Cmd::WinGone(n));
+                }
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let (p, c) = (panels.clone(), cmds.clone());
+        win.set(
+            "close",
+            lua.create_function(move |_, w: LuaValue| {
+                let n = win_ref(&p.borrow(), &w)?;
+                p.borrow_mut().win_close(n);
+                c.borrow_mut().push(Cmd::WinGone(n));
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let p = panels.clone();
+        win.set("get", lua.create_function(move |_, name: String| Ok(p.borrow().win(WinName::intern(&name)).map(|w| w.id)))?)?;
+    }
+    {
+        let p = panels.clone();
+        win.set(
+            "set_cursor",
+            lua.create_function(move |_, (w, row): (LuaValue, usize)| {
+                let n = win_ref(&p.borrow(), &w)?;
+                p.borrow_mut().set_cursor(n, row);
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let p = panels.clone();
+        win.set(
+            "get_cursor",
+            lua.create_function(move |_, w: LuaValue| {
+                let pb = p.borrow();
+                let n = win_ref(&pb, &w)?;
+                Ok(pb.win(n).map(|x| x.cursor).unwrap_or(0))
+            })?,
+        )?;
+    }
+    {
+        let p = panels.clone();
+        win.set(
+            "reveal",
+            lua.create_function(move |_, (w, first, last): (LuaValue, usize, Option<usize>)| {
+                let n = win_ref(&p.borrow(), &w)?;
+                p.borrow_mut().reveal(n, first, last.unwrap_or(first));
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let p = panels.clone();
+        win.set(
+            "get_view",
+            lua.create_function(move |lua, w: LuaValue| {
+                let pb = p.borrow();
+                let n = win_ref(&pb, &w)?;
+                let v = pb.win(n).map(|x| x.view).unwrap_or_default();
+                let t = lua.create_table()?;
+                t.set("width", v.width)?;
+                t.set("height", v.height)?;
+                t.set("top", v.top)?;
+                Ok(t)
+            })?,
+        )?;
+    }
+    {
+        let (p, c) = (panels.clone(), cmds.clone());
+        win.set(
+            "focus",
+            lua.create_function(move |_, w: LuaValue| {
+                let n = win_ref(&p.borrow(), &w)?;
+                c.borrow_mut().push(Cmd::Focus(n));
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let (p, c) = (panels.clone(), cmds.clone());
+        win.set(
+            "hide",
+            lua.create_function(move |_, (w, hide): (LuaValue, Option<bool>)| {
+                let n = win_ref(&p.borrow(), &w)?;
+                let hide = hide.unwrap_or(true);
+                if let Some(x) = p.borrow_mut().win_mut(n) {
+                    x.hidden = hide;
+                }
+                if hide {
+                    c.borrow_mut().push(Cmd::WinGone(n));
+                }
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let p = panels.clone();
+        win.set(
+            "set_term_cursor",
+            lua.create_function(move |_, (w, row, col): (LuaValue, Option<u16>, Option<u16>)| {
+                let n = win_ref(&p.borrow(), &w)?;
+                if let Some(x) = p.borrow_mut().win_mut(n) {
+                    x.term_cursor = row.map(|r| (r, col.unwrap_or(0)));
+                }
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let p = panels.clone();
+        win.set(
+            "get_prompt",
+            lua.create_function(move |_, w: LuaValue| {
+                let pb = p.borrow();
+                let n = win_ref(&pb, &w)?;
+                Ok(pb.win(n).and_then(|x| x.prompt.as_ref()).map(|pr| pr.input.text().to_string()))
+            })?,
+        )?;
+    }
+    {
+        let p = panels.clone();
+        win.set(
+            "set_prompt",
+            lua.create_function(move |_, (w, text): (LuaValue, String)| {
+                let n = win_ref(&p.borrow(), &w)?;
+                if let Some(pr) = p.borrow_mut().win_mut(n).and_then(|x| x.prompt.as_mut()) {
+                    pr.input.set_text(&text);
+                }
+                Ok(())
+            })?,
+        )?;
+    }
+    porchr.set("win", win)?;
+
     // 글자 도우미: 엔진의 폭(한글 두 칸, 글자 모음은 한 덩어리)·감싸기 그대로
     let s = lua.create_table()?;
     s.set("width", lua.create_function(|_, t: String| Ok(crate::wrap::str_width(&t)))?)?;
@@ -143,12 +511,82 @@ mod tests {
     use super::*;
 
     fn lua_with() -> (Lua, Rc<RefCell<Panels>>) {
+        let (lua, panels, _) = lua_cmds();
+        (lua, panels)
+    }
+
+    fn lua_cmds() -> (Lua, Rc<RefCell<Panels>>, Rc<RefCell<Vec<Cmd>>>) {
         let lua = Lua::new();
         let panels = Rc::new(RefCell::new(Panels::default()));
+        let cmds = Rc::new(RefCell::new(vec![]));
         let porchr = lua.create_table().unwrap();
-        install(&lua, &porchr, &panels).unwrap();
+        install(&lua, &porchr, &panels, &cmds).unwrap();
         lua.globals().set("porchr", porchr).unwrap();
-        (lua, panels)
+        (lua, panels, cmds)
+    }
+
+    #[test]
+    fn windows_open_configure_and_queue_focus() {
+        let (lua, panels, cmds) = lua_cmds();
+        lua.load(
+            r##"
+            b = porchr.buf.create()
+            porchr.buf.set_lines(b, { "a", "b", "c" })
+            w = porchr.win.open(b, { name = "side", border = "rounded", title = { { " 세션 ", "WinTitle" } }, padding = { 0, 1 },
+              winhl = { Normal = "NormalFloat" }, cursorline = true, tab = 6 })
+            f = porchr.win.open(b, { name = "pick", float = { relative = "screen", width = "60%", height = "content", anchor = "center", zindex = 60 },
+              enter = true, modal = true, prompt = { text = "ab", prefix = "> ", on_submit = function(t) end } })
+            same = porchr.win.get("side") == w
+            porchr.win.set_cursor("side", 2)
+            cur = porchr.win.get_cursor(w)
+            v = porchr.win.get_view("side")
+            porchr.win.set_config(w, { title = "새 제목", border = { "+", "-", "+", "|", "+", "-", "+", "|" } })
+            porchr.win.set_prompt("pick", "xyz")
+            pt = porchr.win.get_prompt(f)
+            porchr.win.hide("side")
+            porchr.win.close(f)
+            "##,
+        )
+        .exec()
+        .unwrap();
+        let g = lua.globals();
+        assert!(g.get::<bool>("same").unwrap());
+        assert_eq!(g.get::<usize>("cur").unwrap(), 2);
+        assert_eq!(g.get::<Table>("v").unwrap().get::<usize>("width").unwrap(), 0, "그리기 전에는 0");
+        assert_eq!(g.get::<String>("pt").unwrap(), "xyz");
+        let p = panels.borrow();
+        let side = p.win(WinName::intern("side")).unwrap();
+        assert!(side.hidden);
+        assert_eq!(side.cfg.padding, [0, 1, 0, 1]);
+        assert_eq!(side.cfg.tab, Some(6));
+        assert_eq!(side.cfg.title, vec![Chunk::plain("새 제목")]);
+        assert!(matches!(side.cfg.border, Border::Custom(b) if b[0] == "+" && b[3] == "|"));
+        assert_eq!(side.cfg.winhl, vec![("Normal".to_string(), "NormalFloat".to_string())]);
+        assert!(p.win(WinName::intern("pick")).is_none(), "닫았다");
+        let got: Vec<String> = cmds.borrow().iter().map(|c| match c {
+            Cmd::Focus(w) => format!("focus {}", w.name()),
+            Cmd::WinGone(w) => format!("gone {}", w.name()),
+            _ => "?".into(),
+        }).collect();
+        assert_eq!(got, ["focus pick", "gone side", "gone pick"]);
+    }
+
+    #[test]
+    fn bad_window_options_are_lua_errors() {
+        let (lua, _) = lua_with();
+        lua.load("b = porchr.buf.create()").exec().unwrap();
+        for bad in [
+            "porchr.win.open(b, {})",
+            "porchr.win.open(b, { name = 'input' })",
+            "porchr.win.open(b, { name = 'x', border = 'dashed' })",
+            "porchr.win.open(b, { name = 'x', float = { width = '200%' } })",
+            "porchr.win.open(b, { name = 'x', float = { anchor = 'middle' } })",
+            "porchr.win.open(b, { name = 'x', cursor = 'mine' })",
+            "porchr.win.open(b, { name = 'x', padding = { 1, 2, 3 } })",
+            "porchr.win.focus('nope')",
+        ] {
+            assert!(lua.load(bad).exec().is_err(), "{bad}");
+        }
     }
 
     #[test]

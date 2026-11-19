@@ -2,6 +2,8 @@
 //! 엔진 창 둘(`transcript` 대화 글, `input` 입력 글)과, 옮기는 동안의 내장 부품 창(트리·보드·답 창·머리줄·진행 줄·작업 줄·바닥 줄)이
 //! 배치 나무(layout.rs) 위에 이름으로 놓인다. UP-3부터 부품 창이 하나씩 플러그인의 Lua 창으로 옮겨 간다.
 //!
+//! 플러그인의 Lua 창(UP-2a2, panel.rs)도 같은 이름 칸을 쓴다: 이름은 [`WinName::intern`]으로 한 번만 남겨(leak) `Copy` 그대로다.
+//!
 //! 창 저장소는 창마다 마지막으로 그린 자리와 보이는 곳(`WinView`: 글 칸의 폭·높이, 맨 위 줄)을 갖는다.
 //! 그려지는 것이 크기와 맨 위 줄을 정하고, 키 처리(반 화면 넘기기·스크롤)가 그것을 읽는다. 세션을 바꿔도 남는다.
 
@@ -36,9 +38,32 @@ impl WinName {
         self.0
     }
 
-    /// 포커스를 받는 창의 이름 → 창 (창 전용 키맵·`mode.define{focus}`가 받는다). 지금은 내장 창만
+    /// 포커스를 받는 내장 창의 이름 → 창
     pub fn from_name(name: &str) -> Option<WinName> {
         BUILTIN.iter().filter(|b| b.tab.is_some()).map(|b| b.name).find(|w| w.0 == name)
+    }
+
+    /// 아무 창 이름 → 창 (플러그인의 Lua 창, 창 전용 키맵의 `win`). 내장 창 이름이면 그 창이고, 처음 보는 이름은 한 번만 남겨 둔다
+    /// (창 이름은 플러그인이 정하는 몇 개뿐이다)
+    pub fn intern(name: &str) -> WinName {
+        use std::collections::HashSet;
+        use std::sync::{Mutex, OnceLock};
+        if let Some(b) = BUILTIN.iter().find(|b| b.name.0 == name) {
+            return b.name;
+        }
+        static NAMES: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+        let mut set = NAMES.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = set.get(name) {
+            return WinName(n);
+        }
+        let leaked: &'static str = Box::leak(name.to_string().into_boxed_str());
+        set.insert(leaked);
+        WinName(leaked)
+    }
+
+    /// 엔진·내장 부품 창인가 (아니면 플러그인의 Lua 창 이름)
+    pub fn is_builtin(self) -> bool {
+        BUILTIN.iter().any(|b| b.name == self)
     }
 
     /// 키맵 목록에 보일 이름
@@ -134,6 +159,16 @@ impl Wins {
         }
     }
 
+    /// 포커스가 있었던 창을 최근 것부터 (닫힌 창의 포커스를 돌려줄 곳)
+    pub fn recent_first(&self) -> impl Iterator<Item = WinName> + '_ {
+        self.hist.iter().rev().copied()
+    }
+
+    /// 마지막으로 그린 자리 (그리지 않았거나 숨었으면 None)
+    pub fn rect(&self, n: WinName) -> Option<Rect> {
+        self.map.get(&n).filter(|w| w.shown && w.rect.area() > 0).map(|w| w.rect)
+    }
+
     /// 지금 포커스 (그릴 때·창을 옮기기 전에 적는다)
     pub fn note_focus(&mut self, n: WinName) {
         if self.hist.last() != Some(&n) {
@@ -147,13 +182,14 @@ impl Wins {
         self.hist.iter().position(|h| *h == n)
     }
 
-    /// `from`에서 `side` 쪽 옆 창: `nav`(창 이동의 기하, `view::nav_layout`)에서 포커스를 받고 `open`인 창 중에서
-    pub fn neighbor(&self, nav: &[(WinName, Rect)], from: WinName, side: Side, open: &dyn Fn(WinName) -> bool) -> Option<WinName> {
-        let wins: Vec<(WinName, Rect)> = nav.iter().filter(|(n, _)| n.focusable() && (*n == from || open(*n))).copied().collect();
+    /// `from`에서 `side` 쪽 옆 창: `nav`(창 이동의 기하, `view::nav_layout`)에서 포커스를 받는 열린 창(`open`) 중에서.
+    /// `tab`은 창의 Tab 차례 (Lua 창은 플러그인이 정한다)
+    pub fn neighbor(&self, nav: &[(WinName, Rect)], from: WinName, side: Side, open: &dyn Fn(WinName) -> bool, tab: &dyn Fn(WinName) -> Option<u16>) -> Option<WinName> {
+        let wins: Vec<(WinName, Rect)> = nav.iter().filter(|(n, _)| *n == from || open(*n)).copied().collect();
         // 최근에 있던 창이 먼저, 한 번도 없던 창끼리는 Tab 차례가 앞인 창 (처음 포커스는 입력창: 전에 돌아갈 창의 기본값이 입력창이었다)
         let prefer = |n: WinName| match self.recent(n) {
             Some(r) => 1_000_000 + r as i64,
-            None => -(n.tab().unwrap_or(u16::MAX) as i64),
+            None => -(tab(n).unwrap_or(u16::MAX) as i64),
         };
         crate::layout::neighbor(&wins, from, side, &prefer)
     }
@@ -173,15 +209,28 @@ mod tests {
             (WinName::INPUT, r(32, 31, 100, 5)),
             (WinName::HEADER, r(32, 36, 100, 1)),
         ];
-        let all = |_: WinName| true;
+        let all = |n: WinName| n.focusable();
+        let tab = |n: WinName| n.tab();
         let mut w = Wins::default();
         // 한 번도 있던 적이 없으면 Tab 차례가 앞인 창 (입력창), 머리줄은 포커스를 받지 않는다
-        assert_eq!(w.neighbor(&nav, WinName::TREE, Side::Right, &all), Some(WinName::INPUT));
+        assert_eq!(w.neighbor(&nav, WinName::TREE, Side::Right, &all, &tab), Some(WinName::INPUT));
         w.note_focus(WinName::INPUT);
         w.note_focus(WinName::TRANSCRIPT);
         w.note_focus(WinName::TREE);
-        assert_eq!(w.neighbor(&nav, WinName::TREE, Side::Right, &all), Some(WinName::TRANSCRIPT), "최근에 있던 창");
-        assert_eq!(w.neighbor(&nav, WinName::TREE, Side::Right, &|n| n != WinName::TRANSCRIPT), Some(WinName::INPUT), "닫힌 창은 빼고");
-        assert_eq!(w.neighbor(&nav, WinName::INPUT, Side::Down, &all), None, "머리줄 쪽은 가장자리");
+        assert_eq!(w.neighbor(&nav, WinName::TREE, Side::Right, &all, &tab), Some(WinName::TRANSCRIPT), "최근에 있던 창");
+        assert_eq!(w.neighbor(&nav, WinName::TREE, Side::Right, &|n| all(n) && n != WinName::TRANSCRIPT, &tab), Some(WinName::INPUT), "닫힌 창은 빼고");
+        assert_eq!(w.neighbor(&nav, WinName::INPUT, Side::Down, &all, &tab), None, "머리줄 쪽은 가장자리");
+    }
+
+    #[test]
+    fn intern_keeps_builtin_names_and_one_copy_per_name() {
+        assert_eq!(WinName::intern("tree"), WinName::TREE);
+        assert!(WinName::TREE.is_builtin());
+        let a = WinName::intern("panel");
+        let b = WinName::intern(&String::from("panel"));
+        assert_eq!(a, b);
+        assert!(std::ptr::eq(a.name(), b.name()), "같은 이름은 한 번만 남긴다");
+        assert!(!a.is_builtin() && !a.focusable() && a.tab().is_none());
+        assert_eq!(a.name(), "panel");
     }
 }

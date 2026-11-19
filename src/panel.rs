@@ -6,6 +6,8 @@
 //! 줄 번호는 모두 0부터다 (`porchr.buf.set_lines`의 `start`·`stop`은 nvim과 같고, 창 커서 줄도 같은 번호를 쓴다:
 //! `porchr.buf.get_data(b, porchr.win.get_cursor(w))`).
 
+use crate::input::TextInput;
+use crate::wins::{WinName, WinView};
 use mlua::RegistryKey;
 use ratatui::style::Style;
 use std::collections::BTreeMap;
@@ -42,10 +44,184 @@ pub struct Buf {
     pub lines: Vec<PLine>,
 }
 
+/// 창 커서: 엔진이 줄 커서를 갖고 `win.cursor_*` 동작이 옮긴다 / 플러그인이 갖는다(`set_cursor`·`reveal`) / 없다
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorMode {
+    Engine,
+    Plugin,
+    None,
+}
+
+/// 테두리: 없음, 한 줄, 둥근, 굵은, 여덟 글자 (nvim 차례: 왼쪽 위·위·오른쪽 위·오른쪽·오른쪽 아래·아래·왼쪽 아래·왼쪽)
+#[derive(Debug, Clone, PartialEq)]
+pub enum Border {
+    None,
+    Single,
+    Rounded,
+    Thick,
+    Custom([&'static str; 8]),
+}
+
+/// 떠 있는 창의 폭·높이: 칸 수, 화면(기준 창)의 %, 줄 수(높이만)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Dim {
+    Cells(u16),
+    Pct(u16),
+    Content,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Anchor {
+    NW,
+    NE,
+    SW,
+    SE,
+    Center,
+}
+
+/// 떠 있는 창의 자리 기준: 화면, 터미널 커서, 이름 붙은 창
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Relative {
+    Screen,
+    Cursor,
+    Win(WinName),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Float {
+    pub relative: Relative,
+    pub row: i32,
+    pub col: i32,
+    pub width: Dim,
+    pub height: Dim,
+    /// 높이 `"content"`의 상한
+    pub max_height: Option<u16>,
+    pub anchor: Anchor,
+    /// 클수록 위 (같으면 늦게 연 것이 위)
+    pub zindex: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TitlePos {
+    Left,
+    Center,
+    Right,
+}
+
+/// 창 설정 (`porchr.win.open`·`set_config`의 칸). 테두리·제목·여백·이름표 바꾸기는 모든 창의 설정이다 (A4)
+#[derive(Debug, Clone)]
+pub struct WinCfg {
+    /// None이면 붙은 창 (자리는 배치가 정한다)
+    pub float: Option<Float>,
+    pub border: Border,
+    pub title: Vec<Chunk>,
+    pub title_pos: TitlePos,
+    pub footer: Vec<Chunk>,
+    pub footer_pos: TitlePos,
+    /// 위 오른쪽 아래 왼쪽
+    pub padding: [u16; 4],
+    /// 이 창 안에서 이름표 바꾸기 (nvim winhighlight): (원래 이름, 쓸 이름)
+    pub winhl: Vec<(String, String)>,
+    pub cursor: CursorMode,
+    /// 커서 줄을 `CursorLine`으로 칠한다 (줄 끝까지)
+    pub cursorline: bool,
+    pub wrap: bool,
+    pub scrolloff: u16,
+    pub focusable: bool,
+    /// 포커스가 있으면 이 창 키맵·글 받는 줄 밖의 키를 삼킨다 (고르기 창)
+    pub modal: bool,
+    /// Tab 차례 (작은 것 먼저, None이면 Tab이 들르지 않는다)
+    pub tab: Option<u16>,
+}
+
+impl Default for WinCfg {
+    fn default() -> Self {
+        WinCfg {
+            float: None,
+            border: Border::None,
+            title: vec![],
+            title_pos: TitlePos::Left,
+            footer: vec![],
+            footer_pos: TitlePos::Left,
+            padding: [0; 4],
+            winhl: vec![],
+            cursor: CursorMode::Engine,
+            cursorline: false,
+            wrap: false,
+            scrolloff: 0,
+            focusable: true,
+            modal: false,
+            tab: None,
+        }
+    }
+}
+
+impl WinCfg {
+    /// 테두리 두께 (한쪽)
+    pub fn border_cells(&self) -> u16 {
+        if self.border == Border::None {
+            0
+        } else {
+            1
+        }
+    }
+
+    /// 글 칸 밖의 세로 칸 (테두리 + 위·아래 여백)
+    pub fn frame_v(&self) -> u16 {
+        2 * self.border_cells() + self.padding[0] + self.padding[2]
+    }
+
+    /// 글 칸 밖의 가로 칸 (테두리 + 오른쪽·왼쪽 여백)
+    pub fn frame_h(&self) -> u16 {
+        2 * self.border_cells() + self.padding[1] + self.padding[3]
+    }
+}
+
+/// 글 받는 줄 (거르기·이름·글 칸을 하나로, 2-6). 키는 엔진이 받는다: 글자(한글 조합 그대로), 지우기, 커서, 붙여넣기
+pub struct Prompt {
+    pub input: TextInput,
+    pub prefix: Vec<Chunk>,
+    /// 창의 아래 줄이면 true (기본은 위 줄)
+    pub bottom: bool,
+    /// Alt·Shift+Enter로 줄바꿈
+    pub multiline: bool,
+    pub on_change: Option<RegistryKey>,
+    pub on_submit: Option<RegistryKey>,
+}
+
+impl Prompt {
+    /// 창 안에서 차지하는 줄 수 (여러 줄이면 글 줄 수, 창 높이의 반까지)
+    pub fn rows(&self, inner_h: u16) -> u16 {
+        if inner_h == 0 {
+            return 0;
+        }
+        let n = if self.multiline { self.input.text().split('\n').count() as u16 } else { 1 };
+        n.clamp(1, (inner_h / 2).max(1))
+    }
+}
+
+pub struct PWin {
+    pub id: u32,
+    pub name: WinName,
+    pub buf: u32,
+    pub cfg: WinCfg,
+    /// 커서 줄 (0부터)
+    pub cursor: usize,
+    pub hidden: bool,
+    pub prompt: Option<Prompt>,
+    /// 마지막으로 푼 글 칸의 크기와 맨 위 줄 (`porchr.win.get_view`)
+    pub view: WinView,
+    /// 플러그인이 놓은 터미널 커서 (글 칸 안의 줄, 칸)
+    pub term_cursor: Option<(u16, u16)>,
+}
+
 #[derive(Default)]
 pub struct Panels {
     bufs: BTreeMap<u32, Buf>,
     next_buf: u32,
+    /// 열린 창 (연 차례: 같은 z 차례면 늦게 연 것이 위)
+    wins: Vec<PWin>,
+    next_win: u32,
     /// 지금 읽는 플러그인 (차례 번호)
     pub loading: Option<usize>,
 }
@@ -79,6 +255,120 @@ impl Panels {
         let (s, e) = span(b.lines.len(), start, stop)?;
         Ok(b.lines[s..e].iter().map(PLine::text).collect())
     }
+}
+
+impl Panels {
+    /// 창을 연다. 이름은 하나뿐이어야 하고 엔진·내장 부품 창 이름은 쓸 수 없다
+    pub fn win_open(&mut self, name: &str, buf: u32, cfg: WinCfg, prompt: Option<Prompt>) -> Result<u32, String> {
+        if name.is_empty() {
+            return Err(t!("panel.win_needs_name").into_owned());
+        }
+        let n = WinName::intern(name);
+        if n.is_builtin() {
+            return Err(t!("panel.win_builtin_name", name = name).into_owned());
+        }
+        if self.win(n).is_some() {
+            return Err(t!("panel.win_name_taken", name = name).into_owned());
+        }
+        if !self.bufs.contains_key(&buf) {
+            return Err(no_buf(buf));
+        }
+        self.next_win += 1;
+        self.wins.push(PWin { id: self.next_win, name: n, buf, cfg, cursor: 0, hidden: false, prompt, view: WinView::default(), term_cursor: None });
+        Ok(self.next_win)
+    }
+
+    pub fn win(&self, n: WinName) -> Option<&PWin> {
+        self.wins.iter().find(|w| w.name == n)
+    }
+
+    pub fn win_mut(&mut self, n: WinName) -> Option<&mut PWin> {
+        self.wins.iter_mut().find(|w| w.name == n)
+    }
+
+    pub fn win_by_id(&self, id: u32) -> Option<&PWin> {
+        self.wins.iter().find(|w| w.id == id)
+    }
+
+    /// 창을 닫는다. 닫은 창 이름
+    pub fn win_close(&mut self, n: WinName) -> Option<WinName> {
+        let i = self.wins.iter().position(|w| w.name == n)?;
+        Some(self.wins.remove(i).name)
+    }
+
+    /// 열린 창 모두 (연 차례)
+    pub fn wins(&self) -> &[PWin] {
+        &self.wins
+    }
+
+    /// 포커스를 받을 수 있나 (열렸고 숨지 않았고 focusable)
+    pub fn focus_ok(&self, n: WinName) -> bool {
+        self.win(n).is_some_and(|w| !w.hidden && w.cfg.focusable)
+    }
+
+    pub fn tab(&self, n: WinName) -> Option<u16> {
+        self.win(n).and_then(|w| w.cfg.tab)
+    }
+
+    /// 창 버퍼의 줄 수 (버퍼가 지워졌으면 0)
+    pub fn line_count(&self, n: WinName) -> usize {
+        self.win(n).and_then(|w| self.bufs.get(&w.buf)).map(|b| b.lines.len()).unwrap_or(0)
+    }
+
+    /// 창 버퍼의 줄 (버퍼가 지워졌으면 빈 것)
+    pub fn lines_of(&self, w: &PWin) -> &[PLine] {
+        self.bufs.get(&w.buf).map(|b| b.lines.as_slice()).unwrap_or(&[])
+    }
+
+    /// 커서를 그 줄로 (줄 수 안으로), 보이는 곳을 따라 옮긴다 (scrolloff)
+    pub fn set_cursor(&mut self, n: WinName, row: usize) {
+        let count = self.line_count(n);
+        if let Some(w) = self.win_mut(n) {
+            w.cursor = row.min(count.saturating_sub(1));
+            follow_cursor(w);
+        }
+    }
+
+    /// 이 줄들이 보이게 스크롤한다 (플러그인 커서: 항목이 여러 줄)
+    pub fn reveal(&mut self, n: WinName, first: usize, last: usize) {
+        if let Some(w) = self.win_mut(n) {
+            let h = w.view.height.max(1);
+            let (first, last) = (first.min(last), first.max(last));
+            if first < w.view.top {
+                w.view.top = first;
+            } else if last >= w.view.top + h {
+                w.view.top = (last + 1 - h).min(first);
+            }
+        }
+    }
+}
+
+/// 커서 줄이 scrolloff를 두고 보이게 맨 위 줄을 옮긴다 (창 높이를 모르면 그대로)
+pub fn follow_cursor(w: &mut PWin) {
+    let h = w.view.height;
+    if h == 0 {
+        return;
+    }
+    let so = (w.cfg.scrolloff as usize).min(h.saturating_sub(1) / 2);
+    if w.cursor < w.view.top + so {
+        w.view.top = w.cursor.saturating_sub(so);
+    } else if w.cursor + so >= w.view.top + h {
+        w.view.top = w.cursor + so + 1 - h;
+    }
+}
+
+/// 테두리 글자처럼 `&'static str`이 있어야 하는 짧은 글: 같은 글은 한 번만 남긴다 (ratatui 테두리 모음)
+pub fn static_str(s: &str) -> &'static str {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static SET: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+    let mut set = SET.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(x) = set.get(s) {
+        return x;
+    }
+    let leaked: &'static str = Box::leak(s.to_string().into_boxed_str());
+    set.insert(leaked);
+    leaked
 }
 
 fn no_buf(id: u32) -> String {
@@ -152,6 +442,34 @@ mod tests {
         p.set_lines(b, 0, -1, vec![]).unwrap();
         assert_eq!(p.buf(b).unwrap().lines.len(), 0);
         assert!(p.buf_delete(b) && p.buf(b).is_none());
+    }
+
+    #[test]
+    fn windows_have_one_name_and_follow_the_cursor() {
+        let mut p = Panels::default();
+        let b = p.buf_create();
+        p.set_lines(b, 0, -1, lines(&["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"])).unwrap();
+        let id = p.win_open("side", b, WinCfg::default(), None).unwrap();
+        assert!(p.win_open("side", b, WinCfg::default(), None).is_err(), "같은 이름");
+        assert!(p.win_open("tree", b, WinCfg::default(), None).is_err(), "내장 창 이름");
+        assert!(p.win_open("", b, WinCfg::default(), None).is_err(), "이름 없음");
+        assert!(p.win_open("x", 99, WinCfg::default(), None).is_err(), "없는 버퍼");
+        let n = WinName::intern("side");
+        assert_eq!(p.win_by_id(id).map(|w| w.name), Some(n));
+        assert!(p.focus_ok(n));
+        p.win_mut(n).unwrap().view = WinView { width: 10, height: 4, top: 0 };
+        p.set_cursor(n, 6);
+        assert_eq!(p.win(n).unwrap().view.top, 3, "커서가 보이게");
+        p.set_cursor(n, 99);
+        assert_eq!(p.win(n).unwrap().cursor, 9, "줄 수 안으로");
+        p.reveal(n, 0, 1);
+        assert_eq!(p.win(n).unwrap().view.top, 0);
+        p.reveal(n, 7, 9);
+        assert_eq!(p.win(n).unwrap().view.top, 6);
+        p.win_mut(n).unwrap().hidden = true;
+        assert!(!p.focus_ok(n));
+        assert_eq!(p.win_close(n), Some(n));
+        assert!(p.win(n).is_none() && p.win_close(n).is_none());
     }
 
     #[test]

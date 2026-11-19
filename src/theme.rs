@@ -222,6 +222,8 @@ groups! {
     WinBorder = link(Hl::Accent);
     /// 포커스가 없는 창의 테두리
     WinBorderNC = link(Hl::Dim);
+    /// 플러그인 Lua 창의 커서 줄 (`cursorline = true`, 플러그인 API 3). 줄 끝까지 칠한다. 트리 커서 줄과 같은 색
+    CursorLine = link(Hl::TreeCursorLine);
 
     // ── 답 창 ──
     AskBorder = link(Hl::Attention);

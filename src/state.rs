@@ -1295,8 +1295,64 @@ impl UiState {
     /// 답 창에서 Esc로 입력창에 온 뒤 Tab 한 번에 돌아간다 (에이전트 줄의 "Tab 답 창으로", 로드맵 6-3 T7)
     fn focus_order(&self) -> Vec<WinName> {
         let mut v: Vec<(u16, WinName)> = crate::wins::BUILTIN.iter().filter_map(|b| b.tab.map(|t| (t, b.name))).filter(|(_, w)| self.usable(*w) == *w).collect();
-        v.sort();
+        // 플러그인의 Lua 창은 `tab`을 준 것만 (같은 차례면 내장 창이 먼저)
+        v.extend(self.panels.borrow().wins().iter().filter(|w| !w.hidden && w.cfg.focusable).filter_map(|w| w.cfg.tab.map(|t| (t, w.name))));
+        v.sort_by_key(|(t, w)| (*t, !w.is_builtin()));
         v.into_iter().map(|(_, w)| w).collect()
+    }
+
+    /// 포커스를 받는 창인가 (내장 창은 Tab 차례가 있는 창, Lua 창은 열렸고 숨지 않았고 `focusable`)
+    pub(crate) fn win_focusable(&self, w: WinName) -> bool {
+        if w.is_builtin() {
+            w.focusable()
+        } else {
+            self.panels.borrow().focus_ok(w)
+        }
+    }
+
+    /// 창의 Tab 차례 (Lua 창은 플러그인이 정한다)
+    pub(crate) fn win_tab(&self, w: WinName) -> Option<u16> {
+        if w.is_builtin() {
+            w.tab()
+        } else {
+            self.panels.borrow().tab(w)
+        }
+    }
+
+    /// Lua 창이 닫히거나 숨었다 (`porchr.win.close`·`hide`): 그 창에 포커스가 있었으면 그 앞에 있던 창으로 (포커스 쌓기, 2-3)
+    pub fn window_gone(&mut self, w: WinName) {
+        if self.focus != w {
+            return;
+        }
+        let back = self.wins.recent_first().find(|x| *x != w && self.usable(*x) == *x && self.win_focusable(*x)).unwrap_or_else(|| self.usable(WinName::INPUT));
+        self.set_focus(back);
+    }
+
+    /// 포커스가 있는 Lua 창의 엔진 커서를 옮긴다 (`win.cursor_*`, `cursor = "engine"`인 창만)
+    fn panel_cursor(&mut self, a: Action, count: Option<usize>) {
+        let f = self.focus;
+        let mut p = self.panels.borrow_mut();
+        let Some(w) = p.win(f).filter(|w| w.cfg.cursor == crate::panel::CursorMode::Engine) else { return };
+        let (cur, h) = (w.cursor, w.view.height.max(1));
+        let last = p.line_count(f).saturating_sub(1);
+        let n = count.unwrap_or(1).max(1);
+        let to = match a {
+            Action::WinCursorDown => cur.saturating_add(n),
+            Action::WinCursorUp => cur.saturating_sub(n),
+            Action::WinCursorFirst | Action::WinCursorLast if count.is_some() => n - 1,
+            Action::WinCursorFirst => 0,
+            Action::WinCursorLast => last,
+            Action::WinCursorHalfDown | Action::WinCursorHalfUp => {
+                // 반 화면: 보이는 곳과 커서를 같이 (vim Ctrl+d·Ctrl+u, 트리와 같다)
+                let half = (h / 2).max(1);
+                if let Some(w) = p.win_mut(f) {
+                    w.view.top = if a == Action::WinCursorHalfDown { (w.view.top + half).min(last.saturating_sub(h - 1)) } else { w.view.top.saturating_sub(half) };
+                }
+                if a == Action::WinCursorHalfDown { cur.saturating_add(half) } else { cur.saturating_sub(half) }
+            }
+            _ => cur,
+        };
+        p.set_cursor(f, to);
     }
 
     /// 돌아가려는 창이 지금 없으면 대화 창 (트리를 닫았거나, 입력창을 껐거나, 답 창이 없어졌을 때)
@@ -1306,6 +1362,8 @@ impl UiState {
             WinName::BOARD if !self.board_pane.open => WinName::TRANSCRIPT,
             WinName::INPUT if !self.input_shown => WinName::TRANSCRIPT,
             WinName::PERMISSION if self.transcript.pending.is_empty() => WinName::TRANSCRIPT,
+            // 플러그인의 Lua 창: 닫혔거나 숨었거나 포커스를 받지 않으면
+            f if !f.is_builtin() && !self.panels.borrow().focus_ok(f) => WinName::TRANSCRIPT,
             f => f,
         }
     }
@@ -1558,7 +1616,11 @@ impl UiState {
         };
         self.wins.note_focus(self.focus);
         let nav = crate::view::nav_layout(self);
-        match self.wins.neighbor(&nav, self.focus, side, &|w| self.usable(w) == w) {
+        // 떠 있는 Lua 창은 배치에 없다: 그 앞에 있던 배치 안 창에서 옮긴다
+        let from = if nav.iter().any(|(n, _)| *n == self.focus) { self.focus } else { self.wins.recent_first().find(|n| nav.iter().any(|(x, _)| x == n)).unwrap_or(self.focus) };
+        let open = |w: WinName| self.usable(w) == w && self.win_focusable(w);
+        let tab = |w: WinName| self.win_tab(w);
+        match self.wins.neighbor(&nav, from, side, &open, &tab) {
             Some(WinName::PERMISSION) => {
                 // 답 창에서 나가면 돌아갈 창 (Esc). 곁 창(트리·보드)에서 들어오면 그 앞의 것을 그대로 둔다 (곁 창을 나가는 길이었다)
                 if !matches!(self.focus, WinName::TREE | WinName::BOARD) {
@@ -1963,6 +2025,7 @@ impl UiState {
                     self.tree.open = false;
                 }
             }
+            Action::WinCursorDown | Action::WinCursorUp | Action::WinCursorFirst | Action::WinCursorLast | Action::WinCursorHalfDown | Action::WinCursorHalfUp => self.panel_cursor(a, count),
             // 트리 안 동작은 트리에 있을 때만 (다른 창에서 tree.down 등을 불러도 커서가 몰래 움직이지 않게)
             Action::TreeDown
             | Action::TreeUp
@@ -2192,6 +2255,40 @@ mod tests {
         s.ask_settle = Duration::ZERO;
         s
     }
+    /// 플러그인의 Lua 창 포커스 (로드맵 UP-2a2): Tab 차례에 `tab`을 준 창이 들어가고, 닫히거나 숨으면 그 앞에 있던 창으로,
+    /// 닫힌 창·숨은 창·focusable = false인 창은 쓸 수 없다 (대화 창으로). 세션을 바꿔도 저장소는 같다
+    #[test]
+    fn lua_window_focus_tab_order_and_focus_stack() {
+        let mut s = fresh();
+        let side = WinName::intern("side");
+        let note = WinName::intern("note");
+        {
+            let mut p = s.panels.borrow_mut();
+            let b = p.buf_create();
+            p.win_open("side", b, crate::panel::WinCfg { tab: Some(6), ..Default::default() }, None).unwrap();
+            p.win_open("note", b, crate::panel::WinCfg { focusable: false, ..Default::default() }, None).unwrap();
+        }
+        assert_eq!(s.usable(side), side);
+        assert_eq!(s.usable(note), WinName::TRANSCRIPT, "포커스를 받지 않는 창");
+        assert_eq!(s.focus_order(), vec![WinName::INPUT, WinName::TRANSCRIPT, side]);
+        s.set_focus(WinName::TRANSCRIPT);
+        s.handle(Action::FocusNext);
+        assert_eq!(s.focus, side, "Tab 차례: 대화 창 다음 side");
+        s.panels.borrow_mut().win_mut(side).unwrap().hidden = true;
+        s.window_gone(side);
+        assert_eq!(s.focus, WinName::TRANSCRIPT, "숨으면 그 앞에 있던 창으로");
+        assert_eq!(s.usable(side), WinName::TRANSCRIPT);
+        s.panels.borrow_mut().win_mut(side).unwrap().hidden = false;
+        s.set_focus(WinName::INPUT);
+        s.set_focus(side);
+        s.panels.borrow_mut().win_close(side);
+        s.window_gone(side);
+        assert_eq!(s.focus, WinName::INPUT, "닫히면 그 앞에 있던 창으로");
+        let info = crate::sessions::tests::info("t", porchr_proto::SessionState::Idle, 1, 1);
+        let next = s.for_session(&info);
+        assert!(std::rc::Rc::ptr_eq(&next.panels, &s.panels), "세션을 바꿔도 같은 저장소");
+    }
+
     /// 세션을 바꾸면 대화 창·입력창의 맨 위 줄은 새 세션 것으로 (검토 R4: 창 저장소는 넘기지만 맨 위 줄은 앞 세션 글의 자리다)
     #[test]
     fn session_switch_resets_transcript_and_input_tops() {

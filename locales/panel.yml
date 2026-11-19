@@ -15,3 +15,27 @@ panel.bad_chunk:
 panel.bad_color:
   en: "%{key}: %{error}"
   ko: "%{key}: %{error}"
+panel.no_win:
+  en: "No window %{win}"
+  ko: "창 %{win}이 없다"
+panel.win_needs_name:
+  en: "A window needs a name (name = \"…\")"
+  ko: "창에는 이름이 있어야 한다 (name = \"…\")"
+panel.win_builtin_name:
+  en: "\"%{name}\" is a built-in window name"
+  ko: "\"%{name}\"는 엔진·내장 창 이름이다"
+panel.win_name_taken:
+  en: "A window named \"%{name}\" is already open"
+  ko: "\"%{name}\" 창이 이미 열려 있다"
+panel.bad_size:
+  en: "%{key}: cells, \"N%\" or \"content\" (height only): got %{value}"
+  ko: "%{key}: 칸 수, \"N%\", \"content\"(높이만)이다: %{value}를 받았다"
+panel.bad_value:
+  en: "%{key}: unknown value %{value}"
+  ko: "%{key}: 모르는 값 %{value}"
+panel.bad_border:
+  en: "border: a table of 8 characters (top-left, top, top-right, right, bottom-right, bottom, bottom-left, left)"
+  ko: "border: 글자 여덟의 표다 (왼쪽 위, 위, 오른쪽 위, 오른쪽, 오른쪽 아래, 아래, 왼쪽 아래, 왼쪽)"
+panel.bad_padding:
+  en: "padding: a number or a table of 1, 2 or 4 numbers (top right bottom left)"
+  ko: "padding: 수 하나나 수 1·2·4개의 표다 (위 오른쪽 아래 왼쪽)"
