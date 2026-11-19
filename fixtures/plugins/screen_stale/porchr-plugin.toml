@@ -1,0 +1,7 @@
+# 시험 플러그인 (화면 시험 "확인 창·알림 창 플러그인 오류", 단위 시험): 확인 창 이름(confirm)의 Lua 창을 열어 두고 확인 창을 맡지 않는다,
+# 알림을 받는 함수는 늘 오류
+name = "screen_stale"
+version = "0.0.0"
+api = 3
+kind = "screen"
+entry = "init.lua"

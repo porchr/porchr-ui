@@ -2944,5 +2944,81 @@ printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 pass "답 창 플러그인 오류: 요청을 맡지 않은 permission 창 위에 엔진 최소판 답 고르기"
 
+# --- 확인 창·알림 창은 화면 플러그인 (로드맵 UP-6a2, ADR-0039): 엔진 동작이 여는 확인 창(세션 지우기·보드 항목·칸 지우기·흐름 넘기기·
+#     이어받기 충돌)은 화면 묶음 porchr-code의 confirm 플러그인이 porchr.confirm()을 읽어 그리고 porchr.confirm.claim으로 맡는다, 알림 창은
+#     notify 플러그인이 porchr.notify.claim으로 (위 장면들이 그것을 본다: 글·색 그대로). 그것을 끄거나 --no-plugins면 엔진 최소판:
+#     확인 창은 같은 글·키를 색 없이 가운데에, 알림은 창 없이 맨 아래 줄 끝에 (최소판이면 상태 줄 끝) ---
+printf "$KO" > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+CN_ESC=$'\e'
+# 그 글이 든 화면 줄에 글자색(SGR 30~37·38·90~97)이 있나, 맨 아래 줄
+# (글 줄은 꾸밈 없는 화면에서 찾는다: 테두리와 제목 사이에 꾸밈 바이트가 끼어도)
+cn_colored() { local n; n="$(line_of "$1")"; [ -n "$n" ] && "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | sed -n "${n}p" | grep -qE "${CN_ESC}\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]"; }
+last_row() { screen | tail -1; }
+# 읽는 동안의 알림은 버린다 (화면이 없다): 키로 낸다
+printf 'porchr.keymap.set("normal", "<C-x>", function() porchr.notify("시험 주의 알림", "warn") end)\n' > "$TMP/init.lua"
+SCF="$("$BIN" new --cwd "$SANDBOX")"
+SCK="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SCF" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+keys C-x; wait_for "시험 주의 알림" || fail "init.lua 키의 알림 (notify 플러그인의 알림 창)"
+cn_colored "┌ 주의 " || fail "notify 플러그인의 알림 창: 주의는 테두리 색과 제목 (terminal 테마 NotifyWarn)"
+last_row | grep -q "시험 주의 알림" && fail "알림 창 플러그인이 있으면 맨 아래 줄에 알리지 않는다"
+keys Space; text "bd"; wait_for "세션 1개 지우기" || fail "Space bd로 지우기 확인 창 (confirm 플러그인)"
+cn_colored "세션 1개 지우기" || fail "confirm 플러그인의 확인 창 테두리는 테마 색 (ConfirmBorder)"
+has "y·Enter 지우기 · n·Esc 그만두기" || fail "확인 창 안내 줄"
+text "n"; sleep 0.3
+has "세션 1개 지우기" && fail "n으로 그만둔다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO"'[ui]\ndisable = ["porchr-code.confirm", "porchr-code.notify"]\n' > "$PORCHR_CONFIG"
+ui "$SCF" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+keys C-x; wait_for "시험 주의 알림" || fail "알림 창 플러그인을 끄면 엔진이 알린다"
+has "┌ 주의 " && fail "엔진 최소판 알림은 창이 아니다"
+last_row | grep -q "주의: 시험 주의 알림" || fail "최소판 알림은 맨 아래 줄 끝에 수준과 같이"
+keys Space; text "bd"; wait_for "세션 1개 지우기" || fail "confirm 플러그인을 끄면 엔진 최소판 확인 창"
+cn_colored "세션 1개 지우기" && fail "최소판 확인 창은 색이 없다 (제목)"
+cn_colored "y·Enter 지우기" && fail "최소판 확인 창은 색이 없다 (안내 줄)"
+has "돌던 에이전트는 멈추고" || fail "최소판도 같은 글"
+text "y"; wait_for "세션 1개를 휴지통으로 옮겼다" || fail "최소판 확인 창에서 y로 지운다"
+[ -d "$PORCHR_STATE_DIR/trash/$SCF" ] || fail "휴지통에 옮겨야 한다"
+last_row | grep -q "휴지통으로 옮겼다" || fail "그 알림도 맨 아래 줄 끝에"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+ui "$SCK" --no-plugins
+keys C-p; wait_for "기본 화면 플러그인" || fail "--no-plugins에서도 알린다"
+last_row | grep -qE "${HDR_RE}.*기본 화면 플러그인" || fail "--no-plugins(최소판)면 알림은 상태 줄 끝에"
+has "┌ 정보" && fail "최소판 알림은 창이 아니다"
+keys C-q; wait_for "\[ui 끝남\]"
+rm "$TMP/init.lua"
+"$BIN" stop > /dev/null
+pass "확인 창·알림 창: porchr-code confirm·notify 플러그인(테마 색), 끄거나 --no-plugins면 엔진 최소판(확인 창은 색 없이 같은 글·키, 알림은 맨 아래 줄 끝)"
+
+# --- 확인 창·알림 창 플러그인 오류 (로드맵 UP-6a2, ADR-0039): 확인 창 이름(confirm)의 Lua 창을 연 시험 플러그인(fixtures/plugins/screen_stale)이
+#     확인 창을 맡지 않으면 엔진이 최소판 확인 창을 띄우고 그 창은 그리지 않는다 (옛 글이 지금 확인 창처럼 보이지 않게). 알림을 받는 함수가
+#     오류면 맡지 않은 알림(그 오류 알림도)을 엔진이 맨 아래 줄 끝에 보이고, 오류가 오류를 낳으며 멈추지 않는다 ---
+printf "$KO"'[ui]\ndisable = ["porchr-code.confirm", "porchr-code.notify"]\n' > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+SSTALE="$UI_ROOT/fixtures/plugins/screen_stale"
+SCS="$("$BIN" new --cwd "$SANDBOX")"
+SCT="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SCS" --plugin "'$NVIM'" --plugin "'$SSTALE'"
+wait_for "STALE 옛 확인 창" || fail "시험 플러그인이 확인 창 이름(confirm)의 Lua 창을 연다"
+keys Space; text "bd"; wait_for "세션 1개 지우기" || fail "맡은 창이 없으면 엔진 최소판 확인 창"
+has "STALE" && fail "확인 창이 떠 있는 동안 맡지 않은 confirm 창은 그리지 않는다"
+text "n"; wait_for "STALE 옛 확인 창 (시험 플러그인) · 없음" || fail "그만두면 최소판이 사라지고 플러그인 창이 다시 보인다"
+keys Space; text "bd"; wait_for "세션 1개 지우기"
+text "y"; wait_for "세션 1개를 휴지통으로 옮겼다" || fail "최소판에서 y로 지운다 (알림은 맨 아래 줄)"
+last_row | grep -q "휴지통으로 옮겼다" || fail "알림을 받는 함수가 오류면 그 알림은 맨 아래 줄 끝에"
+[ -d "$PORCHR_STATE_DIR/trash/$SCS" ] || fail "휴지통에 옮겨야 한다"
+wait_for "일부러 알림 창 오류" || fail "알림을 받는 함수의 오류도 알린다"
+sleep 1
+keys Space; text "bd"; wait_for "세션 1개 지우기" || fail "오류가 오류를 낳으며 멈추지 않는다 (키를 받는다)"
+text "n"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+pass "확인 창·알림 창 플러그인 오류: 맡지 않은 confirm 창 대신 엔진 최소판 확인 창, 오류 난 알림 함수 대신 맨 아래 줄 끝"
+
 UI_TMUX_PASSED=1
 echo "PASS"
