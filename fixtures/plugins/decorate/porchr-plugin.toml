@@ -1,0 +1,6 @@
+# 시험 플러그인 (화면 시험 "대화 창 꾸미기 고리", 단위 시험): porchr.transcript.decorate의 네 종류를 모두 놓는다
+name = "decorate"
+version = "0.0.0"
+api = 3
+kind = "screen"
+entry = "init.lua"
