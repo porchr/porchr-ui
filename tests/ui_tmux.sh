@@ -1191,7 +1191,7 @@ printf "$KO"'[ui]\ntheme = "catppuccin-latte"\n' > "$PORCHR_CONFIG"
 ui "$SIDB" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (테마 출처)"
 keys Space; text "uC"; wait_for "테마 고르기 (3개)" || fail "Space uC로 테마 고르기 창 (테마 출처)"
-has "플러그인 porchr-code.theme" || fail "테마는 화면 묶음의 theme 플러그인에서 온다"
+has "플러그인 porchr-code" || fail "테마는 화면 묶음의 theme 플러그인에서 온다 (출처 칸)"
 keys Escape
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 ui "$SIDB" --no-plugins

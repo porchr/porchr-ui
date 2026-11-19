@@ -63,9 +63,9 @@ main.closed:
 main.theme_setting_failed:
   en: "Couldn't read the theme setting: %{error}"
   ko: "테마 설정을 읽지 못했다: %{error}"
-main.icons_bad_value:
-  en: "porchr.opt.icons must be nerd or plain: %{value}"
-  ko: "porchr.opt.icons는 nerd나 plain이다: %{value}"
+main.icons_missing:
+  en: "No icon set named %{name}, using plain"
+  ko: "아이콘 세트 %{name}이(가) 없어서 plain으로 돈다"
 main.icons_setting_failed:
   en: "Couldn't read the icons setting, using plain: %{error}"
   ko: "아이콘 설정을 읽지 못해 plain으로 돈다: %{error}"

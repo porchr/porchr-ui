@@ -1,4 +1,4 @@
-//! 플러그인 API 3의 모양 쪽 Lua 함수 (로드맵 UP-2b, ADR-0039): 이름표 `porchr.hl`, 테마 `porchr.theme`. 이름표는 theme.rs가 갖는다
+//! 플러그인 API 3의 모양 쪽 Lua 함수 (로드맵 UP-2b, ADR-0039): 이름표 `porchr.hl`, 테마 `porchr.theme`, 아이콘 세트 `porchr.icons`. 이름표는 theme.rs가 갖는다
 //! (스레드마다 하나, 그릴 때 테마와 같이 푼다). 읽는 동안 정한 이름표는 그 플러그인이 고장 나면 되돌린다 (plugin.rs `load_each`).
 
 use crate::panel::Panels;
@@ -112,6 +112,18 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
         )?;
     }
     porchr.set("theme", theme)?;
+
+    // 아이콘 세트 (2-11): set(name, { 아이콘 이름 = 글리프, … }): 세트를 정의한다 (같은 이름이면 더한다). 쓰는 세트는 [ui] icons >
+    // porchr.opt.icons > plain (porchr-ui가 플러그인을 다 읽은 뒤 고른다). 이름은 icons.rs (SessionIdle … , ToolKindRead … ToolKindOther)
+    let icons = lua.create_table()?;
+    icons.set(
+        "set",
+        lua.create_function(|_, (name, glyphs): (String, Table)| {
+            let list = glyphs.pairs::<String, String>().collect::<mlua::Result<Vec<_>>>()?;
+            crate::icons::define(&name, list).map_err(rt)
+        })?,
+    )?;
+    porchr.set("icons", icons)?;
     Ok(())
 }
 
@@ -153,6 +165,33 @@ mod tests {
             assert!(lua.load(bad).exec().is_err(), "{bad}");
         }
         crate::theme::reset_plugin_hls();
+    }
+
+    /// porchr-code theme 플러그인의 nerd 세트는 porchr-ui 안에 있던 때(UP-2b 전 main)의 nerd 표와 같다 (`fixtures/icons-snapshot.tsv`)
+    #[test]
+    fn code_theme_plugin_defines_the_old_nerd_set() {
+        let lua = lua();
+        let p: Table = lua.globals().get("porchr").unwrap();
+        p.set("opt", lua.create_table().unwrap()).unwrap();
+        let init = crate::theme::code_theme_dir().parent().unwrap().join("init.lua");
+        lua.load(std::fs::read_to_string(&init).unwrap()).exec().unwrap();
+        let opt: Table = p.get("opt").unwrap();
+        assert_eq!(opt.get::<String>("theme").unwrap(), "terminal", "기본 테마를 놓는다");
+        let snap = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/icons-snapshot.tsv")).unwrap();
+        for l in snap.lines() {
+            let f: Vec<&str> = l.split('\t').collect();
+            assert_eq!(crate::icons::glyph_in("nerd", f[0]), Some(f[2]), "{}", f[0]);
+        }
+        assert_eq!(snap.lines().count(), 44);
+    }
+
+    #[test]
+    fn icons_set_from_lua() {
+        let lua = lua();
+        lua.load(r#"porchr.icons.set("lua-set", { ToolDone = "d", ToolKindRead = "r" })"#).exec().unwrap();
+        assert_eq!(crate::icons::glyph_in("lua-set", "ToolDone"), Some("d"));
+        assert!(lua.load(r#"porchr.icons.set("lua-set", { Nope = "x" })"#).exec().is_err());
+        assert!(lua.load(r#"porchr.icons.set("lua-set", { Mail = "두칸" })"#).exec().is_err());
     }
 
     #[test]

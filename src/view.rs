@@ -4703,25 +4703,25 @@ mod tests {
         let scr = screen(&mut s, 120, 30);
         assert!(scr.contains("⑂ 다른 일") && scr.contains("⤷ 바깥 이름"), "세션 고르기 창\n{scr}");
         s.sessions.list[2].adopted_from.as_mut().unwrap().fork = true;
-        crate::icons::set_nerd(true);
+        crate::icons::use_test_nerd(true);
         let scr = screen(&mut s, 120, 30);
-        crate::icons::set_nerd(false);
+        crate::icons::use_test_nerd(false);
         assert!(scr.contains("\u{f402} 다른 일") && scr.contains("\u{f402} 바깥 이름"), "nerd: fork로 이어받기도 fork 아이콘\n{scr}");
         s.sessions.list[2].adopted_from.as_mut().unwrap().fork = false;
-        crate::icons::set_nerd(true);
+        crate::icons::use_test_nerd(true);
         let scr = screen(&mut s, 120, 30);
-        crate::icons::set_nerd(false);
+        crate::icons::use_test_nerd(false);
         assert!(scr.contains("\u{f02fa} 바깥 이름"), "nerd: 이어받기\n{scr}");
     }
 
     #[test]
     fn nerd_icons_replace_glyphs_and_keep_widths() {
-        crate::icons::set_nerd(true);
+        crate::icons::use_test_nerd(true);
         let mut s = state_with("permission", true);
         with_sessions(&mut s);
         s.handle(crate::keymap::Action::TreeToggle);
         let scr = screen(&mut s, 120, 30);
-        crate::icons::set_nerd(false);
+        crate::icons::use_test_nerd(false);
         assert!(scr.contains("\u{f0f3} Waiting for permission (1)"), "에이전트 줄의 답 대기\n{scr}");
         assert!(scr.contains("\u{f023} 권한 요청 · Write"), "권한 요청 블록\n{scr}");
         assert!(scr.contains("\u{f252} \u{f040} Write"), "도구 블록: 상태 + 종류(고치기)\n{scr}");

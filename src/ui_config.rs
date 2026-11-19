@@ -16,10 +16,10 @@
 //! notify_turn_end = true
 //! # 입력창: "show"(기본) / "hide". 숨겨도 `input.toggle`(porchr-nvim: Space ui)로 띄운다. `porchr ui --input`이 먼저다
 //! input = "show"
-//! # 테마: 내장 "terminal"(기본, 터미널 색), "catppuccin-mocha", "catppuccin-latte", 또는 themes/ 폴더의 테마 이름 (theme.rs).
-//! # 플러그인의 porchr.opt.theme보다 먼저다. theme.pick(porchr-nvim: Space uC)으로 미리 보며 고를 수 있다
+//! # 테마: 플러그인 폴더·사용자 themes/ 폴더의 테마 이름 (theme.rs). 화면 묶음 porchr-code가 "terminal"(기본, 터미널 색),
+//! # "catppuccin-mocha", "catppuccin-latte"를 갖는다. 플러그인의 porchr.opt.theme보다 먼저다. theme.pick(porchr-nvim: Space uC)으로 미리 보며 고를 수 있다
 //! theme = "terminal"
-//! # 아이콘: "plain"(기본) / "nerd"(Nerd Font가 깔린 터미널에서. 글꼴은 터미널이 정한다) (icons.rs)
+//! # 아이콘 세트: "plain"(기본, porchr-ui) / "nerd"(porchr-code가 정의한다. Nerd Font가 깔린 터미널에서, 글꼴은 터미널이 정한다) (icons.rs)
 //! icons = "plain"
 //! # 투명: true면 테마의 바탕색(Normal의 bg)을 칠하지 않는다 (기본 false). 창의 불투명도는 터미널이 정한다
 //! # (Ghostty background-opacity): 칠한 칸은 터미널이 투명하게 두지 않는다 (theme.rs)
@@ -111,12 +111,9 @@ pub fn theme(config: &Path) -> Result<Option<String>> {
     Ok(read(config)?.theme)
 }
 
-/// `[ui] icons`: nerd면 true (없으면 None)
-pub fn icons(config: &Path) -> Result<Option<bool>> {
-    match read(config)?.icons.as_deref() {
-        None => Ok(None),
-        Some(v) => crate::icons::parse(v).map(Some).ok_or_else(|| anyhow::anyhow!(t!("ui_config.bad_icons", value = v))),
-    }
+/// `[ui] icons`: 아이콘 세트 이름 (없으면 None. 세트가 있는지는 플러그인을 읽은 뒤에 본다)
+pub fn icons(config: &Path) -> Result<Option<String>> {
+    Ok(read(config)?.icons.filter(|v| !v.is_empty()))
 }
 
 /// `[ui] transparent` (없으면 false)
@@ -191,9 +188,12 @@ mod tests {
         assert!(input_shown(&f).is_err());
         assert_eq!(input_shown(&dir.join("없음.toml")).unwrap(), None);
         std::fs::write(&f, "[ui]\ntheme = \"catppuccin-latte\"\nicons = \"nerd\"\n").unwrap();
-        assert_eq!((theme(&f).unwrap().as_deref(), icons(&f).unwrap()), (Some("catppuccin-latte"), Some(true)));
-        std::fs::write(&f, "[ui]\nicons = \"emoji\"\n").unwrap();
-        assert!(icons(&f).is_err());
+        assert_eq!((theme(&f).unwrap().as_deref(), icons(&f).unwrap().as_deref()), (Some("catppuccin-latte"), Some("nerd")));
+        // 아이콘 세트 이름은 무엇이든 (플러그인이 정의한 세트: 있는지는 플러그인을 읽은 뒤에 본다)
+        std::fs::write(&f, "[ui]\nicons = \"emoji\"\ndisable = [\"porchr-code.theme\"]\n").unwrap();
+        assert_eq!(icons(&f).unwrap().as_deref(), Some("emoji"));
+        assert_eq!(disabled(&f).unwrap(), vec!["porchr-code.theme".to_string()]);
+        assert!(disabled(&dir.join("없음.toml")).unwrap().is_empty());
         assert_eq!((theme(&dir.join("없음.toml")).unwrap(), icons(&dir.join("없음.toml")).unwrap()), (None, None));
         use crate::hyperlink::Mode;
         for (v, want) in [("\"never\"", Some(Mode::Never)), ("\"always\"", Some(Mode::Always)), ("false", Some(Mode::Never)), ("true", Some(Mode::Always))] {

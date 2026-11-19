@@ -199,8 +199,11 @@ async fn main() -> Result<()> {
         app.state.pending_hit = Some(search_all::seq_hit(&sub.session_id, seq));
         app.state.check_pending_hit(sub.last_seq);
     }
-    let (catalog, theme_name, nerd) = look;
-    icons::set_nerd(nerd);
+    let (catalog, theme_name, icon_set) = look;
+    // 아이콘 세트: 플러그인이 정의한 것이나 plain. 없는 이름이면 알리고 plain
+    if !icons::set_active(&icon_set) {
+        notices.push(t!("main.icons_missing", name = icon_set).into_owned());
+    }
     app.state.themes = std::sync::Arc::new(catalog);
     // 테마가 없으면 엔진의 색 없는 기본 (ADR-0039). 없는 이름은 켤 때의 글 하나로 알린다 (set_theme도 알려서 두 번 뜨던 것)
     match theme_name {
@@ -285,14 +288,14 @@ async fn main() -> Result<()> {
     result
 }
 
-/// 쓸 수 있는 테마들과 처음 테마 이름(없으면 테마 없이), nerd 아이콘을 켤지. 알릴 것은 `notices`에 넣는다.
+/// 쓸 수 있는 테마들과 처음 테마 이름(없으면 테마 없이), 아이콘 세트 이름. 알릴 것은 `notices`에 넣는다.
 /// 테마는 `[ui] theme` > 플러그인 `porchr.opt.theme`(porchr-code theme 플러그인이 terminal로 놓는다) > 없음
 fn choose_look(
     paths: &Paths,
     plugins: &[discover::PluginSource],
     plugin: Option<&PluginHost>,
     notices: &mut Vec<String>,
-) -> (theme::Catalog, Option<String>, bool) {
+) -> (theme::Catalog, Option<String>, String) {
     let (mut catalog, warns) = theme::Catalog::load(&theme::plugin_theme_dirs(plugins), &theme::user_dir(&paths.config));
     notices.extend(warns);
     // 플러그인이 놓은 기본 테마가 고르기 창의 첫 줄
@@ -307,25 +310,20 @@ fn choose_look(
         }
     };
     let theme = theme.or_else(|| plugin.and_then(|p| p.theme.clone()));
-    let nerd = match ui_config::icons(&paths.config) {
+    // 아이콘 세트: [ui] icons > 플러그인 porchr.opt.icons > plain
+    let icon_set = match ui_config::icons(&paths.config) {
         Ok(Some(v)) => v,
-        Ok(None) => match plugin.and_then(|p| p.icons.as_deref()) {
-            None => false,
-            Some(v) => icons::parse(v).unwrap_or_else(|| {
-                notices.push(t!("main.icons_bad_value", value = v).into_owned());
-                false
-            }),
-        },
+        Ok(None) => plugin.and_then(|p| p.icons.clone()).unwrap_or_else(|| icons::PLAIN.into()),
         Err(e) => {
             notices.push(t!("main.icons_setting_failed", error = format!("{e:#}")).into_owned());
-            false
+            icons::PLAIN.into()
         }
     };
     match ui_config::transparent(&paths.config) {
         Ok(on) => theme::set_transparent(on),
         Err(e) => notices.push(t!("main.transparent_setting_failed", error = format!("{e:#}")).into_owned()),
     }
-    (catalog, theme, nerd)
+    (catalog, theme, icon_set)
 }
 
 /// 터미널 키를 읽는 스레드. `$EDITOR`가 도는 동안은 멈춘다 (멈추지 않으면 에디터에 갈 키를 가로챈다)
