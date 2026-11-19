@@ -683,7 +683,7 @@ impl T {
     }
 }
 
-/// 검토 R1: 세션을 바꾸면 더하기·고치기 창은 닫힌다 (그 창의 항목 id·seq는 앞 세션 것: 새 세션의 같은 id 항목에 내지 않게)
+/// 세션을 바꾸면 더하기·고치기 창은 닫힌다 (그 창의 항목 id·seq는 앞 세션 것: 새 세션의 같은 id 항목에 내지 않게)
 #[test]
 fn edit_box_closes_when_the_session_changes() {
     let mut st = state();
@@ -699,29 +699,30 @@ fn edit_box_closes_when_the_session_changes() {
     assert!(!e.iter().any(|e| matches!(e, Effect::BoardUpdate { .. })), "새 세션 보드에 내지 않는다: {e:?}");
 }
 
-/// 검토 R2: 보드가 대화 이벤트보다 먼저 와도 늦게 온 이벤트로 `#n`이 생기고, 그 뒤 커서만 옮겨도 줄이 어긋나지 않는다
+/// 보드가 대화 이벤트보다 먼저 와도 늦게 온 이벤트로 `#n`이 생기고, 그 뒤 커서만 옮겨도 줄이 어긋나지 않는다
 #[test]
 fn turn_numbers_follow_late_events() {
     let full = state();
     let seq = full.transcript.seqs[second_user(&full)];
     let mut st = UiState::new("s".into(), "/w".into(), None);
     st.ask_settle = Duration::ZERO;
-    st.set_board(Board { items: vec![item("b1", BoardKind::Decision, "가나다라마바사아자차카타파", false, Some(seq))], ..Default::default() });
+    // 14글자(28칸): #2가 없으면 한 줄, 붙으면 두 줄로 감긴다
+    st.set_board(Board { items: vec![item("b1", BoardKind::Decision, "가나다라마바사아자차카타파하", false, Some(seq))], ..Default::default() });
     let mut t = T::new(true, st);
     t.press("<Space>mm");
     assert!(!t.rows().iter().any(|r| r.contains("#2")), "아직 받지 않은 이벤트: 턴이 없다");
     for ev in crate::model::tests::fixture("multiturn") {
         t.st.apply_event(&ev);
     }
-    t.frame();
-    assert!(t.rows().iter().any(|r| r.contains("#2")), "늦게 온 이벤트로 #2가 생긴다: {:?}", t.rows());
+    // 이벤트 뒤 고리 없이 바로 j (커서만 옮기는 길이 감김이 바뀐 줄을 만난다)
     t.press("j");
+    assert!(t.rows().iter().any(|r| r.contains("#2")), "늦게 온 이벤트로 #2가 생긴다: {:?}", t.rows());
     let keys: Vec<String> = t.rows().iter().map(|r| r.trim_start_matches(['❯', ' ']).to_string()).collect();
     assert!(keys.iter().any(|k| k.starts_with("▾ 정할 것 0")), "칸 제목이 사라지지 않는다: {keys:?}");
-    assert_eq!(t.cursor(), "가나다라마바사아자차카타파");
+    assert_eq!(t.cursor(), "가나다라마바사아자차카타파", "커서는 그 항목 (첫 화면 줄, #2가 붙어 \"하\"는 다음 줄로 감겼다)");
 }
 
-/// 검토 R3: 더하기 창 밖을 누르면(포커스가 다른 창으로) 그만둔다 (Esc와 같다)
+/// 더하기 창 밖을 누르면(포커스가 다른 창으로) 그만둔다 (Esc와 같다)
 #[test]
 fn edit_box_closes_when_focus_leaves_it() {
     let mut st = state();
@@ -735,7 +736,7 @@ fn edit_box_closes_when_focus_leaves_it() {
     assert!(t.open(), "붙은 보드는 그대로");
 }
 
-/// 검토 R4: 가져온 첫 항목(board.show{focus = false})은 커서만 옮긴다: 닫힌 보드를 열거나 포커스를 가져가지 않는다
+/// 가져온 첫 항목(board.show{focus = false})은 커서만 옮긴다: 닫힌 보드를 열거나 포커스를 가져가지 않는다
 #[test]
 fn copied_first_item_moves_only_the_cursor() {
     let mut st = state();
@@ -748,7 +749,7 @@ fn copied_first_item_moves_only_the_cursor() {
     assert_eq!(t.cursor(), "손으로 더한 메모", "열면 그 항목에 커서");
 }
 
-/// 검토 R7·R8: 전각 빈칸만 친 글은 빈 글이다, 확인 창을 띄우지 않은 지우기 동작의 콜백은 ok = false
+/// 전각 빈칸만 친 글은 빈 글이다, 확인 창을 띄우지 않은 지우기 동작의 콜백은 ok = false
 #[test]
 fn wide_spaces_and_remove_callbacks() {
     let mut st = state();

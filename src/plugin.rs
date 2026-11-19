@@ -2026,8 +2026,6 @@ impl PluginHost {
         crate::overlay::ListView::new(t!("plugin.window_keys_title", place = st.focus.label()), rows, t!("plugin.window_keys_empty"))
     }
 
-    /// `porchr.state()`(와 에이전트 줄 함수의 인자)가 돌려줄 표를 넣어 둔다. JSON null은 Lua nil이 된다.
-    /// 이 표는 UI API라 Lua식 snake_case다 (코어 이벤트는 통신 모양 그대로 camelCase)
     /// 턴을 여는 블록의 seq와 마지막 seq (`porchr.transcript.turn_of`): 블록이 바뀌었을 때만 다시 센다
     fn refresh_turns(&self, st: &UiState) {
         let key = (st.transcript.items.len(), st.transcript.last_seq);
@@ -2047,6 +2045,8 @@ impl PluginHost {
         st.board.iter().flat_map(|b| b.items.iter()).map(|i| i.seq.filter(|q| q <= last).map(|q| starts.partition_point(|s| *s <= q)).unwrap_or(0)).collect()
     }
 
+    /// `porchr.state()`(와 에이전트 줄 함수의 인자)가 돌려줄 표를 넣어 둔다. JSON null은 Lua nil이 된다.
+    /// 이 표는 UI API라 Lua식 snake_case다 (코어 이벤트는 통신 모양 그대로 camelCase)
     fn push_state(&self, st: &UiState) {
         let s = &st.transcript.status;
         let mut snap = json!({
