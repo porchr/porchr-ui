@@ -224,6 +224,15 @@ pub struct Panels {
     next_win: u32,
     /// 지금 읽는 플러그인 (차례 번호)
     pub loading: Option<usize>,
+    /// 배치 함수 (`porchr.layout.set`, 마지막으로 부른 것이 이긴다)
+    pub layout_fn: Option<RegistryKey>,
+    /// 배치 함수가 마지막으로 돌려준 나무 (None이면 엔진의 내장 기본 배치). 함수는 화면 크기가 바뀔 때, 창이 열리고 닫히고
+    /// 숨을 때, `porchr.layout.refresh()` 때만 부르고, 나무를 크기로 푸는 것은 고리마다 한다 (2-4)
+    pub tree: Option<crate::layout::Node>,
+    /// 그 나무를 받은 화면 크기
+    pub tree_screen: Option<(u16, u16)>,
+    /// 배치 함수를 다시 부를 때다
+    pub layout_dirty: bool,
 }
 
 impl Panels {
@@ -274,6 +283,7 @@ impl Panels {
             return Err(no_buf(buf));
         }
         self.next_win += 1;
+        self.layout_dirty = true;
         self.wins.push(PWin { id: self.next_win, name: n, buf, cfg, cursor: 0, hidden: false, prompt, view: WinView::default(), term_cursor: None });
         Ok(self.next_win)
     }
@@ -293,6 +303,7 @@ impl Panels {
     /// 창을 닫는다. 닫은 창 이름
     pub fn win_close(&mut self, n: WinName) -> Option<WinName> {
         let i = self.wins.iter().position(|w| w.name == n)?;
+        self.layout_dirty = true;
         Some(self.wins.remove(i).name)
     }
 

@@ -45,6 +45,9 @@ plugin.error_event:
 plugin.error_on_ui:
   en: "Plugin error (on_ui %{kind}): %{error}"
   ko: "플러그인 오류 (on_ui %{kind}): %{error}"
+plugin.error_layout:
+  en: "Plugin error (layout function, using the built-in layout): %{error}"
+  ko: "플러그인 오류 (배치 함수, 내장 기본 배치로 돈다): %{error}"
 plugin.error_agentline:
   en: "Plugin agent line error (back to the default look): %{error}"
   ko: "플러그인 에이전트 줄 오류 (기본 모양으로 돌아간다): %{error}"

@@ -378,7 +378,8 @@ async fn run(
         app.prepare_draw();
         // 모드·포커스가 바뀌었으면 플러그인에 알린다 (porchr.on_ui, 로드맵 T-3b). 키·알림·세션 바꾸기·$EDITOR에서 돌아오기 뒤 모두
         // 이 한 곳이다. $EDITOR가 떠 있는 동안은 루프가 여기 오지 않는다
-        let effects = app.fire_ui();
+        let size = terminal.size().unwrap_or_default();
+        let effects = app.fire_ui(ratatui::layout::Rect::new(0, 0, size.width, size.height));
         if !effects.is_empty() {
             match apply(app, effects, &mut notes).await {
                 After::Quit => return Ok(()),

@@ -145,6 +145,11 @@ pub(crate) fn builtin_layout(s: &UiState, screen: Rect) -> crate::layout::Node {
     ])
 }
 
+/// 지금 배치: 플러그인 배치 함수가 돌려준 나무(`porchr.layout.set`, 플러그인 API 3), 없거나 오류면 내장 기본 배치
+pub(crate) fn active_layout(s: &UiState, screen: Rect) -> crate::layout::Node {
+    s.panels.borrow().tree.clone().unwrap_or_else(|| builtin_layout(s, screen))
+}
+
 /// 내장 부품 창의 크기·보임을 배치에 알려 준다. 그릴 때는 원하는 크기를 셀 때 만든 것(입력창 줄, 답 창, 작업 줄)을 그대로 그리고,
 /// 창 이동의 기하(`nav_layout`)도 같은 것으로 푼다 (상태를 바꾸지 않는다)
 pub(crate) struct BuiltinWins<'a> {
@@ -227,7 +232,7 @@ pub(crate) fn nav_layout(s: &UiState) -> Vec<(crate::wins::WinName, Rect)> {
     // 옆 창인지는 자리의 앞뒤·겹침만 본다: 적어도 400×100의 넉넉한 화면에서 푼다 (아주 낮거나 좁은 화면에서 창이 화면 밖으로 밀려
     // 곁 창과 겹치지 않게 되지 않게. 아직 그리지 않았을 때도)
     let screen = Rect::new(0, 0, s.wins.screen.width.max(400), s.wins.screen.height.max(100));
-    let root = builtin_layout(s, screen);
+    let root = active_layout(s, screen);
     let mut q = BuiltinWins::new(s);
     crate::layout::resolve(&root, screen, &mut q, crate::layout::Mode::Nav).into_iter().map(|p| (p.name, p.rect)).collect()
 }
@@ -240,7 +245,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     s.wins.note_focus(s.focus);
     // 바탕 (테마의 Normal에 바탕색이 있으면 화면 전체를 칠한다. terminal은 아무것도 안 한다)
     f.render_widget(Panel::new().style(hl(Hl::Normal)), full);
-    let root = builtin_layout(s, full);
+    let root = active_layout(s, full);
     let mut q = BuiltinWins::new(s);
     let placed = crate::layout::resolve(&root, full, &mut q, crate::layout::Mode::Draw);
     let BuiltinWins { input: input_lines, ask, tasks: tasks_lines, .. } = q;

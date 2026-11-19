@@ -39,3 +39,9 @@ panel.bad_border:
 panel.bad_padding:
   en: "padding: a number or a table of 1, 2 or 4 numbers (top right bottom left)"
   ko: "padding: 수 하나나 수 1·2·4개의 표다 (위 오른쪽 아래 왼쪽)"
+panel.bad_node:
+  en: "A layout node is { win = \"name\" }, { dir = \"row\" | \"col\", … } or { gap = n }: got %{what}"
+  ko: "배치 마디는 { win = \"이름\" }, { dir = \"row\" | \"col\", … }, { gap = n }이다: %{what}를 받았다"
+panel.layout_too_deep:
+  en: "The layout tree is too deep (32 levels at most)"
+  ko: "배치 나무가 너무 깊다 (32단까지)"

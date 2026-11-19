@@ -345,10 +345,11 @@ impl App {
         effects
     }
 
-    /// 모드·포커스가 바뀌었으면 플러그인의 `porchr.on_ui`에 알린다 (로드맵 T-3b). main.rs 루프가 그리기 직전에 부른다
-    pub fn fire_ui(&mut self) -> Vec<Effect> {
+    /// 모드·포커스가 바뀌었으면 플러그인의 `porchr.on_ui`에 알린다 (로드맵 T-3b). main.rs 루프가 그리기 직전에 부른다.
+    /// 플러그인 배치 함수도 여기서 (화면 크기 `screen`, 플러그인 API 3)
+    pub fn fire_ui(&mut self, screen: ratatui::layout::Rect) -> Vec<Effect> {
         match self.plugin.as_mut() {
-            Some(p) => p.fire_ui(&mut self.state),
+            Some(p) => p.fire_ui(&mut self.state, screen),
             None => vec![],
         }
     }

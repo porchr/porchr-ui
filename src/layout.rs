@@ -50,8 +50,9 @@ impl Size {
 pub enum Kind {
     Win(WinName),
     Split(Dir, Vec<Node>),
-    /// 사이 줄: 남은 칸이 `when_min`보다 많을 때만 `size`칸
-    Gap { size: u16, when_min: u16 },
+    /// 사이 줄: 남은 칸이 `when_min`보다 많을 때만 `size`칸. `when_shown`이 있으면 그 창 중 하나가 보일 때만
+    /// (진행 줄 위 빈 줄, 답 창·입력창 위 빈 줄: 플러그인 배치 `porchr.layout.set`)
+    Gap { size: u16, when_min: u16, when_shown: Vec<WinName> },
 }
 
 #[derive(Debug, Clone)]
@@ -81,7 +82,14 @@ impl Node {
         Node::new(Kind::Split(Dir::Col, children))
     }
     pub fn gap(size: u16, when_min: u16) -> Node {
-        Node::new(Kind::Gap { size, when_min })
+        Node::new(Kind::Gap { size, when_min, when_shown: vec![] })
+    }
+    /// 사이 줄을 이 창들 중 하나가 보일 때만
+    pub fn when_shown(mut self, wins: Vec<WinName>) -> Node {
+        if let Kind::Gap { when_shown, .. } = &mut self.kind {
+            *when_shown = wins;
+        }
+        self
     }
     pub fn size(mut self, s: Size) -> Node {
         self.size = Some(s);
@@ -256,9 +264,10 @@ fn place(n: &Node, rect: Rect, q: &mut dyn Query, mode: Mode, clip: bool, out: &
     }
     // 2. 사이 줄 (뒤에서 앞으로)
     for i in (0..ch.len()).rev() {
-        if let Kind::Gap { size, when_min } = ch[i].kind {
+        if let Kind::Gap { size, when_min, ref when_shown } = ch[i].kind {
             let rest = main.saturating_sub(used);
-            let s = if rest > when_min { size.min(rest) } else { 0 };
+            let wanted = when_shown.is_empty() || when_shown.iter().any(|w| q.shown(*w, mode));
+            let s = if rest > when_min && wanted { size.min(rest) } else { 0 };
             sizes[i] = Some(s);
             used = used.saturating_add(s);
         }

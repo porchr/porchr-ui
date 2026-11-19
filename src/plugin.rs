@@ -1473,8 +1473,8 @@ impl PluginHost {
     /// `porchr.on_ui` (로드맵 T-3b): 마지막으로 알린 뒤 모드나 포커스가 바뀌었으면 그 함수들을 부른다. 화면을 그리기 직전에 부른다
     /// (main.rs 루프 한 곳: 그사이 여러 번 바뀌어도 끝 모양 한 번. `$EDITOR`가 떠 있는 동안은 루프가 돌지 않아 부르지 않는다, 검토 R1). 처음 부를 때는 지금 모양을 `from = nil`로 알린다.
     /// 구독한 때의 지난 이벤트를 다시 받는 동안(`replay_seq`까지)은 부르지 않는다: 지난 권한 요청마다 답 창이 열렸다 닫히지 않게
-    pub fn fire_ui(&mut self, st: &mut UiState) -> Vec<Effect> {
-        let mut effects = vec![];
+    pub fn fire_ui(&mut self, st: &mut UiState, screen: ratatui::layout::Rect) -> Vec<Effect> {
+        let mut effects = self.prepare_layout(st, screen);
         // 핸들러가 모드·포커스를 바꾸면(porchr.mode.set) 그것도 알린다. 서로 바꾸며 끝없이 돌지 않게 네 번까지
         for _ in 0..4 {
             match self.fire_ui_once(st) {
@@ -1521,6 +1521,37 @@ impl PluginHost {
             }
         }
         Some(self.drain(st))
+    }
+
+    /// 배치 함수(`porchr.layout.set`)를 부를 때면 부르고 돌려준 나무를 저장소에 둔다: 화면 크기가 바뀌었거나, 창이 열리고 닫히고
+    /// 숨었거나, `porchr.layout.refresh()`를 불렀을 때 (2-4). 오류면 알리고 내장 기본 배치로 (다음에 다시 부를 때까지)
+    fn prepare_layout(&mut self, st: &mut UiState, screen: ratatui::layout::Rect) -> Vec<Effect> {
+        let f = {
+            let mut p = self.panels.borrow_mut();
+            let size = (screen.width, screen.height);
+            if p.layout_fn.is_none() || (!p.layout_dirty && p.tree_screen == Some(size)) {
+                return vec![];
+            }
+            p.layout_dirty = false;
+            p.tree_screen = Some(size);
+            p.layout_fn.as_ref().and_then(|k| self.lua.registry_value::<Function>(k).ok())
+        };
+        let Some(f) = f else { return vec![] };
+        self.push_state(st);
+        let arg = self.lua.create_table().and_then(|t| {
+            t.set("width", screen.width)?;
+            t.set("height", screen.height)?;
+            Ok(t)
+        });
+        let tree = arg.and_then(|a| f.call::<LuaValue>(a)).and_then(|v| crate::panel_api::node_from(v, 0));
+        match tree {
+            Ok(n) => self.panels.borrow_mut().tree = Some(n),
+            Err(e) => {
+                self.panels.borrow_mut().tree = None;
+                st.error(t!("plugin.error_layout", error = e));
+            }
+        }
+        self.drain(st)
     }
 
     /// 플러그인 에이전트 줄 (`porchr.agentline`). None: 함수가 없거나 고장 나서 기본 모양, Some(None): 숨김.
@@ -1980,6 +2011,8 @@ fn hangul_to_qwerty(tok: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 시험 화면 크기 (배치 함수가 받는다)
+    const TEST_SCREEN: ratatui::layout::Rect = ratatui::layout::Rect { x: 0, y: 0, width: 100, height: 30 };
     use crate::model::tests::fixture;
     use std::path::PathBuf;
 
@@ -2650,35 +2683,35 @@ mod tests {
         hook_ui(&h);
         let mut st = UiState::new("s".into(), "/".into(), None);
         h.start(&mut st);
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(ui_log(&h), vec!["mode nil>normal false NORMAL", "focus nil>input"], "처음 한 번은 지금 모양");
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert!(ui_log(&h).is_empty(), "바뀐 것이 없으면 부르지 않는다");
         press(&mut h, &mut st, "i");
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(ui_log(&h), vec!["mode normal>insert true INSERT"]);
         press(&mut h, &mut st, "abc<Esc>");
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(ui_log(&h), vec!["mode insert>normal false NORMAL"], "Esc로 나오면 input = false");
         press(&mut h, &mut st, "v");
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(ui_log(&h), vec!["mode normal>visual false VISUAL"]);
         // INSERT Ctrl+o (명령 하나만 normal): once = true라 README 예는 입력기를 바꾸지 않는다 (검토 R2)
         press(&mut h, &mut st, "<Esc>i");
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         ui_log(&h);
         press(&mut h, &mut st, "<C-o>");
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(ui_log(&h), vec!["mode insert>normal false (INSERT) once"]);
         press(&mut h, &mut st, "0");
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(ui_log(&h), vec!["mode normal>insert true INSERT"], "명령 하나 뒤 INSERT로 돌아온다");
         // 세션을 바꿔도(start를 다시 불러도) 같은 모드면 부르지 않는다
         press(&mut h, &mut st, "<Esc>");
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         ui_log(&h);
         h.start(&mut st);
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert!(ui_log(&h).is_empty());
     }
 
@@ -2692,14 +2725,14 @@ mod tests {
             hook_ui(&h);
             let mut st = UiState::new("s".into(), "/".into(), None);
             h.start(&mut st);
-            h.fire_ui(&mut st);
+            h.fire_ui(&mut st, TEST_SCREEN);
             ui_log(&h);
             (h, st)
         };
         let feed = |h: &mut PluginHost, st: &mut UiState, evs: &[RawEvent]| {
             for ev in evs {
                 st.apply_event(ev);
-                h.fire_ui(st);
+                h.fire_ui(st, TEST_SCREEN);
             }
         };
         // ① 지난 요청 (다시 받는 동안 열렸다 닫혔다): 한 번도 부르지 않는다
@@ -2728,10 +2761,10 @@ mod tests {
         feed(&mut h, &mut st, &first_turn[..10]);
         ui_log(&h);
         press(&mut h, &mut st, "<Esc>");
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(ui_log(&h), vec!["focus permission>input"]);
         press(&mut h, &mut st, " aa");
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(st.focus, WinName::PERMISSION);
         assert_eq!(ui_log(&h), vec!["focus input>permission"]);
     }
@@ -2744,12 +2777,12 @@ mod tests {
         h.lua.load(r#"porchr.on_ui("focus", function(ev) if ev.to == "permission" then porchr.mode.set("insert") end end)"#).exec().unwrap();
         let mut st = UiState::new("s".into(), "/".into(), None);
         h.start(&mut st);
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         ui_log(&h);
         for ev in fixture("permission").iter().filter(|e| e.seq <= 10) {
             st.apply_event(ev);
         }
-        h.fire_ui(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
         assert_eq!(ui_log(&h), vec!["focus input>permission", "mode normal>insert true INSERT"]);
     }
 
@@ -2904,6 +2937,86 @@ mod tests {
         ev.ts = ts;
         st.apply_event(&ev);
         assert_eq!(h.agentline(&mut st), Some(Some("T 3 nil".into())), "턴 몇 초째인지 (이벤트 시각으로 잰다)");
+    }
+
+    /// 엔진의 내장 기본 배치를 그대로 옮긴 배치 함수 (시험 플러그인 fixtures/plugins/panel의 배치에서 panel 칸만 뺀 것)
+    const BUILTIN_LIKE_LAYOUT: &str = r#"
+        porchr.layout.set(function(screen)
+          local o = porchr.opt
+          -- 보드는 트리 + 보드 + 대화 60칸이 안 들어가면 떠 있는 창 (엔진의 내장 기본 배치와 같다)
+          local tree_w = (porchr.state().tree_open and screen.width >= 100) and o.tree_width or 0
+          return { dir = "row",
+            { win = "tree", size = o.tree_width, min = 16, float_if = screen.width < 100 },
+            { dir = "col", min = 40,
+              { dir = "col", min = 3, pad_top = o.transcript_padding_top,
+                { win = "transcript", min = 3 },
+                { gap = 1, when_min = 3, when_shown = "progress" },
+                { win = "progress", size = 1 },
+              },
+              { gap = 1, when_min = 6, when_shown = { "permission", "input" } },
+              { win = "permission", size = "content", max = { "60%", 8 } },
+              { dir = "col", size = "content", max = "50%",
+                { win = "input", size = "content", min = 3 },
+                { win = "tasks", size = "content" },
+                { win = "header", size = 1 },
+              },
+              { win = "footer", size = 1 },
+            },
+            { win = "board", size = o.board_width, min = 20, float_if = screen.width < tree_w + o.board_width + 60 },
+          }
+        end)
+    "#;
+
+    /// 배치 함수 (플러그인 API 3, `porchr.layout.set`): 내장 기본 배치를 그대로 옮긴 나무는 같은 화면을 그린다 (답 창·트리·보드·
+    /// 좁은 화면·낮은 화면), 왼쪽에 Lua 창을 더하면 그 자리에 붙는다
+    #[test]
+    fn layout_function_matches_builtin_and_places_lua_windows() {
+        let mut h = plugin_src(BUILTIN_LIKE_LAYOUT).unwrap();
+        for (w, ht, tree, board) in [(100u16, 30u16, false, false), (140, 30, true, true), (80, 24, true, false), (100, 9, false, true)] {
+            let mut st = state();
+            st.tree.open = tree;
+            st.board_pane.open = board;
+            let mut plain = state();
+            plain.tree.open = tree;
+            plain.board_pane.open = board;
+            let want = crate::view::screen(&mut plain, w, ht);
+            h.start(&mut st);
+            h.panels.borrow_mut().layout_dirty = true;
+            h.fire_ui(&mut st, ratatui::layout::Rect::new(0, 0, w, ht));
+            assert!(st.panels.borrow().tree.is_some(), "배치 함수가 나무를 돌려준다");
+            assert_eq!(crate::view::screen(&mut st, w, ht), want, "{w}x{ht} 트리 {tree} 보드 {board}");
+        }
+        // 왼쪽에 Lua 창
+        let src = format!("{BUILTIN_LIKE_LAYOUT}\nlocal b = porchr.buf.create()\nporchr.buf.set_lines(b, {{ 'Lua 줄' }})\nporchr.win.open(b, {{ name = 'side', border = 'single', title = ' 곁 ' }})\n")
+            .replace("return { dir = \"row\",", "return { dir = \"row\", { win = \"side\", size = 20 },");
+        let mut h = plugin_src(&src).unwrap();
+        let mut st = state();
+        h.start(&mut st);
+        h.fire_ui(&mut st, ratatui::layout::Rect::new(0, 0, 100, 30));
+        let out = crate::view::screen(&mut st, 100, 30);
+        assert!(out.lines().next().unwrap().starts_with("┌ 곁 ─"), "왼쪽 위 끝:\n{out}");
+        assert!(out.lines().nth(1).unwrap().starts_with("│Lua 줄"), "{out}");
+        let v = st.panels.borrow().win(WinName::intern("side")).unwrap().view;
+        assert_eq!((v.width, v.height), (18, 28));
+        // 창을 숨기면 배치 함수를 다시 부르고 그 칸은 0 (대화 칸이 넓어진다)
+        h.lua.load("porchr.win.hide('side')").exec().unwrap();
+        h.fire_ui(&mut st, ratatui::layout::Rect::new(0, 0, 100, 30));
+        assert!(!crate::view::screen(&mut st, 100, 30).contains("Lua 줄"));
+    }
+
+    /// 배치 함수가 오류면 알리고 내장 기본 배치로 (다음에 다시 부를 때까지)
+    #[test]
+    fn layout_function_errors_fall_back_to_builtin() {
+        for src in ["porchr.layout.set(function() error('일부러') end)", "porchr.layout.set(function() return { dir = 'diag' } end)", "porchr.layout.set(function() return 3 end)"] {
+            let mut h = plugin_src(src).unwrap();
+            let mut st = state();
+            h.start(&mut st);
+            h.fire_ui(&mut st, ratatui::layout::Rect::new(0, 0, 100, 30));
+            assert!(st.panels.borrow().tree.is_none(), "{src}");
+            assert!(st.notice.as_ref().is_some_and(|n| n.0.contains("배치")), "알린다: {src}");
+            let mut plain = state();
+            assert_eq!(crate::view::screen(&mut st, 100, 30).lines().last(), crate::view::screen(&mut plain, 100, 30).lines().last());
+        }
     }
 
     #[test]

@@ -268,6 +268,72 @@ fn apply_cfg(lua: &Lua, cfg: &mut WinCfg, t: &Table) -> mlua::Result<Option<Opti
     })
 }
 
+/// 배치 크기: 칸 수 | `"N%"` | `"content"`(`size`만)
+fn lsize(v: LuaValue, key: &str, content_ok: bool) -> mlua::Result<crate::layout::Size> {
+    use crate::layout::Size;
+    Ok(match dim(v, key, content_ok)? {
+        Dim::Cells(n) => Size::Cells(n),
+        Dim::Pct(p) => Size::Pct(p),
+        Dim::Content => Size::Content,
+    })
+}
+
+/// 배치 함수가 돌려준 표 → 배치 나무 (2-4): `{ win = "이름" }` | `{ dir = "row" | "col", 마디, … }` | `{ gap = n, when_min, when_shown }`,
+/// 크기 `size`(칸 | "N%" | "content")·`min`·`max`(하나나 여럿: 큰 것까지)·`grow`·`float_if`·`pad_top`
+pub fn node_from(v: LuaValue, depth: usize) -> mlua::Result<crate::layout::Node> {
+    use crate::layout::Node;
+    let LuaValue::Table(t) = v else { return Err(rt(t!("panel.bad_node", what = v.type_name()))) };
+    if depth > 32 {
+        return Err(rt(t!("panel.layout_too_deep")));
+    }
+    let mut n = if let Some(w) = t.get::<Option<String>>("win")? {
+        Node::win(WinName::intern(&w))
+    } else if let Some(g) = t.get::<Option<u16>>("gap")? {
+        let shown = match t.get::<LuaValue>("when_shown")? {
+            LuaValue::Nil => vec![],
+            LuaValue::String(s) => vec![WinName::intern(&s.to_string_lossy())],
+            LuaValue::Table(l) => l.sequence_values::<String>().map(|x| x.map(|x| WinName::intern(&x))).collect::<mlua::Result<_>>()?,
+            o => return Err(rt(t!("panel.bad_value", key = "when_shown", value = o.type_name()))),
+        };
+        Node::gap(g, t.get::<Option<u16>>("when_min")?.unwrap_or(0)).when_shown(shown)
+    } else {
+        let children = t.clone().sequence_values::<LuaValue>().map(|c| node_from(c?, depth + 1)).collect::<mlua::Result<Vec<_>>>()?;
+        match t.get::<Option<String>>("dir")?.as_deref() {
+            Some("row") => Node::row(children),
+            Some("col") => Node::col(children),
+            Some(o) => return Err(rt(t!("panel.bad_value", key = "dir", value = o))),
+            None => return Err(rt(t!("panel.bad_node", what = "table"))),
+        }
+    };
+    match t.get::<LuaValue>("size")? {
+        LuaValue::Nil => {}
+        v => n = n.size(lsize(v, "size", true)?),
+    }
+    match t.get::<LuaValue>("min")? {
+        LuaValue::Nil => {}
+        v => n = n.min(lsize(v, "min", false)?),
+    }
+    match t.get::<LuaValue>("max")? {
+        LuaValue::Nil => {}
+        LuaValue::Table(l) => {
+            for v in l.sequence_values::<LuaValue>() {
+                n = n.max(lsize(v?, "max", false)?);
+            }
+        }
+        v => n = n.max(lsize(v, "max", false)?),
+    }
+    if let Some(g) = t.get::<Option<u16>>("grow")? {
+        n.grow = g.max(1);
+    }
+    if t.get::<Option<bool>>("float_if")?.unwrap_or(false) {
+        n = n.float_if(true);
+    }
+    if let Some(p) = t.get::<Option<u16>>("pad_top")? {
+        n = n.pad_top(p);
+    }
+    Ok(n)
+}
+
 pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &Rc<RefCell<Vec<Cmd>>>) -> mlua::Result<()> {
     let buf = lua.create_table()?;
     {
@@ -357,6 +423,7 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
                 if let Some(pr) = prompt {
                     x.prompt = pr;
                 }
+                pb.layout_dirty = true;
                 if lost_focus {
                     c.borrow_mut().push(Cmd::WinGone(n));
                 }
@@ -447,9 +514,12 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
             lua.create_function(move |_, (w, hide): (LuaValue, Option<bool>)| {
                 let n = win_ref(&p.borrow(), &w)?;
                 let hide = hide.unwrap_or(true);
-                if let Some(x) = p.borrow_mut().win_mut(n) {
+                let mut pb = p.borrow_mut();
+                if let Some(x) = pb.win_mut(n) {
                     x.hidden = hide;
                 }
+                pb.layout_dirty = true;
+                drop(pb);
                 if hide {
                     c.borrow_mut().push(Cmd::WinGone(n));
                 }
@@ -495,6 +565,28 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
         )?;
     }
     porchr.set("win", win)?;
+
+    let layout = lua.create_table()?;
+    {
+        let p = panels.clone();
+        layout.set(
+            "set",
+            lua.create_function(move |lua, f: Function| {
+                let mut pb = p.borrow_mut();
+                pb.layout_fn = Some(lua.create_registry_value(f)?);
+                pb.layout_dirty = true;
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let p = panels.clone();
+        layout.set("refresh", lua.create_function(move |_, ()| {
+            p.borrow_mut().layout_dirty = true;
+            Ok(())
+        })?)?;
+    }
+    porchr.set("layout", layout)?;
 
     // 글자 도우미: 엔진의 폭(한글 두 칸, 글자 모음은 한 덩어리)·감싸기 그대로
     let s = lua.create_table()?;
