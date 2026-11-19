@@ -2,6 +2,9 @@
 //! `porchr.system(argv, { cwd, env, stdin, timeout }, fn(res))` (nvim `vim.system` 모양). Lua는 그리는 길에 없다: 타이머는 고리가 그 때에
 //! 깨어나 부르고(`App::deadline`), 작업은 뒤 스레드에서 돌다가 끝나면 고리에 알린다(main.rs). 읽다가 고장 난 플러그인의 타이머·작업은
 //! 지우고 끈다.
+//!
+//! 작업은 제 프로세스 묶음에서 돈다: 터미널(`/dev/tty`)을 읽으면 멈추고(키를 가져가지 못한다), 시간 넘김·`kill()`·porchr-ui가 꺼질 때
+//! 묶음째 끈다. 정상으로 끝난 작업이 남긴 프로세스는 끄지 않고, 출력 파이프가 닫힐 때까지 기다린다 (timeout이 있으면 그때까지).
 
 use mlua::{Function, Lua, RegistryKey, Table, Value as LuaValue};
 use std::cell::RefCell;
@@ -174,8 +177,14 @@ fn spawn(id: u64, spec: Spec, kill: Arc<AtomicBool>, tx: tokio::sync::mpsc::Unbo
     let input = child.stdin.take();
     std::thread::spawn(move || {
         // 출력을 먼저 읽기 시작하고 stdin은 따로 쓴다 (stdin을 다 쓰기 전에 자식의 출력 파이프가 차면 둘 다 멈췄다, 검토 R3)
-        let o = std::thread::spawn(move || out.map(read_capped).unwrap_or_default());
-        let e = std::thread::spawn(move || err.map(read_capped).unwrap_or_default());
+        let (otx, orx) = std::sync::mpsc::channel();
+        let (etx, erx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = otx.send(out.map(read_capped).unwrap_or_default());
+        });
+        std::thread::spawn(move || {
+            let _ = etx.send(err.map(read_capped).unwrap_or_default());
+        });
         if let (Some(mut i), Some(s)) = (input, stdin) {
             std::thread::spawn(move || {
                 let _ = i.write_all(s.as_bytes());
@@ -198,10 +207,18 @@ fn spawn(id: u64, spec: Spec, kill: Arc<AtomicBool>, tx: tokio::sync::mpsc::Unbo
             }
             std::thread::sleep(Duration::from_millis(10));
         };
-        // 자식이 끝나도 손자가 출력 파이프를 쥐고 있을 수 있다: 묶음째 끈다 (끝난 묶음이면 아무것도 하지 않는다)
-        kill_group(pid);
-        let (so, cut_o) = o.join().unwrap_or_default();
-        let (se, cut_e) = e.join().unwrap_or_default();
+        // 출력 파이프가 닫힐 때까지 기다린다 (자식이 남긴 프로세스가 쥐고 있으면 그것이 끝날 때까지, vim.system과 같다). timeout이 있으면
+        // 남은 시간까지만 기다리고 넘으면 묶음째 끈다 (검토 R4·N1: 정상으로 끝난 작업이 남긴 프로세스는 끄지 않는다)
+        let mut wait = |rx: &std::sync::mpsc::Receiver<(Vec<u8>, bool)>| match timeout.map(|t| (start + t).saturating_duration_since(Instant::now())) {
+            Some(left) => rx.recv_timeout(left).unwrap_or_else(|_| {
+                timed_out = true;
+                kill_group(pid);
+                rx.recv().unwrap_or_default()
+            }),
+            None => rx.recv().unwrap_or_default(),
+        };
+        let (so, cut_o) = wait(&orx);
+        let (se, cut_e) = wait(&erx);
         use std::os::unix::process::ExitStatusExt;
         let _ = tx.send(JobDone {
             id,

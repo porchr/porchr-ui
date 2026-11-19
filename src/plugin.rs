@@ -53,7 +53,8 @@
 //!   창 `on_click = fn(ev)`(누른 조각에 click이 없을 때), ev = `{win, row, col, button, kind, data}`
 //! - **마우스** `porchr.opt.mouse` (기본 true): 누르면 그 창으로 포커스·버튼·`on_click`, 휠은 그 창을 넘긴다. 터미널의 글 고르기는 Shift+끌기
 //! - **타이머·작업** (jobs.rs): `porchr.timer.start(ms, fn, { rep })`·`stop(t)`, `porchr.system(argv, { cwd, env, stdin, timeout }, fn(res))` →
-//!   작업 표(`job:kill()`), res = `{code, signal, stdout, stderr, timed_out, truncated}`
+//!   작업 표(`job:kill()`), res = `{code, signal, stdout, stderr, timed_out, truncated}`. 작업은 제 프로세스 묶음에서 돈다: 터미널을 읽으면 멈추고,
+//!   시간 넘김·kill·porchr-ui가 꺼질 때 묶음째 끈다. 콜백은 출력 파이프가 닫힌 뒤 (남긴 프로세스가 쥐고 있으면 timeout까지)
 //! - **동작**: `porchr.action.register(name, fn(ctx), { desc, count })`(ctx = `{count, args}`, 키맵·버튼·`porchr.action`이 엔진 동작보다 먼저
 //!   찾는다. 엔진 동작은 "부품 동작"(`Action::is_component`)만 덮는다), `porchr.action(name, args?, fn(ok, 값)?)`(인자를 받는 엔진 동작:
 //!   `session.switch{id}`·`session.new{cwd}`. 콜백은 그 일이 다 돈 뒤에 부른다: 엔진 동작의 ok는 그 일을 했다는 뜻이고, 코어가 거절한 것은
@@ -2721,7 +2722,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     porchr.set("sessions", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_sessions"))?)?;
     porchr.set("commands", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_commands"))?)?;
     porchr.set("board", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_board"))?)?;
-    // 대화 글 읽기 (2-12, 로드맵 UP-2b): turn_of(seq) → 몇 번째 턴(1부터, 첫 턴 앞이면 0), current_block() → {seq, text, kind} | nil,
+    // 대화 글 읽기 (로드맵 UP-2b): turn_of(seq) → 몇 번째 턴(1부터, 첫 턴 앞이면 0), current_block() → {seq, text, kind} | nil,
     // jump(seq)·peek(seq): 그 블록으로 / 미리 보기 (보드 창 Enter·p와 같다. 설계의 goto는 Lua 예약어라 jump)
     let transcript = lua.create_table()?;
     transcript.set(
@@ -3872,7 +3873,7 @@ mod tests {
         assert_eq!(h.agentline(&mut st), Some(Some("T 3 nil".into())), "턴 몇 초째인지 (이벤트 시각으로 잰다)");
     }
 
-    /// 글 받는 줄·modal 창의 키 (2-6 차례 4, 로드맵 UP-2a2): porchr-nvim normal에서도 숫자·Space·한글은 글 받는 줄로 (숫자 접두·leader·
+    /// 글 받는 줄·modal 창의 키 (키 차례 4, 로드맵 UP-2a2): porchr-nvim normal에서도 숫자·Space·한글은 글 받는 줄로 (숫자 접두·leader·
     /// 자모 바꾸기가 아니다), 창 키맵이 먼저 (모드와 상관없이, 여러 키 묶음은 창 안에서), Enter는 on_submit, modal은 남은 키를 삼키고
     /// 아니면 보통 키맵으로. 붙여 넣기도 글 받는 줄로. 읽는 동안 연 창(enter = true)이 처음 포커스
     #[test]
@@ -3927,7 +3928,7 @@ mod tests {
         assert_eq!(g(&h, "global").as_boolean(), Some(true), "보통 키맵");
     }
 
-    /// 키맵의 동작·창 이름은 누를 때 푼다 (2-10, 로드맵 UP-2a2): 먼저 읽는 플러그인이 나중 플러그인의 창에 키를 묶어도 되고,
+    /// 키맵의 동작·창 이름은 누를 때 푼다 (로드맵 UP-2a2): 먼저 읽는 플러그인이 나중 플러그인의 창에 키를 묶어도 되고,
     /// 누를 때 없는 동작이면 알린다 (키 이름과 같이). 모드의 focus도 아무 창 이름 (그 창이 없으면 옮기지 않는다)
     #[test]
     fn keymap_names_resolve_when_pressed() {
@@ -3970,7 +3971,7 @@ mod tests {
         PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/plugins/panel/init.lua"))
     }
 
-    /// 고리 순서 (2-7, 로드맵 UP-2a2): 그리기 전에 배치를 풀어 on_ui("win")이 최종 크기를 알리고, 핸들러가 그 크기로 채운 줄이 첫 그림에
+    /// 고리 순서 (로드맵 UP-2a2): 그리기 전에 배치를 풀어 on_ui("win")이 최종 크기를 알리고, 핸들러가 그 크기로 채운 줄이 첫 그림에
     /// 나온다. resize·session·focus는 처음 한 번, cursor는 엔진 커서가 옮을 때, 핸들러가 바꾼 것도 같은 프레임 안에
     #[test]
     fn on_ui_win_cursor_resize_session_before_drawing() {
@@ -4002,7 +4003,7 @@ mod tests {
         assert!(!crate::view::screen(&mut st, 80, 36).contains("사과 apple"), "떠 있는 panel을 나가면 안 보인다");
     }
 
-    /// 고장 난 플러그인 하나 (2-17, 로드맵 UP-2a2): fixtures/plugins/broken이 등록하던 것(키·덮은 키·옵션·창·이벤트·쌓인 일)만
+    /// 고장 난 플러그인 하나 (로드맵 UP-2a2): fixtures/plugins/broken이 등록하던 것(키·덮은 키·옵션·창·이벤트·쌓인 일)만
     /// 되돌리고 앞(porchr-nvim)·뒤(panel) 플러그인은 그대로. 사용자 init.lua 차례의 오류도 그것만
     #[test]
     fn a_broken_plugin_is_rolled_back_alone() {
@@ -4488,6 +4489,19 @@ error('x')
         assert_eq!(big.get::<String>("stdout").unwrap().len(), 1 << 20);
         let grand: Table = h.lua.globals().get("GRAND").unwrap();
         assert!(grand.get::<bool>("timed_out").unwrap());
+        // 검토 N1: 정상으로 끝난 작업이 남긴 프로세스(파이프를 쥐지 않은 것)는 끄지 않는다
+        let mut h = plugin_src(r#"porchr.system({ "sh", "-c", "sleep 30 >/dev/null 2>&1 & echo $!" }, {}, function(r) LEFT = r end)"#).unwrap();
+        let done = h.take_jobs().unwrap().blocking_recv().unwrap();
+        h.job_done(done, &mut st);
+        let left: Table = h.lua.globals().get("LEFT").unwrap();
+        assert_eq!(left.get::<i64>("code").unwrap(), 0);
+        let pid: i32 = left.get::<String>("stdout").unwrap().trim().parse().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        // SAFETY: 신호 0은 살아 있나만 본다
+        assert_eq!(unsafe { libc::kill(pid, 0) }, 0, "남긴 sleep은 살아 있다");
+        unsafe {
+            libc::kill(pid, libc::SIGKILL);
+        }
     }
 
     #[test]
@@ -4567,7 +4581,7 @@ error('x')
 
     #[test]
     fn read_apis_for_tree_and_board() {
-        // 로드맵 UP-2b ⑨ (2-12, 3-1의 트리·보드가 쓰는 것): sessions() 칸, state().launch_cwd, transcript.*, register.set,
+        // 로드맵 UP-2b ⑨ (UP-3 트리·UP-4 보드가 쓰는 읽기): sessions() 칸, state().launch_cwd, transcript.*, register.set,
         // on_ui("sessions")·on_ui("board")
         let mut h = plugin_src(r##"
             SESS, BOARD = 0, 0
