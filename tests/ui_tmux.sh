@@ -30,6 +30,8 @@
 #       에이전트 세션 이어받기·fork(로드맵 U-d2: Space fa 이어받기 창, 앞 대화 블록, 충돌 창 n·f·y, 친 id, Space bf·트리 c fork와 이어짐 줄·보드 P, 막힌 질문을 fork해서 보내기)
 #       세션 표시(porchr-ui#9·porchr#10·porchr-ui#7: 머리줄 권한 글리프·세션 id·색, 세션 정보·구독 사용량 창 j k q, 이어받기·fork 아이콘 ⤷ ⑂·세션 정보 출처 줄)
 #       대화 창 링크(porchr-ui#10: 링크 글·(주소)·맨 주소·표 안 링크 글의 OSC 8, 두 줄로 나뉜 링크는 한 id, 화면이 밀려도 그 칸에만, never)
+#       Lua 패널(로드맵 UP-2a2, 플러그인 API 3: 시험 플러그인의 붙은 창·떠 있는 고르기 창·배치 함수·창 키맵·글 받는 줄·Ctrl+hjkl, 좁으면 떠 있는 창),
+#       고장 난 플러그인 하나(로드맵 UP-2a2: 그것만 빼고 앞뒤 플러그인은 돈다)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -2400,6 +2402,90 @@ pass "대화 창 링크: 긴 답에 밀려 나간 링크는 남지 않고 다시
 "$BIN" stop > /dev/null
 unset PORCHR_FAKE_SCRIPT_DIR
 export PORCHR_STATE_DIR="$STATE_BEFORE_UH"
+
+# --- Lua 패널 (로드맵 UP-2a2, 플러그인 API 3): 시험 플러그인 fixtures/plugins/panel을 porchr-nvim 뒤에 읽는다. 배치 함수가 왼쪽에 붙인 Lua 창
+#     panel(테두리·제목, 크기는 on_ui("win")로 받아 줄을 자른다), Ctrl+h/l로 Lua 창과 Rust 창(입력창)을 오가고, 창 키맵 j k와 숫자 접두로
+#     엔진 커서(on_ui("cursor")), o로 연 떠 있는 고르기 창(modal, 글 받는 줄)에는 숫자·Space·한글이 거르는 글로 간다(숫자 접두·leader·
+#     자모 바꾸기가 아니다), 창 키 Ctrl+n, Enter는 on_submit, 닫으면 연 창으로 포커스, 붙여 넣은 글도 글 받는 줄로. 좁으면(90칸 아래)
+#     panel은 떠 있는 창: 포커스가 있을 때만 보이고 Ctrl+h로 들어간다. on_ui의 resize·session도 처음 한 번과 바뀔 때 ---
+PANEL="$UI_ROOT/fixtures/plugins/panel"
+SLP="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SLP" --plugin "'$NVIM'" --plugin "'$PANEL'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (Lua 패널)"
+wait_for "┌ 패널 " || fail "배치 함수가 왼쪽에 panel 창을 붙인다 (테두리·제목)"
+has "사과 apple" && has "포도 grape 22" || fail "panel 창에 버퍼 줄"
+wait_for "size=22x" || fail "on_ui(\"win\")로 창의 글 칸 크기 (24칸 - 테두리 2)"
+wait_for "resize=100x36" || fail "on_ui(\"resize\") 처음 한 번"
+has "session=${SLP:0:8}" || fail "on_ui(\"session\") 처음 한 번: 보는 세션"
+has "focus=input" || fail "처음 포커스는 입력창 (on_ui focus)"
+has "긴 줄은 창 폭에 맞춰 자른…" || fail "porchr.str.truncate로 창 폭(22칸)에 맞춰 자른다"
+[ "$(line_of '┌ 패널 ')" = 1 ] || fail "panel은 화면 위 끝부터 (붙은 창)"
+screen | grep -q '^│  사과 apple' || fail "panel은 왼쪽 끝 (엔진 커서 표시 ❯는 플러그인이 on_ui(cursor)로)"
+keys C-h; wait_for "focus=panel" || fail "Ctrl+h로 입력창(Rust 창)에서 panel(Lua 창)로"
+keys j; wait_for "❯ 바나나 banana" || fail "창 키맵 j = win.cursor_down, on_ui(\"cursor\")"
+keys 3 j; wait_for "❯ 포도 grape 22" || fail "숫자 접두 3j (끝에서 멈춘다)"
+keys k; wait_for "❯ 참외 melon 2" || fail "창 키맵 k"
+keys C-l; wait_for "focus=input" || fail "Ctrl+l로 panel에서 입력창(최근 창)으로"
+keys C-k; wait_for "focus=transcript" || fail "Ctrl+k로 대화 창"
+keys C-h; wait_for "focus=panel" || fail "대화 창에서도 Ctrl+h로 panel"
+keys o; wait_for "╭ 고르기 " || fail "o로 떠 있는 고르기 창 (enter = true)"
+wait_for "focus=picker" || fail "고르기 창이 포커스"
+[ "$(count '사과 apple')" = 2 ] || fail "고르기 창에 목록 전부 (panel 줄과 둘)"
+keys 2; wait_for "> 2" || fail "숫자는 숫자 접두가 아니라 글 받는 줄로"
+[ "$(count '포도 grape 22')" = 2 ] && [ "$(count '참외 melon 2')" = 2 ] || fail "on_change로 거른다 (2): 둘은 고르기 창에도"
+[ "$(count '사과 apple')" = 1 ] || fail "거른 목록에 사과는 없다 (panel 줄 하나만)"
+keys Space; text "x"; wait_for "> 2 x" || fail "Space는 leader가 아니라 글 받는 줄로"
+sleep 0.5; has "<leader>" && fail "Space로 which-key 창이 뜨지 않는다"
+keys BSpace BSpace BSpace; sleep 0.2
+[ "$(count '사과 apple')" = 2 ] || fail "BS로 다 지우면 목록 전부"
+text "참"; wait_for "> 참" || fail "한글은 영문 자리로 바뀌지 않고 글 받는 줄로"
+[ "$(count '참외 melon 2')" = 2 ] && [ "$(count '바나나 banana')" = 1 ] || fail "한글로 거른다"
+keys BSpace; text "a"; wait_for "> a" || fail "다시 a로 거른다"
+keys C-n; sleep 0.2
+keys Enter; wait_for "picked=바나나 banana" || fail "창 키 Ctrl+n으로 둘째 줄, Enter는 on_submit (고른 줄)"
+has "╭ 고르기 " && fail "on_submit에서 닫는다"
+wait_for "focus=panel" || fail "고르기 창을 닫으면 연 창(panel)으로"
+keys o; wait_for "╭ 고르기 " || fail "다시 연다"
+"${TM[@]}" set-buffer "붙인 글"; "${TM[@]}" paste-buffer -p -t ui
+wait_for "> 붙인 글" || fail "붙여 넣은 글은 포커스 창의 글 받는 줄로"
+keys Escape; sleep 0.3
+has "╭ 고르기 " && fail "창 키 Esc로 닫는다"
+has "붙인 글" && fail "붙여 넣은 글은 입력창으로 가지 않았다"
+wait_for "focus=panel" || fail "Esc로 닫아도 연 창으로"
+keys C-l; wait_for "focus=input" || fail "panel에서 입력창으로"
+"${TM[@]}" resize-window -t ui -x 80 -y 36 >/dev/null 2>&1
+wait_for "resize=80x36" || fail "on_ui(\"resize\") 바뀔 때"
+sleep 0.3; has "사과 apple" && fail "좁으면 panel은 떠 있는 창: 포커스가 없으면 안 보인다"
+keys C-h; wait_for "사과 apple" || fail "좁아도 Ctrl+h로 떠 있는 panel에 들어간다"
+has "focus=panel" || fail "떠 있는 panel이 포커스"
+keys C-l; sleep 0.3
+has "사과 apple" && fail "떠 있는 panel을 나가면 안 보인다"
+"${TM[@]}" resize-window -t ui -x 100 -y 36 >/dev/null 2>&1
+wait_for "사과 apple" || fail "넓히면 다시 붙은 창"
+keys i; text "엔진 입력창"; wait_for "엔진 입력창" || fail "Rust 입력창은 그대로 글을 받는다"
+keys Escape
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+pass "Lua 패널: 붙은 창·크기 이벤트·창 키맵·숫자 접두·엔진 커서, Ctrl+hjkl로 Lua 창 ↔ Rust 창, 떠 있는 고르기 창에 숫자·Space·한글·붙여넣기, 좁으면 떠 있는 창"
+
+# --- 고장 난 플러그인 하나 (로드맵 UP-2a2): porchr-nvim, fixtures/plugins/broken(키·옵션·창·이벤트를 등록하다가 오류), 시험 플러그인 panel 차례로 읽는다.
+#     고장 난 것만 알리고 뺀다: 그것이 등록한 키(Q, j 덮기)·옵션(hintline)·창·이벤트는 남지 않고 앞뒤 플러그인은 그대로 돈다 ---
+SBR="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SBR" --plugin "'$NVIM'" --plugin "'$UI_ROOT/fixtures/plugins/broken'" --plugin "'$PANEL'"
+wait_for "broken" || fail "고장 난 플러그인의 이름을 알린다"
+has "일부러 낸 오류" || fail "그 오류 글"
+wait_for "입력 · NORMAL" || fail "앞의 porchr-nvim은 그대로 돈다"
+wait_for "┌ 패널 " || fail "뒤의 시험 플러그인도 읽는다"
+has "┌ 고장 " && fail "고장 난 플러그인의 창은 남지 않는다"
+[ "$(header_row)" = 36 ] || fail "고장 난 플러그인이 켠 hintline은 되돌린다 (머리줄이 맨 아래 줄)"
+keys Q; sleep 0.3
+has "고장 난 플러그인의 키" && fail "고장 난 플러그인의 키는 남지 않는다"
+keys j; sleep 0.3
+has "고장 난 플러그인이 덮은 j" && fail "고장 난 플러그인이 덮은 j는 되돌린다 (porchr-nvim의 j)"
+keys C-h; wait_for "focus=panel" || fail "panel로"
+has "고장 난 플러그인의 이벤트" && fail "고장 난 플러그인의 이벤트 함수는 남지 않는다"
+keys C-l
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+pass "고장 난 플러그인 하나: 알리고 그것만 빼고 (키·옵션·창·이벤트), 앞뒤 플러그인은 돈다"
 
 UI_TMUX_PASSED=1
 echo "PASS"

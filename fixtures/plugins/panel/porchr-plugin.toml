@@ -1,0 +1,5 @@
+# 시험 플러그인 (화면 시험 "Lua 패널", 단위 시험). 플러그인 API 3의 버퍼·창·배치·키·글 받는 줄을 고루 쓴다
+name = "panel"
+version = "0.0.0"
+api = 3
+entry = "init.lua"
