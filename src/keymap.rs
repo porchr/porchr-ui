@@ -7,7 +7,7 @@
 //! 내장 키맵은 사용자 tmux가 prefix 없이 잡는 키(Ctrl+h/j/k/l, Ctrl+\, Ctrl+Shift+h/l/c)와 prefix(Ctrl+B)를 쓰지 않는다
 //! (ADR-0015). 플러그인은 normal 계열 모드에 Ctrl+h/j/k/l을 묶는다 (ADR-0017, 사용자 tmux `is_vim`에 porchr-ui).
 //! 입력창의 Ctrl+J(줄바꿈)는 사용자 tmux에서는 오지 않지만 Alt+Enter·Shift+Enter가 있다.
-//! 답 창(권한 요청·질문)의 키는 ask.rs가 플러그인 키맵보다 먼저 받는다. 여기 `WinName::PERMISSION`은 답 창이 쓰지 않은 키다.
+//! 답 창(권한 요청·질문)의 키는 화면 플러그인의 답 창(porchr-code ask, keys_first 창 키맵)이나 엔진 최소판(ask.rs)이 플러그인 키맵보다 먼저 받는다. 여기 `WinName::PERMISSION`은 답 창이 쓰지 않은 키다.
 //! 세션 트리(`WinName::TREE`)는 화면 플러그인의 Lua 창이다 (로드맵 UP-3, porchr-code의 tree 플러그인). 내장 키맵은 Ctrl+T와 트리 안
 //! ↑↓ ←(접기) →(펴기) PgUp PgDn(반 화면) H(모든 세션 ↔ 띄운 폴더 아래) M Home End Enter Del Esc를 부품 동작 이름(`tree.*`, [`Bind::Component`])으로
 //! 묶는다: 누를 때 화면 플러그인이 등록한 동작을 부른다 (여러 개 고르기 등은 그 플러그인의 키로).
