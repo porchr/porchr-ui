@@ -261,7 +261,7 @@ pub enum Action {
     Compl(Compl),
 }
 
-/// 옮기는 동안 엔진에 남은 부품의 동작 가운데 창을 여는 것 (트리·보드 밖). 플러그인이 같은 이름을 등록하면 엔진 것은 숨는다 (2-10)
+/// 옮기는 동안 엔진에 남은 부품의 동작 가운데 창을 여는 것 (트리·보드 밖). 플러그인이 같은 이름을 등록하면 엔진 것은 숨는다
 const COMPONENT_WINDOWS: &[&str] = &[
     "session.pick",
     "session.info",
@@ -280,7 +280,7 @@ const COMPONENT_WINDOWS: &[&str] = &[
 ];
 
 impl Action {
-    /// "부품 동작" (2-10): 옮기는 동안 엔진에 남은 트리·보드·고르기·목록 창의 동작. 플러그인이 같은 이름으로 `porchr.action.register`하면
+    /// "부품 동작": 옮기는 동안 엔진에 남은 트리·보드·고르기·목록 창의 동작. 플러그인이 같은 이름으로 `porchr.action.register`하면
     /// 엔진 것은 숨는다. 다른 엔진 동작은 덮지 못한다. 부품을 다 옮기면 빈다
     pub fn is_component(self) -> bool {
         let n = self.name();

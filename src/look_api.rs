@@ -59,7 +59,7 @@ fn style_table(lua: &Lua, st: Style, link: Option<String>) -> mlua::Result<Table
 }
 
 pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &Rc<RefCell<Vec<Cmd>>>) -> mlua::Result<()> {
-    // 이름표 (2-11): set(name, { fg, bg, sp, bold, italic, underline, undercurl, strikethrough, reverse, dim, link, default }), get(name), list()
+    // 이름표: set(name, { fg, bg, sp, bold, italic, underline, undercurl, strikethrough, reverse, dim, link, default }), get(name), list()
     let hl = lua.create_table()?;
     hl.set(
         "set",
@@ -81,7 +81,7 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
     hl.set("list", lua.create_function(|lua, ()| lua.create_sequence_from(crate::theme::names()))?)?;
     porchr.set("hl", hl)?;
 
-    // 테마 (2-11): list() → { {name, background, desc, source}, … } (고르기 창 차례. 플러그인을 다 읽은 뒤에 찬다: 읽는 동안은 빈 표),
+    // 테마: list() → { {name, background, desc, source}, … } (고르기 창 차례. 플러그인을 다 읽은 뒤에 찬다: 읽는 동안은 빈 표),
     // set(name): 이 porchr-ui가 꺼질 때까지 그 테마로. 읽는 동안이면 기본 테마(`porchr.opt.theme`)를 놓는다
     let theme = lua.create_table()?;
     theme.set(
@@ -113,7 +113,7 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
     }
     porchr.set("theme", theme)?;
 
-    // 아이콘 세트 (2-11): set(name, { 아이콘 이름 = 글리프, … }): 세트를 정의한다 (같은 이름이면 더한다). 쓰는 세트는 [ui] icons >
+    // 아이콘 세트: set(name, { 아이콘 이름 = 글리프, … }): 세트를 정의한다 (같은 이름이면 더한다). 쓰는 세트는 [ui] icons >
     // porchr.opt.icons > plain (porchr-ui가 플러그인을 다 읽은 뒤 고른다). 이름은 icons.rs (SessionIdle … , ToolKindRead … ToolKindOther)
     let icons = lua.create_table()?;
     icons.set(

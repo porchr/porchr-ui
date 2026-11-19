@@ -61,7 +61,6 @@ struct BundleManifest {
     api: u32,
     #[serde(default)]
     plugins: Vec<String>,
-    #[allow(dead_code)]
     #[serde(default)]
     keymaps: Vec<String>,
 }
@@ -153,9 +152,11 @@ pub fn discover(req: &Request) -> Found {
     if req.no_plugins {
         return found;
     }
+    let mut config_bad = false;
     let configured = match ui_config::plugin_entries(req.config) {
         Ok(v) => v,
         Err(e) => {
+            config_bad = true;
             found.notices.push(t!("discover.config_error", error = format!("{e:#}")).into_owned());
             None
         }
@@ -195,8 +196,11 @@ pub fn discover(req: &Request) -> Found {
     }
     found.one_keymap(req.no_keymap);
     // 화면 묶음: 조작 플러그인 바로 뒤에 (ADR-0022 층: 조작 → 화면 → 그 밖에 고른 것 → 사용자 init.lua)
+    // 설정 파일이 고장 났으면 위에서 한 번 알렸다 (검토 R12)
     let disabled = ui_config::disabled(req.config).unwrap_or_else(|e| {
-        found.notices.push(t!("discover.config_error", error = format!("{e:#}")).into_owned());
+        if !config_bad {
+            found.notices.push(t!("discover.config_error", error = format!("{e:#}")).into_owned());
+        }
         vec![]
     });
     let screen = bundle(req, &disabled, &mut found.notices);
@@ -250,6 +254,13 @@ fn bundle(req: &Request, disabled: &[String], notices: &mut Vec<String>) -> Vec<
         }
         Some(Ok(x)) => x,
     };
+    // 끌 것으로 적었는데 이 묶음에 없는 이름은 알린다 (오타, 검토 R12)
+    for d in disabled {
+        let known = *d == m.name || m.plugins.iter().chain(&m.keymaps).any(|f| *d == format!("{}.{f}", m.name));
+        if !known && d.split('.').next() == Some(m.name.as_str()) {
+            notices.push(t!("discover.disable_unknown", name = d, bundle = m.name).into_owned());
+        }
+    }
     if disabled.contains(&m.name) {
         return vec![];
     }
@@ -262,11 +273,15 @@ fn bundle(req: &Request, disabled: &[String], notices: &mut Vec<String>) -> Vec<
                 return Err(t!("discover.bundle_folder_bad", name = m.name, folder = f).into_owned());
             }
             let qualified = format!("{}.{f}", m.name);
-            from_dir(&dir.join(f), Some(&qualified)).map(|mut s| {
+            // 조작 플러그인은 묶음의 plugins가 아니라 keymaps에 (조작 플러그인은 하나만 읽는다, 검토 R11)
+            from_dir(&dir.join(f), Some(&qualified)).and_then(|mut s| {
+                if s.keymap.is_some() {
+                    return Err(t!("discover.bundle_keymap_in_plugins", name = qualified).into_owned());
+                }
                 let version = s.label.rsplit(' ').next().unwrap_or_default().to_string();
                 s.label = format!("{qualified} {version}");
                 s.bundle = Some(m.name.clone());
-                s
+                Ok(s)
             })
         })
         .collect()
@@ -599,6 +614,13 @@ mod tests {
         assert_eq!(labels(&run_with(&t, false, &[], None)), vec!["porchr-nvim 0.1.0", "porchr-code.layout 0.2.0"]);
         std::fs::write(t.join("config.toml"), "[ui]\ndisable = [\"porchr-code\"]\n").unwrap();
         assert_eq!(labels(&run_with(&t, false, &[], None)), vec!["porchr-nvim 0.1.0"]);
+        // 검토 R12: 묶음에 없는 이름(오타)은 알린다, 고장 난 설정 파일은 한 번만 알린다
+        std::fs::write(t.join("config.toml"), "[ui]\ndisable = [\"porchr-code.thme\", \"other.x\"]\n").unwrap();
+        let f = run_with(&t, false, &[], None);
+        assert_eq!(f.notices.len(), 1, "{f:?}");
+        assert!(f.notices[0].contains("porchr-code.thme"), "{f:?}");
+        std::fs::write(t.join("config.toml"), "[ui]\nnope = 1\n").unwrap();
+        assert_eq!(run_with(&t, false, &[], None).notices.len(), 1, "설정 파일 오류는 한 번");
         // --plugin은 화면 묶음을 끄지 않는다 (기본 조작 플러그인만 켜지 않는다)
         std::fs::remove_file(t.join("config.toml")).unwrap();
         let f = run_with(&t, false, std::slice::from_ref(&other), None);
@@ -620,6 +642,13 @@ mod tests {
         install_bundle(&t.join("old"), "old", &["x"], PLUGIN_API - 1);
         let f = run_with(&t, false, &[], Some(&t.join("old/plugins/old")));
         assert!(f.plugins.is_empty() && f.notices[0].contains(&format!("API {}", PLUGIN_API - 1)), "{f:?}");
+        // 검토 R11: 묶음의 plugins에 조작 플러그인이 있으면 건너뛴다 (조작 플러그인은 하나만)
+        let km = install_bundle(&t.join("km"), "kmb", &["look", "keys"], PLUGIN_API);
+        let mf = km.join("keys").join(MANIFEST);
+        std::fs::write(&mf, format!("{}kind = \"keymap\"\n", std::fs::read_to_string(&mf).unwrap().replace("kind = \"screen\"\n", ""))).unwrap();
+        let f = run_with(&t, false, &[], Some(&km));
+        assert_eq!(labels(&f), vec!["kmb.look 0.2.0"], "{f:?}");
+        assert!(f.notices.iter().any(|n| n.contains("keymaps")), "{f:?}");
         // 묶음 밖을 가리키는 폴더 이름은 읽지 않는다
         let bad = install_bundle(&t.join("bad"), "bad", &["ok"], PLUGIN_API);
         std::fs::write(bad.join(BUNDLE_MANIFEST), format!("name = \"bad\"\nversion = \"1\"\napi = {PLUGIN_API}\nplugins = [\"../ok\", \"ok\"]\n")).unwrap();

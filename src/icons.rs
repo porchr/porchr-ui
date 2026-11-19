@@ -263,7 +263,15 @@ pub fn define(set: &str, glyphs: Vec<(String, String)>) -> Result<(), String> {
         m.insert(k, crate::panel::static_str(&v));
     }
     let owner = LOADING.get();
-    SETS.with(|s| s.borrow_mut().entry(set.to_string()).or_default().layers.push((owner, m)));
+    SETS.with(|s| {
+        let mut s = s.borrow_mut();
+        let layers = &mut s.entry(set.to_string()).or_default().layers;
+        // 마지막 층이 같은 플러그인의 것이면 거기에 더한다 (되풀이해 불러도 층이 늘지 않게, 검토 R17)
+        match layers.last_mut() {
+            Some((o, last)) if *o == owner => last.extend(m),
+            _ => layers.push((owner, m)),
+        }
+    });
     Ok(())
 }
 
@@ -443,6 +451,12 @@ mod tests {
         assert!(define("emoji", vec![("Mail".into(), "가".into())]).is_err(), "두 칸 글리프");
         assert!(define("emoji", vec![("Mail".into(), "\u{1b}".into())]).is_err(), "제어 문자");
         assert!(define("", vec![]).is_err());
+        // 검토 R17: 같은 플러그인이 되풀이해 정의해도 층이 늘지 않는다
+        for _ in 0..5 {
+            define("emoji", vec![("Plan".into(), "p".into())]).unwrap();
+        }
+        assert_eq!(SETS.with(|s| s.borrow().get("emoji").unwrap().layers.len()), 2, "앞 플러그인 0의 층 + 읽은 뒤(주인 없음)의 층 하나");
+        assert_eq!(get(Icon::Plan), "p");
         set_active(PLAIN);
     }
 }

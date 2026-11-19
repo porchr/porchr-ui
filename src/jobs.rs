@@ -1,7 +1,7 @@
-//! 플러그인 API 3의 타이머·비동기 작업 (로드맵 UP-2b, ADR-0039 2-9): `porchr.timer.start(ms, fn, { rep })`·`stop(t)`,
+//! 플러그인 API 3의 타이머·비동기 작업 (로드맵 UP-2b, ADR-0039): `porchr.timer.start(ms, fn, { rep })`·`stop(t)`,
 //! `porchr.system(argv, { cwd, env, stdin, timeout }, fn(res))` (nvim `vim.system` 모양). Lua는 그리는 길에 없다: 타이머는 고리가 그 때에
 //! 깨어나 부르고(`App::deadline`), 작업은 뒤 스레드에서 돌다가 끝나면 고리에 알린다(main.rs). 읽다가 고장 난 플러그인의 타이머·작업은
-//! 지우고 끈다 (2-17).
+//! 지우고 끈다.
 
 use mlua::{Function, Lua, RegistryKey, Table, Value as LuaValue};
 use std::cell::RefCell;
@@ -28,6 +28,7 @@ pub struct Timer {
 
 struct Job {
     id: u64,
+    pid: u32,
     cb: Option<RegistryKey>,
     kill: Arc<AtomicBool>,
     owner: Option<usize>,
@@ -52,6 +53,12 @@ pub struct Async {
     tx: tokio::sync::mpsc::UnboundedSender<JobDone>,
     /// 지금 읽는 플러그인
     pub loading: Option<usize>,
+}
+
+impl Drop for Async {
+    fn drop(&mut self) {
+        self.kill_all();
+    }
 }
 
 impl Async {
@@ -93,6 +100,14 @@ impl Async {
         Some(self.jobs.remove(i).cb)
     }
 
+    /// 도는 작업을 모두 끈다 (porchr-ui가 꺼질 때: 고아로 남지 않게, 검토 R4)
+    pub fn kill_all(&mut self) {
+        for j in self.jobs.drain(..) {
+            j.kill.store(true, Ordering::SeqCst);
+            kill_group(j.pid);
+        }
+    }
+
     /// 읽다가 고장 난 플러그인의 타이머를 지우고 작업을 끈다
     pub fn drop_owner(&mut self, i: usize) {
         self.timers.retain(|t| t.owner != Some(i));
@@ -100,6 +115,14 @@ impl Async {
             j.kill.store(true, Ordering::SeqCst);
         }
         self.jobs.retain(|j| j.owner != Some(i));
+    }
+}
+
+/// 작업의 프로세스 묶음(띄울 때 `process_group(0)`: 묶음 번호 = 자식 pid)을 끈다
+fn kill_group(pid: u32) {
+    // SAFETY: 신호를 보낼 뿐이다. 이미 없는 묶음이면 ESRCH로 끝난다
+    unsafe {
+        libc::killpg(pid as libc::pid_t, libc::SIGKILL);
     }
 }
 
@@ -137,6 +160,8 @@ fn spawn(id: u64, spec: Spec, kill: Arc<AtomicBool>, tx: tokio::sync::mpsc::Unbo
     let (prog, args) = argv.split_first().ok_or_else(|| t!("jobs.empty_argv").into_owned())?;
     let mut cmd = Command::new(prog);
     cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
+    // 제 프로세스 묶음으로: 시간 넘김·kill이면 손자까지 끈다, 터미널 앞 묶음이 아니라 /dev/tty로 키를 가져가지 못한다 (검토 R4)
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     if let Some(d) = cwd {
         cmd.current_dir(d);
     }
@@ -148,11 +173,14 @@ fn spawn(id: u64, spec: Spec, kill: Arc<AtomicBool>, tx: tokio::sync::mpsc::Unbo
     let (out, err) = (child.stdout.take(), child.stderr.take());
     let input = child.stdin.take();
     std::thread::spawn(move || {
-        if let (Some(mut i), Some(s)) = (input, stdin) {
-            let _ = i.write_all(s.as_bytes());
-        }
+        // 출력을 먼저 읽기 시작하고 stdin은 따로 쓴다 (stdin을 다 쓰기 전에 자식의 출력 파이프가 차면 둘 다 멈췄다, 검토 R3)
         let o = std::thread::spawn(move || out.map(read_capped).unwrap_or_default());
         let e = std::thread::spawn(move || err.map(read_capped).unwrap_or_default());
+        if let (Some(mut i), Some(s)) = (input, stdin) {
+            std::thread::spawn(move || {
+                let _ = i.write_all(s.as_bytes());
+            });
+        }
         let start = Instant::now();
         let mut timed_out = false;
         let status = loop {
@@ -164,11 +192,14 @@ fn spawn(id: u64, spec: Spec, kill: Arc<AtomicBool>, tx: tokio::sync::mpsc::Unbo
             let over = timeout.is_some_and(|t| start.elapsed() >= t);
             if over || kill.load(Ordering::SeqCst) {
                 timed_out |= over;
+                kill_group(pid);
                 let _ = child.kill();
                 break child.wait().ok();
             }
             std::thread::sleep(Duration::from_millis(10));
         };
+        // 자식이 끝나도 손자가 출력 파이프를 쥐고 있을 수 있다: 묶음째 끈다 (끝난 묶음이면 아무것도 하지 않는다)
+        kill_group(pid);
         let (so, cut_o) = o.join().unwrap_or_default();
         let (se, cut_e) = e.join().unwrap_or_default();
         use std::os::unix::process::ExitStatusExt;
@@ -243,7 +274,7 @@ pub fn install(lua: &Lua, porchr: &Table, jobs: &Rc<RefCell<Async>>) -> mlua::Re
             };
             let pid = spawn(id, Spec { argv, cwd, env, stdin, timeout }, kill.clone(), tx).map_err(rt)?;
             let cb = cb.map(|f| lua.create_registry_value(f)).transpose()?;
-            jobs.borrow_mut().jobs.push(Job { id, cb, kill: kill.clone(), owner });
+            jobs.borrow_mut().jobs.push(Job { id, pid, cb, kill: kill.clone(), owner });
             // 작업 표: { id, pid, kill = function(self) } (`job:kill()`)
             let t = lua.create_table()?;
             t.set("id", id)?;

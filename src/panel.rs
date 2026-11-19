@@ -13,7 +13,7 @@ use ratatui::style::Style;
 use std::collections::BTreeMap;
 
 /// 줄 조각: 글과 이름표(`"TreeFolder"`) 또는 꾸밈 (`{ fg = "#89b4fa", bold = true }`). 이름표는 그릴 때 테마로 푼다
-/// (엔진·테마·`porchr.hl.set` 이름표, 모르는 이름은 꾸밈 없이). 더 붙일 것 (로드맵 UP-2b, 2-2): `click`(버튼), `anim`(도는 글), `link`(OSC 8)
+/// (엔진·테마·`porchr.hl.set` 이름표, 모르는 이름은 꾸밈 없이). 더 붙일 것 (로드맵 UP-2b): `click`(버튼), `anim`(도는 글), `link`(OSC 8)
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Chunk {
     pub text: String,
@@ -90,7 +90,7 @@ impl PLine {
 
 pub struct Buf {
     pub lines: Vec<PLine>,
-    /// 만든 플러그인 (읽는 동안만 안다: 그 플러그인이 고장 나면 같이 지운다, 2-17)
+    /// 만든 플러그인 (읽는 동안만 안다: 그 플러그인이 고장 나면 같이 지운다)
     owner: Option<usize>,
 }
 
@@ -227,7 +227,7 @@ impl WinCfg {
     }
 }
 
-/// 글 받는 줄 (거르기·이름·글 칸을 하나로, 2-6). 키는 엔진이 받는다: 글자(한글 조합 그대로), 지우기, 커서, 붙여넣기
+/// 글 받는 줄 (거르기·이름·글 칸을 하나로). 키는 엔진이 받는다: 글자(한글 조합 그대로), 지우기, 커서, 붙여넣기
 pub struct Prompt {
     pub input: TextInput,
     pub prefix: Vec<Chunk>,
@@ -285,7 +285,7 @@ pub struct Panels {
     /// 배치 함수 (`porchr.layout.set`, 마지막으로 부른 것이 이긴다)
     pub layout_fn: Option<RegistryKey>,
     /// 배치 함수가 마지막으로 돌려준 나무 (None이면 엔진의 내장 기본 배치). 함수는 화면 크기가 바뀔 때, 창이 열리고 닫히고
-    /// 숨을 때, `porchr.layout.refresh()` 때만 부르고, 나무를 크기로 푸는 것은 고리마다 한다 (2-4)
+    /// 숨을 때, `porchr.layout.refresh()` 때만 부르고, 나무를 크기로 푸는 것은 고리마다 한다
     pub tree: Option<crate::layout::Node>,
     /// 그 나무를 받은 화면 크기
     pub tree_screen: Option<(u16, u16)>,

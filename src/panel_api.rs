@@ -300,7 +300,7 @@ fn lsize(v: LuaValue, key: &str, content_ok: bool) -> mlua::Result<crate::layout
     })
 }
 
-/// 배치 함수가 돌려준 표 → 배치 나무 (2-4): `{ win = "이름" }` | `{ dir = "row" | "col", 마디, … }` | `{ gap = n, when_min, when_shown }`,
+/// 배치 함수가 돌려준 표 → 배치 나무: `{ win = "이름" }` | `{ dir = "row" | "col", 마디, … }` | `{ gap = n, when_min, when_shown }`,
 /// 크기 `size`(칸 | "N%" | "content")·`min`·`max`(하나나 여럿: 큰 것까지)·`grow`·`float_if`·`pad_top`
 pub fn node_from(v: LuaValue, depth: usize) -> mlua::Result<crate::layout::Node> {
     use crate::layout::Node;
@@ -640,7 +640,7 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
     s.set("wrap", lua.create_function(|_, (t, w): (String, usize)| Ok(crate::wrap::wrap(&t, w)))?)?;
     porchr.set("str", s)?;
 
-    // 거르기 도우미 (2-6): 엔진의 슬래시 명령 거르기 그대로 (앞부분 → 가운데 → 띄엄띄엄, 같은 등급은 원래 차례). 항목은 글이나 표(`key` 칸, 기본 "text")
+    // 거르기 도우미: 엔진의 슬래시 명령 거르기 그대로 (앞부분 → 가운데 → 띄엄띄엄, 같은 등급은 원래 차례). 항목은 글이나 표(`key` 칸, 기본 "text")
     let fuzzy = lua.create_table()?;
     fuzzy.set(
         "filter",

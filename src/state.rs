@@ -256,6 +256,8 @@ pub struct UiState {
     pub click_rows: Vec<crate::panel::ClickRow>,
     /// 마지막 그림의 창 자리 (그린 차례: 뒤가 위. 마우스가 누른 창을 찾는다)
     pub mouse_wins: Vec<(WinName, ratatui::layout::Rect)>,
+    /// 마지막 그림에서 창 위에 뜬 것(which-key·알림): 마우스가 그 밑의 창을 누르지 않는다
+    pub mouse_block: Vec<ratatui::layout::Rect>,
     /// 화면에 보이는 도는 글(`anim`)의 다음 칸 때 (그때 깨어나 다시 그린다)
     pub anim_due: Option<Instant>,
     /// 대화 창을 그릴 때 남긴 링크 칸과 그때의 칸 (그 뒤 떠 있는 창이 덮은 칸은 빼고 적는다, view.rs)
@@ -399,6 +401,7 @@ impl UiState {
             md_cache: Default::default(),
             click_rows: vec![],
             mouse_wins: vec![],
+            mouse_block: vec![],
             anim_due: None,
             theme_gen: crate::theme::generation(),
             sessions: Sessions::default(),
@@ -1376,7 +1379,7 @@ impl UiState {
         }
     }
 
-    /// Lua 창이 닫히거나 숨었다 (`porchr.win.close`·`hide`): 그 창에 포커스가 있었으면 그 앞에 있던 창으로 (포커스 쌓기, 2-3)
+    /// Lua 창이 닫히거나 숨었다 (`porchr.win.close`·`hide`): 그 창에 포커스가 있었으면 그 앞에 있던 창으로 (포커스 쌓기)
     pub fn window_gone(&mut self, w: WinName) {
         if self.focus != w {
             return;

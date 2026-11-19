@@ -48,3 +48,9 @@ discover.bundle_api:
 discover.bundle_folder_bad:
   en: "Screen bundle %{name}: not a plugin folder name: %{folder}"
   ko: "화면 묶음 %{name}: 플러그인 폴더 이름이 아니다: %{folder}"
+discover.bundle_keymap_in_plugins:
+  en: "Skipping %{name}: a keymap plugin belongs in the bundle's keymaps, not plugins"
+  ko: "%{name}을(를) 건너뛴다: 조작 플러그인은 묶음의 plugins가 아니라 keymaps에 둔다"
+discover.disable_unknown:
+  en: "[ui] disable: %{name} is not in the screen bundle %{bundle}"
+  ko: "[ui] disable: %{name}은(는) 화면 묶음 %{bundle}에 없다"

@@ -109,8 +109,13 @@ impl App {
         state.transcript.status.state = Some(info.state);
         state.sessions.set_all(all);
         state.clip_read = Some(crate::clipboard::read);
+        let (bg_tx, bg_rx) = mpsc::unbounded_channel();
         if let Some(p) = plugin.as_mut() {
-            p.start(&mut state);
+            // 읽는 동안 쌓인 일(콜백을 기다리는 동작, fetch)은 첫 고리에서
+            let effects = p.start(&mut state);
+            if !effects.is_empty() {
+                let _ = bg_tx.send(Background::Effects(effects));
+            }
             // 읽은 플러그인은 기록만 (로드맵 8b I7: 켤 때마다 뜨던 알림)
             state.log(t!("app.plugins_loaded", names = p.loaded.join(", ")));
         }
@@ -121,7 +126,6 @@ impl App {
                 Notifier { in_tmux: std::env::var_os("TMUX").is_some(), ..Default::default() }
             }
         };
-        let (bg_tx, bg_rx) = mpsc::unbounded_channel();
         Self { client, paths, state, new_session_mode, plugin, notifier, bg_tx, bg_rx: Some(bg_rx), mode_busy: Default::default(), git_busy: Default::default(), git_again: Default::default(), git_at: std::time::Instant::now(), adopt_seq: 0 }
     }
 
@@ -375,7 +379,7 @@ impl App {
         self.plugin.as_ref().is_none_or(|p| p.mouse)
     }
 
-    /// 마우스 (로드맵 UP-2b, 2-8): 왼쪽 단추 누르기는 누른 창으로 포커스·버튼·`on_click`, 휠은 그 창을 넘긴다. 맨 위 창부터 찾는다.
+    /// 마우스 (로드맵 UP-2b): 왼쪽 단추 누르기는 누른 창으로 포커스·버튼·`on_click`, 휠은 그 창을 넘긴다. 맨 위 창부터 찾는다.
     /// 옮기는 동안의 내장 떠 있는 창이 열려 있으면 받지 않는다. 대화 창·입력창 안의 글자 커서·끌어 고르기는 아직 없다 (porchr-ui#11)
     pub fn handle_mouse(&mut self, ev: &ratatui::crossterm::event::MouseEvent) -> Vec<Effect> {
         use ratatui::crossterm::event::{MouseButton, MouseEventKind};
@@ -383,6 +387,9 @@ impl App {
             return vec![];
         }
         let at = ratatui::layout::Position::new(ev.column, ev.row);
+        if self.state.mouse_block.iter().any(|r| r.contains(at)) {
+            return vec![];
+        }
         let Some(win) = self.state.mouse_wins.iter().rev().find(|(_, r)| r.contains(at)).map(|(n, _)| *n) else { return vec![] };
         match ev.kind {
             MouseEventKind::Down(MouseButton::Left) if !win.is_builtin() => match self.plugin.as_mut() {
@@ -390,7 +397,8 @@ impl App {
                 None => vec![],
             },
             MouseEventKind::Down(MouseButton::Left) => {
-                if self.state.usable(win) == win {
+                // 포커스를 받는 창만 (머리줄·바닥 줄·진행 줄·작업 줄은 키를 받지 않는다, 검토 R2)
+                if win.focusable() && self.state.usable(win) == win {
                     self.state.set_focus(win);
                 }
                 vec![]
@@ -779,7 +787,8 @@ impl App {
                     Err(t!("app.fetch_disconnected").into_owned())
                 } else {
                     match name.as_str() {
-                        "sessions" => Self::session_list(&self.client).await.map_err(|e| format!("{e:#}")).and_then(|l| serde_json::to_value(l).map_err(|e| e.to_string())),
+                        // porchr.sessions()와 같은 모양 (검토 R9)
+                        "sessions" => Self::session_list(&self.client).await.map_err(|e| format!("{e:#}")).map(|l| serde_json::Value::Array(l.iter().map(|i| crate::plugin::session_json(i, &self.state)).collect())),
                         other => Err(other.to_string()),
                     }
                 };
@@ -1224,7 +1233,10 @@ impl App {
         state.sessions.update(info.clone());
         self.state = state;
         if let Some(p) = self.plugin.as_mut() {
-            p.start(&mut self.state);
+            let effects = p.start(&mut self.state);
+            if !effects.is_empty() {
+                let _ = self.bg_tx.send(Background::Effects(effects));
+            }
         }
         let sub = Self::subscribe(&self.client, id).await?;
         self.state.replay_seq = sub.last_seq;

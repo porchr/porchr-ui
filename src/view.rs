@@ -248,7 +248,7 @@ impl crate::layout::Query for AllFocused<'_, '_> {
     }
 }
 
-/// 그리기 전에 배치를 풀어 Lua 창마다 글 칸 크기를 적는다 (2-7: `on_ui("win")`이 그리기 전에 최종 크기를 알린다, `porchr.win.get_view`).
+/// 그리기 전에 배치를 풀어 Lua 창마다 글 칸 크기를 적는다 (`on_ui("win")`이 그리기 전에 최종 크기를 알린다, `porchr.win.get_view`).
 /// 떠 있는 창은 그 자리, `float_if`로 숨은 붙은 창은 떴을 때의 크기. 배치에 없는 붙은 창은 0
 pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
     if s.panels.borrow().wins().is_empty() || screen.area() == 0 {
@@ -400,7 +400,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
             _ => {}
         }
     }
-    // 플러그인의 떠 있는 Lua 창: zindex가 큰 것이 위, 같으면 늦게 연 것이 위 (옮기는 동안의 내장 떠 있는 창은 그보다 위, 2-5)
+    // 플러그인의 떠 있는 Lua 창: zindex가 큰 것이 위, 같으면 늦게 연 것이 위 (옮기는 동안의 내장 떠 있는 창은 그보다 위)
     let floats: Vec<(crate::wins::WinName, Rect)> = lua_floats(s, full, &placed);
     let any_float = !floats.is_empty();
     // 마우스가 누를 창 (그린 차례: 붙은 창 → 떠 있는 트리·보드 → 떠 있는 Lua 창. 옮기는 동안의 내장 떠 있는 창이 열려 있으면 마우스를 받지 않는다)
@@ -417,10 +417,12 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         if let Some(v) = ask_view(s, (r.width as usize).saturating_sub(4)) {
             f.render_widget(Clear, r);
             draw_ask(f, r, s, v);
+            // 다시 그린 답 창이 맨 위다: 마우스도 그 밑의 플러그인 창을 누르지 않게 (검토 R1)
+            s.mouse_wins.push((W::PERMISSION, r));
         }
     }
     let above_footer = Rect { height: full.height.saturating_sub(footer.map(|r| r.height).unwrap_or(0)), ..full };
-    draw_which_key(f, above_footer, s);
+    s.mouse_block = draw_which_key(f, above_footer, s).into_iter().collect();
     if s.picker.is_some() {
         draw_picker(f, full, s);
     }
@@ -437,7 +439,8 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     if s.setup.open {
         draw_setup(f, full, s);
     }
-    draw_notices(f, notice_area, s);
+    let notices = draw_notices(f, notice_area, s);
+    s.mouse_block.extend(notices);
     s.wins.set_layout(full, &placed);
 }
 
@@ -637,12 +640,13 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
     let width = list.width as usize;
     let height = list.height as usize;
     // 줄 → 화면 줄 (감으면 여럿). 조각마다 번호를 달고 간다 (누른 조각, 링크 칸)
-    let mut due = None;
+    // 도는 글(anim)은 화면에 보이는 줄의 것만 깨운다 (줄마다 가장 이른 다음 칸 때)
+    let line_due: Vec<Option<std::time::Instant>> = lines.iter().map(|l| l.chunks.iter().filter_map(|c| c.anim.as_ref()).map(|a| crate::icons::tick_deadline(a.ms)).min()).collect();
     let rows: Vec<(usize, Vec<(Span<'static>, usize)>)> = lines
         .iter()
         .enumerate()
         .flat_map(|(i, l)| {
-            let spans = chunk_spans_idx(&l.chunks, wh, Style::new(), &mut due);
+            let spans = chunk_spans_idx(&l.chunks, wh, Style::new(), &mut None);
             let rs = if cfg.wrap { wrap_spans(spans, width) } else { vec![spans] };
             rs.into_iter().map(move |r| (i, r)).collect::<Vec<_>>()
         })
@@ -680,7 +684,7 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
         }
         s.click_rows.push(crate::panel::ClickRow { win: name, y, x: list.x, line: *i, chunks });
     }
-    if let Some(d) = due {
+    if let Some(d) = visible.iter().filter_map(|(i, _)| line_due.get(*i).copied().flatten()).min() {
         s.anim_due = Some(s.anim_due.map_or(d, |x| x.min(d)));
     }
     let shown: Vec<Line> = visible
@@ -1447,11 +1451,13 @@ fn clear_rect(f: &mut Frame, area: Rect, rect: Rect) {
 
 /// 알림 창: 오른쪽 위, 머리줄 아래. 새것이 위에, 몇 초 뒤 사라진다 (지난 알림은 `notify.history`).
 /// 테두리 색은 수준마다, 주의·오류는 테두리에 제목 (로드맵 8b I7, snacks.notifier 모양). 기록(Debug)은 뜨지 않는다
-fn draw_notices(f: &mut Frame, area: Rect, s: &UiState) {
+/// 그린 알림 창들의 자리를 돌려준다 (마우스가 그 밑의 창을 누르지 않게)
+fn draw_notices(f: &mut Frame, area: Rect, s: &UiState) -> Vec<Rect> {
     use crate::state::Level;
+    let mut drawn = vec![];
     let notices = s.live_notice_items(3);
     if notices.is_empty() || area.height < 6 || area.width < 24 {
-        return;
+        return drawn;
     }
     let max_w = ((area.width as usize * 2) / 3).max(30).min(area.width as usize - 2);
     let mut y = area.y + 1;
@@ -1489,15 +1495,17 @@ fn draw_notices(f: &mut Frame, area: Rect, s: &UiState) {
         }
         let text: Vec<Line> = lines.into_iter().map(|l| Line::styled(l, hl(Hl::NormalFloat))).collect();
         f.render_widget(Paragraph::new(text).block(panel), rect);
+        drawn.push(rect);
         y += h;
     }
+    drawn
 }
 
-/// which-key 창: 아래 오른쪽. 다음에 누를 수 있는 키와 설명, 묶음은 +이름. 높이가 모자라면 여러 칸으로 나눈다
-fn draw_which_key(f: &mut Frame, area: Rect, s: &UiState) {
-    let Some(wk) = &s.which_key else { return };
+/// which-key 창: 아래 오른쪽. 다음에 누를 수 있는 키와 설명, 묶음은 +이름. 높이가 모자라면 여러 칸으로 나눈다. 그린 자리를 돌려준다
+fn draw_which_key(f: &mut Frame, area: Rect, s: &UiState) -> Option<Rect> {
+    let wk = s.which_key.as_ref()?;
     if area.height < 5 || area.width < 20 {
-        return;
+        return None;
     }
     let key_w = wk.entries.iter().map(|e| str_width(&e.key)).max().unwrap_or(1);
     let cell = |e: &crate::overlay::WhichEntry| -> Vec<Span<'static>> {
@@ -1537,6 +1545,7 @@ fn draw_which_key(f: &mut Frame, area: Rect, s: &UiState) {
     }
     let panel = Panel::bordered().title(format!(" {} ", wk.prefix)).title_bottom(bottom).border_style(hl(Hl::FloatBorder));
     f.render_widget(Paragraph::new(lines).block(panel), rect);
+    Some(rect)
 }
 
 /// 목록 창 (키맵 목록, 지난 알림): 가운데. 칸은 맞춰 그리고 마지막 칸은 줄을 넘겨 감싼다

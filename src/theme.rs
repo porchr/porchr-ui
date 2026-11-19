@@ -568,7 +568,7 @@ fn resolve(theme: &Theme, set: &HashMap<String, HlDef>, defaults: &HashMap<Strin
 }
 
 /// 플러그인이 놓은 이름표 (`porchr.hl.set`): 정한 것과 기본값(`default = true`). 읽는 동안 정한 플러그인을 적어 두고, 그 플러그인이
-/// 고장 나면 그것이 정한 것만 되돌린다 (덮은 앞 플러그인의 것은 되살린다, 2-17)
+/// 고장 나면 그것이 정한 것만 되돌린다 (덮은 앞 플러그인의 것은 되살린다)
 /// 정의와 정한 플러그인 (읽는 동안만 안다)
 type Owned = (HlDef, Option<usize>);
 

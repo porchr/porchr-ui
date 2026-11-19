@@ -120,20 +120,21 @@ impl Args {
     }
 }
 
-/// 플러그인과 사용자 init.lua(맨 뒤)를 읽는다 (ADR-0027). 고장 난 것은 하나씩 알리고 그것만 빼고 돈다 (플러그인 API 3, 2-17).
+/// 플러그인과 사용자 init.lua(맨 뒤)를 읽는다 (ADR-0027). 고장 난 것은 하나씩 알리고 그것만 빼고 돈다 (플러그인 API 3).
 /// 고른 플러그인(화면 묶음 밖)을 하나도 읽지 못하면 "기본 키맵으로 돈다"고 알린다 (ADR-0007). 아무것도 읽지 못하면 플러그인 없이
-fn load_plugins(plugins: &[discover::PluginSource], user_init: Option<&discover::PluginSource>, notices: &mut Vec<String>) -> Option<PluginHost> {
+/// 읽지 못한 것의 차례 번호(`plugins` 안)를 같이 돌려준다
+fn load_plugins(plugins: &[discover::PluginSource], user_init: Option<&discover::PluginSource>, notices: &mut Vec<String>) -> (Option<PluginHost>, Vec<usize>) {
     let mut all = plugins.to_vec();
     all.extend(user_init.cloned());
     if all.is_empty() {
-        return None;
+        return (None, vec![]);
     }
     let user_at = user_init.map(|_| all.len() - 1);
     let (host, fails) = match PluginHost::load_each(&all) {
         Ok(v) => v,
         Err(e) => {
             notices.push(t!("main.plugins_failed", error = format!("{e:#}")).into_owned());
-            return None;
+            return (None, (0..plugins.len()).collect());
         }
     };
     // 화면 묶음은 조작(키)이 아니라서 "기본 키맵으로" 알림은 고른 플러그인으로만 가린다
@@ -149,7 +150,8 @@ fn load_plugins(plugins: &[discover::PluginSource], user_init: Option<&discover:
         };
         notices.push(n.into_owned());
     }
-    (fails.len() < all.len()).then_some(host)
+    let failed = fails.iter().map(|f| f.index).filter(|i| *i < plugins.len()).collect();
+    ((fails.len() < all.len()).then_some(host), failed)
 }
 
 #[tokio::main]
@@ -188,9 +190,10 @@ async fn main() -> Result<()> {
     });
     let mut notices = found.notices;
     notices.extend(lang_warning);
-    let plugin = load_plugins(&found.plugins, found.user_init.as_ref(), &mut notices);
-    // 테마·아이콘 (묶음 E): 설정 파일 [ui]가 먼저, 그다음 플러그인 porchr.opt, 기본은 terminal·plain
-    let look = choose_look(&paths, if plugin.is_some() { &found.plugins } else { &[] }, plugin.as_ref(), &mut notices);
+    let (plugin, failed) = load_plugins(&found.plugins, found.user_init.as_ref(), &mut notices);
+    // 테마·아이콘 (묶음 E): 설정 파일 [ui]가 먼저, 그다음 플러그인 porchr.opt. 테마 파일은 읽은 플러그인의 themes/만 (검토 R15)
+    let loaded: Vec<discover::PluginSource> = found.plugins.iter().enumerate().filter(|(i, _)| !failed.contains(i)).map(|(_, p)| p.clone()).collect();
+    let look = choose_look(&paths, if plugin.is_some() { &loaded } else { &[] }, plugin.as_ref(), &mut notices);
     let mut app = App::new(client, paths.clone(), &info, all, args.permission_mode, plugin);
     app.state.replay_seq = sub.last_seq;
     // 트리의 진입 경로: 띄운 폴더 (`--cwd`, 기본은 지금 폴더). 기본은 그 아래 세션만 보인다 (로드맵 T2)
@@ -470,7 +473,7 @@ async fn run(
                     }
                     TermEvent::Paste(text) => {
                         // 처음 실행 창이 열려 있으면 붙여 넣은 글은 버린다 (뒤의 입력창으로 가지 않게).
-                        // 옮기는 동안의 내장 떠 있는 창 → 포커스 창의 글 받는 줄(플러그인 Lua 창) → 답 창 → 입력창 (키 차례 2-6과 같다)
+                        // 옮기는 동안의 내장 떠 있는 창 → 포커스 창의 글 받는 줄(플러그인 Lua 창) → 답 창 → 입력창 (키 차례와 같다)
                         let taken = app.state.setup.open
                             || app.state.cmdline_paste(&text)
                             || app.state.search_all.paste(&text, std::time::Instant::now())
