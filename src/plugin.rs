@@ -214,7 +214,7 @@
 
 use crate::discover::PluginSource;
 use crate::edit::{Cmd as EditCmd, Motion, Operator, VisualKind};
-use crate::keymap::{default_key, Action, Focus, KeyResult};
+use crate::keymap::{default_key, Action, WinName, KeyResult};
 use crate::overlay::{ListRow, WhichEntry, WhichKey};
 use crate::state::{CursorShape, Effect, OpTarget, UiState};
 use anyhow::{anyhow, Context, Result};
@@ -238,7 +238,7 @@ pub struct ModeDef {
     pub label: String,
     /// 묶이지 않은 글자를 입력창에 넣는가
     pub input: bool,
-    pub focus: Option<Focus>,
+    pub focus: Option<WinName>,
     pub cursor: CursorShape,
     /// visual 모드 (`visual = "char" | "line"`): 들어가면 입력창에서 고르기를 시작하고, 나가면 끝낸다
     pub visual: Option<VisualKind>,
@@ -294,7 +294,7 @@ struct Mapping {
     binding: Binding,
     desc: Option<String>,
     /// 창 전용 키맵이면 그 창 (`{ win = "tree" }`). 그 창에 있을 때 보통 키맵보다 먼저 찾는다
-    win: Option<Focus>,
+    win: Option<WinName>,
     /// which-key 창과 창 도움말(`keymap.window`)에 보이지 않는다 (`{ hidden = true }`, which-key와 같은 이름). 키맵 목록에는 보인다
     hidden: bool,
     /// 자동완성 메뉴가 열려 있을 때만 먹는 키 (`{ win = "completion" }`, blink.cmp keymap). 키 하나짜리만 된다
@@ -381,7 +381,7 @@ pub struct PluginHost {
     hide_tools: bool,
     started: bool,
     /// `porchr.on_ui`에 마지막으로 알린 (모드, 포커스). None이면 아직 한 번도 알리지 않았다
-    ui_last: Option<(Option<String>, Focus)>,
+    ui_last: Option<(Option<String>, WinName)>,
     /// 읽은 플러그인 이름 (알림용)
     pub loaded: Vec<String>,
     /// `porchr.opt.theme`, `porchr.opt.icons` (main.rs가 설정 파일 다음으로 본다)
@@ -563,7 +563,7 @@ impl PluginHost {
         // 숨긴 키(다 아는 기본 vim 이동)는 뒤로 보낸다
         struct Row {
             modes: Vec<String>,
-            win: Option<Focus>,
+            win: Option<WinName>,
             menu: bool,
             keys: String,
             desc: String,
@@ -642,7 +642,7 @@ impl PluginHost {
     }
 
     /// 지금 누른 앞 키 다음에 누를 수 있는 키들 (키 순서)
-    fn which_key(&self, win: Focus) -> Option<WhichKey> {
+    fn which_key(&self, win: WinName) -> Option<WhichKey> {
         let mode = self.mode.as_ref()?;
         let buf = &self.pending_keys;
         if buf.is_empty() {
@@ -721,7 +721,7 @@ impl PluginHost {
         st.mode_label = Some(m.label.clone());
         st.cursor_shape = m.cursor;
         if let Some(f) = m.focus {
-            if st.focus != Focus::Permission {
+            if st.focus != WinName::PERMISSION {
                 st.set_focus(f);
             }
         }
@@ -800,7 +800,7 @@ impl PluginHost {
 
     /// 이 키들을 어느 키맵에서 찾나: 지금 창 전용 묶음 중에 맞는 것(딱 맞거나 앞부분)이 있으면 그 창, 없으면 보통 키맵(None).
     /// 그래서 창 전용 묶음은 같은 키로 시작하는 보통 묶음을 가린다 (nvim buffer-local + nowait, neo-tree와 같다)
-    fn scope_for(&self, r: &Registry, mode: &str, win: Focus, buf: &[String]) -> Option<Focus> {
+    fn scope_for(&self, r: &Registry, mode: &str, win: WinName, buf: &[String]) -> Option<WinName> {
         let hit = r.maps.iter().any(|mp| mp.mode == mode && mp.win == Some(win) && mp.keys.len() >= buf.len() && self.starts_with(&mp.keys, buf));
         hit.then_some(win)
     }
@@ -810,7 +810,7 @@ impl PluginHost {
     }
 
     /// 버퍼의 키들과 맞는 묶음: (딱 맞는 것의 위치, 더 긴 것의 앞부분인가)
-    fn lookup(&self, mode: &str, win: Focus, buf: &[String]) -> (Option<usize>, bool) {
+    fn lookup(&self, mode: &str, win: WinName, buf: &[String]) -> (Option<usize>, bool) {
         let r = self.reg.borrow();
         let scope = self.scope_for(&r, mode, win, buf);
         let mut exact = None;
@@ -833,7 +833,7 @@ impl PluginHost {
     }
 
     /// 지금 찾을 키맵: 연산자를 기다리면 연산자 뒤 키맵(`operator`)이 먼저, 없으면 지금 모드
-    fn lookup_now(&self, mode: &str, win: Focus, buf: &[String]) -> (Option<usize>, bool) {
+    fn lookup_now(&self, mode: &str, win: WinName, buf: &[String]) -> (Option<usize>, bool) {
         if self.op.is_some() {
             let hit = self.lookup(OPERATOR_MODE, win, buf);
             if hit != (None, false) {
@@ -967,8 +967,8 @@ impl PluginHost {
             return vec![];
         }
         // 대화 창 normal·visual: 묶이지 않은 화살표·Home·End·BS도 이동이다 (입력창과 같다, 내장 전역 키를 끈 플러그인일 때)
-        if !mode.input && st.focus == Focus::Transcript && !self.builtin_keys {
-            return match default_key(Focus::Input, key, false) {
+        if !mode.input && st.focus == WinName::TRANSCRIPT && !self.builtin_keys {
+            return match default_key(WinName::INPUT, key, false) {
                 KeyResult::Action(a) => match normal_fallback(a) {
                     Some(m @ Action::Motion(_)) => self.act(m, st, count),
                     _ => vec![],
@@ -978,7 +978,7 @@ impl PluginHost {
         }
         // 묶이지 않은 키는 기본 키맵으로. 입력을 받지 않는 모드에서는 글자를 넣지 않는다
         match default_key(st.focus, key, self.builtin_keys) {
-            KeyResult::Action(a) if !mode.input && st.focus == Focus::Input => match normal_fallback(a) {
+            KeyResult::Action(a) if !mode.input && st.focus == WinName::INPUT => match normal_fallback(a) {
                 // visual에서 Enter는 보내지 않는다 (고른 채로 실수로 보내지 않게)
                 Some(Action::Submit) if st.input.visual().is_some() => vec![],
                 Some(a) => self.act(a, st, count),
@@ -997,7 +997,7 @@ impl PluginHost {
     fn normal_once(&mut self, st: &mut UiState) {
         let Some(cur) = self.current_mode().filter(|m| m.input) else { return };
         let normal = self.reg.borrow().modes.iter().find(|m| !m.input && m.visual.is_none()).map(|m| m.name.clone());
-        let Some(normal) = normal.filter(|_| st.focus == Focus::Input) else { return };
+        let Some(normal) = normal.filter(|_| st.focus == WinName::INPUT) else { return };
         let t = st.input.text();
         let p = st.input.cursor();
         let at_eol = p == crate::edit::line_end(t, p) && p > crate::edit::line_start(t, p);
@@ -1143,7 +1143,7 @@ impl PluginHost {
         // 글자 하나를 더 받는 동작 (마크): 다음 키를 기다린다. 마크로 가기는 기다리면 마크 목록. 마크는 대화 창만 되지만
         // 입력창에서도 글자를 먹는다 (vim처럼 `ma`의 a가 INSERT로 가지 않게)
         if a.takes_char() {
-            if matches!(st.focus, Focus::Transcript | Focus::Input) {
+            if matches!(st.focus, WinName::TRANSCRIPT | WinName::INPUT) {
                 let keys = if keys.is_empty() { a.name().to_string() } else { keys };
                 self.char_wait = Some(CharWait { action: a, keys, count, op: None });
                 self.pending_since = Some(Instant::now());
@@ -1151,7 +1151,7 @@ impl PluginHost {
             return vec![];
         }
         // 연산자를 쓸 수 있는 곳: 입력창, 대화 창의 복사(y. 본문은 읽기 전용)
-        let op_here = |op: Operator| st.focus == Focus::Input || (st.focus == Focus::Transcript && op == Operator::Yank);
+        let op_here = |op: Operator| st.focus == WinName::INPUT || (st.focus == WinName::TRANSCRIPT && op == Operator::Yank);
         if let Action::Op(op) = a {
             // 연산자: visual이면 고른 범위에 바로(아래 handle_n), 아니면 이동을 기다린다
             if st.visual().is_none() {
@@ -1280,7 +1280,7 @@ impl PluginHost {
             .collect();
         // 맨 끝에 모든 키 보기. 트리는 뺀다: porchr-ui·플러그인과 따로 서는 도구로 보고 바깥 키를 보이지 않는다 (로드맵 6-3 T3,
         // 저장소 나누기는 P3)
-        if let (false, true, Some(k)) = (rows.is_empty(), st.focus != Focus::Tree, st.key_name(Action::KeymapList)) {
+        if let (false, true, Some(k)) = (rows.is_empty(), st.focus != WinName::TREE, st.key_name(Action::KeymapList)) {
             rows.push(ListRow::new([k.to_string(), t!("plugin.all_keys").into_owned()]));
         }
         crate::overlay::ListView::new(t!("plugin.window_keys_title", place = st.focus.label()), rows, t!("plugin.window_keys_empty"))
@@ -1529,7 +1529,7 @@ impl PluginHost {
     }
 
     /// 지금 모드에 묶인 키를 정의한 순서대로: "j 아래 블록" 같은 안내 (지금 창 전용 묶음이 먼저)
-    pub fn hints(&self, win: Focus) -> Vec<String> {
+    pub fn hints(&self, win: WinName) -> Vec<String> {
         let Some(mode) = &self.mode else { return vec![] };
         let r = self.reg.borrow();
         let line = |m: &Mapping| format!("{} {}", display_keys(&m.keys), self.describe(&r, m));
@@ -1585,10 +1585,10 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                 let input = opts.as_ref().map(|o| o.get::<Option<bool>>("input")).transpose()?.flatten().unwrap_or(false);
                 let focus = match get_s("focus")?.as_deref() {
                     None => None,
-                    Some("input") => Some(Focus::Input),
-                    Some("transcript") => Some(Focus::Transcript),
-                    Some("tree") => Some(Focus::Tree),
-                    Some("board") => Some(Focus::Board),
+                    Some("input") => Some(WinName::INPUT),
+                    Some("transcript") => Some(WinName::TRANSCRIPT),
+                    Some("tree") => Some(WinName::TREE),
+                    Some("board") => Some(WinName::BOARD),
                     Some(other) => return Err(rt(t!("plugin.bad_focus", value = other))),
                 };
                 let cursor = match get_s("cursor")?.as_deref() {
@@ -1665,7 +1665,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                                 menu = true;
                                 None
                             }
-                            Some(w) => Some(Focus::from_name(&w).ok_or_else(|| rt(t!("plugin.bad_win", value = w)))?),
+                            Some(w) => Some(WinName::from_name(&w).ok_or_else(|| rt(t!("plugin.bad_win", value = w)))?),
                         };
                         (desc, win)
                     }
@@ -2064,10 +2064,10 @@ mod tests {
         let mut st = state();
         h.start(&mut st);
         assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
-        assert_eq!(st.focus, Focus::Input, "NORMAL은 창을 옮기지 않는다: 입력창에서 시작한다");
+        assert_eq!(st.focus, WinName::INPUT, "NORMAL은 창을 옮기지 않는다: 입력창에서 시작한다");
         assert_eq!(st.cursor_shape, CursorShape::Block);
         press(&mut h, &mut st, "<C-k>");
-        assert_eq!(st.focus, Focus::Transcript, "Ctrl+k 위 창(대화)");
+        assert_eq!(st.focus, WinName::TRANSCRIPT, "Ctrl+k 위 창(대화)");
         let last = st.transcript.items.len() - 1;
         assert_eq!(st.selected, last);
         // 그리기 전(본문 버퍼가 없을 때)에도 { }는 블록을 옮긴다. 글자 커서 이동은 nvim_transcript_body
@@ -2083,22 +2083,22 @@ mod tests {
         press(&mut h, &mut st, "ia");
         assert_eq!(st.mode_label.as_deref(), Some("NORMAL"), "본문에서 i·a는 아무것도 하지 않는다");
         press(&mut h, &mut st, "<C-j>");
-        assert_eq!(st.focus, Focus::Input, "Ctrl+j 아래 창(입력창)");
+        assert_eq!(st.focus, WinName::INPUT, "Ctrl+j 아래 창(입력창)");
         press(&mut h, &mut st, "jk<CR>");
         assert_eq!(st.selected, 3, "입력창에서 블록 동작은 대화를 건드리지 않는다");
         press(&mut h, &mut st, "i");
-        assert_eq!((st.mode_label.as_deref(), st.focus, st.cursor_shape), (Some("INSERT"), Focus::Input, CursorShape::Bar));
+        assert_eq!((st.mode_label.as_deref(), st.focus, st.cursor_shape), (Some("INSERT"), WinName::INPUT, CursorShape::Bar));
         press(&mut h, &mut st, "hello ㅓ!");
         h.on_key(&KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL), &mut st);
         assert_eq!(st.input.text(), "hello ㅓ", "insert에서는 한글 자모도 글자 그대로, Ctrl+h는 지우기");
-        assert!(press(&mut h, &mut st, "<C-k>").is_empty() && st.focus == Focus::Input, "INSERT에서 Ctrl+k는 창 이동이 아니다");
+        assert!(press(&mut h, &mut st, "<C-k>").is_empty() && st.focus == WinName::INPUT, "INSERT에서 Ctrl+k는 창 이동이 아니다");
         let e = press(&mut h, &mut st, "<CR>");
         assert_eq!(e, vec![Effect::Prompt("hello ㅓ".into())]);
         press(&mut h, &mut st, "<Esc>");
-        assert_eq!((st.mode_label.as_deref(), st.focus), (Some("NORMAL"), Focus::Input), "Esc 뒤에도 입력창에 남는다");
+        assert_eq!((st.mode_label.as_deref(), st.focus), (Some("NORMAL"), WinName::INPUT), "Esc 뒤에도 입력창에 남는다");
         press(&mut h, &mut st, "i");
         assert!(press(&mut h, &mut st, "<C-c>").is_empty());
-        assert_eq!((st.mode_label.as_deref(), st.focus), (Some("NORMAL"), Focus::Input), "INSERT의 Ctrl+C도 NORMAL로");
+        assert_eq!((st.mode_label.as_deref(), st.focus), (Some("NORMAL"), WinName::INPUT), "INSERT의 Ctrl+C도 NORMAL로");
         assert_eq!(st.input.text(), "hello ㅓ", "쓰던 글은 그대로");
         assert_eq!(press(&mut h, &mut st, "<CR>"), vec![Effect::Prompt("hello ㅓ".into())], "입력창 normal에서 Enter는 보내기");
     }
@@ -2199,7 +2199,7 @@ mod tests {
         assert_eq!(st.input.text(), "[]\nnext\n");
         // 대화 창에서는 편집 키가 입력창을 건드리지 않는다 (본문은 읽기 전용)
         press(&mut h, &mut st, "<C-k>ddxpuiao");
-        assert_eq!((st.focus, st.input.text(), st.mode_label.as_deref()), (Focus::Transcript, "[]\nnext\n", Some("NORMAL")));
+        assert_eq!((st.focus, st.input.text(), st.mode_label.as_deref()), (WinName::TRANSCRIPT, "[]\nnext\n", Some("NORMAL")));
         // 보내면 실행 취소 기록도 비운다
         press(&mut h, &mut st, "<C-j>");
         st.input.clear();
@@ -2254,7 +2254,7 @@ mod tests {
         press(&mut h, &mut st, "vd");
         assert_eq!(st.mode_label.as_deref(), Some("VISUAL"));
         press(&mut h, &mut st, "<Esc>iaopxu");
-        assert_eq!((st.mode_label.as_deref(), st.focus), (Some("NORMAL"), Focus::Transcript));
+        assert_eq!((st.mode_label.as_deref(), st.focus), (Some("NORMAL"), WinName::TRANSCRIPT));
         assert!(st.input.is_empty() && st.notice.is_none(), "본문에서 u는 '되돌릴 것이 없다'도 띄우지 않는다");
         // Y: 블록 원문 (Markdown 그대로)
         let e = press(&mut h, &mut st, "Y");
@@ -2583,12 +2583,12 @@ mod tests {
         // Ctrl+G: $EDITOR. 돌아오면 글을 바꾼다 (실행 취소 한 번)
         assert_eq!(press(&mut h, &mut st, "<C-g>"), vec![Effect::OpenEditor]);
         st.set_input_from_editor("고친 글".into());
-        assert_eq!((st.input.text(), st.focus), ("고친 글", Focus::Input));
+        assert_eq!((st.input.text(), st.focus), ("고친 글", WinName::INPUT));
         press(&mut h, &mut st, "u");
         assert_eq!(st.input.text(), "foo bar foo");
         press(&mut h, &mut st, "<C-k><C-g>");
         st.set_input_from_editor("대화 창에서".into());
-        assert_eq!((st.input.text(), st.focus), ("대화 창에서", Focus::Input), "대화 창에서 열어도 입력창으로 간다");
+        assert_eq!((st.input.text(), st.focus), ("대화 창에서", WinName::INPUT), "대화 창에서 열어도 입력창으로 간다");
     }
 
     #[test]
@@ -2696,7 +2696,7 @@ mod tests {
         feed(&mut h, &mut st, &upto[..upto.len() - 1]);
         assert!(ui_log(&h).is_empty(), "다시 받는 동안은 부르지 않는다");
         feed(&mut h, &mut st, &upto[upto.len() - 1..]);
-        assert_eq!(st.focus, Focus::Permission);
+        assert_eq!(st.focus, WinName::PERMISSION);
         assert_eq!(ui_log(&h), vec!["focus input>permission"], "다 받은 뒤 한 번");
         // ③ 지금 온 요청: 답 창으로 갈 때와 나올 때
         let (mut h, mut st) = fresh();
@@ -2714,7 +2714,7 @@ mod tests {
         assert_eq!(ui_log(&h), vec!["focus permission>input"]);
         press(&mut h, &mut st, " aa");
         h.fire_ui(&mut st);
-        assert_eq!(st.focus, Focus::Permission);
+        assert_eq!(st.focus, WinName::PERMISSION);
         assert_eq!(ui_log(&h), vec!["focus input>permission"]);
     }
 
@@ -2759,20 +2759,20 @@ mod tests {
                 break;
             }
         }
-        assert_eq!(st.focus, Focus::Permission, "입력이 비어 있으면 답 창으로");
+        assert_eq!(st.focus, WinName::PERMISSION, "입력이 비어 있으면 답 창으로");
         assert!(!st.input_visible(), "답 창이 뜨면 입력창을 숨긴다");
         press(&mut h, &mut st, "<C-k>");
-        assert_eq!(st.focus, Focus::Transcript);
+        assert_eq!(st.focus, WinName::TRANSCRIPT);
         press(&mut h, &mut st, "<C-j>");
-        assert_eq!(st.focus, Focus::Permission, "대화 아래는 답 창");
+        assert_eq!(st.focus, WinName::PERMISSION, "대화 아래는 답 창");
         press(&mut h, &mut st, "<C-j>");
-        assert_eq!(st.focus, Focus::Input, "답 창 아래는 (숨었어도 켜 둔) 입력창");
+        assert_eq!(st.focus, WinName::INPUT, "답 창 아래는 (숨었어도 켜 둔) 입력창");
         assert!(st.input_visible(), "입력창에 있는 동안은 보인다");
         press(&mut h, &mut st, "<C-k>");
-        assert_eq!(st.focus, Focus::Permission);
+        assert_eq!(st.focus, WinName::PERMISSION);
         assert!(!st.input_visible(), "입력창을 떠나면 다시 숨는다");
         press(&mut h, &mut st, "<Esc>");
-        assert_eq!(st.focus, Focus::Input, "Esc는 답 창에 오기 전 창으로");
+        assert_eq!(st.focus, WinName::INPUT, "Esc는 답 창에 오기 전 창으로");
     }
 
     #[test]
@@ -2781,14 +2781,14 @@ mod tests {
         let mut st = state();
         h.start(&mut st);
         press(&mut h, &mut st, "<leader>ui");
-        assert!(!st.input_shown && st.focus == Focus::Transcript, "<leader>ui로 끄면 대화 창으로");
+        assert!(!st.input_shown && st.focus == WinName::TRANSCRIPT, "<leader>ui로 끄면 대화 창으로");
         assert_eq!(press(&mut h, &mut st, "<C-j>"), vec![Effect::TmuxPane('D')], "입력창이 꺼져 있으면 대화 아래는 tmux");
         press(&mut h, &mut st, "<leader>ui");
-        assert!(st.input_shown && st.focus == Focus::Input, "다시 켜면 입력창으로");
+        assert!(st.input_shown && st.focus == WinName::INPUT, "다시 켜면 입력창으로");
         assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
         press(&mut h, &mut st, "<leader>ui");
         h.act(Action::InputOpen, &mut st, None);
-        assert_eq!((st.input_shown, st.focus, st.mode_label.as_deref()), (true, Focus::Input, Some("INSERT")), "input.open은 열고 INSERT로");
+        assert_eq!((st.input_shown, st.focus, st.mode_label.as_deref()), (true, WinName::INPUT, Some("INSERT")), "input.open은 열고 INSERT로");
     }
 
     #[test]
@@ -2800,7 +2800,7 @@ mod tests {
         assert!(press(&mut h, &mut st, "y").is_empty(), "y는 묶지 않았다");
         assert!(press(&mut h, &mut st, "<C-x>").is_empty(), "builtin_keys = false: 내장 전역 키(Ctrl+X)는 꺼진다");
         press(&mut h, &mut st, "<Tab>");
-        assert_eq!(st.focus, Focus::Input, "Tab(내장 영역 바꾸기)도 꺼진다");
+        assert_eq!(st.focus, WinName::INPUT, "Tab(내장 영역 바꾸기)도 꺼진다");
         assert_eq!(st.key_name(Action::Cancel), Some("<leader>ac"), "안내 문구는 플러그인이 묶은 키를 쓴다");
         assert_eq!(st.key_name(Action::FocusNext), None, "묶지 않은 동작은 안내하지 않는다");
         // INSERT의 입력창 글 편집 키는 남는다
@@ -2821,7 +2821,7 @@ mod tests {
                 break;
             }
         }
-        assert_eq!(st.focus, Focus::Permission, "NORMAL에서 입력이 비어 있으면 답 창으로");
+        assert_eq!(st.focus, WinName::PERMISSION, "NORMAL에서 입력이 비어 있으면 답 창으로");
         assert!(h.agentline(&mut st).is_none(), "porchr-nvim은 에이전트 줄을 바꾸지 않는다 (porchr-ui 기본 모양)");
         assert!(press(&mut h, &mut st, "y").is_empty(), "y는 답이 아니다");
         assert!(press(&mut h, &mut st, "<CR>").is_empty(), "글자 바로 뒤 Enter는 무시 (플러그인의 <CR> 묶음보다 답 창이 먼저)");
@@ -2830,9 +2830,9 @@ mod tests {
         assert!(matches!(press(&mut h, &mut st, "<CR>").as_slice(), [Effect::RespondPermission { option_id, .. }] if option_id == "allow_session"));
         assert!(matches!(press(&mut h, &mut st, "1").as_slice(), [Effect::RespondPermission { option_id, .. }] if option_id == "allow"));
         press(&mut h, &mut st, "<Esc>");
-        assert_eq!(st.focus, Focus::Input, "Esc는 답 창에 오기 전 창(입력창)으로");
+        assert_eq!(st.focus, WinName::INPUT, "Esc는 답 창에 오기 전 창(입력창)으로");
         press(&mut h, &mut st, "<leader>aa");
-        assert_eq!(st.focus, Focus::Permission, "<leader>aa로 답 창에");
+        assert_eq!(st.focus, WinName::PERMISSION, "<leader>aa로 답 창에");
     }
 
     #[test]
@@ -2851,7 +2851,7 @@ mod tests {
         assert_eq!(st.picker.as_ref().unwrap().filter.text(), "jk", "고르기 창이 열려 있으면 j/k도 거르기 글자다");
         press(&mut h, &mut st, "<Esc>");
         press(&mut h, &mut st, "<leader>e");
-        assert!(st.tree.open && st.focus == Focus::Tree, "<leader>e 세션 트리 (열면 트리로)");
+        assert!(st.tree.open && st.focus == WinName::TREE, "<leader>e 세션 트리 (열면 트리로)");
         let hints = h.hints(st.focus);
         assert_eq!(hints.first().map(String::as_str), Some("j 아래"), "트리에 있으면 트리 전용 키가 먼저: {hints:?}");
         assert!(hints.iter().any(|x| x == "<leader>, 세션 고르기"), "{hints:?}");
@@ -2982,7 +2982,7 @@ mod tests {
         assert_eq!(press(&mut h, &mut st, "<leader>qq"), vec![Effect::Quit]);
         assert!(st.which_key.is_none(), "묶음을 다 누르면 창을 닫는다");
         assert_eq!(press(&mut h, &mut st, "<leader>ㅂㅂ"), vec![Effect::Quit], "한글 상태의 Space ㅂㅂ = Space qq");
-        st.focus = Focus::Transcript;
+        st.focus = WinName::TRANSCRIPT;
         press(&mut h, &mut st, "z");
         assert!(which_key_now(&mut h, &mut st).entries.iter().any(|e| e.key == "a" && e.label == "펼치기/접기"), "leader가 아닌 앞 키(z)도");
         press(&mut h, &mut st, "<Esc>");
@@ -3076,12 +3076,12 @@ mod tests {
         use porchr_proto::{Board, BoardKind};
         let mut h = nvim();
         let mut st = state();
-        st.screen_width = 140;
+        st.wins.screen.width = 140;
         h.start(&mut st);
         let users: Vec<usize> = st.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, crate::model::Item::User { .. })).map(|(i, _)| i).collect();
         st.set_board(Board { items: vec![item("b1", BoardKind::Decision, "결정", false, Some(st.transcript.seqs[users[0]])), item("b2", BoardKind::Todo, "할 일", false, None)], ..Default::default() });
         press(&mut h, &mut st, "<leader>mm");
-        assert_eq!(st.focus, Focus::Board, "<leader>mm 열면 보드로");
+        assert_eq!(st.focus, WinName::BOARD, "<leader>mm 열면 보드로");
         let rows = |st: &UiState| st.board_pane.cursor_index(&st.board_pane.rows(st.board.as_ref().unwrap()));
         press(&mut h, &mut st, "j");
         assert_eq!(rows(&st), 1, "보드에서 j는 보드 줄 (블록이 아니다)");
@@ -3116,11 +3116,11 @@ mod tests {
         press(&mut h, &mut st, "gg");
         press(&mut h, &mut st, "j");
         press(&mut h, &mut st, "<CR>");
-        assert_eq!((st.focus, st.selected), (Focus::Transcript, users[0]), "Enter는 원래 메시지 블록으로");
+        assert_eq!((st.focus, st.selected), (WinName::TRANSCRIPT, users[0]), "Enter는 원래 메시지 블록으로");
         press(&mut h, &mut st, "<C-l>");
-        assert_eq!(st.focus, Focus::Board, "Ctrl+l 보드로");
+        assert_eq!(st.focus, WinName::BOARD, "Ctrl+l 보드로");
         press(&mut h, &mut st, "<C-h>");
-        assert_eq!(st.focus, Focus::Transcript, "Ctrl+h 대화 쪽으로");
+        assert_eq!(st.focus, WinName::TRANSCRIPT, "Ctrl+h 대화 쪽으로");
         // Space ma: 지금 블록을 더하는 창 (원래 메시지는 그 블록). visual이면 고른 글을 넣고 NORMAL로
         press(&mut h, &mut st, "<leader>ma");
         let e = st.board_edit.take().expect("<leader>ma 더하기 창");
@@ -3158,7 +3158,7 @@ mod tests {
         h.start(&mut st);
         assert_eq!(press(&mut h, &mut st, "<C-h>"), vec![Effect::TmuxPane('L')], "트리가 닫혀 있으면 왼쪽은 tmux");
         press(&mut h, &mut st, "<leader>e");
-        assert_eq!((st.focus, tree_cursor(&st)), (Focus::Tree, "s".into()), "열면 트리로, 커서는 지금 세션");
+        assert_eq!((st.focus, tree_cursor(&st)), (WinName::TREE, "s".into()), "열면 트리로, 커서는 지금 세션");
         let before = st.selected;
         press(&mut h, &mut st, "k");
         assert_eq!(tree_cursor(&st), "a2", "트리에서 j/k는 블록이 아니라 트리 줄 (최근에 만든 것이 위)");
@@ -3175,10 +3175,10 @@ mod tests {
         press(&mut h, &mut st, "<Esc>");
         // Enter: 그 세션으로 가고 포커스는 대화 쪽 (트리는 열린 채)
         assert_eq!(press(&mut h, &mut st, "<CR>"), vec![Effect::SwitchSession("b1".into())]);
-        assert_eq!(st.focus, Focus::Input, "트리에 오기 전 창으로");
+        assert_eq!(st.focus, WinName::INPUT, "트리에 오기 전 창으로");
         assert!(st.tree.open);
         press(&mut h, &mut st, "<C-h>");
-        assert_eq!(st.focus, Focus::Tree, "Ctrl+h로 트리에 들어간다");
+        assert_eq!(st.focus, WinName::TREE, "Ctrl+h로 트리에 들어간다");
         assert_eq!(press(&mut h, &mut st, "a"), vec![Effect::NewSession(Some("/w/b".into()))], "a는 커서가 있는 폴더에 새 세션 (INSERT가 아니다)");
         assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
         // d → 확인 창 → n 그만, d → y 지우기
@@ -3201,9 +3201,9 @@ mod tests {
         // Ctrl+l 대화 쪽으로, q 닫기, Ctrl+j/k는 tmux (트리는 위아래 끝까지)
         assert_eq!(press(&mut h, &mut st, "<C-j>"), vec![Effect::TmuxPane('D')]);
         press(&mut h, &mut st, "<C-l>");
-        assert_eq!(st.focus, Focus::Input);
+        assert_eq!(st.focus, WinName::INPUT);
         press(&mut h, &mut st, "<C-h>q");
-        assert!(!st.tree.open && st.focus == Focus::Input, "q로 닫으면 오기 전 창으로");
+        assert!(!st.tree.open && st.focus == WinName::INPUT, "q로 닫으면 오기 전 창으로");
         // Space bd: 지금 세션 지우기
         press(&mut h, &mut st, "<leader>bd");
         assert_eq!(press(&mut h, &mut st, "y"), vec![Effect::DeleteSessions(vec!["s".into()])]);
@@ -3235,7 +3235,7 @@ mod tests {
         h.on_key(&KeyEvent::new(KeyCode::Right, KeyModifiers::NONE), &mut st);
         assert_eq!(n(&st), 6, "→ 펴기");
         // Ctrl+d·Ctrl+u: 반 화면 (보이는 줄 넷이면 둘)
-        st.tree.height = 4;
+        st.wins.view_mut(WinName::TREE).height = 4;
         press(&mut h, &mut st, "gg<C-d>");
         assert_eq!(tree_cursor(&st), "s");
         press(&mut h, &mut st, "<C-u>");
@@ -3265,10 +3265,10 @@ mod tests {
         assert!(st.history.last().map(|n| &n.msg).is_some_and(|m| m.contains("폴더 경로")));
         assert_eq!(press(&mut h, &mut st, "3y"), vec![Effect::Copy("/w/a".into())], "세지 않는 동작은 한 번만");
         // 트리 밖에서 tree.yank는 아무것도 하지 않는다 (y는 복사 연산자 그대로)
-        st.focus = Focus::Transcript;
+        st.focus = WinName::TRANSCRIPT;
         assert_eq!(st.handle(crate::keymap::Action::TreeYank), None);
         // 클립보드를 쓰지 않으면 레지스터에만 넣고 그렇다고 알린다
-        st.focus = Focus::Tree;
+        st.focus = WinName::TREE;
         st.clipboard = false;
         press(&mut h, &mut st, "G");
         assert!(press(&mut h, &mut st, "y").is_empty());
@@ -3295,7 +3295,7 @@ mod tests {
         assert!(st.folder_pick.is_some(), "트리 A");
         assert_eq!(press(&mut h, &mut st, "/<CR>"), vec![Effect::NewSession(Some("/".into()))]);
         assert!(st.folder_pick.is_none(), "고르면 닫힌다");
-        assert_eq!(st.focus, Focus::Tree, "트리에 남는다 (트리 a와 같다)");
+        assert_eq!(st.focus, WinName::TREE, "트리에 남는다 (트리 a와 같다)");
     }
 
     /// 로드맵 U-d2: `<leader>fa` 이어받기 창 (창이 키를 먼저 받는다), `<leader>bf` 지금 세션 fork, 트리 `c` 커서 세션 fork (트리 밖의 `c`는 바꾸기 연산자 그대로)
@@ -3368,7 +3368,7 @@ mod tests {
         // 대화 창에서도 숫자 접두: 화면 줄 이동, 블록 이동
         crate::view::screen(&mut st, 120, 40);
         press(&mut h, &mut st, "<C-l><C-k>");
-        assert_eq!(st.focus, Focus::Transcript);
+        assert_eq!(st.focus, WinName::TRANSCRIPT);
         press(&mut h, &mut st, "gg3j");
         assert_eq!(st.body.row_of(st.body.cursor()), 3);
         press(&mut h, &mut st, "gg2}");
@@ -3997,8 +3997,8 @@ mod tests {
         assert_eq!(st.input.text(), "porchr");
         st.completion_refresh();
         st.handle_key(&key(KeyCode::Tab));
-        assert_eq!(st.focus, Focus::Transcript);
-        st.set_focus(Focus::Input);
+        assert_eq!(st.focus, WinName::TRANSCRIPT);
+        st.set_focus(WinName::INPUT);
         // Esc는 닫기
         st.input.clear();
         for c in "/c".chars() {
@@ -4032,7 +4032,7 @@ mod tests {
         let mut h = plugin_src(src).unwrap();
         let mut st = tree_state();
         h.start(&mut st);
-        assert!(st.tree.open && st.tree.width == 40 && st.focus == Focus::Input, "tree_open은 열기만 하고 트리로 가지 않는다");
+        assert!(st.tree.open && st.tree.width == 40 && st.focus == WinName::INPUT, "tree_open은 열기만 하고 트리로 가지 않는다");
         press(&mut h, &mut st, "x");
         assert_eq!(st.notice.as_ref().map(|(m, _)| m.as_str()), Some("4 s true input"), "porchr.sessions(): 만든 순서");
         h.start(&mut st);

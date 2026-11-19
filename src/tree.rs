@@ -10,6 +10,7 @@
 //! 여러 개 고르기 (`tree.select`, 12장 3번): `V`로 범위를 시작하고 커서를 옮겨 늘린다. Enter(`tree.open`)는 범위(없으면 커서 줄)를
 //! 고르거나 풀고 범위를 닫는다. `d`(`tree.delete`)는 고른 것 + 지금 범위를 지운다. Esc(`tree.cancel`)로 그만둔다.
 
+use crate::wins::WinView;
 use crate::sessions::Sessions;
 use porchr_proto::SessionInfo;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -97,10 +98,6 @@ pub struct Tree {
     collapsed_mains: HashSet<String>,
     /// 여러 개 고르기 중이면 Some
     pub select: Option<Select>,
-    /// 맨 위에 보이는 줄 (view가 커서가 보이게 고친다)
-    pub top: usize,
-    /// 보이는 줄 수 (view가 그릴 때 적는다. 반 화면 이동이 쓴다). 아직 그린 적이 없으면 0
-    pub height: usize,
     /// 진입 경로: porchr-ui를 띄운 폴더 (`--cwd`, 기본은 지금 폴더). 없으면 늘 모든 세션
     pub root: Option<String>,
     /// 모든 세션을 보나 (`tree.scope`, 기본은 진입 경로 아래만). 그 porchr-ui를 닫을 때까지 기억한다
@@ -123,8 +120,6 @@ impl Default for Tree {
             collapsed: HashSet::new(),
             collapsed_mains: HashSet::new(),
             select: None,
-            top: 0,
-            height: 0,
             root: None,
             all: false,
             main_only: false,
@@ -340,18 +335,18 @@ impl Tree {
     }
 
     /// Ctrl+d·Ctrl+u: 반 화면 아래·위. vim과 같이 보이는 곳과 커서를 같이 반 화면씩 옮긴다 (끝에서는 커서만 끝 줄까지).
-    /// 아직 그린 적이 없으면 반 화면 = 5줄 (보드와 같다)
-    pub fn half_page(&mut self, sessions: &Sessions, down: bool) {
+    /// `view`는 트리 창의 보이는 곳 (창 저장소). 아직 그린 적이 없으면 반 화면 = 5줄 (보드와 같다)
+    pub fn half_page(&mut self, sessions: &Sessions, view: &mut WinView, down: bool) {
         let rows = self.rows(sessions);
         if rows.is_empty() {
             return;
         }
-        let half = if self.height == 0 { 5 } else { (self.height / 2).max(1) };
+        let half = if view.height == 0 { 5 } else { (view.height / 2).max(1) };
         let at = self.cursor_index(&rows);
         let to = if down { (at + half).min(rows.len() - 1) } else { at.saturating_sub(half) };
         self.move_to(&rows, to);
-        let max_top = rows.len().saturating_sub(self.height.max(1));
-        self.top = if down { (self.top + half).min(max_top) } else { self.top.saturating_sub(half) };
+        let max_top = rows.len().saturating_sub(view.height.max(1));
+        view.top = if down { (view.top + half).min(max_top) } else { view.top.saturating_sub(half) };
     }
 
     /// `}`: 다음 폴더 줄로 (없으면 끝 줄). `{`: 세션 줄이면 그 폴더 줄로, 폴더 줄이면 앞 폴더 줄로 (없으면 맨 위).
@@ -850,25 +845,26 @@ mod tests {
     #[test]
     fn half_page_moves_view_and_cursor_together() {
         let s = sessions();
-        let mut t = Tree { height: 4, ..Tree::default() };
+        let mut t = Tree::default();
+        let mut v = WinView { height: 4, ..WinView::default() };
         t.first(&s);
         // 일곱 줄, 보이는 곳 넷: 반 화면은 둘
-        t.half_page(&s, true);
-        assert_eq!((cursor(&t, &s), t.top), ("a2".into(), 2));
-        t.half_page(&s, true);
-        assert_eq!((cursor(&t, &s), t.top), ("[/w/b]".into(), 3), "보이는 곳은 끝에서 멈춘다 (7 - 4)");
-        t.half_page(&s, true);
-        t.half_page(&s, true);
-        assert_eq!((cursor(&t, &s), t.top), ("b1".into(), 3), "커서는 끝 줄까지");
-        t.half_page(&s, false);
-        assert_eq!((cursor(&t, &s), t.top), ("[/w/b]".into(), 1));
-        t.half_page(&s, false);
-        t.half_page(&s, false);
-        assert_eq!((cursor(&t, &s), t.top), ("[/w/a]".into(), 0), "맨 위에서 멈춘다");
+        t.half_page(&s, &mut v, true);
+        assert_eq!((cursor(&t, &s), v.top), ("a2".into(), 2));
+        t.half_page(&s, &mut v, true);
+        assert_eq!((cursor(&t, &s), v.top), ("[/w/b]".into(), 3), "보이는 곳은 끝에서 멈춘다 (7 - 4)");
+        t.half_page(&s, &mut v, true);
+        t.half_page(&s, &mut v, true);
+        assert_eq!((cursor(&t, &s), v.top), ("b1".into(), 3), "커서는 끝 줄까지");
+        t.half_page(&s, &mut v, false);
+        assert_eq!((cursor(&t, &s), v.top), ("[/w/b]".into(), 1));
+        t.half_page(&s, &mut v, false);
+        t.half_page(&s, &mut v, false);
+        assert_eq!((cursor(&t, &s), v.top), ("[/w/a]".into(), 0), "맨 위에서 멈춘다");
         // 그린 적이 없으면 다섯 줄씩
         let mut t = Tree::default();
         t.first(&s);
-        t.half_page(&s, true);
+        t.half_page(&s, &mut WinView::default(), true);
         assert_eq!(cursor(&t, &s), "b2");
     }
 

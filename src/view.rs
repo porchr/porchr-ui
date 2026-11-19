@@ -4,7 +4,7 @@
 
 use crate::ask::{AskState, Row, TextPurpose};
 use crate::describe::{first_line, shorten, ToolView};
-use crate::keymap::Focus;
+use crate::keymap::WinName;
 use crate::model::{flow_gate, held_from, permission_text, question_fields, Ask, Item, MessageItem, OutputItem, PermissionItem, QuestionItem, ToolItem};
 use crate::state::UiState;
 use crate::icons::{self, Icon};
@@ -16,7 +16,7 @@ use porchr_proto::{
     AgentOutputKind,
     Decision, ElicitationAction, ElicitationProperty, PermissionOptionKind, PlanEntryStatus, SessionMessageKind, SessionState, ToolCallStatus, ToolCallUpdate,
 };
-use ratatui::layout::{Constraint, Layout, Position, Rect};
+use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block as Panel, Clear, Padding, Paragraph};
@@ -103,122 +103,222 @@ fn compose_hangul(buf: &mut ratatui::buffer::Buffer) {
     }
 }
 
+/// 내장 기본 배치 (로드맵 UP-2a1, layout.rs): 지금 화면 그대로. 왼쪽 트리(좁으면 떠 있는 창) | 가운데 칸 | 오른쪽 보드(트리 + 보드 +
+/// 대화 60칸이 안 들어가면 떠 있는 창, ADR-0017·0020). 가운데 칸은 위에서 아래로 [대화 칸(위 여백, 대화 창, 진행 줄) / 사이 줄 / 답 창 /
+/// 입력창 + 작업 줄 + 머리줄 (화면의 50%까지, ADR-0019) / 바닥 줄]. 아래 것이 먼저 자리를 잡고 대화 창이 남은 칸을 갖는다.
+/// 플러그인 배치(`porchr.layout.set`, UP-2a2)가 없을 때 쓴다
+pub(crate) fn builtin_layout(s: &UiState, screen: Rect) -> crate::layout::Node {
+    use crate::layout::{Node, Size::*};
+    use crate::wins::WinName as W;
+    let ask = !s.transcript.pending.is_empty() && s.ask.is_some();
+    let progress = agent_line(s).is_some();
+    // 대화 칸: 진행 줄 위 빈 줄은 대화 칸이 아주 낮으면 없다 (porchr#8). 위 여백은 대화 창 3줄과 진행 줄 자리 1줄을 늘 남기고 준다
+    // (진행 줄이 숨어도 센다: 턴이 시작하고 끝날 때 여백이 흔들리지 않게, 검토 R5)
+    let mut region = vec![Node::win(W::TRANSCRIPT).min(Cells(TRANSCRIPT_PAD_MIN_ROWS))];
+    if progress {
+        region.push(Node::gap(1, AGENT_LINE_GAP_MIN_HEIGHT - 1));
+    }
+    region.push(Node::win(W::PROGRESS).size(Cells(1)));
+    let mut col = vec![Node::col(region).min(Cells(3)).pad_top(s.transcript_pad_top)];
+    // 대화 창과 아래 창(입력창·답 창) 사이는 한 줄 띄운다 (사용자 요청 2026-11-04). 대화 창이 아주 낮아지면 띄우지 않는다
+    if ask || s.input_visible() {
+        col.push(Node::gap(1, TRANSCRIPT_GAP_MIN_HEIGHT));
+    }
+    // 답 창: 내용만큼, 화면의 60%까지 (낮은 화면에서도 8줄까지는, 대화 창 3줄은 남게)
+    col.push(Node::win(W::PERMISSION).size(Content).max(Pct(60)).max(Cells(8)));
+    col.push(
+        Node::col(vec![Node::win(W::INPUT).size(Content).min(Cells(3)), Node::win(W::TASKS).size(Content), Node::win(W::HEADER).size(Cells(1))])
+            .size(Content)
+            .max(Pct(INPUT_AREA_MAX_PERCENT as u16)),
+    );
+    col.push(Node::win(W::FOOTER).size(Cells(1)));
+    // 붙은 트리는 가운데 칸 40칸을, 붙은 보드는 그 나머지에서 20칸을 남긴다 (`tree_width` 옵션이 아주 클 때. 떠 있으면 제 폭)
+    let (tree_float, board_float) = (s.tree_floating(), s.board_floating());
+    let tw = tree_width(s, screen.width);
+    let tree_w = if tree_float { tw } else { tw.min(screen.width.saturating_sub(40)) };
+    let rest = if s.tree.open && !tree_float { screen.width.saturating_sub(tree_w) } else { screen.width };
+    let board_w = if board_float { s.board_pane.width } else { s.board_pane.width.min(rest.saturating_sub(20)) };
+    Node::row(vec![
+        Node::win(W::TREE).size(Cells(tree_w)).min(Cells(16)).float_if(tree_float),
+        Node::col(col).min(Cells(40)),
+        Node::win(W::BOARD).size(Cells(board_w)).min(Cells(20)).float_if(board_float),
+    ])
+}
+
+/// 내장 부품 창의 크기·보임을 배치에 알려 준다. 그릴 때는 원하는 크기를 셀 때 만든 것(입력창 줄, 답 창, 작업 줄)을 그대로 그리고,
+/// 창 이동의 기하(`nav_layout`)도 같은 것으로 푼다 (상태를 바꾸지 않는다)
+pub(crate) struct BuiltinWins<'a> {
+    s: &'a UiState,
+    progress: bool,
+    found: Vec<(usize, usize)>,
+    memo: std::collections::HashMap<(crate::wins::WinName, u16), u16>,
+    input: Option<(Vec<crate::input::MarkedLine>, (usize, usize))>,
+    ask: Option<AskView>,
+    tasks: Vec<Line<'static>>,
+}
+
+impl<'a> BuiltinWins<'a> {
+    pub(crate) fn new(s: &'a UiState) -> Self {
+        // 찾은 곳 칠하기 (hlsearch, 치는 동안은 incsearch): 입력창 글은 짧아서 다 찾는다
+        let found = s.hl_pattern().as_ref().map(|p| crate::search::find_all(s.input.text(), p)).unwrap_or_default();
+        BuiltinWins { s, progress: agent_line(s).is_some(), found, memo: Default::default(), input: None, ask: None, tasks: vec![] }
+    }
+}
+
+impl crate::layout::Query for BuiltinWins<'_> {
+    fn shown(&mut self, w: crate::wins::WinName, mode: crate::layout::Mode) -> bool {
+        use crate::wins::WinName as W;
+        let s = self.s;
+        match w {
+            W::TREE => s.tree.open,
+            W::BOARD => s.board_pane.open,
+            W::PROGRESS => self.progress,
+            W::PERMISSION => !s.transcript.pending.is_empty() && s.ask.is_some(),
+            // 창 이동의 기하에서는 답 창 때문에 숨은 입력창도 그 자리에 있다
+            W::INPUT => if mode == crate::layout::Mode::Nav { s.input_shown } else { s.input_visible() },
+            W::FOOTER => s.footer,
+            _ => true,
+        }
+    }
+
+    fn content(&mut self, w: crate::wins::WinName, _: crate::layout::Dir, cross: u16) -> u16 {
+        use crate::wins::WinName as W;
+        if let Some(n) = self.memo.get(&(w, cross)) {
+            return *n;
+        }
+        let n = match w {
+            W::INPUT => {
+                // 입력창 줄 수: 테두리 2줄 안의 글 줄
+                let iw = (cross as usize).saturating_sub(2).max(2);
+                let (lines, cur) = self.s.input.layout_hl(iw, &self.found);
+                let n = lines.len().max(1) + 2;
+                self.input = Some((lines, cur));
+                n
+            }
+            W::PERMISSION => {
+                let v = ask_view(self.s, (cross as usize).saturating_sub(4));
+                let n = v.as_ref().map(|v| v.body.len() + v.rest.len() + 2).unwrap_or(0);
+                self.ask = v;
+                n
+            }
+            W::TASKS => {
+                // 백그라운드 작업 줄(로드맵 8b3)과 그 밑 도는 sub 줄(로드맵 P4-2b): 있을 때만
+                self.tasks = background_line(self.s, cross as usize).into_iter().chain(subs_line(self.s, cross as usize)).collect();
+                self.tasks.len()
+            }
+            _ => 0,
+        };
+        let n = n.min(u16::MAX as usize) as u16;
+        self.memo.insert((w, cross), n);
+        n
+    }
+
+    fn focused(&self, w: crate::wins::WinName) -> bool {
+        self.s.focus == w
+    }
+}
+
+/// 창 이동의 기하 (Ctrl+h/j/k/l): 마지막으로 그린 화면 크기로 내장 배치를 푼다. 떠 있는 창은 붙었을 때의 자리, 답 창 때문에 숨은
+/// 입력창도 그 자리에 친다 (layout `Mode::Nav`). 키를 누를 때만 푼다
+pub(crate) fn nav_layout(s: &UiState) -> Vec<(crate::wins::WinName, Rect)> {
+    // 옆 창인지는 자리의 앞뒤·겹침만 본다: 적어도 400×100의 넉넉한 화면에서 푼다 (아주 낮거나 좁은 화면에서 창이 화면 밖으로 밀려
+    // 곁 창과 겹치지 않게 되지 않게. 아직 그리지 않았을 때도)
+    let screen = Rect::new(0, 0, s.wins.screen.width.max(400), s.wins.screen.height.max(100));
+    let root = builtin_layout(s, screen);
+    let mut q = BuiltinWins::new(s);
+    crate::layout::resolve(&root, screen, &mut q, crate::layout::Mode::Nav).into_iter().map(|p| (p.name, p.rect)).collect()
+}
+
 fn draw_frame(f: &mut Frame, s: &mut UiState) {
+    use crate::wins::WinName as W;
     let full = f.area();
-    s.screen_width = full.width;
+    // 화면 크기는 배치 전에 (좁으면 떠 있는 트리·보드: `tree_floating`·`board_floating`이 이 폭을 본다)
+    s.wins.screen = full;
+    s.wins.note_focus(s.focus);
     // 바탕 (테마의 Normal에 바탕색이 있으면 화면 전체를 칠한다. terminal은 아무것도 안 한다)
     f.render_widget(Panel::new().style(hl(Hl::Normal)), full);
-    let area = if s.tree_visible() && !s.tree_floating() {
-        let [side, main] = Layout::horizontal([Constraint::Length(tree_width(s, full.width)), Constraint::Min(40)]).areas(full);
-        draw_tree(f, side, s);
-        main
-    } else {
-        full
-    };
-    // 맥락 보드: 오른쪽 위아래 끝까지 (ADR-0020). 트리 + 보드 + 대화 60칸이 안 들어가면 떠 있는 창 (아래).
-    // 알림 창은 붙은 보드를 가리지 않게 그 왼쪽(대화 칸 오른쪽 위)에 뜬다
-    let mut notice_area = full;
-    let area = if s.board_visible() && !s.board_floating() {
-        let w = s.board_pane.width.min(area.width.saturating_sub(20));
-        let [main, side] = Layout::horizontal([Constraint::Min(20), Constraint::Length(w)]).areas(area);
-        draw_board(f, side, s);
-        notice_area.width = full.width.saturating_sub(w);
-        main
-    } else {
-        area
-    };
-    let inner_w = area.width.saturating_sub(2) as usize;
-    let show_input = s.input_visible();
-    // 찾은 곳 칠하기 (hlsearch, 치는 동안은 incsearch): 입력창 글은 짧아서 다 찾는다
-    let pat = s.hl_pattern();
-    let input_found = pat.as_ref().map(|p| crate::search::find_all(s.input.text(), p)).unwrap_or_default();
-    s.input.set_wrap_width(inner_w.max(2));
-    let (input_lines, (crow, ccol)) = s.input.layout_hl(inner_w.max(2), &input_found);
-    // 백그라운드 작업 줄: 입력창 밑·머리줄 위 한 줄, 도는 작업이 있을 때만 (로드맵 8b3)
-    let tasks_line = background_line(s, area.width as usize);
-    // 도는 sub 줄: 그 밑 한 줄, 지금 main의 sub가 돌 때만 (로드맵 P4-2b)
-    let subs_line = subs_line(s, area.width as usize);
-    let tasks_h: u16 = if tasks_line.is_some() { 1 } else { 0 } + if subs_line.is_some() { 1 } else { 0 };
-    // 입력창 줄 수: 머리줄 1줄(과 백그라운드 작업 줄)과 테두리 2줄을 빼고 화면의 50%까지
-    let input_rows_max = (full.height as usize * INPUT_AREA_MAX_PERCENT / 100).saturating_sub(3 + tasks_h as usize).max(1);
-    let input_rows = input_lines.len().clamp(1, input_rows_max);
-    let input_h = if show_input { input_rows as u16 + 2 } else { 0 };
-    let input_top = s.input_scroll(crow, input_rows, input_lines.len());
-    let footer_h = if s.footer { 1 } else { 0 };
-    // 답 창: 내용만큼, 화면의 60%까지 (대화 창이 3줄은 남게)
-    let ask = ask_view(s, area.width.saturating_sub(4) as usize);
-    let ask_max = ((area.height as usize * 6) / 10).max(8).min((area.height as usize).saturating_sub(input_h as usize + tasks_h as usize + footer_h as usize + 4));
-    let ask_h = ask.as_ref().map(|v| (v.body.len() + v.rest.len() + 2).min(ask_max)).unwrap_or(0) as u16;
-    // 대화 창과 아래 창(입력창·답 창) 사이는 늘 한 줄 띄운다 (사용자 요청 2026-11-04). 대화 창이 아주 낮아지면 띄우지 않는다
-    let below = ask_h + input_h + tasks_h + 1 + footer_h;
-    let gap = if (ask_h > 0 || input_h > 0) && area.height.saturating_sub(below) > TRANSCRIPT_GAP_MIN_HEIGHT { 1 } else { 0 };
-    let [body, _gap, perm, input, tasks, header, footer] = Layout::vertical([
-        Constraint::Min(3),
-        Constraint::Length(gap),
-        Constraint::Length(ask_h),
-        Constraint::Length(input_h),
-        Constraint::Length(tasks_h),
-        Constraint::Length(1),
-        Constraint::Length(footer_h),
-    ])
-    .areas(area);
-    draw_header(f, header, s);
-    let mut lines: Vec<Line> = tasks_line.into_iter().collect();
-    lines.extend(subs_line);
-    if !lines.is_empty() {
-        f.render_widget(Paragraph::new(lines), tasks);
+    let root = builtin_layout(s, full);
+    let mut q = BuiltinWins::new(s);
+    let placed = crate::layout::resolve(&root, full, &mut q, crate::layout::Mode::Draw);
+    let BuiltinWins { input: input_lines, ask, tasks: tasks_lines, .. } = q;
+    // 0칸 창은 그리지 않는다 (아주 낮은 화면에서 잘려 나간 창)
+    let at = |w: W| placed.iter().find(|p| p.name == w && p.rect.area() > 0);
+    let rect = |w: W| at(w).map(|p| p.rect).unwrap_or_default();
+    let docked = |w: W| at(w).filter(|p| !p.floating).map(|p| p.rect);
+    // 대화 창 자리는 0줄로 잘려도 폭이 있다 (아주 낮은 화면): 입력창 글 폭·대화 창 글 폭은 그 폭으로
+    let body = placed.iter().find(|p| p.name == W::TRANSCRIPT).map(|p| p.rect).unwrap_or_default();
+    // 입력창 글 폭은 가운데 칸 폭으로 (입력창이 숨어 있어도: 보이면 바로 그 폭으로 움직인다)
+    let middle_w = body.width;
+    s.input.set_wrap_width((middle_w.saturating_sub(2) as usize).max(2));
+    if let Some(r) = docked(W::TREE) {
+        draw_tree(f, r, s);
     }
-    // 대화 창 맨 위 여백 (`porchr.opt.transcript_padding_top`). 트리·보드는 위 끝까지 그대로고, 빈 줄은 위에서 칠한 Normal 바탕이다.
-    // 대화 창이 낮으면 여백이 먼저 줄어든다 (대화 창과 아래 창 사이 틈은 그 앞에서 정했다). 에이전트 줄을 떼기 전에, 그 한 줄을 늘 남기고
-    // 정한다: 턴이 시작하고 끝날 때 여백이 흔들리지 않게 (검토 R5)
-    let pad = s.transcript_pad_top.min(body.height.saturating_sub(TRANSCRIPT_PAD_MIN_ROWS + 1));
-    let body = Rect { y: body.y + pad, height: body.height - pad, ..body };
-    // 알림 창도 대화 칸 오른쪽 위에 붙은 그대로 같이 내린다
+    // 알림 창은 붙은 보드를 가리지 않게 그 왼쪽(대화 칸 오른쪽 위)에 뜬다. 대화 창 위 여백만큼 같이 내린다
+    let mut notice_area = full;
+    if let Some(r) = docked(W::BOARD) {
+        draw_board(f, r, s);
+        notice_area.width = full.width.saturating_sub(r.width);
+    }
+    let input_rect = docked(W::INPUT);
+    let input_view = match (&input_lines, input_rect) {
+        (Some((lines, cur)), Some(r)) => {
+            let rows = r.height.saturating_sub(2) as usize;
+            let top = s.input_scroll(cur.0, rows, lines.len());
+            Some((r, top))
+        }
+        _ => None,
+    };
+    let header = rect(W::HEADER);
+    if header.area() > 0 {
+        draw_header(f, header, s);
+    }
+    if !tasks_lines.is_empty() {
+        f.render_widget(Paragraph::new(tasks_lines), rect(W::TASKS));
+    }
+    let pad = body.y.saturating_sub(full.y);
     notice_area.y += pad;
     notice_area.height = notice_area.height.saturating_sub(pad);
-    // 에이전트 줄(진행 줄): 대화 맨 아래 한 줄 (Claude Code가 진행 상태를 보여 주는 자리). 본문과 사이에 빈 줄 하나
-    // (Claude Code와 같다, porchr#8): 대화 창이 아주 낮으면 빈 줄 없이
-    let body = match agent_line(s) {
-        Some(line) => {
-            let gap = if body.height > AGENT_LINE_GAP_MIN_HEIGHT { 1 } else { 0 };
-            let [rest, _gap, bottom] = Layout::vertical([Constraint::Min(1), Constraint::Length(gap), Constraint::Length(1)]).areas(body);
-            f.render_widget(Paragraph::new(line), bottom);
-            rest
-        }
-        None => body,
-    };
-    draw_transcript(f, body, s);
-    if let Some(v) = ask {
-        draw_ask(f, perm, s, v);
+    // 진행 줄: 대화 맨 아래 한 줄 (Claude Code가 진행 상태를 보여 주는 자리)
+    if let (Some(r), Some(line)) = (docked(W::PROGRESS), agent_line(s)) {
+        f.render_widget(Paragraph::new(line), r);
     }
-    if show_input {
-        draw_input(f, input, s, &input_lines, (crow, ccol), input_top);
+    if body.area() > 0 {
+        draw_transcript(f, body, s);
+    } else {
+        // 그리지 않아도 글 폭은 남긴다 (찾기·뛰기·본문 버퍼가 이 폭으로 센다, 검토 N1)
+        let v = s.wins.view_mut(W::TRANSCRIPT);
+        v.width = (body.width.saturating_sub(2) as usize).max(4);
+        v.height = 0;
+    }
+    if let (Some(v), Some(r)) = (ask, docked(W::PERMISSION)) {
+        draw_ask(f, r, s, v);
+    }
+    if let (Some((input, top)), Some((lines, (crow, ccol)))) = (input_view, &input_lines) {
+        draw_input(f, input, s, lines, (*crow, *ccol), top);
         // 자동완성 창은 커서 줄 위에 (입력창이 아래에 있어서). 다른 떠 있는 창보다 아래 층
-        if s.focus == Focus::Input && crow >= input_top {
-            let cursor = Position::new(input.x + 1 + ccol as u16, input.y + 1 + (crow - input_top) as u16);
+        if s.focus == WinName::INPUT && *crow >= top {
+            let cursor = Position::new(input.x + 1 + *ccol as u16, input.y + 1 + (crow - top) as u16);
             draw_completion(f, full, s, cursor, input);
         }
     }
-    if s.footer {
-        draw_footer(f, footer, s);
+    let footer = docked(W::FOOTER);
+    if let Some(r) = footer {
+        draw_footer(f, r, s);
     }
     // 찾기 줄은 머리줄 자리에 (vim 명령줄 자리, LazyVim noice bottom_search). 터미널 커서도 여기로 (한글 조합 글자가 여기에 그려진다)
-    if s.cmdline.is_some() {
+    if s.cmdline.is_some() && header.area() > 0 {
         draw_cmdline(f, header, s);
     }
-    // 떠 있는 창: 트리(좁을 때, 왼쪽) → which-key(아래 오른쪽) → 고르기·목록 창(가운데) → 확인 창 → 알림(위 오른쪽)
-    if s.tree_visible() && s.tree_floating() {
-        let rect = Rect { width: tree_width(s, full.width).min(full.width.saturating_sub(4)).max(16).min(full.width), ..full };
-        clear_rect(f, full, rect);
-        draw_tree(f, rect, s);
+    // 떠 있는 창: 트리(좁을 때, 왼쪽) → 보드(좁을 때, 오른쪽) → which-key(아래 오른쪽) → 고르기·목록 창(가운데) → 확인 창 → 알림(위 오른쪽)
+    for p in placed.iter().filter(|p| p.floating) {
+        clear_rect(f, full, p.rect);
+        match p.name {
+            W::TREE => draw_tree(f, p.rect, s),
+            W::BOARD => draw_board(f, p.rect, s),
+            _ => {}
+        }
     }
-    if s.board_visible() && s.board_floating() {
-        let w = s.board_pane.width.min(full.width.saturating_sub(4)).max(20).min(full.width);
-        let rect = Rect { x: full.x + full.width - w, width: w, ..full };
-        clear_rect(f, full, rect);
-        draw_board(f, rect, s);
-    }
-    let above_footer = Rect { height: full.height.saturating_sub(footer_h), ..full };
+    let above_footer = Rect { height: full.height.saturating_sub(footer.map(|r| r.height).unwrap_or(0)), ..full };
     draw_which_key(f, above_footer, s);
     if s.picker.is_some() {
         draw_picker(f, full, s);
@@ -237,6 +337,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         draw_setup(f, full, s);
     }
     draw_notices(f, notice_area, s);
+    s.wins.set_layout(full, &placed);
 }
 
 /// 처음 실행 창 (7-1a, setup.rs, ADR-0024): 셋을 manual → auto → bypass로 한 줄씩, bypass 아래에 Claude Code 경고 원문.
@@ -310,7 +411,7 @@ fn draw_setup(f: &mut Frame, area: Rect, s: &mut UiState) {
 fn draw_board(f: &mut Frame, area: Rect, s: &mut UiState) {
     use crate::keymap::Action;
     use porchr_proto::BoardKind;
-    let focused = s.focus == Focus::Board;
+    let focused = s.focus == WinName::BOARD;
     let h = area.height.saturating_sub(2) as usize;
     let w = area.width.saturating_sub(2) as usize;
     let border = if focused { hl(Hl::WinBorder) } else { hl(Hl::WinBorderNC) };
@@ -392,14 +493,13 @@ fn draw_board(f: &mut Frame, area: Rect, s: &mut UiState) {
     // 커서 줄(감긴 줄과 자세히까지)이 보이게 넘긴다
     let first = out.iter().position(|(_, r)| *r == cursor).unwrap_or(0);
     let last = out.iter().rposition(|(_, r)| *r == cursor).unwrap_or(first);
-    let mut top = s.board_pane.top.min(out.len().saturating_sub(h));
+    let mut top = s.wins.view(crate::wins::WinName::BOARD).top.min(out.len().saturating_sub(h));
     if first < top {
         top = first;
     } else if h > 0 && last >= top + h {
         top = (last + 1 - h).min(first);
     }
-    s.board_pane.top = top;
-    s.board_pane.height = h;
+    *s.wins.view_mut(crate::wins::WinName::BOARD) = crate::wins::WinView { width: w, height: h, top };
     s.board_pane.lines = out.iter().map(|(_, r)| *r).collect();
     let lines: Vec<Line> = out.into_iter().skip(top).take(h).map(|(l, _)| l).collect();
     let title = t!("view.board_title_count", n = board.items.len()).into_owned();
@@ -575,13 +675,13 @@ fn tree_row_width(row: &crate::tree::Row) -> usize {
 /// 세션 트리: 폴더 줄과 세션 줄 (tree.rs). 커서 줄은 ❯, 고른 줄은 ●
 fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
     use crate::keymap::Action;
-    let focused = s.focus == Focus::Tree;
+    let focused = s.focus == WinName::TREE;
     let rows = s.tree.rows(&s.sessions);
     let cursor = s.tree.cursor_index(&rows);
     let h = area.height.saturating_sub(2) as usize;
     let w = area.width.saturating_sub(2) as usize;
     // 커서 줄이 보이게 넘긴다
-    let mut top = s.tree.top.min(rows.len().saturating_sub(h));
+    let mut top = s.wins.view(crate::wins::WinName::TREE).top.min(rows.len().saturating_sub(h));
     if cursor < top {
         top = cursor;
     } else if h > 0 && cursor >= top + h {
@@ -692,8 +792,7 @@ fn draw_tree(f: &mut Frame, area: Rect, s: &mut UiState) {
             panel = panel.title_bottom(Line::styled(truncate(&format!(" {} ", hint.join(" · ")), w), hl(Hl::TreePicked)));
         }
     }
-    s.tree.top = top;
-    s.tree.height = h;
+    *s.wins.view_mut(crate::wins::WinName::TREE) = crate::wins::WinView { width: w, height: h, top };
     f.render_widget(Paragraph::new(lines).block(panel), area);
 }
 
@@ -735,7 +834,7 @@ fn agent_line(s: &UiState) -> Option<Line<'static>> {
     if let Some(ask) = s.transcript.pending.first() {
         let (plan, question) = (ask.is_plan(), matches!(ask, crate::model::Ask::Question(_)));
         parts.push(vec![Span::styled(format!("{} {}", icons::get(Icon::AgentWaiting), p::waiting(plan, question, s.transcript.pending.len())), hl(Hl::AgentWaiting))]);
-        if s.focus != Focus::Permission {
+        if s.focus != WinName::PERMISSION {
             parts.extend(key(Action::AskFocus, "answer").map(|k| vec![k]));
         }
     } else if s.in_turn() {
@@ -1925,8 +2024,8 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize
 
 /// 본문 버퍼를 지금 대화 기록으로 다시 만든다 (찾기·마크가 접힌 블록을 펴고 바로 커서를 옮길 때, jump.rs). 그린 적이 없으면 하지 않는다
 pub fn rebuild_body(s: &mut UiState) {
-    if s.body_width > 0 {
-        let w = s.body_width;
+    let w = s.body_view().width;
+    if w > 0 {
         let _ = transcript_rows(s, w);
     }
 }
@@ -1944,10 +2043,12 @@ pub fn full_text(item: &Item, width: usize, cx: &Cx) -> String {
 
 fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     let width = area.width.saturating_sub(2) as usize;
-    let focused = s.focus == Focus::Transcript;
+    let focused = s.focus == WinName::TRANSCRIPT;
     let h = area.height as usize;
-    s.body_height = h;
-    s.body_width = width.max(4);
+    let view = s.wins.view_mut(crate::wins::WinName::TRANSCRIPT);
+    view.height = h;
+    view.width = width.max(4);
+    let mut top = view.top;
     let (rows, ranges) = transcript_rows(s, width.max(4));
     if rows.is_empty() {
         let keys = format!("{}{}", s.hint(crate::keymap::Action::FocusNext, &t!("view.hint_focus_next")), s.hint(crate::keymap::Action::KeymapList, &t!("view.hint_all_keys")));
@@ -1959,29 +2060,30 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     s.sync_selected();
     let max_scroll = rows.len().saturating_sub(h);
     if cursor {
-        s.scroll = s.body.scroll_for_cursor(s.scroll, h, input_scrolloff(h));
+        top = s.body.scroll_for_cursor(top, h, input_scrolloff(h));
     } else if focused {
         // 블록 단위 (내장 키맵): 고른 블록이 다 보이게, 넘치면 처음부터
         if let Some(&(start, end)) = ranges.get(s.selected) {
-            if start < s.scroll {
-                s.scroll = start;
-            } else if end > s.scroll + h {
-                s.scroll = end.saturating_sub(h).min(start);
+            if start < top {
+                top = start;
+            } else if end > top + h {
+                top = end.saturating_sub(h).min(start);
             }
         }
-        s.scroll = s.scroll.min(max_scroll);
+        top = top.min(max_scroll);
     } else if let Some(&(start, _)) = s.peek.and_then(|i| ranges.get(i)) {
         // 보드의 미리 보기: 그 블록이 위쪽에 보이게 (앞 몇 줄을 남긴다). 입력창으로 가도 남는다
-        s.scroll = start.saturating_sub(input_scrolloff(h)).min(max_scroll);
+        top = start.saturating_sub(input_scrolloff(h)).min(max_scroll);
     } else if s.body_follow {
         // 입력 중에는 맨 아래(새 글)를 보여 준다
-        s.scroll = max_scroll;
+        top = max_scroll;
     } else {
         // 대화 창에서 맨 아래가 아닌 곳을 보다 나왔다: 그 자리를 지킨다 (보내면 다시 맨 아래)
-        s.scroll = s.scroll.min(max_scroll);
+        top = top.min(max_scroll);
     }
+    s.wins.view_mut(crate::wins::WinName::TRANSCRIPT).top = top;
     if focused || s.peek.is_some() {
-        s.body_follow = s.scroll >= max_scroll;
+        s.body_follow = top >= max_scroll;
     }
     let peek = if focused { None } else { s.peek };
     // 고른 범위(뒤집기)와 방금 복사한 곳(잠깐 노랑)
@@ -1991,7 +2093,7 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     let flash = s.body.flash.filter(|(_, _, t)| t.elapsed() < FLASH).map(|(a, b, _)| (a, b));
     let flash_style = hl(Hl::Yank);
     // 찾은 곳 (보이는 곳만 찾는다). 커서가 처음에 있는 것은 CurSearch
-    let found: Vec<(usize, usize)> = match (s.hl_pattern(), s.body.visible_range(s.scroll, h)) {
+    let found: Vec<(usize, usize)> = match (s.hl_pattern(), s.body.visible_range(top, h)) {
         (Some(p), Some((a, b))) => crate::search::find_in(s.body.text(), a, b, &p),
         _ => vec![],
     };
@@ -2002,12 +2104,12 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     let visible: Vec<Line> = rows
         .into_iter()
         .enumerate()
-        .skip(s.scroll)
+        .skip(top)
         .take(h)
         .map(|(ri, (row, item))| {
             if want_links && !row.links.is_empty() {
                 if let Some(i) = item {
-                    row_links.push(((ri - s.scroll) as u16, i, row.links.clone()));
+                    row_links.push(((ri - top) as u16, i, row.links.clone()));
                 }
             }
             let gutter = match item {
@@ -2047,9 +2149,9 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     if cursor {
         let p = s.body.cursor();
         let r = s.body.row_of(p);
-        if r >= s.scroll && r < s.scroll + h {
+        if r >= top && r < top + h {
             let col = (s.body.col_of(p) as u16).min(area.width.saturating_sub(1));
-            f.set_cursor_position(Position::new(area.x + col, area.y + (r - s.scroll) as u16));
+            f.set_cursor_position(Position::new(area.x + col, area.y + (r - top) as u16));
         }
     }
 }
@@ -2134,7 +2236,7 @@ fn number_range(min: Option<f64>, max: Option<f64>) -> Option<String> {
 fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
     let ask = s.transcript.pending.first()?;
     let st = s.ask.as_ref()?;
-    let focused = s.focus == Focus::Permission;
+    let focused = s.focus == WinName::PERMISSION;
     let width = width.max(8);
     let more = if s.transcript.pending.len() > 1 { t!("view.ask_more", n = s.transcript.pending.len() - 1).into_owned() } else { String::new() };
     let mut body = vec![];
@@ -2277,7 +2379,7 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
 }
 
 fn draw_ask(f: &mut Frame, area: Rect, s: &mut UiState, v: AskView) {
-    let focused = s.focus == Focus::Permission;
+    let focused = s.focus == WinName::PERMISSION;
     let border = if focused { hl(Hl::AskBorder).add_modifier(Modifier::BOLD) } else { hl(Hl::AskBorder) };
     let panel = Panel::bordered().title(v.title.clone()).border_style(border).padding(Padding::horizontal(1));
     let inner_h = area.height.saturating_sub(2) as usize;
@@ -2331,7 +2433,7 @@ fn fit_hints<S: AsRef<str>>(items: &[(u8, S)], width: usize) -> String {
 
 /// 입력창. 제목에 모드와 누르는 중인 키(vim showcmd: `d2`), visual로 고른 글은 뒤집어 칠한다
 fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::MarkedLine], (crow, ccol): (usize, usize), top: usize) {
-    let focused = s.focus == Focus::Input;
+    let focused = s.focus == WinName::INPUT;
     let border = if focused { hl(Hl::WinBorder) } else { hl(Hl::WinBorderNC) };
     let mode = s.mode_label.as_ref().map(|m| format!(" · {m}")).unwrap_or_default();
     let showcmd = s.showcmd.as_ref().filter(|_| focused).map(|k| format!(" · {k}")).unwrap_or_default();
@@ -2578,7 +2680,7 @@ fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
             ),
             hl(Hl::ErrorMsg),
         ),
-        _ if s.focus == Focus::Permission && s.hints.is_none() => Line::styled(
+        _ if s.focus == WinName::PERMISSION && s.hints.is_none() => Line::styled(
             fit_hints(
                 &[(0, t!("view.footer_answer_pane")), (1, t!("view.footer_leave")), (2, t!("view.footer_elsewhere")), (3, t!("view.footer_stop")), (1, t!("view.footer_quit"))],
                 area.width as usize,
@@ -2601,7 +2703,7 @@ fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
         _ => {
             // (중요도, 안내). 숫자가 작을수록 먼저 넣는다
             let items: Vec<(u8, std::borrow::Cow<'static, str>)> = match s.focus {
-                Focus::Input => vec![
+                WinName::INPUT => vec![
                     (0, t!("view.footer_send")),
                     (4, t!("view.footer_newline")),
                     (2, t!("view.footer_to_transcript")),
@@ -2612,7 +2714,7 @@ fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
                     (8, t!("view.footer_tree")),
                     (1, t!("view.footer_quit")),
                 ],
-                Focus::Transcript => vec![
+                WinName::TRANSCRIPT => vec![
                     (0, t!("view.footer_blocks")),
                     (3, t!("view.footer_first_last")),
                     (2, t!("view.footer_fold")),
@@ -2620,14 +2722,14 @@ fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
                     (4, t!("view.footer_stop")),
                     (1, t!("view.footer_quit")),
                 ],
-                Focus::Permission => vec![
+                WinName::PERMISSION => vec![
                     (0, t!("view.footer_choose")),
                     (0, t!("view.footer_confirm")),
                     (1, t!("view.footer_leave")),
                     (1, t!("view.footer_elsewhere")),
                     (2, t!("view.footer_stop")),
                 ],
-                Focus::Tree => vec![
+                WinName::TREE => vec![
                     (0, t!("view.footer_choose")),
                     (0, t!("view.footer_open")),
                     (2, t!("view.footer_delete")),
@@ -2635,7 +2737,7 @@ fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
                     (3, t!("view.footer_close_tree")),
                     (1, t!("view.footer_quit")),
                 ],
-                Focus::Board => vec![
+                WinName::BOARD => vec![
                     (0, t!("view.footer_choose")),
                     (0, t!("view.footer_to_source")),
                     (2, t!("view.footer_delete")),
@@ -2643,6 +2745,7 @@ fn draw_footer(f: &mut Frame, area: Rect, s: &UiState) {
                     (3, t!("view.footer_close_board")),
                     (1, t!("view.footer_quit")),
                 ],
+                _ => vec![(1, t!("view.footer_quit"))],
             };
             Line::styled(fit_hints(&items, area.width as usize), dim())
         }
@@ -3756,7 +3859,7 @@ mod tests {
     fn input_hides_while_ask_window_is_up_and_mode_moves_to_agent_line() {
         let mut s = state_with("permission", true);
         s.mode_label = Some("NORMAL".into());
-        assert_eq!(s.focus, Focus::Permission);
+        assert_eq!(s.focus, WinName::PERMISSION);
         let scr = screen(&mut s, 100, 30);
         assert!(!scr.contains("┌ 입력"), "답 창이 뜨면 입력창을 숨긴다\n{scr}");
         assert!(scr.contains("  NORMAL · ◆ Waiting for permission (1)"), "숨었을 때 모드는 에이전트 줄 맨 앞\n{scr}");
@@ -4180,26 +4283,26 @@ mod tests {
         let scr = screen(&mut s, 100, 30);
         let lines: Vec<&str> = scr.lines().collect();
         assert!(lines[15].starts_with("┌ 입력"), "입력창 위 테두리는 화면 절반에서\n{scr}");
-        assert_eq!(s.input_rows, 12);
+        assert_eq!(s.input_view().height, 12);
         assert!(lines[28].starts_with("└") && header_of(&scr, "9da9b80e").0 == 29, "{scr}");
         assert!(lines[27].contains("│줄39"), "커서(끝 줄)가 보인다\n{scr}");
         // 위로 가면: 커서가 위 가장자리에서 4줄 안쪽에 닿을 때까지 보이는 곳은 그대로다
-        let top0 = s.input_top;
+        let top0 = s.input_view().top;
         for _ in 0..7 {
             s.input.up();
         }
         screen(&mut s, 100, 30);
-        assert_eq!(s.input_top, top0, "커서가 보이는 곳 가운데에 있으면 움직이지 않는다");
+        assert_eq!(s.input_view().top, top0, "커서가 보이는 곳 가운데에 있으면 움직이지 않는다");
         s.input.up();
         screen(&mut s, 100, 30);
-        assert_eq!(s.input_top, top0 - 1, "위에서 4줄 안쪽을 넘으면 한 줄씩 따라 올라간다");
-        assert_eq!(31 - s.input_top, 4, "커서(줄31) 위에 4줄");
+        assert_eq!(s.input_view().top, top0 - 1, "위에서 4줄 안쪽을 넘으면 한 줄씩 따라 올라간다");
+        assert_eq!(31 - s.input_view().top, 4, "커서(줄31) 위에 4줄");
         // 아래로 갈 때도 같다
         for _ in 0..3 {
             s.input.down();
         }
         screen(&mut s, 100, 30);
-        assert_eq!(s.input_top, top0 - 1, "아래로 갈 때도 가운데에서는 움직이지 않는다");
+        assert_eq!(s.input_view().top, top0 - 1, "아래로 갈 때도 가운데에서는 움직이지 않는다");
         // Ctrl+d·Ctrl+u: 반 화면(6줄)씩 보이는 곳과 커서를 같이
         s.input.clear();
         s.input.insert_str(&text);
@@ -4207,11 +4310,11 @@ mod tests {
             s.input.up();
         }
         screen(&mut s, 100, 30);
-        assert_eq!(s.input_top, 0);
+        assert_eq!(s.input_view().top, 0);
         s.vi_normal = true;
         s.handle(crate::keymap::Action::Edit(crate::edit::Cmd::HalfPageDown));
         screen(&mut s, 100, 30);
-        let at = |s: &UiState| (s.input_top, crate::edit::line_of(s.input.text(), s.input.cursor()));
+        let at = |s: &UiState| (s.input_view().top, crate::edit::line_of(s.input.text(), s.input.cursor()));
         assert_eq!(at(&s), (6, 10), "보이는 곳은 6줄 내려가고, 커서는 위 가장자리 4줄 안쪽으로");
         s.handle(crate::keymap::Action::Edit(crate::edit::Cmd::HalfPageUp));
         screen(&mut s, 100, 30);
@@ -4237,9 +4340,9 @@ mod tests {
         // 대화 창 16줄 (짝수라야 위로 h줄 간 곳이 블록 줄이다): 입력창 3, 대화 창과 입력창 사이 1, 머리줄 1
         let mut t = Terminal::new(TestBackend::new(40, 21)).unwrap();
         t.draw(|f| draw(f, &mut s)).unwrap();
-        s.set_focus(Focus::Transcript);
+        s.set_focus(WinName::TRANSCRIPT);
         t.draw(|f| draw(f, &mut s)).unwrap();
-        let h = s.body_height;
+        let h = s.body_view().height;
         let last = s.body.rows.len() - 1;
         // 맨 아래 줄 "▌ › 질문 29": 여백 2칸 + 머리표 2칸 뒤에 커서
         assert_eq!(t.get_cursor_position().unwrap(), Position::new(4, (h - 1) as u16));
@@ -4248,12 +4351,12 @@ mod tests {
         s.handle_n(Action::Motion(Motion::Up), Some(h));
         t.draw(|f| draw(f, &mut s)).unwrap();
         let r = s.body.row_of(s.body.cursor());
-        assert_eq!((r, r - s.scroll), (last - h, 4));
+        assert_eq!((r, r - s.body_view().top), (last - h, 4));
         // v l l: 고른 세 칸이 뒤집힌다 (여백·머리표는 아니다)
         s.visual_start(VisualKind::Char);
         s.handle_n(Action::Motion(Motion::Right), Some(2));
         t.draw(|f| draw(f, &mut s)).unwrap();
-        let y = (r - s.scroll) as u16;
+        let y = (r - s.body_view().top) as u16;
         let cell = |t: &Terminal<TestBackend>, x: u16| t.backend().buffer().cell((x, y)).unwrap().clone();
         assert!(!cell(&t, 2).modifier.contains(Modifier::REVERSED), "머리표는 고르지 않는다");
         // 넓은 글자는 앞 칸에 스타일이 있다 (질 4, 문 6, 빈칸 8)
@@ -4270,7 +4373,7 @@ mod tests {
         t.draw(|f| draw(f, &mut s)).unwrap();
         assert_eq!(s.body.row_of(s.body.cursor()), last - h + h / 2);
         // 화면 스크롤 (T-2b, screen.rs): Ctrl+y는 맨 위 한 줄, zt는 커서 줄을 위에서 scrolloff 줄로, L은 아래에서 scrolloff, H는 위에서
-        let at = |s: &UiState| (s.scroll, s.body.row_of(s.body.cursor()));
+        let at = |s: &UiState| (s.body_view().top, s.body.row_of(s.body.cursor()));
         s.handle_n(Action::Motion(Motion::Up), Some(h));
         t.draw(|f| draw(f, &mut s)).unwrap();
         let (top, _) = at(&s);
@@ -4315,7 +4418,7 @@ mod tests {
         let mut t = Terminal::new(TestBackend::new(60, 30)).unwrap();
         s.handle(crate::keymap::Action::FocusNext);
         t.draw(|f| draw(f, &mut s)).unwrap();
-        assert_eq!(s.focus, Focus::Transcript);
+        assert_eq!(s.focus, WinName::TRANSCRIPT);
         assert!(t.get_cursor_position().is_err() || !s.vi_normal, "커서를 두지 않는다");
         s.handle(crate::keymap::Action::BlockPrev);
         assert_eq!(s.selected, s.transcript.items.len() - 2);
@@ -4364,7 +4467,7 @@ mod tests {
         let at = |s: &UiState, from: &str| s.transcript.items.iter().position(|i| i.linked_session() == Some(from)).unwrap();
         let first = at(&s, "main-0001-aaaa");
         assert!(s.transcript.is_turn_start(first) && !s.transcript.is_turn_start(first + 1), "첫 받은 글만 턴을 연다");
-        s.focus = crate::keymap::Focus::Transcript;
+        s.focus = crate::keymap::WinName::TRANSCRIPT;
         s.selected = at(&s, "sub-0002-bbbb");
         assert_eq!(s.handle(Action::BlockToggle), Some(Effect::SwitchSession("sub-0002-bbbb".into())), "Enter로 보낸 세션에");
         s.selected = at(&s, "gone-0003-cccc");
@@ -4407,7 +4510,7 @@ mod tests {
         let at = s.transcript.items.iter().position(|i| matches!(i, Item::Output(o) if o.kind == AgentOutputKind::PeerMessage)).unwrap();
         assert!(s.transcript.is_turn_start(at), "받은 글은 턴을 연다 ([[ ]])");
         assert_eq!(item_source(&s.transcript.items[at], CWD).as_deref(), Some("**ping** from alpha\n\n둘째 문단"), "블록 원문은 받은 글 그대로");
-        s.focus = crate::keymap::Focus::Transcript;
+        s.focus = crate::keymap::WinName::TRANSCRIPT;
         s.selected = at;
         s.handle(Action::BlockToggle);
         let scr = screen(&mut s, 100, 60);
@@ -4500,7 +4603,7 @@ mod tests {
         let rows: Vec<&str> = scr.lines().map(str::trim_end).collect();
         assert!(rows.contains(&"    ⇢ sub 709180e8 \"w를 맡아 줘\" · 도는 중 · 우편함 1") && rows.contains(&"    ⇢ 세션 gone-000 · 세션 목록에 없다"), "기다리기는 세션마다 한 줄, 여럿이면 (Enter) 없이\n{scr}");
         assert!(scr.contains("→ inbound is refuse"), "실패면 오류 첫 줄 그대로\n{scr}");
-        s.focus = crate::keymap::Focus::Transcript;
+        s.focus = crate::keymap::WinName::TRANSCRIPT;
         s.selected = spawn;
         assert_eq!(s.handle(Action::BlockToggle), Some(Effect::SwitchSession("709180e8-2cfb-4bfc".into())), "Enter로 띄운 sub에");
         s.selected = wait;
@@ -4817,7 +4920,7 @@ mod tests {
             bg_task("a1", "local_agent", Some("general-purpose"), "Review", Some("toolu_a"), None),
         ]));
         s.handle(Action::TasksJump);
-        assert_eq!((s.focus, s.selected), (Focus::Transcript, b), "첫 작업의 블록");
+        assert_eq!((s.focus, s.selected), (WinName::TRANSCRIPT, b), "첫 작업의 블록");
         s.handle(Action::TasksJump);
         assert_eq!(s.selected, a, "블록을 못 찾는 작업은 건너뛴다");
         s.handle(Action::TasksJump);
@@ -5141,7 +5244,7 @@ mod tests {
         let second = s.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, Item::User { .. })).nth(1).map(|(i, _)| i).unwrap();
         let hit = search_hit(Some(s.transcript.seqs[second]), "암호가 뭐였지? 단어 하나로만 답해.", "뭐였지");
         assert_eq!(s.goto_hit(&hit), HitOutcome::Done);
-        assert_eq!(s.focus, Focus::Transcript, "대화 창으로");
+        assert_eq!(s.focus, WinName::TRANSCRIPT, "대화 창으로");
         assert_eq!(s.body.item_of(s.body.cursor()), second, "그 메시지 블록");
         assert!(s.body.text()[s.body.cursor()..].starts_with("뭐였지"), "찾은 말 위: {:?}", &s.body.text()[s.body.cursor()..]);
         let l = s.last_search.clone().expect("찾은 말이 / 찾는 글이 된다");
@@ -5211,7 +5314,7 @@ mod tests {
         let _ = screen(&mut s, 100, 40);
         let second = s.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, Item::User { .. })).nth(1).map(|(i, _)| i).unwrap();
         assert_eq!(s.goto_hit(&search_hit(Some(s.transcript.seqs[second]), "뭐였지", "뭐였지")), HitOutcome::Done);
-        assert_eq!((s.focus, s.selected), (Focus::Transcript, second));
+        assert_eq!((s.focus, s.selected), (WinName::TRANSCRIPT, second));
     }
 
     #[test]
@@ -5247,7 +5350,7 @@ mod tests {
         assert_eq!(s.overlay_key(&enter), Some(vec![Effect::SwitchSession("bbbbbbbb-2".into())]));
         let mut t = s.for_session(&crate::sessions::tests::info("bbbbbbbb-2", SessionState::Idle, 2, 2));
         assert_eq!(t.pending_hit.as_ref().map(|h| h.session_id.as_str()), Some("bbbbbbbb-2"), "그 세션으로 가져간다");
-        assert!(t.body_width > 0, "본문 폭도 가져간다");
+        assert!(t.body_view().width > 0, "본문 폭도 가져간다");
         t.vi_normal = true;
         // 구독: 마지막 seq 14. 그만큼 받기 전에는 가지 않는다 (그 메시지의 뒷조각이 아직일 수 있다)
         t.check_pending_hit(14);
@@ -5266,7 +5369,7 @@ mod tests {
         }
         t.try_pending_hit();
         assert_eq!(t.pending_hit, None, "다 받으면 간다");
-        assert_eq!(t.focus, Focus::Transcript);
+        assert_eq!(t.focus, WinName::TRANSCRIPT);
         // 그 seq가 그 세션에 없으면 알리고 그만둔다
         let mut u = UiState::new("cccccccc-3".into(), CWD.into(), None);
         let mut far = search_hit(Some(99), "x", "x");
@@ -5296,13 +5399,13 @@ mod tests {
         s.try_pending_hit();
         assert_eq!(s.pending_hit, None, "기다리지 않는다");
         assert!(s.live_notices(1)[0].contains("보드를 읽지 못해") && s.live_notices(1)[0].contains("board.md를 읽지 못했다"), "{:?}", s.live_notices(1));
-        assert_ne!(s.focus, Focus::Board);
+        assert_ne!(s.focus, WinName::BOARD);
         s.board_err = None;
         s.pending_hit = Some(hit.clone());
         s.set_board(Board { items: vec![item("b1", BoardKind::Decision, "결정", false, None), item("b2", BoardKind::Todo, "코끼리 먹이 사기", false, None)], ..Default::default() });
         s.try_pending_hit();
         assert_eq!(s.pending_hit, None);
-        assert_eq!(s.focus, Focus::Board, "보드 창으로");
+        assert_eq!(s.focus, WinName::BOARD, "보드 창으로");
         assert!(s.board_pane.open);
         let scr = screen(&mut s, 140, 24);
         assert!(scr.contains("❯ ○ 코끼리 먹이 사기"), "그 항목에 커서: {scr}");
@@ -5336,7 +5439,7 @@ mod tests {
         s.search_all.close();
         // 입력창 (normal)
         let mut s = normal_drawn("multiturn");
-        s.focus = Focus::Input;
+        s.focus = WinName::INPUT;
         s.input.set_text("porchr 검색 화면");
         s.input.set_cursor("porchr ".len());
         s.handle(Action::SearchSessionsWord);
@@ -5365,7 +5468,7 @@ mod tests {
         s.check_pending_hit(s.transcript.last_seq);
         s.try_pending_hit();
         assert_eq!(s.pending_hit, None);
-        assert_eq!((s.focus, s.body.item_of(s.body.cursor())), (Focus::Transcript, second), "그 메시지 블록");
+        assert_eq!((s.focus, s.body.item_of(s.body.cursor())), (WinName::TRANSCRIPT, second), "그 메시지 블록");
         assert_eq!(s.body.item_start(second), Some(s.body.cursor()), "블록 처음");
         assert!(s.last_search.is_none(), "찾는 글은 바꾸지 않는다");
     }
@@ -5379,7 +5482,7 @@ mod tests {
         for name in ["multiturn", "permission", "markdown", "plan", "question", "interrupt", "subagent"] {
             let s0 = normal_drawn(name);
             for i in 1..s0.transcript.items.len() {
-                let text = full_text(&s0.transcript.items[i], s0.body_width, &Cx::bare(CWD));
+                let text = full_text(&s0.transcript.items[i], s0.body_view().width, &Cx::bare(CWD));
                 let mut words: Vec<String> = text.split_whitespace().filter(|w| w.chars().count() >= 2 && w.chars().all(char::is_alphanumeric)).map(String::from).collect();
                 words.dedup();
                 for word in words.into_iter().take(3) {
@@ -5389,7 +5492,7 @@ mod tests {
                     assert_eq!(a.goto_hit(&hit), crate::jump::HitOutcome::Done, "{name} 블록 {i} {word}");
                     // 세션 안 / 쪽: 앞 블록을 다 펴고(접힌 곳도 찾으니까) 그 끝으로 가서 앞으로 찾는다
                     let mut b = normal_drawn(name);
-                    b.focus = Focus::Transcript;
+                    b.focus = WinName::TRANSCRIPT;
                     b.transcript.items[i - 1].open_full();
                     rebuild_body(&mut b);
                     let (_, prev_end) = b.body.item_range(i - 1).unwrap();
@@ -5495,7 +5598,7 @@ mod tests {
         // 거르기 줄이 없는 창의 터미널 커서는 커서 줄의 ❯ 자리 (아래 창이 정한 자리에 남지 않는다, porchr-ui#7 검토 R2)
         use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let k = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
-        s.focus = Focus::Input;
+        s.focus = WinName::INPUT;
         s.overlay_key(&k('j'));
         s.overlay_key(&k('ㅓ'));
         let mut t = Terminal::new(TestBackend::new(120, 30)).unwrap();
@@ -5576,7 +5679,7 @@ mod tests {
         assert_eq!(tree_width(&s, 100), 60, "화면 폭의 60%까지");
         s.handle(Action::TreeToggleWidth);
         assert_eq!(tree_width(&s, 160), s.tree.width, "다시 누르면 옵션 폭");
-        s.focus = Focus::Input;
+        s.focus = WinName::INPUT;
         s.handle(Action::TreeToggleWidth);
         assert!(!s.tree.wide, "트리 밖에서는 안 먹는다");
     }
@@ -5605,7 +5708,7 @@ mod tests {
         assert!(line_style.add_modifier.is_empty() || cur.add_modifier.contains(line_style.add_modifier), "{cur:?}");
         assert_eq!(cur.bg, line_style.bg.or(cur.bg));
         assert_ne!(cur, other, "다른 줄은 칠하지 않는다");
-        s.focus = Focus::Input;
+        s.focus = WinName::INPUT;
         let (cur, other) = paint(&mut s);
         assert_eq!(cur, other, "포커스가 없으면 칠하지 않는다");
         assert_ne!(hl(Hl::TreeCurrent).fg, hl(Hl::TreeFolder).fg, "지금 세션과 폴더는 다른 색");
@@ -5620,7 +5723,7 @@ mod tests {
         with_sessions(&mut s);
         // 넓으면 왼쪽에 붙는다: 화면 맨 위부터 맨 아래까지, 머리줄은 오른쪽 칸 안
         s.handle(Action::TreeToggle);
-        assert_eq!(s.focus, Focus::Tree);
+        assert_eq!(s.focus, WinName::TREE);
         assert!(s.spinning(), "트리에 도는 세션이 보이면 도는 아이콘 때문에 다시 그린다 (idle 세션이어도)");
         let scr = screen(&mut s, 120, 20);
         let lines: Vec<&str> = scr.lines().collect();
@@ -5663,7 +5766,7 @@ mod tests {
         assert!(scr.lines().next().unwrap().starts_with("┌ 세션 3개"), "{scr}");
         assert!(scr.lines().nth(1).unwrap().contains("│  ▾ /w (3)"), "{scr}");
         assert_eq!(s.handle(Action::WindowRight), None);
-        assert!(!s.tree.open && s.focus != Focus::Tree, "떠 있는 트리는 나가면 닫힌다");
+        assert!(!s.tree.open && s.focus != WinName::TREE, "떠 있는 트리는 나가면 닫힌다");
         assert!(!screen(&mut s, 80, 20).contains("세션 3개"));
     }
 
@@ -5953,7 +6056,7 @@ mod tests {
         s.transcript.items.push(Item::Tool(t));
         s.transcript.seqs.push(1);
         s.transcript.last_seq = 1;
-        s.focus = Focus::Transcript;
+        s.focus = WinName::TRANSCRIPT;
         s.selected = 0;
         // Enter·za: 접힘 → 앞 30줄 (숨은 입력 칸은 아직)
         s.handle(Action::BlockToggle);
@@ -6030,7 +6133,7 @@ mod tests {
         let mut s = tools_state();
         s.hide_tools = true;
         let _ = screen(&mut s, 80, 30);
-        s.focus = Focus::Transcript;
+        s.focus = WinName::TRANSCRIPT;
         s.selected = 0;
         s.handle(Action::BlockNext);
         assert_eq!(s.selected, 1, "자리 줄이 한 블록");
@@ -6060,7 +6163,7 @@ mod tests {
         s.hide_tools = true;
         s.vi_normal = true;
         let _ = screen(&mut s, 80, 30);
-        s.set_focus(Focus::Transcript);
+        s.set_focus(WinName::TRANSCRIPT);
         // 도는 명령(3)에서 { 는 자리 줄(1)로, 한 번 더면 사용자 글(0)로 (덮인 블록 2에서 멈추지 않는다)
         s.body.goto_item(3);
         s.handle(Action::BlockPrev);
@@ -6111,7 +6214,7 @@ mod tests {
         s.hide_tools = true;
         s.vi_normal = true;
         let _ = screen(&mut s, 80, 30);
-        s.set_focus(Focus::Transcript);
+        s.set_focus(WinName::TRANSCRIPT);
         s.body.goto_item(0);
         s.search_open(false, None);
         for c in "읽기 둘".chars() {
@@ -6164,7 +6267,7 @@ mod tests {
         assert!(scr.contains("· system/task_notification  This agent's report"), "작업 알림은 흐린 한 줄, 이름표는 원래 종류 그대로\n{scr}");
         assert!(!scr.contains("porchr가 claude에 더한 것"), "agent_launch는 화면에 두지 않는다\n{scr}");
         let agent = s.transcript.items.iter().position(|i| matches!(i, Item::Tool(t) if t.name.as_deref() == Some("Agent"))).unwrap();
-        s.focus = Focus::Transcript;
+        s.focus = WinName::TRANSCRIPT;
         s.selected = agent;
         // 30줄: 안쪽 것마다 한 줄
         s.handle(Action::BlockToggle);
@@ -6241,8 +6344,79 @@ mod tests {
         let mut s = UiState::new("s".into(), CWD.into(), None);
         s.transcript.suggestion = Some("x".into());
         s.vi_normal = true;
-        s.focus = Focus::Transcript;
+        s.focus = WinName::TRANSCRIPT;
         assert!(!s.completion_applies(Compl::AcceptGhost));
+    }
+
+    /// 창 이동은 화면 위 자리로 (로드맵 UP-2a1, layout.rs): 아주 낮은 화면에서 답 창이 0줄이어도 건너뛰지 않는다 (기하는 자르지 않는다).
+    /// 처음 그리는 좁은 화면에서도 트리는 떠 있는 창이다 (화면 폭을 배치 전에 안다: 붙은 트리 32칸이 30칸 화면 밖을 그리지 않게)
+    #[test]
+    fn window_moves_by_geometry_on_low_and_narrow_screens() {
+        use crate::keymap::Action;
+        for (w, h) in [(100u16, 8u16), (80, 7), (30, 6), (100, 36)] {
+            let mut s = state_with("permission", true);
+            s.focus = WinName::INPUT;
+            screen(&mut s, w, h);
+            assert_eq!(s.handle(Action::WindowUp), None, "{w}x{h}");
+            assert_eq!(s.focus, WinName::PERMISSION, "입력창 위는 답 창 ({w}x{h})");
+            assert_eq!(s.handle(Action::WindowUp), None);
+            assert_eq!(s.focus, WinName::TRANSCRIPT, "그 위는 대화 창");
+            assert!(matches!(s.handle(Action::WindowUp), Some(crate::state::Effect::TmuxPane('U'))), "가장자리면 tmux");
+        }
+        // 트리·보드가 열린 낮은 화면: 입력창 왼쪽은 트리, 오른쪽은 보드
+        for (w, h) in [(100u16, 8u16), (220, 8), (220, 50)] {
+            let mut s = state_with("permission", true);
+            s.open_tree();
+            s.set_board(porchr_proto::Board::default());
+            s.board_pane.open = true;
+            s.focus = WinName::INPUT;
+            screen(&mut s, w, h);
+            assert_eq!(s.handle(Action::WindowLeft), None, "{w}x{h}");
+            assert_eq!(s.focus, WinName::TREE, "{w}x{h}");
+            assert_eq!(s.handle(Action::WindowRight), None);
+            assert_eq!(s.focus, WinName::INPUT, "트리에서 오른쪽은 들어오기 전 창 ({w}x{h})");
+            assert_eq!(s.handle(Action::WindowRight), None);
+            assert_eq!(s.focus, WinName::BOARD, "{w}x{h}");
+        }
+        let mut s = state_with("multiturn", false);
+        s.handle(Action::TreeToggle);
+        let scr = screen(&mut s, 30, 6);
+        assert!(s.tree_floating() && s.tree_visible(), "{scr}");
+    }
+
+    /// 아주 낮고 좁은 화면에서도 버퍼 밖을 그리지 않는다 (로드맵 UP-2a1 검토 R1: 고정 크기·입력창 3줄이 화면보다 크면 자리를 화면 안으로 자른다)
+    #[test]
+    fn tiny_screens_do_not_draw_outside() {
+        for name in ["multiturn", "permission"] {
+            for footer in [false, true] {
+                for focus in [WinName::INPUT, WinName::TRANSCRIPT, WinName::PERMISSION] {
+                    for (w, h) in [(1u16, 1u16), (20, 2), (80, 3), (80, 4), (120, 5), (131, 6), (80, 7), (101, 8), (30, 1)] {
+                        let mut s = state_with(name, name == "permission");
+                        s.footer = footer;
+                        s.focus = if s.usable(focus) == focus { focus } else { WinName::INPUT };
+                        s.input.insert_str(&"줄\n".repeat(40));
+                        screen(&mut s, w, h);
+                        screen(&mut s, w, h);
+                        // 대화 칸이 0줄로 잘려도 글 폭은 가운데 칸 폭 (검토 N1)
+                        assert_eq!(s.body_view().width, (w as usize).saturating_sub(2).max(4), "{name} {w}x{h}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// 붙은 트리는 가운데 칸 40칸을 남긴다 (검토 R2: `porchr.opt.tree_width`가 61~80이고 화면이 100~119칸일 때)
+    #[test]
+    fn wide_tree_option_leaves_forty_columns() {
+        let mut s = state_with("multiturn", false);
+        s.tree.width = 80;
+        s.open_tree();
+        let scr = screen(&mut s, 100, 30);
+        let first = scr.lines().next().unwrap();
+        assert_eq!(first.find('┐').map(|i| str_width(&first[..i]) + 1), Some(60), "트리는 60칸\n{scr}");
+        assert_eq!(s.body_view().width, 40 - 2, "가운데 칸 40 (블록 여백 2)");
+        let _ = screen(&mut s, 119, 30);
+        assert_eq!(s.body_view().width, 40 - 2);
     }
 
     #[test]
@@ -6282,7 +6456,7 @@ mod tests {
         assert_eq!(s.transcript_pad_top, 1, "기본 1 (2026-11-14)");
         s.transcript_pad_top = 0;
         let base = screen(&mut s, w, h);
-        let base_h = s.body_height;
+        let base_h = s.body_view().height;
         let base: Vec<&str> = base.lines().collect();
         let notice_row = |ls: &[&str]| ls.iter().position(|l| l.contains("알림 자리 시험"));
         assert!(!mid(base[0]).trim().is_empty(), "여백 0: 대화 창 첫 줄이 화면 맨 위\n{}", base.join("\n"));
@@ -6291,7 +6465,7 @@ mod tests {
         let lines: Vec<&str> = scr.lines().collect();
         assert!(mid(lines[0]).trim().is_empty(), "여백 1: 가운데 칸 맨 위 줄은 빈 줄\n{scr}");
         assert_eq!(mid(lines[1]), mid(base[0]), "대화 창 첫 줄이 한 줄 내려온다\n{scr}");
-        assert_eq!(s.body_height, base_h - 1, "스크롤 계산(본문 높이)도 여백 뺀 높이");
+        assert_eq!(s.body_view().height, base_h - 1, "스크롤 계산(본문 높이)도 여백 뺀 높이");
         assert_eq!(cols(lines[0], 0, tw), cols(base[0], 0, tw), "트리는 위 끝까지 그대로\n{scr}");
         assert!(cols(lines[0], w as usize - bw, w as usize).starts_with("┌ 맥락 보드"), "보드도 위 끝까지\n{scr}");
         assert_eq!(lines[h as usize - 5..], base[h as usize - 5..], "입력창·머리줄·안내 줄은 그대로\n{scr}");
@@ -6299,21 +6473,21 @@ mod tests {
         // 범위 끝 3, 낮은 화면: 대화 창에 3줄은 남기고 여백을 줄인다
         s.transcript_pad_top = 3;
         screen(&mut s, w, h);
-        assert_eq!(s.body_height, base_h - 3);
+        assert_eq!(s.body_view().height, base_h - 3);
         s.transcript_pad_top = 0;
         screen(&mut s, w, 10);
-        let low_h = s.body_height;
+        let low_h = s.body_view().height;
         assert!((4..6).contains(&low_h), "낮은 화면의 여백 0 본문 높이 {low_h}");
         s.transcript_pad_top = 3;
         screen(&mut s, w, 10);
         // 대화 창 3줄과 에이전트 줄 자리 1줄을 늘 남긴다: 턴이 시작해 에이전트 줄이 생겨도 여백이 흔들리지 않는다 (검토 R5)
-        assert_eq!(s.body_height, 4, "여백은 대화 창 3줄 + 에이전트 줄 자리를 남길 만큼만");
+        assert_eq!(s.body_view().height, 4, "여백은 대화 창 3줄 + 에이전트 줄 자리를 남길 만큼만");
         s.transcript_pad_top = 0;
         screen(&mut s, w, 6);
-        let tiny_h = s.body_height;
+        let tiny_h = s.body_view().height;
         s.transcript_pad_top = 3;
         screen(&mut s, w, 6);
-        assert_eq!(s.body_height, tiny_h, "대화 창이 3줄도 안 되면 여백 없음");
+        assert_eq!(s.body_view().height, tiny_h, "대화 창이 3줄도 안 되면 여백 없음");
     }
 
     #[test]
@@ -6368,7 +6542,7 @@ mod tests {
         s.handle(Action::BoardPreview);
         let scr = screen(&mut s, 140, 24);
         assert!(scr.contains("▌ ❯ 암호가 뭐였지?"), "미리 보기 블록에 막대\n{scr}");
-        assert_eq!(s.focus, Focus::Board);
+        assert_eq!(s.focus, WinName::BOARD);
         // a: 더하기 창 (가운데 위쪽, 커서 칸)
         s.handle(Action::BoardAdd);
         s.board_edit.as_mut().unwrap().input.set_text("새 결정\n자세히 줄");
@@ -6426,18 +6600,18 @@ mod tests {
         s.handle(Action::BoardPreview);
         assert!(screen(&mut s, 140, 12).contains(&format!("▌ {first}")));
         s.handle(Action::WindowLeft);
-        assert_eq!(s.focus, Focus::Input);
+        assert_eq!(s.focus, WinName::INPUT);
         s.input.insert_str("보드를 보며 쓰는 중");
         let scr = screen(&mut s, 140, 12);
         assert!(scr.contains(&format!("▌ {first}")) && scr.contains("보드를 보며 쓰는 중"), "입력창으로 가도 미리 본 블록에 남는다\n{scr}");
         // 대화 창에 들어가면 그 블록으로 (미리 보기는 끝)
-        s.set_focus(Focus::Transcript);
+        s.set_focus(WinName::TRANSCRIPT);
         assert_eq!((s.selected, s.peek), (0, None));
         // Enter로 원래 메시지에 간 뒤 입력창으로 가도 그 자리를 지킨다
-        s.set_focus(Focus::Board);
+        s.set_focus(WinName::BOARD);
         s.handle(Action::BoardOpen);
         screen(&mut s, 140, 12);
-        s.set_focus(Focus::Input);
+        s.set_focus(WinName::INPUT);
         let scr = screen(&mut s, 140, 12);
         assert!(scr.contains(first) && !s.body_follow, "Enter 뒤 입력창으로 가도 화면이 맨 아래로 가지 않는다\n{scr}");
         // 보내면 다시 맨 아래 (새 답을 따라간다)

@@ -30,13 +30,14 @@
 #       에이전트 세션 이어받기·fork(로드맵 U-d2: Space fa 이어받기 창, 앞 대화 블록, 충돌 창 n·f·y, 친 id, Space bf·트리 c fork와 이어짐 줄·보드 P, 막힌 질문을 fork해서 보내기)
 #       세션 표시(porchr-ui#9·porchr#10·porchr-ui#7: 머리줄 권한 글리프·세션 id·색, 세션 정보·구독 사용량 창 j k q, 이어받기·fork 아이콘 ⤷ ⑂·세션 정보 출처 줄)
 #       대화 창 링크(porchr-ui#10: 링크 글·(주소)·맨 주소·표 안 링크 글의 OSC 8, 두 줄로 나뉜 링크는 한 id, 화면이 밀려도 그 칸에만, never)
-# 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build)
+# 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
-UI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
+UI_ROOT="${PORCHR_UI_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 CORE="$(cd "$UI_ROOT/../porchr" && pwd)"
 NVIM="$(cd "$UI_ROOT/../porchr-nvim" && pwd)"
 BIN="$CORE/target/debug/porchr"
-UI="$UI_ROOT/target/debug/porchr-ui"
+UI="${PORCHR_UI_BIN:-$UI_ROOT/target/debug/porchr-ui}"
 [ -x "$BIN" ] || { echo "코어 바이너리가 없다: $BIN (../porchr에서 cargo build)"; exit 1; }
 [ -x "$UI" ] || { echo "porchr-ui 바이너리가 없다: $UI (cargo build)"; exit 1; }
 # 임시 폴더 (코어 저장소의 tests/test_tmp.sh): 다 지나면 지우고(아래 cleanup) 실패하면 남긴다. 앞 회차가 SIGKILL로 끊겨(trap이 돌지

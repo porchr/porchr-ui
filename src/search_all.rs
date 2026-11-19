@@ -259,11 +259,11 @@ impl crate::state::UiState {
     /// `search.sessions_word`: 커서 낱말(visual이면 고른 글)로 세션 찾기 창을 연다. 대화 창(글자 커서)과 입력창에서.
     /// 고른 글에 빈칸이 있으면 `"…"`로 묶어 한 말로 찾는다. 낱말이 없으면 지난 말 그대로 연다
     pub(crate) fn search_all_word(&mut self) {
-        use crate::keymap::Focus;
+        use crate::keymap::WinName;
         // 고른 글 (블록이면 줄마다 블록 글, 로드맵 T-2c)
         let (text, cursor, picked) = match self.focus {
-            Focus::Transcript if self.body_cursor() && !self.body.is_empty() => (self.body.text(), self.body.cursor(), self.body.visual_text()),
-            Focus::Input => (self.input.text(), self.input.cursor(), self.input.visual_text()),
+            WinName::TRANSCRIPT if self.body_cursor() && !self.body.is_empty() => (self.body.text(), self.body.cursor(), self.body.visual_text()),
+            WinName::INPUT => (self.input.text(), self.input.cursor(), self.input.visual_text()),
             _ => ("", 0, None),
         };
         let picked = picked.or_else(|| crate::search::word_under(text, cursor).map(|(a, b, _)| text[a..b].to_string()));
@@ -291,7 +291,7 @@ impl crate::state::UiState {
             return;
         }
         // 구독한 때까지의 이벤트를 다 받고, 한 번은 그린 뒤에 (본문 버퍼의 폭을 알아야 글자 커서를 둔다)
-        if self.transcript.last_seq < self.pending_wait || self.body_width == 0 {
+        if self.transcript.last_seq < self.pending_wait || self.body_view().width == 0 {
             return;
         }
         match self.goto_hit(&hit) {

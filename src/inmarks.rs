@@ -257,7 +257,7 @@ impl InputMarks {
 
 use crate::edit::Motion;
 use crate::jump::BodyMark;
-use crate::keymap::{Action, Focus};
+use crate::keymap::{Action, WinName};
 use crate::state::UiState;
 
 /// 글 안의 글자 경계로
@@ -347,14 +347,14 @@ impl UiState {
     /// `Ctrl+o`(count < 0)·`Ctrl+i`(count > 0): 뛰기 목록 (입력창·대화 창 따로)
     pub(crate) fn jump_step(&mut self, count: isize) {
         match self.focus {
-            Focus::Input => {
+            WinName::INPUT => {
                 let here = self.input.cursor();
                 let t = self.input.text().to_string();
                 if let Some(p) = self.input_marks.jumps.step(count, here, |p| edit::line_of(&t, fit(&t, *p))) {
                     self.input.motion(Motion::Pos(p), None, self.vi_normal);
                 }
             }
-            Focus::Transcript if self.body_cursor() && !self.body.is_empty() => {
+            WinName::TRANSCRIPT if self.body_cursor() && !self.body.is_empty() => {
                 let here = self.mark_here();
                 let body = &self.body;
                 let line = |m: &BodyMark| edit::line_of(body.text(), body.pos_of((m.item, m.off)));
@@ -394,7 +394,7 @@ impl UiState {
 
     /// `g;`(count < 0)·`g,`(count > 0): 입력창의 바꾼 곳 목록
     pub(crate) fn change_step(&mut self, count: isize) {
-        if self.focus != Focus::Input {
+        if self.focus != WinName::INPUT {
             return;
         }
         match self.input_marks.change_step(count) {
@@ -408,8 +408,8 @@ impl UiState {
         let forward = matches!(a, Action::MarkNext | Action::MarkNextLine);
         let line = matches!(a, Action::MarkNextLine | Action::MarkPrevLine);
         let (t, cur, marks): (String, usize, Vec<usize>) = match self.focus {
-            Focus::Input => (self.input.text().to_string(), self.input.cursor(), self.input_marks.letters.values().map(|p| fit(self.input.text(), *p)).collect()),
-            Focus::Transcript if self.body_cursor() && !self.body.is_empty() => {
+            WinName::INPUT => (self.input.text().to_string(), self.input.cursor(), self.input_marks.letters.values().map(|p| fit(self.input.text(), *p)).collect()),
+            WinName::TRANSCRIPT if self.body_cursor() && !self.body.is_empty() => {
                 (self.body.text().to_string(), self.body.cursor(), self.marks.letters.values().map(|m| self.body.pos_of((m.item, m.off))).collect())
             }
             _ => return,
@@ -430,7 +430,7 @@ impl UiState {
         }
         let m = if line { Motion::LineFirst(edit::line_of(&t, pos)) } else { Motion::Pos(pos) };
         match self.focus {
-            Focus::Input => self.input.motion(m, None, self.vi_normal),
+            WinName::INPUT => self.input.motion(m, None, self.vi_normal),
             _ => {
                 self.body.motion(m, None);
                 self.sync_selected();

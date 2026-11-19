@@ -22,7 +22,7 @@
 //! - 동작(`completion.*`)이 할 일이 없으면(고른 줄 없이 accept 등) 키 처리기가 그 키를 원래대로 처리한다 (blink `fallback`)
 
 use crate::edit::{char_at, prev};
-use crate::keymap::Focus;
+use crate::keymap::WinName;
 use crate::model::Item as TItem;
 use crate::state::UiState;
 use porchr_proto::AvailableCommand;
@@ -570,7 +570,7 @@ impl UiState {
 
     /// 입력창에 포커스가 있고 다른 창(찾기 줄, 고르기 창, 목록, 확인 창)이나 visual이 없다
     fn input_free(&self) -> bool {
-        self.focus == Focus::Input
+        self.focus == WinName::INPUT
             && self.input_visible()
             && self.input.visual().is_none()
             && self.cmdline.is_none()
@@ -986,7 +986,7 @@ impl UiState {
     /// 입력창에 흐리게 보일 인자 힌트: `/이름 ` 뒤에 아직 아무것도 치지 않았을 때 (커서는 글 끝)
     pub fn command_hint(&self) -> Option<&str> {
         let text = self.input.text();
-        if self.focus != Focus::Input || self.input.cursor() != text.len() {
+        if self.focus != WinName::INPUT || self.input.cursor() != text.len() {
             return None;
         }
         let rest = text.strip_prefix('/')?;

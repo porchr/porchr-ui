@@ -7,7 +7,7 @@
 
 use crate::edit::{self, Cmd, Find, Motion, Operator};
 use crate::input::InsKey;
-use crate::keymap::Focus;
+use crate::keymap::WinName;
 use crate::state::{Effect, OpTarget, UiState};
 
 /// 되풀이할 바꾸기의 종류
@@ -205,7 +205,7 @@ impl UiState {
 
     /// `r` 뒤에 받은 글자 (visual이면 고른 글자 모두)
     pub fn replace_char(&mut self, c: char, count: Option<usize>) {
-        if self.focus != Focus::Input {
+        if self.focus != WinName::INPUT {
             return;
         }
         if self.input.visual().is_some() {
@@ -221,14 +221,14 @@ impl UiState {
 
     /// INSERT `Ctrl+v` 뒤에 받은 글자를 그대로 넣는다
     pub fn insert_literal(&mut self, c: char) {
-        if self.focus == Focus::Input {
+        if self.focus == WinName::INPUT {
             self.input.insert_char(c);
         }
     }
 
     /// INSERT `Ctrl+r` 뒤에 받은 레지스터 이름: `"`는 이름 없는 레지스터, `+` `*`는 시스템 클립보드 (없으면 레지스터)
     pub fn insert_register(&mut self, c: char) {
-        if self.focus != Focus::Input {
+        if self.focus != WinName::INPUT {
             return;
         }
         let text = match c {
