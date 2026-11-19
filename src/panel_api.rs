@@ -539,7 +539,10 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
                 x.cfg = cfg;
                 x.placed = None;
                 // 글을 주지 않은 글 받는 줄은 쓰던 글·커서를 그대로 둔다 (자리·머리만 바꿀 때, 답 창의 글 받는 칸, 로드맵 UP-6a)
-                let keep_text = opts.get::<Option<Table>>("prompt")?.map(|t| t.contains_key("text")).transpose()?.is_some_and(|has| !has);
+                let keep_text = match opts.get::<LuaValue>("prompt")? {
+                    LuaValue::Table(t) => !t.contains_key("text")?,
+                    _ => false,
+                };
                 if let Some(mut pr) = prompt {
                     if let (true, Some(new), Some(old)) = (keep_text, pr.as_mut(), x.prompt.as_ref()) {
                         new.input = old.input.clone();

@@ -834,10 +834,12 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
     if let (Some((mut prefix, _, _)), Some(pr), Some((lines, (crow, ccol), head, body))) = (prompt_view.clone(), prompt_rect, multi_view) {
         // 여러 줄: 감은 줄 중 커서 줄이 보이게 넘기고, 첫 글 줄 다음 줄들은 본문 꾸밈
         let pw: usize = prefix.iter().map(|sp| str_width(&sp.content)).sum();
+        // 감긴 다음 줄의 들여쓰기는 머리 조각 꾸밈 그대로 빈칸으로
+        let indent: Vec<Span<'static>> = prefix.iter().map(|sp| Span::styled(" ".repeat(str_width(&sp.content)), sp.style)).collect();
         let top = (crow + 1).saturating_sub(pr.height as usize);
         let mut plines: Vec<Line> = vec![];
         for (k, l) in lines.into_iter().enumerate().skip(top).take(pr.height as usize) {
-            let mut spans = if k == 0 { std::mem::take(&mut prefix) } else { vec![Span::raw(" ".repeat(pw))] };
+            let mut spans = if k == 0 { std::mem::take(&mut prefix) } else { indent.clone() };
             spans.push(Span::styled(clean(&l), if k >= head { body } else { Style::new() }));
             plines.push(Line::from(spans));
         }
