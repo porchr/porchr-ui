@@ -213,6 +213,8 @@ fn nvim_counts_arrows_folders_and_help() {
     assert!(t.st.list.is_none());
     // 트리에 있으면 트리 전용 키가 먼저 (바닥 안내)
     assert_eq!(t.h.hints(WinName::TREE).first().map(String::as_str), Some("j 아래"));
+    // <leader>e는 이 플러그인이 묶는다 (porchr-nvim은 트리 키를 묶지 않는다): 키맵 목록에 그 설명
+    assert!(t.st.keymap_rows.iter().any(|r| r.cells.iter().any(|c| c == "<leader>e") && r.cells.iter().any(|c| c == "세션 트리")), "{:?}", t.st.keymap_rows.iter().filter(|r| r.cells.iter().any(|c| c.contains("트리"))).collect::<Vec<_>>());
     // q로 닫으면 들어오기 전 창
     t.press("q");
     assert!(!t.open() && t.st.focus == WinName::INPUT, "q는 닫고 들어오기 전 창으로");

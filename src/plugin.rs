@@ -4923,7 +4923,7 @@ error('x')
         let find = |k: &str| wk.entries.iter().find(|e| e.key == k).map(|e| (e.label.clone(), e.group));
         assert_eq!(find("q"), Some(("나가기".into(), true)));
         assert_eq!(find("a"), Some(("에이전트".into(), true)));
-        assert_eq!(find("e"), Some(("세션 트리".into(), false)));
+        assert_eq!(find("e"), None, "세션 트리 키는 화면 묶음 porchr-code의 tree 플러그인이 묶는다 (code_tree_tests.rs)");
         assert_eq!(find(","), Some(("세션 고르기".into(), false)));
         assert!(h.deadline(&st).is_none(), "창이 뜬 뒤에는 시간 제한 없이 기다린다");
         press(&mut h, &mut st, "a");
