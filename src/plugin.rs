@@ -525,6 +525,7 @@ impl PluginHost {
             };
             let ncmds = cmds.borrow().len();
             panels.borrow_mut().begin_plugin(i);
+            crate::theme::plugin_begin(Some(i));
             let p = &s.entry;
             // Lua 오류 글의 자리는 "플러그인 폴더/파일:줄" (긴 경로는 Lua가 잘라 무엇인지 알 수 없었다). 알림은 오류의 첫 줄만 (stack traceback 없이)
             let short = match (p.parent().and_then(|d| d.file_name()), p.file_name()) {
@@ -560,6 +561,7 @@ impl PluginHost {
                         _ => porchr.set("opt", opt_saved).map_err(lua_err)?,
                     }
                     panels.borrow_mut().drop_owner(i);
+                    crate::theme::plugin_drop(i);
                     fails.push(LoadFail { index: i, error });
                 }
             }
@@ -569,6 +571,7 @@ impl PluginHost {
             r.replaced_agentline = None;
         }
         panels.borrow_mut().loading = None;
+        crate::theme::plugin_begin(None);
         let porchr: Table = lua.globals().get("porchr").map_err(lua_err)?;
         let opt: Table = porchr.get("opt").map_err(lua_err)?;
         let leader_raw: String = opt.get("leader").unwrap_or_else(|_| " ".into());
@@ -2234,6 +2237,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     porchr.set("commands", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_commands"))?)?;
     porchr.set("board", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_board"))?)?;
     crate::panel_api::install(lua, &porchr, panels, cmds)?;
+    crate::look_api::install(lua, &porchr)?;
     lua.globals().set("porchr", porchr)?;
     Ok(())
 }

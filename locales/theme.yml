@@ -6,15 +6,18 @@ theme.not_toml:
 theme.palette_not_color:
   en: "palette.%{key}: not a color"
   ko: "palette.%{key}: 색이 아니다"
-theme.unknown_hl:
-  en: "Unknown highlight group: %{name}"
-  ko: "모르는 이름표: %{name}"
+theme.bad_hl_name:
+  en: "Not a highlight group name (an uppercase letter, then letters and digits): %{name}"
+  ko: "이름표 이름이 아니다 (대문자 하나, 그다음 영문자·숫자): %{name}"
+theme.bad_desc:
+  en: "desc: a string, or { en = \"…\", ko = \"…\" }"
+  ko: "desc: 글 하나, 또는 { en = \"…\", ko = \"…\" }"
 theme.unknown_key:
   en: "Unknown key: %{key}"
   ko: "모르는 키: %{key}"
 theme.unknown_link:
-  en: "Links to an unknown highlight group: %{name}"
-  ko: "모르는 이름표를 따라간다: %{name}"
+  en: "link is not a highlight group name: %{name}"
+  ko: "link가 이름표 이름이 아니다: %{name}"
 theme.not_color:
   en: "Not a color: %{value}"
   ko: "색이 아니다: %{value}"

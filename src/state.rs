@@ -252,6 +252,8 @@ pub struct UiState {
     pub link_cells: Vec<((u16, u16), std::sync::Arc<crate::hyperlink::LinkKey>, ratatui::buffer::Cell)>,
     /// 그린 Markdown (블록 위치 → 글 길이, 폭, 줄). 글이 길어지거나 폭이 바뀌면 다시 그린다 (view.rs)
     pub md_cache: std::collections::HashMap<usize, (usize, usize, Vec<crate::wrap::ScreenRow>)>,
+    /// `md_cache`를 그린 때의 테마·이름표 판 (`theme::generation`, 바뀌면 비운다)
+    pub theme_gen: u64,
     /// 플러그인이 채운다: 모드 이름, 커서 모양, 바닥 줄 안내
     pub mode_label: Option<String>,
     pub cursor_shape: CursorShape,
@@ -385,6 +387,7 @@ impl UiState {
             gate_file: None,
             ask_settle: SETTLE,
             md_cache: Default::default(),
+            theme_gen: crate::theme::generation(),
             sessions: Sessions::default(),
             picker: None,
             tree_return: WinName::INPUT,
@@ -1204,11 +1207,12 @@ impl UiState {
             .entries
             .iter()
             .map(|e| {
-                let mut desc = match (e.theme.name.as_str(), e.theme.background.as_deref()) {
-                    (crate::theme::TERMINAL, _) => t!("state.theme_desc_terminal").into_owned(),
-                    (_, Some("dark")) => t!("state.theme_desc_dark").into_owned(),
-                    (_, Some("light")) => t!("state.theme_desc_light").into_owned(),
-                    (_, other) => other.unwrap_or("").to_string(),
+                // 테마 파일의 설명(`desc`), 없으면 바탕 밝기
+                let mut desc = match (e.theme.desc(), e.theme.background.as_deref()) {
+                    (Some(d), _) => d,
+                    (None, Some("dark")) => t!("state.theme_desc_dark").into_owned(),
+                    (None, Some("light")) => t!("state.theme_desc_light").into_owned(),
+                    (None, other) => other.unwrap_or("").to_string(),
                 };
                 if e.theme.name == now {
                     desc = t!("state.theme_desc_current", desc = desc).trim_start_matches(" · ").to_string();

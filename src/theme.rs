@@ -1,15 +1,17 @@
-//! 색 이름표와 테마 (묶음 E, ADR-0016, `ui-overhaul.md` 16장).
+//! 색 이름표와 테마 (묶음 E, ADR-0039: 엔진은 이름표 이름·link·색 없는 기본만 갖고, 색은 테마 플러그인이 정한다).
 //!
-//! - **이름표**(nvim highlight group 같은 것): 색을 쓰는 곳마다 이름이 있다 (`Hl`). 그리는 쪽은 `hl(Hl::Search)`로 지금 테마의 스타일을 받는다
-//! - **기본 이름표 13개**(`Normal` … `Yank`)가 바탕 색이고, **부품 이름표**는 기본값으로 기본 이름표를 따라간다 (nvim `link`).
-//!   테마 파일은 기본 이름표만 정해도 되고, 부품 이름표를 하나씩 바꿀 수도 있다
-//! - **`terminal` 테마**는 코드 안의 기본값이다. 터미널의 ANSI 16색을 써서 터미널 테마(Ghostty 등)를 따른다. 묶음 E 전과 같은 화면이다.
-//!   다만 Claude Code 터미널을 따라간 몇 이름표(진행 줄·턴 끝 줄·사용자 글, porchr#8·porchr-ui#8)는 Claude Code 어두운 테마의 256색 값이다
-//!   ([`TERMINAL_CLAUDE_CODE`]). 밝은 터미널이면 `catppuccin-latte`를 고른다. 테마 파일의 기본값은 이것이 아니라 아래 `link` 그대로다
+//! - **이름표**(nvim highlight group 같은 것): 색을 쓰는 곳마다 이름이 있다. 엔진이 쓰는 이름표는 `Hl`이고 그리는 쪽은 `hl(Hl::Search)`로
+//!   지금 스타일을 받는다. 플러그인은 새 이름표를 아무 이름으로나 정한다 (`porchr.hl.set`, `[A-Z][A-Za-z0-9]*`): 그리는 쪽은 [`hl_name`]
+//! - **엔진 기본값**: 기본 이름표 13개(`Normal` … `Yank`)는 색 없는 꾸밈(굵게·뒤집기·흐리게)이고, 부품 이름표는 기본 이름표를 따라간다
+//!   (nvim `link`). 테마가 없으면(플러그인이 없을 때, 고른 테마가 없을 때) 이것으로 그린다 (최소판)
+//! - **이름표마다 이긴 정의** (위가 이긴다): 플러그인이 정한 것(`porchr.hl.set`) > 테마 파일 > 엔진 기본값 > 플러그인 기본값
+//!   (`porchr.hl.set(name, { …, default = true })`: nvim `default`처럼 이미 정한 것이 있으면 건드리지 않는다. 부품 플러그인이 자기 이름표의
+//!   기본값을 놓아도 테마·사용자 것을 덮지 않는다). 그래서 사용자 `init.lua`의 `porchr.hl.set`은 테마를 바꿔도 남는다
 //! - **테마 파일(TOML)**:
 //!   ```toml
 //!   name = "catppuccin-mocha"   # 없으면 파일 이름
 //!   background = "dark"         # "dark" | "light" (고르기 창에 보인다)
+//!   desc = { en = "…", ko = "…" } # 선택: 고르기 창의 설명 (글 하나도 된다)
 //!   [palette]                   # 선택. [hl]에서 이름으로 쓴다
 //!   base = "#1e1e2e"
 //!   [hl]
@@ -19,18 +21,20 @@
 //!   AgentBusy = { link = "Warn", bold = false }  # 따라가면서 조금 바꾼다
 //!   ```
 //!   - 색: `#rrggbb`, ANSI 이름(`red`, `bright-red`, `dark-gray` …), 0~255, palette 이름, `none`(터미널 기본색)
-//!   - 꾸밈: `bold` `italic` `underline` `strikethrough` `reverse` (`false`면 따라간 이름표의 꾸밈을 뺀다)
-//!   - 적은 이름표는 기본값을 통째로 바꾼다 (nvim `nvim_set_hl`과 같다). 적지 않은 이름표는 기본값
-//!   - 모르는 이름표·색은 그 항목만 건너뛰고 알린다
+//!   - 꾸밈: `bold` `italic` `underline` `undercurl`(밑줄로 그린다) `strikethrough` `reverse` `dim`, 밑줄 색 `sp`
+//!     (`false`면 따라간 이름표의 꾸밈을 뺀다)
+//!   - 적은 이름표는 기본값을 통째로 바꾼다 (nvim `nvim_set_hl`과 같다). 적지 않은 이름표는 기본값. 부품 플러그인의 이름표도 적는다
+//!   - 이름표 이름이 아닌 것·모르는 색은 그 항목만 건너뛰고 알린다
 //!   - `Normal`에 바탕색(bg)이 있으면 화면 전체를 그 색으로 칠한다 (터미널이 어두워도 밝은 테마를 읽을 수 있게). 떠 있는 창은 `NormalFloat`
-//! - **찾는 곳** (이름이 같으면 뒤가 이긴다): 내장(`terminal`, `catppuccin-mocha`, `catppuccin-latte`) → 플러그인 폴더의 `themes/*.toml`
+//! - **찾는 곳** (이름이 같으면 뒤가 이긴다): 플러그인 폴더의 `themes/*.toml`(기본 테마 셋은 화면 묶음 porchr-code의 theme 플러그인)
 //!   → 사용자 `~/.config/porchr/themes/*.toml` (설정 파일 옆 폴더, 읽기만 한다. ADR-0008)
 //! - **투명 (`[ui] transparent = true`, 로드맵 U-c):** `Normal`의 바탕색을 칠하지 않는다 (catppuccin.nvim `transparent_background`와 같은 뜻).
 //!   `Normal`과 같은 바탕색을 가진 이름표(따라간 것)도 칠하지 않는다. 다른 바탕색(떠 있는 창 `NormalFloat`, 고른 줄, 찾기 칠하기)은 그대로.
 //!   창의 불투명도는 터미널이 정한다 (Ghostty `background-opacity`): 칠한 칸에는 터미널이 투명도를 주지 않아서, 칠하지 않아야 비친다
-//! - **고르는 순서:** `[ui] theme` > 플러그인 `porchr.opt.theme` > `terminal`. `theme.pick`(porchr-nvim `Space uC`)은 미리 보며 고르고,
-//!   고른 것은 이 porchr-ui가 꺼질 때까지만 간다 (porchr는 `~/.config`에 쓰지 않는다)
-//! - 지금 테마는 스레드마다 하나다 (그리기는 메인 스레드에서만 한다. 시험은 스레드마다 `terminal`로 시작한다)
+//! - **고르는 순서:** `[ui] theme` > 플러그인 `porchr.opt.theme`(porchr-code theme 플러그인이 `terminal`로 놓는다) > 테마 없음(색 없는 기본).
+//!   `theme.pick`(porchr-nvim `Space uC`)·`porchr.theme.set`은 미리 보며 고르고, 고른 것은 이 porchr-ui가 꺼질 때까지만 간다
+//!   (porchr는 `~/.config`에 쓰지 않는다)
+//! - 지금 테마와 플러그인 이름표는 스레드마다 하나다 (그리기는 메인 스레드에서만 한다)
 
 use ratatui::style::{Color, Modifier, Style};
 use serde::Deserialize;
@@ -89,33 +93,33 @@ macro_rules! groups {
 }
 
 groups! {
-    // ── 기본 이름표 (테마가 주로 정하는 바탕 색) ──
+    // ── 기본 이름표 (테마가 정하는 바탕 색. 엔진 기본값은 색 없는 꾸밈: 테마가 없을 때의 최소판, ADR-0039) ──
     /// 보통 글과 바탕. bg가 있으면 화면 전체를 칠한다
     Normal = Def::Style(s());
     /// 떠 있는 창(which-key, 고르기·목록, 알림, 확인)의 글과 바탕
     NormalFloat = link(Hl::Normal);
     /// 흐린 글: 안내, 개수, 구분점, 접힌 결과
-    Dim = Def::Style(fg(Color::DarkGray));
+    Dim = Def::Style(s().add_modifier(Modifier::DIM));
     /// 눈에 띄게: 포커스 테두리, 키 이름, 사용자 글
-    Accent = Def::Style(fg(Color::Cyan));
+    Accent = Def::Style(s().add_modifier(B));
     /// 답을 기다림: 답 대기, 커서 ❯, 답 창, 권한 요청·질문 블록
-    Attention = Def::Style(fg(Color::Magenta));
+    Attention = Def::Style(s().add_modifier(B));
     /// 잘 됨: 쉬는 세션, 끝난 도구, 허용, 더한 줄
-    Ok = Def::Style(fg(Color::Green));
+    Ok = Def::Style(s());
     /// 진행·주의: 도는 세션·도구, 알림, 인라인 코드
-    Warn = Def::Style(fg(Color::Yellow));
+    Warn = Def::Style(s());
     /// 실패·위험: 실패한 도구, 거절, 지운 줄, 연결 끊김
-    Error = Def::Style(fg(Color::Red));
+    Error = Def::Style(s().add_modifier(B));
     /// 묶음: 폴더, which-key 묶음, 고른 블록 막대
-    Info = Def::Style(fg(Color::Blue));
+    Info = Def::Style(s());
     /// visual로 고른 범위
     Visual = Def::Style(s().add_modifier(Modifier::REVERSED));
     /// 찾은 곳 (hlsearch)
-    Search = Def::Style(s().bg(Color::Yellow).fg(Color::Black));
+    Search = Def::Style(s().add_modifier(Modifier::REVERSED));
     /// 커서가 있는 찾은 곳
-    CurSearch = Def::Style(s().bg(Color::LightRed).fg(Color::Black));
+    CurSearch = Def::Style(s().add_modifier(Modifier::REVERSED.union(B)));
     /// 방금 복사한 곳 (잠깐)
-    Yank = Def::Style(s().bg(Color::Yellow).fg(Color::Black));
+    Yank = Def::Style(s().add_modifier(Modifier::REVERSED));
 
     // ── 머리줄 ──
     /// 머리줄의 보통 글과 ` | ` (로드맵 U-c). 기본은 보통 글을 따라간다 (터미널 팔레트의 고정 색이면 밝은 터미널에서 안 보인다, 검토 R1).
@@ -302,6 +306,21 @@ groups! {
     ComplHint = link(Hl::Dim);
 }
 
+/// 옮기는 동안의 내장 `terminal` 테마의 기본 이름표 (로드맵 UP-2b에서 porchr-code theme 플러그인의 `themes/terminal.toml`로 옮긴다):
+/// 묶음 E 전과 같은 ANSI 16색
+const TERMINAL_BASE: &[(Hl, Def)] = &[
+    (Hl::Dim, Def::Style(fg(Color::DarkGray))),
+    (Hl::Accent, Def::Style(fg(Color::Cyan))),
+    (Hl::Attention, Def::Style(fg(Color::Magenta))),
+    (Hl::Ok, Def::Style(fg(Color::Green))),
+    (Hl::Warn, Def::Style(fg(Color::Yellow))),
+    (Hl::Error, Def::Style(fg(Color::Red))),
+    (Hl::Info, Def::Style(fg(Color::Blue))),
+    (Hl::Search, Def::Style(s().bg(Color::Yellow).fg(Color::Black))),
+    (Hl::CurSearch, Def::Style(s().bg(Color::LightRed).fg(Color::Black))),
+    (Hl::Yank, Def::Style(s().bg(Color::Yellow).fg(Color::Black))),
+];
+
 /// `terminal` 테마에서만 기본값 대신 쓰는 값: Claude Code 2.1.326 터미널 어두운 테마의 256색 (porchr#8·porchr-ui#8).
 /// 진행 줄 글리프·상태 말 174, 괄호·키 안내 246, 턴 끝 줄 246, 사용자 글 바탕 237·`❯` 246·글 231.
 /// 머리줄 권한 모드는 2.1.327 모드 줄 색 (porchr-ui#9): auto 220, plan 73, acceptEdits 147, manual(default) 246 (bypass는 Claude Code의 211 대신 빨강 그대로)
@@ -330,41 +349,93 @@ impl Hl {
     }
 }
 
+/// 이름표 하나의 정의: 따라갈 이름표(`link`)와 그 위에 더할 꾸밈. `link`가 없으면 꾸밈이 곧 스타일.
+/// 테마 파일 `[hl]`의 한 줄과 플러그인 `porchr.hl.set`이 같은 모양이다
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HlDef {
+    pub link: Option<String>,
+    pub style: Style,
+}
+
+impl Def {
+    fn hl_def(self) -> HlDef {
+        match self {
+            Def::Style(s) => HlDef { link: None, style: s },
+            Def::Link(h, s) => HlDef { link: Some(h.name().to_string()), style: s },
+        }
+    }
+}
+
+/// 이름표 이름인가: `[A-Z][A-Za-z0-9]*` (nvim 이름표처럼. 엔진 이름표와 플러그인 이름표가 같은 이름 공간)
+pub fn valid_name(name: &str) -> bool {
+    let mut c = name.chars();
+    c.next().is_some_and(|f| f.is_ascii_uppercase()) && c.all(|x| x.is_ascii_alphanumeric())
+}
+
 /// 이름표 하나의 정의 (테마 파일의 `[hl]` 한 줄)
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Spec {
     fg: Option<String>,
     bg: Option<String>,
+    /// 밑줄 색 (nvim `sp`)
+    sp: Option<String>,
     link: Option<String>,
     bold: Option<bool>,
     italic: Option<bool>,
     underline: Option<bool>,
+    /// 물결 밑줄: 터미널 칸에는 밑줄로 그린다
+    undercurl: Option<bool>,
     strikethrough: Option<bool>,
     reverse: Option<bool>,
+    dim: Option<bool>,
 }
 
-/// 풀린 테마: 이름표마다 스타일
+/// 테마 설명 (고르기 창): 글 하나, 또는 언어마다 `{ en = "…", ko = "…" }`
+#[derive(Debug, Clone, PartialEq)]
+enum Desc {
+    One(String),
+    ByLang { en: String, ko: Option<String> },
+}
+
+/// 테마: 이름, 바탕 밝기, 설명과 테마 파일이 정한 이름표들. 적지 않은 이름표는 엔진 기본값(색 없는 꾸밈과 link)이나
+/// 플러그인이 놓은 기본값(`porchr.hl.set` `default = true`)
 #[derive(Debug, Clone)]
 pub struct Theme {
     pub name: String,
     /// "dark" | "light" (고르기 창에 보인다)
     pub background: Option<String>,
+    desc: Option<Desc>,
+    /// 테마 파일 `[hl]`이 정한 것 (이름, 정의)
+    defs: Vec<(String, HlDef)>,
+    /// 이 테마와 엔진 기본값만으로 푼 엔진 이름표 (플러그인 이름표 빼고. 고르기 창 미리 보기·시험)
     styles: Vec<Style>,
 }
 
 impl Theme {
-    /// 내장 `terminal` 테마 (ANSI 16색, 기본값 그대로)
-    pub fn terminal() -> Self {
-        let mut defs: Vec<Def> = Hl::ALL.iter().map(|h| h.default_def()).collect();
-        for (h, d) in TERMINAL_CLAUDE_CODE {
-            defs[*h as usize] = *d;
-        }
-        Self { name: TERMINAL.into(), background: None, styles: resolve(&defs, &mut vec![]) }
+    /// 테마가 없을 때 (플러그인이 없을 때, 고른 테마가 없을 때): 엔진 기본값 그대로, 색 없는 꾸밈 (ADR-0039)
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn empty() -> Self {
+        let mut t = Self { name: String::new(), background: None, desc: None, defs: vec![], styles: vec![] };
+        t.styles = resolve(&t, &HashMap::new(), &HashMap::new(), &mut vec![]).0;
+        t
     }
 
+    /// 이 테마의 엔진 이름표 스타일 (플러그인이 놓은 이름표는 보지 않는다. 그리는 쪽은 [`hl`])
+    #[cfg(test)]
     pub fn style(&self, h: Hl) -> Style {
         self.styles[h as usize]
+    }
+
+    /// 고르기 창의 설명 (지금 언어. 없으면 None)
+    pub fn desc(&self) -> Option<String> {
+        match self.desc.as_ref()? {
+            Desc::One(s) => Some(s.clone()),
+            Desc::ByLang { en, ko } => Some(match porchr_client::lang::current() {
+                porchr_client::lang::Lang::Ko => ko.clone().unwrap_or_else(|| en.clone()),
+                _ => en.clone(),
+            }),
+        }
     }
 
     /// 테마 파일을 읽는다. `name`은 파일에 `name`이 없을 때 쓴다. 알릴 것(건너뛴 항목)을 같이 낸다
@@ -374,6 +445,21 @@ impl Theme {
         let get_str = |k: &str| table.get(k).and_then(|v| v.as_str()).map(String::from);
         let name = get_str("name").unwrap_or_else(|| name.to_string());
         let background = get_str("background");
+        let desc = match table.get("desc") {
+            None => None,
+            Some(toml::Value::String(s)) => Some(Desc::One(s.clone())),
+            Some(toml::Value::Table(t)) => match t.get("en").and_then(|v| v.as_str()) {
+                Some(en) => Some(Desc::ByLang { en: en.to_string(), ko: t.get("ko").and_then(|v| v.as_str()).map(String::from) }),
+                None => {
+                    warns.push(t!("theme.bad_desc").into_owned());
+                    None
+                }
+            },
+            Some(_) => {
+                warns.push(t!("theme.bad_desc").into_owned());
+                None
+            }
+        };
         let mut palette: HashMap<String, Color> = HashMap::new();
         if let Some(p) = table.get("palette").and_then(|v| v.as_table()) {
             for (k, v) in p {
@@ -385,13 +471,14 @@ impl Theme {
                 }
             }
         }
-        let mut defs: Vec<Def> = Hl::ALL.iter().map(|h| h.default_def()).collect();
+        let mut defs: Vec<(String, HlDef)> = vec![];
         if let Some(hl) = table.get("hl").and_then(|v| v.as_table()) {
             for (k, v) in hl {
-                let Some(h) = Hl::from_name(k) else {
-                    warns.push(t!("theme.unknown_hl", name = k).into_owned());
+                // 이름표 이름이면 무엇이든 (플러그인 이름표도: 테마가 부품 플러그인의 색을 정한다)
+                if !valid_name(k) {
+                    warns.push(t!("theme.bad_hl_name", name = k).into_owned());
                     continue;
-                };
+                }
                 let spec = match Spec::deserialize(v.clone()) {
                     Ok(s) => s,
                     Err(e) => {
@@ -400,18 +487,19 @@ impl Theme {
                     }
                 };
                 match spec_def(&spec, &palette) {
-                    Ok(d) => defs[h as usize] = d,
+                    Ok(d) => defs.push((k.clone(), d)),
                     Err(e) => warns.push(format!("hl.{k}: {e}")),
                 }
             }
         }
         for k in table.keys() {
-            if !matches!(k.as_str(), "name" | "background" | "palette" | "hl") {
+            if !matches!(k.as_str(), "name" | "background" | "desc" | "palette" | "hl") {
                 warns.push(t!("theme.unknown_key", key = k).into_owned());
             }
         }
-        let styles = resolve(&defs, &mut warns);
-        Ok((Self { name, background, styles }, warns))
+        let mut t = Self { name, background, desc, defs, styles: vec![] };
+        t.styles = resolve(&t, &HashMap::new(), &HashMap::new(), &mut warns).0;
+        Ok((t, warns))
     }
 
     /// 화면 전체를 칠하나 (`Normal`에 바탕색이 있다)
@@ -423,7 +511,7 @@ impl Theme {
 
 pub const TERMINAL: &str = "terminal";
 
-fn spec_def(spec: &Spec, palette: &HashMap<String, Color>) -> Result<Def, String> {
+fn spec_def(spec: &Spec, palette: &HashMap<String, Color>) -> Result<HlDef, String> {
     let mut st = Style::new();
     if let Some(c) = &spec.fg {
         st = st.fg(parse_color(c, palette)?);
@@ -431,12 +519,17 @@ fn spec_def(spec: &Spec, palette: &HashMap<String, Color>) -> Result<Def, String
     if let Some(c) = &spec.bg {
         st = st.bg(parse_color(c, palette)?);
     }
+    if let Some(c) = &spec.sp {
+        st = st.underline_color(parse_color(c, palette)?);
+    }
     for (flag, m) in [
         (spec.bold, Modifier::BOLD),
         (spec.italic, Modifier::ITALIC),
         (spec.underline, Modifier::UNDERLINED),
+        (spec.undercurl, Modifier::UNDERLINED),
         (spec.strikethrough, Modifier::CROSSED_OUT),
         (spec.reverse, Modifier::REVERSED),
+        (spec.dim, Modifier::DIM),
     ] {
         match flag {
             Some(true) => st = st.add_modifier(m),
@@ -445,8 +538,9 @@ fn spec_def(spec: &Spec, palette: &HashMap<String, Color>) -> Result<Def, String
         }
     }
     match &spec.link {
-        Some(l) => Hl::from_name(l).map(|h| Def::Link(h, st)).ok_or_else(|| t!("theme.unknown_link", name = l).into_owned()),
-        None => Ok(Def::Style(st)),
+        Some(l) if valid_name(l) => Ok(HlDef { link: Some(l.clone()), style: st }),
+        Some(l) => Err(t!("theme.unknown_link", name = l).into_owned()),
+        None => Ok(HlDef { link: None, style: st }),
     }
 }
 
@@ -466,43 +560,202 @@ fn parse_color(c: &str, palette: &HashMap<String, Color>) -> Result<Color, Strin
     c.parse::<Color>().map_err(|_| t!("theme.not_color", value = c).into_owned())
 }
 
-/// link를 따라가 스타일로 푼다. 고리가 있으면 알리고 그 이름표는 꾸밈 없는 스타일
-fn resolve(defs: &[Def], warns: &mut Vec<String>) -> Vec<Style> {
-    fn go(i: usize, defs: &[Def], memo: &mut Vec<Option<Style>>, depth: usize, warns: &mut Vec<String>) -> Style {
-        if let Some(s) = memo[i] {
-            return s;
+/// 이름표마다 이긴 정의 (위가 이긴다): 플러그인이 정한 것(`porchr.hl.set`) > 테마 파일 > 엔진 기본값 > 플러그인 기본값
+/// (`default = true`: nvim `default`처럼 이미 정한 것이 있으면 건드리지 않는다)
+fn winners(theme: &Theme, set: &HashMap<String, HlDef>, defaults: &HashMap<String, HlDef>) -> HashMap<String, HlDef> {
+    let mut defs: HashMap<String, HlDef> = defaults.clone();
+    for h in Hl::ALL {
+        defs.insert(h.name().to_string(), h.default_def().hl_def());
+    }
+    for (k, d) in &theme.defs {
+        defs.insert(k.clone(), d.clone());
+    }
+    for (k, d) in set {
+        defs.insert(k.clone(), d.clone());
+    }
+    defs
+}
+
+/// link를 따라가 스타일로 푼다: (엔진 이름표 스타일, 엔진 밖 이름표 스타일). 따라갈 이름표가 없으면 꾸밈 없는 바탕에 더한다.
+/// 고리가 있으면 알리고 그 이름표는 꾸밈 없는 스타일
+fn resolve(theme: &Theme, set: &HashMap<String, HlDef>, defaults: &HashMap<String, HlDef>, warns: &mut Vec<String>) -> (Vec<Style>, HashMap<String, Style>) {
+    fn go(name: &str, defs: &HashMap<String, HlDef>, memo: &mut HashMap<String, Style>, depth: usize, warns: &mut Vec<String>) -> Style {
+        if let Some(s) = memo.get(name) {
+            return *s;
         }
-        let st = match defs[i] {
-            Def::Style(s) => s,
-            Def::Link(_, _) if depth > Hl::ALL.len() => {
-                warns.push(t!("theme.link_cycle", name = Hl::ALL[i].name()).into_owned());
+        let st = match defs.get(name) {
+            None => Style::new(),
+            Some(HlDef { link: None, style }) => *style,
+            Some(HlDef { link: Some(_), .. }) if depth > 64 => {
+                warns.push(t!("theme.link_cycle", name = name).into_owned());
                 Style::new()
             }
-            Def::Link(h, extra) => go(h as usize, defs, memo, depth + 1, warns).patch(extra),
+            Some(HlDef { link: Some(l), style }) => go(l, defs, memo, depth + 1, warns).patch(*style),
         };
-        memo[i] = Some(st);
+        memo.insert(name.to_string(), st);
         st
     }
-    let mut memo = vec![None; defs.len()];
-    (0..defs.len()).map(|i| go(i, defs, &mut memo, 0, warns)).collect()
+    let defs = winners(theme, set, defaults);
+    let mut memo = HashMap::new();
+    let engine = Hl::ALL.iter().map(|h| go(h.name(), &defs, &mut memo, 0, warns)).collect();
+    let mut names: Vec<&String> = defs.keys().filter(|k| Hl::from_name(k).is_none()).collect();
+    names.sort();
+    let extra = names.into_iter().map(|k| (k.clone(), go(k, &defs, &mut memo, 0, warns))).collect();
+    (engine, extra)
+}
+
+/// 플러그인이 놓은 이름표 (`porchr.hl.set`): 정한 것과 기본값(`default = true`). 읽는 동안 정한 플러그인을 적어 두고, 그 플러그인이
+/// 고장 나면 그것이 정한 것만 되돌린다 (덮은 앞 플러그인의 것은 되살린다, 2-17)
+#[derive(Default)]
+struct PluginHls {
+    set: HashMap<String, (HlDef, Option<usize>)>,
+    defaults: HashMap<String, (HlDef, Option<usize>)>,
+    /// 읽는 플러그인이 덮은 앞의 것: (기본값인가, 이름, 앞의 것)
+    replaced: Vec<(bool, String, Option<(HlDef, Option<usize>)>)>,
+    loading: Option<usize>,
+}
+
+/// 지금 그리는 이름표 스타일 (테마 + 플러그인 이름표를 푼 것). 테마·이름표가 바뀌면 다시 푼다
+struct Resolved {
+    theme: Arc<Theme>,
+    engine: Vec<Style>,
+    extra: HashMap<String, Style>,
 }
 
 thread_local! {
     static CURRENT: RefCell<Arc<Theme>> = RefCell::new(Arc::new(Theme::terminal()));
     static TRANSPARENT: Cell<bool> = const { Cell::new(false) };
+    static PLUGIN: RefCell<PluginHls> = RefCell::new(PluginHls::default());
+    static RESOLVED: RefCell<Option<std::rc::Rc<Resolved>>> = const { RefCell::new(None) };
+    /// 테마·이름표가 바뀔 때마다 하나씩 는다 (그린 Markdown 캐시를 비울 때를 안다)
+    static GENERATION: Cell<u64> = const { Cell::new(0) };
+}
+
+fn resolved() -> std::rc::Rc<Resolved> {
+    RESOLVED.with(|r| {
+        if let Some(x) = r.borrow().as_ref() {
+            return x.clone();
+        }
+        let theme = current();
+        let (engine, extra) = PLUGIN.with(|p| {
+            let p = p.borrow();
+            let set = p.set.iter().map(|(k, (d, _))| (k.clone(), d.clone())).collect();
+            let defaults = p.defaults.iter().map(|(k, (d, _))| (k.clone(), d.clone())).collect();
+            resolve(&theme, &set, &defaults, &mut vec![])
+        });
+        let x = std::rc::Rc::new(Resolved { theme, engine, extra });
+        *r.borrow_mut() = Some(x.clone());
+        x
+    })
+}
+
+fn changed() {
+    RESOLVED.with(|r| *r.borrow_mut() = None);
+    GENERATION.set(GENERATION.get() + 1);
+}
+
+/// 투명이면 `Normal`과 같은 바탕색은 터미널 기본 바탕으로
+fn see_through(st: Style, normal: Style) -> Style {
+    if TRANSPARENT.get() && st.bg.is_some() && st.bg == normal.bg {
+        st.bg(Color::Reset)
+    } else {
+        st
+    }
 }
 
 /// 지금 테마에서 이름표의 스타일. 투명이면 `Normal`과 같은 바탕색은 터미널 기본 바탕으로
 pub fn hl(h: Hl) -> Style {
-    CURRENT.with(|c| {
-        let t = c.borrow();
-        let st = t.style(h);
-        if TRANSPARENT.get() && st.bg.is_some() && st.bg == t.style(Hl::Normal).bg {
-            st.bg(Color::Reset)
+    let r = resolved();
+    see_through(r.engine[h as usize], r.engine[Hl::Normal as usize])
+}
+
+/// 이름으로 이름표 스타일 (플러그인 Lua 창의 조각, 플러그인 이름표도). 모르는 이름은 꾸밈 없이
+pub fn hl_name(name: &str) -> Style {
+    if let Some(h) = Hl::from_name(name) {
+        return hl(h);
+    }
+    let r = resolved();
+    see_through(r.extra.get(name).copied().unwrap_or_default(), r.engine[Hl::Normal as usize])
+}
+
+/// 이름표 이름 모두 (엔진 + 테마 파일 + 플러그인, 이름 순): `porchr.hl.list()`
+pub fn names() -> Vec<String> {
+    let r = resolved();
+    let mut v: Vec<String> = Hl::ALL.iter().map(|h| h.name().to_string()).chain(r.extra.keys().cloned()).collect();
+    v.sort();
+    v
+}
+
+/// 이름표의 이긴 정의와 푼 스타일 (`porchr.hl.get`). 모르는 이름이면 None
+pub fn lookup(name: &str) -> Option<(HlDef, Style)> {
+    let r = resolved();
+    let def = PLUGIN.with(|p| {
+        let p = p.borrow();
+        let set = p.set.iter().map(|(k, (d, _))| (k.clone(), d.clone())).collect();
+        let defaults = p.defaults.iter().map(|(k, (d, _))| (k.clone(), d.clone())).collect();
+        winners(&r.theme, &set, &defaults).remove(name)
+    })?;
+    Some((def, hl_name(name)))
+}
+
+/// 플러그인이 이름표를 정한다 (`porchr.hl.set`). `default`면 이미 정한 것이 없을 때만 (엔진·테마·앞 플러그인의 것을 덮지 않는다)
+pub fn plugin_set(name: &str, def: HlDef, default: bool) -> Result<(), String> {
+    if !valid_name(name) {
+        return Err(t!("theme.bad_hl_name", name = name).into_owned());
+    }
+    if def.link.as_deref().is_some_and(|l| !valid_name(l)) {
+        return Err(t!("theme.unknown_link", name = def.link.unwrap_or_default()).into_owned());
+    }
+    PLUGIN.with(|p| {
+        let mut p = p.borrow_mut();
+        let owner = p.loading;
+        let old = if default {
+            if p.defaults.contains_key(name) {
+                return;
+            }
+            p.defaults.insert(name.to_string(), (def, owner))
         } else {
-            st
+            p.set.insert(name.to_string(), (def, owner))
+        };
+        // 읽는 동안 앞 플러그인의 것을 덮으면 남겨 둔다 (이 플러그인이 고장 나면 되살린다)
+        if let Some(i) = owner {
+            if old.as_ref().is_none_or(|(_, o)| *o != Some(i)) && !p.replaced.iter().any(|(d, n, _)| *d == default && n == name) {
+                p.replaced.push((default, name.to_string(), old));
+            }
         }
-    })
+    });
+    changed();
+    Ok(())
+}
+
+/// 플러그인 하나를 읽기 시작한다 / 다 읽었다 (plugin.rs `load_each`)
+pub fn plugin_begin(i: Option<usize>) {
+    PLUGIN.with(|p| {
+        let mut p = p.borrow_mut();
+        p.loading = i;
+        p.replaced.clear();
+    });
+}
+
+/// 읽다가 고장 난 플러그인이 정한 이름표를 되돌린다
+pub fn plugin_drop(i: usize) {
+    PLUGIN.with(|p| {
+        let mut p = p.borrow_mut();
+        p.set.retain(|_, (_, o)| *o != Some(i));
+        p.defaults.retain(|_, (_, o)| *o != Some(i));
+        for (default, name, old) in std::mem::take(&mut p.replaced) {
+            if let Some(old) = old {
+                let m = if default { &mut p.defaults } else { &mut p.set };
+                m.insert(name, old);
+            }
+        }
+    });
+    changed();
+}
+
+/// 테마·이름표가 바뀐 횟수 (그린 Markdown 캐시를 비울 때)
+pub fn generation() -> u64 {
+    GENERATION.get()
 }
 
 /// `[ui] transparent` (켤 때 main.rs가 한 번). 테마를 바꿔도 그대로 간다
@@ -517,6 +770,25 @@ pub fn current() -> Arc<Theme> {
 /// 지금 테마를 바꾼다. 그린 Markdown 캐시는 부르는 쪽이 비운다 (`UiState::set_theme`)
 pub fn set_current(t: Arc<Theme>) {
     CURRENT.with(|c| *c.borrow_mut() = t);
+    changed();
+}
+
+/// 시험: 플러그인 이름표를 모두 지운다 (스레드마다 따로라 시험 하나 안에서만)
+#[cfg(test)]
+pub fn reset_plugin_hls() {
+    PLUGIN.with(|p| *p.borrow_mut() = PluginHls::default());
+    changed();
+}
+
+impl Theme {
+    /// 옮기는 동안의 내장 `terminal` 테마 (ANSI 16색 + Claude Code 256색 이름표)
+    pub fn terminal() -> Self {
+        let defs = TERMINAL_BASE.iter().chain(TERMINAL_CLAUDE_CODE).map(|(h, d)| (h.name().to_string(), d.hl_def())).collect();
+        let desc = Some(Desc::ByLang { en: "Follows the terminal colors (ANSI 16)".into(), ko: Some("터미널 색을 따른다 (ANSI 16색)".into()) });
+        let mut t = Self { name: TERMINAL.into(), background: None, desc, defs, styles: vec![] };
+        t.styles = resolve(&t, &HashMap::new(), &HashMap::new(), &mut vec![]).0;
+        t
+    }
 }
 
 /// 테마가 어디서 왔나
@@ -710,19 +982,24 @@ mod tests {
             x = "파랑"
             [hl]
             Nope = { fg = "red" }
+            lower = { fg = "red" }
             Warn = { fg = "nocolor" }
             Ok = { fg = "red", blink = true }
             Error = { link = "Nope" }
+            Dim = { link = "no-name" }
             Info = { link = "Accent" }
             Accent = { link = "Info" }
         "##;
         let (t, w) = Theme::parse("x", src).unwrap();
         assert_eq!(t.name, "고장");
         let all = w.join("\n");
-        for needle in ["palette.x", "모르는 이름표: Nope", "hl.Warn", "hl.Ok", "hl.Error", "모르는 키: colour", "고리"] {
+        for needle in ["palette.x", "이름표 이름이 아니다 (대문자 하나, 그다음 영문자·숫자): lower", "hl.Warn", "hl.Ok", "hl.Dim", "모르는 키: colour", "고리"] {
             assert!(all.contains(needle), "{needle}가 알림에 있어야 한다:\n{all}");
         }
-        assert_eq!(t.style(Hl::Warn).fg, Some(Color::Yellow), "잘못된 항목은 기본값");
+        // 엔진이 모르는 이름도 이름표 이름이면 받는다 (부품 플러그인의 이름표), 그것을 따라갈 수도 있다
+        assert!(!all.contains("Nope") && !all.contains("hl.Error"), "{all}");
+        assert_eq!(t.style(Hl::Error).fg, Some(Color::Red), "Error = link Nope(빨강)");
+        assert_eq!(t.style(Hl::Warn), Theme::empty().style(Hl::Warn), "잘못된 항목은 엔진 기본값");
         assert!(Theme::parse("x", "이건 = toml 이 아니다 [").is_err());
     }
 
@@ -762,6 +1039,23 @@ mod tests {
         assert_eq!(cat.get("catppuccin-mocha").unwrap().source, Source::User, "같은 이름의 내장 테마를 바꾼다");
         assert!(!cat.get("catppuccin-mocha").unwrap().theme.paints_background());
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn no_theme_is_the_colorless_engine_look() {
+        // 테마가 없으면 엔진 기본값: 색 없는 꾸밈 (최소판, ADR-0039)
+        let t = Theme::empty();
+        for h in Hl::ALL {
+            let st = t.style(*h);
+            let colors = [st.fg, st.bg].into_iter().flatten().filter(|c| *c != Color::Reset).count();
+            assert_eq!(colors, 0, "{h:?}: {st:?}");
+        }
+        assert!(t.style(Hl::Dim).add_modifier.contains(Modifier::DIM));
+        assert!(t.style(Hl::Visual).add_modifier.contains(Modifier::REVERSED));
+        assert!(t.style(Hl::Search).add_modifier.contains(Modifier::REVERSED));
+        assert!(t.style(Hl::Accent).add_modifier.contains(Modifier::BOLD));
+        assert_eq!(t.style(Hl::Thinking), Style::new().add_modifier(Modifier::DIM | Modifier::ITALIC), "부품 이름표는 기본 이름표를 따라간다");
+        assert!(t.desc().is_none() && t.name.is_empty());
     }
 
     #[test]

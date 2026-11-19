@@ -48,6 +48,11 @@ pub fn input_scrolloff(rows: usize) -> usize {
 /// 머리줄은 입력창 아래에 둔다 (ADR-0019). 입력창 + 머리줄은 화면 세로의 50%까지 자란다. 플러그인 상태줄은 없다 (ADR-0017)
 pub fn draw(f: &mut Frame, s: &mut UiState) {
     s.link_cells.clear();
+    // 테마·이름표가 바뀌었으면(테마 고르기, 플러그인 `porchr.hl.set`) 그린 Markdown을 다시 그린다
+    if s.theme_gen != crate::theme::generation() {
+        s.theme_gen = crate::theme::generation();
+        s.md_cache.clear();
+    }
     draw_frame(f, s);
     publish_links(f.buffer_mut(), s);
     compose_hangul(f.buffer_mut());
@@ -429,10 +434,10 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     s.wins.set_layout(full, &placed);
 }
 
-/// 이름표 이름 → 꾸밈 (창의 이름표 바꾸기 `winhl`을 먼저 본다). 모르는 이름은 꾸밈 없이 (플러그인 이름표 `porchr.hl.set`은 UP-2b)
+/// 이름표 이름 → 꾸밈 (창의 이름표 바꾸기 `winhl`을 먼저 본다). 엔진·테마·플러그인 이름표(`porchr.hl.set`), 모르는 이름은 꾸밈 없이
 fn hl_named(name: &str, winhl: &[(String, String)]) -> Style {
     let mapped = winhl.iter().find(|(a, _)| a == name).map(|(_, b)| b.as_str()).unwrap_or(name);
-    Hl::from_name(mapped).map(hl).unwrap_or_default()
+    crate::theme::hl_name(mapped)
 }
 
 /// 플러그인이 준 글의 제어 문자는 그리지 않는다 (탭은 빈칸): 모델이 쓴 제목·파일 이름의 escape가 터미널로 나가지 않게 (검토 R11)

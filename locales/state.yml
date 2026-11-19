@@ -12,9 +12,6 @@ state.theme_picked:
 state.theme_missing:
   en: "No theme named %{name} (pick one: theme.pick)"
   ko: "테마 %{name}이(가) 없다 (고르기: theme.pick)"
-state.theme_desc_terminal:
-  en: "Follows the terminal colors (ANSI 16)"
-  ko: "터미널 색을 따른다 (ANSI 16색)"
 state.theme_desc_dark:
   en: "Dark background"
   ko: "어두운 바탕"

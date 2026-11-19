@@ -13,7 +13,7 @@ fn rt(msg: impl Into<String>) -> mlua::Error {
     mlua::Error::RuntimeError(msg.into())
 }
 
-/// `{ fg, bg, bold, italic, underline, strikethrough, reverse, dim }` → 꾸밈. 모르는 칸은 보지 않고 넘긴다 (뒤 판에서 더할 수 있게)
+/// `{ fg, bg, sp, bold, italic, underline, undercurl, strikethrough, reverse, dim }` → 꾸밈 (물결 밑줄은 밑줄로). 모르는 칸은 보지 않고 넘긴다 (뒤 판에서 더할 수 있게)
 pub fn style_from(t: &Table) -> mlua::Result<Style> {
     let mut st = Style::new();
     for (key, set) in [("fg", true), ("bg", false)] {
@@ -22,10 +22,14 @@ pub fn style_from(t: &Table) -> mlua::Result<Style> {
             st = if set { st.fg(col) } else { st.bg(col) };
         }
     }
+    if let Some(c) = t.get::<Option<String>>("sp")? {
+        st = st.underline_color(crate::theme::color(&c).map_err(|e| rt(t!("panel.bad_color", key = "sp", error = e)))?);
+    }
     for (key, m) in [
         ("bold", Modifier::BOLD),
         ("italic", Modifier::ITALIC),
         ("underline", Modifier::UNDERLINED),
+        ("undercurl", Modifier::UNDERLINED),
         ("strikethrough", Modifier::CROSSED_OUT),
         ("reverse", Modifier::REVERSED),
         ("dim", Modifier::DIM),
