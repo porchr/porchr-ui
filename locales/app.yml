@@ -81,9 +81,6 @@ app.left_removed_failed:
 app.switch_failed:
   en: "Couldn't switch sessions: %{error}"
   ko: "세션을 바꾸지 못했다: %{error}"
-app.board_added:
-  en: "Board + %{section}: %{text}"
-  ko: "보드 + %{section}: %{text}"
 app.board_copied:
   en: "Copied %{n} items from the session before"
   ko: "앞 세션에서 %{n}개를 가져왔다"

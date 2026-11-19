@@ -29,7 +29,7 @@ P.win.open(panel, { name = "panel", border = "single", title = { { " 패널 " } 
 -- 지금 화면 그대로에 왼쪽 panel 칸을 더한 배치 (엔진의 내장 기본 배치와 같은 규칙)
 P.layout.set(function(screen)
   local o = P.opt
-  -- 보드는 트리 + 보드 + 대화 60칸이 안 들어가면 떠 있는 창 (세션 트리는 화면 묶음 porchr-code의 tree 플러그인 창)
+  -- 보드는 트리 + 보드 + 대화 60칸이 안 들어가면 떠 있는 창 (세션 트리·보드는 화면 묶음 porchr-code의 tree·board 플러그인 창, 옵션도 그 플러그인 것)
   local tree_width = o.tree_width or 32
   local tree_w = (P.win.get("tree") and screen.width >= 100) and tree_width or 0
   return { dir = "row",
@@ -50,7 +50,7 @@ P.layout.set(function(screen)
       },
       { win = "footer", size = 1 },
     },
-    { win = "board", size = o.board_width, min = 20, float_if = screen.width < tree_w + o.board_width + 60 },
+    { win = "board", size = o.board_width or 36, min = 20, float_if = screen.width < tree_w + (o.board_width or 36) + 60 },
   }
 end)
 

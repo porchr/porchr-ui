@@ -512,7 +512,7 @@ fn component_highlights_match_the_old_snapshot() {
     for line in snap.lines() {
         let mut f = line.splitn(3, '\t');
         let (theme, name, want) = (f.next().unwrap(), f.next().unwrap(), f.next().unwrap());
-        if crate::theme::Hl::from_name(name).is_some() {
+        if crate::theme::Hl::from_name(name).is_some() || !name.starts_with("Tree") {
             continue;
         }
         crate::theme::set_current(cat.get(theme).unwrap().theme.clone());

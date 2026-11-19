@@ -846,7 +846,9 @@ impl Transcript {
         (0..self.items.len()).filter(|&i| self.is_turn_start(i)).collect()
     }
 
-    /// 블록 i가 몇 번째 턴인가 (1부터, 그 블록까지 턴을 연 블록 수). 첫 턴 앞이면 0
+    /// 블록 i가 몇 번째 턴인가 (1부터, 그 블록까지 턴을 연 블록 수). 첫 턴 앞이면 0. 플러그인은 `porchr.transcript.turn_of(seq)`(턴을 여는
+    /// 블록의 seq로 센다)를 쓴다: 이것은 시험이 맞대는 데만
+    #[cfg(test)]
     pub fn turn_of(&self, i: usize) -> usize {
         (0..self.items.len().min(i + 1)).filter(|&j| self.is_turn_start(j)).count()
     }

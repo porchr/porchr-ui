@@ -127,6 +127,8 @@ pub enum Anchor {
     SW,
     SE,
     Center,
+    /// 가운데 위쪽: 가로는 가운데, 세로는 남는 칸의 1/3 (엔진의 고르기·확인·이름 창과 같은 자리, 로드맵 UP-4)
+    Upper,
 }
 
 /// 떠 있는 창의 자리 기준: 화면, 터미널 커서, 이름 붙은 창
@@ -233,20 +235,49 @@ pub struct Prompt {
     pub prefix: Vec<Chunk>,
     /// 창의 아래 줄이면 true (기본은 위 줄)
     pub bottom: bool,
-    /// Alt·Shift+Enter로 줄바꿈
+    /// Alt·Shift+Enter·Ctrl+J로 줄바꿈, ↑↓는 글 줄 사이. 글 칸 폭으로 감고 커서가 보이게 넘긴다 (로드맵 UP-4)
     pub multiline: bool,
+    /// 여러 줄이면 첫 글 줄 다음 줄들의 이름표 (보드 더하기 창의 자세히처럼 "첫 줄 = 제목, 다음 줄 = 본문", 로드맵 UP-4)
+    pub body_hl: Option<String>,
     pub on_change: Option<RegistryKey>,
     pub on_submit: Option<RegistryKey>,
 }
 
 impl Prompt {
-    /// 창 안에서 차지하는 줄 수 (여러 줄이면 글 줄 수, 창 높이의 반까지)
-    pub fn rows(&self, inner_h: u16) -> u16 {
+    /// 머리 조각의 폭
+    pub fn prefix_width(&self) -> usize {
+        self.prefix.iter().map(|c| crate::wrap::str_width(&c.text)).sum()
+    }
+
+    /// 여러 줄 글 받는 줄의 화면 줄과 커서 (화면 줄, 칸): 글 칸 폭 `width`에서 머리 폭을 뺀 폭으로 감는다 (입력창과 같은 감기)
+    pub fn layout(&self, width: usize) -> (Vec<String>, (usize, usize)) {
+        self.input.layout(width.saturating_sub(self.prefix_width()).max(2))
+    }
+
+    /// 첫 글 줄이 화면 몇 줄인가 (그 아래가 `body_hl`)
+    pub fn head_rows(&self, width: usize) -> usize {
+        let mut t = TextInput::default();
+        t.set_text(self.input.text().split('\n').next().unwrap_or(""));
+        t.layout(width.saturating_sub(self.prefix_width()).max(2)).0.len().max(1)
+    }
+
+    /// 원하는 줄 수: 한 줄이면 1, 여러 줄이면 감은 줄 수
+    pub fn want_rows(&self, width: usize) -> usize {
+        if self.multiline {
+            self.layout(width).0.len().max(1)
+        } else {
+            1
+        }
+    }
+
+    /// 창 안에서 차지하는 줄 수. 여러 줄이면 감은 줄 수, 창에 다른 줄이 있으면 창 높이의 반까지 (`alone`: 글 받는 줄만 있는 창이면
+    /// 창 높이까지)
+    pub fn rows(&self, inner_h: u16, inner_w: u16, alone: bool) -> u16 {
         if inner_h == 0 {
             return 0;
         }
-        let n = if self.multiline { self.input.text().split('\n').count() as u16 } else { 1 };
-        n.clamp(1, (inner_h / 2).max(1))
+        let cap = if alone { inner_h } else { (inner_h / 2).max(1) };
+        (self.want_rows(inner_w as usize).min(u16::MAX as usize) as u16).clamp(1, cap)
     }
 }
 
@@ -564,7 +595,7 @@ mod tests {
         p.set_lines(b, 0, -1, lines(&["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"])).unwrap();
         let id = p.win_open("side", b, WinCfg::default(), None).unwrap();
         assert!(p.win_open("side", b, WinCfg::default(), None).is_err(), "같은 이름");
-        assert!(p.win_open("board", b, WinCfg::default(), None).is_err(), "내장 창 이름");
+        assert!(p.win_open("input", b, WinCfg::default(), None).is_err(), "엔진 창 이름");
         assert!(p.win_open("", b, WinCfg::default(), None).is_err(), "이름 없음");
         assert!(p.win_open("x", 99, WinCfg::default(), None).is_err(), "없는 버퍼");
         let n = WinName::intern("side");

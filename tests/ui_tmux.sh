@@ -35,6 +35,7 @@
 #       버튼(로드맵 UP-2b: 마우스 기본 켬, 누르면 등록한 동작·Lua 함수, 이름표 default, porchr.system, porchr.style), 타이머(1초마다 바뀌는 패널)
 #       화면 묶음(로드맵 UP-2b: 테마는 porchr-code theme 플러그인, --no-plugins면 테마도 없다, 실행 파일 옆 share의 묶음)
 #       세션 트리는 화면 플러그인(로드맵 UP-3: 내장 Ctrl+T도 등록한 tree.toggle, 트리 플러그인을 끄면 알리기만), 세션 500개 트리(키 반응 시간)
+#       맥락 보드는 화면 플러그인(로드맵 UP-4: 내장 Ctrl+P도 등록한 board.toggle, 보드 플러그인을 끄면 알리기만, 찾기의 보드 항목), 보드 항목 300개(키 반응 시간)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -2617,6 +2618,72 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 export PORCHR_SOCKET="$TMP/core.sock" PORCHR_STATE_DIR="$STATE_BEFORE_MANY"
 pass "세션 500개 트리: 열기·j 40번·G·gg·H가 시간 안에"
+
+# --- 맥락 보드는 화면 플러그인 (로드맵 UP-4, ADR-0039): 보드 창은 화면 묶음 porchr-code의 board 플러그인이 그린다. 내장 키맵(--no-keymap)의
+#     Ctrl+P도 누를 때 플러그인이 등록한 board.toggle을 찾는다(뒤에 읽는 init.lua가 덮으면 그것), 보드 플러그인을 끄면([ui] disable)·
+#     --no-plugins면 알리기만. 세션 찾기에서 고른 원래 메시지 없는 보드 항목도 보드 플러그인이 연다 ---
+SBP="$("$BIN" new --cwd "$SANDBOX")"
+printf '## 할 일\n\n- [ ] 보드 플러그인이 여는 항목\n' > "$("$BIN" board "$SBP" --path)"
+# 코어를 다시 띄우면 색인에 든다 (세션 찾기 장면과 같다)
+"$BIN" stop > /dev/null
+for _ in $(seq 1 50); do grep -q "플러그인이 여는" <<<"$("$BIN" search "플러그인이 여는" 2>/dev/null)" && break; sleep 0.1; done
+printf 'porchr.action.register("board.toggle", function() porchr.notify("init.lua의 보드 동작") end)\n' > "$TMP/init.lua"
+ui "$SBP" --no-keymap
+keys C-p; wait_for "init.lua의 보드 동작" || fail "내장 키맵의 Ctrl+P도 누를 때 등록한 동작을 찾는다 (뒤에 읽은 init.lua가 이긴다)"
+has "┌ 맥락 보드" && fail "덮은 동작만 돈다 (보드는 열리지 않는다)"
+keys C-q; wait_for "\[ui 끝남\]"
+rm "$TMP/init.lua"
+printf "$KO"'[ui]\ndisable = ["porchr-code.board"]\n' > "$PORCHR_CONFIG"
+ui "$SBP" --no-keymap
+keys C-p; wait_for "기본 화면 플러그인" || fail "보드 플러그인을 끄면 Ctrl+P는 알리기만 (기본 화면 플러그인이 맡는 동작)"
+has "┌ 맥락 보드" && fail "보드 플러그인이 없으면 보드도 없다"
+keys C-q; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+ui "$SBP" --no-plugins
+keys C-p; wait_for "기본 화면 플러그인" || fail "--no-plugins(최소판)에서도 Ctrl+P는 알리기만"
+has "┌ 맥락 보드" && fail "최소판에는 보드가 없다"
+keys C-q; wait_for "\[ui 끝남\]"
+# 세션 찾기의 보드 항목(원래 메시지 없음): 보드 플러그인이 보드를 열고 그 항목에 커서
+ui "$SBP" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+keys Space; text "sg"; keys C-c; text "플러그인이 여는"; wait_for "보드 *보드 플러그인이 여는 항목" || fail "세션 찾기에 보드 항목"
+keys Enter; wait_for "│❯ ○ 보드 플러그인이 여는 항목" || fail "원래 메시지가 없는 보드 항목은 보드 창(플러그인)의 그 항목에 커서"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+pass "맥락 보드는 화면 플러그인: 내장 Ctrl+P도 등록한 board.toggle(init.lua가 덮으면 그것), 보드 플러그인을 끄거나 --no-plugins면 알리기만, 찾기의 보드 항목"
+
+# --- 보드 항목 300개 (로드맵 UP-4): 보드를 Lua로 옮겨도 항목이 많을 때 키 반응이 비슷하다. board.md에 칸마다 항목(자세히가 있는 것·끝난 것도)을
+#     쓰고 porchr-nvim으로 보드를 열어 j 40번 + gg, G + gg, za 두 번을 시간 안에 (걸린 시간을 찍는다) ---
+SBM="$("$BIN" new --cwd "$SANDBOX")"
+python3 -I -c '
+import sys
+out = []
+for title, check in (("결정", ""), ("정할 것", "[ ] "), ("할 일", "[ ] "), ("메모", "")):
+    out.append("## " + title + "\n")
+    for n in range(75):
+        c = "[x] " if check and n % 5 == 0 else check
+        out.append("- " + c + title + " 항목 " + str(n) + " 조금 긴 글이라 보드 폭에서 한 번 감긴다\n")
+        if n % 3 == 0:
+            out.append("  자세히 " + str(n) + "\n")
+    out.append("\n")
+open(sys.argv[1], "w").write("\n".join(out))
+' "$("$BIN" board "$SBM" --path)"
+ui "$SBM" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
+t0="$(ms)"; keys Space; text "mm"; wait_for "┌ 맥락 보드 300 " || fail "보드 항목 300개"
+t_open=$(( $(ms) - t0 ))
+t0="$(ms)"; text "jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj"; text "gg"; wait_for "│❯▾ 결정 75" || fail "j 40번 뒤 gg로 맨 위 칸 제목"
+t_move=$(( $(ms) - t0 ))
+t0="$(ms)"; text "G"; wait_for "│❯ · 메모 항목 74" || fail "G로 맨 아래 항목"
+text "gg"; wait_for "│❯▾ 결정 75" || fail "gg로 다시 맨 위"
+t_jump=$(( $(ms) - t0 ))
+t0="$(ms)"; text "za"; wait_for "│❯▸ 결정 75" || fail "za로 칸 접기"
+text "za"; wait_for "│❯▾ 결정 75" || fail "za로 다시 펴기"
+t_fold=$(( $(ms) - t0 ))
+echo "      보드 항목 300개: 열기 ${t_open}ms, j 40번 + gg ${t_move}ms, G + gg ${t_jump}ms, za 두 번 ${t_fold}ms"
+[ "$t_move" -lt 4000 ] && [ "$t_jump" -lt 3000 ] && [ "$t_fold" -lt 3000 ] && [ "$t_open" -lt 3000 ] || fail "보드 항목 300개에서 보드 키가 느리다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+pass "보드 항목 300개: 열기·j 40번·G·gg·za가 시간 안에"
 
 UI_TMUX_PASSED=1
 echo "PASS"

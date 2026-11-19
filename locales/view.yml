@@ -32,39 +32,6 @@ view.setup_title:
   en: " First run · Permission mode "
   ko: " 처음 실행 · 권한 모드 "
 # 맥락 보드 창, 보드 더하기·고치기 창, 확인 창
-view.board_loading:
-  en: "Loading the board…"
-  ko: "보드를 읽는 중…"
-view.board_title:
-  en: " Context board "
-  ko: " 맥락 보드 "
-view.board_add_key:
-  en: " · %{key} add"
-  ko: " · %{key} 더하기"
-view.board_empty:
-  en: "Empty. Claude writes decisions, open questions and to dos here%{add}"
-  ko: "비어 있다. Claude가 결정·정할 것·할 일을 적는다%{add}"
-view.board_title_count:
-  en: " Context board %{n} "
-  ko: " 맥락 보드 %{n} "
-view.board_edit_add:
-  en: " Board + %{section} "
-  ko: " 보드 + %{section} "
-view.board_edit_edit:
-  en: " Edit board %{id} · %{section} "
-  ko: " 보드 %{id} 고치기 · %{section} "
-view.board_edit_section_add:
-  en: " Add section (this session) "
-  ko: " 칸 더하기 (이 세션) "
-view.board_edit_section_edit:
-  en: " Edit section %{name} "
-  ko: " 칸 %{name} 고치기 "
-view.board_edit_hint_section:
-  en: " Enter save · Alt+Enter description · Esc cancel "
-  ko: " Enter 저장 · Alt+Enter 설명 · Esc 그만 "
-view.board_edit_hint:
-  en: " Enter save · Tab section · Alt+Enter detail · Esc cancel "
-  ko: " Enter 저장 · Tab 칸 · Alt+Enter 자세히 · Esc 그만 "
 view.confirm_hint:
   en: "y·Enter delete · n·Esc cancel"
   ko: "y·Enter 지우기 · n·Esc 그만두기"

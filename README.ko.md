@@ -46,7 +46,7 @@ porchr ui [SESSION] [OPTIONS]
 
 ## 화면
 
-왼쪽부터 세션 트리, 가운데 열, 맥락 보드 (배치와 세션 트리는 porchr-code의 `layout`·`tree` 플러그인). 트리와 보드는 화면 위 끝부터 아래 끝까지이고 처음에는 닫혀 있다 (`porchr.opt.tree_open = true`·`porchr.opt.board_open = true`면 띄울 때 열어 둔다. 그리로 가지는 않는다). 가운데 열은 위에서부터 대화 창(맨 아래 줄이 에이전트 줄) → 답 창(답을 기다리는 것이 있을 때만) → 입력창 → 백그라운드 작업 줄(작업이 돌 때만) → 도는 sub 줄(지금 main의 sub가 돌 때만) → 머리줄 → 바닥 안내 줄(플러그인이 끄지 않았을 때. porchr-nvim은 끈다).
+왼쪽부터 세션 트리, 가운데 열, 맥락 보드 (배치·세션 트리·맥락 보드는 porchr-code의 `layout`·`tree`·`board` 플러그인). 트리와 보드는 화면 위 끝부터 아래 끝까지이고 처음에는 닫혀 있다 (`porchr.opt.tree_open = true`·`porchr.opt.board_open = true`면 띄울 때 열어 둔다. 그리로 가지는 않는다). 가운데 열은 위에서부터 대화 창(맨 아래 줄이 에이전트 줄) → 답 창(답을 기다리는 것이 있을 때만) → 입력창 → 백그라운드 작업 줄(작업이 돌 때만) → 도는 sub 줄(지금 main의 sub가 돌 때만) → 머리줄 → 바닥 안내 줄(플러그인이 끄지 않았을 때. porchr-nvim은 끈다).
 
 - **머리줄:** 왼쪽은 에이전트 값을 Claude Code 상태줄 모양으로 `[Opus 5.5] | porchr-ui | main* | ctx 34% | ses 5% (4h32m) | wk 7% (4d23h) | eff high` (모델 표시 이름 · 세션 폴더 이름 · git 브랜치(고친 것이 있으면 `*`) · 문맥 · 5시간 창 · 7일 창 · effort), 오른쪽은 porchr 것으로 `⏵⏵ acceptEdits · 3f2a9c1b · idle · <main 앞 8글자>의 sub · ② 분석 · ⑂ 세션 이름` (권한 모드 · 세션 id 8자 · 상태 · sub면 그 main · 흐름의 단계 · 세션 이름은 남는 칸만큼). 권한 모드는 Claude Code 터미널 모드 줄의 글리프와 모드 이름이다: `⏵⏵ auto`·`⏸ plan`·`⏵⏵ acceptEdits`·`⏵⏵ bypass`·`⏸ manual`, 그 밖은 `⏵ <받은 값>` (`manual`은 Claude Code가 안에서 `default`라고 부르는 모드다. 알림·세션 정보 창도 `manual`, 기록은 `default` 그대로) (글리프는 아이콘 세트와 상관없이 같다. 색 이름표 `PermissionAuto`·`PermissionPlan`·`PermissionAcceptEdits`·`PermissionDefault`·`PermissionDanger`, terminal 테마는 Claude Code 모드 줄 색이고 bypass만 빨강 그대로). 모드를 아직 모르면(claude를 띄우기 전, 그 CLI 설정을 따를 때) 글리프 없이 id부터. 세션 id는 늘 흐리게 보이고, 이름이 없으면 이름 칸은 빈다. 이름 앞의 `⑂`·`⤷`는 출처 (아래 "에이전트 세션 이어받기·fork"). 연결 끊김·프로토콜 차이·찾은 결과는 오른쪽 앞에. 폭이 모자라면 폴더 → 브랜치 → effort → 한도의 남은 시간 괄호 → sub·흐름 → 한도 차례로 빼고, 이름은 30칸에서 8칸까지 줄다가 권한·id·상태를 빼야 할 만큼 좁으면 이름을 먼저 뺀다 (그 뒤 권한까지 빠져 칸이 남으면 세션 id·상태가 보이는 동안은 이름이 그 칸을 쓴다). 세션 id 전체·로그인은 세션 정보 창(`session.info`). `/` 찾기 줄이 이 자리에 열린다. 입력창과 머리줄은 화면 세로의 반까지 쓰고, 입력창은 커서 위아래에 4줄을 남기고 스크롤한다
   - 값은 에이전트가 알려 준 것만: 모델 표시 이름은 Claude Code가 `initialize` 답으로 준 이름, 문맥은 `usage_update`, effort는 `get_settings`의 `applied.effort`. 모르는 칸은 빠진다
@@ -54,7 +54,7 @@ porchr ui [SESSION] [OPTIONS]
   - **브랜치:** porchr-ui가 세션 폴더에서 `git --no-optional-locks`로 읽기만 한다 (에이전트 CLI는 브랜치를 알리지 않는다). 켤 때·세션을 바꿀 때·지금 세션의 턴이 끝날 때·1분마다. git 저장소가 아니면 칸이 없다
 - **에이전트 줄(진행 줄):** 대화 창의 맨 아래 한 줄. 본문과 사이에 빈 줄 하나를 두고(대화 창이 아주 낮으면 빼고), 자리가 있으면 아래 창과 사이도 한 줄 띄운다. Claude Code 터미널의 진행 줄 모양이고 **설정 `lang`과 상관없이 영어 하나다** ([ADR-0028] 2026-11-18 추가): 턴 중이면 `✻ Thinking… (12s · ↓ 1.2k tokens) · (도는 도구) · <leader>ac to stop`(상태 말은 `Thinking`·`Writing`·`Running a tool`이고 Claude Code의 동사 목록은 옮기지 않는다. 토큰은 코어가 알린 이번 턴의 응답 길이 `turnChars` ÷ 4로 Claude Code가 세는 것과 같고, 0.5초마다쯤 늘어난다), 답 대기면 `◆ Waiting for permission (1)`, 그리고 다른 세션 답 대기 `1 other session waiting · Ctrl+G to go`, MCP 연결 중 `Connecting MCP servers (1)`(턴 동안만. 턴이 끝난 뒤의 값은 낡았다). 도는 도구의 제목은 에이전트가 보낸 그대로다. idle이면 숨는다. 보이는 키는 지금 키맵에서 찾는다. 경과 시간은 코어 이벤트 시각으로 재서 다시 붙어도 맞다. 플러그인이 `porchr.agentline(fn)`으로 문구를 바꾼다 (그 글은 플러그인의 것). 입력창이 숨었을 때는 모드가 이 줄 맨 앞에 보인다. 색은 이름표 `AgentVerb`(글리프·상태 말)·`AgentDetail`(괄호·도구·키 안내)·`AgentWaiting`
 - **입력창:** `[ui] input = "show" | "hide"`, `porchr ui --input hide`, 동작 `input.toggle`(켜면 입력창으로)·`input.open`(열고 글을 받는 첫 모드로). 답 창이 떠 있는 동안은 입력창에 있지 않으면 입력창이 숨는다
-- **곁 창:** 세션 트리는 32칸(`porchr.opt.tree_width`, porchr-code tree 플러그인의 옵션)이고 화면이 100칸보다 좁으면 왼쪽에 떠 있는 창으로 뜬다. 맥락 보드는 36칸(`porchr.opt.board_width`)이고 트리 + 보드 + 대화 60칸이 안 들어가면 오른쪽에 떠 있는 창으로 뜬다. 떠 있는 창은 나가면 닫힌다
+- **곁 창:** 세션 트리는 32칸(`porchr.opt.tree_width`, porchr-code tree 플러그인의 옵션)이고 화면이 100칸보다 좁으면 왼쪽에 떠 있는 창으로 뜬다. 맥락 보드는 36칸(`porchr.opt.board_width`, porchr-code board 플러그인의 옵션)이고 트리 + 보드 + 대화 60칸이 안 들어가면 오른쪽에 떠 있는 창으로 뜬다. 떠 있는 창은 나가면 닫힌다
 - **위 여백:** `porchr.opt.transcript_padding_top`(기본 `1`, 0~3, `0`이면 없음)만큼 대화 창 위에만 빈 줄을 둔다. 트리·보드는 그대로 화면 위 끝까지. 대화 창이 3줄보다 낮아지면 여백을 줄인다. 대화 칸 오른쪽 위 알림 창도 같이 내려온다
 - **창 이동:** 동작 `window.left/down/up/right`. 위에서부터 대화 창 → 답 창 → 입력창. `window.left`는 열린 트리로, `window.right`는 열린 보드로 가고, 거기서 나오면 들어오기 전 창으로 돌아간다. 가장자리에서 더 가면 `tmux select-pane -L/-D/-U/-R` (tmux 안일 때만, vim-tmux-navigator와 같다). 플러그인은 normal 계열 모드에만 묶는다 (INSERT의 Ctrl+h는 지우기). vim-tmux-navigator식 설정은 "tmux에서"
 - porchr-ui 하나는 한 번에 세션 하나를 보인다. 여럿을 같이 보려면 porchr-ui를 여럿 띄운다 (tmux 패인 등)
@@ -91,7 +91,7 @@ porchr ui [SESSION] [OPTIONS]
 | 맥락 보드 | ↑ ↓ / Home End / PgUp PgDn | 이동 / 처음·끝 / 반 화면 |
 | | Enter / Del / Esc | 원래 메시지로 / 지우기 / 입력창으로 |
 
-답 창, 세션 찾기 창, 폴더 고르기 창, 이어받기 창, 처음 실행 창, 보드 더하기·고치기 창, 이름 바꾸기 창, 확인 창, 목록 창은 자기 키를 먼저 받는다 (각 절). 트리의 여러 개 고르기와 보드 더하기·고치기는 플러그인 키맵으로 한다.
+답 창, 세션 찾기 창, 폴더 고르기 창, 이어받기 창, 처음 실행 창, 이름 바꾸기 창, 확인 창, 목록 창은 자기 키를 먼저 받는다 (각 절). 트리의 여러 개 고르기와 보드 더하기·고치기는 플러그인 키맵으로 한다 (보드 더하기·고치기 창은 porchr-code board 플러그인의 창).
 
 ## 기능
 
@@ -147,14 +147,11 @@ porchr ui [SESSION] [OPTIONS]
 
 ### 맥락 보드
 
-- 오른쪽, 화면 위 끝부터 아래 끝까지 (36칸, `porchr.opt.board_width`. 안 들어가면 떠 있는 창, "화면" 참고). 내용은 코어의 세션별 `board.md`이고, Claude(porchr MCP 도구)·다른 UI·편집기가 고치면 바로 바뀐다 (`board.changed`). 커서는 항목을 따라간다
-- **줄:** 칸 넷은 늘 보인다 (`▾ 결정 3`, 할 일은 `2/5` 끝난 수/모두). 항목은 머리표(◆ 결정, ? 정할 것, ○ 할 일, ✓ 끝남, · 메모) + 글(감싼다) + 오른쪽 `#턴`(원래 메시지의 턴), 자세히는 아래에 흐리게 3줄까지. 끝난 항목은 칸 맨 아래에 흐리게
-- **동작:** `board.toggle`(열면 보드로), `board.add_block`(대화 창의 지금 블록, visual이면 고른 글을 채운 더하기 창. 원래 메시지는 그 블록). 보드 안: `board.down/up/first/last/prev_section/next_section`, `board.half_down/half_up`, `board.open`(항목이면 원래 메시지로: 대화 창의 그 블록, 뛰기 전 자리는 마크 `'`. 칸 제목이면 접기·펴기), `board.preview`(대화 창만 옮긴다), `board.add`(커서 칸에), `board.edit`, `board.done`(할 일·정할 것·사용자 칸), `board.delete`(확인 창), `board.fold`
-- **앞 세션에서 (`/clear` 앞, fork 앞, 흐름의 앞 단계):** `board.copy_prev`는 이 세션을 `/clear`로 연 앞 세션, 아니면 fork한 앞 세션, 아니면 흐름의 바로 앞 단계 세션의 보드에서 항목 목록 창을 연다. 창 제목에 어느 쪽인지 (`(/clear 앞)`, `(fork 앞)`, `(앞 단계 1 "요청 파악")`). Tab으로 여럿 고르고 Enter로 가져온다 (고른 것이 없으면 커서 줄). 칸·글·자세히·끝 표시·원래 메시지 그대로 복사하고, 이미 있는 항목은 건너뛴다. 가져온 항목의 원래 메시지는 앞 세션에 있다: `board.open`은 그 세션으로 바꾸고 그 메시지로, `board.preview`는 알리기만, `board.info`는 그 세션 이름. 내장 키맵에는 키가 없다 (porchr-nvim: 보드에서 `P`)
-- **사용자 칸:** 기본 넷 뒤에 설정 칸(설정 파일 `[board] sections`, 모든 세션), 그 뒤에 세션 칸(board.md 제목, 이 세션만). `board.section_add`는 칸 더하기 창 (첫 줄 이름, Alt+Enter 설명). 세션 칸 제목에서 `board.edit`은 이름·설명을 고치고 `board.delete`는 칸을 지운다 (항목은 메모로). 기본·설정 칸에서는 알리기만 한다. `board.info`는 출처·설명 (항목은 원래 메시지). 사용자 칸 항목은 머리표 ▪(nerd: tag)이고 끝 표시를 쓸 수 있다. 더하기 창의 Tab은 사용자 칸까지 돈다
+- **화면 묶음 porchr-code의 `board` 플러그인이 그린다**: 창·줄·더하기/고치기 창·동작(`board.*`)·키와 옵션 `board_width`·`board_open`은 porchr-code README. porchr-ui 내장 키맵은 Ctrl+P와 보드 안 키(↑ ↓ Home End PgUp PgDn Enter Del)를 그 동작에 묶는다: 플러그인이 없으면 그 키는 알리기만 한다. 배치 함수는 보드 폭을 `require("porchr_code.board").width()`로 묻는다
+- **porchr-ui에 남은 것:** 보드 자체(코어의 세션별 `board.md`, Claude(porchr MCP 도구)·다른 UI·편집기가 고치면 바로 바뀐다), 플러그인이 쓰는 보드 데이터 동작(`board.item.add/update/remove`, `board.section.add/update/remove`, `board.copy`, 플러그인 API 3), 지우기 확인 창, 앞 세션에서 항목을 가져오는 목록 창(`board.copy_prev`: `/clear` 앞, fork 앞, 흐름의 앞 단계. Tab 고르기, Enter 가져오기), 항목의 원래 메시지로 가기(`porchr.transcript.jump`, 가져온 항목이면 앞 세션의 그 메시지로)·미리 보기(`porchr.transcript.peek`)
 - **보드를 보며 쓰기:** 대화 창이 맨 아래가 아닌 곳을 보이고 있었으면(보드의 Enter·`p` 뒤, 대화 창에서 위로 간 뒤) 입력창으로 가도 그 자리를 지킨다 (nvim 창처럼). `p`로 미리 본 블록은 입력창에서도 막대(▌)가 남고, 대화 창에 들어가면 커서가 그 블록으로 간다. 보내면 다시 맨 아래(새 답)를 따라간다
-- **더하기·고치기 창** (가운데 위쪽): 첫 줄이 글, Alt·Shift+Enter로 다음 줄부터 자세히, Tab·Shift+Tab 칸 바꾸기, Enter 저장, Esc 그만. 키맵을 보지 않고 porchr-ui가 받는다
-- 대화 쪽에서 `window.right`는 보드로, 보드에서 `window.left`는 돌아온다. 보드의 위·아래·오른쪽은 tmux 패인. 보드가 붙어 있으면 알림 창은 그 왼쪽에 뜬다. 코드: `src/board.rs`(창), `src/board_state.rs`, 그리기는 `src/view.rs`
+- 보드가 붙어 있으면 알림 창은 그 왼쪽에 뜬다. 코드: `src/board.rs`(칸), `src/board_state.rs`
+
 
 ### 자동완성
 
@@ -247,7 +244,7 @@ porchr 밖(터미널)에서 만든 Claude Code 세션이나, 지운 porchr 세�
 
 ### 테마·아이콘
 
-- 색을 쓰는 곳마다 **이름표**(nvim highlight group 같은 것)가 있다. 기본 이름표 13개(`Normal` `NormalFloat` `Dim` `Accent` `Attention` `Ok` `Warn` `Error` `Info` `Visual` `Search` `CurSearch` `Yank`)가 바탕 색이고, 부품 이름표(`TreeFolder`, `MdCode`, `AgentBusy`, `BoardSection` …)는 기본값으로 기본 이름표를 따라간다. 목록과 테마 파일 모양은 `src/theme.rs` 맨 위 주석
+- 색을 쓰는 곳마다 **이름표**(nvim highlight group 같은 것)가 있다. 기본 이름표 13개(`Normal` `NormalFloat` `Dim` `Accent` `Attention` `Ok` `Warn` `Error` `Info` `Visual` `Search` `CurSearch` `Yank`)가 바탕 색이고, 부품 이름표(`TreeFolder`, `MdCode`, `AgentBusy`, `BoardTool` …)는 기본값으로 기본 이름표를 따라간다. 세션 트리·맥락 보드 자신의 이름표(`TreeCursor`, `BoardSection` …)는 그 porchr-code 플러그인이 정한다. 목록과 테마 파일 모양은 `src/theme.rs` 맨 위 주석
 - **테마:** porchr-ui 안에는 테마가 없다. 기본 테마 셋은 화면 묶음 [porchr-code](https://github.com/porchr/porchr-code)의 theme 플러그인에 있다: `terminal`(기본, 터미널의 ANSI 16색이라 터미널 테마를 따른다. 다만 Claude Code를 따라간 진행 줄·턴 끝 줄·사용자 글의 이름표 `AgentVerb` `AgentDetail` `TurnEnd` `UserPrompt` `UserPromptMark` `UserPromptBg`는 Claude Code 어두운 테마의 256색 174·246·246·231·246·237, 머리줄 권한 모드 `PermissionAuto` `PermissionPlan` `PermissionAcceptEdits` `PermissionDefault`는 Claude Code 모드 줄의 220·73·147·246이라 밝은 터미널이면 `catppuccin-latte`를 고른다), `catppuccin-mocha`, `catppuccin-latte`(24비트 색, 화면 전체를 `Normal` 바탕으로 칠한다). 테마 파일(TOML)은 `~/.config/porchr/themes/*.toml`(설정 파일 옆, 읽기만 한다)과 읽은 플러그인 폴더의 `themes/*.toml`에서 읽는다. 이름이 같으면 사용자 것이 이긴다. 테마가 없으면(화면 묶음이 없을 때, `--no-plugins`, 없는 이름) 색 없는 기본(굵게·뒤집기·흐리게)으로 그린다. 플러그인은 `porchr.hl.set`으로 이름표를 더하고 바꾼다
 - **고르기:** `[ui] theme` > 플러그인 `porchr.opt.theme`(porchr-code theme 플러그인이 `terminal`로 놓는다) > 테마 없음. 동작 `theme.pick`(porchr-nvim `<leader>uC`)은 커서를 옮기면 화면 전체가 그 테마로 바뀐다 (미리 보기). Enter 정하기, Esc 되돌리기. 고른 것은 이 porchr-ui를 닫을 때까지 간다 (porchr는 `~/.config`에 쓰지 않는다)
 - **투명:** `[ui] transparent = true`(기본 false)면 테마의 바탕색(`Normal`의 bg)을 칠하지 않는다 (catppuccin.nvim `transparent_background`와 같은 뜻). 떠 있는 창·고른 줄·찾기 칠하기·사용자 글 줄(`UserPromptBg`) 같은 다른 바탕은 그대로. **창의 불투명도는 터미널이 정한다** (Ghostty `background-opacity`): 터미널은 칠한 칸에는 투명도를 주지 않아서 바탕을 칠하는 테마(catppuccin)에서는 비치지 않는데, 이 설정이 그 칸을 칠하지 않는다. `terminal` 테마는 원래 칠하지 않는다. 다른 길: Ghostty `background-opacity-cells = true` (nvim 등 다른 프로그램에도 같이 든다)

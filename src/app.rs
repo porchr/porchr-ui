@@ -357,7 +357,15 @@ impl App {
     pub fn fire_ui(&mut self, screen: ratatui::layout::Rect) -> Vec<Effect> {
         match self.plugin.as_mut() {
             Some(p) => p.fire_ui(&mut self.state, screen),
-            None => vec![],
+            None => {
+                // 플러그인이 하나도 없으면(--no-plugins) 부를 부품 동작은 알리기만 한다 (쌓이지 않게)
+                for (name, _, quiet) in std::mem::take(&mut self.state.component_calls) {
+                    if !quiet {
+                        self.state.component_missing(&name);
+                    }
+                }
+                vec![]
+            }
         }
     }
 
@@ -589,7 +597,8 @@ impl App {
             Ok(_) => {}
             Err(e) => {
                 let msg = t!("app.board_read_failed", error = format!("{e:#}")).into_owned();
-                if self.state.board_pane.open {
+                // 보드 창(화면 플러그인)이 열려 있으면 알린다 (닫혀 있으면 열 때 창에 보인다)
+                if self.state.panels.borrow().win(crate::wins::WinName::BOARD).is_some() {
                     self.state.error(msg.clone());
                 }
                 self.state.board_err = Some(msg);
@@ -904,25 +913,27 @@ impl App {
                     self.state.error(t!("app.switch_failed", error = format!("{e:#}")));
                 }
             }
-            Effect::BoardAdd { kind, text, detail, seq } => {
+            Effect::BoardAdd { kind, text, detail, seq, cb } => {
                 let params = BoardAddParams { session_id: sid, kind, text, detail, seq, tool_call_id: None, by: Some(CLIENT_NAME.into()), launch_id: None };
                 match self.client.call_as::<_, BoardItemResult>(method::BOARD_ADD, params).await {
-                    Ok(r) => {
-                        // 더한 항목에 커서를 둔다 (보드는 뒤따라 오는 board.changed로 바뀐다)
-                        if let Some(b) = self.state.board.as_ref() {
-                            self.state.board_pane.reveal(b, &r.item.id);
-                        }
-                        if !self.state.board_visible() {
-                            self.state.notify(t!("app.board_added", section = r.item.kind.title(porchr_client::lang::current()), text = r.item.text));
-                        }
+                    // 더한 항목(커서를 둘 곳)을 콜백에: 보드 창 플러그인이 그 항목에 커서를 두고, 보드가 안 보이면 알린다 (로드맵 UP-4)
+                    Ok(r) => self.plugin_answer(cb, true, json!({"id": r.item.id, "kind": r.item.kind.name(), "text": r.item.text})),
+                    Err(e) => {
+                        let m = t!("app.board_add_failed", error = format!("{e:#}")).into_owned();
+                        self.state.error(m.clone());
+                        self.plugin_answer(cb, false, json!(m));
                     }
-                    Err(e) => self.state.error(t!("app.board_add_failed", error = format!("{e:#}"))),
                 }
             }
-            Effect::BoardUpdate { id, kind, text, detail, done } => {
+            Effect::BoardUpdate { id, kind, text, detail, done, cb } => {
                 let params = BoardUpdateParams { session_id: sid, id, kind, text, detail, done, tool_call_id: None, by: Some(CLIENT_NAME.into()), launch_id: None };
-                if let Err(e) = self.client.call(method::BOARD_UPDATE, params).await {
-                    self.state.error(t!("app.board_update_failed", error = format!("{e:#}")));
+                match self.client.call(method::BOARD_UPDATE, params).await {
+                    Ok(_) => self.plugin_answer(cb, true, serde_json::Value::Null),
+                    Err(e) => {
+                        let m = t!("app.board_update_failed", error = format!("{e:#}")).into_owned();
+                        self.state.error(m.clone());
+                        self.plugin_answer(cb, false, json!(m));
+                    }
                 }
             }
             Effect::BoardRemove(id) => {
@@ -931,21 +942,29 @@ impl App {
                     self.state.error(t!("app.board_remove_failed", error = format!("{e:#}")));
                 }
             }
-            Effect::BoardSectionAdd { name, desc } => {
+            Effect::BoardSectionAdd { name, desc, cb } => {
                 let params = BoardSectionAddParams { session_id: sid, name, desc, by: Some(CLIENT_NAME.into()) };
                 match self.client.call_as::<_, BoardSectionResult>(method::BOARD_SECTION_ADD, params).await {
                     Ok(r) => {
-                        self.state.board_pane.reveal_section(r.section.kind.clone());
                         self.state.notify(t!("app.section_added", name = r.section.title));
+                        self.plugin_answer(cb, true, json!({"name": r.section.kind.name(), "title": r.section.title}));
                     }
-                    Err(e) => self.state.error(t!("app.section_add_failed", error = format!("{e:#}"))),
+                    Err(e) => {
+                        let m = t!("app.section_add_failed", error = format!("{e:#}")).into_owned();
+                        self.state.error(m.clone());
+                        self.plugin_answer(cb, false, json!(m));
+                    }
                 }
             }
-            Effect::BoardSectionUpdate { name, new_name, desc } => {
+            Effect::BoardSectionUpdate { name, new_name, desc, cb } => {
                 let params = BoardSectionUpdateParams { session_id: sid, name, new_name, desc, by: Some(CLIENT_NAME.into()) };
                 match self.client.call_as::<_, BoardSectionResult>(method::BOARD_SECTION_UPDATE, params).await {
-                    Ok(r) => self.state.board_pane.reveal_section(r.section.kind.clone()),
-                    Err(e) => self.state.error(t!("app.section_update_failed", error = format!("{e:#}"))),
+                    Ok(r) => self.plugin_answer(cb, true, json!({"name": r.section.kind.name(), "title": r.section.title})),
+                    Err(e) => {
+                        let m = t!("app.section_update_failed", error = format!("{e:#}")).into_owned();
+                        self.state.error(m.clone());
+                        self.plugin_answer(cb, false, json!(m));
+                    }
                 }
             }
             Effect::BoardSectionRemove(name) => {
@@ -1005,9 +1024,9 @@ impl App {
                 let params = BoardCopyParams { session_id: sid, from_session_id: from, ids, by: Some(CLIENT_NAME.into()) };
                 match self.client.call_as::<_, BoardCopyResult>(method::BOARD_COPY, params).await {
                     Ok(r) => {
-                        // 가져온 첫 항목에 커서를 둔다 (보드는 뒤따라 오는 board.changed로 바뀐다)
-                        if let (Some(b), Some(first)) = (self.state.board.as_ref(), r.items.first()) {
-                            self.state.board_pane.reveal(b, &first.id);
+                        // 가져온 첫 항목에 커서를 둔다: 보드 플러그인의 board.show (포커스는 그대로, 보드는 뒤따라 오는 board.changed로 바뀐다)
+                        if let Some(first) = r.items.first() {
+                            self.state.component_calls.push(("board.show".into(), json!({ "id": first.id, "focus": false }), true));
                         }
                         match (r.items.len(), r.skipped.len()) {
                             (n, 0) => self.state.notify(t!("app.board_copied", n = n)),
@@ -1082,6 +1101,15 @@ impl App {
     }
 
     /// 트리 차례를 바꾸지 못했다. 옛 코어는 메서드를 모른다
+    /// 플러그인 동작의 콜백을 코어의 답과 함께 부른다 (보드 동작, 로드맵 UP-4). 그 함수가 쌓은 일은 다음 고리에서
+    fn plugin_answer(&mut self, cb: Option<u64>, ok: bool, value: serde_json::Value) {
+        let (Some(id), Some(p)) = (cb, self.plugin.as_mut()) else { return };
+        let more = p.callback(id, ok, Some(value), &mut self.state);
+        if !more.is_empty() {
+            let _ = self.bg_tx.send(Background::Effects(more));
+        }
+    }
+
     fn reorder_failed(&mut self, e: anyhow::Error) {
         if e.downcast_ref::<porchr_client::mux::CallError>().is_some_and(|c| c.0.code == porchr_proto::rpc::code::METHOD_NOT_FOUND) {
             self.state.error(t!("app.reorder_unsupported"));
