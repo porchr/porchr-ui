@@ -1124,7 +1124,19 @@ impl UiState {
     /// 엔진의 최소판 답 고르기가 포커스를 가졌을 때 먼저 받는 키 (플러그인 키맵보다 먼저). 쓰지 않는 키면 None.
     /// 플러그인의 답 창(맡아 보이는 창)이면 None: 그 창의 키맵이 받는다 (로드맵 UP-6a)
     pub fn ask_key(&mut self, key: &KeyEvent) -> Option<Vec<Effect>> {
-        if self.focus != WinName::PERMISSION || !self.ask_minimal_keys() {
+        if self.focus != WinName::PERMISSION {
+            return None;
+        }
+        // 최소판이 맡았는데 그리지 못했다 (낮은 화면, 지난 이벤트를 다시 받는 중): 확정 키는 삼키고 까닭을 알린다 (다른 동작으로 새지 않게)
+        if self.ask_minimal() && !self.ask_minimal_shown {
+            let confirm = matches!(key.code, KeyCode::Enter | KeyCode::Char('1'..='9')) && !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+            if confirm {
+                self.warn(t!("ask.not_shown_minimal"));
+                return Some(vec![]);
+            }
+            return None;
+        }
+        if !self.ask_minimal_keys() {
             return None;
         }
         let ask = self.transcript.pending.first()?.clone();
@@ -1159,6 +1171,9 @@ impl UiState {
     /// 맨 앞 요청이 지금 답 창에 보인 지 잠깐([`crate::ask::SETTLE`])이 지났나: 플러그인이 맡아 보인 창이나 엔진 최소판
     fn front_ask_shown(&self) -> Result<(), String> {
         let Some(front) = self.transcript.pending.first() else { return Err(t!("state.no_pending").into_owned()) };
+        if !self.ask_gate.borrow().by_user() {
+            return Err(t!("ask.not_user").into_owned());
+        }
         if self.ask_minimal_keys() {
             return match self.ask.as_ref() {
                 Some(a) if a.shown_at.elapsed() >= a.settle => Ok(()),
@@ -2516,7 +2531,10 @@ mod tests {
         s.handle(Action::BlockNext);
         s.handle(Action::BlockNext);
         assert_eq!(s.ask.as_ref().unwrap().cursor, 2, "j/k(block.next/prev)도 답 창에서는 줄 이동");
+        // 답 창을 거치지 않는 답은 사용자가 누른 키로 (App이 키마다 켠다)
+        s.ask_gate.borrow_mut().user = true;
         assert!(matches!(s.handle(Action::PermissionDeny), Some(Effect::RespondPermission { option_id, .. }) if option_id == "reject"));
+        s.ask_gate.borrow_mut().user = false;
         s.handle(Action::FocusInput);
         s.handle(Action::AskFocus);
         assert_eq!(s.focus, WinName::PERMISSION);

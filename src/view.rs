@@ -2232,13 +2232,15 @@ fn draw_ask(f: &mut Frame, area: Rect, s: &mut UiState, v: AskView) -> bool {
         }
     }
     let rest_start = lines.len();
-    let answerable = v.focus_line.is_some_and(|l| rest_start + l < inner_h);
     lines.extend(v.rest);
-    let lines: Vec<Line> = lines.into_iter().take(inner_h).collect();
+    // 답할 줄(고른 답 줄·쓰기 칸)이 창 밖이면 그 줄이 맨 아래에 보이게 위를 넘긴다 (보이지 않는 줄을 확정하지 않고, 고른 줄을 옮겨도 답할 수 있게)
+    let skip = v.focus_line.map(|l| (rest_start + l + 1).saturating_sub(inner_h)).unwrap_or(0);
+    let answerable = inner_h > 0 && v.focus_line.is_some();
+    let lines: Vec<Line> = lines.into_iter().skip(skip).take(inner_h).collect();
     f.render_widget(Paragraph::new(lines).block(panel), area);
     if focused {
         if let Some((row, col)) = v.cursor {
-            let y = rest_start + row;
+            let y = (rest_start + row).saturating_sub(skip);
             if y < inner_h {
                 // 한글 조합 중인 글자는 터미널이 이 자리에 그린다
                 f.set_cursor_position(Position::new(area.x + 2 + col as u16, area.y + 1 + y as u16));

@@ -32,15 +32,16 @@ pub struct Gate {
     pub enter_guard: bool,
     /// 사용자가 누른 키·마우스를 처리하는 중 (답은 이때만 받는다)
     pub user: bool,
-    /// 보이기 시작한 뒤 잠깐 안에(또는 보이기 전에) 답 창 키가 왔다: 그 뒤 첫 확정을 한 번 받지 않는다
-    pub early: bool,
+    /// 보이기 시작한 뒤 잠깐 안에(또는 보이기 전에) 답 창 키가 왔다: 그 뒤 첫 확정을 한 번 받지 않는다. 값은 그때 보이던 요청
+    /// (None이면 아무것도 보이지 않을 때 친 키: 다음에 보이는 요청을 지킨다. 다른 요청이 보이기 시작하면 그 요청 것은 푼다)
+    pub early: Option<Option<String>>,
     /// 이번 키에서 `early`로 확정을 막았다 (키가 끝나면 `early`를 푼다)
     early_hit: bool,
 }
 
 impl Default for Gate {
     fn default() -> Self {
-        Gate { settle: crate::ask::SETTLE, claimed: None, visible: None, guard: false, enter_guard: false, user: false, early: false, early_hit: false }
+        Gate { settle: crate::ask::SETTLE, claimed: None, visible: None, guard: false, enter_guard: false, user: false, early: None, early_hit: false }
     }
 }
 
@@ -61,18 +62,23 @@ impl Gate {
             }
             _ => return Err(t!("ask.not_shown").into_owned()),
         }
-        if self.early {
+        if self.early.is_some() {
             self.early_hit = true;
             return Err(t!("ask.just_shown").into_owned());
         }
         Ok(())
     }
 
+    /// 사용자가 누른 키·마우스를 처리하는 중인가 (엔진 동작 `permission.allow`·`deny`도 본다)
+    pub fn by_user(&self) -> bool {
+        self.user
+    }
+
     /// 사용자가 누른 마우스를 처리하는 동안 (키는 [`Self::key_begin`])
     pub fn user_input(&mut self, on: bool) {
         self.user = on;
         if !on && std::mem::take(&mut self.early_hit) {
-            self.early = false;
+            self.early = None;
         }
     }
 
@@ -80,7 +86,13 @@ impl Gate {
     pub fn note_visible(&mut self, id: Option<&str>) {
         match (id, &self.visible) {
             (Some(now), Some((was, _))) if now == was => {}
-            (Some(now), _) => self.visible = Some((now.to_string(), Instant::now())),
+            (Some(now), _) => {
+                // 다른 요청을 보며 친 키의 막기는 이 요청에 가져오지 않는다
+                if matches!(&self.early, Some(Some(old)) if old != now) {
+                    self.early = None;
+                }
+                self.visible = Some((now.to_string(), Instant::now()))
+            }
             (None, _) => self.visible = None,
         }
     }
@@ -90,7 +102,7 @@ impl Gate {
         self.user = true;
         self.enter_guard = enter && self.guard;
         if self.visible.as_ref().is_none_or(|(_, at)| at.elapsed() < self.settle) {
-            self.early = true;
+            self.early = Some(self.visible.as_ref().map(|(id, _)| id.clone()));
         }
     }
 

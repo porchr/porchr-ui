@@ -43,3 +43,6 @@ ask.wrong_answer_kind:
 ask.not_user:
   en: "Answers come only from a key or click you press"
   ko: "답은 사용자가 누른 키·마우스로만 받는다"
+ask.not_shown_minimal:
+  en: "The answer pane can't show the request here (too low, or still loading), so this key wasn't taken as an answer"
+  ko: "답 창이 요청을 보이지 못해(화면이 낮거나 아직 지난 기록을 받는 중) 이 키를 답으로 받지 않았다"

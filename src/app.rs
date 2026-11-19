@@ -307,8 +307,11 @@ impl App {
     pub fn handle_key(&mut self, key: &ratatui::crossterm::event::KeyEvent) -> Vec<Effect> {
         // 한글 입력 상태의 Ctrl+ㅜ는 Ctrl+n이다 (termkeys.rs, 로드맵 T-3). 모든 키 처리 앞에서 바꾼다
         let key = &crate::termkeys::normalize(key);
+        // 사용자가 누른 키: 답(답 창 플러그인·엔진 동작 permission.allow 등)을 받을 수 있는 때 (로드맵 UP-6a, ask_api.rs)
+        self.state.ask_gate.borrow_mut().user_input(true);
         // 떠 있는 창(고르기 창, 목록 창)이 열려 있으면 모든 키를 먼저 받는다
         let effects = self.handle_key_inner(key);
+        self.state.ask_gate.borrow_mut().user_input(false);
         // 글이 바뀌었으면 자동완성 메뉴를 다시 만든다 (complete.rs)
         self.state.completion_refresh();
         effects
@@ -355,6 +358,14 @@ impl App {
     /// 마우스 (로드맵 UP-2b): 왼쪽 단추 누르기는 누른 창으로 포커스·버튼·`on_click`, 휠은 그 창을 넘긴다. 맨 위 창부터 찾는다.
     /// 옮기는 동안의 내장 떠 있는 창이 열려 있으면 받지 않는다. 대화 창·입력창 안의 글자 커서·끌어 고르기는 아직 없다 (porchr-ui#11)
     pub fn handle_mouse(&mut self, ev: &ratatui::crossterm::event::MouseEvent) -> Vec<Effect> {
+        // 사용자가 누른 마우스도 답을 받을 수 있는 때 (로드맵 UP-6a)
+        self.state.ask_gate.borrow_mut().user_input(true);
+        let effects = self.handle_mouse_inner(ev);
+        self.state.ask_gate.borrow_mut().user_input(false);
+        effects
+    }
+
+    fn handle_mouse_inner(&mut self, ev: &ratatui::crossterm::event::MouseEvent) -> Vec<Effect> {
         use ratatui::crossterm::event::{MouseButton, MouseEventKind};
         if !self.mouse_wanted() || self.state.overlay_open() {
             return vec![];

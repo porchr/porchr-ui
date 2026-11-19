@@ -190,7 +190,9 @@
 //!   보여야 한다), 보이기 시작한 뒤 0.3초 안, 그 0.3초 안에(또는 보이기 전에) 답 창 키가 왔으면 그 뒤 첫 확정, 답 창이 받지 않은 글자 키
 //!   바로 뒤의 Enter로 불렀다 (한글 상태 ㅛ+Enter), 사용자가 누른 키·마우스를 처리하는 중이 아니다 (타이머·고리 안). 맡기는 그 on_ui 함수가
 //!   오류 없이 끝나야 된다. 새 요청이 오면 입력창이 비어 있을 때 포커스를 답 창으로 옮기는 것은 엔진이 한다 (최소판과 같다), 답 창에서 나가기는
-//!   엔진 동작 `ask.leave` (답 창에 오기 전 창으로). 엔진 동작 `permission.allow`·`permission.deny`도 답 창에 보인 지 0.3초가 지난 맨 앞 요청에만
+//!   엔진 동작 `ask.leave` (답 창에 오기 전 창으로). 엔진 동작 `permission.allow`·`permission.deny`도 사용자 키·마우스로, 답 창에 보인 지 0.3초가
+//!   지난 맨 앞 요청에만. `porchr.state().ask_minimal`: 엔진 최소판이 그 창 위에 떠 키를 받는 중 (플러그인 창 키는 그것에 넘긴다: `j` `k`는
+//!   엔진 동작 `block.next`·`block.prev`가 최소판의 답 줄을 옮긴다)
 //!
 //! API 2부터 있던 것 (그대로):
 //! - `porchr.opt.leader` (기본 " "), `porchr.opt.hangul_keys` (기본 false: 입력을 받지 않는 모드에서 한글 자모를 QWERTY 자리로)
@@ -2341,6 +2343,8 @@ impl PluginHost {
         snap["effort"] = json!(s.effort.as_ref().and_then(|e| e.level.clone()));
         // 띄운 폴더 (`--cwd`, 트리의 처음 범위, 플러그인 API 3), 레지스터를 시스템 클립보드에도 넣나 (`porchr.opt.clipboard`에 unnamedplus)
         snap["launch_cwd"] = json!(st.launch_cwd);
+        // 엔진의 최소판 답 고르기가 답 창 키를 받는 중 (답 창 플러그인 창 위에 떴다, 로드맵 UP-6a): 그동안 플러그인 창 키는 그 최소판에 넘긴다
+        snap["ask_minimal"] = json!(st.ask_minimal_keys());
         snap["clipboard"] = json!(st.clipboard);
         // 알림 설정 (`[ui] notify`·`notify_scope`·`notify_turn_end`): 턴 끝 알림을 내는 화면 플러그인이 따른다 (로드맵 UP-5c)
         snap["notify"] = json!({ "method": st.notifier.method_name(), "scope": st.notifier.scope_name(), "turn_end": st.notifier.turn_end });

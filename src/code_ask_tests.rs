@@ -281,3 +281,19 @@ fn esc_returns_like_the_engine_pane() {
     t.press("<Esc>");
     assert_eq!(t.st.focus, WinName::TRANSCRIPT, "숨은 창이면 대화 창 (입력창은 답 창이 떠 있는 동안 숨는다: usable)");
 }
+
+/// porchr-code ask 창이 맨 앞 요청을 맡지 않아 엔진 최소판이 그 위에 떴으면 j k는 최소판의 답 줄을 옮긴다 (가려진 플러그인 창이 아니라)
+#[test]
+fn nvim_j_k_move_the_minimal_picker_over_the_plugin_pane() {
+    let mut t = T::new(true, state_with("permission", true));
+    // 맡기를 다른 요청으로 바꾼다 (고장 난 플러그인 흉내): 최소판이 덮는다
+    t.st.ask_gate.borrow_mut().claimed = Some("다른 요청".into());
+    t.h.lua.load("porchr.on_ui('asks', function() end)").exec().unwrap();
+    crate::view::screen(&mut t.st, 100, 36);
+    if let Some(a) = t.st.ask.as_mut() {
+        a.settle = Duration::ZERO;
+    }
+    assert!(t.st.ask_minimal_keys());
+    t.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+    assert_eq!(t.st.ask.as_ref().unwrap().cursor, 1, "j는 최소판의 답 줄");
+}
