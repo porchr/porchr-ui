@@ -54,9 +54,9 @@ state.delete_title:
 state.yank_session_id:
   en: "session id"
   ko: "세션 id"
-state.yank_folder_path:
-  en: "folder path"
-  ko: "폴더 경로"
+state.component_missing:
+  en: "Default screen plugin part: no plugin registers %{name} (porchr-code)"
+  ko: "기본 화면 플러그인의 동작: %{name}을(를) 등록한 플러그인이 없다 (porchr-code)"
 state.no_sessions:
   en: "No sessions"
   ko: "세션이 없다"
@@ -75,9 +75,6 @@ state.hint_cancel:
 state.no_pending:
   en: "No request is waiting for an answer"
   ko: "답을 기다리는 요청이 없다"
-state.tree_scope_unknown:
-  en: "The folder porchr-ui was opened in is unknown, so all sessions are always shown"
-  ko: "진입 경로를 몰라서 늘 모든 세션을 보인다"
 state.no_waiting_session:
   en: "No other session is waiting for an answer"
   ko: "답을 기다리는 다른 세션이 없다"
@@ -102,9 +99,6 @@ state.keymap_title_leader:
 state.keymap_empty:
   en: "No matching keys"
   ko: "맞는 키가 없다"
-state.fork_folder_row:
-  en: "Fork works on a session row (this is a folder)"
-  ko: "fork는 세션 줄에서 한다 (폴더 줄이다)"
 state.tools_hidden:
   en: "Finished tool blocks are hidden"
   ko: "끝난 도구 블록을 숨긴다"

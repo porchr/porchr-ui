@@ -20,7 +20,8 @@ impl WinName {
     pub const INPUT: WinName = WinName("input");
     pub const TRANSCRIPT: WinName = WinName("transcript");
     pub const PERMISSION: WinName = WinName("permission");
-    /// 세션 트리 (왼쪽, 묶음 C)
+    /// 세션 트리 (왼쪽). 화면 플러그인의 Lua 창이다 (로드맵 UP-3, porchr-code의 tree 플러그인): 내장 창이 아니라 이름만 엔진이 안다
+    /// (내장 키맵의 트리 키, 키맵 목록의 창 이름, 보드가 붙은 트리 폭을 볼 때)
     pub const TREE: WinName = WinName("tree");
     /// 맥락 보드 (오른쪽, 단계 5-2)
     pub const BOARD: WinName = WinName("board");
@@ -103,7 +104,6 @@ pub const BUILTIN: &[Builtin] = &[
     Builtin { name: WinName::INPUT, tab: Some(1) },
     Builtin { name: WinName::PERMISSION, tab: Some(2) },
     Builtin { name: WinName::TRANSCRIPT, tab: Some(3) },
-    Builtin { name: WinName::TREE, tab: Some(4) },
     Builtin { name: WinName::BOARD, tab: Some(5) },
     Builtin { name: WinName::PROGRESS, tab: None },
     Builtin { name: WinName::TASKS, tab: None },
@@ -168,6 +168,11 @@ impl Wins {
         self.hist.iter().rev().copied()
     }
 
+    /// 마지막으로 그린 화면에서 붙은 창이었으면 그 폭 (떠 있거나 그리지 않았으면 0). 엔진이 그 창의 크기를 모를 때 (세션 트리)
+    pub fn docked_width(&self, n: WinName) -> u16 {
+        self.map.get(&n).filter(|w| w.shown && !w.floating).map(|w| w.rect.width).unwrap_or(0)
+    }
+
     /// 마지막으로 그린 자리 (그리지 않았거나 숨었으면 None)
     pub fn rect(&self, n: WinName) -> Option<Rect> {
         self.map.get(&n).filter(|w| w.shown && w.rect.area() > 0).map(|w| w.rect)
@@ -228,8 +233,11 @@ mod tests {
 
     #[test]
     fn intern_keeps_builtin_names_and_one_copy_per_name() {
+        assert_eq!(WinName::intern("board"), WinName::BOARD);
+        assert!(WinName::BOARD.is_builtin());
+        // 세션 트리는 화면 플러그인의 Lua 창 (로드맵 UP-3): 이름은 엔진이 알지만 내장 창이 아니다
         assert_eq!(WinName::intern("tree"), WinName::TREE);
-        assert!(WinName::TREE.is_builtin());
+        assert!(!WinName::TREE.is_builtin());
         let a = WinName::intern("panel");
         let b = WinName::intern(&String::from("panel"));
         assert_eq!(a, b);

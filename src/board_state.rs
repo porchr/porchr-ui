@@ -25,8 +25,8 @@ impl UiState {
 
     /// 보드가 떠 있는 창인가: 붙은 트리 + 보드 + 대화 칸(60)이 화면에 안 들어가면 (ADR-0020)
     pub fn board_floating(&self) -> bool {
-        // 트리를 넓혔으면(`tree.toggle_width`) 그 폭으로 (검토 R4)
-        let tree = if self.tree.open && !self.tree_floating() { crate::view::tree_width(self, self.screen_width()) } else { 0 };
+        // 왼쪽에 붙은 세션 트리(화면 플러그인의 Lua 창, 로드맵 UP-3)가 마지막 그림에서 차지한 폭 (넓혔으면 그 폭, 검토 R4)
+        let tree = self.wins.docked_width(WinName::TREE);
         self.board_pane.open && self.screen_width() < tree + self.board_pane.width + crate::board::MAIN_MIN_WIDTH
     }
 
@@ -175,6 +175,7 @@ impl UiState {
                         alt: None,
                         hint: None,
                         alt_keys: None,
+                        cb: None,
                     });
                 }
                 (None, Some(sec)) => match sec.source {
@@ -190,6 +191,7 @@ impl UiState {
                             alt: None,
                             hint: None,
                             alt_keys: None,
+                            cb: None,
                         });
                     }
                 },
@@ -481,16 +483,18 @@ mod tests {
         assert!(!s.board_pane.open && s.focus == WinName::INPUT, "보드에서 닫으면 오기 전 창으로");
         // 좁으면 떠 있는 창: 나가면 닫힌다
         s.wins.screen.width = 90;
-        s.tree.open = true;
         s.handle(Action::BoardToggle);
         assert!(s.board_floating() && s.board_visible());
         s.handle(Action::WindowLeft);
         assert!(!s.board_pane.open && !s.board_visible(), "떠 있는 보드는 나가면 닫힌다");
-        // 트리가 붙어 있으면 트리 + 보드 + 60칸이 들어가야 붙는다
-        s.wins.screen.width = 120;
+        // 세션 트리(화면 플러그인의 Lua 창)가 마지막 그림에서 붙어 있었으면 그 폭 + 보드 + 60칸이 들어가야 붙는다
+        let screen = ratatui::layout::Rect::new(0, 0, 120, 30);
         s.board_pane.open = true;
-        assert!(!s.tree_floating() && s.board_floating(), "32 + 36 + 60 > 120");
-        s.tree.open = false;
+        s.wins.set_layout(screen, &[crate::layout::Placed { name: WinName::TREE, rect: ratatui::layout::Rect::new(0, 0, 32, 30), floating: false }]);
+        assert!(s.board_floating(), "32 + 36 + 60 > 120");
+        s.wins.set_layout(screen, &[crate::layout::Placed { name: WinName::TREE, rect: ratatui::layout::Rect::new(0, 0, 32, 30), floating: true }]);
+        assert!(!s.board_floating(), "떠 있는 트리는 세지 않는다");
+        s.wins.set_layout(screen, &[]);
         assert!(!s.board_floating(), "트리가 없으면 36 + 60 ≤ 120");
     }
 

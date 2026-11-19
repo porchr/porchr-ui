@@ -21,6 +21,9 @@ pub struct Confirm {
     pub alt_keys: Option<&'static [char]>,
     /// 아래 안내 줄 (없으면 지우기 확인의 `y·Enter 지우기 · n·Esc 그만두기`)
     pub hint: Option<String>,
+    /// 이 창을 연 플러그인 동작의 콜백 (`porchr.action("session.delete", {ids}, fn)`): 답한 뒤 부른다
+    /// (ok = 예·둘째 갈래를 골랐다, 값 = "all" | "main_only", 로드맵 UP-3 트리가 고르기를 끝낸다)
+    pub cb: Option<u64>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -210,7 +213,7 @@ mod tests {
     #[test]
     fn confirm_alt_keys() {
         let k = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
-        let mut c = Confirm { title: String::new(), lines: vec![], yes: vec![], alt: Some(vec![]), hint: None, alt_keys: None };
+        let mut c = Confirm { title: String::new(), lines: vec![], yes: vec![], alt: Some(vec![]), hint: None, alt_keys: None, cb: None };
         assert_eq!((c.key(&k('m')), c.key(&k('ㅡ')), c.key(&k('f'))), (ConfirmOutcome::Alt, ConfirmOutcome::Alt, ConfirmOutcome::Wait));
         c.alt_keys = Some(ALT_FORK);
         assert_eq!((c.key(&k('f')), c.key(&k('ㄹ')), c.key(&k('m'))), (ConfirmOutcome::Alt, ConfirmOutcome::Alt, ConfirmOutcome::Wait));

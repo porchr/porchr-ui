@@ -8,8 +8,9 @@
 //! (ADR-0015). 플러그인은 normal 계열 모드에 Ctrl+h/j/k/l을 묶는다 (ADR-0017, 사용자 tmux `is_vim`에 porchr-ui).
 //! 입력창의 Ctrl+J(줄바꿈)는 사용자 tmux에서는 오지 않지만 Alt+Enter·Shift+Enter가 있다.
 //! 답 창(권한 요청·질문)의 키는 ask.rs가 플러그인 키맵보다 먼저 받는다. 여기 `WinName::PERMISSION`은 답 창이 쓰지 않은 키다.
-//! 세션 트리(`WinName::TREE`, 묶음 C)의 내장 키는 ↑↓ ←(접기) →(펴기) PgUp PgDn(반 화면) H(모든 세션 ↔ 띄운 폴더 아래)
-//! Home End Enter Del Esc뿐이다 (여러 개 고르기는 플러그인 키맵으로).
+//! 세션 트리(`WinName::TREE`)는 화면 플러그인의 Lua 창이다 (로드맵 UP-3, porchr-code의 tree 플러그인). 내장 키맵은 Ctrl+T와 트리 안
+//! ↑↓ ←(접기) →(펴기) PgUp PgDn(반 화면) H(모든 세션 ↔ 띄운 폴더 아래) M Home End Enter Del Esc를 부품 동작 이름(`tree.*`, [`Bind::Component`])으로
+//! 묶는다: 누를 때 화면 플러그인이 등록한 동작을 부른다 (여러 개 고르기 등은 그 플러그인의 키로).
 //! 맥락 보드(`WinName::BOARD`, 단계 5-2)도 같다: Ctrl+P 열기/닫기, 보드에서 ↑↓ Home End PgUp PgDn Enter Del Esc (더하기·고치기는 플러그인 키맵으로).
 //! 세션 찾기 창(단계 6-2)은 Ctrl+F로 연다. 창 안의 키(↑↓·Ctrl+N/P·Enter·Esc·Ctrl+T)는 창이 먼저 받는다 (search_all.rs).
 
@@ -87,25 +88,6 @@ pub enum Action {
     PermissionDeny,
     AskFocus,
     SessionPick,
-    TreeToggle,
-    TreeDown,
-    TreeUp,
-    TreeFirst,
-    TreeLast,
-    TreeOpen,
-    TreeNew,
-    /// 커서 줄의 main 아래에 sub 세션 (sub 줄이면 그 main, 로드맵 P4-1). 내장 키는 없다
-    TreeNewSub,
-    TreeDelete,
-    TreeSelect,
-    TreeCancel,
-    TreePrevFolder,
-    TreeNextFolder,
-    TreeCollapse,
-    TreeExpand,
-    TreeFold,
-    TreeHalfDown,
-    TreeHalfUp,
     /// 포커스가 있는 Lua 창의 엔진 커서 (플러그인 API 3, `cursor = "engine"`, 로드맵 UP-2a2). 숫자 접두를 센다
     WinCursorDown,
     WinCursorUp,
@@ -113,13 +95,6 @@ pub enum Action {
     WinCursorLast,
     WinCursorHalfDown,
     WinCursorHalfUp,
-    TreeScope,
-    /// 지금 main만 보기 ↔ 그 전 범위 (로드맵 P4-1, ADR-0018)
-    TreeScopeMain,
-    /// 커서 줄의 세션 id(폴더 줄이면 폴더 경로)를 복사한다 (로드맵 T9)
-    TreeYank,
-    /// 트리 넓게 ↔ 되돌리기 (neo-tree `e` toggle_auto_expand_width): 보이는 줄 중 가장 긴 것에 맞춘다 (화면 폭의 60%까지)
-    TreeToggleWidth,
     /// 맥락 보드 (단계 5-2, board.rs): 열기/닫기(열면 보드로), 대화 창의 지금 블록(visual이면 고른 글)을 보드에
     BoardToggle,
     BoardAddBlock,
@@ -153,13 +128,6 @@ pub enum Action {
     UsageView,
     /// 권한 모드를 다음 것으로 (Claude Code 터미널의 Shift+Tab 차례, 로드맵 U-b, `session.permission_mode.set`)
     PermissionModeNext,
-    /// 트리 커서 줄 세션의 이름 바꾸기 (neo-tree `r`)
-    TreeRename,
-    /// 트리 커서 줄 세션을 fork (로드맵 U-d2, ADR-0038 결정 5): 같은 폴더에 새 세션, 그 대화는 커서 세션의 대화를 이어받는다
-    TreeFork,
-    /// 트리 커서 줄을 같은 묶음의 아래·위 줄과 맞바꾼다 (로드맵 U-a, 차례는 코어가 가진다)
-    TreeMoveDown,
-    TreeMoveUp,
     SessionNextWaiting,
     SessionPrev,
     SessionNext,
@@ -373,34 +341,12 @@ impl Action {
         Action::PermissionDeny,
         Action::AskFocus,
         Action::SessionPick,
-        Action::TreeToggle,
-        Action::TreeDown,
-        Action::TreeUp,
-        Action::TreeFirst,
-        Action::TreeLast,
-        Action::TreeOpen,
-        Action::TreeNew,
-        Action::TreeNewSub,
-        Action::TreeDelete,
-        Action::TreeSelect,
-        Action::TreeCancel,
-        Action::TreePrevFolder,
-        Action::TreeNextFolder,
-        Action::TreeCollapse,
-        Action::TreeExpand,
-        Action::TreeFold,
-        Action::TreeHalfDown,
-        Action::TreeHalfUp,
         Action::WinCursorDown,
         Action::WinCursorUp,
         Action::WinCursorFirst,
         Action::WinCursorLast,
         Action::WinCursorHalfDown,
         Action::WinCursorHalfUp,
-        Action::TreeScope,
-        Action::TreeScopeMain,
-        Action::TreeYank,
-        Action::TreeToggleWidth,
         Action::BoardToggle,
         Action::BoardAddBlock,
         Action::BoardDown,
@@ -427,10 +373,6 @@ impl Action {
         Action::SessionYank,
         Action::UsageView,
         Action::PermissionModeNext,
-        Action::TreeRename,
-        Action::TreeFork,
-        Action::TreeMoveDown,
-        Action::TreeMoveUp,
         Action::SessionNextWaiting,
         Action::SessionPrev,
         Action::SessionNext,
@@ -543,34 +485,12 @@ impl Action {
             Action::PermissionDeny => "permission.deny",
             Action::AskFocus => "ask.focus",
             Action::SessionPick => "session.pick",
-            Action::TreeToggle => "tree.toggle",
-            Action::TreeDown => "tree.down",
-            Action::TreeUp => "tree.up",
-            Action::TreeFirst => "tree.first",
-            Action::TreeLast => "tree.last",
-            Action::TreeOpen => "tree.open",
-            Action::TreeNew => "tree.new",
-            Action::TreeNewSub => "tree.new_sub",
-            Action::TreeDelete => "tree.delete",
-            Action::TreeSelect => "tree.select",
-            Action::TreeCancel => "tree.cancel",
-            Action::TreePrevFolder => "tree.prev_folder",
-            Action::TreeNextFolder => "tree.next_folder",
-            Action::TreeCollapse => "tree.collapse",
-            Action::TreeExpand => "tree.expand",
-            Action::TreeFold => "tree.fold",
-            Action::TreeHalfDown => "tree.half_down",
-            Action::TreeHalfUp => "tree.half_up",
             Action::WinCursorDown => "win.cursor_down",
             Action::WinCursorUp => "win.cursor_up",
             Action::WinCursorFirst => "win.cursor_first",
             Action::WinCursorLast => "win.cursor_last",
             Action::WinCursorHalfDown => "win.cursor_half_down",
             Action::WinCursorHalfUp => "win.cursor_half_up",
-            Action::TreeScope => "tree.scope",
-            Action::TreeScopeMain => "tree.scope_main",
-            Action::TreeYank => "tree.yank",
-            Action::TreeToggleWidth => "tree.toggle_width",
             Action::BoardToggle => "board.toggle",
             Action::BoardAddBlock => "board.add_block",
             Action::BoardDown => "board.down",
@@ -597,10 +517,6 @@ impl Action {
             Action::UsageView => "usage.view",
             Action::PermissionModeNext => "permission_mode.next",
             Action::SessionYank => "session.yank",
-            Action::TreeRename => "tree.rename",
-            Action::TreeFork => "tree.fork",
-            Action::TreeMoveDown => "tree.move_down",
-            Action::TreeMoveUp => "tree.move_up",
             Action::SessionNextWaiting => "session.next_waiting",
             Action::SessionPrev => "session.prev",
             Action::SessionNext => "session.next",
@@ -724,34 +640,12 @@ impl Action {
             Action::PermissionDeny => t!("keymap.permission_deny"),
             Action::AskFocus => t!("keymap.ask_focus"),
             Action::SessionPick => t!("keymap.session_pick"),
-            Action::TreeToggle => t!("keymap.tree_toggle"),
-            Action::TreeDown => t!("keymap.tree_down"),
-            Action::TreeUp => t!("keymap.tree_up"),
-            Action::TreeFirst => t!("keymap.tree_first"),
-            Action::TreeLast => t!("keymap.tree_last"),
-            Action::TreeOpen => t!("keymap.tree_open"),
-            Action::TreeNew => t!("keymap.tree_new"),
-            Action::TreeNewSub => t!("keymap.tree_new_sub"),
-            Action::TreeDelete => t!("keymap.tree_delete"),
-            Action::TreeSelect => t!("keymap.tree_select"),
-            Action::TreeCancel => t!("keymap.tree_cancel"),
-            Action::TreePrevFolder => t!("keymap.tree_prev_folder"),
-            Action::TreeNextFolder => t!("keymap.tree_next_folder"),
-            Action::TreeCollapse => t!("keymap.tree_collapse"),
-            Action::TreeExpand => t!("keymap.tree_expand"),
-            Action::TreeFold => t!("keymap.tree_fold"),
-            Action::TreeHalfDown => t!("keymap.tree_half_down"),
-            Action::TreeHalfUp => t!("keymap.tree_half_up"),
             Action::WinCursorDown => t!("keymap.win_cursor_down"),
             Action::WinCursorUp => t!("keymap.win_cursor_up"),
             Action::WinCursorFirst => t!("keymap.win_cursor_first"),
             Action::WinCursorLast => t!("keymap.win_cursor_last"),
             Action::WinCursorHalfDown => t!("keymap.tree_half_down"),
             Action::WinCursorHalfUp => t!("keymap.tree_half_up"),
-            Action::TreeScope => t!("keymap.tree_scope"),
-            Action::TreeScopeMain => t!("keymap.tree_scope_main"),
-            Action::TreeYank => t!("keymap.tree_yank"),
-            Action::TreeToggleWidth => t!("keymap.tree_toggle_width"),
             Action::BoardToggle => t!("keymap.board_toggle"),
             Action::BoardAddBlock => t!("keymap.board_add_block"),
             Action::BoardDown => t!("keymap.board_down"),
@@ -778,10 +672,6 @@ impl Action {
             Action::UsageView => t!("keymap.usage_view"),
             Action::PermissionModeNext => t!("keymap.permission_mode_next"),
             Action::SessionYank => t!("keymap.session_yank"),
-            Action::TreeRename => t!("keymap.tree_rename"),
-            Action::TreeFork => t!("keymap.tree_fork"),
-            Action::TreeMoveDown => t!("keymap.tree_move_down"),
-            Action::TreeMoveUp => t!("keymap.tree_move_up"),
             Action::SessionNextWaiting => t!("keymap.session_next_waiting"),
             Action::SessionPrev => t!("keymap.session_prev"),
             Action::SessionNext => t!("keymap.session_next"),
@@ -859,83 +749,129 @@ impl Action {
     }
 }
 
-/// 내장 키맵 표: (어디서, 키, 동작). 키맵 목록과 안내 문구가 쓴다. `default_key`와 맞춰 둔다
-pub const BUILTIN: &[(Place, &str, Action)] = &[
-    (Place::Global, "Ctrl+Q", Action::Quit),
-    (Place::Global, "Ctrl+X", Action::Cancel),
-    (Place::Global, "Ctrl+N", Action::NewSession),
-    (Place::Global, "Ctrl+R", Action::Reconnect),
-    (Place::Global, "Ctrl+O", Action::SessionPick),
-    (Place::Global, "Ctrl+T", Action::TreeToggle),
-    (Place::Global, "Ctrl+P", Action::BoardToggle),
-    (Place::Global, "Ctrl+F", Action::SearchSessions),
-    (Place::Global, "Ctrl+G", Action::SessionNextWaiting),
-    (Place::Global, "Ctrl+C", Action::ClearInput),
-    (Place::Global, "Tab", Action::FocusNext),
-    (Place::Global, "Shift+Tab", Action::FocusPrev),
-    (Place::Win(WinName::INPUT), "Enter", Action::Submit),
-    (Place::Win(WinName::INPUT), "Alt+Enter", Action::Newline),
-    (Place::Win(WinName::INPUT), "Shift+Enter", Action::Newline),
-    (Place::Win(WinName::INPUT), "Ctrl+J", Action::Newline),
-    (Place::Win(WinName::INPUT), "BS", Action::Backspace),
-    (Place::Win(WinName::INPUT), "Ctrl+H", Action::Backspace),
-    (Place::Win(WinName::INPUT), "Alt+BS", Action::DeleteWordBack),
-    (Place::Win(WinName::INPUT), "Ctrl+W", Action::DeleteWordBack),
-    (Place::Win(WinName::INPUT), "Del", Action::Delete),
-    (Place::Win(WinName::INPUT), "←", Action::Left),
-    (Place::Win(WinName::INPUT), "→", Action::Right),
-    (Place::Win(WinName::INPUT), "Alt+← / Alt+B", Action::Motion(Motion::WordPrev)),
-    (Place::Win(WinName::INPUT), "Alt+→ / Alt+F", Action::Motion(Motion::WordEndAfter)),
-    (Place::Win(WinName::INPUT), "Home", Action::Home),
-    (Place::Win(WinName::INPUT), "Ctrl+A", Action::Home),
-    (Place::Win(WinName::INPUT), "End", Action::End),
-    (Place::Win(WinName::INPUT), "Ctrl+E", Action::End),
-    (Place::Win(WinName::INPUT), "↑", Action::Up),
-    (Place::Win(WinName::INPUT), "↓", Action::Down),
-    (Place::Completion, "↑", Action::Compl(Compl::Prev)),
-    (Place::Completion, "↓", Action::Compl(Compl::Next)),
-    (Place::Completion, "Enter", Action::Compl(Compl::Accept)),
-    (Place::Completion, "Esc", Action::Compl(Compl::Hide)),
-    (Place::Completion, "Tab", Action::Compl(Compl::AcceptGhost)),
-    (Place::Win(WinName::TRANSCRIPT), "↑", Action::BlockPrev),
-    (Place::Win(WinName::TRANSCRIPT), "↓", Action::BlockNext),
-    (Place::Win(WinName::TRANSCRIPT), "Home", Action::BlockFirst),
-    (Place::Win(WinName::TRANSCRIPT), "End", Action::BlockLast),
-    (Place::Win(WinName::TRANSCRIPT), "PgUp", Action::BlockPageUp),
-    (Place::Win(WinName::TRANSCRIPT), "PgDn", Action::BlockPageDown),
-    (Place::Win(WinName::TRANSCRIPT), "Enter", Action::BlockToggle),
-    (Place::Win(WinName::TRANSCRIPT), "Space", Action::BlockToggle),
-    (Place::Win(WinName::TRANSCRIPT), "→", Action::BlockFull),
-    (Place::Win(WinName::TRANSCRIPT), "←", Action::BlockClose),
-    (Place::Win(WinName::TRANSCRIPT), "Esc", Action::FocusInput),
-    (Place::Win(WinName::TREE), "↑", Action::TreeUp),
-    (Place::Win(WinName::TREE), "↓", Action::TreeDown),
-    (Place::Win(WinName::TREE), "Home", Action::TreeFirst),
-    (Place::Win(WinName::TREE), "End", Action::TreeLast),
-    (Place::Win(WinName::TREE), "←", Action::TreeCollapse),
-    (Place::Win(WinName::TREE), "→", Action::TreeExpand),
-    (Place::Win(WinName::TREE), "PgDn", Action::TreeHalfDown),
-    (Place::Win(WinName::TREE), "PgUp", Action::TreeHalfUp),
-    (Place::Win(WinName::TREE), "H", Action::TreeScope),
-    (Place::Win(WinName::TREE), "M", Action::TreeScopeMain),
-    (Place::Win(WinName::TREE), "Enter", Action::TreeOpen),
-    (Place::Win(WinName::TREE), "Del", Action::TreeDelete),
-    (Place::Win(WinName::TREE), "Esc", Action::FocusInput),
-    (Place::Win(WinName::BOARD), "↑", Action::BoardUp),
-    (Place::Win(WinName::BOARD), "↓", Action::BoardDown),
-    (Place::Win(WinName::BOARD), "Home", Action::BoardFirst),
-    (Place::Win(WinName::BOARD), "End", Action::BoardLast),
-    (Place::Win(WinName::BOARD), "PgDn", Action::BoardHalfDown),
-    (Place::Win(WinName::BOARD), "PgUp", Action::BoardHalfUp),
-    (Place::Win(WinName::BOARD), "Enter", Action::BoardOpen),
-    (Place::Win(WinName::BOARD), "Del", Action::BoardDelete),
-    (Place::Win(WinName::BOARD), "Esc", Action::FocusInput),
+/// 내장 키맵 표: (어디서, 키, 묶은 것). 키맵 목록과 안내 문구가 쓴다. `default_key`와 맞춰 둔다
+pub const BUILTIN: &[(Place, &str, Bind)] = &[
+    (Place::Global, "Ctrl+Q", Bind::Act(Action::Quit)),
+    (Place::Global, "Ctrl+X", Bind::Act(Action::Cancel)),
+    (Place::Global, "Ctrl+N", Bind::Act(Action::NewSession)),
+    (Place::Global, "Ctrl+R", Bind::Act(Action::Reconnect)),
+    (Place::Global, "Ctrl+O", Bind::Act(Action::SessionPick)),
+    (Place::Global, "Ctrl+T", Bind::Component("tree.toggle")),
+    (Place::Global, "Ctrl+P", Bind::Act(Action::BoardToggle)),
+    (Place::Global, "Ctrl+F", Bind::Act(Action::SearchSessions)),
+    (Place::Global, "Ctrl+G", Bind::Act(Action::SessionNextWaiting)),
+    (Place::Global, "Ctrl+C", Bind::Act(Action::ClearInput)),
+    (Place::Global, "Tab", Bind::Act(Action::FocusNext)),
+    (Place::Global, "Shift+Tab", Bind::Act(Action::FocusPrev)),
+    (Place::Win(WinName::INPUT), "Enter", Bind::Act(Action::Submit)),
+    (Place::Win(WinName::INPUT), "Alt+Enter", Bind::Act(Action::Newline)),
+    (Place::Win(WinName::INPUT), "Shift+Enter", Bind::Act(Action::Newline)),
+    (Place::Win(WinName::INPUT), "Ctrl+J", Bind::Act(Action::Newline)),
+    (Place::Win(WinName::INPUT), "BS", Bind::Act(Action::Backspace)),
+    (Place::Win(WinName::INPUT), "Ctrl+H", Bind::Act(Action::Backspace)),
+    (Place::Win(WinName::INPUT), "Alt+BS", Bind::Act(Action::DeleteWordBack)),
+    (Place::Win(WinName::INPUT), "Ctrl+W", Bind::Act(Action::DeleteWordBack)),
+    (Place::Win(WinName::INPUT), "Del", Bind::Act(Action::Delete)),
+    (Place::Win(WinName::INPUT), "←", Bind::Act(Action::Left)),
+    (Place::Win(WinName::INPUT), "→", Bind::Act(Action::Right)),
+    (Place::Win(WinName::INPUT), "Alt+← / Alt+B", Bind::Act(Action::Motion(Motion::WordPrev))),
+    (Place::Win(WinName::INPUT), "Alt+→ / Alt+F", Bind::Act(Action::Motion(Motion::WordEndAfter))),
+    (Place::Win(WinName::INPUT), "Home", Bind::Act(Action::Home)),
+    (Place::Win(WinName::INPUT), "Ctrl+A", Bind::Act(Action::Home)),
+    (Place::Win(WinName::INPUT), "End", Bind::Act(Action::End)),
+    (Place::Win(WinName::INPUT), "Ctrl+E", Bind::Act(Action::End)),
+    (Place::Win(WinName::INPUT), "↑", Bind::Act(Action::Up)),
+    (Place::Win(WinName::INPUT), "↓", Bind::Act(Action::Down)),
+    (Place::Completion, "↑", Bind::Act(Action::Compl(Compl::Prev))),
+    (Place::Completion, "↓", Bind::Act(Action::Compl(Compl::Next))),
+    (Place::Completion, "Enter", Bind::Act(Action::Compl(Compl::Accept))),
+    (Place::Completion, "Esc", Bind::Act(Action::Compl(Compl::Hide))),
+    (Place::Completion, "Tab", Bind::Act(Action::Compl(Compl::AcceptGhost))),
+    (Place::Win(WinName::TRANSCRIPT), "↑", Bind::Act(Action::BlockPrev)),
+    (Place::Win(WinName::TRANSCRIPT), "↓", Bind::Act(Action::BlockNext)),
+    (Place::Win(WinName::TRANSCRIPT), "Home", Bind::Act(Action::BlockFirst)),
+    (Place::Win(WinName::TRANSCRIPT), "End", Bind::Act(Action::BlockLast)),
+    (Place::Win(WinName::TRANSCRIPT), "PgUp", Bind::Act(Action::BlockPageUp)),
+    (Place::Win(WinName::TRANSCRIPT), "PgDn", Bind::Act(Action::BlockPageDown)),
+    (Place::Win(WinName::TRANSCRIPT), "Enter", Bind::Act(Action::BlockToggle)),
+    (Place::Win(WinName::TRANSCRIPT), "Space", Bind::Act(Action::BlockToggle)),
+    (Place::Win(WinName::TRANSCRIPT), "→", Bind::Act(Action::BlockFull)),
+    (Place::Win(WinName::TRANSCRIPT), "←", Bind::Act(Action::BlockClose)),
+    (Place::Win(WinName::TRANSCRIPT), "Esc", Bind::Act(Action::FocusInput)),
+    (Place::Win(WinName::TREE), "↑", Bind::Component("tree.up")),
+    (Place::Win(WinName::TREE), "↓", Bind::Component("tree.down")),
+    (Place::Win(WinName::TREE), "Home", Bind::Component("tree.first")),
+    (Place::Win(WinName::TREE), "End", Bind::Component("tree.last")),
+    (Place::Win(WinName::TREE), "←", Bind::Component("tree.collapse")),
+    (Place::Win(WinName::TREE), "→", Bind::Component("tree.expand")),
+    (Place::Win(WinName::TREE), "PgDn", Bind::Component("tree.half_down")),
+    (Place::Win(WinName::TREE), "PgUp", Bind::Component("tree.half_up")),
+    (Place::Win(WinName::TREE), "H", Bind::Component("tree.scope")),
+    (Place::Win(WinName::TREE), "M", Bind::Component("tree.scope_main")),
+    (Place::Win(WinName::TREE), "Enter", Bind::Component("tree.open")),
+    (Place::Win(WinName::TREE), "Del", Bind::Component("tree.delete")),
+    (Place::Win(WinName::TREE), "Esc", Bind::Act(Action::FocusInput)),
+    (Place::Win(WinName::BOARD), "↑", Bind::Act(Action::BoardUp)),
+    (Place::Win(WinName::BOARD), "↓", Bind::Act(Action::BoardDown)),
+    (Place::Win(WinName::BOARD), "Home", Bind::Act(Action::BoardFirst)),
+    (Place::Win(WinName::BOARD), "End", Bind::Act(Action::BoardLast)),
+    (Place::Win(WinName::BOARD), "PgDn", Bind::Act(Action::BoardHalfDown)),
+    (Place::Win(WinName::BOARD), "PgUp", Bind::Act(Action::BoardHalfUp)),
+    (Place::Win(WinName::BOARD), "Enter", Bind::Act(Action::BoardOpen)),
+    (Place::Win(WinName::BOARD), "Del", Bind::Act(Action::BoardDelete)),
+    (Place::Win(WinName::BOARD), "Esc", Bind::Act(Action::FocusInput)),
 ];
 
-/// 안내 문구에 쓰는 내장 키 이름: "Ctrl+X" (전역 키만, 처음 것)
+/// 내장 키맵이 묶는 것: 엔진 동작, 또는 화면 플러그인이 등록하는 부품 동작의 이름. 부품 동작은 누를 때 푼다: 플러그인이 그 이름으로
+/// 등록한 동작을 부르고, 없으면 기본 화면 플러그인이 맡는 동작이라고 알린다 (로드맵 UP-3: 트리는 porchr-code의 tree 플러그인)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bind {
+    Act(Action),
+    Component(&'static str),
+}
+
+impl Bind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Bind::Act(a) => a.name(),
+            Bind::Component(n) => n,
+        }
+    }
+
+    /// 키맵 목록에 보일 이름
+    pub fn label(self) -> Cow<'static, str> {
+        match self {
+            Bind::Act(a) => a.label(),
+            Bind::Component(n) => component_label(n),
+        }
+    }
+}
+
+/// 내장 키맵이 묶는 부품 동작의 이름표 (그 부품을 그리는 화면 플러그인이 등록한다)
+fn component_label(n: &'static str) -> Cow<'static, str> {
+    match n {
+        "tree.toggle" => t!("keymap.tree_toggle"),
+        "tree.up" => t!("keymap.tree_up"),
+        "tree.down" => t!("keymap.tree_down"),
+        "tree.first" => t!("keymap.tree_first"),
+        "tree.last" => t!("keymap.tree_last"),
+        "tree.collapse" => t!("keymap.tree_collapse"),
+        "tree.expand" => t!("keymap.tree_expand"),
+        "tree.half_down" => t!("keymap.tree_half_down"),
+        "tree.half_up" => t!("keymap.tree_half_up"),
+        "tree.scope" => t!("keymap.tree_scope"),
+        "tree.scope_main" => t!("keymap.tree_scope_main"),
+        "tree.open" => t!("keymap.tree_open"),
+        "tree.delete" => t!("keymap.tree_delete"),
+        n => Cow::Borrowed(n),
+    }
+}
+
+/// 안내 문구에 쓰는 내장 키 이름: "Ctrl+X" (전역 키만, 처음 것. 엔진 동작만)
 pub fn builtin_key_names() -> Vec<(Action, String)> {
     let mut v: Vec<(Action, String)> = vec![];
-    for (place, key, a) in BUILTIN {
+    for (place, key, b) in BUILTIN {
+        let Bind::Act(a) = b else { continue };
         if *place == Place::Global && !v.iter().any(|(x, _)| x == a) {
             v.push((*a, key.to_string()));
         }
@@ -947,6 +883,8 @@ pub fn builtin_key_names() -> Vec<(Action, String)> {
 
 pub enum KeyResult {
     Action(Action),
+    /// 화면 플러그인이 등록하는 부품 동작 (이름)
+    Component(&'static str),
     /// 입력창에 들어갈 글자
     Char(char),
     None,
@@ -956,6 +894,7 @@ pub enum KeyResult {
 pub fn default_key(focus: WinName, key: &KeyEvent, global: bool) -> KeyResult {
     use KeyCode as K;
     use KeyResult::Action as A;
+    use KeyResult::Component as C;
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
     let shift = key.modifiers.contains(KeyModifiers::SHIFT);
@@ -967,7 +906,7 @@ pub fn default_key(focus: WinName, key: &KeyEvent, global: bool) -> KeyResult {
             K::Char('n') if ctrl => return A(Action::NewSession),
             K::Char('r') if ctrl => return A(Action::Reconnect),
             K::Char('o') if ctrl => return A(Action::SessionPick),
-            K::Char('t') if ctrl => return A(Action::TreeToggle),
+            K::Char('t') if ctrl => return KeyResult::Component("tree.toggle"),
             K::Char('p') if ctrl => return A(Action::BoardToggle),
             K::Char('f') if ctrl => return A(Action::SearchSessions),
             K::Char('g') if ctrl => return A(Action::SessionNextWaiting),
@@ -1018,18 +957,18 @@ pub fn default_key(focus: WinName, key: &KeyEvent, global: bool) -> KeyResult {
         },
         WinName::TREE if !global => KeyResult::None,
         WinName::TREE => match key.code {
-            K::Up => A(Action::TreeUp),
-            K::Down => A(Action::TreeDown),
-            K::Home => A(Action::TreeFirst),
-            K::End => A(Action::TreeLast),
-            K::Left => A(Action::TreeCollapse),
-            K::Right => A(Action::TreeExpand),
-            K::PageDown => A(Action::TreeHalfDown),
-            K::PageUp => A(Action::TreeHalfUp),
-            K::Char('H') => A(Action::TreeScope),
-            K::Char('M') => A(Action::TreeScopeMain),
-            K::Enter => A(Action::TreeOpen),
-            K::Delete => A(Action::TreeDelete),
+            K::Up => C("tree.up"),
+            K::Down => C("tree.down"),
+            K::Home => C("tree.first"),
+            K::End => C("tree.last"),
+            K::Left => C("tree.collapse"),
+            K::Right => C("tree.expand"),
+            K::PageDown => C("tree.half_down"),
+            K::PageUp => C("tree.half_up"),
+            K::Char('H') => C("tree.scope"),
+            K::Char('M') => C("tree.scope_main"),
+            K::Enter => C("tree.open"),
+            K::Delete => C("tree.delete"),
             K::Esc => A(Action::FocusInput),
             _ => KeyResult::None,
         },
@@ -1094,11 +1033,16 @@ mod tests {
     #[test]
     fn builtin_tree_arrows_fold_and_pages() {
         let k = |c| KeyEvent::new(c, KeyModifiers::NONE);
-        assert!(matches!(default_key(WinName::TREE, &k(KeyCode::Left), true), KeyResult::Action(Action::TreeCollapse)));
-        assert!(matches!(default_key(WinName::TREE, &k(KeyCode::Right), true), KeyResult::Action(Action::TreeExpand)));
-        assert!(matches!(default_key(WinName::TREE, &k(KeyCode::PageDown), true), KeyResult::Action(Action::TreeHalfDown)));
+        // 트리 키는 부품 동작 이름 (로드맵 UP-3: 누를 때 화면 플러그인이 등록한 동작을 부른다)
+        assert!(matches!(default_key(WinName::TREE, &k(KeyCode::Left), true), KeyResult::Component("tree.collapse")));
+        assert!(matches!(default_key(WinName::TREE, &k(KeyCode::Right), true), KeyResult::Component("tree.expand")));
+        assert!(matches!(default_key(WinName::TREE, &k(KeyCode::PageDown), true), KeyResult::Component("tree.half_down")));
         let shift_h = KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT);
-        assert!(matches!(default_key(WinName::TREE, &shift_h, true), KeyResult::Action(Action::TreeScope)));
+        assert!(matches!(default_key(WinName::TREE, &shift_h, true), KeyResult::Component("tree.scope")));
+        let ctrl_t = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
+        assert!(matches!(default_key(WinName::INPUT, &ctrl_t, true), KeyResult::Component("tree.toggle")));
+        // 표의 부품 동작 이름표는 내장 키맵의 것 (키맵 목록)
+        assert!(BUILTIN.iter().all(|(_, _, b)| !b.label().contains('.')), "부품 동작마다 이름표가 있다");
         assert!(matches!(default_key(WinName::TREE, &k(KeyCode::Left), false), KeyResult::None), "플러그인이 내장 키를 끄면 없다");
     }
 }

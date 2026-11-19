@@ -6,9 +6,6 @@ plugin.notify_bad_level:
 plugin.read_failed:
   en: "Couldn't read the plugin: %{path}"
   ko: "플러그인을 읽을 수 없다: %{path}"
-plugin.tree_scope_bad:
-  en: "porchr.opt.tree_scope must be under or all: %{value}"
-  ko: "porchr.opt.tree_scope는 under나 all이다: %{value}"
 plugin.operator_mode:
   en: "Operator-pending"
   ko: "연산자 뒤"

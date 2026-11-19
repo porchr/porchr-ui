@@ -562,7 +562,7 @@ mod tests {
         p.set_lines(b, 0, -1, lines(&["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"])).unwrap();
         let id = p.win_open("side", b, WinCfg::default(), None).unwrap();
         assert!(p.win_open("side", b, WinCfg::default(), None).is_err(), "같은 이름");
-        assert!(p.win_open("tree", b, WinCfg::default(), None).is_err(), "내장 창 이름");
+        assert!(p.win_open("board", b, WinCfg::default(), None).is_err(), "내장 창 이름");
         assert!(p.win_open("", b, WinCfg::default(), None).is_err(), "이름 없음");
         assert!(p.win_open("x", 99, WinCfg::default(), None).is_err(), "없는 버퍼");
         let n = WinName::intern("side");

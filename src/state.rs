@@ -5,11 +5,10 @@ use crate::ask::{AskState, Outcome, SETTLE};
 use crate::body::Body;
 use crate::edit::{Cmd, Motion, Operator, Register, TextObj, VisualKind};
 use crate::input::TextInput;
-use crate::keymap::{default_key, Action, WinName, KeyResult};
+use crate::keymap::{default_key, Action, Bind, KeyResult, WinName};
 use crate::model::{Ask, Item, Transcript};
 use crate::overlay::{Confirm, ConfirmOutcome, ListKind, ListRow, ListView, WhichKey};
 use crate::sessions::{Picker, PickerOutcome, Sessions};
-use crate::tree::{Tree, TreeOut};
 use porchr_proto::{ElicitationAction, ElicitationValue, PermissionOptionKind, RawEvent};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::{BTreeMap, HashMap};
@@ -209,7 +208,7 @@ pub struct UiState {
     /// 도는 코어와 깐 porchr의 버전이 다르다 (ADR-0029: 업그레이드는 도는 코어를 건드리지 않는다). 에이전트 줄에 늘 보인다
     pub core_gap: Option<porchr_client::VersionGap>,
     /// 답 창으로 옮기기 전의 영역. 답하고 나면 여기로 돌아간다
-    prev_focus: WinName,
+    pub(crate) prev_focus: WinName,
     /// 답 창 (맨 앞의 권한 요청·질문). 없으면 기다리는 것이 없다
     pub ask: Option<AskState>,
     /// 맨 앞 요청이 흐름의 문이면 그 보고 파일의 지금 글 (경로, 글). 승인하기 전에 고치면 그 글이 넘어가서 답 창이 보여 준다 (로드맵 P4-3b 검토 R2).
@@ -221,10 +220,8 @@ pub struct UiState {
     pub sessions: Sessions,
     /// 세션 고르기 창 (열려 있으면 모든 키를 먼저 받는다)
     pub picker: Option<Picker>,
-    /// 세션 트리 (왼쪽, tree.rs). 화면이 좁으면 떠 있는 창으로 뜬다
-    pub tree: Tree,
-    /// 트리에서 오른쪽(Ctrl+l)으로 나갈 때 돌아갈 창 (트리에 들어오기 전 창)
-    tree_return: WinName,
+    /// porchr-ui를 띄운 폴더 (`--cwd`, 실제 경로). 세션 트리 플러그인의 처음 보기 범위 (`porchr.state().launch_cwd`)
+    pub launch_cwd: Option<String>,
     /// 맥락 보드 (단계 5-2, board.rs·board_state.rs): 코어가 보낸 보드 (아직 못 읽었으면 None), 읽지 못한 까닭
     pub board: Option<porchr_proto::Board>,
     pub board_err: Option<String>,
@@ -379,7 +376,7 @@ pub struct UiState {
 impl UiState {
     pub fn new(session_id: String, cwd: String, requested_mode: Option<String>) -> Self {
         Self {
-            tree: Tree::new(session_id.clone()),
+            launch_cwd: None,
             session_id,
             cwd,
             requested_mode,
@@ -406,7 +403,6 @@ impl UiState {
             theme_gen: crate::theme::generation(),
             sessions: Sessions::default(),
             picker: None,
-            tree_return: WinName::INPUT,
             board: None,
             board_err: None,
             board_pane: Default::default(),
@@ -832,9 +828,7 @@ impl UiState {
         let mut st = UiState::new(info.session_id.clone(), info.cwd.clone(), info.permission_mode.clone());
         st.transcript.status.state = Some(info.state);
         st.sessions = std::mem::take(&mut self.sessions);
-        st.tree = std::mem::take(&mut self.tree);
-        st.tree.cancel();
-        st.tree.current = Some(info.session_id.clone());
+        st.launch_cwd = self.launch_cwd.clone();
         // 보드 창(열림·폭·접은 칸)은 그대로, 보드 내용은 새 세션 것을 코어에서 읽는다 (app.rs)
         st.board_pane = std::mem::take(&mut self.board_pane);
         // 창 저장소(자리·폭)는 그대로, 대화 창·입력창의 맨 위 줄은 새 세션의 글로 다시 (트리·보드는 세션과 상관없어 그대로)
@@ -860,17 +854,12 @@ impl UiState {
         if !st.input_shown {
             st.focus = WinName::TRANSCRIPT;
         }
-        // 트리에서 ]b·지우기 등으로 바꿨으면 트리에 남는다 (Enter로 열면 tree.open이 먼저 대화 쪽으로 옮겨 둔다).
-        // 커서는 그대로 둔다: 지운 뒤에는 지운 자리 가까이에 있어야 이어서 지우기 편하다
-        if self.focus == WinName::TREE && st.tree.open {
-            st.tree_return = st.focus;
-            st.focus = WinName::TREE;
-        }
         if self.focus == WinName::BOARD && st.board_pane.open {
             st.board_return = st.focus;
             st.focus = WinName::BOARD;
         }
-        // 플러그인의 Lua 창에 있었으면 그 창에 남는다 (저장소는 세션을 바꿔도 같다, 검토 R4)
+        // 플러그인의 Lua 창에 있었으면 그 창에 남는다 (저장소는 세션을 바꿔도 같다, 검토 R4). 세션 트리(화면 플러그인)에서 ]b·지우기 등으로
+        // 바꿨으면 트리에 남는다
         if !self.focus.is_builtin() && st.panels.borrow().focus_ok(self.focus) {
             st.focus = self.focus;
         }
@@ -934,9 +923,6 @@ impl UiState {
             WinName::TRANSCRIPT => {
                 let _ = self.handle(if down { Action::BlockNext } else { Action::BlockPrev });
             }
-            WinName::TREE => {
-                let _ = self.handle_n(if down { Action::TreeDown } else { Action::TreeUp }, Some(3));
-            }
             WinName::BOARD => {
                 let _ = self.handle_n(if down { Action::BoardDown } else { Action::BoardUp }, Some(3));
             }
@@ -983,17 +969,16 @@ impl UiState {
         if let Some(c) = &self.confirm {
             return Some(match c.key(key) {
                 ConfirmOutcome::Yes => {
-                    self.tree.cancel();
-                    self.confirm.take().map(|c| c.yes).unwrap_or_default()
+                    let c = self.confirm.take();
+                    let cb = answered(c.as_ref().and_then(|c| c.cb), Some("all"));
+                    c.map(|c| c.yes).unwrap_or_default().into_iter().chain(cb).collect()
                 }
                 ConfirmOutcome::Alt => {
-                    self.tree.cancel();
-                    self.confirm.take().and_then(|c| c.alt).unwrap_or_default()
+                    let c = self.confirm.take();
+                    let cb = answered(c.as_ref().and_then(|c| c.cb), Some("main_only"));
+                    c.and_then(|c| c.alt).unwrap_or_default().into_iter().chain(cb).collect()
                 }
-                ConfirmOutcome::No => {
-                    self.confirm = None;
-                    vec![]
-                }
+                ConfirmOutcome::No => answered(self.confirm.take().and_then(|c| c.cb), None).into_iter().collect(),
                 ConfirmOutcome::Wait => vec![],
             });
         }
@@ -1179,9 +1164,8 @@ impl UiState {
     pub fn spinning(&self) -> bool {
         let agent = self.agentline.is_none() && self.transcript.pending.is_empty() && self.in_turn();
         let busy = |i: &porchr_proto::SessionInfo| i.waiting() == 0 && matches!(i.state, porchr_proto::SessionState::Running | porchr_proto::SessionState::AwaitingPermission);
-        // 트리는 보이는 세션 줄만 (범위 밖·접힌 폴더의 세션은 그리지 않는다, 검토 R4). 고르기 창은 모든 세션
-        let listed = (self.picker.is_some() && self.sessions.list.iter().any(busy))
-            || (self.tree_visible() && self.tree.rows(&self.sessions).iter().filter_map(|r| r.session).any(busy));
+        // 고르기 창은 모든 세션 (세션 트리는 화면 플러그인이 조각의 `anim`으로 돌린다)
+        let listed = self.picker.is_some() && self.sessions.list.iter().any(busy);
         agent || listed
     }
 
@@ -1314,13 +1298,23 @@ impl UiState {
     /// 내장 키맵으로 키 하나 (플러그인이 없을 때). 자동완성 메뉴가 열려 있으면 ↑↓·Enter·Esc는 메뉴 것
     /// (Enter는 고른 줄이 있을 때만. 없으면 보내기). 흐린 글이 있으면 Tab은 받기
     pub fn handle_key(&mut self, key: &KeyEvent) -> Option<Effect> {
-        let a = self.builtin_key(key)?;
-        self.handle(a)
+        match self.builtin_key(key)? {
+            Bind::Act(a) => self.handle(a),
+            Bind::Component(name) => {
+                self.component_missing(name);
+                None
+            }
+        }
     }
 
-    /// 내장 키맵의 앞부분: 흐린 글 Tab, 자동완성 메뉴, 입력창 글자는 여기서 하고, 남은 동작을 돌려준다.
-    /// 플러그인 호스트는 그 동작을 플러그인이 같은 이름으로 등록했으면 그것을 부른다 (화면 플러그인의 부품 동작, plugin.rs)
-    pub fn builtin_key(&mut self, key: &KeyEvent) -> Option<Action> {
+    /// 내장 키맵이 묶은 부품 동작을 등록한 화면 플러그인이 없다 (`--no-plugins`, 그 플러그인을 껐다)
+    pub fn component_missing(&mut self, name: &str) {
+        self.notify(t!("state.component_missing", name = name));
+    }
+
+    /// 내장 키맵의 앞부분: 흐린 글 Tab, 자동완성 메뉴, 입력창 글자는 여기서 하고, 남은 동작(엔진 동작이나 부품 동작 이름)을 돌려준다.
+    /// 플러그인 호스트는 그 이름으로 플러그인이 등록한 동작이 있으면 그것을 부른다 (화면 플러그인의 트리, plugin.rs)
+    pub fn builtin_key(&mut self, key: &KeyEvent) -> Option<Bind> {
         // 흐린 글이 있으면 Tab은 받기 (없으면 다음 영역)
         if key.code == ratatui::crossterm::event::KeyCode::Tab && self.completion_applies(crate::complete::Compl::AcceptGhost) {
             self.completion_action(crate::complete::Compl::AcceptGhost);
@@ -1342,7 +1336,8 @@ impl UiState {
             }
         }
         match default_key(self.focus, key, true) {
-            KeyResult::Action(a) => Some(a),
+            KeyResult::Action(a) => Some(Bind::Act(a)),
+            KeyResult::Component(n) => Some(Bind::Component(n)),
             KeyResult::Char(c) => {
                 self.input.insert_char(c);
                 None
@@ -1425,7 +1420,6 @@ impl UiState {
     /// 돌아가려는 창이 지금 없으면 대화 창 (트리를 닫았거나, 입력창을 껐거나, 답 창이 없어졌을 때)
     pub(crate) fn usable(&self, f: WinName) -> WinName {
         match f {
-            WinName::TREE if !self.tree.open => WinName::TRANSCRIPT,
             WinName::BOARD if !self.board_pane.open => WinName::TRANSCRIPT,
             WinName::INPUT if !self.input_shown => WinName::TRANSCRIPT,
             WinName::PERMISSION if self.transcript.pending.is_empty() => WinName::TRANSCRIPT,
@@ -1435,31 +1429,8 @@ impl UiState {
         }
     }
 
-    /// 트리가 떠 있는 창인가 (화면이 좁을 때, ADR-0017)
-    pub fn tree_floating(&self) -> bool {
-        self.tree.open && self.screen_width() < crate::view::SIDE_MIN_WIDTH
-    }
-
-    /// 트리를 그리나. 떠 있는 창이면 트리에 있을 때만 보인다
-    pub fn tree_visible(&self) -> bool {
-        self.tree.open && (!self.tree_floating() || self.focus == WinName::TREE)
-    }
-
-    /// 트리를 열고 지금 세션에 커서를 둔다 (neo-tree가 지금 파일을 보여 주는 것처럼)
-    pub fn open_tree(&mut self) {
-        self.tree.open = true;
-        self.tree.reveal(&self.sessions, &self.session_id);
-    }
-
-    /// 트리에서 대화 쪽(들어오기 전 창)으로 나간다
-    fn leave_tree(&mut self) {
-        let back = self.usable(if self.tree_return == WinName::TREE { WinName::TRANSCRIPT } else { self.tree_return });
-        self.set_focus(back);
-    }
-
-    /// 세션이 지워졌다: 목록과 트리에서 뺀다
+    /// 세션이 지워졌다: 목록에서 뺀다
     pub fn remove_session(&mut self, id: &str) {
-        self.tree.removed(&self.sessions, id);
         self.sessions.list.retain(|i| i.session_id != id);
         if self.prev_session.as_deref() == Some(id) {
             self.prev_session = None;
@@ -1482,7 +1453,8 @@ impl UiState {
             .map(|i| i.session_id.clone())
     }
 
-    /// 지우기 확인 창을 띄운다. sub가 딸린 main이 있으면 갈래가 둘이다 (로드맵 P4-1, ADR-0018 규칙 3): y 같이 지우기 / m main만
+    /// 지우기 확인 창을 띄운다. sub가 딸린 main이 있으면 갈래가 둘이다 (로드맵 P4-1, ADR-0018 규칙 3): y 같이 지우기 / m main만.
+    /// `porchr.action("session.delete", {ids}, fn)`이면 답한 뒤 그 콜백 (plugin.rs가 `confirm.cb`에 단다)
     pub(crate) fn confirm_delete(&mut self, ids: Vec<String>) {
         let subs_of = |id: &str| self.sessions.list.iter().filter(|i| i.parent_session_id.as_deref() == Some(id)).count();
         let names: Vec<String> = ids
@@ -1512,7 +1484,7 @@ impl UiState {
             lines.push(t!("state.delete_subs_note", n = extra).into_owned());
             vec![Effect::DeleteSessionsKeepSubs(ids.clone())]
         });
-        self.confirm = Some(Confirm { title: t!("state.delete_title", n = ids.len()).into_owned(), lines, yes: vec![Effect::DeleteSessions(ids)], alt, hint: None, alt_keys: None });
+        self.confirm = Some(Confirm { title: t!("state.delete_title", n = ids.len()).into_owned(), lines, yes: vec![Effect::DeleteSessions(ids)], alt, hint: None, alt_keys: None, cb: None });
     }
 
     /// 이름 바꾸기 창을 연다 (목록에 없는 세션이면 알린다)
@@ -1579,25 +1551,6 @@ impl UiState {
         self.yanked(Some(Register::chars(id.to_string())))
     }
 
-    /// 트리 `y` (`tree.yank`, 로드맵 T9): 커서 줄의 세션 id 전체(폴더 줄이면 폴더 경로)를 복사한다.
-    /// 본문 `y`와 같은 길이다: 레지스터에 넣고, 클립보드를 쓰면(`porchr.opt.clipboard`) 시스템 클립보드에도. 글자 단위라 입력창에 `p`로 붙는다
-    fn tree_yank(&mut self) -> Option<Effect> {
-        let (what, text) = match self.tree.cursor_key(&self.sessions) {
-            Some(crate::tree::Key::Session(id)) => (t!("state.yank_session_id"), id),
-            Some(crate::tree::Key::Folder(path)) => (t!("state.yank_folder_path"), path),
-            None => {
-                self.notify(t!("state.no_sessions"));
-                return None;
-            }
-        };
-        if self.clipboard {
-            self.notify(t!("state.tree_yanked", what = what, text = text));
-        } else {
-            self.notify(t!("state.tree_yanked_register", what = what, text = text));
-        }
-        self.yanked(Some(Register::chars(text)))
-    }
-
     /// `session.new_sub`: 지금 세션이 main이면 그 아래, sub면 그 main 아래에, 지금 세션의 폴더로 (ADR-0018 규칙 2에 맞는다)
     fn new_sub_session(&mut self) -> Option<Effect> {
         let cwd = self.sessions.get(&self.session_id).map(|i| i.cwd.clone()).unwrap_or_else(|| self.cwd.clone());
@@ -1639,28 +1592,6 @@ impl UiState {
         match self.sessions.get(id).and_then(|i| i.parent_session_id.clone()) {
             Some(p) if self.sessions.get(&p).is_some() => p,
             _ => id.to_string(),
-        }
-    }
-
-    /// 트리 동작의 결과
-    fn tree_out(&mut self, out: TreeOut) -> Option<Effect> {
-        match out {
-            TreeOut::None => None,
-            TreeOut::Open(id) => {
-                // 대화 쪽으로 먼저 옮겨 둔다 (neo-tree처럼 연 세션으로 간다. 트리는 열린 채, 떠 있는 창이면 닫힌다)
-                self.leave_tree();
-                (id != self.session_id).then_some(Effect::SwitchSession(id))
-            }
-            TreeOut::New(cwd) => Some(Effect::NewSession(Some(cwd))),
-            TreeOut::NewSub(parent, cwd) => Some(Effect::NewSubSession { parent, cwd }),
-            TreeOut::Delete(ids) => {
-                self.confirm_delete(ids);
-                None
-            }
-            TreeOut::Notify(level, m) => {
-                self.notify_at(level, m);
-                None
-            }
         }
     }
 
@@ -1749,16 +1680,6 @@ impl UiState {
                     self.selected = self.body.item_of(self.body.cursor());
                 }
             }
-        }
-        if f == WinName::TREE && self.focus != WinName::TREE {
-            self.tree_return = self.focus;
-            if !self.tree.open {
-                self.open_tree();
-            }
-        }
-        if f != WinName::TREE && self.focus == WinName::TREE && self.tree_floating() {
-            // 떠 있는 트리는 나가면 닫는다 (neo-tree float와 같다)
-            self.tree.open = false;
         }
         if f == WinName::BOARD && self.focus != WinName::BOARD {
             self.board_return = self.focus;
@@ -2078,107 +1999,7 @@ impl UiState {
             }
             Action::SearchSessions => self.search_all.open(None, &self.cwd, Instant::now()),
             Action::SearchSessionsWord => self.search_all_word(),
-            // 열면 트리로 간다. 열려 있으면 닫는다 (neo-tree 토글). 떠 있는 트리가 숨어 있으면(다른 창에 있으면) 다시 보인다
-            Action::TreeToggle => {
-                if !self.tree.open {
-                    self.open_tree();
-                    self.set_focus(WinName::TREE);
-                } else if self.focus == WinName::TREE {
-                    self.leave_tree();
-                    self.tree.open = false;
-                } else if self.tree_floating() {
-                    self.set_focus(WinName::TREE);
-                } else {
-                    self.tree.open = false;
-                }
-            }
             Action::WinCursorDown | Action::WinCursorUp | Action::WinCursorFirst | Action::WinCursorLast | Action::WinCursorHalfDown | Action::WinCursorHalfUp => self.panel_cursor(a, count),
-            // 트리 안 동작은 트리에 있을 때만 (다른 창에서 tree.down 등을 불러도 커서가 몰래 움직이지 않게)
-            Action::TreeDown
-            | Action::TreeUp
-            | Action::TreeFirst
-            | Action::TreeLast
-            | Action::TreeOpen
-            | Action::TreeNew
-            | Action::TreeNewSub
-            | Action::TreeDelete
-            | Action::TreeSelect
-            | Action::TreeCancel
-            | Action::TreePrevFolder
-            | Action::TreeNextFolder
-            | Action::TreeCollapse
-            | Action::TreeExpand
-            | Action::TreeFold
-            | Action::TreeHalfDown
-            | Action::TreeHalfUp
-            | Action::TreeScope
-            | Action::TreeScopeMain
-            | Action::TreeYank
-            | Action::TreeToggleWidth
-            | Action::TreeRename
-            | Action::TreeFork
-            | Action::TreeMoveDown
-            | Action::TreeMoveUp
-                if self.focus != WinName::TREE => {}
-            Action::TreeDown => self.tree.step(&self.sessions, n),
-            Action::TreeUp => self.tree.step(&self.sessions, -n),
-            Action::TreeFirst | Action::TreeLast if count.is_some() => self.tree.goto(&self.sessions, n as usize - 1),
-            Action::TreeFirst => self.tree.first(&self.sessions),
-            Action::TreeLast => self.tree.last(&self.sessions),
-            Action::TreePrevFolder | Action::TreeNextFolder => {
-                for _ in 0..n {
-                    self.tree.folder_step(&self.sessions, a == Action::TreeNextFolder);
-                }
-            }
-            Action::TreeOpen => {
-                let out = self.tree.open_row(&self.sessions);
-                return self.tree_out(out);
-            }
-            Action::TreeNewSub => {
-                let out = self.tree.new_sub_here(&self.sessions);
-                return self.tree_out(out);
-            }
-            Action::TreeNew => {
-                let out = self.tree.new_here(&self.sessions);
-                return self.tree_out(out);
-            }
-            Action::TreeDelete => {
-                let out = self.tree.delete(&self.sessions);
-                return self.tree_out(out);
-            }
-            Action::TreeSelect => self.tree.select(),
-            Action::TreeCancel => self.tree.cancel(),
-            Action::TreeCollapse => self.tree.collapse(&self.sessions),
-            Action::TreeExpand => self.tree.expand(&self.sessions),
-            Action::TreeFold => self.tree.fold(&self.sessions),
-            Action::TreeHalfDown | Action::TreeHalfUp => self.tree.half_page(&self.sessions, self.wins.view_mut(WinName::TREE), a == Action::TreeHalfDown),
-            Action::TreeYank => return self.tree_yank(),
-            Action::TreeToggleWidth => self.tree.wide = !self.tree.wide,
-            Action::TreeMoveDown | Action::TreeMoveUp => {
-                return match self.tree.move_target(&self.sessions, a == Action::TreeMoveDown) {
-                    Some(crate::tree::MoveTarget::Session { session_id, with }) => Some(Effect::ReorderSession { session_id, with }),
-                    Some(crate::tree::MoveTarget::Folder { cwd, with }) => Some(Effect::ReorderFolder { cwd, with }),
-                    None => None,
-                };
-            }
-            Action::TreeRename => match self.tree.cursor_key(&self.sessions) {
-                Some(crate::tree::Key::Session(id)) => self.open_rename(&id),
-                Some(crate::tree::Key::Folder(_)) => self.notify(t!("session_edit.folder_row")),
-                None => self.notify(t!("state.no_sessions")),
-            },
-            Action::TreeFork => match self.tree.cursor_key(&self.sessions) {
-                Some(crate::tree::Key::Session(id)) => return Some(Effect::ForkSession { session_id: id, then_prompt: None }),
-                Some(crate::tree::Key::Folder(_)) => self.notify(t!("state.fork_folder_row")),
-                None => self.notify(t!("state.no_sessions")),
-            },
-            Action::TreeScopeMain => self.tree.toggle_main_only(&self.sessions),
-            Action::TreeScope => {
-                if self.tree.root.is_none() {
-                    self.warn(t!("state.tree_scope_unknown"));
-                } else {
-                    self.tree.toggle_scope(&self.sessions);
-                }
-            }
             // 맥락 보드 (board_state.rs). 보드 안 동작은 보드에 있을 때만 먹는다
             Action::BoardToggle
             | Action::BoardAddBlock
@@ -2300,6 +2121,11 @@ impl UiState {
     }
 }
 
+/// 확인 창 콜백 (`Confirm::cb`): ok = 예·둘째 갈래를 골랐다, 값 = 고른 갈래
+fn answered(cb: Option<u64>, how: Option<&str>) -> Option<Effect> {
+    cb.map(|id| Effect::PluginCallback { id, ok: how.is_some(), value: how.map(|h| serde_json::json!(h)) })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2378,22 +2204,6 @@ mod tests {
         assert_eq!((t.input_view().top, t.body_view().top, t.wins.view(WinName::TREE).top), (0, 0, 3));
     }
 
-    /// 곁 창(트리)에서 Ctrl+l로 답 창에 들어가도 답 창에서 나갈 때 돌아갈 창은 그 앞의 것 (검토 R5: 옛 동작과 같게)
-    #[test]
-    fn entering_the_ask_from_the_tree_keeps_where_esc_returns() {
-        let mut s = fresh();
-        up_to_first_permission(&mut s);
-        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 30)).unwrap();
-        s.set_focus(WinName::INPUT);
-        s.set_focus(WinName::PERMISSION);
-        s.prev_focus = WinName::INPUT;
-        s.set_focus(WinName::TREE);
-        t.draw(|f| crate::view::draw(f, &mut s)).unwrap();
-        assert_eq!(s.handle(Action::WindowRight), None);
-        assert_eq!(s.focus, WinName::PERMISSION, "트리 오른쪽은 들어오기 전 창 (답 창)");
-        assert_eq!(s.prev_focus, WinName::INPUT, "Esc는 트리가 아니라 그 앞의 입력창으로");
-    }
-
     fn up_to_first_permission(s: &mut UiState) {
         for ev in fixture("permission") {
             let stop = ev.kind == "permission_request";
@@ -2457,9 +2267,9 @@ mod tests {
         }
     }
 
-    /// 로드맵 U-a: 지금 세션 이름 바꾸기·정보 창(y id 복사, r 이름 바꾸기, Enter 값 복사)·id 복사, 트리 r·<A-j>
+    /// 로드맵 U-a: 지금 세션 이름 바꾸기·정보 창(y id 복사, r 이름 바꾸기, Enter 값 복사)·id 복사 (트리 r·<A-j>는 화면 플러그인 시험, code_tree_tests.rs)
     #[test]
-    fn rename_info_yank_and_tree_move() {
+    fn rename_info_and_yank() {
         use crate::sessions::tests::info;
         use porchr_proto::SessionState::Idle;
         let mut s = fresh();
@@ -2490,16 +2300,6 @@ mod tests {
         s.handle(Action::SessionInfo);
         press(&mut s, key(KeyCode::Down));
         assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::Copy("s".into())], "둘째 줄(porchr 세션 id)의 값");
-        // 트리: r은 커서 줄 세션, 폴더 줄은 알린다. <A-j>는 같은 폴더의 아래 세션과 맞바꾸기
-        s.handle(Action::TreeToggle);
-        s.handle(Action::TreeRename);
-        assert_eq!(s.rename.as_ref().map(|e| e.session_id.as_str()), Some("s"), "커서는 지금 세션");
-        press(&mut s, key(KeyCode::Esc));
-        assert_eq!(s.handle(Action::TreeMoveDown), Some(Effect::ReorderSession { session_id: "s".into(), with: "t".into() }));
-        assert_eq!(s.handle(Action::TreeMoveUp), None, "맨 위");
-        s.handle(Action::TreeFirst);
-        s.handle(Action::TreeRename);
-        assert!(s.rename.is_none(), "폴더 줄은 이름이 없다");
     }
 
     /// Ghostty 확인 1~5의 고칠 거리 후보 (로드맵 6-3 T7): 답 창에서 Esc로 입력창에 온 뒤 Tab을 두 번 눌러야 돌아갔다
@@ -2612,8 +2412,10 @@ mod tests {
         assert!(s.input.is_empty(), "고르기 창이 열려 있으면 글자는 거르기에 간다");
         press(&mut s, key(KeyCode::Esc));
         assert!(s.picker.is_none());
+        // 세션 트리는 화면 플러그인 몫 (로드맵 UP-3): 플러그인이 없으면 Ctrl+T는 알리기만
         press(&mut s, ctrl('t'));
-        assert!(s.tree.open && s.focus == WinName::TREE, "Ctrl+T 세션 트리 (열면 트리로)");
+        assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("tree.toggle")), "{:?}", s.notice);
+        assert_eq!(s.focus, WinName::INPUT);
     }
 
     #[test]
@@ -2773,7 +2575,6 @@ mod tests {
         assert_eq!(s.search_all.query(), "코끼리", "글자는 찾기 창으로");
         assert!(s.input.is_empty(), "입력창에는 가지 않는다");
         assert!(press(&mut s, ctrl('t')).is_empty(), "Ctrl+T는 트리가 아니라 범위");
-        assert!(!s.tree.open);
         assert_eq!(s.search_all.scope, crate::search_all::Scope::Here);
         press(&mut s, key(KeyCode::Esc));
         assert!(!s.search_all.open, "Esc로 닫는다");
@@ -2784,41 +2585,7 @@ mod tests {
         assert_eq!(t.search_all.scope, crate::search_all::Scope::Here);
     }
 
-    #[test]
-    fn builtin_tree_keys_and_focus_returns() {
-        use crate::sessions::tests::info;
-        use porchr_proto::SessionState::Idle;
-        let mut s = fresh();
-        s.sessions.set_all(vec![info("s", Idle, 1, 1), info("t", Idle, 2, 2)]);
-        press(&mut s, ctrl('t'));
-        assert_eq!(s.focus, WinName::TREE);
-        // 줄: [/w], t, s (최근에 만든 것이 위). 커서는 지금 세션 s
-        press(&mut s, key(KeyCode::Up));
-        assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::SwitchSession("t".into())], "Enter 그 세션으로");
-        assert_eq!(s.focus, WinName::INPUT, "트리에 오기 전 창으로");
-        press(&mut s, key(KeyCode::BackTab));
-        assert_eq!(s.focus, WinName::TREE, "Tab 순서에 트리가 들어 있다 (입력창 → 대화 → 트리)");
-        assert!(press(&mut s, key(KeyCode::Delete)).is_empty());
-        assert!(s.confirm.is_some(), "Del은 확인 창");
-        assert!(press(&mut s, key(KeyCode::Char('ㅜ'))).is_empty() && s.confirm.is_none(), "한글 상태의 ㅜ도 아니오");
-        press(&mut s, key(KeyCode::Delete));
-        assert_eq!(press(&mut s, key(KeyCode::Char('ㅛ'))), vec![Effect::DeleteSessions(vec!["t".into()])], "ㅛ도 예");
-        press(&mut s, key(KeyCode::Esc));
-        assert_eq!(s.focus, WinName::INPUT, "트리의 Esc는 입력창");
-        // 답 창에서 Esc로 돌아갈 창이 트리인데 그사이 트리를 닫았으면 대화 창으로
-        assert_eq!(s.handle(Action::WindowLeft), None, "트리가 열려 있으면 왼쪽은 트리");
-        assert_eq!(s.focus, WinName::TREE);
-        up_to_first_permission(&mut s);
-        assert_eq!(s.focus, WinName::PERMISSION);
-        s.tree.open = false;
-        press(&mut s, key(KeyCode::Esc));
-        assert_eq!(s.focus, WinName::TRANSCRIPT);
-        // 트리 동작은 트리에 있을 때만
-        s.handle(Action::TreeDelete);
-        assert!(s.confirm.is_none());
-    }
-
-    /// sub 만들기 (로드맵 P4-1): 지금 세션이 main이면 그 아래, sub면 그 main 아래. 폴더는 지금 세션의 폴더. 트리 s는 커서 줄의 main
+    /// sub 만들기 (로드맵 P4-1): 지금 세션이 main이면 그 아래, sub면 그 main 아래. 폴더는 지금 세션의 폴더 (트리 s는 화면 플러그인 시험)
     #[test]
     fn new_sub_goes_under_the_current_main() {
         use crate::sessions::tests::info;
@@ -2829,22 +2596,9 @@ mod tests {
         assert_eq!(s.handle(Action::NewSubSession), Some(Effect::NewSubSession { parent: "m".into(), cwd: "/w/deep".into() }), "sub면 그 main 아래, 지금 폴더");
         s.session_id = "m".into();
         assert_eq!(s.handle(Action::NewSubSession), Some(Effect::NewSubSession { parent: "m".into(), cwd: "/w".into() }));
-        // 트리: 커서 줄의 main (sub 줄이면 그 main), 폴더 줄은 알리기만
-        s.open_tree();
-        s.set_focus(WinName::TREE);
-        // 줄: [/w], o, m, s
-        assert_eq!(s.handle(Action::TreeNewSub), Some(Effect::NewSubSession { parent: "m".into(), cwd: "/w".into() }));
-        s.handle(Action::TreeDown);
-        assert_eq!(s.handle(Action::TreeNewSub), Some(Effect::NewSubSession { parent: "m".into(), cwd: "/w".into() }), "sub 줄이면 그 main");
-        s.handle(Action::TreeFirst);
-        s.handle(Action::TreeDown);
-        assert_eq!(s.handle(Action::TreeNewSub), Some(Effect::NewSubSession { parent: "o".into(), cwd: "/w".into() }), "sub가 없는 main도");
-        s.handle(Action::TreeFirst);
-        assert_eq!(s.handle(Action::TreeNewSub), None, "폴더 줄");
-        assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("main 줄")), "{:?}", s.notice);
     }
 
-    /// fork (로드맵 U-d2, ADR-0038 결정 5): `session.fork`는 지금 세션, 트리 `tree.fork`(porchr-nvim `c`)는 커서 줄 세션 (폴더 줄은 알리기만, 트리 밖에서는 아무것도)
+    /// fork (로드맵 U-d2, ADR-0038 결정 5): `session.fork`는 지금 세션 (트리 `tree.fork`는 화면 플러그인 시험)
     #[test]
     fn fork_the_current_or_the_cursor_session() {
         use crate::sessions::tests::info;
@@ -2852,13 +2606,6 @@ mod tests {
         let mut s = fresh();
         s.sessions.set_all(vec![info("s", Idle, 1, 1), info("o", Idle, 2, 2)]);
         assert_eq!(s.handle(Action::SessionFork), Some(Effect::ForkSession { session_id: "s".into(), then_prompt: None }));
-        assert_eq!(s.handle(Action::TreeFork), None, "트리 밖에서는 트리 동작을 하지 않는다");
-        s.open_tree();
-        s.set_focus(WinName::TREE);
-        assert_eq!(s.handle(Action::TreeFork), Some(Effect::ForkSession { session_id: "s".into(), then_prompt: None }), "커서 줄 세션 (처음엔 지금 세션)");
-        s.handle(Action::TreeFirst);
-        assert_eq!(s.handle(Action::TreeFork), None, "폴더 줄");
-        assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("세션 줄")), "{:?}", s.notice);
         assert_eq!(s.handle(Action::SessionAdopt), Some(Effect::LoadAgentSessions("claude".into())), "이어받기 창");
         assert!(s.adopt.is_some());
         assert_eq!(press(&mut s, key(KeyCode::Char('x'))), vec![], "열려 있으면 글자는 창으로");
