@@ -63,6 +63,8 @@ pub fn level_name(l: Level) -> std::borrow::Cow<'static, str> {
 /// 지난 알림 하나
 #[derive(Debug, Clone)]
 pub struct Notice {
+    /// 번호 (1부터, 세션을 바꿔도 이어 센다: 지난 알림이 따라간다). 알림 창 플러그인이 맡는다 (`porchr.notify.claim`, 로드맵 UP-6a2)
+    pub id: u64,
     pub level: Level,
     pub msg: String,
     pub at: Instant,
@@ -251,6 +253,8 @@ pub struct UiState {
     pub confirm: Option<Confirm>,
     /// 확인 창의 맡기·보였나 (confirm_api.rs, 로드맵 UP-6a2): 플러그인 호스트와 같은 것을 가리킨다
     pub confirm_gate: std::rc::Rc<std::cell::RefCell<crate::confirm_api::Gate>>,
+    /// 알림의 맡기·보냈나 (notify_api.rs, 로드맵 UP-6a2): 플러그인 호스트와 같은 것을 가리킨다
+    pub notify_gate: std::rc::Rc<std::cell::RefCell<crate::notify_api::Gate>>,
     /// 창 저장소: 창마다 마지막으로 푼 자리와 보이는 곳 (로드맵 UP-2a1, wins.rs). 세션을 바꿔도 남는다
     pub wins: crate::wins::Wins,
     /// Lua 패널의 버퍼·창 저장소 (플러그인 API 3, panel.rs). 플러그인 호스트가 가진 것을 가리킨다 (`PluginHost::start`), 플러그인이 없으면 빈 것
@@ -422,6 +426,7 @@ impl UiState {
             body_follow: true,
             confirm: None,
             confirm_gate: Default::default(),
+            notify_gate: Default::default(),
             wins: Default::default(),
             panels: Default::default(),
             decor: Default::default(),
@@ -846,6 +851,7 @@ impl UiState {
         st.ask_settle = self.ask_settle;
         st.ask_gate = self.ask_gate.clone();
         st.confirm_gate = self.confirm_gate.clone();
+        st.notify_gate = self.notify_gate.clone();
         st.history = std::mem::take(&mut self.history);
         st.notice = self.notice.take();
         st.transcript_pad_top = self.transcript_pad_top;
@@ -1235,18 +1241,28 @@ impl UiState {
     pub fn notify_at(&mut self, level: Level, msg: impl Into<String>) {
         let msg = msg.into();
         let now = Instant::now();
-        self.history.push(Notice { level, msg: msg.clone(), at: now });
+        let id = self.history.last().map_or(1, |n| n.id + 1);
+        self.history.push(Notice { id, level, msg: msg.clone(), at: now });
         if self.history.len() > HISTORY_MAX {
             self.history.remove(0);
+            let first = self.history.first().map_or(0, |n| n.id);
+            self.notify_gate.borrow_mut().prune(first);
         }
         if level > Level::Debug {
             self.notice = Some((msg, now));
         }
     }
 
-    /// 알림 창에 보일 알림 (새것부터, 몇 개까지)
+    /// 떠 있는 알림 (새것부터, 몇 개까지: 맡은 것도, 시험)
+    #[cfg(test)]
     pub fn live_notice_items(&self, max: usize) -> Vec<&Notice> {
         self.history.iter().rev().filter(|n| n.level > Level::Debug && n.at.elapsed() <= n.level.ttl()).take(max).collect()
+    }
+
+    /// 떠 있을 알림 중 알림 창 플러그인이 맡지 않은 것 (새것부터, 몇 개까지): 엔진이 보인다 (로드맵 UP-6a2, notify_api.rs)
+    pub fn unclaimed_notices(&self, max: usize) -> Vec<&Notice> {
+        let g = self.notify_gate.borrow();
+        self.history.iter().rev().filter(|n| n.level > Level::Debug && n.at.elapsed() <= n.level.ttl() && !g.claimed.contains(&n.id)).take(max).collect()
     }
 
     /// [`Self::live_notice_items`]의 글만 (시험)

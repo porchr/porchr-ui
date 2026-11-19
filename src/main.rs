@@ -38,6 +38,7 @@ mod layout;
 mod look_api;
 mod markdown;
 mod model;
+mod notify_api;
 mod overlay;
 mod panel;
 mod panel_api;

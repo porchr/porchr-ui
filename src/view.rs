@@ -1138,7 +1138,8 @@ fn clear_rect(f: &mut Frame, area: Rect, rect: Rect) {
 fn draw_notices(f: &mut Frame, area: Rect, s: &UiState) -> Vec<Rect> {
     use crate::state::Level;
     let mut drawn = vec![];
-    let notices = s.live_notice_items(3);
+    // 알림 창 플러그인이 맡은 알림은 그 플러그인이 보인다 (로드맵 UP-6a2, notify_api.rs)
+    let notices = s.unclaimed_notices(3);
     if notices.is_empty() || area.height < 6 || area.width < 24 {
         return drawn;
     }
