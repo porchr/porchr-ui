@@ -1,0 +1,6 @@
+# 시험 플러그인 (화면 시험 "버튼"·"타이머", 단위 시험). 플러그인 API 3의 이름표·타이머·작업·동작 등록·버튼을 고루 쓴다
+name = "clock"
+version = "0.0.0"
+api = 3
+kind = "screen"
+entry = "init.lua"
