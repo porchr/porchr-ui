@@ -121,9 +121,19 @@ fn read_capped(mut r: impl Read) -> (Vec<u8>, bool) {
     (out, cut)
 }
 
+/// 띄울 작업
+struct Spec {
+    argv: Vec<String>,
+    cwd: Option<String>,
+    env: Vec<(String, String)>,
+    stdin: Option<String>,
+    timeout: Option<Duration>,
+}
+
 /// 작업 하나를 띄운다 (띄우지 못하면 Err). 뒤 스레드가 기다리다 끝나면(시간 넘김·kill이면 끄고) `tx`로 알린다
-fn spawn(id: u64, argv: Vec<String>, cwd: Option<String>, env: Vec<(String, String)>, stdin: Option<String>, timeout: Option<Duration>, kill: Arc<AtomicBool>, tx: tokio::sync::mpsc::UnboundedSender<JobDone>) -> Result<u32, String> {
+fn spawn(id: u64, spec: Spec, kill: Arc<AtomicBool>, tx: tokio::sync::mpsc::UnboundedSender<JobDone>) -> Result<u32, String> {
     use std::process::{Command, Stdio};
+    let Spec { argv, cwd, env, stdin, timeout } = spec;
     let (prog, args) = argv.split_first().ok_or_else(|| t!("jobs.empty_argv").into_owned())?;
     let mut cmd = Command::new(prog);
     cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
@@ -231,7 +241,7 @@ pub fn install(lua: &Lua, porchr: &Table, jobs: &Rc<RefCell<Async>>) -> mlua::Re
                 a.next += 1;
                 (a.next, a.tx.clone(), a.loading)
             };
-            let pid = spawn(id, argv, cwd, env, stdin, timeout, kill.clone(), tx).map_err(rt)?;
+            let pid = spawn(id, Spec { argv, cwd, env, stdin, timeout }, kill.clone(), tx).map_err(rt)?;
             let cb = cb.map(|f| lua.create_registry_value(f)).transpose()?;
             jobs.borrow_mut().jobs.push(Job { id, cb, kill: kill.clone(), owner });
             // 작업 표: { id, pid, kill = function(self) } (`job:kill()`)

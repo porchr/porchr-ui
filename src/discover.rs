@@ -250,7 +250,7 @@ fn bundle(req: &Request, disabled: &[String], notices: &mut Vec<String>) -> Vec<
         }
         Some(Ok(x)) => x,
     };
-    if disabled.iter().any(|d| *d == m.name) {
+    if disabled.contains(&m.name) {
         return vec![];
     }
     m.plugins

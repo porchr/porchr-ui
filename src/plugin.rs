@@ -4461,7 +4461,7 @@ error('x')
         }
         let cb = effects.iter().find_map(|e| match e { Effect::PluginCallback { id, ok: true, value: None } => Some(*id), _ => None }).expect("콜백 일");
         assert!(effects.contains(&Effect::SwitchSession("다른".into())), "인자를 받는 엔진 동작: {effects:?}");
-        let pos = |want: &dyn Fn(&Effect) -> bool| effects.iter().position(|e| want(e)).unwrap();
+        let pos = |want: &dyn Fn(&Effect) -> bool| effects.iter().position(want).unwrap();
         assert!(pos(&|e| matches!(e, Effect::SwitchSession(_))) < pos(&|e| matches!(e, Effect::PluginCallback { .. })), "콜백은 그 동작의 일 뒤에");
         h.callback(cb, true, None, &mut st);
         assert!(matches!(g(&h, "SWITCHED"), LuaValue::Boolean(true)));
