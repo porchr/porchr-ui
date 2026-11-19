@@ -636,3 +636,28 @@ fn buttons_at_both_ends_of_the_header() {
     s.h.lua.load(r#"porchr.opt.header_buttons = false; require("porchr_code.statusline").render()"#).exec().unwrap();
     assert!(!s.screen(120, 20).contains('◨'));
 }
+
+/// 입력창 제목 (로드맵 UP-5c): statusline이 엔진 창 input의 제목을 ` 입력 · NORMAL · d2 `로 정한다 (테두리·여백은 엔진 기본 그대로).
+/// 누르는 중인 키는 입력창에 포커스가 있을 때만, 키를 누른 그 프레임에 (on_ui keys). 조작 플러그인이 없으면 ` 입력 `
+#[test]
+fn input_title_shows_mode_and_pending_keys() {
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let title = |out: &str| out.lines().find(|l| l.starts_with("┌ 입력")).map(|l| l.trim_end_matches(['─', '┐']).to_string()).unwrap_or_else(|| panic!("입력창 제목:\n{out}"));
+    let mut s = S::new(true, UiState::new("9da9b80e-0000".into(), CWD.into(), None));
+    assert_eq!(title(&s.screen(60, 20)), "┌ 입력 · NORMAL ");
+    for c in ['d', '2'] {
+        let _ = s.h.on_key(&KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE), &mut s.st);
+    }
+    assert_eq!(title(&s.screen(60, 20)), "┌ 입력 · NORMAL · d2 ");
+    let _ = s.h.on_key(&KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &mut s.st);
+    assert_eq!(title(&s.screen(60, 20)), "┌ 입력 · NORMAL ");
+    let _ = s.h.on_key(&KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE), &mut s.st);
+    assert_eq!(title(&s.screen(60, 20)), "┌ 입력 · INSERT ");
+    // 입력창 밖이면 누르는 중인 키는 보이지 않는다
+    s.st.set_focus(WinName::TRANSCRIPT);
+    s.st.showcmd = Some("d2".into());
+    assert_eq!(title(&s.screen(60, 20)), "┌ 입력 · INSERT ");
+    // 조작 플러그인이 없으면 모드가 없다
+    let mut b = S::new(false, UiState::new("9da9b80e-0000".into(), CWD.into(), None));
+    assert_eq!(title(&b.screen(60, 20)), "┌ 입력 ");
+}

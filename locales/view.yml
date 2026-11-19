@@ -285,8 +285,8 @@ view.ask_body_more:
   ko: "… %{shown}/%{all}줄 (PgDn 더 보기)"
 # 입력창, 자동완성 창
 view.input_title:
-  en: " Input%{mode}%{showcmd} "
-  ko: " 입력%{mode}%{showcmd} "
+  en: " Input "
+  ko: " 입력 "
 view.completion_skills:
   en: " Skills "
   ko: " 스킬 "

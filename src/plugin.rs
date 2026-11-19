@@ -146,7 +146,8 @@
 //! 로드맵 UP-5c에서 더한 것 (엔진 창의 틀, ADR-0039 A4):
 //! - **엔진 창 `"input"`·`"transcript"`의 틀** `porchr.win.set_config("input"|"transcript", opts)`: 글은 엔진이 채우고 플러그인은 틀만 정한다.
 //!   받는 칸은 `border`·`title`·`title_pos`·`footer`·`footer_pos`·`padding`·`winhl`뿐 (다른 칸은 오류). 준 칸만 바뀐다 (Lua 창과 같다).
-//!   엔진 기본: 입력창은 한 줄 테두리와 엔진의 제목, 대화 창은 틀 없음 (위 여백은 배치의 `pad_top`). 제목·바닥 글은 테두리가 있을 때만,
+//!   엔진 기본: 입력창은 한 줄 테두리와 최소 제목 ` 입력 `(모드·누르는 중인 키는 화면 플러그인이 제목에: 화면 묶음 porchr-code의 statusline),
+//!   대화 창은 틀 없음 (위 여백은 배치의 `pad_top`). 제목·바닥 글은 테두리가 있을 때만,
 //!   테두리 이름표는 포커스면 `WinBorder` 아니면 `WinBorderNC`(Lua 창과 같다). `winhl`은 틀(`Normal`·`WinBorder`·`WinBorderNC`)과
 //!   입력창 글의 칠하기(`Visual`·`Search`·`CurSearch`·`ComplHint`)를 바꾼다 (대화 글 안의 이름표는 바꾸지 않는다).
 //!   `porchr.win.hide("input", true|false)`는 입력창 켜고 끄기(`input.toggle`)와 같은 것을 바꾼다 (숨기면 포커스는 그 앞 창으로, 다시 보여도

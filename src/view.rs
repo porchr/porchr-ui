@@ -2120,15 +2120,13 @@ fn draw_ask(f: &mut Frame, area: Rect, s: &mut UiState, v: AskView) {
 }
 
 /// 엔진 창(입력창·대화 창)의 틀 (로드맵 UP-5c): 플러그인이 정한 것(`porchr.win.set_config`), 없으면 엔진 기본.
-/// 입력창 제목을 플러그인이 정하지 않았으면 엔진의 제목
+/// 입력창 제목을 플러그인이 정하지 않았으면 엔진의 최소 제목 ` 입력 ` (ADR-0039 최소판: 모드·누르는 중인 키는 화면 플러그인이 제목에,
+/// porchr-code statusline)
 pub(crate) fn engine_cfg(s: &UiState, n: WinName) -> crate::panel::WinCfg {
     let f = s.panels.borrow().engine_frame(n);
     let mut cfg = f.cfg;
     if n == WinName::INPUT && !f.title {
-        let focused = s.focus == WinName::INPUT;
-        let mode = s.mode_label.as_ref().map(|m| format!(" · {m}")).unwrap_or_default();
-        let showcmd = s.showcmd.as_ref().filter(|_| focused).map(|k| format!(" · {k}")).unwrap_or_default();
-        cfg.title = vec![crate::panel::Chunk::plain(t!("view.input_title", mode = mode, showcmd = showcmd))];
+        cfg.title = vec![crate::panel::Chunk::plain(t!("view.input_title"))];
     }
     cfg
 }
@@ -5924,6 +5922,18 @@ pub(crate) mod tests {
         s.handle(crate::keymap::Action::BlockFirst);
         let scr = screen(&mut s, 80, 12);
         assert!(scr.contains("▌ ❯ target.txt"), "첫 블록이 보여야 한다\n{scr}");
+    }
+
+    /// 입력창 제목 (로드맵 UP-5c): 화면 플러그인이 제목을 정하지 않으면 엔진의 최소 제목 ` 입력 ` (모드·누르는 중인 키는 porchr-code statusline,
+    /// code_statusline_tests.rs). 테두리는 엔진 기본 한 줄
+    #[test]
+    fn engine_input_title_is_minimal_without_screen_plugins() {
+        let mut s = UiState::new("s".into(), "/".into(), None);
+        s.mode_label = Some("NORMAL".into());
+        s.showcmd = Some("d2".into());
+        let out = screen(&mut s, 60, 16);
+        assert!(out.lines().any(|l| l.starts_with("┌ 입력 ─")), "{out}");
+        assert!(!out.contains("NORMAL") && !out.contains("d2"), "{out}");
     }
 
     #[test]
