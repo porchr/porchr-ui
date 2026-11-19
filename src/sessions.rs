@@ -23,6 +23,9 @@ pub struct Sessions {
     known: HashSet<String>,
     /// 마지막으로 본 상태가 턴 중이던 세션 (모르는 상태는 이것을 바꾸지 않는다: 더 새 코어의 턴 중 상태를 거쳐도 끝을 놓치지 않게, 검토 R4)
     turning: HashSet<String>,
+    /// 턴을 마친 세션 (턴 중 → 쉼·끝남, 알림이 온 차례대로): 화면 플러그인에 `on_ui("sessions", { ended })`로 넘기고 비운다 (로드맵 UP-5c).
+    /// 그릴 때 본 목록끼리 맞대면 끝나자마자 다음 턴이 이어진 것(쌓인 글)을 놓친다
+    pub ended: Vec<(String, porchr_proto::SessionState)>,
 }
 
 /// 알릴 일: 새로 생긴 답 대기나 끝난 턴
@@ -109,6 +112,9 @@ impl Sessions {
             }
         }
         // 턴 끝 (다른 세션용, 맨 위 주석): 턴 중이던 세션이 쉼·끝남이 됐다 (처음 보는 세션, 모르는 상태는 알리지 않는다)
+        if matches!(info.state, SessionState::Idle | SessionState::Exited) && self.turning.contains(&info.session_id) {
+            self.ended.push((info.session_id.clone(), info.state));
+        }
         match info.state {
             s if s.in_turn() => {
                 self.turning.insert(info.session_id.clone());
@@ -318,8 +324,34 @@ impl Notifier {
 
     /// 터미널에 쓸 글 (없으면 알리지 않는다)
     pub fn sequence(&self, w: &NewWait) -> Option<String> {
-        let title = format!("porchr · {}", clean(&w.label));
-        let body = clean(&w.what);
+        self.wrap(&format!("porchr · {}", clean(&w.label)), &clean(&w.what))
+    }
+
+    /// 플러그인이 낸 데스크톱 알림 (`porchr.desktop_notify(title, body)`, 로드맵 UP-5c): 방법(`[ui] notify`)과 tmux 감싸기는 엔진이 정한다.
+    /// 벨이면 글은 쓰지 않는다
+    pub fn sequence_for(&self, title: &str, body: &str) -> Option<String> {
+        self.wrap(&clean(title), &clean(body))
+    }
+
+    /// `[ui] notify`의 이름 (`porchr.state().notify.method`)
+    pub fn method_name(&self) -> &'static str {
+        match self.mode {
+            NotifyMode::Bell => "bell",
+            NotifyMode::Osc9 => "osc9",
+            NotifyMode::Osc777 => "osc777",
+            NotifyMode::Off => "off",
+        }
+    }
+
+    /// `[ui] notify_scope`의 이름
+    pub fn scope_name(&self) -> &'static str {
+        match self.scope {
+            NotifyScope::This => "this",
+            NotifyScope::All => "all",
+        }
+    }
+
+    fn wrap(&self, title: &str, body: &str) -> Option<String> {
         let osc = match self.mode {
             NotifyMode::Off => return None,
             NotifyMode::Bell => return Some("\x07".into()),
@@ -416,6 +448,39 @@ pub mod tests {
         let mut t = Sessions::default();
         t.set_all(vec![info("r", SessionState::Running, 1, 1)]);
         assert_eq!(ends(t.update(info("r", SessionState::Idle, 1, 2))).len(), 1, "붙을 때 이미 돌던 턴도 끝나면 알린다");
+    }
+
+    /// 턴을 마친 세션 (로드맵 UP-5c): 화면 플러그인에 넘길 사실. 턴 중 → 쉼·끝남마다 알림이 온 차례대로 (끝나자마자 다음 턴이 이어져도)
+    #[test]
+    fn ended_lists_every_turn_end_in_order() {
+        let mut s = Sessions::default();
+        s.set_all(vec![info("a", SessionState::Running, 1, 1), info("b", SessionState::Idle, 2, 2)]);
+        s.update(info("a", SessionState::AwaitingPermission, 1, 2));
+        assert!(s.ended.is_empty(), "답 대기는 아직 턴 중");
+        s.update(info("a", SessionState::Idle, 1, 3));
+        s.update(info("a", SessionState::Running, 1, 4));
+        s.update(info("a", SessionState::Idle, 1, 5));
+        s.update(info("b", SessionState::Exited, 2, 3));
+        s.update(info("c", SessionState::Idle, 3, 3));
+        assert_eq!(s.ended, vec![("a".into(), SessionState::Idle), ("a".into(), SessionState::Idle)], "턴이 없던 세션·처음 보는 세션은 아니다");
+        s.ended.clear();
+        s.update(info("b", SessionState::Running, 2, 4));
+        s.update(info("b", SessionState::Unknown, 2, 5));
+        s.update(info("b", SessionState::Exited, 2, 6));
+        assert_eq!(s.ended, vec![("b".into(), SessionState::Exited)], "모르는 상태를 거쳐도");
+    }
+
+    /// 플러그인이 낸 데스크톱 알림 (로드맵 UP-5c): 방법은 `[ui] notify`, 글은 제어 문자·구분자를 뺀다, tmux 안이면 감싼다
+    #[test]
+    fn plugin_desktop_notify_sequence() {
+        let n = |mode, in_tmux| Notifier { mode, in_tmux, ..Default::default() };
+        assert_eq!(n(NotifyMode::Bell, false).sequence_for("t", "b").as_deref(), Some("\x07"));
+        assert_eq!(n(NotifyMode::Off, false).sequence_for("t", "b"), None);
+        assert_eq!(n(NotifyMode::Osc9, false).sequence_for("porchr · 일", "턴;끝\x1b").as_deref(), Some("\x1b]9;porchr · 일: 턴,끝\x07"));
+        assert_eq!(n(NotifyMode::Osc777, false).sequence_for("a;b", "c").as_deref(), Some("\x1b]777;notify;a,b;c\x07"));
+        assert_eq!(n(NotifyMode::Osc9, true).sequence_for("t", "b").as_deref(), Some("\x1bPtmux;\x1b\x1b]9;t: b\x07\x1b\\"));
+        let d = Notifier::default();
+        assert_eq!((d.method_name(), d.scope_name(), d.turn_end), ("bell", "this", true));
     }
 
     /// 이 UI가 보는 세션의 턴 끝 이벤트 (검토 R3)

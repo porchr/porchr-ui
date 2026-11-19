@@ -104,6 +104,15 @@ impl App {
         state.sessions.set_all(all);
         state.clip_read = Some(crate::clipboard::read);
         let (bg_tx, bg_rx) = mpsc::unbounded_channel();
+        let notifier = match crate::ui_config::notifier(&paths.config) {
+            Ok(n) => n,
+            Err(e) => {
+                state.warn(t!("app.notify_setting_failed", error = format!("{e:#}")));
+                Notifier { in_tmux: std::env::var_os("TMUX").is_some(), ..Default::default() }
+            }
+        };
+        // 화면 플러그인이 `porchr.state().notify`로 읽는다 (턴 끝 알림을 언제 낼지, 로드맵 UP-5c)
+        state.notifier = notifier.clone();
         if let Some(p) = plugin.as_mut() {
             // 읽는 동안 쌓인 일(콜백을 기다리는 동작, fetch)은 첫 고리에서
             let effects = p.start(&mut state);
@@ -113,13 +122,6 @@ impl App {
             // 읽은 플러그인은 기록만 (로드맵 8b I7: 켤 때마다 뜨던 알림)
             state.log(t!("app.plugins_loaded", names = p.loaded.join(", ")));
         }
-        let notifier = match crate::ui_config::notifier(&paths.config) {
-            Ok(n) => n,
-            Err(e) => {
-                state.warn(t!("app.notify_setting_failed", error = format!("{e:#}")));
-                Notifier { in_tmux: std::env::var_os("TMUX").is_some(), ..Default::default() }
-            }
-        };
         Self { client, paths, state, new_session_mode, plugin, notifier, bg_tx, bg_rx: Some(bg_rx), mode_busy: Default::default(), adopt_seq: 0 }
     }
 
@@ -318,6 +320,8 @@ impl App {
         match self.plugin.as_mut() {
             Some(p) => p.fire_ui(&mut self.state, screen),
             None => {
+                // 턴을 마친 세션은 화면 플러그인에 넘길 것 (on_ui sessions): 받을 플러그인이 없으면 버린다 (쌓이지 않게)
+                self.state.sessions.ended.clear();
                 // 플러그인이 하나도 없으면(--no-plugins) 부를 부품 동작은 알리기만 한다 (쌓이지 않게)
                 for (name, _, quiet) in std::mem::take(&mut self.state.component_calls) {
                     if !quiet {
@@ -722,6 +726,14 @@ impl App {
                 tmux_select_pane(dir);
                 return Flow::Continue;
             }
+            Effect::DesktopNotify { title, body } => {
+                if let Some(seq) = self.notifier.sequence_for(&title, &body) {
+                    let mut out = std::io::stdout();
+                    let _ = out.write_all(seq.as_bytes());
+                    let _ = out.flush();
+                }
+                return Flow::Continue;
+            }
             Effect::Copy(text) => {
                 crate::clipboard::copy(&text);
                 return Flow::Continue;
@@ -1039,7 +1051,7 @@ impl App {
                 let res = self.client.call_as::<_, SearchResult>(method::SEARCH_QUERY, r.params()).await.map_err(|e| t!("app.search_failed", error = format!("{e:#}")).into_owned());
                 self.state.search_all.receive(r.gen, res);
             }
-            Effect::Quit | Effect::Reconnect | Effect::OpenEditor | Effect::EditFile { .. } | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::Open(_) | Effect::PluginCallback { .. } | Effect::Fetch { .. } => unreachable!(),
+            Effect::Quit | Effect::Reconnect | Effect::OpenEditor | Effect::EditFile { .. } | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::Open(_) | Effect::DesktopNotify { .. } | Effect::PluginCallback { .. } | Effect::Fetch { .. } => unreachable!(),
         }
         Flow::Continue
     }
