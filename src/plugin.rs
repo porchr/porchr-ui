@@ -157,7 +157,8 @@
 //! - **데스크톱 알림 `porchr.desktop_notify(title, body?)`**: 언제·어떤 글로 낼지는 플러그인이, 방법(설정 파일 `[ui] notify`: 벨·OSC 9·
 //!   OSC 777·끔)과 tmux 안의 감싸기는 엔진이 정한다. 벨이면 글은 쓰지 않는다. 제어 문자는 빼고 `;`는 `,`로 (OSC 구분자), 200자까지.
 //!   알림 설정은 `porchr.state().notify` = `{ method = "bell"|"osc9"|"osc777"|"off", scope = "this"|"all", turn_end }` (설정 파일
-//!   `[ui] notify`·`notify_scope`·`notify_turn_end`: 그것을 따르는 것은 알림을 내는 플러그인의 몫이다)
+//!   `[ui] notify`·`notify_scope`·`notify_turn_end`: 그것을 따르는 것은 알림을 내는 플러그인의 몫이다). **턴 끝 알림은 엔진이 내지 않는다**
+//!   (화면 묶음 porchr-code의 notify 플러그인이 낸다). 권한 요청·질문·계획 승인 알림은 아직 엔진이 낸다
 //! - `porchr.state().replay_seq`: 이 seq까지의 이벤트는 세션을 열 때 다시 받는 지난 이벤트다 (`porchr.on`의 `ev.seq`와 맞대어 지난 턴 끝을 건너뛴다)
 //! - `on_ui("sessions", { ended })`: `ended` = 지난번 뒤로 턴을 마친 세션 `{ {session_id, state = "idle"|"exited"}, … }` (턴 중 → 쉼·끝남,
 //!   코어가 알린 차례대로. 붙을 때 이미 쉬던 세션·처음 보는 세션은 아니다). 끝나자마자 다음 턴이 이어져 목록이 그대로여도 부른다
@@ -6329,6 +6330,10 @@ mod code_statusline_tests;
 #[cfg(test)]
 #[path = "code_transcript_tests.rs"]
 mod code_transcript_tests;
+
+#[cfg(test)]
+#[path = "code_notify_tests.rs"]
+mod code_notify_tests;
 
 /// 대화 창 꾸미기 고리 시험 (로드맵 UP-5b, decor.rs)
 #[cfg(test)]

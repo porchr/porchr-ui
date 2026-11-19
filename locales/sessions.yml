@@ -12,12 +12,3 @@ sessions.permission:
 sessions.question:
   en: "Question: %{message}"
   ko: "질문: %{message}"
-sessions.turn_ended:
-  en: "Turn finished"
-  ko: "턴이 끝났다"
-sessions.turn_failed:
-  en: "Turn ended with an error"
-  ko: "턴이 오류로 끝났다"
-sessions.agent_exited:
-  en: "The agent exited during the turn"
-  ko: "에이전트가 턴 도중에 끝났다"
