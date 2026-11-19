@@ -358,3 +358,47 @@ fn bad_values_and_wide_markers() {
     assert!(xs <= 50, "머리표는 줄 폭의 반까지: {xs}\n{out}");
     assert!(user.contains('…'), "{user}");
 }
+
+/// 고리가 없어도 탭이 든 접힌 에이전트 출력 줄은 엔진 기본 길 (탭은 네 칸으로 편다, 날 탭이 화면에 들어가지 않는다)
+#[test]
+fn a_folded_output_with_a_tab_takes_the_engine_path_without_hooks() {
+    use crate::model::OutputItem;
+    use porchr_proto::AgentOutputKind as K;
+    let text = format!("goroutine 1 [running]:\tmain.main()\t{}", "x".repeat(120));
+    let item = Item::Output(OutputItem { kind: K::Stderr, source: "stderr".into(), text: Some(text), raw: serde_json::json!({}), meta: None, collapsed: true });
+    let mut st = UiState::new("s".into(), "/w".into(), None);
+    st.transcript.items = vec![item];
+    st.transcript.seqs = vec![1];
+    st.transcript.last_seq = 1;
+    let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 12)).unwrap();
+    t.draw(|f| crate::view::draw(f, &mut st)).unwrap();
+    let buf = t.backend().buffer().clone();
+    assert!((0..12u16).all(|y| (0..60u16).all(|x| buf.cell((x, y)).unwrap().symbol() != "\t")), "날 탭이 칸에 없다");
+    assert!(!st.body.text().contains('\t'), "{:?}", st.body.text());
+    assert!(st.body.text().contains("running]:    main.main()"), "탭은 네 칸: {:?}", st.body.text());
+}
+
+/// 고장 난 플러그인이 놓았다가 nil로 뺀 자기 고리는 되살리지 않는다 (앞 플러그인 것만)
+#[test]
+fn a_broken_plugins_own_hook_is_not_revived() {
+    let dir = crate::testdir::TestDir::new("decor-broken-own");
+    let broken = dir.join("init.lua");
+    std::fs::write(&broken, "porchr.transcript.decorate('turn_end', function() return 'BROKEN' end)\nporchr.transcript.decorate('turn_end', nil)\nerror('일부러')\n").unwrap();
+    let (mut h, fails) = PluginHost::load_each(&[PluginSource::new("decorate", decorate_fixture()), PluginSource::new("broken", broken)]).unwrap();
+    assert_eq!(fails.len(), 1);
+    let mut st = state_with("subagent", false);
+    h.start(&mut st);
+    let out = screen(&mut h, &mut st);
+    assert!(out.contains("== END end_turn") && !out.contains("BROKEN"), "{out}");
+    assert!(format!("{:?}", st.decor).contains("(\"turn_end\", 1)"), "{:?}", st.decor);
+}
+
+/// 꾸미기 함수 안에서 부른 동작의 콜백도 남지 않는다
+#[test]
+fn dropped_actions_leave_no_callbacks() {
+    let (mut h, mut st) = loaded(&[PluginSource::new("decorate", decorate_fixture())]);
+    h.lua.load(r#"porchr.transcript.decorate("turn_end", function(ctx) porchr.action("session.new", { cwd = "/w" }, function() end) return "E" end)"#).exec().unwrap();
+    screen(&mut h, &mut st);
+    assert!(h.reg.borrow().callbacks.is_empty(), "버린 동작의 콜백");
+    assert!(h.cmds.borrow().is_empty());
+}

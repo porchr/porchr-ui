@@ -134,12 +134,9 @@ impl Decor {
         Ok(())
     }
 
-    /// 읽다가 고장 난 플러그인이 놓은 고리를 빼고, 그 플러그인이 뺀 고리는 되살린다
+    /// 읽다가 고장 난 플러그인이 뺀 고리는 되살리고, 그 플러그인이 놓은 고리는 뺀다 (되살린 것 가운데 그 플러그인 것도: 놓았다가 뺀 것)
     pub fn drop_owner(&self, owner: usize) {
         let mut hooks = self.hooks.borrow_mut();
-        for v in hooks.iter_mut() {
-            v.retain(|h| h.owner != Some(owner));
-        }
         let mut removed = self.removed.borrow_mut();
         // 뒤에 뺀 것부터 앞에 다시 끼운다 (뺀 차례를 거꾸로: 처음 모양으로)
         while let Some(pos) = removed.iter().rposition(|(o, _, _)| *o == owner) {
@@ -148,6 +145,9 @@ impl Decor {
             let rest = std::mem::take(v);
             *v = back;
             v.extend(rest);
+        }
+        for v in hooks.iter_mut() {
+            v.retain(|h| h.owner != Some(owner));
         }
         drop(hooks);
         self.cache.borrow_mut().clear();

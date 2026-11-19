@@ -137,10 +137,10 @@
 //!     이름표 이름 `hl`과 아이콘 이름 `icon`(있으면). `ctx.default`를 그대로 돌려주면 엔진 기본과 같은 줄
 //! - **같은 ctx면 같은 결과로 본다**: 처음 그릴 때만 부르고 담아 둔다 (그릴 때마다 부르지 않는다. ctx는 화면 폭과 상관없다).
 //!   64 프레임 동안 쓰지 않은 결과는 버린다. nil이면 엔진 기본, 오류면 알리고 그 고리를 빼서 앞에 놓은 고리(없으면 엔진 기본)로.
-//!   `fn`이 nil이면 그 종류를 모두 뺀다. 같은 종류는 뒤가 이기고, 같은 플러그인이 다시 놓으면 바꾼다 (담아 둔 것도 비운다: 옵션이
-//!   바뀌면 다시 놓는다). 읽다가 고장 난 플러그인이 놓거나 뺀 것은 되돌린다
+//!   `fn`이 nil이면 그 종류를 모두 뺀다. 같은 종류는 뒤가 이기고, 같은 플러그인이 다시 놓으면 바꾼다 (읽은 뒤에 놓은 것은 어느
+//!   플러그인 것이든 읽은 뒤에 놓은 것끼리 바꾼다. 담아 둔 것도 비운다: 옵션이 바뀌면 다시 놓는다). 읽다가 고장 난 플러그인이 놓거나 뺀 것은 되돌린다
 //! - 그리는 중에 부르니 글만 돌려준다: 그 안에서 `porchr.transcript.decorate`는 오류, 쌓은 동작·알림(`porchr.action`·`notify`·
-//!   `transcript.jump` …)은 하지 않는다(한 번 알린다). 창·버퍼는 바꾸지 않는다. 조각의 `click`·`link`는 쓰지 않고 `anim`은 그릴 때의 칸만.
+//!   `transcript.jump` …)은 하지 않는다(한 번 알린다, 그 콜백도 지운다). 창·버퍼를 바꾸거나 타이머·`porchr.system`을 열지 않는다 (막지는 않는다). 조각의 `click`·`link`는 쓰지 않고 `anim`은 그릴 때의 칸만.
 //!   원문 보기(`Y`)·대화 글은 엔진 그대로
 //!
 //! API 2부터 있던 것 (그대로):
@@ -798,9 +798,21 @@ impl PluginHost {
         install_api(&lua, &reg, &cmds, &panels).map_err(lua_err)?;
         let decor = Rc::new(crate::decor::Decor::default());
         {
-            // 꾸미기 함수 안에서 쌓인 동작·알림은 버린다 (decor.rs)
-            let (a, b) = (cmds.clone(), cmds.clone());
-            decor.attach(&lua, crate::decor::Fence { len: Box::new(move || a.borrow().len()), truncate: Box::new(move |n| b.borrow_mut().truncate(n)) });
+            // 꾸미기 함수 안에서 쌓인 동작·알림은 버린다 (decor.rs). 버린 동작·fetch의 콜백도 지운다
+            let (a, b, r) = (cmds.clone(), cmds.clone(), reg.clone());
+            let truncate = move |n: usize| {
+                let dropped: Vec<Cmd> = b.borrow_mut().drain(n..).collect();
+                let mut r = r.borrow_mut();
+                for c in dropped {
+                    match c {
+                        Cmd::Call { cb: Some(id), .. } | Cmd::Fetch { cb: id, .. } => {
+                            r.callbacks.remove(&id);
+                        }
+                        _ => {}
+                    }
+                }
+            };
+            decor.attach(&lua, crate::decor::Fence { len: Box::new(move || a.borrow().len()), truncate: Box::new(truncate) });
         }
         install_decorate(&lua, &reg, &decor).map_err(lua_err)?;
         crate::jobs::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &jobs).map_err(lua_err)?;

@@ -2375,7 +2375,6 @@ fn prefixed_rows(prefix: &str, text: &str, width: usize, prefix_style: Style, st
 
 /// 머리 조각(머리표) + 글: 첫 줄에 머리 조각, 다음 줄은 그 폭만큼 들여 쓴다 (머리와 들여쓰기는 장식)
 fn head_rows(head: Vec<Span<'static>>, text: &str, width: usize, style: Style) -> Vec<ScreenRow> {
-    let head = cap_head(head, width);
     let pw = spans_width(&head);
     let mut head = Some(head);
     wrap_joints(text, width.saturating_sub(pw).max(1))
@@ -2452,7 +2451,7 @@ fn tool_summary(cx: &Cx, t: &ToolItem, facts: Option<SummaryFacts>, default: &[V
 }
 
 /// 도구 블록 머리표 (`block_marker`, block = "tool"): 엔진 기본은 상태 아이콘(nerd면 도구 종류 아이콘도)과 상태 이름표
-fn tool_marker(t: &ToolItem, cx: &Cx) -> Vec<Span<'static>> {
+fn tool_marker(t: &ToolItem, cx: &Cx, width: usize) -> Vec<Span<'static>> {
     let (icon, st) = tool_icon(t);
     let nested = cx.nested;
     let facts = || {
@@ -2465,7 +2464,7 @@ fn tool_marker(t: &ToolItem, cx: &Cx) -> Vec<Span<'static>> {
             "nested": nested,
         })
     };
-    marker(cx, facts, &tool_head(t), hl(st), Some(st.name()), Some(icon))
+    marker(cx, width, facts, &tool_head(t), hl(st), Some(st.name()), Some(icon))
 }
 
 /// 도구 상태 이름 (꾸미기 고리 ctx의 `status`, ACP `ToolCallStatus` 그대로)
@@ -2523,15 +2522,17 @@ fn extra_input(t: &ToolItem, shown_command: bool) -> Option<String> {
 /// 서브에이전트 안쪽 블록 한 줄 (도구 블록 "30줄" 단계)
 fn child_summary(it: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
     match it {
-        Item::Tool(c) => head_rows(tool_marker(c, cx), &truncate(&shorten(&c.title, cx.cwd), width.saturating_sub(6)), width, hl(Hl::ToolTitle)),
+        Item::Tool(c) => head_rows(tool_marker(c, cx, width), &truncate(&shorten(&c.title, cx.cwd), width.saturating_sub(6)), width, hl(Hl::ToolTitle)),
         Item::Agent { text, .. } => prefixed_rows("", &truncate(first_line(text).unwrap_or(""), width), width, Style::new(), Style::new()),
         Item::Thought { text, .. } => {
             let style = hl(Hl::Thinking);
             let n = text.chars().count();
             let nested = cx.nested;
-            let head = marker(cx, || serde_json::json!({ "block": "thought", "open": false, "nested": nested }), "▸ ", style, Some(Hl::Thinking.name()), None);
+            let head = marker(cx, width, || serde_json::json!({ "block": "thought", "open": false, "nested": nested }), "▸ ", style, Some(Hl::Thinking.name()), None);
             let room = width.saturating_sub(spans_width(&head));
-            vec![marked_spans(head, fold_text(cx, || serde_json::json!({ "block": "thought", "chars": n, "nested": nested }), &t!("view.thought_chars", n = n), style, Some(Hl::Thinking.name()), room), width)]
+            let text = t!("view.thought_chars", n = n).into_owned();
+            let body = fold_text(cx, || serde_json::json!({ "block": "thought", "chars": n, "nested": nested }), &text, Some(Hl::Thinking.name()), room);
+            vec![marked_spans(head, body.unwrap_or_else(|| vec![Span::styled(text, style)]))]
         }
         other => item_lines(other, width, cx).into_iter().take(1).collect(),
     }
@@ -2549,7 +2550,7 @@ fn subagent_name(t: &ToolItem) -> Option<&str> {
 
 fn tool_lines(t: &ToolItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
     let cwd = cx.cwd;
-    let head = tool_marker(t, cx);
+    let head = tool_marker(t, cx, width);
     let failed_first = || t.output.as_deref().and_then(first_line).filter(|_| t.status == ToolCallStatus::Failed);
     // porchr 맥락 보드 도구 (`보드 + 결정: …`, 코어가 붙인 제목): 접혀 있으면 결과 줄 없이 한 줄 (실패면 오류 첫 줄). 펴면 다른 도구처럼
     if t.collapsed && t.name.as_deref().is_some_and(|n| n.starts_with(BOARD_TOOL_PREFIX)) {
@@ -2760,7 +2761,7 @@ fn output_lines(o: &OutputItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
     let label = output_label(o);
     let st = dim();
     let open = !o.collapsed;
-    let mark = marker(cx, || serde_json::json!({ "block": "output", "open": open, "source": o.source }), if open { "▾ " } else { "· " }, st, Some(Hl::Dim.name()), None);
+    let mark = marker(cx, width, || serde_json::json!({ "block": "output", "open": open, "source": o.source }), if open { "▾ " } else { "· " }, st, Some(Hl::Dim.name()), None);
     if o.collapsed {
         let first = match o.kind {
             // 무슨 요청인지는 이름표(`control_request/종류`)에 있다. porchr가 한 일만 붙인다
@@ -2771,13 +2772,13 @@ fn output_lines(o: &OutputItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
             Some(f) => format!("{label}  {f}"),
             None => label.clone(),
         };
-        let mark = cap_head(mark, width);
         let room = width.saturating_sub(spans_width(&mark));
-        let text = fold_text(cx, || serde_json::json!({ "block": "output", "label": label, "first": first, "source": o.source }), &line, st, Some(Hl::Dim.name()), room);
-        return match text.as_slice() {
+        let text = fold_text(cx, || serde_json::json!({ "block": "output", "label": label, "first": first, "source": o.source }), &line, Some(Hl::Dim.name()), room);
+        return match text {
+            // 고리가 엔진 기본 글을 그대로 돌려주면 엔진 기본과 같은 줄로 (탭은 고리 글처럼 편 것과 맞댄다)
+            Some(t) if !matches!(t.as_slice(), [one] if one.content == line.replace('\t', "    ") && one.style == st) => vec![marked_spans(mark, t)],
             // 엔진 기본: 고리가 생기기 전과 같은 줄
-            [one] if one.content == line.replace('\t', "    ") && one.style == st => head_rows(mark, &truncate(&line, room), width, st),
-            _ => vec![marked_spans(mark, text, width)],
+            _ => head_rows(mark, &truncate(&line, room), width, st),
         };
     }
     let mut v = head_rows(mark, &label, width, st);
@@ -2801,7 +2802,7 @@ fn peer_lines(o: &OutputItem, from: crate::model::PeerFrom, width: usize, cx: &C
         _ => (Icon::Mail, t!("view.peer_cli_from", cli = cli, name = name), "message"),
     };
     let open = !o.collapsed;
-    let mark = marker(cx, || serde_json::json!({ "block": "peer", "variant": variant, "open": open }), &format!("{} ", icons::get(icon)), style, Some(Hl::Info.name()), Some(icon));
+    let mark = marker(cx, width, || serde_json::json!({ "block": "peer", "variant": variant, "open": open }), &format!("{} ", icons::get(icon)), style, Some(Hl::Info.name()), Some(icon));
     let mut v = head_rows(mark, &head, width, style.add_modifier(Modifier::BOLD));
     if let Some(t) = &o.text {
         v.extend(crate::markdown::render_rows(t, width, Style::new()));
@@ -2838,7 +2839,7 @@ fn permission_lines(p: &PermissionItem, width: usize, cx: &Cx) -> Vec<ScreenRow>
     };
     let variant = if held { "held" } else if gate { "gate" } else { "permission" };
     let decided = p.decision.is_some();
-    let mark = marker(cx, || serde_json::json!({ "block": "permission", "variant": variant, "decided": decided }), &format!("{} ", icons::get(icon)), hl(Hl::Asking), Some(Hl::Asking.name()), Some(icon));
+    let mark = marker(cx, width, || serde_json::json!({ "block": "permission", "variant": variant, "decided": decided }), &format!("{} ", icons::get(icon)), hl(Hl::Asking), Some(Hl::Asking.name()), Some(icon));
     let mut v = head_rows(mark, &head, width, hl(Hl::Asking));
     let who = p.by.clone().unwrap_or_default();
     let why = p.message.clone().map(|m| format!(" {m}")).unwrap_or_default();
@@ -2879,7 +2880,7 @@ fn indented(r: ScreenRow) -> ScreenRow {
 
 fn question_lines(q: &QuestionItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
     let decided = q.action.is_some();
-    let mark = marker(cx, || serde_json::json!({ "block": "question", "decided": decided }), &format!("{} ", icons::get(Icon::Question)), hl(Hl::Asking), Some(Hl::Asking.name()), Some(Icon::Question));
+    let mark = marker(cx, width, || serde_json::json!({ "block": "question", "decided": decided }), &format!("{} ", icons::get(Icon::Question)), hl(Hl::Asking), Some(Hl::Asking.name()), Some(Icon::Question));
     let mut v = head_rows(mark, &t!("view.question_head", message = q.request.message), width, hl(Hl::Asking));
     let who = q.by.clone().unwrap_or_default();
     let why = q.message.clone().map(|m| format!(" {m}")).unwrap_or_default();
@@ -2904,7 +2905,7 @@ fn question_lines(q: &QuestionItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
 /// 줄의 스타일로 두고 대화 창이 남은 칸을 칠한다. 칠한 칸은 본문 글이 아니라 복사되지 않는다). 아이콘 세트와 상관없이 `❯`
 fn user_rows(text: &str, width: usize, cx: &Cx) -> Vec<ScreenRow> {
     let bg = hl(Hl::UserPromptBg);
-    let head = marker(cx, || serde_json::json!({ "block": "user" }), "❯ ", hl(Hl::UserPromptMark), Some(Hl::UserPromptMark.name()), None);
+    let head = marker(cx, width, || serde_json::json!({ "block": "user" }), "❯ ", hl(Hl::UserPromptMark), Some(Hl::UserPromptMark.name()), None);
     head_rows(head, text, width, hl(Hl::UserPrompt))
         .into_iter()
         .map(|mut r| {
@@ -2946,9 +2947,8 @@ fn marked(mark: &str, text: String, style: Style) -> ScreenRow {
     ScreenRow::new(Line::from(vec![Span::styled(mark.to_string(), style), Span::styled(text, style)]), str_width(mark))
 }
 
-/// 머리 조각(장식) + 글 조각, 한 줄 (고리가 준 넓은 머리는 줄인다)
-fn marked_spans(head: Vec<Span<'static>>, text: Vec<Span<'static>>, width: usize) -> ScreenRow {
-    let head = cap_head(head, width);
+/// 머리 조각(장식) + 글 조각, 한 줄
+fn marked_spans(head: Vec<Span<'static>>, text: Vec<Span<'static>>) -> ScreenRow {
     let deco = spans_width(&head);
     let mut spans = head;
     spans.extend(text);
@@ -2973,23 +2973,24 @@ fn decor_ctx(mut facts: serde_json::Value, default: serde_json::Value, hl_name: 
 }
 
 /// 블록 머리표 (`block_marker`): 고리가 돌려준 조각, 없으면 엔진 기본 `text`(꾸밈 `style`, ctx에는 이름표 이름 `hl_name`·아이콘 이름)
-fn marker(cx: &Cx, facts: impl FnOnce() -> serde_json::Value, text: &str, style: Style, hl_name: Option<&str>, icon: Option<Icon>) -> Vec<Span<'static>> {
+fn marker(cx: &Cx, width: usize, facts: impl FnOnce() -> serde_json::Value, text: &str, style: Style, hl_name: Option<&str>, icon: Option<Icon>) -> Vec<Span<'static>> {
     // 기본 조각: 이름표가 없는 굵은 머리표(계획)는 꾸밈 표로 (`ctx.default`를 그대로 돌려주면 엔진 기본과 같게)
     let default = || match hl_name {
         None if style.add_modifier.contains(Modifier::BOLD) => serde_json::json!([[text, { "bold": true }]]),
         _ => crate::decor::chunks_json(&[(text, hl_name)]),
     };
     match cx.decorate(Kind::BlockMarker, || decor_ctx(facts(), default(), hl_name, icon)) {
-        Out::Line(chunks) => expand_tabs(hook_spans(&chunks)),
+        // 고리가 준 넓은 머리표는 줄인다 (엔진 기본 머리표는 그대로)
+        Out::Line(chunks) => cap_head(expand_tabs(hook_spans(&chunks)), width),
         _ => vec![Span::styled(text.to_string(), style)],
     }
 }
 
-/// 접힌 줄 글 (`fold_summary`): 고리가 돌려준 조각(`room` 칸에 맞게 자른다), 없으면 엔진 기본 `text`
-fn fold_text(cx: &Cx, facts: impl FnOnce() -> serde_json::Value, text: &str, style: Style, hl_name: Option<&str>, room: usize) -> Vec<Span<'static>> {
+/// 접힌 줄 글 (`fold_summary`): 고리가 돌려준 조각(`room` 칸에 맞게 자른다). 고리가 없거나 nil이면 None (부르는 쪽이 엔진 기본)
+fn fold_text(cx: &Cx, facts: impl FnOnce() -> serde_json::Value, text: &str, hl_name: Option<&str>, room: usize) -> Option<Vec<Span<'static>>> {
     match cx.decorate(Kind::FoldSummary, || decor_ctx(facts(), crate::decor::chunks_json(&[(text, hl_name)]), hl_name, None)) {
-        Out::Line(chunks) => truncate_spans(expand_tabs(hook_spans(&chunks)), room),
-        _ => vec![Span::styled(text.to_string(), style)],
+        Out::Line(chunks) => Some(truncate_spans(expand_tabs(hook_spans(&chunks)), room)),
+        _ => None,
     }
 }
 
@@ -3026,7 +3027,7 @@ fn spans_width(spans: &[Span]) -> usize {
     spans.iter().map(|sp| str_width(&sp.content)).sum()
 }
 
-/// 고리가 준 머리표가 줄 폭의 반(적어도 8칸)을 넘으면 줄인다 (본문이 한 글자씩 감기지 않게). 엔진 기본 머리표는 넘지 않는다
+/// 고리가 준 머리표가 줄 폭의 반(적어도 8칸)을 넘으면 줄인다 (본문이 한 글자씩 감기지 않게). 엔진 기본 머리표에는 걸지 않는다
 fn cap_head(head: Vec<Span<'static>>, width: usize) -> Vec<Span<'static>> {
     let max = (width / 2).max(8);
     if spans_width(&head) > max {
@@ -3090,7 +3091,7 @@ fn summary_rows(chunks: &[crate::panel::Chunk], cut: bool, width: usize) -> Vec<
             head_rows(head, &if cut { truncate(&text, room) } else { text }, width, st)
         }
         None => head_rows(head, "", width, Style::new()),
-        _ if cut => vec![marked_spans(head, truncate_spans(expand_tabs(spans), room), width)],
+        _ if cut => vec![marked_spans(head, truncate_spans(expand_tabs(spans), room))],
         _ => {
             let segs: Vec<crate::wrap::Seg> = expand_tabs(spans).into_iter().map(|sp| crate::wrap::Seg::new(sp.content.into_owned(), sp.style)).collect();
             crate::wrap::wrap_spans(&segs, &[], width, head, hw, vec![Span::raw(" ".repeat(hw))])
@@ -3120,13 +3121,15 @@ fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
             let style = hl(Hl::Thinking);
             let open = !*collapsed;
             let nested = cx.nested;
-            let head = marker(cx, || serde_json::json!({ "block": "thought", "open": open, "nested": nested }), if open { "▾ " } else { "▸ " }, style, Some(Hl::Thinking.name()), None);
+            let head = marker(cx, width, || serde_json::json!({ "block": "thought", "open": open, "nested": nested }), if open { "▾ " } else { "▸ " }, style, Some(Hl::Thinking.name()), None);
             if *collapsed {
                 let n = text.chars().count();
                 let room = width.saturating_sub(spans_width(&head));
-                vec![marked_spans(head, fold_text(cx, || serde_json::json!({ "block": "thought", "chars": n, "nested": nested }), &t!("view.thought_chars", n = n), style, Some(Hl::Thinking.name()), room), width)]
+                let text = t!("view.thought_chars", n = n).into_owned();
+                let body = fold_text(cx, || serde_json::json!({ "block": "thought", "chars": n, "nested": nested }), &text, Some(Hl::Thinking.name()), room);
+                vec![marked_spans(head, body.unwrap_or_else(|| vec![Span::styled(text, style)]))]
             } else {
-                let mut v = vec![marked_spans(head, vec![Span::styled(t!("view.thought").into_owned(), style)], width)];
+                let mut v = vec![marked_spans(head, vec![Span::styled(t!("view.thought").into_owned(), style)])];
                 v.extend(crate::markdown::render_rows(text, width, style));
                 v
             }
@@ -3135,8 +3138,8 @@ fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
         Item::Plan { entries } => {
             let done = entries.iter().filter(|e| e.status == PlanEntryStatus::Completed).count();
             let bold = Style::new().add_modifier(Modifier::BOLD);
-            let head = marker(cx, || serde_json::json!({ "block": "plan" }), &format!("{} ", icons::get(Icon::Plan)), bold, None, Some(Icon::Plan));
-            let mut v = vec![marked_spans(head, vec![Span::styled(t!("view.plan_progress", done = done, n = entries.len()).into_owned(), bold)], width)];
+            let head = marker(cx, width, || serde_json::json!({ "block": "plan" }), &format!("{} ", icons::get(Icon::Plan)), bold, None, Some(Icon::Plan));
+            let mut v = vec![marked_spans(head, vec![Span::styled(t!("view.plan_progress", done = done, n = entries.len()).into_owned(), bold)])];
             for e in entries {
                 let (mark, mark_style, style) = match e.status {
                     PlanEntryStatus::Completed => ("  ✓ ", hl(Hl::PlanDone), dim()),
@@ -3181,7 +3184,7 @@ fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
             v
         }
         Item::Error { message } => {
-            let mark = marker(cx, || serde_json::json!({ "block": "error" }), &format!("{} ", icons::get(Icon::Error)), hl(Hl::ErrorMsg), Some(Hl::ErrorMsg.name()), Some(Icon::Error));
+            let mark = marker(cx, width, || serde_json::json!({ "block": "error" }), &format!("{} ", icons::get(Icon::Error)), hl(Hl::ErrorMsg), Some(Hl::ErrorMsg.name()), Some(Icon::Error));
             head_rows(mark, message, width, hl(Hl::ErrorMsg))
         }
         Item::Output(o) => output_lines(o, width, cx),
@@ -3213,7 +3216,7 @@ fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
                 Icon::AutoContinued => ("continued", Hl::Info),
                 _ => ("stopped", Hl::Dim),
             };
-            let mark = marker(cx, || serde_json::json!({ "block": "auto_continue", "state": state, "live": live }), &format!("{} ", icons::get(icon)), style, Some(h.name()), Some(icon));
+            let mark = marker(cx, width, || serde_json::json!({ "block": "auto_continue", "state": state, "live": live }), &format!("{} ", icons::get(icon)), style, Some(h.name()), Some(icon));
             head_rows(mark, &text, width, style)
         }
         Item::Adopted(a) => prefixed_rows("── ", &format!("{} ──", adopted_text(a, cx)), width, hl(Hl::Info), hl(Hl::Info)),
@@ -3258,7 +3261,7 @@ fn prior_lines(p: &crate::model::PriorItem, width: usize, cx: &Cx) -> Vec<Screen
     let cli = agent_display(cx);
     let Some(text) = &p.ev.text else {
         let why = p.ev.error.clone().unwrap_or_default();
-        let mark = marker(cx, || serde_json::json!({ "block": "prior", "failed": true, "open": false }), &format!("{} ", icons::get(Icon::Error)), hl(Hl::Warn), Some(Hl::Warn.name()), Some(Icon::Error));
+        let mark = marker(cx, width, || serde_json::json!({ "block": "prior", "failed": true, "open": false }), &format!("{} ", icons::get(Icon::Error)), hl(Hl::Warn), Some(Hl::Warn.name()), Some(Icon::Error));
         return head_rows(mark, &t!("view.prior_failed", cli = cli, error = why), width, hl(Hl::Warn));
     };
     let body = text.trim_start_matches('\n').trim_end_matches('\n');
@@ -3266,12 +3269,13 @@ fn prior_lines(p: &crate::model::PriorItem, width: usize, cx: &Cx) -> Vec<Screen
     let head = t!("view.prior_head", cli = cli, n = n).into_owned();
     let style = hl(Hl::Info);
     let open = !p.collapsed;
-    let mark = marker(cx, || serde_json::json!({ "block": "prior", "failed": false, "open": open }), if open { "▾ " } else { "▸ " }, style, Some(Hl::Info.name()), None);
+    let mark = marker(cx, width, || serde_json::json!({ "block": "prior", "failed": false, "open": open }), if open { "▾ " } else { "▸ " }, style, Some(Hl::Info.name()), None);
     if p.collapsed {
-        let room = width.saturating_sub(spans_width(&cap_head(mark.clone(), width)));
-        return vec![marked_spans(mark, fold_text(cx, || serde_json::json!({ "block": "prior", "cli": cli, "lines": n }), &head, style, Some(Hl::Info.name()), room), width)];
+        let room = width.saturating_sub(spans_width(&mark));
+        let body = fold_text(cx, || serde_json::json!({ "block": "prior", "cli": cli, "lines": n }), &head, Some(Hl::Info.name()), room);
+        return vec![marked_spans(mark, body.unwrap_or_else(|| vec![Span::styled(head, style)]))];
     }
-    let mut v = vec![marked_spans(mark, vec![Span::styled(head, style)], width)];
+    let mut v = vec![marked_spans(mark, vec![Span::styled(head, style)])];
     v.extend(prefixed_rows("  ", body, width, Style::new(), Style::new()));
     v
 }
@@ -3393,7 +3397,7 @@ fn message_head(m: &MessageItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
     // Enter로 갈 수 있을 때만 (보낸 세션이 목록에 있다, 검토 R3)
     let text = if cx.session(&m.from).is_some() { format!("{text} (Enter)") } else { text.into_owned() };
     let (style, hl_name) = (hl(style), style.name());
-    let mark = marker(cx, || serde_json::json!({ "block": "message", "variant": variant }), &format!("{} ", icons::get(icon)), style, Some(hl_name), Some(icon));
+    let mark = marker(cx, width, || serde_json::json!({ "block": "message", "variant": variant }), &format!("{} ", icons::get(icon)), style, Some(hl_name), Some(icon));
     head_rows(mark, &text, width, style.add_modifier(Modifier::BOLD))
 }
 
@@ -3839,6 +3843,13 @@ pub(crate) mod tests {
         t.apply(&raw(4, EventBody::PriorConversation(PriorConversation { agent_session_id: "bbbb3333".into(), text: None, default_filename: None, error: Some("답이 없었다".into()) })));
         assert!(!t.items[3].foldable() && !t.items[3].collapsed(), "받지 못했으면 펼 것이 없다");
         assert!(text_of(item_lines(&t.items[3], 120, &cx)).join("").contains("앞 대화를 받지 못했다: 답이 없었다"));
+    }
+
+    /// 엔진 자신의 머리(답 창의 `❯ 1. [ ] ` 등)는 좁아도 줄이지 않는다 (줄이기는 꾸미기 고리가 준 머리에만)
+    #[test]
+    fn engine_heads_are_not_cut_on_narrow_rows() {
+        let rows = head_rows(vec![Span::raw("❯ 1. [ ] ")], "고르기", 16, Style::new());
+        assert!(rows[0].line.to_string().starts_with("❯ 1. [ ] "), "{:?}", rows[0].line.to_string());
     }
 
     #[test]
