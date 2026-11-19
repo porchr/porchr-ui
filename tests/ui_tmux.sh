@@ -38,6 +38,7 @@
 #       맥락 보드는 화면 플러그인(로드맵 UP-4: 내장 Ctrl+P도 등록한 board.toggle, 보드 플러그인을 끄면 알리기만, 찾기의 보드 항목), 보드 항목 300개(키 반응 시간)
 #       머리줄·진행 줄·바닥 줄은 화면 플러그인(로드맵 UP-5a: statusline을 끄면 엔진의 최소 상태 한 줄), 트리·보드 켜기 버튼(머리줄 양 끝 ◧ ◨)
 #       대화 창 꾸미기 고리(로드맵 UP-5b: 시험 플러그인의 머리표·접힌 줄·도구 요약·턴 끝 줄, 기본 턴 끝 줄은 porchr-code transcript, 끄면 엔진 최소 줄)
+#       엔진 창 틀·턴 끝 알림(로드맵 UP-5c: 시험 플러그인의 입력창·대화 창 틀, 입력창 제목의 모드는 porchr-code statusline·끄면 엔진 최소 제목, 턴 끝 벨은 porchr-code notify)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -2770,6 +2771,65 @@ wait_for "${TE}[0-9]*s · done [0-9]*:[0-9][0-9] [AP]M" || fail "porchr-code tra
 keys C-q; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 pass "대화 창 꾸미기 고리: 머리표·접힌 줄·도구 요약·턴 끝 줄을 플러그인이, 기본 턴 끝 줄은 porchr-code transcript, 끄거나 --no-plugins면 엔진 최소 줄"
+
+# --- 엔진 창 틀·턴 끝 데스크톱 알림 (로드맵 UP-5c, ADR-0039): 입력창·대화 창의 틀(테두리·제목·바닥 글·여백)은 플러그인이
+#     porchr.win.set_config("input"|"transcript", …)로 정한다 (시험 플러그인 fixtures/plugins/frames, 글은 엔진이 채운다). 입력창 제목의
+#     모드·누르는 중인 키(`입력 · NORMAL · d2`)는 화면 묶음 porchr-code의 statusline 플러그인이 on_ui("mode"/"keys")로 정한다: 그것을 끄거나
+#     --no-plugins면 엔진의 최소 제목 ` 입력 `. 턴 끝 데스크톱 알림을 언제·어떤 글로 낼지는 porchr-code의 notify 플러그인이
+#     (porchr.desktop_notify, 방법은 엔진의 [ui] notify): 그것을 끄면 턴이 끝나도 벨이 없고, 다른 플러그인이 desktop_notify를 부르면 울린다 ---
+"$BIN" stop > /dev/null
+printf "$KO" > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+SFR="$("$BIN" new --cwd "$SANDBOX")"
+"$BIN" prompt "$SFR" "틀 장면 첫 질문" --wait > /dev/null
+FRAMES="$UI_ROOT/fixtures/plugins/frames"
+ui "$SFR" --no-keymap --plugin "'$FRAMES'"
+wait_for "╭ 글 쓰는 곳 ─" || fail "입력창 틀: 둥근 테두리·제목을 플러그인이 정한다"
+has "╰ 틀 아래 ─" || fail "입력창 틀: 바닥 글"
+has "┌ 대화 틀 ─" || fail "대화 창 틀: 테두리·제목을 플러그인이 정한다"
+has "^│.*틀 장면 첫 질문" || fail "대화 글은 대화 창 틀 안에"
+has "┌ 입력" && fail "플러그인이 정한 입력창 제목이 엔진 제목 대신"
+text "abc"; wait_for "│ abc" || fail "입력창 글은 왼쪽 여백 1칸 뒤에"
+[ "$("${TM[@]}" display -p -t ui '#{cursor_x}')" = 5 ] || fail "터미널 커서도 틀 안 (테두리 1 + 여백 1 + abc): $("${TM[@]}" display -p -t ui '#{cursor_x}')"
+keys C-q; wait_for "\[ui 끝남\]"
+# 입력창 제목의 모드·누르는 중인 키: porchr-code statusline
+ui "$SFR" --plugin "'$NVIM'"
+wait_for "┌ 입력 · NORMAL ─" || fail "porchr-code statusline이 입력창 제목에 모드"
+text "d2"; wait_for "┌ 입력 · NORMAL · d2 ─" || fail "누르는 중인 키도 입력창 제목에 (on_ui keys)"
+keys Escape; wait_for "┌ 입력 · NORMAL ─" || fail "Esc로 누르는 중인 키를 지운다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO"'[ui]\ndisable = ["porchr-code.statusline"]\n' > "$PORCHR_CONFIG"
+ui "$SFR" --plugin "'$NVIM'"
+wait_for "┌ 입력 ─" || fail "statusline 플러그인을 끄면 엔진의 최소 입력창 제목"
+has "입력 · NORMAL" && fail "statusline 플러그인을 끄면 입력창 제목에 모드가 없다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+ui "$SFR" --no-plugins
+wait_for "┌ 입력 ─" || fail "--no-plugins(최소판)도 입력창 테두리·제목"
+keys C-q; wait_for "\[ui 끝남\]"
+# 턴 끝 데스크톱 알림: UI 창이 뒤에 있을 때 그 세션의 턴이 끝나면 벨 (기본 [ui] notify = bell)
+frames_bell() {
+  "${TM[@]}" new-window -d -t ui:1 "sleep 60"
+  "${TM[@]}" select-window -t ui:1
+  "$BIN" prompt "$SFR" "$1" --wait > /dev/null || true
+  sleep 0.5
+  "${TM[@]}" display -p -t ui:0 '#{window_bell_flag}'
+  "${TM[@]}" select-window -t ui:0
+  "${TM[@]}" kill-window -t ui:1
+}
+printf "$KO"'[ui]\ndisable = ["porchr-code.notify"]\n' > "$PORCHR_CONFIG"
+ui "$SFR" --no-keymap
+[ "$(frames_bell "둘째 질문")" = 0 ] || fail "notify 플러그인을 끄면 턴이 끝나도 벨이 없다"
+keys C-q; wait_for "\[ui 끝남\]"
+ui "$SFR" --no-keymap --plugin "'$FRAMES'"
+[ "$(frames_bell "셋째 질문")" = 1 ] || fail "다른 플러그인이 porchr.desktop_notify를 부르면 벨"
+keys C-q; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+ui "$SFR" --no-keymap
+[ "$(frames_bell "넷째 질문")" = 1 ] || fail "porchr-code notify 플러그인이 켜져 있으면 턴 끝에 벨"
+keys C-q; wait_for "\[ui 끝남\]"
+"$BIN" stop > /dev/null
+pass "엔진 창 틀: 입력창·대화 창 틀은 플러그인이, 입력창 제목의 모드·누르는 키는 porchr-code statusline(끄면 엔진 최소 제목), 턴 끝 벨은 porchr-code notify"
 
 UI_TMUX_PASSED=1
 echo "PASS"
