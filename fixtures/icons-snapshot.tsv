@@ -1,0 +1,44 @@
+SessionIdle	·	
+SessionWaiting	?	
+SessionExited	○	
+FolderClosed		
+FolderOpen		
+Picked	●	
+ToolRunning	…	
+ToolDone	✓	
+ToolFailed	✗	
+ToolUnknown	?	
+Plan	☰	
+Permission	⚑	
+Question	?	
+Error	!	
+AgentWaiting	◆	
+Background	↻	
+Mail	✉	
+MailReport	↩	
+FlowGate	⇥	
+FlowReport	⇤	
+Subs	⇉	
+Forked	⑂	
+Adopted	⤷	󰋺
+AutoWaiting	⏸	
+AutoContinued	▶	
+AutoStopped	■	
+BoardDecision	◆	
+BoardQuestion	?	
+BoardTodo	○	
+BoardDone	✓	
+BoardNote	·	
+BoardCustom	▪	
+NotifyWarn		
+NotifyError		
+ToolKindRead		
+ToolKindEdit		
+ToolKindDelete		
+ToolKindMove		
+ToolKindSearch		
+ToolKindExecute		
+ToolKindThink		
+ToolKindFetch		
+ToolKindSwitchMode		
+ToolKindOther		

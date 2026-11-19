@@ -48,6 +48,13 @@ pub fn input_scrolloff(rows: usize) -> usize {
 /// 머리줄은 입력창 아래에 둔다 (ADR-0019). 입력창 + 머리줄은 화면 세로의 50%까지 자란다. 플러그인 상태줄은 없다 (ADR-0017)
 pub fn draw(f: &mut Frame, s: &mut UiState) {
     s.link_cells.clear();
+    s.click_rows.clear();
+    s.anim_due = None;
+    // 테마·이름표가 바뀌었으면(테마 고르기, 플러그인 `porchr.hl.set`) 그린 Markdown을 다시 그린다
+    if s.theme_gen != crate::theme::generation() {
+        s.theme_gen = crate::theme::generation();
+        s.md_cache.clear();
+    }
     draw_frame(f, s);
     publish_links(f.buffer_mut(), s);
     compose_hangul(f.buffer_mut());
@@ -241,7 +248,7 @@ impl crate::layout::Query for AllFocused<'_, '_> {
     }
 }
 
-/// 그리기 전에 배치를 풀어 Lua 창마다 글 칸 크기를 적는다 (2-7: `on_ui("win")`이 그리기 전에 최종 크기를 알린다, `porchr.win.get_view`).
+/// 그리기 전에 배치를 풀어 Lua 창마다 글 칸 크기를 적는다 (`on_ui("win")`이 그리기 전에 최종 크기를 알린다, `porchr.win.get_view`).
 /// 떠 있는 창은 그 자리, `float_if`로 숨은 붙은 창은 떴을 때의 크기. 배치에 없는 붙은 창은 0
 pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
     if s.panels.borrow().wins().is_empty() || screen.area() == 0 {
@@ -393,9 +400,14 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
             _ => {}
         }
     }
-    // 플러그인의 떠 있는 Lua 창: zindex가 큰 것이 위, 같으면 늦게 연 것이 위 (옮기는 동안의 내장 떠 있는 창은 그보다 위, 2-5)
+    // 플러그인의 떠 있는 Lua 창: zindex가 큰 것이 위, 같으면 늦게 연 것이 위 (옮기는 동안의 내장 떠 있는 창은 그보다 위)
     let floats: Vec<(crate::wins::WinName, Rect)> = lua_floats(s, full, &placed);
     let any_float = !floats.is_empty();
+    // 마우스가 누를 창 (그린 차례: 붙은 창 → 떠 있는 트리·보드 → 떠 있는 Lua 창. 옮기는 동안의 내장 떠 있는 창이 열려 있으면 마우스를 받지 않는다)
+    let mut mouse_wins: Vec<(W, Rect)> = placed.iter().filter(|p| !p.floating && p.rect.area() > 0).map(|p| (p.name, p.rect)).collect();
+    mouse_wins.extend(placed.iter().filter(|p| p.floating && p.rect.area() > 0).map(|p| (p.name, p.rect)));
+    mouse_wins.extend(floats.iter().copied());
+    s.mouse_wins = mouse_wins;
     for (w, r) in floats {
         clear_rect(f, full, r);
         draw_lua_win(f, r, s, w, true);
@@ -405,10 +417,12 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         if let Some(v) = ask_view(s, (r.width as usize).saturating_sub(4)) {
             f.render_widget(Clear, r);
             draw_ask(f, r, s, v);
+            // 다시 그린 답 창이 맨 위다: 마우스도 그 밑의 플러그인 창을 누르지 않게 (검토 R1)
+            s.mouse_wins.push((W::PERMISSION, r));
         }
     }
     let above_footer = Rect { height: full.height.saturating_sub(footer.map(|r| r.height).unwrap_or(0)), ..full };
-    draw_which_key(f, above_footer, s);
+    s.mouse_block = draw_which_key(f, above_footer, s).into_iter().collect();
     if s.picker.is_some() {
         draw_picker(f, full, s);
     }
@@ -425,14 +439,15 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     if s.setup.open {
         draw_setup(f, full, s);
     }
-    draw_notices(f, notice_area, s);
+    let notices = draw_notices(f, notice_area, s);
+    s.mouse_block.extend(notices);
     s.wins.set_layout(full, &placed);
 }
 
-/// 이름표 이름 → 꾸밈 (창의 이름표 바꾸기 `winhl`을 먼저 본다). 모르는 이름은 꾸밈 없이 (플러그인 이름표 `porchr.hl.set`은 UP-2b)
+/// 이름표 이름 → 꾸밈 (창의 이름표 바꾸기 `winhl`을 먼저 본다). 엔진·테마·플러그인 이름표(`porchr.hl.set`), 모르는 이름은 꾸밈 없이
 fn hl_named(name: &str, winhl: &[(String, String)]) -> Style {
     let mapped = winhl.iter().find(|(a, _)| a == name).map(|(_, b)| b.as_str()).unwrap_or(name);
-    Hl::from_name(mapped).map(hl).unwrap_or_default()
+    crate::theme::hl_name(mapped)
 }
 
 /// 플러그인이 준 글의 제어 문자는 그리지 않는다 (탭은 빈칸): 모델이 쓴 제목·파일 이름의 escape가 터미널로 나가지 않게 (검토 R11)
@@ -441,22 +456,41 @@ fn clean(s: &str) -> String {
 }
 
 fn chunk_spans(chunks: &[crate::panel::Chunk], winhl: &[(String, String)], base: Style) -> Vec<Span<'static>> {
-    chunks.iter().map(|c| Span::styled(clean(&c.text), base.patch(c.hl.as_deref().map(|h| hl_named(h, winhl)).unwrap_or_default()).patch(c.style))).collect()
+    chunk_spans_idx(chunks, winhl, base, &mut None).into_iter().map(|(sp, _)| sp).collect()
 }
 
-/// 조각 줄을 폭으로 감는다 (글자 모음 단위, 꾸밈은 조각마다 그대로)
-fn wrap_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'static>>> {
+/// 조각 → (글 조각, 조각 번호). 도는 글(`anim`)은 지금 칸을 그리고 다음 칸 때를 `due`에 (가장 이른 것)
+fn chunk_spans_idx(chunks: &[crate::panel::Chunk], winhl: &[(String, String)], base: Style, due: &mut Option<std::time::Instant>) -> Vec<(Span<'static>, usize)> {
+    chunks
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let text = match &c.anim {
+                Some(a) => {
+                    let d = crate::icons::tick_deadline(a.ms);
+                    *due = Some(due.map_or(d, |x| x.min(d)));
+                    a.frame()
+                }
+                None => &c.text,
+            };
+            (Span::styled(clean(text), base.patch(c.hl.as_deref().map(|h| hl_named(h, winhl)).unwrap_or_default()).patch(c.style)), i)
+        })
+        .collect()
+}
+
+/// 조각 줄을 폭으로 감는다 (글자 모음 단위, 꾸밈과 조각 번호는 조각마다 그대로)
+fn wrap_spans(spans: Vec<(Span<'static>, usize)>, width: usize) -> Vec<Vec<(Span<'static>, usize)>> {
     use unicode_segmentation::UnicodeSegmentation;
     let width = width.max(1);
-    let mut rows: Vec<Vec<Span<'static>>> = vec![vec![]];
+    let mut rows: Vec<Vec<(Span<'static>, usize)>> = vec![vec![]];
     let mut w = 0;
-    for sp in spans {
+    for (sp, ci) in spans {
         let mut cur = String::new();
         for g in sp.content.graphemes(true) {
             let gw = crate::wrap::cluster_width(g);
             if w + gw > width && w > 0 {
                 if !cur.is_empty() {
-                    rows.last_mut().unwrap().push(Span::styled(std::mem::take(&mut cur), sp.style));
+                    rows.last_mut().unwrap().push((Span::styled(std::mem::take(&mut cur), sp.style), ci));
                 }
                 rows.push(vec![]);
                 w = 0;
@@ -465,7 +499,7 @@ fn wrap_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'static>>
             w += gw;
         }
         if !cur.is_empty() {
-            rows.last_mut().unwrap().push(Span::styled(cur, sp.style));
+            rows.last_mut().unwrap().push((Span::styled(cur, sp.style), ci));
         }
     }
     rows
@@ -605,16 +639,20 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
     let total = lines.len();
     let width = list.width as usize;
     let height = list.height as usize;
-    // 줄 → 화면 줄 (감으면 여럿)
-    let rows: Vec<(usize, Vec<Span<'static>>)> = lines
+    // 줄 → 화면 줄 (감으면 여럿). 조각마다 번호를 달고 간다 (누른 조각, 링크 칸)
+    // 도는 글(anim)은 화면에 보이는 줄의 것만 깨운다 (줄마다 가장 이른 다음 칸 때)
+    let line_due: Vec<Option<std::time::Instant>> = lines.iter().map(|l| l.chunks.iter().filter_map(|c| c.anim.as_ref()).map(|a| crate::icons::tick_deadline(a.ms)).min()).collect();
+    let rows: Vec<(usize, Vec<(Span<'static>, usize)>)> = lines
         .iter()
         .enumerate()
         .flat_map(|(i, l)| {
-            let spans = chunk_spans(&l.chunks, wh, Style::new());
+            let spans = chunk_spans_idx(&l.chunks, wh, Style::new(), &mut None);
             let rs = if cfg.wrap { wrap_spans(spans, width) } else { vec![spans] };
-            rs.into_iter().map(move |r| (i, r))
+            rs.into_iter().map(move |r| (i, r)).collect::<Vec<_>>()
         })
         .collect();
+    // 링크가 있는 조각 (줄, 조각 번호) → 주소
+    let links: Vec<((usize, usize), String)> = lines.iter().enumerate().flat_map(|(i, l)| l.chunks.iter().enumerate().filter_map(move |(ci, c)| c.link.clone().map(|u| ((i, ci), u)))).collect();
     let cursor_line = (cfg.cursor != CursorMode::None).then_some(x.cursor);
     let prompt_view = x.prompt.as_ref().map(|pr| (chunk_spans(&pr.prefix, wh, Style::new()), pr.input.text().to_string(), pr.input.cursor()));
     let term_cursor = x.term_cursor;
@@ -629,12 +667,30 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
     let top = x.view.top;
     drop(pb);
     let cl = hl_named("CursorLine", wh);
-    let shown: Vec<Line> = rows
+    let visible: Vec<(usize, Vec<(Span<'static>, usize)>)> = rows.into_iter().skip_while(|(i, _)| *i < top).take(height).collect();
+    // 마우스가 누를 조각의 자리 (화면 줄마다), 링크 칸
+    let mut link_spans: Vec<(u16, u16, u16, String, String)> = vec![];
+    for (k, (i, spans)) in visible.iter().enumerate() {
+        let y = list.y + k as u16;
+        let mut x = list.x;
+        let mut chunks = vec![];
+        for (sp, ci) in spans {
+            let w = (str_width(&sp.content) as u16).min((list.x + list.width).saturating_sub(x));
+            chunks.push((x, x + w, *ci));
+            if let Some((_, url)) = links.iter().find(|(at, _)| *at == (*i, *ci)) {
+                link_spans.push((y, x, x + w, format!("lua.{}.{i}.{ci}", name.name()), url.clone()));
+            }
+            x += w;
+        }
+        s.click_rows.push(crate::panel::ClickRow { win: name, y, x: list.x, line: *i, chunks });
+    }
+    if let Some(d) = visible.iter().filter_map(|(i, _)| line_due.get(*i).copied().flatten()).min() {
+        s.anim_due = Some(s.anim_due.map_or(d, |x| x.min(d)));
+    }
+    let shown: Vec<Line> = visible
         .into_iter()
-        .skip_while(|(i, _)| *i < top)
-        .take(height)
         .map(|(i, spans)| {
-            let l = Line::from(spans);
+            let l = Line::from(spans.into_iter().map(|(sp, _)| sp).collect::<Vec<_>>());
             if cfg.cursorline && cursor_line == Some(i) {
                 l.style(cl)
             } else {
@@ -644,6 +700,15 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
         .collect();
     f.render_widget(block, rect);
     f.render_widget(Paragraph::new(shown), list);
+    // 조각의 링크 (OSC 8, 대화 창 링크와 같은 길: 그 뒤 떠 있는 창이 덮은 칸은 publish_links가 뺀다)
+    for (y, a, b, id, url) in link_spans {
+        let key = std::sync::Arc::new(crate::hyperlink::LinkKey::new(&id, &url));
+        for x in a..b {
+            if let Some(cell) = f.buffer_mut().cell((x, y)) {
+                s.link_cells.push(((x, y), key.clone(), cell.clone()));
+            }
+        }
+    }
     let mut cursor_at = None;
     if let (Some((mut prefix, text, cur)), Some(pr)) = (prompt_view, prompt_rect) {
         let pw: usize = prefix.iter().map(|sp| str_width(&sp.content)).sum();
@@ -1386,11 +1451,13 @@ fn clear_rect(f: &mut Frame, area: Rect, rect: Rect) {
 
 /// 알림 창: 오른쪽 위, 머리줄 아래. 새것이 위에, 몇 초 뒤 사라진다 (지난 알림은 `notify.history`).
 /// 테두리 색은 수준마다, 주의·오류는 테두리에 제목 (로드맵 8b I7, snacks.notifier 모양). 기록(Debug)은 뜨지 않는다
-fn draw_notices(f: &mut Frame, area: Rect, s: &UiState) {
+/// 그린 알림 창들의 자리를 돌려준다 (마우스가 그 밑의 창을 누르지 않게)
+fn draw_notices(f: &mut Frame, area: Rect, s: &UiState) -> Vec<Rect> {
     use crate::state::Level;
+    let mut drawn = vec![];
     let notices = s.live_notice_items(3);
     if notices.is_empty() || area.height < 6 || area.width < 24 {
-        return;
+        return drawn;
     }
     let max_w = ((area.width as usize * 2) / 3).max(30).min(area.width as usize - 2);
     let mut y = area.y + 1;
@@ -1428,15 +1495,17 @@ fn draw_notices(f: &mut Frame, area: Rect, s: &UiState) {
         }
         let text: Vec<Line> = lines.into_iter().map(|l| Line::styled(l, hl(Hl::NormalFloat))).collect();
         f.render_widget(Paragraph::new(text).block(panel), rect);
+        drawn.push(rect);
         y += h;
     }
+    drawn
 }
 
-/// which-key 창: 아래 오른쪽. 다음에 누를 수 있는 키와 설명, 묶음은 +이름. 높이가 모자라면 여러 칸으로 나눈다
-fn draw_which_key(f: &mut Frame, area: Rect, s: &UiState) {
-    let Some(wk) = &s.which_key else { return };
+/// which-key 창: 아래 오른쪽. 다음에 누를 수 있는 키와 설명, 묶음은 +이름. 높이가 모자라면 여러 칸으로 나눈다. 그린 자리를 돌려준다
+fn draw_which_key(f: &mut Frame, area: Rect, s: &UiState) -> Option<Rect> {
+    let wk = s.which_key.as_ref()?;
     if area.height < 5 || area.width < 20 {
-        return;
+        return None;
     }
     let key_w = wk.entries.iter().map(|e| str_width(&e.key)).max().unwrap_or(1);
     let cell = |e: &crate::overlay::WhichEntry| -> Vec<Span<'static>> {
@@ -1476,6 +1545,7 @@ fn draw_which_key(f: &mut Frame, area: Rect, s: &UiState) {
     }
     let panel = Panel::bordered().title(format!(" {} ", wk.prefix)).title_bottom(bottom).border_style(hl(Hl::FloatBorder));
     f.render_widget(Paragraph::new(lines).block(panel), rect);
+    Some(rect)
 }
 
 /// 목록 창 (키맵 목록, 지난 알림): 가운데. 칸은 맞춰 그리고 마지막 칸은 줄을 넘겨 감싼다
@@ -4698,25 +4768,25 @@ mod tests {
         let scr = screen(&mut s, 120, 30);
         assert!(scr.contains("⑂ 다른 일") && scr.contains("⤷ 바깥 이름"), "세션 고르기 창\n{scr}");
         s.sessions.list[2].adopted_from.as_mut().unwrap().fork = true;
-        crate::icons::set_nerd(true);
+        crate::icons::use_test_nerd(true);
         let scr = screen(&mut s, 120, 30);
-        crate::icons::set_nerd(false);
+        crate::icons::use_test_nerd(false);
         assert!(scr.contains("\u{f402} 다른 일") && scr.contains("\u{f402} 바깥 이름"), "nerd: fork로 이어받기도 fork 아이콘\n{scr}");
         s.sessions.list[2].adopted_from.as_mut().unwrap().fork = false;
-        crate::icons::set_nerd(true);
+        crate::icons::use_test_nerd(true);
         let scr = screen(&mut s, 120, 30);
-        crate::icons::set_nerd(false);
+        crate::icons::use_test_nerd(false);
         assert!(scr.contains("\u{f02fa} 바깥 이름"), "nerd: 이어받기\n{scr}");
     }
 
     #[test]
     fn nerd_icons_replace_glyphs_and_keep_widths() {
-        crate::icons::set_nerd(true);
+        crate::icons::use_test_nerd(true);
         let mut s = state_with("permission", true);
         with_sessions(&mut s);
         s.handle(crate::keymap::Action::TreeToggle);
         let scr = screen(&mut s, 120, 30);
-        crate::icons::set_nerd(false);
+        crate::icons::use_test_nerd(false);
         assert!(scr.contains("\u{f0f3} Waiting for permission (1)"), "에이전트 줄의 답 대기\n{scr}");
         assert!(scr.contains("\u{f023} 권한 요청 · Write"), "권한 요청 블록\n{scr}");
         assert!(scr.contains("\u{f252} \u{f040} Write"), "도구 블록: 상태 + 종류(고치기)\n{scr}");
@@ -5430,7 +5500,7 @@ mod tests {
             assert_eq!(t.backend().buffer().cell((id_x, row as u16)).unwrap().fg, crate::theme::hl(Hl::Dim).fg.unwrap(), "세션 id는 흐리게");
         }
         // terminal 테마의 Claude Code 색 (2.1.327 모드 줄)
-        let terminal = crate::theme::Theme::terminal();
+        let terminal = crate::theme::test_terminal();
         for (h, c) in [(Hl::PermissionAuto, 220), (Hl::PermissionPlan, 73), (Hl::PermissionAcceptEdits, 147), (Hl::PermissionDefault, 246)] {
             assert_eq!(terminal.style(h).fg, Some(Color::Indexed(c)), "{h:?}");
         }
@@ -6147,7 +6217,7 @@ mod tests {
     fn tree_cursor_line_is_painted_to_the_end_only_when_focused() {
         use crate::keymap::Action;
         assert_eq!(hl(Hl::TreeCursorLine), Style::new(), "terminal 테마는 칠하지 않는다");
-        let (cat, _) = crate::theme::Catalog::load(&[], std::path::Path::new("/없는/폴더"));
+        let cat = crate::theme::Catalog::for_tests();
         crate::theme::set_current(cat.get("catppuccin-mocha").unwrap().theme.clone());
         let mut s = state_with("multiturn", false);
         with_sessions(&mut s);
@@ -6171,7 +6241,7 @@ mod tests {
         assert_eq!(cur, other, "포커스가 없으면 칠하지 않는다");
         assert_ne!(hl(Hl::TreeCurrent).fg, hl(Hl::TreeFolder).fg, "지금 세션과 폴더는 다른 색");
         assert_ne!(hl(Hl::TreeCurrent).fg, hl(Hl::TreeCursor).fg, "지금 세션과 커서는 다른 색");
-        crate::theme::set_current(std::sync::Arc::new(crate::theme::Theme::terminal()));
+        crate::theme::set_current(crate::theme::test_terminal());
     }
 
     #[test]

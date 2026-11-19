@@ -42,6 +42,8 @@ pub enum Background {
     AgentSessions(Result<porchr_proto::rpc::AgentSessionListResult>),
     /// 이어받기 (`session.adopt`): 번호표·물은 것과 답 (열려 있으면 같은 것으로 다시 묻는다)
     Adopted { ticket: u64, agent: String, key: String, label: String, fork: bool, cwd: Option<String>, result: Result<porchr_proto::rpc::AdoptResult> },
+    /// 다음 고리에서 할 일 (플러그인 콜백이 쌓은 일)
+    Effects(Vec<Effect>),
 }
 
 /// 코어 오류의 번호 (코어 오류가 아니면 None)
@@ -107,8 +109,13 @@ impl App {
         state.transcript.status.state = Some(info.state);
         state.sessions.set_all(all);
         state.clip_read = Some(crate::clipboard::read);
+        let (bg_tx, bg_rx) = mpsc::unbounded_channel();
         if let Some(p) = plugin.as_mut() {
-            p.start(&mut state);
+            // 읽는 동안 쌓인 일(콜백을 기다리는 동작, fetch)은 첫 고리에서
+            let effects = p.start(&mut state);
+            if !effects.is_empty() {
+                let _ = bg_tx.send(Background::Effects(effects));
+            }
             // 읽은 플러그인은 기록만 (로드맵 8b I7: 켤 때마다 뜨던 알림)
             state.log(t!("app.plugins_loaded", names = p.loaded.join(", ")));
         }
@@ -119,7 +126,6 @@ impl App {
                 Notifier { in_tmux: std::env::var_os("TMUX").is_some(), ..Default::default() }
             }
         };
-        let (bg_tx, bg_rx) = mpsc::unbounded_channel();
         Self { client, paths, state, new_session_mode, plugin, notifier, bg_tx, bg_rx: Some(bg_rx), mode_busy: Default::default(), git_busy: Default::default(), git_again: Default::default(), git_at: std::time::Instant::now(), adopt_seq: 0 }
     }
 
@@ -223,6 +229,7 @@ impl App {
     /// 뒤에서 한 코어 호출의 답. 돌려준 일은 루프가 한다 (이어받은 세션으로 가기)
     pub fn on_background(&mut self, done: Background) -> Vec<Effect> {
         match done {
+            Background::Effects(e) => return e,
             Background::AgentSessions(result) => {
                 let load = match result {
                     Ok(r) => crate::adopt::Load::Ready(r),
@@ -354,6 +361,60 @@ impl App {
         }
     }
 
+    /// 플러그인 작업(`porchr.system`)이 끝난 것을 받는 쪽 (main.rs 고리가 한 번 가져간다. 플러그인이 없으면 None)
+    pub fn take_jobs(&mut self) -> Option<tokio::sync::mpsc::UnboundedReceiver<crate::jobs::JobDone>> {
+        self.plugin.as_mut()?.take_jobs()
+    }
+
+    /// 플러그인 작업이 끝났다
+    pub fn on_job(&mut self, done: crate::jobs::JobDone) -> Vec<Effect> {
+        match self.plugin.as_mut() {
+            Some(p) => p.job_done(done, &mut self.state),
+            None => vec![],
+        }
+    }
+
+    /// 마우스를 받나 (`porchr.opt.mouse`, 기본 true. 플러그인이 없어도 켠다)
+    pub fn mouse_wanted(&self) -> bool {
+        self.plugin.as_ref().is_none_or(|p| p.mouse)
+    }
+
+    /// 마우스 (로드맵 UP-2b): 왼쪽 단추 누르기는 누른 창으로 포커스·버튼·`on_click`, 휠은 그 창을 넘긴다. 맨 위 창부터 찾는다.
+    /// 옮기는 동안의 내장 떠 있는 창이 열려 있으면 받지 않는다. 대화 창·입력창 안의 글자 커서·끌어 고르기는 아직 없다 (porchr-ui#11)
+    pub fn handle_mouse(&mut self, ev: &ratatui::crossterm::event::MouseEvent) -> Vec<Effect> {
+        use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+        if !self.mouse_wanted() || self.state.overlay_open() {
+            return vec![];
+        }
+        let at = ratatui::layout::Position::new(ev.column, ev.row);
+        if self.state.mouse_block.iter().any(|r| r.contains(at)) {
+            return vec![];
+        }
+        let Some(win) = self.state.mouse_wins.iter().rev().find(|(_, r)| r.contains(at)).map(|(n, _)| *n) else { return vec![] };
+        match ev.kind {
+            MouseEventKind::Down(MouseButton::Left) if !win.is_builtin() => match self.plugin.as_mut() {
+                Some(p) => p.mouse_click(&mut self.state, win, ev.column, ev.row),
+                None => vec![],
+            },
+            MouseEventKind::Down(MouseButton::Left) => {
+                // 포커스를 받는 창만 (머리줄·바닥 줄·진행 줄·작업 줄은 키를 받지 않는다, 검토 R2)
+                if win.focusable() && self.state.usable(win) == win {
+                    self.state.set_focus(win);
+                }
+                vec![]
+            }
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+                let down = ev.kind == MouseEventKind::ScrollDown;
+                match self.plugin.as_mut() {
+                    Some(p) if !win.is_builtin() => p.mouse_scroll(win, down),
+                    _ => self.state.wheel(win, down),
+                }
+                vec![]
+            }
+            _ => vec![],
+        }
+    }
+
     /// 붙여 넣은 글을 포커스 창의 글 받는 줄로 (플러그인의 Lua 창, 플러그인 API 3). 글 받는 줄이 없으면 None
     pub fn prompt_paste(&mut self, text: &str) -> Option<Vec<Effect>> {
         self.plugin.as_mut()?.prompt_paste(&mut self.state, text)
@@ -380,18 +441,21 @@ impl App {
         let plugin = self.plugin.as_ref().and_then(|p| p.deadline(&self.state));
         let spin = self.state.spinning().then(crate::icons::spinner_deadline);
         let docs = self.state.completion.as_ref().and_then(|m| m.docs_deadline());
-        [plugin, self.state.body.flash_deadline(), spin, docs, self.state.search_all.deadline(), self.state.file_ask_deadline()].into_iter().flatten().min()
+        [plugin, self.state.body.flash_deadline(), spin, docs, self.state.search_all.deadline(), self.state.file_ask_deadline(), self.state.anim_due].into_iter().flatten().min()
     }
 
     /// 깨어났을 때 할 일. 세션 찾기 창이 물을 때가 되었으면 묻는다
     pub fn on_deadline(&mut self) -> Vec<Effect> {
         self.state.body.clear_expired_flash();
+        let mut effects: Vec<Effect> = vec![];
         if let Some(p) = self.plugin.as_mut() {
             p.on_deadline(&mut self.state);
+            // 플러그인 타이머 (porchr.timer, 로드맵 UP-2b)
+            effects.extend(p.fire_timers(&mut self.state));
         }
         let cwd = self.state.cwd.clone();
         let now = std::time::Instant::now();
-        let mut effects: Vec<Effect> = self.state.search_all.fire(now, &cwd).map(Effect::SearchQuery).into_iter().collect();
+        effects.extend(self.state.search_all.fire(now, &cwd).map(Effect::SearchQuery));
         effects.extend(self.state.take_file_ask(now).map(Effect::FileSuggestions));
         effects
     }
@@ -402,7 +466,8 @@ impl App {
         self.state.try_pending_hit();
         if let Some(p) = self.plugin.as_mut() {
             self.state.agentline = p.agentline(&mut self.state);
-            self.state.hints = Some(p.hints(self.state.focus));
+            // 키를 묶은 플러그인이 없으면 바닥 안내 줄은 내장 키맵의 것 (플러그인이 없을 때와 같다)
+            self.state.hints = p.has_keys().then(|| p.hints(self.state.focus));
         }
     }
 
@@ -706,6 +771,39 @@ impl App {
                 }
                 return Flow::Continue;
             }
+            // 플러그인 콜백: 그 함수가 쌓은 일은 다음 고리에서 한다 (일을 하는 중이라)
+            Effect::PluginCallback { id, ok, value } => {
+                if let Some(p) = self.plugin.as_mut() {
+                    let more = p.callback(id, ok, value, &mut self.state);
+                    if !more.is_empty() {
+                        let _ = self.bg_tx.send(Background::Effects(more));
+                    }
+                }
+                return Flow::Continue;
+            }
+            // 플러그인이 코어에 묻는 읽기 (porchr.fetch): 답이나 오류를 콜백으로
+            Effect::Fetch { name, args: _, id } => {
+                let answer = if !self.state.connected {
+                    Err(t!("app.fetch_disconnected").into_owned())
+                } else {
+                    match name.as_str() {
+                        // porchr.sessions()와 같은 모양 (검토 R9)
+                        "sessions" => Self::session_list(&self.client).await.map_err(|e| format!("{e:#}")).map(|l| serde_json::Value::Array(l.iter().map(|i| crate::plugin::session_json(i, &self.state)).collect())),
+                        other => Err(other.to_string()),
+                    }
+                };
+                let (ok, value) = match answer {
+                    Ok(v) => (true, v),
+                    Err(m) => (false, json!(m)),
+                };
+                if let Some(p) = self.plugin.as_mut() {
+                    let more = p.callback(id, ok, Some(value), &mut self.state);
+                    if !more.is_empty() {
+                        let _ = self.bg_tx.send(Background::Effects(more));
+                    }
+                }
+                return Flow::Continue;
+            }
             _ if !self.state.connected => {
                 let hint = self.state.hint(crate::keymap::Action::Reconnect, &t!("app.hint_reconnect"));
                 self.state.warn(t!("app.disconnected", hint = hint));
@@ -966,7 +1064,7 @@ impl App {
                 let res = self.client.call_as::<_, SearchResult>(method::SEARCH_QUERY, r.params()).await.map_err(|e| t!("app.search_failed", error = format!("{e:#}")).into_owned());
                 self.state.search_all.receive(r.gen, res);
             }
-            Effect::Quit | Effect::Reconnect | Effect::OpenEditor | Effect::EditFile { .. } | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::Open(_) => unreachable!(),
+            Effect::Quit | Effect::Reconnect | Effect::OpenEditor | Effect::EditFile { .. } | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::Open(_) | Effect::PluginCallback { .. } | Effect::Fetch { .. } => unreachable!(),
         }
         Flow::Continue
     }
@@ -1135,7 +1233,10 @@ impl App {
         state.sessions.update(info.clone());
         self.state = state;
         if let Some(p) = self.plugin.as_mut() {
-            p.start(&mut self.state);
+            let effects = p.start(&mut self.state);
+            if !effects.is_empty() {
+                let _ = self.bg_tx.send(Background::Effects(effects));
+            }
         }
         let sub = Self::subscribe(&self.client, id).await?;
         self.state.replay_seq = sub.last_seq;

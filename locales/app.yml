@@ -259,3 +259,6 @@ app.fork_failed:
 app.fork_switch_failed:
   en: "Forked to session %{id} but could not open it: %{error}"
   ko: "세션 %{id}로 fork했지만 열지 못했다: %{error}"
+app.fetch_disconnected:
+  en: "Not connected to the core"
+  ko: "코어와 연결 끊김"

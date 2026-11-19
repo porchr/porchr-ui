@@ -83,6 +83,10 @@ pub enum CursorShape {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
+    /// 플러그인 콜백을 부른다 (`porchr.action(name, args, fn)`: 그 동작의 일이 다 돈 뒤, `porchr.fetch`: 코어의 답). 로드맵 UP-2b
+    PluginCallback { id: u64, ok: bool, value: Option<serde_json::Value> },
+    /// 플러그인이 코어에 묻는 읽기 (`porchr.fetch`, 이름은 엔진이 정한다). 답은 `PluginCallback`으로
+    Fetch { name: String, args: serde_json::Value, id: u64 },
     Prompt(String),
     /// 구독 사용량을 코어에서 다시 읽는다 (`usage.get`, 로드맵 U-c)
     LoadUsage,
@@ -248,10 +252,20 @@ pub struct UiState {
     pub panels: std::rc::Rc<std::cell::RefCell<crate::panel::Panels>>,
     /// 대화 창 링크의 OSC 8 (로드맵 U-h): 켰으면 view가 그린 프레임의 링크 칸을 여기 적고 백엔드가 읽는다 (hyperlink.rs)
     pub hyperlinks: Option<crate::hyperlink::Shared>,
+    /// 마지막 그림의 Lua 창 화면 줄 (마우스 누르기로 줄·조각을 찾는다, 로드맵 UP-2b)
+    pub click_rows: Vec<crate::panel::ClickRow>,
+    /// 마지막 그림의 창 자리 (그린 차례: 뒤가 위. 마우스가 누른 창을 찾는다)
+    pub mouse_wins: Vec<(WinName, ratatui::layout::Rect)>,
+    /// 마지막 그림에서 창 위에 뜬 것(which-key·알림): 마우스가 그 밑의 창을 누르지 않는다
+    pub mouse_block: Vec<ratatui::layout::Rect>,
+    /// 화면에 보이는 도는 글(`anim`)의 다음 칸 때 (그때 깨어나 다시 그린다)
+    pub anim_due: Option<Instant>,
     /// 대화 창을 그릴 때 남긴 링크 칸과 그때의 칸 (그 뒤 떠 있는 창이 덮은 칸은 빼고 적는다, view.rs)
     pub link_cells: Vec<((u16, u16), std::sync::Arc<crate::hyperlink::LinkKey>, ratatui::buffer::Cell)>,
     /// 그린 Markdown (블록 위치 → 글 길이, 폭, 줄). 글이 길어지거나 폭이 바뀌면 다시 그린다 (view.rs)
     pub md_cache: std::collections::HashMap<usize, (usize, usize, Vec<crate::wrap::ScreenRow>)>,
+    /// `md_cache`를 그린 때의 테마·이름표 판 (`theme::generation`, 바뀌면 비운다)
+    pub theme_gen: u64,
     /// 플러그인이 채운다: 모드 이름, 커서 모양, 바닥 줄 안내
     pub mode_label: Option<String>,
     pub cursor_shape: CursorShape,
@@ -385,6 +399,11 @@ impl UiState {
             gate_file: None,
             ask_settle: SETTLE,
             md_cache: Default::default(),
+            click_rows: vec![],
+            mouse_wins: vec![],
+            mouse_block: vec![],
+            anim_due: None,
+            theme_gen: crate::theme::generation(),
             sessions: Sessions::default(),
             picker: None,
             tree_return: WinName::INPUT,
@@ -438,7 +457,7 @@ impl UiState {
             input_marks: Default::default(),
             other_marks: HashMap::new(),
             other_inputs: HashMap::new(),
-            themes: Default::default(),
+            themes: std::sync::Arc::new(crate::theme::Catalog::initial()),
             completion: None,
             completion_opts: Default::default(),
             compl_seen: Default::default(),
@@ -891,6 +910,40 @@ impl UiState {
     }
 
     /// 떠 있는 창(확인 창, 목록 창, 고르기 창, 세션 찾기 창)이 열려 있으면 먼저 받는 키 (모든 키)
+    /// 옮기는 동안의 내장 떠 있는 창(모든 키를 먼저 받는 창)이 열려 있나: 그동안은 마우스를 받지 않는다
+    pub fn overlay_open(&self) -> bool {
+        self.setup.open
+            || self.cmdline.is_some()
+            || self.search_all.open
+            || self.board_edit.is_some()
+            || self.rename.is_some()
+            || self.confirm.is_some()
+            || self.list.is_some()
+            || self.folder_pick.is_some()
+            || self.adopt.is_some()
+            || self.picker.is_some()
+    }
+
+    /// 마우스 휠: 대화 창·트리·보드 (Lua 창은 플러그인 호스트가). 대화 창은 본문 버퍼면 세 줄, 내장 키맵이면 블록 하나
+    pub fn wheel(&mut self, win: WinName, down: bool) {
+        match win {
+            WinName::TRANSCRIPT if self.vi_normal => {
+                let c = if down { crate::edit::Cmd::ScrollLineDown } else { crate::edit::Cmd::ScrollLineUp };
+                self.scroll_body(c, Some(3));
+            }
+            WinName::TRANSCRIPT => {
+                let _ = self.handle(if down { Action::BlockNext } else { Action::BlockPrev });
+            }
+            WinName::TREE => {
+                let _ = self.handle_n(if down { Action::TreeDown } else { Action::TreeUp }, Some(3));
+            }
+            WinName::BOARD => {
+                let _ = self.handle_n(if down { Action::BoardDown } else { Action::BoardUp }, Some(3));
+            }
+            _ => {}
+        }
+    }
+
     pub fn overlay_key(&mut self, key: &KeyEvent) -> Option<Vec<Effect>> {
         // 처음 실행 창이 맨 먼저 (켤 때 다른 것보다 먼저 뜬다)
         if self.setup.open {
@@ -1204,11 +1257,12 @@ impl UiState {
             .entries
             .iter()
             .map(|e| {
-                let mut desc = match (e.theme.name.as_str(), e.theme.background.as_deref()) {
-                    (crate::theme::TERMINAL, _) => t!("state.theme_desc_terminal").into_owned(),
-                    (_, Some("dark")) => t!("state.theme_desc_dark").into_owned(),
-                    (_, Some("light")) => t!("state.theme_desc_light").into_owned(),
-                    (_, other) => other.unwrap_or("").to_string(),
+                // 테마 파일의 설명(`desc`), 없으면 바탕 밝기
+                let mut desc = match (e.theme.desc(), e.theme.background.as_deref()) {
+                    (Some(d), _) => d,
+                    (None, Some("dark")) => t!("state.theme_desc_dark").into_owned(),
+                    (None, Some("light")) => t!("state.theme_desc_light").into_owned(),
+                    (None, other) => other.unwrap_or("").to_string(),
                 };
                 if e.theme.name == now {
                     desc = t!("state.theme_desc_current", desc = desc).trim_start_matches(" · ").to_string();
@@ -1325,7 +1379,7 @@ impl UiState {
         }
     }
 
-    /// Lua 창이 닫히거나 숨었다 (`porchr.win.close`·`hide`): 그 창에 포커스가 있었으면 그 앞에 있던 창으로 (포커스 쌓기, 2-3)
+    /// Lua 창이 닫히거나 숨었다 (`porchr.win.close`·`hide`): 그 창에 포커스가 있었으면 그 앞에 있던 창으로 (포커스 쌓기)
     pub fn window_gone(&mut self, w: WinName) {
         if self.focus != w {
             return;
@@ -2488,14 +2542,14 @@ mod tests {
 
     #[test]
     fn theme_pick_previews_keeps_and_reverts() {
-        use crate::theme::{current, TERMINAL};
+        use crate::theme::current;
         let mut s = fresh();
         s.md_cache.insert(0, (1, 1, vec![]));
         s.handle(Action::ThemePick);
         let l = s.list.as_ref().expect("테마 고르기 창");
         assert_eq!(l.rows.iter().map(|r| r.cells[1].as_str()).collect::<Vec<_>>(), ["terminal", "catppuccin-latte", "catppuccin-mocha"]);
         assert_eq!(l.rows[0].cells[2], "터미널 색을 따른다 (ANSI 16색) · 지금 테마");
-        assert_eq!((l.rows[1].cells[0].as_str(), l.rows[1].cells[2].as_str()), ("내장", "밝은 바탕"));
+        assert_eq!((l.rows[1].cells[0].as_str(), l.rows[1].cells[2].as_str()), ("플러그인 porchr-code.theme", "밝은 바탕"));
         assert_eq!(l.picker.cursor, 0, "커서는 지금 테마에서");
         // ↓: 커서 줄의 테마를 바로 입혀 본다 (그린 Markdown은 다시 그린다)
         press(&mut s, key(KeyCode::Down));
@@ -2506,7 +2560,7 @@ mod tests {
         // Esc: 원래 테마로
         press(&mut s, key(KeyCode::Esc));
         assert!(s.list.is_none());
-        assert_eq!(current().name, TERMINAL);
+        assert_eq!(current().name, "terminal");
         // 글자로 거르면 걸러진 첫 줄을 입혀 보고, Enter로 정하면 알린다
         s.handle(Action::ThemePick);
         typing(&mut s, "mocha");
@@ -2524,7 +2578,7 @@ mod tests {
         // 세션을 바꿔도 테마 목록은 따라간다
         let st = s.for_session(&crate::sessions::tests::info("t", porchr_proto::SessionState::Idle, 2, 2));
         assert_eq!(st.themes.entries.len(), 3);
-        crate::theme::set_current(std::sync::Arc::new(crate::theme::Theme::terminal()));
+        crate::theme::set_current(crate::theme::test_terminal());
     }
 
     #[test]

@@ -27,11 +27,13 @@ mod git;
 mod hyperlink;
 mod icons;
 mod inmarks;
+mod jobs;
 mod input;
 mod jump;
 mod keylog;
 mod keymap;
 mod layout;
+mod look_api;
 mod markdown;
 mod model;
 mod overlay;
@@ -95,6 +97,10 @@ struct Args {
     plugin: Vec<PathBuf>,
     #[arg(long, help = t!("main.arg_no_plugins").into_owned())]
     no_plugins: bool,
+    #[arg(long, conflicts_with = "no_plugins", help = t!("main.arg_no_keymap").into_owned())]
+    no_keymap: bool,
+    #[arg(long, value_name = "DIR", conflicts_with = "no_plugins", help = t!("main.arg_screen").into_owned())]
+    screen: Option<PathBuf>,
     #[arg(long, value_parser = ["show", "hide"], help = t!("main.arg_input").into_owned())]
     input: Option<String>,
     #[arg(long = "session", value_name = "SESSION", conflicts_with = "session", help = t!("main.arg_session_flag").into_owned())]
@@ -114,34 +120,38 @@ impl Args {
     }
 }
 
-/// 플러그인과 사용자 init.lua(맨 뒤)를 읽는다 (ADR-0027). 고장 난 것은 하나씩 알리고 그것만 빼고 돈다 (플러그인 API 3, 2-17).
-/// 하나도 읽지 못하면 기본 키맵으로 돈다 (ADR-0007)
-fn load_plugins(plugins: &[discover::PluginSource], user_init: Option<&discover::PluginSource>, notices: &mut Vec<String>) -> Option<PluginHost> {
+/// 플러그인과 사용자 init.lua(맨 뒤)를 읽는다 (ADR-0027). 고장 난 것은 하나씩 알리고 그것만 빼고 돈다 (플러그인 API 3).
+/// 고른 플러그인(화면 묶음 밖)을 하나도 읽지 못하면 "기본 키맵으로 돈다"고 알린다 (ADR-0007). 아무것도 읽지 못하면 플러그인 없이
+/// 읽지 못한 것의 차례 번호(`plugins` 안)를 같이 돌려준다
+fn load_plugins(plugins: &[discover::PluginSource], user_init: Option<&discover::PluginSource>, notices: &mut Vec<String>) -> (Option<PluginHost>, Vec<usize>) {
     let mut all = plugins.to_vec();
     all.extend(user_init.cloned());
     if all.is_empty() {
-        return None;
+        return (None, vec![]);
     }
     let user_at = user_init.map(|_| all.len() - 1);
     let (host, fails) = match PluginHost::load_each(&all) {
         Ok(v) => v,
         Err(e) => {
             notices.push(t!("main.plugins_failed", error = format!("{e:#}")).into_owned());
-            return None;
+            return (None, (0..plugins.len()).collect());
         }
     };
-    let none_left = fails.len() == all.len();
+    // 화면 묶음은 조작(키)이 아니라서 "기본 키맵으로" 알림은 고른 플러그인으로만 가린다
+    let chosen: Vec<usize> = (0..plugins.len()).filter(|i| plugins[*i].bundle.is_none()).collect();
+    let none_left = !chosen.is_empty() && chosen.iter().all(|i| fails.iter().any(|f| f.index == *i));
     for f in &fails {
         let n = if Some(f.index) == user_at {
             t!("main.user_init_failed", error = f.error)
-        } else if none_left {
+        } else if none_left && chosen.contains(&f.index) {
             t!("main.plugins_failed", error = f.error)
         } else {
             t!("main.plugin_failed_one", error = f.error)
         };
         notices.push(n.into_owned());
     }
-    (!none_left).then_some(host)
+    let failed = fails.iter().map(|f| f.index).filter(|i| *i < plugins.len()).collect();
+    ((fails.len() < all.len()).then_some(host), failed)
 }
 
 #[tokio::main]
@@ -168,17 +178,22 @@ async fn main() -> Result<()> {
     let all = App::session_list(&client).await?;
     let info = all.iter().find(|i| i.session_id == sub.session_id).cloned().ok_or_else(|| anyhow::anyhow!("{}", t!("main.no_session", id = sub.session_id)))?;
     // 플러그인: 찾지 못하거나 읽지 못하면 내장 키맵으로 돌고 이유를 알린다 (ADR-0007, ADR-0011)
+    // 화면 묶음 폴더: --screen > PORCHR_SCREEN_DIR > 설치한 porchr-code (ADR-0039)
+    let screen = args.screen.clone().or_else(|| std::env::var_os("PORCHR_SCREEN_DIR").filter(|v| !v.is_empty()).map(PathBuf::from));
     let found = discover::discover(&discover::Request {
         no_plugins: args.no_plugins,
+        no_keymap: args.no_keymap,
         cli: &args.plugin,
+        screen: screen.as_deref(),
         config: &paths.config,
         plugins_dirs: &discover::plugin_dirs(paths.plugins_dir(), std::env::current_exe().ok()),
     });
     let mut notices = found.notices;
     notices.extend(lang_warning);
-    let plugin = load_plugins(&found.plugins, found.user_init.as_ref(), &mut notices);
-    // 테마·아이콘 (묶음 E): 설정 파일 [ui]가 먼저, 그다음 플러그인 porchr.opt, 기본은 terminal·plain
-    let look = choose_look(&paths, if plugin.is_some() { &found.plugins } else { &[] }, plugin.as_ref(), &mut notices);
+    let (plugin, failed) = load_plugins(&found.plugins, found.user_init.as_ref(), &mut notices);
+    // 테마·아이콘 (묶음 E): 설정 파일 [ui]가 먼저, 그다음 플러그인 porchr.opt. 테마 파일은 읽은 플러그인의 themes/만 (검토 R15)
+    let loaded: Vec<discover::PluginSource> = found.plugins.iter().enumerate().filter(|(i, _)| !failed.contains(i)).map(|(_, p)| p.clone()).collect();
+    let look = choose_look(&paths, if plugin.is_some() { &loaded } else { &[] }, plugin.as_ref(), &mut notices);
     let mut app = App::new(client, paths.clone(), &info, all, args.permission_mode, plugin);
     app.state.replay_seq = sub.last_seq;
     // 트리의 진입 경로: 띄운 폴더 (`--cwd`, 기본은 지금 폴더). 기본은 그 아래 세션만 보인다 (로드맵 T2)
@@ -188,14 +203,19 @@ async fn main() -> Result<()> {
         app.state.pending_hit = Some(search_all::seq_hit(&sub.session_id, seq));
         app.state.check_pending_hit(sub.last_seq);
     }
-    let (catalog, theme_name, nerd) = look;
-    icons::set_nerd(nerd);
+    let (catalog, theme_name, icon_set) = look;
+    // 아이콘 세트: 플러그인이 정의한 것이나 plain. 없는 이름이면 알리고 plain
+    if !icons::set_active(&icon_set) {
+        notices.push(t!("main.icons_missing", name = icon_set).into_owned());
+    }
     app.state.themes = std::sync::Arc::new(catalog);
-    // 없는 테마는 켤 때의 글 하나로 알린다 (set_theme도 알려서 두 번 뜨던 것)
-    if app.state.themes.get(&theme_name).is_some() {
-        app.state.set_theme(&theme_name);
-    } else {
-        notices.push(t!("main.theme_missing", name = theme_name).into_owned());
+    // 테마가 없으면 엔진의 색 없는 기본 (ADR-0039). 없는 이름은 켤 때의 글 하나로 알린다 (set_theme도 알려서 두 번 뜨던 것)
+    match theme_name {
+        Some(n) if app.state.themes.get(&n).is_some() => {
+            app.state.set_theme(&n);
+        }
+        Some(n) => notices.push(t!("main.theme_missing", name = n).into_owned()),
+        None => {}
     }
     // 켤 때 모은 알림은 모두 설정·플러그인 문제라 주의로 (로드맵 8b I7). 중요한 것(버전 경고)이 마지막에 남게 한다
     for n in notices {
@@ -240,11 +260,15 @@ async fn main() -> Result<()> {
     // modifyOtherKeys 1 (termkeys.rs). 둘 다 안 되는 터미널이면 Alt+Enter를 쓴다
     let keys = termkeys::KeyMode::pick(matches!(supports_keyboard_enhancement(), Ok(true)));
     let _ = execute!(out, keys.enable());
+    // 마우스 (porchr.opt.mouse, 기본 켬, ADR-0039): 누르기·끌기와 SGR 좌표만 (움직임은 받지 않는다: 움직일 때마다 다시 그리지 않게)
+    let mouse = app.mouse_wanted();
+    mouse_mode(mouse);
     // 패닉하면 ratatui 훅(raw 모드·대체 화면)보다 먼저 끈다. modifyOtherKeys는 tmux 창에 남아서, 끄지 않으면
     // 같은 창의 셸에 Shift+Enter가 `[27;2;13~`로 찍힌다 (검토 R1)
     let ratatui_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = execute!(std::io::stdout(), keys.disable());
+        mouse_mode(false);
         ratatui_hook(info);
     }));
     let (mut keylog, keylog_err) = keylog::KeyLog::from_env();
@@ -262,6 +286,7 @@ async fn main() -> Result<()> {
     ));
     let result = run(&mut terminal, &mut app, notes, &mut keylog, keys).await;
     let _ = execute!(out, keys.disable());
+    mouse_mode(false);
     let _ = execute!(out, SetCursorStyle::DefaultUserShape);
     let _ = execute!(out, DisableBracketedPaste);
     ratatui::restore();
@@ -272,15 +297,28 @@ async fn main() -> Result<()> {
     result
 }
 
-/// 쓸 수 있는 테마들과 처음 테마 이름, nerd 아이콘을 켤지. 알릴 것은 `notices`에 넣는다
+/// 터미널 마우스 보고를 켜고 끈다: 누르기(1000)·끌기(1002)·SGR 좌표(1006). 끌 때는 늘 보낸다 (켜지 않았어도 해가 없다)
+fn mouse_mode(on: bool) {
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let _ = out.write_all(if on { b"\x1b[?1000h\x1b[?1002h\x1b[?1006h" } else { b"\x1b[?1006l\x1b[?1002l\x1b[?1000l" });
+    let _ = out.flush();
+}
+
+/// 쓸 수 있는 테마들과 처음 테마 이름(없으면 테마 없이), 아이콘 세트 이름. 알릴 것은 `notices`에 넣는다.
+/// 테마는 `[ui] theme` > 플러그인 `porchr.opt.theme`(porchr-code theme 플러그인이 terminal로 놓는다) > 없음
 fn choose_look(
     paths: &Paths,
     plugins: &[discover::PluginSource],
     plugin: Option<&PluginHost>,
     notices: &mut Vec<String>,
-) -> (theme::Catalog, String, bool) {
-    let (catalog, warns) = theme::Catalog::load(&theme::plugin_theme_dirs(plugins), &theme::user_dir(&paths.config));
+) -> (theme::Catalog, Option<String>, String) {
+    let (mut catalog, warns) = theme::Catalog::load(&theme::plugin_theme_dirs(plugins), &theme::user_dir(&paths.config));
     notices.extend(warns);
+    // 플러그인이 놓은 기본 테마가 고르기 창의 첫 줄
+    if let Some(t) = plugin.and_then(|p| p.theme.as_deref()) {
+        catalog.put_first(t);
+    }
     let theme = match ui_config::theme(&paths.config) {
         Ok(t) => t,
         Err(e) => {
@@ -288,26 +326,21 @@ fn choose_look(
             None
         }
     };
-    let theme = theme.or_else(|| plugin.and_then(|p| p.theme.clone())).unwrap_or_else(|| theme::TERMINAL.into());
-    let nerd = match ui_config::icons(&paths.config) {
+    let theme = theme.or_else(|| plugin.and_then(|p| p.theme.clone()));
+    // 아이콘 세트: [ui] icons > 플러그인 porchr.opt.icons > plain
+    let icon_set = match ui_config::icons(&paths.config) {
         Ok(Some(v)) => v,
-        Ok(None) => match plugin.and_then(|p| p.icons.as_deref()) {
-            None => false,
-            Some(v) => icons::parse(v).unwrap_or_else(|| {
-                notices.push(t!("main.icons_bad_value", value = v).into_owned());
-                false
-            }),
-        },
+        Ok(None) => plugin.and_then(|p| p.icons.clone()).unwrap_or_else(|| icons::PLAIN.into()),
         Err(e) => {
             notices.push(t!("main.icons_setting_failed", error = format!("{e:#}")).into_owned());
-            false
+            icons::PLAIN.into()
         }
     };
     match ui_config::transparent(&paths.config) {
         Ok(on) => theme::set_transparent(on),
         Err(e) => notices.push(t!("main.transparent_setting_failed", error = format!("{e:#}")).into_owned()),
     }
-    (catalog, theme, nerd)
+    (catalog, theme, icon_set)
 }
 
 /// 터미널 키를 읽는 스레드. `$EDITOR`가 도는 동안은 멈춘다 (멈추지 않으면 에디터에 갈 키를 가로챈다)
@@ -379,6 +412,8 @@ async fn run(
     let mut cursor = CursorShape::Default;
     // 뒤에서 한 코어 호출의 답 (파일 후보, 권한 모드 바꾸기)
     let mut background = app.take_background();
+    // 플러그인 작업(porchr.system)이 끝난 것
+    let mut jobs = app.take_jobs();
     loop {
         app.prepare_draw();
         // 모드·포커스가 바뀌었으면 플러그인에 알린다 (porchr.on_ui, 로드맵 T-3b). 키·알림·세션 바꾸기·$EDITOR에서 돌아오기 뒤 모두
@@ -430,9 +465,15 @@ async fn run(
                             After::Continue => {}
                         }
                     }
+                    TermEvent::Mouse(m) => {
+                        let effects = app.handle_mouse(&m);
+                        if let After::Quit = apply(app, effects, &mut notes).await {
+                            return Ok(());
+                        }
+                    }
                     TermEvent::Paste(text) => {
                         // 처음 실행 창이 열려 있으면 붙여 넣은 글은 버린다 (뒤의 입력창으로 가지 않게).
-                        // 옮기는 동안의 내장 떠 있는 창 → 포커스 창의 글 받는 줄(플러그인 Lua 창) → 답 창 → 입력창 (키 차례 2-6과 같다)
+                        // 옮기는 동안의 내장 떠 있는 창 → 포커스 창의 글 받는 줄(플러그인 Lua 창) → 답 창 → 입력창 (키 차례와 같다)
                         let taken = app.state.setup.open
                             || app.state.cmdline_paste(&text)
                             || app.state.search_all.paste(&text, std::time::Instant::now())
@@ -477,6 +518,12 @@ async fn run(
             _ = retry.tick(), if !app.state.connected => {
                 if let Ok(rx) = app.reconnect(false).await {
                     notes = Some(rx);
+                }
+            }
+            Some(done) = recv_job(&mut jobs) => {
+                let effects = app.on_job(done);
+                if let After::Quit = apply(app, effects, &mut notes).await {
+                    return Ok(());
                 }
             }
             Some(done) = background.recv() => {
@@ -559,6 +606,7 @@ async fn external_editor(
     reader.pause().await;
     let mut out = std::io::stdout();
     let _ = execute!(out, keys.disable(), DisableBracketedPaste, SetCursorStyle::DefaultUserShape);
+    mouse_mode(false);
     ratatui::restore();
     let status = match editor::shell_command(&editor, &path).kill_on_drop(true).spawn() {
         Ok(mut child) => {
@@ -585,6 +633,7 @@ async fn external_editor(
     ratatui::crossterm::terminal::enable_raw_mode()?;
     execute!(out, ratatui::crossterm::terminal::EnterAlternateScreen, EnableBracketedPaste)?;
     let _ = execute!(out, keys.enable());
+    mouse_mode(app.mouse_wanted());
     terminal.clear()?;
     reader.resume();
     let Some((status, later)) = status else {
@@ -630,6 +679,14 @@ async fn external_editor(
 async fn sleep_until(t: Option<std::time::Instant>) {
     match t {
         Some(t) => tokio::time::sleep_until(tokio::time::Instant::from_std(t)).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// 플러그인이 있으면 다음 끝난 작업, 없으면 영영 기다린다
+async fn recv_job(rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<jobs::JobDone>>) -> Option<jobs::JobDone> {
+    match rx {
+        Some(r) => r.recv().await,
         None => std::future::pending().await,
     }
 }

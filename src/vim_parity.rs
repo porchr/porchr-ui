@@ -94,7 +94,7 @@ pub fn key_event(tok: &str) -> KeyEvent {
 /// porchr-nvim을 읽고 입력창 NORMAL에서 시작한다
 pub fn host() -> (PluginHost, UiState) {
     let entry = nvim_dir().join("init.lua");
-    let mut h = PluginHost::load(&[PluginSource { label: "porchr-nvim".into(), entry }]).expect("porchr-nvim을 읽어야 한다");
+    let mut h = PluginHost::load(&[PluginSource::new("porchr-nvim", entry)]).expect("porchr-nvim을 읽어야 한다");
     let mut st = UiState::new("s".into(), "/".into(), None);
     h.start(&mut st);
     assert_eq!(st.focus, WinName::INPUT);

@@ -108,3 +108,24 @@ plugin.unknown_modifier:
 plugin.unknown_key:
   en: "Unknown key name: <%{key}>"
   ko: "모르는 키 이름: <%{key}>"
+plugin.unknown_action_clicked:
+  en: "The button calls an action that doesn't exist: %{name}"
+  ko: "버튼이 없는 동작을 부른다: %{name}"
+plugin.error_timer:
+  en: "Plugin timer error (stopped it): %{error}"
+  ko: "플러그인 타이머 오류 (그 타이머는 멈췄다): %{error}"
+plugin.error_job:
+  en: "Plugin job callback error: %{error}"
+  ko: "플러그인 작업 콜백 오류: %{error}"
+plugin.action_engine_taken:
+  en: "%{name} is an engine action: a plugin can't replace it (only component actions)"
+  ko: "%{name}은(는) 엔진 동작이라 플러그인이 덮지 못한다 (부품 동작만)"
+plugin.action_no_args:
+  en: "Action %{name} takes no arguments"
+  ko: "동작 %{name}은(는) 인자를 받지 않는다"
+plugin.action_arg_missing:
+  en: "Action %{name} needs the argument %{arg}"
+  ko: "동작 %{name}에 인자 %{arg}이(가) 있어야 한다"
+plugin.unknown_fetch:
+  en: "Unknown porchr.fetch name %{name} (%{names})"
+  ko: "porchr.fetch 이름 %{name}을(를) 모른다 (%{names})"

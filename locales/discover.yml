@@ -30,3 +30,27 @@ discover.manifest_bad:
 discover.api_mismatch:
   en: "Skipping plugin %{name} %{version}: it's for plugin API %{api} (this porchr-ui has API %{current}). Upgrade the plugin or porchr-ui to a matching version"
   ko: "플러그인 %{name} %{version}은(는) 플러그인 API %{api}용이라 건너뛴다 (이 porchr-ui는 API %{current}). 플러그인이나 porchr-ui를 맞는 버전으로 올린다"
+discover.bad_kind:
+  en: "Skipping plugin %{name}: unknown kind %{kind} (keymap, screen, theme)"
+  ko: "플러그인 %{name}의 kind %{kind}을(를) 몰라서 건너뛴다 (keymap, screen, theme)"
+discover.keymap_one:
+  en: "Only one keymap plugin is loaded: skipped %{skipped}, using %{kept}"
+  ko: "조작 플러그인은 하나만 읽는다: %{skipped}을(를) 건너뛰고 %{kept}을(를) 쓴다"
+discover.bundle_missing:
+  en: "Screen bundle not found: %{dir} has no porchr-bundle.toml"
+  ko: "화면 묶음이 없다: %{dir}에 porchr-bundle.toml이 없다"
+discover.bundle_bad:
+  en: "Skipping the screen bundle: broken porchr-bundle.toml (%{path}): %{error}"
+  ko: "화면 묶음 매니페스트가 잘못되어 건너뛴다 (%{path}): %{error}"
+discover.bundle_api:
+  en: "Skipping screen bundle %{name} %{version}: it's for plugin API %{api} (this porchr-ui has API %{current})"
+  ko: "화면 묶음 %{name} %{version}은(는) 플러그인 API %{api}용이라 건너뛴다 (이 porchr-ui는 API %{current})"
+discover.bundle_folder_bad:
+  en: "Screen bundle %{name}: not a plugin folder name: %{folder}"
+  ko: "화면 묶음 %{name}: 플러그인 폴더 이름이 아니다: %{folder}"
+discover.bundle_keymap_in_plugins:
+  en: "Skipping %{name}: a keymap plugin belongs in the bundle's keymaps, not plugins"
+  ko: "%{name}을(를) 건너뛴다: 조작 플러그인은 묶음의 plugins가 아니라 keymaps에 둔다"
+discover.disable_unknown:
+  en: "[ui] disable: %{name} is not in the screen bundle %{bundle}"
+  ko: "[ui] disable: %{name}은(는) 화면 묶음 %{bundle}에 없다"

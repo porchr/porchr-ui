@@ -1,0 +1,14 @@
+_version: 2
+# look_api.rs: 플러그인 API 3의 이름표·테마·아이콘 함수 오류 (Lua 오류 글)
+look.no_theme:
+  en: "No theme named %{name} (porchr.theme.list())"
+  ko: "테마 %{name}이(가) 없다 (porchr.theme.list())"
+icons.bad_set:
+  en: "Not an icon set name: %{name}"
+  ko: "아이콘 세트 이름이 아니다: %{name}"
+icons.unknown:
+  en: "Unknown icon name: %{name}"
+  ko: "모르는 아이콘 이름: %{name}"
+icons.too_wide:
+  en: "Icon %{name}: a glyph must be one cell or empty: %{glyph}"
+  ko: "아이콘 %{name}: 글리프는 한 칸이거나 빈 글이어야 한다: %{glyph}"

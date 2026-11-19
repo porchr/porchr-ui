@@ -6,6 +6,8 @@
 //! # 켤 플러그인. 설치한 플러그인 이름이거나 경로(플러그인 폴더 또는 .lua). 비워 두면 내장 키맵만 쓴다.
 //! # 이 키가 없으면 설치된 기본 플러그인(porchr-nvim)을 켠다
 //! plugins = ["porchr-nvim"]
+//! # 화면 묶음(기본 porchr-code)에서 끌 플러그인 "<묶음>.<폴더>", 또는 묶음 이름으로 묶음 전체 (읽기 전에 알아야 해서 설정 파일에 둔다)
+//! disable = ["porchr-code.theme"]
 //! # 새 권한 요청·질문을 알리는 방법: "bell"(기본, tmux 창 목록에 표시), "osc9", "osc777"(데스크톱 알림), "off"
 //! notify = "bell"
 //! # 어느 세션의 것을 알리나: "this"(기본, 이 UI가 보는 세션), "all"(모든 세션)
@@ -14,10 +16,10 @@
 //! notify_turn_end = true
 //! # 입력창: "show"(기본) / "hide". 숨겨도 `input.toggle`(porchr-nvim: Space ui)로 띄운다. `porchr ui --input`이 먼저다
 //! input = "show"
-//! # 테마: 내장 "terminal"(기본, 터미널 색), "catppuccin-mocha", "catppuccin-latte", 또는 themes/ 폴더의 테마 이름 (theme.rs).
-//! # 플러그인의 porchr.opt.theme보다 먼저다. theme.pick(porchr-nvim: Space uC)으로 미리 보며 고를 수 있다
+//! # 테마: 플러그인 폴더·사용자 themes/ 폴더의 테마 이름 (theme.rs). 화면 묶음 porchr-code가 "terminal"(기본, 터미널 색),
+//! # "catppuccin-mocha", "catppuccin-latte"를 갖는다. 플러그인의 porchr.opt.theme보다 먼저다. theme.pick(porchr-nvim: Space uC)으로 미리 보며 고를 수 있다
 //! theme = "terminal"
-//! # 아이콘: "plain"(기본) / "nerd"(Nerd Font가 깔린 터미널에서. 글꼴은 터미널이 정한다) (icons.rs)
+//! # 아이콘 세트: "plain"(기본, porchr-ui) / "nerd"(porchr-code가 정의한다. Nerd Font가 깔린 터미널에서, 글꼴은 터미널이 정한다) (icons.rs)
 //! icons = "plain"
 //! # 투명: true면 테마의 바탕색(Normal의 bg)을 칠하지 않는다 (기본 false). 창의 불투명도는 터미널이 정한다
 //! # (Ghostty background-opacity): 칠한 칸은 터미널이 투명하게 두지 않는다 (theme.rs)
@@ -41,6 +43,7 @@ struct File {
 #[serde(deny_unknown_fields)]
 struct UiSection {
     plugins: Option<Vec<String>>,
+    disable: Option<Vec<String>>,
     notify: Option<String>,
     notify_scope: Option<String>,
     notify_turn_end: Option<bool>,
@@ -108,12 +111,9 @@ pub fn theme(config: &Path) -> Result<Option<String>> {
     Ok(read(config)?.theme)
 }
 
-/// `[ui] icons`: nerd면 true (없으면 None)
-pub fn icons(config: &Path) -> Result<Option<bool>> {
-    match read(config)?.icons.as_deref() {
-        None => Ok(None),
-        Some(v) => crate::icons::parse(v).map(Some).ok_or_else(|| anyhow::anyhow!(t!("ui_config.bad_icons", value = v))),
-    }
+/// `[ui] icons`: 아이콘 세트 이름 (없으면 None. 세트가 있는지는 플러그인을 읽은 뒤에 본다)
+pub fn icons(config: &Path) -> Result<Option<String>> {
+    Ok(read(config)?.icons.filter(|v| !v.is_empty()))
 }
 
 /// `[ui] transparent` (없으면 false)
@@ -134,6 +134,11 @@ pub fn hyperlinks(config: &Path) -> Result<Option<crate::hyperlink::Mode>> {
 /// `[ui] plugins`. 설정 파일이 없거나 키가 없으면 None (기본 플러그인을 켠다)
 pub fn plugin_entries(config: &Path) -> Result<Option<Vec<String>>> {
     Ok(read(config)?.plugins)
+}
+
+/// `[ui] disable`: 화면 묶음에서 끌 플러그인 (`porchr-code.theme`) 또는 묶음 (`porchr-code`). 없으면 빈 것
+pub fn disabled(config: &Path) -> Result<Vec<String>> {
+    Ok(read(config)?.disable.unwrap_or_default())
 }
 
 /// 경로를 푼다. `~/`는 HOME으로, 상대 경로는 `base`(설정 파일이 있는 폴더) 기준으로
@@ -183,9 +188,12 @@ mod tests {
         assert!(input_shown(&f).is_err());
         assert_eq!(input_shown(&dir.join("없음.toml")).unwrap(), None);
         std::fs::write(&f, "[ui]\ntheme = \"catppuccin-latte\"\nicons = \"nerd\"\n").unwrap();
-        assert_eq!((theme(&f).unwrap().as_deref(), icons(&f).unwrap()), (Some("catppuccin-latte"), Some(true)));
-        std::fs::write(&f, "[ui]\nicons = \"emoji\"\n").unwrap();
-        assert!(icons(&f).is_err());
+        assert_eq!((theme(&f).unwrap().as_deref(), icons(&f).unwrap().as_deref()), (Some("catppuccin-latte"), Some("nerd")));
+        // 아이콘 세트 이름은 무엇이든 (플러그인이 정의한 세트: 있는지는 플러그인을 읽은 뒤에 본다)
+        std::fs::write(&f, "[ui]\nicons = \"emoji\"\ndisable = [\"porchr-code.theme\"]\n").unwrap();
+        assert_eq!(icons(&f).unwrap().as_deref(), Some("emoji"));
+        assert_eq!(disabled(&f).unwrap(), vec!["porchr-code.theme".to_string()]);
+        assert!(disabled(&dir.join("없음.toml")).unwrap().is_empty());
         assert_eq!((theme(&dir.join("없음.toml")).unwrap(), icons(&dir.join("없음.toml")).unwrap()), (None, None));
         use crate::hyperlink::Mode;
         for (v, want) in [("\"never\"", Some(Mode::Never)), ("\"always\"", Some(Mode::Always)), ("false", Some(Mode::Never)), ("true", Some(Mode::Always))] {

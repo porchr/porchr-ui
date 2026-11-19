@@ -1,7 +1,7 @@
 #!/bin/bash
 # porchr-ui를 tmux 안에 실제로 띄우고 키를 보내 본다 (가짜 claude, 사용량 없음). P0 ui_tmux.sh를 옮긴 것이다.
 # 사용자의 tmux 서버·설정은 건드리지 않는다: 따로 소켓(-L)을 쓰고 설정 파일은 읽지 않는다(-f /dev/null).
-# 코어는 옆 저장소(../porchr)의 바이너리를, 기본 플러그인은 옆 저장소(../porchr-nvim)를 시험용 데이터 폴더에 깔아서 쓴다.
+# 코어는 옆 저장소(../porchr)의 바이너리를, 기본 플러그인은 옆 저장소(../porchr-nvim)를, 화면 묶음은 옆 저장소(../porchr-code)를 시험용 데이터 폴더에 깔아서 쓴다.
 # 확인: S1·S2(UI로), S3(답 창: ↑↓·숫자·Enter, 거절 이유, 글자+Enter 막기), 질문(AskUserQuestion), 계획 승인(ExitPlanMode),
 #       사용자 tmux와 비슷한 설정의 tmux에서 답 창 키(↑↓·Ctrl+N/P·숫자·Enter·Esc, p1-plan 6장. 로드맵 T-3: 한글 상태 Ctrl+ㅜ·ㅔ·ㅊ·ㅂ, Shift+Enter 줄바꿈), S4(Ctrl+X), S5(UI를 껐다 켜도 기록과 에이전트가 남음), Ctrl+C는 입력만 지움, 블록 이동, 새 세션,
 #       코어가 다시 뜨면 저절로 다시 붙기, Ctrl+R, 턴 도중 코어가 죽었을 때, S8(porchr-nvim), S9(한글 자모),
@@ -31,13 +31,16 @@
 #       세션 표시(porchr-ui#9·porchr#10·porchr-ui#7: 머리줄 권한 글리프·세션 id·색, 세션 정보·구독 사용량 창 j k q, 이어받기·fork 아이콘 ⤷ ⑂·세션 정보 출처 줄)
 #       대화 창 링크(porchr-ui#10: 링크 글·(주소)·맨 주소·표 안 링크 글의 OSC 8, 두 줄로 나뉜 링크는 한 id, 화면이 밀려도 그 칸에만, never)
 #       Lua 패널(로드맵 UP-2a2, 플러그인 API 3: 시험 플러그인의 붙은 창·떠 있는 고르기 창·배치 함수·창 키맵·글 받는 줄·Ctrl+hjkl, 좁으면 떠 있는 창),
-#       고장 난 플러그인 하나(로드맵 UP-2a2: 그것만 빼고 앞뒤 플러그인은 돈다)
+#       고장 난 플러그인 하나(로드맵 UP-2a2: 그것만 빼고 앞뒤 플러그인은 돈다),
+#       버튼(로드맵 UP-2b: 마우스 기본 켬, 누르면 등록한 동작·Lua 함수, 이름표 default, porchr.system, porchr.style), 타이머(1초마다 바뀌는 패널)
+#       화면 묶음(로드맵 UP-2b: 테마는 porchr-code theme 플러그인, --no-plugins면 테마도 없다, 실행 파일 옆 share의 묶음)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
 UI_ROOT="${PORCHR_UI_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 CORE="$(cd "$UI_ROOT/../porchr" && pwd)"
 NVIM="$(cd "$UI_ROOT/../porchr-nvim" && pwd)"
+CODE="$(cd "$UI_ROOT/../porchr-code" && pwd)"
 BIN="$CORE/target/debug/porchr"
 UI="${PORCHR_UI_BIN:-$UI_ROOT/target/debug/porchr-ui}"
 [ -x "$BIN" ] || { echo "코어 바이너리가 없다: $BIN (../porchr에서 cargo build)"; exit 1; }
@@ -160,14 +163,25 @@ ui() {
 
 echo "임시 폴더: $TMP"
 
-# 기본 플러그인을 설치 스크립트처럼 데이터 폴더에 깐다 (ADR-0011). 그래서 아래 P0 시험들은 --no-plugins로 내장 키맵을 쓴다
+# 기본 플러그인과 화면 묶음(porchr-code)을 설치 스크립트처럼 데이터 폴더에 깐다 (ADR-0011·0039). 그래서 아래 P0 시험들은 --no-keymap으로
+# 내장 키맵을 쓴다 (화면 묶음은 켠 채: 테마가 porchr-code에 있다. --no-plugins는 아무것도 없는 최소판)
 mkdir -p "$PORCHR_DATA_DIR/plugins/porchr-nvim"
 cp "$NVIM/porchr-plugin.toml" "$NVIM/init.lua" "$PORCHR_DATA_DIR/plugins/porchr-nvim/"
+install_code() {
+  local to="$1/porchr-code" d
+  mkdir -p "$to"
+  cp "$CODE/porchr-bundle.toml" "$to/"
+  for d in "$CODE"/*/; do
+    [ -f "$d/porchr-plugin.toml" ] && cp -R "${d%/}" "$to/"
+  done
+  return 0
+}
+install_code "$PORCHR_DATA_DIR/plugins"
 
 # --- 처음 실행 창 (ADR-0024, 비공개 설계 기록 first-run.md): 설정 파일 값도 답도 없으면 켤 때 뜬다. 아래 장면은 모두 답한 뒤에 돈다 ---
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002 PORCHR_FAKE_ARGV_LOG="$TMP/argv-setup.log"
 FIRST="claude를 어떤 권한 모드로 띄울까"
-ui --no-plugins --cwd "'$SANDBOX'"
+ui --no-keymap --cwd "'$SANDBOX'"
 wait_for "$FIRST" || fail "답도 설정 파일 값도 없으면 처음 실행 창이 뜬다"
 for w in "1\. manual" "2\. auto" "3\. bypass" "sandboxed container/VM" "porchr setup"; do has "$w" || fail "처음 실행 창에 $w"; done
 [ "$(line_of '1\. manual')" -lt "$(line_of '2\. auto')" ] && [ "$(line_of '2\. auto')" -lt "$(line_of '3\. bypass')" ] || fail "manual → auto → bypass 순서"
@@ -179,7 +193,7 @@ has "$FIRST" && fail "Esc로 닫는다"
 [ -e "$TMP/state/setup.json" ] && fail "Esc는 아무것도 기억하지 않는다"
 keys C-q; wait_for "\[ui 끝남\]"
 pass "처음 실행 창: manual → auto → bypass, bypass 줄에 Claude Code 경고, 처음엔 고른 줄 없음, Esc는 기억하지 않음"
-ui --no-plugins --cwd "'$SANDBOX'"
+ui --no-keymap --cwd "'$SANDBOX'"
 wait_for "$FIRST" || fail "Esc로 닫았으면 다음에 켤 때 다시 묻는다"
 keys 2; wait_for "❯ 2\. auto" || fail "2로 auto를 고른다"
 keys Up; wait_for "❯ 1\. manual" || fail "↑로 옮긴다"
@@ -191,7 +205,7 @@ text "hi"; keys Enter
 wait_for "$TE" || fail "턴이 끝나야 한다"
 tail -1 "$TMP/argv-setup.log" | grep -q -- '"--permission-mode", "auto"' || fail "켤 때 만든 세션(창에 답하기 전)도 첫 질문 때 답을 쓴다: $(tail -1 "$TMP/argv-setup.log")"
 keys C-q; wait_for "\[ui 끝남\]"
-ui --no-plugins --cwd "'$SANDBOX'"
+ui --no-keymap --cwd "'$SANDBOX'"
 sleep 0.5; has "$FIRST" && fail "답했으면 다시 띄우지 않는다"
 keys C-q; wait_for "\[ui 끝남\]"
 pass "처음 실행 창: Esc 뒤엔 다시 묻고, 숫자·↑↓·Enter로 정하면 켤 때 만든 세션도 첫 질문에 --permission-mode auto, 다음엔 안 뜬다"
@@ -255,7 +269,7 @@ wait_for "\[ui 끝남\]" || fail "Ctrl+Q로 UI가 끝나야 한다"
 has "에이전트는 코어에서 계속 돈다" || fail "나갈 때 안내가 보여야 한다"
 LS="$("$BIN" ls)"; grep "$SID" <<<"$LS" | grep -q " idle " || fail "UI를 꺼도 세션은 살아 있어야 한다: $LS"
 grep -q "세션 $SID: 에이전트 끝남" "$TMP/state/logs/core.log" && fail "UI를 꺼도 claude 프로세스는 돌아야 한다"
-ui "${SID:0:8}" --no-plugins
+ui "${SID:0:8}" --no-keymap
 wait_for "^  바나나" || fail "다시 켜면 그동안의 기록이 보여야 한다"
 pass "S5 UI를 꺼도 에이전트는 돌고, 다시 켜면(앞 8글자로) 기록이 그대로 보인다"
 keys C-q; wait_for "\[ui 끝남\]"
@@ -266,7 +280,7 @@ settle() { sleep 0.4; }
 "$BIN" stop > /dev/null
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/permission_stdio.jsonl"
 SID2="$("$BIN" new --cwd "$SANDBOX")"
-ui "$SID2" --no-plugins
+ui "$SID2" --no-keymap
 text "target.txt 파일의 내용을 정확히 allowed 한 단어로 바꿔줘."; keys Enter
 wait_for "❯ 1. 허용" || fail "답 창이 떠야 한다 (처음 선택은 허용)"
 has "쓸 내용: allowed" || fail "무엇을 쓰려는지 보여야 한다"
@@ -297,7 +311,7 @@ keys C-q; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/ask_user_question.jsonl"
 SIDQ="$("$BIN" new --cwd "$SANDBOX")"
-ui "$SIDQ" --no-plugins
+ui "$SIDQ" --no-keymap
 text "좋아하는 색을 물어봐"; keys Enter
 wait_for "Claude의 질문" || fail "질문 창이 떠야 한다"
 has "1. 빨강  빨간색" || fail "답과 설명이 보여야 한다"
@@ -315,7 +329,7 @@ keys C-q; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/exit_plan_mode.jsonl"
 SIDP="$("$BIN" new --cwd "$SANDBOX")"
-ui "$SIDP" --no-plugins
+ui "$SIDP" --no-keymap
 text "계획을 세워"; keys Enter
 wait_for "계획 승인" || fail "계획 승인 창이 떠야 한다"
 has "hello.txt 생성" || fail "계획 글이 보여야 한다"
@@ -334,7 +348,7 @@ keys C-q; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/markdown.jsonl" PORCHR_FAKE_DELAY=0.02
 SIDM="$("$BIN" new --cwd "$SANDBOX")"
-ui "$SIDM" --no-plugins
+ui "$SIDM" --no-keymap
 text "Markdown으로만 답해."; keys Enter
 wait_for "$TE" || fail "턴이 끝나야 한다"
 has "^  정리" || fail "제목은 # 없이"
@@ -355,7 +369,7 @@ SA="$("$BIN" new --cwd "$SANDBOX")"
 SB="$("$BIN" new --cwd "$SANDBOX")"
 "$BIN" prompt "$SA" "A 세션 작업: target.txt를 allowed로" --wait > /dev/null &
 for _ in $(seq 1 100); do "$BIN" allow "$SA" > /dev/null 2>&1 && break; sleep 0.05; done; wait
-ui "$SA" --no-plugins
+ui "$SA" --no-keymap
 wait_for "A 세션 작업" || fail "머리줄에 세션 이름(첫 질문)이 보여야 한다"
 "$BIN" prompt "$SB" "B 세션 작업: target.txt를 allowed로" --wait > /dev/null &
 PB=$!
@@ -411,7 +425,7 @@ TM=("${TM_EXT[@]}")
 "$BIN" stop > /dev/null
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/permission_stdio.jsonl"
 SIDX="$("$BIN" new --cwd "$SANDBOX")"
-ui "$SIDX" --no-plugins
+ui "$SIDX" --no-keymap
 text "target.txt 파일의 내용을 정확히 allowed 한 단어로 바꿔줘."; keys Enter
 wait_for "❯ 1. 허용" || fail "답 창이 떠야 한다"
 settle
@@ -446,7 +460,7 @@ TM=("${TM_DEFAULT[@]}")
 "$BIN" stop > /dev/null
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/interrupt.jsonl" PORCHR_FAKE_DELAY=0.05
 SID3="$("$BIN" new --cwd "$SANDBOX")"
-ui "$SID3" --no-plugins
+ui "$SID3" --no-keymap
 text "1부터 400까지 숫자를 한 줄에 하나씩 써줘."; keys Enter
 wait_for "$SPIN" || fail "에이전트 줄에 턴 진행(도는 아이콘)이 보여야 한다"
 # 도는 아이콘은 120ms마다 칸이 바뀐다 (Claude Code와 같은 · ✢ ✳ ✶ ✻ ✽). 1초 동안 두 가지 넘는 칸이 보여야 한다
@@ -476,7 +490,7 @@ keys C-q; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002 PORCHR_FAKE_ARGV_LOG="$TMP/argv4.log"
 SID4="$("$BIN" new --cwd "$SANDBOX")"
-ui "$SID4" --no-plugins
+ui "$SID4" --no-keymap
 text "암호는 '바나나'야. 'ok'라고만 답해."; keys Enter
 wait_for "$TE" || fail "턴 1이 끝나야 한다"
 "$BIN" stop > /dev/null
@@ -505,7 +519,7 @@ keys C-q; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/interrupt.jsonl" PORCHR_FAKE_DELAY=0.05
 SID5="$("$BIN" new --cwd "$SANDBOX")"
-ui "$SID5" --no-plugins
+ui "$SID5" --no-keymap
 text "1부터 400까지 숫자를 한 줄에 하나씩 써줘."; keys Enter
 wait_for "$SPIN" || fail "턴이 돌아야 한다 (에이전트 줄)"
 CORE_PID="$(grep '코어 시작' "$TMP/state/logs/core.log" | tail -1 | grep -o 'pid [0-9]*' | grep -o '[0-9]*$')"
@@ -1172,6 +1186,21 @@ wait_for 'theme = "terminal"' || fail "Enter로 정하면 설정 파일에 적�
 sgr | grep -q '48;2;' && fail "terminal 테마는 바탕을 칠하지 않는다 (24비트 색이 없다)"
 pass "테마·아이콘: [ui] theme latte 바탕, [ui] icons nerd 글리프, Space uC 미리 보기(Ctrl+N mocha), Esc 되돌리기, 거르고 Enter로 terminal"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
+# 테마는 화면 묶음 porchr-code의 theme 플러그인에 있다 (로드맵 UP-2b, ADR-0039): 고르기 창에 출처, --no-plugins면 테마가 없어 색 없는 기본
+printf "$KO"'[ui]\ntheme = "catppuccin-latte"\n' > "$PORCHR_CONFIG"
+ui "$SIDB" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (테마 출처)"
+keys Space; text "uC"; wait_for "테마 고르기 (3개)" || fail "Space uC로 테마 고르기 창 (테마 출처)"
+has "플러그인 porchr-code" || fail "테마는 화면 묶음의 theme 플러그인에서 온다 (출처 칸)"
+keys Escape
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+ui "$SIDB" --no-plugins
+wait_for "테마 catppuccin-latte이(가) 없어서" || fail "--no-plugins면 화면 묶음도 없어서 고른 테마가 없다고 알린다"
+sgr | grep -q "$LATTE" && fail "--no-plugins면 latte 바탕을 칠하지 않는다"
+sgr | grep -q '38;2;\|38;5;' && fail "--no-plugins면 색이 없다 (24비트·256색 글자색이 없다)"
+keys C-q; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+pass "화면 묶음: 테마는 porchr-code theme 플러그인, --no-plugins면 테마가 없어 색 없는 기본"
 
 # --- 투명 (로드맵 U-c): [ui] transparent = true면 테마의 Normal 바탕(mocha base)을 칠하지 않는다. 떠 있는 창 바탕(mocha mantle #181825)은 그대로 ---
 MANTLE='48;2;24;24;37'
@@ -1341,7 +1370,7 @@ has "┌ 맥락 보드" && fail "떠 있는 보드는 나가면 닫힌다"
 pass "맥락 보드: 좁은 화면(80칸)에서는 오른쪽에 떠 있는 창, 나가면 닫힌다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 # 내장 키맵 (플러그인 없이): Ctrl+P 열기, ↓ Enter 원래 메시지로
-ui "$SIDM" --no-plugins
+ui "$SIDM" --no-keymap
 keys C-p; wait_for "┌ 맥락 보드 5 " || fail "내장 키맵 Ctrl+P로 보드"
 has "Enter 원래 메시지로" || fail "보드의 바닥 안내 줄"
 keys Down; keys Enter; wait_for "▌ ✓ 보드 + 결정: 로그는 JSON 줄로 한다" || fail "내장 키맵 ↓ Enter로 원래 메시지"
@@ -1423,7 +1452,7 @@ wait_for "▌ ❯ 코끼리 첫 질문" || fail "--session <id> --seq도"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 pass "세션 찾기: porchr ui <id> --seq <n> (--session도)"
 # 내장 키맵 (플러그인 없이): Ctrl+F
-ui "$SA" --no-plugins
+ui "$SA" --no-keymap
 keys C-f; wait_for "┌ 세션 찾기 · 모든 세션" || fail "내장 키맵 Ctrl+F로 세션 찾기"
 keys Escape; sleep 0.2
 keys C-q; wait_for "\[ui 끝남\]"
@@ -1438,6 +1467,7 @@ mkdir -p "$TMP/brew/Cellar/porchr/9/bin" "$TMP/brew/bin" "$TMP/brew/Cellar/porch
 cp "$UI" "$TMP/brew/Cellar/porchr/9/bin/porchr-ui"
 ln -s ../Cellar/porchr/9/bin/porchr-ui "$TMP/brew/bin/porchr-ui"
 cp -R "$NVIM" "$TMP/brew/Cellar/porchr/9/share/porchr/plugins/porchr-nvim"
+install_code "$TMP/brew/Cellar/porchr/9/share/porchr/plugins"
 # 깐 porchr인 척: --version만 다른 판으로 답하고 나머지는 진짜에게
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "porchr 9.9.9"; exit 0; }\nexec "%s" "$@"\n' "$BIN" > "$TMP/brew/bin/porchr"; chmod +x "$TMP/brew/bin/porchr"
 "${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
@@ -1445,13 +1475,14 @@ printf '#!/bin/sh\n[ "$1" = --version ] && { echo "porchr 9.9.9"; exit 0; }\nexe
   "env PATH='$PATH' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$TMP/empty-data' '$TMP/brew/bin/porchr-ui' $SIDI; echo '[ui 끝남]'; sleep 60"
 wait_header || fail "링크로 부른 porchr-ui가 떠야 한다"
 wait_for "입력 · NORMAL" || fail "데이터 폴더가 비어 있으면 실행 파일 옆 ../share/porchr/plugins의 porchr-nvim (Homebrew)"
+"${TM[@]}" capture-pane -t ui -p -e | grep -q "38;5;" || fail "실행 파일 옆 share의 화면 묶음도 찾는다 (terminal 테마의 256색: 머리줄 권한 모드)"
 wait_for "porchr 9.9.9 installed · core $("$BIN" --version | cut -d' ' -f2) running · porchr stop when no turn is running" || fail "옆의 porchr가 도는 코어와 판이 다르면 에이전트 줄에 (idle에도)"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 pass "설치: 실행 파일 옆 share의 플러그인(Homebrew 자리), 깐 porchr와 도는 코어의 판 차이는 에이전트 줄에"
 
 # --- NFD 한글 (점검 A 고칠 것 9): Finder가 만든 이름처럼 풀어진 한글은 그릴 때만 완성형으로 보낸다.
 # tmux 3.5a는 풀어진 가운뎃소리·끝소리 자모를 한 칸씩 세어 뒤 글자를 민다 (porchr-ui는 2칸으로 센다) ---
-ui "$SIDI" --no-plugins
+ui "$SIDI" --no-keymap
 NAME="[보고서_최종.txt] 끝"; PAT='│\[보고서_최종\.txt\] 끝'
 text "$NAME"; wait_for "$PAT" || fail "NFC로 친 이름"
 L_NFC="$(screen | grep -- "$PAT")"; X_NFC="$("${TM[@]}" display -p -t ui '#{cursor_x}')"
@@ -2146,7 +2177,7 @@ export PORCHR_STATE_DIR="$STATE_BEFORE_UD"
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/markdown.jsonl" PORCHR_FAKE_DELAY=0.05
 UE1="$("$BIN" new --cwd "$SANDBOX")"
-ui "$UE1" --no-plugins
+ui "$UE1" --no-keymap
 text "모양 시험 질문"; keys Enter
 wait_for "$SPIN"' (' || fail "진행 줄: 글리프 + 영어 상태 말 + 괄호 (경과)"
 wait_for "$SPIN"' ([0-9]*s · ↓ [0-9.]*k* tokens) · Ctrl+X to stop' || fail "진행 줄: 받은 글자 수 ÷ 4 토큰 (코어 turnChars), 멈추기 키도 영어"
@@ -2160,7 +2191,7 @@ keys C-q; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 UE3="$("$BIN" new --cwd "$SANDBOX")"
-ui "$UE3" --no-plugins
+ui "$UE3" --no-keymap
 text "모양 시험 질문"; keys Enter
 wait_for "$TE" || fail "턴이 끝나야 한다 (짧은 답)"
 has "❯ 모양 시험 질문" || fail "사용자 글 앞머리 ❯"
@@ -2371,7 +2402,7 @@ sys.exit(1 if bad else 0)
 }
 UH="$("$BIN" new --cwd "$SANDBOX/uhlinks")"
 "$BIN" prompt "$UH" "링크 보여 줘" --wait > /dev/null
-ui "$UH" --no-plugins
+ui "$UH" --no-keymap
 wait_for "설치 안내 (https://example.com/install) 보기" || fail "링크 글과 보이는 주소는 그대로"
 has "표   │ 표 링크" || fail "표 안 링크는 글만 (주소는 보이지 않는다)"
 R="$(check_links https://example.com/install https://example.com/a_b?c=1\&d=2 https://example.com/long https://example.com/table)" || fail "OSC 8 링크: $R"
@@ -2391,7 +2422,7 @@ R="$(check_links https://example.com/install https://example.com/a_b?c=1\&d=2 ht
 keys Escape
 keys C-q; wait_for "\[ui 끝남\]"
 printf "$KO"'[ui]\nhyperlinks = "never"\n' > "$PORCHR_CONFIG"
-ui "$UH" --no-plugins
+ui "$UH" --no-keymap
 wait_for "줄 40" || fail "never (다시 켬)"
 keys Tab; for _ in 1 2 3 4 5 6 7 8; do has "▌ 문서는 설치 안내" && break; keys Up; sleep 0.15; done
 has "▌ 문서는 설치 안내 (https://example.com/install) 보기" || fail "never여도 글은 그대로"
@@ -2489,6 +2520,53 @@ has "고장 난 플러그인의 이벤트" && fail "고장 난 플러그인의 �
 keys C-l
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 pass "고장 난 플러그인 하나: 알리고 그것만 빼고 (키·옵션·창·이벤트), 앞뒤 플러그인은 돈다"
+
+# --- 버튼 (로드맵 UP-2b): 마우스는 기본으로 켠다 (porchr.opt.mouse). 시험 플러그인 clock의 떠 있는 창: 조각의 click이 등록한 동작
+#     (porchr.action.register "clock.press")·Lua 함수를 부른다. 이름표 default(먼저 정한 빨강 그대로), porchr.system의 글, porchr.style() ---
+sgr() { "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null; }
+# 화면 글 $1(그대로 맞대기)이 처음 보이는 칸을 마우스 왼쪽 단추로 누르고 뗀다 (SGR 1006: 줄·칸은 1부터, 넓은 글자는 두 칸)
+click_text() {
+  local row col
+  row="$(screen | grep -nF -- "$1" | head -1 | cut -d: -f1)"
+  [ -n "$row" ] || fail "누를 글이 없다: $1"
+  col="$(screen | sed -n "${row}p" | python3 -I -c 'import sys, unicodedata
+l = sys.stdin.read(); i = l.index(sys.argv[1])
+print(1 + sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in l[:i]))' "$1")"
+  keys -l $'\e[<0;'"$col;$row"'M'
+  keys -l $'\e[<0;'"$col;$row"'m'
+}
+CLOCK="$UI_ROOT/fixtures/plugins/clock"
+SCK="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SCK" --plugin "'$NVIM'" --plugin "'$CLOCK'"
+wait_for "┌ 시계 " || fail "시험 플러그인 clock의 떠 있는 창"
+wait_for "sys=hello:0" || fail "porchr.system의 글과 끝 코드"
+has "style=nvim" || fail "porchr.style()은 읽은 조작 플러그인의 모양 (porchr-nvim의 nvim)"
+has "presses=0 calls=0" || fail "아직 누르지 않았다"
+sgr | grep -q '38;2;255;0;0' || fail "이름표 default = true는 먼저 정한 것(빨강)을 덮지 않는다"
+sgr | grep -q '38;2;0;255;0' && fail "default로 놓은 초록은 쓰지 않는다"
+click_text "[press]"; wait_for "presses=1 calls=0" || fail "버튼을 누르면 등록한 동작 clock.press"
+click_text "[fn]"; wait_for "presses=1 calls=1" || fail "Lua 함수 버튼"
+has "입력 · NORMAL" || fail "포커스를 받지 않는 창을 눌러도 포커스는 입력창 그대로"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+# porchr.opt.mouse = false면 마우스를 받지 않는다 (터미널이 고르기를 맡는다)
+printf 'porchr.opt.mouse = false\n' > "$TMP/init.lua"
+ui "$SCK" --plugin "'$NVIM'" --plugin "'$CLOCK'"
+wait_for "presses=0 calls=0" || fail "다시 띄운 clock"
+click_text "[press]"; sleep 0.5
+has "presses=0" || fail "porchr.opt.mouse = false면 버튼을 누르지 않는다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+rm "$TMP/init.lua"
+pass "버튼: 마우스 기본 켬, 누르면 등록한 동작·Lua 함수, 이름표 default, porchr.system, porchr.style, mouse = false면 받지 않는다"
+
+# --- 타이머 (로드맵 UP-2b): porchr.timer로 1초마다 바뀌는 패널. 키·코어 알림이 없어도 엔진이 타이머 때에 깨어나 다시 그린다 ---
+CLOCK="$UI_ROOT/fixtures/plugins/clock"
+STM="$("$BIN" new --cwd "$SANDBOX")"
+ui "$STM" --plugin "'$NVIM'" --plugin "'$CLOCK'"
+wait_for "tick 1" || fail "1초 뒤 tick 1 (키를 누르지 않아도)"
+wait_for "tick 2" || fail "다시 1초 뒤 tick 2"
+wait_for "tick 3" || fail "되풀이 타이머 (rep = true)"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+pass "타이머: 1초마다 바뀌는 패널 (엔진이 타이머 때에 깨어난다)"
 
 UI_TMUX_PASSED=1
 echo "PASS"

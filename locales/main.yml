@@ -16,8 +16,14 @@ main.arg_plugin:
   en: "Lua plugin (a folder or a .lua file, may be repeated). Turns off the default plugin (porchr-nvim). Loaded after the [ui] plugins of the config file"
   ko: "Lua 플러그인 (폴더나 .lua 파일, 여러 번 줄 수 있다). 주면 기본 플러그인(porchr-nvim)은 켜지 않는다. 설정 파일의 [ui] plugins가 있으면 그것들 다음에 읽는다"
 main.arg_no_plugins:
-  en: "Load no plugins (built-in keys only)"
-  ko: "플러그인을 하나도 읽지 않는다 (내장 키맵만)"
+  en: "Load no plugins, not even the screen bundle or your init.lua (the engine's minimal look without colors, built-in keys)"
+  ko: "플러그인을 하나도 읽지 않는다. 화면 묶음도 사용자 init.lua도 (엔진의 색 없는 최소판, 내장 키맵)"
+main.arg_no_keymap:
+  en: "Load no keymap plugin (built-in keys). The screen bundle and other plugins still load"
+  ko: "조작 플러그인을 읽지 않는다 (내장 키맵). 화면 묶음과 그 밖의 플러그인은 읽는다"
+main.arg_screen:
+  en: "Screen bundle folder to load instead of the installed one (porchr-code, for development; also PORCHR_SCREEN_DIR)"
+  ko: "설치한 것 대신 읽을 화면 묶음 폴더 (porchr-code, 개발할 때. PORCHR_SCREEN_DIR도 같다)"
 main.arg_input:
   en: "Show the input box (show/hide). Without it, [ui] input in the config, then show"
   ko: "입력창을 켜 둘지 (show/hide). 안 주면 설정의 [ui] input, 그것도 없으면 show"
@@ -46,8 +52,8 @@ main.no_session:
   en: "No such session: %{id}"
   ko: "세션이 없다: %{id}"
 main.theme_missing:
-  en: "No theme named %{name}, using terminal"
-  ko: "테마 %{name}이(가) 없어서 terminal로 돈다"
+  en: "No theme named %{name}, using the default look without colors"
+  ko: "테마 %{name}이(가) 없어서 색 없는 기본으로 돈다"
 main.input_setting_failed:
   en: "Couldn't read the input box setting, showing it: %{error}"
   ko: "입력창 설정을 읽지 못해 켜 둔다: %{error}"
@@ -57,9 +63,9 @@ main.closed:
 main.theme_setting_failed:
   en: "Couldn't read the theme setting: %{error}"
   ko: "테마 설정을 읽지 못했다: %{error}"
-main.icons_bad_value:
-  en: "porchr.opt.icons must be nerd or plain: %{value}"
-  ko: "porchr.opt.icons는 nerd나 plain이다: %{value}"
+main.icons_missing:
+  en: "No icon set named %{name}, using plain"
+  ko: "아이콘 세트 %{name}이(가) 없어서 plain으로 돈다"
 main.icons_setting_failed:
   en: "Couldn't read the icons setting, using plain: %{error}"
   ko: "아이콘 설정을 읽지 못해 plain으로 돈다: %{error}"
