@@ -551,8 +551,8 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
                     LuaValue::String(s) => WinName::lookup(&s.to_string_lossy()).filter(|n| n.is_builtin()),
                     _ => None,
                 };
-                if builtin.is_some_and(|n| !n.focusable()) {
-                    return Err(rt(t!("panel.win_not_focusable", win = format!("{w:?}"))));
+                if let Some(n) = builtin.filter(|n| !n.focusable()) {
+                    return Err(rt(t!("panel.win_not_focusable", win = n.name())));
                 }
                 let n = match builtin {
                     Some(n) => n,
