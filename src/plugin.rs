@@ -3565,7 +3565,7 @@ mod tests {
         let row = |st: &UiState| st.body.row_of(st.body.cursor());
         let row_starting = |st: &UiState, s: &str| st.body.rows.iter().position(|r| st.body.text()[r.start..].starts_with(s)).unwrap();
         press(&mut h, &mut st, "<C-k>");
-        assert!(at(&st).starts_with("✻ Worked"), "들어가면 맨 아래 줄: {}", at(&st));
+        assert!(at(&st).starts_with("턴 끝 (end_turn)"), "들어가면 맨 아래 줄 (화면 묶음 없이: 엔진의 최소 턴 끝 줄): {}", at(&st));
         assert_eq!(st.selected, 2);
         press(&mut h, &mut st, "{");
         assert!(at(&st).starts_with("첫 문단") && st.selected == 1, "{{는 앞 블록 처음");
@@ -6088,6 +6088,10 @@ mod code_board_tests;
 #[cfg(test)]
 #[path = "code_statusline_tests.rs"]
 mod code_statusline_tests;
+
+#[cfg(test)]
+#[path = "code_transcript_tests.rs"]
+mod code_transcript_tests;
 
 /// 대화 창 꾸미기 고리 시험 (로드맵 UP-5b, decor.rs)
 #[cfg(test)]

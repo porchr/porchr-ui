@@ -318,6 +318,15 @@ view.result_piece:
 view.result_other:
   en: "[Result] %{json}"
   ko: "[결과] %{json}"
+view.turn_end_min:
+  en: "Turn ended (%{reason})%{took}%{errors}"
+  ko: "턴 끝 (%{reason})%{took}%{errors}"
+view.turn_end_min_took:
+  en: " · %{s}s"
+  ko: " · %{s}초"
+view.turn_end_min_errors:
+  en: " · errors %{n}"
+  ko: " · 오류 %{n}"
 view.thought_chars:
   en: "Thinking (%{n} chars)"
   ko: "생각 (%{n}자)"

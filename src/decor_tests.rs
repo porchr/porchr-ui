@@ -37,7 +37,7 @@ fn hooks_draw_their_text_and_are_called_once_per_ctx() {
     push(&mut st, EventBody::TurnEnded(TurnEnded::new("end_turn", false)));
     let out = screen(&mut h, &mut st);
     assert!(out.contains("== END end_turn errors=0 =="), "turn_end: {out}");
-    assert!(!out.contains("✻ "), "turn_end 고리가 있으면 엔진 기본 줄 대신: {out}");
+    assert!(!out.contains("턴 끝 ("), "turn_end 고리가 있으면 엔진 기본 줄 대신: {out}");
     assert!(out.contains("[completed] "), "block_marker 도구: {out}");
     assert!(out.contains("=> sub tools="), "tool_summary 서브에이전트: {out}");
     let first = st.decor.calls.get();
@@ -80,7 +80,7 @@ fn ctx_carries_facts_and_the_engine_default() {
         .unwrap();
     push(&mut st, EventBody::TurnEnded(TurnEnded::new("end_turn", false)));
     let out = screen(&mut h, &mut st);
-    assert!(out.contains("✻ Worked"), "nil이면 엔진 기본: {out}");
+    assert!(out.contains("턴 끝 (end_turn)"), "nil이면 엔진 기본 (최소 턴 끝 줄): {out}");
     let seen: Table = h.lua.globals().get("SEEN").unwrap();
     let te: Table = seen.get("turn_end").unwrap();
     assert_eq!(te.get::<String>("stop_reason").unwrap(), "end_turn");
@@ -90,7 +90,7 @@ fn ctx_carries_facts_and_the_engine_default() {
     assert_eq!(te.get::<String>("day").unwrap().len(), 10, "YYYY-MM-DD");
     let def: Table = te.get("default").unwrap();
     let chunk: Table = def.get(1).unwrap();
-    assert!(chunk.get::<String>(1).unwrap().starts_with("✻ Worked"));
+    assert!(chunk.get::<String>(1).unwrap().starts_with("턴 끝 (end_turn)"));
     assert_eq!(chunk.get::<String>(2).unwrap(), "TurnEnd");
     let tool: Table = seen.get("tool").unwrap();
     assert_eq!(tool.get::<String>("status").unwrap(), "completed");
@@ -122,7 +122,7 @@ fn errors_drop_the_hook_and_nil_removes_the_kind() {
     // 그 종류를 모두 뺀다
     h.lua.load(r#"porchr.transcript.decorate("turn_end", nil)"#).exec().unwrap();
     let out = screen(&mut h, &mut st);
-    assert!(out.contains("✻ Worked") && !out.contains("== END"), "{out}");
+    assert!(out.contains("턴 끝 (end_turn)") && !out.contains("== END"), "{out}");
 }
 
 /// 읽다가 고장 난 플러그인이 놓은 꾸미기 고리는 되돌린다 (앞 플러그인의 고리는 그대로)

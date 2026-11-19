@@ -156,7 +156,8 @@ groups! {
     /// 계획 항목
     PlanDone = link(Hl::Ok);
     PlanActive = link(Hl::Warn);
-    /// 턴 끝 줄 `✻ Worked for 30s · done 3:10 AM` (terminal 테마는 Claude Code의 흐린 회색 246). 멈춤·오류는 아래 둘
+    /// 턴 끝 줄 (엔진의 최소 줄과, 꾸미기 고리 turn_end의 ctx `hl`: 기본 화면 플러그인의 `✻ Worked for 30s · done 3:10 AM`.
+    /// terminal 테마는 Claude Code의 흐린 회색 246). 멈춤·오류는 아래 둘
     TurnEnd = link(Hl::Dim);
     TurnCancelled = link(Hl::Warn);
     TurnError = link(Hl::Error);

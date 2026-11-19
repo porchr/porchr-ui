@@ -2895,6 +2895,17 @@ fn user_rows(text: &str, width: usize, cx: &Cx) -> Vec<ScreenRow> {
         .collect()
 }
 
+/// 엔진의 최소 턴 끝 줄 (꾸미기 고리 `turn_end`가 없을 때, 설정 lang): `턴 끝 (end_turn) · 30초 · 오류 2`. 까닭은 받은 값 그대로,
+/// 걸린 시간은 초 (코어가 다시 떠서 닫은 턴은 코어가 꺼져 있던 시간까지 들어 있어 뺀다)
+fn turn_end_min(stop_reason: &str, errors: usize, took_ms: Option<u64>) -> String {
+    let took = match took_ms.filter(|_| stop_reason != "core_restarted") {
+        Some(ms) => t!("view.turn_end_min_took", s = (ms + 500) / 1000).into_owned(),
+        None => String::new(),
+    };
+    let errors = if errors > 0 { t!("view.turn_end_min_errors", n = errors).into_owned() } else { String::new() };
+    t!("view.turn_end_min", reason = stop_reason, took = took, errors = errors).into_owned()
+}
+
 /// 숨긴 도구 블록 n개의 자리 줄 `⋯ 도구 3 숨김` (porchr#9): 흐리게. 숨겼다는 것이 늘 보인다 (PHILOSOPHY 1·2번: 바꾸는 것은 표현뿐)
 fn hidden_tools_row(n: usize, width: usize, cx: &Cx) -> ScreenRow {
     let text = if n == 1 { t!("view.tools_hidden_one").into_owned() } else { t!("view.tools_hidden", n = n).into_owned() };
@@ -3042,8 +3053,9 @@ fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
         Item::Permission(p) => permission_lines(p, width, cx),
         Item::Question(q) => question_lines(q, width, cx),
         Item::TurnEnd { stop_reason, is_error, errors, collapsed, took_ms, at_ms } => {
-            // Claude Code 모양 `✻ Worked for 30s · done 3:10 AM`, 설정 lang과 상관없이 영어 하나 (progress.rs, ADR-0028 추가).
-            // 오류 글이 있으면 줄에 수를 붙이고, 펴면 글 전부 (TurnEnded.errors)
+            // 턴 끝 줄의 모양은 꾸미기 고리 `turn_end`가 정한다 (기본 화면 플러그인 porchr-code transcript: Claude Code 모양
+            // `✻ Worked for 30s · done 3:10 AM`). 고리가 없으면 엔진의 최소 줄 `턴 끝 (end_turn) · 30초` (설정 lang).
+            // 오류 글이 있으면 줄에 수를 붙이고, 펴면 글 전부 (TurnEnded.errors, 에이전트 글이라 엔진이 그린다)
             let h = match stop_reason.as_str() {
                 "end_turn" if !is_error => Hl::TurnEnd,
                 "cancelled" => Hl::TurnCancelled,
@@ -3053,7 +3065,7 @@ fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
             };
             let style = hl(h);
             let now = crate::decor::now_ms();
-            let text = crate::progress::turn_end(stop_reason, *is_error, errors.len(), *took_ms, *at_ms, now);
+            let text = turn_end_min(stop_reason, errors.len(), *took_ms);
             // 턴 끝 줄 고리 (`turn_end`): 사실(까닭·오류 수·걸린 시간·끝난 때)과 오늘 날(날이 바뀌면 다시 부른다)
             let ctx = || {
                 let facts = serde_json::json!({ "stop_reason": stop_reason, "is_error": is_error, "errors": errors.len(), "took_ms": took_ms, "at_ms": at_ms, "day": crate::decor::day(now) });
@@ -3734,7 +3746,8 @@ pub(crate) mod tests {
         let scr = screen(&mut s, 100, 24);
         assert!(scr.contains("❯ 암호는 '바나나'야."), "{scr}");
         assert!(scr.contains("바나나"), "{scr}");
-        assert!(scr.contains("✻ Worked"), "{scr}");
+        // 턴 끝 줄의 기본 모양(✻ Worked …)은 화면 플러그인 (code_transcript_tests.rs). 플러그인이 없으면 엔진의 최소 줄
+        assert!(scr.contains("턴 끝 (end_turn) · "), "{scr}");
         // 머리줄·바닥 줄은 화면 플러그인 (code_statusline_tests.rs). 플러그인이 없으면 머리줄 자리에 엔진의 최소 상태 한 줄
         assert!(header_of(&scr, "idle").1.starts_with("9da9b80e · idle"), "{scr}");
     }
@@ -5120,7 +5133,14 @@ pub(crate) mod tests {
         let scr = screen(&mut s, 120, 30);
         let row: Vec<&str> = scr.lines().collect();
         assert!(row[p.y as usize].contains("❯ claude 세션 id"), "커서 y가 ❯ 줄: {p:?}\n{scr}");
-        assert_eq!(row[p.y as usize].chars().take(p.x as usize + 1).last(), Some('❯'), "커서 x가 ❯: {p:?}");
+        // 칸 단위로 센다 (그 줄 왼쪽에 넓은 글자가 있어도: 대화 창의 한글 턴 끝 줄)
+        let mut col = 0;
+        let at_x = row[p.y as usize].chars().find(|c| {
+            let hit = col == p.x as usize;
+            col += unicode_width::UnicodeWidthChar::width(*c).unwrap_or(0);
+            hit
+        });
+        assert_eq!(at_x, Some('❯'), "커서 x가 ❯: {p:?}");
         // y·r는 두벌식 자모도 (j k g q와 같다, 검토 R4): ㄱ로 이름 바꾸기 창
         s.overlay_key(&k('ㄱ'));
         assert!(s.list.is_none() && s.rename.is_some(), "ㄱ = r");
@@ -5306,7 +5326,8 @@ pub(crate) mod tests {
     fn cancelled_turn_and_narrow_wrap() {
         let mut s = state_with("interrupt", false);
         let scr = screen(&mut s, 40, 20);
-        assert!(scr.contains("✻ Interrupted after") && scr.contains("errors 1"), "턴 오류 글이 있으면 수를 붙인다 (영어 하나, 좁으면 감는다)\n{scr}");
+        // 기본 모양 `✻ Interrupted after …`는 화면 플러그인 (code_transcript_tests.rs). 엔진의 최소 줄도 오류 수를 붙이고 좁으면 감는다
+        assert!(scr.contains("턴 끝 (cancelled)") && scr.contains("오류 1"), "턴 오류 글이 있으면 수를 붙인다 (좁으면 감는다)\n{scr}");
         for line in scr.lines() {
             assert!(UnicodeWidthStr::width(line) <= 40, "넘친 줄: {line}");
         }
@@ -5616,8 +5637,9 @@ pub(crate) mod tests {
             let fg = buf.cell((x, y)).unwrap().fg;
             assert_eq!(fg, if text.starts_with('❯') { Color::Indexed(246) } else { Color::Indexed(231) }, "{text}");
         }
-        let end = row_of("Worked for 3s");
-        let x = (0..60u16).find(|&x| buf.cell((x, end)).unwrap().symbol() == "W").unwrap();
+        // 턴 끝 줄 (엔진의 최소 줄도 이름표 TurnEnd: terminal 테마의 흐린 회색. 기본 모양은 code_transcript_tests.rs)
+        let end = row_of("턴 끝 (end_turn) · 3초");
+        let x = (0..60u16).find(|&x| buf.cell((x, end)).unwrap().symbol() == "턴").unwrap();
         assert_eq!(buf.cell((x, end)).unwrap().fg, Color::Indexed(246), "턴 끝 줄은 흐린 회색");
         assert!(s.body.text().starts_with("첫 줄\n둘째 줄\n"), "본문 글(복사)에는 머리표·칠한 칸이 없다: {:?}", s.body.text());
     }
@@ -5681,7 +5703,7 @@ pub(crate) mod tests {
             "· system/compact_boundary",
             "· system/api_retry",
             "· control_request/hook_callback  porchr가 오류로 답했다",
-            "✻ Interrupted · errors 1",
+            "턴 끝 (cancelled) · 오류 1",
         ] {
             assert!(scr.contains(want), "{want}\n{scr}");
         }

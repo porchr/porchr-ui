@@ -1,0 +1,136 @@
+//! 화면 묶음 porchr-code의 대화 창 꾸미기 플러그인 시험 (로드맵 UP-5b, ADR-0039): 턴 끝 줄 `✻ Worked for 30s · done 3:10 AM`.
+//! 옆 저장소 porchr-code(`PORCHR_CODE_DIR`)를 찾기(discover.rs)대로 읽은 호스트로 그림을 본다. 턴 끝 줄 글이 Rust(progress.rs)였을
+//! 때의 단위 시험을 옮겼다 (글 규칙은 그 플러그인의 model.lua)
+use super::*;
+use crate::model::Item;
+use crate::view::tests::{push, state_with};
+use porchr_proto::{EventBody, TurnEnded};
+use ratatui::layout::Rect;
+use std::path::{Path, PathBuf};
+use unicode_width::UnicodeWidthStr;
+
+fn code_dir() -> PathBuf {
+    match std::env::var_os("PORCHR_CODE_DIR") {
+        Some(d) => PathBuf::from(d),
+        None => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../porchr-code")),
+    }
+}
+
+/// 화면 묶음 porchr-code만 (조작 플러그인 없이 내장 키맵). `config`가 있으면 그 설정 파일로 찾는다 (`[ui] disable`)
+fn host(config: Option<&Path>) -> PluginHost {
+    porchr_client::lang::pin(porchr_proto::Lang::Ko);
+    let code = code_dir();
+    let missing = code.join("없는-설정.toml");
+    let found = crate::discover::discover(&crate::discover::Request { no_plugins: false, no_keymap: true, cli: &[], screen: Some(&code), config: config.unwrap_or(&missing), plugins_dirs: &[] });
+    assert!(found.notices.is_empty(), "{:?}", found.notices);
+    PluginHost::load(&found.plugins).expect("porchr-code를 읽어야 한다")
+}
+
+fn drawn(h: &mut PluginHost, st: &mut UiState, w: u16, ht: u16) -> String {
+    h.fire_ui(st, Rect::new(0, 0, w, ht));
+    crate::view::screen(st, w, ht)
+}
+
+/// model.lua의 함수 하나를 부른다
+fn model(h: &PluginHost) -> Table {
+    h.lua.load(r#"return require("porchr_code.transcript.model")"#).eval().unwrap()
+}
+
+fn turn_end(h: &PluginHost, ctx: serde_json::Value) -> String {
+    let f: Function = model(h).get("turn_end").unwrap();
+    let v = h.lua.to_value_with(&ctx, SerializeOptions::new().serialize_none_to_null(false).serialize_unit_to_null(false)).unwrap();
+    f.call(v).unwrap()
+}
+
+/// 걸린 시간 (Claude Code formatDuration)
+#[test]
+fn durations_like_claude_code() {
+    let h = host(None);
+    let f: Function = model(&h).get("duration").unwrap();
+    let d = |ms: u64| f.call::<String>(ms).unwrap();
+    assert_eq!(d(0), "0s");
+    assert_eq!(d(30_400), "30s");
+    assert_eq!(d(59_600), "1m 0s", "반올림한 60초는 1분");
+    assert_eq!(d(65_000), "1m 5s");
+    assert_eq!(d(3_723_000), "1h 2m 3s");
+    assert_eq!(d(93_780_000), "1d 2h 3m");
+}
+
+/// 턴 끝 줄 글 (Claude Code 모양, 영어 하나): 까닭마다·걸린 시간·끝난 때(오늘이 아니면 날짜)·오류 수
+#[test]
+fn turn_end_lines() {
+    let h = host(None);
+    let now = 1_763_400_000_000u64;
+    let day = crate::decor::day(now);
+    let clock = |ms: u64| {
+        let f: Function = model(&h).get("clock").unwrap();
+        f.call::<String>((ms, day.clone())).unwrap()
+    };
+    let at = clock(now);
+    assert!(at.ends_with(" AM") || at.ends_with(" PM"), "{at}");
+    assert_eq!(at.split(' ').count(), 2, "오늘은 시각만: {at}");
+    let line = |r: &str, err: bool, errors: usize, took: Option<u64>, at: Option<u64>| turn_end(&h, serde_json::json!({ "stop_reason": r, "is_error": err, "errors": errors, "took_ms": took, "at_ms": at, "day": day }));
+    assert_eq!(line("end_turn", false, 0, Some(30_000), Some(now)), format!("✻ Worked for 30s · done {at}"));
+    assert_eq!(line("cancelled", false, 1, Some(12_000), Some(now)), format!("✻ Interrupted after 12s · {at} · errors 1"));
+    assert_eq!(line("process_exited", true, 0, Some(1_000), None), "✻ The agent process exited after 1s");
+    assert_eq!(line("core_restarted", true, 0, None, None), "✻ The porchr core restarted");
+    assert_eq!(line("core_restarted", true, 0, Some(10_800_000), Some(now)), format!("✻ The porchr core restarted · {at}"), "꺼져 있던 시간은 걸린 시간이 아니다");
+    assert_eq!(line("max_tokens", true, 2, None, Some(now)), format!("✻ Ended with an error (max_tokens) · {at} · errors 2"));
+    assert_eq!(line("refusal", false, 0, Some(2_000), None), "✻ Ended (refusal) after 2s");
+    assert_eq!(line("end_turn", false, 0, None, Some(now)), format!("✻ Worked · done {at}"), "시작을 모르면 걸린 시간 없이");
+    // 다른 날은 날짜를 붙인다
+    let old = clock(now - 3 * 86_400_000);
+    assert!(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].iter().any(|m| old.starts_with(m)) && (old.ends_with(" AM") || old.ends_with(" PM")), "{old}");
+    assert_eq!(old.split(' ').count(), 4, "{old}");
+}
+
+/// 화면: porchr-code가 있으면 Claude Code 모양 턴 끝 줄 (흐린 회색 246, 멈춤은 오류 수, 좁으면 감는다)
+#[test]
+fn the_plugin_draws_the_turn_end_line() {
+    let mut h = host(None);
+    let mut st = state_with("multiturn", false);
+    h.start(&mut st);
+    let scr = drawn(&mut h, &mut st, 100, 24);
+    assert!(scr.contains("✻ Worked"), "{scr}");
+    assert!(!scr.contains("턴 끝 ("), "엔진의 최소 줄 대신: {scr}");
+    let mut st = state_with("interrupt", false);
+    h.start(&mut st);
+    let scr = drawn(&mut h, &mut st, 40, 20);
+    assert!(scr.contains("✻ Interrupted after") && scr.contains("errors 1"), "턴 오류 글이 있으면 수를 붙인다 (영어 하나, 좁으면 감는다)\n{scr}");
+    for line in scr.lines() {
+        assert!(UnicodeWidthStr::width(line) <= 40, "넘친 줄: {line}");
+    }
+    // terminal 테마(porchr-code theme 플러그인의 기본)의 흐린 회색
+    let mut st = UiState::new("s".into(), "/w".into(), None);
+    h.start(&mut st);
+    st.transcript.items = vec![
+        Item::User { text: "질문".into(), message_id: None },
+        Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true, took_ms: Some(3_000), at_ms: Some(1_763_400_000_000) },
+    ];
+    st.transcript.seqs = vec![1, 2];
+    st.transcript.last_seq = 2;
+    h.fire_ui(&mut st, Rect::new(0, 0, 60, 16));
+    let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 16)).unwrap();
+    t.draw(|f| crate::view::draw(f, &mut st)).unwrap();
+    let buf = t.backend().buffer().clone();
+    let y = (0..16u16).find(|&y| (0..60u16).any(|x| buf.cell((x, y)).unwrap().symbol() == "✻")).expect("턴 끝 줄");
+    let x = (0..60u16).find(|&x| buf.cell((x, y)).unwrap().symbol() == "W").unwrap();
+    assert_eq!(buf.cell((x, y)).unwrap().fg, ratatui::style::Color::Indexed(246), "턴 끝 줄은 흐린 회색");
+    let row: String = (0..60u16).map(|x| buf.cell((x, y)).unwrap().symbol().to_string()).collect();
+    assert!(row.contains("✻ Worked for 3s · done "), "{row}");
+}
+
+/// transcript 플러그인을 끄면([ui] disable) 엔진의 최소 턴 끝 줄 (설정 lang)
+#[test]
+fn without_the_plugin_the_engine_draws_a_minimal_line() {
+    let dir = crate::testdir::TestDir::new("code-transcript");
+    let config = dir.join("config.toml");
+    std::fs::write(&config, "[ui]\ndisable = [\"porchr-code.transcript\"]\n").unwrap();
+    let mut h = host(Some(&config));
+    let mut st = state_with("multiturn", false);
+    h.start(&mut st);
+    push(&mut st, EventBody::TurnEnded(TurnEnded::new("max_tokens", true)));
+    let scr = drawn(&mut h, &mut st, 100, 30);
+    assert!(scr.contains("턴 끝 (end_turn) · ") && scr.contains("턴 끝 (max_tokens)"), "{scr}");
+    assert!(!scr.contains("✻ Worked") && !scr.contains("✻ Ended"), "{scr}");
+}

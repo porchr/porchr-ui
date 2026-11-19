@@ -40,7 +40,6 @@ mod overlay;
 mod panel;
 mod panel_api;
 mod plugin;
-mod progress;
 mod search;
 mod screen;
 mod search_all;
