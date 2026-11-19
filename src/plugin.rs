@@ -120,6 +120,19 @@
 //!   (내장 키맵: 화면 플러그인이 제 안내를 쓴다). `porchr.keymap.lookup`은 엔진 동작이면 안내 글의 키 이름 (내장 키맵은 전역 키, 답 창은 Tab)
 //! - `porchr.system`의 `env` 값이 `false`면 그 변수를 물려주지 않는다 (git의 `GIT_DIR`처럼)
 //!
+//! 로드맵 UP-5b에서 더한 것 (대화 창 꾸미기 고리, decor.rs):
+//! - `porchr.transcript.decorate(kind, fn(ctx) → 조각 | nil)`: 대화 글은 엔진이 그리고 그 둘레의 꾸밈 넷을 플러그인이 정한다.
+//!   kind = `"block_marker"`(블록 머리 줄 맨 앞 장식: 조각 한 줄, ctx `{block = "user"|"thought"|"tool"|"plan"|"permission"|"question"|
+//!   "error"|"output"|"peer"|"message"|"prior"|"auto_continue", open, nested, status, tool_name, tool_kind, variant, decided, …}`),
+//!   `"fold_summary"`(접힌 블록 줄의 글: 조각 한 줄, ctx `{block = "thought"(chars)|"output"(label, first, source)|"prior"(cli, lines)|
+//!   "tools_hidden"(count: 머리표까지 줄 전부)}`), `"tool_summary"`(접힌 도구 블록의 머리 아래 줄들: 줄 목록, ctx `{status, tool_name,
+//!   tool_kind, title, board, first, image, subagent = {name, tools, texts}, diff}`, 세션 줄은 그대로), `"turn_end"`(턴 끝 줄: 조각 한 줄,
+//!   넘치면 엔진이 감는다, ctx `{stop_reason, is_error, errors(수), took_ms, at_ms, day = "YYYY-MM-DD"}`). 모든 ctx에 엔진 기본 모양
+//!   `default`(조각, 도구 요약은 줄 목록)·`hl`(이름표 이름)·`icon`(아이콘 이름)
+//! - **같은 ctx면 같은 결과로 본다**: 처음 그릴 때만 부르고 담아 둔다 (그릴 때마다 부르지 않는다. ctx는 화면 폭과 상관없다).
+//!   nil이면 엔진 기본, 오류면 알리고 그 고리를 뺀다. `fn`이 nil이면 그 종류를 모두 뺀다. 같은 종류는 뒤가 이긴다.
+//!   그리는 중에 부르니 글만 돌려준다 (창·버퍼를 바꾸거나 동작을 부르지 않는다). 원문 보기(`Y`)는 엔진 그대로
+//!
 //! API 2부터 있던 것 (그대로):
 //! - `porchr.opt.leader` (기본 " "), `porchr.opt.hangul_keys` (기본 false: 입력을 받지 않는 모드에서 한글 자모를 QWERTY 자리로)
 //! - `porchr.opt.builtin_keys` (기본 true): false면 내장 전역 키(Ctrl+Q 등, Tab)와 대화 창 기본 키를 끈다.
@@ -599,6 +612,8 @@ pub struct PluginHost {
     cmds: Rc<RefCell<Vec<Cmd>>>,
     /// Lua 패널의 버퍼·창 저장소 (플러그인 API 3, panel.rs). `UiState::panels`도 같은 것을 가리킨다
     panels: Rc<RefCell<crate::panel::Panels>>,
+    /// 대화 창 꾸미기 고리 (`porchr.transcript.decorate`, 로드맵 UP-5b, decor.rs). `UiState::decor`도 같은 것을 가리킨다
+    decor: Rc<crate::decor::Decor>,
     /// 타이머·비동기 작업 (jobs.rs)
     jobs: Rc<RefCell<crate::jobs::Async>>,
     /// 끝난 작업을 받는 쪽 (main.rs 고리가 한 번 가져간다)
@@ -771,6 +786,9 @@ impl PluginHost {
         let (jobs, job_rx) = crate::jobs::Async::new();
         let jobs = Rc::new(RefCell::new(jobs));
         install_api(&lua, &reg, &cmds, &panels).map_err(lua_err)?;
+        let decor = Rc::new(crate::decor::Decor::default());
+        decor.attach(&lua);
+        install_decorate(&lua, &reg, &decor).map_err(lua_err)?;
         crate::jobs::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &jobs).map_err(lua_err)?;
         // porchr.opt를 통째로 베끼는 함수와, 베낀 것을 그 표 자리에 다시 채우는 함수 (되돌릴 때: 앞 플러그인이 `local o = porchr.opt`로
         // 잡아 둔 표가 그대로 맞게, 검토 R10)
@@ -849,6 +867,7 @@ impl PluginHost {
                         _ => porchr.set("opt", opt_saved).map_err(lua_err)?,
                     }
                     panels.borrow_mut().drop_owner(i);
+                    decor.drop_owner(i);
                     crate::theme::plugin_drop(i);
                     crate::icons::plugin_drop(i);
                     jobs.borrow_mut().drop_owner(i);
@@ -922,6 +941,7 @@ impl PluginHost {
             reg,
             cmds,
             panels,
+            decor,
             jobs,
             job_rx: Some(job_rx),
             mode: start,
@@ -979,6 +999,7 @@ impl PluginHost {
     pub fn start(&mut self, st: &mut UiState) -> Vec<Effect> {
         let restarted = self.started;
         st.panels = self.panels.clone();
+        st.decor = self.decor.clone();
         st.clipboard = self.clipboard;
         st.input.set_indent_opts(self.autoindent, self.shiftwidth);
         st.search_opts = self.search_opts;
@@ -2654,6 +2675,22 @@ impl PluginHost {
         let local = r.maps.iter().filter(|m| &m.mode == mode && m.win == Some(win)).map(line);
         local.chain(r.maps.iter().filter(|m| &m.mode == mode && m.win.is_none()).map(line)).collect()
     }
+}
+
+/// `porchr.transcript.decorate(kind, fn)` (로드맵 UP-5b, decor.rs): 대화 창 꾸미기 고리를 놓는다 (`fn`이 nil이면 그 종류를 모두 뺀다)
+fn install_decorate(lua: &Lua, reg: &Rc<RefCell<Registry>>, decor: &Rc<crate::decor::Decor>) -> mlua::Result<()> {
+    let transcript: Table = lua.globals().get::<Table>("porchr")?.get("transcript")?;
+    let reg = reg.clone();
+    let decor = decor.clone();
+    transcript.set(
+        "decorate",
+        lua.create_function(move |lua, (kind, f): (String, Option<Function>)| {
+            let k = crate::decor::Kind::parse(&kind).ok_or_else(|| mlua::Error::runtime(t!("plugin.decorate_kind", kind = kind)))?;
+            let key = f.map(|f| lua.create_registry_value(f)).transpose()?;
+            decor.set(k, key, reg.borrow().loading);
+            Ok(())
+        })?,
+    )
 }
 
 fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd>>>, panels: &Rc<RefCell<crate::panel::Panels>>) -> mlua::Result<()> {
@@ -6051,3 +6088,8 @@ mod code_board_tests;
 #[cfg(test)]
 #[path = "code_statusline_tests.rs"]
 mod code_statusline_tests;
+
+/// 대화 창 꾸미기 고리 시험 (로드맵 UP-5b, decor.rs)
+#[cfg(test)]
+#[path = "decor_tests.rs"]
+mod decor_tests;

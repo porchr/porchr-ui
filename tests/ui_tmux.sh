@@ -2747,7 +2747,7 @@ wait_for "== END end_turn errors=0 ==" || fail "turn_end 고리: 턴 끝 줄을 
 has "$TE" && fail "turn_end 고리를 놓으면 기본 턴 끝 줄 대신"
 has "^  » 서브에이전트로 txt" || fail "block_marker 고리: 사용자 글 머리표 »"
 has "\[completed\] " || fail "block_marker 고리: 도구 블록 머리표에 상태 이름"
-has "=> sub tools=1 texts=" || fail "tool_summary 고리: 접힌 서브에이전트 도구 블록의 요약 줄"
+has "=> sub tools=2 texts=0" || fail "tool_summary 고리: 접힌 서브에이전트 도구 블록의 요약 줄"
 has "↳ 서브에이전트" && fail "tool_summary 고리가 돌려준 줄이 엔진 기본 요약 줄 대신"
 keys C-q; wait_for "\[ui 끝남\]"
 ui "$SDC" --plugin "'$NVIM'" --plugin "'$DECOR'"

@@ -16,6 +16,7 @@ mod board_state;
 mod body;
 mod clipboard;
 mod complete;
+mod decor;
 mod describe;
 mod discover;
 mod edit;

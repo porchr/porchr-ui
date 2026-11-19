@@ -42,6 +42,15 @@ plugin.error_event:
 plugin.error_on_ui:
   en: "Plugin error (on_ui %{kind}): %{error}"
   ko: "플러그인 오류 (on_ui %{kind}): %{error}"
+plugin.error_decorate:
+  en: "Plugin error (transcript.decorate %{kind}, drawing the engine default instead): %{error}"
+  ko: "플러그인 오류 (transcript.decorate %{kind}, 엔진 기본 모양으로 그린다): %{error}"
+plugin.decorate_lines:
+  en: "tool_summary returns a list of lines (got %{kind})"
+  ko: "tool_summary는 줄 목록을 돌려준다 (받은 것: %{kind})"
+plugin.decorate_kind:
+  en: "unknown decoration kind: %{kind} (block_marker, fold_summary, tool_summary, turn_end)"
+  ko: "모르는 꾸미기 종류: %{kind} (block_marker, fold_summary, tool_summary, turn_end)"
 plugin.unknown_action_pressed:
   en: "No action named %{name} (key %{keys})"
   ko: "%{name} 동작이 없다 (키 %{keys})"
