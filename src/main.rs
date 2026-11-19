@@ -114,29 +114,34 @@ impl Args {
     }
 }
 
-/// 플러그인과 사용자 init.lua(맨 뒤)를 읽는다. init.lua가 고장 나면 알리고 그것만 빼고 다시 읽는다 (ADR-0027).
-/// 플러그인이 고장 나면 기본 키맵으로 돈다 (ADR-0007)
+/// 플러그인과 사용자 init.lua(맨 뒤)를 읽는다 (ADR-0027). 고장 난 것은 하나씩 알리고 그것만 빼고 돈다 (플러그인 API 3, 2-17).
+/// 하나도 읽지 못하면 기본 키맵으로 돈다 (ADR-0007)
 fn load_plugins(plugins: &[discover::PluginSource], user_init: Option<&discover::PluginSource>, notices: &mut Vec<String>) -> Option<PluginHost> {
-    let without_user = |notices: &mut Vec<String>| {
-        if plugins.is_empty() {
+    let mut all = plugins.to_vec();
+    all.extend(user_init.cloned());
+    if all.is_empty() {
+        return None;
+    }
+    let user_at = user_init.map(|_| all.len() - 1);
+    let (host, fails) = match PluginHost::load_each(&all) {
+        Ok(v) => v,
+        Err(e) => {
+            notices.push(t!("main.plugins_failed", error = format!("{e:#}")).into_owned());
             return None;
         }
-        PluginHost::load(plugins).map_err(|e| notices.push(t!("main.plugins_failed", error = format!("{e:#}")).into_owned())).ok()
     };
-    let Some(user) = user_init else { return without_user(notices) };
-    let mut all = plugins.to_vec();
-    all.push(user.clone());
-    match PluginHost::load(&all) {
-        Ok(p) => Some(p),
-        Err(e) => {
-            // 플러그인만으로 되면 init.lua 탓이다. 플러그인도 안 되면 그 오류만 알린다
-            let p = without_user(notices);
-            if p.is_some() || plugins.is_empty() {
-                notices.push(t!("main.user_init_failed", error = format!("{e:#}")).into_owned());
-            }
-            p
-        }
+    let none_left = fails.len() == all.len();
+    for f in &fails {
+        let n = if Some(f.index) == user_at {
+            t!("main.user_init_failed", error = f.error)
+        } else if none_left {
+            t!("main.plugins_failed", error = f.error)
+        } else {
+            t!("main.plugin_failed_one", name = f.label, error = f.error)
+        };
+        notices.push(n.into_owned());
     }
+    (!none_left).then_some(host)
 }
 
 #[tokio::main]

@@ -42,6 +42,8 @@ impl PLine {
 
 pub struct Buf {
     pub lines: Vec<PLine>,
+    /// 만든 플러그인 (읽는 동안만 안다: 그 플러그인이 고장 나면 같이 지운다, 2-17)
+    owner: Option<usize>,
 }
 
 /// 창 커서: 엔진이 줄 커서를 갖고 `win.cursor_*` 동작이 옮긴다 / 플러그인이 갖는다(`set_cursor`·`reveal`) / 없다
@@ -213,6 +215,8 @@ pub struct PWin {
     pub view: WinView,
     /// 플러그인이 놓은 터미널 커서 (글 칸 안의 줄, 칸)
     pub term_cursor: Option<(u16, u16)>,
+    /// 연 플러그인 (읽는 동안만 안다)
+    owner: Option<usize>,
 }
 
 #[derive(Default)]
@@ -233,12 +237,15 @@ pub struct Panels {
     pub tree_screen: Option<(u16, u16)>,
     /// 배치 함수를 다시 부를 때다
     pub layout_dirty: bool,
+    /// 배치 함수를 정한 플러그인, 지금 읽는 플러그인이 바꾸기 전의 것 (그 플러그인이 고장 나면 되살린다)
+    layout_owner: Option<usize>,
+    layout_prev: Option<(Option<RegistryKey>, Option<usize>)>,
 }
 
 impl Panels {
     pub fn buf_create(&mut self) -> u32 {
         self.next_buf += 1;
-        self.bufs.insert(self.next_buf, Buf { lines: vec![] });
+        self.bufs.insert(self.next_buf, Buf { lines: vec![], owner: self.loading });
         self.next_buf
     }
 
@@ -284,7 +291,7 @@ impl Panels {
         }
         self.next_win += 1;
         self.layout_dirty = true;
-        self.wins.push(PWin { id: self.next_win, name: n, buf, cfg, cursor: 0, hidden: false, prompt, view: WinView::default(), term_cursor: None });
+        self.wins.push(PWin { id: self.next_win, name: n, buf, cfg, cursor: 0, hidden: false, prompt, view: WinView::default(), term_cursor: None, owner: self.loading });
         Ok(self.next_win)
     }
 
@@ -319,6 +326,35 @@ impl Panels {
 
     pub fn tab(&self, n: WinName) -> Option<u16> {
         self.win(n).and_then(|w| w.cfg.tab)
+    }
+
+    /// 배치 함수를 정한다 (마지막으로 부른 것이 이긴다)
+    pub fn set_layout_fn(&mut self, k: RegistryKey) {
+        let old = self.layout_fn.replace(k);
+        let old_owner = std::mem::replace(&mut self.layout_owner, self.loading);
+        if self.loading.is_some() && self.layout_prev.is_none() {
+            self.layout_prev = Some((old, old_owner));
+        }
+        self.layout_dirty = true;
+    }
+
+    /// 플러그인 하나를 읽기 시작한다
+    pub fn begin_plugin(&mut self, i: usize) {
+        self.loading = Some(i);
+        self.layout_prev = None;
+    }
+
+    /// 읽다가 고장 난 플러그인이 연 창·만든 버퍼·정한 배치 함수를 되돌린다
+    pub fn drop_owner(&mut self, i: usize) {
+        self.wins.retain(|w| w.owner != Some(i));
+        self.bufs.retain(|_, b| b.owner != Some(i));
+        if self.layout_owner == Some(i) {
+            if let Some((k, o)) = self.layout_prev.take() {
+                self.layout_fn = k;
+                self.layout_owner = o;
+            }
+        }
+        self.layout_dirty = true;
     }
 
     /// 창 버퍼의 줄 수 (버퍼가 지워졌으면 0)
@@ -481,6 +517,21 @@ mod tests {
         assert!(!p.focus_ok(n));
         assert_eq!(p.win_close(n), Some(n));
         assert!(p.win(n).is_none() && p.win_close(n).is_none());
+    }
+
+    #[test]
+    fn a_broken_plugin_drops_only_its_windows_and_buffers() {
+        let mut p = Panels::default();
+        p.begin_plugin(0);
+        let a = p.buf_create();
+        p.win_open("a", a, WinCfg::default(), None).unwrap();
+        p.begin_plugin(1);
+        let b = p.buf_create();
+        p.win_open("b", a, WinCfg::default(), None).unwrap();
+        p.drop_owner(1);
+        p.loading = None;
+        assert!(p.buf(a).is_some() && p.buf(b).is_none());
+        assert!(p.win(WinName::intern("a")).is_some() && p.win(WinName::intern("b")).is_none());
     }
 
     #[test]

@@ -217,7 +217,7 @@ use crate::edit::{Cmd as EditCmd, Motion, Operator, VisualKind};
 use crate::keymap::{default_key, Action, WinName, KeyResult};
 use crate::overlay::{ListRow, WhichEntry, WhichKey};
 use crate::state::{CursorShape, Effect, OpTarget, UiState};
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
 use mlua::{Function, Lua, LuaSerdeExt, RegistryKey, SerializeOptions, Table, Value as LuaValue};
 use porchr_proto::RawEvent;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -310,6 +310,8 @@ struct Mapping {
     hidden: bool,
     /// 자동완성 메뉴가 열려 있을 때만 먹는 키 (`{ win = "completion" }`, blink.cmp keymap). 키 하나짜리만 된다
     menu: bool,
+    /// 읽는 동안 묶은 플러그인 (그 플러그인이 고장 나면 같이 되돌린다, 2-17)
+    owner: Option<usize>,
 }
 
 #[derive(Default)]
@@ -324,6 +326,19 @@ struct Registry {
     ui_handlers: Vec<(String, RegistryKey)>,
     /// 키맵이 바뀌었다 (안내 문구와 키맵 목록을 다시 만든다)
     changed: bool,
+    /// 지금 읽는 플러그인 (차례 번호)
+    loading: Option<usize>,
+    /// 읽는 플러그인이 덮어 지운 키 묶음과 바꾼 에이전트 줄 함수 (그 플러그인이 고장 나면 되살린다)
+    replaced_maps: Vec<Mapping>,
+    replaced_agentline: Option<Option<RegistryKey>>,
+}
+
+/// 읽다가 오류가 난 플러그인 (그것만 되돌렸다)
+pub struct LoadFail {
+    /// 읽을 차례 번호
+    pub index: usize,
+    pub label: String,
+    pub error: String,
 }
 
 /// Lua 함수가 부른 일. Lua를 부른 뒤에 Rust가 꺼내서 한다 (Lua 안에서 UI 상태를 직접 건드리지 않게)
@@ -427,18 +442,76 @@ fn lua_err(e: mlua::Error) -> anyhow::Error {
 }
 
 impl PluginHost {
-    /// 플러그인들을 한 Lua 상태에 차례로 읽는다. 하나라도 오류가 나면 전부 버린다 (반쯤 등록된 키맵이 남지 않게)
+    /// 플러그인들을 읽는다. 하나라도 오류면 Err (시험용: main.rs는 하나씩 버리는 [`PluginHost::load_each`])
+    #[cfg(test)]
     pub fn load(sources: &[PluginSource]) -> Result<Self> {
+        let (h, fails) = Self::load_each(sources)?;
+        match fails.into_iter().next() {
+            Some(f) => Err(anyhow!("{}", f.error)),
+            None => Ok(h),
+        }
+    }
+
+    /// 플러그인들을 한 Lua 상태에 차례로 읽는다. 하나가 오류면 그것이 등록한 것(키맵·모드·묶음 이름·이벤트 함수·에이전트 줄·
+    /// `porchr.opt`·창·버퍼·배치 함수·쌓인 일)만 되돌리고 다음 것을 읽는다 (2-17: 남의 플러그인 하나가 다른 플러그인까지 내리지 않는다).
+    /// Lua를 띄우지 못할 때만 Err
+    pub fn load_each(sources: &[PluginSource]) -> Result<(Self, Vec<LoadFail>)> {
         let lua = Lua::new();
         let reg = Rc::new(RefCell::new(Registry::default()));
         let cmds = Rc::new(RefCell::new(Vec::new()));
         let panels = Rc::new(RefCell::new(crate::panel::Panels::default()));
         install_api(&lua, &reg, &cmds, &panels).map_err(lua_err)?;
+        // porchr.opt를 통째로 베끼는 함수 (되돌릴 때)
+        let copy: Function = lua
+            .load("local function c(t, d) if type(t) ~= 'table' or d > 8 then return t end local r = {} for k, v in pairs(t) do r[k] = c(v, d + 1) end return r end return function(t) return c(t, 0) end")
+            .eval()
+            .map_err(lua_err)?;
+        let mut fails = vec![];
+        let mut loaded = vec![];
         for (i, s) in sources.iter().enumerate() {
-            panels.borrow_mut().loading = Some(i);
+            let porchr: Table = lua.globals().get("porchr").map_err(lua_err)?;
+            let opt_saved: LuaValue = copy.call(porchr.get::<LuaValue>("opt").map_err(lua_err)?).map_err(lua_err)?;
+            let (modes, groups, handlers, ui_handlers) = {
+                let mut r = reg.borrow_mut();
+                r.loading = Some(i);
+                r.replaced_maps.clear();
+                r.replaced_agentline = None;
+                (r.modes.clone(), r.groups.clone(), r.handlers.len(), r.ui_handlers.len())
+            };
+            let ncmds = cmds.borrow().len();
+            panels.borrow_mut().begin_plugin(i);
             let p = &s.entry;
-            let src = std::fs::read_to_string(p).with_context(|| t!("plugin.read_failed", path = p.display()))?;
-            lua.load(&src).set_name(p.display().to_string()).exec().map_err(|e| anyhow!("{} ({}): {e}", s.label, p.display()))?;
+            let res = std::fs::read_to_string(p)
+                .map_err(|e| format!("{}: {e}", t!("plugin.read_failed", path = p.display())))
+                .and_then(|src| lua.load(&src).set_name(p.display().to_string()).exec().map_err(|e| format!("{} ({}): {e}", s.label, p.display())));
+            match res {
+                Ok(()) => loaded.push(s.label.clone()),
+                Err(error) => {
+                    // 이 플러그인이 등록한 것만 되돌린다
+                    let mut r = reg.borrow_mut();
+                    r.maps.retain(|m| m.owner != Some(i));
+                    let back = std::mem::take(&mut r.replaced_maps);
+                    r.maps.extend(back);
+                    r.modes = modes;
+                    r.groups = groups;
+                    r.handlers.truncate(handlers);
+                    r.ui_handlers.truncate(ui_handlers);
+                    if let Some(old) = r.replaced_agentline.take() {
+                        r.agentline = old;
+                    }
+                    r.changed = true;
+                    drop(r);
+                    cmds.borrow_mut().truncate(ncmds);
+                    let restored: LuaValue = copy.call(opt_saved).map_err(lua_err)?;
+                    porchr.set("opt", restored).map_err(lua_err)?;
+                    panels.borrow_mut().drop_owner(i);
+                    fails.push(LoadFail { index: i, label: s.label.clone(), error });
+                }
+            }
+            let mut r = reg.borrow_mut();
+            r.loading = None;
+            r.replaced_maps.clear();
+            r.replaced_agentline = None;
         }
         panels.borrow_mut().loading = None;
         let porchr: Table = lua.globals().get("porchr").map_err(lua_err)?;
@@ -503,8 +576,7 @@ impl PluginHost {
             _ => false,
         });
         let start = start.or_else(|| reg.borrow().modes.first().map(|m| m.name.clone()));
-        let loaded = sources.iter().map(|s| s.label.clone()).collect();
-        Ok(Self {
+        Ok((Self {
             lua,
             reg,
             cmds,
@@ -549,7 +621,7 @@ impl PluginHost {
             loaded,
             theme,
             icons,
-        })
+        }, fails))
     }
 
     /// 첫 모드로 들어간다. 안내 문구의 키와 키맵 목록도 채운다
@@ -1973,8 +2045,17 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                         _ => return Err(rt(t!("plugin.bad_target_arg"))),
                     };
                     let mut r = reg.borrow_mut();
-                    r.maps.retain(|m| !(m.mode == mode && m.keys == keys && m.win == win && m.menu == menu));
-                    r.maps.push(Mapping { mode, keys: keys.clone(), binding, desc: desc.clone(), win, hidden, menu });
+                    let same = |m: &Mapping| m.mode == mode && m.keys == keys && m.win == win && m.menu == menu;
+                    // 읽는 동안 앞 플러그인의 묶음을 덮으면 남겨 둔다 (이 플러그인이 고장 나면 되살린다)
+                    if let Some(i) = r.loading {
+                        let (gone, keep): (Vec<Mapping>, Vec<Mapping>) = std::mem::take(&mut r.maps).into_iter().partition(|m| same(m));
+                        r.maps = keep;
+                        r.replaced_maps.extend(gone.into_iter().filter(|m| m.owner != Some(i)));
+                    } else {
+                        r.maps.retain(|m| !same(m));
+                    }
+                    let owner = r.loading;
+                    r.maps.push(Mapping { mode, keys: keys.clone(), binding, desc: desc.clone(), win, hidden, menu, owner });
                     r.changed = true;
                 }
                 Ok(())
@@ -2004,7 +2085,12 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
         porchr.set(
             "agentline",
             lua.create_function(move |lua, f: Function| {
-                reg.borrow_mut().agentline = Some(lua.create_registry_value(f)?);
+                let key = lua.create_registry_value(f)?;
+                let mut r = reg.borrow_mut();
+                let old = r.agentline.replace(key);
+                if r.loading.is_some() && r.replaced_agentline.is_none() {
+                    r.replaced_agentline = Some(old);
+                }
                 Ok(())
             })?,
         )?;
@@ -3301,6 +3387,47 @@ mod tests {
         press(&mut h, &mut st, "<C-l>");
         h.fire_ui(&mut st, narrow);
         assert!(!crate::view::screen(&mut st, 80, 36).contains("사과 apple"), "떠 있는 panel을 나가면 안 보인다");
+    }
+
+    /// 고장 난 플러그인 하나 (2-17, 로드맵 UP-2a2): fixtures/plugins/broken이 등록하던 것(키·덮은 키·옵션·창·이벤트·쌓인 일)만
+    /// 되돌리고 앞(porchr-nvim)·뒤(panel) 플러그인은 그대로. 사용자 init.lua 차례의 오류도 그것만
+    #[test]
+    fn a_broken_plugin_is_rolled_back_alone() {
+        let broken = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/plugins/broken/init.lua"));
+        let srcs = [
+            PluginSource { label: "porchr-nvim".into(), entry: nvim_dir().join("init.lua") },
+            PluginSource { label: "broken 0.0.0".into(), entry: broken },
+            PluginSource { label: "panel".into(), entry: panel_fixture() },
+        ];
+        let (mut h, fails) = PluginHost::load_each(&srcs).unwrap();
+        assert_eq!(fails.len(), 1);
+        assert_eq!((fails[0].index, fails[0].label.as_str()), (1, "broken 0.0.0"));
+        assert!(fails[0].error.contains("일부러 낸 오류"), "{}", fails[0].error);
+        assert_eq!(h.loaded, ["porchr-nvim", "panel"], "읽은 것만");
+        assert!(!h.hintline, "고장 난 플러그인이 켠 옵션은 되돌린다 (porchr-nvim의 false)");
+        {
+            let r = h.reg.borrow();
+            assert!(!r.maps.iter().any(|m| m.keys == ["Q"]), "고장 난 플러그인의 키는 없다");
+            let j: Vec<_> = r.maps.iter().filter(|m| m.mode == "normal" && m.keys == ["j"] && m.win.is_none()).collect();
+            assert_eq!(j.len(), 1);
+            assert_eq!(j[0].owner, Some(0), "덮은 porchr-nvim의 j를 되살린다");
+        }
+        assert!(h.panels.borrow().win(WinName::intern("broken")).is_none(), "고장 난 플러그인의 창은 없다");
+        assert!(h.panels.borrow().win(WinName::intern("panel")).is_some(), "뒤 플러그인의 창은 있다");
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        h.fire_ui(&mut st, TEST_SCREEN);
+        press(&mut h, &mut st, "<C-h>");
+        h.fire_ui(&mut st, TEST_SCREEN);
+        assert!(!st.history.iter().any(|n| n.msg.contains("고장 난 플러그인")), "고장 난 플러그인의 이벤트 함수는 없다");
+        // 사용자 init.lua 차례만 고장: 그것만
+        let dir = crate::testdir::TestDir::new("plugin-user-broken");
+        let user = dir.join("init.lua");
+        std::fs::write(&user, "porchr.opt.leader = ','\nporchr.keymap.set('normal', 'Z', 'quit')\nerror('사용자 오류')\n").unwrap();
+        let (h, fails) = PluginHost::load_each(&[srcs[0].clone(), PluginSource { label: "init.lua".into(), entry: user }]).unwrap();
+        assert_eq!(fails.len(), 1);
+        assert_eq!(h.leader, "<Space>", "porchr.opt를 되돌린다");
+        assert!(!h.reg.borrow().maps.iter().any(|m| m.keys == ["Z"]));
     }
 
     /// 엔진의 내장 기본 배치를 그대로 옮긴 배치 함수 (시험 플러그인 fixtures/plugins/panel의 배치에서 panel 칸만 뺀 것)

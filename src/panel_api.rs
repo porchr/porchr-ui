@@ -572,9 +572,8 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
         layout.set(
             "set",
             lua.create_function(move |lua, f: Function| {
-                let mut pb = p.borrow_mut();
-                pb.layout_fn = Some(lua.create_registry_value(f)?);
-                pb.layout_dirty = true;
+                let k = lua.create_registry_value(f)?;
+                p.borrow_mut().set_layout_fn(k);
                 Ok(())
             })?,
         )?;
