@@ -25,7 +25,7 @@ end, { desc = "시계 버튼" })
 
 porchr.win.open(b, {
   name = "clock",
-  float = { relative = "screen", row = 2, col = 50, width = 30, height = 5, zindex = 60 },
+  float = { relative = "screen", row = 2, col = 50, width = 30, height = 7, zindex = 60 },
   border = "single",
   title = " 시계 ",
   focusable = false,
