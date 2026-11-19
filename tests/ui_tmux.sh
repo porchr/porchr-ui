@@ -2685,5 +2685,51 @@ echo "      보드 항목 300개: 열기 ${t_open}ms, j 40번 + gg ${t_move}ms, 
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 pass "보드 항목 300개: 열기·j 40번·G·gg·za가 시간 안에"
 
+# --- 머리줄·진행 줄·바닥 줄은 화면 플러그인 (로드맵 UP-5a, ADR-0039): 머리줄·진행 줄·작업 줄·바닥 안내 줄은 화면 묶음 porchr-code의
+#     statusline 플러그인이 그린다. statusline 플러그인을 끄거나([ui] disable) --no-plugins면 머리줄 자리에 엔진의 최소 상태 한 줄
+#     `<세션 id 8자> · <상태> · <권한 모드>`(폴더·모델·사용량 없음)만 남고 바닥 안내 줄도 없다 ---
+SSL="$("$BIN" new --cwd "$SANDBOX")"
+printf "$KO"'[ui]\ndisable = ["porchr-code.statusline"]\n' > "$PORCHR_CONFIG"
+ui "$SSL" --no-keymap
+header_line | grep -qE "^ *${SSL:0:8} · idle *$" || fail "statusline 플러그인을 끄면 머리줄 자리에 최소 상태 한 줄만 (세션 id · 상태): $(header_line)"
+has "Enter 보내기" && fail "statusline 플러그인을 끄면 바닥 안내 줄도 없다"
+keys C-q; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+ui "$SSL" --no-plugins
+header_line | grep -qE "^ *${SSL:0:8} · idle *$" || fail "--no-plugins(최소판)도 최소 상태 한 줄: $(header_line)"
+has "Enter 보내기" && fail "최소판에는 바닥 안내 줄이 없다"
+keys C-q; wait_for "\[ui 끝남\]"
+ui "$SSL" --no-keymap
+header_line | grep -qE "^ *[^ ]+ +${SSL:0:8} · idle *$" || fail "statusline 플러그인이 켜져 있으면 머리줄 왼쪽에 폴더: $(header_line)"
+has "Enter 보내기" || fail "statusline 플러그인의 바닥 안내 줄 (내장 키맵)"
+keys C-q; wait_for "\[ui 끝남\]"
+pass "머리줄·바닥 줄은 화면 플러그인: statusline을 끄거나 --no-plugins면 엔진의 최소 상태 한 줄만, 켜져 있으면 폴더·바닥 안내 줄"
+
+# --- 트리·보드 켜기 버튼 (로드맵 UP-5a, 물음 F2): 마우스는 기본으로 켜져 있다. 머리줄 왼쪽 끝 ◧를 누르면 세션 트리, 오른쪽 끝 ◨를 누르면
+#     맥락 보드가 열리고 닫힌다 (등록한 tree.toggle·board.toggle을 부른다: 키와 같다, 열면 그 창으로) ---
+click_text() {
+  local row col
+  row="$(screen | grep -nF -- "$1" | tail -1 | cut -d: -f1)"
+  [ -n "$row" ] || fail "누를 글이 없다: $1"
+  col="$(screen | sed -n "${row}p" | python3 -I -c 'import sys, unicodedata
+l = sys.stdin.read(); i = l.index(sys.argv[1])
+print(1 + sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in l[:i]))' "$1")"
+  keys -l $'\e[<0;'"$col;$row"'M'
+  keys -l $'\e[<0;'"$col;$row"'m'
+}
+SBT="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SBT" --no-keymap
+"${TM[@]}" resize-window -t ui -x 160 -y 36 >/dev/null 2>&1; sleep 0.3
+header_line | grep -q "^◧ " || fail "머리줄 왼쪽 끝에 트리 버튼 ◧: $(header_line)"
+header_line | grep -q " ◨$" || fail "머리줄 오른쪽 끝에 보드 버튼 ◨: $(header_line)"
+click_text "◧"; wait_for "┌ 세션 [0-9]*개" || fail "◧를 누르면 세션 트리가 열린다"
+click_text "◧"; sleep 0.3
+has "┌ 세션 [0-9]*개" && fail "다시 누르면 트리가 닫힌다"
+click_text "◨"; wait_for "┌ 맥락 보드" || fail "◨를 누르면 맥락 보드가 열린다"
+click_text "◨"; sleep 0.3
+has "┌ 맥락 보드" && fail "다시 누르면 보드가 닫힌다"
+keys C-q; wait_for "\[ui 끝남\]"
+pass "트리·보드 켜기 버튼: 머리줄 양 끝 ◧ ◨를 누르면 트리·보드가 열리고 닫힌다"
+
 UI_TMUX_PASSED=1
 echo "PASS"
