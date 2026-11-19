@@ -39,6 +39,30 @@
 //! - **플러그인마다 따로 버린다**: 읽다가 오류가 난 플러그인이 등록한 것(키맵·덮은 키·모드·묶음 이름·이벤트 함수·에이전트 줄·`porchr.opt`·
 //!   창·버퍼·배치 함수)만 되돌리고 알린 뒤 다음 플러그인을 읽는다
 //!
+//! 로드맵 UP-2b에서 더한 것 (API 3 그대로):
+//! - **이름표 `porchr.hl`**: `set(name, { fg, bg, sp, bold, italic, underline, undercurl, strikethrough, reverse, dim, link, default })`,
+//!   `get(name)` → 푼 꾸밈 표(이긴 정의가 link면 `link`도), `list()`. 이름은 엔진 이름표와 같은 이름 공간의 아무 이름 `[A-Z][A-Za-z0-9]*`.
+//!   이긴 정의: `hl.set` > 테마 파일 > 엔진 기본값(색 없는 꾸밈과 link) > `default = true`로 놓은 것 (theme.rs)
+//! - **테마 `porchr.theme`**: `list()` → `{ {name, background, desc, source}, … }`(플러그인을 다 읽은 뒤에 찬다), `set(name)`(읽는 동안이면
+//!   기본 테마 `porchr.opt.theme`, 그 뒤면 꺼질 때까지). porchr-ui 안에는 테마가 없다: 플러그인 폴더의 `themes/*.toml`(화면 묶음 porchr-code의
+//!   theme 플러그인)과 사용자 폴더. 테마가 없으면 색 없는 기본
+//! - **아이콘 세트 `porchr.icons.set(name, { 아이콘 이름 = 글리프 })`**: 세트를 정의한다 (같은 이름이면 더한다, 한 칸이나 빈 글).
+//!   쓰는 세트는 `[ui] icons` > `porchr.opt.icons` > `plain` (icons.rs에 이름)
+//! - **조각에 더 붙이는 것**: `click = "동작 이름" | fn(ev)`(버튼), `anim = { frames = {…}, ms = 120 }`(도는 글), `link = "https://…"`(OSC 8).
+//!   창 `on_click = fn(ev)`(누른 조각에 click이 없을 때), ev = `{win, row, col, button, kind, data}`
+//! - **마우스** `porchr.opt.mouse` (기본 true): 누르면 그 창으로 포커스·버튼·`on_click`, 휠은 그 창을 넘긴다. 터미널의 글 고르기는 Shift+끌기
+//! - **타이머·작업** (jobs.rs): `porchr.timer.start(ms, fn, { rep })`·`stop(t)`, `porchr.system(argv, { cwd, env, stdin, timeout }, fn(res))` →
+//!   작업 표(`job:kill()`), res = `{code, signal, stdout, stderr, timed_out, truncated}`
+//! - **동작**: `porchr.action.register(name, fn(ctx), { desc, count })`(ctx = `{count, args}`, 키맵·버튼·`porchr.action`이 엔진 동작보다 먼저
+//!   찾는다. 엔진 동작은 "부품 동작"(`Action::is_component`)만 덮는다), `porchr.action(name, args?, fn(ok, 값)?)`(인자를 받는 엔진 동작:
+//!   `session.switch{id}`·`session.new{cwd}`, 콜백은 그 일이 다 돈 뒤), `porchr.fetch(name, args?, fn(ok, 값))`(이름: `sessions`)
+//! - **읽기**: `porchr.sessions()`의 칸(`order`·`folder_order`·`flow_step`·`queued_messages`·`title_source`·`agent_session_id`·`adopted_from`·
+//!   `forked_from`·`forked_to`·`cleared_from`·`cleared_to`·`permission_mode`·`spawned_by`·`started`), `porchr.state().launch_cwd`,
+//!   `porchr.transcript.turn_of(seq)`·`current_block()`·`jump(seq)`·`peek(seq)`, `porchr.register.set(text)`, `porchr.style()`(읽은 조작
+//!   플러그인의 모양 "nvim" 등 | nil), `on_ui("sessions")`·`on_ui("board")`
+//! - **매니페스트·찾기** (discover.rs): `kind = "keymap" | "screen" | "theme"`, `style`. 조작 플러그인은 하나만, 화면 묶음
+//!   (`porchr-bundle.toml`, `--screen`·`PORCHR_SCREEN_DIR`·`[ui] disable`), `--no-keymap`. 폴더 플러그인의 `lua/?.lua`·`lua/?/init.lua`를 `require`로
+//!
 //! API 2부터 있던 것 (그대로):
 //! - `porchr.opt.leader` (기본 " "), `porchr.opt.hangul_keys` (기본 false: 입력을 받지 않는 모드에서 한글 자모를 QWERTY 자리로)
 //! - `porchr.opt.builtin_keys` (기본 true): false면 내장 전역 키(Ctrl+Q 등, Tab)와 대화 창 기본 키를 끈다.
@@ -162,13 +186,13 @@
 //!   - `editor.open`: 입력창 글을 `$VISUAL`·`$EDITOR`(없으면 nvim, vi)로 편집한다. 0으로 끝나면 입력창 글을 바꾼다 (실행 취소 한 번, 보내지 않는다)
 //!   - state 표: `search`(`{pattern, backward, index, total}`, 칠하기를 끄면 nil), `cmdline`(찾기 줄이 열렸나)
 //! - **테마·아이콘** (묶음 E, theme.rs·icons.rs, `ui-overhaul.md` 16장):
-//!   - `porchr.opt.theme` (기본 "terminal"), `porchr.opt.icons` (기본 "plain" | "nerd"): 플러그인이 정하는 기본값.
-//!     설정 파일 `[ui] theme`·`[ui] icons`가 먼저다
+//!   - `porchr.opt.theme` (porchr-ui 기본값은 없음, porchr-code theme 플러그인이 "terminal"), `porchr.opt.icons` (기본 "plain", 플러그인이
+//!     정의한 세트 이름 "nerd" 등): 플러그인이 정하는 기본값. 설정 파일 `[ui] theme`·`[ui] icons`가 먼저다
 //!   - 동작 `theme.pick`: 테마 고르기 창. 커서를 옮기면 화면 전체가 그 테마로 바뀐다 (미리 보기). Enter 정하기, Esc 되돌리기.
 //!     고른 테마는 이 porchr-ui가 꺼질 때까지 간다
-//!   - 플러그인 폴더(매니페스트가 있는 폴더)의 `themes/*.toml`을 테마로 읽는다. 이름표 이름(`Normal`, `Search`, `TreeFolder` …)은
-//!     theme.rs `Hl`이고 플러그인 API에 든다 (P3 패널 API도 같은 이름을 쓴다)
-//!   - state 표: `theme`(지금 테마 이름), `icons`("plain" | "nerd")
+//!   - 플러그인 폴더(매니페스트가 있는 폴더)의 `themes/*.toml`을 테마로 읽는다. 엔진 이름표 이름(`Normal`, `Search`, `TreeFolder` …)은
+//!     theme.rs `Hl`, 플러그인 이름표는 `porchr.hl.set`
+//!   - state 표: `theme`(지금 테마 이름, 테마가 없으면 nil), `icons`(쓰는 세트 이름)
 //! - **자동완성** (단계 4 F5, complete.rs, `ui-overhaul.md` 17장. blink.cmp를 따른다):
 //!   - 슬래시 명령(커서 앞 낱말이 `/`로 시작: 글 맨 앞이면 모든 명령, 글 가운데면 스킬만. 첫 줄을 미리 고른다)과
 //!     낱말(입력창 > 보낸 글 > 본문, 미리 고르지 않는다)
