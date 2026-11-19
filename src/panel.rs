@@ -170,12 +170,12 @@ impl WinCfg {
 
     /// 글 칸 밖의 세로 칸 (테두리 + 위·아래 여백)
     pub fn frame_v(&self) -> u16 {
-        2 * self.border_cells() + self.padding[0] + self.padding[2]
+        (2 * self.border_cells()).saturating_add(self.padding[0]).saturating_add(self.padding[2])
     }
 
     /// 글 칸 밖의 가로 칸 (테두리 + 오른쪽·왼쪽 여백)
     pub fn frame_h(&self) -> u16 {
-        2 * self.border_cells() + self.padding[1] + self.padding[3]
+        (2 * self.border_cells()).saturating_add(self.padding[1]).saturating_add(self.padding[3])
     }
 }
 
@@ -215,6 +215,10 @@ pub struct PWin {
     pub view: WinView,
     /// 플러그인이 놓은 터미널 커서 (글 칸 안의 줄, 칸)
     pub term_cursor: Option<(u16, u16)>,
+    /// 마지막으로 배치를 풀었을 때 화면에 자리가 있었나 (None: 아직 풀지 않았다). 자리가 없는 창은 포커스를 받지 않는다 (검토 R2)
+    pub placed: Option<bool>,
+    /// `relative = "cursor"` 떠 있는 창의 기준 자리: 처음 놓을 때의 터미널 커서로 정해 두고 움직이지 않는다 (검토 R3)
+    pub cursor_anchor: Option<(u16, u16)>,
     /// 연 플러그인 (읽는 동안만 안다)
     owner: Option<usize>,
 }
@@ -291,7 +295,7 @@ impl Panels {
         }
         self.next_win += 1;
         self.layout_dirty = true;
-        self.wins.push(PWin { id: self.next_win, name: n, buf, cfg, cursor: 0, hidden: false, prompt, view: WinView::default(), term_cursor: None, owner: self.loading });
+        self.wins.push(PWin { id: self.next_win, name: n, buf, cfg, cursor: 0, hidden: false, prompt, view: WinView::default(), term_cursor: None, placed: None, cursor_anchor: None, owner: self.loading });
         Ok(self.next_win)
     }
 
@@ -319,9 +323,9 @@ impl Panels {
         &self.wins
     }
 
-    /// 포커스를 받을 수 있나 (열렸고 숨지 않았고 focusable)
+    /// 포커스를 받을 수 있나 (열렸고 숨지 않았고 focusable이고 화면에 자리가 있다: 배치에 놓였거나 떠 있는 창)
     pub fn focus_ok(&self, n: WinName) -> bool {
-        self.win(n).is_some_and(|w| !w.hidden && w.cfg.focusable)
+        self.win(n).is_some_and(|w| !w.hidden && w.cfg.focusable && w.placed != Some(false))
     }
 
     pub fn tab(&self, n: WinName) -> Option<u16> {
@@ -459,6 +463,8 @@ pub fn truncate(s: &str, width: usize, tail: &str) -> String {
 
 /// `porchr.str.pad`: 폭까지 뒤에 빈칸을 붙인다 (더 넓으면 그대로)
 pub fn pad(s: &str, width: usize) -> String {
+    // 화면보다 넓을 일이 없다: 터무니없는 폭으로 메모리를 잡지 않게 (검토 R6)
+    let width = width.min(10_000);
     let w = crate::wrap::str_width(s);
     format!("{s}{}", " ".repeat(width.saturating_sub(w)))
 }

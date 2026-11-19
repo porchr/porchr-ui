@@ -254,7 +254,6 @@ impl<B: Backend + Write> Backend for LinkBackend<B> {
 /// porchr-ui의 터미널
 pub type UiTerminal = ratatui::Terminal<LinkBackend<ratatui::backend::CrosstermBackend<io::Stdout>>>;
 
-/// `ratatui::init`과 같다 (패닉하면 터미널을 되돌리는 훅, raw 모드, 대체 화면) + 링크 백엔드
 /// 마지막 프레임의 터미널 커서 (숨겼으면 None). 떠 있는 Lua 창의 `relative = "cursor"`가 기준으로 쓴다 (플러그인 API 3, view.rs)
 static LAST_CURSOR: std::sync::Mutex<Option<Position>> = std::sync::Mutex::new(None);
 
@@ -266,6 +265,7 @@ pub fn last_cursor() -> Option<Position> {
     *LAST_CURSOR.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// `ratatui::init`과 같다 (패닉하면 터미널을 되돌리는 훅, raw 모드, 대체 화면) + 링크 백엔드
 pub fn init(enabled: bool, frame: Shared) -> io::Result<UiTerminal> {
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

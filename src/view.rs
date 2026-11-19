@@ -253,13 +253,26 @@ pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
         let mut q = BuiltinWins::new(s);
         crate::layout::resolve(&root, screen, &mut AllFocused(&mut q), crate::layout::Mode::Draw)
     };
+    // relative = "cursor"인 떠 있는 창은 처음 놓을 때의 터미널 커서를 기준으로 정해 둔다 (검토 R3: 그 창이 커서를 가지면 프레임마다 걸어갔다)
+    {
+        let cur = crate::hyperlink::last_cursor().map(|c| (c.x, c.y));
+        let mut p = s.panels.borrow_mut();
+        let names: Vec<crate::wins::WinName> = p.wins().iter().filter(|w| w.cursor_anchor.is_none() && w.cfg.float.as_ref().is_some_and(|f| f.relative == crate::panel::Relative::Cursor)).map(|w| w.name).collect();
+        for n in names {
+            if let Some(w) = p.win_mut(n) {
+                w.cursor_anchor = Some(cur.unwrap_or((screen.x, screen.y)));
+            }
+        }
+    }
     let mut rects: Vec<(crate::wins::WinName, Rect)> = placed.iter().filter(|p| !p.name.is_builtin()).map(|p| (p.name, p.rect)).collect();
     rects.extend(lua_floats(s, screen, &placed));
     let mut p = s.panels.borrow_mut();
     let names: Vec<crate::wins::WinName> = p.wins().iter().map(|w| w.name).collect();
     for n in names {
         let Some(w) = p.win_mut(n) else { continue };
-        let (wd, ht) = match rects.iter().find(|(x, _)| *x == n) {
+        let found = rects.iter().find(|(x, _)| *x == n);
+        w.placed = Some(found.is_some());
+        let (wd, ht) = match found {
             Some((_, r)) => {
                 let (list, _) = panel_inner(&w.cfg, w.prompt.as_ref(), *r);
                 (list.width as usize, list.height as usize)
@@ -381,9 +394,17 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     }
     // 플러그인의 떠 있는 Lua 창: zindex가 큰 것이 위, 같으면 늦게 연 것이 위 (옮기는 동안의 내장 떠 있는 창은 그보다 위, 2-5)
     let floats: Vec<(crate::wins::WinName, Rect)> = lua_floats(s, full, &placed);
+    let any_float = !floats.is_empty();
     for (w, r) in floats {
         clear_rect(f, full, r);
         draw_lua_win(f, r, s, w, true);
+    }
+    // 답 창에 포커스가 있으면 플러그인의 떠 있는 창이 가리지 않게 다시 위에 그린다 (검토 R1, PHILOSOPHY 8)
+    if let (true, true, Some(r)) = (any_float, s.focus == W::PERMISSION, docked(W::PERMISSION)) {
+        if let Some(v) = ask_view(s, (r.width as usize).saturating_sub(4)) {
+            f.render_widget(Clear, r);
+            draw_ask(f, r, s, v);
+        }
     }
     let above_footer = Rect { height: full.height.saturating_sub(footer.map(|r| r.height).unwrap_or(0)), ..full };
     draw_which_key(f, above_footer, s);
@@ -413,8 +434,13 @@ fn hl_named(name: &str, winhl: &[(String, String)]) -> Style {
     Hl::from_name(mapped).map(hl).unwrap_or_default()
 }
 
+/// 플러그인이 준 글의 제어 문자는 그리지 않는다 (탭은 빈칸): 모델이 쓴 제목·파일 이름의 escape가 터미널로 나가지 않게 (검토 R11)
+fn clean(s: &str) -> String {
+    s.chars().filter_map(|c| if c == '\t' { Some(' ') } else if c.is_control() { None } else { Some(c) }).collect()
+}
+
 fn chunk_spans(chunks: &[crate::panel::Chunk], winhl: &[(String, String)], base: Style) -> Vec<Span<'static>> {
-    chunks.iter().map(|c| Span::styled(c.text.clone(), base.patch(c.hl.as_deref().map(|h| hl_named(h, winhl)).unwrap_or_default()).patch(c.style))).collect()
+    chunks.iter().map(|c| Span::styled(clean(&c.text), base.patch(c.hl.as_deref().map(|h| hl_named(h, winhl)).unwrap_or_default()).patch(c.style))).collect()
 }
 
 /// 조각 줄을 폭으로 감는다 (글자 모음 단위, 꾸밈은 조각마다 그대로)
@@ -448,8 +474,8 @@ fn wrap_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'static>>
 pub(crate) fn panel_inner(cfg: &crate::panel::WinCfg, prompt: Option<&crate::panel::Prompt>, rect: Rect) -> (Rect, Option<Rect>) {
     let b = cfg.border_cells();
     let inner = Rect {
-        x: rect.x + (b + cfg.padding[3]).min(rect.width),
-        y: rect.y + (b + cfg.padding[0]).min(rect.height),
+        x: rect.x + b.saturating_add(cfg.padding[3]).min(rect.width),
+        y: rect.y + b.saturating_add(cfg.padding[0]).min(rect.height),
         width: rect.width.saturating_sub(cfg.frame_h()),
         height: rect.height.saturating_sub(cfg.frame_v()),
     };
@@ -487,7 +513,7 @@ pub(crate) fn float_rect(x: &crate::panel::PWin, lines: usize, screen: Rect, cur
     }
     let base = match fl.relative {
         Relative::Screen => screen,
-        Relative::Cursor => cursor.map(|c| Rect::new(c.x, c.y, 1, 1)).unwrap_or(screen),
+        Relative::Cursor => x.cursor_anchor.map(|(cx, cy)| Rect::new(cx, cy, 1, 1)).or(cursor.map(|c| Rect::new(c.x, c.y, 1, 1))).unwrap_or(screen),
         Relative::Win(n) => win_rect(n).unwrap_or(screen),
     };
     let pct = if matches!(fl.relative, Relative::Win(_)) { base } else { screen };
@@ -500,16 +526,17 @@ pub(crate) fn float_rect(x: &crate::panel::PWin, lines: usize, screen: Rect, cur
     let rows = (lines + prompt_rows).min(fl.max_height.map(usize::from).unwrap_or(usize::MAX)).min(u16::MAX as usize) as u16;
     let w = size(fl.width, pct.width, pct.width / 2).clamp(1, screen.width);
     let h = size(fl.height, pct.height, rows.saturating_add(x.cfg.frame_v())).clamp(1, screen.height);
-    let (ax, ay) = (base.x as i32 + fl.col, base.y as i32 + fl.row);
+    let (col, row) = (fl.col as i64, fl.row as i64);
+    let (ax, ay) = (base.x as i64 + col, base.y as i64 + row);
     let (x0, y0) = match fl.anchor {
         Anchor::NW => (ax, ay),
-        Anchor::NE => (ax - w as i32, ay),
-        Anchor::SW => (ax, ay - h as i32),
-        Anchor::SE => (ax - w as i32, ay - h as i32),
-        Anchor::Center => (base.x as i32 + (base.width as i32 - w as i32) / 2 + fl.col, base.y as i32 + (base.height as i32 - h as i32) / 2 + fl.row),
+        Anchor::NE => (ax - w as i64, ay),
+        Anchor::SW => (ax, ay - h as i64),
+        Anchor::SE => (ax - w as i64, ay - h as i64),
+        Anchor::Center => (base.x as i64 + (base.width as i64 - w as i64) / 2 + col, base.y as i64 + (base.height as i64 - h as i64) / 2 + row),
     };
-    let x0 = x0.clamp(screen.x as i32, (screen.x + screen.width - w) as i32) as u16;
-    let y0 = y0.clamp(screen.y as i32, (screen.y + screen.height - h) as i32) as u16;
+    let x0 = x0.clamp(screen.x as i64, (screen.x + screen.width - w) as i64) as u16;
+    let y0 = y0.clamp(screen.y as i64, (screen.y + screen.height - h) as i64) as u16;
     Some(Rect::new(x0, y0, w, h))
 }
 
@@ -638,7 +665,7 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
         let mut plines: Vec<Line> = vec![];
         for (k, l) in shown_text.split('\n').enumerate() {
             let mut spans = if k == 0 { std::mem::take(&mut prefix) } else { vec![Span::raw(" ".repeat(pw))] };
-            spans.push(Span::raw(l.to_string()));
+            spans.push(Span::raw(clean(l)));
             plines.push(Line::from(spans));
         }
         f.render_widget(Paragraph::new(plines), pr);
@@ -646,7 +673,7 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
         cursor_at = Some(Position::new((pr.x as usize + pw + cx).min((pr.x + pr.width).saturating_sub(1) as usize) as u16, pr.y + crow));
     }
     if let Some((r, c)) = term_cursor {
-        cursor_at = Some(Position::new((list.x + c).min((list.x + list.width).saturating_sub(1)), (list.y + r).min((list.y + list.height).saturating_sub(1))));
+        cursor_at = Some(Position::new(list.x.saturating_add(c).min((list.x + list.width).saturating_sub(1)), list.y.saturating_add(r).min((list.y + list.height).saturating_sub(1))));
     }
     if focused {
         if let Some(c) = cursor_at {
@@ -4026,6 +4053,37 @@ mod tests {
         let out = screen(&mut s, 60, 20);
         let mid = out.lines().nth(top + 2).unwrap();
         assert!(mid.contains("│위"), "zindex가 큰 창이 위: {mid}");
+    }
+
+    /// 검토 R6·R11: 터무니없는 padding·터미널 커서 자리에도 패닉 없이, 줄의 제어 문자는 그리지 않는다
+    #[test]
+    fn lua_window_odd_values_and_control_chars() {
+        use crate::panel::{Anchor, Border, Dim, Float, Relative, WinCfg};
+        let mut s = UiState::new("9da9b80e-0000".into(), CWD.into(), None);
+        let fl = Float { relative: Relative::Screen, row: i32::MAX, col: i32::MIN, width: Dim::Cells(20), height: Dim::Cells(5), max_height: None, anchor: Anchor::SE, zindex: 50 };
+        lua_win(&s, "odd", &["가\u{1b}[2J나\t다"], WinCfg { float: Some(fl), border: Border::Single, padding: [u16::MAX, u16::MAX, 0, 0], ..Default::default() }, None);
+        let n = WinName::intern("odd");
+        s.panels.borrow_mut().win_mut(n).unwrap().term_cursor = Some((u16::MAX, u16::MAX));
+        s.set_focus(n);
+        let _ = screen(&mut s, 40, 12);
+        s.panels.borrow_mut().win_mut(n).unwrap().cfg.padding = [0; 4];
+        let out = screen(&mut s, 40, 12);
+        assert!(out.contains("가[2J나 다") && !out.contains('\u{1b}'), "ESC는 빼고 탭은 빈칸:\n{out}");
+    }
+
+    /// 검토 R3: `relative = "cursor"`는 처음 놓을 때 정해 둔 기준 자리를 쓴다 (지난 프레임의 터미널 커서를 프레임마다 따라가지 않는다)
+    #[test]
+    fn cursor_relative_float_keeps_its_anchor() {
+        use crate::panel::{Anchor, Dim, Float, Relative, WinCfg};
+        let s = UiState::new("9da9b80e-0000".into(), CWD.into(), None);
+        let fl = Float { relative: Relative::Cursor, row: 1, col: 0, width: Dim::Cells(10), height: Dim::Cells(3), max_height: None, anchor: Anchor::NW, zindex: 50 };
+        lua_win(&s, "menu", &["a"], WinCfg { float: Some(fl), ..Default::default() }, None);
+        let n = WinName::intern("menu");
+        let screen = Rect::new(0, 0, 80, 24);
+        let at = |cur: Position| float_rect(s.panels.borrow().win(n).unwrap(), 1, screen, Some(cur), &|_| None).unwrap();
+        assert_eq!(at(Position::new(5, 5)), Rect::new(5, 6, 10, 3), "기준 자리를 아직 정하지 않았으면 지금 커서");
+        s.panels.borrow_mut().win_mut(n).unwrap().cursor_anchor = Some((5, 5));
+        assert_eq!(at(Position::new(9, 7)), Rect::new(5, 6, 10, 3), "정해 둔 자리 (커서가 창 안으로 옮겨도 걷지 않는다)");
     }
 
     /// 엔진 커서·커서 줄·감기 (cursor = "engine", wrap): 커서 줄이 보이게 맨 위 줄을 옮긴다 (scrolloff)

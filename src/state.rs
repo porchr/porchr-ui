@@ -772,8 +772,10 @@ impl UiState {
             return false;
         }
         let has_pending = !self.transcript.pending.is_empty();
-        // 권한 요청·질문이 새로 오면, 입력창이 비어 있을 때만 답 창으로 옮긴다. 쓰던 글이 끊기지 않게
-        if !had_pending && has_pending && self.input.is_empty() && self.focus != WinName::PERMISSION {
+        // 권한 요청·질문이 새로 오면, 입력창이 비어 있을 때만 답 창으로 옮긴다. 쓰던 글이 끊기지 않게.
+        // 플러그인의 고르기 창(modal·글 받는 줄)에 있을 때도 옮기지 않는다: 거르려고 치던 숫자가 답이 되지 않게 (검토 R1, 에이전트 줄이 답 대기를 보인다)
+        let typing_in_panel = self.panels.borrow().win(self.focus).is_some_and(|w| w.cfg.modal || w.prompt.is_some());
+        if !had_pending && has_pending && self.input.is_empty() && self.focus != WinName::PERMISSION && !typing_in_panel {
             self.prev_focus = self.focus;
             self.focus = WinName::PERMISSION;
         }
@@ -848,6 +850,10 @@ impl UiState {
         if self.focus == WinName::BOARD && st.board_pane.open {
             st.board_return = st.focus;
             st.focus = WinName::BOARD;
+        }
+        // 플러그인의 Lua 창에 있었으면 그 창에 남는다 (저장소는 세션을 바꿔도 같다, 검토 R4)
+        if !self.focus.is_builtin() && st.panels.borrow().focus_ok(self.focus) {
+            st.focus = self.focus;
         }
         st.prev_session = Some(self.session_id.clone()).filter(|old| *old != info.session_id).or_else(|| self.prev_session.take());
         // 찾기는 vim처럼 하나 (마지막으로 찾은 것, 지난 찾기, 칠하기). 마크는 세션마다
@@ -2287,6 +2293,16 @@ mod tests {
         let info = crate::sessions::tests::info("t", porchr_proto::SessionState::Idle, 1, 1);
         let next = s.for_session(&info);
         assert!(std::rc::Rc::ptr_eq(&next.panels, &s.panels), "세션을 바꿔도 같은 저장소");
+        // 검토 R4: Lua 창에 있었으면 세션을 바꿔도 그 창에 남는다
+        {
+            let mut p = s.panels.borrow_mut();
+            let b = p.buf_create();
+            p.win_open("keep", b, crate::panel::WinCfg::default(), None).unwrap();
+        }
+        let keep = WinName::intern("keep");
+        s.set_focus(keep);
+        let next = s.for_session(&info);
+        assert_eq!(next.focus, keep, "R4");
     }
 
     /// 세션을 바꾸면 대화 창·입력창의 맨 위 줄은 새 세션 것으로 (검토 R4: 창 저장소는 넘기지만 맨 위 줄은 앞 세션 글의 자리다)

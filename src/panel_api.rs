@@ -89,7 +89,7 @@ fn win_ref(p: &Panels, v: &LuaValue) -> mlua::Result<WinName> {
     let found = match v {
         LuaValue::Integer(id) => p.win_by_id(*id as u32).map(|w| w.name),
         LuaValue::Number(id) => p.win_by_id(*id as u32).map(|w| w.name),
-        LuaValue::String(s) => Some(WinName::intern(&s.to_string_lossy())).filter(|n| p.win(*n).is_some()),
+        LuaValue::String(s) => WinName::lookup(&s.to_string_lossy()).filter(|n| p.win(*n).is_some()),
         _ => None,
     };
     found.ok_or_else(|| rt(t!("panel.no_win", win = format!("{v:?}"))))
@@ -222,7 +222,7 @@ fn apply_cfg(lua: &Lua, cfg: &mut WinCfg, t: &Table) -> mlua::Result<Option<Opti
         LuaValue::Nil => {}
         LuaValue::Integer(n) => cfg.padding = [n.clamp(0, 99) as u16; 4],
         LuaValue::Table(p) => {
-            let v: Vec<u16> = p.sequence_values::<u16>().collect::<mlua::Result<_>>()?;
+            let v: Vec<u16> = p.sequence_values::<i64>().map(|x| x.map(|x| x.clamp(0, 99) as u16)).collect::<mlua::Result<_>>()?;
             cfg.padding = match v.as_slice() {
                 [a] => [*a; 4],
                 [v, h] => [*v, *h, *v, *h],
@@ -419,6 +419,9 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
                 let mut pb = p.borrow_mut();
                 let x = pb.win_mut(n).ok_or_else(|| rt(t!("panel.no_win", win = n.name())))?;
                 let lost_focus = x.cfg.focusable && !cfg.focusable;
+                if x.cfg.float != cfg.float {
+                    x.cursor_anchor = None;
+                }
                 x.cfg = cfg;
                 if let Some(pr) = prompt {
                     x.prompt = pr;
@@ -445,7 +448,7 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
     }
     {
         let p = panels.clone();
-        win.set("get", lua.create_function(move |_, name: String| Ok(p.borrow().win(WinName::intern(&name)).map(|w| w.id)))?)?;
+        win.set("get", lua.create_function(move |_, name: String| Ok(WinName::lookup(&name).and_then(|n| p.borrow().win(n).map(|w| w.id))))?)?;
     }
     {
         let p = panels.clone();

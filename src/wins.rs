@@ -39,14 +39,11 @@ impl WinName {
     }
 
     /// 아무 창 이름 → 창 (플러그인의 Lua 창, 창 전용 키맵의 `win`). 내장 창 이름이면 그 창이고, 처음 보는 이름은 한 번만 남겨 둔다
-    /// (창 이름은 플러그인이 정하는 몇 개뿐이다)
+    /// (창 이름은 플러그인이 정하는 몇 개뿐이다). 찾기만 할 때는 [`WinName::lookup`]
     pub fn intern(name: &str) -> WinName {
-        use std::collections::HashSet;
-        use std::sync::{Mutex, OnceLock};
         if let Some(b) = BUILTIN.iter().find(|b| b.name.0 == name) {
             return b.name;
         }
-        static NAMES: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
         let mut set = NAMES.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
         if let Some(n) = set.get(name) {
             return WinName(n);
@@ -54,6 +51,15 @@ impl WinName {
         let leaked: &'static str = Box::leak(name.to_string().into_boxed_str());
         set.insert(leaked);
         WinName(leaked)
+    }
+
+    /// 이미 있는 창 이름이면 그 창 (찾기만 하고 남기지 않는다: 아무 글로 찾아도 새지 않게, 검토 R12)
+    pub fn lookup(name: &str) -> Option<WinName> {
+        if let Some(b) = BUILTIN.iter().find(|b| b.name.0 == name) {
+            return Some(b.name);
+        }
+        let set = NAMES.get()?.lock().unwrap_or_else(|e| e.into_inner());
+        set.get(name).map(|n| WinName(n))
     }
 
     /// 엔진·내장 부품 창인가 (아니면 플러그인의 Lua 창 이름)
@@ -83,6 +89,9 @@ impl WinName {
         self.tab().is_some()
     }
 }
+
+/// 처음 본 창 이름 (한 번만 남긴다, [`WinName::intern`])
+static NAMES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<&'static str>>> = std::sync::OnceLock::new();
 
 /// 내장 창: 이름과 Tab 차례 (포커스를 받는 창만 차례가 있다)
 pub struct Builtin {
@@ -227,5 +236,8 @@ mod tests {
         assert!(std::ptr::eq(a.name(), b.name()), "같은 이름은 한 번만 남긴다");
         assert!(!a.is_builtin() && !a.focusable() && a.tab().is_none());
         assert_eq!(a.name(), "panel");
+        assert_eq!(WinName::lookup("panel"), Some(a));
+        assert_eq!(WinName::lookup("never-opened-window"), None, "찾기만 하면 남기지 않는다");
+        assert_eq!(WinName::lookup("never-opened-window"), None);
     }
 }
