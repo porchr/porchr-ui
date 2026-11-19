@@ -110,7 +110,9 @@ fn errors_drop_the_hook_and_nil_removes_the_kind() {
     push(&mut st, EventBody::TurnEnded(TurnEnded::new("end_turn", false)));
     h.lua.load(r#"porchr.transcript.decorate("turn_end", function(ctx) error("일부러 낸 오류") end)"#).exec().unwrap();
     let out = screen(&mut h, &mut st);
-    assert!(out.contains("== END end_turn"), "오류 난 고리를 빼면 앞에 놓은 시험 플러그인 고리가 다시 이긴다: {out}");
+    // 턴 끝 줄 둘(녹화의 것과 넣은 것) 모두: 오류가 난 그 블록도 앞 고리로 (오류 결과를 담아 두지 않는다)
+    assert_eq!(out.matches("== END end_turn").count(), 2, "오류 난 고리를 빼면 앞에 놓은 시험 플러그인 고리가 다시 이긴다: {out}");
+    assert!(!out.contains("턴 끝 ("), "{out}");
     let errs: Vec<&str> = st.history.iter().map(|n| n.msg.as_str()).filter(|m| m.contains("transcript.decorate turn_end")).collect();
     assert_eq!(errs.len(), 1, "한 번 알린다: {:?}", st.history.iter().map(|n| &n.msg).collect::<Vec<_>>());
     assert!(errs[0].contains("일부러 낸 오류"), "{}", errs[0]);

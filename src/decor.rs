@@ -126,7 +126,8 @@ impl Decor {
         if let Some(o) = self.cache.borrow().get(&key) {
             return o.clone();
         }
-        let out = self.call(kind, ctx);
+        // 오류 난 고리는 빠졌다: 그 앞에 놓은 고리(없으면 엔진 기본)로 다시 (오류 결과를 담아 두면 앞 고리가 다시 이기지 못한다)
+        let Some(out) = self.call(kind, ctx) else { return self.get(kind, ctx) };
         let mut cache = self.cache.borrow_mut();
         if cache.len() >= CACHE_MAX {
             cache.clear();
@@ -135,9 +136,10 @@ impl Decor {
         out
     }
 
-    fn call(&self, kind: Kind, ctx: &serde_json::Value) -> Out {
-        let Some(lua) = self.lua.borrow().clone() else { return Out::Default };
-        let Some(func) = self.hooks.borrow()[kind.index()].last().map(|h| h.func.clone()) else { return Out::Default };
+    /// 맨 뒤 고리를 부른다. 오류면 그 고리를 빼고 None
+    fn call(&self, kind: Kind, ctx: &serde_json::Value) -> Option<Out> {
+        let Some(lua) = self.lua.borrow().clone() else { return Some(Out::Default) };
+        let Some(func) = self.hooks.borrow()[kind.index()].last().map(|h| h.func.clone()) else { return Some(Out::Default) };
         self.calls.set(self.calls.get() + 1);
         let res = (|| -> mlua::Result<Out> {
             let f: Function = lua.registry_value(&func)?;
@@ -147,13 +149,13 @@ impl Decor {
             parse(&lua, kind, v)
         })();
         match res {
-            Ok(o) => o,
+            Ok(o) => Some(o),
             Err(e) => {
                 // 그 고리를 빼고 엔진 기본으로 (그린 뒤 알린다). 앞에 놓은 고리가 있으면 그것이 다시 이긴다
                 self.hooks.borrow_mut()[kind.index()].retain(|h| !Rc::ptr_eq(&h.func, &func));
                 self.cache.borrow_mut().retain(|(k, _), _| *k != kind);
                 self.errors.borrow_mut().push(t!("plugin.error_decorate", kind = kind.name(), error = e.to_string().lines().next().unwrap_or_default()).into_owned());
-                Out::Default
+                None
             }
         }
     }
