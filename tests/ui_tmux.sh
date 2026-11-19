@@ -2881,7 +2881,7 @@ ask_colored "Claude의 질문" && fail "최소판 질문 창은 색이 없다"
 settle; keys 3; wait_for "직접 쓴 답" || fail "최소판 질문: 3으로 직접 쓰기"
 text "초록"; keys Enter
 wait_for "→ 답함 (porchr-ui)" || fail "최소판 질문: 직접 쓴 답을 보낸다"
-grep -q '"answers":{"좋아하는 색은 무엇인가요?":"초록"}' "$TMP/state/sessions/$SAQ/raw.jsonl" || fail "직접 쓴 답이 claude에 간다"
+grep -q '"answers":{"좋아하는 색은 무엇인가요?":"초록"}' "$PORCHR_STATE_DIR/sessions/$SAQ/raw.jsonl" || fail "직접 쓴 답이 claude에 간다"
 keys C-q; wait_for "\[ui 끝남\]"
 # 권한 요청 벨은 porchr-code notify: ask 플러그인을 꺼도 울리고, notify를 끄면 울리지 않는다
 "$BIN" stop > /dev/null
