@@ -683,7 +683,7 @@ impl Status {
         }
     }
 
-    /// 아직 연결 중인 MCP 서버 수. 첫 턴에는 연결 전일 수 있다 (post-p0-review 8-1)
+    /// 아직 연결 중인 MCP 서버 수. 첫 턴에는 연결 전일 수 있다
     pub fn mcp_pending(&self) -> usize {
         self.mcp_servers.iter().flatten().filter(|s| s.status == "pending").count()
     }

@@ -1,4 +1,4 @@
-//! 플러그인 찾기 (ADR-0011, ADR-0039, p1-plan 2장).
+//! 플러그인 찾기 (ADR-0011, ADR-0039).
 //!
 //! - 설치 위치 (앞이 먼저, [`plugin_dirs`]): `Paths::plugins_dir()/<이름>/` (기본 `~/.local/share/porchr/plugins`,
 //!   `PORCHR_DATA_DIR`로 바꾼다. 설치 스크립트가 여기에 깐다. ADR-0008: 실행 중 파일은 `~/.config` 밖), 그다음 실행 파일 옆

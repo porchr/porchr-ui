@@ -6522,7 +6522,7 @@ error('x')
         let mut h = nvim();
         let mut st = compl_state();
         h.start(&mut st);
-        // 글 가운데의 /는 스킬만 (claude는 맨 앞의 /만 명령으로 돌리고, 글 가운데 /스킬은 모델이 쓴다. 실제 claude로 확인, ui-overhaul 17장)
+        // 글 가운데의 /는 스킬만 (claude는 맨 앞의 /만 명령으로 돌리고, 글 가운데 /스킬은 모델이 쓴다. 실제 claude로 확인)
         press(&mut h, &mut st, "ixx /co");
         assert!(st.completion.is_none(), "co로 시작하는 스킬이 없다 (compact·context는 맨 앞에서만)");
         press(&mut h, &mut st, "<BS><BS>t");

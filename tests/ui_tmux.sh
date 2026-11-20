@@ -3,7 +3,7 @@
 # 사용자의 tmux 서버·설정은 건드리지 않는다: 따로 소켓(-L)을 쓰고 설정 파일은 읽지 않는다(-f /dev/null).
 # 코어는 옆 저장소(../porchr)의 바이너리를, 기본 플러그인은 옆 저장소(../porchr-nvim)를, 화면 묶음은 옆 저장소(../porchr-code)를 시험용 데이터 폴더에 깔아서 쓴다.
 # 확인: S1·S2(UI로), S3(답 창: ↑↓·숫자·Enter, 거절 이유, 글자+Enter 막기), 질문(AskUserQuestion), 계획 승인(ExitPlanMode),
-#       사용자 tmux와 비슷한 설정의 tmux에서 답 창 키(↑↓·Ctrl+N/P·숫자·Enter·Esc, p1-plan 6장. 로드맵 T-3: 한글 상태 Ctrl+ㅜ·ㅔ·ㅊ·ㅂ, Shift+Enter 줄바꿈), S4(Ctrl+X), S5(UI를 껐다 켜도 기록과 에이전트가 남음), Ctrl+C는 입력만 지움, 블록 이동, 새 세션,
+#       사용자 tmux와 비슷한 설정의 tmux에서 답 창 키(↑↓·Ctrl+N/P·숫자·Enter·Esc. 로드맵 T-3: 한글 상태 Ctrl+ㅜ·ㅔ·ㅊ·ㅂ, Shift+Enter 줄바꿈), S4(Ctrl+X), S5(UI를 껐다 켜도 기록과 에이전트가 남음), Ctrl+C는 입력만 지움, 블록 이동, 새 세션,
 #       코어가 다시 뜨면 저절로 다시 붙기, Ctrl+R, 턴 도중 코어가 죽었을 때, S8(porchr-nvim), S9(한글 자모),
 #       플러그인 찾기(설치된 기본 플러그인, --no-plugins, [ui] plugins, API 버전이 다른 플러그인, --plugin),
 #       창 이동(is_vim 흉내), 입력창 숨기기, 세션 트리(묶음 C: 트리 키, 지우기 확인 창, 다른 곳에서 지운 세션, 좁은 화면. 로드맵 T-1: 띄운 폴더 아래 ↔ H, h l za, Ctrl+d·Ctrl+u.
@@ -405,7 +405,7 @@ sleep 0.3
 has "┌ 세션 [0-9]*개" && fail "떠 있는 트리는 세션을 열면(나가면) 닫힌다"
 "${TM[@]}" resize-window -t ui -x 100 -y 36 >/dev/null 2>&1
 pass "세션 트리 (내장 키맵): Ctrl+T, ↑ Enter로 바꾸기, 좁으면 떠 있는 창"
-# 벨: UI 창이 뒤에 있을 때 그 세션에 권한 요청이 오면 tmux 창에 벨 표시가 붙는다 (p1-plan 6장 단계 3)
+# 벨: UI 창이 뒤에 있을 때 그 세션에 권한 요청이 오면 tmux 창에 벨 표시가 붙는다 (P1 단계 3)
 "${TM[@]}" new-window -d -t ui:1 "sleep 60"
 "${TM[@]}" select-window -t ui:1
 "$BIN" prompt "$SA" "이번엔 target.txt 내용을 denied로" --wait > /dev/null &
@@ -418,7 +418,7 @@ wait "$PA" || fail "A의 턴이 끝나야 한다"
 pass "벨: 뒤에 있는 UI 창에 새 권한 요청이 오면 tmux 창 목록에 벨 표시 (기본 [ui] notify = bell)"
 keys C-q; wait_for "\[ui 끝남\]"
 
-# --- 사용자 tmux와 비슷한 설정에서 답 창 키 (p1-plan 6장 바깥 키) ---
+# --- 사용자 tmux와 비슷한 설정에서 답 창 키 ---
 # 사용자 설정 파일은 읽지 않는다. 키에 닿는 옵션만 같게 둔 설정으로 따로 서버를 띄운다
 cat > "$TMP/tmux-ext.conf" <<'CONF'
 set -g default-terminal "xterm-256color"

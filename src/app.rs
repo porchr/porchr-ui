@@ -402,7 +402,7 @@ impl App {
         }
     }
 
-    /// 키 하나. 답 창이 포커스를 가졌으면 답 창이 먼저 (플러그인 키맵보다 먼저, p0-prototype 9장).
+    /// 키 하나. 답 창이 포커스를 가졌으면 답 창이 먼저 (플러그인 키맵보다 먼저).
     /// 그다음 플러그인이 있으면 플러그인 키맵, 없으면 내장 키맵
     pub fn handle_key(&mut self, key: &ratatui::crossterm::event::KeyEvent) -> Vec<Effect> {
         // 한글 입력 상태의 Ctrl+ㅜ는 Ctrl+n이다 (termkeys.rs, 로드맵 T-3). 모든 키 처리 앞에서 바꾼다

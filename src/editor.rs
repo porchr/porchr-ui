@@ -1,4 +1,4 @@
-//! `$EDITOR` 탈출구 (묶음 D-3, `ui-overhaul.md` 5장 R7·15장): 입력창 글을 바깥 에디터로 편집한다 (Claude Code의 Ctrl+G).
+//! `$EDITOR` 탈출구 (묶음 D-3): 입력창 글을 바깥 에디터로 편집한다 (Claude Code의 Ctrl+G).
 //! 화면을 에디터에게 넘겨주고(main.rs), 끝나면 고친 글로 입력창을 바꾼다. 보내지는 않는다.
 //!
 //! - 에디터: `$VISUAL` → `$EDITOR` → `nvim`(있으면) → `vi`. 값에 인자가 있어도 된다 (`code -w`): `sh -c`로 띄운다
