@@ -91,7 +91,7 @@ porchr ui [SESSION] [OPTIONS]
 | 맥락 보드 | ↑ ↓ / Home End / PgUp PgDn | 이동 / 처음·끝 / 반 화면 |
 | | Enter / Del / Esc | 원래 메시지로 / 지우기 / 입력창으로 |
 
-답 창, 세션 찾기 창, 폴더 고르기 창, 이어받기 창, 처음 실행 창, 이름 바꾸기 창, 확인 창, 목록 창(화면 묶음 porchr-code의 `pickers`가 그리는 창)은 자기 키를 먼저 받는다 (각 절). 트리의 여러 개 고르기와 보드 더하기·고치기는 플러그인 키맵으로 한다 (보드 더하기·고치기 창은 porchr-code board 플러그인의 창).
+답 창, 폴더 고르기 창, 이어받기 창, 처음 실행 창, 확인 창, 목록 창·세션 고르기·세션 찾기·이름 바꾸기 창(화면 묶음 porchr-code의 `pickers`가 그리는 창)은 자기 키를 먼저 받는다 (각 절). 트리의 여러 개 고르기와 보드 더하기·고치기는 플러그인 키맵으로 한다 (보드 더하기·고치기 창은 porchr-code board 플러그인의 창).
 
 ## 기능
 
@@ -136,9 +136,9 @@ porchr ui [SESSION] [OPTIONS]
 
 ### 세션과 세션 트리
 
-- **세션 고르기 창** (`session.pick`, 내장 Ctrl+O): 답을 기다리는 세션 → 도는 세션 → 최근 순, 글을 치면 이름·폴더·id로 거른다. `session.next_waiting`(내장 Ctrl+G)은 답을 기다리는 세션으로 가고, 에이전트 줄에 `n other sessions waiting`이 보인다. `session.prev`·`session.next`(만든 순서, 끝에서 돈다), `session.other`(바로 전 세션). 코드: `src/sessions.rs`
+- **세션 고르기 창** (`session.pick`, 내장 Ctrl+O): 답을 기다리는 세션 → 도는 세션 → 최근 순, 글을 치면 이름·폴더·id로 거른다. `session.next_waiting`(내장 Ctrl+G)은 답을 기다리는 세션으로 가고, 에이전트 줄에 `n other sessions waiting`이 보인다. `session.prev`·`session.next`(만든 순서, 끝에서 돈다), `session.other`(바로 전 세션). 창은 화면 묶음 porchr-code의 `pickers`가 그린다 (없으면 그 키는 등록한 플러그인이 없다고 알린다). 코드: `src/sessions.rs`(세션 목록)
 - **세션 트리:** 화면 묶음 porchr-code의 `tree` 플러그인이 그린다 (줄·보기 범위·동작·키와 옵션 `tree_width`·`tree_open`·`tree_scope`는 porchr-code README). porchr-ui 내장 키맵은 Ctrl+T와 트리 안 키(↑ ↓ Home End ← → PgUp PgDn H M Enter Del)를 그 동작(`tree.*`)에 묶는다: 플러그인이 없으면 그 키는 알리기만 한다. 배치 함수는 트리 폭을 `require("porchr_code.tree").width(화면 폭)`으로 묻는다
-- **이름:** 세션 이름과 그 출처(`titleSource`: 에이전트 제목, 사용자)는 코어가 가진다. 에이전트 제목은 첫 질문을 보내면 claude가 짓는 세션 제목이다 (답이 없으면 그 턴 끝이나 다음 질문 때 다시, 제목 없음(`null`)이면 다음 질문의 글로 다시, 합쳐 3번까지. 코어 README의 `generate_session_title`). 제목이 없는 세션은 id를 보이고, 첫 질문은 이름이 되지 않는다. `session.rename`·`tree.rename`은 지금 이름이 든 한 줄 창을 열고, Enter로 바꾼다(RPC `session.rename`, claude에도 알린다). 비우고 Enter면 자동 이름으로 되돌린다. 사용자가 정한 이름이 늘 이긴다. `session.info`는 지금 세션의 이름과 출처, porchr 세션 id, 에이전트(claude) 세션 id, 폴더, main·sub, 세션의 출처(이어받은 Claude 세션·fork로 이어받은 Claude 세션·fork한 앞 세션·fork해 간 세션, 있으면 `<id> (<이름>)`), 흐름 단계, 만든 때, 상태, 모델·effort, 권한 모드, 로그인, 세션 폴더를 보인다. 거르기 줄이 없는 창이라 `j` `k` `gg` `G`로 움직이고 `q`·Esc로 닫는다 (글자는 거르지 않는다). `Enter` 그 줄의 값 복사, `y` 세션 id 복사, `r` 이름 바꾸기. `session.yank`는 지금 세션 id 복사. 코드: `src/session_edit.rs`
+- **이름:** 세션 이름과 그 출처(`titleSource`: 에이전트 제목, 사용자)는 코어가 가진다. 에이전트 제목은 첫 질문을 보내면 claude가 짓는 세션 제목이다 (답이 없으면 그 턴 끝이나 다음 질문 때 다시, 제목 없음(`null`)이면 다음 질문의 글로 다시, 합쳐 3번까지. 코어 README의 `generate_session_title`). 제목이 없는 세션은 id를 보이고, 첫 질문은 이름이 되지 않는다. `session.rename`·`tree.rename`은 지금 이름이 든 한 줄 창을 열고, Enter로 바꾼다(RPC `session.rename`, claude에도 알린다). 비우고 Enter면 자동 이름으로 되돌린다. 사용자가 정한 이름이 늘 이긴다. `session.info`는 지금 세션의 이름과 출처, porchr 세션 id, 에이전트(claude) 세션 id, 폴더, main·sub, 세션의 출처(이어받은 Claude 세션·fork로 이어받은 Claude 세션·fork한 앞 세션·fork해 간 세션, 있으면 `<id> (<이름>)`), 흐름 단계, 만든 때, 상태, 모델·effort, 권한 모드, 로그인, 세션 폴더를 보인다. 거르기 줄이 없는 창이라 `j` `k` `gg` `G`로 움직이고 `q`·Esc로 닫는다 (글자는 거르지 않는다). `Enter` 그 줄의 값 복사, `y` 세션 id 복사, `r` 이름 바꾸기. `session.yank`는 지금 세션 id 복사. 이름 바꾸기 창은 화면 묶음 porchr-code의 `pickers`가 그리고 이름은 엔진 동작 `session.title.set{id, title?}`로 바꾼다
 - **지우기:** 확인 창(`y`·Enter 예, `n`·Esc·`q` 아니오, 한글 ㅛ·ㅜ도) 뒤에 코어 `session.delete`가 에이전트를 멈추고 기록을 상태 폴더의 `trash/<id>/`로 옮긴다. sub가 딸린 main이면 갈래가 둘이다: `y`·Enter는 sub도 같이 지우고, `m`(ㅡ)은 main만 지우고 sub를 main으로 올린다 (창에 딸린 sub 수가 보인다). 도는 턴은 먼저 멈춘다. 보던 세션이 지워지면(다른 UI나 `porchr rm`이 지워도) 바로 전 세션 → 가장 최근 세션 → 같은 폴더의 새 세션으로 간다
 - **`/clear`:** Claude가 새 대화를 열고 코어가 같은 폴더의 새 세션으로 가른다 ([ADR-0033]). porchr-ui는 보던 세션에서 새 세션으로 옮겨 가고(쓰던 글도 같이) 알림으로 알린다. 앞 세션 끝과 새 세션 맨 위에 서로를 가리키는 줄이 있다 (`── /clear: 새 대화는 세션 5cc15978에서 이어진다 (Enter) ──`). 그 줄에서 Enter로 그 세션에 가고, 복사하면 그 세션 id. 트리에는 같은 폴더에 세션이 하나 더 생긴다. `session.other`로 돌아간다
 
@@ -146,11 +146,11 @@ porchr ui [SESSION] [OPTIONS]
 
 - 세션을 넘어 코어 색인(`search.query`)에서 찾는 가운데 창. 위에 입력 줄(`찾기 › `), 아래 결과 줄 `시각  세션 이름  종류  …앞뒤 글…` (최신 순, 찾은 말을 칠한다, 서브에이전트 안쪽은 `↳`). 좁으면 시각부터 뺀다. 앞뒤 글은 코어가 자른 요약이다 ([ADR-0023] 예외 3번)
 - 찾는 법은 코어와 같다: 글자 그대로(낱말 가운데도), 대소문자는 가리지 않는다, 띄어 쓴 말은 모두 든 것, `"…"`는 한 말. 치고 0.15초 멈추면 찾는다. 도는 턴의 글은 그 턴이 끝나야 찾힌다 (지금 세션은 `/`로)
-- 창 안 (porchr-ui가 받는다, 키맵을 보지 않는다): ↑↓·Ctrl+N/P 옮기기, Ctrl+D·Ctrl+U 목록 반 화면 (고르기·목록 창 모두 같다: 이 창, 세션 고르기, 폴더 고르기, 이어받기, 그리고 porchr-code `pickers`의 키맵·테마·지난 알림·보드 가져오기·흐름 보기·세션 정보·구독 사용량. 세션 정보·구독 사용량 창만 거르기 줄이 없고 `j` `k` `gg` `G`·`q`), Enter 가기, Esc 닫기, Ctrl+T 이 폴더 아래만 ↔ 모든 세션 (창 제목에 범위, 처음은 모든 세션), Ctrl+W 낱말 지우기, Ctrl+C 다 지우기. 닫아도·세션을 바꿔도 말·결과·커서가 남는다 (다시 열면 그대로, 다시 묻지 않는다)
+- 창은 화면 묶음 porchr-code의 `pickers`가 그린다 (창 안 키는 그 README). ↑↓·Ctrl+N/P 옮기기, Ctrl+D·Ctrl+U 목록 반 화면 (고르기·목록 창 모두 같다: 이 창, 세션 고르기, 폴더 고르기, 이어받기, 그리고 porchr-code `pickers`의 키맵·테마·지난 알림·보드 가져오기·흐름 보기·세션 정보·구독 사용량. 세션 정보·구독 사용량 창만 거르기 줄이 없고 `j` `k` `gg` `G`·`q`), Enter 가기, Esc 닫기, Ctrl+T 이 폴더 아래만 ↔ 모든 세션 (창 제목에 범위, 처음은 모든 세션), Ctrl+W 낱말 지우기, Ctrl+C 다 지우기. 닫아도 말·결과·커서가 남는다 (다시 열면 그대로, 다시 묻지 않는다. 보는 세션이 바뀌면 창은 닫히고 말은 남는다). porchr-ui는 찾기(`porchr.fetch("search")`)와 고른 결과로 가기(`search.go{hit}`)를 내놓는다
 - **Enter:** 그 세션으로 바꾸고(다르면 그 기록을 받은 뒤) 그 메시지 블록에서 찾은 말 위에 커서를 둔다. 펴야 보이면 펴고, 서브에이전트 안쪽이면 부모 Agent 블록을 전부 편다. 같은 말이 블록에 여럿이면 결과의 앞뒤 글이 맞는 곳. 찾은 말(결과 줄의 첫 칠한 곳)이 `/` 찾는 글이 되어 `n` `N`으로 이어 찾는다. 뛰기 전 자리는 마크 `'` (마크는 세션마다다. 다른 세션에서 왔으면 `session.other`로 돌아간다). 원래 메시지가 없는 보드 항목은 보드 창의 그 항목에 커서
 - **세션 id로:** 말이 세션 id의 앞 4글자 이상(또는 전체 id, 빈칸 없는 한 말, 대소문자 무시)이면 그 세션 줄(`시각  세션 이름  세션  id  폴더`, 시각은 마지막 활동)을 결과 맨 위에 둔다. `porchr ui <id 앞자리>`와 같은 규칙이고, 겹치면 모두(최근에 움직인 것이 위). Enter로 그 세션으로 (지금 세션이면 창만 닫는다). Ctrl+T 범위를 따른다. porchr-ui가 가진 세션 목록에서 맞추니 치는 대로 바로 보이고, 기록 찾기도 같이 한다 (id를 적은 메시지·보드가 아래에)
-- 동작: `search.sessions`(연다), `search.sessions_word`(대화 창·입력창의 커서 낱말, visual이면 고른 글로 연다. 빈칸이 든 고른 글은 `"…"`로 묶는다)
-- `porchr ui <id> --seq <n>`은 그 메시지 블록에서 연다. `porchr search`의 `id:seq`와 짝이다. 코드: `src/search_all.rs`(창·갈 곳 고르기), `src/jump.rs`(`goto_hit`)
+- 동작: `search.sessions`(연다, 화면 플러그인), `search.sessions_word`(대화 창·입력창의 커서 낱말, visual이면 고른 글로 연다. 빈칸이 든 고른 글은 `"…"`로 묶는다: porchr-ui가 말을 만들어 화면 플러그인의 `search.sessions{ text }`를 부른다)
+- `porchr ui <id> --seq <n>`은 그 메시지 블록에서 연다. `porchr search`의 `id:seq`와 짝이다. 코드: `src/search_api.rs`(화면 플러그인이 읽는 것), `src/search_all.rs`(갈 곳 고르기), `src/jump.rs`(`goto_hit`)
 
 ### 맥락 보드
 
@@ -244,7 +244,7 @@ porchr 밖(터미널)에서 만든 Claude Code 세션이나, 지운 porchr 세�
 
 ### 알림
 
-- **알림 창:** 화면 묶음 porchr-code의 `notify` 플러그인이 그린다: 대화 창 오른쪽 위 (보드가 붙어 있으면 그 왼쪽), 새것이 위에 셋까지, 수준마다 테두리 색(`Notify` 정보 · `NotifyWarn` 주의 · `NotifyError` 오류)과 주의·오류의 테두리 제목. 고르기·목록 창 위에 뜬다 (확인·이름 바꾸기·처음 실행 창 밑이고, 보이는 답 창과 겹치면 그동안 그리지 않는다: 그동안은 떠 있는 새 알림 하나를 porchr-ui가 맨 아래 줄 끝에). 정보·주의는 5초, 오류는 8초 떠 있다 (porchr-ui가 정한다)
+- **알림 창:** 화면 묶음 porchr-code의 `notify` 플러그인이 그린다: 대화 창 오른쪽 위 (보드가 붙어 있으면 그 왼쪽), 새것이 위에 셋까지, 수준마다 테두리 색(`Notify` 정보 · `NotifyWarn` 주의 · `NotifyError` 오류)과 주의·오류의 테두리 제목. 고르기·목록·이름 바꾸기 창 위에 뜬다 (확인·처음 실행 창 밑이고, 보이는 답 창과 겹치면 그동안 그리지 않는다: 그동안은 떠 있는 새 알림 하나를 porchr-ui가 맨 아래 줄 끝에). 정보·주의는 5초, 오류는 8초 떠 있다 (porchr-ui가 정한다)
 - 알림 창 플러그인이 맡지 않은 알림(화면 묶음이 없다, `notify`를 껐거나 고장 났다)은 porchr-ui가 새것 하나를 창 없이 보인다: 최소판 상태 줄이 있으면 그 끝에, 없으면 맨 아래 줄 오른쪽 끝에 (주의·오류는 `주의: …`처럼 수준과 굵게)
 - 화면에서 이미 보이는 일(세션을 바꿨다, 플러그인을 읽었다)은 띄우지 않고 지난 알림(`notify.history`, 수준 칸, 최근 200개)에만 남긴다. 플러그인은 `porchr.notify(msg, level)` (`"info"` 기본 · `"warn"` · `"error"` · `"debug"` 지난 알림에만)
 - **터미널 알림** (`[ui] notify`: `"bell"` 기본 · `"osc9"` · `"osc777"` · `"off"`): 화면 플러그인이 `porchr.desktop_notify`로 부른 알림을 porchr-ui가 내보내는 길. 벨은 tmux 창 목록에 표시가 붙고, `osc9`·`osc777`은 데스크톱 알림이다 (tmux 안이면 passthrough가 있어야 한다, "tmux에서")
