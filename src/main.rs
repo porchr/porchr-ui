@@ -48,6 +48,7 @@ mod plugin;
 mod search;
 mod screen;
 mod search_all;
+mod search_api;
 mod setup;
 mod session_edit;
 mod sessions;

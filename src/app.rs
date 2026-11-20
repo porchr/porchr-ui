@@ -765,6 +765,16 @@ impl App {
                                 .map_err(|e| format!("{e:#}"))
                                 .map(|r| crate::lists_api::board_fetched(&r.session_id, &r.board))
                         }
+                        // 세션 찾기 (로드맵 UP-6c, search_api.rs): 코어 색인. 묻지 못하면 창에 그대로 보일 까닭 글
+                        "search" => match crate::search_api::params(&args) {
+                            Ok(p) => self
+                                .client
+                                .call_as::<_, SearchResult>(method::SEARCH_QUERY, p)
+                                .await
+                                .map_err(|e| t!("app.search_failed", error = format!("{e:#}")).into_owned())
+                                .map(|r| crate::search_api::result_json(&r)),
+                            Err(e) => Err(e),
+                        },
                         other => Err(other.to_string()),
                     }
                 };

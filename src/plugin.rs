@@ -245,6 +245,12 @@
 //!   `agent`·`overage_status`·`overage_disabled_reason`·`using_overage`, `porchr.fetch("board", { session })` → `{ session_id, items, sections }`
 //! - **동작:** `board.copy{from, ids}`(그 항목을 바로 가져온다), `usage.refresh`(코어에 다시 묻는다), `flow.edit_report{flow_id, index}`(그 단계의
 //!   보고 파일을 `$EDITOR`로, 없으면 알린다)
+//!
+//! 로드맵 UP-6c에서 더한 것 (세션 고르기·세션 찾기·이름 바꾸기 창을 화면 묶음으로 옮기며, search_api.rs):
+//! - `porchr.fetch("search", { query, cwd? })` → `{ hits = { {session_id, seq, kind, ts, cwd, title, parent_tool_call_id, board_item_id, snippet,
+//!   matches = { {start, end} }}, … }, more, indexing }` (코어 색인, 묻지 못하면 ok = false와 창에 보일 까닭 글)
+//! - **동작:** `search.go{hit}`(그 결과로 간다: 다른 세션이면 바꾼 뒤), `session.title.set{id, title?}`(세션 이름, title이 없으면 자동 이름으로).
+//!   엔진 동작 `search.sessions_word`는 커서 낱말을 세션 찾기 말로 만들어 화면 플러그인의 `search.sessions{text}`를 부른다
 //! - **떠 있는 modal 창:** 포커스가 떠 있는 modal Lua 창(목록 창·글 받는 창)에 있으면 그 창을 연 창(그 앞에 있던 아직 있는 창: 입력창·대화 창·
 //!   트리·보드 …)을 엔진이 포커스 모양으로 그린다 (테두리·고른 블록 표, 터미널 커서·키는 진짜 포커스). `on_ui("focus")`의 `to_modal`(그런 창으로
 //!   갔다)·`from_modal`(그런 창에서 왔다, 그 창이 닫혔어도): 그 창을 연 창의 플러그인이 "나갔다"로 보지 않게 (떠 있는 트리·보드를 닫지 않는다)
@@ -616,6 +622,9 @@ const ARG_ACTIONS: &[(&str, &[&str])] = &[
     ("board.copy", &["from", "ids"]),
     // 흐름 보기 (로드맵 UP-6b2): 그 단계의 보고 파일을 $EDITOR로 (index는 단계 번호, 1부터)
     ("flow.edit_report", &["flow_id", "index"]),
+    // 세션 찾기·이름 바꾸기 창 (로드맵 UP-6c, search_api.rs): 찾은 결과로 가기, 세션 이름 (title이 없으면 자동 이름으로)
+    ("search.go", &["hit"]),
+    ("session.title.set", &["id"]),
 ];
 
 /// 보드 데이터 동작 (로드맵 UP-4, `board.item.*`·`board.section.*`·`board.copy`). 꼭 있어야 하는 칸은 `missing_arg`가 봤다.
@@ -679,6 +688,8 @@ fn missing_arg(name: &str, args: &serde_json::Value) -> Option<String> {
         ("ids", Some(V::Array(v))) => !v.iter().all(|x| x.is_string()),
         ("ids", _) => true,
         ("index", Some(v)) => v.as_u64().is_none(),
+        // 세션 찾기 결과 표 (fetch("search")가 준 모양: 부를 때 칸마다 본다, search_api.rs)
+        ("hit", Some(v)) => !v.is_object() || crate::search_api::hit_from_json(v).is_err(),
         (_, Some(v)) => !v.is_string(),
         (_, None) => true,
     });
@@ -688,13 +699,14 @@ fn missing_arg(name: &str, args: &serde_json::Value) -> Option<String> {
     args.as_object()?.iter().find(|(k, v)| match (k.as_str(), v) {
         (_, V::Null) => false,
         ("ids", V::Array(_)) => false,
+        ("hit", V::Object(_)) => false,
         ("seq" | "index", v) => v.as_u64().is_none(),
         ("done", v) => !v.is_boolean(),
         (_, v) => !v.is_string(),
     }).map(|(k, _)| k.clone())
 }
 /// `porchr.fetch`의 이름 (엔진이 정한다. 옮기는 단계마다 늘린다)
-pub const FETCH_NAMES: &[&str] = &["sessions", "board"];
+pub const FETCH_NAMES: &[&str] = &["sessions", "board", "search"];
 
 /// 읽다가 오류가 난 플러그인 (그것만 되돌렸다)
 pub struct LoadFail {
@@ -3140,6 +3152,10 @@ impl PluginHost {
     /// 코어의 답을 콜백에 줄 동작(보드 더하기 등)은 `cb`를 가져가 일에 싣는다
     fn call_engine(&mut self, name: &str, args: Option<serde_json::Value>, st: &mut UiState, cb: &mut Option<u64>) -> Result<Vec<Effect>, String> {
         if let Some(a) = &args {
+            // 화면 플러그인이 등록하는 동작에 인자를 주었다 (트리의 session.rename{id} 등): 등록한 플러그인이 없다고 (로드맵 UP-6c)
+            if screen_plugin_action(name) && Action::from_name(name).is_none() {
+                return Err(t!("state.component_missing", name = name).into_owned());
+            }
             if arg_action(name).is_none() {
                 return Err(t!("plugin.action_no_args", name = name).into_owned());
             }
@@ -3175,6 +3191,20 @@ impl PluginHost {
                 Ok(vec![])
             }
             ("session.order.move", Some(_)) => Ok(vec![Effect::ReorderSession { session_id: s("id"), with: s("with") }]),
+            // 세션 찾기에서 고른 결과로 (fetch("search")가 준 hit 그대로, 로드맵 UP-6c)
+            ("search.go", Some(a)) => {
+                let hit = crate::search_api::hit_from_json(&a["hit"])?;
+                Ok(st.search_all_go(hit))
+            }
+            // 세션 이름 (이름 바꾸기 창, 로드맵 UP-6c): title이 없으면 자동 이름으로 되돌린다
+            ("session.title.set", Some(a)) => {
+                let title = match a.get("title") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(serde_json::Value::String(t)) => Some(t.clone()),
+                    Some(_) => return Err(t!("plugin.action_arg_missing", name = name, arg = "title").into_owned()),
+                };
+                Ok(vec![Effect::RenameSession { session_id: s("id"), title }])
+            }
             ("folder.order.move", Some(_)) => Ok(vec![Effect::ReorderFolder { cwd: s("cwd"), with: s("with") }]),
             // 흐름 단계의 보고 파일을 $EDITOR로 (승인 전에 고치면 그 글이 넘어간다, ADR-0036 "추가"). 보고 파일이 없으면 알리기만
             ("flow.edit_report", Some(a)) => {
@@ -7152,3 +7182,8 @@ mod lists_api_tests;
 #[cfg(test)]
 #[path = "code_lists_tests.rs"]
 mod code_lists_tests;
+
+/// 세션 찾기·이름 바꾸기 창이 읽는 것·부르는 동작 시험 (로드맵 UP-6c, search_api.rs)
+#[cfg(test)]
+#[path = "search_api_tests.rs"]
+mod search_api_tests;
