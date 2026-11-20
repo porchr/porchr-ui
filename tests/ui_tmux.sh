@@ -3121,5 +3121,44 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 pass "목록 창: porchr-code pickers가 porchr.ui.select 위에 (테마 색), 끄면 알리기만, 뒤에 읽은 플러그인이 select를 덮는다, porchr.ui.input"
 
+# --- 세션 고르기·세션 찾기·이름 바꾸기는 화면 플러그인 (로드맵 UP-6c, ADR-0039): 세션 고르기(Space ,, 내장 Ctrl+O)·세션 찾기(Space sg·sw)·
+#     이름 바꾸기 창(Space br, 트리 r)은 화면 묶음 porchr-code의 pickers 플러그인이 그린다 (위 장면들이 글을 본다: 글 그대로). 세션 찾기는
+#     엔진 읽기 porchr.fetch("search")로 찾는다. pickers를 끄면 그 창들은 없고 그 키는 등록한 플러그인이 없다고 알린다 ---
+printf "$KO" > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+LS_ESC=$'\e'
+ls_colored() { local n; n="$(line_of "$1")"; [ -n "$n" ] && "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | sed -n "${n}p" | grep -qE "${LS_ESC}\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]"; }
+SGS="$("$BIN" new --cwd "$SANDBOX")"
+"$BIN" prompt "$SGS" "고르기 장면의 하마" --wait > /dev/null
+for _ in $(seq 1 50); do grep -q "하마" <<<"$("$BIN" search 하마 2>/dev/null)" && break; sleep 0.1; done
+ui "$SGS" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (고르기 창)"
+keys Space; text ","; wait_for "┌ 세션 고르기 (" || fail "Space , 세션 고르기 (pickers 플러그인)"
+ls_colored "❯ " || fail "pickers 플러그인의 세션 고르기: 커서 줄 표시는 테마 색 (PickerCursor)"
+keys Escape; sleep 0.2
+has "┌ 세션 고르기 (" && fail "Esc로 세션 고르기를 닫는다"
+keys Space; text "sg"; wait_for "┌ 세션 찾기 · 모든 세션" || fail "Space sg 세션 찾기 (pickers 플러그인)"
+text "하마"; wait_for "질문 *고르기 장면의 하마" || fail "치고 멈추면 porchr.fetch(\"search\")로 찾는다"
+ls_colored "하마" || fail "결과 줄의 찾은 말은 칠한다 (Search)"
+keys Escape; sleep 0.2
+keys Space; text "br"; wait_for "┌ 세션 이름 바꾸기 ${SGS:0:8}" || fail "Space br 이름 바꾸기 (pickers 플러그인)"
+keys Escape; sleep 0.2
+has "┌ 세션 이름 바꾸기" && fail "Esc로 이름 바꾸기 창을 닫는다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+# pickers를 끄면 고르기 창들이 없고 그 키는 알리기만
+printf "$KO"'[ui]\ndisable = ["porchr-code.pickers"]\n' > "$PORCHR_CONFIG"
+ui "$SGS" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (pickers만 끔, 고르기 창)"
+keys Space; text ","; wait_for "session.pick을(를) 등록한" || fail "pickers를 끄면 Space ,는 등록한 플러그인이 없다고 알린다"
+has "┌ 세션 고르기 (" && fail "pickers를 끄면 세션 고르기 창이 없다"
+keys Space; text "sg"; wait_for "search.sessions을(를) 등록한" || fail "pickers를 끄면 Space sg도 알리기만"
+has "┌ 세션 찾기" && fail "pickers를 끄면 세션 찾기 창이 없다"
+keys Space; text "br"; wait_for "session.rename을(를) 등록한" || fail "pickers를 끄면 Space br도 알리기만"
+has "┌ 세션 이름 바꾸기" && fail "pickers를 끄면 이름 바꾸기 창이 없다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+pass "세션 고르기·세션 찾기·이름 바꾸기: porchr-code pickers가 그린다 (테마 색, 찾은 말 칠하기), 끄면 알리기만"
+
 UI_TMUX_PASSED=1
 echo "PASS"
