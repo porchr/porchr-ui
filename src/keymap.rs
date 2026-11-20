@@ -116,10 +116,6 @@ pub enum Action {
     WindowRight,
     Cancel,
     NewSession,
-    /// 폴더를 골라 새 세션 (로드맵 5b T8, folder_pick.rs): 세션을 연 폴더(최근 순)나 경로를 친다. 내장 키는 없다
-    NewSessionFolder,
-    /// 에이전트 세션 이어받기 창 (로드맵 U-d2, ADR-0038, adopt.rs): 그 CLI 기록의 세션을 고르거나 id·이름을 친다. 내장 키는 없다
-    SessionAdopt,
     /// 지금 세션 fork (로드맵 U-d2, ADR-0038 결정 5): 같은 폴더에 새 세션, 그 대화는 이 세션의 대화를 이어받는다. 내장 키는 없다
     SessionFork,
     /// 지금 세션의 폴더에 sub 세션: 지금 세션이 main이면 그 아래, sub면 그 main 아래 (로드맵 P4-1, ADR-0018). 내장 키는 없다
@@ -197,14 +193,23 @@ pub enum Action {
     Compl(Compl),
 }
 
-/// 옮기는 동안 엔진에 남은 부품의 동작 가운데 창을 여는 것 (트리·보드 밖). 플러그인이 같은 이름을 등록하면 엔진 것은 숨는다
-const COMPONENT_WINDOWS: &[&str] = &["session.new_folder", "session.adopt", "setup.permission"];
-
 /// 엔진에는 없고 기본 화면 플러그인(porchr-code)이 등록하는 동작의 이름 (옮긴 부품: 트리 `tree.*`·보드 창 `board.*`(데이터 동작 밖)·
 /// 목록 창·고르기 창). 조작 플러그인·사용자 init.lua·내장 키맵이 이 이름으로 묶는다: 누를 때 등록한 플러그인이 없으면 모르는 동작이 아니라
-/// 기본 화면 플러그인의 동작이라고 알린다 (로드맵 UP-6b2: 목록 창 일곱, UP-6c: 세션 고르기·이름 바꾸기·세션 찾기)
-const SCREEN_ACTIONS: &[&str] =
-    &["keymap.list", "keymap.window", "notify.history", "theme.pick", "flow.view", "session.info", "usage.view", "session.pick", "session.rename", "search.sessions"];
+/// 기본 화면 플러그인의 동작이라고 알린다 (로드맵 UP-6b2: 목록 창 일곱, UP-6c: 세션 고르기·이름 바꾸기·세션 찾기, UP-6c2: 폴더 고르기·이어받기)
+const SCREEN_ACTIONS: &[&str] = &[
+    "keymap.list",
+    "keymap.window",
+    "notify.history",
+    "theme.pick",
+    "flow.view",
+    "session.info",
+    "usage.view",
+    "session.pick",
+    "session.rename",
+    "search.sessions",
+    "session.new_folder",
+    "session.adopt",
+];
 
 /// 기본 화면 플러그인이 등록하는 동작 이름인가 ([`SCREEN_ACTIONS`], `tree.*`, `board.*`)
 pub fn screen_action(name: &str) -> bool {
@@ -212,13 +217,6 @@ pub fn screen_action(name: &str) -> bool {
 }
 
 impl Action {
-    /// "부품 동작": 옮기는 동안 엔진에 남은 트리·보드·고르기·목록 창의 동작. 플러그인이 같은 이름으로 `porchr.action.register`하면
-    /// 엔진 것은 숨는다. 다른 엔진 동작은 덮지 못한다. 부품을 다 옮기면 빈다
-    pub fn is_component(self) -> bool {
-        let n = self.name();
-        n.starts_with("tree.") || n.starts_with("board.") || COMPONENT_WINDOWS.contains(&n)
-    }
-
     /// 모든 동작 (편집 동작 포함)
     pub fn all() -> impl Iterator<Item = Action> {
         Self::ALL
@@ -327,9 +325,7 @@ impl Action {
         Action::WindowRight,
         Action::Cancel,
         Action::NewSession,
-        Action::NewSessionFolder,
         Action::NewSubSession,
-        Action::SessionAdopt,
         Action::SessionFork,
         Action::TasksJump,
         Action::SubsJump,
@@ -443,9 +439,7 @@ impl Action {
             Action::WindowRight => "window.right",
             Action::Cancel => "agent.cancel",
             Action::NewSession => "session.new",
-            Action::NewSessionFolder => "session.new_folder",
             Action::NewSubSession => "session.new_sub",
-            Action::SessionAdopt => "session.adopt",
             Action::SessionFork => "session.fork",
             Action::TasksJump => "tasks.jump",
             Action::SubsJump => "subs.jump",
@@ -570,9 +564,7 @@ impl Action {
             Action::WindowRight => t!("keymap.window_right"),
             Action::Cancel => t!("keymap.cancel"),
             Action::NewSession => t!("keymap.new_session"),
-            Action::NewSessionFolder => t!("keymap.new_session_folder"),
             Action::NewSubSession => t!("keymap.new_sub_session"),
-            Action::SessionAdopt => t!("keymap.session_adopt"),
             Action::SessionFork => t!("keymap.session_fork"),
             Action::TasksJump => t!("keymap.tasks_jump"),
             Action::SubsJump => t!("keymap.subs_jump"),

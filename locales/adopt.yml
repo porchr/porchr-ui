@@ -1,14 +1,5 @@
 _version: 2
 # 에이전트 세션 이어받기 창 (로드맵 U-d2, ADR-0038, adopt.rs)
-adopt.type_id:
-  en: "Type the agent session id or name (Claude Code `/status` shows both), then Enter"
-  ko: "에이전트 세션 id나 이름을 치고 Enter (Claude Code `/status`에 둘 다 보인다)"
-adopt.owner_leaving:
-  en: "porchr session %{id} is being removed and its claude is still writing this conversation: try again after it is removed"
-  ko: "지우는 중인 porchr 세션 %{id}의 claude가 아직 이 대화를 쓴다: 지우기가 끝난 뒤 다시 한다"
-adopt.owner_is_here:
-  en: "This session already has that conversation"
-  ko: "지금 세션이 이미 그 대화를 가지고 있다"
 adopt.open_unknown:
   en: "A process outside porchr"
   ko: "porchr 밖의 프로세스"

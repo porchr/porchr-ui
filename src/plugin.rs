@@ -18,7 +18,7 @@
 //!   (조각)과 `title_pos`·`footer_pos`, `padding`(수 | {위아래, 양옆} | {위, 오른쪽, 아래, 왼쪽}), `winhl`(이 창 안 이름표 바꾸기),
 //!   `cursor`("engine": 엔진이 줄 커서를 갖고 `win.cursor_*`가 옮긴다 | "plugin" | "none"), `cursorline`(이름표 `CursorLine`), `wrap`,
 //!   `scrolloff`, `focusable`, `enter`(열며 포커스), `modal`, `tab`(Tab 차례), `prompt`(글 받는 줄 `{ text, prefix, row = 0 | -1, multiline,
-//!   body_hl, on_change = fn(text), on_submit = fn(text) }`). 떠 있는 창은 zindex·연 차례로 쌓이고, 옮기는 동안의 내장 떠 있는 창(고르기 창 등)이 그 위다.
+//!   body_hl, on_change = fn(text), on_submit = fn(text) }`). 떠 있는 창은 zindex·연 차례로 쌓이고, 엔진이 지키는 창(확인 창·처음 실행 창)과 엔진 최소판이 그 위다.
 //!   닫히거나 숨으면 포커스는 그 앞에 있던 창으로. 동작 `win.cursor_down/up/first/last/half_down/half_up`(포커스 창의 엔진 커서, 숫자 접두)
 //! - **배치 `porchr.layout.set(fn(screen) -> 나무)`**·`refresh()`: 마디는 `{ win = "이름" }` | `{ dir = "row"|"col", 마디, … }` |
 //!   `{ gap = n, when_min, when_shown = 이름|{이름…} }`, 크기 `size`(칸 | "N%" | "content")·`min`·`max`(하나나 여럿: 큰 것까지)·`grow`·
@@ -56,7 +56,7 @@
 //!   작업 표(`job:kill()`), res = `{code, signal, stdout, stderr, timed_out, truncated}`. 작업은 제 프로세스 묶음에서 돈다: 터미널을 읽으면 멈추고,
 //!   시간 넘김·kill·porchr-ui가 꺼질 때 묶음째 끈다. 콜백은 출력 파이프가 닫힌 뒤 (남긴 프로세스가 쥐고 있으면 timeout까지)
 //! - **동작**: `porchr.action.register(name, fn(ctx), { desc, count })`(ctx = `{count, args}`, 키맵·버튼·`porchr.action`이 엔진 동작보다 먼저
-//!   찾는다. 엔진 동작은 "부품 동작"(`Action::is_component`)만 덮는다), `porchr.action(name, args?, fn(ok, 값)?)`(인자를 받는 엔진 동작:
+//!   찾는다. 엔진 동작은 덮지 못한다: 옮기는 동안 덮을 수 있던 "부품 동작" 목록은 로드맵 UP-6c2에서 비었다), `porchr.action(name, args?, fn(ok, 값)?)`(인자를 받는 엔진 동작:
 //!   `session.switch{id}`·`session.new{cwd}`. 콜백은 그 일이 다 돈 뒤에 부른다: 엔진 동작의 ok는 그 일을 했다는 뜻이고, 코어가 거절한 것은
 //!   알림으로만 보인다. 등록한 Lua 동작이면 바로 부르고 ok·돌려준 값), `porchr.fetch(name, args?, fn(ok, 값))`(이름: `sessions`, 값은
 //!   `porchr.sessions()`와 같은 모양 / `board`, 로드맵 UP-6b2). 읽는 동안 부른 콜백 동작·fetch는 다 읽은 뒤에 한다 (콜백 없는 동작은 버린다)
@@ -197,7 +197,7 @@
 //! 로드맵 UP-6a2에서 더한 것 (확인 창·알림 창을 화면 묶음으로 옮기며, 엔진 일반):
 //! - `porchr.win.get_view(w)`에 `rect`(틀까지)·`inner`(틀 안) = `{ row, col, width, height }` (화면 칸, 0부터: 그리기 전에 푼 자리, 자리가 없으면 0칸).
 //!   엔진 창 `"transcript"`·`"input"`도 (`width`·`height`는 틀 안 크기, `top`은 없다). `porchr.state().screen` = `{ width, height }`
-//! - 떠 있는 창의 `zindex`가 200 이상이면 맨 위 층: 옮기는 동안의 내장 고르기 창 위, 확인·처음 실행 창 밑에 그린다 (알림 창).
+//! - 떠 있는 창의 `zindex`가 200 이상이면 맨 위 층: 다른 떠 있는 창 위, 확인·처음 실행 창 밑에 그린다 (알림 창).
 //!   보이는 답 창과 겹치는 맨 위 층 창은 그동안 그리지 않는다 (답 창을 가린 채 답하지 않게: 그동안 엔진이 떠 있는 새 알림 하나를 맨 아래 줄에).
 //!   답 창(`permission`)을 맨 위 층 zindex로 열어도 답 창이다
 //! - **확인 창** (confirm_api.rs): 엔진 동작이 연 확인 창(세션 지우기·보드 항목·칸 지우기·흐름 넘기기·이어받기와 보내기 충돌)을
@@ -260,6 +260,23 @@
 //! - **떠 있는 modal 창:** 포커스가 떠 있는 modal Lua 창(목록 창·글 받는 창)에 있으면 그 창을 연 창(그 앞에 있던 아직 있는 창: 입력창·대화 창·
 //!   트리·보드 …)을 엔진이 포커스 모양으로 그린다 (테두리·고른 블록 표, 터미널 커서·키는 진짜 포커스). `on_ui("focus")`의 `to_modal`(그런 창으로
 //!   갔다)·`from_modal`(그런 창에서 왔다, 그 창이 닫혔어도): 그 창을 연 창의 플러그인이 "나갔다"로 보지 않게 (떠 있는 트리·보드를 닫지 않는다)
+//!
+//! 로드맵 UP-6c2에서 더한 것 (폴더 고르기·이어받기 창을 화면 묶음으로 옮기며, fs_api.rs·adopt_api.rs):
+//! - `porchr.fs.realpath(path)`(실제 경로, 없으면 nil)·`porchr.fs.is_dir(path)`·`porchr.fs.dir(path)` → `{ {name, dir}, … }`(이름순, 디스크의 이름
+//!   그대로, 링크는 따라가 본다, 읽지 못하면 nil과 까닭). 읽기만 한다. `porchr.str.nfc(s)`: 유니코드 NFC (NFD 한글 폴더 이름을 친 글과 맞댈 때)
+//! - `porchr.fetch("agent_sessions", { agent? })` → `{ sessions = { {agent_session_id, cwd, title, first_prompt, git_branch, created_ts,
+//!   modified_ts, porchr_session_id, open = {pid, kind, entrypoint, cwd, text}} }, skipped, unreadable, unsupported }` (코어 `agent_session.list`,
+//!   뒤에서, 고친 때가 늦은 것부터. 묻지 못하면 ok = false와 창에 보일 까닭 글. 옛 코어면 `unsupported`에 그 까닭 글)
+//! - **동작:** `session.adopt_id{key, label?, agent?, fork?, cwd?}`(이어받는다, 콜백 = 코어의 답 `{status, session_id, agent_session_id, open}`:
+//!   `adopted`·`forked`·`taken`·`open_elsewhere`. 거절·알 수 없는 답은 엔진이 오류로 알리고 ok = false. 그 세션으로 가는 일은 플러그인이),
+//!   `session.adopt_conflict{key, agent_session_id, label?, agent?, cwd?, open?}`(충돌 창: 엔진 확인 창, y 닫은 뒤 다시·f fork·n 그만, 콜백 = 다시 한
+//!   이어받기의 답, 그만두거나 다른 확인 창이 떠 있으면 ok = false)
+//! - **처음 실행 창** (setup_api.rs): `porchr.setup.get()` → nil | `{ id, agent, auto, answer, config_value, errors, choices = { {choice, mode,
+//!   description, current, warning = nil | {title, lines, url, source}} } }`(글은 코어가 준 그대로), `on_ui("setup")`(열리고 닫히고 바뀌면),
+//!   `porchr.setup.claim(id)`(이름이 setup인 Lua 창이 맡는다), `porchr.setup.answer(id, choice)` → ok, 까닭, `porchr.setup.close(id)`(Esc:
+//!   기억하지 않는다). 엔진이 지키는 것: 떠 있는 동안 키는 모두 그 창으로(맡아 다 보이면 그 창의 키맵, 아니면 엔진 최소판: 같은 글·키, 색 없이),
+//!   답은 지난 그림에 다 보인 그 창에만·사용자 키로만, 창이 받지 않은 키·보이기 전 키 뒤의 첫 답은 받지 않는다(숫자는 풀지 않고 ↑↓는 푼다),
+//!   사용자 키로도 켤 때도 아닌 때 연 창은 보인 뒤 0.3초. 떠 있는 동안 마우스는 받지 않는다
 //!
 //! API 2부터 있던 것 (그대로):
 //! - `porchr.opt.leader` (기본 " "), `porchr.opt.hangul_keys` (기본 false: 입력을 받지 않는 모드에서 한글 자모를 QWERTY 자리로)
@@ -432,8 +449,8 @@
 //!   로드맵 P4-1 (ADR-0018): 트리는 경로 > main > sub. sub가 있는 main 줄도 `h` `l` `za`로 접는 블록이다 (Enter는 그 세션으로).
 //!   `tree.scope_main`(지금 세션의 main과 그 sub만 ↔ 그 전 범위. `tree.scope`는 이것을 끈다).
 //!   로드맵 5b: `tree.yank`(커서 세션의 id 전체, 폴더 줄이면 폴더 경로. 본문 `y`와 같이 레지스터에, 클립보드를 쓰면 시스템 클립보드에도),
-//!   `session.new_folder`(폴더 골라 새 세션 창, 어디서나. 창 안 키는 porchr-ui가 받는다: folder_pick.rs).
-//!   로드맵 U-d2 (ADR-0038): `session.adopt`(에이전트 세션 이어받기 창, 어디서나. 창 안 키와 충돌 창 `y` `f` `n`은 porchr-ui가 받는다: adopt.rs),
+//!   `session.new_folder`(폴더 골라 새 세션 창, 어디서나. 로드맵 UP-6c2부터 화면 플러그인 동작: 화면 묶음 porchr-code pickers).
+//!   로드맵 U-d2 (ADR-0038): `session.adopt`(에이전트 세션 이어받기 창, 어디서나. 로드맵 UP-6c2부터 화면 플러그인 동작, 충돌 창은 엔진 확인 창),
 //!   `session.fork`(지금 세션 fork), `tree.fork`(트리 커서 세션 fork, 트리에 있을 때만).
 //!   로드맵 8b3: `tasks.jump`(도는 백그라운드 작업을 띄운 도구 블록으로, 누를 때마다 다음 작업). state 표 `effort`(다음 메시지가 쓸
 //!   effort, 모르거나 보내지 않으면 nil), `background_tasks`(`{task_id, task_type, subagent_type, description, tool_uses, total_tokens}`의 목록,
@@ -630,6 +647,9 @@ const ARG_ACTIONS: &[(&str, &[&str])] = &[
     // 세션 찾기·이름 바꾸기 창 (로드맵 UP-6c, search_api.rs): 찾은 결과로 가기, 세션 이름 (title이 없으면 자동 이름으로)
     ("search.go", &["hit"]),
     ("session.title.set", &["id"]),
+    // 에이전트 세션 이어받기 창 (로드맵 UP-6c2, adopt_api.rs): 이어받기 (콜백은 코어의 답), 충돌 창 (엔진 확인 창, 콜백은 다시 한 이어받기의 답)
+    ("session.adopt_id", &["key"]),
+    ("session.adopt_conflict", &["key", "agent_session_id"]),
 ];
 
 /// 보드 데이터 동작 (로드맵 UP-4, `board.item.*`·`board.section.*`·`board.copy`). 꼭 있어야 하는 칸은 `missing_arg`가 봤다.
@@ -706,12 +726,14 @@ fn missing_arg(name: &str, args: &serde_json::Value) -> Option<String> {
         ("ids", V::Array(_)) => false,
         ("hit", V::Object(_)) => false,
         ("seq" | "index", v) => v.as_u64().is_none(),
-        ("done", v) => !v.is_boolean(),
+        ("done" | "fork", v) => !v.is_boolean(),
+        // 이어받기 충돌 창의 열고 있는 프로세스 (fetch("agent_sessions")·session.adopt_id 답의 open 표 그대로, adopt_api.rs)
+        ("open", v) => !v.is_object(),
         (_, v) => !v.is_string(),
     }).map(|(k, _)| k.clone())
 }
 /// `porchr.fetch`의 이름 (엔진이 정한다. 옮기는 단계마다 늘린다)
-pub const FETCH_NAMES: &[&str] = &["sessions", "board", "search"];
+pub const FETCH_NAMES: &[&str] = &["sessions", "board", "search", "agent_sessions"];
 
 /// 읽다가 오류가 난 플러그인 (그것만 되돌렸다)
 pub struct LoadFail {
@@ -753,6 +775,12 @@ pub(crate) enum Cmd {
     ConfirmClaim(u64),
     /// 확인 창의 답 (`porchr.confirm.answer`): 확인 창 번호, 고른 것
     ConfirmAnswer(u64, crate::overlay::ConfirmOutcome),
+    /// 처음 실행 창을 맡는다 (`porchr.setup.claim`, 로드맵 UP-6c2)
+    SetupClaim(u64),
+    /// 처음 실행 창의 답 (받을 수 있나는 부를 때 이미 봤다)
+    SetupAnswer(u64, String),
+    /// 처음 실행 창을 닫는다 (Esc: 아무것도 기억하지 않는다)
+    SetupClose(u64),
     /// 알림 창 플러그인이 그 알림을 맡는다 (`porchr.notify.claim`, 로드맵 UP-6a2): 부른 on_ui 함수가 오류로 끝나면 버린다
     NotifyClaim(u64),
     /// 자동완성 창·찾기 줄을 그 창이 맡는다 (`porchr.completion.claim`·`porchr.cmdline.claim`, 로드맵 UP-6b): 무엇, rev, 창.
@@ -797,6 +825,12 @@ pub struct PluginHost {
     ui_confirm: Option<u64>,
     /// `porchr.confirm.get()`에 마지막으로 넣은 확인 창 번호
     pushed_confirm: RefCell<Option<u64>>,
+    /// 처음 실행 창의 맡기·보였나·치던 글 막기 (setup_api.rs, 로드맵 UP-6c2). `UiState::setup_gate`도 같은 것을 가리킨다
+    setup_gate: Rc<RefCell<crate::setup_api::Gate>>,
+    /// `on_ui("setup")`을 마지막으로 부른 처음 실행 창 지문 (창 번호, 고친 차례)
+    ui_setup: Option<(u64, u64)>,
+    /// `porchr.setup.get()`에 마지막으로 넣은 지문
+    pushed_setup: RefCell<Option<(u64, u64)>>,
     /// 알림의 맡기·보냈나 (notify_api.rs, 로드맵 UP-6a2). `UiState::notify_gate`도 같은 것을 가리킨다
     notify_gate: Rc<RefCell<crate::notify_api::Gate>>,
     /// 자동완성 창·찾기 줄의 맡기 (pickers_api.rs, 로드맵 UP-6b). `UiState::pick_gate`도 같은 것을 가리킨다
@@ -907,7 +941,7 @@ pub struct PluginHost {
 
 /// `porchr.on_ui`가 받는 종류
 const UI_KINDS: &[&str] =
-    &["mode", "focus", "keys", "win", "cursor", "scroll", "resize", "session", "sessions", "board", "status", "usage", "search", "asks", "confirm", "notify", "completion", "cmdline", "flows"];
+    &["mode", "focus", "keys", "win", "cursor", "scroll", "resize", "session", "sessions", "board", "status", "usage", "search", "asks", "confirm", "setup", "notify", "completion", "cmdline", "flows"];
 
 /// 세션 하나의 표 (`porchr.sessions()`와 `porchr.fetch("sessions")`가 같은 모양, Lua식 snake_case)
 pub fn session_json(i: &porchr_proto::SessionInfo, st: &UiState) -> serde_json::Value {
@@ -1003,6 +1037,9 @@ impl PluginHost {
         crate::ask_api::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &cmds, &ask_gate).map_err(lua_err)?;
         let confirm_gate: Rc<RefCell<crate::confirm_api::Gate>> = Default::default();
         crate::confirm_api::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &cmds, &confirm_gate, &ask_gate).map_err(lua_err)?;
+        // 처음 실행 창 읽기·맡기·답 (로드맵 UP-6c2)
+        let setup_gate: Rc<RefCell<crate::setup_api::Gate>> = Default::default();
+        crate::setup_api::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &cmds, &setup_gate, &ask_gate).map_err(lua_err)?;
         // which-key·자동완성 창·찾기 줄 읽기와 맡기 (로드맵 UP-6b)
         crate::pickers_api::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &cmds, &panels).map_err(lua_err)?;
         let decor = Rc::new(crate::decor::Decor::default());
@@ -1183,6 +1220,9 @@ impl PluginHost {
             confirm_gate,
             ui_confirm: None,
             pushed_confirm: RefCell::new(None),
+            setup_gate,
+            ui_setup: None,
+            pushed_setup: RefCell::new(None),
             notify_gate: Default::default(),
             pushed_notify: RefCell::new(None),
             pick_gate: Default::default(),
@@ -1256,6 +1296,7 @@ impl PluginHost {
         st.decor = self.decor.clone();
         st.ask_gate = self.ask_gate.clone();
         st.confirm_gate = self.confirm_gate.clone();
+        st.setup_gate = self.setup_gate.clone();
         st.notify_gate = self.notify_gate.clone();
         st.pick_gate = self.pick_gate.clone();
         st.clipboard = self.clipboard;
@@ -1405,7 +1446,7 @@ impl PluginHost {
     fn drop_claims_since(&self, mark: usize) {
         let mut c = self.cmds.borrow_mut();
         let from = mark.min(c.len());
-        let tail: Vec<Cmd> = c.drain(from..).filter(|x| !matches!(x, Cmd::Claim(_) | Cmd::ConfirmClaim(_) | Cmd::NotifyClaim(_) | Cmd::PickClaim(..))).collect();
+        let tail: Vec<Cmd> = c.drain(from..).filter(|x| !matches!(x, Cmd::Claim(_) | Cmd::ConfirmClaim(_) | Cmd::SetupClaim(_) | Cmd::NotifyClaim(_) | Cmd::PickClaim(..))).collect();
         c.extend(tail);
     }
 
@@ -1728,6 +1769,31 @@ impl PluginHost {
             if let Some(id) = st.confirm.as_ref().map(|c| c.id) {
                 st.confirm_gate.borrow_mut().typing(id);
             }
+        }
+        self.ask_gate.borrow_mut().user = user;
+        self.in_key = was;
+        effects
+    }
+
+    /// 화면 플러그인의 처음 실행 창이 지금 창을 맡아 다 보이는 동안의 키 (로드맵 UP-6c2, setup_api.rs): 포커스와 상관없이 모두 그 창
+    /// (이름이 setup인 Lua 창)의 키맵으로, 묶지 않은 키는 삼킨다. 치던 글이 답이 되지 않게 가드에 키의 갈래를 알린다
+    pub fn setup_key(&mut self, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
+        use crate::setup_api::KeyKind;
+        let was = std::mem::replace(&mut self.in_key, true);
+        let user = std::mem::replace(&mut self.ask_gate.borrow_mut().user, true);
+        self.win_consumed = false;
+        let id = st.setup.id;
+        let effects = self.panel_key(key, st, WinName::SETUP, true, false).unwrap_or_default();
+        let plain_char = matches!(key.code, KeyCode::Char(_)) && !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        // Enter는 답 키다: 고르지 않은 Enter(창이 아무것도 하지 않았다)가 치던 글의 막기를 풀지 않게 글자처럼 둔다 ("abc⏎3⏎"의 둘째 Enter)
+        let kind = match (self.win_consumed, plain_char || key.code == KeyCode::Enter) {
+            (false, _) => KeyKind::Unbound,
+            (true, true) => KeyKind::BoundChar,
+            (true, false) => KeyKind::BoundOther,
+        };
+        // 답한 키(창이 닫혔다)는 가드에 넣지 않는다
+        if st.setup.open && st.setup.id == id {
+            st.setup_gate.borrow_mut().key(id, kind);
         }
         self.ask_gate.borrow_mut().user = user;
         self.in_key = was;
@@ -2057,6 +2123,21 @@ impl PluginHost {
     /// 글 받는 줄에 붙여 넣기 (포커스 창에 글 받는 줄이 있으면). 여러 줄이 아니면 줄바꿈은 빈칸으로
     pub fn prompt_paste(&mut self, st: &mut UiState, text: &str) -> Option<Vec<Effect>> {
         let win = st.focus;
+        // 붙여 넣은 글을 그 창이 다듬는다 (`on_paste`, 로드맵 UP-6c2): 오류면 알리고 그대로
+        let shape = {
+            let p = self.panels.borrow();
+            let pr = p.win(win)?.prompt.as_ref()?;
+            pr.on_paste.as_ref().and_then(|k| self.lua.registry_value::<Function>(k).ok())
+        };
+        let mut text = std::borrow::Cow::Borrowed(text);
+        if let Some(f) = shape {
+            self.push_state(st);
+            match f.call::<Option<String>>(text.to_string()) {
+                Ok(Some(t)) => text = std::borrow::Cow::Owned(t),
+                Ok(None) => {}
+                Err(e) => st.error(t!("plugin.error_prompt", win = win.name(), error = e)),
+            }
+        }
         let now = {
             let mut p = self.panels.borrow_mut();
             let pr = p.win_mut(win)?.prompt.as_mut()?;
@@ -2465,6 +2546,14 @@ impl PluginHost {
                 },
                 Cmd::Claim(id) => st.ask_gate.borrow_mut().claimed = Some(id),
                 Cmd::ConfirmClaim(id) => st.confirm_gate.borrow_mut().claimed = Some(id),
+                Cmd::SetupClaim(id) => st.setup_gate.borrow_mut().claimed = Some(id),
+                // 처음 실행 창의 답: 지금 창이고 그 창이 보인 답일 때만 (받을 수 있나는 부를 때 이미 봤다)
+                Cmd::SetupAnswer(id, choice) => effects.extend(st.setup_answered(id, &choice)),
+                Cmd::SetupClose(id) => {
+                    if st.setup.open && st.setup.id == id {
+                        st.setup.close();
+                    }
+                }
                 Cmd::NotifyClaim(id) => {
                     st.notify_gate.borrow_mut().claimed.insert(id);
                 }
@@ -2614,6 +2703,8 @@ impl PluginHost {
         snap["effort"] = json!(s.effort.as_ref().and_then(|e| e.level.clone()));
         // 띄운 폴더 (`--cwd`, 트리의 처음 범위, 플러그인 API 3), 레지스터를 시스템 클립보드에도 넣나 (`porchr.opt.clipboard`에 unnamedplus)
         snap["launch_cwd"] = json!(st.launch_cwd);
+        // 지금 세션의 폴더 (세션 목록이 아직 그 세션을 받지 않았어도: 폴더 고르기·이어받기 창의 "지금 폴더", 로드맵 UP-6c2)
+        snap["cwd"] = json!(st.cwd);
         // 마지막으로 그린 화면 크기 (로드맵 UP-6a2: 화면 기준 떠 있는 창의 자리를 셀 때)
         snap["screen"] = json!({ "width": st.wins.screen.width, "height": st.wins.screen.height });
         // 엔진의 최소판 답 고르기가 답 창 키를 받는 중 (답 창 플러그인 창 위에 떴다, 로드맵 UP-6a): 그동안 플러그인 창 키는 그 최소판에 넘긴다
@@ -2660,6 +2751,15 @@ impl PluginHost {
             }
             self.ask_gate.borrow_mut().settle = st.ask_settle;
             self.confirm_gate.borrow_mut().settle = st.ask_settle;
+            self.setup_gate.borrow_mut().settle = st.ask_settle;
+            // porchr.setup.get(): 지금 처음 실행 창 (로드맵 UP-6c2, setup_api.rs). 창이 바뀌었을 때만 다시 만든다
+            let fp = crate::setup_api::fingerprint(&st.setup);
+            if *self.pushed_setup.borrow() != Some(fp) {
+                if let Ok(v) = self.to_lua(&crate::setup_api::get(&st.setup)) {
+                    let _ = p.set("_setup", v);
+                    *self.pushed_setup.borrow_mut() = Some(fp);
+                }
+            }
             // porchr.notify.history(): 지난 알림 (로드맵 UP-6a2, notify_api.rs). 지난 알림이 바뀌었을 때만 다시 만든다 (나이는 부를 때)
             let fp = crate::notify_api::fingerprint(st);
             if *self.pushed_notify.borrow() != Some(fp) {
@@ -2979,6 +3079,13 @@ impl PluginHost {
                 events.push(("cmdline", json!({ "kind": "cmdline" })));
             }
         }
+        // 처음 실행 창 (로드맵 UP-6c2): 열리거나 닫히거나 바뀌면 (다른 곳에서 답했다: 보이는 지금 답)
+        if wants("setup") {
+            let fp = crate::setup_api::fingerprint(&st.setup);
+            if self.ui_setup.replace(fp) != Some(fp) {
+                events.push(("setup", json!({ "kind": "setup" })));
+            }
+        }
         // 확인 창 (로드맵 UP-6a2): 열리거나 닫히거나 다른 확인 창으로 바뀌면
         if wants("confirm") {
             let fp = crate::confirm_api::fingerprint(st);
@@ -3251,6 +3358,9 @@ impl PluginHost {
                 Ok(vec![Effect::RenameSession { session_id: s("id"), title }])
             }
             ("folder.order.move", Some(_)) => Ok(vec![Effect::ReorderFolder { cwd: s("cwd"), with: s("with") }]),
+            // 에이전트 세션 이어받기 (로드맵 UP-6c2, adopt_api.rs): 콜백은 코어의 답과 함께 (화면을 옮기는 일은 플러그인이)
+            ("session.adopt_id", Some(a)) => Ok(vec![crate::adopt_api::Asked::from_args(name, a, st)?.effect(cb.take())]),
+            ("session.adopt_conflict", Some(a)) => st.adopt_conflict_action(a, cb.take()),
             // 흐름 단계의 보고 파일을 $EDITOR로 (승인 전에 고치면 그 글이 넘어간다, ADR-0036 "추가"). 보고 파일이 없으면 알리기만
             ("flow.edit_report", Some(a)) => {
                 let index = a.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
@@ -3625,7 +3735,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                 if name.is_empty() || name.starts_with("mode.") {
                     return Err(rt(t!("plugin.unknown_action", name = name)));
                 }
-                if Action::from_name(&name).is_some_and(|a| !a.is_component()) {
+                if Action::from_name(&name).is_some() {
                     return Err(rt(t!("plugin.action_engine_taken", name = name)));
                 }
                 let desc = opts.as_ref().map(|o| o.get::<Option<String>>("desc")).transpose()?.flatten();
@@ -3728,6 +3838,8 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     }
     // porchr.notify(msg, level)·porchr.notify.history()·porchr.notify.claim(id) (로드맵 UP-6a2, notify_api.rs)
     crate::notify_api::install(lua, &porchr, cmds)?;
+    // porchr.fs.realpath·is_dir·dir: 폴더 읽기 (읽기만, 로드맵 UP-6c2 fs_api.rs: 폴더 골라 새 세션 창)
+    crate::fs_api::install(lua, &porchr)?;
     {
         let cmds = cmds.clone();
         // 데스크톱 알림·벨 (로드맵 UP-5c): 언제·어떤 글로 낼지는 플러그인이, 방법(`[ui] notify`)과 tmux 감싸기는 엔진이
@@ -5353,7 +5465,7 @@ mod tests {
     }
 
     /// 창의 화면 자리 (로드맵 UP-6a2): `get_view`의 `rect`(틀까지)·`inner`(틀 안)는 Lua 창과 엔진 창(대화 창·입력창) 모두, 그리기 전에 푼 것.
-    /// `state().screen`은 화면 크기. zindex 200 이상인 떠 있는 Lua 창은 옮기는 동안의 내장 떠 있는 창(고르기 창) 위에 그린다
+    /// `state().screen`은 화면 크기. zindex 200 이상인 떠 있는 Lua 창은 다른 떠 있는 창(고르기 창) 위에 그린다
     #[test]
     fn window_rects_screen_and_top_layer() {
         let mut h = plugin_src(
@@ -5361,6 +5473,9 @@ mod tests {
             local b = porchr.buf.create()
             porchr.buf.set_lines(b, { "맨 위 층 창" })
             porchr.win.open(b, { name = "top", float = { relative = "screen", anchor = "center", width = 20, height = 3, zindex = 200 }, border = "single", padding = { 0, 1 }, focusable = false })
+            local pb = porchr.buf.create()
+            porchr.buf.set_lines(pb, { "폴더 고르기 같은 고르기 창" })
+            OPEN_PICK = function() porchr.win.open(pb, { name = "pick", float = { relative = "screen", anchor = "center", width = 60, height = 12, zindex = 100 }, border = "single", enter = true, modal = true }) end
             porchr.on_ui("resize", function()
               local v, t, i, s = porchr.win.get_view("top"), porchr.win.get_view("transcript"), porchr.win.get_view("input"), porchr.state().screen
               _G.seen = string.format("top %d,%d %dx%d in %d,%d %dx%d | tr %d,%d %dx%d | in %d,%d %dx%d in %d,%d | %dx%d",
@@ -5377,15 +5492,14 @@ mod tests {
         let seen: String = h.lua.globals().get("seen").unwrap();
         // 내장 기본 배치 (100×30): 대화 창 위 여백 1, 대화 창과 입력창 사이 한 줄, 입력창 3줄(한 줄 테두리)·최소 상태 한 줄
         assert_eq!(seen, "top 13,40 20x3 in 14,42 16x1 | tr 1,0 100x24 | in 26,0 100x3 in 27,1 | 100x30", "그리기 전에 푼 자리");
-        // 옮기는 동안의 내장 고르기 창(폴더 고르기)이 열려도 맨 위 층 창은 그 위에
-        let _ = st.handle(Action::NewSessionFolder);
+        // 고르기 창(zindex 100)이 열려도 맨 위 층 창은 그 위에
+        h.lua.load("OPEN_PICK()").exec().unwrap();
+        h.fire_ui(&mut st, TEST_SCREEN);
         let out = crate::view::screen(&mut st, 100, 30);
-        assert!(out.contains("맨 위 층 창") && out.contains("폴더 고르기"), "{out}");
+        assert!(out.contains("맨 위 층 창") && out.contains("폴더 고르기 같은 고르기 창"), "{out}");
         // zindex를 낮추면 고르기 창 밑 (전처럼)
         h.lua.load(r#"porchr.win.set_config("top", { float = { relative = "screen", anchor = "center", width = 20, height = 3, zindex = 50 } })"#).exec().unwrap();
-        st.folder_pick = None;
         h.fire_ui(&mut st, TEST_SCREEN);
-        let _ = st.handle(Action::NewSessionFolder);
         let out = crate::view::screen(&mut st, 100, 30);
         assert!(!out.contains("맨 위 층 창"), "{out}");
     }
@@ -6165,6 +6279,70 @@ error('x')
 
     /// 로드맵 UP-4: 보드 데이터 동작(인자 검사, 콜백은 일에 실려 코어의 답과 함께, 지우기 둘은 엔진의 확인 창 뒤), 보드 칸 읽기·읽지 못한
     /// 까닭, 아직 받지 않은 seq의 턴은 0, 다른 세션의 메시지로 뛰기
+    /// 글 받는 줄 `on_paste` (로드맵 UP-6c2): 붙여 넣은 글을 넣기 전에 그 창이 다듬는다 (nil이면 그대로, 한 줄이면 그 뒤에도 줄바꿈은 빈칸).
+    /// `porchr.state().cwd`는 지금 세션의 폴더
+    #[test]
+    fn prompt_on_paste_shapes_pasted_text_and_state_has_the_session_folder() {
+        let mut h = plugin_src(r##"
+            local b = porchr.buf.create()
+            porchr.win.open(b, { name = "pick", float = { relative = "screen", row = 0, col = 0, width = 30, height = 3 }, enter = true, modal = true,
+              prompt = { on_paste = function(t) if t == "그대로" then return nil end return (t:gsub("[\r\n]+$", "")) end } })
+            CWD = function() return porchr.state().cwd end
+        "##)
+        .unwrap();
+        let mut st = state();
+        h.start(&mut st);
+        h.fire_ui(&mut st, ratatui::layout::Rect::new(0, 0, 80, 24));
+        assert_eq!(st.focus, WinName::intern("pick"));
+        let text = |h: &PluginHost| h.lua.load(r#"return porchr.win.get_prompt("pick")"#).eval::<String>().unwrap();
+        h.prompt_paste(&mut st, "/a/b\n");
+        assert_eq!(text(&h), "/a/b", "끝 줄바꿈은 그 창이 뗐다");
+        h.prompt_paste(&mut st, "\nc\n");
+        assert_eq!(text(&h), "/a/b c", "가운데 줄바꿈은 엔진이 빈칸으로");
+        h.prompt_paste(&mut st, "그대로");
+        assert_eq!(text(&h), "/a/b c그대로", "nil이면 그대로");
+        h.push_state(&mut st);
+        assert_eq!(h.lua.load("return CWD()").eval::<String>().unwrap(), st.cwd);
+    }
+
+    /// 이어받기 동작 (로드맵 UP-6c2, adopt_api.rs): 인자 모양을 보고, 이어받기는 콜백을 일에 싣고(코어의 답과 함께), 충돌 창은 엔진 확인 창
+    /// (예·fork의 이어받기가 콜백을 싣는다). 에이전트 세션 목록은 뒤에서 묻는 fetch
+    #[test]
+    fn adopt_actions_check_args_and_carry_the_callback() {
+        let mut h = plugin_src(r##"
+            porchr.mode.define("n", {})
+            porchr.keymap.set("n", "a", function()
+                porchr.action("session.adopt_id", { key = "a1", label = "바깥", fork = true }, function(ok, r) GOT = tostring(ok) .. ":" .. r.status end)
+            end)
+            porchr.keymap.set("n", "c", function()
+                porchr.action("session.adopt_conflict", { key = "a1", agent_session_id = "aaaa1111-x", open = { pid = 7, kind = "interactive" } }, function(ok) NO = ok end)
+            end)
+            porchr.keymap.set("n", "f", function() porchr.fetch("agent_sessions", nil, function() end) end)
+            BAD_FORK = pcall(porchr.action, "session.adopt_id", { key = "a1", fork = "yes" })
+            BAD_KEY = pcall(porchr.action, "session.adopt_id", { label = "x" })
+            BAD_OPEN = pcall(porchr.action, "session.adopt_conflict", { key = "a1", agent_session_id = "x", open = "pid 7" })
+        "##)
+        .unwrap();
+        let mut st = state();
+        h.start(&mut st);
+        let g = |h: &PluginHost, n: &str| h.lua.globals().get::<LuaValue>(n).unwrap();
+        assert!(matches!((g(&h, "BAD_FORK"), g(&h, "BAD_KEY"), g(&h, "BAD_OPEN")), (LuaValue::Boolean(false), LuaValue::Boolean(false), LuaValue::Boolean(false))), "모양이 틀리거나 없는 인자는 Lua 오류");
+        let effects = press(&mut h, &mut st, "a");
+        let cb = match effects.as_slice() {
+            [Effect::Adopt { agent, key, label, fork: true, cwd: None, cb: Some(id) }] if agent == "claude" && key == "a1" && label == "바깥" => *id,
+            other => panic!("{other:?}"),
+        };
+        let _ = h.callback(cb, true, Some(json!({ "status": "forked", "session_id": "n1", "agent_session_id": "aaaa1111-x" })), &mut st);
+        assert_eq!(h.lua.globals().get::<String>("GOT").unwrap(), "true:forked", "코어의 답과 함께");
+        assert!(press(&mut h, &mut st, "c").is_empty());
+        let c = st.confirm.as_ref().expect("충돌 창");
+        assert!(c.lines[0].contains("pid 7 · interactive") && c.cb_in_effects, "{:?}", c.lines);
+        assert!(matches!(c.alt.as_deref(), Some([Effect::Adopt { fork: true, cb: Some(_), .. }])), "{:?}", c.alt);
+        st.confirm = None;
+        let effects = press(&mut h, &mut st, "f");
+        assert!(matches!(effects.as_slice(), [Effect::Fetch { name, .. }] if name == "agent_sessions"), "{effects:?}");
+    }
+
     #[test]
     fn board_data_actions_and_reads() {
         use porchr_proto::{Board, BoardKind, BoardSection, SectionSource};
@@ -6447,37 +6625,17 @@ error('x')
         assert_eq!(which_key_now(&mut h, &mut st).entries, vec![WhichEntry { key: "x".into(), label: "끝".into(), group: false }]);
     }
 
-    #[test]
-    fn nvim_space_f_shift_n_opens_the_folder_window() {
-        let mut h = nvim();
-        let mut st = state();
-        h.start(&mut st);
-        assert!(press(&mut h, &mut st, "<leader>fN").is_empty());
-        assert!(st.folder_pick.is_some(), "<leader>fN: 폴더 골라 새 세션 창");
-        // 창이 모든 키를 먼저 받는다 (j는 글자, Esc는 닫기)
-        press(&mut h, &mut st, "j");
-        assert_eq!(st.folder_pick.as_ref().map(|f| f.text().to_string()).as_deref(), Some("j"));
-        press(&mut h, &mut st, "<Esc>");
-        assert!(st.folder_pick.is_none(), "Esc로 닫는다");
-        assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
-        // 경로를 쳐서 Enter면 그 폴더에 새 세션 (트리 A는 화면 플러그인 시험)
-        press(&mut h, &mut st, "<leader>fN");
-        assert_eq!(press(&mut h, &mut st, "/<CR>"), vec![Effect::NewSession(Some("/".into()))]);
-        assert!(st.folder_pick.is_none(), "고르면 닫힌다");
-    }
-
-    /// 로드맵 U-d2: `<leader>fa` 이어받기 창 (창이 키를 먼저 받는다), `<leader>bf` 지금 세션 fork, 트리 `c` 커서 세션 fork (트리 밖의 `c`는 바꾸기 연산자 그대로)
+    /// 로드맵 5b·U-d2: `<leader>fN` 폴더 골라 새 세션·`<leader>fa` 이어받기 창은 로드맵 UP-6c2부터 화면 묶음 pickers의 창 (code_folder_adopt_tests.rs).
+    /// 여기는 porchr-nvim만: 등록한 플러그인이 없다고 알린다 (모르는 동작이 아니다). `<leader>bf` 지금 세션 fork, 트리 밖의 `c`는 바꾸기 연산자 그대로
     #[test]
     fn nvim_adopt_window_and_fork_keys() {
         let mut h = nvim();
         let mut st = state();
         h.start(&mut st);
-        assert_eq!(press(&mut h, &mut st, "<leader>fa"), vec![Effect::LoadAgentSessions("claude".into())], "<leader>fa: 이어받기 창, 목록을 코어에 묻는다");
-        assert!(st.adopt.is_some());
-        press(&mut h, &mut st, "j");
-        assert_eq!(st.adopt.as_ref().map(|a| a.text().to_string()).as_deref(), Some("j"), "창이 모든 키를 먼저 받는다");
-        press(&mut h, &mut st, "<Esc>");
-        assert!(st.adopt.is_none(), "Esc로 닫는다");
+        assert!(press(&mut h, &mut st, "<leader>fN").is_empty());
+        assert!(st.history.iter().any(|n| n.msg.contains("session.new_folder을(를) 등록한")), "{:?}", st.history.last());
+        assert!(press(&mut h, &mut st, "<leader>fa").is_empty());
+        assert!(st.history.iter().any(|n| n.msg.contains("session.adopt을(를) 등록한")), "{:?}", st.history.last());
         assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
         let me = st.session_id.clone();
         assert_eq!(press(&mut h, &mut st, "<leader>bf"), vec![Effect::ForkSession { session_id: me.clone(), then_prompt: None }], "<leader>bf: 지금 세션 fork");
@@ -7208,6 +7366,12 @@ mod code_confirm_tests;
 #[cfg(test)]
 #[path = "confirm_claim_tests.rs"]
 mod confirm_claim_tests;
+#[cfg(test)]
+#[path = "setup_claim_tests.rs"]
+mod setup_claim_tests;
+#[cfg(test)]
+#[path = "code_folder_adopt_tests.rs"]
+mod code_folder_adopt_tests;
 
 /// 알림의 맡기·보내기 시험 (로드맵 UP-6a2, notify_api.rs)
 #[cfg(test)]

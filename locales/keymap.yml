@@ -270,15 +270,9 @@ keymap.cancel:
 keymap.new_session:
   en: "New session"
   ko: "새 세션"
-keymap.new_session_folder:
-  en: "New session (pick folder)"
-  ko: "새 세션 (폴더 고르기)"
 keymap.new_sub_session:
   en: "Sub session (under the current main)"
   ko: "sub 세션 (지금 main 아래)"
-keymap.session_adopt:
-  en: "Adopt an agent session"
-  ko: "에이전트 세션 이어받기"
 keymap.session_fork:
   en: "Fork session"
   ko: "세션 fork"

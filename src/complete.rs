@@ -704,8 +704,8 @@ impl UiState {
         self.file_wanted = None;
         self.file_answer = Some(answer);
         self.file_answer_at = Some(Instant::now());
-        // 다른 떠 있는 창(세션 찾기·처음 실행·이름 바꾸기·폴더 고르기·보드 편집)이 열려 있으면 메뉴를 만들지 않는다 (검토 R8)
-        if !self.completion_allowed() || self.setup.open || self.folder_pick.is_some() || self.adopt.is_some() {
+        // 처음 실행 창이 열려 있으면 메뉴를 만들지 않는다 (그 창이 모든 키를 먼저 받는다. 화면 플러그인의 고르기 창은 completion_allowed가 본다)
+        if !self.completion_allowed() || self.setup.open {
             return;
         }
         let text = self.input.text().to_string();

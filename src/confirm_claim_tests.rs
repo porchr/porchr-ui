@@ -57,7 +57,7 @@ fn frame(h: &mut PluginHost, st: &mut UiState) -> String {
     frame_at(h, st, 100, 30)
 }
 
-/// 키 하나 (App::handle_key 차례: 사용자 입력 → 옮기는 동안의 내장 떠 있는 창 → 맡아 보이는 확인 창 → 플러그인 키맵)
+/// 키 하나 (App::handle_key 차례: 사용자 입력 → 엔진이 지키는 창·찾기 줄 → 맡아 보이는 확인 창 → 플러그인 키맵)
 fn key(h: &mut PluginHost, st: &mut UiState, k: KeyEvent) -> Vec<Effect> {
     st.ask_gate.borrow_mut().user_input(true);
     let e = match st.overlay_key(&k) {

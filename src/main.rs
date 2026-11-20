@@ -24,8 +24,8 @@ mod discover;
 mod edit;
 mod editor;
 mod flow_state;
-mod adopt;
-mod folder_pick;
+mod fs_api;
+mod adopt_api;
 mod hyperlink;
 mod icons;
 mod inmarks;
@@ -50,6 +50,7 @@ mod screen;
 mod search_all;
 mod search_api;
 mod setup;
+mod setup_api;
 mod sessions;
 mod theme;
 mod termkeys;
@@ -243,7 +244,7 @@ async fn main() -> Result<()> {
     app.load_folder_order().await;
     app.load_usage().await;
     // 처음 실행 창 (7-1a, ADR-0024): 답도 설정 파일 값도 없으면 띄운다
-    app.load_setup(true).await;
+    app.load_setup(true, false).await;
 
     // 대화 창 링크의 OSC 8 (로드맵 U-h): [ui] hyperlinks, 기본 auto (터미널을 본다, hyperlink.rs)
     let links = match ui_config::hyperlinks(&paths.config) {
@@ -478,11 +479,8 @@ async fn run(
                     }
                     TermEvent::Paste(text) => {
                         // 처음 실행 창이 열려 있으면 붙여 넣은 글은 버린다 (뒤의 입력창으로 가지 않게).
-                        // 옮기는 동안의 내장 떠 있는 창 → 포커스 창의 글 받는 줄(플러그인 Lua 창) → 답 창 → 입력창 (키 차례와 같다)
-                        let taken = app.state.setup.open
-                            || app.state.cmdline_paste(&text)
-                            || app.state.folder_paste(&text)
-                            || app.state.adopt_paste(&text);
+                        // 엔진이 지키는 창·찾기 줄 → 포커스 창의 글 받는 줄(플러그인 Lua 창) → 답 창 → 입력창 (키 차례와 같다)
+                        let taken = app.state.setup.open || app.state.cmdline_paste(&text);
                         // 엔진의 최소판 답 고르기가 글을 받는 중이면 그것이 먼저 (그 밑에 맡지 않은 플러그인 답 창이 있어도, 로드맵 UP-6a)
                         if taken || app.state.ask_paste(&text) {
                         } else if let Some(effects) = app.prompt_paste(&text) {
