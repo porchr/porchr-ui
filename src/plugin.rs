@@ -1318,7 +1318,10 @@ impl PluginHost {
             if let Some(a) = m.binding.action() {
                 names.entry(a).or_insert_with(|| keys.clone());
             } else if let Binding::Action(n) = &m.binding {
-                screen_names.entry(n.clone()).or_insert_with(|| keys.clone());
+                // 화면 플러그인 동작은 그것을 등록한 플러그인이 있을 때만 (없으면 그 키는 알리기만 한다: 안내 글이 권하지 않게, 검토 N2)
+                if !crate::keymap::screen_action(n) || r.actions.iter().any(|a| a.name == *n) {
+                    screen_names.entry(n.clone()).or_insert_with(|| keys.clone());
+                }
             }
             let desc = self.describe(&r, m);
             match merged.iter_mut().find(|row| row.win == m.win && row.menu == m.menu && row.keys == keys && row.desc == desc) {
@@ -2391,7 +2394,7 @@ impl PluginHost {
                                 let (res, more) = self.call_lua_action(&k, None, a, st);
                                 effects.extend(more);
                                 match (res, cb) {
-                                    (Ok(_), Some(id)) => effects.push(Effect::PluginCallback { id, ok: true, value: None }),
+                                    (Ok(v), Some(id)) => effects.push(Effect::PluginCallback { id, ok: true, value: Some(v) }),
                                     (Err(e), Some(id)) => effects.push(Effect::PluginCallback { id, ok: false, value: Some(json!(e.to_string())) }),
                                     (Err(e), None) => st.error(t!("plugin.error", error = e)),
                                     (Ok(_), None) => {}

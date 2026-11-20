@@ -468,3 +468,28 @@ fn filter_line_edits_at_its_end_by_grapheme() {
     t2.h.prompt_paste(&mut t2.st, "bbbb\u{3000}").unwrap();
     assert!(t2.frame().contains("bbbbbbbb-2"), "앞뒤 빈칸은 떼고 세션 id 줄: {}", t2.frame());
 }
+
+/// 꾸밈 키가 여럿 붙은 Home도 목록 맨 위 (거르는 줄 커서를 맨 앞으로 옮기지 않는다, 검토 N1). 조작 플러그인이 묶은 키도 그 동작을 등록한
+/// 플러그인이 없으면 안내하지 않는다 (검토 N2)
+#[test]
+fn modified_home_moves_the_list_and_hints_need_a_registered_action() {
+    let mut t = T::new(false, None, sessions());
+    t.run("session.pick");
+    t.press("세");
+    t.key(key(KeyCode::Home, KeyModifiers::CONTROL | KeyModifiers::SHIFT));
+    t.press("션");
+    assert!(t.frame().contains("거르기 › 세션"), "글은 끝에: {}", t.frame());
+    t.press("<Esc>");
+    let t = T::new(true, None, sessions());
+    assert_eq!(t.st.hint_named("session.pick", "가기"), " (<leader>, 가기)", "porchr-nvim이 묶은 키");
+    let mut st = sessions();
+    st.session_id = "s1".into();
+    let code = crate::plugin::tests::code_dir();
+    let cli = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../porchr-nvim"))];
+    let missing = code.join("없는-설정.toml");
+    let mut found = crate::discover::discover(&crate::discover::Request { no_plugins: false, no_keymap: false, cli: &cli, screen: Some(&code), config: &missing, plugins_dirs: &[] });
+    found.plugins.retain(|p| !p.label.contains("pickers"));
+    let mut h = PluginHost::load(&found.plugins).unwrap();
+    h.start(&mut st);
+    assert_eq!(st.hint_named("session.pick", "가기"), "", "pickers가 없으면 porchr-nvim이 묶은 키도 안내하지 않는다");
+}

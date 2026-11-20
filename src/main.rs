@@ -449,7 +449,7 @@ async fn run(
         }
         let deadline = app.deadline();
         tokio::select! {
-            // which-key 창을 띄울 때, 세션 찾기 창이 물을 때 등
+            // which-key 창을 띄울 때, 플러그인 타이머, @ 경로 후보를 물을 때 등
             _ = sleep_until(deadline) => {
                 let effects = app.on_deadline();
                 if let After::Quit = apply(app, effects, &mut notes).await {
