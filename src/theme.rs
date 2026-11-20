@@ -219,7 +219,7 @@ groups! {
     Notify = link(Hl::Info);
     NotifyWarn = link(Hl::Warn);
     NotifyError = link(Hl::Error);
-    /// which-key 창: 키, 묶음(+이름), 설명
+    /// which-key 창: 키, 묶음(+이름), 설명 (화면 묶음 porchr-code의 pickers가 그린다, 로드맵 UP-6b)
     WhichKey = link_bold(Hl::Accent);
     WhichKeyGroup = link(Hl::Info);
     WhichKeyDesc = Def::Style(s());
@@ -228,12 +228,13 @@ groups! {
     /// "거르기 ›", 목록 창의 가운데 칸 (키, 테마 이름)
     PickerPrompt = link(Hl::Accent);
 
-    // ── 찾기 줄 ──
+    // ── 찾기 줄 (화면 묶음 porchr-code의 statusline이 머리줄 자리에 그린다, 로드맵 UP-6b. 엔진 최소판은 색 없이) ──
     CmdlinePrompt = link_bold(Hl::Accent);
     /// 찾기 줄 [없음]
     NotFound = link(Hl::Error);
 
-    // ── 자동완성 (단계 4 F5, nvim·blink.cmp와 같은 이름) ──
+    // ── 자동완성 (단계 4 F5, nvim·blink.cmp와 같은 이름. 메뉴·설명 창은 화면 묶음 porchr-code의 pickers가 그린다, 로드맵 UP-6b.
+    //    엔진 최소판 메뉴는 색 없이. 입력창의 흐린 글 ComplHint는 엔진) ──
     /// 자동완성 창과 설명 창의 글·바탕
     Pmenu = link(Hl::NormalFloat);
     /// 고른 줄

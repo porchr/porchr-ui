@@ -371,9 +371,6 @@ impl App {
             return vec![];
         }
         let at = ratatui::layout::Position::new(ev.column, ev.row);
-        if self.state.mouse_block.iter().any(|r| r.contains(at)) {
-            return vec![];
-        }
         let Some(win) = self.state.mouse_wins.iter().rev().find(|(_, r)| r.contains(at)).map(|(n, _)| *n) else { return vec![] };
         // 엔진의 최소판 답 고르기는 엔진이 받는다 (그 밑에 맡지 않은 플러그인 답 창이 있어도, 로드맵 UP-6a)
         let lua = !win.is_builtin() && !(win == crate::wins::WinName::PERMISSION && self.state.ask_minimal_keys());

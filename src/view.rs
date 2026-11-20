@@ -448,7 +448,6 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
             draw_completion(f, full, s, cursor, input, inner.y);
         }
     }
-    let footer = docked(W::FOOTER);
     // 찾기 줄은 머리줄 자리에 (vim 명령줄 자리, LazyVim noice bottom_search). 터미널 커서도 여기로 (한글 조합 글자가 여기에 그려진다)
     // 화면 플러그인(머리줄 자리 주인)이 맡아 보이면 그 창이 그렸다: 터미널 커서만 그 창이 놓은 자리로 다시 (대화 창·입력창이 그 뒤에 놓았을 수 있다)
     if cmd_owner.is_some() {
@@ -458,7 +457,8 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     } else if s.cmdline.is_some() && header.area() > 0 {
         draw_cmdline(f, header, s);
     }
-    // 떠 있는 창: 트리(좁을 때, 왼쪽) → 보드(좁을 때, 오른쪽) → which-key(아래 오른쪽) → 고르기·목록 창(가운데) → 확인 창 → 알림(위 오른쪽)
+    // 떠 있는 창: 트리(좁을 때, 왼쪽) → 보드(좁을 때, 오른쪽) → 플러그인의 떠 있는 창(자동완성 메뉴·which-key, zindex 차례) → 고르기·목록 창(가운데)
+    // → 맨 위 층(알림) → 확인 창
     for p in placed.iter().filter(|p| p.floating) {
         clear_rect(f, full, p.rect);
         match p.name {
@@ -554,8 +554,6 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         }
     }
     s.ask_minimal_shown = minimal_shown;
-    let above_footer = Rect { height: full.height.saturating_sub(footer.map(|r| r.height).unwrap_or(0)), ..full };
-    s.mouse_block = draw_which_key(f, above_footer, s).into_iter().collect();
     if s.picker.is_some() {
         draw_picker(f, full, s);
     }
@@ -1222,53 +1220,6 @@ fn notice_line(f: &mut Frame, full: Rect, level: crate::state::Level, text: Stri
     f.render_widget(Paragraph::new(Line::styled(text, style)), r);
 }
 
-/// which-key 창: 아래 오른쪽. 다음에 누를 수 있는 키와 설명, 묶음은 +이름. 높이가 모자라면 여러 칸으로 나눈다. 그린 자리를 돌려준다
-fn draw_which_key(f: &mut Frame, area: Rect, s: &UiState) -> Option<Rect> {
-    let wk = s.which_key.as_ref()?;
-    if area.height < 5 || area.width < 20 {
-        return None;
-    }
-    let key_w = wk.entries.iter().map(|e| str_width(&e.key)).max().unwrap_or(1);
-    let cell = |e: &crate::overlay::WhichEntry| -> Vec<Span<'static>> {
-        let label = if e.group { format!("+{}", e.label) } else { e.label.clone() };
-        let style = if e.group { hl(Hl::WhichKeyGroup) } else { hl(Hl::WhichKeyDesc) };
-        vec![
-            Span::styled(format!("{}{}", e.key, " ".repeat(key_w - str_width(&e.key))), hl(Hl::WhichKey)),
-            Span::styled(" → ", dim()),
-            Span::styled(label, style),
-        ]
-    };
-    let cell_w = wk.entries.iter().map(|e| key_w + 3 + str_width(&e.label) + usize::from(e.group)).max().unwrap_or(10).min(40);
-    let max_rows = (area.height as usize).saturating_sub(4).max(1);
-    let n = wk.entries.len().max(1);
-    let max_cols = ((area.width as usize).saturating_sub(4) / (cell_w + 2)).max(1);
-    let cols = n.div_ceil(max_rows).clamp(1, max_cols);
-    let rows = n.div_ceil(cols);
-    let bottom = t!("view.which_key_bottom").into_owned();
-    let w = ((cell_w + 2) * cols + 2).max(str_width(&wk.prefix) + 6).max(str_width(&bottom) + 2).min(area.width as usize) as u16;
-    let h = (rows.min(max_rows) + 2) as u16;
-    let rect = Rect { x: area.x + area.width - w, y: area.y + area.height - h, width: w, height: h };
-    clear_rect(f, area, rect);
-    let mut lines = vec![];
-    for r in 0..rows.min(max_rows) {
-        let mut spans = vec![Span::raw(" ")];
-        for c in 0..cols {
-            let Some(e) = wk.entries.get(c * rows + r) else { break };
-            let cs = cell(e);
-            let used: usize = cs.iter().map(|sp| str_width(&sp.content)).sum();
-            spans.extend(cs);
-            spans.push(Span::raw(" ".repeat((cell_w + 2).saturating_sub(used))));
-        }
-        lines.push(Line::from(spans));
-    }
-    if wk.entries.is_empty() {
-        lines.push(Line::styled(format!(" {}", t!("view.which_key_empty")), dim()));
-    }
-    let panel = Panel::bordered().title(format!(" {} ", wk.prefix)).title_bottom(bottom).border_style(hl(Hl::FloatBorder));
-    f.render_widget(Paragraph::new(lines).block(panel), rect);
-    Some(rect)
-}
-
 /// 목록 창 (키맵 목록, 지난 알림): 가운데. 칸은 맞춰 그리고 마지막 칸은 줄을 넘겨 감싼다
 fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
     let Some(l) = s.list.as_mut() else { return };
@@ -1850,7 +1801,8 @@ fn draw_status(f: &mut Frame, area: Rect, s: &UiState) {
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
-/// 찾기 줄 (`/글`, 머리줄 자리). 오른쪽은 치는 동안 찾은 결과
+/// 엔진의 최소판 찾기 줄 (`/글`, 머리줄 자리, 로드맵 UP-6b): 화면 플러그인(porchr-code statusline)이 지금 찾기 줄을 맡아 보이지 않을 때.
+/// 글·자리·터미널 커서는 화면 플러그인과 같다 (오른쪽은 치는 동안 찾은 결과). 색 없이: 머리표·[없음]은 굵게, 찾은 결과는 흐리게
 fn draw_cmdline(f: &mut Frame, area: Rect, s: &UiState) {
     let Some(cl) = &s.cmdline else { return };
     let text = cl.input.text();
@@ -1868,17 +1820,17 @@ fn draw_cmdline(f: &mut Frame, area: Rect, s: &UiState) {
         shown_from = crate::edit::next(text, shown_from);
     }
     let shown = truncate(&text[shown_from..], room);
-    let right_style = if cl.found.is_none() { hl(Hl::NotFound) } else { dim() };
+    let right_style = if cl.found.is_none() { min_bold() } else { min_dim() };
     let used = 1 + str_width(&shown);
     let pad = width.saturating_sub(used + str_width(&right));
     let line = Line::from(vec![
-        Span::styled(cl.prompt().to_string(), hl(Hl::CmdlinePrompt)),
+        Span::styled(cl.prompt().to_string(), min_bold()),
         Span::raw(shown),
         Span::raw(" ".repeat(pad)),
         Span::styled(right, right_style),
     ]);
     f.render_widget(Clear, area);
-    f.render_widget(Paragraph::new(line).style(hl(Hl::Normal)), area);
+    f.render_widget(Paragraph::new(line), area);
     let col = 1 + str_width(&text[shown_from..cl.input.cursor()]);
     f.set_cursor_position(Position::new(area.x + (col as u16).min(area.width.saturating_sub(1)), area.y));
 }
@@ -2432,8 +2384,9 @@ fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::Mar
     }
 }
 
-/// 자동완성 창 (blink.cmp 모양): 바꿀 낱말의 첫 글자와 줄을 맞춰 커서 줄 위에, 자리가 없으면 아래에. 최대 10줄.
-/// 슬래시 명령은 `/이름  인자 힌트  설명`, 낱말은 `낱말  출처`. 고른 슬래시 명령의 설명 창은 오른쪽(없으면 왼쪽·위)에
+/// 엔진의 최소판 자동완성 창 (로드맵 UP-6b, ADR-0039): 화면 플러그인(porchr-code pickers)이 지금 메뉴를 맡아 보이지 않을 때. 글·자리는
+/// 화면 플러그인과 같다 (바꿀 낱말의 첫 글자와 줄을 맞춰 커서 줄 위에, 자리가 없으면 아래에. 최대 10줄. 슬래시 명령은 `/이름  인자 힌트  설명`,
+/// 낱말은 `낱말  출처`). 색 없이: 고른 줄은 뒤집기, 맞은 글자는 굵게, 인자 힌트·설명·출처는 흐리게. 설명 창은 없다
 fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, input: Rect, first_row: u16) {
     use crate::complete::{Kind, MAX_ROWS};
     let Some(m) = &s.completion else { return };
@@ -2486,11 +2439,11 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
     let bottom = if cursor.y == first_row { input.y } else { cursor.y };
     let y = if bottom >= area.y + h { bottom - h } else { (cursor.y + 1).min((area.y + area.height).saturating_sub(h)) };
     let rect = Rect { x, y, width: w, height: h };
-    clear_rect(f, area, rect);
+    clear_plain(f, area, rect);
     let mut lines = vec![];
     for (i, e) in m.entries.iter().enumerate().skip(top).take(rows) {
         let sel = m.selected == Some(i);
-        let pick = |st: Style| if sel { hl(Hl::Pmenu).patch(hl(Hl::PmenuSel)).patch(st) } else { hl(Hl::Pmenu).patch(st) };
+        let pick = |st: Style| if sel { Style::new().add_modifier(Modifier::REVERSED).patch(st) } else { st };
         let mut spans = vec![Span::styled(" ", pick(Style::new()))];
         let mut used = 1;
         if !mark.is_empty() {
@@ -2518,13 +2471,13 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
                 Some(from) => j - 1 + from,
                 None => j,
             };
-            let st = if e.matched.contains(&at) { hl(Hl::PmenuMatch) } else { Style::new() };
+            let st = if e.matched.contains(&at) { min_bold() } else { Style::new() };
             spans.push(Span::styled(c.to_string(), pick(st)));
         }
         used += str_width(&label);
         let a = alias(e);
         if !a.is_empty() {
-            spans.push(Span::styled(a.clone(), pick(hl(Hl::PmenuExtra))));
+            spans.push(Span::styled(a.clone(), pick(min_dim())));
             used += str_width(&a);
         }
         let pad = |used: &mut usize, to: usize, spans: &mut Vec<Span<'static>>| {
@@ -2542,7 +2495,7 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
             pad(&mut used, 1 + label_w + 2, &mut spans);
             let hint = truncate(e.hint.as_deref().unwrap_or(""), hint_w);
             used += str_width(&hint);
-            spans.push(Span::styled(hint, pick(hl(Hl::PmenuExtra))));
+            spans.push(Span::styled(hint, pick(min_dim())));
         }
         if extra_w > 0 && inner > used + 2 {
             let col = 1 + label_w + if hint_w > 0 { 2 + hint_w } else { 0 } + 2;
@@ -2550,7 +2503,7 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
             let room = inner.saturating_sub(used + 1);
             let t = truncate(&extra, room);
             used += str_width(&t);
-            spans.push(Span::styled(t, pick(hl(Hl::PmenuExtra))));
+            spans.push(Span::styled(t, pick(min_dim())));
         }
         pad(&mut used, inner, &mut spans);
         lines.push(Line::from(spans));
@@ -2559,7 +2512,7 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
         Some(i) => format!(" {}/{} ", i + 1, m.entries.len()),
         None => format!(" {} ", m.entries.len()),
     };
-    let mut panel = Panel::bordered().border_style(hl(Hl::PmenuBorder)).title_bottom(Line::from(count).right_aligned()).style(hl(Hl::Pmenu));
+    let mut panel = Panel::bordered().title_bottom(Line::from(count).right_aligned());
     if let Some(t) = dir_title {
         panel = panel.title(Line::from(t).left_aligned());
     }
@@ -2568,62 +2521,6 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
         panel = panel.title_bottom(Line::from(t!("view.completion_skills").into_owned()).left_aligned());
     }
     f.render_widget(Paragraph::new(lines).block(panel), rect);
-    if m.docs_visible() {
-        if let Some(e) = m.current() {
-            draw_completion_docs(f, area, rect, e, m.docs_scroll);
-        }
-    }
-}
-
-/// 슬래시 명령 설명 창: 설명 전체, 인자 힌트, 별칭. 자동완성 창 오른쪽(자리가 없으면 왼쪽, 그다음 위)에 아래를 맞춘다
-fn draw_completion_docs(f: &mut Frame, area: Rect, menu: Rect, e: &crate::complete::Entry, scroll: usize) {
-    // 떠 있는 창은 양옆 한 칸을 지우니(clear_rect) 자동완성 창과 한 칸 띄운다
-    let room_right = (area.x + area.width).saturating_sub(menu.x + menu.width + 1) as usize;
-    let room_left = menu.x.saturating_sub(area.x + 1) as usize;
-    let w = 50usize.min((area.width as usize).saturating_sub(2));
-    let (x, w) = if room_right >= 26 {
-        (menu.x + menu.width + 1, w.min(room_right))
-    } else if room_left >= 26 {
-        let w = w.min(room_left);
-        (menu.x - 1 - w as u16, w)
-    } else {
-        (menu.x, w.min((area.x + area.width - menu.x) as usize))
-    };
-    let inner = w.saturating_sub(4).max(8);
-    let mut text: Vec<Line> = vec![];
-    let no_desc = t!("view.completion_no_desc");
-    let desc = if e.desc.is_empty() { &*no_desc } else { e.desc.as_str() };
-    for l in desc.lines() {
-        text.extend(wrap(l, inner).into_iter().map(|t| Line::styled(t, hl(Hl::Pmenu))));
-    }
-    if let Some(h) = &e.hint {
-        text.push(Line::raw(""));
-        text.extend(wrap(&t!("view.completion_args", hint = h), inner).into_iter().map(|t| Line::styled(t, hl(Hl::PmenuExtra))));
-    }
-    if !e.aliases.is_empty() {
-        text.extend(wrap(&t!("view.completion_aliases", aliases = e.aliases.join(", ")), inner).into_iter().map(|t| Line::styled(t, hl(Hl::PmenuExtra))));
-    }
-    let max_h = 14usize.min((area.height as usize).saturating_sub(2));
-    let body_h = text.len().min(max_h.saturating_sub(2)).max(1);
-    let scroll = scroll.min(text.len().saturating_sub(body_h));
-    let h = body_h as u16 + 2;
-    let (x, y) = if room_right >= 26 || room_left >= 26 {
-        (x, (menu.y + menu.height).saturating_sub(h).max(area.y))
-    } else if menu.y >= area.y + h {
-        (x, menu.y - h)
-    } else {
-        return;
-    };
-    let rect = Rect { x, y, width: w as u16, height: h };
-    clear_rect(f, area, rect);
-    let more = if text.len() > body_h { format!(" {}/{} ", scroll + body_h, text.len()) } else { String::new() };
-    let panel = Panel::bordered()
-        .border_style(hl(Hl::PmenuBorder))
-        .title(format!(" /{} ", e.label))
-        .title_bottom(Line::from(more).right_aligned())
-        .padding(Padding::horizontal(1))
-        .style(hl(Hl::Pmenu));
-    f.render_widget(Paragraph::new(text.into_iter().skip(scroll).take(body_h).collect::<Vec<_>>()).block(panel), rect);
 }
 
 pub(crate) fn truncate(s: &str, width: usize) -> String {
@@ -5662,20 +5559,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn which_key_and_list_windows() {
+    fn which_key_is_not_drawn_and_list_windows() {
         use crate::overlay::{ListRow, ListView, WhichEntry, WhichKey};
         let mut s = state_with("multiturn", false);
         let e = |k: &str, l: &str, g| WhichEntry { key: k.into(), label: l.into(), group: g };
+        // which-key 창은 화면 플러그인이 그린다 (porchr-code pickers, 로드맵 UP-6b: code_pickers_tests.rs). 엔진은 그리지 않는다
         s.which_key = Some(WhichKey { prefix: "Space".into(), entries: vec![e(",", "세션 고르기", false), e("a", "에이전트", true), e("q", "나가기", true)] });
         let scr = screen(&mut s, 100, 20);
-        assert!(scr.contains("┌ Space "), "{scr}");
-        assert!(scr.contains(", → 세션 고르기") && scr.contains("a → +에이전트") && scr.contains("q → +나가기"), "{scr}");
-        // 낮은 화면에서는 여러 칸으로
-        let many: Vec<WhichEntry> = (b'a'..=b'p').map(|c| e(&(c as char).to_string(), "동작", false)).collect();
-        s.which_key = Some(WhichKey { prefix: "Space".into(), entries: many });
-        let scr = screen(&mut s, 100, 12);
-        let row = scr.lines().find(|l| l.contains("a → 동작")).expect(&scr);
-        assert!(row.matches("→ 동작").count() >= 2, "한 줄에 여러 칸\n{scr}");
+        assert!(!scr.contains("┌ Space ") && !scr.contains("a → +에이전트"), "엔진은 which-key 창을 그리지 않는다\n{scr}");
         s.which_key = None;
         let rows = vec![ListRow::new(["NORMAL", "Space qq", "나가기"]), ListRow::new(["", "", &"아주 긴 알림 ".repeat(20)])];
         s.list = Some(ListView::new(" 키맵 (2개) ", rows, "없음"));
@@ -5734,7 +5625,46 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn completion_menu_docs_and_hint() {
+    fn minimal_menu_and_cmdline_have_no_colors() {
+        use porchr_proto::AvailableCommand;
+        let mut s = state_with("multiturn", false);
+        assert!(s.set_theme("catppuccin-mocha"));
+        s.transcript.commands = vec![AvailableCommand::named("compact"), AvailableCommand::named("context")];
+        for c in "/co".chars() {
+            s.input.insert_char(c);
+        }
+        s.completion_refresh();
+        let row_of = |b: &ratatui::buffer::Buffer, pat: &str| (0..b.area.height).find(|y| (0..b.area.width).map(|x| b.cell((x, *y)).unwrap().symbol()).collect::<String>().contains(pat));
+        let mut t = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        let b = t.backend().buffer().clone();
+        let y = row_of(&b, "/compact").expect("최소판 메뉴");
+        let cells: Vec<ratatui::buffer::Cell> = (0..80).map(|x| b.cell((x, y)).unwrap().clone()).collect();
+        let slash = cells.iter().position(|c| c.symbol() == "/").unwrap();
+        let (c, m, border) = (&cells[slash + 1], &cells[slash + 3], &cells[slash - 2]);
+        assert_eq!((c.fg, c.bg), (Color::Reset, Color::Reset), "맞은 글자도 색이 없다: {c:?}");
+        assert!(c.modifier.contains(Modifier::BOLD | Modifier::REVERSED), "고른 줄의 맞은 글자는 굵게 뒤집기: {c:?}");
+        assert!(m.modifier.contains(Modifier::REVERSED) && !m.modifier.contains(Modifier::BOLD), "고른 줄은 뒤집기: {m:?}");
+        assert_eq!((border.symbol(), border.fg, border.bg), ("│", Color::Reset, Color::Reset), "테두리도 색이 없다");
+        // 찾기 줄 (머리줄 자리)
+        s.completion = None;
+        s.input.clear();
+        s.search_open(false, None);
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let _ = s.cmdline_key(&KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE));
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        let b = t.backend().buffer().clone();
+        let y = row_of(&b, "/z").expect("최소판 찾기 줄");
+        let p = b.cell((0, y)).unwrap();
+        assert!(p.symbol() == "/" && p.fg == Color::Reset && p.modifier.contains(Modifier::BOLD), "머리표는 굵게, 색 없이: {p:?}");
+        let x = (0..80).rev().find(|x| b.cell((*x, y)).unwrap().symbol() == "]").unwrap();
+        let n = b.cell((x, y)).unwrap();
+        assert!(n.fg == Color::Reset && n.modifier.contains(Modifier::BOLD), "[없음]은 굵게, 색 없이: {n:?}");
+        crate::theme::set_current(crate::theme::test_terminal());
+    }
+
+    #[test]
+    fn minimal_completion_menu_and_hint() {
         use porchr_proto::{AvailableCommand, AvailableCommandInput};
         let mut s = UiState::new("s".into(), CWD.into(), None);
         let long = "Free up context by summarizing the conversation so far. ".repeat(3);
@@ -5746,13 +5676,12 @@ pub(crate) mod tests {
             s.input.insert_char(c);
         }
         s.completion_refresh();
-        // 설명 창은 고른 줄에 잠깐 머문 뒤에
+        // 화면 플러그인이 맡지 않으면 엔진 최소판 메뉴 (같은 글, 색 없이). 설명 창은 없다 (화면 플러그인의 것: code_pickers_tests.rs, 로드맵 UP-6b)
         let scr = screen(&mut s, 100, 24);
         assert!(scr.contains("/compact") && scr.contains("<지시>") && scr.contains("/context") && scr.contains("1/2"), "{scr}");
-        assert!(!scr.contains(" /compact ─"), "설명 창은 아직\n{scr}");
         s.completion.as_mut().unwrap().selected_at -= crate::complete::DOCS_DELAY;
         let scr = screen(&mut s, 100, 24);
-        assert!(scr.contains("/compact ─") && scr.contains("인자: <지시>"), "설명 창\n{scr}");
+        assert!(!scr.contains("/compact ─") && !scr.contains("인자: <지시>"), "최소판에는 설명 창이 없다\n{scr}");
         // 메뉴는 커서 줄 위에, 이름 첫 글자는 입력창의 / 와 같은 열
         let lines: Vec<&str> = scr.lines().collect();
         let input_row = lines.iter().position(|l| l.contains("│/co")).expect("입력창");

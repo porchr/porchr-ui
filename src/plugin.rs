@@ -6957,3 +6957,8 @@ mod notify_claim_tests;
 #[cfg(test)]
 #[path = "pick_claim_tests.rs"]
 mod pick_claim_tests;
+
+/// 화면 묶음 porchr-code의 which-key 창·자동완성 창·찾기 줄 시험 (로드맵 UP-6b)
+#[cfg(test)]
+#[path = "code_pickers_tests.rs"]
+mod code_pickers_tests;
