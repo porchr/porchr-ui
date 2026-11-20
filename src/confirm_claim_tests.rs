@@ -95,7 +95,7 @@ fn delete(id: &str) -> Effect {
 fn a_claimed_shown_window_is_the_confirm_window() {
     let (mut l, mut st) = host("claim");
     let h = &mut l.host;
-    st.confirm_delete(vec!["s-1".into()]);
+    delete_by_key(&mut st, "s-1");
     let scr = frame(h, &mut st);
     assert!(scr.contains("시험 확인 창 1 · delete") && scr.contains("제목 세션 1개 지우기"), "{scr}");
     assert!(scr.contains("둘째 없음") && scr.contains("y·Enter 지우기 · n·Esc 그만두기"), "엔진 글 안내 줄: {scr}");
@@ -283,6 +283,11 @@ fn the_top_layer_does_not_cover_the_answer_pane_or_the_confirm() {
     h.start(&mut st);
     let scr = frame(h, &mut st);
     assert!(scr.contains("❯ 1. 허용") && !scr.contains("COVER"), "답 창과 겹치는 맨 위 층 창은 그리지 않는다\n{scr}");
+    // 그리지 못한 알림 창 대신 떠 있는 새 알림 하나를 맨 아래 줄 끝에 (맡은 알림이라도)
+    st.notify_gate.borrow_mut().claimed.insert(st.history.last().map_or(0, |n| n.id) + 1);
+    st.warn("답 창 때문에 가린 알림");
+    let scr = frame(h, &mut st);
+    assert!(scr.lines().last().unwrap().contains("주의: 답 창 때문에 가린 알림"), "{scr}");
     // 요청이 없으면 그린다, 확인 창은 그 위
     let mut st = state_with("multiturn", false);
     st.ask_settle = std::time::Duration::ZERO;
@@ -308,4 +313,26 @@ fn claims_from_a_failing_timer_are_dropped() {
     let scr = frame(h, &mut st);
     assert!(scr.contains("┌ 세션 1개 지우기") && !scr.contains("STALE"), "맡기를 버려 최소판\n{scr}");
     assert!(!st.confirm_by_plugin());
+}
+
+/// 사용자 키로 열지 않은 확인 창에 계속 치는 동안(답이 아닌 키마다 잠깐을 다시 잰다)은 글 속의 y·f가 답이 되지 않는다
+#[test]
+fn typing_on_into_a_confirm_not_opened_by_a_key_does_not_answer() {
+    for mode in ["claim", "none"] {
+        let (mut l, mut st) = host(mode);
+        let h = &mut l.host;
+        st.ask_settle = std::time::Duration::from_millis(120);
+        st.prompt_conflict("보낼 글".into(), "porchr 밖에서 열려 있다".into());
+        frame(h, &mut st);
+        // "ix the yes": 0.3초(여기서는 0.12초)를 넘겨 이어 치는 동안의 y도 답이 아니다
+        for c in "ix the yes".chars() {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            frame(h, &mut st);
+            assert!(key(h, &mut st, ch(c)).is_empty() && st.confirm.is_some(), "{mode}: {c:?}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        frame(h, &mut st);
+        assert!(key(h, &mut st, ch('y')).is_empty(), "{mode}: 치다 멈춘 뒤 첫 y는 아직 (이른 키 뒤 첫 예)");
+        assert_eq!(key(h, &mut st, ch('y')), vec![Effect::Prompt("보낼 글".into())], "{mode}: 그다음 y");
+    }
 }

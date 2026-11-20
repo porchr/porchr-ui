@@ -59,6 +59,13 @@ fn key(h: &mut PluginHost, st: &mut UiState, k: KeyEvent) -> Vec<Effect> {
     e
 }
 
+/// 사용자가 누른 키로 연 확인 창 (트리 d처럼: 사용자 키로 열지 않은 확인 창의 잠깐 막기는 confirm_claim_tests.rs)
+fn delete_by_key(st: &mut UiState, id: &str) {
+    st.ask_gate.borrow_mut().user_input(true);
+    st.confirm_delete(vec![id.into()]);
+    st.ask_gate.borrow_mut().user_input(false);
+}
+
 fn ch(c: char) -> KeyEvent {
     KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)
 }
@@ -73,7 +80,7 @@ fn delete_confirm_draws_engine_text_and_takes_yes_no() {
     for nvim in [false, true] {
         let (mut h, mut st) = setup(nvim);
         for (k, yes) in [(ch('y'), true), (ch('Y'), true), (ch('ㅛ'), true), (code(KeyCode::Enter), true), (ch('n'), false), (ch('N'), false), (ch('ㅜ'), false), (ch('q'), false), (ch('ㅂ'), false), (code(KeyCode::Esc), false)] {
-            st.confirm_delete(vec!["s".into()]);
+            delete_by_key(&mut st, "s");
             let scr = frame(&mut h, &mut st, 100, 30);
             assert!(scr.contains("┌ 세션 1개 지우기 ") && scr.contains("· 세션 s (지금 세션)") && scr.contains("y·Enter 지우기 · n·Esc 그만두기"), "{scr}");
             assert!(st.confirm_by_plugin(), "porchr-code confirm이 맡아 보인다");
@@ -94,7 +101,7 @@ fn delete_confirm_draws_engine_text_and_takes_yes_no() {
 #[test]
 fn alt_keys_follow_the_confirm() {
     let (mut h, mut st) = setup(false);
-    st.confirm_delete(vec!["m".into()]);
+    delete_by_key(&mut st, "m");
     let scr = frame(&mut h, &mut st, 100, 30);
     assert!(scr.contains("y·Enter 같이 지우기 · m main만 · n·Esc 그만두기"), "{scr}");
     assert!(key(&mut h, &mut st, ch('f')).is_empty() && st.confirm.is_some(), "지우기에 f는 없다");
@@ -110,7 +117,7 @@ fn alt_keys_follow_the_confirm() {
 #[test]
 fn width_follows_the_screen_and_a_low_screen_falls_back() {
     let (mut h, mut st) = setup(false);
-    st.confirm_delete(vec!["s".into()]);
+    delete_by_key(&mut st, "s");
     let wide = frame(&mut h, &mut st, 100, 30);
     let top = wide.lines().find(|l| l.contains("┌ 세션 1개 지우기")).unwrap();
     assert_eq!(crate::wrap::str_width(top.trim()), 64, "{top:?}");
@@ -127,7 +134,7 @@ fn width_follows_the_screen_and_a_low_screen_falls_back() {
 #[test]
 fn nvim_keys_do_not_leak_while_confirm_is_open() {
     let (mut h, mut st) = setup(true);
-    st.confirm_delete(vec!["s".into()]);
+    delete_by_key(&mut st, "s");
     frame(&mut h, &mut st, 100, 30);
     for k in [ch(' '), ch('2'), ch('j'), ch('d')] {
         assert!(key(&mut h, &mut st, k).is_empty(), "{k:?}");

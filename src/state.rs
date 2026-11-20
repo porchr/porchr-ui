@@ -982,6 +982,11 @@ impl UiState {
             }
             // 엔진 최소판: 다 보이기 전(그리기 전·화면이 낮다)에는 예·둘째 갈래를 받지 않는다 (무엇을 지우는지 보지 않고 지우지 않게)
             let o = c.key(key);
+            // 답이 아닌 키: 사용자 키로 열지 않은 확인 창이면 치던 글이 이어진다 (잠깐을 다시 잰다)
+            if o == ConfirmOutcome::Wait || (o == ConfirmOutcome::Alt && c.alt.is_none()) {
+                let id = c.id;
+                self.confirm_gate.borrow_mut().typing(id);
+            }
             if matches!(o, ConfirmOutcome::Yes | ConfirmOutcome::Alt) {
                 let id = c.id;
                 if self.confirm_gate.borrow().minimal != Some(id) {
@@ -1269,9 +1274,14 @@ impl UiState {
         }
     }
 
-    /// 떠 있는 알림 (새것부터, 몇 개까지: 맡은 것도, 시험)
+    /// 떠 있는 알림 (시험)
     #[cfg(test)]
     pub fn live_notice_items(&self, max: usize) -> Vec<&Notice> {
+        self.live_notices_any(max)
+    }
+
+    /// 떠 있는 알림 (새것부터, 몇 개까지: 맡은 것도). 답 창 때문에 알림 창을 그리지 못할 때 엔진이 보인다 (로드맵 UP-6a2)
+    pub fn live_notices_any(&self, max: usize) -> Vec<&Notice> {
         self.history.iter().rev().filter(|n| n.level > Level::Debug && n.at.elapsed() <= n.level.ttl()).take(max).collect()
     }
 

@@ -73,6 +73,17 @@ impl Gate {
         }
     }
 
+    /// 사용자 키로 열지 않은 확인 창에 답이 아닌 키(묶지 않은 글자 등)가 왔다: 치던 글이 이어진다. 잠깐을 다시 재고 그 뒤 첫 예도 막는다
+    /// (계속 치는 동안 글 속의 y·f가 답이 되지 않게)
+    pub fn typing(&mut self, id: u64) {
+        if self.opened == Some((id, false)) {
+            if let Some((s, _)) = self.shown.filter(|(s, _)| *s == id) {
+                self.shown = Some((s, Instant::now()));
+            }
+            self.early = Some(id);
+        }
+    }
+
     /// 예·둘째 갈래를 받아도 되나 (보였나는 따로 본다). 사용자 키로 연 확인 창은 늘 된다
     pub fn may_yes(&mut self, id: u64) -> Result<(), String> {
         if self.opened != Some((id, false)) {

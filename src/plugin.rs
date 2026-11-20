@@ -198,7 +198,8 @@
 //! - `porchr.win.get_view(w)`에 `rect`(틀까지)·`inner`(틀 안) = `{ row, col, width, height }` (화면 칸, 0부터: 그리기 전에 푼 자리, 자리가 없으면 0칸).
 //!   엔진 창 `"transcript"`·`"input"`도 (`width`·`height`는 틀 안 크기, `top`은 없다). `porchr.state().screen` = `{ width, height }`
 //! - 떠 있는 창의 `zindex`가 200 이상이면 맨 위 층: 옮기는 동안의 내장 고르기·목록 창 위, 확인·이름 바꾸기·처음 실행 창 밑에 그린다 (알림 창).
-//!   보이는 답 창과 겹치는 맨 위 층 창은 그동안 그리지 않는다 (답 창을 가린 채 답하지 않게)
+//!   보이는 답 창과 겹치는 맨 위 층 창은 그동안 그리지 않는다 (답 창을 가린 채 답하지 않게: 그동안 엔진이 떠 있는 새 알림 하나를 맨 아래 줄에).
+//!   답 창(`permission`)을 맨 위 층 zindex로 열어도 답 창이다
 //! - **확인 창** (confirm_api.rs): 엔진 동작이 연 확인 창(세션 지우기·보드 항목·칸 지우기·흐름 넘기기·이어받기와 보내기 충돌)을
 //!   `porchr.confirm.get()` → `{ id, kind = "delete"|"board_item"|"board_section"|"flow_handoff"|"adopt_open"|"prompt_open", title, lines,
 //!   hint, alt = nil | { key = "m"|"f", keys = {…} } }`(엔진 글, 없으면 nil)로 읽는다. `on_ui("confirm")`: 확인 창이 열리고 닫히고 바뀌면.
@@ -206,7 +207,8 @@
 //!   `false, 까닭` (할 일은 엔진이 갖고 있다: 플러그인은 그리기와 키만). **지금 확인 창을 맡아 글이 다 보이는 confirm 창이 없으면** 엔진의
 //!   최소판 확인 창이 뜨고 그 창은 그리지 않는다. 확인 창이 떠 있는 동안 키는 모두 확인 창으로 간다 (맡아 보이면 포커스와 상관없이 그 창의
 //!   키맵, 묶지 않은 키는 삼킨다). 예·둘째 갈래는 지난 그림에 다 보인 그 확인 창에만(최소판도), 사용자가 누른 키·마우스로만. 사용자 키로 열지 않은 확인 창
-//!   (이어받기·보내기 충돌, 타이머가 부른 지우기)은 답 창처럼 보인 뒤 0.3초 안의 예와 그 안에(또는 보이기 전에) 친 키 뒤 첫 예를 받지 않는다. 아니오는 늘 된다.
+//!   (이어받기·보내기 충돌, 타이머가 부른 지우기)은 답 창처럼 보인 뒤 0.3초 안의 예와 그 안에(또는 보이기 전에) 친 키 뒤 첫 예를 받지 않는다
+//!   (답이 아닌 키가 올 때마다 다시 잰다: 계속 치는 동안 글 속의 y·f가 답이 되지 않게). 아니오는 늘 된다.
 //!   맡기는 그것을 부른 함수(on_ui·타이머·키·작업·콜백)가 오류 없이 끝나야 된다. 확인 창이 떠 있는 동안 마우스는 받지 않는다 (옛 엔진 확인 창과 같다)
 //! - **알림** (notify_api.rs): `porchr.notify(msg, level)`은 전과 같고, `porchr.notify`는 표이기도 하다. `porchr.notify.history()` → 지난 알림 전부
 //!   (오래된 것부터, 200개까지) `{ {id, level = "debug"|"info"|"warn"|"error", msg, ttl_ms(알림 창에 떠 있는 시간, 기록은 0), age_ms}, … }`.
@@ -1586,6 +1588,12 @@ impl PluginHost {
         let user = std::mem::replace(&mut self.ask_gate.borrow_mut().user, true);
         self.win_consumed = false;
         let effects = self.panel_key(key, st, WinName::CONFIRM, true, false).unwrap_or_default();
+        // 창이 묶지 않은 키(치던 글): 사용자 키로 열지 않은 확인 창이면 잠깐을 다시 잰다 (confirm_api.rs `typing`)
+        if !self.win_consumed {
+            if let Some(id) = st.confirm.as_ref().map(|c| c.id) {
+                st.confirm_gate.borrow_mut().typing(id);
+            }
+        }
         self.ask_gate.borrow_mut().user = user;
         self.in_key = was;
         effects
@@ -1934,8 +1942,10 @@ impl PluginHost {
         };
         let Some(f) = f else { return vec![] };
         self.push_state(st);
+        let mark = self.cmds.borrow().len();
         if let Err(e) = f.call::<()>(text) {
             st.error(t!("plugin.error_prompt", win = win.name(), error = e));
+            self.drop_claims_since(mark);
         }
         self.drain(st)
     }
@@ -2602,8 +2612,10 @@ impl PluginHost {
         self.push_state(st);
         let Ok(arg) = serde_json::to_value(ev).map_err(|_| ()).and_then(|v| self.to_lua(&v).map_err(|_| ())) else { return vec![] };
         for f in funcs {
+            let mark = self.cmds.borrow().len();
             if let Err(e) = f.call::<()>(arg.clone()) {
                 st.error(t!("plugin.error_event", kind = kind, error = e));
+                self.drop_claims_since(mark);
             }
         }
         self.drain(st)

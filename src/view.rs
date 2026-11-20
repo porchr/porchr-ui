@@ -440,7 +440,12 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     // 그 이름의 Lua 창이 없으면 그 자리에 (위에서 그렸다), 있으면(숨음·크기 0·맡지 않음·옛 요청을 맡음) 그 창 위를 덮어 띄운다 (아래)
     let front = s.transcript.pending.first().map(|a| a.request_id().to_string());
     let lua_ask = s.panels.borrow().win(W::PERMISSION).map(|w| w.hidden);
-    let ask_rect = placed.iter().find(|p| p.name == W::PERMISSION && p.rect.area() > 0).map(|p| (p.rect, p.floating)).or_else(|| floats.iter().find(|(n, r)| *n == W::PERMISSION && r.area() > 0).map(|(_, r)| (*r, true)));
+    // (답 창을 맨 위 층 zindex로 연 플러그인 창도 답 창이다)
+    let ask_rect = placed
+        .iter()
+        .find(|p| p.name == W::PERMISSION && p.rect.area() > 0)
+        .map(|p| (p.rect, p.floating))
+        .or_else(|| floats.iter().chain(top_floats.iter()).find(|(n, r)| *n == W::PERMISSION && r.area() > 0).map(|(_, r)| (*r, true)));
     // 보인다 = 창에 자리가 있고 글 칸이 있다 (테두리만 남은 낮은 창은 아니다)
     // 창 커서를 쓰는 답 창(`cursor = "plugin"`: 고른 답 줄)이면 그 줄이 보여야 한다 (낮은 창에서 보이지 않는 줄을 확정하지 않게)
     let lua_ask_seen = s.panels.borrow().win(W::PERMISSION).is_some_and(|w| {
@@ -526,16 +531,24 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     // 맨 위 층의 Lua 창 (알림 창, 로드맵 UP-6a2): 고르기·목록 창 위, 확인·이름 바꾸기·처음 실행 창 밑. 보이는 답 창은 가리지 않는다: 겹치는
     // 창은 그동안 그리지 않는다 (답은 맡은 창에 보이는 맨 앞 요청에만 간다. 답 창 위를 덮은 채 답하지 않게)
     let answer_rect = if plugin_shows { ask_rect.map(|(r, _)| r) } else { minimal_rect };
+    let mut skipped_top = false;
     for (w, r) in top_floats.iter().copied().filter(|(n, _)| !skip(*n)) {
-        if answer_rect.is_some_and(|a| a.intersects(r)) {
+        if w != W::PERMISSION && answer_rect.is_some_and(|a| a.intersects(r)) {
+            skipped_top = true;
             continue;
         }
         clear_rect(f, full, r);
         draw_lua_win(f, r, s, w, true);
         s.mouse_wins.push((w, r));
     }
-    // 알림 창 플러그인이 맡지 않은 알림: 엔진 상태 줄이 있으면 그 끝에 (위에서 그렸다), 없으면 맨 아래 줄 끝에 (확인 창 밑)
-    if !engine_status {
+    // 알림 창 플러그인이 맡지 않은 알림: 엔진 상태 줄이 있으면 그 끝에 (위에서 그렸다), 없으면 맨 아래 줄 끝에 (확인 창 밑).
+    // 답 창 때문에 그리지 않은 맨 위 층 창(알림 창)이 있으면 맡은 알림이라도 떠 있는 새것 하나를 맨 아래 줄 끝에 (안 보인 채 사라지지 않게)
+    if skipped_top {
+        if let Some(n) = s.live_notices_any(1).into_iter().next() {
+            let (level, text) = notice_text(n);
+            notice_line(f, full, level, text);
+        }
+    } else if !engine_status {
         draw_notice_line(f, full, s);
     }
     // 확인 창 (로드맵 UP-6a2, confirm_api.rs): 지금 확인 창을 맡은 confirm Lua 창이 다 보이면 그 창, 아니면 엔진 최소판. 다 보인 것을 적어 둔다
@@ -1076,7 +1089,8 @@ fn lua_win_fits(s: &UiState, n: crate::wins::WinName, rect: Rect) -> bool {
     let (width, height) = (list.width as usize, list.height as usize);
     // 감는 창은 그릴 때와 같은 감기로 센다 (넓은 글자가 끝 칸에서 넘어가는 것까지)
     let rows: usize = if w.cfg.wrap { lines.iter().map(|l| wrap_spans(chunk_spans_idx(&l.chunks, &w.cfg.winhl, Style::new(), &mut None), width).len().max(1)).sum() } else { lines.len() };
-    height > 0 && rows <= height && (w.cfg.wrap || lines.iter().all(|l| str_width(&l.text()) <= width))
+    // 감는 창은 맨 위 줄도 0이어야 한다 (넘겨 둔 감는 창은 앞 줄이 안 보인다. 감지 않는 창은 다 들어가면 그릴 때 0으로 돌아온다)
+    height > 0 && rows <= height && (!w.cfg.wrap || w.view.top == 0) && (w.cfg.wrap || lines.iter().all(|l| str_width(&l.text()) <= width))
 }
 
 /// 엔진 최소판 확인 창 (가운데, 로드맵 UP-6a2: 화면 플러그인의 confirm 창이 맡아 보이지 않을 때). 같은 글·키, 색 없이 (테두리·제목은 굵게,
@@ -1137,16 +1151,25 @@ fn clear_rect(f: &mut Frame, area: Rect, rect: Rect) {
 
 /// 엔진의 알림 (로드맵 UP-6a2, notify_api.rs): 알림 창 플러그인이 맡지 않은 떠 있는 알림 중 새것 하나의 글 (주의·오류는 수준 이름과)
 fn fallback_notice(s: &UiState) -> Option<(crate::state::Level, String)> {
+    s.unclaimed_notices(1).into_iter().next().map(notice_text)
+}
+
+/// 알림 한 줄의 글 (주의·오류는 수준 이름과)
+fn notice_text(n: &crate::state::Notice) -> (crate::state::Level, String) {
     use crate::state::Level;
-    let n = s.unclaimed_notices(1).into_iter().next()?;
     let msg = n.msg.replace('\n', " ");
-    Some((n.level, if n.level >= Level::Warn { format!("{}: {msg}", crate::state::level_name(n.level)) } else { msg }))
+    (n.level, if n.level >= Level::Warn { format!("{}: {msg}", crate::state::level_name(n.level)) } else { msg })
 }
 
 /// 엔진의 알림 한 줄 (최소판): 알림 창 플러그인이 없거나 고장 났을 때, 엔진 상태 줄이 없으면 맨 아래 줄 오른쪽 끝에 덮어 쓴다 (색 없이,
 /// 주의·오류는 굵게). 엔진 상태 줄이 있으면 그 끝에 붙는다 (draw_status)
 fn draw_notice_line(f: &mut Frame, full: Rect, s: &UiState) {
     let Some((level, text)) = fallback_notice(s) else { return };
+    notice_line(f, full, level, text);
+}
+
+/// 맨 아래 줄 오른쪽 끝에 알림 한 줄 (색 없이, 주의·오류는 굵게)
+fn notice_line(f: &mut Frame, full: Rect, level: crate::state::Level, text: String) {
     if full.area() == 0 {
         return;
     }
