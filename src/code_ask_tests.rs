@@ -297,3 +297,18 @@ fn nvim_j_k_move_the_minimal_picker_over_the_plugin_pane() {
     t.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
     assert_eq!(t.st.ask.as_ref().unwrap().cursor, 1, "j는 최소판의 답 줄");
 }
+
+/// 답 창에서 사용자 키로 연 세션 찾기 창(엔진 동작 search.sessions_word가 화면 플러그인의 search.sessions{text}를 부른다)은 포커스를 받는다:
+/// 그 뒤 친 숫자는 찾는 말이지 권한 요청의 답이 아니다 (로드맵 UP-6c 검토 R1: 다음 고리에서 열려 포커스를 못 받았다)
+#[test]
+fn a_window_opened_by_the_users_key_takes_focus_from_the_answer_pane() {
+    let mut t = T::new(true, state_with("permission", true));
+    assert_eq!(t.st.focus, WinName::PERMISSION);
+    t.press("<Space>sw");
+    assert_eq!(t.st.focus.name(), "session_search", "사용자 키로 연 창은 답 창의 포커스도 가져간다");
+    assert!(t.screen().contains("세션 찾기"), "{}", t.screen());
+    assert_eq!(respond(&t.press("1")), None, "숫자는 찾는 말");
+    assert!(t.screen().contains("찾기 › 1"), "{}", t.screen());
+    t.press("<Esc>");
+    assert!(!t.screen().contains("┌ 세션 찾기"), "Esc로 닫는다");
+}

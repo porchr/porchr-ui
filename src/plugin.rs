@@ -1651,6 +1651,29 @@ impl PluginHost {
         }
     }
 
+    /// 엔진이 부를 부품 동작(`UiState::component_calls`)을 지금 부른다: 화면 플러그인이 등록한 것을 인자와 함께, 없으면 알린다 (조용한 것은 빼고).
+    /// 사용자 키·마우스가 부른 엔진 동작이 쌓은 것은 그 키 안에서 부른다 (`in_key`: 연 창이 답 창의 포커스도 가져간다. `search.sessions_word` →
+    /// `search.sessions{text}`가 다음 고리에서 열리면 포커스를 못 받아 그 뒤 키가 답 창으로 갔다, 로드맵 UP-6c 검토 R1). 나머지는 다음 고리(`fire_ui`)에서
+    fn run_component_calls(&mut self, st: &mut UiState) -> Vec<Effect> {
+        let mut effects = vec![];
+        for (name, args, quiet) in std::mem::take(&mut st.component_calls) {
+            let found = self.reg.borrow().actions.iter().rev().find(|a| a.name == name).map(|a| a.func.clone());
+            match found {
+                Some(k) => {
+                    let args = self.to_lua(&args).unwrap_or(LuaValue::Nil);
+                    let (res, more) = self.call_lua_action(&k, None, args, st);
+                    if let Err(e) = res {
+                        st.error(t!("plugin.error", error = e));
+                    }
+                    effects.extend(more);
+                }
+                None if !quiet => st.component_missing(&name),
+                None => {}
+            }
+        }
+        effects
+    }
+
     pub fn on_key(&mut self, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
         let was = std::mem::replace(&mut self.in_key, true);
         // 플러그인의 답 창(맡아 보이는 Lua 창 permission)에 포커스가 있으면: 창이 받지 않은 글자 키 바로 뒤의 Enter로 부른 답은 받지 않는다
@@ -1661,7 +1684,8 @@ impl PluginHost {
             self.ask_gate.borrow_mut().key_begin(key.code == KeyCode::Enter && plain);
         }
         self.win_consumed = false;
-        let effects = self.on_key_inner(key, st);
+        let mut effects = self.on_key_inner(key, st);
+        effects.extend(self.run_component_calls(st));
         if answering {
             let letter = matches!(key.code, KeyCode::Char(_)) && plain && !self.win_consumed;
             self.ask_gate.borrow_mut().key_end(letter);
@@ -2744,21 +2768,7 @@ impl PluginHost {
             m.settle_docs(std::time::Instant::now());
         }
         // 엔진이 부를 부품 동작 (세션 찾기의 보드 항목 → board.show 등): 화면 플러그인이 등록한 것을 인자와 함께. 없으면 알린다 (조용한 것은 빼고)
-        for (name, args, quiet) in std::mem::take(&mut st.component_calls) {
-            let found = self.reg.borrow().actions.iter().rev().find(|a| a.name == name).map(|a| a.func.clone());
-            match found {
-                Some(k) => {
-                    let args = self.to_lua(&args).unwrap_or(LuaValue::Nil);
-                    let (res, more) = self.call_lua_action(&k, None, args, st);
-                    if let Err(e) = res {
-                        st.error(t!("plugin.error", error = e));
-                    }
-                    effects.extend(more);
-                }
-                None if !quiet => st.component_missing(&name),
-                None => {}
-            }
-        }
+        effects.extend(self.run_component_calls(st));
         // 고리 한 번: 배치 함수 → 배치를 풀어 Lua 창의 크기를 적는다 → on_ui → 그리기. 핸들러가 바꾼 것(모드·포커스·창 열기·
         // 줄 채우기)도 다시 풀어 알린다. 서로 바꾸며 끝없이 돌지 않게 네 번까지
         for _ in 0..4 {
@@ -3042,7 +3052,8 @@ impl PluginHost {
         let was = std::mem::replace(&mut self.in_key, true);
         // 사용자가 누른 마우스: 답 창 플러그인의 답을 받는다 (ask_api.rs)
         self.ask_gate.borrow_mut().user_input(true);
-        let effects = self.mouse_click_inner(st, win, x, y);
+        let mut effects = self.mouse_click_inner(st, win, x, y);
+        effects.extend(self.run_component_calls(st));
         self.ask_gate.borrow_mut().user_input(false);
         self.in_key = was;
         effects
