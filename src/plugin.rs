@@ -1866,9 +1866,10 @@ impl PluginHost {
         };
         let raw = key_token(key);
         let mut tok = raw.clone();
-        // 한글 자모를 같은 자리 영문 키로: 글을 받지 않는 모드, 그리고 글을 받는 모드라도 입력창 밖(대화 창·트리·보드: 친 글자가 들어갈 곳이 없다).
+        // 한글 자모를 같은 자리 영문 키로: 글을 받지 않는 모드, 그리고 글을 받는 모드라도 입력창 밖(대화 창·트리·보드: 친 글자가 들어갈 곳이 없다)이나
+        // 여러 키 묶음의 다음 키를 기다릴 때(Ctrl+X 다음 ㄴ = s: 묶음에 없으면 그 키는 혼자 다시 처리되어 한글 그대로 들어간다).
         // 모드가 하나인 조작(normal, 로드맵 UP-7)에서도 한글 상태로 트리의 q 등이 먹게
-        if self.hangul_keys && (!mode.input || st.focus != WinName::INPUT) {
+        if self.hangul_keys && (!mode.input || st.focus != WinName::INPUT || !self.pending_keys.is_empty()) {
             tok = hangul_to_qwerty(&tok);
         }
         // 글자 하나를 기다리는 중 (`m` 다음): 글자면 그 동작, Esc나 다른 키는 그만두기
@@ -7561,3 +7562,8 @@ mod search_api_tests;
 #[cfg(test)]
 #[path = "code_sessions_tests.rs"]
 mod code_sessions_tests;
+
+/// 화면 묶음 porchr-code의 normal 조작 플러그인·처음 실행 창의 조작 고르기 시험 (로드맵 UP-7)
+#[cfg(test)]
+#[path = "code_keymap_tests.rs"]
+mod code_keymap_tests;
