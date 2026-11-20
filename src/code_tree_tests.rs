@@ -274,12 +274,12 @@ fn nvim_yank_rename_wide_fork_sub_move_and_folder_pick() {
     t.press("y");
     assert_eq!(t.notice(), "폴더 경로를 복사했다: /w/a");
     t.press("r");
-    assert!(t.st.rename.is_none() && t.notice().contains("폴더 줄은 바꿀 이름이 없다"), "폴더 줄의 r");
+    assert!(super::code_lists_tests::renaming(&t.h).is_none() && t.notice().contains("폴더 줄은 바꿀 이름이 없다"), "폴더 줄의 r");
     assert!(t.press("c").is_empty() && t.notice().contains("세션 줄"), "폴더 줄의 c는 알리기만");
     assert!(t.press("s").is_empty() && t.notice().contains("main 줄"), "폴더 줄의 s");
     t.press("j");
     t.press("r");
-    assert_eq!(t.st.rename.as_ref().map(|e| e.session_id.as_str()), Some("a2"), "r: 커서 세션 이름 바꾸기 창");
+    assert_eq!(super::code_lists_tests::renaming(&t.h).as_deref(), Some("a2"), "r: 커서 세션 이름 바꾸기 창 (화면 묶음 pickers)");
     t.press("<Esc>");
     assert_eq!(t.press("c"), vec![Effect::ForkSession { session_id: "a2".into(), then_prompt: None }], "c: 커서 세션 fork");
     assert_eq!(t.press("s"), vec![Effect::NewSubSession { parent: "a2".into(), cwd: "/w/a".into() }], "s: 커서 main 아래 sub");

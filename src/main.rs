@@ -50,7 +50,6 @@ mod screen;
 mod search_all;
 mod search_api;
 mod setup;
-mod session_edit;
 mod sessions;
 mod theme;
 mod termkeys;
@@ -482,10 +481,8 @@ async fn run(
                         // 옮기는 동안의 내장 떠 있는 창 → 포커스 창의 글 받는 줄(플러그인 Lua 창) → 답 창 → 입력창 (키 차례와 같다)
                         let taken = app.state.setup.open
                             || app.state.cmdline_paste(&text)
-                            || app.state.search_all.paste(&text, std::time::Instant::now())
                             || app.state.folder_paste(&text)
-                            || app.state.adopt_paste(&text)
-                            || app.state.rename_paste(&text);
+                            || app.state.adopt_paste(&text);
                         // 엔진의 최소판 답 고르기가 글을 받는 중이면 그것이 먼저 (그 밑에 맡지 않은 플러그인 답 창이 있어도, 로드맵 UP-6a)
                         if taken || app.state.ask_paste(&text) {
                         } else if let Some(effects) = app.prompt_paste(&text) {

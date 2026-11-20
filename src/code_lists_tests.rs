@@ -14,17 +14,17 @@ fn dir(k: &str, def: &str) -> PathBuf {
     }
 }
 
-struct T {
-    h: PluginHost,
-    st: UiState,
-    w: u16,
-    ht: u16,
-    effects: Vec<Effect>,
+pub(crate) struct T {
+    pub(crate) h: PluginHost,
+    pub(crate) st: UiState,
+    pub(crate) w: u16,
+    pub(crate) ht: u16,
+    pub(crate) effects: Vec<Effect>,
 }
 
 impl T {
     /// 화면 묶음 (+ porchr-nvim) (+ 뒤에 읽는 시험 플러그인)
-    fn new(nvim: bool, extra: Option<&str>, mut st: UiState) -> T {
+    pub(crate) fn new(nvim: bool, extra: Option<&str>, mut st: UiState) -> T {
         porchr_client::lang::pin(porchr_proto::Lang::Ko);
         let code = dir("PORCHR_CODE_DIR", "porchr-code");
         let cli = if nvim { vec![dir("PORCHR_NVIM_DIR", "porchr-nvim")] } else { vec![] };
@@ -42,7 +42,7 @@ impl T {
         t
     }
 
-    fn draw(&mut self) -> (String, Option<Position>) {
+    pub(crate) fn draw(&mut self) -> (String, Option<Position>) {
         let more = self.h.fire_ui(&mut self.st, Rect::new(0, 0, self.w, self.ht));
         self.effects.extend(more);
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(self.w, self.ht)).unwrap();
@@ -56,18 +56,18 @@ impl T {
         (crate::view::screen(&mut self.st, self.w, self.ht), cur)
     }
 
-    fn frame(&mut self) -> String {
+    pub(crate) fn frame(&mut self) -> String {
         self.draw().0
     }
 
-    fn run(&mut self, name: &str) -> Vec<Effect> {
+    pub(crate) fn run(&mut self, name: &str) -> Vec<Effect> {
         let mut e = self.h.run_named(name, &mut self.st, None);
         self.frame();
         e.append(&mut self.effects);
         e
     }
 
-    fn key(&mut self, ev: KeyEvent) -> Vec<Effect> {
+    pub(crate) fn key(&mut self, ev: KeyEvent) -> Vec<Effect> {
         let st = &mut self.st;
         let mut effects = if let Some(e) = st.overlay_key(&ev) {
             e
@@ -83,7 +83,7 @@ impl T {
     }
 
     /// 키 글: 글자 하나씩, `<CR>` `<Esc>` `<Tab>` `<Up>` `<Down>` `<BS>` `<C-x>`
-    fn press(&mut self, keys: &str) -> Vec<Effect> {
+    pub(crate) fn press(&mut self, keys: &str) -> Vec<Effect> {
         let mut effects = vec![];
         let mut rest = keys;
         while let Some(c) = rest.chars().next() {
@@ -110,7 +110,7 @@ impl T {
         effects
     }
 
-    fn notices(&self) -> Vec<String> {
+    pub(crate) fn notices(&self) -> Vec<String> {
         self.st.history.iter().map(|n| n.msg.clone()).collect()
     }
 }
@@ -128,6 +128,11 @@ pub(crate) fn list_window(h: &PluginHost) -> Option<(String, Vec<Vec<String>>)> 
         .unwrap()
         .map(|t| (t.get::<String>(1).unwrap(), t.get::<mlua::Table>(2).unwrap().sequence_values::<Vec<String>>().map(|r| r.unwrap()).collect()));
     v
+}
+
+/// 화면 묶음 pickers의 이름 바꾸기 창이 바꾸는 세션 id (떠 있지 않으면 None)
+pub(crate) fn renaming(h: &PluginHost) -> Option<String> {
+    h.lua.load(r#"local r = require("porchr_code.pickers.sessions").renaming(); return r and r.id"#).eval::<Option<String>>().unwrap()
 }
 
 fn state() -> UiState {
@@ -220,7 +225,7 @@ fn session_info_keys() {
     assert!(!t.frame().contains("세션 정보 ·"), "Enter로 닫는다");
     t.run("session.info");
     t.press("ㄱ");
-    assert!(t.st.rename.is_some(), "r(ㄱ)로 이름 바꾸기 창");
+    assert_eq!(renaming(&t.h).as_deref(), Some("s1"), "r(ㄱ)로 이름 바꾸기 창 (화면 묶음 pickers)");
 }
 
 /// 구독 사용량: 열 때 코어에 다시 묻는다, 에이전트 머리 줄·창마다 한 줄·받은 때·알린 세션, 사용량이 바뀌면 다시 그린다

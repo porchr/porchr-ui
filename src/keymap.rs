@@ -90,7 +90,6 @@ pub enum Action {
     AskFocus,
     /// 답 창에서 나간다 (요청은 기다린다): 답 창에 오기 전 창으로 (곁 창을 지나 들어왔으면 그 앞 창, 로드맵 UP-6a: 답 창 플러그인의 Esc)
     AskLeave,
-    SessionPick,
     /// 포커스가 있는 Lua 창의 엔진 커서 (플러그인 API 3, `cursor = "engine"`, 로드맵 UP-2a2). 숫자 접두를 센다
     WinCursorDown,
     WinCursorUp,
@@ -99,8 +98,7 @@ pub enum Action {
     WinCursorHalfDown,
     WinCursorHalfUp,
     SessionDelete,
-    /// 지금 세션 이름 바꾸기 창 (로드맵 U-a, `session.rename`), 지금 세션 id 복사
-    SessionRename,
+    /// 지금 세션 id 복사 (이름 바꾸기 창 `session.rename`은 화면 플러그인, 로드맵 UP-6c)
     SessionYank,
     /// 구독 사용량을 코어에 다시 묻는다 (받은 때가 새로 바뀐다, 로드맵 UP-6b2: 화면 플러그인의 사용량 창이 열 때 부른다)
     UsageRefresh,
@@ -146,9 +144,8 @@ pub enum Action {
     SearchPartForward,
     SearchPartBackward,
     SearchDeclaration,
-    /// 세션 찾기 창 (단계 6-2, search_all.rs): 세션을 넘어 코어 색인에서 찾는다 (ADR-0026)
-    SearchSessions,
-    /// 커서 낱말(visual이면 고른 글)로 세션 찾기 창을 연다 (LazyVim `<leader>sw`)
+    /// 커서 낱말(visual이면 고른 글)로 세션 찾기 창을 연다 (LazyVim `<leader>sw`): 엔진이 말을 만들어 화면 플러그인의 `search.sessions{text}`를
+    /// 부른다 (세션 찾기 창은 화면 플러그인, 로드맵 UP-6c)
     SearchSessionsWord,
     /// 턴 점프 (묶음 D-3, 대화 창): 앞·다음 사용자 질문 블록
     TurnNext,
@@ -201,12 +198,13 @@ pub enum Action {
 }
 
 /// 옮기는 동안 엔진에 남은 부품의 동작 가운데 창을 여는 것 (트리·보드 밖). 플러그인이 같은 이름을 등록하면 엔진 것은 숨는다
-const COMPONENT_WINDOWS: &[&str] = &["session.pick", "session.rename", "session.new_folder", "session.adopt", "search.sessions", "search.sessions_word", "setup.permission"];
+const COMPONENT_WINDOWS: &[&str] = &["session.new_folder", "session.adopt", "setup.permission"];
 
 /// 엔진에는 없고 기본 화면 플러그인(porchr-code)이 등록하는 동작의 이름 (옮긴 부품: 트리 `tree.*`·보드 창 `board.*`(데이터 동작 밖)·
-/// 목록 창). 조작 플러그인·사용자 init.lua·내장 키맵이 이 이름으로 묶는다: 누를 때 등록한 플러그인이 없으면 모르는 동작이 아니라
-/// 기본 화면 플러그인의 동작이라고 알린다 (로드맵 UP-6b2: 목록 창 일곱)
-const SCREEN_ACTIONS: &[&str] = &["keymap.list", "keymap.window", "notify.history", "theme.pick", "flow.view", "session.info", "usage.view"];
+/// 목록 창·고르기 창). 조작 플러그인·사용자 init.lua·내장 키맵이 이 이름으로 묶는다: 누를 때 등록한 플러그인이 없으면 모르는 동작이 아니라
+/// 기본 화면 플러그인의 동작이라고 알린다 (로드맵 UP-6b2: 목록 창 일곱, UP-6c: 세션 고르기·이름 바꾸기·세션 찾기)
+const SCREEN_ACTIONS: &[&str] =
+    &["keymap.list", "keymap.window", "notify.history", "theme.pick", "flow.view", "session.info", "usage.view", "session.pick", "session.rename", "search.sessions"];
 
 /// 기본 화면 플러그인이 등록하는 동작 이름인가 ([`SCREEN_ACTIONS`], `tree.*`, `board.*`)
 pub fn screen_action(name: &str) -> bool {
@@ -307,7 +305,6 @@ impl Action {
         Action::PermissionDeny,
         Action::AskFocus,
         Action::AskLeave,
-        Action::SessionPick,
         Action::WinCursorDown,
         Action::WinCursorUp,
         Action::WinCursorFirst,
@@ -315,7 +312,6 @@ impl Action {
         Action::WinCursorHalfDown,
         Action::WinCursorHalfUp,
         Action::SessionDelete,
-        Action::SessionRename,
         Action::SessionYank,
         Action::UsageRefresh,
         Action::PermissionModeNext,
@@ -354,7 +350,6 @@ impl Action {
         Action::SearchPartForward,
         Action::SearchPartBackward,
         Action::SearchDeclaration,
-        Action::SearchSessions,
         Action::SearchSessionsWord,
         Action::TurnNext,
         Action::TurnPrev,
@@ -426,7 +421,6 @@ impl Action {
             Action::PermissionDeny => "permission.deny",
             Action::AskFocus => "ask.focus",
             Action::AskLeave => "ask.leave",
-            Action::SessionPick => "session.pick",
             Action::WinCursorDown => "win.cursor_down",
             Action::WinCursorUp => "win.cursor_up",
             Action::WinCursorFirst => "win.cursor_first",
@@ -434,7 +428,6 @@ impl Action {
             Action::WinCursorHalfDown => "win.cursor_half_down",
             Action::WinCursorHalfUp => "win.cursor_half_up",
             Action::SessionDelete => "session.delete",
-            Action::SessionRename => "session.rename",
             Action::UsageRefresh => "usage.refresh",
             Action::PermissionModeNext => "permission_mode.next",
             Action::SessionYank => "session.yank",
@@ -473,7 +466,6 @@ impl Action {
             Action::SearchPartForward => "search.part_forward",
             Action::SearchPartBackward => "search.part_backward",
             Action::SearchDeclaration => "search.declaration",
-            Action::SearchSessions => "search.sessions",
             Action::SearchSessionsWord => "search.sessions_word",
             Action::TurnNext => "turn.next",
             Action::TurnPrev => "turn.prev",
@@ -556,7 +548,6 @@ impl Action {
             Action::PermissionDeny => t!("keymap.permission_deny"),
             Action::AskFocus => t!("keymap.ask_focus"),
             Action::AskLeave => t!("keymap.ask_leave"),
-            Action::SessionPick => t!("keymap.session_pick"),
             Action::WinCursorDown => t!("keymap.win_cursor_down"),
             Action::WinCursorUp => t!("keymap.win_cursor_up"),
             Action::WinCursorFirst => t!("keymap.win_cursor_first"),
@@ -564,7 +555,6 @@ impl Action {
             Action::WinCursorHalfDown => t!("keymap.tree_half_down"),
             Action::WinCursorHalfUp => t!("keymap.tree_half_up"),
             Action::SessionDelete => t!("keymap.session_delete"),
-            Action::SessionRename => t!("keymap.session_rename"),
             Action::UsageRefresh => t!("keymap.usage_refresh"),
             Action::PermissionModeNext => t!("keymap.permission_mode_next"),
             Action::SessionYank => t!("keymap.session_yank"),
@@ -603,7 +593,6 @@ impl Action {
             Action::SearchPartForward => t!("keymap.search_part_forward"),
             Action::SearchPartBackward => t!("keymap.search_part_backward"),
             Action::SearchDeclaration => t!("keymap.search_declaration"),
-            Action::SearchSessions => t!("keymap.search_sessions"),
             Action::SearchSessionsWord => t!("keymap.search_sessions_word"),
             Action::TurnNext => t!("keymap.turn_next"),
             Action::TurnPrev => t!("keymap.turn_prev"),
@@ -646,10 +635,10 @@ pub const BUILTIN: &[(Place, &str, Bind)] = &[
     (Place::Global, "Ctrl+X", Bind::Act(Action::Cancel)),
     (Place::Global, "Ctrl+N", Bind::Act(Action::NewSession)),
     (Place::Global, "Ctrl+R", Bind::Act(Action::Reconnect)),
-    (Place::Global, "Ctrl+O", Bind::Act(Action::SessionPick)),
+    (Place::Global, "Ctrl+O", Bind::Component("session.pick")),
     (Place::Global, "Ctrl+T", Bind::Component("tree.toggle")),
     (Place::Global, "Ctrl+P", Bind::Component("board.toggle")),
-    (Place::Global, "Ctrl+F", Bind::Act(Action::SearchSessions)),
+    (Place::Global, "Ctrl+F", Bind::Component("search.sessions")),
     (Place::Global, "Ctrl+G", Bind::Act(Action::SessionNextWaiting)),
     (Place::Global, "Ctrl+C", Bind::Act(Action::ClearInput)),
     (Place::Global, "Tab", Bind::Act(Action::FocusNext)),
@@ -763,8 +752,22 @@ fn component_label(n: &'static str) -> Cow<'static, str> {
         "board.half_up" => t!("keymap.board_half_up"),
         "board.open" => t!("keymap.board_open"),
         "board.delete" => t!("keymap.board_delete"),
+        "session.pick" => t!("keymap.session_pick"),
+        "search.sessions" => t!("keymap.search_sessions"),
         n => Cow::Borrowed(n),
     }
+}
+
+/// 안내 문구에 쓰는 내장 키 이름 중 화면 플러그인 동작(세션 고르기 Ctrl+O 등): (동작 이름, "Ctrl+O") (전역 키만, 처음 것, 로드맵 UP-6c)
+pub fn builtin_screen_key_names() -> Vec<(&'static str, String)> {
+    let mut v: Vec<(&'static str, String)> = vec![];
+    for (place, key, b) in BUILTIN {
+        let Bind::Component(n) = b else { continue };
+        if *place == Place::Global && !v.iter().any(|(x, _)| x == n) {
+            v.push((*n, key.to_string()));
+        }
+    }
+    v
 }
 
 /// 안내 문구에 쓰는 내장 키 이름: "Ctrl+X" (전역 키만, 처음 것. 엔진 동작만)
@@ -805,10 +808,10 @@ pub fn default_key(focus: WinName, key: &KeyEvent, global: bool) -> KeyResult {
             K::Char('x') if ctrl => return A(Action::Cancel),
             K::Char('n') if ctrl => return A(Action::NewSession),
             K::Char('r') if ctrl => return A(Action::Reconnect),
-            K::Char('o') if ctrl => return A(Action::SessionPick),
-            K::Char('t') if ctrl => return KeyResult::Component("tree.toggle"),
-            K::Char('p') if ctrl => return KeyResult::Component("board.toggle"),
-            K::Char('f') if ctrl => return A(Action::SearchSessions),
+            K::Char('o') if ctrl => return C("session.pick"),
+            K::Char('t') if ctrl => return C("tree.toggle"),
+            K::Char('p') if ctrl => return C("board.toggle"),
+            K::Char('f') if ctrl => return C("search.sessions"),
             K::Char('g') if ctrl => return A(Action::SessionNextWaiting),
             K::Char('c') if ctrl => return A(Action::ClearInput),
             K::Tab => return A(Action::FocusNext),

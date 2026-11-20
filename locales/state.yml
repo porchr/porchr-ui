@@ -36,9 +36,6 @@ state.yank_session_id:
 state.component_missing:
   en: "Default screen plugin part: no plugin registers %{name} (porchr-code)"
   ko: "기본 화면 플러그인의 동작: %{name}을(를) 등록한 플러그인이 없다 (porchr-code)"
-state.no_sessions:
-  en: "No sessions"
-  ko: "세션이 없다"
 state.tree_yanked:
   en: "Copied the %{what}: %{text}"
   ko: "%{what}를 복사했다: %{text}"

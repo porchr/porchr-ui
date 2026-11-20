@@ -3,27 +3,3 @@ _version: 2
 search_all.not_in_session:
   en: "That message isn't in this session"
   ko: "그 메시지가 이 세션에 없다"
-search_all.kind_user:
-  en: "user"
-  ko: "질문"
-search_all.kind_agent:
-  en: "agent"
-  ko: "답"
-search_all.kind_thought:
-  en: "thought"
-  ko: "생각"
-search_all.kind_tool:
-  en: "tool"
-  ko: "도구"
-search_all.kind_ask:
-  en: "ask"
-  ko: "질문 창"
-search_all.kind_board:
-  en: "board"
-  ko: "보드"
-search_all.kind_output:
-  en: "output"
-  ko: "출력"
-search_all.kind_message:
-  en: "message"
-  ko: "받은 글"

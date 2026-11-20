@@ -12,7 +12,8 @@
 //!
 //! **도는 아이콘** (에이전트 줄의 턴 진행, 트리·고르기 창의 도는 세션): 모든 세트가 Claude Code와 같은 글리프 애니메이션
 //! `· ✢ ✳ ✶ ✻ ✽`(갔다가 돌아온다, 120ms마다)이다 (사용자 요청 2026-11-04. 세트가 바꾸지 않는다). 지금 칸은 시각으로 정하고(`spinner`),
-//! 도는 것이 보이는 동안 porchr-ui가 다음 칸 때에 깨어나 다시 그린다 (`spinner_deadline`, `UiState::spinning`)
+//! 화면 플러그인은 조각의 `anim`(같은 시작·120ms)으로 돌리고, 엔진은 그 칸 때에 깨어나 다시 그린다 (`tick`, 로드맵 UP-6c: 엔진이 그리는
+//! 도는 아이콘은 없다. `porchr.icons.get("SessionRunning")`은 지금 칸)
 
 use porchr_proto::ToolKind;
 use std::cell::{Cell, RefCell};
@@ -32,9 +33,8 @@ const FROZEN_DEFAULT: Option<usize> = None;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
-    /// 세션 상태 (트리, 고르기 창): 쉼, 돎, 답 대기(뒤에 수), 끝남
+    /// 세션 상태 (트리, 고르기 창): 쉼, 답 대기(뒤에 수), 끝남. 도는 세션의 도는 아이콘은 `spinner`
     SessionIdle,
-    SessionRunning,
     SessionWaiting,
     SessionExited,
     /// 도구 상태
@@ -131,7 +131,6 @@ impl Icon {
     fn plain(self) -> &'static str {
         match self {
             Icon::SessionIdle => "·",
-            Icon::SessionRunning => spinner(),
             Icon::SessionWaiting => "?",
             Icon::SessionExited => "○",
             Icon::ToolRunning => "…",
@@ -192,13 +191,6 @@ fn start() -> Instant {
 pub fn spinner() -> &'static str {
     let i = FROZEN.with(|f| f.get()).unwrap_or_else(|| (start().elapsed().as_millis() / SPINNER_STEP.as_millis()) as usize);
     SPINNER[i % SPINNER.len()]
-}
-
-/// 도는 아이콘의 다음 칸 때 (그때 다시 그린다)
-pub fn spinner_deadline() -> Instant {
-    let step = SPINNER_STEP.as_millis();
-    let next = (start().elapsed().as_millis() / step + 1) * step;
-    start() + Duration::from_millis(next as u64)
 }
 
 /// 도는 글(플러그인 조각의 `anim`)의 지금 칸 번호: `ms`마다 하나씩 (도는 아이콘과 같은 시작. 시험은 0에 멈춰 둔다)
@@ -307,9 +299,6 @@ pub fn tool_kind_name(kind: Option<ToolKind>) -> &'static str {
 
 /// 지금 세트의 아이콘 (세트에 없으면 plain)
 pub fn get(i: Icon) -> &'static str {
-    if matches!(i, Icon::SessionRunning) {
-        return spinner();
-    }
     NAMES.iter().find(|(_, x)| *x == i).and_then(|(k, _)| active_glyph(k)).unwrap_or_else(|| i.plain())
 }
 
@@ -346,7 +335,6 @@ mod tests {
 
     const ALL: &[Icon] = &[
         Icon::SessionIdle,
-        Icon::SessionRunning,
         Icon::SessionWaiting,
         Icon::SessionExited,
         Icon::ToolRunning,
@@ -367,9 +355,9 @@ mod tests {
 
     #[test]
     fn spinner_turns_like_claude_code() {
-        assert_eq!(get(Icon::SessionRunning), "✻", "시험에서는 ✻에 멈춰 있다");
+        assert_eq!(get_named("SessionRunning"), Some("✻"), "시험에서는 ✻에 멈춰 있다");
         use_test_nerd(true);
-        assert_eq!(get(Icon::SessionRunning), "✻", "nerd도 같은 애니메이션");
+        assert_eq!(get_named("SessionRunning"), Some("✻"), "nerd도 같은 애니메이션");
         use_test_nerd(false);
         let frames: Vec<&str> = (0..SPINNER.len()).map(|i| {
             freeze_spinner(Some(i));
@@ -377,8 +365,6 @@ mod tests {
         }).collect();
         assert_eq!(frames.join(""), "·✢✳✶✻✽✽✻✶✳✢·");
         freeze_spinner(None);
-        let d = spinner_deadline();
-        assert!(d > Instant::now() && d <= Instant::now() + SPINNER_STEP, "다음 칸은 120ms 안");
         assert!(SPINNER.contains(&spinner()));
         freeze_spinner(FROZEN_DEFAULT);
     }

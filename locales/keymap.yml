@@ -225,9 +225,6 @@ keymap.board_half_up:
 keymap.session_delete:
   en: "Delete session"
   ko: "세션 지우기"
-keymap.session_rename:
-  en: "Rename session"
-  ko: "세션 이름 바꾸기"
 keymap.usage_refresh:
   en: "Ask again for subscription usage"
   ko: "구독 사용량 다시 묻기"
