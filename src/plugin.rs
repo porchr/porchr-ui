@@ -244,6 +244,9 @@
 //!   `agent`·`overage_status`·`overage_disabled_reason`·`using_overage`, `porchr.fetch("board", { session })` → `{ session_id, items, sections }`
 //! - **동작:** `board.copy{from, ids}`(그 항목을 바로 가져온다), `usage.refresh`(코어에 다시 묻는다), `flow.edit_report{flow_id, index}`(그 단계의
 //!   보고 파일을 `$EDITOR`로, 없으면 알린다)
+//! - **떠 있는 modal 창:** 포커스가 떠 있는 modal Lua 창(목록 창·글 받는 창)에 있으면 그 창을 연 창(그 앞에 있던 아직 있는 창: 입력창·대화 창·
+//!   트리·보드 …)을 엔진이 포커스 모양으로 그린다 (테두리·고른 블록 표, 터미널 커서·키는 진짜 포커스). `on_ui("focus")`의 `to_modal`(그런 창으로
+//!   갔다)·`from_modal`(그런 창에서 왔다, 그 창이 닫혔어도): 그 창을 연 창의 플러그인이 "나갔다"로 보지 않게 (떠 있는 트리·보드를 닫지 않는다)
 //!
 //! API 2부터 있던 것 (그대로):
 //! - `porchr.opt.leader` (기본 " "), `porchr.opt.hangul_keys` (기본 false: 입력을 받지 않는 모드에서 한글 자모를 QWERTY 자리로)
