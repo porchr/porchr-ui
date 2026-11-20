@@ -90,6 +90,12 @@ plugin.bad_win:
 plugin.bad_opts_arg:
   en: "The fourth argument must be a description or a table ({ desc, win })"
   ko: "네 번째 인자는 설명 글이나 표({ desc, win })다"
+plugin.bad_when:
+  en: "when must be a function (called on each key press: true means this mapping applies)"
+  ko: "when은 함수다 (키를 누를 때마다 부른다: 참이면 이 묶음이 먹는다)"
+plugin.error_when:
+  en: "Plugin error (keymap when): %{error}"
+  ko: "플러그인 오류 (키맵 when): %{error}"
 plugin.empty_keys:
   en: "No keys given"
   ko: "키가 비어 있다"

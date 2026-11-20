@@ -312,6 +312,11 @@
 //!   (`keymap.window`)에서 뺀다 (기본 vim 이동처럼 다 아는 키. 전체 키맵 목록에는 남는다).
 //!   **창 전용 키맵** (`win` = 창 이름: "input" "transcript" "permission" "tree" "board" 또는 플러그인의 Lua 창): 그 창에 있을 때 먼저 찾는다.
 //!   그 창 전용 묶음 중에 지금 누른 키로 시작하는 것이 있으면 보통 묶음은 보지 않는다 (nvim buffer-local + nowait, neo-tree `window.mappings`)
+//!   **조건** (`when = function() … end`, 로드맵 UP-7): 누를 때 불러 참이 아니면 이 묶음은 없는 것처럼 다음 차례(보통 묶음·내장 키맵의 글 편집
+//!   키)로 간다 (빈 입력창에서만 키 목록인 `?`, 턴 중에만 멈추는 Esc). 조건 함수는 `porchr.state()`를 보고 참·거짓만: 안에서 쌓은 동작·알림은 버리고,
+//!   오류면 알리고 거짓. 묶은 것이 동작 이름이면 안내 글·`lookup`에 그 키가 그 동작의 키로 보인다. 자동완성 메뉴 키(`win = "completion"`)에도 된다.
+//!   이름표가 빈 모드(`label = ""`: 모드가 하나인 조작)는 모드 이름이 없다 (`state().mode_label` nil, 키맵 목록 "어디서"에 모드 없이).
+//!   `hangul_keys`는 글을 받는 모드라도 포커스가 입력창 밖이면(대화 창·트리·보드) 자모를 같은 자리 영문 키로 바꾼다
 //! - `porchr.keymap.group(prefix, name)`: which-key 창에 보일 묶음 이름 (`porchr.keymap.group("<leader>q", "나가기")`)
 //! - `porchr.agentline`(프레임마다 부르던 진행 줄 문구 함수)은 없앴다 (로드맵 UP-5a, ADR-0039: 그리는 길에 Lua가 없다). 진행 줄은 화면 플러그인의
 //!   Lua 창 "progress"이고 `porchr.status()`·`on_ui("status")`로 그린다. API 1의 `porchr.statusline`(아래 상태줄)도 없앴다 (ADR-0017)
@@ -580,6 +585,9 @@ struct Mapping {
     menu: bool,
     /// 읽는 동안 묶은 플러그인 (그 플러그인이 고장 나면 같이 되돌린다)
     owner: Option<usize>,
+    /// 조건 (`{ when = function() … end }`): 누를 때 불러 참이 아니면 이 묶음은 없는 것처럼 (다음 묶음·내장 키맵으로 간다, 로드맵 UP-7).
+    /// 묶은 것이 동작 이름이라 안내 글·`porchr.keymap.lookup`에는 그 키가 그 동작의 키로 보인다 (normal 조작의 턴 중 Esc = `agent.cancel`)
+    when: Option<Rc<RegistryKey>>,
 }
 
 #[derive(Default)]
@@ -1374,10 +1382,15 @@ impl PluginHost {
         let mut rows: Vec<[String; 3]> = merged
             .into_iter()
             .map(|row| {
-                let place = match row.win {
-                    Some(w) => format!("{} · {}", row.modes.join("·"), w.label()),
-                    None if row.menu => t!("plugin.place_completion", modes = row.modes.join("·")).into_owned(),
-                    None => row.modes.join("·"),
+                // 이름표가 빈 모드(모드가 하나인 normal 조작, 로드맵 UP-7)는 "어디서"에 모드 이름 없이
+                let modes: Vec<&str> = row.modes.iter().map(String::as_str).filter(|m| !m.is_empty()).collect();
+                let place = match (row.win, modes.is_empty()) {
+                    (Some(w), false) => format!("{} · {}", modes.join("·"), w.label()),
+                    (Some(w), true) => w.label().into_owned(),
+                    (None, false) if row.menu => t!("plugin.place_completion", modes = modes.join("·")).into_owned(),
+                    (None, true) if row.menu => crate::keymap::Place::Completion.label().into_owned(),
+                    (None, false) => modes.join("·"),
+                    (None, true) => crate::keymap::Place::Global.label().into_owned(),
                 };
                 [place, row.keys, row.desc]
             })
@@ -1561,7 +1574,8 @@ impl PluginHost {
         self.mode = Some(m.name.clone());
         self.op = None;
         self.clear_pending(st);
-        st.mode_label = Some(m.label.clone());
+        // 이름표가 빈 모드(모드가 하나인 normal 조작, 로드맵 UP-7)는 모드 이름이 없는 것으로: 입력창 제목에 모드를 보이지 않는다
+        st.mode_label = Some(m.label.clone()).filter(|l| !l.is_empty());
         st.cursor_shape = m.cursor;
         if let Some(f) = m.focus {
             // 내장 창은 전처럼 (답 창은 요청이 있을 때만), Lua 창은 열렸고 포커스를 받을 때만
@@ -1835,7 +1849,9 @@ impl PluginHost {
         };
         let raw = key_token(key);
         let mut tok = raw.clone();
-        if self.hangul_keys && !mode.input {
+        // 한글 자모를 같은 자리 영문 키로: 글을 받지 않는 모드, 그리고 글을 받는 모드라도 입력창 밖(대화 창·트리·보드: 친 글자가 들어갈 곳이 없다).
+        // 모드가 하나인 조작(normal, 로드맵 UP-7)에서도 한글 상태로 트리의 q 등이 먹게
+        if self.hangul_keys && (!mode.input || st.focus != WinName::INPUT) {
             tok = hangul_to_qwerty(&tok);
         }
         // 글자 하나를 기다리는 중 (`m` 다음): 글자면 그 동작, Esc나 다른 키는 그만두기
@@ -1848,7 +1864,7 @@ impl PluginHost {
         // (고른 줄 없이 Enter 등) 키를 원래대로 처리한다 (blink.cmp `fallback`)
         if mode.input && st.completion.is_some() && self.pending_keys.is_empty() && self.op.is_none() {
             let hit = self.reg.borrow().maps.iter().position(|m| m.menu && m.mode == mode.name && m.keys.len() == 1 && m.keys[0] == tok);
-            if let Some(i) = hit.filter(|i| !self.compl_falls(*i, st)) {
+            if let Some(i) = hit.filter(|i| !self.compl_falls(*i, st) && self.when_ok(*i, st)) {
                 return self.run_binding(i, st, None);
             }
         }
@@ -1900,8 +1916,8 @@ impl PluginHost {
         self.pending_keys.push(tok);
         let buf = self.pending_keys.clone();
         let (mut exact, prefix) = self.lookup_now(&mode.name, st.focus, &buf);
-        // 할 일이 없는 자동완성 동작은 묶이지 않은 것처럼 (메뉴가 닫혔을 때 Ctrl+N 등)
-        if exact.is_some_and(|i| self.compl_falls(i, st)) {
+        // 할 일이 없는 자동완성 동작, 조건(`when`)이 참이 아닌 묶음은 묶이지 않은 것처럼 (메뉴가 닫혔을 때 Ctrl+N, 쉬는 턴의 Esc 등)
+        if exact.is_some_and(|i| self.compl_falls(i, st) || !self.when_ok(i, st)) {
             exact = None;
         }
         if prefix {
@@ -1921,6 +1937,7 @@ impl PluginHost {
             // 앞부분이 딱 맞는 묶음이 있었으면 그것을 한다. 그리고 마지막 키는 혼자 다시 처리한다
             // (실수로 누른 g 다음의 j가 사라지지 않게. vim은 버리지만 여기서는 덜 헷갈리는 쪽을 골랐다)
             let (head, _) = self.lookup_now(&mode.name, st.focus, &buf[..buf.len() - 1]);
+            let head = head.filter(|i| self.when_ok(*i, st));
             let mut effects = match head {
                 Some(i) => self.run_binding(i, st, count),
                 None => vec![],
@@ -2220,6 +2237,24 @@ impl PluginHost {
     /// 이 묶음이 지금 할 일이 없는 자동완성 동작인가 (그러면 키를 원래대로 처리한다)
     fn compl_falls(&self, i: usize, st: &UiState) -> bool {
         matches!(self.reg.borrow().maps[i].binding.action(), Some(Action::Compl(c)) if !st.completion_applies(c))
+    }
+
+    /// 이 묶음의 조건(`when`)이 참인가 (조건이 없으면 참). 조건 함수는 지금 `porchr.state()`를 보고 참·거짓만 돌려준다: 안에서 쌓은 동작·알림은
+    /// 버린다. 오류면 알리고 거짓 (그 키는 묶이지 않은 것처럼)
+    fn when_ok(&self, i: usize, st: &mut UiState) -> bool {
+        let Some(k) = self.reg.borrow().maps.get(i).and_then(|m| m.when.clone()) else { return true };
+        let Ok(f) = self.lua.registry_value::<Function>(&k) else { return false };
+        self.push_state(st);
+        let mark = self.cmds.borrow().len();
+        let res = f.call::<LuaValue>(());
+        self.cmds.borrow_mut().truncate(mark);
+        match res {
+            Ok(v) => !matches!(v, LuaValue::Nil | LuaValue::Boolean(false)),
+            Err(e) => {
+                st.error(t!("plugin.error_when", error = e));
+                false
+            }
+        }
     }
 
     fn run_binding(&mut self, i: usize, st: &mut UiState, count: Option<usize>) -> Vec<Effect> {
@@ -3549,12 +3584,18 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                 // 네 번째 인자: 설명 글, 또는 표 { desc = "…", win = "tree", hidden = true } (nvim vim.keymap.set의 opts와 같은 모양)
                 let mut hidden = false;
                 let mut menu = false;
+                let mut when: Option<Rc<RegistryKey>> = None;
                 let (desc, win) = match opts {
                     LuaValue::Nil => (None, None),
                     LuaValue::String(s) => (Some(s.to_string_lossy()), None),
                     LuaValue::Table(t) => {
                         let desc: Option<String> = t.get("desc")?;
                         hidden = t.get::<Option<bool>>("hidden")?.unwrap_or(false);
+                        when = match t.get::<LuaValue>("when")? {
+                            LuaValue::Nil => None,
+                            LuaValue::Function(f) => Some(Rc::new(lua.create_registry_value(f)?)),
+                            _ => return Err(rt(t!("plugin.bad_when"))),
+                        };
                         let win = match t.get::<Option<String>>("win")? {
                             None => None,
                             Some(w) if w == "completion" => {
@@ -3601,7 +3642,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                         r.maps.retain(|m| !same(m));
                     }
                     let owner = r.loading;
-                    r.maps.push(Mapping { mode, keys: keys.clone(), binding, desc: desc.clone(), win, hidden, menu, owner });
+                    r.maps.push(Mapping { mode, keys: keys.clone(), binding, desc: desc.clone(), win, hidden, menu, owner, when: when.clone() });
                     r.changed = true;
                     r.generation += 1;
                 }
@@ -7318,6 +7359,53 @@ error('x')
         let mut st = state();
         h.start(&mut st);
         assert!(!st.hide_tools, "기본은 꺼짐");
+    }
+
+    /// 키맵 조건 `when` (로드맵 UP-7): 참이 아니면 묶이지 않은 것처럼 (빈 입력창의 ?, 턴 중의 Esc), 안내 글의 키 이름은 그 동작의 키,
+    /// 이름표가 빈 모드는 모드 이름이 없다, 글을 받는 모드라도 입력창 밖에서는 한글 자모를 영문 자리로
+    #[test]
+    fn keymap_when_empty_mode_label_and_hangul_outside_the_input() {
+        porchr_client::lang::pin(porchr_proto::Lang::Ko);
+        let mut h = plugin_src(
+            r#"
+            porchr.opt.hangul_keys = true
+            porchr.opt.builtin_keys = false
+            porchr.mode.define("chat", { label = "", input = true, cursor = "bar" })
+            porchr.mode.set("chat")
+            porchr.keymap.set("chat", "?", function() HELP = (HELP or 0) + 1 end, { win = "input", when = function() return porchr.state().input == "" end })
+            porchr.keymap.set("chat", "<Esc>", "agent.cancel", { desc = "멈추기", win = "input", when = function() porchr.notify("버린다") return porchr.state().in_turn end })
+            porchr.keymap.set("chat", "j", function() DOWN = (DOWN or 0) + 1 end, { win = "transcript" })
+            porchr.keymap.set("chat", "<C-o>", function() error("조건 오류") end, { when = function() error("깨진 조건") end })
+            porchr.keymap.set("chat", "<C-l>", "input.clear", "지우기")
+            "#,
+        )
+        .unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        assert_eq!(st.mode_label, None, "이름표가 빈 모드는 모드 이름이 없다 (입력창 제목에 보이지 않는다)");
+        press(&mut h, &mut st, "?");
+        assert_eq!((h.lua.globals().get::<i64>("HELP").unwrap(), st.input.text()), (1, ""), "빈 입력창의 ?는 묶은 것");
+        press(&mut h, &mut st, "a?");
+        assert_eq!((h.lua.globals().get::<i64>("HELP").unwrap(), st.input.text()), (1, "a?"), "조건이 거짓이면 글자 그대로");
+        let before = st.notice.clone();
+        assert!(press(&mut h, &mut st, "<Esc>").is_empty(), "쉬는 턴의 Esc는 멈추기를 보내지 않는다");
+        assert_eq!(st.notice, before, "조건 함수 안의 알림은 버린다");
+        st.transcript.status.state = Some(porchr_proto::SessionState::Running);
+        assert_eq!(press(&mut h, &mut st, "<Esc>"), vec![Effect::Cancel], "턴 중의 Esc는 멈추기");
+        assert_eq!(st.key_names.get(&Action::Cancel).map(String::as_str), Some("Esc"), "안내 글(진행 줄)의 멈추기 키는 조건 있는 Esc");
+        press(&mut h, &mut st, "<C-o>");
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("깨진 조건")), "조건이 오류면 알리고 묶지 않은 것처럼: {:?}", st.notice);
+        let rows = h.reg.borrow().keymap_list.clone();
+        assert!(rows.iter().any(|r| r == &["입력창".to_string(), "Esc".into(), "멈추기".into()]), "이름표가 빈 모드의 창 키는 창 이름만: {rows:?}");
+        assert!(rows.iter().any(|r| r == &["어디서나".to_string(), "Ctrl+l".into(), "지우기".into()]), "보통 키는 어디서나: {rows:?}");
+        st.set_focus(WinName::TRANSCRIPT);
+        press(&mut h, &mut st, "ㅓ");
+        assert_eq!(h.lua.globals().get::<i64>("DOWN").unwrap(), 1, "글을 받는 모드라도 입력창 밖에서는 ㅓ = j");
+        st.set_focus(WinName::INPUT);
+        press(&mut h, &mut st, "<C-l>ㅓ");
+        assert_eq!(st.input.text(), "ㅓ", "입력창에서는 자모 그대로 글");
+        let bad = plugin_src(r#"porchr.mode.define("chat", { input = true }) porchr.keymap.set("chat", "x", "input.clear", { when = 1 })"#);
+        assert!(bad.err().is_some_and(|e| format!("{e:#}").contains("when은 함수")), "when은 함수만");
     }
 }
 
