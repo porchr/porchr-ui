@@ -213,7 +213,8 @@ impl Menu {
         self.docs && self.kind == Kind::Slash && self.current().is_some()
     }
 
-    /// 설명 창을 띄울 때 (app.rs가 그때 깨어나 고리를 돈다: 고리 처음의 [`Menu::settle_docs`]가 보이게 한다)
+    /// 설명 창을 띄울 때 (app.rs가 그때 깨어나 고리를 돈다: 고리 처음의 [`Menu::settle_docs`]가 보이게 한다. 플러그인이 없어도
+    /// `App::fire_ui`가 정한다: 정하지 않은 채 지난 시각을 돌려주면 고리가 쉬지 않는다)
     pub fn docs_deadline(&self) -> Option<Instant> {
         (self.docs_wanted() && !self.docs_due).then(|| self.selected_at + DOCS_DELAY)
     }
@@ -1051,6 +1052,26 @@ impl UiState {
 mod tests {
     use super::*;
     use porchr_proto::AvailableCommandInput;
+
+    /// 설명 창 때 (로드맵 UP-6b 검토 R1·N1): 고리 처음에 정하기 전에는 보이지 않고 깨어날 때를 준다. 정한 뒤에는 보이고 깨어날 때가 없다
+    /// (정하지 않은 채 지난 시각을 계속 돌려주면 고리가 쉬지 않는다: App::fire_ui가 플러그인이 없어도 정한다). 고른 줄을 옮기면 다시
+    #[test]
+    fn docs_are_settled_once_and_leave_no_past_deadline() {
+        let mut s = UiState::new("s".into(), "/".into(), None);
+        s.transcript.commands = vec![AvailableCommand::named("compact"), AvailableCommand::named("context")];
+        for c in "/co".chars() {
+            s.input.insert_char(c);
+        }
+        s.completion_refresh();
+        let m = s.completion.as_mut().unwrap();
+        m.selected_at -= DOCS_DELAY;
+        assert!(!m.docs_visible() && m.docs_deadline().is_some(), "정하기 전");
+        m.settle_docs(Instant::now());
+        assert!(m.docs_visible() && m.docs_deadline().is_none(), "정한 뒤: 깨어날 때가 남지 않는다");
+        s.completion_action(Compl::Next);
+        let m = s.completion.as_mut().unwrap();
+        assert!(!m.docs_visible() && m.docs_deadline().is_some_and(|d| d > Instant::now()), "고른 줄을 옮기면 다시 잰다");
+    }
 
     #[test]
     fn context_slash_only_at_start_in_first_word() {
