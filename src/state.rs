@@ -948,6 +948,13 @@ impl UiState {
         // 처음 실행 창이 맨 먼저 (켤 때 다른 것보다 먼저 뜬다). 화면 플러그인의 창이 맡아 다 보이면 키는 그 창으로 (App이 플러그인 호스트에
         // 넘긴다), 아니면 엔진 최소판 (setup_api.rs: 치던 글이 답이 되지 않게 가드가 본다)
         if self.setup.open {
+            // 다 보이기 전·보인 뒤 잠깐 안(플러그인·타이머가 연 창, 조작 고르기 뒤에 이어 연 권한 모드 쪽)의 키는 창에 넘기지 않는다 (Esc는 늘 된다):
+            // 보지 못한 숫자가 고른 줄(❯)을 옮겨 두면 그 뒤 Enter 둘로 답이 된다. 막기는 건다 (그 뒤 첫 답을 받지 않는다)
+            let id = self.setup.id;
+            if key.code != KeyCode::Esc && self.setup_gate.borrow().settling(id) {
+                self.setup_gate.borrow_mut().key(id, crate::setup_api::KeyKind::Unbound);
+                return Some(vec![]);
+            }
             if self.setup_by_plugin() {
                 return None;
             }
@@ -2557,5 +2564,24 @@ mod tests {
         assert!(shown.contains("설정 파일 [ui] plugins가 이긴다") && shown.contains("2. porchr-nvim (지금)"), "{shown}");
         s.setup.update(crate::setup::tests::info(Some("auto")));
         assert!(s.setup.open && s.setup.keymap.is_some(), "권한 모드 답이 와도 조작 고르기 쪽은 그대로");
+    }
+
+    /// 이어 연 권한 모드 쪽 (로드맵 UP-7): 보인 뒤 잠깐 안의 숫자는 고른 줄을 옮기지 않는다 (창에 넘기지 않는다), 그 뒤 첫 답도 막는다. Esc는 된다
+    #[test]
+    fn keys_while_the_chained_permission_page_settles_do_not_choose() {
+        porchr_client::lang::pin(porchr_proto::Lang::Ko);
+        let mut s = fresh();
+        s.setup_gate.borrow_mut().settle = std::time::Duration::from_millis(40);
+        s.setup_show_chained(crate::setup::tests::info(None));
+        crate::view::screen(&mut s, 100, 40);
+        assert!(press(&mut s, key(KeyCode::Char('2'))).is_empty());
+        assert_eq!(s.setup.cursor, None, "보인 뒤 잠깐 안의 2는 고른 줄을 옮기지 않는다");
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        press(&mut s, key(KeyCode::Char('2')));
+        assert_eq!(s.setup.cursor, Some(1), "잠깐 뒤에는 고른다");
+        assert!(press(&mut s, key(KeyCode::Enter)).is_empty() && s.setup.open, "잠깐 안에 친 키 뒤 첫 답은 막는다");
+        assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::SetupSet("claude".into(), "auto".into())]);
+        s.setup_show_chained(crate::setup::tests::info(None));
+        assert!(press(&mut s, key(KeyCode::Esc)).is_empty() && !s.setup.open, "보이기 전에도 Esc는 닫는다");
     }
 }

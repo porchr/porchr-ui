@@ -101,6 +101,11 @@ impl Gate {
         false
     }
 
+    /// 그 창이 아직 다 보이지 않았거나 보인 뒤 잠깐 안인가: 그동안 온 키(Esc 밖)는 창에 넘기지 않는다 (보지 못한 고르기가 고른 줄을 옮기지 않게)
+    pub fn settling(&self, id: u64) -> bool {
+        !self.shown_now(id) || !self.settled(id)
+    }
+
     fn shown_now(&self, id: u64) -> bool {
         self.visible == Some(id) || self.minimal == Some(id)
     }

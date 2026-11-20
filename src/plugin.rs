@@ -282,7 +282,7 @@
 //!   사용자 키로도 켤 때도 아닌 때 연 창은 보인 뒤 0.3초. 떠 있는 동안 마우스는 받지 않는다
 //!   `kind`(로드맵 UP-7): `"permission"`(위 칸) | `"keymap"`(조작 고르기 쪽: `{ id, kind, auto, answer, loaded, forced = nil | "cli" | "config",
 //!   choices = { {choice = 플러그인 이름, style, description, current = 답인가, loaded = 지금 읽은 것인가} } }`). 조작 고르기 쪽은 켤 때의 처음
-//!   실행(권한 모드 쪽 앞, 조작 답이 없고 적은 조작 플러그인이 없고 고를 것이 둘 이상)이나 엔진 동작 `setup.keymap`으로 열린다. 답(`answer(id, 이름)`)은
+//!   실행(권한 모드 쪽 앞, 조작 답이 없고 `--plugin`도 `[ui] plugins`도 없고 고를 것이 둘 이상)이나 엔진 동작 `setup.keymap`으로 열린다. 답(`answer(id, 이름)`)은
 //!   코어에 남기고 지금 읽은 것과 다르면 플러그인을 다시 읽는다 (이 Lua 상태는 버린다), 처음 실행이면 이어서 권한 모드 쪽. `close`도 처음 실행이면
 //!   권한 모드 쪽으로. 가드는 권한 모드 쪽과 같다
 //!
