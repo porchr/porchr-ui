@@ -210,7 +210,8 @@
 //!   (오래된 것부터, 200개까지) `{ {id, level = "debug"|"info"|"warn"|"error", msg, ttl_ms(알림 창에 떠 있는 시간, 기록은 0), age_ms}, … }`.
 //!   `on_ui("notify", { new })`: 보낸 것 뒤에 생긴 알림 (읽기 전의 것도 처음에 한 번, 받는 함수가 낸 알림은 같은 고리 안에서 다시).
 //!   `porchr.notify.claim(id)`: 그 알림은 이 플러그인이 보인다. **떠 있을 알림(기록 말고, 떠 있는 시간 안)을 맡은 플러그인이 없으면** 엔진이
-//!   창 없이 보인다. 맡기는 그 on_ui 함수가 오류 없이 끝나야 된다. 알림을 받는 함수가 오류면 그 오류 알림은 그 함수에 다시 보내지 않는다
+//!   창 없이 보인다. 맡기는 그 on_ui 함수가 오류 없이 끝나야 된다. 알림을 받는 함수가 오류면 한 번 알리고 그 함수를 뺀다 (그 오류 알림도
+//!   다시 보내지 않는다: 오류가 오류를 낳지 않고, 새 알림마다 오류 알림이 그 알림을 가리지 않게. 그 뒤 알림은 엔진이 보인다)
 //!
 //! API 2부터 있던 것 (그대로):
 //! - `porchr.opt.leader` (기본 " "), `porchr.opt.hangul_keys` (기본 false: 입력을 받지 않는 모드에서 한글 자모를 QWERTY 자리로)
@@ -2778,24 +2779,38 @@ impl PluginHost {
             } else {
                 ev
             };
-            let funcs: Vec<Function> = {
+            let funcs: Vec<(usize, Function)> = {
                 let r = self.reg.borrow();
-                r.ui_handlers.iter().filter(|(k, _)| k == kind).filter_map(|(_, key)| self.lua.registry_value::<Function>(key).ok()).collect()
+                r.ui_handlers.iter().enumerate().filter(|(_, (k, _))| k == kind).filter_map(|(i, (_, key))| self.lua.registry_value::<Function>(key).ok().map(|f| (i, f))).collect()
             };
             let Ok(arg) = self.to_lua(&ev) else { continue };
-            for f in funcs {
+            // 오류로 끝난 알림 함수 (뺀다)
+            let mut broken: Vec<usize> = vec![];
+            for (i, f) in funcs {
                 let mark = self.cmds.borrow().len();
                 if let Err(e) = f.call::<()>(arg.clone()) {
-                    st.error(t!("plugin.error_on_ui", kind = kind, error = e));
-                    // 알림을 받는 함수의 오류 알림은 그 함수에 다시 보내지 않는다 (오류가 오류를 낳으며 돌지 않게: 맡지 않은 알림은 엔진이 보인다)
                     if kind == "notify" {
+                        // 알림을 받는 함수가 오류면 한 번 알리고 뺀다 (알림 창 플러그인이 고장 났다: 그 뒤 알림은 엔진이 보인다). 그 오류 알림도
+                        // 다시 보내지 않는다 (오류가 오류를 낳으며 돌지 않게, 새 알림마다 오류 알림이 그 알림을 가리지 않게)
+                        st.error(t!("plugin.error_on_ui_dropped", kind = kind, error = e));
                         self.notify_gate.borrow_mut().delivered = st.history.last().map(|n| n.id).unwrap_or(0);
+                        broken.push(i);
+                    } else {
+                        st.error(t!("plugin.error_on_ui", kind = kind, error = e));
                     }
                     // 오류로 끝난 함수가 한 맡기는 버린다 (그 창은 새 요청을 그리지 못했을 수 있다: 엔진 최소판이 뜬다)
                     let mut c = self.cmds.borrow_mut();
                     let from = mark.min(c.len());
                     let tail: Vec<Cmd> = c.drain(from..).filter(|x| !matches!(x, Cmd::Claim(_) | Cmd::ConfirmClaim(_) | Cmd::NotifyClaim(_))).collect();
                     c.extend(tail);
+                }
+            }
+            if !broken.is_empty() {
+                let mut r = self.reg.borrow_mut();
+                for i in broken.into_iter().rev() {
+                    if i < r.ui_handlers.len() {
+                        r.ui_handlers.remove(i);
+                    }
                 }
             }
         }

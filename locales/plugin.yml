@@ -39,6 +39,9 @@ plugin.error_unknown_mode:
 plugin.error_event:
   en: "Plugin error (%{kind}): %{error}"
   ko: "플러그인 오류 (%{kind}): %{error}"
+plugin.error_on_ui_dropped:
+  en: "Plugin error (on_ui %{kind}, this function is no longer called): %{error}"
+  ko: "플러그인 오류 (on_ui %{kind}, 이 함수는 더 부르지 않는다): %{error}"
 plugin.error_on_ui:
   en: "Plugin error (on_ui %{kind}): %{error}"
   ko: "플러그인 오류 (on_ui %{kind}): %{error}"

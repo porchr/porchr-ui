@@ -2996,7 +2996,7 @@ pass "확인 창·알림 창: porchr-code confirm·notify 플러그인(테마 �
 
 # --- 확인 창·알림 창 플러그인 오류 (로드맵 UP-6a2, ADR-0039): 확인 창 이름(confirm)의 Lua 창을 연 시험 플러그인(fixtures/plugins/screen_stale)이
 #     확인 창을 맡지 않으면 엔진이 최소판 확인 창을 띄우고 그 창은 그리지 않는다 (옛 글이 지금 확인 창처럼 보이지 않게). 알림을 받는 함수가
-#     오류면 맡지 않은 알림(그 오류 알림도)을 엔진이 맨 아래 줄 끝에 보이고, 오류가 오류를 낳으며 멈추지 않는다 ---
+#     오류면 엔진이 그 오류를 맨 아래 줄 끝에 한 번 알리고 그 함수를 뺀다: 그 뒤 알림은 엔진이 맨 아래 줄 끝에 (오류가 오류를 낳지 않는다) ---
 printf "$KO"'[ui]\ndisable = ["porchr-code.confirm", "porchr-code.notify"]\n' > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 SSTALE="$UI_ROOT/fixtures/plugins/screen_stale"
@@ -3004,17 +3004,17 @@ SCS="$("$BIN" new --cwd "$SANDBOX")"
 SCT="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SCS" --plugin "'$NVIM'" --plugin "'$SSTALE'"
 wait_for "STALE 옛 확인 창" || fail "시험 플러그인이 확인 창 이름(confirm)의 Lua 창을 연다"
+# 읽은 뒤 첫 알림(지난 알림의 기록)부터 알림 함수가 오류: 엔진이 한 번 알리고 그 함수를 뺀다 (켤 때라 지난 알림 목록으로 본다)
+keys Space; text "n"; wait_for "이 함수는 더 부르지 않는다" || fail "알림을 받는 함수가 오류면 엔진이 알린다 (지난 알림)"
+has "일부러 알림 창 오류" || fail "그 오류 글"
+keys Escape; sleep 0.3
 keys Space; text "bd"; wait_for "세션 1개 지우기" || fail "맡은 창이 없으면 엔진 최소판 확인 창"
 has "STALE" && fail "확인 창이 떠 있는 동안 맡지 않은 confirm 창은 그리지 않는다"
 text "n"; wait_for "STALE 옛 확인 창 (시험 플러그인) · 없음" || fail "그만두면 최소판이 사라지고 플러그인 창이 다시 보인다"
 keys Space; text "bd"; wait_for "세션 1개 지우기"
-text "y"; wait_for "세션 1개를 휴지통으로 옮겼다" || fail "최소판에서 y로 지운다 (알림은 맨 아래 줄)"
-last_row | grep -q "휴지통으로 옮겼다" || fail "알림을 받는 함수가 오류면 그 알림은 맨 아래 줄 끝에"
+text "y"; wait_for "세션 1개를 휴지통으로 옮겼다" || fail "최소판에서 y로 지운다, 뺀 알림 함수 대신 그 알림은 엔진이 보인다"
+last_row | grep -q "휴지통으로 옮겼다" || fail "맨 아래 줄 끝에 (오류 알림이 가리지 않는다: 오류가 오류를 낳지 않는다)"
 [ -d "$PORCHR_STATE_DIR/trash/$SCS" ] || fail "휴지통에 옮겨야 한다"
-wait_for "일부러 알림 창 오류" || fail "알림을 받는 함수의 오류도 알린다"
-sleep 1
-keys Space; text "bd"; wait_for "세션 1개 지우기" || fail "오류가 오류를 낳으며 멈추지 않는다 (키를 받는다)"
-text "n"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null

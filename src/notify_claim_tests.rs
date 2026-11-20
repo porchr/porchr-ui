@@ -97,7 +97,8 @@ fn notices_raised_by_handlers_are_delivered_before_drawing() {
     assert!(!scr.contains("받는 함수가 낸 알림") && !scr.contains("첫 알림"), "둘 다 맡았다\n{scr}");
 }
 
-/// 받는 함수가 오류면: 그 오류 알림은 엔진이 보이고 그 함수에 다시 보내지 않는다 (돌지 않는다). 맡은 뒤 오류면 그 맡기는 버린다
+/// 받는 함수가 오류면: 한 번 알리고 그 함수를 뺀다 (오류 알림을 다시 보내지 않는다: 돌지 않는다, 새 알림마다 오류 알림이 그 알림을 가리지
+/// 않는다). 그 뒤 알림은 엔진이 보인다. 맡은 뒤 오류면 그 맡기는 버린다
 #[test]
 fn a_failing_handler_does_not_loop_and_its_claims_are_dropped() {
     let (mut l, mut st) = host("error");
@@ -111,11 +112,12 @@ fn a_failing_handler_does_not_loop_and_its_claims_are_dropped() {
     }
     assert_eq!(h.lua.load("return calls").eval::<u32>().unwrap(), calls, "오류 알림은 다시 보내지 않는다");
     let scr = frame(h, &mut st);
-    assert!(scr.contains("오류: 플러그인 오류 (on_ui notify)"), "그 오류 알림은 엔진이 보인다 (상태 줄 끝)\n{scr}");
+    assert!(scr.contains("오류: 플러그인 오류 (on_ui notify, 이 함수는 더 부르지 않는다)"), "그 오류 알림은 엔진이 보인다 (상태 줄 끝)\n{scr}");
     assert_eq!(st.history.iter().filter(|n| n.msg.contains("일부러 알림 오류")).count(), 1, "한 번만");
     st.warn("다음 알림");
-    frame(h, &mut st);
-    assert_eq!(h.lua.load("return calls").eval::<u32>().unwrap(), calls + 1, "새 알림은 보낸다");
+    let scr = frame(h, &mut st);
+    assert_eq!(h.lua.load("return calls").eval::<u32>().unwrap(), calls, "뺀 함수는 더 부르지 않는다");
+    assert!(scr.contains("주의: 다음 알림"), "그 뒤 알림은 엔진이 보인다\n{scr}");
     // 맡은 뒤 오류
     let (mut l, mut st) = host("claim_then_error");
     let h = &mut l.host;

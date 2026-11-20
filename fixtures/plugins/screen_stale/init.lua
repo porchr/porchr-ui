@@ -11,7 +11,7 @@ P.win.open(b, { name = "confirm", float = { relative = "screen", anchor = "upper
 
 P.on_ui("confirm", function()
   -- 확인 창을 읽기만 하고 맡지 않는다
-  local c = P.confirm()
+  local c = P.confirm.get()
   P.buf.set_lines(b, { "STALE 옛 확인 창 (시험 플러그인) · " .. (c and "떠 있음" or "없음") })
 end)
 
