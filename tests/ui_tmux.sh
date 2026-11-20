@@ -39,6 +39,7 @@
 #       머리줄·진행 줄·바닥 줄은 화면 플러그인(로드맵 UP-5a: statusline을 끄면 엔진의 최소 상태 한 줄), 트리·보드 켜기 버튼(머리줄 양 끝 ◧ ◨)
 #       대화 창 꾸미기 고리(로드맵 UP-5b: 시험 플러그인의 머리표·접힌 줄·도구 요약·턴 끝 줄, 기본 턴 끝 줄은 porchr-code transcript, 끄면 엔진 최소 줄)
 #       엔진 창 틀·턴 끝 알림(로드맵 UP-5c: 시험 플러그인의 입력창·대화 창 틀, 입력창 제목의 모드는 porchr-code statusline·끄면 엔진 최소 제목, 턴 끝 벨은 porchr-code notify)
+#       normal 조작(로드맵 UP-7: porchr-code keymap, 모드 없는 입력·Claude Code 키·Ctrl+X 묶음, 화면 플러그인의 normal 키), 처음 실행 창의 조작 고르기(다시 읽기·[ui] plugins가 이긴다·최소판)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -3208,6 +3209,140 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 pass "폴더 고르기·이어받기·처음 실행: porchr-code pickers가 그린다 (테마 색), 끄면 폴더 고르기·이어받기는 알리기만, 처음 실행 창은 엔진 최소판(색 없이 같은 글·키)"
+
+# --- normal 조작 (로드맵 UP-7, ADR-0039): 화면 묶음 porchr-code의 조작 플러그인 keymap(style = "normal")을 읽으면 Claude Code처럼 모드 없이
+#     바로 입력하고 Claude Code 키를 쓴다: Enter 보내기, 턴 중 Esc 멈추기(진행 줄 "Esc to stop"), Shift+Tab 다음 권한 모드, 빈 입력창의 ? 키 목록,
+#     Ctrl+C 쓰던 글 지우기 → 두 번이면 나가기, Ctrl+D 빈 입력창 두 번 나가기, Ctrl+O 대화 창(↑↓ j k 블록, Esc로 입력창). porchr 기능은 Ctrl+T 트리·
+#     Ctrl+P 보드·Ctrl+X 묶음(Ctrl+X s 세션 고르기). 화면 플러그인(트리·보드)은 porchr.style() = "normal"이면 normal 모양의 창 안 키를 묶는다
+#     (한글 상태 자모도 같은 자리 영문 키로). 설정 파일 [ui] plugins에 porchr-code.keymap(화면 묶음 안 조작 플러그인)을 적어 고른다 ---
+export PORCHR_STATE_DIR="$TMP/state-up7"; answered
+printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n' > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+nm_tree() { has "┌ 세션 [0-9]*개" || has "┌ .* 아래 [0-9]*/[0-9]* " || has "┌ 모든 세션 [0-9]*개"; }
+SNM="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SNM"
+wait_for "┌ 입력 ─" || fail "normal 조작: 입력창 제목에 모드가 없다 (모드 없는 입력)"
+has "NORMAL" && fail "normal 조작에는 NORMAL·INSERT가 없다"
+text "노멀 조작 첫 질문"; keys Enter
+wait_for "$TE" || fail "normal 조작: 바로 친 글을 Enter로 보낸다 (i 없이)"
+has "❯ 노멀 조작 첫 질문" || fail "보낸 글이 대화에"
+wait_hdr "⏸ manual · ${SNM:0:8}" || fail "머리줄 권한 모드 (처음 실행 답 manual): $(header_line)"
+keys BTab; wait_hdr "⏵⏵ acceptEdits · ${SNM:0:8}" || fail "normal 조작: 입력창 Shift+Tab은 다음 권한 모드 (Claude Code와 같다): $(header_line)"
+text "?"; wait_for "키맵 (" || fail "빈 입력창의 ?는 키 목록 (Claude Code의 ? for shortcuts)"
+keys Escape; sleep 0.2
+has "키맵 (" && fail "Esc로 키 목록을 닫는다"
+text "a?b"; wait_for "│a?b" || fail "글이 있으면 ?는 글자 그대로"
+keys C-c; sleep 0.2
+has "│a?b" && fail "Ctrl+C는 쓰던 글을 지운다"
+has "한 번 더 누르면 나간다" && fail "글을 지운 Ctrl+C는 나가기를 묻지 않는다"
+keys C-o; wait_for "▌ $TE" || fail "Ctrl+O로 대화 창 (마지막 블록)"
+keys k; keys k; wait_for "▌ ❯ 노멀 조작 첫 질문" || fail "대화 창 k로 앞 블록 (Claude Code 대화 보기의 k)"
+keys j; sleep 0.2; has "▌ ❯ 노멀 조작 첫 질문" && fail "j로 다음 블록"
+keys Escape; wait_for "Enter 보내기" || fail "Esc로 입력창 (바닥 안내 줄)"
+keys C-t; for _ in $(seq 1 50); do nm_tree && break; sleep 0.1; done
+nm_tree || fail "Ctrl+T 세션 트리 (normal 모양)"
+keys q; sleep 0.3
+nm_tree && fail "트리 q로 닫는다"
+keys C-t; for _ in $(seq 1 50); do nm_tree && break; sleep 0.1; done
+text "ㅂ"; sleep 0.3
+nm_tree && fail "한글 상태 ㅂ도 트리의 q (모드 없는 입력이어도 입력창 밖이면 자모를 영문 자리로)"
+keys C-p; wait_for "┌ 맥락 보드" || fail "Ctrl+P 맥락 보드 (normal 모양)"
+keys q; sleep 0.3
+has "┌ 맥락 보드" && fail "보드 q로 닫는다"
+keys C-x; text "s"; wait_for "┌ 세션 고르기 (" || fail "Ctrl+X s 세션 고르기"
+keys Escape; sleep 0.2
+has "┌ 세션 고르기 (" && fail "Esc로 세션 고르기를 닫는다"
+keys C-c; wait_for "한 번 더 누르면 나간다" || fail "빈 입력창·쉬는 턴의 Ctrl+C는 한 번 더 누르면 나간다고 알린다"
+keys C-c; wait_for "\[ui 끝남\]" || fail "Ctrl+C 두 번으로 나간다"
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/interrupt.jsonl" PORCHR_FAKE_DELAY=0.05
+SNM2="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SNM2"
+wait_for "┌ 입력 ─" || fail "normal 조작 (멈추기)"
+text "1부터 400까지 숫자를 한 줄에 하나씩 써줘."; keys Enter
+wait_for "$SPIN" || fail "턴이 돌아야 한다 (normal 조작)"
+wait_for "Esc to stop" || fail "진행 줄의 멈추기 키는 Esc (Claude Code의 esc to interrupt)"
+keys Escape
+wait_for "✻ Interrupted after [0-9]*s" || fail "normal 조작: 턴 중 Esc로 멈춘다"
+keys C-d; wait_for "한 번 더 누르면 나간다" || fail "빈 입력창의 Ctrl+D도 한 번 더 누르면 나간다고 알린다"
+keys C-d; wait_for "\[ui 끝남\]" || fail "Ctrl+D 두 번으로 나간다"
+printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+pass "normal 조작: 모드 없이 바로 입력·Enter, Shift+Tab 권한 모드, ? 키 목록, Ctrl+C 지우기·두 번 나가기, Ctrl+O 대화 창 j k, Ctrl+T 트리·Ctrl+P 보드(q, 한글 ㅂ), Ctrl+X s, 턴 중 Esc 멈추기, Ctrl+D 두 번"
+
+# --- 처음 실행 창에서 조작 고르기 (로드맵 UP-7, ADR-0039·0024): 처음 실행(권한 모드 답도 설정 파일 값도 없다)이고 조작 플러그인을 적지 않았으면
+#     처음 실행 창이 먼저 깔린 조작 플러그인(설치한 porchr-nvim, 화면 묶음의 porchr-code.keymap)을 묻는다 (이름 차례, 처음엔 고른 줄 없음).
+#     고르면 코어가 state 폴더에 남기고(setup.json의 keymap, 설정 파일은 고치지 않는다) porchr-ui가 플러그인을 다시 읽고 권한 모드를 묻는다.
+#     Esc는 기억하지 않고 권한 모드로. 다음에 켤 때는 고른 조작 플러그인으로 뜬다. 설정 파일 [ui] plugins에 적은 조작 플러그인이 이긴다.
+#     Ctrl+X k(normal)·Space ak(nvim)로 다시 고르면 바로 다시 읽는다. pickers를 끄면 엔진 최소판 (같은 글·키, 색 없이) ---
+export PORCHR_STATE_DIR="$TMP/state-up7-first"
+printf "$KO" > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+KFIRST="porchr-ui를 어떤 조작으로 쓸까"
+UK_ESC=$'\e'
+uk_colored() { local n; n="$(line_of "$1")"; [ -n "$n" ] && "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | sed -n "${n}p" | grep -qE "${UK_ESC}\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]"; }
+ui --cwd "'$SANDBOX'"
+wait_for "$KFIRST" || fail "처음 실행이면 조작 플러그인부터 묻는다"
+has "$FIRST" && fail "권한 모드는 조작을 고른 뒤에"
+for w in "1\. porchr-code.keymap" "2\. porchr-nvim" "Claude Code처럼" "nvim처럼"; do has "$w" || fail "조작 고르기에 $w"; done
+has "❯" && fail "처음에는 고른 줄이 없다 (추천 표시 없음)"
+uk_colored "처음 실행 · 조작" || fail "pickers 플러그인의 조작 고르기: 테두리는 테마 색"
+keys Enter; sleep 0.3
+has "$KFIRST" || fail "고르지 않은 Enter는 아무것도 하지 않는다"
+keys Escape; wait_for "$FIRST" || fail "Esc는 기억하지 않고 권한 모드를 묻는다"
+keys Escape; sleep 0.3
+has "$FIRST" && fail "Esc로 권한 모드 창도 닫는다"
+[ -e "$PORCHR_STATE_DIR/setup.json" ] && fail "Esc 둘은 아무것도 기억하지 않는다"
+wait_for "입력 · NORMAL" || fail "고르지 않으면 porchr-nvim 그대로"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+ui --cwd "'$SANDBOX'"
+wait_for "$KFIRST" || fail "Esc로 닫았으면 다음에 켤 때 다시 묻는다"
+keys 1; wait_for "❯ 1\. porchr-code.keymap" || fail "1로 고른다"
+keys Enter; wait_for "$FIRST" || fail "조작을 정하면 권한 모드를 묻는다"
+grep -q '"porchr-code.keymap"' "$PORCHR_STATE_DIR/setup.json" || fail "조작 답은 state 폴더에"
+wait_for "┌ 입력 ─" || fail "고른 조작 플러그인(normal)으로 다시 읽었다: 입력창에 모드가 없다"
+keys 2; keys Enter; sleep 0.3
+has "$FIRST" && fail "권한 모드를 정하면 닫힌다"
+grep -q '"auto"' "$PORCHR_STATE_DIR/setup.json" || fail "권한 모드 답도 state 폴더에"
+grep -q 'keymap' "$PORCHR_CONFIG" && fail "설정 파일은 고치지 않는다"
+text "다시 읽은 뒤 질문"; keys Enter
+wait_for "$TE" || fail "다시 읽은 뒤 바로 입력해 보낸다"
+keys C-c; keys C-c; wait_for "\[ui 끝남\]" || fail "normal: Ctrl+C 두 번으로 나간다"
+ui --cwd "'$SANDBOX'"
+wait_for "┌ 입력 ─" || fail "다음에 켤 때 고른 조작 플러그인으로 뜬다"
+sleep 0.3; has "$KFIRST" && fail "답했으면 다시 묻지 않는다"
+keys C-x; text "k"; wait_for "$KFIRST" || fail "Ctrl+X k 조작 다시 고르기"
+has "1\. porchr-code.keymap.*지금" || fail "다시 열면 지금 답을 보인다"
+has "❯" && fail "다시 열어도 고른 줄은 없다"
+keys 2; keys Enter; wait_for "입력 · NORMAL" || fail "porchr-nvim을 고르면 바로 다시 읽는다"
+has "$FIRST" && fail "다시 고를 때는 권한 모드를 묻지 않는다"
+grep -q '"porchr-nvim"' "$PORCHR_STATE_DIR/setup.json" || fail "다시 고른 답"
+keys Space; text "ak"; wait_for "$KFIRST" || fail "porchr-nvim Space ak 조작 다시 고르기"
+has "2\. porchr-nvim.*지금" || fail "지금 답 porchr-nvim"
+keys Escape; sleep 0.2
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n' > "$PORCHR_CONFIG"
+ui --cwd "'$SANDBOX'"
+wait_for "┌ 입력 ─" || fail "[ui] plugins에 적은 조작 플러그인이 답(porchr-nvim)보다 먼저"
+keys C-x; text "k"; wait_for "설정 파일 \[ui\] plugins가 이긴다" || fail "적힌 것이 이기면 조작 고르기 창에 알린다"
+keys Escape; sleep 0.2
+keys C-x; keys C-c; wait_for "\[ui 끝남\]" || fail "Ctrl+X Ctrl+C로 나간다"
+export PORCHR_STATE_DIR="$TMP/state-up7-min"
+printf "$KO"'[ui]\ndisable = ["porchr-code.pickers"]\n' > "$PORCHR_CONFIG"
+ui --cwd "'$SANDBOX'"
+wait_for "$KFIRST" || fail "pickers를 끄면 조작 고르기는 엔진 최소판"
+has "Claude Code처럼" || fail "최소판도 같은 글"
+uk_colored "처음 실행 · 조작" && fail "최소판 조작 고르기는 색이 없다"
+keys 1; wait_for "❯ 1\. porchr-code.keymap" || fail "최소판에서도 숫자로 고른다"
+keys Enter; wait_for "$FIRST" || fail "최소판에서도 정하면 권한 모드"
+keys 1; keys Enter; sleep 0.3
+has "$FIRST" && fail "최소판 권한 모드도 정하면 닫힌다"
+wait_for "┌ 입력 ─" || fail "최소판에서 고른 조작 플러그인으로 다시 읽었다"
+grep -q '"porchr-code.keymap"' "$PORCHR_STATE_DIR/setup.json" || fail "최소판의 조작 답도 state 폴더에"
+keys C-c; keys C-c; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+pass "처음 실행 창: 조작 고르기가 먼저(이름 차례, 고른 줄 없음), 고르면 다시 읽고 권한 모드, Esc는 기억하지 않음, 다음엔 고른 것으로, Ctrl+X k·Space ak 다시 고르기, [ui] plugins가 이긴다, pickers를 끄면 최소판"
 
 UI_TMUX_PASSED=1
 echo "PASS"
