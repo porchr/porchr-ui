@@ -56,6 +56,27 @@ pub struct Manifest {
     /// keymap만: 조작 모양 이름 (`porchr.style()`)
     #[serde(default)]
     pub style: Option<String>,
+    /// 한 줄 설명 (처음 실행 창의 조작 고르기에 보인다): 글 하나, 또는 언어마다 `{ en = "…", ko = "…" }`
+    #[serde(default)]
+    pub description: Option<Description>,
+}
+
+/// 매니페스트 설명: 글 하나나 언어마다
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum Description {
+    One(String),
+    Langs(std::collections::BTreeMap<String, String>),
+}
+
+impl Description {
+    /// 그 언어의 글 (없으면 영어, 그것도 없으면 아무 글)
+    pub fn text(&self, lang: &str) -> String {
+        match self {
+            Description::One(s) => s.clone(),
+            Description::Langs(m) => m.get(lang).or_else(|| m.get("en")).or_else(|| m.values().next()).cloned().unwrap_or_default(),
+        }
+    }
 }
 
 /// 화면 묶음 매니페스트 (모르는 필드는 무시한다)
@@ -344,6 +365,59 @@ fn resolve_keymap(req: &Request, located: &Option<Result<(PathBuf, BundleManifes
 fn safe_folder(f: &str) -> bool {
     let p = Path::new(f);
     !f.is_empty() && !p.is_absolute() && p.components().count() == 1 && p.components().all(|c| matches!(c, Component::Normal(_)))
+}
+
+/// 깔린 조작 플러그인 하나 (처음 실행 창의 조작 고르기, 로드맵 UP-7)
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeymapChoice {
+    /// 답으로 남길 이름 (`porchr-nvim`, `porchr-code.keymap`)
+    pub name: String,
+    /// 조작 모양 이름 (`nvim`, `normal`)
+    pub style: String,
+    /// 매니페스트 설명 (그 언어로, 없으면 빈 글)
+    pub description: String,
+}
+
+/// 깔린 조작 플러그인들: 설치 폴더(앞 폴더가 먼저, 이름이 같으면 읽을 수 있는 앞의 것)의 `kind = "keymap"` 플러그인과 화면 묶음의 `keymaps`
+/// (`[ui] disable`로 끈 묶음·폴더는 뺀다). 이름 차례 (추천 차례가 아니다). `lang`: 설명 언어
+pub fn keymap_choices(req: &Request, lang: &str) -> Vec<KeymapChoice> {
+    if req.no_plugins {
+        return vec![];
+    }
+    let mut out: Vec<KeymapChoice> = vec![];
+    let mut seen: Vec<String> = vec![];
+    for dir in req.plugins_dirs {
+        let Ok(rd) = std::fs::read_dir(dir) else { continue };
+        let mut names: Vec<String> = rd.flatten().filter(|e| e.path().join(MANIFEST).is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        for n in names {
+            if seen.contains(&n) {
+                continue;
+            }
+            let Ok(m) = read_manifest(&dir.join(&n)) else { continue };
+            seen.push(n.clone());
+            if m.kind.as_deref() == Some("keymap") && from_dir(&dir.join(&n), Some(&n)).is_ok() {
+                out.push(KeymapChoice { name: n, style: m.style.clone().unwrap_or_default(), description: m.description.as_ref().map(|d| d.text(lang)).unwrap_or_default() });
+            }
+        }
+    }
+    let disabled = ui_config::disabled(req.config).unwrap_or_default();
+    if let Some(Ok((dir, b))) = locate_bundle(req) {
+        if !disabled.contains(&b.name) {
+            for k in &b.keymaps {
+                let name = format!("{}.{k}", b.name);
+                if disabled.contains(&name) || !safe_folder(k) {
+                    continue;
+                }
+                let Ok(m) = read_manifest(&dir.join(k)) else { continue };
+                if m.kind.as_deref() == Some("keymap") && from_dir(&dir.join(k), Some(&name)).is_ok() && !out.iter().any(|c| c.name == name) {
+                    out.push(KeymapChoice { name, style: m.style.clone().unwrap_or_default(), description: m.description.as_ref().map(|d| d.text(lang)).unwrap_or_default() });
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
 }
 
 /// 화면 묶음을 찾아 그 안의 플러그인들 (읽는 차례). 없으면 빈 것 (설치하지 않았으면 조용히, `--screen`이 틀렸으면 알린다)
@@ -852,6 +926,29 @@ mod tests {
         assert!(answered(&t, &[], None).notices.iter().any(|n| n.contains("porchr-code.nope")), "묶음의 keymaps에 없는 이름은 설치한 이름으로 찾다 알린다");
         let f = discover_with(&Request { no_plugins: false, no_keymap: true, cli: &[], screen: None, config: &t.join("없음.toml"), plugins_dirs: &[t.join("plugins")] }, Some("porchr-nvim"));
         assert_eq!((labels(&f), f.keymap_from), (vec!["porchr-code.theme 0.2.0"], KeymapFrom::None), "--no-keymap이면 답도 읽지 않는다");
+    }
+
+
+    /// 깔린 조작 플러그인 목록 (처음 실행 창의 조작 고르기, 로드맵 UP-7): 설치 폴더의 조작 플러그인 + 화면 묶음 keymaps, 이름 차례, 설명은 그 언어로
+    #[test]
+    fn keymap_choices_list_installed_and_bundle_keymaps_by_name() {
+        let t = tmp("choices");
+        let nvim = install_kind(&t, "porchr-nvim", "keymap", "nvim");
+        let m = std::fs::read_to_string(nvim.join(MANIFEST)).unwrap() + "[description]\nen = \"Like nvim\"\nko = \"nvim처럼\"\n";
+        std::fs::write(nvim.join(MANIFEST), m).unwrap();
+        install(&t, "not-keymap", PLUGIN_API);
+        let code = install_bundle_keymaps(&t, DEFAULT_BUNDLE, &["theme"], &["keymap"]);
+        let km = code.join("keymap").join(MANIFEST);
+        std::fs::write(&km, std::fs::read_to_string(&km).unwrap() + "description = \"Like Claude Code\"\n").unwrap();
+        let req = Request { no_plugins: false, no_keymap: false, cli: &[], screen: None, config: &t.join("config.toml"), plugins_dirs: &[t.join("plugins")] };
+        let c = keymap_choices(&req, "ko");
+        let got: Vec<(&str, &str, &str)> = c.iter().map(|k| (k.name.as_str(), k.style.as_str(), k.description.as_str())).collect();
+        assert_eq!(got, vec![("porchr-code.keymap", "normal", "Like Claude Code"), ("porchr-nvim", "nvim", "nvim처럼")], "이름 차례, 조작 플러그인만");
+        assert_eq!(keymap_choices(&req, "fr")[1].description, "Like nvim", "모르는 언어는 영어");
+        std::fs::write(t.join("config.toml"), "[ui]\ndisable = [\"porchr-code.keymap\"]\n").unwrap();
+        assert_eq!(keymap_choices(&req, "ko").len(), 1, "[ui] disable로 끈 묶음 조작 플러그인은 뺀다");
+        let off = Request { no_plugins: true, ..req };
+        assert!(keymap_choices(&off, "ko").is_empty(), "--no-plugins면 없다");
     }
 
 }

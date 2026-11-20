@@ -144,8 +144,30 @@ impl Gate {
     }
 }
 
-/// `porchr.setup.get()`: 지금 처음 실행 창 (없으면 nil)
+/// `porchr.setup.get()`: 지금 처음 실행 창 (없으면 nil). `kind`: "permission"(권한 모드 쪽) | "keymap"(조작 고르기 쪽, 로드맵 UP-7)
 pub fn get(w: &crate::setup::SetupWin) -> Value {
+    if let Some(k) = w.keymap.as_ref().filter(|_| w.open) {
+        use crate::discover::KeymapFrom;
+        let choices: Vec<Value> = k
+            .choices
+            .iter()
+            .map(|c| {
+                json!({
+                    "choice": c.name,
+                    "style": c.style,
+                    "description": c.description,
+                    "current": k.answer.as_deref() == Some(c.name.as_str()),
+                    "loaded": k.loaded.as_deref() == Some(c.name.as_str()),
+                })
+            })
+            .collect();
+        let forced = match k.forced {
+            Some(KeymapFrom::Cli) => json!("cli"),
+            Some(KeymapFrom::Config) => json!("config"),
+            _ => Value::Null,
+        };
+        return json!({ "id": w.id, "kind": "keymap", "auto": w.auto, "answer": k.answer, "loaded": k.loaded, "forced": forced, "choices": choices });
+    }
     let Some(info) = w.info.as_ref().filter(|_| w.open) else { return Value::Null };
     let choices: Vec<Value> = info
         .choices
@@ -162,6 +184,7 @@ pub fn get(w: &crate::setup::SetupWin) -> Value {
         .collect();
     json!({
         "id": w.id,
+        "kind": "permission",
         "agent": info.agent,
         "auto": w.auto,
         "answer": info.answer,

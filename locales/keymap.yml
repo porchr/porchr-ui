@@ -417,3 +417,6 @@ keymap.insert_register:
 keymap.setup_permission:
   en: "Pick permission mode again"
   ko: "권한 모드 다시 고르기"
+keymap.setup_keymap:
+  en: "Pick control plugin again"
+  ko: "조작 플러그인 다시 고르기"

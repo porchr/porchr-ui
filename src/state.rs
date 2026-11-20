@@ -146,6 +146,12 @@ pub enum Effect {
     SetupOpen(bool),
     /// 처음 실행 창의 답을 남긴다 (`setup.set`): (에이전트, manual|auto|bypass)
     SetupSet(String, String),
+    /// 처음 실행 창의 조작 고르기 쪽을 연다 (동작 `setup.keymap`, 로드맵 UP-7): 사용자 키·마우스로 불렀나
+    SetupKeymapOpen(bool),
+    /// 조작 고르기의 답을 남기고(`setup.keymap.set`) 지금 읽은 것과 다르면 플러그인을 다시 읽는다. `chain`: 그 뒤 권한 모드 쪽 (켤 때의 처음 실행)
+    SetupKeymapSet { name: String, chain: bool },
+    /// 켤 때의 처음 실행에서 조작 고르기 쪽을 Esc로 닫았다: 권한 모드 쪽을 연다
+    SetupChain,
     /// 보던 세션에서 `/clear`로 새 세션이 열렸다: 그리로 옮겨 간다. 쓰던 글도 같이 (ADR-0033)
     FollowCleared(String),
     /// 보던 세션(흐름의 단계)이 다음 단계로 넘어갔다: 다음 단계 세션으로 옮겨 간다. 쓰던 글은 앞 단계 세션에 남는다 (ADR-0036 결정 7, 로드맵 P4-3b)
@@ -1425,6 +1431,21 @@ impl UiState {
         self.setup.show(info, auto, id);
     }
 
+    /// 처음 실행 창의 조작 고르기 쪽을 연다 (로드맵 UP-7): 권한 모드 쪽과 같은 번호·가드
+    pub fn setup_show_keymap(&mut self, page: crate::setup::KeymapPage, auto: bool, by_user: bool) {
+        let id = self.setup_gate.borrow_mut().open(!auto && !by_user);
+        self.setup.show_keymap(page, auto, id);
+    }
+
+    /// 닫은 쪽이 권한 모드 쪽으로 이어야 하는 조작 고르기 쪽이었으면 그 일 (한 번만)
+    pub(crate) fn setup_chain(&mut self) -> Vec<Effect> {
+        if std::mem::take(&mut self.setup.chain_pending) {
+            vec![Effect::SetupChain]
+        } else {
+            vec![]
+        }
+    }
+
     /// 화면 플러그인의 처음 실행 창(이름이 setup인 Lua 창)이 지금 창을 맡아 지난 그림에 다 보였나: 그동안 키는 모두 그 창으로
     pub fn setup_by_plugin(&self) -> bool {
         self.setup.open && self.setup_gate.borrow().visible == Some(self.setup.id)
@@ -1432,6 +1453,17 @@ impl UiState {
 
     /// 처음 실행 창의 답 (최소판의 Enter, 화면 플러그인의 `porchr.setup.answer`): 지금 창이고 창이 보인 답일 때만 (받을 수 있나는 가드가 봤다)
     pub(crate) fn setup_answered(&mut self, id: u64, choice: &str) -> Vec<Effect> {
+        // 조작 고르기 쪽 (로드맵 UP-7): 그 쪽이 보인 이름일 때만. 권한 모드 쪽으로 잇는 것은 답을 남기고 다시 읽은 뒤 (app.rs)
+        if let Some(k) = self.setup.keymap.as_ref().filter(|_| self.setup.open && self.setup.id == id) {
+            if !k.choices.iter().any(|c| c.name == choice) {
+                self.warn(t!("setup.closed"));
+                return vec![];
+            }
+            let chain = k.then_permission;
+            self.setup.close();
+            self.setup.chain_pending = false;
+            return vec![Effect::SetupKeymapSet { name: choice.to_string(), chain }];
+        }
         let agent = match self.setup.info.as_ref() {
             Some(info) if self.setup.open && self.setup.id == id && info.choices.iter().any(|c| c.choice == choice) => info.agent.clone(),
             _ => {
@@ -1460,7 +1492,7 @@ impl UiState {
                 }
                 KeyKind::BoundChar
             }
-            KeyOut::Close => return vec![],
+            KeyOut::Close => return self.setup_chain(),
             KeyOut::Nothing | KeyOut::Picked => KeyKind::BoundChar,
             KeyOut::Moved => KeyKind::BoundOther,
             KeyOut::Ignored => KeyKind::Unbound,
@@ -1969,6 +2001,7 @@ impl UiState {
                 None => self.notify(t!("state.no_prev_session")),
             },
             Action::SetupPermission => return Some(Effect::SetupOpen(self.ask_gate.borrow().by_user())),
+            Action::SetupKeymap => return Some(Effect::SetupKeymapOpen(self.ask_gate.borrow().by_user())),
             Action::Compl(c) => self.completion_action(c),
             Action::InputToggle => {
                 self.input_shown = !self.input_shown;
@@ -2443,5 +2476,52 @@ mod tests {
         assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::SetupSet("claude".into(), "bypass".into())], "다시 Enter면 답");
         assert!(!s.setup.open);
         assert!(press(&mut s, ctrl('f')).is_empty() && s.notice.as_ref().is_some_and(|(m, _)| m.contains("search.sessions")), "닫힌 뒤에는 원래 키");
+    }
+
+    /// 처음 실행 창의 조작 고르기 쪽 (로드맵 UP-7): 엔진 최소판에서 같은 가드로 고르고, 답은 다시 읽기·권한 모드로 잇는 효과, Esc는 권한 모드로
+    #[test]
+    fn setup_keymap_page_answers_and_chains_to_the_permission_page() {
+        porchr_client::lang::pin(porchr_proto::Lang::Ko);
+        use crate::discover::KeymapChoice;
+        let page = |then: bool| crate::setup::KeymapPage {
+            choices: vec![
+                KeymapChoice { name: "porchr-code.keymap".into(), style: "normal".into(), description: "Claude Code처럼".into() },
+                KeymapChoice { name: "porchr-nvim".into(), style: "nvim".into(), description: String::new() },
+            ],
+            answer: None,
+            loaded: Some("porchr-nvim".into()),
+            forced: None,
+            then_permission: then,
+        };
+        let mut s = fresh();
+        assert_eq!(s.handle(Action::SetupKeymap), Some(Effect::SetupKeymapOpen(false)), "동작 setup.keymap은 코어에 물어서 연다");
+        s.setup_show_keymap(page(true), true, false);
+        let shown = crate::view::screen(&mut s, 100, 40);
+        assert!(shown.contains("porchr-ui를 어떤 조작으로 쓸까") && shown.contains("1. porchr-code.keymap  Claude Code처럼") && shown.contains("2. porchr-nvim  (nvim)"), "{shown}");
+        assert!(!shown.contains("❯"), "처음엔 고른 줄이 없다");
+        let v = crate::setup_api::get(&s.setup);
+        assert_eq!((v["kind"].as_str(), v["choices"][1]["loaded"].as_bool(), v["choices"][0]["current"].as_bool()), (Some("keymap"), Some(true), Some(false)), "{v}");
+        assert!(press(&mut s, key(KeyCode::Enter)).is_empty(), "고르지 않은 Enter");
+        typing(&mut s, "x");
+        press(&mut s, key(KeyCode::Char('1')));
+        assert!(press(&mut s, key(KeyCode::Enter)).is_empty(), "치던 글자 뒤 숫자 뒤 Enter는 답이 아니다 (권한 모드 쪽과 같은 가드)");
+        assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::SetupKeymapSet { name: "porchr-code.keymap".into(), chain: true }]);
+        assert!(!s.setup.open && s.setup_chain().is_empty(), "답한 쪽은 Esc 이음을 남기지 않는다 (잇기는 답을 남긴 뒤)");
+        // Esc: 기억하지 않고 권한 모드 쪽으로 (켤 때의 처음 실행만)
+        s.setup_show_keymap(page(true), true, false);
+        crate::view::screen(&mut s, 100, 40);
+        assert_eq!(press(&mut s, key(KeyCode::Esc)), vec![Effect::SetupChain]);
+        s.setup_show_keymap(page(false), false, true);
+        crate::view::screen(&mut s, 100, 40);
+        assert!(press(&mut s, key(KeyCode::Esc)).is_empty(), "동작으로 연 쪽은 잇지 않는다");
+        // 적은 것이 이기면 알린다, 다른 곳의 답은 (지금)만 고친다
+        let mut p = page(false);
+        p.forced = Some(crate::discover::KeymapFrom::Config);
+        s.setup_show_keymap(p, false, true);
+        s.setup.update_keymap(Some("porchr-nvim".into()));
+        let shown = crate::view::screen(&mut s, 100, 40);
+        assert!(shown.contains("설정 파일 [ui] plugins가 이긴다") && shown.contains("2. porchr-nvim (지금)"), "{shown}");
+        s.setup.update(crate::setup::tests::info(Some("auto")));
+        assert!(s.setup.open && s.setup.keymap.is_some(), "권한 모드 답이 와도 조작 고르기 쪽은 그대로");
     }
 }

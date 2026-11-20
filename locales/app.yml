@@ -247,3 +247,21 @@ app.plugins_reloaded:
 app.plugins_reloaded_none:
   en: "Plugins reloaded: none could be read (built-in keymap)"
   ko: "플러그인을 다시 읽었다: 읽은 것이 없다 (내장 키맵)"
+app.keymap_saved:
+  en: "Control plugin: %{name} (kept in the state folder, reloaded)"
+  ko: "조작 플러그인: %{name} (state 폴더에 남겼고 다시 읽었다)"
+app.keymap_saved_same:
+  en: "Control plugin: %{name} (kept in the state folder, already in use)"
+  ko: "조작 플러그인: %{name} (state 폴더에 남겼다, 이미 쓰는 것)"
+app.keymap_saved_overridden:
+  en: "Kept %{name} as the control plugin answer, but --plugin or the config file's [ui] plugins wins now: it is used once that is removed"
+  ko: "조작 플러그인 답 %{name}을 남겼지만 지금은 --plugin이나 설정 파일 [ui] plugins가 이긴다: 그것을 지운 뒤에 쓰인다"
+app.keymap_save_failed:
+  en: "Could not keep the control plugin answer: %{error}"
+  ko: "조작 플러그인 답을 남기지 못했다: %{error}"
+app.keymap_none_installed:
+  en: "No control plugin is installed (kind = \"keymap\")"
+  ko: "깔린 조작 플러그인(kind = \"keymap\")이 없다"
+app.keymap_choice_off:
+  en: "Started with --no-plugins or --no-keymap: no control plugin to pick"
+  ko: "--no-plugins나 --no-keymap으로 띄웠다: 고를 조작 플러그인이 없다"
