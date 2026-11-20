@@ -68,3 +68,24 @@ fn fetch_search_asks_the_core() {
         other => panic!("{other:?}"),
     }
 }
+
+/// 안내 글의 키 이름: 내장 키맵이 화면 플러그인 동작에 묶은 키(Ctrl+O 세션 고르기)는 그 동작을 등록한 플러그인이 있을 때만 (없으면 그 키는
+/// 알리기만 한다: 안내 글이 권하지 않는다, 로드맵 UP-6c 검토 R2)
+#[test]
+fn builtin_key_names_of_screen_actions_follow_registration() {
+    let (l, st) = host();
+    let _ = l;
+    assert_eq!(st.hint_named("session.pick", "가기"), "", "등록한 플러그인이 없으면 안내하지 않는다");
+    let mut l = crate::plugin::tests::plugin_src(r#"porchr.action.register("session.pick", function() end)"#).unwrap();
+    let mut st = UiState::new("s1".into(), "/".into(), None);
+    l.host.start(&mut st);
+    assert_eq!(st.hint_named("session.pick", "가기"), " (Ctrl+O 가기)");
+}
+
+/// porchr.str.lower·trim: 유니코드 대소문자·빈칸 (고르기 창의 거르기, 이름 바꾸기, 로드맵 UP-6c 검토 R6)
+#[test]
+fn str_lower_and_trim_are_unicode() {
+    let (mut l, mut st) = host();
+    let (r, _) = run(&mut l.host, &mut st, r#"return porchr.str.lower("ÉÄ Ａb") .. "|" .. porchr.str.trim("\u{3000} 이름 \n")"#);
+    assert_eq!(r, "éä ａb|이름");
+}

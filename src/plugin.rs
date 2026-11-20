@@ -253,6 +253,10 @@
 //!   엔진 동작 `search.sessions_word`는 커서 낱말을 세션 찾기 말로 만들어 화면 플러그인의 `search.sessions{text}`를 부른다
 //! - **화면 플러그인 동작 이름**에 세션 고르기 `session.pick`·이름 바꾸기 `session.rename`·세션 찾기 `search.sessions`가 들었다 (등록한 플러그인이
 //!   없으면 인자를 주어도 "등록한 플러그인이 없다", 내장 키맵 Ctrl+O·Ctrl+F도 그 이름). 글 받는 줄 설정 `ellipsis`(넘쳐 앞을 자르면 `…`)
+//! - Lua `porchr.action`으로 등록한 플러그인이 없는 화면 플러그인 동작을 부르면 Lua 오류가 아니라 키·버튼과 같은 정보 알림, 콜백은 ok = false
+//!   (다른 플러그인의 동작을 부른 플러그인이 오류로 멈추지 않게: 트리 `r` → `session.rename{id}`). 부를 때 없었고 쌓인 뒤 등록됐으면 그것을 부른다
+//! - `porchr.str.lower(s)`·`porchr.str.trim(s)`: 유니코드 소문자·앞뒤 빈칸 떼기 (Lua `string.lower`·`%s`는 ASCII만: 대소문자 무시 거르기)
+//! - 사용자 키·마우스가 부른 엔진 동작이 쌓은 부품 동작(`search.sessions_word` → `search.sessions{text}`)은 그 키 안에서 부른다 (연 창이 포커스를 받는다)
 //! - **떠 있는 modal 창:** 포커스가 떠 있는 modal Lua 창(목록 창·글 받는 창)에 있으면 그 창을 연 창(그 앞에 있던 아직 있는 창: 입력창·대화 창·
 //!   트리·보드 …)을 엔진이 포커스 모양으로 그린다 (테두리·고른 블록 표, 터미널 커서·키는 진짜 포커스). `on_ui("focus")`의 `to_modal`(그런 창으로
 //!   갔다)·`from_modal`(그런 창에서 왔다, 그 창이 닫혔어도): 그 창을 연 창의 플러그인이 "나갔다"로 보지 않게 (떠 있는 트리·보드를 닫지 않는다)
@@ -1339,9 +1343,12 @@ impl PluginHost {
             for (a, k) in crate::keymap::builtin_key_names() {
                 names.entry(a).or_insert(k);
             }
-            // 내장 키맵이 화면 플러그인 동작에 묶은 키 (Ctrl+O 세션 고르기·Ctrl+F 세션 찾기 …, 로드맵 UP-6c)
+            // 내장 키맵이 화면 플러그인 동작에 묶은 키 (Ctrl+O 세션 고르기·Ctrl+F 세션 찾기 …, 로드맵 UP-6c): 그 동작을 등록한 플러그인이 있을 때만
+            // (없으면 그 키는 알리기만 한다: 안내 글이 그 키를 권하지 않게, 검토 R2)
             for (n, k) in crate::keymap::builtin_screen_key_names() {
-                screen_names.entry(n.to_string()).or_insert(k);
+                if r.actions.iter().any(|a| a.name == n) {
+                    screen_names.entry(n.to_string()).or_insert(k);
+                }
             }
             rows.extend(crate::keymap::BUILTIN.iter().map(|(place, key, a)| [t!("plugin.place_builtin", place = place.label()).into_owned(), key.to_string(), a.label().to_string()]));
         }
@@ -2374,6 +2381,29 @@ impl PluginHost {
         for c in cmds {
             match c {
                 Cmd::Call { name, args, mut cb } => {
+                    // 화면 플러그인 동작 (부를 때 등록한 것이 없었다): 그새 등록됐으면 그것을, 아니면 알리기만 (키·버튼과 같은 글), 콜백은 ok = false
+                    // (로드맵 UP-6c 검토 R2: 다른 플러그인의 동작을 부른 플러그인이 Lua 오류로 멈추지 않게)
+                    if screen_plugin_action(&name) && Action::from_name(&name).is_none() {
+                        let found = self.reg.borrow().actions.iter().rev().find(|a| a.name == name).map(|a| a.func.clone());
+                        match found {
+                            Some(k) => {
+                                let a = args.as_ref().and_then(|v| self.to_lua(v).ok()).unwrap_or(LuaValue::Nil);
+                                let (res, more) = self.call_lua_action(&k, None, a, st);
+                                effects.extend(more);
+                                match (res, cb) {
+                                    (Ok(_), Some(id)) => effects.push(Effect::PluginCallback { id, ok: true, value: None }),
+                                    (Err(e), Some(id)) => effects.push(Effect::PluginCallback { id, ok: false, value: Some(json!(e.to_string())) }),
+                                    (Err(e), None) => st.error(t!("plugin.error", error = e)),
+                                    (Ok(_), None) => {}
+                                }
+                            }
+                            None => {
+                                st.component_missing(&name);
+                                effects.extend(cb.map(|id| Effect::PluginCallback { id, ok: false, value: Some(json!(t!("state.component_missing", name = name).into_owned())) }));
+                            }
+                        }
+                        continue;
+                    }
                     // 이 동작이 확인 창을 띄웠나 (떠 있던 다른 확인 창에 콜백을 붙이지 않게: 번호를 맞댄다)
                     let before = st.confirm.as_ref().map(|c| c.id);
                     match self.call_engine(&name, args.clone(), st, &mut cb) {
@@ -3633,9 +3663,11 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                 LuaValue::Nil => None,
                 v => Some(lua.from_value::<serde_json::Value>(v)?),
             };
+            // 등록한 플러그인이 없는 화면 플러그인 동작(다른 플러그인 것: 트리의 session.rename{id} 등)은 Lua 오류가 아니다: 키·버튼과 같게
+            // 알리기만 하고 콜백은 ok = false (일을 쌓아 drain이 한다, 로드맵 UP-6c 검토 R2)
+            let screen_missing = screen_plugin_action(&name) && Action::from_name(&name).is_none();
             match &args {
-                // 화면 플러그인이 등록하는 동작에 인자를 주었다 (트리의 session.rename{id} 등): 등록한 플러그인이 없다고 (로드맵 UP-6c)
-                Some(_) if screen_plugin_action(&name) && Action::from_name(&name).is_none() => return Err(rt(t!("state.component_missing", name = name))),
+                _ if screen_missing => {}
                 Some(_) if arg_action(&name).is_none() => return Err(rt(t!("plugin.action_no_args", name = name))),
                 Some(a) => {
                     if let Some(k) = missing_arg(&name, a) {
@@ -3648,7 +3680,6 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                     let k = missing_arg(&name, &serde_json::Value::Null).unwrap_or_default();
                     return Err(rt(t!("plugin.action_arg_missing", name = name, arg = k)));
                 }
-                None if screen_plugin_action(&name) => return Err(rt(t!("state.component_missing", name = name))),
                 None if Action::from_name(&name).is_none() => return Err(rt(t!("plugin.unknown_action", name = name))),
                 None => {}
             }
@@ -5989,9 +6020,12 @@ error('x')
         assert!(h.reg.borrow().keymap_list.iter().any(|r| r.iter().any(|c| c == "내 동작")), "키맵 목록에 등록한 동작의 desc");
         let effects = press(&mut h, &mut st, "x");
         assert_eq!(h.lua.globals().get::<String>("DIRECT").unwrap(), "true:돌려준 값", "등록한 동작은 바로 부르고 콜백에 돌려준 값");
-        for n in ["NOARGS", "UNKNOWN", "MISSING", "BADFETCH"] {
+        for n in ["UNKNOWN", "MISSING", "BADFETCH"] {
             assert!(matches!(g(&h, n), LuaValue::Boolean(false)), "{n}: Lua 오류");
         }
+        // 등록한 플러그인이 없는 화면 플러그인 동작은 Lua 오류가 아니라 알리기만 (키·버튼과 같다, 로드맵 UP-6c)
+        assert!(matches!(g(&h, "NOARGS"), LuaValue::Boolean(true)), "화면 플러그인 동작은 오류가 아니다");
+        assert!(st.history.iter().any(|n| n.msg.contains("tree.down을(를) 등록한")), "알린다");
         let cb = effects.iter().find_map(|e| match e { Effect::PluginCallback { id, ok: true, value: None } => Some(*id), _ => None }).expect("콜백 일");
         assert!(effects.contains(&Effect::SwitchSession("다른".into())), "인자를 받는 엔진 동작: {effects:?}");
         let pos = |want: &dyn Fn(&Effect) -> bool| effects.iter().position(want).unwrap();

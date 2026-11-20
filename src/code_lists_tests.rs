@@ -634,15 +634,33 @@ fn picker_keys_and_handles_are_per_picker() {
     crate::theme::set_current(crate::theme::test_terminal());
 }
 
-/// 화면 플러그인 동작을 Lua에서 부르는데 등록한 플러그인이 없으면: 모르는 동작이 아니라 그렇다고 (키·버튼과 같은 글)
+/// 화면 플러그인 동작을 Lua에서 부르는데 등록한 플러그인이 없으면: 모르는 동작이 아니라 그렇다고 (키·버튼과 같은 글, 같은 정보 알림).
+/// Lua 오류가 아니다 (다른 플러그인의 동작을 부른 플러그인이 멈추지 않게: 트리의 session.rename{id}, 로드맵 UP-6c), 콜백은 ok = false
 #[test]
 fn calling_a_missing_screen_action_from_lua_says_so() {
     porchr_client::lang::pin(porchr_proto::Lang::Ko);
-    let mut l = crate::plugin::tests::plugin_src(r#"OK, ERR = pcall(porchr.action, "keymap.list")"#).unwrap();
+    let mut l = crate::plugin::tests::plugin_src(r#"
+        function go()
+          OK = pcall(porchr.action, "keymap.list")
+          porchr.action("session.rename", { id = "s1" }, function(ok, v) CB = tostring(ok) .. ":" .. tostring(v) end)
+        end
+    "#)
+    .unwrap();
     let mut st = state();
     l.host.start(&mut st);
-    let err: String = l.host.lua.load("return tostring(ERR)").eval().unwrap();
-    assert!(err.contains("keymap.list을(를) 등록한 플러그인이 없다"), "{err}");
+    l.host.lua.load("go()").exec().unwrap();
+    let effects = l.host.drain(&mut st);
+    assert!(l.host.lua.load("return OK").eval::<bool>().unwrap(), "Lua 오류가 아니다");
+    let msgs: Vec<(crate::state::Level, String)> = st.history.iter().map(|n| (n.level, n.msg.clone())).collect();
+    assert!(msgs.iter().any(|(lv, m)| *lv == crate::state::Level::Info && m.contains("keymap.list을(를) 등록한 플러그인이 없다")), "{msgs:?}");
+    assert!(msgs.iter().any(|(_, m)| m.contains("session.rename을(를) 등록한 플러그인이 없다")), "인자를 주어도: {msgs:?}");
+    for e in effects {
+        if let Effect::PluginCallback { id, ok, value } = e {
+            let _ = l.host.callback(id, ok, value, &mut st);
+        }
+    }
+    let cb: String = l.host.lua.load("return CB").eval().unwrap();
+    assert!(cb.starts_with("false:") && cb.contains("session.rename"), "콜백은 ok = false: {cb}");
 }
 
 /// 고르기 창이 더한 키를 기본 키의 다른 표기(`<enter>`)로 주어도 그 창에서만 (다른 고르기 창의 Enter는 그대로). porchr.keymap.normalize

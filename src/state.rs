@@ -438,7 +438,7 @@ impl UiState {
             history: vec![],
             which_key: None,
             key_names: crate::keymap::builtin_key_names().into_iter().collect(),
-            screen_key_names: crate::keymap::builtin_screen_key_names().into_iter().map(|(n, k)| (n.to_string(), k)).collect(),
+            screen_key_names: HashMap::new(),
             report_edits: 0,
             prev_session: None,
             tasks_jump: 0,
