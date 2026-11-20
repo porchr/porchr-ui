@@ -1566,8 +1566,11 @@ impl PluginHost {
     /// (이름이 confirm인 Lua 창)의 키맵으로, 묶지 않은 키는 삼킨다 (옛 엔진 확인 창처럼 확인 창이 모든 키를 먼저 받는다)
     pub fn confirm_key(&mut self, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
         let was = std::mem::replace(&mut self.in_key, true);
+        // 사용자가 누른 키다 (App이 켜 두지만 여기서도: 확인 창의 답은 그때만 받는다)
+        let user = std::mem::replace(&mut self.ask_gate.borrow_mut().user, true);
         self.win_consumed = false;
         let effects = self.panel_key(key, st, WinName::CONFIRM, true, false).unwrap_or_default();
+        self.ask_gate.borrow_mut().user = user;
         self.in_key = was;
         effects
     }
@@ -6795,6 +6798,11 @@ mod ask_claim_tests;
 #[cfg(test)]
 #[path = "code_ask_tests.rs"]
 mod code_ask_tests;
+
+/// 화면 묶음 porchr-code의 확인 창 플러그인 시험 (로드맵 UP-6a2)
+#[cfg(test)]
+#[path = "code_confirm_tests.rs"]
+mod code_confirm_tests;
 
 /// 확인 창의 맡기·엔진이 지키는 것·최소판 시험 (로드맵 UP-6a2, confirm_api.rs)
 #[cfg(test)]
