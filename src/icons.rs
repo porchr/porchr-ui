@@ -246,6 +246,13 @@ pub fn plugin_begin(i: Option<usize>) {
     LOADING.set(i);
 }
 
+/// 플러그인이 정의한 세트를 모두 지우고 엔진 글리프로: 플러그인을 다시 읽을 때 (`porchr.reload()`, 로드맵 UP-7)
+pub fn reset_plugin_sets() {
+    SETS.with(|s| s.borrow_mut().clear());
+    ACTIVE.with(|a| *a.borrow_mut() = PLAIN.to_string());
+    LOADING.set(None);
+}
+
 /// 읽다가 고장 난 플러그인이 정의한 것을 되돌린다
 pub fn plugin_drop(i: usize) {
     SETS.with(|s| {

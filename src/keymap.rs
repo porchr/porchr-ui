@@ -177,6 +177,8 @@ pub enum Action {
     InsertRegister,
     /// 처음 실행 창을 다시 연다 (7-1a, setup.rs, ADR-0024): 새 세션의 권한 모드를 다시 고른다
     SetupPermission,
+    /// 처음 실행 창의 조작 고르기 쪽을 연다 (로드맵 UP-7): 조작 플러그인을 다시 고른다 (고르면 바로 다시 읽는다). 내장 키는 없다
+    SetupKeymap,
     /// vim 편집 (묶음 D, edit.rs). 입력창에서 먹는다. 대화 창(읽기 전용 버퍼, 묶음 D-2)은 이동·고르기·복사만
     Motion(Motion),
     TextObj(TextObj),
@@ -373,6 +375,7 @@ impl Action {
         Action::InsertLiteral,
         Action::InsertRegister,
         Action::SetupPermission,
+        Action::SetupKeymap,
     ];
 
     pub fn name(self) -> &'static str {
@@ -487,6 +490,7 @@ impl Action {
             Action::InsertLiteral => "edit.insert_literal",
             Action::InsertRegister => "edit.insert_register",
             Action::SetupPermission => "setup.permission",
+            Action::SetupKeymap => "setup.keymap",
             Action::Motion(m) => m.name(),
             Action::TextObj(o) => o.name(),
             Action::Op(o) => o.name(),
@@ -612,6 +616,7 @@ impl Action {
             Action::InsertLiteral => t!("keymap.insert_literal"),
             Action::InsertRegister => t!("keymap.insert_register"),
             Action::SetupPermission => t!("keymap.setup_permission"),
+            Action::SetupKeymap => t!("keymap.setup_keymap"),
             Action::Motion(m) => m.label(),
             Action::TextObj(o) => o.label(),
             Action::Op(o) => o.label(),

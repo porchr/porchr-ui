@@ -105,3 +105,6 @@ main.editor_wait_failed:
 main.edited_read_failed:
   en: "Couldn't read the edited text (%{path}): %{error}"
   ko: "고친 글을 읽지 못했다 (%{path}): %{error}"
+main.keymap_answer_failed:
+  en: "The control plugin picked in the first-run window (%{name}) could not be read. Pick another with porchr setup --keymap <name>, or name one in the config file's [ui] plugins"
+  ko: "처음 실행 창에서 고른 조작 플러그인(%{name})을 읽지 못했다. porchr setup --keymap <이름>으로 다시 고르거나 설정 파일 [ui] plugins에 적는다"

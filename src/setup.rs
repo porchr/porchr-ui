@@ -9,7 +9,12 @@
 //! - 다른 곳(다른 porchr-ui, `porchr setup`)에서 답하면 `setup.changed`가 온다. 켤 때 저절로 뜬 창이면 닫는다
 //! - 창이 열려 있으면 모든 키를 먼저 받는다 (세션 찾기 창과 같다)
 //! - 낮은 화면이면 덜 중요한 줄부터 빼고, 셋과 bypass 경고가 다 들어가지 않으면 까닭만 보이고 Esc만 받는다
+//! - **조작 고르기 쪽** (로드맵 UP-7, ADR-0039): 처음 실행(권한 모드 답도 설정 파일 값도 없다)이고 `--plugin`도 `[ui] plugins`도 없으면
+//!   같은 창이 먼저 깔린 조작 플러그인을 묻는다 (이름 차례, 처음엔 고른 줄 없음). 고르면 코어가 state 폴더에 남기고
+//!   (`setup.keymap.set`) 플러그인을 다시 읽은 뒤 권한 모드 쪽을 연다. Esc는 기억하지 않고 권한 모드 쪽으로. 동작 `setup.keymap`으로 다시 연다
+//!   (그때는 권한 모드 쪽으로 잇지 않는다). 키·가드는 권한 모드 쪽과 같다
 
+use crate::discover::{KeymapChoice, KeymapFrom};
 use porchr_proto::AgentSetup;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -28,6 +33,25 @@ pub struct SetupWin {
     pub cursor: Option<usize>,
     /// 엔진 최소판이 작아서 셋과 경고가 다 보이지 않는다 (그리기가 정한다). 그동안은 Esc만 받는다
     pub too_small: bool,
+    /// 조작 고르기 쪽이면 그 쪽 (로드맵 UP-7, 그동안 `info`는 없다)
+    pub keymap: Option<KeymapPage>,
+    /// 닫은 쪽이 권한 모드 쪽으로 이어야 하는 조작 고르기 쪽이었다 (UiState가 한 번 꺼내 권한 모드 쪽을 연다)
+    pub chain_pending: bool,
+}
+
+/// 처음 실행 창의 조작 고르기 쪽 (로드맵 UP-7)
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeymapPage {
+    /// 깔린 조작 플러그인 (이름 차례)
+    pub choices: Vec<KeymapChoice>,
+    /// 코어에 남은 답 (없으면 아직 고르지 않았다)
+    pub answer: Option<String>,
+    /// 지금 읽은 조작 플러그인의 이름
+    pub loaded: Option<String>,
+    /// 적은 것이 이기면 어디에 적었나 (`Cli`·`Config`): 창에 알린다 (고른 답은 그것을 지운 뒤에 쓰인다)
+    pub forced: Option<KeymapFrom>,
+    /// 답하거나 닫으면 권한 모드 쪽을 연다 (켤 때의 처음 실행)
+    pub then_permission: bool,
 }
 
 /// 엔진 최소판의 키 하나 (setup_api.rs의 가드가 갈래를 본다)
@@ -48,8 +72,22 @@ pub enum KeyOut {
 }
 
 impl SetupWin {
+    /// 조작 고르기 쪽을 연다 (로드맵 UP-7). 고른 줄은 늘 비운다
+    pub fn show_keymap(&mut self, page: KeymapPage, auto: bool, id: u64) {
+        self.info = None;
+        self.keymap = Some(page);
+        self.open = true;
+        self.auto = auto;
+        self.cursor = None;
+        self.id = id;
+        self.chain_pending = false;
+        self.rev += 1;
+    }
+
     /// 창을 연다. 고른 줄은 늘 비운다 (다시 열어도 지금 답을 미리 고르지 않는다)
     pub fn show(&mut self, info: AgentSetup, auto: bool, id: u64) {
+        self.keymap = None;
+        self.chain_pending = false;
         self.info = Some(info);
         self.open = true;
         self.auto = auto;
@@ -59,6 +97,8 @@ impl SetupWin {
     }
 
     pub fn close(&mut self) {
+        self.chain_pending = self.open && self.keymap.as_ref().is_some_and(|k| k.then_permission);
+        self.keymap = None;
         self.open = false;
         self.auto = false;
         self.cursor = None;
@@ -68,6 +108,10 @@ impl SetupWin {
     /// `setup.changed`: 보이는 에이전트 것이면 새로 하고, 켤 때 저절로 뜬 창이면 (이제 답이 있으니) 닫는다.
     /// 다른 에이전트의 답으로는 아무것도 하지 않는다
     pub fn update(&mut self, info: AgentSetup) {
+        // 조작 고르기 쪽이 떠 있으면 그대로 (권한 모드 쪽은 그 뒤에 코어에서 다시 읽는다)
+        if self.keymap.is_some() {
+            return;
+        }
         if self.info.as_ref().is_some_and(|i| i.agent != info.agent) {
             return;
         }
@@ -79,8 +123,19 @@ impl SetupWin {
         }
     }
 
+    /// 조작 고르기 쪽의 지금 답이 바뀌었다 (`setup.changed`: 다른 곳에서 답했다). 보이는 "(지금)"만 고친다
+    pub fn update_keymap(&mut self, answer: Option<String>) {
+        if let Some(k) = self.keymap.as_mut().filter(|k| k.answer != answer) {
+            k.answer = answer;
+            self.rev += 1;
+        }
+    }
+
     fn rows(&self) -> usize {
-        self.info.as_ref().map(|i| i.choices.len()).unwrap_or(0)
+        match &self.keymap {
+            Some(k) => k.choices.len(),
+            None => self.info.as_ref().map(|i| i.choices.len()).unwrap_or(0),
+        }
     }
 
     pub fn key(&mut self, key: &KeyEvent) -> KeyOut {
@@ -109,6 +164,14 @@ impl SetupWin {
             }
             // 꾸밈 키가 붙은 Enter는 답이 아니다 (화면 플러그인 창이 묶은 것도 꾸밈 없는 Enter만)
             KeyCode::Enter if !key.modifiers.is_empty() => KeyOut::Ignored,
+            // 조작 고르기 쪽의 답: 에이전트 이름은 비운다 (UiState::setup_answered가 쪽을 본다)
+            KeyCode::Enter if self.keymap.is_some() => match (self.cursor, self.keymap.as_ref()) {
+                (Some(i), Some(k)) => match k.choices.get(i) {
+                    Some(c) => KeyOut::Answer(String::new(), c.name.clone()),
+                    None => KeyOut::Nothing,
+                },
+                _ => KeyOut::Nothing,
+            },
             KeyCode::Enter => match (self.cursor, self.info.as_ref()) {
                 (Some(i), Some(info)) => match info.choices.get(i) {
                     Some(c) => KeyOut::Answer(info.agent.clone(), c.choice.clone()),

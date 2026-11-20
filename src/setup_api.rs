@@ -61,6 +61,14 @@ impl Default for Gate {
 }
 
 impl Gate {
+    /// 플러그인을 다시 읽을 때 (로드맵 UP-7): 옛 Lua 상태가 맡은 것·보인 것만 잊는다. 번호·여는 법·보인 때·막기·마지막으로 보인 곳은 남긴다
+    /// (떠 있는 처음 실행 창의 0.3초·치던 글 막기가 풀리지 않게, 새 창이 옛 번호를 받지 않게. 보인 곳이 바뀌면 다시 막는다)
+    pub fn forget_claims(&mut self) {
+        self.claimed = None;
+        self.visible = None;
+        self.minimal = None;
+    }
+
     /// 새 창 번호 (세션을 바꿔도 이어 센다). `settle`: 보인 뒤 잠깐 답을 받지 않는다 (사용자 키로도 켤 때도 아닌 때 열었다)
     pub fn open(&mut self, settle: bool) -> u64 {
         self.last += 1;
@@ -91,6 +99,11 @@ impl Gate {
             self.shown = Some((now, Instant::now(), minimal));
         }
         false
+    }
+
+    /// 그 창이 아직 다 보이지 않았거나 보인 뒤 잠깐 안인가: 그동안 온 키(Esc 밖)는 창에 넘기지 않는다 (보지 못한 고르기가 고른 줄을 옮기지 않게)
+    pub fn settling(&self, id: u64) -> bool {
+        !self.shown_now(id) || !self.settled(id)
     }
 
     fn shown_now(&self, id: u64) -> bool {
@@ -144,8 +157,30 @@ impl Gate {
     }
 }
 
-/// `porchr.setup.get()`: 지금 처음 실행 창 (없으면 nil)
+/// `porchr.setup.get()`: 지금 처음 실행 창 (없으면 nil). `kind`: "permission"(권한 모드 쪽) | "keymap"(조작 고르기 쪽, 로드맵 UP-7)
 pub fn get(w: &crate::setup::SetupWin) -> Value {
+    if let Some(k) = w.keymap.as_ref().filter(|_| w.open) {
+        use crate::discover::KeymapFrom;
+        let choices: Vec<Value> = k
+            .choices
+            .iter()
+            .map(|c| {
+                json!({
+                    "choice": c.name,
+                    "style": c.style,
+                    "description": c.description,
+                    "current": k.answer.as_deref() == Some(c.name.as_str()),
+                    "loaded": k.loaded.as_deref() == Some(c.name.as_str()),
+                })
+            })
+            .collect();
+        let forced = match k.forced {
+            Some(KeymapFrom::Cli) => json!("cli"),
+            Some(KeymapFrom::Config) => json!("config"),
+            _ => Value::Null,
+        };
+        return json!({ "id": w.id, "kind": "keymap", "auto": w.auto, "answer": k.answer, "loaded": k.loaded, "forced": forced, "choices": choices });
+    }
     let Some(info) = w.info.as_ref().filter(|_| w.open) else { return Value::Null };
     let choices: Vec<Value> = info
         .choices
@@ -162,6 +197,7 @@ pub fn get(w: &crate::setup::SetupWin) -> Value {
         .collect();
     json!({
         "id": w.id,
+        "kind": "permission",
         "agent": info.agent,
         "auto": w.auto,
         "answer": info.answer,

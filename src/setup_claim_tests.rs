@@ -222,7 +222,8 @@ fn minimal_window_has_no_colors_and_takes_only_esc_when_too_small() {
     assert!(!st.setup.open, "Esc는 된다");
 }
 
-/// 플러그인·타이머가 연 창(사용자 키로도 켤 때도 아닌 때): 보인 뒤 잠깐은 답을 받지 않는다 (답 창·확인 창과 같다)
+/// 플러그인·타이머가 연 창(사용자 키로도 켤 때도 아닌 때): 보인 뒤 잠깐은 답을 받지 않는다 (답 창·확인 창과 같다). 그 잠깐 안의 키는 창에 넘기지
+/// 않는다 (로드맵 UP-7: 보지 못한 숫자가 고른 줄을 옮겨 두면 그 뒤 Enter 둘로 답이 됐다), 그 뒤 첫 답도 막는다
 #[test]
 fn a_window_not_opened_by_the_user_settles_first() {
     let (mut l, mut st) = host("claim");
@@ -232,10 +233,12 @@ fn a_window_not_opened_by_the_user_settles_first() {
     frame(h, &mut st);
     key(h, &mut st, ch('1'));
     assert!(key(h, &mut st, code(KeyCode::Enter)).is_empty(), "막 보였다");
-    assert!(last(h).1.is_some_and(|m| m.contains("방금 뜬")), "{:?}", last(h));
+    assert_eq!(last(h).0, None, "잠깐 안의 1은 창에 가지 않는다 (고른 줄 없음)");
     std::thread::sleep(std::time::Duration::from_millis(100));
     frame(h, &mut st);
-    assert!(key(h, &mut st, code(KeyCode::Enter)).is_empty(), "잠깐 안에 친 1 뒤의 첫 답");
+    assert!(key(h, &mut st, code(KeyCode::Enter)).is_empty(), "고른 줄이 없다");
+    key(h, &mut st, ch('1'));
+    assert!(key(h, &mut st, code(KeyCode::Enter)).is_empty(), "잠깐 안에 친 키 뒤의 첫 답");
     assert_eq!(key(h, &mut st, code(KeyCode::Enter)), set("manual"));
 }
 
@@ -268,8 +271,10 @@ fn minimal_window_rearms_after_a_refused_answer_in_the_settle_time() {
     frame(h, &mut st);
     key(h, &mut st, ch('3'));
     assert!(key(h, &mut st, code(KeyCode::Enter)).is_empty(), "막 보였다");
+    assert_eq!(st.setup.cursor, None, "잠깐 안의 3은 최소판에도 가지 않는다 (bypass를 고르지 않는다)");
     std::thread::sleep(std::time::Duration::from_millis(100));
     frame(h, &mut st);
+    key(h, &mut st, ch('3'));
     assert!(key(h, &mut st, code(KeyCode::Enter)).is_empty(), "잠깐 안의 키(3, Enter) 뒤 첫 답");
     assert_eq!(key(h, &mut st, code(KeyCode::Enter)), set("bypass"));
 }

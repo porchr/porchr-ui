@@ -1,0 +1,197 @@
+//! 화면 묶음 porchr-code의 normal 조작 플러그인 시험 (로드맵 UP-7, ADR-0039): `keymap/`(style = "normal", Claude Code처럼 모드 없는 입력)을
+//! 조작 플러그인으로 읽은 호스트로 키·동작을 본다. 화면 플러그인(트리·보드)의 normal 모양 키, 처음 실행 창의 조작 고르기 쪽(pickers setup.lua)도.
+//! 옆 저장소 porchr-code(`PORCHR_CODE_DIR`)를 찾기대로 읽는다 (code_lists_tests.rs의 틀)
+use super::code_lists_tests::{list_window, T};
+use super::*;
+use crate::sessions::tests::info;
+use porchr_proto::SessionState;
+
+fn code() -> std::path::PathBuf {
+    match std::env::var_os("PORCHR_CODE_DIR") {
+        Some(d) => std::path::PathBuf::from(d),
+        None => std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../porchr-code")),
+    }
+}
+
+/// 조작 플러그인 porchr-code keymap(설정 파일 `[ui] plugins = ["porchr-code.keymap"]`와 같은 길: 묶음 안 이름) → 화면 묶음
+fn normal(st: UiState) -> T {
+    porchr_client::lang::pin(porchr_proto::Lang::Ko);
+    let code = code();
+    let dir = crate::testdir::TestDir::new("code-keymap");
+    let config = dir.join("config.toml");
+    std::fs::write(&config, "[ui]\nplugins = [\"porchr-code.keymap\"]\n").unwrap();
+    let found = crate::discover::discover(&crate::discover::Request { no_plugins: false, no_keymap: false, cli: &[], screen: Some(&code), config: &config, plugins_dirs: &[] });
+    assert!(found.notices.is_empty(), "{:?}", found.notices);
+    assert_eq!((found.plugins[0].keymap.as_deref(), found.keymap_from), (Some("normal"), crate::discover::KeymapFrom::Config), "{found:?}");
+    let mut h = PluginHost::load(&found.plugins).expect("porchr-code를 읽어야 한다");
+    let mut st = st;
+    h.start(&mut st);
+    let mut t = T { h, st, w: 100, ht: 30, effects: vec![] };
+    t.frame();
+    t
+}
+
+fn state() -> UiState {
+    let mut st = UiState::new("s".into(), "/w".into(), None);
+    st.ask_settle = std::time::Duration::ZERO;
+    st.sessions.set_all(vec![porchr_proto::SessionInfo { cwd: "/w".into(), ..info("s", SessionState::Idle, 1, 1) }]);
+    st
+}
+
+fn shift_tab() -> KeyEvent {
+    KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)
+}
+
+/// 모드 없이 바로 입력, Enter 보내기, ?는 빈 입력창에서만 키 목록, Ctrl+C 지우기 → 두 번 나가기, 쉬는 턴의 Esc는 아무것도, 턴 중 Esc는 멈추기,
+/// Shift+Tab 다음 권한 모드, 진행 줄의 멈추기 키는 Esc
+#[test]
+fn normal_keys_type_right_away_and_follow_claude_code() {
+    let mut t = normal(state());
+    assert_eq!(t.h.lua.load("return porchr.style()").eval::<String>().unwrap(), "normal");
+    assert_eq!(t.st.mode_label, None, "입력창 제목에 모드가 없다");
+    t.press("hi");
+    assert_eq!(t.st.input.text(), "hi", "i 없이 바로 입력");
+    t.press("?");
+    assert_eq!(t.st.input.text(), "hi?", "글이 있으면 ?는 글자");
+    assert!(list_window(&t.h).is_none());
+    assert!(t.press("<C-c>").is_empty() && t.st.input.text().is_empty(), "Ctrl+C는 쓰던 글을 지운다");
+    assert!(!t.notices().iter().any(|n| n.contains("한 번 더")), "글을 지운 Ctrl+C는 나가기를 묻지 않는다");
+    t.press("?");
+    assert!(list_window(&t.h).is_some_and(|(title, _)| title.contains("키맵")), "빈 입력창의 ?는 키 목록: {:?}", list_window(&t.h));
+    t.press("<Esc>");
+    assert!(list_window(&t.h).is_none(), "Esc로 닫는다");
+    assert!(t.press("<Esc>").is_empty(), "쉬는 턴의 Esc는 멈추기를 보내지 않는다");
+    assert_eq!(t.key(shift_tab()), vec![Effect::PermissionModeNext], "Shift+Tab 다음 권한 모드 (Claude Code와 같다)");
+    t.press("abc");
+    assert_eq!(t.press("<CR>"), vec![Effect::Prompt("abc".into())], "Enter 보내기");
+    t.st.input.clear();
+    t.st.transcript.status.state = Some(SessionState::Running);
+    assert_eq!(t.press("<Esc>"), vec![Effect::Cancel], "턴 중 Esc는 멈추기");
+    assert_eq!(t.press("<C-c>"), vec![Effect::Cancel], "빈 입력창·턴 중 Ctrl+C도 멈추기");
+    assert_eq!(t.st.key_names.get(&crate::keymap::Action::Cancel).map(String::as_str), Some("Esc"), "진행 줄의 멈추기 키 (Esc to stop)");
+    t.st.transcript.status.state = Some(SessionState::Idle);
+    assert!(t.press("<C-c>").is_empty() && t.notices().iter().any(|n| n.contains("Ctrl+C를 한 번 더 누르면 나간다")), "{:?}", t.notices());
+    assert_eq!(t.press("<C-c>"), vec![Effect::Quit], "두 번이면 나간다");
+    assert!(t.press("<C-d>").is_empty() && t.notices().iter().any(|n| n.contains("Ctrl+D를 한 번 더")), "{:?}", t.notices());
+    assert_eq!(t.press("<C-d>"), vec![Effect::Quit]);
+    t.press("xy");
+    t.st.input.set_cursor(0);
+    t.press("<C-d>");
+    assert_eq!(t.st.input.text(), "y", "글이 있으면 Ctrl+D는 커서 글자 지우기");
+}
+
+/// Ctrl+O 대화 창 ↔ 입력창, 대화 창 j k·Esc, Ctrl+X 묶음(세션 고르기·나가기·조작 다시 고르기)
+#[test]
+fn ctrl_o_transcript_and_the_ctrl_x_group() {
+    let mut t = normal(state());
+    t.press("<C-o>");
+    assert_eq!(t.st.focus, WinName::TRANSCRIPT, "Ctrl+O로 대화 창");
+    t.press("<Esc>");
+    assert_eq!(t.st.focus, WinName::INPUT, "대화 창 Esc는 입력창으로");
+    t.press("<C-o>");
+    t.press("<C-o>");
+    assert_eq!(t.st.focus, WinName::INPUT, "Ctrl+O 다시면 입력창으로");
+    t.press("<C-x>s");
+    assert!(t.st.panels.borrow().win(WinName::intern("session_pick")).is_some(), "Ctrl+X s 세션 고르기 (pickers)");
+    t.press("<Esc>");
+    // (사용자 키인가는 App이 키를 받을 때 켠다: 이 틀은 켜지 않는다)
+    assert!(matches!(t.press("<C-x>k").as_slice(), [Effect::SetupKeymapOpen(_)]), "Ctrl+X k 조작 다시 고르기");
+    assert_eq!(t.press("<C-x><C-c>"), vec![Effect::Quit], "Ctrl+X Ctrl+C 나가기");
+    t.press("<C-x>");
+    t.press("z");
+    assert_eq!(t.st.input.text(), "z", "묶음에 없는 키는 글자 그대로");
+    t.press("<C-x>ㄴ");
+    assert!(t.st.panels.borrow().win(WinName::intern("session_pick")).is_some(), "한글 상태 Ctrl+X ㄴ = Ctrl+X s");
+    t.press("<Esc>");
+    t.press("<C-x>ㅎ");
+    assert_eq!(t.st.input.text(), "zㅎ", "묶음에 없으면 그 키는 혼자 다시 (입력창에서는 한글 그대로)");
+}
+
+/// 트리(Ctrl+T)·보드(Ctrl+P)는 화면 플러그인의 normal 모양 키: 창 안 글자 키, 한글 자모도, q 닫기, Esc 입력창
+#[test]
+fn tree_and_board_have_normal_keys() {
+    let mut t = normal(state());
+    t.press("<C-t>");
+    assert!(t.st.panels.borrow().win(WinName::TREE).is_some() && t.st.focus == WinName::TREE, "Ctrl+T 트리");
+    t.press("ㅂ");
+    assert!(t.st.panels.borrow().win(WinName::TREE).is_none(), "한글 상태 ㅂ = q 트리 닫기");
+    t.press("<C-t>");
+    t.press("<Esc>");
+    assert_eq!(t.st.focus, WinName::INPUT, "트리 Esc는 입력창으로 (고르는 중이 아니면)");
+    t.press("<C-p>");
+    assert!(t.st.panels.borrow().win(WinName::BOARD).is_some() && t.st.focus == WinName::BOARD, "Ctrl+P 맥락 보드");
+    t.press("q");
+    assert!(t.st.panels.borrow().win(WinName::BOARD).is_none(), "보드 q 닫기");
+    t.press("한글");
+    assert_eq!(t.st.input.text(), "한글", "입력창에서는 한글 그대로");
+    // 트리·보드에서 Ctrl+C는 입력창으로 돌아가기만 (보이지 않는 쓰던 글을 지우지 않는다), Ctrl+D는 아무것도 (vim 습관으로 나가지 않게)
+    // (붙어 있는 트리가 열린 채 다른 창에 있으면 Ctrl+T는 닫는다: 트리에 들어갈 때까지)
+    for _ in 0..2 {
+        if t.st.focus != WinName::TREE {
+            t.press("<C-t>");
+        }
+    }
+    assert_eq!(t.st.focus, WinName::TREE);
+    assert!(t.press("<C-d><C-d>").is_empty() && t.st.panels.borrow().win(WinName::TREE).is_some(), "트리의 Ctrl+D 두 번은 나가지 않는다");
+    t.press("<C-c>");
+    assert_eq!((t.st.focus, t.st.input.text()), (WinName::INPUT, "한글"), "트리의 Ctrl+C는 입력창으로, 쓰던 글은 그대로");
+    // Ctrl+P(보드)는 대화 창·트리에서도 열고 보드 안에서 닫는다 (창 키가 가리지 않는다)
+    t.press("<C-o>");
+    t.press("<C-p>");
+    assert!(t.st.panels.borrow().win(WinName::BOARD).is_some(), "대화 창에서 Ctrl+P 보드");
+    t.press("<C-p>");
+    assert!(t.st.panels.borrow().win(WinName::BOARD).is_none(), "보드 안에서 Ctrl+P 닫기");
+    for _ in 0..2 {
+        if t.st.focus != WinName::TREE {
+            t.press("<C-t>");
+        }
+    }
+    assert_eq!(t.st.focus, WinName::TREE);
+    t.press("<C-p>");
+    assert!(t.st.panels.borrow().win(WinName::BOARD).is_some(), "트리에서 Ctrl+P 보드");
+}
+
+/// Claude Code의 Ctrl+X Ctrl+K(백그라운드 에이전트 끄기)는 알리기만 (Ctrl+K가 혼자 다시 처리되어 줄 끝까지 지우지 않게)
+#[test]
+fn claude_codes_ctrl_x_ctrl_k_only_explains() {
+    let mut t = normal(state());
+    t.press("abc");
+    t.st.input.set_cursor(1);
+    t.press("<C-x><C-k>");
+    assert_eq!(t.st.input.text(), "abc", "쓰던 글은 그대로");
+    assert!(t.notices().iter().any(|n| n.contains("Ctrl+X Ctrl+K")), "{:?}", t.notices());
+}
+
+/// 처음 실행 창의 조작 고르기 쪽 (pickers setup.lua): 이름 차례·설명·고른 줄 없음, 숫자·Enter는 답(엔진이 다시 읽기), 적은 것이 이기면 알림
+#[test]
+fn setup_keymap_page_is_drawn_by_pickers() {
+    use crate::discover::{KeymapChoice, KeymapFrom};
+    let page = |forced: Option<KeymapFrom>| crate::setup::KeymapPage {
+        choices: vec![
+            KeymapChoice { name: "porchr-code.keymap".into(), style: "normal".into(), description: "Claude Code처럼: 모드 없이".into() },
+            KeymapChoice { name: "porchr-nvim".into(), style: "nvim".into(), description: String::new() },
+        ],
+        answer: Some("porchr-code.keymap".into()),
+        loaded: Some("porchr-code.keymap".into()),
+        forced,
+        then_permission: true,
+    };
+    let mut t = normal(state());
+    t.ht = 34;
+    t.st.setup_show_keymap(page(None), true, false);
+    let scr = t.frame();
+    assert!(t.st.setup_by_plugin(), "pickers가 맡아 다 보인다\n{scr}");
+    assert!(scr.contains("┌ 처음 실행 · 조작 ") && scr.contains("porchr-ui를 어떤 조작으로 쓸까"), "{scr}");
+    assert!(scr.contains("1. porchr-code.keymap (지금)  Claude Code처럼: 모드 없이") && scr.contains("2. porchr-nvim  (nvim)"), "{scr}");
+    assert!(!scr.contains('❯'), "처음엔 고른 줄 없음\n{scr}");
+    assert!(scr.contains("나중에 바꾸기: Ctrl+x k · 설정 파일 [ui] plugins") && scr.contains("↑↓·1~2 고르기"), "{scr}");
+    assert!(t.press("<CR>").is_empty() && t.st.setup.open, "고르지 않은 Enter");
+    t.press("2");
+    assert!(t.frame().contains("❯ 2. porchr-nvim"));
+    assert_eq!(t.press("<CR>"), vec![Effect::SetupKeymapSet { name: "porchr-nvim".into(), chain: true }]);
+    t.st.setup_show_keymap(page(None), true, false);
+    t.frame();
+    assert_eq!(t.press("<Esc>"), vec![Effect::SetupChain], "Esc는 기억하지 않고 권한 모드 쪽으로");
+    t.st.setup_show_keymap(page(Some(KeymapFrom::Config)), false, true);
+    assert!(t.frame().contains("설정 파일 [ui] plugins가 이긴다"), "적은 것이 이기면 알린다");
+}

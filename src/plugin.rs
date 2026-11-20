@@ -271,12 +271,20 @@
 //!   `adopted`·`forked`·`taken`·`open_elsewhere`. 거절·알 수 없는 답은 엔진이 오류로 알리고 ok = false. 그 세션으로 가는 일은 플러그인이),
 //!   `session.adopt_conflict{key, agent_session_id, label?, agent?, cwd?, open?}`(충돌 창: 엔진 확인 창, y 닫은 뒤 다시·f fork·n 그만, 콜백 = 다시 한
 //!   이어받기의 답, 그만두거나 다른 확인 창이 떠 있으면 ok = false)
+//! - **다시 읽기** `porchr.reload()` (로드맵 UP-7): 부른 함수가 끝난 뒤 엔진이 켤 때와 같은 인자로 플러그인을 다시 찾고(처음 실행 창의 조작 답은
+//!   코어에서 다시 읽는다) 새 Lua 상태로 읽는다. 이 Lua 상태(창·버퍼·키맵·모드·동작·타이머·작업·꾸미기 고리·이름표·아이콘 세트)는 버린다.
+//!   테마는 켤 때처럼 다시 고른다 (`[ui] theme` > 플러그인 기본). 쓰던 글·세션·대화·떠 있는 엔진 창(처음 실행 창·확인 창)은 그대로
 //! - **처음 실행 창** (setup_api.rs): `porchr.setup.get()` → nil | `{ id, agent, auto, answer, config_value, errors, choices = { {choice, mode,
 //!   description, current, warning = nil | {title, lines, url, source}} } }`(글은 코어가 준 그대로), `on_ui("setup")`(열리고 닫히고 바뀌면),
 //!   `porchr.setup.claim(id)`(이름이 setup인 Lua 창이 맡는다), `porchr.setup.answer(id, choice)` → ok, 까닭, `porchr.setup.close(id)`(Esc:
 //!   기억하지 않는다). 엔진이 지키는 것: 떠 있는 동안 키는 모두 그 창으로(맡아 다 보이면 그 창의 키맵, 아니면 엔진 최소판: 같은 글·키, 색 없이),
 //!   답은 지난 그림에 다 보인 그 창에만·사용자 키로만, 창이 받지 않은 키·보이기 전 키 뒤의 첫 답은 받지 않는다(숫자는 풀지 않고 ↑↓는 푼다),
 //!   사용자 키로도 켤 때도 아닌 때 연 창은 보인 뒤 0.3초. 떠 있는 동안 마우스는 받지 않는다
+//!   `kind`(로드맵 UP-7): `"permission"`(위 칸) | `"keymap"`(조작 고르기 쪽: `{ id, kind, auto, answer, loaded, forced = nil | "cli" | "config",
+//!   choices = { {choice = 플러그인 이름, style, description, current = 답인가, loaded = 지금 읽은 것인가} } }`). 조작 고르기 쪽은 켤 때의 처음
+//!   실행(권한 모드 쪽 앞, 조작 답이 없고 `--plugin`도 `[ui] plugins`도 없고 고를 것이 둘 이상)이나 엔진 동작 `setup.keymap`으로 열린다. 답(`answer(id, 이름)`)은
+//!   코어에 남기고 지금 읽은 것과 다르면 플러그인을 다시 읽는다 (이 Lua 상태는 버린다), 처음 실행이면 이어서 권한 모드 쪽. `close`도 처음 실행이면
+//!   권한 모드 쪽으로. 가드는 권한 모드 쪽과 같다
 //!
 //! API 2부터 있던 것 (그대로):
 //! - `porchr.opt.leader` (기본 " "), `porchr.opt.hangul_keys` (기본 false: 입력을 받지 않는 모드에서 한글 자모를 QWERTY 자리로)
@@ -312,6 +320,12 @@
 //!   (`keymap.window`)에서 뺀다 (기본 vim 이동처럼 다 아는 키. 전체 키맵 목록에는 남는다).
 //!   **창 전용 키맵** (`win` = 창 이름: "input" "transcript" "permission" "tree" "board" 또는 플러그인의 Lua 창): 그 창에 있을 때 먼저 찾는다.
 //!   그 창 전용 묶음 중에 지금 누른 키로 시작하는 것이 있으면 보통 묶음은 보지 않는다 (nvim buffer-local + nowait, neo-tree `window.mappings`)
+//!   **조건** (`when = function() … end`, 로드맵 UP-7): 누를 때 불러 참이 아니면 이 키는 묶이지 않은 것처럼 엔진의 기본 처리(내장 키맵·입력창
+//!   글 편집 키: 글자는 입력창에)로 간다 (빈 입력창에서만 키 목록인 `?`, 턴 중에만 멈추는 Esc). 같은 키를 다른 묶음에도 묶었다고 그리로 가지는
+//!   않는다: 창 전용 묶음이 있는 키는 그 창에서 보통 묶음을 보지 않는다 (위). 조건 함수는 `porchr.state()`를 보고 참·거짓만: 안에서 쌓은 동작·알림은 버리고,
+//!   오류면 알리고 거짓. 묶은 것이 동작 이름이면 안내 글·`lookup`에 그 키가 그 동작의 키로 보인다. 자동완성 메뉴 키(`win = "completion"`)에도 된다.
+//!   이름표가 빈 모드(`label = ""`: 모드가 하나인 조작)는 모드 이름이 없다 (`state().mode_label` nil, 키맵 목록 "어디서"에 모드 없이).
+//!   `hangul_keys`는 글을 받는 모드라도 포커스가 입력창 밖이면(대화 창·트리·보드) 자모를 같은 자리 영문 키로 바꾼다
 //! - `porchr.keymap.group(prefix, name)`: which-key 창에 보일 묶음 이름 (`porchr.keymap.group("<leader>q", "나가기")`)
 //! - `porchr.agentline`(프레임마다 부르던 진행 줄 문구 함수)은 없앴다 (로드맵 UP-5a, ADR-0039: 그리는 길에 Lua가 없다). 진행 줄은 화면 플러그인의
 //!   Lua 창 "progress"이고 `porchr.status()`·`on_ui("status")`로 그린다. API 1의 `porchr.statusline`(아래 상태줄)도 없앴다 (ADR-0017)
@@ -580,6 +594,9 @@ struct Mapping {
     menu: bool,
     /// 읽는 동안 묶은 플러그인 (그 플러그인이 고장 나면 같이 되돌린다)
     owner: Option<usize>,
+    /// 조건 (`{ when = function() … end }`): 누를 때 불러 참이 아니면 이 묶음은 없는 것처럼 (다음 묶음·내장 키맵으로 간다, 로드맵 UP-7).
+    /// 묶은 것이 동작 이름이라 안내 글·`porchr.keymap.lookup`에는 그 키가 그 동작의 키로 보인다 (normal 조작의 턴 중 Esc = `agent.cancel`)
+    when: Option<Rc<RegistryKey>>,
 }
 
 #[derive(Default)]
@@ -767,6 +784,8 @@ pub(crate) enum Cmd {
     InputShown(bool),
     /// 데스크톱 알림·벨 (`porchr.desktop_notify`, 로드맵 UP-5c)
     DesktopNotify(String, String),
+    /// 플러그인을 다시 읽는다 (`porchr.reload()`, 로드맵 UP-7): 이 Lua 상태는 그 뒤 버려진다
+    Reload,
     /// 답 창의 답 (`porchr.ask.respond`·`edit_report`, 로드맵 UP-6a): 요청 id, 답
     Ask(String, crate::ask_api::Answer),
     /// 답 창이 요청을 맡는다 (`porchr.ask.claim`): 부른 on_ui 함수가 오류로 끝나면 버린다
@@ -1321,8 +1340,41 @@ impl PluginHost {
             st.begin_insert();
             st.input.set_replace(m.replace);
         }
+        // 읽는 동안 부른 `porchr.reload()`는 하지 않는다 (읽을 때마다 다시 읽어 끝없이 돈다, 로드맵 UP-7): 기록에만 남긴다
+        let dropped = {
+            let mut c = self.cmds.borrow_mut();
+            let n = c.len();
+            c.retain(|x| !matches!(x, Cmd::Reload));
+            n - c.len()
+        };
+        if dropped > 0 {
+            st.log(t!("plugin.reload_while_loading"));
+        }
         // 읽는 동안 연 창의 포커스 (`enter = true`), 콜백을 기다리는 동작과 fetch
         self.drain(st)
+    }
+
+    /// 다시 읽은 호스트가 옛 호스트의 콜백 번호를 이어 센다 (로드맵 UP-7): 옛 Lua 상태가 걸어 둔 동작·fetch의 답이 뒤에서 와도 새 콜백에 닿지 않게
+    /// 켠 뒤 처음 한 번만 하는 것(`hide_tools`를 엔진에 두기)도 다시 하지 않는다: 사용자가 바꾼 도구 숨기기가 다시 읽어도 그대로
+    pub fn continue_ids_from(&mut self, old: &PluginHost) {
+        let n = old.reg.borrow().next_cb;
+        let mut r = self.reg.borrow_mut();
+        r.next_cb = r.next_cb.max(n);
+        self.started = old.started;
+    }
+
+    /// 다시 읽은 호스트가 엔진의 답 창·확인 창·처음 실행 창 막기를 넘겨받는다 (로드맵 UP-7): 옛 호스트의 것(맡은 것은 `forget_claims`로 잊었다)을
+    /// 이 호스트의 것에 옮긴다. 새 Lua 함수들은 이 호스트의 것을 가리키므로 값을 옮긴다 (`start`가 UI 상태도 이것을 가리키게 한다)
+    pub fn carry_gates(&mut self, st: &UiState) {
+        fn carry<T: Default>(to: &Rc<RefCell<T>>, from: &Rc<RefCell<T>>) {
+            if !Rc::ptr_eq(to, from) {
+                let v = std::mem::take(&mut *from.borrow_mut());
+                *to.borrow_mut() = v;
+            }
+        }
+        carry(&self.ask_gate, &st.ask_gate);
+        carry(&self.confirm_gate, &st.confirm_gate);
+        carry(&self.setup_gate, &st.setup_gate);
     }
 
     /// 키를 묶은 플러그인이 있나 (모드나 키맵). 없으면 키는 엔진의 내장 키맵이 그대로 받는다 (플러그인이 없을 때와 같다)
@@ -1374,10 +1426,15 @@ impl PluginHost {
         let mut rows: Vec<[String; 3]> = merged
             .into_iter()
             .map(|row| {
-                let place = match row.win {
-                    Some(w) => format!("{} · {}", row.modes.join("·"), w.label()),
-                    None if row.menu => t!("plugin.place_completion", modes = row.modes.join("·")).into_owned(),
-                    None => row.modes.join("·"),
+                // 이름표가 빈 모드(모드가 하나인 normal 조작, 로드맵 UP-7)는 "어디서"에 모드 이름 없이
+                let modes: Vec<&str> = row.modes.iter().map(String::as_str).filter(|m| !m.is_empty()).collect();
+                let place = match (row.win, modes.is_empty()) {
+                    (Some(w), false) => format!("{} · {}", modes.join("·"), w.label()),
+                    (Some(w), true) => w.label().into_owned(),
+                    (None, false) if row.menu => t!("plugin.place_completion", modes = modes.join("·")).into_owned(),
+                    (None, true) if row.menu => crate::keymap::Place::Completion.label().into_owned(),
+                    (None, false) => modes.join("·"),
+                    (None, true) => crate::keymap::Place::Global.label().into_owned(),
                 };
                 [place, row.keys, row.desc]
             })
@@ -1561,7 +1618,8 @@ impl PluginHost {
         self.mode = Some(m.name.clone());
         self.op = None;
         self.clear_pending(st);
-        st.mode_label = Some(m.label.clone());
+        // 이름표가 빈 모드(모드가 하나인 normal 조작, 로드맵 UP-7)는 모드 이름이 없는 것으로: 입력창 제목에 모드를 보이지 않는다
+        st.mode_label = Some(m.label.clone()).filter(|l| !l.is_empty());
         st.cursor_shape = m.cursor;
         if let Some(f) = m.focus {
             // 내장 창은 전처럼 (답 창은 요청이 있을 때만), Lua 창은 열렸고 포커스를 받을 때만
@@ -1835,7 +1893,10 @@ impl PluginHost {
         };
         let raw = key_token(key);
         let mut tok = raw.clone();
-        if self.hangul_keys && !mode.input {
+        // 한글 자모를 같은 자리 영문 키로: 글을 받지 않는 모드, 그리고 글을 받는 모드라도 입력창 밖(대화 창·트리·보드: 친 글자가 들어갈 곳이 없다)이나
+        // 여러 키 묶음의 다음 키를 기다릴 때(Ctrl+X 다음 ㄴ = s: 묶음에 없으면 그 키는 혼자 다시 처리되어 한글 그대로 들어간다).
+        // 모드가 하나인 조작(normal, 로드맵 UP-7)에서도 한글 상태로 트리의 q 등이 먹게
+        if self.hangul_keys && (!mode.input || st.focus != WinName::INPUT || !self.pending_keys.is_empty()) {
             tok = hangul_to_qwerty(&tok);
         }
         // 글자 하나를 기다리는 중 (`m` 다음): 글자면 그 동작, Esc나 다른 키는 그만두기
@@ -1848,7 +1909,7 @@ impl PluginHost {
         // (고른 줄 없이 Enter 등) 키를 원래대로 처리한다 (blink.cmp `fallback`)
         if mode.input && st.completion.is_some() && self.pending_keys.is_empty() && self.op.is_none() {
             let hit = self.reg.borrow().maps.iter().position(|m| m.menu && m.mode == mode.name && m.keys.len() == 1 && m.keys[0] == tok);
-            if let Some(i) = hit.filter(|i| !self.compl_falls(*i, st)) {
+            if let Some(i) = hit.filter(|i| !self.compl_falls(*i, st) && self.when_ok(*i, st)) {
                 return self.run_binding(i, st, None);
             }
         }
@@ -1900,8 +1961,8 @@ impl PluginHost {
         self.pending_keys.push(tok);
         let buf = self.pending_keys.clone();
         let (mut exact, prefix) = self.lookup_now(&mode.name, st.focus, &buf);
-        // 할 일이 없는 자동완성 동작은 묶이지 않은 것처럼 (메뉴가 닫혔을 때 Ctrl+N 등)
-        if exact.is_some_and(|i| self.compl_falls(i, st)) {
+        // 할 일이 없는 자동완성 동작, 조건(`when`)이 참이 아닌 묶음은 묶이지 않은 것처럼 (메뉴가 닫혔을 때 Ctrl+N, 쉬는 턴의 Esc 등)
+        if exact.is_some_and(|i| self.compl_falls(i, st) || !self.when_ok(i, st)) {
             exact = None;
         }
         if prefix {
@@ -1921,6 +1982,7 @@ impl PluginHost {
             // 앞부분이 딱 맞는 묶음이 있었으면 그것을 한다. 그리고 마지막 키는 혼자 다시 처리한다
             // (실수로 누른 g 다음의 j가 사라지지 않게. vim은 버리지만 여기서는 덜 헷갈리는 쪽을 골랐다)
             let (head, _) = self.lookup_now(&mode.name, st.focus, &buf[..buf.len() - 1]);
+            let head = head.filter(|i| self.when_ok(*i, st));
             let mut effects = match head {
                 Some(i) => self.run_binding(i, st, count),
                 None => vec![],
@@ -2220,6 +2282,24 @@ impl PluginHost {
     /// 이 묶음이 지금 할 일이 없는 자동완성 동작인가 (그러면 키를 원래대로 처리한다)
     fn compl_falls(&self, i: usize, st: &UiState) -> bool {
         matches!(self.reg.borrow().maps[i].binding.action(), Some(Action::Compl(c)) if !st.completion_applies(c))
+    }
+
+    /// 이 묶음의 조건(`when`)이 참인가 (조건이 없으면 참). 조건 함수는 지금 `porchr.state()`를 보고 참·거짓만 돌려준다: 안에서 쌓은 동작·알림은
+    /// 버린다. 오류면 알리고 거짓 (그 키는 묶이지 않은 것처럼)
+    fn when_ok(&self, i: usize, st: &mut UiState) -> bool {
+        let Some(k) = self.reg.borrow().maps.get(i).and_then(|m| m.when.clone()) else { return true };
+        let Ok(f) = self.lua.registry_value::<Function>(&k) else { return false };
+        self.push_state(st);
+        let mark = self.cmds.borrow().len();
+        let res = f.call::<LuaValue>(());
+        self.cmds.borrow_mut().truncate(mark);
+        match res {
+            Ok(v) => !matches!(v, LuaValue::Nil | LuaValue::Boolean(false)),
+            Err(e) => {
+                st.error(t!("plugin.error_when", error = e));
+                false
+            }
+        }
     }
 
     fn run_binding(&mut self, i: usize, st: &mut UiState, count: Option<usize>) -> Vec<Effect> {
@@ -2539,6 +2619,7 @@ impl PluginHost {
                 Cmd::Peek(seq) => st.transcript_peek(seq),
                 Cmd::Register(text) => effects.extend(st.yanked(Some(crate::edit::Register::chars(text)))),
                 Cmd::DesktopNotify(title, body) => effects.push(Effect::DesktopNotify { title, body }),
+                Cmd::Reload => effects.push(Effect::ReloadPlugins),
                 // 답: 맨 앞 요청이고 그 답이 있을 때만 코어에 (받을 수 있나는 부를 때 이미 봤다)
                 Cmd::Ask(id, answer) => match crate::ask_api::effect(st, &id, answer) {
                     Ok(e) => effects.push(e),
@@ -2552,6 +2633,8 @@ impl PluginHost {
                 Cmd::SetupClose(id) => {
                     if st.setup.open && st.setup.id == id {
                         st.setup.close();
+                        // 켤 때의 조작 고르기 쪽이면 권한 모드 쪽을 잇는다 (로드맵 UP-7)
+                        effects.extend(st.setup_chain());
                     }
                 }
                 Cmd::NotifyClaim(id) => {
@@ -3549,12 +3632,18 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                 // 네 번째 인자: 설명 글, 또는 표 { desc = "…", win = "tree", hidden = true } (nvim vim.keymap.set의 opts와 같은 모양)
                 let mut hidden = false;
                 let mut menu = false;
+                let mut when: Option<Rc<RegistryKey>> = None;
                 let (desc, win) = match opts {
                     LuaValue::Nil => (None, None),
                     LuaValue::String(s) => (Some(s.to_string_lossy()), None),
                     LuaValue::Table(t) => {
                         let desc: Option<String> = t.get("desc")?;
                         hidden = t.get::<Option<bool>>("hidden")?.unwrap_or(false);
+                        when = match t.get::<LuaValue>("when")? {
+                            LuaValue::Nil => None,
+                            LuaValue::Function(f) => Some(Rc::new(lua.create_registry_value(f)?)),
+                            _ => return Err(rt(t!("plugin.bad_when"))),
+                        };
                         let win = match t.get::<Option<String>>("win")? {
                             None => None,
                             Some(w) if w == "completion" => {
@@ -3601,7 +3690,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                         r.maps.retain(|m| !same(m));
                     }
                     let owner = r.loading;
-                    r.maps.push(Mapping { mode, keys: keys.clone(), binding, desc: desc.clone(), win, hidden, menu, owner });
+                    r.maps.push(Mapping { mode, keys: keys.clone(), binding, desc: desc.clone(), win, hidden, menu, owner, when: when.clone() });
                     r.changed = true;
                     r.generation += 1;
                 }
@@ -3847,6 +3936,18 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
             "desktop_notify",
             lua.create_function(move |_, (title, body): (String, Option<String>)| {
                 cmds.borrow_mut().push(Cmd::DesktopNotify(title, body.unwrap_or_default()));
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let cmds = cmds.clone();
+        // 플러그인을 다시 읽는다 (로드맵 UP-7): 부른 함수가 끝난 뒤 엔진이 켤 때와 같이 찾고 새 Lua 상태로 읽는다 (이 Lua 상태는 버린다:
+        // 창·키맵·동작·타이머가 모두 새로). 처음 실행 창에서 조작 플러그인을 고르면 엔진이 같은 길로 다시 읽는다
+        porchr.set(
+            "reload",
+            lua.create_function(move |_, ()| {
+                cmds.borrow_mut().push(Cmd::Reload);
                 Ok(())
             })?,
         )?;
@@ -5840,7 +5941,7 @@ error('x')
         std::fs::write(sc.join(crate::discover::MANIFEST), "name = \"sc\"\nversion = \"0\"\napi = 3\nkind = \"screen\"\n").unwrap();
         std::fs::write(sc.join("lua/sc_mod/init.lua"), "return { answer = 42 }").unwrap();
         std::fs::write(sc.join("init.lua"), "SEEN_STYLE = porchr.style(); SEEN_MOD = require('sc_mod').answer").unwrap();
-        let src = |d: &std::path::Path, keymap: Option<&str>| PluginSource { label: "x".into(), entry: d.join("init.lua"), keymap: keymap.map(String::from), bundle: None };
+        let src = |d: &std::path::Path, keymap: Option<&str>| PluginSource { label: "x".into(), entry: d.join("init.lua"), keymap: keymap.map(String::from), ..Default::default() };
         let h = PluginHost::load(&[src(&km, Some("nvim")), src(&sc, None)]).unwrap();
         assert_eq!(h.lua.globals().get::<String>("SEEN_STYLE").unwrap(), "nvim");
         assert_eq!(h.lua.globals().get::<i64>("SEEN_MOD").unwrap(), 42);
@@ -7319,6 +7420,120 @@ error('x')
         h.start(&mut st);
         assert!(!st.hide_tools, "기본은 꺼짐");
     }
+
+    /// 다시 읽기 (로드맵 UP-7, main.rs `reload_plugins`): `porchr.reload()`는 다시 읽기 일, 새 호스트로 바꾸면 옛 Lua 창·모드·안내 키가 남지 않고
+    /// 콜백 번호는 이어 센다
+    #[test]
+    fn reload_forgets_the_old_lua_state_and_continues_callback_ids() {
+        porchr_client::lang::pin(porchr_proto::Lang::Ko);
+        let mut old = plugin_src(
+            r#"
+            porchr.mode.define("normal", { label = "NORMAL" })
+            porchr.mode.set("normal")
+            porchr.keymap.set("normal", "R", function() porchr.reload() end)
+            porchr.keymap.set("normal", "Q", "quit")
+            local b = porchr.buf.create()
+            porchr.win.open(b, { name = "old_side", split = "left", width = 10 })
+            porchr.action("usage.refresh", nil, function() end)
+            "#,
+        )
+        .unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        old.start(&mut st);
+        assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
+        assert!(st.panels.borrow().win(WinName::intern("old_side")).is_some());
+        assert_eq!(press(&mut old, &mut st, "R"), vec![Effect::ReloadPlugins], "porchr.reload()는 다시 읽기 일");
+        let mut new = plugin_src(r#"porchr.mode.define("chat", { label = "", input = true }) porchr.mode.set("chat")"#).unwrap();
+        new.continue_ids_from(&old);
+        assert!(new.reg.borrow().next_cb >= old.reg.borrow().next_cb && old.reg.borrow().next_cb > 0, "옛 콜백 번호 뒤부터");
+        drop(old);
+        st.forget_plugins();
+        new.start(&mut st);
+        assert!(st.panels.borrow().win(WinName::intern("old_side")).is_none(), "옛 Lua 창은 없다");
+        assert_eq!(st.mode_label, None, "새 조작의 모드 (이름표 없음)");
+        assert_ne!(st.key_names.get(&Action::Quit).map(String::as_str), Some("Q"), "옛 키맵의 안내 키는 없다 (새 호스트의 내장 키 Ctrl+Q)");
+        assert!(!st.vi_normal, "글을 받는 모드");
+    }
+
+    /// 다시 읽어도 떠 있는 엔진 창의 막기는 그대로 (로드맵 UP-7): 플러그인·타이머가 연 처음 실행 창의 보인 뒤 잠깐, 창 번호는 이어 센다,
+    /// 사용자가 켠 도구 숨기기도 그대로. 조작 고르기 뒤에 이어 여는 권한 모드 쪽도 보인 뒤 잠깐 막는다
+    #[test]
+    fn reload_keeps_the_guards_of_open_engine_windows() {
+        porchr_client::lang::pin(porchr_proto::Lang::Ko);
+        let src = r#"porchr.mode.define("normal", { label = "N" }) porchr.mode.set("normal")"#;
+        let mut old = plugin_src(src).unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        old.start(&mut st);
+        st.hide_tools = true;
+        st.setup_gate.borrow_mut().settle = Duration::from_secs(60);
+        st.setup_show(crate::setup::tests::info(None), false, false);
+        let id = st.setup.id;
+        crate::view::screen(&mut st, 100, 40);
+        assert!(st.setup_gate.borrow_mut().may_answer(id, true).is_err(), "다시 읽기 전: 보인 뒤 잠깐");
+        let mut new = plugin_src(src).unwrap();
+        new.continue_ids_from(&old);
+        drop(old);
+        st.forget_plugins();
+        new.carry_gates(&st);
+        new.start(&mut st);
+        crate::view::screen(&mut st, 100, 40);
+        assert!(st.setup_gate.borrow_mut().may_answer(id, true).is_err(), "다시 읽은 뒤에도 보인 뒤 잠깐은 막는다");
+        assert!(st.setup_gate.borrow_mut().open(false) > id, "창 번호는 이어 센다");
+        assert!(st.hide_tools, "사용자가 켠 도구 숨기기는 그대로");
+        // 조작 고르기 뒤에 이어 여는 권한 모드 쪽: 켤 때의 처음 실행이어도 보인 뒤 잠깐
+        st.setup.close();
+        st.setup_show_chained(crate::setup::tests::info(None));
+        crate::view::screen(&mut st, 100, 40);
+        let chained = st.setup.id;
+        assert!(st.setup_gate.borrow_mut().may_answer(chained, true).unwrap_err().contains("방금"), "이어 연 쪽은 보인 뒤 잠깐 막는다");
+    }
+
+    /// 키맵 조건 `when` (로드맵 UP-7): 참이 아니면 묶이지 않은 것처럼 (빈 입력창의 ?, 턴 중의 Esc), 안내 글의 키 이름은 그 동작의 키,
+    /// 이름표가 빈 모드는 모드 이름이 없다, 글을 받는 모드라도 입력창 밖에서는 한글 자모를 영문 자리로
+    #[test]
+    fn keymap_when_empty_mode_label_and_hangul_outside_the_input() {
+        porchr_client::lang::pin(porchr_proto::Lang::Ko);
+        let mut h = plugin_src(
+            r#"
+            porchr.opt.hangul_keys = true
+            porchr.opt.builtin_keys = false
+            porchr.mode.define("chat", { label = "", input = true, cursor = "bar" })
+            porchr.mode.set("chat")
+            porchr.keymap.set("chat", "?", function() HELP = (HELP or 0) + 1 end, { win = "input", when = function() return porchr.state().input == "" end })
+            porchr.keymap.set("chat", "<Esc>", "agent.cancel", { desc = "멈추기", win = "input", when = function() porchr.notify("버린다") return porchr.state().in_turn end })
+            porchr.keymap.set("chat", "j", function() DOWN = (DOWN or 0) + 1 end, { win = "transcript" })
+            porchr.keymap.set("chat", "<C-o>", function() error("조건 오류") end, { when = function() error("깨진 조건") end })
+            porchr.keymap.set("chat", "<C-l>", "input.clear", "지우기")
+            "#,
+        )
+        .unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        assert_eq!(st.mode_label, None, "이름표가 빈 모드는 모드 이름이 없다 (입력창 제목에 보이지 않는다)");
+        press(&mut h, &mut st, "?");
+        assert_eq!((h.lua.globals().get::<i64>("HELP").unwrap(), st.input.text()), (1, ""), "빈 입력창의 ?는 묶은 것");
+        press(&mut h, &mut st, "a?");
+        assert_eq!((h.lua.globals().get::<i64>("HELP").unwrap(), st.input.text()), (1, "a?"), "조건이 거짓이면 글자 그대로");
+        let before = st.notice.clone();
+        assert!(press(&mut h, &mut st, "<Esc>").is_empty(), "쉬는 턴의 Esc는 멈추기를 보내지 않는다");
+        assert_eq!(st.notice, before, "조건 함수 안의 알림은 버린다");
+        st.transcript.status.state = Some(porchr_proto::SessionState::Running);
+        assert_eq!(press(&mut h, &mut st, "<Esc>"), vec![Effect::Cancel], "턴 중의 Esc는 멈추기");
+        assert_eq!(st.key_names.get(&Action::Cancel).map(String::as_str), Some("Esc"), "안내 글(진행 줄)의 멈추기 키는 조건 있는 Esc");
+        press(&mut h, &mut st, "<C-o>");
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("깨진 조건")), "조건이 오류면 알리고 묶지 않은 것처럼: {:?}", st.notice);
+        let rows = h.reg.borrow().keymap_list.clone();
+        assert!(rows.iter().any(|r| r == &["입력창".to_string(), "Esc".into(), "멈추기".into()]), "이름표가 빈 모드의 창 키는 창 이름만: {rows:?}");
+        assert!(rows.iter().any(|r| r == &["어디서나".to_string(), "Ctrl+l".into(), "지우기".into()]), "보통 키는 어디서나: {rows:?}");
+        st.set_focus(WinName::TRANSCRIPT);
+        press(&mut h, &mut st, "ㅓ");
+        assert_eq!(h.lua.globals().get::<i64>("DOWN").unwrap(), 1, "글을 받는 모드라도 입력창 밖에서는 ㅓ = j");
+        st.set_focus(WinName::INPUT);
+        press(&mut h, &mut st, "<C-l>ㅓ");
+        assert_eq!(st.input.text(), "ㅓ", "입력창에서는 자모 그대로 글");
+        let bad = plugin_src(r#"porchr.mode.define("chat", { input = true }) porchr.keymap.set("chat", "x", "input.clear", { when = 1 })"#);
+        assert!(bad.err().is_some_and(|e| format!("{e:#}").contains("when은 함수")), "when은 함수만");
+    }
 }
 
 /// 화면 묶음 porchr-code의 세션 트리 플러그인 시험 (로드맵 UP-3): 호스트 안쪽(Lua·창 저장소)을 보려고 이 모듈의 자식으로 둔다
@@ -7407,3 +7622,8 @@ mod search_api_tests;
 #[cfg(test)]
 #[path = "code_sessions_tests.rs"]
 mod code_sessions_tests;
+
+/// 화면 묶음 porchr-code의 normal 조작 플러그인·처음 실행 창의 조작 고르기 시험 (로드맵 UP-7)
+#[cfg(test)]
+#[path = "code_keymap_tests.rs"]
+mod code_keymap_tests;

@@ -1066,6 +1066,9 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
 /// 경고 제목은 굵게, 설명·안내는 흐리게: 테마와 상관없다). 셋과 경고가 다 보였나를 돌려준다 (아니면 답을 받지 않는다: Esc만)
 fn draw_setup(f: &mut Frame, area: Rect, s: &mut UiState) -> bool {
     use crate::keymap::Action;
+    if s.setup.keymap.is_some() {
+        return draw_setup_keymap(f, area, s);
+    }
     let Some(info) = &s.setup.info else { return false };
     let w = area.width.saturating_sub(4).clamp(24, 88).min(area.width);
     let inner_w = w.saturating_sub(4).max(1) as usize;
@@ -1127,6 +1130,59 @@ fn draw_setup(f: &mut Frame, area: Rect, s: &mut UiState) -> bool {
     !s.setup.too_small && w <= area.width
 }
 
+
+/// 엔진 최소판 처음 실행 창의 조작 고르기 쪽 (로드맵 UP-7): 화면 플러그인(porchr-code pickers)의 창과 같은 글·키, 색 없이. 고를 것(이름·설명)이
+/// 다 보이지 않으면 까닭만 보이고 Esc만 받는다 (권한 모드 쪽과 같다)
+fn draw_setup_keymap(f: &mut Frame, area: Rect, s: &mut UiState) -> bool {
+    use crate::discover::KeymapFrom;
+    use crate::keymap::Action;
+    let Some(k) = &s.setup.keymap else { return false };
+    let w = area.width.saturating_sub(4).clamp(24, 88).min(area.width);
+    let inner_w = w.saturating_sub(4).max(1) as usize;
+    let title = styled_lines(&t!("view.setup_keymap_question"), inner_w, min_bold());
+    let intro = styled_lines(&t!("view.setup_keymap_intro"), inner_w, min_dim());
+    let mut notes: Vec<Line> = vec![];
+    match k.forced {
+        Some(KeymapFrom::Cli) => notes.extend(styled_lines(&t!("view.setup_keymap_forced_cli"), inner_w, min_bold())),
+        Some(KeymapFrom::Config) => notes.extend(styled_lines(&t!("view.setup_keymap_forced_config"), inner_w, min_bold())),
+        _ => {}
+    }
+    let mut rows: Vec<Line> = vec![];
+    for (i, c) in k.choices.iter().enumerate() {
+        let selected = s.setup.cursor == Some(i);
+        let mark = if selected { "❯ " } else { "  " };
+        let now = if k.answer.as_deref() == Some(c.name.as_str()) { t!("view.current_tag") } else { "".into() };
+        let head = format!("{mark}{}. ", i + 1);
+        let desc = if c.description.is_empty() { format!("({})", c.style) } else { c.description.clone() };
+        rows.extend(prefixed(&head, &format!("{}{now}  {desc}", c.name), inner_w, min_row(selected), min_row(selected)));
+    }
+    let key = s.key_name(Action::SetupKeymap).map(|k| format!("{k} · ")).unwrap_or_default();
+    let later = styled_lines(&t!("view.setup_keymap_later", key = key), inner_w, min_dim());
+    let hint = styled_lines(&t!("view.setup_keymap_hint", n = k.choices.len()), inner_w, min_dim());
+    let avail = area.height.saturating_sub(2) as usize;
+    let blank = || vec![Line::raw("")];
+    let full: Vec<Line> = [title.clone(), intro, notes.clone(), blank(), rows.clone(), blank(), later, hint.clone()].concat();
+    let compact: Vec<Line> = [title, notes, rows, hint].concat();
+    let body = if full.len() <= avail {
+        s.setup.too_small = false;
+        full
+    } else if compact.len() <= avail {
+        s.setup.too_small = false;
+        compact
+    } else {
+        s.setup.too_small = true;
+        let mut v = styled_lines(&t!("view.setup_too_small", n = compact.len() + 2), inner_w, min_bold());
+        v.extend(styled_lines(&t!("view.setup_too_small_hint"), inner_w, min_dim()));
+        v.truncate(avail.max(1));
+        v
+    };
+    let h = (body.len() as u16 + 2).min(area.height);
+    let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
+    clear_plain(f, area, rect);
+    let panel = Panel::bordered().title(t!("view.setup_keymap_title").into_owned()).border_style(min_bold()).padding(Padding::horizontal(1));
+    f.render_widget(Paragraph::new(body).block(panel), rect);
+    !s.setup.too_small && w <= area.width
+}
 
 /// Lua 창을 그 자리에 그리면 글이 다 보이나: 글 칸이 있고 버퍼 줄이 모두 들어간다 (감는 창이면 감은 줄까지, 아니면 줄마다 폭 안).
 /// 확인 창은 무엇을 지우는지 다 보일 때만 그리고 답을 받는다 (로드맵 UP-6a2)

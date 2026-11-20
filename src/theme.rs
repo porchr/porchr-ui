@@ -711,14 +711,19 @@ pub fn current() -> Arc<Theme> {
     CURRENT.with(|c| c.borrow().clone())
 }
 
+/// 테마를 처음 것(엔진의 색 없는 기본)으로: 다시 읽은 플러그인에 테마가 없을 때
+pub fn reset_current() {
+    set_current(default_theme());
+}
+
 /// 지금 테마를 바꾼다. 그린 Markdown 캐시는 부르는 쪽이 비운다 (`UiState::set_theme`)
 pub fn set_current(t: Arc<Theme>) {
     CURRENT.with(|c| *c.borrow_mut() = t);
     changed();
 }
 
-/// 시험: 플러그인 이름표를 모두 지운다 (스레드마다 따로라 시험 하나 안에서만)
-#[cfg(test)]
+/// 플러그인 이름표를 모두 지운다: 플러그인을 다시 읽을 때 (`porchr.reload()`, 로드맵 UP-7: 새 Lua 상태가 다시 정한다). 시험도 쓴다
+/// (스레드마다 따로라 시험 하나 안에서만)
 pub fn reset_plugin_hls() {
     PLUGIN.with(|p| *p.borrow_mut() = PluginHls::default());
     changed();

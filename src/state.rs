@@ -119,6 +119,8 @@ pub enum Effect {
     LeaveRemoved,
     /// 코어가 없으면 띄우고 다시 붙는다
     Reconnect,
+    /// 플러그인을 다시 찾고 새 Lua 상태로 다시 읽는다 (`porchr.reload()`, 처음 실행 창의 조작 고르기, 로드맵 UP-7)
+    ReloadPlugins,
     /// porchr-ui 가장자리에서 더 가면 tmux 패인으로 (`tmux select-pane -L/-D/-U/-R`, ADR-0017)
     TmuxPane(char),
     /// 시스템 클립보드에 넣는다 (y d c x, `porchr.opt.clipboard = "unnamedplus"`일 때. app.rs가 pbcopy나 OSC 52로)
@@ -144,6 +146,12 @@ pub enum Effect {
     SetupOpen(bool),
     /// 처음 실행 창의 답을 남긴다 (`setup.set`): (에이전트, manual|auto|bypass)
     SetupSet(String, String),
+    /// 처음 실행 창의 조작 고르기 쪽을 연다 (동작 `setup.keymap`, 로드맵 UP-7): 사용자 키·마우스로 불렀나
+    SetupKeymapOpen(bool),
+    /// 조작 고르기의 답을 남기고(`setup.keymap.set`) 지금 읽은 것과 다르면 플러그인을 다시 읽는다. `chain`: 그 뒤 권한 모드 쪽 (켤 때의 처음 실행)
+    SetupKeymapSet { name: String, chain: bool },
+    /// 켤 때의 처음 실행에서 조작 고르기 쪽을 Esc로 닫았다: 권한 모드 쪽을 연다
+    SetupChain,
     /// 보던 세션에서 `/clear`로 새 세션이 열렸다: 그리로 옮겨 간다. 쓰던 글도 같이 (ADR-0033)
     FollowCleared(String),
     /// 보던 세션(흐름의 단계)이 다음 단계로 넘어갔다: 다음 단계 세션으로 옮겨 간다. 쓰던 글은 앞 단계 세션에 남는다 (ADR-0036 결정 7, 로드맵 P4-3b)
@@ -940,6 +948,13 @@ impl UiState {
         // 처음 실행 창이 맨 먼저 (켤 때 다른 것보다 먼저 뜬다). 화면 플러그인의 창이 맡아 다 보이면 키는 그 창으로 (App이 플러그인 호스트에
         // 넘긴다), 아니면 엔진 최소판 (setup_api.rs: 치던 글이 답이 되지 않게 가드가 본다)
         if self.setup.open {
+            // 다 보이기 전·보인 뒤 잠깐 안(플러그인·타이머가 연 창, 조작 고르기 뒤에 이어 연 권한 모드 쪽)의 키는 창에 넘기지 않는다 (Esc는 늘 된다):
+            // 보지 못한 숫자가 고른 줄(❯)을 옮겨 두면 그 뒤 Enter 둘로 답이 된다. 막기는 건다 (그 뒤 첫 답을 받지 않는다)
+            let id = self.setup.id;
+            if key.code != KeyCode::Esc && self.setup_gate.borrow().settling(id) {
+                self.setup_gate.borrow_mut().key(id, crate::setup_api::KeyKind::Unbound);
+                return Some(vec![]);
+            }
             if self.setup_by_plugin() {
                 return None;
             }
@@ -1391,10 +1406,60 @@ impl UiState {
         }
     }
 
+    /// 플러그인을 다시 읽기 전에 (로드맵 UP-7, main.rs `reload_plugins`): 플러그인이 채운 엔진 상태를 지운다. 창 저장소·꾸미기 고리는
+    /// 새 것으로 (새 호스트의 `start`가 제 것으로 바꾼다. 플러그인이 하나도 없어도 옛 Lua 창이 남지 않게), 맡기 상태는 맡은 것만 잊는다. 쓰던 글·세션·대화·입력창 켜기·떠 있는
+    /// 엔진 창(처음 실행 창·확인 창: 새 화면 플러그인이 다시 맡는다)은 그대로
+    pub fn forget_plugins(&mut self) {
+        self.visual_stop();
+        self.mode_label = None;
+        self.cursor_shape = CursorShape::Default;
+        self.vi_normal = false;
+        self.which_key = None;
+        self.showcmd = None;
+        self.key_names.clear();
+        self.screen_key_names.clear();
+        self.component_calls.clear();
+        self.panels = Default::default();
+        self.decor = Default::default();
+        // 답 창·확인 창·처음 실행 창의 막기(번호·보인 때·치던 글·이른 키)는 남기고 맡은 것만 잊는다: 새 호스트가 이것을 넘겨받는다
+        // (`PluginHost::carry_gates`). 알림·메뉴 맡기는 새로
+        self.ask_gate.borrow_mut().forget_claims();
+        self.confirm_gate.borrow_mut().forget_claims();
+        self.setup_gate.borrow_mut().forget_claims();
+        self.notify_gate = Default::default();
+        self.pick_gate = Default::default();
+        // Lua 창에 포커스가 있었으면 입력창으로 (그 창은 없어졌다)
+        if !self.focus.is_builtin() {
+            self.set_focus(WinName::INPUT);
+        }
+    }
+
     /// 처음 실행 창을 연다 (setup_api.rs): 번호를 붙이고, 켤 때도 사용자 키도 아닌 때 열었으면 보인 뒤 잠깐 답을 받지 않는다
     pub fn setup_show(&mut self, info: porchr_proto::AgentSetup, auto: bool, by_user: bool) {
         let id = self.setup_gate.borrow_mut().open(!auto && !by_user);
         self.setup.show(info, auto, id);
+    }
+
+    /// 조작 고르기 쪽 뒤에 이어 여는 권한 모드 쪽 (로드맵 UP-7): 켤 때의 처음 실행이지만 보인 뒤 0.3초 막는다. 조작을 고른 키 뒤로 다시 읽기·코어
+    /// 호출 동안 친 키는 첫 그림 뒤에 읽혀 "보이기 전 키"로 잡히지 않는다 (느려 보여 한 번 더 친 `2⏎`가 보지 못한 권한 모드를 정하지 않게)
+    pub fn setup_show_chained(&mut self, info: porchr_proto::AgentSetup) {
+        let id = self.setup_gate.borrow_mut().open(true);
+        self.setup.show(info, true, id);
+    }
+
+    /// 처음 실행 창의 조작 고르기 쪽을 연다 (로드맵 UP-7): 권한 모드 쪽과 같은 번호·가드
+    pub fn setup_show_keymap(&mut self, page: crate::setup::KeymapPage, auto: bool, by_user: bool) {
+        let id = self.setup_gate.borrow_mut().open(!auto && !by_user);
+        self.setup.show_keymap(page, auto, id);
+    }
+
+    /// 닫은 쪽이 권한 모드 쪽으로 이어야 하는 조작 고르기 쪽이었으면 그 일 (한 번만)
+    pub(crate) fn setup_chain(&mut self) -> Vec<Effect> {
+        if std::mem::take(&mut self.setup.chain_pending) {
+            vec![Effect::SetupChain]
+        } else {
+            vec![]
+        }
     }
 
     /// 화면 플러그인의 처음 실행 창(이름이 setup인 Lua 창)이 지금 창을 맡아 지난 그림에 다 보였나: 그동안 키는 모두 그 창으로
@@ -1404,6 +1469,17 @@ impl UiState {
 
     /// 처음 실행 창의 답 (최소판의 Enter, 화면 플러그인의 `porchr.setup.answer`): 지금 창이고 창이 보인 답일 때만 (받을 수 있나는 가드가 봤다)
     pub(crate) fn setup_answered(&mut self, id: u64, choice: &str) -> Vec<Effect> {
+        // 조작 고르기 쪽 (로드맵 UP-7): 그 쪽이 보인 이름일 때만. 권한 모드 쪽으로 잇는 것은 답을 남기고 다시 읽은 뒤 (app.rs)
+        if let Some(k) = self.setup.keymap.as_ref().filter(|_| self.setup.open && self.setup.id == id) {
+            if !k.choices.iter().any(|c| c.name == choice) {
+                self.warn(t!("setup.closed"));
+                return vec![];
+            }
+            let chain = k.then_permission;
+            self.setup.close();
+            self.setup.chain_pending = false;
+            return vec![Effect::SetupKeymapSet { name: choice.to_string(), chain }];
+        }
         let agent = match self.setup.info.as_ref() {
             Some(info) if self.setup.open && self.setup.id == id && info.choices.iter().any(|c| c.choice == choice) => info.agent.clone(),
             _ => {
@@ -1432,7 +1508,7 @@ impl UiState {
                 }
                 KeyKind::BoundChar
             }
-            KeyOut::Close => return vec![],
+            KeyOut::Close => return self.setup_chain(),
             KeyOut::Nothing | KeyOut::Picked => KeyKind::BoundChar,
             KeyOut::Moved => KeyKind::BoundOther,
             KeyOut::Ignored => KeyKind::Unbound,
@@ -1653,7 +1729,11 @@ impl UiState {
     /// 블록 i가 숨긴 블록의 둘째부터라 줄이 없으면 그 자리 줄의 블록(이어진 숨긴 블록의 맨 앞)
     fn shown_block(&self, i: usize) -> usize {
         let cover = self.tool_cover();
-        (0..=i.min(cover.len().saturating_sub(1))).rev().find(|&j| cover[j] != crate::model::Cover::Covered).unwrap_or(i)
+        // 블록이 하나도 없는 대화 창 (새 세션에서 블록 이동): 그대로 (빈 목록의 [0]을 읽지 않게)
+        if cover.is_empty() {
+            return i;
+        }
+        (0..=i.min(cover.len() - 1)).rev().find(|&j| cover[j] != crate::model::Cover::Covered).unwrap_or(i)
     }
 
     /// 보이는 블록으로 n번 (`j` `k` 블록 이동): 숨긴 블록은 자리 줄 하나로 센다 (porchr#9). 끝이면 거기서 멈춘다
@@ -1941,6 +2021,7 @@ impl UiState {
                 None => self.notify(t!("state.no_prev_session")),
             },
             Action::SetupPermission => return Some(Effect::SetupOpen(self.ask_gate.borrow().by_user())),
+            Action::SetupKeymap => return Some(Effect::SetupKeymapOpen(self.ask_gate.borrow().by_user())),
             Action::Compl(c) => self.completion_action(c),
             Action::InputToggle => {
                 self.input_shown = !self.input_shown;
@@ -2415,5 +2496,92 @@ mod tests {
         assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::SetupSet("claude".into(), "bypass".into())], "다시 Enter면 답");
         assert!(!s.setup.open);
         assert!(press(&mut s, ctrl('f')).is_empty() && s.notice.as_ref().is_some_and(|(m, _)| m.contains("search.sessions")), "닫힌 뒤에는 원래 키");
+    }
+
+    /// 블록이 하나도 없는 대화 창에서 블록 동작은 아무것도 하지 않는다 (패닉하지 않는다): 블록 단위(내장 키맵·normal 조작)와 글자 커서(nvim 조작)
+    #[test]
+    fn block_actions_on_an_empty_conversation_do_not_panic() {
+        let acts = [
+            Action::BlockNext, Action::BlockPrev, Action::BlockFirst, Action::BlockLast, Action::BlockPageUp, Action::BlockPageDown,
+            Action::BlockToggle, Action::BlockFull, Action::BlockClose, Action::BlockOpen, Action::BlockCloseAll, Action::BlockToggleAll,
+            Action::BlockOpenEvery, Action::BlockCloseEvery, Action::BlockNextFold, Action::BlockPrevFold, Action::BlockFoldStart,
+            Action::BlockFoldEnd, Action::BlockReveal, Action::BlockYank, Action::TurnNext, Action::TurnPrev, Action::TranscriptToggleTools,
+        ];
+        for vi in [false, true] {
+            let mut s = UiState::new("s".into(), "/".into(), None);
+            s.vi_normal = vi;
+            s.set_focus(WinName::TRANSCRIPT);
+            crate::view::screen(&mut s, 80, 20);
+            for a in acts {
+                s.handle(a);
+                crate::view::screen(&mut s, 80, 20);
+            }
+        }
+    }
+
+    /// 처음 실행 창의 조작 고르기 쪽 (로드맵 UP-7): 엔진 최소판에서 같은 가드로 고르고, 답은 다시 읽기·권한 모드로 잇는 효과, Esc는 권한 모드로
+    #[test]
+    fn setup_keymap_page_answers_and_chains_to_the_permission_page() {
+        porchr_client::lang::pin(porchr_proto::Lang::Ko);
+        use crate::discover::KeymapChoice;
+        let page = |then: bool| crate::setup::KeymapPage {
+            choices: vec![
+                KeymapChoice { name: "porchr-code.keymap".into(), style: "normal".into(), description: "Claude Code처럼".into() },
+                KeymapChoice { name: "porchr-nvim".into(), style: "nvim".into(), description: String::new() },
+            ],
+            answer: None,
+            loaded: Some("porchr-nvim".into()),
+            forced: None,
+            then_permission: then,
+        };
+        let mut s = fresh();
+        assert_eq!(s.handle(Action::SetupKeymap), Some(Effect::SetupKeymapOpen(false)), "동작 setup.keymap은 코어에 물어서 연다");
+        s.setup_show_keymap(page(true), true, false);
+        let shown = crate::view::screen(&mut s, 100, 40);
+        assert!(shown.contains("porchr-ui를 어떤 조작으로 쓸까") && shown.contains("1. porchr-code.keymap  Claude Code처럼") && shown.contains("2. porchr-nvim  (nvim)"), "{shown}");
+        assert!(!shown.contains("❯"), "처음엔 고른 줄이 없다");
+        let v = crate::setup_api::get(&s.setup);
+        assert_eq!((v["kind"].as_str(), v["choices"][1]["loaded"].as_bool(), v["choices"][0]["current"].as_bool()), (Some("keymap"), Some(true), Some(false)), "{v}");
+        assert!(press(&mut s, key(KeyCode::Enter)).is_empty(), "고르지 않은 Enter");
+        typing(&mut s, "x");
+        press(&mut s, key(KeyCode::Char('1')));
+        assert!(press(&mut s, key(KeyCode::Enter)).is_empty(), "치던 글자 뒤 숫자 뒤 Enter는 답이 아니다 (권한 모드 쪽과 같은 가드)");
+        assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::SetupKeymapSet { name: "porchr-code.keymap".into(), chain: true }]);
+        assert!(!s.setup.open && s.setup_chain().is_empty(), "답한 쪽은 Esc 이음을 남기지 않는다 (잇기는 답을 남긴 뒤)");
+        // Esc: 기억하지 않고 권한 모드 쪽으로 (켤 때의 처음 실행만)
+        s.setup_show_keymap(page(true), true, false);
+        crate::view::screen(&mut s, 100, 40);
+        assert_eq!(press(&mut s, key(KeyCode::Esc)), vec![Effect::SetupChain]);
+        s.setup_show_keymap(page(false), false, true);
+        crate::view::screen(&mut s, 100, 40);
+        assert!(press(&mut s, key(KeyCode::Esc)).is_empty(), "동작으로 연 쪽은 잇지 않는다");
+        // 적은 것이 이기면 알린다, 다른 곳의 답은 (지금)만 고친다
+        let mut p = page(false);
+        p.forced = Some(crate::discover::KeymapFrom::Config);
+        s.setup_show_keymap(p, false, true);
+        s.setup.update_keymap(Some("porchr-nvim".into()));
+        let shown = crate::view::screen(&mut s, 100, 40);
+        assert!(shown.contains("설정 파일 [ui] plugins가 이긴다") && shown.contains("2. porchr-nvim (지금)"), "{shown}");
+        s.setup.update(crate::setup::tests::info(Some("auto")));
+        assert!(s.setup.open && s.setup.keymap.is_some(), "권한 모드 답이 와도 조작 고르기 쪽은 그대로");
+    }
+
+    /// 이어 연 권한 모드 쪽 (로드맵 UP-7): 보인 뒤 잠깐 안의 숫자는 고른 줄을 옮기지 않는다 (창에 넘기지 않는다), 그 뒤 첫 답도 막는다. Esc는 된다
+    #[test]
+    fn keys_while_the_chained_permission_page_settles_do_not_choose() {
+        porchr_client::lang::pin(porchr_proto::Lang::Ko);
+        let mut s = fresh();
+        s.setup_gate.borrow_mut().settle = std::time::Duration::from_millis(40);
+        s.setup_show_chained(crate::setup::tests::info(None));
+        crate::view::screen(&mut s, 100, 40);
+        assert!(press(&mut s, key(KeyCode::Char('2'))).is_empty());
+        assert_eq!(s.setup.cursor, None, "보인 뒤 잠깐 안의 2는 고른 줄을 옮기지 않는다");
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        press(&mut s, key(KeyCode::Char('2')));
+        assert_eq!(s.setup.cursor, Some(1), "잠깐 뒤에는 고른다");
+        assert!(press(&mut s, key(KeyCode::Enter)).is_empty() && s.setup.open, "잠깐 안에 친 키 뒤 첫 답은 막는다");
+        assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::SetupSet("claude".into(), "auto".into())]);
+        s.setup_show_chained(crate::setup::tests::info(None));
+        assert!(press(&mut s, key(KeyCode::Esc)).is_empty() && !s.setup.open, "보이기 전에도 Esc는 닫는다");
     }
 }

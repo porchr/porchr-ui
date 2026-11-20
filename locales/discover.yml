@@ -54,3 +54,15 @@ discover.bundle_keymap_in_plugins:
 discover.disable_unknown:
   en: "[ui] disable: %{name} is not in the screen bundle %{bundle}"
   ko: "[ui] disable: %{name}은(는) 화면 묶음 %{bundle}에 없다"
+discover.answer_missing:
+  en: "The control plugin chosen in the first-run window (%{name}) is not installed. Using the default. Pick again in the first-run window or set [ui] plugins"
+  ko: "처음 실행 창에서 고른 조작 플러그인(%{name})이 깔려 있지 않다. 기본으로 돈다. 처음 실행 창에서 다시 고르거나 [ui] plugins에 적는다"
+discover.answer_unreadable:
+  en: "Cannot read the control plugin chosen in the first-run window (%{name}): %{error}. Using the default"
+  ko: "처음 실행 창에서 고른 조작 플러그인(%{name})을 읽지 못했다: %{error}. 기본으로 돈다"
+discover.answer_not_keymap:
+  en: "The plugin chosen in the first-run window (%{name}) is not a control plugin (kind = \"keymap\"). Using the default"
+  ko: "처음 실행 창에서 고른 플러그인(%{name})은 조작 플러그인(kind = \"keymap\")이 아니다. 기본으로 돈다"
+discover.keymap_disabled:
+  en: "%{name} is turned off in the config file's [ui] disable"
+  ko: "%{name}은 설정 파일 [ui] disable로 껐다"
