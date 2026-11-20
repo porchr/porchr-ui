@@ -1,4 +1,5 @@
-//! 처음 실행 창 (ADR-0024, 비공개 설계 기록 `first-run.md` 3장): 새 세션을 어떤 권한 모드로 띄울지 고른다.
+//! 처음 실행 창 (ADR-0024): 새 세션을 어떤 권한 모드로 띄울지 고른다. 엔진이 열고 답을 지키며, 그리기·키는 화면 플러그인
+//! (porchr-code pickers, setup_api.rs). 이 파일은 창의 상태와 엔진 최소판(플러그인이 맡지 않을 때, view.rs)의 키다.
 //!
 //! - 켤 때 코어 `setup.get`이 "창이 필요하다"(설정 파일 값도 답도 없다)고 하면 뜬다. 동작 `setup.permission`(porchr-nvim
 //!   `Space ap`)으로 다시 연다. 답은 코어가 state 폴더에 둔다 (`setup.set`). `porchr setup`과 같은 답이다
@@ -15,37 +16,53 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 #[derive(Debug, Default)]
 pub struct SetupWin {
     pub open: bool,
+    /// 띄울 때 엔진이 붙이는 번호 (`porchr.setup.get().id`, setup_api.rs): 맡기·답이 지금 창 것인지 가린다
+    pub id: u64,
+    /// 고친 차례 (열기·바뀐 답·닫기마다 는다: `on_ui("setup")`)
+    pub rev: u64,
     /// 켤 때 저절로 띄웠나 (다른 곳에서 답하면 닫는다)
     pub auto: bool,
     /// 보이는 에이전트 (0.1.0은 claude 하나)
     pub info: Option<AgentSetup>,
-    /// 고른 줄. 처음에는 없다
+    /// 엔진 최소판의 고른 줄. 처음에는 없다
     pub cursor: Option<usize>,
-    /// 창이 작아서 셋과 경고가 다 보이지 않는다 (그리기가 정한다). 그동안은 Esc만 받는다
+    /// 엔진 최소판이 작아서 셋과 경고가 다 보이지 않는다 (그리기가 정한다). 그동안은 Esc만 받는다
     pub too_small: bool,
 }
 
-/// 키 하나의 결과
+/// 엔진 최소판의 키 하나 (setup_api.rs의 가드가 갈래를 본다)
 #[derive(Debug, PartialEq)]
 pub enum KeyOut {
-    Handled,
-    /// 이 답을 남긴다 (창은 닫혔다): (에이전트, manual|auto|bypass)
-    Set(String, String),
+    /// 아무것도 하지 않았다 (고르지 않은 Enter)
+    Nothing,
+    /// ↑↓·Ctrl+N/P로 골랐다
+    Moved,
+    /// 숫자로 골랐다
+    Picked,
+    /// 받지 않은 키 (치던 글자 등, 창이 작을 때의 Esc 밖 키)
+    Ignored,
+    /// 닫는다 (Esc: 아무것도 기억하지 않는다)
+    Close,
+    /// 이 답을 남기려 한다 (창은 아직 열려 있다: 가드가 받으면 닫는다): (에이전트, manual|auto|bypass)
+    Answer(String, String),
 }
 
 impl SetupWin {
     /// 창을 연다. 고른 줄은 늘 비운다 (다시 열어도 지금 답을 미리 고르지 않는다)
-    pub fn show(&mut self, info: AgentSetup, auto: bool) {
+    pub fn show(&mut self, info: AgentSetup, auto: bool, id: u64) {
         self.info = Some(info);
         self.open = true;
         self.auto = auto;
         self.cursor = None;
+        self.id = id;
+        self.rev += 1;
     }
 
     pub fn close(&mut self) {
         self.open = false;
         self.auto = false;
         self.cursor = None;
+        self.rev += 1;
     }
 
     /// `setup.changed`: 보이는 에이전트 것이면 새로 하고, 켤 때 저절로 뜬 창이면 (이제 답이 있으니) 닫는다.
@@ -56,6 +73,7 @@ impl SetupWin {
         }
         let answered = !info.needs_choice;
         self.info = Some(info);
+        self.rev += 1;
         if self.open && self.auto && answered {
             self.close();
         }
@@ -70,10 +88,13 @@ impl SetupWin {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         // 다 보이지 않으면 Esc만: 잘려서 보이지 않는 줄(bypass와 그 경고)을 고르지 않게 (ADR-0024 P4)
         if self.too_small && key.code != KeyCode::Esc {
-            return KeyOut::Handled;
+            return KeyOut::Ignored;
         }
         match key.code {
-            KeyCode::Esc => self.close(),
+            KeyCode::Esc => {
+                self.close();
+                KeyOut::Close
+            }
             KeyCode::Up => self.step(-1),
             KeyCode::Down => self.step(1),
             KeyCode::Char('p') if ctrl => self.step(-1),
@@ -82,33 +103,33 @@ impl SetupWin {
                 let i = c as usize - '1' as usize;
                 if i < n {
                     self.cursor = Some(i);
+                    return KeyOut::Picked;
                 }
+                KeyOut::Ignored
             }
-            KeyCode::Enter => {
-                if let (Some(i), Some(info)) = (self.cursor, self.info.as_ref()) {
-                    if let Some(c) = info.choices.get(i) {
-                        let out = KeyOut::Set(info.agent.clone(), c.choice.clone());
-                        self.close();
-                        return out;
-                    }
-                }
-            }
-            _ => {}
+            KeyCode::Enter => match (self.cursor, self.info.as_ref()) {
+                (Some(i), Some(info)) => match info.choices.get(i) {
+                    Some(c) => KeyOut::Answer(info.agent.clone(), c.choice.clone()),
+                    None => KeyOut::Nothing,
+                },
+                _ => KeyOut::Nothing,
+            },
+            _ => KeyOut::Ignored,
         }
-        KeyOut::Handled
     }
 
     /// 고른 줄이 없으면 ↓는 첫 줄, ↑는 마지막 줄부터. 끝에서는 멈춘다
-    fn step(&mut self, d: isize) {
+    fn step(&mut self, d: isize) -> KeyOut {
         let n = self.rows();
         if n == 0 {
-            return;
+            return KeyOut::Ignored;
         }
         self.cursor = Some(match self.cursor {
             None if d > 0 => 0,
             None => n - 1,
             Some(i) => (i as isize + d).clamp(0, n as isize - 1) as usize,
         });
+        KeyOut::Moved
     }
 }
 
@@ -139,28 +160,29 @@ pub mod tests {
     #[test]
     fn nothing_is_chosen_at_first_and_enter_needs_a_choice() {
         let mut w = SetupWin::default();
-        w.show(info(None), true);
+        w.show(info(None), true, 1);
         assert_eq!(w.cursor, None, "추천 표시 없음");
-        assert_eq!(w.key(&k(KeyCode::Enter)), KeyOut::Handled);
+        assert_eq!(w.key(&k(KeyCode::Enter)), KeyOut::Nothing);
         assert!(w.open, "고르지 않은 Enter는 아무것도 하지 않는다");
-        w.key(&k(KeyCode::Char('3')));
+        assert_eq!(w.key(&k(KeyCode::Char('3'))), KeyOut::Picked);
         assert_eq!(w.cursor, Some(2));
-        w.key(&k(KeyCode::Char('9')));
+        assert_eq!(w.key(&k(KeyCode::Char('9'))), KeyOut::Ignored);
         assert_eq!(w.cursor, Some(2), "없는 번호는 무시");
-        w.key(&k(KeyCode::Up));
-        assert_eq!(w.key(&k(KeyCode::Enter)), KeyOut::Set("claude".into(), "auto".into()));
-        assert!(!w.open && w.cursor.is_none());
+        assert_eq!(w.key(&k(KeyCode::Char('x'))), KeyOut::Ignored, "글자는 받지 않는다");
+        assert_eq!(w.key(&k(KeyCode::Up)), KeyOut::Moved);
+        assert_eq!(w.key(&k(KeyCode::Enter)), KeyOut::Answer("claude".into(), "auto".into()));
+        assert!(w.open, "답은 가드가 받은 뒤에 닫는다 (UiState::setup_answered)");
     }
 
     #[test]
     fn arrows_and_ctrl_np_start_from_the_ends_and_stop_there() {
         let mut w = SetupWin::default();
-        w.show(info(None), true);
+        w.show(info(None), true, 1);
         w.key(&k(KeyCode::Down));
         assert_eq!(w.cursor, Some(0), "↓는 첫 줄부터");
         w.key(&KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
         assert_eq!(w.cursor, Some(0), "끝에서 멈춘다");
-        w.show(info(Some("manual")), false);
+        w.show(info(Some("manual")), false, 2);
         assert_eq!(w.cursor, None, "다시 열어도 지금 답을 미리 고르지 않는다");
         w.key(&k(KeyCode::Up));
         assert_eq!(w.cursor, Some(2), "↑는 마지막 줄부터");
@@ -171,14 +193,14 @@ pub mod tests {
     #[test]
     fn esc_forgets_and_an_answer_elsewhere_closes_only_the_automatic_window() {
         let mut w = SetupWin::default();
-        w.show(info(None), true);
+        w.show(info(None), true, 1);
         w.key(&k(KeyCode::Char('1')));
         w.key(&k(KeyCode::Esc));
         assert!(!w.open && w.cursor.is_none(), "Esc는 닫기만");
-        w.show(info(None), true);
+        w.show(info(None), true, 1);
         w.update(info(Some("auto")));
         assert!(!w.open, "켤 때 뜬 창은 다른 곳에서 답하면 닫는다");
-        w.show(info(Some("auto")), false);
+        w.show(info(Some("auto")), false, 2);
         w.key(&k(KeyCode::Char('1')));
         w.update(info(Some("bypass")));
         assert!(w.open, "손으로 연 창은 그대로");
@@ -189,14 +211,14 @@ pub mod tests {
     #[test]
     fn a_window_too_small_to_show_every_row_takes_only_esc() {
         let mut w = SetupWin::default();
-        w.show(info(None), true);
+        w.show(info(None), true, 1);
         w.too_small = true;
         for c in [KeyCode::Char('3'), KeyCode::Down, KeyCode::Up] {
             w.key(&k(c));
         }
         assert_eq!(w.cursor, None, "다 보이지 않으면 고르지 못한다 (검토 R4: 잘린 bypass를 고르지 않게)");
         w.cursor = Some(2);
-        assert_eq!(w.key(&k(KeyCode::Enter)), KeyOut::Handled, "고른 줄이 있어도 정하지 못한다");
+        assert_eq!(w.key(&k(KeyCode::Enter)), KeyOut::Ignored, "고른 줄이 있어도 정하지 못한다");
         assert!(w.open);
         w.key(&k(KeyCode::Esc));
         assert!(!w.open, "Esc는 된다");
@@ -205,7 +227,7 @@ pub mod tests {
     #[test]
     fn an_answer_for_another_agent_does_not_close_the_window() {
         let mut w = SetupWin::default();
-        w.show(info(None), true);
+        w.show(info(None), true, 1);
         let mut other = info(Some("auto"));
         other.agent = "codex".into();
         w.update(other);

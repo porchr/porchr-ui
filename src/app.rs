@@ -437,6 +437,12 @@ impl App {
             }
             return effects;
         }
+        // 화면 플러그인의 처음 실행 창이 맡아 보이면 키는 모두 그 창으로 (로드맵 UP-6c2: 켤 때 다른 것보다 먼저 뜬다)
+        if self.state.setup_by_plugin() {
+            if let Some(p) = self.plugin.as_mut() {
+                return p.setup_key(key, &mut self.state);
+            }
+        }
         // 화면 플러그인의 확인 창이 맡아 보이면 키는 모두 그 창으로 (로드맵 UP-6a2: 옛 엔진 확인 창처럼 확인 창이 먼저)
         if self.state.confirm_by_plugin() {
             if let Some(p) = self.plugin.as_mut() {
@@ -613,13 +619,13 @@ impl App {
     }
 
     /// 처음 실행 창 (7-1a, ADR-0024). `auto`: 켤 때 부른다. 답도 설정 파일 값도 없는 에이전트가 있을 때만 띄운다.
-    /// 아니면(동작 `setup.permission`) 첫 에이전트로 늘 연다
-    pub async fn load_setup(&mut self, auto: bool) {
+    /// 아니면(동작 `setup.permission`) 첫 에이전트로 늘 연다. `by_user`: 사용자가 누른 키·마우스로 부른 동작 (setup_api.rs)
+    pub async fn load_setup(&mut self, auto: bool, by_user: bool) {
         match self.client.call_as::<_, porchr_proto::SetupResult>(method::SETUP_GET, json!({})).await {
             Ok(r) => {
                 let pick = if auto { r.agents.into_iter().find(|a| a.needs_choice) } else { r.agents.into_iter().next() };
                 if let Some(a) = pick {
-                    self.state.setup.show(a, auto);
+                    self.state.setup_show(a, auto, by_user);
                 }
             }
             Err(e) => self.state.error(t!("app.setup_open_failed", error = format!("{e:#}"))),
@@ -1054,7 +1060,7 @@ impl App {
                     Err(e) => self.state.error(t!("app.board_copy_failed", error = format!("{e:#}"))),
                 }
             }
-            Effect::SetupOpen => self.load_setup(false).await,
+            Effect::SetupOpen(by_user) => self.load_setup(false, by_user).await,
             Effect::SetupSet(agent, choice) => {
                 let p = porchr_proto::SetupSetParams { agent: agent.clone(), choice: choice.clone() };
                 match self.client.call_as::<_, porchr_proto::SetupResult>(method::SETUP_SET, p).await {

@@ -271,6 +271,12 @@
 //!   `adopted`·`forked`·`taken`·`open_elsewhere`. 거절·알 수 없는 답은 엔진이 오류로 알리고 ok = false. 그 세션으로 가는 일은 플러그인이),
 //!   `session.adopt_conflict{key, agent_session_id, label?, agent?, cwd?, open?}`(충돌 창: 엔진 확인 창, y 닫은 뒤 다시·f fork·n 그만, 콜백 = 다시 한
 //!   이어받기의 답, 그만두거나 다른 확인 창이 떠 있으면 ok = false)
+//! - **처음 실행 창** (setup_api.rs): `porchr.setup.get()` → nil | `{ id, agent, auto, answer, config_value, errors, choices = { {choice, mode,
+//!   description, current, warning = nil | {title, lines, url, source}} } }`(글은 코어가 준 그대로), `on_ui("setup")`(열리고 닫히고 바뀌면),
+//!   `porchr.setup.claim(id)`(이름이 setup인 Lua 창이 맡는다), `porchr.setup.answer(id, choice)` → ok, 까닭, `porchr.setup.close(id)`(Esc:
+//!   기억하지 않는다). 엔진이 지키는 것: 떠 있는 동안 키는 모두 그 창으로(맡아 다 보이면 그 창의 키맵, 아니면 엔진 최소판: 같은 글·키, 색 없이),
+//!   답은 지난 그림에 다 보인 그 창에만·사용자 키로만, 창이 받지 않은 키·보이기 전 키 뒤의 첫 답은 받지 않는다(숫자는 풀지 않고 ↑↓는 푼다),
+//!   사용자 키로도 켤 때도 아닌 때 연 창은 보인 뒤 0.3초. 떠 있는 동안 마우스는 받지 않는다
 //!
 //! API 2부터 있던 것 (그대로):
 //! - `porchr.opt.leader` (기본 " "), `porchr.opt.hangul_keys` (기본 false: 입력을 받지 않는 모드에서 한글 자모를 QWERTY 자리로)
@@ -769,6 +775,12 @@ pub(crate) enum Cmd {
     ConfirmClaim(u64),
     /// 확인 창의 답 (`porchr.confirm.answer`): 확인 창 번호, 고른 것
     ConfirmAnswer(u64, crate::overlay::ConfirmOutcome),
+    /// 처음 실행 창을 맡는다 (`porchr.setup.claim`, 로드맵 UP-6c2)
+    SetupClaim(u64),
+    /// 처음 실행 창의 답 (받을 수 있나는 부를 때 이미 봤다)
+    SetupAnswer(u64, String),
+    /// 처음 실행 창을 닫는다 (Esc: 아무것도 기억하지 않는다)
+    SetupClose(u64),
     /// 알림 창 플러그인이 그 알림을 맡는다 (`porchr.notify.claim`, 로드맵 UP-6a2): 부른 on_ui 함수가 오류로 끝나면 버린다
     NotifyClaim(u64),
     /// 자동완성 창·찾기 줄을 그 창이 맡는다 (`porchr.completion.claim`·`porchr.cmdline.claim`, 로드맵 UP-6b): 무엇, rev, 창.
@@ -813,6 +825,12 @@ pub struct PluginHost {
     ui_confirm: Option<u64>,
     /// `porchr.confirm.get()`에 마지막으로 넣은 확인 창 번호
     pushed_confirm: RefCell<Option<u64>>,
+    /// 처음 실행 창의 맡기·보였나·치던 글 막기 (setup_api.rs, 로드맵 UP-6c2). `UiState::setup_gate`도 같은 것을 가리킨다
+    setup_gate: Rc<RefCell<crate::setup_api::Gate>>,
+    /// `on_ui("setup")`을 마지막으로 부른 처음 실행 창 지문 (창 번호, 고친 차례)
+    ui_setup: Option<(u64, u64)>,
+    /// `porchr.setup.get()`에 마지막으로 넣은 지문
+    pushed_setup: RefCell<Option<(u64, u64)>>,
     /// 알림의 맡기·보냈나 (notify_api.rs, 로드맵 UP-6a2). `UiState::notify_gate`도 같은 것을 가리킨다
     notify_gate: Rc<RefCell<crate::notify_api::Gate>>,
     /// 자동완성 창·찾기 줄의 맡기 (pickers_api.rs, 로드맵 UP-6b). `UiState::pick_gate`도 같은 것을 가리킨다
@@ -923,7 +941,7 @@ pub struct PluginHost {
 
 /// `porchr.on_ui`가 받는 종류
 const UI_KINDS: &[&str] =
-    &["mode", "focus", "keys", "win", "cursor", "scroll", "resize", "session", "sessions", "board", "status", "usage", "search", "asks", "confirm", "notify", "completion", "cmdline", "flows"];
+    &["mode", "focus", "keys", "win", "cursor", "scroll", "resize", "session", "sessions", "board", "status", "usage", "search", "asks", "confirm", "setup", "notify", "completion", "cmdline", "flows"];
 
 /// 세션 하나의 표 (`porchr.sessions()`와 `porchr.fetch("sessions")`가 같은 모양, Lua식 snake_case)
 pub fn session_json(i: &porchr_proto::SessionInfo, st: &UiState) -> serde_json::Value {
@@ -1019,6 +1037,9 @@ impl PluginHost {
         crate::ask_api::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &cmds, &ask_gate).map_err(lua_err)?;
         let confirm_gate: Rc<RefCell<crate::confirm_api::Gate>> = Default::default();
         crate::confirm_api::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &cmds, &confirm_gate, &ask_gate).map_err(lua_err)?;
+        // 처음 실행 창 읽기·맡기·답 (로드맵 UP-6c2)
+        let setup_gate: Rc<RefCell<crate::setup_api::Gate>> = Default::default();
+        crate::setup_api::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &cmds, &setup_gate, &ask_gate).map_err(lua_err)?;
         // which-key·자동완성 창·찾기 줄 읽기와 맡기 (로드맵 UP-6b)
         crate::pickers_api::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &cmds, &panels).map_err(lua_err)?;
         let decor = Rc::new(crate::decor::Decor::default());
@@ -1199,6 +1220,9 @@ impl PluginHost {
             confirm_gate,
             ui_confirm: None,
             pushed_confirm: RefCell::new(None),
+            setup_gate,
+            ui_setup: None,
+            pushed_setup: RefCell::new(None),
             notify_gate: Default::default(),
             pushed_notify: RefCell::new(None),
             pick_gate: Default::default(),
@@ -1272,6 +1296,7 @@ impl PluginHost {
         st.decor = self.decor.clone();
         st.ask_gate = self.ask_gate.clone();
         st.confirm_gate = self.confirm_gate.clone();
+        st.setup_gate = self.setup_gate.clone();
         st.notify_gate = self.notify_gate.clone();
         st.pick_gate = self.pick_gate.clone();
         st.clipboard = self.clipboard;
@@ -1421,7 +1446,7 @@ impl PluginHost {
     fn drop_claims_since(&self, mark: usize) {
         let mut c = self.cmds.borrow_mut();
         let from = mark.min(c.len());
-        let tail: Vec<Cmd> = c.drain(from..).filter(|x| !matches!(x, Cmd::Claim(_) | Cmd::ConfirmClaim(_) | Cmd::NotifyClaim(_) | Cmd::PickClaim(..))).collect();
+        let tail: Vec<Cmd> = c.drain(from..).filter(|x| !matches!(x, Cmd::Claim(_) | Cmd::ConfirmClaim(_) | Cmd::SetupClaim(_) | Cmd::NotifyClaim(_) | Cmd::PickClaim(..))).collect();
         c.extend(tail);
     }
 
@@ -1744,6 +1769,30 @@ impl PluginHost {
             if let Some(id) = st.confirm.as_ref().map(|c| c.id) {
                 st.confirm_gate.borrow_mut().typing(id);
             }
+        }
+        self.ask_gate.borrow_mut().user = user;
+        self.in_key = was;
+        effects
+    }
+
+    /// 화면 플러그인의 처음 실행 창이 지금 창을 맡아 다 보이는 동안의 키 (로드맵 UP-6c2, setup_api.rs): 포커스와 상관없이 모두 그 창
+    /// (이름이 setup인 Lua 창)의 키맵으로, 묶지 않은 키는 삼킨다. 치던 글이 답이 되지 않게 가드에 키의 갈래를 알린다
+    pub fn setup_key(&mut self, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
+        use crate::setup_api::KeyKind;
+        let was = std::mem::replace(&mut self.in_key, true);
+        let user = std::mem::replace(&mut self.ask_gate.borrow_mut().user, true);
+        self.win_consumed = false;
+        let id = st.setup.id;
+        let effects = self.panel_key(key, st, WinName::SETUP, true, false).unwrap_or_default();
+        let plain_char = matches!(key.code, KeyCode::Char(_)) && !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let kind = match (self.win_consumed, plain_char) {
+            (false, _) => KeyKind::Unbound,
+            (true, true) => KeyKind::BoundChar,
+            (true, false) => KeyKind::BoundOther,
+        };
+        // 답한 키(창이 닫혔다)는 가드에 넣지 않는다
+        if st.setup.open && st.setup.id == id {
+            st.setup_gate.borrow_mut().key(id, kind);
         }
         self.ask_gate.borrow_mut().user = user;
         self.in_key = was;
@@ -2481,6 +2530,14 @@ impl PluginHost {
                 },
                 Cmd::Claim(id) => st.ask_gate.borrow_mut().claimed = Some(id),
                 Cmd::ConfirmClaim(id) => st.confirm_gate.borrow_mut().claimed = Some(id),
+                Cmd::SetupClaim(id) => st.setup_gate.borrow_mut().claimed = Some(id),
+                // 처음 실행 창의 답: 지금 창이고 그 창이 보인 답일 때만 (받을 수 있나는 부를 때 이미 봤다)
+                Cmd::SetupAnswer(id, choice) => effects.extend(st.setup_answered(id, &choice)),
+                Cmd::SetupClose(id) => {
+                    if st.setup.open && st.setup.id == id {
+                        st.setup.close();
+                    }
+                }
                 Cmd::NotifyClaim(id) => {
                     st.notify_gate.borrow_mut().claimed.insert(id);
                 }
@@ -2676,6 +2733,15 @@ impl PluginHost {
             }
             self.ask_gate.borrow_mut().settle = st.ask_settle;
             self.confirm_gate.borrow_mut().settle = st.ask_settle;
+            self.setup_gate.borrow_mut().settle = st.ask_settle;
+            // porchr.setup.get(): 지금 처음 실행 창 (로드맵 UP-6c2, setup_api.rs). 창이 바뀌었을 때만 다시 만든다
+            let fp = crate::setup_api::fingerprint(&st.setup);
+            if *self.pushed_setup.borrow() != Some(fp) {
+                if let Ok(v) = self.to_lua(&crate::setup_api::get(&st.setup)) {
+                    let _ = p.set("_setup", v);
+                    *self.pushed_setup.borrow_mut() = Some(fp);
+                }
+            }
             // porchr.notify.history(): 지난 알림 (로드맵 UP-6a2, notify_api.rs). 지난 알림이 바뀌었을 때만 다시 만든다 (나이는 부를 때)
             let fp = crate::notify_api::fingerprint(st);
             if *self.pushed_notify.borrow() != Some(fp) {
@@ -2993,6 +3059,13 @@ impl PluginHost {
             let fp = crate::pickers_api::fingerprint(&crate::pickers_api::cmdline(st));
             if self.ui_cmdline.replace(fp) != Some(fp) {
                 events.push(("cmdline", json!({ "kind": "cmdline" })));
+            }
+        }
+        // 처음 실행 창 (로드맵 UP-6c2): 열리거나 닫히거나 바뀌면 (다른 곳에서 답했다: 보이는 지금 답)
+        if wants("setup") {
+            let fp = crate::setup_api::fingerprint(&st.setup);
+            if self.ui_setup.replace(fp) != Some(fp) {
+                events.push(("setup", json!({ "kind": "setup" })));
             }
         }
         // 확인 창 (로드맵 UP-6a2): 열리거나 닫히거나 다른 확인 창으로 바뀌면
@@ -7267,6 +7340,9 @@ mod code_confirm_tests;
 #[cfg(test)]
 #[path = "confirm_claim_tests.rs"]
 mod confirm_claim_tests;
+#[cfg(test)]
+#[path = "setup_claim_tests.rs"]
+mod setup_claim_tests;
 
 /// 알림의 맡기·보내기 시험 (로드맵 UP-6a2, notify_api.rs)
 #[cfg(test)]

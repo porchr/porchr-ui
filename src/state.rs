@@ -139,8 +139,9 @@ pub enum Effect {
     BoardSectionAdd { name: String, desc: Option<String>, cb: Option<u64> },
     BoardSectionUpdate { name: String, new_name: Option<String>, desc: Option<String>, cb: Option<u64> },
     BoardSectionRemove(String),
-    /// 처음 실행 창을 연다: 코어 `setup.get`을 읽고 `setup.show` (7-1a, ADR-0024)
-    SetupOpen,
+    /// 처음 실행 창을 연다: 코어 `setup.get`을 읽고 `setup.show` (7-1a, ADR-0024). 사용자가 누른 키·마우스로 부른 동작인가
+    /// (아니면 보인 뒤 잠깐 답을 받지 않는다: setup_api.rs)
+    SetupOpen(bool),
     /// 처음 실행 창의 답을 남긴다 (`setup.set`): (에이전트, manual|auto|bypass)
     SetupSet(String, String),
     /// 보던 세션에서 `/clear`로 새 세션이 열렸다: 그리로 옮겨 간다. 쓰던 글도 같이 (ADR-0033)
@@ -368,6 +369,8 @@ pub struct UiState {
     pub file_unsupported: bool,
     /// 처음 실행 창 (7-1a, setup.rs). 열려 있으면 모든 키를 먼저 받는다 (세션을 바꿔도 남는다)
     pub setup: crate::setup::SetupWin,
+    /// 처음 실행 창을 맡았나·보였나와 치던 글 막기 (setup_api.rs, 로드맵 UP-6c2). 플러그인 호스트도 같은 것을 가리킨다
+    pub setup_gate: std::rc::Rc<std::cell::RefCell<crate::setup_api::Gate>>,
     /// 폴더 골라 새 세션 창 (로드맵 5b T8, folder_pick.rs). 열려 있으면 모든 키를 먼저 받는다
     pub folder_pick: Option<crate::folder_pick::FolderPick>,
     /// 에이전트 세션 이어받기 창 (로드맵 U-d2, adopt.rs). 열려 있으면 모든 키를 먼저 받는다 (충돌 창이 그 위에 뜬다)
@@ -475,6 +478,7 @@ impl UiState {
             file_wanted: None,
             file_unsupported: false,
             setup: Default::default(),
+            setup_gate: Default::default(),
             folder_pick: None,
             adopt: None,
             pending_hit: None,
@@ -890,6 +894,7 @@ impl UiState {
         st.hl_on = self.hl_on;
         // 세션 찾기 창의 말·결과도 하나 (세션을 바꿔도 남는다)
         st.setup = std::mem::take(&mut self.setup);
+        st.setup_gate = self.setup_gate.clone();
         // 그 세션으로 바꿀 때만 고른 곳을 가져간다. 본문 폭도 가져가서 그리기 전에도 커서를 옮긴다
         st.pending_hit = self.pending_hit.take().filter(|h| h.session_id == info.session_id);
         st.themes = self.themes.clone();
@@ -941,12 +946,13 @@ impl UiState {
     }
 
     pub fn overlay_key(&mut self, key: &KeyEvent) -> Option<Vec<Effect>> {
-        // 처음 실행 창이 맨 먼저 (켤 때 다른 것보다 먼저 뜬다)
+        // 처음 실행 창이 맨 먼저 (켤 때 다른 것보다 먼저 뜬다). 화면 플러그인의 창이 맡아 다 보이면 키는 그 창으로 (App이 플러그인 호스트에
+        // 넘긴다), 아니면 엔진 최소판 (setup_api.rs: 치던 글이 답이 되지 않게 가드가 본다)
         if self.setup.open {
-            return Some(match self.setup.key(key) {
-                crate::setup::KeyOut::Handled => vec![],
-                crate::setup::KeyOut::Set(agent, choice) => vec![Effect::SetupSet(agent, choice)],
-            });
+            if self.setup_by_plugin() {
+                return None;
+            }
+            return Some(self.setup_minimal_key(key));
         }
         if let Some(effects) = self.cmdline_key(key) {
             return Some(effects);
@@ -1420,6 +1426,53 @@ impl UiState {
             ConfirmOutcome::No => answered(self.confirm.take().and_then(|c| c.cb), None).into_iter().collect(),
             ConfirmOutcome::Wait => vec![],
         }
+    }
+
+    /// 처음 실행 창을 연다 (setup_api.rs): 번호를 붙이고, 켤 때도 사용자 키도 아닌 때 열었으면 보인 뒤 잠깐 답을 받지 않는다
+    pub fn setup_show(&mut self, info: porchr_proto::AgentSetup, auto: bool, by_user: bool) {
+        let id = self.setup_gate.borrow_mut().open(!auto && !by_user);
+        self.setup.show(info, auto, id);
+    }
+
+    /// 화면 플러그인의 처음 실행 창(이름이 setup인 Lua 창)이 지금 창을 맡아 지난 그림에 다 보였나: 그동안 키는 모두 그 창으로
+    pub fn setup_by_plugin(&self) -> bool {
+        self.setup.open && self.setup_gate.borrow().visible == Some(self.setup.id)
+    }
+
+    /// 처음 실행 창의 답 (최소판의 Enter, 화면 플러그인의 `porchr.setup.answer`): 지금 창이고 창이 보인 답일 때만 (받을 수 있나는 가드가 봤다)
+    pub(crate) fn setup_answered(&mut self, id: u64, choice: &str) -> Vec<Effect> {
+        let agent = match self.setup.info.as_ref() {
+            Some(info) if self.setup.open && self.setup.id == id && info.choices.iter().any(|c| c.choice == choice) => info.agent.clone(),
+            _ => {
+                self.warn(t!("setup.closed"));
+                return vec![];
+            }
+        };
+        self.setup.close();
+        vec![Effect::SetupSet(agent, choice.to_string())]
+    }
+
+    /// 엔진 최소판 처음 실행 창의 키 (모든 키를 받는다): 고르기는 최소판이, 답은 가드가 받을 때만
+    fn setup_minimal_key(&mut self, key: &KeyEvent) -> Vec<Effect> {
+        use crate::setup::KeyOut;
+        use crate::setup_api::KeyKind;
+        let id = self.setup.id;
+        let out = self.setup.key(key);
+        let gate = self.setup_gate.clone();
+        match out {
+            KeyOut::Answer(_, choice) => {
+                let ok = gate.borrow_mut().may_answer(id);
+                match ok {
+                    Ok(()) => return self.setup_answered(id, &choice),
+                    Err(m) => self.warn(m),
+                }
+            }
+            KeyOut::Close | KeyOut::Nothing => {}
+            KeyOut::Moved => gate.borrow_mut().key(id, KeyKind::BoundOther),
+            KeyOut::Picked => gate.borrow_mut().key(id, KeyKind::BoundChar),
+            KeyOut::Ignored => gate.borrow_mut().key(id, KeyKind::Unbound),
+        }
+        vec![]
     }
 
     /// 화면 플러그인의 확인 창(이름이 confirm인 Lua 창)이 지금 확인 창을 맡아 지난 그림에 다 보였나: 그동안 키는 모두 그 창으로
@@ -1918,7 +1971,7 @@ impl UiState {
                 Some(id) => return Some(Effect::SwitchSession(id)),
                 None => self.notify(t!("state.no_prev_session")),
             },
-            Action::SetupPermission => return Some(Effect::SetupOpen),
+            Action::SetupPermission => return Some(Effect::SetupOpen(self.ask_gate.borrow().by_user())),
             Action::Compl(c) => self.completion_action(c),
             Action::InputToggle => {
                 self.input_shown = !self.input_shown;
@@ -2415,13 +2468,17 @@ mod tests {
     #[test]
     fn setup_window_takes_every_key_first_and_its_answer_is_an_effect() {
         let mut s = fresh();
-        assert_eq!(s.handle(Action::SetupPermission), Some(Effect::SetupOpen), "동작은 코어에 물어서 연다");
-        s.setup.show(crate::setup::tests::info(None), true);
+        assert_eq!(s.handle(Action::SetupPermission), Some(Effect::SetupOpen(false)), "동작은 코어에 물어서 연다 (사용자 키 밖에서 불렀다)");
+        s.setup_show(crate::setup::tests::info(None), true, false);
+        // 최소판이 그려져 셋과 경고가 다 보인 뒤에만 답을 받는다
+        crate::view::screen(&mut s, 100, 40);
         typing(&mut s, "ab");
         assert!(s.input.is_empty(), "창이 열려 있으면 글자는 입력창에 가지 않는다");
         assert!(press(&mut s, key(KeyCode::Enter)).is_empty(), "고르지 않은 Enter는 아무것도 하지 않는다");
         press(&mut s, key(KeyCode::Char('3')));
-        assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::SetupSet("claude".into(), "bypass".into())]);
+        assert!(press(&mut s, key(KeyCode::Enter)).is_empty(), "치던 글자(ab) 뒤 숫자 뒤의 Enter는 답이 아니다");
+        assert!(s.setup.open && s.notice.as_ref().is_some_and(|(m, _)| m.contains("치던")), "{:?}", s.notice);
+        assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::SetupSet("claude".into(), "bypass".into())], "다시 Enter면 답");
         assert!(!s.setup.open);
         assert!(press(&mut s, ctrl('f')).is_empty() && s.notice.as_ref().is_some_and(|(m, _)| m.contains("search.sessions")), "닫힌 뒤에는 원래 키");
     }

@@ -383,6 +383,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     // 확인 창이 떠 있는 동안 이름이 confirm인 Lua 창은 지금 확인 창을 맡았을 때 확인 창 자리(아래)에서만 그린다 (로드맵 UP-6a2: 옛 글이 지금
     // 확인 창처럼 보이지 않게, 맡았으면 옛 엔진 확인 창과 같은 층에)
     let confirm_open = s.confirm.is_some();
+    let setup_open = s.setup.open;
     // 떠 있는 Lua 창과 자리 (아래 것부터)
     let all_floats = lua_floats(s, full, &placed);
     // 자동완성 메뉴·찾기 줄 (로드맵 UP-6b, pickers_api.rs): 지금 것을 맡은 Lua 창이 보이나. 보이지 않으면 엔진이 그린다
@@ -408,7 +409,8 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     // 찾기 줄을 맡은 창의 터미널 커서 (포커스가 없는 창이어도 찾기 줄이 떠 있는 동안: 한글 조합 자리)
     s.cursor_win = cmd_owner;
     s.cursor_win_at = None;
-    let skip = |n: W| (stale_ask && n == W::PERMISSION) || (confirm_open && n == W::CONFIRM) || compl_skip == Some(n);
+    // 확인 창·처음 실행 창을 맡는 Lua 창은 떠 있는 동안 맨 끝에 엔진이 그린다 (맡아 다 보일 때만, 아니면 최소판)
+    let skip = |n: W| (stale_ask && n == W::PERMISSION) || (confirm_open && n == W::CONFIRM) || (setup_open && n == W::SETUP) || compl_skip == Some(n);
     // 플러그인의 Lua 창 중 붙은 것 (로드맵 UP-2a2)
     for p in placed.iter().filter(|p| !p.floating && !p.name.is_builtin() && p.rect.area() > 0 && !skip(p.name)) {
         draw_lua_win(f, p.rect, s, p.name, false);
@@ -616,9 +618,34 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         // 다 보이기 시작한 때 (사용자 키로 열지 않은 확인 창은 그 뒤 잠깐 예를 받지 않는다)
         g.note_shown(confirm_seen.or(confirm_min));
     }
-    // 처음 실행 창은 켤 때 다른 것보다 먼저 뜬다 (키도 먼저 받는다)
+    // 처음 실행 창은 켤 때 다른 것보다 먼저 뜬다 (키도 먼저 받는다, 로드맵 UP-6c2 setup_api.rs): 지금 창을 맡은 setup Lua 창이 다 보이면 그 창,
+    // 아니면 엔진 최소판. 다 보인 것을 적어 둔다 (답은 지난 그림에 다 보인 창에만)
+    let (mut setup_seen, mut setup_min) = (None, None);
     if s.setup.open {
-        draw_setup(f, full, s);
+        let id = s.setup.id;
+        let claimed = s.setup_gate.borrow().claimed == Some(id);
+        let hidden = s.panels.borrow().win(W::SETUP).map(|w| w.hidden);
+        let at = placed
+            .iter()
+            .find(|p| p.name == W::SETUP && p.rect.area() > 0)
+            .map(|p| (p.rect, p.floating))
+            .or_else(|| floats.iter().chain(top_floats.iter()).find(|(n, r)| *n == W::SETUP && r.area() > 0).map(|(_, r)| (*r, true)));
+        if let (true, Some(false), Some((r, floating))) = (claimed, hidden, at) {
+            if lua_win_fits(s, W::SETUP, r) {
+                clear_rect(f, full, r);
+                draw_lua_win(f, r, s, W::SETUP, floating);
+                setup_seen = Some(id);
+            }
+        }
+        if setup_seen.is_none() && draw_setup(f, full, s) {
+            setup_min = Some(id);
+        }
+    }
+    {
+        let mut g = s.setup_gate.borrow_mut();
+        g.visible = setup_seen;
+        g.minimal = setup_min;
+        g.note_shown(setup_seen.or(setup_min));
     }
     s.wins.set_layout(full, &placed);
 }
@@ -1033,21 +1060,22 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
 /// 처음 실행 창 (7-1a, setup.rs, ADR-0024): 셋을 manual → auto → bypass로 한 줄씩, bypass 아래에 Claude Code 경고 원문.
 /// 고른 줄은 ❯ (처음에는 없다), 지금 답은 `(지금)`. 설정 파일 값이 있으면 맨 위에 그것이 이긴다고 알린다.
 /// 낮은 화면이면 안내 글·빈 줄·"나중에 바꾸기"를 빼고, 그래도 셋과 경고가 다 들어가지 않으면 까닭만 보이고 고르지 못하게 한다
-fn draw_setup(f: &mut Frame, area: Rect, s: &mut UiState) {
+/// 엔진 최소판 처음 실행 창 (가운데, 로드맵 UP-6c2: 화면 플러그인의 setup 창이 맡아 보이지 않을 때). 같은 글·키, 색 없이 (테두리·제목·고른 줄·
+/// 경고 제목은 굵게, 설명·안내는 흐리게: 테마와 상관없다). 셋과 경고가 다 보였나를 돌려준다 (아니면 답을 받지 않는다: Esc만)
+fn draw_setup(f: &mut Frame, area: Rect, s: &mut UiState) -> bool {
     use crate::keymap::Action;
-    let Some(info) = &s.setup.info else { return };
+    let Some(info) = &s.setup.info else { return false };
     let w = area.width.saturating_sub(4).clamp(24, 88).min(area.width);
     let inner_w = w.saturating_sub(4).max(1) as usize;
-    let bold = Style::new().add_modifier(Modifier::BOLD);
     // 늘 보일 것: 제목, 읽지 못한 것·설정 파일이 이긴다는 것, 셋과 경고, 키 안내
-    let title = styled_lines(&t!("view.setup_question", agent = info.agent), inner_w, bold);
-    let intro = styled_lines(&t!("view.setup_intro", agent = info.agent), inner_w, dim());
+    let title = styled_lines(&t!("view.setup_question", agent = info.agent), inner_w, min_bold());
+    let intro = styled_lines(&t!("view.setup_intro", agent = info.agent), inner_w, min_dim());
     let mut notes: Vec<Line> = vec![];
     for e in &info.errors {
-        notes.extend(styled_lines(e, inner_w, hl(Hl::Warn)));
+        notes.extend(styled_lines(e, inner_w, min_bold()));
     }
     if let Some(v) = &info.config_value {
-        notes.extend(styled_lines(&t!("view.setup_config_wins", value = v, agent = info.agent), inner_w, hl(Hl::Warn)));
+        notes.extend(styled_lines(&t!("view.setup_config_wins", value = v, agent = info.agent), inner_w, min_bold()));
     }
     let mut rows: Vec<Line> = vec![];
     for (i, c) in info.choices.iter().enumerate() {
@@ -1056,22 +1084,22 @@ fn draw_setup(f: &mut Frame, area: Rect, s: &mut UiState) {
         let now = if info.answer.as_deref() == Some(c.choice.as_str()) { t!("view.current_tag") } else { "".into() };
         let head = format!("{mark}{}. ", i + 1);
         let text = format!("{}{now}  {}", c.choice, c.description);
-        rows.extend(prefixed(&head, &text, inner_w, ask_style(selected), ask_style(selected)));
+        rows.extend(prefixed(&head, &text, inner_w, min_row(selected), min_row(selected)));
         if let Some(wn) = &c.agent_warning {
             let pad = " ".repeat(str_width(&head));
-            rows.extend(prefixed(&pad, &wn.title, inner_w, Style::new(), hl(Hl::Warn).add_modifier(Modifier::BOLD)));
+            rows.extend(prefixed(&pad, &wn.title, inner_w, Style::new(), min_bold()));
             for l in &wn.lines {
-                rows.extend(prefixed(&pad, l, inner_w, Style::new(), hl(Hl::Warn)));
+                rows.extend(prefixed(&pad, l, inner_w, Style::new(), Style::new()));
             }
             if let Some(u) = &wn.url {
-                rows.extend(prefixed(&pad, u, inner_w, Style::new(), dim()));
+                rows.extend(prefixed(&pad, u, inner_w, Style::new(), min_dim()));
             }
-            rows.extend(prefixed(&pad, &t!("view.setup_copied_from", source = wn.source), inner_w, Style::new(), dim()));
+            rows.extend(prefixed(&pad, &t!("view.setup_copied_from", source = wn.source), inner_w, Style::new(), min_dim()));
         }
     }
     let key = s.key_name(Action::SetupPermission).map(|k| format!("{k} · ")).unwrap_or_default();
-    let later = styled_lines(&t!("view.setup_later", key = key), inner_w, dim());
-    let hint = styled_lines(&t!("view.setup_hint"), inner_w, hl(Hl::AskHint));
+    let later = styled_lines(&t!("view.setup_later", key = key), inner_w, min_dim());
+    let hint = styled_lines(&t!("view.setup_hint"), inner_w, min_dim());
     let avail = area.height.saturating_sub(2) as usize;
     let blank = || vec![Line::raw("")];
     let full: Vec<Line> = [title.clone(), intro, notes.clone(), blank(), rows.clone(), blank(), later, hint.clone()].concat();
@@ -1084,16 +1112,17 @@ fn draw_setup(f: &mut Frame, area: Rect, s: &mut UiState) {
         compact
     } else {
         s.setup.too_small = true;
-        let mut v = styled_lines(&t!("view.setup_too_small", n = compact.len() + 2), inner_w, hl(Hl::Warn));
-        v.extend(styled_lines(&t!("view.setup_too_small_hint"), inner_w, hl(Hl::AskHint)));
+        let mut v = styled_lines(&t!("view.setup_too_small", n = compact.len() + 2), inner_w, min_bold());
+        v.extend(styled_lines(&t!("view.setup_too_small_hint"), inner_w, min_dim()));
         v.truncate(avail.max(1));
         v
     };
     let h = (body.len() as u16 + 2).min(area.height);
     let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
-    clear_rect(f, area, rect);
-    let panel = Panel::bordered().title(t!("view.setup_title").into_owned()).border_style(hl(Hl::AskBorder).add_modifier(Modifier::BOLD)).padding(Padding::horizontal(1));
+    clear_plain(f, area, rect);
+    let panel = Panel::bordered().title(t!("view.setup_title").into_owned()).border_style(min_bold()).padding(Padding::horizontal(1));
     f.render_widget(Paragraph::new(body).block(panel), rect);
+    !s.setup.too_small && w <= area.width
 }
 
 
@@ -1699,14 +1728,6 @@ struct AskView {
 }
 
 /// 처음 실행 창의 고른 줄 (처음 실행 창은 아직 엔진이 그린다: 로드맵 UP-6c)
-fn ask_style(selected: bool) -> Style {
-    if selected {
-        hl(Hl::AskSelected)
-    } else {
-        Style::new()
-    }
-}
-
 /// 최소판의 꾸밈: 고른 줄·질문 머리·주의는 굵게, 안내·설명은 흐리게 (색 없이)
 fn min_bold() -> Style {
     Style::new().add_modifier(Modifier::BOLD)
@@ -5624,7 +5645,7 @@ pub(crate) mod tests {
             needs_choice: true,
             errors: vec![],
         };
-        s.setup.show(info.clone(), true);
+        s.setup_show(info.clone(), true, false);
         let scr = screen(&mut s, 100, 34);
         assert!(scr.contains("┌ 처음 실행 · 권한 모드 "), "{scr}");
         assert!(scr.contains("claude를 어떤 권한 모드로 띄울까"), "{scr}");
@@ -5642,7 +5663,7 @@ pub(crate) mod tests {
         assert!(scr.contains("❯ 2. auto"), "{scr}");
         info.answer = Some("auto".into());
         info.config_value = Some("plan".into());
-        s.setup.show(info, false);
+        s.setup_show(info, false, true);
         let scr = screen(&mut s, 100, 34);
         assert!(scr.contains("2. auto (지금)"), "지금 답\n{scr}");
         assert!(scr.contains("설정 파일 값(plan)이 이긴다"), "설정 파일이 이기면 맨 위에\n{scr}");
@@ -5661,7 +5682,7 @@ pub(crate) mod tests {
         assert!(s.setup.too_small, "셋과 경고가 다 들어가지 않으면\n{scr}");
         assert!(scr.contains("창이 작아서") && scr.contains("Esc 다음에 다시"), "까닭과 Esc 안내\n{scr}");
         s.setup.key(&KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE));
-        assert_eq!(s.setup.key(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)), crate::setup::KeyOut::Handled, "잘린 bypass를 고르지 못한다");
+        assert_eq!(s.setup.key(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)), crate::setup::KeyOut::Ignored, "잘린 bypass를 고르지 못한다");
         s.setup.info.as_mut().unwrap().errors = vec!["답 파일을 읽지 못했다".into()];
         let scr = screen(&mut s, 100, 40);
         assert!(scr.contains("답 파일을 읽지 못했다"), "읽지 못한 것을 보인다\n{scr}");

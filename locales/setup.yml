@@ -1,0 +1,11 @@
+_version: 2
+# setup.rs·setup_api.rs: 처음 실행 창의 답을 받지 않은 까닭 (로드맵 UP-6c2)
+setup.not_shown:
+  en: "The first-run window isn't fully shown yet, so this wasn't taken as an answer (Esc asks again later)"
+  ko: "처음 실행 창이 아직 다 보이지 않아 답으로 받지 않았다 (Esc는 다음에 다시)"
+setup.typed_before:
+  en: "This Enter came after keys the window doesn't take (typing?), so it wasn't taken as an answer. Check the chosen line and press Enter again"
+  ko: "창이 받지 않는 키(치던 글?) 뒤의 Enter라 답으로 받지 않았다. 고른 줄을 보고 다시 Enter"
+setup.closed:
+  en: "The first-run window is already closed or changed, so the answer wasn't taken"
+  ko: "처음 실행 창이 이미 닫혔거나 바뀌어 답을 받지 않았다"

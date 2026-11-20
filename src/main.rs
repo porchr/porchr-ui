@@ -52,6 +52,7 @@ mod screen;
 mod search_all;
 mod search_api;
 mod setup;
+mod setup_api;
 mod sessions;
 mod theme;
 mod termkeys;
@@ -245,7 +246,7 @@ async fn main() -> Result<()> {
     app.load_folder_order().await;
     app.load_usage().await;
     // 처음 실행 창 (7-1a, ADR-0024): 답도 설정 파일 값도 없으면 띄운다
-    app.load_setup(true).await;
+    app.load_setup(true, false).await;
 
     // 대화 창 링크의 OSC 8 (로드맵 U-h): [ui] hyperlinks, 기본 auto (터미널을 본다, hyperlink.rs)
     let links = match ui_config::hyperlinks(&paths.config) {

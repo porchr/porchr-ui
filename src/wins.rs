@@ -43,6 +43,9 @@ impl WinName {
     /// confirm 플러그인): 확인 창이 떠 있는 동안 그 이름의 창이 지금 확인 창을 맡아 다 보이면 키는 모두 그 창으로, 아니면 엔진의 최소판
     /// 확인 창 (그 창은 그리지 않는다)
     pub const CONFIRM: WinName = WinName("confirm");
+    /// 처음 실행 창 (로드맵 UP-6c2, setup_api.rs. porchr-code pickers 플러그인): 창이 떠 있는 동안 그 이름의 창이 지금 창을 맡아 다 보이면
+    /// 키는 모두 그 창으로, 아니면 엔진의 최소판 (그 창은 그리지 않는다)
+    pub const SETUP: WinName = WinName("setup");
 
     /// 플러그인 API에서 쓰는 이름 (`porchr.state().focus`, 창 전용 키맵의 `win`)
     pub fn name(self) -> &'static str {
