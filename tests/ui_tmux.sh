@@ -2113,7 +2113,8 @@ has "┌ porchr 밖에서 열려 있다" && fail "n으로 그만"
 [ "$("$BIN" ls | wc -l)" -eq "$N0" ] || fail "그만이면 아무것도 만들지 않는다"
 has "에이전트 세션 이어받기" || fail "그만이면 이어받기 창으로 돌아간다"
 keys Enter; wait_for "┌ porchr 밖에서 열려 있다" || fail "다시 충돌 창"
-keys f
+# 코어의 답으로 뜬 충돌 창은 보인 뒤 0.3초 안의 예·fork를 받지 않는다 (치던 글자가 답이 되지 않게, 로드맵 UP-6a2): 답 창 장면의 settle처럼
+sleep 0.4; keys f
 wait_for "── fork로 이어받음: Claude Code 세션 열린 세션 자동 제목 (${OD2:0:8})" || fail "f로 fork해서 이어받는다 (원래 세션은 그대로)"
 wait_for "Claude Code가 내보낸 앞 대화" || fail "fork해도 앞 대화 블록"
 pass "열린 세션: 충돌 창(pid, n 그만이면 아무것도 안 만든다, f로 fork해서 이어받기)"
@@ -2121,7 +2122,7 @@ keys Space; text "fa"; wait_for "에이전트 세션 이어받기" || fail "다�
 text "열린"; wait_for "❯ 열린 세션 자동 제목" || fail "fork해도 원래 세션은 남는다"
 keys Enter; wait_for "┌ porchr 밖에서 열려 있다" || fail "아직 열려 있다"
 kill "$UD_SLEEP"; wait "$UD_SLEEP" 2>/dev/null || true
-keys y
+sleep 0.4; keys y
 wait_for "── 이어받음: Claude Code 세션 열린 세션 자동 제목 (${OD2:0:8})" || fail "그 프로세스를 닫고 y면 다시 해서 이어받는다"
 pass "충돌 창 y: 닫은 뒤 다시"
 keys Space; text "fa"; wait_for "에이전트 세션 이어받기" || fail "다시 연다 (친 id)"
@@ -2164,7 +2165,7 @@ wait_session "$UA" || fail "UA로"
 keys i; text "막힌 질문"; keys Enter
 wait_for "┌ porchr 밖에서 열려 있다" || fail "이어 가기가 밖에서 열려 막히면 충돌 창"
 has "pid $UD_SLEEP2" || fail "충돌 창에 코어 글 (pid)"
-keys f
+sleep 0.4; keys f
 wait_for "── fork: 세션 ${UA:0:8}에서 fork했다 (Enter) ──" || fail "f: fork한 세션으로"
 wait_for "❯ 막힌 질문" || fail "막힌 글을 fork한 세션에 보낸다"
 wait_for "$TE" || fail "fork한 세션의 턴"
