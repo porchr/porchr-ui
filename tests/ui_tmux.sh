@@ -3280,6 +3280,9 @@ pass "normal 조작: 모드 없이 바로 입력·Enter, Shift+Tab 권한 모드
 # 따로 쓰는 상태 폴더는 그것으로 뜬 코어가 읽는다: 앞 장면의 코어를 끈다
 "$BIN" stop > /dev/null
 export PORCHR_STATE_DIR="$TMP/state-up7-first"
+# 깔린 조작 플러그인 둘: 설치한 porchr-nvim(앞 장면 "사용자 init.lua"가 데이터 폴더에서 지웠다)과 화면 묶음의 porchr-code.keymap
+mkdir -p "$PORCHR_DATA_DIR/plugins/porchr-nvim"
+cp "$NVIM/porchr-plugin.toml" "$NVIM/init.lua" "$PORCHR_DATA_DIR/plugins/porchr-nvim/"
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 KFIRST="porchr-ui를 어떤 조작으로 쓸까"
