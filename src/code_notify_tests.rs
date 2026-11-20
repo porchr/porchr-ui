@@ -197,6 +197,11 @@ fn notice_windows_take_and_show_notices() {
     // 낮은 화면(대화 창 글 칸 위부터 화면 아래까지가 6줄보다 낮다)에는 띄우지 않는다 (엔진이 그리던 알림 창과 같다)
     assert!(!screen_at(&mut h, &mut st, 80, 5).contains("셋째는 오류"));
     assert!(screen_at(&mut h, &mut st, 80, 24).contains("셋째는 오류"), "다시 커지면 다시 보인다");
+    // 띄울 칸이 없을 때 온 알림은 맡지 않는다: porchr-ui가 맨 아래 줄 끝에 보인다 (아무 데도 안 보인 채 사라지지 않게)
+    screen_at(&mut h, &mut st, 80, 5);
+    st.notify("낮은 화면의 알림");
+    let scr = screen_at(&mut h, &mut st, 80, 5);
+    assert!(st.unclaimed_notices(9).iter().any(|n| n.msg == "낮은 화면의 알림") && scr.lines().last().unwrap().contains("낮은 화면의 알림"), "{scr}");
 }
 
 /// 맥락 보드가 붙어 있으면 알림 창은 그 왼쪽(대화 칸 오른쪽 위)에

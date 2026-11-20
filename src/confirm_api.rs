@@ -7,15 +7,18 @@
 //!   않는다) 엔진이 최소판 확인 창(같은 글·키, 색 없이)을 띄우고 그 창은 그리지 않는다: 옛 글이 지금 확인 창처럼 보이지 않게
 //! - 엔진이 지키는 것: ① 확인 창이 떠 있는 동안 키는 모두 확인 창으로 간다 (맡아 보이면 그 창의 키맵, 묶지 않은 키는 삼킨다. 아니면 최소판:
 //!   옛 엔진 확인 창과 같다) ② 예·둘째 갈래는 지난 그림에 다 보인 그 확인 창에만 (최소판도: 그리기 전·화면이 낮아 다 보이지 않으면 받지 않는다)
-//!   ③ 답은 사용자가 누른 키·마우스를 처리하는 동안에만 ④ 맡기는 그것을 부른 함수가 오류 없이 끝나야 된다. 아니오는 늘 된다
+//!   ③ 답은 사용자가 누른 키·마우스를 처리하는 동안에만 ④ 맡기는 그것을 부른 함수가 오류 없이 끝나야 된다 ⑤ 사용자 키로 열지 않은 확인 창
+//!   (이어받기·보내기 충돌, 타이머가 부른 지우기)은 답 창처럼 보이기 시작한 뒤 0.3초 안의 예와, 그 안에(또는 보이기 전에) 친 키 뒤 첫 예를
+//!   받지 않는다 (치던 글자가 그대로 답이 되지 않게). 아니오는 늘 된다
 //! - 표는 UI API라 Lua식 snake_case다. 보이는 글(제목·설명 줄·안내 줄)은 엔진 글이다
 
 use crate::overlay::ConfirmOutcome;
 use crate::state::UiState;
 use serde_json::{json, Value};
+use std::time::{Duration, Instant};
 
 /// 확인 창을 맡았나·보였나 (플러그인 호스트와 UI 상태가 같이 본다)
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Gate {
     /// 마지막으로 붙인 확인 창 번호
     last: u64,
@@ -25,13 +28,63 @@ pub struct Gate {
     pub visible: Option<u64>,
     /// 지난 그림에서 엔진 최소판이 다 보인 확인 창
     pub minimal: Option<u64>,
+    /// 지금 확인 창과 그것을 사용자가 누른 키·마우스로 열었나
+    opened: Option<(u64, bool)>,
+    /// 지금 확인 창이 (맡은 창이나 최소판에) 다 보이기 시작한 때
+    shown: Option<(u64, Instant)>,
+    /// 사용자 키로 열지 않은 확인 창이 보이기 전·보인 뒤 잠깐 안에 키가 왔다: 그 뒤 첫 예를 한 번 받지 않는다
+    early: Option<u64>,
+    /// 보이기 시작한 뒤 예를 받지 않는 시간 (답 창과 같다, 시험은 0)
+    pub settle: Duration,
+}
+
+impl Default for Gate {
+    fn default() -> Self {
+        Gate { last: 0, claimed: None, visible: None, minimal: None, opened: None, shown: None, early: None, settle: crate::ask::SETTLE }
+    }
 }
 
 impl Gate {
-    /// 새 확인 창 번호 (세션을 바꿔도 이어 센다)
-    pub fn next_id(&mut self) -> u64 {
+    /// 새 확인 창 번호 (세션을 바꿔도 이어 센다). `by_user`: 사용자가 누른 키·마우스로 열었나
+    pub fn open(&mut self, by_user: bool) -> u64 {
         self.last += 1;
+        self.opened = Some((self.last, by_user));
+        self.early = None;
         self.last
+    }
+
+    /// 그림마다: 다 보인 확인 창 (맡은 창이나 최소판). 새로 보이기 시작하면 그때부터 잰다
+    pub fn note_shown(&mut self, id: Option<u64>) {
+        match (id, self.shown) {
+            (Some(now), Some((was, _))) if now == was => {}
+            (Some(now), _) => self.shown = Some((now, Instant::now())),
+            (None, _) => self.shown = None,
+        }
+    }
+
+    fn settled(&self, id: u64) -> bool {
+        self.shown.is_some_and(|(s, at)| s == id && at.elapsed() >= self.settle)
+    }
+
+    /// 확인 창이 떠 있는 동안 키 하나가 왔다: 사용자 키로 열지 않은 확인 창이 아직 다 보이지 않았거나 보인 뒤 잠깐 안이면 `early`
+    pub fn key_seen(&mut self, id: u64) {
+        if self.opened == Some((id, false)) && !self.settled(id) {
+            self.early = Some(id);
+        }
+    }
+
+    /// 예·둘째 갈래를 받아도 되나 (보였나는 따로 본다). 사용자 키로 연 확인 창은 늘 된다
+    pub fn may_yes(&mut self, id: u64) -> Result<(), String> {
+        if self.opened != Some((id, false)) {
+            return Ok(());
+        }
+        if !self.settled(id) {
+            return Err(t!("ask.just_shown").into_owned());
+        }
+        if self.early.take() == Some(id) {
+            return Err(t!("ask.just_shown").into_owned());
+        }
+        Ok(())
     }
 }
 
@@ -120,8 +173,13 @@ pub fn install(
                 if !a.borrow().by_user() {
                     return Ok((false, Some(t!("ask.not_user").into_owned())));
                 }
-                if o != ConfirmOutcome::No && g.borrow().visible != Some(id) {
-                    return Ok((false, Some(t!("confirm.not_shown").into_owned())));
+                if o != ConfirmOutcome::No {
+                    if g.borrow().visible != Some(id) {
+                        return Ok((false, Some(t!("confirm.not_shown").into_owned())));
+                    }
+                    if let Err(m) = g.borrow_mut().may_yes(id) {
+                        return Ok((false, Some(m)));
+                    }
                 }
                 c.borrow_mut().push(crate::plugin::Cmd::ConfirmAnswer(id, o));
                 Ok((true, None))

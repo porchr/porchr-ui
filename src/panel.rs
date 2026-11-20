@@ -226,6 +226,10 @@ impl WinCfg {
 
     /// 틀 안 (테두리·여백을 뺀 자리). 모자라면 0칸
     pub fn inside(&self, r: ratatui::layout::Rect) -> ratatui::layout::Rect {
+        // 자리가 없으면 (배치에 없다·숨었다) 0칸. 높이만 0인 자리(낮은 화면의 대화 창)는 자리 줄을 남긴다
+        if r == ratatui::layout::Rect::default() {
+            return r;
+        }
         let b = self.border_cells();
         let x = r.x.saturating_add(b + self.padding[3]);
         let y = r.y.saturating_add(b + self.padding[0]);

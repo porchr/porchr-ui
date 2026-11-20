@@ -523,6 +523,21 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     draw_folder_pick(f, full, s);
     draw_adopt(f, full, s);
     draw_list(f, full, s);
+    // 맨 위 층의 Lua 창 (알림 창, 로드맵 UP-6a2): 고르기·목록 창 위, 확인·이름 바꾸기·처음 실행 창 밑. 보이는 답 창은 가리지 않는다: 겹치는
+    // 창은 그동안 그리지 않는다 (답은 맡은 창에 보이는 맨 앞 요청에만 간다. 답 창 위를 덮은 채 답하지 않게)
+    let answer_rect = if plugin_shows { ask_rect.map(|(r, _)| r) } else { minimal_rect };
+    for (w, r) in top_floats.iter().copied().filter(|(n, _)| !skip(*n)) {
+        if answer_rect.is_some_and(|a| a.intersects(r)) {
+            continue;
+        }
+        clear_rect(f, full, r);
+        draw_lua_win(f, r, s, w, true);
+        s.mouse_wins.push((w, r));
+    }
+    // 알림 창 플러그인이 맡지 않은 알림: 엔진 상태 줄이 있으면 그 끝에 (위에서 그렸다), 없으면 맨 아래 줄 끝에 (확인 창 밑)
+    if !engine_status {
+        draw_notice_line(f, full, s);
+    }
     // 확인 창 (로드맵 UP-6a2, confirm_api.rs): 지금 확인 창을 맡은 confirm Lua 창이 다 보이면 그 창, 아니면 엔진 최소판. 다 보인 것을 적어 둔다
     // (예·둘째 갈래는 지난 그림에 다 보인 확인 창에만)
     let (mut confirm_seen, mut confirm_min) = (None, None);
@@ -550,26 +565,19 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         let mut g = s.confirm_gate.borrow_mut();
         g.visible = confirm_seen;
         g.minimal = confirm_min;
+        // 다 보이기 시작한 때 (사용자 키로 열지 않은 확인 창은 그 뒤 잠깐 예를 받지 않는다)
+        g.note_shown(confirm_seen.or(confirm_min));
     }
     draw_rename(f, full, s);
     // 처음 실행 창은 켤 때 다른 것보다 먼저 뜬다 (키도 먼저 받는다)
     if s.setup.open {
         draw_setup(f, full, s);
     }
-    // 알림 창 플러그인이 맡지 않은 알림 (로드맵 UP-6a2): 엔진 상태 줄이 있으면 그 끝에 (위에서 그렸다), 없으면 맨 아래 줄 끝에
-    if !engine_status {
-        draw_notice_line(f, full, s);
-    }
-    // 맨 위 층의 Lua 창 (알림 창): 마우스도 맨 위
-    for (w, r) in top_floats.iter().copied().filter(|(n, _)| !skip(*n)) {
-        clear_rect(f, full, r);
-        draw_lua_win(f, r, s, w, true);
-        s.mouse_wins.push((w, r));
-    }
     s.wins.set_layout(full, &placed);
 }
 
-/// 이 zindex 이상인 떠 있는 Lua 창은 맨 위 층: 옮기는 동안의 내장 떠 있는 창(고르기·목록·확인 창 …) 위에 그린다 (로드맵 UP-6a2, 알림 창)
+/// 이 zindex 이상인 떠 있는 Lua 창은 맨 위 층 (로드맵 UP-6a2, 알림 창): 옮기는 동안의 내장 고르기·목록 창 위, 확인·이름 바꾸기·처음 실행 창
+/// 밑에 그린다. 보이는 답 창과 겹치면 그동안 그리지 않는다
 pub const TOP_Z: i32 = 200;
 
 /// 이름표 이름 → 꾸밈 (창의 이름표 바꾸기 `winhl`을 먼저 본다). 엔진·테마·플러그인 이름표(`porchr.hl.set`), 모르는 이름은 꾸밈 없이
@@ -1066,7 +1074,8 @@ fn lua_win_fits(s: &UiState, n: crate::wins::WinName, rect: Rect) -> bool {
     let lines = p.lines_of(w);
     let (list, _) = panel_inner(&w.cfg, w.prompt.as_ref(), rect, lines.is_empty());
     let (width, height) = (list.width as usize, list.height as usize);
-    let rows: usize = if w.cfg.wrap { lines.iter().map(|l| str_width(&l.text()).div_ceil(width.max(1)).max(1)).sum() } else { lines.len() };
+    // 감는 창은 그릴 때와 같은 감기로 센다 (넓은 글자가 끝 칸에서 넘어가는 것까지)
+    let rows: usize = if w.cfg.wrap { lines.iter().map(|l| wrap_spans(chunk_spans_idx(&l.chunks, &w.cfg.winhl, Style::new(), &mut None), width).len().max(1)).sum() } else { lines.len() };
     height > 0 && rows <= height && (w.cfg.wrap || lines.iter().all(|l| str_width(&l.text()) <= width))
 }
 
@@ -1761,18 +1770,18 @@ fn draw_status(f: &mut Frame, area: Rect, s: &UiState) {
     if others > 0 {
         spans.push(Span::raw(format!(" · {}", t!("view.status_others_waiting", n = others))));
     }
-    // 알림 창 플러그인이 맡지 않은 알림 (최소판: 알림 창이 없다, 로드맵 UP-6a2)
-    if let Some((level, text)) = fallback_notice(s) {
-        let style = if level >= crate::state::Level::Warn { min_bold() } else { Style::new() };
-        spans.push(Span::raw(" · "));
-        spans.push(Span::styled(text, style));
-    }
     if !s.connected {
         spans.push(Span::raw(format!(" · {}", t!("view.header_disconnected"))));
         // 다시 붙는 키 (바닥 안내 줄이 없는 최소판에서도 보이게)
         if let Some(k) = s.key_name(crate::keymap::Action::Reconnect) {
             spans.push(Span::raw(format!(" · {}", t!("view.status_reconnect", key = k))));
         }
+    }
+    // 알림 창 플러그인이 맡지 않은 알림 (최소판: 알림 창이 없다, 로드맵 UP-6a2). 끊김·다시 붙는 키 뒤에 (좁으면 알림이 먼저 잘린다)
+    if let Some((level, text)) = fallback_notice(s) {
+        let style = if level >= crate::state::Level::Warn { min_bold() } else { Style::new() };
+        spans.push(Span::raw(" · "));
+        spans.push(Span::styled(text, style));
     }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }

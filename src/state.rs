@@ -253,6 +253,8 @@ pub struct UiState {
     pub confirm: Option<Confirm>,
     /// 확인 창의 맡기·보였나 (confirm_api.rs, 로드맵 UP-6a2): 플러그인 호스트와 같은 것을 가리킨다
     pub confirm_gate: std::rc::Rc<std::cell::RefCell<crate::confirm_api::Gate>>,
+    /// 바뀌거나 닫힌(세션을 바꿨다) 확인 창의 콜백: 플러그인 호스트가 "하지 않았다"로 부른다 (로드맵 UP-6a2)
+    pub confirm_dropped: Vec<u64>,
     /// 알림의 맡기·보냈나 (notify_api.rs, 로드맵 UP-6a2): 플러그인 호스트와 같은 것을 가리킨다
     pub notify_gate: std::rc::Rc<std::cell::RefCell<crate::notify_api::Gate>>,
     /// 창 저장소: 창마다 마지막으로 푼 자리와 보이는 곳 (로드맵 UP-2a1, wins.rs). 세션을 바꿔도 남는다
@@ -426,6 +428,7 @@ impl UiState {
             body_follow: true,
             confirm: None,
             confirm_gate: Default::default(),
+            confirm_dropped: vec![],
             notify_gate: Default::default(),
             wins: Default::default(),
             panels: Default::default(),
@@ -851,6 +854,9 @@ impl UiState {
         st.ask_settle = self.ask_settle;
         st.ask_gate = self.ask_gate.clone();
         st.confirm_gate = self.confirm_gate.clone();
+        // 세션을 바꾸면 확인 창은 닫힌다: 그것을 연 동작의 콜백은 "하지 않았다"로
+        st.confirm_dropped = std::mem::take(&mut self.confirm_dropped);
+        st.confirm_dropped.extend(self.confirm.as_ref().and_then(|c| c.cb));
         st.notify_gate = self.notify_gate.clone();
         st.history = std::mem::take(&mut self.history);
         st.notice = self.notice.take();
@@ -968,15 +974,25 @@ impl UiState {
             });
         }
         if let Some(c) = &self.confirm {
+            // 사용자 키로 열지 않은 확인 창이 막 보였거나 아직 보이지 않을 때 친 키 (그 뒤 첫 예는 받지 않는다)
+            self.confirm_gate.borrow_mut().key_seen(c.id);
             // 화면 플러그인의 확인 창이 맡아 다 보이면 키는 그 창으로 (App이 플러그인 호스트에 넘긴다, 아래 창들은 받지 않는다)
             if self.confirm_by_plugin() {
                 return None;
             }
             // 엔진 최소판: 다 보이기 전(그리기 전·화면이 낮다)에는 예·둘째 갈래를 받지 않는다 (무엇을 지우는지 보지 않고 지우지 않게)
             let o = c.key(key);
-            if matches!(o, ConfirmOutcome::Yes | ConfirmOutcome::Alt) && self.confirm_gate.borrow().minimal != Some(c.id) {
-                self.warn(t!("confirm.not_shown"));
-                return Some(vec![]);
+            if matches!(o, ConfirmOutcome::Yes | ConfirmOutcome::Alt) {
+                let id = c.id;
+                if self.confirm_gate.borrow().minimal != Some(id) {
+                    self.warn(t!("confirm.not_shown"));
+                    return Some(vec![]);
+                }
+                let ok = self.confirm_gate.borrow_mut().may_yes(id);
+                if let Err(m) = ok {
+                    self.warn(m);
+                    return Some(vec![]);
+                }
             }
             return Some(self.confirm_answer(o));
         }
@@ -1556,7 +1572,12 @@ impl UiState {
 
     /// 확인 창을 띄운다: 번호를 붙인다 (맡기·답이 지금 확인 창 것인지 가린다, 로드맵 UP-6a2). 떠 있던 확인 창은 바뀐다
     pub(crate) fn open_confirm(&mut self, mut c: Confirm) {
-        c.id = self.confirm_gate.borrow_mut().next_id();
+        let by_user = self.ask_gate.borrow().by_user();
+        c.id = self.confirm_gate.borrow_mut().open(by_user);
+        // 떠 있던 확인 창을 바꾸면 그것을 연 동작의 콜백은 "하지 않았다"로 (플러그인 호스트가 부른다)
+        if let Some(cb) = self.confirm.as_ref().and_then(|o| o.cb) {
+            self.confirm_dropped.push(cb);
+        }
         self.confirm = Some(c);
     }
 

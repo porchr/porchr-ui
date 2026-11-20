@@ -42,6 +42,8 @@ const PLUGIN: &str = r#"
 fn host(mode: &str) -> (crate::plugin::tests::Loaded, UiState) {
     let mut l = crate::plugin::tests::plugin_src(&format!("mode = \"{mode}\"\n{PLUGIN}")).expect("읽기");
     let mut st = state_with("multiturn", false);
+    // 시험이 여는 확인 창은 사용자 키로 연 것이 아니다: 보인 뒤 잠깐 막기는 따로 본다 (아래 시험)
+    st.ask_settle = std::time::Duration::ZERO;
     l.host.start(&mut st);
     (l, st)
 }
@@ -75,6 +77,13 @@ fn last(h: &PluginHost) -> (Option<bool>, Option<String>) {
     let ok: Option<bool> = h.lua.load("return last.ok").eval().unwrap();
     let why: Option<String> = h.lua.load("return last.why").eval().unwrap();
     (ok, why)
+}
+
+/// 사용자가 누른 키로 연 확인 창 (트리 d처럼: 보인 뒤 잠깐 막기가 없다)
+fn delete_by_key(st: &mut UiState, id: &str) {
+    st.ask_gate.borrow_mut().user_input(true);
+    st.confirm_delete(vec![id.into()]);
+    st.ask_gate.borrow_mut().user_input(false);
 }
 
 fn delete(id: &str) -> Effect {
@@ -132,7 +141,7 @@ fn without_a_shown_claim_the_engine_minimal_confirm_shows() {
 fn the_minimal_confirm_takes_yes_only_when_fully_shown() {
     let (mut l, mut st) = host("none");
     let h = &mut l.host;
-    st.confirm_delete(vec!["s-1".into()]);
+    delete_by_key(&mut st, "s-1");
     assert!(key(h, &mut st, ch('y')).is_empty() && st.confirm.is_some(), "그리기 전의 y는 답이 아니다");
     assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("다 보이지 않아")), "{:?}", st.notice);
     // 낮은 화면: 글 줄이 다 들어가지 않는다
@@ -141,7 +150,7 @@ fn the_minimal_confirm_takes_yes_only_when_fully_shown() {
     frame(h, &mut st);
     assert_eq!(key(h, &mut st, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)), vec![delete("s-1")], "다 보이면 Enter");
     // 아니오는 그리기 전에도
-    st.confirm_delete(vec!["s-2".into()]);
+    delete_by_key(&mut st, "s-2");
     assert!(key(h, &mut st, ch('n')).is_empty() && st.confirm.is_none(), "n은 늘 된다");
 }
 
@@ -158,7 +167,7 @@ fn plugin_answers_need_user_input_and_the_shown_confirm() {
     assert_eq!(last(h).0, Some(false));
     assert!(last(h).1.is_some_and(|w| w.contains("누른 키")), "{:?}", last(h));
     // 다른 확인 창으로 바뀌었는데 아직 그리지 않았다: 키는 최소판으로 (그리기 전이라 예는 받지 않는다)
-    st.confirm_delete(vec!["s-2".into()]);
+    delete_by_key(&mut st, "s-2");
     assert!(!st.confirm_by_plugin(), "지난 그림에 보인 것은 앞 확인 창");
     assert!(key(h, &mut st, ch('y')).is_empty() && st.confirm.as_ref().is_some_and(|c| c.yes == vec![delete("s-2")]));
     frame(h, &mut st);
@@ -210,4 +219,93 @@ fn switching_sessions_closes_the_confirm() {
     assert!(!frame(h, &mut next).contains("시험 확인 창"), "플러그인이 숨긴다");
     next.confirm_delete(vec!["s-2".into()]);
     assert!(frame(h, &mut next).contains("시험 확인 창 2"), "번호는 이어 센다");
+}
+
+/// 사용자 키로 열지 않은 확인 창 (이어받기·보내기 충돌, 타이머가 부른 지우기): 보인 뒤 0.3초 안의 예와, 그 안에(또는 보이기 전에) 친 키 뒤 첫 예를
+/// 받지 않는다 (치던 글자가 답이 되지 않게). 사용자 키로 연 확인 창(트리 d)은 바로 된다. 최소판도 플러그인 창도
+#[test]
+fn confirms_not_opened_by_a_key_settle_like_the_answer_pane() {
+    for mode in ["claim", "none"] {
+        let (mut l, mut st) = host(mode);
+        let h = &mut l.host;
+        st.ask_settle = std::time::Duration::from_millis(150);
+        // 키 밖에서 연다 (보내기 충돌: 코어의 답으로 뜬다)
+        st.prompt_conflict("보낼 글".into(), "porchr 밖에서 열려 있다".into());
+        frame(h, &mut st);
+        assert!(key(h, &mut st, ch('y')).is_empty() && st.confirm.is_some(), "{mode}: 막 보인 확인 창의 y는 답이 아니다");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        frame(h, &mut st);
+        assert!(key(h, &mut st, ch('y')).is_empty() && st.confirm.is_some(), "{mode}: 잠깐 안에 친 키 뒤 첫 y도 아니다");
+        assert_eq!(key(h, &mut st, ch('y')), vec![Effect::Prompt("보낼 글".into())], "{mode}: 그다음 y");
+        // 사용자 키로 연 확인 창은 바로 (옛 엔진 확인 창과 같다: 트리에서 d y)
+        st.ask_gate.borrow_mut().user_input(true);
+        st.confirm_delete(vec!["s-1".into()]);
+        st.ask_gate.borrow_mut().user_input(false);
+        frame(h, &mut st);
+        assert_eq!(key(h, &mut st, ch('y')), vec![delete("s-1")], "{mode}: 키로 연 확인 창");
+    }
+}
+
+/// 떠 있던 확인 창을 다른 확인 창이 바꾸면, 앞 확인 창을 연 동작의 콜백은 "하지 않았다"로. 확인 창을 띄우지 못한 동작의 콜백은 떠 있던 다른 확인
+/// 창에 붙지 않는다
+#[test]
+fn replaced_or_unopened_confirms_resolve_their_callbacks() {
+    let (mut l, mut st) = host("claim");
+    let h = &mut l.host;
+    h.lua.load(r#"porchr.action("session.delete", { ids = { "s-1" } }, function(ok, v) seen = tostring(ok) .. ":" .. tostring(v) end)"#).exec().unwrap();
+    let e = h.drain(&mut st);
+    assert!(e.is_empty() && st.confirm.as_ref().is_some_and(|c| c.cb.is_some()));
+    // 보내기 충돌이 덮는다: 지우기 콜백은 하지 않았다로
+    st.prompt_conflict("글".into(), "열려 있다".into());
+    let e = h.drain(&mut st);
+    assert!(matches!(e.as_slice(), [Effect::PluginCallback { ok: false, .. }]), "{e:?}");
+    // 없는 보드 항목 지우기: 확인 창을 띄우지 못했다. 떠 있는 보내기 충돌 창에 콜백을 붙이지 않는다
+    h.lua.load(r#"porchr.action("board.item.remove", { id = "없는-항목" }, function(ok) gone = ok end)"#).exec().unwrap();
+    let e = h.drain(&mut st);
+    assert!(matches!(e.as_slice(), [Effect::PluginCallback { ok: false, .. }]), "{e:?}");
+    assert!(st.confirm.as_ref().is_some_and(|c| c.kind == "prompt_open" && c.cb.is_none()), "충돌 창은 그대로, 콜백 없음");
+}
+
+/// 맨 위 층(zindex 200 이상)의 창은 보이는 답 창을 가리지 않고 (겹치면 그동안 그리지 않는다), 확인 창은 그 위에 그린다
+#[test]
+fn the_top_layer_does_not_cover_the_answer_pane_or_the_confirm() {
+    let mut l = crate::plugin::tests::plugin_src(
+        r#"
+        local b = porchr.buf.create()
+        porchr.buf.set_lines(b, { "COVER 맨 위 층" })
+        porchr.win.open(b, { name = "cover", float = { relative = "screen", row = 0, col = 0, width = "100%", height = "100%", zindex = 300 }, focusable = false })
+        "#,
+    )
+    .unwrap();
+    let h = &mut l.host;
+    let mut st = state_with("permission", true);
+    st.ask_settle = std::time::Duration::ZERO;
+    h.start(&mut st);
+    let scr = frame(h, &mut st);
+    assert!(scr.contains("❯ 1. 허용") && !scr.contains("COVER"), "답 창과 겹치는 맨 위 층 창은 그리지 않는다\n{scr}");
+    // 요청이 없으면 그린다, 확인 창은 그 위
+    let mut st = state_with("multiturn", false);
+    st.ask_settle = std::time::Duration::ZERO;
+    h.start(&mut st);
+    assert!(frame(h, &mut st).contains("COVER"));
+    delete_by_key(&mut st, "s-1");
+    let scr = frame(h, &mut st);
+    assert!(scr.contains("┌ 세션 1개 지우기") && scr.contains("y·Enter 지우기 · n·Esc 그만두기"), "확인 창은 맨 위 층 위에\n{scr}");
+    assert_eq!(key(h, &mut st, ch('y')), vec![delete("s-1")]);
+}
+
+/// on_ui 밖(타이머·키 함수·작업·콜백)에서 맡은 뒤 오류로 끝나도 그 맡기는 버린다: 엔진 최소판이 뜬다
+#[test]
+fn claims_from_a_failing_timer_are_dropped() {
+    let (mut l, mut st) = host("stale");
+    let h = &mut l.host;
+    h.lua.load(r#"porchr.on_ui("confirm", function() local c = porchr.confirm.get(); if c then porchr.timer.start(1, function() porchr.confirm.claim(c.id); error("맡고 일부러") end) end end)"#).exec().unwrap();
+    st.confirm_delete(vec!["s-1".into()]);
+    frame(h, &mut st);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    h.fire_timers(&mut st);
+    assert!(st.history.iter().any(|n| n.msg.contains("맡고 일부러")));
+    let scr = frame(h, &mut st);
+    assert!(scr.contains("┌ 세션 1개 지우기") && !scr.contains("STALE"), "맡기를 버려 최소판\n{scr}");
+    assert!(!st.confirm_by_plugin());
 }

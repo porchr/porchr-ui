@@ -197,20 +197,22 @@
 //! 로드맵 UP-6a2에서 더한 것 (확인 창·알림 창을 화면 묶음으로 옮기며, 엔진 일반):
 //! - `porchr.win.get_view(w)`에 `rect`(틀까지)·`inner`(틀 안) = `{ row, col, width, height }` (화면 칸, 0부터: 그리기 전에 푼 자리, 자리가 없으면 0칸).
 //!   엔진 창 `"transcript"`·`"input"`도 (`width`·`height`는 틀 안 크기, `top`은 없다). `porchr.state().screen` = `{ width, height }`
-//! - 떠 있는 창의 `zindex`가 200 이상이면 맨 위 층: 옮기는 동안의 내장 떠 있는 창(고르기·목록·확인 창 …) 위에 그린다 (알림 창)
+//! - 떠 있는 창의 `zindex`가 200 이상이면 맨 위 층: 옮기는 동안의 내장 고르기·목록 창 위, 확인·이름 바꾸기·처음 실행 창 밑에 그린다 (알림 창).
+//!   보이는 답 창과 겹치는 맨 위 층 창은 그동안 그리지 않는다 (답 창을 가린 채 답하지 않게)
 //! - **확인 창** (confirm_api.rs): 엔진 동작이 연 확인 창(세션 지우기·보드 항목·칸 지우기·흐름 넘기기·이어받기와 보내기 충돌)을
 //!   `porchr.confirm.get()` → `{ id, kind = "delete"|"board_item"|"board_section"|"flow_handoff"|"adopt_open"|"prompt_open", title, lines,
 //!   hint, alt = nil | { key = "m"|"f", keys = {…} } }`(엔진 글, 없으면 nil)로 읽는다. `on_ui("confirm")`: 확인 창이 열리고 닫히고 바뀌면.
 //!   창은 이름이 `confirm`인 Lua 창 하나: `porchr.confirm.claim(id)`로 맡고, 답은 `porchr.confirm.answer(id, "yes"|"alt"|"no")` → `true` |
 //!   `false, 까닭` (할 일은 엔진이 갖고 있다: 플러그인은 그리기와 키만). **지금 확인 창을 맡아 글이 다 보이는 confirm 창이 없으면** 엔진의
 //!   최소판 확인 창이 뜨고 그 창은 그리지 않는다. 확인 창이 떠 있는 동안 키는 모두 확인 창으로 간다 (맡아 보이면 포커스와 상관없이 그 창의
-//!   키맵, 묶지 않은 키는 삼킨다). 예·둘째 갈래는 지난 그림에 다 보인 그 확인 창에만(최소판도), 사용자가 누른 키·마우스로만. 아니오는 늘 된다.
-//!   맡기는 그 on_ui 함수가 오류 없이 끝나야 된다. 확인 창이 떠 있는 동안 마우스는 받지 않는다 (옛 엔진 확인 창과 같다)
+//!   키맵, 묶지 않은 키는 삼킨다). 예·둘째 갈래는 지난 그림에 다 보인 그 확인 창에만(최소판도), 사용자가 누른 키·마우스로만. 사용자 키로 열지 않은 확인 창
+//!   (이어받기·보내기 충돌, 타이머가 부른 지우기)은 답 창처럼 보인 뒤 0.3초 안의 예와 그 안에(또는 보이기 전에) 친 키 뒤 첫 예를 받지 않는다. 아니오는 늘 된다.
+//!   맡기는 그것을 부른 함수(on_ui·타이머·키·작업·콜백)가 오류 없이 끝나야 된다. 확인 창이 떠 있는 동안 마우스는 받지 않는다 (옛 엔진 확인 창과 같다)
 //! - **알림** (notify_api.rs): `porchr.notify(msg, level)`은 전과 같고, `porchr.notify`는 표이기도 하다. `porchr.notify.history()` → 지난 알림 전부
 //!   (오래된 것부터, 200개까지) `{ {id, level = "debug"|"info"|"warn"|"error", msg, ttl_ms(알림 창에 떠 있는 시간, 기록은 0), age_ms}, … }`.
 //!   `on_ui("notify", { new })`: 보낸 것 뒤에 생긴 알림 (읽기 전의 것도 처음에 한 번, 받는 함수가 낸 알림은 같은 고리 안에서 다시).
 //!   `porchr.notify.claim(id)`: 그 알림은 이 플러그인이 보인다. **떠 있을 알림(기록 말고, 떠 있는 시간 안)을 맡은 플러그인이 없으면** 엔진이
-//!   창 없이 보인다. 맡기는 그 on_ui 함수가 오류 없이 끝나야 된다. 알림을 받는 함수가 오류면 한 번 알리고 그 함수를 뺀다 (그 오류 알림도
+//!   창 없이 보인다. 맡기는 그것을 부른 함수(on_ui·타이머·키·작업·콜백)가 오류 없이 끝나야 된다. 알림을 받는 함수가 오류면 한 번 알리고 그 함수를 뺀다 (그 오류 알림도
 //!   다시 보내지 않는다: 오류가 오류를 낳지 않고, 새 알림마다 오류 알림이 그 알림을 가리지 않게. 그 뒤 알림은 엔진이 보인다)
 //!
 //! API 2부터 있던 것 (그대로):
@@ -1275,12 +1277,23 @@ impl PluginHost {
         self.push_state(st);
         for (id, k) in due {
             let Ok(f) = self.lua.registry_value::<Function>(&k) else { continue };
+            let mark = self.cmds.borrow().len();
             if let Err(e) = f.call::<()>(()) {
                 self.jobs.borrow_mut().stop_timer(id);
                 st.error(t!("plugin.error_timer", error = e));
+                self.drop_claims_since(mark);
             }
         }
         self.drain(st)
+    }
+
+    /// 오류로 끝난 Lua 함수가 쌓은 맡기(답 창·확인 창·알림)는 버린다: 그 창은 지금 요청·확인 창·알림을 그리지 못했을 수 있다 (엔진 최소판이
+    /// 뜬다, 로드맵 UP-6a2). `mark`는 그 함수를 부르기 전의 쌓인 일 수
+    fn drop_claims_since(&self, mark: usize) {
+        let mut c = self.cmds.borrow_mut();
+        let from = mark.min(c.len());
+        let tail: Vec<Cmd> = c.drain(from..).filter(|x| !matches!(x, Cmd::Claim(_) | Cmd::ConfirmClaim(_) | Cmd::NotifyClaim(_))).collect();
+        c.extend(tail);
     }
 
     /// 작업이 끝났다: 그 콜백을 부른다 (`fn(res)`)
@@ -1289,8 +1302,10 @@ impl PluginHost {
         let Ok(f) = self.lua.registry_value::<Function>(&k) else { return vec![] };
         self.push_state(st);
         let res = crate::jobs::result_table(&self.lua, &done);
+        let mark = self.cmds.borrow().len();
         if let Err(e) = res.and_then(|r| f.call::<()>(r)) {
             st.error(t!("plugin.error_job", error = e));
+            self.drop_claims_since(mark);
         }
         self.drain(st)
     }
@@ -2053,11 +2068,15 @@ impl PluginHost {
                 self.call_count = count;
                 self.push_state(st);
                 self.call_count = None;
+                let mark = self.cmds.borrow().len();
                 match f.call::<LuaValue>(()) {
                     // 창 키맵의 함수가 false: 이 키를 받지 않았다 (panel_key가 다음 차례로 넘긴다)
                     Ok(LuaValue::Boolean(false)) => self.declined = true,
                     Ok(_) => {}
-                    Err(e) => st.error(t!("plugin.error", error = e)),
+                    Err(e) => {
+                        st.error(t!("plugin.error", error = e));
+                        self.drop_claims_since(mark);
+                    }
                 }
                 self.drain(st)
             }
@@ -2218,24 +2237,30 @@ impl PluginHost {
         let answering = !self.in_key && st.focus == WinName::PERMISSION && st.usable(WinName::PERMISSION) == WinName::PERMISSION;
         for c in cmds {
             match c {
-                Cmd::Call { name, args, mut cb } => match self.call_engine(&name, args.clone(), st, &mut cb) {
-                    Ok(e) => {
-                        effects.extend(e);
-                        // 지우기 확인 창을 띄웠으면 콜백은 답한 뒤 (ok = 지우기로 했다, 세션 지우기의 값 = "all" | "main_only").
-                        // 코어에 가는 보드 동작은 콜백을 일에 실어 코어의 답과 함께 부른다 (`call_engine`이 가져갔다)
-                        // 확인 창을 띄우지 않았으면(항목이 없다, 기본 칸·설정 칸) 한 일이 없다: ok = false
-                        let confirms = matches!(name.as_str(), "session.delete" | "board.item.remove" | "board.section.remove") && args.is_some();
-                        match st.confirm.as_mut().filter(|_| confirms) {
-                            Some(c) if cb.is_some() => c.cb = cb,
-                            None if confirms => effects.extend(cb.map(|id| Effect::PluginCallback { id, ok: false, value: None })),
-                            _ => effects.extend(cb.map(|id| Effect::PluginCallback { id, ok: true, value: None })),
+                Cmd::Call { name, args, mut cb } => {
+                    // 이 동작이 확인 창을 띄웠나 (떠 있던 다른 확인 창에 콜백을 붙이지 않게: 번호를 맞댄다)
+                    let before = st.confirm.as_ref().map(|c| c.id);
+                    match self.call_engine(&name, args.clone(), st, &mut cb) {
+                        Ok(e) => {
+                            effects.extend(e);
+                            // 지우기 확인 창을 띄웠으면 콜백은 답한 뒤 (ok = 지우기로 했다, 세션 지우기의 값 = "all" | "main_only").
+                            // 코어에 가는 보드 동작은 콜백을 일에 실어 코어의 답과 함께 부른다 (`call_engine`이 가져갔다)
+                            // 확인 창을 띄우지 않았으면(항목이 없다, 기본 칸·설정 칸) 한 일이 없다: ok = false
+                            let confirms = matches!(name.as_str(), "session.delete" | "board.item.remove" | "board.section.remove") && args.is_some();
+                            let opened = st.confirm.as_mut().filter(|c| confirms && Some(c.id) != before);
+                            match opened {
+                                Some(c) if cb.is_some() => c.cb = cb,
+                                Some(_) => {}
+                                None if confirms => effects.extend(cb.map(|id| Effect::PluginCallback { id, ok: false, value: None })),
+                                None => effects.extend(cb.map(|id| Effect::PluginCallback { id, ok: true, value: None })),
+                            }
                         }
+                        Err(m) => match cb {
+                            Some(id) => effects.push(Effect::PluginCallback { id, ok: false, value: Some(json!(m)) }),
+                            None => st.error(m),
+                        },
                     }
-                    Err(m) => match cb {
-                        Some(id) => effects.push(Effect::PluginCallback { id, ok: false, value: Some(json!(m)) }),
-                        None => st.error(m),
-                    },
-                },
+                }
                 Cmd::Fetch { name, args, cb } => effects.push(Effect::Fetch { name, args, id: cb }),
                 Cmd::Mode(m) => self.set_mode(&m, st),
                 Cmd::Notify(level, m) => st.notify_at(level, m),
@@ -2291,6 +2316,8 @@ impl PluginHost {
         if answering && st.focus != WinName::PERMISSION && st.usable(WinName::PERMISSION) == WinName::PERMISSION {
             st.set_focus(WinName::PERMISSION);
         }
+        // 바뀌거나 닫힌 확인 창을 연 동작의 콜백: 하지 않았다 (로드맵 UP-6a2)
+        effects.extend(std::mem::take(&mut st.confirm_dropped).into_iter().map(|id| Effect::PluginCallback { id, ok: false, value: None }));
         effects
     }
 
@@ -2451,6 +2478,7 @@ impl PluginHost {
                 }
             }
             self.ask_gate.borrow_mut().settle = st.ask_settle;
+            self.confirm_gate.borrow_mut().settle = st.ask_settle;
             // porchr.notify.history(): 지난 알림 (로드맵 UP-6a2, notify_api.rs). 지난 알림이 바뀌었을 때만 다시 만든다 (나이는 부를 때)
             let fp = crate::notify_api::fingerprint(st);
             if *self.pushed_notify.borrow() != Some(fp) {
@@ -2799,10 +2827,7 @@ impl PluginHost {
                         st.error(t!("plugin.error_on_ui", kind = kind, error = e));
                     }
                     // 오류로 끝난 함수가 한 맡기는 버린다 (그 창은 새 요청을 그리지 못했을 수 있다: 엔진 최소판이 뜬다)
-                    let mut c = self.cmds.borrow_mut();
-                    let from = mark.min(c.len());
-                    let tail: Vec<Cmd> = c.drain(from..).filter(|x| !matches!(x, Cmd::Claim(_) | Cmd::ConfirmClaim(_) | Cmd::NotifyClaim(_))).collect();
-                    c.extend(tail);
+                    self.drop_claims_since(mark);
                 }
             }
             if !broken.is_empty() {
@@ -2894,8 +2919,10 @@ impl PluginHost {
                 effects.extend(self.run_named(name, st, None));
             } else if let (Some(f), Ok(ev)) = (func, ev) {
                 self.push_state(st);
+                let mark = self.cmds.borrow().len();
                 if let Err(e) = f.call::<()>(ev) {
                     st.error(t!("plugin.error", error = e));
+                    self.drop_claims_since(mark);
                 }
                 effects.extend(self.drain(st));
             }
@@ -2951,7 +2978,11 @@ impl PluginHost {
             t.set("args", args)?;
             Ok(t)
         });
+        let mark = self.cmds.borrow().len();
         let res = ctx.and_then(|c| f.call::<LuaValue>(c)).map_err(|e| e.to_string()).map(|v| self.lua.from_value::<serde_json::Value>(v).unwrap_or(serde_json::Value::Null));
+        if res.is_err() {
+            self.drop_claims_since(mark);
+        }
         (res, self.drain(st))
     }
 
@@ -3007,8 +3038,10 @@ impl PluginHost {
         let Ok(f) = self.lua.registry_value::<Function>(&k) else { return vec![] };
         self.push_state(st);
         let v = value.as_ref().and_then(|v| self.to_lua(v).ok()).unwrap_or(LuaValue::Nil);
+        let mark = self.cmds.borrow().len();
         if let Err(e) = f.call::<()>((ok, v)) {
             st.error(t!("plugin.error", error = e));
+            self.drop_claims_since(mark);
         }
         self.drain(st)
     }

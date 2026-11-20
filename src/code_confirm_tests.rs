@@ -31,6 +31,8 @@ fn setup(nvim: bool) -> (PluginHost, UiState) {
         subs.push(i);
     }
     st.sessions.set_all(subs);
+    // 시험이 여는 확인 창은 사용자 키로 연 것이 아니다 (보인 뒤 잠깐 막기는 confirm_claim_tests.rs)
+    st.ask_settle = std::time::Duration::ZERO;
     h.start(&mut st);
     frame(&mut h, &mut st, 100, 30);
     (h, st)
