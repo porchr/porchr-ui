@@ -278,6 +278,7 @@ fn prompt_from(lua: &Lua, t: &Table) -> mlua::Result<Prompt> {
         multiline: t.get::<Option<bool>>("multiline")?.unwrap_or(false),
         wrap: t.get::<Option<bool>>("wrap")?.unwrap_or(false),
         body_hl: t.get::<Option<String>>("body_hl")?,
+        ellipsis: t.get::<Option<bool>>("ellipsis")?.unwrap_or(false),
         on_change: func("on_change")?,
         on_submit: func("on_submit")?,
     })
@@ -779,6 +780,9 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
     s.set("truncate", lua.create_function(|_, (t, w, tail): (String, usize, Option<String>)| Ok(crate::panel::truncate(&t, w, tail.as_deref().unwrap_or("…"))))?)?;
     s.set("pad", lua.create_function(|_, (t, w): (String, usize)| Ok(crate::panel::pad(&t, w)))?)?;
     s.set("wrap", lua.create_function(|_, (t, w): (String, usize)| Ok(crate::wrap::wrap(&t, w)))?)?;
+    // 유니코드 소문자·앞뒤 빈칸 떼기 (Lua string.lower·%s는 ASCII만: 고르기 창의 대소문자 무시 거르기, 로드맵 UP-6c)
+    s.set("lower", lua.create_function(|_, t: String| Ok(t.to_lowercase()))?)?;
+    s.set("trim", lua.create_function(|_, t: String| Ok(t.trim().to_string()))?)?;
     // 글자 모음(화면의 한 글자: NFD 한글·ZWJ 그림 글자도 하나)으로 나눈 목록 (로드맵 UP-6b: 찾기 줄이 보이는 첫 글자를 모음 단위로 넘긴다)
     s.set(
         "graphemes",

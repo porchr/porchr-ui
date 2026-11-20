@@ -71,7 +71,7 @@
 //! - **내장 키맵도 등록한 동작을 먼저 찾는다**: 키를 묶은 플러그인이 없는 호스트(`--no-keymap`)의 키와 플러그인이 묶지 않은 키도
 //!   플러그인이 같은 이름으로 등록한 동작(부품 동작)을 엔진 동작보다 먼저 부른다 (Ctrl+T가 화면 플러그인의 `tree.toggle`)
 //! - **인자를 받는 엔진 동작 더함**: `session.new_sub{parent, cwd?}`(sub를 주면 그 main, 폴더는 main의 폴더), `session.delete{ids}`(엔진의
-//!   지우기 확인 창), `session.fork{id}`, `session.rename{id}`(이름 바꾸기 창), `session.order.move{id, with}`, `folder.order.move{cwd, with}`.
+//!   지우기 확인 창), `session.fork{id}`, `session.order.move{id, with}`, `folder.order.move{cwd, with}`.
 //!   꼭 있어야 하는 인자가 없거나 모양이 틀리면 바로 Lua 오류
 //! - `porchr.keymap.lookup(동작 이름)` → 그 동작에 묶인 키의 보이는 이름 ("Enter", "Space aa") | nil (플러그인 키맵에서 처음 묶은 것, 없으면 내장 키맵)
 //! - `porchr.icons.get(name, 기본값?)` → 지금 세트의 글리프. 아이콘 세트는 부품 플러그인의 이름도 받는다 (이름표와 같은 꼴): 세트에 없으면
@@ -197,7 +197,7 @@
 //! 로드맵 UP-6a2에서 더한 것 (확인 창·알림 창을 화면 묶음으로 옮기며, 엔진 일반):
 //! - `porchr.win.get_view(w)`에 `rect`(틀까지)·`inner`(틀 안) = `{ row, col, width, height }` (화면 칸, 0부터: 그리기 전에 푼 자리, 자리가 없으면 0칸).
 //!   엔진 창 `"transcript"`·`"input"`도 (`width`·`height`는 틀 안 크기, `top`은 없다). `porchr.state().screen` = `{ width, height }`
-//! - 떠 있는 창의 `zindex`가 200 이상이면 맨 위 층: 옮기는 동안의 내장 고르기 창 위, 확인·이름 바꾸기·처음 실행 창 밑에 그린다 (알림 창).
+//! - 떠 있는 창의 `zindex`가 200 이상이면 맨 위 층: 옮기는 동안의 내장 고르기 창 위, 확인·처음 실행 창 밑에 그린다 (알림 창).
 //!   보이는 답 창과 겹치는 맨 위 층 창은 그동안 그리지 않는다 (답 창을 가린 채 답하지 않게: 그동안 엔진이 떠 있는 새 알림 하나를 맨 아래 줄에).
 //!   답 창(`permission`)을 맨 위 층 zindex로 열어도 답 창이다
 //! - **확인 창** (confirm_api.rs): 엔진 동작이 연 확인 창(세션 지우기·보드 항목·칸 지우기·흐름 넘기기·이어받기와 보내기 충돌)을
@@ -245,6 +245,18 @@
 //!   `agent`·`overage_status`·`overage_disabled_reason`·`using_overage`, `porchr.fetch("board", { session })` → `{ session_id, items, sections }`
 //! - **동작:** `board.copy{from, ids}`(그 항목을 바로 가져온다), `usage.refresh`(코어에 다시 묻는다), `flow.edit_report{flow_id, index}`(그 단계의
 //!   보고 파일을 `$EDITOR`로, 없으면 알린다)
+//!
+//! 로드맵 UP-6c에서 더한 것 (세션 고르기·세션 찾기·이름 바꾸기 창을 화면 묶음으로 옮기며, search_api.rs):
+//! - `porchr.fetch("search", { query, cwd? })` → `{ hits = { {session_id, seq, kind, ts, cwd, title, parent_tool_call_id, board_item_id, snippet,
+//!   matches = { {start, end} }}, … }, more, indexing }` (코어 색인, 묻지 못하면 ok = false와 창에 보일 까닭 글)
+//! - **동작:** `search.go{hit}`(그 결과로 간다: 다른 세션이면 바꾼 뒤), `session.title.set{id, title?}`(세션 이름, title이 없으면 자동 이름으로).
+//!   엔진 동작 `search.sessions_word`는 커서 낱말을 세션 찾기 말로 만들어 화면 플러그인의 `search.sessions{text}`를 부른다
+//! - **화면 플러그인 동작 이름**에 세션 고르기 `session.pick`·이름 바꾸기 `session.rename`·세션 찾기 `search.sessions`가 들었다 (등록한 플러그인이
+//!   없으면 인자를 주어도 "등록한 플러그인이 없다", 내장 키맵 Ctrl+O·Ctrl+F도 그 이름). 글 받는 줄 설정 `ellipsis`(넘쳐 앞을 자르면 `…`)
+//! - Lua `porchr.action`으로 등록한 플러그인이 없는 화면 플러그인 동작을 부르면 Lua 오류가 아니라 키·버튼과 같은 정보 알림, 콜백은 ok = false
+//!   (다른 플러그인의 동작을 부른 플러그인이 오류로 멈추지 않게: 트리 `r` → `session.rename{id}`). 부를 때 없었고 쌓인 뒤 등록됐으면 그것을 부른다
+//! - `porchr.str.lower(s)`·`porchr.str.trim(s)`: 유니코드 소문자·앞뒤 빈칸 떼기 (Lua `string.lower`·`%s`는 ASCII만: 대소문자 무시 거르기)
+//! - 사용자 키·마우스가 부른 엔진 동작이 쌓은 부품 동작(`search.sessions_word` → `search.sessions{text}`)은 그 키 안에서 부른다 (연 창이 포커스를 받는다)
 //! - **떠 있는 modal 창:** 포커스가 떠 있는 modal Lua 창(목록 창·글 받는 창)에 있으면 그 창을 연 창(그 앞에 있던 아직 있는 창: 입력창·대화 창·
 //!   트리·보드 …)을 엔진이 포커스 모양으로 그린다 (테두리·고른 블록 표, 터미널 커서·키는 진짜 포커스). `on_ui("focus")`의 `to_modal`(그런 창으로
 //!   갔다)·`from_modal`(그런 창에서 왔다, 그 창이 닫혔어도): 그 창을 연 창의 플러그인이 "나갔다"로 보지 않게 (떠 있는 트리·보드를 닫지 않는다)
@@ -602,7 +614,6 @@ const ARG_ACTIONS: &[(&str, &[&str])] = &[
     ("session.new_sub", &["parent"]),
     ("session.delete", &["ids"]),
     ("session.fork", &["id"]),
-    ("session.rename", &["id"]),
     ("session.order.move", &["id", "with"]),
     ("folder.order.move", &["cwd", "with"]),
     // 맥락 보드 (로드맵 UP-4): 보드 데이터 동작. 지우기 둘은 엔진의 확인 창을 띄운다, 가져오기는 그 세션 보드의 고른 항목을
@@ -616,6 +627,9 @@ const ARG_ACTIONS: &[(&str, &[&str])] = &[
     ("board.copy", &["from", "ids"]),
     // 흐름 보기 (로드맵 UP-6b2): 그 단계의 보고 파일을 $EDITOR로 (index는 단계 번호, 1부터)
     ("flow.edit_report", &["flow_id", "index"]),
+    // 세션 찾기·이름 바꾸기 창 (로드맵 UP-6c, search_api.rs): 찾은 결과로 가기, 세션 이름 (title이 없으면 자동 이름으로)
+    ("search.go", &["hit"]),
+    ("session.title.set", &["id"]),
 ];
 
 /// 보드 데이터 동작 (로드맵 UP-4, `board.item.*`·`board.section.*`·`board.copy`). 꼭 있어야 하는 칸은 `missing_arg`가 봤다.
@@ -679,6 +693,8 @@ fn missing_arg(name: &str, args: &serde_json::Value) -> Option<String> {
         ("ids", Some(V::Array(v))) => !v.iter().all(|x| x.is_string()),
         ("ids", _) => true,
         ("index", Some(v)) => v.as_u64().is_none(),
+        // 세션 찾기 결과 표 (fetch("search")가 준 모양: 부를 때 칸마다 본다, search_api.rs)
+        ("hit", Some(v)) => !v.is_object() || crate::search_api::hit_from_json(v).is_err(),
         (_, Some(v)) => !v.is_string(),
         (_, None) => true,
     });
@@ -688,13 +704,14 @@ fn missing_arg(name: &str, args: &serde_json::Value) -> Option<String> {
     args.as_object()?.iter().find(|(k, v)| match (k.as_str(), v) {
         (_, V::Null) => false,
         ("ids", V::Array(_)) => false,
+        ("hit", V::Object(_)) => false,
         ("seq" | "index", v) => v.as_u64().is_none(),
         ("done", v) => !v.is_boolean(),
         (_, v) => !v.is_string(),
     }).map(|(k, _)| k.clone())
 }
 /// `porchr.fetch`의 이름 (엔진이 정한다. 옮기는 단계마다 늘린다)
-pub const FETCH_NAMES: &[&str] = &["sessions", "board"];
+pub const FETCH_NAMES: &[&str] = &["sessions", "board", "search"];
 
 /// 읽다가 오류가 난 플러그인 (그것만 되돌렸다)
 pub struct LoadFail {
@@ -1301,7 +1318,10 @@ impl PluginHost {
             if let Some(a) = m.binding.action() {
                 names.entry(a).or_insert_with(|| keys.clone());
             } else if let Binding::Action(n) = &m.binding {
-                screen_names.entry(n.clone()).or_insert_with(|| keys.clone());
+                // 화면 플러그인 동작은 그것을 등록한 플러그인이 있을 때만 (없으면 그 키는 알리기만 한다: 안내 글이 권하지 않게, 검토 N2)
+                if !crate::keymap::screen_action(n) || r.actions.iter().any(|a| a.name == *n) {
+                    screen_names.entry(n.clone()).or_insert_with(|| keys.clone());
+                }
             }
             let desc = self.describe(&r, m);
             match merged.iter_mut().find(|row| row.win == m.win && row.menu == m.menu && row.keys == keys && row.desc == desc) {
@@ -1325,6 +1345,13 @@ impl PluginHost {
             // 묶지 않은 동작은 내장 키가 그대로 먹는다
             for (a, k) in crate::keymap::builtin_key_names() {
                 names.entry(a).or_insert(k);
+            }
+            // 내장 키맵이 화면 플러그인 동작에 묶은 키 (Ctrl+O 세션 고르기·Ctrl+F 세션 찾기 …, 로드맵 UP-6c): 그 동작을 등록한 플러그인이 있을 때만
+            // (없으면 그 키는 알리기만 한다: 안내 글이 그 키를 권하지 않게, 검토 R2)
+            for (n, k) in crate::keymap::builtin_screen_key_names() {
+                if r.actions.iter().any(|a| a.name == n) {
+                    screen_names.entry(n.to_string()).or_insert(k);
+                }
             }
             rows.extend(crate::keymap::BUILTIN.iter().map(|(place, key, a)| [t!("plugin.place_builtin", place = place.label()).into_owned(), key.to_string(), a.label().to_string()]));
         }
@@ -1634,6 +1661,29 @@ impl PluginHost {
         }
     }
 
+    /// 엔진이 부를 부품 동작(`UiState::component_calls`)을 지금 부른다: 화면 플러그인이 등록한 것을 인자와 함께, 없으면 알린다 (조용한 것은 빼고).
+    /// 사용자 키·마우스가 부른 엔진 동작이 쌓은 것은 그 키 안에서 부른다 (`in_key`: 연 창이 답 창의 포커스도 가져간다. `search.sessions_word` →
+    /// `search.sessions{text}`가 다음 고리에서 열리면 포커스를 못 받아 그 뒤 키가 답 창으로 갔다, 로드맵 UP-6c 검토 R1). 나머지는 다음 고리(`fire_ui`)에서
+    fn run_component_calls(&mut self, st: &mut UiState) -> Vec<Effect> {
+        let mut effects = vec![];
+        for (name, args, quiet) in std::mem::take(&mut st.component_calls) {
+            let found = self.reg.borrow().actions.iter().rev().find(|a| a.name == name).map(|a| a.func.clone());
+            match found {
+                Some(k) => {
+                    let args = self.to_lua(&args).unwrap_or(LuaValue::Nil);
+                    let (res, more) = self.call_lua_action(&k, None, args, st);
+                    if let Err(e) = res {
+                        st.error(t!("plugin.error", error = e));
+                    }
+                    effects.extend(more);
+                }
+                None if !quiet => st.component_missing(&name),
+                None => {}
+            }
+        }
+        effects
+    }
+
     pub fn on_key(&mut self, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
         let was = std::mem::replace(&mut self.in_key, true);
         // 플러그인의 답 창(맡아 보이는 Lua 창 permission)에 포커스가 있으면: 창이 받지 않은 글자 키 바로 뒤의 Enter로 부른 답은 받지 않는다
@@ -1644,7 +1694,8 @@ impl PluginHost {
             self.ask_gate.borrow_mut().key_begin(key.code == KeyCode::Enter && plain);
         }
         self.win_consumed = false;
-        let effects = self.on_key_inner(key, st);
+        let mut effects = self.on_key_inner(key, st);
+        effects.extend(self.run_component_calls(st));
         if answering {
             let letter = matches!(key.code, KeyCode::Char(_)) && plain && !self.win_consumed;
             self.ask_gate.borrow_mut().key_end(letter);
@@ -2333,6 +2384,29 @@ impl PluginHost {
         for c in cmds {
             match c {
                 Cmd::Call { name, args, mut cb } => {
+                    // 화면 플러그인 동작 (부를 때 등록한 것이 없었다): 그새 등록됐으면 그것을, 아니면 알리기만 (키·버튼과 같은 글), 콜백은 ok = false
+                    // (로드맵 UP-6c 검토 R2: 다른 플러그인의 동작을 부른 플러그인이 Lua 오류로 멈추지 않게)
+                    if screen_plugin_action(&name) && Action::from_name(&name).is_none() {
+                        let found = self.reg.borrow().actions.iter().rev().find(|a| a.name == name).map(|a| a.func.clone());
+                        match found {
+                            Some(k) => {
+                                let a = args.as_ref().and_then(|v| self.to_lua(v).ok()).unwrap_or(LuaValue::Nil);
+                                let (res, more) = self.call_lua_action(&k, None, a, st);
+                                effects.extend(more);
+                                match (res, cb) {
+                                    (Ok(v), Some(id)) => effects.push(Effect::PluginCallback { id, ok: true, value: Some(v) }),
+                                    (Err(e), Some(id)) => effects.push(Effect::PluginCallback { id, ok: false, value: Some(json!(e.to_string())) }),
+                                    (Err(e), None) => st.error(t!("plugin.error", error = e)),
+                                    (Ok(_), None) => {}
+                                }
+                            }
+                            None => {
+                                st.component_missing(&name);
+                                effects.extend(cb.map(|id| Effect::PluginCallback { id, ok: false, value: Some(json!(t!("state.component_missing", name = name).into_owned())) }));
+                            }
+                        }
+                        continue;
+                    }
                     // 이 동작이 확인 창을 띄웠나 (떠 있던 다른 확인 창에 콜백을 붙이지 않게: 번호를 맞댄다)
                     let before = st.confirm.as_ref().map(|c| c.id);
                     match self.call_engine(&name, args.clone(), st, &mut cb) {
@@ -2727,21 +2801,7 @@ impl PluginHost {
             m.settle_docs(std::time::Instant::now());
         }
         // 엔진이 부를 부품 동작 (세션 찾기의 보드 항목 → board.show 등): 화면 플러그인이 등록한 것을 인자와 함께. 없으면 알린다 (조용한 것은 빼고)
-        for (name, args, quiet) in std::mem::take(&mut st.component_calls) {
-            let found = self.reg.borrow().actions.iter().rev().find(|a| a.name == name).map(|a| a.func.clone());
-            match found {
-                Some(k) => {
-                    let args = self.to_lua(&args).unwrap_or(LuaValue::Nil);
-                    let (res, more) = self.call_lua_action(&k, None, args, st);
-                    if let Err(e) = res {
-                        st.error(t!("plugin.error", error = e));
-                    }
-                    effects.extend(more);
-                }
-                None if !quiet => st.component_missing(&name),
-                None => {}
-            }
-        }
+        effects.extend(self.run_component_calls(st));
         // 고리 한 번: 배치 함수 → 배치를 풀어 Lua 창의 크기를 적는다 → on_ui → 그리기. 핸들러가 바꾼 것(모드·포커스·창 열기·
         // 줄 채우기)도 다시 풀어 알린다. 서로 바꾸며 끝없이 돌지 않게 네 번까지
         for _ in 0..4 {
@@ -3025,7 +3085,8 @@ impl PluginHost {
         let was = std::mem::replace(&mut self.in_key, true);
         // 사용자가 누른 마우스: 답 창 플러그인의 답을 받는다 (ask_api.rs)
         self.ask_gate.borrow_mut().user_input(true);
-        let effects = self.mouse_click_inner(st, win, x, y);
+        let mut effects = self.mouse_click_inner(st, win, x, y);
+        effects.extend(self.run_component_calls(st));
         self.ask_gate.borrow_mut().user_input(false);
         self.in_key = was;
         effects
@@ -3140,6 +3201,10 @@ impl PluginHost {
     /// 코어의 답을 콜백에 줄 동작(보드 더하기 등)은 `cb`를 가져가 일에 싣는다
     fn call_engine(&mut self, name: &str, args: Option<serde_json::Value>, st: &mut UiState, cb: &mut Option<u64>) -> Result<Vec<Effect>, String> {
         if let Some(a) = &args {
+            // 화면 플러그인이 등록하는 동작에 인자를 주었다 (트리의 session.rename{id} 등): 등록한 플러그인이 없다고 (로드맵 UP-6c)
+            if screen_plugin_action(name) && Action::from_name(name).is_none() {
+                return Err(t!("state.component_missing", name = name).into_owned());
+            }
             if arg_action(name).is_none() {
                 return Err(t!("plugin.action_no_args", name = name).into_owned());
             }
@@ -3170,11 +3235,21 @@ impl PluginHost {
                 Ok(vec![])
             }
             ("session.fork", Some(_)) => Ok(vec![Effect::ForkSession { session_id: s("id"), then_prompt: None }]),
-            ("session.rename", Some(_)) => {
-                st.open_rename(&s("id"));
-                Ok(vec![])
-            }
             ("session.order.move", Some(_)) => Ok(vec![Effect::ReorderSession { session_id: s("id"), with: s("with") }]),
+            // 세션 찾기에서 고른 결과로 (fetch("search")가 준 hit 그대로, 로드맵 UP-6c)
+            ("search.go", Some(a)) => {
+                let hit = crate::search_api::hit_from_json(&a["hit"])?;
+                Ok(st.search_all_go(hit))
+            }
+            // 세션 이름 (이름 바꾸기 창, 로드맵 UP-6c): title이 없으면 자동 이름으로 되돌린다
+            ("session.title.set", Some(a)) => {
+                let title = match a.get("title") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(serde_json::Value::String(t)) => Some(t.clone()),
+                    Some(_) => return Err(t!("plugin.action_arg_missing", name = name, arg = "title").into_owned()),
+                };
+                Ok(vec![Effect::RenameSession { session_id: s("id"), title }])
+            }
             ("folder.order.move", Some(_)) => Ok(vec![Effect::ReorderFolder { cwd: s("cwd"), with: s("with") }]),
             // 흐름 단계의 보고 파일을 $EDITOR로 (승인 전에 고치면 그 글이 넘어간다, ADR-0036 "추가"). 보고 파일이 없으면 알리기만
             ("flow.edit_report", Some(a)) => {
@@ -3591,7 +3666,11 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                 LuaValue::Nil => None,
                 v => Some(lua.from_value::<serde_json::Value>(v)?),
             };
+            // 등록한 플러그인이 없는 화면 플러그인 동작(다른 플러그인 것: 트리의 session.rename{id} 등)은 Lua 오류가 아니다: 키·버튼과 같게
+            // 알리기만 하고 콜백은 ok = false (일을 쌓아 drain이 한다, 로드맵 UP-6c 검토 R2)
+            let screen_missing = screen_plugin_action(&name) && Action::from_name(&name).is_none();
             match &args {
+                _ if screen_missing => {}
                 Some(_) if arg_action(&name).is_none() => return Err(rt(t!("plugin.action_no_args", name = name))),
                 Some(a) => {
                     if let Some(k) = missing_arg(&name, a) {
@@ -3604,7 +3683,6 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                     let k = missing_arg(&name, &serde_json::Value::Null).unwrap_or_default();
                     return Err(rt(t!("plugin.action_arg_missing", name = name, arg = k)));
                 }
-                None if screen_plugin_action(&name) => return Err(rt(t!("state.component_missing", name = name))),
                 None if Action::from_name(&name).is_none() => return Err(rt(t!("plugin.unknown_action", name = name))),
                 None => {}
             }
@@ -5029,11 +5107,9 @@ mod tests {
         other.pending_permissions.push(perm("r"));
         st.sessions.set_all(vec![info("s", porchr_proto::SessionState::Idle, 1, 1), other]);
         assert_eq!(press(&mut h, &mut st, "<leader>aj"), vec![Effect::SwitchSession("other".into())]);
+        // 세션 고르기 창은 화면 묶음 pickers (로드맵 UP-6c, code_sessions_tests.rs): 여기는 porchr-nvim만이라 알리기만
         press(&mut h, &mut st, "<leader>,");
-        assert!(st.picker.is_some(), "<leader>, 세션 고르기");
-        press(&mut h, &mut st, "jk");
-        assert_eq!(st.picker.as_ref().unwrap().filter.text(), "jk", "고르기 창이 열려 있으면 j/k도 거르기 글자다");
-        press(&mut h, &mut st, "<Esc>");
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("session.pick")), "<leader>, 세션 고르기: {:?}", st.notice);
         let hints = h.hints(st.focus);
         assert!(hints.iter().any(|x| x == "<leader>, 세션 고르기"), "{hints:?}");
         assert!(hints.iter().any(|x| x == "<leader>ac 턴 멈추기"), "{hints:?}");
@@ -5301,15 +5377,15 @@ mod tests {
         let seen: String = h.lua.globals().get("seen").unwrap();
         // 내장 기본 배치 (100×30): 대화 창 위 여백 1, 대화 창과 입력창 사이 한 줄, 입력창 3줄(한 줄 테두리)·최소 상태 한 줄
         assert_eq!(seen, "top 13,40 20x3 in 14,42 16x1 | tr 1,0 100x24 | in 26,0 100x3 in 27,1 | 100x30", "그리기 전에 푼 자리");
-        // 옮기는 동안의 내장 고르기 창(세션 고르기)이 열려도 맨 위 층 창은 그 위에
-        let _ = st.handle(Action::SessionPick);
+        // 옮기는 동안의 내장 고르기 창(폴더 고르기)이 열려도 맨 위 층 창은 그 위에
+        let _ = st.handle(Action::NewSessionFolder);
         let out = crate::view::screen(&mut st, 100, 30);
-        assert!(out.contains("맨 위 층 창") && out.contains("세션 고르기"), "{out}");
+        assert!(out.contains("맨 위 층 창") && out.contains("폴더 고르기"), "{out}");
         // zindex를 낮추면 고르기 창 밑 (전처럼)
         h.lua.load(r#"porchr.win.set_config("top", { float = { relative = "screen", anchor = "center", width = 20, height = 3, zindex = 50 } })"#).exec().unwrap();
-        st.picker = None;
+        st.folder_pick = None;
         h.fire_ui(&mut st, TEST_SCREEN);
-        let _ = st.handle(Action::SessionPick);
+        let _ = st.handle(Action::NewSessionFolder);
         let out = crate::view::screen(&mut st, 100, 30);
         assert!(!out.contains("맨 위 층 창"), "{out}");
     }
@@ -5856,10 +5932,9 @@ error('x')
             h.start(&mut st);
             press(&mut h, &mut st, "<C-t>");
             assert_eq!(h.lua.globals().get::<i64>("TREE").unwrap(), 1, "Ctrl+T는 등록한 tree.toggle ({src:?})");
-            // 등록하지 않은 창 동작은 엔진 것 그대로 (Ctrl+O 세션 고르기), 등록하지 않은 부품 동작은 알리기만 (Ctrl+P 보드: 화면 플러그인의 것)
+            // 등록하지 않은 화면 플러그인 동작은 알리기만 (Ctrl+O 세션 고르기·Ctrl+P 보드: 화면 플러그인의 것, 로드맵 UP-6c)
             press(&mut h, &mut st, "<C-o>");
-            assert!(st.picker.is_some(), "등록하지 않은 동작은 엔진 동작 ({src:?})");
-            st.picker = None;
+            assert!(st.notice.as_ref().is_some_and(|(n, _)| n.contains("session.pick")), "세션 고르기는 알리기만 ({src:?}): {:?}", st.notice);
             press(&mut h, &mut st, "<C-p>");
             assert!(st.notice.as_ref().is_some_and(|(n, _)| n.contains("board.toggle")), "부품 동작은 알리기만 ({src:?}): {:?}", st.notice);
         }
@@ -5909,8 +5984,9 @@ error('x')
         press(&mut h, &mut st, "d");
         let c = st.confirm.take().expect("지우기는 엔진의 확인 창");
         assert!(c.title.contains('2'), "{}", c.title);
+        // 이름 바꾸기 창은 화면 플러그인 (로드맵 UP-6c): 등록한 플러그인이 없으면 인자를 주어도 그렇다고
         press(&mut h, &mut st, "r");
-        assert!(st.rename.is_some(), "이름 바꾸기 창");
+        assert!(st.history.iter().any(|n| n.msg.contains("session.rename")), "이름 바꾸기는 화면 플러그인: {:?}", st.history.iter().map(|n| &n.msg).collect::<Vec<_>>());
     }
 
     #[test]
@@ -5947,9 +6023,12 @@ error('x')
         assert!(h.reg.borrow().keymap_list.iter().any(|r| r.iter().any(|c| c == "내 동작")), "키맵 목록에 등록한 동작의 desc");
         let effects = press(&mut h, &mut st, "x");
         assert_eq!(h.lua.globals().get::<String>("DIRECT").unwrap(), "true:돌려준 값", "등록한 동작은 바로 부르고 콜백에 돌려준 값");
-        for n in ["NOARGS", "UNKNOWN", "MISSING", "BADFETCH"] {
+        for n in ["UNKNOWN", "MISSING", "BADFETCH"] {
             assert!(matches!(g(&h, n), LuaValue::Boolean(false)), "{n}: Lua 오류");
         }
+        // 등록한 플러그인이 없는 화면 플러그인 동작은 Lua 오류가 아니라 알리기만 (키·버튼과 같다, 로드맵 UP-6c)
+        assert!(matches!(g(&h, "NOARGS"), LuaValue::Boolean(true)), "화면 플러그인 동작은 오류가 아니다");
+        assert!(st.history.iter().any(|n| n.msg.contains("tree.down을(를) 등록한")), "알린다");
         let cb = effects.iter().find_map(|e| match e { Effect::PluginCallback { id, ok: true, value: None } => Some(*id), _ => None }).expect("콜백 일");
         assert!(effects.contains(&Effect::SwitchSession("다른".into())), "인자를 받는 엔진 동작: {effects:?}");
         let pos = |want: &dyn Fn(&Effect) -> bool| effects.iter().position(want).unwrap();
@@ -6236,9 +6315,9 @@ error('x')
         press(&mut h, &mut st, "<Esc>");
         let me = st.session_id.clone();
         st.sessions.set_all(vec![info(&me, porchr_proto::SessionState::Idle, 2, 2), info("other", porchr_proto::SessionState::Idle, 1, 1)]);
+        // 이름 바꾸기 창은 화면 묶음 pickers (로드맵 UP-6c, code_sessions_tests.rs): 여기는 porchr-nvim만이라 알리기만
         press(&mut h, &mut st, "<leader>br");
-        assert!(st.rename.as_ref().is_some_and(|e| e.session_id == me), "<leader>br 이름 바꾸기");
-        press(&mut h, &mut st, "<Esc>");
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("session.rename")), "<leader>br 이름 바꾸기: {:?}", st.notice);
         // 세션 정보·구독 사용량 창은 화면 묶음 pickers 플러그인 (여기는 porchr-nvim만: 등록한 플러그인이 없다고 알린다, code_lists_tests.rs)
         press(&mut h, &mut st, "<leader>bc");
         assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("session.info")), "<leader>bc 세션 정보: {:?}", st.notice);
@@ -6324,7 +6403,9 @@ error('x')
             assert!(r.keymap_list.iter().any(|x| x == &["INSERT·REPLACE".to_string(), "Esc".into(), "NORMAL".into()]), "모드마다 (같은 키는 모드를 합쳐 한 줄)");
             assert!(!r.keymap_list.iter().any(|x| x[0].starts_with("내장")), "builtin_keys = false면 내장 키는 목록에 없다");
         }
-        assert_eq!(st.hint_named("keymap.list", "모든 키"), " (<leader>sk 모든 키)", "엔진 안내 글은 플러그인이 묶은 키로");
+        // 엔진 안내 글은 플러그인이 묶은 키로, 그 동작을 등록한 화면 플러그인이 있을 때만 (여기는 없다: 누르면 알리기만 하는 키를 권하지 않는다,
+        // 로드맵 UP-6c 검토 N2. 화면 묶음이 있으면 code_sessions_tests.rs)
+        assert_eq!(st.hint_named("keymap.list", "모든 키"), "", "등록한 화면 플러그인이 없으면 안내하지 않는다");
         press(&mut h, &mut st, "<leader>sk");
         assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("keymap.list") && m.contains("등록한 플러그인이 없다")), "{:?}", st.notice);
         assert!(st.history.last().is_some_and(|n| n.level == crate::state::Level::Info), "오류가 아니라 정보");
@@ -7152,3 +7233,13 @@ mod lists_api_tests;
 #[cfg(test)]
 #[path = "code_lists_tests.rs"]
 mod code_lists_tests;
+
+/// 세션 찾기·이름 바꾸기 창이 읽는 것·부르는 동작 시험 (로드맵 UP-6c, search_api.rs)
+#[cfg(test)]
+#[path = "search_api_tests.rs"]
+mod search_api_tests;
+
+/// 화면 묶음 porchr-code의 세션 고르기·이름 바꾸기·세션 찾기 창 시험 (로드맵 UP-6c)
+#[cfg(test)]
+#[path = "code_sessions_tests.rs"]
+mod code_sessions_tests;

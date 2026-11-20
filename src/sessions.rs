@@ -54,24 +54,7 @@ pub fn short(id: &str) -> String {
     id.chars().take(8).collect()
 }
 
-/// 이름 앞 출처 아이콘 (트리·머리줄·세션 고르기, porchr#10): fork한 세션(porchr 세션 fork, fork로 이어받기)은 ⑂, 이어받은 세션은 ⤷.
-/// 앞 세션 쪽(`forkedTo`)과 `/clear`로 갈린 세션은 없다
-pub fn origin_icon(i: &SessionInfo) -> Option<&'static str> {
-    use crate::icons::{get, Icon};
-    match &i.adopted_from {
-        Some(a) if a.fork => Some(get(Icon::Forked)),
-        Some(_) => Some(get(Icon::Adopted)),
-        None => i.forked_from.as_ref().map(|_| get(Icon::Forked)),
-    }
-}
 
-/// 출처 아이콘을 붙인 이름 (트리·세션 고르기): `⑂ 이름`
-pub fn label_with_icon(i: &SessionInfo) -> String {
-    match origin_icon(i) {
-        Some(ic) => format!("{ic} {}", label(i)),
-        None => label(i),
-    }
-}
 
 impl Sessions {
     /// 목록을 통째로 바꾼다. 지금 기다리는 것은 알리지 않는다
@@ -149,21 +132,6 @@ impl Sessions {
         self.flows.iter().find(|f| crate::flow_state::step_of(f, session).is_some())
     }
 
-    /// 고르기 창의 순서: 답을 기다리는 세션 → 턴이 도는 세션 → 최근 활동 순
-    pub fn ordered(&self) -> Vec<&SessionInfo> {
-        let mut v: Vec<&SessionInfo> = self.list.iter().collect();
-        v.sort_by_key(|i| {
-            let rank = if i.waiting() > 0 {
-                0
-            } else if i.state.in_turn() {
-                1
-            } else {
-                2
-            };
-            (rank, std::cmp::Reverse(i.updated_ts.unwrap_or(i.created_ts)))
-        });
-        v
-    }
 
     /// 지금 세션 말고 답을 기다리는 세션 (먼저 만든 순)
     pub fn waiting_others(&self, current: &str) -> Vec<&SessionInfo> {
@@ -191,15 +159,6 @@ pub enum PickerOutcome {
 }
 
 impl Picker {
-    /// 걸러진 줄: 이름·폴더·id에 거르는 글이 들어 있다 (대소문자 무시)
-    pub fn rows<'a>(&self, sessions: &'a Sessions) -> Vec<&'a SessionInfo> {
-        let f = self.filter.text().trim().to_lowercase();
-        sessions
-            .ordered()
-            .into_iter()
-            .filter(|i| f.is_empty() || format!("{} {} {}", label(i), i.cwd, i.session_id).to_lowercase().contains(&f))
-            .collect()
-    }
 
     /// 반 화면: 그린 높이의 절반 (그리기 전이면 10줄의 절반)
     fn half(&self) -> usize {
@@ -431,23 +390,20 @@ pub mod tests {
     }
 
     #[test]
-    fn order_waiting_running_then_recent() {
+    fn waiting_others_leave_out_the_current_session() {
+        // 세션 고르기 창의 차례(답 대기 → 턴 중 → 최근)는 화면 플러그인 (로드맵 UP-6c, code_sessions_tests.rs)
         let mut s = Sessions::default();
         let mut w = info("w", SessionState::AwaitingPermission, 1, 1);
         w.pending_permissions.push(perm("r"));
         s.set_all(vec![info("old", SessionState::Idle, 1, 10), info("run", SessionState::Running, 2, 5), w, info("new", SessionState::Idle, 3, 20)]);
-        let ids: Vec<&str> = s.ordered().iter().map(|i| i.session_id.as_str()).collect();
-        assert_eq!(ids, vec!["w", "run", "new", "old"]);
         assert_eq!(s.waiting_others("w").len(), 0);
         assert_eq!(s.waiting_others("old").len(), 1);
     }
 
     #[test]
     fn picker_filters_and_moves() {
-        let mut s = Sessions::default();
-        s.set_all(vec![info("aaaa1111", SessionState::Idle, 1, 1), info("bbbb2222", SessionState::Idle, 2, 2)]);
+        // 고르기 창의 거르는 칸·커서 (폴더 고르기·이어받기 창이 쓴다). 세션 고르기 창의 거르기는 화면 플러그인 (code_sessions_tests.rs)
         let mut p = Picker::default();
-        assert_eq!(p.rows(&s).len(), 2);
         let k = |c| KeyEvent::new(c, KeyModifiers::NONE);
         p.key(&k(KeyCode::Down), 2);
         assert_eq!(p.key(&k(KeyCode::Enter), 2), PickerOutcome::Select(1));
@@ -455,12 +411,12 @@ pub mod tests {
             p.key(&k(KeyCode::Char(c)), 2);
         }
         assert_eq!(p.cursor, 0, "거르면 처음으로");
-        assert_eq!(p.rows(&s).iter().map(|i| i.session_id.as_str()).collect::<Vec<_>>(), vec!["aaaa1111"]);
+        assert_eq!(p.filter.text(), "aaaa");
         p.key(&KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL), 1);
         for c in "세션 b".chars() {
             p.key(&k(KeyCode::Char(c)), 1);
         }
-        assert_eq!(p.rows(&s).iter().map(|i| i.session_id.as_str()).collect::<Vec<_>>(), vec!["bbbb2222"], "한글 이름으로도 거른다");
+        assert_eq!(p.filter.text(), "세션 b", "Ctrl+C 다 지우고 한글도");
         assert_eq!(p.key(&k(KeyCode::Esc), 0), PickerOutcome::Close);
     }
 

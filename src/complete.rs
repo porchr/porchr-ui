@@ -598,7 +598,6 @@ impl UiState {
             && self.input_visible()
             && self.input.visual().is_none()
             && self.cmdline.is_none()
-            && self.picker.is_none()
             && self.confirm.is_none()
     }
 
@@ -706,7 +705,7 @@ impl UiState {
         self.file_answer = Some(answer);
         self.file_answer_at = Some(Instant::now());
         // 다른 떠 있는 창(세션 찾기·처음 실행·이름 바꾸기·폴더 고르기·보드 편집)이 열려 있으면 메뉴를 만들지 않는다 (검토 R8)
-        if !self.completion_allowed() || self.search_all.open || self.setup.open || self.rename.is_some() || self.folder_pick.is_some() || self.adopt.is_some() {
+        if !self.completion_allowed() || self.setup.open || self.folder_pick.is_some() || self.adopt.is_some() {
             return;
         }
         let text = self.input.text().to_string();

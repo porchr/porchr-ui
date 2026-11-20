@@ -256,7 +256,7 @@ impl UiState {
                         self.notify(msg);
                         vec![Effect::SwitchSession(id)]
                     } else {
-                        let hint = self.hint(crate::keymap::Action::SessionPick, &t!("app.hint_go"));
+                        let hint = self.hint_named("session.pick", &t!("app.hint_go"));
                         self.notify(format!("{msg}{hint}"));
                         vec![]
                     }

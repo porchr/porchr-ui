@@ -428,18 +428,17 @@ impl App {
         }
     }
 
-    /// 다음에 깨어나야 할 때 (which-key 창, 본문에서 복사한 곳 칠하기가 끝날 때, 도는 아이콘의 다음 칸)
+    /// 다음에 깨어나야 할 때 (which-key 창, 본문에서 복사한 곳 칠하기가 끝날 때, 화면 플러그인 창의 도는 글(anim)의 다음 칸)
     pub fn deadline(&self) -> Option<std::time::Instant> {
         let plugin = self.plugin.as_ref().and_then(|p| p.deadline(&self.state));
         // 턴 중에는 경과 초가 바뀔 때 (진행 줄을 그리는 플러그인이 on_ui("status")로 받는다, 로드맵 UP-5a)
         let second = self.plugin.as_ref().and_then(|_| crate::status_api::next_second(&self.state));
         let plugin = [plugin, second].into_iter().flatten().min();
-        let spin = self.state.spinning().then(crate::icons::spinner_deadline);
         let docs = self.state.completion.as_ref().and_then(|m| m.docs_deadline());
-        [plugin, self.state.body.flash_deadline(), spin, docs, self.state.search_all.deadline(), self.state.file_ask_deadline(), self.state.anim_due].into_iter().flatten().min()
+        [plugin, self.state.body.flash_deadline(), docs, self.state.file_ask_deadline(), self.state.anim_due].into_iter().flatten().min()
     }
 
-    /// 깨어났을 때 할 일. 세션 찾기 창이 물을 때가 되었으면 묻는다
+    /// 깨어났을 때 할 일 (플러그인 타이머, @ 경로 후보를 물을 때)
     pub fn on_deadline(&mut self) -> Vec<Effect> {
         self.state.body.clear_expired_flash();
         let mut effects: Vec<Effect> = vec![];
@@ -448,9 +447,7 @@ impl App {
             // 플러그인 타이머 (porchr.timer, 로드맵 UP-2b)
             effects.extend(p.fire_timers(&mut self.state));
         }
-        let cwd = self.state.cwd.clone();
         let now = std::time::Instant::now();
-        effects.extend(self.state.search_all.fire(now, &cwd).map(Effect::SearchQuery));
         effects.extend(self.state.take_file_ask(now).map(Effect::FileSuggestions));
         effects
     }
@@ -765,6 +762,16 @@ impl App {
                                 .map_err(|e| format!("{e:#}"))
                                 .map(|r| crate::lists_api::board_fetched(&r.session_id, &r.board))
                         }
+                        // 세션 찾기 (로드맵 UP-6c, search_api.rs): 코어 색인. 묻지 못하면 창에 그대로 보일 까닭 글
+                        "search" => match crate::search_api::params(&args) {
+                            Ok(p) => self
+                                .client
+                                .call_as::<_, SearchResult>(method::SEARCH_QUERY, p)
+                                .await
+                                .map_err(|e| t!("app.search_failed", error = format!("{e:#}")).into_owned())
+                                .map(|r| crate::search_api::result_json(&r)),
+                            Err(e) => Err(e),
+                        },
                         other => Err(other.to_string()),
                     }
                 };
@@ -1040,10 +1047,6 @@ impl App {
                 });
             }
             Effect::ForkSession { session_id, then_prompt } => self.fork_session(session_id, then_prompt).await,
-            Effect::SearchQuery(r) => {
-                let res = self.client.call_as::<_, SearchResult>(method::SEARCH_QUERY, r.params()).await.map_err(|e| t!("app.search_failed", error = format!("{e:#}")).into_owned());
-                self.state.search_all.receive(r.gen, res);
-            }
             Effect::Quit | Effect::Reconnect | Effect::OpenEditor | Effect::EditFile { .. } | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::Open(_) | Effect::DesktopNotify { .. } | Effect::PluginCallback { .. } | Effect::Fetch { .. } => unreachable!(),
         }
         Flow::Continue

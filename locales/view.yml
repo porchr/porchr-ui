@@ -47,43 +47,6 @@ view.key_answer_pane:
 view.filter_prompt:
   en: "Filter › "
   ko: "거르기 › "
-# 세션 찾기 창
-view.scope_all:
-  en: "All sessions"
-  ko: "모든 세션"
-view.search_title:
-  en: " Session search · %{scope} "
-  ko: " 세션 찾기 · %{scope} "
-view.scope_under:
-  en: "Under %{path}"
-  ko: "%{path} 아래"
-view.search_prompt:
-  en: "Search › "
-  ko: "찾기 › "
-view.search_more:
-  en: "· More than %{n} (add words to narrow down)"
-  ko: "· %{n}개보다 더 있다 (말을 더 붙여 좁힌다)"
-view.search_indexing:
-  en: "· The core is still catching up on the index, so some may be missing"
-  ko: "· 코어가 색인을 따라잡는 중이라 덜 찾았을 수 있다"
-view.search_kind_session:
-  en: "Session"
-  ko: "세션"
-view.search_type:
-  en: "Type what to find (words separated by spaces must all appear, \"…\" makes a phrase)"
-  ko: "찾을 말을 친다 (띄어 쓴 말은 모두 든 것, \"…\"로 묶으면 한 말)"
-view.searching:
-  en: "Searching…"
-  ko: "찾는 중…"
-view.search_nothing:
-  en: "Nothing found"
-  ko: "찾은 것 없음"
-view.scope_only_here:
-  en: "Only under this folder"
-  ko: "이 폴더 아래만"
-view.search_hint:
-  en: "Enter go · Ctrl+T %{other} · Esc close · %{count}"
-  ko: "Enter 가기 · Ctrl+T %{other} · Esc 닫기 · %{count}"
 # 폴더 골라 새 세션 창
 view.folder_pick_title:
   en: " New session · Pick a folder "
@@ -110,15 +73,6 @@ view.folder_hint:
   en: "Enter new session here · Tab complete · / ~ . path · Esc close · %{count}"
   ko: "Enter 이 폴더에 새 세션 · Tab 채우기 · / ~ . 경로 · Esc 닫기 · %{count}"
 # 세션 고르기 창
-view.picker_title:
-  en: " Pick a session (%{n}) "
-  ko: " 세션 고르기 (%{n}개) "
-view.picker_none:
-  en: "No matching sessions"
-  ko: "맞는 세션이 없다"
-view.picker_hint:
-  en: "↑↓ choose · Enter switch · type to filter · Esc close"
-  ko: "↑↓ 고르기 · Enter 바꾸기 · 글자로 거르기 · Esc 닫기"
 view.status_reconnect:
   en: "%{key} start the core and attach"
   ko: "%{key} 코어를 띄우고 붙기"

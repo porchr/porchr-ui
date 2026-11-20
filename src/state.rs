@@ -8,7 +8,7 @@ use crate::input::TextInput;
 use crate::keymap::{default_key, Action, Bind, KeyResult, WinName};
 use crate::model::{Ask, Item, Transcript};
 use crate::overlay::{Confirm, ConfirmOutcome, WhichKey};
-use crate::sessions::{Picker, PickerOutcome, Sessions};
+use crate::sessions::Sessions;
 use porchr_proto::{ElicitationAction, ElicitationValue, PermissionOptionKind, RawEvent};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::{BTreeMap, HashMap};
@@ -139,8 +139,6 @@ pub enum Effect {
     BoardSectionAdd { name: String, desc: Option<String>, cb: Option<u64> },
     BoardSectionUpdate { name: String, new_name: Option<String>, desc: Option<String>, cb: Option<u64> },
     BoardSectionRemove(String),
-    /// 세션 찾기 창이 코어에 묻는다 (`search.query`). 답은 `search_all.receive`로
-    SearchQuery(crate::search_all::Request),
     /// 처음 실행 창을 연다: 코어 `setup.get`을 읽고 `setup.show` (7-1a, ADR-0024)
     SetupOpen,
     /// 처음 실행 창의 답을 남긴다 (`setup.set`): (에이전트, manual|auto|bypass)
@@ -224,8 +222,6 @@ pub struct UiState {
     pub ask_minimal_shown: bool,
     /// 모든 세션 (고르기 창, 곁 창, 다른 세션의 답 대기)
     pub sessions: Sessions,
-    /// 세션 고르기 창 (열려 있으면 모든 키를 먼저 받는다)
-    pub picker: Option<Picker>,
     /// porchr-ui를 띄운 폴더 (`--cwd`, 실제 경로). 세션 트리 플러그인의 처음 보기 범위 (`porchr.state().launch_cwd`)
     pub launch_cwd: Option<String>,
     /// 맥락 보드 (단계 5-2, board.rs·board_state.rs): 코어가 보낸 보드 (아직 못 읽었으면 None), 읽지 못한 까닭.
@@ -235,8 +231,6 @@ pub struct UiState {
     /// 엔진이 부를 화면 플러그인의 부품 동작 (이름, 인자, 없으면 알리지 않는다): 세션 찾기의 보드 항목·가져온 첫 항목 → `board.show{id}`.
     /// 플러그인 호스트가 다음 고리(`fire_ui`)에서 부른다 (로드맵 UP-4)
     pub component_calls: Vec<(String, serde_json::Value, bool)>,
-    /// 세션 이름 바꾸기 창 (로드맵 U-a, session_edit.rs)
-    pub rename: Option<crate::session_edit::RenameEdit>,
     /// 코어의 세션 폴더들이 있는 곳 (세션 정보 창이 보인다). app이 정한다
     pub sessions_dir: Option<std::path::PathBuf>,
     /// 알림 설정 (`[ui] notify`·`notify_scope`·`notify_turn_end`): `porchr.state().notify`로 화면 플러그인이 읽는다 (로드맵 UP-5c)
@@ -372,8 +366,6 @@ pub struct UiState {
     /// 물었고 답을 기다리는 글 (그 글의 답만 받는다), 이 코어가 후보를 주지 않는다
     pub file_wanted: Option<String>,
     pub file_unsupported: bool,
-    /// 세션 찾기 창 (단계 6-2, search_all.rs). 열려 있으면 모든 키를 먼저 받는다. 닫아도 말·결과는 남는다
-    pub search_all: crate::search_all::SearchAll,
     /// 처음 실행 창 (7-1a, setup.rs). 열려 있으면 모든 키를 먼저 받는다 (세션을 바꿔도 남는다)
     pub setup: crate::setup::SetupWin,
     /// 폴더 골라 새 세션 창 (로드맵 5b T8, folder_pick.rs). 열려 있으면 모든 키를 먼저 받는다
@@ -418,11 +410,9 @@ impl UiState {
             anim_due: None,
             theme_gen: crate::theme::generation(),
             sessions: Sessions::default(),
-            picker: None,
             board: None,
             board_err: None,
             component_calls: vec![],
-            rename: None,
             sessions_dir: None,
             notifier: Default::default(),
             peek: None,
@@ -484,7 +474,6 @@ impl UiState {
             file_answer_at: None,
             file_wanted: None,
             file_unsupported: false,
-            search_all: Default::default(),
             setup: Default::default(),
             folder_pick: None,
             adopt: None,
@@ -497,7 +486,7 @@ impl UiState {
     /// 터미널 커서 모양: 찾기 줄에 치는 동안은 막대 (nvim 명령줄과 같다)
     pub fn shown_cursor(&self) -> CursorShape {
         // 글 받는 줄이 있는 플러그인 창(보드 더하기 창, 고르기 창의 거르기 칸)에 있을 때도 (옛 내장 글 칸과 같다, 로드맵 UP-4)
-        if self.cmdline.is_some() || self.rename.is_some() || self.panels.borrow().win(self.focus).is_some_and(|w| w.prompt.is_some()) {
+        if self.cmdline.is_some() || self.panels.borrow().win(self.focus).is_some_and(|w| w.prompt.is_some()) {
             CursorShape::Bar
         } else {
             self.cursor_shape
@@ -900,7 +889,6 @@ impl UiState {
         st.search_history = std::mem::take(&mut self.search_history);
         st.hl_on = self.hl_on;
         // 세션 찾기 창의 말·결과도 하나 (세션을 바꿔도 남는다)
-        st.search_all = std::mem::take(&mut self.search_all);
         st.setup = std::mem::take(&mut self.setup);
         // 그 세션으로 바꿀 때만 고른 곳을 가져간다. 본문 폭도 가져가서 그리기 전에도 커서를 옮긴다
         st.pending_hit = self.pending_hit.take().filter(|h| h.session_id == info.session_id);
@@ -933,12 +921,9 @@ impl UiState {
     pub fn overlay_open(&self) -> bool {
         self.setup.open
             || self.cmdline.is_some()
-            || self.search_all.open
-            || self.rename.is_some()
             || self.confirm.is_some()
             || self.folder_pick.is_some()
             || self.adopt.is_some()
-            || self.picker.is_some()
     }
 
     /// 마우스 휠: 대화 창 (트리·보드 같은 Lua 창은 플러그인 호스트가). 본문 버퍼면 세 줄, 내장 키맵이면 블록 하나
@@ -965,28 +950,6 @@ impl UiState {
         }
         if let Some(effects) = self.cmdline_key(key) {
             return Some(effects);
-        }
-        if self.search_all.open {
-            let ids: Vec<String> = self.search_all.id_matches(&self.sessions, &self.cwd).iter().map(|i| i.session_id.clone()).collect();
-            return Some(match self.search_all.key(key, Instant::now(), &ids) {
-                crate::search_all::KeyOut::Handled => vec![],
-                crate::search_all::KeyOut::Go(hit) => self.search_all_go(*hit),
-                // 세션 id 줄 (로드맵 T10): 그 세션으로. 지금 세션이면 창만 닫는다 (고르기 창과 같다)
-                crate::search_all::KeyOut::Session(id) => (id != self.session_id).then_some(Effect::SwitchSession(id)).into_iter().collect(),
-            });
-        }
-        if let Some(e) = self.rename.as_mut() {
-            return Some(match e.key(key) {
-                crate::session_edit::RenameOut::Handled => vec![],
-                crate::session_edit::RenameOut::Close => {
-                    self.rename = None;
-                    vec![]
-                }
-                crate::session_edit::RenameOut::Submit(title) => {
-                    let session_id = self.rename.take().map(|e| e.session_id).unwrap_or_default();
-                    vec![Effect::RenameSession { session_id, title }]
-                }
-            });
         }
         if let Some(c) = &self.confirm {
             // 사용자 키로 열지 않은 확인 창이 막 보였거나 아직 보이지 않을 때 친 키 (그 뒤 첫 예는 받지 않는다)
@@ -1033,10 +996,7 @@ impl UiState {
                 }
             });
         }
-        if let Some(effects) = self.adopt_key(key) {
-            return Some(effects);
-        }
-        self.picker_key(key)
+        self.adopt_key(key)
     }
 
     /// 폴더 고르기 창이 열려 있으면 붙여 넣은 글을 받는다 (한 줄로)
@@ -1048,24 +1008,6 @@ impl UiState {
             }
             None => false,
         }
-    }
-
-    /// 고르기 창이 열려 있으면 먼저 받는 키 (모든 키)
-    pub fn picker_key(&mut self, key: &KeyEvent) -> Option<Vec<Effect>> {
-        let picker = self.picker.as_mut()?;
-        let rows = picker.rows(&self.sessions);
-        let ids: Vec<String> = rows.iter().map(|i| i.session_id.clone()).collect();
-        match picker.key(key, ids.len()) {
-            PickerOutcome::Close => self.picker = None,
-            PickerOutcome::Select(i) => {
-                self.picker = None;
-                if ids[i] != self.session_id {
-                    return Some(vec![Effect::SwitchSession(ids[i].clone())]);
-                }
-            }
-            PickerOutcome::Handled => {}
-        }
-        Some(vec![])
     }
 
     /// 다음으로 답을 기다리는 다른 세션
@@ -1155,13 +1097,6 @@ impl UiState {
         self.transcript.status.state.map(|s| s.in_turn()).unwrap_or(false)
     }
 
-    /// 도는 아이콘이 화면에 있나 (있으면 다음 칸 때 다시 그린다, icons.rs): 고르기 창의 도는 세션 (답을 기다리는 세션은 `?n`이라
-    /// 돌지 않는다). 진행 줄·트리의 도는 아이콘은 화면 플러그인이 조각의 `anim`으로 돌린다
-    pub fn spinning(&self) -> bool {
-        let busy = |i: &porchr_proto::SessionInfo| i.waiting() == 0 && matches!(i.state, porchr_proto::SessionState::Running | porchr_proto::SessionState::AwaitingPermission);
-        // 고르기 창은 모든 세션
-        self.picker.is_some() && self.sessions.list.iter().any(busy)
-    }
 
     /// 알림 (정보): 알림 창에 잠깐 뜨고 지난 알림(`notify.history`)에 남는다
     pub fn notify(&mut self, msg: impl Into<String>) {
@@ -1490,21 +1425,6 @@ impl UiState {
     /// 화면 플러그인의 확인 창(이름이 confirm인 Lua 창)이 지금 확인 창을 맡아 지난 그림에 다 보였나: 그동안 키는 모두 그 창으로
     pub fn confirm_by_plugin(&self) -> bool {
         self.confirm.as_ref().is_some_and(|c| self.confirm_gate.borrow().visible == Some(c.id))
-    }
-
-    /// 이름 바꾸기 창을 연다 (목록에 없는 세션이면 알린다)
-    pub fn open_rename(&mut self, id: &str) {
-        match self.sessions.get(id) {
-            Some(i) => self.rename = Some(crate::session_edit::RenameEdit::new(i)),
-            None => self.notify(t!("state.no_sessions")),
-        }
-    }
-
-    /// 이름 바꾸기 창에 쓰는 중이면 붙여 넣는다
-    pub fn rename_paste(&mut self, text: &str) -> bool {
-        let Some(e) = self.rename.as_mut() else { return false };
-        e.paste(text);
-        true
     }
 
     /// 세션 id 전체를 복사한다 (`session.yank`, 화면 플러그인의 세션 정보 창 `y`)
@@ -1979,14 +1899,9 @@ impl UiState {
                     self.set_focus(self.usable(back));
                 }
             }
-            Action::SessionPick => {
-                self.picker = Some(Picker::default());
-            }
-            Action::SearchSessions => self.search_all.open(None, &self.cwd, Instant::now()),
             Action::SearchSessionsWord => self.search_all_word(),
             Action::WinCursorDown | Action::WinCursorUp | Action::WinCursorFirst | Action::WinCursorLast | Action::WinCursorHalfDown | Action::WinCursorHalfUp => self.panel_cursor(a, count),
             Action::SessionDelete => self.confirm_delete(vec![self.session_id.clone()]),
-            Action::SessionRename => self.open_rename(&self.session_id.clone()),
             Action::UsageRefresh => return Some(Effect::LoadUsage),
             Action::PermissionModeNext => return Some(Effect::PermissionModeNext),
             Action::SessionYank => return self.yank_session_id(&self.session_id.clone()),
@@ -2188,7 +2103,8 @@ mod tests {
         }
     }
 
-    /// 로드맵 U-a: 지금 세션 이름 바꾸기·id 복사 (트리 r·<A-j>는 화면 플러그인 시험 code_tree_tests.rs, 세션 정보 창은 code_lists_tests.rs)
+    /// 로드맵 U-a: 지금 세션 id 복사 (이름 바꾸기 창은 화면 플러그인 시험 code_sessions_tests.rs, 트리 r·<A-j>는 code_tree_tests.rs,
+    /// 세션 정보 창은 code_lists_tests.rs)
     #[test]
     fn rename_info_and_yank() {
         use crate::sessions::tests::info;
@@ -2198,15 +2114,6 @@ mod tests {
         let mut me = info("s", Idle, 2, 2);
         (me.title, me.title_source) = (Some("첫 질문".into()), Some(porchr_proto::TitleSource::Prompt));
         s.sessions.set_all(vec![me, info("t", Idle, 1, 1)]);
-        // 이름 바꾸기 창: 지금 이름으로 열고, 고친 이름을 Enter로 보낸다
-        s.handle(Action::SessionRename);
-        assert_eq!(s.rename.as_ref().map(|e| e.input.text().to_string()), Some("첫 질문".into()));
-        assert_eq!(s.shown_cursor(), CursorShape::Bar, "쓰는 동안 막대 커서");
-        press(&mut s, ctrl('u'));
-        typing(&mut s, "새 이름");
-        assert!(s.input.is_empty(), "글자는 입력창에 가지 않는다");
-        assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::RenameSession { session_id: "s".into(), title: Some("새 이름".into()) }]);
-        assert!(s.rename.is_none());
         // id 복사
         assert_eq!(s.handle(Action::SessionYank), Some(Effect::Copy("s".into())));
     }
@@ -2289,12 +2196,9 @@ mod tests {
         other.pending_permissions.push(perm("r"));
         s.sessions.set_all(vec![info("s", porchr_proto::SessionState::Idle, 1, 1), other]);
         assert_eq!(press(&mut s, ctrl('g')), vec![Effect::SwitchSession("other".into())], "Ctrl+G 답 대기 세션으로");
+        // 세션 고르기는 화면 플러그인 몫 (로드맵 UP-6c): 플러그인이 없으면 Ctrl+O는 알리기만
         press(&mut s, ctrl('o'));
-        assert!(s.picker.is_some(), "Ctrl+O 고르기 창");
-        typing(&mut s, "x");
-        assert!(s.input.is_empty(), "고르기 창이 열려 있으면 글자는 거르기에 간다");
-        press(&mut s, key(KeyCode::Esc));
-        assert!(s.picker.is_none());
+        assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("session.pick")), "{:?}", s.notice);
         // 세션 트리는 화면 플러그인 몫 (로드맵 UP-3): 플러그인이 없으면 Ctrl+T는 알리기만
         press(&mut s, ctrl('t'));
         assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("tree.toggle")), "{:?}", s.notice);
@@ -2444,26 +2348,13 @@ mod tests {
         assert_eq!(s.next_after_removal(), None, "남은 것이 없으면 새 세션");
     }
 
+    /// 세션 찾기 창은 화면 플러그인 (로드맵 UP-6c, code_sessions_tests.rs): 플러그인이 없으면 내장 Ctrl+F는 알리기만, 글자는 입력창 그대로
     #[test]
-    fn builtin_ctrl_f_opens_the_session_search_window_which_takes_every_key() {
-        use crate::sessions::tests::info;
-        use porchr_proto::SessionState::Idle;
+    fn builtin_ctrl_f_calls_the_session_search_of_the_screen_plugin() {
         let mut s = fresh();
-        s.sessions.set_all(vec![info("s", Idle, 1, 1), info("t", Idle, 2, 2)]);
         press(&mut s, ctrl('f'));
-        assert!(s.search_all.open, "내장 Ctrl+F로 세션 찾기 창");
-        typing(&mut s, "코끼리");
-        assert_eq!(s.search_all.query(), "코끼리", "글자는 찾기 창으로");
-        assert!(s.input.is_empty(), "입력창에는 가지 않는다");
-        assert!(press(&mut s, ctrl('t')).is_empty(), "Ctrl+T는 트리가 아니라 범위");
-        assert_eq!(s.search_all.scope, crate::search_all::Scope::Here);
-        press(&mut s, key(KeyCode::Esc));
-        assert!(!s.search_all.open, "Esc로 닫는다");
-        assert_eq!(s.focus, WinName::INPUT, "창을 닫으면 원래 창");
-        // 세션을 바꿔도 말·범위는 남는다
-        let t = s.for_session(&info("t", Idle, 2, 2));
-        assert_eq!(t.search_all.query(), "코끼리");
-        assert_eq!(t.search_all.scope, crate::search_all::Scope::Here);
+        assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("search.sessions")), "{:?}", s.notice);
+        assert_eq!(s.focus, WinName::INPUT);
     }
 
     /// sub 만들기 (로드맵 P4-1): 지금 세션이 main이면 그 아래, sub면 그 main 아래. 폴더는 지금 세션의 폴더 (트리 s는 화면 플러그인 시험)
@@ -2532,6 +2423,6 @@ mod tests {
         press(&mut s, key(KeyCode::Char('3')));
         assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::SetupSet("claude".into(), "bypass".into())]);
         assert!(!s.setup.open);
-        assert!(press(&mut s, ctrl('f')).is_empty() && s.search_all.open, "닫힌 뒤에는 원래 키");
+        assert!(press(&mut s, ctrl('f')).is_empty() && s.notice.as_ref().is_some_and(|(m, _)| m.contains("search.sessions")), "닫힌 뒤에는 원래 키");
     }
 }

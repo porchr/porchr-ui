@@ -1,10 +1,4 @@
 _version: 2
-session_edit.rename_title:
-  en: " Rename session %{id} "
-  ko: " 세션 이름 바꾸기 %{id} "
-session_edit.rename_hint:
-  en: "Enter rename · empty Enter: back to the automatic name · Esc cancel"
-  ko: "Enter 바꾸기 · 비우고 Enter면 자동 이름으로 · Esc 그만두기"
 session_edit.renamed:
   en: "Renamed: %{name}"
   ko: "이름을 바꿨다: %{name}"
