@@ -69,8 +69,13 @@ impl T {
 
     pub(crate) fn key(&mut self, ev: KeyEvent) -> Vec<Effect> {
         let st = &mut self.st;
+        // App::handle_key와 같은 차례: 엔진이 지키는 창 → 맡아 보이는 처음 실행 창·확인 창 → 답 창 → 플러그인 키맵
         let mut effects = if let Some(e) = st.overlay_key(&ev) {
             e
+        } else if st.setup_by_plugin() {
+            self.h.setup_key(&ev, st)
+        } else if st.confirm_by_plugin() {
+            self.h.confirm_key(&ev, st)
         } else {
             match st.ask_key(&ev) {
                 Some(e) => e,

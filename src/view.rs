@@ -3464,7 +3464,7 @@ pub(crate) mod tests {
         let prompt = prompt.map(|t| {
             let mut input = crate::input::TextInput::default();
             input.set_text(t);
-            Prompt { input, prefix: vec![Chunk::plain("> ")], bottom: false, line: None, multiline: false, wrap: false, body_hl: None, ellipsis: false, on_change: None, on_submit: None }
+            Prompt { input, prefix: vec![Chunk::plain("> ")], bottom: false, line: None, multiline: false, wrap: false, body_hl: None, ellipsis: false, on_change: None, on_submit: None, on_paste: None }
         });
         p.win_open(name, b, cfg, prompt).unwrap();
     }

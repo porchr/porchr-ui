@@ -265,6 +265,9 @@ pub struct Prompt {
     pub ellipsis: bool,
     pub on_change: Option<RegistryKey>,
     pub on_submit: Option<RegistryKey>,
+    /// 붙여 넣은 글을 넣기 전에 다듬는다 `fn(글) → 글|nil` (터미널에서 복사한 경로·세션 id의 끝 줄바꿈 떼기 등, 로드맵 UP-6c2).
+    /// nil이면 그대로. 한 줄 글 받는 줄은 그 뒤에도 줄바꿈을 빈칸으로
+    pub on_paste: Option<RegistryKey>,
 }
 
 impl Prompt {

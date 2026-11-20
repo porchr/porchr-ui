@@ -2122,6 +2122,21 @@ impl PluginHost {
     /// 글 받는 줄에 붙여 넣기 (포커스 창에 글 받는 줄이 있으면). 여러 줄이 아니면 줄바꿈은 빈칸으로
     pub fn prompt_paste(&mut self, st: &mut UiState, text: &str) -> Option<Vec<Effect>> {
         let win = st.focus;
+        // 붙여 넣은 글을 그 창이 다듬는다 (`on_paste`, 로드맵 UP-6c2): 오류면 알리고 그대로
+        let shape = {
+            let p = self.panels.borrow();
+            let pr = p.win(win)?.prompt.as_ref()?;
+            pr.on_paste.as_ref().and_then(|k| self.lua.registry_value::<Function>(k).ok())
+        };
+        let mut text = std::borrow::Cow::Borrowed(text);
+        if let Some(f) = shape {
+            self.push_state(st);
+            match f.call::<Option<String>>(text.to_string()) {
+                Ok(Some(t)) => text = std::borrow::Cow::Owned(t),
+                Ok(None) => {}
+                Err(e) => st.error(t!("plugin.error_prompt", win = win.name(), error = e)),
+            }
+        }
         let now = {
             let mut p = self.panels.borrow_mut();
             let pr = p.win_mut(win)?.prompt.as_mut()?;
@@ -2687,6 +2702,8 @@ impl PluginHost {
         snap["effort"] = json!(s.effort.as_ref().and_then(|e| e.level.clone()));
         // 띄운 폴더 (`--cwd`, 트리의 처음 범위, 플러그인 API 3), 레지스터를 시스템 클립보드에도 넣나 (`porchr.opt.clipboard`에 unnamedplus)
         snap["launch_cwd"] = json!(st.launch_cwd);
+        // 지금 세션의 폴더 (세션 목록이 아직 그 세션을 받지 않았어도: 폴더 고르기·이어받기 창의 "지금 폴더", 로드맵 UP-6c2)
+        snap["cwd"] = json!(st.cwd);
         // 마지막으로 그린 화면 크기 (로드맵 UP-6a2: 화면 기준 떠 있는 창의 자리를 셀 때)
         snap["screen"] = json!({ "width": st.wins.screen.width, "height": st.wins.screen.height });
         // 엔진의 최소판 답 고르기가 답 창 키를 받는 중 (답 창 플러그인 창 위에 떴다, 로드맵 UP-6a): 그동안 플러그인 창 키는 그 최소판에 넘긴다
@@ -6259,6 +6276,32 @@ error('x')
 
     /// 로드맵 UP-4: 보드 데이터 동작(인자 검사, 콜백은 일에 실려 코어의 답과 함께, 지우기 둘은 엔진의 확인 창 뒤), 보드 칸 읽기·읽지 못한
     /// 까닭, 아직 받지 않은 seq의 턴은 0, 다른 세션의 메시지로 뛰기
+    /// 글 받는 줄 `on_paste` (로드맵 UP-6c2): 붙여 넣은 글을 넣기 전에 그 창이 다듬는다 (nil이면 그대로, 한 줄이면 그 뒤에도 줄바꿈은 빈칸).
+    /// `porchr.state().cwd`는 지금 세션의 폴더
+    #[test]
+    fn prompt_on_paste_shapes_pasted_text_and_state_has_the_session_folder() {
+        let mut h = plugin_src(r##"
+            local b = porchr.buf.create()
+            porchr.win.open(b, { name = "pick", float = { relative = "screen", row = 0, col = 0, width = 30, height = 3 }, enter = true, modal = true,
+              prompt = { on_paste = function(t) if t == "그대로" then return nil end return (t:gsub("[\r\n]+$", "")) end } })
+            CWD = function() return porchr.state().cwd end
+        "##)
+        .unwrap();
+        let mut st = state();
+        h.start(&mut st);
+        h.fire_ui(&mut st, ratatui::layout::Rect::new(0, 0, 80, 24));
+        assert_eq!(st.focus, WinName::intern("pick"));
+        let text = |h: &PluginHost| h.lua.load(r#"return porchr.win.get_prompt("pick")"#).eval::<String>().unwrap();
+        h.prompt_paste(&mut st, "/a/b\n");
+        assert_eq!(text(&h), "/a/b", "끝 줄바꿈은 그 창이 뗐다");
+        h.prompt_paste(&mut st, "\nc\n");
+        assert_eq!(text(&h), "/a/b c", "가운데 줄바꿈은 엔진이 빈칸으로");
+        h.prompt_paste(&mut st, "그대로");
+        assert_eq!(text(&h), "/a/b c그대로", "nil이면 그대로");
+        h.push_state(&mut st);
+        assert_eq!(h.lua.load("return CWD()").eval::<String>().unwrap(), st.cwd);
+    }
+
     /// 이어받기 동작 (로드맵 UP-6c2, adopt_api.rs): 인자 모양을 보고, 이어받기는 콜백을 일에 싣고(코어의 답과 함께), 충돌 창은 엔진 확인 창
     /// (예·fork의 이어받기가 콜백을 싣는다). 에이전트 세션 목록은 뒤에서 묻는 fetch
     #[test]

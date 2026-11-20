@@ -281,6 +281,7 @@ fn prompt_from(lua: &Lua, t: &Table) -> mlua::Result<Prompt> {
         ellipsis: t.get::<Option<bool>>("ellipsis")?.unwrap_or(false),
         on_change: func("on_change")?,
         on_submit: func("on_submit")?,
+        on_paste: func("on_paste")?,
     })
 }
 
