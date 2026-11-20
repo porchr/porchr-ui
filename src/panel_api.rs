@@ -278,6 +278,7 @@ fn prompt_from(lua: &Lua, t: &Table) -> mlua::Result<Prompt> {
         multiline: t.get::<Option<bool>>("multiline")?.unwrap_or(false),
         wrap: t.get::<Option<bool>>("wrap")?.unwrap_or(false),
         body_hl: t.get::<Option<String>>("body_hl")?,
+        ellipsis: t.get::<Option<bool>>("ellipsis")?.unwrap_or(false),
         on_change: func("on_change")?,
         on_submit: func("on_submit")?,
     })

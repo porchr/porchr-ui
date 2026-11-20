@@ -855,6 +855,7 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
     let height = list.height as usize;
     let cursor_line = (cfg.cursor != CursorMode::None).then_some(x.cursor);
     let prompt_view = x.prompt.as_ref().map(|pr| (chunk_spans(&pr.prefix, wh, Style::new()), pr.input.text().to_string(), pr.input.cursor()));
+    let prompt_ellipsis = x.prompt.as_ref().is_some_and(|pr| pr.ellipsis);
     // 여러 줄 글 받는 줄 (로드맵 UP-4): 글 칸 폭으로 감은 화면 줄, 커서 (줄, 칸), 첫 글 줄의 화면 줄 수, 본문 꾸밈
     let multi_view = match (x.prompt.as_ref(), prompt_rect) {
         (Some(pr), Some(r)) if pr.wraps() => {
@@ -993,8 +994,22 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
                 it.next();
                 start = it.as_str();
             }
+            // 앞을 잘랐으면 `…` 한 칸을 앞에 (`ellipsis`, 로드맵 UP-6c): 그만큼 더 자른다
+            let cut = prompt_ellipsis && start.len() < line_before.len();
+            if cut {
+                while str_width(start) + 1 > room && !start.is_empty() {
+                    let mut it = start.chars();
+                    it.next();
+                    start = it.as_str();
+                }
+            }
             let off = before.len() - start.len();
-            (text[off..].replace('\n', " "), str_width(start))
+            let rest = text[off..].replace('\n', " ");
+            if cut {
+                (format!("…{rest}"), str_width(start) + 1)
+            } else {
+                (rest, str_width(start))
+            }
         } else {
             (text.clone(), str_width(before.rsplit('\n').next().unwrap_or("")))
         };
@@ -3710,9 +3725,31 @@ pub(crate) mod tests {
         let prompt = prompt.map(|t| {
             let mut input = crate::input::TextInput::default();
             input.set_text(t);
-            Prompt { input, prefix: vec![Chunk::plain("> ")], bottom: false, line: None, multiline: false, wrap: false, body_hl: None, on_change: None, on_submit: None }
+            Prompt { input, prefix: vec![Chunk::plain("> ")], bottom: false, line: None, multiline: false, wrap: false, body_hl: None, ellipsis: false, on_change: None, on_submit: None }
         });
         p.win_open(name, b, cfg, prompt).unwrap();
+    }
+
+    /// 한 줄 글 받는 줄이 넘치면 앞을 잘라 커서(끝)가 보이게, `ellipsis`면 자른 자리에 `…` (로드맵 UP-6c: 세션 찾기 창의 긴 말)
+    #[test]
+    fn lua_prompt_ellipsis_marks_the_cut_front() {
+        use crate::panel::{Anchor, Border, Dim, Float, Relative, WinCfg};
+        for ellipsis in [false, true] {
+            let mut s = UiState::new("9da9b80e-0000".into(), CWD.into(), None);
+            let fl = Float { relative: Relative::Screen, row: 0, col: 0, width: Dim::Cells(20), height: Dim::Cells(3), max_height: None, anchor: Anchor::Center, zindex: 50 };
+            lua_win(&s, "pick", &[], WinCfg { float: Some(fl), border: Border::Single, ..Default::default() }, Some(&format!("{}끝말", "가".repeat(20))));
+            s.panels.borrow_mut().win_mut(WinName::intern("pick")).unwrap().prompt.as_mut().unwrap().ellipsis = ellipsis;
+            s.set_focus(WinName::intern("pick"));
+            let mut t = Terminal::new(TestBackend::new(40, 10)).unwrap();
+            t.draw(|f| draw(f, &mut s)).unwrap();
+            let out = screen(&mut s, 40, 10);
+            let row = out.lines().find(|l| l.contains("끝말")).unwrap_or_else(|| panic!("{out}"));
+            let inner = row.split('│').nth(1).unwrap();
+            assert!(inner.starts_with(if ellipsis { "> …가" } else { "> 가" }), "{ellipsis}: {row}");
+            assert!(str_width(inner) <= 18, "글 칸 안: {row}");
+            let c = t.get_cursor_position().unwrap();
+            assert_eq!(c.x as usize, str_width(&row[..row.find("끝말").unwrap()]) + 4, "{ellipsis}: 터미널 커서는 친 글 끝");
+        }
     }
 
     /// 떠 있는 Lua 창 (플러그인 API 3, 로드맵 UP-2a2): 둥근 테두리·제목·바닥 글, 위 줄 글 받는 줄, 줄은 창 폭에서 잘린다,

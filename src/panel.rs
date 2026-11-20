@@ -261,6 +261,8 @@ pub struct Prompt {
     pub wrap: bool,
     /// 여러 줄이면 첫 글 줄 다음 줄들의 이름표 (보드 더하기 창의 자세히처럼 "첫 줄 = 제목, 다음 줄 = 본문", 로드맵 UP-4)
     pub body_hl: Option<String>,
+    /// 한 줄 글 받는 줄이 넘쳐 앞을 자르면 그 자리에 `…` (세션 찾기 창처럼 "앞이 더 있다"를 보인다, 로드맵 UP-6c)
+    pub ellipsis: bool,
     pub on_change: Option<RegistryKey>,
     pub on_submit: Option<RegistryKey>,
 }
