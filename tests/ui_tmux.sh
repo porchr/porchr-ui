@@ -3160,5 +3160,52 @@ printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 pass "세션 고르기·세션 찾기·이름 바꾸기: porchr-code pickers가 그린다 (테마 색, 찾은 말 칠하기), 끄면 알리기만"
 
+# --- 폴더 고르기·이어받기·처음 실행 창은 화면 플러그인 (로드맵 UP-6c2, ADR-0039): 폴더 골라 새 세션(Space fN, 트리 A)·에이전트 세션 이어받기
+#     (Space fa)·처음 실행 창(켤 때, Space ap)은 화면 묶음 porchr-code의 pickers 플러그인이 그린다 (위 장면들이 글을 본다: 글 그대로). 폴더는
+#     엔진 읽기 porchr.fs로, 이어받기 목록은 porchr.fetch("agent_sessions")로 읽는다. pickers를 끄면 폴더 고르기·이어받기 창은 없고 그 키는
+#     등록한 플러그인이 없다고 알린다. 처음 실행 창은 엔진 최소판 (같은 글·키, 색 없이: 화면 플러그인이 없어도 권한 모드를 고를 수 있다) ---
+export PORCHR_STATE_DIR="$TMP/state-up6c2"; answered
+printf "$KO" > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+FP_ESC=$'\e'
+fp_colored() { local n; n="$(line_of "$1")"; [ -n "$n" ] && "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | sed -n "${n}p" | grep -qE "${FP_ESC}\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]"; }
+SFP="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SFP" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (폴더 고르기·이어받기·처음 실행)"
+keys Space; text "fN"; wait_for "┌ 새 세션 · 폴더 고르기" || fail "Space fN 폴더 고르기 (pickers 플러그인)"
+fp_colored "┌ 새 세션 · 폴더 고르기" || fail "pickers 플러그인의 폴더 고르기: 테두리는 테마 색"
+keys Escape; sleep 0.2
+has "┌ 새 세션 · 폴더 고르기" && fail "Esc로 폴더 고르기를 닫는다"
+keys Space; text "fa"; wait_for "에이전트 세션 이어받기 · Claude Code" || fail "Space fa 이어받기 (pickers 플러그인)"
+fp_colored "에이전트 세션 이어받기 · Claude Code" || fail "pickers 플러그인의 이어받기 창: 테두리는 테마 색"
+keys Escape; sleep 0.2
+has "에이전트 세션 이어받기" && fail "Esc로 이어받기 창을 닫는다"
+keys Space; text "ap"; wait_for "$FIRST" || fail "Space ap 처음 실행 창 (pickers 플러그인)"
+fp_colored "처음 실행 · 권한 모드" || fail "pickers 플러그인의 처음 실행 창: 테두리는 테마 색"
+fp_colored "sandboxed container/VM" || fail "pickers 플러그인의 처음 실행 창: bypass 경고는 테마 색"
+keys Escape; sleep 0.3
+has "$FIRST" && fail "Esc로 처음 실행 창을 닫는다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+# pickers를 끄면 폴더 고르기·이어받기는 알리기만, 처음 실행 창은 엔진 최소판
+printf "$KO"'[ui]\ndisable = ["porchr-code.pickers"]\n' > "$PORCHR_CONFIG"
+ui "$SFP" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (pickers만 끔, 폴더 고르기·이어받기·처음 실행)"
+keys Space; text "fN"; wait_for "session.new_folder을(를) 등록한" || fail "pickers를 끄면 Space fN은 등록한 플러그인이 없다고 알린다"
+has "┌ 새 세션 · 폴더 고르기" && fail "pickers를 끄면 폴더 고르기 창이 없다"
+keys Space; text "fa"; wait_for "session.adopt을(를) 등록한" || fail "pickers를 끄면 Space fa도 알리기만"
+has "에이전트 세션 이어받기" && fail "pickers를 끄면 이어받기 창이 없다"
+keys Space; text "ap"; wait_for "$FIRST" || fail "pickers를 끄면 처음 실행 창은 엔진 최소판"
+has "sandboxed container/VM" || fail "최소판도 같은 글 (bypass 경고)"
+fp_colored "처음 실행 · 권한 모드" && fail "최소판 처음 실행 창은 색이 없다 (테두리·제목)"
+fp_colored "sandboxed container/VM" && fail "최소판 처음 실행 창은 bypass 경고도 색 없이"
+keys 1; wait_for "❯ 1\. manual" || fail "최소판에서도 숫자로 고른다"
+keys Enter; sleep 0.3
+has "$FIRST" && fail "최소판에서도 Enter로 정하면 닫힌다"
+grep -q '"manual"' "$PORCHR_STATE_DIR/setup.json" || fail "최소판의 답도 state 폴더에"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+pass "폴더 고르기·이어받기·처음 실행: porchr-code pickers가 그린다 (테마 색), 끄면 폴더 고르기·이어받기는 알리기만, 처음 실행 창은 엔진 최소판(색 없이 같은 글·키)"
+
 UI_TMUX_PASSED=1
 echo "PASS"
