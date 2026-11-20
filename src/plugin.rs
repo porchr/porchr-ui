@@ -18,7 +18,7 @@
 //!   (조각)과 `title_pos`·`footer_pos`, `padding`(수 | {위아래, 양옆} | {위, 오른쪽, 아래, 왼쪽}), `winhl`(이 창 안 이름표 바꾸기),
 //!   `cursor`("engine": 엔진이 줄 커서를 갖고 `win.cursor_*`가 옮긴다 | "plugin" | "none"), `cursorline`(이름표 `CursorLine`), `wrap`,
 //!   `scrolloff`, `focusable`, `enter`(열며 포커스), `modal`, `tab`(Tab 차례), `prompt`(글 받는 줄 `{ text, prefix, row = 0 | -1, multiline,
-//!   body_hl, on_change = fn(text), on_submit = fn(text) }`). 떠 있는 창은 zindex·연 차례로 쌓이고, 옮기는 동안의 내장 떠 있는 창(고르기 창 등)이 그 위다.
+//!   body_hl, on_change = fn(text), on_submit = fn(text) }`). 떠 있는 창은 zindex·연 차례로 쌓이고, 엔진이 지키는 창(확인 창·처음 실행 창)과 엔진 최소판이 그 위다.
 //!   닫히거나 숨으면 포커스는 그 앞에 있던 창으로. 동작 `win.cursor_down/up/first/last/half_down/half_up`(포커스 창의 엔진 커서, 숫자 접두)
 //! - **배치 `porchr.layout.set(fn(screen) -> 나무)`**·`refresh()`: 마디는 `{ win = "이름" }` | `{ dir = "row"|"col", 마디, … }` |
 //!   `{ gap = n, when_min, when_shown = 이름|{이름…} }`, 크기 `size`(칸 | "N%" | "content")·`min`·`max`(하나나 여럿: 큰 것까지)·`grow`·
@@ -56,7 +56,7 @@
 //!   작업 표(`job:kill()`), res = `{code, signal, stdout, stderr, timed_out, truncated}`. 작업은 제 프로세스 묶음에서 돈다: 터미널을 읽으면 멈추고,
 //!   시간 넘김·kill·porchr-ui가 꺼질 때 묶음째 끈다. 콜백은 출력 파이프가 닫힌 뒤 (남긴 프로세스가 쥐고 있으면 timeout까지)
 //! - **동작**: `porchr.action.register(name, fn(ctx), { desc, count })`(ctx = `{count, args}`, 키맵·버튼·`porchr.action`이 엔진 동작보다 먼저
-//!   찾는다. 엔진 동작은 "부품 동작"(`Action::is_component`)만 덮는다), `porchr.action(name, args?, fn(ok, 값)?)`(인자를 받는 엔진 동작:
+//!   찾는다. 엔진 동작은 덮지 못한다: 옮기는 동안 덮을 수 있던 "부품 동작" 목록은 로드맵 UP-6c2에서 비었다), `porchr.action(name, args?, fn(ok, 값)?)`(인자를 받는 엔진 동작:
 //!   `session.switch{id}`·`session.new{cwd}`. 콜백은 그 일이 다 돈 뒤에 부른다: 엔진 동작의 ok는 그 일을 했다는 뜻이고, 코어가 거절한 것은
 //!   알림으로만 보인다. 등록한 Lua 동작이면 바로 부르고 ok·돌려준 값), `porchr.fetch(name, args?, fn(ok, 값))`(이름: `sessions`, 값은
 //!   `porchr.sessions()`와 같은 모양 / `board`, 로드맵 UP-6b2). 읽는 동안 부른 콜백 동작·fetch는 다 읽은 뒤에 한다 (콜백 없는 동작은 버린다)
@@ -197,7 +197,7 @@
 //! 로드맵 UP-6a2에서 더한 것 (확인 창·알림 창을 화면 묶음으로 옮기며, 엔진 일반):
 //! - `porchr.win.get_view(w)`에 `rect`(틀까지)·`inner`(틀 안) = `{ row, col, width, height }` (화면 칸, 0부터: 그리기 전에 푼 자리, 자리가 없으면 0칸).
 //!   엔진 창 `"transcript"`·`"input"`도 (`width`·`height`는 틀 안 크기, `top`은 없다). `porchr.state().screen` = `{ width, height }`
-//! - 떠 있는 창의 `zindex`가 200 이상이면 맨 위 층: 옮기는 동안의 내장 고르기 창 위, 확인·처음 실행 창 밑에 그린다 (알림 창).
+//! - 떠 있는 창의 `zindex`가 200 이상이면 맨 위 층: 다른 떠 있는 창 위, 확인·처음 실행 창 밑에 그린다 (알림 창).
 //!   보이는 답 창과 겹치는 맨 위 층 창은 그동안 그리지 않는다 (답 창을 가린 채 답하지 않게: 그동안 엔진이 떠 있는 새 알림 하나를 맨 아래 줄에).
 //!   답 창(`permission`)을 맨 위 층 zindex로 열어도 답 창이다
 //! - **확인 창** (confirm_api.rs): 엔진 동작이 연 확인 창(세션 지우기·보드 항목·칸 지우기·흐름 넘기기·이어받기와 보내기 충돌)을
@@ -449,8 +449,8 @@
 //!   로드맵 P4-1 (ADR-0018): 트리는 경로 > main > sub. sub가 있는 main 줄도 `h` `l` `za`로 접는 블록이다 (Enter는 그 세션으로).
 //!   `tree.scope_main`(지금 세션의 main과 그 sub만 ↔ 그 전 범위. `tree.scope`는 이것을 끈다).
 //!   로드맵 5b: `tree.yank`(커서 세션의 id 전체, 폴더 줄이면 폴더 경로. 본문 `y`와 같이 레지스터에, 클립보드를 쓰면 시스템 클립보드에도),
-//!   `session.new_folder`(폴더 골라 새 세션 창, 어디서나. 창 안 키는 porchr-ui가 받는다: folder_pick.rs).
-//!   로드맵 U-d2 (ADR-0038): `session.adopt`(에이전트 세션 이어받기 창, 어디서나. 창 안 키와 충돌 창 `y` `f` `n`은 porchr-ui가 받는다: adopt.rs),
+//!   `session.new_folder`(폴더 골라 새 세션 창, 어디서나. 로드맵 UP-6c2부터 화면 플러그인 동작: 화면 묶음 porchr-code pickers).
+//!   로드맵 U-d2 (ADR-0038): `session.adopt`(에이전트 세션 이어받기 창, 어디서나. 로드맵 UP-6c2부터 화면 플러그인 동작, 충돌 창은 엔진 확인 창),
 //!   `session.fork`(지금 세션 fork), `tree.fork`(트리 커서 세션 fork, 트리에 있을 때만).
 //!   로드맵 8b3: `tasks.jump`(도는 백그라운드 작업을 띄운 도구 블록으로, 누를 때마다 다음 작업). state 표 `effort`(다음 메시지가 쓸
 //!   effort, 모르거나 보내지 않으면 nil), `background_tasks`(`{task_id, task_type, subagent_type, description, tool_uses, total_tokens}`의 목록,
@@ -3734,7 +3734,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                 if name.is_empty() || name.starts_with("mode.") {
                     return Err(rt(t!("plugin.unknown_action", name = name)));
                 }
-                if Action::from_name(&name).is_some_and(|a| !a.is_component()) {
+                if Action::from_name(&name).is_some() {
                     return Err(rt(t!("plugin.action_engine_taken", name = name)));
                 }
                 let desc = opts.as_ref().map(|o| o.get::<Option<String>>("desc")).transpose()?.flatten();
@@ -5464,7 +5464,7 @@ mod tests {
     }
 
     /// 창의 화면 자리 (로드맵 UP-6a2): `get_view`의 `rect`(틀까지)·`inner`(틀 안)는 Lua 창과 엔진 창(대화 창·입력창) 모두, 그리기 전에 푼 것.
-    /// `state().screen`은 화면 크기. zindex 200 이상인 떠 있는 Lua 창은 옮기는 동안의 내장 떠 있는 창(고르기 창) 위에 그린다
+    /// `state().screen`은 화면 크기. zindex 200 이상인 떠 있는 Lua 창은 다른 떠 있는 창(고르기 창) 위에 그린다
     #[test]
     fn window_rects_screen_and_top_layer() {
         let mut h = plugin_src(
@@ -5472,6 +5472,9 @@ mod tests {
             local b = porchr.buf.create()
             porchr.buf.set_lines(b, { "맨 위 층 창" })
             porchr.win.open(b, { name = "top", float = { relative = "screen", anchor = "center", width = 20, height = 3, zindex = 200 }, border = "single", padding = { 0, 1 }, focusable = false })
+            local pb = porchr.buf.create()
+            porchr.buf.set_lines(pb, { "폴더 고르기 같은 고르기 창" })
+            OPEN_PICK = function() porchr.win.open(pb, { name = "pick", float = { relative = "screen", anchor = "center", width = 60, height = 12, zindex = 100 }, border = "single", enter = true, modal = true }) end
             porchr.on_ui("resize", function()
               local v, t, i, s = porchr.win.get_view("top"), porchr.win.get_view("transcript"), porchr.win.get_view("input"), porchr.state().screen
               _G.seen = string.format("top %d,%d %dx%d in %d,%d %dx%d | tr %d,%d %dx%d | in %d,%d %dx%d in %d,%d | %dx%d",
@@ -5488,15 +5491,14 @@ mod tests {
         let seen: String = h.lua.globals().get("seen").unwrap();
         // 내장 기본 배치 (100×30): 대화 창 위 여백 1, 대화 창과 입력창 사이 한 줄, 입력창 3줄(한 줄 테두리)·최소 상태 한 줄
         assert_eq!(seen, "top 13,40 20x3 in 14,42 16x1 | tr 1,0 100x24 | in 26,0 100x3 in 27,1 | 100x30", "그리기 전에 푼 자리");
-        // 옮기는 동안의 내장 고르기 창(폴더 고르기)이 열려도 맨 위 층 창은 그 위에
-        let _ = st.handle(Action::NewSessionFolder);
+        // 고르기 창(zindex 100)이 열려도 맨 위 층 창은 그 위에
+        h.lua.load("OPEN_PICK()").exec().unwrap();
+        h.fire_ui(&mut st, TEST_SCREEN);
         let out = crate::view::screen(&mut st, 100, 30);
-        assert!(out.contains("맨 위 층 창") && out.contains("폴더 고르기"), "{out}");
+        assert!(out.contains("맨 위 층 창") && out.contains("폴더 고르기 같은 고르기 창"), "{out}");
         // zindex를 낮추면 고르기 창 밑 (전처럼)
         h.lua.load(r#"porchr.win.set_config("top", { float = { relative = "screen", anchor = "center", width = 20, height = 3, zindex = 50 } })"#).exec().unwrap();
-        st.folder_pick = None;
         h.fire_ui(&mut st, TEST_SCREEN);
-        let _ = st.handle(Action::NewSessionFolder);
         let out = crate::view::screen(&mut st, 100, 30);
         assert!(!out.contains("맨 위 층 창"), "{out}");
     }
@@ -6622,37 +6624,17 @@ error('x')
         assert_eq!(which_key_now(&mut h, &mut st).entries, vec![WhichEntry { key: "x".into(), label: "끝".into(), group: false }]);
     }
 
-    #[test]
-    fn nvim_space_f_shift_n_opens_the_folder_window() {
-        let mut h = nvim();
-        let mut st = state();
-        h.start(&mut st);
-        assert!(press(&mut h, &mut st, "<leader>fN").is_empty());
-        assert!(st.folder_pick.is_some(), "<leader>fN: 폴더 골라 새 세션 창");
-        // 창이 모든 키를 먼저 받는다 (j는 글자, Esc는 닫기)
-        press(&mut h, &mut st, "j");
-        assert_eq!(st.folder_pick.as_ref().map(|f| f.text().to_string()).as_deref(), Some("j"));
-        press(&mut h, &mut st, "<Esc>");
-        assert!(st.folder_pick.is_none(), "Esc로 닫는다");
-        assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
-        // 경로를 쳐서 Enter면 그 폴더에 새 세션 (트리 A는 화면 플러그인 시험)
-        press(&mut h, &mut st, "<leader>fN");
-        assert_eq!(press(&mut h, &mut st, "/<CR>"), vec![Effect::NewSession(Some("/".into()))]);
-        assert!(st.folder_pick.is_none(), "고르면 닫힌다");
-    }
-
-    /// 로드맵 U-d2: `<leader>fa` 이어받기 창 (창이 키를 먼저 받는다), `<leader>bf` 지금 세션 fork, 트리 `c` 커서 세션 fork (트리 밖의 `c`는 바꾸기 연산자 그대로)
+    /// 로드맵 5b·U-d2: `<leader>fN` 폴더 골라 새 세션·`<leader>fa` 이어받기 창은 로드맵 UP-6c2부터 화면 묶음 pickers의 창 (code_folder_adopt_tests.rs).
+    /// 여기는 porchr-nvim만: 등록한 플러그인이 없다고 알린다 (모르는 동작이 아니다). `<leader>bf` 지금 세션 fork, 트리 밖의 `c`는 바꾸기 연산자 그대로
     #[test]
     fn nvim_adopt_window_and_fork_keys() {
         let mut h = nvim();
         let mut st = state();
         h.start(&mut st);
-        assert_eq!(press(&mut h, &mut st, "<leader>fa"), vec![Effect::LoadAgentSessions("claude".into())], "<leader>fa: 이어받기 창, 목록을 코어에 묻는다");
-        assert!(st.adopt.is_some());
-        press(&mut h, &mut st, "j");
-        assert_eq!(st.adopt.as_ref().map(|a| a.text().to_string()).as_deref(), Some("j"), "창이 모든 키를 먼저 받는다");
-        press(&mut h, &mut st, "<Esc>");
-        assert!(st.adopt.is_none(), "Esc로 닫는다");
+        assert!(press(&mut h, &mut st, "<leader>fN").is_empty());
+        assert!(st.history.iter().any(|n| n.msg.contains("session.new_folder을(를) 등록한")), "{:?}", st.history.last());
+        assert!(press(&mut h, &mut st, "<leader>fa").is_empty());
+        assert!(st.history.iter().any(|n| n.msg.contains("session.adopt을(를) 등록한")), "{:?}", st.history.last());
         assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
         let me = st.session_id.clone();
         assert_eq!(press(&mut h, &mut st, "<leader>bf"), vec![Effect::ForkSession { session_id: me.clone(), then_prompt: None }], "<leader>bf: 지금 세션 fork");

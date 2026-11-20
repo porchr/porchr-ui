@@ -247,6 +247,46 @@ fn pasting_is_one_line_and_refreshes_rows() {
     assert_eq!(typed(&t), "~/dev/porchr-ui x", "가운데 줄바꿈은 빈칸 (입력 줄은 한 줄)");
 }
 
+/// nvim 모양: `<leader>fN`·`<leader>fa`로 열고, 창이 키를 먼저 받는다 (j는 글자), Esc로 닫으면 NORMAL 그대로. 경로를 쳐서 Enter면 그 폴더에
+#[test]
+fn nvim_keys_open_the_windows_and_letters_are_typed_there() {
+    let root = tree();
+    let mut t = T::new(true, None, folder_state(&root));
+    set_home(&mut t, "folder", &s(&root.join("home")));
+    t.press("<Space>fN");
+    t.press("j");
+    assert_eq!(typed(&t), "j", "창이 모든 키를 먼저 받는다");
+    t.press("<Esc>");
+    assert!(!t.frame().contains("폴더 고르기") && t.st.mode_label.as_deref() == Some("NORMAL"), "Esc로 닫는다");
+    t.press("<Space>fN");
+    assert_eq!(t.press("/<CR>"), vec![Effect::NewSession(Some("/".into()))]);
+    let e = t.press("<Space>fa");
+    assert!(e.iter().any(|e| matches!(e, Effect::Fetch { name, .. } if name == "agent_sessions")), "{e:?}");
+    t.press("j");
+    let text: String = t.h.lua.load(r#"return require("porchr_code.pickers.adopt").current().text"#).eval().unwrap();
+    assert_eq!(text, "j");
+    t.press("<Esc>");
+    assert!(!t.frame().contains("에이전트 세션 이어받기") && t.st.mode_label.as_deref() == Some("NORMAL"));
+}
+
+/// 좁은 화면에서도 줄은 화면 폭 안, 80칸에서도 안내 줄 끝의 수가 보이고, 낮은 화면에서도 안내 줄이 테두리 안에
+#[test]
+fn folder_picker_fits_narrow_and_low_screens() {
+    let root = tree();
+    let mut t = folder_t(&root);
+    t.w = 40;
+    t.ht = 12;
+    for line in t.frame().lines() {
+        assert!(unicode_width::UnicodeWidthStr::width(line) <= 40, "넘친 줄: {line}");
+    }
+    t.w = 80;
+    t.ht = 24;
+    assert!(t.frame().contains("1/2"), "{}", t.frame());
+    t.ht = 7;
+    let low = t.frame();
+    assert!(low.contains("1/2") && low.contains("폴더 › "), "{low}");
+}
+
 /// 보는 세션이 바뀌면 그만둔다 (앞 세션의 폴더로 새 세션을 만들지 않게)
 #[test]
 fn folder_picker_closes_when_the_session_changes() {

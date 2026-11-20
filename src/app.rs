@@ -36,10 +36,8 @@ pub struct Hello {
 pub enum Background {
     Files { session_id: String, query: String, result: Result<porchr_proto::rpc::FileSuggestionsResult> },
     PermissionMode { session_id: String, result: Result<porchr_proto::rpc::PermissionModeSetResult> },
-    /// 이어받기 창의 목록 (`agent_session.list`, 로드맵 U-d2)
-    AgentSessions(Result<porchr_proto::rpc::AgentSessionListResult>),
-    /// 이어받기 (`session.adopt`): 번호표·물은 것과 답 (열려 있으면 같은 것으로 다시 묻는다). `cb`: 화면 플러그인의 `session.adopt_id` 콜백
-    Adopted { ticket: u64, agent: String, key: String, label: String, fork: bool, cwd: Option<String>, cb: Option<u64>, result: Result<porchr_proto::rpc::AdoptResult> },
+    /// 이어받기 (`session.adopt`, 로드맵 UP-6c2 adopt_api.rs): 보이는 이름(오류 글), 화면 플러그인의 콜백, 답
+    Adopted { label: String, cb: Option<u64>, result: Result<porchr_proto::rpc::AdoptResult> },
     /// 뒤에서 한 `porchr.fetch` (에이전트 세션 목록: 그 CLI 기록을 읽는 데 걸린다, 로드맵 UP-6c2): 콜백 번호와 답 (아니면 까닭 글)
     Fetched { id: u64, result: std::result::Result<serde_json::Value, String> },
     /// 다음 고리에서 할 일 (플러그인 콜백이 쌓은 일)
@@ -83,8 +81,6 @@ pub struct App {
     notifier: Notifier,
     /// 뒤에서 한 코어 호출의 답 ([`Background`])
     bg_tx: mpsc::UnboundedSender<Background>,
-    /// 마지막으로 건 이어받기의 번호표 (`Effect::Adopt`마다 하나씩 는다)
-    adopt_seq: u64,
     bg_rx: Option<mpsc::UnboundedReceiver<Background>>,
     /// 권한 모드 바꾸기가 코어에서 도는 세션과 그동안 더 누른 수 (Shift+Tab을 빨리 여러 번 눌러도 세션마다 하나씩, 코어가 앞 것의
     /// 결과에서 다음을 고른다. 다른 세션에서 누른 것은 따로 센다, 검토 R7)
@@ -124,7 +120,7 @@ impl App {
             // 읽은 플러그인은 기록만 (로드맵 8b I7: 켤 때마다 뜨던 알림)
             state.log(t!("app.plugins_loaded", names = p.loaded.join(", ")));
         }
-        Self { client, paths, state, new_session_mode, plugin, notifier, bg_tx, bg_rx: Some(bg_rx), mode_busy: Default::default(), adopt_seq: 0 }
+        Self { client, paths, state, new_session_mode, plugin, notifier, bg_tx, bg_rx: Some(bg_rx), mode_busy: Default::default() }
     }
 
     /// 뒤에서 한 코어 호출의 답을 받는 쪽 (main.rs 루프가 한 번 가져간다)
@@ -199,28 +195,21 @@ impl App {
     pub fn on_background(&mut self, done: Background) -> Vec<Effect> {
         match done {
             Background::Effects(e) => return e,
-            Background::AgentSessions(result) => {
-                let load = match result {
-                    Ok(r) => crate::adopt::Load::Ready(r),
-                    Err(e) if rpc_code(&e) == Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) => crate::adopt::Load::Unsupported(t!("app.adopt_unsupported").into_owned()),
-                    Err(e) => crate::adopt::Load::Failed(rpc_message(&e)),
-                };
-                self.state.adopt_loaded(load);
-            }
-            // 화면 플러그인이 건 이어받기 (`session.adopt_id`, adopt_api.rs): 답을 콜백으로. 화면을 옮기는 일은 플러그인이 한다.
-            // 코어가 거절했거나 알 수 없는 답이면 엔진이 오류로 알리고 ok = false
-            Background::Adopted { label, cb: Some(id), result, .. } => {
+            // 화면 플러그인이 건 이어받기 (`session.adopt_id`·충돌 창, adopt_api.rs): 답을 콜백으로. 화면을 옮기는 일은 플러그인이 한다.
+            // 코어가 거절했거나 알 수 없는 답이면 엔진이 오류로 알리고 ok = false (콜백이 없어도 알린다)
+            Background::Adopted { label, cb, result } => {
                 let answer = match result {
                     Ok(r) => crate::adopt_api::answer_json(&r),
                     Err(e) => Err(crate::adopt_api::failed_text(rpc_code(&e), &rpc_message(&e), &label)),
                 };
-                return vec![match answer {
-                    Ok(v) => Effect::PluginCallback { id, ok: true, value: Some(v) },
+                let (ok, value) = match answer {
+                    Ok(v) => (true, v),
                     Err(m) => {
                         self.state.error(m.clone());
-                        Effect::PluginCallback { id, ok: false, value: Some(json!(m)) }
+                        (false, json!(m))
                     }
-                }];
+                };
+                return cb.map(|id| Effect::PluginCallback { id, ok, value: Some(value) }).into_iter().collect();
             }
             Background::Fetched { id, result } => {
                 let (ok, value) = match result {
@@ -228,10 +217,6 @@ impl App {
                     Err(m) => (false, json!(m)),
                 };
                 return vec![Effect::PluginCallback { id, ok, value: Some(value) }];
-            }
-            Background::Adopted { ticket, agent, key, label, fork, cwd, cb: None, result } => {
-                let answer = result.map_err(|e| (rpc_code(&e), rpc_message(&e)));
-                return self.state.adopt_answered(crate::adopt::Asked { ticket, agent, key, label, fork, cwd }, answer);
             }
             Background::Files { session_id, query, result } => match result {
                 Ok(r) => {
@@ -331,7 +316,7 @@ impl App {
         let key = &crate::termkeys::normalize(key);
         // 사용자가 누른 키: 답(답 창 플러그인·엔진 동작 permission.allow 등)을 받을 수 있는 때 (로드맵 UP-6a, ask_api.rs)
         self.state.ask_gate.borrow_mut().user_input(true);
-        // 옮기는 동안의 내장 떠 있는 창(고르기 창 등)이 열려 있으면 모든 키를 먼저 받는다
+        // 엔진이 지키는 창(처음 실행 창·확인 창)·찾기 줄이 떠 있으면 그것이 모든 키를 먼저 받는다
         let effects = self.handle_key_inner(key);
         self.state.ask_gate.borrow_mut().user_input(false);
         // 글이 바뀌었으면 자동완성 메뉴를 다시 만든다 (complete.rs)
@@ -383,7 +368,7 @@ impl App {
     }
 
     /// 마우스 (로드맵 UP-2b): 왼쪽 단추 누르기는 누른 창으로 포커스·버튼·`on_click`, 휠은 그 창을 넘긴다. 맨 위 창부터 찾는다.
-    /// 옮기는 동안의 내장 떠 있는 창이 열려 있으면 받지 않는다. 대화 창·입력창 안의 글자 커서·끌어 고르기는 아직 없다 (porchr-ui#11)
+    /// 처음 실행 창·확인 창·찾기 줄이 떠 있으면 받지 않는다 (`UiState::overlay_open`). 대화 창·입력창 안의 글자 커서·끌어 고르기는 아직 없다 (porchr-ui#11)
     pub fn handle_mouse(&mut self, ev: &ratatui::crossterm::event::MouseEvent) -> Vec<Effect> {
         // 사용자가 누른 마우스도 답을 받을 수 있는 때 (로드맵 UP-6a)
         self.state.ask_gate.borrow_mut().user_input(true);
@@ -1079,26 +1064,14 @@ impl App {
             }
             Effect::FileSuggestions(query) => self.ask_files(query),
             Effect::PermissionModeNext => self.next_permission_mode(),
-            Effect::LoadAgentSessions(agent) => {
-                let client = self.client.clone();
-                self.background(async move {
-                    let params = porchr_proto::rpc::AgentSessionListParams { agent, cwd: None };
-                    Background::AgentSessions(client.call_as(method::AGENT_SESSION_LIST, params).await)
-                });
-            }
+            // 이어받기 (화면 플러그인의 이어받기 창이 기다리는 동안만 답이 화면을 옮긴다: 번호표는 플러그인이 갖는다)
             Effect::Adopt { agent, key, label, fork, cwd, cb } => {
-                // 번호표: 이어받기 창이 이 이어받기를 기다리는 동안만 답이 화면을 옮긴다 (닫았거나 다른 것을 걸었으면 알리기만, 검토 R1)
-                self.adopt_seq += 1;
-                let ticket = self.adopt_seq;
-                if let (None, Some(ap)) = (cb, self.state.adopt.as_mut()) {
-                    ap.busy = Some((ticket, label.clone()));
-                }
                 let client = self.client.clone();
                 let permission_mode = self.new_session_mode.clone();
                 self.background(async move {
                     let params = porchr_proto::rpc::AdoptParams { agent: agent.clone(), agent_session: key.clone(), fork, permission_mode, cwd: cwd.clone() };
                     let result = client.call_as(method::SESSION_ADOPT, params).await;
-                    Background::Adopted { ticket, agent, key, label, fork, cwd, cb, result }
+                    Background::Adopted { label, cb, result }
                 });
             }
             Effect::ForkSession { session_id, then_prompt } => self.fork_session(session_id, then_prompt).await,

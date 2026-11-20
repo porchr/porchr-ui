@@ -7,9 +7,7 @@
 //!   [`Sessions::ended`]에 적어 `on_ui("sessions")`로 넘기고, 내보내기(`[ui] notify` 방법·tmux 감싸기, [`Notifier::sequence_for`])만 한다
 //! - 고르기 창: 답을 기다리는 세션 → 턴이 도는 세션 → 최근 순. 글을 치면 이름·폴더·id로 거른다
 
-use crate::input::TextInput;
 use porchr_proto::SessionInfo;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::HashSet;
 
 #[derive(Debug, Default)]
@@ -138,76 +136,6 @@ impl Sessions {
         let mut v: Vec<&SessionInfo> = self.list.iter().filter(|i| i.session_id != current && i.waiting() > 0).collect();
         v.sort_by_key(|i| i.created_ts);
         v
-    }
-}
-
-/// 고르기 창 (오버레이)
-#[derive(Debug, Default)]
-pub struct Picker {
-    pub filter: TextInput,
-    pub cursor: usize,
-    /// 마지막으로 그린 목록 높이 (줄 수). Ctrl+d·Ctrl+u가 그 절반씩 뛴다. 그리기 전이면 0
-    pub shown: std::cell::Cell<usize>,
-}
-
-#[derive(Debug, PartialEq)]
-pub enum PickerOutcome {
-    Close,
-    /// 걸러진 줄의 위치
-    Select(usize),
-    Handled,
-}
-
-impl Picker {
-
-    /// 반 화면: 그린 높이의 절반 (그리기 전이면 10줄의 절반)
-    fn half(&self) -> usize {
-        match self.shown.get() {
-            0 => 5,
-            h => (h / 2).max(1),
-        }
-    }
-
-    pub fn key(&mut self, key: &KeyEvent, rows: usize) -> PickerOutcome {
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let alt = key.modifiers.contains(KeyModifiers::ALT);
-        let moved = |d: isize, cursor: &mut usize| {
-            if rows > 0 {
-                *cursor = (*cursor as isize + d).clamp(0, rows as isize - 1) as usize;
-            }
-        };
-        match key.code {
-            KeyCode::Esc => return PickerOutcome::Close,
-            KeyCode::Char('o') if ctrl => return PickerOutcome::Close,
-            KeyCode::Enter => return if rows > 0 { PickerOutcome::Select(self.cursor.min(rows - 1)) } else { PickerOutcome::Handled },
-            KeyCode::Up => moved(-1, &mut self.cursor),
-            KeyCode::Down => moved(1, &mut self.cursor),
-            KeyCode::Char('p') if ctrl => moved(-1, &mut self.cursor),
-            KeyCode::Char('n') if ctrl => moved(1, &mut self.cursor),
-            // 반 화면 (LazyVim snacks picker의 list_scroll_down·up)
-            KeyCode::Char('d') if ctrl => moved(self.half() as isize, &mut self.cursor),
-            KeyCode::Char('u') if ctrl => moved(-(self.half() as isize), &mut self.cursor),
-            KeyCode::Home => self.cursor = 0,
-            KeyCode::End => moved(isize::MAX / 2, &mut self.cursor),
-            KeyCode::Backspace => {
-                self.filter.backspace();
-                self.cursor = 0;
-            }
-            KeyCode::Char('w') if ctrl => {
-                self.filter.delete_word_back();
-                self.cursor = 0;
-            }
-            KeyCode::Char('c') if ctrl => {
-                self.filter.clear();
-                self.cursor = 0;
-            }
-            KeyCode::Char(c) if !ctrl && !alt => {
-                self.filter.insert_char(c);
-                self.cursor = 0;
-            }
-            _ => {}
-        }
-        PickerOutcome::Handled
     }
 }
 
@@ -399,47 +327,4 @@ pub mod tests {
         assert_eq!(s.waiting_others("w").len(), 0);
         assert_eq!(s.waiting_others("old").len(), 1);
     }
-
-    #[test]
-    fn picker_filters_and_moves() {
-        // 고르기 창의 거르는 칸·커서 (폴더 고르기·이어받기 창이 쓴다). 세션 고르기 창의 거르기는 화면 플러그인 (code_sessions_tests.rs)
-        let mut p = Picker::default();
-        let k = |c| KeyEvent::new(c, KeyModifiers::NONE);
-        p.key(&k(KeyCode::Down), 2);
-        assert_eq!(p.key(&k(KeyCode::Enter), 2), PickerOutcome::Select(1));
-        for c in "aaaa".chars() {
-            p.key(&k(KeyCode::Char(c)), 2);
-        }
-        assert_eq!(p.cursor, 0, "거르면 처음으로");
-        assert_eq!(p.filter.text(), "aaaa");
-        p.key(&KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL), 1);
-        for c in "세션 b".chars() {
-            p.key(&k(KeyCode::Char(c)), 1);
-        }
-        assert_eq!(p.filter.text(), "세션 b", "Ctrl+C 다 지우고 한글도");
-        assert_eq!(p.key(&k(KeyCode::Esc), 0), PickerOutcome::Close);
-    }
-
-    /// Ctrl+d·Ctrl+u: 그린 목록 높이의 절반씩 (거르는 글은 그대로)
-    #[test]
-    fn picker_half_page_with_ctrl_d_u() {
-        let mut p = Picker::default();
-        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
-        p.shown.set(10);
-        p.key(&ctrl('d'), 30);
-        assert_eq!(p.cursor, 5);
-        p.key(&ctrl('d'), 30);
-        p.key(&ctrl('d'), 30);
-        assert_eq!(p.cursor, 15);
-        p.key(&ctrl('u'), 30);
-        assert_eq!(p.cursor, 10);
-        p.key(&ctrl('d'), 12);
-        assert_eq!(p.cursor, 11, "끝에서 멈춘다");
-        for _ in 0..5 {
-            p.key(&ctrl('u'), 12);
-        }
-        assert_eq!(p.cursor, 0, "처음에서 멈춘다");
-        assert_eq!(p.filter.text(), "", "거르는 글에 들어가지 않는다");
-    }
-
 }

@@ -43,36 +43,6 @@ view.confirm_hint_subs:
 view.key_answer_pane:
   en: "to answer pane"
   ko: "답 창으로"
-# 목록·고르기 창 (which-key 창의 글은 화면 묶음 porchr-code의 pickers 플러그인, 로드맵 UP-6b)
-view.filter_prompt:
-  en: "Filter › "
-  ko: "거르기 › "
-# 폴더 골라 새 세션 창
-view.folder_pick_title:
-  en: " New session · Pick a folder "
-  ko: " 새 세션 · 폴더 고르기 "
-view.folder_prompt:
-  en: "Folder › "
-  ko: "폴더 › "
-view.folder_none_path:
-  en: "No matching folder (porchr doesn't create folders)"
-  ko: "맞는 폴더가 없다 (porchr는 폴더를 만들지 않는다)"
-view.folder_none_recent:
-  en: "No folders with sessions yet. Type a path (starting with / ~ .)"
-  ko: "세션을 연 폴더가 없다. 경로를 친다 (/ ~ . 로 시작)"
-view.folder_none:
-  en: "No matching folder (type a path starting with / ~ .)"
-  ko: "맞는 폴더가 없다 (경로는 / ~ . 로 시작해 친다)"
-view.folder_sessions:
-  en: "Sessions: %{n}"
-  ko: "세션 %{n}개"
-view.folder_current:
-  en: "Current session folder"
-  ko: "지금 세션 폴더"
-view.folder_hint:
-  en: "Enter new session here · Tab complete · / ~ . path · Esc close · %{count}"
-  ko: "Enter 이 폴더에 새 세션 · Tab 채우기 · / ~ . 경로 · Esc 닫기 · %{count}"
-# 세션 고르기 창
 view.status_reconnect:
   en: "%{key} start the core and attach"
   ko: "%{key} 코어를 띄우고 붙기"
@@ -360,67 +330,6 @@ view.forked_from:
 view.forked:
   en: "fork"
   ko: "fork"
-# 에이전트 세션 이어받기 창 (로드맵 U-d2, adopt.rs)
-view.adopt_title:
-  en: " Adopt an agent session · %{cli} "
-  ko: " 에이전트 세션 이어받기 · %{cli} "
-view.adopt_loading:
-  en: "Reading %{cli}'s records…"
-  ko: "%{cli} 기록을 읽는 중…"
-view.adopt_list_failed:
-  en: "Could not get the list: %{error} · type a session id or name and press Enter"
-  ko: "목록을 받지 못했다: %{error} · 세션 id나 이름을 치고 Enter"
-view.adopt_unreadable:
-  en: "Could not read %{cli}'s records (%{why}) · type a session id and press Enter to adopt it into this folder"
-  ko: "%{cli} 기록을 읽지 못했다 (%{why}) · 세션 id를 치고 Enter면 지금 폴더로 이어받는다"
-view.adopt_none:
-  en: "No sessions in %{cli}'s records · you can type a session id or name"
-  ko: "%{cli} 기록에 세션이 없다 · 세션 id나 이름을 쳐도 된다"
-view.adopt_no_match:
-  en: "No matching session · Enter adopts what you typed as an id or name"
-  ko: "맞는 세션이 없다 · Enter면 친 글을 id·이름으로 이어받는다"
-view.adopt_owner_leaving:
-  en: "%{id} (being removed)"
-  ko: "%{id} (지우는 중)"
-view.adopt_open_mark:
-  en: "open · pid %{pid}"
-  ko: "열림 pid %{pid}"
-view.adopt_branch:
-  en: " · branch %{branch}"
-  ko: " · 브랜치 %{branch}"
-view.adopt_created:
-  en: "started %{at} · "
-  ko: "만든 때 %{at} · "
-view.adopt_folder:
-  en: "Folder %{folder} · %{created}modified %{modified}"
-  ko: "폴더 %{folder} · %{created}고친 때 %{modified}"
-view.adopt_first:
-  en: "First prompt: %{text}"
-  ko: "첫 글: %{text}"
-view.adopt_enter_owner:
-  en: "porchr session %{name} has this conversation · Enter goes there"
-  ko: "porchr 세션 %{name}이 이 대화를 가지고 있다 · Enter면 그 세션으로"
-view.adopt_enter_leaving:
-  en: "porchr session %{id} is being removed and still writes this conversation · try after it is removed"
-  ko: "지우는 중인 porchr 세션 %{id}이 아직 이 대화를 쓴다 · 지우기가 끝난 뒤에"
-view.adopt_enter_open:
-  en: "Open outside porchr (%{who}) · Enter: close it and retry, fork, or cancel"
-  ko: "porchr 밖에서 열려 있다 (%{who}) · Enter면 닫고 다시·fork·그만을 고른다"
-view.adopt_enter_adopt:
-  en: "Enter adopts it into a new porchr session (its conversation before comes along)"
-  ko: "Enter면 새 porchr 세션으로 이어받는다 (앞 대화를 같이 받는다)"
-view.adopt_enter_typed:
-  en: "Enter adopts \"%{text}\" as an agent session id or name"
-  ko: "Enter면 \"%{text}\"를 에이전트 세션 id·이름으로 이어받는다"
-view.adopt_busy:
-  en: "Adopting %{name} · getting its earlier conversation (up to 30 s)…"
-  ko: "이어받는 중: %{name} · 앞 대화를 받는 중 (30초까지)…"
-view.adopt_skipped:
-  en: " · %{n} records skipped"
-  ko: " · 건너뛴 기록 %{n}"
-view.adopt_hint:
-  en: "Enter adopt · type to filter (id·name·folder) · Esc close  %{count}%{skipped}"
-  ko: "Enter 이어받기 · 치면 거른다 (id·이름·폴더) · Esc 닫기  %{count}%{skipped}"
 # 세션 우편함 (로드맵 P4-2b, ADR-0035): 다른 세션 한 줄, 받은 글·끝 보고 블록의 머리
 view.peer_session:
   en: "session %{id}"

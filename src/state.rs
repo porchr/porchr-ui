@@ -154,9 +154,8 @@ pub enum Effect {
     FileSuggestions(String),
     /// 권한 모드를 다음 것으로 (`session.permission_mode.set`, Shift+Tab, 로드맵 U-b). 답은 뒤에서 온다
     PermissionModeNext,
-    /// 이어받기 창의 목록을 코어에 묻는다 (`agent_session.list`, 뒤에서. 답은 `adopt_loaded`): 에이전트 이름
-    LoadAgentSessions(String),
-    /// 에이전트 세션을 이어받는다 (`session.adopt`, 뒤에서: 앞 대화를 받을 때까지 30초까지 걸린다). `key`는 id나 이름, `label`은 보이는 이름,
+    /// 에이전트 세션을 이어받는다 (`session.adopt`, 뒤에서: 앞 대화를 받을 때까지 30초까지 걸린다, 로드맵 UP-6c2 adopt_api.rs: 화면 플러그인의
+    /// `session.adopt_id`와 충돌 창의 다시·fork). `key`는 id나 이름, `label`은 보이는 이름, `cb`는 답을 받을 플러그인 콜백,
     /// `fork`면 원래 세션은 그대로 두고 fork해서, `cwd`는 기록을 읽지 못했을 때 그 세션의 시작 폴더로 줄 폴더
     Adopt { agent: String, key: String, label: String, fork: bool, cwd: Option<String>, cb: Option<u64> },
     /// 세션을 fork하고 새 세션으로 간다 (`session.fork`, 로드맵 U-d2, ADR-0038 결정 5). `then_prompt`: 그 글을 새 세션에 보낸다
@@ -371,10 +370,6 @@ pub struct UiState {
     pub setup: crate::setup::SetupWin,
     /// 처음 실행 창을 맡았나·보였나와 치던 글 막기 (setup_api.rs, 로드맵 UP-6c2). 플러그인 호스트도 같은 것을 가리킨다
     pub setup_gate: std::rc::Rc<std::cell::RefCell<crate::setup_api::Gate>>,
-    /// 폴더 골라 새 세션 창 (로드맵 5b T8, folder_pick.rs). 열려 있으면 모든 키를 먼저 받는다
-    pub folder_pick: Option<crate::folder_pick::FolderPick>,
-    /// 에이전트 세션 이어받기 창 (로드맵 U-d2, adopt.rs). 열려 있으면 모든 키를 먼저 받는다 (충돌 창이 그 위에 뜬다)
-    pub adopt: Option<crate::adopt::AdoptPick>,
     /// 세션 찾기 창에서 고른 곳 (그 세션의 그 seq가 오면 간다). 다른 세션이면 그 세션으로 바꾼 뒤에 (`--seq`도)
     pub pending_hit: Option<porchr_proto::rpc::SearchHit>,
     /// 고른 곳으로 가기 전에 이 seq까지 받는다 (구독한 때의 마지막 seq: 그 메시지의 뒷조각까지 온 뒤에 찾는다)
@@ -479,8 +474,6 @@ impl UiState {
             file_unsupported: false,
             setup: Default::default(),
             setup_gate: Default::default(),
-            folder_pick: None,
-            adopt: None,
             pending_hit: None,
             pending_wait: 0,
             replay_seq: 0,
@@ -921,14 +914,10 @@ impl UiState {
         st
     }
 
-    /// 떠 있는 창(확인 창, 고르기 창, 세션 찾기 창)이 열려 있으면 먼저 받는 키 (모든 키)
-    /// 옮기는 동안의 내장 떠 있는 창(모든 키를 먼저 받는 창)이 열려 있나: 그동안은 마우스를 받지 않는다
+    /// 엔진이 모든 키를 먼저 받는 것(엔진이 지키는 처음 실행 창·확인 창, 찾기 줄)이 떠 있나: 그동안은 마우스를 받지 않는다.
+    /// 옮기는 동안의 내장 떠 있는 창은 로드맵 UP-6c2에서 다 빠졌다 (고르기·목록 창은 화면 플러그인의 Lua 창)
     pub fn overlay_open(&self) -> bool {
-        self.setup.open
-            || self.cmdline.is_some()
-            || self.confirm.is_some()
-            || self.folder_pick.is_some()
-            || self.adopt.is_some()
+        self.setup.open || self.cmdline.is_some() || self.confirm.is_some()
     }
 
     /// 마우스 휠: 대화 창 (트리·보드 같은 Lua 창은 플러그인 호스트가). 본문 버퍼면 세 줄, 내장 키맵이면 블록 하나
@@ -945,6 +934,8 @@ impl UiState {
         }
     }
 
+    /// 엔진이 모든 키를 먼저 받는 것: 처음 실행 창(엔진이 지킨다) → 찾기 줄 → 확인 창(엔진이 지킨다). 맡아 보이는 화면 플러그인 창이면 None
+    /// (App이 그 창으로 보낸다). 옮기는 동안의 내장 떠 있는 창(키 차례 2)은 로드맵 UP-6c2에서 다 빠졌다
     pub fn overlay_key(&mut self, key: &KeyEvent) -> Option<Vec<Effect>> {
         // 처음 실행 창이 맨 먼저 (켤 때 다른 것보다 먼저 뜬다). 화면 플러그인의 창이 맡아 다 보이면 키는 그 창으로 (App이 플러그인 호스트에
         // 넘긴다), 아니면 엔진 최소판 (setup_api.rs: 치던 글이 답이 되지 않게 가드가 본다)
@@ -985,35 +976,7 @@ impl UiState {
             }
             return Some(self.confirm_answer(o));
         }
-        if let Some(fp) = self.folder_pick.as_mut() {
-            return Some(match fp.key(key) {
-                crate::folder_pick::Out::Handled => vec![],
-                crate::folder_pick::Out::Close => {
-                    self.folder_pick = None;
-                    vec![]
-                }
-                crate::folder_pick::Out::New(path) => {
-                    self.folder_pick = None;
-                    vec![Effect::NewSession(Some(path))]
-                }
-                crate::folder_pick::Out::Notify(m) => {
-                    self.notify(m);
-                    vec![]
-                }
-            });
-        }
-        self.adopt_key(key)
-    }
-
-    /// 폴더 고르기 창이 열려 있으면 붙여 넣은 글을 받는다 (한 줄로)
-    pub fn folder_paste(&mut self, text: &str) -> bool {
-        match self.folder_pick.as_mut() {
-            Some(fp) => {
-                fp.paste(text);
-                true
-            }
-            None => false,
-        }
+        None
     }
 
     /// 다음으로 답을 기다리는 다른 세션
@@ -1991,12 +1954,9 @@ impl UiState {
             Action::NewSession => return Some(Effect::NewSession(None)),
             Action::NewSubSession => return self.new_sub_session(),
             Action::SessionFork => return Some(Effect::ForkSession { session_id: self.session_id.clone(), then_prompt: None }),
-            Action::SessionAdopt => return self.open_adopt(),
-            // 상대 경로는 지금 세션의 폴더에서, ~는 집 폴더 (folder_pick.rs)
             Action::TasksJump => self.tasks_jump(),
             Action::SubsJump => return self.subs_jump(),
             Action::FlowHandoff => self.flow_handoff_confirm(),
-            Action::NewSessionFolder => self.folder_pick = Some(crate::folder_pick::FolderPick::new(&self.sessions, &self.cwd, std::env::var("HOME").ok())),
             Action::Reconnect => return Some(Effect::Reconnect),
             Action::Quit => return Some(Effect::Quit),
             // 찾기·턴 점프·마크 (묶음 D-3, jump.rs)
@@ -2431,38 +2391,6 @@ mod tests {
         let mut s = fresh();
         s.sessions.set_all(vec![info("s", Idle, 1, 1), info("o", Idle, 2, 2)]);
         assert_eq!(s.handle(Action::SessionFork), Some(Effect::ForkSession { session_id: "s".into(), then_prompt: None }));
-        assert_eq!(s.handle(Action::SessionAdopt), Some(Effect::LoadAgentSessions("claude".into())), "이어받기 창");
-        assert!(s.adopt.is_some());
-        assert_eq!(press(&mut s, key(KeyCode::Char('x'))), vec![], "열려 있으면 글자는 창으로");
-        assert!(s.input.is_empty());
-        press(&mut s, key(KeyCode::Esc));
-        assert!(s.adopt.is_none(), "Esc로 닫는다");
-    }
-
-    #[test]
-    fn folder_window_takes_every_key_first_and_its_answer_is_a_new_session() {
-        let mut s = fresh();
-        assert!(matches!(crate::keymap::default_key(WinName::INPUT, &ctrl('n'), true), KeyResult::Action(Action::NewSession)), "내장 Ctrl+N은 그대로 (지금 폴더에 바로)");
-        assert_eq!(s.handle(Action::NewSessionFolder), None);
-        assert!(s.folder_pick.is_some());
-        for c in "/".chars() {
-            assert_eq!(press(&mut s, key(KeyCode::Char(c))), vec![], "글자는 창으로 (입력창으로 가지 않는다)");
-        }
-        assert!(s.input.is_empty());
-        assert!(s.folder_paste("x"), "열려 있으면 붙여 넣은 글을 받는다");
-        press(&mut s, ctrl('c'));
-        press(&mut s, key(KeyCode::Char('/')));
-        assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::NewSession(Some("/".into()))]);
-        assert!(s.folder_pick.is_none());
-        assert!(!s.folder_paste("x"), "닫혀 있으면 받지 않는다 (입력창으로 간다)");
-        // 없는 폴더: 알리고 창은 남는다
-        s.handle(Action::NewSessionFolder);
-        s.folder_paste("/porchr-no-such-folder-5b");
-        assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![]);
-        assert!(s.folder_pick.is_some());
-        assert!(s.history.last().map(|n| &n.msg).is_some_and(|m| m.contains("만들지 않는다")), "{:?}", s.history.last());
-        press(&mut s, key(KeyCode::Esc));
-        assert!(s.folder_pick.is_none());
     }
 
     #[test]

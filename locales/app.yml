@@ -36,9 +36,6 @@ app.board_read_failed:
 app.setup_open_failed:
   en: "Couldn't open the first-run window: %{error}"
   ko: "처음 실행 창을 열지 못했다: %{error}"
-app.hint_go:
-  en: "go"
-  ko: "가기"
 app.opened:
   en: "Opened: %{target}"
   ko: "열었다: %{target}"
@@ -208,21 +205,9 @@ app.mode_change_failed:
   en: "Could not change the permission mode: %{error}"
   ko: "권한 모드를 바꾸지 못했다: %{error}"
 # 에이전트 세션 이어받기·fork (로드맵 U-d2, ADR-0038)
-app.adopted:
-  en: "Adopted %{name} → session %{id}"
-  ko: "이어받았다: %{name} → 세션 %{id}"
-app.adopted_fork:
-  en: "Adopted %{name} as a fork → session %{id} (the original session is left as it is)"
-  ko: "fork해서 이어받았다: %{name} → 세션 %{id} (원래 세션은 그대로)"
-app.adopt_taken:
-  en: "porchr session %{owner} already has %{name}: went there"
-  ko: "porchr 세션 %{owner}이 이미 %{name}을 가지고 있다: 그리로 갔다"
 app.adopt_unknown:
   en: "Could not make out the core's answer to the adoption (state %{status}, session %{id}): the core may be newer than this porchr-ui"
   ko: "코어의 이어받기 답을 알 수 없다 (상태 %{status}, 세션 %{id}): 이 porchr-ui보다 새 코어일 수 있다"
-app.adopt_taken_later:
-  en: "porchr session %{owner} already has %{name}"
-  ko: "porchr 세션 %{owner}이 이미 %{name}을 가지고 있다"
 app.adopt_open_later:
   en: "Did not adopt %{name}: it is open outside porchr (%{who}). Open the adopt window again to choose"
   ko: "%{name}을 이어받지 않았다: porchr 밖에서 열려 있다 (%{who}). 이어받기 창을 다시 열어 고른다"
