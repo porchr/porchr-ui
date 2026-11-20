@@ -312,3 +312,18 @@ fn a_window_opened_by_the_users_key_takes_focus_from_the_answer_pane() {
     t.press("<Esc>");
     assert!(!t.screen().contains("┌ 세션 찾기"), "Esc로 닫는다");
 }
+
+/// 사용자 키가 아닌 길(이벤트·타이머·다른 플러그인의 함수)로 연 고르기 창은 답 창의 포커스를 가져가지 못한다: 다음 고리에 그만둔다
+/// (포커스 없는 modal 창이 떠 있으면 그 창에 친다고 본 키가 답 창으로 간다)
+#[test]
+fn a_picker_opened_without_the_users_key_gives_up() {
+    let mut t = T::new(true, state_with("permission", true));
+    t.h.lua.load(r#"porchr.action("search.sessions")"#).exec().unwrap();
+    let _ = t.h.drain(&mut t.st);
+    t.screen();
+    assert_eq!(t.st.focus, WinName::PERMISSION, "답 창의 포커스는 그대로");
+    std::thread::sleep(Duration::from_millis(3));
+    let _ = t.h.fire_timers(&mut t.st);
+    assert!(!t.screen().contains("┌ 세션 찾기"), "포커스를 받지 못한 고르기 창은 그만둔다: {}", t.screen());
+    assert_eq!(respond(&t.press("1")).map(|r| r.0).as_deref(), Some("allow"), "답 창은 그대로 답을 받는다");
+}

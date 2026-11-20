@@ -436,3 +436,35 @@ fn session_search_from_a_word_and_the_builtin_keys() {
     t.press("<Esc>");
     assert_eq!(t.st.focus, crate::keymap::WinName::INPUT, "창을 닫으면 원래 창");
 }
+
+/// 거르는 줄: BS는 글자 모음 하나(결합 문자·NFD 한글도), Shift+←→는 글 안 커서를 옮기지 않는다(거르는 글은 늘 끝에), Shift+Home·End는 목록
+/// 맨 위·아래, 대소문자 무시·빈칸은 유니코드 (로드맵 UP-6c 검토 R3·R4·R6)
+#[test]
+fn filter_line_edits_at_its_end_by_grapheme() {
+    let mut st = sessions();
+    st.sessions.list[2].title = Some("Éclair 세션".into());
+    let mut t = T::new(false, None, st);
+    t.run("session.pick");
+    t.h.prompt_paste(&mut t.st, "e\u{301}").unwrap();
+    t.press("<BS>");
+    assert!(t.frame().contains("거르기 › ") && !t.frame().contains("거르기 › e"), "결합 문자째 지운다: {}", t.frame());
+    t.h.prompt_paste(&mut t.st, "ÉCL").unwrap();
+    let scr = t.frame();
+    assert!(scr.contains("Éclair 세션") && !scr.contains("다른 일"), "유니코드 대소문자 무시: {scr}");
+    t.key(key(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    t.press("ab");
+    t.key(key(KeyCode::Left, KeyModifiers::SHIFT));
+    t.press("x");
+    assert!(t.frame().contains("거르기 › abx"), "Shift+←는 커서를 옮기지 않는다: {}", t.frame());
+    t.key(key(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    t.key(key(KeyCode::End, KeyModifiers::SHIFT));
+    assert!(t.frame().lines().any(|l| l.contains("❯") && l.contains("지금 세션 이름")), "Shift+End는 맨 아래 줄: {}", t.frame());
+    t.press("<Esc>");
+    // 세션 찾기: 빈칸(전각)만 친 말은 빈 말, id 앞자리 뒤 전각 빈칸은 뗀다
+    let t2 = &mut search_t(false);
+    t2.run("search.sessions");
+    t2.h.prompt_paste(&mut t2.st, "\u{3000}").unwrap();
+    assert!(asked(&pause(t2)).is_none(), "빈칸만이면 묻지 않는다");
+    t2.h.prompt_paste(&mut t2.st, "bbbb\u{3000}").unwrap();
+    assert!(t2.frame().contains("bbbbbbbb-2"), "앞뒤 빈칸은 떼고 세션 id 줄: {}", t2.frame());
+}
