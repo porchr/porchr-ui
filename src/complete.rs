@@ -192,6 +192,9 @@ pub struct Menu {
     pub docs: bool,
     pub docs_scroll: usize,
     pub selected_at: Instant,
+    /// 고른 줄에 잠시 머물렀다 (설명 창을 보일 때가 됐다). 고리 처음에 한 번 정한다 ([`Menu::settle_docs`]): 한 고리 안에서 화면 플러그인에 알린
+    /// 것과 그리는 것이 같게 (로드맵 UP-6b 검토 R1: 부를 때마다 시각을 보면 그 사이에 바뀌어 메뉴를 맡지 않은 것으로 쳤다)
+    pub docs_due: bool,
     /// 파일 후보의 기준 폴더가 세션 폴더와 다를 때 제목에 보일 모양 ([`shown_dir`]). 거르는 데 쓴 답의 것이다
     pub dir: Option<String>,
 }
@@ -203,19 +206,30 @@ impl Menu {
 
     /// 설명 창이 보이나 (슬래시 명령을 골랐고, 고른 줄에 잠시 머물렀다)
     pub fn docs_visible(&self) -> bool {
-        self.docs && self.kind == Kind::Slash && self.current().is_some() && self.selected_at.elapsed() >= DOCS_DELAY
+        self.docs_wanted() && self.docs_due
     }
 
-    /// 설명 창을 띄울 때 (app.rs가 그때 깨어나 다시 그린다)
+    fn docs_wanted(&self) -> bool {
+        self.docs && self.kind == Kind::Slash && self.current().is_some()
+    }
+
+    /// 설명 창을 띄울 때 (app.rs가 그때 깨어나 고리를 돈다: 고리 처음의 [`Menu::settle_docs`]가 보이게 한다)
     pub fn docs_deadline(&self) -> Option<Instant> {
-        (self.docs && self.kind == Kind::Slash && self.current().is_some() && self.selected_at.elapsed() < DOCS_DELAY)
-            .then(|| self.selected_at + DOCS_DELAY)
+        (self.docs_wanted() && !self.docs_due).then(|| self.selected_at + DOCS_DELAY)
+    }
+
+    /// 고리 처음에: 고른 줄에 잠시 머물렀으면 설명 창을 보일 때다 (그 고리 동안은 바뀌지 않는다)
+    pub fn settle_docs(&mut self, now: Instant) {
+        if !self.docs_due && now.saturating_duration_since(self.selected_at) >= DOCS_DELAY {
+            self.docs_due = true;
+        }
     }
 
     fn select(&mut self, i: Option<usize>) {
         self.selected = i;
         self.docs_scroll = 0;
         self.selected_at = Instant::now();
+        self.docs_due = false;
         if let Some(i) = i {
             if i < self.top {
                 self.top = i;
@@ -817,6 +831,7 @@ impl UiState {
             docs: self.completion_opts.docs,
             docs_scroll: 0,
             selected_at: Instant::now(),
+            docs_due: false,
             dir,
         };
         // 슬래시 명령·파일만 첫 줄을 미리 고른다 (사용자 결정 2026-11-04: 낱말은 Enter가 보내기로 가게)
@@ -899,6 +914,7 @@ impl UiState {
                 if let Some(m) = self.completion.as_mut() {
                     m.docs = !m.docs;
                     m.selected_at = Instant::now() - DOCS_DELAY;
+                    m.docs_due = true;
                 }
             }
             Compl::DocsDown => {

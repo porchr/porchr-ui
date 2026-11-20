@@ -14,6 +14,13 @@ fn dir(k: &str, def: &str) -> PathBuf {
 }
 
 fn setup(nvim: bool) -> (PluginHost, UiState) {
+    let mut st = UiState::new("s".into(), "/".into(), None);
+    st.transcript.items.push(crate::model::Item::Agent { text: "바나나 바구니 바다 항목".into(), message_id: None, open: false });
+    st.transcript.last_seq = 1;
+    setup_with(nvim, st)
+}
+
+fn setup_with(nvim: bool, mut st: UiState) -> (PluginHost, UiState) {
     porchr_client::lang::pin(porchr_proto::Lang::Ko);
     let code = dir("PORCHR_CODE_DIR", "porchr-code");
     let cli = if nvim { vec![dir("PORCHR_NVIM_DIR", "porchr-nvim")] } else { vec![] };
@@ -21,9 +28,6 @@ fn setup(nvim: bool) -> (PluginHost, UiState) {
     let found = crate::discover::discover(&crate::discover::Request { no_plugins: false, no_keymap: !nvim, cli: &cli, screen: Some(&code), config: &missing, plugins_dirs: &[] });
     assert!(found.notices.is_empty(), "{:?}", found.notices);
     let mut h = PluginHost::load(&found.plugins).expect("porchr-code를 읽어야 한다");
-    let mut st = UiState::new("s".into(), "/".into(), None);
-    st.transcript.items.push(crate::model::Item::Agent { text: "바나나 바구니 바다 항목".into(), message_id: None, open: false });
-    st.transcript.last_seq = 1;
     h.start(&mut st);
     frame(&mut h, &mut st, 100, 30);
     (h, st)
@@ -176,4 +180,37 @@ fn cmdline_is_the_statusline_plugin() {
     assert!(!scr.lines().any(|l| l.starts_with("/항목")), "{scr}");
     assert!(scr.lines().any(|l| l.contains(" · idle") || l.contains("idle")), "머리줄로 돌아온다\n{scr}");
     assert_ne!(cur.map(|c| c.y), Some(row as u16), "터미널 커서는 찾기 줄 자리에 남지 않는다");
+}
+
+/// 답 창에 포커스가 있으면 which-key 창은 그 위에 뜬다 (porchr-ui는 포커스가 있는 답 창을 떠 있는 창 위에 다시 그린다: 그 밑에 숨지 않게, 검토 R2)
+#[test]
+fn which_key_stays_above_a_focused_answer_pane() {
+    let mut st = crate::view::tests::state_with("permission", true);
+    st.ask_settle = std::time::Duration::ZERO;
+    let (mut h, mut st) = setup_with(true, st);
+    let _ = frame(&mut h, &mut st, 100, 30);
+    assert_eq!(st.focus, WinName::PERMISSION, "요청이 오면 답 창으로");
+    st.which_key = Some(crate::overlay::WhichKey { prefix: "<leader>".into(), entries: (b'a'..=b'h').map(|c| we(&(c as char).to_string(), "동작", false)).collect() });
+    let scr = frame(&mut h, &mut st, 100, 30);
+    let ask_top = st.panels.borrow().win(WinName::PERMISSION).map(|w| w.rect.y).expect("답 창");
+    let lines: Vec<&str> = scr.lines().collect();
+    let bottom = lines.iter().position(|l| l.contains("└ Esc 그만두기")).unwrap_or_else(|| panic!("which-key 창이 보여야 한다\n{scr}"));
+    assert!((bottom as u16) < ask_top, "답 창(맨 위 {ask_top}) 위에 (아래 테두리 {bottom})\n{scr}");
+    assert!(scr.contains("a → 동작") && scr.contains("h → 동작"), "{scr}");
+}
+
+/// 긴 찾기 글은 커서가 보이게 앞을 자르되 글자 모음 단위로 (NFD 한글이 모음 가운데서 시작하지 않게, 검토 R5)
+#[test]
+fn long_cmdline_scrolls_by_grapheme() {
+    let (mut h, mut st) = setup(true);
+    st.focus = WinName::INPUT;
+    st.search_open(false, None);
+    // NFD 한글 "한"(ᄒ ᅡ ᆫ) 60자: 120칸이라 머리줄 폭을 넘는다
+    for c in "\u{1112}\u{1161}\u{11AB}".repeat(60).chars() {
+        let _ = st.cmdline_key(&KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+    let scr = frame(&mut h, &mut st, 100, 30);
+    let line = scr.lines().find(|l| l.starts_with('/')).unwrap_or_else(|| panic!("찾기 줄\n{scr}"));
+    let second = line.chars().nth(1).unwrap();
+    assert!(!matches!(second, '\u{1161}' | '\u{11AB}'), "보이는 첫 글자가 모음 가운데: {line:?}");
 }

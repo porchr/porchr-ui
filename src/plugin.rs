@@ -2696,6 +2696,10 @@ impl PluginHost {
     /// (세션 목록·보는 세션·창 크기·커서는 알린다)
     pub fn fire_ui(&mut self, st: &mut UiState, screen: ratatui::layout::Rect) -> Vec<Effect> {
         let mut effects = vec![];
+        // 자동완성 설명 창을 보일 때가 됐나는 고리 처음에 한 번 (화면 플러그인에 알린 것과 그리는 것이 같게, 로드맵 UP-6b)
+        if let Some(m) = st.completion.as_mut() {
+            m.settle_docs(std::time::Instant::now());
+        }
         // 엔진이 부를 부품 동작 (세션 찾기의 보드 항목 → board.show 등): 화면 플러그인이 등록한 것을 인자와 함께. 없으면 알린다 (조용한 것은 빼고)
         for (name, args, quiet) in std::mem::take(&mut st.component_calls) {
             let found = self.reg.borrow().actions.iter().rev().find(|a| a.name == name).map(|a| a.func.clone());

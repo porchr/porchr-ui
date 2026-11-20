@@ -386,9 +386,16 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     // 떠 있는 Lua 창과 자리 (아래 것부터)
     let all_floats = lua_floats(s, full, &placed);
     // 자동완성 메뉴·찾기 줄 (로드맵 UP-6b, pickers_api.rs): 지금 것을 맡은 Lua 창이 보이나. 보이지 않으면 엔진이 그린다
+    // 보인다 = 숨지 않았고 자리가 있고 글 칸이 있다 (테두리만 남은 창은 아니다). 맨 위 층 창(zindex TOP_Z 이상)은 보이는 답 창과 겹치면 그리지
+    // 않으니(아래) 답을 기다리는 요청이 있는 동안은 보인 것으로 치지 않는다 (검토 R3: 메뉴가 안 보인 채 Enter가 후보를 넣지 않게)
+    let asking = !s.transcript.pending.is_empty();
     let lua_seen = |n: W| {
-        s.panels.borrow().win(n).is_some_and(|w| !w.hidden)
-            && (placed.iter().any(|p| p.name == n && p.rect.area() > 0) || all_floats.iter().any(|(m, r)| *m == n && r.area() > 0))
+        let p = s.panels.borrow();
+        let Some(w) = p.win(n) else { return false };
+        if w.hidden || w.view.height == 0 || (asking && w.cfg.float.as_ref().is_some_and(|f| f.zindex >= TOP_Z)) {
+            return false;
+        }
+        placed.iter().any(|p| p.name == n && p.rect.area() > 0) || all_floats.iter().any(|(m, r)| *m == n && r.area() > 0)
     };
     let (compl_owner, compl_claimer, cmd_owner) = {
         let g = s.pick_gate.borrow();

@@ -35,9 +35,11 @@ const PLUGIN: &str = r#"
     log.rev = c.rev
     porchr.buf.set_lines(mb, { "PLUGIN MENU " .. e.label })
     porchr.win.hide("completion", mode == "hide")
+    if mode == "top" then porchr.win.set_config("completion", { float = { relative = "screen", row = 1, col = 1, width = 40, height = "content", zindex = 250 } }) end
+    if mode == "empty" then porchr.buf.set_lines(mb, {}) end
     if mode == "error" then error("일부러 낸 메뉴 오류") end
     if mode == "old" then porchr.completion.claim(c.rev - 1, "completion") end
-    if mode == "claim" or mode == "hide" then porchr.completion.claim(c.rev, "completion") end
+    if mode == "claim" or mode == "hide" or mode == "top" or mode == "empty" then porchr.completion.claim(c.rev, "completion") end
   end)
   porchr.on_ui("cmdline", function()
     local c = porchr.cmdline()
@@ -199,4 +201,45 @@ fn claimed_cmdline_owns_the_terminal_cursor() {
     let (scr, cur) = frame(&mut l, &mut st);
     let row = scr.lines().position(|l| l.starts_with("/x")).unwrap_or_else(|| panic!("엔진 찾기 줄\n{scr}"));
     assert_eq!(cur, Some(Position::new(2, row as u16)), "엔진 찾기 줄의 커서\n{scr}");
+}
+
+/// 글 칸이 없는 창(테두리만), 답을 기다리는 동안의 맨 위 층 창(보이는 답 창과 겹치면 그리지 않는다)은 메뉴를 보인 것으로 치지 않는다 (검토 R3)
+#[test]
+fn menu_in_an_empty_or_top_layer_window_is_not_shown() {
+    let (mut l, mut st) = host("empty");
+    let _ = frame(&mut l, &mut st);
+    slash_menu(&mut st);
+    let (scr, _) = frame(&mut l, &mut st);
+    assert!(scr.contains("<지시>"), "글 칸이 없는 창: 엔진 메뉴\n{scr}");
+    let mut l = crate::plugin::tests::plugin_src(&format!("mode = \"top\"\n{PLUGIN}")).expect("읽기");
+    let mut st = state_with("permission", true);
+    l.host.start(&mut st);
+    let _ = frame(&mut l, &mut st);
+    slash_menu(&mut st);
+    let (scr, _) = frame(&mut l, &mut st);
+    assert!(scr.contains("<지시>"), "답을 기다리는 동안 맨 위 층 창: 엔진 메뉴\n{scr}");
+    // 기다리는 요청이 없으면 맨 위 층 창도 보인 것
+    let (mut l, mut st) = host("top");
+    let _ = frame(&mut l, &mut st);
+    slash_menu(&mut st);
+    let (scr, _) = frame(&mut l, &mut st);
+    assert!(scr.contains("PLUGIN MENU") && !scr.contains("<지시>"), "{scr}");
+}
+
+/// 설명 창을 보일 때는 고리 처음에 한 번 정한다: on_ui와 그리기 사이에 시각이 지나도 그 고리의 맡기는 그대로 (검토 R1)
+#[test]
+fn docs_time_is_settled_once_per_loop() {
+    let (mut l, mut st) = host("claim");
+    let _ = frame(&mut l, &mut st);
+    slash_menu(&mut st);
+    let _ = frame(&mut l, &mut st);
+    // 설명 창 때 바로 앞에서 고리를 돌고, 그 때가 지난 뒤에 그린다
+    st.completion.as_mut().unwrap().selected_at = std::time::Instant::now() - crate::complete::DOCS_DELAY + std::time::Duration::from_millis(30);
+    l.fire_ui(&mut st, Rect::new(0, 0, 100, 30));
+    std::thread::sleep(std::time::Duration::from_millis(40));
+    let scr = crate::view::screen(&mut st, 100, 30);
+    assert!(scr.contains("PLUGIN MENU") && !scr.contains("<지시>"), "그 고리는 맡은 메뉴 그대로\n{scr}");
+    assert!(st.completion.as_ref().unwrap().docs_deadline().is_some(), "설명 창 때에 다시 깨어난다");
+    let _ = frame(&mut l, &mut st);
+    assert!(log(&l, "compl").contains(" docs 0 "), "다음 고리에 설명 창: {}", log(&l, "compl"));
 }
