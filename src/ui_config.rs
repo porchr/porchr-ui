@@ -8,7 +8,8 @@
 //! plugins = ["porchr-nvim"]
 //! # 화면 묶음(기본 porchr-code)에서 끌 플러그인 "<묶음>.<폴더>", 또는 묶음 이름으로 묶음 전체 (읽기 전에 알아야 해서 설정 파일에 둔다)
 //! disable = ["porchr-code.theme"]
-//! # 새 권한 요청·질문을 알리는 방법: "bell"(기본, tmux 창 목록에 표시), "osc9", "osc777"(데스크톱 알림), "off"
+//! # 데스크톱 알림을 내는 방법 (porchr.desktop_notify: 언제·무엇을 알릴지는 화면 플러그인이 정한다):
+//! # "bell"(기본, tmux 창 목록에 표시), "osc9", "osc777"(데스크톱 알림), "off"
 //! notify = "bell"
 //! # 어느 세션의 것을 알리나: "this"(기본, 이 UI가 보는 세션), "all"(모든 세션)
 //! notify_scope = "this"
