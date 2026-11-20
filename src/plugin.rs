@@ -271,6 +271,9 @@
 //!   `adopted`·`forked`·`taken`·`open_elsewhere`. 거절·알 수 없는 답은 엔진이 오류로 알리고 ok = false. 그 세션으로 가는 일은 플러그인이),
 //!   `session.adopt_conflict{key, agent_session_id, label?, agent?, cwd?, open?}`(충돌 창: 엔진 확인 창, y 닫은 뒤 다시·f fork·n 그만, 콜백 = 다시 한
 //!   이어받기의 답, 그만두거나 다른 확인 창이 떠 있으면 ok = false)
+//! - **다시 읽기** `porchr.reload()` (로드맵 UP-7): 부른 함수가 끝난 뒤 엔진이 켤 때와 같은 인자로 플러그인을 다시 찾고(처음 실행 창의 조작 답은
+//!   코어에서 다시 읽는다) 새 Lua 상태로 읽는다. 이 Lua 상태(창·버퍼·키맵·모드·동작·타이머·작업·꾸미기 고리·이름표·아이콘 세트)는 버린다.
+//!   테마는 켤 때처럼 다시 고른다 (`[ui] theme` > 플러그인 기본). 쓰던 글·세션·대화·떠 있는 엔진 창(처음 실행 창·확인 창)은 그대로
 //! - **처음 실행 창** (setup_api.rs): `porchr.setup.get()` → nil | `{ id, agent, auto, answer, config_value, errors, choices = { {choice, mode,
 //!   description, current, warning = nil | {title, lines, url, source}} } }`(글은 코어가 준 그대로), `on_ui("setup")`(열리고 닫히고 바뀌면),
 //!   `porchr.setup.claim(id)`(이름이 setup인 Lua 창이 맡는다), `porchr.setup.answer(id, choice)` → ok, 까닭, `porchr.setup.close(id)`(Esc:
@@ -775,6 +778,8 @@ pub(crate) enum Cmd {
     InputShown(bool),
     /// 데스크톱 알림·벨 (`porchr.desktop_notify`, 로드맵 UP-5c)
     DesktopNotify(String, String),
+    /// 플러그인을 다시 읽는다 (`porchr.reload()`, 로드맵 UP-7): 이 Lua 상태는 그 뒤 버려진다
+    Reload,
     /// 답 창의 답 (`porchr.ask.respond`·`edit_report`, 로드맵 UP-6a): 요청 id, 답
     Ask(String, crate::ask_api::Answer),
     /// 답 창이 요청을 맡는다 (`porchr.ask.claim`): 부른 on_ui 함수가 오류로 끝나면 버린다
@@ -1331,6 +1336,13 @@ impl PluginHost {
         }
         // 읽는 동안 연 창의 포커스 (`enter = true`), 콜백을 기다리는 동작과 fetch
         self.drain(st)
+    }
+
+    /// 다시 읽은 호스트가 옛 호스트의 콜백 번호를 이어 센다 (로드맵 UP-7): 옛 Lua 상태가 걸어 둔 동작·fetch의 답이 뒤에서 와도 새 콜백에 닿지 않게
+    pub fn continue_ids_from(&mut self, old: &PluginHost) {
+        let n = old.reg.borrow().next_cb;
+        let mut r = self.reg.borrow_mut();
+        r.next_cb = r.next_cb.max(n);
     }
 
     /// 키를 묶은 플러그인이 있나 (모드나 키맵). 없으면 키는 엔진의 내장 키맵이 그대로 받는다 (플러그인이 없을 때와 같다)
@@ -2574,6 +2586,7 @@ impl PluginHost {
                 Cmd::Peek(seq) => st.transcript_peek(seq),
                 Cmd::Register(text) => effects.extend(st.yanked(Some(crate::edit::Register::chars(text)))),
                 Cmd::DesktopNotify(title, body) => effects.push(Effect::DesktopNotify { title, body }),
+                Cmd::Reload => effects.push(Effect::ReloadPlugins),
                 // 답: 맨 앞 요청이고 그 답이 있을 때만 코어에 (받을 수 있나는 부를 때 이미 봤다)
                 Cmd::Ask(id, answer) => match crate::ask_api::effect(st, &id, answer) {
                     Ok(e) => effects.push(e),
@@ -3888,6 +3901,18 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
             "desktop_notify",
             lua.create_function(move |_, (title, body): (String, Option<String>)| {
                 cmds.borrow_mut().push(Cmd::DesktopNotify(title, body.unwrap_or_default()));
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let cmds = cmds.clone();
+        // 플러그인을 다시 읽는다 (로드맵 UP-7): 부른 함수가 끝난 뒤 엔진이 켤 때와 같이 찾고 새 Lua 상태로 읽는다 (이 Lua 상태는 버린다:
+        // 창·키맵·동작·타이머가 모두 새로). 처음 실행 창에서 조작 플러그인을 고르면 엔진이 같은 길로 다시 읽는다
+        porchr.set(
+            "reload",
+            lua.create_function(move |_, ()| {
+                cmds.borrow_mut().push(Cmd::Reload);
                 Ok(())
             })?,
         )?;
@@ -7359,6 +7384,40 @@ error('x')
         let mut st = state();
         h.start(&mut st);
         assert!(!st.hide_tools, "기본은 꺼짐");
+    }
+
+    /// 다시 읽기 (로드맵 UP-7, main.rs `reload_plugins`): `porchr.reload()`는 다시 읽기 일, 새 호스트로 바꾸면 옛 Lua 창·모드·안내 키가 남지 않고
+    /// 콜백 번호는 이어 센다
+    #[test]
+    fn reload_forgets_the_old_lua_state_and_continues_callback_ids() {
+        porchr_client::lang::pin(porchr_proto::Lang::Ko);
+        let mut old = plugin_src(
+            r#"
+            porchr.mode.define("normal", { label = "NORMAL" })
+            porchr.mode.set("normal")
+            porchr.keymap.set("normal", "R", function() porchr.reload() end)
+            porchr.keymap.set("normal", "Q", "quit")
+            local b = porchr.buf.create()
+            porchr.win.open(b, { name = "old_side", split = "left", width = 10 })
+            porchr.action("usage.refresh", nil, function() end)
+            "#,
+        )
+        .unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        old.start(&mut st);
+        assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
+        assert!(st.panels.borrow().win(WinName::intern("old_side")).is_some());
+        assert_eq!(press(&mut old, &mut st, "R"), vec![Effect::ReloadPlugins], "porchr.reload()는 다시 읽기 일");
+        let mut new = plugin_src(r#"porchr.mode.define("chat", { label = "", input = true }) porchr.mode.set("chat")"#).unwrap();
+        new.continue_ids_from(&old);
+        assert!(new.reg.borrow().next_cb >= old.reg.borrow().next_cb && old.reg.borrow().next_cb > 0, "옛 콜백 번호 뒤부터");
+        drop(old);
+        st.forget_plugins();
+        new.start(&mut st);
+        assert!(st.panels.borrow().win(WinName::intern("old_side")).is_none(), "옛 Lua 창은 없다");
+        assert_eq!(st.mode_label, None, "새 조작의 모드 (이름표 없음)");
+        assert_ne!(st.key_names.get(&Action::Quit).map(String::as_str), Some("Q"), "옛 키맵의 안내 키는 없다 (새 호스트의 내장 키 Ctrl+Q)");
+        assert!(!st.vi_normal, "글을 받는 모드");
     }
 
     /// 키맵 조건 `when` (로드맵 UP-7): 참이 아니면 묶이지 않은 것처럼 (빈 입력창의 ?, 턴 중의 Esc), 안내 글의 키 이름은 그 동작의 키,

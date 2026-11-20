@@ -67,6 +67,32 @@ pub enum Flow {
     Editor,
     /// 파일을 `$EDITOR`로 연다. 0으로 끝나면 `then` (main.rs)
     EditFile { path: String, then: Option<Effect> },
+    /// 플러그인을 다시 찾고 새 Lua 상태로 읽는다 (main.rs `reload_plugins`, 로드맵 UP-7)
+    Reload,
+}
+
+/// 플러그인을 다시 찾을 때 쓰는 켤 때의 인자 (로드맵 UP-7: 처음 실행 창의 조작 고르기, `porchr.reload()`)
+#[derive(Debug, Clone, Default)]
+pub struct PluginArgs {
+    pub no_plugins: bool,
+    pub no_keymap: bool,
+    pub cli: Vec<std::path::PathBuf>,
+    pub screen: Option<std::path::PathBuf>,
+    pub config: std::path::PathBuf,
+    pub plugins_dirs: Vec<std::path::PathBuf>,
+}
+
+impl PluginArgs {
+    pub fn request(&self) -> crate::discover::Request<'_> {
+        crate::discover::Request {
+            no_plugins: self.no_plugins,
+            no_keymap: self.no_keymap,
+            cli: &self.cli,
+            screen: self.screen.as_deref(),
+            config: &self.config,
+            plugins_dirs: &self.plugins_dirs,
+        }
+    }
 }
 
 pub struct App {
@@ -85,6 +111,15 @@ pub struct App {
     /// 권한 모드 바꾸기가 코어에서 도는 세션과 그동안 더 누른 수 (Shift+Tab을 빨리 여러 번 눌러도 세션마다 하나씩, 코어가 앞 것의
     /// 결과에서 다음을 고른다. 다른 세션에서 누른 것은 따로 센다, 검토 R7)
     mode_busy: std::collections::HashMap<String, u32>,
+    /// 플러그인을 다시 찾을 때 쓰는 켤 때의 인자 (main.rs가 채운다)
+    pub plugin_args: PluginArgs,
+    /// 읽은 조작 플러그인을 어디서 골랐나·그 이름 (처음 실행 창의 조작 고르기가 보인다, 로드맵 UP-7)
+    pub keymap_from: crate::discover::KeymapFrom,
+    pub keymap_loaded: Option<String>,
+    /// 마지막으로 안 처음 실행 창의 조작 답 (main.rs가 켤 때 채운다)
+    pub keymap_answer: Option<String>,
+    /// 플러그인을 다시 읽었다: main 고리가 새 Lua 상태의 작업 수신기를 받는다
+    reloaded: bool,
 }
 
 impl App {
@@ -120,7 +155,62 @@ impl App {
             // 읽은 플러그인은 기록만 (로드맵 8b I7: 켤 때마다 뜨던 알림)
             state.log(t!("app.plugins_loaded", names = p.loaded.join(", ")));
         }
-        Self { client, paths, state, new_session_mode, plugin, notifier, bg_tx, bg_rx: Some(bg_rx), mode_busy: Default::default() }
+        Self {
+            client,
+            paths,
+            state,
+            new_session_mode,
+            plugin,
+            notifier,
+            bg_tx,
+            bg_rx: Some(bg_rx),
+            mode_busy: Default::default(),
+            plugin_args: Default::default(),
+            keymap_from: Default::default(),
+            keymap_loaded: None,
+            keymap_answer: None,
+            reloaded: false,
+        }
+    }
+
+    pub fn paths(&self) -> &Paths {
+        &self.paths
+    }
+
+    /// 처음 실행 창에서 고른 조작 플러그인 (코어에서 다시 읽는다. 코어에 닿지 않으면 마지막으로 안 답: 끊긴 동안 다시 읽어도 기본으로 돌아가지 않게)
+    pub async fn keymap_answer(&mut self) -> Option<String> {
+        if let Ok(a) = Self::read_keymap_answer(&self.client).await {
+            self.keymap_answer = a;
+        }
+        self.keymap_answer.clone()
+    }
+
+    /// 다시 읽은 플러그인 호스트로 바꾼다 (main.rs `reload_plugins`): 옛 Lua 상태를 버리고(콜백 번호는 이어 센다: 뒤에서 오는 옛 답이 새 콜백에
+    /// 닿지 않게) 엔진 상태에서 플러그인이 채운 것을 지운 뒤 새 호스트로 시작한다
+    pub fn replace_plugin(&mut self, mut new: Option<PluginHost>, from: crate::discover::KeymapFrom, keymap: Option<String>) {
+        if let (Some(n), Some(old)) = (new.as_mut(), self.plugin.as_ref()) {
+            n.continue_ids_from(old);
+        }
+        self.plugin = None;
+        self.state.forget_plugins();
+        self.plugin = new;
+        self.keymap_from = from;
+        self.keymap_loaded = keymap;
+        self.reloaded = true;
+        if let Some(p) = self.plugin.as_mut() {
+            let effects = p.start(&mut self.state);
+            if !effects.is_empty() {
+                let _ = self.bg_tx.send(Background::Effects(effects));
+            }
+            self.state.notify(t!("app.plugins_reloaded", names = p.loaded.join(", ")));
+        } else {
+            self.state.notify(t!("app.plugins_reloaded_none"));
+        }
+    }
+
+    /// 플러그인을 다시 읽었나 (한 번만 참)
+    pub fn take_reloaded(&mut self) -> bool {
+        std::mem::take(&mut self.reloaded)
     }
 
     /// 뒤에서 한 코어 호출의 답을 받는 쪽 (main.rs 루프가 한 번 가져간다)
@@ -605,7 +695,12 @@ impl App {
 
     /// 처음 실행 창에서 고른 조작 플러그인 (코어 `setup.get`의 `keymap`, 로드맵 UP-7). 옛 코어·읽지 못하면 None (플러그인 찾기는 기본으로)
     pub async fn setup_keymap_answer(client: &MuxClient) -> Option<String> {
-        client.call_as::<_, porchr_proto::SetupResult>(method::SETUP_GET, json!({})).await.ok()?.keymap.filter(|k| porchr_proto::valid_keymap_name(k))
+        Self::read_keymap_answer(client).await.ok().flatten()
+    }
+
+    async fn read_keymap_answer(client: &MuxClient) -> Result<Option<String>> {
+        let r = client.call_as::<_, porchr_proto::SetupResult>(method::SETUP_GET, json!({})).await?;
+        Ok(r.keymap.filter(|k| porchr_proto::valid_keymap_name(k)))
     }
 
     /// 처음 실행 창 (7-1a, ADR-0024). `auto`: 켤 때 부른다. 답도 설정 파일 값도 없는 에이전트가 있을 때만 띄운다.
@@ -727,6 +822,7 @@ impl App {
         match e {
             Effect::Quit => return Flow::Quit,
             Effect::Reconnect => return Flow::Reconnect,
+            Effect::ReloadPlugins => return Flow::Reload,
             Effect::OpenEditor => return Flow::Editor,
             Effect::EditFile { path, then } => return Flow::EditFile { path, then: then.map(|b| *b) },
             Effect::TmuxPane(dir) => {
@@ -1081,7 +1177,7 @@ impl App {
                 });
             }
             Effect::ForkSession { session_id, then_prompt } => self.fork_session(session_id, then_prompt).await,
-            Effect::Quit | Effect::Reconnect | Effect::OpenEditor | Effect::EditFile { .. } | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::Open(_) | Effect::DesktopNotify { .. } | Effect::PluginCallback { .. } | Effect::Fetch { .. } => unreachable!(),
+            Effect::Quit | Effect::Reconnect | Effect::ReloadPlugins | Effect::OpenEditor | Effect::EditFile { .. } | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::Open(_) | Effect::DesktopNotify { .. } | Effect::PluginCallback { .. } | Effect::Fetch { .. } => unreachable!(),
         }
         Flow::Continue
     }

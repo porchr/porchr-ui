@@ -119,6 +119,8 @@ pub enum Effect {
     LeaveRemoved,
     /// 코어가 없으면 띄우고 다시 붙는다
     Reconnect,
+    /// 플러그인을 다시 찾고 새 Lua 상태로 다시 읽는다 (`porchr.reload()`, 처음 실행 창의 조작 고르기, 로드맵 UP-7)
+    ReloadPlugins,
     /// porchr-ui 가장자리에서 더 가면 tmux 패인으로 (`tmux select-pane -L/-D/-U/-R`, ADR-0017)
     TmuxPane(char),
     /// 시스템 클립보드에 넣는다 (y d c x, `porchr.opt.clipboard = "unnamedplus"`일 때. app.rs가 pbcopy나 OSC 52로)
@@ -1388,6 +1390,32 @@ impl UiState {
             }
             ConfirmOutcome::No => answered(self.confirm.take().and_then(|c| c.cb), None).into_iter().collect(),
             ConfirmOutcome::Wait => vec![],
+        }
+    }
+
+    /// 플러그인을 다시 읽기 전에 (로드맵 UP-7, main.rs `reload_plugins`): 플러그인이 채운 엔진 상태를 지운다. 창 저장소·꾸미기 고리·맡기 상태는
+    /// 새 것으로 (새 호스트의 `start`가 제 것으로 바꾼다. 플러그인이 하나도 없어도 옛 Lua 창이 남지 않게). 쓰던 글·세션·대화·입력창 켜기·떠 있는
+    /// 엔진 창(처음 실행 창·확인 창: 새 화면 플러그인이 다시 맡는다)은 그대로
+    pub fn forget_plugins(&mut self) {
+        self.visual_stop();
+        self.mode_label = None;
+        self.cursor_shape = CursorShape::Default;
+        self.vi_normal = false;
+        self.which_key = None;
+        self.showcmd = None;
+        self.key_names.clear();
+        self.screen_key_names.clear();
+        self.component_calls.clear();
+        self.panels = Default::default();
+        self.decor = Default::default();
+        self.ask_gate = Default::default();
+        self.confirm_gate = Default::default();
+        self.setup_gate = Default::default();
+        self.notify_gate = Default::default();
+        self.pick_gate = Default::default();
+        // Lua 창에 포커스가 있었으면 입력창으로 (그 창은 없어졌다)
+        if !self.focus.is_builtin() {
+            self.set_focus(WinName::INPUT);
         }
     }
 

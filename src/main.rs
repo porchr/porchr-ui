@@ -205,7 +205,20 @@ async fn main() -> Result<()> {
     // 테마·아이콘 (묶음 E): 설정 파일 [ui]가 먼저, 그다음 플러그인 porchr.opt. 테마 파일은 읽은 플러그인의 themes/만 (검토 R15)
     let loaded: Vec<discover::PluginSource> = found.plugins.iter().enumerate().filter(|(i, _)| !failed.contains(i)).map(|(_, p)| p.clone()).collect();
     let look = choose_look(&paths, if plugin.is_some() { &loaded } else { &[] }, plugin.as_ref(), &mut notices);
+    let keymap_loaded = loaded_keymap(&loaded, plugin.is_some());
     let mut app = App::new(client, paths.clone(), &info, all, args.permission_mode, plugin);
+    // 다시 읽을 때 같은 인자로 찾는다 (로드맵 UP-7: 처음 실행 창의 조작 고르기, porchr.reload())
+    app.plugin_args = app::PluginArgs {
+        no_plugins: args.no_plugins,
+        no_keymap: args.no_keymap,
+        cli: args.plugin.clone(),
+        screen: screen.clone(),
+        config: paths.config.clone(),
+        plugins_dirs: discover::plugin_dirs(paths.plugins_dir(), std::env::current_exe().ok()),
+    };
+    app.keymap_from = found.keymap_from;
+    app.keymap_loaded = keymap_loaded;
+    app.keymap_answer = keymap_answer;
     app.state.replay_seq = sub.last_seq;
     // 트리의 진입 경로: 띄운 폴더 (`--cwd`, 기본은 지금 폴더). 기본은 그 아래 세션만 보인다 (로드맵 T2)
     app.state.launch_cwd = std::fs::canonicalize(&args.cwd).ok().map(|p| p.to_string_lossy().into_owned());
@@ -214,20 +227,7 @@ async fn main() -> Result<()> {
         app.state.pending_hit = Some(search_all::seq_hit(&sub.session_id, seq));
         app.state.check_pending_hit(sub.last_seq);
     }
-    let (catalog, theme_name, icon_set) = look;
-    // 아이콘 세트: 플러그인이 정의한 것이나 plain. 없는 이름이면 알리고 plain
-    if !icons::set_active(&icon_set) {
-        notices.push(t!("main.icons_missing", name = icon_set).into_owned());
-    }
-    app.state.themes = std::sync::Arc::new(catalog);
-    // 테마가 없으면 엔진의 색 없는 기본 (ADR-0039). 없는 이름은 켤 때의 글 하나로 알린다 (set_theme도 알려서 두 번 뜨던 것)
-    match theme_name {
-        Some(n) if app.state.themes.get(&n).is_some() => {
-            app.state.set_theme(&n);
-        }
-        Some(n) => notices.push(t!("main.theme_missing", name = n).into_owned()),
-        None => {}
-    }
+    apply_look(&mut app.state, look, &mut notices);
     // 켤 때 모은 알림은 모두 설정·플러그인 문제라 주의로 (로드맵 8b I7). 중요한 것(버전 경고)이 마지막에 남게 한다
     for n in notices {
         app.state.warn(n);
@@ -307,6 +307,58 @@ async fn main() -> Result<()> {
         println!("{}", t!("main.closed", id = id));
     }
     result
+}
+
+/// 읽은 조작 플러그인의 이름 (처음 실행 창의 조작 고르기가 "지금"으로 보인다). 플러그인을 하나도 읽지 못했으면 없다
+fn loaded_keymap(loaded: &[discover::PluginSource], any: bool) -> Option<String> {
+    any.then(|| loaded.iter().find(|p| p.keymap.is_some()).and_then(|p| p.name.clone())).flatten()
+}
+
+/// 고른 테마·아이콘을 쓴다 (켤 때, 다시 읽을 때). 테마가 없으면 엔진의 색 없는 기본 (ADR-0039)
+fn apply_look(state: &mut state::UiState, look: (theme::Catalog, Option<String>, String), notices: &mut Vec<String>) {
+    let (catalog, theme_name, icon_set) = look;
+    // 아이콘 세트: 플러그인이 정의한 것이나 plain. 없는 이름이면 알리고 plain
+    if !icons::set_active(&icon_set) {
+        notices.push(t!("main.icons_missing", name = icon_set).into_owned());
+    }
+    state.themes = std::sync::Arc::new(catalog);
+    // 없는 이름은 켤 때의 글 하나로 알린다 (set_theme도 알려서 두 번 뜨던 것)
+    match theme_name {
+        Some(n) if state.themes.get(&n).is_some() => {
+            state.set_theme(&n);
+        }
+        Some(n) => {
+            notices.push(t!("main.theme_missing", name = n).into_owned());
+            theme::reset_current();
+            state.md_cache.clear();
+        }
+        None => {
+            theme::reset_current();
+            state.md_cache.clear();
+        }
+    }
+}
+
+/// 플러그인을 다시 찾고 새 Lua 상태로 읽는다 (로드맵 UP-7: 처음 실행 창의 조작 고르기, `porchr.reload()`). 켤 때와 같은 인자로 찾고(처음 실행
+/// 창의 조작 답은 코어에서 다시 읽는다), 옛 Lua 상태(창·키맵·동작·타이머·작업)와 엔진 전역의 플러그인 이름표·아이콘 세트는 버린다.
+/// 테마는 켤 때처럼 다시 고른다 (`[ui] theme` > 플러그인 기본). 쓰던 글·세션·대화는 그대로
+async fn reload_plugins(app: &mut App) {
+    let answer = app.keymap_answer().await;
+    let args = app.plugin_args.clone();
+    let found = discover::discover_with(&args.request(), answer.as_deref());
+    let mut notices = found.notices;
+    theme::reset_plugin_hls();
+    icons::reset_plugin_sets();
+    let (plugin, failed) = load_plugins(&found.plugins, found.user_init.as_ref(), &mut notices);
+    let loaded: Vec<discover::PluginSource> = found.plugins.iter().enumerate().filter(|(i, _)| !failed.contains(i)).map(|(_, p)| p.clone()).collect();
+    let look = choose_look(app.paths(), if plugin.is_some() { &loaded } else { &[] }, plugin.as_ref(), &mut notices);
+    let keymap = loaded_keymap(&loaded, plugin.is_some());
+    app.replace_plugin(plugin, found.keymap_from, keymap);
+    apply_look(&mut app.state, look, &mut notices);
+    mouse_mode(app.mouse_wanted());
+    for n in notices {
+        app.state.warn(n);
+    }
 }
 
 /// 터미널 마우스 보고를 켜고 끈다: 누르기(1000)·끌기(1002)·SGR 좌표(1006). 끌 때는 늘 보낸다 (켜지 않았어도 해가 없다)
@@ -427,6 +479,10 @@ async fn run(
     // 플러그인 작업(porchr.system)이 끝난 것
     let mut jobs = app.take_jobs();
     loop {
+        // 플러그인을 다시 읽었으면 새 Lua 상태의 작업을 받는다 (로드맵 UP-7)
+        if app.take_reloaded() {
+            jobs = app.take_jobs();
+        }
         app.prepare_draw();
         // 모드·포커스가 바뀌었으면 플러그인에 알린다 (porchr.on_ui, 로드맵 T-3b). 키·알림·세션 바꾸기·$EDITOR에서 돌아오기 뒤 모두
         // 이 한 곳이다. $EDITOR가 떠 있는 동안은 루프가 여기 오지 않는다
@@ -573,6 +629,7 @@ async fn apply(app: &mut App, effects: Vec<Effect>, notes: &mut Option<mpsc::Rec
                 Ok(rx) => *notes = Some(rx),
                 Err(e) => app.state.error(t!("main.reconnect_failed", error = format!("{e:#}"))),
             },
+            Flow::Reload => reload_plugins(app).await,
         }
     }
     match editor {
