@@ -1713,7 +1713,11 @@ impl UiState {
     /// 블록 i가 숨긴 블록의 둘째부터라 줄이 없으면 그 자리 줄의 블록(이어진 숨긴 블록의 맨 앞)
     fn shown_block(&self, i: usize) -> usize {
         let cover = self.tool_cover();
-        (0..=i.min(cover.len().saturating_sub(1))).rev().find(|&j| cover[j] != crate::model::Cover::Covered).unwrap_or(i)
+        // 블록이 하나도 없는 대화 창 (새 세션에서 블록 이동): 그대로 (빈 목록의 [0]을 읽지 않게)
+        if cover.is_empty() {
+            return i;
+        }
+        (0..=i.min(cover.len() - 1)).rev().find(|&j| cover[j] != crate::model::Cover::Covered).unwrap_or(i)
     }
 
     /// 보이는 블록으로 n번 (`j` `k` 블록 이동): 숨긴 블록은 자리 줄 하나로 센다 (porchr#9). 끝이면 거기서 멈춘다
@@ -2476,6 +2480,27 @@ mod tests {
         assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::SetupSet("claude".into(), "bypass".into())], "다시 Enter면 답");
         assert!(!s.setup.open);
         assert!(press(&mut s, ctrl('f')).is_empty() && s.notice.as_ref().is_some_and(|(m, _)| m.contains("search.sessions")), "닫힌 뒤에는 원래 키");
+    }
+
+    /// 블록이 하나도 없는 대화 창에서 블록 동작은 아무것도 하지 않는다 (패닉하지 않는다): 블록 단위(내장 키맵·normal 조작)와 글자 커서(nvim 조작)
+    #[test]
+    fn block_actions_on_an_empty_conversation_do_not_panic() {
+        let acts = [
+            Action::BlockNext, Action::BlockPrev, Action::BlockFirst, Action::BlockLast, Action::BlockPageUp, Action::BlockPageDown,
+            Action::BlockToggle, Action::BlockFull, Action::BlockClose, Action::BlockOpen, Action::BlockCloseAll, Action::BlockToggleAll,
+            Action::BlockOpenEvery, Action::BlockCloseEvery, Action::BlockNextFold, Action::BlockPrevFold, Action::BlockFoldStart,
+            Action::BlockFoldEnd, Action::BlockReveal, Action::BlockYank, Action::TurnNext, Action::TurnPrev, Action::TranscriptToggleTools,
+        ];
+        for vi in [false, true] {
+            let mut s = UiState::new("s".into(), "/".into(), None);
+            s.vi_normal = vi;
+            s.set_focus(WinName::TRANSCRIPT);
+            crate::view::screen(&mut s, 80, 20);
+            for a in acts {
+                s.handle(a);
+                crate::view::screen(&mut s, 80, 20);
+            }
+        }
     }
 
     /// 처음 실행 창의 조작 고르기 쪽 (로드맵 UP-7): 엔진 최소판에서 같은 가드로 고르고, 답은 다시 읽기·권한 모드로 잇는 효과, Esc는 권한 모드로
