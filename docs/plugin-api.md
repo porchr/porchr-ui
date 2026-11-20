@@ -1,0 +1,662 @@
+# porchr-ui plugin API 3
+
+English · [한국어](plugin-api.ko.md)
+
+porchr-ui is the drawing engine of porchr. The screens (layout, session tree, context board, status lines, answer pane, confirm and notification windows, pickers, which-key window, completion menu, search line, theme) are Lua plugins, and the keys come from one keymap plugin ([ADR-0039]). This page is the reference for people who write those plugins.
+
+**The API may change until it is declared stable.** porchr-ui loads only plugins whose manifest says `api = 3`. A stability promise, plugin registration and install commands come later.
+
+The default plugins are good examples: the screen bundle [porchr-code](https://github.com/porchr/porchr-code) (every screen above, and the normal keymap `porchr-code.keymap`) and [porchr-nvim](https://github.com/porchr/porchr-nvim) (the nvim keymap).
+
+## Contents
+
+1. [Basics](#basics)
+2. [Plugins and loading](#plugins-and-loading)
+3. [Options `porchr.opt`](#options-porchropt)
+4. [Modes `porchr.mode`](#modes-porchrmode)
+5. [Keymaps `porchr.keymap`](#keymaps-porchrkeymap)
+6. [Actions `porchr.action`](#actions-porchraction)
+7. [Buffers, lines and chunks](#buffers-lines-and-chunks)
+8. [Windows `porchr.win`](#windows-porchrwin)
+9. [Layout `porchr.layout`](#layout-porchrlayout)
+10. [Highlight groups, themes, icon sets](#highlight-groups-themes-icon-sets)
+11. [Mouse](#mouse)
+12. [Timers and jobs](#timers-and-jobs)
+13. [Events `porchr.on`, `porchr.on_ui`](#events-porchron-porchron_ui)
+14. [Reading](#reading)
+15. [Claims and what porchr-ui guards](#claims-and-what-porchr-ui-guards)
+16. [Conversation decoration hooks](#conversation-decoration-hooks)
+17. [Pickers `porchr.ui`](#pickers-porchrui)
+18. [Reloading `porchr.reload()`](#reloading-porchrreload)
+19. [Utilities](#utilities)
+
+## Basics
+
+- Everything is in the global table `porchr`. Plugins use only this API; they don't connect to the core.
+- **Lua runs on events, keys, timers and jobs, not on every frame.** porchr-ui draws. The only Lua called while drawing is the decoration hooks (section 16), and their results are cached.
+- **Most functions queue work.** Actions, focus changes, notifications and answers are done after the calling Lua function returns. Buffers and windows (`porchr.buf`, `porchr.win`) change at once, so you can read back what you just wrote.
+- **Reading functions return a snapshot** made before porchr-ui called your function (`porchr.state()`, `porchr.sessions()` …). Don't change those tables. Large ones are rebuilt only when they change, so the same table may come back.
+- Table fields are Lua-style `snake_case`. A JSON `null` is `nil`.
+- Rows and columns are 0-based unless a field says otherwise (`porchr.completion()` uses 1-based rows; flow step `index` starts at 1).
+- A window is named by its name (`"tree"`) or by the number `porchr.win.open` returned. The engine's own windows are `"input"` (input box) and `"transcript"` (conversation pane). `"permission"` (answer pane), `"confirm"`, `"setup"`, `"tree"`, `"board"`, `"header"`, `"progress"`, `"tasks"`, `"footer"` are names porchr-ui knows but a plugin's Lua window fills.
+- Text porchr-ui shows in its own language follows the `lang` setting. Plugins pick their own text with `porchr.lang()`.
+
+## Plugins and loading
+
+### Manifest `porchr-plugin.toml`
+
+A plugin is a folder with `porchr-plugin.toml`, or a single `.lua` file.
+
+| Field | Meaning |
+|---|---|
+| `name` | Plugin name. Inside a screen bundle the plugin is called `<bundle>.<folder>` (`porchr-code.tree`) |
+| `version` | Shown in notices |
+| `api` | Plugin API version. Must be `3`, otherwise porchr-ui skips the plugin with a notice |
+| `entry` | Start file inside the folder (default `init.lua`). An absolute path or `..` is refused |
+| `kind` | `"keymap"` (a keymap plugin) · `"screen"` · `"theme"`, or no `kind`. Any other value is refused |
+| `style` | Only for `kind = "keymap"`: the control style name, like `"nvim"` or `"normal"`. Plugins read it with `porchr.style()` |
+| `description` | A line, or `{ en = "…", ko = "…" }`. Shown when the first-run window asks which keymap plugin to use |
+
+Unknown fields are ignored. porchr-code's screen plugins write `styles = ["nvim", "normal"]` (the control styles they have default keys for); that field is for people reading the manifest, and porchr-ui doesn't read it (a screen plugin picks its keys at load time with `porchr.style()`). A plugin folder's `lua/` is put in front of `package.path`, so `require("porchr_code.tree")` loads `lua/porchr_code/tree.lua` or `lua/porchr_code/tree/init.lua`. Themes are read from a plugin folder's `themes/*.toml`.
+
+### Screen bundle `porchr-bundle.toml`
+
+A screen bundle is a folder with `porchr-bundle.toml` at its top and plugin folders inside: `name`, `version`, `api`, `plugins` (folders to load, in this order), `keymaps` (keymap plugin folders in the bundle; loaded only when chosen). The default bundle is porchr-code.
+
+### Which plugins load
+
+1. `--no-plugins`: none. No screen bundle and no `init.lua` either: the minimal look without colors and the built-in keymap.
+2. `[ui] plugins = [...]` in the config file: that list. An entry is an installed plugin's name, a bundle keymap (`porchr-code.keymap`) or a path (a plugin folder or a `.lua` file).
+3. Without that key: the installed `porchr-nvim`, unless `--plugin` is given.
+4. `--plugin <folder|file.lua>` is added after that (may be repeated).
+5. **One keymap plugin only.** With two, the later one loads and the earlier one is skipped with a notice. `--no-keymap` loads none (the built-in keymap); the screen bundle, other plugins and `init.lua` still load. Which keymap plugin: if `--plugin` or `[ui] plugins` is given, the keymap plugin in it (none there: the built-in keymap) > the one picked in the first-run window (kept by the core in the state folder) > `porchr-nvim`. A picked plugin that isn't installed, or is turned off with `[ui] disable`, gives a notice and the default.
+6. **The screen bundle** is found separately: `--screen <folder>` > `PORCHR_SCREEN_DIR` > `porchr-code` in the install places. `--plugin` and `[ui] plugins` don't turn it off. `[ui] disable = ["porchr-code.theme"]` turns off one plugin of the bundle, `["porchr-code"]` the whole bundle.
+7. **The user file** `init.lua` next to the config file (default `~/.config/porchr/init.lua`). Always last; not with `--no-plugins`. porchr doesn't create it.
+
+Load order: keymap plugin → screen bundle (its `plugins` order) → other chosen plugins → user `init.lua`. Later plugins win where two set the same thing (a key, a highlight group, a decoration hook, `porchr.ui.select`).
+
+Install places, first one first: `~/.local/share/porchr/plugins/<name>` (the install script; `PORCHR_DATA_DIR` moves it), then `<prefix>/share/porchr/plugins/<name>` next to the executable (Homebrew). If the first copy can't be read (old API, broken manifest), porchr-ui says so and uses the next one.
+
+### Errors
+
+- All plugins share one Lua state. **If a plugin raises an error while loading, porchr-ui undoes only what that plugin registered** (keymaps and keys it replaced, modes, groups, event handlers, actions, `porchr.opt` changes, windows, buffers, the layout function, highlight groups, icon sets, decoration hooks, timers, jobs), shows a notice with the first error line (`folder/file:line`), and loads the next plugin. If the user `init.lua` fails, only it is dropped.
+- An error in a handler, a key function or a callback later shows a notification; the UI keeps running.
+- With no keymap plugin loaded, porchr-ui runs its built-in keymap (modeless, minimal).
+
+### While loading
+
+While a plugin file runs there is no screen yet:
+
+- `porchr.mode.set` picks the first mode (the last call wins; without one, the first defined mode).
+- Focus changes (`enter = true`, `porchr.win.focus`), `porchr.win.hide("input", …)`, `porchr.fetch` and actions that have a callback are done at start, after all plugins loaded.
+- Other actions and notifications queued while loading are dropped.
+- `porchr.theme.list()` is empty until all plugins have loaded.
+
+## Options `porchr.opt`
+
+`porchr.opt` is a plain table that every plugin shares. **porchr-ui reads its own fields once, after all plugins have loaded.** Changing them later has no effect (except through `porchr.reload()`). Screen plugins keep their own options in the same table (porchr-code: `tree_width`, `tree_open`, `tree_scope`, `board_width`, `board_open`, `hintline`, `header_buttons`, `input_title` …; see its README).
+
+| Option | Default | Meaning |
+|---|---|---|
+| `leader` | `" "` | The key `<leader>` stands for |
+| `timeoutlen` | `300` | ms after a leading key before the which-key window data appears (`porchr.keys.pending()`) |
+| `builtin_keys` | `true` | `false` turns off the built-in global keys (Ctrl+Q …, Tab) and the conversation pane's default keys. Input box text keys (Enter, BS, arrows, Ctrl+W/A/E, Alt+Enter) stay |
+| `hangul_keys` | `false` | Read Hangul jamo as the English key at the same place on the Dubeolsik layout: in modes that don't take text, and in modes that do when the focus is outside the input box or a multi-key mapping waits for its next key |
+| `mouse` | `true` | Take mouse events (section 11) |
+| `clipboard` | `""` | `"unnamedplus"`: `y` `d` `c` `x` also go to the system clipboard and `p` takes from it |
+| `autoindent` | `false` | New lines follow the indent above, like nvim `autoindent` and `smarttab` |
+| `shiftwidth` | `2` | Indent width for `>` `<`, `edit.indent`, smarttab BS (1–16, always spaces) |
+| `normal_after_submit` | `false` | After sending from a mode that takes text and the core accepts it, go to the first mode that takes no text and isn't visual |
+| `transcript_padding_top` | `1` | Blank lines above the conversation pane in the built-in layout (0–3) |
+| `hide_tools` | `false` | Start with finished tool blocks hidden (`transcript.toggle_tools`) |
+| `ignorecase`, `smartcase` | `false` | Search, like nvim |
+| `hlsearch`, `incsearch`, `wrapscan` | `true` | Search, like nvim |
+| `completion` | `{ ghost = true, auto_show = false, min_length = 2, docs = true }` | Ghost text for the first word candidate, open the word menu while typing, minimum length (1–10), slash command docs window |
+| `theme` | none | The plugin's default theme. `[ui] theme` in the config file wins |
+| `icons` | `"plain"` | The plugin's default icon set. `[ui] icons` wins |
+
+## Modes `porchr.mode`
+
+### `porchr.mode.define(name, opts?)`
+
+Defines a mode or replaces one with the same name. `opts`:
+
+| Field | Meaning |
+|---|---|
+| `label` | Name shown for the mode (default: `name` in upper case). `""` means the mode has no shown name (`state().mode_label` is nil) |
+| `input` | `true`: keys that aren't bound type text into the input box. In modes without `input`, letters never go into the input box |
+| `focus` | Window to focus when entering the mode, if it exists |
+| `cursor` | `"bar"` · `"block"` · `"underline"` |
+| `visual` | `"char"` · `"line"` · `"block"`: entering starts a selection in the current window (input box or conversation pane), leaving ends it. Not with `input` |
+| `replace` | `true`: typed characters replace the character under the cursor and BS brings it back (nvim Replace). Needs `input` |
+
+The name `operator` is reserved (see keymaps).
+
+### `porchr.mode.set(name)`
+
+Switches to a defined mode. An unknown name is an error. Going from a mode without text into a mode with text starts one INSERT (one undo step; on leaving, the cursor moves one left, as in vim).
+
+## Keymaps `porchr.keymap`
+
+### `porchr.keymap.set(mode, keys, target, opts?)`
+
+- `mode`: a mode name or a list of names (`{ "normal", "visual" }`). The special mode `"operator"` is searched first while an operator waits for its motion (nvim omap): bind text objects there.
+- `keys`: vim notation. `<leader>`, `<lt>` (`<`), `<C-x>`, `<A-x>` or `<M-x>`, `<S-x>`, and `<CR>` (`<Enter>`, `<Return>`), `<Esc>`, `<Space>`, `<Tab>`, `<BS>`, `<Up>` `<Down>` `<Left>` `<Right>`, `<Home>` `<End>`, `<PageUp>` `<PageDown>`, `<Del>`, `<Insert>`. A plain space is `<Space>`. There are no function keys.
+- `target`: an action name (resolved when the key is pressed, so a keymap plugin can bind actions a later screen plugin registers; an unknown name gives a notice then), `"mode.<name>"`, or a Lua function. A function bound with `win` that returns `false` declines the key (it goes on as if unbound).
+- `opts`: a description string, or a table:
+
+| Field | Meaning |
+|---|---|
+| `desc` | Shown in the which-key window and the keymap list. Default: the registered action's `desc`, the engine action's label, or the mode label |
+| `win` | Window-only keymap: matches only while that window has the focus, and is searched before the mode's keymap. If a window-only binding starts with the pressed keys, the other bindings aren't looked at. `win = "completion"` is special: the key works only while the completion menu is open, in a mode that takes text, one key only (blink.cmp keymap); if the action has nothing to do (accept with no row chosen …), the key works as if unbound |
+| `hidden` | Not in the which-key window and window help (`keymap.list({ win })`); still in the full keymap list |
+| `when` | `function() … end`, called when the key is pressed. Unless it returns `true`, the binding counts as unbound and the key goes on to porchr-ui's default handling. It should only read (`porchr.state()`); actions and notifications queued inside are dropped, an error gives a notice and counts as false. If the target is an action name, hints and `lookup` still show this key for that action |
+
+Binding the same mode, keys, window and menu flag again replaces the old binding.
+
+### Other keymap functions
+
+| Function | Returns |
+|---|---|
+| `porchr.keymap.group(prefix, name)` | Sets the group name the which-key window shows for a prefix (`porchr.keymap.group("<leader>q", "quit")`) |
+| `porchr.keymap.lookup(action)` | The shown name of a key bound to that action (`"Enter"`, `"Space aa"`): the first plugin binding, else (with `builtin_keys` on) the built-in key, else nil. Use it in hint text |
+| `porchr.keymap.hints()` | List of `"keys desc"` strings bound in the current mode for the focused window (window-only keys first). nil when no plugin binds keys (built-in keymap) |
+| `porchr.keymap.list()` | `{ leader, items = { {place, keys, desc}, … } }`: the keymap list porchr-ui builds (rows with the same key, description and window merge their modes; hidden keys last; built-in rows when no plugin binds keys) |
+| `porchr.keymap.list({ win = name })` | `{ label, items = { {keys, desc}, … } }`: keys bound only for that window in the current mode, without hidden ones, in definition order. `label` is the window's shown name |
+| `porchr.keymap.normalize(keys)` | The notation porchr-ui stores (`"<enter>"` → `"<CR>"`), to compare two spellings |
+
+### How a key is handled
+
+1. A confirm window, the first-run window and the search line take every key first (section 15). The answer pane's minimal picker takes keys while it is shown.
+2. If the focused Lua window is `modal`, has a text line (`prompt`) or `keys_first`: that window's keymap (any mode, current mode first) → its text line (letters and Hangul as typed, BS, Del, Ctrl+W, Ctrl+U, ←→, Home, End, Ctrl+A, Ctrl+E; Alt/Shift+Enter or Ctrl+J for a new line when `multiline`; Enter calls `on_submit`; paste) → a `modal` window swallows the rest (an unbound Esc moves the focus back to the window before it, the window stays). A `keys_first` window doesn't swallow: unbound keys go on.
+3. Otherwise: a character for a waiting char action (`m`, `f`, `r` …) → completion menu keys → counts (in modes without text) → the focused window's keymap → the mode's keymap → the built-in keymap. In modes without text, unbound arrows, Home, End move, Del is `x` and BS is `h`.
+
+Counts (`3j`) are counted in modes that don't take text, unless the digit is bound. Actions that count use them; a Lua function gets it as `porchr.state().count`. Esc drops a count or a waiting operator. While a leading key waits, Esc cancels and BS goes back one key.
+
+## Actions `porchr.action`
+
+### `porchr.action(name, args?, callback?)`
+
+Runs an action.
+
+- If a plugin registered `name`, it is called right away with `ctx = { args }` (`ctx.count` is nil). `callback(true, return value)`, or `callback(false, error text)` on an error; without a callback the error is raised.
+- Otherwise it is queued and runs after your function returns. `callback(ok, value)` is called after the work is done; `ok` means it was done. Most engine actions show a core refusal only as a notification. Actions marked "core answer" below call the callback with the core's answer (`ok = false` and the shown text when the core refuses).
+- `args` is a table, only for the engine actions in the table below. A missing or wrongly shaped argument is a Lua error. An unknown name is a Lua error.
+- A **screen plugin action name** (below) that no plugin registered is not an error: a notice like for a key, `callback(false, text)`.
+
+### `porchr.action.register(name, fn, opts?)`
+
+Registers an action. `fn(ctx)` gets `ctx = { count, args }`. `opts`: `desc` (shown in hints), `count` (default `true`; `false` keeps `ctx.count` nil). A later registration of the same name wins. Engine action names can't be registered (error), nor names starting with `mode.`. Keys, buttons and `porchr.action` look up registered actions first.
+
+### Engine actions that take arguments
+
+| Action | Arguments | Notes |
+|---|---|---|
+| `session.switch` | `id` | |
+| `session.new` | `cwd?` | New session in that folder (without args: the current session's folder) |
+| `session.new_sub` | `parent`, `cwd?` | A sub under that main (a sub's id means its main); folder defaults to the main's |
+| `session.delete` | `ids` (list) | Opens porchr-ui's confirm window. The callback comes after the answer: `ok` = deleted, value `"all"` or `"main_only"`. Not called if another confirm window replaced it or the session changed |
+| `session.fork` | `id` | |
+| `session.order.move` | `id`, `with` | Swap the tree order of two sessions |
+| `folder.order.move` | `cwd`, `with` | Swap two folders |
+| `session.title.set` | `id`, `title?` | Rename; without `title`, back to the automatic name |
+| `session.adopt_id` | `key`, `label?`, `agent?`, `fork?`, `cwd?` | Adopt an agent session (core answer `{status, session_id, agent_session_id, open}`, status `adopted`·`forked`·`taken`·`open_elsewhere`). Moving to the session is the plugin's job |
+| `session.adopt_conflict` | `key`, `agent_session_id`, `label?`, `agent?`, `cwd?`, `open?` | porchr-ui's conflict confirm window (`y` again after closing · `f` fork · `n` cancel). The callback gets the answer of the retried adoption; `ok = false` when cancelled or another confirm window is open |
+| `search.go` | `hit` | Go to a result of `porchr.fetch("search")` (switching session first if needed) |
+| `board.item.add` | `kind`, `text`, `detail?`, `seq?` | Core answer `{id, kind, text}` |
+| `board.item.update` | `id`, `kind?`, `text?`, `detail?`, `done?` | Only the given fields; `detail = ""` removes the detail. Core answer |
+| `board.item.remove` | `id` | porchr-ui's confirm window; callback after the answer |
+| `board.section.add` | `name`, `desc?` | Core answer `{name, title}` |
+| `board.section.update` | `name`, `new_name?`, `desc?` | Core answer |
+| `board.section.remove` | `name` | Confirm window (built-in and config sections only give a notice) |
+| `board.copy` | `from`, `ids` | Copy those items from that session's board |
+| `flow.edit_report` | `flow_id`, `index` | Open that step's report file in `$EDITOR` |
+
+Several of these also run without arguments as plain engine actions on the current session (`session.new`, `session.new_sub`, `session.delete`, `session.fork`).
+
+### Screen plugin action names
+
+porchr-ui knows these names but doesn't implement them; a screen plugin registers them, and keymap plugins, `init.lua` and the built-in keymap bind them:
+
+- `tree.*` (session tree), `board.*` except the data actions above (context board window)
+- `keymap.list`, `keymap.window`, `notify.history`, `theme.pick`, `flow.view`, `session.info`, `usage.view` (list windows)
+- `session.pick`, `session.rename`, `search.sessions`, `session.new_folder`, `session.adopt` (pickers)
+
+porchr-ui itself calls two of them: `search.sessions{ text? }` from the engine action `search.sessions_word` (the word under the cursor or the selection), and `board.show{ id, focus? }` to show a board item (going to a search result that is a board item, after `board.copy`). Calls caused by your key run inside that key, so a window they open gets the focus.
+
+### Engine action names
+
+The authoritative list is `Action::name` in `src/keymap.rs` and the `name()` functions in `src/edit.rs` and `src/complete.rs`. Editing actions work only in the input box (motions, text objects, `op.yank` and visual also in the conversation pane's read-only buffer).
+
+- **Input box text** (modes that take text): `prompt.submit`, `input.newline`, `input.clear`, `input.backspace`, `input.delete_word`, `input.delete`, `input.left`, `input.right`, `input.home`, `input.end`, `input.up`, `input.down`
+- **Windows:** `focus.next`, `focus.prev`, `focus.input`, `window.left`, `window.down`, `window.up`, `window.right` (at an edge: tmux `select-pane`), `input.toggle`, `input.open`, `win.cursor_down`, `win.cursor_up`, `win.cursor_first`, `win.cursor_last`, `win.cursor_half_down`, `win.cursor_half_up` (the engine cursor of the focused Lua window, with counts)
+- **Conversation pane:** `block.next`, `block.prev`, `block.first`, `block.last`, `block.page_up`, `block.page_down`, `block.toggle`, `block.full`, `block.close`, `block.open`, `block.close_all`, `block.toggle_all`, `block.open_every`, `block.close_every`, `block.next_fold`, `block.prev_fold`, `block.fold_start`, `block.fold_end`, `block.reveal`, `block.yank` (raw text of the block), `transcript.toggle_tools`, `turn.next`, `turn.prev`
+- **Answers:** `ask.focus`, `ask.leave` (back to the window before the answer pane), `permission.allow`, `permission.deny`
+- **Sessions and agents:** `agent.cancel`, `session.new`, `session.new_sub`, `session.fork`, `session.delete`, `session.yank`, `session.next_waiting`, `session.prev`, `session.next`, `session.other`, `tasks.jump`, `subs.jump`, `flow.handoff`, `permission_mode.next`, `usage.refresh`
+- **App:** `core.reconnect`, `quit`, `setup.permission`, `setup.keymap`, `editor.open`
+- **Search:** `search.forward`, `search.backward`, `search.next`, `search.prev`, `search.word_forward`, `search.word_backward`, `search.part_forward`, `search.part_backward`, `search.declaration`, `search.clear`, `search.sessions_word`
+- **Marks and jumps:** `mark.set`, `mark.jump`, `mark.jump_line`, `mark.next`, `mark.prev`, `mark.next_line`, `mark.prev_line`, `jump.older`, `jump.newer`, `change.older`, `change.newer`
+- **Info:** `info.char` (ga), `info.bytes` (g8), `info.position` (g Ctrl+g), `open.cursor` (gx)
+- **Take one more character:** `motion.find_forward`, `motion.find_backward`, `motion.till_forward`, `motion.till_backward` (f F t T, also after an operator), `edit.replace_char` (r), `edit.insert_literal` (INSERT Ctrl+v), `edit.insert_register` (INSERT Ctrl+r: `"`, `+`, `*`), `mark.set`, `mark.jump`, `mark.jump_line`
+- **Motions:** `motion.left`, `motion.right`, `motion.up`, `motion.down`, `motion.word_next`, `motion.word_prev`, `motion.word_end`, `motion.WORD_next`, `motion.WORD_prev`, `motion.WORD_end`, `motion.word_end_prev`, `motion.WORD_end_prev`, `motion.word_end_after` (after the word end, like Option+→), `motion.line_start`, `motion.first_char`, `motion.line_end`, `motion.first_line`, `motion.last_line`, `motion.paragraph_prev`, `motion.paragraph_next`, `motion.sentence_prev`, `motion.sentence_next`, `motion.match_pair`, `motion.next_line_first`, `motion.prev_line_first`, `motion.line_first_down`, `motion.last_nonblank`, `motion.column`, `motion.byte`, `motion.screen_down`, `motion.screen_up`, `motion.screen_line_start`, `motion.screen_first_char`, `motion.screen_line_end`, `motion.screen_middle`, `motion.line_middle`, `motion.buffer_start`, `motion.buffer_end`, `motion.left_wrap`, `motion.repeat_find`, `motion.repeat_find_back`, `motion.window_top`, `motion.window_middle`, `motion.window_bottom`, `motion.unmatched_paren_prev`, `motion.unmatched_brace_prev`, `motion.unmatched_paren_next`, `motion.unmatched_brace_next`
+- **Text objects:** `textobj.inner_<x>` and `textobj.a_<x>` for `word`, `WORD`, `dquote`, `squote`, `backtick`, `paren`, `bracket`, `brace`, `angle`, `paragraph`, `sentence`, `tag`; `textobj.next_match`, `textobj.prev_match` (gn gN)
+- **Operators** (wait for a motion; the same operator again works on lines; counts multiply): `op.delete`, `op.change`, `op.yank`, `op.lower`, `op.upper`, `op.toggle_case`, `op.rot13`, `op.shift_right`, `op.shift_left`; after an operator `op.force_char`, `op.force_line`, `op.force_block` (v V Ctrl+v)
+- **Edit:** `edit.insert`, `edit.append`, `edit.append_end`, `edit.insert_start`, `edit.insert_col1`, `edit.insert_last`, `edit.open_below`, `edit.open_above`, `edit.delete_char`, `edit.delete_char_back`, `edit.delete_to_end`, `edit.change_to_end`, `edit.substitute`, `edit.substitute_line`, `edit.yank_to_end`, `edit.yank_trim`, `edit.paste_after`, `edit.paste_before`, `edit.paste_after_move`, `edit.paste_before_move`, `edit.paste_after_indent`, `edit.paste_before_indent`, `edit.paste_after_inner`, `edit.paste_before_inner`, `edit.join`, `edit.join_nospace`, `edit.toggle_case_char`, `edit.increment`, `edit.decrement`, `edit.increment_seq`, `edit.decrement_seq`, `edit.repeat`, `edit.undo`, `edit.redo`, `edit.undo_line`, `edit.replace_mode`, `edit.normal_once`, `edit.delete_word_back`, `edit.delete_line_back`, `edit.indent`, `edit.dedent`, `edit.char_above`, `edit.move_line_down`, `edit.move_line_up`, `visual.swap`, `visual.swap_corner`, `visual.reselect`
+- **Scroll:** `scroll.half_down`, `scroll.half_up`, `scroll.line_down`, `scroll.line_up`, `scroll.page_down`, `scroll.page_up`, `scroll.cursor_top`, `scroll.cursor_top_first`, `scroll.cursor_middle`, `scroll.cursor_middle_first`, `scroll.cursor_bottom`, `scroll.cursor_bottom_first`, `scroll.below_window`, `scroll.above_window`
+- **Completion:** `completion.show`, `completion.hide`, `completion.next`, `completion.prev`, `completion.accept`, `completion.select_and_accept`, `completion.docs`, `completion.docs_down`, `completion.docs_up`, `completion.accept_ghost`
+
+The behavior of the vim actions follows nvim and is checked against it (`tests/vim/cases.txt`).
+
+## Buffers, lines and chunks
+
+### `porchr.buf`
+
+| Function | Meaning |
+|---|---|
+| `create()` | New empty buffer → its number |
+| `set_lines(b, lines, { start = 0, stop = -1 }?)` | Replace lines `[start, stop)` (nvim ranges, 0-based; negative counts from the end, -1 = after the last line). Out of range is an error |
+| `get_lines(b, start?, stop?)` | Plain text of those lines |
+| `line_count(b)` | Number of lines |
+| `get_data(b, row)` | The line's `data`, or nil |
+| `delete(b)` | Remove the buffer → whether it existed |
+
+Buffers and windows survive session switches.
+
+### Lines and chunks
+
+A line is a string or a list of chunks plus an optional `data` field (any Lua value porchr-ui only keeps for you):
+
+```lua
+{ { "▾ ", "TreeFolder" }, { "~/x", { fg = "#89b4fa", bold = true } }, data = { kind = "folder" } }
+```
+
+A chunk is a string or `{ text, style }`, where `style` is a highlight group name (resolved with the theme when drawn; an unknown name draws plain) or a style table: `fg`, `bg` (colors: `#rrggbb`, ANSI names, 0–255, `none`), `bold`, `italic`, `underline`, `strikethrough`, `reverse`, `dim`. Chunks in buffer lines can also carry:
+
+- `click = "action name"` or `click = function(ev) … end`: a button (section 11)
+- `anim = { frames = { … }, ms = 120 }`: text that cycles through the frames (16–60000 ms). porchr-ui wakes up for it only while it is on screen
+- `link = "https://…"`: an OSC 8 hyperlink (only `http://` and `https://`)
+
+Window titles, footers and text line prefixes take chunks too, but not `click`, `anim` or `link`.
+
+## Windows `porchr.win`
+
+### `porchr.win.open(buf, opts)` → number
+
+Opens a window showing a buffer. `name` is required and unique; `"input"` and `"transcript"` are taken. Without `float` it is a docked window and the layout decides where it goes (a docked window that the layout doesn't place isn't shown).
+
+| Field | Meaning |
+|---|---|
+| `name` | Window name |
+| `float` | Floating window: `{ relative = "screen"·"cursor"·"win", win, row, col, width, height, max_height, anchor, zindex }`. `win` for `relative = "win"` (default `"transcript"`); `"cursor"` stays where the terminal cursor was when first placed. `width`/`height`: cells, `"60%"`, or (height only) `"content"`. Defaults: width `50%`, height `"content"`, `zindex = 50`. `anchor`: `"NW"` (default) · `"NE"` · `"SW"` · `"SE"` · `"center"` · `"upper"` (centered, a third from the top) |
+| `border` | `"none"` (default) · `"single"` · `"rounded"` · `"thick"` · a list of eight characters |
+| `title`, `footer` | Chunks, drawn on the border. `title_pos`, `footer_pos`: `"left"` · `"center"` · `"right"` |
+| `padding` | A number, `{ vertical, horizontal }` or `{ top, right, bottom, left }` |
+| `winhl` | `{ Normal = "NormalFloat", … }`: highlight groups replaced inside this window |
+| `cursor` | `"engine"` (default: porchr-ui keeps a line cursor; `win.cursor_*` move it) · `"plugin"` (you set it) · `"none"` |
+| `cursorline` | Paint the cursor line (`CursorLine`) to the end of the line |
+| `wrap` | Wrap long lines |
+| `scrolloff` | Lines kept around the cursor |
+| `focusable` | Default `true` |
+| `enter` | Focus it on open |
+| `modal` | Keys go to this window first and unbound ones are swallowed (section 5) |
+| `keys_first` | Its keymap comes before counts and operators, but unbound keys go on |
+| `tab` | Its place in the Tab order (the input box is 1, the answer pane 2, the conversation pane 3). `false` removes it |
+| `content_height` | Lines `"content"` counts (default: buffer lines). `false` clears it |
+| `prompt` | A text line: `{ text, prefix, row, multiline, wrap, body_hl, ellipsis, on_change, on_submit, on_paste }` (below) |
+| `on_click` | `function(ev)` when a click hits no chunk with `click` |
+
+Text line fields: `text` (start text), `prefix` (chunks before it), `row` (`0` above the buffer, `-1` below it, `n ≥ 1` after the first n buffer lines), `multiline` (wraps at the window width, new lines with Alt/Shift+Enter or Ctrl+J, ↑↓ move between lines, height = wrapped lines), `wrap` (wraps but takes no new line keys), `body_hl` (group for lines after the first), `ellipsis` (a one-line text that overflows shows `…` where its start was cut), `on_change(text)`, `on_submit(text)` (Enter), `on_paste(text) → text | nil` (reshape pasted text before it is inserted; nil keeps it; a one-line text line still turns new lines into spaces). While a window with a text line has the focus, the terminal cursor is a bar.
+
+Floating windows stack by `zindex`, then by opening order. `zindex` 200 and above is the top layer (notification windows): above other floating windows, below confirm and first-run windows, and not drawn while it overlaps a shown answer pane. porchr-ui's guarded windows and minimal versions are drawn above plugin windows.
+
+### Other window functions
+
+| Function | Meaning |
+|---|---|
+| `set_config(w, opts)` | Change only the given fields (same fields as `open`, `on_click = false` removes it). A `prompt` table without `text` keeps the typed text and cursor |
+| `set_config("input"·"transcript", opts)` | Frame of an engine window: only `border`, `title`, `title_pos`, `footer`, `footer_pos`, `padding`, `winhl` (other fields are errors). porchr-ui fills the text, cursor, ghost text and completion anchor inside the frame. Default: the input box has a single border and the title ` Input `, the conversation pane has no frame. `winhl` changes the frame (`Normal`, `WinBorder`, `WinBorderNC`) and the input box's `Visual`, `Search`, `CurSearch`, `ComplHint`, not the groups inside the conversation text |
+| `close(w)` | Close it. If it had the focus, the focus goes back to the window before it |
+| `get(name)` | Its number, or nil |
+| `set_cursor(w, row)`, `get_cursor(w)` | The window's cursor line (0-based) |
+| `reveal(w, first, last?)` | Scroll so those lines show |
+| `get_view(w)` | `{ width, height, top, floating, placed, rect, inner }`: text area size and top line from the last layout, whether it floated, whether it had room (nil before the first layout), `rect` (with the frame) and `inner` (inside it) as `{ row, col, width, height }` in screen cells. Engine windows `"input"`·`"transcript"` give `width`, `height`, `floating = false`, `placed`, `rect`, `inner` (no `top`). Before the first draw sizes are 0: use `on_ui("win")` |
+| `focus(w)` | Move the focus there. Takes engine names too (`"input"`, `"transcript"`, `"permission"`; a missing one goes to the conversation pane). A window with `focusable = false` is an error. It doesn't take the focus away from an answer pane that waits for an answer, unless it runs inside your key |
+| `hide(w, hide?)` | Hide (`true`, default) or show. `hide("input", …)` turns the input box on and off like `input.toggle`; `"transcript"` can't be hidden (leave it out of the layout) |
+| `set_term_cursor(w, row?, col?)` | Where the terminal cursor goes inside the text area while the window has the focus (nil row clears it). The search line's window keeps it even without focus |
+| `get_prompt(w)`, `set_prompt(w, text)` | Read or replace the text line's text |
+
+While a floating `modal` window (a list or input window) has the focus, porchr-ui keeps drawing the window it was opened from as focused, and `on_ui("focus")` says so (`to_modal`, `from_modal`), so that window's plugin doesn't treat it as "left". The terminal cursor and keys follow the real focus.
+
+## Layout `porchr.layout`
+
+### `porchr.layout.set(fn)`
+
+`fn(screen)` gets `{ width, height }` and returns a layout tree. The last call wins. porchr-ui calls it when the screen size changes, when a Lua window opens, closes, hides or changes config, and after `refresh()`; the tree is solved to sizes on every loop. If it raises an error, porchr-ui shows a notice and uses its built-in layout until the next call. Without a layout function porchr-ui uses its built-in layout: the windows `transcript`, `progress`, `permission`, `input`, `tasks`, `header`, `footer` in one column (no tree or board).
+
+Nodes:
+
+- `{ win = "name" }`: a window
+- `{ dir = "row" | "col", node, node, … }`: split side by side or top to bottom
+- `{ gap = n, when_min = m, when_shown = name | { names } }`: n blank cells, only if more than `when_min` cells are left, and only while one of those windows shows
+
+Node fields: `size` (cells, `"N%"`, `"content"`: what the window wants, such as the input box's lines), `min`, `max` (one value or a list: the largest of them; only for `"content"`), `grow` (share of the rest), `float_if` (`true`: taken out of the flow and floating at the parent's edge, shown only while it has the focus: a narrow screen's tree or board), `pad_top`. Nodes with a size are placed first from the end (bottom, right), then gaps, then the rest; so the input box and header take their room first and the conversation gets what is left.
+
+### `porchr.layout.refresh()`
+
+Calls the layout function again on the next loop.
+
+## Highlight groups, themes, icon sets
+
+### `porchr.hl`
+
+| Function | Meaning |
+|---|---|
+| `set(name, spec, { default = true }?)` | Define a highlight group. `name` matches `[A-Z][A-Za-z0-9]*` (engine group names or your own). `spec`: `fg`, `bg`, `sp` (underline color), `bold`, `italic`, `underline`, `undercurl` (drawn as underline), `strikethrough`, `reverse`, `dim`, `link` (follow another group), `default` (only if nothing defined it yet) |
+| `get(name)` | The resolved style table (with `link` if the winning definition is a link), or `{}` for an unknown name |
+| `list()` | All group names |
+
+Which definition wins: `porchr.hl.set` > the theme file > the engine default (no colors: bold, reverse, dim, and links) > `set(…, { default = true })`. So a user `init.lua` keeps its colors when the theme changes, and a component plugin can set defaults without overriding themes.
+
+The engine's groups (`Hl` in `src/theme.rs`): `Normal` `NormalFloat` `Dim` `Accent` `Attention` `Ok` `Warn` `Error` `Info` `Visual` `Search` `CurSearch` `Yank` (base) and `StateIdle` `StateRunning` `StateWaiting` `StateExited` `AgentBusy` `UserPrompt` `UserPromptMark` `UserPromptBg` `Thinking` `ToolRunning` `ToolDone` `ToolFailed` `ToolTitle` `ToolOutput` `DiffAdd` `DiffDelete` `Asking` `Allowed` `Denied` `PlanDone` `PlanActive` `TurnEnd` `TurnCancelled` `TurnError` `ErrorMsg` `BlockBar` `MdH1` `MdH2` `MdH3` `MdCode` `MdCodeBlock` `MdQuote` `MdDeco` `MdLink` `WinBorder` `WinBorderNC` `CursorLine` `AskBorder` `AskSelected` `AskHint` `TreeCursorLine` `TreeFolder` `TreeCurrent` `BoardTool` `FloatBorder` `FloatHint` `ConfirmBorder` `Notify` `NotifyWarn` `NotifyError` `WhichKey` `WhichKeyGroup` `WhichKeyDesc` `PickerCursor` `PickerPrompt` `CmdlinePrompt` `NotFound` `Pmenu` `PmenuSel` `PmenuMatch` `PmenuExtra` `PmenuBorder` `ComplHint`. Screen plugins define their own (porchr-code: `AgentVerb`, `PermissionAuto`, `BoardSection` …).
+
+### `porchr.theme`
+
+| Function | Meaning |
+|---|---|
+| `list()` | `{ {name, background, desc, source}, … }` (empty while loading). `source` is a shown label |
+| `set(name)` | While loading: sets the default theme (`porchr.opt.theme`). After: switch to that theme until this porchr-ui closes (an unknown name is an error) |
+
+### Theme files
+
+porchr-ui has no themes inside. A theme is a TOML file that sets highlight groups. porchr-ui reads every `themes/*.toml` in the folders of loaded plugins (a folder with a manifest; the default set `terminal`, `catppuccin-mocha`, `catppuccin-latte` is in porchr-code's `theme` plugin), then `~/.config/porchr/themes/*.toml` next to the config file (read only). With the same name, the later one wins, so yours wins. Which theme is used: `[ui] theme` > `porchr.opt.theme` > no theme (the engine default without colors). `porchr.theme.set` and the `theme.pick` window switch only until this porchr-ui closes.
+
+```toml
+name = "catppuccin-mocha"        # default: the file name
+background = "dark"              # "dark" | "light" (shown in the theme picker)
+desc = { en = "…", ko = "…" }    # optional description, or one string
+[palette]                        # optional: color names to use in [hl]
+base = "#1e1e2e"
+text = "#cdd6f4"
+[hl]                             # highlight group name = definition
+Normal = { fg = "text", bg = "base" }
+CurSearch = { fg = "base", bg = "red", bold = true }
+TreeFolder = { link = "Info" }               # follow another group
+AgentBusy = { link = "Warn", bold = false }  # follow it and change a little
+```
+
+- `[hl]` keys are highlight group names: the engine's (above) and those of screen plugins (porchr-code's `AgentVerb`, `BoardSection` …). A definition takes the same fields as `porchr.hl.set`: `fg`, `bg`, `sp`, `bold`, `italic`, `underline`, `undercurl` (drawn as underline), `strikethrough`, `reverse`, `dim`, `link`. A style set to `false` removes it from the group it links to.
+- Colors: `#rrggbb`, ANSI names (`red`, `bright-red`, `dark-gray` …), 0–255, palette names, `none` (the terminal's default color).
+- A group the theme writes replaces that group's engine default completely (like nvim `nvim_set_hl`); groups it doesn't write keep their defaults. `porchr.hl.set` from a plugin or `init.lua` still wins over the theme.
+- A name that isn't a group name, or an unknown color, skips only that entry, with a notice.
+- If `Normal` has a background, porchr-ui paints the whole screen with it (floating windows use `NormalFloat`). `[ui] transparent = true` leaves `Normal`'s background (and groups with the same background) unpainted.
+
+### `porchr.icons`
+
+| Function | Meaning |
+|---|---|
+| `set(name, { IconName = "glyph", … })` | Define an icon set, or add to it. A glyph is one cell or empty. Names: the engine's icons, or your own names in the highlight group form |
+| `get(name, default?)` | The glyph in the current set. Not in the set: an engine icon gives its `plain` glyph, your own name gives `default` (or `""`). `"SessionRunning"` gives the current frame of the spinner `· ✢ ✳ ✶ ✻ ✽` (120 ms) |
+
+The current set: `[ui] icons` > `porchr.opt.icons` > `plain` (an unknown set gives a notice and `plain`). Engine icon names: `SessionIdle` `SessionWaiting` `SessionExited` `ToolRunning` `ToolDone` `ToolFailed` `ToolUnknown` `Plan` `Permission` `Question` `Error` `Mail` `MailReport` `FlowGate` `FlowReport` `Forked` `Adopted` `AutoWaiting` `AutoContinued` `AutoStopped` `NotifyWarn` `NotifyError`, and the tool kind icons `ToolKindRead` `ToolKindEdit` `ToolKindDelete` `ToolKindMove` `ToolKindSearch` `ToolKindExecute` `ToolKindThink` `ToolKindFetch` `ToolKindSwitchMode` `ToolKindOther` (shown after the state icon only if the set defines them).
+
+## Mouse
+
+On by default (`porchr.opt.mouse`). Selecting text in the terminal is then Shift+drag.
+
+- A click focuses the window under it. On a buffer chunk with `click`, that action runs (`click = "name"`) or the function is called (`click = fn(ev)`); otherwise the window's `on_click(ev)`. `ev = { win, row, col, button = "left", kind = "press", data }` (`row` is the buffer line, `col` the cell inside the window, `data` the line's `data`).
+- The wheel scrolls the window under it by three lines; an engine cursor stays inside the visible lines. Use `on_ui("scroll")` to follow it with a plugin cursor.
+- While a confirm window or the first-run window is open the mouse is ignored.
+
+## Timers and jobs
+
+| Function | Meaning |
+|---|---|
+| `porchr.timer.start(ms, fn, { rep = true }?)` | Call `fn()` after `ms` (at least 1), or every `ms` with `rep` → timer id |
+| `porchr.timer.stop(id)` | Stop it → whether it existed |
+| `porchr.system(argv, opts?, fn?)` | Run a command in the background (shaped like nvim `vim.system`) → `{ id, pid, kill }` (`job:kill()`) |
+
+`porchr.system` opts: `cwd`, `env` (added to porchr-ui's environment; a value `false` removes that variable, like `GIT_DIR`), `stdin` (text), `timeout` (ms). `fn(res)` gets `{ code, signal, stdout, stderr, timed_out, truncated }` (each output stops at 1 MiB). The job runs in its own process group: it can't read the terminal, and a timeout, `kill()` or porchr-ui quitting stops the whole group. The callback comes after the output pipes close. A command that can't start is a Lua error. Timers and jobs of a plugin that fails while loading are removed.
+
+## Events `porchr.on`, `porchr.on_ui`
+
+### `porchr.on(kind | "*", fn(event))`
+
+Core events, exactly as the core sent them: `{ seq, sessionId, ts, kind, payload }` (camelCase, the core's protocol). Kinds porchr-ui doesn't know are passed too. When a session opens, its past events are passed again from the start; `porchr.state().replay_seq` is the last replayed seq.
+
+### `porchr.on_ui(kind, fn(ev))`
+
+UI changes. An unknown kind is an error. Each loop, right before drawing: the layout function → window sizes → `on_ui` → draw. What handlers change is reported in the same loop (up to four rounds). Every event has `ev.kind`.
+
+| Kind | When | Fields |
+|---|---|---|
+| `resize` | First time and when the screen size changes | `width`, `height` |
+| `session` | First time and when the viewed session changes | `from` (nil the first time), `to` |
+| `win` | A Lua window opens or its text area size changes; an engine window's (`input`, `transcript`, `permission`) place size changes | `name`, `width`, `height`, `engine` (engine windows: size with the frame, 0 when hidden) |
+| `mode` | The mode or its shown label changes | `from`, `to`, `input`, `label`, `once` (INSERT Ctrl+o) |
+| `focus` | The focus moves | `from`, `to`, `to_modal`, `from_modal` |
+| `keys` | The keys being pressed (showcmd) or the which-key data change, and once at first | `showcmd` (`"d2"` or nil), `pending` (= `porchr.keys.pending()`) |
+| `cursor` | A Lua window's cursor line changes | `win`, `row` |
+| `scroll` | A Lua window's top line changes (not on open) | `win`, `top` |
+| `sessions` | The session list changes, a session ended a turn, or a new answer wait appeared | `ended = { {session_id, state = "idle"·"exited"} }` (sessions that left a turn since the last call; not those already idle when porchr-ui attached), `waits = { {session_id, request_id, kind = "permission"·"plan"·"held"·"question", text} }` (new waits since the last call) |
+| `status` | `porchr.status()` changes (during a turn every second) | |
+| `usage` | `porchr.usage()` changes | |
+| `search` | The last `/` search result changes (`state().search`) | |
+| `flows` | `porchr.flows()` changes | |
+| `asks` | Waiting requests, the viewed session or a flow gate's report file change | |
+| `completion` | The completion menu opens, closes or changes (also when its docs window is due) | |
+| `cmdline` | The search line opens, closes or changes | |
+| `setup` | The first-run window opens, closes or changes | |
+| `confirm` | A confirm window opens, closes or is replaced | |
+| `board` | The board, its read error, or the turn of an item's message changes | |
+| `notify` | New notifications | `new = { {id, level, msg, ttl_ms, age_ms} }` (since the last call; the first call includes earlier ones) |
+
+Order within a loop: resize, session, win, mode, focus, keys, cursor, scroll, sessions, status, usage, flows, search, asks, completion, cmdline, setup, confirm, board, notify.
+
+While past events are replayed (a session just opened), `mode`, `focus` and `asks` are not reported (once afterwards with the final state); the others are. `on_ui` isn't called while `$EDITOR` runs. A `notify` handler that raises an error is removed after one notice (porchr-ui then shows notifications itself).
+
+## Reading
+
+### `porchr.state()`
+
+A snapshot of the UI:
+
+| Field | Meaning |
+|---|---|
+| `mode`, `mode_label` | Current mode and its shown name (nil when the label is `""`) |
+| `showcmd` | Keys being pressed (`"d2"`) or nil |
+| `count` | The count, only inside a function a key called |
+| `focus` | Focused window name |
+| `visual` | `"char"` · `"line"` · `"block"` or nil |
+| `operator` | Waiting operator (`"op.delete"`) or nil |
+| `session_id`, `session_title`, `cwd`, `launch_cwd` | Viewed session, its name, its folder, the folder porchr-ui was started in (`--cwd`) |
+| `session_state`, `in_turn`, `connected` | Session state name, whether a turn runs, whether the core is connected |
+| `model`, `login`, `agent_version`, `effort`, `context` | As reported (context 0–1) |
+| `permission_mode` | The mode the agent reported, else the one porchr passes |
+| `rate_limit` | `{ five_hour, seven_day }` (old shape; see `porchr.status()`) |
+| `pending`, `ask_kind` | Waiting requests in this session, kind of the first (`"permission"` · `"plan"` · `"question"`) |
+| `waiting_others` | Other sessions waiting for an answer |
+| `mcp_pending` | MCP servers still connecting |
+| `board_count`, `board_error` | Board items (nil until read), why the board couldn't be read |
+| `input`, `input_shown`, `input_visible` | Input box text, whether it is on, whether it shows now |
+| `turn_seconds`, `running_tool` | Turn time, running tool title |
+| `theme`, `icons` | Current theme name (nil without one), icon set |
+| `search` | Last search `{ pattern, backward, index, total, wrapped }` or nil when highlighting is off |
+| `cmdline` | Whether the search line is open |
+| `completion` | `{ kind = "slash"·"word"·"file", selected (1-based), total, item }` or nil |
+| `ghost` | `{ kind = "hint"·"word"·"suggestion", text }` or nil |
+| `compat` | Protocol mismatch message or nil |
+| `core_gap` | `{ installed, running }` when the installed porchr and the running core differ |
+| `replay_seq` | Events up to this seq are replayed past events |
+| `screen` | `{ width, height }` of the last drawn screen |
+| `ask_minimal` | porchr-ui's minimal answer picker is over the plugin's answer window and takes its keys |
+| `clipboard` | Whether the register also goes to the system clipboard |
+| `sessions_dir`, `usage_unsupported` | The core's session folder; the core doesn't know `usage.get` |
+| `notify` | `{ method = "bell"·"osc9"·"osc777"·"off", scope = "this"·"all", turn_end }` from the config file |
+| `background_tasks` | `{ {task_id, task_type, subagent_type, description, tool_uses, total_tokens} }` |
+
+### `porchr.status()`
+
+The viewed session's state, for status lines: `session_id`, `agent`, `cwd`, `state`, `in_turn`, `model`, `model_name` (the CLI's display name), `context` (0–1), `effort`, `permission_mode` (reported by the agent), `requested_mode` (passed by porchr), `rate_limit` (this session's limits `{ ts, windows, overage_status, overage_disabled_reason, using_overage }`), `turn` (`{ started, seconds, chars, doing = "thinking"·"writing"·"tool", tool }`, nil outside a turn), `asks` (`{ kind, count }`), `waiting_others`, `mcp_pending`, `background_tasks` (as above plus `parent_task_id`), `connected`, `compat` (`{ tag, message }`), `core_gap`. Values are as reported; turning them into text and colors is the plugin's job.
+
+### `porchr.usage()`
+
+Agent name → the latest subscription usage the core collected from all sessions: `{ agent, ts (ms), windows = { {name, utilization, resets_at, status} }, overage_status, overage_disabled_reason, using_overage, session_id, source = "event"·"get_usage" }`. `windows` are in the order received.
+
+### Sessions, board, commands, flows
+
+| Function | Returns |
+|---|---|
+| `porchr.sessions()` | Sessions in creation order: `session_id`, `title`, `cwd`, `agent`, `state` (`idle`·`running`·`awaiting_permission`·`exited`·`unknown`), `waiting`, `created_ts`, `updated_ts`, `current`, `parent_session_id` (nil for a main), `order`, `folder_order` (0-based), `flow_step` (`{ flow_id, index, name }`), `queued_messages`, `title_source`, `agent_session_id`, `adopted_from` (`{ agent_session_id, fork, title }`), `forked_from`, `forked_to`, `cleared_from`, `cleared_to`, `permission_mode`, `spawned_by`, `started` |
+| `porchr.board()` | The viewed session's board items `{ id, kind, text, detail, done, seq, seq_session }` (`kind` is `decision`·`question`·`todo`·`note` or a user section name; with `seq_session`, `seq` is in that session) |
+| `porchr.board_sections()` | `{ kind, title, desc, source = "builtin"·"config"·"session" }`: the four built-in, then config, then session sections |
+| `porchr.commands()` | Slash commands `{ name, description, hint, aliases, skill }` |
+| `porchr.flows()` | `{ {flow_id, cwd, created_ts, steps = { {index, name, session_id, earlier_session_ids, started_ts, report_path, handoff = { state = "awaiting"·"approved"·"done", by = "agent"·"user", edited, next_step } } } } }` |
+| `porchr.flow.report(flow_id, index)` | That step's report file text now; nil without a report file; nil and a reason when it can't be read |
+| `porchr.lang()` | `"en"` or `"ko"` (the config file's `lang`; fixed while porchr-ui runs) |
+| `porchr.style()` | The loaded keymap plugin's style (`"nvim"`, `"normal"`) or nil |
+
+### The conversation
+
+| Function | Meaning |
+|---|---|
+| `porchr.transcript.turn_of(seq)` | Turn number of that event (1-based; 0 before the first turn or for a seq not received yet) |
+| `porchr.transcript.current_block()` | `{ seq, text, kind }` of the block under the cursor, or nil. `kind`: `user`, `agent`, `thought`, `tool`, `plan`, `permission`, `question`, `turn_end`, `error`, `output`, `cleared`, `message`, `flow`, `auto_continue`, `adopted`, `prior`, `forked` |
+| `porchr.transcript.jump(seq, session?)` | Go to that message block (in another session: switch, then go) |
+| `porchr.transcript.peek(seq)` | Preview it, keeping the input box focus |
+| `porchr.register.set(text)` | Put text in the register (and the system clipboard with `unnamedplus`) |
+
+### `porchr.fetch(name, args?, fn(ok, value))`
+
+Asks the core in the background. The callback is required. When it can't ask, `ok = false` and `value` is the text to show.
+
+| Name | Args | Value |
+|---|---|---|
+| `sessions` | | Same shape as `porchr.sessions()` |
+| `board` | `{ session? }` (default: viewed) | `{ session_id, items, sections }` |
+| `search` | `{ query, cwd? }` | `{ hits = { {session_id, seq, kind, ts, cwd, title, parent_tool_call_id, board_item_id, snippet, matches = { {start, end} }} }, more, indexing }`. `kind`: `user`·`agent`·`thought`·`tool`·`ask`·`board`·`output`·`message`·`unknown`; `matches` are character offsets in `snippet` (0-based, end excluded); `cwd` limits it to that folder and below |
+| `agent_sessions` | `{ agent? }` | `{ sessions = { {agent_session_id, cwd, title, first_prompt, git_branch, created_ts, modified_ts, porchr_session_id, open = {pid, kind, entrypoint, cwd, text}} }, skipped, unreadable, unsupported }`, newest first |
+
+## Claims and what porchr-ui guards
+
+Some windows are drawn by plugins but answer things that matter (a permission, a deletion). porchr-ui decides what is shown and keeps the answer; the plugin draws it and **claims** it. A claim stays only if the function that made it ends without an error. **When no plugin window claims the current thing and shows it, porchr-ui draws a minimal version** (the same text and keys, no colors) so nothing waits unseen. Answers go to the core only through porchr-ui.
+
+### Answer pane
+
+Window name `permission`.
+
+- `porchr.asks()` → waiting requests, first one first: `{ request_id, kind = "permission"·"plan"·"flow_gate"·"held"·"question" }`, and for permission kinds `title`, `detail` (porchr-ui's text, the same as the conversation block title), `text` (plan, report or held message), `options = { {option_id, name, kind = "allow_once"·"allow_always"·"reject_once"·"reject_always"·"other"} }`; flow gates also `report` (the report file text now), `report_changed`, `report_path`, `report_path_short`, `edit_option_id`; questions `message` and `fields = { {key, kind = "choice"·"string"·"number"·"multi"·"unknown", title, description, hint, required, allow_other, options = { {value, title, description} }, minimum, maximum, default} }`.
+- `porchr.ask.claim(request_id)`: the `permission` window shows this request.
+- `porchr.ask.respond(request_id, answer)` → `true` or `false, reason`. Permission: `{ option_id, message? }`; question: `{ action = "accept"·"decline", content = { key = text·number·list } }`.
+- `porchr.ask.edit_report(request_id)` → `true` or `false, reason`: for a flow gate, open the report file in `$EDITOR`; exiting with 0 answers "edit the report, then approve".
+- `porchr.ask.ready(request_id)` → `true` or `false, reason`: whether an answer would be taken now (show the reason in the window).
+
+An answer is taken only when: it is for the first request, and the claiming window shows it now (with `cursor = "plugin"` the cursor row, the chosen answer, must be on screen); 0.3 s have passed since it started showing; if a key came in those 0.3 s (or before it showed), not the first confirm after that; not an Enter right after a letter key the pane didn't take (with the Korean input source, ㅛ+Enter); and only while handling a key or click you pressed (not from a timer or event). When a request comes and the input box is empty, porchr-ui moves the focus to the answer pane; `ask.leave` goes back. `permission.allow` and `permission.deny` follow the same 0.3 s rule. When the minimal picker is over the plugin window, `state().ask_minimal` is true and the plugin window's keys go to it.
+
+### Confirm window
+
+Window name `confirm`. Confirm windows are opened by engine actions (deleting sessions, board items and sections, flow handoff, adopt and send conflicts); porchr-ui keeps what yes does.
+
+- `porchr.confirm.get()` → nil or `{ id, kind = "delete"·"board_item"·"board_section"·"flow_handoff"·"adopt_open"·"prompt_open", title, lines, hint, alt = nil | { key = "m"·"f", keys } }`.
+- `porchr.confirm.claim(id)`, `porchr.confirm.answer(id, "yes"·"alt"·"no")` → `true` or `false, reason`.
+
+While a confirm window is open every key goes to it (its claiming window's keymap whatever has the focus; unbound keys are swallowed) and the mouse is ignored. Every answer must come from a key you press. Yes and the second choice are taken only for the confirm window whose text was fully shown in the last frame. A confirm window not opened by your key (a conflict that came with the core's answer, a timer) also takes no yes within 0.3 s of showing nor the first yes after a key in that time, and every non-answer key restarts that time. Without a claiming window that fully shows it, the minimal confirm window appears in the center.
+
+### First-run window
+
+Window name `setup`. porchr-ui opens it (at start, `setup.permission`, `setup.keymap`).
+
+- `porchr.setup.get()` → nil or, for the permission mode page, `{ id, kind = "permission", agent, auto, answer, config_value, errors, choices = { {choice, mode, description, current, warning = nil | {title, lines, url, source}} } }`; for the keymap page, `{ id, kind = "keymap", auto, answer, loaded, forced = nil·"cli"·"config", choices = { {choice, style, description, current, loaded} } }` (texts as the core gave them).
+- `porchr.setup.claim(id)`, `porchr.setup.answer(id, choice)` → `true` or `false, reason`, `porchr.setup.close(id)` (Esc: remembers nothing).
+
+While it is open every key goes to it and the mouse is ignored. An answer is taken only for the window fully shown in the last frame and only from your key. The first answer after a key the window didn't take, or a key before it fully showed, is refused (digits only pick and don't clear this; ↑↓ do). A window opened by a plugin or timer, and the permission page after picking the keymap, also wait 0.3 s. Answering the keymap page keeps the answer in the core and reloads the plugins (`porchr.reload()`), then shows the permission page on a first run.
+
+### Notifications
+
+porchr-ui keeps notifications (level, how long they stay, the last 200).
+
+- `porchr.notify(msg, level?)`: `"info"` (default), `"warn"`, `"error"` show in the notification window; `"debug"` only goes to the history. An unknown level is an error.
+- `porchr.notify.history()` → `{ {id, level, msg, ttl_ms, age_ms} }`, oldest first (`ttl_ms` is 0 for history-only ones).
+- `porchr.notify.claim(id)`: this plugin shows it. A live notification no plugin claims is shown by porchr-ui without a window (at the end of the minimal status line, or of the bottom row).
+
+### Completion menu, search line, which-key window
+
+- `porchr.completion()` → nil or `{ rev, kind = "slash"·"word"·"file", items = { {label, matched (1-based characters), source = "input"·"history"·"body", source_label, hint, desc, aliases, via_alias, skill} }, selected (1-based), top (1-based), max_rows, mid (skills only, in the middle of text), dir (base folder of file candidates when it isn't the session folder), docs = nil | { scroll }, keyword_width, anchor = nil | { row, col, first_row, input = {row, col, width, height} } }`. porchr-ui works out `anchor` (the terminal cursor cell in the input box) for this frame before drawing.
+- `porchr.cmdline()` → nil or `{ rev, prompt = "/"·"?", text, cursor (byte), found = nil | {index, total, wrapped}, incsearch }`.
+- `porchr.completion.claim(rev, win)`, `porchr.cmdline.claim(rev, win)`: that window shows the current `rev` (it grows whenever what is shown changes). If the window that claimed the current `rev` doesn't show, porchr-ui draws a minimal one (the menu: selected row reversed, matched letters bold, no docs window). A window that claimed an older menu isn't drawn. The terminal cursor set by the search line's window is used even without focus while the search line is open (where an input method composes).
+- `porchr.keys.pending()` → nil or `{ prefix, items = { {key, desc, group} } }` after a leading key and `timeoutlen` (or the marks while waiting for a mark). There is no minimal which-key window: the keys work the same without one.
+
+The keys of these three stay porchr-ui's (the search line takes keys itself; completion keys are `completion.*` actions).
+
+### Windows without a minimal version
+
+List windows, the session picker, session search, rename, folder picker and adopt windows have no minimal version: they open only from your key, do nothing by themselves, and what they do can be undone. Without a plugin their keys say no plugin registers them.
+
+## Conversation decoration hooks
+
+porchr-ui draws the conversation text (agent text, Markdown, tool results). Plugins change four decorations around it.
+
+### `porchr.transcript.decorate(kind, fn)`
+
+`fn(ctx)` returns chunks (or a list of lines for `tool_summary`), or nil for porchr-ui's default. `fn = nil` removes every hook of that kind. Later hooks of the same kind win; the same plugin setting one again replaces its own.
+
+| Kind | Returns | ctx |
+|---|---|---|
+| `block_marker` | One line of chunks: the decoration at the start of a block's head line (wrapped lines are indented by its width; cut if over half the width) | `block` (`user`·`thought`·`tool`·`plan`·`permission`·`question`·`error`·`output`·`peer`·`message`·`prior`·`auto_continue`) and the fields that block has: `open`, `nested`, `status`, `tool_name`, `tool_kind`, `variant`, `decided`, `state`, `live`, `failed`, `source` |
+| `fold_summary` | One line: the text of a folded block's line (cut if too long) | `block = "thought"` (`chars`, `nested`) · `"output"` (`label`, `first`, `source`) · `"prior"` (`cli`, `lines`) · `"tools_hidden"` (`count`: the whole placeholder line; empty text = default) |
+| `tool_summary` | A list of lines under a folded tool block's head. A line is `"text"` or `{ chunk, …, cut = true? }`; with two or more chunks the first is a decoration (not searched or copied); `cut` cuts to one line instead of wrapping | `status`, `tool_name`, `tool_kind`, `title`, `board`, `first`, `image = {mime, bytes, width, height}`, `subagent = {name, tools, texts}`, `diff` |
+| `turn_end` | One line: the turn-end line (wrapped if too long; error text stays porchr-ui's) | `stop_reason`, `is_error`, `errors` (count), `took_ms`, `at_ms`, `day` (today, `YYYY-MM-DD`) |
+
+Every ctx has `default` (porchr-ui's look; returning it gives exactly the default line). Marker, folded-line and turn-end ctx also have `hl` (group name) and `icon` (icon name) when there is one.
+
+- **The same ctx gives the same result.** A hook is called the first time a ctx is drawn and the result is cached (dropped after 64 frames unused). ctx doesn't depend on the screen width; wrapping and cutting are porchr-ui's. Setting or removing a hook clears the cache.
+- An error shows a notice and removes that hook (the one set before it, or the default, takes over).
+- Hooks run while drawing, so they only return text. Inside them `porchr.transcript.decorate` is an error, and queued actions and notifications are dropped (with one notice). Don't change windows or buffers or start timers or jobs there. `click` and `link` in returned chunks are ignored; `anim` draws its current frame.
+- The raw view (`block.yank`) and the conversation text stay porchr-ui's.
+
+## Pickers `porchr.ui`
+
+porchr-ui leaves `porchr.ui` as an empty table. The default screen bundle sets `porchr.ui.select(items, opts, on_choice)` and `porchr.ui.input(opts, on_confirm)`, shaped like nvim `vim.ui` (its options are in the [porchr-code README](https://github.com/porchr/porchr-code), "Pickers"). A plugin loaded later can replace them, and every list window built on them changes with it. Without them they are nil: check before calling.
+
+## Reloading `porchr.reload()`
+
+After the calling function ends, porchr-ui finds the plugins again with the same arguments as at start (the first-run keymap answer is read again from the core) and loads them into a new Lua state. The old Lua state is dropped: windows, buffers, keymaps, modes, actions, timers, jobs, decoration hooks, plugin highlight groups and icon sets. The theme is chosen again as at start. What you were typing, the session, the conversation and porchr-ui's guarded windows (answer, confirm, first-run) stay, and their guards carry over. `porchr.reload()` called while loading does nothing.
+
+## Utilities
+
+### `porchr.str`
+
+porchr-ui's text width rules (Hangul is two cells, a grapheme cluster is one unit):
+
+| Function | Returns |
+|---|---|
+| `width(s)` | Width in cells |
+| `truncate(s, w, tail = "…")` | Cut to `w` cells |
+| `pad(s, w)` | Pad with spaces to `w` cells |
+| `wrap(s, w)` | List of lines wrapped at `w` cells |
+| `graphemes(s)` | List of grapheme clusters |
+| `lower(s)`, `trim(s)` | Unicode lower case; trimmed (Lua's `string.lower` and `%s` are ASCII only) |
+| `nfc(s)` | Unicode NFC (to compare decomposed Hangul folder names with typed text) |
+
+### `porchr.fuzzy.filter(items, query, { key = "text" }?)`
+
+porchr-ui's slash command filter: prefix matches, then substring, then scattered letters. `items` are strings or tables (matched on `key`); returns the matching items in that order. An empty query keeps all.
+
+### `porchr.fs`
+
+Read only (porchr never creates or changes your files). Paths are taken as given (expand `~` and relative paths yourself).
+
+| Function | Returns |
+|---|---|
+| `realpath(path)` | The real absolute path, or nil |
+| `is_dir(path)` | Whether it is a folder (follows links) |
+| `dir(path)` | `{ {name, dir}, … }` by name (`name` as on disk, possibly NFD; `dir` follows links; no `.` `..`), or nil and a reason |
+
+### `porchr.markdown.lines(text, width, base?)`
+
+Draws Markdown the way the conversation pane does: a list of lines, each `{ {text, style table}, … }` with colors resolved by the current theme. `base` is a style table under everything.
+
+### `porchr.desktop_notify(title, body?)`
+
+Sends a terminal notification. The plugin decides when and what; porchr-ui decides how (`[ui] notify`: a bell, OSC 9, OSC 777, or off) and wraps it inside tmux. With the bell no text is written. Control characters are removed, `;` becomes `,`, and each text stops at 200 characters. porchr-ui itself sends none: turn-end and answer-wait notifications come from a screen plugin (porchr-code's `notify`), which reads `porchr.state().notify`.
+
+[ADR-0039]: https://github.com/porchr/porchr/blob/main/docs/adr/0039-ui-engine-plugin-screens.md
