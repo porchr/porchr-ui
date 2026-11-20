@@ -43,13 +43,7 @@ view.confirm_hint_subs:
 view.key_answer_pane:
   en: "to answer pane"
   ko: "답 창으로"
-# which-key 창, 목록·고르기 창
-view.which_key_bottom:
-  en: " Esc cancel · BS back "
-  ko: " Esc 그만두기 · BS 뒤로 "
-view.which_key_empty:
-  en: "No keys bound"
-  ko: "묶인 키가 없다"
+# 목록·고르기 창 (which-key 창의 글은 화면 묶음 porchr-code의 pickers 플러그인, 로드맵 UP-6b)
 view.filter_prompt:
   en: "Filter › "
   ko: "거르기 › "
@@ -296,15 +290,6 @@ view.completion_skills:
 view.completion_dir:
   en: " @ · %{dir} "
   ko: " @ · %{dir} "
-view.completion_no_desc:
-  en: "(no description)"
-  ko: "(설명 없음)"
-view.completion_args:
-  en: "Arguments: %{hint}"
-  ko: "인자: %{hint}"
-view.completion_aliases:
-  en: "Aliases: %{aliases}"
-  ko: "다른 이름: %{aliases}"
 # 대화 창의 블록 (도구, 에이전트 출력, 권한 요청, 질문, 생각, 계획, 턴 끝). 블록 원문 복사에도 쓰인다
 view.more_lines_open_full:
   en: "… (%{n} more lines · open full)"

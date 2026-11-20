@@ -138,7 +138,7 @@ fn line_from(lua: &Lua, v: LuaValue) -> mlua::Result<PLine> {
 }
 
 /// 창 가리키기: 번호(`porchr.win.open`이 돌려준 것) 또는 이름
-fn win_ref(p: &Panels, v: &LuaValue) -> mlua::Result<WinName> {
+pub(crate) fn win_ref(p: &Panels, v: &LuaValue) -> mlua::Result<WinName> {
     let found = match v {
         LuaValue::Integer(id) => p.win_by_id(*id as u32).map(|w| w.name),
         LuaValue::Number(id) => p.win_by_id(*id as u32).map(|w| w.name),
@@ -779,6 +779,14 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
     s.set("truncate", lua.create_function(|_, (t, w, tail): (String, usize, Option<String>)| Ok(crate::panel::truncate(&t, w, tail.as_deref().unwrap_or("…"))))?)?;
     s.set("pad", lua.create_function(|_, (t, w): (String, usize)| Ok(crate::panel::pad(&t, w)))?)?;
     s.set("wrap", lua.create_function(|_, (t, w): (String, usize)| Ok(crate::wrap::wrap(&t, w)))?)?;
+    // 글자 모음(화면의 한 글자: NFD 한글·ZWJ 그림 글자도 하나)으로 나눈 목록 (로드맵 UP-6b: 찾기 줄이 보이는 첫 글자를 모음 단위로 넘긴다)
+    s.set(
+        "graphemes",
+        lua.create_function(|_, t: String| {
+            use unicode_segmentation::UnicodeSegmentation;
+            Ok(t.graphemes(true).map(str::to_string).collect::<Vec<_>>())
+        })?,
+    )?;
     porchr.set("str", s)?;
 
     // Markdown: 엔진의 대화 창 Markdown으로 그린 줄 (로드맵 UP-6a: 답 창의 계획·보고). 줄마다 조각 표 `{ {글, 꾸밈 표}, … }`,

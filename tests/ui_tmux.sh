@@ -3021,5 +3021,59 @@ printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 pass "확인 창·알림 창 플러그인 오류: 맡지 않은 confirm 창 대신 엔진 최소판 확인 창, 오류 난 알림 함수 대신 맨 아래 줄 끝"
 
+# --- which-key·자동완성 창·찾기 줄은 화면 플러그인 (로드맵 UP-6b, ADR-0039): which-key 창·자동완성 메뉴·설명 창은 화면 묶음 porchr-code의
+#     pickers 플러그인이, 찾기 줄(/)은 머리줄 자리의 statusline 플러그인이 그린다 (위 장면들이 글을 본다: 글·색 그대로). 키와 상태는 엔진이 갖는다.
+#     둘을 끄면 which-key 창은 없고, 자동완성 메뉴·찾기 줄은 엔진 최소판 (같은 글, 색 없이, 설명 창 없이, 터미널 커서는 찾기 줄에) ---
+printf "$KO" > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+PK_ESC=$'\e'
+# 그 글이 든 화면 줄에 글자색(SGR 30~37·38·90~97)이 있나 (글 줄은 꾸밈 없는 화면에서 찾는다)
+pk_colored() { local n; n="$(line_of "$1")"; [ -n "$n" ] && "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | sed -n "${n}p" | grep -qE "${PK_ESC}\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]"; }
+SPK="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SPK" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+# 첫 턴: 가짜 claude가 initialize에 답해 코어가 슬래시 명령 목록을 갖는다 (이 장면만 돌려도)
+text "i안녕"; keys Enter; wait_for "$TE" || fail "첫 턴"
+wait_for "입력 · NORMAL" || fail "보내면 NORMAL"
+keys Space; wait_for "q → +나가기" || fail "Space를 누르고 잠깐 있으면 which-key 창 (pickers 플러그인)"
+pk_colored "q → +나가기" || fail "pickers 플러그인의 which-key 창: 키는 테마 색 (WhichKey)"
+keys Escape; sleep 0.2
+has "q → +나가기" && fail "Esc로 which-key 창을 닫는다"
+text "i/comp"; wait_for "/compact .*Free up context" || fail "슬래시 명령 메뉴 (pickers 플러그인)"
+pk_colored "/compact .*Free up" || fail "자동완성 메뉴의 맞은 글자는 테마 색 (PmenuMatch)"
+wait_for "┌ /compact ─" || fail "고른 줄에 잠깐 머물면 설명 창 (pickers 플러그인)"
+keys Escape; sleep 0.2; keys Escape; text "cc"; keys Escape
+wait_for "입력 · NORMAL" || fail "Esc로 NORMAL"
+keys C-k; text "/zz"; wait_for "^/zz" || fail "/로 찾기 줄 (statusline 플러그인, 머리줄 자리)"
+wait_for "\[없음\]" || fail "치는 동안 찾은 결과 (없음)"
+pk_colored "^/zz" || fail "statusline 플러그인의 찾기 줄: 머리표·[없음]은 테마 색"
+[ "$(cur_y)" = "$(( $(line_of "^/zz") - 1 ))" ] || fail "터미널 커서가 찾기 줄에 (한글 조합 글자가 여기에 그려진다, 커서 줄 $(cur_y))"
+keys Escape; sleep 0.2
+has "^/zz" && fail "Esc로 찾기 줄을 닫는다"
+wait_header || fail "찾기 줄을 닫으면 머리줄"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO"'[ui]\ndisable = ["porchr-code.pickers", "porchr-code.statusline"]\n' > "$PORCHR_CONFIG"
+ui "$SPK" --plugin "'$NVIM'"
+wait_for "┌ 입력 " || fail "porchr-nvim이 켜져야 한다 (statusline을 끄면 엔진 최소 입력창 제목)"
+keys Space; sleep 0.8
+has "q → +나가기" && fail "pickers를 끄면 which-key 창이 없다"
+keys Escape; sleep 0.2
+text "i/comp"; wait_for "/compact .*Free up context" || fail "pickers를 끄면 엔진 최소판 메뉴 (같은 글)"
+pk_colored "/compact .*Free up" && fail "최소판 메뉴는 색이 없다"
+sleep 0.5
+has "┌ /compact ─" && fail "최소판에는 설명 창이 없다"
+keys Enter; wait_for "│/compact <optional" || fail "최소판 메뉴에서도 Enter는 /이름 까지 넣고 인자 힌트를 흐리게 (보내지 않는다)"
+keys Escape; text "cc"; keys Escape; sleep 0.2
+keys C-k; text "/zz"; wait_for "^/zz" || fail "statusline을 끄면 엔진 최소판 찾기 줄 (머리줄 자리)"
+wait_for "\[없음\]" || fail "최소판 찾기 줄의 찾은 결과"
+pk_colored "^/zz" && fail "최소판 찾기 줄은 색이 없다"
+[ "$(cur_y)" = "$(( $(line_of "^/zz") - 1 ))" ] || fail "최소판도 터미널 커서가 찾기 줄에 (커서 줄 $(cur_y))"
+keys Escape; sleep 0.2
+has "^/zz" && fail "Esc로 최소판 찾기 줄을 닫는다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+pass "which-key·자동완성·찾기 줄: porchr-code pickers·statusline 플러그인(테마 색, 설명 창), 끄면 which-key 없음·메뉴와 찾기 줄은 엔진 최소판(색 없이, 커서는 찾기 줄)"
+
 UI_TMUX_PASSED=1
 echo "PASS"

@@ -8,7 +8,7 @@
 //!   `{ { "▾ ", "TreeFolder" }, { "~/x", { fg = "#89b4fa", bold = true } }, data = 값 }`: 조각 = 글 | `{글, 이름표 | 꾸밈 표}`, 꾸밈 표는
 //!   `fg` `bg`(테마 색 글) `bold` `italic` `underline` `strikethrough` `reverse` `dim`, `data`는 엔진이 들고만 있는 아무 Lua 값.
 //!   이름표는 그릴 때 테마로 푼다 (모르는 이름은 꾸밈 없이). 버퍼·창 저장소는 Lua가 바로 바꿔서 바로 읽어도 맞고, 세션을 바꿔도 남는다
-//! - **글자 `porchr.str`**: `width(s)`, `truncate(s, w, tail = "…")`, `pad(s, w)`, `wrap(s, w)` (엔진의 폭: 한글 두 칸, 글자 모음은 한 덩어리)
+//! - **글자 `porchr.str`**: `width(s)`, `truncate(s, w, tail = "…")`, `pad(s, w)`, `wrap(s, w)`, `graphemes(s)`(글자 모음 목록, 로드맵 UP-6b) (엔진의 폭: 한글 두 칸, 글자 모음은 한 덩어리)
 //! - **창 `porchr.win`**: `open(buf, opts)` → 번호, `set_config(w, opts)`(준 칸만), `close(w)`, `get(name)` → 번호|nil, `set_cursor(w, row)`,
 //!   `get_cursor(w)`, `reveal(w, first, last?)`, `get_view(w)` → `{width, height, top}`(마지막으로 푼 글 칸, 처음 크기는 그리기 전
 //!   `on_ui("win")`으로), `focus(w)`, `hide(w, true|false)`, `set_term_cursor(w, row?, col?)`, `get_prompt(w)`, `set_prompt(w, text)`.
@@ -216,6 +216,20 @@
 //!   `porchr.notify.claim(id)`: 그 알림은 이 플러그인이 보인다. **떠 있을 알림(기록 말고, 떠 있는 시간 안)을 맡은 플러그인이 없으면** 엔진이
 //!   창 없이 보인다. 맡기는 그것을 부른 함수(on_ui·타이머·키·작업·콜백)가 오류 없이 끝나야 된다. 알림을 받는 함수가 오류면 한 번 알리고 그 함수를 뺀다 (그 오류 알림도
 //!   다시 보내지 않는다: 오류가 오류를 낳지 않고, 새 알림마다 오류 알림이 그 알림을 가리지 않게. 그 뒤 알림은 엔진이 보인다)
+//!
+//! 로드맵 UP-6b에서 더한 것 (which-key 창·자동완성 창·찾기 줄을 화면 묶음으로 옮기며, pickers_api.rs). 상태와 키는 엔진, 그리기는 플러그인:
+//! - **which-key 창:** `porchr.keys.pending()` → `{ prefix, items = { {key, desc, group}, … } }` (앞 키를 누르고 `timeoutlen`이 지나 엔진이 정한
+//!   다음 키, 마크를 기다리면 마크 목록. 없으면 nil). `on_ui("keys", { showcmd, pending })`은 그것이 바뀔 때도 부른다. 그리는 창이 없으면 창이 없다
+//! - **자동완성 메뉴:** `porchr.completion()` → `{ rev, kind = "slash"|"word"|"file", items = { {label, matched(1부터 글자 자리), source =
+//!   "input"|"history"|"body", source_label, hint, desc, aliases, via_alias, skill}, … }, selected(1부터 | nil), top(보이는 첫 줄, 1부터),
+//!   max_rows, mid(글 가운데: 스킬만), dir(파일 후보의 기준 폴더가 세션 폴더와 다를 때), docs = nil | { scroll }(설명 창을 보일 때),
+//!   keyword_width(바꿀 낱말 중 커서 앞 글의 폭), anchor = nil | { row, col(입력창 안 터미널 커서 칸), first_row, input = {row, col, width, height} } }`
+//!   (닫혀 있으면 nil). 자리는 엔진이 그리기 전에 이 프레임의 배치로 센다. `on_ui("completion")`: 열리고 닫히고 바뀌면 (설명 창을 보일 때가 되면도)
+//! - **찾기 줄:** `porchr.cmdline()` → `{ rev, prompt = "/"|"?", text, cursor(바이트), found = nil | {index, total, wrapped}, incsearch }` (닫혀
+//!   있으면 nil). `on_ui("cmdline")`: 열리고 닫히고 바뀌면
+//! - **맡기** `porchr.completion.claim(rev, win)`·`porchr.cmdline.claim(rev, win)`: 지금 rev를 그 창(번호나 이름)이 보인다. 지금 것을 맡은 창이
+//!   보이지 않으면(맡지 않았다·숨음·자리 없음·옛 rev·부른 함수가 오류) 엔진이 그린다. 지금 메뉴를 맡지 않은 자동완성 창(전에 맡았던 창)은 그리지
+//!   않는다. 찾기 줄을 맡은 창이 `porchr.win.set_term_cursor`로 놓은 터미널 커서는 그 창에 포커스가 없어도 찾기 줄이 떠 있는 동안 쓴다 (한글 조합 자리)
 //!
 //! API 2부터 있던 것 (그대로):
 //! - `porchr.opt.leader` (기본 " "), `porchr.opt.hangul_keys` (기본 false: 입력을 받지 않는 모드에서 한글 자모를 QWERTY 자리로)
@@ -692,6 +706,16 @@ pub(crate) enum Cmd {
     ConfirmAnswer(u64, crate::overlay::ConfirmOutcome),
     /// 알림 창 플러그인이 그 알림을 맡는다 (`porchr.notify.claim`, 로드맵 UP-6a2): 부른 on_ui 함수가 오류로 끝나면 버린다
     NotifyClaim(u64),
+    /// 자동완성 창·찾기 줄을 그 창이 맡는다 (`porchr.completion.claim`·`porchr.cmdline.claim`, 로드맵 UP-6b): 무엇, rev, 창.
+    /// 부른 on_ui 함수가 오류로 끝나면 버린다
+    PickClaim(Pick, u64, WinName),
+}
+
+/// 맡는 것 (pickers_api.rs)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    Completion,
+    Cmdline,
 }
 
 enum Run {
@@ -726,6 +750,13 @@ pub struct PluginHost {
     pushed_confirm: RefCell<Option<u64>>,
     /// 알림의 맡기·보냈나 (notify_api.rs, 로드맵 UP-6a2). `UiState::notify_gate`도 같은 것을 가리킨다
     notify_gate: Rc<RefCell<crate::notify_api::Gate>>,
+    /// 자동완성 창·찾기 줄의 맡기 (pickers_api.rs, 로드맵 UP-6b). `UiState::pick_gate`도 같은 것을 가리킨다
+    pick_gate: Rc<RefCell<crate::pickers_api::Gate>>,
+    /// `on_ui("completion")`·`on_ui("cmdline")`에 마지막으로 알린 지문 (로드맵 UP-6b)
+    ui_completion: Option<u64>,
+    ui_cmdline: Option<u64>,
+    /// `porchr.keys.pending()`·`porchr.completion()`·`porchr.cmdline()`에 마지막으로 넣은 (지문, rev) (바뀌었을 때만 다시 만든다: 후보가 200개까지)
+    pushed_pickers: RefCell<[Option<(u64, u64)>; 3]>,
     /// `porchr.notify.history()`에 마지막으로 넣은 지문
     pushed_notify: RefCell<Option<(u64, usize)>>,
     /// 타이머·비동기 작업 (jobs.rs)
@@ -787,8 +818,8 @@ pub struct PluginHost {
     started: bool,
     /// `porchr.on_ui`에 마지막으로 알린 (모드, 모드 이름표, 포커스). None이면 아직 한 번도 알리지 않았다
     ui_last: Option<(Option<String>, Option<String>, WinName)>,
-    /// `on_ui("keys")`에 마지막으로 알린 누르는 중인 키 (showcmd, 로드맵 UP-5c). None이면 아직 알리지 않았다
-    ui_keys: Option<Option<String>>,
+    /// `on_ui("keys")`에 마지막으로 알린 누르는 중인 키 (showcmd, 로드맵 UP-5c)와 which-key 창 (로드맵 UP-6b)의 지문. None이면 아직 알리지 않았다
+    ui_keys: Option<u64>,
     /// `on_ui`의 resize·session·win·cursor에 마지막으로 알린 것 (화면 크기, 보는 세션, Lua 창마다 글 칸 크기·커서 줄)
     ui_screen: Option<(u16, u16)>,
     ui_session: Option<String>,
@@ -821,7 +852,8 @@ pub struct PluginHost {
 }
 
 /// `porchr.on_ui`가 받는 종류
-const UI_KINDS: &[&str] = &["mode", "focus", "keys", "win", "cursor", "scroll", "resize", "session", "sessions", "board", "status", "usage", "search", "asks", "confirm", "notify"];
+const UI_KINDS: &[&str] =
+    &["mode", "focus", "keys", "win", "cursor", "scroll", "resize", "session", "sessions", "board", "status", "usage", "search", "asks", "confirm", "notify", "completion", "cmdline"];
 
 /// 세션 하나의 표 (`porchr.sessions()`와 `porchr.fetch("sessions")`가 같은 모양, Lua식 snake_case)
 pub fn session_json(i: &porchr_proto::SessionInfo, st: &UiState) -> serde_json::Value {
@@ -913,6 +945,8 @@ impl PluginHost {
         crate::ask_api::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &cmds, &ask_gate).map_err(lua_err)?;
         let confirm_gate: Rc<RefCell<crate::confirm_api::Gate>> = Default::default();
         crate::confirm_api::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &cmds, &confirm_gate, &ask_gate).map_err(lua_err)?;
+        // which-key·자동완성 창·찾기 줄 읽기와 맡기 (로드맵 UP-6b)
+        crate::pickers_api::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &cmds, &panels).map_err(lua_err)?;
         let decor = Rc::new(crate::decor::Decor::default());
         {
             // 꾸미기 함수 안에서 쌓인 동작·알림은 버린다 (decor.rs). 버린 동작·fetch의 콜백도 지운다
@@ -1093,6 +1127,10 @@ impl PluginHost {
             pushed_confirm: RefCell::new(None),
             notify_gate: Default::default(),
             pushed_notify: RefCell::new(None),
+            pick_gate: Default::default(),
+            ui_completion: None,
+            ui_cmdline: None,
+            pushed_pickers: RefCell::new([None; 3]),
             jobs,
             job_rx: Some(job_rx),
             mode: start,
@@ -1158,6 +1196,7 @@ impl PluginHost {
         st.ask_gate = self.ask_gate.clone();
         st.confirm_gate = self.confirm_gate.clone();
         st.notify_gate = self.notify_gate.clone();
+        st.pick_gate = self.pick_gate.clone();
         st.clipboard = self.clipboard;
         st.input.set_indent_opts(self.autoindent, self.shiftwidth);
         st.search_opts = self.search_opts;
@@ -1294,7 +1333,7 @@ impl PluginHost {
     fn drop_claims_since(&self, mark: usize) {
         let mut c = self.cmds.borrow_mut();
         let from = mark.min(c.len());
-        let tail: Vec<Cmd> = c.drain(from..).filter(|x| !matches!(x, Cmd::Claim(_) | Cmd::ConfirmClaim(_) | Cmd::NotifyClaim(_))).collect();
+        let tail: Vec<Cmd> = c.drain(from..).filter(|x| !matches!(x, Cmd::Claim(_) | Cmd::ConfirmClaim(_) | Cmd::NotifyClaim(_) | Cmd::PickClaim(..))).collect();
         c.extend(tail);
     }
 
@@ -2309,6 +2348,8 @@ impl PluginHost {
                 Cmd::NotifyClaim(id) => {
                     st.notify_gate.borrow_mut().claimed.insert(id);
                 }
+                Cmd::PickClaim(Pick::Completion, rev, w) => st.pick_gate.borrow_mut().completion.claim(rev, w),
+                Cmd::PickClaim(Pick::Cmdline, rev, w) => st.pick_gate.borrow_mut().cmdline.claim(rev, w),
                 // 확인 창의 답: 지금 확인 창일 때만 (받을 수 있나는 부를 때 이미 봤다)
                 Cmd::ConfirmAnswer(id, o) => match st.confirm.as_ref().map(|c| c.id) {
                     Some(now) if now == id => effects.extend(st.confirm_answer(o)),
@@ -2370,6 +2411,31 @@ impl PluginHost {
 
     /// `porchr.state()`(와 에이전트 줄 함수의 인자)가 돌려줄 표를 넣어 둔다. JSON null은 Lua nil이 된다.
     /// 이 표는 UI API라 Lua식 snake_case다 (코어 이벤트는 통신 모양 그대로 camelCase)
+    /// which-key 창·자동완성 메뉴·찾기 줄의 사본 (로드맵 UP-6b). 자동완성·찾기 줄은 지문이 바뀌면 rev를 올린다
+    fn push_pickers(&self, st: &UiState, p: &Table) {
+        let mut pushed = self.pushed_pickers.borrow_mut();
+        let mut put = |i: usize, field: &str, v: serde_json::Value, fp: u64, rev: u64| {
+            if pushed[i] != Some((fp, rev)) {
+                if let Ok(t) = self.to_lua(&v) {
+                    let _ = p.set(field, t);
+                    pushed[i] = Some((fp, rev));
+                }
+            }
+        };
+        let w = crate::pickers_api::pending(st);
+        let fp = crate::pickers_api::fingerprint(&w);
+        put(0, "_pending", w, fp, 0);
+        let mut g = self.pick_gate.borrow_mut();
+        let c = crate::pickers_api::completion(st);
+        let fp = crate::pickers_api::fingerprint(&c);
+        g.completion.note(fp);
+        put(1, "_completion", crate::pickers_api::with_rev(c, g.completion.rev), fp, g.completion.rev);
+        let c = crate::pickers_api::cmdline(st);
+        let fp = crate::pickers_api::fingerprint(&c);
+        g.cmdline.note(fp);
+        put(2, "_cmdline", crate::pickers_api::with_rev(c, g.cmdline.rev), fp, g.cmdline.rev);
+    }
+
     fn push_state(&self, st: &UiState) {
         let s = &st.transcript.status;
         let mut snap = json!({
@@ -2505,6 +2571,9 @@ impl PluginHost {
                     *self.pushed_confirm.borrow_mut() = Some(fp);
                 }
             }
+            // porchr.keys.pending()·porchr.completion()·porchr.cmdline() (로드맵 UP-6b, pickers_api.rs): which-key 창, 자동완성 메뉴, 찾기 줄.
+            // 자동완성 메뉴·찾기 줄은 보이는 것이 바뀌면 rev를 올린다 (맡기가 지금 것인가를 가린다)
+            self.push_pickers(st, &p);
             // porchr.keymap.hints(): 지금 모드에서 지금 창에 묶인 키 안내 (바닥 안내 줄). 키를 묶은 플러그인이 없으면 nil (내장 키맵).
             // (모드, 포커스, 키맵)이 바뀌었을 때만 다시 만든다 (키·이벤트·타이머마다 Lua를 부를 때 쓰지 않는 글을 만들지 않게)
             let key = { let r = self.reg.borrow(); (self.mode.clone(), st.focus, r.maps.len(), r.modes.len(), r.generation) };
@@ -2627,6 +2696,10 @@ impl PluginHost {
     /// (세션 목록·보는 세션·창 크기·커서는 알린다)
     pub fn fire_ui(&mut self, st: &mut UiState, screen: ratatui::layout::Rect) -> Vec<Effect> {
         let mut effects = vec![];
+        // 자동완성 설명 창을 보일 때가 됐나는 고리 처음에 한 번 (화면 플러그인에 알린 것과 그리는 것이 같게, 로드맵 UP-6b)
+        if let Some(m) = st.completion.as_mut() {
+            m.settle_docs(std::time::Instant::now());
+        }
         // 엔진이 부를 부품 동작 (세션 찾기의 보드 항목 → board.show 등): 화면 플러그인이 등록한 것을 인자와 함께. 없으면 알린다 (조용한 것은 빼고)
         for (name, args, quiet) in std::mem::take(&mut st.component_calls) {
             let found = self.reg.borrow().actions.iter().rev().find(|a| a.name == name).map(|a| a.func.clone());
@@ -2738,9 +2811,13 @@ impl PluginHost {
             events.push(("focus", json!({ "kind": "focus", "from": from, "to": now.2.name() })));
         }
         // 누르는 중인 키 (vim showcmd: 연산자·숫자 접두·앞 키, 로드맵 UP-5c): 처음 한 번과 바뀔 때. 입력창 제목에 보이는 화면 플러그인이 받는다
-        if self.reg.borrow().ui_handlers.iter().any(|(k, _)| k == "keys") && self.ui_keys.as_ref() != Some(&st.showcmd) {
-            self.ui_keys = Some(st.showcmd.clone());
-            events.push(("keys", json!({ "kind": "keys", "showcmd": st.showcmd })));
+        // which-key 창 (로드맵 UP-6b): 엔진이 timeoutlen이 지나 정한 다음 키 목록도 같은 이벤트로 (바뀔 때)
+        if self.reg.borrow().ui_handlers.iter().any(|(k, _)| k == "keys") {
+            let pending = crate::pickers_api::pending(st);
+            let fp = fingerprint(&(&st.showcmd, &pending));
+            if self.ui_keys.replace(fp) != Some(fp) {
+                events.push(("keys", json!({ "kind": "keys", "showcmd": st.showcmd, "pending": pending })));
+            }
         }
         events.extend(cursors.into_iter().map(|e| ("cursor", e)));
         events.extend(scrolls.into_iter().map(|e| ("scroll", e)));
@@ -2783,6 +2860,19 @@ impl PluginHost {
             let fp = crate::ask_api::fingerprint(st);
             if self.ui_asks.replace(fp) != Some(fp) {
                 events.push(("asks", json!({ "kind": "asks" })));
+            }
+        }
+        // 자동완성 메뉴·찾기 줄 (로드맵 UP-6b): 열리고 닫히고 바뀌면 (설명 창이 뜰 때도, 메뉴 자리가 바뀔 때도)
+        if wants("completion") {
+            let fp = crate::pickers_api::fingerprint(&crate::pickers_api::completion(st));
+            if self.ui_completion.replace(fp) != Some(fp) {
+                events.push(("completion", json!({ "kind": "completion" })));
+            }
+        }
+        if wants("cmdline") {
+            let fp = crate::pickers_api::fingerprint(&crate::pickers_api::cmdline(st));
+            if self.ui_cmdline.replace(fp) != Some(fp) {
+                events.push(("cmdline", json!({ "kind": "cmdline" })));
             }
         }
         // 확인 창 (로드맵 UP-6a2): 열리거나 닫히거나 다른 확인 창으로 바뀌면
@@ -6876,3 +6966,13 @@ mod confirm_claim_tests;
 #[cfg(test)]
 #[path = "notify_claim_tests.rs"]
 mod notify_claim_tests;
+
+/// which-key 창·자동완성 창·찾기 줄의 읽기·맡기 시험 (로드맵 UP-6b, pickers_api.rs)
+#[cfg(test)]
+#[path = "pick_claim_tests.rs"]
+mod pick_claim_tests;
+
+/// 화면 묶음 porchr-code의 which-key 창·자동완성 창·찾기 줄 시험 (로드맵 UP-6b)
+#[cfg(test)]
+#[path = "code_pickers_tests.rs"]
+mod code_pickers_tests;

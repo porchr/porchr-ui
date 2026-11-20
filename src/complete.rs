@@ -142,6 +142,15 @@ pub enum Source {
 impl Source {
     pub const ALL: [Source; 3] = [Source::Input, Source::History, Source::Body];
 
+    /// 플러그인 API 이름 (`porchr.completion()`의 `source`, 로드맵 UP-6b)
+    pub fn name(self) -> &'static str {
+        match self {
+            Source::Input => "input",
+            Source::History => "history",
+            Source::Body => "body",
+        }
+    }
+
     pub fn label(self) -> Cow<'static, str> {
         match self {
             Source::Input => t!("complete.source_input"),
@@ -183,6 +192,9 @@ pub struct Menu {
     pub docs: bool,
     pub docs_scroll: usize,
     pub selected_at: Instant,
+    /// 고른 줄에 잠시 머물렀다 (설명 창을 보일 때가 됐다). 고리 처음에 한 번 정한다 ([`Menu::settle_docs`]): 한 고리 안에서 화면 플러그인에 알린
+    /// 것과 그리는 것이 같게 (로드맵 UP-6b 검토 R1: 부를 때마다 시각을 보면 그 사이에 바뀌어 메뉴를 맡지 않은 것으로 쳤다)
+    pub docs_due: bool,
     /// 파일 후보의 기준 폴더가 세션 폴더와 다를 때 제목에 보일 모양 ([`shown_dir`]). 거르는 데 쓴 답의 것이다
     pub dir: Option<String>,
 }
@@ -194,19 +206,31 @@ impl Menu {
 
     /// 설명 창이 보이나 (슬래시 명령을 골랐고, 고른 줄에 잠시 머물렀다)
     pub fn docs_visible(&self) -> bool {
-        self.docs && self.kind == Kind::Slash && self.current().is_some() && self.selected_at.elapsed() >= DOCS_DELAY
+        self.docs_wanted() && self.docs_due
     }
 
-    /// 설명 창을 띄울 때 (app.rs가 그때 깨어나 다시 그린다)
+    fn docs_wanted(&self) -> bool {
+        self.docs && self.kind == Kind::Slash && self.current().is_some()
+    }
+
+    /// 설명 창을 띄울 때 (app.rs가 그때 깨어나 고리를 돈다: 고리 처음의 [`Menu::settle_docs`]가 보이게 한다. 플러그인이 없어도
+    /// `App::fire_ui`가 정한다: 정하지 않은 채 지난 시각을 돌려주면 고리가 쉬지 않는다)
     pub fn docs_deadline(&self) -> Option<Instant> {
-        (self.docs && self.kind == Kind::Slash && self.current().is_some() && self.selected_at.elapsed() < DOCS_DELAY)
-            .then(|| self.selected_at + DOCS_DELAY)
+        (self.docs_wanted() && !self.docs_due).then(|| self.selected_at + DOCS_DELAY)
+    }
+
+    /// 고리 처음에: 고른 줄에 잠시 머물렀으면 설명 창을 보일 때다 (그 고리 동안은 바뀌지 않는다)
+    pub fn settle_docs(&mut self, now: Instant) {
+        if !self.docs_due && now.saturating_duration_since(self.selected_at) >= DOCS_DELAY {
+            self.docs_due = true;
+        }
     }
 
     fn select(&mut self, i: Option<usize>) {
         self.selected = i;
         self.docs_scroll = 0;
         self.selected_at = Instant::now();
+        self.docs_due = false;
         if let Some(i) = i {
             if i < self.top {
                 self.top = i;
@@ -808,6 +832,7 @@ impl UiState {
             docs: self.completion_opts.docs,
             docs_scroll: 0,
             selected_at: Instant::now(),
+            docs_due: false,
             dir,
         };
         // 슬래시 명령·파일만 첫 줄을 미리 고른다 (사용자 결정 2026-11-04: 낱말은 Enter가 보내기로 가게)
@@ -890,6 +915,7 @@ impl UiState {
                 if let Some(m) = self.completion.as_mut() {
                     m.docs = !m.docs;
                     m.selected_at = Instant::now() - DOCS_DELAY;
+                    m.docs_due = true;
                 }
             }
             Compl::DocsDown => {
@@ -1026,6 +1052,26 @@ impl UiState {
 mod tests {
     use super::*;
     use porchr_proto::AvailableCommandInput;
+
+    /// 설명 창 때 (로드맵 UP-6b 검토 R1·N1): 고리 처음에 정하기 전에는 보이지 않고 깨어날 때를 준다. 정한 뒤에는 보이고 깨어날 때가 없다
+    /// (정하지 않은 채 지난 시각을 계속 돌려주면 고리가 쉬지 않는다: App::fire_ui가 플러그인이 없어도 정한다). 고른 줄을 옮기면 다시
+    #[test]
+    fn docs_are_settled_once_and_leave_no_past_deadline() {
+        let mut s = UiState::new("s".into(), "/".into(), None);
+        s.transcript.commands = vec![AvailableCommand::named("compact"), AvailableCommand::named("context")];
+        for c in "/co".chars() {
+            s.input.insert_char(c);
+        }
+        s.completion_refresh();
+        let m = s.completion.as_mut().unwrap();
+        m.selected_at -= DOCS_DELAY;
+        assert!(!m.docs_visible() && m.docs_deadline().is_some(), "정하기 전");
+        m.settle_docs(Instant::now());
+        assert!(m.docs_visible() && m.docs_deadline().is_none(), "정한 뒤: 깨어날 때가 남지 않는다");
+        s.completion_action(Compl::Next);
+        let m = s.completion.as_mut().unwrap();
+        assert!(!m.docs_visible() && m.docs_deadline().is_some_and(|d| d > Instant::now()), "고른 줄을 옮기면 다시 잰다");
+    }
 
     #[test]
     fn context_slash_only_at_start_in_first_word() {

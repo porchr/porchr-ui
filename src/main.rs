@@ -42,6 +42,7 @@ mod notify_api;
 mod overlay;
 mod panel;
 mod panel_api;
+mod pickers_api;
 mod plugin;
 mod search;
 mod screen;

@@ -257,6 +257,13 @@ pub struct UiState {
     pub confirm_dropped: Vec<u64>,
     /// 알림의 맡기·보냈나 (notify_api.rs, 로드맵 UP-6a2): 플러그인 호스트와 같은 것을 가리킨다
     pub notify_gate: std::rc::Rc<std::cell::RefCell<crate::notify_api::Gate>>,
+    /// 자동완성 창·찾기 줄의 맡기 (pickers_api.rs, 로드맵 UP-6b): 플러그인 호스트와 같은 것을 가리킨다
+    pub pick_gate: std::rc::Rc<std::cell::RefCell<crate::pickers_api::Gate>>,
+    /// 자동완성 메뉴를 놓을 자리 (그리기 전 배치로 센다, view.rs `measure_panels`, 로드맵 UP-6b): 입력창 안 커서 칸·첫 줄인가·입력창 자리
+    pub compl_anchor: Option<crate::pickers_api::Anchor>,
+    /// 찾기 줄을 맡은 Lua 창 (그리는 동안만: 그 창의 터미널 커서를 쓴다, 로드맵 UP-6b)과 그 창이 놓은 터미널 커서
+    pub cursor_win: Option<crate::wins::WinName>,
+    pub cursor_win_at: Option<ratatui::layout::Position>,
     /// 창 저장소: 창마다 마지막으로 푼 자리와 보이는 곳 (로드맵 UP-2a1, wins.rs). 세션을 바꿔도 남는다
     pub wins: crate::wins::Wins,
     /// Lua 패널의 버퍼·창 저장소 (플러그인 API 3, panel.rs). 플러그인 호스트가 가진 것을 가리킨다 (`PluginHost::start`), 플러그인이 없으면 빈 것
@@ -271,8 +278,6 @@ pub struct UiState {
     pub mouse_wins: Vec<(WinName, ratatui::layout::Rect)>,
     /// 엔진 창(입력창·대화 창·답 창)의 자리 크기 (테두리 포함, 숨었으면 0): 그리기 전에 배치를 풀 때 적는다 (`on_ui("win")`, 로드맵 UP-5a)
     pub engine_sizes: Vec<(WinName, (u16, u16))>,
-    /// 마지막 그림에서 창 위에 뜬 것(which-key·알림): 마우스가 그 밑의 창을 누르지 않는다
-    pub mouse_block: Vec<ratatui::layout::Rect>,
     /// 화면에 보이는 도는 글(`anim`)의 다음 칸 때 (그때 깨어나 다시 그린다)
     pub anim_due: Option<Instant>,
     /// 대화 창을 그릴 때 남긴 링크 칸과 그때의 칸 (그 뒤 떠 있는 창이 덮은 칸은 빼고 적는다, view.rs)
@@ -413,7 +418,6 @@ impl UiState {
             click_rows: vec![],
             mouse_wins: vec![],
             engine_sizes: vec![],
-            mouse_block: vec![],
             anim_due: None,
             theme_gen: crate::theme::generation(),
             sessions: Sessions::default(),
@@ -430,6 +434,10 @@ impl UiState {
             confirm_gate: Default::default(),
             confirm_dropped: vec![],
             notify_gate: Default::default(),
+            pick_gate: Default::default(),
+            compl_anchor: None,
+            cursor_win: None,
+            cursor_win_at: None,
             wins: Default::default(),
             panels: Default::default(),
             decor: Default::default(),
@@ -524,6 +532,17 @@ impl UiState {
     /// 커서가 그 안에 있으면 움직이지 않는다 (위로 갈 때와 아래로 갈 때가 같다)
     pub fn input_scroll(&mut self, crow: usize, rows: usize, total: usize) -> usize {
         let rows = rows.max(1);
+        let top = self.input_scroll_peek(crow, rows, total);
+        let v = self.wins.view_mut(WinName::INPUT);
+        v.top = top;
+        v.height = rows;
+        self.input_total = total;
+        top
+    }
+
+    /// [`UiState::input_scroll`]이 정할 맨 위 줄 (바꾸지 않고 보기만: 그리기 전에 자동완성 메뉴 자리를 셀 때, 로드맵 UP-6b)
+    pub fn input_scroll_peek(&self, crow: usize, rows: usize, total: usize) -> usize {
+        let rows = rows.max(1);
         let so = crate::view::input_scrolloff(rows);
         let mut top = self.wins.view(WinName::INPUT).top;
         if crow < top + so {
@@ -532,12 +551,7 @@ impl UiState {
         if crow + so >= top + rows {
             top = crow + so + 1 - rows;
         }
-        top = top.min(total.saturating_sub(rows));
-        let v = self.wins.view_mut(WinName::INPUT);
-        v.top = top;
-        v.height = rows;
-        self.input_total = total;
-        top
+        top.min(total.saturating_sub(rows))
     }
 
     /// 터미널 붙여넣기: 입력창에 (normal이면 커서 뒤에, 실행 취소 한 번)
@@ -858,6 +872,7 @@ impl UiState {
         st.confirm_dropped = std::mem::take(&mut self.confirm_dropped);
         st.confirm_dropped.extend(self.confirm.as_ref().and_then(|c| c.cb));
         st.notify_gate = self.notify_gate.clone();
+        st.pick_gate = self.pick_gate.clone();
         st.history = std::mem::take(&mut self.history);
         st.notice = self.notice.take();
         st.transcript_pad_top = self.transcript_pad_top;

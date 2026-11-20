@@ -320,6 +320,11 @@ impl App {
     /// 모드·포커스가 바뀌었으면 플러그인의 `porchr.on_ui`에 알린다 (로드맵 T-3b). main.rs 루프가 그리기 직전에 부른다.
     /// 플러그인 배치 함수도 여기서 (화면 크기 `screen`, 플러그인 API 3)
     pub fn fire_ui(&mut self, screen: ratatui::layout::Rect) -> Vec<Effect> {
+        // 자동완성 설명 창을 보일 때가 됐나: 플러그인이 없어도 고리마다 (그때가 지난 채 남으면 깨어날 때가 지난 시각이라 고리가 쉬지 않았다,
+        // 로드맵 UP-6b 검토 N1). 플러그인 호스트도 처음에 다시 본다 (같은 결과)
+        if let Some(m) = self.state.completion.as_mut() {
+            m.settle_docs(std::time::Instant::now());
+        }
         match self.plugin.as_mut() {
             Some(p) => p.fire_ui(&mut self.state, screen),
             None => {
@@ -371,9 +376,6 @@ impl App {
             return vec![];
         }
         let at = ratatui::layout::Position::new(ev.column, ev.row);
-        if self.state.mouse_block.iter().any(|r| r.contains(at)) {
-            return vec![];
-        }
         let Some(win) = self.state.mouse_wins.iter().rev().find(|(_, r)| r.contains(at)).map(|(n, _)| *n) else { return vec![] };
         // 엔진의 최소판 답 고르기는 엔진이 받는다 (그 밑에 맡지 않은 플러그인 답 창이 있어도, 로드맵 UP-6a)
         let lua = !win.is_builtin() && !(win == crate::wins::WinName::PERMISSION && self.state.ask_minimal_keys());
