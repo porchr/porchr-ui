@@ -861,6 +861,8 @@ pub struct PluginHost {
     /// `on_ui("flows")`에 마지막으로 알린 흐름 목록 지문, `porchr.flows()`에 넣은 지문 (로드맵 UP-6b2)
     ui_flows: Option<u64>,
     pushed_flows: RefCell<Option<u64>>,
+    /// 포커스를 받은 적 있는 떠 있는 modal 창 이름 (목록 창·글 받는 창): 닫힌 뒤 거기서 돌아오는 포커스도 `on_ui("focus")`의 `modal`로 (로드맵 UP-6b2)
+    modal_seen: RefCell<std::collections::HashSet<WinName>>,
     ui_search: Option<u64>,
     /// 턴을 여는 블록의 seq(`Registry::turns`)를 적은 때의 (블록 수, 마지막 seq)
     pushed_turns: RefCell<Option<(usize, u64)>>,
@@ -1208,6 +1210,7 @@ impl PluginHost {
             ui_usage: None,
             ui_flows: None,
             pushed_flows: RefCell::new(None),
+            modal_seen: RefCell::new(std::collections::HashSet::new()),
             ui_search: None,
             pushed_turns: RefCell::new(None),
             pushed_sessions: RefCell::new(None),
@@ -2821,8 +2824,18 @@ impl PluginHost {
             events.push(("mode", json!({ "kind": "mode", "from": from, "to": to, "input": input, "label": st.mode_label, "once": once })));
         }
         if !replaying && last.as_ref().map(|l| l.2) != Some(now.2) {
-            let from = last.as_ref().map(|l| l.2.name());
-            events.push(("focus", json!({ "kind": "focus", "from": from, "to": now.2.name() })));
+            let from = last.as_ref().map(|l| l.2);
+            // 떠 있는 modal 창(목록 창·글 받는 창)으로 갔다(to_modal)·거기서 왔다(from_modal): 그 창을 연 창은 나간 것이 아니다 (포커스
+            // 모양 그대로, 떠 있는 트리·보드는 닫지 않는다, 로드맵 UP-6b2). 돌아올 때 그 창은 이미 닫혔을 수 있다: 포커스를 받은 적 있는 modal 창으로 본다
+            let (to_modal, from_modal) = {
+                let p = self.panels.borrow();
+                let is_modal = |n: WinName| p.win(n).is_some_and(|x| x.cfg.modal && x.cfg.float.is_some());
+                if is_modal(now.2) {
+                    self.modal_seen.borrow_mut().insert(now.2);
+                }
+                (is_modal(now.2), from.is_some_and(|f| is_modal(f) || self.modal_seen.borrow().contains(&f)))
+            };
+            events.push(("focus", json!({ "kind": "focus", "from": from.map(|f| f.name()), "to": now.2.name(), "to_modal": to_modal, "from_modal": from_modal })));
         }
         // 누르는 중인 키 (vim showcmd: 연산자·숫자 접두·앞 키, 로드맵 UP-5c): 처음 한 번과 바뀔 때. 입력창 제목에 보이는 화면 플러그인이 받는다
         // which-key 창 (로드맵 UP-6b): 엔진이 timeoutlen이 지나 정한 다음 키 목록도 같은 이벤트로 (바뀔 때)
@@ -2856,7 +2869,8 @@ impl PluginHost {
             }
         }
         if wants("usage") {
-            let fp = crate::status_api::fingerprint(&crate::status_api::usage(st));
+            // 코어가 usage.get을 모르게 된 것(옛 코어로 다시 붙었다)도: 사용량 창의 빈 창 글이 바뀐다
+            let fp = crate::status_api::fingerprint(&json!([crate::status_api::usage(st), st.usage.unsupported]));
             if self.ui_usage.replace(fp) != Some(fp) {
                 events.push(("usage", json!({ "kind": "usage" })));
             }
@@ -3166,7 +3180,14 @@ impl PluginHost {
             }
             (n, Some(a)) if n.starts_with("board.") => board_call(n, a, st, cb),
             (_, Some(_)) => Err(t!("plugin.action_no_args", name = name).into_owned()),
-            (_, None) => Action::from_name(name).map(|a| self.act(a, st, None)).ok_or_else(|| t!("plugin.unknown_action", name = name).into_owned()),
+            // 화면 플러그인이 등록하는 동작 이름이면 그렇다고 (모르는 동작이 아니라: 키·버튼으로 누를 때와 같은 글, 로드맵 UP-6b2)
+            (_, None) => Action::from_name(name).map(|a| self.act(a, st, None)).ok_or_else(|| {
+                if crate::keymap::screen_action(name) {
+                    t!("state.component_missing", name = name).into_owned()
+                } else {
+                    t!("plugin.unknown_action", name = name).into_owned()
+                }
+            }),
         }
     }
 
@@ -3561,6 +3582,8 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                         return Err(rt(t!("plugin.action_arg_missing", name = name, arg = k)));
                     }
                 }
+                // 화면 플러그인이 등록하는 동작 이름이면 그렇다고 (키·버튼으로 누를 때와 같은 글, 로드맵 UP-6b2)
+                None if crate::keymap::screen_action(&name) => return Err(rt(t!("state.component_missing", name = name))),
                 None if Action::from_name(&name).is_none() => return Err(rt(t!("plugin.unknown_action", name = name))),
                 None => {}
             }

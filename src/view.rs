@@ -840,13 +840,15 @@ fn frame_block(cfg: &crate::panel::WinCfg, focused: bool, floating: bool) -> Pan
 
 fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::WinName, floating: bool) {
     use crate::panel::CursorMode;
+    // 테두리의 포커스 모양은 목록 창을 연 창도 (looks_focused, 로드맵 UP-6b2), 터미널 커서는 진짜 포커스일 때만
     let focused = s.focus == name;
+    let looks = s.looks_focused(name);
     let panels = s.panels.clone();
     let mut pb = panels.borrow_mut();
     let Some(x) = pb.win(name) else { return };
     let cfg = x.cfg.clone();
     let wh = &cfg.winhl;
-    let block = frame_block(&cfg, focused, floating);
+    let block = frame_block(&cfg, looks, floating);
     let total = pb.lines_of(x).len();
     let (list, prompt_rect) = panel_inner(&cfg, x.prompt.as_ref(), rect, total == 0);
     let width = list.width as usize;
