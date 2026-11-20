@@ -6403,7 +6403,9 @@ error('x')
             assert!(r.keymap_list.iter().any(|x| x == &["INSERT·REPLACE".to_string(), "Esc".into(), "NORMAL".into()]), "모드마다 (같은 키는 모드를 합쳐 한 줄)");
             assert!(!r.keymap_list.iter().any(|x| x[0].starts_with("내장")), "builtin_keys = false면 내장 키는 목록에 없다");
         }
-        assert_eq!(st.hint_named("keymap.list", "모든 키"), " (<leader>sk 모든 키)", "엔진 안내 글은 플러그인이 묶은 키로");
+        // 엔진 안내 글은 플러그인이 묶은 키로, 그 동작을 등록한 화면 플러그인이 있을 때만 (여기는 없다: 누르면 알리기만 하는 키를 권하지 않는다,
+        // 로드맵 UP-6c 검토 N2. 화면 묶음이 있으면 code_sessions_tests.rs)
+        assert_eq!(st.hint_named("keymap.list", "모든 키"), "", "등록한 화면 플러그인이 없으면 안내하지 않는다");
         press(&mut h, &mut st, "<leader>sk");
         assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("keymap.list") && m.contains("등록한 플러그인이 없다")), "{:?}", st.notice);
         assert!(st.history.last().is_some_and(|n| n.level == crate::state::Level::Info), "오류가 아니라 정보");

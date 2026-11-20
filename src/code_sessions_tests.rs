@@ -482,6 +482,7 @@ fn modified_home_moves_the_list_and_hints_need_a_registered_action() {
     t.press("<Esc>");
     let t = T::new(true, None, sessions());
     assert_eq!(t.st.hint_named("session.pick", "가기"), " (<leader>, 가기)", "porchr-nvim이 묶은 키");
+    assert_eq!(t.st.hint_named("keymap.list", "모든 키"), " (<leader>sk 모든 키)", "화면 묶음이 있으면 엔진 안내 글은 플러그인이 묶은 키로");
     let mut st = sessions();
     st.session_id = "s1".into();
     let code = crate::plugin::tests::code_dir();
