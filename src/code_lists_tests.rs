@@ -96,6 +96,7 @@ impl T {
                     "Up" => KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
                     "Down" => KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
                     "BS" => KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
+                    "Space" => KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE),
                     t if t.starts_with("C-") => KeyEvent::new(KeyCode::Char(t.chars().nth(2).unwrap()), KeyModifiers::CONTROL),
                     t => panic!("모르는 키 {t}"),
                 };
@@ -544,4 +545,97 @@ fn lists_close_when_the_session_changes() {
     assert!(list_window(&t.h).is_none());
     assert_eq!(crate::theme::current().name, before, "그만두면 되돌린다");
     crate::theme::set_current(crate::theme::test_terminal());
+}
+
+fn win_open(h: &PluginHost, name: &str) -> bool {
+    h.lua.load(format!("return porchr.win.get('{name}') ~= nil")).eval::<bool>().unwrap()
+}
+
+/// 트리·보드에서 연 목록 창(? 도움말): 떠 있는 트리·보드도 닫히지 않고(좁은 화면), 붙은 트리도 그동안 포커스 모양 그대로, Esc로 돌아온다
+#[test]
+fn tree_and_board_stay_under_a_list_window() {
+    let mut t = T::new(true, None, state());
+    // 좁은 화면 (80칸): 트리·보드는 떠 있는 창
+    t.w = 80;
+    t.frame();
+    t.press("<Space>e");
+    assert!(win_open(&t.h, "tree") && t.st.focus.name() == "tree", "트리 (떠 있는 창)");
+    t.press("?");
+    assert!(list_window(&t.h).is_some(), "? 도움말");
+    assert!(win_open(&t.h, "tree"), "떠 있는 트리는 목록 창을 열어도 닫히지 않는다");
+    assert!(t.st.looks_focused(WinName::TREE), "트리는 포커스 모양 그대로");
+    t.press("<Esc>");
+    assert!(list_window(&t.h).is_none());
+    assert!(win_open(&t.h, "tree") && t.st.focus.name() == "tree", "Esc로 트리에 돌아온다");
+    t.press("q");
+    assert!(!win_open(&t.h, "tree") && t.st.focus == WinName::INPUT, "q는 트리를 닫고 들어오기 전 창으로 (닫힌 목록 창이 아니라)");
+    t.press("<Space>mm");
+    assert!(win_open(&t.h, "board") && t.st.focus.name() == "board", "보드 (떠 있는 창)");
+    t.press("?");
+    assert!(list_window(&t.h).is_some() && win_open(&t.h, "board"), "떠 있는 보드도 그대로");
+    t.press("<Esc>");
+    assert!(win_open(&t.h, "board") && t.st.focus.name() == "board");
+    // 목록 창에서 다른 창으로 가면(목록 창을 닫고 입력창으로) 보드를 나간 것: 떠 있는 보드는 닫힌다
+    t.press("?");
+    t.h.lua.load(r#"require("porchr_code.pickers.select").current()"#).exec().unwrap();
+    t.st.set_focus(WinName::INPUT);
+    t.frame();
+    assert!(!win_open(&t.h, "board"), "목록 창에서 입력창으로 갔으면 떠 있는 보드는 닫는다");
+    // 붙은 트리 (넓은 화면): 포커스 모양 그대로
+    t.w = 140;
+    t.frame();
+    t.press("<Space>e");
+    assert_eq!(t.st.focus.name(), "tree");
+    t.press("?");
+    assert!(t.st.looks_focused(WinName::TREE) && !t.st.looks_focused(WinName::INPUT), "붙은 트리도 포커스 모양 그대로 (그 앞 창이 아니라)");
+    t.press("<Esc>");
+}
+
+/// 고르기 창이 더한 키(opts.keys)는 그 창에서만: 기본 키(Enter·j …)를 더해도 다른 고르기 창의 기본 키는 그대로. 손잡이는 그 창에만
+#[test]
+fn picker_keys_and_handles_are_per_picker() {
+    let mut t = T::new(false, None, state());
+    t.h.lua.load(r#"
+        H1 = porchr.ui.select({ "a", "b" }, { prompt = "첫 창", filter = false, keys = { ["<CR>"] = function() HIT = "enter" end, j = function() HIT = "j" end } }, function() end)
+    "#).exec().unwrap();
+    t.effects.extend(t.h.drain(&mut t.st));
+    t.frame();
+    t.press("<CR>");
+    assert_eq!(t.h.lua.globals().get::<String>("HIT").unwrap(), "enter", "그 창에서는 더한 키");
+    t.press("<Esc>");
+    t.st.notify("알림 하나".to_string());
+    t.run("notify.history");
+    assert!(list_window(&t.h).is_some());
+    t.press("<CR>");
+    assert!(list_window(&t.h).is_none(), "다른 목록 창의 Enter는 기본 그대로 (닫는다)");
+    t.run("session.info");
+    let before = t.draw().1;
+    t.press("j");
+    assert_ne!(t.draw().1, before, "다른 목록 창의 j는 기본 그대로 (아래 줄)");
+    t.press("q");
+    // 옛 손잡이: 다른 고르기 창이 떠 있어도 그 창에는 하지 않는다
+    t.h.lua.load(r#"H1 = porchr.ui.select({ "a" }, { prompt = "첫 창" }, function() end)"#).exec().unwrap();
+    t.effects.extend(t.h.drain(&mut t.st));
+    t.frame();
+    let theme = crate::theme::current().name.clone();
+    t.run("theme.pick");
+    t.press("<Down>");
+    let stale: String = t.h.lua.load(r#"local o = tostring(H1.is_open()); H1.close(); H1.update({ "x" }); return o"#).eval().unwrap();
+    t.frame();
+    assert_eq!(stale, "false", "바뀐 고르기 창의 손잡이는 닫힌 것");
+    assert!(list_window(&t.h).is_some_and(|(title, _)| title.contains("테마 고르기")), "옛 손잡이로 지금 창을 닫거나 바꾸지 않는다");
+    t.press("<Esc>");
+    assert_eq!(crate::theme::current().name, theme, "Esc로 되돌린다");
+    crate::theme::set_current(crate::theme::test_terminal());
+}
+
+/// 화면 플러그인 동작을 Lua에서 부르는데 등록한 플러그인이 없으면: 모르는 동작이 아니라 그렇다고 (키·버튼과 같은 글)
+#[test]
+fn calling_a_missing_screen_action_from_lua_says_so() {
+    porchr_client::lang::pin(porchr_proto::Lang::Ko);
+    let mut l = crate::plugin::tests::plugin_src(r#"OK, ERR = pcall(porchr.action, "keymap.list")"#).unwrap();
+    let mut st = state();
+    l.host.start(&mut st);
+    let err: String = l.host.lua.load("return tostring(ERR)").eval().unwrap();
+    assert!(err.contains("keymap.list을(를) 등록한 플러그인이 없다"), "{err}");
 }
