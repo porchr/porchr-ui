@@ -124,6 +124,42 @@ fn tree_and_board_have_normal_keys() {
     assert!(t.st.panels.borrow().win(WinName::BOARD).is_none(), "보드 q 닫기");
     t.press("한글");
     assert_eq!(t.st.input.text(), "한글", "입력창에서는 한글 그대로");
+    // 트리·보드에서 Ctrl+C는 입력창으로 돌아가기만 (보이지 않는 쓰던 글을 지우지 않는다), Ctrl+D는 아무것도 (vim 습관으로 나가지 않게)
+    // (붙어 있는 트리가 열린 채 다른 창에 있으면 Ctrl+T는 닫는다: 트리에 들어갈 때까지)
+    for _ in 0..2 {
+        if t.st.focus != WinName::TREE {
+            t.press("<C-t>");
+        }
+    }
+    assert_eq!(t.st.focus, WinName::TREE);
+    assert!(t.press("<C-d><C-d>").is_empty() && t.st.panels.borrow().win(WinName::TREE).is_some(), "트리의 Ctrl+D 두 번은 나가지 않는다");
+    t.press("<C-c>");
+    assert_eq!((t.st.focus, t.st.input.text()), (WinName::INPUT, "한글"), "트리의 Ctrl+C는 입력창으로, 쓰던 글은 그대로");
+    // Ctrl+P(보드)는 대화 창·트리에서도 열고 보드 안에서 닫는다 (창 키가 가리지 않는다)
+    t.press("<C-o>");
+    t.press("<C-p>");
+    assert!(t.st.panels.borrow().win(WinName::BOARD).is_some(), "대화 창에서 Ctrl+P 보드");
+    t.press("<C-p>");
+    assert!(t.st.panels.borrow().win(WinName::BOARD).is_none(), "보드 안에서 Ctrl+P 닫기");
+    for _ in 0..2 {
+        if t.st.focus != WinName::TREE {
+            t.press("<C-t>");
+        }
+    }
+    assert_eq!(t.st.focus, WinName::TREE);
+    t.press("<C-p>");
+    assert!(t.st.panels.borrow().win(WinName::BOARD).is_some(), "트리에서 Ctrl+P 보드");
+}
+
+/// Claude Code의 Ctrl+X Ctrl+K(백그라운드 에이전트 끄기)는 알리기만 (Ctrl+K가 혼자 다시 처리되어 줄 끝까지 지우지 않게)
+#[test]
+fn claude_codes_ctrl_x_ctrl_k_only_explains() {
+    let mut t = normal(state());
+    t.press("abc");
+    t.st.input.set_cursor(1);
+    t.press("<C-x><C-k>");
+    assert_eq!(t.st.input.text(), "abc", "쓰던 글은 그대로");
+    assert!(t.notices().iter().any(|n| n.contains("Ctrl+X Ctrl+K")), "{:?}", t.notices());
 }
 
 /// 처음 실행 창의 조작 고르기 쪽 (pickers setup.lua): 이름 차례·설명·고른 줄 없음, 숫자·Enter는 답(엔진이 다시 읽기), 적은 것이 이기면 알림
