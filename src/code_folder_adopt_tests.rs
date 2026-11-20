@@ -476,6 +476,33 @@ fn adopt_answers_move_the_screen_only_for_the_one_being_waited_for() {
     assert!(t.st.confirm.is_none() && t.notices().iter().any(|m| m.contains("porchr 밖에서 열려 있다 (pid 7")), "{:?}", t.notices());
 }
 
+/// 세션 목록이 바뀌어도 넘겨 둔 목록·커서 항목은 그대로 (턴이 도는 동안 자주 온다). 옛 코어면 친 글로도 이어받지 않고 그 까닭만
+#[test]
+fn adopt_list_keeps_its_place_on_session_updates_and_old_cores_only_explain() {
+    let many: Vec<serde_json::Value> = (0..40).map(|i| entry(&format!("id{i:02}"), "/w/here", Some(&format!("대화 {i:02}")))).collect();
+    let mut t = adopt_t(json!({ "sessions": many }));
+    t.press(&"<Down>".repeat(30));
+    t.press(&"<Up>".repeat(10));
+    let at = |t: &T| -> (i64, i64, String) {
+        t.h.lua.load(r#"local a = require("porchr_code.pickers.adopt"); local c = a.current(); return a.win.top, c.cursor, c.rows[c.cursor + 1].agent_session_id"#).eval().unwrap()
+    };
+    let before = at(&t);
+    t.st.sessions.list[1].state = porchr_proto::SessionState::Running;
+    t.frame();
+    assert_eq!(at(&t), before, "세션 목록이 바뀌어도 그대로");
+    t.press("대화");
+    t.press(&"<Down>".repeat(5));
+    let before = at(&t);
+    t.st.sessions.list[1].state = Idle;
+    t.frame();
+    assert_eq!(at(&t).2, before.2, "거르는 중에도 커서는 같은 항목");
+    // 옛 코어
+    let mut t = adopt_t(json!({ "sessions": [], "unsupported": "도는 코어가 에이전트 세션 이어받기를 모른다 (옛 코어)" }));
+    assert!(t.frame().contains("옛 코어"), "{}", t.frame());
+    assert!(adopt_effect(&t.press("abcd<CR>")).is_none(), "친 글로도 이어받지 않는다");
+    assert!(t.notices().iter().any(|m| m.contains("옛 코어")), "{:?}", t.notices());
+}
+
 /// 보는 세션이 바뀌면 그만둔다 (그 뒤 온 답은 늦은 답: 알리기만)
 #[test]
 fn adopt_window_closes_when_the_session_changes() {

@@ -265,8 +265,8 @@
 //! - `porchr.fs.realpath(path)`(실제 경로, 없으면 nil)·`porchr.fs.is_dir(path)`·`porchr.fs.dir(path)` → `{ {name, dir}, … }`(이름순, 디스크의 이름
 //!   그대로, 링크는 따라가 본다, 읽지 못하면 nil과 까닭). 읽기만 한다. `porchr.str.nfc(s)`: 유니코드 NFC (NFD 한글 폴더 이름을 친 글과 맞댈 때)
 //! - `porchr.fetch("agent_sessions", { agent? })` → `{ sessions = { {agent_session_id, cwd, title, first_prompt, git_branch, created_ts,
-//!   modified_ts, porchr_session_id, open = {pid, kind, entrypoint, cwd, text}} }, skipped, unreadable }` (코어 `agent_session.list`, 뒤에서,
-//!   고친 때가 늦은 것부터. 묻지 못하면 ok = false와 창에 보일 까닭 글)
+//!   modified_ts, porchr_session_id, open = {pid, kind, entrypoint, cwd, text}} }, skipped, unreadable, unsupported }` (코어 `agent_session.list`,
+//!   뒤에서, 고친 때가 늦은 것부터. 묻지 못하면 ok = false와 창에 보일 까닭 글. 옛 코어면 `unsupported`에 그 까닭 글)
 //! - **동작:** `session.adopt_id{key, label?, agent?, fork?, cwd?}`(이어받는다, 콜백 = 코어의 답 `{status, session_id, agent_session_id, open}`:
 //!   `adopted`·`forked`·`taken`·`open_elsewhere`. 거절·알 수 없는 답은 엔진이 오류로 알리고 ok = false. 그 세션으로 가는 일은 플러그인이),
 //!   `session.adopt_conflict{key, agent_session_id, label?, agent?, cwd?, open?}`(충돌 창: 엔진 확인 창, y 닫은 뒤 다시·f fork·n 그만, 콜백 = 다시 한

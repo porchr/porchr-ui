@@ -3,7 +3,8 @@
 //!
 //! - `porchr.fetch("agent_sessions", { agent? })` → `{ sessions = { entry, … }, skipped, unreadable }` (코어 `agent_session.list`, 뒤에서:
 //!   그 CLI 기록을 읽는 데 걸린다). 고친 때가 늦은 것부터. 에이전트를 주지 않으면 지금 세션의 에이전트. 묻지 못했으면 ok = false와 까닭 글
-//!   (창에 그대로 보일 글: 옛 코어면 그렇다고)
+//!   (창에 그대로 보일 글). 도는 코어가 이어받기를 모르면(옛 코어) ok = true, `{ sessions = {}, unsupported = "까닭 글" }` (친 id·이름으로도
+//!   이어받을 수 없다)
 //! - entry = `{ agent_session_id, cwd, title, first_prompt, git_branch, created_ts, modified_ts, porchr_session_id, open }`,
 //!   `open` = `{ pid, kind, entrypoint, cwd, text }` (porchr 밖에서 그 대화를 연 프로세스, `text`는 `pid 123 · interactive · cli · ~/폴더`)
 //! - 동작 `session.adopt_id{ key, label?, agent?, fork?, cwd? }`: 이어받는다 (코어 `session.adopt`, 뒤에서: 앞 대화를 받을 때까지 30초까지).

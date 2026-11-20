@@ -769,7 +769,8 @@ impl App {
                         self.background(async move {
                             let result = match client.call_as::<_, porchr_proto::rpc::AgentSessionListResult>(method::AGENT_SESSION_LIST, params).await {
                                 Ok(r) => Ok(crate::adopt_api::list_json(&r)),
-                                Err(e) if rpc_code(&e) == Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) => Err(t!("app.adopt_unsupported").into_owned()),
+                                // 옛 코어: 목록 없이 그 까닭만 (친 id로도 이어받을 수 없다: 창이 Enter에 그 글만 알린다)
+                                Err(e) if rpc_code(&e) == Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) => Ok(json!({ "sessions": [], "unsupported": t!("app.adopt_unsupported") })),
                                 Err(e) => Err(t!("app.agent_sessions_failed", error = rpc_message(&e)).into_owned()),
                             };
                             Background::Fetched { id, result }
