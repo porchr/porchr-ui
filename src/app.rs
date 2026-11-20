@@ -603,6 +603,11 @@ impl App {
         }
     }
 
+    /// 처음 실행 창에서 고른 조작 플러그인 (코어 `setup.get`의 `keymap`, 로드맵 UP-7). 옛 코어·읽지 못하면 None (플러그인 찾기는 기본으로)
+    pub async fn setup_keymap_answer(client: &MuxClient) -> Option<String> {
+        client.call_as::<_, porchr_proto::SetupResult>(method::SETUP_GET, json!({})).await.ok()?.keymap.filter(|k| porchr_proto::valid_keymap_name(k))
+    }
+
     /// 처음 실행 창 (7-1a, ADR-0024). `auto`: 켤 때 부른다. 답도 설정 파일 값도 없는 에이전트가 있을 때만 띄운다.
     /// 아니면(동작 `setup.permission`) 첫 에이전트로 늘 연다. `by_user`: 사용자가 누른 키·마우스로 부른 동작 (setup_api.rs)
     pub async fn load_setup(&mut self, auto: bool, by_user: bool) {

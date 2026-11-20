@@ -185,14 +185,20 @@ async fn main() -> Result<()> {
     // 플러그인: 찾지 못하거나 읽지 못하면 내장 키맵으로 돌고 이유를 알린다 (ADR-0007, ADR-0011)
     // 화면 묶음 폴더: --screen > PORCHR_SCREEN_DIR > 설치한 porchr-code (ADR-0039)
     let screen = args.screen.clone().or_else(|| std::env::var_os("PORCHR_SCREEN_DIR").filter(|v| !v.is_empty()).map(PathBuf::from));
-    let found = discover::discover(&discover::Request {
-        no_plugins: args.no_plugins,
-        no_keymap: args.no_keymap,
-        cli: &args.plugin,
-        screen: screen.as_deref(),
-        config: &paths.config,
-        plugins_dirs: &discover::plugin_dirs(paths.plugins_dir(), std::env::current_exe().ok()),
-    });
+    // 처음 실행 창에서 고른 조작 플러그인 (코어가 state 폴더에 둔 답, 로드맵 UP-7): 적은 것(--plugin·[ui] plugins)에 조작 플러그인이 없으면 그것.
+    // 옛 코어·읽지 못하면 없는 것으로 (기본 porchr-nvim)
+    let keymap_answer = App::setup_keymap_answer(&client).await;
+    let found = discover::discover_with(
+        &discover::Request {
+            no_plugins: args.no_plugins,
+            no_keymap: args.no_keymap,
+            cli: &args.plugin,
+            screen: screen.as_deref(),
+            config: &paths.config,
+            plugins_dirs: &discover::plugin_dirs(paths.plugins_dir(), std::env::current_exe().ok()),
+        },
+        keymap_answer.as_deref(),
+    );
     let mut notices = found.notices;
     notices.extend(lang_warning);
     let (plugin, failed) = load_plugins(&found.plugins, found.user_init.as_ref(), &mut notices);

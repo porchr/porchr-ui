@@ -5881,7 +5881,7 @@ error('x')
         std::fs::write(sc.join(crate::discover::MANIFEST), "name = \"sc\"\nversion = \"0\"\napi = 3\nkind = \"screen\"\n").unwrap();
         std::fs::write(sc.join("lua/sc_mod/init.lua"), "return { answer = 42 }").unwrap();
         std::fs::write(sc.join("init.lua"), "SEEN_STYLE = porchr.style(); SEEN_MOD = require('sc_mod').answer").unwrap();
-        let src = |d: &std::path::Path, keymap: Option<&str>| PluginSource { label: "x".into(), entry: d.join("init.lua"), keymap: keymap.map(String::from), bundle: None };
+        let src = |d: &std::path::Path, keymap: Option<&str>| PluginSource { label: "x".into(), entry: d.join("init.lua"), keymap: keymap.map(String::from), ..Default::default() };
         let h = PluginHost::load(&[src(&km, Some("nvim")), src(&sc, None)]).unwrap();
         assert_eq!(h.lua.globals().get::<String>("SEEN_STYLE").unwrap(), "nvim");
         assert_eq!(h.lua.globals().get::<i64>("SEEN_MOD").unwrap(), 42);
