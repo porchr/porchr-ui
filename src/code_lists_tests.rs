@@ -501,3 +501,47 @@ fn board_copy_titles_and_empty_board() {
     assert!(!scr.contains("에서 가져오기 "), "빈 보드면 창을 열지 않는다: {scr}");
     assert!(t.notices().iter().any(|m| m.contains("의 보드가 비어 있다")), "{:?}", t.notices());
 }
+
+/// 보는 세션이 바뀌면 고르기 창·글 받는 창은 그만둔다 (줄은 앞 세션 것: 앞 세션 보드에서 고른 항목을 새 세션 보드로 가져오지 않게).
+/// 테마 고르기면 되돌린다
+#[test]
+fn lists_close_when_the_session_changes() {
+    let mut st = state();
+    let mut me = info("s1", Idle, 1, 1);
+    me.cleared_from = Some("old-0001".into());
+    st.sessions.set_all(vec![me, info("old-0001", Idle, 0, 0), info("s2", Idle, 2, 2)]);
+    let mut t = T::new(false, None, st);
+    let e = t.run("board.copy_prev");
+    let id = e.iter().find_map(|x| match x {
+        Effect::Fetch { name, id, .. } if name == "board" => Some(*id),
+        _ => None,
+    });
+    let board = porchr_proto::Board { items: vec![crate::board::tests::item("b1", porchr_proto::BoardKind::Decision, "정한 것", false, None)], ..Default::default() };
+    let _ = t.h.callback(id.unwrap(), true, Some(crate::lists_api::board_fetched("old-0001", &board)), &mut t.st);
+    t.frame();
+    assert!(list_window(&t.h).is_some(), "가져오기 창");
+    // 세션을 바꾼다 (app.rs attach와 같은 길)
+    let next = t.st.sessions.get("s2").unwrap().clone();
+    t.h.before_switch(&mut t.st);
+    t.st = t.st.for_session(&next);
+    let more = t.h.start(&mut t.st);
+    t.effects.extend(more);
+    t.frame();
+    assert!(list_window(&t.h).is_none(), "세션을 바꾸면 닫는다");
+    let e = t.press("<CR>");
+    assert!(!e.iter().any(|x| matches!(x, Effect::BoardCopy { .. })), "앞 세션의 고르기가 새 세션 보드로 가지 않는다: {e:?}");
+    // 테마 고르기는 되돌린다
+    let before = crate::theme::current().name.clone();
+    t.run("theme.pick");
+    t.press("<Down>");
+    assert_ne!(crate::theme::current().name, before);
+    let back = t.st.sessions.get("s1").unwrap().clone();
+    t.h.before_switch(&mut t.st);
+    t.st = t.st.for_session(&back);
+    let more = t.h.start(&mut t.st);
+    t.effects.extend(more);
+    t.frame();
+    assert!(list_window(&t.h).is_none());
+    assert_eq!(crate::theme::current().name, before, "그만두면 되돌린다");
+    crate::theme::set_current(crate::theme::test_terminal());
+}
