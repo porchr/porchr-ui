@@ -42,24 +42,3 @@ board_state.delete_section_line:
 board_state.source_session_gone:
   en: "Session %{id} with the original message is gone (deleted)"
   ko: "원래 메시지가 있던 세션 %{id}가 없다 (지웠다)"
-board_state.prev_board_empty:
-  en: "The board of session %{session} (%{why}) is empty"
-  ko: "세션 %{session}(%{why})의 보드가 비어 있다"
-board_state.copy_title:
-  en: " Copy from %{session} (%{why}) "
-  ko: " %{session}(%{why})에서 가져오기 "
-board_state.why_fork:
-  en: "before the fork"
-  ko: "fork 앞"
-board_state.why_clear:
-  en: "before /clear"
-  ko: "/clear 앞"
-board_state.why_step:
-  en: "previous step %{index} \"%{name}\""
-  ko: "앞 단계 %{index} \"%{name}\""
-board_state.copy_empty:
-  en: "No matching items"
-  ko: "맞는 항목이 없다"
-board_state.copy_hint:
-  en: "Tab pick · Enter copy (the cursor line if none picked) · Esc close"
-  ko: "Tab 고르기 · Enter 가져오기 (고른 것이 없으면 커서 줄) · Esc 닫기"

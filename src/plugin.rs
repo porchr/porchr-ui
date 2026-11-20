@@ -87,7 +87,7 @@
 //! - **보드 데이터 동작** (인자를 받는 엔진 동작): `board.item.add{kind, text, detail?, seq?}`(콜백 값 `{id, kind, text}`),
 //!   `board.item.update{id, kind?, text?, detail?, done?}`(준 것만, detail의 빈 글은 자세히 지우기), `board.item.remove{id}`(엔진의 확인 창,
 //!   콜백은 답한 뒤), `board.section.add{name, desc?}`(콜백 값 `{name, title}`), `board.section.update{name, new_name?, desc?}`,
-//!   `board.section.remove{name}`(엔진의 확인 창, 기본 칸·설정 칸은 알리기만), `board.copy{from}`(그 세션 보드의 엔진 가져오기 목록 창).
+//!   `board.section.remove{name}`(엔진의 확인 창, 기본 칸·설정 칸은 알리기만), `board.copy{from, ids}`(그 세션 보드의 고른 항목을 가져온다, 로드맵 UP-6b2: 고르는 창은 화면 플러그인).
 //!   코어에 가는 것의 콜백은 코어의 답과 함께 부른다 (코어가 거절하면 ok = false, 값은 알린 글). 있어도 되는 인자도 모양이 틀리면 Lua 오류
 //! - **보드 읽기**: `porchr.board_sections()` → `{ kind, title, desc, source = "builtin"|"config"|"session" }` (기본 넷 → 설정 칸 → 세션 칸,
 //!   칸이 없는 항목의 칸은 뒤에), `porchr.state().board_error`(보드를 읽지 못한 까닭), `on_ui("board")`는 그 글이 바뀌어도, 항목의 원래
@@ -197,7 +197,7 @@
 //! 로드맵 UP-6a2에서 더한 것 (확인 창·알림 창을 화면 묶음으로 옮기며, 엔진 일반):
 //! - `porchr.win.get_view(w)`에 `rect`(틀까지)·`inner`(틀 안) = `{ row, col, width, height }` (화면 칸, 0부터: 그리기 전에 푼 자리, 자리가 없으면 0칸).
 //!   엔진 창 `"transcript"`·`"input"`도 (`width`·`height`는 틀 안 크기, `top`은 없다). `porchr.state().screen` = `{ width, height }`
-//! - 떠 있는 창의 `zindex`가 200 이상이면 맨 위 층: 옮기는 동안의 내장 고르기·목록 창 위, 확인·이름 바꾸기·처음 실행 창 밑에 그린다 (알림 창).
+//! - 떠 있는 창의 `zindex`가 200 이상이면 맨 위 층: 옮기는 동안의 내장 고르기 창 위, 확인·이름 바꾸기·처음 실행 창 밑에 그린다 (알림 창).
 //!   보이는 답 창과 겹치는 맨 위 층 창은 그동안 그리지 않는다 (답 창을 가린 채 답하지 않게: 그동안 엔진이 떠 있는 새 알림 하나를 맨 아래 줄에).
 //!   답 창(`permission`)을 맨 위 층 zindex로 열어도 답 창이다
 //! - **확인 창** (confirm_api.rs): 엔진 동작이 연 확인 창(세션 지우기·보드 항목·칸 지우기·흐름 넘기기·이어받기와 보내기 충돌)을
@@ -401,7 +401,9 @@
 //!   `session.next`, `session.other`, `input.toggle`, `input.open`(입력창을 열고 글을 받는 첫 모드로),
 //!   `window.left`·`window.down`·`window.up`·`window.right`(가장자리면 tmux 패인으로. 트리가 열려 있으면 왼쪽은 트리).
 //!   (로드맵 UP-3부터 `tree.*`는 엔진 동작이 아니라 화면 묶음 porchr-code의 tree 플러그인이 등록하는 동작이다. 이름·뜻은 아래 그대로,
-//!   내장 키맵의 Ctrl+T·트리 안 화살표가 누를 때 그것을 부른다)
+//!   내장 키맵의 Ctrl+T·트리 안 화살표가 누를 때 그것을 부른다. 로드맵 UP-6b2부터 목록 창을 여는 `keymap.list`·`keymap.window`·
+//!   `notify.history`·`theme.pick`·`flow.view`·`session.info`·`usage.view`도 화면 묶음의 pickers 플러그인이 등록한다: 등록한 플러그인이
+//!   없으면 누를 때 그렇다고 알린다)
 //!   묶음 C: `tree.toggle`(API 2 첫판의 `side.toggle`. 열면 트리로 간다), 트리 안 동작 `tree.down`·`tree.up`·`tree.first`·
 //!   `tree.last`·`tree.open`(세션으로 / 폴더 접기·펴기 / 고르기 중이면 고르기·풀기)·`tree.new`(커서 폴더에 새 세션)·
 //!   `tree.delete`(확인 창 뒤 휴지통으로)·`tree.select`(여러 개 고르기)·`tree.cancel`·`tree.prev_folder`·`tree.next_folder`
@@ -426,7 +428,7 @@
 //! - **맥락 보드** (단계 5-2, ADR-0020): 로드맵 UP-4부터 보드 창·더하기/고치기 창은 화면 묶음 porchr-code의 board 플러그인이 그리고
 //!   `board.*` 동작(`board.toggle`·`board.add_block`·보드 안 동작·`board.section_add`·`board.info`·`board.copy_prev`, 이름·뜻은 그대로)도
 //!   그 플러그인이 등록한다. 내장 키맵의 Ctrl+P·보드 안 화살표가 누를 때 그것을 부른다. 엔진에 남은 것은 보드 데이터 동작·보드 읽기(UP-4에서
-//!   더한 것, 위)와 지우기 확인 창·가져오기 목록 창(그 창들이 플러그인으로 갈 때까지).
+//!   더한 것, 위)와 지우기 확인 창 (가져오기 창은 UP-6b2부터 board 플러그인이 `porchr.ui.select`로).
 //!   - 대화 창은 맨 아래가 아닌 곳을 보이고 있었으면(보드의 Enter·`p` 뒤, 대화 창에서 위로 간 뒤) 입력창으로 가도 그 자리를 지킨다.
 //!     보내면(`prompt.submit`) 다시 맨 아래를 따라간다
 //!   - state 표: `focus`에 "board", `board_count`(못 읽었으면 nil), `board_error`. `porchr.board()`: 항목 목록
@@ -448,7 +450,7 @@
 use crate::discover::PluginSource;
 use crate::edit::{Cmd as EditCmd, Motion, Operator, VisualKind};
 use crate::keymap::{default_key, Action, Bind, KeyResult, WinName};
-use crate::overlay::{ListRow, WhichEntry, WhichKey};
+use crate::overlay::{WhichEntry, WhichKey};
 use crate::state::{CursorShape, Effect, OpTarget, UiState};
 use anyhow::{anyhow, Result};
 use mlua::{Function, Lua, LuaSerdeExt, RegistryKey, SerializeOptions, Table, Value as LuaValue};
@@ -599,15 +601,15 @@ const ARG_ACTIONS: &[(&str, &[&str])] = &[
     ("session.rename", &["id"]),
     ("session.order.move", &["id", "with"]),
     ("folder.order.move", &["cwd", "with"]),
-    // 맥락 보드 (로드맵 UP-4): 보드 데이터 동작. 지우기 둘은 엔진의 확인 창을 띄운다 (확인 창이 플러그인으로 갈 때까지),
-    // 가져오기는 그 세션 보드의 엔진 목록 창을 연다 (목록 창이 플러그인으로 갈 때까지)
+    // 맥락 보드 (로드맵 UP-4): 보드 데이터 동작. 지우기 둘은 엔진의 확인 창을 띄운다, 가져오기는 그 세션 보드의 고른 항목을
+    // (고르는 창은 화면 플러그인: board 플러그인이 porchr.ui.select로, 로드맵 UP-6b2)
     ("board.item.add", &["kind", "text"]),
     ("board.item.update", &["id"]),
     ("board.item.remove", &["id"]),
     ("board.section.add", &["name"]),
     ("board.section.update", &["name"]),
     ("board.section.remove", &["name"]),
-    ("board.copy", &["from"]),
+    ("board.copy", &["from", "ids"]),
     // 흐름 보기 (로드맵 UP-6b2): 그 단계의 보고 파일을 $EDITOR로 (index는 단계 번호, 1부터)
     ("flow.edit_report", &["flow_id", "index"]),
 ];
@@ -649,11 +651,8 @@ fn board_call(name: &str, a: &serde_json::Value, st: &mut UiState, cb: &mut Opti
             st.confirm_section_remove(&req("name"));
             vec![]
         }
-        // 고른 항목을 가져온다 (ids, 로드맵 UP-6b2: 고르는 창은 화면 플러그인). ids가 없으면 엔진 목록 창 (옮기는 동안)
-        "board.copy" => match a.get("ids").and_then(|v| v.as_array()) {
-            Some(ids) => vec![Effect::BoardCopy { from: req("from"), ids: ids.iter().filter_map(|x| x.as_str().map(String::from)).collect() }],
-            None => vec![Effect::BoardCopyOpen(req("from"))],
-        },
+        // 고른 항목을 가져온다 (고르는 창은 화면 플러그인, 로드맵 UP-6b2)
+        "board.copy" => vec![Effect::BoardCopy { from: req("from"), ids: a["ids"].as_array().map(|v| v.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() }],
         _ => return Err(t!("plugin.action_no_args", name = name).into_owned()),
     })
 }
@@ -961,7 +960,11 @@ impl PluginHost {
     /// Lua를 띄우지 못할 때만 Err
     pub fn load_each(sources: &[PluginSource]) -> Result<(Self, Vec<LoadFail>)> {
         let lua = Lua::new();
-        let reg = Rc::new(RefCell::new(Registry::default()));
+        // 키맵 목록 줄은 키맵을 맞추기 전(키를 묶은 플러그인이 없다)에는 내장 키맵 줄 (플러그인이 없을 때의 엔진 키맵 목록과 같다)
+        let reg = Rc::new(RefCell::new(Registry {
+            keymap_list: crate::keymap::BUILTIN.iter().map(|(place, key, a)| [place.label().into_owned(), key.to_string(), a.label().into_owned()]).collect(),
+            ..Registry::default()
+        }));
         let cmds = Rc::new(RefCell::new(Vec::new()));
         let panels = Rc::new(RefCell::new(crate::panel::Panels::default()));
         let (jobs, job_rx) = crate::jobs::Async::new();
@@ -1268,6 +1271,8 @@ impl PluginHost {
             _ => r.modes.iter().find(|m| m.name == name).map(|m| m.label.clone()).unwrap_or_else(|| name.to_string()),
         };
         let mut names: HashMap<Action, String> = HashMap::new();
+        // 엔진에 없는 동작(화면 플러그인이 등록하는 keymap.list 등)에 묶은 키: 엔진 안내 글이 쓴다
+        let mut screen_names: HashMap<String, String> = HashMap::new();
         // 같은 키·같은 설명·같은 창이면 모드를 한 줄로 합친다 (NORMAL·VISUAL·V-LINE  w  다음 단어).
         // 숨긴 키(다 아는 기본 vim 이동)는 뒤로 보낸다
         struct Row {
@@ -1283,6 +1288,8 @@ impl PluginHost {
             let keys = display_keys(&m.keys);
             if let Some(a) = m.binding.action() {
                 names.entry(a).or_insert_with(|| keys.clone());
+            } else if let Binding::Action(n) = &m.binding {
+                screen_names.entry(n.clone()).or_insert_with(|| keys.clone());
             }
             let desc = self.describe(&r, m);
             match merged.iter_mut().find(|row| row.win == m.win && row.menu == m.menu && row.keys == keys && row.desc == desc) {
@@ -1291,7 +1298,7 @@ impl PluginHost {
             }
         }
         merged.sort_by_key(|row| row.hidden);
-        let mut rows: Vec<ListRow> = merged
+        let mut rows: Vec<[String; 3]> = merged
             .into_iter()
             .map(|row| {
                 let place = match row.win {
@@ -1299,7 +1306,7 @@ impl PluginHost {
                     None if row.menu => t!("plugin.place_completion", modes = row.modes.join("·")).into_owned(),
                     None => row.modes.join("·"),
                 };
-                ListRow::new([place, row.keys, row.desc])
+                [place, row.keys, row.desc]
             })
             .collect();
         if self.builtin_keys {
@@ -1307,15 +1314,15 @@ impl PluginHost {
             for (a, k) in crate::keymap::builtin_key_names() {
                 names.entry(a).or_insert(k);
             }
-            rows.extend(crate::keymap::BUILTIN.iter().map(|(place, key, a)| ListRow::new([t!("plugin.place_builtin", place = place.label()).into_owned(), key.to_string(), a.label().to_string()])));
+            rows.extend(crate::keymap::BUILTIN.iter().map(|(place, key, a)| [t!("plugin.place_builtin", place = place.label()).into_owned(), key.to_string(), a.label().to_string()]));
         }
         st.key_names = names;
-        st.keymap_rows = rows;
-        st.leader_name = Some(key_name(&self.leader));
+        st.screen_key_names = screen_names;
         drop(r);
+        // 키맵 목록 (porchr.keymap.list(): 화면 플러그인의 키맵 목록 창, 로드맵 UP-6b2)
         let mut w = self.reg.borrow_mut();
-        w.keymap_list = st.keymap_rows.iter().map(|row| std::array::from_fn(|i| row.cells.get(i).cloned().unwrap_or_default())).collect();
-        w.leader_name = st.leader_name.clone();
+        w.keymap_list = rows;
+        w.leader_name = Some(key_name(&self.leader));
     }
 
     /// 묶음 하나의 설명: desc, 없으면 동작 이름표
@@ -2163,6 +2170,11 @@ impl PluginHost {
                 }
                 effects
             }
+            // 화면 플러그인이 등록하는 동작 이름 (트리·보드 창·목록 창): 그 플러그인이 없으면 모르는 동작이 아니라 그렇다고 알린다 (로드맵 UP-6b2)
+            Run::Unknown(n) if crate::keymap::screen_action(&n) => {
+                st.component_missing(&n);
+                vec![]
+            }
             Run::Unknown(n) => {
                 st.error(t!("plugin.unknown_action_pressed", name = n, keys = self.binding_keys));
                 vec![]
@@ -2182,10 +2194,6 @@ impl PluginHost {
             return effects;
         }
         let keys = std::mem::take(&mut self.binding_keys);
-        if a == Action::KeymapWindow {
-            st.list = Some(self.window_help(st));
-            return vec![];
-        }
         if a == Action::NormalOnce {
             self.normal_once(st);
             return vec![];
@@ -2396,24 +2404,6 @@ impl PluginHost {
         // 바뀌거나 닫힌 확인 창을 연 동작의 콜백: 하지 않았다 (로드맵 UP-6a2)
         effects.extend(std::mem::take(&mut st.confirm_dropped).into_iter().map(|id| Effect::PluginCallback { id, ok: false, value: None }));
         effects
-    }
-
-    /// 창 도움말: 지금 모드에서 지금 창에만 묶인 키 (숨긴 것 빼고, 정의한 순서). 맨 끝에 전체 키 목록 키
-    fn window_help(&self, st: &UiState) -> crate::overlay::ListView {
-        let r = self.reg.borrow();
-        let mode = self.mode.clone().unwrap_or_default();
-        let mut rows: Vec<ListRow> = r
-            .maps
-            .iter()
-            .filter(|m| m.mode == mode && m.win == Some(st.focus) && !m.hidden)
-            .map(|m| ListRow::new([display_keys(&m.keys), self.describe(&r, m)]))
-            .collect();
-        // 맨 끝에 모든 키 보기. 트리는 뺀다: porchr-ui·플러그인과 따로 서는 도구로 보고 바깥 키를 보이지 않는다 (로드맵 6-3 T3,
-        // 저장소 나누기는 P3)
-        if let (false, true, Some(k)) = (rows.is_empty(), st.focus != WinName::TREE, st.key_name(Action::KeymapList)) {
-            rows.push(ListRow::new([k.to_string(), t!("plugin.all_keys").into_owned()]));
-        }
-        crate::overlay::ListView::new(t!("plugin.window_keys_title", place = st.focus.label()), rows, t!("plugin.window_keys_empty"))
     }
 
     /// 턴을 여는 블록의 seq와 마지막 seq (`porchr.transcript.turn_of`): 블록이 바뀌었을 때만 다시 센다
@@ -3093,6 +3083,10 @@ impl PluginHost {
         }
         match Action::from_name(name) {
             Some(a) => self.act(a, st, count),
+            None if crate::keymap::screen_action(name) => {
+                st.component_missing(name);
+                vec![]
+            }
             None => {
                 st.error(t!("plugin.unknown_action_clicked", name = name));
                 vec![]
@@ -5239,7 +5233,7 @@ mod tests {
     }
 
     /// 창의 화면 자리 (로드맵 UP-6a2): `get_view`의 `rect`(틀까지)·`inner`(틀 안)는 Lua 창과 엔진 창(대화 창·입력창) 모두, 그리기 전에 푼 것.
-    /// `state().screen`은 화면 크기. zindex 200 이상인 떠 있는 Lua 창은 옮기는 동안의 내장 떠 있는 창(목록 창) 위에 그린다
+    /// `state().screen`은 화면 크기. zindex 200 이상인 떠 있는 Lua 창은 옮기는 동안의 내장 떠 있는 창(고르기 창) 위에 그린다
     #[test]
     fn window_rects_screen_and_top_layer() {
         let mut h = plugin_src(
@@ -5263,15 +5257,15 @@ mod tests {
         let seen: String = h.lua.globals().get("seen").unwrap();
         // 내장 기본 배치 (100×30): 대화 창 위 여백 1, 대화 창과 입력창 사이 한 줄, 입력창 3줄(한 줄 테두리)·최소 상태 한 줄
         assert_eq!(seen, "top 13,40 20x3 in 14,42 16x1 | tr 1,0 100x24 | in 26,0 100x3 in 27,1 | 100x30", "그리기 전에 푼 자리");
-        // 목록 창(내장 떠 있는 창)이 열려도 맨 위 층 창은 그 위에
-        let _ = st.handle(Action::NotifyHistory);
+        // 옮기는 동안의 내장 고르기 창(세션 고르기)이 열려도 맨 위 층 창은 그 위에
+        let _ = st.handle(Action::SessionPick);
         let out = crate::view::screen(&mut st, 100, 30);
-        assert!(out.contains("맨 위 층 창") && out.contains("지난 알림"), "{out}");
-        // zindex를 낮추면 목록 창 밑 (전처럼)
+        assert!(out.contains("맨 위 층 창") && out.contains("세션 고르기"), "{out}");
+        // zindex를 낮추면 고르기 창 밑 (전처럼)
         h.lua.load(r#"porchr.win.set_config("top", { float = { relative = "screen", anchor = "center", width = 20, height = 3, zindex = 50 } })"#).exec().unwrap();
-        st.list = None;
+        st.picker = None;
         h.fire_ui(&mut st, TEST_SCREEN);
-        let _ = st.handle(Action::NotifyHistory);
+        let _ = st.handle(Action::SessionPick);
         let out = crate::view::screen(&mut st, 100, 30);
         assert!(!out.contains("맨 위 층 창"), "{out}");
     }
@@ -5584,8 +5578,10 @@ error('x')
         let (mut st, mut plain) = (state(), state());
         h.start(&mut st);
         assert_eq!(st.key_names, plain.key_names);
-        assert_eq!(st.keymap_rows.iter().map(|r| r.cells.clone()).collect::<Vec<_>>(), plain.keymap_rows.iter().map(|r| r.cells.clone()).collect::<Vec<_>>());
-        assert_eq!(st.leader_name, plain.leader_name);
+        // 키맵 목록(porchr.keymap.list())은 플러그인이 없을 때의 내장 키맵 줄 그대로, leader 없음
+        let builtin: Vec<[String; 3]> = crate::keymap::BUILTIN.iter().map(|(place, key, a)| [place.label().into_owned(), key.to_string(), a.label().into_owned()]).collect();
+        assert_eq!(h.reg.borrow().keymap_list, builtin);
+        assert_eq!(h.reg.borrow().leader_name, None);
         st.focus = WinName::INPUT;
         plain.focus = WinName::INPUT;
         press(&mut h, &mut st, "ab<BS>c");
@@ -5904,7 +5900,7 @@ error('x')
         assert!(matches!(g(&h, "ONCE"), LuaValue::Nil), "count = false면 숫자 접두를 넘기지 않는다");
         press(&mut h, &mut st, "t");
         assert_eq!(h.lua.globals().get::<i64>("TREE").unwrap(), 1, "부품 동작(tree.toggle)은 플러그인이 등록한 것");
-        assert!(st.keymap_rows.iter().any(|r| r.cells.iter().any(|c| c == "내 동작")), "키맵 목록에 등록한 동작의 desc");
+        assert!(h.reg.borrow().keymap_list.iter().any(|r| r.iter().any(|c| c == "내 동작")), "키맵 목록에 등록한 동작의 desc");
         let effects = press(&mut h, &mut st, "x");
         assert_eq!(h.lua.globals().get::<String>("DIRECT").unwrap(), "true:돌려준 값", "등록한 동작은 바로 부르고 콜백에 돌려준 값");
         for n in ["NOARGS", "UNKNOWN", "MISSING", "BADFETCH"] {
@@ -6059,7 +6055,7 @@ error('x')
             end)
             porchr.keymap.set("n", "d", function() porchr.action("board.item.remove", { id = "b1" }, function(ok) REMOVED = ok end) end)
             porchr.keymap.set("n", "D", function() porchr.action("board.section.remove", { name = "위험" }) end)
-            porchr.keymap.set("n", "c", function() porchr.action("board.copy", { from = "old-0001" }) end)
+            porchr.keymap.set("n", "c", function() porchr.action("board.copy", { from = "old-0001", ids = { "b1", "b2" } }) end)
             porchr.keymap.set("n", "s", function()
                 local secs = {}
                 for _, c in ipairs(porchr.board_sections()) do secs[#secs + 1] = c.kind .. "=" .. c.title .. "/" .. c.source end
@@ -6098,7 +6094,7 @@ error('x')
         press(&mut h, &mut st, "D");
         assert!(st.confirm.as_ref().is_some_and(|c| c.yes == vec![Effect::BoardSectionRemove("위험".into())]), "세션 칸 지우기 확인 창");
         st.confirm = None;
-        assert_eq!(press(&mut h, &mut st, "c"), vec![Effect::BoardCopyOpen("old-0001".into())], "가져오기는 엔진 목록 창 (그 보드를 읽고 연다)");
+        assert_eq!(press(&mut h, &mut st, "c"), vec![Effect::BoardCopy { from: "old-0001".into(), ids: vec!["b1".into(), "b2".into()] }], "가져오기는 고른 항목 (고르는 창은 화면 플러그인)");
         // 읽기
         press(&mut h, &mut st, "s");
         assert_eq!(
@@ -6199,12 +6195,11 @@ error('x')
         press(&mut h, &mut st, "<leader>br");
         assert!(st.rename.as_ref().is_some_and(|e| e.session_id == me), "<leader>br 이름 바꾸기");
         press(&mut h, &mut st, "<Esc>");
+        // 세션 정보·구독 사용량 창은 화면 묶음 pickers 플러그인 (여기는 porchr-nvim만: 등록한 플러그인이 없다고 알린다, code_lists_tests.rs)
         press(&mut h, &mut st, "<leader>bc");
-        assert!(st.list.as_ref().is_some_and(|l| matches!(l.kind, crate::overlay::ListKind::SessionInfo { .. })), "<leader>bc 세션 정보");
-        press(&mut h, &mut st, "<Esc>");
-        assert_eq!(press(&mut h, &mut st, "<leader>au"), vec![Effect::LoadUsage], "<leader>au 구독 사용량 (열고 코어에서 다시 읽는다)");
-        assert!(st.list.as_ref().is_some_and(|l| matches!(l.kind, crate::overlay::ListKind::Usage)));
-        press(&mut h, &mut st, "<Esc>");
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("session.info")), "<leader>bc 세션 정보: {:?}", st.notice);
+        assert!(press(&mut h, &mut st, "<leader>au").is_empty());
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("usage.view")), "<leader>au 구독 사용량: {:?}", st.notice);
         st.clipboard = true;
         assert_eq!(press(&mut h, &mut st, "<leader>by"), vec![Effect::Copy(me.clone())], "<leader>by id 복사");
     }
@@ -6271,27 +6266,26 @@ error('x')
         assert_eq!(press(&mut h, &mut st, "<leader>fn"), vec![Effect::NewSession(None)]);
     }
 
+    /// 키맵 목록 줄 (porchr.keymap.list(): 창은 화면 묶음 pickers, code_lists_tests.rs). 여기는 porchr-nvim만: <leader>sk·<leader>n은
+    /// 등록한 플러그인이 없다고 알린다 (모르는 동작이라고 하지 않는다)
     #[test]
-    fn keymap_list_and_notification_history() {
+    fn keymap_list_rows_and_list_keys_without_the_screen_plugin() {
         let mut h = nvim();
         let mut st = state();
         h.start(&mut st);
+        {
+            let r = h.reg.borrow();
+            assert_eq!(r.leader_name.as_deref(), Some("Space"), "키맵 목록 제목의 leader");
+            assert!(r.keymap_list.iter().any(|x| x == &["NORMAL".to_string(), "<leader>qq".into(), "나가기".into()]), "{:?}", r.keymap_list);
+            assert!(r.keymap_list.iter().any(|x| x == &["INSERT·REPLACE".to_string(), "Esc".into(), "NORMAL".into()]), "모드마다 (같은 키는 모드를 합쳐 한 줄)");
+            assert!(!r.keymap_list.iter().any(|x| x[0].starts_with("내장")), "builtin_keys = false면 내장 키는 목록에 없다");
+        }
+        assert_eq!(st.hint_named("keymap.list", "모든 키"), " (<leader>sk 모든 키)", "엔진 안내 글은 플러그인이 묶은 키로");
         press(&mut h, &mut st, "<leader>sk");
-        let l = st.list.as_ref().expect("<leader>sk 키맵 목록");
-        assert!(l.title.contains("<leader> = Space"), "제목에 leader가 무엇인지: {}", l.title);
-        assert!(l.rows.iter().any(|r| r.cells == ["NORMAL", "<leader>qq", "나가기"]), "{:?}", l.rows);
-        assert!(l.rows.iter().any(|r| r.cells == ["INSERT·REPLACE", "Esc", "NORMAL"]), "모드마다 (같은 키는 모드를 합쳐 한 줄)");
-        assert!(!l.rows.iter().any(|r| r.cells[0].starts_with("내장")), "builtin_keys = false면 내장 키는 목록에 없다");
-        press(&mut h, &mut st, "qq");
-        assert_eq!(st.list.as_ref().unwrap().visible().len(), 1, "목록 창이 열려 있으면 글자는 거르기 글자다");
-        press(&mut h, &mut st, "<Esc>");
-        assert!(st.list.is_none());
-        st.notify("첫 알림");
-        st.notify("둘째 알림");
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("keymap.list") && m.contains("등록한 플러그인이 없다")), "{:?}", st.notice);
+        assert!(st.history.last().is_some_and(|n| n.level == crate::state::Level::Info), "오류가 아니라 정보");
         press(&mut h, &mut st, "<leader>n");
-        let l = st.list.as_ref().expect("<leader>n 지난 알림");
-        assert_eq!(l.rows[0].cells[2], "둘째 알림", "새것부터");
-        assert_eq!(l.rows[0].cells[..2], ["0초 전", "정보"]);
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("notify.history")), "{:?}", st.notice);
     }
 
     /// `porchr.notify(msg, level)` (로드맵 8b I7)와 `porchr.lang()`
@@ -6323,7 +6317,7 @@ error('x')
         assert_eq!(st.key_name(Action::Quit), Some("<leader>x"), "플러그인이 묶은 키가 먼저");
         assert_eq!(st.key_name(Action::Cancel), Some("Ctrl+X"), "묶지 않은 동작은 내장 키");
         assert_eq!(press(&mut h, &mut st, "<C-x>"), vec![Effect::Cancel], "builtin_keys 기본(true)이면 내장 전역 키가 남는다");
-        assert!(st.keymap_rows.iter().any(|r| r.cells[0] == "내장 · 어디서나"), "키맵 목록에 내장 키도");
+        assert!(h.reg.borrow().keymap_list.iter().any(|r| r[0] == "내장 · 어디서나"), "키맵 목록에 내장 키도");
         press(&mut h, &mut st, "<leader>");
         assert_eq!(which_key_now(&mut h, &mut st).entries, vec![WhichEntry { key: "x".into(), label: "끝".into(), group: false }]);
     }
@@ -6374,14 +6368,8 @@ error('x')
         let mut st = UiState::new("s".into(), "/".into(), None);
         h.start(&mut st);
         assert_eq!((h.theme.as_deref(), h.icons.as_deref()), (None, Some("plain")), "porchr-nvim은 정하지 않는다 (기본값 그대로: 테마는 화면 묶음의 theme 플러그인이 놓는다)");
-        press(&mut h, &mut st, "<leader>uC");
-        assert!(st.list.as_ref().is_some_and(|l| matches!(l.kind, crate::overlay::ListKind::Theme { .. })), "<leader>uC 테마 고르기");
-        press(&mut h, &mut st, "<C-n>");
-        assert_eq!(crate::theme::current().name, "catppuccin-latte", "Ctrl+N으로 미리 보기");
-        press(&mut h, &mut st, "<Esc>");
-        assert!(st.list.is_none());
-        assert_eq!(crate::theme::current().name, "terminal", "Esc는 되돌린다");
-        assert!(st.keymap_rows.iter().any(|r| r.cells.iter().any(|c| c == "<leader>uC")), "키맵 목록에도");
+        // 테마 고르기 창은 화면 묶음 pickers (code_lists_tests.rs): 여기는 키 이름만
+        assert!(h.reg.borrow().keymap_list.iter().any(|r| r.iter().any(|c| c == "<leader>uC")), "키맵 목록에 <leader>uC");
         // 플러그인이 정하는 기본값, state 표
         let mut h = plugin_src("porchr.opt.theme = 'catppuccin-mocha' porchr.opt.icons = 'nerd' porchr.mode.define('n', {}) \
             porchr.keymap.set('n', 'x', function() local s = porchr.state() porchr.notify(s.theme .. ' ' .. s.icons) end)")
@@ -6953,7 +6941,7 @@ error('x')
         press(&mut h, &mut st, "/co<C-j><C-k>");
         assert_eq!(st.input.text(), "/context");
         assert_eq!(st.notice.as_ref().map(|n| n.0.as_str()), Some("4 compact <지시> slash 2"));
-        assert!(st.keymap_rows.iter().any(|r| r.cells[0] == "I · 자동완성" && r.cells[1] == "Ctrl+j"), "{:?}", st.keymap_rows.iter().map(|r| r.cells.clone()).collect::<Vec<_>>());
+        assert!(h.reg.borrow().keymap_list.iter().any(|r| r[0] == "I · 자동완성" && r[1] == "Ctrl+j"), "{:?}", h.reg.borrow().keymap_list);
         // 메뉴가 닫혀 있으면 win = "completion" 키는 먹지 않는다
         st.input.clear();
         press(&mut h, &mut st, "<C-k>");
@@ -7115,3 +7103,8 @@ mod code_pickers_tests;
 #[cfg(test)]
 #[path = "lists_api_tests.rs"]
 mod lists_api_tests;
+
+/// 화면 묶음 porchr-code의 목록 창 시험 (로드맵 UP-6b2)
+#[cfg(test)]
+#[path = "code_lists_tests.rs"]
+mod code_lists_tests;

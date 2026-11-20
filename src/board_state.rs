@@ -1,8 +1,8 @@
 //! 맥락 보드와 나머지 UI 상태를 잇는 엔진 쪽 (ADR-0020). 보드 창·더하기/고치기 창은 화면 플러그인이 그린다 (로드맵 UP-4, porchr-code의
 //! board 플러그인: 동작 `board.*`). 여기서 하는 것: 코어가 보낸 보드를 받아 두기, 보드 데이터 동작의 확인 창(지우기), 원래 메시지로 가기·
 //! 미리 보기(`porchr.transcript.jump`·`peek`, 다른 세션이면 그 세션의 그 메시지로), 대화 창의 지금 블록(`porchr.transcript.current_block`),
-//! 세션 찾기의 보드 항목을 보드 플러그인에 여는 것(`board.show`), 앞 세션 보드에서 골라 가져오는 목록 창(`board.copy{from}`, ADR-0033·0036·0038.
-//! 목록 창이 플러그인으로 갈 때까지).
+//! 세션 찾기의 보드 항목을 보드 플러그인에 여는 것(`board.show`). 앞 세션 보드에서 골라 가져오는 창은 화면 플러그인이 `porchr.fetch("board")`·
+//! `porchr.ui.select`로 열고 고른 항목을 `board.copy{from, ids}`로 가져온다 (ADR-0033·0036·0038, 로드맵 UP-6b2).
 
 use crate::board::{one_line, BLOCK_TEXT_MAX, SELECTION_TEXT_MAX};
 use crate::keymap::WinName;
@@ -74,26 +74,6 @@ impl UiState {
         }
     }
 
-    /// 가져오기 창 제목의 "어떤 앞 세션인가": `/clear` 앞, fork 앞, 앞 단계 1 "요청 파악"
-    fn copy_source_why(&self, from: &str) -> String {
-        let me = self.sessions.get(&self.session_id);
-        if me.and_then(|i| i.cleared_from.as_deref()) != Some(from) && me.and_then(|i| i.forked_from.as_deref()) == Some(from) {
-            return t!("board_state.why_fork").into_owned();
-        }
-        let step = self.sessions.flow_of(from).and_then(|f| crate::flow_state::step_of(f, from));
-        match step {
-            Some(s) if me.and_then(|i| i.cleared_from.as_deref()) != Some(from) => {
-                t!("board_state.why_step", index = s.index, name = s.name).into_owned()
-            }
-            _ => t!("board_state.why_clear").into_owned(),
-        }
-    }
-
-    /// 세션 이름 (목록에 있으면 제목, 없으면 id 앞 8글자)
-    pub(crate) fn session_name(&self, id: &str) -> String {
-        self.sessions.get(id).map(crate::sessions::label).unwrap_or_else(|| crate::app::short_id(id))
-    }
-
     /// 원래 메시지가 다른 세션에 있다 (앞 세션에서 복사한 항목, ADR-0033): 그 세션으로 바꾸고 그 메시지로 간다 (세션 찾기의 Enter와 같은 길)
     fn board_jump_other(&mut self, sid: &str, seq: u64) -> Option<Effect> {
         if self.sessions.get(sid).is_none() {
@@ -101,25 +81,6 @@ impl UiState {
             return None;
         }
         self.search_all_go(crate::search_all::seq_hit(sid, seq)).into_iter().next()
-    }
-
-    /// 앞 세션 보드에서 가져오기 창 (`board.copy{from}`, ADR-0033): 그 보드의 항목을 칸 차례대로. Tab 고르기, Enter 가져오기
-    pub fn open_board_copy(&mut self, from: &str, board: &Board) {
-        let mut rows = vec![];
-        for sec in crate::board::sections(board) {
-            for it in board.of_kind(&sec.kind) {
-                let text = if it.done { format!("{} ✓", it.text) } else { it.text.clone() };
-                rows.push(crate::overlay::ListRow::keyed(it.id.clone(), [crate::overlay::MARK_OFF.to_string(), sec.title.clone(), text]));
-            }
-        }
-        if rows.is_empty() {
-            self.notify(t!("board_state.prev_board_empty", session = self.session_name(from), why = self.copy_source_why(from)));
-            return;
-        }
-        let mut l = crate::overlay::ListView::new(t!("board_state.copy_title", session = self.session_name(from), why = self.copy_source_why(from)), rows, t!("board_state.copy_empty"));
-        l.kind = crate::overlay::ListKind::BoardCopy { from: from.to_string() };
-        l.hint = t!("board_state.copy_hint").into_owned();
-        self.list = Some(l);
     }
 
     /// 원래 메시지로: 대화 창으로 가서 그 블록 처음에 커서를 둔다 (뛰기 전 자리는 마크 `'`에)
@@ -189,31 +150,6 @@ impl UiState {
     }
 }
 
-/// 가져오기 창: 커서 줄을 고르거나 풀고 다음 줄로 (Tab)
-pub(crate) fn toggle_copy_mark(l: &mut crate::overlay::ListView) {
-    use crate::overlay::{MARK_OFF, MARK_ON};
-    let Some(key) = l.cursor_row().and_then(|r| r.key.clone()) else { return };
-    if let Some(r) = l.rows.iter_mut().find(|r| r.key.as_deref() == Some(key.as_str())) {
-        let on = r.cells.first().is_some_and(|c| c == MARK_ON);
-        if let Some(c) = r.cells.first_mut() {
-            *c = if on { MARK_OFF } else { MARK_ON }.to_string();
-        }
-    }
-    let n = l.visible().len();
-    if l.picker.cursor + 1 < n {
-        l.picker.cursor += 1;
-    }
-}
-
-/// 가져오기 창에서 가져올 항목 id: 고른 줄(보드 차례), 고른 것이 없으면 커서 줄
-pub(crate) fn copy_picked(l: &crate::overlay::ListView) -> Vec<String> {
-    let marked: Vec<String> = l.rows.iter().filter(|r| r.cells.first().is_some_and(|c| c == crate::overlay::MARK_ON)).filter_map(|r| r.key.clone()).collect();
-    if !marked.is_empty() {
-        return marked;
-    }
-    l.cursor_row().and_then(|r| r.key.clone()).into_iter().collect()
-}
-
 #[cfg(test)]
 mod tests {
     use crate::board::tests::item;
@@ -221,11 +157,6 @@ mod tests {
     use crate::model::tests::{fixture, raw};
     use crate::state::{Effect, UiState};
     use porchr_proto::{Board, BoardKind, EventBody};
-    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-
-    fn key(c: KeyCode) -> KeyEvent {
-        KeyEvent::new(c, KeyModifiers::NONE)
-    }
 
     fn state() -> UiState {
         let mut s = UiState::new("s".into(), "/w".into(), None);
@@ -256,69 +187,27 @@ mod tests {
         assert!(!t.items[0].foldable(), "접는 블록이 아니다");
     }
 
-    /// fork (ADR-0038 결정 5, 로드맵 U-d2): 이어짐 줄은 `/clear` 줄처럼 Enter로 그 세션에, 가져오기 창 제목은 "fork 앞"
+    /// fork (ADR-0038 결정 5, 로드맵 U-d2): 이어짐 줄은 `/clear` 줄처럼 Enter로 그 세션에 (가져오기 창 제목 "fork 앞"은 화면 플러그인:
+    /// code_lists_tests.rs)
     #[test]
-    fn fork_link_line_and_copy_title() {
-        use porchr_proto::{SessionForked, SessionState::Idle};
-        let mut s = state();
+    fn fork_link_line() {
+        use porchr_proto::SessionForked;
         let mut t = crate::model::Transcript::default();
         t.apply(&raw(1, EventBody::SessionForked(SessionForked { forked_from: Some("aaaa0001".into()), ..Default::default() })));
         t.apply(&raw(2, EventBody::SessionForked(SessionForked { forked_to: Some("bbbb0002".into()), ..Default::default() })));
         assert_eq!((t.items[0].cleared_target(), t.items[1].cleared_target()), (Some("aaaa0001"), Some("bbbb0002")), "새 세션 맨 앞은 앞 세션, 앞 세션 끝은 새 세션");
         assert_eq!(crate::view::item_source(&t.items[0], "/w").as_deref(), Some("aaaa0001"), "복사하면 세션 id");
         assert!(!t.items[0].foldable());
-        let mut me = crate::sessions::tests::info("s", Idle, 1, 1);
-        me.forked_from = Some("aaaa0001".into());
-        s.sessions.set_all(vec![me, crate::sessions::tests::info("aaaa0001", Idle, 1, 1)]);
-        s.open_board_copy("aaaa0001", &Board { items: vec![item("b1", BoardKind::Decision, "정한 것", false, Some(3))], ..Default::default() });
-        assert!(s.list.as_ref().is_some_and(|l| l.title.contains("(fork 앞)에서 가져오기")), "{:?}", s.list.as_ref().map(|l| &l.title));
     }
 
-    /// 흐름의 앞 단계 세션 보드에서 가져오는 창의 제목 (로드맵 P4-3b, ADR-0036 결정 7)
+    /// 앞 세션을 가리키는 항목의 원래 메시지 (`porchr.transcript.jump(seq, session)`, ADR-0033): 그 세션의 그 메시지로, 지운 세션이면 알리기만
+    /// (앞 세션 보드에서 골라 가져오는 창은 화면 플러그인: code_lists_tests.rs)
     #[test]
-    fn copy_title_for_the_previous_flow_step() {
-        use porchr_proto::SessionState::Idle;
-        let mut s = state();
-        let f = crate::flow_state::tests::flow(vec![("step-1", "요청 파악", Some(porchr_proto::HandoffState::Done)), ("s", "분석", None)]);
-        s.sessions.set_all(vec![crate::sessions::tests::info("s", Idle, 2, 2), crate::sessions::tests::info("step-1", Idle, 1, 1)]);
-        s.sessions.set_flows(vec![f]);
-        s.open_board_copy("step-1", &Board { items: vec![item("b1", BoardKind::Decision, "정한 것", false, Some(3))], ..Default::default() });
-        assert!(s.list.as_ref().is_some_and(|l| l.title.contains("(앞 단계 1 \"요청 파악\")에서 가져오기")), "{:?}", s.list.as_ref().map(|l| &l.title));
-    }
-
-    /// 앞 세션 보드에서 골라 가져오는 목록 창 (`board.copy{from}`, ADR-0033): 칸 차례, Tab 고르기, Enter 가져오기, 빈 보드면 열지 않는다
-    #[test]
-    fn copying_from_the_session_before_clear() {
-        use crate::overlay::{ListKind, MARK_ON};
+    fn jump_to_a_message_of_the_session_before() {
         let mut s = state();
         let mut me = crate::sessions::tests::info("s", porchr_proto::SessionState::Idle, 1, 1);
         me.cleared_from = Some("old-0001".into());
         s.sessions.set_all(vec![me, crate::sessions::tests::info("old-0001", porchr_proto::SessionState::Exited, 0, 0)]);
-        let prev = Board {
-            items: vec![item("b1", BoardKind::Decision, "trigram으로", false, Some(12)), item("b2", BoardKind::Todo, "시험", true, None), item("b3", BoardKind::Note, "메모", false, None)],
-            ..Default::default()
-        };
-        s.open_board_copy("old-0001", &prev);
-        let l = s.list.as_ref().expect("가져오기 창");
-        assert!(matches!(&l.kind, ListKind::BoardCopy { from } if from == "old-0001"));
-        assert_eq!(l.rows.iter().map(|r| r.key.clone().unwrap()).collect::<Vec<_>>(), ["b1", "b2", "b3"], "칸 차례");
-        assert!(l.rows[1].cells[2].ends_with(" ✓"), "끝난 항목");
-        let tab = key(KeyCode::Tab);
-        s.overlay_key(&tab);
-        s.overlay_key(&key(KeyCode::Down));
-        s.overlay_key(&tab);
-        assert_eq!(s.list.as_ref().unwrap().rows.iter().filter(|r| r.cells[0] == MARK_ON).count(), 2, "Tab은 고르고 다음 줄로");
-        assert_eq!(s.overlay_key(&key(KeyCode::Enter)), Some(vec![Effect::BoardCopy { from: "old-0001".into(), ids: vec!["b1".into(), "b3".into()] }]));
-        assert!(s.list.is_none(), "가져오면 닫는다");
-        // 고른 것이 없으면 커서 줄 하나, Esc는 닫기만
-        s.open_board_copy("old-0001", &prev);
-        s.overlay_key(&key(KeyCode::Down));
-        assert_eq!(s.overlay_key(&key(KeyCode::Enter)), Some(vec![Effect::BoardCopy { from: "old-0001".into(), ids: vec!["b2".into()] }]));
-        s.open_board_copy("old-0001", &prev);
-        assert_eq!(s.overlay_key(&key(KeyCode::Esc)), Some(vec![]));
-        assert!(s.list.is_none());
-        s.open_board_copy("old-0001", &Board::default());
-        assert!(s.list.is_none(), "빈 보드면 창을 열지 않는다");
         // 앞 세션을 가리키는 항목의 원래 메시지 (porchr.transcript.jump(seq, session)): 그 세션의 그 메시지로, 지운 세션이면 알리기만
         assert_eq!(s.transcript_goto_other("old-0001", 12), vec![Effect::SwitchSession("old-0001".into())]);
         assert_eq!(s.pending_hit.as_ref().map(|h| (h.session_id.as_str(), h.seq)), Some(("old-0001", Some(12))), "가서 그 seq로");

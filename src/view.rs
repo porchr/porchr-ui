@@ -464,7 +464,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     } else if s.cmdline.is_some() && header.area() > 0 {
         draw_cmdline(f, header, s);
     }
-    // 떠 있는 창: 트리(좁을 때, 왼쪽) → 보드(좁을 때, 오른쪽) → 플러그인의 떠 있는 창(자동완성 메뉴·which-key, zindex 차례) → 고르기·목록 창(가운데)
+    // 떠 있는 창: 트리(좁을 때, 왼쪽) → 보드(좁을 때, 오른쪽) → 플러그인의 떠 있는 창(자동완성 메뉴·which-key·목록 창, zindex 차례) → 고르기 창(가운데)
     // → 맨 위 층(알림) → 확인 창
     for p in placed.iter().filter(|p| p.floating) {
         clear_rect(f, full, p.rect);
@@ -569,8 +569,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     }
     draw_folder_pick(f, full, s);
     draw_adopt(f, full, s);
-    draw_list(f, full, s);
-    // 맨 위 층의 Lua 창 (알림 창, 로드맵 UP-6a2): 고르기·목록 창 위, 확인·이름 바꾸기·처음 실행 창 밑. 보이는 답 창은 가리지 않는다: 겹치는
+    // 맨 위 층의 Lua 창 (알림 창, 로드맵 UP-6a2): 옮기는 동안의 내장 고르기 창 위, 확인·이름 바꾸기·처음 실행 창 밑. 보이는 답 창은 가리지 않는다: 겹치는
     // 창은 그동안 그리지 않는다 (답은 맡은 창에 보이는 맨 앞 요청에만 간다. 답 창 위를 덮은 채 답하지 않게)
     let answer_rect = if plugin_shows { ask_rect.map(|(r, _)| r) } else { minimal_rect };
     let mut skipped_top = false;
@@ -631,7 +630,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     s.wins.set_layout(full, &placed);
 }
 
-/// 이 zindex 이상인 떠 있는 Lua 창은 맨 위 층 (로드맵 UP-6a2, 알림 창): 옮기는 동안의 내장 고르기·목록 창 위, 확인·이름 바꾸기·처음 실행 창
+/// 이 zindex 이상인 떠 있는 Lua 창은 맨 위 층 (로드맵 UP-6a2, 알림 창): 옮기는 동안의 내장 고르기 창 위, 확인·이름 바꾸기·처음 실행 창
 /// 밑에 그린다. 보이는 답 창과 겹치면 그동안 그리지 않는다
 pub const TOP_Z: i32 = 200;
 
@@ -1227,119 +1226,6 @@ fn notice_line(f: &mut Frame, full: Rect, level: crate::state::Level, text: Stri
     f.render_widget(Paragraph::new(Line::styled(text, style)), r);
 }
 
-/// 목록 창 (키맵 목록, 지난 알림): 가운데. 칸은 맞춰 그리고 마지막 칸은 줄을 넘겨 감싼다
-fn draw_list(f: &mut Frame, area: Rect, s: &mut UiState) {
-    let Some(l) = s.list.as_mut() else { return };
-    let w = area.width.saturating_sub(4).clamp(20, 110);
-    let h = area.height.saturating_sub(4).max(6).min(area.height);
-    let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
-    clear_rect(f, area, rect);
-    let inner_w = w.saturating_sub(4) as usize;
-    let rows: Vec<crate::overlay::ListRow> = l.visible().into_iter().cloned().collect();
-    // 맨 위 거르기 줄 (세션 정보·구독 사용량 창은 없다, porchr-ui#7)
-    let filter_rows = usize::from(l.filterable());
-    // 커서 줄의 미리 보기 (흐름 보기의 보고, 로드맵 P4-3b): 목록은 줄 수만큼(남는 높이의 절반까지), 그 아래 가름 줄과 미리 보기
-    let all_h = (h as usize).saturating_sub(4 + filter_rows);
-    let detail = l.cursor_row().and_then(|r| r.detail.clone());
-    let ncols = rows.iter().map(|r| r.cells.len()).max().unwrap_or(1);
-    // 마지막 칸 앞의 칸 폭 (화면의 절반까지)
-    let mut widths: Vec<usize> = (0..ncols.saturating_sub(1)).map(|c| rows.iter().filter_map(|r| r.cells.get(c)).map(|x| str_width(x)).max().unwrap_or(0)).collect();
-    let mut budget = inner_w / 2;
-    // 앞 칸은 24칸까지. 세션 정보 창만, 28칸이면 다 들어가는 이름이 있을 때 28칸까지: `fork로 이어받은 Claude 세션`(27칸, porchr#10)이
-    // 잘리지 않게. 그 줄이 없으면 값 칸이 옮겨 가지 않는다 (`세션 폴더 (원본 …)`는 어차피 잘린다)
-    let fits_wider = |r: &crate::overlay::ListRow| r.cells.first().is_some_and(|c| (25..=28).contains(&str_width(c)));
-    let cap = if matches!(l.kind, crate::overlay::ListKind::SessionInfo { .. }) && rows.iter().any(fits_wider) { 28 } else { 24 };
-    for wd in widths.iter_mut() {
-        *wd = (*wd).min(budget.saturating_sub(2)).min(cap);
-        budget = budget.saturating_sub(*wd + 2);
-    }
-    let lead: usize = 2 + widths.iter().map(|w| w + 2).sum::<usize>();
-    let last_w = inner_w.saturating_sub(lead).max(8);
-    let cursor = l.picker.cursor.min(rows.len().saturating_sub(1));
-    // 줄마다 그린 모양 (여러 줄일 수 있다)
-    let render = |i: usize, r: &crate::overlay::ListRow| -> Vec<Line<'static>> {
-        let selected = i == cursor;
-        let mark = if selected { Span::styled("❯ ", hl(Hl::PickerCursor)) } else { Span::raw("  ") };
-        let mut head = vec![mark];
-        for (c, wd) in widths.iter().enumerate() {
-            let text = truncate(r.cells.get(c).map(String::as_str).unwrap_or(""), *wd);
-            let pad = wd.saturating_sub(str_width(&text));
-            let style = if c == 0 { dim() } else { hl(Hl::PickerPrompt) };
-            head.push(Span::styled(format!("{text}{}  ", " ".repeat(pad)), style));
-        }
-        let last = r.cells.get(ncols - 1).filter(|_| ncols > 0).cloned().unwrap_or_default();
-        let style = if selected { Style::new().add_modifier(Modifier::BOLD) } else { Style::new() };
-        wrap(&last, last_w)
-            .into_iter()
-            .enumerate()
-            .map(|(k, t)| {
-                let mut spans = if k == 0 { head.clone() } else { vec![Span::raw(" ".repeat(lead))] };
-                spans.push(Span::styled(t, style));
-                Line::from(spans)
-            })
-            .collect()
-    };
-    // 미리 보기가 있으면 목록은 그린 줄 수만큼(남는 높이의 절반까지): 감싼 줄도 센다 (실제 claude로 찾음: 긴 세션 이름이 두 줄이 되어 첫 단계가 밀려났다)
-    let list_h = match &detail {
-        Some(_) => rows.iter().enumerate().map(|(i, r)| render(i, r).len()).sum::<usize>().clamp(1, (all_h / 2).max(1)),
-        None => all_h,
-    };
-    l.picker.shown.set(list_h);
-    // 커서 줄이 보이게 맨 위 줄을 고친다
-    l.top = l.top.min(cursor);
-    loop {
-        let used: usize = rows.iter().enumerate().skip(l.top).take(cursor + 1 - l.top).map(|(i, r)| render(i, r).len()).sum();
-        if used <= list_h || l.top >= cursor {
-            break;
-        }
-        l.top += 1;
-    }
-    let panel = Panel::bordered().title(l.title.clone()).border_style(hl(Hl::FloatBorder).add_modifier(Modifier::BOLD)).padding(Padding::horizontal(1));
-    let filter = l.picker.filter.text().to_string();
-    let prompt = t!("view.filter_prompt").into_owned();
-    let prompt_w = str_width(&prompt) as u16;
-    let mut lines = vec![];
-    if filter_rows > 0 {
-        lines.push(Line::from(vec![Span::styled(prompt, hl(Hl::PickerPrompt)), Span::raw(filter.clone())]));
-    }
-    if rows.is_empty() {
-        lines.push(Line::styled(format!("  {}", l.empty), dim()));
-    }
-    let mut body = vec![];
-    for (i, r) in rows.iter().enumerate().skip(l.top) {
-        body.extend(render(i, r));
-        if body.len() >= list_h {
-            break;
-        }
-    }
-    body.truncate(list_h);
-    lines.extend(body);
-    while lines.len() < list_h + filter_rows {
-        lines.push(Line::raw(""));
-    }
-    if let Some(d) = detail {
-        let room = all_h.saturating_sub(list_h + 1);
-        lines.push(Line::styled("─".repeat(inner_w), hl(Hl::FloatBorder)));
-        lines.extend(crate::markdown::render(&d, inner_w, Style::new()).into_iter().take(room));
-        while lines.len() < all_h + filter_rows {
-            lines.push(Line::raw(""));
-        }
-    }
-    lines.push(Line::raw(""));
-    lines.push(Line::styled(truncate(&format!("{} · {}/{}", l.hint, if rows.is_empty() { 0 } else { cursor + 1 }, rows.len()), inner_w), hl(Hl::FloatHint)));
-    f.render_widget(Paragraph::new(lines).block(panel), rect);
-    // 터미널 커서: 거르기 칸 (한글 조합 자리). 거르기 줄이 없으면 커서 줄의 ❯ 자리 (안 정하면 아래 창이 정한 자리에 커서가 남는다)
-    if filter_rows > 0 {
-        f.set_cursor_position(Position::new(rect.x + 2 + prompt_w + str_width(&filter) as u16, rect.y + 1));
-    } else if rows.is_empty() {
-        // 줄이 없으면 빈 창 글 줄 (검토 N1)
-        f.set_cursor_position(Position::new(rect.x + 2, rect.y + 1));
-    } else {
-        let above: usize = rows.iter().enumerate().skip(l.top).take(cursor.saturating_sub(l.top)).map(|(i, r)| render(i, r).len()).sum();
-        f.set_cursor_position(Position::new(rect.x + 2, rect.y + 1 + above.min(list_h.saturating_sub(1)) as u16));
-    }
-}
-
 /// 세션 찾기 창 (단계 6-2, search_all.rs): 위에 입력 줄, 아래 결과 줄 `시각  세션 이름  종류  …앞뒤 글…`, 찾은 말을 칠한다.
 /// 말이 세션 id 앞자리면 그 세션 줄이 맨 위다 (`시각  세션 이름  세션  id  폴더`, 로드맵 T10). 좁으면 시각부터 뺀다
 fn draw_search_all(f: &mut Frame, area: Rect, s: &mut UiState) {
@@ -1933,7 +1819,7 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     let mut top = view.top;
     let (rows, ranges) = transcript_rows(s, width.max(4));
     if rows.is_empty() {
-        let keys = format!("{}{}", s.hint(crate::keymap::Action::FocusNext, &t!("view.hint_focus_next")), s.hint(crate::keymap::Action::KeymapList, &t!("view.hint_all_keys")));
+        let keys = format!("{}{}", s.hint(crate::keymap::Action::FocusNext, &t!("view.hint_focus_next")), s.hint_named("keymap.list", &t!("view.hint_all_keys")));
         f.render_widget(Paragraph::new(Line::styled(format!("  {}", t!("view.transcript_empty", keys = keys)), dim())), area);
         return;
     }
@@ -5411,7 +5297,7 @@ pub(crate) mod tests {
 
     /// 이름 바꾸기 창·세션 정보 창 (로드맵 U-a)
     #[test]
-    fn rename_and_session_info_windows() {
+    fn rename_window() {
         use crate::keymap::Action;
         let mut s = state_with("multiturn", false);
         with_sessions(&mut s);
@@ -5419,51 +5305,7 @@ pub(crate) mod tests {
         let scr = screen(&mut s, 100, 24);
         assert!(scr.contains("세션 이름 바꾸기 9da9b80e") && scr.contains("지금 세션 이름"), "{scr}");
         assert!(scr.contains("Enter 바꾸기 · 비우고 Enter면 자동 이름으로 · Esc 그만두기"), "{scr}");
-        s.rename = None;
-        s.sessions_dir = Some("/st/sessions".into());
-        s.handle(Action::SessionInfo);
-        let scr = screen(&mut s, 120, 30);
-        assert!(scr.contains("세션 정보 · 지금 세션 이름"), "{scr}");
-        assert!(scr.contains("porchr 세션 id") && scr.contains(&s.session_id), "{scr}");
-        assert!(scr.contains("/st/sessions/"), "{scr}");
-        assert!(scr.contains("y id 복사 · r 이름 바꾸기 · j k · q 닫기"), "{scr}");
-        // 거르기 줄이 없는 창의 터미널 커서는 커서 줄의 ❯ 자리 (아래 창이 정한 자리에 남지 않는다, porchr-ui#7 검토 R2)
-        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-        let k = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
-        s.focus = WinName::INPUT;
-        s.overlay_key(&k('j'));
-        s.overlay_key(&k('ㅓ'));
-        let mut t = Terminal::new(TestBackend::new(120, 30)).unwrap();
-        t.draw(|f| draw(f, &mut s)).unwrap();
-        let p = t.get_cursor_position().unwrap();
-        let scr = screen(&mut s, 120, 30);
-        let row: Vec<&str> = scr.lines().collect();
-        assert!(row[p.y as usize].contains("❯ claude 세션 id"), "커서 y가 ❯ 줄: {p:?}\n{scr}");
-        // 칸 단위로 센다 (그 줄 왼쪽에 넓은 글자가 있어도: 대화 창의 한글 턴 끝 줄)
-        let mut col = 0;
-        let at_x = row[p.y as usize].chars().find(|c| {
-            let hit = col == p.x as usize;
-            col += unicode_width::UnicodeWidthChar::width(*c).unwrap_or(0);
-            hit
-        });
-        assert_eq!(at_x, Some('❯'), "커서 x가 ❯: {p:?}");
-        // y·r는 두벌식 자모도 (j k g q와 같다, 검토 R4): ㄱ로 이름 바꾸기 창
-        s.overlay_key(&k('ㄱ'));
-        assert!(s.list.is_none() && s.rename.is_some(), "ㄱ = r");
-        // 영어 출처 줄 이름은 앞 칸(28칸)에 다 들어간다 (검토 R3)
-        // 줄이 없는 창(받은 값이 없는 구독 사용량)도 커서는 그 창 안 (검토 N1)
-        s.rename = None;
-        (s.transcript.status.rate_limit, s.usage) = (None, Default::default());
-        s.open_usage();
-        let mut t = Terminal::new(TestBackend::new(120, 30)).unwrap();
-        t.draw(|f| draw(f, &mut s)).unwrap();
-        let p = t.get_cursor_position().unwrap();
-        let scr = screen(&mut s, 120, 30);
-        assert!(scr.lines().nth(p.y as usize).is_some_and(|l| l.contains("구독 사용량") || l.contains("받은 사용량")), "빈 창 글 줄: {p:?}\n{scr}");
-        s.list = None;
-        let wide = t!("session_edit.adopted_fork_from", locale = "en", agent = "Claude").into_owned();
-        assert!(wide.starts_with("Fork-adopted"), "{wide}");
-        assert!(UnicodeWidthStr::width(wide.as_str()) <= 28, "{wide}");
+        // 세션 정보 창은 화면 묶음 pickers (로드맵 UP-6b2, code_lists_tests.rs)
     }
 
     /// 이름 창이 넘칠 때: 커서는 보인 글자 바로 뒤, 넓은 글자를 반만 그리거나 커서 글자를 …로 가리지 않는다 (검토 R3)
@@ -5566,8 +5408,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn which_key_is_not_drawn_and_list_windows() {
-        use crate::overlay::{ListRow, ListView, WhichEntry, WhichKey};
+    fn which_key_is_not_drawn_by_the_engine() {
+        use crate::overlay::{WhichEntry, WhichKey};
         let mut s = state_with("multiturn", false);
         let e = |k: &str, l: &str, g| WhichEntry { key: k.into(), label: l.into(), group: g };
         // which-key 창은 화면 플러그인이 그린다 (porchr-code pickers, 로드맵 UP-6b: code_pickers_tests.rs). 엔진은 그리지 않는다
@@ -5575,14 +5417,6 @@ pub(crate) mod tests {
         let scr = screen(&mut s, 100, 20);
         assert!(!scr.contains("┌ Space ") && !scr.contains("a → +에이전트"), "엔진은 which-key 창을 그리지 않는다\n{scr}");
         s.which_key = None;
-        let rows = vec![ListRow::new(["NORMAL", "Space qq", "나가기"]), ListRow::new(["", "", &"아주 긴 알림 ".repeat(20)])];
-        s.list = Some(ListView::new(" 키맵 (2개) ", rows, "없음"));
-        let scr = screen(&mut s, 80, 20);
-        assert!(scr.contains("키맵 (2개)") && scr.contains("❯ NORMAL  Space qq  나가기"), "{scr}");
-        assert!(scr.matches("아주 긴 알림").count() > 10, "마지막 칸은 감싼다\n{scr}");
-        for line in scr.lines() {
-            assert!(UnicodeWidthStr::width(line) <= 80, "넘친 줄: {line}");
-        }
     }
 
     /// 로드맵 P4-4b: 자동 이어 가기 줄. 취소 키는 아직 기다리는 줄에만

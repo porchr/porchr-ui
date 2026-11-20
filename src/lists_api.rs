@@ -5,7 +5,8 @@
 //!   숨긴 키는 뒤로, 키를 묶은 플러그인이 없으면 내장 키맵 줄도). `place`는 그 키가 듣는 곳의 엔진 글 (모드 이름표·창 이름)
 //! - `porchr.keymap.list({ win = name })`: 지금 모드에서 그 창에만 묶인 키 `{ label, items = { {keys, desc} } }` (숨긴 것 빼고, 정의한 차례).
 //!   `label`은 그 창의 엔진 이름 (트리·대화 창 …)
-//! - `porchr.flows()`: 엔진이 아는 흐름 (코어의 `flow.list`·`flows.changed`), 바뀌면 `on_ui("flows")`
+//! - `porchr.flows()`: 엔진이 아는 흐름 (코어의 `flow.list`·`flows.changed`), 바뀌면 `on_ui("flows")` (`$EDITOR`로 파일을 고친 뒤에도:
+//!   보고 파일 글이 바뀌었을 수 있다)
 //! - `porchr.flow.report(flow_id, index)`: 그 단계 보고 파일의 지금 글 (보고 파일이 없으면 nil, 읽지 못하면 nil과 까닭)
 //! - `porchr.fetch("board", { session })`: 그 세션의 맥락 보드 `{ session_id, items, sections }` (`porchr.board()`·`board_sections()`와 같은 모양)
 //!
@@ -77,9 +78,9 @@ pub fn flows(st: &UiState) -> Value {
     Value::Array(st.sessions.flows.iter().map(flow).collect())
 }
 
-/// 바뀌었나를 보는 지문 (`on_ui("flows")`)
+/// 바뀌었나를 보는 지문 (`on_ui("flows")`): 흐름 목록과 `$EDITOR`로 파일을 고친 수 (보고 파일을 고쳤으면 흐름 보기가 다시 읽는다)
 pub fn flows_fingerprint(st: &UiState) -> u64 {
-    crate::status_api::fingerprint(&flows(st))
+    crate::status_api::fingerprint(&json!([flows(st), st.report_edits]))
 }
 
 /// 그 단계의 보고 파일 자리 (흐름·단계·보고 파일이 없으면 None): 엔진 동작 `flow.edit_report{flow_id, index}`.

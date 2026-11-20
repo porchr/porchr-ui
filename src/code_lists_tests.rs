@@ -1,0 +1,503 @@
+//! 화면 묶음 porchr-code의 목록 창 시험 (로드맵 UP-6b2, ADR-0039): pickers 플러그인이 porchr.ui.select·porchr.ui.input을 놓고 그 위에 목록 창
+//! (키맵 목록·창 도움말·지난 알림·테마 고르기·흐름 보기·세션 정보·구독 사용량)을, board 플러그인이 앞 세션 보드에서 가져오기 창을 연다.
+//! 엔진이 읽어 주는 것은 lists_api_tests.rs. 옆 저장소 porchr-code(`PORCHR_CODE_DIR`)·porchr-nvim(`PORCHR_NVIM_DIR`)을 찾기대로 읽는다
+use super::*;
+use crate::sessions::tests::info;
+use porchr_proto::{FlowInfo, FlowStepInfo, SessionInfo, SessionState::Idle};
+use ratatui::layout::{Position, Rect};
+use std::path::PathBuf;
+
+fn dir(k: &str, def: &str) -> PathBuf {
+    match std::env::var_os(k) {
+        Some(d) => PathBuf::from(d),
+        None => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/..")).join(def),
+    }
+}
+
+struct T {
+    h: PluginHost,
+    st: UiState,
+    w: u16,
+    ht: u16,
+    effects: Vec<Effect>,
+}
+
+impl T {
+    /// 화면 묶음 (+ porchr-nvim) (+ 뒤에 읽는 시험 플러그인)
+    fn new(nvim: bool, extra: Option<&str>, mut st: UiState) -> T {
+        porchr_client::lang::pin(porchr_proto::Lang::Ko);
+        let code = dir("PORCHR_CODE_DIR", "porchr-code");
+        let cli = if nvim { vec![dir("PORCHR_NVIM_DIR", "porchr-nvim")] } else { vec![] };
+        let missing = code.join("없는-설정.toml");
+        let mut found = crate::discover::discover(&crate::discover::Request { no_plugins: false, no_keymap: !nvim, cli: &cli, screen: Some(&code), config: &missing, plugins_dirs: &[] });
+        assert!(found.notices.is_empty(), "{:?}", found.notices);
+        if let Some(name) = extra {
+            let p = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/plugins")).join(name).join("init.lua");
+            found.plugins.push(PluginSource::new(name, p));
+        }
+        let mut h = PluginHost::load(&found.plugins).expect("porchr-code를 읽어야 한다");
+        h.start(&mut st);
+        let mut t = T { h, st, w: 100, ht: 30, effects: vec![] };
+        t.frame();
+        t
+    }
+
+    fn draw(&mut self) -> (String, Option<Position>) {
+        let more = self.h.fire_ui(&mut self.st, Rect::new(0, 0, self.w, self.ht));
+        self.effects.extend(more);
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(self.w, self.ht)).unwrap();
+        term.draw(|f| crate::view::draw(f, &mut self.st)).unwrap();
+        let cur = {
+            use ratatui::backend::Backend;
+            term.backend_mut().get_cursor_position().ok()
+        };
+        let bad: Vec<&str> = self.st.history.iter().filter(|n| n.level >= crate::state::Level::Warn && n.msg.contains("플러그인")).map(|n| n.msg.as_str()).collect();
+        assert!(bad.is_empty(), "플러그인 오류: {bad:?}");
+        (crate::view::screen(&mut self.st, self.w, self.ht), cur)
+    }
+
+    fn frame(&mut self) -> String {
+        self.draw().0
+    }
+
+    fn run(&mut self, name: &str) -> Vec<Effect> {
+        let mut e = self.h.run_named(name, &mut self.st, None);
+        self.frame();
+        e.append(&mut self.effects);
+        e
+    }
+
+    fn key(&mut self, ev: KeyEvent) -> Vec<Effect> {
+        let st = &mut self.st;
+        let mut effects = if let Some(e) = st.overlay_key(&ev) {
+            e
+        } else {
+            match st.ask_key(&ev) {
+                Some(e) => e,
+                None => self.h.on_key(&ev, st),
+            }
+        };
+        self.frame();
+        effects.append(&mut self.effects);
+        effects
+    }
+
+    /// 키 글: 글자 하나씩, `<CR>` `<Esc>` `<Tab>` `<Up>` `<Down>` `<BS>` `<C-x>`
+    fn press(&mut self, keys: &str) -> Vec<Effect> {
+        let mut effects = vec![];
+        let mut rest = keys;
+        while let Some(c) = rest.chars().next() {
+            let (ev, len) = if c == '<' && rest.contains('>') {
+                let end = rest.find('>').unwrap();
+                let ev = match &rest[1..end] {
+                    "CR" => KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+                    "Esc" => KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+                    "Tab" => KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
+                    "Up" => KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
+                    "Down" => KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
+                    "BS" => KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
+                    t if t.starts_with("C-") => KeyEvent::new(KeyCode::Char(t.chars().nth(2).unwrap()), KeyModifiers::CONTROL),
+                    t => panic!("모르는 키 {t}"),
+                };
+                (ev, end + 1)
+            } else {
+                (KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE), c.len_utf8())
+            };
+            effects.extend(self.key(ev));
+            rest = &rest[len..];
+        }
+        effects
+    }
+
+    fn notices(&self) -> Vec<String> {
+        self.st.history.iter().map(|n| n.msg.clone()).collect()
+    }
+}
+
+/// 떠 있는 화면 묶음 고르기 창 (porchr-code pickers의 select.current()): (제목, 걸러진 줄의 칸들). 없으면 None
+pub(crate) fn list_window(h: &PluginHost) -> Option<(String, Vec<Vec<String>>)> {
+    let v: Option<(String, Vec<Vec<String>>)> = h
+        .lua
+        .load(r#"
+            local c = require("porchr_code.pickers.select").current()
+            if not c then return nil end
+            return { c.prompt, c.rows }
+        "#)
+        .eval::<Option<mlua::Table>>()
+        .unwrap()
+        .map(|t| (t.get::<String>(1).unwrap(), t.get::<mlua::Table>(2).unwrap().sequence_values::<Vec<String>>().map(|r| r.unwrap()).collect()));
+    v
+}
+
+fn state() -> UiState {
+    let mut st = UiState::new("s1".into(), "/w".into(), None);
+    st.sessions.set_all(vec![info("s1", Idle, 1, 1)]);
+    st
+}
+
+/// 테마 고르기: 지금 테마 줄에서 시작, 커서를 옮기면 바로 입혀 보고 Esc는 되돌린다, Enter는 정하고 알린다
+#[test]
+fn theme_pick_previews_reverts_and_picks() {
+    let mut t = T::new(false, None, state());
+    let before = crate::theme::current().name.clone();
+    t.run("theme.pick");
+    let scr = t.frame();
+    assert!(scr.contains("┌ 테마 고르기 (3개) "), "{scr}");
+    assert!(scr.contains("거르기 › "), "맨 위 거르기 줄: {scr}");
+    assert!(scr.contains("↑↓ 미리 보기 · Enter 정하기 · Esc 되돌리기 · 글자로 거르기 · 1/3"), "{scr}");
+    assert!(scr.lines().any(|l| l.contains("❯ ") && l.contains(&before) && l.contains("지금 테마")), "커서는 지금 테마 줄: {scr}");
+    t.press("<Down>");
+    assert_ne!(crate::theme::current().name, before, "커서를 옮기면 그 테마를 입혀 본다");
+    t.press("<Esc>");
+    assert_eq!(crate::theme::current().name, before, "Esc로 되돌린다");
+    assert!(!t.frame().contains("테마 고르기"), "닫는다");
+    t.run("theme.pick");
+    t.press("<Down><CR>");
+    let now = crate::theme::current().name.clone();
+    assert_ne!(now, before);
+    assert!(t.notices().iter().any(|m| m.contains(&format!("테마 {now}. 이 창을 닫을 때까지 간다"))), "{:?}", t.notices());
+    crate::theme::set_current(crate::theme::test_terminal());
+}
+
+/// 키맵 목록: 엔진이 모은 줄, 제목에 leader, 글자로 거르고 커서는 거르기 줄 끝 (한글 조합 자리). 창 도움말: 지금 창에만 묶인 키 + 모든 키 보기
+#[test]
+fn keymap_list_filters_and_window_help() {
+    let mut t = T::new(true, None, state());
+    t.run("keymap.list");
+    let (scr, cur) = t.draw();
+    assert!(scr.contains("· <leader> = Space ") && scr.contains("┌ 키맵 ("), "{scr}");
+    t.press("qq");
+    let (scr, cur2) = t.draw();
+    assert!(scr.contains("거르기 › qq"), "{scr}");
+    assert!(scr.lines().filter(|l| l.contains("❯ ")).count() == 1, "{scr}");
+    let (c1, c2) = (cur.unwrap(), cur2.unwrap());
+    assert_eq!((c2.x, c2.y), (c1.x + 2, c1.y), "터미널 커서는 거르는 글 끝");
+    t.press("<BS><BS>");
+    assert!(t.frame().contains("거르기 › "), "BS로 지운다");
+    t.press("<Esc>");
+    assert!(!t.frame().contains("┌ 키맵 ("), "Esc로 닫는다");
+    t.st.focus = WinName::TRANSCRIPT;
+    t.run("keymap.window");
+    let scr = t.frame();
+    assert!(scr.contains("┌ 대화 창 키 "), "{scr}");
+    assert!(scr.contains("모든 키 보기"), "맨 끝에 모든 키 보기: {scr}");
+    t.press("<Esc>");
+}
+
+/// 지난 알림: 새것부터, 나이·수준 이름·글
+#[test]
+fn notify_history_newest_first() {
+    let mut t = T::new(false, None, state());
+    t.st.notify("첫 알림".to_string());
+    t.st.warn("둘째 알림".to_string());
+    t.run("notify.history");
+    let scr = t.frame();
+    let a = scr.find("둘째 알림").expect("둘째");
+    let b = scr.find("첫 알림").expect("첫");
+    assert!(a < b, "새것부터: {scr}");
+    assert!(scr.lines().any(|l| l.contains("초 전") && l.contains("주의") && l.contains("둘째 알림")), "{scr}");
+    t.press("<CR>");
+    assert!(!t.frame().contains("지난 알림 ("), "Enter도 닫는다");
+}
+
+/// 세션 정보: 거르기 줄 없이 j k, Enter 값 복사(알림 + 레지스터), y id 복사, r 이름 바꾸기 창
+#[test]
+fn session_info_keys() {
+    let mut t = T::new(false, None, state());
+    t.st.sessions_dir = Some("/st/sessions".into());
+    t.run("session.info");
+    let (scr, cur) = t.draw();
+    assert!(scr.contains("┌ 세션 정보 · 세션 s1 "), "{scr}");
+    assert!(!scr.contains("거르기 › "), "거르기 줄이 없다");
+    assert!(scr.contains("porchr 세션 id") && scr.contains("세션 폴더 (원본 raw.jso…") && scr.contains("/st/sessions/s1"), "긴 이름은 앞 칸 폭(24)에서 자른다: {scr}");
+    assert!(scr.contains("Enter 값 복사 · y id 복사 · r 이름 바꾸기 · j k · q 닫기 · 1/"), "{scr}");
+    t.press("j");
+    let (_, cur2) = t.draw();
+    assert_eq!(cur2.unwrap().y, cur.unwrap().y + 1, "터미널 커서는 커서 줄의 ❯ 자리");
+    t.press("<CR>");
+    assert!(t.notices().iter().any(|m| m == "레지스터에 복사했다 (porchr 세션 id, 시스템 클립보드는 꺼져 있다): s1"), "커서 줄의 값 (클립보드 옵션이 없으면 레지스터에만): {:?}", t.notices());
+    assert!(!t.frame().contains("세션 정보 ·"), "Enter로 닫는다");
+    t.run("session.info");
+    t.press("ㄱ");
+    assert!(t.st.rename.is_some(), "r(ㄱ)로 이름 바꾸기 창");
+}
+
+/// 구독 사용량: 열 때 코어에 다시 묻는다, 에이전트 머리 줄·창마다 한 줄·받은 때·알린 세션, 사용량이 바뀌면 다시 그린다
+#[test]
+fn usage_view_rows_and_refresh() {
+    let mut t = T::new(false, None, state());
+    let now = crate::usage::now_secs();
+    let mut u = porchr_proto::rpc::AgentUsage {
+        agent: "claude".into(),
+        rate_limit: porchr_proto::RateLimit {
+            windows: vec![porchr_proto::RateWindow { name: "five_hour".into(), utilization: Some(0.09), resets_at: Some(now + 3 * 3600 + 29 * 60 + 30), status: None }],
+            ..Default::default()
+        },
+        ts: now * 1000,
+        session_id: "s1".into(),
+        source: Default::default(),
+    };
+    t.st.usage.update(u.clone());
+    let e = t.run("usage.view");
+    assert!(e.contains(&Effect::LoadUsage), "{e:?}");
+    let scr = t.frame();
+    assert!(scr.contains("┌구독 사용량─") && scr.contains("Claude Code"), "옛 엔진 그대로 제목에 빈칸이 없다: {scr}");
+    assert!(scr.contains("5시간") && scr.contains("9% · 3h29m 뒤 풀림"), "{scr}");
+    assert!(scr.contains("받은 때") && scr.contains("(방금)") && scr.contains("세션 s1 (s1)"), "{scr}");
+    u.rate_limit.windows[0].utilization = Some(0.5);
+    t.st.usage.update(u);
+    assert!(t.frame().contains("50% · "), "바뀌면 다시 그린다");
+    t.press("q");
+    assert!(!t.frame().contains("구독 사용량"), "q로 닫는다");
+}
+
+/// 흐름 보기: 단계 줄(보는 세션 ●·상태·세션), 커서 줄 보고 미리 보기, Ctrl+G 보고 파일을 $EDITOR로, Enter 그 단계 세션
+#[test]
+fn flow_view_preview_edit_and_go() {
+    let dir = crate::testdir::TestDir::new("code-lists-flow");
+    let p = dir.join("01-요청.md");
+    std::fs::write(&p, "# 첫 단계 보고\n미리 보기 글").unwrap();
+    let mut st = state();
+    st.sessions.set_all(vec![info("s0", Idle, 0, 0), info("s1", Idle, 1, 1)]);
+    let step = |index: u32, sid: &str, report: Option<String>, done: bool| FlowStepInfo {
+        index,
+        name: if index == 1 { "요청 파악".into() } else { "분석".into() },
+        session_id: sid.into(),
+        earlier_session_ids: vec![],
+        started_ts: 0,
+        report_path: report,
+        handoff: done.then(|| porchr_proto::FlowHandoffInfo {
+            handoff_id: "h".into(),
+            state: porchr_proto::HandoffState::Done,
+            by: porchr_proto::HandoffBy::Agent,
+            requested_ts: 0,
+            approved_ts: None,
+            next_step: "분석".into(),
+            edited: true,
+        }),
+    };
+    st.sessions.flows = vec![FlowInfo { flow_id: "f1".into(), cwd: "/w".into(), created_ts: 1, path: "/flows/f1".into(), steps: vec![step(1, "s0", Some(p.display().to_string()), true), step(2, "s1", None, false)] }];
+    let mut t = T::new(false, None, st);
+    t.run("flow.view");
+    let scr = t.frame();
+    assert!(scr.contains("┌ 흐름 · /w · 단계 2개 "), "{scr}");
+    assert!(scr.lines().any(|l| l.contains("① 요청 파악") && l.contains("넘김 · 고침") && l.contains("세션 s0 \"세션 s0\"")), "{scr}");
+    assert!(scr.lines().any(|l| l.contains("❯ ● ") && l.contains("② 분석") && l.contains("진행 중")), "커서는 보는 세션의 단계: {scr}");
+    assert!(scr.contains("(아직 보고가 없다: 이 단계는 넘기지 않았다)"), "커서 줄의 보고 미리 보기: {scr}");
+    t.press("<Up>");
+    assert!(t.frame().contains("미리 보기 글"), "앞 단계의 보고");
+    let e = t.press("<C-g>");
+    assert_eq!(e, vec![Effect::EditFile { path: p.display().to_string(), then: None }]);
+    let e = t.press("<CR>");
+    assert_eq!(e, vec![Effect::SwitchSession("s0".into())]);
+}
+
+/// 앞 세션 보드에서 가져오기 (board 플러그인 + porchr.ui.select 여럿 고르기): 그 보드를 읽고 칸 차례대로, Tab 고르기, Enter 가져오기
+#[test]
+fn board_copy_prev_picks_items() {
+    let mut st = state();
+    let mut me = info("s1", Idle, 1, 1);
+    me.cleared_from = Some("old-0001".into());
+    st.sessions.set_all(vec![me, info("old-0001", Idle, 0, 0)]);
+    let mut t = T::new(false, None, st);
+    let e = t.run("board.copy_prev");
+    let (id, args) = e
+        .iter()
+        .find_map(|x| match x {
+            Effect::Fetch { name, args, id } if name == "board" => Some((*id, args.clone())),
+            _ => None,
+        })
+        .expect("그 세션 보드를 읽는다");
+    assert_eq!(args["session"], "old-0001");
+    let board = porchr_proto::Board { items: vec![crate::board::tests::item("b1", porchr_proto::BoardKind::Decision, "정한 것", false, None), crate::board::tests::item("b2", porchr_proto::BoardKind::Todo, "할 것", false, None)], ..Default::default() };
+    let more = t.h.callback(id, true, Some(crate::lists_api::board_fetched("old-0001", &board)), &mut t.st);
+    assert!(more.is_empty(), "{more:?}");
+    let scr = t.frame();
+    assert!(scr.contains("┌ 세션 old-0001(/clear 앞)에서 가져오기 "), "{scr}");
+    assert!(scr.lines().any(|l| l.contains("❯ · ") && l.contains("정한 것")), "{scr}");
+    t.press("<Down><Tab>");
+    assert!(t.frame().lines().any(|l| l.contains("✓ ") && l.contains("할 것")), "Tab으로 고른다");
+    let e = t.press("<CR>");
+    assert_eq!(e, vec![Effect::BoardCopy { from: "old-0001".into(), ids: vec!["b2".into()] }]);
+}
+
+/// porchr.ui.input: 머리 글·처음 글, 한글을 치고 Enter는 그 글, Esc는 nil. 뒤에 읽은 플러그인이 porchr.ui.select를 덮으면 목록 창이 그것을 부른다
+#[test]
+fn ui_input_and_overridden_select() {
+    let mut t = T::new(false, Some("ui_select"), state());
+    t.h.lua.load(r#"porchr.ui.input({ prompt = "이름: ", default = "기본" }, function(v) RES = tostring(v) end)"#).exec().unwrap();
+    t.effects.extend(t.h.drain(&mut t.st));
+    let scr = t.frame();
+    assert!(scr.contains("이름: 기본"), "{scr}");
+    t.press("가<CR>");
+    assert_eq!(t.h.lua.globals().get::<String>("RES").unwrap(), "기본가");
+    assert!(!t.frame().contains("이름: 기본"), "닫는다");
+    t.h.lua.load(r#"porchr.ui.input({ prompt = "이름: " }, function(v) RES = tostring(v) end)"#).exec().unwrap();
+    t.effects.extend(t.h.drain(&mut t.st));
+    t.frame();
+    t.press("<Esc>");
+    assert_eq!(t.h.lua.globals().get::<String>("RES").unwrap(), "nil");
+    t.run("theme.pick");
+    assert!(t.notices().iter().any(|m| m == "남의 고르기: 테마 고르기 (3개) · 3줄"), "{:?}", t.notices());
+    assert!(!t.frame().contains("┌ 테마 고르기"));
+}
+
+/// 세션 정보 줄 (옛 엔진 info_list와 같다): 이름(출처)·ids·종류·모델 · effort·세션 폴더, Enter는 맨 값(출처 글 없이), 값이 없는 줄은 복사하지
+/// 않는다, Claude Code 안쪽 값 default는 manual로. 터미널 커서는 커서 줄의 ❯ 칸
+#[test]
+fn session_info_rows_values_and_cursor() {
+    let mut st = UiState::new("aaaa1111-2222".into(), "/w".into(), None);
+    let mut i = info("aaaa1111-2222", Idle, 1, 1);
+    (i.title, i.title_source, i.agent_session_id) = (Some("이름".into()), Some(porchr_proto::TitleSource::User), Some("cccc3333".into()));
+    let mut m = info("mmmm0000", Idle, 1, 1);
+    m.title = Some("메인".into());
+    i.parent_session_id = Some(m.session_id.clone());
+    st.sessions.set_all(vec![i, m]);
+    st.sessions_dir = Some("/st/sessions".into());
+    st.transcript.status.model = Some("claude-opus-5-5".into());
+    st.transcript.status.effort = Some(porchr_proto::AppliedEffort { level: Some("high".into()) });
+    st.transcript.status.permission_mode = Some("default".into());
+    let mut t = T::new(false, None, st);
+    t.w = 120;
+    t.run("session.info");
+    let (_, rows) = list_window(&t.h).expect("세션 정보 창");
+    let row = |k: &str| rows.iter().find(|r| r[0].contains(k)).map(|r| r[1].clone()).unwrap_or_else(|| panic!("{k}: {rows:?}"));
+    assert_eq!(row("이름"), "이름 (사용자가 정함)");
+    assert_eq!(row("porchr 세션 id"), "aaaa1111-2222");
+    assert_eq!(row("claude 세션 id"), "cccc3333");
+    assert_eq!(row("종류"), "sub (main mmmm0000 메인)");
+    assert_eq!(row("모델"), "claude-opus-5-5 · high");
+    assert_eq!(row("권한 모드"), "manual", "Claude Code 안쪽 값 default는 사람에게 manual로");
+    assert_eq!(row("세션 폴더"), "/st/sessions/aaaa1111-2222");
+    assert!(!rows.iter().any(|r| r[0].contains("fork") || r[0].contains("이어받은")), "출처가 없으면 출처 줄도 없다");
+    // 터미널 커서는 커서 줄의 ❯ 칸 (칸 단위로 센다)
+    t.press("j");
+    let (scr, cur) = t.draw();
+    let p = cur.unwrap();
+    let line: Vec<&str> = scr.lines().collect();
+    assert!(line[p.y as usize].contains("❯ porchr 세션 id"), "커서 y가 ❯ 줄: {p:?}\n{scr}");
+    let mut col = 0;
+    let at = line[p.y as usize].chars().find(|c| {
+        let hit = col == p.x as usize;
+        col += unicode_width::UnicodeWidthChar::width(*c).unwrap_or(0);
+        hit
+    });
+    assert_eq!(at, Some('❯'), "커서 x가 ❯: {p:?}");
+    // Enter는 맨 값 (이름 줄이면 출처 글 없이), 값이 없는 줄은 복사하지 않는다
+    t.press("k<CR>");
+    assert!(t.notices().iter().any(|m| m.ends_with("(이름, 시스템 클립보드는 꺼져 있다): 이름")), "{:?}", t.notices());
+    t.st.transcript.status.permission_mode = Some("auto".into());
+    t.st.sessions.set_all(vec![SessionInfo { started: false, agent_session_id: None, ..info("aaaa1111-2222", Idle, 1, 1) }]);
+    t.frame();
+    t.run("session.info");
+    t.press("jj<CR>");
+    assert!(t.notices().iter().any(|m| m == "복사할 값이 없다 (claude 세션 id)"), "{:?}", t.notices());
+}
+
+/// 출처 줄 (porchr#10): 이어받은·fork로 이어받은 Claude 세션, fork한 앞 세션, fork해 간 세션(여럿이면 줄마다), 값은 `<id> (<이름>)`, 종류 바로 뒤
+#[test]
+fn session_info_origin_rows() {
+    let mut st = UiState::new("bbbb3333".into(), "/w".into(), None);
+    let mut b = info("bbbb3333", Idle, 1, 1);
+    b.adopted_from = Some(porchr_proto::AdoptedFrom { agent_session_id: "dddd2222".into(), fork: true, title: None });
+    b.forked_from = Some("aaaa0000".into());
+    b.forked_to = vec!["cccc0001".into(), "cccc0002".into()];
+    let mut a = info("aaaa0000", Idle, 1, 1);
+    a.title = Some("앞 세션".into());
+    let mut c = info("cccc0001", Idle, 1, 1);
+    c.title = Some("간 세션".into());
+    st.sessions.set_all(vec![b, a, c]);
+    let mut t = T::new(false, None, st);
+    t.run("session.info");
+    let (_, rows) = list_window(&t.h).expect("세션 정보 창");
+    let of = |k: &str| rows.iter().filter(|r| r[0] == k).map(|r| r[1].clone()).collect::<Vec<_>>();
+    assert_eq!(of("fork로 이어받은 Claude 세션"), ["dddd2222"], "이름이 없으면 id만");
+    assert_eq!(of("fork한 앞 세션"), ["aaaa0000 (앞 세션)"]);
+    assert_eq!(of("fork해 간 세션"), ["cccc0001 (간 세션)", "cccc0002"], "연 차례로 줄마다, 목록에 없는 세션은 id만");
+    let order: Vec<&str> = rows.iter().map(|r| r[0].as_str()).collect();
+    let at = |k: &str| order.iter().position(|o| *o == k).unwrap();
+    assert!(at("종류") < at("fork한 앞 세션") && at("fork한 앞 세션") < at("fork해 간 세션") && at("fork해 간 세션") < at("만든 때"), "{order:?}");
+    t.press("q");
+    t.st.sessions.set_all(vec![SessionInfo { adopted_from: Some(porchr_proto::AdoptedFrom { agent_session_id: "dddd2222".into(), fork: false, title: Some("바깥 이름".into()) }), ..info("bbbb3333", Idle, 1, 1) }]);
+    t.frame();
+    t.run("session.info");
+    let (_, rows) = list_window(&t.h).unwrap();
+    assert!(rows.iter().any(|r| r[0] == "이어받은 Claude 세션" && r[1] == "dddd2222 (바깥 이름)"), "{rows:?}");
+}
+
+/// 구독 사용량 줄 (옛 엔진 usage::panel과 같다)·남은 시간 글 (사용자 Claude Code 상태줄과 같은 모양). 받은 것이 없으면 빈 창 글, 커서는 그 줄
+#[test]
+fn usage_rows_countdown_and_empty() {
+    let mut t = T::new(false, None, state());
+    let v: String = t
+        .h
+        .lua
+        .load(r#"
+            local L = require("porchr_code.pickers.lists")
+            local now = 1794720000
+            local c = L.countdown
+            local out = { c(now + 2 * 86400 + 5 * 3600 + 59, now), c(now + 2 * 86400 + 30 * 60, now), c(now + 3 * 3600 + 12 * 60, now),
+              c(now + 3 * 3600 + 30, now), c(now + 12 * 60, now), c(now + 30, now), tostring(c(now, now)), tostring(c(now - 5, now)) }
+            local rows = L.usage_rows({ claude = { windows = { { name = "five_hour", utilization = 0.09, resets_at = now + 3 * 3600 + 12 * 60, status = "allowed" } },
+              overage_status = "rejected", overage_disabled_reason = "org_level_disabled_until", using_overage = false, ts = (now - 125) * 1000,
+              session_id = "9da9b80e-0000" } }, nil, {}, now)
+            for _, r in ipairs(rows) do out[#out + 1] = r[1] .. " | " .. r[2] end
+            local own = L.usage_rows({}, { agent = "claude", limits = { windows = { { name = "five_hour", utilization = 0.04 } } } }, {}, now)
+            for _, r in ipairs(own) do out[#out + 1] = r[1] .. " | " .. r[2] end
+            return table.concat(out, "\n")
+        "#)
+        .eval()
+        .unwrap();
+    let lines: Vec<&str> = v.lines().collect();
+    assert_eq!(lines[..8], ["2d5h", "2d", "3h12m", "3h", "12m", "0m", "nil", "nil"], "시간이 0이면 날만, 분이 0이면 시간만, 지났으면 없다");
+    assert_eq!(lines[8], "Claude Code | ");
+    assert!(lines[9].starts_with("  5시간 | 9% · 3h12m 뒤 풀림 (") && lines[9].ends_with(") · allowed"), "{lines:?}");
+    assert_eq!(lines[10], "  추가 사용량 | rejected (org_level_disabled_until)");
+    assert!(lines[11].starts_with("  받은 때 | ") && lines[11].ends_with("(2m 전)"), "{lines:?}");
+    assert_eq!(lines[12], "  알린 세션 | 9da9b80e (9da9b80e)");
+    assert_eq!(lines[13..], ["Claude Code | ", "  5시간 | 4%", "  받은 때 | 이 세션 값만 (코어가 사용량을 모으지 않는다)"], "옛 코어면 이 세션 값");
+    // 받은 것이 없으면 빈 창 글 (옛 코어면 그 말), 커서는 그 줄
+    t.st.usage.unsupported = true;
+    t.run("usage.view");
+    let (scr, cur) = t.draw();
+    let p = cur.unwrap();
+    assert!(scr.lines().nth(p.y as usize).is_some_and(|l| l.contains("이 코어는 usage.get을 모른다")), "빈 창 글 줄: {p:?}\n{scr}");
+}
+
+/// 앞 세션 보드에서 가져오기 창 제목의 "어떤 앞 세션인가" (fork 앞, 앞 단계), 빈 보드면 창 없이 알린다
+#[test]
+fn board_copy_titles_and_empty_board() {
+    let reply = |t: &mut T, board: &porchr_proto::Board| {
+        let e = t.run("board.copy_prev");
+        let (id, sid) = e
+            .iter()
+            .find_map(|x| match x {
+                Effect::Fetch { name, args, id } if name == "board" => Some((*id, args["session"].as_str().unwrap().to_string())),
+                _ => None,
+            })
+            .expect("그 세션 보드를 읽는다");
+        let _ = t.h.callback(id, true, Some(crate::lists_api::board_fetched(&sid, board)), &mut t.st);
+        t.frame()
+    };
+    let one = porchr_proto::Board { items: vec![crate::board::tests::item("b1", porchr_proto::BoardKind::Decision, "정한 것", false, Some(3))], ..Default::default() };
+    let mut st = state();
+    let mut me = info("s1", Idle, 1, 1);
+    me.forked_from = Some("aaaa0001".into());
+    st.sessions.set_all(vec![me, info("aaaa0001", Idle, 1, 1)]);
+    let mut t = T::new(false, None, st);
+    assert!(reply(&mut t, &one).contains("(fork 앞)에서 가져오기"));
+    t.press("<Esc>");
+    let f = crate::flow_state::tests::flow(vec![("step-1", "요청 파악", Some(porchr_proto::HandoffState::Done)), ("s1", "분석", None)]);
+    let mut me = info("s1", Idle, 2, 2);
+    (me.flow_id, me.flow_step) = (Some("f1".into()), Some(2));
+    let mut prev = info("step-1", Idle, 1, 1);
+    (prev.flow_id, prev.flow_step) = (Some("f1".into()), Some(1));
+    t.st.sessions.set_all(vec![me, prev]);
+    t.st.sessions.set_flows(vec![f]);
+    let scr = reply(&mut t, &one);
+    assert!(scr.contains("(앞 단계 1 \"요청 파악\")에서 가져오기"), "{scr}");
+    t.press("<Esc>");
+    let scr = reply(&mut t, &porchr_proto::Board::default());
+    assert!(!scr.contains("에서 가져오기 "), "빈 보드면 창을 열지 않는다: {scr}");
+    assert!(t.notices().iter().any(|m| m.contains("의 보드가 비어 있다")), "{:?}", t.notices());
+}

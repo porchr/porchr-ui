@@ -71,6 +71,14 @@ fn with_user_sections() -> Board {
     Board { items: vec![item("b1", risk, "소켓 길이", false, None)], sections }
 }
 
+/// 보드 가져오기가 읽는 세션 (`porchr.fetch("board", { session })`, 로드맵 UP-6b2: 고르는 창은 그 답으로)
+fn fetched(effects: Vec<Effect>) -> Option<String> {
+    effects.into_iter().find_map(|e| match e {
+        Effect::Fetch { name, args, .. } if name == "board" => args["session"].as_str().map(String::from),
+        _ => None,
+    })
+}
+
 struct T {
     h: PluginHost,
     st: UiState,
@@ -508,7 +516,8 @@ fn toggle_moves_focus_and_window_keys_go_around() {
     assert!(!t.open(), "다른 창에서 Space mm은 닫기");
     // ? 이 창의 키
     t.press("<Space>mm?");
-    assert!(t.st.list.as_ref().is_some_and(|l| l.title.contains("맥락 보드 키") && l.rows.iter().any(|r| r.cells[1].contains("원래 메시지로"))));
+    let (title, rows) = super::code_lists_tests::list_window(&t.h).expect("? 도움말 (화면 묶음 pickers의 목록 창)");
+    assert!(title.contains("맥락 보드 키") && rows.iter().any(|r| r[1].contains("원래 메시지로")), "{title} {rows:?}");
     t.press("<Esc>");
     // 빈 보드는 안내 줄 (더하기 키)
     let rows = t.rows().iter().map(|r| r.trim().to_string()).collect::<Vec<_>>().join(" ");
@@ -559,13 +568,13 @@ fn copy_prev_picks_the_session_before() {
     prev.flow_id = Some("f".into());
     prev.flow_step = Some(1);
     t.st.sessions.set_all(vec![me.clone(), prev]);
-    assert_eq!(t.press("P"), vec![Effect::BoardCopyOpen("step-1".into())], "앞 단계 세션 보드");
+    assert_eq!(fetched(t.press("P")), Some("step-1".into()), "앞 단계 세션 보드를 읽는다");
     me.forked_from = Some("fork-0001".into());
     t.st.sessions.update(me.clone());
-    assert_eq!(t.press("P"), vec![Effect::BoardCopyOpen("fork-0001".into())], "fork한 앞 세션이 먼저");
+    assert_eq!(fetched(t.press("P")), Some("fork-0001".into()), "fork한 앞 세션이 먼저");
     me.cleared_from = Some("old-0001".into());
     t.st.sessions.update(me);
-    assert_eq!(t.press("P"), vec![Effect::BoardCopyOpen("old-0001".into())], "/clear로 연 세션이면 /clear 앞 세션이 먼저");
+    assert_eq!(fetched(t.press("P")), Some("old-0001".into()), "/clear로 연 세션이면 /clear 앞 세션이 먼저");
     // 가져온 항목의 원래 메시지는 앞 세션: p는 알리기만, Enter는 그 세션의 그 메시지로
     let mut copied = item("b5", BoardKind::Decision, "trigram으로", false, Some(12));
     copied.seq_session = Some("old-0001".into());

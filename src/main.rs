@@ -661,8 +661,8 @@ async fn external_editor(
             Ok(_) => effects.extend(then),
         }
         effects.extend(later);
-        // 고친 글로 흐름 보기의 미리 보기·문 답 창의 보고를 다시 읽는다
-        app.state.flow_view_refresh();
+        // 고친 글로 흐름 보기의 미리 보기(화면 플러그인: on_ui("flows"))·문 답 창의 보고를 다시 읽는다
+        app.state.report_edits += 1;
         app.state.refresh_gate_file();
         let _ = apply(app, effects, notes).await;
         return Ok(());

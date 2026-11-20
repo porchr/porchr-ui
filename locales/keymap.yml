@@ -228,15 +228,9 @@ keymap.session_delete:
 keymap.session_rename:
   en: "Rename session"
   ko: "세션 이름 바꾸기"
-keymap.usage_view:
-  en: "Subscription usage"
-  ko: "구독 사용량"
 keymap.usage_refresh:
   en: "Ask again for subscription usage"
   ko: "구독 사용량 다시 묻기"
-keymap.session_info:
-  en: "Session info"
-  ko: "세션 정보"
 keymap.permission_mode_next:
   en: "Next permission mode"
   ko: "다음 권한 모드"
@@ -255,15 +249,6 @@ keymap.session_next:
 keymap.session_other:
   en: "Alternate session"
   ko: "바로 전 세션"
-keymap.keymap_list:
-  en: "Keymaps"
-  ko: "키맵 목록"
-keymap.keymap_window:
-  en: "Keys of this pane"
-  ko: "이 창의 키"
-keymap.notify_history:
-  en: "Notification history"
-  ko: "지난 알림"
 keymap.input_toggle:
   en: "Toggle input box"
   ko: "입력창 켜기/끄기"
@@ -303,9 +288,6 @@ keymap.session_fork:
 keymap.tasks_jump:
   en: "Go to background task"
   ko: "백그라운드 작업으로"
-keymap.flow_view:
-  en: "Flow view (steps, reports)"
-  ko: "흐름 보기 (단계·보고)"
 keymap.flow_handoff:
   en: "Hand off to the next flow step (the input is the report)"
   ko: "흐름 다음 단계로 넘기기 (입력창의 글이 보고)"
@@ -441,9 +423,6 @@ keymap.insert_literal:
 keymap.insert_register:
   en: "Insert register (+ \" or +)"
   ko: "레지스터 넣기 (+ \" 또는 +)"
-keymap.theme_pick:
-  en: "Pick theme"
-  ko: "테마 고르기"
 keymap.setup_permission:
   en: "Pick permission mode again"
   ko: "권한 모드 다시 고르기"

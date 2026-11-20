@@ -1,7 +1,8 @@
 -- porchr.ui.select를 덮는다: 창을 띄우지 않고 무엇을 받았는지 알리고 그만둔다 (on_choice(nil))
 porchr.ui.select = function(items, opts, on_choice)
   opts = opts or {}
-  porchr.notify("남의 고르기: " .. tostring(opts.prompt) .. " · " .. #items .. "줄")
+  local title = tostring(opts.prompt):match("^%s*(.-)%s*$")
+  porchr.notify("남의 고르기: " .. title .. " · " .. #items .. "줄")
   on_choice(nil, nil)
 end
 

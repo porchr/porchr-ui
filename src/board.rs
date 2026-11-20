@@ -1,5 +1,5 @@
 //! 맥락 보드의 데이터 쪽 (ADR-0020·0021). 보드 창(칸·항목·커서·접기·더하기/고치기 창)은 화면 플러그인이 그린다 (로드맵 UP-4,
-//! porchr-code의 board 플러그인). 엔진에 남은 것: 보드의 칸 차례(`porchr.board_sections()`·지우기 확인 창·가져오기 목록 창이 쓴다),
+//! porchr-code의 board 플러그인). 엔진에 남은 것: 보드의 칸 차례(`porchr.board_sections()`·`porchr.fetch("board")`·지우기 확인 창이 쓴다),
 //! 대화 창의 지금 블록을 보드에 더할 때 미리 채우는 글(`porchr.transcript.current_block()`).
 
 use porchr_proto::{Board, BoardSection, SectionSource};
