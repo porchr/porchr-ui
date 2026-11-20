@@ -38,14 +38,12 @@ impl UiState {
             self.notify(t!("board_state.no_item"));
             return;
         };
-        self.confirm = Some(Confirm {
+        self.open_confirm(Confirm {
+            kind: "board_item",
             title: t!("board_state.delete_item_title").into_owned(),
             lines: vec![format!("· {}: {}", i.kind.title(porchr_client::lang::current()), i.text), String::new(), t!("board_state.delete_item_note").into_owned()],
             yes: vec![Effect::BoardRemove(i.id.clone())],
-            alt: None,
-            hint: None,
-            alt_keys: None,
-            cb: None,
+            ..Default::default()
         });
     }
 
@@ -65,14 +63,12 @@ impl UiState {
             _ => {
                 let n = board.of_kind(&sec.kind).count();
                 let what = if n > 0 { t!("board_state.delete_section_moves", n = n) } else { t!("board_state.delete_section_empty") };
-                self.confirm = Some(Confirm {
+                self.open_confirm(Confirm {
+                    kind: "board_section",
                     title: t!("board_state.delete_section_title").into_owned(),
                     lines: vec![t!("board_state.delete_section_line", title = sec.title).into_owned(), String::new(), what.into_owned()],
                     yes: vec![Effect::BoardSectionRemove(sec.kind.name().to_string())],
-                    alt: None,
-                    hint: None,
-                    alt_keys: None,
-                    cb: None,
+                    ..Default::default()
                 });
             }
         }

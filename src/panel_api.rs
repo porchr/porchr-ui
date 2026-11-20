@@ -615,6 +615,27 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
             "get_view",
             lua.create_function(move |lua, w: LuaValue| {
                 let pb = p.borrow();
+                // 화면 자리 표 {row, col, width, height} (0부터, 화면 칸)
+                let rect = |r: ratatui::layout::Rect| -> mlua::Result<Table> {
+                    let t = lua.create_table()?;
+                    t.set("row", r.y)?;
+                    t.set("col", r.x)?;
+                    t.set("width", r.width)?;
+                    t.set("height", r.height)?;
+                    Ok(t)
+                };
+                // 엔진 창(입력창·대화 창, 로드맵 UP-6a2): 마지막으로 푼 자리와 틀 안만 (글 칸의 맨 위 줄은 엔진이 갖는다)
+                if let Some(n) = engine_win(&w).filter(|n| pb.win(*n).is_none()) {
+                    let (r, i) = pb.engine_rects.get(&n).copied().unwrap_or_default();
+                    let t = lua.create_table()?;
+                    t.set("width", i.width)?;
+                    t.set("height", i.height)?;
+                    t.set("floating", false)?;
+                    t.set("placed", r.area() > 0)?;
+                    t.set("rect", rect(r)?)?;
+                    t.set("inner", rect(i)?)?;
+                    return Ok(t);
+                }
                 let n = win_ref(&pb, &w)?;
                 let x = pb.win(n);
                 let v = x.map(|x| x.view).unwrap_or_default();
@@ -625,6 +646,9 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
                 // 마지막으로 푼 배치에서 떠 있는 창이었나 (`float`이거나 배치의 `float_if`), 배치에 자리가 있었나 (모르면 nil)
                 t.set("floating", x.map(|x| x.floating).unwrap_or(false))?;
                 t.set("placed", x.and_then(|x| x.placed))?;
+                // 화면 자리(틀까지)와 틀 안 (로드맵 UP-6a2): 자리가 없으면 0칸
+                t.set("rect", rect(x.map(|x| x.rect).unwrap_or_default())?)?;
+                t.set("inner", rect(x.map(|x| x.inner).unwrap_or_default())?)?;
                 Ok(t)
             })?,
         )?;

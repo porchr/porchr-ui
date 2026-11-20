@@ -63,6 +63,8 @@ pub fn level_name(l: Level) -> std::borrow::Cow<'static, str> {
 /// 지난 알림 하나
 #[derive(Debug, Clone)]
 pub struct Notice {
+    /// 번호 (1부터, 세션을 바꿔도 이어 센다: 지난 알림이 따라간다). 알림 창 플러그인이 맡는다 (`porchr.notify.claim`, 로드맵 UP-6a2)
+    pub id: u64,
     pub level: Level,
     pub msg: String,
     pub at: Instant,
@@ -249,6 +251,12 @@ pub struct UiState {
     pub body_follow: bool,
     /// 확인 창 (열려 있으면 모든 키를 먼저 받는다)
     pub confirm: Option<Confirm>,
+    /// 확인 창의 맡기·보였나 (confirm_api.rs, 로드맵 UP-6a2): 플러그인 호스트와 같은 것을 가리킨다
+    pub confirm_gate: std::rc::Rc<std::cell::RefCell<crate::confirm_api::Gate>>,
+    /// 바뀌거나 닫힌(세션을 바꿨다) 확인 창의 콜백: 플러그인 호스트가 "하지 않았다"로 부른다 (로드맵 UP-6a2)
+    pub confirm_dropped: Vec<u64>,
+    /// 알림의 맡기·보냈나 (notify_api.rs, 로드맵 UP-6a2): 플러그인 호스트와 같은 것을 가리킨다
+    pub notify_gate: std::rc::Rc<std::cell::RefCell<crate::notify_api::Gate>>,
     /// 창 저장소: 창마다 마지막으로 푼 자리와 보이는 곳 (로드맵 UP-2a1, wins.rs). 세션을 바꿔도 남는다
     pub wins: crate::wins::Wins,
     /// Lua 패널의 버퍼·창 저장소 (플러그인 API 3, panel.rs). 플러그인 호스트가 가진 것을 가리킨다 (`PluginHost::start`), 플러그인이 없으면 빈 것
@@ -419,6 +427,9 @@ impl UiState {
             peek: None,
             body_follow: true,
             confirm: None,
+            confirm_gate: Default::default(),
+            confirm_dropped: vec![],
+            notify_gate: Default::default(),
             wins: Default::default(),
             panels: Default::default(),
             decor: Default::default(),
@@ -842,6 +853,11 @@ impl UiState {
         st.connected = self.connected;
         st.ask_settle = self.ask_settle;
         st.ask_gate = self.ask_gate.clone();
+        st.confirm_gate = self.confirm_gate.clone();
+        // 세션을 바꾸면 확인 창은 닫힌다: 그것을 연 동작의 콜백은 "하지 않았다"로
+        st.confirm_dropped = std::mem::take(&mut self.confirm_dropped);
+        st.confirm_dropped.extend(self.confirm.as_ref().and_then(|c| c.cb));
+        st.notify_gate = self.notify_gate.clone();
         st.history = std::mem::take(&mut self.history);
         st.notice = self.notice.take();
         st.transcript_pad_top = self.transcript_pad_top;
@@ -958,20 +974,32 @@ impl UiState {
             });
         }
         if let Some(c) = &self.confirm {
-            return Some(match c.key(key) {
-                ConfirmOutcome::Yes => {
-                    let c = self.confirm.take();
-                    let cb = answered(c.as_ref().and_then(|c| c.cb), Some("all"));
-                    c.map(|c| c.yes).unwrap_or_default().into_iter().chain(cb).collect()
+            // 사용자 키로 열지 않은 확인 창이 막 보였거나 아직 보이지 않을 때 친 키 (그 뒤 첫 예는 받지 않는다)
+            self.confirm_gate.borrow_mut().key_seen(c.id);
+            // 화면 플러그인의 확인 창이 맡아 다 보이면 키는 그 창으로 (App이 플러그인 호스트에 넘긴다, 아래 창들은 받지 않는다)
+            if self.confirm_by_plugin() {
+                return None;
+            }
+            // 엔진 최소판: 다 보이기 전(그리기 전·화면이 낮다)에는 예·둘째 갈래를 받지 않는다 (무엇을 지우는지 보지 않고 지우지 않게)
+            let o = c.key(key);
+            // 답이 아닌 키: 사용자 키로 열지 않은 확인 창이면 치던 글이 이어진다 (잠깐을 다시 잰다)
+            if o == ConfirmOutcome::Wait || (o == ConfirmOutcome::Alt && c.alt.is_none()) {
+                let id = c.id;
+                self.confirm_gate.borrow_mut().typing(id);
+            }
+            if matches!(o, ConfirmOutcome::Yes | ConfirmOutcome::Alt) {
+                let id = c.id;
+                if self.confirm_gate.borrow().minimal != Some(id) {
+                    self.warn(t!("confirm.not_shown"));
+                    return Some(vec![]);
                 }
-                ConfirmOutcome::Alt => {
-                    let c = self.confirm.take();
-                    let cb = answered(c.as_ref().and_then(|c| c.cb), Some("main_only"));
-                    c.and_then(|c| c.alt).unwrap_or_default().into_iter().chain(cb).collect()
+                let ok = self.confirm_gate.borrow_mut().may_yes(id);
+                if let Err(m) = ok {
+                    self.warn(m);
+                    return Some(vec![]);
                 }
-                ConfirmOutcome::No => answered(self.confirm.take().and_then(|c| c.cb), None).into_iter().collect(),
-                ConfirmOutcome::Wait => vec![],
-            });
+            }
+            return Some(self.confirm_answer(o));
         }
         if let Some(l) = self.list.as_mut() {
             // 세션 정보: y 세션 id 복사, r 이름 바꾸기 (거르기 줄이 없는 창이라 두벌식 자모 ㅛ·ㄱ도: j k g q와 같다, porchr-ui#7)
@@ -1234,18 +1262,33 @@ impl UiState {
     pub fn notify_at(&mut self, level: Level, msg: impl Into<String>) {
         let msg = msg.into();
         let now = Instant::now();
-        self.history.push(Notice { level, msg: msg.clone(), at: now });
+        let id = self.history.last().map_or(1, |n| n.id + 1);
+        self.history.push(Notice { id, level, msg: msg.clone(), at: now });
         if self.history.len() > HISTORY_MAX {
             self.history.remove(0);
+            let first = self.history.first().map_or(0, |n| n.id);
+            self.notify_gate.borrow_mut().prune(first);
         }
         if level > Level::Debug {
             self.notice = Some((msg, now));
         }
     }
 
-    /// 알림 창에 보일 알림 (새것부터, 몇 개까지)
+    /// 떠 있는 알림 (시험)
+    #[cfg(test)]
     pub fn live_notice_items(&self, max: usize) -> Vec<&Notice> {
+        self.live_notices_any(max)
+    }
+
+    /// 떠 있는 알림 (새것부터, 몇 개까지: 맡은 것도). 답 창 때문에 알림 창을 그리지 못할 때 엔진이 보인다 (로드맵 UP-6a2)
+    pub fn live_notices_any(&self, max: usize) -> Vec<&Notice> {
         self.history.iter().rev().filter(|n| n.level > Level::Debug && n.at.elapsed() <= n.level.ttl()).take(max).collect()
+    }
+
+    /// 떠 있을 알림 중 알림 창 플러그인이 맡지 않은 것 (새것부터, 몇 개까지): 엔진이 보인다 (로드맵 UP-6a2, notify_api.rs)
+    pub fn unclaimed_notices(&self, max: usize) -> Vec<&Notice> {
+        let g = self.notify_gate.borrow();
+        self.history.iter().rev().filter(|n| n.level > Level::Debug && n.at.elapsed() <= n.level.ttl() && !g.claimed.contains(&n.id)).take(max).collect()
     }
 
     /// [`Self::live_notice_items`]의 글만 (시험)
@@ -1534,7 +1577,43 @@ impl UiState {
             lines.push(t!("state.delete_subs_note", n = extra).into_owned());
             vec![Effect::DeleteSessionsKeepSubs(ids.clone())]
         });
-        self.confirm = Some(Confirm { title: t!("state.delete_title", n = ids.len()).into_owned(), lines, yes: vec![Effect::DeleteSessions(ids)], alt, hint: None, alt_keys: None, cb: None });
+        self.open_confirm(Confirm { kind: "delete", title: t!("state.delete_title", n = ids.len()).into_owned(), lines, yes: vec![Effect::DeleteSessions(ids)], alt, ..Default::default() });
+    }
+
+    /// 확인 창을 띄운다: 번호를 붙인다 (맡기·답이 지금 확인 창 것인지 가린다, 로드맵 UP-6a2). 떠 있던 확인 창은 바뀐다
+    pub(crate) fn open_confirm(&mut self, mut c: Confirm) {
+        let by_user = self.ask_gate.borrow().by_user();
+        c.id = self.confirm_gate.borrow_mut().open(by_user);
+        // 떠 있던 확인 창을 바꾸면 그것을 연 동작의 콜백은 "하지 않았다"로 (플러그인 호스트가 부른다)
+        if let Some(cb) = self.confirm.as_ref().and_then(|o| o.cb) {
+            self.confirm_dropped.push(cb);
+        }
+        self.confirm = Some(c);
+    }
+
+    /// 확인 창의 답 (최소판의 키, 화면 플러그인의 `porchr.confirm.answer`): 예·둘째 갈래면 할 일과 연 동작의 콜백, 아니오면 콜백만
+    pub(crate) fn confirm_answer(&mut self, o: ConfirmOutcome) -> Vec<Effect> {
+        match o {
+            ConfirmOutcome::Yes => {
+                let c = self.confirm.take();
+                let cb = answered(c.as_ref().and_then(|c| c.cb), Some("all"));
+                c.map(|c| c.yes).unwrap_or_default().into_iter().chain(cb).collect()
+            }
+            // 둘째 갈래가 없는 확인 창이면 아무것도 하지 않는다 (창은 그대로)
+            ConfirmOutcome::Alt if self.confirm.as_ref().is_some_and(|c| c.alt.is_none()) => vec![],
+            ConfirmOutcome::Alt => {
+                let c = self.confirm.take();
+                let cb = answered(c.as_ref().and_then(|c| c.cb), Some("main_only"));
+                c.and_then(|c| c.alt).unwrap_or_default().into_iter().chain(cb).collect()
+            }
+            ConfirmOutcome::No => answered(self.confirm.take().and_then(|c| c.cb), None).into_iter().collect(),
+            ConfirmOutcome::Wait => vec![],
+        }
+    }
+
+    /// 화면 플러그인의 확인 창(이름이 confirm인 Lua 창)이 지금 확인 창을 맡아 지난 그림에 다 보였나: 그동안 키는 모두 그 창으로
+    pub fn confirm_by_plugin(&self) -> bool {
+        self.confirm.as_ref().is_some_and(|c| self.confirm_gate.borrow().visible == Some(c.id))
     }
 
     /// 이름 바꾸기 창을 연다 (목록에 없는 세션이면 알린다)

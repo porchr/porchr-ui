@@ -206,14 +206,13 @@ impl UiState {
         }
         let first = report.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
         lines.push(format!("  {}", crate::view::truncate(first, 60)));
-        self.confirm = Some(Confirm {
+        self.open_confirm(Confirm {
+            kind: "flow_handoff",
             title: t!("flow_state.confirm_title").into_owned(),
             lines,
             yes: vec![Effect::FlowHandoff { report, from_input }],
-            alt: None,
             hint: Some(t!("flow_state.confirm_hint").into_owned()),
-            alt_keys: None,
-            cb: None,
+            ..Default::default()
         });
     }
 }

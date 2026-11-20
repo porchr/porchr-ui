@@ -2,7 +2,8 @@
 //! - 목록 창: 키맵 목록(`keymap.list`), 지난 알림(`notify.history`), 테마 고르기(`theme.pick`, 커서를 옮기면 미리 본다),
 //!   앞 세션 보드에서 가져오기(`board.copy_prev`, Tab으로 여럿 고른다, ADR-0033). 고르기 창과 같은 모양이고 글로 거른다
 //! - which-key 창: 여러 키 묶음의 앞 키(leader 등)를 누르고 `timeoutlen`이 지나면 다음에 누를 수 있는 키를 보여 준다 (plugin.rs가 채운다)
-//! - 확인 창: 되돌리기 어려운 일(세션 지우기) 앞에서 묻는다. `y`·Enter 예, `n`·Esc·`q` 아니오 (`ui-overhaul.md` 12장 4번)
+//! - 확인 창: 되돌리기 어려운 일(세션 지우기) 앞에서 묻는다. `y`·Enter 예, `n`·Esc·`q` 아니오. 그리기는 화면 플러그인(이름이 confirm인
+//!   Lua 창, confirm_api.rs)이 맡고, 맡아 보이는 창이 없으면 엔진의 최소판 (view.rs)
 
 use crate::sessions::{Picker, PickerOutcome};
 use crate::state::Effect;
@@ -11,6 +12,10 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 /// 확인 창
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Confirm {
+    /// 띄울 때 엔진이 붙이는 번호 (`porchr.confirm.get().id`, 로드맵 UP-6a2): 맡기·답이 지금 확인 창 것인지 가린다. 0이면 아직 띄우지 않았다
+    pub id: u64,
+    /// 어떤 확인 창인가: "delete" | "board_item" | "board_section" | "flow_handoff" | "adopt_open" | "prompt_open"
+    pub kind: &'static str,
     pub title: String,
     pub lines: Vec<String>,
     /// 예를 고르면 할 일
@@ -26,7 +31,7 @@ pub struct Confirm {
     pub cb: Option<u64>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ConfirmOutcome {
     Yes,
     /// 둘째 갈래 (`alt`가 있을 때만)
@@ -213,7 +218,7 @@ mod tests {
     #[test]
     fn confirm_alt_keys() {
         let k = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
-        let mut c = Confirm { title: String::new(), lines: vec![], yes: vec![], alt: Some(vec![]), hint: None, alt_keys: None, cb: None };
+        let mut c = Confirm { alt: Some(vec![]), ..Default::default() };
         assert_eq!((c.key(&k('m')), c.key(&k('ㅡ')), c.key(&k('f'))), (ConfirmOutcome::Alt, ConfirmOutcome::Alt, ConfirmOutcome::Wait));
         c.alt_keys = Some(ALT_FORK);
         assert_eq!((c.key(&k('f')), c.key(&k('ㄹ')), c.key(&k('m'))), (ConfirmOutcome::Alt, ConfirmOutcome::Alt, ConfirmOutcome::Wait));
