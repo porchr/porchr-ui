@@ -755,6 +755,8 @@ pub struct PluginHost {
     /// `on_ui("completion")`·`on_ui("cmdline")`에 마지막으로 알린 지문 (로드맵 UP-6b)
     ui_completion: Option<u64>,
     ui_cmdline: Option<u64>,
+    /// `porchr.keys.pending()`·`porchr.completion()`·`porchr.cmdline()`에 마지막으로 넣은 (지문, rev) (바뀌었을 때만 다시 만든다: 후보가 200개까지)
+    pushed_pickers: RefCell<[Option<(u64, u64)>; 3]>,
     /// `porchr.notify.history()`에 마지막으로 넣은 지문
     pushed_notify: RefCell<Option<(u64, usize)>>,
     /// 타이머·비동기 작업 (jobs.rs)
@@ -1128,6 +1130,7 @@ impl PluginHost {
             pick_gate: Default::default(),
             ui_completion: None,
             ui_cmdline: None,
+            pushed_pickers: RefCell::new([None; 3]),
             jobs,
             job_rx: Some(job_rx),
             mode: start,
@@ -2410,20 +2413,27 @@ impl PluginHost {
     /// 이 표는 UI API라 Lua식 snake_case다 (코어 이벤트는 통신 모양 그대로 camelCase)
     /// which-key 창·자동완성 메뉴·찾기 줄의 사본 (로드맵 UP-6b). 자동완성·찾기 줄은 지문이 바뀌면 rev를 올린다
     fn push_pickers(&self, st: &UiState, p: &Table) {
-        if let Ok(v) = self.to_lua(&crate::pickers_api::pending(st)) {
-            let _ = p.set("_pending", v);
-        }
+        let mut pushed = self.pushed_pickers.borrow_mut();
+        let mut put = |i: usize, field: &str, v: serde_json::Value, fp: u64, rev: u64| {
+            if pushed[i] != Some((fp, rev)) {
+                if let Ok(t) = self.to_lua(&v) {
+                    let _ = p.set(field, t);
+                    pushed[i] = Some((fp, rev));
+                }
+            }
+        };
+        let w = crate::pickers_api::pending(st);
+        let fp = crate::pickers_api::fingerprint(&w);
+        put(0, "_pending", w, fp, 0);
         let mut g = self.pick_gate.borrow_mut();
         let c = crate::pickers_api::completion(st);
-        g.completion.note(crate::pickers_api::fingerprint(&c));
-        if let Ok(v) = self.to_lua(&crate::pickers_api::with_rev(c, g.completion.rev)) {
-            let _ = p.set("_completion", v);
-        }
+        let fp = crate::pickers_api::fingerprint(&c);
+        g.completion.note(fp);
+        put(1, "_completion", crate::pickers_api::with_rev(c, g.completion.rev), fp, g.completion.rev);
         let c = crate::pickers_api::cmdline(st);
-        g.cmdline.note(crate::pickers_api::fingerprint(&c));
-        if let Ok(v) = self.to_lua(&crate::pickers_api::with_rev(c, g.cmdline.rev)) {
-            let _ = p.set("_cmdline", v);
-        }
+        let fp = crate::pickers_api::fingerprint(&c);
+        g.cmdline.note(fp);
+        put(2, "_cmdline", crate::pickers_api::with_rev(c, g.cmdline.rev), fp, g.cmdline.rev);
     }
 
     fn push_state(&self, st: &UiState) {
