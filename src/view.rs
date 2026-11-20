@@ -431,7 +431,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     if body.area() > 0 {
         // 대화 창 틀 (플러그인이 정했을 때만: 엔진 기본은 틀이 없다. `winhl`의 Normal 바탕도)
         if tcfg.border != crate::panel::Border::None || tcfg.padding != [0; 4] || !tcfg.winhl.is_empty() {
-            f.render_widget(frame_block(&tcfg, s.focus == W::TRANSCRIPT, false), body);
+            f.render_widget(frame_block(&tcfg, s.looks_focused(W::TRANSCRIPT), false), body);
         }
     }
     if body_inner.area() > 0 {
@@ -1811,7 +1811,8 @@ pub fn full_text(item: &Item, width: usize, cx: &Cx) -> String {
 
 fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     let width = area.width.saturating_sub(2) as usize;
-    let focused = s.focus == WinName::TRANSCRIPT;
+    // 포커스 모양 (목록 창을 연 대화 창도: 고른 블록 표·스크롤이 그대로, 로드맵 UP-6b2)
+    let focused = s.looks_focused(WinName::TRANSCRIPT);
     let h = area.height as usize;
     let view = s.wins.view_mut(crate::wins::WinName::TRANSCRIPT);
     view.height = h;
@@ -2227,7 +2228,9 @@ pub(crate) fn engine_cfg(s: &UiState, n: WinName) -> crate::panel::WinCfg {
 
 /// 입력창. 틀은 엔진 창 설정(`engine_cfg`), 글은 그 안에. visual로 고른 글은 뒤집어 칠한다
 fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::MarkedLine], (crow, ccol): (usize, usize), top: usize) {
-    let focused = s.focus == WinName::INPUT;
+    // 포커스 모양 (목록 창을 연 입력창도: 테두리·찾은 글·흐린 글, 로드맵 UP-6b2). 터미널 커서는 진짜 포커스일 때만
+    let focused = s.looks_focused(WinName::INPUT);
+    let has_focus = s.focus == WinName::INPUT;
     let cfg = engine_cfg(s, WinName::INPUT);
     let wh = &cfg.winhl;
     let inner = panel_inner(&cfg, None, area, false).0;
@@ -2269,7 +2272,7 @@ fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::Mar
             f.render_widget(Paragraph::new(Line::styled(truncate(&text, w), hl_named("ComplHint", wh))), rect);
         }
     }
-    if focused {
+    if has_focus {
         // 한글 조합 중인 글자는 터미널이 이 자리에 그린다. 여백이 창보다 커도 입력창 밖으로 나가지 않게
         let x = (inner.x + ccol as u16).min((area.x + area.width).saturating_sub(1));
         let y = (inner.y + crow.saturating_sub(top) as u16).min((area.y + area.height).saturating_sub(1));

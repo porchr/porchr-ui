@@ -146,3 +146,36 @@ fn list_actions() {
     let (r, _) = run(&mut h, &mut st, r#"return call("flow.edit_report", { flow_id = "f1" })"#);
     assert!(r.starts_with("false:"), "단계 번호가 없으면 오류: {r}");
 }
+
+/// 떠 있는 modal Lua 창(목록 창·글 받는 창)에 포커스가 있으면 그 창을 연 창이 포커스 모양 그대로 (테두리·고른 블록 표). 터미널 커서·키는
+/// 진짜 포커스. modal이 아니거나 붙은 창이면 그렇지 않다
+#[test]
+fn the_window_under_a_modal_float_keeps_its_focused_look() {
+    let mut l = crate::plugin::tests::plugin_src(r#"
+        local b = porchr.buf.create()
+        porchr.buf.set_lines(b, { "목록" })
+        function open_modal()
+          porchr.win.open(b, { name = "pick", float = { relative = "screen", row = 2, col = 2, width = 20, height = 3 }, border = "single", modal = true, enter = true })
+        end
+        function open_plain()
+          porchr.win.open(b, { name = "plain", float = { relative = "screen", row = 2, col = 2, width = 20, height = 3 }, enter = true })
+        end
+    "#)
+    .unwrap();
+    let mut st = UiState::new("s".into(), "/".into(), None);
+    l.host.start(&mut st);
+    st.set_focus(WinName::INPUT);
+    l.host.lua.load("open_modal()").exec().unwrap();
+    let _ = l.host.drain(&mut st);
+    assert_eq!(st.focus.name(), "pick");
+    assert!(st.looks_focused(WinName::INPUT), "목록 창을 연 입력창은 포커스 모양");
+    assert!(!st.looks_focused(WinName::TRANSCRIPT));
+    l.host.lua.load(r#"porchr.win.close("pick")"#).exec().unwrap();
+    let _ = l.host.drain(&mut st);
+    assert_eq!(st.focus, WinName::INPUT, "닫으면 앞 창으로");
+    st.set_focus(WinName::TRANSCRIPT);
+    l.host.lua.load("open_plain()").exec().unwrap();
+    let _ = l.host.drain(&mut st);
+    assert_eq!(st.focus.name(), "plain");
+    assert!(!st.looks_focused(WinName::TRANSCRIPT), "modal이 아닌 떠 있는 창은 포커스를 가져간다 (nvim처럼)");
+}

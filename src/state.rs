@@ -1619,6 +1619,22 @@ impl UiState {
         self.transcript.running_tool().map(|t| crate::describe::shorten(&t.title, &self.cwd))
     }
 
+    /// 그 창을 포커스 모양으로 그리나 (테두리 색·대화 창의 고른 블록 표·찾은 글 칠하기). 포커스가 떠 있는 modal Lua 창(목록 창·글 받는 창)에
+    /// 있으면 그 창을 연 창(그 앞에 있던, 아직 있는 창)이 포커스 모양 그대로다: 옮기기 전 엔진 목록 창은 포커스를 그 창에 둔 채 떠 있었다
+    /// (로드맵 UP-6b2). 터미널 커서·키는 늘 진짜 포커스
+    pub fn looks_focused(&self, w: WinName) -> bool {
+        if self.focus == w {
+            return true;
+        }
+        let p = self.panels.borrow();
+        let modal_float = |n: WinName| p.win(n).is_some_and(|x| x.cfg.modal && x.cfg.float.is_some());
+        if !modal_float(self.focus) {
+            return false;
+        }
+        let alive = |n: WinName| n.is_builtin() || p.win(n).is_some();
+        self.wins.recent_first().find(|n| *n != self.focus && alive(*n) && !modal_float(*n)) == Some(w)
+    }
+
     pub fn set_focus(&mut self, f: WinName) {
         // 떠나는 창도 적는다 (창 이동이 최근에 있던 창을 고른다: 바꾸기 전 포커스를 그리기 전에 바꿨어도)
         self.wins.note_focus(self.focus);
