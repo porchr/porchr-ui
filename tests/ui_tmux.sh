@@ -3215,6 +3215,8 @@ pass "폴더 고르기·이어받기·처음 실행: porchr-code pickers가 그�
 #     Ctrl+C 쓰던 글 지우기 → 두 번이면 나가기, Ctrl+D 빈 입력창 두 번 나가기, Ctrl+O 대화 창(↑↓ j k 블록, Esc로 입력창). porchr 기능은 Ctrl+T 트리·
 #     Ctrl+P 보드·Ctrl+X 묶음(Ctrl+X s 세션 고르기). 화면 플러그인(트리·보드)은 porchr.style() = "normal"이면 normal 모양의 창 안 키를 묶는다
 #     (한글 상태 자모도 같은 자리 영문 키로). 설정 파일 [ui] plugins에 porchr-code.keymap(화면 묶음 안 조작 플러그인)을 적어 고른다 ---
+# 따로 쓰는 상태 폴더는 그것으로 뜬 코어가 읽는다: 앞 장면의 코어를 끈다
+"$BIN" stop > /dev/null
 export PORCHR_STATE_DIR="$TMP/state-up7"; answered
 printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n' > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
@@ -3275,6 +3277,8 @@ pass "normal 조작: 모드 없이 바로 입력·Enter, Shift+Tab 권한 모드
 #     고르면 코어가 state 폴더에 남기고(setup.json의 keymap, 설정 파일은 고치지 않는다) porchr-ui가 플러그인을 다시 읽고 권한 모드를 묻는다.
 #     Esc는 기억하지 않고 권한 모드로. 다음에 켤 때는 고른 조작 플러그인으로 뜬다. 설정 파일 [ui] plugins에 적은 조작 플러그인이 이긴다.
 #     Ctrl+X k(normal)·Space ak(nvim)로 다시 고르면 바로 다시 읽는다. pickers를 끄면 엔진 최소판 (같은 글·키, 색 없이) ---
+# 따로 쓰는 상태 폴더는 그것으로 뜬 코어가 읽는다: 앞 장면의 코어를 끈다
+"$BIN" stop > /dev/null
 export PORCHR_STATE_DIR="$TMP/state-up7-first"
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
@@ -3327,6 +3331,7 @@ wait_for "┌ 입력 ─" || fail "[ui] plugins에 적은 조작 플러그인이
 keys C-x; text "k"; wait_for "설정 파일 \[ui\] plugins가 이긴다" || fail "적힌 것이 이기면 조작 고르기 창에 알린다"
 keys Escape; sleep 0.2
 keys C-x; keys C-c; wait_for "\[ui 끝남\]" || fail "Ctrl+X Ctrl+C로 나간다"
+"$BIN" stop > /dev/null
 export PORCHR_STATE_DIR="$TMP/state-up7-min"
 printf "$KO"'[ui]\ndisable = ["porchr-code.pickers"]\n' > "$PORCHR_CONFIG"
 ui --cwd "'$SANDBOX'"
