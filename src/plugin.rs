@@ -5285,7 +5285,10 @@ error('x')
             assert!(st.panels.borrow().tree.is_none(), "{src}");
             assert!(st.notice.as_ref().is_some_and(|n| n.0.contains("배치")), "알린다: {src}");
             let mut plain = state();
-            assert_eq!(crate::view::screen(&mut st, 100, 30).lines().last(), crate::view::screen(&mut plain, 100, 30).lines().last());
+            // 상태 줄 끝의 알림(알림 창 플러그인이 없으면 엔진이 보인다, 로드맵 UP-6a2) 앞은 내장 기본 배치와 같다
+            let (got, want) = (crate::view::screen(&mut st, 100, 30), crate::view::screen(&mut plain, 100, 30));
+            let (got, want) = (got.lines().last().unwrap(), want.lines().last().unwrap().trim_end());
+            assert!(got.starts_with(&format!("{want} · 오류: 플러그인 오류 (배치 함수")), "{got:?}");
         }
     }
 

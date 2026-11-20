@@ -99,6 +99,9 @@ impl T {
         let st = &mut self.st;
         let mut effects = if let Some(e) = st.overlay_key(&ev) {
             e
+        } else if st.confirm_by_plugin() {
+            // 화면 묶음의 확인 창이 맡아 보이면 키는 그 창으로 (App::handle_key 차례, 로드맵 UP-6a2)
+            self.h.confirm_key(&ev, st)
         } else {
             match st.ask_key(&ev) {
                 Some(e) => e,

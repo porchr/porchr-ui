@@ -168,3 +168,77 @@ fn wait_notification_bytes() {
     n.in_tmux = true;
     assert_eq!(n.sequence_for(&title, &body).as_deref(), Some("\x1bPtmux;\x1b\x1b]777;notify;porchr · 작업,하나;권한 요청: Bashls\x07\x1b\\"));
 }
+
+fn screen_at(h: &mut PluginHost, st: &mut UiState, w: u16, ht: u16) -> String {
+    h.fire_ui(st, Rect::new(0, 0, w, ht));
+    crate::view::screen(st, w, ht)
+}
+
+/// 알림 창 (로드맵 UP-6a2): 새 알림을 맡아 대화 창 오른쪽 위에, 주의·오류는 테두리 제목, 새것이 위에 셋까지. 넷째도 맡는다 (엔진이 맨 아래 줄에 보이지 않는다)
+#[test]
+fn notice_windows_take_and_show_notices() {
+    let (mut h, mut st) = setup();
+    st.warn("시험 주의");
+    let scr = screen_at(&mut h, &mut st, 80, 24);
+    let rows: Vec<&str> = scr.lines().collect();
+    assert!(rows[2].ends_with("┌ 주의 ─────┐ ") && rows[3].ends_with("│ 시험 주의 │ "), "대화 창 오른쪽 위 (위 여백 1 + 한 줄)\n{scr}");
+    assert!(st.unclaimed_notices(9).is_empty(), "notify 플러그인이 맡았다");
+    for m in ["하나", "둘"] {
+        st.notify(m);
+    }
+    st.error("셋째는 오류");
+    let scr = screen_at(&mut h, &mut st, 80, 24);
+    let (a, b, c) = (scr.find("셋째는 오류").unwrap(), scr.find("│ 둘 ").unwrap(), scr.find("│ 하나 ").unwrap());
+    assert!(a < b && b < c, "새것이 위\n{scr}");
+    assert!(scr.contains("┌ 오류 ") && !scr.contains("시험 주의"), "셋까지 (넷째는 밀려난다)\n{scr}");
+    assert!(st.unclaimed_notices(9).is_empty(), "밀려난 것도 맡은 채");
+    st.log("기록은 뜨지 않는다");
+    assert!(!screen_at(&mut h, &mut st, 80, 24).contains("기록은 뜨지 않는다"));
+    // 낮은 화면(대화 창 글 칸 위부터 화면 아래까지가 6줄보다 낮다)에는 띄우지 않는다 (엔진이 그리던 알림 창과 같다)
+    assert!(!screen_at(&mut h, &mut st, 80, 5).contains("셋째는 오류"));
+    assert!(screen_at(&mut h, &mut st, 80, 24).contains("셋째는 오류"), "다시 커지면 다시 보인다");
+}
+
+/// 맥락 보드가 붙어 있으면 알림 창은 그 왼쪽(대화 칸 오른쪽 위)에
+#[test]
+fn notice_windows_stay_left_of_a_docked_board() {
+    let (mut h, mut st) = setup();
+    st.component_calls.push(("board.toggle".into(), serde_json::Value::Null, false));
+    screen_at(&mut h, &mut st, 120, 30);
+    st.notify("보드 왼쪽 알림");
+    let scr = screen_at(&mut h, &mut st, 120, 30);
+    let row = scr.lines().find(|l| l.contains("보드 왼쪽 알림")).unwrap_or_default();
+    let board = h.lua.load("return porchr.win.get_view('board').rect.width").eval::<u16>().unwrap();
+    assert!(board > 0, "보드가 붙었다");
+    let right = crate::wrap::str_width(row.split("보드 왼쪽 알림").next().unwrap()) + crate::wrap::str_width("보드 왼쪽 알림 │");
+    assert_eq!(right, 120 - board as usize - 1, "보드 앞 한 칸까지\n{scr}");
+}
+
+/// 알림 창의 테두리 색·제목은 수준마다 (terminal 테마: 오류 Error 빨강, 주의 Warn 노랑: 엔진이 그리던 알림 창과 같다), 대화 창 위 여백만큼 같이 내려온다
+#[test]
+fn notice_window_colors_and_padding() {
+    use ratatui::style::Color;
+    let (mut h, mut st) = setup();
+    st.error("보내지 못했다");
+    st.warn("설정 값이 틀렸다");
+    let scr = screen_at(&mut h, &mut st, 80, 24);
+    let lines: Vec<&str> = scr.lines().collect();
+    let warn = lines.iter().position(|l| l.contains("설정 값이 틀렸다")).expect(&scr);
+    let err = lines.iter().position(|l| l.contains("보내지 못했다")).expect(&scr);
+    assert!(warn < err && lines[warn - 1].contains("┌ 주의 ") && lines[err - 1].contains("┌ 오류 "), "{scr}");
+    let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+    t.draw(|f| crate::view::draw(f, &mut st)).unwrap();
+    let buf = t.backend().buffer();
+    let corner = |y: usize| {
+        let x = (0..80u16).rev().find(|&x| buf.cell((x, y as u16)).unwrap().symbol() == "┌").unwrap();
+        let c = buf.cell((x, y as u16)).unwrap();
+        let title = buf.cell((x + 2, y as u16)).unwrap();
+        (c.fg, title.modifier.contains(ratatui::style::Modifier::BOLD))
+    };
+    assert_eq!(corner(err - 1), (Color::Red, true), "오류 테두리는 Error 색, 제목은 굵게");
+    assert_eq!(corner(warn - 1), (Color::Yellow, true), "주의 테두리는 Warn 색");
+    // 배치 플러그인(porchr-code layout)이 대화 창 위 여백을 놓는다
+    h.lua.load("porchr.opt.transcript_padding_top = 2; porchr.layout.refresh()").exec().unwrap();
+    let scr = screen_at(&mut h, &mut st, 80, 24);
+    assert_eq!(scr.lines().position(|l| l.contains("설정 값이 틀렸다")), Some(warn + 1), "여백이 한 줄 늘면 한 줄 내려온다\n{scr}");
+}

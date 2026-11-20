@@ -111,7 +111,7 @@ fn a_failing_handler_does_not_loop_and_its_claims_are_dropped() {
     }
     assert_eq!(h.lua.load("return calls").eval::<u32>().unwrap(), calls, "오류 알림은 다시 보내지 않는다");
     let scr = frame(h, &mut st);
-    assert!(scr.contains("일부러 알림 오류"), "그 오류 알림은 엔진이 보인다\n{scr}\n{:?}", st.history.iter().map(|n| (n.id, n.level, n.msg.clone())).collect::<Vec<_>>());
+    assert!(scr.contains("오류: 플러그인 오류 (on_ui notify)"), "그 오류 알림은 엔진이 보인다 (상태 줄 끝)\n{scr}");
     assert_eq!(st.history.iter().filter(|n| n.msg.contains("일부러 알림 오류")).count(), 1, "한 번만");
     st.warn("다음 알림");
     frame(h, &mut st);
@@ -121,8 +121,8 @@ fn a_failing_handler_does_not_loop_and_its_claims_are_dropped() {
     let h = &mut l.host;
     frame(h, &mut st);
     st.warn("맡고 오류");
-    let scr = frame(h, &mut st);
-    assert!(scr.contains("맡고 오류"), "오류로 끝난 함수의 맡기는 버린다\n{scr}");
+    frame(h, &mut st);
+    assert!(st.unclaimed_notices(9).iter().any(|n| n.msg == "맡고 오류"), "오류로 끝난 함수의 맡기는 버린다 (엔진이 보인다)");
 }
 
 /// 세션을 바꿔도 지난 알림·번호·보낸 것·맡은 것은 그대로 (옛 알림을 다시 보내지 않는다)

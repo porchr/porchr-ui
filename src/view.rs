@@ -360,12 +360,6 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     // 입력창 글 폭은 가운데 칸 폭으로 (입력창이 숨어 있어도: 보이면 바로 그 폭으로 움직인다)
     let middle_w = body.width;
     s.input.set_wrap_width((middle_w.saturating_sub(input_frame_h) as usize).max(2));
-    // 알림 창은 붙은 보드를 가리지 않게 그 왼쪽(대화 칸 오른쪽 위)에 뜬다. 대화 창 위 여백만큼 같이 내린다
-    let mut notice_area = full;
-    // 맥락 보드는 화면 플러그인의 Lua 창 (로드맵 UP-4): 아래 붙은 Lua 창과 같이 그린다
-    if let Some(r) = docked(W::BOARD) {
-        notice_area.width = full.width.saturating_sub(r.width);
-    }
     // 지난 이벤트를 다시 받는 동안 맨 앞 요청이 아닌 요청을 맡은 답 창 플러그인 창은 그리지 않는다 (세션을 바꾼 뒤 앞 세션의 요청이 이 세션의
     // 답 창처럼 보이지 않게: 플러그인은 다 받은 뒤 on_ui("asks")로 다시 맡는다, 로드맵 UP-6a)
     let stale_ask = s.transcript.last_seq < s.replay_seq
@@ -390,12 +384,10 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     };
     // 머리줄 자리를 맡은 Lua 창이 없으면 엔진의 최소 상태 한 줄 (화면 플러그인이 없거나 statusline을 껐을 때, ADR-0039 최소판)
     let header = rect(W::HEADER);
-    if header.area() > 0 && s.panels.borrow().win(W::HEADER).is_none() {
+    let engine_status = header.area() > 0 && s.panels.borrow().win(W::HEADER).is_none();
+    if engine_status {
         draw_status(f, header, s);
     }
-    let pad = body_inner.y.saturating_sub(full.y);
-    notice_area.y += pad;
-    notice_area.height = notice_area.height.saturating_sub(pad);
     if body.area() > 0 {
         // 대화 창 틀 (플러그인이 정했을 때만: 엔진 기본은 틀이 없다. `winhl`의 Normal 바탕도)
         if tcfg.border != crate::panel::Border::None || tcfg.padding != [0; 4] || !tcfg.winhl.is_empty() {
@@ -564,8 +556,10 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     if s.setup.open {
         draw_setup(f, full, s);
     }
-    let notices = draw_notices(f, notice_area, s);
-    s.mouse_block.extend(notices);
+    // 알림 창 플러그인이 맡지 않은 알림 (로드맵 UP-6a2): 엔진 상태 줄이 있으면 그 끝에 (위에서 그렸다), 없으면 맨 아래 줄 끝에
+    if !engine_status {
+        draw_notice_line(f, full, s);
+    }
     // 맨 위 층의 Lua 창 (알림 창): 마우스도 맨 위
     for (w, r) in top_floats.iter().copied().filter(|(n, _)| !skip(*n)) {
         clear_rect(f, full, r);
@@ -1076,7 +1070,8 @@ fn lua_win_fits(s: &UiState, n: crate::wins::WinName, rect: Rect) -> bool {
     height > 0 && rows <= height && (w.cfg.wrap || lines.iter().all(|l| str_width(&l.text()) <= width))
 }
 
-/// 확인 창 (가운데). 다 그렸나를 돌려준다 (글 줄이 모두 들어갔다: 아니면 예·둘째 갈래를 받지 않는다, 로드맵 UP-6a2)
+/// 엔진 최소판 확인 창 (가운데, 로드맵 UP-6a2: 화면 플러그인의 confirm 창이 맡아 보이지 않을 때). 같은 글·키, 색 없이 (테두리·제목은 굵게,
+/// 안내 줄은 흐리게: 테마와 상관없다). 다 그렸나를 돌려준다 (글 줄이 모두 들어갔다: 아니면 예·둘째 갈래를 받지 않는다)
 fn draw_confirm(f: &mut Frame, area: Rect, s: &UiState) -> bool {
     let Some(c) = &s.confirm else { return false };
     let w = area.width.saturating_sub(4).clamp(20, 64);
@@ -1084,20 +1079,12 @@ fn draw_confirm(f: &mut Frame, area: Rect, s: &UiState) -> bool {
     // 설명 줄은 접는다 (자르면 영어에서 휴지통 자리가 통째로 안 보였다, 검토 R7)
     let mut lines: Vec<Line> = c.lines.iter().flat_map(|l| wrap(l, inner_w)).map(Line::raw).collect();
     lines.push(Line::raw(""));
-    let hint = match (&c.hint, c.alt.is_some()) {
-        (Some(h), _) => h.into(),
-        (None, true) => t!("view.confirm_hint_subs"),
-        (None, false) => t!("view.confirm_hint"),
-    };
-    lines.push(Line::styled(truncate(&hint, inner_w), hl(Hl::FloatHint)));
+    lines.push(Line::styled(truncate(&crate::confirm_api::hint(c), inner_w), min_dim()));
     let want = lines.len() + 2;
     let h = (want as u16).min(area.height);
     let rect = Rect { x: area.x + (area.width.saturating_sub(w)) / 2, y: area.y + (area.height.saturating_sub(h)) / 2, width: w, height: h };
-    clear_rect(f, area, rect);
-    let panel = Panel::bordered()
-        .title(c.title.clone())
-        .border_style(hl(Hl::ConfirmBorder))
-        .padding(Padding::horizontal(1));
+    clear_plain(f, area, rect);
+    let panel = Panel::bordered().title(c.title.clone()).border_style(min_bold()).padding(Padding::horizontal(1));
     f.render_widget(Paragraph::new(lines).block(panel), rect);
     want <= area.height as usize && w <= area.width
 }
@@ -1121,6 +1108,13 @@ fn truncate_left(s: &str, width: usize) -> String {
     format!("…{}", out.into_iter().collect::<String>())
 }
 
+/// 떠 있는 창 자리를 지운다 (양옆 한 칸도: 밑의 넓은 글자가 테두리에 반쯤 걸리지 않게). 칠하지 않는다 (엔진 최소판, 로드맵 UP-6a2)
+fn clear_plain(f: &mut Frame, area: Rect, rect: Rect) {
+    let left = rect.x.saturating_sub(1).max(area.x);
+    let right = (rect.x + rect.width + 1).min(area.x + area.width);
+    f.render_widget(Clear, Rect { x: left, y: rect.y, width: right.saturating_sub(left), height: rect.height });
+}
+
 /// 떠 있는 창 자리를 지우고 `NormalFloat` 바탕으로 칠한다. 양옆 한 칸도 지운다(그 칸은 `Normal`): 밑의 넓은 글자(한글)가
 /// 테두리에 반쯤 걸리면 반쪽이 남는다
 fn clear_rect(f: &mut Frame, area: Rect, rect: Rect) {
@@ -1132,57 +1126,27 @@ fn clear_rect(f: &mut Frame, area: Rect, rect: Rect) {
     f.render_widget(Panel::new().style(hl(Hl::NormalFloat)), rect);
 }
 
-/// 알림 창: 오른쪽 위, 머리줄 아래. 새것이 위에, 몇 초 뒤 사라진다 (지난 알림은 `notify.history`).
-/// 테두리 색은 수준마다, 주의·오류는 테두리에 제목 (로드맵 8b I7, snacks.notifier 모양). 기록(Debug)은 뜨지 않는다
-/// 그린 알림 창들의 자리를 돌려준다 (마우스가 그 밑의 창을 누르지 않게)
-fn draw_notices(f: &mut Frame, area: Rect, s: &UiState) -> Vec<Rect> {
+/// 엔진의 알림 (로드맵 UP-6a2, notify_api.rs): 알림 창 플러그인이 맡지 않은 떠 있는 알림 중 새것 하나의 글 (주의·오류는 수준 이름과)
+fn fallback_notice(s: &UiState) -> Option<(crate::state::Level, String)> {
     use crate::state::Level;
-    let mut drawn = vec![];
-    // 알림 창 플러그인이 맡은 알림은 그 플러그인이 보인다 (로드맵 UP-6a2, notify_api.rs)
-    let notices = s.unclaimed_notices(3);
-    if notices.is_empty() || area.height < 6 || area.width < 24 {
-        return drawn;
+    let n = s.unclaimed_notices(1).into_iter().next()?;
+    let msg = n.msg.replace('\n', " ");
+    Some((n.level, if n.level >= Level::Warn { format!("{}: {msg}", crate::state::level_name(n.level)) } else { msg }))
+}
+
+/// 엔진의 알림 한 줄 (최소판): 알림 창 플러그인이 없거나 고장 났을 때, 엔진 상태 줄이 없으면 맨 아래 줄 오른쪽 끝에 덮어 쓴다 (색 없이,
+/// 주의·오류는 굵게). 엔진 상태 줄이 있으면 그 끝에 붙는다 (draw_status)
+fn draw_notice_line(f: &mut Frame, full: Rect, s: &UiState) {
+    let Some((level, text)) = fallback_notice(s) else { return };
+    if full.area() == 0 {
+        return;
     }
-    let max_w = ((area.width as usize * 2) / 3).max(30).min(area.width as usize - 2);
-    let mut y = area.y + 1;
-    for n in notices {
-        let msg = n.msg.as_str();
-        let (border, title) = match n.level {
-            Level::Warn => (hl(Hl::NotifyWarn), Some(icons::Icon::NotifyWarn)),
-            Level::Error => (hl(Hl::NotifyError), Some(icons::Icon::NotifyError)),
-            _ => (hl(Hl::Notify), None),
-        };
-        let title = title.map(|i| {
-            let icon = icons::get(i);
-            let name = crate::state::level_name(n.level);
-            if icon.is_empty() { format!(" {name} ") } else { format!(" {icon} {name} ") }
-        });
-        let title_w = title.as_deref().map(str_width).unwrap_or(0);
-        let inner = (str_width(msg) + 2).max(title_w + 2).min(max_w - 2).max(10);
-        let mut lines = wrap(msg, inner - 2);
-        if lines.len() > 4 {
-            lines.truncate(4);
-            if let Some(l) = lines.last_mut() {
-                *l = truncate(&format!("{l}…"), inner - 2);
-            }
-        }
-        let h = lines.len() as u16 + 2;
-        if y + h > area.y + area.height {
-            break;
-        }
-        let w = inner as u16 + 2;
-        let rect = Rect { x: area.x + area.width - w - 1, y, width: w, height: h };
-        clear_rect(f, area, rect);
-        let mut panel = Panel::bordered().border_style(border).padding(Padding::horizontal(1));
-        if let Some(t) = title {
-            panel = panel.title(Span::styled(t, border.add_modifier(Modifier::BOLD)));
-        }
-        let text: Vec<Line> = lines.into_iter().map(|l| Line::styled(l, hl(Hl::NormalFloat))).collect();
-        f.render_widget(Paragraph::new(text).block(panel), rect);
-        drawn.push(rect);
-        y += h;
-    }
-    drawn
+    let text = format!(" {} ", truncate(&text, (full.width as usize).saturating_sub(2)));
+    let w = (str_width(&text) as u16).min(full.width);
+    let r = Rect { x: full.x + full.width - w, y: full.y + full.height - 1, width: w, height: 1 };
+    let style = if level >= crate::state::Level::Warn { min_bold() } else { Style::new() };
+    f.render_widget(Clear, r);
+    f.render_widget(Paragraph::new(Line::styled(text, style)), r);
 }
 
 /// which-key 창: 아래 오른쪽. 다음에 누를 수 있는 키와 설명, 묶음은 +이름. 높이가 모자라면 여러 칸으로 나눈다. 그린 자리를 돌려준다
@@ -1796,6 +1760,12 @@ fn draw_status(f: &mut Frame, area: Rect, s: &UiState) {
     let others = s.sessions.waiting_others(&s.session_id).len();
     if others > 0 {
         spans.push(Span::raw(format!(" · {}", t!("view.status_others_waiting", n = others))));
+    }
+    // 알림 창 플러그인이 맡지 않은 알림 (최소판: 알림 창이 없다, 로드맵 UP-6a2)
+    if let Some((level, text)) = fallback_notice(s) {
+        let style = if level >= crate::state::Level::Warn { min_bold() } else { Style::new() };
+        spans.push(Span::raw(" · "));
+        spans.push(Span::styled(text, style));
     }
     if !s.connected {
         spans.push(Span::raw(format!(" · {}", t!("view.header_disconnected"))));
@@ -5590,33 +5560,31 @@ pub(crate) mod tests {
         assert!(!scr.contains('…'), "자르지 않는다\n{scr}");
     }
 
-    /// 알림 수준 (로드맵 8b I7): 주의·오류는 테두리 제목과 색, 기록은 뜨지 않는다, 오류는 더 오래 보인다
+    /// 알림 창 플러그인이 없으면 (엔진 최소판, 로드맵 UP-6a2): 맡지 않은 떠 있는 알림 중 새것 하나를 상태 줄 끝에, 창 없이. 주의·오류는
+    /// 수준 이름과 굵게, 기록은 없다, 오류는 더 오래 남는다 (알림 창의 모양·색은 화면 묶음 porchr-code notify: code_notify_tests.rs)
     #[test]
-    fn notice_levels_titles_and_lifetimes() {
+    fn notice_levels_in_the_minimal_status_line() {
         let mut s = state_with("multiturn", false);
         s.log("기록만 하는 글");
+        let last = |s: &mut UiState| screen(s, 100, 20).lines().last().unwrap().to_string();
+        assert!(!last(&mut s).contains("기록만"), "기록은 보이지 않는다");
         s.warn("설정 값이 틀렸다");
+        assert!(last(&mut s).contains("· manual · 주의: 설정 값이 틀렸다"), "{}", last(&mut s));
         s.error("보내지 못했다");
         let scr = screen(&mut s, 100, 20);
-        assert!(!scr.contains("기록만 하는 글"), "기록은 알림 창에 없다\n{scr}");
-        let lines: Vec<&str> = scr.lines().collect();
-        let err = lines.iter().position(|l| l.contains("보내지 못했다")).expect(&scr);
-        let warn = lines.iter().position(|l| l.contains("설정 값이 틀렸다")).expect(&scr);
-        assert!(lines[err - 1].contains("┌ 오류 "), "오류 제목\n{scr}");
-        assert!(lines[warn - 1].contains("┌ 주의 "), "주의 제목\n{scr}");
+        let l = scr.lines().last().unwrap();
+        assert!(l.contains("· 오류: 보내지 못했다") && !l.contains("설정 값이"), "새것 하나: {l}");
+        assert!(!scr.contains("┌ 오류") && !scr.contains("┌ 주의"), "창이 아니다\n{scr}");
         let mut t = Terminal::new(TestBackend::new(100, 20)).unwrap();
         t.draw(|f| draw(f, &mut s)).unwrap();
         let buf = t.backend().buffer();
-        // 테두리 왼쪽 위 칸의 색 (알림 창은 오른쪽 끝에 붙으니 그 줄의 마지막 ┌)
-        let corner = |y: usize| {
-            let x = (0..100u16).rev().find(|&x| buf.cell((x, y as u16)).unwrap().symbol() == "┌").unwrap();
-            buf.cell((x, y as u16)).unwrap().fg
-        };
-        assert_eq!(corner(err - 1), Color::Red, "오류 테두리는 Error 색");
-        assert_eq!(corner(warn - 1), Color::Yellow, "주의 테두리는 Warn 색");
+        let x = (0..100u16).find(|&x| buf.cell((x, 19)).unwrap().symbol() == "오").unwrap();
+        let c = buf.cell((x, 19)).unwrap();
+        assert!(c.modifier.contains(Modifier::BOLD) && c.fg == Color::Reset, "굵게, 색 없이");
         s.history.iter_mut().for_each(|n| n.at -= crate::state::NOTICE_TTL + std::time::Duration::from_secs(1));
-        let scr = screen(&mut s, 100, 20);
-        assert!(scr.contains("보내지 못했다") && !scr.contains("설정 값이 틀렸다"), "오류는 더 오래 남는다\n{scr}");
+        assert!(last(&mut s).contains("오류: 보내지 못했다"), "오류는 더 오래 남는다");
+        s.history.iter_mut().for_each(|n| n.at -= crate::state::ERROR_TTL);
+        assert!(!last(&mut s).contains("보내지 못했다") && !last(&mut s).contains("설정 값이"), "떠 있는 시간이 지나면 없다");
         assert_eq!(s.history.len(), 3, "셋 다 지난 알림에 있다");
     }
 
@@ -6185,13 +6153,11 @@ pub(crate) mod tests {
         };
         let (tw, bw) = (0usize, 0usize);
         let mid = |l: &str| cols(l, tw, w as usize - bw);
-        s.warn("알림 자리 시험");
         assert_eq!(s.transcript_pad_top, 1, "기본 1 (2026-11-14)");
         s.transcript_pad_top = 0;
         let base = screen(&mut s, w, h);
         let base_h = s.body_view().height;
         let base: Vec<&str> = base.lines().collect();
-        let notice_row = |ls: &[&str]| ls.iter().position(|l| l.contains("알림 자리 시험"));
         assert!(!mid(base[0]).trim().is_empty(), "여백 0: 대화 창 첫 줄이 화면 맨 위\n{}", base.join("\n"));
         s.transcript_pad_top = 1;
         let scr = screen(&mut s, w, h);
@@ -6200,7 +6166,7 @@ pub(crate) mod tests {
         assert_eq!(mid(lines[1]), mid(base[0]), "대화 창 첫 줄이 한 줄 내려온다\n{scr}");
         assert_eq!(s.body_view().height, base_h - 1, "스크롤 계산(본문 높이)도 여백 뺀 높이");
         assert_eq!(lines[h as usize - 5..], base[h as usize - 5..], "입력창·머리줄·안내 줄은 그대로\n{scr}");
-        assert_eq!(notice_row(&lines), notice_row(&base).map(|r| r + 1), "알림 창도 대화 창과 같이 내려온다\n{scr}");
+        // 알림 창이 대화 창과 같이 내려오는 것은 화면 묶음 porchr-code notify (code_notify_tests.rs, 로드맵 UP-6a2)
         // 범위 끝 3, 낮은 화면: 대화 창에 3줄은 남기고 여백을 줄인다
         s.transcript_pad_top = 3;
         screen(&mut s, w, h);
