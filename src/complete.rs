@@ -142,6 +142,15 @@ pub enum Source {
 impl Source {
     pub const ALL: [Source; 3] = [Source::Input, Source::History, Source::Body];
 
+    /// 플러그인 API 이름 (`porchr.completion()`의 `source`, 로드맵 UP-6b)
+    pub fn name(self) -> &'static str {
+        match self {
+            Source::Input => "input",
+            Source::History => "history",
+            Source::Body => "body",
+        }
+    }
+
     pub fn label(self) -> Cow<'static, str> {
         match self {
             Source::Input => t!("complete.source_input"),

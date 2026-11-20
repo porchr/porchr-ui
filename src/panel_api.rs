@@ -138,7 +138,7 @@ fn line_from(lua: &Lua, v: LuaValue) -> mlua::Result<PLine> {
 }
 
 /// 창 가리키기: 번호(`porchr.win.open`이 돌려준 것) 또는 이름
-fn win_ref(p: &Panels, v: &LuaValue) -> mlua::Result<WinName> {
+pub(crate) fn win_ref(p: &Panels, v: &LuaValue) -> mlua::Result<WinName> {
     let found = match v {
         LuaValue::Integer(id) => p.win_by_id(*id as u32).map(|w| w.name),
         LuaValue::Number(id) => p.win_by_id(*id as u32).map(|w| w.name),

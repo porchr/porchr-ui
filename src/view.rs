@@ -259,10 +259,25 @@ pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
     }
     s.wins.screen = screen;
     let root = active_layout(s, screen);
-    let placed = {
+    let (placed, input_lines) = {
         let mut q = BuiltinWins::new(s);
-        crate::layout::resolve(&root, screen, &mut AllFocused(&mut q), crate::layout::Mode::Draw)
+        let placed = crate::layout::resolve(&root, screen, &mut AllFocused(&mut q), crate::layout::Mode::Draw);
+        (placed, q.input)
     };
+    // 자동완성 메뉴를 놓을 자리 (로드맵 UP-6b, pickers_api.rs): 그리기와 같은 셈으로 (입력창 틀 안 커서 칸, 맨 위 줄은 바꾸지 않고 본다).
+    // 화면 플러그인이 그리기 전에 이 프레임의 자리를 안다. 입력창에 포커스가 있고 커서 줄이 보일 때만
+    s.compl_anchor = None;
+    if s.completion.is_some() && s.focus == crate::wins::WinName::INPUT {
+        let r = placed.iter().find(|p| p.name == crate::wins::WinName::INPUT && !p.floating && p.rect.area() > 0).map(|p| p.rect);
+        if let (Some((lines, (crow, ccol))), Some(r)) = (&input_lines, r) {
+            let inner = panel_inner(&engine_cfg(s, crate::wins::WinName::INPUT), None, r, false).0;
+            let top = s.input_scroll_peek(*crow, inner.height as usize, lines.len());
+            if *crow >= top {
+                let cursor = (inner.x + *ccol as u16, inner.y + (crow - top) as u16);
+                s.compl_anchor = Some(crate::pickers_api::Anchor { cursor, first_row: cursor.1 == inner.y, input: r });
+            }
+        }
+    }
     // relative = "cursor"인 떠 있는 창은 처음 놓을 때의 터미널 커서를 기준으로 정해 둔다 (검토 R3: 그 창이 커서를 가지면 프레임마다 걸어갔다)
     {
         let cur = crate::hyperlink::last_cursor().map(|c| (c.x, c.y));
@@ -368,7 +383,25 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     // 확인 창이 떠 있는 동안 이름이 confirm인 Lua 창은 지금 확인 창을 맡았을 때 확인 창 자리(아래)에서만 그린다 (로드맵 UP-6a2: 옛 글이 지금
     // 확인 창처럼 보이지 않게, 맡았으면 옛 엔진 확인 창과 같은 층에)
     let confirm_open = s.confirm.is_some();
-    let skip = |n: W| (stale_ask && n == W::PERMISSION) || (confirm_open && n == W::CONFIRM);
+    // 떠 있는 Lua 창과 자리 (아래 것부터)
+    let all_floats = lua_floats(s, full, &placed);
+    // 자동완성 메뉴·찾기 줄 (로드맵 UP-6b, pickers_api.rs): 지금 것을 맡은 Lua 창이 보이나. 보이지 않으면 엔진이 그린다
+    let lua_seen = |n: W| {
+        s.panels.borrow().win(n).is_some_and(|w| !w.hidden)
+            && (placed.iter().any(|p| p.name == n && p.rect.area() > 0) || all_floats.iter().any(|(m, r)| *m == n && r.area() > 0))
+    };
+    let (compl_owner, compl_claimer, cmd_owner) = {
+        let g = s.pick_gate.borrow();
+        let c = s.completion.as_ref().and_then(|_| g.completion.owner(crate::pickers_api::fingerprint(&crate::pickers_api::completion(s))));
+        let l = s.cmdline.as_ref().and_then(|_| g.cmdline.owner(crate::pickers_api::fingerprint(&crate::pickers_api::cmdline(s))));
+        (c.filter(|n| lua_seen(*n)), g.completion.last_claimer(), l.filter(|n| lua_seen(*n)))
+    };
+    // 지금 메뉴를 맡지 않은 자동완성 창은 그리지 않는다 (옛 메뉴가 엔진의 메뉴 위에 남지 않게)
+    let compl_skip = compl_claimer.filter(|n| compl_owner != Some(*n));
+    // 찾기 줄을 맡은 창의 터미널 커서 (포커스가 없는 창이어도 찾기 줄이 떠 있는 동안: 한글 조합 자리)
+    s.cursor_win = cmd_owner;
+    s.cursor_win_at = None;
+    let skip = |n: W| (stale_ask && n == W::PERMISSION) || (confirm_open && n == W::CONFIRM) || compl_skip == Some(n);
     // 플러그인의 Lua 창 중 붙은 것 (로드맵 UP-2a2)
     for p in placed.iter().filter(|p| !p.floating && !p.name.is_builtin() && p.rect.area() > 0 && !skip(p.name)) {
         draw_lua_win(f, p.rect, s, p.name, false);
@@ -409,15 +442,20 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     }
     if let (Some((input, inner, top)), Some((lines, (crow, ccol)))) = (input_view, &input_lines) {
         draw_input(f, input, s, lines, (*crow, *ccol), top);
-        // 자동완성 창은 커서 줄 위에 (입력창이 아래에 있어서). 다른 떠 있는 창보다 아래 층
-        if s.focus == WinName::INPUT && *crow >= top {
+        // 자동완성 창은 커서 줄 위에 (입력창이 아래에 있어서). 다른 떠 있는 창보다 아래 층. 화면 플러그인이 맡아 보이면 그 창이 (로드맵 UP-6b)
+        if s.focus == WinName::INPUT && *crow >= top && compl_owner.is_none() {
             let cursor = Position::new(inner.x + *ccol as u16, inner.y + (crow - top) as u16);
             draw_completion(f, full, s, cursor, input, inner.y);
         }
     }
     let footer = docked(W::FOOTER);
     // 찾기 줄은 머리줄 자리에 (vim 명령줄 자리, LazyVim noice bottom_search). 터미널 커서도 여기로 (한글 조합 글자가 여기에 그려진다)
-    if s.cmdline.is_some() && header.area() > 0 {
+    // 화면 플러그인(머리줄 자리 주인)이 맡아 보이면 그 창이 그렸다: 터미널 커서만 그 창이 놓은 자리로 다시 (대화 창·입력창이 그 뒤에 놓았을 수 있다)
+    if cmd_owner.is_some() {
+        if let Some(c) = s.cursor_win_at {
+            f.set_cursor_position(c);
+        }
+    } else if s.cmdline.is_some() && header.area() > 0 {
         draw_cmdline(f, header, s);
     }
     // 떠 있는 창: 트리(좁을 때, 왼쪽) → 보드(좁을 때, 오른쪽) → which-key(아래 오른쪽) → 고르기·목록 창(가운데) → 확인 창 → 알림(위 오른쪽)
@@ -431,9 +469,8 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     // 플러그인의 떠 있는 Lua 창: zindex가 큰 것이 위, 같으면 늦게 연 것이 위 (옮기는 동안의 내장 떠 있는 창은 그보다 위).
     // zindex가 TOP_Z 이상인 창은 맨 위 층: 내장 떠 있는 창들 위에 맨 나중에 그린다 (알림 창, 로드맵 UP-6a2)
     let (floats, top_floats): (Vec<(crate::wins::WinName, Rect)>, Vec<(crate::wins::WinName, Rect)>) = {
-        let all = lua_floats(s, full, &placed);
         let p = s.panels.borrow();
-        all.into_iter().partition(|(n, _)| !p.win(*n).and_then(|w| w.cfg.float.as_ref()).is_some_and(|f| f.zindex >= TOP_Z))
+        all_floats.into_iter().partition(|(n, _)| !p.win(*n).and_then(|w| w.cfg.float.as_ref()).is_some_and(|f| f.zindex >= TOP_Z))
     };
     let any_float = !floats.is_empty();
     // 답 창 (로드맵 UP-6a, ask_api.rs): 맨 앞 요청을 맡아 보이는 플러그인 창(이름이 permission인 Lua 창)이 있나. 없으면 엔진의 최소판 답 고르기:
@@ -968,8 +1005,12 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
     if let Some((r, c)) = term_cursor {
         cursor_at = Some(Position::new(list.x.saturating_add(c).min((list.x + list.width).saturating_sub(1)), list.y.saturating_add(r).min((list.y + list.height).saturating_sub(1))));
     }
-    if focused {
-        if let Some(c) = cursor_at {
+    if let Some(c) = cursor_at {
+        // 찾기 줄을 맡은 창은 포커스가 없어도 (로드맵 UP-6b): 찾기 줄이 떠 있는 동안 터미널 커서를 갖는다
+        if s.cursor_win == Some(name) {
+            s.cursor_win_at = Some(c);
+            f.set_cursor_position(c);
+        } else if focused {
             f.set_cursor_position(c);
         }
     }
