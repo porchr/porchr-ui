@@ -236,7 +236,8 @@
 //!   on_confirm)`(vim.ui 모양)을 놓고, 뒤에 읽은 플러그인이 덮을 수 있다. 없으면 nil (부르는 쪽이 알린다)
 //! - **키맵 목록:** `porchr.keymap.list()` → `{ leader, items = { {place, keys, desc}, … } }` (엔진이 모은 줄: 같은 키·설명·창이면 모드를 합친다,
 //!   숨긴 키는 뒤로, 키를 묶은 플러그인이 없으면 내장 키맵 줄도). `porchr.keymap.list({ win = 이름 })` → `{ label, items = { {keys, desc}, … } }`:
-//!   지금 모드에서 그 창에만 묶인 키 (숨긴 것 빼고, 정의한 차례), label은 그 창의 엔진 이름
+//!   지금 모드에서 그 창에만 묶인 키 (숨긴 것 빼고, 정의한 차례), label은 그 창의 엔진 이름. `porchr.keymap.normalize(keys)` → 엔진이 묶을 때와
+//!   같은 표기 (`"<enter>"` → `"<CR>"`: 두 표기가 같은 키인지 맞댈 때)
 //! - **흐름:** `porchr.flows()` → `{ {flow_id, cwd, created_ts, steps = { {index, name, session_id, earlier_session_ids, started_ts, report_path,
 //!   handoff = nil | {state = "awaiting"|"approved"|"done", by = "agent"|"user", edited, next_step}}, … }}, … }`, 바뀌면 `on_ui("flows")`.
 //!   `porchr.flow.report(flow_id, index)` → 그 단계 보고 파일의 지금 글 (보고 파일이 없으면 nil, 읽지 못하면 nil과 까닭)
@@ -658,6 +659,11 @@ fn board_call(name: &str, a: &serde_json::Value, st: &mut UiState, cb: &mut Opti
         "board.copy" => vec![Effect::BoardCopy { from: req("from"), ids: a["ids"].as_array().map(|v| v.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() }],
         _ => return Err(t!("plugin.action_no_args", name = name).into_owned()),
     })
+}
+
+/// 화면 플러그인이 등록하는 동작 이름인가 (keymap.rs `screen_action`에서 인자를 받는 엔진 동작은 뺀다: 보드 데이터 동작 `board.item.*` 등)
+fn screen_plugin_action(name: &str) -> bool {
+    crate::keymap::screen_action(name) && arg_action(name).is_none()
 }
 
 /// 인자를 받는 엔진 동작인가
@@ -2177,7 +2183,7 @@ impl PluginHost {
                 effects
             }
             // 화면 플러그인이 등록하는 동작 이름 (트리·보드 창·목록 창): 그 플러그인이 없으면 모르는 동작이 아니라 그렇다고 알린다 (로드맵 UP-6b2)
-            Run::Unknown(n) if crate::keymap::screen_action(&n) => {
+            Run::Unknown(n) if screen_plugin_action(&n) => {
                 st.component_missing(&n);
                 vec![]
             }
@@ -3100,7 +3106,7 @@ impl PluginHost {
         }
         match Action::from_name(name) {
             Some(a) => self.act(a, st, count),
-            None if crate::keymap::screen_action(name) => {
+            None if screen_plugin_action(name) => {
                 st.component_missing(name);
                 vec![]
             }
@@ -3185,7 +3191,9 @@ impl PluginHost {
             (_, Some(_)) => Err(t!("plugin.action_no_args", name = name).into_owned()),
             // 화면 플러그인이 등록하는 동작 이름이면 그렇다고 (모르는 동작이 아니라: 키·버튼으로 누를 때와 같은 글, 로드맵 UP-6b2)
             (_, None) => Action::from_name(name).map(|a| self.act(a, st, None)).ok_or_else(|| {
-                if crate::keymap::screen_action(name) {
+                if let Some(k) = arg_action(name).and_then(|_| missing_arg(name, &serde_json::Value::Null)) {
+                    t!("plugin.action_arg_missing", name = name, arg = k).into_owned()
+                } else if screen_plugin_action(name) {
                     t!("state.component_missing", name = name).into_owned()
                 } else {
                     t!("plugin.unknown_action", name = name).into_owned()
@@ -3456,6 +3464,11 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
             })?,
         )?;
     }
+    // 키 표기를 엔진이 묶을 때와 같게 고르게 (`"<enter>"` → `"<CR>"`, `"<c-d>"` → `"<C-d>"`): 두 표기가 같은 키인지 맞댈 때 (로드맵 UP-6b2)
+    keymap.set(
+        "normalize",
+        lua.create_function(|_, keys: String| parse_keys(&keys).map(|v| v.concat()).map_err(rt))?,
+    )?;
     // 키맵 목록 (로드맵 UP-6b2, lists_api.rs): list() → { leader, items = { {place, keys, desc} } } (키맵 목록 창),
     // list({ win = 이름 }) → { label, items = { {keys, desc} } }: 지금 모드에서 그 창에만 묶인 키, 숨긴 것 빼고 정의한 차례 (창 도움말)
     {
@@ -3586,7 +3599,12 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                     }
                 }
                 // 화면 플러그인이 등록하는 동작 이름이면 그렇다고 (키·버튼으로 누를 때와 같은 글, 로드맵 UP-6b2)
-                None if crate::keymap::screen_action(&name) => return Err(rt(t!("state.component_missing", name = name))),
+                // 인자를 받는 엔진 동작을 인자 없이: 빠진 인자를 (보드 데이터 동작 board.*도 화면 플러그인 동작 이름과 겹친다)
+                None if Action::from_name(&name).is_none() && missing_arg(&name, &serde_json::Value::Null).is_some() => {
+                    let k = missing_arg(&name, &serde_json::Value::Null).unwrap_or_default();
+                    return Err(rt(t!("plugin.action_arg_missing", name = name, arg = k)));
+                }
+                None if screen_plugin_action(&name) => return Err(rt(t!("state.component_missing", name = name))),
                 None if Action::from_name(&name).is_none() => return Err(rt(t!("plugin.unknown_action", name = name))),
                 None => {}
             }

@@ -639,3 +639,40 @@ fn calling_a_missing_screen_action_from_lua_says_so() {
     let err: String = l.host.lua.load("return tostring(ERR)").eval().unwrap();
     assert!(err.contains("keymap.list을(를) 등록한 플러그인이 없다"), "{err}");
 }
+
+/// 고르기 창이 더한 키를 기본 키의 다른 표기(`<enter>`)로 주어도 그 창에서만 (다른 고르기 창의 Enter는 그대로). porchr.keymap.normalize
+#[test]
+fn picker_keys_compare_normalized_names() {
+    let mut t = T::new(false, None, state());
+    let n: String = t.h.lua.load(r#"return porchr.keymap.normalize("<enter>") .. " " .. porchr.keymap.normalize("<c-d>") .. " " .. porchr.keymap.normalize("<leader>a")"#).eval().unwrap();
+    assert_eq!(n, "<CR> <C-d> <leader>a");
+    t.h.lua.load(r#"porchr.ui.select({ "a" }, { prompt = "첫 창", keys = { ["<enter>"] = function() HIT = "enter" end } }, function() end)"#).exec().unwrap();
+    t.effects.extend(t.h.drain(&mut t.st));
+    t.frame();
+    t.press("<CR>");
+    assert_eq!(t.h.lua.globals().get::<String>("HIT").unwrap(), "enter");
+    t.press("<Esc>");
+    t.st.notify("알림 하나".to_string());
+    t.run("notify.history");
+    t.press("<CR>");
+    assert!(list_window(&t.h).is_none(), "다른 목록 창의 Enter는 기본 그대로");
+}
+
+/// 인자를 받는 엔진 동작(보드 데이터 동작 board.*)을 인자 없이 부르면 빠진 인자를 (화면 플러그인 동작이라고 하지 않는다). 인자가 없어도
+/// 되는 엔진 동작(session.new)은 그대로
+#[test]
+fn engine_arg_actions_without_args_say_the_missing_arg() {
+    porchr_client::lang::pin(porchr_proto::Lang::Ko);
+    let mut l = crate::plugin::tests::plugin_src(r#"
+        function try(name) local ok, e = pcall(porchr.action, name); return tostring(ok) .. " " .. tostring(e) end
+    "#)
+    .unwrap();
+    let mut st = state();
+    l.host.start(&mut st);
+    let a: String = l.host.lua.load(r#"return try("board.copy")"#).eval().unwrap();
+    assert!(a.starts_with("false") && a.contains("from") && !a.contains("등록한 플러그인"), "{a}");
+    let b: String = l.host.lua.load(r#"return try("board.item.add")"#).eval().unwrap();
+    assert!(b.contains("kind") && !b.contains("등록한 플러그인"), "{b}");
+    let c: String = l.host.lua.load(r#"return try("session.new")"#).eval().unwrap();
+    assert!(c.starts_with("true"), "{c}");
+}
