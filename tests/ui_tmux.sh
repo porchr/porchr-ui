@@ -3075,5 +3075,51 @@ printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 pass "which-key·자동완성·찾기 줄: porchr-code pickers·statusline 플러그인(테마 색, 설명 창), 끄면 which-key 없음·메뉴와 찾기 줄은 엔진 최소판(색 없이, 커서는 찾기 줄)"
 
+# --- 목록 창은 화면 플러그인 (로드맵 UP-6b2, ADR-0039): 목록 창(키맵 목록·창 도움말·지난 알림·테마 고르기·흐름 보기·세션 정보·구독 사용량)은
+#     화면 묶음 porchr-code의 pickers 플러그인이 porchr.ui.select 위에 그리고, 보드 가져오기 창은 board 플러그인이 같은 길로 (위 장면들이 글을
+#     본다: 글 그대로). pickers를 끄면 목록 창은 없고 그 키는 등록한 플러그인이 없다고 알린다. porchr.ui.select는 뒤에 읽은 플러그인이 덮을 수
+#     있고(fixtures/plugins/ui_select), porchr.ui.input은 글 받는 창 (기본 글, 한글, Enter는 그 글, Esc는 nil) ---
+printf "$KO" > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+LS_ESC=$'\e'
+# 그 글이 든 화면 줄에 글자색(SGR 30~37·38·90~97)이 있나
+ls_colored() { local n; n="$(line_of "$1")"; [ -n "$n" ] && "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | sed -n "${n}p" | grep -qE "${LS_ESC}\[([0-9]+;)*(3[0-7]|38|9[0-7])[;m]"; }
+SUISEL="$UI_ROOT/fixtures/plugins/ui_select"
+SLS="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SLS" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+keys Space; text "sk"; wait_for "키맵 (" || fail "Space sk 키맵 목록 (pickers 플러그인)"
+ls_colored "❯ " || fail "pickers 플러그인의 목록 창: 커서 줄 표시는 테마 색 (PickerCursor)"
+keys Escape; sleep 0.2
+has "키맵 (" && fail "Esc로 목록 창을 닫는다"
+keys Space; text "uC"; wait_for "테마 고르기 (3개)" || fail "Space uC 테마 고르기 (pickers 플러그인)"
+keys Escape; sleep 0.2
+has "테마 고르기 (3개)" && fail "Esc로 테마 고르기를 닫는다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+# pickers를 끄면 목록 창이 없고 그 키는 알리기만
+printf "$KO"'[ui]\ndisable = ["porchr-code.pickers"]\n' > "$PORCHR_CONFIG"
+ui "$SLS" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (pickers만 끔)"
+keys Space; text "sk"; wait_for "keymap.list을(를) 등록한 플러그인이 없다" || fail "pickers를 끄면 Space sk는 등록한 플러그인이 없다고 알린다"
+has "키맵 (" && fail "pickers를 끄면 키맵 목록 창이 없다"
+keys Space; text "uC"; wait_for "theme.pick을(를) 등록한 플러그인이 없다" || fail "pickers를 끄면 Space uC도 알리기만"
+has "테마 고르기 (" && fail "pickers를 끄면 테마 고르기 창이 없다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+# 뒤에 읽은 플러그인이 porchr.ui.select를 덮으면 목록 창들이 그것을 부른다. porchr.ui.input은 pickers 것
+printf "$KO" > "$PORCHR_CONFIG"
+ui "$SLS" --plugin "'$NVIM'" --plugin "'$SUISEL'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (시험 플러그인 ui_select)"
+keys Space; text "uC"; wait_for "남의 고르기: 테마 고르기 (3개) · 3줄" || fail "덮은 porchr.ui.select를 테마 고르기가 부른다"
+has "┌ 테마 고르기" && fail "덮었으면 pickers의 목록 창이 뜨지 않는다"
+keys Space; text "xi"; wait_for "이름: 기본" || fail "porchr.ui.input 글 받는 창 (기본 글)"
+text "한글"; keys Enter; wait_for "받은 글: 기본한글" || fail "Enter는 친 글로 (한글 그대로)"
+has "이름: 기본" && fail "Enter로 글 받는 창을 닫는다"
+keys Space; text "xi"; wait_for "이름: 기본" || fail "다시 porchr.ui.input"
+keys Escape; wait_for "받은 글: nil" || fail "Esc는 nil로"
+has "이름: 기본" && fail "Esc로 글 받는 창을 닫는다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+"$BIN" stop > /dev/null
+pass "목록 창: porchr-code pickers가 porchr.ui.select 위에 (테마 색), 끄면 알리기만, 뒤에 읽은 플러그인이 select를 덮는다, porchr.ui.input"
+
 UI_TMUX_PASSED=1
 echo "PASS"
