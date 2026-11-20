@@ -30,6 +30,9 @@ pub struct Confirm {
     /// 이 창을 연 플러그인 동작의 콜백 (`porchr.action("session.delete", {ids}, fn)`): 답한 뒤 부른다
     /// (ok = 예·둘째 갈래를 골랐다, 값 = "all" | "main_only", 로드맵 UP-3 트리가 고르기를 끝낸다)
     pub cb: Option<u64>,
+    /// 예·둘째 갈래의 할 일이 콜백을 싣는다 (이어받기 충돌 창: 다시 한 이어받기의 답이 콜백으로, 로드맵 UP-6c2). 그러면 예·둘째 갈래에서는
+    /// 콜백을 부르지 않고, 아니오·닫힘에서만 "하지 않았다"로
+    pub cb_in_effects: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

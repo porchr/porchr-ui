@@ -261,6 +261,17 @@
 //!   트리·보드 …)을 엔진이 포커스 모양으로 그린다 (테두리·고른 블록 표, 터미널 커서·키는 진짜 포커스). `on_ui("focus")`의 `to_modal`(그런 창으로
 //!   갔다)·`from_modal`(그런 창에서 왔다, 그 창이 닫혔어도): 그 창을 연 창의 플러그인이 "나갔다"로 보지 않게 (떠 있는 트리·보드를 닫지 않는다)
 //!
+//! 로드맵 UP-6c2에서 더한 것 (폴더 고르기·이어받기 창을 화면 묶음으로 옮기며, fs_api.rs·adopt_api.rs):
+//! - `porchr.fs.realpath(path)`(실제 경로, 없으면 nil)·`porchr.fs.is_dir(path)`·`porchr.fs.dir(path)` → `{ {name, dir}, … }`(이름순, 디스크의 이름
+//!   그대로, 링크는 따라가 본다, 읽지 못하면 nil과 까닭). 읽기만 한다. `porchr.str.nfc(s)`: 유니코드 NFC (NFD 한글 폴더 이름을 친 글과 맞댈 때)
+//! - `porchr.fetch("agent_sessions", { agent? })` → `{ sessions = { {agent_session_id, cwd, title, first_prompt, git_branch, created_ts,
+//!   modified_ts, porchr_session_id, open = {pid, kind, entrypoint, cwd, text}} }, skipped, unreadable }` (코어 `agent_session.list`, 뒤에서,
+//!   고친 때가 늦은 것부터. 묻지 못하면 ok = false와 창에 보일 까닭 글)
+//! - **동작:** `session.adopt_id{key, label?, agent?, fork?, cwd?}`(이어받는다, 콜백 = 코어의 답 `{status, session_id, agent_session_id, open}`:
+//!   `adopted`·`forked`·`taken`·`open_elsewhere`. 거절·알 수 없는 답은 엔진이 오류로 알리고 ok = false. 그 세션으로 가는 일은 플러그인이),
+//!   `session.adopt_conflict{key, agent_session_id, label?, agent?, cwd?, open?}`(충돌 창: 엔진 확인 창, y 닫은 뒤 다시·f fork·n 그만, 콜백 = 다시 한
+//!   이어받기의 답, 그만두거나 다른 확인 창이 떠 있으면 ok = false)
+//!
 //! API 2부터 있던 것 (그대로):
 //! - `porchr.opt.leader` (기본 " "), `porchr.opt.hangul_keys` (기본 false: 입력을 받지 않는 모드에서 한글 자모를 QWERTY 자리로)
 //! - `porchr.opt.builtin_keys` (기본 true): false면 내장 전역 키(Ctrl+Q 등, Tab)와 대화 창 기본 키를 끈다.
@@ -630,6 +641,9 @@ const ARG_ACTIONS: &[(&str, &[&str])] = &[
     // 세션 찾기·이름 바꾸기 창 (로드맵 UP-6c, search_api.rs): 찾은 결과로 가기, 세션 이름 (title이 없으면 자동 이름으로)
     ("search.go", &["hit"]),
     ("session.title.set", &["id"]),
+    // 에이전트 세션 이어받기 창 (로드맵 UP-6c2, adopt_api.rs): 이어받기 (콜백은 코어의 답), 충돌 창 (엔진 확인 창, 콜백은 다시 한 이어받기의 답)
+    ("session.adopt_id", &["key"]),
+    ("session.adopt_conflict", &["key", "agent_session_id"]),
 ];
 
 /// 보드 데이터 동작 (로드맵 UP-4, `board.item.*`·`board.section.*`·`board.copy`). 꼭 있어야 하는 칸은 `missing_arg`가 봤다.
@@ -706,12 +720,14 @@ fn missing_arg(name: &str, args: &serde_json::Value) -> Option<String> {
         ("ids", V::Array(_)) => false,
         ("hit", V::Object(_)) => false,
         ("seq" | "index", v) => v.as_u64().is_none(),
-        ("done", v) => !v.is_boolean(),
+        ("done" | "fork", v) => !v.is_boolean(),
+        // 이어받기 충돌 창의 열고 있는 프로세스 (fetch("agent_sessions")·session.adopt_id 답의 open 표 그대로, adopt_api.rs)
+        ("open", v) => !v.is_object(),
         (_, v) => !v.is_string(),
     }).map(|(k, _)| k.clone())
 }
 /// `porchr.fetch`의 이름 (엔진이 정한다. 옮기는 단계마다 늘린다)
-pub const FETCH_NAMES: &[&str] = &["sessions", "board", "search"];
+pub const FETCH_NAMES: &[&str] = &["sessions", "board", "search", "agent_sessions"];
 
 /// 읽다가 오류가 난 플러그인 (그것만 되돌렸다)
 pub struct LoadFail {
@@ -3251,6 +3267,9 @@ impl PluginHost {
                 Ok(vec![Effect::RenameSession { session_id: s("id"), title }])
             }
             ("folder.order.move", Some(_)) => Ok(vec![Effect::ReorderFolder { cwd: s("cwd"), with: s("with") }]),
+            // 에이전트 세션 이어받기 (로드맵 UP-6c2, adopt_api.rs): 콜백은 코어의 답과 함께 (화면을 옮기는 일은 플러그인이)
+            ("session.adopt_id", Some(a)) => Ok(vec![crate::adopt_api::Asked::from_args(name, a, st)?.effect(cb.take())]),
+            ("session.adopt_conflict", Some(a)) => st.adopt_conflict_action(a, cb.take()),
             // 흐름 단계의 보고 파일을 $EDITOR로 (승인 전에 고치면 그 글이 넘어간다, ADR-0036 "추가"). 보고 파일이 없으면 알리기만
             ("flow.edit_report", Some(a)) => {
                 let index = a.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
@@ -3728,6 +3747,8 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     }
     // porchr.notify(msg, level)·porchr.notify.history()·porchr.notify.claim(id) (로드맵 UP-6a2, notify_api.rs)
     crate::notify_api::install(lua, &porchr, cmds)?;
+    // porchr.fs.realpath·is_dir·dir: 폴더 읽기 (읽기만, 로드맵 UP-6c2 fs_api.rs: 폴더 골라 새 세션 창)
+    crate::fs_api::install(lua, &porchr)?;
     {
         let cmds = cmds.clone();
         // 데스크톱 알림·벨 (로드맵 UP-5c): 언제·어떤 글로 낼지는 플러그인이, 방법(`[ui] notify`)과 tmux 감싸기는 엔진이
@@ -6165,6 +6186,44 @@ error('x')
 
     /// 로드맵 UP-4: 보드 데이터 동작(인자 검사, 콜백은 일에 실려 코어의 답과 함께, 지우기 둘은 엔진의 확인 창 뒤), 보드 칸 읽기·읽지 못한
     /// 까닭, 아직 받지 않은 seq의 턴은 0, 다른 세션의 메시지로 뛰기
+    /// 이어받기 동작 (로드맵 UP-6c2, adopt_api.rs): 인자 모양을 보고, 이어받기는 콜백을 일에 싣고(코어의 답과 함께), 충돌 창은 엔진 확인 창
+    /// (예·fork의 이어받기가 콜백을 싣는다). 에이전트 세션 목록은 뒤에서 묻는 fetch
+    #[test]
+    fn adopt_actions_check_args_and_carry_the_callback() {
+        let mut h = plugin_src(r##"
+            porchr.mode.define("n", {})
+            porchr.keymap.set("n", "a", function()
+                porchr.action("session.adopt_id", { key = "a1", label = "바깥", fork = true }, function(ok, r) GOT = tostring(ok) .. ":" .. r.status end)
+            end)
+            porchr.keymap.set("n", "c", function()
+                porchr.action("session.adopt_conflict", { key = "a1", agent_session_id = "aaaa1111-x", open = { pid = 7, kind = "interactive" } }, function(ok) NO = ok end)
+            end)
+            porchr.keymap.set("n", "f", function() porchr.fetch("agent_sessions", nil, function() end) end)
+            BAD_FORK = pcall(porchr.action, "session.adopt_id", { key = "a1", fork = "yes" })
+            BAD_KEY = pcall(porchr.action, "session.adopt_id", { label = "x" })
+            BAD_OPEN = pcall(porchr.action, "session.adopt_conflict", { key = "a1", agent_session_id = "x", open = "pid 7" })
+        "##)
+        .unwrap();
+        let mut st = state();
+        h.start(&mut st);
+        let g = |h: &PluginHost, n: &str| h.lua.globals().get::<LuaValue>(n).unwrap();
+        assert!(matches!((g(&h, "BAD_FORK"), g(&h, "BAD_KEY"), g(&h, "BAD_OPEN")), (LuaValue::Boolean(false), LuaValue::Boolean(false), LuaValue::Boolean(false))), "모양이 틀리거나 없는 인자는 Lua 오류");
+        let effects = press(&mut h, &mut st, "a");
+        let cb = match effects.as_slice() {
+            [Effect::Adopt { agent, key, label, fork: true, cwd: None, cb: Some(id) }] if agent == "claude" && key == "a1" && label == "바깥" => *id,
+            other => panic!("{other:?}"),
+        };
+        let _ = h.callback(cb, true, Some(json!({ "status": "forked", "session_id": "n1", "agent_session_id": "aaaa1111-x" })), &mut st);
+        assert_eq!(h.lua.globals().get::<String>("GOT").unwrap(), "true:forked", "코어의 답과 함께");
+        assert!(press(&mut h, &mut st, "c").is_empty());
+        let c = st.confirm.as_ref().expect("충돌 창");
+        assert!(c.lines[0].contains("pid 7 · interactive") && c.cb_in_effects, "{:?}", c.lines);
+        assert!(matches!(c.alt.as_deref(), Some([Effect::Adopt { fork: true, cb: Some(_), .. }])), "{:?}", c.alt);
+        st.confirm = None;
+        let effects = press(&mut h, &mut st, "f");
+        assert!(matches!(effects.as_slice(), [Effect::Fetch { name, .. }] if name == "agent_sessions"), "{effects:?}");
+    }
+
     #[test]
     fn board_data_actions_and_reads() {
         use porchr_proto::{Board, BoardKind, BoardSection, SectionSource};

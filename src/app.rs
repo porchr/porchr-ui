@@ -38,8 +38,10 @@ pub enum Background {
     PermissionMode { session_id: String, result: Result<porchr_proto::rpc::PermissionModeSetResult> },
     /// 이어받기 창의 목록 (`agent_session.list`, 로드맵 U-d2)
     AgentSessions(Result<porchr_proto::rpc::AgentSessionListResult>),
-    /// 이어받기 (`session.adopt`): 번호표·물은 것과 답 (열려 있으면 같은 것으로 다시 묻는다)
-    Adopted { ticket: u64, agent: String, key: String, label: String, fork: bool, cwd: Option<String>, result: Result<porchr_proto::rpc::AdoptResult> },
+    /// 이어받기 (`session.adopt`): 번호표·물은 것과 답 (열려 있으면 같은 것으로 다시 묻는다). `cb`: 화면 플러그인의 `session.adopt_id` 콜백
+    Adopted { ticket: u64, agent: String, key: String, label: String, fork: bool, cwd: Option<String>, cb: Option<u64>, result: Result<porchr_proto::rpc::AdoptResult> },
+    /// 뒤에서 한 `porchr.fetch` (에이전트 세션 목록: 그 CLI 기록을 읽는 데 걸린다, 로드맵 UP-6c2): 콜백 번호와 답 (아니면 까닭 글)
+    Fetched { id: u64, result: std::result::Result<serde_json::Value, String> },
     /// 다음 고리에서 할 일 (플러그인 콜백이 쌓은 일)
     Effects(Vec<Effect>),
 }
@@ -205,7 +207,29 @@ impl App {
                 };
                 self.state.adopt_loaded(load);
             }
-            Background::Adopted { ticket, agent, key, label, fork, cwd, result } => {
+            // 화면 플러그인이 건 이어받기 (`session.adopt_id`, adopt_api.rs): 답을 콜백으로. 화면을 옮기는 일은 플러그인이 한다.
+            // 코어가 거절했거나 알 수 없는 답이면 엔진이 오류로 알리고 ok = false
+            Background::Adopted { label, cb: Some(id), result, .. } => {
+                let answer = match result {
+                    Ok(r) => crate::adopt_api::answer_json(&r),
+                    Err(e) => Err(crate::adopt_api::failed_text(rpc_code(&e), &rpc_message(&e), &label)),
+                };
+                return vec![match answer {
+                    Ok(v) => Effect::PluginCallback { id, ok: true, value: Some(v) },
+                    Err(m) => {
+                        self.state.error(m.clone());
+                        Effect::PluginCallback { id, ok: false, value: Some(json!(m)) }
+                    }
+                }];
+            }
+            Background::Fetched { id, result } => {
+                let (ok, value) = match result {
+                    Ok(v) => (true, v),
+                    Err(m) => (false, json!(m)),
+                };
+                return vec![Effect::PluginCallback { id, ok, value: Some(value) }];
+            }
+            Background::Adopted { ticket, agent, key, label, fork, cwd, cb: None, result } => {
                 let answer = result.map_err(|e| (rpc_code(&e), rpc_message(&e)));
                 return self.state.adopt_answered(crate::adopt::Asked { ticket, agent, key, label, fork, cwd }, answer);
             }
@@ -271,7 +295,7 @@ impl App {
         let r = match r {
             Ok(r) => r,
             Err(e) => {
-                self.state.error(crate::adopt::fork_error_text(rpc_code(&e), &rpc_message(&e), &session_id));
+                self.state.error(crate::adopt_api::fork_error_text(rpc_code(&e), &rpc_message(&e), &session_id));
                 return;
             }
         };
@@ -746,6 +770,31 @@ impl App {
                 return Flow::Continue;
             }
             // 플러그인이 코어에 묻는 읽기 (porchr.fetch): 답이나 오류를 콜백으로
+            // 에이전트 세션 목록은 뒤에서 (그 CLI 기록을 읽는 데 걸린다: 루프를 막지 않게, 로드맵 UP-6c2 adopt_api.rs)
+            Effect::Fetch { name, args, id } if name == "agent_sessions" && self.state.connected => {
+                match crate::adopt_api::list_params(&args, &self.state) {
+                    Ok(params) => {
+                        let client = self.client.clone();
+                        self.background(async move {
+                            let result = match client.call_as::<_, porchr_proto::rpc::AgentSessionListResult>(method::AGENT_SESSION_LIST, params).await {
+                                Ok(r) => Ok(crate::adopt_api::list_json(&r)),
+                                Err(e) if rpc_code(&e) == Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) => Err(t!("app.adopt_unsupported").into_owned()),
+                                Err(e) => Err(t!("app.agent_sessions_failed", error = rpc_message(&e)).into_owned()),
+                            };
+                            Background::Fetched { id, result }
+                        });
+                    }
+                    Err(m) => {
+                        if let Some(p) = self.plugin.as_mut() {
+                            let more = p.callback(id, false, Some(json!(m)), &mut self.state);
+                            if !more.is_empty() {
+                                let _ = self.bg_tx.send(Background::Effects(more));
+                            }
+                        }
+                    }
+                }
+                return Flow::Continue;
+            }
             Effect::Fetch { name, args, id } => {
                 let answer = if !self.state.connected {
                     Err(t!("app.fetch_disconnected").into_owned())
@@ -1031,11 +1080,11 @@ impl App {
                     Background::AgentSessions(client.call_as(method::AGENT_SESSION_LIST, params).await)
                 });
             }
-            Effect::Adopt { agent, key, label, fork, cwd } => {
+            Effect::Adopt { agent, key, label, fork, cwd, cb } => {
                 // 번호표: 이어받기 창이 이 이어받기를 기다리는 동안만 답이 화면을 옮긴다 (닫았거나 다른 것을 걸었으면 알리기만, 검토 R1)
                 self.adopt_seq += 1;
                 let ticket = self.adopt_seq;
-                if let Some(ap) = self.state.adopt.as_mut() {
+                if let (None, Some(ap)) = (cb, self.state.adopt.as_mut()) {
                     ap.busy = Some((ticket, label.clone()));
                 }
                 let client = self.client.clone();
@@ -1043,7 +1092,7 @@ impl App {
                 self.background(async move {
                     let params = porchr_proto::rpc::AdoptParams { agent: agent.clone(), agent_session: key.clone(), fork, permission_mode, cwd: cwd.clone() };
                     let result = client.call_as(method::SESSION_ADOPT, params).await;
-                    Background::Adopted { ticket, agent, key, label, fork, cwd, result }
+                    Background::Adopted { ticket, agent, key, label, fork, cwd, cb, result }
                 });
             }
             Effect::ForkSession { session_id, then_prompt } => self.fork_session(session_id, then_prompt).await,

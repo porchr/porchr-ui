@@ -212,27 +212,6 @@ impl AdoptPick {
     }
 }
 
-/// 열고 있는 프로세스 한 줄: `pid 123 · interactive · cli · ~/폴더` (그 CLI가 적은 그대로)
-pub fn open_text(o: &AgentSessionOpen, tilde: impl Fn(&str) -> String) -> String {
-    let mut parts = vec![format!("pid {}", o.pid)];
-    parts.extend(o.kind.clone());
-    parts.extend(o.entrypoint.clone());
-    parts.extend(o.cwd.as_deref().map(tilde));
-    parts.join(" · ")
-}
-
-/// fork 오류의 알림 글 (`session.fork`): 턴 도중·아직 대화 없음·옛 코어는 까닭을, 그 밖은 코어 글 그대로
-pub fn fork_error_text(code: Option<i64>, message: &str, session_id: &str) -> String {
-    use porchr_proto::rpc::code;
-    let id = crate::sessions::short(session_id);
-    match code {
-        Some(code::SESSION_BUSY) => t!("app.fork_busy", id = id).into_owned(),
-        Some(code::INVALID_PARAMS) => t!("app.fork_no_conversation", id = id).into_owned(),
-        Some(code::METHOD_NOT_FOUND) => t!("app.fork_unsupported").into_owned(),
-        _ => t!("app.fork_failed", id = id, error = message).into_owned(),
-    }
-}
-
 impl UiState {
     /// 이어받기의 답 (ADR-0038). 창이 이 이어받기를 기다리고 있었으면: 이어받았으면(fork도) 그 세션으로, 다른 porchr 세션이 가졌으면 그
     /// 세션으로, porchr 밖에서 열려 있으면 충돌 창. 창을 닫았거나 다른 이어받기를 걸었으면(늦은 답) 화면은 그대로 두고 알리기만 한다
@@ -284,8 +263,7 @@ impl UiState {
                     vec![]
                 }
                 (AdoptStatus::OpenElsewhere, _) => {
-                    let home = std::env::var("HOME").ok();
-                    let who = r.open.as_ref().map(|o| open_text(o, |p| tilde_with(home.as_deref(), p))).unwrap_or_else(|| t!("adopt.open_unknown").into_owned());
+                    let who = r.open.as_ref().map(crate::adopt_api::open_text).unwrap_or_else(|| t!("adopt.open_unknown").into_owned());
                     self.warn(t!("app.adopt_open_later", name = label, who = who));
                     vec![]
                 }
@@ -341,7 +319,7 @@ impl UiState {
             Out::Adopt { key, label } => {
                 // 기록을 읽지 못했으면 친 id는 지금 폴더의 세션으로 (기록에서 찾으면 코어는 이 폴더를 쓰지 않는다, ADR-0038 "추가")
                 let cwd = (ap.unreadable().is_some()).then(|| ap.base.clone());
-                vec![Effect::Adopt { agent: ap.agent.clone(), key, label, fork: false, cwd }]
+                vec![Effect::Adopt { agent: ap.agent.clone(), key, label, fork: false, cwd, cb: None }]
             }
             Out::Notify(m) => {
                 self.notify(m);
@@ -365,10 +343,8 @@ impl UiState {
     /// f fork(원래 세션은 그대로 두고 그 대화를 이어받은 새 대화로), n·Esc 그만 (아무것도 만들지 않았다). porchr는 남의 프로세스를 끄지 않는다
     pub fn adopt_conflict(&mut self, agent: &str, key: &str, label: &str, cwd: Option<String>, agent_session_id: &str, open: Option<&AgentSessionOpen>) {
         let short = crate::sessions::short(agent_session_id);
-        let home = std::env::var("HOME").ok();
-        let tilde = |p: &str| tilde_with(home.as_deref(), p);
-        let who = open.map(|o| open_text(o, tilde)).unwrap_or_else(|| t!("adopt.open_unknown").into_owned());
-        let again = |fork| Effect::Adopt { agent: agent.to_string(), key: key.to_string(), label: label.to_string(), fork, cwd: cwd.clone() };
+        let who = open.map(crate::adopt_api::open_text).unwrap_or_else(|| t!("adopt.open_unknown").into_owned());
+        let again = |fork| Effect::Adopt { agent: agent.to_string(), key: key.to_string(), label: label.to_string(), fork, cwd: cwd.clone(), cb: None };
         self.open_confirm(Confirm {
             kind: "adopt_open",
             title: t!("adopt.conflict_title").into_owned(),
@@ -381,20 +357,6 @@ impl UiState {
         });
     }
 
-    /// 이어 가기가 막혔다 (`prompt`가 `AGENT_SESSION_OPEN`, ADR-0038 결정 4): 그 대화가 porchr 밖에서 열려 있다. 코어 글(pid·폴더) 그대로.
-    /// y·Enter 그 프로세스를 닫은 뒤 다시 보내기, f 이 세션을 fork해서 그 글을 새 세션에 보내기, n·Esc 그만 (글은 입력창에 남는다)
-    pub fn prompt_conflict(&mut self, text: String, message: String) {
-        self.open_confirm(Confirm {
-            kind: "prompt_open",
-            title: t!("adopt.conflict_title").into_owned(),
-            lines: vec![message],
-            yes: vec![Effect::Prompt(text.clone())],
-            alt: Some(vec![Effect::ForkSession { session_id: self.session_id.clone(), then_prompt: Some(text) }]),
-            hint: Some(t!("adopt.prompt_conflict_hint").into_owned()),
-            alt_keys: Some(ALT_FORK),
-            ..Default::default()
-        });
-    }
 }
 
 fn tilde_with(home: Option<&str>, path: &str) -> String {
@@ -498,7 +460,7 @@ mod tests {
         assert!(scr.contains("porchr 세션 p-own"), "가진 porchr 세션 이름: {scr}");
         assert_eq!(tail_col(&scr, "바깥"), tail_col(&scr, "열린 것"), "폴더·때 칸은 줄마다 같은 자리: {scr}");
         assert!(scr.contains("건너뛴 기록 2"), "{scr}");
-        assert_eq!(s.adopt_key(&k(KeyCode::Enter)), Some(vec![Effect::Adopt { agent: "claude".into(), key: "a1".into(), label: "바깥".into(), fork: false, cwd: None }]));
+        assert_eq!(s.adopt_key(&k(KeyCode::Enter)), Some(vec![Effect::Adopt { agent: "claude".into(), key: "a1".into(), label: "바깥".into(), fork: false, cwd: None, cb: None }]));
         s.adopt.as_mut().unwrap().busy = Some((1, "바깥".into()));
         assert!(crate::view::screen(&mut s, 100, 30).contains("이어받는 중: 바깥"));
         let shift_enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT);
@@ -515,7 +477,7 @@ mod tests {
         for c in "abcd-1".chars() {
             s.adopt_key(&k(KeyCode::Char(c)));
         }
-        assert_eq!(s.adopt_key(&k(KeyCode::Enter)), Some(vec![Effect::Adopt { agent: "claude".into(), key: "abcd-1".into(), label: "abcd-1".into(), fork: false, cwd: Some("/w/here".into()) }]), "기록을 못 읽었으면 지금 폴더");
+        assert_eq!(s.adopt_key(&k(KeyCode::Enter)), Some(vec![Effect::Adopt { agent: "claude".into(), key: "abcd-1".into(), label: "abcd-1".into(), fork: false, cwd: Some("/w/here".into()), cb: None }]), "기록을 못 읽었으면 지금 폴더");
     }
 
     /// 그 이름이 든 줄에서 폴더·때 칸(` · 01-01`)이 시작하는 화면 폭
@@ -536,13 +498,9 @@ mod tests {
         s.adopt_conflict("claude", "a1", "바깥", None, "aaaa1111-x", Some(&o));
         let c = s.confirm.as_ref().unwrap();
         assert!(c.lines[0].contains("바깥 (aaaa1111)") && c.lines[0].contains("pid 7 · interactive · cli · /w"), "{:?}", c.lines);
-        assert_eq!(c.yes, vec![Effect::Adopt { agent: "claude".into(), key: "a1".into(), label: "바깥".into(), fork: false, cwd: None }]);
-        assert_eq!(c.alt, Some(vec![Effect::Adopt { agent: "claude".into(), key: "a1".into(), label: "바깥".into(), fork: true, cwd: None }]));
+        assert_eq!(c.yes, vec![Effect::Adopt { agent: "claude".into(), key: "a1".into(), label: "바깥".into(), fork: false, cwd: None, cb: None }]);
+        assert_eq!(c.alt, Some(vec![Effect::Adopt { agent: "claude".into(), key: "a1".into(), label: "바깥".into(), fork: true, cwd: None, cb: None }]));
         assert_eq!(c.key(&k(KeyCode::Char('f'))), ConfirmOutcome::Alt);
-        s.prompt_conflict("막힌 질문".into(), "이어 가지 않았다: …".into());
-        let c = s.confirm.as_ref().unwrap();
-        assert_eq!(c.yes, vec![Effect::Prompt("막힌 질문".into())]);
-        assert_eq!(c.alt, Some(vec![Effect::ForkSession { session_id: "s".into(), then_prompt: Some("막힌 질문".into()) }]));
     }
 
     fn asked(ticket: u64) -> Asked {
@@ -598,17 +556,6 @@ mod tests {
         assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("옛 코어")));
         s.adopt_answered(asked(7), Err((Some(porchr_proto::rpc::code::AGENT_SESSION_TAKEN), "이어받지 않았다: 지우는 중인 …".into())));
         assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("바깥을 이어받지 못했다: 이어받지 않았다: 지우는 중인")), "코어 글 그대로: {:?}", s.notice);
-    }
-
-    /// fork 오류 글 (검토 R11): 턴 도중·아직 대화 없음·옛 코어는 까닭, 그 밖은 코어 글 그대로
-    #[test]
-    fn fork_error_texts() {
-        use porchr_proto::rpc::code;
-        assert!(fork_error_text(Some(code::SESSION_BUSY), "busy", "abcdefgh-1").contains("턴 도중"));
-        assert!(fork_error_text(Some(code::INVALID_PARAMS), "x", "abcdefgh-1").contains("아직 대화가 없다"));
-        assert!(fork_error_text(Some(code::METHOD_NOT_FOUND), "x", "abcdefgh-1").contains("옛 코어"));
-        let missing = fork_error_text(Some(code::AGENT_SESSION_MISSING), "fork하지 않았다: fork할 에이전트 대화 …의 기록이 없다", "abcdefgh-1");
-        assert!(missing.contains("abcdefgh") && missing.contains("기록이 없다"), "{missing}");
     }
 
     /// 옛 코어 (검토 R5): 목록 자리에 그 까닭만, Enter는 이어받으려 하지 않는다

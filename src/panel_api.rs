@@ -783,6 +783,14 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
     // 유니코드 소문자·앞뒤 빈칸 떼기 (Lua string.lower·%s는 ASCII만: 고르기 창의 대소문자 무시 거르기, 로드맵 UP-6c)
     s.set("lower", lua.create_function(|_, t: String| Ok(t.to_lowercase()))?)?;
     s.set("trim", lua.create_function(|_, t: String| Ok(t.trim().to_string()))?)?;
+    // 유니코드 정규화 NFC (Finder가 만든 한글 폴더 이름은 NFD일 때가 많고 입력기는 NFC로 친다: 폴더 고르기가 이름을 맞댈 때, 로드맵 UP-6c2)
+    s.set(
+        "nfc",
+        lua.create_function(|_, t: String| {
+            use unicode_normalization::UnicodeNormalization;
+            Ok(t.nfc().collect::<String>())
+        })?,
+    )?;
     // 글자 모음(화면의 한 글자: NFD 한글·ZWJ 그림 글자도 하나)으로 나눈 목록 (로드맵 UP-6b: 찾기 줄이 보이는 첫 글자를 모음 단위로 넘긴다)
     s.set(
         "graphemes",

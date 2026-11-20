@@ -229,6 +229,9 @@ app.adopt_open_later:
 app.adopt_failed:
   en: "Did not adopt %{name}: %{error}"
   ko: "%{name}을 이어받지 못했다: %{error}"
+app.agent_sessions_failed:
+  en: "Could not get the list: %{error} · type a session id or name and press Enter"
+  ko: "목록을 받지 못했다: %{error} · 세션 id나 이름을 치고 Enter"
 app.adopt_unsupported:
   en: "The running core cannot adopt agent sessions (an older core: restart it with `porchr stop` when no turn is running)"
   ko: "도는 코어가 에이전트 세션 이어받기를 모른다 (옛 코어: 도는 턴이 없을 때 `porchr stop`으로 다시 띄운다)"

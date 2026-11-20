@@ -1356,7 +1356,7 @@ fn draw_adopt(f: &mut Frame, area: Rect, s: &mut UiState) {
             let (todo, st) = match (&e.porchr_session_id, &e.open) {
                 (Some(id), _) if sessions.get(id).is_some() => (t!("view.adopt_enter_owner", name = sessions.get(id).map(crate::sessions::label).unwrap_or_default()).into_owned(), hl(Hl::TreeCurrent)),
                 (Some(id), _) => (t!("view.adopt_enter_leaving", id = crate::sessions::short(id)).into_owned(), hl(Hl::Warn)),
-                (None, Some(o)) => (t!("view.adopt_enter_open", who = crate::adopt::open_text(o, |p| ap.tilde(p))).into_owned(), hl(Hl::Warn)),
+                (None, Some(o)) => (t!("view.adopt_enter_open", who = crate::adopt_api::open_text(o)).into_owned(), hl(Hl::Warn)),
                 (None, None) => (t!("view.adopt_enter_adopt").into_owned(), Style::new()),
             };
             detail.push(Line::styled(truncate(&todo, inner_w), st));

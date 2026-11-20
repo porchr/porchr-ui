@@ -157,7 +157,7 @@ pub enum Effect {
     LoadAgentSessions(String),
     /// 에이전트 세션을 이어받는다 (`session.adopt`, 뒤에서: 앞 대화를 받을 때까지 30초까지 걸린다). `key`는 id나 이름, `label`은 보이는 이름,
     /// `fork`면 원래 세션은 그대로 두고 fork해서, `cwd`는 기록을 읽지 못했을 때 그 세션의 시작 폴더로 줄 폴더
-    Adopt { agent: String, key: String, label: String, fork: bool, cwd: Option<String> },
+    Adopt { agent: String, key: String, label: String, fork: bool, cwd: Option<String>, cb: Option<u64> },
     /// 세션을 fork하고 새 세션으로 간다 (`session.fork`, 로드맵 U-d2, ADR-0038 결정 5). `then_prompt`: 그 글을 새 세션에 보낸다
     /// (이어 가기가 막혀 충돌 창에서 fork를 골랐다: 보내려던 글. 앞 세션의 입력창은 비운다)
     ForkSession { session_id: String, then_prompt: Option<String> },
@@ -1407,14 +1407,14 @@ impl UiState {
         match o {
             ConfirmOutcome::Yes => {
                 let c = self.confirm.take();
-                let cb = answered(c.as_ref().and_then(|c| c.cb), Some("all"));
+                let cb = answered(c.as_ref().filter(|c| !c.cb_in_effects).and_then(|c| c.cb), Some("all"));
                 c.map(|c| c.yes).unwrap_or_default().into_iter().chain(cb).collect()
             }
             // 둘째 갈래가 없는 확인 창이면 아무것도 하지 않는다 (창은 그대로)
             ConfirmOutcome::Alt if self.confirm.as_ref().is_some_and(|c| c.alt.is_none()) => vec![],
             ConfirmOutcome::Alt => {
                 let c = self.confirm.take();
-                let cb = answered(c.as_ref().and_then(|c| c.cb), Some("main_only"));
+                let cb = answered(c.as_ref().filter(|c| !c.cb_in_effects).and_then(|c| c.cb), Some("main_only"));
                 c.and_then(|c| c.alt).unwrap_or_default().into_iter().chain(cb).collect()
             }
             ConfirmOutcome::No => answered(self.confirm.take().and_then(|c| c.cb), None).into_iter().collect(),
