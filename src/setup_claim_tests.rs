@@ -257,3 +257,59 @@ fn close_always_works_and_stale_answers_are_dropped() {
     assert!(st.setup_answered(old, "auto").is_empty() && st.setup.open, "옛 창의 답");
     assert!(st.setup_answered(st.setup.id, "없는-답").is_empty() && st.setup.open, "창이 보이지 않은 답");
 }
+
+/// 엔진 최소판도 0.3초 안에 막은 답 뒤에 막기를 다시 건다 (플러그인 창과 같다: 그 뒤 Enter 하나로 정해지지 않게)
+#[test]
+fn minimal_window_rearms_after_a_refused_answer_in_the_settle_time() {
+    let (mut l, mut st) = host("none");
+    let h = &mut l.host;
+    st.ask_settle = std::time::Duration::from_millis(80);
+    show(&mut st, false, false);
+    frame(h, &mut st);
+    key(h, &mut st, ch('3'));
+    assert!(key(h, &mut st, code(KeyCode::Enter)).is_empty(), "막 보였다");
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    frame(h, &mut st);
+    assert!(key(h, &mut st, code(KeyCode::Enter)).is_empty(), "잠깐 안의 키(3, Enter) 뒤 첫 답");
+    assert_eq!(key(h, &mut st, code(KeyCode::Enter)), set("bypass"));
+}
+
+/// 같은 창이 플러그인 창 ↔ 최소판으로 바뀌어 보이면 다시 재고 첫 답을 막는다 (둘은 고른 줄을 따로 갖는다). 최소판으로 바뀌면 최소판의 고른 줄은 빈다
+#[test]
+fn switching_between_the_plugin_window_and_the_minimal_one_blocks_the_next_answer() {
+    let (mut l, mut st) = host("claim");
+    let h = &mut l.host;
+    show(&mut st, true, false);
+    frame(h, &mut st);
+    key(h, &mut st, ch('3'));
+    h.lua.load(r#"porchr.win.hide("setup", true)"#).exec().unwrap();
+    let scr = frame(h, &mut st);
+    let picked = scr.lines().any(|l| l.contains("❯ 1.") || l.contains("❯ 2.") || l.contains("❯ 3."));
+    assert!(scr.contains("┌ 처음 실행 · 권한 모드") && !picked, "최소판, 고른 줄 없음\n{scr}");
+    key(h, &mut st, ch('1'));
+    assert!(key(h, &mut st, code(KeyCode::Enter)).is_empty(), "바뀐 뒤 첫 답");
+    assert!(st.history.iter().any(|n| n.msg.contains("다시 그려져")), "{:?}", st.history.last());
+    // 다시 플러그인 창으로 (그 창은 3을 고른 채): 첫 답은 막는다
+    h.lua.load(r#"porchr.win.hide("setup", false)"#).exec().unwrap();
+    frame(h, &mut st);
+    assert!(st.setup_by_plugin());
+    assert!(key(h, &mut st, code(KeyCode::Enter)).is_empty() && st.setup.open, "플러그인 창으로 바뀐 뒤 첫 답");
+    assert_eq!(key(h, &mut st, code(KeyCode::Enter)), set("bypass"), "보고 다시 Enter");
+}
+
+/// 화면 플러그인의 답은 그 플러그인 창이 다 보였을 때만 (최소판이 보인 창에는 받지 않는다). 최소판은 꾸밈 없는 Enter만 답
+#[test]
+fn plugin_answers_need_the_plugin_window_and_the_minimal_takes_only_a_plain_enter() {
+    let (mut l, mut st) = host("none");
+    let h = &mut l.host;
+    show(&mut st, true, false);
+    frame(h, &mut st);
+    st.ask_gate.borrow_mut().user_input(true);
+    let _ = h.lua.load(r#"ANSWER_NOW("auto")"#).exec();
+    st.ask_gate.borrow_mut().user_input(false);
+    assert!(last(h).1.is_some_and(|m| m.contains("다 보이지 않아")) && st.setup.open, "최소판이 보인 창: {:?}", last(h));
+    key(h, &mut st, ch('2'));
+    assert!(key(h, &mut st, KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT)).is_empty() && st.setup.open, "Shift+Enter는 답이 아니다");
+    assert!(key(h, &mut st, code(KeyCode::Enter)).is_empty(), "받지 않은 키(Shift+Enter) 뒤 첫 답");
+    assert_eq!(key(h, &mut st, code(KeyCode::Enter)), set("auto"));
+}

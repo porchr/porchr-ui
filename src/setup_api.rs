@@ -42,17 +42,19 @@ pub struct Gate {
     pub minimal: Option<u64>,
     /// 지금 창과 보인 뒤 잠깐 답을 받지 않나 (사용자 키로도 켤 때도 아닌 때 열었다)
     opened: Option<(u64, bool)>,
-    /// 지금 창이 (맡은 창이나 최소판에) 다 보이기 시작한 때
-    shown: Option<(u64, Instant)>,
-    /// 다음 답 하나를 받지 않는다 (창이 받지 않은 키·보이기 전·잠깐 안에 온 키 뒤)
+    /// 지금 창이 (맡은 창이나 최소판에) 다 보이기 시작한 때와 어디에 보였나 (true = 엔진 최소판)
+    shown: Option<(u64, Instant, bool)>,
+    /// 다음 답 하나를 받지 않는다 (창이 받지 않은 키·보이기 전·잠깐 안에 온 키 뒤, 보이는 곳이 바뀐 뒤)
     pub guard: bool,
+    /// 그 막기가 보이는 곳이 바뀌어서다 (까닭 글)
+    switched: bool,
     /// 보이기 시작한 뒤 답을 받지 않는 시간 (답 창과 같다, 시험은 0)
     pub settle: Duration,
 }
 
 impl Default for Gate {
     fn default() -> Self {
-        Gate { last: 0, claimed: None, visible: None, minimal: None, opened: None, shown: None, guard: false, settle: crate::ask::SETTLE }
+        Gate { last: 0, claimed: None, visible: None, minimal: None, opened: None, shown: None, guard: false, switched: false, settle: crate::ask::SETTLE }
     }
 }
 
@@ -62,15 +64,30 @@ impl Gate {
         self.last += 1;
         self.opened = Some((self.last, settle));
         self.guard = false;
+        self.switched = false;
         self.last
     }
 
-    /// 그림마다: 다 보인 창 (맡은 창이나 최소판). 새로 보이기 시작하면 그때부터 잰다
-    pub fn note_shown(&mut self, id: Option<u64>) {
+    /// 그림마다: 다 보인 창과 어디에 보였나 (맡은 창이나 최소판). 새로 보이기 시작하면 그때부터 잰다. **같은 창이 맡은 창 ↔ 최소판으로 바뀌어
+    /// 보이면** 다시 재고 그 뒤 첫 답을 막는다 (둘은 고른 줄을 따로 갖는다: 고른 줄이 눈앞에서 바뀐 바로 뒤의 Enter가 답이 되지 않게).
+    /// 최소판으로 바뀌었으면 true (부르는 쪽이 최소판의 고른 줄을 비운다)
+    pub fn note_shown(&mut self, id: Option<u64>, minimal: bool) -> bool {
         match (id, self.shown) {
-            (Some(now), Some((was, _))) if now == was => {}
-            (Some(now), _) => self.shown = Some((now, Instant::now())),
-            (None, _) => self.shown = None,
+            (Some(now), Some((was, _, m))) if now == was && m == minimal => false,
+            (Some(now), Some((was, _, _))) if now == was => {
+                self.shown = Some((now, Instant::now(), minimal));
+                self.guard = true;
+                self.switched = true;
+                minimal
+            }
+            (Some(now), _) => {
+                self.shown = Some((now, Instant::now(), minimal));
+                false
+            }
+            (None, _) => {
+                self.shown = None;
+                false
+            }
         }
     }
 
@@ -80,7 +97,7 @@ impl Gate {
 
     fn settled(&self, id: u64) -> bool {
         match self.opened {
-            Some((o, true)) if o == id => self.shown.is_some_and(|(s, at)| s == id && at.elapsed() >= self.settle),
+            Some((o, true)) if o == id => self.shown.is_some_and(|(s, at, _)| s == id && at.elapsed() >= self.settle),
             _ => true,
         }
     }
@@ -98,9 +115,11 @@ impl Gate {
         }
     }
 
-    /// 답을 받아도 되나 (사용자 키인가는 부르는 쪽이 본다). 안 되면 까닭 (막았으면 다음 답은 받는다)
-    pub fn may_answer(&mut self, id: u64) -> Result<(), String> {
-        if !self.shown_now(id) {
+    /// 답을 받아도 되나 (사용자 키인가는 부르는 쪽이 본다). `minimal`: 엔진 최소판의 Enter (아니면 화면 플러그인의 `porchr.setup.answer`:
+    /// 그 플러그인 창이 다 보였을 때만, 최소판이 보인 창에는 받지 않는다). 안 되면 까닭 (막았으면 다음 답은 받는다)
+    pub fn may_answer(&mut self, id: u64, minimal: bool) -> Result<(), String> {
+        let shown = if minimal { self.minimal == Some(id) } else { self.visible == Some(id) };
+        if !shown {
             return Err(t!("setup.not_shown").into_owned());
         }
         if !self.settled(id) {
@@ -108,7 +127,8 @@ impl Gate {
             return Err(t!("ask.just_shown").into_owned());
         }
         if std::mem::take(&mut self.guard) {
-            return Err(t!("setup.typed_before").into_owned());
+            let why = if std::mem::take(&mut self.switched) { t!("setup.redrawn") } else { t!("setup.typed_before") };
+            return Err(why.into_owned());
         }
         Ok(())
     }
@@ -183,7 +203,7 @@ pub fn install(
                 if !a.borrow().by_user() {
                     return Ok((false, Some(t!("ask.not_user").into_owned())));
                 }
-                if let Err(m) = g.borrow_mut().may_answer(id) {
+                if let Err(m) = g.borrow_mut().may_answer(id, false) {
                     return Ok((false, Some(m)));
                 }
                 c.borrow_mut().push(crate::plugin::Cmd::SetupAnswer(id, choice));
@@ -212,7 +232,7 @@ mod tests {
 
     fn shown(g: &mut Gate, id: u64) {
         g.visible = Some(id);
-        g.note_shown(Some(id));
+        g.note_shown(Some(id), false);
     }
 
     /// 보이기 전이면 받지 않는다, 받지 않은 키 뒤 첫 답도 (↑↓ 고르기로 풀린다, 숫자는 풀지 않는다)
@@ -221,18 +241,18 @@ mod tests {
         porchr_client::lang::pin(porchr_proto::Lang::Ko);
         let mut g = Gate::default();
         let id = g.open(false);
-        assert!(g.may_answer(id).unwrap_err().contains("다 보이지 않아"), "보이기 전");
+        assert!(g.may_answer(id, false).unwrap_err().contains("다 보이지 않아"), "보이기 전");
         shown(&mut g, id);
-        assert_eq!(g.may_answer(id), Ok(()), "켤 때·사용자 키로 연 창은 잠깐을 재지 않는다");
+        assert_eq!(g.may_answer(id, false), Ok(()), "켤 때·사용자 키로 연 창은 잠깐을 재지 않는다");
         g.key(id, KeyKind::Unbound);
         g.key(id, KeyKind::BoundChar);
-        assert!(g.may_answer(id).unwrap_err().contains("치던"), "글자 뒤 숫자 뒤 Enter (… 3⏎)");
-        assert_eq!(g.may_answer(id), Ok(()), "막은 뒤 다음 답은 받는다");
+        assert!(g.may_answer(id, false).unwrap_err().contains("치던"), "글자 뒤 숫자 뒤 Enter (… 3⏎)");
+        assert_eq!(g.may_answer(id, false), Ok(()), "막은 뒤 다음 답은 받는다");
         g.key(id, KeyKind::Unbound);
         g.key(id, KeyKind::BoundOther);
-        assert_eq!(g.may_answer(id), Ok(()), "↑↓로 고르면 풀린다");
+        assert_eq!(g.may_answer(id, false), Ok(()), "↑↓로 고르면 풀린다");
         g.key(id, KeyKind::BoundChar);
-        assert_eq!(g.may_answer(id), Ok(()), "숫자만이면 답이다");
+        assert_eq!(g.may_answer(id, false), Ok(()), "숫자만이면 답이다");
     }
 
     /// 보이기 전에 온 키는 가드를 건다 (치던 글)
@@ -243,8 +263,8 @@ mod tests {
         let id = g.open(false);
         g.key(id, KeyKind::BoundOther);
         shown(&mut g, id);
-        assert!(g.may_answer(id).is_err());
-        assert_eq!(g.may_answer(id), Ok(()));
+        assert!(g.may_answer(id, false).is_err());
+        assert_eq!(g.may_answer(id, false), Ok(()));
     }
 
     /// 플러그인·타이머가 연 창: 보인 뒤 잠깐은 답을 받지 않고, 그 안에 친 키 뒤 첫 답도
@@ -254,13 +274,13 @@ mod tests {
         let mut g = Gate { settle: Duration::from_millis(40), ..Default::default() };
         let id = g.open(true);
         shown(&mut g, id);
-        assert!(g.may_answer(id).unwrap_err().contains("방금 뜬"));
+        assert!(g.may_answer(id, false).unwrap_err().contains("방금 뜬"));
         g.key(id, KeyKind::BoundChar);
         std::thread::sleep(Duration::from_millis(60));
-        assert!(g.may_answer(id).is_err(), "잠깐 안에 친 키 뒤 첫 답");
-        assert_eq!(g.may_answer(id), Ok(()));
+        assert!(g.may_answer(id, false).is_err(), "잠깐 안에 친 키 뒤 첫 답");
+        assert_eq!(g.may_answer(id, false), Ok(()));
         // 다른 창이면 지난 창의 보임은 그 창 것이 아니다
         let next = g.open(true);
-        assert!(g.may_answer(next).is_err());
+        assert!(g.may_answer(next, false).is_err());
     }
 }

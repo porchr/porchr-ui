@@ -9,3 +9,6 @@ setup.typed_before:
 setup.closed:
   en: "The first-run window is already closed or changed, so the answer wasn't taken"
   ko: "처음 실행 창이 이미 닫혔거나 바뀌어 답을 받지 않았다"
+setup.redrawn:
+  en: "The first-run window was just redrawn somewhere else (the chosen line may have changed), so this wasn't taken as an answer. Check the chosen line and press Enter again"
+  ko: "처음 실행 창이 방금 다른 모양으로 다시 그려져(고른 줄이 바뀌었을 수 있다) 답으로 받지 않았다. 고른 줄을 보고 다시 Enter"

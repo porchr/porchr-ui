@@ -643,7 +643,11 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         let mut g = s.setup_gate.borrow_mut();
         g.visible = setup_seen;
         g.minimal = setup_min;
-        g.note_shown(setup_seen.or(setup_min));
+        // 같은 창이 맡은 창 ↔ 최소판으로 바뀌어 보이면 다시 재고 첫 답을 막는다. 최소판으로 바뀌었으면 최소판의 고른 줄을 비운다
+        // (플러그인 창에서 고른 것과 다른, 앞에 최소판에서 고른 줄이 남지 않게)
+        if g.note_shown(setup_seen.or(setup_min), setup_min.is_some()) {
+            s.setup.cursor = None;
+        }
     }
     s.wins.set_layout(full, &placed);
 }

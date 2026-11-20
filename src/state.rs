@@ -1422,18 +1422,24 @@ impl UiState {
         let id = self.setup.id;
         let out = self.setup.key(key);
         let gate = self.setup_gate.clone();
-        match out {
-            KeyOut::Answer(_, choice) => {
-                let ok = gate.borrow_mut().may_answer(id);
+        // 키의 갈래 (화면 플러그인 창의 키와 같게: Enter·숫자는 막기를 바꾸지 않고, ↑↓는 풀고, 받지 않은 키는 건다)
+        let kind = match out {
+            KeyOut::Answer(_, ref choice) => {
+                let ok = gate.borrow_mut().may_answer(id, true);
                 match ok {
-                    Ok(()) => return self.setup_answered(id, &choice),
+                    Ok(()) => return self.setup_answered(id, choice),
                     Err(m) => self.warn(m),
                 }
+                KeyKind::BoundChar
             }
-            KeyOut::Close | KeyOut::Nothing => {}
-            KeyOut::Moved => gate.borrow_mut().key(id, KeyKind::BoundOther),
-            KeyOut::Picked => gate.borrow_mut().key(id, KeyKind::BoundChar),
-            KeyOut::Ignored => gate.borrow_mut().key(id, KeyKind::Unbound),
+            KeyOut::Close => return vec![],
+            KeyOut::Nothing | KeyOut::Picked => KeyKind::BoundChar,
+            KeyOut::Moved => KeyKind::BoundOther,
+            KeyOut::Ignored => KeyKind::Unbound,
+        };
+        // 막은 답 뒤에도 (보인 뒤 잠깐 안이면 다시 건다: 플러그인 창과 같다)
+        if self.setup.open && self.setup.id == id {
+            gate.borrow_mut().key(id, kind);
         }
         vec![]
     }

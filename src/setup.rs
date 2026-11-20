@@ -107,6 +107,8 @@ impl SetupWin {
                 }
                 KeyOut::Ignored
             }
+            // 꾸밈 키가 붙은 Enter는 답이 아니다 (화면 플러그인 창이 묶은 것도 꾸밈 없는 Enter만)
+            KeyCode::Enter if !key.modifiers.is_empty() => KeyOut::Ignored,
             KeyCode::Enter => match (self.cursor, self.info.as_ref()) {
                 (Some(i), Some(info)) => match info.choices.get(i) {
                     Some(c) => KeyOut::Answer(info.agent.clone(), c.choice.clone()),
