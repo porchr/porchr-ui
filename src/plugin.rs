@@ -8,7 +8,7 @@
 //!   `{ { "▾ ", "TreeFolder" }, { "~/x", { fg = "#89b4fa", bold = true } }, data = 값 }`: 조각 = 글 | `{글, 이름표 | 꾸밈 표}`, 꾸밈 표는
 //!   `fg` `bg`(테마 색 글) `bold` `italic` `underline` `strikethrough` `reverse` `dim`, `data`는 엔진이 들고만 있는 아무 Lua 값.
 //!   이름표는 그릴 때 테마로 푼다 (모르는 이름은 꾸밈 없이). 버퍼·창 저장소는 Lua가 바로 바꿔서 바로 읽어도 맞고, 세션을 바꿔도 남는다
-//! - **글자 `porchr.str`**: `width(s)`, `truncate(s, w, tail = "…")`, `pad(s, w)`, `wrap(s, w)` (엔진의 폭: 한글 두 칸, 글자 모음은 한 덩어리)
+//! - **글자 `porchr.str`**: `width(s)`, `truncate(s, w, tail = "…")`, `pad(s, w)`, `wrap(s, w)`, `graphemes(s)`(글자 모음 목록, 로드맵 UP-6b) (엔진의 폭: 한글 두 칸, 글자 모음은 한 덩어리)
 //! - **창 `porchr.win`**: `open(buf, opts)` → 번호, `set_config(w, opts)`(준 칸만), `close(w)`, `get(name)` → 번호|nil, `set_cursor(w, row)`,
 //!   `get_cursor(w)`, `reveal(w, first, last?)`, `get_view(w)` → `{width, height, top}`(마지막으로 푼 글 칸, 처음 크기는 그리기 전
 //!   `on_ui("win")`으로), `focus(w)`, `hide(w, true|false)`, `set_term_cursor(w, row?, col?)`, `get_prompt(w)`, `set_prompt(w, text)`.
