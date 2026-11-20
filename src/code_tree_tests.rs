@@ -298,7 +298,8 @@ fn nvim_yank_rename_wide_fork_sub_move_and_folder_pick() {
     assert_eq!(width(&t.frame()), width(&before), "다시 누르면 옵션 폭");
     // A: 폴더 골라 새 세션, 고른 뒤에도 트리에 남는다
     t.press("A");
-    assert!(t.st.folder_pick.is_some(), "트리 A");
+    let open: bool = t.h.lua.load(r#"return require("porchr_code.pickers.folder").current() ~= nil"#).eval().unwrap();
+    assert!(open, "트리 A: 폴더 고르기 창 (화면 묶음 pickers)");
     assert_eq!(t.press("/<CR>"), vec![Effect::NewSession(Some("/".into()))]);
     assert_eq!(t.st.focus, WinName::TREE, "트리에 남는다");
     // 트리 밖의 c는 바꾸기 연산자 그대로

@@ -7386,6 +7386,9 @@ mod confirm_claim_tests;
 #[cfg(test)]
 #[path = "setup_claim_tests.rs"]
 mod setup_claim_tests;
+#[cfg(test)]
+#[path = "code_folder_adopt_tests.rs"]
+mod code_folder_adopt_tests;
 
 /// 알림의 맡기·보내기 시험 (로드맵 UP-6a2, notify_api.rs)
 #[cfg(test)]
