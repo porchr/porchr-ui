@@ -15,7 +15,8 @@ fn limits(r: &RateLimit, ts: u64) -> Value {
         .into_iter()
         .map(|(name, w)| json!({"name": name, "utilization": w.utilization, "resets_at": w.resets_at, "status": w.status}))
         .collect();
-    json!({"ts": ts, "windows": windows})
+    // 추가 사용량 (overage: 상태·쓰지 못하는 까닭·쓰는 중인가, 구독 사용량 창이 보인다, 로드맵 UP-6b2)
+    json!({"ts": ts, "windows": windows, "overage_status": r.overage_status, "overage_disabled_reason": r.overage_disabled_reason, "using_overage": r.using_overage})
 }
 
 /// `porchr.status()`: 지금 세션의 상태 묶음
@@ -86,11 +87,13 @@ pub fn status(st: &UiState) -> Value {
     v
 }
 
-/// `porchr.usage()`: 에이전트 이름 → 코어가 모든 세션에서 모은 가장 최근 값 (`{ts, windows, session_id, source}`)
+/// `porchr.usage()`: 에이전트 이름 → 코어가 모든 세션에서 모은 가장 최근 값 (`{agent, ts, windows, overage_status, overage_disabled_reason,
+/// using_overage, session_id, source}`)
 pub fn usage(st: &UiState) -> Value {
     let mut out = serde_json::Map::new();
     for (agent, u) in &st.usage.agents {
         let mut v = limits(&u.rate_limit, u.ts);
+        v["agent"] = json!(agent);
         v["session_id"] = json!(u.session_id);
         v["source"] = serde_json::to_value(u.source).unwrap_or(Value::Null);
         out.insert(agent.clone(), v);

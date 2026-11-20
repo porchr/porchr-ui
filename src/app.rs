@@ -755,13 +755,22 @@ impl App {
                 return Flow::Continue;
             }
             // 플러그인이 코어에 묻는 읽기 (porchr.fetch): 답이나 오류를 콜백으로
-            Effect::Fetch { name, args: _, id } => {
+            Effect::Fetch { name, args, id } => {
                 let answer = if !self.state.connected {
                     Err(t!("app.fetch_disconnected").into_owned())
                 } else {
                     match name.as_str() {
                         // porchr.sessions()와 같은 모양 (검토 R9)
                         "sessions" => Self::session_list(&self.client).await.map_err(|e| format!("{e:#}")).map(|l| serde_json::Value::Array(l.iter().map(|i| crate::plugin::session_json(i, &self.state)).collect())),
+                        // 그 세션의 맥락 보드 (porchr.board()·board_sections()와 같은 모양, 로드맵 UP-6b2: 앞 세션 보드에서 가져오기 창). 세션을 주지 않으면 지금 세션
+                        "board" => {
+                            let session = args.get("session").and_then(|v| v.as_str()).map(String::from).unwrap_or_else(|| self.state.session_id.clone());
+                            self.client
+                                .call_as::<_, BoardResult>(method::BOARD_GET, SessionRef { session_id: session })
+                                .await
+                                .map_err(|e| format!("{e:#}"))
+                                .map(|r| crate::lists_api::board_fetched(&r.session_id, &r.board))
+                        }
                         other => Err(other.to_string()),
                     }
                 };

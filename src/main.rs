@@ -35,6 +35,7 @@ mod jump;
 mod keylog;
 mod keymap;
 mod layout;
+mod lists_api;
 mod look_api;
 mod markdown;
 mod model;

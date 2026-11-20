@@ -2154,6 +2154,7 @@ impl UiState {
                 // 받은 때를 새로 (같은 값이면 알림이 오지 않는다)
                 return Some(Effect::LoadUsage);
             }
+            Action::UsageRefresh => return Some(Effect::LoadUsage),
             Action::PermissionModeNext => return Some(Effect::PermissionModeNext),
             Action::SessionYank => return self.yank_session_id(&self.session_id.clone()),
             Action::TranscriptToggleTools => self.toggle_tools(),

@@ -105,6 +105,8 @@ pub enum Action {
     SessionYank,
     /// 구독 사용량 창 (로드맵 U-c, 코어가 모든 세션에서 모은 값)
     UsageView,
+    /// 구독 사용량을 코어에 다시 묻는다 (받은 때가 새로 바뀐다, 로드맵 UP-6b2: 화면 플러그인의 사용량 창이 열 때 부른다)
+    UsageRefresh,
     /// 권한 모드를 다음 것으로 (Claude Code 터미널의 Shift+Tab 차례, 로드맵 U-b, `session.permission_mode.set`)
     PermissionModeNext,
     SessionNextWaiting,
@@ -332,6 +334,7 @@ impl Action {
         Action::SessionInfo,
         Action::SessionYank,
         Action::UsageView,
+        Action::UsageRefresh,
         Action::PermissionModeNext,
         Action::SessionNextWaiting,
         Action::SessionPrev,
@@ -456,6 +459,7 @@ impl Action {
             Action::SessionRename => "session.rename",
             Action::SessionInfo => "session.info",
             Action::UsageView => "usage.view",
+            Action::UsageRefresh => "usage.refresh",
             Action::PermissionModeNext => "permission_mode.next",
             Action::SessionYank => "session.yank",
             Action::SessionNextWaiting => "session.next_waiting",
@@ -592,6 +596,7 @@ impl Action {
             Action::SessionRename => t!("keymap.session_rename"),
             Action::SessionInfo => t!("keymap.session_info"),
             Action::UsageView => t!("keymap.usage_view"),
+            Action::UsageRefresh => t!("keymap.usage_refresh"),
             Action::PermissionModeNext => t!("keymap.permission_mode_next"),
             Action::SessionYank => t!("keymap.session_yank"),
             Action::SessionNextWaiting => t!("keymap.session_next_waiting"),

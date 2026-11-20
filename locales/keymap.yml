@@ -231,6 +231,9 @@ keymap.session_rename:
 keymap.usage_view:
   en: "Subscription usage"
   ko: "구독 사용량"
+keymap.usage_refresh:
+  en: "Ask again for subscription usage"
+  ko: "구독 사용량 다시 묻기"
 keymap.session_info:
   en: "Session info"
   ko: "세션 정보"
