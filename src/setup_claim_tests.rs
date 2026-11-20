@@ -138,6 +138,15 @@ fn typing_before_enter_is_not_an_answer() {
     assert!(key(h, &mut st, code(KeyCode::Enter)).is_empty(), "… 3⏎: 3이 bypass를 골랐어도 답이 아니다");
     assert!(st.setup.open && last(h).0 == Some(false) && last(h).1.is_some_and(|m| m.contains("치던")), "{:?}", last(h));
     assert_eq!(key(h, &mut st, code(KeyCode::Enter)), set("bypass"), "다시 Enter면 답");
+    // 고르지 않은 Enter는 막기를 풀지 않는다: "abc⏎3⏎"의 둘째 Enter도 답이 아니다
+    show(&mut st, true, false);
+    frame(h, &mut st);
+    for c in "abc".chars() {
+        key(h, &mut st, ch(c));
+    }
+    assert!(key(h, &mut st, code(KeyCode::Enter)).is_empty(), "고른 줄이 없다");
+    key(h, &mut st, ch('3'));
+    assert!(key(h, &mut st, code(KeyCode::Enter)).is_empty() && st.setup.open, "치던 글 뒤의 Enter");
     // ↑로 고르면 풀린다
     show(&mut st, false, true);
     frame(h, &mut st);

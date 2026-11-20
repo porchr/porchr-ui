@@ -1785,7 +1785,8 @@ impl PluginHost {
         let id = st.setup.id;
         let effects = self.panel_key(key, st, WinName::SETUP, true, false).unwrap_or_default();
         let plain_char = matches!(key.code, KeyCode::Char(_)) && !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-        let kind = match (self.win_consumed, plain_char) {
+        // Enter는 답 키다: 고르지 않은 Enter(창이 아무것도 하지 않았다)가 치던 글의 막기를 풀지 않게 글자처럼 둔다 ("abc⏎3⏎"의 둘째 Enter)
+        let kind = match (self.win_consumed, plain_char || key.code == KeyCode::Enter) {
             (false, _) => KeyKind::Unbound,
             (true, true) => KeyKind::BoundChar,
             (true, false) => KeyKind::BoundOther,

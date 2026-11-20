@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 pub enum KeyKind {
     /// 창이 받지 않은 키 (치던 글자 등)
     Unbound,
-    /// 창이 받은 글자 키 (숫자로 고르기 등): 가드를 바꾸지 않는다
+    /// 창이 받은 글자 키 (숫자로 고르기 등)와 Enter: 가드를 바꾸지 않는다
     BoundChar,
     /// 창이 받은 글자가 아닌 키 (↑↓·Ctrl+N/P): 고르기다, 가드를 푼다
     BoundOther,
