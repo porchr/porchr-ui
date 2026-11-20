@@ -63,3 +63,6 @@ discover.answer_unreadable:
 discover.answer_not_keymap:
   en: "The plugin chosen in the first-run window (%{name}) is not a control plugin (kind = \"keymap\"). Using the default"
   ko: "처음 실행 창에서 고른 플러그인(%{name})은 조작 플러그인(kind = \"keymap\")이 아니다. 기본으로 돈다"
+discover.keymap_disabled:
+  en: "%{name} is turned off in the config file's [ui] disable"
+  ko: "%{name}은 설정 파일 [ui] disable로 껐다"

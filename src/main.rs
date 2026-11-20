@@ -199,9 +199,10 @@ async fn main() -> Result<()> {
         },
         keymap_answer.as_deref(),
     );
-    let mut notices = found.notices;
+    let mut notices = found.notices.clone();
     notices.extend(lang_warning);
     let (plugin, failed) = load_plugins(&found.plugins, found.user_init.as_ref(), &mut notices);
+    answer_failed_notice(&found, &failed, &mut notices);
     // 테마·아이콘 (묶음 E): 설정 파일 [ui]가 먼저, 그다음 플러그인 porchr.opt. 테마 파일은 읽은 플러그인의 themes/만 (검토 R15)
     let loaded: Vec<discover::PluginSource> = found.plugins.iter().enumerate().filter(|(i, _)| !failed.contains(i)).map(|(_, p)| p.clone()).collect();
     let look = choose_look(&paths, if plugin.is_some() { &loaded } else { &[] }, plugin.as_ref(), &mut notices);
@@ -309,6 +310,18 @@ async fn main() -> Result<()> {
     result
 }
 
+/// 처음 실행 창에서 고른 조작 플러그인을 읽지 못했으면(Lua 오류) 다시 고르는 길을 알린다: 내장 키맵에는 `setup.keymap` 키가 없다
+fn answer_failed_notice(found: &discover::Found, failed: &[usize], notices: &mut Vec<String>) {
+    if found.keymap_from != discover::KeymapFrom::Answer {
+        return;
+    }
+    if let Some((i, p)) = found.plugins.iter().enumerate().find(|(_, p)| p.keymap.is_some()) {
+        if failed.contains(&i) {
+            notices.push(t!("main.keymap_answer_failed", name = p.name.clone().unwrap_or_default()).into_owned());
+        }
+    }
+}
+
 /// 읽은 조작 플러그인의 이름 (처음 실행 창의 조작 고르기가 "지금"으로 보인다). 플러그인을 하나도 읽지 못했으면 없다
 fn loaded_keymap(loaded: &[discover::PluginSource], any: bool) -> Option<String> {
     any.then(|| loaded.iter().find(|p| p.keymap.is_some()).and_then(|p| p.name.clone())).flatten()
@@ -346,10 +359,11 @@ async fn reload_plugins(app: &mut App) {
     let answer = app.keymap_answer().await;
     let args = app.plugin_args.clone();
     let found = discover::discover_with(&args.request(), answer.as_deref());
-    let mut notices = found.notices;
+    let mut notices = found.notices.clone();
     theme::reset_plugin_hls();
     icons::reset_plugin_sets();
     let (plugin, failed) = load_plugins(&found.plugins, found.user_init.as_ref(), &mut notices);
+    answer_failed_notice(&found, &failed, &mut notices);
     let loaded: Vec<discover::PluginSource> = found.plugins.iter().enumerate().filter(|(i, _)| !failed.contains(i)).map(|(_, p)| p.clone()).collect();
     let look = choose_look(app.paths(), if plugin.is_some() { &loaded } else { &[] }, plugin.as_ref(), &mut notices);
     let keymap = loaded_keymap(&loaded, plugin.is_some());
