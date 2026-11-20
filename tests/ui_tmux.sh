@@ -3194,6 +3194,8 @@ keys Space; text "fN"; wait_for "session.new_folder을(를) 등록한" || fail "
 has "┌ 새 세션 · 폴더 고르기" && fail "pickers를 끄면 폴더 고르기 창이 없다"
 keys Space; text "fa"; wait_for "session.adopt을(를) 등록한" || fail "pickers를 끄면 Space fa도 알리기만"
 has "에이전트 세션 이어받기" && fail "pickers를 끄면 이어받기 창이 없다"
+# 알림 창(색 테두리)이 처음 실행 창 옆으로 삐져나와 같은 줄에 보이지 않게, 알림이 사라진 뒤에 연다
+for _ in $(seq 1 150); do has "session.adopt을(를) 등록한" || break; sleep 0.1; done
 keys Space; text "ap"; wait_for "$FIRST" || fail "pickers를 끄면 처음 실행 창은 엔진 최소판"
 has "sandboxed container/VM" || fail "최소판도 같은 글 (bypass 경고)"
 fp_colored "처음 실행 · 권한 모드" && fail "최소판 처음 실행 창은 색이 없다 (테두리·제목)"
