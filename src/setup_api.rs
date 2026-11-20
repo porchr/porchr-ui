@@ -48,13 +48,15 @@ pub struct Gate {
     pub guard: bool,
     /// 그 막기가 보이는 곳이 바뀌어서다 (까닭 글)
     switched: bool,
+    /// 마지막으로 다 보인 창과 어디에 보였나 (true = 엔진 최소판). 다 보인 창이 없는 그림에도 지우지 않는다: 숨었다가 다른 곳에 다시 보여도 바뀜을 안다
+    last_place: Option<(u64, bool)>,
     /// 보이기 시작한 뒤 답을 받지 않는 시간 (답 창과 같다, 시험은 0)
     pub settle: Duration,
 }
 
 impl Default for Gate {
     fn default() -> Self {
-        Gate { last: 0, claimed: None, visible: None, minimal: None, opened: None, shown: None, guard: false, switched: false, settle: crate::ask::SETTLE }
+        Gate { last: 0, claimed: None, visible: None, minimal: None, opened: None, shown: None, guard: false, switched: false, last_place: None, settle: crate::ask::SETTLE }
     }
 }
 
@@ -72,23 +74,23 @@ impl Gate {
     /// 보이면** 다시 재고 그 뒤 첫 답을 막는다 (둘은 고른 줄을 따로 갖는다: 고른 줄이 눈앞에서 바뀐 바로 뒤의 Enter가 답이 되지 않게).
     /// 최소판으로 바뀌었으면 true (부르는 쪽이 최소판의 고른 줄을 비운다)
     pub fn note_shown(&mut self, id: Option<u64>, minimal: bool) -> bool {
-        match (id, self.shown) {
-            (Some(now), Some((was, _, m))) if now == was && m == minimal => false,
-            (Some(now), Some((was, _, _))) if now == was => {
-                self.shown = Some((now, Instant::now(), minimal));
-                self.guard = true;
-                self.switched = true;
-                minimal
-            }
-            (Some(now), _) => {
-                self.shown = Some((now, Instant::now(), minimal));
-                false
-            }
-            (None, _) => {
-                self.shown = None;
-                false
-            }
+        let Some(now) = id else {
+            // 다 보인 창이 없는 그림: 보인 때는 지우고(다시 보이면 새로 잰다) 마지막으로 보인 곳은 남긴다
+            self.shown = None;
+            return false;
+        };
+        let switched = matches!(self.last_place, Some((was, m)) if was == now && m != minimal);
+        self.last_place = Some((now, minimal));
+        if switched {
+            self.shown = Some((now, Instant::now(), minimal));
+            self.guard = true;
+            self.switched = true;
+            return minimal;
         }
+        if !matches!(self.shown, Some((was, _, _)) if was == now) {
+            self.shown = Some((now, Instant::now(), minimal));
+        }
+        false
     }
 
     fn shown_now(&self, id: u64) -> bool {
@@ -106,12 +108,19 @@ impl Gate {
     pub fn key(&mut self, id: u64, kind: KeyKind) {
         if !self.shown_now(id) || !self.settled(id) {
             self.guard = true;
+            self.switched = false;
             return;
         }
         match kind {
-            KeyKind::Unbound => self.guard = true,
+            KeyKind::Unbound => {
+                self.guard = true;
+                self.switched = false;
+            }
             KeyKind::BoundChar => {}
-            KeyKind::BoundOther => self.guard = false,
+            KeyKind::BoundOther => {
+                self.guard = false;
+                self.switched = false;
+            }
         }
     }
 
@@ -124,6 +133,7 @@ impl Gate {
         }
         if !self.settled(id) {
             self.guard = false;
+            self.switched = false;
             return Err(t!("ask.just_shown").into_owned());
         }
         if std::mem::take(&mut self.guard) {
@@ -282,5 +292,27 @@ mod tests {
         // 다른 창이면 지난 창의 보임은 그 창 것이 아니다
         let next = g.open(true);
         assert!(g.may_answer(next, false).is_err());
+    }
+
+    /// 보이는 곳이 바뀌는 사이에 다 보인 창이 없는 그림이 끼어도 바뀜을 안다. 막기를 푼 뒤의 다른 막기 까닭은 치던 글
+    #[test]
+    fn a_switch_through_an_unshown_frame_still_blocks_and_reasons_do_not_go_stale() {
+        porchr_client::lang::pin(porchr_proto::Lang::Ko);
+        let mut g = Gate::default();
+        let id = g.open(false);
+        g.visible = Some(id);
+        g.note_shown(Some(id), false);
+        g.visible = None;
+        g.note_shown(None, false);
+        g.minimal = Some(id);
+        assert!(g.note_shown(Some(id), true), "최소판으로 바뀌었다 (고른 줄을 비운다)");
+        assert!(g.may_answer(id, true).unwrap_err().contains("다시 그려져"));
+        // 다시 바뀌고 ↑↓로 푼 뒤 치던 글: 까닭은 치던 글
+        g.minimal = None;
+        g.visible = Some(id);
+        g.note_shown(Some(id), false);
+        g.key(id, KeyKind::BoundOther);
+        g.key(id, KeyKind::Unbound);
+        assert!(g.may_answer(id, false).unwrap_err().contains("치던"));
     }
 }
