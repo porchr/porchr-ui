@@ -193,6 +193,9 @@ impl App {
         }
         self.plugin = None;
         self.state.forget_plugins();
+        if let Some(n) = new.as_mut() {
+            n.carry_gates(&self.state);
+        }
         self.plugin = new;
         self.keymap_from = from;
         self.keymap_loaded = keymap;
@@ -729,10 +732,15 @@ impl App {
         }
     }
 
-    /// 처음 실행 창의 권한 모드 쪽 (조작 고르기 쪽 뒤, 켤 때의 처음 실행): 권한 모드를 정할 에이전트가 있을 때만
-    async fn load_setup_permission(&mut self, by_user: bool) {
+    /// 처음 실행 창의 권한 모드 쪽 (조작 고르기 쪽 뒤, 켤 때의 처음 실행): 권한 모드를 정할 에이전트가 있을 때만. 보인 뒤 0.3초 막는다
+    /// (`UiState::setup_show_chained`)
+    async fn load_setup_permission(&mut self) {
         match self.client.call_as::<_, porchr_proto::SetupResult>(method::SETUP_GET, json!({})).await {
-            Ok(r) => self.show_permission_page(r, true, by_user),
+            Ok(r) => {
+                if let Some(a) = r.agents.into_iter().find(|a| a.needs_choice) {
+                    self.state.setup_show_chained(a);
+                }
+            }
             Err(e) => self.state.error(t!("app.setup_open_failed", error = format!("{e:#}"))),
         }
     }
@@ -1193,7 +1201,7 @@ impl App {
             }
             Effect::SetupOpen(by_user) => self.load_setup(false, by_user).await,
             Effect::SetupKeymapOpen(by_user) => self.open_keymap_page(by_user).await,
-            Effect::SetupChain => self.load_setup_permission(true).await,
+            Effect::SetupChain => self.load_setup_permission().await,
             Effect::SetupKeymapSet { name, chain } => {
                 use crate::discover::KeymapFrom;
                 match self.client.call_as::<_, porchr_proto::SetupResult>(method::SETUP_KEYMAP_SET, porchr_proto::SetupKeymapParams { keymap: name.clone() }).await {
@@ -1214,7 +1222,7 @@ impl App {
                 }
                 // 켤 때의 처음 실행: 이어서 권한 모드 (사용자가 누른 Enter로 이어진다)
                 if chain {
-                    self.load_setup_permission(true).await;
+                    self.load_setup_permission().await;
                 }
             }
             Effect::SetupSet(agent, choice) => {

@@ -3306,6 +3306,8 @@ ui --cwd "'$SANDBOX'"
 wait_for "$KFIRST" || fail "Esc로 닫았으면 다음에 켤 때 다시 묻는다"
 keys 1; wait_for "❯ 1\. porchr-code.keymap" || fail "1로 고른다"
 keys Enter; wait_for "$FIRST" || fail "조작을 정하면 권한 모드를 묻는다"
+# 이어 여는 권한 모드 쪽은 보인 뒤 0.3초 답을 받지 않는다 (다시 읽는 동안 친 키가 보지 못한 쪽을 정하지 않게)
+sleep 0.4
 grep -q '"porchr-code.keymap"' "$PORCHR_STATE_DIR/setup.json" || fail "조작 답은 state 폴더에"
 wait_for "┌ 입력 ─" || fail "고른 조작 플러그인(normal)으로 다시 읽었다: 입력창에 모드가 없다"
 keys 2; keys Enter; sleep 0.3
@@ -3343,6 +3345,7 @@ has "Claude Code처럼" || fail "최소판도 같은 글"
 uk_colored "처음 실행 · 조작" && fail "최소판 조작 고르기는 색이 없다"
 keys 1; wait_for "❯ 1\. porchr-code.keymap" || fail "최소판에서도 숫자로 고른다"
 keys Enter; wait_for "$FIRST" || fail "최소판에서도 정하면 권한 모드"
+sleep 0.4
 keys 1; keys Enter; sleep 0.3
 has "$FIRST" && fail "최소판 권한 모드도 정하면 닫힌다"
 wait_for "┌ 입력 ─" || fail "최소판에서 고른 조작 플러그인으로 다시 읽었다"

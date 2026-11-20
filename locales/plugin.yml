@@ -141,3 +141,6 @@ plugin.action_unknown_session:
 plugin.unknown_fetch:
   en: "Unknown porchr.fetch name %{name} (%{names})"
   ko: "porchr.fetch 이름 %{name}을(를) 모른다 (%{names})"
+plugin.reload_while_loading:
+  en: "porchr.reload() called while the plugins were loading was skipped (it would reload forever)"
+  ko: "플러그인을 읽는 동안 부른 porchr.reload()는 하지 않았다 (끝없이 다시 읽는다)"

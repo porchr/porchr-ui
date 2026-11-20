@@ -45,6 +45,14 @@ impl Default for Gate {
 }
 
 impl Gate {
+    /// 플러그인을 다시 읽을 때 (로드맵 UP-7): 옛 Lua 상태가 맡은 것·보인 것만 잊는다. 번호·여는 법·보인 때·이른 키 막기는 남긴다 (떠 있는 확인 창의
+    /// 0.3초·막기가 다시 읽는 사이에 풀리지 않게, 새 확인 창이 옛 번호를 받지 않게). 그동안은 엔진 최소판, 새 플러그인이 다시 맡는다
+    pub fn forget_claims(&mut self) {
+        self.claimed = None;
+        self.visible = None;
+        self.minimal = None;
+    }
+
     /// 새 확인 창 번호 (세션을 바꿔도 이어 센다). `by_user`: 사용자가 누른 키·마우스로 열었나
     pub fn open(&mut self, by_user: bool) -> u64 {
         self.last += 1;

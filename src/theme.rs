@@ -711,12 +711,12 @@ pub fn current() -> Arc<Theme> {
     CURRENT.with(|c| c.borrow().clone())
 }
 
-/// 지금 테마를 바꾼다. 그린 Markdown 캐시는 부르는 쪽이 비운다 (`UiState::set_theme`)
 /// 테마를 처음 것(엔진의 색 없는 기본)으로: 다시 읽은 플러그인에 테마가 없을 때
 pub fn reset_current() {
     set_current(default_theme());
 }
 
+/// 지금 테마를 바꾼다. 그린 Markdown 캐시는 부르는 쪽이 비운다 (`UiState::set_theme`)
 pub fn set_current(t: Arc<Theme>) {
     CURRENT.with(|c| *c.borrow_mut() = t);
     changed();

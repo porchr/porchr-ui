@@ -1399,8 +1399,8 @@ impl UiState {
         }
     }
 
-    /// 플러그인을 다시 읽기 전에 (로드맵 UP-7, main.rs `reload_plugins`): 플러그인이 채운 엔진 상태를 지운다. 창 저장소·꾸미기 고리·맡기 상태는
-    /// 새 것으로 (새 호스트의 `start`가 제 것으로 바꾼다. 플러그인이 하나도 없어도 옛 Lua 창이 남지 않게). 쓰던 글·세션·대화·입력창 켜기·떠 있는
+    /// 플러그인을 다시 읽기 전에 (로드맵 UP-7, main.rs `reload_plugins`): 플러그인이 채운 엔진 상태를 지운다. 창 저장소·꾸미기 고리는
+    /// 새 것으로 (새 호스트의 `start`가 제 것으로 바꾼다. 플러그인이 하나도 없어도 옛 Lua 창이 남지 않게), 맡기 상태는 맡은 것만 잊는다. 쓰던 글·세션·대화·입력창 켜기·떠 있는
     /// 엔진 창(처음 실행 창·확인 창: 새 화면 플러그인이 다시 맡는다)은 그대로
     pub fn forget_plugins(&mut self) {
         self.visual_stop();
@@ -1414,9 +1414,11 @@ impl UiState {
         self.component_calls.clear();
         self.panels = Default::default();
         self.decor = Default::default();
-        self.ask_gate = Default::default();
-        self.confirm_gate = Default::default();
-        self.setup_gate = Default::default();
+        // 답 창·확인 창·처음 실행 창의 막기(번호·보인 때·치던 글·이른 키)는 남기고 맡은 것만 잊는다: 새 호스트가 이것을 넘겨받는다
+        // (`PluginHost::carry_gates`). 알림·메뉴 맡기는 새로
+        self.ask_gate.borrow_mut().forget_claims();
+        self.confirm_gate.borrow_mut().forget_claims();
+        self.setup_gate.borrow_mut().forget_claims();
         self.notify_gate = Default::default();
         self.pick_gate = Default::default();
         // Lua 창에 포커스가 있었으면 입력창으로 (그 창은 없어졌다)
@@ -1429,6 +1431,13 @@ impl UiState {
     pub fn setup_show(&mut self, info: porchr_proto::AgentSetup, auto: bool, by_user: bool) {
         let id = self.setup_gate.borrow_mut().open(!auto && !by_user);
         self.setup.show(info, auto, id);
+    }
+
+    /// 조작 고르기 쪽 뒤에 이어 여는 권한 모드 쪽 (로드맵 UP-7): 켤 때의 처음 실행이지만 보인 뒤 0.3초 막는다. 조작을 고른 키 뒤로 다시 읽기·코어
+    /// 호출 동안 친 키는 첫 그림 뒤에 읽혀 "보이기 전 키"로 잡히지 않는다 (느려 보여 한 번 더 친 `2⏎`가 보지 못한 권한 모드를 정하지 않게)
+    pub fn setup_show_chained(&mut self, info: porchr_proto::AgentSetup) {
+        let id = self.setup_gate.borrow_mut().open(true);
+        self.setup.show(info, true, id);
     }
 
     /// 처음 실행 창의 조작 고르기 쪽을 연다 (로드맵 UP-7): 권한 모드 쪽과 같은 번호·가드

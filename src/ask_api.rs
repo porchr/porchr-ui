@@ -46,6 +46,13 @@ impl Default for Gate {
 }
 
 impl Gate {
+    /// 플러그인을 다시 읽을 때 (로드맵 UP-7): 옛 Lua 상태가 맡은 것·보인 것만 잊는다 (새 플러그인이 다시 맡는다, 그동안은 엔진 최소판).
+    /// 치던 글 막기·이른 키 막기는 남긴다 (다시 읽는 사이에 막기가 풀리지 않게)
+    pub fn forget_claims(&mut self) {
+        self.claimed = None;
+        self.visible = None;
+    }
+
     /// 그 요청에 지금 답해도 되나. 안 되면 까닭 (답 창에 보일 글)
     pub fn check(&mut self, request_id: &str) -> Result<(), String> {
         if !self.user {

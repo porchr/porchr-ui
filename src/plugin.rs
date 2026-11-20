@@ -320,8 +320,9 @@
 //!   (`keymap.window`)에서 뺀다 (기본 vim 이동처럼 다 아는 키. 전체 키맵 목록에는 남는다).
 //!   **창 전용 키맵** (`win` = 창 이름: "input" "transcript" "permission" "tree" "board" 또는 플러그인의 Lua 창): 그 창에 있을 때 먼저 찾는다.
 //!   그 창 전용 묶음 중에 지금 누른 키로 시작하는 것이 있으면 보통 묶음은 보지 않는다 (nvim buffer-local + nowait, neo-tree `window.mappings`)
-//!   **조건** (`when = function() … end`, 로드맵 UP-7): 누를 때 불러 참이 아니면 이 묶음은 없는 것처럼 다음 차례(보통 묶음·내장 키맵의 글 편집
-//!   키)로 간다 (빈 입력창에서만 키 목록인 `?`, 턴 중에만 멈추는 Esc). 조건 함수는 `porchr.state()`를 보고 참·거짓만: 안에서 쌓은 동작·알림은 버리고,
+//!   **조건** (`when = function() … end`, 로드맵 UP-7): 누를 때 불러 참이 아니면 이 키는 묶이지 않은 것처럼 엔진의 기본 처리(내장 키맵·입력창
+//!   글 편집 키: 글자는 입력창에)로 간다 (빈 입력창에서만 키 목록인 `?`, 턴 중에만 멈추는 Esc). 같은 키를 다른 묶음에도 묶었다고 그리로 가지는
+//!   않는다: 창 전용 묶음이 있는 키는 그 창에서 보통 묶음을 보지 않는다 (위). 조건 함수는 `porchr.state()`를 보고 참·거짓만: 안에서 쌓은 동작·알림은 버리고,
 //!   오류면 알리고 거짓. 묶은 것이 동작 이름이면 안내 글·`lookup`에 그 키가 그 동작의 키로 보인다. 자동완성 메뉴 키(`win = "completion"`)에도 된다.
 //!   이름표가 빈 모드(`label = ""`: 모드가 하나인 조작)는 모드 이름이 없다 (`state().mode_label` nil, 키맵 목록 "어디서"에 모드 없이).
 //!   `hangul_keys`는 글을 받는 모드라도 포커스가 입력창 밖이면(대화 창·트리·보드) 자모를 같은 자리 영문 키로 바꾼다
@@ -1339,15 +1340,41 @@ impl PluginHost {
             st.begin_insert();
             st.input.set_replace(m.replace);
         }
+        // 읽는 동안 부른 `porchr.reload()`는 하지 않는다 (읽을 때마다 다시 읽어 끝없이 돈다, 로드맵 UP-7): 기록에만 남긴다
+        let dropped = {
+            let mut c = self.cmds.borrow_mut();
+            let n = c.len();
+            c.retain(|x| !matches!(x, Cmd::Reload));
+            n - c.len()
+        };
+        if dropped > 0 {
+            st.log(t!("plugin.reload_while_loading"));
+        }
         // 읽는 동안 연 창의 포커스 (`enter = true`), 콜백을 기다리는 동작과 fetch
         self.drain(st)
     }
 
     /// 다시 읽은 호스트가 옛 호스트의 콜백 번호를 이어 센다 (로드맵 UP-7): 옛 Lua 상태가 걸어 둔 동작·fetch의 답이 뒤에서 와도 새 콜백에 닿지 않게
+    /// 켠 뒤 처음 한 번만 하는 것(`hide_tools`를 엔진에 두기)도 다시 하지 않는다: 사용자가 바꾼 도구 숨기기가 다시 읽어도 그대로
     pub fn continue_ids_from(&mut self, old: &PluginHost) {
         let n = old.reg.borrow().next_cb;
         let mut r = self.reg.borrow_mut();
         r.next_cb = r.next_cb.max(n);
+        self.started = old.started;
+    }
+
+    /// 다시 읽은 호스트가 엔진의 답 창·확인 창·처음 실행 창 막기를 넘겨받는다 (로드맵 UP-7): 옛 호스트의 것(맡은 것은 `forget_claims`로 잊었다)을
+    /// 이 호스트의 것에 옮긴다. 새 Lua 함수들은 이 호스트의 것을 가리키므로 값을 옮긴다 (`start`가 UI 상태도 이것을 가리키게 한다)
+    pub fn carry_gates(&mut self, st: &UiState) {
+        fn carry<T: Default>(to: &Rc<RefCell<T>>, from: &Rc<RefCell<T>>) {
+            if !Rc::ptr_eq(to, from) {
+                let v = std::mem::take(&mut *from.borrow_mut());
+                *to.borrow_mut() = v;
+            }
+        }
+        carry(&self.ask_gate, &st.ask_gate);
+        carry(&self.confirm_gate, &st.confirm_gate);
+        carry(&self.setup_gate, &st.setup_gate);
     }
 
     /// 키를 묶은 플러그인이 있나 (모드나 키맵). 없으면 키는 엔진의 내장 키맵이 그대로 받는다 (플러그인이 없을 때와 같다)
@@ -7426,6 +7453,39 @@ error('x')
         assert_eq!(st.mode_label, None, "새 조작의 모드 (이름표 없음)");
         assert_ne!(st.key_names.get(&Action::Quit).map(String::as_str), Some("Q"), "옛 키맵의 안내 키는 없다 (새 호스트의 내장 키 Ctrl+Q)");
         assert!(!st.vi_normal, "글을 받는 모드");
+    }
+
+    /// 다시 읽어도 떠 있는 엔진 창의 막기는 그대로 (로드맵 UP-7): 플러그인·타이머가 연 처음 실행 창의 보인 뒤 잠깐, 창 번호는 이어 센다,
+    /// 사용자가 켠 도구 숨기기도 그대로. 조작 고르기 뒤에 이어 여는 권한 모드 쪽도 보인 뒤 잠깐 막는다
+    #[test]
+    fn reload_keeps_the_guards_of_open_engine_windows() {
+        porchr_client::lang::pin(porchr_proto::Lang::Ko);
+        let src = r#"porchr.mode.define("normal", { label = "N" }) porchr.mode.set("normal")"#;
+        let mut old = plugin_src(src).unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        old.start(&mut st);
+        st.hide_tools = true;
+        st.setup_gate.borrow_mut().settle = Duration::from_secs(60);
+        st.setup_show(crate::setup::tests::info(None), false, false);
+        let id = st.setup.id;
+        crate::view::screen(&mut st, 100, 40);
+        assert!(st.setup_gate.borrow_mut().may_answer(id, true).is_err(), "다시 읽기 전: 보인 뒤 잠깐");
+        let mut new = plugin_src(src).unwrap();
+        new.continue_ids_from(&old);
+        drop(old);
+        st.forget_plugins();
+        new.carry_gates(&st);
+        new.start(&mut st);
+        crate::view::screen(&mut st, 100, 40);
+        assert!(st.setup_gate.borrow_mut().may_answer(id, true).is_err(), "다시 읽은 뒤에도 보인 뒤 잠깐은 막는다");
+        assert!(st.setup_gate.borrow_mut().open(false) > id, "창 번호는 이어 센다");
+        assert!(st.hide_tools, "사용자가 켠 도구 숨기기는 그대로");
+        // 조작 고르기 뒤에 이어 여는 권한 모드 쪽: 켤 때의 처음 실행이어도 보인 뒤 잠깐
+        st.setup.close();
+        st.setup_show_chained(crate::setup::tests::info(None));
+        crate::view::screen(&mut st, 100, 40);
+        let chained = st.setup.id;
+        assert!(st.setup_gate.borrow_mut().may_answer(chained, true).unwrap_err().contains("방금"), "이어 연 쪽은 보인 뒤 잠깐 막는다");
     }
 
     /// 키맵 조건 `when` (로드맵 UP-7): 참이 아니면 묶이지 않은 것처럼 (빈 입력창의 ?, 턴 중의 Esc), 안내 글의 키 이름은 그 동작의 키,
