@@ -99,21 +99,17 @@ pub enum Action {
     WinCursorHalfDown,
     WinCursorHalfUp,
     SessionDelete,
-    /// 지금 세션 이름 바꾸기 창 (로드맵 U-a, `session.rename`), 지금 세션 정보 창, 지금 세션 id 복사
+    /// 지금 세션 이름 바꾸기 창 (로드맵 U-a, `session.rename`), 지금 세션 id 복사
     SessionRename,
-    SessionInfo,
     SessionYank,
-    /// 구독 사용량 창 (로드맵 U-c, 코어가 모든 세션에서 모은 값)
-    UsageView,
+    /// 구독 사용량을 코어에 다시 묻는다 (받은 때가 새로 바뀐다, 로드맵 UP-6b2: 화면 플러그인의 사용량 창이 열 때 부른다)
+    UsageRefresh,
     /// 권한 모드를 다음 것으로 (Claude Code 터미널의 Shift+Tab 차례, 로드맵 U-b, `session.permission_mode.set`)
     PermissionModeNext,
     SessionNextWaiting,
     SessionPrev,
     SessionNext,
     SessionOther,
-    KeymapList,
-    KeymapWindow,
-    NotifyHistory,
     InputToggle,
     InputOpen,
     WindowLeft,
@@ -134,8 +130,6 @@ pub enum Action {
     TasksJump,
     /// 지금 main의 도는 sub로 (로드맵 P4-2b, 입력창 밑 도는 sub 줄). main에서는 첫 sub, sub에서는 다음 sub, 끝이면 main으로. 내장 키는 없다
     SubsJump,
-    /// 흐름 보기 창 (로드맵 P4-3b, ADR-0036 결정 7): 지금 세션이 든 흐름의 단계 줄·상태·보고 미리 보기. 내장 키는 없다
-    FlowView,
     /// 흐름을 직접 넘긴다 (로드맵 P4-3b, ADR-0036 결정 2): 입력창의 글(비었으면 에이전트의 마지막 글)이 보고. 확인 창을 거친다. 내장 키는 없다
     FlowHandoff,
     Reconnect,
@@ -188,8 +182,6 @@ pub enum Action {
     ReplaceChar,
     InsertLiteral,
     InsertRegister,
-    /// 테마를 미리 보며 고른다 (묶음 E, LazyVim Colorscheme with Preview)
-    ThemePick,
     /// 처음 실행 창을 다시 연다 (7-1a, setup.rs, ADR-0024): 새 세션의 권한 모드를 다시 고른다
     SetupPermission,
     /// vim 편집 (묶음 D, edit.rs). 입력창에서 먹는다. 대화 창(읽기 전용 버퍼, 묶음 D-2)은 이동·고르기·복사만
@@ -209,22 +201,17 @@ pub enum Action {
 }
 
 /// 옮기는 동안 엔진에 남은 부품의 동작 가운데 창을 여는 것 (트리·보드 밖). 플러그인이 같은 이름을 등록하면 엔진 것은 숨는다
-const COMPONENT_WINDOWS: &[&str] = &[
-    "session.pick",
-    "session.info",
-    "session.rename",
-    "session.new_folder",
-    "session.adopt",
-    "search.sessions",
-    "search.sessions_word",
-    "usage.view",
-    "keymap.list",
-    "keymap.window",
-    "notify.history",
-    "flow.view",
-    "theme.pick",
-    "setup.permission",
-];
+const COMPONENT_WINDOWS: &[&str] = &["session.pick", "session.rename", "session.new_folder", "session.adopt", "search.sessions", "search.sessions_word", "setup.permission"];
+
+/// 엔진에는 없고 기본 화면 플러그인(porchr-code)이 등록하는 동작의 이름 (옮긴 부품: 트리 `tree.*`·보드 창 `board.*`(데이터 동작 밖)·
+/// 목록 창). 조작 플러그인·사용자 init.lua·내장 키맵이 이 이름으로 묶는다: 누를 때 등록한 플러그인이 없으면 모르는 동작이 아니라
+/// 기본 화면 플러그인의 동작이라고 알린다 (로드맵 UP-6b2: 목록 창 일곱)
+const SCREEN_ACTIONS: &[&str] = &["keymap.list", "keymap.window", "notify.history", "theme.pick", "flow.view", "session.info", "usage.view"];
+
+/// 기본 화면 플러그인이 등록하는 동작 이름인가 ([`SCREEN_ACTIONS`], `tree.*`, `board.*`)
+pub fn screen_action(name: &str) -> bool {
+    name.starts_with("tree.") || name.starts_with("board.") || SCREEN_ACTIONS.contains(&name)
+}
 
 impl Action {
     /// "부품 동작": 옮기는 동안 엔진에 남은 트리·보드·고르기·목록 창의 동작. 플러그인이 같은 이름으로 `porchr.action.register`하면
@@ -329,17 +316,13 @@ impl Action {
         Action::WinCursorHalfUp,
         Action::SessionDelete,
         Action::SessionRename,
-        Action::SessionInfo,
         Action::SessionYank,
-        Action::UsageView,
+        Action::UsageRefresh,
         Action::PermissionModeNext,
         Action::SessionNextWaiting,
         Action::SessionPrev,
         Action::SessionNext,
         Action::SessionOther,
-        Action::KeymapList,
-        Action::KeymapWindow,
-        Action::NotifyHistory,
         Action::InputToggle,
         Action::InputOpen,
         Action::WindowLeft,
@@ -354,7 +337,6 @@ impl Action {
         Action::SessionFork,
         Action::TasksJump,
         Action::SubsJump,
-        Action::FlowView,
         Action::FlowHandoff,
         Action::Reconnect,
         Action::Quit,
@@ -399,7 +381,6 @@ impl Action {
         Action::ReplaceChar,
         Action::InsertLiteral,
         Action::InsertRegister,
-        Action::ThemePick,
         Action::SetupPermission,
     ];
 
@@ -454,17 +435,13 @@ impl Action {
             Action::WinCursorHalfUp => "win.cursor_half_up",
             Action::SessionDelete => "session.delete",
             Action::SessionRename => "session.rename",
-            Action::SessionInfo => "session.info",
-            Action::UsageView => "usage.view",
+            Action::UsageRefresh => "usage.refresh",
             Action::PermissionModeNext => "permission_mode.next",
             Action::SessionYank => "session.yank",
             Action::SessionNextWaiting => "session.next_waiting",
             Action::SessionPrev => "session.prev",
             Action::SessionNext => "session.next",
             Action::SessionOther => "session.other",
-            Action::KeymapList => "keymap.list",
-            Action::KeymapWindow => "keymap.window",
-            Action::NotifyHistory => "notify.history",
             Action::InputToggle => "input.toggle",
             Action::InputOpen => "input.open",
             Action::WindowLeft => "window.left",
@@ -479,7 +456,6 @@ impl Action {
             Action::SessionFork => "session.fork",
             Action::TasksJump => "tasks.jump",
             Action::SubsJump => "subs.jump",
-            Action::FlowView => "flow.view",
             Action::FlowHandoff => "flow.handoff",
             Action::Reconnect => "core.reconnect",
             Action::Quit => "quit",
@@ -524,7 +500,6 @@ impl Action {
             Action::ReplaceChar => "edit.replace_char",
             Action::InsertLiteral => "edit.insert_literal",
             Action::InsertRegister => "edit.insert_register",
-            Action::ThemePick => "theme.pick",
             Action::SetupPermission => "setup.permission",
             Action::Motion(m) => m.name(),
             Action::TextObj(o) => o.name(),
@@ -590,17 +565,13 @@ impl Action {
             Action::WinCursorHalfUp => t!("keymap.tree_half_up"),
             Action::SessionDelete => t!("keymap.session_delete"),
             Action::SessionRename => t!("keymap.session_rename"),
-            Action::SessionInfo => t!("keymap.session_info"),
-            Action::UsageView => t!("keymap.usage_view"),
+            Action::UsageRefresh => t!("keymap.usage_refresh"),
             Action::PermissionModeNext => t!("keymap.permission_mode_next"),
             Action::SessionYank => t!("keymap.session_yank"),
             Action::SessionNextWaiting => t!("keymap.session_next_waiting"),
             Action::SessionPrev => t!("keymap.session_prev"),
             Action::SessionNext => t!("keymap.session_next"),
             Action::SessionOther => t!("keymap.session_other"),
-            Action::KeymapList => t!("keymap.keymap_list"),
-            Action::KeymapWindow => t!("keymap.keymap_window"),
-            Action::NotifyHistory => t!("keymap.notify_history"),
             Action::InputToggle => t!("keymap.input_toggle"),
             Action::InputOpen => t!("keymap.input_open"),
             Action::WindowLeft => t!("keymap.window_left"),
@@ -615,7 +586,6 @@ impl Action {
             Action::SessionFork => t!("keymap.session_fork"),
             Action::TasksJump => t!("keymap.tasks_jump"),
             Action::SubsJump => t!("keymap.subs_jump"),
-            Action::FlowView => t!("keymap.flow_view"),
             Action::FlowHandoff => t!("keymap.flow_handoff"),
             Action::Reconnect => t!("keymap.reconnect"),
             Action::Quit => t!("keymap.quit"),
@@ -660,7 +630,6 @@ impl Action {
             Action::ReplaceChar => t!("keymap.replace_char"),
             Action::InsertLiteral => t!("keymap.insert_literal"),
             Action::InsertRegister => t!("keymap.insert_register"),
-            Action::ThemePick => t!("keymap.theme_pick"),
             Action::SetupPermission => t!("keymap.setup_permission"),
             Action::Motion(m) => m.label(),
             Action::TextObj(o) => o.label(),

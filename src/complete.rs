@@ -599,7 +599,6 @@ impl UiState {
             && self.input.visual().is_none()
             && self.cmdline.is_none()
             && self.picker.is_none()
-            && self.list.is_none()
             && self.confirm.is_none()
     }
 

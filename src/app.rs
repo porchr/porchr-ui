@@ -185,14 +185,12 @@ impl App {
                 if e.downcast_ref::<porchr_client::mux::CallError>().is_some_and(|c| c.0.code == porchr_proto::rpc::code::METHOD_NOT_FOUND) {
                     self.state.usage.agents.clear();
                     if std::mem::replace(&mut self.state.usage.unsupported, true) {
-                        self.state.usage_changed();
                         return;
                     }
                 }
                 self.state.log(t!("app.usage_failed", error = format!("{e:#}")));
             }
         }
-        self.state.usage_changed();
     }
 
     /// 뒤에서 한 코어 호출의 답. 돌려준 일은 루프가 한다 (이어받은 세션으로 가기)
@@ -309,7 +307,7 @@ impl App {
         let key = &crate::termkeys::normalize(key);
         // 사용자가 누른 키: 답(답 창 플러그인·엔진 동작 permission.allow 등)을 받을 수 있는 때 (로드맵 UP-6a, ask_api.rs)
         self.state.ask_gate.borrow_mut().user_input(true);
-        // 떠 있는 창(고르기 창, 목록 창)이 열려 있으면 모든 키를 먼저 받는다
+        // 옮기는 동안의 내장 떠 있는 창(고르기 창 등)이 열려 있으면 모든 키를 먼저 받는다
         let effects = self.handle_key_inner(key);
         self.state.ask_gate.borrow_mut().user_input(false);
         // 글이 바뀌었으면 자동완성 메뉴를 다시 만든다 (complete.rs)
@@ -571,7 +569,6 @@ impl App {
         match self.client.call_as::<_, FlowListResult>(method::FLOW_LIST, json!({})).await {
             Ok(r) => {
                 self.state.sessions.set_flows(r.flows);
-                self.state.flow_view_refresh();
             }
             Err(e) => self.state.log(t!("app.flow_list_failed", error = format!("{e:#}"))),
         }
@@ -629,11 +626,10 @@ impl App {
             }
             return vec![];
         }
-        // 흐름 (ADR-0036): 모든 연결에 온다. 흐름 보기 창이 그 흐름이면 다시 그린다
+        // 흐름 (ADR-0036): 모든 연결에 온다 (흐름 보기 창은 화면 플러그인이 on_ui("flows")로 다시 그린다)
         if n.method == notify::FLOWS_CHANGED {
             if let Ok(f) = serde_json::from_value::<porchr_proto::FlowInfo>(n.params) {
                 self.state.sessions.update_flow(f);
-                self.state.flow_view_refresh();
             }
             return vec![];
         }
@@ -641,7 +637,6 @@ impl App {
         if n.method == notify::USAGE_CHANGED {
             if let Ok(u) = serde_json::from_value::<porchr_proto::rpc::AgentUsage>(n.params) {
                 self.state.usage.update(u);
-                self.state.usage_changed();
             }
             return vec![];
         }
@@ -663,7 +658,6 @@ impl App {
         if n.method == notify::FLOWS_REMOVED {
             if let Ok(r) = serde_json::from_value::<FlowRemoved>(n.params) {
                 self.state.sessions.remove_flow(&r.flow_id);
-                self.state.flow_view_refresh();
             }
             return vec![];
         }
@@ -755,13 +749,22 @@ impl App {
                 return Flow::Continue;
             }
             // 플러그인이 코어에 묻는 읽기 (porchr.fetch): 답이나 오류를 콜백으로
-            Effect::Fetch { name, args: _, id } => {
+            Effect::Fetch { name, args, id } => {
                 let answer = if !self.state.connected {
                     Err(t!("app.fetch_disconnected").into_owned())
                 } else {
                     match name.as_str() {
                         // porchr.sessions()와 같은 모양 (검토 R9)
                         "sessions" => Self::session_list(&self.client).await.map_err(|e| format!("{e:#}")).map(|l| serde_json::Value::Array(l.iter().map(|i| crate::plugin::session_json(i, &self.state)).collect())),
+                        // 그 세션의 맥락 보드 (porchr.board()·board_sections()와 같은 모양, 로드맵 UP-6b2: 앞 세션 보드에서 가져오기 창). 세션을 주지 않으면 지금 세션
+                        "board" => {
+                            let session = args.get("session").and_then(|v| v.as_str()).map(String::from).unwrap_or_else(|| self.state.session_id.clone());
+                            self.client
+                                .call_as::<_, BoardResult>(method::BOARD_GET, SessionRef { session_id: session })
+                                .await
+                                .map_err(|e| format!("{e:#}"))
+                                .map(|r| crate::lists_api::board_fetched(&r.session_id, &r.board))
+                        }
                         other => Err(other.to_string()),
                     }
                 };
@@ -976,12 +979,6 @@ impl App {
                         self.state.notify(t!("app.flow_handed_off", from = from, to = to, later = later));
                     }
                     Err(e) => self.state.error(t!("app.flow_handoff_failed", error = format!("{e:#}"))),
-                }
-            }
-            Effect::BoardCopyOpen(from) => {
-                match self.client.call_as::<_, BoardResult>(method::BOARD_GET, SessionRef { session_id: from.clone() }).await {
-                    Ok(r) => self.state.open_board_copy(&r.session_id, &r.board),
-                    Err(e) => self.state.error(t!("app.board_copy_read_failed", error = format!("{e:#}"))),
                 }
             }
             Effect::BoardCopy { from, ids } => {

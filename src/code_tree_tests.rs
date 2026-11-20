@@ -208,16 +208,17 @@ fn nvim_counts_arrows_folders_and_help() {
     assert_eq!(t.press("3a"), vec![Effect::NewSession(Some("/w/b".into()))], "세지 않는 동작은 한 번만");
     // ? 이 창의 키: 숨긴 기본 이동은 빼고, 트리 밖의 키는 없다
     t.press("?");
-    let l = t.st.list.as_ref().expect("? 도움말");
-    assert_eq!(l.title, " 트리 키 ");
-    let keys: Vec<&str> = l.rows.iter().map(|r| r.cells[0].as_str()).collect();
-    assert_eq!(keys, ["Ctrl+d", "Ctrl+u", "Enter", "h", "l", "za", "H", "M", "a", "s", "A", "y", "r", "e", "c", "Alt+j", "Alt+k", "d", "V", "Esc", "q", "?"], "{:?}", l.rows);
+    let (title, rows) = super::code_lists_tests::list_window(&t.h).expect("? 도움말 (화면 묶음 pickers의 목록 창)");
+    assert_eq!(title, " 트리 키 ");
+    let keys: Vec<&str> = rows.iter().map(|r| r[0].as_str()).collect();
+    assert_eq!(keys, ["Ctrl+d", "Ctrl+u", "Enter", "h", "l", "za", "H", "M", "a", "s", "A", "y", "r", "e", "c", "Alt+j", "Alt+k", "d", "V", "Esc", "q", "?"], "{rows:?}");
     t.press("<Esc>");
-    assert!(t.st.list.is_none());
+    assert!(super::code_lists_tests::list_window(&t.h).is_none());
     // 트리에 있으면 트리 전용 키가 먼저 (바닥 안내)
     assert_eq!(t.h.hints(WinName::TREE).first().map(String::as_str), Some("j 아래"));
     // <leader>e는 이 플러그인이 묶는다 (porchr-nvim은 트리 키를 묶지 않는다): 키맵 목록에 그 설명
-    assert!(t.st.keymap_rows.iter().any(|r| r.cells.iter().any(|c| c == "<leader>e") && r.cells.iter().any(|c| c == "세션 트리")), "{:?}", t.st.keymap_rows.iter().filter(|r| r.cells.iter().any(|c| c.contains("트리"))).collect::<Vec<_>>());
+    let km = t.h.reg.borrow().keymap_list.clone();
+    assert!(km.iter().any(|r| r.iter().any(|c| c == "<leader>e") && r.iter().any(|c| c == "세션 트리")), "{:?}", km.iter().filter(|r| r.iter().any(|c| c.contains("트리"))).collect::<Vec<_>>());
     // q로 닫으면 들어오기 전 창
     t.press("q");
     assert!(!t.open() && t.st.focus == WinName::INPUT, "q는 닫고 들어오기 전 창으로");

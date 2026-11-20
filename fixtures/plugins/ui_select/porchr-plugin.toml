@@ -1,0 +1,7 @@
+# 시험 플러그인 (화면 시험 "목록 창은 화면 플러그인", 단위 시험): 화면 묶음 뒤에 읽어 porchr.ui.select를 덮는다 (vim.ui.select처럼
+# 다른 플러그인이 고르기 창을 바꿀 수 있다). porchr.ui.input은 덮지 않고 <leader>xi로 부른다
+name = "ui_select"
+version = "0.0.0"
+api = 3
+kind = "screen"
+entry = "init.lua"

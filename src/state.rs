@@ -7,7 +7,7 @@ use crate::edit::{Cmd, Motion, Operator, Register, TextObj, VisualKind};
 use crate::input::TextInput;
 use crate::keymap::{default_key, Action, Bind, KeyResult, WinName};
 use crate::model::{Ask, Item, Transcript};
-use crate::overlay::{Confirm, ConfirmOutcome, ListKind, ListRow, ListView, WhichKey};
+use crate::overlay::{Confirm, ConfirmOutcome, WhichKey};
 use crate::sessions::{Picker, PickerOutcome, Sessions};
 use porchr_proto::{ElicitationAction, ElicitationValue, PermissionOptionKind, RawEvent};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -163,9 +163,7 @@ pub enum Effect {
     /// 세션을 fork하고 새 세션으로 간다 (`session.fork`, 로드맵 U-d2, ADR-0038 결정 5). `then_prompt`: 그 글을 새 세션에 보낸다
     /// (이어 가기가 막혀 충돌 창에서 fork를 골랐다: 보내려던 글. 앞 세션의 입력창은 비운다)
     ForkSession { session_id: String, then_prompt: Option<String> },
-    /// 앞 세션(`/clear` 앞)의 보드를 읽어 가져오기 창을 연다 (`board.get`)
-    BoardCopyOpen(String),
-    /// 그 세션 보드의 항목들을 이 세션 보드에 복사한다 (`board.copy`)
+    /// 그 세션 보드의 항목들을 이 세션 보드에 복사한다 (`board.copy{from, ids}`: 고르는 창은 화면 플러그인, 로드맵 UP-6b2)
     BoardCopy { from: String, ids: Vec<String> },
     Quit,
 }
@@ -298,16 +296,15 @@ pub struct UiState {
     pub hide_tools: bool,
     /// 지난 알림 (오래된 것부터). 알림 창은 이 중 Debug가 아니고 보이는 시간(`Level::ttl`) 안의 것을 보여 준다
     pub history: Vec<Notice>,
-    /// 목록 창 (키맵 목록, 지난 알림). 열려 있으면 모든 키를 먼저 받는다
-    pub list: Option<ListView>,
     /// which-key 창 (플러그인이 채운다)
     pub which_key: Option<WhichKey>,
     /// 안내 문구에 보여 줄 동작의 키 ("Ctrl+X", "Space ac"). 내장 키맵이면 내장 키, 플러그인이면 플러그인이 묶은 키
     pub key_names: HashMap<Action, String>,
-    /// leader 키의 이름 ("Space", ","): 키맵 목록 제목에 (키 이름은 `<leader>ap`로 쓴다). 플러그인이 정한다
-    pub leader_name: Option<String>,
-    /// 키맵 목록 창의 줄 (모드, 키, 설명)
-    pub keymap_rows: Vec<ListRow>,
+    /// 엔진에 없는 동작(화면 플러그인이 등록하는 `keymap.list` 등)에 플러그인이 묶은 키: 엔진 안내 글이 쓴다 (로드맵 UP-6b2)
+    pub screen_key_names: HashMap<String, String>,
+    /// `$EDITOR`로 파일을 고친 수: 흐름의 보고 파일을 고쳤을 수 있다. 흐름 지문에 넣어 `on_ui("flows")`로 흐름 보기 창이 보고를 다시 읽는다
+    /// (로드맵 UP-6b2)
+    pub report_edits: u64,
     /// 바로 전에 보던 세션 (`session.other`)
     pub prev_session: Option<String>,
     /// `tasks.jump`가 다음에 갈 백그라운드 작업 (목록 안 차례, 로드맵 8b3)
@@ -449,11 +446,10 @@ impl UiState {
             transcript_pad_top: crate::plugin::DEFAULT_TRANSCRIPT_PAD_TOP,
             hide_tools: false,
             history: vec![],
-            list: None,
             which_key: None,
             key_names: crate::keymap::builtin_key_names().into_iter().collect(),
-            leader_name: None,
-            keymap_rows: crate::keymap::BUILTIN.iter().map(|(place, key, a)| ListRow::new([place.label(), (*key).into(), a.label()])).collect(),
+            screen_key_names: HashMap::new(),
+            report_edits: 0,
             prev_session: None,
             tasks_jump: 0,
             register: Register::default(),
@@ -805,6 +801,11 @@ impl UiState {
         self.key_name(a).map(|k| format!(" ({k} {label})")).unwrap_or_default()
     }
 
+    /// 화면 플러그인이 등록하는 동작(엔진에 없는 이름)의 안내 꼬리: " (Space sk 모든 키)". 묶은 키가 없으면 빈 글
+    pub fn hint_named(&self, name: &str, label: &str) -> String {
+        self.screen_key_names.get(name).map(|k| format!(" ({k} {label})")).unwrap_or_default()
+    }
+
     /// 이벤트 하나를 반영한다. 새 이벤트면 true (이미 본 seq면 false)
     pub fn apply_event(&mut self, ev: &RawEvent) -> bool {
         let had_pending = !self.transcript.pending.is_empty();
@@ -881,7 +882,7 @@ impl UiState {
         // 알림 설정 (`porchr.state().notify`): 세션을 바꿔도 설정 파일 값 그대로 (기본값으로 돌아가면 notify_turn_end = false가 풀린다)
         st.notifier = self.notifier.clone();
         st.key_names = std::mem::take(&mut self.key_names);
-        st.keymap_rows = std::mem::take(&mut self.keymap_rows);
+        st.screen_key_names = std::mem::take(&mut self.screen_key_names);
         st.input_shown = self.input_shown;
         if !st.input_shown {
             st.focus = WinName::TRANSCRIPT;
@@ -927,7 +928,7 @@ impl UiState {
         st
     }
 
-    /// 떠 있는 창(확인 창, 목록 창, 고르기 창, 세션 찾기 창)이 열려 있으면 먼저 받는 키 (모든 키)
+    /// 떠 있는 창(확인 창, 고르기 창, 세션 찾기 창)이 열려 있으면 먼저 받는 키 (모든 키)
     /// 옮기는 동안의 내장 떠 있는 창(모든 키를 먼저 받는 창)이 열려 있나: 그동안은 마우스를 받지 않는다
     pub fn overlay_open(&self) -> bool {
         self.setup.open
@@ -935,7 +936,6 @@ impl UiState {
             || self.search_all.open
             || self.rename.is_some()
             || self.confirm.is_some()
-            || self.list.is_some()
             || self.folder_pick.is_some()
             || self.adopt.is_some()
             || self.picker.is_some()
@@ -1015,97 +1015,6 @@ impl UiState {
                 }
             }
             return Some(self.confirm_answer(o));
-        }
-        if let Some(l) = self.list.as_mut() {
-            // 세션 정보: y 세션 id 복사, r 이름 바꾸기 (거르기 줄이 없는 창이라 두벌식 자모 ㅛ·ㄱ도: j k g q와 같다, porchr-ui#7)
-            if let ListKind::SessionInfo { session_id } = &l.kind {
-                let id = session_id.clone();
-                let code = match key.code {
-                    KeyCode::Char(c) => KeyCode::Char(crate::termkeys::qwerty_of(c).unwrap_or(c)),
-                    other => other,
-                };
-                match code {
-                    KeyCode::Char('y') if key.modifiers.is_empty() => {
-                        self.list = None;
-                        return Some(self.yank_session_id(&id).into_iter().collect());
-                    }
-                    KeyCode::Char('r') if key.modifiers.is_empty() => {
-                        self.list = None;
-                        self.open_rename(&id);
-                        return Some(vec![]);
-                    }
-                    _ => {}
-                }
-            }
-            // 앞 세션 보드에서 가져오기: Tab으로 커서 줄을 고르거나 풀고 다음 줄로
-            if matches!(l.kind, ListKind::BoardCopy { .. }) && key.code == KeyCode::Tab && key.modifiers.is_empty() {
-                crate::board_state::toggle_copy_mark(l);
-                return Some(vec![]);
-            }
-            // 흐름 보기: Ctrl+G로 커서 줄 단계의 보고 파일을 $EDITOR로 (입력창의 Ctrl+G와 같은 키)
-            if let ListKind::Flow { flow_id } = &l.kind {
-                if key.code == KeyCode::Char('g') && key.modifiers == KeyModifiers::CONTROL {
-                    let flow_id = flow_id.clone();
-                    return Some(self.flow_view_edit(&flow_id).into_iter().collect());
-                }
-            }
-            let out = l.key(key);
-            let picked = l.cursor_row().and_then(|r| r.cells.get(1).cloned());
-            let kind = l.kind.clone();
-            match (out, kind) {
-                (PickerOutcome::Handled, ListKind::Plain | ListKind::Usage) => {}
-                (_, ListKind::Plain | ListKind::Usage) => self.list = None,
-                // 테마 고르기: 커서를 옮기면 바로 입혀 본다 (거르는 글이 바뀌어 커서 줄이 바뀔 때도)
-                (PickerOutcome::Handled, ListKind::Theme { .. }) => {
-                    if let Some(n) = picked {
-                        self.set_theme(&n);
-                    }
-                }
-                (PickerOutcome::Close, ListKind::Theme { before }) => {
-                    self.list = None;
-                    self.set_theme(&before);
-                }
-                (PickerOutcome::Select(_), ListKind::Theme { before }) => {
-                    self.list = None;
-                    if let Some(n) = picked.filter(|n| *n != before) {
-                        self.set_theme(&n);
-                        self.notify(t!("state.theme_picked", name = n));
-                    }
-                }
-                (PickerOutcome::Handled, ListKind::BoardCopy { .. }) => {}
-                (PickerOutcome::Close, ListKind::BoardCopy { .. }) => self.list = None,
-                (PickerOutcome::Select(_), ListKind::BoardCopy { from }) => {
-                    let ids = self.list.take().map(|l| crate::board_state::copy_picked(&l)).unwrap_or_default();
-                    if !ids.is_empty() {
-                        return Some(vec![Effect::BoardCopy { from, ids }]);
-                    }
-                }
-                (PickerOutcome::Handled, ListKind::SessionInfo { .. }) => {}
-                (PickerOutcome::Close, ListKind::SessionInfo { .. }) => self.list = None,
-                // 그 줄의 값 (값이 없는 줄은 복사하지 않는다, 검토 R6). 레지스터에만 들어가면 그렇게 알린다 (검토 R5)
-                (PickerOutcome::Select(_), ListKind::SessionInfo { .. }) => {
-                    let row = self.list.take().and_then(|l| l.cursor_row().map(|r| (r.cells.first().cloned().unwrap_or_default(), r.key.clone())));
-                    match row {
-                        Some((what, Some(text))) => {
-                            if self.clipboard {
-                                self.notify(t!("session_edit.copied", what = what, text = text));
-                            } else {
-                                self.notify(t!("session_edit.copied_register", what = what, text = text));
-                            }
-                            return Some(self.yanked(Some(Register::chars(text))).into_iter().collect());
-                        }
-                        Some((what, None)) => self.notify(t!("session_edit.nothing_to_copy", what = what)),
-                        None => {}
-                    }
-                }
-                (PickerOutcome::Handled, ListKind::Flow { .. }) => {}
-                (PickerOutcome::Close, ListKind::Flow { .. }) => self.list = None,
-                (PickerOutcome::Select(_), ListKind::Flow { .. }) => {
-                    let to = self.list.take().and_then(|l| l.cursor_row().and_then(|r| r.key.clone()));
-                    return Some(to.and_then(|id| self.flow_view_go(&id)).into_iter().collect());
-                }
-            }
-            return Some(vec![]);
         }
         if let Some(fp) = self.folder_pick.as_mut() {
             return Some(match fp.key(key) {
@@ -1331,54 +1240,6 @@ impl UiState {
         crate::theme::set_current(e.theme.clone());
         self.md_cache.clear();
         true
-    }
-
-    /// 테마 고르기 창 (`theme.pick`): 내장·플러그인·사용자 테마. 커서는 지금 테마에서 시작한다
-    fn theme_list(&self) -> ListView {
-        let now = crate::theme::current().name.clone();
-        let rows: Vec<ListRow> = self
-            .themes
-            .entries
-            .iter()
-            .map(|e| {
-                // 테마 파일의 설명(`desc`), 없으면 바탕 밝기
-                let mut desc = match (e.theme.desc(), e.theme.background.as_deref()) {
-                    (Some(d), _) => d,
-                    (None, Some("dark")) => t!("state.theme_desc_dark").into_owned(),
-                    (None, Some("light")) => t!("state.theme_desc_light").into_owned(),
-                    (None, other) => other.unwrap_or("").to_string(),
-                };
-                if e.theme.name == now {
-                    desc = t!("state.theme_desc_current", desc = desc).trim_start_matches(" · ").to_string();
-                }
-                ListRow::new([e.source.label(), e.theme.name.clone(), desc])
-            })
-            .collect();
-        let mut l = ListView::new(t!("state.theme_list_title", n = rows.len()), rows, t!("state.theme_list_empty"));
-        l.picker.cursor = self.themes.entries.iter().position(|e| e.theme.name == now).unwrap_or(0);
-        l.hint = t!("state.theme_list_hint").into_owned();
-        l.kind = ListKind::Theme { before: now };
-        l
-    }
-
-    fn history_list(&self) -> ListView {
-        let rows = self
-            .history
-            .iter()
-            .rev()
-            .map(|n| {
-                let s = n.at.elapsed().as_secs();
-                let age = if s < 60 {
-                    t!("notify.age_secs", n = s)
-                } else if s < 3600 {
-                    t!("notify.age_mins", n = s / 60)
-                } else {
-                    t!("notify.age_hours", n = s / 3600)
-                };
-                ListRow::new([age.into_owned(), level_name(n.level).into_owned(), n.msg.clone()])
-            })
-            .collect();
-        ListView::new(t!("notify.history_title", n = self.history.len()), rows, t!("notify.history_empty"))
     }
 
     /// 시간이 지난 알림을 지운다
@@ -1646,45 +1507,7 @@ impl UiState {
         true
     }
 
-    /// 지금 세션 정보 창 (`session.info`). 모델·권한 모드·로그인은 머리줄과 같은 값 (에이전트가 알려 준 것)
-    fn open_session_info(&mut self) {
-        let Some(i) = self.sessions.get(&self.session_id) else {
-            self.notify(t!("state.no_sessions"));
-            return;
-        };
-        let st = &self.transcript.status;
-        let live = crate::session_edit::Live {
-            model: st.model.as_deref(),
-            effort: st.effort.as_ref().and_then(|e| e.level.as_deref()),
-            permission_mode: st.permission_mode.as_deref().or(self.requested_mode.as_deref()),
-            login: st.login.as_deref(),
-        };
-        let main = i.parent_session_id.as_deref().and_then(|p| self.sessions.get(p));
-        let title_of = |id: &str| self.sessions.get(id).and_then(|s| s.title.clone());
-        let l = crate::session_edit::info_list(i, main, &title_of, &live, self.sessions_dir.as_deref());
-        self.list = Some(l);
-    }
-
-    /// 구독 사용량 창 (`usage.view`, 로드맵 U-c)
-    pub fn open_usage(&mut self) {
-        let agent = self.sessions.get(&self.session_id).map(|i| i.agent.clone()).unwrap_or_else(|| "claude".into());
-        let own = self.transcript.status.rate_limit.as_ref().map(|r| (agent.as_str(), r));
-        self.list = Some(crate::usage::panel(&self.usage, own, &self.sessions, crate::usage::now_secs()));
-    }
-
-    /// 사용량이 바뀌었다: 사용량 창이 떠 있으면 다시 그린다 (커서·거르는 글은 그대로)
-    pub fn usage_changed(&mut self) {
-        if let Some(mut l) = self.list.take_if(|l| matches!(l.kind, ListKind::Usage)) {
-            let (picker, top) = (std::mem::take(&mut l.picker), l.top);
-            self.open_usage();
-            if let Some(l) = self.list.as_mut() {
-                l.picker = picker;
-                l.top = top;
-            }
-        }
-    }
-
-    /// 세션 id 전체를 복사한다 (`session.yank`, 정보 창 `y`)
+    /// 세션 id 전체를 복사한다 (`session.yank`, 화면 플러그인의 세션 정보 창 `y`)
     fn yank_session_id(&mut self, id: &str) -> Option<Effect> {
         let what = t!("state.yank_session_id");
         if self.clipboard {
@@ -1794,6 +1617,22 @@ impl UiState {
     /// 지금 도는 도구의 짧은 제목
     pub fn running_tool(&self) -> Option<String> {
         self.transcript.running_tool().map(|t| crate::describe::shorten(&t.title, &self.cwd))
+    }
+
+    /// 그 창을 포커스 모양으로 그리나 (테두리 색·대화 창의 고른 블록 표·찾은 글 칠하기). 포커스가 떠 있는 modal Lua 창(목록 창·글 받는 창)에
+    /// 있으면 그 창을 연 창(그 앞에 있던, 아직 있는 창)이 포커스 모양 그대로다: 옮기기 전 엔진 목록 창은 포커스를 그 창에 둔 채 떠 있었다
+    /// (로드맵 UP-6b2). 터미널 커서·키는 늘 진짜 포커스
+    pub fn looks_focused(&self, w: WinName) -> bool {
+        if self.focus == w {
+            return true;
+        }
+        let p = self.panels.borrow();
+        let modal_float = |n: WinName| p.win(n).is_some_and(|x| x.cfg.modal && x.cfg.float.is_some());
+        if !modal_float(self.focus) {
+            return false;
+        }
+        let alive = |n: WinName| n.is_builtin() || p.win(n).is_some();
+        self.wins.recent_first().find(|n| *n != self.focus && alive(*n) && !modal_float(*n)) == Some(w)
     }
 
     pub fn set_focus(&mut self, f: WinName) {
@@ -2148,12 +1987,7 @@ impl UiState {
             Action::WinCursorDown | Action::WinCursorUp | Action::WinCursorFirst | Action::WinCursorLast | Action::WinCursorHalfDown | Action::WinCursorHalfUp => self.panel_cursor(a, count),
             Action::SessionDelete => self.confirm_delete(vec![self.session_id.clone()]),
             Action::SessionRename => self.open_rename(&self.session_id.clone()),
-            Action::SessionInfo => self.open_session_info(),
-            Action::UsageView => {
-                self.open_usage();
-                // 받은 때를 새로 (같은 값이면 알림이 오지 않는다)
-                return Some(Effect::LoadUsage);
-            }
+            Action::UsageRefresh => return Some(Effect::LoadUsage),
             Action::PermissionModeNext => return Some(Effect::PermissionModeNext),
             Action::SessionYank => return self.yank_session_id(&self.session_id.clone()),
             Action::TranscriptToggleTools => self.toggle_tools(),
@@ -2169,21 +2003,6 @@ impl UiState {
                 Some(id) => return Some(Effect::SwitchSession(id)),
                 None => self.notify(t!("state.no_prev_session")),
             },
-            // 내장 키맵: 지금 창의 내장 키 (플러그인이면 plugin.rs가 그 창 전용 키맵으로 바꿔 띄운다)
-            Action::KeymapWindow => {
-                let place = self.focus.label();
-                let rows: Vec<ListRow> = crate::keymap::BUILTIN.iter().filter(|(p, _, _)| *p == crate::keymap::Place::Win(self.focus)).map(|(_, k, a)| ListRow::new([(*k).into(), a.label()])).collect();
-                self.list = Some(ListView::new(t!("state.window_keys_title", place = place), rows, t!("state.window_keys_empty")));
-            }
-            Action::KeymapList => {
-                let title = match &self.leader_name {
-                    Some(l) => t!("state.keymap_title_leader", n = self.keymap_rows.len(), leader = l),
-                    None => t!("state.keymap_title", n = self.keymap_rows.len()),
-                };
-                self.list = Some(ListView::new(title, self.keymap_rows.clone(), t!("state.keymap_empty")));
-            }
-            Action::NotifyHistory => self.list = Some(self.history_list()),
-            Action::ThemePick => self.list = Some(self.theme_list()),
             Action::SetupPermission => return Some(Effect::SetupOpen),
             Action::Compl(c) => self.completion_action(c),
             Action::InputToggle => {
@@ -2208,7 +2027,6 @@ impl UiState {
             // 상대 경로는 지금 세션의 폴더에서, ~는 집 폴더 (folder_pick.rs)
             Action::TasksJump => self.tasks_jump(),
             Action::SubsJump => return self.subs_jump(),
-            Action::FlowView => self.flow_view_open(),
             Action::FlowHandoff => self.flow_handoff_confirm(),
             Action::NewSessionFolder => self.folder_pick = Some(crate::folder_pick::FolderPick::new(&self.sessions, &self.cwd, std::env::var("HOME").ok())),
             Action::Reconnect => return Some(Effect::Reconnect),
@@ -2352,35 +2170,11 @@ mod tests {
         assert_eq!(s.handle_key(&ctrl('x')), Some(Effect::Cancel));
     }
 
-    /// 구독 사용량 창 (로드맵 U-c): 열면 코어에서 다시 읽고, 떠 있는 동안 받은 값으로 다시 그린다 (커서 그대로), Esc로 닫는다
+    /// 구독 사용량 다시 묻기 (로드맵 UP-6b2): 사용량 창은 화면 플러그인 (porchr-code pickers, code_lists_tests.rs)
     #[test]
-    fn usage_view_opens_refreshes_and_closes() {
-        use porchr_proto::rpc::AgentUsage;
-        use porchr_proto::{RateLimit, RateWindow};
+    fn usage_refresh_asks_the_core_again() {
         let mut s = UiState::new("s".into(), "/w".into(), None);
-        assert_eq!(s.handle(Action::UsageView), Some(Effect::LoadUsage), "받은 때를 새로 읽는다");
-        assert!(s.list.as_ref().is_some_and(|l| matches!(l.kind, ListKind::Usage) && l.rows.is_empty()), "받은 것이 없으면 빈 창");
-        let u = |pct: f64| AgentUsage {
-            agent: "claude".into(),
-            rate_limit: RateLimit { windows: vec![RateWindow { name: "five_hour".into(), utilization: Some(pct), resets_at: None, status: None }], ..Default::default() },
-            ts: 1,
-            session_id: "s".into(),
-            source: Default::default(),
-        };
-        s.usage.update(u(0.1));
-        s.usage_changed();
-        press(&mut s, key(KeyCode::Down));
-        let rows = |s: &UiState| s.list.as_ref().unwrap().rows.iter().map(|r| r.cells.join("|")).collect::<Vec<_>>();
-        assert!(rows(&s).iter().any(|r| r == "  5시간|10%"), "{:?}", rows(&s));
-        s.usage.update(u(0.2));
-        s.usage_changed();
-        assert!(rows(&s).iter().any(|r| r == "  5시간|20%") && s.list.as_ref().unwrap().picker.cursor == 1, "다시 그려도 커서 그대로");
-        assert!(press(&mut s, key(KeyCode::Enter)).is_empty() && s.list.is_none(), "보기만 하는 창: Enter도 닫는다");
-        s.usage_changed();
-        assert!(s.list.is_none(), "닫힌 창은 다시 열지 않는다");
-        s.handle(Action::UsageView);
-        press(&mut s, key(KeyCode::Esc));
-        assert!(s.list.is_none());
+        assert_eq!(s.handle(Action::UsageRefresh), Some(Effect::LoadUsage), "받은 때를 새로 읽는다");
     }
 
     /// app.rs와 같은 순서: 떠 있는 창(고르기·목록), 답 창, 내장 키맵
@@ -2394,7 +2188,7 @@ mod tests {
         }
     }
 
-    /// 로드맵 U-a: 지금 세션 이름 바꾸기·정보 창(y id 복사, r 이름 바꾸기, Enter 값 복사)·id 복사 (트리 r·<A-j>는 화면 플러그인 시험, code_tree_tests.rs)
+    /// 로드맵 U-a: 지금 세션 이름 바꾸기·id 복사 (트리 r·<A-j>는 화면 플러그인 시험 code_tree_tests.rs, 세션 정보 창은 code_lists_tests.rs)
     #[test]
     fn rename_info_and_yank() {
         use crate::sessions::tests::info;
@@ -2415,18 +2209,6 @@ mod tests {
         assert!(s.rename.is_none());
         // id 복사
         assert_eq!(s.handle(Action::SessionYank), Some(Effect::Copy("s".into())));
-        // 정보 창: y는 id 복사, r은 이름 바꾸기 창, Enter는 커서 줄의 값
-        s.handle(Action::SessionInfo);
-        assert!(s.list.as_ref().is_some_and(|l| matches!(l.kind, ListKind::SessionInfo { .. })));
-        assert_eq!(press(&mut s, key(KeyCode::Char('y'))), vec![Effect::Copy("s".into())]);
-        assert!(s.list.is_none(), "y는 복사하고 닫는다");
-        s.handle(Action::SessionInfo);
-        press(&mut s, key(KeyCode::Char('r')));
-        assert!(s.list.is_none() && s.rename.as_ref().is_some_and(|e| e.session_id == "s"), "r은 이름 바꾸기 창으로");
-        press(&mut s, key(KeyCode::Esc));
-        s.handle(Action::SessionInfo);
-        press(&mut s, key(KeyCode::Down));
-        assert_eq!(press(&mut s, key(KeyCode::Enter)), vec![Effect::Copy("s".into())], "둘째 줄(porchr 세션 id)의 값");
     }
 
     /// Ghostty 확인 1~5의 고칠 거리 후보 (로드맵 6-3 T7): 답 창에서 Esc로 입력창에 온 뒤 Tab을 두 번 눌러야 돌아갔다
@@ -2475,40 +2257,14 @@ mod tests {
     }
 
     #[test]
-    fn theme_pick_previews_keeps_and_reverts() {
+    fn set_theme_redraws_markdown_and_themes_follow_the_session() {
         use crate::theme::current;
         let mut s = fresh();
+        // 테마를 바꾸면 그린 Markdown은 다시 그린다 (고르기 창의 미리 보기는 화면 플러그인: code_lists_tests.rs)
         s.md_cache.insert(0, (1, 1, vec![]));
-        s.handle(Action::ThemePick);
-        let l = s.list.as_ref().expect("테마 고르기 창");
-        assert_eq!(l.rows.iter().map(|r| r.cells[1].as_str()).collect::<Vec<_>>(), ["terminal", "catppuccin-latte", "catppuccin-mocha"]);
-        assert_eq!(l.rows[0].cells[2], "터미널 색을 따른다 (ANSI 16색) · 지금 테마");
-        assert_eq!((l.rows[1].cells[0].as_str(), l.rows[1].cells[2].as_str()), ("플러그인 porchr-code.theme", "밝은 바탕"));
-        assert_eq!(l.picker.cursor, 0, "커서는 지금 테마에서");
-        // ↓: 커서 줄의 테마를 바로 입혀 본다 (그린 Markdown은 다시 그린다)
-        press(&mut s, key(KeyCode::Down));
+        assert!(s.set_theme("catppuccin-latte"));
         assert_eq!(current().name, "catppuccin-latte");
         assert!(s.md_cache.is_empty());
-        press(&mut s, key(KeyCode::Down));
-        assert_eq!(current().name, "catppuccin-mocha");
-        // Esc: 원래 테마로
-        press(&mut s, key(KeyCode::Esc));
-        assert!(s.list.is_none());
-        assert_eq!(current().name, "terminal");
-        // 글자로 거르면 걸러진 첫 줄을 입혀 보고, Enter로 정하면 알린다
-        s.handle(Action::ThemePick);
-        typing(&mut s, "mocha");
-        assert_eq!(current().name, "catppuccin-mocha");
-        press(&mut s, key(KeyCode::Enter));
-        assert!(s.list.is_none());
-        assert_eq!(current().name, "catppuccin-mocha");
-        assert!(s.notice.as_ref().is_some_and(|(n, _)| n.contains("[ui] theme = \"catppuccin-mocha\"")), "{:?}", s.notice);
-        // 다시 열면 커서는 지금 테마. 그대로 Enter는 알리지 않는다
-        s.handle(Action::ThemePick);
-        assert_eq!(s.list.as_ref().unwrap().picker.cursor, 2);
-        s.notice = None;
-        press(&mut s, key(KeyCode::Enter));
-        assert!(s.notice.is_none());
         // 세션을 바꿔도 테마 목록은 따라간다
         let st = s.for_session(&crate::sessions::tests::info("t", porchr_proto::SessionState::Idle, 2, 2));
         assert_eq!(st.themes.entries.len(), 3);
@@ -2546,17 +2302,12 @@ mod tests {
     }
 
     #[test]
-    fn builtin_keymap_list_history_and_session_switch() {
+    fn builtin_key_names_history_and_session_switch() {
         use crate::sessions::tests::info;
         let mut s = fresh();
         assert_eq!(s.key_name(Action::Cancel), Some("Ctrl+X"), "내장 키맵이면 내장 키로 안내");
         assert_eq!(s.hint(Action::Quit, "나가기"), " (Ctrl+Q 나가기)");
-        s.handle(Action::KeymapList);
-        assert!(s.list.as_ref().unwrap().rows.iter().any(|r| r.cells == ["어디서나", "Ctrl+Q", "나가기"]));
-        typing(&mut s, "x");
-        assert!(s.input.is_empty(), "목록 창이 열려 있으면 글자는 거르기에 간다");
-        press(&mut s, key(KeyCode::Esc));
-        assert!(s.list.is_none());
+        assert_eq!(s.hint_named("keymap.list", "모든 키"), "", "화면 플러그인 동작은 묶은 키가 없으면 안내하지 않는다");
         for i in 0..250 {
             s.notify(format!("알림 {i}"));
         }

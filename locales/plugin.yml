@@ -21,15 +21,6 @@ plugin.lua_function:
 plugin.more_keys:
   en: "more"
   ko: "더 있음"
-plugin.all_keys:
-  en: "Show all keys"
-  ko: "모든 키 보기"
-plugin.window_keys_title:
-  en: " %{place} keys "
-  ko: " %{place} 키 "
-plugin.window_keys_empty:
-  en: "No keys just for this window"
-  ko: "이 창에만 쓰는 키가 없다"
 plugin.error:
   en: "Plugin error: %{error}"
   ko: "플러그인 오류: %{error}"
