@@ -166,7 +166,7 @@ fn claude_codes_ctrl_x_ctrl_k_only_explains() {
 #[test]
 fn setup_keymap_page_is_drawn_by_pickers() {
     use crate::discover::{KeymapChoice, KeymapFrom};
-    let page = |forced: Option<KeymapFrom>| crate::setup::KeymapPage {
+    let page = |forced: Option<KeymapFrom>, then_permission: bool| crate::setup::KeymapPage {
         choices: vec![
             KeymapChoice { name: "porchr-code.keymap".into(), style: "normal".into(), description: "Claude Code처럼: 모드 없이".into() },
             KeymapChoice { name: "porchr-nvim".into(), style: "nvim".into(), description: String::new() },
@@ -174,24 +174,33 @@ fn setup_keymap_page_is_drawn_by_pickers() {
         answer: Some("porchr-code.keymap".into()),
         loaded: Some("porchr-code.keymap".into()),
         forced,
-        then_permission: true,
+        then_permission,
     };
     let mut t = normal(state());
     t.ht = 34;
-    t.st.setup_show_keymap(page(None), true, false);
+    t.st.setup_show_keymap(page(None, true), true, false);
     let scr = t.frame();
     assert!(t.st.setup_by_plugin(), "pickers가 맡아 다 보인다\n{scr}");
     assert!(scr.contains("┌ 처음 실행 · 조작 ") && scr.contains("porchr-ui를 어떤 조작으로 쓸까"), "{scr}");
     assert!(scr.contains("1. porchr-code.keymap (지금)  Claude Code처럼: 모드 없이") && scr.contains("2. porchr-nvim  (nvim)"), "{scr}");
     assert!(!scr.contains('❯'), "처음엔 고른 줄 없음\n{scr}");
-    assert!(scr.contains("나중에 바꾸기: Ctrl+x k · 설정 파일 [ui] plugins") && scr.contains("↑↓·1~2 고르기"), "{scr}");
+    assert!(scr.contains("나중에 바꾸기: Ctrl+x k · porchr setup --keymap <이름> · 설정 파일 [ui] plugins") && scr.contains("↑↓·1~2 고르기"), "{scr}");
+    // 켤 때의 조작 쪽 Esc는 이번만 건너뛴다: 권한 모드에 답하면 다음에 켤 때 조작은 묻지 않으니 "다음에 다시"가 아니다
+    assert!(scr.contains("Esc 이번에는 건너뛰기 (porchr-code.keymap 그대로)") && !scr.contains("다음에 다시"), "{scr}");
+    t.ht = 5;
+    let small = t.frame();
+    assert!(small.contains("창이 작아서") && small.contains("Esc 이번에는 건너뛰기"), "작아도 Esc가 하는 일은 같다\n{small}");
+    t.ht = 34;
+    t.frame();
     assert!(t.press("<CR>").is_empty() && t.st.setup.open, "고르지 않은 Enter");
     t.press("2");
     assert!(t.frame().contains("❯ 2. porchr-nvim"));
     assert_eq!(t.press("<CR>"), vec![Effect::SetupKeymapSet { name: "porchr-nvim".into(), chain: true }]);
-    t.st.setup_show_keymap(page(None), true, false);
+    t.st.setup_show_keymap(page(None, true), true, false);
     t.frame();
     assert_eq!(t.press("<Esc>"), vec![Effect::SetupChain], "Esc는 기억하지 않고 권한 모드 쪽으로");
-    t.st.setup_show_keymap(page(Some(KeymapFrom::Config)), false, true);
-    assert!(t.frame().contains("설정 파일 [ui] plugins가 이긴다"), "적은 것이 이기면 알린다");
+    t.st.setup_show_keymap(page(Some(KeymapFrom::Config), false), false, true);
+    let scr = t.frame();
+    assert!(scr.contains("설정 파일 [ui] plugins가 이긴다"), "적은 것이 이기면 알린다\n{scr}");
+    assert!(scr.contains("Esc 바꾸지 않고 닫기"), "동작으로 연 조작 쪽은 지금 조작 그대로\n{scr}");
 }
