@@ -1,4 +1,4 @@
-//! vim식 편집 엔진의 순수 함수 (ADR-0016, `ui-overhaul.md` 5장 R7). 글(&str)과 바이트 위치만 다룬다.
+//! vim식 편집 엔진의 순수 함수 (ADR-0016). 글(&str)과 바이트 위치만 다룬다.
 //! 입력창(input.rs `TextInput`)이 쓰고, 묶음 D-2의 본문 읽기 전용 버퍼도 같은 함수를 쓴다.
 //! 동작은 nvim과 맞댄다 (로드맵 T-2: `tests/vim/cases.txt`, `src/vim_parity.rs`).
 //!

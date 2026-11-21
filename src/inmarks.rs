@@ -1,4 +1,4 @@
-//! 뛰기 목록과 입력창 마크 (로드맵 T-2b, 비공개 설계 기록 `vim-actions.md` 2-3). nvim과 맞댄다 (`tests/vim/cases.txt`).
+//! 뛰기 목록과 입력창 마크 (로드맵 T-2b). nvim과 맞댄다 (`tests/vim/cases.txt`).
 //!
 //! - 뛰기 목록(`Ctrl+o` `Ctrl+i`): nvim처럼 뛸 때 지금 자리를 끝에 넣고, `Ctrl+o`를 처음 누르면 지금 자리도 넣는다.
 //!   같은 줄의 앞 자리는 지운다 (nvim `cleanup_jumplist`). 입력창과 본문이 따로 둔다 (본문은 jump.rs)

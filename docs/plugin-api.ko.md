@@ -1,0 +1,672 @@
+# porchr-ui 플러그인 API 3
+
+[English](plugin-api.md) · 한국어
+
+porchr-ui는 porchr의 그리는 엔진이다. 화면(배치, 세션 트리, 맥락 보드, 상태 줄, 답 창, 확인 창·알림 창, 고르기 창, which-key 창, 자동완성 메뉴, 찾기 줄, 테마)은 Lua 플러그인이고, 키는 조작 플러그인 하나가 정한다 ([ADR-0039]). 이 문서는 그 플러그인을 만드는 사람을 위한 설명이다.
+
+**API는 안정판이라고 밝힐 때까지 바뀔 수 있다.** porchr-ui는 매니페스트에 `api = 3`이라고 적힌 플러그인만 읽는다. 안정 약속, 플러그인 등록, 설치 명령은 나중 일이다.
+
+기본 플러그인이 좋은 예다: 화면 묶음 [porchr-code](https://github.com/porchr/porchr-code) (위의 화면 전부와 normal 조작 `porchr-code.keymap`), [porchr-nvim](https://github.com/porchr/porchr-nvim) (nvim 조작).
+
+## 차례
+
+1. [바탕](#바탕)
+2. [플러그인과 읽기](#플러그인과-읽기)
+3. [옵션 `porchr.opt`](#옵션-porchropt)
+4. [모드 `porchr.mode`](#모드-porchrmode)
+5. [키맵 `porchr.keymap`](#키맵-porchrkeymap)
+6. [동작 `porchr.action`](#동작-porchraction)
+7. [버퍼·줄·조각](#버퍼줄조각)
+8. [창 `porchr.win`](#창-porchrwin)
+9. [배치 `porchr.layout`](#배치-porchrlayout)
+10. [이름표·테마·아이콘 세트](#이름표테마아이콘-세트)
+11. [마우스](#마우스)
+12. [타이머와 작업](#타이머와-작업)
+13. [이벤트 `porchr.on`, `porchr.on_ui`](#이벤트-porchron-porchron_ui)
+14. [읽기](#읽기)
+15. [맡기와 porchr-ui가 지키는 것](#맡기와-porchr-ui가-지키는-것)
+16. [대화 창 꾸미기 고리](#대화-창-꾸미기-고리)
+17. [고르기 자리 `porchr.ui`](#고르기-자리-porchrui)
+18. [다시 읽기 `porchr.reload()`](#다시-읽기-porchrreload)
+19. [도구](#도구)
+
+## 바탕
+
+- 모든 것이 전역 표 `porchr`에 있다. 플러그인은 이 API만 쓰고 코어에 붙지 않는다.
+- **Lua는 이벤트·키·타이머·작업 때 돌고, 프레임마다 돌지 않는다.** 그리는 것은 porchr-ui다. 그리는 중에 부르는 Lua는 꾸미기 고리(16장)뿐이고, 그 결과는 담아 둔다.
+- **함수 대부분은 할 일을 쌓는다.** 동작, 포커스 옮기기, 알림, 답은 부른 Lua 함수가 끝난 뒤에 한다. 버퍼와 창(`porchr.buf`, `porchr.win`)은 바로 바뀌어서 방금 쓴 것을 바로 읽을 수 있다.
+- **읽기 함수는 사본을 돌려준다.** porchr-ui가 그 함수를 부르기 전에 만든 것이다 (`porchr.state()`, `porchr.sessions()` …). 그 표를 고치지 않는다. 큰 표는 바뀔 때만 다시 만들어서 같은 표가 돌아올 수 있다.
+- 표의 칸 이름은 Lua식 `snake_case`다. JSON `null`은 `nil`이다.
+- 줄·칸 번호는 따로 적지 않으면 0부터다 (`porchr.completion()`의 줄은 1부터, 흐름 단계 `index`는 1부터).
+- 창은 이름(`"tree"`)이나 `porchr.win.open`이 돌려준 번호로 가리킨다. 엔진의 창은 `"input"`(입력창)과 `"transcript"`(대화 창)이다. `"permission"`(답 창), `"confirm"`, `"setup"`, `"tree"`, `"board"`, `"header"`, `"progress"`, `"tasks"`, `"footer"`는 porchr-ui가 아는 이름이고 그 자리는 플러그인의 Lua 창이 채운다.
+- porchr-ui가 보이는 글은 설정 `lang`을 따른다. 플러그인은 `porchr.lang()`으로 자기 글을 고른다.
+
+### API 2에서 바뀐 것
+
+porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3을 같이 읽지 않는다). 옮기거나 없앤 것:
+
+- 화면이 플러그인으로 옮겼다: 세션 트리, 맥락 보드, 상태 줄들, 답 창, 확인 창·알림 창, 고르기 창들, which-key 창, 자동완성 메뉴, 찾기 줄은 화면 묶음(porchr-code)이 그린다. porchr-ui에는 데이터·동작·지키는 것(15장)이 남는다.
+- 없앴다: `porchr.agentline`(진행 줄 글을 프레임마다 부르던 Lua 함수: 진행 줄은 이제 플러그인 창이고 `porchr.status()`·`on_ui("status")`로 그린다), `porchr.statusline`.
+- porchr-code 플러그인으로 옮긴 옵션 (이름·기본값·뜻은 그대로): `tree_width`, `tree_open`, `tree_scope`(트리), `board_width`, `board_open`(보드), `hintline`(statusline).
+- `side.toggle`은 `tree.toggle`이다. `porchr.state()`의 `tree_open`·`tree_selected`는 없다: `porchr.win.get("tree")`를 쓴다.
+- 테마와 `nerd` 아이콘 세트는 엔진에 없다: 플러그인 폴더(`themes/*.toml`, `porchr.icons.set`)에서 온다.
+
+## 플러그인과 읽기
+
+### 매니페스트 `porchr-plugin.toml`
+
+플러그인은 `porchr-plugin.toml`이 든 폴더이거나 `.lua` 파일 하나다.
+
+| 칸 | 뜻 |
+|---|---|
+| `name` | 플러그인 이름. 화면 묶음 안의 플러그인은 `<묶음>.<폴더>`라고 부른다 (`porchr-code.tree`) |
+| `version` | 알림에 보인다 |
+| `api` | 플러그인 API 판. `3`이어야 한다. 아니면 알리고 그 플러그인만 건너뛴다 |
+| `entry` | 폴더 안의 시작 파일 (기본 `init.lua`). 절대 경로나 `..`는 받지 않는다 |
+| `kind` | `"keymap"`(조작 플러그인) · `"screen"` · `"theme"`, 또는 없음. 다른 값은 받지 않는다 |
+| `style` | `kind = "keymap"`만: 조작 모양 이름 (`"nvim"`, `"normal"`). 플러그인은 `porchr.style()`로 읽는다 |
+| `description` | 한 줄, 또는 `{ en = "…", ko = "…" }`. 처음 실행 창에서 조작 플러그인을 고를 때 보인다 |
+
+모르는 칸은 넘긴다. porchr-code의 화면 플러그인은 `styles = ["nvim", "normal"]`(기본 키를 가진 조작 모양)을 적는데, 이 칸은 매니페스트를 읽는 사람을 위한 것이고 porchr-ui는 읽지 않는다 (화면 플러그인은 읽힐 때 `porchr.style()`로 자기 키를 고른다). 폴더 플러그인의 `lua/`는 `package.path` 앞에 놓여서 `require("porchr_code.tree")`가 `lua/porchr_code/tree.lua`나 `lua/porchr_code/tree/init.lua`를 읽는다. 테마는 플러그인 폴더의 `themes/*.toml`에서 읽는다.
+
+### 화면 묶음 `porchr-bundle.toml`
+
+화면 묶음은 맨 위에 `porchr-bundle.toml`이 있고 안에 플러그인 폴더가 든 폴더다: `name`, `version`, `api`, `plugins`(읽을 폴더, 이 차례), `keymaps`(묶음에 든 조작 플러그인 폴더, 고를 때만 읽는다). 기본 묶음은 porchr-code다.
+
+### 어떤 플러그인을 읽나
+
+1. `--no-plugins`: 하나도 읽지 않는다. 화면 묶음도 `init.lua`도: 색 없는 최소판과 내장 키맵.
+2. 설정 파일에 `[ui] plugins = [...]`가 있으면 그 목록. 항목은 설치한 플러그인 이름, 묶음 안 조작 플러그인(`porchr-code.keymap`), 경로(플러그인 폴더나 `.lua` 파일).
+3. 그 키가 없으면 설치한 `porchr-nvim`. `--plugin`을 주면 켜지 않는다.
+4. `--plugin <폴더|파일.lua>`를 그 뒤에 더한다 (여러 번 줄 수 있다).
+5. **조작 플러그인은 하나만.** 둘이면 뒤의 것을 읽고 앞의 것은 알리고 건너뛴다. `--no-keymap`이면 읽지 않는다 (내장 키맵). 화면 묶음·다른 플러그인·`init.lua`는 그래도 읽는다. 어느 조작 플러그인인가: `--plugin`이나 `[ui] plugins`를 적었으면 그 안의 조작 플러그인 (없으면 내장 키맵) > 처음 실행 창에서 고른 것 (코어가 state 폴더에 둔다) > `porchr-nvim`. 고른 것이 깔려 있지 않거나 `[ui] disable`로 껐으면 알리고 기본으로.
+6. **화면 묶음**은 따로 찾는다: `--screen <폴더>` > `PORCHR_SCREEN_DIR` > 설치 자리의 `porchr-code`. `--plugin`·`[ui] plugins`는 그것을 끄지 않는다. `[ui] disable = ["porchr-code.theme"]`은 묶음의 플러그인 하나를, `["porchr-code"]`는 묶음 전체를 끈다.
+7. **사용자 파일** 설정 파일 옆 `init.lua` (기본 `~/.config/porchr/init.lua`). 늘 맨 뒤. `--no-plugins`면 읽지 않는다. porchr는 이 파일을 만들지 않는다.
+
+읽는 차례: 조작 플러그인 → 화면 묶음(`plugins` 차례) → 그 밖에 고른 플러그인 → 사용자 `init.lua`. 둘이 같은 것을 정하면(키, 이름표, 꾸미기 고리, `porchr.ui.select`) 뒤가 이긴다.
+
+설치 자리는 앞이 먼저: `~/.local/share/porchr/plugins/<이름>` (설치 스크립트, `PORCHR_DATA_DIR`로 옮긴다), 그다음 실행 파일 옆 `<prefix>/share/porchr/plugins/<이름>` (Homebrew). 앞의 것을 읽을 수 없으면(옛 API, 망가진 매니페스트) 알리고 다음 것을 쓴다.
+
+### 오류
+
+- 플러그인은 모두 한 Lua 상태에서 돈다. **읽다가 오류가 난 플러그인은 그 플러그인이 등록한 것만 되돌린다** (키맵과 덮은 키, 모드, 묶음 이름, 이벤트 함수, 동작, `porchr.opt` 바꾼 것, 창, 버퍼, 배치 함수, 이름표, 아이콘 세트, 꾸미기 고리, 타이머, 작업). 오류의 첫 줄(`폴더/파일:줄`)을 알리고 다음 플러그인을 읽는다. 사용자 `init.lua`가 고장 나면 그것만 뺀다.
+- 그 뒤에 이벤트 함수·키 함수·콜백에서 난 오류는 알림으로 보이고 UI는 계속 돈다.
+- 읽은 조작 플러그인이 없으면 porchr-ui의 내장 키맵(모드 없는 최소판)으로 돈다.
+
+### 읽는 동안
+
+플러그인 파일이 도는 동안에는 화면이 아직 없다.
+
+- `porchr.mode.set`이 첫 모드를 정한다 (마지막 것이 이긴다. 없으면 처음 정의한 모드).
+- 포커스 옮기기(`enter = true`, `porchr.win.focus`), `porchr.win.hide("input", …)`, `porchr.fetch`, 콜백이 있는 동작은 플러그인을 다 읽은 뒤 시작할 때 한다.
+- 읽는 동안 쌓은 다른 동작·알림은 버린다.
+- `porchr.theme.list()`는 플러그인을 다 읽을 때까지 빈 표다.
+
+## 옵션 `porchr.opt`
+
+`porchr.opt`는 모든 플러그인이 같이 쓰는 보통 표다. **porchr-ui는 자기 칸을 플러그인을 다 읽은 뒤 한 번 읽는다.** 그 뒤에 바꾸면 먹지 않는다 (`porchr.reload()`로는 된다). 화면 플러그인도 자기 옵션을 같은 표에 둔다 (porchr-code: `tree_width`, `tree_open`, `tree_scope`, `board_width`, `board_open`, `hintline`, `header_buttons`, `input_title` …, 그 README).
+
+| 옵션 | 기본 | 뜻 |
+|---|---|---|
+| `leader` | `" "` | `<leader>`가 가리키는 키 |
+| `timeoutlen` | `300` | 앞 키를 누르고 which-key 창의 데이터(`porchr.keys.pending()`)가 생기기까지 ms |
+| `builtin_keys` | `true` | `false`면 내장 전역 키(Ctrl+Q …, Tab)와 대화 창 기본 키를 끈다. 입력창 글 키(Enter, BS, 화살표, Ctrl+W/A/E, Alt+Enter)는 남는다 |
+| `hangul_keys` | `false` | 한글 자모를 두벌식 같은 자리 영문 키로 읽는다: 글을 받지 않는 모드에서, 그리고 글을 받는 모드라도 포커스가 입력창 밖이거나 여러 키 묶음의 다음 키를 기다릴 때 |
+| `mouse` | `true` | 마우스를 받는다 (11장) |
+| `clipboard` | `""` | `"unnamedplus"`면 `y` `d` `c` `x`를 시스템 클립보드에도 넣고 `p`는 거기서 꺼낸다 |
+| `autoindent` | `false` | 새 줄이 윗줄 들여쓰기를 따른다 (nvim `autoindent`·`smarttab`) |
+| `shiftwidth` | `2` | `>` `<`, `edit.indent`, smarttab BS의 칸 수 (1~16, 늘 공백) |
+| `normal_after_submit` | `false` | 글을 받는 모드에서 보내고 코어가 받으면 글을 받지 않고 visual도 아닌 첫 모드로 |
+| `transcript_padding_top` | `1` | 내장 기본 배치에서 대화 창 위 빈 줄 수 (0~3) |
+| `hide_tools` | `false` | 끝난 도구 블록을 숨긴 채 시작한다 (`transcript.toggle_tools`) |
+| `ignorecase`, `smartcase` | `false` | 찾기, nvim과 같다 |
+| `hlsearch`, `incsearch`, `wrapscan` | `true` | 찾기, nvim과 같다 |
+| `completion` | `{ ghost = true, auto_show = false, min_length = 2, docs = true }` | 첫 낱말 후보의 흐린 글, 치는 대로 낱말 메뉴 띄우기, 몇 글자부터 (1~10), 슬래시 명령 설명 창 |
+| `theme` | 없음 | 플러그인의 기본 테마. 설정 파일 `[ui] theme`이 이긴다 |
+| `icons` | `"plain"` | 플러그인의 기본 아이콘 세트. `[ui] icons`가 이긴다 |
+
+## 모드 `porchr.mode`
+
+### `porchr.mode.define(name, opts?)`
+
+모드를 정한다. 같은 이름이 있으면 바꾼다. `opts`:
+
+| 칸 | 뜻 |
+|---|---|
+| `label` | 보이는 모드 이름 (기본: `name`을 대문자로). `""`이면 보이는 이름이 없다 (`state().mode_label`이 nil) |
+| `input` | `true`면 묶지 않은 키가 입력창에 글로 들어간다. `input`이 없는 모드에서는 글자가 입력창에 들어가지 않는다 |
+| `focus` | 이 모드로 갈 때 포커스를 줄 창 (있으면) |
+| `cursor` | `"bar"` · `"block"` · `"underline"` |
+| `visual` | `"char"` · `"line"` · `"block"`: 들어가면 지금 창(입력창이나 대화 창)에서 고르기를 시작하고 나가면 끝낸다. `input`과 같이 쓰지 않는다 |
+| `replace` | `true`면 친 글자가 커서 글자를 덮고 BS는 되살린다 (nvim Replace). `input`이 있어야 한다 |
+
+`operator`라는 이름은 쓸 수 없다 (키맵 참고).
+
+### `porchr.mode.set(name)`
+
+정한 모드로 간다. 모르는 이름은 오류다. 글을 받지 않는 모드에서 받는 모드로 가면 INSERT 하나가 시작된다 (실행 취소 한 번, 나오면 커서가 한 칸 왼쪽으로: vim과 같다).
+
+## 키맵 `porchr.keymap`
+
+### `porchr.keymap.set(mode, keys, target, opts?)`
+
+- `mode`: 모드 이름이나 이름 목록 (`{ "normal", "visual" }`). 특별한 모드 `"operator"`는 연산자가 이동을 기다리는 동안 먼저 찾는다 (nvim omap): 텍스트 객체를 여기 묶는다.
+- `keys`: vim 표기. `<leader>`, `<lt>`(`<`), `<C-x>`, `<A-x>`나 `<M-x>`, `<S-x>`, 그리고 `<CR>`(`<Enter>`, `<Return>`), `<Esc>`, `<Space>`, `<Tab>`, `<BS>`, `<Up>` `<Down>` `<Left>` `<Right>`, `<Home>` `<End>`, `<PageUp>` `<PageDown>`, `<Del>`, `<Insert>`. 맨 빈칸은 `<Space>`다. F키는 없다.
+- `target`: 동작 이름 (누를 때 푼다. 그래서 조작 플러그인이 뒤에 읽는 화면 플러그인의 동작에 키를 묶어도 된다. 그때 모르는 이름이면 알린다), `"mode.<이름>"`, 또는 Lua 함수. `win`으로 묶은 함수가 `false`를 돌려주면 그 키를 받지 않은 것이다 (묶지 않은 키처럼 다음 차례로).
+- `opts`: 설명 글, 또는 표:
+
+| 칸 | 뜻 |
+|---|---|
+| `desc` | which-key 창과 키맵 목록에 보인다. 기본: 등록한 동작의 `desc`, 엔진 동작의 이름표, 모드 이름표 |
+| `win` | 창 전용 키맵: 그 창에 포커스가 있을 때만 맞고, 모드 키맵보다 먼저 찾는다. 창 전용 묶음 중 누른 키로 시작하는 것이 있으면 다른 묶음은 보지 않는다. `win = "completion"`은 특별하다: 자동완성 메뉴가 열려 있을 때만, 글을 받는 모드에서, 키 하나만 (blink.cmp keymap). 그 동작이 할 일이 없으면(고른 줄 없이 accept …) 묶지 않은 키처럼 처리한다 |
+| `hidden` | which-key 창과 창 도움말(`keymap.list({ win })`)에서 뺀다. 전체 키맵 목록에는 남는다 |
+| `when` | `function() … end`, 누를 때 부른다. `true`가 아니면 묶지 않은 것처럼 porchr-ui의 기본 처리로 간다. 읽기만 한다 (`porchr.state()`): 안에서 쌓은 동작·알림은 버리고, 오류면 알리고 거짓으로 친다. target이 동작 이름이면 안내 글·`lookup`에는 그 키가 그 동작의 키로 보인다 |
+
+같은 모드·키·창·메뉴 표로 다시 묶으면 앞 것을 바꾼다.
+
+### 다른 키맵 함수
+
+| 함수 | 돌려주는 것 |
+|---|---|
+| `porchr.keymap.group(prefix, name)` | which-key 창이 보일 앞 키 묶음 이름 (`porchr.keymap.group("<leader>q", "나가기")`) |
+| `porchr.keymap.lookup(action)` | 그 동작에 묶인 키의 보이는 이름 (`"Enter"`, `"Space aa"`): 플러그인 키맵에서 처음 묶은 것, 없으면 (`builtin_keys`가 켜져 있을 때) 내장 키, 없으면 nil. 안내 글에 쓴다 |
+| `porchr.keymap.hints()` | 지금 모드에서 포커스 창에 묶인 키의 `"키 설명"` 글 목록 (창 전용 키가 먼저). 키를 묶은 플러그인이 없으면(내장 키맵) nil |
+| `porchr.keymap.list()` | `{ leader, items = { {place, keys, desc}, … } }`: porchr-ui가 만든 키맵 목록 (키·설명·창이 같은 줄은 모드를 합친다, 숨긴 키는 뒤로, 키를 묶은 플러그인이 없으면 내장 키맵 줄) |
+| `porchr.keymap.list({ win = 이름 })` | `{ label, items = { {keys, desc}, … } }`: 지금 모드에서 그 창에만 묶인 키, 숨긴 것 빼고 정의한 차례. `label`은 그 창의 보이는 이름 |
+| `porchr.keymap.normalize(keys)` | porchr-ui가 담는 표기 (`"<enter>"` → `"<CR>"`). 두 표기를 맞댈 때 |
+
+### 키를 처리하는 차례
+
+1. 확인 창·처음 실행 창·찾기 줄은 모든 키를 먼저 받는다 (15장). 답 창의 최소판은 떠 있는 동안 키를 받는다.
+2. 포커스가 있는 Lua 창이 `modal`이거나 글 받는 줄(`prompt`)이 있거나 `keys_first`면: 그 창의 키맵 (모드와 상관없이, 지금 모드 것이 먼저) → 글 받는 줄 (글자·한글 그대로, BS, Del, Ctrl+W, Ctrl+U, ←→, Home, End, Ctrl+A, Ctrl+E. `multiline`이면 Alt·Shift+Enter나 Ctrl+J로 줄바꿈. Enter는 `on_submit`. 붙여 넣기) → `modal` 창은 남은 키를 삼킨다 (묶지 않은 Esc는 창은 두고 포커스만 그 앞 창으로). `keys_first` 창은 삼키지 않는다: 묶지 않은 키는 다음 차례로 간다.
+3. 그 밖에는: 글자를 기다리는 동작(`m`, `f`, `r` …)의 글자 → 자동완성 메뉴 키 → 숫자 접두 (글을 받지 않는 모드) → 포커스 창의 키맵 → 모드의 키맵 → 내장 키맵. 글을 받지 않는 모드에서 묶지 않은 화살표·Home·End는 이동, Del은 `x`, BS는 `h`다.
+
+숫자 접두(`3j`)는 글을 받지 않는 모드에서 센다. 그 숫자를 묶었으면 묶은 쪽이 먼저다. 세는 동작이 쓰고, Lua 함수는 `porchr.state().count`로 받는다. Esc는 센 숫자나 기다리는 연산자를 버린다. 앞 키를 기다리는 동안 Esc는 그만두기, BS는 한 키 뒤로다.
+
+## 동작 `porchr.action`
+
+### `porchr.action(name, args?, callback?)`
+
+동작을 부른다.
+
+- 플러그인이 `name`을 등록했으면 바로 부른다. `ctx = { args }` (`ctx.count`는 nil). `callback(true, 돌려준 값)`, 오류면 `callback(false, 오류 글)`. 콜백이 없으면 오류를 그대로 낸다.
+- 아니면 쌓았다가 부른 함수가 끝난 뒤에 한다. `callback(ok, 값)`은 그 일을 다 한 뒤에 부르고 `ok`는 했다는 뜻이다. 엔진 동작 대부분은 코어가 거절한 것을 알림으로만 보인다. 아래 표에서 "코어의 답"이라고 적은 동작은 콜백에 코어의 답을 준다 (코어가 거절하면 `ok = false`와 보인 글).
+- `args`는 표이고 아래 표의 엔진 동작만 받는다. 꼭 있어야 하는 인자가 없거나 모양이 틀리면 Lua 오류다. 모르는 이름도 Lua 오류다.
+- 등록한 플러그인이 없는 **화면 플러그인 동작 이름**(아래)은 오류가 아니다: 키로 누를 때처럼 알리고 `callback(false, 글)`.
+
+### `porchr.action.register(name, fn, opts?)`
+
+동작을 등록한다. `fn(ctx)`는 `ctx = { count, args }`를 받는다. `opts`: `desc`(안내에 보인다), `count`(기본 `true`. `false`면 `ctx.count`는 늘 nil). 같은 이름은 뒤에 등록한 것이 이긴다. 엔진 동작 이름은 등록할 수 없다 (오류). 인자를 받는 엔진 동작(`board.item.add`, `session.switch`, … 아래)도 그렇다. `mode.`로 시작하는 이름도 안 된다. 키·버튼·`porchr.action`은 등록한 동작을 먼저 찾는다.
+
+### 인자를 받는 엔진 동작
+
+| 동작 | 인자 | 참고 |
+|---|---|---|
+| `session.switch` | `id` | |
+| `session.new` | `cwd?` | 그 폴더에 새 세션 (인자 없으면 지금 세션의 폴더) |
+| `session.new_sub` | `parent`, `cwd?` | 그 main 아래 sub (sub의 id면 그 main), 폴더는 기본 main의 폴더 |
+| `session.delete` | `ids` (목록) | porchr-ui의 확인 창을 연다. 콜백은 답한 뒤: `ok` = 지웠다, 값 `"all"` 또는 `"main_only"`. 다른 확인 창이 덮었거나 세션이 바뀌어 닫히면 부르지 않는다 |
+| `session.fork` | `id` | |
+| `session.order.move` | `id`, `with` | 두 세션의 트리 차례를 맞바꾼다 |
+| `folder.order.move` | `cwd`, `with` | 두 폴더를 맞바꾼다 |
+| `session.title.set` | `id`, `title?` | 이름 바꾸기. `title`이 없으면 자동 이름으로 |
+| `session.adopt_id` | `key`, `label?`, `agent?`, `fork?`, `cwd?` | 에이전트 세션 이어받기 (코어의 답 `{status, session_id, agent_session_id, open}`, status `adopted`·`forked`·`taken`·`open_elsewhere`). 그 세션으로 가는 것은 플러그인 몫 |
+| `session.adopt_conflict` | `key`, `agent_session_id`, `label?`, `agent?`, `cwd?`, `open?` | porchr-ui의 충돌 확인 창 (`y` 닫은 뒤 다시 · `f` fork · `n` 그만). 콜백은 다시 한 이어받기의 답, 그만두거나 다른 확인 창이 떠 있으면 `ok = false` |
+| `search.go` | `hit` | `porchr.fetch("search")`의 결과로 간다 (필요하면 세션을 먼저 바꾼다) |
+| `board.item.add` | `kind`, `text`, `detail?`, `seq?` | 코어의 답 `{id, kind, text}` |
+| `board.item.update` | `id`, `kind?`, `text?`, `detail?`, `done?` | 준 것만. `detail = ""`은 자세히 지우기. 코어의 답 |
+| `board.item.remove` | `id` | porchr-ui의 확인 창. 콜백은 답한 뒤 |
+| `board.section.add` | `name`, `desc?` | 코어의 답 `{name, title}` |
+| `board.section.update` | `name`, `new_name?`, `desc?` | 코어의 답 |
+| `board.section.remove` | `name` | 확인 창 (기본 칸·설정 칸은 알리기만) |
+| `board.copy` | `from`, `ids` | 그 세션 보드의 그 항목을 가져온다 |
+| `flow.edit_report` | `flow_id`, `index` | 그 단계 보고 파일을 `$EDITOR`로 |
+
+이 가운데 몇은 인자 없이 부르면 지금 세션에 하는 보통 엔진 동작이다 (`session.new`, `session.new_sub`, `session.delete`, `session.fork`).
+
+### 화면 플러그인 동작 이름
+
+porchr-ui는 이 이름을 알지만 하지는 않는다. 화면 플러그인이 등록하고, 조작 플러그인·`init.lua`·내장 키맵이 묶는다.
+
+- `tree.*` (세션 트리), 위 데이터 동작 밖의 `board.*` (맥락 보드 창)
+- `keymap.list`, `keymap.window`, `notify.history`, `theme.pick`, `flow.view`, `session.info`, `usage.view` (목록 창)
+- `session.pick`, `session.rename`, `search.sessions`, `session.new_folder`, `session.adopt` (고르기 창)
+
+porchr-ui가 직접 부르는 것이 둘 있다: 엔진 동작 `search.sessions_word`가 부르는 `search.sessions{ text? }`(커서 낱말이나 고른 글), 보드 항목을 보일 때 부르는 `board.show{ id, focus? }` (보드 항목인 찾기 결과로 갈 때, `board.copy` 뒤). 사용자 키가 일으킨 것은 그 키 안에서 부르므로 그것이 연 창이 포커스를 받는다.
+
+### 엔진 동작 이름
+
+원본 목록은 `src/keymap.rs`의 `Action::name`과 `src/edit.rs`·`src/complete.rs`의 `name()`이다. 편집 동작은 입력창에서만 먹는다 (이동·텍스트 객체·`op.yank`·visual은 대화 창의 읽기 전용 버퍼에서도).
+
+- **입력창 글** (글을 받는 모드): `prompt.submit`, `input.newline`, `input.clear`, `input.backspace`, `input.delete_word`, `input.delete`, `input.left`, `input.right`, `input.home`, `input.end`, `input.up`, `input.down`
+- **창:** `focus.next`, `focus.prev`, `focus.input`, `window.left`, `window.down`, `window.up`, `window.right` (가장자리면 tmux `select-pane`), `input.toggle`, `input.open`, `win.cursor_down`, `win.cursor_up`, `win.cursor_first`, `win.cursor_last`, `win.cursor_half_down`, `win.cursor_half_up` (포커스가 있는 Lua 창의 엔진 커서, 숫자 접두를 센다)
+- **대화 창:** `block.next`, `block.prev`, `block.first`, `block.last`, `block.page_up`, `block.page_down`, `block.toggle`, `block.full`, `block.close`, `block.open`, `block.close_all`, `block.toggle_all`, `block.open_every`, `block.close_every`, `block.next_fold`, `block.prev_fold`, `block.fold_start`, `block.fold_end`, `block.reveal`, `block.yank`(블록 원문), `transcript.toggle_tools`, `turn.next`, `turn.prev`
+- **답:** `ask.focus`, `ask.leave`(답 창에 오기 전 창으로), `permission.allow`, `permission.deny`
+- **세션·에이전트:** `agent.cancel`, `session.new`, `session.new_sub`, `session.fork`, `session.delete`, `session.yank`, `session.next_waiting`, `session.prev`, `session.next`, `session.other`, `tasks.jump`, `subs.jump`, `flow.handoff`, `permission_mode.next`, `usage.refresh`
+- **앱:** `core.reconnect`, `quit`, `setup.permission`, `setup.keymap`, `editor.open` (입력창 글을 `$VISUAL` → `$EDITOR` → `nvim` → `vi`로 편집한다. 0으로 끝나면 입력창 글을 바꾼다: 실행 취소 한 번, 보내지 않는다)
+- **찾기:** `search.forward`, `search.backward`, `search.next`, `search.prev`, `search.word_forward`, `search.word_backward`, `search.part_forward`, `search.part_backward`, `search.declaration`, `search.clear`, `search.sessions_word`
+- **마크·뛰기:** `mark.set`, `mark.jump`, `mark.jump_line`, `mark.next`, `mark.prev`, `mark.next_line`, `mark.prev_line`, `jump.older`, `jump.newer`, `change.older`, `change.newer`
+- **정보:** `info.char`(ga), `info.bytes`(g8), `info.position`(g Ctrl+g), `open.cursor`(gx)
+- **글자 하나를 더 받는 것:** `motion.find_forward`, `motion.find_backward`, `motion.till_forward`, `motion.till_backward` (f F t T, 연산자 뒤에서도), `edit.replace_char`(r), `edit.insert_literal`(INSERT Ctrl+v), `edit.insert_register`(INSERT Ctrl+r: `"`, `+`, `*`), `mark.set`, `mark.jump`, `mark.jump_line`
+- **이동:** `motion.left`, `motion.right`, `motion.up`, `motion.down`, `motion.word_next`, `motion.word_prev`, `motion.word_end`, `motion.WORD_next`, `motion.WORD_prev`, `motion.WORD_end`, `motion.word_end_prev`, `motion.WORD_end_prev`, `motion.word_end_after`(단어 끝 다음 칸, Option+→처럼), `motion.line_start`, `motion.first_char`, `motion.line_end`, `motion.first_line`, `motion.last_line`, `motion.paragraph_prev`, `motion.paragraph_next`, `motion.sentence_prev`, `motion.sentence_next`, `motion.match_pair`, `motion.next_line_first`, `motion.prev_line_first`, `motion.line_first_down`, `motion.last_nonblank`, `motion.column`, `motion.byte`, `motion.screen_down`, `motion.screen_up`, `motion.screen_line_start`, `motion.screen_first_char`, `motion.screen_line_end`, `motion.screen_middle`, `motion.line_middle`, `motion.buffer_start`, `motion.buffer_end`, `motion.left_wrap`, `motion.repeat_find`, `motion.repeat_find_back`, `motion.window_top`, `motion.window_middle`, `motion.window_bottom`, `motion.unmatched_paren_prev`, `motion.unmatched_brace_prev`, `motion.unmatched_paren_next`, `motion.unmatched_brace_next`
+- **텍스트 객체:** `word`, `WORD`, `dquote`, `squote`, `backtick`, `paren`, `bracket`, `brace`, `angle`, `paragraph`, `sentence`, `tag`마다 `textobj.inner_<x>`·`textobj.a_<x>`, 그리고 `textobj.next_match`, `textobj.prev_match` (gn gN)
+- **연산자** (이동을 기다린다. 같은 연산자를 다시 누르면 줄 단위, 숫자 접두는 곱한다): `op.delete`, `op.change`, `op.yank`, `op.lower`, `op.upper`, `op.toggle_case`, `op.rot13`, `op.shift_right`, `op.shift_left`. 연산자 뒤 `op.force_char`, `op.force_line`, `op.force_block` (v V Ctrl+v)
+- **편집:** `edit.insert`, `edit.append`, `edit.append_end`, `edit.insert_start`, `edit.insert_col1`, `edit.insert_last`, `edit.open_below`, `edit.open_above`, `edit.delete_char`, `edit.delete_char_back`, `edit.delete_to_end`, `edit.change_to_end`, `edit.substitute`, `edit.substitute_line`, `edit.yank_to_end`, `edit.yank_trim`, `edit.paste_after`, `edit.paste_before`, `edit.paste_after_move`, `edit.paste_before_move`, `edit.paste_after_indent`, `edit.paste_before_indent`, `edit.paste_after_inner`, `edit.paste_before_inner`, `edit.join`, `edit.join_nospace`, `edit.toggle_case_char`, `edit.increment`, `edit.decrement`, `edit.increment_seq`, `edit.decrement_seq`, `edit.repeat`, `edit.undo`, `edit.redo`, `edit.undo_line`, `edit.replace_mode`, `edit.normal_once`, `edit.delete_word_back`, `edit.delete_line_back`, `edit.indent`, `edit.dedent`, `edit.char_above`, `edit.move_line_down`, `edit.move_line_up`, `visual.swap`, `visual.swap_corner`, `visual.reselect`
+- **스크롤:** `scroll.half_down`, `scroll.half_up`, `scroll.line_down`, `scroll.line_up`, `scroll.page_down`, `scroll.page_up`, `scroll.cursor_top`, `scroll.cursor_top_first`, `scroll.cursor_middle`, `scroll.cursor_middle_first`, `scroll.cursor_bottom`, `scroll.cursor_bottom_first`, `scroll.below_window`, `scroll.above_window`
+- **자동완성:** `completion.show`, `completion.hide`, `completion.next`, `completion.prev`, `completion.accept`, `completion.select_and_accept`, `completion.docs`, `completion.docs_down`, `completion.docs_up`, `completion.accept_ghost`
+
+vim 동작은 nvim을 따르고 nvim과 맞대어 시험한다 (`tests/vim/cases.txt`).
+
+## 버퍼·줄·조각
+
+### `porchr.buf`
+
+| 함수 | 뜻 |
+|---|---|
+| `create()` | 빈 버퍼를 만든다 → 번호 |
+| `set_lines(b, lines, { start = 0, stop = -1 }?)` | `[start, stop)` 줄을 바꾼다 (nvim 범위, 0부터, 음수는 끝에서, -1 = 마지막 줄 뒤). 범위를 벗어나면 오류 |
+| `get_lines(b, start?, stop?)` | 그 줄들의 글 |
+| `line_count(b)` | 줄 수 |
+| `get_data(b, row)` | 그 줄의 `data`, 없으면 nil |
+| `delete(b)` | 버퍼를 지운다 → 있었나 |
+
+버퍼와 창은 세션을 바꿔도 남는다.
+
+### 줄과 조각
+
+줄은 글이거나 조각 목록이고 `data` 칸을 붙일 수 있다 (porchr-ui는 들고만 있는 아무 Lua 값):
+
+```lua
+{ { "▾ ", "TreeFolder" }, { "~/x", { fg = "#89b4fa", bold = true } }, data = { kind = "folder" } }
+```
+
+조각은 글이거나 `{ 글, 꾸밈 }`이다. 꾸밈은 이름표 이름 (그릴 때 테마로 푼다, 모르는 이름은 꾸밈 없이) 또는 꾸밈 표다: `fg`, `bg` (색: `#rrggbb`, ANSI 이름, 0~255, `none`), `bold`, `italic`, `underline`, `strikethrough`, `reverse`, `dim`. 버퍼 줄의 조각에는 더 붙일 수 있다:
+
+- `click = "동작 이름"` 또는 `click = function(ev) … end`: 버튼 (11장)
+- `anim = { frames = { … }, ms = 120 }`: 칸을 차례로 바꾸는 글 (16~60000 ms). 화면에 보이는 동안만 porchr-ui가 그때 깨어난다
+- `link = "https://…"`: OSC 8 하이퍼링크 (`http://`·`https://`만)
+
+창 제목·바닥 글·글 받는 줄 머리도 조각을 받지만 `click`·`anim`·`link`는 넘긴다.
+
+## 창 `porchr.win`
+
+### `porchr.win.open(buf, opts)` → 번호
+
+버퍼를 보이는 창을 연다. `name`은 꼭 있어야 하고 하나뿐이어야 한다. `"input"`과 `"transcript"`는 엔진 것이다. `float`가 없으면 붙은 창이고 자리는 배치가 정한다 (배치가 놓지 않은 붙은 창은 보이지 않는다).
+
+| 칸 | 뜻 |
+|---|---|
+| `name` | 창 이름 |
+| `float` | 떠 있는 창: `{ relative = "screen"·"cursor"·"win", win, row, col, width, height, max_height, anchor, zindex }`. `relative = "win"`이면 `win`(기본 `"transcript"`). `"cursor"`는 처음 놓을 때의 터미널 커서 자리에 머문다. `width`·`height`: 칸 수, `"60%"`, (높이만) `"content"`. 기본: 폭 `50%`, 높이 `"content"`, `zindex = 50`. `anchor`: `"NW"`(기본) · `"NE"` · `"SW"` · `"SE"` · `"center"` · `"upper"`(가운데, 위에서 1/3) |
+| `border` | `"none"`(기본) · `"single"` · `"rounded"` · `"thick"` · 여덟 글자 목록 |
+| `title`, `footer` | 조각, 테두리 위에 그린다. `title_pos`, `footer_pos`: `"left"` · `"center"` · `"right"` |
+| `padding` | 수, `{ 위아래, 양옆 }`, `{ 위, 오른쪽, 아래, 왼쪽 }` |
+| `winhl` | `{ Normal = "NormalFloat", … }`: 이 창 안에서 바꿀 이름표 |
+| `cursor` | `"engine"`(기본: porchr-ui가 줄 커서를 갖고 `win.cursor_*`가 옮긴다) · `"plugin"`(플러그인이 놓는다) · `"none"` |
+| `cursorline` | 커서 줄을 줄 끝까지 칠한다 (`CursorLine`) |
+| `wrap` | 긴 줄을 감는다 |
+| `scrolloff` | 커서 위아래에 남길 줄 수 |
+| `focusable` | 기본 `true` |
+| `enter` | 열며 포커스 |
+| `modal` | 키가 이 창에 먼저 오고 묶지 않은 키는 삼킨다 (5장) |
+| `keys_first` | 이 창의 키맵을 숫자 접두·연산자보다 먼저 보지만 묶지 않은 키는 다음 차례로 |
+| `tab` | Tab 차례 (입력창 1, 답 창 2, 대화 창 3). `false`면 뺀다 |
+| `content_height` | `"content"`가 셀 줄 수 (기본: 버퍼 줄 수). `false`면 지운다 |
+| `prompt` | 글 받는 줄: `{ text, prefix, row, multiline, wrap, body_hl, ellipsis, on_change, on_submit, on_paste }` (아래) |
+| `on_click` | `function(ev)`: 누른 조각에 `click`이 없을 때 |
+
+글 받는 줄 칸: `text`(처음 글), `prefix`(앞에 붙는 조각), `row`(`0` 버퍼 위, `-1` 버퍼 아래, `n ≥ 1` 버퍼 첫 n줄 뒤), `multiline`(창 폭으로 감는다. Alt·Shift+Enter나 Ctrl+J로 줄바꿈, ↑↓는 글 줄 사이, 높이는 감은 줄 수), `wrap`(감지만 하고 줄바꿈 키는 받지 않는다), `body_hl`(첫 줄 다음 줄들의 이름표), `ellipsis`(한 줄 글이 넘쳐 앞을 자르면 그 자리에 `…`), `on_change(글)`, `on_submit(글)`(Enter), `on_paste(글) → 글 | nil`(붙여 넣은 글을 넣기 전에 다듬는다. nil이면 그대로. 한 줄 글 받는 줄은 그 뒤에도 줄바꿈을 빈칸으로). 글 받는 줄이 있는 창에 포커스가 있으면 터미널 커서는 막대다.
+
+떠 있는 창은 `zindex`, 그다음 연 차례로 쌓인다. `zindex` 200 이상은 맨 위 층이다 (알림 창): 다른 떠 있는 창 위, 확인 창·처음 실행 창 밑, 보이는 답 창과 겹치는 동안은 그리지 않는다. porchr-ui가 지키는 창과 최소판은 플러그인 창 위에 그린다.
+
+### 다른 창 함수
+
+| 함수 | 뜻 |
+|---|---|
+| `set_config(w, opts)` | 준 칸만 바꾼다 (`open`과 같은 칸, `on_click = false`는 지운다). `text` 없이 준 `prompt` 표는 쓰던 글·커서를 둔다 |
+| `set_config("input"·"transcript", opts)` | 엔진 창의 틀: `border`, `title`, `title_pos`, `footer`, `footer_pos`, `padding`, `winhl`만 (다른 칸은 오류). 글·커서·흐린 글·자동완성 자리는 porchr-ui가 틀 안에 둔다. 기본: 입력창은 한 줄 테두리와 제목 ` 입력 `, 대화 창은 틀 없음. `winhl`은 틀(`Normal`, `WinBorder`, `WinBorderNC`)과 입력창의 `Visual`, `Search`, `CurSearch`, `ComplHint`를 바꾸고 대화 글 안의 이름표는 바꾸지 않는다 |
+| `close(w)` | 닫는다. 포커스가 있었으면 그 앞 창으로 |
+| `get(name)` | 번호, 없으면 nil |
+| `set_cursor(w, row)`, `get_cursor(w)` | 창의 커서 줄 (0부터) |
+| `reveal(w, first, last?)` | 그 줄들이 보이게 스크롤한다 |
+| `get_view(w)` | `{ width, height, top, floating, placed, rect, inner }`: 마지막 배치의 글 칸 크기와 맨 위 줄, 떠 있었나, 자리가 있었나 (처음 배치 전에는 nil), `rect`(틀까지)·`inner`(틀 안) = 화면 칸 `{ row, col, width, height }`. 엔진 창 `"input"`·`"transcript"`는 `width`, `height`, `floating = false`, `placed`, `rect`, `inner` (`top`은 없다). 처음 그리기 전에는 0이다: `on_ui("win")`을 쓴다 |
+| `focus(w)` | 포커스를 옮긴다. 엔진 이름도 받는다 (`"input"`, `"transcript"`, `"permission"`. 지금 없으면 대화 창). `focusable = false` 창은 오류. 답을 기다리는 답 창의 포커스는 가져가지 않는다 (사용자 키 안에서 부를 때는 된다) |
+| `hide(w, hide?)` | 숨기기(`true`, 기본)·보이기. `hide("input", …)`은 `input.toggle`처럼 입력창을 켜고 끈다. `"transcript"`는 숨길 수 없다 (배치에서 빼면 된다) |
+| `set_term_cursor(w, row?, col?)` | 그 창에 포커스가 있을 때 터미널 커서를 글 칸 안 어디에 둘지 (row가 nil이면 지운다). 찾기 줄을 맡은 창은 포커스가 없어도 쓴다 |
+| `get_prompt(w)`, `set_prompt(w, text)` | 글 받는 줄의 글을 읽고 바꾼다 |
+
+떠 있는 `modal` 창(목록 창·글 받는 창)에 포커스가 있는 동안 porchr-ui는 그 창을 연 창을 포커스 모양으로 그리고 `on_ui("focus")`에 그렇다고 싣는다 (`to_modal`, `from_modal`). 그래서 그 창의 플러그인이 "나갔다"로 보지 않는다. 터미널 커서와 키는 진짜 포커스를 따른다.
+
+## 배치 `porchr.layout`
+
+### `porchr.layout.set(fn)`
+
+`fn(screen)`은 `{ width, height }`를 받아 배치 나무를 돌려준다. 마지막으로 부른 것이 이긴다. porchr-ui는 화면 크기가 바뀔 때, Lua 창이 열리고 닫히고 숨고 설정이 바뀔 때, `refresh()` 뒤에 이 함수를 부르고, 나무를 크기로 푸는 것은 고리마다 한다. 오류면 알리고 다음에 부를 때까지 내장 기본 배치를 쓴다. 배치 함수가 없으면 내장 기본 배치다: 창 `transcript`, `progress`, `permission`, `input`, `tasks`, `header`, `footer`를 한 줄기로 (트리·보드는 없다).
+
+마디:
+
+- `{ win = "이름" }`: 창
+- `{ dir = "row" | "col", 마디, 마디, … }`: 가로·세로로 나눈다
+- `{ gap = n, when_min = m, when_shown = 이름 | { 이름들 } }`: 빈칸 n. 남은 칸이 `when_min`보다 많을 때만, 그 창들 중 하나가 보일 때만
+
+마디 칸: `size`(칸 수, `"N%"`, `"content"`: 창이 바라는 만큼, 입력창의 글 줄 수 같은), `min`, `max`(값 하나나 목록: 그중 큰 것까지. `"content"`에만), `grow`(남은 것의 비율), `float_if`(`true`면 흐름에서 빠지고 부모의 그 쪽 가장자리에 뜨고 포커스가 있을 때만 보인다: 좁은 화면의 트리·보드), `pad_top`. 크기를 정한 마디를 끝(아래·오른쪽)에서부터 먼저 놓고, 그다음 빈칸, 마지막에 남은 것. 그래서 입력창·머리줄이 먼저 자리를 잡고 대화 창이 남은 칸을 갖는다.
+
+### `porchr.layout.refresh()`
+
+다음 고리에서 배치 함수를 다시 부른다.
+
+## 이름표·테마·아이콘 세트
+
+### `porchr.hl`
+
+| 함수 | 뜻 |
+|---|---|
+| `set(name, spec, { default = true }?)` | 이름표를 정한다. `name`은 `[A-Z][A-Za-z0-9]*` (엔진 이름표나 자기 이름). `spec`: `fg`, `bg`, `sp`(밑줄 색), `bold`, `italic`, `underline`, `undercurl`(밑줄로 그린다), `strikethrough`, `reverse`, `dim`, `link`(다른 이름표를 따라간다), `default`(아직 정한 것이 없을 때만) |
+| `get(name)` | 푼 꾸밈 표 (이긴 정의가 link면 `link`도), 모르는 이름이면 `{}` |
+| `list()` | 이름표 이름 전부 |
+
+이기는 정의: `porchr.hl.set` > 테마 파일 > 엔진 기본값 (색 없이: 굵게·뒤집기·흐리게와 link) > `set(…, { default = true })`. 그래서 사용자 `init.lua`의 색은 테마를 바꿔도 남고, 부품 플러그인은 테마를 덮지 않고 자기 기본값을 놓을 수 있다.
+
+엔진 이름표 (`src/theme.rs`의 `Hl`): `Normal` `NormalFloat` `Dim` `Accent` `Attention` `Ok` `Warn` `Error` `Info` `Visual` `Search` `CurSearch` `Yank` (기본) 그리고 `StateIdle` `StateRunning` `StateWaiting` `StateExited` `AgentBusy` `UserPrompt` `UserPromptMark` `UserPromptBg` `Thinking` `ToolRunning` `ToolDone` `ToolFailed` `ToolTitle` `ToolOutput` `DiffAdd` `DiffDelete` `Asking` `Allowed` `Denied` `PlanDone` `PlanActive` `TurnEnd` `TurnCancelled` `TurnError` `ErrorMsg` `BlockBar` `MdH1` `MdH2` `MdH3` `MdCode` `MdCodeBlock` `MdQuote` `MdDeco` `MdLink` `WinBorder` `WinBorderNC` `CursorLine` `AskBorder` `AskSelected` `AskHint` `TreeCursorLine` `TreeFolder` `TreeCurrent` `BoardTool` `FloatBorder` `FloatHint` `ConfirmBorder` `Notify` `NotifyWarn` `NotifyError` `WhichKey` `WhichKeyGroup` `WhichKeyDesc` `PickerCursor` `PickerPrompt` `CmdlinePrompt` `NotFound` `Pmenu` `PmenuSel` `PmenuMatch` `PmenuExtra` `PmenuBorder` `ComplHint`. 화면 플러그인은 자기 이름표를 정한다 (porchr-code: `AgentVerb`, `PermissionAuto`, `BoardSection` …).
+
+### `porchr.theme`
+
+| 함수 | 뜻 |
+|---|---|
+| `list()` | `{ {name, background, desc, source}, … }` (읽는 동안은 빈 표). `source`는 보이는 글 |
+| `set(name)` | 읽는 동안이면 기본 테마를 놓는다 (`porchr.opt.theme`). 그 뒤면 이 porchr-ui가 꺼질 때까지 그 테마로 (모르는 이름은 오류) |
+
+### 테마 파일
+
+porchr-ui 안에는 테마가 없다. 테마는 이름표를 정하는 TOML 파일이다. porchr-ui는 읽은 플러그인 폴더(매니페스트가 있는 폴더)의 `themes/*.toml`을 모두 읽고(기본 셋 `terminal`, `catppuccin-mocha`, `catppuccin-latte`는 porchr-code의 `theme` 플러그인에 있다), 그다음 설정 파일 옆 `~/.config/porchr/themes/*.toml`을 읽는다 (읽기만 한다). 이름이 같으면 뒤의 것이 이기므로 사용자 것이 이긴다. 쓰는 테마: `[ui] theme` > `porchr.opt.theme` > 테마 없음 (색 없는 엔진 기본). `porchr.theme.set`과 `theme.pick` 창은 이 porchr-ui가 꺼질 때까지만 바꾼다.
+
+```toml
+name = "catppuccin-mocha"        # 없으면 파일 이름
+background = "dark"              # "dark" | "light" (테마 고르기 창에 보인다)
+desc = { en = "…", ko = "…" }    # 선택: 설명 (글 하나도 된다)
+[palette]                        # 선택: [hl]에서 쓸 색 이름
+base = "#1e1e2e"
+text = "#cdd6f4"
+[hl]                             # 이름표 이름 = 정의
+Normal = { fg = "text", bg = "base" }
+CurSearch = { fg = "base", bg = "red", bold = true }
+TreeFolder = { link = "Info" }               # 다른 이름표를 따라간다
+AgentBusy = { link = "Warn", bold = false }  # 따라가면서 조금 바꾼다
+```
+
+- `[hl]`의 키는 이름표 이름이다: 엔진 것(위)과 화면 플러그인 것 (porchr-code의 `AgentVerb`, `BoardSection` …). 정의는 `porchr.hl.set`과 같은 칸을 받는다: `fg`, `bg`, `sp`, `bold`, `italic`, `underline`, `undercurl`(밑줄로 그린다), `strikethrough`, `reverse`, `dim`, `link`. 꾸밈을 `false`로 적으면 따라간 이름표의 그 꾸밈을 뺀다.
+- 색: `#rrggbb`, ANSI 이름 (`red`, `bright-red`, `dark-gray` …), 0~255, palette 이름, `none`(터미널 기본색).
+- 테마가 적은 이름표는 그 이름표의 엔진 기본값을 통째로 바꾼다 (nvim `nvim_set_hl`과 같다). 적지 않은 이름표는 기본값 그대로. 플러그인·`init.lua`의 `porchr.hl.set`은 그래도 테마를 이긴다.
+- 이름표 이름이 아닌 것이나 모르는 색은 그 항목만 건너뛰고 알린다.
+- `Normal`에 바탕색이 있으면 porchr-ui가 화면 전체를 그 색으로 칠한다 (떠 있는 창은 `NormalFloat`). `[ui] transparent = true`면 `Normal`의 바탕색(과 같은 바탕색을 가진 이름표)을 칠하지 않는다.
+
+### `porchr.icons`
+
+| 함수 | 뜻 |
+|---|---|
+| `set(name, { 아이콘이름 = "글리프", … })` | 아이콘 세트를 정하거나 더한다. 글리프는 한 칸이거나 빈 글. 이름: 엔진 아이콘 이름, 또는 이름표 꼴의 자기 이름 |
+| `get(name, default?)` | 지금 세트의 글리프. 세트에 없으면 엔진 아이콘은 `plain` 글리프(`ToolKind*`는 `plain` 글리프가 없어 `default`나 `""`), 자기 이름은 `default` (없으면 `""`). `"SessionRunning"`은 도는 아이콘 `· ✢ ✳ ✶ ✻ ✽`(120 ms)의 지금 칸 |
+
+쓰는 세트: `[ui] icons` > `porchr.opt.icons` > `plain` (없는 세트면 알리고 `plain`). 엔진 아이콘 이름: `SessionIdle` `SessionWaiting` `SessionExited` `ToolRunning` `ToolDone` `ToolFailed` `ToolUnknown` `Plan` `Permission` `Question` `Error` `Mail` `MailReport` `FlowGate` `FlowReport` `Forked` `Adopted` `AutoWaiting` `AutoContinued` `AutoStopped` `NotifyWarn` `NotifyError`, 도구 종류 아이콘 `ToolKindRead` `ToolKindEdit` `ToolKindDelete` `ToolKindMove` `ToolKindSearch` `ToolKindExecute` `ToolKindThink` `ToolKindFetch` `ToolKindSwitchMode` `ToolKindOther` (세트가 정했을 때만 상태 아이콘 뒤에 붙는다).
+
+## 마우스
+
+기본으로 켜져 있다 (`porchr.opt.mouse`). 그래서 터미널의 글 고르기는 Shift+끌기다.
+
+- 누르면 그 창으로 포커스가 간다. 버퍼 조각에 `click`이 있으면 그 동작을 하거나(`click = "이름"`) 그 함수를 부르고(`click = fn(ev)`), 없으면 창의 `on_click(ev)`. `ev = { win, row, col, button = "left", kind = "press", data }` (`row`는 버퍼 줄, `col`은 창 안 칸, `data`는 그 줄의 `data`).
+- 휠은 그 창을 세 줄씩 넘긴다. 엔진 커서는 보이는 줄 안으로 따라온다. 플러그인 커서는 `on_ui("scroll")`로 따라가게 한다.
+- 확인 창·처음 실행 창이 떠 있는 동안 마우스는 받지 않는다.
+
+## 타이머와 작업
+
+| 함수 | 뜻 |
+|---|---|
+| `porchr.timer.start(ms, fn, { rep = true }?)` | `ms`(1 이상) 뒤에, `rep`면 `ms`마다 `fn()`을 부른다 → 타이머 번호 |
+| `porchr.timer.stop(id)` | 멈춘다 → 있었나 |
+| `porchr.system(argv, opts?, fn?)` | 명령을 뒤에서 돌린다 (nvim `vim.system` 모양) → `{ id, pid, kill }` (`job:kill()`) |
+
+`porchr.system`의 opts: `cwd`, `env`(porchr-ui의 환경에 더한다. 값이 `false`면 그 변수를 물려주지 않는다: `GIT_DIR` 같은 것), `stdin`(글), `timeout`(ms). `fn(res)`는 `{ code, signal, stdout, stderr, timed_out, truncated }`를 받는다 (출력은 저마다 1 MiB까지). 작업은 제 프로세스 묶음에서 돈다: 터미널을 읽지 못하고, 시간 넘김·`kill()`·porchr-ui가 꺼질 때 묶음째 끈다. 콜백은 출력 파이프가 닫힌 뒤에 온다 (명령이 남긴 자식 프로세스가 쥐고 있으면 timeout에). 띄우지 못하는 명령은 Lua 오류다. 읽다가 고장 난 플러그인의 타이머·작업은 지운다.
+
+## 이벤트 `porchr.on`, `porchr.on_ui`
+
+### `porchr.on(kind | "*", fn(event))`
+
+코어 이벤트를 코어가 보낸 모양 그대로 받는다: `{ seq, sessionId, ts, kind, payload }` (camelCase, 코어 프로토콜). porchr-ui가 모르는 종류도 넘긴다. 세션을 열면 그 세션의 지난 이벤트를 처음부터 다시 넘긴다. `porchr.state().replay_seq`가 다시 받는 마지막 seq다.
+
+### `porchr.on_ui(kind, fn(ev))`
+
+UI 쪽이 바뀌면 부른다. 모르는 종류는 오류다. 고리마다 그리기 바로 전에: 배치 함수 → 창 크기 → `on_ui` → 그리기. 함수가 바꾼 것도 같은 고리에서 알린다 (네 번까지). 모든 이벤트에 `ev.kind`가 있다.
+
+| 종류 | 언제 | 칸 |
+|---|---|---|
+| `resize` | 처음과 화면 크기가 바뀔 때 | `width`, `height` |
+| `session` | 처음과 보는 세션이 바뀔 때 | `from`(처음은 nil), `to` |
+| `win` | Lua 창이 열리거나 글 칸 크기가 바뀔 때, 엔진 창(`input`, `transcript`, `permission`)의 자리 크기가 바뀔 때 | `name`, `width`, `height`, `engine` (엔진 창: 틀까지의 크기, 숨으면 0) |
+| `mode` | 모드나 그 보이는 이름이 바뀔 때 | `from`, `to`, `input`, `label`, `once` (INSERT Ctrl+o) |
+| `focus` | 포커스가 옮을 때 | `from`, `to`, `to_modal`, `from_modal` |
+| `keys` | 누르는 중인 키(showcmd)나 which-key 데이터가 바뀔 때, 처음 한 번 | `showcmd` (`"d2"`나 nil), `pending` (= `porchr.keys.pending()`) |
+| `cursor` | Lua 창의 커서 줄이 바뀔 때 | `win`, `row` |
+| `scroll` | Lua 창의 맨 위 줄이 바뀔 때 (처음 열 때는 아니다) | `win`, `top` |
+| `sessions` | 세션 목록이 바뀌거나, 세션이 턴을 마쳤거나, 답 대기가 새로 생겼을 때 | `ended = { {session_id, state = "idle"·"exited"} }` (지난번 뒤로 턴을 마친 세션. porchr-ui가 붙을 때 이미 쉬던 것은 아니다), `waits = { {session_id, request_id, kind = "permission"·"plan"·"held"·"question", text} }` (지난번 뒤로 새로 생긴 것) |
+| `status` | `porchr.status()`가 바뀔 때 (턴 중에는 1초마다) | |
+| `usage` | `porchr.usage()`가 바뀔 때 | |
+| `search` | 마지막 `/` 찾기 결과가 바뀔 때 (`state().search`) | |
+| `flows` | `porchr.flows()`가 바뀔 때 | |
+| `asks` | 기다리는 요청·보는 세션·흐름 문의 보고 파일 글이 바뀔 때 | |
+| `completion` | 자동완성 메뉴가 열리고 닫히고 바뀔 때 (설명 창을 보일 때가 될 때도) | |
+| `cmdline` | 찾기 줄이 열리고 닫히고 바뀔 때 | |
+| `setup` | 처음 실행 창이 열리고 닫히고 바뀔 때 | |
+| `confirm` | 확인 창이 열리고 닫히고 다른 것으로 바뀔 때 | |
+| `board` | 보드, 읽지 못한 까닭, 항목 메시지의 턴이 바뀔 때 | |
+| `notify` | 새 알림 | `new = { {id, level, msg, ttl_ms, age_ms} }` (지난번 뒤로, 처음에는 그 전의 것도) |
+
+한 고리 안의 차례: resize, session, win, mode, focus, keys, cursor, scroll, sessions, status, usage, flows, search, asks, completion, cmdline, setup, confirm, board, notify.
+
+지난 이벤트를 다시 받는 동안(세션을 막 열었을 때)은 `mode`·`focus`·`asks`를 알리지 않는다 (끝난 뒤 끝 모양으로 한 번). 나머지는 알린다. `$EDITOR`가 떠 있는 동안은 `on_ui`를 부르지 않는다. 오류를 낸 `notify` 함수는 한 번 알리고 뺀다 (그 뒤 알림은 porchr-ui가 보인다).
+
+## 읽기
+
+### `porchr.state()`
+
+UI의 사본:
+
+| 칸 | 뜻 |
+|---|---|
+| `mode`, `mode_label` | 지금 모드와 보이는 이름 (이름표가 `""`이면 nil) |
+| `showcmd` | 누르는 중인 키 (`"d2"`)나 nil |
+| `count` | 숫자 접두. 키가 부른 함수 안에서만 |
+| `focus` | 포커스 창 이름 |
+| `visual` | `"char"` · `"line"` · `"block"`이나 nil |
+| `operator` | 기다리는 연산자 (`"op.delete"`)나 nil |
+| `session_id`, `session_title`, `cwd`, `launch_cwd` | 보는 세션, 그 이름, 그 폴더, porchr-ui를 띄운 폴더 (`--cwd`) |
+| `session_state`, `in_turn`, `connected` | 세션 상태 이름, 턴 중인가, 코어에 붙어 있나 |
+| `model`, `login`, `agent_version`, `effort`, `context` | 알린 그대로 (context 0~1) |
+| `permission_mode` | 에이전트가 알린 모드, 없으면 porchr가 넘기는 모드 |
+| `rate_limit` | `{ five_hour, seven_day }` (옛 모양. `porchr.status()` 참고) |
+| `pending`, `ask_kind` | 이 세션의 기다리는 요청 수, 맨 앞의 종류 (`"permission"` · `"plan"` · `"question"`) |
+| `waiting_others` | 답을 기다리는 다른 세션 수 |
+| `mcp_pending` | 아직 연결 중인 MCP 서버 수 |
+| `board_count`, `board_error` | 보드 항목 수 (읽기 전에는 nil), 보드를 읽지 못한 까닭 |
+| `input`, `input_shown`, `input_visible` | 입력창 글, 켜 두었나, 지금 보이나 |
+| `turn_seconds`, `running_tool` | 턴 시간, 도는 도구 제목 |
+| `theme`, `icons` | 지금 테마 이름 (없으면 nil), 아이콘 세트 |
+| `search` | 마지막 찾기 `{ pattern, backward, index, total, wrapped }`, 칠하기를 끄면 nil |
+| `cmdline` | 찾기 줄이 열렸나 |
+| `completion` | `{ kind = "slash"·"word"·"file", selected (1부터), total, item }`이나 nil |
+| `ghost` | `{ kind = "hint"·"word"·"suggestion", text }`이나 nil |
+| `compat` | 프로토콜이 맞지 않는다는 글이나 nil |
+| `core_gap` | 깐 porchr와 도는 코어가 다르면 `{ installed, running }` |
+| `replay_seq` | 이 seq까지는 다시 받는 지난 이벤트 |
+| `screen` | 마지막으로 그린 화면 `{ width, height }` |
+| `ask_minimal` | porchr-ui의 최소판 답 고르기가 플러그인 답 창 위에 떠 그 키를 받는 중 |
+| `clipboard` | 레지스터가 시스템 클립보드에도 가나 |
+| `sessions_dir`, `usage_unsupported` | 코어의 세션 폴더, 코어가 `usage.get`을 모른다 |
+| `notify` | 설정 파일의 `{ method = "bell"·"osc9"·"osc777"·"off", scope = "this"·"all", turn_end }` |
+| `background_tasks` | `{ {task_id, task_type, subagent_type, description, tool_uses, total_tokens} }` |
+
+### `porchr.status()`
+
+보는 세션의 상태 묶음 (상태 줄용): `session_id`, `agent`, `cwd`, `state`, `in_turn`, `model`, `model_name`(CLI 표시 이름), `context`(0~1), `effort`, `permission_mode`(에이전트가 알린 것), `requested_mode`(porchr가 넘긴 것), `rate_limit`(이 세션이 받은 한도 `{ ts, windows, overage_status, overage_disabled_reason, using_overage }`), `turn`(`{ started, seconds, chars, doing = "thinking"·"writing"·"tool", tool }`, 턴이 아니면 nil), `asks`(`{ kind, count }`), `waiting_others`, `mcp_pending`, `background_tasks`(위와 같고 `parent_task_id`도), `connected`, `compat`(`{ tag, message }`), `core_gap`. 값은 알린 그대로다. 글과 색으로 바꾸는 것은 플러그인 몫이다.
+
+### `porchr.usage()`
+
+에이전트 이름 → 코어가 모든 세션에서 모은 가장 최근 구독 사용량: `{ agent, ts (ms), windows = { {name, utilization, resets_at, status} }, overage_status, overage_disabled_reason, using_overage, session_id, source = "event"·"get_usage" }`. `windows`는 받은 차례다.
+
+### 세션·보드·명령·흐름
+
+| 함수 | 돌려주는 것 |
+|---|---|
+| `porchr.sessions()` | 만든 차례의 세션: `session_id`, `title`, `cwd`, `agent`, `state` (`idle`·`running`·`awaiting_permission`·`exited`·`unknown`), `waiting`, `created_ts`, `updated_ts`, `current`, `parent_session_id` (main이면 nil), `order`, `folder_order` (0부터), `flow_step` (`{ flow_id, index, name }`), `queued_messages`, `title_source`, `agent_session_id`, `adopted_from` (`{ agent_session_id, fork, title }`), `forked_from`, `forked_to`, `cleared_from`, `cleared_to`, `permission_mode`, `spawned_by`, `started` |
+| `porchr.board()` | 보는 세션의 보드 항목 `{ id, kind, text, detail, done, seq, seq_session }` (`kind`는 `decision`·`question`·`todo`·`note`나 사용자 칸 이름. `seq_session`이 있으면 `seq`는 그 세션의 것) |
+| `porchr.board_sections()` | `{ kind, title, desc, source = "builtin"·"config"·"session" }`: 기본 넷 → 설정 칸 → 세션 칸 |
+| `porchr.commands()` | 슬래시 명령 `{ name, description, hint, aliases, skill }` |
+| `porchr.flows()` | `{ {flow_id, cwd, created_ts, steps = { {index, name, session_id, earlier_session_ids, started_ts, report_path, handoff = { state = "awaiting"·"approved"·"done"·"unknown", by = "agent"·"user"·"unknown", edited, next_step } } } } }` |
+| `porchr.flow.report(flow_id, index)` | 그 단계 보고 파일의 지금 글. 보고 파일이 없으면 nil, 읽지 못하면 nil과 까닭 |
+| `porchr.lang()` | `"en"`이나 `"ko"` (설정 파일 `lang`, porchr-ui가 도는 동안 바뀌지 않는다) |
+| `porchr.style()` | 읽은 조작 플러그인의 조작 모양 (`"nvim"`, `"normal"`)이나 nil |
+
+### 대화
+
+| 함수 | 뜻 |
+|---|---|
+| `porchr.transcript.turn_of(seq)` | 그 이벤트의 턴 번호 (1부터. 첫 턴 앞이거나 아직 받지 않은 seq면 0) |
+| `porchr.transcript.current_block()` | 커서 블록의 `{ seq, text, kind }`, 없으면 nil. `kind`: `user`, `agent`, `thought`, `tool`, `plan`, `permission`, `question`, `turn_end`, `error`, `output`, `cleared`, `message`, `flow`, `auto_continue`, `adopted`, `prior`, `forked` |
+| `porchr.transcript.jump(seq, session?)` | 그 메시지 블록으로 (다른 세션이면 바꾼 뒤) |
+| `porchr.transcript.peek(seq)` | 입력창 포커스를 둔 채 미리 보기 |
+| `porchr.register.set(text)` | 레지스터에 넣는다 (`unnamedplus`면 시스템 클립보드에도) |
+
+### `porchr.fetch(name, args?, fn(ok, value))`
+
+뒤에서 코어에 묻는다. 콜백은 꼭 있어야 한다. 묻지 못하면 `ok = false`, `value`는 보일 글.
+
+| 이름 | 인자 | 값 |
+|---|---|---|
+| `sessions` | | `porchr.sessions()`와 같은 모양 |
+| `board` | `{ session? }` (기본: 보는 세션) | `{ session_id, items, sections }` |
+| `search` | `{ query, cwd? }` | `{ hits = { {session_id, seq, kind, ts, cwd, title, parent_tool_call_id, board_item_id, snippet, matches = { {start, end} }} }, more, indexing }`. `kind`: `user`·`agent`·`thought`·`tool`·`ask`·`board`·`output`·`message`·`unknown`. `matches`는 `snippet` 안의 글자 자리 (0부터, end는 빼고). `cwd`를 주면 그 폴더와 그 아래만 |
+| `agent_sessions` | `{ agent? }` | `{ sessions = { {agent_session_id, cwd, title, first_prompt, git_branch, created_ts, modified_ts, porchr_session_id, open = {pid, kind, entrypoint, cwd, text}} }, skipped, unreadable, unsupported }`, 고친 때가 늦은 것부터 |
+
+## 맡기와 porchr-ui가 지키는 것
+
+플러그인이 그리지만 중요한 것에 답하는 창이 있다 (권한, 지우기). 무엇을 보일지와 답은 porchr-ui가 갖고, 플러그인은 그것을 그리고 **맡는다**(claim). 맡기는 그것을 부른 함수가 오류 없이 끝나야 남는다. **지금 것을 맡아 보이는 플러그인 창이 없으면 porchr-ui가 최소판을 그린다** (같은 글·키, 색 없이). 보이지 않은 채 기다리는 것이 없게 하려는 것이다. 답은 porchr-ui를 거쳐서만 코어에 간다.
+
+### 답 창
+
+창 이름 `permission`.
+
+- `porchr.asks()` → 기다리는 요청, 맨 앞이 먼저: `{ request_id, kind = "permission"·"plan"·"flow_gate"·"held"·"question" }`. 권한 요청 계열은 `title`, `detail` (porchr-ui의 글: 대화 창 블록 제목과 같다), `text` (계획·보고·잡아 둔 글), `options = { {option_id, name, kind = "allow_once"·"allow_always"·"reject_once"·"reject_always"·"other"} }`. 흐름 문은 `report`(지금 보고 파일 글), `report_changed`, `report_path`, `report_path_short`, `edit_option_id`도. 질문은 `message`와 `fields = { {key, kind = "choice"·"string"·"number"·"multi"·"unknown", title, description, hint, required, allow_other, options = { {value, title, description} }, minimum, maximum, default} }`.
+- `porchr.ask.claim(request_id)`: `permission` 창이 이 요청을 보인다.
+- `porchr.ask.respond(request_id, answer)` → `true` 또는 `false, 까닭`. 권한 요청 `{ option_id, message? }`, 질문 `{ action = "accept"·"decline", content = { 칸 = 글·수·글 목록 } }`.
+- `porchr.ask.edit_report(request_id)` → `true` 또는 `false, 까닭`: 흐름 문에서 보고 파일을 `$EDITOR`로 열고, 0으로 끝나면 "보고를 고쳐서 승인".
+- `porchr.ask.ready(request_id)` → `true` 또는 `false, 까닭`: 지금 답하면 받는가 (까닭은 창에 보인다).
+
+답을 받는 때: 맨 앞 요청이고 그것을 맡은 창에 지금 보일 때 (`cursor = "plugin"`이면 커서 줄, 곧 고른 답이 화면에 있어야 한다), 보이기 시작하고 0.3초가 지났을 때, 그 0.3초 안에(또는 보이기 전에) 키가 왔으면 그 뒤 첫 확정은 아니다, 답 창이 받지 않은 글자 키 바로 뒤의 Enter가 아닐 때 (한글 상태 ㅛ+Enter), 사용자가 누른 키나 마우스를 처리하는 동안일 때 (타이머·이벤트가 아니다). 요청이 오고 입력창이 비어 있으면 porchr-ui가 포커스를 답 창으로 옮긴다. `ask.leave`가 돌아간다. `permission.allow`·`permission.deny`도 같은 0.3초 규칙을 따른다. 최소판이 플러그인 창 위에 떠 있으면 `state().ask_minimal`이 참이고 플러그인 창의 키는 최소판으로 간다.
+
+### 확인 창
+
+창 이름 `confirm`. 확인 창은 엔진 동작이 연다 (세션 지우기, 보드 항목·칸 지우기, 흐름 넘기기, 이어받기·보내기 충돌). 예를 고르면 할 일은 porchr-ui가 갖고 있다.
+
+- `porchr.confirm.get()` → nil 또는 `{ id, kind = "delete"·"board_item"·"board_section"·"flow_handoff"·"adopt_open"·"prompt_open", title, lines, hint, alt = nil | { key = "m"·"f", keys } }`.
+- `porchr.confirm.claim(id)`, `porchr.confirm.answer(id, "yes"·"alt"·"no")` → `true` 또는 `false, 까닭`.
+
+확인 창이 떠 있는 동안 키는 모두 확인 창으로 간다 (포커스와 상관없이 맡은 창의 키맵, 묶지 않은 키는 삼킨다). 마우스는 받지 않는다. 답은 모두 사용자가 누른 키로만 받는다. 예와 둘째 갈래는 지난 그림에 글이 다 보인 그 확인 창에만 받는다. 사용자 키로 열지 않은 확인 창 (코어의 답으로 뜬 충돌 창, 타이머) 은 보인 뒤 0.3초 안의 예와 그 안에 친 키 뒤 첫 예도 받지 않고, 답이 아닌 키가 올 때마다 그 시간을 다시 잰다. 맡아서 다 보이는 창이 없으면 가운데에 최소판 확인 창이 뜬다.
+
+### 처음 실행 창
+
+창 이름 `setup`. porchr-ui가 연다 (켤 때, `setup.permission`, `setup.keymap`).
+
+- `porchr.setup.get()` → nil, 또는 권한 모드 쪽 `{ id, kind = "permission", agent, auto, answer, config_value, errors, choices = { {choice, mode, description, current, warning = nil | {title, lines, url, source}} } }`, 조작 고르기 쪽 `{ id, kind = "keymap", auto, answer, loaded, forced = nil·"cli"·"config", choices = { {choice, style, description, current, loaded} } }` (글은 코어가 준 그대로).
+- `porchr.setup.claim(id)`, `porchr.setup.answer(id, choice)` → `true` 또는 `false, 까닭`, `porchr.setup.close(id)` (Esc: 아무것도 기억하지 않는다).
+
+떠 있는 동안 키는 모두 그 창으로 가고 마우스는 받지 않는다. 답은 지난 그림에 다 보인 그 창에만, 사용자 키로만 받는다. 창이 받지 않은 키나 다 보이기 전에 온 키 뒤의 첫 답은 받지 않는다 (숫자는 고르기만 하고 이것을 풀지 않는다, ↑↓는 푼다). 플러그인·타이머가 연 창과, 조작을 고른 뒤 이어지는 권한 모드 쪽은 0.3초도 기다린다. 조작 고르기 쪽에 답하면 그 답을 코어에 남긴다. 고른 것이 지금 읽은 것과 다르고 `--plugin`·`[ui] plugins`가 이기지 않을 때만 플러그인을 다시 읽는다 (`porchr.reload()`, 아니면 알리기만). 그 뒤 처음 실행이면 권한 모드 쪽을 보인다.
+
+### 알림
+
+알림은 porchr-ui가 갖는다 (수준, 떠 있는 시간, 지난 200개).
+
+- `porchr.notify(msg, level?)`: `"info"`(기본), `"warn"`, `"error"`는 알림 창에 뜨고 `"debug"`는 지난 알림에만 남는다. 모르는 수준은 오류다.
+- `porchr.notify.history()` → `{ {id, level, msg, ttl_ms, age_ms} }`, 오래된 것부터 (지난 알림에만 남는 것은 `ttl_ms`가 0).
+- `porchr.notify.claim(id)`: 이 플러그인이 보인다. 아무 플러그인도 맡지 않은 떠 있을 알림은 porchr-ui가 창 없이 보인다 (최소판 상태 줄 끝, 없으면 맨 아래 줄 끝).
+
+### 자동완성 메뉴·찾기 줄·which-key 창
+
+- `porchr.completion()` → nil 또는 `{ rev, kind = "slash"·"word"·"file", items = { {label, matched (1부터 글자 자리), source = "input"·"history"·"body", source_label, hint, desc, aliases, via_alias, skill} }, selected (1부터), top (1부터), max_rows, mid (글 가운데: 스킬만), dir (파일 후보의 기준 폴더가 세션 폴더와 다를 때), docs = nil | { scroll }, keyword_width, anchor = nil | { row, col, first_row, input = {row, col, width, height} } }`. `anchor`(입력창 안 터미널 커서 칸)는 porchr-ui가 그리기 전에 이 프레임의 배치로 센다.
+- `porchr.cmdline()` → nil 또는 `{ rev, prompt = "/"·"?", text, cursor (바이트), found = nil | {index, total, wrapped}, incsearch }`.
+- `porchr.completion.claim(rev, win)`, `porchr.cmdline.claim(rev, win)`: 그 창이 지금 `rev`를 보인다 (보이는 것이 바뀔 때마다 는다). 지금 `rev`를 맡은 창이 보이지 않으면 porchr-ui가 최소판을 그린다 (메뉴: 고른 줄 뒤집기, 맞은 글자 굵게, 설명 창 없음). 옛 메뉴를 맡았던 창은 그리지 않는다. 찾기 줄을 맡은 창이 놓은 터미널 커서는 찾기 줄이 떠 있는 동안 포커스가 없어도 쓴다 (입력기가 한글을 조합하는 자리).
+- `porchr.keys.pending()` → nil 또는 `{ prefix, items = { {key, desc, group} } }`: 앞 키를 누르고 `timeoutlen`이 지난 뒤 (마크를 기다리면 마크 목록). which-key 창에는 최소판이 없다: 창이 없어도 키는 같다.
+
+이 셋의 키는 porchr-ui 것이다 (자동완성 키는 `completion.*` 동작이다). 찾기 줄은 키맵을 보지 않고 키를 스스로 받는다: 글자, BS·Ctrl+H(빈 줄이면 닫는다), Alt+BS·Ctrl+W, Ctrl+U, Del, ←→, Home·Ctrl+B, End·Ctrl+E, ↑↓·Ctrl+P/N(지난 찾기), Enter(찾기, 빈 줄이면 마지막 것), Esc·Ctrl+C(닫고 원래 자리로). 한글 자모를 영문 키로 바꾸지 않는다.
+
+### 최소판이 없는 창
+
+목록 창, 세션 고르기, 세션 찾기, 이름 바꾸기, 폴더 고르기, 이어받기 창에는 최소판이 없다: 사용자 키로만 열리고, 스스로 하는 일이 없고, 하는 일은 되돌릴 수 있다. 플러그인이 없으면 그 키는 등록한 플러그인이 없다고 알린다.
+
+## 대화 창 꾸미기 고리
+
+대화 글(에이전트 글, Markdown, 도구 결과)은 porchr-ui가 그린다. 플러그인은 그 둘레의 꾸밈 넷을 바꾼다.
+
+### `porchr.transcript.decorate(kind, fn)`
+
+`fn(ctx)`는 조각 (`tool_summary`는 줄 목록)을 돌려주고, nil이면 porchr-ui 기본이다. `fn = nil`이면 그 종류의 고리를 모두 뺀다. 같은 종류는 뒤에 놓은 것이 이기고, 같은 플러그인이 다시 놓으면 자기 것을 바꾼다.
+
+| 종류 | 돌려주는 것 | ctx |
+|---|---|---|
+| `block_marker` | 조각 한 줄: 블록 머리 줄 맨 앞 장식 (감긴 줄은 그 폭만큼 들여 쓴다, 줄 폭의 반을 넘으면 줄인다) | `block` (`user`·`thought`·`tool`·`plan`·`permission`·`question`·`error`·`output`·`peer`·`message`·`prior`·`auto_continue`)과 그 블록에 있는 칸: `open`, `nested`, `status`, `tool_name`, `tool_kind`, `variant`, `decided`, `state`, `live`, `failed`, `source` |
+| `fold_summary` | 한 줄: 접힌 블록 줄의 글 (넘치면 자른다) | `block = "thought"` (`chars`, `nested`) · `"output"` (`label`, `first`, `source`) · `"prior"` (`cli`, `lines`) · `"tools_hidden"` (`count`: 자리 줄 전부, 빈 글이면 기본) |
+| `tool_summary` | 접힌 도구 블록 머리 아래 줄 목록. 줄은 `"글"`이나 `{ 조각, …, cut = true? }`. 조각이 둘 이상이면 첫 조각은 장식이다 (찾기·복사에 걸리지 않는다). `cut`이면 감지 않고 한 줄로 자른다 | `status`, `tool_name`, `tool_kind`, `title`, `board`, `first`, `image = {mime, bytes, width, height}`, `subagent = {name, tools, texts}`, `diff` |
+| `turn_end` | 한 줄: 턴 끝 줄 (넘치면 감는다, 오류 글은 porchr-ui 그대로) | `stop_reason`, `is_error`, `errors`(수), `took_ms`, `at_ms`, `day`(오늘, `YYYY-MM-DD`) |
+
+모든 ctx에 `default`(porchr-ui 기본 모양. 그대로 돌려주면 기본과 같은 줄)가 있다. 머리표·접힌 줄·턴 끝 줄 ctx에는 있으면 `hl`(이름표 이름)과 `icon`(아이콘 이름)도 있다.
+
+- **같은 ctx면 같은 결과로 본다.** 그 ctx를 처음 그릴 때만 부르고 결과를 담아 둔다 (64 프레임 동안 쓰지 않으면 버린다). ctx는 화면 폭과 상관없다: 감기·자르기는 porchr-ui가 한다. 고리를 놓거나 빼면 담아 둔 것을 비운다.
+- 오류면 알리고 그 고리를 뺀다 (앞에 놓은 고리나 기본이 이어받는다).
+- 고리는 그리는 중에 부르므로 글만 돌려준다. 그 안에서 `porchr.transcript.decorate`는 오류이고, 쌓은 동작·알림은 버린다 (한 번 알린다). 창·버퍼를 바꾸거나 타이머·작업을 열지 않는다. 돌려준 조각의 `click`·`link`는 넘기고 `anim`은 지금 칸을 그린다.
+- 원문 보기(`block.yank`)와 대화 글은 porchr-ui 그대로다.
+
+## 고르기 자리 `porchr.ui`
+
+porchr-ui는 `porchr.ui`를 빈 표로 둔다. 기본 화면 묶음이 nvim `vim.ui` 모양의 `porchr.ui.select(items, opts, on_choice)`와 `porchr.ui.input(opts, on_confirm)`을 놓는다 (opts는 [porchr-code README](https://github.com/porchr/porchr-code/blob/main/README.ko.md) "고르기 창"). 뒤에 읽은 플러그인이 덮을 수 있고, 그러면 그 위에 선 목록 창이 모두 따라 바뀐다. 없으면 nil이니 부르기 전에 본다.
+
+## 다시 읽기 `porchr.reload()`
+
+부른 함수가 끝난 뒤 porchr-ui가 켤 때와 같은 인자로 플러그인을 다시 찾고 (처음 실행 창의 조작 답은 코어에서 다시 읽는다) 새 Lua 상태로 읽는다. 옛 Lua 상태는 버린다: 창, 버퍼, 키맵, 모드, 동작, 타이머, 작업, 꾸미기 고리, 플러그인 이름표, 아이콘 세트. 테마는 켤 때처럼 다시 고른다. 쓰던 글, 세션, 대화, porchr-ui가 지키는 창(답·확인·처음 실행)은 그대로이고 그 막기도 이어진다. 읽는 동안 부른 `porchr.reload()`는 하지 않는다.
+
+## 도구
+
+### `porchr.str`
+
+porchr-ui의 글 폭 규칙 (한글은 두 칸, 글자 모음은 한 덩어리):
+
+| 함수 | 돌려주는 것 |
+|---|---|
+| `width(s)` | 칸 수 |
+| `truncate(s, w, tail = "…")` | `w`칸으로 자른 글 |
+| `pad(s, w)` | `w`칸까지 빈칸을 채운 글 |
+| `wrap(s, w)` | `w`칸으로 감은 줄 목록 |
+| `graphemes(s)` | 글자 모음 목록 |
+| `lower(s)`, `trim(s)` | 유니코드 소문자, 앞뒤 빈칸을 뗀 글 (Lua `string.lower`·`%s`는 ASCII만) |
+| `nfc(s)` | 유니코드 NFC (풀어진 한글 폴더 이름을 친 글과 맞댈 때) |
+
+### `porchr.fuzzy.filter(items, query, { key = "text" }?)`
+
+porchr-ui의 슬래시 명령 거르기: 앞부분 → 가운데 → 띄엄띄엄. `items`는 글이나 표 (`key` 칸으로 맞댄다). 맞은 것을 그 차례로 돌려준다. 빈 글이면 모두.
+
+### `porchr.fs`
+
+읽기만 한다 (porchr는 사용자 파일을 만들거나 고치지 않는다). 경로는 받은 그대로 본다 (`~`·상대 경로는 부르는 쪽이 푼다).
+
+| 함수 | 돌려주는 것 |
+|---|---|
+| `realpath(path)` | 실제 절대 경로, 없으면 nil |
+| `is_dir(path)` | 폴더인가 (링크는 따라간다) |
+| `dir(path)` | `{ {name, dir}, … }` 이름순 (`name`은 디스크의 이름 그대로라 NFD일 수 있다, `dir`은 링크를 따라간다, `.` `..`은 없다). 읽지 못하면 nil과 까닭 |
+
+### `porchr.markdown.lines(text, width, base?)`
+
+대화 창과 같이 Markdown을 그린다: 줄 목록, 줄마다 `{ {글, 꾸밈 표}, … }` (색은 지금 테마로 푼 것). `base`는 모든 것 밑의 꾸밈 표다.
+
+### `porchr.desktop_notify(title, body?)`
+
+터미널 알림을 보낸다. 언제·어떤 글로 낼지는 플러그인이, 어떻게 낼지는 porchr-ui가 정한다 (`[ui] notify`: 벨, OSC 9, OSC 777, 끔. tmux 안이면 감싼다). 벨이면 글은 쓰지 않는다. 제어 문자는 빼고 `;`는 `,`로 바꾸고 글마다 200자까지. porchr-ui는 스스로 보내지 않는다: 턴 끝·답 대기 알림은 화면 플러그인(porchr-code의 `notify`)이 `porchr.state().notify`를 읽고 보낸다.
+
+[ADR-0039]: https://github.com/porchr/porchr/blob/main/docs/adr/0039-ui-engine-plugin-screens.md
