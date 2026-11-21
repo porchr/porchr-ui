@@ -1376,7 +1376,7 @@ impl App {
         }
     }
 
-    /// 지금 세션이 지워졌다: 바로 전 세션 → 가장 최근 세션 → 같은 폴더에 새 세션 (12장 6번). 돌려주는 값: 간 세션 이름
+    /// 지금 세션이 지워졌다: 바로 전 세션 → 가장 최근 세션 → 같은 폴더에 새 세션 (사용자 결정). 돌려주는 값: 간 세션 이름
     async fn leave_removed(&mut self) -> Result<String> {
         let gone = self.state.session_id.clone();
         let id = match self.state.next_after_removal() {
