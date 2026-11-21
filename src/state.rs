@@ -2540,8 +2540,15 @@ mod tests {
         let shown = crate::view::screen(&mut s, 100, 40);
         assert!(shown.contains("porchr-ui를 어떤 조작으로 쓸까") && shown.contains("1. porchr-code.keymap  Claude Code처럼") && shown.contains("2. porchr-nvim  (nvim)"), "{shown}");
         assert!(!shown.contains("❯"), "처음엔 고른 줄이 없다");
+        // Esc는 이번만 건너뛴다: 권한 모드에 답하면 다음에 켤 때 조작은 묻지 않으니 "다음에 다시"가 아니다. 다시 고르는 길은 나중에 바꾸기 줄에
+        assert!(shown.contains("Esc 이번에는 건너뛰기 (porchr-nvim 그대로)") && !shown.contains("다음에 다시"), "{shown}");
+        assert!(shown.contains("나중에 바꾸기: porchr setup --keymap <이름> · 설정 파일 [ui] plugins"), "{shown}");
+        let small = crate::view::screen(&mut s, 100, 5);
+        assert!(small.contains("창이 작아서") && small.contains("Esc 이번에는 건너뛰기"), "작아도 Esc가 하는 일은 같다\n{small}");
+        crate::view::screen(&mut s, 100, 40);
         let v = crate::setup_api::get(&s.setup);
         assert_eq!((v["kind"].as_str(), v["choices"][1]["loaded"].as_bool(), v["choices"][0]["current"].as_bool()), (Some("keymap"), Some(true), Some(false)), "{v}");
+        assert_eq!(v["esc"].as_str(), Some("skip"), "{v}");
         assert!(press(&mut s, key(KeyCode::Enter)).is_empty(), "고르지 않은 Enter");
         typing(&mut s, "x");
         press(&mut s, key(KeyCode::Char('1')));
@@ -2553,7 +2560,8 @@ mod tests {
         crate::view::screen(&mut s, 100, 40);
         assert_eq!(press(&mut s, key(KeyCode::Esc)), vec![Effect::SetupChain]);
         s.setup_show_keymap(page(false), false, true);
-        crate::view::screen(&mut s, 100, 40);
+        let shown = crate::view::screen(&mut s, 100, 40);
+        assert!(shown.contains("Esc 바꾸지 않고 닫기") && crate::setup_api::get(&s.setup)["esc"] == "keep", "동작으로 연 쪽은 지금 조작 그대로\n{shown}");
         assert!(press(&mut s, key(KeyCode::Esc)).is_empty(), "동작으로 연 쪽은 잇지 않는다");
         // 적은 것이 이기면 알린다, 다른 곳의 답은 (지금)만 고친다
         let mut p = page(false);
@@ -2564,6 +2572,12 @@ mod tests {
         assert!(shown.contains("설정 파일 [ui] plugins가 이긴다") && shown.contains("2. porchr-nvim (지금)"), "{shown}");
         s.setup.update(crate::setup::tests::info(Some("auto")));
         assert!(s.setup.open && s.setup.keymap.is_some(), "권한 모드 답이 와도 조작 고르기 쪽은 그대로");
+        // 읽은 조작 플러그인이 없으면 건너뛰기 글에 이름을 붙이지 않는다
+        let mut p = page(true);
+        p.loaded = None;
+        s.setup_show_keymap(p, true, false);
+        let shown = crate::view::screen(&mut s, 100, 40);
+        assert!(shown.contains("Esc 이번에는 건너뛰기") && !shown.contains("건너뛰기 ("), "{shown}");
     }
 
     /// 이어 연 권한 모드 쪽 (로드맵 UP-7): 보인 뒤 잠깐 안의 숫자는 고른 줄을 옮기지 않는다 (창에 넘기지 않는다), 그 뒤 첫 답도 막는다. Esc는 된다

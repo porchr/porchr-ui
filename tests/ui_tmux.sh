@@ -192,6 +192,7 @@ wait_for "$FIRST" || fail "답도 설정 파일 값도 없으면 처음 실행 �
 for w in "1\. manual" "2\. auto" "3\. bypass" "sandboxed container/VM" "porchr setup"; do has "$w" || fail "처음 실행 창에 $w"; done
 [ "$(line_of '1\. manual')" -lt "$(line_of '2\. auto')" ] && [ "$(line_of '2\. auto')" -lt "$(line_of '3\. bypass')" ] || fail "manual → auto → bypass 순서"
 has "❯" && fail "처음에는 고른 줄이 없다 (추천 표시 없음)"
+has "Esc 다음에 다시" || fail "답이 없으면 Esc 안내는 다음에 다시"
 keys Enter; sleep 0.3
 has "$FIRST" || fail "고르지 않은 Enter는 아무것도 하지 않는다"
 keys Escape; sleep 0.3
@@ -221,6 +222,7 @@ keys Space; text "ap"
 wait_for "$FIRST" || fail "Space ap로 처음 실행 창을 다시 연다"
 has "2\. auto.*지금" || fail "다시 열면 지금 답을 보인다"
 has "❯" && fail "다시 열어도 고른 줄은 없다"
+has "Esc 바꾸지 않고 닫기" || fail "답이 있으면 Esc 안내는 바꾸지 않고 닫기 (다시 묻지 않는다)"
 keys Escape; sleep 0.3
 printf "$KO"'[claude]\ndefault_permission_mode = "plan"\n' > "$PORCHR_CONFIG"
 keys Space; text "ap"
@@ -3294,9 +3296,14 @@ has "$FIRST" && fail "권한 모드는 조작을 고른 뒤에"
 for w in "1\. porchr-code.keymap" "2\. porchr-nvim" "Claude Code처럼" "nvim처럼"; do has "$w" || fail "조작 고르기에 $w"; done
 has "❯" && fail "처음에는 고른 줄이 없다 (추천 표시 없음)"
 uk_colored "처음 실행 · 조작" || fail "pickers 플러그인의 조작 고르기: 테두리는 테마 색"
+# Esc 안내는 Esc가 하는 일대로: 조작은 처음 실행에만 물으니 켤 때의 조작 쪽 Esc는 이번만 건너뛴다 (권한 모드에 답하면 다시 묻지 않는다)
+has "Esc 이번에는 건너뛰기 (porchr-nvim 그대로)" || fail "켤 때의 조작 쪽 Esc 안내는 이번에는 건너뛰기 (지금 조작 이름)"
+has "다음에 다시" && fail "조작 쪽 Esc 안내는 다음에 다시가 아니다"
+has "porchr setup --keymap" || fail "조작 쪽 나중에 바꾸기 줄에 porchr setup --keymap"
 keys Enter; sleep 0.3
 has "$KFIRST" || fail "고르지 않은 Enter는 아무것도 하지 않는다"
 keys Escape; wait_for "$FIRST" || fail "Esc는 기억하지 않고 권한 모드를 묻는다"
+has "Esc 다음에 다시" || fail "권한 모드 답이 없으면 Esc 안내는 다음에 다시"
 keys Escape; sleep 0.3
 has "$FIRST" && fail "Esc로 권한 모드 창도 닫는다"
 [ -e "$PORCHR_STATE_DIR/setup.json" ] && fail "Esc 둘은 아무것도 기억하지 않는다"
@@ -3322,6 +3329,7 @@ wait_for "┌ 입력 ─" || fail "다음에 켤 때 고른 조작 플러그인�
 sleep 0.3; has "$KFIRST" && fail "답했으면 다시 묻지 않는다"
 keys C-x; text "k"; wait_for "$KFIRST" || fail "Ctrl+X k 조작 다시 고르기"
 has "1\. porchr-code.keymap.*지금" || fail "다시 열면 지금 답을 보인다"
+has "Esc 바꾸지 않고 닫기" || fail "동작으로 연 조작 쪽 Esc 안내는 바꾸지 않고 닫기"
 has "❯" && fail "다시 열어도 고른 줄은 없다"
 keys 2; keys Enter; wait_for "입력 · NORMAL" || fail "porchr-nvim을 고르면 바로 다시 읽는다"
 has "$FIRST" && fail "다시 고를 때는 권한 모드를 묻지 않는다"
@@ -3342,6 +3350,7 @@ printf "$KO"'[ui]\ndisable = ["porchr-code.pickers"]\n' > "$PORCHR_CONFIG"
 ui --cwd "'$SANDBOX'"
 wait_for "$KFIRST" || fail "pickers를 끄면 조작 고르기는 엔진 최소판"
 has "Claude Code처럼" || fail "최소판도 같은 글"
+has "Esc 이번에는 건너뛰기 (porchr-nvim 그대로)" || fail "최소판도 같은 Esc 안내"
 uk_colored "처음 실행 · 조작" && fail "최소판 조작 고르기는 색이 없다"
 keys 1; wait_for "❯ 1\. porchr-code.keymap" || fail "최소판에서도 숫자로 고른다"
 keys Enter; wait_for "$FIRST" || fail "최소판에서도 정하면 권한 모드"
@@ -3353,7 +3362,7 @@ grep -q '"porchr-code.keymap"' "$PORCHR_STATE_DIR/setup.json" || fail "최소판
 keys C-c; keys C-c; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
-pass "처음 실행 창: 조작 고르기가 먼저(이름 차례, 고른 줄 없음), 고르면 다시 읽고 권한 모드, Esc는 기억하지 않음, 다음엔 고른 것으로, Ctrl+X k·Space ak 다시 고르기, [ui] plugins가 이긴다, pickers를 끄면 최소판"
+pass "처음 실행 창: 조작 고르기가 먼저(이름 차례, 고른 줄 없음), 고르면 다시 읽고 권한 모드, Esc는 기억하지 않음(안내는 하는 일대로), 다음엔 고른 것으로, Ctrl+X k·Space ak 다시 고르기, [ui] plugins가 이긴다, pickers를 끄면 최소판"
 
 UI_TMUX_PASSED=1
 echo "PASS"

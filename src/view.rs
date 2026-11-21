@@ -1104,7 +1104,8 @@ fn draw_setup(f: &mut Frame, area: Rect, s: &mut UiState) -> bool {
     }
     let key = s.key_name(Action::SetupPermission).map(|k| format!("{k} · ")).unwrap_or_default();
     let later = styled_lines(&t!("view.setup_later", key = key), inner_w, min_dim());
-    let hint = styled_lines(&t!("view.setup_hint"), inner_w, min_dim());
+    let esc = setup_esc_text(&s.setup);
+    let hint = styled_lines(&t!("view.setup_hint", esc = esc), inner_w, min_dim());
     let avail = area.height.saturating_sub(2) as usize;
     let blank = || vec![Line::raw("")];
     let full: Vec<Line> = [title.clone(), intro, notes.clone(), blank(), rows.clone(), blank(), later, hint.clone()].concat();
@@ -1118,7 +1119,7 @@ fn draw_setup(f: &mut Frame, area: Rect, s: &mut UiState) -> bool {
     } else {
         s.setup.too_small = true;
         let mut v = styled_lines(&t!("view.setup_too_small", n = compact.len() + 2), inner_w, min_bold());
-        v.extend(styled_lines(&t!("view.setup_too_small_hint"), inner_w, min_dim()));
+        v.extend(styled_lines(&esc, inner_w, min_dim()));
         v.truncate(avail.max(1));
         v
     };
@@ -1130,6 +1131,19 @@ fn draw_setup(f: &mut Frame, area: Rect, s: &mut UiState) -> bool {
     !s.setup.too_small && w <= area.width
 }
 
+
+/// 처음 실행 창의 Esc 안내 (권한 모드·조작 고르기 쪽 같이, 화면 플러그인 pickers와 같은 글): Esc가 실제로 하는 일
+fn setup_esc_text(w: &crate::setup::SetupWin) -> String {
+    use crate::setup::EscDoes;
+    match w.esc_does() {
+        EscDoes::Later => t!("view.setup_esc_later").into_owned(),
+        EscDoes::Skip => match w.keymap.as_ref().and_then(|k| k.loaded.as_deref()) {
+            Some(name) => t!("view.setup_esc_skip_keeps", name = name).into_owned(),
+            None => t!("view.setup_esc_skip").into_owned(),
+        },
+        EscDoes::Keep => t!("view.setup_esc_keep").into_owned(),
+    }
+}
 
 /// 엔진 최소판 처음 실행 창의 조작 고르기 쪽 (로드맵 UP-7): 화면 플러그인(porchr-code pickers)의 창과 같은 글·키, 색 없이. 고를 것(이름·설명)이
 /// 다 보이지 않으면 까닭만 보이고 Esc만 받는다 (권한 모드 쪽과 같다)
@@ -1158,7 +1172,8 @@ fn draw_setup_keymap(f: &mut Frame, area: Rect, s: &mut UiState) -> bool {
     }
     let key = s.key_name(Action::SetupKeymap).map(|k| format!("{k} · ")).unwrap_or_default();
     let later = styled_lines(&t!("view.setup_keymap_later", key = key), inner_w, min_dim());
-    let hint = styled_lines(&t!("view.setup_keymap_hint", n = k.choices.len()), inner_w, min_dim());
+    let esc = setup_esc_text(&s.setup);
+    let hint = styled_lines(&t!("view.setup_keymap_hint", n = k.choices.len(), esc = esc), inner_w, min_dim());
     let avail = area.height.saturating_sub(2) as usize;
     let blank = || vec![Line::raw("")];
     let full: Vec<Line> = [title.clone(), intro, notes.clone(), blank(), rows.clone(), blank(), later, hint.clone()].concat();
@@ -1172,7 +1187,7 @@ fn draw_setup_keymap(f: &mut Frame, area: Rect, s: &mut UiState) -> bool {
     } else {
         s.setup.too_small = true;
         let mut v = styled_lines(&t!("view.setup_too_small", n = compact.len() + 2), inner_w, min_bold());
-        v.extend(styled_lines(&t!("view.setup_too_small_hint"), inner_w, min_dim()));
+        v.extend(styled_lines(&esc, inner_w, min_dim()));
         v.truncate(avail.max(1));
         v
     };
@@ -5519,18 +5534,23 @@ pub(crate) mod tests {
         let choices: Vec<&str> = scr.lines().filter(|l| l.contains(". manual") || l.contains(". auto") || l.contains(". bypass")).collect();
         assert!(choices.len() == 3 && !choices.iter().any(|l| l.contains('❯')), "처음에는 고른 줄이 없다\n{scr}");
         assert!(scr.contains("나중에 바꾸기: porchr setup"), "키가 없으면 CLI만 (내장 키맵)\n{scr}");
-        assert!(scr.contains("Esc 다음에 다시"), "{scr}");
+        assert!(scr.contains("↑↓·1~3 고르기 · Enter 정하기 · Esc 다음에 다시"), "답이 없으면 Esc는 다음에 켤 때 다시 묻는다\n{scr}");
+        let scr = screen(&mut s, 100, 8);
+        assert!(scr.contains("창이 작아서") && scr.contains("Esc 다음에 다시"), "작아도 Esc가 하는 일은 같다\n{scr}");
+        screen(&mut s, 100, 34);
         s.setup.key(&KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
         let scr = screen(&mut s, 100, 34);
         assert!(scr.contains("❯ 2. auto"), "{scr}");
         info.answer = Some("auto".into());
         info.config_value = Some("plan".into());
+        info.needs_choice = false;
         s.setup_show(info, false, true);
         let scr = screen(&mut s, 100, 34);
         assert!(scr.contains("2. auto (지금)"), "지금 답\n{scr}");
         assert!(scr.contains("설정 파일 값(plan)이 이긴다"), "설정 파일이 이기면 맨 위에\n{scr}");
+        assert!(scr.contains("Esc 바꾸지 않고 닫기") && !scr.contains("다음에 다시"), "답이 있으면 Esc는 그대로 닫기만 (다시 묻지 않는다)\n{scr}");
         let scr = screen(&mut s, 60, 12);
-        assert!(scr.contains("Esc 다음에 다시"), "낮은 화면에서도 바닥 안내는 남는다\n{scr}");
+        assert!(scr.contains("Esc 바꾸지 않고 닫기"), "낮은 화면에서도 바닥 안내는 남는다\n{scr}");
         // 검토 R4: 다 보이지 않으면 고르지 못하게. 덜 중요한 줄(안내 글·빈 줄·나중에 바꾸기)부터 뺀다
         let need_full = {
             let scr = screen(&mut s, 100, 40);
@@ -5539,10 +5559,10 @@ pub(crate) mod tests {
         };
         let scr = screen(&mut s, 100, need_full as u16 - 1);
         assert!(!s.setup.too_small, "조금 낮으면 안내 글을 빼고 다 보인다\n{scr}");
-        assert!(!scr.contains("porchr가 띄우는 claude") && scr.contains("3. bypass") && scr.contains("sandboxed container/VM") && scr.contains("Esc 다음에 다시"), "{scr}");
+        assert!(!scr.contains("porchr가 띄우는 claude") && scr.contains("3. bypass") && scr.contains("sandboxed container/VM") && scr.contains("Esc 바꾸지 않고 닫기"), "{scr}");
         let scr = screen(&mut s, 100, 8);
         assert!(s.setup.too_small, "셋과 경고가 다 들어가지 않으면\n{scr}");
-        assert!(scr.contains("창이 작아서") && scr.contains("Esc 다음에 다시"), "까닭과 Esc 안내\n{scr}");
+        assert!(scr.contains("창이 작아서") && scr.contains("Esc 바꾸지 않고 닫기"), "까닭과 Esc 안내\n{scr}");
         s.setup.key(&KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE));
         assert_eq!(s.setup.key(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)), crate::setup::KeyOut::Ignored, "잘린 bypass를 고르지 못한다");
         s.setup.info.as_mut().unwrap().errors = vec!["답 파일을 읽지 못했다".into()];

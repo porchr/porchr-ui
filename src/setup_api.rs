@@ -157,7 +157,8 @@ impl Gate {
     }
 }
 
-/// `porchr.setup.get()`: 지금 처음 실행 창 (없으면 nil). `kind`: "permission"(권한 모드 쪽) | "keymap"(조작 고르기 쪽, 로드맵 UP-7)
+/// `porchr.setup.get()`: 지금 처음 실행 창 (없으면 nil). `kind`: "permission"(권한 모드 쪽) | "keymap"(조작 고르기 쪽, 로드맵 UP-7).
+/// `esc`: Esc가 하는 일 "later" | "skip" | "keep" ([`crate::setup::EscDoes`], 창의 안내 글)
 pub fn get(w: &crate::setup::SetupWin) -> Value {
     if let Some(k) = w.keymap.as_ref().filter(|_| w.open) {
         use crate::discover::KeymapFrom;
@@ -179,7 +180,7 @@ pub fn get(w: &crate::setup::SetupWin) -> Value {
             Some(KeymapFrom::Config) => json!("config"),
             _ => Value::Null,
         };
-        return json!({ "id": w.id, "kind": "keymap", "auto": w.auto, "answer": k.answer, "loaded": k.loaded, "forced": forced, "choices": choices });
+        return json!({ "id": w.id, "kind": "keymap", "auto": w.auto, "esc": w.esc_does().name(), "answer": k.answer, "loaded": k.loaded, "forced": forced, "choices": choices });
     }
     let Some(info) = w.info.as_ref().filter(|_| w.open) else { return Value::Null };
     let choices: Vec<Value> = info
@@ -200,6 +201,7 @@ pub fn get(w: &crate::setup::SetupWin) -> Value {
         "kind": "permission",
         "agent": info.agent,
         "auto": w.auto,
+        "esc": w.esc_does().name(),
         "answer": info.answer,
         "config_value": info.config_value,
         "errors": info.errors,
@@ -259,7 +261,7 @@ pub fn install(
     }
     {
         let c = cmds.clone();
-        // 닫기 (Esc): 아무것도 기억하지 않는다 (다음에 켤 때 다시 묻는다). 늘 된다
+        // 닫기 (Esc): 아무것도 기억하지 않는다 (그 뒤는 `get().esc`대로: 답도 설정 파일 값도 없으면 다음에 켤 때 다시 묻는다). 늘 된다
         setup.set(
             "close",
             lua.create_function(move |_, id: u64| {
