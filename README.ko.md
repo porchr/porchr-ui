@@ -171,7 +171,7 @@ porchr ui [SESSION] [OPTIONS]
 ### 처음 실행 창
 
 - 켤 때 코어(`setup.get`)가 답도 설정 파일 값도 없다고 하면 가운데에 뜬다. 새 세션을 어떤 권한 모드로 띄울지 manual → auto → bypass에서 고른다 (bypass 아래에 Claude Code 경고 원문). porchr는 답을 Claude Code에 `--permission-mode`로 넘기고 Claude Code 설정 파일은 고치지 않는다 ([ADR-0024])
-- 처음에는 고른 줄이 없다 (추천 표시 없음): ↑↓·Ctrl+N/P·1~3으로 고른 뒤 Enter. Esc는 아무것도 기억하지 않고 닫는다 (답이 없으면 다음에 켤 때 다시 묻는다. 그동안은 Claude Code 자기 설정. 답이 있으면 그대로다). 창의 안내 줄이 Esc가 하는 일을 보인다. 창이 모든 키를 먼저 받는다
+- 처음에는 고른 줄이 없다 (추천 표시 없음): ↑↓·Ctrl+N/P·1~3으로 고른 뒤 Enter. Esc는 아무것도 기억하지 않고 닫는다 (답도 설정 파일 값도 없으면 다음에 켤 때 다시 묻는다. 그동안은 Claude Code 자기 설정. 있으면 그대로다). 창의 안내 줄이 Esc가 하는 일을 보인다. 창이 모든 키를 먼저 받는다
 - 답은 코어가 상태 폴더에 둔다 (`setup.set`). 켤 때 만든 세션도 첫 질문 때 답을 쓴다. 다른 곳에서 답하면 켤 때 뜬 창은 닫힌다
 - 다시 열기: 동작 `setup.permission` (porchr-nvim `<leader>ap`, 내장 키 없음, 셸에서는 `porchr setup`). 지금 답에 `(지금)`, 설정 파일 값이 있으면 맨 위에 그것이 이긴다고 보인다
 - **조작 고르기:** 처음 실행(권한 모드 답도 설정 파일 값도 없다)이고 `--plugin`도 `[ui] plugins`도 없고 깔린 조작 플러그인이 둘 이상이면, 같은 창이 먼저 어떤 조작 플러그인을 쓸지 묻는다: 깔린 것(porchr-nvim, porchr-code의 normal 조작 `porchr-code.keymap`)이 이름 차례로, 그 매니페스트의 설명과 같이, 처음엔 고른 줄 없이. 고르면 답을 상태 폴더에 두고(`setup.keymap.set`, 설정 파일은 고치지 않는다) 그 플러그인으로 다시 읽은 뒤(`porchr.reload()`와 같다) 권한 모드를 묻는다. Esc는 아무것도 기억하지 않고 이번에는 건너뛰어 권한 모드로 간다 (조작은 지금 읽은 것 그대로. 조작은 처음 실행에만 묻기 때문에 권한 모드에 답하면 다음에 켤 때 다시 묻지 않는다). 다시 열기: 동작 `setup.keymap` (porchr-nvim `<leader>ak`, normal 조작 `Ctrl+X k`, 내장 키 없음, 셸에서는 `porchr setup --keymap <이름>`), 거기서 고르면 바로 다시 읽고, Esc는 바꾸지 않고 닫는다. `--plugin`·`[ui] plugins`를 적었으면 그것이 이긴다: 창이 그렇다고 알리고 답만 남긴다. 키와 가드는 권한 모드와 같다

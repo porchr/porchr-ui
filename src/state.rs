@@ -2572,6 +2572,12 @@ mod tests {
         assert!(shown.contains("설정 파일 [ui] plugins가 이긴다") && shown.contains("2. porchr-nvim (지금)"), "{shown}");
         s.setup.update(crate::setup::tests::info(Some("auto")));
         assert!(s.setup.open && s.setup.keymap.is_some(), "권한 모드 답이 와도 조작 고르기 쪽은 그대로");
+        // 읽은 조작 플러그인이 없으면 건너뛰기 글에 이름을 붙이지 않는다
+        let mut p = page(true);
+        p.loaded = None;
+        s.setup_show_keymap(p, true, false);
+        let shown = crate::view::screen(&mut s, 100, 40);
+        assert!(shown.contains("Esc 이번에는 건너뛰기") && !shown.contains("건너뛰기 ("), "{shown}");
     }
 
     /// 이어 연 권한 모드 쪽 (로드맵 UP-7): 보인 뒤 잠깐 안의 숫자는 고른 줄을 옮기지 않는다 (창에 넘기지 않는다), 그 뒤 첫 답도 막는다. Esc는 된다

@@ -261,7 +261,7 @@ pub fn install(
     }
     {
         let c = cmds.clone();
-        // 닫기 (Esc): 아무것도 기억하지 않는다 (다음에 켤 때 다시 묻는다). 늘 된다
+        // 닫기 (Esc): 아무것도 기억하지 않는다 (그 뒤는 `get().esc`대로: 답도 설정 파일 값도 없으면 다음에 켤 때 다시 묻는다). 늘 된다
         setup.set(
             "close",
             lua.create_function(move |_, id: u64| {

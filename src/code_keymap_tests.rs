@@ -203,4 +203,10 @@ fn setup_keymap_page_is_drawn_by_pickers() {
     let scr = t.frame();
     assert!(scr.contains("설정 파일 [ui] plugins가 이긴다"), "적은 것이 이기면 알린다\n{scr}");
     assert!(scr.contains("Esc 바꾸지 않고 닫기"), "동작으로 연 조작 쪽은 지금 조작 그대로\n{scr}");
+    // 읽은 조작 플러그인이 없으면 건너뛰기 글에 이름을 붙이지 않는다
+    let mut p = page(None, true);
+    p.loaded = None;
+    t.st.setup_show_keymap(p, true, false);
+    let scr = t.frame();
+    assert!(scr.contains("Esc 이번에는 건너뛰기") && !scr.contains("건너뛰기 ("), "{scr}");
 }
