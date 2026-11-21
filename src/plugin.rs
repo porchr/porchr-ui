@@ -3352,7 +3352,8 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
                 if name.is_empty() || name.starts_with("mode.") {
                     return Err(rt(t!("plugin.unknown_action", name = name)));
                 }
-                if Action::from_name(&name).is_some() {
+                // 인자를 받는 엔진 동작(`ARG_ACTIONS`)도 엔진 것이다: 덮으면 다른 플러그인의 `porchr.action`이 코어로 가지 않는다
+                if Action::from_name(&name).is_some() || arg_action(&name).is_some() {
                     return Err(rt(t!("plugin.action_engine_taken", name = name)));
                 }
                 let desc = opts.as_ref().map(|o| o.get::<Option<String>>("desc")).transpose()?.flatten();
@@ -5740,6 +5741,7 @@ error('x')
             porchr.action.register("my.once", function(ctx) ONCE = ctx.count end, { count = false })
             porchr.action.register("tree.toggle", function() TREE = (TREE or 0) + 1 end)
             ENGINE_OK = pcall(porchr.action.register, "quit", function() end)
+            ENGINE_ARG_OK = pcall(porchr.action.register, "board.item.add", function() end)
             porchr.keymap.set("n", "c", "my.count")
             porchr.keymap.set("n", "o", "my.once")
             porchr.keymap.set("n", "t", "tree.toggle")
@@ -5755,6 +5757,7 @@ error('x')
         "#).unwrap();
         let g = |h: &PluginHost, n: &str| h.lua.globals().get::<LuaValue>(n).unwrap();
         assert!(matches!(g(&h, "ENGINE_OK"), LuaValue::Boolean(false)), "엔진 동작(부품 동작이 아닌 것)은 덮지 못한다");
+        assert!(matches!(g(&h, "ENGINE_ARG_OK"), LuaValue::Boolean(false)), "인자를 받는 엔진 동작도 덮지 못한다 (다른 플러그인의 porchr.action이 코어로 가지 않게)");
         let mut st = UiState::new("s".into(), "/".into(), None);
         h.start(&mut st);
         press(&mut h, &mut st, "3c");
