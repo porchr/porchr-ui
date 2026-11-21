@@ -20,14 +20,24 @@ view.setup_later:
   en: "To change later: %{key}porchr setup. The answer applies to new sessions (sessions already started stay as they are)"
   ko: "나중에 바꾸기: %{key}porchr setup. 고른 답은 새 세션부터 쓴다 (이미 띄운 세션은 그대로)"
 view.setup_hint:
-  en: "↑↓·1~3 choose · Enter set · Esc ask again later"
-  ko: "↑↓·1~3 고르기 · Enter 정하기 · Esc 다음에 다시"
+  en: "↑↓·1~3 choose · Enter set · %{esc}"
+  ko: "↑↓·1~3 고르기 · Enter 정하기 · %{esc}"
+# 처음 실행 창의 Esc 안내: 권한 모드 답이 없으면 다음에 켤 때 다시 묻는다, 켤 때의 조작 쪽은 이번만 건너뛴다(권한 모드에 답하면 조작은 다시 묻지 않는다), 그 밖에는 그대로 닫는다
+view.setup_esc_later:
+  en: "Esc ask again later"
+  ko: "Esc 다음에 다시"
+view.setup_esc_skip:
+  en: "Esc skip for now"
+  ko: "Esc 이번에는 건너뛰기"
+view.setup_esc_skip_keeps:
+  en: "Esc skip for now (keeps %{name})"
+  ko: "Esc 이번에는 건너뛰기 (%{name} 그대로)"
+view.setup_esc_keep:
+  en: "Esc close without changing"
+  ko: "Esc 바꾸지 않고 닫기"
 view.setup_too_small:
   en: "The window is too small to show everything (needs more than %{n} lines). Make the terminal bigger to choose"
   ko: "창이 작아서 다 보이지 않는다 (%{n}줄 넘게 필요). 터미널을 키우면 고를 수 있다"
-view.setup_too_small_hint:
-  en: "Esc ask again later"
-  ko: "Esc 다음에 다시"
 view.setup_title:
   en: " First run · Permission mode "
   ko: " 처음 실행 · 권한 모드 "
@@ -446,8 +456,8 @@ view.setup_keymap_forced_config:
   en: "The config file's [ui] plugins wins now: the answer chosen here is used once [ui] plugins is removed"
   ko: "설정 파일 [ui] plugins가 이긴다: 여기서 고른 답은 [ui] plugins를 지운 뒤에 쓰인다"
 view.setup_keymap_later:
-  en: "To change later: %{key}[ui] plugins in the config file (when it is there, it wins)"
-  ko: "나중에 바꾸기: %{key}설정 파일 [ui] plugins (적으면 그것이 이긴다)"
+  en: "To change later: %{key}porchr setup --keymap <name> · [ui] plugins in the config file (when it is there, it wins)"
+  ko: "나중에 바꾸기: %{key}porchr setup --keymap <이름> · 설정 파일 [ui] plugins (적으면 그것이 이긴다)"
 view.setup_keymap_hint:
-  en: "↑↓·1~%{n} choose · Enter set · Esc ask again later"
-  ko: "↑↓·1~%{n} 고르기 · Enter 정하기 · Esc 다음에 다시"
+  en: "↑↓·1~%{n} choose · Enter set · %{esc}"
+  ko: "↑↓·1~%{n} 고르기 · Enter 정하기 · %{esc}"

@@ -575,7 +575,8 @@ UI의 사본:
 
 창 이름 `setup`. porchr-ui가 연다 (켤 때, `setup.permission`, `setup.keymap`).
 
-- `porchr.setup.get()` → nil, 또는 권한 모드 쪽 `{ id, kind = "permission", agent, auto, answer, config_value, errors, choices = { {choice, mode, description, current, warning = nil | {title, lines, url, source}} } }`, 조작 고르기 쪽 `{ id, kind = "keymap", auto, answer, loaded, forced = nil·"cli"·"config", choices = { {choice, style, description, current, loaded} } }` (글은 코어가 준 그대로).
+- `porchr.setup.get()` → nil, 또는 권한 모드 쪽 `{ id, kind = "permission", agent, auto, esc, answer, config_value, errors, choices = { {choice, mode, description, current, warning = nil | {title, lines, url, source}} } }`, 조작 고르기 쪽 `{ id, kind = "keymap", auto, esc, answer, loaded, forced = nil·"cli"·"config", choices = { {choice, style, description, current, loaded} } }` (글은 코어가 준 그대로).
+- `esc`는 Esc를 누르면 어떻게 되는지다 (창의 안내 글에 쓴다): `"later"` 권한 모드 답이 아직 없다, 다음에 켤 때 다시 묻는다 · `"skip"` 켤 때의 조작 고르기 쪽, 이번에는 건너뛰고 지금 읽은 조작(`loaded`) 그대로 권한 모드 쪽으로 간다 (조작은 처음 실행에만 물으니 권한 모드에 답하면 다음에 켤 때 다시 묻지 않는다) · `"keep"` 답이 있는 권한 모드 쪽이나 동작으로 연 조작 고르기 쪽, 아무것도 바꾸지 않고 닫는다.
 - `porchr.setup.claim(id)`, `porchr.setup.answer(id, choice)` → `true` 또는 `false, 까닭`, `porchr.setup.close(id)` (Esc: 아무것도 기억하지 않는다).
 
 떠 있는 동안 키는 모두 그 창으로 가고 마우스는 받지 않는다. 답은 지난 그림에 다 보인 그 창에만, 사용자 키로만 받는다. 창이 받지 않은 키나 다 보이기 전에 온 키 뒤의 첫 답은 받지 않는다 (숫자는 고르기만 하고 이것을 풀지 않는다, ↑↓는 푼다). 플러그인·타이머가 연 창과, 조작을 고른 뒤 이어지는 권한 모드 쪽은 0.3초도 기다린다. 조작 고르기 쪽에 답하면 그 답을 코어에 남긴다. 고른 것이 지금 읽은 것과 다르고 `--plugin`·`[ui] plugins`가 이기지 않을 때만 플러그인을 다시 읽는다 (`porchr.reload()`, 아니면 알리기만). 그 뒤 처음 실행이면 권한 모드 쪽을 보인다.

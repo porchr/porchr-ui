@@ -5,14 +5,16 @@
 //!   `Space ap`)으로 다시 연다. 답은 코어가 state 폴더에 둔다 (`setup.set`). `porchr setup`과 같은 답이다
 //! - 셋은 manual → auto → bypass (더 묻는 쪽부터), **처음에는 고른 줄이 없다** (추천 표시 없음, ADR-0024 P2).
 //!   ↑↓·Ctrl+N/P나 1~3으로 고른 뒤 Enter. 고르지 않은 Enter는 아무것도 하지 않는다
-//! - Esc는 닫기만 한다: 아무것도 기억하지 않고 다음에 켤 때 다시 묻는다 (F1). 그동안은 넘기지 않는다 (claude 자기 설정)
+//! - Esc는 닫기만 한다: 아무것도 기억하지 않는다. 답이 없으면 다음에 켤 때 다시 묻고 그동안은 넘기지 않는다 (claude 자기 설정).
+//!   답이 있으면(동작으로 다시 연 창) 그대로다. 창의 안내 글은 [`EscDoes`]대로
 //! - 다른 곳(다른 porchr-ui, `porchr setup`)에서 답하면 `setup.changed`가 온다. 켤 때 저절로 뜬 창이면 닫는다
 //! - 창이 열려 있으면 모든 키를 먼저 받는다 (세션 찾기 창과 같다)
 //! - 낮은 화면이면 덜 중요한 줄부터 빼고, 셋과 bypass 경고가 다 들어가지 않으면 까닭만 보이고 Esc만 받는다
 //! - **조작 고르기 쪽** (로드맵 UP-7, ADR-0039): 처음 실행(권한 모드 답도 설정 파일 값도 없다)이고 `--plugin`도 `[ui] plugins`도 없으면
 //!   같은 창이 먼저 깔린 조작 플러그인을 묻는다 (이름 차례, 처음엔 고른 줄 없음). 고르면 코어가 state 폴더에 남기고
-//!   (`setup.keymap.set`) 플러그인을 다시 읽은 뒤 권한 모드 쪽을 연다. Esc는 기억하지 않고 권한 모드 쪽으로. 동작 `setup.keymap`으로 다시 연다
-//!   (그때는 권한 모드 쪽으로 잇지 않는다). 키·가드는 권한 모드 쪽과 같다
+//!   (`setup.keymap.set`) 플러그인을 다시 읽은 뒤 권한 모드 쪽을 연다. Esc는 기억하지 않고 이번에는 건너뛰어 권한 모드 쪽으로 (지금 읽은
+//!   조작 그대로. 권한 모드에 답하면 처음 실행이 아니니 다음에 켤 때 조작은 묻지 않는다). 동작 `setup.keymap`으로 다시 연다
+//!   (그때는 권한 모드 쪽으로 잇지 않고 Esc는 그대로 닫는다). 키·가드는 권한 모드 쪽과 같다
 
 use crate::discover::{KeymapChoice, KeymapFrom};
 use porchr_proto::AgentSetup;
@@ -52,6 +54,29 @@ pub struct KeymapPage {
     pub forced: Option<KeymapFrom>,
     /// 답하거나 닫으면 권한 모드 쪽을 연다 (켤 때의 처음 실행)
     pub then_permission: bool,
+}
+
+/// Esc가 하는 일 (창의 안내 글, `porchr.setup.get().esc`). 닫기는 늘 아무것도 기억하지 않는다: 그 뒤가 어떻게 되는지만 다르다
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum EscDoes {
+    /// 권한 모드 답(과 설정 파일 값)이 아직 없다: 다음에 켤 때 다시 묻는다 (그동안은 넘기지 않는다)
+    Later,
+    /// 켤 때의 조작 고르기 쪽: 이번에는 건너뛰고 권한 모드 쪽으로 (지금 읽은 조작 그대로). 권한 모드에 답하면 다음에 켤 때 조작은 묻지 않는다:
+    /// 조작 쪽은 처음 실행에만 묻기 때문이다 (다시 고르기는 동작 `setup.keymap`·`porchr setup --keymap`)
+    Skip,
+    /// 답이 있는 권한 모드 쪽, 동작으로 연 조작 쪽: 지금 답·조작 그대로 닫는다
+    Keep,
+}
+
+impl EscDoes {
+    /// `porchr.setup.get().esc`의 값
+    pub fn name(self) -> &'static str {
+        match self {
+            EscDoes::Later => "later",
+            EscDoes::Skip => "skip",
+            EscDoes::Keep => "keep",
+        }
+    }
 }
 
 /// 엔진 최소판의 키 하나 (setup_api.rs의 가드가 갈래를 본다)
@@ -128,6 +153,16 @@ impl SetupWin {
         if let Some(k) = self.keymap.as_mut().filter(|k| k.answer != answer) {
             k.answer = answer;
             self.rev += 1;
+        }
+    }
+
+    /// Esc가 하는 일 ([`EscDoes`]): 조작 고르기 쪽은 권한 모드로 잇나, 권한 모드 쪽은 아직 정할 것이 있나 (`needs_choice`)
+    pub fn esc_does(&self) -> EscDoes {
+        match (&self.keymap, &self.info) {
+            (Some(k), _) if k.then_permission => EscDoes::Skip,
+            (Some(_), _) => EscDoes::Keep,
+            (None, Some(i)) if i.needs_choice => EscDoes::Later,
+            _ => EscDoes::Keep,
         }
     }
 
@@ -271,6 +306,27 @@ pub mod tests {
         assert!(w.open, "손으로 연 창은 그대로");
         assert_eq!(w.info.as_ref().unwrap().answer.as_deref(), Some("bypass"), "보이는 답은 새로");
         assert_eq!(w.cursor, Some(0));
+    }
+
+    /// Esc가 하는 일 (안내 글, `porchr.setup.get().esc`): 닫기는 늘 아무것도 기억하지 않고, 그 뒤가 다르다
+    #[test]
+    fn esc_says_what_happens_next() {
+        let page = |then_permission| KeymapPage { choices: vec![], answer: None, loaded: Some("porchr-nvim".into()), forced: None, then_permission };
+        let mut w = SetupWin::default();
+        w.show(info(None), true, 1);
+        assert_eq!(w.esc_does(), EscDoes::Later, "권한 모드 답이 없으면 다음에 켤 때 다시 묻는다");
+        w.show(info(None), false, 2);
+        assert_eq!(w.esc_does(), EscDoes::Later, "동작으로 열어도 답이 없으면 다음에 다시");
+        w.show(info(Some("auto")), false, 3);
+        assert_eq!(w.esc_does(), EscDoes::Keep, "답이 있으면 바꾸지 않고 닫기만");
+        w.show(info(None), false, 4);
+        w.update(info(Some("auto")));
+        assert_eq!(w.esc_does(), EscDoes::Keep, "떠 있는 동안 다른 곳에서 답하면 그 뒤로는 그대로 닫기");
+        w.show_keymap(page(true), true, 5);
+        assert_eq!(w.esc_does(), EscDoes::Skip, "켤 때의 조작 쪽은 이번만 건너뛰고 권한 모드로 (거기 답하면 다음에 켤 때 조작은 묻지 않는다)");
+        w.show_keymap(page(false), false, 6);
+        assert_eq!(w.esc_does(), EscDoes::Keep, "동작으로 연 조작 쪽은 지금 조작 그대로");
+        assert_eq!([EscDoes::Later, EscDoes::Skip, EscDoes::Keep].map(EscDoes::name), ["later", "skip", "keep"]);
     }
 
     #[test]
