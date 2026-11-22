@@ -221,6 +221,7 @@ Registers an action. `fn(ctx)` gets `ctx = { count, args }`. `opts`: `desc` (sho
 | `board.section.remove` | `name` | Confirm window (built-in and config sections only give a notice) |
 | `board.copy` | `from`, `ids` | Copy those items from that session's board |
 | `flow.edit_report` | `flow_id`, `index` | Open that step's report file in `$EDITOR` |
+| `input.set` | `text` | Replace the input box text with that text (a message picked in the sent message search). It does not send. One undo brings back the text before (when browsing sent messages, it first returns to the draft) |
 
 Several of these also run without arguments as plain engine actions on the current session (`session.new`, `session.new_sub`, `session.delete`, `session.fork`).
 
@@ -230,7 +231,7 @@ porchr-ui knows these names but doesn't implement them; a screen plugin register
 
 - `tree.*` (session tree), `board.*` except the data actions above (context board window)
 - `keymap.list`, `keymap.window`, `notify.history`, `theme.pick`, `flow.view`, `session.info`, `usage.view` (list windows)
-- `session.pick`, `session.rename`, `search.sessions`, `session.new_folder`, `session.adopt` (pickers)
+- `session.pick`, `session.rename`, `search.sessions`, `session.new_folder`, `session.adopt`, `search.history` (pickers; `search.history` is the sent message search)
 
 porchr-ui itself calls two of them: `search.sessions{ text? }` from the engine action `search.sessions_word` (the word under the cursor or the selection), and `board.show{ id, focus? }` to show a board item (going to a search result that is a board item, after `board.copy`). Calls caused by your key run inside that key, so a window they open gets the focus.
 
@@ -238,7 +239,7 @@ porchr-ui itself calls two of them: `search.sessions{ text? }` from the engine a
 
 The authoritative list is `Action::name` in `src/keymap.rs` and the `name()` functions in `src/edit.rs` and `src/complete.rs`. Editing actions work only in the input box (motions, text objects, `op.yank` and visual also in the conversation pane's read-only buffer).
 
-- **Input box text** (modes that take text): `prompt.submit`, `input.newline`, `input.clear`, `input.backspace`, `input.delete_word`, `input.delete`, `input.left`, `input.right`, `input.home`, `input.end`, `input.up`, `input.down`
+- **Input box text** (modes that take text): `prompt.submit`, `input.newline`, `input.clear`, `input.backspace`, `input.delete_word`, `input.delete`, `input.left`, `input.right`, `input.home`, `input.end`, `input.up`, `input.down`, `input.history_prev`, `input.history_next` (previous and next sent message: messages sent in this session, then the other sessions in the same folder, newest first, 100 of them. The first step back asks the core for the list and keeps the draft and its cursor aside; stepping forward from the newest message brings the draft back. Edits to a recalled message stay in its slot until the draft comes back or the text is sent; the history itself does not change. A recalled message does not open the completion menu. Text that was never sent is not in the history)
 - **Windows:** `focus.next`, `focus.prev`, `focus.input`, `window.left`, `window.down`, `window.up`, `window.right` (at an edge: tmux `select-pane`), `input.toggle`, `input.open`, `win.cursor_down`, `win.cursor_up`, `win.cursor_first`, `win.cursor_last`, `win.cursor_half_down`, `win.cursor_half_up` (the engine cursor of the focused Lua window, with counts)
 - **Conversation pane:** `block.next`, `block.prev`, `block.first`, `block.last`, `block.page_up`, `block.page_down`, `block.toggle`, `block.full`, `block.close`, `block.open`, `block.close_all`, `block.toggle_all`, `block.open_every`, `block.close_every`, `block.next_fold`, `block.prev_fold`, `block.fold_start`, `block.fold_end`, `block.reveal`, `block.yank` (raw text of the block), `transcript.toggle_tools`, `turn.next`, `turn.prev`
 - **Answers:** `ask.focus`, `ask.leave` (back to the window before the answer pane), `permission.allow`, `permission.deny`
@@ -488,6 +489,8 @@ A snapshot of the UI:
 | `mcp_pending` | MCP servers still connecting |
 | `board_count`, `board_error` | Board items (nil until read), why the board couldn't be read |
 | `input`, `input_shown`, `input_visible` | Input box text, whether it is on, whether it shows now |
+| `input_line`, `input_lines` | The text line of the input box cursor (0-based) and the number of text lines (split at line breaks, not screen rows) |
+| `history` | `{ index, count }` while browsing sent messages (the position of the shown message from 1, the list size), otherwise nil |
 | `turn_seconds`, `running_tool` | Turn time, running tool title |
 | `theme`, `icons` | Current theme name (nil without one), icon set |
 | `search` | Last search `{ pattern, backward, index, total, wrapped }` or nil when highlighting is off |
@@ -545,6 +548,7 @@ Asks the core in the background. The callback is required. When it can't ask, `o
 | `board` | `{ session? }` (default: viewed) | `{ session_id, items, sections }` |
 | `search` | `{ query, cwd? }` | `{ hits = { {session_id, seq, kind, ts, cwd, title, parent_tool_call_id, board_item_id, snippet, matches = { {start, end} }} }, more, indexing }`. `kind`: `user`·`agent`·`thought`·`tool`·`ask`·`board`·`output`·`message`·`unknown`; `matches` are character offsets in `snippet` (0-based, end excluded); `cwd` limits it to that folder and below |
 | `agent_sessions` | `{ agent? }` | `{ sessions = { {agent_session_id, cwd, title, first_prompt, git_branch, created_ts, modified_ts, porchr_session_id, open = {pid, kind, entrypoint, cwd, text}} }, skipped, unreadable, unsupported }`, newest first |
+| `prompt_history` | `{ scope?, query?, limit? }` | Messages the user sent `{ items = { {session_id, seq, ts, text, cwd, title} }, more, indexing }`: the viewed session's messages (newest first), then the other sessions' (newest first), each text once. `scope` is `"session"` (the viewed session only), `"folder"` (default: sessions in the same folder as the viewed one) or `"all"`; `query` means the same as in `search` (space-separated words must all appear); `limit` defaults to 100, at most 1000. `text` is the message as sent (line breaks too). Messages from other sessions or agents and the text porchr sends to continue after a usage limit are not in it |
 
 ## Claims and what porchr-ui guards
 

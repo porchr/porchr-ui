@@ -195,6 +195,8 @@ const ARG_ACTIONS: &[(&str, &[&str])] = &[
     // 에이전트 세션 이어받기 창 (로드맵 UP-6c2, adopt_api.rs): 이어받기 (콜백은 코어의 답), 충돌 창 (엔진 확인 창, 콜백은 다시 한 이어받기의 답)
     ("session.adopt_id", &["key"]),
     ("session.adopt_conflict", &["key", "agent_session_id"]),
+    // 보낸 글 찾기 창 (porchr#26, prompt_history.rs): 고른 글을 입력창에 (보내지 않는다)
+    ("input.set", &["text"]),
 ];
 
 /// 보드 데이터 동작 (로드맵 UP-4, `board.item.*`·`board.section.*`·`board.copy`). 꼭 있어야 하는 칸은 `missing_arg`가 봤다.
@@ -2318,6 +2320,11 @@ impl PluginHost {
         snap["launch_cwd"] = json!(st.launch_cwd);
         // 지금 세션의 폴더 (세션 목록이 아직 그 세션을 받지 않았어도: 폴더 고르기·이어받기 창의 "지금 폴더", 로드맵 UP-6c2)
         snap["cwd"] = json!(st.cwd);
+        // 입력창 커서의 글 줄(0부터)·글 줄 수, 앞·뒤 보낸 글을 불러오는 중이면 `{ index, count }` (porchr#26: normal 조작의 첫 줄 ↑·마지막 줄 ↓)
+        let (line, lines) = st.input_line();
+        snap["input_line"] = json!(line);
+        snap["input_lines"] = json!(lines);
+        snap["history"] = st.history_json();
         // 마지막으로 그린 화면 크기 (로드맵 UP-6a2: 화면 기준 떠 있는 창의 자리를 셀 때)
         snap["screen"] = json!({ "width": st.wins.screen.width, "height": st.wins.screen.height });
         // 엔진의 최소판 답 고르기가 답 창 키를 받는 중 (답 창 플러그인 창 위에 떴다, 로드맵 UP-6a): 그동안 플러그인 창 키는 그 최소판에 넘긴다
@@ -2971,6 +2978,11 @@ impl PluginHost {
                 Ok(vec![Effect::RenameSession { session_id: s("id"), title }])
             }
             ("folder.order.move", Some(_)) => Ok(vec![Effect::ReorderFolder { cwd: s("cwd"), with: s("with") }]),
+            // 입력창 글을 바꾼다 (보낸 글 찾기 창에서 고른 글, porchr#26). 보내지 않는다, 실행 취소 한 번으로 그 앞 글
+            ("input.set", Some(_)) => {
+                st.input_set(&s("text"));
+                Ok(vec![])
+            }
             // 에이전트 세션 이어받기 (로드맵 UP-6c2, adopt_api.rs): 콜백은 코어의 답과 함께 (화면을 옮기는 일은 플러그인이)
             ("session.adopt_id", Some(a)) => Ok(vec![crate::adopt_api::Asked::from_args(name, a, st)?.effect(cb.take())]),
             ("session.adopt_conflict", Some(a)) => st.adopt_conflict_action(a, cb.take()),

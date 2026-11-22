@@ -165,6 +165,12 @@ app.mode_save_failed:
 app.search_failed:
   en: "Couldn't search: %{error}"
   ko: "찾지 못했다: %{error}"
+app.prompt_history_unsupported:
+  en: "This core doesn't list sent messages (restart the core with a newer porchr)"
+  ko: "이 코어는 보낸 글 목록을 주지 않는다 (새 porchr로 코어를 다시 띄운다)"
+app.prompt_history_failed:
+  en: "Couldn't get sent messages: %{error}"
+  ko: "보낸 글을 받지 못했다: %{error}"
 app.deleted_to_trash:
   en: "Moved sessions to the trash: %{n} (%{path})"
   ko: "세션 %{n}개를 휴지통으로 옮겼다 (%{path})"

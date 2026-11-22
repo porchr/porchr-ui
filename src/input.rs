@@ -973,6 +973,41 @@ impl TextInput {
         self.cursor = self.text.len();
     }
 
+    /// INSERT 안인가 (`begin_insert` 뒤 `end_insert` 전). 모드 없는 조작(normal 조작)은 늘 INSERT 안이다
+    pub fn in_insert(&self) -> bool {
+        self.ins_start.is_some()
+    }
+
+    /// 같은 설정(화면 줄 폭·들여쓰기)의 새 입력에 글을 넣는다: 커서는 글 끝, 실행 취소 기록은 비었다 (보낸 글 불러오기, porchr#26)
+    pub fn fresh_with(&self, text: &str) -> TextInput {
+        let mut t = self.clone();
+        t.clear();
+        t.set_text(text);
+        t
+    }
+
+    /// 다른 때 둔 입력을 지금 모드에 맞춘다 (보낸 글 불러오기에서 쓰던 글·고친 글을 되살릴 때): INSERT 안이면 INSERT를 새로 시작하고,
+    /// 밖이면 그 입력이 들고 있던 INSERT를 커서를 옮기지 않고 닫는다 (바뀐 글은 실행 취소 한 번). `normal`이면 normal 커서로
+    pub fn settle_mode(&mut self, insert: bool, normal: bool) {
+        if insert && self.ins_start.is_none() {
+            self.begin_insert();
+        } else if !insert && self.ins_start.is_some() {
+            self.drop_ai_line();
+            self.ins_start = None;
+            self.replacing = None;
+            self.rec = None;
+            if let Some(s) = self.insert_snap.take() {
+                if s.text != self.text {
+                    self.undo.push(s);
+                    self.redo.clear();
+                }
+            }
+        }
+        if normal {
+            self.clamp_normal();
+        }
+    }
+
     /// normal 모드에서 붙여넣기(터미널 붙여넣기): 커서 뒤에 (실행 취소 한 번)
     pub fn paste_text_normal(&mut self, text: &str) {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");

@@ -221,6 +221,7 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 | `board.section.remove` | `name` | 확인 창 (기본 칸·설정 칸은 알리기만) |
 | `board.copy` | `from`, `ids` | 그 세션 보드의 그 항목을 가져온다 |
 | `flow.edit_report` | `flow_id`, `index` | 그 단계 보고 파일을 `$EDITOR`로 |
+| `input.set` | `text` | 입력창 글을 그 글로 바꾼다 (보낸 글 찾기 창에서 고른 글). 보내지 않는다. 실행 취소 한 번으로 그 앞 글 (앞·뒤 보낸 글을 불러오는 중이었으면 쓰던 글로 돌아온 뒤에 바꾼다) |
 
 이 가운데 몇은 인자 없이 부르면 지금 세션에 하는 보통 엔진 동작이다 (`session.new`, `session.new_sub`, `session.delete`, `session.fork`).
 
@@ -230,7 +231,7 @@ porchr-ui는 이 이름을 알지만 하지는 않는다. 화면 플러그인이
 
 - `tree.*` (세션 트리), 위 데이터 동작 밖의 `board.*` (맥락 보드 창)
 - `keymap.list`, `keymap.window`, `notify.history`, `theme.pick`, `flow.view`, `session.info`, `usage.view` (목록 창)
-- `session.pick`, `session.rename`, `search.sessions`, `session.new_folder`, `session.adopt` (고르기 창)
+- `session.pick`, `session.rename`, `search.sessions`, `session.new_folder`, `session.adopt`, `search.history` (고르기 창. `search.history`는 보낸 글 찾기 창)
 
 porchr-ui가 직접 부르는 것이 둘 있다: 엔진 동작 `search.sessions_word`가 부르는 `search.sessions{ text? }`(커서 낱말이나 고른 글), 보드 항목을 보일 때 부르는 `board.show{ id, focus? }` (보드 항목인 찾기 결과로 갈 때, `board.copy` 뒤). 사용자 키가 일으킨 것은 그 키 안에서 부르므로 그것이 연 창이 포커스를 받는다.
 
@@ -238,7 +239,7 @@ porchr-ui가 직접 부르는 것이 둘 있다: 엔진 동작 `search.sessions_
 
 원본 목록은 `src/keymap.rs`의 `Action::name`과 `src/edit.rs`·`src/complete.rs`의 `name()`이다. 편집 동작은 입력창에서만 먹는다 (이동·텍스트 객체·`op.yank`·visual은 대화 창의 읽기 전용 버퍼에서도).
 
-- **입력창 글** (글을 받는 모드): `prompt.submit`, `input.newline`, `input.clear`, `input.backspace`, `input.delete_word`, `input.delete`, `input.left`, `input.right`, `input.home`, `input.end`, `input.up`, `input.down`
+- **입력창 글** (글을 받는 모드): `prompt.submit`, `input.newline`, `input.clear`, `input.backspace`, `input.delete_word`, `input.delete`, `input.left`, `input.right`, `input.home`, `input.end`, `input.up`, `input.down`, `input.history_prev`, `input.history_next` (앞·뒤 보낸 글: 이 세션에서 보낸 글 다음 같은 폴더의 다른 세션 글, 새 것부터 100개. 처음 앞 글로 갈 때 코어에 목록을 묻고 쓰던 글과 커서를 따로 둔다. 가장 새 글에서 뒤로 가면 쓰던 글로 돌아온다. 불러온 글을 고친 것은 쓰던 글로 돌아오거나 보낼 때까지 그 자리에 남고, 기록은 바뀌지 않는다. 불러온 글로는 자동완성 메뉴가 뜨지 않는다. 보내지 않은 글은 기록에 들지 않는다)
 - **창:** `focus.next`, `focus.prev`, `focus.input`, `window.left`, `window.down`, `window.up`, `window.right` (가장자리면 tmux `select-pane`), `input.toggle`, `input.open`, `win.cursor_down`, `win.cursor_up`, `win.cursor_first`, `win.cursor_last`, `win.cursor_half_down`, `win.cursor_half_up` (포커스가 있는 Lua 창의 엔진 커서, 숫자 접두를 센다)
 - **대화 창:** `block.next`, `block.prev`, `block.first`, `block.last`, `block.page_up`, `block.page_down`, `block.toggle`, `block.full`, `block.close`, `block.open`, `block.close_all`, `block.toggle_all`, `block.open_every`, `block.close_every`, `block.next_fold`, `block.prev_fold`, `block.fold_start`, `block.fold_end`, `block.reveal`, `block.yank`(블록 원문), `transcript.toggle_tools`, `turn.next`, `turn.prev`
 - **답:** `ask.focus`, `ask.leave`(답 창에 오기 전 창으로), `permission.allow`, `permission.deny`
@@ -488,6 +489,8 @@ UI의 사본:
 | `mcp_pending` | 아직 연결 중인 MCP 서버 수 |
 | `board_count`, `board_error` | 보드 항목 수 (읽기 전에는 nil), 보드를 읽지 못한 까닭 |
 | `input`, `input_shown`, `input_visible` | 입력창 글, 켜 두었나, 지금 보이나 |
+| `input_line`, `input_lines` | 입력창 커서의 글 줄 (0부터), 글 줄 수 (줄바꿈으로 나눈 줄: 화면 줄이 아니다) |
+| `history` | 앞·뒤 보낸 글을 불러오는 중이면 `{ index, count }` (지금 글의 자리 1부터, 목록 수), 아니면 nil |
 | `turn_seconds`, `running_tool` | 턴 시간, 도는 도구 제목 |
 | `theme`, `icons` | 지금 테마 이름 (없으면 nil), 아이콘 세트 |
 | `search` | 마지막 찾기 `{ pattern, backward, index, total, wrapped }`, 칠하기를 끄면 nil |
@@ -545,6 +548,7 @@ UI의 사본:
 | `board` | `{ session? }` (기본: 보는 세션) | `{ session_id, items, sections }` |
 | `search` | `{ query, cwd? }` | `{ hits = { {session_id, seq, kind, ts, cwd, title, parent_tool_call_id, board_item_id, snippet, matches = { {start, end} }} }, more, indexing }`. `kind`: `user`·`agent`·`thought`·`tool`·`ask`·`board`·`output`·`message`·`unknown`. `matches`는 `snippet` 안의 글자 자리 (0부터, end는 빼고). `cwd`를 주면 그 폴더와 그 아래만 |
 | `agent_sessions` | `{ agent? }` | `{ sessions = { {agent_session_id, cwd, title, first_prompt, git_branch, created_ts, modified_ts, porchr_session_id, open = {pid, kind, entrypoint, cwd, text}} }, skipped, unreadable, unsupported }`, 고친 때가 늦은 것부터 |
+| `prompt_history` | `{ scope?, query?, limit? }` | 사용자가 보낸 글 `{ items = { {session_id, seq, ts, text, cwd, title} }, more, indexing }`: 보는 세션의 글(새 것부터) 다음 다른 세션의 글(새 것부터), 같은 글은 하나. `scope`는 `"session"`(보는 세션만)·`"folder"`(기본, 보는 세션과 폴더가 같은 세션)·`"all"`, `query`는 `search`와 같은 뜻 (띄어 쓴 말은 모두 든 것), `limit`은 기본 100·많아야 1000. `text`는 보낸 글 그대로 (줄바꿈도). 다른 세션·에이전트가 보낸 글, 사용량 한도 뒤 porchr가 이어 간 글은 없다 |
 
 ## 맡기와 porchr-ui가 지키는 것
 

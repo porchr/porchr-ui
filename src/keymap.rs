@@ -56,6 +56,9 @@ pub enum Action {
     End,
     Up,
     Down,
+    /// 입력창의 앞·뒤 보낸 글 (porchr#26, prompt_history.rs)
+    HistoryPrev,
+    HistoryNext,
     FocusNext,
     FocusPrev,
     FocusInput,
@@ -211,6 +214,8 @@ const SCREEN_ACTIONS: &[&str] = &[
     "search.sessions",
     "session.new_folder",
     "session.adopt",
+    // 보낸 글 찾기 창 (porchr#26)
+    "search.history",
 ];
 
 /// 기본 화면 플러그인이 등록하는 동작 이름인가 ([`SCREEN_ACTIONS`], `tree.*`, `board.*`)
@@ -277,6 +282,8 @@ impl Action {
         Action::End,
         Action::Up,
         Action::Down,
+        Action::HistoryPrev,
+        Action::HistoryNext,
         Action::FocusNext,
         Action::FocusPrev,
         Action::FocusInput,
@@ -392,6 +399,8 @@ impl Action {
             Action::End => "input.end",
             Action::Up => "input.up",
             Action::Down => "input.down",
+            Action::HistoryPrev => "input.history_prev",
+            Action::HistoryNext => "input.history_next",
             Action::FocusNext => "focus.next",
             Action::FocusPrev => "focus.prev",
             Action::FocusInput => "focus.input",
@@ -518,6 +527,8 @@ impl Action {
             Action::End => t!("keymap.end"),
             Action::Up => t!("keymap.up"),
             Action::Down => t!("keymap.down"),
+            Action::HistoryPrev => t!("keymap.history_prev"),
+            Action::HistoryNext => t!("keymap.history_next"),
             Action::FocusNext => t!("keymap.focus_next"),
             Action::FocusPrev => t!("keymap.focus_prev"),
             Action::FocusInput => t!("keymap.focus_input"),
