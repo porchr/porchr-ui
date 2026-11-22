@@ -1016,6 +1016,15 @@ impl App {
                                 .map_err(|e| format!("{e:#}"))
                                 .map(|r| crate::lists_api::board_fetched(&r.session_id, &r.board))
                         }
+                        // 보낸 글 찾기 창 (porchr#26, prompt_history.rs): 기준 세션은 지금 세션
+                        "prompt_history" => match crate::prompt_history::params(&args, &self.state.session_id) {
+                            Ok(p) => match self.client.call_as::<_, porchr_proto::rpc::PromptHistoryResult>(method::PROMPT_HISTORY_LIST, p).await {
+                                Ok(r) => Ok(crate::prompt_history::result_json(&r)),
+                                Err(e) if rpc_code(&e) == Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) => Err(t!("app.prompt_history_unsupported").into_owned()),
+                                Err(e) => Err(t!("app.prompt_history_failed", error = rpc_message(&e)).into_owned()),
+                            },
+                            Err(e) => Err(e),
+                        },
                         // 세션 찾기 (로드맵 UP-6c, search_api.rs): 코어 색인. 묻지 못하면 창에 그대로 보일 까닭 글
                         "search" => match crate::search_api::params(&args) {
                             Ok(p) => self
@@ -1054,6 +1063,8 @@ impl App {
                 match self.client.call(method::SESSION_PROMPT, PromptParams { session_id: sid, text: text.clone() }).await {
                     Ok(_) => {
                         self.state.input.clear();
+                        // 보낸 글은 코어 기록에 들었다: 불러오기를 끝낸다 (다음 앞 글은 목록을 다시 묻는다)
+                        self.state.history_end();
                         // `porchr.opt.normal_after_submit`: INSERT에서 보냈으면 normal로 (보내지 못했으면 그대로)
                         if let Some(p) = self.plugin.as_mut() {
                             p.after_submit(&mut self.state);
@@ -1063,6 +1074,20 @@ impl App {
                     Err(e) if rpc_code(&e) == Some(porchr_proto::rpc::code::AGENT_SESSION_OPEN) => self.state.prompt_conflict(text, rpc_message(&e)),
                     // 기록이 지워졌다·다른 세션이 가졌다: 코어 글(까닭과 할 수 있는 것) 그대로 (세션에도 같은 글의 오류 블록이 남는다)
                     Err(e) => self.state.error(t!("app.send_failed", error = format!("{e:#}"))),
+                }
+            }
+            // 입력창의 앞 보낸 글 (porchr#26): 묻고 기다린다 (코어는 색인에서 바로 답한다). 늦게 오면 세션이 같을 때만 쓴다
+            Effect::LoadPromptHistory { session_id } => {
+                let p = porchr_proto::rpc::PromptHistoryParams {
+                    session_id: session_id.clone(),
+                    scope: porchr_proto::rpc::PromptHistoryScope::Folder,
+                    query: None,
+                    limit: Some(crate::prompt_history::LIMIT),
+                };
+                match self.client.call_as::<_, porchr_proto::rpc::PromptHistoryResult>(method::PROMPT_HISTORY_LIST, p).await {
+                    Ok(r) => self.state.history_loaded(&session_id, r.items.into_iter().map(|i| i.text).collect()),
+                    Err(e) if rpc_code(&e) == Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) => self.state.warn(t!("app.prompt_history_unsupported")),
+                    Err(e) => self.state.error(t!("app.prompt_history_failed", error = rpc_message(&e))),
                 }
             }
             Effect::RespondPermission { request_id, option_id, message } => {
@@ -1441,6 +1466,7 @@ impl App {
         }
         // attach가 넣어 둔 지운 세션의 쓰던 글·마크는 쓸 일이 없다 (검토 R4)
         self.state.other_inputs.remove(&gone);
+        self.state.other_browse.remove(&gone);
         self.state.other_marks.remove(&gone);
         Ok(self.state.sessions.get(&id).map(crate::sessions::label).unwrap_or_else(|| t!("app.new_session_label", id = short_id(&id)).into_owned()))
     }
@@ -1449,14 +1475,18 @@ impl App {
     async fn follow_cleared(&mut self, to: &str) -> Result<()> {
         let input = std::mem::take(&mut self.state.input);
         let marks = std::mem::take(&mut self.state.input_marks);
+        // 보낸 글을 불러오는 중이었으면 그것도 같이 간다 (쓰던 글이 같이 가니)
+        let browse = self.state.browse.take();
         let result = self.attach(to).await;
         if result.is_ok() && self.state.input.text().is_empty() {
             self.state.input = input;
             self.state.input_marks = marks;
+            self.state.browse = browse;
             self.state.compl_seen = (self.state.input.text().to_string(), self.state.input.cursor());
         } else if result.is_err() {
             self.state.input = input;
             self.state.input_marks = marks;
+            self.state.browse = browse;
         }
         result
     }

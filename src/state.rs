@@ -91,6 +91,8 @@ pub enum Effect {
     /// 플러그인이 코어에 묻는 읽기 (`porchr.fetch`, 이름은 엔진이 정한다). 답은 `PluginCallback`으로
     Fetch { name: String, args: serde_json::Value, id: u64 },
     Prompt(String),
+    /// 입력창의 앞 보낸 글을 불러오려고 코어에 목록을 묻는다 (`prompt_history.list`, porchr#26). 답은 그 세션일 때만 쓴다
+    LoadPromptHistory { session_id: String },
     /// 구독 사용량을 코어에서 다시 읽는다 (`usage.get`, 로드맵 U-c)
     LoadUsage,
     /// 주소·경로를 여는 프로그램으로 연다 (`gx`, macOS `open`, 그 밖은 `xdg-open`)
@@ -353,6 +355,9 @@ pub struct UiState {
     /// 다른 세션에서 쓰던 글 (입력창 글·커서·실행 취소와 입력창 마크). 세션을 바꿨다가 돌아오면 되살린다.
     /// porchr-ui를 닫을 때까지만 (점검 A 2026-11-09: 세션을 바꾸면 쓰던 글이 사라졌다)
     pub other_inputs: HashMap<String, (TextInput, crate::inmarks::InputMarks)>,
+    /// 입력창의 앞·뒤 보낸 글을 불러오는 중 (porchr#26, prompt_history.rs). 다른 세션의 것은 `other_browse`에 두었다가 돌아오면 되살린다
+    pub browse: Option<crate::prompt_history::Browse>,
+    pub other_browse: HashMap<String, crate::prompt_history::Browse>,
     /// 쓸 수 있는 테마 (묶음 E, theme.rs). 지금 테마는 `theme::current()`
     pub themes: std::sync::Arc<crate::theme::Catalog>,
     /// 자동완성 메뉴 (단계 4 F5, complete.rs). 열려 있으면 `win = "completion"` 키맵을 먼저 찾는다
@@ -468,6 +473,8 @@ impl UiState {
             input_marks: Default::default(),
             other_marks: HashMap::new(),
             other_inputs: HashMap::new(),
+            browse: None,
+            other_browse: HashMap::new(),
             themes: std::sync::Arc::new(crate::theme::Catalog::initial()),
             completion: None,
             completion_opts: Default::default(),
@@ -914,6 +921,8 @@ impl UiState {
             st.compl_seen = (st.input.text().to_string(), st.input.cursor());
         }
         st.other_inputs = inputs;
+        let from = self.session_id.clone();
+        self.history_switch(&from, &info.session_id, &mut st);
         // 레지스터와 시스템 클립보드는 세션과 상관없다 (nvim 레지스터도 버퍼마다가 아니다). 점검 A 2026-11-09:
         // 세션을 바꾸면 클립보드 읽기를 놓쳐 `p`가 그 세션에서 복사한 것만 붙였다
         st.register = std::mem::take(&mut self.register);
@@ -1325,6 +1334,7 @@ impl UiState {
         }
         self.other_marks.remove(id);
         self.other_inputs.remove(id);
+        self.other_browse.remove(id);
     }
 
     /// 지금 세션이 지워진 뒤 갈 세션: 바로 전 세션 → 가장 최근에 움직인 세션. 지우는 중인 세션은 빼고 (porchr#25). 없으면 None (새 세션을 만든다)
@@ -1823,6 +1833,8 @@ impl UiState {
             Action::Up => {
                 self.input.up();
             }
+            Action::HistoryPrev => return self.history_prev(),
+            Action::HistoryNext => self.history_next(),
             Action::Down => {
                 self.input.down();
             }

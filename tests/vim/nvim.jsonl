@@ -29,8 +29,8 @@
 {"keys":"}}","text":"|a\\nb\\n\\n\\nc\\n  \\nd","out":"a\nb\n\n\nc\n  \nd","line":7,"col":0,"mode":"n","reg":"","regtype":"v"}
 {"keys":"{","text":"a\\nb\\n\\nc|","out":"a\nb\n\nc","line":3,"col":0,"mode":"n","reg":"","regtype":"v"}
 {"keys":"{","text":"|a","out":"a","line":1,"col":0,"mode":"n","reg":"","regtype":"v"}
-{"keys":"<C-n>","text":"|a\\nb","out":"a\nb","line":2,"col":0,"mode":"n","reg":"","regtype":"v"}
-{"keys":"<C-p>","text":"a\\n|b","out":"a\nb","line":1,"col":0,"mode":"n","reg":"","regtype":"v"}
+{"keys":"d<C-n>","text":"|a\\nb\\nc","out":"c","line":1,"col":0,"mode":"n","reg":"a\nb\n","regtype":"V"}
+{"keys":"d<C-p>","text":"a\\nb\\n|c","out":"a","line":1,"col":0,"mode":"n","reg":"b\nc\n","regtype":"V"}
 {"keys":"<BS>","text":"a\\n|b","out":"a\nb","line":1,"col":0,"mode":"n","reg":"","regtype":"v"}
 {"keys":"<BS>","text":"a|b","out":"ab","line":1,"col":0,"mode":"n","reg":"","regtype":"v"}
 {"keys":"<C-Right>","text":"|a b","out":"a b","line":1,"col":2,"mode":"n","reg":"","regtype":"v"}

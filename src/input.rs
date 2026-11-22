@@ -973,6 +973,51 @@ impl TextInput {
         self.cursor = self.text.len();
     }
 
+    /// INSERT 안인가 (`begin_insert` 뒤 `end_insert` 전). 모드 없는 조작(normal 조작)은 늘 INSERT 안이다
+    pub fn in_insert(&self) -> bool {
+        self.ins_start.is_some()
+    }
+
+    /// 같은 설정(화면 줄 폭·들여쓰기)의 새 입력에 글을 넣는다: 커서는 글 끝, 실행 취소 기록은 비었다 (보낸 글 불러오기, porchr#26)
+    pub fn fresh_with(&self, text: &str) -> TextInput {
+        let mut t = self.clone();
+        t.clear();
+        t.set_text(text);
+        t
+    }
+
+    /// 바꿔 쓰기 중인가 (`R`)
+    pub fn replacing(&self) -> bool {
+        self.replacing.is_some()
+    }
+
+    /// 다른 때 둔 입력을 지금 모드에 맞춘다 (보낸 글 불러오기에서 쓰던 글·고친 글을 되살릴 때). 둔 때의 INSERT는 커서를 옮기지 않고
+    /// 닫는다: 바뀐 글은 실행 취소 한 번, 블록 넣기(`I` `A` `c`의 다른 줄)·바꿔 쓰기·되풀이 기록은 버린다 (그 INSERT는 끝났다).
+    /// 지금 INSERT 안이면(`insert`) 여기서 INSERT를 새로 시작하고 바꿔 쓰기(`replace`)도 지금 모드대로. `normal`이면 normal 커서로
+    pub fn settle_mode(&mut self, insert: bool, replace: bool, normal: bool) {
+        if self.ins_start.is_some() || self.rec.is_some() || self.block_ins.is_some() || self.replacing.is_some() {
+            self.drop_ai_line();
+            self.ins_start = None;
+            self.replacing = None;
+            self.rec = None;
+            self.block_ins = None;
+            self.keep_cursor = false;
+            if let Some(s) = self.insert_snap.take() {
+                if s.text != self.text {
+                    self.undo.push(s);
+                    self.redo.clear();
+                }
+            }
+        }
+        if insert {
+            self.begin_insert();
+            self.set_replace(replace);
+        }
+        if normal {
+            self.clamp_normal();
+        }
+    }
+
     /// normal 모드에서 붙여넣기(터미널 붙여넣기): 커서 뒤에 (실행 취소 한 번)
     pub fn paste_text_normal(&mut self, text: &str) {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");

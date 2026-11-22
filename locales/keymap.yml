@@ -57,6 +57,12 @@ keymap.up:
 keymap.down:
   en: "Line down"
   ko: "아랫줄"
+keymap.history_prev:
+  en: "Previous sent message"
+  ko: "앞 보낸 글"
+keymap.history_next:
+  en: "Next sent message"
+  ko: "뒤 보낸 글"
 keymap.focus_next:
   en: "Next pane"
   ko: "다음 영역"

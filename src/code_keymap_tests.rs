@@ -14,7 +14,7 @@ fn code() -> std::path::PathBuf {
 }
 
 /// 조작 플러그인 porchr-code keymap(설정 파일 `[ui] plugins = ["porchr-code.keymap"]`와 같은 길: 묶음 안 이름) → 화면 묶음
-fn normal(st: UiState) -> T {
+pub(crate) fn normal(st: UiState) -> T {
     porchr_client::lang::pin(porchr_proto::Lang::Ko);
     let code = code();
     let dir = crate::testdir::TestDir::new("code-keymap");

@@ -1,0 +1,5 @@
+_version: 2
+# prompt_history.rs: 입력창의 앞·뒤 보낸 글 (porchr#26)
+prompt_history.none:
+  en: "No sent messages yet"
+  ko: "보낸 글이 없다"

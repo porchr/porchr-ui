@@ -195,6 +195,8 @@ const ARG_ACTIONS: &[(&str, &[&str])] = &[
     // 에이전트 세션 이어받기 창 (로드맵 UP-6c2, adopt_api.rs): 이어받기 (콜백은 코어의 답), 충돌 창 (엔진 확인 창, 콜백은 다시 한 이어받기의 답)
     ("session.adopt_id", &["key"]),
     ("session.adopt_conflict", &["key", "agent_session_id"]),
+    // 보낸 글 찾기 창 (porchr#26, prompt_history.rs): 고른 글을 입력창에 (보내지 않는다)
+    ("input.set", &["text"]),
 ];
 
 /// 보드 데이터 동작 (로드맵 UP-4, `board.item.*`·`board.section.*`·`board.copy`). 꼭 있어야 하는 칸은 `missing_arg`가 봤다.
@@ -278,7 +280,7 @@ fn missing_arg(name: &str, args: &serde_json::Value) -> Option<String> {
     }).map(|(k, _)| k.clone())
 }
 /// `porchr.fetch`의 이름 (엔진이 정한다. 옮기는 단계마다 늘린다)
-pub const FETCH_NAMES: &[&str] = &["sessions", "board", "search", "agent_sessions"];
+pub const FETCH_NAMES: &[&str] = &["sessions", "board", "search", "agent_sessions", "prompt_history"];
 
 /// 읽다가 오류가 난 플러그인 (그것만 되돌렸다)
 pub struct LoadFail {
@@ -2318,6 +2320,11 @@ impl PluginHost {
         snap["launch_cwd"] = json!(st.launch_cwd);
         // 지금 세션의 폴더 (세션 목록이 아직 그 세션을 받지 않았어도: 폴더 고르기·이어받기 창의 "지금 폴더", 로드맵 UP-6c2)
         snap["cwd"] = json!(st.cwd);
+        // 입력창 커서의 글 줄(0부터)·글 줄 수, 앞·뒤 보낸 글을 불러오는 중이면 `{ index, count }` (porchr#26: normal 조작의 첫 줄 ↑·마지막 줄 ↓)
+        let (line, lines) = st.input_line();
+        snap["input_line"] = json!(line);
+        snap["input_lines"] = json!(lines);
+        snap["history"] = st.history_json();
         // 마지막으로 그린 화면 크기 (로드맵 UP-6a2: 화면 기준 떠 있는 창의 자리를 셀 때)
         snap["screen"] = json!({ "width": st.wins.screen.width, "height": st.wins.screen.height });
         // 엔진의 최소판 답 고르기가 답 창 키를 받는 중 (답 창 플러그인 창 위에 떴다, 로드맵 UP-6a): 그동안 플러그인 창 키는 그 최소판에 넘긴다
@@ -2971,6 +2978,11 @@ impl PluginHost {
                 Ok(vec![Effect::RenameSession { session_id: s("id"), title }])
             }
             ("folder.order.move", Some(_)) => Ok(vec![Effect::ReorderFolder { cwd: s("cwd"), with: s("with") }]),
+            // 입력창 글을 바꾼다 (보낸 글 찾기 창에서 고른 글, porchr#26). 보내지 않는다, 실행 취소 한 번으로 그 앞 글
+            ("input.set", Some(_)) => {
+                st.input_set(&s("text"));
+                Ok(vec![])
+            }
             // 에이전트 세션 이어받기 (로드맵 UP-6c2, adopt_api.rs): 콜백은 코어의 답과 함께 (화면을 옮기는 일은 플러그인이)
             ("session.adopt_id", Some(a)) => Ok(vec![crate::adopt_api::Asked::from_args(name, a, st)?.effect(cb.take())]),
             ("session.adopt_conflict", Some(a)) => st.adopt_conflict_action(a, cb.take()),
@@ -6768,8 +6780,11 @@ error('x')
         assert_eq!(ghost(&st), None, "커서만 옮겨서는 띄우지 않는다");
         press(&mut h, &mut st, "h");
         assert_eq!(ghost(&st).as_deref(), Some("r"));
-        // Ctrl+N은 낱말 창을 연다 (흐린 글은 숨는다), 창 안의 Ctrl+N은 다음 줄
-        press(&mut h, &mut st, "<C-n>");
+        // Ctrl+N은 앞·뒤 보낸 글이라 낱말 창을 열지 않는다 (불러오는 중이 아니면 아무것도: porchr#26)
+        assert!(press(&mut h, &mut st, "<C-n>").is_empty());
+        assert!(st.completion.is_none() && st.input.text() == "설정 porch");
+        // Ctrl+Space는 낱말 창을 연다 (흐린 글은 숨는다), 창 안의 Ctrl+N은 다음 줄
+        press(&mut h, &mut st, "<C-Space>");
         assert_eq!(labels(&st), vec!["porchr"], "친 글보다 긴 것만");
         assert_eq!(ghost(&st), None);
         press(&mut h, &mut st, "<C-n>");
@@ -6818,8 +6833,10 @@ error('x')
         h.start(&mut st);
         press(&mut h, &mut st, "ip");
         assert!(st.completion.is_none());
-        // Ctrl+N·Ctrl+Space는 닫힌 메뉴를 연다 (한 글자여도)
+        // Ctrl+Space는 닫힌 메뉴를 연다 (한 글자여도). Ctrl+N은 열지 않는다: 입력창에서는 뒤 보낸 글 (porchr#26)
         press(&mut h, &mut st, "<C-n>");
+        assert!(st.completion.is_none());
+        press(&mut h, &mut st, "<C-Space>");
         assert_eq!(labels(&st), vec!["porchr", "porcupine"]);
         assert_eq!(st.completion.as_ref().unwrap().selected, None);
         press(&mut h, &mut st, "<C-e><C-Space>");
@@ -7160,3 +7177,8 @@ mod code_sessions_tests;
 #[cfg(test)]
 #[path = "code_keymap_tests.rs"]
 mod code_keymap_tests;
+
+/// 화면 묶음 porchr-code의 보낸 글 찾기 창과 normal 조작의 보낸 글 키 시험 (porchr#26)
+#[cfg(test)]
+#[path = "code_history_tests.rs"]
+mod code_history_tests;

@@ -41,6 +41,7 @@
 #       엔진 창 틀·턴 끝 알림(로드맵 UP-5c: 시험 플러그인의 입력창·대화 창 틀, 입력창 제목의 모드는 porchr-code statusline·끄면 엔진 최소 제목, 턴 끝 벨은 porchr-code notify)
 #       normal 조작(로드맵 UP-7: porchr-code keymap, 모드 없는 입력·Claude Code 키·Ctrl+X 묶음, 화면 플러그인의 normal 키), 처음 실행 창의 조작 고르기(다시 읽기·[ui] plugins가 이긴다·최소판)
 #       세션 지우기를 뒤에서(porchr#25: 30개를 지우는 동안 키, 지우는 중 아이콘·흐린 이름, 그 줄로 바꾸기는 알림만, 고르기 창 아이콘)
+#       보낸 글 불러오기(porchr#26: Ctrl+P/N·쓰던 글·고친 글·자동완성 창, <leader>si 찾기 창의 범위·거르기·넣기, normal 조작 ↑↓·Ctrl+R)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -3415,6 +3416,119 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 unset PORCHR_FAKE_EXIT_DELAY
 export PORCHR_SOCKET="$TMP/core.sock" PORCHR_STATE_DIR="$STATE_BEFORE_DEL"
 pass "세션 지우기를 뒤에서: 30개를 지우는 동안 키가 먹고, 빨간 지우기 아이콘·흐린 이름, 그 줄로 바꾸기는 알림만, 고르기 창에도, 다 지우면 줄이 사라진다"
+
+# --- 보낸 글 불러오기 (porchr#26): porchr-nvim 입력창 NORMAL·INSERT Ctrl+P = 앞 보낸 글, Ctrl+N = 뒤 보낸 글 (이 세션 다음 같은 폴더의 다른 세션,
+#     다른 폴더는 빼고). 쓰던 글(과 커서 자리)은 기록에 들지 않고 Ctrl+N으로 가장 새 글을 지나면 돌아온다 (한 번 더 눌러도 그대로). 불러온 글을
+#     고친 것은 쓰던 글로 돌아올 때까지 남고 기록은 그대로. 슬래시 글을 불러와도 슬래시 메뉴가 다음 Ctrl+P를 가로채지 않는다. 자동완성 창이 열려
+#     있으면 Ctrl+N/P는 후보, Ctrl+N은 자동완성을 열지 않는다. 보낸 글은 바로 맨 앞. 보낸 글 찾기 창(<leader>si): 기본 모든 세션, Ctrl+T로 범위,
+#     찾는 말로 거르기, 고르면 입력창에 넣고 보내지 않는다 ---
+"$BIN" stop > /dev/null
+STATE_BEFORE_HIST="$PORCHR_STATE_DIR"
+export PORCHR_SOCKET="$TMP/core-hist.sock" PORCHR_STATE_DIR="$TMP/state-hist"; answered
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+mkdir -p "$SANDBOX/hist" "$SANDBOX/hist-other"
+HA="$("$BIN" new --cwd "$SANDBOX/hist")"
+HB="$("$BIN" new --cwd "$SANDBOX/hist")"
+HC="$("$BIN" new --cwd "$SANDBOX/hist-other")"
+"$BIN" prompt "$HB" "옆 세션 글" --wait > /dev/null
+"$BIN" prompt "$HC" "다른 폴더 글" --wait > /dev/null
+"$BIN" prompt "$HA" "/effort low" --wait > /dev/null
+"$BIN" prompt "$HA" "첫째 글" --wait > /dev/null
+"$BIN" prompt "$HA" "둘째 글" --wait > /dev/null
+ui "$HA" --cwd "'$SANDBOX'" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+text "i"; text "쓰던 글"; wait_for "│쓰던 글" || fail "쓰던 글"
+keys Left Left
+keys C-p; wait_for "│둘째 글" || fail "INSERT Ctrl+P는 이 세션의 가장 새 보낸 글"
+has "│쓰던 글" && fail "쓰던 글 자리에 불러온 글"
+keys C-p; wait_for "│첫째 글" || fail "Ctrl+P 두 번: 그 앞 글"
+keys C-p; wait_for "│/effort low" || fail "슬래시 명령도 보낸 글"
+keys C-p; wait_for "│옆 세션 글" || fail "슬래시 글을 불러와도 다음 Ctrl+P는 보낸 글 (슬래시 메뉴가 가로채지 않는다), 이 세션 다음 같은 폴더의 다른 세션"
+keys C-p; sleep 0.3
+has "│옆 세션 글" || fail "더 앞 글이 없으면 그대로 (다른 폴더의 글은 넣지 않는다)"
+has "│다른 폴더 글" && fail "다른 폴더의 글은 불러오지 않는다"
+keys C-n; wait_for "│/effort low" || fail "Ctrl+N은 뒤 글"
+keys C-n C-n; wait_for "│둘째 글" || fail "Ctrl+N 둘로 가장 새 글"
+keys C-n; wait_for "│쓰던 글" || fail "가장 새 글을 지나면 쓰던 글로 돌아온다"
+keys C-n; sleep 0.3
+has "│쓰던 글" || fail "쓰던 글에서 Ctrl+N을 한 번 더 눌러도 그대로"
+text "X"; wait_for "│쓰던X 글" || fail "쓰던 글의 커서 자리도 돌아온다: $(screen | grep -m1 '│쓰')"
+keys C-p; wait_for "│둘째 글" || fail "다시 Ctrl+P"
+text " 고침"; wait_for "│둘째 글 고침" || fail "불러온 글을 고친다"
+keys C-p; wait_for "│첫째 글" || fail "고친 뒤 Ctrl+P"
+keys C-n; wait_for "│둘째 글 고침" || fail "고친 것은 쓰던 글로 돌아올 때까지 그 자리에 남는다"
+keys C-n; wait_for "│쓰던X 글" || fail "쓰던 글로"
+keys C-p; wait_for "│둘째 글" || fail "쓰던 글로 돌아온 뒤에는 고친 것이 없고 기록은 그대로"
+has "│둘째 글 고침" && fail "기록은 고친 글로 바뀌지 않는다"
+keys C-n; wait_for "│쓰던X 글" || fail "쓰던 글로 (자동완성 앞)"
+keys Escape; text "cc"; text "ef"; keys C-Space; wait_for "effort *기록" || fail "Ctrl+Space로 낱말 창 (보낸 글의 낱말)"
+keys C-n; wait_for "│effort" || fail "자동완성 창이 열려 있으면 Ctrl+N은 다음 후보 (고른 글을 미리 넣는다)"
+has "effort *기록" || fail "후보를 옮겨도 창은 열려 있다"
+keys C-Space; sleep 0.2
+has "effort *기록" && fail "Ctrl+Space로 닫는다"
+keys C-n; sleep 0.3
+has "effort *기록" && fail "Ctrl+N은 자동완성 창을 열지 않는다"
+has "│effort" || fail "닫힌 메뉴의 Ctrl+N은 (불러오는 중이 아니면) 아무것도 하지 않는다"
+keys Escape; wait_for "입력 · NORMAL" || fail "NORMAL"
+keys C-p; wait_for "│둘째 글" || fail "NORMAL Ctrl+P도 앞 보낸 글"
+keys C-n; wait_for "│effort" || fail "NORMAL Ctrl+N으로 쓰던 글로"
+keys C-k; keys C-p; sleep 0.3
+has "│둘째 글" && fail "대화 창의 Ctrl+P는 보낸 글이 아니다"
+keys C-j
+text "cc"; text "새로 보낸 글"; keys Enter
+wait_for "❯ 새로 보낸 글" || fail "새 글을 보낸다"
+for _ in $(seq 1 100); do grep "$HA" <<<"$("$BIN" ls)" | grep -q " idle " && break; sleep 0.1; done
+wait_for "입력 · NORMAL" || fail "보낸 뒤 NORMAL"
+keys C-p; wait_for "│새로 보낸 글" || fail "보낸 글은 바로 맨 앞"
+keys C-n; sleep 0.2
+keys Space; text "si"; wait_for "보낸 글 찾기 · 모든 세션 (6)" || fail "<leader>si 보낸 글 찾기 창 (기본 모든 세션, 제목에 수): $(screen | grep -m1 '보낸 글 찾기')"
+has "다른 폴더 글" && has "옆 세션 글" || fail "모든 세션: 다른 폴더·옆 세션 글도"
+keys C-t; wait_for "보낸 글 찾기 · 이 폴더 (5)" || fail "Ctrl+T 이 폴더 (이 세션 넷 + 옆 세션 하나)"
+has "다른 폴더 글" && fail "이 폴더: 다른 폴더의 글은 빠진다"
+has "옆 세션 글" || fail "이 폴더: 옆 세션 글"
+keys C-t; wait_for "보낸 글 찾기 · 이 세션 (4)" || fail "Ctrl+T 이 세션"
+has "옆 세션 글" && fail "이 세션: 옆 세션 글은 빠진다"
+keys C-t; wait_for "보낸 글 찾기 · 모든 세션 (6)" || fail "Ctrl+T 다시 모든 세션"
+text "옆"; wait_for "보낸 글 찾기 · 모든 세션 (1)" || fail "찾는 말로 거른다"
+has "다른 폴더 글" && fail "찾는 말에 맞지 않는 글은 빠진다"
+has "옆 세션 글" || fail "찾는 말에 맞는 글"
+prompts_of() { "$BIN" events "$1" | grep -c '"kind":"user_message_chunk"' || true; }
+SENT_N="$(prompts_of "$HA")"
+keys Enter; wait_for "│옆 세션 글" || fail "고르면 입력창에 넣는다"
+has "보낸 글 찾기" && fail "고르면 창이 닫힌다"
+sleep 0.5
+[ "$(prompts_of "$HA")" = "$SENT_N" ] || fail "고르기만 하고 보내지 않는다 (보낸 글 $SENT_N → $(prompts_of "$HA"))"
+grep "$HA" <<<"$("$BIN" ls)" | grep -q " idle " || fail "보내지 않았으니 턴이 없다: $("$BIN" ls | grep "$HA")"
+pass "보낸 글 불러오기: Ctrl+P/N 이 세션 → 같은 폴더, 쓰던 글·커서로 돌아오기, 고친 글은 남고 기록은 그대로, 자동완성 창의 Ctrl+N, 보낸 글은 바로, <leader>si 찾기 창의 범위·거르기·넣기"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+
+# --- 보낸 글 불러오기 normal 조작 (porchr#26, 이어서): porchr-code keymap은 Claude Code처럼 입력창 첫 줄의 ↑ = 앞 보낸 글, 마지막 줄의 ↓ = 뒤
+#     보낸 글 (여러 줄 글의 가운데에서는 줄 이동), Ctrl+R = 보낸 글 찾기 창 ---
+printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n' > "$PORCHR_CONFIG"
+ui "$HA"
+wait_for "┌ 입력 ─" || fail "normal 조작"
+text "위 줄"; keys C-j; text "아래 줄"; wait_for "│아래 줄" || fail "두 줄 쓰던 글"
+keys Up; sleep 0.3
+has "│새로 보낸 글" && fail "둘째 줄의 ↑는 윗줄로 (보낸 글이 아니다)"
+keys Up; wait_for "│새로 보낸 글" || fail "첫 줄의 ↑는 앞 보낸 글"
+has "│아래 줄" && fail "쓰던 글 자리에 불러온 글"
+keys Up; wait_for "│둘째 글" || fail "↑ 다시: 그 앞 글"
+keys Down; wait_for "│새로 보낸 글" || fail "↓는 뒤 글"
+keys Down; wait_for "│아래 줄" || fail "가장 새 글을 지나면 쓰던 글 (두 줄)"
+has "│위 줄" || fail "쓰던 글의 첫 줄도"
+keys Down; sleep 0.3
+has "│새로 보낸 글" && fail "쓰던 글의 ↓는 보낸 글이 아니다"
+keys C-r; wait_for "보낸 글 찾기 · 모든 세션" || fail "Ctrl+R 보낸 글 찾기 창"
+wait_for "다른 폴더 글" || fail "Ctrl+R 창의 목록"
+keys Escape; sleep 0.3
+has "보낸 글 찾기" && fail "Esc로 닫는다"
+has "│아래 줄" || fail "닫으면 쓰던 글 그대로"
+keys C-c; sleep 0.2; keys C-c; wait_for "한 번 더 누르면 나간다" || fail "빈 입력창 Ctrl+C"
+keys C-c; wait_for "\[ui 끝남\]" || fail "나가기"
+printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+export PORCHR_SOCKET="$TMP/core.sock" PORCHR_STATE_DIR="$STATE_BEFORE_HIST"
+pass "보낸 글 불러오기 normal 조작: 첫 줄 ↑·마지막 줄 ↓, 가운데 줄은 줄 이동, Ctrl+R 찾기 창"
 
 UI_TMUX_PASSED=1
 echo "PASS"
