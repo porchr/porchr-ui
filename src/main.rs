@@ -19,6 +19,7 @@ mod clipboard;
 mod complete;
 mod confirm_api;
 mod decor;
+mod deleting;
 mod describe;
 mod discover;
 mod edit;

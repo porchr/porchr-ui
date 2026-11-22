@@ -40,6 +40,8 @@ pub enum Background {
     Adopted { label: String, cb: Option<u64>, result: Result<porchr_proto::rpc::AdoptResult> },
     /// 뒤에서 한 `porchr.fetch` (에이전트 세션 목록: 그 CLI 기록을 읽는 데 걸린다, 로드맵 UP-6c2): 콜백 번호와 답 (아니면 까닭 글)
     Fetched { id: u64, result: std::result::Result<serde_json::Value, String> },
+    /// 세션 지우기 (porchr#25): 묶음 번호와 보낸 지우기마다 (세션 id, 답). 코어는 받으면 바로 답한다
+    Deleted { batch: u64, results: Vec<(String, Result<DeleteResult>)> },
     /// 다음 고리에서 할 일 (플러그인 콜백이 쌓은 일)
     Effects(Vec<Effect>),
 }
@@ -111,6 +113,8 @@ pub struct App {
     /// 권한 모드 바꾸기가 코어에서 도는 세션과 그동안 더 누른 수 (Shift+Tab을 빨리 여러 번 눌러도 세션마다 하나씩, 코어가 앞 것의
     /// 결과에서 다음을 고른다. 다른 세션에서 누른 것은 따로 센다, 검토 R7)
     mode_busy: std::collections::HashMap<String, u32>,
+    /// 지우는 중인 세션 묶음 (porchr#25): 다 지우면 알림 하나
+    deletes: crate::deleting::DeleteBatches,
     /// 플러그인을 다시 찾을 때 쓰는 켤 때의 인자 (main.rs가 채운다)
     pub plugin_args: PluginArgs,
     /// 읽은 조작 플러그인을 어디서 골랐나·그 이름 (처음 실행 창의 조작 고르기가 보인다, 로드맵 UP-7)
@@ -165,6 +169,7 @@ impl App {
             bg_tx,
             bg_rx: Some(bg_rx),
             mode_busy: Default::default(),
+            deletes: Default::default(),
             plugin_args: Default::default(),
             keymap_from: Default::default(),
             keymap_loaded: None,
@@ -303,6 +308,36 @@ impl App {
                     }
                 };
                 return cb.map(|id| Effect::PluginCallback { id, ok, value: Some(value) }).into_iter().collect();
+            }
+            Background::Deleted { batch, results } => {
+                let mut answers = vec![];
+                for (id, result) in results {
+                    match result {
+                        Ok(r) => {
+                            // 올린 sub는 목록 알림(sessions.changed)으로도 오지만 트리가 바로 맞게 여기서도
+                            for p in &r.promoted_subs {
+                                if let Some(mut i) = self.state.sessions.get(p).cloned() {
+                                    i.parent_session_id = None;
+                                    self.state.sessions.update(i);
+                                }
+                            }
+                            let subs = r.deleted_subs.into_iter().map(|d| (d.session_id, d.trash_path));
+                            answers.push(crate::deleting::Answer::Accepted { sessions: std::iter::once((r.session_id, r.trash_path)).chain(subs).collect() });
+                        }
+                        Err(e) => {
+                            // 받지 않았다: 먼저 붙인 지우는 중 표시를 푼다 (이미 지우는 중이던 것은 그대로)
+                            if rpc_code(&e) != Some(porchr_proto::rpc::code::SESSION_DELETING) {
+                                self.state.sessions.set_deleting(&id, false);
+                            }
+                            let label = self.state.sessions.get(&id).map(crate::sessions::label).unwrap_or_else(|| short_id(&id));
+                            // 옛 코어는 session.delete를 모른다 ("모르는 메서드")
+                            answers.push(crate::deleting::Answer::Refused { label, message: rpc_message(&e) });
+                        }
+                    }
+                }
+                if let Some(o) = self.deletes.answered(batch, answers, |id| self.state.sessions.get(id).is_some()) {
+                    self.delete_outcome(o);
+                }
             }
             Background::Fetched { id, result } => {
                 let (ok, value) = match result {
@@ -656,6 +691,10 @@ impl App {
         // 끊긴 동안 바뀐 세션 목록 (그동안 생긴 답 대기는 알리지 않는다)
         if let Ok(list) = Self::session_list(&client).await {
             self.state.sessions.set_all(list);
+            // 끊긴 동안 다 지워진 세션 (지우던 묶음의 알림)
+            for o in self.deletes.reconcile(|id| self.state.sessions.get(id).is_some()) {
+                self.delete_outcome(o);
+            }
         }
         self.client = client;
         self.state.connected = true;
@@ -828,9 +867,23 @@ impl App {
         if n.method == notify::SESSIONS_REMOVED {
             let Ok(r) = serde_json::from_value::<SessionRemoved>(n.params) else { return vec![] };
             self.state.remove_session(&r.session_id);
+            if let Some(o) = self.deletes.removed(&r.session_id, r.trash_path.as_deref()) {
+                self.delete_outcome(o);
+            }
             if r.session_id == self.state.session_id {
-                // 다른 곳(다른 UI, porchr rm)에서 지웠다. 이 UI가 지웠으면 이미 다른 세션으로 옮겨 있다
+                // 다른 곳(다른 UI, porchr rm)에서 지웠다. 이 UI가 지웠으면 지우기를 시작할 때 이미 다른 세션으로 옮겼다
                 return vec![Effect::LeaveRemoved];
+            }
+            return vec![];
+        }
+        if n.method == notify::SESSIONS_DELETE_FAILED {
+            let Ok(f) = serde_json::from_value::<porchr_proto::rpc::SessionDeleteFailed>(n.params) else { return vec![] };
+            // 코어는 지우는 중 표시를 먼저 풀었다 (sessions.changed). 이 UI가 지우던 것이면 묶음 알림에, 아니면 따로
+            let label = self.state.sessions.get(&f.session_id).map(crate::sessions::label).unwrap_or_else(|| short_id(&f.session_id));
+            match self.deletes.failed(&f.session_id, &label, &f.message) {
+                Ok(Some(o)) => self.delete_outcome(o),
+                Ok(None) => {}
+                Err(()) => self.state.error(t!("app.delete_failed", errors = format!("{label}: {}", f.message))),
             }
             return vec![];
         }
@@ -1077,6 +1130,11 @@ impl App {
                 }
             }
             Effect::SwitchSession(id) => {
+                // 지우는 중인 세션으로는 가지 않는다 (곧 없어진다, porchr#25)
+                if let Some(i) = self.state.sessions.get(&id).filter(|i| i.deleting) {
+                    self.state.notify(t!("app.switch_deleting", name = crate::sessions::label(i)));
+                    return Flow::Continue;
+                }
                 if let Err(e) = self.switch_session(&id).await {
                     self.state.error(t!("app.switch_failed", error = format!("{e:#}")));
                 }
@@ -1314,64 +1372,56 @@ impl App {
         }
     }
 
-    /// 세션들을 지운다 (확인 창에서 예). 지금 세션이 들어 있으면 다른 세션으로 간다.
-    /// main의 sub는 `children`대로 (같이 지운 것도 센다). 앞 main과 같이 지워진 것은 건너뛴다
+    /// 세션들을 지운다 (확인 창에서 예, porchr#25). 지울 세션(같이 지우면 그 sub도)에 지우는 중 표시를 먼저 붙이고, 지금 세션이 들어
+    /// 있으면 지금 다른 세션으로 간다. `session.delete`는 뒤에서 보낸다 (코어는 받으면 바로 답하고 뒤에서 지운다: 그동안 화면·키는 그대로).
+    /// 다 지우면(`sessions.removed`) 알림 하나. 앞 main과 같이 지울 고른 sub는 따로 보내지 않는다 (목록에 없는 id는 코어에 묻는다)
     async fn delete_sessions(&mut self, ids: Vec<String>, children: DeleteChildren) {
-        let mut done = 0;
-        let mut errors = vec![];
-        let mut trash = None;
-        let mut current_gone = false;
-        // 이번에 지운 것 (앞 main과 같이 지워진 고른 sub는 다시 묻지 않는다. 목록에 없는 id는 전처럼 코어에 묻는다, 검토 R6)
-        let mut gone_here: std::collections::HashSet<String> = std::collections::HashSet::new();
-        for id in ids {
-            if gone_here.contains(&id) {
-                continue;
+        let sessions = &self.state.sessions;
+        let picked: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let with = children == DeleteChildren::With;
+        let parent_picked = |id: &str| with && sessions.get(id).and_then(|i| i.parent_session_id.as_deref()).is_some_and(|p| picked.contains(p));
+        let send: Vec<String> = ids.iter().filter(|id| !parent_picked(id)).cloned().collect();
+        // 지우는 중 표시 (코어의 sessions.changed도 곧 온다): 고른 것과, 같이 지우면 그 sub
+        let mut marked: Vec<String> = send.clone();
+        if with {
+            marked.extend(sessions.list.iter().filter(|i| i.parent_session_id.as_deref().is_some_and(|p| picked.contains(p))).map(|i| i.session_id.clone()));
+        }
+        for id in &marked {
+            self.state.sessions.set_deleting(id, true);
+        }
+        let batch = self.deletes.start(send.len());
+        let client = self.client.clone();
+        self.background(async move {
+            let mut results = vec![];
+            for id in send {
+                let r = client.call_as::<_, DeleteResult>(method::SESSION_DELETE, DeleteParams { session_id: id.clone(), children: Some(children) }).await;
+                results.push((id, r));
             }
-            match self.client.call_as::<_, DeleteResult>(method::SESSION_DELETE, DeleteParams { session_id: id.clone(), children: Some(children) }).await {
-                Ok(r) => {
-                    trash = std::path::Path::new(&r.trash_path).parent().map(|p| p.display().to_string());
-                    for gone in std::iter::once(r.session_id).chain(r.deleted_subs.into_iter().map(|d| d.session_id)) {
-                        done += 1;
-                        current_gone |= gone == self.state.session_id;
-                        self.state.remove_session(&gone);
-                        gone_here.insert(gone);
-                    }
-                    // 올린 sub는 목록 알림(sessions.changed)으로도 오지만 트리가 바로 맞게 여기서도
-                    for p in r.promoted_subs {
-                        if let Some(mut i) = self.state.sessions.get(&p).cloned() {
-                            i.parent_session_id = None;
-                            self.state.sessions.update(i);
-                        }
-                    }
-                }
-                Err(e) => errors.push(format!("{}: {e:#}", short_id(&id))),
+            Background::Deleted { batch, results }
+        });
+        if marked.iter().any(|id| *id == self.state.session_id) {
+            match self.leave_removed().await {
+                Ok(to) => self.state.notify(t!("app.deleted_current_moved", to = to)),
+                Err(e) => self.state.error(t!("app.deleted_move_failed", error = format!("{e:#}"))),
             }
         }
-        // 알림 한 줄: 지운 것 · 지금 세션을 옮긴 곳 · 지우지 못한 것. 하나라도 실패하면 오류
+    }
+
+    /// 지우던 묶음이 끝났다: 알림 한 줄 (지운 것 · 지우지 못한 것). 하나라도 못 지우면 오류
+    fn delete_outcome(&mut self, o: crate::deleting::Outcome) {
         let mut parts: Vec<String> = vec![];
-        let mut failed = !errors.is_empty();
-        match (done, trash) {
+        match (o.done, o.trash) {
             (0, _) => {}
             (n, Some(path)) => parts.push(t!("app.deleted_to_trash", n = n, path = path).into_owned()),
             (n, None) => parts.push(t!("app.deleted", n = n).into_owned()),
         }
-        if current_gone {
-            match self.leave_removed().await {
-                Ok(to) => parts.push(t!("app.deleted_current_moved", to = to).into_owned()),
-                Err(e) => {
-                    failed = true;
-                    parts.push(t!("app.deleted_move_failed", error = format!("{e:#}")).into_owned());
-                }
-            }
-        }
-        if !errors.is_empty() {
-            // 옛 코어는 session.delete를 모른다 ("모르는 메서드")
-            parts.push(t!("app.delete_failed", errors = errors.join(", ")).into_owned());
+        if !o.errors.is_empty() {
+            parts.push(t!("app.delete_failed", errors = o.errors.join(", ")).into_owned());
         }
         let msg = parts.join(" · ");
-        if failed {
+        if !o.errors.is_empty() {
             self.state.error(msg);
-        } else {
+        } else if !msg.is_empty() {
             self.state.notify(msg);
         }
     }

@@ -107,6 +107,14 @@ impl Sessions {
         self.list.iter().find(|i| i.session_id == id)
     }
 
+    /// 지우는 중 표시를 붙이거나 뗀다 (porchr#25): UI가 지우기를 보낼 때 먼저 붙여 바로 보이게, 코어가 받지 않으면 뗀다.
+    /// 코어의 `sessions.changed`가 오면 그 값으로 바뀐다
+    pub fn set_deleting(&mut self, id: &str, on: bool) {
+        if let Some(i) = self.list.iter_mut().find(|i| i.session_id == id) {
+            i.deleting = on;
+        }
+    }
+
     /// 흐름 목록을 통째로 바꾼다 (붙을 때, 다시 붙을 때)
     pub fn set_flows(&mut self, flows: Vec<porchr_proto::FlowInfo>) {
         self.flows = flows;
@@ -255,6 +263,7 @@ pub mod tests {
             flow_id: None,
             flow_step: None,
             flow_step_name: None,
+            deleting: false,
         }
     }
 

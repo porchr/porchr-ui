@@ -518,6 +518,8 @@ pub fn session_json(i: &porchr_proto::SessionInfo, st: &UiState) -> serde_json::
         "permission_mode": i.permission_mode,
         "spawned_by": i.spawned_by,
         "started": i.started,
+        // 지우는 중 (코어가 뒤에서 지운다, 다 지우면 목록에서 빠진다. porchr#25). 옛 코어는 보내지 않는다(false)
+        "deleting": i.deleting,
     })
 }
 
@@ -530,7 +532,7 @@ fn sessions_fingerprint(st: &UiState) -> u64 {
     for i in &st.sessions.list {
         (&i.session_id, &i.title, &i.cwd, &i.agent, i.state.name(), i.waiting(), i.created_ts, i.updated_ts, &i.parent_session_id).hash(&mut h);
         (i.order, &i.flow_id, i.flow_step, &i.flow_step_name, i.queued_messages, &i.agent_session_id, &i.forked_from, &i.forked_to, &i.cleared_from, &i.cleared_to).hash(&mut h);
-        (&i.permission_mode, &i.spawned_by, i.started, i.adopted_from.as_ref().map(|a| (&a.agent_session_id, a.fork, &a.title))).hash(&mut h);
+        (&i.permission_mode, &i.spawned_by, i.started, i.adopted_from.as_ref().map(|a| (&a.agent_session_id, a.fork, &a.title)), i.deleting).hash(&mut h);
         // 이름 출처는 데이터 없는 enum: 갈래만 센다 (세션마다 글을 만들지 않게)
         i.title_source.as_ref().map(std::mem::discriminant).hash(&mut h);
     }

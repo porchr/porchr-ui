@@ -180,6 +180,9 @@ app.deleted_move_failed:
 app.delete_failed:
   en: "Couldn't delete: %{errors}"
   ko: "지우지 못했다: %{errors}"
+app.switch_deleting:
+  en: "Session %{name} is being deleted"
+  ko: "세션 %{name}은(는) 지우는 중이다"
 app.new_session_label:
   en: "new session %{id}"
   ko: "새 세션 %{id}"
