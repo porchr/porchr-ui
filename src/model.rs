@@ -707,6 +707,8 @@ pub struct Transcript {
     pub last_seq: u64,
     /// 블록마다 그 블록을 만든 이벤트의 seq (`items`와 같은 길이, 오름차순). 맥락 보드의 원래 메시지(seq) → 블록 (단계 5-2)
     pub seqs: Vec<u64>,
+    /// 마지막 `turn_rewound`가 뺀 블록의 옛 번호 (UiState가 블록 번호를 든 것을 맞추고 비운다, rewind.rs)
+    pub rewound: Vec<usize>,
 }
 
 impl Transcript {
@@ -741,9 +743,7 @@ impl Transcript {
                     self.status.rate_limit_ts = Some(ev.ts);
                 }
                 // 멈춘 턴을 에이전트의 대화에서 되감았다 (porchr#27): 에이전트가 모르는 글을 화면에만 남기지 않게 그 턴을 뺀다
-                EventBody::TurnRewound(r) => {
-                    self.rewind(r.prompt_seq);
-                }
+                EventBody::TurnRewound(r) => self.rewound = self.rewind(r.prompt_seq),
                 body => {
                     self.apply_body(body);
                     // 턴 끝 줄의 걸린 시간·시각은 이벤트 시각으로 (턴 시작은 아직 지우지 않았다: 쉼 상태는 턴 끝 뒤에 온다)
@@ -764,18 +764,48 @@ impl Transcript {
         true
     }
 
-    /// 되감은 턴을 뺀다: 사용자 글(`prompt_seq`의 이벤트가 만든 블록)부터 끝까지 (그 턴의 생각·멈춤 줄·턴 끝 줄). 코어는 되감기 답을
-    /// 받을 때까지 다음 턴을 열지 않아서 그 뒤의 블록은 모두 그 턴 것이다. 그 seq가 만든 블록이 사용자 글이 아니면(기록이 어긋났다)
-    /// 아무것도 빼지 않는다. 뺐으면 true
-    pub fn rewind(&mut self, prompt_seq: u64) -> bool {
+    /// 되감은 턴을 뺀다: `prompt_seq`의 이벤트가 만든 사용자 글 블록과 그 뒤의 그 턴 대화(생각, 빈 글, 멈춤 줄, 턴 끝). 코어는 되감기 답을
+    /// 받을 때까지 다음 턴을 열지 않아서 그 뒤의 이런 블록은 모두 그 턴 것이다. 그 사이의 에이전트 CLI 다른 출력(표준 에러, 훅 출력 등: claude를
+    /// 막 띄운 첫 질문이면 띄울 때의 출력이 사용자 글 뒤에 온다)과 porchr 줄은 남긴다. 그 seq가 만든 블록이 사용자 글이 아니면(기록이
+    /// 어긋났다) 아무것도 빼지 않는다. 뺀 블록의 자리(옛 번호, 오름차순)를 돌려준다
+    pub fn rewind(&mut self, prompt_seq: u64) -> Vec<usize> {
         let at = self.seqs.partition_point(|s| *s < prompt_seq);
         if self.seqs.get(at) != Some(&prompt_seq) || !matches!(self.items.get(at), Some(Item::User { .. })) {
-            return false;
+            return vec![];
         }
-        self.items.truncate(at);
-        self.seqs.truncate(at);
+        let gone: Vec<usize> = (at..self.items.len()).filter(|&i| i == at || Self::rewound_part(&self.items[i])).collect();
+        let mut k = 0;
+        let mut i = 0;
+        self.items.retain(|_| {
+            let keep = gone.get(k) != Some(&i);
+            if !keep {
+                k += 1;
+            }
+            i += 1;
+            keep
+        });
+        let mut k = 0;
+        let mut i = 0;
+        self.seqs.retain(|_| {
+            let keep = gone.get(k) != Some(&i);
+            if !keep {
+                k += 1;
+            }
+            i += 1;
+            keep
+        });
         self.suggestion = None;
-        true
+        gone
+    }
+
+    /// 되감은 턴의 대화 블록인가 (사용자 글 뒤): 생각, 빈 글(에이전트가 글을 내기 전에 멈췄다), CLI가 넣은 멈춤 줄, 턴 끝
+    fn rewound_part(it: &Item) -> bool {
+        match it {
+            Item::Thought { .. } | Item::TurnEnd { .. } => true,
+            Item::Agent { text, .. } => text.trim().is_empty(),
+            Item::Output(o) => o.kind == AgentOutputKind::Interrupted,
+            _ => false,
+        }
     }
 
     /// 이 seq의 이벤트가 든 블록: 그 seq 이하에서 시작한 마지막 블록. 아직 받지 않은 seq거나 첫 블록보다 앞이면 None

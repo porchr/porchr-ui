@@ -2,7 +2,8 @@
 //!
 //! - 멈추기(`session.cancel`)를 보낼 때 입력창이 비었으면 `allowRewind`를 싣는다. 나머지 조건(사용자가 보낸 글로 연 턴, 그 글 뒤 에이전트
 //!   글·도구 호출이 없다, 쌓인 글이 없다)은 코어가 보고, 맞으면 에이전트의 대화를 그 글 앞으로 되감은 뒤 `turn_rewound`를 낸다
-//! - 대화 창은 `turn_rewound`가 가리키는 사용자 글부터 그 턴을 뺀다 (model.rs `Transcript::rewind`): 지난 이벤트를 다시 받아도 같다.
+//! - 대화 창은 `turn_rewound`가 가리키는 사용자 글과 그 뒤 그 턴의 대화(생각·빈 글·멈춤 줄·턴 끝)를 뺀다 (model.rs `Transcript::rewind`,
+//!   그 사이 에이전트 CLI의 다른 출력은 남는다): 지난 이벤트를 다시 받아도 같다.
 //!   이벤트·원본 기록은 코어에 그대로 남는다 (`porchr events`, 보낸 글 목록)
 //! - 글은 멈춘 이 UI의 입력창이 아직 비었을 때만 넣는다 (보내지 않는다). 그사이 글을 썼으면 넣지 않고 알린다: 그 글은 보낸 글 목록(앞 보낸
 //!   글)에 있다. 다른 UI·지난 이벤트(세션을 다시 열 때)는 대화 창에서만 뺀다
@@ -12,9 +13,11 @@ use porchr_proto::{Event, EventBody, RawEvent};
 
 impl UiState {
     /// 멈추기를 보낼 때: 입력창이 비었으면 되감아도 된다 (`allowRewind`). 되감으면 이 입력창에 글을 받는다
+    /// 이미 바란 멈추기 뒤 글을 쓰고 또 멈춰도 바람은 거두지 않는다: 코어가 앞 멈추기로 되감으면 그 글을 넣지 못한다고 알린다
     pub fn cancel_allows_rewind(&mut self) -> bool {
-        self.rewind_wanted = self.input.is_empty();
-        self.rewind_wanted
+        let allow = self.input.is_empty();
+        self.rewind_wanted |= allow;
+        allow
     }
 
     /// 이벤트를 반영한 뒤 (`apply_event`): 턴이 새로 열리면 받을 마음을 거둔다 (그 턴은 되감기와 상관없다). 되감았으면 잘린 블록을
@@ -27,7 +30,8 @@ impl UiState {
             return;
         }
         let Some(Event { body: EventBody::TurnRewound(r), .. }) = ev.typed() else { return };
-        self.blocks_cut();
+        let gone = std::mem::take(&mut self.transcript.rewound);
+        self.blocks_cut(&gone);
         if ev.seq <= self.replay_seq || !std::mem::take(&mut self.rewind_wanted) {
             return;
         }
@@ -38,19 +42,32 @@ impl UiState {
         }
     }
 
-    /// 대화 창 블록이 줄었다: 고른 블록·마크·뛰기 목록·찾기 결과가 없는 블록을 가리키지 않게
-    fn blocks_cut(&mut self) {
+    /// 대화 창 블록이 빠졌다 (`gone`: 뺀 블록의 옛 번호, 오름차순): 고른 블록·마크·뛰기 목록은 남은 블록의 새 번호로 (빠진 블록이면 그 앞
+    /// 블록, 마크·뛰기는 버린다), 찾기 결과·블록 번호로 담아 둔 그림·아직 그리지 않은 블록으로 가기는 버린다
+    fn blocks_cut(&mut self, gone: &[usize]) {
+        let Some(&first) = gone.first() else { return };
+        let moved = |i: usize| -> Option<usize> {
+            match gone.binary_search(&i) {
+                Ok(_) => None,
+                Err(k) => Some(i - k),
+            }
+        };
         let n = self.transcript.items.len();
-        self.selected = self.selected.min(n.saturating_sub(1));
-        self.marks.letters.retain(|_, m| m.item < n);
-        if self.marks.context.as_ref().is_some_and(|m| m.item >= n) {
-            self.marks.context = None;
+        self.selected = match moved(self.selected) {
+            Some(i) => i,
+            None => (0..self.selected).rev().find_map(moved).unwrap_or(0),
         }
-        let jumps = &mut self.marks.jumps;
-        jumps.list.retain(|m| m.item < n);
+        .min(n.saturating_sub(1));
+        let marks = &mut self.marks;
+        marks.letters = std::mem::take(&mut marks.letters).into_iter().filter_map(|(c, mut m)| moved(m.item).map(|i| { m.item = i; (c, m) })).collect();
+        marks.context = marks.context.take().and_then(|mut m| moved(m.item).map(|i| { m.item = i; m }));
+        let jumps = &mut marks.jumps;
+        jumps.list = std::mem::take(&mut jumps.list).into_iter().filter_map(|mut m| moved(m.item).map(|i| { m.item = i; m })).collect();
         jumps.idx = jumps.idx.min(jumps.list.len());
         self.found = None;
-        self.body.items_cut(n);
+        // 블록 번호로 담아 둔 그림: 빠진 자리부터는 번호가 바뀌었다 (같은 번호의 다른 블록이 같은 길이면 지난 그림을 다시 쓴다)
+        self.md_cache.retain(|i, _| *i < first);
+        self.body.items_cut(first);
     }
 }
 
@@ -151,6 +168,76 @@ mod tests {
         assert!(st.cancel_allows_rewind());
         st.apply_event(&evs[5]);
         assert!(!st.rewind_wanted, "턴이 새로 열리면 거둔다");
+    }
+
+    /// 사용자 글 뒤에 온 그 턴이 아닌 출력(claude를 띄울 때의 표준 에러 등)은 남기고, 그 뒤 블록을 가리키던 것은 새 번호로
+    #[test]
+    fn other_output_in_the_range_stays_and_indices_follow() {
+        let mut st = UiState::new("s".into(), "/w".into(), None);
+        let stderr = EventBody::AgentOutput(porchr_proto::AgentOutput {
+            kind: porchr_proto::AgentOutputKind::Stderr,
+            source: "stderr".into(),
+            text: Some("시작 때 나온 경고".into()),
+            raw: serde_json::Value::Null,
+            meta: None,
+        });
+        let interrupted = EventBody::AgentOutput(porchr_proto::AgentOutput {
+            kind: porchr_proto::AgentOutputKind::Interrupted,
+            source: "user/text".into(),
+            text: Some("[Request interrupted by user]".into()),
+            raw: serde_json::Value::Null,
+            meta: None,
+        });
+        let mut evs = turns();
+        evs.splice(7..8, [raw(8, stderr), raw(80, EventBody::AgentThoughtChunk(ContentChunk::text("생각", Some("m2".into())))), raw(81, EventBody::AgentMessageChunk(ContentChunk::text(" \n", Some("m2".into())))), raw(82, interrupted)]);
+        for e in evs.iter_mut().skip(11) {
+            e.seq += 100;
+        }
+        let at_cancel = 12;
+        for ev in &evs[..8] {
+            st.apply_event(ev);
+        }
+        // 마크는 앞 턴의 답과 남을 표준 에러 줄에, 고른 블록은 생각에
+        let mark = |item| crate::jump::BodyMark { item, off: 0, open: false };
+        st.marks.letters.insert('a', mark(1));
+        st.marks.letters.insert('b', mark(4));
+        st.md_cache.insert(1, (1, 1, vec![]));
+        st.md_cache.insert(5, (1, 1, vec![]));
+        for ev in &evs[8..at_cancel - 1] {
+            st.apply_event(ev);
+        }
+        st.marks.letters.insert('c', mark(5));
+        st.selected = 5;
+        assert!(st.cancel_allows_rewind());
+        for ev in &evs[at_cancel - 1..] {
+            st.apply_event(ev);
+        }
+        assert_eq!(kinds(&st), ["user", "agent", "turn_end", "output"], "표준 에러 줄은 남고 사용자 글·생각·빈 글·멈춤 줄·턴 끝은 빠진다");
+        assert_eq!(st.input.text(), "되돌릴 글");
+        assert_eq!(st.marks.letters.get(&'a').map(|m| m.item), Some(1), "앞 블록의 마크는 그대로");
+        assert_eq!(st.marks.letters.get(&'b').map(|m| m.item), Some(3), "남은 블록의 마크는 새 번호로");
+        assert!(!st.marks.letters.contains_key(&'c'), "빠진 블록의 마크는 버린다");
+        assert_eq!(st.selected, 3, "빠진 블록을 골랐으면 그 앞 남은 블록");
+        assert!(st.md_cache.contains_key(&1) && !st.md_cache.contains_key(&5), "빠진 자리부터 담아 둔 그림은 버린다");
+    }
+
+    /// 바란 멈추기 뒤 글을 쓰고 또 멈춰도 바람은 남는다: 코어가 앞 멈추기로 되감으면 넣지 못한다고 알린다 (조용히 사라지지 않게)
+    #[test]
+    fn a_second_stop_after_typing_keeps_the_wish() {
+        let mut st = UiState::new("s".into(), "/w".into(), None);
+        let evs = turns();
+        for ev in &evs[..8] {
+            st.apply_event(ev);
+        }
+        assert!(st.cancel_allows_rewind());
+        st.input.replace_all("그사이 쓴 글".into(), false);
+        assert!(!st.cancel_allows_rewind(), "두 번째 멈추기는 입력창에 글이 있어 싣지 않는다");
+        assert!(st.rewind_wanted, "그래도 앞 바람은 남는다");
+        for ev in &evs[8..] {
+            st.apply_event(ev);
+        }
+        assert_eq!(st.input.text(), "그사이 쓴 글");
+        assert!(st.notice.is_some(), "넣지 못한 것을 알린다");
     }
 
     #[test]

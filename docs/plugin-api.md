@@ -538,7 +538,7 @@ Agent name → the latest subscription usage the core collected from all session
 | `porchr.transcript.peek(seq)` | Preview it, keeping the input box focus |
 | `porchr.register.set(text)` | Put text in the register (and the system clipboard with `unnamedplus`) |
 
-When a stopped turn is rewound out of the agent's conversation (stopped from an empty input before any text or tool call came, event `turn_rewound`), that turn's blocks (the user prompt, thinking, the stop line) leave the transcript. A seq in that turn points at the block before it (`turn_of` gives the turn before, `jump` goes to the block before). The engine puts the stopped prompt in the input only in the UI that sent the stop, and only while its input is still empty
+When a stopped turn is rewound out of the agent's conversation (stopped from an empty input before any text or tool call came, event `turn_rewound`), that turn's blocks (the user prompt, thinking, the stop line, the turn end) leave the transcript (other agent CLI output that came in between stays). A seq in that turn points at the block before it (`turn_of` gives the turn before, `jump` goes to the block before). The engine puts the stopped prompt in the input only in the UI that sent the stop, and only while its input is still empty
 
 ### `porchr.fetch(name, args?, fn(ok, value))`
 
