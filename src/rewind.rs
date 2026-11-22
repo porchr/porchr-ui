@@ -62,12 +62,15 @@ impl UiState {
         marks.letters = std::mem::take(&mut marks.letters).into_iter().filter_map(|(c, mut m)| moved(m.item).map(|i| { m.item = i; (c, m) })).collect();
         marks.context = marks.context.take().and_then(|mut m| moved(m.item).map(|i| { m.item = i; m }));
         let jumps = &mut marks.jumps;
+        // 뛰기 목록의 지금 자리는 그 앞에서 빠진 항목 수만큼 당긴다
+        let before = jumps.list.iter().take(jumps.idx).filter(|m| moved(m.item).is_none()).count();
         jumps.list = std::mem::take(&mut jumps.list).into_iter().filter_map(|mut m| moved(m.item).map(|i| { m.item = i; m })).collect();
-        jumps.idx = jumps.idx.min(jumps.list.len());
+        jumps.idx = (jumps.idx - before).min(jumps.list.len());
+        self.peek = self.peek.and_then(moved);
         self.found = None;
         // 블록 번호로 담아 둔 그림: 빠진 자리부터는 번호가 바뀌었다 (같은 번호의 다른 블록이 같은 길이면 지난 그림을 다시 쓴다)
         self.md_cache.retain(|i, _| *i < first);
-        self.body.items_cut(first);
+        self.body.items_cut(gone);
     }
 }
 
@@ -208,6 +211,9 @@ mod tests {
         }
         st.marks.letters.insert('c', mark(5));
         st.selected = 5;
+        st.peek = Some(5);
+        st.marks.jumps.list = vec![mark(5), mark(4), mark(1)];
+        st.marks.jumps.idx = 2;
         assert!(st.cancel_allows_rewind());
         for ev in &evs[at_cancel - 1..] {
             st.apply_event(ev);
@@ -219,6 +225,9 @@ mod tests {
         assert!(!st.marks.letters.contains_key(&'c'), "빠진 블록의 마크는 버린다");
         assert_eq!(st.selected, 3, "빠진 블록을 골랐으면 그 앞 남은 블록");
         assert!(st.md_cache.contains_key(&1) && !st.md_cache.contains_key(&5), "빠진 자리부터 담아 둔 그림은 버린다");
+        assert_eq!(st.peek, None, "빠진 블록의 미리 보기는 버린다");
+        assert_eq!(st.marks.jumps.list.iter().map(|m| m.item).collect::<Vec<_>>(), [3, 1], "뛰기 목록은 새 번호로, 빠진 블록은 버린다");
+        assert_eq!(st.marks.jumps.idx, 1, "지금 자리는 그 앞에서 빠진 수만큼 당긴다");
     }
 
     /// 바란 멈추기 뒤 글을 쓰고 또 멈춰도 바람은 남는다: 코어가 앞 멈추기로 되감으면 넣지 못한다고 알린다 (조용히 사라지지 않게)
