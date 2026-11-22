@@ -38,6 +38,8 @@ pub struct Outcome {
 #[derive(Debug, Default)]
 struct Batch {
     id: u64,
+    /// 연 때의 연결 세대 ([`DeleteBatches::reconcile`]마다 하나씩 는다)
+    generation: u64,
     /// 답을 기다리는 지우기 수
     asking: usize,
     /// 코어가 받았고 아직 끝나지 않은 세션
@@ -81,6 +83,8 @@ pub enum Answer {
 #[derive(Debug, Default)]
 pub struct DeleteBatches {
     next: u64,
+    /// 연결 세대: 다시 붙을 때([`DeleteBatches::reconcile`])마다 는다
+    generation: u64,
     batches: Vec<Batch>,
 }
 
@@ -88,14 +92,16 @@ impl DeleteBatches {
     /// 묶음을 연다: 보낼 지우기 수, 지울 줄 아는 세션. 돌려주는 값은 묶음 번호
     pub fn start(&mut self, asking: usize, expected: impl IntoIterator<Item = String>) -> u64 {
         self.next += 1;
-        self.batches.push(Batch { id: self.next, asking, expected: expected.into_iter().collect(), ..Batch::default() });
+        self.batches.push(Batch { id: self.next, generation: self.generation, asking, expected: expected.into_iter().collect(), ..Batch::default() });
         self.next
     }
 
     /// 지우기 답이 다 왔다. `look`: 그 세션이 지금 목록에 있으면 (지우는 중인가, 보이는 이름) (옛 코어는 답 전에 지웠다).
-    /// 답을 받지 못한 지우기가 다시 붙은 뒤에 오면 목록은 코어의 것이다: 지우는 중이 아니면 못 지운 것 (까닭은 `missed`)
+    /// 답을 받지 못한 지우기가 묶음을 연 뒤 다시 붙은 다음에 오면, 다시 붙을 때의 셈은 이미 돌았고 목록은 코어의 것이다: 지우는 중이 아니면
+    /// 못 지운 것 (까닭은 `missed`). 다시 붙기 전이면 기다린다 (목록의 표시는 코어가 받기 전에 보낸 알림일 수 있다: 다시 붙을 때 가른다)
     pub fn answered(&mut self, id: u64, answers: Vec<Answer>, look: impl Fn(&str) -> Option<(bool, String)>, missed: &str) -> Option<Outcome> {
         let listed = |id: &str| look(id).is_some();
+        let now = self.generation;
         let at = self.batches.iter().position(|b| b.id == id)?;
         let b = &mut self.batches[at];
         // 보낸 지우기의 답은 한 번에 다 온다
@@ -128,11 +134,10 @@ impl DeleteBatches {
                         b.errors.push(m);
                     } else {
                         match look(&session_id) {
-                            // 끊긴 채면 UI가 붙인 표시가 그대로다: 다시 붙을 때 가른다
-                            Some((true, _)) => {
+                            Some((false, label)) if b.generation != now => b.errors.push(format!("{label}: {missed}")),
+                            Some(_) => {
                                 b.pending.insert(session_id);
                             }
-                            Some((false, label)) => b.errors.push(format!("{label}: {missed}")),
                             None => b.done += 1,
                         }
                     }
@@ -176,6 +181,7 @@ impl DeleteBatches {
     /// 세션 목록을 다시 받았다 (다시 붙었다). `look`: 그 세션이 목록에 있으면 (지우는 중인가, 보이는 이름). 기다리던 세션이 목록에 없으면
     /// 끊긴 동안 지워진 것이고, 있는데 지우는 중이 아니면 끊긴 동안 못 지운 것이다 (그 `delete_failed`는 받지 못했다: 까닭은 `missed`)
     pub fn reconcile(&mut self, look: impl Fn(&str) -> Option<(bool, String)>, missed: &str) -> Vec<Outcome> {
+        self.generation += 1;
         for b in &mut self.batches {
             let ids: Vec<String> = b.pending.iter().cloned().collect();
             for s in ids {
@@ -361,5 +367,10 @@ mod tests {
         assert!(d.reconcile(|_| None, "x").is_empty(), "답을 기다리는 묶음은 건드리지 않는다");
         let o = d.answered(b, vec![Answer::Unknown { session_id: "c".into() }], |id: &str| Some((false, format!("세션 {id}"))), "까닭 모름").unwrap();
         assert_eq!(o.errors, vec!["세션 c: 까닭 모름".to_string()]);
+        // 다시 붙기 전에 온 답: 목록의 표시가 코어가 받기 전에 보낸 알림으로 덮였을 수 있다 → 기다렸다가 다시 붙을 때 가른다
+        let b = d.start(1, ["e".to_string()]);
+        assert_eq!(d.answered(b, vec![Answer::Unknown { session_id: "e".into() }], |id: &str| Some((false, id.to_string())), "까닭 모름"), None, "실패로 보지 않는다");
+        let o = d.reconcile(|_| None, "x").pop().unwrap();
+        assert_eq!((o.done, o.errors.len()), (1, 0), "코어가 받아 지웠다");
     }
 }
