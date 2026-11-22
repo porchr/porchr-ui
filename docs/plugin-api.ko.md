@@ -275,11 +275,14 @@ vim 동작은 nvim을 따르고 nvim과 맞대어 시험한다 (`tests/vim/cases
 
 ### 줄과 조각
 
-줄은 글이거나 조각 목록이고 `data` 칸을 붙일 수 있다 (porchr-ui는 들고만 있는 아무 Lua 값):
+줄은 글이거나 조각 목록이고 `data` 칸(porchr-ui는 들고만 있는 아무 Lua 값)과 `line_hl`(줄 끝까지 칠하는 이름표 이름, 조각의 꾸밈이 그 위에)을 붙일 수 있다:
 
 ```lua
 { { "▾ ", "TreeFolder" }, { "~/x", { fg = "#89b4fa", bold = true } }, data = { kind = "folder" } }
+{ { "  " }, { "내 세션", "TreeCurrent" }, line_hl = "TreeCurrentLine" }
 ```
+
+`line_hl`은 창의 포커스와 상관없이 보인다. 창의 커서 줄(`cursorline`)이 그 위에 덮인다: `CursorLine` 이름표가 바탕을 정하면 커서 줄 바탕이 이기고, 정하지 않으면(terminal 테마) `line_hl` 바탕이 남는다.
 
 조각은 글이거나 `{ 글, 꾸밈 }`이다. 꾸밈은 이름표 이름 (그릴 때 테마로 푼다, 모르는 이름은 꾸밈 없이) 또는 꾸밈 표다: `fg`, `bg` (색: `#rrggbb`, ANSI 이름, 0~255, `none`), `bold`, `italic`, `underline`, `strikethrough`, `reverse`, `dim`. 버퍼 줄의 조각에는 더 붙일 수 있다:
 
@@ -519,7 +522,7 @@ UI의 사본:
 
 | 함수 | 돌려주는 것 |
 |---|---|
-| `porchr.sessions()` | 만든 차례의 세션: `session_id`, `title`, `cwd`, `agent`, `state` (`idle`·`running`·`awaiting_permission`·`exited`·`unknown`), `waiting`, `created_ts`, `updated_ts`, `current`, `parent_session_id` (main이면 nil), `order`, `folder_order` (0부터), `flow_step` (`{ flow_id, index, name }`), `queued_messages`, `title_source`, `agent_session_id`, `adopted_from` (`{ agent_session_id, fork, title }`), `forked_from`, `forked_to`, `cleared_from`, `cleared_to`, `permission_mode`, `spawned_by`, `started`, `deleting` (뒤에서 지우는 중: 그리로 바꾸면 알리기만 하고, 다 지우면 목록에서 빠진다) |
+| `porchr.sessions()` | 만든 차례의 세션: `session_id`, `title`, `cwd`, `agent`, `state` (`idle`·`running`·`awaiting_permission`·`exited`·`unknown`), `waiting`, `created_ts`, `updated_ts`, `current`, `parent_session_id` (main이면 nil), `order`, `folder_order` (0부터), `flow_step` (`{ flow_id, index, name }`), `queued_messages`, `title_source`, `agent_session_id`, `adopted_from` (`{ agent_session_id, fork, title }`), `forked_from`, `forked_to`, `cleared_from`, `cleared_to`, `permission_mode`, `spawned_by`, `started`, `deleting` (뒤에서 지우는 중: 그리로 바꾸면 알리기만 하고, 다 지우면 목록에서 빠진다), `tokens` (이 세션이 porchr에서 돈 턴의 토큰: `{ turns, main_loop_only, models = { { model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd }, … } }`, 모델은 처음 쓴 차례. `cost_usd`는 에이전트 CLI가 셈한 정가 어림 비용이고 청구액이 아니다, 모르면 nil. `main_loop_only` = 본 고리의 몫만 알리던 에이전트 CLI로 센 턴이 있어 서브에이전트 몫과 비용이 빠졌다. 아직 센 턴이 없거나 옛 코어면 nil) |
 | `porchr.board()` | 보는 세션의 보드 항목 `{ id, kind, text, detail, done, seq, seq_session }` (`kind`는 `decision`·`question`·`todo`·`note`나 사용자 칸 이름. `seq_session`이 있으면 `seq`는 그 세션의 것) |
 | `porchr.board_sections()` | `{ kind, title, desc, source = "builtin"·"config"·"session" }`: 기본 넷 → 설정 칸 → 세션 칸 |
 | `porchr.commands()` | 슬래시 명령 `{ name, description, hint, aliases, skill }` |

@@ -522,6 +522,19 @@ pub fn session_json(i: &porchr_proto::SessionInfo, st: &UiState) -> serde_json::
         "started": i.started,
         // 지우는 중 (코어가 뒤에서 지운다, 다 지우면 목록에서 빠진다. porchr#25). 옛 코어는 보내지 않는다(false)
         "deleting": i.deleting,
+        // porchr에서 돈 턴의 토큰 합 (porchr#28): 모델마다 토큰·정가 어림 비용. 아직 센 턴이 없거나 옛 코어면 nil
+        "tokens": i.tokens.as_ref().map(|t| json!({
+            "turns": t.turns,
+            "main_loop_only": t.main_loop_only,
+            "models": t.models.iter().map(|m| json!({
+                "model": m.model,
+                "input_tokens": m.input_tokens,
+                "output_tokens": m.output_tokens,
+                "cache_read_tokens": m.cache_read_tokens,
+                "cache_write_tokens": m.cache_write_tokens,
+                "cost_usd": m.cost_usd,
+            })).collect::<Vec<_>>(),
+        })),
     })
 }
 
@@ -535,6 +548,12 @@ fn sessions_fingerprint(st: &UiState) -> u64 {
         (&i.session_id, &i.title, &i.cwd, &i.agent, i.state.name(), i.waiting(), i.created_ts, i.updated_ts, &i.parent_session_id).hash(&mut h);
         (i.order, &i.flow_id, i.flow_step, &i.flow_step_name, i.queued_messages, &i.agent_session_id, &i.forked_from, &i.forked_to, &i.cleared_from, &i.cleared_to).hash(&mut h);
         (&i.permission_mode, &i.spawned_by, i.started, i.adopted_from.as_ref().map(|a| (&a.agent_session_id, a.fork, &a.title)), i.deleting).hash(&mut h);
+        if let Some(t) = &i.tokens {
+            (t.turns, t.main_loop_only).hash(&mut h);
+            for m in &t.models {
+                (&m.model, m.input_tokens, m.output_tokens, m.cache_read_tokens, m.cache_write_tokens, m.cost_usd.map(f64::to_bits)).hash(&mut h);
+            }
+        }
         // 이름 출처는 데이터 없는 enum: 갈래만 센다 (세션마다 글을 만들지 않게)
         i.title_source.as_ref().map(std::mem::discriminant).hash(&mut h);
     }
@@ -5921,6 +5940,37 @@ error('x')
         assert!(h.lua.globals().get::<String>("BLOCK").unwrap().contains(':'), "지금 블록 종류:글");
         assert_eq!(st.register.text, "넣은 글", "레지스터");
         assert!(effects.is_empty(), "클립보드 옵션이 없으면 시스템 클립보드는 그대로");
+    }
+
+    /// porchr#28: sessions()의 tokens (모델마다 토큰·정가 어림 비용, 본 고리만 센 턴), 합이 바뀌면 on_ui("sessions")
+    #[test]
+    fn sessions_carry_tokens() {
+        let mut h = plugin_src(r##"
+            SESS = 0
+            porchr.on_ui("sessions", function()
+                SESS = SESS + 1
+                local t = porchr.sessions()[1].tokens
+                if not t then ROW = "nil" return end
+                local m = t.models[1]
+                ROW = t.turns .. "|" .. tostring(t.main_loop_only) .. "|" .. #t.models .. "|" .. m.model .. "|" .. m.input_tokens .. "|" .. m.output_tokens
+                    .. "|" .. m.cache_read_tokens .. "|" .. m.cache_write_tokens .. "|" .. tostring(m.cost_usd)
+            end)
+        "##).unwrap();
+        let mut st = state();
+        st.sessions.set_all(vec![crate::sessions::tests::info("s", porchr_proto::SessionState::Idle, 1, 1)]);
+        h.start(&mut st);
+        let _ = h.fire_ui(&mut st, TEST_SCREEN);
+        let g = |h: &PluginHost, n: &str| h.lua.globals().get::<String>(n).unwrap();
+        assert_eq!(g(&h, "ROW"), "nil", "아직 센 턴이 없으면 nil");
+        let m = porchr_proto::ModelTokens { model: "claude-opus-5-5".into(), input_tokens: 4, output_tokens: 41, cache_read_tokens: 28623, cache_write_tokens: 21763, cost_usd: Some(0.5) };
+        st.sessions.list[0].tokens = Some(porchr_proto::SessionTokens { turns: 2, models: vec![m.clone()], main_loop_only: false });
+        let _ = h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!(g(&h, "ROW"), "2|false|1|claude-opus-5-5|4|41|28623|21763|0.5");
+        let before = h.lua.globals().get::<i64>("SESS").unwrap();
+        st.sessions.list[0].tokens = Some(porchr_proto::SessionTokens { turns: 3, models: vec![porchr_proto::ModelTokens { cost_usd: None, ..m }], main_loop_only: true });
+        let _ = h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!(h.lua.globals().get::<i64>("SESS").unwrap(), before + 1, "합이 바뀌면 다시 부른다");
+        assert_eq!(g(&h, "ROW"), "3|true|1|claude-opus-5-5|4|41|28623|21763|nil", "비용을 모르면 nil");
     }
 
     /// 로드맵 UP-4: 보드 데이터 동작(인자 검사, 콜백은 일에 실려 코어의 답과 함께, 지우기 둘은 엔진의 확인 창 뒤), 보드 칸 읽기·읽지 못한

@@ -121,17 +121,22 @@ pub fn chunks_from(lua: &Lua, v: LuaValue) -> mlua::Result<Vec<Chunk>> {
     }
 }
 
-/// 줄 하나: `"글"` 또는 `{ 조각, …, data = 값 }`
+/// 줄 하나: `"글"` 또는 `{ 조각, …, data = 값, line_hl = "이름표" }`
 fn line_from(lua: &Lua, v: LuaValue) -> mlua::Result<PLine> {
     match v {
-        LuaValue::String(s) => Ok(PLine { chunks: vec![Chunk::plain(s.to_string_lossy())], data: None }),
+        LuaValue::String(s) => Ok(PLine { chunks: vec![Chunk::plain(s.to_string_lossy())], data: None, line_hl: None }),
         LuaValue::Table(t) => {
             let chunks = t.clone().sequence_values::<LuaValue>().map(|c| chunk_from(lua, c?)).collect::<mlua::Result<_>>()?;
             let data = match t.get::<LuaValue>("data")? {
                 LuaValue::Nil => None,
                 d => Some(lua.create_registry_value(d)?),
             };
-            Ok(PLine { chunks, data })
+            let line_hl = match t.get::<LuaValue>("line_hl")? {
+                LuaValue::Nil => None,
+                LuaValue::String(h) if !h.to_string_lossy().is_empty() => Some(h.to_string_lossy()),
+                other => return Err(rt(t!("panel.bad_value", key = "line_hl", value = other.type_name()))),
+            };
+            Ok(PLine { chunks, data, line_hl })
         }
         other => Err(rt(t!("panel.bad_line", kind = other.type_name()))),
     }
