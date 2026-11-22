@@ -180,6 +180,15 @@ app.deleted_move_failed:
 app.delete_failed:
   en: "Couldn't delete: %{errors}"
   ko: "지우지 못했다: %{errors}"
+app.already_deleting:
+  en: "Already being deleted"
+  ko: "이미 지우는 중이다"
+app.delete_missed:
+  en: "reason not received (it came while porchr-ui was disconnected from the core)"
+  ko: "까닭을 받지 못했다 (코어와 끊긴 동안 왔다)"
+app.switch_deleting:
+  en: "Session %{name} is being deleted"
+  ko: "세션 %{name}은(는) 지우는 중이다"
 app.new_session_label:
   en: "new session %{id}"
   ko: "새 세션 %{id}"

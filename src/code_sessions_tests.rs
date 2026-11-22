@@ -96,6 +96,18 @@ fn session_picker_shows_origin_icons() {
     assert!(scr.contains("\u{f402} 다른 일") && scr.contains("\u{f402} 바깥 이름"), "nerd: fork로 이어받기도 fork 아이콘\n{scr}");
 }
 
+/// 지우는 중인 세션 (porchr#25): 상태 칸에 트리와 같은 지우기 아이콘 ✗가 도는 것보다 먼저, 이름은 흐리게
+#[test]
+fn session_picker_marks_deleting_sessions() {
+    let mut st = sessions();
+    st.sessions.list[2].deleting = true;
+    let mut t = T::new(false, None, st);
+    t.run("session.pick");
+    let scr = t.frame();
+    assert!(scr.contains("✗  세션 cccccccc-3"), "지우는 중인 세션 줄\n{scr}");
+    assert!(!scr.contains("✗  다른 일"), "다른 줄은 그대로\n{scr}");
+}
+
 /// 보는 세션이 바뀌면 그만둔다 (옮기기 전 엔진 창도 세션을 바꾸면 닫혔다)
 #[test]
 fn session_picker_closes_when_the_session_changes() {

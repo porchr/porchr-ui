@@ -202,10 +202,10 @@ Registers an action. `fn(ctx)` gets `ctx = { count, args }`. `opts`: `desc` (sho
 
 | Action | Arguments | Notes |
 |---|---|---|
-| `session.switch` | `id` | |
+| `session.switch` | `id` | A session being deleted (`deleting`) is not opened: porchr-ui only shows a notice |
 | `session.new` | `cwd?` | New session in that folder (without args: the current session's folder) |
 | `session.new_sub` | `parent`, `cwd?` | A sub under that main (a sub's id means its main); folder defaults to the main's |
-| `session.delete` | `ids` (list) | Opens porchr-ui's confirm window. The callback comes after the answer: `ok` = deleted, value `"all"` or `"main_only"`. Not called if another confirm window replaced it or the session changed |
+| `session.delete` | `ids` (list) | Opens porchr-ui's confirm window. The callback comes after the answer: `ok` = deleting started, value `"all"` or `"main_only"`. The core deletes in the background: the sessions stay in `porchr.sessions()` with `deleting = true` until they are gone (porchr-ui shows one notice when all are done or some failed). If the current session is among them, porchr-ui moves to another session first. Not called if another confirm window replaced it or the session changed |
 | `session.fork` | `id` | |
 | `session.order.move` | `id`, `with` | Swap the tree order of two sessions |
 | `folder.order.move` | `cwd`, `with` | Swap two folders |
@@ -516,7 +516,7 @@ Agent name → the latest subscription usage the core collected from all session
 
 | Function | Returns |
 |---|---|
-| `porchr.sessions()` | Sessions in creation order: `session_id`, `title`, `cwd`, `agent`, `state` (`idle`·`running`·`awaiting_permission`·`exited`·`unknown`), `waiting`, `created_ts`, `updated_ts`, `current`, `parent_session_id` (nil for a main), `order`, `folder_order` (0-based), `flow_step` (`{ flow_id, index, name }`), `queued_messages`, `title_source`, `agent_session_id`, `adopted_from` (`{ agent_session_id, fork, title }`), `forked_from`, `forked_to`, `cleared_from`, `cleared_to`, `permission_mode`, `spawned_by`, `started` |
+| `porchr.sessions()` | Sessions in creation order: `session_id`, `title`, `cwd`, `agent`, `state` (`idle`·`running`·`awaiting_permission`·`exited`·`unknown`), `waiting`, `created_ts`, `updated_ts`, `current`, `parent_session_id` (nil for a main), `order`, `folder_order` (0-based), `flow_step` (`{ flow_id, index, name }`), `queued_messages`, `title_source`, `agent_session_id`, `adopted_from` (`{ agent_session_id, fork, title }`), `forked_from`, `forked_to`, `cleared_from`, `cleared_to`, `permission_mode`, `spawned_by`, `started`, `deleting` (being deleted in the background: going to it only shows a notice, and it leaves the list when done) |
 | `porchr.board()` | The viewed session's board items `{ id, kind, text, detail, done, seq, seq_session }` (`kind` is `decision`·`question`·`todo`·`note` or a user section name; with `seq_session`, `seq` is in that session) |
 | `porchr.board_sections()` | `{ kind, title, desc, source = "builtin"·"config"·"session" }`: the four built-in, then config, then session sections |
 | `porchr.commands()` | Slash commands `{ name, description, hint, aliases, skill }` |

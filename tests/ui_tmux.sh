@@ -40,6 +40,7 @@
 #       대화 창 꾸미기 고리(로드맵 UP-5b: 시험 플러그인의 머리표·접힌 줄·도구 요약·턴 끝 줄, 기본 턴 끝 줄은 porchr-code transcript, 끄면 엔진 최소 줄)
 #       엔진 창 틀·턴 끝 알림(로드맵 UP-5c: 시험 플러그인의 입력창·대화 창 틀, 입력창 제목의 모드는 porchr-code statusline·끄면 엔진 최소 제목, 턴 끝 벨은 porchr-code notify)
 #       normal 조작(로드맵 UP-7: porchr-code keymap, 모드 없는 입력·Claude Code 키·Ctrl+X 묶음, 화면 플러그인의 normal 키), 처음 실행 창의 조작 고르기(다시 읽기·[ui] plugins가 이긴다·최소판)
+#       세션 지우기를 뒤에서(porchr#25: 30개를 지우는 동안 키, 지우는 중 아이콘·흐린 이름, 그 줄로 바꾸기는 알림만, 고르기 창 아이콘)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -3363,6 +3364,57 @@ keys C-c; keys C-c; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 pass "처음 실행 창: 조작 고르기가 먼저(이름 차례, 고른 줄 없음), 고르면 다시 읽고 권한 모드, Esc는 기억하지 않음(안내는 하는 일대로), 다음엔 고른 것으로, Ctrl+X k·Space ak 다시 고르기, [ui] plugins가 이긴다, pickers를 끄면 최소판"
+
+# --- 세션 지우기를 뒤에서 (porchr#25): 트리에서 세션 30개를 한꺼번에 지우는 동안 키가 먹는다. 지우는 중인 줄은 빨간 지우기 아이콘(✗)·흐린 이름,
+#     그 줄로 바꾸기는 알림만, 세션 고르기 창에도 아이콘, 다 지우면 줄이 사라지고 휴지통 알림 하나 (가짜 claude는 입력이 닫힌 뒤 2초 있다가 끝난다) ---
+"$BIN" stop > /dev/null
+STATE_BEFORE_DEL="$PORCHR_STATE_DIR"
+export PORCHR_SOCKET="$TMP/core-del.sock" PORCHR_STATE_DIR="$TMP/state-del"; answered
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002 PORCHR_FAKE_EXIT_DELAY=2
+mkdir -p "$SANDBOX/del" "$SANDBOX/keep"
+KEEP="$("$BIN" new --cwd "$SANDBOX/keep")"
+"$BIN" prompt "$KEEP" "남길 세션" --wait > /dev/null
+: > "$TMP/del-ids.txt"
+for _ in $(seq 1 30); do "$BIN" new --cwd "$SANDBOX/del" >> "$TMP/del-ids.txt"; done
+xargs -P 6 -I{} "$BIN" prompt {} "지울 세션" --wait < "$TMP/del-ids.txt" > /dev/null || fail "지울 세션 30개의 첫 턴"
+[ "$("$BIN" ls | grep -c .)" = 31 ] || fail "세션 31개: $("$BIN" ls | grep -c .)"
+ui "$KEEP" --cwd "'$SANDBOX'" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+keys Space; text "e"; wait_for "┌ 세션 31개" || fail "트리"
+text "gg"; text "j"; text "V"; text "29j"; wait_for "┌ 고르기 30개" || fail "V 29j로 del 폴더의 30개를 고른다"
+text "d"; wait_for "세션 30개 지우기" || fail "지우기 확인 창"
+ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
+t0="$(ms)"; text "y"
+for _ in $(seq 1 15); do [ "$(count "✗")" -ge 20 ] && break; sleep 0.1; done
+[ "$(count "✗")" -ge 20 ] || fail "지우는 중인 줄은 바로 지우기 아이콘 (1.5초 안에): $(count "✗")줄"
+# 터미널 테마의 red·dark-gray는 256색 번호로 나온다 (38;5;1·38;5;8)
+del_red() { sgr | grep -qE $'\e''\[([0-9]+;)*(31|91|38;5;1|38;5;9)(;[0-9]+)*m✗'; }
+sgr() { "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null; }
+del_red || fail "지우기 아이콘은 빨강 (TreeDeleting, terminal 테마)"
+sgr | grep "✗" | head -1 | grep -qE $'✗.*\e''\[([0-9]+;)*(90|38;5;8)(;[0-9]+)*m' || fail "지우는 중인 세션 이름은 흐리게 (Dim)"
+on_header "$KEEP" || fail "보던 세션은 그대로"
+t1="$(ms)"; text "?"; wait_for " 트리 키 " || fail "지우는 동안에도 ? 트리 도움말"
+t_help=$(( $(ms) - t1 ))
+keys Escape; sleep 0.2
+[ "$(count "✗")" -ge 1 ] || fail "도움말을 여닫는 동안에도 아직 지우는 중이어야 한다 (시험이 지우는 동안을 봤나)"
+keys Enter; wait_for "지우는 중" || fail "지우는 중인 줄로 바꾸기는 알림만"
+on_header "$KEEP" || fail "지우는 중인 세션으로 바꾸지 않는다"
+keys Space; text ","; wait_for "세션 고르기" || fail "Space ,로 세션 고르기 창"
+has "  ✗  지울 세션" || fail "세션 고르기 창에도 지우기 아이콘: $(screen | grep -m3 '지울 세션')"
+keys Escape; sleep 0.2
+for _ in $(seq 1 400); do has "세션 30개를 휴지통으로 옮겼다" && break; sleep 0.1; done
+has "세션 30개를 휴지통으로 옮겼다" || fail "다 지우면 휴지통 알림 하나"
+t_all=$(( $(ms) - t0 ))
+wait_for "┌ 세션 1개" || fail "다 지우면 줄이 사라진다"
+[ "$(count "✗")" = 0 ] || fail "지우기 아이콘도 사라진다"
+[ "$("$BIN" ls | grep -c .)" = 1 ] || fail "코어 목록에 하나만: $("$BIN" ls)"
+echo "      세션 30개 지우기: ? ${t_help}ms, 다 지우기 ${t_all}ms"
+[ "$t_help" -lt 1500 ] || fail "지우는 동안 키가 늦다 (${t_help}ms)"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+"$BIN" stop > /dev/null
+unset PORCHR_FAKE_EXIT_DELAY
+export PORCHR_SOCKET="$TMP/core.sock" PORCHR_STATE_DIR="$STATE_BEFORE_DEL"
+pass "세션 지우기를 뒤에서: 30개를 지우는 동안 키가 먹고, 빨간 지우기 아이콘·흐린 이름, 그 줄로 바꾸기는 알림만, 고르기 창에도, 다 지우면 줄이 사라진다"
 
 UI_TMUX_PASSED=1
 echo "PASS"

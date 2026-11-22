@@ -1327,9 +1327,9 @@ impl UiState {
         self.other_inputs.remove(id);
     }
 
-    /// 지금 세션이 지워진 뒤 갈 세션: 바로 전 세션 → 가장 최근에 움직인 세션. 없으면 None (새 세션을 만든다)
+    /// 지금 세션이 지워진 뒤 갈 세션: 바로 전 세션 → 가장 최근에 움직인 세션. 지우는 중인 세션은 빼고 (porchr#25). 없으면 None (새 세션을 만든다)
     pub fn next_after_removal(&self) -> Option<String> {
-        let alive = |id: &str| id != self.session_id && self.sessions.get(id).is_some();
+        let alive = |id: &str| id != self.session_id && self.sessions.get(id).is_some_and(|i| !i.deleting);
         if let Some(p) = self.prev_session.as_deref().filter(|p| alive(p)) {
             return Some(p.to_string());
         }
@@ -2443,6 +2443,10 @@ mod tests {
         s.remove_session("prev");
         assert_eq!(s.prev_session, None, "지운 세션은 바로 전 세션에서도 뺀다");
         assert_eq!(s.next_after_removal().as_deref(), Some("recent"), "그다음은 가장 최근에 움직인 세션");
+        // 지우는 중인 세션으로는 가지 않는다 (곧 없어진다, porchr#25)
+        s.sessions.set_deleting("recent", true);
+        assert_eq!(s.next_after_removal().as_deref(), Some("old"), "지우는 중인 세션은 건너뛴다");
+        s.sessions.set_deleting("recent", false);
         s.remove_session("recent");
         s.remove_session("old");
         assert_eq!(s.next_after_removal(), None, "남은 것이 없으면 새 세션");
