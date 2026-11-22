@@ -1,0 +1,144 @@
+//! 화면 묶음 porchr-code의 보낸 글 찾기 창(pickers history.lua, `search.history`)과 normal 조작의 보낸 글 키(keymap: 첫 줄 ↑·마지막 줄 ↓·
+//! Ctrl+R) 시험 (porchr#26). 엔진 동작은 prompt_history.rs. 옆 저장소 porchr-code를 찾기대로 읽는다 (code_lists_tests.rs의 틀)
+use super::code_lists_tests::T;
+use super::*;
+use crate::sessions::tests::info;
+use porchr_proto::rpc::{PromptHistoryItem, PromptHistoryResult};
+use porchr_proto::SessionState::Idle;
+
+fn sessions() -> UiState {
+    let mut st = UiState::new("s1".into(), "/w".into(), None);
+    let mut me = info("s1", Idle, 1, 5);
+    me.title = Some("지금 세션".into());
+    let mut other = info("bbbbbbbb-2", Idle, 2, 9);
+    other.title = Some("옆 세션".into());
+    st.sessions.set_all(vec![me, other]);
+    st
+}
+
+fn item(session: &str, seq: u64, text: &str) -> PromptHistoryItem {
+    PromptHistoryItem { session_id: session.into(), seq, ts: 1_793_000_000_000, text: text.into(), cwd: "/w".into(), title: None }
+}
+
+/// 쌓인 일 중 보낸 글 목록의 fetch: (콜백 번호, 범위, 말)
+fn asked(e: &[Effect]) -> Option<(u64, String, Option<String>)> {
+    e.iter().rev().find_map(|x| match x {
+        Effect::Fetch { name, args, id } if name == "prompt_history" => {
+            let p = crate::prompt_history::params(args, "s1").unwrap();
+            Some((*id, serde_json::to_value(p.scope).unwrap().as_str().unwrap().to_string(), p.query))
+        }
+        _ => None,
+    })
+}
+
+fn answer(t: &mut T, id: u64, items: Vec<PromptHistoryItem>, more: bool) {
+    let v = crate::prompt_history::result_json(&PromptHistoryResult { items, more, indexing: false });
+    let more = t.h.callback(id, true, Some(v), &mut t.st);
+    assert!(more.is_empty(), "{more:?}");
+    t.frame();
+}
+
+/// 치고 멈춘 뒤 (멈춤을 1ms로 줄여 타이머를 부른다)
+fn pause(t: &mut T) -> Vec<Effect> {
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let mut e = t.h.fire_timers(&mut t.st);
+    t.frame();
+    e.append(&mut t.effects);
+    e
+}
+
+fn history_t(st: UiState) -> T {
+    let t = T::new(false, None, st);
+    t.h.lua.load(r#"require("porchr_code.pickers.history").DEBOUNCE = 1"#).exec().unwrap();
+    t
+}
+
+/// 열면 모든 세션으로 바로 묻고, 줄은 시각·세션 이름·글(여러 줄은 ↵), 제목에 범위와 수, Ctrl+T 범위 차례, 치고 멈추면 그 말로, 늦은 답은 버리고,
+/// Enter는 입력창에 넣기만 (보내지 않는다, 실행 취소 한 번으로 쓰던 글)
+#[test]
+fn history_window_scopes_filters_and_puts_the_text_in_the_input() {
+    let mut t = history_t(sessions());
+    t.press("쓰던");
+    let e = t.run("search.history");
+    let (id, scope, q) = asked(&e).expect("열면 바로 묻는다");
+    assert_eq!((scope.as_str(), q), ("all", None), "처음은 모든 세션, 빈 말");
+    assert!(t.frame().contains("보낸 글 찾기 · 모든 세션 (…)"), "{}", t.frame());
+    answer(&mut t, id, vec![item("s1", 7, "둘째 글"), item("s1", 3, "첫 줄\n둘째 줄"), item("bbbbbbbb-2", 5, "옆 세션 글")], true);
+    let scr = t.frame();
+    assert!(scr.contains("┌ 보낸 글 찾기 · 모든 세션 (3+) "), "제목에 범위와 수 (더 있으면 +): {scr}");
+    let when = crate::search_all::local_time(1_793_000_000_000);
+    assert!(scr.contains(&format!("❯ {when}  지금 세션  둘째 글")), "커서 줄: 시각·세션 이름·글\n{scr}");
+    assert!(scr.contains("첫 줄 ↵ 둘째 줄"), "여러 줄 글은 한 줄로\n{scr}");
+    assert!(scr.contains("옆 세션    옆 세션 글"), "다른 세션 줄\n{scr}");
+    assert!(scr.contains("더 있다") && scr.contains("Ctrl+T 범위 (다음: 이 폴더)") && scr.contains("1/3"), "{scr}");
+    let e = t.press("<C-t>");
+    let (old, scope, _) = asked(&e).expect("Ctrl+T는 다시 묻는다");
+    assert_eq!(scope, "folder");
+    assert!(t.frame().contains("보낸 글 찾기 · 이 폴더"));
+    let (id, scope, _) = asked(&t.press("<C-t>")).unwrap();
+    assert_eq!(scope, "session", "모든 세션 → 이 폴더 → 이 세션");
+    answer(&mut t, old, vec![item("bbbbbbbb-2", 5, "늦은 답")], false);
+    assert!(!t.frame().contains("늦은 답"), "옛 범위의 늦은 답은 버린다");
+    answer(&mut t, id, vec![item("s1", 7, "둘째 글")], false);
+    assert!(t.frame().contains("보낸 글 찾기 · 이 세션 (1)"));
+    assert_eq!(asked(&t.press("<C-t>")).unwrap().1, "all", "다시 모든 세션");
+    t.press("둘째");
+    assert!(asked(&t.effects).is_none(), "치는 동안은 묻지 않는다");
+    let (id, scope, q) = asked(&pause(&mut t)).expect("멈추면 그 말로 묻는다");
+    assert_eq!((scope.as_str(), q.as_deref()), ("all", Some("둘째")));
+    answer(&mut t, id, vec![item("s1", 7, "둘째 글"), item("s1", 3, "첫 줄\n둘째 줄")], false);
+    let e = t.press("<Down><CR>");
+    assert!(!e.iter().any(|x| matches!(x, Effect::Prompt(_))), "보내지 않는다: {e:?}");
+    assert!(!t.frame().contains("보낸 글 찾기"), "고르면 닫힌다");
+    assert_eq!(t.st.input.text(), "첫 줄\n둘째 줄", "고른 글 그대로 (줄바꿈도) 입력창에");
+    assert!(t.st.input.undo() && t.st.input.text() == "쓰던", "실행 취소 한 번으로 쓰던 글");
+}
+
+/// 받은 글이 없으면·맞는 글이 없으면·묻지 못했으면 그 글, Esc는 입력창을 그대로 두고 닫는다
+#[test]
+fn history_window_empty_states_and_escape() {
+    let mut t = history_t(sessions());
+    let (id, _, _) = asked(&t.run("search.history")).unwrap();
+    answer(&mut t, id, vec![], false);
+    assert!(t.frame().contains("보낸 글이 없다"), "{}", t.frame());
+    t.press("x");
+    let (id, _, _) = asked(&pause(&mut t)).unwrap();
+    answer(&mut t, id, vec![], false);
+    assert!(t.frame().contains("맞는 글이 없다"));
+    t.press("<BS>");
+    let (id, _, _) = asked(&pause(&mut t)).unwrap();
+    let more = t.h.callback(id, false, Some(serde_json::json!("이 코어는 보낸 글 목록을 주지 않는다")), &mut t.st);
+    assert!(more.is_empty());
+    assert!(t.frame().contains("이 코어는 보낸 글 목록을 주지 않는다"), "묻지 못한 까닭 그대로");
+    t.press("<Esc>");
+    assert!(!t.frame().contains("보낸 글 찾기") && t.st.input.text().is_empty(), "Esc는 그냥 닫는다");
+}
+
+/// normal 조작: 첫 줄의 ↑는 앞 보낸 글(여러 줄의 아래 줄에서는 윗줄로), 불러오는 중 마지막 줄의 ↓는 뒤 보낸 글, 가장 새 글을 지나면 쓰던 글,
+/// 쓰던 글의 ↓는 보낸 글이 아니다, Ctrl+R은 보낸 글 찾기 창
+#[test]
+fn normal_keymap_arrows_walk_sent_messages_from_the_edge_lines() {
+    let mut t = super::code_keymap_tests::normal(sessions());
+    t.press("위<C-j>아래");
+    assert_eq!(t.st.input.text(), "위\n아래");
+    assert!(!t.press("<Up>").iter().any(|e| matches!(e, Effect::LoadPromptHistory { .. })), "둘째 줄의 ↑는 줄 이동");
+    assert_eq!(t.st.input_line(), (0, 2));
+    let e = t.press("<Up>");
+    assert!(e.contains(&Effect::LoadPromptHistory { session_id: "s1".into() }), "첫 줄의 ↑는 앞 보낸 글: {e:?}");
+    t.st.history_loaded("s1", vec!["둘째".into(), "첫째".into()]);
+    assert_eq!(t.st.input.text(), "둘째");
+    t.press("<Up>");
+    assert_eq!(t.st.input.text(), "첫째");
+    t.press("<Down>");
+    assert_eq!(t.st.input.text(), "둘째", "마지막 줄의 ↓는 뒤 보낸 글");
+    t.press("<Down>");
+    assert_eq!(t.st.input.text(), "위\n아래", "가장 새 글을 지나면 쓰던 글");
+    assert_eq!(t.st.input_line(), (0, 2), "커서 자리도 (윗줄)");
+    t.press("<Down>");
+    assert_eq!((t.st.input.text(), t.st.input_line()), ("위\n아래", (1, 2)), "불러오는 중이 아니면 ↓는 줄 이동");
+    t.press("<Down>");
+    assert_eq!(t.st.input.text(), "위\n아래", "쓰던 글의 마지막 줄 ↓는 아무것도 하지 않는다");
+    let e = t.press("<C-r>");
+    assert!(asked(&e).is_some_and(|(_, scope, _)| scope == "all"), "Ctrl+R은 보낸 글 찾기 창: {e:?}");
+    assert!(t.frame().contains("보낸 글 찾기"));
+}
