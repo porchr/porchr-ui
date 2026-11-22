@@ -440,6 +440,9 @@ fn session_info_token_rows() {
     assert_eq!(row("토큰"), "턴 3 · 어림 $0.68 (정가 기준)");
     assert_eq!(row("claude-opus-5-5"), "입력 4, 출력 41, 캐시 읽기 28.6k, 캐시 쓰기 21.8k ($0.68)");
     assert_eq!(row("claude-haiku-4-5"), "입력 999, 출력 1.0k, 캐시 읽기 2.4m, 캐시 쓰기 1.0m ($0.0012)");
+    // 다섯은 올린다 (Claude Code의 Intl compact와 같다: %.1f는 1250을 1.2로 내리기도 한다)
+    let tc = |n: i64| -> String { t.h.lua.load(format!("return require('porchr_code.pickers.lists').token_count({n})")).eval().unwrap() };
+    assert_eq!([tc(1250), tc(28650), tc(13450), tc(999_950), tc(1_050_000)], ["1.3k", "28.7k", "13.5k", "1.0m", "1.1m"]);
     assert_eq!(row("sub 2개 합"), "입력 3, 출력 5, 캐시 읽기 13.4k, 캐시 쓰기 10.6k ($0.0877) · 서브에이전트 빠짐", "모든 sub를 더하고, 본 고리만 센 sub가 있으면");
     t.press("<Esc>");
     // 옛 판으로 센 sub: 비용 없이 서브에이전트 빠짐, sub에는 sub 합 줄이 없다

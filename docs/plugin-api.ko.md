@@ -275,7 +275,7 @@ vim 동작은 nvim을 따르고 nvim과 맞대어 시험한다 (`tests/vim/cases
 
 ### 줄과 조각
 
-줄은 글이거나 조각 목록이고 `data` 칸(porchr-ui는 들고만 있는 아무 Lua 값)과 `line_hl`(줄 끝까지 칠하는 이름표 이름, 조각의 꾸밈이 그 위에)을 붙일 수 있다:
+줄은 글이거나 조각 목록이고 `data` 칸(porchr-ui는 들고만 있는 아무 Lua 값)과 `line_hl`(줄 끝까지 칠하는 이름표 이름, 조각의 꾸밈이 그 위에, 빈 글은 없는 것과 같다)을 붙일 수 있다:
 
 ```lua
 { { "▾ ", "TreeFolder" }, { "~/x", { fg = "#89b4fa", bold = true } }, data = { kind = "folder" } }

@@ -275,7 +275,7 @@ Buffers and windows survive session switches.
 
 ### Lines and chunks
 
-A line is a string or a list of chunks plus an optional `data` field (any Lua value porchr-ui only keeps for you) and an optional `line_hl` (a highlight group name painted to the end of the line, under the chunks' own styles):
+A line is a string or a list of chunks plus an optional `data` field (any Lua value porchr-ui only keeps for you) and an optional `line_hl` (a highlight group name painted to the end of the line, under the chunks' own styles; an empty string is the same as none):
 
 ```lua
 { { "▾ ", "TreeFolder" }, { "~/x", { fg = "#89b4fa", bold = true } }, data = { kind = "folder" } }
