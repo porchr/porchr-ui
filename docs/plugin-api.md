@@ -221,7 +221,7 @@ Registers an action. `fn(ctx)` gets `ctx = { count, args }`. `opts`: `desc` (sho
 | `board.section.remove` | `name` | Confirm window (built-in and config sections only give a notice) |
 | `board.copy` | `from`, `ids` | Copy those items from that session's board |
 | `flow.edit_report` | `flow_id`, `index` | Open that step's report file in `$EDITOR` |
-| `input.set` | `text` | Replace the input box text with that text (a message picked in the sent message search). It does not send. One undo brings back the text before (when browsing sent messages, it first returns to the draft) |
+| `input.set` | `text` | Replace the input box text with that text (a message picked in the sent message search). It does not send. One undo brings back the text before (when browsing sent messages, it first returns to the draft). It turns the input box on and moves the focus to it (like text edited with `editor.open`) |
 
 Several of these also run without arguments as plain engine actions on the current session (`session.new`, `session.new_sub`, `session.delete`, `session.fork`).
 

@@ -65,6 +65,15 @@ pub struct VimState {
     visual_count: Option<usize>,
 }
 
+impl VimState {
+    /// 지금 INSERT의 입력을 다른 입력으로 바꿨다 (보낸 글 불러오기): 그 INSERT를 연 명령의 숫자(`3i`)와 마무리할 바꾸기(`cw`)는 버린다.
+    /// 바뀐 입력에서 새로 연 INSERT에 붙지 않게 (`.`는 그 전 바꾸기를 되풀이한다)
+    pub(crate) fn insert_abandoned(&mut self) {
+        self.pending = None;
+        self.insert_count = None;
+    }
+}
+
 impl UiState {
     /// 바꾸기를 기억한다 (`.`). INSERT로 가면 INSERT가 끝날 때 마무리한다
     pub(crate) fn record(&mut self, kind: ChangeKind, count: Option<usize>, enters_insert: bool) {

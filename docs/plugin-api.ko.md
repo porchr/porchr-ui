@@ -221,7 +221,7 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 | `board.section.remove` | `name` | 확인 창 (기본 칸·설정 칸은 알리기만) |
 | `board.copy` | `from`, `ids` | 그 세션 보드의 그 항목을 가져온다 |
 | `flow.edit_report` | `flow_id`, `index` | 그 단계 보고 파일을 `$EDITOR`로 |
-| `input.set` | `text` | 입력창 글을 그 글로 바꾼다 (보낸 글 찾기 창에서 고른 글). 보내지 않는다. 실행 취소 한 번으로 그 앞 글 (앞·뒤 보낸 글을 불러오는 중이었으면 쓰던 글로 돌아온 뒤에 바꾼다) |
+| `input.set` | `text` | 입력창 글을 그 글로 바꾼다 (보낸 글 찾기 창에서 고른 글). 보내지 않는다. 실행 취소 한 번으로 그 앞 글 (앞·뒤 보낸 글을 불러오는 중이었으면 쓰던 글로 돌아온 뒤에 바꾼다). 입력창을 켜고 포커스를 입력창으로 옮긴다 (`editor.open`으로 고친 글과 같다) |
 
 이 가운데 몇은 인자 없이 부르면 지금 세션에 하는 보통 엔진 동작이다 (`session.new`, `session.new_sub`, `session.delete`, `session.fork`).
 

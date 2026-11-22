@@ -116,6 +116,9 @@ impl UiState {
 
     /// 둔 입력을 입력창에 놓는다: 지금 모드에 맞추고, 자동완성은 이 글을 새로 친 글로 보지 않는다
     fn put_input(&mut self, mut t: TextInput) {
+        if self.input.in_insert() {
+            self.vim.insert_abandoned();
+        }
         t.settle_mode(self.input.in_insert(), self.input.replacing(), self.vi_normal);
         self.input = t;
         self.input_settled();

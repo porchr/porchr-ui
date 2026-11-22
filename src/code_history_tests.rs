@@ -181,3 +181,19 @@ fn history_window_puts_the_text_in_a_shown_and_focused_input() {
     assert!(t.st.input_shown, "입력창을 켠다");
     assert_eq!(t.st.focus, crate::wins::WinName::INPUT, "포커스는 입력창");
 }
+
+/// INSERT를 연 명령의 숫자(`3i`)·마무리할 바꾸기(`cw`)는 불러온 글의 INSERT에 붙지 않는다
+#[test]
+fn recalls_drop_the_count_and_the_pending_change_of_the_insert() {
+    let mut t = T::new(true, None, sessions());
+    t.press("3iab<C-p>");
+    t.st.history_loaded("s1", vec!["hello".into()]);
+    t.press("Z<Esc>");
+    assert_eq!(t.st.input.text(), "helloZ", "3i의 숫자는 붙지 않는다");
+    let mut t = T::new(true, None, sessions());
+    t.st.input.set_text("foo bar");
+    t.press("0cwX<C-p>");
+    t.st.history_loaded("s1", vec!["one two".into()]);
+    t.press("<Esc>0.");
+    assert_eq!(t.st.input.text(), "one two", "cw는 마무리되지 않았으니 .는 되풀이할 것이 없다");
+}
