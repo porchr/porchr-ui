@@ -1389,7 +1389,7 @@ impl App {
         for id in &marked {
             self.state.sessions.set_deleting(id, true);
         }
-        let batch = self.deletes.start(send.len());
+        let batch = self.deletes.start(send.len(), marked.iter().cloned());
         let client = self.client.clone();
         self.background(async move {
             let mut results = vec![];
