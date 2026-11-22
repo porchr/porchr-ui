@@ -358,6 +358,8 @@ pub struct UiState {
     /// 입력창의 앞·뒤 보낸 글을 불러오는 중 (porchr#26, prompt_history.rs). 다른 세션의 것은 `other_browse`에 두었다가 돌아오면 되살린다
     pub browse: Option<crate::prompt_history::Browse>,
     pub other_browse: HashMap<String, crate::prompt_history::Browse>,
+    /// 멈추기에 `allowRewind`를 실었다: 그 턴을 되감으면 글을 이 입력창에 받는다 (porchr#27, rewind.rs)
+    pub rewind_wanted: bool,
     /// 쓸 수 있는 테마 (묶음 E, theme.rs). 지금 테마는 `theme::current()`
     pub themes: std::sync::Arc<crate::theme::Catalog>,
     /// 자동완성 메뉴 (단계 4 F5, complete.rs). 열려 있으면 `win = "completion"` 키맵을 먼저 찾는다
@@ -475,6 +477,7 @@ impl UiState {
             other_inputs: HashMap::new(),
             browse: None,
             other_browse: HashMap::new(),
+            rewind_wanted: false,
             themes: std::sync::Arc::new(crate::theme::Catalog::initial()),
             completion: None,
             completion_opts: Default::default(),
@@ -810,9 +813,11 @@ impl UiState {
     /// 이벤트 하나를 반영한다. 새 이벤트면 true (이미 본 seq면 false)
     pub fn apply_event(&mut self, ev: &RawEvent) -> bool {
         let had_pending = !self.transcript.pending.is_empty();
+        let was_in_turn = self.transcript.status.state.is_some_and(|s| s.in_turn());
         if !self.transcript.apply(ev) {
             return false;
         }
+        self.after_rewind_event(ev, was_in_turn);
         let has_pending = !self.transcript.pending.is_empty();
         // 권한 요청·질문이 새로 오면, 입력창이 비어 있을 때만 답 창으로 옮긴다. 쓰던 글이 끊기지 않게.
         // 플러그인의 고르기 창(modal·글 받는 줄)에 있을 때도 옮기지 않는다: 거르려고 치던 숫자가 답이 되지 않게 (검토 R1, 에이전트 줄이 답 대기를 보인다)

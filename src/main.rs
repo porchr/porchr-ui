@@ -47,6 +47,7 @@ mod panel_api;
 mod pickers_api;
 mod plugin;
 mod prompt_history;
+mod rewind;
 mod search;
 mod screen;
 mod search_all;

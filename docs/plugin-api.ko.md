@@ -538,6 +538,8 @@ UI의 사본:
 | `porchr.transcript.peek(seq)` | 입력창 포커스를 둔 채 미리 보기 |
 | `porchr.register.set(text)` | 레지스터에 넣는다 (`unnamedplus`면 시스템 클립보드에도) |
 
+멈춘 턴을 에이전트의 대화에서 되감으면(빈 입력창에서 글·도구 호출이 나오기 전에 멈췄다, 이벤트 `turn_rewound`) 그 턴의 블록(사용자 글·생각·멈춤 줄·턴 끝)은 대화 창에서 빠진다 (그 사이에 온 에이전트 CLI의 다른 출력은 남는다). 그 턴의 seq는 앞 블록을 가리킨다 (`turn_of`는 앞 턴, `jump`는 앞 블록). 엔진이 멈춘 글을 입력창에 넣는 것은 그 UI가 멈추기를 보냈고 입력창이 아직 비었을 때뿐이다
+
 ### `porchr.fetch(name, args?, fn(ok, value))`
 
 뒤에서 코어에 묻는다. 콜백은 꼭 있어야 한다. 묻지 못하면 `ok = false`, `value`는 보일 글.

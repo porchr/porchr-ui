@@ -80,6 +80,29 @@ impl Body {
         self.buf.text()
     }
 
+    /// 블록이 빠졌다 (되감은 턴, porchr#27. `gone`: 뺀 블록의 옛 번호, 오름차순). 다음에 다시 만들 때 커서는 옛 블록 번호로 새 배치를
+    /// 찾으니, 빠진 자리 뒤에 있던 커서는 그 블록의 새 번호(빠진 블록이면 그 앞 남은 블록) 처음으로 가게 둔다. 맨 아래 줄이면 그대로 따라간다.
+    /// 빠진 자리에 걸친 고르기는 그만두고, 아직 그리지 않은 블록으로 가라던 것이 그 자리 뒤면 버린다 (다음 턴의 블록이 그 번호를 쓴다)
+    pub fn items_cut(&mut self, gone: &[usize]) {
+        let Some(&first) = gone.first() else { return };
+        let moved = |i: usize| gone.binary_search(&i).err().map(|k| i - k);
+        if self.pending_item.is_some_and(|i| i >= first) {
+            self.pending_item = None;
+        }
+        if self.rows.is_empty() {
+            return;
+        }
+        let cur = self.cursor();
+        let item = self.item_of(cur);
+        if self.visual_range().is_some_and(|(s, e, _)| self.item_of(s) >= first || self.item_of(e) >= first) {
+            self.visual_stop();
+        }
+        if item < first || self.row_of(cur) + 1 == self.rows.len() {
+            return;
+        }
+        self.pending_item = moved(item).or_else(|| (0..item).rev().find_map(moved));
+    }
+
     pub fn cursor(&self) -> usize {
         self.buf.cursor()
     }
@@ -712,6 +735,37 @@ mod tests {
         nb.row("답", 4, None, 3);
         b.rebuild(nb, true);
         assert_eq!(b.row_of(b.cursor()), 3, "맨 아래가 아니면 그대로");
+    }
+
+    /// 블록이 가운데에서 빠지면 (되감은 턴, porchr#27) 빠진 자리 뒤의 커서는 그 블록의 새 번호로, 맨 아래 줄이면 그대로 따라간다
+    #[test]
+    fn cursor_follows_its_block_when_blocks_before_it_go() {
+        let three = |gone_mid: bool| {
+            let mut b = BodyBuilder::default();
+            b.row("앞 블록", 2, None, 0);
+            if !gone_mid {
+                b.row("빠질 블록", 2, None, 1);
+            }
+            let k = if gone_mid { 1 } else { 2 };
+            b.row("남을 블록", 2, None, k);
+            b.row("마지막 블록", 2, None, k + 1);
+            b
+        };
+        let mut body = Body::default();
+        body.rebuild(three(false), false);
+        body.goto_item(2);
+        body.items_cut(&[1]);
+        assert_eq!(body.pending_item, Some(1), "남을 블록의 새 번호");
+        body.rebuild(three(true), false);
+        assert_eq!(body.item_of(body.cursor()), 1, "다시 만들어도 같은 블록 (남을 블록)");
+        assert!(body.text()[body.cursor()..].starts_with("남을 블록"));
+        // 맨 아래 줄이면 그대로 따라간다
+        let mut body = Body::default();
+        body.rebuild(three(false), false);
+        body.items_cut(&[1]);
+        assert_eq!(body.pending_item, None);
+        body.rebuild(three(true), true);
+        assert_eq!(body.row_of(body.cursor()) + 1, body.rows.len(), "맨 아래 줄");
     }
 
     #[test]

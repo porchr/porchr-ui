@@ -42,6 +42,7 @@
 #       normal 조작(로드맵 UP-7: porchr-code keymap, 모드 없는 입력·Claude Code 키·Ctrl+X 묶음, 화면 플러그인의 normal 키), 처음 실행 창의 조작 고르기(다시 읽기·[ui] plugins가 이긴다·최소판)
 #       세션 지우기를 뒤에서(porchr#25: 30개를 지우는 동안 키, 지우는 중 아이콘·흐린 이름, 그 줄로 바꾸기는 알림만, 고르기 창 아이콘)
 #       보낸 글 불러오기(porchr#26: Ctrl+P/N·쓰던 글·고친 글·자동완성 창, <leader>si 찾기 창의 범위·거르기·넣기, normal 조작 ↑↓·Ctrl+R)
+#       멈춘 턴의 글을 입력창으로(porchr#27: 생각만 나온 턴을 빈 입력창에서 멈추면 대화 창에서 빼고 입력창에, 다시 그리기·세션 바꾸기·다시 띄우기, 그대로 두는 때)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -3268,6 +3269,8 @@ wait_for "┌ 입력 ─" || fail "normal 조작 (멈추기)"
 text "1부터 400까지 숫자를 한 줄에 하나씩 써줘."; keys Enter
 wait_for "$SPIN" || fail "턴이 돌아야 한다 (normal 조작)"
 wait_for "Esc to stop" || fail "진행 줄의 멈추기 키는 Esc (Claude Code의 esc to interrupt)"
+# 글이 나온 뒤에 멈춘다 (빈 입력창에서 생각만 나온 턴을 멈추면 그 턴을 되감아 글을 입력창에 돌린다: 아래 "멈춘 턴의 글을 입력창으로")
+wait_for "Writing…" || fail "normal 조작: 글이 나온다"
 keys Escape
 wait_for "✻ Interrupted after [0-9]*s" || fail "normal 조작: 턴 중 Esc로 멈춘다"
 keys C-d; wait_for "한 번 더 누르면 나간다" || fail "빈 입력창의 Ctrl+D도 한 번 더 누르면 나간다고 알린다"
@@ -3529,6 +3532,94 @@ printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 export PORCHR_SOCKET="$TMP/core.sock" PORCHR_STATE_DIR="$STATE_BEFORE_HIST"
 pass "보낸 글 불러오기 normal 조작: 첫 줄 ↑·마지막 줄 ↓, 가운데 줄은 줄 이동, Ctrl+R 찾기 창"
+
+# --- 멈춘 턴의 글을 입력창으로 (porchr#27): 빈 입력창에서 생각만 나온 턴을 멈추면(normal 조작 Esc) 그 턴(사용자 글·생각·멈춤 줄)이 대화 창에서
+#     빠지고 글이 입력창에 돌아온다 (보내지 않는다). 다시 그려도·세션을 바꿔 다시 읽어도 대화 창에 없고 입력창의 글은 그 세션에 남는다. UI를 다시
+#     띄우면 대화 창에 없고 입력창은 빈다 (기록에서 다시 넣지 않는다). 글이 나온 뒤 멈추거나 입력창에 글이 있을 때 멈추면 지금 그대로.
+#     porchr-nvim <leader>ac도 같다 ---
+"$BIN" stop > /dev/null
+STATE_BEFORE_RW="$PORCHR_STATE_DIR"
+export PORCHR_SOCKET="$TMP/core-rw.sock" PORCHR_STATE_DIR="$TMP/state-rw"; answered
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/rewind.jsonl" PORCHR_FAKE_DELAY=0.05
+mkdir -p "$SANDBOX/rw"
+RA="$("$BIN" new --cwd "$SANDBOX/rw")"
+RB="$("$BIN" new --cwd "$SANDBOX/rw")"
+"$BIN" rename "$RA" "되감기 세션" > /dev/null
+"$BIN" rename "$RB" "옆 세션 rw" > /dev/null
+user_msgs() { "$BIN" events "$1" | grep -c '"kind":"user_message_chunk"' || true; }
+printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n' > "$PORCHR_CONFIG"
+ui "$RA"
+wait_for "┌ 입력 ─" || fail "normal 조작 (되감기)"
+text "되돌릴 질문"; keys Enter
+wait_for "❯ 되돌릴 질문" || fail "보낸 글이 대화 창에"
+wait_for "생각 (" || fail "생각이 나온다"
+has "답 1의 줄" && fail "아직 글이 없어야 시험이 뜻이 있다"
+keys Escape
+wait_for "│되돌릴 질문" || fail "생각만 나온 턴을 빈 입력창에서 멈추면 글이 입력창에 돌아온다"
+has "❯ 되돌릴 질문" && fail "되감은 턴의 사용자 글은 대화 창에서 빠진다"
+has "생각 (" && fail "되감은 턴의 생각도 빠진다"
+has "Interrupted" && fail "되감은 턴의 멈춤 줄도 빠진다"
+sleep 0.5
+[ "$(user_msgs "$RA")" = 1 ] || fail "입력창에 넣기만 하고 보내지 않는다 ($(user_msgs "$RA"))"
+"${TM[@]}" resize-window -t ui -x 90 -y 36; sleep 0.3
+has "❯ 되돌릴 질문" && fail "다시 그려도 되감은 턴은 대화 창에 없다"
+has "│되돌릴 질문" || fail "다시 그려도 입력창에 되돌린 글"
+"${TM[@]}" resize-window -t ui -x 100 -y 36; sleep 0.2
+keys C-x; text "s"; wait_for "┌ 세션 고르기 (" || fail "Ctrl+X s 세션 고르기 (되감기)"
+text "옆 세션"; sleep 0.3; keys Enter
+wait_session "$RB" || fail "옆 세션으로 바꾼다"
+keys C-x; text "s"; wait_for "┌ 세션 고르기 (" || fail "세션 고르기 다시"
+text "되감기 세션"; sleep 0.3; keys Enter
+wait_session "$RA" || fail "되감은 세션으로 돌아온다"
+wait_for "│되돌릴 질문" || fail "세션을 바꿔도 입력창의 글은 그 세션에 남는다"
+has "❯ 되돌릴 질문" && fail "세션을 바꿔 다시 읽어도 되감은 턴은 대화 창에 없다"
+has "생각 (" && fail "세션을 바꿔 다시 읽어도 생각은 없다"
+keys C-c; sleep 0.2; keys C-c; sleep 0.2; keys C-c; wait_for "\[ui 끝남\]" || fail "나가기 (되감기)"
+ui "$RA"
+wait_for "┌ 입력 ─" || fail "다시 띄운 UI"
+sleep 0.5
+has "❯ 되돌릴 질문" && fail "UI를 다시 띄워도 되감은 턴은 대화 창에 없다"
+has "│되돌릴 질문" && fail "다시 띄운 UI는 기록에서 입력창에 다시 넣지 않는다"
+pass "멈춘 턴 되돌리기: 생각만 나온 턴을 빈 입력창에서 Esc로 멈추면 그 턴이 대화 창에서 빠지고 글이 입력창에 (보내지 않는다), 다시 그리기·세션 바꾸기·UI 다시 띄우기"
+# 글이 나온 뒤 멈춤 → 그대로
+text "글이 나온 뒤"; keys Enter
+wait_for "답 2의 줄 3" || fail "글이 나온다"
+keys Escape
+wait_for "✻ Interrupted after" || fail "글이 나온 뒤 멈추면 멈춤 줄"
+sleep 0.5
+has "❯ 글이 나온 뒤" || fail "글이 나온 뒤 멈추면 사용자 글이 남는다"
+has "답 2의 줄 3" || fail "글이 나온 뒤 멈추면 글이 남는다"
+has "│글이 나온 뒤" && fail "글이 나온 뒤 멈추면 입력창은 빈다"
+# 입력창에 글이 있을 때 멈춤 → 그대로
+text "셋째 질문"; keys Enter
+wait_for "❯ 셋째 질문" || fail "셋째 질문"
+wait_count "생각 (" 2 || fail "셋째 질문의 생각"
+text "쓰던 글"
+keys Escape
+wait_count "✻ Interrupted after" 2 || fail "입력창에 글이 있을 때 멈춘다"
+sleep 0.5
+has "❯ 셋째 질문" || fail "입력창에 글이 있으면 되감지 않는다 (사용자 글이 남는다)"
+has "│쓰던 글" || fail "입력창의 쓰던 글은 그대로"
+has "│셋째 질문" && fail "입력창에 글이 있으면 되돌린 글을 넣지 않는다"
+has "쓰던 글셋째" && fail "입력창의 글에 되돌린 글을 붙이지 않는다"
+pass "멈춘 턴 되돌리기: 글이 나온 뒤 멈추거나 입력창에 글이 있으면 그대로"
+keys C-c; sleep 0.2; keys C-c; sleep 0.2; keys C-c; wait_for "\[ui 끝남\]" || fail "나가기 (되감기 둘)"
+# porchr-nvim <leader>ac
+printf "$KO" > "$PORCHR_CONFIG"
+ui "$RB"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (되감기)"
+text "i"; text "nvim에서 되돌릴 글"; keys Enter
+wait_for "❯ nvim에서 되돌릴 글" || fail "porchr-nvim: 보낸 글"
+wait_for "생각 (" || fail "porchr-nvim: 생각이 나온다"
+wait_for "입력 · NORMAL" || fail "porchr-nvim: 보낸 뒤 NORMAL"
+keys Space; text "ac"
+wait_for "│nvim에서 되돌릴 글" || fail "porchr-nvim <leader>ac도 빈 입력창이면 글을 입력창에"
+has "❯ nvim에서 되돌릴 글" && fail "porchr-nvim: 되감은 턴은 대화 창에서 빠진다"
+pass "멈춘 턴 되돌리기: porchr-nvim <leader>ac"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+"$BIN" stop > /dev/null
+export PORCHR_SOCKET="$TMP/core.sock" PORCHR_STATE_DIR="$STATE_BEFORE_RW"
+unset PORCHR_FAKE_DELAY
 
 UI_TMUX_PASSED=1
 echo "PASS"
