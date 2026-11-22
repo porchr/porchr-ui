@@ -740,6 +740,10 @@ impl Transcript {
                     self.status.rate_limit = Some(r.clone());
                     self.status.rate_limit_ts = Some(ev.ts);
                 }
+                // 멈춘 턴을 에이전트의 대화에서 되감았다 (porchr#27): 에이전트가 모르는 글을 화면에만 남기지 않게 그 턴을 뺀다
+                EventBody::TurnRewound(r) => {
+                    self.rewind(r.prompt_seq);
+                }
                 body => {
                     self.apply_body(body);
                     // 턴 끝 줄의 걸린 시간·시각은 이벤트 시각으로 (턴 시작은 아직 지우지 않았다: 쉼 상태는 턴 끝 뒤에 온다)
@@ -757,6 +761,20 @@ impl Transcript {
         while self.seqs.len() < self.items.len() {
             self.seqs.push(ev.seq);
         }
+        true
+    }
+
+    /// 되감은 턴을 뺀다: 사용자 글(`prompt_seq`의 이벤트가 만든 블록)부터 끝까지 (그 턴의 생각·멈춤 줄·턴 끝 줄). 코어는 되감기 답을
+    /// 받을 때까지 다음 턴을 열지 않아서 그 뒤의 블록은 모두 그 턴 것이다. 그 seq가 만든 블록이 사용자 글이 아니면(기록이 어긋났다)
+    /// 아무것도 빼지 않는다. 뺐으면 true
+    pub fn rewind(&mut self, prompt_seq: u64) -> bool {
+        let at = self.seqs.partition_point(|s| *s < prompt_seq);
+        if self.seqs.get(at) != Some(&prompt_seq) || !matches!(self.items.get(at), Some(Item::User { .. })) {
+            return false;
+        }
+        self.items.truncate(at);
+        self.seqs.truncate(at);
+        self.suggestion = None;
         true
     }
 

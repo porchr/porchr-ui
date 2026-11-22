@@ -80,6 +80,13 @@ impl Body {
         self.buf.text()
     }
 
+    /// 블록이 `n`개로 줄었다 (되감은 턴, porchr#27): 아직 그리지 않은 블록으로 가라던 것이 그 뒤면 버린다 (다음 턴의 블록이 그 번호를 쓴다)
+    pub fn items_cut(&mut self, n: usize) {
+        if self.pending_item.is_some_and(|i| i >= n) {
+            self.pending_item = None;
+        }
+    }
+
     pub fn cursor(&self) -> usize {
         self.buf.cursor()
     }

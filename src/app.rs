@@ -1115,10 +1115,17 @@ impl App {
                     self.state.error(t!("app.respond_failed", error = format!("{e:#}")));
                 }
             }
-            Effect::Cancel => match self.client.call(method::SESSION_CANCEL, SessionRef { session_id: sid }).await {
-                Ok(_) => self.state.notify(t!("app.cancel_sent")),
-                Err(e) => self.state.error(t!("app.cancel_failed", error = format!("{e:#}"))),
-            },
+            Effect::Cancel => {
+                // 입력창이 비었으면 멈춘 턴의 글을 되돌려 받아도 된다 (porchr#27, rewind.rs). 답보다 이벤트가 먼저 와도 받게 보내기 전에 둔다
+                let allow_rewind = self.state.cancel_allows_rewind();
+                match self.client.call(method::SESSION_CANCEL, porchr_proto::rpc::CancelParams { session_id: sid, allow_rewind }).await {
+                    Ok(_) => self.state.notify(t!("app.cancel_sent")),
+                    Err(e) => {
+                        self.state.rewind_wanted = false;
+                        self.state.error(t!("app.cancel_failed", error = format!("{e:#}")));
+                    }
+                }
+            }
             Effect::NewSession(cwd) => {
                 if let Err(e) = self.switch_to_new_session(cwd, None).await {
                     self.state.error(t!("app.new_session_failed", error = format!("{e:#}")));
