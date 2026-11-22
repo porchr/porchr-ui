@@ -8,6 +8,22 @@
 
 use std::collections::{HashMap, HashSet};
 
+/// 고른 세션(`ids`)에서 코어에 보낼 지우기와 지우는 중 표시를 붙일 세션 (`with`: main의 sub도 같이 지운다).
+/// 이미 지우는 중인 세션은 보내지 않는다 (코어도 받지 않는다: 앞 지우기가 끝을 알린다). 같이 지우면 보낼 main의 고른 sub는 따로 보내지
+/// 않는다 (main이 이미 지우는 중이면 그 sub는 따로 보낸다). 표시는 보낼 것과, 같이 지우면 그 main 아래 지우는 중이 아닌 sub
+pub fn plan(ids: &[String], with: bool, list: &[porchr_proto::SessionInfo]) -> (Vec<String>, Vec<String>) {
+    let get = |id: &str| list.iter().find(|i| i.session_id == id);
+    let live: HashSet<&str> = ids.iter().map(String::as_str).filter(|id| !get(id).is_some_and(|i| i.deleting)).collect();
+    let parent_sent = |id: &str| with && get(id).and_then(|i| i.parent_session_id.as_deref()).is_some_and(|p| live.contains(p));
+    let send: Vec<String> = ids.iter().filter(|id| live.contains(id.as_str()) && !parent_sent(id)).cloned().collect();
+    let mut marked = send.clone();
+    if with {
+        let sent: HashSet<&str> = send.iter().map(String::as_str).collect();
+        marked.extend(list.iter().filter(|i| !i.deleting && i.parent_session_id.as_deref().is_some_and(|p| sent.contains(p))).map(|i| i.session_id.clone()));
+    }
+    (send, marked)
+}
+
 /// 끝난 묶음의 알림 거리
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
@@ -76,8 +92,10 @@ impl DeleteBatches {
         self.next
     }
 
-    /// 지우기 답이 다 왔다. `listed`: 그 세션이 지금 목록에 있나 (옛 코어는 답 전에 지웠다)
-    pub fn answered(&mut self, id: u64, answers: Vec<Answer>, listed: impl Fn(&str) -> bool) -> Option<Outcome> {
+    /// 지우기 답이 다 왔다. `look`: 그 세션이 지금 목록에 있으면 (지우는 중인가, 보이는 이름) (옛 코어는 답 전에 지웠다).
+    /// 답을 받지 못한 지우기가 다시 붙은 뒤에 오면 목록은 코어의 것이다: 지우는 중이 아니면 못 지운 것 (까닭은 `missed`)
+    pub fn answered(&mut self, id: u64, answers: Vec<Answer>, look: impl Fn(&str) -> Option<(bool, String)>, missed: &str) -> Option<Outcome> {
+        let listed = |id: &str| look(id).is_some();
         let at = self.batches.iter().position(|b| b.id == id)?;
         let b = &mut self.batches[at];
         // 보낸 지우기의 답은 한 번에 다 온다
@@ -108,10 +126,15 @@ impl DeleteBatches {
                         }
                     } else if let Some(m) = b.early_failed.remove(&session_id) {
                         b.errors.push(m);
-                    } else if listed(&session_id) {
-                        b.pending.insert(session_id);
                     } else {
-                        b.done += 1;
+                        match look(&session_id) {
+                            // 끊긴 채면 UI가 붙인 표시가 그대로다: 다시 붙을 때 가른다
+                            Some((true, _)) => {
+                                b.pending.insert(session_id);
+                            }
+                            Some((false, label)) => b.errors.push(format!("{label}: {missed}")),
+                            None => b.done += 1,
+                        }
                     }
                 }
             }
@@ -204,6 +227,32 @@ impl DeleteBatches {
 mod tests {
     use super::*;
 
+    #[test]
+    fn plan_skips_deleting_sessions_and_subs_of_sent_mains() {
+        use crate::sessions::tests::info;
+        use porchr_proto::SessionState::Idle;
+        let at = |id: &str, parent: Option<&str>, deleting: bool| porchr_proto::SessionInfo { parent_session_id: parent.map(String::from), deleting, ..info(id, Idle, 1, 1) };
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // m (sub s1·s2), 이미 지우는 중인 main d (그 아래 따로 표시가 풀린 sub ds), 혼자인 x
+        let list = vec![at("m", None, false), at("s1", Some("m"), false), at("s2", Some("m"), false), at("d", None, true), at("ds", Some("d"), false), at("x", None, false)];
+        let (send, marked) = plan(&ids(&["m", "s1", "x"]), true, &list);
+        assert_eq!((send, marked), (ids(&["m", "x"]), ids(&["m", "x", "s1", "s2"])), "같이 지우면 고른 sub는 main이 보낸다");
+        let (send, marked) = plan(&ids(&["m", "s1"]), false, &list);
+        assert_eq!((send, marked), (ids(&["m", "s1"]), ids(&["m", "s1"])), "main만 지우면 고른 sub도 따로");
+        // 이미 지우는 중인 main과 그 아래 고른 sub: main은 보내지 않고, sub는 따로 보낸다 (main이 보낸다고 보고 빠지지 않는다)
+        let (send, marked) = plan(&ids(&["d", "ds"]), true, &list);
+        assert_eq!((send, marked), (ids(&["ds"]), ids(&["ds"])));
+        assert_eq!(plan(&ids(&["d"]), true, &list), (vec![], vec![]), "다 지우는 중이면 보낼 것이 없다");
+    }
+
+    fn yes(id: &str) -> Option<(bool, String)> {
+        Some((true, id.to_string()))
+    }
+
+    fn no(_: &str) -> Option<(bool, String)> {
+        None
+    }
+
     fn acc(ids: &[&str]) -> Answer {
         Answer::Accepted { sessions: ids.iter().map(|i| (i.to_string(), format!("/st/trash/{i}"))).collect() }
     }
@@ -212,7 +261,7 @@ mod tests {
     fn a_batch_ends_when_every_accepted_session_is_removed() {
         let mut d = DeleteBatches::default();
         let b = d.start(2, ["m".to_string(), "s".to_string(), "x".to_string()]);
-        assert_eq!(d.answered(b, vec![acc(&["m", "s"]), acc(&["x"])], |_| true), None, "받기만 했다");
+        assert_eq!(d.answered(b, vec![acc(&["m", "s"]), acc(&["x"])], yes, "x"), None, "받기만 했다");
         assert!(d.waiting_for("s"));
         assert_eq!(d.removed("m", Some("/st/trash/m")), None);
         assert_eq!(d.removed("x", Some("/st/trash/x")), None);
@@ -228,11 +277,11 @@ mod tests {
         let mut d = DeleteBatches::default();
         let b = d.start(1, ["m".to_string()]);
         assert_eq!(d.removed("m", Some("/st/trash/m-17")), None, "답이 오기 전: 적어 둔다");
-        let o = d.answered(b, vec![acc(&["m"])], |_| false).unwrap();
+        let o = d.answered(b, vec![acc(&["m"])], no, "x").unwrap();
         assert_eq!(o, Outcome { done: 1, trash: Some("/st/trash".into()), errors: vec![] });
         // 같이 지운 sub처럼 묶음이 몰랐던 세션도: 목록에 없으면 지운 것
         let b = d.start(1, ["n".to_string()]);
-        assert_eq!(d.answered(b, vec![acc(&["n", "n-sub"])], |id| id == "n"), None, "n은 아직 지우는 중");
+        assert_eq!(d.answered(b, vec![acc(&["n", "n-sub"])], |id: &str| (id == "n").then(|| (true, id.to_string())), "x"), None, "n은 아직 지우는 중");
         let o = d.removed("n", Some("/st/trash/n")).unwrap();
         assert_eq!(o.done, 2, "목록에 없던 n-sub는 지운 것으로 셌다: {o:?}");
     }
@@ -244,7 +293,7 @@ mod tests {
         let b = d.start(2, ["a".to_string(), "b".to_string()]);
         assert_eq!(d.failed("a", "첫째", "휴지통으로 옮기지 못했다"), Ok(None), "적어 둔다 (따로 알리지 않는다)");
         assert_eq!(d.removed("b", Some("/st/trash/b")), None);
-        let o = d.answered(b, vec![acc(&["a"]), acc(&["b"])], |_| true).expect("둘 다 이미 끝났다");
+        let o = d.answered(b, vec![acc(&["a"]), acc(&["b"])], yes, "x").expect("둘 다 이미 끝났다");
         assert_eq!(o, Outcome { done: 1, trash: Some("/st/trash".into()), errors: vec!["첫째: 휴지통으로 옮기지 못했다".into()] });
     }
 
@@ -253,7 +302,7 @@ mod tests {
         let mut d = DeleteBatches::default();
         let b = d.start(2, ["m".to_string(), "x".to_string()]);
         let refused = Answer::Refused { label: "둘째".into(), message: "지우는 중이다".into() };
-        assert_eq!(d.answered(b, vec![acc(&["m"]), refused], |_| true), None);
+        assert_eq!(d.answered(b, vec![acc(&["m"]), refused], yes, "x"), None);
         let o = d.failed("m", "첫째", "휴지통으로 옮기지 못했다").unwrap().unwrap();
         assert_eq!(o.done, 0);
         assert_eq!(o.errors, vec!["둘째: 지우는 중이다".to_string(), "첫째: 휴지통으로 옮기지 못했다".to_string()]);
@@ -264,7 +313,7 @@ mod tests {
     fn all_refused_ends_at_once() {
         let mut d = DeleteBatches::default();
         let b = d.start(1, ["a".to_string()]);
-        let o = d.answered(b, vec![Answer::Refused { label: "a".into(), message: "옛 코어".into() }], |_| true).unwrap();
+        let o = d.answered(b, vec![Answer::Refused { label: "a".into(), message: "옛 코어".into() }], yes, "x").unwrap();
         assert_eq!(o.errors.len(), 1);
     }
 
@@ -272,7 +321,7 @@ mod tests {
     fn reconnect_counts_sessions_that_vanished_meanwhile() {
         let mut d = DeleteBatches::default();
         let b = d.start(1, ["m".to_string(), "s".to_string(), "t".to_string()]);
-        d.answered(b, vec![acc(&["m", "s", "t"])], |_| true);
+        d.answered(b, vec![acc(&["m", "s", "t"])], yes, "x");
         // m은 끊긴 동안 지워졌고, t는 끊긴 동안 못 지웠다(표시가 풀려 목록에 남았다), s는 아직 지우는 중
         let look = |id: &str| match id {
             "s" => Some((true, "s".to_string())),
@@ -289,11 +338,11 @@ mod tests {
         // 앞 묶음 A가 받아 기다리는 세션 x를 뒤 묶음 B도 지울 줄 안다 (답을 기다리는 동안): x의 끝은 A로 간다
         let mut d = DeleteBatches::default();
         let a = d.start(1, ["x".to_string()]);
-        d.answered(a, vec![acc(&["x"])], |_| true);
+        d.answered(a, vec![acc(&["x"])], yes, "x");
         let b = d.start(1, ["x".to_string(), "y".to_string()]);
         let o = d.removed("x", Some("/st/trash/x")).expect("A가 끝난다");
         assert_eq!(o.done, 1);
-        let o = d.answered(b, vec![acc(&["y"])], |_| false).unwrap();
+        let o = d.answered(b, vec![acc(&["y"])], no, "x").unwrap();
         assert_eq!((o.done, o.errors.len()), (1, 0));
     }
 
@@ -302,9 +351,15 @@ mod tests {
         // 답을 받지 못했다 (끊겼다): 목록에 있으면 기다리고, 없으면 지운 것
         let mut d = DeleteBatches::default();
         let b = d.start(2, ["a".to_string(), "b".to_string()]);
-        let o = d.answered(b, vec![Answer::Unknown { session_id: "a".into() }, Answer::Unknown { session_id: "b".into() }], |id| id == "a");
-        assert_eq!(o, None, "a는 목록에 있다");
+        let look = |id: &str| (id == "a").then(|| (true, id.to_string()));
+        let o = d.answered(b, vec![Answer::Unknown { session_id: "a".into() }, Answer::Unknown { session_id: "b".into() }], look, "x");
+        assert_eq!(o, None, "a는 목록에 있다 (지우는 중 표시 그대로)");
         let o = d.reconcile(|_| None, "x").pop().unwrap();
         assert_eq!(o.done, 2);
+        // 다시 붙은 뒤에 온 답: 목록(코어의 것)에 지우는 중이 아닌 채 있으면 못 지운 것 (reconcile은 이미 돌았다)
+        let b = d.start(1, ["c".to_string()]);
+        assert!(d.reconcile(|_| None, "x").is_empty(), "답을 기다리는 묶음은 건드리지 않는다");
+        let o = d.answered(b, vec![Answer::Unknown { session_id: "c".into() }], |id: &str| Some((false, format!("세션 {id}"))), "까닭 모름").unwrap();
+        assert_eq!(o.errors, vec!["세션 c: 까닭 모름".to_string()]);
     }
 }

@@ -337,7 +337,9 @@ impl App {
                         }
                     }
                 }
-                if let Some(o) = self.deletes.answered(batch, answers, |id| self.state.sessions.get(id).is_some()) {
+                let sessions = &self.state.sessions;
+                let missed = t!("app.delete_missed");
+                if let Some(o) = self.deletes.answered(batch, answers, |id| sessions.get(id).map(|i| (i.deleting, crate::sessions::label(i))), &missed) {
                     self.delete_outcome(o);
                 }
             }
@@ -1381,24 +1383,10 @@ impl App {
     /// 있으면 지금 다른 세션으로 간다. `session.delete`는 뒤에서 보낸다 (코어는 받으면 바로 답하고 뒤에서 지운다: 그동안 화면·키는 그대로).
     /// 다 지우면(`sessions.removed`) 알림 하나. 앞 main과 같이 지울 고른 sub는 따로 보내지 않는다 (목록에 없는 id는 코어에 묻는다)
     async fn delete_sessions(&mut self, ids: Vec<String>, children: DeleteChildren) {
-        let sessions = &self.state.sessions;
-        let picked: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
-        let with = children == DeleteChildren::With;
-        let parent_picked = |id: &str| with && sessions.get(id).and_then(|i| i.parent_session_id.as_deref()).is_some_and(|p| picked.contains(p));
-        // 이미 지우는 중인 세션은 다시 보내지 않는다 (코어도 받지 않는다: 앞 지우기가 끝을 알린다)
-        let deleting = |id: &str| sessions.get(id).is_some_and(|i| i.deleting);
-        let send: Vec<String> = ids.iter().filter(|id| !parent_picked(id) && !deleting(id)).cloned().collect();
+        let (send, marked) = crate::deleting::plan(&ids, children == DeleteChildren::With, &self.state.sessions.list);
         if send.is_empty() {
             self.state.notify(t!("app.already_deleting"));
             return;
-        }
-        // 지우는 중 표시 (코어의 sessions.changed도 곧 온다): 고른 것과, 같이 지우면 그 sub
-        let mut marked: Vec<String> = send.clone();
-        if with {
-            let sent: std::collections::HashSet<&str> = send.iter().map(String::as_str).collect();
-            marked.extend(
-                sessions.list.iter().filter(|i| !i.deleting && i.parent_session_id.as_deref().is_some_and(|p| sent.contains(p))).map(|i| i.session_id.clone()),
-            );
         }
         for id in &marked {
             self.state.sessions.set_deleting(id, true);
