@@ -324,6 +324,8 @@ impl App {
                             let subs = r.deleted_subs.into_iter().map(|d| (d.session_id, d.trash_path));
                             answers.push(crate::deleting::Answer::Accepted { sessions: std::iter::once((r.session_id, r.trash_path)).chain(subs).collect() });
                         }
+                        // 답을 받지 못했다 (코어와 끊겼다): 코어가 받았을 수 있으니 표시는 그대로 두고, 다시 붙을 때 목록으로 가른다
+                        Err(e) if rpc_code(&e).is_none() => answers.push(crate::deleting::Answer::Unknown { session_id: id }),
                         Err(e) => {
                             // 받지 않았다: 먼저 붙인 지우는 중 표시를 푼다 (이미 지우는 중이던 것은 그대로)
                             if rpc_code(&e) != Some(porchr_proto::rpc::code::SESSION_DELETING) {
@@ -692,7 +694,10 @@ impl App {
         if let Ok(list) = Self::session_list(&client).await {
             self.state.sessions.set_all(list);
             // 끊긴 동안 다 지워진 세션 (지우던 묶음의 알림)
-            for o in self.deletes.reconcile(|id| self.state.sessions.get(id).is_some()) {
+            let sessions = &self.state.sessions;
+            let missed = t!("app.delete_missed");
+            let outcomes = self.deletes.reconcile(|id| sessions.get(id).map(|i| (i.deleting, crate::sessions::label(i))), &missed);
+            for o in outcomes {
                 self.delete_outcome(o);
             }
         }
@@ -1380,11 +1385,20 @@ impl App {
         let picked: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
         let with = children == DeleteChildren::With;
         let parent_picked = |id: &str| with && sessions.get(id).and_then(|i| i.parent_session_id.as_deref()).is_some_and(|p| picked.contains(p));
-        let send: Vec<String> = ids.iter().filter(|id| !parent_picked(id)).cloned().collect();
+        // 이미 지우는 중인 세션은 다시 보내지 않는다 (코어도 받지 않는다: 앞 지우기가 끝을 알린다)
+        let deleting = |id: &str| sessions.get(id).is_some_and(|i| i.deleting);
+        let send: Vec<String> = ids.iter().filter(|id| !parent_picked(id) && !deleting(id)).cloned().collect();
+        if send.is_empty() {
+            self.state.notify(t!("app.already_deleting"));
+            return;
+        }
         // 지우는 중 표시 (코어의 sessions.changed도 곧 온다): 고른 것과, 같이 지우면 그 sub
         let mut marked: Vec<String> = send.clone();
         if with {
-            marked.extend(sessions.list.iter().filter(|i| i.parent_session_id.as_deref().is_some_and(|p| picked.contains(p))).map(|i| i.session_id.clone()));
+            let sent: std::collections::HashSet<&str> = send.iter().map(String::as_str).collect();
+            marked.extend(
+                sessions.list.iter().filter(|i| !i.deleting && i.parent_session_id.as_deref().is_some_and(|p| sent.contains(p))).map(|i| i.session_id.clone()),
+            );
         }
         for id in &marked {
             self.state.sessions.set_deleting(id, true);

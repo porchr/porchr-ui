@@ -58,6 +58,8 @@ pub enum Answer {
     Accepted { sessions: Vec<(String, String)> },
     /// 코어가 받지 않았다: 보이는 이름과 까닭
     Refused { label: String, message: String },
+    /// 답을 받지 못했다 (코어와 끊겼다): 코어가 받았을 수 있다. 목록에 있으면 기다리고, 다시 붙을 때 [`DeleteBatches::reconcile`]이 가른다
+    Unknown { session_id: String },
 }
 
 #[derive(Debug, Default)]
@@ -98,6 +100,20 @@ impl DeleteBatches {
                     }
                 }
                 Answer::Refused { label, message } => b.errors.push(format!("{label}: {message}")),
+                Answer::Unknown { session_id } => {
+                    if let Some(moved) = b.early_removed.remove(&session_id) {
+                        b.done += 1;
+                        if let Some(t) = moved {
+                            b.set_trash(&t);
+                        }
+                    } else if let Some(m) = b.early_failed.remove(&session_id) {
+                        b.errors.push(m);
+                    } else if listed(&session_id) {
+                        b.pending.insert(session_id);
+                    } else {
+                        b.done += 1;
+                    }
+                }
             }
         }
         self.finish(at)
@@ -105,11 +121,13 @@ impl DeleteBatches {
 
     /// 세션이 지워졌다 (`sessions.removed`)
     pub fn removed(&mut self, session_id: &str, trash: Option<&str>) -> Option<Outcome> {
-        if let Some(b) = self.early(session_id) {
-            b.early_removed.insert(session_id.to_string(), trash.map(String::from));
+        // 받은 묶음이 먼저 (같은 세션을 뒤 묶음도 지울 줄 알 수 있다: 답 전에 적어 두는 것은 받은 묶음이 없을 때만)
+        let Some(at) = self.batches.iter().position(|b| b.pending.contains(session_id)) else {
+            if let Some(b) = self.early(session_id) {
+                b.early_removed.insert(session_id.to_string(), trash.map(String::from));
+            }
             return None;
-        }
-        let at = self.batches.iter().position(|b| b.pending.contains(session_id))?;
+        };
         let b = &mut self.batches[at];
         b.pending.remove(session_id);
         b.done += 1;
@@ -121,24 +139,34 @@ impl DeleteBatches {
 
     /// 지우지 못했다 (`sessions.delete_failed`). 묶음에 없는 세션이면 `Err(())`: 부르는 쪽이 따로 알린다
     pub fn failed(&mut self, session_id: &str, label: &str, message: &str) -> Result<Option<Outcome>, ()> {
-        if let Some(b) = self.early(session_id) {
+        let Some(at) = self.batches.iter().position(|b| b.pending.contains(session_id)) else {
+            let Some(b) = self.early(session_id) else { return Err(()) };
             b.early_failed.insert(session_id.to_string(), format!("{label}: {message}"));
             return Ok(None);
-        }
-        let Some(at) = self.batches.iter().position(|b| b.pending.contains(session_id)) else { return Err(()) };
+        };
         let b = &mut self.batches[at];
         b.pending.remove(session_id);
         b.errors.push(format!("{label}: {message}"));
         Ok(self.finish(at))
     }
 
-    /// 세션 목록을 다시 받았다 (다시 붙었다): 기다리던 세션이 목록에 없으면 끊긴 동안 지워진 것이다
-    pub fn reconcile(&mut self, listed: impl Fn(&str) -> bool) -> Vec<Outcome> {
+    /// 세션 목록을 다시 받았다 (다시 붙었다). `look`: 그 세션이 목록에 있으면 (지우는 중인가, 보이는 이름). 기다리던 세션이 목록에 없으면
+    /// 끊긴 동안 지워진 것이고, 있는데 지우는 중이 아니면 끊긴 동안 못 지운 것이다 (그 `delete_failed`는 받지 못했다: 까닭은 `missed`)
+    pub fn reconcile(&mut self, look: impl Fn(&str) -> Option<(bool, String)>, missed: &str) -> Vec<Outcome> {
         for b in &mut self.batches {
-            let gone: Vec<String> = b.pending.iter().filter(|s| !listed(s)).cloned().collect();
-            for s in gone {
-                b.pending.remove(&s);
-                b.done += 1;
+            let ids: Vec<String> = b.pending.iter().cloned().collect();
+            for s in ids {
+                match look(&s) {
+                    None => {
+                        b.pending.remove(&s);
+                        b.done += 1;
+                    }
+                    Some((false, label)) => {
+                        b.pending.remove(&s);
+                        b.errors.push(format!("{label}: {missed}"));
+                    }
+                    Some((true, _)) => {}
+                }
             }
         }
         let mut out = vec![];
@@ -243,10 +271,40 @@ mod tests {
     #[test]
     fn reconnect_counts_sessions_that_vanished_meanwhile() {
         let mut d = DeleteBatches::default();
-        let b = d.start(1, ["m".to_string(), "s".to_string()]);
-        d.answered(b, vec![acc(&["m", "s"])], |_| true);
-        assert!(d.reconcile(|id| id == "s").is_empty(), "s는 아직 지우는 중");
+        let b = d.start(1, ["m".to_string(), "s".to_string(), "t".to_string()]);
+        d.answered(b, vec![acc(&["m", "s", "t"])], |_| true);
+        // m은 끊긴 동안 지워졌고, t는 끊긴 동안 못 지웠다(표시가 풀려 목록에 남았다), s는 아직 지우는 중
+        let look = |id: &str| match id {
+            "s" => Some((true, "s".to_string())),
+            "t" => Some((false, "셋째".to_string())),
+            _ => None,
+        };
+        assert!(d.reconcile(look, "까닭을 받지 못했다").is_empty(), "s는 아직 지우는 중");
         let o = d.removed("s", Some("/st/trash/s")).unwrap();
+        assert_eq!((o.done, o.errors), (2, vec!["셋째: 까닭을 받지 못했다".to_string()]));
+    }
+
+    #[test]
+    fn a_session_in_two_batches_ends_the_one_that_got_it() {
+        // 앞 묶음 A가 받아 기다리는 세션 x를 뒤 묶음 B도 지울 줄 안다 (답을 기다리는 동안): x의 끝은 A로 간다
+        let mut d = DeleteBatches::default();
+        let a = d.start(1, ["x".to_string()]);
+        d.answered(a, vec![acc(&["x"])], |_| true);
+        let b = d.start(1, ["x".to_string(), "y".to_string()]);
+        let o = d.removed("x", Some("/st/trash/x")).expect("A가 끝난다");
+        assert_eq!(o.done, 1);
+        let o = d.answered(b, vec![acc(&["y"])], |_| false).unwrap();
+        assert_eq!((o.done, o.errors.len()), (1, 0));
+    }
+
+    #[test]
+    fn an_unknown_answer_waits_while_listed() {
+        // 답을 받지 못했다 (끊겼다): 목록에 있으면 기다리고, 없으면 지운 것
+        let mut d = DeleteBatches::default();
+        let b = d.start(2, ["a".to_string(), "b".to_string()]);
+        let o = d.answered(b, vec![Answer::Unknown { session_id: "a".into() }, Answer::Unknown { session_id: "b".into() }], |id| id == "a");
+        assert_eq!(o, None, "a는 목록에 있다");
+        let o = d.reconcile(|_| None, "x").pop().unwrap();
         assert_eq!(o.done, 2);
     }
 }
