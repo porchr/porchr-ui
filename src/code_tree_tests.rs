@@ -451,6 +451,39 @@ fn narrow_screen_floats_and_closes_on_leave() {
     assert!(!t.open() && t.st.focus == WinName::INPUT, "Enter로 세션을 열어도 (지금 세션) 나가며 닫힌다");
 }
 
+/// 지우는 중인 세션 (porchr#25): 상태 칸에 지우기 아이콘 ✗(TreeDeleting, 기본은 Error 색)이 답 대기 수보다 먼저, 이름은 흐리게(Dim).
+/// nerd 아이콘이면 휴지통 글리프. 고른 줄은 고른 색 그대로
+#[test]
+fn deleting_sessions_show_a_red_delete_icon_and_a_dim_name() {
+    let mut st = state();
+    // [/w/a] a2 s / [/w/b] b2 b1: b1은 답을 기다리는 채로 지운다
+    st.sessions.list[1].deleting = true;
+    st.sessions.list[1].pending_permissions.push(crate::sessions::tests::perm("r"));
+    let mut t = T::new(true, None, st);
+    t.press("<Space>e");
+    let scr = t.frame();
+    let (y, line) = scr.lines().enumerate().find(|(_, l)| l.contains("b1")).expect("b1 줄");
+    assert!(line.contains("✗  b1") && !line.contains("?1"), "지우기 아이콘이 답 대기 수보다 먼저\n{scr}");
+    assert!(!scr.lines().any(|l| l.contains("b2") && l.contains('✗')), "다른 줄은 그대로\n{scr}");
+    let x = cell_of(line, '✗') as u16;
+    let cell = |t: &mut T, x: u16, y: u16| {
+        t.h.fire_ui(&mut t.st, Rect::new(0, 0, t.w, t.ht));
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(t.w, t.ht)).unwrap();
+        term.draw(|f| crate::view::draw(f, &mut t.st)).unwrap();
+        term.backend().buffer()[(x, y)].clone()
+    };
+    let deleting = crate::theme::hl_name("TreeDeleting").fg;
+    assert!(deleting.is_some() && deleting == crate::theme::hl_name("Error").fg, "TreeDeleting은 오류 색 ({deleting:?})");
+    assert_eq!(Some(cell(&mut t, x, y as u16).fg), deleting, "✗는 TreeDeleting");
+    assert_eq!(Some(cell(&mut t, x + 3, y as u16).fg), crate::theme::hl_name("Dim").fg, "이름은 흐리게");
+    crate::icons::use_test_nerd(true);
+    t.press("q");
+    t.press("<Space>e");
+    let scr = t.frame();
+    crate::icons::use_test_nerd(false);
+    assert!(scr.contains("\u{f1f8}  b1"), "nerd: 휴지통 글리프 (theme 플러그인의 nerd 세트)\n{scr}");
+}
+
 /// 커서 줄 바탕은 트리에 있을 때만, 줄 끝까지 (TreeCursorLine). 커서 ❯는 트리에 있을 때 TreeCursor, 아니면 흐리게
 #[test]
 fn cursor_line_is_painted_only_when_focused() {
