@@ -482,6 +482,15 @@ fn deleting_sessions_show_a_red_delete_icon_and_a_dim_name() {
     let scr = t.frame();
     crate::icons::use_test_nerd(false);
     assert!(scr.contains("\u{f1f8}  b1"), "nerd: 휴지통 글리프 (theme 플러그인의 nerd 세트)\n{scr}");
+    // 그 줄에서 Enter: 바꾸기는 엔진에 맡기고(엔진이 알리기만 한다) 트리에 머문다
+    t.press("G");
+    assert_eq!(t.cursor(), "b1");
+    let effects = t.press("<CR>");
+    assert!(effects.contains(&Effect::SwitchSession("b1".into())), "{effects:?}");
+    assert_eq!(t.st.focus, WinName::TREE, "지우는 중인 줄에서는 트리에 머문다");
+    t.press("k");
+    let effects = t.press("<CR>");
+    assert!(effects.contains(&Effect::SwitchSession("b2".into())) && t.st.focus != WinName::TREE, "다른 줄은 그대로 대화 쪽으로: {effects:?}");
 }
 
 /// 커서 줄 바탕은 트리에 있을 때만, 줄 끝까지 (TreeCursorLine). 커서 ❯는 트리에 있을 때 TreeCursor, 아니면 흐리게
