@@ -142,3 +142,42 @@ fn normal_keymap_arrows_walk_sent_messages_from_the_edge_lines() {
     assert!(asked(&e).is_some_and(|(_, scope, _)| scope == "all"), "Ctrl+R은 보낸 글 찾기 창: {e:?}");
     assert!(t.frame().contains("보낸 글 찾기"));
 }
+
+/// porchr-nvim에서 바꿔 쓰기(`R`)·블록 넣기(`Ctrl+v` `I`) 도중 불러와도 지금 모드대로: 불러온 글은 바꿔 쓰기 그대로 덮어 쓰고, 되살린 쓰던 글은
+/// 둔 때의 블록 넣기를 다른 줄에 하지 않는다
+#[test]
+fn recalls_follow_replace_mode_and_drop_a_pending_block_insert() {
+    let mut t = T::new(true, None, sessions());
+    t.st.input.set_text("abc");
+    t.press("0RX");
+    assert_eq!(t.st.input.text(), "Xbc");
+    assert!(t.press("<C-p>").contains(&Effect::LoadPromptHistory { session_id: "s1".into() }));
+    t.st.history_loaded("s1", vec!["hello".into()]);
+    t.st.input.set_cursor(0);
+    t.press("Z");
+    assert_eq!(t.st.input.text(), "Zello", "바꿔 쓰기 모드면 불러온 글도 덮어 쓴다");
+    t.press("<Esc>");
+    let mut t = T::new(true, None, sessions());
+    t.st.input.set_text("aaa\nbbb\nccc");
+    t.press("gg0<C-v>jjIX");
+    t.press("<C-p>");
+    t.st.history_loaded("s1", vec!["hello".into()]);
+    t.press("<Esc><C-n>");
+    assert_eq!(t.st.input.text(), "Xaaa\nbbb\nccc", "쓰던 글로 (블록 넣기는 끝났다)");
+    t.press("ggAY<Esc>");
+    assert_eq!(t.st.input.text(), "XaaaY\nbbb\nccc", "둔 때의 블록 넣기가 다른 줄에 들지 않는다");
+}
+
+/// 대화 창에서 열었거나 입력창을 꺼 두었어도 고른 글은 보이는 입력창으로 (포커스도 입력창)
+#[test]
+fn history_window_puts_the_text_in_a_shown_and_focused_input() {
+    let mut t = history_t(sessions());
+    t.st.input_shown = false;
+    t.st.set_focus(crate::wins::WinName::TRANSCRIPT);
+    let (id, _, _) = asked(&t.run("search.history")).unwrap();
+    answer(&mut t, id, vec![item("s1", 7, "둘째 글")], false);
+    t.press("<CR>");
+    assert_eq!(t.st.input.text(), "둘째 글");
+    assert!(t.st.input_shown, "입력창을 켠다");
+    assert_eq!(t.st.focus, crate::wins::WinName::INPUT, "포커스는 입력창");
+}

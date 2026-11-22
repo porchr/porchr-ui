@@ -116,7 +116,7 @@ impl UiState {
 
     /// 둔 입력을 입력창에 놓는다: 지금 모드에 맞추고, 자동완성은 이 글을 새로 친 글로 보지 않는다
     fn put_input(&mut self, mut t: TextInput) {
-        t.settle_mode(self.input.in_insert(), self.vi_normal);
+        t.settle_mode(self.input.in_insert(), self.input.replacing(), self.vi_normal);
         self.input = t;
         self.input_settled();
     }
@@ -129,8 +129,13 @@ impl UiState {
     }
 
     /// `input.set{text}` (보낸 글 찾기 창에서 고른 글 등): 입력창 글을 그 글로 바꾼다. 보내지 않는다. 실행 취소 한 번으로 그 앞 글로
-    /// (불러오는 중이었으면 쓰던 글로 돌아온 뒤에 바꾼다: 되돌리면 쓰던 글)
+    /// (불러오는 중이었으면 쓰던 글로 돌아온 뒤에 바꾼다: 되돌리면 쓰던 글). 바꾼 글이 보이게 입력창을 켜고 포커스를 옮긴다
+    /// (`$EDITOR`로 고친 글과 같다: 대화 창에서 찾기 창을 열었거나 입력창을 꺼 두었어도 모르는 새 쓰던 글이 바뀌지 않게)
     pub fn input_set(&mut self, text: &str) {
+        self.input_shown = true;
+        if self.focus != crate::wins::WinName::INPUT {
+            self.set_focus(crate::wins::WinName::INPUT);
+        }
         self.history_return();
         let normal = self.vi_normal;
         self.input.replace_all(text.to_string(), normal);
