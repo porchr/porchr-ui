@@ -16,6 +16,7 @@ The design records (ADR) linked below are in the porchr repository and are writt
 - **Search sessions:** search the records of all sessions (prompts, answers, thoughts, tool titles, question dialogs, boards, agent output) and go to that message
 - **Context board:** decisions, open questions, to-dos and notes in a pane on the right. Claude writes them with porchr's MCP tools and you edit them too. Choosing an item goes to the message it came from
 - **Completion:** slash commands, `@` file paths, words from the input box, the text you sent and the conversation, and the next prompt Claude suggests
+- **Sent message recall:** previous and next sent messages in the input box (this session, then the other sessions in the same folder, like a shell's or Claude Code's history), and a sent message search window
 - **Plugins:** Lua 5.4 plugins draw the screens (windows, layout, highlight groups, themes, icons) and bind keys and define modes. The default keymap plugin is porchr-nvim (nvim-style); porchr-code's `keymap` is the normal one (Claude Code-like). The first-run window lets you pick
 - **Themes, icons, two languages:** color themes, plain or Nerd Font icons, English and Korean text
 
@@ -159,6 +160,11 @@ The answer pane, the first-run window, confirm windows, and the list, session pi
 - **Writing while looking at the board:** if the conversation pane was showing something other than the bottom (after Enter·`p` in the board, or after moving up in the conversation pane), it keeps that place when you go to the input box (like an nvim window). A block previewed with `p` keeps its bar (▌) while you are in the input box, and entering the conversation pane puts the cursor on it. After you send, it follows the bottom (the new answer) again
 - While the board is docked, notifications appear to its left. Code: `src/board.rs` (sections), `src/board_state.rs`
 
+
+### Sent message recall
+
+- Engine actions `input.history_prev`·`input.history_next` (porchr-nvim input box Ctrl+P/N; with the normal controls ↑ on the first line and ↓ on the last): they bring the core's list of sent messages (`prompt_history.list`: what the user sent and the core received, exactly as sent; this session, then the other sessions in the same folder, newest first, 100 of them) into the input box one by one. The first step back keeps the draft and its cursor aside; going past the newest message brings it back (text that was never sent is not in the history). Edits to a recalled message stay in its slot until it is sent or the draft comes back; the history itself does not change. A recalled message does not open the completion menu
+- The sent message search window is drawn by the screen bundle porchr-code's `pickers` (`search.history`, Ctrl+T in the window changes the scope). porchr-ui provides reading the list (`porchr.fetch("prompt_history")`) and putting the picked text in the input box (`input.set{text}`: it does not send). Code: `src/prompt_history.rs`
 
 ### Completion
 
