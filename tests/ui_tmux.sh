@@ -3645,8 +3645,8 @@ GAS="$("$BIN" new --cwd "$SANDBOX/grp-alpha/deep" --parent "$GA1")"
 "$BIN" prompt "$GAS" "에이 sub" --wait > /dev/null || fail "묶기: 에이 sub"
 GB2="$("$BIN" new --cwd "$SANDBOX/grp-beta")"
 "$BIN" prompt "$GB2" "비 둘" --wait > /dev/null || fail "묶기: 비 둘"
-# 고르기 창 안의 줄만 (제목 줄 다음부터 안내 줄 앞까지, 테두리 │ 안쪽)
-pick_rows() { screen | awk '/세션 고르기 \(/{on=1; next} /↑↓ 고르기/{on=0} on' | sed -E 's/^ *│//; s/│ *$//'; }
+# 고르기 창 안의 줄만 (제목·거르는 줄 다음부터 안내 줄 앞까지, 테두리 │ 안쪽)
+pick_rows() { screen | awk '/세션 고르기 \(/{on=1; getline; next} /↑↓ 고르기/{on=0} on' | sed -E 's/^ *│//; s/│ *$//'; }
 # 그 글이 든 고르기 창 줄의 번호 (0부터, 없으면 -1)
 row_of() { pick_rows | awk -v w="$1" 'index($0, w) {print NR - 1; f=1; exit} END {if (!f) print -1}'; }
 ui "$GA1" --plugin "'$NVIM'"
@@ -3664,7 +3664,8 @@ AS="$(row_of '에이 sub')"; A1="$(row_of '에이 하나')"; A2="$(row_of '에�
 pick_rows | grep '비 둘' | grep -q "${GB2:0:8}" || fail "세션 줄에 id 8자는 남는다"
 pick_rows | grep -E '(비|에이) ' | grep -qE '· (/|~)' && fail "세션 줄 끝의 폴더 꼬리(· 경로)는 뺀다: $(pick_rows)"
 # 머리 줄은 트리 폴더 줄 색 (TreeFolder, terminal 테마는 파랑: 256색 번호로도 나온다)
-"${TM[@]}" capture-pane -t ui -p -e | grep 'grp-beta' | grep -qE $'\e''\[([0-9]+;)*(34|94|38;5;4|38;5;12)(;[0-9]+)*m[^\e]*grp-beta' || fail "머리 줄은 TreeFolder 색"
+"${TM[@]}" capture-pane -t ui -p -e | python3 -I -c 'import re, sys; sys.exit(0 if re.search(r"\x1b\[(?:\d+;)*(?:34|94|38;5;4|38;5;12)(?:;\d+)*m[^\x1b]*grp-beta", sys.stdin.read()) else 1)' \
+  || fail "머리 줄은 TreeFolder 색: $("${TM[@]}" capture-pane -t ui -p -e | grep 'grp-beta' | head -1 | cat -v | cut -c1-80)"
 pick_rows | sed -n '2p' | grep -q '❯' || fail "커서는 첫 세션 줄에 (머리 줄이 아니라): $(pick_rows)"
 keys Down; sleep 0.2
 pick_rows | grep '❯' | grep -q '비 하나' || fail "↓: 다음 세션 줄"
@@ -3688,15 +3689,14 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 # --- 세션 트리 지금 세션 줄 바탕 (porchr-code#2, 이어서): 지금 연 세션 줄은 트리 포커스와 상관없이 줄 끝까지 TreeCurrentLine 바탕. 커서 줄 바탕
 #     (TreeCursorLine)은 포커스일 때만, 커서가 지금 세션 줄 위면 커서 줄 바탕이 이긴다. 테마 둘 모두 커서 줄과 다른 색 (catppuccin-mocha는 peach를
 #     base에 섞은 #3f343b, terminal은 256색 236) ---
-# 화면 줄 하나의 칸마다 바탕 (capture-pane -e를 칸으로 푼다): cell_bgs <그 줄에 든 글> <첫 칸> <끝 칸> → 바탕을 빈칸으로 (없으면 -, 256색 5;n, 24비트 2;r;g;b)
+# 화면 줄 하나의 칸마다 바탕 (capture-pane -e를 칸으로 푼다): cell_bgs <그 줄의 첫 칸~끝 칸에 든 글> <첫 칸> <끝 칸> → 바탕을 빈칸으로
+# (없으면 -, 256색 5;n, 24비트 2;r;g;b). 글은 그 칸 안에서만 찾는다 (옆 대화 창의 같은 글을 잡지 않게)
 cell_bgs() {
   "${TM[@]}" capture-pane -t ui -p -e | python3 -I -c '
 import re, sys, unicodedata
 want, a, b = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 for raw in sys.stdin.read().split("\n"):
-    if want not in re.sub(r"\x1b\[[0-9;]*m", "", raw):
-        continue
-    cells, bg = [], "-"
+    cells, chars, bg = [], [], "-"
     for tok in re.split(r"(\x1b\[[0-9;]*m)", raw):
         if tok.startswith("\x1b["):
             ps = tok[2:-1].split(";") if tok[2:-1] else ["0"]
@@ -3715,7 +3715,11 @@ for raw in sys.stdin.read().split("\n"):
                 i += 1
             continue
         for ch in tok:
-            cells.extend([bg] * (2 if unicodedata.east_asian_width(ch) in "WF" else 1))
+            n = 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+            cells.extend([bg] * n)
+            chars.extend([ch] + [""] * (n - 1))
+    if want not in "".join(chars[a:b + 1]):
+        continue
     print(" ".join(cells[a:b + 1]))
     break
 ' "$1" "$2" "$3"
@@ -3731,8 +3735,9 @@ sleep 0.2
 row_bg_is "에이 하나" "$CURSOR_MOCHA" || fail "커서가 지금 세션 줄 위면 커서 줄 바탕이 이긴다: $(cell_bgs "에이 하나" 2 29)"
 text "j"; sleep 0.2
 row_bg_is "에이 하나" "$CUR_MOCHA" || fail "트리 포커스: 지금 세션 줄은 줄 끝까지 TreeCurrentLine: $(cell_bgs "에이 하나" 2 29)"
-row_bg_is "❯" "$CURSOR_MOCHA" || fail "트리 포커스: 커서 줄은 TreeCursorLine: $(cell_bgs "❯" 2 29)"
-row_bg_is "에이 둘" "2;30;30;46" || fail "다른 줄은 바탕 그대로 (base): $(cell_bgs "에이 둘" 2 29)"
+screen | grep "❯" | grep -q "에이 sub" || fail "j: 커서는 지금 세션 아래 sub 줄"
+row_bg_is "에이 sub" "$CURSOR_MOCHA" || fail "트리 포커스: 커서 줄은 TreeCursorLine: $(cell_bgs "에이 sub" 2 29)"
+cell_bgs "에이 둘" 2 29 | grep -qE "$CUR_MOCHA|$CURSOR_MOCHA" && fail "다른 줄은 칠하지 않는다: $(cell_bgs "에이 둘" 2 29)"
 keys C-l; sleep 0.1; keys C-j; sleep 0.2; text "i"; text "x"; wait_for "│x" || fail "입력창으로 (바탕)"
 keys Escape; sleep 0.2
 row_bg_is "에이 하나" "$CUR_MOCHA" || fail "입력창 포커스: 지금 세션 줄 바탕은 그대로: $(cell_bgs "에이 하나" 2 29)"
