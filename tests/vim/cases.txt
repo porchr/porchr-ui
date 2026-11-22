@@ -32,8 +32,9 @@ G	a|a\nb\ncc
 }}	|a\nb\n\n\nc\n  \nd
 {	a\nb\n\nc|
 {	|a
-<C-n>	|a\nb
-<C-p>	a\n|b
+# 입력창 NORMAL의 Ctrl+N/P는 porchr-nvim에서 앞·뒤 보낸 글이라 nvim(줄 아래·위)과 맞대지 않는다. 연산자 뒤에서는 nvim처럼 줄 이동
+d<C-n>	|a\nb\nc
+d<C-p>	a\nb\n|c
 <BS>	a\n|b
 <BS>	a|b
 <C-Right>	|a b

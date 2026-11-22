@@ -6780,8 +6780,11 @@ error('x')
         assert_eq!(ghost(&st), None, "커서만 옮겨서는 띄우지 않는다");
         press(&mut h, &mut st, "h");
         assert_eq!(ghost(&st).as_deref(), Some("r"));
-        // Ctrl+N은 낱말 창을 연다 (흐린 글은 숨는다), 창 안의 Ctrl+N은 다음 줄
-        press(&mut h, &mut st, "<C-n>");
+        // Ctrl+N은 앞·뒤 보낸 글이라 낱말 창을 열지 않는다 (불러오는 중이 아니면 아무것도: porchr#26)
+        assert!(press(&mut h, &mut st, "<C-n>").is_empty());
+        assert!(st.completion.is_none() && st.input.text() == "설정 porch");
+        // Ctrl+Space는 낱말 창을 연다 (흐린 글은 숨는다), 창 안의 Ctrl+N은 다음 줄
+        press(&mut h, &mut st, "<C-Space>");
         assert_eq!(labels(&st), vec!["porchr"], "친 글보다 긴 것만");
         assert_eq!(ghost(&st), None);
         press(&mut h, &mut st, "<C-n>");
@@ -6830,8 +6833,10 @@ error('x')
         h.start(&mut st);
         press(&mut h, &mut st, "ip");
         assert!(st.completion.is_none());
-        // Ctrl+N·Ctrl+Space는 닫힌 메뉴를 연다 (한 글자여도)
+        // Ctrl+Space는 닫힌 메뉴를 연다 (한 글자여도). Ctrl+N은 열지 않는다: 입력창에서는 뒤 보낸 글 (porchr#26)
         press(&mut h, &mut st, "<C-n>");
+        assert!(st.completion.is_none());
+        press(&mut h, &mut st, "<C-Space>");
         assert_eq!(labels(&st), vec!["porchr", "porcupine"]);
         assert_eq!(st.completion.as_ref().unwrap().selected, None);
         press(&mut h, &mut st, "<C-e><C-Space>");
