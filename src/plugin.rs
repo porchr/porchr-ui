@@ -280,7 +280,7 @@ fn missing_arg(name: &str, args: &serde_json::Value) -> Option<String> {
     }).map(|(k, _)| k.clone())
 }
 /// `porchr.fetch`의 이름 (엔진이 정한다. 옮기는 단계마다 늘린다)
-pub const FETCH_NAMES: &[&str] = &["sessions", "board", "search", "agent_sessions"];
+pub const FETCH_NAMES: &[&str] = &["sessions", "board", "search", "agent_sessions", "prompt_history"];
 
 /// 읽다가 오류가 난 플러그인 (그것만 되돌렸다)
 pub struct LoadFail {
