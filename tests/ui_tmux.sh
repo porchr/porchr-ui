@@ -3387,10 +3387,11 @@ ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
 t0="$(ms)"; text "y"
 for _ in $(seq 1 15); do [ "$(count "✗")" -ge 20 ] && break; sleep 0.1; done
 [ "$(count "✗")" -ge 20 ] || fail "지우는 중인 줄은 바로 지우기 아이콘 (1.5초 안에): $(count "✗")줄"
-del_red() { sgr | grep -qE $'\e''\[([0-9]+;)*(31|91)(;[0-9]+)*m✗'; }
+# 터미널 테마의 red·dark-gray는 256색 번호로 나온다 (38;5;1·38;5;8)
+del_red() { sgr | grep -qE $'\e''\[([0-9]+;)*(31|91|38;5;1|38;5;9)(;[0-9]+)*m✗'; }
 sgr() { "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null; }
 del_red || fail "지우기 아이콘은 빨강 (TreeDeleting, terminal 테마)"
-sgr | grep "✗" | head -1 | grep -qE $'✗.*\e''\[([0-9]+;)*90(;[0-9]+)*m' || fail "지우는 중인 세션 이름은 흐리게 (Dim)"
+sgr | grep "✗" | head -1 | grep -qE $'✗.*\e''\[([0-9]+;)*(90|38;5;8)(;[0-9]+)*m' || fail "지우는 중인 세션 이름은 흐리게 (Dim)"
 on_header "$KEEP" || fail "보던 세션은 그대로"
 t1="$(ms)"; text "?"; wait_for " 트리 키 " || fail "지우는 동안에도 ? 트리 도움말"
 t_help=$(( $(ms) - t1 ))
