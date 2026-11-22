@@ -142,6 +142,49 @@ fn session_picker_keeps_the_group_header_when_scrolled() {
     assert!(rows.iter().any(|r| r.contains("❯ ") && r.contains(&want)), "Ctrl+U는 {want}: {rows:?}");
 }
 
+/// 맨 위 줄이 앞 묶음의 끝 세션이면 그대로 (머리 줄만 홀로 남기지 않는다), 낮은 화면(높이 4·5)에서도 커서 줄이 보인다
+#[test]
+fn session_picker_boundary_and_low_screens() {
+    let mut st = UiState::new("x".into(), "/w".into(), None);
+    let mut list: Vec<porchr_proto::SessionInfo> = vec![];
+    for k in 0..3 {
+        let mut i = info(&format!("a{k:02}"), Idle, k, 100 - k);
+        i.cwd = "/w/alpha".into();
+        list.push(i);
+    }
+    for k in 0..10 {
+        let mut i = info(&format!("b{k:02}"), Idle, 10 + k, 50 - k);
+        i.cwd = "/w/beta".into();
+        list.push(i);
+    }
+    st.sessions.set_all(list);
+    let mut t = T::new(false, None, st);
+    t.ht = 12;
+    t.run("session.pick");
+    let picker = |t: &mut T| -> Vec<String> {
+        t.frame().lines().skip_while(|l| !l.contains("세션 고르기 (")).skip(2).take_while(|l| !l.contains("↑↓ 고르기") && !l.contains("└")).map(String::from).collect()
+    };
+    t.press("<Down><Down><Down>");
+    let rows = picker(&mut t);
+    assert!(rows.iter().any(|r| r.contains("❯ ") && r.contains("세션 b00")), "{rows:?}");
+    assert!(!rows.iter().any(|r| r.contains("│ /w/alpha")), "앞 묶음의 머리 줄만 홀로 남기지 않는다: {rows:?}");
+    assert!(rows[0].contains("세션 a02"), "맨 위 줄은 앞 묶음의 끝 세션 그대로: {rows:?}");
+    t.press("<Esc>");
+    for ht in [4u16, 5, 6] {
+        t.ht = ht;
+        t.frame();
+        t.run("session.pick");
+        for downs in [0usize, 1, 5, 12] {
+            t.press("<C-c>");
+            t.press(&"<Down>".repeat(downs));
+            let scr = t.frame();
+            let want = if downs < 3 { format!("세션 a{downs:02}") } else { format!("세션 b{:02}", downs - 3) };
+            assert!(scr.lines().any(|l| l.contains("❯ ") && l.contains(&want)), "높이 {ht}, ↓ {downs}: 커서 줄 {want}이 보인다\n{scr}");
+        }
+        t.press("<Esc>");
+    }
+}
+
 /// 거르기: 이름·폴더·id에 든 글 (대소문자 무시), 거르면 커서는 맨 위, 글자(nvim 모양에서 j k도)는 거르는 글, Ctrl+C 모두 지우기, Esc 닫기
 #[test]
 fn session_picker_filters_with_every_letter() {
