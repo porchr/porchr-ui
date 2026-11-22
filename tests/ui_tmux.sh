@@ -3461,18 +3461,17 @@ keys C-n; wait_for "│쓰던X 글" || fail "쓰던 글로"
 keys C-p; wait_for "│둘째 글" || fail "쓰던 글로 돌아온 뒤에는 고친 것이 없고 기록은 그대로"
 has "│둘째 글 고침" && fail "기록은 고친 글로 바뀌지 않는다"
 keys C-n; wait_for "│쓰던X 글" || fail "쓰던 글로 (자동완성 앞)"
-keys Escape; text "cc"; text "둘"; keys C-Space; wait_for "둘째 *기록" || fail "Ctrl+Space로 낱말 창 (보낸 글의 낱말)"
-keys C-n; wait_for "│둘째" || fail "자동완성 창이 열려 있으면 Ctrl+N은 다음 후보"
-has "둘째 *기록" || fail "후보를 옮겨도 창은 열려 있다"
-has "│둘째 글" && fail "자동완성 창이 열려 있으면 Ctrl+N은 보낸 글이 아니다"
+keys Escape; text "cc"; text "ef"; keys C-Space; wait_for "effort *기록" || fail "Ctrl+Space로 낱말 창 (보낸 글의 낱말)"
+keys C-n; wait_for "│effort" || fail "자동완성 창이 열려 있으면 Ctrl+N은 다음 후보 (고른 글을 미리 넣는다)"
+has "effort *기록" || fail "후보를 옮겨도 창은 열려 있다"
 keys C-Space; sleep 0.2
-has "둘째 *기록" && fail "Ctrl+Space로 닫는다"
+has "effort *기록" && fail "Ctrl+Space로 닫는다"
 keys C-n; sleep 0.3
-has "둘째 *기록" && fail "Ctrl+N은 자동완성 창을 열지 않는다"
+has "effort *기록" && fail "Ctrl+N은 자동완성 창을 열지 않는다"
+has "│effort" || fail "닫힌 메뉴의 Ctrl+N은 (불러오는 중이 아니면) 아무것도 하지 않는다"
 keys Escape; wait_for "입력 · NORMAL" || fail "NORMAL"
 keys C-p; wait_for "│둘째 글" || fail "NORMAL Ctrl+P도 앞 보낸 글"
-keys C-n; sleep 0.3
-has "│둘째 글" && fail "NORMAL Ctrl+N으로 쓰던 글(둘째)로"
+keys C-n; wait_for "│effort" || fail "NORMAL Ctrl+N으로 쓰던 글로"
 keys C-k; keys C-p; sleep 0.3
 has "│둘째 글" && fail "대화 창의 Ctrl+P는 보낸 글이 아니다"
 keys C-j
@@ -3493,11 +3492,12 @@ keys C-t; wait_for "보낸 글 찾기 · 모든 세션 (6)" || fail "Ctrl+T 다�
 text "옆"; wait_for "보낸 글 찾기 · 모든 세션 (1)" || fail "찾는 말로 거른다"
 has "다른 폴더 글" && fail "찾는 말에 맞지 않는 글은 빠진다"
 has "옆 세션 글" || fail "찾는 말에 맞는 글"
-TE_N="$(count "$TE")"
+prompts_of() { "$BIN" events "$1" | grep -c '"kind":"user_message_chunk"' || true; }
+SENT_N="$(prompts_of "$HA")"
 keys Enter; wait_for "│옆 세션 글" || fail "고르면 입력창에 넣는다"
 has "보낸 글 찾기" && fail "고르면 창이 닫힌다"
 sleep 0.5
-[ "$(count "$TE")" = "$TE_N" ] || fail "고르기만 하고 보내지 않는다"
+[ "$(prompts_of "$HA")" = "$SENT_N" ] || fail "고르기만 하고 보내지 않는다 (보낸 글 $SENT_N → $(prompts_of "$HA"))"
 grep "$HA" <<<"$("$BIN" ls)" | grep -q " idle " || fail "보내지 않았으니 턴이 없다: $("$BIN" ls | grep "$HA")"
 pass "보낸 글 불러오기: Ctrl+P/N 이 세션 → 같은 폴더, 쓰던 글·커서로 돌아오기, 고친 글은 남고 기록은 그대로, 자동완성 창의 Ctrl+N, 보낸 글은 바로, <leader>si 찾기 창의 범위·거르기·넣기"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
