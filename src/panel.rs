@@ -80,6 +80,9 @@ pub struct ClickRow {
 pub struct PLine {
     pub chunks: Vec<Chunk>,
     pub data: Option<RegistryKey>,
+    /// 줄 끝까지 칠하는 꾸밈 (`line_hl = "이름표"`, 세션 트리의 지금 세션 줄 바탕처럼 포커스와 상관없이 보일 줄). 조각의 꾸밈이 그 위에,
+    /// 창의 커서 줄(`cursorline`)이 그 위에 덮인다: 커서 줄 이름표가 바탕을 정하면 커서 줄 바탕이 이긴다
+    pub line_hl: Option<String>,
 }
 
 impl PLine {
@@ -650,7 +653,7 @@ mod tests {
     use super::*;
 
     fn lines(v: &[&str]) -> Vec<PLine> {
-        v.iter().map(|t| PLine { chunks: vec![Chunk::plain(*t)], data: None }).collect()
+        v.iter().map(|t| PLine { chunks: vec![Chunk::plain(*t)], data: None, line_hl: None }).collect()
     }
 
     #[test]

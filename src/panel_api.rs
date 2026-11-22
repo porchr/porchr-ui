@@ -121,17 +121,23 @@ pub fn chunks_from(lua: &Lua, v: LuaValue) -> mlua::Result<Vec<Chunk>> {
     }
 }
 
-/// 줄 하나: `"글"` 또는 `{ 조각, …, data = 값 }`
+/// 줄 하나: `"글"` 또는 `{ 조각, …, data = 값, line_hl = "이름표" }`
 fn line_from(lua: &Lua, v: LuaValue) -> mlua::Result<PLine> {
     match v {
-        LuaValue::String(s) => Ok(PLine { chunks: vec![Chunk::plain(s.to_string_lossy())], data: None }),
+        LuaValue::String(s) => Ok(PLine { chunks: vec![Chunk::plain(s.to_string_lossy())], data: None, line_hl: None }),
         LuaValue::Table(t) => {
             let chunks = t.clone().sequence_values::<LuaValue>().map(|c| chunk_from(lua, c?)).collect::<mlua::Result<_>>()?;
             let data = match t.get::<LuaValue>("data")? {
                 LuaValue::Nil => None,
                 d => Some(lua.create_registry_value(d)?),
             };
-            Ok(PLine { chunks, data })
+            // 빈 글은 없는 것으로 (`line_hl = cond and "X" or ""`처럼 써도 되게)
+            let line_hl = match t.get::<LuaValue>("line_hl")? {
+                LuaValue::Nil => None,
+                LuaValue::String(h) => Some(h.to_string_lossy()).filter(|h| !h.is_empty()),
+                other => return Err(rt(t!("panel.bad_value", key = "line_hl", value = other.type_name()))),
+            };
+            Ok(PLine { chunks, data, line_hl })
         }
         other => Err(rt(t!("panel.bad_line", kind = other.type_name()))),
     }
@@ -973,6 +979,17 @@ mod tests {
             assert!(lua.load(bad).exec().is_err(), "{bad}");
         }
         assert!(lua.load("porchr.buf.line_count(99)").exec().is_err());
+        assert!(lua.load("porchr.buf.set_lines(b, { { 'x', line_hl = 3 } })").exec().is_err(), "line_hl은 이름표 이름");
+    }
+
+    /// 줄 꾸밈 line_hl: 이름표 이름, 빈 글은 없는 것과 같다 (`cond and "X" or ""`)
+    #[test]
+    fn line_hl_is_a_name_and_empty_means_none() {
+        let (lua, panels) = lua_with();
+        lua.load(r#"b = porchr.buf.create(); porchr.buf.set_lines(b, { { "a", line_hl = "TreeCurrentLine" }, { "b", line_hl = "" }, "c" })"#).exec().unwrap();
+        let p = panels.borrow();
+        let hls: Vec<Option<&str>> = p.buf(1).unwrap().lines.iter().map(|l| l.line_hl.as_deref()).collect();
+        assert_eq!(hls, [Some("TreeCurrentLine"), None, None]);
     }
 
     #[test]

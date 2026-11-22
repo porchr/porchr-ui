@@ -43,6 +43,7 @@
 #       세션 지우기를 뒤에서(porchr#25: 30개를 지우는 동안 키, 지우는 중 아이콘·흐린 이름, 그 줄로 바꾸기는 알림만, 고르기 창 아이콘)
 #       보낸 글 불러오기(porchr#26: Ctrl+P/N·쓰던 글·고친 글·자동완성 창, <leader>si 찾기 창의 범위·거르기·넣기, normal 조작 ↑↓·Ctrl+R)
 #       멈춘 턴의 글을 입력창으로(porchr#27: 생각만 나온 턴을 빈 입력창에서 멈추면 대화 창에서 빼고 입력창에, 다시 그리기·세션 바꾸기·다시 띄우기, 그대로 두는 때)
+#       세션 고르기 창 폴더 묶기(porchr-code#1), 트리 지금 세션 줄 바탕(porchr-code#2: 포커스와 상관없이, 커서 줄이 이긴다, 테마 둘), 세션 정보 창 토큰(porchr#28: 모델마다·sub 합·옛 판)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -3620,6 +3621,163 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 export PORCHR_SOCKET="$TMP/core.sock" PORCHR_STATE_DIR="$STATE_BEFORE_RW"
 unset PORCHR_FAKE_DELAY
+
+# --- 세션 고르기 창을 폴더로 묶기 (porchr-code#1): 두 폴더의 세션 다섯. 폴더마다 머리 줄(경로, 트리 폴더 줄 색) 한 번·묶음 사이 빈 줄, 줄 끝의
+#     폴더 꼬리는 없다(id 8자는 남는다). sub는 main의 폴더 묶음에. 묶음 안은 지금 차례(답 대기 → 도는 중 → 최근 활동), 묶음끼리는 각 묶음 첫
+#     줄의 차례. 커서는 머리 줄·빈 줄을 건너뛴다. 거르기 중에도 묶음 그대로 (맞는 줄이 없는 묶음은 빠진다, 폴더 글로도 거른다) ---
+"$BIN" stop > /dev/null
+STATE_BEFORE_GRP="$PORCHR_STATE_DIR"
+export PORCHR_SOCKET="$TMP/core-grp.sock" PORCHR_STATE_DIR="$TMP/state-grp"; answered
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl"
+mkdir -p "$SANDBOX/grp-alpha/deep" "$SANDBOX/grp-beta"
+# 활동 차례(오래된 것부터): 비 하나(그 턴의 몫을 주지 않는 옛 CLI 판) → 에이 둘 → 에이 하나(두 턴) → 에이 sub → 비 둘. 이름은 가짜 claude가 첫 글로 짓는다
+export PORCHR_FAKE_NO_TURN_USAGE=1
+GB1="$("$BIN" new --cwd "$SANDBOX/grp-beta")"
+"$BIN" prompt "$GB1" "비 하나" --wait > /dev/null || fail "묶기: 비 하나"
+"$BIN" stop > /dev/null
+unset PORCHR_FAKE_NO_TURN_USAGE
+GA2="$("$BIN" new --cwd "$SANDBOX/grp-alpha")"
+"$BIN" prompt "$GA2" "에이 둘" --wait > /dev/null || fail "묶기: 에이 둘"
+GA1="$("$BIN" new --cwd "$SANDBOX/grp-alpha")"
+"$BIN" prompt "$GA1" "에이 하나" --wait > /dev/null || fail "묶기: 에이 하나"
+"$BIN" prompt "$GA1" "에이 하나의 둘째 턴" --wait > /dev/null || fail "묶기: 에이 하나 둘째 턴"
+GAS="$("$BIN" new --cwd "$SANDBOX/grp-alpha/deep" --parent "$GA1")"
+"$BIN" prompt "$GAS" "에이 sub" --wait > /dev/null || fail "묶기: 에이 sub"
+GB2="$("$BIN" new --cwd "$SANDBOX/grp-beta")"
+"$BIN" prompt "$GB2" "비 둘" --wait > /dev/null || fail "묶기: 비 둘"
+# 고르기 창 안의 줄만 (제목·거르는 줄 다음부터 안내 줄 앞까지, 테두리 │ 안쪽)
+pick_rows() { screen | awk '/세션 고르기 \(/{on=1; getline; next} /↑↓ 고르기/{on=0} on' | sed -E 's/^ *│//; s/│ *$//'; }
+# 그 글이 든 고르기 창 줄의 번호 (0부터, 없으면 -1)
+row_of() { pick_rows | awk -v w="$1" 'index($0, w) {print NR - 1; f=1; exit} END {if (!f) print -1}'; }
+ui "$GA1" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (묶기)"
+keys Space; text ","; wait_for "세션 고르기 (5개)" || fail "Space ,로 세션 고르기 창 (다섯)"
+sleep 0.2
+[ "$(pick_rows | grep -c 'grp-beta')" = 1 ] || fail "grp-beta 머리 줄은 한 번: $(pick_rows)"
+[ "$(pick_rows | grep -c 'grp-alpha')" = 1 ] || fail "grp-alpha 머리 줄은 한 번 (sub는 main의 묶음, 줄에 폴더 꼬리 없음): $(pick_rows)"
+pick_rows | grep -q 'grp-alpha/deep' && fail "sub의 폴더로 묶음을 따로 만들지 않는다"
+HB="$(row_of 'grp-beta')"; B2="$(row_of '비 둘')"; B1="$(row_of '비 하나')"; HA="$(row_of 'grp-alpha')"
+AS="$(row_of '에이 sub')"; A1="$(row_of '에이 하나')"; A2="$(row_of '에이 둘')"
+[ "$HB" = 0 ] && [ "$B2" = 1 ] && [ "$B1" = 2 ] && [ "$HA" = 4 ] && [ "$AS" = 5 ] && [ "$A1" = 6 ] && [ "$A2" = 7 ] \
+  || fail "차례: 묶음끼리는 첫 줄(최근 활동)의 차례, 묶음 안은 지금 차례 ($HB $B2 $B1 $HA $AS $A1 $A2): $(pick_rows)"
+[ -z "$(pick_rows | sed -n '4p' | tr -d ' ')" ] || fail "묶음 사이 빈 줄: $(pick_rows | sed -n '4p')"
+pick_rows | grep '비 둘' | grep -q "${GB2:0:8}" || fail "세션 줄에 id 8자는 남는다"
+pick_rows | grep -E '(비|에이) ' | grep -qE '· (/|~)' && fail "세션 줄 끝의 폴더 꼬리(· 경로)는 뺀다: $(pick_rows)"
+# 머리 줄은 트리 폴더 줄 색 (TreeFolder, terminal 테마는 파랑: 256색 번호로도 나온다)
+"${TM[@]}" capture-pane -t ui -p -e | python3 -I -c 'import re, sys; sys.exit(0 if re.search(r"\x1b\[(?:\d+;)*(?:34|94|38;5;4|38;5;12)(?:;\d+)*m[^\x1b]*grp-beta", sys.stdin.read()) else 1)' \
+  || fail "머리 줄은 TreeFolder 색: $("${TM[@]}" capture-pane -t ui -p -e | grep 'grp-beta' | head -1 | cat -v | cut -c1-80)"
+pick_rows | sed -n '2p' | grep -q '❯' || fail "커서는 첫 세션 줄에 (머리 줄이 아니라): $(pick_rows)"
+keys Down; sleep 0.2
+pick_rows | grep '❯' | grep -q '비 하나' || fail "↓: 다음 세션 줄"
+keys Down; sleep 0.2
+pick_rows | grep '❯' | grep -q '에이 sub' || fail "↓: 빈 줄·머리 줄을 건너뛰어 다음 묶음 첫 세션: $(pick_rows)"
+keys Up; sleep 0.2
+pick_rows | grep '❯' | grep -q '비 하나' || fail "↑: 머리 줄·빈 줄을 건너뛰어 앞 묶음 끝 세션"
+pass "세션 고르기 묶기: 폴더마다 머리 줄 한 번·빈 줄·폴더 꼬리 없음, sub는 main 묶음, 묶음 차례는 첫 줄, 커서는 머리 줄·빈 줄을 건너뛴다"
+text "에이"; sleep 0.3
+[ "$(pick_rows | grep -c 'grp-beta')" = 0 ] || fail "거르기: 맞는 줄이 없는 묶음은 빠진다: $(pick_rows)"
+[ "$(row_of 'grp-alpha')" = 0 ] && [ "$(row_of '에이 sub')" = 1 ] && [ "$(row_of '에이 둘')" = 3 ] || fail "거르기: 묶음 그대로: $(pick_rows)"
+pick_rows | sed -n '2p' | grep -q '❯' || fail "거르기: 커서는 첫 세션 줄"
+keys C-c; text "beta"; sleep 0.3
+[ "$(row_of 'grp-beta')" = 0 ] && [ "$(row_of '비 둘')" = 1 ] && [ "$(row_of '비 하나')" = 2 ] || fail "거르기: 폴더 글로도: $(pick_rows)"
+[ "$(pick_rows | grep -c 'grp-alpha')" = 0 ] || fail "거르기: 폴더 글로 걸러도 다른 묶음은 빠진다"
+keys C-c; text "에이 하"; sleep 0.3; keys Enter
+wait_session "$GA1" || fail "거른 줄로 바꾼다"
+pass "세션 고르기 묶기: 거르기 중에도 묶음 그대로, 맞는 줄이 없는 묶음은 빠진다, 폴더 글로도 거른다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+
+# --- 세션 트리 지금 세션 줄 바탕 (porchr-code#2, 이어서): 지금 연 세션 줄은 트리 포커스와 상관없이 줄 끝까지 TreeCurrentLine 바탕. 커서 줄 바탕
+#     (TreeCursorLine)은 포커스일 때만, 커서가 지금 세션 줄 위면 커서 줄 바탕이 이긴다. 테마 둘 모두 커서 줄과 다른 색 (catppuccin-mocha는 peach를
+#     base에 섞은 #3f343b, terminal은 256색 236) ---
+# 화면 줄 하나의 칸마다 바탕 (capture-pane -e를 칸으로 푼다): cell_bgs <그 줄의 첫 칸~끝 칸에 든 글> <첫 칸> <끝 칸> → 바탕을 빈칸으로
+# (없으면 -, 256색 5;n, 24비트 2;r;g;b). 글은 그 칸 안에서만 찾는다 (옆 대화 창의 같은 글을 잡지 않게)
+cell_bgs() {
+  "${TM[@]}" capture-pane -t ui -p -e | python3 -I -c '
+import re, sys, unicodedata
+want, a, b = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+for raw in sys.stdin.read().split("\n"):
+    cells, chars, bg = [], [], "-"
+    for tok in re.split(r"(\x1b\[[0-9;]*m)", raw):
+        if tok.startswith("\x1b["):
+            ps = tok[2:-1].split(";") if tok[2:-1] else ["0"]
+            i = 0
+            while i < len(ps):
+                p = ps[i]
+                if p in ("", "0", "49"):
+                    bg = "-"
+                elif p in ("38", "48"):
+                    n = 3 if ps[i + 1] == "5" else 5
+                    if p == "48":
+                        bg = ";".join(ps[i + 1:i + n])
+                    i += n - 1
+                elif 40 <= int(p) <= 47 or 100 <= int(p) <= 107:
+                    bg = p
+                i += 1
+            continue
+        for ch in tok:
+            n = 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+            cells.extend([bg] * n)
+            chars.extend([ch] + [""] * (n - 1))
+    if want not in "".join(chars[a:b + 1]):
+        continue
+    print(" ".join(cells[a:b + 1]))
+    break
+' "$1" "$2" "$3"
+}
+# 트리 안쪽 칸(테두리 안, 트리 폭 32)이 모두 그 바탕인가
+row_bg_is() { [ "$(cell_bgs "$1" 2 29 | tr ' ' '\n' | sort -u)" = "$2" ]; }
+CUR_MOCHA="2;63;52;59"; CURSOR_MOCHA="2;49;50;68"
+printf "$KO"'[ui]\ntheme = "catppuccin-mocha"\n' > "$PORCHR_CONFIG"
+ui "$GA1" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (트리 바탕)"
+keys Space; text "e"; wait_for "┌ 세션 5개" || fail "트리 (바탕)"
+sleep 0.2
+row_bg_is "에이 하나" "$CURSOR_MOCHA" || fail "커서가 지금 세션 줄 위면 커서 줄 바탕이 이긴다: $(cell_bgs "에이 하나" 2 29)"
+text "j"; sleep 0.2
+row_bg_is "에이 하나" "$CUR_MOCHA" || fail "트리 포커스: 지금 세션 줄은 줄 끝까지 TreeCurrentLine: $(cell_bgs "에이 하나" 2 29)"
+screen | grep "❯" | grep -q "에이 sub" || fail "j: 커서는 지금 세션 아래 sub 줄"
+row_bg_is "에이 sub" "$CURSOR_MOCHA" || fail "트리 포커스: 커서 줄은 TreeCursorLine: $(cell_bgs "에이 sub" 2 29)"
+cell_bgs "에이 둘" 2 29 | grep -qE "$CUR_MOCHA|$CURSOR_MOCHA" && fail "다른 줄은 칠하지 않는다: $(cell_bgs "에이 둘" 2 29)"
+keys C-l; sleep 0.1; keys C-j; sleep 0.2; text "i"; text "x"; wait_for "│x" || fail "입력창으로 (바탕)"
+keys Escape; sleep 0.2
+row_bg_is "에이 하나" "$CUR_MOCHA" || fail "입력창 포커스: 지금 세션 줄 바탕은 그대로: $(cell_bgs "에이 하나" 2 29)"
+cell_bgs "에이 sub" 2 29 | grep -q "$CURSOR_MOCHA" && fail "입력창 포커스: 커서 줄 바탕은 칠하지 않는다"
+pass "트리 지금 세션 줄 바탕: 포커스와 상관없이 줄 끝까지 TreeCurrentLine, 커서 줄은 포커스일 때만이고 지금 세션 줄 위면 이긴다 (catppuccin-mocha)"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+ui "$GA1" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (트리 바탕 terminal)"
+keys Space; text "e"; wait_for "┌ 세션 5개" || fail "트리 (바탕 terminal)"
+keys C-l; sleep 0.2
+row_bg_is "에이 하나" "5;236" || fail "terminal 테마: 지금 세션 줄은 256색 236: $(cell_bgs "에이 하나" 2 29)"
+pass "트리 지금 세션 줄 바탕: terminal 테마는 256색 236"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+
+# --- 세션 정보 창의 토큰 (porchr#28, 이어서): porchr에서 돈 턴의 토큰을 모델마다 (입력·출력·캐시 읽기·캐시 쓰기, 정가 어림 비용은 Claude Code /usage
+#     모양), main이면 sub 합 한 줄. 그 턴의 몫을 주지 않는 옛 CLI 판으로 센 세션은 서브에이전트 빠짐·비용 없음 ---
+ui "$GA1" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (토큰)"
+keys Space; text "bc"; wait_for "세션 정보 · " || fail "<leader>bc 세션 정보 (토큰)"
+sleep 0.2
+has "토큰 .*턴 2 · 어림 \$0.1807 (정가 기준)" || fail "토큰 머리 줄: 턴 수와 어림 비용 합"
+has "claude-opus-5-5 .*입력 4, 출력 41, 캐시 읽기 28.6k, 캐시 쓰기 21.8k (\$0.1807)" || fail "모델마다 토큰 (두 턴 합, Claude Code /usage 모양)"
+has "sub 1개 합 .*입력 2, 출력 4, 캐시 읽기 13.4k, 캐시 쓰기 10.6k (\$0.0877)" || fail "main이면 sub 합 한 줄"
+has "서브에이전트 빠짐" && fail "그 턴의 몫을 받은 세션은 서브에이전트 빠짐이 없다"
+keys q; sleep 0.2
+keys Space; text ","; wait_for "세션 고르기 (5개)" || fail "세션 고르기 (토큰)"
+text "비 하나"; sleep 0.3; keys Enter
+wait_session "$GB1" || fail "옛 판 세션으로"
+keys Space; text "bc"; wait_for "세션 정보 · " || fail "세션 정보 (옛 판)"
+sleep 0.2
+has "토큰 .*턴 1 · 서브에이전트 빠짐" || fail "옛 판으로 센 세션은 서브에이전트 빠짐 (비용 없음)"
+has "claude-opus-5-5 .*입력 2, 출력 4, 캐시 읽기 13.4k, 캐시 쓰기 10.6k" || fail "옛 판은 본 고리의 usage"
+has "캐시 쓰기 10.6k (\$" && fail "옛 판은 비용을 모른다"
+has "sub .*개 합" && fail "sub가 없는 세션은 sub 합 줄이 없다"
+pass "세션 정보 토큰: 모델마다 입력·출력·캐시 읽기·캐시 쓰기와 어림 비용, main이면 sub 합, 옛 판은 서브에이전트 빠짐·비용 없음"
+keys q; sleep 0.2
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+"$BIN" stop > /dev/null
+export PORCHR_SOCKET="$TMP/core.sock" PORCHR_STATE_DIR="$STATE_BEFORE_GRP"
 
 UI_TMUX_PASSED=1
 echo "PASS"

@@ -405,6 +405,64 @@ fn session_info_rows_values_and_cursor() {
     assert!(t.notices().iter().any(|m| m == "복사할 값이 없다 (claude 세션 id)"), "{:?}", t.notices());
 }
 
+/// 토큰 줄 (porchr#28): 머리 줄은 턴 수·어림 비용 합(정가 기준)·서브에이전트 빠짐, 모델마다 Claude Code /usage 모양(1000 넘으면 k·m 소수 한 자리,
+/// 비용은 $0.5 넘으면 소수 둘째·아니면 넷째 자리, 모르면 괄호 없이), main이면 sub 합 한 줄(모든 sub·모델을 더해), sub에는 sub 합 줄이 없다
+#[test]
+fn session_info_token_rows() {
+    use porchr_proto::{ModelTokens, SessionTokens};
+    let mt = |model: &str, i: u64, o: u64, r: u64, w: u64, c: Option<f64>| ModelTokens {
+        model: model.into(),
+        input_tokens: i,
+        output_tokens: o,
+        cache_read_tokens: r,
+        cache_write_tokens: w,
+        cost_usd: c,
+    };
+    let mut st = UiState::new("mmmm0000".into(), "/w".into(), None);
+    let mut m = info("mmmm0000", Idle, 1, 1);
+    m.tokens = Some(SessionTokens {
+        turns: 3,
+        models: vec![mt("claude-opus-5-5", 4, 41, 28623, 21763, Some(0.6806646)), mt("claude-haiku-4-5", 999, 1000, 2_400_000, 999_950, Some(0.0012))],
+        main_loop_only: false,
+    });
+    let mut s1 = info("ssss0001", Idle, 1, 1);
+    s1.parent_session_id = Some("mmmm0000".into());
+    s1.tokens = Some(SessionTokens { turns: 1, models: vec![mt("claude-opus-5-5", 2, 4, 13416, 10620, Some(0.0877312))], main_loop_only: false });
+    let mut s2 = info("ssss0002", Idle, 1, 1);
+    s2.parent_session_id = Some("mmmm0000".into());
+    s2.tokens = Some(SessionTokens { turns: 1, models: vec![mt("claude-opus-5-5", 1, 1, 1, 1, None)], main_loop_only: true });
+    st.sessions.set_all(vec![m, s1, s2]);
+    let mut t = T::new(false, None, st);
+    t.w = 140;
+    t.run("session.info");
+    let (_, rows) = list_window(&t.h).expect("세션 정보 창");
+    let row = |k: &str| rows.iter().find(|r| r[0].contains(k)).map(|r| r[1].clone()).unwrap_or_else(|| panic!("{k}: {rows:?}"));
+    assert_eq!(row("토큰"), "턴 3 · 어림 $0.68 (정가 기준)");
+    assert_eq!(row("claude-opus-5-5"), "입력 4, 출력 41, 캐시 읽기 28.6k, 캐시 쓰기 21.8k ($0.68)");
+    assert_eq!(row("claude-haiku-4-5"), "입력 999, 출력 1.0k, 캐시 읽기 2.4m, 캐시 쓰기 1.0m ($0.0012)");
+    // 다섯은 올린다 (Claude Code의 Intl compact와 같다: %.1f는 1250을 1.2로 내리기도 한다)
+    let tc = |n: i64| -> String { t.h.lua.load(format!("return require('porchr_code.pickers.lists').token_count({n})")).eval().unwrap() };
+    assert_eq!([tc(1250), tc(28650), tc(13450), tc(999_950), tc(1_050_000)], ["1.3k", "28.7k", "13.5k", "1.0m", "1.1m"]);
+    assert_eq!(row("sub 2개 합"), "입력 3, 출력 5, 캐시 읽기 13.4k, 캐시 쓰기 10.6k ($0.0877) · 서브에이전트 빠짐", "모든 sub를 더하고, 본 고리만 센 sub가 있으면");
+    t.press("<Esc>");
+    // 옛 판으로 센 sub: 비용 없이 서브에이전트 빠짐, sub에는 sub 합 줄이 없다
+    t.st.session_id = "ssss0002".into();
+    t.frame();
+    t.run("session.info");
+    let (_, rows) = list_window(&t.h).expect("세션 정보 창 (sub)");
+    let row = |k: &str| rows.iter().find(|r| r[0].contains(k)).map(|r| r[1].clone()).unwrap_or_else(|| panic!("{k}: {rows:?}"));
+    assert_eq!(row("토큰"), "턴 1 · 서브에이전트 빠짐");
+    assert_eq!(row("claude-opus-5-5"), "입력 1, 출력 1, 캐시 읽기 1, 캐시 쓰기 1");
+    assert!(!rows.iter().any(|r| r[0].contains("개 합")), "sub에는 sub 합 줄이 없다: {rows:?}");
+    t.press("<Esc>");
+    // 아직 센 턴이 없다
+    t.st.sessions.list[2].tokens = None;
+    t.frame();
+    t.run("session.info");
+    let (_, rows) = list_window(&t.h).expect("세션 정보 창 (토큰 없음)");
+    assert!(rows.iter().any(|r| r[0].contains("토큰") && r[1] == "(아직 센 턴이 없다)"), "{rows:?}");
+}
+
 /// 출처 줄 (porchr#10): 이어받은·fork로 이어받은 Claude 세션, fork한 앞 세션, fork해 간 세션(여럿이면 줄마다), 값은 `<id> (<이름>)`, 종류 바로 뒤
 #[test]
 fn session_info_origin_rows() {

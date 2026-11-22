@@ -275,11 +275,14 @@ Buffers and windows survive session switches.
 
 ### Lines and chunks
 
-A line is a string or a list of chunks plus an optional `data` field (any Lua value porchr-ui only keeps for you):
+A line is a string or a list of chunks plus an optional `data` field (any Lua value porchr-ui only keeps for you) and an optional `line_hl` (a highlight group name painted to the end of the line, under the chunks' own styles; an empty string is the same as none):
 
 ```lua
 { { "▾ ", "TreeFolder" }, { "~/x", { fg = "#89b4fa", bold = true } }, data = { kind = "folder" } }
+{ { "  " }, { "my session", "TreeCurrent" }, line_hl = "TreeCurrentLine" }
 ```
+
+`line_hl` shows whether or not the window has focus. The window's cursor line (`cursorline`) is drawn over it: where the `CursorLine` group sets a background, the cursor line's background wins; where it sets none (the terminal theme), the `line_hl` background stays.
 
 A chunk is a string or `{ text, style }`, where `style` is a highlight group name (resolved with the theme when drawn; an unknown name draws plain) or a style table: `fg`, `bg` (colors: `#rrggbb`, ANSI names, 0–255, `none`), `bold`, `italic`, `underline`, `strikethrough`, `reverse`, `dim`. Chunks in buffer lines can also carry:
 
@@ -519,7 +522,7 @@ Agent name → the latest subscription usage the core collected from all session
 
 | Function | Returns |
 |---|---|
-| `porchr.sessions()` | Sessions in creation order: `session_id`, `title`, `cwd`, `agent`, `state` (`idle`·`running`·`awaiting_permission`·`exited`·`unknown`), `waiting`, `created_ts`, `updated_ts`, `current`, `parent_session_id` (nil for a main), `order`, `folder_order` (0-based), `flow_step` (`{ flow_id, index, name }`), `queued_messages`, `title_source`, `agent_session_id`, `adopted_from` (`{ agent_session_id, fork, title }`), `forked_from`, `forked_to`, `cleared_from`, `cleared_to`, `permission_mode`, `spawned_by`, `started`, `deleting` (being deleted in the background: going to it only shows a notice, and it leaves the list when done) |
+| `porchr.sessions()` | Sessions in creation order: `session_id`, `title`, `cwd`, `agent`, `state` (`idle`·`running`·`awaiting_permission`·`exited`·`unknown`), `waiting`, `created_ts`, `updated_ts`, `current`, `parent_session_id` (nil for a main), `order`, `folder_order` (0-based), `flow_step` (`{ flow_id, index, name }`), `queued_messages`, `title_source`, `agent_session_id`, `adopted_from` (`{ agent_session_id, fork, title }`), `forked_from`, `forked_to`, `cleared_from`, `cleared_to`, `permission_mode`, `spawned_by`, `started`, `deleting` (being deleted in the background: going to it only shows a notice, and it leaves the list when done), `tokens` (tokens of the turns this session ran in porchr: `{ turns, main_loop_only, models = { { model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd }, … } }`, models in first-used order; `cost_usd` is the agent CLI's list-price estimate, not a bill, nil when unknown; `main_loop_only` = some turns came from an agent CLI that only reported its main loop, so subagents and their cost are missing; nil before the first counted turn or from an older core) |
 | `porchr.board()` | The viewed session's board items `{ id, kind, text, detail, done, seq, seq_session }` (`kind` is `decision`·`question`·`todo`·`note` or a user section name; with `seq_session`, `seq` is in that session) |
 | `porchr.board_sections()` | `{ kind, title, desc, source = "builtin"·"config"·"session" }`: the four built-in, then config, then session sections |
 | `porchr.commands()` | Slash commands `{ name, description, hint, aliases, skill }` |

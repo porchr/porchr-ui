@@ -42,7 +42,8 @@ fn session_picker_orders_marks_and_switches() {
     let row = |needle: &str| scr.lines().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("{needle} 줄이 없다: {scr}"));
     assert!(scr.lines().nth(row("다른 일")).unwrap().contains("❯ ?1"), "답 대기가 맨 위, 처음 커서: {scr}");
     assert!(row("다른 일") < row("세션 cccccccc-3") && row("세션 cccccccc-3") < row("지금 세션 이름"), "답 대기 → 턴 중 → 최근: {scr}");
-    assert!(scr.contains("지금 세션 이름 (지금)") && scr.contains("bbbbbbbb · /w"), "지금 세션 표시, id 8자 · 폴더: {scr}");
+    assert!(scr.contains("지금 세션 이름 (지금)") && scr.contains("bbbbbbbb") && !scr.contains("bbbbbbbb · /w"), "지금 세션 표시, id 8자 (폴더는 머리 줄에): {scr}");
+    assert!(scr.lines().nth(row("다른 일") - 1).unwrap().contains("│ /w"), "폴더 머리 줄이 묶음 맨 위: {scr}");
     assert!(scr.contains("↑↓ 고르기 · Enter 바꾸기 · 글자로 거르기 · Esc 닫기"), "{scr}");
     assert_eq!(t.st.shown_cursor(), CursorShape::Bar, "거르는 줄에 막대 커서");
     let e = t.press("<CR>");
@@ -52,6 +53,136 @@ fn session_picker_orders_marks_and_switches() {
     t.run("session.pick");
     t.press("<Down><Down>");
     assert!(t.press("<CR>").is_empty(), "지금 세션이면 효과 없이 닫는다");
+}
+
+/// 폴더로 묶기 (porchr-code#1): 폴더마다 머리 줄 한 번·묶음 사이 빈 줄, sub는 main의 폴더 묶음에, 묶음끼리는 각 묶음 첫 줄의 차례(답 대기가 있는
+/// 폴더가 위로), 커서는 머리 줄·빈 줄을 건너뛴다, 거르는 중에도 묶음 그대로(맞는 줄이 없는 묶음은 빠진다, 묶음 폴더 글로도)
+#[test]
+fn session_picker_groups_by_folder() {
+    let mut st = UiState::new("a1".into(), "/w".into(), None);
+    let mut a1 = info("a1", Idle, 1, 5);
+    a1.cwd = "/w/alpha".into();
+    let mut a2 = info("a2", Idle, 2, 3);
+    a2.cwd = "/w/alpha".into();
+    let mut sub = info("as", Idle, 3, 6);
+    sub.cwd = "/w/alpha/deep".into();
+    sub.parent_session_id = Some("a1".into());
+    let mut b1 = info("b1", AwaitingPermission, 4, 1);
+    b1.cwd = "/w/beta".into();
+    b1.pending_permissions.push(perm("r"));
+    let mut b2 = info("b2", Idle, 5, 4);
+    b2.cwd = "/w/beta".into();
+    st.sessions.set_all(vec![a1, a2, sub, b1, b2]);
+    let mut t = T::new(false, None, st);
+    t.run("session.pick");
+    let scr = t.frame();
+    let rows: Vec<&str> = scr.lines().skip_while(|l| !l.contains("세션 고르기 (5개)")).skip(2).take(9).collect();
+    let has = |k: usize, needle: &str| rows.get(k).is_some_and(|l| l.contains(needle));
+    assert!(has(0, "│ /w/beta"), "답 대기가 있는 폴더가 위:\n{scr}");
+    assert!(has(1, "❯ ?1") && has(1, "세션 b1") && has(2, "세션 b2"), "묶음 안은 답 대기 → 최근:\n{scr}");
+    assert!(rows[3].trim_matches(|c| c == ' ' || c == '│').is_empty(), "묶음 사이 빈 줄:\n{scr}");
+    assert!(has(4, "│ /w/alpha") && !scr.contains("/w/alpha/deep"), "sub는 main의 폴더 묶음 (따로 묶지 않는다):\n{scr}");
+    assert!(has(5, "세션 as") && has(6, "세션 a1") && has(7, "세션 a2"), "묶음 안 차례:\n{scr}");
+    assert_eq!(scr.matches("/w/beta").count(), 1, "폴더는 머리 줄에 한 번:\n{scr}");
+    t.press("<Down><Down>");
+    let scr = t.frame();
+    assert!(scr.lines().any(|l| l.contains("❯ ") && l.contains("세션 as")), "↓ 둘: 빈 줄·머리 줄을 건너뛴다:\n{scr}");
+    t.press("<Up>");
+    assert!(t.frame().lines().any(|l| l.contains("❯ ") && l.contains("세션 b2")), "↑: 앞 묶음 끝 세션");
+    t.press("세션 a");
+    let scr = t.frame();
+    assert!(!scr.contains("/w/beta") && scr.contains("│ /w/alpha"), "거르기: 맞는 줄이 없는 묶음은 빠지고 묶음 그대로:\n{scr}");
+    t.press("<C-c>beta");
+    let scr = t.frame();
+    // 지금 세션 이름은 머리줄에도 있다: 고르기 창 안의 줄로 본다
+    let picker: String = scr.lines().skip_while(|l| !l.contains("세션 고르기 (")).take_while(|l| !l.contains("↑↓ 고르기")).collect::<Vec<_>>().join("\n");
+    assert!(picker.contains("│ /w/beta") && picker.contains("세션 b1") && !picker.contains("세션 a1"), "폴더 글로도:\n{scr}");
+    t.press("<C-c>alpha");
+    assert!(t.frame().contains("세션 as"), "sub는 묶음 폴더 글로도 걸린다");
+    let e = t.press("<Down><Down><CR>");
+    assert_eq!(e, vec![Effect::SwitchSession("a2".into())], "커서 번호는 세션 줄만 센다: as → a1 → a2");
+}
+
+/// 넘치면 맨 위 줄에 그 묶음의 머리 줄 (머리 줄이 위로 밀려나도 보이는 세션의 폴더가 보이게), 반 화면은 보이는 세션 줄 수의 절반
+#[test]
+fn session_picker_keeps_the_group_header_when_scrolled() {
+    let mut st = UiState::new("x".into(), "/w".into(), None);
+    let mut list: Vec<porchr_proto::SessionInfo> = (0..30)
+        .map(|k| {
+            let mut i = info(&format!("a{k:02}"), Idle, k, 100 - k);
+            i.cwd = "/w/alpha".into();
+            i
+        })
+        .collect();
+    let mut b = info("b00", Idle, 50, 1);
+    b.cwd = "/w/beta".into();
+    list.push(b);
+    st.sessions.set_all(list);
+    let mut t = T::new(false, None, st);
+    t.ht = 20;
+    t.run("session.pick");
+    let picker = |t: &mut T| -> Vec<String> {
+        t.frame().lines().skip_while(|l| !l.contains("세션 고르기 (")).skip(2).take_while(|l| !l.contains("↑↓ 고르기")).map(String::from).collect()
+    };
+    let rows = picker(&mut t);
+    assert!(rows[0].contains("│ /w/alpha"), "처음엔 그 묶음 머리 줄: {rows:?}");
+    t.press(&"<Down>".repeat(30));
+    let rows = picker(&mut t);
+    assert!(rows.iter().any(|r| r.contains("❯ ") && r.contains("세션 b00")), "맨 아래 세션: {rows:?}");
+    t.press("<Up>");
+    let rows = picker(&mut t);
+    assert!(rows[0].contains("│ /w/alpha") && !rows.iter().any(|r| r.contains("/w/beta")), "넘쳐도 맨 위 줄은 보이는 세션의 묶음 머리 줄: {rows:?}");
+    assert!(rows.iter().filter(|r| r.contains("/w/alpha")).count() == 1, "머리 줄은 한 번: {rows:?}");
+    assert!(rows.iter().any(|r| r.contains("❯ ") && r.contains("세션 a29")), "커서 줄은 보인다: {rows:?}");
+    // 반 화면: 보이는 세션 줄 수의 절반 (머리 줄은 세지 않는다)
+    let shown = rows.iter().filter(|r| r.contains("세션 a")).count();
+    t.press("<C-u>");
+    let rows = picker(&mut t);
+    let want = format!("세션 a{:02}", 29 - (shown / 2).max(1));
+    assert!(rows.iter().any(|r| r.contains("❯ ") && r.contains(&want)), "Ctrl+U는 {want}: {rows:?}");
+}
+
+/// 맨 위 줄이 앞 묶음의 끝 세션이면 그대로 (머리 줄만 홀로 남기지 않는다), 낮은 화면(높이 4·5)에서도 커서 줄이 보인다
+#[test]
+fn session_picker_boundary_and_low_screens() {
+    let mut st = UiState::new("x".into(), "/w".into(), None);
+    let mut list: Vec<porchr_proto::SessionInfo> = vec![];
+    for k in 0..3 {
+        let mut i = info(&format!("a{k:02}"), Idle, k, 100 - k);
+        i.cwd = "/w/alpha".into();
+        list.push(i);
+    }
+    for k in 0..10 {
+        let mut i = info(&format!("b{k:02}"), Idle, 10 + k, 50 - k);
+        i.cwd = "/w/beta".into();
+        list.push(i);
+    }
+    st.sessions.set_all(list);
+    let mut t = T::new(false, None, st);
+    t.ht = 12;
+    t.run("session.pick");
+    let picker = |t: &mut T| -> Vec<String> {
+        t.frame().lines().skip_while(|l| !l.contains("세션 고르기 (")).skip(2).take_while(|l| !l.contains("↑↓ 고르기") && !l.contains("└")).map(String::from).collect()
+    };
+    t.press("<Down><Down><Down>");
+    let rows = picker(&mut t);
+    assert!(rows.iter().any(|r| r.contains("❯ ") && r.contains("세션 b00")), "{rows:?}");
+    assert!(!rows.iter().any(|r| r.contains("│ /w/alpha")), "앞 묶음의 머리 줄만 홀로 남기지 않는다: {rows:?}");
+    assert!(rows[0].contains("세션 a02"), "맨 위 줄은 앞 묶음의 끝 세션 그대로: {rows:?}");
+    t.press("<Esc>");
+    for ht in [4u16, 5, 6] {
+        t.ht = ht;
+        t.frame();
+        t.run("session.pick");
+        for downs in [0usize, 1, 5, 12] {
+            t.press("<C-c>");
+            t.press(&"<Down>".repeat(downs));
+            let scr = t.frame();
+            let want = if downs < 3 { format!("세션 a{downs:02}") } else { format!("세션 b{:02}", downs - 3) };
+            assert!(scr.lines().any(|l| l.contains("❯ ") && l.contains(&want)), "높이 {ht}, ↓ {downs}: 커서 줄 {want}이 보인다\n{scr}");
+        }
+        t.press("<Esc>");
+    }
 }
 
 /// 거르기: 이름·폴더·id에 든 글 (대소문자 무시), 거르면 커서는 맨 위, 글자(nvim 모양에서 j k도)는 거르는 글, Ctrl+C 모두 지우기, Esc 닫기

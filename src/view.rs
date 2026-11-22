@@ -920,6 +920,9 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
         .into_iter()
         .flat_map(|i| lines[i].chunks.iter().enumerate().filter_map(move |(ci, c)| c.link.clone().map(|u| ((i, ci), u))))
         .collect();
+    // 보이는 줄의 줄 꾸밈 (`line_hl`): 줄 끝까지
+    let line_hls: std::collections::BTreeMap<usize, Style> =
+        visible.iter().filter_map(|(i, _)| lines[*i].line_hl.as_deref().map(|n| (*i, hl_named(n, wh)))).collect();
     drop(pb);
     // 버퍼 줄 사이의 글 받는 줄 (`row = n`, 로드맵 UP-6a): 버퍼 n줄 앞까지 보인 화면 줄 아래에 놓고, 그 뒤 줄은 글 받는 줄만큼 내린다
     let split = prompt_line.map(|n| visible.iter().take_while(|(i, _)| *i < n).count()).unwrap_or(visible.len());
@@ -956,13 +959,20 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
         .into_iter()
         .map(|(i, spans)| {
             let mut spans: Vec<Span> = spans.into_iter().map(|(sp, _)| sp).collect();
-            if cfg.cursorline && cursor_line == Some(i) {
+            // 줄 꾸밈(line_hl) 위에 커서 줄: 커서 줄 이름표가 바탕을 정하면 커서 줄 바탕이 이긴다
+            let style = match (line_hls.get(&i), cfg.cursorline && cursor_line == Some(i)) {
+                (Some(l), true) => Some(l.patch(cl)),
+                (Some(l), false) => Some(*l),
+                (None, true) => Some(cl),
+                (None, false) => None,
+            };
+            if let Some(style) = style {
                 // 줄 끝까지 칠한다 (Paragraph는 줄 꾸밈을 글자에만 칠한다)
                 let used: usize = spans.iter().map(|sp| str_width(&sp.content)).sum();
                 if used < width {
                     spans.push(Span::raw(" ".repeat(width - used)));
                 }
-                Line::from(spans).style(cl)
+                Line::from(spans).style(style)
             } else {
                 Line::from(spans)
             }
@@ -3361,7 +3371,7 @@ pub(crate) mod tests {
         use crate::panel::{Chunk, PLine, Prompt};
         let mut p = s.panels.borrow_mut();
         let b = p.buf_create();
-        p.set_lines(b, 0, -1, lines.iter().map(|t| PLine { chunks: vec![Chunk::plain(*t)], data: None }).collect()).unwrap();
+        p.set_lines(b, 0, -1, lines.iter().map(|t| PLine { chunks: vec![Chunk::plain(*t)], data: None, line_hl: None }).collect()).unwrap();
         let prompt = prompt.map(|t| {
             let mut input = crate::input::TextInput::default();
             input.set_text(t);
@@ -3520,11 +3530,44 @@ pub(crate) mod tests {
         {
             let mut p = s.panels.borrow_mut();
             let b = p.win(n).unwrap().buf;
-            p.set_lines(b, 0, -1, vec![crate::panel::PLine { chunks: vec![crate::panel::Chunk::plain("가나다라마바사아자차카")], data: None }]).unwrap();
+            p.set_lines(b, 0, -1, vec![crate::panel::PLine { chunks: vec![crate::panel::Chunk::plain("가나다라마바사아자차카")], data: None, line_hl: None }]).unwrap();
             p.win_mut(n).unwrap().cfg.wrap = true;
         }
         let out = screen(&mut s, 40, 12);
         assert!(out.contains("│가나다라마│") && out.contains("│바사아자차│") && out.contains("│카"), "감는다:\n{out}");
+    }
+
+    /// 줄 꾸밈(`line_hl`)은 줄 끝까지 칠한다. 커서 줄이 그 위에 덮인다: 커서 줄 이름표가 바탕을 정하면 커서 줄 바탕이 이기고,
+    /// 정하지 않으면(terminal 테마) 줄 꾸밈 바탕이 남는다 (세션 트리의 지금 세션 줄, porchr-code#2)
+    #[test]
+    fn lua_window_line_hl_paints_to_the_end_under_the_cursor_line() {
+        use crate::panel::{Anchor, Border, Chunk, Dim, Float, PLine, Relative, WinCfg};
+        let mut s = UiState::new("9da9b80e-0000".into(), CWD.into(), None);
+        let fl = Float { relative: Relative::Screen, row: 0, col: 0, width: Dim::Cells(12), height: Dim::Cells(5), max_height: None, anchor: Anchor::NW, zindex: 50 };
+        lua_win(&s, "lh", &["a", "b", "c"], WinCfg { float: Some(fl), border: Border::Single, cursorline: true, ..Default::default() }, None);
+        let n = WinName::intern("lh");
+        {
+            let mut p = s.panels.borrow_mut();
+            let b = p.win(n).unwrap().buf;
+            p.set_lines(b, 1, 2, vec![PLine { chunks: vec![Chunk::plain("b")], data: None, line_hl: Some("Search".into()) }]).unwrap();
+        }
+        s.set_focus(n);
+        let bg = |s: &mut UiState, x: u16, y: u16| {
+            let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 12)).unwrap();
+            t.draw(|f| draw(f, s)).unwrap();
+            t.backend().buffer()[(x, y)].bg
+        };
+        let theme = crate::theme::Catalog::for_tests().get("catppuccin-mocha").unwrap().theme.clone();
+        crate::theme::set_current(theme);
+        let (search, cursor) = (crate::theme::hl_name("Search").bg.unwrap(), crate::theme::hl_name("TreeCursorLine").bg.unwrap());
+        assert_eq!(bg(&mut s, 9, 2), search, "줄 꾸밈은 줄 끝까지");
+        assert_eq!(bg(&mut s, 9, 1), cursor, "커서 줄");
+        assert_eq!(bg(&mut s, 9, 3), crate::theme::hl_name("NormalFloat").bg.unwrap(), "다른 줄은 그대로");
+        s.handle_n(crate::keymap::Action::WinCursorDown, None);
+        assert_eq!(bg(&mut s, 9, 2), cursor, "커서가 그 줄 위면 커서 줄 바탕이 이긴다");
+        crate::theme::set_current(crate::theme::test_terminal());
+        assert_eq!(crate::theme::hl_name("TreeCursorLine").bg, None, "terminal 테마는 커서 줄 바탕을 정하지 않는다");
+        assert_eq!(Some(bg(&mut s, 9, 2)), crate::theme::hl_name("Search").bg, "그러면 커서 줄 위에서도 줄 꾸밈 바탕이 남는다");
     }
 
     /// 대화 창 링크 칸이 백엔드에 넘어간다 (로드맵 U-h): 블록 여백 뒤 열, id = 블록.링크, 넓은 글자의 뒤 칸은 빼고

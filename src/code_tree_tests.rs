@@ -516,6 +516,38 @@ fn cursor_line_is_painted_only_when_focused() {
     crate::theme::set_current(crate::theme::test_terminal());
 }
 
+/// 지금 세션 줄 바탕 (porchr-code#2): 트리 포커스와 상관없이 줄 끝까지 TreeCurrentLine, 커서가 그 줄 위면 커서 줄 바탕이 이긴다.
+/// 내장 테마 셋 모두 커서 줄과 다른 색 (terminal은 커서 줄 바탕이 없고 256색 하나)
+#[test]
+fn current_session_line_is_painted_regardless_of_focus() {
+    let mut t = T::new(true, None, state());
+    t.press("<Space>e");
+    let cat = crate::theme::Catalog::for_tests();
+    for name in ["terminal", "catppuccin-mocha", "catppuccin-latte"] {
+        crate::theme::set_current(cat.get(name).unwrap().theme.clone());
+        let (cur, cursor) = (crate::theme::hl_name("TreeCurrentLine").bg, crate::theme::hl_name("TreeCursorLine").bg);
+        assert!(cur.is_some() && cur != cursor, "{name}: 지금 세션 줄 바탕은 커서 줄과 다른 색 ({cur:?}, {cursor:?})");
+    }
+    crate::theme::set_current(cat.get("catppuccin-mocha").unwrap().theme.clone());
+    let bg = |t: &mut T, x: u16, y: u16| {
+        t.h.fire_ui(&mut t.st, Rect::new(0, 0, t.w, t.ht));
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(t.w, t.ht)).unwrap();
+        term.draw(|f| crate::view::draw(f, &mut t.st)).unwrap();
+        term.backend().buffer()[(x, y)].bg
+    };
+    let (cur, cursor) = (crate::theme::hl_name("TreeCurrentLine").bg.unwrap(), crate::theme::hl_name("TreeCursorLine").bg.unwrap());
+    // 줄: [/w/a] a2 s [/w/b] b2 b1 → 지금 세션 s는 셋째 화면 줄, 트리를 열면 커서도 거기
+    assert_eq!(bg(&mut t, 30, 3), cursor, "커서가 지금 세션 줄 위면 커서 줄 바탕이 이긴다");
+    t.press("k");
+    assert_eq!(bg(&mut t, 30, 3), cur, "트리 포커스: 지금 세션 줄은 줄 끝까지");
+    assert_eq!(bg(&mut t, 30, 2), cursor, "커서 줄");
+    assert_ne!(bg(&mut t, 30, 5), cur, "다른 줄은 칠하지 않는다");
+    t.press("<C-l>");
+    assert_eq!(bg(&mut t, 30, 3), cur, "트리 밖이어도 지금 세션 줄은 칠한다");
+    assert_ne!(bg(&mut t, 30, 2), cursor, "커서 줄은 트리에 있을 때만");
+    crate::theme::set_current(crate::theme::test_terminal());
+}
+
 /// 그림: nerd 폴더 아이콘, 출처 아이콘(⑂ ⤷), 우편함 수, 흐름 단계, 도는 세션은 엔진과 같은 도는 아이콘
 #[test]
 fn icons_mail_step_and_spinner() {

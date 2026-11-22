@@ -264,6 +264,7 @@ pub mod tests {
             flow_step: None,
             flow_step_name: None,
             deleting: false,
+            tokens: None,
         }
     }
 
