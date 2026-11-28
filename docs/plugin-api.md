@@ -2,7 +2,7 @@
 
 English · [한국어](plugin-api.ko.md)
 
-porchr-ui is the drawing engine of porchr. The screens (layout, session tree, context board, status lines, answer pane, confirm and notification windows, pickers, which-key window, completion menu, search line, theme) are Lua plugins, and the keys come from one keymap plugin ([ADR-0039]). This page is the reference for people who write those plugins.
+porchr-ui is the drawing engine of porchr. The screens (layout, session tree, context board, status lines, answer pane, confirm and notification windows, pickers, which-key window, completion menu, search line, theme) are Lua plugins, and the keys come from one keymap plugin. This page is the reference for people who write those plugins.
 
 **The API may change until it is declared stable.** porchr-ui loads only plugins whose manifest says `api = 3`. A stability promise, plugin registration and install commands come later.
 
@@ -71,7 +71,7 @@ Unknown fields are ignored. porchr-code's screen plugins write `styles = ["nvim"
 
 ### Screen bundle `porchr-bundle.toml`
 
-A screen bundle is a folder with `porchr-bundle.toml` at its top and plugin folders inside: `name`, `version`, `api`, `plugins` (folders to load, in this order), `keymaps` (keymap plugin folders in the bundle; loaded only when chosen). The default bundle is porchr-code.
+A screen bundle is a folder with `porchr-bundle.toml` at its top and plugin folders inside: `name`, `version`, `api` (must be `3`, otherwise porchr-ui skips the whole bundle with a notice), `plugins` (folders to load, in this order), `keymaps` (keymap plugin folders in the bundle; loaded only when chosen). The default bundle is porchr-code.
 
 ### Which plugins load
 
@@ -83,7 +83,7 @@ A screen bundle is a folder with `porchr-bundle.toml` at its top and plugin fold
 6. **The screen bundle** is found separately: `--screen <folder>` > `PORCHR_SCREEN_DIR` > `porchr-code` in the install places. `--plugin` and `[ui] plugins` don't turn it off. `[ui] disable = ["porchr-code.theme"]` turns off one plugin of the bundle, `["porchr-code"]` the whole bundle.
 7. **The user file** `init.lua` next to the config file (default `~/.config/porchr/init.lua`). Always last; not with `--no-plugins`. porchr doesn't create it.
 
-Load order: keymap plugin → screen bundle (its `plugins` order) → other chosen plugins → user `init.lua`. Later plugins win where two set the same thing (a key, a highlight group, a decoration hook, `porchr.ui.select`).
+Load order: keymap plugin → screen bundle (its `plugins` order) → other chosen plugins → user `init.lua`. Later plugins win where two set the same thing (a key, an option, the layout function, a highlight group, a decoration hook, `porchr.ui.select`), so the user `init.lua` wins over the default plugins.
 
 Install places, first one first: `~/.local/share/porchr/plugins/<name>` (the install script; `PORCHR_DATA_DIR` moves it), then `<prefix>/share/porchr/plugins/<name>` next to the executable (Homebrew). If the first copy can't be read (old API, broken manifest), porchr-ui says so and uses the next one.
 
@@ -104,7 +104,7 @@ While a plugin file runs there is no screen yet:
 
 ## Options `porchr.opt`
 
-`porchr.opt` is a plain table that every plugin shares. **porchr-ui reads its own fields once, after all plugins have loaded.** Changing them later has no effect (except through `porchr.reload()`). Screen plugins keep their own options in the same table (porchr-code: `tree_width`, `tree_open`, `tree_scope`, `board_width`, `board_open`, `hintline`, `header_buttons`, `input_title` …; see its README).
+`porchr.opt` is a plain table that every plugin shares. **porchr-ui reads its own fields once, after all plugins have loaded.** Changing them later has no effect (except through `porchr.reload()`). Options are set only in Lua (a plugin or the user `init.lua`): the config file has no fields for them (`[ui] theme` and `[ui] icons` are its own keys, which win over `theme` and `icons` below). Screen plugins keep their own options in the same table (porchr-code: `tree_width`, `tree_open`, `tree_scope`, `board_width`, `board_open`, `hintline`, `header_buttons`, `input_title` …; see its README).
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -678,5 +678,3 @@ Draws Markdown the way the conversation pane does: a list of lines, each `{ {tex
 ### `porchr.desktop_notify(title, body?)`
 
 Sends a terminal notification. The plugin decides when and what; porchr-ui decides how (`[ui] notify`: a bell, OSC 9, OSC 777, or off) and wraps it inside tmux. With the bell no text is written. Control characters are removed, `;` becomes `,`, and each text stops at 200 characters. porchr-ui itself sends none: turn-end and answer-wait notifications come from a screen plugin (porchr-code's `notify`), which reads `porchr.state().notify`.
-
-[ADR-0039]: https://github.com/porchr/porchr/blob/main/docs/adr/0039-ui-engine-plugin-screens.md
