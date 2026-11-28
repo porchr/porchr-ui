@@ -1,4 +1,4 @@
-//! 블록 visual (`Ctrl+v`, 로드맵 T-2c). nvim 0.11 ops.c의 블록 연산을 옮겼다.
+//! 블록 visual (`Ctrl+v`). nvim 0.11 ops.c의 블록 연산을 옮겼다.
 //!
 //! Portions translated, with changes, from Neovim 0.11 `src/nvim/ops.c` (code inherited from Vim:
 //! Vim license; Neovim's changes: Apache-2.0). See THIRD-PARTY-NOTICES.md.

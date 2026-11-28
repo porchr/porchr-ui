@@ -318,7 +318,7 @@ view.cleared_from:
 view.cleared:
   en: "%{what}: a new conversation"
   ko: "%{what}: 새 대화"
-# 에이전트 세션 이어받기·fork (로드맵 U-d2, ADR-0038): 이어받음 줄, 앞 대화 블록, fork 이어짐 줄
+# 에이전트 세션 이어받기·fork: 이어받음 줄, 앞 대화 블록, fork 이어짐 줄
 view.adopted:
   en: "Adopted: %{cli} session %{name} · %{cwd}"
   ko: "이어받음: %{cli} 세션 %{name} · %{cwd}"
@@ -340,7 +340,7 @@ view.forked_from:
 view.forked:
   en: "fork"
   ko: "fork"
-# 세션 우편함 (로드맵 P4-2b, ADR-0035): 다른 세션 한 줄, 받은 글·끝 보고 블록의 머리
+# 세션 우편함: 다른 세션 한 줄, 받은 글·끝 보고 블록의 머리
 view.peer_session:
   en: "session %{id}"
   ko: "세션 %{id}"

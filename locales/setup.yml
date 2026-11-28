@@ -1,5 +1,5 @@
 _version: 2
-# setup.rs·setup_api.rs: 처음 실행 창의 답을 받지 않은 까닭 (로드맵 UP-6c2)
+# setup.rs·setup_api.rs: 처음 실행 창의 답을 받지 않은 까닭
 setup.not_shown:
   en: "The first-run window isn't fully shown yet, so this wasn't taken as an answer (Esc closes it)"
   ko: "처음 실행 창이 아직 다 보이지 않아 답으로 받지 않았다 (Esc로 닫을 수 있다)"

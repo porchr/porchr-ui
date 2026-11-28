@@ -1,5 +1,5 @@
-//! 그리기. 에이전트 글과 생각은 Markdown으로 그린다 (markdown.rs, 단계 2).
-//! 색은 이름표로 칠한다 (`hl(Hl::…)`, theme.rs). 기본 테마 `terminal`은 터미널의 ANSI 색이라 터미널 테마를 따른다 (묶음 E).
+//! 그리기. 에이전트 글과 생각은 Markdown으로 그린다 (markdown.rs).
+//! 색은 이름표로 칠한다 (`hl(Hl::…)`, theme.rs). 기본 테마 `terminal`은 터미널의 ANSI 색이라 터미널 테마를 따른다.
 //! 아이콘은 icons.rs (`plain`·`nerd`)
 
 use crate::ask::{AskState, Row, TextPurpose};
@@ -23,9 +23,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block as Panel, Clear, Padding, Paragraph};
 use ratatui::Frame;
 
-/// 입력창과 그 아래 머리줄을 합친 높이는 화면 세로의 이만큼(%)까지 (사용자 요청 2026-11-04, ADR-0019)
+/// 입력창과 그 아래 머리줄을 합친 높이는 화면 세로의 이만큼(%)까지
 const INPUT_AREA_MAX_PERCENT: usize = 50;
-/// 입력창이 스크롤될 때 커서 위·아래에 늘 남기는 줄 수 (vim `scrolloff`, 사용자 요청 2026-11-04)
+/// 입력창이 스크롤될 때 커서 위·아래에 늘 남기는 줄 수 (vim `scrolloff`)
 const INPUT_SCROLLOFF: usize = 4;
 /// 펼친 도구 블록에서 보여 줄 결과·diff 줄 수
 const EXPANDED_MAX_LINES: usize = 30;
@@ -35,7 +35,7 @@ const TRANSCRIPT_GAP_MIN_HEIGHT: u16 = 6;
 const TRANSCRIPT_PAD_MIN_ROWS: u16 = 3;
 /// 진행 줄 위에 빈 줄을 두는 대화 창 높이 (진행 줄 포함, 이 높이 이하면 빈 줄 없이)
 const AGENT_LINE_GAP_MIN_HEIGHT: u16 = 4;
-/// porchr 맥락 보드 MCP 도구 이름의 앞 (대화 창에서 한 줄로 그린다, ADR-0020)
+/// porchr 맥락 보드 MCP 도구 이름의 앞 (대화 창에서 한 줄로 그린다)
 const BOARD_TOOL_PREFIX: &str = "mcp__porchr__board_";
 
 /// 입력창의 scrolloff: 보이는 줄이 적으면 줄인다 (커서가 가운데보다 안쪽에 묶이지 않게)
@@ -44,7 +44,7 @@ pub fn input_scrolloff(rows: usize) -> usize {
 }
 
 /// 화면: [세션 트리 | 대화(+맨 아래 에이전트 줄) / 답 창 / 입력창 / 머리줄 / 바닥 안내 줄 | 맥락 보드].
-/// 머리줄은 입력창 아래에 둔다 (ADR-0019). 입력창 + 머리줄은 화면 세로의 50%까지 자란다. 플러그인 상태줄은 없다 (ADR-0017)
+/// 머리줄은 입력창 아래에 둔다. 입력창 + 머리줄은 화면 세로의 50%까지 자란다. 플러그인 상태줄은 없다
 pub fn draw(f: &mut Frame, s: &mut UiState) {
     s.link_cells.clear();
     s.click_rows.clear();
@@ -73,7 +73,7 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     s.decor.end_frame();
 }
 
-/// 대화 창 링크 칸을 백엔드에 넘긴다 (로드맵 U-h, hyperlink.rs). 대화 창을 그린 뒤 떠 있는 창(알림·목록·which-key 등)이
+/// 대화 창 링크 칸을 백엔드에 넘긴다 (hyperlink.rs). 대화 창을 그린 뒤 떠 있는 창(알림·목록·which-key 등)이
 /// 덮은 칸은 뺀다: 그린 때의 칸과 지금 칸이 다르면 덮인 것이다
 fn publish_links(buf: &ratatui::buffer::Buffer, s: &mut UiState) {
     let Some(shared) = s.hyperlinks.as_ref() else { return };
@@ -103,10 +103,10 @@ fn record_links(buf: &ratatui::buffer::Buffer, area: Rect, y: u16, x0: u16, item
     }
 }
 
-/// 그릴 때만: 칸마다 풀어진 한글(첫소리 + 가운뎃소리 (+ 끝소리) 자모, Finder가 만든 NFD 이름 등)을 완성형(NFC)으로 합쳐 보낸다
-/// (점검 A 고칠 것 9). tmux 3.5a는 가운뎃소리·끝소리 자모를 한 칸씩 세어 뒤 글자가 밀린다. 폭은 같은 2칸이고,
-/// 기록·복사·편집은 원래 글 그대로다 (PHILOSOPHY 1번의 "표현"). 합칠 완성형이 없는 옛한글은 그대로
-/// (첫소리·가운뎃소리만 현대 자모라 반만 합쳐지는 것도: 남은 끝소리를 tmux가 여전히 한 칸으로 센다, 검토 R1)
+/// 그릴 때만: 칸마다 풀어진 한글(첫소리 + 가운뎃소리 (+ 끝소리) 자모, Finder가 만든 NFD 이름 등)을 완성형(NFC)으로 합쳐 보낸다.
+/// tmux 3.5a는 가운뎃소리·끝소리 자모를 한 칸씩 세어 뒤 글자가 밀린다. 폭은 같은 2칸이고,
+/// 기록·복사·편집은 원래 글 그대로다 (표현만 바꾼다). 합칠 완성형이 없는 옛한글은 그대로
+/// (첫소리·가운뎃소리만 현대 자모라 반만 합쳐지는 것도: 남은 끝소리를 tmux가 여전히 한 칸으로 센다)
 fn compose_hangul(buf: &mut ratatui::buffer::Buffer) {
     use unicode_normalization::UnicodeNormalization;
     use unicode_width::UnicodeWidthStr;
@@ -123,23 +123,23 @@ fn compose_hangul(buf: &mut ratatui::buffer::Buffer) {
     }
 }
 
-/// 내장 기본 배치 (로드맵 UP-2a1, layout.rs): 가운데 칸만 위에서 아래로 [대화 칸(위 여백, 대화 창, 진행 줄) / 사이 줄 / 답 창 /
-/// 입력창 + 작업 줄 + 머리줄 (화면의 50%까지, ADR-0019) / 바닥 줄]. 아래 것이 먼저 자리를 잡고 대화 창이 남은 칸을 갖는다.
-/// 진행 줄·작업 줄·머리줄·바닥 줄은 화면 플러그인의 Lua 창이다 (로드맵 UP-5a, porchr-code statusline): 그 창이 없으면 0칸이고, 머리줄
-/// 자리만 엔진의 최소 상태 한 줄이 맡는다 (`draw_status`). 플러그인 배치(`porchr.layout.set`, UP-2a2)가 없을 때 쓴다
+/// 내장 기본 배치 (layout.rs): 가운데 칸만 위에서 아래로 [대화 칸(위 여백, 대화 창, 진행 줄) / 사이 줄 / 답 창 /
+/// 입력창 + 작업 줄 + 머리줄 (화면의 50%까지) / 바닥 줄]. 아래 것이 먼저 자리를 잡고 대화 창이 남은 칸을 갖는다.
+/// 진행 줄·작업 줄·머리줄·바닥 줄은 화면 플러그인의 Lua 창이다 (porchr-code statusline): 그 창이 없으면 0칸이고, 머리줄
+/// 자리만 엔진의 최소 상태 한 줄이 맡는다 (`draw_status`). 플러그인 배치(`porchr.layout.set`)가 없을 때 쓴다
 pub(crate) fn builtin_layout(s: &UiState, screen: Rect) -> crate::layout::Node {
     use crate::layout::{Node, Size::*};
     use crate::wins::WinName as W;
     let ask = !s.transcript.pending.is_empty() && s.ask.is_some();
     // 대화 칸: 진행 줄 위 빈 줄은 진행 줄이 보일 때만, 대화 칸이 아주 낮으면 없다 (porchr#8). 위 여백은 대화 창 3줄과 진행 줄 자리 1줄을
-    // 늘 남기고 준다 (진행 줄이 숨어도 센다: 턴이 시작하고 끝날 때 여백이 흔들리지 않게, 검토 R5)
+    // 늘 남기고 준다 (진행 줄이 숨어도 센다: 턴이 시작하고 끝날 때 여백이 흔들리지 않게)
     let region = vec![
         Node::win(W::TRANSCRIPT).min(Cells(TRANSCRIPT_PAD_MIN_ROWS)),
         Node::gap(1, AGENT_LINE_GAP_MIN_HEIGHT - 1).when_shown(vec![W::PROGRESS]),
         Node::win(W::PROGRESS).size(Cells(1)),
     ];
     let mut col = vec![Node::col(region).min(Cells(3)).pad_top(s.transcript_pad_top)];
-    // 대화 창과 아래 창(입력창·답 창) 사이는 한 줄 띄운다 (사용자 요청 2026-11-04). 대화 창이 아주 낮아지면 띄우지 않는다
+    // 대화 창과 아래 창(입력창·답 창) 사이는 한 줄 띄운다. 대화 창이 아주 낮아지면 띄우지 않는다
     if ask || s.input_visible() {
         col.push(Node::gap(1, TRANSCRIPT_GAP_MIN_HEIGHT));
     }
@@ -151,7 +151,7 @@ pub(crate) fn builtin_layout(s: &UiState, screen: Rect) -> crate::layout::Node {
             .max(Pct(INPUT_AREA_MAX_PERCENT as u16)),
     );
     col.push(Node::win(W::FOOTER).size(Cells(1)));
-    // 세션 트리·맥락 보드는 화면 플러그인이 배치 함수로 놓는다 (로드맵 UP-3·UP-4): 내장 기본 배치에는 없다
+    // 세션 트리·맥락 보드는 화면 플러그인이 배치 함수로 놓는다: 내장 기본 배치에는 없다
     let _ = screen;
     Node::row(vec![Node::col(col).min(Cells(40))])
 }
@@ -184,11 +184,11 @@ impl crate::layout::Query for BuiltinWins<'_> {
         use crate::wins::WinName as W;
         let s = self.s;
         match w {
-            // 답 창 자리: 화면 플러그인의 Lua 창 (아래 Lua 창 줄), 그 이름의 창이 없으면 엔진의 최소판 답 고르기 (로드맵 UP-6a)
+            // 답 창 자리: 화면 플러그인의 Lua 창 (아래 Lua 창 줄), 그 이름의 창이 없으면 엔진의 최소판 답 고르기
             W::PERMISSION if s.panels.borrow().win(W::PERMISSION).is_none() => !s.transcript.pending.is_empty() && s.ask.is_some(),
             // 창 이동의 기하에서는 답 창 때문에 숨은 입력창도 그 자리에 있다
             W::INPUT => if mode == crate::layout::Mode::Nav { s.input_shown } else { s.input_visible() },
-            // 머리줄 자리: 화면 플러그인의 Lua 창, 그 이름의 창이 없으면 엔진의 최소 상태 한 줄 (로드맵 UP-5a)
+            // 머리줄 자리: 화면 플러그인의 Lua 창, 그 이름의 창이 없으면 엔진의 최소 상태 한 줄
             W::HEADER if s.panels.borrow().win(W::HEADER).is_none() => true,
             // 플러그인의 Lua 창: 열렸고 숨지 않은 붙은 창 (떠 있는 창 설정이면 배치에 자리를 갖지 않는다)
             w if !w.is_builtin() => s.panels.borrow().win(w).is_some_and(|x| !x.hidden && x.cfg.float.is_none()),
@@ -230,7 +230,7 @@ impl crate::layout::Query for BuiltinWins<'_> {
         if self.s.focus == w {
             return true;
         }
-        // 떠 있는 Lua 창(더하기·고르기 창)에 있으면 그 창을 연 곳(바로 앞 포커스)도 보인다: 떠 있는 보드에서 연 더하기 창 (로드맵 UP-4)
+        // 떠 있는 Lua 창(더하기·고르기 창)에 있으면 그 창을 연 곳(바로 앞 포커스)도 보인다: 떠 있는 보드에서 연 더하기 창
         let over = self.s.panels.borrow().win(self.s.focus).is_some_and(|x| x.cfg.float.is_some());
         over && self.s.wins.recent_first().find(|n| *n != self.s.focus) == Some(w)
     }
@@ -264,7 +264,7 @@ pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
         let placed = crate::layout::resolve(&root, screen, &mut AllFocused(&mut q), crate::layout::Mode::Draw);
         (placed, q.input)
     };
-    // 자동완성 메뉴를 놓을 자리 (로드맵 UP-6b, pickers_api.rs): 그리기와 같은 셈으로 (입력창 틀 안 커서 칸, 맨 위 줄은 바꾸지 않고 본다).
+    // 자동완성 메뉴를 놓을 자리 (pickers_api.rs): 그리기와 같은 셈으로 (입력창 틀 안 커서 칸, 맨 위 줄은 바꾸지 않고 본다).
     // 화면 플러그인이 그리기 전에 이 프레임의 자리를 안다. 입력창에 포커스가 있고 커서 줄이 보일 때만
     s.compl_anchor = None;
     if s.completion.is_some() && s.focus == crate::wins::WinName::INPUT {
@@ -278,12 +278,12 @@ pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
             }
         }
     }
-    // relative = "cursor"인 떠 있는 창은 처음 놓을 때의 터미널 커서를 기준으로 정해 둔다 (검토 R3: 그 창이 커서를 가지면 프레임마다 걸어갔다)
+    // relative = "cursor"인 떠 있는 창은 처음 놓을 때의 터미널 커서를 기준으로 정해 둔다 (전에는 그 창이 커서를 가지면 프레임마다 걸어갔다)
     {
         let cur = crate::hyperlink::last_cursor().map(|c| (c.x, c.y));
         let mut p = s.panels.borrow_mut();
         let names: Vec<crate::wins::WinName> = p.wins().iter().filter(|w| w.cursor_anchor.is_none() && w.cfg.float.as_ref().is_some_and(|f| f.relative == crate::panel::Relative::Cursor)).map(|w| w.name).collect();
-        // 지난 프레임에 커서가 없었으면 정하지 않고 다음 프레임에 다시 (그동안은 화면 기준, 검토 N5)
+        // 지난 프레임에 커서가 없었으면 정하지 않고 다음 프레임에 다시 (그동안은 화면 기준)
         for n in names.into_iter().filter(|_| cur.is_some()) {
             if let Some(w) = p.win_mut(n) {
                 w.cursor_anchor = cur;
@@ -295,7 +295,7 @@ pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
         .into_iter()
         .map(|n| (n, placed.iter().find(|p| p.name == n).map(|p| (p.rect.width, p.rect.height)).unwrap_or((0, 0))))
         .collect();
-    // 엔진 창의 화면 자리와 틀 안 (`porchr.win.get_view("transcript")`, 로드맵 UP-6a2: 알림 창은 대화 창 글 칸 오른쪽 위에 뜬다)
+    // 엔진 창의 화면 자리와 틀 안 (`porchr.win.get_view("transcript")`: 알림 창은 대화 창 글 칸 오른쪽 위에 뜬다)
     {
         let rects: Vec<(crate::wins::WinName, Rect, Rect)> = [crate::wins::WinName::INPUT, crate::wins::WinName::TRANSCRIPT]
             .into_iter()
@@ -368,7 +368,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     let docked = |w: W| at(w).filter(|p| !p.floating).map(|p| p.rect);
     // 대화 창 자리는 0줄로 잘려도 폭이 있다 (아주 낮은 화면): 입력창 글 폭·대화 창 글 폭은 그 폭으로
     let body = placed.iter().find(|p| p.name == W::TRANSCRIPT).map(|p| p.rect).unwrap_or_default();
-    // 엔진 창의 틀 (로드맵 UP-5c): 대화 글은 대화 창 틀 안에, 입력창 글 폭은 입력창 틀 안
+    // 엔진 창의 틀: 대화 글은 대화 창 틀 안에, 입력창 글 폭은 입력창 틀 안
     let tcfg = engine_cfg(s, W::TRANSCRIPT);
     let body_inner = panel_inner(&tcfg, None, body, false).0;
     let input_frame_h = s.panels.borrow().engine_frame(W::INPUT).cfg.frame_h();
@@ -376,19 +376,19 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     let middle_w = body.width;
     s.input.set_wrap_width((middle_w.saturating_sub(input_frame_h) as usize).max(2));
     // 지난 이벤트를 다시 받는 동안 맨 앞 요청이 아닌 요청을 맡은 답 창 플러그인 창은 그리지 않는다 (세션을 바꾼 뒤 앞 세션의 요청이 이 세션의
-    // 답 창처럼 보이지 않게: 플러그인은 다 받은 뒤 on_ui("asks")로 다시 맡는다, 로드맵 UP-6a)
+    // 답 창처럼 보이지 않게: 플러그인은 다 받은 뒤 on_ui("asks")로 다시 맡는다)
     let stale_ask = s.transcript.last_seq < s.replay_seq
         && s.panels.borrow().win(W::PERMISSION).is_some()
         && s.ask_gate.borrow().claimed.as_deref() != s.transcript.pending.first().map(|a| a.request_id());
-    // 확인 창이 떠 있는 동안 이름이 confirm인 Lua 창은 지금 확인 창을 맡았을 때 확인 창 자리(아래)에서만 그린다 (로드맵 UP-6a2: 옛 글이 지금
+    // 확인 창이 떠 있는 동안 이름이 confirm인 Lua 창은 지금 확인 창을 맡았을 때 확인 창 자리(아래)에서만 그린다 (옛 글이 지금
     // 확인 창처럼 보이지 않게, 맡았으면 옛 엔진 확인 창과 같은 층에)
     let confirm_open = s.confirm.is_some();
     let setup_open = s.setup.open;
     // 떠 있는 Lua 창과 자리 (아래 것부터)
     let all_floats = lua_floats(s, full, &placed);
-    // 자동완성 메뉴·찾기 줄 (로드맵 UP-6b, pickers_api.rs): 지금 것을 맡은 Lua 창이 보이나. 보이지 않으면 엔진이 그린다
+    // 자동완성 메뉴·찾기 줄 (pickers_api.rs): 지금 것을 맡은 Lua 창이 보이나. 보이지 않으면 엔진이 그린다
     // 보인다 = 숨지 않았고 자리가 있고 글 칸이 있다 (테두리만 남은 창은 아니다). 맨 위 층 창(zindex TOP_Z 이상)은 보이는 답 창과 겹치면 그리지
-    // 않으니(아래) 답을 기다리는 요청이 있는 동안은 보인 것으로 치지 않는다 (검토 R3: 메뉴가 안 보인 채 Enter가 후보를 넣지 않게)
+    // 않으니(아래) 답을 기다리는 요청이 있는 동안은 보인 것으로 치지 않는다 (메뉴가 안 보인 채 Enter가 후보를 넣지 않게)
     let asking = !s.transcript.pending.is_empty();
     let lua_seen = |n: W| {
         let p = s.panels.borrow();
@@ -411,7 +411,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     s.cursor_win_at = None;
     // 확인 창·처음 실행 창을 맡는 Lua 창은 떠 있는 동안 맨 끝에 엔진이 그린다 (맡아 다 보일 때만, 아니면 최소판)
     let skip = |n: W| (stale_ask && n == W::PERMISSION) || (confirm_open && n == W::CONFIRM) || (setup_open && n == W::SETUP) || compl_skip == Some(n);
-    // 플러그인의 Lua 창 중 붙은 것 (로드맵 UP-2a2)
+    // 플러그인의 Lua 창 중 붙은 것
     for p in placed.iter().filter(|p| !p.floating && !p.name.is_builtin() && p.rect.area() > 0 && !skip(p.name)) {
         draw_lua_win(f, p.rect, s, p.name, false);
     }
@@ -424,7 +424,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         }
         _ => None,
     };
-    // 머리줄 자리를 맡은 Lua 창이 없으면 엔진의 최소 상태 한 줄 (화면 플러그인이 없거나 statusline을 껐을 때, ADR-0039 최소판)
+    // 머리줄 자리를 맡은 Lua 창이 없으면 엔진의 최소 상태 한 줄 (화면 플러그인이 없거나 statusline을 껐을 때)
     let header = rect(W::HEADER);
     let engine_status = header.area() > 0 && s.panels.borrow().win(W::HEADER).is_none();
     if engine_status {
@@ -439,7 +439,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     if body_inner.area() > 0 {
         draw_transcript(f, body_inner, s);
     } else {
-        // 그리지 않아도 글 폭은 남긴다 (찾기·뛰기·본문 버퍼가 이 폭으로 센다, 검토 N1)
+        // 그리지 않아도 글 폭은 남긴다 (찾기·뛰기·본문 버퍼가 이 폭으로 센다)
         let v = s.wins.view_mut(W::TRANSCRIPT);
         v.width = (body_inner.width.saturating_sub(2) as usize).max(4);
         v.height = 0;
@@ -451,7 +451,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     }
     if let (Some((input, inner, top)), Some((lines, (crow, ccol)))) = (input_view, &input_lines) {
         draw_input(f, input, s, lines, (*crow, *ccol), top);
-        // 자동완성 창은 커서 줄 위에 (입력창이 아래에 있어서). 다른 떠 있는 창보다 아래 층. 화면 플러그인이 맡아 보이면 그 창이 (로드맵 UP-6b)
+        // 자동완성 창은 커서 줄 위에 (입력창이 아래에 있어서). 다른 떠 있는 창보다 아래 층. 화면 플러그인이 맡아 보이면 그 창이
         if s.focus == WinName::INPUT && *crow >= top && compl_owner.is_none() {
             let cursor = Position::new(inner.x + *ccol as u16, inner.y + (crow - top) as u16);
             draw_completion(f, full, s, cursor, input, inner.y);
@@ -476,13 +476,13 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         }
     }
     // 플러그인의 떠 있는 Lua 창: zindex가 큰 것이 위, 같으면 늦게 연 것이 위 (엔진 최소판·확인 창·처음 실행 창은 그보다 위).
-    // zindex가 TOP_Z 이상인 창은 맨 위 층: 다른 떠 있는 창 위에 맨 나중에 그린다 (알림 창, 로드맵 UP-6a2)
+    // zindex가 TOP_Z 이상인 창은 맨 위 층: 다른 떠 있는 창 위에 맨 나중에 그린다 (알림 창)
     let (floats, top_floats): (Vec<(crate::wins::WinName, Rect)>, Vec<(crate::wins::WinName, Rect)>) = {
         let p = s.panels.borrow();
         all_floats.into_iter().partition(|(n, _)| !p.win(*n).and_then(|w| w.cfg.float.as_ref()).is_some_and(|f| f.zindex >= TOP_Z))
     };
     let any_float = !floats.is_empty();
-    // 답 창 (로드맵 UP-6a, ask_api.rs): 맨 앞 요청을 맡아 보이는 플러그인 창(이름이 permission인 Lua 창)이 있나. 없으면 엔진의 최소판 답 고르기:
+    // 답 창 (ask_api.rs): 맨 앞 요청을 맡아 보이는 플러그인 창(이름이 permission인 Lua 창)이 있나. 없으면 엔진의 최소판 답 고르기:
     // 그 이름의 Lua 창이 없으면 그 자리에 (위에서 그렸다), 있으면(숨음·크기 0·맡지 않음·옛 요청을 맡음) 그 창 위를 덮어 띄운다 (아래)
     let front = s.transcript.pending.first().map(|a| a.request_id().to_string());
     let lua_ask = s.panels.borrow().win(W::PERMISSION).map(|w| w.hidden);
@@ -510,7 +510,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         clear_rect(f, full, r);
         draw_lua_win(f, r, s, w, true);
     }
-    // 답 창에 포커스가 있으면 플러그인의 떠 있는 창이 가리지 않게 다시 위에 그린다 (PHILOSOPHY 8). 다시 그린 답 창이 맨 위다:
+    // 답 창에 포커스가 있으면 플러그인의 떠 있는 창이 가리지 않게 다시 위에 그린다 (가려진 요청에 답하지 않게). 다시 그린 답 창이 맨 위다:
     // 마우스도 그 밑의 플러그인 창을 누르지 않게
     let mut minimal_rect = None;
     // 최소판의 자리: 그 이름의 Lua 창이 없고 배치에 글 칸이 있는 자리가 있으면 그 자리 (위에서 그렸다), 아니면 띄운다 (배치 함수가 답 창 자리를
@@ -563,7 +563,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         }
     }
     s.ask_minimal_shown = minimal_shown;
-    // 맨 위 층의 Lua 창 (알림 창, 로드맵 UP-6a2): 다른 떠 있는 창 위, 확인·처음 실행 창 밑. 보이는 답 창은 가리지 않는다: 겹치는
+    // 맨 위 층의 Lua 창 (알림 창): 다른 떠 있는 창 위, 확인·처음 실행 창 밑. 보이는 답 창은 가리지 않는다: 겹치는
     // 창은 그동안 그리지 않는다 (답은 맡은 창에 보이는 맨 앞 요청에만 간다. 답 창 위를 덮은 채 답하지 않게)
     let answer_rect = if plugin_shows { ask_rect.map(|(r, _)| r) } else { minimal_rect };
     let mut skipped_top = false;
@@ -586,7 +586,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     } else if !engine_status {
         draw_notice_line(f, full, s);
     }
-    // 확인 창 (로드맵 UP-6a2, confirm_api.rs): 지금 확인 창을 맡은 confirm Lua 창이 다 보이면 그 창, 아니면 엔진 최소판. 다 보인 것을 적어 둔다
+    // 확인 창 (confirm_api.rs): 지금 확인 창을 맡은 confirm Lua 창이 다 보이면 그 창, 아니면 엔진 최소판. 다 보인 것을 적어 둔다
     // (예·둘째 갈래는 지난 그림에 다 보인 확인 창에만)
     let (mut confirm_seen, mut confirm_min) = (None, None);
     if let Some(id) = s.confirm.as_ref().map(|c| c.id) {
@@ -616,7 +616,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         // 다 보이기 시작한 때 (사용자 키로 열지 않은 확인 창은 그 뒤 잠깐 예를 받지 않는다)
         g.note_shown(confirm_seen.or(confirm_min));
     }
-    // 처음 실행 창은 켤 때 다른 것보다 먼저 뜬다 (키도 먼저 받는다, 로드맵 UP-6c2 setup_api.rs): 지금 창을 맡은 setup Lua 창이 다 보이면 그 창,
+    // 처음 실행 창은 켤 때 다른 것보다 먼저 뜬다 (키도 먼저 받는다, setup_api.rs): 지금 창을 맡은 setup Lua 창이 다 보이면 그 창,
     // 아니면 엔진 최소판. 다 보인 것을 적어 둔다 (답은 지난 그림에 다 보인 창에만)
     let (mut setup_seen, mut setup_min) = (None, None);
     if s.setup.open {
@@ -652,7 +652,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     s.wins.set_layout(full, &placed);
 }
 
-/// 이 zindex 이상인 떠 있는 Lua 창은 맨 위 층 (로드맵 UP-6a2, 알림 창): 다른 떠 있는 창 위, 확인·처음 실행 창
+/// 이 zindex 이상인 떠 있는 Lua 창은 맨 위 층 (알림 창): 다른 떠 있는 창 위, 확인·처음 실행 창
 /// 밑에 그린다. 보이는 답 창과 겹치면 그동안 그리지 않는다
 pub const TOP_Z: i32 = 200;
 
@@ -662,7 +662,7 @@ fn hl_named(name: &str, winhl: &[(String, String)]) -> Style {
     crate::theme::hl_name(mapped)
 }
 
-/// 플러그인이 준 글의 제어 문자는 그리지 않는다 (탭은 빈칸): 모델이 쓴 제목·파일 이름의 escape가 터미널로 나가지 않게 (검토 R11)
+/// 플러그인이 준 글의 제어 문자는 그리지 않는다 (탭은 빈칸): 모델이 쓴 제목·파일 이름의 escape가 터미널로 나가지 않게
 fn clean(s: &str) -> String {
     s.chars().filter_map(|c| if c == '\t' { Some(' ') } else if c.is_control() { None } else { Some(c) }).collect()
 }
@@ -749,7 +749,7 @@ pub(crate) fn panel_content(p: &crate::panel::Panels, w: crate::wins::WinName, d
     let n = match dir {
         crate::layout::Dir::Col => {
             let inner_w = cross.saturating_sub(x.cfg.frame_h()) as usize;
-            // 플러그인이 알린 글 줄 수가 있으면 그것 (보이는 만큼만 줄을 채우는 창, 로드맵 UP-6a)
+            // 플러그인이 알린 글 줄 수가 있으면 그것 (보이는 만큼만 줄을 채우는 창)
             let body = x.cfg.content_height.map(usize::from).unwrap_or(lines.len());
             body + x.prompt.as_ref().map(|pr| pr.want_rows(inner_w)).unwrap_or(0) + x.cfg.frame_v() as usize
         }
@@ -816,9 +816,9 @@ pub(crate) fn lua_floats(s: &UiState, screen: Rect, placed: &[crate::layout::Pla
     v.into_iter().map(|(_, _, n, r)| (n, r)).collect()
 }
 
-/// 플러그인의 Lua 창 하나 (로드맵 UP-2a2, panel.rs): 틀(테두리·제목·바닥 글·여백·이름표 바꾸기), 글 받는 줄, 줄(감기·커서 줄).
+/// 플러그인의 Lua 창 하나 (panel.rs): 틀(테두리·제목·바닥 글·여백·이름표 바꾸기), 글 받는 줄, 줄(감기·커서 줄).
 /// 보이는 곳(폭·높이·맨 위 줄)을 저장소에 적는다. 포커스가 있으면 터미널 커서를 글 받는 줄(또는 플러그인이 놓은 자리)에
-/// 창의 틀 (테두리·제목·바닥 글·여백·바탕): Lua 창과 엔진 창(입력창·대화 창, 로드맵 UP-5c)이 같은 셈으로 그린다 (ADR-0039 A4).
+/// 창의 틀 (테두리·제목·바닥 글·여백·바탕): Lua 창과 엔진 창(입력창·대화 창)이 같은 셈으로 그린다.
 /// 제목·바닥 글은 테두리가 있을 때만, 그 조각의 바탕 꾸밈은 테두리 꾸밈이다. 이름표는 창의 `winhl`로 바꾼다
 fn frame_block(cfg: &crate::panel::WinCfg, focused: bool, floating: bool) -> Panel<'static> {
     use crate::panel::{Border, TitlePos};
@@ -862,7 +862,7 @@ fn frame_block(cfg: &crate::panel::WinCfg, focused: bool, floating: bool) -> Pan
 
 fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::WinName, floating: bool) {
     use crate::panel::CursorMode;
-    // 테두리의 포커스 모양은 목록 창을 연 창도 (looks_focused, 로드맵 UP-6b2), 터미널 커서는 진짜 포커스일 때만
+    // 테두리의 포커스 모양은 목록 창을 연 창도 (looks_focused), 터미널 커서는 진짜 포커스일 때만
     let focused = s.focus == name;
     let looks = s.looks_focused(name);
     let panels = s.panels.clone();
@@ -878,7 +878,7 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
     let cursor_line = (cfg.cursor != CursorMode::None).then_some(x.cursor);
     let prompt_view = x.prompt.as_ref().map(|pr| (chunk_spans(&pr.prefix, wh, Style::new()), pr.input.text().to_string(), pr.input.cursor()));
     let prompt_ellipsis = x.prompt.as_ref().is_some_and(|pr| pr.ellipsis);
-    // 여러 줄 글 받는 줄 (로드맵 UP-4): 글 칸 폭으로 감은 화면 줄, 커서 (줄, 칸), 첫 글 줄의 화면 줄 수, 본문 꾸밈
+    // 여러 줄 글 받는 줄: 글 칸 폭으로 감은 화면 줄, 커서 (줄, 칸), 첫 글 줄의 화면 줄 수, 본문 꾸밈
     let multi_view = match (x.prompt.as_ref(), prompt_rect) {
         (Some(pr), Some(r)) if pr.wraps() => {
             let (lines, cur) = pr.layout(r.width as usize);
@@ -889,7 +889,7 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
     let term_cursor = x.term_cursor;
     let prompt_line = x.prompt.as_ref().and_then(|pr| pr.line);
     // 보이는 곳: 엔진 커서면 커서 줄이 보이게(scrolloff), 아니면 플러그인이 정한 맨 위 줄을 줄 수 안으로.
-    // 먼저 정해서 보이는 줄만 조각으로 바꾼다 (세션 트리처럼 줄이 많은 창이 프레임마다 모든 줄을 바꾸지 않게, 로드맵 UP-3)
+    // 먼저 정해서 보이는 줄만 조각으로 바꾼다 (세션 트리처럼 줄이 많은 창이 프레임마다 모든 줄을 바꾸지 않게)
     let x = pb.win_mut(name).expect("위에서 찾은 창");
     x.view.width = width;
     x.view.height = height;
@@ -924,7 +924,7 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
     let line_hls: std::collections::BTreeMap<usize, Style> =
         visible.iter().filter_map(|(i, _)| lines[*i].line_hl.as_deref().map(|n| (*i, hl_named(n, wh)))).collect();
     drop(pb);
-    // 버퍼 줄 사이의 글 받는 줄 (`row = n`, 로드맵 UP-6a): 버퍼 n줄 앞까지 보인 화면 줄 아래에 놓고, 그 뒤 줄은 글 받는 줄만큼 내린다
+    // 버퍼 줄 사이의 글 받는 줄 (`row = n`): 버퍼 n줄 앞까지 보인 화면 줄 아래에 놓고, 그 뒤 줄은 글 받는 줄만큼 내린다
     let split = prompt_line.map(|n| visible.iter().take_while(|(i, _)| *i < n).count()).unwrap_or(visible.len());
     let gap = match (prompt_line, prompt_rect) {
         (Some(_), Some(r)) => r.height,
@@ -1026,7 +1026,7 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
                 it.next();
                 start = it.as_str();
             }
-            // 앞을 잘랐으면 `…` 한 칸을 앞에 (`ellipsis`, 로드맵 UP-6c): 그만큼 더 자른다
+            // 앞을 잘랐으면 `…` 한 칸을 앞에 (`ellipsis`): 그만큼 더 자른다
             let cut = prompt_ellipsis && start.len() < line_before.len();
             if cut {
                 while str_width(start) + 1 > room && !start.is_empty() {
@@ -1059,7 +1059,7 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
         cursor_at = Some(Position::new(list.x.saturating_add(c).min((list.x + list.width).saturating_sub(1)), list.y.saturating_add(r).min((list.y + list.height).saturating_sub(1))));
     }
     if let Some(c) = cursor_at {
-        // 찾기 줄을 맡은 창은 포커스가 없어도 (로드맵 UP-6b): 찾기 줄이 떠 있는 동안 터미널 커서를 갖는다
+        // 찾기 줄을 맡은 창은 포커스가 없어도: 찾기 줄이 떠 있는 동안 터미널 커서를 갖는다
         if s.cursor_win == Some(name) {
             s.cursor_win_at = Some(c);
             f.set_cursor_position(c);
@@ -1069,10 +1069,10 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
     }
 }
 
-/// 처음 실행 창 (7-1a, setup.rs, ADR-0024): 셋을 manual → auto → bypass로 한 줄씩, bypass 아래에 Claude Code 경고 원문.
+/// 처음 실행 창 (setup.rs): 셋을 manual → auto → bypass로 한 줄씩, bypass 아래에 Claude Code 경고 원문.
 /// 고른 줄은 ❯ (처음에는 없다), 지금 답은 `(지금)`. 설정 파일 값이 있으면 맨 위에 그것이 이긴다고 알린다.
 /// 낮은 화면이면 안내 글·빈 줄·"나중에 바꾸기"를 빼고, 그래도 셋과 경고가 다 들어가지 않으면 까닭만 보이고 고르지 못하게 한다
-/// 엔진 최소판 처음 실행 창 (가운데, 로드맵 UP-6c2: 화면 플러그인의 setup 창이 맡아 보이지 않을 때). 같은 글·키, 색 없이 (테두리·제목·고른 줄·
+/// 엔진 최소판 처음 실행 창 (가운데, 화면 플러그인의 setup 창이 맡아 보이지 않을 때). 같은 글·키, 색 없이 (테두리·제목·고른 줄·
 /// 경고 제목은 굵게, 설명·안내는 흐리게: 테마와 상관없다). 셋과 경고가 다 보였나를 돌려준다 (아니면 답을 받지 않는다: Esc만)
 fn draw_setup(f: &mut Frame, area: Rect, s: &mut UiState) -> bool {
     use crate::keymap::Action;
@@ -1155,7 +1155,7 @@ fn setup_esc_text(w: &crate::setup::SetupWin) -> String {
     }
 }
 
-/// 엔진 최소판 처음 실행 창의 조작 고르기 쪽 (로드맵 UP-7): 화면 플러그인(porchr-code pickers)의 창과 같은 글·키, 색 없이. 고를 것(이름·설명)이
+/// 엔진 최소판 처음 실행 창의 조작 고르기 쪽: 화면 플러그인(porchr-code pickers)의 창과 같은 글·키, 색 없이. 고를 것(이름·설명)이
 /// 다 보이지 않으면 까닭만 보이고 Esc만 받는다 (권한 모드 쪽과 같다)
 fn draw_setup_keymap(f: &mut Frame, area: Rect, s: &mut UiState) -> bool {
     use crate::discover::KeymapFrom;
@@ -1210,7 +1210,7 @@ fn draw_setup_keymap(f: &mut Frame, area: Rect, s: &mut UiState) -> bool {
 }
 
 /// Lua 창을 그 자리에 그리면 글이 다 보이나: 글 칸이 있고 버퍼 줄이 모두 들어간다 (감는 창이면 감은 줄까지, 아니면 줄마다 폭 안).
-/// 확인 창은 무엇을 지우는지 다 보일 때만 그리고 답을 받는다 (로드맵 UP-6a2)
+/// 확인 창은 무엇을 지우는지 다 보일 때만 그리고 답을 받는다
 fn lua_win_fits(s: &UiState, n: crate::wins::WinName, rect: Rect) -> bool {
     let p = s.panels.borrow();
     let Some(w) = p.win(n) else { return false };
@@ -1223,13 +1223,13 @@ fn lua_win_fits(s: &UiState, n: crate::wins::WinName, rect: Rect) -> bool {
     height > 0 && rows <= height && (!w.cfg.wrap || w.view.top == 0) && (w.cfg.wrap || lines.iter().all(|l| str_width(&l.text()) <= width))
 }
 
-/// 엔진 최소판 확인 창 (가운데, 로드맵 UP-6a2: 화면 플러그인의 confirm 창이 맡아 보이지 않을 때). 같은 글·키, 색 없이 (테두리·제목은 굵게,
+/// 엔진 최소판 확인 창 (가운데, 화면 플러그인의 confirm 창이 맡아 보이지 않을 때). 같은 글·키, 색 없이 (테두리·제목은 굵게,
 /// 안내 줄은 흐리게: 테마와 상관없다). 다 그렸나를 돌려준다 (글 줄이 모두 들어갔다: 아니면 예·둘째 갈래를 받지 않는다)
 fn draw_confirm(f: &mut Frame, area: Rect, s: &UiState) -> bool {
     let Some(c) = &s.confirm else { return false };
     let w = area.width.saturating_sub(4).clamp(20, 64);
     let inner_w = w.saturating_sub(4) as usize;
-    // 설명 줄은 접는다 (자르면 영어에서 휴지통 자리가 통째로 안 보였다, 검토 R7)
+    // 설명 줄은 접는다 (자르면 영어에서 휴지통 자리가 통째로 안 보였다)
     let mut lines: Vec<Line> = c.lines.iter().flat_map(|l| wrap(l, inner_w)).map(Line::raw).collect();
     lines.push(Line::raw(""));
     lines.push(Line::styled(truncate(&crate::confirm_api::hint(c), inner_w), min_dim()));
@@ -1261,7 +1261,7 @@ fn truncate_left(s: &str, width: usize) -> String {
     format!("…{}", out.into_iter().collect::<String>())
 }
 
-/// 떠 있는 창 자리를 지운다 (양옆 한 칸도: 밑의 넓은 글자가 테두리에 반쯤 걸리지 않게). 칠하지 않는다 (엔진 최소판, 로드맵 UP-6a2)
+/// 떠 있는 창 자리를 지운다 (양옆 한 칸도: 밑의 넓은 글자가 테두리에 반쯤 걸리지 않게). 칠하지 않는다 (엔진 최소판)
 fn clear_plain(f: &mut Frame, area: Rect, rect: Rect) {
     let left = rect.x.saturating_sub(1).max(area.x);
     let right = (rect.x + rect.width + 1).min(area.x + area.width);
@@ -1279,7 +1279,7 @@ fn clear_rect(f: &mut Frame, area: Rect, rect: Rect) {
     f.render_widget(Panel::new().style(hl(Hl::NormalFloat)), rect);
 }
 
-/// 엔진의 알림 (로드맵 UP-6a2, notify_api.rs): 알림 창 플러그인이 맡지 않은 떠 있는 알림 중 새것 하나의 글 (주의·오류는 수준 이름과)
+/// 엔진의 알림 (notify_api.rs): 알림 창 플러그인이 맡지 않은 떠 있는 알림 중 새것 하나의 글 (주의·오류는 수준 이름과)
 fn fallback_notice(s: &UiState) -> Option<(crate::state::Level, String)> {
     s.unclaimed_notices(1).into_iter().next().map(notice_text)
 }
@@ -1336,7 +1336,7 @@ pub(crate) fn mode_name(mode: &str) -> &str {
     if mode == "default" { "manual" } else { mode }
 }
 
-/// 최소 상태 한 줄 (로드맵 UP-5a, ADR-0039 최소판): 머리줄 자리를 맡은 화면 플러그인 창이 없을 때 `<세션 id 8자> · <상태> · <권한 모드>`.
+/// 최소 상태 한 줄: 머리줄 자리를 맡은 화면 플러그인 창이 없을 때 `<세션 id 8자> · <상태> · <권한 모드>`.
 /// 색 없이, bypass만 뒤집어 눈에 띄게. 권한 모드는 에이전트가 알린 것이 먼저, 모르면 porchr가 넘긴 값, 둘 다 모르면 빠진다. 코어와
 /// 끊겼으면 끝에 알리고 다시 붙는 키를 붙인다
 fn draw_status(f: &mut Frame, area: Rect, s: &UiState) {
@@ -1348,7 +1348,7 @@ fn draw_status(f: &mut Frame, area: Rect, s: &UiState) {
         let style = if m == "bypassPermissions" { Style::new().add_modifier(Modifier::REVERSED) } else { Style::new() };
         spans.push(Span::styled(mode_name(m).to_string(), style));
     }
-    // 답을 기다리는 다른 세션 (최소판에는 다른 세션 알림이 없다: 화면 묶음의 notify가 낸다, 로드맵 UP-6a)
+    // 답을 기다리는 다른 세션 (최소판에는 다른 세션 알림이 없다: 화면 묶음의 notify가 낸다)
     let others = s.sessions.waiting_others(&s.session_id).len();
     if others > 0 {
         spans.push(Span::raw(format!(" · {}", t!("view.status_others_waiting", n = others))));
@@ -1360,7 +1360,7 @@ fn draw_status(f: &mut Frame, area: Rect, s: &UiState) {
             spans.push(Span::raw(format!(" · {}", t!("view.status_reconnect", key = k))));
         }
     }
-    // 알림 창 플러그인이 맡지 않은 알림 (최소판: 알림 창이 없다, 로드맵 UP-6a2). 끊김·다시 붙는 키 뒤에 (좁으면 알림이 먼저 잘린다)
+    // 알림 창 플러그인이 맡지 않은 알림 (최소판: 알림 창이 없다). 끊김·다시 붙는 키 뒤에 (좁으면 알림이 먼저 잘린다)
     if let Some((level, text)) = fallback_notice(s) {
         let style = if level >= crate::state::Level::Warn { min_bold() } else { Style::new() };
         spans.push(Span::raw(" · "));
@@ -1369,7 +1369,7 @@ fn draw_status(f: &mut Frame, area: Rect, s: &UiState) {
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
-/// 엔진의 최소판 찾기 줄 (`/글`, 머리줄 자리, 로드맵 UP-6b): 화면 플러그인(porchr-code statusline)이 지금 찾기 줄을 맡아 보이지 않을 때.
+/// 엔진의 최소판 찾기 줄 (`/글`, 머리줄 자리): 화면 플러그인(porchr-code statusline)이 지금 찾기 줄을 맡아 보이지 않을 때.
 /// 글·자리·터미널 커서는 화면 플러그인과 같다 (오른쪽은 치는 동안 찾은 결과). 색 없이: 머리표·[없음]은 굵게, 찾은 결과는 흐리게
 fn draw_cmdline(f: &mut Frame, area: Rect, s: &UiState) {
     let Some(cl) = &s.cmdline else { return };
@@ -1407,7 +1407,7 @@ fn draw_cmdline(f: &mut Frame, area: Rect, s: &UiState) {
 /// 대화 창의 화면 줄과 그 줄의 블록 (None이면 블록 사이 빈 줄)
 type TranscriptRow = (ScreenRow, Option<usize>);
 
-/// 대화 기록 → 화면 줄. 본문 버퍼(`s.body`, 묶음 D-2)도 다시 만든다. 블록마다 (처음 줄, 끝 줄) 범위도 낸다
+/// 대화 기록 → 화면 줄. 본문 버퍼(`s.body`)도 다시 만든다. 블록마다 (처음 줄, 끝 줄) 범위도 낸다
 fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize, usize)>) {
     let mut out: Vec<TranscriptRow> = Vec::new();
     let mut ranges = Vec::new();
@@ -1486,7 +1486,7 @@ pub fn full_text(item: &Item, width: usize, cx: &Cx) -> String {
 
 fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     let width = area.width.saturating_sub(2) as usize;
-    // 포커스 모양 (목록 창을 연 대화 창도: 고른 블록 표·스크롤이 그대로, 로드맵 UP-6b2)
+    // 포커스 모양 (목록 창을 연 대화 창도: 고른 블록 표·스크롤이 그대로)
     let focused = s.looks_focused(WinName::TRANSCRIPT);
     let h = area.height as usize;
     let view = s.wins.view_mut(crate::wins::WinName::TRANSCRIPT);
@@ -1531,7 +1531,7 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     }
     let peek = if focused { None } else { s.peek };
     // 고른 범위(뒤집기)와 방금 복사한 곳(잠깐 노랑)
-    // 블록 visual은 화면 줄마다 네모 (로드맵 T-2c)
+    // 블록 visual은 화면 줄마다 네모
     let block = focused && s.body.block_rect().is_some();
     let visual = if focused && !block { s.body.visual_range().map(|(a, b, line)| (a, if line { b + 1 } else { b })) } else { None };
     let flash = s.body.flash.filter(|(_, _, t)| t.elapsed() < FLASH).map(|(a, b, _)| (a, b));
@@ -1542,7 +1542,7 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
         _ => vec![],
     };
     let cur_found = if focused && cursor { found.iter().find(|(a, _)| *a == s.body.cursor()).copied() } else { None };
-    // 링크 칸 (로드맵 U-h): (화면 줄, 블록, 줄의 링크들). 줄을 그린 뒤 그 칸을 남긴다
+    // 링크 칸: (화면 줄, 블록, 줄의 링크들). 줄을 그린 뒤 그 칸을 남긴다
     let mut row_links: Vec<(u16, usize, Vec<crate::wrap::RowLink>)> = vec![];
     let want_links = s.hyperlinks.is_some();
     let visible: Vec<Line> = rows
@@ -1624,7 +1624,7 @@ pub(crate) fn permission_detail(t: &ToolCallUpdate) -> String {
     ToolView { diffs: &diffs, ..tool_view(t) }.detail()
 }
 
-/// 엔진의 최소판 답 고르기 (로드맵 UP-6a, ADR-0039 최소판): 화면 플러그인의 답 창(이름이 permission인 Lua 창)이 맨 앞 요청을 맡아
+/// 엔진의 최소판 답 고르기: 화면 플러그인의 답 창(이름이 permission인 Lua 창)이 맨 앞 요청을 맡아
 /// 보이지 않을 때 뜬다. 줄·글 받는 칸·키는 옛 답 창 그대로(ask.rs), 색 없이 (굵게·흐리게만: 테마와 상관없다), 계획·보고는 Markdown으로
 /// 꾸미지 않은 글 그대로. 본문(계획 글 등)은 높이가 모자라면 줄여서 넘기며 본다
 struct AskView {
@@ -1638,7 +1638,7 @@ struct AskView {
     focus_line: Option<usize>,
 }
 
-/// 처음 실행 창의 고른 줄 (처음 실행 창은 아직 엔진이 그린다: 로드맵 UP-6c)
+/// 처음 실행 창의 고른 줄 (처음 실행 창은 아직 엔진이 그린다)
 /// 최소판의 꾸밈: 고른 줄·질문 머리·주의는 굵게, 안내·설명은 흐리게 (색 없이)
 fn min_bold() -> Style {
     Style::new().add_modifier(Modifier::BOLD)
@@ -1703,12 +1703,12 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
             body.extend(styled_lines(&plan, width, Style::new()));
             t!("view.plan_title", more = more).into_owned()
         }
-        // 흐름 넘기기의 사용자의 문 (ADR-0036 결정 3, 로드맵 P4-3b): 코어가 붙인 제목(앞뒤 단계)과 보고 전부(Markdown), 보고 파일 자리.
+        // 흐름 넘기기의 사용자의 문: 코어가 붙인 제목(앞뒤 단계)과 보고 전부(Markdown), 보고 파일 자리.
         // 길면 계획 글처럼 넘기며 본다. 보고를 고치려면 "고쳐서 승인"($EDITOR로 보고 파일)
         Ask::Permission(p) if flow_gate(p).is_some() => {
             let path = flow_gate(p).map(|g| g.report_path.to_string()).unwrap_or_default();
             body.extend(prefixed("", &permission_title(&p.tool_call, &s.cwd), width, Style::new(), Style::new().add_modifier(Modifier::BOLD)));
-            // 승인하면 넘어가는 것은 그때의 보고 파일 글이다: 요청 뒤에 파일을 고쳤으면 그 글을 보인다 (검토 R2, PHILOSOPHY 3)
+            // 승인하면 넘어가는 것은 그때의 보고 파일 글이다: 요청 뒤에 파일을 고쳤으면 그 글을 보인다 (넘어갈 글을 사용자가 확인할 수 있게)
             let asked = permission_text(p).unwrap_or_default();
             let report = match s.gate_file.as_ref().filter(|(fp, _)| *fp == path) {
                 Some((_, now)) if now.trim_end() != asked.trim_end() => {
@@ -1721,7 +1721,7 @@ fn ask_view(s: &UiState, width: usize) -> Option<AskView> {
             body.extend(styled_lines(&t!("view.flow_gate_file", path = home_short(&path)), width, min_dim()));
             t!("view.flow_gate_title", more = more).into_owned()
         }
-        // 잡아 둔 우편함 글 (받는 세션이 우회 모드, 로드맵 P4-2b): 코어가 붙인 제목(보낸 세션)과 글 전부. 길면 계획 글처럼 넘기며 본다
+        // 잡아 둔 우편함 글 (받는 세션이 우회 모드): 코어가 붙인 제목(보낸 세션)과 글 전부. 길면 계획 글처럼 넘기며 본다
         Ask::Permission(p) if held_from(p).is_some() => {
             body.extend(prefixed("", &permission_title(&p.tool_call, &s.cwd), width, Style::new(), Style::new().add_modifier(Modifier::BOLD)));
             body.extend(styled_lines(&permission_text(p).unwrap_or_default(), width, Style::new()));
@@ -1881,8 +1881,8 @@ fn draw_ask(f: &mut Frame, area: Rect, s: &mut UiState, v: AskView) -> bool {
     answerable
 }
 
-/// 엔진 창(입력창·대화 창)의 틀 (로드맵 UP-5c): 플러그인이 정한 것(`porchr.win.set_config`), 없으면 엔진 기본.
-/// 입력창 제목을 플러그인이 정하지 않았으면 엔진의 최소 제목 ` 입력 ` (ADR-0039 최소판: 모드·누르는 중인 키는 화면 플러그인이 제목에,
+/// 엔진 창(입력창·대화 창)의 틀: 플러그인이 정한 것(`porchr.win.set_config`), 없으면 엔진 기본.
+/// 입력창 제목을 플러그인이 정하지 않았으면 엔진의 최소 제목 ` 입력 ` (모드·누르는 중인 키는 화면 플러그인이 제목에,
 /// porchr-code statusline)
 pub(crate) fn engine_cfg(s: &UiState, n: WinName) -> crate::panel::WinCfg {
     let f = s.panels.borrow().engine_frame(n);
@@ -1895,7 +1895,7 @@ pub(crate) fn engine_cfg(s: &UiState, n: WinName) -> crate::panel::WinCfg {
 
 /// 입력창. 틀은 엔진 창 설정(`engine_cfg`), 글은 그 안에. visual로 고른 글은 뒤집어 칠한다
 fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::MarkedLine], (crow, ccol): (usize, usize), top: usize) {
-    // 포커스 모양 (목록 창을 연 입력창도: 테두리·찾은 글·흐린 글, 로드맵 UP-6b2). 터미널 커서는 진짜 포커스일 때만
+    // 포커스 모양 (목록 창을 연 입력창도: 테두리·찾은 글·흐린 글). 터미널 커서는 진짜 포커스일 때만
     let focused = s.looks_focused(WinName::INPUT);
     let has_focus = s.focus == WinName::INPUT;
     let cfg = engine_cfg(s, WinName::INPUT);
@@ -1947,7 +1947,7 @@ fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::Mar
     }
 }
 
-/// 엔진의 최소판 자동완성 창 (로드맵 UP-6b, ADR-0039): 화면 플러그인(porchr-code pickers)이 지금 메뉴를 맡아 보이지 않을 때. 글·자리는
+/// 엔진의 최소판 자동완성 창: 화면 플러그인(porchr-code pickers)이 지금 메뉴를 맡아 보이지 않을 때. 글·자리는
 /// 화면 플러그인과 같다 (바꿀 낱말의 첫 글자와 줄을 맞춰 커서 줄 위에, 자리가 없으면 아래에. 최대 10줄. 슬래시 명령은 `/이름  인자 힌트  설명`,
 /// 낱말은 `낱말  출처`). 색 없이: 고른 줄은 뒤집기, 맞은 글자는 굵게, 인자 힌트·설명·출처는 흐리게. 설명 창은 없다
 fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, input: Rect, first_row: u16) {
@@ -1974,7 +1974,7 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
             let used = 1 + label_w + if hint_w > 0 { 2 + hint_w } else { 0 } + 2 + 1;
             (hint_w, desc_w.min(max_inner.saturating_sub(used)).min(48))
         }
-        // 낱말 출처 칸은 가장 긴 출처 이름 폭 (한국어는 모두 4칸, 영어는 History가 7칸: 검토 R2)
+        // 낱말 출처 칸은 가장 긴 출처 이름 폭 (한국어는 모두 4칸, 영어는 History가 7칸)
         Kind::Word => (0, crate::complete::Source::ALL.iter().map(|s| str_width(&s.label())).max().unwrap_or(4)),
         Kind::File => (0, 0),
     };
@@ -2015,7 +2015,7 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
         }
         // 창보다 긴 경로는 앞을 줄인다 (파일 이름이 보이게)
         let room = label_w.saturating_sub(mark.len());
-        // 앞 줄이기는 파일만 (슬래시 명령·낱말은 전처럼 뒤를 자른다: `plugin:skill`의 앞이 가려지지 않게, 검토 R12)
+        // 앞 줄이기는 파일만 (슬래시 명령·낱말은 전처럼 뒤를 자른다: `plugin:skill`의 앞이 가려지지 않게)
         let (label, skip) = if m.kind == Kind::File && str_width(&e.label) > room && room > 1 {
             let chars: Vec<char> = e.label.chars().collect();
             let mut w = 1;
@@ -2135,7 +2135,7 @@ fn head_rows(head: Vec<Span<'static>>, text: &str, width: usize, style: Style) -
         .collect()
 }
 
-/// 글의 앞 n줄 (넘치면 "… (m줄 더 · 전부 펴기)": 나머지는 "전부 펴기" 동작으로 본다, 고치기-2)
+/// 글의 앞 n줄 (넘치면 "… (m줄 더 · 전부 펴기)": 나머지는 "전부 펴기" 동작으로 본다)
 fn head_lines(text: &str, n: usize) -> String {
     let all: Vec<&str> = text.lines().collect();
     if all.len() <= n {
@@ -2333,8 +2333,8 @@ fn tool_lines(t: &ToolItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
         let name = subagent_name(t).map(|n| format!(" {n}")).unwrap_or_default();
         t!("view.subagent_summary", name = name, tools = tools, texts = texts).into_owned()
     };
-    // 조율 도구 (로드맵 P4-2b): 가리키는 세션마다 한 줄 (이름·지금 상태). 띄우기는 접혀 있으면 결과 첫 줄 대신이다 (결과는 띄웠다는 말뿐).
-    // 보내기·기다리기는 결과 첫 줄(전함·대기·잡아 둠, 시간이 다 됐다)도 남긴다 (검토 R2). 실패면 대상 줄 없이 오류 첫 줄 그대로
+    // 조율 도구: 가리키는 세션마다 한 줄 (이름·지금 상태). 띄우기는 접혀 있으면 결과 첫 줄 대신이다 (결과는 띄웠다는 말뿐).
+    // 보내기·기다리기는 결과 첫 줄(전함·대기·잡아 둠, 시간이 다 됐다)도 남긴다. 실패면 대상 줄 없이 오류 첫 줄 그대로
     let targets = if t.status == ToolCallStatus::Failed { vec![] } else { t.session_targets() };
     let spawned = !targets.is_empty() && t.name.as_deref() == Some("mcp__porchr__session_spawn");
     // 접힌 도구 블록의 요약 줄 (`tool_summary`): 고리가 있으면 diff 요약·결과 첫 줄(그림)·서브에이전트 요약 대신 그 줄들 (세션 줄은 그대로)
@@ -2383,7 +2383,7 @@ fn tool_lines(t: &ToolItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
         }
         return v;
     }
-    // 펼친 블록: 명령 전체, diff, 입력, 결과. "전부"면 자르지 않고 숨은 입력 칸까지 (고치기-2)
+    // 펼친 블록: 명령 전체, diff, 입력, 결과. "전부"면 자르지 않고 숨은 입력 칸까지
     let limit = if t.full { usize::MAX } else { EXPANDED_MAX_LINES };
     let command = tv.command();
     if let Some(cmd) = command {
@@ -2486,8 +2486,8 @@ pub fn peer_state(info: Option<&porchr_proto::SessionInfo>) -> String {
     s
 }
 
-/// 에이전트 출력의 이름표 (ADR-0023 `agent_output`). 에이전트가 낸 JSON 줄은 원래 종류(`type/subtype`)를 두 언어 모두 그대로 쓴다
-/// (2026-11-10 사용자 결정, ADR-0025 "추가"). porchr가 붙인 이름(JSON 줄이 아닌 표준 에러·표준 출력)만 번역한다
+/// 에이전트 출력의 이름표 (`agent_output`). 에이전트가 낸 JSON 줄은 원래 종류(`type/subtype`)를 두 언어 모두 그대로 쓴다
+/// (에이전트 출력은 번역하지 않는다). porchr가 붙인 이름(JSON 줄이 아닌 표준 에러·표준 출력)만 번역한다
 pub fn output_label(o: &OutputItem) -> String {
     match o.kind {
         AgentOutputKind::Stderr => t!("view.output_stderr").into_owned(),
@@ -2538,7 +2538,7 @@ fn output_lines(o: &OutputItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
     v
 }
 
-/// 다른 CLI 세션이 그 CLI 자체의 세션끼리 메시지로 보낸 글 (Claude Code의 `SendMessage`, 로드맵 P4-4): 받은 글 줄처럼
+/// 다른 CLI 세션이 그 CLI 자체의 세션끼리 메시지로 보낸 글 (Claude Code의 `SendMessage`): 받은 글 줄처럼
 /// `✉ Claude Code 세션 <이름>가 보낸 글` 밑에 글 전부 (Markdown). porchr 세션이 아니라 Enter로 갈 곳이 없다: Enter·za로 펴면
 /// 모델이 받은 글 그대로(그 CLI가 붙인 틀 포함)와 원래 JSON
 fn peer_lines(o: &OutputItem, from: crate::model::PeerFrom, width: usize, cx: &Cx) -> Vec<ScreenRow> {
@@ -2557,7 +2557,7 @@ fn peer_lines(o: &OutputItem, from: crate::model::PeerFrom, width: usize, cx: &C
     }
     if !o.collapsed {
         let st = dim();
-        // 모델이 받은 글: 글 하나, 또는 글 조각을 이은 것 (검토 R7)
+        // 모델이 받은 글: 글 하나, 또는 글 조각을 이은 것
         let full = match &o.raw["message"]["content"] {
             serde_json::Value::String(t) => Some(t.clone()),
             serde_json::Value::Array(blocks) => {
@@ -2581,7 +2581,7 @@ fn permission_lines(p: &PermissionItem, width: usize, cx: &Cx) -> Vec<ScreenRow>
     let gate = flow_gate(&p.request).is_some();
     let (icon, head) = match (held, gate) {
         (true, _) => (Icon::Mail, t!("view.held_head", title = permission_title(&p.request.tool_call, cwd))),
-        // 흐름의 문: 코어가 붙인 제목 그대로 (`흐름 넘기기: 단계 1 "…" → 단계 2 "…"`, 로드맵 P4-3b). 보고는 도구 블록 입력과 다음 단계 맨 앞에 있다
+        // 흐름의 문: 코어가 붙인 제목 그대로 (`흐름 넘기기: 단계 1 "…" → 단계 2 "…"`). 보고는 도구 블록 입력과 다음 단계 맨 앞에 있다
         (_, true) => (Icon::FlowGate, permission_title(&p.request.tool_call, cwd).into()),
         _ => (Icon::Permission, t!("view.permission_head", title = permission_title(&p.request.tool_call, cwd))),
     };
@@ -2674,7 +2674,7 @@ fn turn_end_min(stop_reason: &str, errors: usize, took_ms: Option<u64>) -> Strin
     t!("view.turn_end_min", reason = stop_reason, took = took, errors = errors).into_owned()
 }
 
-/// 숨긴 도구 블록 n개의 자리 줄 `⋯ 도구 3 숨김` (porchr#9): 흐리게. 숨겼다는 것이 늘 보인다 (PHILOSOPHY 1·2번: 바꾸는 것은 표현뿐)
+/// 숨긴 도구 블록 n개의 자리 줄 `⋯ 도구 3 숨김` (porchr#9): 흐리게. 숨겼다는 것이 늘 보인다 (바꾸는 것은 표현뿐)
 fn hidden_tools_row(n: usize, width: usize, cx: &Cx) -> ScreenRow {
     let text = if n == 1 { t!("view.tools_hidden_one").into_owned() } else { t!("view.tools_hidden", n = n).into_owned() };
     // 줄 전부가 장식이다: 본문 글이 아니라 `/` 찾기·복사에 걸리지 않는다 (찾기는 숨긴 블록의 글로 찾는다).
@@ -2703,7 +2703,7 @@ fn marked_spans(head: Vec<Span<'static>>, text: Vec<Span<'static>>) -> ScreenRow
     ScreenRow::new(Line::from(spans), deco)
 }
 
-// --- 대화 창 꾸미기 고리 (로드맵 UP-5b, decor.rs): 블록 머리표·접힌 줄 글·도구 요약 줄·턴 끝 줄 ---
+// --- 대화 창 꾸미기 고리 (decor.rs): 블록 머리표·접힌 줄 글·도구 요약 줄·턴 끝 줄 ---
 // 고리가 없으면 아래 함수들은 엔진 기본 모양을 그대로 낸다 (조각 하나 = 고리가 생기기 전과 같은 줄)
 
 /// ctx 표: 블록의 사실(객체)에 엔진 기본 모양을 더한다 (`default` 조각, 이름표 `hl`, 아이콘 이름 `icon`)
@@ -2937,7 +2937,7 @@ fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
         }
         Item::Output(o) => output_lines(o, width, cx),
         Item::Cleared { from, to, trigger } => {
-            // `/clear`로 갈린 세션을 잇는 한 줄 (ADR-0033). 까닭이 `clear`가 아니면 받은 그대로
+            // `/clear`로 갈린 세션을 잇는 한 줄. 까닭이 `clear`가 아니면 받은 그대로
             let what = match trigger.as_deref() {
                 Some(t) if t != "clear" => t.to_string(),
                 _ => "/clear".to_string(),
@@ -2986,10 +2986,10 @@ fn agent_display(cx: &Cx) -> String {
     crate::usage::agent_label(cx.agent())
 }
 
-/// 이어받음 줄 (`agent_session_adopted`, ADR-0038): 그 CLI 세션의 이름(없으면 id 8자)과 id 8자, 폴더. fork면 원래 세션은 그대로라고
+/// 이어받음 줄 (`agent_session_adopted`): 그 CLI 세션의 이름(없으면 id 8자)과 id 8자, 폴더. fork면 원래 세션은 그대로라고
 fn adopted_text(a: &porchr_proto::AgentSessionAdopted, cx: &Cx) -> String {
     let short: String = a.agent_session_id.chars().take(8).collect();
-    // 이름이 없으면 id만 (`세션 bbbb3333 (bbbb3333)`처럼 겹치지 않게, 검토 R7)
+    // 이름이 없으면 id만 (`세션 bbbb3333 (bbbb3333)`처럼 겹치지 않게)
     let name = match &a.title {
         Some(t) => format!("{t} ({short})"),
         None => short,
@@ -3002,7 +3002,7 @@ fn adopted_text(a: &porchr_proto::AgentSessionAdopted, cx: &Cx) -> String {
     }
 }
 
-/// 그 CLI가 내보낸 앞 대화 블록 (`prior_conversation`, ADR-0038 결정 1). 머리 줄에 무엇인지(그 CLI의 내보내기, 마지막 압축 뒤만)와
+/// 그 CLI가 내보낸 앞 대화 블록 (`prior_conversation`). 머리 줄에 무엇인지(그 CLI의 내보내기, 마지막 압축 뒤만)와
 /// 줄 수, 펴면 글 그대로 (Markdown으로 풀지 않는다: `❯`·`⏺` 줄과 80칸 줄바꿈이 그 CLI의 모양이다). 맨 앞의 빈 줄만 그리지 않는다.
 /// 받지 못했으면 그 까닭 한 줄 (펼 것이 없다)
 fn prior_lines(p: &crate::model::PriorItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
@@ -3028,7 +3028,7 @@ fn prior_lines(p: &crate::model::PriorItem, width: usize, cx: &Cx) -> Vec<Screen
     v
 }
 
-/// 사용량 한도 자동 이어 가기 줄 (로드맵 P4-4b, Claude Code 터미널의 알림 줄처럼): 기다리는 중이면 이어 갈 시각과 취소 키,
+/// 사용량 한도 자동 이어 가기 줄 (Claude Code 터미널의 알림 줄처럼): 기다리는 중이면 이어 갈 시각과 취소 키,
 /// 이어 갔으면 몇 번째인지, 그만뒀으면 까닭. porchr가 보낸 글은 그리지 않는다 (기록 `porchr events`에 있다)
 pub fn auto_continue_text(ev: &porchr_proto::AutoContinue, live: bool, cx: &Cx) -> (Icon, String, Style) {
     use porchr_proto::{AutoContinueState as S, AutoContinueStop as R};
@@ -3073,7 +3073,7 @@ fn clock(ms: u64) -> String {
     }
 }
 
-/// 이어짐 줄 끝의 ` (Enter)`: 가리키는 세션이 목록에 있을 때만 (지웠으면 Enter는 알리기만, 로드맵 P4-3b 검토 R7)
+/// 이어짐 줄 끝의 ` (Enter)`: 가리키는 세션이 목록에 있을 때만 (지웠으면 Enter는 알리기만)
 fn enter_mark(target: Option<&str>, cx: &Cx) -> &'static str {
     match target.and_then(|id| cx.session(id)) {
         Some(_) => " (Enter)",
@@ -3081,7 +3081,7 @@ fn enter_mark(target: Option<&str>, cx: &Cx) -> &'static str {
     }
 }
 
-/// 흐름 이어짐 줄의 글 (ADR-0036 결정 7, 로드맵 P4-3b): 다음 단계 맨 앞이면 앞 단계를, 앞 단계 끝이면 다음 단계를 가리킨다
+/// 흐름 이어짐 줄의 글: 다음 단계 맨 앞이면 앞 단계를, 앞 단계 끝이면 다음 단계를 가리킨다
 pub fn flow_link_text(f: &crate::model::FlowLink) -> String {
     let h = &f.handoff;
     let short = |id: &str| id.chars().take(8).collect::<String>();
@@ -3092,7 +3092,7 @@ pub fn flow_link_text(f: &crate::model::FlowLink) -> String {
     .into_owned()
 }
 
-/// 다른 세션 한 줄 (받은 글·끝 보고·조율 도구 블록, 로드맵 P4-2b): `세션 1a2b3c4d "이름"`, sub면 `sub 1a2b3c4d "이름"`.
+/// 다른 세션 한 줄 (받은 글·끝 보고·조율 도구 블록): `세션 1a2b3c4d "이름"`, sub면 `sub 1a2b3c4d "이름"`.
 /// 목록에 없는 세션(지웠다)은 id 앞 8글자만
 pub fn peer_name(id: &str, cx: &Cx) -> String {
     let info = cx.session(id);
@@ -3125,7 +3125,7 @@ fn message_head(m: &MessageItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
             };
             (Icon::MailReport, text, if odd { Hl::TurnError } else { Hl::Info })
         }
-        // 흐름의 앞 단계 보고 (로드맵 P4-3b): 어느 단계의 보고인지, 누가 썼고 고쳤는지 (바로 앞 이어짐 줄의 넘기기)
+        // 흐름의 앞 단계 보고: 어느 단계의 보고인지, 누가 썼고 고쳤는지 (바로 앞 이어짐 줄의 넘기기)
         SessionMessageKind::Handoff => {
             let text = match &m.handoff {
                 Some(h) => {
@@ -3142,23 +3142,23 @@ fn message_head(m: &MessageItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
         }
         SessionMessageKind::Message | SessionMessageKind::Unknown => (Icon::Mail, t!("view.mail_from", who = who), Hl::Info),
     };
-    // Enter로 갈 수 있을 때만 (보낸 세션이 목록에 있다, 검토 R3)
+    // Enter로 갈 수 있을 때만 (보낸 세션이 목록에 있다)
     let text = if cx.session(&m.from).is_some() { format!("{text} (Enter)") } else { text.into_owned() };
     let (style, hl_name) = (hl(style), style.name());
     let mark = marker(cx, width, || serde_json::json!({ "block": "message", "variant": variant }), &format!("{} ", icons::get(icon)), style, Some(hl_name), Some(icon));
     head_rows(mark, &text, width, style.add_modifier(Modifier::BOLD))
 }
 
-/// 블록을 그릴 때 쓰는 바깥 것: 폴더(경로 줄이기)와 세션 목록(다른 세션의 이름·상태, 로드맵 P4-2b)
+/// 블록을 그릴 때 쓰는 바깥 것: 폴더(경로 줄이기)와 세션 목록(다른 세션의 이름·상태)
 #[derive(Clone, Copy)]
 pub struct Cx<'a> {
     pub cwd: &'a str,
     pub sessions: &'a [porchr_proto::SessionInfo],
-    /// 턴 멈추기 키 이름 (기다리는 자동 이어 가기 줄의 취소 안내, 로드맵 P4-4b). 묶이지 않았으면 없다
+    /// 턴 멈추기 키 이름 (기다리는 자동 이어 가기 줄의 취소 안내). 묶이지 않았으면 없다
     pub cancel_key: Option<&'a str>,
-    /// 이 세션의 에이전트 (`claude`): 이어받음 줄·앞 대화 블록의 CLI 이름 (로드맵 U-d2)
+    /// 이 세션의 에이전트 (`claude`): 이어받음 줄·앞 대화 블록의 CLI 이름
     pub session_agent: Option<&'a str>,
-    /// 대화 창 꾸미기 고리 (로드맵 UP-5b, decor.rs). 없으면 엔진 기본 모양
+    /// 대화 창 꾸미기 고리 (decor.rs). 없으면 엔진 기본 모양
     pub decor: Option<&'a crate::decor::Decor>,
     /// 서브에이전트 블록 안쪽을 그리는 중 (꾸미기 고리 ctx의 `nested`)
     pub nested: bool,
@@ -3205,7 +3205,7 @@ impl<'a> Cx<'a> {
     }
 }
 
-/// 블록 원문 (`block.yank`, 묶음 D-2): 에이전트 글·생각은 Markdown 그대로, 사용자 글은 보낸 글, 도구는 명령·diff·입력·결과 전체(자르지 않는다),
+/// 블록 원문 (`block.yank`): 에이전트 글·생각은 Markdown 그대로, 사용자 글은 보낸 글, 도구는 명령·diff·입력·결과 전체(자르지 않는다),
 /// 계획은 항목. 그 밖의 블록(권한 요청, 질문, 턴 끝)은 None: 보이는 글을 쓴다
 pub fn item_source(item: &Item, cwd: &str) -> Option<String> {
     match item {
@@ -3272,7 +3272,7 @@ pub fn item_source(item: &Item, cwd: &str) -> Option<String> {
                 .collect::<Vec<_>>()
                 .join("\n"),
         ),
-        // 이어 간 줄은 porchr가 보낸 글 그대로 (로드맵 P4-4b), 기다리기·그만둠은 보이는 글
+        // 이어 간 줄은 porchr가 보낸 글 그대로, 기다리기·그만둠은 보이는 글
         Item::AutoContinue { ev, .. } => ev.text.clone(),
         Item::Permission(_) | Item::Question(_) | Item::TurnEnd { .. } | Item::Error { .. } => None,
     }
@@ -3380,7 +3380,7 @@ pub(crate) mod tests {
         p.win_open(name, b, cfg, prompt).unwrap();
     }
 
-    /// 한 줄 글 받는 줄이 넘치면 앞을 잘라 커서(끝)가 보이게, `ellipsis`면 자른 자리에 `…` (로드맵 UP-6c: 세션 찾기 창의 긴 말)
+    /// 한 줄 글 받는 줄이 넘치면 앞을 잘라 커서(끝)가 보이게, `ellipsis`면 자른 자리에 `…` (세션 찾기 창의 긴 말)
     #[test]
     fn lua_prompt_ellipsis_marks_the_cut_front() {
         use crate::panel::{Anchor, Border, Dim, Float, Relative, WinCfg};
@@ -3402,7 +3402,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// 떠 있는 Lua 창 (플러그인 API 3, 로드맵 UP-2a2): 둥근 테두리·제목·바닥 글, 위 줄 글 받는 줄, 줄은 창 폭에서 잘린다,
+    /// 떠 있는 Lua 창 (플러그인 API 3): 둥근 테두리·제목·바닥 글, 위 줄 글 받는 줄, 줄은 창 폭에서 잘린다,
     /// 보이는 곳을 저장소에 적는다, zindex가 큰 것이 위, 포커스면 터미널 커서가 글 받는 줄 끝
     #[test]
     fn lua_float_window_frame_prompt_and_view() {
@@ -3439,7 +3439,7 @@ pub(crate) mod tests {
         assert!(mid.contains("│위"), "zindex가 큰 창이 위: {mid}");
     }
 
-    /// 여러 줄 글 받는 줄만 있는 떠 있는 창 (로드맵 UP-4, 보드 더하기·고치기 창): 글 칸 폭으로 감고, 높이는 감은 줄 수(`max_height`까지),
+    /// 여러 줄 글 받는 줄만 있는 떠 있는 창 (보드 더하기·고치기 창): 글 칸 폭으로 감고, 높이는 감은 줄 수(`max_height`까지),
     /// 커서 줄이 보이게 넘기고, 첫 글 줄 다음 줄들은 `body_hl`. 가운데 위쪽(`upper`)은 남는 칸의 1/3
     #[test]
     fn lua_multiline_prompt_wraps_scrolls_and_styles_the_body() {
@@ -3473,7 +3473,7 @@ pub(crate) mod tests {
         assert_ne!(buf[(x as u16, (top + 1) as u16)].style(), buf[(x as u16, (top + 2) as u16)].style(), "첫 글 줄(감긴 줄도)은 꾸미지 않는다");
     }
 
-    /// 검토 R6·R11: 터무니없는 padding·터미널 커서 자리에도 패닉 없이, 줄의 제어 문자는 그리지 않는다
+    /// 터무니없는 padding·터미널 커서 자리에도 패닉 없이, 줄의 제어 문자는 그리지 않는다
     #[test]
     fn lua_window_odd_values_and_control_chars() {
         use crate::panel::{Anchor, Border, Dim, Float, Relative, WinCfg};
@@ -3489,7 +3489,7 @@ pub(crate) mod tests {
         assert!(out.contains("가[2J나 다") && !out.contains('\u{1b}'), "ESC는 빼고 탭은 빈칸:\n{out}");
     }
 
-    /// 검토 R3: `relative = "cursor"`는 처음 놓을 때 정해 둔 기준 자리를 쓴다 (지난 프레임의 터미널 커서를 프레임마다 따라가지 않는다)
+    /// `relative = "cursor"`는 처음 놓을 때 정해 둔 기준 자리를 쓴다 (지난 프레임의 터미널 커서를 프레임마다 따라가지 않는다)
     #[test]
     fn cursor_relative_float_keeps_its_anchor() {
         use crate::panel::{Anchor, Dim, Float, Relative, WinCfg};
@@ -3570,7 +3570,7 @@ pub(crate) mod tests {
         assert_eq!(Some(bg(&mut s, 9, 2)), crate::theme::hl_name("Search").bg, "그러면 커서 줄 위에서도 줄 꾸밈 바탕이 남는다");
     }
 
-    /// 대화 창 링크 칸이 백엔드에 넘어간다 (로드맵 U-h): 블록 여백 뒤 열, id = 블록.링크, 넓은 글자의 뒤 칸은 빼고
+    /// 대화 창 링크 칸이 백엔드에 넘어간다: 블록 여백 뒤 열, id = 블록.링크, 넓은 글자의 뒤 칸은 빼고
     #[test]
     fn transcript_links_reach_the_backend() {
         let mut s = UiState::new("9da9b80e-0000".into(), CWD.into(), None);
@@ -3619,7 +3619,7 @@ pub(crate) mod tests {
         scr.lines().enumerate().filter(|(_, l)| l.contains(&mark)).last().unwrap_or_else(|| panic!("머리줄({label})이 없다\n{scr}"))
     }
 
-    /// 이어받음 줄·앞 대화 블록 (로드맵 U-d2, ADR-0038): 앞 대화는 처음에 접히고(머리 줄에 CLI 이름·마지막 압축 뒤·줄 수), 펴면 CLI가 내보낸
+    /// 이어받음 줄·앞 대화 블록 : 앞 대화는 처음에 접히고(머리 줄에 CLI 이름·마지막 압축 뒤·줄 수), 펴면 CLI가 내보낸
     /// 글 그대로 (맨 앞 빈 줄만 그리지 않는다), 받지 못했으면 그 까닭 한 줄 (접을 것이 없다). 복사하면 글 그대로
     #[test]
     fn adopted_line_and_prior_conversation_block() {
@@ -3669,10 +3669,10 @@ pub(crate) mod tests {
 
     #[test]
     fn nfd_hangul_is_drawn_composed_but_text_stays() {
-        // 점검 A 고칠 것 9: Finder가 만든 NFD 한글(보 = ᄇ + ᅩ)은 그릴 때만 완성형으로 (tmux 3.5a가 풀어진 모음을 한 칸씩 센다)
+        // Finder가 만든 NFD 한글(보 = ᄇ + ᅩ)은 그릴 때만 완성형으로 (tmux 3.5a가 풀어진 모음을 한 칸씩 센다)
         let nfd = "[\u{1107}\u{1169}\u{1100}\u{1169}\u{1109}\u{1165}_\u{110E}\u{116C}\u{110C}\u{1169}\u{11BC}.txt]";
         let old = "\u{1100}\u{119E}"; // 옛한글 ᄀ + ᆞ: 합칠 완성형이 없다
-        let old_final = "\u{1100}\u{1161}\u{11F0}"; // ᄀ + ᅡ + 옛 끝소리 ᇰ: 반만 합치면(가 + ᇰ) tmux가 여전히 민다 (검토 R1)
+        let old_final = "\u{1100}\u{1161}\u{11F0}"; // ᄀ + ᅡ + 옛 끝소리 ᇰ: 반만 합치면(가 + ᇰ) tmux가 여전히 민다
         let mut s = state_with("multiturn", false);
         s.input.insert_str(&format!("{nfd} {old} {old_final} e\u{0301}"));
         let scr = screen(&mut s, 100, 24);
@@ -3881,7 +3881,7 @@ pub(crate) mod tests {
         assert!(!s.set_theme("없는 테마") && s.live_notices(3).iter().any(|n| n.contains("없는 테마")));
     }
 
-    /// `[ui] transparent` (로드맵 U-c): Normal 바탕은 칠하지 않고, 떠 있는 창·찾기 칠하기 바탕은 그대로
+    /// `[ui] transparent`: Normal 바탕은 칠하지 않고, 떠 있는 창·찾기 칠하기 바탕은 그대로
     #[test]
     fn transparent_skips_the_normal_background_only() {
         let mut s = state_with("multiturn", false);
@@ -3978,7 +3978,7 @@ pub(crate) mod tests {
         assert_eq!(at(&s), (28, 39), "끝에서는 더 내려가지 않고 커서만 끝 줄로");
     }
 
-    /// 본문 글자 커서 (묶음 D-2): 터미널 커서 자리, scrolloff, 고른 범위 뒤집기, 복사한 곳 칠하기, 반 화면, 맨 아래 따라가기
+    /// 본문 글자 커서: 터미널 커서 자리, scrolloff, 고른 범위 뒤집기, 복사한 곳 칠하기, 반 화면, 맨 아래 따라가기
     #[test]
     fn body_cursor_selection_flash_and_scrolloff() {
         use crate::edit::{Cmd, Motion, Operator, VisualKind};
@@ -4023,7 +4023,7 @@ pub(crate) mod tests {
         s.handle(Action::Edit(Cmd::HalfPageDown));
         t.draw(|f| draw(f, &mut s)).unwrap();
         assert_eq!(s.body.row_of(s.body.cursor()), last - h + h / 2);
-        // 화면 스크롤 (T-2b, screen.rs): Ctrl+y는 맨 위 한 줄, zt는 커서 줄을 위에서 scrolloff 줄로, L은 아래에서 scrolloff, H는 위에서
+        // 화면 스크롤 (screen.rs): Ctrl+y는 맨 위 한 줄, zt는 커서 줄을 위에서 scrolloff 줄로, L은 아래에서 scrolloff, H는 위에서
         let at = |s: &UiState| (s.body_view().top, s.body.row_of(s.body.cursor()));
         s.handle_n(Action::Motion(Motion::Up), Some(h));
         t.draw(|f| draw(f, &mut s)).unwrap();
@@ -4075,7 +4075,7 @@ pub(crate) mod tests {
         assert_eq!(s.selected, s.transcript.items.len() - 2);
     }
 
-    /// 백그라운드 작업 (로드맵 8b3): Claude Code 2.1.319 기록의 모양
+    /// 백그라운드 작업: Claude Code 2.1.319 기록의 모양
     pub(crate) fn bg_task(id: &str, ty: &str, sub: Option<&str>, desc: &str, tool: Option<&str>, progress: Option<(u64, u64)>) -> porchr_proto::BackgroundTask {
         porchr_proto::BackgroundTask {
             task_id: id.into(),
@@ -4129,7 +4129,7 @@ pub(crate) mod tests {
         assert_eq!(peer_name("su", &Cx::of(&s)), "세션 su", "4글자보다 짧으면 찾지 않는다");
     }
 
-    /// 로드맵 P4-4: Claude Code 자체의 세션끼리 메시지로 받은 글 (`agent_output` `peer_message`)
+    /// Claude Code 자체의 세션끼리 메시지로 받은 글 (`agent_output` `peer_message`)
     #[test]
     fn peer_message_shows_the_sending_cli_session_and_the_text_and_expands_to_what_the_agent_got() {
         use crate::keymap::Action;
@@ -4171,8 +4171,8 @@ pub(crate) mod tests {
         let scr = screen(&mut s, 100, 80);
         assert!(scr.contains("✉ Claude Code 세션 uds:/x.sock가 보낸 글"), "이름이 없으면 주소\n{scr}");
         let second = s.transcript.items.len() - 1;
-        assert!(!s.transcript.is_turn_start(second), "턴 가운데 온 받은 글은 턴을 가르지 않는다 (검토 R4)");
-        // 같은 세션 안 백그라운드 서브에이전트가 보낸 글·끝 보고 (검토 R5), 글 조각으로 온 글 (검토 R7)
+        assert!(!s.transcript.is_turn_start(second), "턴 가운데 온 받은 글은 턴을 가르지 않는다");
+        // 같은 세션 안 백그라운드 서브에이전트가 보낸 글·끝 보고, 글 조각으로 온 글
         let task = |handback: bool| {
             EventBody::AgentOutput(AgentOutput {
                 kind: AgentOutputKind::PeerMessage,
@@ -4247,10 +4247,10 @@ pub(crate) mod tests {
         assert!(scr.contains("  ⇢ sub 709180e8 \"w를 맡아 줘\" · 도는 중 · 우편함 1 (Enter)"), "띄운 sub 줄: 이름·상태·우편함\n{scr}");
         assert!(!scr.contains("spawned sub session"), "접혀 있으면 결과 글 대신 sub 줄\n{scr}");
         assert!(scr.contains("  ⇢ 세션 ab12cd34 \"다른 일\" · 쉼 (Enter)"), "보내기는 받는 세션 (결과 글의 전체 id)\n{scr}");
-        assert!(scr.contains("→ delivered to session ab12cd34-0000"), "보내기는 접혀 있어도 결과 첫 줄(전함·대기·잡아 둠)을 남긴다 (검토 R2)\n{scr}");
+        assert!(scr.contains("→ delivered to session ab12cd34-0000"), "보내기는 접혀 있어도 결과 첫 줄(전함·대기·잡아 둠)을 남긴다\n{scr}");
         let send = s.transcript.items.iter().rposition(|i| matches!(i, Item::Tool(t) if t.id == "t2")).unwrap();
         let Item::Tool(sent) = &s.transcript.items[send] else { unreachable!() };
-        assert_eq!(sent.session_targets(), vec!["ab12cd34-0000".to_string()], "에이전트가 준 앞부분 ab12 대신 결과 글의 전체 id (검토 R4)");
+        assert_eq!(sent.session_targets(), vec!["ab12cd34-0000".to_string()], "에이전트가 준 앞부분 ab12 대신 결과 글의 전체 id");
         let rows: Vec<&str> = scr.lines().map(str::trim_end).collect();
         assert!(rows.contains(&"    ⇢ sub 709180e8 \"w를 맡아 줘\" · 도는 중 · 우편함 1") && rows.contains(&"    ⇢ 세션 gone-000 · 세션 목록에 없다"), "기다리기는 세션마다 한 줄, 여럿이면 (Enter) 없이\n{scr}");
         assert!(scr.contains("→ inbound is refuse"), "실패면 오류 첫 줄 그대로\n{scr}");
@@ -4301,7 +4301,7 @@ pub(crate) mod tests {
         assert!(scr.contains("이 main의 도는 sub가 없다"), "도는 sub가 없으면 누르면 알린다\n{scr}");
     }
 
-    /// 흐름의 문 (ADR-0036 결정 3, 로드맵 P4-3b): 답 창에 앞뒤 단계·보고 전부·보고 파일, "고쳐서 승인"은 $EDITOR로 보고 파일을 열고 닫으면 그 답
+    /// 흐름의 문: 답 창에 앞뒤 단계·보고 전부·보고 파일, "고쳐서 승인"은 $EDITOR로 보고 파일을 열고 닫으면 그 답
     pub fn flow_gate_request(report: &str) -> porchr_proto::PermissionRequest {
         use porchr_proto::{ContentBlock, PermissionOption, PermissionOptionKind, PermissionRequest, ToolCallContent, ToolCallUpdate, ToolKind};
         PermissionRequest {
@@ -4359,7 +4359,7 @@ pub(crate) mod tests {
         assert!(scr.contains("→ 보고를 고쳐서 승인 (porchr-ui)"), "답은 코어가 준 이름 그대로\n{scr}");
     }
 
-    /// 요청 뒤에 보고 파일을 고쳤으면 답 창은 그 글을 보인다: 승인하면 넘어가는 것은 파일이다 (검토 R2)
+    /// 요청 뒤에 보고 파일을 고쳤으면 답 창은 그 글을 보인다: 승인하면 넘어가는 것은 파일이다
     #[test]
     fn flow_gate_shows_the_report_file_when_it_was_edited() {
         let dir = std::env::temp_dir().join(format!("porchr-gate-file-{}", std::process::id()));
@@ -4380,7 +4380,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 흐름 이어짐 줄과 앞 단계 보고 줄 (로드맵 P4-3b)
+    /// 흐름 이어짐 줄과 앞 단계 보고 줄
     #[test]
     fn flow_link_lines_and_the_report_head() {
         use crate::model::tests::{handoff, mail};
@@ -4400,7 +4400,7 @@ pub(crate) mod tests {
         let mut p = UiState::new("s".into(), CWD.into(), None);
         push(&mut p, handoff("s", "next-0002", HandoffBy::User, false));
         let scr = screen(&mut p, 120, 10);
-        assert!(scr.contains("── 흐름: 다음 단계(2 \"분석\")는 세션 next-000에서 이어진다 ──"), "가리키는 세션이 목록에 없으면 (Enter)가 없다 (검토 R7)\n{scr}");
+        assert!(scr.contains("── 흐름: 다음 단계(2 \"분석\")는 세션 next-000에서 이어진다 ──"), "가리키는 세션이 목록에 없으면 (Enter)가 없다\n{scr}");
         p.sessions.set_all(vec![info("next-0002", SessionState::Idle, 2, 2)]);
         let scr = screen(&mut p, 120, 10);
         assert!(scr.contains("── 흐름: 다음 단계(2 \"분석\")는 세션 next-000에서 이어진다 (Enter) ──"), "{scr}");
@@ -4437,8 +4437,8 @@ pub(crate) mod tests {
         assert!(scr.contains(" 잡아 둔 글 "), "답 창 제목\n{scr}");
         assert!(scr.contains("다섯째 줄"), "답 창에 글 전부 (권한 요청처럼 세 줄로 줄이지 않는다)\n{scr}");
         assert!(scr.contains("1. 전한다") && scr.contains("2. 버린다"), "{scr}");
-        assert!(!scr.contains("3. ") && !scr.contains("할 말 쓰기"), "버릴 때 쓴 글은 어디에도 가지 않는다: 답은 코어가 준 둘뿐 (검토 R1)\n{scr}");
-        assert!(scr.contains("PgUp/PgDn 글"), "길면 넘기며 본다는 안내 (검토 R7)\n{scr}");
+        assert!(!scr.contains("3. ") && !scr.contains("할 말 쓰기"), "버릴 때 쓴 글은 어디에도 가지 않는다: 답은 코어가 준 둘뿐\n{scr}");
+        assert!(scr.contains("PgUp/PgDn 글"), "길면 넘기며 본다는 안내\n{scr}");
         assert!(!scr.contains("fromSessionId"), "입력 JSON은 보이지 않는다\n{scr}");
         assert!(scr.contains("✉ 잡아 둔 글 · 세션 main-000"), "대화의 블록 머리\n{scr}");
         push(&mut s, EventBody::PermissionResolved(PermissionResolved {
@@ -4598,7 +4598,7 @@ pub(crate) mod tests {
         let first_agent = s.transcript.items.iter().position(|i| matches!(i, Item::Agent { .. })).unwrap();
         assert_eq!(s.goto_hit(&search_hit(Some(s.transcript.seqs[first_agent]), "없는말", "없는말")), HitOutcome::Done);
         assert_eq!(s.body.item_of(s.body.cursor()), first_agent);
-        // 블록에 안 보이는 말(줄여 그린 경로, 줄을 넘은 묶은 말 등)은 / 찾는 글로 두지 않는다 (n이 엉뚱한 곳으로 가지 않게, 검토 R4)
+        // 블록에 안 보이는 말(줄여 그린 경로, 줄을 넘은 묶은 말 등)은 / 찾는 글로 두지 않는다 (n이 엉뚱한 곳으로 가지 않게)
         assert!(s.last_search.is_none(), "찾는 글은 그대로: {:?}", s.last_search.as_ref().map(|l| l.pattern.text.clone()));
         assert!(s.live_notices(1)[0].contains("없는말"), "블록 처음으로 간 까닭을 알린다: {:?}", s.live_notices(1));
         assert_eq!(s.found, None, "찾은 곳이 없으면 [n/m]은 없다");
@@ -4613,7 +4613,7 @@ pub(crate) mod tests {
     #[test]
     fn search_go_goes_here_or_switches_and_waits_for_the_seq() {
         use crate::state::Effect;
-        // 세션 찾기 창은 화면 플러그인 (로드맵 UP-6c): 고른 결과로 가기(search.go)만 엔진
+        // 세션 찾기 창은 화면 플러그인: 고른 결과로 가기(search.go)만 엔진
         // 이 세션: 바로 간다
         let mut s = normal_drawn("multiturn");
         let second = s.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, Item::User { .. })).nth(1).map(|(i, _)| i).unwrap();
@@ -4670,7 +4670,7 @@ pub(crate) mod tests {
         let mut hit = search_hit(None, "코끼리 먹이 사기", "먹이");
         hit.kind = porchr_proto::rpc::SearchKind::Board;
         hit.board_item_id = Some("b2".into());
-        // 보드를 읽지 못한 세션: 기다리지 않고 알리고 그만둔다 (나중에 보드가 생겨 포커스를 빼앗지 않게, 검토 R3)
+        // 보드를 읽지 못한 세션: 기다리지 않고 알리고 그만둔다 (나중에 보드가 생겨 포커스를 빼앗지 않게)
         s.board_err = Some("board.md를 읽지 못했다".into());
         s.pending_hit = Some(hit.clone());
         s.try_pending_hit();
@@ -4695,7 +4695,7 @@ pub(crate) mod tests {
     #[test]
     fn search_sessions_word_opens_with_the_word_or_the_selection() {
         use crate::keymap::Action;
-        // 세션 찾기 창은 화면 플러그인 (로드맵 UP-6c): 엔진은 말을 만들어 search.sessions{text}를 부른다
+        // 세션 찾기 창은 화면 플러그인: 엔진은 말을 만들어 search.sessions{text}를 부른다
         let asked = |s: &mut UiState| s.component_calls.pop().map(|(n, a, q)| (n, a["text"].as_str().map(String::from), q));
         let mut s = normal_drawn("multiturn");
         let second = s.transcript.items.iter().enumerate().filter(|(_, i)| matches!(i, Item::User { .. })).nth(1).map(|(i, _)| i).unwrap();
@@ -4819,7 +4819,7 @@ pub(crate) mod tests {
         assert!(scr.contains("✓ 읽기") && scr.contains("▸ 고치기") && scr.contains("○ 시험"), "{scr}");
     }
 
-    /// 확인 창의 긴 설명 줄은 접는다 (검토 R7: 자르면 영어 글의 끝, 휴지통 자리가 안 보였다)
+    /// 확인 창의 긴 설명 줄은 접는다 (전에는 자르면 영어 글의 끝, 휴지통 자리가 안 보였다)
     #[test]
     fn confirm_lines_wrap() {
         let mut s = state_with("multiturn", false);
@@ -4830,7 +4830,7 @@ pub(crate) mod tests {
         assert!(!scr.contains('…'), "자르지 않는다\n{scr}");
     }
 
-    /// 알림 창 플러그인이 없으면 (엔진 최소판, 로드맵 UP-6a2): 맡지 않은 떠 있는 알림 중 새것 하나를 상태 줄 끝에, 창 없이. 주의·오류는
+    /// 알림 창 플러그인이 없으면 (엔진 최소판): 맡지 않은 떠 있는 알림 중 새것 하나를 상태 줄 끝에, 창 없이. 주의·오류는
     /// 수준 이름과 굵게, 기록은 없다, 오류는 더 오래 남는다 (알림 창의 모양·색은 화면 묶음 porchr-code notify: code_notify_tests.rs)
     #[test]
     fn notice_levels_in_the_minimal_status_line() {
@@ -4863,14 +4863,14 @@ pub(crate) mod tests {
         use crate::overlay::{WhichEntry, WhichKey};
         let mut s = state_with("multiturn", false);
         let e = |k: &str, l: &str, g| WhichEntry { key: k.into(), label: l.into(), group: g };
-        // which-key 창은 화면 플러그인이 그린다 (porchr-code pickers, 로드맵 UP-6b: code_pickers_tests.rs). 엔진은 그리지 않는다
+        // which-key 창은 화면 플러그인이 그린다 (porchr-code pickers, code_pickers_tests.rs). 엔진은 그리지 않는다
         s.which_key = Some(WhichKey { prefix: "Space".into(), entries: vec![e(",", "세션 고르기", false), e("a", "에이전트", true), e("q", "나가기", true)] });
         let scr = screen(&mut s, 100, 20);
         assert!(!scr.contains("┌ Space ") && !scr.contains("a → +에이전트"), "엔진은 which-key 창을 그리지 않는다\n{scr}");
         s.which_key = None;
     }
 
-    /// 로드맵 P4-4b: 자동 이어 가기 줄. 취소 키는 아직 기다리는 줄에만
+    /// 자동 이어 가기 줄. 취소 키는 아직 기다리는 줄에만
     #[test]
     fn auto_continue_lines() {
         use crate::model::tests::auto;
@@ -4891,11 +4891,11 @@ pub(crate) mod tests {
         assert_eq!(m, "자동으로 이어 가지 않는다: 잇달아 3번 이어 갔다 (글을 보내면 다시 센다)");
         let (_, r, _) = auto_continue_text(&ev(auto(S::Stopped, None, Some(R::CoreRestarted))), false, &cx);
         assert_eq!(r, "자동으로 이어 가지 않는다: 코어가 다시 떴다");
-        // 취소 안내는 그 UI의 실제 턴 멈추기 키 (플러그인 없이는 내장 Ctrl+X, 검토 R7)
+        // 취소 안내는 그 UI의 실제 턴 멈추기 키 (플러그인 없이는 내장 Ctrl+X)
         let s = UiState::new("s".into(), "/".into(), None);
         let (_, k, _) = auto_continue_text(&ev(auto(S::Waiting, Some(1), None)), true, &Cx::of(&s));
         assert!(k.ends_with(" · Ctrl+X 취소"), "{k}");
-        // 말이 안 되는 시각에도 멈추지 않는다 (검토 R6)
+        // 말이 안 되는 시각에도 멈추지 않는다
         let mut far = ev(auto(S::Waiting, Some(1), None));
         far.resets_at = u64::MAX;
         far.continue_at = None;
@@ -4968,7 +4968,7 @@ pub(crate) mod tests {
             s.input.insert_char(c);
         }
         s.completion_refresh();
-        // 화면 플러그인이 맡지 않으면 엔진 최소판 메뉴 (같은 글, 색 없이). 설명 창은 없다 (화면 플러그인의 것: code_pickers_tests.rs, 로드맵 UP-6b)
+        // 화면 플러그인이 맡지 않으면 엔진 최소판 메뉴 (같은 글, 색 없이). 설명 창은 없다 (화면 플러그인의 것: code_pickers_tests.rs)
         let scr = screen(&mut s, 100, 24);
         assert!(scr.contains("/compact") && scr.contains("<지시>") && scr.contains("/context") && scr.contains("1/2"), "{scr}");
         s.completion.as_mut().unwrap().selected_at -= crate::complete::DOCS_DELAY;
@@ -5027,13 +5027,13 @@ pub(crate) mod tests {
         s.completion_refresh();
         let scr = screen(&mut s, 80, 20);
         assert!(scr.contains("@main.rs") && !scr.contains("@ ·"), "세션 폴더면 제목이 없다\n{scr}");
-        s.file_answer = Some(answer(&format!("{CWD}/porchr-meta/docs/deeper")));
+        s.file_answer = Some(answer(&format!("{CWD}/porchr-docs/docs/deeper")));
         s.completion = None;
         s.completion_action(crate::complete::Compl::Show);
         let scr = screen(&mut s, 80, 20);
-        assert!(scr.contains("┌ @ · ./porchr-meta/docs/deeper ┐"), "창을 제목만큼 넓힌다\n{scr}");
+        assert!(scr.contains("┌ @ · ./porchr-docs/docs/deeper ┐"), "창을 제목만큼 넓힌다\n{scr}");
         let scr = screen(&mut s, 24, 12);
-        assert!(scr.contains("┌ @ · …a/docs/deeper ┐"), "좁으면 폴더 앞을 줄인다\n{scr}");
+        assert!(scr.contains("┌ @ · …s/docs/deeper ┐"), "좁으면 폴더 앞을 줄인다\n{scr}");
         for line in scr.lines() {
             assert!(UnicodeWidthStr::width(line) <= 24, "넘친 줄: {line}");
         }
@@ -5174,7 +5174,7 @@ pub(crate) mod tests {
         assert!(screen(&mut s, 80, 30).contains("⋯ 도구 2 숨김"));
     }
 
-    /// 합치기 전 검토 R1·R4·R5·R6·R7: 글자 커서의 `{ }`와 숫자, 켜고 끌 때 커서 자리, 자리 줄 복사, 자리 줄은 본문 글이 아니다,
+    /// 글자 커서의 `{ }`와 숫자, 켜고 끌 때 커서 자리, 자리 줄 복사, 자리 줄은 본문 글이 아니다,
     /// 도는 백그라운드 작업의 블록은 숨기지 않는다
     #[test]
     fn hidden_tools_with_the_text_cursor() {
@@ -5220,7 +5220,7 @@ pub(crate) mod tests {
 
     #[test]
     fn painting_keeps_the_line_style() {
-        // 합치기 전 검토 R3: 찾기·visual·복사 칠하기가 닿은 줄도 사용자 글 바탕·턴 끝 줄 색을 지킨다
+        // 찾기·visual·복사 칠하기가 닿은 줄도 사용자 글 바탕·턴 끝 줄 색을 지킨다
         let bg = Style::new().bg(Color::Indexed(237));
         let l = paint(Line::from("ab").style(bg), (0, 1), Style::new().bg(Color::Yellow));
         assert_eq!(l.style, bg);
@@ -5329,7 +5329,7 @@ pub(crate) mod tests {
         s.transcript.last_seq = 7;
         let scr = screen(&mut s, 100, 30);
         for want in [
-            // 에이전트가 낸 줄의 이름표는 원래 종류(type/subtype) 그대로, porchr가 붙인 말만 번역 (2026-11-10 사용자 결정)
+            // 에이전트가 낸 줄의 이름표는 원래 종류(type/subtype) 그대로, porchr가 붙인 말만 번역
             "· system/hook_response · SessionStart:startup  오늘의 할 일: 시험",
             "· user/text  [Request interrupted by user]",
             "· 표준 에러  Warning: 무엇",
@@ -5369,7 +5369,7 @@ pub(crate) mod tests {
         assert!(!s.completion_applies(Compl::AcceptGhost));
     }
 
-    /// 창 이동은 화면 위 자리로 (로드맵 UP-2a1, layout.rs): 아주 낮은 화면에서 답 창이 0줄이어도 건너뛰지 않는다 (기하는 자르지 않는다).
+    /// 창 이동은 화면 위 자리로 (layout.rs): 아주 낮은 화면에서 답 창이 0줄이어도 건너뛰지 않는다 (기하는 자르지 않는다).
     /// 처음 그리는 좁은 화면에서도 트리는 떠 있는 창이다 (화면 폭을 배치 전에 안다: 붙은 트리 32칸이 30칸 화면 밖을 그리지 않게)
     #[test]
     fn window_moves_by_geometry_on_low_and_narrow_screens() {
@@ -5387,7 +5387,7 @@ pub(crate) mod tests {
         // 보드가 열린 낮은 화면의 창 이동은 화면 플러그인 시험 (트리 code_tree_tests.rs, 보드 code_board_tests.rs)
     }
 
-    /// 아주 낮고 좁은 화면에서도 버퍼 밖을 그리지 않는다 (로드맵 UP-2a1 검토 R1: 고정 크기·입력창 3줄이 화면보다 크면 자리를 화면 안으로 자른다)
+    /// 아주 낮고 좁은 화면에서도 버퍼 밖을 그리지 않는다 (고정 크기·입력창 3줄이 화면보다 크면 자리를 화면 안으로 자른다)
     #[test]
     fn tiny_screens_do_not_draw_outside() {
         for name in ["multiturn", "permission"] {
@@ -5398,7 +5398,7 @@ pub(crate) mod tests {
                     s.input.insert_str(&"줄\n".repeat(40));
                     screen(&mut s, w, h);
                     screen(&mut s, w, h);
-                    // 대화 칸이 0줄로 잘려도 글 폭은 가운데 칸 폭 (검토 N1)
+                    // 대화 칸이 0줄로 잘려도 글 폭은 가운데 칸 폭
                     assert_eq!(s.body_view().width, (w as usize).saturating_sub(2).max(4), "{name} {w}x{h}");
                 }
             }
@@ -5414,7 +5414,7 @@ pub(crate) mod tests {
         assert!(scr.contains("▌ ❯ target.txt"), "첫 블록이 보여야 한다\n{scr}");
     }
 
-    /// 입력창 제목 (로드맵 UP-5c): 화면 플러그인이 제목을 정하지 않으면 엔진의 최소 제목 ` 입력 ` (모드·누르는 중인 키는 porchr-code statusline,
+    /// 입력창 제목: 화면 플러그인이 제목을 정하지 않으면 엔진의 최소 제목 ` 입력 ` (모드·누르는 중인 키는 porchr-code statusline,
     /// code_statusline_tests.rs). 테두리는 엔진 기본 한 줄
     #[test]
     fn engine_input_title_is_minimal_without_screen_plugins() {
@@ -5460,7 +5460,7 @@ pub(crate) mod tests {
         assert_eq!(mid(lines[1]), mid(base[0]), "대화 창 첫 줄이 한 줄 내려온다\n{scr}");
         assert_eq!(s.body_view().height, base_h - 1, "스크롤 계산(본문 높이)도 여백 뺀 높이");
         assert_eq!(lines[h as usize - 5..], base[h as usize - 5..], "입력창·머리줄·안내 줄은 그대로\n{scr}");
-        // 알림 창이 대화 창과 같이 내려오는 것은 화면 묶음 porchr-code notify (code_notify_tests.rs, 로드맵 UP-6a2)
+        // 알림 창이 대화 창과 같이 내려오는 것은 화면 묶음 porchr-code notify (code_notify_tests.rs)
         // 범위 끝 3, 낮은 화면: 대화 창에 3줄은 남기고 여백을 줄인다
         s.transcript_pad_top = 3;
         screen(&mut s, w, h);
@@ -5471,7 +5471,7 @@ pub(crate) mod tests {
         assert!((5..7).contains(&low_h), "낮은 화면의 여백 0 본문 높이 {low_h} (바닥 줄은 화면 플러그인 것이라 없다)");
         s.transcript_pad_top = 3;
         screen(&mut s, w, 10);
-        // 대화 창 3줄과 에이전트 줄 자리 1줄을 늘 남긴다: 턴이 시작해 에이전트 줄이 생겨도 여백이 흔들리지 않는다 (검토 R5)
+        // 대화 창 3줄과 에이전트 줄 자리 1줄을 늘 남긴다: 턴이 시작해 에이전트 줄이 생겨도 여백이 흔들리지 않는다
         assert_eq!(s.body_view().height, 4, "여백은 대화 창 3줄 + 에이전트 줄 자리를 남길 만큼만");
         s.transcript_pad_top = 0;
         screen(&mut s, w, 6);
@@ -5594,7 +5594,7 @@ pub(crate) mod tests {
         assert!(scr.contains("Esc 바꾸지 않고 닫기") && !scr.contains("다음에 다시"), "답이 있으면 Esc는 그대로 닫기만 (다시 묻지 않는다)\n{scr}");
         let scr = screen(&mut s, 60, 12);
         assert!(scr.contains("Esc 바꾸지 않고 닫기"), "낮은 화면에서도 바닥 안내는 남는다\n{scr}");
-        // 검토 R4: 다 보이지 않으면 고르지 못하게. 덜 중요한 줄(안내 글·빈 줄·나중에 바꾸기)부터 뺀다
+        // 다 보이지 않으면 고르지 못하게. 덜 중요한 줄(안내 글·빈 줄·나중에 바꾸기)부터 뺀다
         let need_full = {
             let scr = screen(&mut s, 100, 40);
             assert!(!s.setup.too_small && scr.contains("porchr가 띄우는 claude"), "{scr}");

@@ -1,4 +1,4 @@
-//! 플러그인 API 3의 which-key 창·자동완성 창·찾기 줄 (로드맵 UP-6b, ADR-0039): 엔진이 갖는 상태 읽기와 맡기.
+//! 플러그인 API 3의 which-key 창·자동완성 창·찾기 줄: 엔진이 갖는 상태 읽기와 맡기.
 //!
 //! - **which-key 창:** 앞 키(leader 등)를 누르고 `timeoutlen`이 지나면 엔진이 다음에 누를 수 있는 키를 정한다 (plugin.rs). 화면 플러그인은
 //!   `porchr.keys.pending()`·`on_ui("keys", { showcmd, pending })`로 읽어 그린다. 그리는 플러그인이 없으면 창이 없다 (키는 그대로 돈다)

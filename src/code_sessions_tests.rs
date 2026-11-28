@@ -1,4 +1,4 @@
-//! 화면 묶음 porchr-code의 세션 고르기·이름 바꾸기·세션 찾기 창 시험 (로드맵 UP-6c, ADR-0039): pickers 플러그인의 sessions.lua·search.lua.
+//! 화면 묶음 porchr-code의 세션 고르기·이름 바꾸기·세션 찾기 창 시험: pickers 플러그인의 sessions.lua·search.lua.
 //! 옮기기 전 엔진 창(sessions.rs `Picker`·session_edit.rs·search_all.rs·view.rs `draw_picker`·`draw_rename`·`draw_search_all`)의 시험 기대를
 //! 옮겼다. 엔진이 읽어 주는 것·부르는 동작은 search_api_tests.rs. 옆 저장소 porchr-code·porchr-nvim을 찾기대로 읽는다 (code_lists_tests.rs의 틀)
 use super::code_lists_tests::T;
@@ -581,7 +581,7 @@ fn session_search_from_a_word_and_the_builtin_keys() {
 }
 
 /// 거르는 줄: BS는 글자 모음 하나(결합 문자·NFD 한글도), Shift+←→는 글 안 커서를 옮기지 않는다(거르는 글은 늘 끝에), Shift+Home·End는 목록
-/// 맨 위·아래, 대소문자 무시·빈칸은 유니코드 (로드맵 UP-6c 검토 R3·R4·R6)
+/// 맨 위·아래, 대소문자 무시·빈칸은 유니코드
 #[test]
 fn filter_line_edits_at_its_end_by_grapheme() {
     let mut st = sessions();
@@ -612,8 +612,8 @@ fn filter_line_edits_at_its_end_by_grapheme() {
     assert!(t2.frame().contains("bbbbbbbb-2"), "앞뒤 빈칸은 떼고 세션 id 줄: {}", t2.frame());
 }
 
-/// 꾸밈 키가 여럿 붙은 Home도 목록 맨 위 (거르는 줄 커서를 맨 앞으로 옮기지 않는다, 검토 N1). 조작 플러그인이 묶은 키도 그 동작을 등록한
-/// 플러그인이 없으면 안내하지 않는다 (검토 N2)
+/// 꾸밈 키가 여럿 붙은 Home도 목록 맨 위 (거르는 줄 커서를 맨 앞으로 옮기지 않는다). 조작 플러그인이 묶은 키도 그 동작을 등록한
+/// 플러그인이 없으면 안내하지 않는다
 #[test]
 fn modified_home_moves_the_list_and_hints_need_a_registered_action() {
     let mut t = T::new(false, None, sessions());

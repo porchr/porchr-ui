@@ -1,8 +1,8 @@
-//! 구독 사용량 (로드맵 U-c): 코어가 모든 세션의 `rate_limit` 이벤트에서 모은 에이전트마다 가장 최근 값
-//! (`usage.get`, `usage.changed`). 화면 플러그인이 `porchr.usage()`로 읽는다 (머리줄의 `ses 5% (4h32m) | wk 7% (4d23h)`, 로드맵 UP-5a,
-//! porchr-code statusline. 사용량 창 `usage.view`도 화면 플러그인: 로드맵 UP-6b2, porchr-code pickers)
+//! 구독 사용량: 코어가 모든 세션의 `rate_limit` 이벤트에서 모은 에이전트마다 가장 최근 값
+//! (`usage.get`, `usage.changed`). 화면 플러그인이 `porchr.usage()`로 읽는다 (머리줄의 `ses 5% (4h32m) | wk 7% (4d23h)`,
+//! porchr-code statusline. 사용량 창 `usage.view`도 화면 플러그인: porchr-code pickers)
 //!
-//! - 값은 에이전트 CLI가 준 그대로 그린다 (PHILOSOPHY 1번: 바꾸는 것은 표현뿐). 창 이름·상태 글도 받은 그대로
+//! - 값은 에이전트 CLI가 준 그대로 그린다 (바꾸는 것은 표현뿐). 창 이름·상태 글도 받은 그대로
 //! - 남은 시간 글은 사용자 Claude Code 상태줄과 같다 (머리줄의 색 셋은 화면 플러그인 것)
 //! - 옛 코어(`usage.get`을 모른다)면 지금 세션의 `rate_limit`만 쓴다
 

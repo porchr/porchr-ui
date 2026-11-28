@@ -1,4 +1,4 @@
-//! 찾기·턴 점프·마크 (묶음 D-3, 단계 4 F7ⓐ·F8). 찾기는 지금 창(대화 창·입력창)의 글에서,
+//! 찾기·턴 점프·마크. 찾기는 지금 창(대화 창·입력창)의 글에서,
 //! 턴 점프와 마크는 대화 창(본문 버퍼, body.rs)에서만 한다.
 //!
 //! - 대화 창에서는 **접힌 블록(생각·도구)도 편 모양으로 찾는다.** 찾은 곳이 접힌 블록이면 편다 (vim `foldopen`의 search).
@@ -31,11 +31,11 @@ pub struct BodyMark {
 pub struct Marks {
     pub letters: BTreeMap<char, BodyMark>,
     pub context: Option<BodyMark>,
-    /// 뛰기 목록 (`Ctrl+o` `Ctrl+i`, 로드맵 T-2b)
+    /// 뛰기 목록 (`Ctrl+o` `Ctrl+i`)
     pub jumps: crate::inmarks::JumpList<BodyMark>,
 }
 
-/// 세션 찾기 결과로 가기 (단계 6-2)
+/// 세션 찾기 결과로 가기
 #[derive(Debug, PartialEq)]
 pub enum HitOutcome {
     /// 그 블록으로 갔다
@@ -57,7 +57,7 @@ enum Miss {
 }
 
 impl UiState {
-    /// 세션 찾기 결과로 간다 (이 세션 안에서, ADR-0026 5번). 그 메시지 블록에서 찾은 말이 처음 나오는 곳에 커서를 두고
+    /// 세션 찾기 결과로 간다 (이 세션 안에서). 그 메시지 블록에서 찾은 말이 처음 나오는 곳에 커서를 두고
     /// (펴야 보이면 펴서 둔다, 서브에이전트 안쪽이면 부모 블록), 찾은 말을 `/` 찾는 글로 둔다. 뛰기 전 자리는 마크 `'`
     pub(crate) fn goto_hit(&mut self, hit: &porchr_proto::rpc::SearchHit) -> HitOutcome {
         let Some(seq) = hit.seq else {
@@ -122,7 +122,7 @@ impl UiState {
         HitOutcome::Done
     }
 
-    /// 도는 백그라운드 작업을 띄운 도구 블록으로 (로드맵 8b3, `tasks.jump`). 누를 때마다 목록의 다음 작업으로 돌고,
+    /// 도는 백그라운드 작업을 띄운 도구 블록으로 (`tasks.jump`). 누를 때마다 목록의 다음 작업으로 돌고,
     /// 블록을 찾지 못한 작업(아직 오지 않았거나 띄운 도구 호출을 모른다)은 건너뛴다. 서브에이전트 안쪽이면 부모 블록. 뛰기 전 자리는 마크 `'`
     pub(crate) fn tasks_jump(&mut self) {
         let tasks = &self.transcript.status.background_tasks;
@@ -502,7 +502,7 @@ impl UiState {
         None
     }
 
-    /// 연산자 뒤 `/` `?` (`d/글<CR>`, 로드맵 T-2b): 찾기 줄을 열고 Enter에 그 연산자를 한다 (입력창만)
+    /// 연산자 뒤 `/` `?` (`d/글<CR>`): 찾기 줄을 열고 Enter에 그 연산자를 한다 (입력창만)
     pub(crate) fn search_open_op(&mut self, backward: bool, op: crate::edit::Operator, count: Option<usize>) {
         if self.focus != WinName::INPUT && !(self.focus == WinName::TRANSCRIPT && op == crate::edit::Operator::Yank) {
             return;
@@ -605,7 +605,7 @@ impl UiState {
         if self.focus != WinName::TRANSCRIPT {
             return;
         }
-        // 턴을 여는 블록: 사용자 질문과 받은 글로 연 턴의 첫 받은 글 (로드맵 P4-2b)
+        // 턴을 여는 블록: 사용자 질문과 받은 글로 연 턴의 첫 받은 글
         let users: Vec<usize> = self.transcript.turn_starts();
         let n = n.max(1);
         if self.body_cursor() && !self.body.is_empty() {
@@ -660,7 +660,7 @@ impl UiState {
     }
 
     /// 글자 하나를 받는 마크 동작 (`ma`, `'a`, `` `a ``, `''`). 입력창과 대화 창의 글자 커서 모드에서.
-    /// 입력창은 특별 마크(`'[ '] '< '> '^ '. '( ') '{ '}`)도 된다 (로드맵 T-2b, inmarks.rs)
+    /// 입력창은 특별 마크(`'[ '] '< '> '^ '. '( ') '{ '}`)도 된다 (inmarks.rs)
     pub fn mark_char(&mut self, a: Action, c: char) {
         if self.focus == WinName::INPUT {
             return self.input_mark_char(a, c);

@@ -1,7 +1,7 @@
-# nvim 맞대기 시험 (로드맵 T-2). 줄: 키<Tab>글. 글의 첫 | 가 커서, \n 줄바꿈, \t 탭, \| \\ 는 그 글자.
+# nvim 맞대기 시험. 줄: 키<Tab>글. 글의 첫 | 가 커서, \n 줄바꿈, \t 탭, \| \\ 는 그 글자.
 # 고치면 tests/vim_expect.sh로 nvim.jsonl을 다시 만든다. porchr-ui 쪽은 src/vim_parity.rs
 
-# 이동 (묶음 D부터 있던 것)
+# 이동
 w	|foo bar
 3w	|a b c d
 w	foo |bar
@@ -145,7 +145,7 @@ gj	|ab\ncd
 gk	ab\n|cd
 dg$	|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
-# 연산자 d c y (묶음 D부터 있던 것)
+# 연산자 d c y
 dw	foo |bar baz
 dw	|foo bar
 cwx<Esc>	|foo bar
@@ -530,7 +530,7 @@ ia<BS>b<Esc>j.	|x\ny
 2Ix<Esc>	|a
 3i<C-j><Esc>	|a
 
-# 합치기 전 검토에서 더한 것 (한글·그림 글자, 패닉 R1·R2, R3~R8)
+# 합치기 전 검토에서 더한 것 (한글·그림 글자, 패닉)
 <C-a>	2026-11-0|8
 <C-a>	1-|2
 <C-a>	v1.|5
@@ -603,7 +603,7 @@ daw	foo bar|
 d}	a\n|b
 y}	a\n|b
 
-# 뛰기 (로드맵 T-2b): 입력창 마크 a~z와 '' ``, 뛰기 목록 Ctrl+o Ctrl+i, 바꾼 곳 목록 g; g,, 특별 마크 '[ '] '< '> '^ '. , gi
+# 뛰기: 입력창 마크 a~z와 '' ``, 뛰기 목록 Ctrl+o Ctrl+i, 바꾼 곳 목록 g; g,, 특별 마크 '[ '] '< '> '^ '. , gi
 majj'a	a|bc\ndef\nghi
 majj`a	a|bc\ndef\nghi
 majjd'a	a|bc\ndef\nghi
@@ -660,7 +660,7 @@ mbkma]'	abc\ndef\ng|hi
 '(	a b. c |d. e
 '}	a\n|b\n\nc
 
-# 찾기 잇기 (로드맵 T-2b): gn gN cgn + ., g* g#, gd gD, 연산자 뒤 / ? n N
+# 찾기 잇기: gn gN cgn + ., g* g#, gd gD, 연산자 뒤 / ? n N
 /ab<CR>0cgnX<Esc>.	|ab ab ab
 /ab<CR>0cgnX<Esc>..	|ab\nab\nab
 /ab<CR>0dgn	|ab ab ab
@@ -696,7 +696,7 @@ gd	foo\n- foo\nbar |foo
 gd	# foo\nfoo\nx |foo
 dH.	a\nb\n|c\nd\ne
 
-# 글자 모음 (로드맵 T-2b): Finder가 만든 NFD 한글(자모 둘이 한 글자), 결합 부호(é = e + ◌́), ZWJ 그림 글자, 국기, 피부색. 모음 하나가 글자 하나다
+# 글자 모음: Finder가 만든 NFD 한글(자모 둘이 한 글자), 결합 부호(é = e + ◌́), ZWJ 그림 글자, 국기, 피부색. 모음 하나가 글자 하나다
 x	|보고서
 lx	|보고서
 $x	|보고서
@@ -730,7 +730,7 @@ yiw	x éé|b
 cwz<Esc>	|보고서 x
 i<C-w><Esc>	ab 보고서|
 
-# 그 밖 (로드맵 T-2b): d50%, 큰 수의 Ctrl+a, [( [{ ]) ]}, 숫자를 세다가 Del, ]p [p, 줄을 나눌 때 뒤 글 앞 공백, visual gv
+# 그 밖: d50%, 큰 수의 Ctrl+a, [( [{ ]) ]}, 숫자를 세다가 Del, ]p [p, 줄을 나눌 때 뒤 글 앞 공백, visual gv
 d50%	|a\nb\nc\nd
 d50%	a\nb\n|c\nd
 d50%	|a\nb\nc
@@ -806,7 +806,7 @@ vlxw.	|ab cd ef
 v$dj.	|ab\ncd\nef
 vjlyp.	|ab\ncd
 
-# 합치기 전 검토 (T-2b) R1~R10
+# 합치기 전 검토
 i<C-o>yy<Del><Del><Esc>	ab|c
 A<C-o>yiw<End><BS><BS><Esc>	ab|c
 o<C-o>j<Esc>	  a|b\n가나
@@ -834,7 +834,7 @@ mxkddj`x	abc\nde|f\nghi
 /foo<CR>vgny	|a foo b foo
 x0iZ<Esc>U	a|bcd
 
-# 합치기 전 검토가 더한 줄 (T-2b)
+# 합치기 전 검토가 더한 줄
 R나<BS><BS><Esc>	가|다라
 R나다라마<BS><BS><Esc>	|가나
 Rab<Left>c<Esc>	|xyzw
@@ -1015,7 +1015,7 @@ Rab<Esc>.	|xyzwvu
 Ra<C-o>hb<Esc>	x|yzw
 i가<C-o>v<Esc>나<Esc>	|x
 
-# visual: 커서가 줄 끝 너머 한 칸에 선다 (nvim coladvance one_more·PAST_LINE, 로드맵 T-2c). 나가면 끝 글자로
+# visual: 커서가 줄 끝 너머 한 칸에 선다 (nvim coladvance one_more·PAST_LINE). 나가면 끝 글자로
 v$	ab|cd\nef
 vl	abc|d\nef
 vll	abc|d\nef
@@ -1062,14 +1062,14 @@ vjyP	ab|cd\ne\nf
 vj.	ab|cd\ne\nf
 vjd.	ab|cd\ne\nf\ngh\nij
 
-# 탭은 다음 tabstop까지 센다 (nvim virtcol): j k |가 탭 줄에서 같은 글자로 (로드맵 T-2c)
+# 탭은 다음 tabstop까지 센다 (nvim virtcol): j k |가 탭 줄에서 같은 글자로
 jx	a|bc\n\tde
 jjx	abcdefghij|k\n\tde\nabcdefghijkl
 kx	\tab\nabcdefgh|ij
 9|x	|\tdef
 j$k	|a\n\tb
 
-# 블록 visual (Ctrl+v, 로드맵 T-2c). nvim ops.c의 블록 연산과 맞댄다: 고르기·모양, d c y r ~ u U > < J Ctrl+a, I A와 줄마다 넣기, $, o O,
+# 블록 visual (Ctrl+v). nvim ops.c의 블록 연산과 맞댄다: 고르기·모양, d c y r ~ u U > < J Ctrl+a, I A와 줄마다 넣기, $, o O,
 # 블록 레지스터와 붙이기 (p P gp zp), zy, . 되풀이, gv, 넓은 글자·탭
 <C-v>jd	a|bcd\nefgh\nijkl
 <C-v>jly	a|bcd\nefgh\nijkl
@@ -1421,7 +1421,7 @@ Vj$<C-v>d	ab|cd\nefghij\nkl
 <C-v>jIX<Insert>YZ<Esc>u	ab|cdef\nefghij\nklmnop
 c<C-v>jjX<Esc>u	ab|cd\nefgh\nijkl
 
-# 합치기 전 검토가 찾은 것 (로드맵 T-2c 검토 R1~R5·R8~R10)
+# 합치기 전 검토가 찾은 것
 A가<Esc>0x	ab|c
 r가0x	a다|라
 <C-v>jcXYZ<C-j>가나<Esc>	ab|cd\nefgh

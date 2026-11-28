@@ -1,4 +1,4 @@
-//! 터미널에서 키를 받는 방식 (로드맵 T-3 한글 Ctrl, 2026-11-08)
+//! 터미널에서 키를 받는 방식 (한글 Ctrl, 2026-11-08)
 //!
 //! - **키보드 확장:** kitty 프로토콜을 쓸 수 있으면 그것(`DISAMBIGUATE_ESCAPE_CODES`), 못 쓰면(tmux 안, kitty가
 //!   없는 터미널) xterm modifyOtherKeys 1을 요청한다. tmux 3.5a는 `extended-keys on`일 때 이 요청을 받아, 수식이
@@ -9,7 +9,7 @@
 //! - **Ctrl+한글 자모 → 같은 자리의 영문 키:** 한글 입력 상태의 Ctrl+N은 터미널이 `Ctrl+ㅜ`로 보낸다
 //!   (Ghostty 1.4.0: modifyOtherKeys에서는 `CSI 27;5;12636~`, kitty에서는 자모 코드). Ctrl과 같이 친 자모는 글이
 //!   아니므로 모든 키 처리 앞에서 두벌식 자판의 영문 키로 바꾼다. Ctrl 없는 자모(글)는 그대로 둔다
-//!   (답 창의 맨 `ㅜ`를 Ctrl+N으로 받지 않는다: 사용자 결정 2026-11-03)
+//!   (답 창의 맨 `ㅜ`를 Ctrl+N으로 받지 않는다)
 
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
@@ -32,7 +32,7 @@ pub fn qwerty_of(c: char) -> Option<char> {
 }
 
 /// 모든 키 처리 앞에서: Ctrl+자모 → 영문 키, Shift+Space·Shift+BS → Space·BS.
-/// Shift+Space·Shift+BS는 modifyOtherKeys에서만 Shift가 붙어 온다 (옛 모양에는 없다, 검토 R2). Space가 leader라서
+/// Shift+Space·Shift+BS는 modifyOtherKeys에서만 Shift가 붙어 온다 (옛 모양에는 없다). Space가 leader라서
 /// Shift를 쥔 채 쳐도 leader가 되게 전과 같이 둔다
 pub fn normalize(k: &KeyEvent) -> KeyEvent {
     let k = fold_hangul_ctrl(k);
@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn shift_space_and_shift_bs_are_plain() {
-        // modifyOtherKeys 1에서 tmux는 Shift+Space·Shift+BS를 CSI 27;2;32~·27;2;127~로 보낸다 (전에는 ' '·DEL). 옛 키로 맞춘다 (검토 R2)
+        // modifyOtherKeys 1에서 tmux는 Shift+Space·Shift+BS를 CSI 27;2;32~·27;2;127~로 보낸다 (전에는 ' '·DEL). 옛 키로 맞춘다
         assert_eq!(normalize(&k(' ', S)), k(' ', KeyModifiers::NONE), "Shift+Space = Space (leader)");
         let bs = |m| KeyEvent::new(KeyCode::Backspace, m);
         assert_eq!(normalize(&bs(S)), bs(KeyModifiers::NONE), "Shift+BS = BS");

@@ -1,4 +1,4 @@
-//! vim 편집 명령과 되풀이 (묶음 D, 로드맵 T-2). 입력창 버퍼(input.rs)에 쓰는 명령을 UiState가 부르는 곳.
+//! vim 편집 명령과 되풀이. 입력창 버퍼(input.rs)에 쓰는 명령을 UiState가 부르는 곳.
 //!
 //! - `.`: 마지막 바꾸기(연산자 + 이동·객체, 편집 명령, `r`)와 그 INSERT에서 친 것을 기억해 다시 한다. 숫자를 주면 그 숫자로
 //!   (nvim과 같다). visual에서 한 바꾸기는 되풀이하지 않는다 (그 뒤 `.`는 아무것도 하지 않는다)
@@ -60,7 +60,7 @@ pub struct VimState {
     insert_count: Option<(usize, Cmd)>,
     /// `.`로 다시 하는 중 (기록하지 않는다)
     replaying: bool,
-    /// visual 연산 앞에 기억한 고른 넓이와 숫자 (`.`도 그 숫자로: `3I` `2>`, 검토 T-2c R8)
+    /// visual 연산 앞에 기억한 고른 넓이와 숫자 (`.`도 그 숫자로: `3I` `2>`)
     visual_ext: Option<Extent>,
     visual_count: Option<usize>,
 }
@@ -112,7 +112,7 @@ impl UiState {
         }
     }
 
-    /// 지금 고르기의 넓이. 글자 수가 아니라 화면 칸으로 센다 (nvim과 같다, 검토 R7: 한글과 영문이 섞이면 지우는 양이 달랐다)
+    /// 지금 고르기의 넓이. 글자 수가 아니라 화면 칸으로 센다 (nvim과 같다, 한글과 영문이 섞이면 지우는 양이 달랐다)
     fn visual_extent(&self) -> Option<Extent> {
         if let Some(b) = self.input.block() {
             return Some(Extent { line: false, lines: b.l1 - b.l0 + 1, cols: b.end - b.start + 1, eol: b.max, block: true });
@@ -318,7 +318,7 @@ impl UiState {
             }
             self.note_visual(count);
         }
-        // 블록 `I` `A`: 블록 앞·뒤에서 입력하고 나올 때 아래 줄들에 (로드맵 T-2c)
+        // 블록 `I` `A`: 블록 앞·뒤에서 입력하고 나올 때 아래 줄들에
         if block && matches!(c, Cmd::InsertStart | Cmd::AppendEnd) {
             self.input.block_insert_begin(c == Cmd::AppendEnd);
             self.enter_insert = true;

@@ -1,16 +1,16 @@
-//! 처음 실행 창 (ADR-0024): 새 세션을 어떤 권한 모드로 띄울지 고른다. 엔진이 열고 답을 지키며, 그리기·키는 화면 플러그인
+//! 처음 실행 창: 새 세션을 어떤 권한 모드로 띄울지 고른다. 엔진이 열고 답을 지키며, 그리기·키는 화면 플러그인
 //! (porchr-code pickers, setup_api.rs). 이 파일은 창의 상태와 엔진 최소판(플러그인이 맡지 않을 때, view.rs)의 키다.
 //!
 //! - 켤 때 코어 `setup.get`이 "창이 필요하다"(설정 파일 값도 답도 없다)고 하면 뜬다. 동작 `setup.permission`(porchr-nvim
 //!   `Space ap`)으로 다시 연다. 답은 코어가 state 폴더에 둔다 (`setup.set`). `porchr setup`과 같은 답이다
-//! - 셋은 manual → auto → bypass (더 묻는 쪽부터), **처음에는 고른 줄이 없다** (추천 표시 없음, ADR-0024 P2).
+//! - 셋은 manual → auto → bypass (더 묻는 쪽부터), **처음에는 고른 줄이 없다** (추천 표시 없음: porchr가 사용자 대신 고르지 않는다).
 //!   ↑↓·Ctrl+N/P나 1~3으로 고른 뒤 Enter. 고르지 않은 Enter는 아무것도 하지 않는다
 //! - Esc는 닫기만 한다: 아무것도 기억하지 않는다. 답도 설정 파일 값도 없으면 다음에 켤 때 다시 묻고 그동안은 넘기지 않는다 (claude 자기
 //!   설정). 있으면(동작으로 다시 연 창) 그대로다. 창의 안내 글은 [`EscDoes`]대로
 //! - 다른 곳(다른 porchr-ui, `porchr setup`)에서 답하면 `setup.changed`가 온다. 켤 때 저절로 뜬 창이면 닫는다
 //! - 창이 열려 있으면 모든 키를 먼저 받는다 (세션 찾기 창과 같다)
 //! - 낮은 화면이면 덜 중요한 줄부터 빼고, 셋과 bypass 경고가 다 들어가지 않으면 까닭만 보이고 Esc만 받는다
-//! - **조작 고르기 쪽** (로드맵 UP-7, ADR-0039): 처음 실행(권한 모드 답도 설정 파일 값도 없다)이고 `--plugin`도 `[ui] plugins`도 없으면
+//! - **조작 고르기 쪽**: 처음 실행(권한 모드 답도 설정 파일 값도 없다)이고 `--plugin`도 `[ui] plugins`도 없으면
 //!   같은 창이 먼저 깔린 조작 플러그인을 묻는다 (이름 차례, 처음엔 고른 줄 없음). 고르면 코어가 state 폴더에 남기고
 //!   (`setup.keymap.set`) 플러그인을 다시 읽은 뒤 권한 모드 쪽을 연다. Esc는 기억하지 않고 이번에는 건너뛰어 권한 모드 쪽으로 (지금 읽은
 //!   조작 그대로. 권한 모드에 답하면 처음 실행이 아니니 다음에 켤 때 조작은 묻지 않는다). 동작 `setup.keymap`으로 다시 연다
@@ -35,13 +35,13 @@ pub struct SetupWin {
     pub cursor: Option<usize>,
     /// 엔진 최소판이 작아서 셋과 경고가 다 보이지 않는다 (그리기가 정한다). 그동안은 Esc만 받는다
     pub too_small: bool,
-    /// 조작 고르기 쪽이면 그 쪽 (로드맵 UP-7, 그동안 `info`는 없다)
+    /// 조작 고르기 쪽이면 그 쪽 (그동안 `info`는 없다)
     pub keymap: Option<KeymapPage>,
     /// 닫은 쪽이 권한 모드 쪽으로 이어야 하는 조작 고르기 쪽이었다 (UiState가 한 번 꺼내 권한 모드 쪽을 연다)
     pub chain_pending: bool,
 }
 
-/// 처음 실행 창의 조작 고르기 쪽 (로드맵 UP-7)
+/// 처음 실행 창의 조작 고르기 쪽
 #[derive(Debug, Clone, PartialEq)]
 pub struct KeymapPage {
     /// 깔린 조작 플러그인 (이름 차례)
@@ -97,7 +97,7 @@ pub enum KeyOut {
 }
 
 impl SetupWin {
-    /// 조작 고르기 쪽을 연다 (로드맵 UP-7). 고른 줄은 늘 비운다
+    /// 조작 고르기 쪽을 연다. 고른 줄은 늘 비운다
     pub fn show_keymap(&mut self, page: KeymapPage, auto: bool, id: u64) {
         self.info = None;
         self.keymap = Some(page);
@@ -176,7 +176,7 @@ impl SetupWin {
     pub fn key(&mut self, key: &KeyEvent) -> KeyOut {
         let n = self.rows();
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        // 다 보이지 않으면 Esc만: 잘려서 보이지 않는 줄(bypass와 그 경고)을 고르지 않게 (ADR-0024 P4)
+        // 다 보이지 않으면 Esc만: 잘려서 보이지 않는 줄(bypass와 그 경고)을 고르지 않게
         if self.too_small && key.code != KeyCode::Esc {
             return KeyOut::Ignored;
         }
@@ -337,7 +337,7 @@ pub mod tests {
         for c in [KeyCode::Char('3'), KeyCode::Down, KeyCode::Up] {
             w.key(&k(c));
         }
-        assert_eq!(w.cursor, None, "다 보이지 않으면 고르지 못한다 (검토 R4: 잘린 bypass를 고르지 않게)");
+        assert_eq!(w.cursor, None, "다 보이지 않으면 고르지 못한다 (잘린 bypass를 고르지 않게)");
         w.cursor = Some(2);
         assert_eq!(w.key(&k(KeyCode::Enter)), KeyOut::Ignored, "고른 줄이 있어도 정하지 못한다");
         assert!(w.open);
@@ -352,7 +352,7 @@ pub mod tests {
         let mut other = info(Some("auto"));
         other.agent = "codex".into();
         w.update(other);
-        assert!(w.open, "다른 에이전트의 답으로는 닫지 않는다 (검토 R5)");
+        assert!(w.open, "다른 에이전트의 답으로는 닫지 않는다");
         assert_eq!(w.info.as_ref().unwrap().agent, "claude", "보이는 에이전트도 그대로");
     }
 }

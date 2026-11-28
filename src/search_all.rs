@@ -1,5 +1,5 @@
-//! 세션 찾기에서 고른 곳으로 가기 (단계 6-2, ADR-0026 5번): 세션을 넘어 코어 색인(`search.query`)에서 찾은 결과로 간다. 세션 안 찾기(`/`)는
-//! search.rs다. 찾기 창(입력 줄·결과 줄·치고 멈추면 묻기·Ctrl+T 범위·세션 id 줄)은 화면 묶음의 플러그인이 그린다 (로드맵 UP-6c,
+//! 세션 찾기에서 고른 곳으로 가기: 세션을 넘어 코어 색인(`search.query`)에서 찾은 결과로 간다. 세션 안 찾기(`/`)는
+//! search.rs다. 찾기 창(입력 줄·결과 줄·치고 멈추면 묻기·Ctrl+T 범위·세션 id 줄)은 화면 묶음의 플러그인이 그린다 (
 //! search_api.rs: `porchr.fetch("search")`·`search.go{hit}`). 엔진에 남은 것: 고른 결과로 가기(다른 세션이면 바꾼 뒤 그 seq가 오면),
 //! 커서 낱말로 찾기 창을 열기(`search.sessions_word` → 화면 플러그인의 `search.sessions{text}`), 블록 안에서 그 말이 나오는 곳 고르기
 
@@ -18,11 +18,11 @@ impl crate::state::UiState {
         vec![]
     }
 
-    /// `search.sessions_word`: 커서 낱말(visual이면 고른 글)로 세션 찾기 창을 연다 (화면 플러그인의 `search.sessions{text}`를 부른다, 로드맵 UP-6c).
+    /// `search.sessions_word`: 커서 낱말(visual이면 고른 글)로 세션 찾기 창을 연다 (화면 플러그인의 `search.sessions{text}`를 부른다).
     /// 대화 창(글자 커서)과 입력창에서. 고른 글에 빈칸이 있으면 `"…"`로 묶어 한 말로 찾는다. 낱말이 없으면 지난 말 그대로 연다
     pub(crate) fn search_all_word(&mut self) {
         use crate::keymap::WinName;
-        // 고른 글 (블록이면 줄마다 블록 글, 로드맵 T-2c)
+        // 고른 글 (블록이면 줄마다 블록 글)
         let (text, cursor, picked) = match self.focus {
             WinName::TRANSCRIPT if self.body_cursor() && !self.body.is_empty() => (self.body.text(), self.body.cursor(), self.body.visual_text()),
             WinName::INPUT => (self.input.text(), self.input.cursor(), self.input.visual_text()),

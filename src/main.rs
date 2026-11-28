@@ -1,8 +1,7 @@
-//! porchr-ui: porchr 코어에 붙는 UI 클라이언트이자 플러그인 플랫폼 (ADR-0001, ADR-0011).
-//! 코어에 붙는 클라이언트일 뿐이라, 꺼도 에이전트는 계속 돈다. 코어와는 공개 프로토콜(`porchr-proto`)만 쓴다 (ADR-0012).
-//! 설계: ADR-0007(Lua 플러그인), ADR-0014(이벤트 모양), ADR-0015(화면), ADR-0039(엔진과 화면 플러그인)
+//! porchr-ui: porchr 코어에 붙는 UI 클라이언트이자 플러그인 플랫폼.
+//! 코어에 붙는 클라이언트일 뿐이라, 꺼도 에이전트는 계속 돈다. 코어와는 공개 프로토콜(`porchr-proto`)만 쓴다.
 
-// 글 두 언어 (ADR-0028·0032): locales/*.yml (키 하나에 en·ko), 고르는 것은 porchr_client::lang (설정 파일 맨 위 `lang` > 영어)
+// 글 두 언어: locales/*.yml (키 하나에 en·ko), 고르는 것은 porchr_client::lang (설정 파일 맨 위 `lang` > 영어)
 rust_i18n::i18n!("locales", fallback = "en");
 
 #[macro_use]
@@ -98,7 +97,7 @@ struct Args {
     session: Option<String>,
     #[arg(long, default_value = ".", help = t!("main.arg_cwd").into_owned())]
     cwd: PathBuf,
-    // 새 세션의 권한 모드 (ADR-0009)
+    // 새 세션의 권한 모드
     #[arg(long, help = t!("main.arg_permission_mode").into_owned())]
     permission_mode: Option<String>,
     #[arg(long, conflicts_with = "no_plugins", help = t!("main.arg_plugin").into_owned())]
@@ -128,8 +127,8 @@ impl Args {
     }
 }
 
-/// 플러그인과 사용자 init.lua(맨 뒤)를 읽는다 (ADR-0027). 고장 난 것은 하나씩 알리고 그것만 빼고 돈다 (플러그인 API 3).
-/// 고른 플러그인(화면 묶음 밖)을 하나도 읽지 못하면 "기본 키맵으로 돈다"고 알린다 (ADR-0007). 아무것도 읽지 못하면 플러그인 없이
+/// 플러그인과 사용자 init.lua(맨 뒤)를 읽는다. 고장 난 것은 하나씩 알리고 그것만 빼고 돈다 (플러그인 API 3).
+/// 고른 플러그인(화면 묶음 밖)을 하나도 읽지 못하면 "기본 키맵으로 돈다"고 알린다. 아무것도 읽지 못하면 플러그인 없이
 /// 읽지 못한 것의 차례 번호(`plugins` 안)를 같이 돌려준다
 fn load_plugins(plugins: &[discover::PluginSource], user_init: Option<&discover::PluginSource>, notices: &mut Vec<String>) -> (Option<PluginHost>, Vec<usize>) {
     let mut all = plugins.to_vec();
@@ -164,15 +163,15 @@ fn load_plugins(plugins: &[discover::PluginSource], user_init: Option<&discover:
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // 언어를 고른 뒤에 실행 인자를 읽는다 (--help도 그 언어). 상태 폴더를 몰라도 --help·--version은 된다 (검토 R6)
+    // 언어를 고른 뒤에 실행 인자를 읽는다 (--help도 그 언어). 상태 폴더를 몰라도 --help·--version은 된다
     let paths = Paths::from_env();
-    // 글 언어 (ADR-0028·0032): 설정 파일 맨 위 `lang` > 영어. porchr-ui 글과 코어 crate가 만드는 글(코어 연결·프로토콜 알림)이 같이 따른다.
+    // 글 언어: 설정 파일 맨 위 `lang` > 영어. porchr-ui 글과 코어 crate가 만드는 글(코어 연결·프로토콜 알림)이 같이 따른다.
     // 켤 때 한 번만 읽는다 (바꾸면 porchr-ui를 다시 띄운다)
     let lang_warning = paths.as_ref().ok().and_then(|p| porchr_client::lang::apply(&p.config));
     let args = Args::parse();
     let paths = paths?;
     let (client, notes) = MuxClient::connect(&paths, true).await?;
-    // 세션을 만들거나 붙기 전에 프로토콜 버전부터 본다. 맞지 않아도 알리고 계속 돈다 (ADR-0012)
+    // 세션을 만들거나 붙기 전에 프로토콜 버전부터 본다. 맞지 않아도 알리고 계속 돈다
     let compat = App::hello(&client).await;
     let session = match args.target()? {
         Some(s) => s,
@@ -185,10 +184,10 @@ async fn main() -> Result<()> {
     let sub = App::subscribe(&client, &session).await?;
     let all = App::session_list(&client).await?;
     let info = all.iter().find(|i| i.session_id == sub.session_id).cloned().ok_or_else(|| anyhow::anyhow!("{}", t!("main.no_session", id = sub.session_id)))?;
-    // 플러그인: 찾지 못하거나 읽지 못하면 내장 키맵으로 돌고 이유를 알린다 (ADR-0007, ADR-0011)
-    // 화면 묶음 폴더: --screen > PORCHR_SCREEN_DIR > 설치한 porchr-code (ADR-0039)
+    // 플러그인: 찾지 못하거나 읽지 못하면 내장 키맵으로 돌고 이유를 알린다
+    // 화면 묶음 폴더: --screen > PORCHR_SCREEN_DIR > 설치한 porchr-code
     let screen = args.screen.clone().or_else(|| std::env::var_os("PORCHR_SCREEN_DIR").filter(|v| !v.is_empty()).map(PathBuf::from));
-    // 처음 실행 창에서 고른 조작 플러그인 (코어가 state 폴더에 둔 답, 로드맵 UP-7): 적은 것(--plugin·[ui] plugins)에 조작 플러그인이 없으면 그것.
+    // 처음 실행 창에서 고른 조작 플러그인 (코어가 state 폴더에 둔 답): 적은 것(--plugin·[ui] plugins)에 조작 플러그인이 없으면 그것.
     // 옛 코어·읽지 못하면 없는 것으로 (기본 porchr-nvim)
     let keymap_answer = App::setup_keymap_answer(&client).await;
     let found = discover::discover_with(
@@ -206,12 +205,12 @@ async fn main() -> Result<()> {
     notices.extend(lang_warning);
     let (plugin, failed) = load_plugins(&found.plugins, found.user_init.as_ref(), &mut notices);
     answer_failed_notice(&found, &failed, &mut notices);
-    // 테마·아이콘 (묶음 E): 설정 파일 [ui]가 먼저, 그다음 플러그인 porchr.opt. 테마 파일은 읽은 플러그인의 themes/만 (검토 R15)
+    // 테마·아이콘: 설정 파일 [ui]가 먼저, 그다음 플러그인 porchr.opt. 테마 파일은 읽은 플러그인의 themes/만
     let loaded: Vec<discover::PluginSource> = found.plugins.iter().enumerate().filter(|(i, _)| !failed.contains(i)).map(|(_, p)| p.clone()).collect();
     let look = choose_look(&paths, if plugin.is_some() { &loaded } else { &[] }, plugin.as_ref(), &mut notices);
     let keymap_loaded = loaded_keymap(&loaded, plugin.is_some());
     let mut app = App::new(client, paths.clone(), &info, all, args.permission_mode, plugin);
-    // 다시 읽을 때 같은 인자로 찾는다 (로드맵 UP-7: 처음 실행 창의 조작 고르기, porchr.reload())
+    // 다시 읽을 때 같은 인자로 찾는다 (처음 실행 창의 조작 고르기, porchr.reload())
     app.plugin_args = app::PluginArgs {
         no_plugins: args.no_plugins,
         no_keymap: args.no_keymap,
@@ -224,7 +223,7 @@ async fn main() -> Result<()> {
     app.keymap_loaded = keymap_loaded;
     app.keymap_answer = keymap_answer;
     app.state.replay_seq = sub.last_seq;
-    // 트리의 진입 경로: 띄운 폴더 (`--cwd`, 기본은 지금 폴더). 기본은 그 아래 세션만 보인다 (로드맵 T2)
+    // 트리의 진입 경로: 띄운 폴더 (`--cwd`, 기본은 지금 폴더). 기본은 그 아래 세션만 보인다
     app.state.launch_cwd = std::fs::canonicalize(&args.cwd).ok().map(|p| p.to_string_lossy().into_owned());
     // --seq: 그 메시지 블록에서 연다 (세션 찾기의 Enter와 같은 길, 이벤트가 그 seq까지 오면 간다)
     if let Some(seq) = args.seq {
@@ -232,7 +231,7 @@ async fn main() -> Result<()> {
         app.state.check_pending_hit(sub.last_seq);
     }
     apply_look(&mut app.state, look, &mut notices);
-    // 켤 때 모은 알림은 모두 설정·플러그인 문제라 주의로 (로드맵 8b I7). 중요한 것(버전 경고)이 마지막에 남게 한다
+    // 켤 때 모은 알림은 모두 설정·플러그인 문제라 주의로. 중요한 것(버전 경고)이 마지막에 남게 한다
     for n in notices {
         app.state.warn(n);
     }
@@ -248,15 +247,15 @@ async fn main() -> Result<()> {
     if let Some(shown) = shown {
         app.set_input_shown(shown);
     }
-    // 맥락 보드 (단계 5-2). 창을 열지 않아도 읽어 둔다 (Space mm을 누르면 바로 보이게)
+    // 맥락 보드. 창을 열지 않아도 읽어 둔다 (Space mm을 누르면 바로 보이게)
     app.load_board().await;
     app.load_flows().await;
     app.load_folder_order().await;
     app.load_usage().await;
-    // 처음 실행 창 (7-1a, ADR-0024): 답도 설정 파일 값도 없으면 띄운다
+    // 처음 실행 창: 답도 설정 파일 값도 없으면 띄운다
     app.load_setup(true, false).await;
 
-    // 대화 창 링크의 OSC 8 (로드맵 U-h): [ui] hyperlinks, 기본 auto (터미널을 본다, hyperlink.rs)
+    // 대화 창 링크의 OSC 8: [ui] hyperlinks, 기본 auto (터미널을 본다, hyperlink.rs)
     let links = match ui_config::hyperlinks(&paths.config) {
         Ok(m) => m.unwrap_or(hyperlink::Mode::Auto),
         Err(e) => {
@@ -276,11 +275,11 @@ async fn main() -> Result<()> {
     // modifyOtherKeys 1 (termkeys.rs). 둘 다 안 되는 터미널이면 Alt+Enter를 쓴다
     let keys = termkeys::KeyMode::pick(matches!(supports_keyboard_enhancement(), Ok(true)));
     let _ = execute!(out, keys.enable());
-    // 마우스 (porchr.opt.mouse, 기본 켬, ADR-0039): 누르기·끌기와 SGR 좌표만 (움직임은 받지 않는다: 움직일 때마다 다시 그리지 않게)
+    // 마우스 (porchr.opt.mouse, 기본 켬): 누르기·끌기와 SGR 좌표만 (움직임은 받지 않는다: 움직일 때마다 다시 그리지 않게)
     let mouse = app.mouse_wanted();
     mouse_mode(mouse);
     // 패닉하면 ratatui 훅(raw 모드·대체 화면)보다 먼저 끈다. modifyOtherKeys는 tmux 창에 남아서, 끄지 않으면
-    // 같은 창의 셸에 Shift+Enter가 `[27;2;13~`로 찍힌다 (검토 R1)
+    // 같은 창의 셸에 Shift+Enter가 `[27;2;13~`로 찍힌다
     let ratatui_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = execute!(std::io::stdout(), keys.disable());
@@ -330,7 +329,7 @@ fn loaded_keymap(loaded: &[discover::PluginSource], any: bool) -> Option<String>
     any.then(|| loaded.iter().find(|p| p.keymap.is_some()).and_then(|p| p.name.clone())).flatten()
 }
 
-/// 고른 테마·아이콘을 쓴다 (켤 때, 다시 읽을 때). 테마가 없으면 엔진의 색 없는 기본 (ADR-0039)
+/// 고른 테마·아이콘을 쓴다 (켤 때, 다시 읽을 때). 테마가 없으면 엔진의 색 없는 기본
 fn apply_look(state: &mut state::UiState, look: (theme::Catalog, Option<String>, String), notices: &mut Vec<String>) {
     let (catalog, theme_name, icon_set) = look;
     // 아이콘 세트: 플러그인이 정의한 것이나 plain. 없는 이름이면 알리고 plain
@@ -355,7 +354,7 @@ fn apply_look(state: &mut state::UiState, look: (theme::Catalog, Option<String>,
     }
 }
 
-/// 플러그인을 다시 찾고 새 Lua 상태로 읽는다 (로드맵 UP-7: 처음 실행 창의 조작 고르기, `porchr.reload()`). 켤 때와 같은 인자로 찾고(처음 실행
+/// 플러그인을 다시 찾고 새 Lua 상태로 읽는다 (처음 실행 창의 조작 고르기, `porchr.reload()`). 켤 때와 같은 인자로 찾고(처음 실행
 /// 창의 조작 답은 코어에서 다시 읽는다), 옛 Lua 상태(창·키맵·동작·타이머·작업)와 엔진 전역의 플러그인 이름표·아이콘 세트는 버린다.
 /// 테마는 켤 때처럼 다시 고른다 (`[ui] theme` > 플러그인 기본). 쓰던 글·세션·대화는 그대로
 async fn reload_plugins(app: &mut App) {
@@ -496,12 +495,12 @@ async fn run(
     // 플러그인 작업(porchr.system)이 끝난 것
     let mut jobs = app.take_jobs();
     loop {
-        // 플러그인을 다시 읽었으면 새 Lua 상태의 작업을 받는다 (로드맵 UP-7)
+        // 플러그인을 다시 읽었으면 새 Lua 상태의 작업을 받는다
         if app.take_reloaded() {
             jobs = app.take_jobs();
         }
         app.prepare_draw();
-        // 모드·포커스가 바뀌었으면 플러그인에 알린다 (porchr.on_ui, 로드맵 T-3b). 키·알림·세션 바꾸기·$EDITOR에서 돌아오기 뒤 모두
+        // 모드·포커스가 바뀌었으면 플러그인에 알린다 (porchr.on_ui). 키·알림·세션 바꾸기·$EDITOR에서 돌아오기 뒤 모두
         // 이 한 곳이다. $EDITOR가 떠 있는 동안은 루프가 여기 오지 않는다
         let size = terminal.size().unwrap_or_default();
         let effects = app.fire_ui(ratatui::layout::Rect::new(0, 0, size.width, size.height));
@@ -560,7 +559,7 @@ async fn run(
                         // 처음 실행 창이 열려 있으면 붙여 넣은 글은 버린다 (뒤의 입력창으로 가지 않게).
                         // 엔진이 지키는 창·찾기 줄 → 포커스 창의 글 받는 줄(플러그인 Lua 창) → 답 창 → 입력창 (키 차례와 같다)
                         let taken = app.state.setup.open || app.state.cmdline_paste(&text);
-                        // 엔진의 최소판 답 고르기가 글을 받는 중이면 그것이 먼저 (그 밑에 맡지 않은 플러그인 답 창이 있어도, 로드맵 UP-6a)
+                        // 엔진의 최소판 답 고르기가 글을 받는 중이면 그것이 먼저 (그 밑에 맡지 않은 플러그인 답 창이 있어도)
                         if taken || app.state.ask_paste(&text) {
                         } else if let Some(effects) = app.prompt_paste(&text) {
                             if let After::Quit = apply(app, effects, &mut notes).await {
@@ -629,7 +628,7 @@ enum After {
 enum EditTarget {
     /// 입력창 글 (임시 파일에 써서 열고, 끝나면 고친 글로 입력창을 바꾼다)
     Input,
-    /// 파일 그대로 (흐름의 보고 파일, 로드맵 P4-3b). 0으로 끝나면 `then`
+    /// 파일 그대로 (흐름의 보고 파일). 0으로 끝나면 `then`
     File { path: std::path::PathBuf, then: Option<Effect> },
 }
 
@@ -655,7 +654,7 @@ async fn apply(app: &mut App, effects: Vec<Effect>, notes: &mut Option<mpsc::Rec
     }
 }
 
-/// 입력창 글을 `$EDITOR`로 편집한다 (묶음 D-3, editor.rs). 화면을 에디터에 넘겨주고(키 읽기도 멈춘다), 끝나면 되찾는다.
+/// 입력창 글을 `$EDITOR`로 편집한다 (editor.rs). 화면을 에디터에 넘겨주고(키 읽기도 멈춘다), 끝나면 되찾는다.
 /// 그동안 코어 알림은 계속 받아 상태에 넣는다 (그리지는 않는다. 새 답 대기는 `[ui] notify` 알림으로 알린다).
 /// 파일이면(흐름의 보고 파일) 그 파일을 그대로 열고, 0으로 끝나면 딸린 일(흐름의 문에 "고쳐서 승인")을 한다
 async fn external_editor(
@@ -718,7 +717,7 @@ async fn external_editor(
     terminal.clear()?;
     reader.resume();
     let Some((status, later)) = status else {
-        // 에디터를 띄우지 못했다: 입력창 글을 담은 임시 파일은 지운다 (검토 R5. 파일 그대로 연 것은 지우지 않는다)
+        // 에디터를 띄우지 못했다: 입력창 글을 담은 임시 파일은 지운다 (파일 그대로 연 것은 지우지 않는다)
         if then.is_none() {
             let _ = std::fs::remove_file(&path);
         }
@@ -726,7 +725,7 @@ async fn external_editor(
     };
     // 파일 그대로 연 것: 읽지도 지우지도 않는다. 0으로 끝났을 때만 딸린 일 (`:cq`면 흐름의 문은 그대로 기다린다)
     if let Some(then) = then {
-        // 딸린 일(흐름의 문에 답)은 에디터가 떠 있는 동안 받은 알림이 만든 일보다 먼저: 그 일이 세션을 바꾸면 답이 다른 세션으로 간다 (검토 R3)
+        // 딸린 일(흐름의 문에 답)은 에디터가 떠 있는 동안 받은 알림이 만든 일보다 먼저: 그 일이 세션을 바꾸면 답이 다른 세션으로 간다
         let mut effects = vec![];
         match status {
             Err(e) => app.state.error(t!("main.editor_wait_failed", editor = editor, error = e)),
@@ -780,8 +779,8 @@ async fn recv_or_wait(rx: &mut Option<mpsc::Receiver<Notification>>) -> Option<N
     }
 }
 
-/// 단위 시험은 모두 한국어 글을 맞댄다 (ADR-0028 결정 5). 시험 바이너리가 시작할 때 한 번 못 박는다:
-/// 시험마다 부르면 먼저 도는 시험이 영어를 볼 수 있다 (8a 검토 R6). 영어 글은 화면 시험(`tests/ui_tmux.sh`)의 영어 장면이 본다
+/// 단위 시험은 모두 한국어 글을 맞댄다. 시험 바이너리가 시작할 때 한 번 못 박는다:
+/// 시험마다 부르면 먼저 도는 시험이 영어를 볼 수 있다. 영어 글은 화면 시험(`tests/ui_tmux.sh`)의 영어 장면이 본다
 #[cfg(test)]
 #[ctor::ctor(unsafe)]
 fn pin_korean() {

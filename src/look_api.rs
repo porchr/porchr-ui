@@ -1,4 +1,4 @@
-//! 플러그인 API 3의 모양 쪽 Lua 함수 (로드맵 UP-2b, ADR-0039): 이름표 `porchr.hl`, 테마 `porchr.theme`, 아이콘 세트 `porchr.icons`. 이름표는 theme.rs가 갖는다
+//! 플러그인 API 3의 모양 쪽 Lua 함수: 이름표 `porchr.hl`, 테마 `porchr.theme`, 아이콘 세트 `porchr.icons`. 이름표는 theme.rs가 갖는다
 //! (스레드마다 하나, 그릴 때 테마와 같이 푼다). 읽는 동안 정한 이름표는 그 플러그인이 고장 나면 되돌린다 (plugin.rs `load_each`).
 
 use crate::panel::Panels;
@@ -169,7 +169,7 @@ mod tests {
         crate::theme::reset_plugin_hls();
     }
 
-    /// porchr-code theme 플러그인의 nerd 세트는 porchr-ui 안에 있던 때(UP-2b 전 main)의 nerd 표와 같다 (`fixtures/icons-snapshot.tsv`)
+    /// porchr-code theme 플러그인의 nerd 세트는 porchr-ui 안에 있던 때의 nerd 표와 같다 (`fixtures/icons-snapshot.tsv`)
     #[test]
     fn code_theme_plugin_defines_the_old_nerd_set() {
         let lua = lua();
@@ -193,7 +193,7 @@ mod tests {
         lua.load(r#"porchr.icons.set("lua-set", { ToolDone = "d", ToolKindRead = "r" })"#).exec().unwrap();
         assert_eq!(crate::icons::glyph_in("lua-set", "ToolDone"), Some("d"));
         assert!(lua.load(r#"porchr.icons.set("lua-set", { nope = "x" })"#).exec().is_err(), "이름 꼴이 아니다");
-        // 부품 아이콘 이름 (로드맵 UP-3): get(이름, 기본값)
+        // 부품 아이콘 이름: get(이름, 기본값)
         lua.load(r#"porchr.icons.set("lua-set", { TreeThing = "t" })"#).exec().unwrap();
         assert!(crate::icons::set_active("lua-set"));
         assert_eq!(lua.load(r#"return porchr.icons.get("TreeThing", "x") .. porchr.icons.get("Other", "y") .. porchr.icons.get("ToolDone") .. porchr.icons.get("Plan") .. porchr.icons.get("Nope")"#).eval::<String>().unwrap(), "tyd☰");

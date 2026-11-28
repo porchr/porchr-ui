@@ -1,12 +1,12 @@
-//! 플러그인 찾기 (ADR-0011, ADR-0039).
+//! 플러그인 찾기.
 //!
 //! - 설치 위치 (앞이 먼저, [`plugin_dirs`]): `Paths::plugins_dir()/<이름>/` (기본 `~/.local/share/porchr/plugins`,
-//!   `PORCHR_DATA_DIR`로 바꾼다. 설치 스크립트가 여기에 깐다. ADR-0008: 실행 중 파일은 `~/.config` 밖), 그다음 실행 파일 옆
-//!   `<bin>/../share/porchr/plugins/<이름>/` (Homebrew가 porchr-ui와 같이 깐 곳, ADR-0029). 이름이 같으면 읽을 수 있는 앞 폴더의 것
+//!   `PORCHR_DATA_DIR`로 바꾼다. 설치 스크립트가 여기에 깐다. 실행 중 파일은 `~/.config` 밖), 그다음 실행 파일 옆
+//!   `<bin>/../share/porchr/plugins/<이름>/` (Homebrew가 porchr-ui와 같이 깐 곳). 이름이 같으면 읽을 수 있는 앞 폴더의 것
 //!   (앞 것이 옛 API면 알리고 다음 폴더의 것)
 //! - 매니페스트 `porchr-plugin.toml`: `name`, `version`, `api`(플러그인 API 버전), `entry`(시작 파일, 기본 `init.lua`),
 //!   `kind`("keymap" 조작 플러그인 | "screen" | "theme", 없으면 그 밖의 플러그인), `style`(keymap만: 조작 모양 이름 "nvim" 등, `porchr.style()`)
-//! - **조작 플러그인은 하나만 읽는다** (조작 방식 = 읽은 조작 플러그인, ADR-0039): 둘 이상이면 뒤의 것을 읽고 앞의 것은 알리고 건너뛴다.
+//! - **조작 플러그인은 하나만 읽는다** (조작 방식 = 읽은 조작 플러그인): 둘 이상이면 뒤의 것을 읽고 앞의 것은 알리고 건너뛴다.
 //!   `--no-keymap`이면 조작 플러그인 없이 내장 키맵 (화면 묶음·그 밖의 플러그인·사용자 init.lua는 읽는다)
 //! - **화면 묶음** (기본 `porchr-code`, 맨 위에 `porchr-bundle.toml`: `name`, `version`, `api`, `plugins`(읽는 플러그인 폴더, 이 차례),
 //!   `keymaps`(묶음에 든 조작 플러그인 폴더, 고를 때만)): 조작 플러그인과 따로 찾는다. `--screen <폴더>`(`PORCHR_SCREEN_DIR`) > 설치 위치의
@@ -17,10 +17,10 @@
 //!   2. 설정 파일에 `[ui] plugins = [...]`가 있으면 그 목록. 항목은 설치한 플러그인 이름이거나 경로(플러그인 폴더 또는 .lua 파일)
 //!   3. 키가 없으면(설정 파일이 없을 때도) 설치된 기본 플러그인 `porchr-nvim`. 단 `--plugin`을 주면 기본 플러그인은 켜지 않는다
 //!      (같은 플러그인을 두 번 읽거나, 고른 플러그인과 섞이지 않게)
-//!   4. `--plugin <경로>`를 그 뒤에 더한다 (P0와 같다)
-//!   5. 읽는 차례 (ADR-0022 층): 조작 플러그인 → 화면 묶음(`plugins` 차례) → 그 밖에 고른 플러그인 → 설정 파일 옆의 `init.lua`
-//!      (기본 `~/.config/porchr/init.lua`, ADR-0027. 늘 맨 뒤, 1번이면 읽지 않는다. porchr는 이 파일을 만들지 않는다)
-//! - **조작 플러그인을 고르는 차례** (로드맵 UP-7, ADR-0039): `--plugin`·`[ui] plugins`를 적었으면 그것 (조작 플러그인이 없으면 내장 키맵: 지금까지처럼,
+//!   4. `--plugin <경로>`를 그 뒤에 더한다
+//!   5. 읽는 차례: 조작 플러그인 → 화면 묶음(`plugins` 차례) → 그 밖에 고른 플러그인 → 설정 파일 옆의 `init.lua`
+//!      (기본 `~/.config/porchr/init.lua`. 늘 맨 뒤, 1번이면 읽지 않는다. porchr는 이 파일을 만들지 않는다)
+//! - **조작 플러그인을 고르는 차례**: `--plugin`·`[ui] plugins`를 적었으면 그것 (조작 플러그인이 없으면 내장 키맵: 지금까지처럼,
 //!   `[ui] plugins = []`도) > 처음 실행 창에서 고른 것(코어가 state 폴더에 둔 답, [`discover_with`]: 기본 자리만 바꾼다) > 기본 `porchr-nvim`. `[ui] plugins`·답의 이름은 설치한 플러그인 이름이거나 화면 묶음 안의 조작 플러그인
 //!   `<묶음>.<폴더>`(`porchr-code.keymap`: 묶음의 `keymaps`). 답한 플러그인을 찾지 못하면 알리고 기본으로. 깔린 조작 플러그인 목록(처음 실행 창이
 //!   고른다)은 [`keymap_choices`]: 설치 폴더의 조작 플러그인과 화면 묶음의 `keymaps`, 이름 차례. 매니페스트 `description`(글 하나나 언어마다
@@ -32,14 +32,14 @@ use crate::ui_config;
 use serde::Deserialize;
 use std::path::{Component, Path, PathBuf};
 
-/// 이 porchr-ui가 아는 플러그인 API 버전. API는 P3까지 바뀔 수 있다 (ADR-0007)
+/// 이 porchr-ui가 아는 플러그인 API 버전. API는 아직 바뀔 수 있다
 pub const PLUGIN_API: u32 = 3;
 pub const MANIFEST: &str = "porchr-plugin.toml";
 /// 화면 묶음 매니페스트 (묶음 폴더 맨 위)
 pub const BUNDLE_MANIFEST: &str = "porchr-bundle.toml";
-/// 설치하면 켜진 채로 깔리는 기본 플러그인 (ADR-0011)
+/// 설치하면 켜진 채로 깔리는 기본 플러그인
 pub const DEFAULT_PLUGIN: &str = "porchr-nvim";
-/// 기본 화면 묶음 (ADR-0039)
+/// 기본 화면 묶음
 pub const DEFAULT_BUNDLE: &str = "porchr-code";
 
 /// 모르는 필드는 무시한다 (나중에 더할 수 있게)
@@ -116,7 +116,7 @@ impl PluginSource {
     }
 }
 
-/// 사용자 Lua 파일 이름 (설정 파일 옆, ADR-0027)
+/// 사용자 Lua 파일 이름 (설정 파일 옆)
 pub const USER_INIT: &str = "init.lua";
 
 /// 읽는 조작 플러그인을 어디서 골랐나 (처음 실행 창이 "적은 것이 이긴다"를 알린다)
@@ -290,8 +290,8 @@ pub fn discover_with(req: &Request, answer: Option<&str>) -> Found {
         }
     }
     found.one_keymap(req.no_keymap);
-    // 화면 묶음: 조작 플러그인 바로 뒤에 (ADR-0022 층: 조작 → 화면 → 그 밖에 고른 것 → 사용자 init.lua)
-    // 설정 파일이 고장 났으면 위에서 한 번 알렸다 (검토 R12)
+    // 화면 묶음: 조작 플러그인 바로 뒤에 (조작 → 화면 → 그 밖에 고른 것 → 사용자 init.lua)
+    // 설정 파일이 고장 났으면 위에서 한 번 알렸다
     let disabled = ui_config::disabled(req.config).unwrap_or_else(|e| {
         if !config_bad {
             found.notices.push(t!("discover.config_error", error = format!("{e:#}")).into_owned());
@@ -376,7 +376,7 @@ fn safe_folder(f: &str) -> bool {
     !f.is_empty() && !p.is_absolute() && p.components().count() == 1 && p.components().all(|c| matches!(c, Component::Normal(_)))
 }
 
-/// 깔린 조작 플러그인 하나 (처음 실행 창의 조작 고르기, 로드맵 UP-7)
+/// 깔린 조작 플러그인 하나 (처음 실행 창의 조작 고르기)
 #[derive(Debug, Clone, PartialEq)]
 pub struct KeymapChoice {
     /// 답으로 남길 이름 (`porchr-nvim`, `porchr-code.keymap`)
@@ -439,7 +439,7 @@ fn bundle(located: Option<Result<(PathBuf, BundleManifest), String>>, disabled: 
         }
         Some(Ok(x)) => x,
     };
-    // 끌 것으로 적었는데 이 묶음에 없는 이름은 알린다 (오타, 검토 R12)
+    // 끌 것으로 적었는데 이 묶음에 없는 이름은 알린다 (오타)
     for d in disabled {
         let known = *d == m.name || m.plugins.iter().chain(&m.keymaps).any(|f| *d == format!("{}.{f}", m.name));
         if !known && d.split('.').next() == Some(m.name.as_str()) {
@@ -458,7 +458,7 @@ fn bundle(located: Option<Result<(PathBuf, BundleManifest), String>>, disabled: 
                 return Err(t!("discover.bundle_folder_bad", name = m.name, folder = f).into_owned());
             }
             let qualified = format!("{}.{f}", m.name);
-            // 조작 플러그인은 묶음의 plugins가 아니라 keymaps에 (조작 플러그인은 하나만 읽는다, 검토 R11)
+            // 조작 플러그인은 묶음의 plugins가 아니라 keymaps에 (조작 플러그인은 하나만 읽는다)
             from_dir(&dir.join(f), Some(&qualified)).and_then(|mut s| {
                 if s.keymap.is_some() {
                     return Err(t!("discover.bundle_keymap_in_plugins", name = qualified).into_owned());
@@ -498,7 +498,7 @@ impl Found {
                 self.notices.push(t!("discover.keymap_one", skipped = gone.label, kept = kept).into_owned());
             }
         }
-        // 조작 플러그인을 맨 앞에 (읽는 차례의 맨 아래 층: 화면·그 밖의 플러그인이 그 위에 키를 더하고 바꾼다, ADR-0022)
+        // 조작 플러그인을 맨 앞에 (읽는 차례의 맨 아래 층: 화면·그 밖의 플러그인이 그 위에 키를 더하고 바꾼다)
         if let Some(i) = self.plugins.iter().position(|p| p.keymap.is_some()) {
             let k = self.plugins.remove(i);
             self.plugins.insert(0, k);
@@ -631,7 +631,7 @@ mod tests {
 
     #[test]
     fn plugins_next_to_the_binary_after_the_data_dir() {
-        // Homebrew: <prefix>/bin/porchr-ui, <prefix>/share/porchr/plugins/porchr-nvim (ADR-0029)
+        // Homebrew: <prefix>/bin/porchr-ui, <prefix>/share/porchr/plugins/porchr-nvim
         let t = tmp("brew");
         let brew = t.join("Cellar/porchr/0.1.0");
         std::fs::create_dir_all(brew.join("bin")).unwrap();
@@ -665,7 +665,7 @@ mod tests {
         std::fs::create_dir_all(data.parent().unwrap()).unwrap();
         let mine = install(&t.join("data"), "porchr-nvim", PLUGIN_API);
         assert_eq!(found(&dirs).plugins[0].entry, mine.join("init.lua"));
-        // 앞 폴더의 것을 읽을 수 없으면(옛 API, brew로 옮기고 남은 복사본) 알리고 다음 폴더의 것 (검토 U1)
+        // 앞 폴더의 것을 읽을 수 없으면(옛 API, brew로 옮기고 남은 복사본) 알리고 다음 폴더의 것
         install(&t.join("data"), "porchr-nvim", PLUGIN_API - 1);
         let f = found(&dirs);
         assert_eq!(f.plugins.len(), 1, "{f:?}");
@@ -800,7 +800,7 @@ mod tests {
         assert_eq!(labels(&run_with(&t, false, &[], None)), vec!["porchr-nvim 0.1.0", "porchr-code.layout 0.2.0"]);
         std::fs::write(t.join("config.toml"), "[ui]\ndisable = [\"porchr-code\"]\n").unwrap();
         assert_eq!(labels(&run_with(&t, false, &[], None)), vec!["porchr-nvim 0.1.0"]);
-        // 검토 R12: 묶음에 없는 이름(오타)은 알린다, 고장 난 설정 파일은 한 번만 알린다
+        // 묶음에 없는 이름(오타)은 알린다, 고장 난 설정 파일은 한 번만 알린다
         std::fs::write(t.join("config.toml"), "[ui]\ndisable = [\"porchr-code.thme\", \"other.x\"]\n").unwrap();
         let f = run_with(&t, false, &[], None);
         assert_eq!(f.notices.len(), 1, "{f:?}");
@@ -828,7 +828,7 @@ mod tests {
         install_bundle(&t.join("old"), "old", &["x"], PLUGIN_API - 1);
         let f = run_with(&t, false, &[], Some(&t.join("old/plugins/old")));
         assert!(f.plugins.is_empty() && f.notices[0].contains(&format!("API {}", PLUGIN_API - 1)), "{f:?}");
-        // 검토 R11: 묶음의 plugins에 조작 플러그인이 있으면 건너뛴다 (조작 플러그인은 하나만)
+        // 묶음의 plugins에 조작 플러그인이 있으면 건너뛴다 (조작 플러그인은 하나만)
         let km = install_bundle(&t.join("km"), "kmb", &["look", "keys"], PLUGIN_API);
         let mf = km.join("keys").join(MANIFEST);
         std::fs::write(&mf, format!("{}kind = \"keymap\"\n", std::fs::read_to_string(&mf).unwrap().replace("kind = \"screen\"\n", ""))).unwrap();
@@ -898,7 +898,7 @@ mod tests {
         discover_with(&Request { no_plugins: false, no_keymap: false, cli, screen: None, config: &root.join("config.toml"), plugins_dirs: &[root.join("plugins")] }, answer)
     }
 
-    /// 조작 플러그인 차례 (로드맵 UP-7): 적은 것(--plugin·[ui] plugins: 그 안에 조작 플러그인이 없어도) > 처음 실행 답(기본 자리) > 기본 porchr-nvim.
+    /// 조작 플러그인 차례: 적은 것(--plugin·[ui] plugins: 그 안에 조작 플러그인이 없어도) > 처음 실행 답(기본 자리) > 기본 porchr-nvim.
     /// 답·[ui] plugins에 화면 묶음 안 이름(`porchr-code.keymap`), [ui] disable로 끈 것은 읽지 않는다
     #[test]
     fn keymap_answer_comes_after_written_ones_and_before_the_default() {
@@ -949,7 +949,7 @@ mod tests {
     }
 
 
-    /// 깔린 조작 플러그인 목록 (처음 실행 창의 조작 고르기, 로드맵 UP-7): 설치 폴더의 조작 플러그인 + 화면 묶음 keymaps, 이름 차례, 설명은 그 언어로
+    /// 깔린 조작 플러그인 목록 (처음 실행 창의 조작 고르기): 설치 폴더의 조작 플러그인 + 화면 묶음 keymaps, 이름 차례, 설명은 그 언어로
     #[test]
     fn keymap_choices_list_installed_and_bundle_keymaps_by_name() {
         let t = tmp("choices");

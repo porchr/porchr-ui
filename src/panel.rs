@@ -1,5 +1,5 @@
-//! Lua 패널의 버퍼·창 저장소 (로드맵 UP-2a2, 플러그인 API 3, ADR-0039). 플러그인의 Lua가 바로 바꾸고(`porchr.buf`·`porchr.win`,
-//! panel_api.rs) 엔진이 그릴 때 읽는다. UI 상태(`UiState`)를 바꾸는 일만 "쌓고 꺼내기"(ADR-0007)로 하고, 저장소는 Lua 호출 안에서
+//! Lua 패널의 버퍼·창 저장소 (플러그인 API 3). 플러그인의 Lua가 바로 바꾸고(`porchr.buf`·`porchr.win`,
+//! panel_api.rs) 엔진이 그릴 때 읽는다. UI 상태(`UiState`)를 바꾸는 일만 "쌓고 꺼내기"로 하고, 저장소는 Lua 호출 안에서
 //! 바로 바뀌어서 `line_count` 등을 바로 읽어도 맞다. 저장소는 플러그인 호스트가 갖고 `UiState`는 같은 것을 가리키기만 해서 세션을
 //! 바꿔도 남는다.
 //!
@@ -13,7 +13,7 @@ use ratatui::style::Style;
 use std::collections::BTreeMap;
 
 /// 줄 조각: 글과 이름표(`"TreeFolder"`) 또는 꾸밈 (`{ fg = "#89b4fa", bold = true }`). 이름표는 그릴 때 테마로 푼다
-/// (엔진·테마·`porchr.hl.set` 이름표, 모르는 이름은 꾸밈 없이). 더 붙일 것 (로드맵 UP-2b): `click`(버튼), `anim`(도는 글), `link`(OSC 8)
+/// (엔진·테마·`porchr.hl.set` 이름표, 모르는 이름은 꾸밈 없이). 더 붙일 것: `click`(버튼), `anim`(도는 글), `link`(OSC 8)
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Chunk {
     pub text: String,
@@ -130,7 +130,7 @@ pub enum Anchor {
     SW,
     SE,
     Center,
-    /// 가운데 위쪽: 가로는 가운데, 세로는 남는 칸의 1/3 (엔진의 고르기·확인·이름 창과 같은 자리, 로드맵 UP-4)
+    /// 가운데 위쪽: 가로는 가운데, 세로는 남는 칸의 1/3 (엔진의 고르기·확인·이름 창과 같은 자리)
     Upper,
 }
 
@@ -163,7 +163,7 @@ pub enum TitlePos {
     Right,
 }
 
-/// 창 설정 (`porchr.win.open`·`set_config`의 칸). 테두리·제목·여백·이름표 바꾸기는 모든 창의 설정이다 (A4)
+/// 창 설정 (`porchr.win.open`·`set_config`의 칸). 테두리·제목·여백·이름표 바꾸기는 모든 창의 설정이다
 #[derive(Debug, Clone)]
 pub struct WinCfg {
     /// None이면 붙은 창 (자리는 배치가 정한다)
@@ -187,7 +187,7 @@ pub struct WinCfg {
     pub modal: bool,
     /// Tab 차례 (작은 것 먼저, None이면 Tab이 들르지 않는다)
     pub tab: Option<u16>,
-    /// 이 창의 키맵을 숫자 접두·자모 바꾸기·연산자보다 먼저 본다 (modal처럼). 묶지 않은 키는 삼키지 않고 보통 차례로 간다 (답 창, 로드맵 UP-6a)
+    /// 이 창의 키맵을 숫자 접두·자모 바꾸기·연산자보다 먼저 본다 (modal처럼). 묶지 않은 키는 삼키지 않고 보통 차례로 간다 (답 창)
     pub keys_first: bool,
     /// 배치의 `"content"`가 셀 글 줄 수 (없으면 버퍼 줄 수 + 글 받는 줄). 보이는 만큼만 줄을 채우는 창이 다 보이면 몇 줄인지 알린다 (답 창의 본문 넘기기)
     pub content_height: Option<u16>,
@@ -256,19 +256,19 @@ pub struct Prompt {
     pub prefix: Vec<Chunk>,
     /// 창의 아래 줄이면 true (기본은 위 줄)
     pub bottom: bool,
-    /// 버퍼의 이 줄 앞에 (`row = n`, n ≥ 1: 위 n줄 아래. 답 창의 글 받는 칸, 로드맵 UP-6a). None이면 `bottom`대로 위·아래 줄
+    /// 버퍼의 이 줄 앞에 (`row = n`, n ≥ 1: 위 n줄 아래. 답 창의 글 받는 칸). None이면 `bottom`대로 위·아래 줄
     pub line: Option<usize>,
-    /// Alt·Shift+Enter·Ctrl+J로 줄바꿈, ↑↓는 글 줄 사이. 글 칸 폭으로 감고 커서가 보이게 넘긴다 (로드맵 UP-4)
+    /// Alt·Shift+Enter·Ctrl+J로 줄바꿈, ↑↓는 글 줄 사이. 글 칸 폭으로 감고 커서가 보이게 넘긴다
     pub multiline: bool,
-    /// 줄바꿈 키는 받지 않고 글 칸 폭으로 감기만 한다 (`multiline`이면 늘 감는다, 로드맵 UP-6a)
+    /// 줄바꿈 키는 받지 않고 글 칸 폭으로 감기만 한다 (`multiline`이면 늘 감는다)
     pub wrap: bool,
-    /// 여러 줄이면 첫 글 줄 다음 줄들의 이름표 (보드 더하기 창의 자세히처럼 "첫 줄 = 제목, 다음 줄 = 본문", 로드맵 UP-4)
+    /// 여러 줄이면 첫 글 줄 다음 줄들의 이름표 (보드 더하기 창의 자세히처럼 "첫 줄 = 제목, 다음 줄 = 본문")
     pub body_hl: Option<String>,
-    /// 한 줄 글 받는 줄이 넘쳐 앞을 자르면 그 자리에 `…` (세션 찾기 창처럼 "앞이 더 있다"를 보인다, 로드맵 UP-6c)
+    /// 한 줄 글 받는 줄이 넘쳐 앞을 자르면 그 자리에 `…` (세션 찾기 창처럼 "앞이 더 있다"를 보인다)
     pub ellipsis: bool,
     pub on_change: Option<RegistryKey>,
     pub on_submit: Option<RegistryKey>,
-    /// 붙여 넣은 글을 넣기 전에 다듬는다 `fn(글) → 글|nil` (터미널에서 복사한 경로·세션 id의 끝 줄바꿈 떼기 등, 로드맵 UP-6c2).
+    /// 붙여 넣은 글을 넣기 전에 다듬는다 `fn(글) → 글|nil` (터미널에서 복사한 경로·세션 id의 끝 줄바꿈 떼기 등).
     /// nil이면 그대로. 한 줄 글 받는 줄은 그 뒤에도 줄바꿈을 빈칸으로
     pub on_paste: Option<RegistryKey>,
 }
@@ -328,16 +328,16 @@ pub struct PWin {
     /// 마지막으로 푼 글 칸의 크기와 맨 위 줄 (`porchr.win.get_view`)
     pub view: WinView,
     /// 마지막으로 배치를 풀었을 때 화면 자리 (틀까지)와 틀 안 (테두리·여백 안). 자리가 없으면 0칸 (`porchr.win.get_view`의 `rect`·`inner`,
-    /// 로드맵 UP-6a2: 다른 창 옆에 떠 있는 창을 놓을 때)
+    /// 다른 창 옆에 떠 있는 창을 놓을 때)
     pub rect: ratatui::layout::Rect,
     pub inner: ratatui::layout::Rect,
     /// 플러그인이 놓은 터미널 커서 (글 칸 안의 줄, 칸)
     pub term_cursor: Option<(u16, u16)>,
-    /// 마지막으로 배치를 풀었을 때 화면에 자리가 있었나 (None: 아직 풀지 않았다). 자리가 없는 창은 포커스를 받지 않는다 (검토 R2)
+    /// 마지막으로 배치를 풀었을 때 화면에 자리가 있었나 (None: 아직 풀지 않았다). 자리가 없는 창은 포커스를 받지 않는다
     pub placed: Option<bool>,
     /// 마지막으로 배치를 풀었을 때 떠 있는 창이었나 (`float` 설정이거나 배치의 `float_if`, `porchr.win.get_view`)
     pub floating: bool,
-    /// `relative = "cursor"` 떠 있는 창의 기준 자리: 처음 놓을 때의 터미널 커서로 정해 두고 움직이지 않는다 (검토 R3)
+    /// `relative = "cursor"` 떠 있는 창의 기준 자리: 처음 놓을 때의 터미널 커서로 정해 두고 움직이지 않는다
     pub cursor_anchor: Option<(u16, u16)>,
     /// 창을 누르면 (`on_click = fn(ev)`, 누른 조각에 `click`이 없을 때)
     pub on_click: Option<std::rc::Rc<RegistryKey>>,
@@ -345,7 +345,7 @@ pub struct PWin {
     owner: Option<usize>,
 }
 
-/// 엔진 창(입력창 `input`·대화 창 `transcript`)의 틀 (`porchr.win.set_config("input"|"transcript", …)`, 로드맵 UP-5c, ADR-0039 A4).
+/// 엔진 창(입력창 `input`·대화 창 `transcript`)의 틀 (`porchr.win.set_config("input"|"transcript", …)`).
 /// 글은 엔진이 채우고 플러그인은 틀(테두리·제목·바닥 글·여백·이름표 바꾸기)만 정한다
 #[derive(Debug, Clone)]
 pub struct EngineFrame {
@@ -385,7 +385,7 @@ pub struct Panels {
     layout_prev: Option<(Option<RegistryKey>, Option<usize>)>,
     /// 플러그인이 정한 엔진 창의 틀 (없으면 엔진 기본)
     engine: BTreeMap<WinName, EngineFrame>,
-    /// 엔진 창(입력창·대화 창)의 마지막 화면 자리와 틀 안 (`porchr.win.get_view("transcript")`, 로드맵 UP-6a2). 없으면 0칸
+    /// 엔진 창(입력창·대화 창)의 마지막 화면 자리와 틀 안 (`porchr.win.get_view("transcript")`). 없으면 0칸
     pub engine_rects: BTreeMap<WinName, (ratatui::layout::Rect, ratatui::layout::Rect)>,
     /// 엔진 창 틀을 마지막으로 정한 플러그인, 지금 읽는 플러그인이 바꾸기 전의 것 (그 플러그인이 고장 나면 되살린다)
     engine_owner: BTreeMap<WinName, Option<usize>>,
@@ -489,7 +489,7 @@ impl Panels {
         self.forget_places();
     }
 
-    /// 모든 창의 자리를 "모름"으로 (배치 함수를 바꾸거나 다시 부를 때: 다시 보인 창이 그리기 전에도 포커스를 받게, 검토 N1)
+    /// 모든 창의 자리를 "모름"으로 (배치 함수를 바꾸거나 다시 부를 때: 다시 보인 창이 그리기 전에도 포커스를 받게)
     pub fn forget_places(&mut self) {
         for w in &mut self.wins {
             w.placed = None;
@@ -642,7 +642,7 @@ pub fn truncate(s: &str, width: usize, tail: &str) -> String {
 
 /// `porchr.str.pad`: 폭까지 뒤에 빈칸을 붙인다 (더 넓으면 그대로)
 pub fn pad(s: &str, width: usize) -> String {
-    // 화면보다 넓을 일이 없다: 터무니없는 폭으로 메모리를 잡지 않게 (검토 R6)
+    // 화면보다 넓을 일이 없다: 터무니없는 폭으로 메모리를 잡지 않게
     let width = width.min(10_000);
     let w = crate::wrap::str_width(s);
     format!("{s}{}", " ".repeat(width.saturating_sub(w)))

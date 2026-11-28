@@ -1,4 +1,4 @@
-//! 화면 묶음 porchr-code의 폴더 골라 새 세션·에이전트 세션 이어받기·처음 실행 창 시험 (로드맵 UP-6c2, ADR-0039): pickers 플러그인의
+//! 화면 묶음 porchr-code의 폴더 골라 새 세션·에이전트 세션 이어받기·처음 실행 창 시험: pickers 플러그인의
 //! folder.lua·adopt.lua·setup.lua. 옮기기 전 엔진 창(folder_pick.rs·adopt.rs·setup.rs·view.rs `draw_folder_pick`·`draw_adopt`·`draw_setup`)의
 //! 시험 기대를 옮겼다. 엔진이 읽어 주는 것·부르는 동작은 fs_api.rs·adopt_api.rs·setup_api.rs(·setup_claim_tests.rs). 옆 저장소 porchr-code·
 //! porchr-nvim을 찾기대로 읽는다 (code_lists_tests.rs의 틀)
@@ -13,10 +13,10 @@ fn s(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
-/// 시험 폴더: <tmp>/home/{dev/{porchr, porchr-meta, porchr-ui/src, .hidden, notes.txt}, other}, gone은 없다 (실제 경로로 푼 것)
+/// 시험 폴더: <tmp>/home/{dev/{porchr, porchr-docs, porchr-ui/src, .hidden, notes.txt}, other}, gone은 없다 (실제 경로로 푼 것)
 fn tree() -> crate::testdir::TestDir {
     let root = crate::testdir::TestDir::new("code-folder-pick");
-    for d in ["home/dev/porchr", "home/dev/porchr-meta", "home/dev/porchr-ui/src", "home/dev/.hidden", "home/other"] {
+    for d in ["home/dev/porchr", "home/dev/porchr-docs", "home/dev/porchr-ui/src", "home/dev/.hidden", "home/other"] {
         std::fs::create_dir_all(root.join(d)).unwrap();
     }
     std::fs::write(root.join("home/dev/notes.txt"), "").unwrap();
@@ -99,12 +99,12 @@ fn a_path_lists_that_folder_and_the_folders_under_it() {
     let root = tree();
     let mut t = folder_t(&root);
     t.press("~/dev/");
-    assert_eq!(paths(&t), vec!["~/dev", "~/dev/porchr", "~/dev/porchr-meta", "~/dev/porchr-ui"]);
+    assert_eq!(paths(&t), vec!["~/dev", "~/dev/porchr", "~/dev/porchr-docs", "~/dev/porchr-ui"]);
     t.press("porchr-");
-    assert_eq!(paths(&t), vec!["~/dev/porchr-meta", "~/dev/porchr-ui"], "친 이름으로 시작하는 폴더");
+    assert_eq!(paths(&t), vec!["~/dev/porchr-docs", "~/dev/porchr-ui"], "친 이름으로 시작하는 폴더");
     clear(&mut t);
     t.press("~/dev/porchr");
-    assert_eq!(paths(&t), vec!["~/dev/porchr", "~/dev/porchr-meta", "~/dev/porchr-ui"], "그 이름의 폴더가 있으면 맨 위");
+    assert_eq!(paths(&t), vec!["~/dev/porchr", "~/dev/porchr-docs", "~/dev/porchr-ui"], "그 이름의 폴더가 있으면 맨 위");
     assert_eq!(counts(&t)[0], 2);
     clear(&mut t);
     t.press("~/dev/.h");
@@ -136,7 +136,7 @@ fn dot_and_dot_dot_at_the_end_are_that_folder() {
     }
     clear(&mut t);
     t.press("~/dev/.");
-    assert_eq!(paths(&t), vec!["~/dev", "~/dev/porchr", "~/dev/porchr-meta", "~/dev/porchr-ui"], "그 폴더와 아래 폴더 (숨은 것은 빼고)");
+    assert_eq!(paths(&t), vec!["~/dev", "~/dev/porchr", "~/dev/porchr-docs", "~/dev/porchr-ui"], "그 폴더와 아래 폴더 (숨은 것은 빼고)");
     clear(&mut t);
     t.press("../..");
     assert_eq!(t.press("<CR>"), vec![Effect::NewSession(Some(s(&root.join("home"))))]);
@@ -179,7 +179,7 @@ fn many_folders_are_matched_before_the_row_limit_and_shapes_are_kept() {
     assert_eq!(typed(&t), "~/many/aa000/", "ab가 있어 a에서 더 채울 것이 없다 → 커서 줄로");
     let mut t = folder_t(&root);
     t.press("../porchr<Down><Tab>");
-    assert_eq!(typed(&t), "../porchr-meta/");
+    assert_eq!(typed(&t), "../porchr-docs/");
     let mut t = T::new(false, None, folder_state(&root));
     set_home(&mut t, "folder", "");
     t.run("session.new_folder");
@@ -199,13 +199,13 @@ fn tab_completes_like_a_shell_then_descends_into_the_cursor_row() {
     t.press("~/dev/p<Tab>");
     assert_eq!(typed(&t), "~/dev/porchr", "겹치는 앞부분까지");
     t.press("<Down><Tab>");
-    assert_eq!(typed(&t), "~/dev/porchr-meta/", "더 채울 것이 없으면 커서 줄의 폴더 + /");
+    assert_eq!(typed(&t), "~/dev/porchr-docs/", "더 채울 것이 없으면 커서 줄의 폴더 + /");
     clear(&mut t);
     t.press("<Down><Tab>");
     assert_eq!(typed(&t), "~/dev/porchr/", "처음 목록에서 Tab: 커서 줄의 폴더로 들어간다");
     clear(&mut t);
-    t.press("../porchr-m<Tab>");
-    assert_eq!(typed(&t), "../porchr-meta/");
+    t.press("../porchr-d<Tab>");
+    assert_eq!(typed(&t), "../porchr-docs/");
     clear(&mut t);
     t.press("~/없는<Tab>");
     assert_eq!(typed(&t), "~/없는");
@@ -228,8 +228,8 @@ fn enter_makes_a_session_in_the_cursor_folder_and_never_creates_a_folder() {
     assert!(!root.join("home/dev/새폴더").exists(), "폴더를 만들지 않는다");
     assert_eq!(typed(&t), "~/dev/새폴더", "창은 남는다 (고쳐 친다)");
     let mut t = folder_t(&root);
-    t.press("~/dev/porchr-m");
-    std::fs::remove_dir_all(root.join("home/dev/porchr-meta")).unwrap();
+    t.press("~/dev/porchr-d");
+    std::fs::remove_dir_all(root.join("home/dev/porchr-docs")).unwrap();
     assert!(t.press("<CR>").is_empty());
     assert!(t.notices().iter().any(|m| m.contains("폴더가 없다")));
 }

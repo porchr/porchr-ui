@@ -20,12 +20,12 @@ exclude = ["vendor"]
 [dependencies]
 # 코어 저장소(porchr)의 공개 crate. 지금은 묶음 폴더 안의 옆 저장소를 경로로 붙인다.
 # GitHub에 올린 뒤에는 git 의존(`git = "https://github.com/porchr/porchr"`)으로 바꾸고,
-# 개발할 때만 `.cargo/config.toml`의 `[patch]`로 ../porchr/crates/… 를 끼운다 (ADR-0011)
+# 개발할 때만 `.cargo/config.toml`의 `[patch]`로 ../porchr/crates/… 를 끼운다
 porchr-proto = { path = "../porchr/crates/porchr-proto" }
 porchr-client = { path = "../porchr/crates/porchr-client" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
-# ratatui·mlua는 P0와 같은 판을 쓴다 (API가 바뀌지 않게)
+# ratatui·mlua는 판을 고정한다 (API가 바뀌지 않게)
 ratatui = "0.29"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -36,11 +36,11 @@ unicode-width = "0.2"
 libc = "0.2"
 # Markdown 파서 (MIT). 그리기(한글 폭 줄바꿈, 스타일)는 src/markdown.rs가 한다. 구문 강조는 0.1.0에서 뺐다
 pulldown-cmark = { version = "0.13", default-features = false }
-# Lua 플러그인 (ADR-0007). Lua 5.4를 소스에서 같이 빌드한다
+# Lua 플러그인. Lua 5.4를 소스에서 같이 빌드한다
 mlua = { version = "0.10", features = ["lua54", "vendored", "serialize"] }
 unicode-normalization = "0.1"
 unicode-segmentation = "1"
-# 글 두 언어 (ADR-0028·0032): locales/*.yml, 고르는 것은 porchr_client::lang (코어 crate와 같은 판)
+# 글 두 언어: locales/*.yml, 고르는 것은 porchr_client::lang (코어 crate와 같은 판)
 rust-i18n = "4.2"
 
 [dev-dependencies]

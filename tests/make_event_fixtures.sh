@@ -80,7 +80,7 @@ S="$("$BIN" new --cwd "$SANDBOX")"
 "$BIN" prompt "$S" "Markdown으로만 답해." --wait >/dev/null
 copy "$S" markdown 00000000-0000-4000-8000-000000000006
 
-# 서브에이전트(Agent Explore, 비동기) + 그림 결과 + 작업 알림 (Claude Code 2.1.318 녹화, 고치기-2)
+# 서브에이전트(Agent Explore, 비동기) + 그림 결과 + 작업 알림 (Claude Code 2.1.318 녹화)
 "$BIN" stop >/dev/null
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/subagent_image.jsonl" PORCHR_FAKE_DELAY=0.001
 S="$("$BIN" new --cwd "$SANDBOX")"

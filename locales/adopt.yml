@@ -1,5 +1,5 @@
 _version: 2
-# 에이전트 세션 이어받기 창 (로드맵 U-d2, ADR-0038, adopt.rs)
+# 에이전트 세션 이어받기 창 (adopt.rs)
 adopt.open_unknown:
   en: "A process outside porchr"
   ko: "porchr 밖의 프로세스"

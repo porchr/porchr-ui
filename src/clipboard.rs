@@ -1,4 +1,4 @@
-//! 시스템 클립보드 (묶음 D). LazyVim의 `clipboard=unnamedplus`처럼 y d c x가 넣고 p가 꺼낸다.
+//! 시스템 클립보드. LazyVim의 `clipboard=unnamedplus`처럼 y d c x가 넣고 p가 꺼낸다.
 //! 플러그인이 `porchr.opt.clipboard = "unnamedplus"`로 켠다 (porchr-nvim은 켠다).
 //!
 //! - 이 컴퓨터에서 돌면 `pbcopy`·`pbpaste`(macOS)를 쓴다. 터미널·tmux 설정과 상관없이 늘 된다

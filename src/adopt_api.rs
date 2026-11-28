@@ -1,4 +1,4 @@
-//! 플러그인 API 3의 에이전트 세션 이어받기 (로드맵 UP-6c2, ADR-0038·0039): 화면 묶음이 이어받기 창을 그릴 때 쓰는 읽기·동작.
+//! 플러그인 API 3의 에이전트 세션 이어받기: 화면 묶음이 이어받기 창을 그릴 때 쓰는 읽기·동작.
 //! 무엇을 이어받을 수 있나·이어받기는 코어(그 CLI 기록을 읽기만 한다)가 하고, 어떤 글로 어떻게 보이나·답을 받고 어디로 가나는 플러그인이 정한다.
 //!
 //! - `porchr.fetch("agent_sessions", { agent? })` → `{ sessions = { entry, … }, skipped, unreadable }` (코어 `agent_session.list`, 뒤에서:
@@ -12,7 +12,7 @@
 //!   콜백 `fn(ok, 답)`: 답 = `{ status, session_id, agent_session_id, open }`, status는 `adopted`·`forked`(새 porchr 세션 `session_id`)·
 //!   `taken`(그 대화를 이미 가진 porchr 세션 `session_id`)·`open_elsewhere`(porchr 밖에서 열려 있다: 아무것도 만들지 않았다). 코어가 거절했거나
 //!   알 수 없는 답이면 엔진이 오류로 알리고 ok = false (값은 그 글). 화면을 옮기는 일(그 세션으로 가기)은 플러그인이 한다: 엔진은 옮기지 않는다
-//! - 동작 `session.adopt_conflict{ key, agent_session_id, label?, agent?, cwd?, open? }`: 충돌 창 (엔진 확인 창, ADR-0038 결정 4): y·Enter 그
+//! - 동작 `session.adopt_conflict{ key, agent_session_id, label?, agent?, cwd?, open? }`: 충돌 창 (엔진 확인 창): y·Enter 그
 //!   프로세스를 닫은 뒤 다시, f fork(원래 세션은 그대로 두고 그 대화를 이어받은 새 대화로), n·Esc 그만. 콜백은 다시 한 이어받기의 답
 //!   (`session.adopt_id`와 같은 모양), 그만두었거나 다른 확인 창이 떠 있어 띄우지 않았으면 ok = false. porchr는 남의 프로세스를 끄지 않는다
 //!
@@ -165,7 +165,7 @@ fn open_from(v: Option<&Value>) -> Option<AgentSessionOpen> {
 }
 
 impl UiState {
-    /// 충돌 창 (`session.adopt_conflict`, ADR-0038 결정 4): 이어받으려는 에이전트 세션이 porchr 밖에서 열려 있다. y·Enter 그 프로세스를
+    /// 충돌 창 (`session.adopt_conflict`): 이어받으려는 에이전트 세션이 porchr 밖에서 열려 있다. y·Enter 그 프로세스를
     /// 닫은 뒤 다시, f fork, n·Esc 그만 (아무것도 만들지 않았다). 콜백은 다시 한 이어받기의 답에 실리고, 그만두면 ok = false.
     /// 다른 확인 창이 떠 있으면 덮지 않고 알리기만 한다 (콜백도 ok = false)
     pub(crate) fn adopt_conflict_action(&mut self, args: &Value, cb: Option<u64>) -> Result<Vec<Effect>, String> {
@@ -195,7 +195,7 @@ impl UiState {
         Ok(vec![])
     }
 
-    /// 이어 가기가 막혔다 (`prompt`가 `AGENT_SESSION_OPEN`, ADR-0038 결정 4): 그 대화가 porchr 밖에서 열려 있다. 코어 글(pid·폴더) 그대로.
+    /// 이어 가기가 막혔다 (`prompt`가 `AGENT_SESSION_OPEN`): 그 대화가 porchr 밖에서 열려 있다. 코어 글(pid·폴더) 그대로.
     /// y·Enter 그 프로세스를 닫은 뒤 다시 보내기, f 이 세션을 fork해서 그 글을 새 세션에 보내기, n·Esc 그만 (글은 입력창에 남는다)
     pub fn prompt_conflict(&mut self, text: String, message: String) {
         self.open_confirm(Confirm {

@@ -1,4 +1,4 @@
-//! 대화 창 꾸미기 고리 시험 (로드맵 UP-5b, decor.rs): `porchr.transcript.decorate`의 네 종류, 같은 ctx는 다시 부르지 않기,
+//! 대화 창 꾸미기 고리 시험 (decor.rs): `porchr.transcript.decorate`의 네 종류, 같은 ctx는 다시 부르지 않기,
 //! nil·오류·빼기·고장 난 플러그인 되돌리기. 시험 플러그인 fixtures/plugins/decorate (화면 시험 "대화 창 꾸미기 고리"와 같은 것)
 use super::*;
 use crate::model::Item;

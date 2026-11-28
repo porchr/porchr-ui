@@ -1,7 +1,7 @@
 //! 이벤트 → 블록 목록과 세션 상태 (UI의 model). 화면 크기와 상관없는 순수한 상태다.
 //!
-//! 이벤트 모양은 ADR-0014 (ACP v1 `session/update` + porchr 확장). 알림은 [`RawEvent`]로 받고 `typed()`로 푼다.
-//! 모르는 종류(더 새 코어가 보낸 것)는 seq만 기억하고 무시한다 (ADR-0012).
+//! 이벤트 모양은 ACP v1 `session/update` + porchr 확장이다. 알림은 [`RawEvent`]로 받고 `typed()`로 푼다.
+//! 모르는 종류(더 새 코어가 보낸 것)는 seq만 기억하고 무시한다.
 //!
 //! | 이벤트 | 화면 |
 //! |---|---|
@@ -13,17 +13,17 @@
 //! | `permission_request` / `permission_resolved` | 권한 블록 + 기다리는 요청 목록 (답 창) |
 //! | `elicitation_request` / `elicitation_resolved` | 질문 블록 + 기다리는 요청 목록 (답 창) |
 //! | `turn_ended`, `error` | 턴 끝 줄 (오류 글이 있으면 펴서 본다), 오류 블록 |
-//! | `agent_output` | 에이전트 출력 블록 (흐린 한 줄, 펴면 글 전부와 원래 JSON. ADR-0023) |
-//! | `agent_launch`, 권한·질문 답의 `sentMessage` | 블록 없이 기록에만 (porchr와 에이전트 사이에 오간 것은 화면에 두지 않는다, 사용자 결정 2026-11-06) |
+//! | `agent_output` | 에이전트 출력 블록 (흐린 한 줄, 펴면 글 전부와 원래 JSON) |
+//! | `agent_launch`, 권한·질문 답의 `sentMessage` | 블록 없이 기록에만 (porchr와 에이전트 사이에 오간 것은 화면에 두지 않는다) |
 //! | `_meta.porchr.parentToolCallId`가 있는 것 | 서브에이전트 안쪽: 부모 도구 블록 안에 (부모를 못 찾으면 제자리) |
 //! | `session_state`, `usage_update`, `rate_limit` | 블록 없이 머리줄·에이전트 줄 |
 //! | `available_commands_update` | 블록 없이 목록만 (자동완성, complete.rs) |
 //! | `prompt_suggestion` | 블록 없이 다음 질문 추천만 (입력창에 흐리게, 다음 턴이 시작되면 지운다) |
-//! | `session_cleared` | `/clear`로 갈린 앞뒤 세션을 잇는 한 줄 (Enter로 그 세션에, ADR-0033) |
-//! | `flow_handoff` | 흐름의 앞뒤 단계를 잇는 한 줄 (Enter로 그 단계 세션에, ADR-0036, 로드맵 P4-3b) |
-//! | `session_message` | 다른 porchr 세션이 보낸 글·sub의 끝 보고 (보낸 세션 한 줄 + 글 전부, Enter로 보낸 세션에, 로드맵 P4-2b). 그 글로 연 턴의 처음이다 |
-//! | `auto_continue` | 사용량 한도 자동 이어 가기의 알림 한 줄 (기다리기·이어 갔다·그만둠, 로드맵 P4-4b). porchr가 보낸 글은 그리지 않는다. 이어 갔다면 그 턴의 처음이다 |
-//! | `agent_session_adopted` | porchr 밖의 에이전트 세션을 이어받았다는 한 줄 (fork였는지, ADR-0038, 로드맵 U-d2). porchr 세션이 아니라 Enter로 갈 곳이 없다 |
+//! | `session_cleared` | `/clear`로 갈린 앞뒤 세션을 잇는 한 줄 (Enter로 그 세션에) |
+//! | `flow_handoff` | 흐름의 앞뒤 단계를 잇는 한 줄 (Enter로 그 단계 세션에) |
+//! | `session_message` | 다른 porchr 세션이 보낸 글·sub의 끝 보고 (보낸 세션 한 줄 + 글 전부, Enter로 보낸 세션에). 그 글로 연 턴의 처음이다 |
+//! | `auto_continue` | 사용량 한도 자동 이어 가기의 알림 한 줄 (기다리기·이어 갔다·그만둠). porchr가 보낸 글은 그리지 않는다. 이어 갔다면 그 턴의 처음이다 |
+//! | `agent_session_adopted` | porchr 밖의 에이전트 세션을 이어받았다는 한 줄 (fork였는지). porchr 세션이 아니라 Enter로 갈 곳이 없다 |
 //! | `prior_conversation` | 그 CLI가 내보낸 앞 대화 블록 (처음에 접힘, 펴면 글 그대로. 받지 못했으면 그 까닭) |
 //! | `session_forked` | porchr 세션 fork로 이어진 앞뒤 세션을 잇는 한 줄 (Enter로 그 세션에, `/clear` 이어짐 줄과 같다) |
 
@@ -75,26 +75,26 @@ pub enum Item {
     Error {
         message: String,
     },
-    /// 에이전트 CLI가 낸 것 가운데 메시지 모양이 아닌 것 (`agent_output`, ADR-0023)
+    /// 에이전트 CLI가 낸 것 가운데 메시지 모양이 아닌 것 (`agent_output`)
     Output(OutputItem),
-    /// `/clear`로 갈린 세션을 잇는 줄 (`session_cleared`, ADR-0033): 앞 세션 끝에는 `to`, 새 세션 맨 앞에는 `from`
+    /// `/clear`로 갈린 세션을 잇는 줄 (`session_cleared`): 앞 세션 끝에는 `to`, 새 세션 맨 앞에는 `from`
     Cleared {
         from: Option<String>,
         to: Option<String>,
         /// 에이전트가 알린 까닭 그대로 (`clear`)
         trigger: Option<String>,
     },
-    /// 다른 porchr 세션이 보낸 글이 닿았다 (`session_message`, ADR-0035, 로드맵 P4-2b): 받은 글이나 sub의 끝 보고. 글은 줄이지 않는다
+    /// 다른 porchr 세션이 보낸 글이 닿았다 (`session_message`): 받은 글이나 sub의 끝 보고. 글은 줄이지 않는다
     Message(MessageItem),
-    /// 흐름의 앞뒤 단계를 잇는 줄 (`flow_handoff`, ADR-0036 결정 7, 로드맵 P4-3b): 앞 단계 세션 끝에는 다음 단계를, 다음 단계 맨 앞에는 앞 단계를 가리킨다
+    /// 흐름의 앞뒤 단계를 잇는 줄 (`flow_handoff`): 앞 단계 세션 끝에는 다음 단계를, 다음 단계 맨 앞에는 앞 단계를 가리킨다
     Flow(FlowLink),
-    /// 사용량 한도 자동 이어 가기 (`auto_continue`, 로드맵 P4-4b). `live`: 아직 기다리는 중인 `waiting` (뒤에 이어 갔다·그만둠이 오면 false)
+    /// 사용량 한도 자동 이어 가기 (`auto_continue`). `live`: 아직 기다리는 중인 `waiting` (뒤에 이어 갔다·그만둠이 오면 false)
     AutoContinue { ev: porchr_proto::AutoContinue, live: bool },
-    /// porchr 밖의 에이전트 세션을 이어받았다 (`agent_session_adopted`, ADR-0038, 로드맵 U-d2)
+    /// porchr 밖의 에이전트 세션을 이어받았다 (`agent_session_adopted`)
     Adopted(porchr_proto::AgentSessionAdopted),
-    /// 그 CLI가 내보낸 앞 대화 (`prior_conversation`, ADR-0038 결정 1): 글은 고치지 않고 그대로 (PHILOSOPHY 1번)
+    /// 그 CLI가 내보낸 앞 대화 (`prior_conversation`): 글은 고치지 않고 그대로
     Prior(PriorItem),
-    /// porchr 세션 fork로 이어진 세션을 잇는 줄 (`session_forked`, ADR-0038 결정 5): 앞 세션 끝에는 `to`, 새 세션 맨 앞에는 `from`
+    /// porchr 세션 fork로 이어진 세션을 잇는 줄 (`session_forked`): 앞 세션 끝에는 `to`, 새 세션 맨 앞에는 `from`
     Forked { from: Option<String>, to: Option<String> },
 }
 
@@ -137,7 +137,7 @@ pub struct MessageItem {
     /// 끝 보고만: 그 sub 턴의 끝 까닭과 오류
     pub stop_reason: Option<String>,
     pub is_error: bool,
-    /// 흐름의 앞 단계 보고(`handoff`)면 바로 앞 이어짐 줄의 넘기기 (어느 단계의 보고인지, 누가 넘겼고 고쳤는지, 로드맵 P4-3b)
+    /// 흐름의 앞 단계 보고(`handoff`)면 바로 앞 이어짐 줄의 넘기기 (어느 단계의 보고인지, 누가 넘겼고 고쳤는지)
     pub handoff: Option<porchr_proto::FlowHandoff>,
 }
 
@@ -154,7 +154,7 @@ pub struct OutputItem {
 }
 
 impl OutputItem {
-    /// 받은 글(`peer_message`, 로드맵 P4-4)을 보낸 곳: 이름은 보낸 쪽이 댄 것, 없으면 주소
+    /// 받은 글(`peer_message`)을 보낸 곳: 이름은 보낸 쪽이 댄 것, 없으면 주소
     pub fn peer_from(&self) -> Option<PeerFrom> {
         if self.kind != AgentOutputKind::PeerMessage {
             return None;
@@ -162,7 +162,7 @@ impl OutputItem {
         let p = self.meta.as_ref().map(|m| &m["porchr"]["peer"]);
         let field = |k: &str| p.and_then(|p| p[k].as_str()).filter(|s| !s.is_empty()).map(String::from);
         let cli = field("cli").unwrap_or_else(|| "?".into());
-        // 같은 세션 안 백그라운드 서브에이전트가 보낸 글·끝 보고 (검토 R5)
+        // 같은 세션 안 백그라운드 서브에이전트가 보낸 글·끝 보고
         Some(match field("task") {
             Some(task) => PeerFrom { cli, name: field("name").unwrap_or(task), subagent: true, handback: p.is_some_and(|p| p["handback"] == true) },
             None => PeerFrom { cli, name: field("name").or_else(|| field("from")).unwrap_or_else(|| "?".into()), subagent: false, handback: false },
@@ -249,7 +249,7 @@ pub struct ToolItem {
     /// 결과 글 (content의 글 조각을 이은 것)
     pub output: Option<String>,
     pub collapsed: bool,
-    /// 펼쳤을 때 "전부" 단계인가 (명령·입력 전체·결과 전체, 고치기-2). false면 결과 앞 30줄
+    /// 펼쳤을 때 "전부" 단계인가 (명령·입력 전체·결과 전체). false면 결과 앞 30줄
     pub full: bool,
     /// 원래 결과 (`rawOutput`: 글·그림이 아닌 조각이 있을 때 코어가 넣는다)
     pub raw_output: Option<Value>,
@@ -281,11 +281,11 @@ impl ToolItem {
     }
 }
 
-/// porchr 세션 조율 도구 이름의 앞 (ADR-0035): `mcp__porchr__session_spawn` …
+/// porchr 세션 조율 도구 이름의 앞: `mcp__porchr__session_spawn` …
 pub const SESSION_TOOL_PREFIX: &str = "mcp__porchr__session_";
 
 impl ToolItem {
-    /// 조율 도구 블록이 가리키는 세션들 (로드맵 P4-2b): `session_spawn`은 띄운 sub(결과 글 `spawned sub session <id>`, porchr의 MCP 서버가
+    /// 조율 도구 블록이 가리키는 세션들: `session_spawn`은 띄운 sub(결과 글 `spawned sub session <id>`, porchr의 MCP 서버가
     /// 쓰는 영어 한 모양), `session_send`는 `session_id`, `session_wait`는 `session_ids`. 앞 4글자 이상의 앞부분일 수 있다.
     /// 조율 도구가 아니거나 아직 모르면 빈 목록
     pub fn session_targets(&self) -> Vec<String> {
@@ -299,7 +299,7 @@ impl ToolItem {
                 .and_then(|rest| rest.split_whitespace().next())
                 .map(|id| vec![id.to_string()])
                 .unwrap_or_default(),
-            // 끝났으면 결과 글의 전체 id (`delivered to session <id>: …`·`queued for session <id>: …`): 에이전트가 준 앞부분은 나중에 겹칠 수 있다 (검토 R4)
+            // 끝났으면 결과 글의 전체 id (`delivered to session <id>: …`·`queued for session <id>: …`): 에이전트가 준 앞부분은 나중에 겹칠 수 있다
             "send" => self
                 .output
                 .as_deref()
@@ -461,14 +461,14 @@ pub fn question_fields(q: &ElicitationRequest) -> Vec<(&String, &ElicitationProp
     v
 }
 
-/// 받는 세션이 우회 모드라 코어가 잡아 둔 우편함 글의 요청이면 보낸 세션 (ADR-0035 결정 9, 로드맵 P4-2b). 요청 id가 `porchr-hold-<글 id>`이고
+/// 받는 세션이 우회 모드라 코어가 잡아 둔 우편함 글의 요청이면 보낸 세션. 요청 id가 `porchr-hold-<글 id>`이고
 /// 입력에 `fromSessionId`·`text`가 있다 (코어가 만든 요청 모양). 답은 코어가 준 둘 (전한다·버린다)
 pub fn held_from(p: &PendingPermission) -> Option<&str> {
     p.request_id.strip_prefix("porchr-hold-")?;
     p.tool_call.raw_input.as_ref()?.get("fromSessionId")?.as_str()
 }
 
-/// 흐름 넘기기의 사용자의 문 (ADR-0036 결정 3, 로드맵 P4-3b): 요청 id가 `porchr-flow-<넘기기 id>`이고 입력에 `reportPath`가 있다
+/// 흐름 넘기기의 사용자의 문: 요청 id가 `porchr-flow-<넘기기 id>`이고 입력에 `reportPath`가 있다
 /// (코어가 만든 요청 모양). 답은 코어가 준 셋 (승인·고쳐서 승인·거절). 보고 글은 요청 내용(`permission_text`)이다
 pub struct FlowGate<'a> {
     /// 보고 파일 (절대 경로). "고쳐서 승인"은 이 파일을 `$EDITOR`로 연다
@@ -550,7 +550,7 @@ impl Item {
         }
     }
 
-    /// 가리는 것 없이 다 펴져 있나 (도구는 "전부" 단계, 고치기-2)
+    /// 가리는 것 없이 다 펴져 있나 (도구는 "전부" 단계)
     pub fn fully_open(&self) -> bool {
         match self {
             Item::Tool(t) => !t.collapsed && t.full,
@@ -653,7 +653,7 @@ impl Item {
 pub struct Status {
     pub state: Option<SessionState>,
     pub model: Option<String>,
-    /// 모델 표시 이름 (로드맵 U-c, 머리줄 `[Opus 5.5]`). CLI가 주지 않았으면 None (그때는 `model`)
+    /// 모델 표시 이름 (머리줄 `[Opus 5.5]`). CLI가 주지 않았으면 None (그때는 `model`)
     pub model_name: Option<String>,
     pub login: Option<String>,
     pub permission_mode: Option<String>,
@@ -667,9 +667,9 @@ pub struct Status {
     pub context: Option<UsageUpdate>,
     /// 지금 턴이 시작된 때 (코어 이벤트 시각, 유닉스 밀리초). 턴이 아니면 None. 다시 붙어도 이벤트 시각이라 맞다
     pub turn_started: Option<u64>,
-    /// 지금 도는 백그라운드 작업 (로드맵 8b3, 입력창 밑 한 줄). 프로세스가 끝나면(exited) 비운다
+    /// 지금 도는 백그라운드 작업 (입력창 밑 한 줄). 프로세스가 끝나면(exited) 비운다
     pub background_tasks: Vec<BackgroundTask>,
-    /// 다음 메시지가 쓸 effort (로드맵 8b3, 머리줄의 모델 옆). 에이전트가 알려 준 값만
+    /// 다음 메시지가 쓸 effort (머리줄의 모델 옆). 에이전트가 알려 준 값만
     pub effort: Option<AppliedEffort>,
     /// 이번 턴의 응답 길이 (코어 알림 `session.turn_progress`, porchr#8 진행 줄의 `↓ 1.2k tokens`). 턴 동안 온 값만, 턴이 바뀌면 지운다
     pub turn_chars: Option<u64>,
@@ -700,12 +700,12 @@ pub struct Transcript {
     pub status: Status,
     /// 답을 기다리는 권한 요청과 질문 (온 순서)
     pub pending: Vec<Ask>,
-    /// 쓸 수 있는 슬래시 명령 (자동완성에 쓴다, 단계 4)
+    /// 쓸 수 있는 슬래시 명령 (자동완성에 쓴다)
     pub commands: Vec<AvailableCommand>,
     /// 다음 질문 추천 (`prompt_suggestion`). 사용자 글이 오거나 턴이 시작되면 지운다
     pub suggestion: Option<String>,
     pub last_seq: u64,
-    /// 블록마다 그 블록을 만든 이벤트의 seq (`items`와 같은 길이, 오름차순). 맥락 보드의 원래 메시지(seq) → 블록 (단계 5-2)
+    /// 블록마다 그 블록을 만든 이벤트의 seq (`items`와 같은 길이, 오름차순). 맥락 보드의 원래 메시지(seq) → 블록
     pub seqs: Vec<u64>,
     /// 마지막 `turn_rewound`가 뺀 블록의 옛 번호 (UiState가 블록 번호를 든 것을 맞추고 비운다, rewind.rs)
     pub rewound: Vec<usize>,
@@ -732,7 +732,7 @@ impl Transcript {
                 }
             }
             match &t.body {
-                // 흐름 이어짐 줄은 이 이벤트가 든 세션이 어느 쪽인지로 그린다 (ADR-0036: 내용이 같은 이벤트가 앞뒤 세션에 하나씩)
+                // 흐름 이어짐 줄은 이 이벤트가 든 세션이 어느 쪽인지로 그린다 (내용이 같은 이벤트가 앞뒤 세션에 하나씩)
                 EventBody::FlowHandoff(h) => {
                     self.close(true, true);
                     let at_next = h.to.session_id == ev.session_id && h.from.session_id != ev.session_id;
@@ -824,21 +824,21 @@ impl Transcript {
         self.items.iter().rposition(|it| holds(it, id))
     }
 
-    /// 블록 i가 턴을 여는가: 사용자 질문, 또는 받은 글로 연 턴의 첫 받은 글 (쌓인 글은 한 턴에 묶여 잇달아 온다, 로드맵 P4-2b),
-    /// 또는 다른 CLI 세션이 보낸 글 (CLI 자체의 세션끼리 메시지, 로드맵 P4-4)
+    /// 블록 i가 턴을 여는가: 사용자 질문, 또는 받은 글로 연 턴의 첫 받은 글 (쌓인 글은 한 턴에 묶여 잇달아 온다),
+    /// 또는 다른 CLI 세션이 보낸 글 (CLI 자체의 세션끼리 메시지)
     pub fn is_turn_start(&self, i: usize) -> bool {
         match self.items.get(i) {
             Some(Item::User { .. }) => true,
             Some(Item::Message(_)) => !self.continues_mail(i),
             Some(Item::Output(o)) if o.kind == AgentOutputKind::PeerMessage => !self.peer_mid_turn(i),
-            // 한도가 풀려 porchr가 이어 간 턴 (로드맵 P4-4b): 사용자 글 대신 이 줄로 연다
+            // 한도가 풀려 porchr가 이어 간 턴: 사용자 글 대신 이 줄로 연다
             Some(Item::AutoContinue { ev, .. }) => ev.state == porchr_proto::AutoContinueState::Continued,
             _ => false,
         }
     }
 
-    /// 블록 i(받은 글) 앞에 같은 턴의 받은 글이 있나: 코어는 한 턴의 받은 글을 하나씩 내서 그 사이에 에이전트 출력·오류 줄이 낄 수 있다
-    /// (검토 R5). 그런 줄은 건너뛰고, 다른 블록(사용자 글·에이전트 글·도구·턴 끝 …)을 만나면 새 턴이다
+    /// 블록 i(받은 글) 앞에 같은 턴의 받은 글이 있나: 코어는 한 턴의 받은 글을 하나씩 내서 그 사이에 에이전트 출력·오류 줄이 낄 수 있다.
+    /// 그런 줄은 건너뛰고, 다른 블록(사용자 글·에이전트 글·도구·턴 끝 …)을 만나면 새 턴이다
     fn continues_mail(&self, i: usize) -> bool {
         for it in self.items[..i].iter().rev() {
             match it {
@@ -850,13 +850,13 @@ impl Transcript {
         false
     }
 
-    /// 블록 i(다른 CLI 세션이 보낸 글)가 턴 가운데인가: Claude Code는 턴 중에 받은 글을 그 턴 가운데에 내고, 쌓인 글은 잇달아 낸다
-    /// (합치기 전 검토 R4). 에이전트 출력·오류 줄은 건너뛰고, 앞이 받은 글이나 턴 안의 블록이면 가운데, 턴 끝·이어짐 줄·맨 앞이면 턴 처음
+    /// 블록 i(다른 CLI 세션이 보낸 글)가 턴 가운데인가: Claude Code는 턴 중에 받은 글을 그 턴 가운데에 내고, 쌓인 글은 잇달아 낸다.
+    /// 에이전트 출력·오류 줄은 건너뛰고, 앞이 받은 글이나 턴 안의 블록이면 가운데, 턴 끝·이어짐 줄·맨 앞이면 턴 처음
     fn peer_mid_turn(&self, i: usize) -> bool {
         for it in self.items[..i].iter().rev() {
             match it {
                 Item::Output(o) if o.kind == AgentOutputKind::PeerMessage => return true,
-                // 이어 간 줄은 턴을 연 줄 (사용자 글처럼 턴 가운데), 기다리기·그만둠 줄은 출력 줄처럼 건너뛴다 (검토 R2)
+                // 이어 간 줄은 턴을 연 줄 (사용자 글처럼 턴 가운데), 기다리기·그만둠 줄은 출력 줄처럼 건너뛴다
                 Item::AutoContinue { ev, .. } if ev.state == porchr_proto::AutoContinueState::Continued => return true,
                 Item::Output(_) | Item::Error { .. } | Item::AutoContinue { .. } => continue,
                 Item::TurnEnd { .. } | Item::Cleared { .. } | Item::Flow(_) => return false,
@@ -918,7 +918,7 @@ impl Transcript {
             }
         }
         match body {
-            // porchr가 에이전트에 더한 것: 기록에만 둔다 (사용자 결정 2026-11-06). 흘러 들어오던 글을 끊지 않는다
+            // porchr가 에이전트에 더한 것: 기록에만 둔다. 흘러 들어오던 글을 끊지 않는다
             EventBody::AgentLaunch(_) => {}
             EventBody::AgentMessageChunk(c) => {
                 self.close(false, true);
@@ -1128,14 +1128,14 @@ impl Transcript {
             }),
             EventBody::Error(e) => self.items.push(Item::Error { message: e.message.clone() }),
             EventBody::AgentOutput(o) => {
-                // 다른 CLI 세션이 보낸 글로 턴이 열린다 (로드맵 P4-4): 받은 글(`session_message`)처럼 다음 질문 추천을 지운다
+                // 다른 CLI 세션이 보낸 글로 턴이 열린다: 받은 글(`session_message`)처럼 다음 질문 추천을 지운다
                 if o.kind == AgentOutputKind::PeerMessage {
                     self.suggestion = None;
                 }
                 self.items.push(output_item(o))
             }
-            // 사용량 한도 자동 이어 가기 (로드맵 P4-4b): 코어의 기다리기는 세션마다 하나라서, 새 줄이 오면 앞 기다리기 줄은 끝난 것
-            // (새 기다리기도: 에이전트가 스스로 연 턴이 또 한도로 끝나면 코어는 앞 기다리기를 새것으로 바꾼다, 검토 R1)
+            // 사용량 한도 자동 이어 가기: 코어의 기다리기는 세션마다 하나라서, 새 줄이 오면 앞 기다리기 줄은 끝난 것
+            // (새 기다리기도: 에이전트가 스스로 연 턴이 또 한도로 끝나면 코어는 앞 기다리기를 새것으로 바꾼다)
             EventBody::AutoContinue(a) => {
                 for it in self.items.iter_mut() {
                     if let Item::AutoContinue { live, .. } = it {
@@ -1191,7 +1191,7 @@ impl Transcript {
     }
 }
 
-/// 서브에이전트 안쪽에서 나온 이벤트면 부모 도구 호출 id (`_meta.porchr.parentToolCallId`, ADR-0023)
+/// 서브에이전트 안쪽에서 나온 이벤트면 부모 도구 호출 id (`_meta.porchr.parentToolCallId`)
 fn parent_of(body: &EventBody) -> Option<String> {
     match body {
         EventBody::AgentMessageChunk(c) | EventBody::AgentThoughtChunk(c) => c.parent_tool_call_id().map(String::from),
@@ -1384,7 +1384,7 @@ pub mod tests {
         let texts: Vec<&str> = t.items.iter().filter_map(|i| if let Item::Agent { text, .. } = i { Some(text.as_str()) } else { None }).collect();
         assert_eq!(texts, vec!["가나다", "새 메시지"], "messageId가 다르면 블록을 나눈다");
 
-        // id가 없으면 P0처럼 이어진 조각만 붙인다
+        // id가 없으면 전처럼 이어진 조각만 붙인다
         let mut t = Transcript::default();
         feed(&mut t, vec![agent("a", None), agent("b", None), EventBody::error("x"), agent("c", None)]);
         let texts: Vec<&str> = t.items.iter().filter_map(|i| if let Item::Agent { text, .. } = i { Some(text.as_str()) } else { None }).collect();
@@ -1587,12 +1587,12 @@ pub mod tests {
             meta: None,
         });
         feed(&mut t, vec![mail("l1", "m", SessionMessageKind::Message, "하나"), out, mail("l2", "m", SessionMessageKind::Message, "둘"), agent("답", Some("a"))]);
-        assert_eq!(t.turn_starts(), vec![0], "한 턴의 받은 글 사이에 낀 출력 줄 (검토 R5)");
+        assert_eq!(t.turn_starts(), vec![0], "한 턴의 받은 글 사이에 낀 출력 줄");
         feed(&mut t, vec![EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", false)), mail("l3", "m", SessionMessageKind::Message, "셋")]);
         assert_eq!(t.turn_starts(), vec![0, 5], "턴 끝 뒤 받은 글은 새 턴");
     }
 
-    /// 사용량 한도 자동 이어 가기 이벤트 (로드맵 P4-4b)
+    /// 사용량 한도 자동 이어 가기 이벤트
     pub fn auto(state: porchr_proto::AutoContinueState, attempt: Option<u32>, reason: Option<porchr_proto::AutoContinueStop>) -> EventBody {
         EventBody::AutoContinue(porchr_proto::AutoContinue {
             state,
@@ -1606,7 +1606,7 @@ pub mod tests {
         })
     }
 
-    /// 로드맵 P4-4b: 기다리기 줄은 이어 갔다·그만둠이 오면 끝난 것(live=false), 이어 간 줄은 그 턴의 처음 (사용자 글은 없다)
+    /// 기다리기 줄은 이어 갔다·그만둠이 오면 끝난 것(live=false), 이어 간 줄은 그 턴의 처음 (사용자 글은 없다)
     #[test]
     fn auto_continue_lines_and_turn_start() {
         use porchr_proto::{AutoContinueState as S, AutoContinueStop as R};
@@ -1616,7 +1616,7 @@ pub mod tests {
         feed(&mut t, vec![auto(S::Continued, Some(1), None), agent("이어서 한다", Some("a"))]);
         assert!(matches!(t.items[2], Item::AutoContinue { live: false, .. }), "이어 간 뒤 기다리기 줄은 끝났다");
         assert_eq!(t.turn_starts(), vec![0, 3], "이어 간 줄이 턴을 연다");
-        // 이어 간 줄 바로 뒤에 다른 CLI 세션의 글이 와도 같은 턴 (검토 R2)
+        // 이어 간 줄 바로 뒤에 다른 CLI 세션의 글이 와도 같은 턴
         let peer = EventBody::AgentOutput(porchr_proto::AgentOutput { kind: AgentOutputKind::PeerMessage, source: "user".into(), text: Some("ping".into()), raw: Value::Null, meta: None });
         let mut u = Transcript::default();
         feed(&mut u, vec![EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", true)), auto(S::Waiting, Some(1), None), auto(S::Continued, Some(1), None), peer.clone()]);
@@ -1627,7 +1627,7 @@ pub mod tests {
         assert_eq!(w.turn_starts(), vec![2]);
         feed(&mut t, vec![EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", true)), auto(S::Waiting, Some(2), None), auto(S::Stopped, None, Some(R::Cancelled))]);
         assert!(!t.items.iter().any(|i| matches!(i, Item::AutoContinue { live: true, .. })), "취소한 기다리기는 끝났다");
-        // 기다리기를 새 기다리기가 바꾸면(에이전트가 스스로 연 턴이 또 한도로 끝났다) 앞 줄은 끝났다 (검토 R1)
+        // 기다리기를 새 기다리기가 바꾸면(에이전트가 스스로 연 턴이 또 한도로 끝났다) 앞 줄은 끝났다
         feed(&mut t, vec![auto(S::Waiting, Some(2), None), agent("스스로 연 턴", Some("b")), EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", true)), auto(S::Waiting, Some(2), None)]);
         let live: Vec<bool> = t.items.iter().filter_map(|i| if let Item::AutoContinue { live, .. } = i { Some(*live) } else { None }).collect();
         assert_eq!(live.iter().filter(|l| **l).count(), 1, "{live:?}");
@@ -1637,7 +1637,7 @@ pub mod tests {
         assert!(!t.items.iter().any(|i| matches!(i, Item::AutoContinue { live: true, .. })));
     }
 
-    /// 시험용 받은 글 이벤트 (로드맵 P4-2b)
+    /// 시험용 받은 글 이벤트
     /// 흐름 넘기기 이벤트: 단계 1 "요청 파악"(from) → 단계 2 "분석"(to). 시험 이벤트의 세션은 "s"다 (`raw`)
     pub fn handoff(from: &str, to: &str, by: porchr_proto::HandoffBy, edited: bool) -> EventBody {
         use porchr_proto::FlowStepRef;
@@ -1651,7 +1651,7 @@ pub mod tests {
         })
     }
 
-    /// 흐름 (ADR-0036 결정 7, 로드맵 P4-3b): 다음 단계 맨 앞 줄은 앞 단계를, 앞 단계 끝 줄은 다음 단계를 가리킨다. 앞 단계 보고는 어느 단계의 보고인지 안다
+    /// 흐름: 다음 단계 맨 앞 줄은 앞 단계를, 앞 단계 끝 줄은 다음 단계를 가리킨다. 앞 단계 보고는 어느 단계의 보고인지 안다
     #[test]
     fn flow_links_point_to_the_other_step_and_the_report_knows_its_step() {
         use porchr_proto::HandoffBy;

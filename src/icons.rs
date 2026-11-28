@@ -1,4 +1,4 @@
-//! 아이콘 세트 (묶음 E, ADR-0039): 엔진은 `plain`(기본, 어느 글꼴에나 있는 글리프. 묶음 E 전과 같다)만 갖고, 다른 세트는 플러그인이
+//! 아이콘 세트: 엔진은 `plain`(기본, 어느 글꼴에나 있는 글리프. 옛 판과 같다)만 갖고, 다른 세트는 플러그인이
 //! 이름을 붙여 정의한다 (`porchr.icons.set(name, { 아이콘 이름 = 글리프, … })`, 같은 이름으로 또 부르면 더한다). `nerd`(Nerd Font 글리프)는
 //! 화면 묶음 porchr-code의 theme 플러그인이 정의한다. 쓰는 세트: `[ui] icons` > 플러그인 `porchr.opt.icons` > `plain` (없는 세트면 알리고 plain).
 //! 프로그램은 nerd font가 깔렸는지 알 수 없어서 사용자가 켠다. 글꼴 자체는 터미널 몫이다 (Ghostty `font-family`).
@@ -11,8 +11,8 @@
 //! `porchr.icons.get(이름, 기본값)`으로 읽는다. 옮기는 동안의 내장 부품(보드·알림)은 여기 이름을 쓴다
 //!
 //! **도는 아이콘** (에이전트 줄의 턴 진행, 트리·고르기 창의 도는 세션): 모든 세트가 Claude Code와 같은 글리프 애니메이션
-//! `· ✢ ✳ ✶ ✻ ✽`(갔다가 돌아온다, 120ms마다)이다 (사용자 요청 2026-11-04. 세트가 바꾸지 않는다). 지금 칸은 시각으로 정하고(`spinner`),
-//! 화면 플러그인은 조각의 `anim`(같은 시작·120ms)으로 돌리고, 엔진은 그 칸 때에 깨어나 다시 그린다 (`tick`, 로드맵 UP-6c: 엔진이 그리는
+//! `· ✢ ✳ ✶ ✻ ✽`(갔다가 돌아온다, 120ms마다)이다 (세트가 바꾸지 않는다). 지금 칸은 시각으로 정하고(`spinner`),
+//! 화면 플러그인은 조각의 `anim`(같은 시작·120ms)으로 돌리고, 엔진은 그 칸 때에 깨어나 다시 그린다 (`tick`: 엔진이 그리는
 //! 도는 아이콘은 없다. `porchr.icons.get("SessionRunning")`은 지금 칸)
 
 use porchr_proto::ToolKind;
@@ -47,16 +47,16 @@ pub enum Icon {
     Permission,
     Question,
     Error,
-    /// 받은 글·sub의 끝 보고 블록 머리 (세션 우편함, 로드맵 P4-2b)
+    /// 받은 글·sub의 끝 보고 블록 머리 (세션 우편함)
     Mail,
     MailReport,
-    /// 흐름: 사용자의 문(권한 요청 블록 머리), 앞 단계 보고 블록 머리 (로드맵 P4-3b)
+    /// 흐름: 사용자의 문(권한 요청 블록 머리), 앞 단계 보고 블록 머리
     FlowGate,
     FlowReport,
     /// 이름 앞 세션 출처 (트리·머리줄·세션 고르기, porchr#10): fork한 세션(porchr 세션 fork, fork로 이어받기), 이어받은 세션
     Forked,
     Adopted,
-    /// 사용량 한도 자동 이어 가기 줄 (로드맵 P4-4b): 기다리는 중, 이어 갔다, 그만둠
+    /// 사용량 한도 자동 이어 가기 줄: 기다리는 중, 이어 갔다, 그만둠
     AutoWaiting,
     AutoContinued,
     AutoStopped,
@@ -66,7 +66,7 @@ pub enum Icon {
 }
 
 /// 세트가 바꿀 수 있는 아이콘의 이름 (`porchr.icons.set`의 키). 도는 아이콘(SessionRunning)은 없다. 진행 줄·작업 줄의 아이콘
-/// (`AgentWaiting`·`Background`·`Subs`)은 화면 플러그인 porchr-code statusline의 것이다 (로드맵 UP-5a)
+/// (`AgentWaiting`·`Background`·`Subs`)은 화면 플러그인 porchr-code statusline의 것이다
 const NAMES: &[(&str, Icon)] = &[
     ("SessionIdle", Icon::SessionIdle),
     ("SessionWaiting", Icon::SessionWaiting),
@@ -112,7 +112,7 @@ pub fn known_name(n: &str) -> bool {
     NAMES.iter().any(|(k, _)| *k == n) || KINDS.iter().any(|(k, _)| *k == n) || n == KIND_OTHER
 }
 
-/// 세트가 받는 이름인가: 엔진 이름이거나 부품 플러그인의 아이콘 이름 (이름표와 같은 꼴 `[A-Z][A-Za-z0-9]*`, 로드맵 UP-3).
+/// 세트가 받는 이름인가: 엔진 이름이거나 부품 플러그인의 아이콘 이름 (이름표와 같은 꼴 `[A-Z][A-Za-z0-9]*`).
 /// 부품 아이콘(트리의 `FolderOpen` 등)은 그 플러그인이 `porchr.icons.get(이름, 기본값)`으로 읽는다
 pub fn set_name_ok(n: &str) -> bool {
     known_name(n) || (n.chars().next().is_some_and(|c| c.is_ascii_uppercase()) && n.chars().all(|c| c.is_ascii_alphanumeric()))
@@ -232,7 +232,7 @@ pub fn define(set: &str, glyphs: Vec<(String, String)>) -> Result<(), String> {
     SETS.with(|s| {
         let mut s = s.borrow_mut();
         let layers = &mut s.entry(set.to_string()).or_default().layers;
-        // 마지막 층이 같은 플러그인의 것이면 거기에 더한다 (되풀이해 불러도 층이 늘지 않게, 검토 R17)
+        // 마지막 층이 같은 플러그인의 것이면 거기에 더한다 (되풀이해 불러도 층이 늘지 않게)
         match layers.last_mut() {
             Some((o, last)) if *o == owner => last.extend(m),
             _ => layers.push((owner, m)),
@@ -246,7 +246,7 @@ pub fn plugin_begin(i: Option<usize>) {
     LOADING.set(i);
 }
 
-/// 플러그인이 정의한 세트를 모두 지우고 엔진 글리프로: 플러그인을 다시 읽을 때 (`porchr.reload()`, 로드맵 UP-7)
+/// 플러그인이 정의한 세트를 모두 지우고 엔진 글리프로: 플러그인을 다시 읽을 때 (`porchr.reload()`)
 pub fn reset_plugin_sets() {
     SETS.with(|s| s.borrow_mut().clear());
     ACTIVE.with(|a| *a.borrow_mut() = PLAIN.to_string());
@@ -411,13 +411,13 @@ mod tests {
         plugin_begin(None);
         assert_eq!(get(Icon::ToolDone), "o", "고장 난 플러그인의 층만 지운다");
         assert!(define("emoji", vec![("nope".into(), "x".into())]).is_err(), "이름 꼴이 아니다");
-        // 부품 플러그인의 아이콘 이름도 받는다 (로드맵 UP-3): 이름으로 읽고, 세트에 없으면 엔진 아이콘은 plain 글리프, 부품 아이콘은 없다
+        // 부품 플러그인의 아이콘 이름도 받는다: 이름으로 읽고, 세트에 없으면 엔진 아이콘은 plain 글리프, 부품 아이콘은 없다
         define("emoji", vec![("FolderOpen".into(), "f".into())]).unwrap();
         assert_eq!((get_named("FolderOpen"), get_named("Mail"), get_named("Plan"), get_named("PanelThing")), (Some("f"), Some("m"), Some("☰"), None));
         assert!(define("emoji", vec![("Mail".into(), "가".into())]).is_err(), "두 칸 글리프");
         assert!(define("emoji", vec![("Mail".into(), "\u{1b}".into())]).is_err(), "제어 문자");
         assert!(define("", vec![]).is_err());
-        // 검토 R17: 같은 플러그인이 되풀이해 정의해도 층이 늘지 않는다
+        // 같은 플러그인이 되풀이해 정의해도 층이 늘지 않는다
         for _ in 0..5 {
             define("emoji", vec![("Plan".into(), "p".into())]).unwrap();
         }

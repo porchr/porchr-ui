@@ -1,4 +1,4 @@
--- nvim 맞대기 시험의 기대값 만들기 (로드맵 T-2).
+-- nvim 맞대기 시험의 기대값 만들기.
 -- cases.txt의 글·커서·키를 nvim에 넣고 결과(글, 커서, 모드, 이름 없는 레지스터)를 nvim.jsonl에 한 줄씩 쓴다.
 -- 돌리기: tests/vim_expect.sh (nvim --headless --clean -l 이 파일 cases.txt nvim.jsonl)
 -- porchr-ui 쪽은 src/vim_parity.rs 시험이 같은 키를 porchr-nvim 키맵으로 넣고 이 결과와 맞댄다.

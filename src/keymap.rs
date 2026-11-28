@@ -1,26 +1,26 @@
-//! 키 → 동작 (내장 키맵). 동작마다 이름이 있어서 Lua 플러그인(porchr-nvim)이 키를 다시 묶는다 (ADR-0007).
-//! 플러그인이 없거나 고장 나면 이 키맵으로 돈다 (ADR-0011). 모드 없는 최소판이다 (ADR-0016).
+//! 키 → 동작 (내장 키맵). 동작마다 이름이 있어서 Lua 플러그인(porchr-nvim)이 키를 다시 묶는다.
+//! 플러그인이 없거나 고장 나면 이 키맵으로 돈다. 모드 없는 최소판이다.
 //! 플러그인이 `porchr.opt.builtin_keys = false`로 끄면 전역 키(Ctrl+Q 등, Tab)와 대화 창 기본 키는 쓰지 않는다.
 //! 입력창 글 편집 키(Enter 보내기, Alt·Shift+Enter, BS, 화살표, Ctrl+W/A/E)는 그래도 남는다 (INSERT 같은 글을 받는 모드에서.
 //! normal·visual에서는 화살표 등이 vim 이동이 된다: plugin.rs `normal_fallback`). vim 편집 동작(이동·연산자·편집)은 내장 키맵에 묶지 않는다.
-//! 키 제약: F키를 쓰지 않는다. Option+숫자는 AeroSpace가 쓴다. Ctrl+C는 입력 지우기일 뿐 중단이 아니다 (불만 ④).
-//! 내장 키맵은 사용자 tmux가 prefix 없이 잡는 키(Ctrl+h/j/k/l, Ctrl+\, Ctrl+Shift+h/l/c)와 prefix(Ctrl+B)를 쓰지 않는다
-//! (ADR-0015). 플러그인은 normal 계열 모드에 Ctrl+h/j/k/l을 묶는다 (ADR-0017, 사용자 tmux `is_vim`에 porchr-ui).
+//! 키 제약: F키를 쓰지 않는다. Option+숫자는 AeroSpace가 쓴다. Ctrl+C는 입력 지우기일 뿐 중단이 아니다.
+//! 내장 키맵은 사용자 tmux가 prefix 없이 잡는 키(Ctrl+h/j/k/l, Ctrl+\, Ctrl+Shift+h/l/c)와 prefix(Ctrl+B)를 쓰지 않는다.
+//! 플러그인은 normal 계열 모드에 Ctrl+h/j/k/l을 묶는다 (사용자 tmux `is_vim`에 porchr-ui).
 //! 입력창의 Ctrl+J(줄바꿈)는 사용자 tmux에서는 오지 않지만 Alt+Enter·Shift+Enter가 있다.
 //! 답 창(권한 요청·질문)의 키는 화면 플러그인의 답 창(porchr-code ask, keys_first 창 키맵)이나 엔진 최소판(ask.rs)이 플러그인 키맵보다 먼저 받는다. 여기 `WinName::PERMISSION`은 답 창이 쓰지 않은 키다.
-//! 세션 트리(`WinName::TREE`)는 화면 플러그인의 Lua 창이다 (로드맵 UP-3, porchr-code의 tree 플러그인). 내장 키맵은 Ctrl+T와 트리 안
+//! 세션 트리(`WinName::TREE`)는 화면 플러그인의 Lua 창이다 (porchr-code의 tree 플러그인). 내장 키맵은 Ctrl+T와 트리 안
 //! ↑↓ ←(접기) →(펴기) PgUp PgDn(반 화면) H(모든 세션 ↔ 띄운 폴더 아래) M Home End Enter Del Esc를 부품 동작 이름(`tree.*`, [`Bind::Component`])으로
 //! 묶는다: 누를 때 화면 플러그인이 등록한 동작을 부른다 (여러 개 고르기 등은 그 플러그인의 키로).
-//! 맥락 보드(`WinName::BOARD`)도 화면 플러그인의 Lua 창이다 (로드맵 UP-4, porchr-code의 board 플러그인): Ctrl+P 열기/닫기, 보드에서
+//! 맥락 보드(`WinName::BOARD`)도 화면 플러그인의 Lua 창이다 (porchr-code의 board 플러그인): Ctrl+P 열기/닫기, 보드에서
 //! ↑↓ Home End PgUp PgDn Enter Del을 부품 동작 이름(`board.*`)으로, Esc는 입력창으로 (더하기·고치기는 그 플러그인의 키로).
-//! 세션 찾기 창(단계 6-2)은 Ctrl+F로 연다. 창 안의 키(↑↓·Ctrl+N/P·Enter·Esc·Ctrl+T)는 창이 먼저 받는다 (search_all.rs).
+//! 세션 찾기 창은 Ctrl+F로 연다. 창 안의 키(↑↓·Ctrl+N/P·Enter·Esc·Ctrl+T)는 창이 먼저 받는다 (search_all.rs).
 
 use crate::complete::Compl;
 use crate::edit::{Cmd, Motion, Operator, TextObj};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::borrow::Cow;
 
-/// 포커스는 창 이름이다 (로드맵 UP-2a1, wins.rs). 창 전용 키맵(`win=`)·`mode.define{focus}`도 같은 이름
+/// 포커스는 창 이름이다 (wins.rs). 창 전용 키맵(`win=`)·`mode.define{focus}`도 같은 이름
 pub use crate::wins::WinName;
 
 /// 내장 키맵 표의 "어디서": 어디서나, 자동완성 창이 떠 있을 때, 그 창
@@ -69,11 +69,11 @@ pub enum Action {
     BlockPageUp,
     BlockPageDown,
     BlockToggle,
-    /// 전부 펴기 (도구는 명령·입력 전체·결과 전체, 고치기-2)
+    /// 전부 펴기 (도구는 명령·입력 전체·결과 전체)
     BlockFull,
     /// 한 단계 접기 (도구: 전부 → 30줄 → 접힘)
     BlockClose,
-    /// 본문 접기 (로드맵 T-2b, vim `zo` `zC` `zA` `zR` `zM` `zj` `zk` `[z` `]z` `zv`). 블록 하나가 접기 하나다
+    /// 본문 접기 (vim `zo` `zC` `zA` `zR` `zM` `zj` `zk` `[z` `]z` `zv`). 블록 하나가 접기 하나다
     BlockOpen,
     BlockCloseAll,
     BlockToggleAll,
@@ -86,14 +86,14 @@ pub enum Action {
     BlockReveal,
     /// 끝난 도구 블록 숨기기를 켜고 끈다 (porchr#9): 이어진 숨긴 블록은 자리 줄 하나로 남는다
     TranscriptToggleTools,
-    /// 커서가 있는 블록의 원문(에이전트 글은 Markdown, 도구는 명령과 결과 전체)을 복사한다 (묶음 D-2, 대화 창에서만)
+    /// 커서가 있는 블록의 원문(에이전트 글은 Markdown, 도구는 명령과 결과 전체)을 복사한다 (대화 창에서만)
     BlockYank,
     PermissionAllow,
     PermissionDeny,
     AskFocus,
-    /// 답 창에서 나간다 (요청은 기다린다): 답 창에 오기 전 창으로 (곁 창을 지나 들어왔으면 그 앞 창, 로드맵 UP-6a: 답 창 플러그인의 Esc)
+    /// 답 창에서 나간다 (요청은 기다린다): 답 창에 오기 전 창으로 (곁 창을 지나 들어왔으면 그 앞 창, 답 창 플러그인의 Esc)
     AskLeave,
-    /// 포커스가 있는 Lua 창의 엔진 커서 (플러그인 API 3, `cursor = "engine"`, 로드맵 UP-2a2). 숫자 접두를 센다
+    /// 포커스가 있는 Lua 창의 엔진 커서 (플러그인 API 3, `cursor = "engine"`). 숫자 접두를 센다
     WinCursorDown,
     WinCursorUp,
     WinCursorFirst,
@@ -101,11 +101,11 @@ pub enum Action {
     WinCursorHalfDown,
     WinCursorHalfUp,
     SessionDelete,
-    /// 지금 세션 id 복사 (이름 바꾸기 창 `session.rename`은 화면 플러그인, 로드맵 UP-6c)
+    /// 지금 세션 id 복사 (이름 바꾸기 창 `session.rename`은 화면 플러그인)
     SessionYank,
-    /// 구독 사용량을 코어에 다시 묻는다 (받은 때가 새로 바뀐다, 로드맵 UP-6b2: 화면 플러그인의 사용량 창이 열 때 부른다)
+    /// 구독 사용량을 코어에 다시 묻는다 (받은 때가 새로 바뀐다, 화면 플러그인의 사용량 창이 열 때 부른다)
     UsageRefresh,
-    /// 권한 모드를 다음 것으로 (Claude Code 터미널의 Shift+Tab 차례, 로드맵 U-b, `session.permission_mode.set`)
+    /// 권한 모드를 다음 것으로 (Claude Code 터미널의 Shift+Tab 차례, `session.permission_mode.set`)
     PermissionModeNext,
     SessionNextWaiting,
     SessionPrev,
@@ -119,19 +119,19 @@ pub enum Action {
     WindowRight,
     Cancel,
     NewSession,
-    /// 지금 세션 fork (로드맵 U-d2, ADR-0038 결정 5): 같은 폴더에 새 세션, 그 대화는 이 세션의 대화를 이어받는다. 내장 키는 없다
+    /// 지금 세션 fork: 같은 폴더에 새 세션, 그 대화는 이 세션의 대화를 이어받는다. 내장 키는 없다
     SessionFork,
-    /// 지금 세션의 폴더에 sub 세션: 지금 세션이 main이면 그 아래, sub면 그 main 아래 (로드맵 P4-1, ADR-0018). 내장 키는 없다
+    /// 지금 세션의 폴더에 sub 세션: 지금 세션이 main이면 그 아래, sub면 그 main 아래. 내장 키는 없다
     NewSubSession,
-    /// 도는 백그라운드 작업을 띄운 도구 블록으로 (로드맵 8b3). 누를 때마다 다음 작업으로 돈다. 내장 키는 없다
+    /// 도는 백그라운드 작업을 띄운 도구 블록으로. 누를 때마다 다음 작업으로 돈다. 내장 키는 없다
     TasksJump,
-    /// 지금 main의 도는 sub로 (로드맵 P4-2b, 입력창 밑 도는 sub 줄). main에서는 첫 sub, sub에서는 다음 sub, 끝이면 main으로. 내장 키는 없다
+    /// 지금 main의 도는 sub로 (입력창 밑 도는 sub 줄). main에서는 첫 sub, sub에서는 다음 sub, 끝이면 main으로. 내장 키는 없다
     SubsJump,
-    /// 흐름을 직접 넘긴다 (로드맵 P4-3b, ADR-0036 결정 2): 입력창의 글(비었으면 에이전트의 마지막 글)이 보고. 확인 창을 거친다. 내장 키는 없다
+    /// 흐름을 직접 넘긴다: 입력창의 글(비었으면 에이전트의 마지막 글)이 보고. 확인 창을 거친다. 내장 키는 없다
     FlowHandoff,
     Reconnect,
     Quit,
-    /// 찾기 (묶음 D-3, search.rs): 지금 창(대화 창·입력창)의 글. `/` `?`는 찾기 줄(머리줄 자리)을 연다
+    /// 찾기 (search.rs): 지금 창(대화 창·입력창)의 글. `/` `?`는 찾기 줄(머리줄 자리)을 연다
     SearchForward,
     SearchBackward,
     SearchNext,
@@ -139,21 +139,21 @@ pub enum Action {
     SearchWordForward,
     SearchWordBackward,
     SearchClear,
-    /// `g*` `g#` (낱말 일부도), `gd` `gD` (글에서 처음 나오는 곳), 로드맵 T-2b
+    /// `g*` `g#` (낱말 일부도), `gd` `gD` (글에서 처음 나오는 곳)
     SearchPartForward,
     SearchPartBackward,
     SearchDeclaration,
     /// 커서 낱말(visual이면 고른 글)로 세션 찾기 창을 연다 (LazyVim `<leader>sw`): 엔진이 말을 만들어 화면 플러그인의 `search.sessions{text}`를
-    /// 부른다 (세션 찾기 창은 화면 플러그인, 로드맵 UP-6c)
+    /// 부른다 (세션 찾기 창은 화면 플러그인)
     SearchSessionsWord,
-    /// 턴 점프 (묶음 D-3, 대화 창): 앞·다음 사용자 질문 블록
+    /// 턴 점프 (대화 창): 앞·다음 사용자 질문 블록
     TurnNext,
     TurnPrev,
-    /// 마크 (묶음 D-3, 대화 창). 키 처리기가 글자 하나를 더 받는다 (`ma`, `'a`, `` `a ``)
+    /// 마크 (대화 창). 키 처리기가 글자 하나를 더 받는다 (`ma`, `'a`, `` `a ``)
     MarkSet,
     MarkJump,
     MarkJumpLine,
-    /// 뛰기 목록·바꾼 곳 목록·마크 사이 (로드맵 T-2b, inmarks.rs). 바꾼 곳 목록은 입력창만
+    /// 뛰기 목록·바꾼 곳 목록·마크 사이 (inmarks.rs). 바꾼 곳 목록은 입력창만
     JumpOlder,
     JumpNewer,
     ChangeOlder,
@@ -162,14 +162,14 @@ pub enum Action {
     MarkPrev,
     MarkNextLine,
     MarkPrevLine,
-    /// 입력창 글을 `$EDITOR`로 편집한다 (묶음 D-3, Claude Code의 Ctrl+G)
+    /// 입력창 글을 `$EDITOR`로 편집한다 (Claude Code의 Ctrl+G)
     EditorOpen,
-    /// 글자·자리 정보와 주소 열기 (로드맵 T-2b): `ga` `g8` `g Ctrl+g` `gx`. 지금 창(입력창·대화 창)의 커서
+    /// 글자·자리 정보와 주소 열기: `ga` `g8` `g Ctrl+g` `gx`. 지금 창(입력창·대화 창)의 커서
     CharInfo,
     ByteInfo,
     PositionInfo,
     OpenUnderCursor,
-    /// 글자 하나를 더 받는 vim 동작 (로드맵 T-2): `f F t T` 글자 찾기, `r` 글자 바꾸기, INSERT `Ctrl+v` 그대로 넣기,
+    /// 글자 하나를 더 받는 vim 동작: `f F t T` 글자 찾기, `r` 글자 바꾸기, INSERT `Ctrl+v` 그대로 넣기,
     /// INSERT `Ctrl+r` 레지스터 넣기
     FindForward,
     FindBackward,
@@ -178,29 +178,29 @@ pub enum Action {
     ReplaceChar,
     InsertLiteral,
     InsertRegister,
-    /// 처음 실행 창을 다시 연다 (7-1a, setup.rs, ADR-0024): 새 세션의 권한 모드를 다시 고른다
+    /// 처음 실행 창을 다시 연다 (setup.rs): 새 세션의 권한 모드를 다시 고른다
     SetupPermission,
-    /// 처음 실행 창의 조작 고르기 쪽을 연다 (로드맵 UP-7): 조작 플러그인을 다시 고른다 (고르면 바로 다시 읽는다). 내장 키는 없다
+    /// 처음 실행 창의 조작 고르기 쪽을 연다: 조작 플러그인을 다시 고른다 (고르면 바로 다시 읽는다). 내장 키는 없다
     SetupKeymap,
-    /// vim 편집 (묶음 D, edit.rs). 입력창에서 먹는다. 대화 창(읽기 전용 버퍼, 묶음 D-2)은 이동·고르기·복사만
+    /// vim 편집 (edit.rs). 입력창에서 먹는다. 대화 창(읽기 전용 버퍼)은 이동·고르기·복사만
     Motion(Motion),
     TextObj(TextObj),
-    /// INSERT `Ctrl+o`: normal 명령 하나를 하고 INSERT로 돌아온다 (로드맵 T-2b, 플러그인 모드가 있을 때)
+    /// INSERT `Ctrl+o`: normal 명령 하나를 하고 INSERT로 돌아온다 (플러그인 모드가 있을 때)
     NormalOnce,
-    /// 연산자 뒤 `v` `V`: 다음 이동을 글자·줄 단위로 (로드맵 T-2b, `:h o_v`. 연산자를 기다릴 때만)
+    /// 연산자 뒤 `v` `V`: 다음 이동을 글자·줄 단위로 (`:h o_v`. 연산자를 기다릴 때만)
     OpForceChar,
     OpForceLine,
-    /// 연산자 뒤 `Ctrl+v`: 다음 이동을 블록으로 (로드맵 T-2c, `:h o_CTRL-V`)
+    /// 연산자 뒤 `Ctrl+v`: 다음 이동을 블록으로 (`:h o_CTRL-V`)
     OpForceBlock,
     Op(Operator),
     Edit(Cmd),
-    /// 입력창 자동완성 (단계 4 F5, complete.rs)
+    /// 입력창 자동완성 (complete.rs)
     Compl(Compl),
 }
 
 /// 엔진에는 없고 기본 화면 플러그인(porchr-code)이 등록하는 동작의 이름 (옮긴 부품: 트리 `tree.*`·보드 창 `board.*`(데이터 동작 밖)·
 /// 목록 창·고르기 창). 조작 플러그인·사용자 init.lua·내장 키맵이 이 이름으로 묶는다: 누를 때 등록한 플러그인이 없으면 모르는 동작이 아니라
-/// 기본 화면 플러그인의 동작이라고 알린다 (로드맵 UP-6b2: 목록 창 일곱, UP-6c: 세션 고르기·이름 바꾸기·세션 찾기, UP-6c2: 폴더 고르기·이어받기)
+/// 기본 화면 플러그인의 동작이라고 알린다 (목록 창 일곱, 세션 고르기·이름 바꾸기·세션 찾기, 폴더 고르기·이어받기)
 const SCREEN_ACTIONS: &[&str] = &[
     "keymap.list",
     "keymap.window",
@@ -711,7 +711,7 @@ pub const BUILTIN: &[(Place, &str, Bind)] = &[
 ];
 
 /// 내장 키맵이 묶는 것: 엔진 동작, 또는 화면 플러그인이 등록하는 부품 동작의 이름. 부품 동작은 누를 때 푼다: 플러그인이 그 이름으로
-/// 등록한 동작을 부르고, 없으면 기본 화면 플러그인이 맡는 동작이라고 알린다 (로드맵 UP-3: 트리는 porchr-code의 tree 플러그인)
+/// 등록한 동작을 부르고, 없으면 기본 화면 플러그인이 맡는 동작이라고 알린다 (트리는 porchr-code의 tree 플러그인)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bind {
     Act(Action),
@@ -766,7 +766,7 @@ fn component_label(n: &'static str) -> Cow<'static, str> {
     }
 }
 
-/// 안내 문구에 쓰는 내장 키 이름 중 화면 플러그인 동작(세션 고르기 Ctrl+O 등): (동작 이름, "Ctrl+O") (전역 키만, 처음 것, 로드맵 UP-6c)
+/// 안내 문구에 쓰는 내장 키 이름 중 화면 플러그인 동작(세션 고르기 Ctrl+O 등): (동작 이름, "Ctrl+O") (전역 키만, 처음 것)
 pub fn builtin_screen_key_names() -> Vec<(&'static str, String)> {
     let mut v: Vec<(&'static str, String)> = vec![];
     for (place, key, b) in BUILTIN {
@@ -835,7 +835,7 @@ pub fn default_key(focus: WinName, key: &KeyEvent, global: bool) -> KeyResult {
             K::Backspace if alt => A(Action::DeleteWordBack),
             K::Char('w') if ctrl => A(Action::DeleteWordBack),
             K::Backspace => A(Action::Backspace),
-            // INSERT에서 Ctrl+h는 지우기 (터미널 관례, ADR-0017). 창 이동 Ctrl+h는 플러그인이 normal 계열에만 묶는다
+            // INSERT에서 Ctrl+h는 지우기 (터미널 관례). 창 이동 Ctrl+h는 플러그인이 normal 계열에만 묶는다
             K::Char('h') if ctrl => A(Action::Backspace),
             K::Delete => A(Action::Delete),
             // Option+← → (Ghostty 기본 키가 Alt+b·Alt+f로 보낸다)·Option+b f (`macos-option-as-alt`일 때): 셸·macOS처럼 단어 처음·단어 끝 뒤로
@@ -944,7 +944,7 @@ mod tests {
     #[test]
     fn builtin_tree_arrows_fold_and_pages() {
         let k = |c| KeyEvent::new(c, KeyModifiers::NONE);
-        // 트리 키는 부품 동작 이름 (로드맵 UP-3: 누를 때 화면 플러그인이 등록한 동작을 부른다)
+        // 트리 키는 부품 동작 이름 (누를 때 화면 플러그인이 등록한 동작을 부른다)
         assert!(matches!(default_key(WinName::TREE, &k(KeyCode::Left), true), KeyResult::Component("tree.collapse")));
         assert!(matches!(default_key(WinName::TREE, &k(KeyCode::Right), true), KeyResult::Component("tree.expand")));
         assert!(matches!(default_key(WinName::TREE, &k(KeyCode::PageDown), true), KeyResult::Component("tree.half_down")));

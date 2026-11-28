@@ -1,4 +1,4 @@
-//! 플러그인 API 3의 처음 실행 창 (로드맵 UP-6c2, ADR-0024·0039): 엔진이 연 처음 실행 창(새 세션의 권한 모드 고르기) 읽기
+//! 플러그인 API 3의 처음 실행 창: 엔진이 연 처음 실행 창(새 세션의 권한 모드 고르기) 읽기
 //! (`porchr.setup.get()`·`on_ui("setup")`), 맡기(`porchr.setup.claim`), 답(`porchr.setup.answer`)·닫기(`porchr.setup.close`)와 엔진이 지키는 것.
 //!
 //! - 창은 엔진이 연다: 켤 때 코어 `setup.get`이 "창이 필요하다"(설정 파일 값도 답도 없다)고 하면 저절로, 동작 `setup.permission`으로 다시.
@@ -61,7 +61,7 @@ impl Default for Gate {
 }
 
 impl Gate {
-    /// 플러그인을 다시 읽을 때 (로드맵 UP-7): 옛 Lua 상태가 맡은 것·보인 것만 잊는다. 번호·여는 법·보인 때·막기·마지막으로 보인 곳은 남긴다
+    /// 플러그인을 다시 읽을 때: 옛 Lua 상태가 맡은 것·보인 것만 잊는다. 번호·여는 법·보인 때·막기·마지막으로 보인 곳은 남긴다
     /// (떠 있는 처음 실행 창의 0.3초·치던 글 막기가 풀리지 않게, 새 창이 옛 번호를 받지 않게. 보인 곳이 바뀌면 다시 막는다)
     pub fn forget_claims(&mut self) {
         self.claimed = None;
@@ -157,7 +157,7 @@ impl Gate {
     }
 }
 
-/// `porchr.setup.get()`: 지금 처음 실행 창 (없으면 nil). `kind`: "permission"(권한 모드 쪽) | "keymap"(조작 고르기 쪽, 로드맵 UP-7).
+/// `porchr.setup.get()`: 지금 처음 실행 창 (없으면 nil). `kind`: "permission"(권한 모드 쪽) | "keymap"(조작 고르기 쪽).
 /// `esc`: Esc가 하는 일 "later" | "skip" | "keep" ([`crate::setup::EscDoes`], 창의 안내 글)
 pub fn get(w: &crate::setup::SetupWin) -> Value {
     if let Some(k) = w.keymap.as_ref().filter(|_| w.open) {

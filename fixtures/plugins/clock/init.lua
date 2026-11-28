@@ -1,4 +1,4 @@
--- 시험 플러그인 clock (로드맵 UP-2b): 1초마다 바뀌는 떠 있는 창, 누르면 동작을 부르는 버튼 둘(등록한 동작 이름, Lua 함수),
+-- 시험 플러그인 clock: 1초마다 바뀌는 떠 있는 창, 누르면 동작을 부르는 버튼 둘(등록한 동작 이름, Lua 함수),
 -- porchr.system으로 받은 글, 이름표 default, porchr.style()
 porchr.hl.set("ClockButton", { fg = "#ff0000", bold = true })
 porchr.hl.set("ClockButton", { fg = "#00ff00" }, { default = true }) -- 이미 정했으니 건드리지 않는다

@@ -1,4 +1,4 @@
-//! 화면 묶음 porchr-code의 which-key 창·자동완성 창·찾기 줄 시험 (로드맵 UP-6b, ADR-0039): pickers 플러그인이 which-key 창(`which_key`)과
+//! 화면 묶음 porchr-code의 which-key 창·자동완성 창·찾기 줄 시험: pickers 플러그인이 which-key 창(`which_key`)과
 //! 자동완성 메뉴(`completion`)·설명 창(`completion_docs`)을, statusline 플러그인이 머리줄 자리에 찾기 줄을 그린다. 키와 상태는 엔진이다.
 //! 엔진이 지키는 것(맡기·최소판)은 pick_claim_tests.rs. 옆 저장소 porchr-code(`PORCHR_CODE_DIR`)·porchr-nvim(`PORCHR_NVIM_DIR`)을 찾기대로 읽는다
 use super::*;
@@ -145,12 +145,12 @@ fn file_menu_title_is_the_pickers_plugin() {
     for c in "@ma".chars() {
         st.input.insert_char(c);
     }
-    st.file_answer = Some(crate::complete::FileAnswer { session_id: "s".into(), query: "ma".into(), paths: vec!["main.rs".into()], cwd: Some("/porchr-meta/docs/deeper".into()) });
+    st.file_answer = Some(crate::complete::FileAnswer { session_id: "s".into(), query: "ma".into(), paths: vec!["main.rs".into()], cwd: Some("/porchr-docs/docs/deeper".into()) });
     st.completion_action(crate::complete::Compl::Show);
     let scr = frame(&mut h, &mut st, 80, 20);
-    assert!(scr.contains("┌ @ · ./porchr-meta/docs/deeper ┐") && scr.contains("@main.rs"), "{scr}");
+    assert!(scr.contains("┌ @ · ./porchr-docs/docs/deeper ┐") && scr.contains("@main.rs"), "{scr}");
     let scr = frame(&mut h, &mut st, 24, 12);
-    assert!(scr.contains("┌ @ · …a/docs/deeper ┐"), "좁으면 폴더 앞을 줄인다\n{scr}");
+    assert!(scr.contains("┌ @ · …s/docs/deeper ┐"), "좁으면 폴더 앞을 줄인다\n{scr}");
 }
 
 /// 찾기 줄: statusline이 머리줄 자리에 `/글`과 찾은 결과, 터미널 커서는 찾기 줄. 닫으면 머리줄로 돌아온다
@@ -182,7 +182,7 @@ fn cmdline_is_the_statusline_plugin() {
     assert_ne!(cur.map(|c| c.y), Some(row as u16), "터미널 커서는 찾기 줄 자리에 남지 않는다");
 }
 
-/// 답 창에 포커스가 있으면 which-key 창은 그 위에 뜬다 (porchr-ui는 포커스가 있는 답 창을 떠 있는 창 위에 다시 그린다: 그 밑에 숨지 않게, 검토 R2)
+/// 답 창에 포커스가 있으면 which-key 창은 그 위에 뜬다 (porchr-ui는 포커스가 있는 답 창을 떠 있는 창 위에 다시 그린다: 그 밑에 숨지 않게)
 #[test]
 fn which_key_stays_above_a_focused_answer_pane() {
     let mut st = crate::view::tests::state_with("permission", true);
@@ -199,7 +199,7 @@ fn which_key_stays_above_a_focused_answer_pane() {
     assert!(scr.contains("a → 동작") && scr.contains("h → 동작"), "{scr}");
 }
 
-/// 긴 찾기 글은 커서가 보이게 앞을 자르되 글자 모음 단위로 (NFD 한글이 모음 가운데서 시작하지 않게, 검토 R5)
+/// 긴 찾기 글은 커서가 보이게 앞을 자르되 글자 모음 단위로 (NFD 한글이 모음 가운데서 시작하지 않게)
 #[test]
 fn long_cmdline_scrolls_by_grapheme() {
     let (mut h, mut st) = setup(true);

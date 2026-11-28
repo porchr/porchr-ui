@@ -9,7 +9,7 @@ pub fn char_width(c: char) -> usize {
     c.width().unwrap_or(0)
 }
 
-/// 화면 폭. 글자 모음(NFD 한글, 결합 부호, ZWJ 그림 글자) 하나는 그 모음의 폭이다 (ratatui가 그리는 폭과 같다, 로드맵 T-2b)
+/// 화면 폭. 글자 모음(NFD 한글, 결합 부호, ZWJ 그림 글자) 하나는 그 모음의 폭이다 (ratatui가 그리는 폭과 같다)
 pub fn str_width(s: &str) -> usize {
     use unicode_segmentation::UnicodeSegmentation;
     s.graphemes(true).map(cluster_width).sum()
@@ -63,7 +63,7 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
     out
 }
 
-/// 스타일이 붙은 글 조각 (`wrap_spans`가 받는다). `link`는 이 조각이 든 링크의 번호 (markdown.rs, 로드맵 U-h),
+/// 스타일이 붙은 글 조각 (`wrap_spans`가 받는다). `link`는 이 조각이 든 링크의 번호 (markdown.rs),
 /// `glue`면 앞 조각에 붙은 조각이다: 둘 사이에 공백이 없으면 한 낱말로 친다 (링크 때문에 나눈 곳에서 줄을 감지 않게.
 /// 스타일이 바뀌는 곳은 예전처럼 감을 수 있다)
 #[derive(Debug, Clone, PartialEq)]
@@ -84,7 +84,7 @@ impl Seg {
     }
 }
 
-/// 화면 줄 안의 링크 하나 (로드맵 U-h): 줄 앞 장식부터 센 화면 열 `[start, end)`, 그 글(메시지) 안의 링크 번호, 주소.
+/// 화면 줄 안의 링크 하나: 줄 앞 장식부터 센 화면 열 `[start, end)`, 그 글(메시지) 안의 링크 번호, 주소.
 /// 대화 창이 이 칸에 OSC 8 하이퍼링크를 싣는다 (hyperlink.rs). 두 줄로 나뉜 링크는 줄마다 하나씩이고 번호가 같다
 #[derive(Debug, Clone, PartialEq)]
 pub struct RowLink {
@@ -147,7 +147,7 @@ fn tokens(segs: &[Seg]) -> Vec<Tok> {
     out
 }
 
-/// 그린 화면 한 줄과, 본문 버퍼(body.rs, 묶음 D-2)가 쓰는 정보.
+/// 그린 화면 한 줄과, 본문 버퍼(body.rs)가 쓰는 정보.
 /// 본문 버퍼의 글은 줄마다 장식을 빼고(`content`), 감겨 넘어온 줄은 버린 글(`joint`)로 앞 줄에 다시 이은 것이다
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScreenRow {
@@ -156,7 +156,7 @@ pub struct ScreenRow {
     pub deco: usize,
     /// 화면 폭 때문에 앞 줄에서 감겨 넘어온 줄이면, 감을 때 버린 글 (공백들. 글자 단위로 나눴으면 ""). None이면 새 줄
     pub joint: Option<String>,
-    /// 이 줄의 링크 칸 (Markdown 링크와 맨 주소, 로드맵 U-h). 다른 줄은 비어 있다
+    /// 이 줄의 링크 칸 (Markdown 링크와 맨 주소). 다른 줄은 비어 있다
     pub links: Vec<RowLink>,
 }
 
@@ -220,8 +220,8 @@ pub fn wrap_joints(text: &str, width: usize) -> Vec<(String, Option<String>)> {
 
 /// 스타일이 섞인 글을 폭에 맞춰 나눈다. 첫 줄 앞에는 `first`, 다음 줄 앞에는 `cont`를 붙인다 (목록 표시, 인용 막대).
 /// 공백(단어) 단위로 나누고, 한 단어가 폭보다 길면 글자 단위로 나눈다. `\n`은 줄을 바꾼다.
-/// 장식 폭은 첫 줄이 `first_deco`(목록 표시는 글로 친다, 사용자 결정 2026-11-04), 다음 줄은 `cont` 폭이다
-/// `urls`는 조각의 링크 번호가 가리키는 주소다 (줄마다 링크 칸 `ScreenRow::links`를 남긴다, 로드맵 U-h)
+/// 장식 폭은 첫 줄이 `first_deco`(목록 표시는 글로 친다), 다음 줄은 `cont` 폭이다
+/// `urls`는 조각의 링크 번호가 가리키는 주소다 (줄마다 링크 칸 `ScreenRow::links`를 남긴다)
 pub fn wrap_spans(segs: &[Seg], urls: &[Arc<str>], width: usize, first: Vec<Span<'static>>, first_deco: usize, cont: Vec<Span<'static>>) -> Vec<ScreenRow> {
     let span_w = |v: &[Span]| v.iter().map(|s| str_width(&s.content)).sum::<usize>();
     let cont_w = span_w(&cont);
@@ -386,7 +386,7 @@ mod tests {
         assert_eq!(plain(&wrap_spans(&br, &[], 40, vec![], 0, vec![])), vec!["한 줄", "둘째 줄"]);
     }
 
-    /// 감긴 줄은 버린 글(joint)로 다시 이으면 원래 글이 된다 (본문 버퍼, 묶음 D-2)
+    /// 감긴 줄은 버린 글(joint)로 다시 이으면 원래 글이 된다 (본문 버퍼)
     #[test]
     fn joints_restore_the_text() {
         let join = |rows: &[(String, Option<String>)]| {

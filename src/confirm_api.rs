@@ -1,4 +1,4 @@
-//! 플러그인 API 3의 확인 창 (로드맵 UP-6a2, ADR-0039): 엔진 동작이 연 확인 창 읽기(`porchr.confirm.get()`·`on_ui("confirm")`),
+//! 플러그인 API 3의 확인 창: 엔진 동작이 연 확인 창 읽기(`porchr.confirm.get()`·`on_ui("confirm")`),
 //! 맡기(`porchr.confirm.claim`), 답(`porchr.confirm.answer`)과 엔진이 지키는 것.
 //!
 //! - 확인 창은 엔진 동작이 연다 (세션 지우기 `session.delete`, 보드 항목·칸 지우기, 흐름 넘기기, 이어받기·보내기 충돌): 예·둘째 갈래를
@@ -45,7 +45,7 @@ impl Default for Gate {
 }
 
 impl Gate {
-    /// 플러그인을 다시 읽을 때 (로드맵 UP-7): 옛 Lua 상태가 맡은 것·보인 것만 잊는다. 번호·여는 법·보인 때·이른 키 막기는 남긴다 (떠 있는 확인 창의
+    /// 플러그인을 다시 읽을 때: 옛 Lua 상태가 맡은 것·보인 것만 잊는다. 번호·여는 법·보인 때·이른 키 막기는 남긴다 (떠 있는 확인 창의
     /// 0.3초·막기가 다시 읽는 사이에 풀리지 않게, 새 확인 창이 옛 번호를 받지 않게). 그동안은 엔진 최소판, 새 플러그인이 다시 맡는다
     pub fn forget_claims(&mut self) {
         self.claimed = None;
