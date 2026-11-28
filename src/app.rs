@@ -656,7 +656,7 @@ impl App {
         self.state.core_gap = hello.gap;
     }
 
-    /// 세션 이벤트를 처음부터 받는다 (UI를 다시 켜면 그동안의 내용이 다 보인다: S5)
+    /// 세션 이벤트를 처음부터 받는다 (UI를 다시 켜면 그동안의 내용이 다 보인다)
     pub async fn subscribe(client: &MuxClient, session: &str) -> Result<SubscribeResult> {
         client.call_as(method::EVENTS_SUBSCRIBE, SubscribeParams { session_id: session.into(), after_seq: Some(0) }).await
     }

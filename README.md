@@ -143,7 +143,7 @@ The answer pane, the first-run window, confirm windows, and the list, session pi
 
 ### Search sessions
 
-- A window in the middle that searches the core's index across sessions (`search.query`). An input line at the top (`Search › `), result rows below: `time  session name  kind  …context…`, newest first, with the matches highlighted and rows inside a subagent marked `↳`. On a narrow screen the time goes first. The context is a summary the core trims (Enter goes to the message, where the whole text is)
+- A window in the middle that searches the core's index across sessions (`search.query`). An input line at the top (`Search › `), result rows below: `time  session name  kind  …context…`, newest first, with the matches highlighted and rows inside a subagent marked `↳`. On a narrow screen the time goes first. The context is a summary the core trims (one of [the few places porchr touches output](https://github.com/porchr/porchr/blob/main/README.md#what-porchr-touches-in-claudes-output); Enter goes to the message, where the whole text is)
 - Matching is the same as in the core: literal text (inside words too), case-insensitive, space-separated words must all appear, `"…"` is one phrase. It searches when you stop typing for 0.15 s. Text of a running turn can be found once that turn ends (search the current session with `/`)
 - The window is drawn by the screen bundle porchr-code's `pickers` (its README has the keys in the window). ↑↓·Ctrl+N/P move, Ctrl+D·Ctrl+U half a list (every picker and list window: this one, the session picker, folder pick, adopt, and porchr-code `pickers`' keymaps, themes, notification history, board copy, flow view, session info, subscription usage; only session info and subscription usage have no filter line and take `j` `k` `gg` `G`·`q`), Enter go, Esc close, Ctrl+T only under this folder ↔ all sessions (the title shows the scope; it starts at all sessions), Ctrl+W delete word, Ctrl+C clear. Closing it keeps the words, results and cursor (reopening shows them without searching again; when the viewed session changes the window closes and the words stay). porchr-ui provides the search (`porchr.fetch("search")`) and going to a chosen result (`search.go{hit}`)
 - **Enter:** switches to that session (if it is another one, after receiving its records) and puts the cursor on the match in that message block. It opens what has to be opened; inside a subagent it opens the parent Agent block fully. If the words appear several times in the block, it picks the place whose context matches the result. The match (the first highlight in the result row) becomes the `/` search text, so `n` `N` continue. The position before the jump is mark `'` (marks are per session; if you came from another session, `session.other` goes back). A board item without an original message puts the cursor on that item in the board
@@ -341,7 +341,7 @@ porchr-ui embeds Lua 5.4. Plugins use only porchr-ui's API and don't connect to 
 ### User init.lua
 
 - If there is an `init.lua` next to the config file (default `~/.config/porchr/init.lua`), porchr-ui always reads it after the plugins, so you don't have to write out `[ui] plugins` just to change one key. It isn't read with `--no-plugins` (it is with `--no-keymap`). If it is broken, porchr-ui says so and runs without just that file. porchr doesn't create this file
-- Read last, it wins where it sets the same thing as a plugin (a key, an option, a highlight group, the layout). Options (`porchr.opt.*`) are set only here or in a plugin: the config file has no fields for them
+- Read last, it wins where it sets the same thing as a plugin (a key, an option, a highlight group, the layout). Options (`porchr.opt.*`) are set only here or in a plugin: the config file has no fields for them (`[ui] theme`·`icons` are the config file's own keys and win over the options)
 - Example: `porchr.keymap.set("normal", "Q", "agent.cancel", "Stop turn")`
 
 ### Plugin API
@@ -380,6 +380,7 @@ cargo build && cargo test
 - Call LLM APIs or handle login tokens
 - Edit what the agent CLI outputs (it changes only how it is shown)
 - Write to `~/.config`, or change your tmux or terminal config
+- Host terminal panes inside porchr-ui: run TUIs such as lazygit in your multiplexer
 - Switch input sources, or create folders
 
 ## Not yet

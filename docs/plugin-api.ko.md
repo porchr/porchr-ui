@@ -83,7 +83,7 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 6. **화면 묶음**은 따로 찾는다: `--screen <폴더>` > `PORCHR_SCREEN_DIR` > 설치 자리의 `porchr-code`. `--plugin`·`[ui] plugins`는 그것을 끄지 않는다. `[ui] disable = ["porchr-code.theme"]`은 묶음의 플러그인 하나를, `["porchr-code"]`는 묶음 전체를 끈다.
 7. **사용자 파일** 설정 파일 옆 `init.lua` (기본 `~/.config/porchr/init.lua`). 늘 맨 뒤. `--no-plugins`면 읽지 않는다. porchr는 이 파일을 만들지 않는다.
 
-읽는 차례: 조작 플러그인 → 화면 묶음(`plugins` 차례) → 그 밖에 고른 플러그인 → 사용자 `init.lua`. 둘이 같은 것을 정하면(키, 옵션, 배치 함수, 이름표, 꾸미기 고리, `porchr.ui.select`) 뒤가 이긴다. 그래서 사용자 `init.lua`가 기본 플러그인을 이긴다.
+읽는 차례: 조작 플러그인 → 화면 묶음(`plugins` 차례) → 그 밖에 고른 플러그인 → 사용자 `init.lua`. 둘이 같은 것을 정하면(키, 옵션, 배치 함수, 이름표, 꾸미기 고리, `porchr.ui.select`) 뒤가 이긴다 (`{ default = true }`로 정한 이름표는 있는 것을 덮지 않는다). 그래서 사용자 `init.lua`가 기본 플러그인을 이긴다.
 
 설치 자리는 앞이 먼저: `~/.local/share/porchr/plugins/<이름>` (설치 스크립트, `PORCHR_DATA_DIR`로 옮긴다), 그다음 실행 파일 옆 `<prefix>/share/porchr/plugins/<이름>` (Homebrew). 앞의 것을 읽을 수 없으면(옛 API, 망가진 매니페스트) 알리고 다음 것을 쓴다.
 

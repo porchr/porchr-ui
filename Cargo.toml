@@ -25,7 +25,7 @@ porchr-proto = { path = "../porchr/crates/porchr-proto" }
 porchr-client = { path = "../porchr/crates/porchr-client" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
-# ratatui·mlua는 판을 고정한다 (API가 바뀌지 않게)
+# ratatui·mlua 판은 손으로 올린다 (0.x는 작은 판이 바뀌면 API가 바뀐다)
 ratatui = "0.29"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

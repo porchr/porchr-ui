@@ -83,7 +83,7 @@ A screen bundle is a folder with `porchr-bundle.toml` at its top and plugin fold
 6. **The screen bundle** is found separately: `--screen <folder>` > `PORCHR_SCREEN_DIR` > `porchr-code` in the install places. `--plugin` and `[ui] plugins` don't turn it off. `[ui] disable = ["porchr-code.theme"]` turns off one plugin of the bundle, `["porchr-code"]` the whole bundle.
 7. **The user file** `init.lua` next to the config file (default `~/.config/porchr/init.lua`). Always last; not with `--no-plugins`. porchr doesn't create it.
 
-Load order: keymap plugin → screen bundle (its `plugins` order) → other chosen plugins → user `init.lua`. Later plugins win where two set the same thing (a key, an option, the layout function, a highlight group, a decoration hook, `porchr.ui.select`), so the user `init.lua` wins over the default plugins.
+Load order: keymap plugin → screen bundle (its `plugins` order) → other chosen plugins → user `init.lua`. Later plugins win where two set the same thing (a key, an option, the layout function, a highlight group, a decoration hook, `porchr.ui.select`; a highlight group set with `{ default = true }` never overrides one), so the user `init.lua` wins over the default plugins.
 
 Install places, first one first: `~/.local/share/porchr/plugins/<name>` (the install script; `PORCHR_DATA_DIR` moves it), then `<prefix>/share/porchr/plugins/<name>` next to the executable (Homebrew). If the first copy can't be read (old API, broken manifest), porchr-ui says so and uses the next one.
 

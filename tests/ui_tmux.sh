@@ -267,7 +267,7 @@ wait_for "│둘째 줄" || fail "Alt+Enter로 줄을 바꿔야 한다"
 keys C-c; sleep 0.3
 has "첫 줄" && fail "Ctrl+C는 입력을 지워야 한다"
 LS="$("$BIN" ls)"; grep "$SID" <<<"$LS" | grep -q " idle " || fail "Ctrl+C가 에이전트에 닿으면 안 된다: $LS"
-pass "Alt+Enter 줄바꿈, Ctrl+C는 입력만 지우고 에이전트는 그대로 (불만 ④)"
+pass "Alt+Enter 줄바꿈, Ctrl+C는 입력만 지우고 에이전트는 그대로"
 
 keys Tab; wait_for "↑↓ 블록" || fail "Tab으로 대화 창에 가야 한다"
 has "▌ $TE" || fail "대화 창에 들어가면 마지막 블록이 골라져야 한다"
