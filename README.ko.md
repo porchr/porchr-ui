@@ -380,7 +380,7 @@ cargo build && cargo test
 - LLM API 호출, 로그인 토큰 다루기
 - agent CLI 출력 고치기 (보이는 모양만 바꾼다)
 - `~/.config`에 쓰기, tmux·터미널 설정 고치기
-- porchr-ui 안에 터미널 패인 두기: lazygit 같은 TUI는 사용자 멀티플렉서에서 띄운다
+- porchr-ui 안에 터미널 패인 두기: lazygit 같은 TUI는 사용자 멀티플렉서에서 띄운다 (아래 native 모드는 에이전트 자신의 TUI만 보인다)
 - 입력기 바꾸기, 폴더 만들기
 
 ## 아직 없는 것

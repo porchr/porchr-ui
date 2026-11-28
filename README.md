@@ -380,7 +380,7 @@ cargo build && cargo test
 - Call LLM APIs or handle login tokens
 - Edit what the agent CLI outputs (it changes only how it is shown)
 - Write to `~/.config`, or change your tmux or terminal config
-- Host terminal panes inside porchr-ui: run TUIs such as lazygit in your multiplexer
+- Host terminal panes inside porchr-ui: run TUIs such as lazygit in your multiplexer (native mode, below, shows only the agent's own TUI)
 - Switch input sources, or create folders
 
 ## Not yet
