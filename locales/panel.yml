@@ -1,5 +1,5 @@
 _version: 2
-# panel.rs·panel_api.rs: Lua 패널의 버퍼·창·배치 (플러그인 API 3, 로드맵 UP-2a2)
+# panel.rs·panel_api.rs: Lua 패널의 버퍼·창·배치 (플러그인 API 3)
 panel.no_buf:
   en: "No buffer %{id}"
   ko: "버퍼 %{id}가 없다"

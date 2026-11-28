@@ -1,4 +1,4 @@
-//! 화면 묶음 porchr-code의 세션 트리 플러그인 시험 (로드맵 UP-3, ADR-0039). 옆 저장소 porchr-code(`PORCHR_CODE_DIR`)와 porchr-nvim
+//! 화면 묶음 porchr-code의 세션 트리 플러그인 시험. 옆 저장소 porchr-code(`PORCHR_CODE_DIR`)와 porchr-nvim
 //! (`PORCHR_NVIM_DIR`)을 찾기(discover.rs)대로 읽은 호스트로 키·동작·그림을 본다. 트리가 Rust(tree.rs)였을 때의 단위 시험을 옮겼다.
 //! 키 하나마다 고리 한 번(on_ui → 그리기)을 돈다 (main.rs와 같다)
 use super::*;
@@ -86,7 +86,7 @@ impl T {
         let effects = if let Some(e) = st.overlay_key(&ev) {
             e
         } else if st.confirm_by_plugin() {
-            // 화면 묶음의 확인 창이 맡아 보이면 키는 그 창으로 (App::handle_key 차례, 로드맵 UP-6a2)
+            // 화면 묶음의 확인 창이 맡아 보이면 키는 그 창으로 (App::handle_key 차례)
             self.h.confirm_key(&ev, st)
         } else {
             match st.ask_key(&ev) {
@@ -262,7 +262,7 @@ fn nvim_fold_half_page_and_scope() {
     assert_eq!(t.rows().len(), 3, "H로 다시 아래만");
 }
 
-/// y r e c s A <A-j> (옛 y 복사·U-a·fork·sub·폴더 고르기 시험)
+/// y r e c s A <A-j> (옛 y 복사·이름 바꾸기·넓게·자리 옮기기·fork·sub·폴더 고르기 시험)
 #[test]
 fn nvim_yank_rename_wide_fork_sub_move_and_folder_pick() {
     let mut t = T::new(true, None, state());
@@ -581,7 +581,7 @@ fn icons_mail_step_and_spinner() {
     assert!(scr.contains("▾ \u{e5fe} /w/a (2)"), "nerd 폴더 아이콘 (theme 플러그인의 nerd 세트)\n{scr}");
 }
 
-/// 트리 플러그인이 놓은 이름표 기본값은 엔진에 있던 때(UP-2b 전)와 테마마다 같다 (`fixtures/theme-snapshot.tsv`)
+/// 트리 플러그인이 놓은 이름표 기본값은 엔진에 있던 때와 테마마다 같다 (`fixtures/theme-snapshot.tsv`)
 #[test]
 fn component_highlights_match_the_old_snapshot() {
     let _t = T::new(false, None, state());

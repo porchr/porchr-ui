@@ -1,7 +1,7 @@
-//! 대화 창 꾸미기 고리 (로드맵 UP-5b, 플러그인 API 3, ADR-0039): `porchr.transcript.decorate(kind, fn)`.
+//! 대화 창 꾸미기 고리 (플러그인 API 3): `porchr.transcript.decorate(kind, fn)`.
 //!
 //! 대화 글(에이전트 글·Markdown·도구 결과)은 엔진이 그리고, 그 둘레의 꾸밈 넷은 플러그인이 바꾼다: 블록 머리표(`block_marker`),
-//! 접힌 줄 글(`fold_summary`), 도구 요약 줄(`tool_summary`), 턴 끝 줄(`turn_end`). 원문 보기(`Y`)는 엔진에 남는다 (PHILOSOPHY 1·2).
+//! 접힌 줄 글(`fold_summary`), 도구 요약 줄(`tool_summary`), 턴 끝 줄(`turn_end`). 원문 보기(`Y`)는 엔진에 남는다 (바꾸는 것은 표현뿐, 원문은 늘 볼 수 있다).
 //!
 //! - 엔진은 블록의 사실과 엔진 기본 모양(`default`)을 담은 표(ctx)를 만든다. ctx는 화면 폭과 상관없다 (감기·자르기는 엔진)
 //! - **같은 ctx면 같은 결과로 본다**: 처음 그 ctx를 그릴 때만 Lua를 부르고 결과를 담아 둔다 (프레임마다 부르지 않는다: 블록이
@@ -9,7 +9,7 @@
 //!   고리를 놓거나 빼면 담아 둔 것을 비운다 (그래서 같은 함수를 다시 놓으면 다시 부른다)
 //! - 함수가 nil이면 엔진 기본 모양. 오류면 알리고 그 고리를 빼서 앞에 놓은 고리(없으면 엔진 기본)로 돈다
 //! - 꾸미기 함수는 글만 돌려준다 (그리는 중에 부른다): 그 안에서 `porchr.transcript.decorate`는 오류, 쌓은 동작·알림은 버린다(한 번 알린다)
-//! - 같은 종류를 둘이 놓으면 뒤가 이긴다 (ADR-0022). 같은 플러그인이 다시 놓으면 바꾼다. 읽다가 고장 난 플러그인이 놓거나 뺀 것은 되돌린다
+//! - 같은 종류를 둘이 놓으면 뒤가 이긴다. 같은 플러그인이 다시 놓으면 바꾼다. 읽다가 고장 난 플러그인이 놓거나 뺀 것은 되돌린다
 
 use crate::panel::Chunk;
 use mlua::{Function, Lua, LuaSerdeExt, RegistryKey, SerializeOptions, Value as LuaValue, WeakLua};

@@ -25,20 +25,20 @@ pub const CLIENT_NAME: &str = "porchr-ui";
 
 /// `core.hello`로 본 것
 pub struct Hello {
-    /// 프로토콜이 맞지 않거나 확인하지 못했다 (ADR-0012)
+    /// 프로토콜이 맞지 않거나 확인하지 못했다
     pub compat: Option<CompatWarning>,
-    /// 도는 코어와 깐 porchr의 버전이 다르다 (ADR-0029)
+    /// 도는 코어와 깐 porchr의 버전이 다르다
     pub gap: Option<porchr_client::VersionGap>,
 }
 
-/// 뒤에서 한 코어 호출의 답 (로드맵 U-b): 루프를 막지 않게 따로 부르고, 답은 main.rs 루프가 [`App::on_background`]로 받는다.
+/// 뒤에서 한 코어 호출의 답: 루프를 막지 않게 따로 부르고, 답은 main.rs 루프가 [`App::on_background`]로 받는다.
 /// 파일 후보는 CLI가 턴 중에 늦게 답할 수 있고, 권한 모드는 claude를 띄운 뒤에 바꿔서 몇 초 걸릴 수 있다
 pub enum Background {
     Files { session_id: String, query: String, result: Result<porchr_proto::rpc::FileSuggestionsResult> },
     PermissionMode { session_id: String, result: Result<porchr_proto::rpc::PermissionModeSetResult> },
-    /// 이어받기 (`session.adopt`, 로드맵 UP-6c2 adopt_api.rs): 보이는 이름(오류 글), 화면 플러그인의 콜백, 답
+    /// 이어받기 (`session.adopt`, adopt_api.rs): 보이는 이름(오류 글), 화면 플러그인의 콜백, 답
     Adopted { label: String, cb: Option<u64>, result: Result<porchr_proto::rpc::AdoptResult> },
-    /// 뒤에서 한 `porchr.fetch` (에이전트 세션 목록: 그 CLI 기록을 읽는 데 걸린다, 로드맵 UP-6c2): 콜백 번호와 답 (아니면 까닭 글)
+    /// 뒤에서 한 `porchr.fetch` (에이전트 세션 목록: 그 CLI 기록을 읽는 데 걸린다): 콜백 번호와 답 (아니면 까닭 글)
     Fetched { id: u64, result: std::result::Result<serde_json::Value, String> },
     /// 세션 지우기 (porchr#25): 묶음 번호와 보낸 지우기마다 (세션 id, 답). 코어는 받으면 바로 답한다
     Deleted { batch: u64, results: Vec<(String, Result<DeleteResult>)> },
@@ -69,11 +69,11 @@ pub enum Flow {
     Editor,
     /// 파일을 `$EDITOR`로 연다. 0으로 끝나면 `then` (main.rs)
     EditFile { path: String, then: Option<Effect> },
-    /// 플러그인을 다시 찾고 새 Lua 상태로 읽는다 (main.rs `reload_plugins`, 로드맵 UP-7)
+    /// 플러그인을 다시 찾고 새 Lua 상태로 읽는다 (main.rs `reload_plugins`)
     Reload,
 }
 
-/// 플러그인을 다시 찾을 때 쓰는 켤 때의 인자 (로드맵 UP-7: 처음 실행 창의 조작 고르기, `porchr.reload()`)
+/// 플러그인을 다시 찾을 때 쓰는 켤 때의 인자 (처음 실행 창의 조작 고르기, `porchr.reload()`)
 #[derive(Debug, Clone, Default)]
 pub struct PluginArgs {
     pub no_plugins: bool,
@@ -111,13 +111,13 @@ pub struct App {
     bg_tx: mpsc::UnboundedSender<Background>,
     bg_rx: Option<mpsc::UnboundedReceiver<Background>>,
     /// 권한 모드 바꾸기가 코어에서 도는 세션과 그동안 더 누른 수 (Shift+Tab을 빨리 여러 번 눌러도 세션마다 하나씩, 코어가 앞 것의
-    /// 결과에서 다음을 고른다. 다른 세션에서 누른 것은 따로 센다, 검토 R7)
+    /// 결과에서 다음을 고른다. 다른 세션에서 누른 것은 따로 센다)
     mode_busy: std::collections::HashMap<String, u32>,
     /// 지우는 중인 세션 묶음 (porchr#25): 다 지우면 알림 하나
     deletes: crate::deleting::DeleteBatches,
     /// 플러그인을 다시 찾을 때 쓰는 켤 때의 인자 (main.rs가 채운다)
     pub plugin_args: PluginArgs,
-    /// 읽은 조작 플러그인을 어디서 골랐나·그 이름 (처음 실행 창의 조작 고르기가 보인다, 로드맵 UP-7)
+    /// 읽은 조작 플러그인을 어디서 골랐나·그 이름 (처음 실행 창의 조작 고르기가 보인다)
     pub keymap_from: crate::discover::KeymapFrom,
     pub keymap_loaded: Option<String>,
     /// 마지막으로 안 처음 실행 창의 조작 답 (main.rs가 켤 때 채운다)
@@ -148,7 +148,7 @@ impl App {
                 Notifier { in_tmux: std::env::var_os("TMUX").is_some(), ..Default::default() }
             }
         };
-        // 화면 플러그인이 `porchr.state().notify`로 읽는다 (턴 끝 알림을 언제 낼지, 로드맵 UP-5c)
+        // 화면 플러그인이 `porchr.state().notify`로 읽는다 (턴 끝 알림을 언제 낼지)
         state.notifier = notifier.clone();
         if let Some(p) = plugin.as_mut() {
             // 읽는 동안 쌓인 일(콜백을 기다리는 동작, fetch)은 첫 고리에서
@@ -156,7 +156,7 @@ impl App {
             if !effects.is_empty() {
                 let _ = bg_tx.send(Background::Effects(effects));
             }
-            // 읽은 플러그인은 기록만 (로드맵 8b I7: 켤 때마다 뜨던 알림)
+            // 읽은 플러그인은 기록만 (켤 때마다 뜨던 알림)
             state.log(t!("app.plugins_loaded", names = p.loaded.join(", ")));
         }
         Self {
@@ -266,18 +266,18 @@ impl App {
         });
     }
 
-    /// 0.5초마다 (main.rs): 알림 창 지우기 등. 머리줄의 git 브랜치는 화면 플러그인이 읽는다 (로드맵 UP-5a, porchr-code statusline)
+    /// 0.5초마다 (main.rs): 알림 창 지우기 등. 머리줄의 git 브랜치는 화면 플러그인이 읽는다 (porchr-code statusline)
     pub fn tick(&mut self) {
         self.state.tick();
     }
 
-    /// 구독 사용량을 읽는다 (붙을 때, 다시 붙을 때, 사용량 창을 열 때, 로드맵 U-c). 그 뒤로는 `usage.changed`로 고친다.
+    /// 구독 사용량을 읽는다 (붙을 때, 다시 붙을 때, 사용량 창을 열 때). 그 뒤로는 `usage.changed`로 고친다.
     /// 옛 코어는 `usage.get`을 모른다: 그때는 지금 세션의 값만 쓴다
     pub async fn load_usage(&mut self) {
         match self.client.call_as::<_, porchr_proto::rpc::UsageResult>(method::USAGE_GET, json!({})).await {
             Ok(r) => self.state.usage.set_all(r.agents),
             Err(e) => {
-                // 옛 코어: 앞 코어(더 새 것)에서 받은 값을 버리고 이 세션의 값으로 (굳지 않게), 기록은 한 번만 (검토 R5)
+                // 옛 코어: 앞 코어(더 새 것)에서 받은 값을 버리고 이 세션의 값으로 (굳지 않게), 기록은 한 번만
                 if e.downcast_ref::<porchr_client::mux::CallError>().is_some_and(|c| c.0.code == porchr_proto::rpc::code::METHOD_NOT_FOUND) {
                     self.state.usage.agents.clear();
                     if std::mem::replace(&mut self.state.usage.unsupported, true) {
@@ -365,7 +365,7 @@ impl App {
             },
             Background::PermissionMode { session_id, result } => {
                 let more = self.mode_busy.remove(&session_id).unwrap_or(0);
-                // 다른 세션으로 옮긴 뒤 온 답이면 알림에 그 세션 이름을 붙인다 (검토 R7)
+                // 다른 세션으로 옮긴 뒤 온 답이면 알림에 그 세션 이름을 붙인다
                 let here = session_id == self.state.session_id;
                 let name: String = self.state.sessions.get(&session_id).map(crate::sessions::label).unwrap_or_else(|| session_id.chars().take(8).collect());
                 let ok = match result {
@@ -405,7 +405,7 @@ impl App {
         vec![]
     }
 
-    /// 세션을 fork하고 새 세션으로 간다 (`session.fork`, ADR-0038 결정 5). 새 세션은 프로세스 없이 생기고 첫 질문 때 앞 대화를 이어받아 뜬다.
+    /// 세션을 fork하고 새 세션으로 간다 (`session.fork`). 새 세션은 프로세스 없이 생기고 첫 질문 때 앞 대화를 이어받아 뜬다.
     /// `then_prompt`면 그 글을 새 세션에 보낸다 (이어 가기가 막혀 충돌 창에서 fork를 골랐다: 앞 세션 입력창의 그 글은 비운다)
     async fn fork_session(&mut self, session_id: String, then_prompt: Option<String>) {
         let r = self.client.call_as::<_, porchr_proto::rpc::ForkResult>(method::SESSION_FORK, SessionRef { session_id: session_id.clone() }).await;
@@ -417,7 +417,7 @@ impl App {
             }
         };
         if let Err(e) = self.attach(&r.session_id).await {
-            // 옮기지 못했으면 막혔던 글은 앞 세션 입력창에 그대로 (검토 R2)
+            // 옮기지 못했으면 막혔던 글은 앞 세션 입력창에 그대로
             self.state.error(t!("app.fork_switch_failed", id = short_id(&r.session_id), error = format!("{e:#}")));
             return;
         }
@@ -444,9 +444,9 @@ impl App {
     /// 키 하나. 답 창이 포커스를 가졌으면 답 창이 먼저 (플러그인 키맵보다 먼저).
     /// 그다음 플러그인이 있으면 플러그인 키맵, 없으면 내장 키맵
     pub fn handle_key(&mut self, key: &ratatui::crossterm::event::KeyEvent) -> Vec<Effect> {
-        // 한글 입력 상태의 Ctrl+ㅜ는 Ctrl+n이다 (termkeys.rs, 로드맵 T-3). 모든 키 처리 앞에서 바꾼다
+        // 한글 입력 상태의 Ctrl+ㅜ는 Ctrl+n이다 (termkeys.rs). 모든 키 처리 앞에서 바꾼다
         let key = &crate::termkeys::normalize(key);
-        // 사용자가 누른 키: 답(답 창 플러그인·엔진 동작 permission.allow 등)을 받을 수 있는 때 (로드맵 UP-6a, ask_api.rs)
+        // 사용자가 누른 키: 답(답 창 플러그인·엔진 동작 permission.allow 등)을 받을 수 있는 때 (ask_api.rs)
         self.state.ask_gate.borrow_mut().user_input(true);
         // 엔진이 지키는 창(처음 실행 창·확인 창)·찾기 줄이 떠 있으면 그것이 모든 키를 먼저 받는다
         let effects = self.handle_key_inner(key);
@@ -456,11 +456,11 @@ impl App {
         effects
     }
 
-    /// 모드·포커스가 바뀌었으면 플러그인의 `porchr.on_ui`에 알린다 (로드맵 T-3b). main.rs 루프가 그리기 직전에 부른다.
+    /// 모드·포커스가 바뀌었으면 플러그인의 `porchr.on_ui`에 알린다. main.rs 루프가 그리기 직전에 부른다.
     /// 플러그인 배치 함수도 여기서 (화면 크기 `screen`, 플러그인 API 3)
     pub fn fire_ui(&mut self, screen: ratatui::layout::Rect) -> Vec<Effect> {
-        // 자동완성 설명 창을 보일 때가 됐나: 플러그인이 없어도 고리마다 (그때가 지난 채 남으면 깨어날 때가 지난 시각이라 고리가 쉬지 않았다,
-        // 로드맵 UP-6b 검토 N1). 플러그인 호스트도 처음에 다시 본다 (같은 결과)
+        // 자동완성 설명 창을 보일 때가 됐나: 플러그인이 없어도 고리마다 (그때가 지난 채 남으면 깨어날 때가 지난 시각이라 고리가 쉬지 않았다).
+        // 플러그인 호스트도 처음에 다시 본다 (같은 결과)
         if let Some(m) = self.state.completion.as_mut() {
             m.settle_docs(std::time::Instant::now());
         }
@@ -499,10 +499,10 @@ impl App {
         self.plugin.as_ref().is_none_or(|p| p.mouse)
     }
 
-    /// 마우스 (로드맵 UP-2b): 왼쪽 단추 누르기는 누른 창으로 포커스·버튼·`on_click`, 휠은 그 창을 넘긴다. 맨 위 창부터 찾는다.
+    /// 마우스: 왼쪽 단추 누르기는 누른 창으로 포커스·버튼·`on_click`, 휠은 그 창을 넘긴다. 맨 위 창부터 찾는다.
     /// 처음 실행 창·확인 창·찾기 줄이 떠 있으면 받지 않는다 (`UiState::overlay_open`). 대화 창·입력창 안의 글자 커서·끌어 고르기는 아직 없다 (porchr-ui#11)
     pub fn handle_mouse(&mut self, ev: &ratatui::crossterm::event::MouseEvent) -> Vec<Effect> {
-        // 사용자가 누른 마우스도 답을 받을 수 있는 때 (로드맵 UP-6a)
+        // 사용자가 누른 마우스도 답을 받을 수 있는 때
         self.state.ask_gate.borrow_mut().user_input(true);
         let effects = self.handle_mouse_inner(ev);
         self.state.ask_gate.borrow_mut().user_input(false);
@@ -516,7 +516,7 @@ impl App {
         }
         let at = ratatui::layout::Position::new(ev.column, ev.row);
         let Some(win) = self.state.mouse_wins.iter().rev().find(|(_, r)| r.contains(at)).map(|(n, _)| *n) else { return vec![] };
-        // 엔진의 최소판 답 고르기는 엔진이 받는다 (그 밑에 맡지 않은 플러그인 답 창이 있어도, 로드맵 UP-6a)
+        // 엔진의 최소판 답 고르기는 엔진이 받는다 (그 밑에 맡지 않은 플러그인 답 창이 있어도)
         let lua = !win.is_builtin() && !(win == crate::wins::WinName::PERMISSION && self.state.ask_minimal_keys());
         match ev.kind {
             MouseEventKind::Down(MouseButton::Left) if lua => match self.plugin.as_mut() {
@@ -524,7 +524,7 @@ impl App {
                 None => vec![],
             },
             MouseEventKind::Down(MouseButton::Left) => {
-                // 포커스를 받는 창만 (머리줄·바닥 줄·진행 줄·작업 줄은 키를 받지 않는다, 검토 R2)
+                // 포커스를 받는 창만 (머리줄·바닥 줄·진행 줄·작업 줄은 키를 받지 않는다)
                 if win.focusable() && self.state.usable(win) == win {
                     self.state.set_focus(win);
                 }
@@ -554,13 +554,13 @@ impl App {
             }
             return effects;
         }
-        // 화면 플러그인의 처음 실행 창이 맡아 보이면 키는 모두 그 창으로 (로드맵 UP-6c2: 켤 때 다른 것보다 먼저 뜬다)
+        // 화면 플러그인의 처음 실행 창이 맡아 보이면 키는 모두 그 창으로 (켤 때 다른 것보다 먼저 뜬다)
         if self.state.setup_by_plugin() {
             if let Some(p) = self.plugin.as_mut() {
                 return p.setup_key(key, &mut self.state);
             }
         }
-        // 화면 플러그인의 확인 창이 맡아 보이면 키는 모두 그 창으로 (로드맵 UP-6a2: 옛 엔진 확인 창처럼 확인 창이 먼저)
+        // 화면 플러그인의 확인 창이 맡아 보이면 키는 모두 그 창으로 (옛 엔진 확인 창처럼 확인 창이 먼저)
         if self.state.confirm_by_plugin() {
             if let Some(p) = self.plugin.as_mut() {
                 return p.confirm_key(key, &mut self.state);
@@ -578,7 +578,7 @@ impl App {
     /// 다음에 깨어나야 할 때 (which-key 창, 본문에서 복사한 곳 칠하기가 끝날 때, 화면 플러그인 창의 도는 글(anim)의 다음 칸)
     pub fn deadline(&self) -> Option<std::time::Instant> {
         let plugin = self.plugin.as_ref().and_then(|p| p.deadline(&self.state));
-        // 턴 중에는 경과 초가 바뀔 때 (진행 줄을 그리는 플러그인이 on_ui("status")로 받는다, 로드맵 UP-5a)
+        // 턴 중에는 경과 초가 바뀔 때 (진행 줄을 그리는 플러그인이 on_ui("status")로 받는다)
         let second = self.plugin.as_ref().and_then(|_| crate::status_api::next_second(&self.state));
         let plugin = [plugin, second].into_iter().flatten().min();
         let docs = self.state.completion.as_ref().and_then(|m| m.docs_deadline());
@@ -591,7 +591,7 @@ impl App {
         let mut effects: Vec<Effect> = vec![];
         if let Some(p) = self.plugin.as_mut() {
             p.on_deadline(&mut self.state);
-            // 플러그인 타이머 (porchr.timer, 로드맵 UP-2b)
+            // 플러그인 타이머 (porchr.timer)
             effects.extend(p.fire_timers(&mut self.state));
         }
         let now = std::time::Instant::now();
@@ -605,8 +605,8 @@ impl App {
         self.state.try_pending_hit();
     }
 
-    /// `core.hello`로 프로토콜 버전을 맞춰 본다 (ADR-0012). 맞지 않으면 경고를 돌려주고, UI는 그대로 돈다.
-    /// 깐 porchr(`porchr --version`)와 도는 코어의 버전도 견준다 (ADR-0029)
+    /// `core.hello`로 프로토콜 버전을 맞춰 본다. 맞지 않으면 경고를 돌려주고, UI는 그대로 돈다.
+    /// 깐 porchr(`porchr --version`)와 도는 코어의 버전도 견준다
     pub async fn hello(client: &MuxClient) -> Hello {
         match client.hello(CLIENT_NAME, env!("CARGO_PKG_VERSION")).await {
             Ok(h) => {
@@ -656,7 +656,7 @@ impl App {
         self.state.core_gap = hello.gap;
     }
 
-    /// 세션 이벤트를 처음부터 받는다 (UI를 다시 켜면 그동안의 내용이 다 보인다: S5)
+    /// 세션 이벤트를 처음부터 받는다 (UI를 다시 켜면 그동안의 내용이 다 보인다)
     pub async fn subscribe(client: &MuxClient, session: &str) -> Result<SubscribeResult> {
         client.call_as(method::EVENTS_SUBSCRIBE, SubscribeParams { session_id: session.into(), after_seq: Some(0) }).await
     }
@@ -674,7 +674,7 @@ impl App {
         Self::create_in(client, cwd, permission_mode, None).await
     }
 
-    /// `parent`가 있으면 그 main의 sub로 (ADR-0018). sub의 권한 모드는 코어가 부모 것으로 정한다 (모드를 주면 부모와 같아야 한다)
+    /// `parent`가 있으면 그 main의 sub로. sub의 권한 모드는 코어가 부모 것으로 정한다 (모드를 주면 부모와 같아야 한다)
     pub async fn create_in(client: &MuxClient, cwd: &str, permission_mode: Option<String>, parent: Option<String>) -> Result<String> {
         let r: CreateResult = client
             .call_as(method::SESSION_CREATE, CreateParams { agent: "claude".into(), cwd: cwd.into(), permission_mode, parent_session_id: parent })
@@ -682,7 +682,7 @@ impl App {
         Ok(r.session_id)
     }
 
-    /// 다시 붙어서 마지막으로 받은 seq 다음부터 이어받는다 (ADR-0012).
+    /// 다시 붙어서 마지막으로 받은 seq 다음부터 이어받는다.
     /// autostart가 false면 코어가 다시 뜰 때까지 기다리기만 한다 (사용자가 일부러 끈 코어를 UI가 되살리지 않게)
     pub async fn reconnect(&mut self, autostart: bool) -> Result<mpsc::Receiver<Notification>> {
         let (client, rx) = MuxClient::connect(&self.paths, autostart).await?;
@@ -715,7 +715,7 @@ impl App {
         Ok(rx)
     }
 
-    /// 흐름 목록을 읽는다 (붙을 때, 다시 붙을 때, ADR-0036). 그 뒤로는 `flows.changed`·`flows.removed`로 고친다. 옛 코어는 `flow.list`를 모른다
+    /// 흐름 목록을 읽는다 (붙을 때, 다시 붙을 때). 그 뒤로는 `flows.changed`·`flows.removed`로 고친다. 옛 코어는 `flow.list`를 모른다
     pub async fn load_flows(&mut self) {
         match self.client.call_as::<_, FlowListResult>(method::FLOW_LIST, json!({})).await {
             Ok(r) => {
@@ -742,7 +742,7 @@ impl App {
         }
     }
 
-    /// 처음 실행 창에서 고른 조작 플러그인 (코어 `setup.get`의 `keymap`, 로드맵 UP-7). 옛 코어·읽지 못하면 None (플러그인 찾기는 기본으로)
+    /// 처음 실행 창에서 고른 조작 플러그인 (코어 `setup.get`의 `keymap`). 옛 코어·읽지 못하면 None (플러그인 찾기는 기본으로)
     pub async fn setup_keymap_answer(client: &MuxClient) -> Option<String> {
         Self::read_keymap_answer(client).await.ok().flatten()
     }
@@ -752,9 +752,9 @@ impl App {
         Ok(r.keymap.filter(|k| porchr_proto::valid_keymap_name(k)))
     }
 
-    /// 처음 실행 창 (7-1a, ADR-0024). `auto`: 켤 때 부른다. 답도 설정 파일 값도 없는 에이전트가 있을 때만 띄운다.
+    /// 처음 실행 창. `auto`: 켤 때 부른다. 답도 설정 파일 값도 없는 에이전트가 있을 때만 띄운다.
     /// 아니면(동작 `setup.permission`) 첫 에이전트로 늘 연다. `by_user`: 사용자가 누른 키·마우스로 부른 동작 (setup_api.rs)
-    /// 켤 때(`auto`)가 처음 실행이면(권한 모드를 정할 에이전트가 있다) 조작 고르기 쪽이 먼저다 (로드맵 UP-7: 조작 답이 없고, 적은 조작
+    /// 켤 때(`auto`)가 처음 실행이면(권한 모드를 정할 에이전트가 있다) 조작 고르기 쪽이 먼저다 (조작 답이 없고, 적은 조작
     /// 플러그인이 없고, 고를 것이 둘 이상일 때)
     pub async fn load_setup(&mut self, auto: bool, by_user: bool) {
         match self.client.call_as::<_, porchr_proto::SetupResult>(method::SETUP_GET, json!({})).await {
@@ -791,7 +791,7 @@ impl App {
         }
     }
 
-    /// 조작 고르기 쪽 (로드맵 UP-7): 깔린 조작 플러그인과 지금 답·읽은 것·적은 것이 이기나. `--no-plugins`·`--no-keymap`이면 없다
+    /// 조작 고르기 쪽: 깔린 조작 플러그인과 지금 답·읽은 것·적은 것이 이기나. `--no-plugins`·`--no-keymap`이면 없다
     fn keymap_page(&self, answer: Option<String>, then_permission: bool) -> Option<crate::setup::KeymapPage> {
         use crate::discover::KeymapFrom;
         if self.plugin_args.no_plugins || self.plugin_args.no_keymap {
@@ -813,7 +813,7 @@ impl App {
     }
 
     /// 코어 알림. 플러그인의 이벤트 함수가 동작을 부르면 그 일을 돌려준다.
-    /// 이벤트는 RawEvent로 받는다: 모르는 종류(더 새 코어)도 seq는 기억하고 플러그인에는 넘긴다 (ADR-0012)
+    /// 이벤트는 RawEvent로 받는다: 모르는 종류(더 새 코어)도 seq는 기억하고 플러그인에는 넘긴다
     pub fn on_notification(&mut self, n: Notification) -> Vec<Effect> {
         if n.method == notify::BOARD_CHANGED {
             // 모든 연결에 온다 (다른 세션의 보드도). 지금 세션 것만 받는다
@@ -830,20 +830,20 @@ impl App {
                 for a in r.agents {
                     self.state.setup.update(a);
                 }
-                // 조작 답 (로드맵 UP-7): 떠 있는 조작 고르기 쪽의 "(지금)"과 다시 읽을 때 쓸 답
+                // 조작 답: 떠 있는 조작 고르기 쪽의 "(지금)"과 다시 읽을 때 쓸 답
                 self.state.setup.update_keymap(r.keymap.clone());
                 self.keymap_answer = r.keymap;
             }
             return vec![];
         }
-        // 흐름 (ADR-0036): 모든 연결에 온다 (흐름 보기 창은 화면 플러그인이 on_ui("flows")로 다시 그린다)
+        // 흐름: 모든 연결에 온다 (흐름 보기 창은 화면 플러그인이 on_ui("flows")로 다시 그린다)
         if n.method == notify::FLOWS_CHANGED {
             if let Ok(f) = serde_json::from_value::<porchr_proto::FlowInfo>(n.params) {
                 self.state.sessions.update_flow(f);
             }
             return vec![];
         }
-        // 구독 사용량 (로드맵 U-c): 모든 연결에 온다 (어느 세션이 알렸든)
+        // 구독 사용량: 모든 연결에 온다 (어느 세션이 알렸든)
         if n.method == notify::USAGE_CHANGED {
             if let Ok(u) = serde_json::from_value::<porchr_proto::rpc::AgentUsage>(n.params) {
                 self.state.usage.update(u);
@@ -897,7 +897,7 @@ impl App {
         if n.method == notify::SESSIONS_CHANGED {
             if let Ok(info) = serde_json::from_value::<SessionInfo>(n.params) {
                 // 새로 생긴 답 대기(권한 요청·질문)는 sessions.waits에, 턴을 마친 세션은 sessions.ended에 적혀 화면 플러그인이 받는다
-                // (언제·어떤 글로 알릴지는 플러그인: 화면 묶음 porchr-code의 notify, 로드맵 UP-5c·UP-6a)
+                // (언제·어떤 글로 알릴지는 플러그인: 화면 묶음 porchr-code의 notify)
                 self.state.sessions.update(info);
             }
             return vec![];
@@ -912,14 +912,14 @@ impl App {
         if !self.state.apply_event(&ev) {
             return vec![];
         }
-        // 보던 세션에서 `/clear`로 새 세션이 열렸다 (ADR-0033): 그리로 옮겨 간다. 지난 이벤트를 다시 받는 동안은 옮기지 않는다
+        // 보던 세션에서 `/clear`로 새 세션이 열렸다: 그리로 옮겨 간다. 지난 이벤트를 다시 받는 동안은 옮기지 않는다
         // (그 세션을 나중에 열면 끝의 이어짐 줄에서 Enter로 간다)
         let follow = (ev.seq > self.state.replay_seq && ev.kind == "session_cleared")
             .then(|| ev.payload.get("clearedTo").and_then(|v| v.as_str()).map(String::from))
             .flatten()
             .map(Effect::FollowCleared);
         let follow_flow = flow_follow_target(&ev, self.state.replay_seq).map(|h| Effect::FollowFlow(Box::new(h)));
-        // 턴 끝 데스크톱 알림은 화면 플러그인이 낸다 (로드맵 UP-5c: porchr-code notify가 이 이벤트를 받아 porchr.desktop_notify)
+        // 턴 끝 데스크톱 알림은 화면 플러그인이 낸다 (porchr-code notify가 이 이벤트를 받아 porchr.desktop_notify)
         let mut effects = match self.plugin.as_mut() {
             Some(p) => p.on_event(&ev, &mut self.state),
             None => vec![],
@@ -957,7 +957,7 @@ impl App {
                 let prog = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
                 let r = std::process::Command::new(prog).arg(&target).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
                 match r {
-                    // 브라우저·앱이 열리는 것이 보이니 기록만 (로드맵 8b I7)
+                    // 브라우저·앱이 열리는 것이 보이니 기록만
                     Ok(_) => self.state.log(t!("app.opened", target = target)),
                     Err(e) => self.state.error(t!("app.open_failed", program = prog, error = e)),
                 }
@@ -974,7 +974,7 @@ impl App {
                 return Flow::Continue;
             }
             // 플러그인이 코어에 묻는 읽기 (porchr.fetch): 답이나 오류를 콜백으로
-            // 에이전트 세션 목록은 뒤에서 (그 CLI 기록을 읽는 데 걸린다: 루프를 막지 않게, 로드맵 UP-6c2 adopt_api.rs)
+            // 에이전트 세션 목록은 뒤에서 (그 CLI 기록을 읽는 데 걸린다: 루프를 막지 않게, adopt_api.rs)
             Effect::Fetch { name, args, id } if name == "agent_sessions" && self.state.connected => {
                 match crate::adopt_api::list_params(&args, &self.state) {
                     Ok(params) => {
@@ -1005,9 +1005,9 @@ impl App {
                     Err(t!("app.fetch_disconnected").into_owned())
                 } else {
                     match name.as_str() {
-                        // porchr.sessions()와 같은 모양 (검토 R9)
+                        // porchr.sessions()와 같은 모양
                         "sessions" => Self::session_list(&self.client).await.map_err(|e| format!("{e:#}")).map(|l| serde_json::Value::Array(l.iter().map(|i| crate::plugin::session_json(i, &self.state)).collect())),
-                        // 그 세션의 맥락 보드 (porchr.board()·board_sections()와 같은 모양, 로드맵 UP-6b2: 앞 세션 보드에서 가져오기 창). 세션을 주지 않으면 지금 세션
+                        // 그 세션의 맥락 보드 (porchr.board()·board_sections()와 같은 모양, 앞 세션 보드에서 가져오기 창). 세션을 주지 않으면 지금 세션
                         "board" => {
                             let session = args.get("session").and_then(|v| v.as_str()).map(String::from).unwrap_or_else(|| self.state.session_id.clone());
                             self.client
@@ -1025,7 +1025,7 @@ impl App {
                             },
                             Err(e) => Err(e),
                         },
-                        // 세션 찾기 (로드맵 UP-6c, search_api.rs): 코어 색인. 묻지 못하면 창에 그대로 보일 까닭 글
+                        // 세션 찾기 (search_api.rs): 코어 색인. 묻지 못하면 창에 그대로 보일 까닭 글
                         "search" => match crate::search_api::params(&args) {
                             Ok(p) => self
                                 .client
@@ -1070,7 +1070,7 @@ impl App {
                             p.after_submit(&mut self.state);
                         }
                     }
-                    // 그 대화가 porchr 밖에서 열려 있어 이어 가지 않았다 (ADR-0038 결정 4): 충돌 창. 글은 입력창에 남는다
+                    // 그 대화가 porchr 밖에서 열려 있어 이어 가지 않았다: 충돌 창. 글은 입력창에 남는다
                     Err(e) if rpc_code(&e) == Some(porchr_proto::rpc::code::AGENT_SESSION_OPEN) => self.state.prompt_conflict(text, rpc_message(&e)),
                     // 기록이 지워졌다·다른 세션이 가졌다: 코어 글(까닭과 할 수 있는 것) 그대로 (세션에도 같은 글의 오류 블록이 남는다)
                     Err(e) => self.state.error(t!("app.send_failed", error = format!("{e:#}"))),
@@ -1181,7 +1181,7 @@ impl App {
             Effect::BoardAdd { kind, text, detail, seq, cb } => {
                 let params = BoardAddParams { session_id: sid, kind, text, detail, seq, tool_call_id: None, by: Some(CLIENT_NAME.into()), launch_id: None };
                 match self.client.call_as::<_, BoardItemResult>(method::BOARD_ADD, params).await {
-                    // 더한 항목(커서를 둘 곳)을 콜백에: 보드 창 플러그인이 그 항목에 커서를 두고, 보드가 안 보이면 알린다 (로드맵 UP-4)
+                    // 더한 항목(커서를 둘 곳)을 콜백에: 보드 창 플러그인이 그 항목에 커서를 두고, 보드가 안 보이면 알린다
                     Ok(r) => self.plugin_answer(cb, true, json!({"id": r.item.id, "kind": r.item.kind.name(), "text": r.item.text})),
                     Err(e) => {
                         let m = t!("app.board_add_failed", error = format!("{e:#}")).into_owned();
@@ -1359,17 +1359,17 @@ impl App {
     async fn switch_to_new_session(&mut self, cwd: Option<String>, parent: Option<String>) -> Result<()> {
         let old = self.state.session_id.clone();
         let cwd = cwd.unwrap_or_else(|| self.state.cwd.clone());
-        // sub는 부모의 권한 모드를 따른다: `--permission-mode`로 띄운 porchr-ui의 모드를 넘기지 않는다 (ADR-0035 결정 1)
+        // sub는 부모의 권한 모드를 따른다: `--permission-mode`로 띄운 porchr-ui의 모드를 넘기지 않는다
         let mode = if parent.is_some() { None } else { self.new_session_mode.clone() };
         let id = Self::create_in(&self.client, &cwd, mode, parent).await?;
         self.attach(&id).await?;
-        // 화면이 바뀌니 기록만 (로드맵 8b I7: 세션을 바꿀 때마다 뜨던 알림이 찾기 창을 덮었다)
+        // 화면이 바뀌니 기록만 (세션을 바꿀 때마다 뜨던 알림이 찾기 창을 덮었다)
         self.state.log(t!("app.new_session", id = short_id(&id), old = short_id(&old)));
         Ok(())
     }
 
     /// 트리 차례를 바꾸지 못했다. 옛 코어는 메서드를 모른다
-    /// 플러그인 동작의 콜백을 코어의 답과 함께 부른다 (보드 동작, 로드맵 UP-4). 그 함수가 쌓은 일은 다음 고리에서
+    /// 플러그인 동작의 콜백을 코어의 답과 함께 부른다 (보드 동작). 그 함수가 쌓은 일은 다음 고리에서
     fn plugin_answer(&mut self, cb: Option<u64>, ok: bool, value: serde_json::Value) {
         let (Some(id), Some(p)) = (cb, self.plugin.as_mut()) else { return };
         let more = p.callback(id, ok, Some(value), &mut self.state);
@@ -1386,7 +1386,7 @@ impl App {
         }
     }
 
-    /// 폴더 차례를 읽는다 (붙을 때, 다시 붙을 때, 로드맵 U-a). 그 뒤로는 `folders.changed`로 고친다. 옛 코어는 `folder.order`를 모른다
+    /// 폴더 차례를 읽는다 (붙을 때, 다시 붙을 때). 그 뒤로는 `folders.changed`로 고친다. 옛 코어는 `folder.order`를 모른다
     /// (그러면 이름순 그대로)
     pub async fn load_folder_order(&mut self) {
         match self.client.call_as::<_, porchr_proto::rpc::FolderOrder>(method::FOLDER_ORDER, json!({})).await {
@@ -1460,7 +1460,7 @@ impl App {
         }
     }
 
-    /// 지금 세션이 지워졌다: 바로 전 세션 → 가장 최근 세션 → 같은 폴더에 새 세션 (사용자 결정). 돌려주는 값: 간 세션 이름
+    /// 지금 세션이 지워졌다: 바로 전 세션 → 가장 최근 세션 → 같은 폴더에 새 세션. 돌려주는 값: 간 세션 이름
     async fn leave_removed(&mut self) -> Result<String> {
         let gone = self.state.session_id.clone();
         let id = match self.state.next_after_removal() {
@@ -1471,14 +1471,14 @@ impl App {
         if self.state.prev_session.as_deref() == Some(gone.as_str()) {
             self.state.prev_session = None;
         }
-        // attach가 넣어 둔 지운 세션의 쓰던 글·마크는 쓸 일이 없다 (검토 R4)
+        // attach가 넣어 둔 지운 세션의 쓰던 글·마크는 쓸 일이 없다
         self.state.other_inputs.remove(&gone);
         self.state.other_browse.remove(&gone);
         self.state.other_marks.remove(&gone);
         Ok(self.state.sessions.get(&id).map(crate::sessions::label).unwrap_or_else(|| t!("app.new_session_label", id = short_id(&id)).into_owned()))
     }
 
-    /// `/clear`로 열린 새 세션으로 옮겨 간다 (ADR-0033). 입력창의 쓰던 글은 같이 간다 (보낸 `/clear` 뒤에 이어 쓰던 글이다)
+    /// `/clear`로 열린 새 세션으로 옮겨 간다. 입력창의 쓰던 글은 같이 간다 (보낸 `/clear` 뒤에 이어 쓰던 글이다)
     async fn follow_cleared(&mut self, to: &str) -> Result<()> {
         let input = std::mem::take(&mut self.state.input);
         let marks = std::mem::take(&mut self.state.input_marks);
@@ -1503,7 +1503,7 @@ impl App {
         let old = self.state.session_id.clone();
         self.attach(id).await?;
         let name = self.state.sessions.get(id).map(crate::sessions::label).unwrap_or_else(|| short_id(id));
-        // 화면이 바뀌니 기록만 (로드맵 8b I7)
+        // 화면이 바뀌니 기록만
         self.state.log(t!("app.switched_session", name = name, old = short_id(&old)));
         Ok(())
     }
@@ -1534,7 +1534,7 @@ impl App {
     }
 }
 
-/// porchr-ui 가장자리에서 tmux 패인으로 넘어간다 (vim-tmux-navigator와 같다, ADR-0017). tmux 안이 아니면 아무것도 하지 않는다.
+/// porchr-ui 가장자리에서 tmux 패인으로 넘어간다 (vim-tmux-navigator와 같다). tmux 안이 아니면 아무것도 하지 않는다.
 /// 사용자 tmux가 이 패인에 Ctrl+h/j/k/l을 넘기려면 `is_vim`에 porchr-ui가 있어야 한다
 fn tmux_select_pane(dir: char) {
     if std::env::var_os("TMUX").is_none() {
@@ -1549,7 +1549,7 @@ fn tmux_select_pane(dir: char) {
     let _ = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
 }
 
-/// 보던 단계가 다음 단계로 넘어갔나 (ADR-0036 결정 7, 로드맵 P4-3b): 이 세션이 앞 단계인 실시간 이어짐 이벤트면 다음 단계.
+/// 보던 단계가 다음 단계로 넘어갔나: 이 세션이 앞 단계인 실시간 이어짐 이벤트면 다음 단계.
 /// 지난 이벤트를 다시 받는 동안(`replay_seq`까지)은 아니다 (`/clear` 따라가기와 같다). 다음 단계 쪽 이벤트(맨 앞 줄)도 아니다
 pub fn flow_follow_target(ev: &RawEvent, replay_seq: u64) -> Option<porchr_proto::FlowHandoff> {
     if ev.seq <= replay_seq || ev.kind != "flow_handoff" {
@@ -1572,7 +1572,7 @@ mod tests {
     use crate::model::tests::{handoff, raw};
     use porchr_proto::HandoffBy;
 
-    /// 따라가기는 실시간이고 이 세션이 앞 단계인 이벤트만 (로드맵 P4-3b 검토 R11)
+    /// 따라가기는 실시간이고 이 세션이 앞 단계인 이벤트만
     #[test]
     fn follows_only_live_handoffs_out_of_this_session() {
         // 시험 이벤트의 세션은 "s"

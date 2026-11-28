@@ -1,4 +1,4 @@
-//! 화면 묶음 porchr-code의 상태 줄 플러그인 시험 (로드맵 UP-5a, ADR-0039): 머리줄·진행 줄·작업 줄·sub 줄·바닥 안내 줄.
+//! 화면 묶음 porchr-code의 상태 줄 플러그인 시험: 머리줄·진행 줄·작업 줄·sub 줄·바닥 안내 줄.
 //! 옆 저장소 porchr-code(`PORCHR_CODE_DIR`)와 porchr-nvim(`PORCHR_NVIM_DIR`)을 찾기(discover.rs)대로 읽은 호스트로 그림을 본다.
 //! 이것들이 Rust(view.rs)였을 때의 단위 시험을 옮겼다. 그릴 때마다 고리 한 번(on_ui → 그리기)을 돈다 (main.rs와 같다)
 use super::*;
@@ -516,10 +516,10 @@ fn notices_float_top_right_and_footer_keeps_hints() {
     let scr = s.screen(100, 20);
     assert!(!scr.contains("Enter 보내기"), "바닥 줄을 끄면 안 보인다\n{scr}");
     assert!(scr.lines().nth(18).unwrap().starts_with('└'), "그 줄만큼 입력창이 내려온다\n{scr}");
-    assert_eq!(header_of(&scr, "9da9b80e").0, 19, "머리줄은 입력창 아래, 맨 아래 줄 (ADR-0019)\n{scr}");
+    assert_eq!(header_of(&scr, "9da9b80e").0, 19, "머리줄은 입력창 아래, 맨 아래 줄\n{scr}");
 }
 
-/// statusline 플러그인이 없으면(또는 머리줄 창을 열지 않으면) 머리줄 자리에 엔진의 최소 상태 한 줄 (ADR-0039 최소판)
+/// statusline 플러그인이 없으면(또는 머리줄 창을 열지 않으면) 머리줄 자리에 엔진의 최소 상태 한 줄
 #[test]
 fn engine_status_line_without_the_plugin() {
     let mut s = state_with("multiturn", false);
@@ -637,7 +637,7 @@ fn buttons_at_both_ends_of_the_header() {
     assert!(!s.screen(120, 20).contains('◨'));
 }
 
-/// 입력창 제목 (로드맵 UP-5c): statusline이 엔진 창 input의 제목을 ` 입력 · NORMAL · d2 `로 정한다 (테두리·여백은 엔진 기본 그대로).
+/// 입력창 제목: statusline이 엔진 창 input의 제목을 ` 입력 · NORMAL · d2 `로 정한다 (테두리·여백은 엔진 기본 그대로).
 /// 누르는 중인 키는 입력창에 포커스가 있을 때만, 키를 누른 그 프레임에 (on_ui keys). 조작 플러그인이 없으면 ` 입력 `
 #[test]
 fn input_title_shows_mode_and_pending_keys() {

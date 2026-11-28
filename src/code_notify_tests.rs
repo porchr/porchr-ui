@@ -1,4 +1,4 @@
-//! 화면 묶음 porchr-code의 데스크톱 알림 플러그인 시험 (로드맵 UP-5c, ADR-0039): 턴 끝 알림을 언제·어떤 글로 낼지. 내보내기
+//! 화면 묶음 porchr-code의 데스크톱 알림 플러그인 시험: 턴 끝 알림을 언제·어떤 글로 낼지. 내보내기
 //! (`[ui] notify` 방법·tmux 감싸기)는 엔진(sessions.rs `Notifier::sequence_for`). 옆 저장소 porchr-code(`PORCHR_CODE_DIR`)를
 //! 찾기(discover.rs)대로 읽은 호스트로 본다. 턴 끝 알림이 엔진(sessions.rs `turn_end_alert`·`Sessions::update`)에 있었을 때의 단위 시험을 옮겼다
 use super::*;
@@ -114,7 +114,7 @@ fn settings_survive_a_session_switch() {
     assert_eq!(notes(h.on_event(&ev, &mut st)), vec![], "notify_turn_end = false는 세션을 바꿔도");
 }
 
-/// 새로 생긴 답 대기 (로드맵 UP-6a: 엔진의 `Notifier::wants`·`sequence`에서 옮겼다): 보는 세션 것은 데스크톱 알림, notify_scope = "all"이면
+/// 새로 생긴 답 대기 (엔진의 `Notifier::wants`·`sequence`에서 옮겼다): 보는 세션 것은 데스크톱 알림, notify_scope = "all"이면
 /// 다른 세션 것도. 다른 세션 것은 화면 알림으로도 (다음 답 대기 세션으로 가는 키와). 붙을 때 이미 기다리던 것은 알리지 않는다,
 /// notify_turn_end = false여도 답 대기는 알린다, notify = "off"면 데스크톱 알림이 없다 (화면 알림은 있다)
 #[test]
@@ -174,7 +174,7 @@ fn screen_at(h: &mut PluginHost, st: &mut UiState, w: u16, ht: u16) -> String {
     crate::view::screen(st, w, ht)
 }
 
-/// 알림 창 (로드맵 UP-6a2): 새 알림을 맡아 대화 창 오른쪽 위에, 주의·오류는 테두리 제목, 새것이 위에 셋까지. 넷째도 맡는다 (엔진이 맨 아래 줄에 보이지 않는다)
+/// 알림 창: 새 알림을 맡아 대화 창 오른쪽 위에, 주의·오류는 테두리 제목, 새것이 위에 셋까지. 넷째도 맡는다 (엔진이 맨 아래 줄에 보이지 않는다)
 #[test]
 fn notice_windows_take_and_show_notices() {
     let (mut h, mut st) = setup();

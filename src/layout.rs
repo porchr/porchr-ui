@@ -1,6 +1,6 @@
-//! 배치 나무와 풀기 (로드맵 UP-2a1, ADR-0039). 화면은 나무 하나다: 마디는 창(이름), 가로·세로 나누기, 사이 줄.
+//! 배치 나무와 풀기. 화면은 나무 하나다: 마디는 창(이름), 가로·세로 나누기, 사이 줄.
 //! 나무를 화면 크기로 풀어 창마다 자리를 낸다. 지금은 엔진의 내장 기본 배치(`wins::builtin_layout`)만 이것을 쓰고,
-//! 플러그인 API 3의 `porchr.layout.set`(UP-2a2)이 같은 나무를 Lua로 내놓는다.
+//! 플러그인 API 3의 `porchr.layout.set`이 같은 나무를 Lua로 내놓는다.
 //!
 //! 크기 (마디의 나누는 쪽 길이):
 //! - `size = None`: 남은 것 (`grow` 비율로 나눈다). 크기를 정한 마디를 다 놓고 남은 칸
@@ -15,7 +15,7 @@
 //! 대화 창이 남은 칸을 갖는다 (지금 화면 그대로).
 //!
 //! 떠 있는 창 `float_if`: 흐름에서 빠지고 부모의 그 쪽 가장자리(남은 것 마디보다 앞이면 처음, 뒤면 끝)에 뜬다. 포커스가 있을 때만
-//! 보인다 (좁은 화면의 트리·보드, ADR-0017·0020). 창 이동의 기하(`Mode::Nav`)에서는 붙었을 때의 자리로 친다.
+//! 보인다 (좁은 화면의 트리·보드). 창 이동의 기하(`Mode::Nav`)에서는 붙었을 때의 자리로 친다.
 
 use crate::wins::WinName;
 use ratatui::layout::Rect;
@@ -506,7 +506,7 @@ mod tests {
         assert_eq!(at(&p, WinName::TRANSCRIPT).map(|r| (r.0, r.2)), Some((32, 368)));
     }
 
-    /// 아주 큰 내용 크기(65,535줄 넘는 입력)도 넘치지 않는다 (검토 R6)
+    /// 아주 큰 내용 크기(65,535줄 넘는 입력)도 넘치지 않는다
     #[test]
     fn huge_content_does_not_overflow() {
         let mut q = q(&[(WinName::INPUT, u16::MAX), (WinName::TASKS, u16::MAX), (WinName::PERMISSION, u16::MAX)]);

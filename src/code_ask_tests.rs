@@ -1,4 +1,4 @@
-//! 화면 묶음 porchr-code의 답 고르기 플러그인 시험 (로드맵 UP-6a, ADR-0039): 권한 요청·질문·계획 승인·흐름 문·잡아 둔 글의 답 창
+//! 화면 묶음 porchr-code의 답 고르기 플러그인 시험: 권한 요청·질문·계획 승인·흐름 문·잡아 둔 글의 답 창
 //! (이름 permission의 Lua 창)과 그 키. 엔진이 지키는 것(보인 뒤 잠깐·글자 뒤 Enter)은 ask_claim_tests.rs. 옆 저장소 porchr-code
 //! (`PORCHR_CODE_DIR`)를 찾기(discover.rs)대로 읽은 호스트로 본다. 답 창이 엔진에 있었을 때(ask.rs·view.rs)의 단위 시험을 옮겼다
 use super::*;
@@ -299,7 +299,7 @@ fn nvim_j_k_move_the_minimal_picker_over_the_plugin_pane() {
 }
 
 /// 답 창에서 사용자 키로 연 세션 찾기 창(엔진 동작 search.sessions_word가 화면 플러그인의 search.sessions{text}를 부른다)은 포커스를 받는다:
-/// 그 뒤 친 숫자는 찾는 말이지 권한 요청의 답이 아니다 (로드맵 UP-6c 검토 R1: 다음 고리에서 열려 포커스를 못 받았다)
+/// 그 뒤 친 숫자는 찾는 말이지 권한 요청의 답이 아니다 (다음 고리에서 열려 포커스를 못 받았다)
 #[test]
 fn a_window_opened_by_the_users_key_takes_focus_from_the_answer_pane() {
     let mut t = T::new(true, state_with("permission", true));

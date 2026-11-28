@@ -19,7 +19,7 @@ pub const NOTICE_TTL: Duration = Duration::from_secs(5);
 /// 오류 알림은 더 오래 보인다 (읽기 전에 사라지지 않게)
 pub const ERROR_TTL: Duration = Duration::from_secs(8);
 
-/// 알림 수준 (로드맵 8b I7, nvim `vim.log.levels`·snacks.notifier와 같은 갈래). `Debug`는 알림 창에 뜨지 않고
+/// 알림 수준 (nvim `vim.log.levels`·snacks.notifier와 같은 갈래). `Debug`는 알림 창에 뜨지 않고
 /// 지난 알림(`notify.history`)에만 남는다: 화면에서 이미 보이는 일(세션을 바꿨다, 플러그인을 읽었다)을 적어 둔다
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
@@ -63,7 +63,7 @@ pub fn level_name(l: Level) -> std::borrow::Cow<'static, str> {
 /// 지난 알림 하나
 #[derive(Debug, Clone)]
 pub struct Notice {
-    /// 번호 (1부터, 세션을 바꿔도 이어 센다: 지난 알림이 따라간다). 알림 창 플러그인이 맡는다 (`porchr.notify.claim`, 로드맵 UP-6a2)
+    /// 번호 (1부터, 세션을 바꿔도 이어 센다: 지난 알림이 따라간다). 알림 창 플러그인이 맡는다 (`porchr.notify.claim`)
     pub id: u64,
     pub level: Level,
     pub msg: String,
@@ -84,16 +84,16 @@ pub enum CursorShape {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
-    /// 데스크톱 알림·벨 (`porchr.desktop_notify(title, body)`, 로드맵 UP-5c): 방법은 `[ui] notify`, tmux 안이면 감싸서
+    /// 데스크톱 알림·벨 (`porchr.desktop_notify(title, body)`): 방법은 `[ui] notify`, tmux 안이면 감싸서
     DesktopNotify { title: String, body: String },
-    /// 플러그인 콜백을 부른다 (`porchr.action(name, args, fn)`: 그 동작의 일이 다 돈 뒤, `porchr.fetch`: 코어의 답). 로드맵 UP-2b
+    /// 플러그인 콜백을 부른다 (`porchr.action(name, args, fn)`: 그 동작의 일이 다 돈 뒤, `porchr.fetch`: 코어의 답)
     PluginCallback { id: u64, ok: bool, value: Option<serde_json::Value> },
     /// 플러그인이 코어에 묻는 읽기 (`porchr.fetch`, 이름은 엔진이 정한다). 답은 `PluginCallback`으로
     Fetch { name: String, args: serde_json::Value, id: u64 },
     Prompt(String),
     /// 입력창의 앞 보낸 글을 불러오려고 코어에 목록을 묻는다 (`prompt_history.list`, porchr#26). 답은 그 세션일 때만 쓴다
     LoadPromptHistory { session_id: String },
-    /// 구독 사용량을 코어에서 다시 읽는다 (`usage.get`, 로드맵 U-c)
+    /// 구독 사용량을 코어에서 다시 읽는다 (`usage.get`)
     LoadUsage,
     /// 주소·경로를 여는 프로그램으로 연다 (`gx`, macOS `open`, 그 밖은 `xdg-open`)
     Open(String),
@@ -104,74 +104,74 @@ pub enum Effect {
     Cancel,
     /// 새 세션을 만들고 그리로 간다. 폴더가 없으면 지금 세션의 폴더
     NewSession(Option<String>),
-    /// 이 main 아래에 sub 세션을 만들고 그리로 간다 (로드맵 P4-1, ADR-0018). 권한 모드는 코어가 부모 것으로 정한다
+    /// 이 main 아래에 sub 세션을 만들고 그리로 간다. 권한 모드는 코어가 부모 것으로 정한다
     NewSubSession { parent: String, cwd: String },
     /// 다른 세션으로 바꾼다 (고르기 창, 답 대기 세션으로 이동)
     SwitchSession(String),
     /// 세션들을 지운다 (`session.delete`). 지금 세션이 들어 있으면 다른 세션으로 간다. main이면 그 sub도 같이
     DeleteSessions(Vec<String>),
-    /// 세션들을 지우되 main의 sub는 남겨 main으로 올린다 (`children: orphan`, 로드맵 P4-1)
+    /// 세션들을 지우되 main의 sub는 남겨 main으로 올린다 (`children: orphan`)
     DeleteSessionsKeepSubs(Vec<String>),
-    /// 트리 차례 (로드맵 U-a): 세션 둘·폴더 둘의 자리를 맞바꾼다 (`session.reorder`·`folder.reorder`)
+    /// 트리 차례: 세션 둘·폴더 둘의 자리를 맞바꾼다 (`session.reorder`·`folder.reorder`)
     ReorderSession { session_id: String, with: String },
     ReorderFolder { cwd: String, with: String },
-    /// 세션 이름을 바꾼다 (`session.rename`, 로드맵 U-a). None이면 자동 이름으로
+    /// 세션 이름을 바꾼다 (`session.rename`). None이면 자동 이름으로
     RenameSession { session_id: String, title: Option<String> },
     /// 지금 보던 세션이 (다른 곳에서) 지워졌다: 바로 전 세션 → 가장 최근 세션 → 새 세션으로 간다
     LeaveRemoved,
     /// 코어가 없으면 띄우고 다시 붙는다
     Reconnect,
-    /// 플러그인을 다시 찾고 새 Lua 상태로 다시 읽는다 (`porchr.reload()`, 처음 실행 창의 조작 고르기, 로드맵 UP-7)
+    /// 플러그인을 다시 찾고 새 Lua 상태로 다시 읽는다 (`porchr.reload()`, 처음 실행 창의 조작 고르기)
     ReloadPlugins,
-    /// porchr-ui 가장자리에서 더 가면 tmux 패인으로 (`tmux select-pane -L/-D/-U/-R`, ADR-0017)
+    /// porchr-ui 가장자리에서 더 가면 tmux 패인으로 (`tmux select-pane -L/-D/-U/-R`)
     TmuxPane(char),
     /// 시스템 클립보드에 넣는다 (y d c x, `porchr.opt.clipboard = "unnamedplus"`일 때. app.rs가 pbcopy나 OSC 52로)
     Copy(String),
-    /// 입력창 글을 `$EDITOR`로 편집한다 (묶음 D-3). main.rs가 화면을 넘겨주고, 끝나면 `set_input_from_editor`
+    /// 입력창 글을 `$EDITOR`로 편집한다. main.rs가 화면을 넘겨주고, 끝나면 `set_input_from_editor`
     OpenEditor,
-    /// 파일을 `$EDITOR`로 연다 (흐름의 보고 파일, 로드맵 P4-3b). 에디터가 0으로 끝나면 `then`을 한다 (흐름의 문: 고쳐서 승인)
+    /// 파일을 `$EDITOR`로 연다 (흐름의 보고 파일). 에디터가 0으로 끝나면 `then`을 한다 (흐름의 문: 고쳐서 승인)
     EditFile { path: String, then: Option<Box<Effect>> },
-    /// 맥락 보드 (단계 5-2): 코어 `board.add` (UI에서 블록을 더하면 그 블록의 첫 이벤트 seq).
-    /// `cb`: 플러그인 동작(`porchr.action("board.item.add", …, fn)`)의 콜백, 코어의 답(`{id, kind, text}`)과 함께 부른다 (로드맵 UP-4)
+    /// 맥락 보드: 코어 `board.add` (UI에서 블록을 더하면 그 블록의 첫 이벤트 seq).
+    /// `cb`: 플러그인 동작(`porchr.action("board.item.add", …, fn)`)의 콜백, 코어의 답(`{id, kind, text}`)과 함께 부른다
     BoardAdd { kind: porchr_proto::BoardKind, text: String, detail: Option<String>, seq: Option<u64>, cb: Option<u64> },
     /// `board.update`: 준 것만 바꾼다 (detail의 빈 글은 자세히 지우기)
     BoardUpdate { id: String, kind: Option<porchr_proto::BoardKind>, text: Option<String>, detail: Option<String>, done: Option<bool>, cb: Option<u64> },
     /// `board.remove` (확인 창에서 예)
     BoardRemove(String),
-    /// 이 세션의 칸 (ADR-0021): `board.section_add`, `board.section_update`(준 것만, desc의 빈 글은 설명 지우기), `board.section_remove`.
+    /// 이 세션의 칸: `board.section_add`, `board.section_update`(준 것만, desc의 빈 글은 설명 지우기), `board.section_remove`.
     /// `cb`는 코어의 답(`{name, title}`)과 함께
     BoardSectionAdd { name: String, desc: Option<String>, cb: Option<u64> },
     BoardSectionUpdate { name: String, new_name: Option<String>, desc: Option<String>, cb: Option<u64> },
     BoardSectionRemove(String),
-    /// 처음 실행 창을 연다: 코어 `setup.get`을 읽고 `setup.show` (7-1a, ADR-0024). 사용자가 누른 키·마우스로 부른 동작인가
+    /// 처음 실행 창을 연다: 코어 `setup.get`을 읽고 `setup.show`. 사용자가 누른 키·마우스로 부른 동작인가
     /// (아니면 보인 뒤 잠깐 답을 받지 않는다: setup_api.rs)
     SetupOpen(bool),
     /// 처음 실행 창의 답을 남긴다 (`setup.set`): (에이전트, manual|auto|bypass)
     SetupSet(String, String),
-    /// 처음 실행 창의 조작 고르기 쪽을 연다 (동작 `setup.keymap`, 로드맵 UP-7): 사용자 키·마우스로 불렀나
+    /// 처음 실행 창의 조작 고르기 쪽을 연다 (동작 `setup.keymap`): 사용자 키·마우스로 불렀나
     SetupKeymapOpen(bool),
     /// 조작 고르기의 답을 남기고(`setup.keymap.set`) 지금 읽은 것과 다르면 플러그인을 다시 읽는다. `chain`: 그 뒤 권한 모드 쪽 (켤 때의 처음 실행)
     SetupKeymapSet { name: String, chain: bool },
     /// 켤 때의 처음 실행에서 조작 고르기 쪽을 Esc로 닫았다: 권한 모드 쪽을 연다
     SetupChain,
-    /// 보던 세션에서 `/clear`로 새 세션이 열렸다: 그리로 옮겨 간다. 쓰던 글도 같이 (ADR-0033)
+    /// 보던 세션에서 `/clear`로 새 세션이 열렸다: 그리로 옮겨 간다. 쓰던 글도 같이
     FollowCleared(String),
-    /// 보던 세션(흐름의 단계)이 다음 단계로 넘어갔다: 다음 단계 세션으로 옮겨 간다. 쓰던 글은 앞 단계 세션에 남는다 (ADR-0036 결정 7, 로드맵 P4-3b)
+    /// 보던 세션(흐름의 단계)이 다음 단계로 넘어갔다: 다음 단계 세션으로 옮겨 간다. 쓰던 글은 앞 단계 세션에 남는다
     FollowFlow(Box<porchr_proto::FlowHandoff>),
-    /// 흐름을 직접 넘긴다 (`flow.handoff`, 로드맵 P4-3b). 입력창의 글이 보고였으면 넘긴 뒤 입력창을 비운다
+    /// 흐름을 직접 넘긴다 (`flow.handoff`). 입력창의 글이 보고였으면 넘긴 뒤 입력창을 비운다
     FlowHandoff { report: String, from_input: bool },
-    /// `@경로` 파일 후보를 코어에 묻는다 (`session.file_suggestions`, 로드맵 U-b). 답은 뒤에서 와서 `file_suggestions_received`로
+    /// `@경로` 파일 후보를 코어에 묻는다 (`session.file_suggestions`). 답은 뒤에서 와서 `file_suggestions_received`로
     FileSuggestions(String),
-    /// 권한 모드를 다음 것으로 (`session.permission_mode.set`, Shift+Tab, 로드맵 U-b). 답은 뒤에서 온다
+    /// 권한 모드를 다음 것으로 (`session.permission_mode.set`, Shift+Tab). 답은 뒤에서 온다
     PermissionModeNext,
-    /// 에이전트 세션을 이어받는다 (`session.adopt`, 뒤에서: 앞 대화를 받을 때까지 30초까지 걸린다, 로드맵 UP-6c2 adopt_api.rs: 화면 플러그인의
+    /// 에이전트 세션을 이어받는다 (`session.adopt`, 뒤에서: 앞 대화를 받을 때까지 30초까지 걸린다, adopt_api.rs: 화면 플러그인의
     /// `session.adopt_id`와 충돌 창의 다시·fork). `key`는 id나 이름, `label`은 보이는 이름, `cb`는 답을 받을 플러그인 콜백,
     /// `fork`면 원래 세션은 그대로 두고 fork해서, `cwd`는 기록을 읽지 못했을 때 그 세션의 시작 폴더로 줄 폴더
     Adopt { agent: String, key: String, label: String, fork: bool, cwd: Option<String>, cb: Option<u64> },
-    /// 세션을 fork하고 새 세션으로 간다 (`session.fork`, 로드맵 U-d2, ADR-0038 결정 5). `then_prompt`: 그 글을 새 세션에 보낸다
+    /// 세션을 fork하고 새 세션으로 간다 (`session.fork`). `then_prompt`: 그 글을 새 세션에 보낸다
     /// (이어 가기가 막혀 충돌 창에서 fork를 골랐다: 보내려던 글. 앞 세션의 입력창은 비운다)
     ForkSession { session_id: String, then_prompt: Option<String> },
-    /// 그 세션 보드의 항목들을 이 세션 보드에 복사한다 (`board.copy{from, ids}`: 고르는 창은 화면 플러그인, 로드맵 UP-6b2)
+    /// 그 세션 보드의 항목들을 이 세션 보드에 복사한다 (`board.copy{from, ids}`: 고르는 창은 화면 플러그인)
     BoardCopy { from: String, ids: Vec<String> },
     Quit,
 }
@@ -183,13 +183,13 @@ pub enum OpTarget {
     TextObj(TextObj),
     /// 연산자를 두 번 (`dd` `cc` `yy`): 지금 줄부터 count줄
     Lines,
-    /// 연산자 뒤 `v`(false)·`V`(true) + 이동 (`dvj`, 로드맵 T-2b)
+    /// 연산자 뒤 `v`(false)·`V`(true) + 이동 (`dvj`)
     Forced(Motion, bool),
-    /// 연산자 뒤 `Ctrl+v` + 이동: 지금 자리와 간 자리를 모서리로 한 블록 (`d<C-v>2j`, 로드맵 T-2c)
+    /// 연산자 뒤 `Ctrl+v` + 이동: 지금 자리와 간 자리를 모서리로 한 블록 (`d<C-v>2j`)
     Block(Motion),
 }
 
-/// 코어와 프로토콜 버전이 맞지 않을 때 (ADR-0012). 알리고 계속 돈다
+/// 코어와 프로토콜 버전이 맞지 않을 때. 알리고 계속 돈다
 #[derive(Debug, Clone, PartialEq)]
 pub struct CompatWarning {
     /// 머리줄에 늘 보이는 짧은 표시
@@ -208,25 +208,25 @@ pub struct UiState {
     pub focus: WinName,
     /// 대화 창에서 고른 블록. 플러그인의 글자 커서 모드(normal·visual)에서는 본문 커서가 있는 블록이다
     pub selected: usize,
-    /// 본문(대화 창) 읽기 전용 버퍼 (묶음 D-2, body.rs). 그릴 때마다 view가 다시 만든다
+    /// 본문(대화 창) 읽기 전용 버퍼 (body.rs). 그릴 때마다 view가 다시 만든다
     pub body: Body,
     pub notice: Option<(String, Instant)>,
     pub connected: bool,
     pub compat: Option<CompatWarning>,
-    /// 에이전트마다 가장 최근 구독 사용량 (로드맵 U-c, `usage.get`·`usage.changed`). 세션과 상관없다
+    /// 에이전트마다 가장 최근 구독 사용량 (`usage.get`·`usage.changed`). 세션과 상관없다
     pub usage: crate::usage::Usage,
-    /// 도는 코어와 깐 porchr의 버전이 다르다 (ADR-0029: 업그레이드는 도는 코어를 건드리지 않는다). 진행 줄에 늘 보인다 (`porchr.status().core_gap`)
+    /// 도는 코어와 깐 porchr의 버전이 다르다 (업그레이드는 도는 코어를 건드리지 않는다). 진행 줄에 늘 보인다 (`porchr.status().core_gap`)
     pub core_gap: Option<porchr_client::VersionGap>,
     /// 답 창으로 옮기기 전의 영역. 답하고 나면 여기로 돌아간다
     pub(crate) prev_focus: WinName,
     /// 답 창 (맨 앞의 권한 요청·질문). 없으면 기다리는 것이 없다
     pub ask: Option<AskState>,
-    /// 맨 앞 요청이 흐름의 문이면 그 보고 파일의 지금 글 (경로, 글). 승인하기 전에 고치면 그 글이 넘어가서 답 창이 보여 준다 (로드맵 P4-3b 검토 R2).
+    /// 맨 앞 요청이 흐름의 문이면 그 보고 파일의 지금 글 (경로, 글). 승인하기 전에 고치면 그 글이 넘어가서 답 창이 보여 준다.
     /// 문이 뜰 때, 0.5초마다(tick), `$EDITOR`에서 돌아올 때 다시 읽는다
     pub gate_file: Option<(String, String)>,
     /// 답 창이 뜬 뒤 확정을 받지 않는 시간 (시험은 0)
     pub ask_settle: Duration,
-    /// 플러그인 답 창의 맡기·답을 받을 수 있나 (ask_api.rs, 로드맵 UP-6a). 플러그인 호스트와 같은 것을 가리킨다
+    /// 플러그인 답 창의 맡기·답을 받을 수 있나 (ask_api.rs). 플러그인 호스트와 같은 것을 가리킨다
     pub ask_gate: std::rc::Rc<std::cell::RefCell<crate::ask_api::Gate>>,
     /// 지난 그림에서 엔진의 최소판 답 고르기를 그렸다 (새로 뜨면 그때부터 확정을 받지 않는 시간을 잰다)
     pub ask_minimal_shown: bool,
@@ -234,51 +234,51 @@ pub struct UiState {
     pub sessions: Sessions,
     /// porchr-ui를 띄운 폴더 (`--cwd`, 실제 경로). 세션 트리 플러그인의 처음 보기 범위 (`porchr.state().launch_cwd`)
     pub launch_cwd: Option<String>,
-    /// 맥락 보드 (단계 5-2, board.rs·board_state.rs): 코어가 보낸 보드 (아직 못 읽었으면 None), 읽지 못한 까닭.
-    /// 보드 창은 화면 플러그인이 그린다 (로드맵 UP-4)
+    /// 맥락 보드 (board.rs·board_state.rs): 코어가 보낸 보드 (아직 못 읽었으면 None), 읽지 못한 까닭.
+    /// 보드 창은 화면 플러그인이 그린다
     pub board: Option<porchr_proto::Board>,
     pub board_err: Option<String>,
     /// 엔진이 부를 화면 플러그인의 부품 동작 (이름, 인자, 없으면 알리지 않는다): 세션 찾기의 보드 항목·가져온 첫 항목 → `board.show{id}`.
-    /// 플러그인 호스트가 다음 고리(`fire_ui`)에서 부른다 (로드맵 UP-4)
+    /// 플러그인 호스트가 다음 고리(`fire_ui`)에서 부른다
     pub component_calls: Vec<(String, serde_json::Value, bool)>,
     /// 코어의 세션 폴더들이 있는 곳 (세션 정보 창이 보인다). app이 정한다
     pub sessions_dir: Option<std::path::PathBuf>,
-    /// 알림 설정 (`[ui] notify`·`notify_scope`·`notify_turn_end`): `porchr.state().notify`로 화면 플러그인이 읽는다 (로드맵 UP-5c)
+    /// 알림 설정 (`[ui] notify`·`notify_scope`·`notify_turn_end`): `porchr.state().notify`로 화면 플러그인이 읽는다
     pub notifier: crate::sessions::Notifier,
     /// 보드의 미리 보기(`board.preview`): 대화 창이 보여 줄 블록 (막대). 보드를 나가도(입력창으로 가도) 남는다.
     /// 대화 창에 들어가면(커서가 그 블록으로) 또는 보내면 지운다
     pub peek: Option<usize>,
     /// 대화 창에 있지 않을 때 맨 아래를 따라가나. 대화 창(또는 미리 보기)이 맨 아래가 아닌 곳을 보고 있었으면 false:
-    /// 입력창으로 가도 그 자리를 지킨다 (nvim 창처럼, 사용자 요청 2026-11-05). 보내면 다시 따라간다
+    /// 입력창으로 가도 그 자리를 지킨다 (nvim 창처럼). 보내면 다시 따라간다
     pub body_follow: bool,
     /// 확인 창 (열려 있으면 모든 키를 먼저 받는다)
     pub confirm: Option<Confirm>,
-    /// 확인 창의 맡기·보였나 (confirm_api.rs, 로드맵 UP-6a2): 플러그인 호스트와 같은 것을 가리킨다
+    /// 확인 창의 맡기·보였나 (confirm_api.rs): 플러그인 호스트와 같은 것을 가리킨다
     pub confirm_gate: std::rc::Rc<std::cell::RefCell<crate::confirm_api::Gate>>,
-    /// 바뀌거나 닫힌(세션을 바꿨다) 확인 창의 콜백: 플러그인 호스트가 "하지 않았다"로 부른다 (로드맵 UP-6a2)
+    /// 바뀌거나 닫힌(세션을 바꿨다) 확인 창의 콜백: 플러그인 호스트가 "하지 않았다"로 부른다
     pub confirm_dropped: Vec<u64>,
-    /// 알림의 맡기·보냈나 (notify_api.rs, 로드맵 UP-6a2): 플러그인 호스트와 같은 것을 가리킨다
+    /// 알림의 맡기·보냈나 (notify_api.rs): 플러그인 호스트와 같은 것을 가리킨다
     pub notify_gate: std::rc::Rc<std::cell::RefCell<crate::notify_api::Gate>>,
-    /// 자동완성 창·찾기 줄의 맡기 (pickers_api.rs, 로드맵 UP-6b): 플러그인 호스트와 같은 것을 가리킨다
+    /// 자동완성 창·찾기 줄의 맡기 (pickers_api.rs): 플러그인 호스트와 같은 것을 가리킨다
     pub pick_gate: std::rc::Rc<std::cell::RefCell<crate::pickers_api::Gate>>,
-    /// 자동완성 메뉴를 놓을 자리 (그리기 전 배치로 센다, view.rs `measure_panels`, 로드맵 UP-6b): 입력창 안 커서 칸·첫 줄인가·입력창 자리
+    /// 자동완성 메뉴를 놓을 자리 (그리기 전 배치로 센다, view.rs `measure_panels`): 입력창 안 커서 칸·첫 줄인가·입력창 자리
     pub compl_anchor: Option<crate::pickers_api::Anchor>,
-    /// 찾기 줄을 맡은 Lua 창 (그리는 동안만: 그 창의 터미널 커서를 쓴다, 로드맵 UP-6b)과 그 창이 놓은 터미널 커서
+    /// 찾기 줄을 맡은 Lua 창 (그리는 동안만: 그 창의 터미널 커서를 쓴다)과 그 창이 놓은 터미널 커서
     pub cursor_win: Option<crate::wins::WinName>,
     pub cursor_win_at: Option<ratatui::layout::Position>,
-    /// 창 저장소: 창마다 마지막으로 푼 자리와 보이는 곳 (로드맵 UP-2a1, wins.rs). 세션을 바꿔도 남는다
+    /// 창 저장소: 창마다 마지막으로 푼 자리와 보이는 곳 (wins.rs). 세션을 바꿔도 남는다
     pub wins: crate::wins::Wins,
     /// Lua 패널의 버퍼·창 저장소 (플러그인 API 3, panel.rs). 플러그인 호스트가 가진 것을 가리킨다 (`PluginHost::start`), 플러그인이 없으면 빈 것
     pub panels: std::rc::Rc<std::cell::RefCell<crate::panel::Panels>>,
-    /// 대화 창 꾸미기 고리 (`porchr.transcript.decorate`, 로드맵 UP-5b, decor.rs). 플러그인 호스트가 가진 것을 가리킨다, 플러그인이 없으면 빈 것
+    /// 대화 창 꾸미기 고리 (`porchr.transcript.decorate`, decor.rs). 플러그인 호스트가 가진 것을 가리킨다, 플러그인이 없으면 빈 것
     pub decor: std::rc::Rc<crate::decor::Decor>,
-    /// 대화 창 링크의 OSC 8 (로드맵 U-h): 켰으면 view가 그린 프레임의 링크 칸을 여기 적고 백엔드가 읽는다 (hyperlink.rs)
+    /// 대화 창 링크의 OSC 8: 켰으면 view가 그린 프레임의 링크 칸을 여기 적고 백엔드가 읽는다 (hyperlink.rs)
     pub hyperlinks: Option<crate::hyperlink::Shared>,
-    /// 마지막 그림의 Lua 창 화면 줄 (마우스 누르기로 줄·조각을 찾는다, 로드맵 UP-2b)
+    /// 마지막 그림의 Lua 창 화면 줄 (마우스 누르기로 줄·조각을 찾는다)
     pub click_rows: Vec<crate::panel::ClickRow>,
     /// 마지막 그림의 창 자리 (그린 차례: 뒤가 위. 마우스가 누른 창을 찾는다)
     pub mouse_wins: Vec<(WinName, ratatui::layout::Rect)>,
-    /// 엔진 창(입력창·대화 창·답 창)의 자리 크기 (테두리 포함, 숨었으면 0): 그리기 전에 배치를 풀 때 적는다 (`on_ui("win")`, 로드맵 UP-5a)
+    /// 엔진 창(입력창·대화 창·답 창)의 자리 크기 (테두리 포함, 숨었으면 0): 그리기 전에 배치를 풀 때 적는다 (`on_ui("win")`)
     pub engine_sizes: Vec<(WinName, (u16, u16))>,
     /// 화면에 보이는 도는 글(`anim`)의 다음 칸 때 (그때 깨어나 다시 그린다)
     pub anim_due: Option<Instant>,
@@ -304,18 +304,17 @@ pub struct UiState {
     pub which_key: Option<WhichKey>,
     /// 안내 문구에 보여 줄 동작의 키 ("Ctrl+X", "Space ac"). 내장 키맵이면 내장 키, 플러그인이면 플러그인이 묶은 키
     pub key_names: HashMap<Action, String>,
-    /// 엔진에 없는 동작(화면 플러그인이 등록하는 `keymap.list` 등)에 플러그인이 묶은 키: 엔진 안내 글이 쓴다 (로드맵 UP-6b2)
+    /// 엔진에 없는 동작(화면 플러그인이 등록하는 `keymap.list` 등)에 플러그인이 묶은 키: 엔진 안내 글이 쓴다
     pub screen_key_names: HashMap<String, String>,
     /// `$EDITOR`로 파일을 고친 수: 흐름의 보고 파일을 고쳤을 수 있다. 흐름 지문에 넣어 `on_ui("flows")`로 흐름 보기 창이 보고를 다시 읽는다
-    /// (로드맵 UP-6b2)
     pub report_edits: u64,
     /// 바로 전에 보던 세션 (`session.other`)
     pub prev_session: Option<String>,
-    /// `tasks.jump`가 다음에 갈 백그라운드 작업 (목록 안 차례, 로드맵 8b3)
+    /// `tasks.jump`가 다음에 갈 백그라운드 작업 (목록 안 차례)
     pub tasks_jump: usize,
     /// 이름 없는 레지스터 (y d c x가 넣고 p가 꺼낸다)
     pub register: Register,
-    /// vim 되풀이·글자 찾기·숫자 붙은 INSERT (로드맵 T-2, vimops.rs)
+    /// vim 되풀이·글자 찾기·숫자 붙은 INSERT (vimops.rs)
     pub vim: crate::vimops::VimState,
     /// y d c x를 시스템 클립보드에도 넣고, p는 시스템 클립보드에서 꺼낸다 (`porchr.opt.clipboard = "unnamedplus"`, LazyVim과 같다)
     pub clipboard: bool,
@@ -334,7 +333,7 @@ pub struct UiState {
     pub enter_replace: bool,
     /// 입력창 글의 화면 줄 수 (view가 적는다)
     pub input_total: usize,
-    /// 찾기 (묶음 D-3, search.rs·jump.rs): 옵션 (`porchr.opt.ignorecase` 등)
+    /// 찾기 (search.rs·jump.rs): 옵션 (`porchr.opt.ignorecase` 등)
     pub search_opts: crate::search::Opts,
     /// 마지막으로 찾은 것 (`n` `N`). 세션을 바꿔도 남는다 (vim처럼 하나)
     pub last_search: Option<crate::search::LastSearch>,
@@ -348,21 +347,21 @@ pub struct UiState {
     pub search_history: Vec<String>,
     /// 대화 창 마크 (a~z, 뛰기 전 자리)
     pub marks: crate::jump::Marks,
-    /// 입력창 마크·뛰기 목록·바꾼 곳 목록 (로드맵 T-2b, inmarks.rs)
+    /// 입력창 마크·뛰기 목록·바꾼 곳 목록 (inmarks.rs)
     pub input_marks: crate::inmarks::InputMarks,
     /// 다른 세션의 마크 (세션을 바꿨다가 돌아오면 되살린다)
     pub other_marks: HashMap<String, crate::jump::Marks>,
     /// 다른 세션에서 쓰던 글 (입력창 글·커서·실행 취소와 입력창 마크). 세션을 바꿨다가 돌아오면 되살린다.
-    /// porchr-ui를 닫을 때까지만 (점검 A 2026-11-09: 세션을 바꾸면 쓰던 글이 사라졌다)
+    /// porchr-ui를 닫을 때까지만 (전에는 세션을 바꾸면 쓰던 글이 사라졌다)
     pub other_inputs: HashMap<String, (TextInput, crate::inmarks::InputMarks)>,
     /// 입력창의 앞·뒤 보낸 글을 불러오는 중 (porchr#26, prompt_history.rs). 다른 세션의 것은 `other_browse`에 두었다가 돌아오면 되살린다
     pub browse: Option<crate::prompt_history::Browse>,
     pub other_browse: HashMap<String, crate::prompt_history::Browse>,
     /// 멈추기에 `allowRewind`를 실었다: 그 턴을 되감으면 글을 이 입력창에 받는다 (porchr#27, rewind.rs)
     pub rewind_wanted: bool,
-    /// 쓸 수 있는 테마 (묶음 E, theme.rs). 지금 테마는 `theme::current()`
+    /// 쓸 수 있는 테마 (theme.rs). 지금 테마는 `theme::current()`
     pub themes: std::sync::Arc<crate::theme::Catalog>,
-    /// 자동완성 메뉴 (단계 4 F5, complete.rs). 열려 있으면 `win = "completion"` 키맵을 먼저 찾는다
+    /// 자동완성 메뉴 (complete.rs). 열려 있으면 `win = "completion"` 키맵을 먼저 찾는다
     pub completion: Option<crate::complete::Menu>,
     /// 자동완성 옵션 (`porchr.opt.completion`)
     pub completion_opts: crate::complete::Opts,
@@ -372,7 +371,7 @@ pub struct UiState {
     pub compl_index: Option<crate::complete::WordIndex>,
     /// 흐린 낱말 (첫 후보의 남은 글자, Tab으로 받는다)
     pub compl_ghost: Option<crate::complete::WordGhost>,
-    /// `@경로`: 코어에 물을 파일 후보와 마지막 답 (complete.rs, 로드맵 U-b)
+    /// `@경로`: 코어에 물을 파일 후보와 마지막 답 (complete.rs)
     pub file_ask: Option<crate::complete::FileAsk>,
     pub file_answer: Option<crate::complete::FileAnswer>,
     /// 파일 후보의 기준 폴더를 제목에 보일 모양을 (기준 폴더, 세션 폴더)마다 한 번만 푼다: 글자를 칠 때마다 다시 거르므로
@@ -381,15 +380,15 @@ pub struct UiState {
     /// 물었고 답을 기다리는 글 (그 글의 답만 받는다), 이 코어가 후보를 주지 않는다
     pub file_wanted: Option<String>,
     pub file_unsupported: bool,
-    /// 처음 실행 창 (7-1a, setup.rs). 열려 있으면 모든 키를 먼저 받는다 (세션을 바꿔도 남는다)
+    /// 처음 실행 창 (setup.rs). 열려 있으면 모든 키를 먼저 받는다 (세션을 바꿔도 남는다)
     pub setup: crate::setup::SetupWin,
-    /// 처음 실행 창을 맡았나·보였나와 치던 글 막기 (setup_api.rs, 로드맵 UP-6c2). 플러그인 호스트도 같은 것을 가리킨다
+    /// 처음 실행 창을 맡았나·보였나와 치던 글 막기 (setup_api.rs). 플러그인 호스트도 같은 것을 가리킨다
     pub setup_gate: std::rc::Rc<std::cell::RefCell<crate::setup_api::Gate>>,
     /// 세션 찾기 창에서 고른 곳 (그 세션의 그 seq가 오면 간다). 다른 세션이면 그 세션으로 바꾼 뒤에 (`--seq`도)
     pub pending_hit: Option<porchr_proto::rpc::SearchHit>,
     /// 고른 곳으로 가기 전에 이 seq까지 받는다 (구독한 때의 마지막 seq: 그 메시지의 뒷조각까지 온 뒤에 찾는다)
     pub pending_wait: u64,
-    /// 구독한 때의 마지막 seq. 여기까지는 지난 이벤트를 다시 받는 중이다 (`porchr.on_ui`는 그동안 부르지 않는다, 로드맵 T-3b)
+    /// 구독한 때의 마지막 seq. 여기까지는 지난 이벤트를 다시 받는 중이다 (`porchr.on_ui`는 그동안 부르지 않는다)
     pub replay_seq: u64,
 }
 
@@ -500,7 +499,7 @@ impl UiState {
 
     /// 터미널 커서 모양: 찾기 줄에 치는 동안은 막대 (nvim 명령줄과 같다)
     pub fn shown_cursor(&self) -> CursorShape {
-        // 글 받는 줄이 있는 플러그인 창(보드 더하기 창, 고르기 창의 거르기 칸)에 있을 때도 (옛 내장 글 칸과 같다, 로드맵 UP-4)
+        // 글 받는 줄이 있는 플러그인 창(보드 더하기 창, 고르기 창의 거르기 칸)에 있을 때도 (옛 내장 글 칸과 같다)
         if self.cmdline.is_some() || self.panels.borrow().win(self.focus).is_some_and(|w| w.prompt.is_some()) {
             CursorShape::Bar
         } else {
@@ -540,7 +539,7 @@ impl UiState {
         top
     }
 
-    /// [`UiState::input_scroll`]이 정할 맨 위 줄 (바꾸지 않고 보기만: 그리기 전에 자동완성 메뉴 자리를 셀 때, 로드맵 UP-6b)
+    /// [`UiState::input_scroll`]이 정할 맨 위 줄 (바꾸지 않고 보기만: 그리기 전에 자동완성 메뉴 자리를 셀 때)
     pub fn input_scroll_peek(&self, crow: usize, rows: usize, total: usize) -> usize {
         let rows = rows.max(1);
         let so = crate::view::input_scrolloff(rows);
@@ -644,7 +643,7 @@ impl UiState {
     }
 
     /// 본문 글자 커서를 쓰는가: 대화 창에 있고 플러그인의 글을 받지 않는 모드(normal·visual)일 때.
-    /// 내장 키맵(모드 없음)은 전처럼 블록 단위로만 움직인다 (ADR-0016)
+    /// 내장 키맵(모드 없음)은 전처럼 블록 단위로만 움직인다
     pub fn body_cursor(&self) -> bool {
         self.focus == WinName::TRANSCRIPT && self.vi_normal
     }
@@ -679,7 +678,7 @@ impl UiState {
             }
             Action::Edit(Cmd::VisualSwap) => self.body.visual_swap(),
             Action::Edit(Cmd::VisualSwapCorner) => self.body.visual_swap_corner(),
-            // zy: 블록이면 줄마다 뒤 공백 없이 (로드맵 T-2c)
+            // zy: 블록이면 줄마다 뒤 공백 없이
             Action::Edit(Cmd::YankTrim) if self.body.visual().is_some() => {
                 let reg = self.body.yank_visual_trim(true);
                 effect = self.yanked(reg);
@@ -693,7 +692,7 @@ impl UiState {
         effect
     }
 
-    /// 본문 접기 (로드맵 T-2b, vim `zo` `zC` `zA` `zR` `zM` `zj` `zk` `[z` `]z` `zv`): 블록 하나가 접기 하나다.
+    /// 본문 접기 (vim `zo` `zC` `zA` `zR` `zM` `zj` `zk` `[z` `]z` `zv`): 블록 하나가 접기 하나다.
     /// 도구 블록은 접힘 → 앞 30줄 → 전부 세 단계라 `zo`는 한 단계씩 (`zc`의 거꾸로), `zC`는 접힘까지, `zA`는 전부 ↔ 접힘.
     /// `zR` `zM`은 모든 블록. `zj` `zk`는 다음 접는 블록 처음·앞 접는 블록 끝, `[z` `]z`는 펼친 접는 블록의 처음·끝
     fn fold_action(&mut self, a: Action, count: Option<usize>) {
@@ -820,7 +819,7 @@ impl UiState {
         self.after_rewind_event(ev, was_in_turn);
         let has_pending = !self.transcript.pending.is_empty();
         // 권한 요청·질문이 새로 오면, 입력창이 비어 있을 때만 답 창으로 옮긴다. 쓰던 글이 끊기지 않게.
-        // 플러그인의 고르기 창(modal·글 받는 줄)에 있을 때도 옮기지 않는다: 거르려고 치던 숫자가 답이 되지 않게 (검토 R1, 에이전트 줄이 답 대기를 보인다)
+        // 플러그인의 고르기 창(modal·글 받는 줄)에 있을 때도 옮기지 않는다: 거르려고 치던 숫자가 답이 되지 않게 (에이전트 줄이 답 대기를 보인다)
         let typing_in_panel = self.panels.borrow().win(self.focus).is_some_and(|w| w.cfg.modal || w.prompt.is_some());
         if !had_pending && has_pending && self.input.is_empty() && self.focus != WinName::PERMISSION && !typing_in_panel {
             self.prev_focus = self.focus;
@@ -843,7 +842,7 @@ impl UiState {
         self.refresh_gate_file();
     }
 
-    /// 고른 블록이 조율 도구 블록이고 가리키는 세션이 목록에 하나 있으면 그 세션 id (로드맵 P4-2b)
+    /// 고른 블록이 조율 도구 블록이고 가리키는 세션이 목록에 하나 있으면 그 세션 id
     fn tool_session_target(&self) -> Option<String> {
         let Some(Item::Tool(t)) = self.transcript.items.get(self.selected) else { return None };
         if t.status == porchr_proto::ToolCallStatus::Failed {
@@ -895,7 +894,7 @@ impl UiState {
         }
         // 플러그인의 Lua 창에 있었으면 그 창에 남는다 (저장소는 세션을 바꿔도 같다). 세션 트리·맥락 보드(화면 플러그인)에서 ]b·지우기
         // 등으로 바꿨으면 그 창에 남는다
-        // 답 창은 세션마다다: 앞 세션의 답 창에 있었어도 가져가지 않는다 (새 세션에 요청이 있으면 그 세션의 규칙대로 옮긴다, 로드맵 UP-6a)
+        // 답 창은 세션마다다: 앞 세션의 답 창에 있었어도 가져가지 않는다 (새 세션에 요청이 있으면 그 세션의 규칙대로 옮긴다)
         if !self.focus.is_builtin() && self.focus != WinName::PERMISSION && st.panels.borrow().focus_ok(self.focus) {
             st.focus = self.focus;
         }
@@ -922,13 +921,13 @@ impl UiState {
         if let Some((input, marks)) = inputs.remove(&info.session_id) {
             st.input = input;
             st.input_marks = marks;
-            // 자동완성이 되살린 글을 "새로 친 글"로 보지 않게 (검토 R5: 커서만 옮겨도 슬래시 메뉴가 떴다)
+            // 자동완성이 되살린 글을 "새로 친 글"로 보지 않게 (전에는 커서만 옮겨도 슬래시 메뉴가 떴다)
             st.compl_seen = (st.input.text().to_string(), st.input.cursor());
         }
         st.other_inputs = inputs;
         let from = self.session_id.clone();
         self.history_switch(&from, &info.session_id, &mut st);
-        // 레지스터와 시스템 클립보드는 세션과 상관없다 (nvim 레지스터도 버퍼마다가 아니다). 점검 A 2026-11-09:
+        // 레지스터와 시스템 클립보드는 세션과 상관없다 (nvim 레지스터도 버퍼마다가 아니다). 전에는
         // 세션을 바꾸면 클립보드 읽기를 놓쳐 `p`가 그 세션에서 복사한 것만 붙였다
         st.register = std::mem::take(&mut self.register);
         st.clipboard = self.clipboard;
@@ -937,7 +936,7 @@ impl UiState {
     }
 
     /// 엔진이 모든 키를 먼저 받는 것(엔진이 지키는 처음 실행 창·확인 창, 찾기 줄)이 떠 있나: 그동안은 마우스를 받지 않는다.
-    /// 옮기는 동안의 내장 떠 있는 창은 로드맵 UP-6c2에서 다 빠졌다 (고르기·목록 창은 화면 플러그인의 Lua 창)
+    /// 옮기는 동안의 내장 떠 있는 창은 다 빠졌다 (고르기·목록 창은 화면 플러그인의 Lua 창)
     pub fn overlay_open(&self) -> bool {
         self.setup.open || self.cmdline.is_some() || self.confirm.is_some()
     }
@@ -957,7 +956,7 @@ impl UiState {
     }
 
     /// 엔진이 모든 키를 먼저 받는 것: 처음 실행 창(엔진이 지킨다) → 찾기 줄 → 확인 창(엔진이 지킨다). 맡아 보이는 화면 플러그인 창이면 None
-    /// (App이 그 창으로 보낸다). 옮기는 동안의 내장 떠 있는 창(키 차례 2)은 로드맵 UP-6c2에서 다 빠졌다
+    /// (App이 그 창으로 보낸다). 옮기는 동안의 내장 떠 있는 창(키 차례 2)은 다 빠졌다
     pub fn overlay_key(&mut self, key: &KeyEvent) -> Option<Vec<Effect>> {
         // 처음 실행 창이 맨 먼저 (켤 때 다른 것보다 먼저 뜬다). 화면 플러그인의 창이 맡아 다 보이면 키는 그 창으로 (App이 플러그인 호스트에
         // 넘긴다), 아니면 엔진 최소판 (setup_api.rs: 치던 글이 답이 되지 않게 가드가 본다)
@@ -1014,7 +1013,7 @@ impl UiState {
     }
 
     /// 엔진의 최소판 답 고르기가 포커스를 가졌을 때 먼저 받는 키 (플러그인 키맵보다 먼저). 쓰지 않는 키면 None.
-    /// 플러그인의 답 창(맡아 보이는 창)이면 None: 그 창의 키맵이 받는다 (로드맵 UP-6a)
+    /// 플러그인의 답 창(맡아 보이는 창)이면 None: 그 창의 키맵이 받는다
     pub fn ask_key(&mut self, key: &KeyEvent) -> Option<Vec<Effect>> {
         if self.focus != WinName::PERMISSION {
             return None;
@@ -1046,7 +1045,7 @@ impl UiState {
     }
 
     /// 맨 앞 요청을 엔진의 최소판 답 고르기가 맡는다: 맨 앞 요청을 맡아 지난 그림에 보인 플러그인 답 창(이름이 permission인 Lua 창)이
-    /// 없다 (로드맵 UP-6a, ask_api.rs). 아직 그리지 않았으면 최소판
+    /// 없다 (ask_api.rs). 아직 그리지 않았으면 최소판
     pub fn ask_minimal(&self) -> bool {
         let Some(front) = self.transcript.pending.first() else { return false };
         let g = self.ask_gate.borrow();
@@ -1137,12 +1136,12 @@ impl UiState {
         self.live_notices_any(max)
     }
 
-    /// 떠 있는 알림 (새것부터, 몇 개까지: 맡은 것도). 답 창 때문에 알림 창을 그리지 못할 때 엔진이 보인다 (로드맵 UP-6a2)
+    /// 떠 있는 알림 (새것부터, 몇 개까지: 맡은 것도). 답 창 때문에 알림 창을 그리지 못할 때 엔진이 보인다
     pub fn live_notices_any(&self, max: usize) -> Vec<&Notice> {
         self.history.iter().rev().filter(|n| n.level > Level::Debug && n.at.elapsed() <= n.level.ttl()).take(max).collect()
     }
 
-    /// 떠 있을 알림 중 알림 창 플러그인이 맡지 않은 것 (새것부터, 몇 개까지): 엔진이 보인다 (로드맵 UP-6a2, notify_api.rs)
+    /// 떠 있을 알림 중 알림 창 플러그인이 맡지 않은 것 (새것부터, 몇 개까지): 엔진이 보인다 (notify_api.rs)
     pub fn unclaimed_notices(&self, max: usize) -> Vec<&Notice> {
         let g = self.notify_gate.borrow();
         self.history.iter().rev().filter(|n| n.level > Level::Debug && n.at.elapsed() <= n.level.ttl() && !g.claimed.contains(&n.id)).take(max).collect()
@@ -1248,10 +1247,10 @@ impl UiState {
     }
 
     /// Tab 차례: 지금 있는 창을 창의 Tab 차례(`WinName::tab`)로. 화면 아래에서 위로 (입력창 → 답 창 → 대화 창), 그다음 곁 창.
-    /// 답 창에서 Esc로 입력창에 온 뒤 Tab 한 번에 돌아간다 (에이전트 줄의 "Tab 답 창으로", 로드맵 6-3 T7)
+    /// 답 창에서 Esc로 입력창에 온 뒤 Tab 한 번에 돌아간다 (에이전트 줄의 "Tab 답 창으로")
     fn focus_order(&self) -> Vec<WinName> {
         let mut v: Vec<(u16, WinName)> = crate::wins::BUILTIN.iter().filter_map(|b| b.tab.map(|t| (t, b.name))).filter(|(_, w)| self.usable(*w) == *w).collect();
-        // 답 창은 요청이 있을 때 차례 2 (플러그인의 Lua 창이든 최소판이든, 로드맵 UP-6a)
+        // 답 창은 요청이 있을 때 차례 2 (플러그인의 Lua 창이든 최소판이든)
         if self.usable(WinName::PERMISSION) == WinName::PERMISSION {
             v.push((crate::wins::PERMISSION_TAB, WinName::PERMISSION));
         }
@@ -1322,7 +1321,7 @@ impl UiState {
     pub(crate) fn usable(&self, f: WinName) -> WinName {
         match f {
             WinName::INPUT if !self.input_shown => WinName::TRANSCRIPT,
-            // 답 창은 요청이 있는 동안 늘 쓸 수 있다: 플러그인의 Lua 창이 맡아 보이거나, 아니면 엔진의 최소판 (로드맵 UP-6a)
+            // 답 창은 요청이 있는 동안 늘 쓸 수 있다: 플러그인의 Lua 창이 맡아 보이거나, 아니면 엔진의 최소판
             WinName::PERMISSION if self.transcript.pending.is_empty() => WinName::TRANSCRIPT,
             WinName::PERMISSION => WinName::PERMISSION,
             // 플러그인의 Lua 창: 닫혔거나 숨었거나 포커스를 받지 않으면
@@ -1356,7 +1355,7 @@ impl UiState {
             .map(|i| i.session_id.clone())
     }
 
-    /// 지우기 확인 창을 띄운다. sub가 딸린 main이 있으면 갈래가 둘이다 (로드맵 P4-1, ADR-0018 규칙 3): y 같이 지우기 / m main만.
+    /// 지우기 확인 창을 띄운다. sub가 딸린 main이 있으면 갈래가 둘이다: y 같이 지우기 / m main만.
     /// `porchr.action("session.delete", {ids}, fn)`이면 답한 뒤 그 콜백 (plugin.rs가 `confirm.cb`에 단다)
     pub(crate) fn confirm_delete(&mut self, ids: Vec<String>) {
         let subs_of = |id: &str| self.sessions.list.iter().filter(|i| i.parent_session_id.as_deref() == Some(id)).count();
@@ -1390,7 +1389,7 @@ impl UiState {
         self.open_confirm(Confirm { kind: "delete", title: t!("state.delete_title", n = ids.len()).into_owned(), lines, yes: vec![Effect::DeleteSessions(ids)], alt, ..Default::default() });
     }
 
-    /// 확인 창을 띄운다: 번호를 붙인다 (맡기·답이 지금 확인 창 것인지 가린다, 로드맵 UP-6a2). 떠 있던 확인 창은 바뀐다
+    /// 확인 창을 띄운다: 번호를 붙인다 (맡기·답이 지금 확인 창 것인지 가린다). 떠 있던 확인 창은 바뀐다
     pub(crate) fn open_confirm(&mut self, mut c: Confirm) {
         let by_user = self.ask_gate.borrow().by_user();
         c.id = self.confirm_gate.borrow_mut().open(by_user);
@@ -1421,7 +1420,7 @@ impl UiState {
         }
     }
 
-    /// 플러그인을 다시 읽기 전에 (로드맵 UP-7, main.rs `reload_plugins`): 플러그인이 채운 엔진 상태를 지운다. 창 저장소·꾸미기 고리는
+    /// 플러그인을 다시 읽기 전에 (main.rs `reload_plugins`): 플러그인이 채운 엔진 상태를 지운다. 창 저장소·꾸미기 고리는
     /// 새 것으로 (새 호스트의 `start`가 제 것으로 바꾼다. 플러그인이 하나도 없어도 옛 Lua 창이 남지 않게), 맡기 상태는 맡은 것만 잊는다. 쓰던 글·세션·대화·입력창 켜기·떠 있는
     /// 엔진 창(처음 실행 창·확인 창: 새 화면 플러그인이 다시 맡는다)은 그대로
     pub fn forget_plugins(&mut self) {
@@ -1455,14 +1454,14 @@ impl UiState {
         self.setup.show(info, auto, id);
     }
 
-    /// 조작 고르기 쪽 뒤에 이어 여는 권한 모드 쪽 (로드맵 UP-7): 켤 때의 처음 실행이지만 보인 뒤 0.3초 막는다. 조작을 고른 키 뒤로 다시 읽기·코어
+    /// 조작 고르기 쪽 뒤에 이어 여는 권한 모드 쪽: 켤 때의 처음 실행이지만 보인 뒤 0.3초 막는다. 조작을 고른 키 뒤로 다시 읽기·코어
     /// 호출 동안 친 키는 첫 그림 뒤에 읽혀 "보이기 전 키"로 잡히지 않는다 (느려 보여 한 번 더 친 `2⏎`가 보지 못한 권한 모드를 정하지 않게)
     pub fn setup_show_chained(&mut self, info: porchr_proto::AgentSetup) {
         let id = self.setup_gate.borrow_mut().open(true);
         self.setup.show(info, true, id);
     }
 
-    /// 처음 실행 창의 조작 고르기 쪽을 연다 (로드맵 UP-7): 권한 모드 쪽과 같은 번호·가드
+    /// 처음 실행 창의 조작 고르기 쪽을 연다: 권한 모드 쪽과 같은 번호·가드
     pub fn setup_show_keymap(&mut self, page: crate::setup::KeymapPage, auto: bool, by_user: bool) {
         let id = self.setup_gate.borrow_mut().open(!auto && !by_user);
         self.setup.show_keymap(page, auto, id);
@@ -1484,7 +1483,7 @@ impl UiState {
 
     /// 처음 실행 창의 답 (최소판의 Enter, 화면 플러그인의 `porchr.setup.answer`): 지금 창이고 창이 보인 답일 때만 (받을 수 있나는 가드가 봤다)
     pub(crate) fn setup_answered(&mut self, id: u64, choice: &str) -> Vec<Effect> {
-        // 조작 고르기 쪽 (로드맵 UP-7): 그 쪽이 보인 이름일 때만. 권한 모드 쪽으로 잇는 것은 답을 남기고 다시 읽은 뒤 (app.rs)
+        // 조작 고르기 쪽: 그 쪽이 보인 이름일 때만. 권한 모드 쪽으로 잇는 것은 답을 남기고 다시 읽은 뒤 (app.rs)
         if let Some(k) = self.setup.keymap.as_ref().filter(|_| self.setup.open && self.setup.id == id) {
             if !k.choices.iter().any(|c| c.name == choice) {
                 self.warn(t!("setup.closed"));
@@ -1551,15 +1550,15 @@ impl UiState {
         self.yanked(Some(Register::chars(id.to_string())))
     }
 
-    /// `session.new_sub`: 지금 세션이 main이면 그 아래, sub면 그 main 아래에, 지금 세션의 폴더로 (ADR-0018 규칙 2에 맞는다)
+    /// `session.new_sub`: 지금 세션이 main이면 그 아래, sub면 그 main 아래에, 지금 세션의 폴더로 (sub의 폴더는 main의 폴더나 그 아래다)
     fn new_sub_session(&mut self) -> Option<Effect> {
         let cwd = self.sessions.get(&self.session_id).map(|i| i.cwd.clone()).unwrap_or_else(|| self.cwd.clone());
         let parent = self.main_of(&self.session_id);
         Some(Effect::NewSubSession { parent, cwd })
     }
 
-    /// 지금 세션의 main에 딸린 도는 sub (로드맵 P4-2b, 입력창 밑 줄과 `subs.jump`): 턴 중이거나 우편함에 전할 글이 있는 sub
-    /// (같이 도는 sub 상한이 세는 것과 같다, ADR-0035), 만든 차례
+    /// 지금 세션의 main에 딸린 도는 sub (입력창 밑 줄과 `subs.jump`): 턴 중이거나 우편함에 전할 글이 있는 sub
+    /// (같이 도는 sub 상한이 세는 것과 같다), 만든 차례
     pub fn running_subs(&self) -> Vec<&porchr_proto::SessionInfo> {
         let main = self.main_of(&self.session_id);
         let mut v: Vec<&porchr_proto::SessionInfo> = self
@@ -1596,14 +1595,14 @@ impl UiState {
     }
 
     /// 입력창을 그리나. 켜 두었어도 답 창(권한 요청·질문·계획 승인)이 뜨면 숨긴다.
-    /// 입력창에 있는 동안(INSERT로 쓰는 중)은 둔다: 쓰던 글이 손 밑에서 사라지지 않게. Esc 등으로 나가면 숨는다 (ADR-0017)
+    /// 입력창에 있는 동안(INSERT로 쓰는 중)은 둔다: 쓰던 글이 손 밑에서 사라지지 않게. Esc 등으로 나가면 숨는다
     pub fn input_visible(&self) -> bool {
         self.input_shown && (self.transcript.pending.is_empty() || self.focus == WinName::INPUT)
     }
 
-    /// Ctrl+h/j/k/l: 그쪽 옆 창으로 (화면 위 자리로, nvim `wincmd`, 로드맵 UP-2a1). 그쪽 가장 가까운 줄에 창이 여럿이면 최근에 있던 창
+    /// Ctrl+h/j/k/l: 그쪽 옆 창으로 (화면 위 자리로, nvim `wincmd`). 그쪽 가장 가까운 줄에 창이 여럿이면 최근에 있던 창
     /// (트리에서 오른쪽은 들어오기 전 창). 떠 있는 트리·보드는 붙었을 때의 자리로 친다 (좁은 화면에서도 Ctrl+h로 트리에 들어간다).
-    /// 가장자리면 tmux 패인으로 넘긴다 (ADR-0017)
+    /// 가장자리면 tmux 패인으로 넘긴다
     fn window_move(&mut self, a: Action) -> Option<Effect> {
         use crate::layout::Side;
         let side = match a {
@@ -1653,8 +1652,8 @@ impl UiState {
     }
 
     /// 그 창을 포커스 모양으로 그리나 (테두리 색·대화 창의 고른 블록 표·찾은 글 칠하기). 포커스가 떠 있는 modal Lua 창(목록 창·글 받는 창)에
-    /// 있으면 그 창을 연 창(그 앞에 있던, 아직 있는 창)이 포커스 모양 그대로다: 옮기기 전 엔진 목록 창은 포커스를 그 창에 둔 채 떠 있었다
-    /// (로드맵 UP-6b2). 터미널 커서·키는 늘 진짜 포커스
+    /// 있으면 그 창을 연 창(그 앞에 있던, 아직 있는 창)이 포커스 모양 그대로다: 옮기기 전 엔진 목록 창은 포커스를 그 창에 둔 채 떠 있었다.
+    /// 터미널 커서·키는 늘 진짜 포커스
     pub fn looks_focused(&self, w: WinName) -> bool {
         if self.focus == w {
             return true;
@@ -1853,7 +1852,7 @@ impl UiState {
                 self.input_shown = true;
                 self.set_focus(WinName::INPUT);
             }
-            // 대화 창은 읽기 전용 버퍼 (묶음 D-2): 이동·고르기·복사만. 다른 창에서 vim 편집은 먹지 않는다
+            // 대화 창은 읽기 전용 버퍼: 이동·고르기·복사만. 다른 창에서 vim 편집은 먹지 않는다
             a if a.is_edit() && self.focus == WinName::TRANSCRIPT => return self.body_edit(a, count),
             a if a.is_edit() && self.focus != WinName::INPUT => {}
             Action::Motion(m) => {
@@ -1951,17 +1950,17 @@ impl UiState {
                     self.reveal_run(self.selected, k);
                 }
             }
-            // `/clear` 이어짐 줄 (ADR-0033), 받은 글·끝 보고 줄 (보낸 세션, 로드맵 P4-2b): 그 세션으로
+            // `/clear` 이어짐 줄, 받은 글·끝 보고 줄 (보낸 세션): 그 세션으로
             Action::BlockToggle if self.transcript.items.get(self.selected).and_then(Item::linked_session).is_some() => {
                 let id = self.transcript.items[self.selected].linked_session().unwrap_or_default().to_string();
-                // 보낸 세션·이어짐 줄이 가리키는 세션을 지웠으면 바꾸기 오류 대신 알린다 (검토 R3, 로드맵 P4-3b 검토 R7)
+                // 보낸 세션·이어짐 줄이 가리키는 세션을 지웠으면 바꾸기 오류 대신 알린다
                 if self.sessions.get(&id).is_none() {
                     self.notify(t!("state.peer_gone", id = crate::sessions::short(&id)));
                     return None;
                 }
                 return Some(Effect::SwitchSession(id));
             }
-            // 조율 도구 블록이 가리키는 세션이 하나면 그 세션으로 (로드맵 P4-2b). 펴기·접기는 zo zc
+            // 조율 도구 블록이 가리키는 세션이 하나면 그 세션으로. 펴기·접기는 zo zc
             Action::BlockToggle if self.tool_session_target().is_some() => {
                 return self.tool_session_target().map(Effect::SwitchSession);
             }
@@ -1990,7 +1989,7 @@ impl UiState {
             | Action::BlockFoldEnd
             | Action::BlockReveal => self.fold_action(a, count),
             // 답 창을 거치지 않고 바로 답하는 동작 (플러그인용). 맨 앞 요청이 권한 요청이고, 답 창(플러그인 창이나 최소판)에 지금 보인 지
-            // 잠깐이 지났을 때만 (보지 못한 요청에 답하지 않게, 로드맵 UP-6a)
+            // 잠깐이 지났을 때만 (보지 못한 요청에 답하지 않게)
             Action::PermissionAllow | Action::PermissionDeny => {
                 if let Err(m) = self.front_ask_shown() {
                     self.warn(m);
@@ -2011,7 +2010,7 @@ impl UiState {
                     self.set_focus(WinName::PERMISSION);
                 }
             }
-            // 답 창에서 나가기 (답 창 플러그인의 Esc, 로드맵 UP-6a): 엔진 최소판의 Esc와 같은 곳으로
+            // 답 창에서 나가기 (답 창 플러그인의 Esc): 엔진 최소판의 Esc와 같은 곳으로
             Action::AskLeave => {
                 if self.focus == WinName::PERMISSION {
                     let back = if self.prev_focus == WinName::PERMISSION { WinName::INPUT } else { self.prev_focus };
@@ -2063,7 +2062,7 @@ impl UiState {
             Action::FlowHandoff => self.flow_handoff_confirm(),
             Action::Reconnect => return Some(Effect::Reconnect),
             Action::Quit => return Some(Effect::Quit),
-            // 찾기·턴 점프·마크 (묶음 D-3, jump.rs)
+            // 찾기·턴 점프·마크 (jump.rs)
             Action::SearchForward | Action::SearchBackward => self.search_open(a == Action::SearchBackward, count),
             Action::SearchNext | Action::SearchPrev => self.search_repeat(a == Action::SearchNext, count),
             Action::SearchWordForward | Action::SearchWordBackward => self.search_word(a == Action::SearchWordBackward, count, true),
@@ -2123,7 +2122,7 @@ mod tests {
         s.ask_settle = Duration::ZERO;
         s
     }
-    /// 플러그인의 Lua 창 포커스 (로드맵 UP-2a2): Tab 차례에 `tab`을 준 창이 들어가고, 닫히거나 숨으면 그 앞에 있던 창으로,
+    /// 플러그인의 Lua 창 포커스: Tab 차례에 `tab`을 준 창이 들어가고, 닫히거나 숨으면 그 앞에 있던 창으로,
     /// 닫힌 창·숨은 창·focusable = false인 창은 쓸 수 없다 (대화 창으로). 세션을 바꿔도 저장소는 같다
     #[test]
     fn lua_window_focus_tab_order_and_focus_stack() {
@@ -2155,7 +2154,7 @@ mod tests {
         let info = crate::sessions::tests::info("t", porchr_proto::SessionState::Idle, 1, 1);
         let next = s.for_session(&info);
         assert!(std::rc::Rc::ptr_eq(&next.panels, &s.panels), "세션을 바꿔도 같은 저장소");
-        // 검토 R4: Lua 창에 있었으면 세션을 바꿔도 그 창에 남는다
+        // Lua 창에 있었으면 세션을 바꿔도 그 창에 남는다
         {
             let mut p = s.panels.borrow_mut();
             let b = p.buf_create();
@@ -2164,10 +2163,10 @@ mod tests {
         let keep = WinName::intern("keep");
         s.set_focus(keep);
         let next = s.for_session(&info);
-        assert_eq!(next.focus, keep, "R4");
+        assert_eq!(next.focus, keep, "Lua 창에 남는다");
     }
 
-    /// 세션을 바꾸면 대화 창·입력창의 맨 위 줄은 새 세션 것으로 (검토 R4: 창 저장소는 넘기지만 맨 위 줄은 앞 세션 글의 자리다)
+    /// 세션을 바꾸면 대화 창·입력창의 맨 위 줄은 새 세션 것으로 (창 저장소는 넘기지만 맨 위 줄은 앞 세션 글의 자리다)
     #[test]
     fn session_switch_resets_transcript_and_input_tops() {
         let mut s = fresh();
@@ -2187,7 +2186,7 @@ mod tests {
                 break;
             }
         }
-        // 그린다: 엔진 최소판 답 고르기는 그린 뒤에 키를 받는다 (main 고리도 키 앞에 그린다, 로드맵 UP-6a)
+        // 그린다: 엔진 최소판 답 고르기는 그린 뒤에 키를 받는다 (main 고리도 키 앞에 그린다)
         crate::view::screen(s, 100, 30);
     }
 
@@ -2202,7 +2201,7 @@ mod tests {
         assert_eq!(s.handle_key(&ctrl('x')), Some(Effect::Cancel));
     }
 
-    /// 구독 사용량 다시 묻기 (로드맵 UP-6b2): 사용량 창은 화면 플러그인 (porchr-code pickers, code_lists_tests.rs)
+    /// 구독 사용량 다시 묻기: 사용량 창은 화면 플러그인 (porchr-code pickers, code_lists_tests.rs)
     #[test]
     fn usage_refresh_asks_the_core_again() {
         let mut s = UiState::new("s".into(), "/w".into(), None);
@@ -2220,7 +2219,7 @@ mod tests {
         }
     }
 
-    /// 로드맵 U-a: 지금 세션 id 복사 (이름 바꾸기 창은 화면 플러그인 시험 code_sessions_tests.rs, 트리 r·<A-j>는 code_tree_tests.rs,
+    /// 지금 세션 id 복사 (이름 바꾸기 창은 화면 플러그인 시험 code_sessions_tests.rs, 트리 r·<A-j>는 code_tree_tests.rs,
     /// 세션 정보 창은 code_lists_tests.rs)
     #[test]
     fn rename_info_and_yank() {
@@ -2235,7 +2234,7 @@ mod tests {
         assert_eq!(s.handle(Action::SessionYank), Some(Effect::Copy("s".into())));
     }
 
-    /// Ghostty 확인 1~5의 고칠 거리 후보 (로드맵 6-3 T7): 답 창에서 Esc로 입력창에 온 뒤 Tab을 두 번 눌러야 돌아갔다
+    /// 전에는 답 창에서 Esc로 입력창에 온 뒤 Tab을 두 번 눌러야 돌아갔다
     #[test]
     fn builtin_tab_goes_from_input_to_the_ask_window_first() {
         let mut s = fresh();
@@ -2300,7 +2299,7 @@ mod tests {
         let mut s = fresh();
         s.core_gap = porchr_client::VersionGap::of("0.1.0", "0.1.1");
         let st = s.for_session(&crate::sessions::tests::info("t", porchr_proto::SessionState::Idle, 2, 2));
-        assert_eq!(st.core_gap, porchr_client::VersionGap::of("0.1.0", "0.1.1"), "세션과 상관없는 것이라 따라간다 (검토 U4)");
+        assert_eq!(st.core_gap, porchr_client::VersionGap::of("0.1.0", "0.1.1"), "세션과 상관없는 것이라 따라간다");
     }
 
     #[test]
@@ -2313,10 +2312,10 @@ mod tests {
         other.pending_permissions.push(perm("r"));
         s.sessions.set_all(vec![info("s", porchr_proto::SessionState::Idle, 1, 1), other]);
         assert_eq!(press(&mut s, ctrl('g')), vec![Effect::SwitchSession("other".into())], "Ctrl+G 답 대기 세션으로");
-        // 세션 고르기는 화면 플러그인 몫 (로드맵 UP-6c): 플러그인이 없으면 Ctrl+O는 알리기만
+        // 세션 고르기는 화면 플러그인 몫: 플러그인이 없으면 Ctrl+O는 알리기만
         press(&mut s, ctrl('o'));
         assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("session.pick")), "{:?}", s.notice);
-        // 세션 트리는 화면 플러그인 몫 (로드맵 UP-3): 플러그인이 없으면 Ctrl+T는 알리기만
+        // 세션 트리는 화면 플러그인 몫: 플러그인이 없으면 Ctrl+T는 알리기만
         press(&mut s, ctrl('t'));
         assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("tree.toggle")), "{:?}", s.notice);
         assert_eq!(s.focus, WinName::INPUT);
@@ -2345,7 +2344,7 @@ mod tests {
 
     #[test]
     fn session_switch_keeps_drafts_per_session_and_one_register() {
-        // 점검 A 2026-11-09: 세션을 바꾸면 쓰던 글이 사라졌고, `p`가 시스템 클립보드를 읽지 않았다
+        // 전에는 세션을 바꾸면 쓰던 글이 사라졌고, `p`가 시스템 클립보드를 읽지 않았다
         use crate::sessions::tests::info;
         use porchr_proto::SessionState::Idle;
         fn clip() -> Option<String> {
@@ -2378,7 +2377,7 @@ mod tests {
 
     #[test]
     fn removed_session_drops_its_draft() {
-        // 검토 R4: 지운 세션의 쓰던 글이 남았다
+        // 전에는 지운 세션의 쓰던 글이 남았다
         use crate::sessions::tests::info;
         use porchr_proto::SessionState::Idle;
         let mut s = fresh();
@@ -2469,7 +2468,7 @@ mod tests {
         assert_eq!(s.next_after_removal(), None, "남은 것이 없으면 새 세션");
     }
 
-    /// 세션 찾기 창은 화면 플러그인 (로드맵 UP-6c, code_sessions_tests.rs): 플러그인이 없으면 내장 Ctrl+F는 알리기만, 글자는 입력창 그대로
+    /// 세션 찾기 창은 화면 플러그인 (code_sessions_tests.rs): 플러그인이 없으면 내장 Ctrl+F는 알리기만, 글자는 입력창 그대로
     #[test]
     fn builtin_ctrl_f_calls_the_session_search_of_the_screen_plugin() {
         let mut s = fresh();
@@ -2478,7 +2477,7 @@ mod tests {
         assert_eq!(s.focus, WinName::INPUT);
     }
 
-    /// sub 만들기 (로드맵 P4-1): 지금 세션이 main이면 그 아래, sub면 그 main 아래. 폴더는 지금 세션의 폴더 (트리 s는 화면 플러그인 시험)
+    /// sub 만들기: 지금 세션이 main이면 그 아래, sub면 그 main 아래. 폴더는 지금 세션의 폴더 (트리 s는 화면 플러그인 시험)
     #[test]
     fn new_sub_goes_under_the_current_main() {
         use crate::sessions::tests::info;
@@ -2491,7 +2490,7 @@ mod tests {
         assert_eq!(s.handle(Action::NewSubSession), Some(Effect::NewSubSession { parent: "m".into(), cwd: "/w".into() }));
     }
 
-    /// fork (로드맵 U-d2, ADR-0038 결정 5): `session.fork`는 지금 세션 (트리 `tree.fork`는 화면 플러그인 시험)
+    /// fork: `session.fork`는 지금 세션 (트리 `tree.fork`는 화면 플러그인 시험)
     #[test]
     fn fork_the_current_or_the_cursor_session() {
         use crate::sessions::tests::info;
@@ -2540,7 +2539,7 @@ mod tests {
         }
     }
 
-    /// 처음 실행 창의 조작 고르기 쪽 (로드맵 UP-7): 엔진 최소판에서 같은 가드로 고르고, 답은 다시 읽기·권한 모드로 잇는 효과, Esc는 권한 모드로
+    /// 처음 실행 창의 조작 고르기 쪽: 엔진 최소판에서 같은 가드로 고르고, 답은 다시 읽기·권한 모드로 잇는 효과, Esc는 권한 모드로
     #[test]
     fn setup_keymap_page_answers_and_chains_to_the_permission_page() {
         porchr_client::lang::pin(porchr_proto::Lang::Ko);
@@ -2601,7 +2600,7 @@ mod tests {
         assert!(shown.contains("Esc 이번에는 건너뛰기") && !shown.contains("건너뛰기 ("), "{shown}");
     }
 
-    /// 이어 연 권한 모드 쪽 (로드맵 UP-7): 보인 뒤 잠깐 안의 숫자는 고른 줄을 옮기지 않는다 (창에 넘기지 않는다), 그 뒤 첫 답도 막는다. Esc는 된다
+    /// 이어 연 권한 모드 쪽: 보인 뒤 잠깐 안의 숫자는 고른 줄을 옮기지 않는다 (창에 넘기지 않는다), 그 뒤 첫 답도 막는다. Esc는 된다
     #[test]
     fn keys_while_the_chained_permission_page_settles_do_not_choose() {
         porchr_client::lang::pin(porchr_proto::Lang::Ko);

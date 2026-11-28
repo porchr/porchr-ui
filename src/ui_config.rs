@@ -1,5 +1,5 @@
 //! porchr-ui 설정: 설정 파일(`~/.config/porchr/config.toml`, `PORCHR_CONFIG`)의 `[ui]` 부분.
-//! 다른 부분은 코어가 읽는다. porchr-ui는 이 파일을 읽기만 하고 만들지 않는다 (ADR-0008: `~/.config`는 dotfiles가 관리한다).
+//! 다른 부분은 코어가 읽는다. porchr-ui는 이 파일을 읽기만 하고 만들지 않는다 (`~/.config`는 dotfiles가 관리한다).
 //!
 //! ```toml
 //! [ui]
@@ -55,7 +55,7 @@ struct UiSection {
     hyperlinks: Option<Flag>,
 }
 
-/// 글 값이거나 bool (`hyperlinks = false`처럼 쓰기 쉬워서 받는다, 검토 R5)
+/// 글 값이거나 bool (`hyperlinks = false`처럼 쓰기 쉬워서 받는다)
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum Flag {
@@ -200,7 +200,7 @@ mod tests {
         for (v, want) in [("\"never\"", Some(Mode::Never)), ("\"always\"", Some(Mode::Always)), ("false", Some(Mode::Never)), ("true", Some(Mode::Always))] {
             std::fs::write(&f, format!("[ui]\nhyperlinks = {v}\n")).unwrap();
             assert_eq!(hyperlinks(&f).unwrap(), want, "{v}");
-            assert_eq!(theme(&f).unwrap(), None, "bool로 써도 [ui]의 다른 설정을 버리지 않는다 (검토 R5)");
+            assert_eq!(theme(&f).unwrap(), None, "bool로 써도 [ui]의 다른 설정을 버리지 않는다");
         }
         std::fs::write(&f, "[ui]\nhyperlinks = \"on\"\n").unwrap();
         assert!(hyperlinks(&f).is_err());

@@ -1,4 +1,4 @@
-# nvim 맞대기 시험의 화면 갈래 (로드맵 T-2b). 창 높이 10, scrolloff 4, 맨 위 줄도 맞댄다.
+# nvim 맞대기 시험의 화면 갈래. 창 높이 10, scrolloff 4, 맨 위 줄도 맞댄다.
 # 줄: 키<Tab>맨 위 줄(1부터)<Tab>글. 글이 *N이면 30줄 글("line 1" … 셋째 줄마다 두 칸 들여쓰기), 커서는 N째 줄 처음.
 # 고치면 tests/vim_expect.sh로 screen.jsonl을 다시 만든다. porchr-ui 쪽은 src/vim_parity.rs
 
@@ -68,7 +68,7 @@ zb	21	*25
 3lH	11	*15
 $L	11	*15
 i<PageDown>x	1	*5
-# Ctrl+d Ctrl+u (묶음 D-1부터 있던 것, 화면 줄로 맞댄다. 숫자는 그 뒤에도 남는다)
+# Ctrl+d Ctrl+u (화면 줄로 맞댄다. 숫자는 그 뒤에도 남는다)
 <C-d>	21	*25
 <C-d>	21	*28
 3<C-d><C-d>	1	*5

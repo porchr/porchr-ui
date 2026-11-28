@@ -27,7 +27,7 @@ ask.range_max:
 ask.out_of_range:
   en: "Out of range"
   ko: "범위 밖이다"
-# ask_api.rs: 플러그인 답 창의 답을 받지 않은 까닭 (로드맵 UP-6a)
+# ask_api.rs: 플러그인 답 창의 답을 받지 않은 까닭
 ask.not_shown:
   en: "That request isn't showing in the answer pane now, so the answer wasn't taken"
   ko: "그 요청은 지금 답 창에 보이지 않아 답을 받지 않았다"

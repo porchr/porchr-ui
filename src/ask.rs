@@ -1,12 +1,12 @@
-//! 엔진의 최소판 답 고르기 (선택 위젯): 권한 요청과 에이전트의 질문에 답한다 (P1 단계 1, F1·F2). 화면 플러그인의 답 창(이름이
-//! permission인 Lua 창, 화면 묶음 porchr-code의 ask)이 맨 앞 요청을 맡아 보이지 않을 때만 뜬다 (로드맵 UP-6a, ask_api.rs).
+//! 엔진의 최소판 답 고르기 (선택 위젯): 권한 요청과 에이전트의 질문에 답한다. 화면 플러그인의 답 창(이름이
+//! permission인 Lua 창, 화면 묶음 porchr-code의 ask)이 맨 앞 요청을 맡아 보이지 않을 때만 뜬다 (ask_api.rs).
 //!
 //! - 키: ↑↓·Ctrl+P/N(한글 상태의 Ctrl+ㅔ/ㅜ도) 고르기, 숫자 바로 답, Enter 확정, Esc 나가기(요청은 기다린다),
 //!   ←→ 질문 사이, Space 여러 개 고르기에서 체크, PgUp/PgDn 본문(계획 글) 넘기기
 //! - **글자 키는 답이 아니다** (y/n·ㅛ/ㅜ를 뺐다). 한글 입력 상태에서 친 자모는 확정 키를 누를 때에야
 //!   오므로, 글자 바로 뒤의 Enter는 한 번 무시한다 (ㅜ+Enter가 "허용"이 되지 않게)
 //! - 창이 막 떴을 때 [`SETTLE`] 동안은 확정을 받지 않는다 (입력하다 누른 Enter가 새 요청의 답이 되지 않게). 그동안 무슨 키든 왔으면 그 뒤
-//!   첫 확정도 한 번 받지 않는다 (요청이 뜨는 줄 모르고 치던 `j`가 답 줄을 옮기고 다음 Enter가 그 줄을 확정하지 않게, 로드맵 UP-6a)
+//!   첫 확정도 한 번 받지 않는다 (요청이 뜨는 줄 모르고 치던 `j`가 답 줄을 옮기고 다음 Enter가 그 줄을 확정하지 않게)
 //! - 이 창의 키는 플러그인 키맵보다 먼저다. 이 창이 쓰지 않는 키(Tab, Ctrl+X, 글자 등)는 플러그인·내장 키맵으로 간다
 //!
 //! 화면과 상관없는 상태다. 그리기는 view.rs (색 없이)
@@ -139,7 +139,7 @@ impl AskState {
                 let mut v = vec![];
                 for (i, o) in p.options.iter().enumerate() {
                     v.push(Row::Option(i));
-                    // 잡아 둔 우편함 글을 버릴 때 쓴 글은 어느 에이전트에게도 가지 않는다: 답은 코어가 준 둘뿐 (로드맵 P4-2b 검토 R1)
+                    // 잡아 둔 우편함 글을 버릴 때 쓴 글은 어느 에이전트에게도 가지 않는다: 답은 코어가 준 둘뿐
                     if matches!(o.kind, PermissionOptionKind::RejectOnce) && crate::model::held_from(p).is_none() {
                         v.push(Row::RejectWithMessage(i));
                     }
@@ -322,8 +322,8 @@ impl AskState {
         match (ask, row) {
             (Ask::Permission(p), Row::Option(i)) => {
                 let respond = Effect::RespondPermission { request_id: p.request_id.clone(), option_id: p.options[i].option_id.clone(), message: None };
-                // 흐름의 문 "보고를 고쳐서 승인" (로드맵 P4-3b): 보고 파일을 `$EDITOR`로 열고, 에디터가 0으로 끝나면 그 답을 보낸다.
-                // 코어는 승인할 때 보고 파일을 다시 읽는다 (ADR-0036 "추가")
+                // 흐름의 문 "보고를 고쳐서 승인": 보고 파일을 `$EDITOR`로 열고, 에디터가 0으로 끝나면 그 답을 보낸다.
+                // 코어는 승인할 때 보고 파일을 다시 읽는다
                 match crate::model::flow_gate(p) {
                     Some(g) if p.options[i].option_id == crate::model::FLOW_GATE_EDIT => {
                         Outcome::Effect(Effect::EditFile { path: g.report_path.to_string(), then: Some(Box::new(respond)) })

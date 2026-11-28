@@ -1,4 +1,4 @@
-//! 플러그인 API 3의 알림 창 (로드맵 UP-6a2, ADR-0039): 알림 읽기(`porchr.notify.history()`·`on_ui("notify")`), 맡기(`porchr.notify.claim`).
+//! 플러그인 API 3의 알림 창: 알림 읽기(`porchr.notify.history()`·`on_ui("notify")`), 맡기(`porchr.notify.claim`).
 //!
 //! - 알림(`porchr.notify(msg, level)`과 엔진의 알림)은 엔진이 갖는다: 지난 알림 200개, 수준, 알림 창에 떠 있는 시간. 알림 창을 그리는 것은
 //!   화면 플러그인(porchr-code notify)이다: 새 알림을 `on_ui("notify")`로 받아 맡고(`porchr.notify.claim`) 그 시간 동안 보인다

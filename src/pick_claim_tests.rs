@@ -1,4 +1,4 @@
-//! which-key 창·자동완성 창·찾기 줄의 읽기와 맡기 시험 (로드맵 UP-6b, pickers_api.rs, ADR-0039): 화면 플러그인이 `porchr.keys.pending()`·
+//! which-key 창·자동완성 창·찾기 줄의 읽기와 맡기 시험 (pickers_api.rs): 화면 플러그인이 `porchr.keys.pending()`·
 //! `porchr.completion()`·`porchr.cmdline()`으로 읽어 그리고 `claim(rev, win)`으로 맡으면 엔진은 그리지 않는다. 지금 것을 맡은 창이 보이지
 //! 않으면(맡지 않았다·숨음·오류·옛 rev) 엔진이 그린다. 찾기 줄을 맡은 창은 포커스가 없어도 터미널 커서를 갖는다
 use super::*;
@@ -203,7 +203,7 @@ fn claimed_cmdline_owns_the_terminal_cursor() {
     assert_eq!(cur, Some(Position::new(2, row as u16)), "엔진 찾기 줄의 커서\n{scr}");
 }
 
-/// 글 칸이 없는 창(테두리만), 답을 기다리는 동안의 맨 위 층 창(보이는 답 창과 겹치면 그리지 않는다)은 메뉴를 보인 것으로 치지 않는다 (검토 R3)
+/// 글 칸이 없는 창(테두리만), 답을 기다리는 동안의 맨 위 층 창(보이는 답 창과 겹치면 그리지 않는다)은 메뉴를 보인 것으로 치지 않는다
 #[test]
 fn menu_in_an_empty_or_top_layer_window_is_not_shown() {
     let (mut l, mut st) = host("empty");
@@ -226,7 +226,7 @@ fn menu_in_an_empty_or_top_layer_window_is_not_shown() {
     assert!(scr.contains("PLUGIN MENU") && !scr.contains("<지시>"), "{scr}");
 }
 
-/// 설명 창을 보일 때는 고리 처음에 한 번 정한다: on_ui와 그리기 사이에 시각이 지나도 그 고리의 맡기는 그대로 (검토 R1)
+/// 설명 창을 보일 때는 고리 처음에 한 번 정한다: on_ui와 그리기 사이에 시각이 지나도 그 고리의 맡기는 그대로
 #[test]
 fn docs_time_is_settled_once_per_loop() {
     let (mut l, mut st) = host("claim");

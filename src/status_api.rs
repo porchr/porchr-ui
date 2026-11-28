@@ -1,4 +1,4 @@
-//! 플러그인 API 3의 상태 읽기 (로드맵 UP-5a, ADR-0039): `porchr.status()`(지금 세션의 상태 묶음)와 `porchr.usage()`(에이전트마다
+//! 플러그인 API 3의 상태 읽기: `porchr.status()`(지금 세션의 상태 묶음)와 `porchr.usage()`(에이전트마다
 //! 구독 사용량). 머리줄·진행 줄·작업 줄을 그리는 화면 플러그인(porchr-code statusline)이 읽는다. 값은 에이전트가 알린 것·엔진이 센 것
 //! 그대로이고 글로 바꾸는 것(남은 시간, 토큰 수, 색)은 플러그인이 한다. 바뀌면 `on_ui("status")`·`on_ui("usage")` (plugin.rs).
 //!
@@ -15,7 +15,7 @@ fn limits(r: &RateLimit, ts: u64) -> Value {
         .into_iter()
         .map(|(name, w)| json!({"name": name, "utilization": w.utilization, "resets_at": w.resets_at, "status": w.status}))
         .collect();
-    // 추가 사용량 (overage: 상태·쓰지 못하는 까닭·쓰는 중인가, 구독 사용량 창이 보인다, 로드맵 UP-6b2)
+    // 추가 사용량 (overage: 상태·쓰지 못하는 까닭·쓰는 중인가, 구독 사용량 창이 보인다)
     json!({"ts": ts, "windows": windows, "overage_status": r.overage_status, "overage_disabled_reason": r.overage_disabled_reason, "using_overage": r.using_overage})
 }
 
@@ -82,7 +82,7 @@ pub fn status(st: &UiState) -> Value {
     v["connected"] = json!(st.connected);
     // 코어와 프로토콜 판이 맞지 않는다 (머리줄 표 tag, 알림 글 message)
     v["compat"] = json!(st.compat.as_ref().map(|c| json!({"tag": c.tag, "message": c.message})));
-    // 깐 porchr와 도는 코어의 버전 차이 (ADR-0029)
+    // 깐 porchr와 도는 코어의 버전 차이
     v["core_gap"] = json!(st.core_gap.as_ref().map(|g| json!({"installed": g.installed, "running": g.running})));
     v
 }

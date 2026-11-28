@@ -1,4 +1,4 @@
-//! 화면 묶음 porchr-code의 대화 창 꾸미기 플러그인 시험 (로드맵 UP-5b, ADR-0039): 턴 끝 줄 `✻ Worked for 30s · done 3:10 AM`.
+//! 화면 묶음 porchr-code의 대화 창 꾸미기 플러그인 시험: 턴 끝 줄 `✻ Worked for 30s · done 3:10 AM`.
 //! 옆 저장소 porchr-code(`PORCHR_CODE_DIR`)를 찾기(discover.rs)대로 읽은 호스트로 그림을 본다. 턴 끝 줄 글이 Rust(progress.rs)였을
 //! 때의 단위 시험을 옮겼다 (글 규칙은 그 플러그인의 model.lua)
 use super::*;

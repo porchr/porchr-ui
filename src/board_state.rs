@@ -1,8 +1,8 @@
-//! 맥락 보드와 나머지 UI 상태를 잇는 엔진 쪽 (ADR-0020). 보드 창·더하기/고치기 창은 화면 플러그인이 그린다 (로드맵 UP-4, porchr-code의
+//! 맥락 보드와 나머지 UI 상태를 잇는 엔진 쪽. 보드 창·더하기/고치기 창은 화면 플러그인이 그린다 (porchr-code의
 //! board 플러그인: 동작 `board.*`). 여기서 하는 것: 코어가 보낸 보드를 받아 두기, 보드 데이터 동작의 확인 창(지우기), 원래 메시지로 가기·
 //! 미리 보기(`porchr.transcript.jump`·`peek`, 다른 세션이면 그 세션의 그 메시지로), 대화 창의 지금 블록(`porchr.transcript.current_block`),
 //! 세션 찾기의 보드 항목을 보드 플러그인에 여는 것(`board.show`). 앞 세션 보드에서 골라 가져오는 창은 화면 플러그인이 `porchr.fetch("board")`·
-//! `porchr.ui.select`로 열고 고른 항목을 `board.copy{from, ids}`로 가져온다 (ADR-0033·0036·0038, 로드맵 UP-6b2).
+//! `porchr.ui.select`로 열고 고른 항목을 `board.copy{from, ids}`로 가져온다.
 
 use crate::board::{one_line, BLOCK_TEXT_MAX, SELECTION_TEXT_MAX};
 use crate::keymap::WinName;
@@ -74,7 +74,7 @@ impl UiState {
         }
     }
 
-    /// 원래 메시지가 다른 세션에 있다 (앞 세션에서 복사한 항목, ADR-0033): 그 세션으로 바꾸고 그 메시지로 간다 (세션 찾기의 Enter와 같은 길)
+    /// 원래 메시지가 다른 세션에 있다 (앞 세션에서 복사한 항목): 그 세션으로 바꾸고 그 메시지로 간다 (세션 찾기의 Enter와 같은 길)
     fn board_jump_other(&mut self, sid: &str, seq: u64) -> Option<Effect> {
         if self.sessions.get(sid).is_none() {
             self.notify(t!("board_state.source_session_gone", id = crate::app::short_id(sid)));
@@ -166,7 +166,7 @@ mod tests {
         s
     }
 
-    /// `/clear` (ADR-0033): 대화의 이어짐 줄은 Enter로 그 세션에. 앞 세션 끝(`clearedTo`)과 새 세션 맨 앞(`clearedFrom`)
+    /// `/clear`: 대화의 이어짐 줄은 Enter로 그 세션에. 앞 세션 끝(`clearedTo`)과 새 세션 맨 앞(`clearedFrom`)
     #[test]
     fn clear_link_line_goes_to_the_other_session() {
         use porchr_proto::SessionCleared;
@@ -177,7 +177,7 @@ mod tests {
         assert_eq!(s.transcript.items[last].cleared_target(), Some("new-0001"));
         s.set_focus(WinName::TRANSCRIPT);
         s.selected = last;
-        assert_eq!(s.handle(Action::BlockToggle), None, "가리키는 세션이 목록에 없으면(지웠다) 알리기만 (로드맵 P4-3b 검토 R7)");
+        assert_eq!(s.handle(Action::BlockToggle), None, "가리키는 세션이 목록에 없으면(지웠다) 알리기만");
         s.sessions.set_all(vec![crate::sessions::tests::info("new-0001", porchr_proto::SessionState::Idle, 1, 1)]);
         assert_eq!(s.handle(Action::BlockToggle), Some(Effect::SwitchSession("new-0001".into())), "이어짐 줄의 Enter는 그 세션으로");
         assert_eq!(crate::view::item_source(&s.transcript.items[last], "/w").as_deref(), Some("new-0001"), "복사하면 세션 id");
@@ -187,7 +187,7 @@ mod tests {
         assert!(!t.items[0].foldable(), "접는 블록이 아니다");
     }
 
-    /// fork (ADR-0038 결정 5, 로드맵 U-d2): 이어짐 줄은 `/clear` 줄처럼 Enter로 그 세션에 (가져오기 창 제목 "fork 앞"은 화면 플러그인:
+    /// fork: 이어짐 줄은 `/clear` 줄처럼 Enter로 그 세션에 (가져오기 창 제목 "fork 앞"은 화면 플러그인:
     /// code_lists_tests.rs)
     #[test]
     fn fork_link_line() {
@@ -200,7 +200,7 @@ mod tests {
         assert!(!t.items[0].foldable());
     }
 
-    /// 앞 세션을 가리키는 항목의 원래 메시지 (`porchr.transcript.jump(seq, session)`, ADR-0033): 그 세션의 그 메시지로, 지운 세션이면 알리기만
+    /// 앞 세션을 가리키는 항목의 원래 메시지 (`porchr.transcript.jump(seq, session)`): 그 세션의 그 메시지로, 지운 세션이면 알리기만
     /// (앞 세션 보드에서 골라 가져오는 창은 화면 플러그인: code_lists_tests.rs)
     #[test]
     fn jump_to_a_message_of_the_session_before() {

@@ -1,5 +1,5 @@
-//! 입력창 자동완성 (P1 단계 4 F5). blink.cmp(LazyVim)를 따른다.
-//! 엔진(무엇을 띄우고 무엇을 넣나)은 porchr-ui, 키는 플러그인이 묶는다 (ADR-0016).
+//! 입력창 자동완성. blink.cmp(LazyVim)를 따른다.
+//! 엔진(무엇을 띄우고 무엇을 넣나)은 porchr-ui, 키는 플러그인이 묶는다.
 //!
 //! - **슬래시 명령:** 커서 앞 낱말이 `/`로 시작하면 뜬다 (`/`는 글 맨 앞이나 빈칸·줄바꿈 뒤, `/` 뒤에 또 `/`가 있으면 경로라 뜨지 않는다).
 //!   목록은 코어가 낸 `available_commands_update`(설명·인자 힌트·별칭·스킬 표시). 이름과 별칭으로 맞춘다 (앞부분 > 가운데 > 띄엄띄엄).
@@ -9,9 +9,9 @@
 //! - **낱말:** 커서 앞 낱말(edit.rs 낱말 갈래: 영문·숫자·`_`, 한글, 한자·가나)의 앞부분으로 맞춘다 (대소문자 무시).
 //!   출처는 입력창 > 이 세션에서 보낸 글 > 본문, 같은 출처면 최근 것이 먼저. 세 글자 이상인 낱말만 모은다.
 //!   **쓰는 대로는 첫 후보 하나의 남은 글자를 커서 뒤에 흐리게** 보이고(`ghost`, `min_length` 글자부터, 커서가 줄 끝일 때) Tab으로 받는다
-//!   (`completion.accept_ghost`, 사용자 결정 2026-11-04). 창은 `completion.show`(Ctrl+Space·Ctrl+N)로 열 때만 (`auto_show = true`면 쓰는 대로).
+//!   (`completion.accept_ghost`). 창은 `completion.show`(Ctrl+Space·Ctrl+N)로 열 때만 (`auto_show = true`면 쓰는 대로).
 //!   창은 미리 고르지 않는다 (고른 줄이 없으면 Enter는 보내기)
-//! - **`@` 경로 (로드맵 U-b):** 커서 앞 낱말이 `@`로 시작하면 뜬다 (`@`는 글 맨 앞이나 빈칸·줄바꿈 뒤). 후보는 코어에 묻는다
+//! - **`@` 경로:** 커서 앞 낱말이 `@`로 시작하면 뜬다 (`@`는 글 맨 앞이나 빈칸·줄바꿈 뒤). 후보는 코어에 묻는다
 //!   (`session.file_suggestions`: CLI의 파일 후보, Claude Code 터미널의 `@` 후보와 같다. claude가 안 떴으면 코어가 세션 폴더에서).
 //!   묻는 것은 쓰기를 잠깐 멈췄을 때 ([`FILE_ASK_DELAY`]), 답이 오기 전에는 앞 답을 친 글로 걸러 보인다. 첫 줄을 미리 고른다.
 //!   고르면 `@경로 `까지 넣고 보내지 않는다 (펼치기는 CLI가 한다). 폴더(`/`로 끝)는 `@폴더/`까지 넣고 그 안을 다시 묻는다.
@@ -117,7 +117,7 @@ impl Default for Opts {
 pub enum Kind {
     Slash,
     Word,
-    /// `@경로` (로드맵 U-b)
+    /// `@경로`
     File,
 }
 
@@ -142,7 +142,7 @@ pub enum Source {
 impl Source {
     pub const ALL: [Source; 3] = [Source::Input, Source::History, Source::Body];
 
-    /// 플러그인 API 이름 (`porchr.completion()`의 `source`, 로드맵 UP-6b)
+    /// 플러그인 API 이름 (`porchr.completion()`의 `source`)
     pub fn name(self) -> &'static str {
         match self {
             Source::Input => "input",
@@ -193,7 +193,7 @@ pub struct Menu {
     pub docs_scroll: usize,
     pub selected_at: Instant,
     /// 고른 줄에 잠시 머물렀다 (설명 창을 보일 때가 됐다). 고리 처음에 한 번 정한다 ([`Menu::settle_docs`]): 한 고리 안에서 화면 플러그인에 알린
-    /// 것과 그리는 것이 같게 (로드맵 UP-6b 검토 R1: 부를 때마다 시각을 보면 그 사이에 바뀌어 메뉴를 맡지 않은 것으로 쳤다)
+    /// 것과 그리는 것이 같게 (부를 때마다 시각을 보면 그 사이에 바뀌어 메뉴를 맡지 않은 것으로 쳤다)
     pub docs_due: bool,
     /// 파일 후보의 기준 폴더가 세션 폴더와 다를 때 제목에 보일 모양 ([`shown_dir`]). 거르는 데 쓴 답의 것이다
     pub dir: Option<String>,
@@ -311,7 +311,7 @@ pub fn shown_dir(cwd: &str, session: &str) -> Option<String> {
 
 pub fn context(text: &str, cursor: usize) -> Context {
     let before = &text[..cursor];
-    // 닫히지 않은 `@"` (같은 줄): 그 뒤의 빈칸은 경로 안이다 (검토 R2)
+    // 닫히지 않은 `@"` (같은 줄): 그 뒤의 빈칸은 경로 안이다
     let line_start = before.rfind('\n').map(|i| i + 1).unwrap_or(0);
     if let Some(p) = before[line_start..].rfind("@\"") {
         let at = line_start + p;
@@ -336,7 +336,7 @@ pub fn context(text: &str, cursor: usize) -> Context {
     Context::Word(keyword_start(text, cursor), before[keyword_start(text, cursor)..].to_string())
 }
 
-/// 자동완성의 낱말 갈래 (단계 4 F5에 정한 그대로): 0 공백, 1 기호, 2 영문·숫자·`_`, 3 한글, 4 한자·가나.
+/// 자동완성의 낱말 갈래: 0 공백, 1 기호, 2 영문·숫자·`_`, 3 한글, 4 한자·가나.
 /// vim 이동(edit.rs `word_class`, nvim `utf_class`)은 한자·히라가나·가타카나를 나누지만 낱말 완성은 한 낱말로 본다
 fn word_class(c: char) -> u32 {
     let hangul = matches!(c, '\u{AC00}'..='\u{D7A3}' | '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' | '\u{A960}'..='\u{A97F}' | '\u{D7B0}'..='\u{D7FF}');
@@ -551,13 +551,13 @@ fn slash_entries(commands: &[AvailableCommand], q: &str, mid: bool) -> Vec<Entry
 fn file_entries(answer: &FileAnswer, q: &str) -> Vec<Entry> {
     use unicode_normalization::UnicodeNormalization;
     let exact = answer.query == q;
-    // macOS 파일 이름은 한글이 분해형(NFD)일 수 있다: 맞출 때는 두 쪽 다 완성형으로 (칠할 자리는 이름이 완성형일 때만, 검토 R13)
+    // macOS 파일 이름은 한글이 분해형(NFD)일 수 있다: 맞출 때는 두 쪽 다 완성형으로 (칠할 자리는 이름이 완성형일 때만)
     let nq: String = q.nfc().collect();
     let mut v: Vec<(u8, usize, Entry)> = answer
         .paths
         .iter()
         .enumerate()
-        // 들어온 폴더 자신은 뺀다 (`@docs/`를 물으면 `docs/`가 맨 위에 온다: Enter가 아무것도 하지 않았다, 검토 R1)
+        // 들어온 폴더 자신은 뺀다 (`@docs/`를 물으면 `docs/`가 맨 위에 온다: Enter가 아무것도 하지 않았다)
         .filter(|(_, p)| !(q.ends_with('/') && p.as_str() == q))
         .filter_map(|(i, p)| {
             let np: String = p.nfc().collect();
@@ -601,7 +601,7 @@ impl UiState {
             && self.confirm.is_none()
     }
 
-    /// 입력창 NORMAL에서 다음 질문 추천을 받을 수 있나 (받은 뒤 NORMAL Enter가 바로 보낸다, 사용자 요청 2026-11-06).
+    /// 입력창 NORMAL에서 다음 질문 추천을 받을 수 있나 (받은 뒤 NORMAL Enter가 바로 보낸다).
     /// 낱말 흐린 글은 INSERT에서 쓰는 중에만 있다
     fn normal_suggestion_allowed(&self) -> bool {
         self.vi_normal && self.input_free() && self.suggestion_ghost().is_some()
@@ -625,7 +625,7 @@ impl UiState {
         self.compl_seen = now;
         self.compl_ghost = None;
         if !text_changed {
-            // 커서만 옮겼다: 닫고, 묻던 것도 거둔다 (늦게 온 답이 다시 열지 않게, 검토 R3)
+            // 커서만 옮겼다: 닫고, 묻던 것도 거둔다 (늦게 온 답이 다시 열지 않게)
             self.completion = None;
             self.file_forget();
             return;
@@ -647,11 +647,11 @@ impl UiState {
             self.file_forget();
             return;
         };
-        // 이 코어가 후보를 주지 않는다 (옛 코어): 이 세션에서는 더 묻지 않는다 (검토 R9)
+        // 이 코어가 후보를 주지 않는다 (옛 코어): 이 세션에서는 더 묻지 않는다
         if self.file_unsupported {
             return;
         }
-        // 같은 글의 답이 막 왔으면 다시 묻지 않는다. 몇 초 지난 답은 다시 묻는다 (claude가 뜨거나 파일이 생겼을 수 있다, 검토 R9)
+        // 같은 글의 답이 막 왔으면 다시 묻지 않는다. 몇 초 지난 답은 다시 묻는다 (claude가 뜨거나 파일이 생겼을 수 있다)
         let fresh = self.file_answer.as_ref().is_some_and(|a| a.query == query && a.session_id == self.session_id)
             && self.file_answer_at.is_some_and(|t| t.elapsed() < FILE_ANSWER_FRESH);
         if fresh || self.file_ask.as_ref().is_some_and(|a| a.query == query) || self.file_wanted.as_deref() == Some(query.as_str()) {
@@ -671,14 +671,14 @@ impl UiState {
     pub fn take_file_ask(&mut self, now: Instant) -> Option<String> {
         if self.file_ask.as_ref().is_some_and(|a| a.at <= now) {
             let q = self.file_ask.take().map(|a| a.query)?;
-            // 이 글의 답을 기다린다: 앞에 물은 글의 답이 늦게 와도 받지 않는다 (검토 R4)
+            // 이 글의 답을 기다린다: 앞에 물은 글의 답이 늦게 와도 받지 않는다
             self.file_wanted = Some(q.clone());
             return Some(q);
         }
         None
     }
 
-    /// 코어가 답하지 못했다. 같은 글을 바로 다시 묻지 않게 기다리기만 거둔다 (받은 답은 그대로 둔다, 검토 R9). 메서드를 모르는 옛 코어면
+    /// 코어가 답하지 못했다. 같은 글을 바로 다시 묻지 않게 기다리기만 거둔다 (받은 답은 그대로 둔다). 메서드를 모르는 옛 코어면
     /// 이 세션에서는 더 묻지 않는다
     pub fn file_suggestions_failed(&mut self, session_id: &str, query: &str, unsupported: bool) {
         if session_id != self.session_id {
@@ -697,7 +697,7 @@ impl UiState {
 
     /// 코어가 파일 후보를 답했다. 지금 세션이고 커서가 아직 `@경로` 위면 메뉴를 다시 만든다 (닫혀 있었으면 연다)
     pub fn file_suggestions_received(&mut self, answer: FileAnswer) {
-        // 다른 세션의 답, 기다리지 않는 글의 답(앞에 물은 글, 닫은 뒤)은 버린다 (검토 R3·R4)
+        // 다른 세션의 답, 기다리지 않는 글의 답(앞에 물은 글, 닫은 뒤)은 버린다
         if answer.session_id != self.session_id || self.file_wanted.as_deref() != Some(answer.query.as_str()) {
             return;
         }
@@ -770,7 +770,7 @@ impl UiState {
     /// 메뉴를 닫고 지금 입력을 본 것으로 둔다 (붙여넣기 뒤)
     pub fn completion_quiet(&mut self) {
         self.completion = None;
-        // 붙여 넣은 글로는 파일 후보 창도 띄우지 않는다 (검토 R6)
+        // 붙여 넣은 글로는 파일 후보 창도 띄우지 않는다
         self.file_forget();
         self.compl_seen = (self.input.text().to_string(), self.input.cursor());
     }
@@ -833,7 +833,7 @@ impl UiState {
             docs_due: false,
             dir,
         };
-        // 슬래시 명령·파일만 첫 줄을 미리 고른다 (사용자 결정 2026-11-04: 낱말은 Enter가 보내기로 가게)
+        // 슬래시 명령·파일만 첫 줄을 미리 고른다 (낱말은 Enter가 보내기로 가게)
         if kind != Kind::Word {
             m.select(Some(0));
         }
@@ -989,7 +989,7 @@ impl UiState {
                     // 따옴표 안에서 더 친다
                     with.pop();
                 }
-                // 뒤에 빈칸이 이미 있으면 더 넣지 않는다. 줄바꿈은 빈칸이 아니다 (검토 R5: 커서가 다음 줄 처음으로 갔다)
+                // 뒤에 빈칸이 이미 있으면 더 넣지 않는다. 줄바꿈은 빈칸이 아니다 (커서가 다음 줄 처음으로 갔다)
                 let spaced = text[end..].starts_with([' ', '\t']);
                 let space = if dir || spaced { "" } else { " " };
                 self.replace_keyword(m.start, end, &format!("{with}{space}"));
@@ -1051,7 +1051,7 @@ mod tests {
     use super::*;
     use porchr_proto::AvailableCommandInput;
 
-    /// 설명 창 때 (로드맵 UP-6b 검토 R1·N1): 고리 처음에 정하기 전에는 보이지 않고 깨어날 때를 준다. 정한 뒤에는 보이고 깨어날 때가 없다
+    /// 설명 창 때: 고리 처음에 정하기 전에는 보이지 않고 깨어날 때를 준다. 정한 뒤에는 보이고 깨어날 때가 없다
     /// (정하지 않은 채 지난 시각을 계속 돌려주면 고리가 쉬지 않는다: App::fire_ui가 플러그인이 없어도 정한다). 고른 줄을 옮기면 다시
     #[test]
     fn docs_are_settled_once_and_leave_no_past_deadline() {
@@ -1110,7 +1110,7 @@ mod tests {
     fn shown_dir_only_when_not_the_session_folder() {
         let d = crate::testdir::TestDir::new("shown-dir");
         let session = d.join("묶음");
-        std::fs::create_dir_all(session.join("porchr-meta/docs")).unwrap();
+        std::fs::create_dir_all(session.join("porchr-docs/docs")).unwrap();
         std::fs::create_dir_all(d.join("other")).unwrap();
         std::os::unix::fs::symlink(&session, d.join("링크")).unwrap();
         let path = |p: std::path::PathBuf| p.to_str().unwrap().to_string();
@@ -1121,8 +1121,8 @@ mod tests {
         assert_eq!(shown_dir("", &s), None, "빈 글은 없는 것");
         assert_eq!(shown_dir(&link, &s), None, "같은 폴더의 다른 이름 (/tmp와 /private/tmp처럼)");
         assert_eq!(shown_dir(&s, &link), None);
-        assert_eq!(shown_dir(&format!("{s}/porchr-meta"), &s).as_deref(), Some("./porchr-meta"), "아래면 상대 경로");
-        assert_eq!(shown_dir(&format!("{link}/porchr-meta/docs/"), &s).as_deref(), Some("./porchr-meta/docs"), "링크를 거쳐도");
+        assert_eq!(shown_dir(&format!("{s}/porchr-docs"), &s).as_deref(), Some("./porchr-docs"), "아래면 상대 경로");
+        assert_eq!(shown_dir(&format!("{link}/porchr-docs/docs/"), &s).as_deref(), Some("./porchr-docs/docs"), "링크를 거쳐도");
         let other = path(d.join("other"));
         assert_eq!(shown_dir(&other, &s), Some(crate::view::home_short(&other)), "밖이면 절대 경로");
         assert_eq!(shown_dir(&path(d.to_path_buf()), &s), Some(crate::view::home_short(&path(d.to_path_buf()))), "위 폴더도 밖");

@@ -1,8 +1,8 @@
-//! 여러 세션 (P1 단계 3, F4, ADR-0015): 세션 목록, 고르기 창, 다른 세션의 답 대기, 알림.
+//! 여러 세션: 세션 목록, 고르기 창, 다른 세션의 답 대기, 알림.
 //!
 //! - 목록은 붙을 때 `session.list`로 받고, 코어가 모든 연결에 보내는 `sessions.changed`로 고친다
 //! - 새 권한 요청·질문이 생기면 알린다 (벨·OSC 9·OSC 777, 설정 `[ui] notify`). 붙을 때 이미 기다리던 것은 알리지 않는다
-//! - 턴 끝 알림은 화면 플러그인이 언제·어떤 글로 낼지 정한다 (로드맵 UP-5c: 화면 묶음 porchr-code의 notify, `porchr.desktop_notify`). 엔진은
+//! - 턴 끝 알림은 화면 플러그인이 언제·어떤 글로 낼지 정한다 (화면 묶음 porchr-code의 notify, `porchr.desktop_notify`). 엔진은
 //!   다른 세션이 턴을 마친 것(턴 중(도는 중·답 대기)이던 세션이 쉼·끝남: 보내기 실패처럼 턴 없이 쉼으로 돌아온 것도)을 알림마다
 //!   [`Sessions::ended`]에 적어 `on_ui("sessions")`로 넘기고, 내보내기(`[ui] notify` 방법·tmux 감싸기, [`Notifier::sequence_for`])만 한다
 //! - 고르기 창: 답을 기다리는 세션 → 턴이 도는 세션 → 최근 순. 글을 치면 이름·폴더·id로 거른다
@@ -13,23 +13,23 @@ use std::collections::HashSet;
 #[derive(Debug, Default)]
 pub struct Sessions {
     pub list: Vec<SessionInfo>,
-    /// 흐름들 (`flow.list`·`flows.changed`·`flows.removed`, ADR-0036, 로드맵 P4-3b). 세션을 바꿔도 남는다
+    /// 흐름들 (`flow.list`·`flows.changed`·`flows.removed`). 세션을 바꿔도 남는다
     pub flows: Vec<porchr_proto::FlowInfo>,
-    /// 세션 트리의 폴더 차례 (`folder.order`·`folders.changed`, 로드맵 U-a): 여기 있는 폴더가 이 차례로 위에, 없는 폴더는 그 뒤 이름순
+    /// 세션 트리의 폴더 차례 (`folder.order`·`folders.changed`): 여기 있는 폴더가 이 차례로 위에, 없는 폴더는 그 뒤 이름순
     pub folder_order: Vec<String>,
     /// 이미 본 기다리는 요청 id (새로 생긴 것만 알린다)
     known: HashSet<String>,
-    /// 마지막으로 본 상태가 턴 중이던 세션 (모르는 상태는 이것을 바꾸지 않는다: 더 새 코어의 턴 중 상태를 거쳐도 끝을 놓치지 않게, 검토 R4)
+    /// 마지막으로 본 상태가 턴 중이던 세션 (모르는 상태는 이것을 바꾸지 않는다: 더 새 코어의 턴 중 상태를 거쳐도 끝을 놓치지 않게)
     turning: HashSet<String>,
-    /// 턴을 마친 세션 (턴 중 → 쉼·끝남, 알림이 온 차례대로): 화면 플러그인에 `on_ui("sessions", { ended })`로 넘기고 비운다 (로드맵 UP-5c).
+    /// 턴을 마친 세션 (턴 중 → 쉼·끝남, 알림이 온 차례대로): 화면 플러그인에 `on_ui("sessions", { ended })`로 넘기고 비운다.
     /// 그릴 때 본 목록끼리 맞대면 끝나자마자 다음 턴이 이어진 것(쌓인 글)을 놓친다
     pub ended: Vec<(String, porchr_proto::SessionState)>,
-    /// 새로 생긴 답 대기 (알림이 온 차례대로): 화면 플러그인에 `on_ui("sessions", { waits })`로 넘기고 비운다 (로드맵 UP-6a)
+    /// 새로 생긴 답 대기 (알림이 온 차례대로): 화면 플러그인에 `on_ui("sessions", { waits })`로 넘기고 비운다
     pub waits: Vec<NewWait>,
 }
 
 /// 알릴 일: 새로 생긴 답 대기 (권한 요청·질문·계획 승인·잡아 둔 글). 화면 플러그인이 `on_ui("sessions", { waits })`로 받아
-/// 언제·어떤 글로 알릴지 정한다 (로드맵 UP-6a: 화면 묶음 porchr-code의 notify)
+/// 언제·어떤 글로 알릴지 정한다 (화면 묶음 porchr-code의 notify)
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewWait {
     pub session_id: String,
@@ -173,7 +173,7 @@ pub enum NotifyScope {
 pub struct Notifier {
     pub mode: NotifyMode,
     pub scope: NotifyScope,
-    /// 턴이 끝나도 알리나 (`[ui] notify_turn_end`, 기본 true): 턴 끝을 알리는 화면 플러그인이 `porchr.state().notify`로 읽는다 (로드맵 UP-5c)
+    /// 턴이 끝나도 알리나 (`[ui] notify_turn_end`, 기본 true): 턴 끝을 알리는 화면 플러그인이 `porchr.state().notify`로 읽는다
     pub turn_end: bool,
     /// tmux 안이면 OSC 알림을 passthrough로 싼다 (`allow-passthrough`가 켜져 있어야 한다)
     pub in_tmux: bool,
@@ -191,7 +191,7 @@ impl Default for Notifier {
 }
 
 impl Notifier {
-    /// 플러그인이 낸 데스크톱 알림 (`porchr.desktop_notify(title, body)`, 로드맵 UP-5c): 방법(`[ui] notify`)과 tmux 감싸기는 엔진이 정한다.
+    /// 플러그인이 낸 데스크톱 알림 (`porchr.desktop_notify(title, body)`): 방법(`[ui] notify`)과 tmux 감싸기는 엔진이 정한다.
     /// 벨이면 글은 쓰지 않는다
     pub fn sequence_for(&self, title: &str, body: &str) -> Option<String> {
         self.wrap(&clean(title), &clean(body))
@@ -294,7 +294,7 @@ pub mod tests {
         assert_eq!(s.list.len(), 3, "새 세션은 목록에 더한다");
     }
 
-    /// 턴을 마친 세션 (로드맵 UP-5c): 화면 플러그인에 넘길 사실. 턴 중 → 쉼·끝남마다 알림이 온 차례대로 (끝나자마자 다음 턴이 이어져도)
+    /// 턴을 마친 세션: 화면 플러그인에 넘길 사실. 턴 중 → 쉼·끝남마다 알림이 온 차례대로 (끝나자마자 다음 턴이 이어져도)
     #[test]
     fn ended_lists_every_turn_end_in_order() {
         let mut s = Sessions::default();
@@ -314,7 +314,7 @@ pub mod tests {
         assert_eq!(s.ended, vec![("b".into(), SessionState::Exited)], "모르는 상태를 거쳐도");
     }
 
-    /// 플러그인이 낸 데스크톱 알림 (로드맵 UP-5c): 방법은 `[ui] notify`, 글은 제어 문자·구분자를 뺀다, tmux 안이면 감싼다
+    /// 플러그인이 낸 데스크톱 알림: 방법은 `[ui] notify`, 글은 제어 문자·구분자를 뺀다, tmux 안이면 감싼다
     #[test]
     fn plugin_desktop_notify_sequence() {
         let n = |mode, in_tmux| Notifier { mode, in_tmux, ..Default::default() };
@@ -329,7 +329,7 @@ pub mod tests {
 
     #[test]
     fn waiting_others_leave_out_the_current_session() {
-        // 세션 고르기 창의 차례(답 대기 → 턴 중 → 최근)는 화면 플러그인 (로드맵 UP-6c, code_sessions_tests.rs)
+        // 세션 고르기 창의 차례(답 대기 → 턴 중 → 최근)는 화면 플러그인 (code_sessions_tests.rs)
         let mut s = Sessions::default();
         let mut w = info("w", SessionState::AwaitingPermission, 1, 1);
         w.pending_permissions.push(perm("r"));

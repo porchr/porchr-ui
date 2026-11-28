@@ -1,5 +1,5 @@
 #!/bin/sh
-# nvim 맞대기 시험의 기대값(tests/vim/nvim.jsonl)을 다시 만든다 (로드맵 T-2).
+# nvim 맞대기 시험의 기대값(tests/vim/nvim.jsonl)을 다시 만든다.
 # cases.txt를 고치면 이것을 돌리고 nvim.jsonl도 같이 커밋한다. cargo test는 nvim 없이 nvim.jsonl만 읽는다 (src/vim_parity.rs)
 set -eu
 cd "$(dirname "$0")/vim"

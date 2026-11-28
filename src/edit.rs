@@ -1,6 +1,6 @@
-//! vim식 편집 엔진의 순수 함수 (ADR-0016). 글(&str)과 바이트 위치만 다룬다.
-//! 입력창(input.rs `TextInput`)이 쓰고, 묶음 D-2의 본문 읽기 전용 버퍼도 같은 함수를 쓴다.
-//! 동작은 nvim과 맞댄다 (로드맵 T-2: `tests/vim/cases.txt`, `src/vim_parity.rs`).
+//! vim식 편집 엔진의 순수 함수. 글(&str)과 바이트 위치만 다룬다.
+//! 입력창(input.rs `TextInput`)이 쓰고, 본문 읽기 전용 버퍼도 같은 함수를 쓴다.
+//! 동작은 nvim과 맞댄다 (`tests/vim/cases.txt`, `src/vim_parity.rs`).
 //!
 //! - 위치는 늘 글자 경계의 바이트 위치다. 줄 끝 위치는 그 줄의 '\n' 자리(마지막 줄이면 글 길이)다
 //! - 빈 줄의 위치는 그 줄의 '\n' 자리(마지막 빈 줄이면 글 길이)다
@@ -88,13 +88,13 @@ pub enum Motion {
     WindowBottom,
     /// 그 글 줄(0부터), 줄 단위, 열을 지킨다 (`H` `M` `L`이 바뀐 것)
     GotoLine(usize),
-    /// 마크로 가기 (로드맵 T-2b): `` `a ``는 그 자리(바이트, 글자 단위), `'a`는 그 줄(0부터)의 첫 글자 (줄 단위)
+    /// 마크로 가기: `` `a ``는 그 자리(바이트, 글자 단위), `'a`는 그 줄(0부터)의 첫 글자 (줄 단위)
     Pos(usize),
     LineFirst(usize),
     /// 연산자 뒤 찾기 (`d/글<CR>` `dn` `dN`): 마지막으로 찾은 것을 같은·반대 쪽으로 (UiState가 `Pos`로 바꾼다)
     SearchNext,
     SearchPrev,
-    /// `[(` `[{`: 앞의 짝 없는 여는 괄호, `])` `]}`: 뒤의 짝 없는 닫는 괄호 (로드맵 T-2b)
+    /// `[(` `[{`: 앞의 짝 없는 여는 괄호, `])` `]}`: 뒤의 짝 없는 닫는 괄호
     UnmatchedOpen(char),
     UnmatchedClose(char),
 }
@@ -339,7 +339,7 @@ pub enum TextObj {
     Sentence { inner: bool },
     /// `it` `at`: XML·HTML 태그 짝
     Tag { inner: bool },
-    /// `gn` `gN`: 마지막으로 찾은 것의 다음·앞 찾은 곳 (로드맵 T-2b. 찾는 글은 UiState가 안다)
+    /// `gn` `gN`: 마지막으로 찾은 것의 다음·앞 찾은 곳 (찾는 글은 UiState가 안다)
     Match { forward: bool },
 }
 
@@ -527,7 +527,7 @@ pub enum Cmd {
     /// `gp` `gP`: 붙이고 커서는 붙인 것 뒤로
     PasteAfterMove,
     PasteBeforeMove,
-    /// `]p` `[p`: 줄 단위면 지금 줄 들여쓰기에 맞춰 붙인다 (로드맵 T-2b)
+    /// `]p` `[p`: 줄 단위면 지금 줄 들여쓰기에 맞춰 붙인다
     PasteAfterIndent,
     PasteBeforeIndent,
     /// `J` `gJ`: 줄 잇기 (gJ는 공백을 넣지 않는다)
@@ -547,7 +547,7 @@ pub enum Cmd {
     Redo,
     /// visual에서 `o` `O`: 고른 범위의 다른 끝으로
     VisualSwap,
-    /// visual에서 `O`: 블록이면 같은 줄의 다른 모서리로, 아니면 `o`와 같다 (로드맵 T-2c)
+    /// visual에서 `O`: 블록이면 같은 줄의 다른 모서리로, 아니면 `o`와 같다
     VisualSwapCorner,
     /// `zp` `zP`: 블록 레지스터를 줄마다 뒤 공백 없이 붙인다. 다른 레지스터는 `p` `P`와 같다
     PasteAfterInner,
@@ -567,13 +567,13 @@ pub enum Cmd {
     Dedent,
     /// INSERT `Ctrl+y`: 윗줄의 같은 열 글자
     CharAbove,
-    /// `gi`: INSERT에서 마지막으로 나온 자리(마크 `'^`)에서 입력 (로드맵 T-2b)
+    /// `gi`: INSERT에서 마지막으로 나온 자리(마크 `'^`)에서 입력
     InsertLast,
-    /// `R`: 바꿔 쓰기 모드로 (숫자면 나올 때 친 것을 되풀이해 덮는다, 로드맵 T-2b)
+    /// `R`: 바꿔 쓰기 모드로 (숫자면 나올 때 친 것을 되풀이해 덮는다)
     ReplaceMode,
     /// `U`: 마지막으로 바꾼 줄의 바꾸기를 모두 되돌린다 (`U`도 바꾸기라 다시 `U`면 되돌린 것을 되돌린다)
     UndoLine,
-    /// 화면 스크롤 (로드맵 T-2b, screen.rs): `Ctrl+e` `Ctrl+y` 한 줄, `Ctrl+f` `Ctrl+b` 한 쪽
+    /// 화면 스크롤 (screen.rs): `Ctrl+e` `Ctrl+y` 한 줄, `Ctrl+f` `Ctrl+b` 한 쪽
     ScrollLineDown,
     ScrollLineUp,
     ScrollPageDown,
@@ -814,7 +814,7 @@ impl Cmd {
 pub enum VisualKind {
     Char,
     Line,
-    /// 블록 (로드맵 T-2c, block.rs)
+    /// 블록 (block.rs)
     Block,
 }
 
@@ -849,7 +849,7 @@ pub fn char_at(t: &str, p: usize) -> Option<char> {
     t.get(p..)?.chars().next()
 }
 
-/// 다음 글자 자리. 글자는 글자 모음(NFD 한글 `보` = 자모 둘, `é` = e + 결합 부호, ZWJ 그림 글자)이다 (nvim과 같다, 로드맵 T-2b)
+/// 다음 글자 자리. 글자는 글자 모음(NFD 한글 `보` = 자모 둘, `é` = e + 결합 부호, ZWJ 그림 글자)이다 (nvim과 같다)
 pub fn next(t: &str, p: usize) -> usize {
     t.get(p..).and_then(|s| s.graphemes(true).next()).map(|g| p + g.len()).unwrap_or(p)
 }
@@ -926,7 +926,7 @@ pub fn width_at(vcol: usize, g: &str) -> usize {
     }
 }
 
-/// 줄 안 화면 열. 탭은 다음 tabstop까지 (nvim virtcol, 로드맵 T-2c: `j` `k`가 탭 줄에서 nvim과 같은 글자로 간다)
+/// 줄 안 화면 열. 탭은 다음 tabstop까지 (nvim virtcol: `j` `k`가 탭 줄에서 nvim과 같은 글자로 간다)
 pub fn col_of(t: &str, p: usize) -> usize {
     t[line_start(t, p)..p].graphemes(true).fold(0, |w, g| w + width_at(w, g))
 }
@@ -1830,8 +1830,8 @@ pub fn reindent(text: &str, to: usize) -> String {
     out
 }
 
-/// 연산자 뒤 `v` `V` (로드맵 T-2b, `:h o_v`): `linewise`면 줄 단위로. 아니면 줄 단위 이동은 글자 단위(끝은 넣지 않는다)로,
-/// 글자 단위는 끝 글자를 넣고 빼기를 뒤집는다. `cw` `dw` 특례를 거친 뒤에 바꾼다 (검토 R8: `dVw`가 다음 줄까지 지웠다)
+/// 연산자 뒤 `v` `V` (`:h o_v`): `linewise`면 줄 단위로. 아니면 줄 단위 이동은 글자 단위(끝은 넣지 않는다)로,
+/// 글자 단위는 끝 글자를 넣고 빼기를 뒤집는다. `cw` `dw` 특례를 거친 뒤에 바꾼다 (`dVw`가 다음 줄까지 지웠다)
 #[allow(clippy::too_many_arguments)]
 pub fn op_range_forced(t: &str, p: usize, m: Motion, count: Option<usize>, op: Operator, want: usize, width: usize, linewise: bool) -> Option<(usize, usize, bool)> {
     let (s, e, k) = op_range_kind(t, p, m, count, op, want, width)?;

@@ -3,11 +3,11 @@ _version: 2
 jump.no_message:
   en: "No message to go to"
   ko: "갈 메시지가 없다"
-# 도는 sub로 (subs.jump, 로드맵 P4-2b)
+# 도는 sub로 (subs.jump)
 jump.no_running_sub:
   en: "No sub sessions of this main are running"
   ko: "이 main의 도는 sub가 없다"
-# 백그라운드 작업 블록으로 (tasks.jump, 로드맵 8b3)
+# 백그라운드 작업 블록으로 (tasks.jump)
 jump.no_background_task:
   en: "No background tasks are running"
   ko: "도는 백그라운드 작업이 없다"

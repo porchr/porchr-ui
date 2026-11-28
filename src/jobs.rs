@@ -1,4 +1,4 @@
-//! 플러그인 API 3의 타이머·비동기 작업 (로드맵 UP-2b, ADR-0039): `porchr.timer.start(ms, fn, { rep })`·`stop(t)`,
+//! 플러그인 API 3의 타이머·비동기 작업: `porchr.timer.start(ms, fn, { rep })`·`stop(t)`,
 //! `porchr.system(argv, { cwd, env, stdin, timeout }, fn(res))` (nvim `vim.system` 모양. `env`의 값이 `false`면 물려주지 않는다). Lua는 그리는 길에 없다: 타이머는 고리가 그 때에
 //! 깨어나 부르고(`App::deadline`), 작업은 뒤 스레드에서 돌다가 끝나면 고리에 알린다(main.rs). 읽다가 고장 난 플러그인의 타이머·작업은
 //! 지우고 끈다.
@@ -103,7 +103,7 @@ impl Async {
         Some(self.jobs.remove(i).cb)
     }
 
-    /// 도는 작업을 모두 끈다 (porchr-ui가 꺼질 때: 고아로 남지 않게, 검토 R4)
+    /// 도는 작업을 모두 끈다 (porchr-ui가 꺼질 때: 고아로 남지 않게)
     pub fn kill_all(&mut self) {
         for j in self.jobs.drain(..) {
             j.kill.store(true, Ordering::SeqCst);
@@ -164,7 +164,7 @@ fn spawn(id: u64, spec: Spec, kill: Arc<AtomicBool>, tx: tokio::sync::mpsc::Unbo
     let (prog, args) = argv.split_first().ok_or_else(|| t!("jobs.empty_argv").into_owned())?;
     let mut cmd = Command::new(prog);
     cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
-    // 제 프로세스 묶음으로: 시간 넘김·kill이면 손자까지 끈다, 터미널 앞 묶음이 아니라 /dev/tty로 키를 가져가지 못한다 (검토 R4)
+    // 제 프로세스 묶음으로: 시간 넘김·kill이면 손자까지 끈다, 터미널 앞 묶음이 아니라 /dev/tty로 키를 가져가지 못한다
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     if let Some(d) = cwd {
         cmd.current_dir(d);
@@ -180,7 +180,7 @@ fn spawn(id: u64, spec: Spec, kill: Arc<AtomicBool>, tx: tokio::sync::mpsc::Unbo
     let (out, err) = (child.stdout.take(), child.stderr.take());
     let input = child.stdin.take();
     std::thread::spawn(move || {
-        // 출력을 먼저 읽기 시작하고 stdin은 따로 쓴다 (stdin을 다 쓰기 전에 자식의 출력 파이프가 차면 둘 다 멈췄다, 검토 R3)
+        // 출력을 먼저 읽기 시작하고 stdin은 따로 쓴다 (stdin을 다 쓰기 전에 자식의 출력 파이프가 차면 둘 다 멈췄다)
         let (otx, orx) = std::sync::mpsc::channel();
         let (etx, erx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -212,7 +212,7 @@ fn spawn(id: u64, spec: Spec, kill: Arc<AtomicBool>, tx: tokio::sync::mpsc::Unbo
             std::thread::sleep(Duration::from_millis(10));
         };
         // 출력 파이프가 닫힐 때까지 기다린다 (자식이 남긴 프로세스가 쥐고 있으면 그것이 끝날 때까지, vim.system과 같다). timeout이 있으면
-        // 남은 시간까지만 기다리고 넘으면 묶음째 끈다 (검토 R4·N1: 정상으로 끝난 작업이 남긴 프로세스는 끄지 않는다)
+        // 남은 시간까지만 기다리고 넘으면 묶음째 끈다 (정상으로 끝난 작업이 남긴 프로세스는 끄지 않는다)
         let mut wait = |rx: &std::sync::mpsc::Receiver<(Vec<u8>, bool)>| match timeout.map(|t| (start + t).saturating_duration_since(Instant::now())) {
             Some(left) => rx.recv_timeout(left).unwrap_or_else(|_| {
                 timed_out = true;
@@ -283,7 +283,7 @@ pub fn install(lua: &Lua, porchr: &Table, jobs: &Rc<RefCell<Async>>) -> mlua::Re
             let cwd = get_s("cwd")?;
             let stdin = get_s("stdin")?;
             let timeout = opts.as_ref().map(|o| o.get::<Option<u64>>("timeout")).transpose()?.flatten().map(Duration::from_millis);
-            // 값이 false면 그 변수를 물려주지 않는다 (git의 GIT_DIR처럼 띄운 환경의 변수가 작업을 바꿀 때, 로드맵 UP-5a)
+            // 값이 false면 그 변수를 물려주지 않는다 (git의 GIT_DIR처럼 띄운 환경의 변수가 작업을 바꿀 때)
             let env: Vec<(String, Option<String>)> = match opts.as_ref().map(|o| o.get::<Option<Table>>("env")).transpose()?.flatten() {
                 Some(t) => t
                     .pairs::<String, LuaValue>()

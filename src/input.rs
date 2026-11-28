@@ -1,6 +1,6 @@
 //! 입력창: 여러 줄, 커서, 한글(넓은 글자).
 //! 한글 조합 중인 글자는 터미널(입력기)이 커서 자리에 그린다. 그래서 커서 위치를 화면 칸 단위로 정확히 낸다.
-//! vim식 편집(이동·연산자·붙이기·실행 취소·visual, 묶음 D)은 edit.rs의 순수 함수를 이 버퍼에 쓴다.
+//! vim식 편집(이동·연산자·붙이기·실행 취소·visual)은 edit.rs의 순수 함수를 이 버퍼에 쓴다.
 //! 실행 취소 단위: normal의 편집 명령 하나, INSERT 하나(들어가서 나올 때까지). 보내면 기록을 비운다
 
 use crate::block::{self, Block};
@@ -26,7 +26,7 @@ pub type MarkedLine = Vec<(String, Mark)>;
 /// 실행 취소 기록을 몇 개까지 두나
 const UNDO_MAX: usize = 200;
 
-/// INSERT 하나에서 친 것 (`.` 되풀이가 다시 친다, 로드맵 T-2). 커서를 옮기면 그 뒤에 친 것만 남는다 (nvim과 같다)
+/// INSERT 하나에서 친 것 (`.` 되풀이가 다시 친다). 커서를 옮기면 그 뒤에 친 것만 남는다 (nvim과 같다)
 #[derive(Debug, Clone, PartialEq)]
 pub enum InsKey {
     Char(char),
@@ -106,7 +106,7 @@ pub struct TextInput {
     last_visual: Option<LastVisual>,
     /// `.` 되풀이가 정한 블록 (nvim redo_VIsual: 커서에서 같은 줄 수·열 수. 고르기가 끝나면 지운다)
     forced_block: Option<Block>,
-    /// 블록 `I` `A` `c`: INSERT에서 나올 때 첫 줄에 친 글을 아래 줄들에 넣는다 (로드맵 T-2c)
+    /// 블록 `I` `A` `c`: INSERT에서 나올 때 첫 줄에 친 글을 아래 줄들에 넣는다
     block_ins: Option<BlockIns>,
     /// 보내서 비울 때마다 하나씩 (입력창 마크가 새 글로 안다, inmarks.rs)
     generation: u64,
@@ -172,7 +172,7 @@ impl TextInput {
 
     /// INSERT에서 커서를 옮겼다: 그 전에 친 것은 되풀이하지 않는다. 자동 들여쓰기 줄도 끝난다
     fn log_move(&mut self) {
-        // 바꿔 쓰기: 커서를 옮기면 그 앞에 덮은 글자는 BS로 되살리지 않는다 (nvim과 같다, 검토 R4)
+        // 바꿔 쓰기: 커서를 옮기면 그 앞에 덮은 글자는 BS로 되살리지 않는다 (nvim과 같다)
         if let Some(st) = &mut self.replacing {
             st.clear();
         }
@@ -243,7 +243,7 @@ impl TextInput {
             self.want_col = Some(want);
         }
         if normal && self.visual.is_some() {
-            // visual은 줄 끝 너머 한 칸에 설 수 있다 (nvim one_more, 로드맵 T-2c)
+            // visual은 줄 끝 너머 한 칸에 설 수 있다 (nvim one_more)
             self.cursor = edit::snap(&self.text, self.cursor);
         } else if normal {
             self.clamp_normal();
@@ -369,7 +369,7 @@ impl TextInput {
         }
     }
 
-    /// 앞·다음 글자 모음 자리 (BS·Del·←→, 로드맵 T-2b)
+    /// 앞·다음 글자 모음 자리 (BS·Del·←→)
     fn prev_boundary(&self) -> Option<usize> {
         (self.cursor > 0).then(|| edit::prev(&self.text, self.cursor))
     }
@@ -481,7 +481,7 @@ impl TextInput {
         self.cursor = start;
     }
 
-    // ---- vim식 편집 (묶음 D) ----
+    // ---- vim식 편집 ----
 
     fn snap(&self) -> Snap {
         Snap { text: self.text.clone(), cursor: self.cursor }
@@ -511,7 +511,7 @@ impl TextInput {
     }
 
     /// 세로 이동이 지킬 열 (nvim curswant = 커서의 virtcol). normal에서 탭 위면 탭의 끝 열 (nvim getvcol: 커서를 탭 끝에 그린다.
-    /// visual에서 시작 자리보다 앞이면 처음 열). 검토 T-2c R3
+    /// visual에서 시작 자리보다 앞이면 처음 열).
     fn col_want(&self) -> usize {
         self.want_col.unwrap_or_else(|| {
             let c = edit::col_of(&self.text, self.cursor);
@@ -545,7 +545,7 @@ impl TextInput {
             self.cursor = edit::prev(&self.text, self.cursor);
         }
         // 블록 `I` `A` `c`: 첫 줄에 친 글을 아래 줄들에 (실행 취소 한 번에 든다). nvim처럼 Esc의 왼쪽 이동 뒤에 하고,
-        // 커서·`'^`는 (줄, 열)로 지킨다 (검토 T-2c R1: `c` 안에서 줄을 바꾸면 아래 줄에 넣은 글만큼 밀려 글자 가운데에서 패닉했다)
+        // 커서·`'^`는 (줄, 열)로 지킨다 (`c` 안에서 줄을 바꾸면 아래 줄에 넣은 글만큼 밀려 글자 가운데에서 패닉했다)
         let cur = self.line_col(self.cursor);
         let block_cursor = self.finish_block_insert();
         self.insert_exit = Some(self.at(exit.0, exit.1));
@@ -580,7 +580,7 @@ impl TextInput {
             };
         }
         let visual = normal && self.visual.is_some();
-        // visual에서 못 간 이동 (nvim과 같다, 검토 T-2c R5): `f` `t` `;` `,` `l`은 줄 끝 너머 한 칸에 그대로,
+        // visual에서 못 간 이동 (nvim과 같다): `f` `t` `;` `,` `l`은 줄 끝 너머 한 칸에 그대로,
         // 앞으로 가는 단어 이동은 글 끝(너머 한 칸)으로 가고 지킬 열(`$`)은 잊는다. 그 밖은 전처럼 끝 글자로
         if visual && moved.is_none() {
             match m {
@@ -919,7 +919,7 @@ impl TextInput {
         self.cursor = edit::first_nonblank(&self.text, edit::line_start(&self.text, self.cursor));
     }
 
-    /// 글을 통째로 바꾼다 (`$EDITOR`로 고친 글, 묶음 D-3). 실행 취소 한 번으로 되돌린다 (INSERT 중이면 그 INSERT에 든다).
+    /// 글을 통째로 바꾼다 (`$EDITOR`로 고친 글). 실행 취소 한 번으로 되돌린다 (INSERT 중이면 그 INSERT에 든다).
     /// 커서는 글 끝 (`normal`이면 마지막 글자 위). 같은 글이면 아무것도 하지 않는다
     pub fn replace_all(&mut self, text: String, normal: bool) {
         if text == self.text {
@@ -1068,7 +1068,7 @@ impl TextInput {
     }
 
     /// `gv`: 지난 고르기를 다시 (글이 줄었으면 끝으로 맞춘다). 그 종류
-    /// `marks`: 입력창 마크가 줄을 넣고 지운 만큼 옮겨 둔 `'<` `'>` 자리 (시작 자리, 커서. nvim mark_adjust, 검토 T-2c R4).
+    /// `marks`: 입력창 마크가 줄을 넣고 지운 만큼 옮겨 둔 `'<` `'>` 자리 (시작 자리, 커서. nvim mark_adjust).
     /// 없으면 기억한 (줄, 열)
     pub fn reselect(&mut self, marks: Option<(usize, usize)>) -> Option<VisualKind> {
         let (a, c, k, max) = self.last_visual?;
@@ -1149,7 +1149,7 @@ impl TextInput {
         })
     }
 
-    // ---- 블록 visual (로드맵 T-2c, block.rs) ----
+    // ---- 블록 visual (block.rs) ----
 
     /// 블록 visual의 블록 (`.` 되풀이가 정한 블록이 있으면 그것). 블록이 아니면 None
     pub fn block(&self) -> Option<Block> {
@@ -1275,7 +1275,7 @@ impl TextInput {
     pub fn op_motion_block(&mut self, op: Operator, m: Motion, count: Option<usize>) -> (Option<Register>, bool) {
         let p = self.cursor;
         let Some(mut q) = edit::motion(&self.text, p, m, count, self.col_want(), self.wrap_width) else { return (None, false) };
-        // `w` `W`가 다음 줄로 넘어가면 이 줄 끝 글자까지 (nvim의 `dw` 특례와 adjust_cursor, 검토 T-2c R10)
+        // `w` `W`가 다음 줄로 넘어가면 이 줄 끝 글자까지 (nvim의 `dw` 특례와 adjust_cursor)
         if matches!(m, Motion::WordNext | Motion::BigWordNext) && count.unwrap_or(1) <= 1 && edit::line_of(&self.text, q) > edit::line_of(&self.text, p) {
             q = edit::line_end(&self.text, p);
         }
@@ -1540,7 +1540,7 @@ impl TextInput {
         Some(self.text[s..e.min(self.text.len())].to_string())
     }
 
-    // ---- vim 동작 (로드맵 T-2) ----
+    // ---- vim 동작 ----
 
     /// p의 화면 열 (탭은 tabstop 8칸, 들여쓰기·`>>` 커서가 쓴다)
     fn vcol(&self, p: usize) -> usize {
@@ -1667,7 +1667,7 @@ impl TextInput {
             lines.insert(at + i, l);
         }
         let text = lines.join("\n");
-        // INSERT 중이면 옮기기가 실행 취소 한 칸이 되게 앞뒤를 나눈다 (그 전에 친 것 / 옮기기 / 그 뒤에 칠 것. `.`도 옮긴 뒤에 친 것만, 검토 R1)
+        // INSERT 중이면 옮기기가 실행 취소 한 칸이 되게 앞뒤를 나눈다 (그 전에 친 것 / 옮기기 / 그 뒤에 칠 것. `.`도 옮긴 뒤에 친 것만)
         let inserting = self.rec.is_some();
         if inserting {
             self.log_move();
@@ -1749,7 +1749,7 @@ impl TextInput {
         }
         let Some((s, e, _)) = self.visual_range() else { return false };
         self.end_visual();
-        // 글자 모음마다 하나 (검토 R5: NFD 한글·ZWJ 그림 글자를 코드 포인트마다 바꿨다)
+        // 글자 모음마다 하나 (NFD 한글·ZWJ 그림 글자를 코드 포인트마다 바꿨다)
         use unicode_segmentation::UnicodeSegmentation;
         let new: String = self.text[s..e].graphemes(true).map(|g| if g == "\n" { '\n' } else { c }).collect();
         self.save();
@@ -1775,7 +1775,7 @@ impl TextInput {
         self.end_visual();
         let old = Register { text: if linewise { format!("{}\n", &self.text[s..e]) } else { self.text[s..e].to_string() }, linewise, block: None };
         self.save();
-        // 글자 visual에 블록 레지스터: 지우고 블록으로 붙인다. 지운 뒤 커서가 고른 곳 처음보다 앞이면(줄 끝까지 지웠다) 뒤에 (nvim nv_put_opt, 검토 T-2c R9)
+        // 글자 visual에 블록 레지스터: 지우고 블록으로 붙인다. 지운 뒤 커서가 고른 곳 처음보다 앞이면(줄 끝까지 지웠다) 뒤에 (nvim nv_put_opt)
         if let (Some(w), false) = (reg.block, linewise) {
             self.text.replace_range(s..e, "");
             let cur = edit::clamp_normal(&self.text, s);
@@ -1854,7 +1854,7 @@ impl TextInput {
         }
     }
 
-    /// INSERT `Ctrl+w` `Ctrl+u`가 `[q, 커서)`를 지운다. 바꿔 쓰기면 BS처럼 덮은 글자를 되살리며 q까지 (검토 R4: 덮은 글을 잃었다)
+    /// INSERT `Ctrl+w` `Ctrl+u`가 `[q, 커서)`를 지운다. 바꿔 쓰기면 BS처럼 덮은 글자를 되살리며 q까지 (덮은 글을 잃었다)
     fn remove_back(&mut self, q: usize) {
         if self.replacing.is_some() {
             while self.cursor > q {
@@ -2176,7 +2176,7 @@ mod tests {
         assert!(t.move_lines(false, 2));
         assert_eq!(t.text(), "b\nc\na\nd");
         assert!(!t.move_lines(false, 1), "맨 위에서는 못 옮긴다");
-        // INSERT 중: 옮기기 앞에 친 것과 옮기기가 따로 되돌려진다 (검토 R1, nvim과 같은 차례)
+        // INSERT 중: 옮기기 앞에 친 것과 옮기기가 따로 되돌려진다 (nvim과 같은 차례)
         let mut t = typed("a\nb");
         t.cursor = 0;
         t.begin_insert();

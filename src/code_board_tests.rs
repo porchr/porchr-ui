@@ -1,4 +1,4 @@
-//! 화면 묶음 porchr-code의 맥락 보드 플러그인 시험 (로드맵 UP-4, ADR-0039). 옆 저장소 porchr-code(`PORCHR_CODE_DIR`)와 porchr-nvim
+//! 화면 묶음 porchr-code의 맥락 보드 플러그인 시험. 옆 저장소 porchr-code(`PORCHR_CODE_DIR`)와 porchr-nvim
 //! (`PORCHR_NVIM_DIR`)을 찾기(discover.rs)대로 읽은 호스트로 키·동작·그림을 본다. 보드가 Rust(board.rs·board_state.rs·view.rs)였을 때의
 //! 단위 시험을 옮겼다. 키 하나마다 고리 한 번(on_ui → 그리기)을 돈다 (main.rs와 같다)
 use super::*;
@@ -71,7 +71,7 @@ fn with_user_sections() -> Board {
     Board { items: vec![item("b1", risk, "소켓 길이", false, None)], sections }
 }
 
-/// 보드 가져오기가 읽는 세션 (`porchr.fetch("board", { session })`, 로드맵 UP-6b2: 고르는 창은 그 답으로)
+/// 보드 가져오기가 읽는 세션 (`porchr.fetch("board", { session })`: 고르는 창은 그 답으로)
 fn fetched(effects: Vec<Effect>) -> Option<String> {
     effects.into_iter().find_map(|e| match e {
         Effect::Fetch { name, args, .. } if name == "board" => args["session"].as_str().map(String::from),
@@ -108,7 +108,7 @@ impl T {
         let mut effects = if let Some(e) = st.overlay_key(&ev) {
             e
         } else if st.confirm_by_plugin() {
-            // 화면 묶음의 확인 창이 맡아 보이면 키는 그 창으로 (App::handle_key 차례, 로드맵 UP-6a2)
+            // 화면 묶음의 확인 창이 맡아 보이면 키는 그 창으로 (App::handle_key 차례)
             self.h.confirm_key(&ev, st)
         } else {
             match st.ask_key(&ev) {

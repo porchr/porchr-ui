@@ -1,4 +1,4 @@
-//! 화면 묶음 porchr-code의 목록 창 시험 (로드맵 UP-6b2, ADR-0039): pickers 플러그인이 porchr.ui.select·porchr.ui.input을 놓고 그 위에 목록 창
+//! 화면 묶음 porchr-code의 목록 창 시험: pickers 플러그인이 porchr.ui.select·porchr.ui.input을 놓고 그 위에 목록 창
 //! (키맵 목록·창 도움말·지난 알림·테마 고르기·흐름 보기·세션 정보·구독 사용량)을, board 플러그인이 앞 세션 보드에서 가져오기 창을 연다.
 //! 엔진이 읽어 주는 것은 lists_api_tests.rs. 옆 저장소 porchr-code(`PORCHR_CODE_DIR`)·porchr-nvim(`PORCHR_NVIM_DIR`)을 찾기대로 읽는다
 use super::*;
@@ -698,7 +698,7 @@ fn picker_keys_and_handles_are_per_picker() {
 }
 
 /// 화면 플러그인 동작을 Lua에서 부르는데 등록한 플러그인이 없으면: 모르는 동작이 아니라 그렇다고 (키·버튼과 같은 글, 같은 정보 알림).
-/// Lua 오류가 아니다 (다른 플러그인의 동작을 부른 플러그인이 멈추지 않게: 트리의 session.rename{id}, 로드맵 UP-6c), 콜백은 ok = false
+/// Lua 오류가 아니다 (다른 플러그인의 동작을 부른 플러그인이 멈추지 않게: 트리의 session.rename{id}), 콜백은 ok = false
 #[test]
 fn calling_a_missing_screen_action_from_lua_says_so() {
     porchr_client::lang::pin(porchr_proto::Lang::Ko);

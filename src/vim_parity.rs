@@ -1,4 +1,4 @@
-//! nvim 맞대기 시험 (로드맵 T-2). `tests/vim/cases.txt`의 글·커서·키를 porchr-nvim 키맵으로
+//! nvim 맞대기 시험. `tests/vim/cases.txt`의 글·커서·키를 porchr-nvim 키맵으로
 //! 입력창에 넣고, 같은 것을 nvim에 넣은 결과(`tests/vim/nvim.jsonl`, `tests/vim_expect.sh`가 만든다)와 맞댄다:
 //! 글, 커서(줄·바이트 열), 모드, 이름 없는 레지스터(글과 줄 단위인가, 블록이면 그 폭).
 //!

@@ -1,4 +1,4 @@
-//! 뛰기 목록과 입력창 마크 (로드맵 T-2b). nvim과 맞댄다 (`tests/vim/cases.txt`).
+//! 뛰기 목록과 입력창 마크. nvim과 맞댄다 (`tests/vim/cases.txt`).
 //!
 //! - 뛰기 목록(`Ctrl+o` `Ctrl+i`): nvim처럼 뛸 때 지금 자리를 끝에 넣고, `Ctrl+o`를 처음 누르면 지금 자리도 넣는다.
 //!   같은 줄의 앞 자리는 지운다 (nvim `cleanup_jumplist`). 입력창과 본문이 따로 둔다 (본문은 jump.rs)
@@ -150,7 +150,7 @@ impl InputMarks {
         } else {
             None
         };
-        // nvim mark_adjust처럼 줄만 맞추고 줄 안의 바이트 열은 지킨다 (검토 R9: 같은 줄 앞에 넣으면 마크가 따라 옮겨졌다).
+        // nvim mark_adjust처럼 줄만 맞추고 줄 안의 바이트 열은 지킨다 (같은 줄 앞에 넣으면 마크가 따라 옮겨졌다).
         // 바뀐 곳 앞은 그대로, 바뀐 곳이 끝나는 줄은 열을 지키고, 그 뒤 줄은 늘고 준 만큼, 바뀐 곳 안은 같은 줄 차례(없으면 끝 줄)에 열을 지킨다
         let end_line = edit::line_of(old, old_e);
         let adj = |p: usize| {
@@ -159,7 +159,7 @@ impl InputMarks {
                 return p;
             }
             let col = p - edit::line_start(old, p);
-            // 다른 줄 글에 같은 바이트 열을 쓰면 글자 가운데일 수 있다: 글자 처음으로 (검토 T-2c R2: 한글을 친 뒤 `0x`가 패닉했다)
+            // 다른 줄 글에 같은 바이트 열을 쓰면 글자 가운데일 수 있다: 글자 처음으로 (한글을 친 뒤 `0x`가 패닉했다)
             let at = |nls: usize| fit(text, (nls + col).min(edit::line_end(text, nls)));
             if p >= old_e {
                 if edit::line_of(old, p) == end_line {
@@ -274,7 +274,7 @@ impl UiState {
     pub fn sync_input_marks(&mut self) {
         let g = self.input.generation();
         let (yank, exit, vis) = self.input.take_mark_events();
-        // 끝낸 고르기는 바꾸기 전 글의 자리다: 맞추기 전에 넣어 같이 옮긴다 (검토 R9). 복사·붙인 곳, INSERT에서 나온 자리는 지금 글의 자리
+        // 끝낸 고르기는 바꾸기 전 글의 자리다: 맞추기 전에 넣어 같이 옮긴다. 복사·붙인 곳, INSERT에서 나온 자리는 지금 글의 자리
         if vis.is_some() && g == self.input_marks.generation {
             self.input_marks.visual = vis;
         }
@@ -383,7 +383,7 @@ impl UiState {
         let now = t[ls..le].to_string();
         let here = self.input.cursor().saturating_sub(ls).min(le - ls);
         self.input.set_line(ls, le, &orig);
-        // 커서는 그 줄을 처음 바꾼 열 (nvim `b_u_line_colnr`, 검토 R10)
+        // 커서는 그 줄을 처음 바꾼 열 (nvim `b_u_line_colnr`)
         let t = self.input.text();
         let p = fit(t, (ls + col).min(edit::line_end(t, ls)));
         self.input.set_cursor(edit::clamp_normal(t, p));

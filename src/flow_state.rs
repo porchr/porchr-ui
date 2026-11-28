@@ -1,8 +1,8 @@
-//! 흐름 화면 (ADR-0036 결정 2·7, 로드맵 P4-3b): 사용자가 직접 넘기기(`flow.handoff`: 입력창의 글이 보고, 비었으면 에이전트의 마지막 글),
+//! 흐름 화면: 사용자가 직접 넘기기(`flow.handoff`: 입력창의 글이 보고, 비었으면 에이전트의 마지막 글),
 //! 단계 표시 글(`② 분석`: 대화 창의 이어짐 줄 등).
 //!
 //! 흐름 목록은 코어의 `flow.list`·`flows.changed`·`flows.removed`를 세션 목록 곁에 둔다 (`Sessions.flows`). 흐름 보기 창(`flow.view`)은
-//! 화면 플러그인이 `porchr.flows()`·`porchr.flow.report`로 그린다 (로드맵 UP-6b2, lists_api.rs)
+//! 화면 플러그인이 `porchr.flows()`·`porchr.flow.report`로 그린다 (lists_api.rs)
 
 use crate::model::Item;
 use crate::overlay::Confirm;
@@ -50,9 +50,9 @@ impl UiState {
         self.sessions.flow_of(&main)
     }
 
-    /// 사용자가 직접 넘기기 (`flow.handoff`, ADR-0036 결정 2): 입력창의 글이 보고, 비었으면 마지막으로 끝난 턴의 마지막 에이전트 글
-    /// (`porchr handoff --last`처럼 끝난 턴의 글. 턴이 도는 동안은 입력창의 글만: 흘러 들어오는 글이나 중간 글이 보고가 되지 않게, 검토 R1).
-    /// 확인 창을 거친다. 코어가 받지 않을 것(sub, 이미 넘긴 단계, 넘기기가 걸린 단계, `/clear`로 갈린 앞 세션)은 미리 알리기만 (검토 R8)
+    /// 사용자가 직접 넘기기 (`flow.handoff`): 입력창의 글이 보고, 비었으면 마지막으로 끝난 턴의 마지막 에이전트 글
+    /// (`porchr handoff --last`처럼 끝난 턴의 글. 턴이 도는 동안은 입력창의 글만: 흘러 들어오는 글이나 중간 글이 보고가 되지 않게).
+    /// 확인 창을 거친다. 코어가 받지 않을 것(sub, 이미 넘긴 단계, 넘기기가 걸린 단계, `/clear`로 갈린 앞 세션)은 미리 알리기만
     pub fn flow_handoff_confirm(&mut self) {
         if let Some(main) = self.sessions.get(&self.session_id).and_then(|i| i.parent_session_id.clone()) {
             self.warn(t!("flow_state.sub_cannot", main = crate::sessions::short(&main)));
@@ -184,7 +184,7 @@ pub mod tests {
         assert!(c.lines[0].contains("입력창의 글(1줄)"), "{:?}", c.lines);
         assert!(c.lines[1].contains("① 요청 파악"), "{:?}", c.lines);
         assert_eq!(c.yes, vec![Effect::FlowHandoff { report: "입력창의 보고".into(), from_input: true }]);
-        // 턴이 도는 동안은 입력창의 글만 (흘러 들어오는 글이 보고가 되지 않게, 검토 R1)
+        // 턴이 도는 동안은 입력창의 글만 (흘러 들어오는 글이 보고가 되지 않게)
         s.input.clear();
         s.apply_event(&raw(2, EventBody::SessionState(porchr_proto::SessionStatePatch { state: Some(SessionState::Running), ..Default::default() })));
         s.flow_handoff_confirm();
@@ -195,7 +195,7 @@ pub mod tests {
         assert!(c.lines.iter().any(|l| l.contains("그 턴이 끝나면")), "{:?}", c.lines);
     }
 
-    /// 코어가 받지 않을 넘기기는 확인 창 없이 알린다 (검토 R8)
+    /// 코어가 받지 않을 넘기기는 확인 창 없이 알린다
     #[test]
     fn handoff_refusals_are_told_before_asking() {
         let mut s = UiState::new("s1".into(), "/w".into(), None);

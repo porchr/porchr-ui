@@ -1,4 +1,4 @@
-//! 플러그인 API 3의 답 고르기 (로드맵 UP-6a, ADR-0039): 기다리는 요청 읽기(`porchr.asks()`·`on_ui("asks")`), 맡기(`porchr.ask.claim`),
+//! 플러그인 API 3의 답 고르기: 기다리는 요청 읽기(`porchr.asks()`·`on_ui("asks")`), 맡기(`porchr.ask.claim`),
 //! 답(`porchr.ask.respond`·`porchr.ask.edit_report`)과 엔진이 지키는 것.
 //!
 //! - 답 창은 이름이 `permission`인 창 하나다 (porchr-nvim·README·사용자 `init.lua`가 기대는 이름). 화면 플러그인(porchr-code ask)이 그 이름의
@@ -46,7 +46,7 @@ impl Default for Gate {
 }
 
 impl Gate {
-    /// 플러그인을 다시 읽을 때 (로드맵 UP-7): 옛 Lua 상태가 맡은 것·보인 것만 잊는다 (새 플러그인이 다시 맡는다, 그동안은 엔진 최소판).
+    /// 플러그인을 다시 읽을 때: 옛 Lua 상태가 맡은 것·보인 것만 잊는다 (새 플러그인이 다시 맡는다, 그동안은 엔진 최소판).
     /// 치던 글 막기·이른 키 막기는 남긴다 (다시 읽는 사이에 막기가 풀리지 않게)
     pub fn forget_claims(&mut self) {
         self.claimed = None;

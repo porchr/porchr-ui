@@ -1,4 +1,4 @@
-//! 화면 묶음 porchr-code의 확인 창 플러그인 시험 (로드맵 UP-6a2, ADR-0039): 엔진 동작이 연 확인 창(세션 지우기·이어받기 충돌 …)을 이름이
+//! 화면 묶음 porchr-code의 확인 창 플러그인 시험: 엔진 동작이 연 확인 창(세션 지우기·이어받기 충돌 …)을 이름이
 //! confirm인 Lua 창에 그리고 y·Enter·n·Esc·q와 둘째 갈래 m(main만)·f(fork), 한글 상태의 자모로 답한다. 엔진이 지키는 것(다 보인 확인 창에만,
 //! 사용자 키로만)은 confirm_claim_tests.rs. 옆 저장소 porchr-code(`PORCHR_CODE_DIR`)·porchr-nvim(`PORCHR_NVIM_DIR`)을 찾기(discover.rs)대로 읽는다
 use super::*;

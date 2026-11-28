@@ -2,7 +2,7 @@
 
 [English](plugin-api.md) · 한국어
 
-porchr-ui는 porchr의 그리는 엔진이다. 화면(배치, 세션 트리, 맥락 보드, 상태 줄, 답 창, 확인 창·알림 창, 고르기 창, which-key 창, 자동완성 메뉴, 찾기 줄, 테마)은 Lua 플러그인이고, 키는 조작 플러그인 하나가 정한다 ([ADR-0039]). 이 문서는 그 플러그인을 만드는 사람을 위한 설명이다.
+porchr-ui는 porchr의 그리는 엔진이다. 화면(배치, 세션 트리, 맥락 보드, 상태 줄, 답 창, 확인 창·알림 창, 고르기 창, which-key 창, 자동완성 메뉴, 찾기 줄, 테마)은 Lua 플러그인이고, 키는 조작 플러그인 하나가 정한다. 이 문서는 그 플러그인을 만드는 사람을 위한 설명이다.
 
 **API는 안정판이라고 밝힐 때까지 바뀔 수 있다.** porchr-ui는 매니페스트에 `api = 3`이라고 적힌 플러그인만 읽는다. 안정 약속, 플러그인 등록, 설치 명령은 나중 일이다.
 
@@ -71,7 +71,7 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 
 ### 화면 묶음 `porchr-bundle.toml`
 
-화면 묶음은 맨 위에 `porchr-bundle.toml`이 있고 안에 플러그인 폴더가 든 폴더다: `name`, `version`, `api`, `plugins`(읽을 폴더, 이 차례), `keymaps`(묶음에 든 조작 플러그인 폴더, 고를 때만 읽는다). 기본 묶음은 porchr-code다.
+화면 묶음은 맨 위에 `porchr-bundle.toml`이 있고 안에 플러그인 폴더가 든 폴더다: `name`, `version`, `api`(`3`이어야 한다. 아니면 알리고 묶음을 통째로 건너뛴다), `plugins`(읽을 폴더, 이 차례), `keymaps`(묶음에 든 조작 플러그인 폴더, 고를 때만 읽는다). 기본 묶음은 porchr-code다.
 
 ### 어떤 플러그인을 읽나
 
@@ -83,7 +83,7 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 6. **화면 묶음**은 따로 찾는다: `--screen <폴더>` > `PORCHR_SCREEN_DIR` > 설치 자리의 `porchr-code`. `--plugin`·`[ui] plugins`는 그것을 끄지 않는다. `[ui] disable = ["porchr-code.theme"]`은 묶음의 플러그인 하나를, `["porchr-code"]`는 묶음 전체를 끈다.
 7. **사용자 파일** 설정 파일 옆 `init.lua` (기본 `~/.config/porchr/init.lua`). 늘 맨 뒤. `--no-plugins`면 읽지 않는다. porchr는 이 파일을 만들지 않는다.
 
-읽는 차례: 조작 플러그인 → 화면 묶음(`plugins` 차례) → 그 밖에 고른 플러그인 → 사용자 `init.lua`. 둘이 같은 것을 정하면(키, 이름표, 꾸미기 고리, `porchr.ui.select`) 뒤가 이긴다.
+읽는 차례: 조작 플러그인 → 화면 묶음(`plugins` 차례) → 그 밖에 고른 플러그인 → 사용자 `init.lua`. 둘이 같은 것을 정하면(키, 옵션, 배치 함수, 이름표, 꾸미기 고리, `porchr.ui.select`) 뒤가 이긴다 (`{ default = true }`로 정한 이름표는 있는 것을 덮지 않는다). 그래서 사용자 `init.lua`가 기본 플러그인을 이긴다.
 
 설치 자리는 앞이 먼저: `~/.local/share/porchr/plugins/<이름>` (설치 스크립트, `PORCHR_DATA_DIR`로 옮긴다), 그다음 실행 파일 옆 `<prefix>/share/porchr/plugins/<이름>` (Homebrew). 앞의 것을 읽을 수 없으면(옛 API, 망가진 매니페스트) 알리고 다음 것을 쓴다.
 
@@ -104,7 +104,7 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 
 ## 옵션 `porchr.opt`
 
-`porchr.opt`는 모든 플러그인이 같이 쓰는 보통 표다. **porchr-ui는 자기 칸을 플러그인을 다 읽은 뒤 한 번 읽는다.** 그 뒤에 바꾸면 먹지 않는다 (`porchr.reload()`로는 된다). 화면 플러그인도 자기 옵션을 같은 표에 둔다 (porchr-code: `tree_width`, `tree_open`, `tree_scope`, `board_width`, `board_open`, `hintline`, `header_buttons`, `input_title` …, 그 README).
+`porchr.opt`는 모든 플러그인이 같이 쓰는 보통 표다. **porchr-ui는 자기 칸을 플러그인을 다 읽은 뒤 한 번 읽는다.** 그 뒤에 바꾸면 먹지 않는다 (`porchr.reload()`로는 된다). 옵션은 Lua로만 바꾼다 (플러그인이나 사용자 `init.lua`): 설정 파일에는 옵션 칸이 없다 (`[ui] theme`·`[ui] icons`는 설정 파일 자기 칸이고 아래 `theme`·`icons`를 이긴다). 화면 플러그인도 자기 옵션을 같은 표에 둔다 (porchr-code: `tree_width`, `tree_open`, `tree_scope`, `board_width`, `board_open`, `hintline`, `header_buttons`, `input_title` …, 그 README).
 
 | 옵션 | 기본 | 뜻 |
 |---|---|---|
@@ -678,5 +678,3 @@ porchr-ui의 슬래시 명령 거르기: 앞부분 → 가운데 → 띄엄띄�
 ### `porchr.desktop_notify(title, body?)`
 
 터미널 알림을 보낸다. 언제·어떤 글로 낼지는 플러그인이, 어떻게 낼지는 porchr-ui가 정한다 (`[ui] notify`: 벨, OSC 9, OSC 777, 끔. tmux 안이면 감싼다). 벨이면 글은 쓰지 않는다. 제어 문자는 빼고 `;`는 `,`로 바꾸고 글마다 200자까지. porchr-ui는 스스로 보내지 않는다: 턴 끝·답 대기 알림은 화면 플러그인(porchr-code의 `notify`)이 `porchr.state().notify`를 읽고 보낸다.
-
-[ADR-0039]: https://github.com/porchr/porchr/blob/main/docs/adr/0039-ui-engine-plugin-screens.md

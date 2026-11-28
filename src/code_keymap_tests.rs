@@ -1,4 +1,4 @@
-//! 화면 묶음 porchr-code의 normal 조작 플러그인 시험 (로드맵 UP-7, ADR-0039): `keymap/`(style = "normal", Claude Code처럼 모드 없는 입력)을
+//! 화면 묶음 porchr-code의 normal 조작 플러그인 시험: `keymap/`(style = "normal", Claude Code처럼 모드 없는 입력)을
 //! 조작 플러그인으로 읽은 호스트로 키·동작을 본다. 화면 플러그인(트리·보드)의 normal 모양 키, 처음 실행 창의 조작 고르기 쪽(pickers setup.lua)도.
 //! 옆 저장소 porchr-code(`PORCHR_CODE_DIR`)를 찾기대로 읽는다 (code_lists_tests.rs의 틀)
 use super::code_lists_tests::{list_window, T};

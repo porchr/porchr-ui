@@ -1,4 +1,4 @@
-//! Markdown → 화면 줄 (P1 단계 2, F3). 파서는 pulldown-cmark(CommonMark + 표·취소선·할 일 목록), 그리기는 여기서 한다.
+//! Markdown → 화면 줄. 파서는 pulldown-cmark(CommonMark + 표·취소선·할 일 목록), 그리기는 여기서 한다.
 //!
 //! - 스트리밍 중에는 메시지 전체를 다시 그린다 (닫히지 않은 `**`는 닫힐 때까지 글자 그대로, 닫히지 않은 코드 블록은 끝까지 코드).
 //!   같은 글·폭이면 view.rs가 캐시를 쓴다
@@ -8,7 +8,7 @@
 //! - 표가 폭보다 넓으면 행마다 "머리: 값"으로 세로로 푼다. 칸 안의 굵게·인라인 코드 같은 스타일은 그대로 둔다
 //! - 한글·한자·가나 옆의 `*` 강조와 `__` 굵게·`~~` 취소선은 CommonMark보다 너그럽게 받는다 (`cjk_friendly`)
 //! - 구문 강조는 하지 않는다 (0.1.0 뒤)
-//! - 링크 (로드맵 U-h): 링크 글·보이는 ` (주소)`·표 안 링크 글과 글 속 맨 주소(`http(s)://…`)의 칸을 줄마다 남긴다
+//! - 링크: 링크 글·보이는 ` (주소)`·표 안 링크 글과 글 속 맨 주소(`http(s)://…`)의 칸을 줄마다 남긴다
 //!   (`ScreenRow::links`, 한 링크는 한 번호). 대화 창이 그 칸에 OSC 8 하이퍼링크를 싣는다 (hyperlink.rs). 주소가
 //!   `http://`·`https://`가 아니면 남기지 않는다 (상대 경로·`mailto:` 등은 지금처럼 글만)
 
@@ -25,8 +25,8 @@ pub fn render(text: &str, width: usize, base: Style) -> Vec<Line<'static>> {
     render_rows(text, width, base).into_iter().map(|r| r.line).collect()
 }
 
-/// `render`와 같고, 줄마다 장식 폭과 감긴 줄 정보를 같이 낸다 (본문 버퍼, 묶음 D-2).
-/// 장식: 인용 막대, 코드 막대, 목록 들여쓰기, 감긴 줄 들여쓰기. 목록 표시(`•` `1.`)는 글로 친다 (사용자 결정 2026-11-04)
+/// `render`와 같고, 줄마다 장식 폭과 감긴 줄 정보를 같이 낸다 (본문 버퍼).
+/// 장식: 인용 막대, 코드 막대, 목록 들여쓰기, 감긴 줄 들여쓰기. 목록 표시(`•` `1.`)는 글로 친다 (여러 항목을 복사해도 목록 모양이 남게)
 pub fn render_rows(text: &str, width: usize, base: Style) -> Vec<ScreenRow> {
     let mut r = Renderer::new(width.max(4), base);
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
@@ -83,7 +83,7 @@ fn cjk_friendly(text: &str) -> (Cow<'_, str>, Option<char>) {
         let prev = start.checked_sub(1).map(|j| chars[j]);
         let next = chars.get(i).copied();
         // `_`·`~`는 겹친 묶음(`__` 굵게, `~~` 취소선)만. 홑 `~`는 한국어 물결표(네~?, 10분~(…))로 흔하고, 홑 `_`는 식별자에 흔해서
-        // 끼우면 둘이 짝을 지어 글자가 사라진다 (검토 R1)
+        // 끼우면 둘이 짝을 지어 글자가 사라진다
         let doubled = d == '*' || i - start >= 2;
         let (before, after) = match (prev, next) {
             (Some(p), Some(n)) if doubled => (is_cjk(p) && is_punct(n), is_punct(p) && is_cjk(n)),
@@ -135,7 +135,7 @@ fn linkable(url: &str) -> bool {
 /// 글 속의 맨 주소 (GFM 자동 링크처럼, `http://`·`https://`로 시작하는 것): 바이트 범위들.
 /// 주소는 공백·제어 문자·`<` `>` `"` `` ` ``·한중일 문장부호와 전각 기호(`。` `「` `，` …) 앞에서 끝난다. ASCII 밖의 글자는
 /// `/` `=` `#` `?` `&` 바로 뒤면 주소로 받고(`/wiki/한글`, `?q=한글`. 그 뒤로는 공백까지), 낱말에 붙어 있으면 거기서 끝낸다
-/// (한국어 조사: `https://a.b에서`, 검토 R1). `/` 바로 뒤가 조사 하나뿐이면(`…:3000/으로 접속`) 그 앞에서 끝낸다 (다시 본 검토 N3).
+/// (한국어 조사: `https://a.b에서`). `/` 바로 뒤가 조사 하나뿐이면(`…:3000/으로 접속`) 그 앞에서 끝낸다.
 /// 끝의 문장부호(`. , : ; ! ? * _ ~ '`)와 짝 없는 `)` `]`는 뺀다. 앞 글자가 글자·숫자면(`xhttp://`) 주소가 아니다
 fn bare_urls(t: &str) -> Vec<Range<usize>> {
     let mut out = vec![];
@@ -210,7 +210,7 @@ fn particle_after(rest: &str) -> bool {
     ends && PARTICLES.contains(&run.as_str())
 }
 
-/// 링크 글이 주소처럼 보이는데(그 안의 `https://…`·`www.…`) 다른 곳(호스트)을 가리키나: 그러면 링크를 싣지 않는다 (검토 R2·N1).
+/// 링크 글이 주소처럼 보이는데(그 안의 `https://…`·`www.…`) 다른 곳(호스트)을 가리키나: 그러면 링크를 싣지 않는다.
 /// 표 안에서는 주소가 보이지 않아 `[https://good.com](https://evil.com)`이 good.com처럼 보이고 evil.com을 연다. 싣지 않으면 터미널이
 /// 보이는 글에서 주소를 찾아 보이는 곳을 연다. 글 속 주소는 맨 주소처럼 찾고(앞뒤 낱말·괄호·그림 글 안도), `www.`는 떼고,
 /// `user@`는 넘고 맞댄다. 알고 두는 것: scheme 없는 도메인 글(`[good.com](https://evil.com)`)은 `README.md` 같은 파일 이름과 가를 수 없어 본다
@@ -223,7 +223,7 @@ fn misleading(text: &str, url: &str) -> bool {
         Some(h.strip_prefix("www.").unwrap_or(h).to_string())
     };
     let Some(dest) = host(url) else { return false };
-    // 글 속 모든 `http://`·`https://`·`www.` 자리에서 (앞 글자에 붙어 있어도: `바로가기https://…`, 다시 본 검토 M1). ASCII 밖 글자(조사)에서 끊는다
+    // 글 속 모든 `http://`·`https://`·`www.` 자리에서 (앞 글자에 붙어 있어도: `바로가기https://…`). ASCII 밖 글자(조사)에서 끊는다
     let lower = text.to_ascii_lowercase();
     let mut shown: Vec<&str> = vec![];
     for pat in ["http://", "https://", "www."] {
@@ -262,7 +262,7 @@ fn cell_width(c: &Cell) -> usize {
     cell_lines(c).iter().map(|l| l.iter().map(|s| str_width(&s.text)).sum()).max().unwrap_or(0)
 }
 
-/// `<br>`·`<br/>`·`<br />` (대소문자 가리지 않는다): GitHub처럼 줄바꿈으로 그린다 (표현만 바꾼다, PHILOSOPHY 1번)
+/// `<br>`·`<br/>`·`<br />` (대소문자 가리지 않는다): GitHub처럼 줄바꿈으로 그린다 (표현만 바꾼다)
 fn is_br(html: &str) -> bool {
     let t = html.trim();
     let Some(inner) = t.strip_prefix('<').and_then(|t| t.strip_suffix('>')) else { return false };
@@ -916,7 +916,7 @@ mod tests {
 
     #[test]
     fn underscore_and_strikethrough_next_to_cjk_and_punctuation() {
-        // __ 와 ~~ 도 ** 와 같다 (로드맵 6-3 T7)
+        // __ 와 ~~ 도 ** 와 같다
         let l = md("__2번(설명)__을 고르고 ~~지운 것(괄호)~~도", 80);
         assert_eq!(plain(&l), vec!["2번(설명)을 고르고 지운 것(괄호)도"]);
         assert!(style_of(&l, "2번").unwrap().add_modifier.contains(Modifier::BOLD));
@@ -928,7 +928,7 @@ mod tests {
         assert_eq!(plain(&l), vec!["이건\"굵게\"이고 저건(취소)다"]);
         assert!(style_of(&l, "굵게").unwrap().add_modifier.contains(Modifier::BOLD));
         assert!(style_of(&l, "취소").unwrap().add_modifier.contains(Modifier::CROSSED_OUT));
-        // 홑 ~·_는 끼우지 않는다 (검토 R1): 한국어의 물결표(네~, 10분~)·식별자가 짝을 지어 글자가 사라지고 칠해지지 않게.
+        // 홑 ~·_는 끼우지 않는다: 한국어의 물결표(네~, 10분~)·식별자가 짝을 지어 글자가 사라지고 칠해지지 않게.
         // pulldown-cmark는 홑 ~도 취소선으로 본다. 홑 _ 기울임은 CommonMark 그대로 (닫는 쪽이 조사 앞이면 글자 그대로)
         for t in ["네~? 정말요~?", "좋아요~! 고마워요~!", "약 10분~(길면 20분), 1시간~(최대)", "월~(금), 화~(목)", "값_(a)과 값_(b)", "이름_\"x\" 그리고 이름_\"y\"", "_기울임(괄호)_은"] {
             let l = md(t, 80);
@@ -941,11 +941,11 @@ mod tests {
 
     #[test]
     fn a_joiner_already_in_the_text_stays() {
-        // 글에 원래 있던 U+2E2E(⸮)는 빼지 않는다 (에이전트 출력은 편집하지 않는다, PHILOSOPHY 1번). 끼우는 문자는 글에 없는 것으로
+        // 글에 원래 있던 U+2E2E(⸮)는 빼지 않는다 (에이전트 출력은 편집하지 않는다). 끼우는 문자는 글에 없는 것으로
         let l = md("물음⸮ **굵게(설명)**을", 60);
         assert_eq!(plain(&l), vec!["물음⸮ 굵게(설명)을"]);
         assert!(style_of(&l, "굵게").unwrap().add_modifier.contains(Modifier::BOLD));
-        // 코드 블록 머리의 말 이름에도 남지 않는다 (검토 R3)
+        // 코드 블록 머리의 말 이름에도 남지 않는다
         let p = plain(&md("```한__(x)\ncode\n```", 60));
         assert!(p.iter().any(|l| l.contains("한__(x)")) && !p.concat().contains(JOINERS[0]), "{p:?}");
         // 끼울 문자가 모두 글에 있으면 끼우지 않는다 (CommonMark 그대로)
@@ -975,7 +975,7 @@ mod tests {
         assert_eq!(style_of(&l, "코드").unwrap().fg, Some(Color::Yellow));
     }
 
-    /// 본문 버퍼(묶음 D-2)가 쓰는 장식 폭: 인용·코드 막대와 감긴 줄 들여쓰기는 장식, 목록 표시는 글
+    /// 본문 버퍼가 쓰는 장식 폭: 인용·코드 막대와 감긴 줄 들여쓰기는 장식, 목록 표시는 글
     #[test]
     fn rows_mark_decoration_and_keep_list_markers() {
         let rows = render_rows("- 하나는 길어서 감긴다\n\n> 인용\n\n```\nls -la\n```", 12, Style::new());
@@ -1000,7 +1000,7 @@ mod tests {
         assert!(p.windows(2).any(|w| w[0] == "설명: 첫 줄" && w[1] == "둘째 줄"), "{p:?}");
     }
 
-    /// 줄마다 (줄 번호, 그 줄에서 링크 칸의 글, 번호, 주소) (로드맵 U-h)
+    /// 줄마다 (줄 번호, 그 줄에서 링크 칸의 글, 번호, 주소)
     fn links_of(text: &str, width: usize) -> Vec<(usize, String, u32, String)> {
         let rows = render_rows(text, width, Style::new());
         let mut out = vec![];
@@ -1058,17 +1058,17 @@ mod tests {
         // 괄호: 짝이 맞으면 남기고, 짝 없는 닫는 괄호는 뺀다
         assert_eq!(links_of("(참고 https://a.b/c_(d))", 40)[0].1, "https://a.b/c_(d)");
         assert_eq!(links_of("(참고 https://a.b)", 40)[0].1, "https://a.b");
-        // `/` 바로 뒤가 조사뿐이면 그 앞에서, 한중일 문장부호·전각 기호 앞에서 끝난다 (다시 본 검토 N3)
+        // `/` 바로 뒤가 조사뿐이면 그 앞에서, 한중일 문장부호·전각 기호 앞에서 끝난다
         assert_eq!(links_of("http://localhost:3000/으로 접속", 60)[0].1, "http://localhost:3000/");
         assert_eq!(links_of("https://github.com/에서 받기", 60)[0].1, "https://github.com/");
         assert_eq!(links_of("https://a.b/한글。다음", 60)[0].1, "https://a.b/한글");
         assert_eq!(links_of("「https://a.b/위키」 참고", 60)[0].1, "https://a.b/위키");
         assert_eq!(links_of("https://a.b/한글，그리고", 60)[0].1, "https://a.b/한글");
-        // 글자처럼 쓰는 々는 벽이 아니다, 조사와 같은 한 글자 쪽 이름 뒤로 경로가 이어지면 쪽 이름 (다시 본 검토 M2·M3)
+        // 글자처럼 쓰는 々는 벽이 아니다, 조사와 같은 한 글자 쪽 이름 뒤로 경로가 이어지면 쪽 이름
         assert_eq!(links_of("https://ja.wikipedia.org/wiki/佐々木 참고", 60)[0].1, "https://ja.wikipedia.org/wiki/佐々木");
         assert_eq!(links_of("https://a.b/가/c 참고", 60)[0].1, "https://a.b/가/c");
         assert_eq!(links_of("http://localhost:3000/으로. 접속", 60)[0].1, "http://localhost:3000/");
-        // 경로·물음 안의 한글은 주소로, 낱말에 붙은 한글은 조사로 (검토 R1). 짝 없는 ]는 뺀다 (검토 R3)
+        // 경로·물음 안의 한글은 주소로, 낱말에 붙은 한글은 조사로. 짝 없는 ]는 뺀다
         assert_eq!(links_of("참고 https://ko.wikipedia.org/wiki/한글_문서 를", 60)[0].1, "https://ko.wikipedia.org/wiki/한글_문서");
         assert_eq!(links_of("검색 https://a.b/s?q=한글&x=1 끝", 60)[0].1, "https://a.b/s?q=한글&x=1");
         assert_eq!(links_of("주소 https://a.b/x에서", 60)[0].1, "https://a.b/x");
@@ -1083,7 +1083,7 @@ mod tests {
         assert_eq!(plain(&md("[문서](https://a.b) 와 <https://c.d>", 60)), vec!["문서 (https://a.b) 와 https://c.d"]);
     }
 
-    /// 주소처럼 보이는 링크 글이 다른 곳을 가리키면 링크를 싣지 않는다 (검토 R2: 표 안에서는 주소가 보이지 않는다)
+    /// 주소처럼 보이는 링크 글이 다른 곳을 가리키면 링크를 싣지 않는다 (표 안에서는 주소가 보이지 않는다)
     #[test]
     fn misleading_link_text_gets_no_link() {
         assert!(links_of("| 곳 |\n|---|\n| [https://good.com](https://evil.com) |", 40).is_empty());
@@ -1091,19 +1091,19 @@ mod tests {
         assert_eq!(plain(&md("[https://good.com](https://evil.com)", 60)), vec!["https://good.com (https://evil.com)"], "보이는 글은 그대로");
         assert!(links_of("[www.good.com](https://evil.com)", 60).is_empty());
         assert!(links_of("[https://good.com](https://good.com@evil.com)", 60).is_empty(), "user@ 뒤가 호스트");
-        // 다른 모양으로 감싸도 (앞 낱말, 괄호, 그림 글, www. 낱말, 다시 본 검토 N1)
+        // 다른 모양으로 감싸도 (앞 낱말, 괄호, 그림 글, www. 낱말)
         for t in ["[보기 https://good.com](https://evil.com)", "[(https://good.com)](https://evil.com)", "[![https://good.com](x.png)](https://evil.com)", "[보기 www.good.com](https://evil.com)"] {
             assert!(links_of(&format!("| 곳 |\n|---|\n| {t} |"), 60).is_empty(), "{t}");
         }
-        // 같은 곳을 가리키면 그대로 (다시 본 검토 N2: 주소 뒤 낱말, 끝 문장부호)
+        // 같은 곳을 가리키면 그대로 (주소 뒤 낱말, 끝 문장부호)
         assert_eq!(links_of("[https://good.com 문서](https://good.com/doc)", 80).len(), 1);
         assert_eq!(links_of("[https://a.b.](https://a.b)", 80).len(), 1);
-        // 글자에 붙여 써도 (다시 본 검토 M1). 조사가 붙은 같은 곳은 그대로
+        // 글자에 붙여 써도. 조사가 붙은 같은 곳은 그대로
         for t in ["[바로가기https://good.com](https://evil.com)", "[xhttps://good.com](https://evil.com)", "[보기www.good.com](https://evil.com)"] {
             assert!(links_of(&format!("| 곳 |\n|---|\n| {t} |"), 60).is_empty(), "{t}");
         }
         assert_eq!(links_of("[https://good.com에서 보기](https://good.com/x)", 80).len(), 1);
-        // `\`는 호스트를 끊는다 (다시 본 검토 N4: 브라우저는 `\`를 `/`로 읽는다)
+        // `\`는 호스트를 끊는다 (브라우저는 `\`를 `/`로 읽는다)
         assert!(links_of("[https://good.com](https://evil.com\\\\@good.com)", 80).is_empty());
         // 같은 곳이면 그대로 (경로가 달라도, www.는 떼고)
         assert_eq!(links_of("[https://github.com/a](https://github.com/a/blob/main)", 80).len(), 1);

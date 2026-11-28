@@ -1,4 +1,4 @@
-//! 세션 찾기·이름 바꾸기 창이 읽는 것·부르는 동작 시험 (로드맵 UP-6c, search_api.rs, ADR-0039): `porchr.fetch("search")`, 찾은 결과로 가기
+//! 세션 찾기·이름 바꾸기 창이 읽는 것·부르는 동작 시험 (search_api.rs): `porchr.fetch("search")`, 찾은 결과로 가기
 //! `search.go{hit}`, 세션 이름 `session.title.set{id, title?}`
 use super::*;
 
@@ -70,7 +70,7 @@ fn fetch_search_asks_the_core() {
 }
 
 /// 안내 글의 키 이름: 내장 키맵이 화면 플러그인 동작에 묶은 키(Ctrl+O 세션 고르기)는 그 동작을 등록한 플러그인이 있을 때만 (없으면 그 키는
-/// 알리기만 한다: 안내 글이 권하지 않는다, 로드맵 UP-6c 검토 R2)
+/// 알리기만 한다: 안내 글이 권하지 않는다)
 #[test]
 fn builtin_key_names_of_screen_actions_follow_registration() {
     let (l, st) = host();
@@ -82,7 +82,7 @@ fn builtin_key_names_of_screen_actions_follow_registration() {
     assert_eq!(st.hint_named("session.pick", "가기"), " (Ctrl+O 가기)");
 }
 
-/// porchr.str.lower·trim: 유니코드 대소문자·빈칸 (고르기 창의 거르기, 이름 바꾸기, 로드맵 UP-6c 검토 R6)
+/// porchr.str.lower·trim: 유니코드 대소문자·빈칸 (고르기 창의 거르기, 이름 바꾸기)
 #[test]
 fn str_lower_and_trim_are_unicode() {
     let (mut l, mut st) = host();

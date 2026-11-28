@@ -1,4 +1,4 @@
-//! 색 이름표와 테마 (묶음 E, ADR-0039: 엔진은 이름표 이름·link·색 없는 기본만 갖고, 색은 테마 플러그인이 정한다).
+//! 색 이름표와 테마 (엔진은 이름표 이름·link·색 없는 기본만 갖고, 색은 테마 플러그인이 정한다).
 //! 플러그인 제작자를 위한 설명(이름표 API·테마 파일 형식)은 `docs/plugin-api.ko.md`·`docs/plugin-api.md`의 "이름표·테마·아이콘 세트"에도 있다.
 //! 여기를 바꾸면 그 문서도 같이 고친다.
 //!
@@ -29,8 +29,8 @@
 //!   - 이름표 이름이 아닌 것·모르는 색은 그 항목만 건너뛰고 알린다
 //!   - `Normal`에 바탕색(bg)이 있으면 화면 전체를 그 색으로 칠한다 (터미널이 어두워도 밝은 테마를 읽을 수 있게). 떠 있는 창은 `NormalFloat`
 //! - **찾는 곳** (이름이 같으면 뒤가 이긴다): 플러그인 폴더의 `themes/*.toml`(기본 테마 셋은 화면 묶음 porchr-code의 theme 플러그인)
-//!   → 사용자 `~/.config/porchr/themes/*.toml` (설정 파일 옆 폴더, 읽기만 한다. ADR-0008)
-//! - **투명 (`[ui] transparent = true`, 로드맵 U-c):** `Normal`의 바탕색을 칠하지 않는다 (catppuccin.nvim `transparent_background`와 같은 뜻).
+//!   → 사용자 `~/.config/porchr/themes/*.toml` (설정 파일 옆 폴더, 읽기만 한다)
+//! - **투명 (`[ui] transparent = true`):** `Normal`의 바탕색을 칠하지 않는다 (catppuccin.nvim `transparent_background`와 같은 뜻).
 //!   `Normal`과 같은 바탕색을 가진 이름표(따라간 것)도 칠하지 않는다. 다른 바탕색(떠 있는 창 `NormalFloat`, 고른 줄, 찾기 칠하기)은 그대로.
 //!   창의 불투명도는 터미널이 정한다 (Ghostty `background-opacity`): 칠한 칸에는 터미널이 투명도를 주지 않아서, 칠하지 않아야 비친다
 //! - **고르는 순서:** `[ui] theme` > 플러그인 `porchr.opt.theme`(porchr-code theme 플러그인이 `terminal`로 놓는다) > 테마 없음(색 없는 기본).
@@ -67,7 +67,7 @@ const U: Modifier = Modifier::UNDERLINED;
 
 macro_rules! groups {
     ($($(#[doc = $doc:literal])* $name:ident = $def:expr;)*) => {
-        /// 색 이름표. 이름은 테마 파일과 플러그인 API에 그대로 쓴다 (P3 패널 API도 같은 이름)
+        /// 색 이름표. 이름은 테마 파일과 플러그인 API에 그대로 쓴다 (패널 API도 같은 이름)
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum Hl {
             $($(#[doc = $doc])* $name,)*
@@ -92,7 +92,7 @@ macro_rules! groups {
 }
 
 groups! {
-    // ── 기본 이름표 (테마가 정하는 바탕 색. 엔진 기본값은 색 없는 꾸밈: 테마가 없을 때의 최소판, ADR-0039) ──
+    // ── 기본 이름표 (테마가 정하는 바탕 색. 엔진 기본값은 색 없는 꾸밈: 테마가 없을 때의 최소판) ──
     /// 보통 글과 바탕. bg가 있으면 화면 전체를 칠한다
     Normal = Def::Style(s());
     /// 떠 있는 창(which-key, 고르기·목록, 알림, 확인)의 글과 바탕
@@ -120,7 +120,7 @@ groups! {
     /// 방금 복사한 곳 (잠깐)
     Yank = Def::Style(s().add_modifier(Modifier::REVERSED));
 
-    // ── 머리줄·진행 줄·작업 줄 (화면 플러그인 porchr-code의 statusline이 그린다, 로드맵 UP-5a. `Header*`·`Permission*`·`Usage*`·`Reset*`·
+    // ── 머리줄·진행 줄·작업 줄 (화면 플러그인 porchr-code의 statusline이 그린다. `Header*`·`Permission*`·`Usage*`·`Reset*`·
     //    `Effort*`·`SearchWrap`·`AgentVerb`·`AgentDetail`·`AgentWaiting`·`AgentMode` 이름표는 그 플러그인이 기본값을 놓는다) ──
     /// 세션 상태 (트리, 고르기 창, 머리줄)
     StateIdle = link(Hl::Ok);
@@ -196,16 +196,16 @@ groups! {
     /// 답 창 안내 줄, 쓰기 칸 머리표
     AskHint = link(Hl::Attention);
 
-    // ── 세션 트리 (화면 플러그인 porchr-code의 tree가 그린다, 로드맵 UP-3. 커서 ❯ `TreeCursor`·고른 줄 `TreePicked`는 그 플러그인이
+    // ── 세션 트리 (화면 플러그인 porchr-code의 tree가 그린다. 커서 ❯ `TreeCursor`·고른 줄 `TreePicked`는 그 플러그인이
     //    `default = true`로 놓는다. 아래 셋은 엔진의 고르기 창·머리줄도 쓴다) ──
     /// 커서 줄 바탕 (트리에 포커스가 있을 때, neo-tree의 CursorLine). 줄 끝까지 칠한다. terminal 테마는 바탕을 모르니 칠하지 않는다
-    /// (Visual의 반전은 칸마다 글자색이 바탕이 되어 줄무늬가 된다, 검토 R8). 팔레트가 있는 테마가 정한다
+    /// (Visual의 반전은 칸마다 글자색이 바탕이 되어 줄무늬가 된다). 팔레트가 있는 테마가 정한다
     TreeCursorLine = Def::Style(s());
     TreeFolder = link(Hl::Info);
     /// 지금 세션 이름 (트리, 고르기 창의 "(지금)"). 폴더(`TreeFolder`)·커서(`TreeCursor`)와 다른 색으로
     TreeCurrent = link_bold(Hl::Accent);
 
-    // ── 맥락 보드 (보드 창은 화면 플러그인 porchr-code의 board가 그린다, 로드맵 UP-4. 칸 제목·머리표·커서 등 `Board*` 이름표는 그 플러그인이
+    // ── 맥락 보드 (보드 창은 화면 플러그인 porchr-code의 board가 그린다. 칸 제목·머리표·커서 등 `Board*` 이름표는 그 플러그인이
     // 기본값을 놓는다) ──
     /// 대화 창의 보드 도구 호출 한 줄 (`보드 + 결정: …`)
     BoardTool = link(Hl::Info);
@@ -217,11 +217,11 @@ groups! {
     FloatHint = link(Hl::Accent);
     /// 확인 창 테두리
     ConfirmBorder = link_bold(Hl::Error);
-    /// 알림 창 테두리 (수준마다, 로드맵 8b I7). 글은 NormalFloat. 정보 알림은 묶음 색, 주의·오류는 제목도 그 색
+    /// 알림 창 테두리 (수준마다). 글은 NormalFloat. 정보 알림은 묶음 색, 주의·오류는 제목도 그 색
     Notify = link(Hl::Info);
     NotifyWarn = link(Hl::Warn);
     NotifyError = link(Hl::Error);
-    /// which-key 창: 키, 묶음(+이름), 설명 (화면 묶음 porchr-code의 pickers가 그린다, 로드맵 UP-6b)
+    /// which-key 창: 키, 묶음(+이름), 설명 (화면 묶음 porchr-code의 pickers가 그린다)
     WhichKey = link_bold(Hl::Accent);
     WhichKeyGroup = link(Hl::Info);
     WhichKeyDesc = Def::Style(s());
@@ -230,12 +230,12 @@ groups! {
     /// "거르기 ›", 목록 창의 가운데 칸 (키, 테마 이름)
     PickerPrompt = link(Hl::Accent);
 
-    // ── 찾기 줄 (화면 묶음 porchr-code의 statusline이 머리줄 자리에 그린다, 로드맵 UP-6b. 엔진 최소판은 색 없이) ──
+    // ── 찾기 줄 (화면 묶음 porchr-code의 statusline이 머리줄 자리에 그린다. 엔진 최소판은 색 없이) ──
     CmdlinePrompt = link_bold(Hl::Accent);
     /// 찾기 줄 [없음]
     NotFound = link(Hl::Error);
 
-    // ── 자동완성 (단계 4 F5, nvim·blink.cmp와 같은 이름. 메뉴·설명 창은 화면 묶음 porchr-code의 pickers가 그린다, 로드맵 UP-6b.
+    // ── 자동완성 (nvim·blink.cmp와 같은 이름. 메뉴·설명 창은 화면 묶음 porchr-code의 pickers가 그린다.
     //    엔진 최소판 메뉴는 색 없이. 입력창의 흐린 글 ComplHint는 엔진) ──
     /// 자동완성 창과 설명 창의 글·바탕
     Pmenu = link(Hl::NormalFloat);
@@ -327,7 +327,7 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// 테마가 없을 때 (플러그인이 없을 때, 고른 테마가 없을 때): 엔진 기본값 그대로, 색 없는 꾸밈 (ADR-0039)
+    /// 테마가 없을 때 (플러그인이 없을 때, 고른 테마가 없을 때): 엔진 기본값 그대로, 색 없는 꾸밈
     pub fn empty() -> Self {
         let mut t = Self { name: String::new(), background: None, desc: None, defs: vec![], styles: vec![] };
         t.styles = resolve(&t, &HashMap::new(), &HashMap::new(), &mut vec![]).0;
@@ -724,7 +724,7 @@ pub fn set_current(t: Arc<Theme>) {
     changed();
 }
 
-/// 플러그인 이름표를 모두 지운다: 플러그인을 다시 읽을 때 (`porchr.reload()`, 로드맵 UP-7: 새 Lua 상태가 다시 정한다). 시험도 쓴다
+/// 플러그인 이름표를 모두 지운다: 플러그인을 다시 읽을 때 (`porchr.reload()`: 새 Lua 상태가 다시 정한다). 시험도 쓴다
 /// (스레드마다 따로라 시험 하나 안에서만)
 pub fn reset_plugin_hls() {
     PLUGIN.with(|p| *p.borrow_mut() = PluginHls::default());
@@ -935,7 +935,7 @@ mod tests {
 
     #[test]
     fn code_themes_parse_cleanly_and_paint_background() {
-        // 테마는 화면 묶음 porchr-code의 theme 플러그인에 있다 (ADR-0039: porchr-ui 안에는 없다)
+        // 테마는 화면 묶음 porchr-code의 theme 플러그인에 있다 (porchr-ui 안에는 없다)
         let cat = Catalog::for_tests();
         assert_eq!(cat.names(), vec!["terminal", "catppuccin-latte", "catppuccin-mocha"]);
         assert!(cat.entries.iter().all(|e| e.source == Source::Plugin("porchr-code.theme".into())));
@@ -951,7 +951,7 @@ mod tests {
         assert!(Catalog::default().entries.is_empty(), "플러그인이 없으면 테마도 없다");
     }
 
-    /// porchr-code로 옮긴 테마 셋은 porchr-ui 안에 있던 때(UP-2b 전 main)와 이름표마다 같은 스타일이다 (`fixtures/theme-snapshot.tsv`:
+    /// porchr-code로 옮긴 테마 셋은 porchr-ui 안에 있던 때와 이름표마다 같은 스타일이다 (`fixtures/theme-snapshot.tsv`:
     /// 옮기기 전 판으로 뜬 테마 × 이름표 × 스타일). 테마 색을 일부러 바꾸면 그 줄도 같이 고친다
     #[test]
     fn code_themes_match_the_old_builtin_snapshot() {
@@ -1010,7 +1010,7 @@ mod tests {
 
     #[test]
     fn no_theme_is_the_colorless_engine_look() {
-        // 테마가 없으면 엔진 기본값: 색 없는 꾸밈 (최소판, ADR-0039)
+        // 테마가 없으면 엔진 기본값: 색 없는 꾸밈 (최소판)
         let t = Theme::empty();
         for h in Hl::ALL {
             let st = t.style(*h);

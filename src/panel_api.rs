@@ -1,4 +1,4 @@
-//! 플러그인 API 3의 패널 쪽 Lua 함수 (로드맵 UP-2a2, ADR-0039): `porchr.buf`·`porchr.str`. 저장소는 panel.rs.
+//! 플러그인 API 3의 패널 쪽 Lua 함수: `porchr.buf`·`porchr.str`. 저장소는 panel.rs.
 //! 이 함수들은 저장소를 바로 바꾼다 (그래서 Lua가 바로 읽어도 맞다). UI 상태를 바꾸는 일은 plugin.rs의 `Cmd`로 쌓는다.
 
 use crate::panel::{Anchor, Anim, Border, Chunk, Click, CursorMode, Dim, Float, PLine, Panels, Prompt, Relative, TitlePos, WinCfg};
@@ -154,7 +154,7 @@ pub(crate) fn win_ref(p: &Panels, v: &LuaValue) -> mlua::Result<WinName> {
     found.ok_or_else(|| rt(t!("panel.no_win", win = format!("{v:?}"))))
 }
 
-/// 엔진 창 이름(`"input"`·`"transcript"`)이면 그 창 (로드맵 UP-5c: 틀만 바꾼다). 번호·다른 이름은 None
+/// 엔진 창 이름(`"input"`·`"transcript"`)이면 그 창 (틀만 바꾼다). 번호·다른 이름은 None
 fn engine_win(v: &LuaValue) -> Option<WinName> {
     match v {
         LuaValue::String(s) => WinName::lookup(&s.to_string_lossy()).filter(|n| *n == WinName::INPUT || *n == WinName::TRANSCRIPT),
@@ -522,7 +522,7 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
         win.set(
             "set_config",
             lua.create_function(move |lua, (w, opts): (LuaValue, Table)| {
-                // 엔진 창(입력창·대화 창)은 틀만 (로드맵 UP-5c, ADR-0039 A4): 글은 엔진이 채운다
+                // 엔진 창(입력창·대화 창)은 틀만: 글은 엔진이 채운다
                 if let Some(n) = engine_win(&w) {
                     let mut f = p.borrow().engine_frame(n);
                     apply_frame(lua, n, &mut f, &opts)?;
@@ -546,7 +546,7 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
                 }
                 x.cfg = cfg;
                 x.placed = None;
-                // 글을 주지 않은 글 받는 줄은 쓰던 글·커서를 그대로 둔다 (자리·머리만 바꿀 때, 답 창의 글 받는 칸, 로드맵 UP-6a)
+                // 글을 주지 않은 글 받는 줄은 쓰던 글·커서를 그대로 둔다 (자리·머리만 바꿀 때, 답 창의 글 받는 칸)
                 let keep_text = match opts.get::<LuaValue>("prompt")? {
                     LuaValue::Table(t) => !t.contains_key("text")?,
                     _ => false,
@@ -632,7 +632,7 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
                     t.set("height", r.height)?;
                     Ok(t)
                 };
-                // 엔진 창(입력창·대화 창, 로드맵 UP-6a2): 마지막으로 푼 자리와 틀 안만 (글 칸의 맨 위 줄은 엔진이 갖는다)
+                // 엔진 창(입력창·대화 창): 마지막으로 푼 자리와 틀 안만 (글 칸의 맨 위 줄은 엔진이 갖는다)
                 if let Some(n) = engine_win(&w).filter(|n| pb.win(*n).is_none()) {
                     let (r, i) = pb.engine_rects.get(&n).copied().unwrap_or_default();
                     let t = lua.create_table()?;
@@ -654,7 +654,7 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
                 // 마지막으로 푼 배치에서 떠 있는 창이었나 (`float`이거나 배치의 `float_if`), 배치에 자리가 있었나 (모르면 nil)
                 t.set("floating", x.map(|x| x.floating).unwrap_or(false))?;
                 t.set("placed", x.and_then(|x| x.placed))?;
-                // 화면 자리(틀까지)와 틀 안 (로드맵 UP-6a2): 자리가 없으면 0칸
+                // 화면 자리(틀까지)와 틀 안: 자리가 없으면 0칸
                 t.set("rect", rect(x.map(|x| x.rect).unwrap_or_default())?)?;
                 t.set("inner", rect(x.map(|x| x.inner).unwrap_or_default())?)?;
                 Ok(t)
@@ -666,9 +666,9 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
         win.set(
             "focus",
             lua.create_function(move |_, w: LuaValue| {
-                // 내장 창 이름도 받는다 ("input" "transcript" "permission" "board"): 그 창이 지금 없으면 대화 창 (로드맵 UP-3, 트리에서 나갈 때)
+                // 내장 창 이름도 받는다 ("input" "transcript" "permission" "board"): 그 창이 지금 없으면 대화 창 (트리에서 나갈 때)
                 let builtin = match &w {
-                    // 답 창(permission)도 엔진이 아는 자리 이름: 요청이 없으면 대화 창 (로드맵 UP-6a)
+                    // 답 창(permission)도 엔진이 아는 자리 이름: 요청이 없으면 대화 창
                     LuaValue::String(s) => WinName::lookup(&s.to_string_lossy()).filter(|n| n.is_builtin() || *n == WinName::PERMISSION),
                     _ => None,
                 };
@@ -679,7 +679,7 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
                     Some(n) => n,
                     None => win_ref(&p.borrow(), &w)?,
                 };
-                // 포커스를 받지 않는 Lua 창 (`focusable = false`: 머리줄·진행 줄 같은 화면 플러그인 창)도 내장 창과 같다 (로드맵 UP-5a)
+                // 포커스를 받지 않는 Lua 창 (`focusable = false`: 머리줄·진행 줄 같은 화면 플러그인 창)도 내장 창과 같다
                 if p.borrow().win(n).is_some_and(|x| !x.cfg.focusable) {
                     return Err(rt(t!("panel.win_not_focusable", win = n.name())));
                 }
@@ -707,7 +707,7 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
                 let mut pb = p.borrow_mut();
                 if let Some(x) = pb.win_mut(n) {
                     x.hidden = hide;
-                    // 다시 보이면 자리는 다음 배치 풀기까지 모름 (검토 N1)
+                    // 다시 보이면 자리는 다음 배치 풀기까지 모름
                     x.placed = None;
                 }
                 pb.layout_dirty = true;
@@ -787,10 +787,10 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
     s.set("truncate", lua.create_function(|_, (t, w, tail): (String, usize, Option<String>)| Ok(crate::panel::truncate(&t, w, tail.as_deref().unwrap_or("…"))))?)?;
     s.set("pad", lua.create_function(|_, (t, w): (String, usize)| Ok(crate::panel::pad(&t, w)))?)?;
     s.set("wrap", lua.create_function(|_, (t, w): (String, usize)| Ok(crate::wrap::wrap(&t, w)))?)?;
-    // 유니코드 소문자·앞뒤 빈칸 떼기 (Lua string.lower·%s는 ASCII만: 고르기 창의 대소문자 무시 거르기, 로드맵 UP-6c)
+    // 유니코드 소문자·앞뒤 빈칸 떼기 (Lua string.lower·%s는 ASCII만: 고르기 창의 대소문자 무시 거르기)
     s.set("lower", lua.create_function(|_, t: String| Ok(t.to_lowercase()))?)?;
     s.set("trim", lua.create_function(|_, t: String| Ok(t.trim().to_string()))?)?;
-    // 유니코드 정규화 NFC (Finder가 만든 한글 폴더 이름은 NFD일 때가 많고 입력기는 NFC로 친다: 폴더 고르기가 이름을 맞댈 때, 로드맵 UP-6c2)
+    // 유니코드 정규화 NFC (Finder가 만든 한글 폴더 이름은 NFD일 때가 많고 입력기는 NFC로 친다: 폴더 고르기가 이름을 맞댈 때)
     s.set(
         "nfc",
         lua.create_function(|_, t: String| {
@@ -798,7 +798,7 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
             Ok(t.nfc().collect::<String>())
         })?,
     )?;
-    // 글자 모음(화면의 한 글자: NFD 한글·ZWJ 그림 글자도 하나)으로 나눈 목록 (로드맵 UP-6b: 찾기 줄이 보이는 첫 글자를 모음 단위로 넘긴다)
+    // 글자 모음(화면의 한 글자: NFD 한글·ZWJ 그림 글자도 하나)으로 나눈 목록 (찾기 줄이 보이는 첫 글자를 모음 단위로 넘긴다)
     s.set(
         "graphemes",
         lua.create_function(|_, t: String| {
@@ -808,7 +808,7 @@ pub fn install(lua: &Lua, porchr: &Table, panels: &Rc<RefCell<Panels>>, cmds: &R
     )?;
     porchr.set("str", s)?;
 
-    // Markdown: 엔진의 대화 창 Markdown으로 그린 줄 (로드맵 UP-6a: 답 창의 계획·보고). 줄마다 조각 표 `{ {글, 꾸밈 표}, … }`,
+    // Markdown: 엔진의 대화 창 Markdown으로 그린 줄 (답 창의 계획·보고). 줄마다 조각 표 `{ {글, 꾸밈 표}, … }`,
     // 꾸밈은 그릴 때의 테마로 푼 색(`fg`·`bg`: "#rrggbb"·"0"~"255"·색 이름)과 굵게 등이다. `base`(꾸밈 표)는 글 바탕 꾸밈
     let md = lua.create_table()?;
     md.set(

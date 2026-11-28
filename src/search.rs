@@ -1,4 +1,4 @@
-//! 찾기 (묶음 D-3, 단계 4 F7ⓐ): vim `/` `?` `n` `N` `*` `#`.
+//! 찾기: vim `/` `?` `n` `N` `*` `#`.
 //!
 //! - 찾는 글은 글자 그대로다 (정규식이 아니다). 줄바꿈은 찾지 않는다
 //! - 대소문자: `ignorecase`면 가리지 않고, `smartcase`도 켜면 찾는 글에 대문자가 있을 때만 가린다 (LazyVim 기본).
@@ -116,7 +116,7 @@ pub fn find_in(t: &str, from: usize, to: usize, p: &Pattern) -> Vec<(usize, usiz
     clusters_only(t, find_in_raw(t, from, to, p))
 }
 
-/// 찾은 곳을 글자 모음에 맞춘다 (로드맵 T-2b 검토 R6, nvim과 같다): 끝 뒤가 결합 부호면 찾은 것이 아니다 (`e`는 `é`의
+/// 찾은 곳을 글자 모음에 맞춘다 (nvim과 같다): 끝 뒤가 결합 부호면 찾은 것이 아니다 (`e`는 `é`의
 /// 앞 반쪽을 찾지 않는다), 그 밖에 모음 가운데에서 끝나면 모음 끝까지 (`👍`는 `👍🏽`를 통째로)
 fn clusters_only(t: &str, found: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
     found
@@ -273,7 +273,7 @@ pub struct Cmdline {
     pub opened: Option<(usize, crate::model::Fold)>,
     /// 치는 동안의 결과 (찾기 줄 오른쪽)
     pub found: Option<Found>,
-    /// 연산자 뒤에 연 찾기 줄 (`d/글<CR>`, 로드맵 T-2b): Enter면 찾은 곳까지 그 연산자
+    /// 연산자 뒤에 연 찾기 줄 (`d/글<CR>`): Enter면 찾은 곳까지 그 연산자
     pub op: Option<(crate::edit::Operator, Option<usize>)>,
 }
 

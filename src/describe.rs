@@ -1,6 +1,6 @@
 //! 도구 호출을 사람이 읽는 글로 바꾼다. 도구 블록과 권한 창이 같이 쓴다.
 //! 무엇을 하려는지는 `rawInput`(에이전트가 준 입력)에서 먼저 찾고, 없으면 ACP `content`의 diff에서 찾는다.
-//! diff·도구 카드를 꾸미는 것은 단계 2 뒤로 미뤘다. 여기서는 한 줄 요약만 낸다.
+//! diff·도구 카드를 꾸미는 것은 뒤로 미뤘다. 여기서는 한 줄 요약만 낸다.
 
 use porchr_proto::{Diff, ToolKind};
 use serde_json::Value;
@@ -34,7 +34,7 @@ impl ToolView<'_> {
         }
     }
 
-    /// 허용할지 판단할 수 있게, 무엇을 하려는지 한 줄로 (P0 권한 창과 같은 글)
+    /// 허용할지 판단할 수 있게, 무엇을 하려는지 한 줄로
     pub fn detail(&self) -> String {
         let one = |s: &str| s.replace('\n', "⏎");
         let diff = self.diffs.first();
