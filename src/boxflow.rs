@@ -224,15 +224,14 @@ fn pass(rows: &[(ScreenRow, Option<usize>)], owners: &[usize], lines: &[Logical]
         }
     }
     out.map[rows.len()] = n;
-    // 밀려서 대화 끝보다 뒤로 간 상자는 놓지 않는다 (대화 끝 상자는 늘)
+    // 밀려서 대화 끝보다 뒤로 간 상자도 놓는다: 대화 아래 빈 줄에 그리고 창 아래에서 잘린다 (짧은 대화에서 한 블록의 둘째 상자가 보이게.
+    // 스크롤 범위는 늘리지 않는다)
     for b in &bands {
         let top = match b.b1 {
             None => b.b0.max(n.saturating_sub(b.rows)),
             Some(_) => b.b0,
         };
-        if b.b1.is_none() || top < n {
-            out.placed.push(Placed { key: b.key, side: b.side, top, rows: b.rows, cols: b.cols });
-        }
+        out.placed.push(Placed { key: b.key, side: b.side, top, rows: b.rows, cols: b.cols });
     }
     out
 }
@@ -586,6 +585,18 @@ mod tests {
         assert!(w[..2].iter().all(|x| *x <= 60 - 9), "양쪽 상자 옆: {w:?}");
         let s0: String = f.rows[0].0.line.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(s0.starts_with(&" ".repeat(9)), "{s0:?}");
+    }
+
+    /// 짧은 대화에서 같은 블록의 상자 둘: 뒤 상자가 대화 끝 아래로 밀려도 놓는다 (대화 아래 빈 줄에 그린다, 줄은 늘지 않는다)
+    #[test]
+    fn box_pushed_below_a_short_conversation_is_kept() {
+        let rows = text_rows("짧은 대화", 60, 0);
+        let a = Want { key: 1, side: Side::Right, cols: 8, rows: 3, at: At::Row(0) };
+        let b = Want { key: 2, side: Side::Right, cols: 8, rows: 3, at: At::Row(0) };
+        let f = flow(rows, vec![0], 60, &[a, b]);
+        let top = |k| f.placed.iter().find(|p| p.key == k).map(|p| p.top);
+        assert_eq!((top(1), top(2)), (Some(0), Some(3)), "둘째 상자는 첫 상자 아래 (대화 끝 뒤)");
+        assert_eq!(f.rows.len(), 1, "대화 줄은 늘지 않는다");
     }
 
     /// 상자가 너무 넓으면 놓지 않는다
