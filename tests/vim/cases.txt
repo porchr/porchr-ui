@@ -1520,3 +1520,17 @@ oab<Up>c<Esc>u	|xyz
 oab<Up>c<Esc>uu	|xyz
 oab<Up>c<Esc>uu<C-r><C-r>	|xyz
 i<Right><Right>x<Esc>g-g+	|abc
+# INSERT Ctrl+w·Ctrl+u는 지우기 전에 실행 취소를 끊는다 (nvim 기본 매핑 <C-G>u<C-W>·<C-G>u<C-U>). `.` 되풀이는 한 번
+ifoo bar<C-w>baz<Esc>u	|x
+ifoo bar<C-w>baz<Esc>uu	|x
+ifoo bar<C-w>baz<Esc>u<C-r>	|x
+ifoo<C-u>baz<Esc>u	|x
+ifoo<C-u>baz<Esc>g-	|x
+ifoo<C-w><C-w>z<Esc>u	ab |x
+ifoo<C-w><C-w>z<Esc>uu	ab |x
+ifoo bar<C-w>baz<Esc>.	|x
+ifoo bar<C-w>baz<Esc>.u	|x
+ifoo bar<C-w>baz<Esc>.uu	|x
+ifoo<C-u>bar<Esc>.u	|x
+a<C-w>x<Esc>u	ab|c
+i<C-w><Esc>u	ab |c

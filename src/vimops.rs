@@ -502,8 +502,15 @@ impl UiState {
                 self.input.reselect(marks);
             }
             // INSERT 키
-            Cmd::DeleteWordBack => self.input.delete_word_nvim(),
-            Cmd::DeleteLineBack => self.input.delete_line_back(),
+            // nvim 기본 매핑 `<C-G>u<C-W>`·`<C-G>u<C-U>`: 지우기 전에 실행 취소를 끊는다 (`.` 되풀이는 끊지 않는다: 그 길은 여기를 지나지 않는다)
+            Cmd::DeleteWordBack => {
+                self.input.break_undo();
+                self.input.delete_word_nvim();
+            }
+            Cmd::DeleteLineBack => {
+                self.input.break_undo();
+                self.input.delete_line_back();
+            }
             Cmd::Indent | Cmd::Dedent => self.input.indent_line(c == Cmd::Indent),
             Cmd::CharAbove => self.input.char_above(),
             // 줄 옮기기: visual이면 고른 채로, INSERT면 INSERT 그대로

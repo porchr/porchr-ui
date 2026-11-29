@@ -1458,3 +1458,16 @@
 {"keys":"oab<Up>c<Esc>uu","text":"|xyz","out":"xyz","line":1,"col":0,"mode":"n","reg":"","regtype":"v"}
 {"keys":"oab<Up>c<Esc>uu<C-r><C-r>","text":"|xyz","out":"xycz\nab","line":1,"col":2,"mode":"n","reg":"","regtype":"v"}
 {"keys":"i<Right><Right>x<Esc>g-g+","text":"|abc","out":"abxc","line":1,"col":2,"mode":"n","reg":"","regtype":"v"}
+{"keys":"ifoo bar<C-w>baz<Esc>u","text":"|x","out":"foo barx","line":1,"col":7,"mode":"n","reg":"","regtype":"v"}
+{"keys":"ifoo bar<C-w>baz<Esc>uu","text":"|x","out":"x","line":1,"col":0,"mode":"n","reg":"","regtype":"v"}
+{"keys":"ifoo bar<C-w>baz<Esc>u<C-r>","text":"|x","out":"foo bazx","line":1,"col":7,"mode":"n","reg":"","regtype":"v"}
+{"keys":"ifoo<C-u>baz<Esc>u","text":"|x","out":"foox","line":1,"col":3,"mode":"n","reg":"","regtype":"v"}
+{"keys":"ifoo<C-u>baz<Esc>g-","text":"|x","out":"foox","line":1,"col":3,"mode":"n","reg":"","regtype":"v"}
+{"keys":"ifoo<C-w><C-w>z<Esc>u","text":"ab |x","out":"ab x","line":1,"col":3,"mode":"n","reg":"","regtype":"v"}
+{"keys":"ifoo<C-w><C-w>z<Esc>uu","text":"ab |x","out":"ab foox","line":1,"col":6,"mode":"n","reg":"","regtype":"v"}
+{"keys":"ifoo bar<C-w>baz<Esc>.","text":"|x","out":"foo bafoo bazzx","line":1,"col":12,"mode":"n","reg":"","regtype":"v"}
+{"keys":"ifoo bar<C-w>baz<Esc>.u","text":"|x","out":"foo bazx","line":1,"col":6,"mode":"n","reg":"","regtype":"v"}
+{"keys":"ifoo bar<C-w>baz<Esc>.uu","text":"|x","out":"foo barx","line":1,"col":7,"mode":"n","reg":"","regtype":"v"}
+{"keys":"ifoo<C-u>bar<Esc>.u","text":"|x","out":"barx","line":1,"col":2,"mode":"n","reg":"","regtype":"v"}
+{"keys":"a<C-w>x<Esc>u","text":"ab|c","out":"abc","line":1,"col":2,"mode":"n","reg":"","regtype":"v"}
+{"keys":"i<C-w><Esc>u","text":"ab |c","out":"ab c","line":1,"col":3,"mode":"n","reg":"","regtype":"v"}

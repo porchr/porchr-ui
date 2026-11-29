@@ -181,20 +181,29 @@ impl TextInput {
             self.moved = true;
             self.ins_start = Some(self.cursor);
             // 실행 취소도 여기서 나눈다 (nvim: INSERT의 화살표는 새 바꾸기를 시작한다)
-            let changed = match &self.insert_snap {
-                Some(s) => s.text != self.text,
-                None => true,
-            };
-            if changed {
-                match self.insert_snap.take() {
-                    Some(s) => self.commit_from(s),
-                    // cc·o·C처럼 INSERT 전에 기록을 시작한 바꾸기는 여기서 끝난다
-                    None => self.sync_undo(),
-                }
-                self.insert_snap = Some(self.snap());
-            } else {
-                self.follow_insert_snap();
+            self.break_undo();
+        }
+    }
+
+    /// INSERT에서 실행 취소를 여기서 끊는다: 지금까지 친 것이 한 번, 다음 바꾸기는 지금 커서에서 시작한다 (nvim INSERT `Ctrl+g u`).
+    /// INSERT 밖이면 아무것도 하지 않는다
+    pub fn break_undo(&mut self) {
+        if self.rec.is_none() {
+            return;
+        }
+        let changed = match &self.insert_snap {
+            Some(s) => s.text != self.text,
+            None => true,
+        };
+        if changed {
+            match self.insert_snap.take() {
+                Some(s) => self.commit_from(s),
+                // cc·o·C처럼 INSERT 전에 기록을 시작한 바꾸기는 여기서 끝난다
+                None => self.sync_undo(),
             }
+            self.insert_snap = Some(self.snap());
+        } else {
+            self.follow_insert_snap();
         }
     }
 
