@@ -676,12 +676,20 @@ impl TextInput {
     pub fn op_motion(&mut self, op: Operator, m: Motion, count: Option<usize>) -> (Option<Register>, bool) {
         match edit::op_range(&self.text, self.cursor, m, count, op, self.col_want(), self.wrap_width) {
             Some((s, e, linewise)) => {
-                // 여러 줄 줄 단위 이동 (cj ck cG dk): 연산자 시작 자리는 첫 줄의 커서, 커서가 첫 줄이 아니면 이동이 간 자리
+                // 여러 줄 줄 단위 이동 (cj ck cG dk d-): 연산자 시작 자리는 첫 줄의 커서, 커서가 첫 줄이 아니면 이동이 간 자리
                 if linewise && edit::line_of(&self.text, s) != edit::line_of(&self.text, e) {
                     let first = edit::line_of(&self.text, self.cursor) == edit::line_of(&self.text, s);
-                    let at = if first { self.cursor } else { edit::clamp_normal(&self.text, edit::pos_at_col(&self.text, s, self.col_want())) };
+                    let at = if first {
+                        self.cursor
+                    } else {
+                        let want = self.col_want();
+                        let p = edit::motion(&self.text, self.cursor, m, count, want, self.wrap_width)
+                            .filter(|p| edit::line_of(&self.text, *p) == edit::line_of(&self.text, s))
+                            .unwrap_or_else(|| edit::pos_at_col(&self.text, s, want));
+                        edit::clamp_normal(&self.text, p)
+                    };
                     match op {
-                        Operator::Change => self.change_lines_start(s, e, Some(at - edit::line_start(&self.text, at))),
+                        Operator::Change => self.change_lines_start(s, e, at - edit::line_start(&self.text, at), true),
                         Operator::Delete if !first => return self.operate_from(at, op, s, e, linewise),
                         _ => {}
                     }
@@ -726,7 +734,7 @@ impl TextInput {
             Some((s, e, linewise)) => {
                 // 줄 단위 텍스트 객체(`cip` `dap` `ci{`의 줄 사이)는 visual처럼 줄 처음에서 바꾸기를 시작한다 (nvim)
                 if linewise && op == Operator::Change {
-                    self.change_lines_start(s, e, None);
+                    self.change_lines_start(s, e, 0, false);
                 } else if linewise && op == Operator::Delete {
                     return self.operate_from(s, op, s, e, linewise);
                 }
@@ -742,25 +750,45 @@ impl TextInput {
         let b = (a + count.unwrap_or(1).max(1) - 1).min(edit::line_count(&self.text) - 1);
         let (s, e, _) = edit::lines_range(&self.text, a, b);
         if op == Operator::Change {
-            self.change_lines_start(s, e, Some(self.cursor - s));
+            self.change_lines_start(s, e, self.cursor - s, true);
         }
         self.operate(op, s, e, true)
     }
 
     /// 줄 단위 바꾸기를 시작하는 커서를 nvim처럼 둔다 (실행 취소가 돌아오는 자리. 바꾸기가 커서를 다시 정한다).
-    /// 한 줄이면 `col`이 있을 때(`cc` `S`) 첫 글자, 없을 때(visual) 줄 처음. 여러 줄이면 둘째 줄의 `col` 바이트 열(없으면 0):
-    /// nvim은 연산자를 시작한 커서로 첫 줄 아래 줄들을 먼저 지우고 거기서 실행 취소 기록을 시작한다
-    fn change_lines_start(&mut self, s: usize, e: usize, col: Option<usize>) {
+    /// 한 줄이면 `nonblank`일 때(`cc` `S`) 첫 글자, 아니면(visual·텍스트 객체) 줄 처음. 여러 줄이면 둘째 줄의 `col` 바이트 열
+    /// (연산자 시작 자리의 열): nvim은 연산자를 시작한 커서로 첫 줄 아래 줄들을 먼저 지우고 거기서 실행 취소 기록을 시작한다
+    fn change_lines_start(&mut self, s: usize, e: usize, col: usize, nonblank: bool) {
         let a = edit::line_of(&self.text, s);
         self.cursor = if a == edit::line_of(&self.text, e) {
-            match col {
-                Some(_) => edit::clamp_normal(&self.text, edit::first_nonblank(&self.text, s)),
-                None => s,
+            if nonblank {
+                edit::clamp_normal(&self.text, edit::first_nonblank(&self.text, s))
+            } else {
+                s
             }
         } else {
             let ls = edit::nth_line_start(&self.text, a + 1);
-            edit::snap(&self.text, (ls + col.unwrap_or(0)).min(edit::line_end(&self.text, ls)))
+            edit::snap(&self.text, (ls + col).min(edit::line_end(&self.text, ls)))
         };
+    }
+
+    /// 줄 단위 visual 연산의 시작 자리 (nvim): 고르기를 시작한 줄의 처음과 커서 중 앞의 것
+    /// (위로 골랐으면 커서 그대로, 아래로 골랐거나 한 줄이면 줄 처음)
+    fn visual_lines_at(&self, anchor: Option<usize>) -> usize {
+        let a = anchor.map(|p| edit::line_start(&self.text, p.min(self.text.len()))).unwrap_or(self.cursor);
+        a.min(self.cursor)
+    }
+
+    /// 줄 단위 visual 바꾸기·지우기: 시작 자리에서 실행 취소 기록을 시작한다
+    fn visual_lines_op(&mut self, at: usize, op: Operator, s: usize, e: usize) -> (Option<Register>, bool) {
+        match op {
+            Operator::Change => {
+                self.change_lines_start(s, e, at - edit::line_start(&self.text, at), false);
+                self.operate(op, s, e, true)
+            }
+            Operator::Delete => self.operate_from(at, op, s, e, true),
+            _ => self.operate(op, s, e, true),
+        }
     }
 
     /// visual로 고른 범위에 연산자. 고르기는 끝난다. 들여쓰기(`>` `<`)는 숫자만큼, 대소문자는 커서가 고른 곳 처음으로
@@ -771,6 +799,7 @@ impl TextInput {
         let Some((s, e, linewise)) = self.visual_range() else { return (None, false) };
         // 커서가 갈 곳: 고른 곳 처음 (줄 단위면 첫 줄 처음)
         let start = if linewise { s } else { self.visual.map(|(a, _)| a.min(self.cursor)).unwrap_or(s) };
+        let at = self.visual_lines_at(self.visual.map(|(a, _)| a));
         self.end_visual();
         if matches!(op, Operator::ShiftRight | Operator::ShiftLeft) {
             let (a, b) = (edit::line_of(&self.text, s), edit::line_of(&self.text, if linewise { e } else { e.saturating_sub(1).max(s) }));
@@ -786,11 +815,8 @@ impl TextInput {
             self.clamp_normal();
             return r;
         }
-        if linewise && op == Operator::Change {
-            self.change_lines_start(s, e, None);
-        } else if linewise && op == Operator::Delete {
-            // 줄 단위 visual 지우기도 첫 줄 처음에서 시작한다 (되돌리면 그리로, nvim)
-            return self.operate_from(s, op, s, e, linewise);
+        if linewise {
+            return self.visual_lines_op(at, op, s, e);
         }
         self.operate(op, s, e, linewise)
     }
@@ -805,16 +831,12 @@ impl TextInput {
             _ => (a, b),
         };
         let (s, e, _) = edit::lines_range(&self.text, a, b);
+        let at = self.visual_lines_at(self.visual.map(|(a, _)| a));
         self.end_visual();
         if op == Operator::Yank {
             self.cursor = s;
         }
-        if op == Operator::Change {
-            self.change_lines_start(s, e, None);
-        } else if op == Operator::Delete {
-            return self.operate_from(s, op, s, e, true);
-        }
-        self.operate(op, s, e, true)
+        self.visual_lines_op(at, op, s, e)
     }
 
     /// 범위 `[s, e)`에 연산자. 줄 단위면 s는 첫 줄 처음, e는 끝 줄의 줄 끝

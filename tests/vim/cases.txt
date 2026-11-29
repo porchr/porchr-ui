@@ -1587,3 +1587,19 @@ vXu	  ab|cd
 Vjxu	ab|cd\nef\ngh
 jjdggu	abcdef\nx\nab|cd
 jdkp	abcdef\nab|cd\ngh
+# 위로 고른 줄 단위 visual은 커서 자리에서 시작한다 (고르기를 시작한 줄의 처음과 커서 중 앞의 것), 위로 가는 줄 이동은 이동이 간 자리
+jVkdu	ab\ncd|ef\ngh
+jVkcxy<Esc>u	ab\ncd|ef\ngh
+jVkSxy<Esc>u	ab\ncd|ef\ngh
+jvkDu	ab\ncd|ef\ngh
+jvkXu	ab\ncd|ef\ngh
+jvkCxy<Esc>u	ab\ncd|ef\ngh
+Vdu	ab|cd\nef
+Vcxy<Esc>u	ab|cd\nef
+jjVkkdu	ab\ncd\nef|gh\nij
+jVkdu	  ab\n  cd|ef\ngh
+Vjodu	ab|cd\nef\ngh
+jd-u	  ab\n  cd|ef\nx
+jjd2-u	  a|b\n  cd\n  efgh\nx
+jc-xy<Esc>u	  ab\n  cd|ef\nx
+jVkyP	ab\ncd|ef\ngh

@@ -1517,3 +1517,18 @@
 {"keys":"Vjxu","text":"ab|cd\\nef\\ngh","out":"abcd\nef\ngh","line":1,"col":0,"mode":"n","reg":"abcd\nef\n","regtype":"V"}
 {"keys":"jjdggu","text":"abcdef\\nx\\nab|cd","out":"abcdef\nx\nabcd","line":1,"col":2,"mode":"n","reg":"abcdef\nx\nabcd\n","regtype":"V"}
 {"keys":"jdkp","text":"abcdef\\nab|cd\\ngh","out":"abcdef\nabcd\ngh","line":2,"col":0,"mode":"n","reg":"abcd\ngh\n","regtype":"V"}
+{"keys":"jVkdu","text":"ab\\ncd|ef\\ngh","out":"ab\ncdef\ngh","line":2,"col":2,"mode":"n","reg":"cdef\ngh\n","regtype":"V"}
+{"keys":"jVkcxy<Esc>u","text":"ab\\ncd|ef\\ngh","out":"ab\ncdef\ngh","line":3,"col":1,"mode":"n","reg":"cdef\ngh\n","regtype":"V"}
+{"keys":"jVkSxy<Esc>u","text":"ab\\ncd|ef\\ngh","out":"ab\ncdef\ngh","line":3,"col":1,"mode":"n","reg":"cdef\ngh\n","regtype":"V"}
+{"keys":"jvkDu","text":"ab\\ncd|ef\\ngh","out":"ab\ncdef\ngh","line":2,"col":2,"mode":"n","reg":"cdef\ngh\n","regtype":"V"}
+{"keys":"jvkXu","text":"ab\\ncd|ef\\ngh","out":"ab\ncdef\ngh","line":2,"col":2,"mode":"n","reg":"cdef\ngh\n","regtype":"V"}
+{"keys":"jvkCxy<Esc>u","text":"ab\\ncd|ef\\ngh","out":"ab\ncdef\ngh","line":3,"col":1,"mode":"n","reg":"cdef\ngh\n","regtype":"V"}
+{"keys":"Vdu","text":"ab|cd\\nef","out":"abcd\nef","line":1,"col":0,"mode":"n","reg":"abcd\n","regtype":"V"}
+{"keys":"Vcxy<Esc>u","text":"ab|cd\\nef","out":"abcd\nef","line":1,"col":0,"mode":"n","reg":"abcd\n","regtype":"V"}
+{"keys":"jjVkkdu","text":"ab\\ncd\\nef|gh\\nij","out":"ab\ncd\nefgh\nij","line":2,"col":1,"mode":"n","reg":"cd\nefgh\nij\n","regtype":"V"}
+{"keys":"jVkdu","text":"  ab\\n  cd|ef\\ngh","out":"  ab\n  cdef\ngh","line":2,"col":4,"mode":"n","reg":"  cdef\ngh\n","regtype":"V"}
+{"keys":"Vjodu","text":"ab|cd\\nef\\ngh","out":"abcd\nef\ngh","line":1,"col":2,"mode":"n","reg":"abcd\nef\n","regtype":"V"}
+{"keys":"jd-u","text":"  ab\\n  cd|ef\\nx","out":"  ab\n  cdef\nx","line":2,"col":2,"mode":"n","reg":"  cdef\nx\n","regtype":"V"}
+{"keys":"jjd2-u","text":"  a|b\\n  cd\\n  efgh\\nx","out":"  ab\n  cd\n  efgh\nx","line":1,"col":2,"mode":"n","reg":"  ab\n  cd\n  efgh\n","regtype":"V"}
+{"keys":"jc-xy<Esc>u","text":"  ab\\n  cd|ef\\nx","out":"  ab\n  cdef\nx","line":3,"col":0,"mode":"n","reg":"  cdef\nx\n","regtype":"V"}
+{"keys":"jVkyP","text":"ab\\ncd|ef\\ngh","out":"ab\ncdef\ngh\ncdef\ngh","line":2,"col":0,"mode":"n","reg":"cdef\ngh\n","regtype":"V"}
