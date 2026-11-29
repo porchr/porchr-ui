@@ -462,12 +462,15 @@ pub(crate) mod tests {
         st.apply_event(&raw(1, running));
         st.apply_event(&raw(2, EventBody::UserMessageChunk(ContentChunk::text("[Image #1] 멈출 글", None))));
         st.apply_event(&raw(3, link(&a, "Image #1")));
+        // 턴이 도는 동안 다른 그림을 붙였다가 자리 글만 지웠다: 글은 비었고 그림 #1은 입력창에 남는다
+        st.attach_images(vec![png(2, 2)]).unwrap();
+        st.input.replace_all(String::new(), false);
         assert!(st.cancel_allows_rewind());
         st.apply_event(&raw(4, EventBody::TurnEnded(TurnEnded::new("cancelled", false))));
         st.apply_event(&raw(5, EventBody::TurnRewound(TurnRewound { prompt_seq: 2, text: "[Image #1] 멈출 글".into() })));
         assert_eq!(st.input.text(), "[Image #1] 멈출 글");
         let back = st.input.images_for(st.input.text());
         assert_eq!(back.len(), 1);
-        assert_eq!((back[0].n, back[0].data.as_slice()), (1, std::fs::read(&a).unwrap().as_slice()));
+        assert_eq!((back[0].n, back[0].data.as_slice()), (1, std::fs::read(&a).unwrap().as_slice()), "되돌린 글의 #1은 되감은 그림 (남아 있던 #1이 아니다)");
     }
 }

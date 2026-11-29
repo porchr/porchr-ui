@@ -192,4 +192,36 @@ fn prompt_image_boxes() {
     assert_eq!(st.images.borrow().placements().count(), 0, "그리는 길이 none이면 상자를 놓지 않는다 (엔진의 그림 한 줄만)");
     let scr = drawn(&mut h, &mut st, 80, 12);
     assert!(scr.contains("[Image #1] 16×8 png"), "{scr}");
+    // 그리는 곳이라 치고 (시험의 그리는 길은 none: 전역이라 바꾸지 않는다) 놓기·되감기·세션 바꾸기·한도
+    h.lua.load(r#"local m = require("porchr_code.transcript.images"); m.drawable = function() return true end; m.max = 2"#).exec().unwrap();
+    let count = |h: &PluginHost| h.lua.load(r#"return require("porchr_code.transcript.images").count()"#).eval::<u32>().unwrap();
+    let feed = |h: &mut PluginHost, st: &mut UiState, sid: &str, seq: u64, body: EventBody| {
+        let v = serde_json::to_value(porchr_proto::Event { seq, session_id: sid.into(), ts: seq, body }).unwrap();
+        let ev: porchr_proto::RawEvent = serde_json::from_value(v).unwrap();
+        h.on_event(&ev, st);
+    };
+    let img = |name: &str| {
+        EventBody::UserMessageChunk(porchr_proto::ContentChunk {
+            content: porchr_proto::ContentBlock::ResourceLink(porchr_proto::ResourceLink { uri: format!("file://{}", pic.display()), name: name.into(), mime_type: Some("image/png".into()) }),
+            message_id: None,
+            meta: None,
+        })
+    };
+    feed(&mut h, &mut st, "s", 2, img("Image #1"));
+    feed(&mut h, &mut st, "s", 2, img("Image #1"));
+    assert_eq!(count(&h), 1, "같은 이벤트를 다시 받아도 한 번");
+    let placed: Vec<_> = st.images.borrow().placements().map(|p| (p.float, p.anchor, p.session.clone(), p.height.map(|l| l.of(100)))).collect();
+    assert_eq!(placed, vec![(Some(crate::boxflow::Side::Right), crate::image_api::Anchor::Seq(2), Some("s".to_string()), Some(8))]);
+    feed(&mut h, &mut st, "s", 3, EventBody::TurnRewound(porchr_proto::TurnRewound { prompt_seq: 1, text: "[Image #1] 무엇?".into() }));
+    assert_eq!((count(&h), st.images.borrow().placements().count()), (0, 0), "되감은 턴의 상자는 치운다");
+    feed(&mut h, &mut st, "s", 5, img("Image #1"));
+    st.session_id = "t".into();
+    h.fire_ui(&mut st, Rect::new(0, 0, 80, 12));
+    assert_eq!(count(&h), 0, "세션을 바꾸면 앞 세션 상자는 치운다");
+    for seq in [7, 8, 9] {
+        feed(&mut h, &mut st, "t", seq, img("Image #1"));
+    }
+    assert_eq!(count(&h), 2, "한도(시험은 2)를 넘으면 오래된 것부터 치운다");
+    let anchors: Vec<_> = st.images.borrow().placements().map(|p| p.anchor).collect();
+    assert_eq!(anchors, vec![crate::image_api::Anchor::Seq(8), crate::image_api::Anchor::Seq(9)]);
 }

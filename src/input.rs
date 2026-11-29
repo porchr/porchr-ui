@@ -136,8 +136,10 @@ impl TextInput {
         self.images.iter().map(|i| i.n).max().unwrap_or(0) + 1
     }
 
-    /// 그림을 붙인다 (자리 글은 부르는 쪽이 넣는다: 모드마다 넣는 길이 다르다)
+    /// 그림을 붙인다 (자리 글은 부르는 쪽이 넣는다: 모드마다 넣는 길이 다르다). 같은 번호의 그림이 있으면 바꾼다 (되감은 글의 그림을
+    /// 되돌릴 때: 자리 글을 지워 글이 빈 입력창에도 앞에 붙인 그림이 남아 있을 수 있다)
     pub fn add_image(&mut self, img: crate::attach::InputImage) {
+        self.images.retain(|i| i.n != img.n);
         self.images.push(std::sync::Arc::new(img));
     }
 
