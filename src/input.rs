@@ -664,7 +664,18 @@ impl TextInput {
 
     pub fn op_motion(&mut self, op: Operator, m: Motion, count: Option<usize>) -> (Option<Register>, bool) {
         match edit::op_range(&self.text, self.cursor, m, count, op, self.col_want(), self.wrap_width) {
-            Some((s, e, linewise)) => self.operate(op, s, e, linewise),
+            Some((s, e, linewise)) => {
+                // 여러 줄 `c` + 줄 단위 이동 (cj ck cG): 첫 줄의 연산자 시작 열 (커서가 첫 줄이 아니면 이동이 간 열)
+                if op == Operator::Change && linewise && edit::line_of(&self.text, s) != edit::line_of(&self.text, e) {
+                    let at = if edit::line_of(&self.text, self.cursor) == edit::line_of(&self.text, s) {
+                        self.cursor
+                    } else {
+                        edit::clamp_normal(&self.text, edit::pos_at_col(&self.text, s, self.col_want()))
+                    };
+                    self.change_lines_start(s, e, Some(at - edit::line_start(&self.text, at)));
+                }
+                self.operate(op, s, e, linewise)
+            }
             None => (None, false),
         }
     }
@@ -710,7 +721,26 @@ impl TextInput {
         let a = edit::line_of(&self.text, self.cursor);
         let b = (a + count.unwrap_or(1).max(1) - 1).min(edit::line_count(&self.text) - 1);
         let (s, e, _) = edit::lines_range(&self.text, a, b);
+        if op == Operator::Change {
+            self.change_lines_start(s, e, Some(self.cursor - s));
+        }
         self.operate(op, s, e, true)
+    }
+
+    /// 줄 단위 바꾸기를 시작하는 커서를 nvim처럼 둔다 (실행 취소가 돌아오는 자리. 바꾸기가 커서를 다시 정한다).
+    /// 한 줄이면 `col`이 있을 때(`cc` `S`) 첫 글자, 없을 때(visual) 줄 처음. 여러 줄이면 둘째 줄의 `col` 바이트 열(없으면 0):
+    /// nvim은 연산자를 시작한 커서로 첫 줄 아래 줄들을 먼저 지우고 거기서 실행 취소 기록을 시작한다
+    fn change_lines_start(&mut self, s: usize, e: usize, col: Option<usize>) {
+        let a = edit::line_of(&self.text, s);
+        self.cursor = if a == edit::line_of(&self.text, e) {
+            match col {
+                Some(_) => edit::clamp_normal(&self.text, edit::first_nonblank(&self.text, s)),
+                None => s,
+            }
+        } else {
+            let ls = edit::nth_line_start(&self.text, a + 1);
+            edit::snap(&self.text, (ls + col.unwrap_or(0)).min(edit::line_end(&self.text, ls)))
+        };
     }
 
     /// visual로 고른 범위에 연산자. 고르기는 끝난다. 들여쓰기(`>` `<`)는 숫자만큼, 대소문자는 커서가 고른 곳 처음으로
@@ -736,6 +766,9 @@ impl TextInput {
             self.clamp_normal();
             return r;
         }
+        if linewise && op == Operator::Change {
+            self.change_lines_start(s, e, None);
+        }
         self.operate(op, s, e, linewise)
     }
 
@@ -752,6 +785,9 @@ impl TextInput {
         self.end_visual();
         if op == Operator::Yank {
             self.cursor = s;
+        }
+        if op == Operator::Change {
+            self.change_lines_start(s, e, None);
         }
         self.operate(op, s, e, true)
     }

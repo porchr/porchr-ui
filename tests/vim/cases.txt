@@ -1534,3 +1534,25 @@ ifoo bar<C-w>baz<Esc>.uu	|x
 ifoo<C-u>bar<Esc>.u	|x
 a<C-w>x<Esc>u	ab|c
 i<C-w><Esc>u	ab |c
+# 줄 단위 바꾸기(cc S c+줄 이동 V…c)를 되돌리면 nvim처럼 바꾸기를 시작한 자리로: 한 줄이면 첫 글자(visual은 줄 처음), 여러 줄이면 둘째 줄의 연산자 시작 열
+ccxyz<Esc>u	ab|cd
+ccxyz<Esc>u<C-r>	ab|cd
+ccxyz<Esc>u	  ab|cd
+ccxyz<Esc>u<C-r>	  ab|cd
+Sxyz<Esc>u	  ab|cd
+ccxyz<Esc>u	   |
+2ccxyz<Esc>u	  ab|cd\n  ef
+2ccxyz<Esc>u	  ab|cd\nefghijk
+3ccxyz<Esc>u	ab|cd\nx\ny
+Vcxyz<Esc>u	  ab|cd
+Vcxyz<Esc>u<C-r>	  ab|cd
+Vjcxyz<Esc>u	  ab|cd\n  ef
+Vjcxyz<Esc>u	ab\n  c|d
+vSxyz<Esc>u	  ab|cd
+VSxyz<Esc>u	  ab|cd
+vCxyz<Esc>u	  ab|cd
+vjSxyz<Esc>u	  ab|cd\n  ef
+ccxyz<Esc>g-g+	  ab|cd
+cjxyz<Esc>u	  ab|cd\nef
+ckxyz<Esc>u	ab\n  ef|gh
+cGxyz<Esc>u	ab|cd\nx\nyz
