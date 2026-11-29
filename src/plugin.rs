@@ -4097,7 +4097,7 @@ mod tests {
         let mut st = UiState::new("s".into(), "/".into(), None);
         let md = "첫 문단은 화면 폭보다 길어서 다음 화면 줄로 감긴다. 그래도 복사하면 한 줄로 들어간다 lorem ipsum dolor\n\n- 하나\n- 둘\n\n```sh\nls -la\n```";
         st.transcript.items = vec![
-            Item::User { text: "질문".into(), message_id: None },
+            Item::User { text: "질문".into(), message_id: None, images: vec![] },
             Item::Agent { text: md.into(), message_id: None, open: false },
             Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true, took_ms: None, at_ms: None },
         ];
@@ -4174,7 +4174,7 @@ mod tests {
         t.status = porchr_proto::ToolCallStatus::Completed;
         t.raw_input = Some(json!({"command": "seq 40", "description": "숫자"}));
         t.output = Some((1..=40).map(|i| format!("n{i}\n")).collect());
-        st.transcript.items = vec![Item::User { text: "질문".into(), message_id: None }, Item::Tool(t)];
+        st.transcript.items = vec![Item::User { text: "질문".into(), message_id: None, images: vec![] }, Item::Tool(t)];
         h.start(&mut st);
         crate::view::screen(&mut st, 60, 80);
         press(&mut h, &mut st, "<C-k>G");
@@ -4230,7 +4230,7 @@ mod tests {
             t.output = Some("1\n2\n3\n".into());
             Item::Tool(t)
         };
-        let user = |s: &str| Item::User { text: s.into(), message_id: None };
+        let user = |s: &str| Item::User { text: s.into(), message_id: None, images: vec![] };
         st.transcript.items = vec![user("질문"), tool("t1"), user("둘째"), tool("t2"), user("셋째")];
         h.start(&mut st);
         crate::view::screen(&mut st, 60, 80);
@@ -4294,7 +4294,7 @@ mod tests {
         let mut h = nvim();
         let mut st = UiState::new("s".into(), "/".into(), None);
         let agent = |t: &str| Item::Agent { text: t.into(), message_id: None, open: false };
-        let user = |t: &str| Item::User { text: t.into(), message_id: None };
+        let user = |t: &str| Item::User { text: t.into(), message_id: None, images: vec![] };
         let end = || Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true, took_ms: None, at_ms: None };
         st.transcript.items = vec![
             user("첫 질문 alpha"),
@@ -6393,7 +6393,7 @@ error('x')
         };
         st.transcript.commands =
             vec![cmd("compact", Some("<지시>"), &[]), cmd("context", None, &[]), cmd("clear", None, &["reset", "new"]), cmd("tdd", None, &[]).with_skill(true)];
-        st.transcript.items.push(crate::model::Item::User { text: "porchr 설정을 바꾼다".into(), message_id: None });
+        st.transcript.items.push(crate::model::Item::User { text: "porchr 설정을 바꾼다".into(), message_id: None, images: vec![] });
         st.transcript.items.push(crate::model::Item::Agent { text: "porchr-ui 세션을 지운다. porcupine 세션을 지운다".into(), message_id: None, open: false });
         st.transcript.last_seq = 2;
         st

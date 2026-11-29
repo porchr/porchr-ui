@@ -14,7 +14,7 @@ fn disabled() -> bool {
     std::env::var("PORCHR_UI_CLIPBOARD").is_ok_and(|v| v == "off")
 }
 
-fn remote() -> bool {
+pub(crate) fn remote() -> bool {
     std::env::var_os("SSH_TTY").is_some() || std::env::var_os("SSH_CONNECTION").is_some()
 }
 

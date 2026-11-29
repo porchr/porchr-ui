@@ -121,11 +121,29 @@ pub struct TextInput {
     replacing: Option<Vec<Option<String>>>,
     /// 다음 `end_insert`는 커서를 왼쪽으로 옮기지 않는다 (INSERT `Ctrl+o`)
     keep_cursor: bool,
+    /// 붙인 그림 (attach.rs, 자리 글 `[Image #N]`). 자리 글을 지워도 남는다 (되돌리면 다시 보낸다): 보낼 때 글에 남은 것만 간다.
+    /// 비우면(보낸 뒤) 같이 비운다
+    images: Vec<std::sync::Arc<crate::attach::InputImage>>,
 }
 
 impl TextInput {
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// 붙인 그림의 다음 번호 (1부터, 이 입력에서 다시 쓰지 않는다)
+    pub fn next_image(&self) -> u32 {
+        self.images.iter().map(|i| i.n).max().unwrap_or(0) + 1
+    }
+
+    /// 그림을 붙인다 (자리 글은 부르는 쪽이 넣는다: 모드마다 넣는 길이 다르다)
+    pub fn add_image(&mut self, img: crate::attach::InputImage) {
+        self.images.push(std::sync::Arc::new(img));
+    }
+
+    /// 이 글과 같이 보낼 그림 (글에 자리 글이 남은 것, 처음 나온 차례)
+    pub fn images_for(&self, text: &str) -> Vec<std::sync::Arc<crate::attach::InputImage>> {
+        crate::attach::for_text(&self.images, text).into_iter().cloned().collect()
     }
 
     pub fn is_empty(&self) -> bool {

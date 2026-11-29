@@ -387,6 +387,9 @@ keymap.mark_prev_line:
 keymap.editor_open:
   en: "Edit in editor"
   ko: "에디터로 편집"
+keymap.paste_image:
+  en: "Paste image from clipboard"
+  ko: "클립보드 그림 붙이기"
 keymap.char_info:
   en: "Code of char under cursor (ga)"
   ko: "커서 글자의 번호 (ga)"

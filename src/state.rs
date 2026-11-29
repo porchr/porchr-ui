@@ -129,6 +129,8 @@ pub enum Effect {
     Copy(String),
     /// 입력창 글을 `$EDITOR`로 편집한다. main.rs가 화면을 넘겨주고, 끝나면 `set_input_from_editor`
     OpenEditor,
+    /// 클립보드 그림을 뒤에서 읽는다 (`input.paste_image`, attach.rs). 다 읽으면 그 세션의 입력창에 붙인다 (`UiState::attach_clip`)
+    ReadClipboardImage,
     /// 파일을 `$EDITOR`로 연다 (흐름의 보고 파일). 에디터가 0으로 끝나면 `then`을 한다 (흐름의 문: 고쳐서 승인)
     EditFile { path: String, then: Option<Box<Effect>> },
     /// 맥락 보드: 코어 `board.add` (UI에서 블록을 더하면 그 블록의 첫 이벤트 seq).
@@ -565,12 +567,65 @@ impl UiState {
         top.min(total.saturating_sub(rows))
     }
 
-    /// 터미널 붙여넣기: 입력창에 (normal이면 커서 뒤에, 실행 취소 한 번)
+    /// 터미널 붙여넣기: 입력창에 (normal이면 커서 뒤에, 실행 취소 한 번). 글이 그림 파일 경로뿐이면(파일을 끌어 놓았다) 그 그림들을 붙이고
+    /// 경로 대신 자리 글 `[Image #N]`을 넣는다 (attach.rs). 하나라도 읽지 못하면 알리고 글 그대로 붙인다
     pub fn paste(&mut self, text: &str) {
+        if let Some(paths) = crate::attach::pasted_paths(text, std::path::Path::new(&self.cwd)) {
+            let read: Result<Vec<Vec<u8>>, String> = paths
+                .iter()
+                .map(|p| crate::attach::read_file(p).and_then(|b| crate::attach::sniff(&b).map(|_| b).ok_or_else(|| t!("attach.not_image").into_owned())).map_err(|e| (p, e)))
+                .collect::<Result<_, _>>()
+                .map_err(|(p, e)| t!("attach.pasted_failed", path = p.display(), error = e).into_owned());
+            match read.and_then(|b| self.attach_images(b)) {
+                Ok(()) => return,
+                Err(msg) => self.warn(msg),
+            }
+        }
+        self.paste_text(text);
+    }
+
+    fn paste_text(&mut self, text: &str) {
         if self.vi_normal {
             self.input.paste_text_normal(text);
         } else {
             self.input.insert_str(text);
+        }
+    }
+
+    /// 그림들을 입력창에 붙인다: 번호를 매기고 자리 글을 빈칸으로 이어 커서 자리에 넣는다 (붙여넣기와 같이 실행 취소 한 번).
+    /// 하나라도 받을 수 없으면(형식·크기) 아무것도 붙이지 않는다
+    pub fn attach_images(&mut self, bytes: Vec<Vec<u8>>) -> Result<(), String> {
+        let first = self.input.next_image();
+        let imgs = bytes.into_iter().zip(first..).map(|(b, n)| crate::attach::InputImage::new(n, b)).collect::<Result<Vec<_>, _>>()?;
+        let labels: Vec<String> = imgs.iter().map(|i| crate::attach::placeholder(i.n)).collect();
+        for i in imgs {
+            self.input.add_image(i);
+        }
+        self.paste_text(&labels.join(" "));
+        Ok(())
+    }
+
+    /// `input.paste_image`: 입력창에 있을 때만 뒤에서 클립보드를 읽는다
+    fn paste_image(&mut self) -> Option<Effect> {
+        if self.focus != WinName::INPUT || !self.input_shown {
+            self.warn(t!("attach.no_input"));
+            return None;
+        }
+        Some(Effect::ReadClipboardImage)
+    }
+
+    /// 뒤에서 읽은 클립보드 그림 (`Effect::ReadClipboardImage`): 그 세션을 보고 있으면 입력창에 붙인다 (다른 세션으로 옮겼으면 버린다)
+    pub fn attach_clip(&mut self, session_id: &str, read: Result<crate::attach::Clip, String>) {
+        if session_id != self.session_id {
+            return;
+        }
+        let bytes = match read {
+            Ok(crate::attach::Clip::Bytes(b)) => Ok(b),
+            Ok(crate::attach::Clip::File(p)) => crate::attach::read_file(&p).map_err(|e| t!("attach.clip_file", path = p.display(), error = e).into_owned()),
+            Err(m) => Err(m),
+        };
+        if let Err(m) = bytes.and_then(|b| self.attach_images(vec![b])) {
+            self.warn(m);
         }
     }
 
@@ -2096,6 +2151,7 @@ impl UiState {
             | Action::InsertLiteral
             | Action::InsertRegister => {}
             Action::EditorOpen => return Some(Effect::OpenEditor),
+            Action::PasteImage => return self.paste_image(),
             Action::CharInfo | Action::ByteInfo | Action::PositionInfo => self.cursor_info(a),
             Action::OpenUnderCursor => return self.open_under_cursor(),
             // 연산자를 기다릴 때만 뜻이 있다 (plugin.rs)

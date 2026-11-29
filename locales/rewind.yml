@@ -3,3 +3,6 @@ _version: 2
 rewind.not_empty:
   en: "The stopped prompt was rewound but the input is not empty: it is in the sent messages (previous sent message)"
   ko: "멈춘 글을 되감았지만 입력창에 글이 있어 넣지 않았다: 보낸 글 목록(앞 보낸 글)에 있다"
+rewind.image_lost:
+  en: "Stopped prompt: couldn't put back %{name} (%{error})"
+  ko: "멈춘 글: %{name}을(를) 되돌리지 못했다 (%{error})"

@@ -299,7 +299,7 @@ pub fn high_byte(id: u32) -> u8 {
 /// 한 명령에 싣는 자료 (base64 글자 수, kitty가 권하는 4096)
 const CHUNK: usize = 4096;
 
-fn b64(data: &[u8]) -> String {
+pub(crate) fn b64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for c in data.chunks(3) {

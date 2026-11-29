@@ -164,6 +164,8 @@ pub enum Action {
     MarkPrevLine,
     /// 입력창 글을 `$EDITOR`로 편집한다 (Claude Code의 Ctrl+G)
     EditorOpen,
+    /// 클립보드 그림을 입력창에 붙인다 (자리 글 `[Image #N]`, attach.rs. Claude Code의 Ctrl+V)
+    PasteImage,
     /// 글자·자리 정보와 주소 열기: `ga` `g8` `g Ctrl+g` `gx`. 지금 창(입력창·대화 창)의 커서
     CharInfo,
     ByteInfo,
@@ -370,6 +372,7 @@ impl Action {
         Action::MarkNextLine,
         Action::MarkPrevLine,
         Action::EditorOpen,
+        Action::PasteImage,
         Action::CharInfo,
         Action::ByteInfo,
         Action::PositionInfo,
@@ -487,6 +490,7 @@ impl Action {
             Action::MarkNextLine => "mark.next_line",
             Action::MarkPrevLine => "mark.prev_line",
             Action::EditorOpen => "editor.open",
+            Action::PasteImage => "input.paste_image",
             Action::CharInfo => "info.char",
             Action::ByteInfo => "info.bytes",
             Action::PositionInfo => "info.position",
@@ -615,6 +619,7 @@ impl Action {
             Action::MarkNextLine => t!("keymap.mark_next_line"),
             Action::MarkPrevLine => t!("keymap.mark_prev_line"),
             Action::EditorOpen => t!("keymap.editor_open"),
+            Action::PasteImage => t!("keymap.paste_image"),
             Action::CharInfo => t!("keymap.char_info"),
             Action::ByteInfo => t!("keymap.byte_info"),
             Action::PositionInfo => t!("keymap.position_info"),

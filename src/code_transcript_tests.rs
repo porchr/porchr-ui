@@ -104,7 +104,7 @@ fn the_plugin_draws_the_turn_end_line() {
     let mut st = UiState::new("s".into(), "/w".into(), None);
     h.start(&mut st);
     st.transcript.items = vec![
-        Item::User { text: "질문".into(), message_id: None },
+        Item::User { text: "질문".into(), message_id: None, images: vec![] },
         Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true, took_ms: Some(3_000), at_ms: Some(1_763_400_000_000) },
     ];
     st.transcript.seqs = vec![1, 2];
@@ -154,4 +154,42 @@ fn background_option_places_images_under_the_text() {
     assert!(notes.iter().any(|m| m.contains("배경 그림")), "{notes:?}");
     h.fire_ui(&mut st, Rect::new(0, 0, 90, 24));
     assert_eq!(st.images.borrow().placements().count(), 1, "화면 크기가 바뀌어도 한 번만");
+}
+
+/// 질문에 붙인 그림 상자 (images.lua): 높이는 옵션 칸 수(기본 8), 폭은 그림 비율대로 (칸 크기를 모르면 1:2), 대화 창 폭의 1/3까지.
+/// file:// 주소를 푼다. 그림을 그리지 않는 곳(시험은 none)에서는 놓지 않는다 (놓기는 화면 시험이 tmux 안에서 본다)
+#[test]
+fn prompt_image_boxes() {
+    let mut h = host(None);
+    let m: Table = h.lua.load(r#"return require("porchr_code.transcript.images")"#).eval().unwrap();
+    let size: Function = m.get("size").unwrap();
+    let cell = h.lua.create_table().unwrap();
+    cell.set("width", 8).unwrap();
+    cell.set("height", 16).unwrap();
+    assert_eq!(size.call::<(u32, u32)>((16, 16, mlua::Value::Nil, 8, 100)).unwrap(), (16, 8), "칸 크기를 모르면 칸 높이 = 폭 두 배");
+    assert_eq!(size.call::<(u32, u32)>((8, 4, cell.clone(), 8, 100)).unwrap(), (32, 8));
+    assert_eq!(size.call::<(u32, u32)>((1000, 10, cell, 8, 90)).unwrap(), (30, 8), "넓은 그림은 대화 창 폭의 1/3까지");
+    let path: Function = m.get("path_of").unwrap();
+    assert_eq!(path.call::<String>("file:///s/images/a%20b.png").unwrap(), "/s/images/a b.png");
+    assert_eq!(path.call::<String>("file://localhost/x.png").unwrap(), "/x.png");
+    assert_eq!(path.call::<Option<String>>("https://x/y.png").unwrap(), None);
+    let dir = crate::testdir::TestDir::new("code-prompt-images");
+    let pic = dir.join("1.png");
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/plugins/image/pic.png"), &pic).unwrap();
+    let mut st = UiState::new("s".into(), "/".into(), None);
+    h.start(&mut st);
+    let link = porchr_proto::ContentChunk {
+        content: porchr_proto::ContentBlock::ResourceLink(porchr_proto::ResourceLink { uri: format!("file://{}", pic.display()), name: "Image #1".into(), mime_type: Some("image/png".into()) }),
+        message_id: None,
+        meta: None,
+    };
+    for (seq, body) in [(1, EventBody::UserMessageChunk(porchr_proto::ContentChunk::text("[Image #1] 무엇?", None))), (2, EventBody::UserMessageChunk(link))] {
+        let v = serde_json::to_value(porchr_proto::Event { seq, session_id: "s".into(), ts: seq, body }).unwrap();
+        let ev: porchr_proto::RawEvent = serde_json::from_value(v).unwrap();
+        st.apply_event(&ev);
+        h.on_event(&ev, &mut st);
+    }
+    assert_eq!(st.images.borrow().placements().count(), 0, "그리는 길이 none이면 상자를 놓지 않는다 (엔진의 그림 한 줄만)");
+    let scr = drawn(&mut h, &mut st, 80, 12);
+    assert!(scr.contains("[Image #1] 16×8 png"), "{scr}");
 }

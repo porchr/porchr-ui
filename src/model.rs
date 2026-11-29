@@ -40,6 +40,8 @@ pub enum Item {
     User {
         text: String,
         message_id: Option<String>,
+        /// 질문에 붙인 그림 (기록에서 글 조각 뒤에 오는 `resource_link` 조각, 차례대로)
+        images: Vec<UserImage>,
     },
     /// 에이전트 글. `messageId`가 없으면 흘러 들어오는 동안(open)만 이어 붙인다
     Agent {
@@ -180,6 +182,31 @@ pub struct PeerFrom {
     pub subagent: bool,
     /// 그 서브에이전트의 끝 보고
     pub handback: bool,
+}
+
+/// 질문에 붙인 그림 하나 (사용자 글 조각 `resource_link`: 코어가 세션 폴더에 둔 파일을 가리킨다)
+#[derive(Debug, Clone, PartialEq)]
+pub struct UserImage {
+    /// 글 안 자리 글 이름 (`Image #1`)
+    pub name: String,
+    pub uri: String,
+    /// `uri`가 `file://`면 그 경로
+    pub path: Option<std::path::PathBuf>,
+    pub mime: Option<String>,
+    /// 가로×세로 (받을 때 파일 머리에서 한 번 읽는다)
+    pub size: Option<(u32, u32)>,
+    /// 받을 때 파일이 없었다 (지웠다·옮겼다)
+    pub missing: bool,
+}
+
+impl UserImage {
+    pub fn from_link(l: &porchr_proto::ResourceLink) -> Self {
+        let path = crate::attach::uri_path(&l.uri);
+        let missing = path.as_ref().is_none_or(|p| !p.is_file());
+        let image = l.mime_type.as_deref().is_some_and(|m| m.starts_with("image/"));
+        let size = if image && !missing { path.as_deref().and_then(crate::attach::file_dims) } else { None };
+        UserImage { name: l.name.clone(), uri: l.uri.clone(), path, mime: l.mime_type.clone(), size, missing }
+    }
 }
 
 /// 도구 결과의 그림 (그림 자체는 그리지 않는다. 종류·크기 한 줄)
@@ -709,6 +736,8 @@ pub struct Transcript {
     pub seqs: Vec<u64>,
     /// 마지막 `turn_rewound`가 뺀 블록의 옛 번호 (UiState가 블록 번호를 든 것을 맞추고 비운다, rewind.rs)
     pub rewound: Vec<usize>,
+    /// 마지막 `turn_rewound`가 뺀 사용자 글에 붙어 있던 그림 (글과 같이 입력창에 되돌린다, rewind.rs가 비운다)
+    pub rewound_images: Vec<UserImage>,
 }
 
 impl Transcript {
@@ -772,6 +801,9 @@ impl Transcript {
         let at = self.seqs.partition_point(|s| *s < prompt_seq);
         if self.seqs.get(at) != Some(&prompt_seq) || !matches!(self.items.get(at), Some(Item::User { .. })) {
             return vec![];
+        }
+        if let Some(Item::User { images, .. }) = self.items.get(at) {
+            self.rewound_images = images.clone();
         }
         let gone: Vec<usize> = (at..self.items.len()).filter(|&i| i == at || Self::rewound_part(&self.items[i])).collect();
         let mut k = 0;
@@ -1037,10 +1069,19 @@ impl Transcript {
         match body {
             EventBody::UserMessageChunk(c) => {
                 self.suggestion = None;
+                // 질문에 붙인 그림: 코어는 그 질문의 글 조각 바로 뒤에 남긴다 (같은 블록)
+                if let ContentBlock::ResourceLink(l) = &c.content {
+                    let img = UserImage::from_link(l);
+                    match self.items.last_mut() {
+                        Some(Item::User { images, .. }) => images.push(img),
+                        _ => self.items.push(Item::User { text: String::new(), message_id: c.message_id.clone(), images: vec![img] }),
+                    }
+                    return;
+                }
                 let Some(text) = c.as_text() else { return };
                 match self.items.last_mut() {
-                    Some(Item::User { text: t, message_id }) if message_id.is_some() && *message_id == c.message_id => t.push_str(text),
-                    _ => self.items.push(Item::User { text: text.to_string(), message_id: c.message_id.clone() }),
+                    Some(Item::User { text: t, message_id, .. }) if message_id.is_some() && *message_id == c.message_id => t.push_str(text),
+                    _ => self.items.push(Item::User { text: text.to_string(), message_id: c.message_id.clone(), images: vec![] }),
                 }
             }
             EventBody::ToolCall(tc) => {
