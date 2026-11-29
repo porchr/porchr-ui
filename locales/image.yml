@@ -36,3 +36,6 @@ image.no_image:
 image.need_win:
   en: "porchr.image.place: give win (a window name or number)"
   ko: "porchr.image.place: win(창 이름이나 번호)을 준다"
+image.float_transcript_only:
+  en: "porchr.image: float works only in the conversation pane (win = \"transcript\")"
+  ko: "porchr.image: float는 대화 창(win = \"transcript\")에서만 쓴다"

@@ -134,3 +134,24 @@ fn without_the_plugin_the_engine_draws_a_minimal_line() {
     assert!(scr.contains("턴 끝 (end_turn) · ") && scr.contains("턴 끝 (max_tokens)"), "{scr}");
     assert!(!scr.contains("✻ Worked") && !scr.contains("✻ Ended"), "{scr}");
 }
+
+/// theme 플러그인의 옵션 background: 대화 창·입력창 글 아래(z = -1)에 창을 채우게(cover) 놓는다. 글 아래 그림을 그리지 않는 곳
+/// (시험은 그리는 길 none)에서도 놓아 두고 한 번 알린다. 없는 파일은 알린다
+#[test]
+fn background_option_places_images_under_the_text() {
+    let dir = crate::testdir::TestDir::new("code-background");
+    let pic = dir.join("bg.png");
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/plugins/image/pic.png"), &pic).unwrap();
+    let mut h = host(None);
+    h.lua.load(format!("porchr.opt.background = {{ transcript = {:?}, input = {:?} }}", pic.to_str().unwrap(), dir.join("없음.png").to_str().unwrap())).exec().unwrap();
+    let mut st = UiState::new("s".into(), "/".into(), None);
+    h.start(&mut st);
+    h.fire_ui(&mut st, Rect::new(0, 0, 80, 24));
+    let placed: Vec<(crate::wins::WinName, i32, crate::graphics::Fit, Option<crate::boxflow::Side>)> = st.images.borrow().placements().map(|p| (p.win, p.z, p.fit, p.float)).collect();
+    assert_eq!(placed, vec![(crate::wins::WinName::TRANSCRIPT, -1, crate::graphics::Fit::Cover, None)]);
+    let notes: Vec<String> = st.history.iter().map(|n| n.msg.clone()).collect();
+    assert!(notes.iter().any(|m| m.contains("없음.png")), "{notes:?}");
+    assert!(notes.iter().any(|m| m.contains("배경 그림")), "{notes:?}");
+    h.fire_ui(&mut st, Rect::new(0, 0, 90, 24));
+    assert_eq!(st.images.borrow().placements().count(), 1, "화면 크기가 바뀌어도 한 번만");
+}

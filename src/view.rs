@@ -152,13 +152,26 @@ fn stamp_images(f: &mut Frame, s: &mut UiState, win: WinName, inner: Rect) {
     let im = images.borrow();
     for p in im.placements().filter(|p| p.win == win) {
         let room = |len: Option<crate::image_api::Len>, whole: u16, at: i32| len.map(|l| l.of(whole)).unwrap_or_else(|| (whole as i32 - at).clamp(0, u16::MAX as i32) as u16).min(MAX_CELLS);
-        let (w, h) = (room(p.width, inner.width, p.col), room(p.height, inner.height, p.row));
+        // 상자 자리 (창 글 칸 기준): 그림 상자(float)는 대화 글 줄에 붙어 스크롤을 따른다 (`transcript_rows`가 놓은 줄), 오른쪽은 창 끝, 왼쪽은 블록 여백 2칸 뒤
+        let (row, col, w, h) = match p.float {
+            Some(side) if win == WinName::TRANSCRIPT => {
+                let Some(b) = s.flow_boxes.iter().find(|b| b.key == p.id) else { continue };
+                let top = s.wins.view(WinName::TRANSCRIPT).top as i32;
+                let col = match side {
+                    crate::boxflow::Side::Left => 2,
+                    crate::boxflow::Side::Right => inner.width as i32 - b.cols as i32,
+                };
+                (b.top as i32 - top, col, (b.cols as u16).min(MAX_CELLS), (b.rows as u16).min(MAX_CELLS))
+            }
+            Some(_) => continue,
+            None => (p.row, p.col, room(p.width, inner.width, p.col), room(p.height, inner.height, p.row)),
+        };
         let fit = crate::graphics::fit(p.fit, w, h, cell, p.pic.width, p.pic.height);
         if fit.cols == 0 || fit.rows == 0 {
             continue;
         }
-        let bx = inner.x as i32 + p.col + fit.dx as i32;
-        let by = inner.y as i32 + p.row + fit.dy as i32;
+        let bx = inner.x as i32 + col + fit.dx as i32;
+        let by = inner.y as i32 + row + fit.dy as i32;
         let (x0, x1) = (bx.max(inner.x as i32), (bx + fit.cols as i32).min((inner.x + inner.width) as i32));
         let (y0, y1) = (by.max(inner.y as i32), (by + fit.rows as i32).min((inner.y + inner.height) as i32));
         if x0 >= x1 || y0 >= y1 {
@@ -1576,8 +1589,52 @@ fn draw_cmdline(f: &mut Frame, area: Rect, s: &UiState) {
 type TranscriptRow = (ScreenRow, Option<usize>);
 
 /// 대화 기록 → 화면 줄. 본문 버퍼(`s.body`)도 다시 만든다. 블록마다 (처음 줄, 끝 줄) 범위도 낸다
+/// 대화 창 그림 상자(`float`)의 크기와 붙는 자리. `w`는 글 폭(블록 여백 2칸을 뺀 대화 창 폭), `ranges`는 블록마다 먼저 감은 줄.
+/// 폭 기본은 대화 창의 25%, 높이 기본은 그 폭에 그림 비율대로 (칸 픽셀 크기를 모르면 칸 높이를 폭의 두 배로 친다).
+/// seq에 붙은 상자는 그 블록이 있을 때만, `session`을 줬으면 그 세션을 볼 때만
+fn float_wants(s: &UiState, w: usize, ranges: &[(usize, usize)]) -> Vec<crate::boxflow::Want> {
+    use crate::boxflow::{At, Want};
+    use crate::image_api::Anchor;
+    let im = s.images.borrow();
+    if !im.has_placements() {
+        return vec![];
+    }
+    let (area_w, view_h) = ((w + 2) as u16, s.wins.view(WinName::TRANSCRIPT).height as u16);
+    let (cw, ch) = match crate::graphics::cell() {
+        (cw, ch) if cw > 0 && ch > 0 => (cw as u32, ch as u32),
+        _ => (1, 2),
+    };
+    let max = crate::graphics::MAX_CELLS;
+    im.placements()
+        .filter(|p| p.win == WinName::TRANSCRIPT)
+        .filter_map(|p| {
+            let side = p.float?;
+            let at = match p.anchor {
+                Anchor::End => At::End,
+                Anchor::Start => At::Start,
+                Anchor::Seq(seq) => {
+                    if p.session.as_ref().is_some_and(|id| *id != s.session_id) {
+                        return None;
+                    }
+                    At::Row(ranges.get(s.transcript.item_at_seq(seq)?)?.0)
+                }
+            };
+            let cols = p.width.map(|l| l.of(area_w)).unwrap_or(area_w / 4).clamp(1, max);
+            let rows = match p.height {
+                Some(l) => l.of(view_h),
+                // 그림 비율대로: 칸 수 × 칸 폭 / 그림 폭 × 그림 높이 / 칸 높이 (올림)
+                None => ((cols as u64 * cw as u64 * p.pic.height as u64).div_ceil((p.pic.width.max(1) as u64) * ch as u64)).min(max as u64) as u16,
+            }
+            .clamp(1, max);
+            Some(Want { key: p.id, side, cols: cols as usize, rows: rows as usize, at })
+        })
+        .collect()
+}
+
 fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize, usize)>) {
     let mut out: Vec<TranscriptRow> = Vec::new();
+    // 줄마다 본문 버퍼의 블록 (블록 사이 빈 줄은 앞 블록에 든다)
+    let mut owners: Vec<usize> = Vec::new();
     let mut ranges = Vec::new();
     let mut b = BodyBuilder::default();
     // 도구 블록 숨기기 (porchr#9): 이어진 숨긴 블록은 맨 앞 블록의 자리 줄 하나, 둘째부터는 줄이 없다
@@ -1590,9 +1647,9 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize
             continue;
         }
         if let Some(prev) = owner {
-            // 블록 사이 빈 줄 (앞 블록에 든다). 커서가 다른 줄과 같은 열(여백 2칸 뒤)에 서게 장식 폭은 2
-            b.row("", 2, None, prev);
+            // 블록 사이 빈 줄 (앞 블록에 든다). 커서가 다른 줄과 같은 열(여백 2칸 뒤)에 서게 장식 폭은 2 (아래 본문 버퍼에 넣을 때 여백 2칸을 더한다)
             out.push((ScreenRow::plain(Line::raw("")), None));
+            owners.push(prev);
         }
         owner = Some(i);
         let start = out.len();
@@ -1621,11 +1678,23 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize
             _ => item_lines(item, w, &cx),
         };
         for r in rows {
-            // 앞 2칸은 블록 여백(고른 블록의 ▌)이다
-            b.row(&r.content(), r.deco + 2, r.joint.as_deref(), i);
             out.push((r, Some(i)));
+            owners.push(i);
         }
         ranges.push((start, out.len()));
+    }
+    // 대화 창 안 그림 상자 (`porchr.image.place`의 float): 상자 옆 줄을 좁게 다시 감는다 (boxflow.rs)
+    let wants = float_wants(s, w, &ranges);
+    if wants.is_empty() {
+        s.flow_boxes.clear();
+    } else {
+        let f = crate::boxflow::flow(out, owners, w, &wants);
+        ranges = ranges.into_iter().map(|(a, b)| (f.map[a], f.map[b])).collect();
+        (out, owners, s.flow_boxes) = (f.rows, f.owners, f.placed);
+    }
+    for ((r, _), owner) in out.iter().zip(&owners) {
+        // 앞 2칸은 블록 여백(고른 블록의 ▌)이다
+        b.row(&r.content(), r.deco + 2, r.joint.as_deref(), *owner);
     }
     // 본문 커서가 맨 아래 줄이면 새 글을 따라간다 (고르는 중이 아닐 때. 입력창에 있는 동안에도)
     let follow = s.body.visual().is_none();

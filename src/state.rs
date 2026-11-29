@@ -280,6 +280,8 @@ pub struct UiState {
     pub gfx: crate::graphics::Shared,
     /// 이 프레임에 창마다 그림을 놓은 칸 (view.rs `stamp_images`): 다 그린 뒤 덮이지 않은 칸만 보인다
     pub image_stamps: Vec<crate::view::ImageStamp>,
+    /// 대화 창 그림 상자(`float`)를 놓은 대화 글 줄 (view.rs `transcript_rows`, boxflow.rs). 그릴 때 스크롤에 맞춰 칸 자리로
+    pub flow_boxes: Vec<crate::boxflow::Placed>,
     /// 마지막 그림의 Lua 창 화면 줄 (마우스 누르기로 줄·조각을 찾는다)
     pub click_rows: Vec<crate::panel::ClickRow>,
     /// 마지막 그림의 창 자리 (그린 차례: 뒤가 위. 마우스가 누른 창을 찾는다)
@@ -450,6 +452,7 @@ impl UiState {
             images: Default::default(),
             gfx: Default::default(),
             image_stamps: vec![],
+            flow_boxes: vec![],
             link_cells: vec![],
             mode_label: None,
             cursor_shape: CursorShape::Default,

@@ -9,6 +9,10 @@
 //! - `porchr.image.place(img, opts)` → 놓기 번호. opts: `win`(창 이름·번호, 엔진 창 `"input"`·`"transcript"`도: 꼭 준다), `row`·`col`
 //!   (창 글 칸 안, 0부터, 음수면 위·왼쪽으로 나간다), `width`·`height`(칸 수나 `"50%"`: 창 글 칸의, 없으면 그 자리부터 창 끝까지),
 //!   `fit`(`"contain"` 기본·`"fill"`·`"cover"`), `z`(정수, 기본 0: 0 이상은 글 위, 음수는 글 아래, -1073741824보다 작으면 바탕색이 있는 칸 밑)
+//!   대화 창(`win = "transcript"`)에서만 `float`(`"left"`·`"right"`): 대화 글이 비켜 흐르는 그림 상자 (boxflow.rs). 상자는 대화 글 안에 붙는다:
+//!   `anchor`(`"end"` 기본: 상자 아래 끝이 대화 마지막 줄, `"start"`: 대화 첫 줄, seq 번호: 그 이벤트가 든 블록의 첫 줄)와 `session`(seq를 줄 때
+//!   그 세션을 볼 때만, 없으면 어느 세션이든). `row`·`col`은 쓰지 않는다. `width` 기본 `"25%"`, `height` 기본은 그 폭에 그림 비율대로.
+//!   `set(id, { float = false })`는 상자를 끈다 (보통 놓기로)
 //! - `porchr.image.set(id, opts)` → 있었나 (준 칸만 바꾼다), `porchr.image.remove(id)` → 있었나
 //! - `porchr.image.support()` → `{ mode = "kitty"·"tmux"·"none", under_text, cell = { width, height } | nil }`
 //!
@@ -57,6 +61,14 @@ impl Len {
     }
 }
 
+/// 그림 상자(`float`)가 붙는 자리
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Anchor {
+    End,
+    Start,
+    Seq(u64),
+}
+
 /// 플러그인이 놓은 그림 하나
 #[derive(Debug, Clone)]
 pub struct Placement {
@@ -69,6 +81,11 @@ pub struct Placement {
     pub height: Option<Len>,
     pub fit: Fit,
     pub z: i32,
+    /// 대화 글이 비켜 흐르는 상자 (대화 창에서만)
+    pub float: Option<crate::boxflow::Side>,
+    pub anchor: Anchor,
+    /// `anchor`가 seq일 때 그 세션에서만 (없으면 어느 세션이든)
+    pub session: Option<String>,
     owner: Option<usize>,
 }
 
@@ -241,8 +258,38 @@ fn apply(p: &mut Placement, t: &Table, panels: &Panels) -> mlua::Result<()> {
                     other => return Err(rt(t!("image.bad_value", key = "fit", value = other.type_name()))),
                 }
             }
+            "float" => {
+                p.float = match &v {
+                    // false: 상자를 끈다 (set에서. nil은 표에 칸이 없어 바꾸지 않는다)
+                    LuaValue::Nil | LuaValue::Boolean(false) => None,
+                    LuaValue::String(s) => Some(crate::boxflow::Side::parse(&s.to_string_lossy()).ok_or_else(|| rt(t!("image.bad_value", key = "float", value = s.to_string_lossy())))?),
+                    other => return Err(rt(t!("image.bad_value", key = "float", value = other.type_name()))),
+                }
+            }
+            "anchor" => {
+                p.anchor = match &v {
+                    LuaValue::Nil => Anchor::End,
+                    LuaValue::String(s) if s.to_string_lossy() == "end" => Anchor::End,
+                    LuaValue::String(s) if s.to_string_lossy() == "start" => Anchor::Start,
+                    LuaValue::Integer(n) if *n >= 0 => Anchor::Seq(*n as u64),
+                    LuaValue::Number(n) if *n >= 0.0 && n.fract() == 0.0 => Anchor::Seq(*n as u64),
+                    LuaValue::String(s) => return Err(rt(t!("image.bad_value", key = "anchor", value = s.to_string_lossy()))),
+                    other => return Err(rt(t!("image.bad_value", key = "anchor", value = other.type_name()))),
+                }
+            }
+            "session" => {
+                p.session = match &v {
+                    LuaValue::Nil => None,
+                    LuaValue::String(s) => Some(s.to_string_lossy()),
+                    other => return Err(rt(t!("image.bad_value", key = "session", value = other.type_name()))),
+                }
+            }
             other => return Err(rt(t!("image.bad_key", key = other))),
         }
+    }
+    // 그림 상자는 대화 창에만 (글이 비켜 흐르는 것은 대화 글뿐이다)
+    if p.float.is_some() && p.win != WinName::TRANSCRIPT {
+        return Err(rt(t!("image.float_transcript_only")));
     }
     Ok(())
 }
@@ -302,7 +349,7 @@ pub fn install(lua: &Lua, porchr: &Table, images: &Rc<RefCell<Images>>, panels: 
             let mut g = im.borrow_mut();
             g.next_place += 1;
             let owner = g.owner();
-            let mut p = Placement { id: g.next_place, pic, win: WinName::TRANSCRIPT, row: 0, col: 0, width: None, height: None, fit: Fit::Contain, z: 0, owner };
+            let mut p = Placement { id: g.next_place, pic, win: WinName::TRANSCRIPT, row: 0, col: 0, width: None, height: None, fit: Fit::Contain, z: 0, float: None, anchor: Anchor::End, session: None, owner };
             apply(&mut p, &opts, &pn.borrow())?;
             let id = p.id;
             g.places.insert(id, p);
@@ -455,6 +502,47 @@ mod tests {
         assert!(g.get::<bool>("U").unwrap() && !g.get::<bool>("U2").unwrap());
         assert!(!images.borrow().has_placements(), "unload는 그 그림의 놓기도 지운다");
         assert!(images.borrow().live().is_empty());
+    }
+
+    /// 그림 상자: float·anchor·session을 읽고, float는 대화 창에서만
+    #[test]
+    fn lua_float_fields() {
+        let root = crate::testdir::TestDir::new("image-float");
+        png(&root, "pic.png", 16, 8);
+        let (lua, images, _) = lua_with(&root);
+        lua.load(
+            r#"
+            IMG = assert(porchr.image.load("pic.png"))
+            A = porchr.image.place(IMG, { win = "transcript", float = "right", width = 10 })
+            B = porchr.image.place(IMG, { win = "transcript", float = "left", anchor = 42, session = "s1", height = 3 })
+            C = porchr.image.place(IMG, { win = "transcript", float = "left", anchor = "start" })
+            OK1, ERR1 = pcall(porchr.image.place, IMG, { win = "input", float = "right" })
+            ERR1 = tostring(ERR1)
+            OK2 = pcall(porchr.image.place, IMG, { win = "transcript", float = "up" })
+            OK3 = pcall(porchr.image.place, IMG, { win = "transcript", float = "right", anchor = "middle" })
+            OK4 = pcall(porchr.image.place, IMG, { win = "transcript", float = "right", anchor = -1 })
+            OK5 = pcall(porchr.image.set, A, { win = "input" })
+            SET = porchr.image.set(C, { float = nil, anchor = "end" })
+            D = porchr.image.place(IMG, { win = "transcript", float = "right" })
+            OFF = porchr.image.set(D, { float = false })
+            "#,
+        )
+        .exec()
+        .unwrap();
+        let g = lua.globals();
+        for k in ["OK1", "OK2", "OK3", "OK4", "OK5"] {
+            assert!(!g.get::<bool>(k).unwrap(), "{k}는 오류");
+        }
+        assert!(g.get::<String>("ERR1").unwrap().contains("transcript"));
+        assert!(g.get::<bool>("SET").unwrap() && g.get::<bool>("OFF").unwrap());
+        use crate::boxflow::Side;
+        let im = images.borrow();
+        let p: Vec<(Option<Side>, Anchor, Option<String>)> = im.placements().map(|p| (p.float, p.anchor, p.session.clone())).collect();
+        assert_eq!(
+            p,
+            vec![(Some(Side::Right), Anchor::End, None), (Some(Side::Left), Anchor::Seq(42), Some("s1".into())), (Some(Side::Left), Anchor::End, None), (None, Anchor::End, None)],
+            "set에서 nil 칸은 바꾸지 않는다 (pairs에 없다), false는 상자를 끈다, 오류면 그대로"
+        );
     }
 
     /// 읽다가 오류가 난 플러그인이 읽고 놓은 것만 지운다

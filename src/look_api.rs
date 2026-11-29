@@ -175,6 +175,8 @@ mod tests {
         let lua = lua();
         let p: Table = lua.globals().get("porchr").unwrap();
         p.set("opt", lua.create_table().unwrap()).unwrap();
+        // 배경 그림 옵션은 처음 화면 크기를 받을 때 놓는다 (on_ui): 이 시험은 아이콘·이름표만 보니 고리는 비워 둔다
+        p.set("on_ui", lua.create_function(|_, _: mlua::MultiValue| Ok(())).unwrap()).unwrap();
         let init = crate::theme::code_theme_dir().parent().unwrap().join("init.lua");
         lua.load(std::fs::read_to_string(&init).unwrap()).exec().unwrap();
         let opt: Table = p.get("opt").unwrap();

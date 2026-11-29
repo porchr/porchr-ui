@@ -278,6 +278,12 @@ In the core's flows one step is one main session. Handing off, report files, the
 - Plugins put PNG and GIF images in windows with `porchr.image` (kitty graphics protocol; the [plugin API reference](docs/plugin-api.md#images-porchrimage)). A GIF plays in a loop (the terminal plays it). An image shows only where its window isn't covered by a floating window
 - **Where it draws:** outside tmux, in a terminal that answers the kitty graphics query (Ghostty, kitty, …), images are placed directly, also under the text (`z < 0`). Inside tmux they are drawn with Unicode placeholder characters, which tmux moves like text; that needs `allow-passthrough` (see "In tmux") and an outer terminal that draws placeholders (Ghostty 1.4.0+, kitty 0.28.0+). Images under the text aren't drawn inside tmux. Elsewhere an image leaves a blank box
 - `[ui] images = "auto"` (default: outside tmux porchr-ui asks the terminal at start; inside tmux it reads `allow-passthrough` and the outer terminal's name from tmux, without asking) `| "always" | "never"`. Code: `src/graphics.rs` (terminal side), `src/image_api.rs` (the Lua API)
+- **Image boxes in the conversation:** with `float = "left" | "right"` on the conversation pane an image becomes a box the conversation text flows around: the lines beside it are narrower, below it they are full width again. The box is part of the conversation and scrolls with it (at its end by default, or at its start or at a block). Copying, search and the cursor see the same text as without the box. Boxes are drawn with placeholders inside tmux, so they work there. Code: `src/boxflow.rs`
+- **Backgrounds:** an image placed under the text (`z = -1`, `fit = "cover"`) on `"transcript"` or `"input"` is that pane's background (porchr-code's `background` option does this). Like other images under the text it is drawn outside tmux only
+
+### Sounds in plugins
+
+- Plugins play sound files with `porchr.sound` ([plugin API reference](docs/plugin-api.md#sounds-porchrsound)): porchr-ui runs `afplay` on macOS, `paplay` (or `aplay`) on Linux, in the background. Sounds don't go through the terminal, so tmux doesn't matter. porchr-ui plays none by itself (porchr-code's `notify` plays the files you give it). Code: `src/sound.rs`
 
 ### Text language
 
@@ -393,7 +399,6 @@ cargo build && cargo test
 - Agents other than Claude Code (Codex, Grok, …)
 - native-mode sessions: an agent's own TUI shown in a terminal widget
 - Agent faces: animals (cat, dog, bird) showing the agent's state with kitty graphics animation
-- Sounds in the plugin API, images as the conversation pane's and input box's background, and image boxes the conversation text flows around
 - A stable plugin API, plugin registration, install commands and a marketplace
 - Syntax highlighting in code blocks
 

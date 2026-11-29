@@ -1,0 +1,5 @@
+# 시험 플러그인 (화면 시험 "그림 상자·소리", 단위 시험): 대화 창 안 그림 상자와 소리
+name = "imagebox"
+version = "0.0.0"
+api = 3
+entry = "init.lua"

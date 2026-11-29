@@ -1,0 +1,35 @@
+_version: 2
+# sound.rs: porchr.sound (플러그인 소리) 오류 글 (load·play의 까닭 글)
+sound.read_failed:
+  en: "porchr.sound: couldn't read %{path}: %{error}"
+  ko: "porchr.sound: %{path}을(를) 읽지 못했다: %{error}"
+sound.not_file:
+  en: "porchr.sound: %{path} is not a file"
+  ko: "porchr.sound: %{path}은(는) 파일이 아니다"
+sound.too_large:
+  en: "porchr.sound: %{path} is too large"
+  ko: "porchr.sound: %{path}이(가) 너무 크다"
+sound.no_home:
+  en: "porchr.sound: HOME is not set"
+  ko: "porchr.sound: HOME이 없다"
+sound.relative_path:
+  en: "porchr.sound: a relative path (%{path}) works only while the plugin loads; load it then (porchr.sound.load) or give an absolute path"
+  ko: "porchr.sound: 상대 경로(%{path})는 플러그인을 읽는 동안만 쓴다. 그때 porchr.sound.load로 읽어 두거나 절대 경로를 준다"
+sound.no_sound:
+  en: "porchr.sound: no sound %{id} (load it first)"
+  ko: "porchr.sound: 소리 %{id}이(가) 없다 (먼저 load)"
+sound.no_player:
+  en: "porchr.sound: no sound player here (afplay on macOS, paplay or aplay on Linux)"
+  ko: "porchr.sound: 소리를 낼 명령이 없다 (macOS afplay, Linux paplay·aplay)"
+sound.busy:
+  en: "porchr.sound: %{max} sounds are already playing"
+  ko: "porchr.sound: 이미 소리 %{max}개가 나고 있다"
+sound.spawn_failed:
+  en: "porchr.sound: couldn't start %{program}: %{error}"
+  ko: "porchr.sound: %{program}을(를) 띄우지 못했다: %{error}"
+sound.bad_volume:
+  en: "porchr.sound.play: volume must be a number from 0 to 1: %{value}"
+  ko: "porchr.sound.play: volume은 0~1 숫자다: %{value}"
+sound.bad_key:
+  en: "porchr.sound.play: unknown field %{key}"
+  ko: "porchr.sound.play: 모르는 칸 %{key}"

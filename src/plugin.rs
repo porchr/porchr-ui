@@ -395,6 +395,9 @@ pub struct PluginHost {
     jobs: Rc<RefCell<crate::jobs::Async>>,
     /// 플러그인이 읽고 놓은 그림 (`porchr.image`, image_api.rs). `UiState::images`도 같은 것을 가리킨다
     images: Rc<RefCell<crate::image_api::Images>>,
+    /// 플러그인이 읽은 소리와 나는 소리 (`porchr.sound`, sound.rs). 호스트와 같이 버리면 나는 소리를 끈다 (다시 읽기·끝낼 때)
+    #[cfg_attr(not(test), allow(dead_code))]
+    sounds: Rc<RefCell<crate::sound::Sounds>>,
     /// 끝난 작업을 받는 쪽 (main.rs 고리가 한 번 가져간다)
     job_rx: Option<tokio::sync::mpsc::UnboundedReceiver<crate::jobs::JobDone>>,
     mode: Option<String>,
@@ -579,6 +582,12 @@ fn lua_err(e: mlua::Error) -> anyhow::Error {
 }
 
 impl PluginHost {
+    /// 시험: 플러그인이 낸 소리 (파일, 소리 크기). 시험 빌드의 소리는 명령 없이 적기만 한다
+    #[cfg(test)]
+    pub fn sounds_played(&self) -> Vec<(std::path::PathBuf, f64)> {
+        self.sounds.borrow().log.clone()
+    }
+
     /// 플러그인들을 읽는다. 하나라도 오류면 Err (시험용: main.rs는 하나씩 버리는 [`PluginHost::load_each`])
     #[cfg(test)]
     pub fn load(sources: &[PluginSource]) -> Result<Self> {
@@ -636,6 +645,8 @@ impl PluginHost {
         crate::jobs::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &jobs).map_err(lua_err)?;
         let images: Rc<RefCell<crate::image_api::Images>> = Default::default();
         crate::image_api::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &images, &panels).map_err(lua_err)?;
+        let sounds: Rc<RefCell<crate::sound::Sounds>> = Default::default();
+        crate::sound::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &sounds).map_err(lua_err)?;
         // porchr.opt를 통째로 베끼는 함수와, 베낀 것을 그 표 자리에 다시 채우는 함수 (되돌릴 때: 앞 플러그인이 `local o = porchr.opt`로
         // 잡아 둔 표가 그대로 맞게)
         let copy: Function = lua
@@ -680,6 +691,7 @@ impl PluginHost {
             let p = &s.entry;
             // 그림의 상대 경로는 이 플러그인 폴더에서 (`porchr.image.load`)
             images.borrow_mut().loading = Some((i, p.parent().map(|d| d.to_path_buf()).unwrap_or_default()));
+            sounds.borrow_mut().loading = Some((i, p.parent().map(|d| d.to_path_buf()).unwrap_or_default()));
             // Lua 오류 글의 자리는 "플러그인 폴더/파일:줄" (긴 경로는 Lua가 잘라 무엇인지 알 수 없었다). 알림은 오류의 첫 줄만 (stack traceback 없이)
             let short = match (p.parent().and_then(|d| d.file_name()), p.file_name()) {
                 (Some(d), Some(f)) => format!("@{}/{}", d.to_string_lossy(), f.to_string_lossy()),
@@ -720,6 +732,7 @@ impl PluginHost {
                     crate::icons::plugin_drop(i);
                     jobs.borrow_mut().drop_owner(i);
                     images.borrow_mut().drop_owner(i);
+                    sounds.borrow_mut().drop_owner(i);
                     if s.keymap.is_some() {
                         porchr.set("_style", LuaValue::Nil).map_err(lua_err)?;
                     }
@@ -736,6 +749,7 @@ impl PluginHost {
         crate::icons::plugin_begin(None);
         jobs.borrow_mut().loading = None;
         images.borrow_mut().loading = None;
+        sounds.borrow_mut().loading = None;
         let porchr: Table = lua.globals().get("porchr").map_err(lua_err)?;
         let opt: Table = porchr.get("opt").map_err(lua_err)?;
         let leader_raw: String = opt.get("leader").unwrap_or_else(|_| " ".into());
@@ -809,6 +823,7 @@ impl PluginHost {
             pushed_pickers: RefCell::new([None; 3]),
             jobs,
             images,
+            sounds,
             job_rx: Some(job_rx),
             mode: start,
             leader,

@@ -247,3 +247,60 @@ fn notice_window_colors_and_padding() {
     let scr = screen_at(&mut h, &mut st, 80, 24);
     assert_eq!(scr.lines().position(|l| l.contains("설정 값이 틀렸다")), Some(warn + 1), "여백이 한 줄 늘면 한 줄 내려온다\n{scr}");
 }
+
+/// 옵션 sounds: 데스크톱 알림과 같은 때 소리를 낸다 (턴 끝 → turn_end, 오류·에이전트가 턴 도중에 끝남 → error, 답 대기 → wait,
+/// volume 그대로). `[ui] notify = "off"`여도 낸다, 멈춘 턴·지난 이벤트·notify_turn_end = false의 턴 끝은 없다. 시험 빌드의 소리는 적기만 한다
+#[test]
+fn sounds_play_at_the_notification_moments() {
+    use crate::sessions::tests::perm;
+    porchr_client::lang::pin(porchr_proto::Lang::Ko);
+    let dir = crate::testdir::TestDir::new("code-sounds");
+    let f = |n: &str| {
+        let p = dir.join(n);
+        std::fs::write(&p, b"RIFF").unwrap();
+        std::fs::canonicalize(&p).unwrap()
+    };
+    let (end, err, wait) = (f("end.wav"), f("err.wav"), f("wait.wav"));
+    let code = code_dir();
+    let missing = code.join("없는-설정.toml");
+    let found = crate::discover::discover(&crate::discover::Request { no_plugins: false, no_keymap: true, cli: &[], screen: Some(&code), config: &missing, plugins_dirs: &[] });
+    let mut h = PluginHost::load(&found.plugins).expect("porchr-code를 읽어야 한다");
+    // 사용자 init.lua처럼 읽은 뒤에 옵션을 놓는다 (처음 화면 크기를 받을 때 읽는다)
+    h.lua.load(format!("porchr.opt.sounds = {{ turn_end = {:?}, error = {:?}, wait = {:?}, volume = 0.4 }}", end.to_str().unwrap(), err.to_str().unwrap(), wait.to_str().unwrap())).exec().unwrap();
+    let mut st = UiState::new("s".into(), "/".into(), None);
+    st.sessions.set_all(vec![info("s", SessionState::Running, 1, 1), info("o", SessionState::Running, 2, 2)]);
+    h.start(&mut st);
+    h.fire_ui(&mut st, Rect::new(0, 0, 80, 24));
+    turn_end(&mut h, &mut st, 1, "end_turn", false);
+    turn_end(&mut h, &mut st, 2, "cancelled", false);
+    turn_end(&mut h, &mut st, 3, "max_turn_requests", true);
+    st.notifier.mode = NotifyMode::Off;
+    turn_end(&mut h, &mut st, 4, "process_exited", true);
+    st.replay_seq = 5;
+    turn_end(&mut h, &mut st, 5, "end_turn", false);
+    st.notifier.turn_end = false;
+    turn_end(&mut h, &mut st, 6, "end_turn", false);
+    let mut me = info("s", SessionState::AwaitingPermission, 1, 7);
+    me.pending_permissions.push(perm("p1"));
+    me.pending_permissions.push(perm("p2"));
+    st.sessions.update(me);
+    h.fire_ui(&mut st, Rect::new(0, 0, 80, 24));
+    let v = 0.4;
+    assert_eq!(h.sounds_played(), vec![(end.clone(), v), (err.clone(), v), (err, v), (wait, v)], "답 대기 둘이 한 번에 오면 소리는 하나");
+}
+
+/// 옵션 sounds의 경로가 틀리면 알린다 (상대 경로는 읽은 뒤라 쓸 수 없다)
+#[test]
+fn bad_sound_paths_are_noticed() {
+    porchr_client::lang::pin(porchr_proto::Lang::Ko);
+    let code = code_dir();
+    let missing = code.join("없는-설정.toml");
+    let found = crate::discover::discover(&crate::discover::Request { no_plugins: false, no_keymap: true, cli: &[], screen: Some(&code), config: &missing, plugins_dirs: &[] });
+    let mut h = PluginHost::load(&found.plugins).expect("porchr-code를 읽어야 한다");
+    h.lua.load(r#"porchr.opt.sounds = { turn_end = "end.wav" }"#).exec().unwrap();
+    let mut st = UiState::new("s".into(), "/".into(), None);
+    h.start(&mut st);
+    h.fire_ui(&mut st, Rect::new(0, 0, 80, 24));
+    assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("end.wav")), "{:?}", st.notice);
+    assert!(h.sounds_played().is_empty());
+}

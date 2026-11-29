@@ -201,3 +201,45 @@ fn above_on_top_of_under_in_one_window() {
     assert_eq!(left, 0, "표식은 빈 칸으로 바뀐다");
     assert_eq!(b[(6, 21)].symbol(), " ");
 }
+
+/// 대화 창 그림 상자 (시험 플러그인 fixtures/plugins/imagebox, 화면 시험 "그림 상자·소리"와 같은 것): tmux 안 자리 글자 10x4칸이
+/// 대화 끝 네 줄 오른쪽 끝에, 그 줄들의 글은 상자 앞 한 칸까지만. 본문 버퍼 글은 상자가 없을 때와 같다 (float = false로 끄고 맞댄다).
+/// 대화 창을 위로 넘기면 상자도 같이 올라간다 (대화 글에 붙는다)
+#[test]
+fn transcript_box_flows_text_and_scrolls_with_it() {
+    let fixture = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/plugins/imagebox/init.lua"));
+    let mut h = PluginHost::load(&[PluginSource::new("porchr-nvim", nvim()), PluginSource::new("imagebox", fixture)]).expect("시험 플러그인을 읽어야 한다");
+    let mut st = UiState::new("s".into(), "/".into(), None);
+    st.gfx = std::sync::Arc::new(std::sync::Mutex::new(Gfx::new(Mode::Tmux, 4)));
+    h.start(&mut st);
+    let words: Vec<String> = (1..=1500).map(|i| format!("w{i:04}")).collect();
+    crate::view::tests::push(&mut st, porchr_proto::EventBody::AgentMessageChunk(porchr_proto::ContentChunk::text(&words.join(" "), Some("m1".into()))));
+    let (b, _) = draw(&mut h, &mut st);
+    let cells = placeholders(&b);
+    assert_eq!(cells.len(), 40, "10x4칸");
+    let (ys, xs): (Vec<u16>, Vec<u16>) = cells.iter().copied().unzip();
+    let (y0, y1) = (*ys.iter().min().unwrap(), *ys.iter().max().unwrap());
+    assert_eq!((xs.iter().min(), xs.iter().max(), y1 - y0), (Some(&90), Some(&99), 3), "{cells:?}");
+    // 상자 옆 줄은 상자 앞 한 칸이 비고, 상자 바로 위 줄은 그 칸까지 글이 있을 수 있다
+    for y in y0..=y1 {
+        assert_eq!(b[(89, y)].symbol(), " ", "{y}줄");
+    }
+    let with_box = st.body.text().to_string();
+    let rows_with_box = st.body_view().height;
+    assert!(rows_with_box > 0);
+    let top = st.flow_boxes[0].top;
+    // 두 줄 위로 넘기면 상자도 두 줄 아래로 (창 밖 두 줄은 그리지 않는다)
+    let view_top = st.wins.view(crate::wins::WinName::TRANSCRIPT).top;
+    assert!(view_top > 2, "대화가 창보다 길다: {view_top}");
+    st.wins.view_mut(crate::wins::WinName::TRANSCRIPT).top = view_top - 2;
+    st.body_follow = false;
+    let (b2, _) = draw(&mut h, &mut st);
+    let ys2: Vec<u16> = placeholders(&b2).iter().map(|c| c.0).collect();
+    assert_eq!((ys2.iter().min(), ys2.len()), (Some(&(y0 + 2)), 20), "상자가 글과 같이 두 줄 아래로, 창 밖 두 줄은 잘린다");
+    assert_eq!(st.flow_boxes[0].top, top, "상자 줄은 스크롤과 상관없다");
+    h.lua.load("porchr.image.set(1, { float = false })").exec().unwrap();
+    let _ = draw(&mut h, &mut st);
+    assert!(st.flow_boxes.is_empty());
+    assert_eq!(st.body.text(), with_box, "본문 버퍼 글은 상자가 없을 때와 같다");
+    assert!(h.sounds_played().is_empty());
+}
