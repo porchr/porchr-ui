@@ -44,6 +44,7 @@
 #       보낸 글 불러오기(porchr#26: Ctrl+P/N·쓰던 글·고친 글·자동완성 창, <leader>si 찾기 창의 범위·거르기·넣기, normal 조작 ↑↓·Ctrl+R)
 #       멈춘 턴의 글을 입력창으로(porchr#27: 생각만 나온 턴을 빈 입력창에서 멈추면 대화 창에서 빼고 입력창에, 다시 그리기·세션 바꾸기·다시 띄우기, 그대로 두는 때)
 #       세션 고르기 창 폴더 묶기(porchr-code#1), 트리 지금 세션 줄 바탕(porchr-code#2: 포커스와 상관없이, 커서 줄이 이긴다, 테마 둘), 세션 정보 창 토큰(porchr#28: 모델마다·sub 합·옛 판)
+#       그림(porchr#24: 떠 있는 창 안 그림의 자리 글자·덮인 칸·never면 빈 상자, 대화 글이 비켜 흐르는 그림 상자·오른쪽·왼쪽·대화 처음·끝, 소리)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -3887,6 +3888,112 @@ wait_for "그림 none 16x8" || fail "images = never면 그리는 길이 none"
 sleep 0.3
 [ "$(ph_cells)" = "0 bad=0 rows=x-x cols=x-x" ] || fail "못 그리면 자리 글자가 없다 (빈 상자): $(ph_cells)"
 pass "그림 기본 요소: images = never면 빈 상자"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+
+# --- 그림 상자·소리 (porchr#24): 시험 플러그인(fixtures/plugins/imagebox)이 porchr.image.place(float)로 대화 창 안에 그림 상자(10x4칸)를 놓는다.
+#     대화 글은 상자를 비켜 감긴다 (가려진 낱말이 없다), 상자는 대화 끝(anchor = "end")·처음("start"), 오른쪽·왼쪽. tmux 안에서는 자리 글자로
+#     그린다 ([ui] images = "always"), never면 그리지 않고 자리만 둔다. porchr.sound.play는 PATH의 afplay(macOS)·paplay(Linux)를 뒤에서 부른다
+#     (시험은 PATH 앞의 가짜 명령이 받은 인자를 적는다: 진짜 소리를 내지 않는다) ---
+BOXP="$UI_ROOT/fixtures/plugins/imagebox"
+SNDBIN="$TMP/sound-bin"; mkdir -p "$SNDBIN"; : > "$TMP/sound.log"
+for p in afplay paplay aplay; do printf '#!/bin/sh\necho "%s $*" >> "%s"\n' "$p" "$TMP/sound.log" > "$SNDBIN/$p"; chmod +x "$SNDBIN/$p"; done
+# 줄 번호: line_of는 1부터, 아래 칸 시험(box_cells·cells_of)은 0부터 센다. 대화 창은 화면 폭 100칸 전부 (블록 여백 2칸 뒤 글 98칸)
+# 화면의 자리 글자 칸: "개수 bad=<상자 왼쪽 위에서 센 줄·칸과 결합 문자가 어긋난 칸> x=<첫>-<끝> y=<첫>-<끝>" (0부터, 끝 칸 포함)
+box_cells() {
+  "${TM[@]}" capture-pane -t ui -p 2>/dev/null | python3 -I -c 'import sys, unicodedata as u
+D = [0x305, 0x30D, 0x30E, 0x310, 0x312, 0x33D, 0x33E, 0x33F, 0x346, 0x34A, 0x34B, 0x34C, 0x350, 0x351, 0x352, 0x357]
+cells = []
+for y, line in enumerate(sys.stdin.read().split("\n")):
+    x, i = 0, 0
+    while i < len(line):
+        c = line[i]
+        if ord(c) == 0x10EEEE:
+            marks = []
+            j = i + 1
+            while j < len(line) and u.combining(line[j]):
+                marks.append(ord(line[j])); j += 1
+            r = D.index(marks[0]) if len(marks) > 0 and marks[0] in D else -1
+            k = D.index(marks[1]) if len(marks) > 1 and marks[1] in D else -1
+            cells.append((x, y, r, k)); x += 1; i = j
+            continue
+        if not u.combining(c):
+            x += 2 if u.east_asian_width(c) in "WF" else 1
+        i += 1
+if not cells:
+    print("0 bad=0 x=x-x y=x-x"); sys.exit()
+x0 = min(c[0] for c in cells); y0 = min(c[1] for c in cells)
+bad = sum(1 for (x, y, r, k) in cells if (r, k) != (y - y0, x - x0))
+print(len(cells), "bad=%d" % bad, "x=%d-%d" % (x0, max(c[0] for c in cells)), "y=%d-%d" % (y0, max(c[1] for c in cells)))'
+}
+wait_box() { for _ in $(seq 1 50); do [ "$(box_cells)" = "$1" ] && return 0; sleep 0.1; done; return 1; }
+# 보낸 낱말 w001~w120이 화면에 모두 한 번씩 보이나 (상자가 가린 글이 없다): "ok" 또는 빠지거나 겹친 낱말
+words() {
+  screen | python3 -I -c 'import sys, re
+seen = re.findall(r"w\d{3}", sys.stdin.read())
+bad = [w for w in ("w%03d" % i for i in range(1, 121)) if seen.count(w) != 1]
+print("ok" if not bad else "bad " + " ".join(bad[:8]))'
+}
+# 그 화면 줄(0부터)의 [a, b) 칸 글 (넓은 글자는 두 칸)
+cells_of() {
+  screen | python3 -I -c 'import sys, unicodedata as u
+y, a, b = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
+lines = sys.stdin.read().split("\n")
+out, x = "", 0
+for c in (lines[y] if y < len(lines) else ""):
+    if u.combining(c):
+        continue
+    if a <= x < b:
+        out += c
+    x += 2 if u.east_asian_width(c) in "WF" else 1
+print(out)' "$@"
+}
+PROMPT="$(python3 -I -c 'print(" ".join("w%03d" % i for i in range(1, 121)))')"
+printf "$KO"'[ui]\nimages = "always"\n' > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+BOXS="$("$BIN" new --cwd "$SANDBOX")"
+PATH_KEEP="$PATH"; export PATH="$SNDBIN:$PATH"
+ui "$BOXS" --plugin "'$NVIM'" --plugin "'$BOXP'"
+export PATH="$PATH_KEEP"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (그림 상자)"
+keys i; text "$PROMPT"; keys Enter
+wait_for "$TE" || fail "턴이 끝나야 한다 (그림 상자)"
+keys Escape; sleep 0.3
+wait_box "40 bad=0 x=90-99 y=$(( $(line_of "$TE") - 4 ))-$(( $(line_of "$TE") - 1 ))" || fail "상자는 대화 끝 네 줄 오른쪽 끝 10칸 (자리 글자): $(box_cells), 턴 끝 줄 $(line_of "$TE")"
+[ "$(words)" = "ok" ] || fail "가려진 낱말이 없다: $(words)"
+pass "그림 상자: 대화 끝(anchor = end)의 오른쪽 10x4칸, 가려진 글이 없다"
+keys C-b
+wait_box "40 bad=0 x=90-99 y=$(( $(line_of "w001") - 1 ))-$(( $(line_of "w001") + 2 ))" || fail "anchor = start면 상자가 대화 첫 줄부터: $(box_cells), 첫 줄 $(line_of "w001")"
+[ "$(words)" = "ok" ] || fail "상자 옆 사용자 글은 좁게 다시 감긴다 (가려진 낱말이 없다): $(words)"
+Y0=$(( $(line_of "w001") - 1 ))
+for dy in 0 1 2 3; do
+  [ -z "$(cells_of $((Y0 + dy)) 89 90 | tr -d ' ')" ] || fail "상자 옆 줄은 상자 앞 한 칸을 비운다 ($((Y0 + dy))줄: '$(cells_of $((Y0 + dy)) 0 100)')"
+done
+[ -n "$(cells_of $((Y0 + 4)) 90 99 | tr -d ' ')" ] || fail "상자 아래 줄은 다시 넓게 감긴다: '$(cells_of $((Y0 + 4)) 0 100)'"
+pass "그림 상자: 대화 처음(anchor = start), 상자 옆 줄은 좁게 다시 감긴다, 아래는 다시 넓게"
+keys C-x
+wait_box "40 bad=0 x=2-11 y=$(( $(line_of "w001") - 1 ))-$(( $(line_of "w001") + 2 ))" || fail "float = left면 상자가 블록 여백 뒤 왼쪽: $(box_cells)"
+[ "$(words)" = "ok" ] || fail "왼쪽 상자 옆 글은 상자 뒤에서 시작한다 (가려진 낱말이 없다): $(words)"
+[ -z "$(cells_of $(( $(line_of "w001") - 1 )) 12 13 | tr -d ' ')" ] || fail "왼쪽 상자 뒤 한 칸은 비운다: '$(cells_of $(( $(line_of "w001") - 1 )) 0 100)'"
+pass "그림 상자: 왼쪽 (float = left), 글은 상자 뒤 한 칸 띄우고"
+keys C-g; wait_for "소리 \(afplay\|paplay\|aplay\)" || fail "porchr.sound.play가 소리 명령을 띄운다 (알림)"
+for _ in $(seq 1 30); do [ -s "$TMP/sound.log" ] && break; sleep 0.1; done
+case "$(uname)" in
+  Darwin) grep -c "^afplay -v 0.5 .*/imagebox/beep.wav$" "$TMP/sound.log" > /dev/null || fail "macOS는 afplay -v 0.5 <절대 경로>: $(cat "$TMP/sound.log")" ;;
+  *) grep -c "^paplay --volume=32768 .*/imagebox/beep.wav$" "$TMP/sound.log" > /dev/null || fail "Linux는 paplay --volume=32768 <절대 경로>: $(cat "$TMP/sound.log")" ;;
+esac
+pass "소리: porchr.sound.play(소리, { volume = 0.5 })가 뒤에서 소리 명령을 부른다 (상대 경로는 플러그인 폴더에서)"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO"'[ui]\nimages = "never"\n' > "$PORCHR_CONFIG"
+ui "$BOXS" --plugin "'$NVIM'" --plugin "'$BOXP'"
+wait_for "$TE" || fail "다시 띄운 대화 (never)"
+keys C-b; sleep 0.5
+[ "$(box_cells)" = "0 bad=0 x=x-x y=x-x" ] || fail "never면 자리 글자가 없다: $(box_cells)"
+[ "$(words)" = "ok" ] || fail "never여도 글은 상자 자리를 비켜 감긴다: $(words)"
+Y0=$(( $(line_of "w001") - 1 ))
+[ -z "$(cells_of "$Y0" 89 100 | tr -d ' ')" ] || fail "never면 상자 자리는 빈 칸: '$(cells_of "$Y0" 0 100)'"
+pass "그림 상자: images = never면 그리지 않고 자리만 (글 배치는 같다)"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
