@@ -57,6 +57,7 @@ mod search_api;
 mod setup;
 mod setup_api;
 mod sessions;
+mod sound;
 mod theme;
 mod termkeys;
 #[cfg(test)]
