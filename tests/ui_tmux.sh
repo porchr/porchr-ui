@@ -1083,6 +1083,14 @@ has "│aXbcd" && has "│eXfgh" || fail "블록 I: 첫 줄과 가운데 줄도"
 text "u"; wait_for "│ijkl" || fail "블록 I는 u 한 번으로 되돌린다"
 text "gg"; keys C-v; text "jj\$A!"; keys Escape; wait_for "│ijkl!" || fail "블록 \$A: 줄마다 줄 끝에"
 pass "블록 visual: Ctrl+v, I, \$A, u"
+# 실행 취소 나무: 되돌린 뒤 새로 고쳐도 되돌렸던 갈래가 남고, g- g+는 시간 순으로 갈래를 건너 간다. 동작은 src/vim_parity.rs가 nvim과 맞댄다
+text "ggdG"; text "iundo tree"; keys Escape
+text "0x"; wait_for "│ndo tree" || fail "x"
+text "u~"; wait_for "│Undo tree" || fail "u 뒤 ~ (새 갈래)"
+text "g-"; wait_for "│ndo tree" || fail "g-: 시간 순으로 앞 상태 (되돌렸던 갈래의 x 뒤)"
+text "g-"; wait_for "│undo tree" || fail "g- 또 한 번: x 전"
+text "2g+"; wait_for "│Undo tree" || fail "2g+: 가장 나중 상태 (~ 뒤)"
+pass "실행 취소 나무: g- g+, 숫자"
 # INSERT Option+← →(Ghostty는 기본 키로 ESC b·ESC f를 보낸다. 다른 터미널은 Alt+화살표 CSI 1;3D·1;3C)가
 # 터미널·tmux를 지나 입력창 편집 키까지 닿는지, INSERT Enter로 보내면 NORMAL(normal_after_submit). 동작은 단위 시험(edit.rs·plugin.rs)이 본다
 text "ggdG"; text "ifoo bar baz"
