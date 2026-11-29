@@ -1491,3 +1491,22 @@ xxUg-g-	a|bcd
 xu~g-j	|abc\nxyz
 x~uj	|abc\nxyz
 xu~g-.	|abc
+# 여러 바이트 글자: 바꾸기를 시작한 커서(앞 글의 바이트 열)가 다시 한 글에서 글자 가운데면 그 글자의 처음으로 (nvim check_cursor)
+cc한글<Esc>u<C-r>	ab|cd
+S한글<Esc>u<C-r>	ab|cd
+Vc한<Esc>u<C-r>	ab|cd
+ciw한글<Esc>u<C-r>	ab|cd
+ciw한글<Esc>ug+	ab|cd
+caw한글<Esc>u<C-r>	x ab|cd
+xu<C-r>	가|나다
+ddu<C-r>	가|나\n다라
+dbi한<Esc>u<C-r>	ab|cd
+vbc한<Esc>u<C-r>	ab|cd
+R한글<Esc>u<C-r>	ab|cd
+i<BS>한<Esc>u<C-r>	a|b
+i<BS><BS>한<Esc>u<C-r>	ab|cd
+i<BS><BS>한<Esc>ug+	ab|cd
+i<BS><BS>한<Esc>g-g+	ab|cd
+i<C-w>한<Esc>u<C-r>	ab|cd
+a<BS><BS>한<Esc>u<C-r>	ab|cd
+i<C-u>한글<Esc>u<C-r>	abc|d

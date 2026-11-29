@@ -1431,3 +1431,21 @@
 {"keys":"xu~g-j","text":"|abc\\nxyz","out":"bc\nxyz","line":2,"col":1,"mode":"n","reg":"a","regtype":"v"}
 {"keys":"x~uj","text":"|abc\\nxyz","out":"bc\nxyz","line":2,"col":0,"mode":"n","reg":"a","regtype":"v"}
 {"keys":"xu~g-.","text":"|abc","out":"Bc","line":1,"col":1,"mode":"n","reg":"a","regtype":"v"}
+{"keys":"cc한글<Esc>u<C-r>","text":"ab|cd","out":"한글","line":1,"col":0,"mode":"n","reg":"abcd\n","regtype":"V"}
+{"keys":"S한글<Esc>u<C-r>","text":"ab|cd","out":"한글","line":1,"col":0,"mode":"n","reg":"abcd\n","regtype":"V"}
+{"keys":"Vc한<Esc>u<C-r>","text":"ab|cd","out":"한","line":1,"col":0,"mode":"n","reg":"abcd\n","regtype":"V"}
+{"keys":"ciw한글<Esc>u<C-r>","text":"ab|cd","out":"한글","line":1,"col":0,"mode":"n","reg":"abcd","regtype":"v"}
+{"keys":"ciw한글<Esc>ug+","text":"ab|cd","out":"한글","line":1,"col":0,"mode":"n","reg":"abcd","regtype":"v"}
+{"keys":"caw한글<Esc>u<C-r>","text":"x ab|cd","out":"x한글","line":1,"col":1,"mode":"n","reg":" abcd","regtype":"v"}
+{"keys":"xu<C-r>","text":"가|나다","out":"가다","line":1,"col":3,"mode":"n","reg":"나","regtype":"v"}
+{"keys":"ddu<C-r>","text":"가|나\\n다라","out":"다라","line":1,"col":3,"mode":"n","reg":"가나\n","regtype":"V"}
+{"keys":"dbi한<Esc>u<C-r>","text":"ab|cd","out":"한cd","line":1,"col":0,"mode":"n","reg":"ab","regtype":"v"}
+{"keys":"vbc한<Esc>u<C-r>","text":"ab|cd","out":"한d","line":1,"col":0,"mode":"n","reg":"abc","regtype":"v"}
+{"keys":"R한글<Esc>u<C-r>","text":"ab|cd","out":"ab한글","line":1,"col":2,"mode":"n","reg":"","regtype":"v"}
+{"keys":"i<BS>한<Esc>u<C-r>","text":"a|b","out":"한b","line":1,"col":0,"mode":"n","reg":"","regtype":"v"}
+{"keys":"i<BS><BS>한<Esc>u<C-r>","text":"ab|cd","out":"한cd","line":1,"col":0,"mode":"n","reg":"","regtype":"v"}
+{"keys":"i<BS><BS>한<Esc>ug+","text":"ab|cd","out":"한cd","line":1,"col":0,"mode":"n","reg":"","regtype":"v"}
+{"keys":"i<BS><BS>한<Esc>g-g+","text":"ab|cd","out":"한cd","line":1,"col":0,"mode":"n","reg":"","regtype":"v"}
+{"keys":"i<C-w>한<Esc>u<C-r>","text":"ab|cd","out":"한cd","line":1,"col":0,"mode":"n","reg":"","regtype":"v"}
+{"keys":"a<BS><BS>한<Esc>u<C-r>","text":"ab|cd","out":"a한d","line":1,"col":1,"mode":"n","reg":"","regtype":"v"}
+{"keys":"i<C-u>한글<Esc>u<C-r>","text":"abc|d","out":"한글d","line":1,"col":3,"mode":"n","reg":"","regtype":"v"}

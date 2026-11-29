@@ -954,14 +954,15 @@ pub fn pos_at_col(t: &str, ls: usize, col: usize) -> usize {
     le
 }
 
-/// normal 모드의 커서: 빈 줄이 아니면 줄 끝('\n' 자리)에 있을 수 없다 (마지막 글자 위로)
+/// normal 모드의 커서: 빈 줄이 아니면 줄 끝('\n' 자리)에 있을 수 없다 (마지막 글자 위로). 글자 가운데면 그 글자의 처음으로
+/// (nvim check_cursor. 실행 취소가 다른 글의 바이트 열을 이 글에 쓸 때 그렇다)
 pub fn clamp_normal(t: &str, p: usize) -> usize {
-    let p = p.min(t.len());
+    let p = snap(t, p);
     let (ls, le) = (line_start(t, p), line_end(t, p));
     if p >= le && le > ls {
         prev(t, le)
     } else {
-        snap(t, p)
+        p
     }
 }
 
