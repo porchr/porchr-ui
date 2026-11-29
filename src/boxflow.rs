@@ -6,7 +6,8 @@
 //!   상자 옆은 좁게, 상자 아래는 다시 넓게. 상자에 걸치지 않은 줄은 그대로 둔다 (상자가 없을 때와 같은 화면)
 //! - 다시 감아도 글자는 하나도 버리지 않는다: 나눈 곳의 공백은 다음 줄의 `joint`로 남아 본문 버퍼(복사·찾기·커서)가 같은 글을 본다
 //! - 왼쪽 상자 옆 줄은 상자 폭 + 한 칸을 장식으로 앞에 둔다 (커서가 상자 위에 서지 않는다)
-//! - 한쪽에 상자가 겹치면 뒤 상자를 앞 상자 아래로 민다. 양쪽 상자 사이 글이 `MIN_TEXT`보다 좁아지면 뒤 상자를 민다. 대화 끝 상자는 한쪽에 하나
+//! - 한쪽에 상자가 겹치면 뒤 상자를 앞 상자 아래로 민다. 양쪽 상자 사이 글이 `MIN_TEXT`보다 좁아지면 뒤 상자를 민다. 대화 끝 상자는 밀 수 없다:
+//!   한쪽에 하나, 양쪽 끝 상자 사이가 좁으면 뒤 것, 같은 쪽 끝 상자에 닿는 상자는 놓지 않는다
 //!
 //! 화면 칸 자리(스크롤)는 그리는 쪽(view.rs `draw_transcript`)이 정한다: 여기서는 대화 글 줄 번호로만 센다
 
@@ -131,31 +132,44 @@ pub fn flow(rows: Vec<(ScreenRow, Option<usize>)>, owners: Vec<usize>, width: us
         return Flowed { rows, owners, map, placed: vec![] };
     }
     let lines = logicals(&rows, &owners);
-    // 대화 끝 상자는 한쪽에 하나 (뒤에 놓은 것은 놓지 않는다)
+    // 대화 끝 상자는 한쪽에 하나, 양쪽 끝 상자 사이 글이 MIN_TEXT보다 좁아지면 뒤 것은 놓지 않는다 (끝 상자는 밀 곳이 없다)
     let mut ends: Vec<&Want> = vec![];
     for w in wants.iter().filter(|w| w.at == At::End) {
-        if !ends.iter().any(|e| e.side == w.side) {
+        if !ends.iter().any(|e| e.side == w.side || width < e.cols + w.cols + 2 * GAP + MIN_TEXT) {
             ends.push(w);
         }
     }
-    // 대화 끝 상자의 첫 줄은 다시 놓은 뒤의 줄 수에 달렸다: 넓게 감은 줄 수로 시작해 두 번 고쳐 센다
-    // (상자 위 끝은 늘 그 줄 이상이라 글이 상자에 가리지 않는다. 어긋나면 상자 위에 좁은 줄이 몇 줄 남을 뿐이다)
+    // 대화 끝 상자의 첫 줄 b0: 상자 옆(b0부터 끝까지)을 좁히면 줄 수 n(b0)가 늘고, b0가 클수록 n은 줄어든다. 상자는 끝에 붙어
+    // 위 끝이 n(b0) - 높이다. 그 위 끝이 b0 이상인(상자가 좁힌 줄 안에 있는: 글이 상자에 가리지 않는) 가장 큰 b0를 찾는다 (상자 위에
+    // 상자 없이 좁은 줄이 가장 적다). 넓게 감은 줄 수 - 높이는 늘 맞고, 그 b0로 센 n - 높이보다 클 수는 없어서 그 사이를 반씩 찾는다.
+    // 줄 수만 센다 (dry). 양쪽 끝 상자면 한쪽씩 두 번
     let mut end_b0: Vec<usize> = ends.iter().map(|w| n_in.saturating_sub(w.rows)).collect();
-    let mut result = pass(&rows, &owners, &lines, width, &wants, &ends, &end_b0);
-    for _ in 0..2 {
-        let n = result.rows.len();
-        let next: Vec<usize> = ends.iter().map(|w| n.saturating_sub(w.rows)).collect();
-        if next == end_b0 {
-            break;
+    for _ in 0..ends.len().min(2) {
+        for i in 0..ends.len() {
+            let h = ends[i].rows;
+            let count = |b0: usize, end_b0: &mut Vec<usize>| {
+                end_b0[i] = b0;
+                pass(&rows, &owners, &lines, width, &wants, &ends, end_b0, true).map[n_in]
+            };
+            let lo0 = n_in.saturating_sub(h);
+            let (mut lo, mut hi) = (lo0, count(lo0, &mut end_b0).saturating_sub(h).max(lo0));
+            while lo < hi {
+                let mid = lo + (hi - lo).div_ceil(2);
+                if count(mid, &mut end_b0) >= mid + h {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            end_b0[i] = lo;
         }
-        end_b0 = next;
-        result = pass(&rows, &owners, &lines, width, &wants, &ends, &end_b0);
     }
-    result
+    pass(&rows, &owners, &lines, width, &wants, &ends, &end_b0, false)
 }
 
-/// 한 번 놓기 (대화 끝 상자의 첫 줄 `end_b0`를 정해 두고)
-fn pass(rows: &[(ScreenRow, Option<usize>)], owners: &[usize], lines: &[Logical], width: usize, wants: &[&Want], ends: &[&Want], end_b0: &[usize]) -> Flowed {
+/// 한 번 놓기 (대화 끝 상자의 첫 줄 `end_b0`를 정해 두고). `dry`면 줄을 내지 않고 줄 수만 센다 (`map`의 끝 칸)
+#[allow(clippy::too_many_arguments)]
+fn pass(rows: &[(ScreenRow, Option<usize>)], owners: &[usize], lines: &[Logical], width: usize, wants: &[&Want], ends: &[&Want], end_b0: &[usize], dry: bool) -> Flowed {
     let mut bands: Vec<Band> = vec![];
     // 처음·블록 상자: 붙는 줄 차례로 (같으면 놓은 차례)
     let mut pending: Vec<(usize, &Want)> = wants
@@ -173,8 +187,10 @@ fn pass(rows: &[(ScreenRow, Option<usize>)], owners: &[usize], lines: &[Logical]
         bands.push(Band { key: w.key, side: w.side, cols: w.cols, rows: w.rows, b0: *b0, b1: None });
     }
     let mut out = Flowed { map: vec![0; rows.len() + 1], ..Default::default() };
+    // 낸 줄 수 (dry면 줄은 내지 않는다)
+    let mut n = 0;
     for l in lines {
-        let at = out.rows.len();
+        let at = n;
         while pending.front().is_some_and(|(r, _)| *r <= l.first) {
             let (_, w) = pending.pop_front().expect("front");
             if let Some(b) = settle(&bands, w, at, width) {
@@ -186,21 +202,27 @@ fn pass(rows: &[(ScreenRow, Option<usize>)], owners: &[usize], lines: &[Logical]
         }
         let touched = bands.iter().any(|b| b.overlaps(at, Some(at + l.n)));
         if !touched {
-            for k in 0..l.n {
-                let (r, item) = &rows[l.first + k];
-                out.rows.push((r.clone(), *item));
-                out.owners.push(owners[l.first + k]);
+            n += l.n;
+            if !dry {
+                for k in 0..l.n {
+                    let (r, item) = &rows[l.first + k];
+                    out.rows.push((r.clone(), *item));
+                    out.owners.push(owners[l.first + k]);
+                }
             }
             continue;
         }
         let (item, owner) = (rows[l.first].1, owners[l.first]);
         let room = |r: usize| room_at(&bands, r, width);
-        for row in rewrap(&rows[l.first..l.first + l.n], at, &room) {
-            out.rows.push((row, item));
-            out.owners.push(owner);
+        let pieces = rewrap(&rows[l.first..l.first + l.n], at, &room);
+        n += pieces.len();
+        if !dry {
+            for row in pieces {
+                out.rows.push((row, item));
+                out.owners.push(owner);
+            }
         }
     }
-    let n = out.rows.len();
     out.map[rows.len()] = n;
     // 밀려서 대화 끝보다 뒤로 간 상자는 놓지 않는다 (대화 끝 상자는 늘)
     for b in &bands {
@@ -274,7 +296,25 @@ fn split_row(r: &ScreenRow) -> (Vec<Span<'static>>, Vec<G>) {
     (deco, gs)
 }
 
-/// 이어지는 줄의 앞 장식이 없을 때(한 줄짜리를 처음 나눌 때) 첫 줄 장식에서 만든다: 막대(상자 그림 글자)는 두고 나머지는 같은 폭 공백
+/// 세로 막대 (인용·코드 블록 막대): 이어지는 줄에도 둔다. 가로줄(`──` 머리 줄)은 두지 않는다
+fn vertical_bar(c: char) -> bool {
+    matches!(c, '│' | '┃' | '║' | '▏' | '▎' | '▍' | '▌' | '▋' | '▐' | '┆' | '┇' | '┊' | '┋' | '|')
+}
+
+/// 줄 글 첫머리의 목록 표시 폭 (`• `, `3. `: Markdown은 목록 표시를 장식이 아니라 글로 친다). 이어지는 줄은 그만큼 들인다
+fn marker_width(gs: &[G]) -> usize {
+    let t: String = gs.iter().take(12).map(|g| g.text.as_str()).collect();
+    if t.starts_with("• ") {
+        return 2;
+    }
+    let digits = t.chars().take_while(|c| c.is_ascii_digit()).count();
+    if digits > 0 && t[digits..].starts_with(". ") {
+        return digits + 2;
+    }
+    0
+}
+
+/// 이어지는 줄의 앞 장식이 없을 때(한 줄짜리를 처음 나눌 때) 첫 줄 장식에서 만든다: 세로 막대는 두고 나머지는 같은 폭 공백
 fn cont_of(first: &[Span<'static>]) -> Vec<Span<'static>> {
     first
         .iter()
@@ -283,7 +323,7 @@ fn cont_of(first: &[Span<'static>]) -> Vec<Span<'static>> {
                 .content
                 .graphemes(true)
                 .map(|g| {
-                    let bar = g.chars().next().is_some_and(|c| ('\u{2500}'..='\u{259F}').contains(&c));
+                    let bar = g.chars().next().is_some_and(vertical_bar);
                     if bar {
                         g.to_string()
                     } else {
@@ -310,15 +350,26 @@ fn rewrap(src: &[(ScreenRow, Option<usize>)], at: usize, room: &dyn Fn(usize) ->
     for (r, _) in &src[1..] {
         let (d, g) = split_row(r);
         cont.get_or_insert(d);
-        // 감을 때 버린 글(공백)을 되살린다
+        // 감을 때 버린 글(공백)을 되살린다. 스타일은 앞뒤 글자가 같으면 그것 (인라인 코드 바탕이 가운데서 끊기지 않게)
         if let Some(j) = &r.joint {
-            for g in j.graphemes(true) {
-                gs.push(G { text: g.to_string(), w: cluster_width(g), style: Style::default(), link: None });
+            let style = match (gs.last(), g.first()) {
+                (Some(a), Some(b)) if a.style == b.style => a.style,
+                _ => Style::default(),
+            };
+            for t in j.graphemes(true) {
+                gs.push(G { text: t.to_string(), w: cluster_width(t), style, link: None });
             }
         }
         gs.extend(g);
     }
-    let cont = cont.unwrap_or_else(|| cont_of(&head));
+    let cont = cont.unwrap_or_else(|| {
+        let mut c = cont_of(&head);
+        let m = marker_width(&gs);
+        if m > 0 {
+            c.push(Span::raw(" ".repeat(m)));
+        }
+        c
+    });
     let (head_w, cont_w) = (spans_w(&head), spans_w(&cont));
     let mut out = vec![];
     let mut i = 0;
@@ -567,6 +618,60 @@ mod tests {
         assert!(!links.is_empty() && links.iter().all(|l| l.n == 0 && &*l.url == "https://example.com"));
         let bolded: String = f.rows.iter().flat_map(|(r, _)| r.line.spans.iter()).filter(|s| s.style == bold).map(|s| s.content.as_ref()).collect();
         assert_eq!(bolded.replace(' ', ""), "examplelink");
+    }
+
+    /// 양쪽 끝 상자 사이 글이 MIN_TEXT보다 좁아지면 뒤 끝 상자는 놓지 않는다
+    #[test]
+    fn two_end_boxes_keep_room_for_text() {
+        let rows = text_rows(&words(20), 50, 0);
+        let n = rows.len();
+        let l = Want { key: 1, side: Side::Left, cols: 25, rows: 3, at: At::End };
+        let r = Want { key: 2, side: Side::Right, cols: 25, rows: 3, at: At::End };
+        let f = flow(rows, vec![0; n], 50, &[l, r]);
+        assert_eq!(f.placed.iter().map(|p| p.key).collect::<Vec<_>>(), vec![1]);
+        assert!(f.rows.len() < 10, "글이 한 글자씩 감기지 않는다: {}", f.rows.len());
+    }
+
+    /// 끝 상자: 상자 위에 상자 없이 좁은 줄은 (거의) 없고, 상자 옆 줄은 늘 좁다. 여러 폭·글 길이·높이로
+    #[test]
+    fn end_box_leaves_no_narrow_rows_above_it() {
+        let mut slack_rows = 0;
+        for width in [30, 41, 60] {
+            for n_words in [5, 19, 40, 77] {
+                for h in [2, 3, 6] {
+                    let rows = text_rows(&words(n_words), width, 0);
+                    let n = rows.len();
+                    let cols = 15;
+                    let f = flow(rows, vec![0; n], width, &[Want { key: 1, side: Side::Right, cols, rows: h, at: At::End }]);
+                    let p = &f.placed[0];
+                    let w = widths(&f.rows);
+                    let limit = width - cols - GAP;
+                    assert!(w[p.top.min(w.len())..].iter().all(|x| *x <= limit), "상자 옆은 좁다: {width} {n_words} {h} {w:?} {p:?}");
+                    // 상자 위 줄 가운데 다음 줄이 이어지는(감긴) 줄이 좁으면 상자 없이 좁은 줄이다
+                    // 상자 위 끝부터 끝까지 글을 좁게 감으니, 그 줄 수가 상자 높이와 맞지 않으면 상자 위에 좁은 줄이 몇 줄 남는다
+                    // (상자를 대화 아래로 내보내면 맨 아래를 따라가는 동안 상자가 잘린다). 남는 줄은 상자 높이까지
+                    let k = (0..p.top).filter(|&r| r + 1 < f.rows.len() && f.rows[r + 1].0.joint.is_some() && w[r] <= limit).count();
+                    assert!(k <= h, "상자 없이 좁은 줄 {k}: {width} {n_words} {h} {w:?} {p:?}");
+                    slack_rows += k;
+                }
+            }
+        }
+        assert!(slack_rows <= 15, "36 경우에 상자 없이 좁은 줄: {slack_rows}");
+    }
+
+    /// 한 줄짜리를 나눌 때 이어지는 줄: 목록 표시만큼 들이고, 가로줄 머리(`── `)는 되풀이하지 않는다, 세로 막대는 되풀이한다
+    #[test]
+    fn continuation_prefix_of_single_rows() {
+        let list = ScreenRow::new(Line::from(vec![Span::raw("• "), Span::raw("alpha beta gamma delta epsilon zeta eta theta")]), 0);
+        let head = ScreenRow::new(Line::from(vec![Span::raw("── "), Span::raw("cleared here and some more words to wrap")]), 3);
+        let quote = ScreenRow::new(Line::from(vec![Span::raw("▎ "), Span::raw("quoted words that wrap beside the box")]), 2);
+        for (row, want) in [(list, "  "), (head, "   "), (quote, "▎ ")] {
+            let f = flow(vec![(row, Some(0))], vec![0], 40, &[Want { key: 1, side: Side::Right, cols: 20, rows: 3, at: At::Start }]);
+            assert!(f.rows.len() >= 2);
+            let s1: String = f.rows[1].0.line.spans.iter().map(|s| s.content.as_ref()).collect();
+            assert!(s1.starts_with(want) && !s1[want.len()..].starts_with(' '), "{want:?}: {s1:?}");
+            assert!(!s1.contains('─'), "{s1:?}");
+        }
     }
 
     /// 넓은 글자(한글)는 반 칸에 걸치지 않는다
