@@ -1,0 +1,6 @@
+# 시험 플러그인 (화면 시험 "마우스", 단위 시험). 플러그인 창과 대화 창의 on_click이 받는 마우스 이벤트를 화면에 적는다
+name = "mouse"
+version = "0.0.0"
+api = 3
+kind = "screen"
+entry = "init.lua"
