@@ -131,9 +131,24 @@ hdr_has() { header_line | grep -qF -- "$1"; }
 wait_hdr() { for _ in $(seq 1 100); do hdr_has "$1" && return 0; sleep 0.1; done; return 1; }
 # 세션의 보이는 이름 (porchr ls의 "이름", 없으면 id 8자). 머리줄이 그 세션인가
 label_of() { local t; t="$("$BIN" ls | grep "^$1" | sed -n 's/.*  "\(.*\)".*/\1/p')"; if [ -n "$t" ]; then echo "$t"; else echo "${1:0:8}"; fi; }
-# 이름은 남는 칸만큼 줄어든다 (…, 8칸까지는 남는다): 앞 4글자로 맞댄다. 이어받은 세션·fork한 세션은 이름 앞에 아이콘 (⤷ ⑂, porchr#10).
-# 이름이 없는 세션은 세션 id 8자 (권한 모드 바로 뒤, 모드를 모르면 맨 앞, porchr-ui#9)
-on_header() { local l; l="$(label_of "$1")"; hdr_has " · ${l:0:4}" || hdr_has "⤷ ${l:0:4}" || hdr_has "⑂ ${l:0:4}" || hdr_has "${l:0:8} · "; }
+# 이름은 남는 칸만큼 줄어든다: 칸이 모자라면 이름 칸은 아이콘까지 합쳐 8칸이고 넘치는 글은 …다. 이어받은 세션·fork한 세션은 이름 앞에 아이콘
+# (⤷ ⑂ + 빈칸 = 2칸, porchr#10). 그래서 아이콘이 없으면 앞 7칸, 있으면 앞 5칸으로 맞댄다 (넓은 글자는 2칸: 한글 이름은 2~3글자,
+# porchr-ui#15). 이름이 없는 세션은 세션 id 8자 (권한 모드 바로 뒤, 모드를 모르면 맨 앞, porchr-ui#9)
+# 앞에서 7칸·5칸에 드는 만큼 (두 줄)
+name_heads() { python3 -I -c 'import sys, unicodedata as u
+def head(s, n):
+    w, o = 0, ""
+    for c in s:
+        cw = 2 if u.east_asian_width(c) in "WF" else 1
+        if w + cw > n:
+            break
+        w, o = w + cw, o + c
+    return o
+print(head(sys.argv[1], 7)); print(head(sys.argv[1], 5))' "$1"; }
+on_header() {
+  local l h7 h5; l="$(label_of "$1")"; { IFS= read -r h7; IFS= read -r h5; } < <(name_heads "$l")
+  hdr_has " · $h7" || hdr_has "⤷ $h5" || hdr_has "⑂ $h5" || hdr_has "${l:0:8} · "
+}
 wait_session() { for _ in $(seq 1 100); do on_header "$1" && return 0; sleep 0.1; done; return 1; }
 keys() { "${TM[@]}" send-keys -t ui "$@"; }
 text() { "${TM[@]}" send-keys -t ui -l "$1"; }
