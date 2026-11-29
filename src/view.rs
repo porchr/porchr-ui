@@ -1495,8 +1495,15 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     let mut top = view.top;
     let (rows, ranges) = transcript_rows(s, width.max(4));
     if rows.is_empty() {
+        // 대화가 시작되기 전: 흐린 안내 줄 하나. 포커스가 있으면 고른 블록처럼 안내 줄 앞에 ▌ (블록 단위 조작에도 포커스가 보이게),
+        // 글자 커서(플러그인 normal·visual)면 빈 버퍼의 nvim처럼 첫 줄 첫 칸(블록 여백 2칸 뒤)에 터미널 커서
         let keys = format!("{}{}", s.hint(crate::keymap::Action::FocusNext, &t!("view.hint_focus_next")), s.hint_named("keymap.list", &t!("view.hint_all_keys")));
-        f.render_widget(Paragraph::new(Line::styled(format!("  {}", t!("view.transcript_empty", keys = keys)), dim())), area);
+        let gutter = if focused { Span::styled("▌ ", hl(Hl::BlockBar)) } else { Span::raw("  ") };
+        let hint = Span::styled(t!("view.transcript_empty", keys = keys).into_owned(), dim());
+        f.render_widget(Paragraph::new(Line::from(vec![gutter, hint])), area);
+        if s.body_cursor() && area.height > 0 {
+            f.set_cursor_position(Position::new(area.x + 2.min(area.width.saturating_sub(1)), area.y));
+        }
         return;
     }
     // 글자 커서 (플러그인 normal·visual): 커서가 있는 블록이 고른 블록. 커서 위아래에 scrolloff 줄을 남긴다 (입력창과 같다)
@@ -3976,6 +3983,45 @@ pub(crate) mod tests {
             screen(&mut s, 100, 30);
         }
         assert_eq!(at(&s), (28, 39), "끝에서는 더 내려가지 않고 커서만 끝 줄로");
+    }
+
+    /// 빈 대화 창 (대화가 시작되기 전): 포커스가 있으면 안내 줄 앞에 ▌, 글자 커서(플러그인 normal)면 첫 줄 첫 칸(여백 2칸 뒤)에 터미널 커서
+    #[test]
+    fn empty_transcript_shows_focus_and_cursor() {
+        let mut s = UiState::new("s".into(), CWD.into(), None);
+        s.transcript_pad_top = 0;
+        let mut t = Terminal::new(TestBackend::new(60, 21)).unwrap();
+        let sym = |t: &Terminal<TestBackend>, x: u16| t.backend().buffer().cell((x, 0)).unwrap().symbol().to_string();
+        // 그리기 전에 커서를 구석에 둔다: 그리기가 커서를 놓지 않으면(숨기면) 그 자리 그대로다
+        let draw_from_corner = |t: &mut Terminal<TestBackend>, s: &mut UiState| {
+            t.set_cursor_position(Position::new(59, 20)).unwrap();
+            t.draw(|f| draw(f, s)).unwrap();
+        };
+        draw_from_corner(&mut t, &mut s);
+        assert_eq!((sym(&t, 0), sym(&t, 1), sym(&t, 2)), (" ".into(), " ".into(), "질".into()), "입력창에 있으면 ▌ 없이 안내 줄");
+        // 블록 단위 (내장 키맵·normal 조작): ▌로 포커스가 보이고, 터미널 커서는 놓지 않는다 (블록이 있는 대화 창과 같다)
+        s.set_focus(WinName::TRANSCRIPT);
+        draw_from_corner(&mut t, &mut s);
+        assert_eq!((sym(&t, 0), sym(&t, 2)), ("▌".into(), "질".into()));
+        assert_eq!(t.backend().buffer().cell((0, 0)).unwrap().fg, crate::theme::hl(Hl::BlockBar).fg.unwrap_or(Color::Reset), "고른 블록의 ▌와 같은 색");
+        assert_eq!(t.get_cursor_position().unwrap(), Position::new(59, 20), "블록 단위는 터미널 커서를 놓지 않는다");
+        // 글자 커서 (플러그인 normal): 빈 버퍼의 nvim처럼 첫 줄 첫 칸
+        s.vi_normal = true;
+        s.cursor_shape = crate::state::CursorShape::Block;
+        draw_from_corner(&mut t, &mut s);
+        assert_eq!(sym(&t, 0), "▌");
+        assert_eq!(t.get_cursor_position().unwrap(), Position::new(2, 0), "첫 줄 첫 칸 (블록 여백 2칸 뒤)");
+        // 움직이는 키는 아무것도 하지 않는다 (빈 본문)
+        use crate::edit::Motion;
+        for m in [Motion::Down, Motion::LastLine, Motion::FirstLine, Motion::Right] {
+            s.handle_n(crate::keymap::Action::Motion(m), None);
+        }
+        draw_from_corner(&mut t, &mut s);
+        assert_eq!(t.get_cursor_position().unwrap(), Position::new(2, 0), "j G gg l 뒤에도 그 자리");
+        // 입력창으로 돌아오면 ▌가 없다
+        s.set_focus(WinName::INPUT);
+        draw_from_corner(&mut t, &mut s);
+        assert_eq!(sym(&t, 0), " ");
     }
 
     /// 본문 글자 커서: 터미널 커서 자리, scrolloff, 고른 범위 뒤집기, 복사한 곳 칠하기, 반 화면, 맨 아래 따라가기
