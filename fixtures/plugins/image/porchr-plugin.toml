@@ -1,0 +1,5 @@
+# 시험 플러그인 (화면 시험 "그림 기본 요소", 단위 시험): PNG 하나를 읽어 떠 있는 창 안에 놓는다
+name = "image"
+version = "0.0.0"
+api = 3
+entry = "init.lua"
