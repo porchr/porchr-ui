@@ -301,10 +301,11 @@ fn vertical_bar(c: char) -> bool {
     matches!(c, '│' | '┃' | '║' | '▏' | '▎' | '▍' | '▌' | '▋' | '▐' | '┆' | '┇' | '┊' | '┋' | '|')
 }
 
-/// 줄 글 첫머리의 목록 표시 폭 (`• `, `3. `: Markdown은 목록 표시를 장식이 아니라 글로 친다). 이어지는 줄은 그만큼 들인다
+/// 줄 글 첫머리의 목록 표시 폭 (`• `·`◦ `·`▪ `(깊이마다), `3. `: Markdown은 목록 표시를 장식이 아니라 글로 친다). 이어지는 줄은 그만큼
+/// 들인다. 목록이 아닌 줄이 그렇게 시작해도 들인다 (모양만, 글은 같다)
 fn marker_width(gs: &[G]) -> usize {
     let t: String = gs.iter().take(12).map(|g| g.text.as_str()).collect();
-    if t.starts_with("• ") {
+    if ["• ", "◦ ", "▪ "].iter().any(|m| t.starts_with(m)) {
         return 2;
     }
     let digits = t.chars().take_while(|c| c.is_ascii_digit()).count();
@@ -649,7 +650,8 @@ mod tests {
                     assert!(w[p.top.min(w.len())..].iter().all(|x| *x <= limit), "상자 옆은 좁다: {width} {n_words} {h} {w:?} {p:?}");
                     // 상자 위 줄 가운데 다음 줄이 이어지는(감긴) 줄이 좁으면 상자 없이 좁은 줄이다
                     // 상자 위 끝부터 끝까지 글을 좁게 감으니, 그 줄 수가 상자 높이와 맞지 않으면 상자 위에 좁은 줄이 몇 줄 남는다
-                    // (상자를 대화 아래로 내보내면 맨 아래를 따라가는 동안 상자가 잘린다). 남는 줄은 상자 높이까지
+                    // (상자를 대화 아래로 내보내면 맨 아래를 따라가는 동안 상자가 잘린다). 남는 줄 수는 넓은 폭과 좁은 폭의 비에 달렸다:
+                    // 여기처럼 상자가 창 폭의 절반보다 좁으면 상자 높이까지 (넓은 상자는 더 남을 수 있다)
                     let k = (0..p.top).filter(|&r| r + 1 < f.rows.len() && f.rows[r + 1].0.joint.is_some() && w[r] <= limit).count();
                     assert!(k <= h, "상자 없이 좁은 줄 {k}: {width} {n_words} {h} {w:?} {p:?}");
                     slack_rows += k;
@@ -663,9 +665,10 @@ mod tests {
     #[test]
     fn continuation_prefix_of_single_rows() {
         let list = ScreenRow::new(Line::from(vec![Span::raw("• "), Span::raw("alpha beta gamma delta epsilon zeta eta theta")]), 0);
+        let inner = ScreenRow::new(Line::from(vec![Span::raw("  "), Span::raw("◦ "), Span::raw("alpha beta gamma delta epsilon zeta eta theta")]), 2);
         let head = ScreenRow::new(Line::from(vec![Span::raw("── "), Span::raw("cleared here and some more words to wrap")]), 3);
         let quote = ScreenRow::new(Line::from(vec![Span::raw("▎ "), Span::raw("quoted words that wrap beside the box")]), 2);
-        for (row, want) in [(list, "  "), (head, "   "), (quote, "▎ ")] {
+        for (row, want) in [(list, "  "), (inner, "    "), (head, "   "), (quote, "▎ ")] {
             let f = flow(vec![(row, Some(0))], vec![0], 40, &[Want { key: 1, side: Side::Right, cols: 20, rows: 3, at: At::Start }]);
             assert!(f.rows.len() >= 2);
             let s1: String = f.rows[1].0.line.spans.iter().map(|s| s.content.as_ref()).collect();

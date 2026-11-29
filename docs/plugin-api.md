@@ -479,9 +479,9 @@ Pictures in windows, drawn with the kitty graphics protocol. porchr-ui sends the
 
 - `row` and `col` aren't used. `width` defaults to `"25%"` of the pane, `height` to what the image needs at that width (`fit` still applies inside the box).
 - Boxes on one side that would overlap are stacked (the later one goes below), and so are boxes on both sides when less than 10 cells of text would stay between them. A box that would leave less than 10 cells of text isn't shown.
-- An `"end"` box can't move: there is one per side, a second one that would leave less than 10 cells of text between the two isn't shown, and another box that would reach into an `"end"` box on its side isn't shown.
-- Beside an `"end"` box the text is narrowed from the box's top line to the end. When that text doesn't fill exactly the box's height, up to that many lines above the box are narrow too.
-- A `seq` in a hidden tool block (`transcript.toggle_tools`) puts the box at the next line shown.
+- An `"end"` box can't move: there is one per side, a second one that would leave less than 10 cells of text between the two isn't shown, and another box that would reach into an `"end"` box on its side, or leave less than 10 cells of text beside one on the other side, isn't shown.
+- Beside an `"end"` box the text is narrowed from the box's top line to the end. When that text doesn't fill exactly the box's height, a few lines above the box are narrow too (more when the box is wide for the pane).
+- A `seq` in a hidden tool block (`transcript.toggle_tools`) puts the box at the next line shown; when nothing is shown after it, there is no box.
 - A box that reaches past the last line is cut at the bottom of the pane. Before the conversation has a line there is no box.
 - Boxes are drawn like other images (placeholders inside tmux, so they work there). With `mode = "none"` the box space stays empty.
 
