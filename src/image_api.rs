@@ -2,7 +2,8 @@
 //! 어느 칸에 보이나는 view.rs (`stamp_images`·`publish_images`)다.
 //!
 //! - `porchr.image.load(path)` → 그림 번호, 못 읽으면 nil과 까닭 글. PNG·GIF (GIF는 프레임마다 PNG로 바꿔 둔다: 터미널이 돌린다).
-//!   상대 경로는 읽는 중인 플러그인의 폴더에서 (그 뒤에는 절대 경로를 준다: `info(img).path`)
+//!   상대 경로는 읽는 중인 플러그인의 시작 파일(`entry`)이 있는 폴더에서 (그 뒤에는 절대 경로를 준다: `info(img).path`).
+//!   한도: 파일 64 MiB, 한 변 8192픽셀, GIF 프레임 500개 (다 푼 픽셀 512 MiB)
 //! - `porchr.image.info(img)` → `{ width, height, frames, path }` (픽셀), 없으면 nil
 //! - `porchr.image.unload(img)` → 있었나. 그 그림의 놓기도 지운다
 //! - `porchr.image.place(img, opts)` → 놓기 번호. opts: `win`(창 이름·번호, 엔진 창 `"input"`·`"transcript"`도: 꼭 준다), `row`·`col`

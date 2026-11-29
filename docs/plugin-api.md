@@ -438,7 +438,7 @@ Pictures in windows, drawn with the kitty graphics protocol. porchr-ui sends the
 
 | Function | Meaning |
 |---|---|
-| `porchr.image.load(path)` | Read a PNG or GIF → image id, or `nil, reason`. A relative path is taken from the plugin's folder while it loads (afterwards give an absolute path: `info(img).path`). A GIF's frames are kept, and the terminal plays them in a loop |
+| `porchr.image.load(path)` | Read a PNG or GIF → image id, or `nil, reason`. A relative path is taken from the folder of the plugin's start file (`entry`) while the plugin loads (afterwards give an absolute path: `info(img).path`). A GIF's frames are kept, and the terminal plays them in a loop. Limits: 64 MiB per file, 8192 pixels per side, 500 GIF frames |
 | `porchr.image.info(img)` | `{ width, height, frames, path }` (pixels), or nil |
 | `porchr.image.unload(img)` | Forget it and its placements → whether it existed |
 | `porchr.image.place(img, opts)` | Place it → placement id |
@@ -452,7 +452,7 @@ Pictures in windows, drawn with the kitty graphics protocol. porchr-ui sends the
 |---|---|
 | `win` | Required. A window name or number, or the engine windows `"input"`·`"transcript"`. The image shows while that window is drawn |
 | `row`, `col` | Where the box starts inside the window's text area (inside the frame), 0-based. Negative values start above or left of it (that part is cut) |
-| `width`, `height` | Box size: cells or `"50%"` of the text area. Default: from `row`/`col` to the end of the text area |
+| `width`, `height` | Box size: cells or `"50%"` of the text area (at most 297 cells each way). Default: from `row`/`col` to the end of the text area |
 | `fit` | `"contain"` (default: the whole image, aspect kept, centered), `"fill"` (stretched to the box), `"cover"` (fills the box, aspect kept, the middle is kept) |
 | `z` | Integer, default 0. `0` and above: over the text (the cells under it are blank). Below 0: under the text. Below -1073741824: also under cells that have their own background color |
 
@@ -465,7 +465,8 @@ Pictures in windows, drawn with the kitty graphics protocol. porchr-ui sends the
 `[ui] images = "auto"` (default) `| "always" | "never"` in the config file picks this. `auto` asks the terminal at start outside tmux; inside tmux it doesn't ask (the answer would arrive as keys, maybe in another pane) and reads `allow-passthrough` and the outer terminal's name (`client_termtype`) from tmux instead. `always` skips the check.
 
 - An image shows only in the cells its window still has after everything is drawn: a floating window over it hides that part (floating windows also clear one cell on each side).
-- With `allow-passthrough on`, tmux drops what a hidden pane (another window, or another pane zoomed) or a pane in copy mode sends. porchr-ui sends an image's data when its pane is visible (it checks again every second), and again after a resize (attaching from another terminal).
+- Inside tmux, tmux drops what a hidden pane (another window, or another pane zoomed) sends with `allow-passthrough on`, and what a pane in copy mode or choose-tree sends with `on` or `all`. porchr-ui sends image data and deletions when its pane can send them (it checks again every second), and sends the images again after a resize or when its pane gets the focus (attaching from another terminal).
+- A client attached to the same tmux session from a terminal that doesn't draw placeholders sees them as odd characters.
 - Images go away when you leave for `$EDITOR` and when porchr-ui quits, and come back after `$EDITOR`.
 - Images and placements of a plugin that fails while loading are removed. `porchr.reload()` starts with none.
 

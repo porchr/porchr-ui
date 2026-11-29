@@ -300,7 +300,7 @@ porchr-ui는 tmux 설정을 고치지 않는다. 기본값 tmux(설정 없는 tm
   ```
   다른 터미널은 그 `TERM`(tmux 밖에서 `echo $TERM`)으로. 클라이언트가 붙을 때 적용되니 떼었다가 다시 붙는다. 이 줄이 없으면 Cmd+클릭은 터미널이 화면 글에서 주소를 스스로 찾는 곳만 된다 (Ghostty `link-url`): 링크 글, 두 줄로 나뉜 주소, 표 안 링크는 안 된다. tmux 안의 Claude Code도 같다
 - **`[ui] notify = "osc9"`·`"osc777"`, SSH로 붙었을 때의 복사(OSC 52):** tmux를 지나가야 해서 `set -g allow-passthrough on`이 필요하다 (기본은 off라 조용히 사라진다). 이 컴퓨터에서의 복사는 `pbcopy`라 tmux와 상관없다
-- **플러그인 그림(`porchr.image`):** 그림 자료가 tmux를 지나가야 해서 `set -g allow-passthrough on`(또는 `all`)이 필요하고, 바깥 터미널이 유니코드 자리 글자를 그려야 한다 (Ghostty 1.4.0 이상, kitty 0.28.0 이상). `on`이면 tmux가 숨은 패인과 copy-mode 중인 패인이 보낸 것을 버려서, porchr-ui는 그 패인이 보일 때 그림을 보낸다. tmux 안에서는 글 아래 그림을 그리지 않는다 (tmux가 그림을 몰라 창을 바꾸면 남는다)
+- **플러그인 그림(`porchr.image`):** 그림 자료가 tmux를 지나가야 해서 `set -g allow-passthrough on`(또는 `all`)이 필요하고, 바깥 터미널이 유니코드 자리 글자를 그려야 한다 (Ghostty 1.4.0 이상, kitty 0.28.0 이상). `on`이면 숨은 패인이, 둘 다 copy-mode 중인 패인이 보낸 것을 tmux가 버려서, porchr-ui는 그 패인이 보낼 수 있을 때 그림을 보내고 다른 터미널에서 붙으면 다시 보낸다. tmux 안에서는 글 아래 그림을 그리지 않는다 (tmux가 그림을 몰라 창을 바꾸면 남는다)
 - **Esc가 늦으면:** tmux 3.5 전의 기본 escape-time은 500ms다. `set -s escape-time 10`
 - **Ctrl+h/j/k/l 창 이동:** vim-tmux-navigator식 설정이면 `is_vim` 정규식에 `porchr-ui`를 더해야 Ctrl+h/j/k/l이 porchr-ui까지 온다
 - **Ctrl+i:** tmux 안에서는 Ctrl+i가 Tab(`\t`)으로 온다 (옛 방식에서는 같은 바이트다). 그래서 porchr-nvim의 `Ctrl+i`(뛰기 앞으로)가 Tab(흐린 글 받기)이 된다. tmux 안에서도 가르려면 porchr-ui 패인에만 Ctrl+i를 kitty 모양으로 넣는다 (`extended-keys on`이 있어야 tmux가 Ctrl+i와 Tab을 가른다. 그러면 위처럼 한글 상태의 Ctrl 키가 자모로 온다):

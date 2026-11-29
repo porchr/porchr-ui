@@ -438,7 +438,7 @@ AgentBusy = { link = "Warn", bold = false }  # 따라가면서 조금 바꾼다
 
 | 함수 | 뜻 |
 |---|---|
-| `porchr.image.load(path)` | PNG·GIF를 읽는다 → 그림 번호, 못 읽으면 `nil, 까닭`. 상대 경로는 플러그인을 읽는 동안 그 플러그인 폴더에서 (그 뒤에는 절대 경로를 준다: `info(img).path`). GIF는 프레임을 두고 터미널이 끝없이 돌린다 |
+| `porchr.image.load(path)` | PNG·GIF를 읽는다 → 그림 번호, 못 읽으면 `nil, 까닭`. 상대 경로는 플러그인을 읽는 동안 그 플러그인의 시작 파일(`entry`)이 있는 폴더에서 (그 뒤에는 절대 경로를 준다: `info(img).path`). GIF는 프레임을 두고 터미널이 끝없이 돌린다. 한도: 파일 64 MiB, 한 변 8192픽셀, GIF 프레임 500개 |
 | `porchr.image.info(img)` | `{ width, height, frames, path }` (픽셀), 없으면 nil |
 | `porchr.image.unload(img)` | 그 그림과 그 놓기를 지운다 → 있었나 |
 | `porchr.image.place(img, opts)` | 놓는다 → 놓기 번호 |
@@ -452,7 +452,7 @@ AgentBusy = { link = "Warn", bold = false }  # 따라가면서 조금 바꾼다
 |---|---|
 | `win` | 꼭 준다. 창 이름이나 번호, 엔진 창 `"input"`·`"transcript"`. 그 창을 그리는 동안 보인다 |
 | `row`, `col` | 창 글 칸(틀 안)에서 상자가 시작하는 자리, 0부터. 음수면 위·왼쪽으로 나가서 시작한다 (나간 곳은 잘린다) |
-| `width`, `height` | 상자 크기: 칸 수나 글 칸의 `"50%"`. 없으면 `row`·`col`부터 글 칸 끝까지 |
+| `width`, `height` | 상자 크기: 칸 수나 글 칸의 `"50%"` (가로·세로 297칸까지). 없으면 `row`·`col`부터 글 칸 끝까지 |
 | `fit` | `"contain"`(기본: 그림 전체를 비율 그대로 가운데), `"fill"`(상자에 맞게 늘인다), `"cover"`(비율 그대로 상자를 채우고 가운데를 남긴다) |
 | `z` | 정수, 기본 0. 0 이상: 글 위 (밑 칸은 빈 칸). 음수: 글 아래. -1073741824보다 작으면 제 바탕색이 있는 칸 밑으로도 |
 
@@ -465,7 +465,8 @@ AgentBusy = { link = "Warn", bold = false }  # 따라가면서 조금 바꾼다
 설정 파일 `[ui] images = "auto"`(기본) `| "always" | "never"`가 고른다. `auto`는 tmux 밖이면 켤 때 터미널에 묻고, tmux 안이면 묻지 않고(답이 키로 바뀌어 다른 패인에 들어갈 수 있다) tmux에 `allow-passthrough`와 바깥 터미널 이름(`client_termtype`)을 읽는다. `always`는 보지 않고 켠다.
 
 - 그림은 다 그린 뒤에도 그 창 것인 칸에만 보인다: 위에 뜬 창이 덮은 곳은 보이지 않는다 (떠 있는 창은 양옆 한 칸도 지운다).
-- `allow-passthrough on`이면 tmux는 숨은 패인(다른 창, 다른 패인을 확대했을 때)과 copy-mode 중인 패인이 보낸 것을 버린다. porchr-ui는 그 패인이 보일 때 그림 자료를 보내고(1초마다 다시 본다), 크기가 바뀌면(다른 터미널에서 붙기) 다시 보낸다.
+- tmux 안에서 tmux는 `allow-passthrough on`이면 숨은 패인(다른 창, 다른 패인을 확대했을 때)이 보낸 것을, `on`·`all` 모두 copy-mode·choose-tree 중인 패인이 보낸 것을 버린다. porchr-ui는 그 패인이 보낼 수 있을 때 그림 자료와 지우기를 보내고(1초마다 다시 본다), 크기가 바뀌거나 그 패인에 포커스가 들어오면(다른 터미널에서 붙기) 그림을 다시 보낸다.
+- 같은 tmux 세션에 자리 글자를 그리지 못하는 터미널로 붙은 클라이언트에는 자리 글자가 이상한 글자로 보인다.
 - `$EDITOR`로 나갈 때와 porchr-ui가 끝날 때 그림을 지운다. `$EDITOR`에서 돌아오면 다시 그린다.
 - 읽다가 고장 난 플러그인의 그림·놓기는 지운다. `porchr.reload()`는 그림 없이 시작한다.
 

@@ -9,8 +9,9 @@
 //!   답보다 먼저 그림 답이 오면 그린다). tmux 안에서는 묻지 않는다: 답이 키로 바뀌어 그 클라이언트의 활성 패인(다른 패인일 수 있다)에
 //!   들어간다. 대신 tmux에 `allow-passthrough`(on·all)와 바깥 터미널 이름(`client_termtype`: 자리 글자를 그리는 Ghostty 1.4·kitty 0.28
 //!   이상)을 읽는다. always는 묻지 않고 tmux 안이면 `Tmux`, 밖이면 `Kitty`
-//! - **tmux 안에서 보내기:** `allow-passthrough on`이면 tmux는 숨은 패인(다른 창·확대한 다른 패인)과 copy-mode 중의 passthrough를
-//!   버린다. 그래서 그림 자료는 이 패인이 보일 때 보낸다 (못 보냈으면 1초마다 다시 본다). 크기가 바뀌면(다시 붙기) 다시 보낸다
+//! - **tmux 안에서 보내기:** `allow-passthrough on`이면 tmux는 숨은 패인(다른 창·확대한 다른 패인)의 passthrough를, `on`·`all` 모두
+//!   copy-mode·choose-tree 중인 패인의 passthrough를 버린다. 그래서 그림 명령(보내기·지우기)은 이 패인이 보낼 수 있을 때 낸다 (못
+//!   냈으면 1초마다 다시 본다). 크기가 바뀌거나 포커스가 들어오면(다른 터미널에서 다시 붙기) 다시 보낸다
 //! - **글 아래 그림은 tmux 밖에서만:** tmux 안에서 바로 놓으면 tmux가 그림을 몰라 창 바꾸기·copy-mode·여러 클라이언트에서 남거나
 //!   어긋난다
 //! - **번호:** 그림 번호의 맨 위 바이트는 프로세스마다 다르다 (tmux 안 여러 패인의 porchr-ui가 바깥 터미널 하나의 그림 번호를 같이
@@ -742,7 +743,7 @@ fn tmux_display(pane: Option<&str>, format: &str) -> Option<String> {
 }
 
 /// `allow-passthrough|client_termtype`: passthrough가 켜져 있고 바깥 터미널이 자리 글자를 그리나 (Ghostty 1.4.0, kitty 0.28.0 이상.
-/// Ghostty 1.3.1은 자리 글자를 그리지 않았다)
+/// terminfo.dev 표에서 Ghostty 1.3.1은 자리 글자를 그리지 않았다)
 pub fn tmux_draws(v: &str) -> bool {
     let (pass, term) = v.split_once('|').unwrap_or((v, ""));
     if !matches!(pass.trim(), "on" | "all" | "1" | "2") {
