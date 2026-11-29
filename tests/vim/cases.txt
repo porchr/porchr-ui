@@ -1443,3 +1443,163 @@ vjl<Esc>ggOnew<Esc>gvd	ab|cd\nefgh\nijkl
 <C-v>jjlyGvp	ab|cd\nefgh\nijkl\nmnop
 d<C-v>fd	ab|cdef
 d<C-v>w	ab|cd\nefgh
+# 실행 취소 나무: 되돌린 뒤 고쳐도 되돌린 상태는 갈래로 남는다. g- g+는 바꾼 차례로 갈래를 건너 간다 (지나는 갈래가 Ctrl+r의 갈래가 된다).
+# 커서는 그 바꾸기를 시작한 자리 (다시 하기도). g- g+는 세로 이동이 지킬 열을 그대로 둔다 (xu~g-j), u는 새로 잡는다 (x~uj)
+# nvim과 다른 것 (그대로 둔다): 글이 바뀌지 않은 바꾸기(같은 글자로 r, 대소문자 없는 글자에 ~)는 실행 취소 기록에 남지 않는다.
+# porchr는 글이 바뀐 상태만 둔다. nvim은 그것도 한 번으로 세어 u가 아무것도 바꾸지 않는 한 번이 되고 g- g+의 차례도 하나 더 쓴다
+# (ab|cdefgh에서 rzrzu: nvim ab|zdefgh, porchr ab|cdefgh).
+# 아직 다른 것: g- g+ 바로 뒤 yy >>의 커서. nvim의 줄 연산은 세로 이동이 지킬 열로 커서를 옮기는데 porchr는 옮기지 않는다
+# (g- g+만 커서와 그 열을 다르게 남겨서 이때만 보인다. |abcdefgh\nxy에서 Az<Esc>ujg+yy: nvim 7열, porchr 8열)
+xxg-	a|bcd
+xxg-g-	a|bcd
+xxg-g-g+	a|bcd
+xxg-g-g+g+g+	a|bcd
+g-	a|bc
+g+	a|bc
+xg+	a|bc
+xu~g-	|abc
+xu~g-g-	|abc
+xu~g-g-g+	|abc
+xu~g-g-g+g+	|abc
+xu~g-g-<C-r>	|abc
+xu~g-u	|abc
+xu~g-<C-r>	|abc
+xu~g-u<C-r><C-r>	|abc
+xu~uu<C-r>	|abc
+xu~2g-	|abc
+xu~2g-2g+	|abc
+xu~9g-	|abc
+xu~2g-9g+	|abc
+xu~g-x	|abc
+xu~g-xg-g-g-	|abc
+xu~g-xuu<C-r><C-r>	|abc
+ia<Esc>uib<Esc>g-	|x
+ia<Esc>uib<Esc>g-g+	|x
+ifoo<Esc>u<C-r>	|x
+ifoo<Esc>hhu<C-r>	|x
+Afoo<Esc>u<C-r>	a|b
+iab<Left>c<Esc>g-	|x
+iab<Left>c<Esc>g-g-g+	|x
+ddujddg-	|a\nb\nc
+ddujddg-g+	|a\nb\nc
+oab<Esc>u<C-r>	|x
+oab<Esc>uOcd<Esc>g-	|x
+oab<Esc>uOcd<Esc>g-g+	|x
+$jddu<C-r>	|abcdef\nxy
+jddu<C-r>	|ab\ncd
+jddkg-	|ab\ncd\nef
+jddkg-g+	|ab\ncd\nef
+xxUg-	a|bcd
+xxUg-g-	a|bcd
+<C-v>jIX<Esc>ug-	ab|cd\nefgh
+<C-v>jIX<Esc>ug-g+	ab|cd\nefgh
+xu~g-j	|abc\nxyz
+x~uj	|abc\nxyz
+xu~g-.	|abc
+# 여러 바이트 글자: 바꾸기를 시작한 커서(앞 글의 바이트 열)가 다시 한 글에서 글자 가운데면 그 글자의 처음으로 (nvim check_cursor)
+cc한글<Esc>u<C-r>	ab|cd
+S한글<Esc>u<C-r>	ab|cd
+Vc한<Esc>u<C-r>	ab|cd
+ciw한글<Esc>u<C-r>	ab|cd
+ciw한글<Esc>ug+	ab|cd
+caw한글<Esc>u<C-r>	x ab|cd
+xu<C-r>	가|나다
+ddu<C-r>	가|나\n다라
+dbi한<Esc>u<C-r>	ab|cd
+vbc한<Esc>u<C-r>	ab|cd
+R한글<Esc>u<C-r>	ab|cd
+i<BS>한<Esc>u<C-r>	a|b
+i<BS><BS>한<Esc>u<C-r>	ab|cd
+i<BS><BS>한<Esc>ug+	ab|cd
+i<BS><BS>한<Esc>g-g+	ab|cd
+i<C-w>한<Esc>u<C-r>	ab|cd
+a<BS><BS>한<Esc>u<C-r>	ab|cd
+i<C-u>한글<Esc>u<C-r>	abc|d
+# INSERT에서 옮긴 뒤의 바꾸기는 옮긴 자리에서 시작한다 (되돌리기·다시 하기의 커서)
+i<Right>x<Esc>u	|abc
+i<Right>x<Esc>u<C-r>	|abc
+Ax<Left><Left>y<Esc>u	|abc
+ia<Right><Right>b<Esc>u	|xyz
+ia<Right><Right>b<Esc>u<C-r>	|xyz
+oab<Up>c<Esc>u	|xyz
+oab<Up>c<Esc>uu	|xyz
+oab<Up>c<Esc>uu<C-r><C-r>	|xyz
+i<Right><Right>x<Esc>g-g+	|abc
+# INSERT Ctrl+w·Ctrl+u는 지우기 전에 실행 취소를 끊는다 (nvim 기본 매핑 <C-G>u<C-W>·<C-G>u<C-U>). `.` 되풀이는 한 번
+ifoo bar<C-w>baz<Esc>u	|x
+ifoo bar<C-w>baz<Esc>uu	|x
+ifoo bar<C-w>baz<Esc>u<C-r>	|x
+ifoo<C-u>baz<Esc>u	|x
+ifoo<C-u>baz<Esc>g-	|x
+ifoo<C-w><C-w>z<Esc>u	ab |x
+ifoo<C-w><C-w>z<Esc>uu	ab |x
+ifoo bar<C-w>baz<Esc>.	|x
+ifoo bar<C-w>baz<Esc>.u	|x
+ifoo bar<C-w>baz<Esc>.uu	|x
+ifoo<C-u>bar<Esc>.u	|x
+a<C-w>x<Esc>u	ab|c
+i<C-w><Esc>u	ab |c
+# 줄 단위 바꾸기(cc S c+줄 이동 V…c)를 되돌리면 nvim처럼 바꾸기를 시작한 자리로: 한 줄이면 첫 글자(visual은 줄 처음), 여러 줄이면 둘째 줄의 연산자 시작 열
+ccxyz<Esc>u	ab|cd
+ccxyz<Esc>u<C-r>	ab|cd
+ccxyz<Esc>u	  ab|cd
+ccxyz<Esc>u<C-r>	  ab|cd
+Sxyz<Esc>u	  ab|cd
+ccxyz<Esc>u	   |
+2ccxyz<Esc>u	  ab|cd\n  ef
+2ccxyz<Esc>u	  ab|cd\nefghijk
+3ccxyz<Esc>u	ab|cd\nx\ny
+Vcxyz<Esc>u	  ab|cd
+Vcxyz<Esc>u<C-r>	  ab|cd
+Vjcxyz<Esc>u	  ab|cd\n  ef
+Vjcxyz<Esc>u	ab\n  c|d
+vSxyz<Esc>u	  ab|cd
+VSxyz<Esc>u	  ab|cd
+vCxyz<Esc>u	  ab|cd
+vjSxyz<Esc>u	  ab|cd\n  ef
+ccxyz<Esc>g-g+	  ab|cd
+cjxyz<Esc>u	  ab|cd\nef
+ckxyz<Esc>u	ab\n  ef|gh
+cGxyz<Esc>u	ab|cd\nx\nyz
+cipxy<Esc>u	ab|cd\nef\n\ngh
+cipxy<Esc>u<C-r>	ab|cd\nef\n\ngh
+capxy<Esc>u	ab|cd\nef\n\ngh
+cipxy<Esc>u	  ab|cd\n\nx
+ci{xy<Esc>u	{\n  a|b\n  cd\n}
+ci{xy<Esc>u<C-r>	{\n  a|b\n  cd\n}
+ci{xy<Esc>u	{\n  a|b\n}
+# 줄 단위 지우기(visual·텍스트 객체)를 되돌리면 첫 줄 처음으로 (nvim). dd 2dd dj dG는 커서 자리 그대로
+dipu	ab|cd\nef\n\ngh
+dapu	ab|cd\nef\n\ngh
+dipu	  ab|cd\n  ef\n\ngh
+djp	ab|cd\nef\ngh
+dju	ab|cd\nef\ngh
+jdku	abcdef\nab|cd\ngh
+dGu	ab|cd\nef
+ddu	ab|cd\nef
+2ddu	ab|cd\nef\ngh
+Vjdu	ab|cd\nef\ngh
+di{u	{\n  a|b\n  cd\n}
+yipdipu	ab|cd\nef\n\ngh
+dipu<C-r>	ab|cd\nef\n\ngh
+vjDu	ab|cd\nef\ngh
+vXu	  ab|cd
+Vjxu	ab|cd\nef\ngh
+jjdggu	abcdef\nx\nab|cd
+jdkp	abcdef\nab|cd\ngh
+# 위로 고른 줄 단위 visual은 커서 자리에서 시작한다 (고르기를 시작한 줄의 처음과 커서 중 앞의 것), 위로 가는 줄 이동은 이동이 간 자리
+jVkdu	ab\ncd|ef\ngh
+jVkcxy<Esc>u	ab\ncd|ef\ngh
+jVkSxy<Esc>u	ab\ncd|ef\ngh
+jvkDu	ab\ncd|ef\ngh
+jvkXu	ab\ncd|ef\ngh
+jvkCxy<Esc>u	ab\ncd|ef\ngh
+Vdu	ab|cd\nef
+Vcxy<Esc>u	ab|cd\nef
+jjVkkdu	ab\ncd\nef|gh\nij
+jVkdu	  ab\n  cd|ef\ngh
+Vjodu	ab|cd\nef\ngh
+jd-u	  ab\n  cd|ef\nx
+jjd2-u	  a|b\n  cd\n  efgh\nx
+jc-xy<Esc>u	  ab\n  cd|ef\nx
+jVkyP	ab\ncd|ef\ngh

@@ -1,5 +1,5 @@
 _version: 2
-# vimops.rs: 입력창 편집 동작의 알림 (u·Ctrl+r)
+# vimops.rs: 입력창 편집 동작의 알림 (u·Ctrl+r·g-·g+)
 vimops.oldest_change:
   en: "Already at oldest change"
   ko: "더 되돌릴 것이 없다"

@@ -545,6 +545,9 @@ pub enum Cmd {
     /// `u` `Ctrl+r`
     Undo,
     Redo,
+    /// `g-` `g+`: 바꾼 차례로 앞·뒤 글 상태 (실행 취소 나무의 갈래를 건너 간다)
+    UndoOlder,
+    UndoNewer,
     /// visual에서 `o` `O`: 고른 범위의 다른 끝으로
     VisualSwap,
     /// visual에서 `O`: 블록이면 같은 줄의 다른 모서리로, 아니면 `o`와 같다
@@ -625,6 +628,8 @@ impl Cmd {
         Cmd::Repeat,
         Cmd::Undo,
         Cmd::Redo,
+        Cmd::UndoOlder,
+        Cmd::UndoNewer,
         Cmd::VisualSwap,
         Cmd::VisualSwapCorner,
         Cmd::PasteAfterInner,
@@ -710,6 +715,8 @@ impl Cmd {
             Cmd::Repeat => "edit.repeat",
             Cmd::Undo => "edit.undo",
             Cmd::Redo => "edit.redo",
+            Cmd::UndoOlder => "edit.undo_older",
+            Cmd::UndoNewer => "edit.undo_newer",
             Cmd::VisualSwap => "visual.swap",
             Cmd::VisualSwapCorner => "visual.swap_corner",
             Cmd::PasteAfterInner => "edit.paste_after_inner",
@@ -775,6 +782,8 @@ impl Cmd {
             Cmd::Repeat => t!("edit.cmd_repeat"),
             Cmd::Undo => t!("edit.cmd_undo"),
             Cmd::Redo => t!("edit.cmd_redo"),
+            Cmd::UndoOlder => t!("edit.cmd_undo_older"),
+            Cmd::UndoNewer => t!("edit.cmd_undo_newer"),
             Cmd::VisualSwap => t!("edit.cmd_visual_swap"),
             Cmd::VisualSwapCorner => t!("edit.cmd_visual_swap_corner"),
             Cmd::PasteAfterInner => t!("edit.cmd_paste_after_inner"),
@@ -945,14 +954,15 @@ pub fn pos_at_col(t: &str, ls: usize, col: usize) -> usize {
     le
 }
 
-/// normal 모드의 커서: 빈 줄이 아니면 줄 끝('\n' 자리)에 있을 수 없다 (마지막 글자 위로)
+/// normal 모드의 커서: 빈 줄이 아니면 줄 끝('\n' 자리)에 있을 수 없다 (마지막 글자 위로). 글자 가운데면 그 글자의 처음으로
+/// (nvim check_cursor. 실행 취소가 다른 글의 바이트 열을 이 글에 쓸 때 그렇다)
 pub fn clamp_normal(t: &str, p: usize) -> usize {
-    let p = p.min(t.len());
+    let p = snap(t, p);
     let (ls, le) = (line_start(t, p), line_end(t, p));
     if p >= le && le > ls {
         prev(t, le)
     } else {
-        snap(t, p)
+        p
     }
 }
 

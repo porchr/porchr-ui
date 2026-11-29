@@ -327,6 +327,12 @@ edit.cmd_undo:
 edit.cmd_redo:
   en: "Redo"
   ko: "다시 하기"
+edit.cmd_undo_older:
+  en: "Go to older text state (undo tree)"
+  ko: "앞 글 상태로 (실행 취소 나무)"
+edit.cmd_undo_newer:
+  en: "Go to newer text state (undo tree)"
+  ko: "뒤 글 상태로 (실행 취소 나무)"
 edit.cmd_visual_swap:
   en: "Other end of selection"
   ko: "고른 범위의 다른 끝으로"

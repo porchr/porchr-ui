@@ -61,6 +61,7 @@ mod testdir;
 mod state;
 mod status_api;
 mod ui_config;
+mod undotree;
 mod usage;
 mod view;
 mod vimops;

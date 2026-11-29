@@ -5,6 +5,7 @@
 
 use crate::block::{self, Block};
 use crate::edit::{self, Motion, Operator, Register, TextObj, VisualKind};
+use crate::undotree::{Step, UndoTree};
 use crate::wrap::str_width;
 
 /// 화면 칸을 칠하는 까닭. 겹치면 뒤의 것이 이긴다 (visual > 지금 찾은 곳 > 찾은 곳)
@@ -22,9 +23,6 @@ pub enum Mark {
 
 /// 화면 한 줄: (글, 칠하는 까닭) 조각들
 pub type MarkedLine = Vec<(String, Mark)>;
-
-/// 실행 취소 기록을 몇 개까지 두나
-const UNDO_MAX: usize = 200;
 
 /// INSERT 하나에서 친 것 (`.` 되풀이가 다시 친다). 커서를 옮기면 그 뒤에 친 것만 남는다 (nvim과 같다)
 #[derive(Debug, Clone, PartialEq)]
@@ -81,8 +79,12 @@ pub struct TextInput {
     cursor: usize,
     /// 세로 이동(j k gg G)이 지킬 화면 열. None이면 지금 커서의 열 (`$` 뒤에는 usize::MAX)
     want_col: Option<usize>,
-    undo: Vec<Snap>,
-    redo: Vec<Snap>,
+    /// 실행 취소 나무 (`u` `Ctrl+r` `g-` `g+`)
+    undo: UndoTree,
+    /// 시작한 바꾸기의 커서 (줄, 줄 안 바이트). 바뀐 글은 다음 `sync_undo`가 새 상태로 남긴다
+    undo_pending: Option<(usize, usize)>,
+    /// 연산자 하나 동안: 다음 `save`가 시작 커서로 남길 자리 (nvim의 연산자 시작 자리가 커서와 다를 때. 커서는 옮기지 않는다)
+    undo_at: Option<usize>,
     /// INSERT에 들어갈 때의 모습 (나올 때 글이 바뀌었으면 실행 취소 기록에 넣는다)
     insert_snap: Option<Snap>,
     /// 고치고 INSERT로 가는 명령(cc, o, C)이 이미 기록을 남겼다: INSERT에 들어갈 때 또 남기지 않는다
@@ -181,16 +183,38 @@ impl TextInput {
             self.moved = true;
             self.ins_start = Some(self.cursor);
             // 실행 취소도 여기서 나눈다 (nvim: INSERT의 화살표는 새 바꾸기를 시작한다)
-            let changed = match &self.insert_snap {
-                Some(s) => s.text != self.text,
-                None => true,
-            };
-            if changed {
-                if let Some(s) = self.insert_snap.take() {
-                    self.undo.push(s);
-                    self.redo.clear();
-                }
-                self.insert_snap = Some(self.snap());
+            self.break_undo();
+        }
+    }
+
+    /// INSERT에서 실행 취소를 여기서 끊는다: 지금까지 친 것이 한 번, 다음 바꾸기는 지금 커서에서 시작한다 (nvim INSERT `Ctrl+g u`).
+    /// INSERT 밖이면 아무것도 하지 않는다
+    pub fn break_undo(&mut self) {
+        if self.rec.is_none() {
+            return;
+        }
+        let changed = match &self.insert_snap {
+            Some(s) => s.text != self.text,
+            None => true,
+        };
+        if changed {
+            match self.insert_snap.take() {
+                Some(s) => self.commit_from(s),
+                // cc·o·C처럼 INSERT 전에 기록을 시작한 바꾸기는 여기서 끝난다
+                None => self.sync_undo(),
+            }
+            self.insert_snap = Some(self.snap());
+        } else {
+            self.follow_insert_snap();
+        }
+    }
+
+    /// INSERT에서 옮겼고 그 뒤로 아직 글을 바꾸지 않았다: 다음 바꾸기는 여기서 시작한다
+    /// (nvim은 실행 취소가 끊긴 뒤 처음 글을 바꿀 때의 커서를 남긴다)
+    fn follow_insert_snap(&mut self) {
+        if let Some(s) = &mut self.insert_snap {
+            if s.text == self.text {
+                s.cursor = self.cursor;
             }
         }
     }
@@ -487,22 +511,51 @@ impl TextInput {
         Snap { text: self.text.clone(), cursor: self.cursor }
     }
 
-    fn restore(&mut self, s: Snap) {
-        self.text = s.text;
-        self.cursor = s.cursor.min(self.text.len());
-        self.want_col = None;
+    /// 바꾸기를 시작한다 (normal의 편집 명령): 앞 바꾸기를 끝내고, 지금 커서가 이 바꾸기의 시작 커서다
+    fn save(&mut self) {
+        // INSERT 안이면 지금까지 친 것을 먼저 한 번으로 끊는다 (INSERT가 남길 기록이 이 바꾸기를 넘어가지 않게)
+        if let Some(s) = self.insert_snap.take() {
+            self.commit_from(s);
+            self.insert_snap = Some(self.snap());
+        }
+        self.sync_undo();
+        let at = self.undo_at.take().unwrap_or(self.cursor).min(self.text.len());
+        self.undo_pending = Some(self.line_col(at));
     }
 
-    /// 고치기 전 모습을 실행 취소 기록에 남긴다 (normal의 편집 명령)
-    fn save(&mut self) {
-        let s = self.snap();
-        if self.undo.last() != Some(&s) {
-            self.undo.push(s);
-            if self.undo.len() > UNDO_MAX {
-                self.undo.remove(0);
+    /// 연산자를 하되 실행 취소 기록은 `at`에서 시작한 것으로 (줄 단위 지우기: 되돌리면 그리로)
+    fn operate_from(&mut self, at: usize, op: Operator, s: usize, e: usize, linewise: bool) -> (Option<Register>, bool) {
+        self.undo_at = Some(at);
+        let r = self.operate(op, s, e, linewise);
+        self.undo_at = None;
+        r
+    }
+
+    /// 시작한 바꾸기를 끝낸다: 글이 바뀌었으면 실행 취소 나무에 새 상태. 시작하지 않고 바뀐 글은 지금 상태에 든다
+    /// (그 앞 바꾸기와 같이 되돌린다)
+    fn sync_undo(&mut self) {
+        let pending = self.undo_pending.take();
+        if self.text == self.undo.text() {
+            return;
+        }
+        match pending {
+            Some(c) => self.undo.push(self.text.clone(), c),
+            None => self.undo.absorb(&self.text),
+        }
+    }
+
+    /// `before`에서 지금 글까지가 실행 취소 한 번이다 (INSERT에서 나올 때, INSERT 화살표로 나눌 때)
+    fn commit_from(&mut self, before: Snap) {
+        if before.text != self.undo.text() {
+            // before 전에 시작한 바꾸기 (없으면 기록 없이 바뀐 글)
+            match self.undo_pending.take() {
+                Some(c) => self.undo.push(before.text.clone(), c),
+                None => self.undo.absorb(&before.text),
             }
         }
-        self.redo.clear();
+        let ls = edit::line_start(&before.text, before.cursor.min(before.text.len()));
+        self.undo_pending = Some((edit::line_of(&before.text, ls), before.cursor.min(before.text.len()) - ls));
+        self.sync_undo();
     }
 
     /// normal 모드 커서로 맞춘다 (줄 끝 '\n' 자리에 있지 않게)
@@ -551,16 +604,21 @@ impl TextInput {
         self.insert_exit = Some(self.at(exit.0, exit.1));
         self.cursor = block_cursor.map(|p| edit::snap(&self.text, p.min(self.text.len()))).unwrap_or_else(|| self.at(cur.0, cur.1));
         if let Some(s) = self.insert_snap.take() {
-            if s.text != self.text {
-                self.undo.push(s);
-                self.redo.clear();
-            }
+            self.commit_from(s);
         }
         self.clamp_normal();
     }
 
     /// 이동 (`normal`이면 줄 끝을 넘지 않게 맞춘다)
     pub fn motion(&mut self, m: Motion, count: Option<usize>, normal: bool) {
+        self.motion_inner(m, count, normal);
+        if !normal {
+            // log_move는 옮기기 전에 불렀다: 옮긴 자리로
+            self.follow_insert_snap();
+        }
+    }
+
+    fn motion_inner(&mut self, m: Motion, count: Option<usize>, normal: bool) {
         let want = self.col_want();
         if !normal {
             self.log_move();
@@ -617,7 +675,27 @@ impl TextInput {
 
     pub fn op_motion(&mut self, op: Operator, m: Motion, count: Option<usize>) -> (Option<Register>, bool) {
         match edit::op_range(&self.text, self.cursor, m, count, op, self.col_want(), self.wrap_width) {
-            Some((s, e, linewise)) => self.operate(op, s, e, linewise),
+            Some((s, e, linewise)) => {
+                // 여러 줄 줄 단위 이동 (cj ck cG dk d-): 연산자 시작 자리는 첫 줄의 커서, 커서가 첫 줄이 아니면 이동이 간 자리
+                if linewise && edit::line_of(&self.text, s) != edit::line_of(&self.text, e) {
+                    let first = edit::line_of(&self.text, self.cursor) == edit::line_of(&self.text, s);
+                    let at = if first {
+                        self.cursor
+                    } else {
+                        let want = self.col_want();
+                        let p = edit::motion(&self.text, self.cursor, m, count, want, self.wrap_width)
+                            .filter(|p| edit::line_of(&self.text, *p) == edit::line_of(&self.text, s))
+                            .unwrap_or_else(|| edit::pos_at_col(&self.text, s, want));
+                        edit::clamp_normal(&self.text, p)
+                    };
+                    match op {
+                        Operator::Change => self.change_lines_start(s, e, at - edit::line_start(&self.text, at), true),
+                        Operator::Delete if !first => return self.operate_from(at, op, s, e, linewise),
+                        _ => {}
+                    }
+                }
+                self.operate(op, s, e, linewise)
+            }
             None => (None, false),
         }
     }
@@ -653,7 +731,15 @@ impl TextInput {
                 self.cursor = edit::clamp_normal(&self.text, s);
                 (None, false)
             }
-            Some((s, e, linewise)) => self.operate(op, s, e, linewise),
+            Some((s, e, linewise)) => {
+                // 줄 단위 텍스트 객체(`cip` `dap` `ci{`의 줄 사이)는 visual처럼 줄 처음에서 바꾸기를 시작한다 (nvim)
+                if linewise && op == Operator::Change {
+                    self.change_lines_start(s, e, 0, false);
+                } else if linewise && op == Operator::Delete {
+                    return self.operate_from(s, op, s, e, linewise);
+                }
+                self.operate(op, s, e, linewise)
+            }
             None => (None, false),
         }
     }
@@ -663,7 +749,46 @@ impl TextInput {
         let a = edit::line_of(&self.text, self.cursor);
         let b = (a + count.unwrap_or(1).max(1) - 1).min(edit::line_count(&self.text) - 1);
         let (s, e, _) = edit::lines_range(&self.text, a, b);
+        if op == Operator::Change {
+            self.change_lines_start(s, e, self.cursor - s, true);
+        }
         self.operate(op, s, e, true)
+    }
+
+    /// 줄 단위 바꾸기를 시작하는 커서를 nvim처럼 둔다 (실행 취소가 돌아오는 자리. 바꾸기가 커서를 다시 정한다).
+    /// 한 줄이면 `nonblank`일 때(`cc` `S`) 첫 글자, 아니면(visual·텍스트 객체) 줄 처음. 여러 줄이면 둘째 줄의 `col` 바이트 열
+    /// (연산자 시작 자리의 열): nvim은 연산자를 시작한 커서로 첫 줄 아래 줄들을 먼저 지우고 거기서 실행 취소 기록을 시작한다
+    fn change_lines_start(&mut self, s: usize, e: usize, col: usize, nonblank: bool) {
+        let a = edit::line_of(&self.text, s);
+        self.cursor = if a == edit::line_of(&self.text, e) {
+            if nonblank {
+                edit::clamp_normal(&self.text, edit::first_nonblank(&self.text, s))
+            } else {
+                s
+            }
+        } else {
+            let ls = edit::nth_line_start(&self.text, a + 1);
+            edit::snap(&self.text, (ls + col).min(edit::line_end(&self.text, ls)))
+        };
+    }
+
+    /// 줄 단위 visual 연산의 시작 자리 (nvim): 고르기를 시작한 줄의 처음과 커서 중 앞의 것
+    /// (위로 골랐으면 커서 그대로, 아래로 골랐거나 한 줄이면 줄 처음)
+    fn visual_lines_at(&self, anchor: Option<usize>) -> usize {
+        let a = anchor.map(|p| edit::line_start(&self.text, p.min(self.text.len()))).unwrap_or(self.cursor);
+        a.min(self.cursor)
+    }
+
+    /// 줄 단위 visual 바꾸기·지우기: 시작 자리에서 실행 취소 기록을 시작한다
+    fn visual_lines_op(&mut self, at: usize, op: Operator, s: usize, e: usize) -> (Option<Register>, bool) {
+        match op {
+            Operator::Change => {
+                self.change_lines_start(s, e, at - edit::line_start(&self.text, at), false);
+                self.operate(op, s, e, true)
+            }
+            Operator::Delete => self.operate_from(at, op, s, e, true),
+            _ => self.operate(op, s, e, true),
+        }
     }
 
     /// visual로 고른 범위에 연산자. 고르기는 끝난다. 들여쓰기(`>` `<`)는 숫자만큼, 대소문자는 커서가 고른 곳 처음으로
@@ -674,6 +799,7 @@ impl TextInput {
         let Some((s, e, linewise)) = self.visual_range() else { return (None, false) };
         // 커서가 갈 곳: 고른 곳 처음 (줄 단위면 첫 줄 처음)
         let start = if linewise { s } else { self.visual.map(|(a, _)| a.min(self.cursor)).unwrap_or(s) };
+        let at = self.visual_lines_at(self.visual.map(|(a, _)| a));
         self.end_visual();
         if matches!(op, Operator::ShiftRight | Operator::ShiftLeft) {
             let (a, b) = (edit::line_of(&self.text, s), edit::line_of(&self.text, if linewise { e } else { e.saturating_sub(1).max(s) }));
@@ -689,6 +815,9 @@ impl TextInput {
             self.clamp_normal();
             return r;
         }
+        if linewise {
+            return self.visual_lines_op(at, op, s, e);
+        }
         self.operate(op, s, e, linewise)
     }
 
@@ -702,11 +831,12 @@ impl TextInput {
             _ => (a, b),
         };
         let (s, e, _) = edit::lines_range(&self.text, a, b);
+        let at = self.visual_lines_at(self.visual.map(|(a, _)| a));
         self.end_visual();
         if op == Operator::Yank {
             self.cursor = s;
         }
-        self.operate(op, s, e, true)
+        self.visual_lines_op(at, op, s, e)
     }
 
     /// 범위 `[s, e)`에 연산자. 줄 단위면 s는 첫 줄 처음, e는 끝 줄의 줄 끝
@@ -925,7 +1055,8 @@ impl TextInput {
         if text == self.text {
             return;
         }
-        if self.insert_snap.is_none() {
+        // INSERT 안이면 그 INSERT의 기록에 든다 (cc·o·C로 들어온 INSERT는 들어올 때 모습이 없고 바꾸기가 이미 시작됐다)
+        if !self.in_insert() {
             self.save();
         }
         self.text = text;
@@ -1003,10 +1134,7 @@ impl TextInput {
             self.block_ins = None;
             self.keep_cursor = false;
             if let Some(s) = self.insert_snap.take() {
-                if s.text != self.text {
-                    self.undo.push(s);
-                    self.redo.clear();
-                }
+                self.commit_from(s);
             }
         }
         if insert {
@@ -1026,26 +1154,72 @@ impl TextInput {
 
     /// `u`. 되돌릴 것이 없으면 false
     pub fn undo(&mut self) -> bool {
-        let cur = self.snap();
-        while let Some(s) = self.undo.pop() {
-            if s.text == cur.text {
-                continue;
-            }
-            self.redo.push(cur);
-            self.restore(s);
-            self.clamp_normal();
-            return true;
-        }
-        false
+        self.undo_redo(true)
     }
 
-    /// `Ctrl+r`
+    /// `Ctrl+r`. 다시 할 것이 없으면 false
     pub fn redo(&mut self) -> bool {
-        let Some(s) = self.redo.pop() else { return false };
-        self.undo.push(self.snap());
-        self.restore(s);
-        self.clamp_normal();
+        self.undo_redo(false)
+    }
+
+    fn undo_redo(&mut self, undo: bool) -> bool {
+        self.sync_undo();
+        let want = self.col_want();
+        loop {
+            let step = if undo { self.undo.undo() } else { self.undo.redo() };
+            let Some(step) = step else { return false };
+            // 기록 없이 바뀐 글이 앞 상태와 같아졌으면 그 칸은 건너뛴다 (바뀌는 것이 없는 실행 취소는 하지 않는다)
+            if step.text == self.text {
+                continue;
+            }
+            self.go_undo_step(step, want);
+            self.want_col = None;
+            return true;
+        }
+    }
+
+    /// `g-`(step < 0)·`g+`: 바꾼 차례로 앞·뒤 상태로 (실행 취소 나무의 갈래를 건너 간다). 더 갈 곳이 없으면 false.
+    /// nvim처럼 세로 이동이 지킬 열은 바꾸지 않는다
+    pub fn undo_time(&mut self, step: isize) -> bool {
+        self.sync_undo();
+        let want = self.col_want();
+        let Some(steps) = self.undo.time(step) else { return false };
+        for s in steps {
+            self.go_undo_step(s, want);
+        }
+        self.want_col = Some(want);
         true
+    }
+
+    /// 실행 취소 나무의 한 칸으로 글을 바꾸고 커서를 둔다 (nvim u_undoredo). `s.cursor`는 그 바꾸기를 시작한 커서,
+    /// `want`는 세로 이동이 지키던 열 (nvim curswant). 줄은 1부터 센 nvim 식을 0부터로 옮겼다:
+    /// 시작 커서의 줄이 바뀐 곳(위아래 한 줄까지) 안이면 그 줄, 아니면 처음 바뀐 줄. 시작 커서 바로 아래 줄이면 시작 커서 줄로.
+    /// 시작 커서 줄이면 그 열, 아니면 `want` 열 (nvim은 'nostartofline'이 기본이라 beginline이 curswant로 간다)
+    fn go_undo_step(&mut self, s: Step, want: usize) {
+        let (ul, uc) = s.cursor;
+        let (top, newsize) = {
+            let from: Vec<&str> = self.text.split('\n').collect();
+            let to: Vec<&str> = s.text.split('\n').collect();
+            let mut top = 0;
+            while top < from.len() && top < to.len() && from[top] == to[top] {
+                top += 1;
+            }
+            let mut bot = 0;
+            while bot < from.len() - top && bot < to.len() - top && from[from.len() - 1 - bot] == to[to.len() - 1 - bot] {
+                bot += 1;
+            }
+            (top, to.len() - top - bot)
+        };
+        self.text = s.text;
+        let count = edit::line_count(&self.text);
+        let mut line = if ul + 1 >= top && ul <= top + newsize { ul } else { top };
+        line = line.min(count - 1);
+        if ul + 1 == line {
+            line -= 1;
+        }
+        let ls = edit::nth_line_start(&self.text, line);
+        let p = if line == ul { (ls + uc).min(edit::line_end(&self.text, ls)) } else { edit::pos_at_col(&self.text, ls, want) };
+        self.cursor = edit::clamp_normal(&self.text, p);
     }
 
     /// visual 고르기를 시작한다 (이미 고르는 중이면 시작 자리는 그대로, 종류만 바꾼다: v ↔ V)
@@ -2264,6 +2438,107 @@ mod tests {
         assert_eq!(t.text(), "old");
         t.replace_all("old".into(), false);
         assert!(!t.undo(), "같은 글이면 기록을 남기지 않는다");
+    }
+
+    #[test]
+    fn undo_tree_keeps_the_undone_branch_for_g_minus_and_g_plus() {
+        // nvim `xu~g-`처럼 (src/vim_parity.rs가 키로 진짜 nvim과 맞댄다)
+        let mut t = typed("abc");
+        t.replace_all("bc".into(), true);
+        assert!(t.undo());
+        t.replace_all("Abc".into(), true);
+        assert!(!t.redo(), "새로 고친 곳에서는 다시 할 것이 없다");
+        assert!(t.undo_time(-1));
+        assert_eq!(t.text(), "bc", "g-: 되돌렸던 갈래의 상태");
+        assert!(t.undo_time(-1));
+        assert_eq!(t.text(), "abc");
+        assert!(!t.undo_time(-1), "처음 상태에서 g-");
+        assert!(t.undo_time(2));
+        assert_eq!(t.text(), "Abc", "2g+");
+        assert!(!t.undo_time(1), "가장 나중 상태에서 g+");
+        assert!(t.undo());
+        assert!(t.redo());
+        assert_eq!(t.text(), "Abc", "Ctrl+r은 g+가 지난 갈래로");
+    }
+
+    #[test]
+    fn undo_and_redo_put_the_cursor_where_the_change_began() {
+        let mut t = typed("x");
+        t.set_cursor(0);
+        t.begin_insert();
+        t.insert_str("foo");
+        t.end_insert();
+        assert_eq!((t.text(), t.cursor), ("foox", 2));
+        assert!(t.undo());
+        assert_eq!((t.text(), t.cursor), ("x", 0));
+        assert!(t.redo());
+        assert_eq!((t.text(), t.cursor), ("foox", 0), "다시 하기도 바꾸기를 시작한 커서로 (nvim)");
+    }
+
+    #[test]
+    fn g_minus_keeps_the_column_vertical_moves_keep_but_u_does_not() {
+        // nvim: `u`는 세로 이동이 지킬 열을 커서 열로 새로 잡고, `g-`는 그 전 것을 둔다 (`xu~g-j` → 둘째 줄 1열)
+        let mut t = typed("abc\nxyz");
+        t.set_cursor(0);
+        assert!(t.toggle_case_chars(1));
+        assert_eq!(t.cursor, 1);
+        assert!(t.undo_time(-1));
+        assert_eq!(t.cursor, 0);
+        t.motion(Motion::Down, None, true);
+        assert_eq!(t.cursor, 5, "g- 뒤 j는 ~ 뒤의 열 1로");
+        t.set_cursor(0);
+        assert!(t.toggle_case_chars(1));
+        assert!(t.undo());
+        t.motion(Motion::Down, None, true);
+        assert_eq!(t.cursor, 4, "u 뒤 j는 u가 둔 커서의 열 0으로");
+    }
+
+    #[test]
+    fn a_change_inside_insert_splits_what_was_typed_before_it() {
+        // INSERT가 남길 기록(들어올 때 모습)이 그 안의 바꾸기를 넘어 차례가 뒤바뀌지 않게
+        let mut t = TextInput::default();
+        t.begin_insert();
+        t.insert_str("ab");
+        t.set_line(0, 2, "AB");
+        t.end_insert();
+        assert_eq!(t.text(), "AB");
+        assert!(t.undo());
+        assert_eq!(t.text(), "ab", "바꾸기 전까지 친 것은 따로 한 번");
+        assert!(t.undo());
+        assert_eq!(t.text(), "");
+        assert!(!t.undo());
+    }
+
+    #[test]
+    fn text_changed_without_a_record_is_undone_with_the_change_before_it() {
+        let mut t = typed("one");
+        assert!(!t.undo(), "기록 없이 친 처음 글은 되돌리지 않는다");
+        t.replace_all("two".into(), true);
+        t.set_text("two!");
+        assert!(t.undo());
+        assert_eq!(t.text(), "one");
+        assert!(t.redo());
+        assert_eq!(t.text(), "two!");
+    }
+
+    #[test]
+    fn editor_text_in_an_insert_started_by_cc_is_part_of_that_insert() {
+        let mut t = typed("abcd");
+        t.op_lines(Operator::Change, None);
+        t.begin_insert();
+        t.insert_str("xy");
+        t.replace_all("EDITED".into(), false);
+        t.end_insert();
+        assert!(t.undo());
+        assert_eq!(t.text(), "abcd", "cc, 친 글, $EDITOR로 바꾼 글이 실행 취소 한 번");
+        assert!(!t.undo());
+        let mut t = typed("abcd");
+        t.begin_insert();
+        t.insert_str("xy");
+        t.replace_all("EDITED".into(), false);
+        t.end_insert();
+        assert!(t.undo());
+        assert_eq!(t.text(), "abcd", "i로 들어온 INSERT도 같다");
     }
 
     #[test]
