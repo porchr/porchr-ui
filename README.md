@@ -394,7 +394,7 @@ cargo build && cargo test
 
 - [Toad](https://github.com/batrachianai/toad) (AGPL-3.0): its block-list structure and streaming Markdown approach were used as design references only. No code is taken from it
 - [Neovim](https://neovim.io): the vim actions follow its behavior and are tested against it. Block visual (`src/block.rs`) is translated from its `ops.c` and the character class table in `src/edit.rs` is taken from its `mbyte.c`, under the Vim license: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
-- Built with [ratatui](https://ratatui.rs), [crossterm](https://github.com/crossterm-rs/crossterm) (0.28.1 vendored with one patch, `vendor/crossterm/PORCHR.md`, MIT), [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark) and [mlua](https://github.com/mlua-rs/mlua) (Lua 5.4)
+- Built with [ratatui](https://ratatui.rs), [crossterm](https://github.com/crossterm-rs/crossterm), [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark) and [mlua](https://github.com/mlua-rs/mlua) (Lua 5.4)
 - Key behavior follows [blink.cmp](https://github.com/Saghen/blink.cmp) (completion), [which-key.nvim](https://github.com/folke/which-key.nvim), [neo-tree.nvim](https://github.com/nvim-neo-tree/neo-tree.nvim) (tree) and [vim-tmux-navigator](https://github.com/christoomey/vim-tmux-navigator) (window movement)
 - TUI UX principles: lazygit [VISION.md](https://github.com/jesseduffield/lazygit/blob/master/VISION.md), [clig.dev](https://clig.dev)
 

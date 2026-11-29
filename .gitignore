@@ -1,4 +1,2 @@
 /target
-/vendor/*/Cargo.lock
-/vendor/*/target
 .DS_Store
