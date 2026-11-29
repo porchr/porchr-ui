@@ -18,6 +18,9 @@ ui_config.bad_input:
 ui_config.bad_hyperlinks:
   en: "[ui] hyperlinks must be auto, always or never: %{value}"
   ko: "[ui] hyperlinks는 auto·always·never 가운데 하나다: %{value}"
+ui_config.bad_images:
+  en: "[ui] images must be auto, always or never: %{value}"
+  ko: "[ui] images는 auto·always·never 가운데 하나다: %{value}"
 ui_config.bad_transparent:
   en: "[ui] transparent must be true, false or \"all\": %{value}"
   ko: "[ui] transparent는 true·false·\"all\" 가운데 하나다: %{value}"

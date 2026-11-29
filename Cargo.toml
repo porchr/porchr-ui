@@ -40,6 +40,8 @@ unicode-normalization = "0.1"
 unicode-segmentation = "1"
 # 글 두 언어: locales/*.yml, 고르는 것은 porchr_client::lang (코어 crate와 같은 판)
 rust-i18n = "4.2"
+# 플러그인 그림(porchr.image): PNG 크기 읽기, GIF 프레임 풀기, 프레임을 PNG로 (터미널에는 kitty graphics로 PNG를 보낸다)
+image = { version = "0.25", default-features = false, features = ["png", "gif"] }
 
 [dev-dependencies]
 # 단위 시험 바이너리가 시작할 때 글 언어를 한국어로 못 박는다 (main.rs `pin_korean`). 시험마다 부르면 순서에 따라 언어가 갈린다

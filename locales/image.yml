@@ -1,0 +1,38 @@
+_version: 2
+# image.rs: porchr.image (플러그인 그림) 오류 글 (load의 까닭 글, Lua 오류 글)
+image.read_failed:
+  en: "porchr.image: couldn't read %{path}: %{error}"
+  ko: "porchr.image: %{path}을(를) 읽지 못했다: %{error}"
+image.too_large:
+  en: "porchr.image: %{path} is too large"
+  ko: "porchr.image: %{path}이(가) 너무 크다"
+image.decode_failed:
+  en: "porchr.image: couldn't decode %{path}: %{error}"
+  ko: "porchr.image: %{path}을(를) 풀지 못했다: %{error}"
+image.too_many_frames:
+  en: "porchr.image: %{path} has more than %{max} frames"
+  ko: "porchr.image: %{path}의 프레임이 %{max}개를 넘는다"
+image.bad_format:
+  en: "porchr.image: %{path} is not a PNG or GIF"
+  ko: "porchr.image: %{path}은(는) PNG·GIF가 아니다"
+image.no_home:
+  en: "porchr.image: HOME is not set"
+  ko: "porchr.image: HOME이 없다"
+image.relative_path:
+  en: "porchr.image: a relative path (%{path}) works only while the plugin loads; give an absolute path"
+  ko: "porchr.image: 상대 경로(%{path})는 플러그인을 읽는 동안만 쓴다. 절대 경로를 준다"
+image.bad_size:
+  en: "porchr.image: %{key} must be a number of cells or \"N%\": %{value}"
+  ko: "porchr.image: %{key}는 칸 수나 \"N%\"다: %{value}"
+image.bad_value:
+  en: "porchr.image: bad %{key}: %{value}"
+  ko: "porchr.image: %{key} 값이 틀렸다: %{value}"
+image.bad_key:
+  en: "porchr.image: unknown field %{key}"
+  ko: "porchr.image: 모르는 칸 %{key}"
+image.no_image:
+  en: "porchr.image: no image %{id} (load it first)"
+  ko: "porchr.image: 그림 %{id}이(가) 없다 (먼저 load)"
+image.need_win:
+  en: "porchr.image.place: give win (a window name or number)"
+  ko: "porchr.image.place: win(창 이름이나 번호)을 준다"

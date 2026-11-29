@@ -3872,7 +3872,8 @@ wait_ph "72 bad=0 rows=0-5 cols=0-11" || fail "창 안 12x6칸이 자리 글자,
 [ "$("${TM[@]}" capture-pane -t ui -p -e | grep -c "$(printf '\033')\[[0-9;]*38;5;[0-9]*m$(printf '\364\216\273\256')")" -gt 0 ] || fail "자리 글자의 글자색은 256색 번호 (그림 번호)"
 pass "그림 기본 요소: tmux 안 그림은 자리 글자 12x6칸 (줄·칸 결합 문자, 글자색 = 그림 번호)"
 keys C-x; wait_for "덮개" || fail "Ctrl+X로 덮는 창"
-wait_ph "36 bad=0 rows=0-5 cols=6-11" || fail "위에 뜬 창이 덮은 왼쪽 반은 자리 글자가 없다: $(ph_cells)"
+# 떠 있는 창은 양옆 한 칸도 지운다 (밑의 넓은 글자가 반쯤 걸리지 않게): 덮개 6칸 + 오른쪽 한 칸
+wait_ph "30 bad=0 rows=0-5 cols=7-11" || fail "위에 뜬 창이 덮은 왼쪽(그 옆 한 칸까지)은 자리 글자가 없다: $(ph_cells)"
 keys C-x; sleep 0.2
 wait_ph "72 bad=0 rows=0-5 cols=0-11" || fail "덮는 창을 닫으면 다시 다 보인다: $(ph_cells)"
 keys C-b; wait_ph "0 bad=0 rows=x-x cols=x-x" || fail "porchr.image.remove로 치우면 자리 글자가 없다: $(ph_cells)"

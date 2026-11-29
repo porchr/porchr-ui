@@ -18,7 +18,7 @@ use porchr_proto::{
     Decision, ElicitationAction, ElicitationProperty, PermissionOptionKind, PlanEntryStatus, SessionMessageKind, SessionState, ToolCallStatus, ToolCallUpdate,
 };
 use ratatui::layout::{Position, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block as Panel, Clear, Padding, Paragraph};
 use ratatui::Frame;
@@ -55,6 +55,7 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
         s.md_cache.clear();
     }
     draw_frame(f, s);
+    publish_images(f.buffer_mut(), s);
     publish_links(f.buffer_mut(), s);
     compose_hangul(f.buffer_mut());
     // 꾸미기 고리가 그리는 중에 낸 알릴 것 (오류: 그 고리는 빠졌다, 주의: 꾸미기 함수 안에서 부른 동작을 버렸다). 알리고 바로 다시 그린다
@@ -81,6 +82,128 @@ fn publish_links(buf: &ratatui::buffer::Buffer, s: &mut UiState) {
     let map = cells.into_iter().filter(|((x, y), _, cell)| buf.cell((*x, *y)) == Some(cell)).map(|(p, k, _)| (p, k)).collect();
     if let Ok(mut m) = shared.lock() {
         *m = map;
+    }
+}
+
+/// 창 하나에 그림을 놓은 칸 (`stamp_images`). 다 그린 뒤 그 칸이 그때 그대로면(뒤에 그린 떠 있는 창 등이 덮지 않았으면) 그림이 보인다
+#[derive(Debug, Clone)]
+pub struct ImageStamp {
+    key: u64,
+    pic: std::sync::Arc<crate::graphics::Picture>,
+    z: i32,
+    bx: i32,
+    by: i32,
+    cols: u16,
+    rows: u16,
+    src: crate::graphics::Src,
+    id: u32,
+    /// 칸과 그때의 칸: 글 위 그림(z ≥ 0)은 엔진이 쓴 자리 글자, 글 아래 그림은 창이 그린 칸
+    cells: Vec<((u16, u16), ratatui::buffer::Cell)>,
+}
+
+/// 그림 칸 하나: 자리 글자 (글자색 = 그림 번호의 아래 바이트), 바탕은 창 것 그대로, 글자 꾸밈은 지운다
+fn placeholder_cell(cell: &mut ratatui::buffer::Cell, row: u16, col: u16, id: u32) {
+    cell.set_symbol(&crate::graphics::placeholder(row, col, crate::graphics::high_byte(id)));
+    cell.set_fg(Color::Indexed(crate::graphics::low_byte(id)));
+    cell.modifier = Modifier::empty();
+}
+
+/// 빈 칸 (바탕은 그대로): 못 그리는 터미널의 빈 상자, 바로 놓은 글 위 그림의 밑 칸
+fn blank_cell(cell: &mut ratatui::buffer::Cell) {
+    cell.set_symbol(" ");
+    cell.set_fg(Color::Reset);
+    cell.modifier = Modifier::empty();
+}
+
+/// 이 창(`inner` = 틀 안 글 칸)에 놓은 그림의 칸을 적는다 (image_api.rs 놓기 → graphics.rs 맞추기). 창을 다 그린 뒤에 부른다.
+/// 글 위 그림: tmux 안이면 자리 글자를 쓰고, 바로 놓으면 표식(자리 글자)을 썼다가 다 그린 뒤 빈 칸으로 (`publish_images`), 못 그리면 빈 칸.
+/// 글 아래 그림: 바로 놓을 때만 (창이 그린 칸을 적어 둔다)
+fn stamp_images(f: &mut Frame, s: &mut UiState, win: WinName, inner: Rect) {
+    use crate::graphics::{Mode, MAX_CELLS};
+    if inner.area() == 0 || !s.images.borrow().has_placements() {
+        return;
+    }
+    let mode = s.gfx.lock().map(|g| g.mode).unwrap_or_default();
+    let cell = crate::graphics::cell();
+    let images = s.images.clone();
+    let im = images.borrow();
+    for p in im.placements().filter(|p| p.win == win) {
+        let room = |len: Option<crate::image_api::Len>, whole: u16, at: i32| len.map(|l| l.of(whole)).unwrap_or_else(|| (whole as i32 - at).clamp(0, u16::MAX as i32) as u16).min(MAX_CELLS);
+        let (w, h) = (room(p.width, inner.width, p.col), room(p.height, inner.height, p.row));
+        let fit = crate::graphics::fit(p.fit, w, h, cell, p.pic.width, p.pic.height);
+        if fit.cols == 0 || fit.rows == 0 {
+            continue;
+        }
+        let bx = inner.x as i32 + p.col + fit.dx as i32;
+        let by = inner.y as i32 + p.row + fit.dy as i32;
+        let (x0, x1) = (bx.max(inner.x as i32), (bx + fit.cols as i32).min((inner.x + inner.width) as i32));
+        let (y0, y1) = (by.max(inner.y as i32), (by + fit.rows as i32).min((inner.y + inner.height) as i32));
+        if x0 >= x1 || y0 >= y1 {
+            continue;
+        }
+        let above = p.z >= 0;
+        let id = match (mode, above) {
+            (Mode::Tmux, true) => {
+                let reshape = (p.fit != crate::graphics::Fit::Contain).then_some(fit.src);
+                s.gfx.lock().map(|mut g| g.tmux_id(p.pic.uid, fit.cols, fit.rows, reshape)).unwrap_or(0)
+            }
+            (Mode::Kitty, _) => 0,
+            (Mode::None, true) => {
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        if let Some(c) = f.buffer_mut().cell_mut((x as u16, y as u16)) {
+                            blank_cell(c);
+                        }
+                    }
+                }
+                continue;
+            }
+            // 글 아래 그림은 바로 놓을 때만 (자리 글자는 칸 하나가 그림이라 글을 둘 수 없다)
+            _ => continue,
+        };
+        let mut cells = Vec::with_capacity(((x1 - x0) * (y1 - y0)) as usize);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let Some(c) = f.buffer_mut().cell_mut((x as u16, y as u16)) else { continue };
+                if above {
+                    placeholder_cell(c, (y - by) as u16, (x - bx) as u16, id);
+                }
+                cells.push(((x as u16, y as u16), c.clone()));
+            }
+        }
+        s.image_stamps.push(ImageStamp { key: p.id, pic: p.pic.clone(), z: p.z, bx, by, cols: fit.cols, rows: fit.rows, src: fit.src, id, cells });
+    }
+}
+
+/// 다 그린 뒤: 그림마다 덮이지 않은 칸을 모아 터미널 쪽(graphics.rs)에 넘긴다. 바로 놓은 글 위 그림의 표식은 빈 칸으로 바꾼다
+fn publish_images(buf: &mut ratatui::buffer::Buffer, s: &mut UiState) {
+    let stamps = std::mem::take(&mut s.image_stamps);
+    let Ok(mut g) = s.gfx.lock() else { return };
+    if g.mode == crate::graphics::Mode::None {
+        return;
+    }
+    let direct = g.mode == crate::graphics::Mode::Kitty;
+    let mut wants = Vec::with_capacity(stamps.len());
+    for st in stamps {
+        let mut visible = vec![];
+        for (at, was) in &st.cells {
+            if buf.cell(*at) == Some(was) {
+                visible.push(*at);
+                if direct && st.z >= 0 {
+                    if let Some(c) = buf.cell_mut(*at) {
+                        blank_cell(c);
+                    }
+                }
+            }
+        }
+        wants.push(crate::graphics::Want { key: st.key, pic: st.pic, z: st.z, bx: st.bx, by: st.by, cols: st.cols, rows: st.rows, src: st.src, visible, id: st.id });
+    }
+    let live = s.images.borrow().live();
+    g.frame(&wants, &live);
+    // tmux 안에서 이 패인이 숨어 있어 그림 자료를 못 보냈다: 1초 뒤에 다시 그려 다시 본다
+    if g.has_unsent() {
+        let at = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        s.anim_due = Some(s.anim_due.map_or(at, |d| d.min(at)));
     }
 }
 
@@ -438,6 +561,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     }
     if body_inner.area() > 0 {
         draw_transcript(f, body_inner, s);
+        stamp_images(f, s, W::TRANSCRIPT, body_inner);
     } else {
         // 그리지 않아도 글 폭은 남긴다 (찾기·뛰기·본문 버퍼가 이 폭으로 센다)
         let v = s.wins.view_mut(W::TRANSCRIPT);
@@ -451,6 +575,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     }
     if let (Some((input, inner, top)), Some((lines, (crow, ccol)))) = (input_view, &input_lines) {
         draw_input(f, input, s, lines, (*crow, *ccol), top);
+        stamp_images(f, s, W::INPUT, inner);
         // 자동완성 창은 커서 줄 위에 (입력창이 아래에 있어서). 다른 떠 있는 창보다 아래 층. 화면 플러그인이 맡아 보이면 그 창이
         if s.focus == WinName::INPUT && *crow >= top && compl_owner.is_none() {
             let cursor = Position::new(inner.x + *ccol as u16, inner.y + (crow - top) as u16);
@@ -1067,6 +1192,7 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
             f.set_cursor_position(c);
         }
     }
+    stamp_images(f, s, name, panel_inner(&cfg, None, rect, false).0);
 }
 
 /// 처음 실행 창 (setup.rs): 셋을 manual → auto → bypass로 한 줄씩, bypass 아래에 Claude Code 경고 원문.

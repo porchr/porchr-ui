@@ -1,5 +1,5 @@
 -- 시험 플러그인 "image" (플러그인 API 3 그림). 화면 시험 "그림 기본 요소"와 단위 시험이 쓴다.
--- pic.png(16x8 픽셀)를 읽어 화면 오른쪽 위 떠 있는 창 pic(테두리 안 12x6칸)에 채워 놓는다.
+-- pic.png(16x8 픽셀)를 읽어 화면 오른쪽 위 떠 있는 창 pic(테두리 안 18x6칸)의 왼쪽 12x6칸에 놓는다.
 -- 창 제목에 그리는 길과 그림 크기를 보인다 (시험이 화면에서 읽는다).
 -- NORMAL Ctrl+X: 그림 왼쪽 반을 덮는 떠 있는 창 cover를 열고 닫는다. Ctrl+B: 그림을 치우고 다시 놓는다.
 local P = porchr
@@ -11,7 +11,7 @@ local s = P.image.support()
 local buf = P.buf.create()
 P.win.open(buf, {
   name = "pic",
-  float = { relative = "screen", row = 3, col = 60, width = 14, height = 8, zindex = 40 },
+  float = { relative = "screen", row = 3, col = 60, width = 20, height = 8, zindex = 40 },
   border = "single",
   title = { { string.format(" 그림 %s %dx%d ", s.mode, info.width, info.height) } },
   focusable = false,

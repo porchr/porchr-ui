@@ -26,7 +26,9 @@ mod editor;
 mod flow_state;
 mod fs_api;
 mod adopt_api;
+mod graphics;
 mod hyperlink;
+mod image_api;
 mod icons;
 mod inmarks;
 mod jobs;
@@ -204,6 +206,18 @@ async fn main() -> Result<()> {
     );
     let mut notices = found.notices.clone();
     notices.extend(lang_warning);
+    // 플러그인 그림 (porchr.image): [ui] images, 기본 auto (켤 때 터미널에 묻는다, graphics.rs). 플러그인을 읽기 전에 정한다
+    // (읽는 동안 porchr.image.support()가 본다)
+    let images = match ui_config::images(&paths.config) {
+        Ok(m) => m.unwrap_or(graphics::Setting::Auto),
+        Err(e) => {
+            notices.push(t!("main.images_setting_failed", error = format!("{e:#}")).into_owned());
+            graphics::Setting::Auto
+        }
+    };
+    let gfx_mode = graphics::detect(images, |k| std::env::var(k).ok());
+    graphics::set_support(gfx_mode);
+    note_cell_size();
     let (plugin, failed) = load_plugins(&found.plugins, found.user_init.as_ref(), &mut notices);
     answer_failed_notice(&found, &failed, &mut notices);
     // 테마·아이콘: 설정 파일 [ui]가 먼저, 그다음 플러그인 porchr.opt. 테마 파일은 읽은 플러그인의 themes/만
@@ -269,7 +283,12 @@ async fn main() -> Result<()> {
     if links {
         app.state.hyperlinks = Some(shared.clone());
     }
-    let mut terminal = hyperlink::init(links, shared)?;
+    let mut gfx = graphics::Gfx::new(gfx_mode, std::process::id());
+    if gfx_mode == graphics::Mode::Tmux {
+        gfx.can_send = Some(graphics::tmux_pane_sendable);
+    }
+    app.state.gfx = std::sync::Arc::new(std::sync::Mutex::new(gfx));
+    let mut terminal = hyperlink::init(links, shared, app.state.gfx.clone())?;
     let mut out = std::io::stdout();
     let _ = execute!(out, EnableBracketedPaste);
     // Shift+Enter, 한글 상태의 Ctrl+N을 가르려면 키보드 확장이 필요하다: kitty 프로토콜. 안 되면(tmux 안) 요청하지 않고
@@ -301,6 +320,7 @@ async fn main() -> Result<()> {
         !env("TMUX").is_empty()
     ));
     let result = run(&mut terminal, &mut app, notes, &mut keylog, keys).await;
+    leave_images(&app.state.gfx);
     let _ = execute!(out, keys.disable());
     mouse_mode(false);
     let _ = execute!(out, SetCursorStyle::DefaultUserShape);
@@ -311,6 +331,27 @@ async fn main() -> Result<()> {
         println!("{}", t!("main.closed", id = id));
     }
     result
+}
+
+/// 칸 하나의 픽셀 크기를 적는다 (터미널이 알려 주면: 그림을 상자에 맞출 때, graphics.rs)
+fn note_cell_size() {
+    if let Ok(ws) = ratatui::crossterm::terminal::window_size() {
+        graphics::set_cell(graphics::cell_size(&ratatui::backend::WindowSize {
+            columns_rows: ratatui::layout::Size::new(ws.columns, ws.rows),
+            pixels: ratatui::layout::Size::new(ws.width, ws.height),
+        }));
+    }
+}
+
+/// 터미널을 떠날 때($EDITOR·끝낼 때) 보낸 그림을 모두 지운다
+fn leave_images(gfx: &graphics::Shared) {
+    use std::io::Write;
+    let cmds = gfx.lock().map(|mut g| g.forget_all()).unwrap_or_default();
+    if !cmds.is_empty() {
+        let mut out = std::io::stdout();
+        let _ = out.write_all(cmds.as_bytes());
+        let _ = out.flush();
+    }
 }
 
 /// 처음 실행 창에서 고른 조작 플러그인을 읽지 못했으면(Lua 오류) 다시 고르는 길을 알린다: 내장 키맵에는 `setup.keymap` 키가 없다
@@ -572,7 +613,9 @@ async fn run(
                             app.state.completion_quiet();
                         }
                     }
-                    _ => {} // 크기 바뀜 등: 다시 그린다
+                    // 크기가 바뀌면 칸의 픽셀 크기도 (그림 맞추기)
+                    TermEvent::Resize(..) => note_cell_size(),
+                    _ => {} // 다시 그린다
                 }
             }
             n = recv_or_wait(&mut notes) => match n {
@@ -685,6 +728,8 @@ async fn external_editor(
         }
     };
     reader.pause().await;
+    // 그림을 지운다 (에디터 화면에 남지 않게). 돌아오면 화면을 지우고 다시 보낸다
+    leave_images(&app.state.gfx);
     let mut out = std::io::stdout();
     let _ = execute!(out, keys.disable(), DisableBracketedPaste, SetCursorStyle::DefaultUserShape);
     mouse_mode(false);
