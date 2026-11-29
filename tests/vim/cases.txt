@@ -1445,6 +1445,11 @@ d<C-v>fd	ab|cdef
 d<C-v>w	ab|cd\nefgh
 # 실행 취소 나무: 되돌린 뒤 고쳐도 되돌린 상태는 갈래로 남는다. g- g+는 바꾼 차례로 갈래를 건너 간다 (지나는 갈래가 Ctrl+r의 갈래가 된다).
 # 커서는 그 바꾸기를 시작한 자리 (다시 하기도). g- g+는 세로 이동이 지킬 열을 그대로 둔다 (xu~g-j), u는 새로 잡는다 (x~uj)
+# nvim과 다른 것 (그대로 둔다): 글이 바뀌지 않은 바꾸기(같은 글자로 r, 대소문자 없는 글자에 ~)는 실행 취소 기록에 남지 않는다.
+# porchr는 글이 바뀐 상태만 둔다. nvim은 그것도 한 번으로 세어 u가 아무것도 바꾸지 않는 한 번이 되고 g- g+의 차례도 하나 더 쓴다
+# (ab|cdefgh에서 rzrzu: nvim ab|zdefgh, porchr ab|cdefgh).
+# 아직 다른 것: g- g+ 바로 뒤 yy >>의 커서. nvim의 줄 연산은 세로 이동이 지킬 열로 커서를 옮기는데 porchr는 옮기지 않는다
+# (g- g+만 커서와 그 열을 다르게 남겨서 이때만 보인다. |abcdefgh\nxy에서 Az<Esc>ujg+yy: nvim 7열, porchr 8열)
 xxg-	a|bcd
 xxg-g-	a|bcd
 xxg-g-g+	a|bcd

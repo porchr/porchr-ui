@@ -1137,12 +1137,11 @@ impl TextInput {
         self.sync_undo();
         let want = self.col_want();
         let Some(steps) = self.undo.time(step) else { return false };
-        let moved = !steps.is_empty();
         for s in steps {
             self.go_undo_step(s, want);
         }
         self.want_col = Some(want);
-        moved
+        true
     }
 
     /// 실행 취소 나무의 한 칸으로 글을 바꾸고 커서를 둔다 (nvim u_undoredo). `s.cursor`는 그 바꾸기를 시작한 커서,

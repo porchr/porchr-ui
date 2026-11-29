@@ -4,7 +4,8 @@
 //! `u` `Ctrl+r`은 나무를 위·아래로 한 칸, `g-` `g+`는 바꾼 차례(nvim의 change number)로 갈래를 건너 간다.
 //! 나무는 어느 글로 갈지와 그 바꾸기를 시작한 커서만 준다. 커서를 어디에 둘지는 `input.rs`가 정한다
 
-/// 상태를 몇 개까지 두나 (처음 상태 빼고). 넘으면 가장 오래된 갈래부터, 갈래가 없으면 가장 오래된 바꾸기를 버린다 (nvim undolevels)
+/// 상태를 몇 개까지 두나 (처음 상태 빼고). 넘으면 가장 오래 쓰지 않은 갈래부터, 갈래가 없으면 가장 오래된 바꾸기를 버린다.
+/// nvim의 undolevels와 같은 일이다 (nvim 기본값은 1000. 입력창은 글 전체를 두어 더 적게)
 const MAX: usize = 200;
 
 #[derive(Debug, Clone)]
@@ -18,6 +19,8 @@ struct Node {
     cursor: (usize, usize),
     /// `Ctrl+r`이 갈 아이: 마지막으로 지나온 갈래 (nvim은 그 갈래를 갈래 목록 맨 앞에 둔다)
     redo: Option<usize>,
+    /// 이 갈래를 마지막으로 갈래 목록 맨 앞에 둔 때 (새로 만들 때·`g-` `g+`가 지날 때. nvim은 목록 맨 끝 갈래부터 버린다)
+    used: u64,
 }
 
 /// 한 칸 옮기기: 이 글로 간다. `cursor`는 그 사이 바꾸기를 시작할 때의 커서 (앞 글의 줄, 줄 안 바이트)
@@ -33,11 +36,12 @@ pub struct UndoTree {
     nodes: Vec<Node>,
     cur: usize,
     last_seq: u64,
+    clock: u64,
 }
 
 impl Default for UndoTree {
     fn default() -> Self {
-        UndoTree { nodes: vec![Node { text: String::new(), seq: 0, parent: None, cursor: (0, 0), redo: None }], cur: 0, last_seq: 0 }
+        UndoTree { nodes: vec![Node { text: String::new(), seq: 0, parent: None, cursor: (0, 0), redo: None, used: 0 }], cur: 0, last_seq: 0, clock: 0 }
     }
 }
 
@@ -49,17 +53,15 @@ impl UndoTree {
 
     /// 기록하지 않고 바뀐 글을 지금 상태로 삼는다 (그 바꾸기는 지금 상태를 만든 바꾸기와 같이 되돌린다)
     pub fn absorb(&mut self, text: &str) {
-        let n = &mut self.nodes[self.cur];
-        if n.text != text {
-            n.text = text.to_string();
-        }
+        self.nodes[self.cur].text = text.to_string();
     }
 
     /// 바꾸기 하나: 지금 상태 아래에 새 상태. 되돌렸던 아이들은 갈래로 남는다
     pub fn push(&mut self, text: String, cursor: (usize, usize)) {
         self.last_seq += 1;
+        self.clock += 1;
         let i = self.nodes.len();
-        self.nodes.push(Node { text, seq: self.last_seq, parent: Some(self.cur), cursor, redo: None });
+        self.nodes.push(Node { text, seq: self.last_seq, parent: Some(self.cur), cursor, redo: None, used: self.clock });
         self.nodes[self.cur].redo = Some(i);
         self.cur = i;
         self.trim();
@@ -107,6 +109,8 @@ impl UndoTree {
         let at = up.iter().position(|&i| i == self.cur).unwrap_or(0);
         for &i in up[..at].iter().rev() {
             self.nodes[self.cur].redo = Some(i);
+            self.clock += 1;
+            self.nodes[i].used = self.clock;
             steps.extend(self.redo());
         }
         Some(steps)
@@ -122,8 +126,8 @@ impl UndoTree {
         }
     }
 
-    /// 상태가 너무 많으면 버린다: 지금 상태로 가는 길이 아닌 가장 오래된 갈래를 통째로, 갈래가 없으면 처음 상태를 버리고
-    /// 그 아이가 처음 상태가 된다 (nvim u_savecommon의 버리기와 같은 차례)
+    /// 상태가 너무 많으면 버린다: 처음 상태 바로 아래 갈래 중 지금 상태로 가는 길이 아니고 가장 오래 쓰지 않은 것을 통째로,
+    /// 갈래가 없으면 처음 상태를 버리고 그 아이가 처음 상태가 된다 (nvim u_savecommon의 버리기와 같은 차례)
     fn trim(&mut self) {
         while self.nodes.len() > MAX + 1 {
             let mut path = vec![self.cur];
@@ -132,7 +136,7 @@ impl UndoTree {
             }
             let kids: Vec<usize> = (0..self.nodes.len()).filter(|&i| self.nodes[i].parent == Some(0)).collect();
             let drop = if kids.len() > 1 {
-                kids.into_iter().filter(|k| !path.contains(k)).min_by_key(|&k| self.nodes[k].seq).unwrap_or(0)
+                kids.into_iter().filter(|k| !path.contains(k)).min_by_key(|&k| self.nodes[k].used).unwrap_or(0)
             } else {
                 0
             };
@@ -259,5 +263,22 @@ mod tests {
         assert_eq!(t.text(), "1");
         assert_eq!(t.time(-1), None);
         assert_eq!(texts(&t.time(1).unwrap()), ["2"]);
+    }
+
+    #[test]
+    fn the_branch_dropped_first_is_the_one_least_recently_gone_through() {
+        // 처음 상태 아래 a(차례 1)·b(차례 2). g-로 a를 지나면 b가 가장 오래 쓰지 않은 갈래다 (차례로는 a가 앞서도)
+        let mut t = tree("0");
+        t.push("a".into(), (0, 0));
+        t.undo();
+        t.push("b".into(), (0, 0));
+        assert_eq!(texts(&t.time(-1).unwrap()), ["0", "a"]);
+        t.undo();
+        for i in 1..MAX {
+            t.push(format!("{i}"), (0, 0));
+        }
+        assert_eq!(t.nodes.len(), MAX + 1, "갈래 b를 버렸다");
+        assert!(t.nodes.iter().any(|n| n.text == "a"));
+        assert!(t.nodes.iter().all(|n| n.text != "b"));
     }
 }
