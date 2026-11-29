@@ -13,8 +13,8 @@ image.too_many_frames:
   en: "porchr.image: %{path} has more than %{max} frames"
   ko: "porchr.image: %{path}의 프레임이 %{max}개를 넘는다"
 image.bad_format:
-  en: "porchr.image: %{path} is not a PNG or GIF"
-  ko: "porchr.image: %{path}은(는) PNG·GIF가 아니다"
+  en: "porchr.image: %{path} is not a PNG, GIF, JPEG or WebP"
+  ko: "porchr.image: %{path}은(는) PNG·GIF·JPEG·WebP가 아니다"
 image.no_home:
   en: "porchr.image: HOME is not set"
   ko: "porchr.image: HOME이 없다"

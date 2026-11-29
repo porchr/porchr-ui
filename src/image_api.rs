@@ -133,7 +133,7 @@ pub fn encode_png(img: &image::RgbaImage) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// 그림 파일을 읽는다: PNG는 그대로 (크기만 읽는다), GIF는 프레임마다 PNG로 (프레임 시간: 20ms보다 짧으면 브라우저처럼 100ms)
+/// 그림 파일을 읽는다: PNG는 그대로 (크기만 읽는다), GIF는 프레임마다 PNG로 (프레임 시간: 20ms보다 짧으면 브라우저처럼 100ms), JPEG·WebP는 PNG 한 장으로
 pub fn decode(path: &Path) -> Result<Picture, String> {
     let meta = std::fs::metadata(path).map_err(|e| t!("image.read_failed", path = path.display(), error = e).into_owned())?;
     if meta.len() > MAX_FILE {
@@ -171,6 +171,17 @@ pub fn decode(path: &Path) -> Result<Picture, String> {
                 return Err(t!("image.decode_failed", path = path.display(), error = "no frames").into_owned());
             }
             (w, h, frames)
+        }
+        // JPEG·WebP (질문에 붙인 그림 등): 풀어서 PNG 한 장으로 (터미널에 보내는 것은 PNG). 움직이는 WebP는 첫 장면만
+        Ok(f @ (image::ImageFormat::Jpeg | image::ImageFormat::WebP)) => {
+            let r = image::ImageReader::with_format(std::io::Cursor::new(&bytes), f);
+            let (w, h) = r.into_dimensions().map_err(bad)?;
+            if w as u64 * h as u64 * 4 > MAX_DECODED || w > MAX_SIDE || h > MAX_SIDE {
+                return Err(t!("image.too_large", path = path.display()).into_owned());
+            }
+            let img = image::load_from_memory_with_format(&bytes, f).map_err(bad)?.to_rgba8();
+            let png = encode_png(&img).ok_or_else(|| t!("image.decode_failed", path = path.display(), error = "png").into_owned())?;
+            (w, h, vec![Frame { png, delay_ms: 0 }])
         }
         _ => return Err(t!("image.bad_format", path = path.display()).into_owned()),
     };
@@ -434,6 +445,25 @@ mod tests {
         std::fs::write(&root.join("c.txt"), "hello").unwrap();
         assert!(decode(&&root.join("c.txt")).unwrap_err().contains("PNG"), "모르는 형식");
         assert!(decode(&&root.join("없음.png")).is_err());
+    }
+
+    /// JPEG·WebP(질문에 붙인 그림)는 풀어서 PNG 한 장으로
+    #[test]
+    fn decodes_jpeg_and_webp_to_one_png() {
+        use image::ImageEncoder;
+        let root = crate::testdir::TestDir::new("image-decode-jw");
+        let img = image::RgbImage::from_pixel(12, 6, image::Rgb([200, 30, 30]));
+        let mut jpg = vec![];
+        image::codecs::jpeg::JpegEncoder::new(&mut jpg).write_image(img.as_raw(), 12, 6, image::ExtendedColorType::Rgb8).unwrap();
+        std::fs::write(root.join("a.jpg"), jpg).unwrap();
+        let mut webp = vec![];
+        image::codecs::webp::WebPEncoder::new_lossless(&mut webp).write_image(img.as_raw(), 12, 6, image::ExtendedColorType::Rgb8).unwrap();
+        std::fs::write(root.join("b.webp"), webp).unwrap();
+        for name in ["a.jpg", "b.webp"] {
+            let p = decode(&root.join(name)).unwrap();
+            assert_eq!((p.width, p.height, p.frames.len()), (12, 6, 1), "{name}");
+            assert_eq!(&p.frames[0].png[..4], b"\x89PNG", "{name}");
+        }
     }
 
     /// 상대 경로는 읽는 중인 플러그인 폴더에서만
