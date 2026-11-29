@@ -1510,3 +1510,13 @@ i<BS><BS>한<Esc>g-g+	ab|cd
 i<C-w>한<Esc>u<C-r>	ab|cd
 a<BS><BS>한<Esc>u<C-r>	ab|cd
 i<C-u>한글<Esc>u<C-r>	abc|d
+# INSERT에서 옮긴 뒤의 바꾸기는 옮긴 자리에서 시작한다 (되돌리기·다시 하기의 커서)
+i<Right>x<Esc>u	|abc
+i<Right>x<Esc>u<C-r>	|abc
+Ax<Left><Left>y<Esc>u	|abc
+ia<Right><Right>b<Esc>u	|xyz
+ia<Right><Right>b<Esc>u<C-r>	|xyz
+oab<Up>c<Esc>u	|xyz
+oab<Up>c<Esc>uu	|xyz
+oab<Up>c<Esc>uu<C-r><C-r>	|xyz
+i<Right><Right>x<Esc>g-g+	|abc

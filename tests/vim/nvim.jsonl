@@ -1449,3 +1449,12 @@
 {"keys":"i<C-w>한<Esc>u<C-r>","text":"ab|cd","out":"한cd","line":1,"col":0,"mode":"n","reg":"","regtype":"v"}
 {"keys":"a<BS><BS>한<Esc>u<C-r>","text":"ab|cd","out":"a한d","line":1,"col":1,"mode":"n","reg":"","regtype":"v"}
 {"keys":"i<C-u>한글<Esc>u<C-r>","text":"abc|d","out":"한글d","line":1,"col":3,"mode":"n","reg":"","regtype":"v"}
+{"keys":"i<Right>x<Esc>u","text":"|abc","out":"abc","line":1,"col":1,"mode":"n","reg":"","regtype":"v"}
+{"keys":"i<Right>x<Esc>u<C-r>","text":"|abc","out":"axbc","line":1,"col":1,"mode":"n","reg":"","regtype":"v"}
+{"keys":"Ax<Left><Left>y<Esc>u","text":"|abc","out":"abcx","line":1,"col":2,"mode":"n","reg":"","regtype":"v"}
+{"keys":"ia<Right><Right>b<Esc>u","text":"|xyz","out":"axyz","line":1,"col":3,"mode":"n","reg":"","regtype":"v"}
+{"keys":"ia<Right><Right>b<Esc>u<C-r>","text":"|xyz","out":"axybz","line":1,"col":3,"mode":"n","reg":"","regtype":"v"}
+{"keys":"oab<Up>c<Esc>u","text":"|xyz","out":"xyz\nab","line":1,"col":2,"mode":"n","reg":"","regtype":"v"}
+{"keys":"oab<Up>c<Esc>uu","text":"|xyz","out":"xyz","line":1,"col":0,"mode":"n","reg":"","regtype":"v"}
+{"keys":"oab<Up>c<Esc>uu<C-r><C-r>","text":"|xyz","out":"xycz\nab","line":1,"col":2,"mode":"n","reg":"","regtype":"v"}
+{"keys":"i<Right><Right>x<Esc>g-g+","text":"|abc","out":"abxc","line":1,"col":2,"mode":"n","reg":"","regtype":"v"}

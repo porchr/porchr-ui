@@ -192,6 +192,18 @@ impl TextInput {
                     None => self.sync_undo(),
                 }
                 self.insert_snap = Some(self.snap());
+            } else {
+                self.follow_insert_snap();
+            }
+        }
+    }
+
+    /// INSERT에서 옮겼고 그 뒤로 아직 글을 바꾸지 않았다: 다음 바꾸기는 여기서 시작한다
+    /// (nvim은 실행 취소가 끊긴 뒤 처음 글을 바꿀 때의 커서를 남긴다)
+    fn follow_insert_snap(&mut self) {
+        if let Some(s) = &mut self.insert_snap {
+            if s.text == self.text {
+                s.cursor = self.cursor;
             }
         }
     }
@@ -579,6 +591,14 @@ impl TextInput {
 
     /// 이동 (`normal`이면 줄 끝을 넘지 않게 맞춘다)
     pub fn motion(&mut self, m: Motion, count: Option<usize>, normal: bool) {
+        self.motion_inner(m, count, normal);
+        if !normal {
+            // log_move는 옮기기 전에 불렀다: 옮긴 자리로
+            self.follow_insert_snap();
+        }
+    }
+
+    fn motion_inner(&mut self, m: Motion, count: Option<usize>, normal: bool) {
         let want = self.col_want();
         if !normal {
             self.log_move();
