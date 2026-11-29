@@ -150,6 +150,8 @@ def head(s, n):
 print(head(sys.argv[1], 7)); print(head(sys.argv[1], 5))' "$1"; }
 on_header() {
   local l h7 h5; l="$(label_of "$1")"; { IFS= read -r h7; IFS= read -r h5; } < <(name_heads "$l")
+  # 자르지 못했으면(python 실패) 아무 머리줄에나 맞지 않게
+  [ -n "$h7" ] && [ -n "$h5" ] || return 1
   hdr_has " · $h7" || hdr_has "⤷ $h5" || hdr_has "⑂ $h5" || hdr_has "${l:0:8} · "
 }
 wait_session() { for _ in $(seq 1 100); do on_header "$1" && return 0; sleep 0.1; done; return 1; }
@@ -1108,8 +1110,9 @@ keys C-k; wait_for "▌ $EMPTY_HINT" || fail "빈 대화 창으로 가면 안내
   || fail "빈 대화 창: 글자 커서가 첫 줄 첫 칸에 보인다 (커서 $(cur_x),$(cur_y) 보임 $(cur_shown))"
 text "jGggl"; sleep 0.3
 [ "$(cur_x)" = 2 ] && has "▌ $EMPTY_HINT" || fail "빈 대화 창의 j G gg l은 커서를 옮기지 않는다 (커서 $(cur_x),$(cur_y))"
-keys C-j; wait_for "입력 · NORMAL" || fail "Ctrl+j로 입력창"
-has "▌ $EMPTY_HINT" && fail "입력창으로 돌아오면 ▌가 없다"
+# 입력창 제목의 모드는 대화 창에 있을 때도 보인다: ▌가 사라지기를 기다린다
+keys C-j; for _ in $(seq 1 50); do has "▌ $EMPTY_HINT" || break; sleep 0.1; done
+has "▌ $EMPTY_HINT" && fail "Ctrl+j로 입력창에 돌아오면 ▌가 없다"
 pass "빈 대화 창 (porchr-nvim): Ctrl+k로 가면 첫 줄 첫 칸에 글자 커서·안내 줄 앞에 ▌, 움직이는 키는 그대로"
 text "iMarkdown으로만 답해."; keys Enter
 wait_for "$TE" || fail "턴이 끝나야 한다"
