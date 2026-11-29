@@ -273,6 +273,12 @@ porchr 밖(터미널)에서 만든 Claude Code 세션이나, 지운 porchr 세�
 - **아이콘:** `[ui] icons = "plain"`(기본, porchr-ui의 어느 글꼴에나 있는 글리프) `| "nerd"`(porchr-code theme 플러그인이 정의하는 Nerd Font 글리프: 세션 상태, 트리 폴더, 도구 상태 + 종류, 블록 머리표, 에이전트 줄) > `porchr.opt.icons`. 플러그인이 `porchr.icons.set`으로 정의한 세트 이름이면 무엇이든, 없는 세트면 알리고 plain. 글꼴은 터미널이 정한다. 도는 아이콘(에이전트 줄의 턴 진행, 트리·고르기 창의 도는 세션)은 모든 세트가 Claude Code와 같은 `· ✢ ✳ ✶ ✻ ✽` 애니메이션(120ms)이다: 화면 플러그인이 도는 조각(`anim`)으로 그리고, porchr-ui는 화면에 보이는 동안만 다시 그린다. 코드: `src/icons.rs`
 - **마우스:** 기본으로 켠다 (`porchr.opt.mouse`, `false`면 끈다). 누르면 그 창으로 포커스, 플러그인 창의 버튼, 휠은 그 창을 넘긴다. 그래서 **터미널의 글 고르기(끌어서 복사)는 Shift+끌기**다 (Ghostty). 대화 창·입력창 안의 끌어 고르기는 아직 없다 (Shift+끌기나 visual `y`)
 
+### 플러그인 그림
+
+- 플러그인은 `porchr.image`로 PNG·GIF 그림을 창 안에 놓는다 (kitty graphics protocol, [플러그인 API 설명](docs/plugin-api.ko.md#그림-porchrimage)). GIF는 끝없이 돈다 (터미널이 돌린다). 그림은 그 창이 떠 있는 창에 덮이지 않은 곳에만 보인다
+- **어디서 그리나:** tmux 밖에서 kitty graphics 물음에 답하는 터미널(Ghostty, kitty 등)이면 바로 놓는다. 글 아래(`z < 0`)도 된다. tmux 안에서는 유니코드 자리 글자로 그리고 tmux가 글처럼 옮긴다: `allow-passthrough`("tmux에서")와 자리 글자를 그리는 바깥 터미널(Ghostty 1.4.0 이상, kitty 0.28.0 이상)이 있어야 한다. tmux 안에서는 글 아래 그림을 그리지 않는다. 그 밖에는 빈 상자
+- `[ui] images = "auto"`(기본: tmux 밖이면 켤 때 터미널에 묻고, tmux 안이면 묻지 않고 tmux에 `allow-passthrough`와 바깥 터미널 이름을 읽는다) `| "always" | "never"`. 코드: `src/graphics.rs`(터미널 쪽), `src/image_api.rs`(Lua API)
+
 ### 글 언어
 
 - 설정 파일 맨 위 `lang = "ko"`면 한국어, 없으면 영어다. 셸 로케일은 보지 않는다. porchr-ui를 띄울 때 한 번 읽는다 (바꾸면 다시 띄운다). 실행 인자 도움말(`--help`), 화면 글, 알림, 처음 실행 창, 터미널 알림이 따른다. 에이전트가 낸 글(대화, Claude Code 경고 원문)은 그대로다
@@ -294,6 +300,7 @@ porchr-ui는 tmux 설정을 고치지 않는다. 기본값 tmux(설정 없는 tm
   ```
   다른 터미널은 그 `TERM`(tmux 밖에서 `echo $TERM`)으로. 클라이언트가 붙을 때 적용되니 떼었다가 다시 붙는다. 이 줄이 없으면 Cmd+클릭은 터미널이 화면 글에서 주소를 스스로 찾는 곳만 된다 (Ghostty `link-url`): 링크 글, 두 줄로 나뉜 주소, 표 안 링크는 안 된다. tmux 안의 Claude Code도 같다
 - **`[ui] notify = "osc9"`·`"osc777"`, SSH로 붙었을 때의 복사(OSC 52):** tmux를 지나가야 해서 `set -g allow-passthrough on`이 필요하다 (기본은 off라 조용히 사라진다). 이 컴퓨터에서의 복사는 `pbcopy`라 tmux와 상관없다
+- **플러그인 그림(`porchr.image`):** 그림 자료가 tmux를 지나가야 해서 `set -g allow-passthrough on`(또는 `all`)이 필요하고, 바깥 터미널이 유니코드 자리 글자를 그려야 한다 (Ghostty 1.4.0 이상, kitty 0.28.0 이상). `on`이면 tmux가 숨은 패인과 copy-mode 중인 패인이 보낸 것을 버려서, porchr-ui는 그 패인이 보일 때 그림을 보낸다. tmux 안에서는 글 아래 그림을 그리지 않는다 (tmux가 그림을 몰라 창을 바꾸면 남는다)
 - **Esc가 늦으면:** tmux 3.5 전의 기본 escape-time은 500ms다. `set -s escape-time 10`
 - **Ctrl+h/j/k/l 창 이동:** vim-tmux-navigator식 설정이면 `is_vim` 정규식에 `porchr-ui`를 더해야 Ctrl+h/j/k/l이 porchr-ui까지 온다
 - **Ctrl+i:** tmux 안에서는 Ctrl+i가 Tab(`\t`)으로 온다 (옛 방식에서는 같은 바이트다). 그래서 porchr-nvim의 `Ctrl+i`(뛰기 앞으로)가 Tab(흐린 글 받기)이 된다. tmux 안에서도 가르려면 porchr-ui 패인에만 Ctrl+i를 kitty 모양으로 넣는다 (`extended-keys on`이 있어야 tmux가 Ctrl+i와 Tab을 가른다. 그러면 위처럼 한글 상태의 Ctrl 키가 자모로 온다):
@@ -386,7 +393,7 @@ cargo build && cargo test
 - Claude Code 말고 다른 에이전트 (Codex, Grok 등)
 - native 모드 세션: 에이전트의 원래 TUI를 터미널 위젯으로 보이기
 - 에이전트 표정: 동물(고양이, 강아지, 새)이 에이전트 상태를 kitty 그래픽 애니메이션으로 보인다
-- 플러그인 API의 그림(kitty graphics)과 소리
+- 플러그인 API의 소리, 대화 창·입력창 배경 그림, 대화 글이 비켜 흐르는 그림 상자
 - 안정판 플러그인 API, 플러그인 등록, 설치 명령, 마켓플레이스
 - 코드 블록 구문 강조
 

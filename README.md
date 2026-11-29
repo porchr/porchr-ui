@@ -273,6 +273,12 @@ In the core's flows one step is one main session. Handing off, report files, the
 - **Icons:** `[ui] icons = "plain"` (default; porchr-ui's glyphs every font has) `| "nerd"` (Nerd Font glyphs defined by porchr-code's theme plugin: session state, tree folders, tool state and kind, block markers, agent line) > `porchr.opt.icons`. Any set name a plugin defined with `porchr.icons.set` works; an unknown set gives a warning and plain. The terminal decides the font. The spinning icon (turn progress on the agent line, running sessions in the tree and pickers) is the same `· ✢ ✳ ✶ ✻ ✽` animation as Claude Code in every set (120 ms): the screen plugins draw it with an animated chunk (`anim`) and porchr-ui redraws it only while it is on screen. Code: `src/icons.rs`
 - **Mouse:** on by default (`porchr.opt.mouse`; `false` turns it off). A click focuses that window or presses a button in a plugin window; the wheel scrolls that window. So **selecting text in the terminal (drag to copy) is Shift+drag** (Ghostty). Dragging to select inside the conversation and the input box isn't there yet (use Shift+drag or visual `y`)
 
+### Images in plugins
+
+- Plugins put PNG and GIF images in windows with `porchr.image` (kitty graphics protocol; the [plugin API reference](docs/plugin-api.md#images-porchrimage)). A GIF plays in a loop (the terminal plays it). An image shows only where its window isn't covered by a floating window
+- **Where it draws:** outside tmux, in a terminal that answers the kitty graphics query (Ghostty, kitty, …), images are placed directly, also under the text (`z < 0`). Inside tmux they are drawn with Unicode placeholder characters, which tmux moves like text; that needs `allow-passthrough` (see "In tmux") and an outer terminal that draws placeholders (Ghostty 1.4.0+, kitty 0.28.0+). Images under the text aren't drawn inside tmux. Elsewhere an image leaves a blank box
+- `[ui] images = "auto"` (default: outside tmux porchr-ui asks the terminal at start; inside tmux it reads `allow-passthrough` and the outer terminal's name from tmux, without asking) `| "always" | "never"`. Code: `src/graphics.rs` (terminal side), `src/image_api.rs` (the Lua API)
+
 ### Text language
 
 - With `lang = "ko"` at the top of the config file the text is Korean; without it, English. The shell locale is not used. porchr-ui reads it once at launch (restart it after a change). It covers `--help`, screen text, notifications, the first-run window and terminal notifications. What the agent produced (the conversation, Claude Code's warning text) stays as it is
@@ -294,6 +300,7 @@ porchr-ui doesn't change your tmux config. With tmux's defaults (checked with tm
   ```
   For another terminal use its `TERM` (`echo $TERM` outside tmux). It applies to a client when it attaches, so detach and attach again. Without it, Cmd+click works only where the terminal itself finds an address on screen (Ghostty `link-url`): not on link text, an address wrapped onto two lines or a link in a table. Claude Code inside tmux is the same
 - **`[ui] notify = "osc9"`·`"osc777"`, and copying (OSC 52) when connected over SSH:** these have to pass through tmux, so `set -g allow-passthrough on` is needed (the default is off and they vanish silently). Copying on the same computer uses `pbcopy`, so tmux doesn't matter
+- **Images in plugins (`porchr.image`):** the image data goes through tmux, so `set -g allow-passthrough on` (or `all`) is needed, and the outer terminal has to draw Unicode placeholders (Ghostty 1.4.0+, kitty 0.28.0+). With `on` tmux drops what a hidden pane or a pane in copy mode sends, so porchr-ui sends an image when its pane is visible. Images under the text aren't drawn inside tmux (tmux doesn't know about images, so they would stay behind when you switch windows)
 - **If Esc is slow:** before tmux 3.5 the default escape-time is 500 ms. `set -s escape-time 10`
 - **Ctrl+h/j/k/l window movement:** with a vim-tmux-navigator style config, add `porchr-ui` to the `is_vim` regex so Ctrl+h/j/k/l reach porchr-ui
 - **Ctrl+i:** inside tmux Ctrl+i arrives as Tab (`\t`; they are the same byte in the legacy encoding). So porchr-nvim's `Ctrl+i` (jump forward) becomes Tab (accept ghost text). To tell them apart inside tmux too, send Ctrl+i in the kitty form to porchr-ui panes only (tmux tells Ctrl+i from Tab only with `extended-keys on`, and then Ctrl keys with the Korean input source on arrive as jamo, as above):
@@ -386,7 +393,7 @@ cargo build && cargo test
 - Agents other than Claude Code (Codex, Grok, …)
 - native-mode sessions: an agent's own TUI shown in a terminal widget
 - Agent faces: animals (cat, dog, bird) showing the agent's state with kitty graphics animation
-- Pictures (kitty graphics) and sounds in the plugin API
+- Sounds in the plugin API, images as the conversation pane's and input box's background, and image boxes the conversation text flows around
 - A stable plugin API, plugin registration, install commands and a marketplace
 - Syntax highlighting in code blocks
 

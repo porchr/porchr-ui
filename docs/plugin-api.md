@@ -22,18 +22,19 @@ The default plugins are good examples: the screen bundle [porchr-code](https://g
 10. [Highlight groups, themes, icon sets](#highlight-groups-themes-icon-sets)
 11. [Mouse](#mouse)
 12. [Timers and jobs](#timers-and-jobs)
-13. [Events `porchr.on`, `porchr.on_ui`](#events-porchron-porchron_ui)
-14. [Reading](#reading)
-15. [Claims and what porchr-ui guards](#claims-and-what-porchr-ui-guards)
-16. [Conversation decoration hooks](#conversation-decoration-hooks)
-17. [Pickers `porchr.ui`](#pickers-porchrui)
-18. [Reloading `porchr.reload()`](#reloading-porchrreload)
-19. [Utilities](#utilities)
+13. [Images `porchr.image`](#images-porchrimage)
+14. [Events `porchr.on`, `porchr.on_ui`](#events-porchron-porchron_ui)
+15. [Reading](#reading)
+16. [Claims and what porchr-ui guards](#claims-and-what-porchr-ui-guards)
+17. [Conversation decoration hooks](#conversation-decoration-hooks)
+18. [Pickers `porchr.ui`](#pickers-porchrui)
+19. [Reloading `porchr.reload()`](#reloading-porchrreload)
+20. [Utilities](#utilities)
 
 ## Basics
 
 - Everything is in the global table `porchr`. Plugins use only this API; they don't connect to the core.
-- **Lua runs on events, keys, timers and jobs, not on every frame.** porchr-ui draws. The only Lua called while drawing is the decoration hooks (section 16), and their results are cached.
+- **Lua runs on events, keys, timers and jobs, not on every frame.** porchr-ui draws. The only Lua called while drawing is the decoration hooks (section 17), and their results are cached.
 - **Most functions queue work.** Actions, focus changes, notifications and answers are done after the calling Lua function returns. Buffers and windows (`porchr.buf`, `porchr.win`) change at once, so you can read back what you just wrote.
 - **Reading functions return a snapshot** made before porchr-ui called your function (`porchr.state()`, `porchr.sessions()` …). Don't change those tables. Large ones are rebuilt only when they change, so the same table may come back.
 - Table fields are Lua-style `snake_case`. A JSON `null` is `nil`.
@@ -45,7 +46,7 @@ The default plugins are good examples: the screen bundle [porchr-code](https://g
 
 porchr-ui loads only plugins whose manifest says `api = 3` (it never loads 2 and 3 together). What moved or went away:
 
-- The screens moved into plugins: the session tree, context board, status lines, answer pane, confirm and notification windows, pickers, which-key window, completion menu and search line are drawn by the screen bundle (porchr-code). porchr-ui keeps the data, the actions and the guards (section 15).
+- The screens moved into plugins: the session tree, context board, status lines, answer pane, confirm and notification windows, pickers, which-key window, completion menu and search line are drawn by the screen bundle (porchr-code). porchr-ui keeps the data, the actions and the guards (section 16).
 - Gone: `porchr.agentline` (a Lua function called every frame for the progress line: the progress line is now a plugin window drawn from `porchr.status()` and `on_ui("status")`) and `porchr.statusline`.
 - Options that moved to porchr-code's plugins (same names, defaults and meaning): `tree_width`, `tree_open`, `tree_scope` (tree), `board_width`, `board_open` (board), `hintline` (statusline).
 - `side.toggle` is `tree.toggle`. The `tree_open` / `tree_selected` fields of `porchr.state()` are gone: use `porchr.win.get("tree")`.
@@ -177,7 +178,7 @@ Binding the same mode, keys, window and menu flag again replaces the old binding
 
 ### How a key is handled
 
-1. A confirm window, the first-run window and the search line take every key first (section 15). The answer pane's minimal picker takes keys while it is shown.
+1. A confirm window, the first-run window and the search line take every key first (section 16). The answer pane's minimal picker takes keys while it is shown.
 2. If the focused Lua window is `modal`, has a text line (`prompt`) or `keys_first`: that window's keymap (any mode, current mode first) → its text line (letters and Hangul as typed, BS, Del, Ctrl+W, Ctrl+U, ←→, Home, End, Ctrl+A, Ctrl+E; Alt/Shift+Enter or Ctrl+J for a new line when `multiline`; Enter calls `on_submit`; paste) → a `modal` window swallows the rest (an unbound Esc moves the focus back to the window before it, the window stays). A `keys_first` window doesn't swallow: unbound keys go on.
 3. Otherwise: a character for a waiting char action (`m`, `f`, `r` …) → completion menu keys → counts (in modes without text) → the focused window's keymap → the mode's keymap → the built-in keymap. In modes without text, unbound arrows, Home, End move, Del is `x` and BS is `h`.
 
@@ -430,6 +431,43 @@ On by default (`porchr.opt.mouse`). Selecting text in the terminal is then Shift
 | `porchr.system(argv, opts?, fn?)` | Run a command in the background (shaped like nvim `vim.system`) → `{ id, pid, kill }` (`job:kill()`) |
 
 `porchr.system` opts: `cwd`, `env` (added to porchr-ui's environment; a value `false` removes that variable, like `GIT_DIR`), `stdin` (text), `timeout` (ms). `fn(res)` gets `{ code, signal, stdout, stderr, timed_out, truncated }` (each output stops at 1 MiB). The job runs in its own process group: it can't read the terminal, and a timeout, `kill()` or porchr-ui quitting stops the whole group. The callback comes after the output pipes close (if the command leaves a child process that keeps them open, at the timeout). A command that can't start is a Lua error. Timers and jobs of a plugin that fails while loading are removed.
+
+## Images `porchr.image`
+
+Pictures in windows, drawn with the kitty graphics protocol. porchr-ui sends the image to the terminal and places it in the window's text area; plugins only say where.
+
+| Function | Meaning |
+|---|---|
+| `porchr.image.load(path)` | Read a PNG or GIF → image id, or `nil, reason`. A relative path is taken from the plugin's folder while it loads (afterwards give an absolute path: `info(img).path`). A GIF's frames are kept, and the terminal plays them in a loop |
+| `porchr.image.info(img)` | `{ width, height, frames, path }` (pixels), or nil |
+| `porchr.image.unload(img)` | Forget it and its placements → whether it existed |
+| `porchr.image.place(img, opts)` | Place it → placement id |
+| `porchr.image.set(id, opts)` | Change only the given fields → whether it existed |
+| `porchr.image.remove(id)` | Take it away → whether it existed |
+| `porchr.image.support()` | `{ mode, under_text, cell }`: how images are drawn here (below), whether `z < 0` is drawn, the cell size in pixels `{ width, height }` (nil when the terminal doesn't say) |
+
+`place` options:
+
+| Field | Meaning |
+|---|---|
+| `win` | Required. A window name or number, or the engine windows `"input"`·`"transcript"`. The image shows while that window is drawn |
+| `row`, `col` | Where the box starts inside the window's text area (inside the frame), 0-based. Negative values start above or left of it (that part is cut) |
+| `width`, `height` | Box size: cells or `"50%"` of the text area. Default: from `row`/`col` to the end of the text area |
+| `fit` | `"contain"` (default: the whole image, aspect kept, centered), `"fill"` (stretched to the box), `"cover"` (fills the box, aspect kept, the middle is kept) |
+| `z` | Integer, default 0. `0` and above: over the text (the cells under it are blank). Below 0: under the text. Below -1073741824: also under cells that have their own background color |
+
+`support().mode`:
+
+- `"kitty"`: outside tmux, in a terminal that answered the kitty graphics query (Ghostty, kitty, …). Images are placed directly; `z < 0` works.
+- `"tmux"`: inside tmux. The image is sent through tmux (`allow-passthrough` must be `on` or `all`) and the box is filled with Unicode placeholder characters (U+10EEEE), which tmux keeps and moves like text (scrolling, switching windows). The outer terminal must draw placeholders: Ghostty 1.4.0+ or kitty 0.28.0+. **Images under the text (`z < 0`) are not drawn inside tmux** (`under_text = false`): tmux doesn't know about images, so a placed image would stay behind or move wrong when you switch windows, scroll in copy mode, or attach another client.
+- `"none"`: images aren't drawn. An image over the text leaves a blank box; one under the text isn't drawn.
+
+`[ui] images = "auto"` (default) `| "always" | "never"` in the config file picks this. `auto` asks the terminal at start outside tmux; inside tmux it doesn't ask (the answer would arrive as keys, maybe in another pane) and reads `allow-passthrough` and the outer terminal's name (`client_termtype`) from tmux instead. `always` skips the check.
+
+- An image shows only in the cells its window still has after everything is drawn: a floating window over it hides that part (floating windows also clear one cell on each side).
+- With `allow-passthrough on`, tmux drops what a hidden pane (another window, or another pane zoomed) or a pane in copy mode sends. porchr-ui sends an image's data when its pane is visible (it checks again every second), and again after a resize (attaching from another terminal).
+- Images go away when you leave for `$EDITOR` and when porchr-ui quits, and come back after `$EDITOR`.
+- Images and placements of a plugin that fails while loading are removed. `porchr.reload()` starts with none.
 
 ## Events `porchr.on`, `porchr.on_ui`
 
