@@ -121,6 +121,9 @@ TE='✻ Worked for '
 wait_count() { for _ in $(seq 1 100); do [ "$(count "$1")" -ge "$2" ] && return 0; sleep 0.1; done; return 1; }
 # 터미널 커서의 줄 (0부터), 글이 처음 보이는 화면 줄 (1부터)
 cur_y() { "${TM[@]}" display -p -t ui '#{cursor_y}'; }
+cur_x() { "${TM[@]}" display -p -t ui '#{cursor_x}'; }
+# 터미널 커서가 보이나 (1이면 보인다)
+cur_shown() { "${TM[@]}" display -p -t ui '#{cursor_flag}'; }
 line_of() { screen | grep -n -- "$1" | head -1 | cut -d: -f1; }
 # 머리줄 (porchr-ui#9): 오른쪽이 `<권한 글리프 모드> · <세션 id 8자> · <상태> · … · <세션 이름>`(이름이 없으면 이름 칸이 빈다). 트리·보드가 열려 있으면 그 칸 안
 HDR_RE='[0-9a-f]{8} · (idle|running|awaiting_permission|exited|unknown)'
@@ -1109,6 +1112,17 @@ export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/markdown.jsonl" PORCHR_FAKE_DE
 SIDB="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SIDB" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+# 빈 대화 창 (첫 질문 전): 빈 버퍼의 nvim처럼 첫 줄 첫 칸(블록 여백 2칸 뒤)에 글자 커서, 안내 줄 앞에 ▌. 움직이는 키는 그 자리 그대로
+EMPTY_HINT="질문을 입력하고 Enter"
+has "▌ $EMPTY_HINT" && fail "입력창에 있을 때 빈 대화 창의 안내 줄에는 ▌가 없다"
+keys C-k; wait_for "▌ $EMPTY_HINT" || fail "빈 대화 창으로 가면 안내 줄 앞에 ▌ (포커스가 보인다)"
+[ "$(cur_y)" = "$(( $(line_of "▌ $EMPTY_HINT") - 1 ))" ] && [ "$(cur_x)" = 2 ] && [ "$(cur_shown)" = 1 ] \
+  || fail "빈 대화 창: 글자 커서가 첫 줄 첫 칸에 보인다 (커서 $(cur_x),$(cur_y) 보임 $(cur_shown))"
+text "jGggl"; sleep 0.3
+[ "$(cur_x)" = 2 ] && has "▌ $EMPTY_HINT" || fail "빈 대화 창의 j G gg l은 커서를 옮기지 않는다 (커서 $(cur_x),$(cur_y))"
+keys C-j; wait_for "입력 · NORMAL" || fail "Ctrl+j로 입력창"
+has "▌ $EMPTY_HINT" && fail "입력창으로 돌아오면 ▌가 없다"
+pass "빈 대화 창 (porchr-nvim): Ctrl+k로 가면 첫 줄 첫 칸에 글자 커서·안내 줄 앞에 ▌, 움직이는 키는 그대로"
 text "iMarkdown으로만 답해."; keys Enter
 wait_for "$TE" || fail "턴이 끝나야 한다"
 keys Escape; keys C-k; wait_for "▌ $TE" || fail "대화 창에 들어가면 커서는 맨 아래 줄 (그 블록에 ▌)"
@@ -1229,7 +1243,7 @@ keys C-q; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 pass "화면 묶음: 테마는 porchr-code theme 플러그인, --no-plugins면 테마가 없어 색 없는 기본"
 
-# --- 투명: [ui] transparent = true면 테마의 Normal 바탕(mocha base)을 칠하지 않는다. 떠 있는 창 바탕(mocha mantle #181825)은 그대로 ---
+# --- 투명: [ui] transparent = true면 테마의 Normal 바탕(mocha base)을 칠하지 않는다. 떠 있는 창 바탕(mocha mantle #181825)은 그대로, "all"이면 그것도 ---
 MANTLE='48;2;24;24;37'
 printf "$KO"'[ui]\ntheme = "catppuccin-mocha"\ntransparent = true\n' > "$PORCHR_CONFIG"
 ui "$SIDB" --plugin "'$TMP/nvim-copy'"
@@ -1240,6 +1254,18 @@ keys Space; text ","; wait_for "세션 고르기 (" || fail "Space , 세션 고�
 sgr | grep -q "$MANTLE" || fail "떠 있는 창 바탕(NormalFloat mantle)은 그대로"
 keys Escape
 pass "투명: [ui] transparent = true면 Normal 바탕을 칠하지 않고, 떠 있는 창 바탕·글 색은 테마 그대로"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+# transparent = "all"이면 떠 있는 창 바탕(NormalFloat mantle)도 칠하지 않는다 (porchr-ui#6). 고른 줄(PmenuSel → Visual surface1) 바탕은 그대로
+printf "$KO"'[ui]\ntheme = "catppuccin-mocha"\ntransparent = "all"\n' > "$PORCHR_CONFIG"
+ui "$SIDB" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (투명 all)"
+has "transparent" && fail "transparent = \"all\"은 받는 값이다 (설정 오류 알림이 없다)"
+sgr | grep -q "$MOCHA" && fail "[ui] transparent = \"all\": mocha base 바탕을 칠하지 않는다"
+keys Space; text ","; wait_for "세션 고르기 (" || fail "Space , 세션 고르기 창 (투명 all)"
+sgr | grep -q "$MANTLE" && fail "[ui] transparent = \"all\": 떠 있는 창 바탕(mantle)도 칠하지 않는다"
+sgr | grep -q '48;2;69;71;90' || fail "고른 줄 바탕(surface1)은 그대로 칠한다"
+keys Escape
+pass "투명 all: [ui] transparent = \"all\"이면 떠 있는 창 바탕도 칠하지 않고, 고른 줄 바탕은 그대로"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 
@@ -3246,6 +3272,11 @@ SNM="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SNM"
 wait_for "┌ 입력 ─" || fail "normal 조작: 입력창 제목에 모드가 없다 (모드 없는 입력)"
 has "NORMAL" && fail "normal 조작에는 NORMAL·INSERT가 없다"
+# 빈 대화 창 (첫 질문 전): Ctrl+O로 가면 안내 줄 앞에 ▌ (블록 단위 조작의 포커스 표시, 글자 커서는 없다). Esc로 입력창
+keys C-o; wait_for "▌ 질문을 입력하고 Enter" || fail "normal 조작: 빈 대화 창으로 가면 안내 줄 앞에 ▌ (포커스가 보인다)"
+keys Escape; wait_for "Enter 보내기" || fail "빈 대화 창에서 Esc로 입력창"
+has "▌ 질문을 입력하고 Enter" && fail "입력창으로 돌아오면 ▌가 없다"
+pass "빈 대화 창 (normal 조작): Ctrl+O로 가면 안내 줄 앞에 ▌, Esc로 입력창"
 text "노멀 조작 첫 질문"; keys Enter
 wait_for "$TE" || fail "normal 조작: 바로 친 글을 Enter로 보낸다 (i 없이)"
 has "❯ 노멀 조작 첫 질문" || fail "보낸 글이 대화에"
