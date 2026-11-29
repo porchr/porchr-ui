@@ -283,7 +283,7 @@ async fn main() -> Result<()> {
     if links {
         app.state.hyperlinks = Some(shared.clone());
     }
-    let mut gfx = graphics::Gfx::new(gfx_mode, std::process::id());
+    let mut gfx = graphics::Gfx::new(gfx_mode, graphics::seed());
     if gfx_mode == graphics::Mode::Tmux {
         gfx.can_send = Some(graphics::tmux_pane_sendable);
     }
@@ -291,6 +291,12 @@ async fn main() -> Result<()> {
     let mut terminal = hyperlink::init(links, shared, app.state.gfx.clone())?;
     let mut out = std::io::stdout();
     let _ = execute!(out, EnableBracketedPaste);
+    // tmux 안 그림: 포커스 알림을 켜 둔다. 다른 터미널에서 다시 붙으면(같은 크기면 크기 바뀜이 없다) tmux가 포커스 들어옴을 보내고,
+    // 그때 그림 자료를 다시 보낸다 (graphics.rs)
+    let focus = gfx_mode == graphics::Mode::Tmux;
+    if focus {
+        let _ = execute!(out, event::EnableFocusChange);
+    }
     // Shift+Enter, 한글 상태의 Ctrl+N을 가르려면 키보드 확장이 필요하다: kitty 프로토콜. 안 되면(tmux 안) 요청하지 않고
     // 옛 방식 키 그대로 받는다 (termkeys.rs). 그때 줄바꿈은 Alt+Enter·Ctrl+J
     let keys = termkeys::KeyMode::pick(matches!(supports_keyboard_enhancement(), Ok(true)));
@@ -303,6 +309,9 @@ async fn main() -> Result<()> {
     let ratatui_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = execute!(std::io::stdout(), keys.disable());
+        if focus {
+            let _ = execute!(std::io::stdout(), event::DisableFocusChange);
+        }
         mouse_mode(false);
         ratatui_hook(info);
     }));
@@ -325,6 +334,9 @@ async fn main() -> Result<()> {
     mouse_mode(false);
     let _ = execute!(out, SetCursorStyle::DefaultUserShape);
     let _ = execute!(out, DisableBracketedPaste);
+    if focus {
+        let _ = execute!(out, event::DisableFocusChange);
+    }
     ratatui::restore();
     if result.is_ok() {
         let id = short_id(&app.state.session_id);
@@ -615,6 +627,11 @@ async fn run(
                     }
                     // 크기가 바뀌면 칸의 픽셀 크기도 (그림 맞추기)
                     TermEvent::Resize(..) => note_cell_size(),
+                    TermEvent::FocusGained => {
+                        if let Ok(mut g) = app.state.gfx.lock() {
+                            g.note_focus_in();
+                        }
+                    }
                     _ => {} // 다시 그린다
                 }
             }
@@ -732,6 +749,10 @@ async fn external_editor(
     leave_images(&app.state.gfx);
     let mut out = std::io::stdout();
     let _ = execute!(out, keys.disable(), DisableBracketedPaste, SetCursorStyle::DefaultUserShape);
+    let focus = app.state.gfx.lock().is_ok_and(|g| g.mode == graphics::Mode::Tmux);
+    if focus {
+        let _ = execute!(out, event::DisableFocusChange);
+    }
     mouse_mode(false);
     ratatui::restore();
     let status = match editor::shell_command(&editor, &path).kill_on_drop(true).spawn() {
@@ -759,6 +780,9 @@ async fn external_editor(
     ratatui::crossterm::terminal::enable_raw_mode()?;
     execute!(out, ratatui::crossterm::terminal::EnterAlternateScreen, EnableBracketedPaste)?;
     let _ = execute!(out, keys.enable());
+    if focus {
+        let _ = execute!(out, event::EnableFocusChange);
+    }
     mouse_mode(app.mouse_wanted());
     terminal.clear()?;
     reader.resume();

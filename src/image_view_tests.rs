@@ -69,7 +69,7 @@ fn tmux_draws_placeholders_and_covered_cells_drop() {
     assert_eq!(first.symbol(), crate::graphics::placeholder(0, 0, 5));
     assert_eq!(b[(72, 9)].symbol(), crate::graphics::placeholder(5, 11, 5));
     assert_eq!(first.fg, ratatui::style::Color::Indexed(1));
-    assert!(cmds.starts_with("\x1bPtmux;\x1b\x1b_Ga=t,f=100,"), "{cmds:?}");
+    assert!(cmds.starts_with(&format!("{}\x1bPtmux;\x1b\x1b_Ga=t,f=100,", crate::graphics::wrap_tmux(crate::graphics::END_LOAD))), "{cmds:?}");
     assert!(cmds.contains(&format!("a=p,U=1,i={id},p=1,c=12,r=6,C=1,q=2")), "{cmds:?}");
     // 다시 그려도 다시 보내지 않는다
     let (_, cmds) = draw(&mut h, &mut st);
@@ -95,7 +95,7 @@ fn kitty_places_directly_and_crops_covered_cells() {
     assert!(placeholders(&b).is_empty(), "표식은 빈 칸으로 바꾼다");
     assert_eq!(b[(61, 4)].symbol(), " ");
     let id = 5 << 24 | 1;
-    assert!(cmds.starts_with(&format!("\x1b_Ga=t,f=100,i={id},q=2,m=0;")), "{cmds:?}");
+    assert!(cmds.starts_with(&format!("{}\x1b_Ga=t,f=100,i={id},q=2,m=0;", crate::graphics::END_LOAD)), "{cmds:?}");
     assert!(cmds.contains(&format!("\x1b7\x1b[5;62H\x1b_Ga=p,i={id},p=257,c=12,r=6,x=0,y=0,w=16,h=8,z=0,C=1,q=2\x1b\\\x1b8")), "{cmds:?}");
     h.lua.load(r#"porchr.win.open(porchr.buf.create(), { name = "cover2", float = { relative = "screen", row = 4, col = 61, width = 6, height = 6, zindex = 45 }, focusable = false })"#).exec().unwrap();
     let (_, cmds) = draw(&mut h, &mut st);
