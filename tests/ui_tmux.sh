@@ -3,7 +3,7 @@
 # 사용자의 tmux 서버·설정은 건드리지 않는다: 따로 소켓(-L)을 쓰고 설정 파일은 읽지 않는다(-f /dev/null).
 # 코어는 옆 저장소(../porchr)의 바이너리를, 기본 플러그인은 옆 저장소(../porchr-nvim)를, 화면 묶음은 옆 저장소(../porchr-code)를 시험용 데이터 폴더에 깔아서 쓴다.
 # 확인: 여러 턴(UI로), 답 창(↑↓·숫자·Enter, 거절 이유, 글자+Enter 막기), 질문(AskUserQuestion), 계획 승인(ExitPlanMode),
-#       사용자 tmux와 비슷한 설정의 tmux에서 답 창 키(↑↓·Ctrl+N/P·숫자·Enter·Esc, 한글 상태 Ctrl+ㅜ·ㅔ·ㅊ·ㅂ, Shift+Enter 줄바꿈), 중단(Ctrl+X), UI를 껐다 켜도 기록과 에이전트가 남음, Ctrl+C는 입력만 지움, 블록 이동, 새 세션,
+#       사용자 tmux와 비슷한 설정의 tmux에서 답 창 키(↑↓·Ctrl+N/P·숫자·Enter·Esc), 중단(Ctrl+X), UI를 껐다 켜도 기록과 에이전트가 남음, Ctrl+C는 입력만 지움, 블록 이동, 새 세션,
 #       코어가 다시 뜨면 저절로 다시 붙기, Ctrl+R, 턴 도중 코어가 죽었을 때, porchr-nvim, 한글 자모,
 #       플러그인 찾기(설치된 기본 플러그인, --no-plugins, [ui] plugins, API 버전이 다른 플러그인, --plugin),
 #       창 이동(is_vim 흉내), 입력창 숨기기, 세션 트리(트리 키, 지우기 확인 창, 다른 곳에서 지운 세션, 좁은 화면, 띄운 폴더 아래 ↔ H, h l za, Ctrl+d·Ctrl+u,
@@ -443,11 +443,10 @@ pass "벨: 뒤에 있는 UI 창에 새 권한 요청이 오면 tmux 창 목록�
 keys C-q; wait_for "\[ui 끝남\]"
 
 # --- 사용자 tmux와 비슷한 설정에서 답 창 키 ---
-# 사용자 설정 파일은 읽지 않는다. 키에 닿는 옵션만 같게 둔 설정으로 따로 서버를 띄운다
+# 사용자 설정 파일은 읽지 않는다. 키에 닿는 옵션만 같게 둔 설정으로 따로 서버를 띄운다 (extended-keys는 기본값 off.
+# porchr-ui는 tmux 안에서 키보드 확장을 요청하지 않는다: 한글 상태 Ctrl 키·Shift+Enter는 바깥 터미널이 보내는 대로라 send-keys로는 볼 수 없다)
 cat > "$TMP/tmux-ext.conf" <<'CONF'
 set -g default-terminal "xterm-256color"
-set -s extended-keys on
-set -as terminal-features ",xterm*:extkeys"
 set -s escape-time 10
 set -g allow-passthrough all
 CONF
@@ -464,25 +463,14 @@ keys Up; wait_for "❯ 1. 허용" || fail "↑"
 keys C-n; wait_for "❯ 2. 이번 세션" || fail "Ctrl+N"
 keys C-n; wait_for "❯ 3. 거절" || fail "Ctrl+N 두 번"
 keys C-p; wait_for "❯ 2. 이번 세션" || fail "Ctrl+P"
-# 한글 입력 상태의 Ctrl+N/P: porchr-ui가 modifyOtherKeys 1을 요청해 tmux가 Ctrl+ㅜ를 CSI 27;5;12636~로 넘긴다
-keys C-ㅜ; wait_for "❯ 3. 거절" || fail "한글 상태 Ctrl+ㅜ도 Ctrl+N (extended-keys on이면 tmux가 Ctrl을 실어 준다)"
-keys C-ㅔ; wait_for "❯ 2. 이번 세션" || fail "한글 상태 Ctrl+ㅔ도 Ctrl+P"
 keys Escape; wait_for "Enter 보내기" || fail "Esc로 답 창에서 나와 입력창으로 가야 한다 (escape-time 10)"
 has "요청은 기다린다 (Tab 답 창으로)" || fail "나와도 요청은 기다린다 (안내는 내장 키 Tab)"
 keys Tab; wait_for "❯ 2. 이번 세션" || fail "Tab 한 번으로 답 창에 돌아오면 고른 줄이 그대로 (입력창 다음이 답 창)"
 keys 1
 wait_for "→ 허용 (porchr-ui)" || fail "숫자 1로 바로 허용"
 wait_count "$TE" 1 || fail "턴이 끝나야 한다"
-# 입력창: Shift+Enter는 줄바꿈 (modifyOtherKeys 1이면 tmux가 CSI 27;2;13~로 보낸다), 한글 상태 Ctrl+ㅊ은 Ctrl+C(입력 지우기)
-text "가나다"; keys S-Enter; text "둘째"
-wait_for "│둘째" || fail "extended-keys on인 tmux에서 Shift+Enter는 줄바꿈 (전에는 Enter로 와서 보내졌다)"
-has "│가나다" || fail "Shift+Enter 앞 줄도 입력창에"
-has "❯ 가나다" && fail "Shift+Enter로 보내면 안 된다"
-keys C-ㅊ; sleep 0.3
-has "│둘째" && fail "한글 상태 Ctrl+ㅊ은 Ctrl+C: 입력을 지운다"
-has "ㅊ" && fail "Ctrl과 같이 친 자모는 글자로 들어가지 않는다"
-pass "사용자 tmux와 같은 키 설정(extended-keys, escape-time 10): ↑↓·Ctrl+N/P·Esc·Tab·숫자, 한글 상태 Ctrl+ㅜ·ㅔ·ㅊ, Shift+Enter 줄바꿈"
-keys C-ㅂ; wait_for "\[ui 끝남\]" || fail "한글 상태 Ctrl+ㅂ은 Ctrl+Q (나가기)"
+pass "사용자 tmux와 같은 키 설정(escape-time 10, allow-passthrough all): ↑↓·Ctrl+N/P·Esc·Tab·숫자"
+keys C-q; wait_for "\[ui 끝남\]" || fail "Ctrl+Q (나가기)"
 "${TM[@]}" kill-server >/dev/null 2>&1 || true
 TM=("${TM_DEFAULT[@]}")
 
@@ -1559,8 +1547,9 @@ text "i"; wait_for "입력 · INSERT" || fail "INSERT"
 text "가나다 한글"; wait_for "│가나다 한글" || fail "한글 글자가 입력창에"
 keys M-Enter; text "둘째"; keys C-j; text "셋째"
 wait_for "│셋째" || fail "Alt+Enter·Ctrl+J는 기본값 tmux에서도 줄바꿈"
-# 한글 상태 Ctrl 키: extended-keys off면 tmux가 Ctrl을 빼고 자모만 보낸다 → 글자로 들어간다 (README)
-keys C-ㅜ; wait_for "│셋째ㅜ" || fail "기본값 tmux는 한글 상태 Ctrl+ㅜ를 맨 ㅜ로 보낸다 (README의 안내가 맞는지)"
+# 한글 상태 Ctrl 키: tmux가 C-ㅜ 키를 받으면(send-keys, extended-keys on으로 터미널에서 새 방식으로 받을 때도) 키보드 확장을 요청하지 않은
+# porchr-ui에는 Ctrl을 빼고 자모만 보낸다 → 글자로 들어간다 (README). 기본값 tmux에서 Ghostty가 옛 방식으로 보내는 ^N은 send-keys로 볼 수 없다
+keys C-ㅜ; wait_for "│셋째ㅜ" || fail "tmux가 받은 C-ㅜ 키는 맨 ㅜ로 온다 (README의 안내가 맞는지)"
 keys BSpace; sleep 0.3; has "│셋째ㅜ" && fail "BS로 ㅜ를 지운다"
 has "│둘째" || fail "Alt+Enter 줄바꿈"
 has "❯ 가나다" && fail "줄바꿈 키로 보내면 안 된다"
@@ -1569,12 +1558,12 @@ keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL"
 ESC_MS="$(python3 -c "import time; print(int((time.time() - $T0) * 1000))")"
 # 문턱은 tmux 3.5 전 기본값(500ms)을 가려낼 만큼
 [ "$ESC_MS" -lt 400 ] || fail "Esc는 0.4초 안에 먹어야 한다 (${ESC_MS}ms, escape-time $ESC_TIME. README: 3.5 전 tmux면 escape-time 10)"
-# Shift+Enter: extended-keys가 꺼져 있으면 tmux가 그냥 Enter로 보낸다 → 글이 보내진다 (README에 적는다)
+# Shift+Enter: 키보드 확장을 요청하지 않은 porchr-ui에는 tmux가 그냥 Enter로 보낸다 → 글이 보내진다 (README에 적는다)
 keys S-Enter
 wait_for "❯ 가나다 한글" || fail "기본값 tmux의 Shift+Enter는 Enter로 온다 (README의 안내가 맞는지)"
 wait_count "$TE" 1 || fail "턴이 끝나야 한다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
-pass "기본값 tmux ($TV, escape-time $ESC_TIME): 한글, Alt+Enter·Ctrl+J 줄바꿈, Esc ${ESC_MS}ms, Shift+Enter는 Enter로·한글 상태 Ctrl+ㅜ는 ㅜ로 옴 (extended-keys off), allow-passthrough off"
+pass "기본값 tmux ($TV, escape-time $ESC_TIME): 한글, Alt+Enter·Ctrl+J 줄바꿈, Esc ${ESC_MS}ms, Shift+Enter는 Enter로·tmux가 받은 C-ㅜ는 ㅜ로 옴 (extended-keys off), allow-passthrough off"
 
 # --- 백그라운드 작업 줄·effort: 첫 턴이 끝나도 남은 작업 둘(백그라운드 명령·서브에이전트)이 입력창 밑 한 줄에,
 # Space ab로 그 작업을 띄운 블록, 둘째 턴에서 다 끝나면 줄이 없다. 머리줄 모델 옆에 get_settings의 effort ---

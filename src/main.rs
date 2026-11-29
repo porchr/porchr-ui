@@ -271,15 +271,15 @@ async fn main() -> Result<()> {
     let mut terminal = hyperlink::init(links, shared)?;
     let mut out = std::io::stdout();
     let _ = execute!(out, EnableBracketedPaste);
-    // Shift+Enter, 한글 상태의 Ctrl+N을 가르려면 키보드 확장이 필요하다: kitty 프로토콜, 안 되면(tmux 안)
-    // modifyOtherKeys 1 (termkeys.rs). 둘 다 안 되는 터미널이면 Alt+Enter를 쓴다
+    // Shift+Enter, 한글 상태의 Ctrl+N을 가르려면 키보드 확장이 필요하다: kitty 프로토콜. 안 되면(tmux 안) 요청하지 않고
+    // 옛 방식 키 그대로 받는다 (termkeys.rs). 그때 줄바꿈은 Alt+Enter·Ctrl+J
     let keys = termkeys::KeyMode::pick(matches!(supports_keyboard_enhancement(), Ok(true)));
     let _ = execute!(out, keys.enable());
     // 마우스 (porchr.opt.mouse, 기본 켬): 누르기·끌기와 SGR 좌표만 (움직임은 받지 않는다: 움직일 때마다 다시 그리지 않게)
     let mouse = app.mouse_wanted();
     mouse_mode(mouse);
-    // 패닉하면 ratatui 훅(raw 모드·대체 화면)보다 먼저 끈다. modifyOtherKeys는 tmux 창에 남아서, 끄지 않으면
-    // 같은 창의 셸에 Shift+Enter가 `[27;2;13~`로 찍힌다
+    // 패닉하면 ratatui 훅(raw 모드·대체 화면)보다 먼저 마우스와 키보드 확장을 끈다. 마우스를 끄지 않으면 같은 창의 셸에
+    // 마우스 글이 찍힌다
     let ratatui_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = execute!(std::io::stdout(), keys.disable());

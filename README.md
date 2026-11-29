@@ -282,14 +282,12 @@ In the core's flows one step is one main session. Handing off, report files, the
 
 ### In tmux
 
-porchr-ui doesn't change your tmux config. With tmux's defaults (checked with tmux 3.5a and no config), Hangul, Esc (escape-time 10 ms), Alt+Enter·Ctrl+J for a new line, bell notifications (`[ui] notify = "bell"`, the default) and resizing work as they are. For the rest, add the lines below to your tmux config (the "default tmux" scene of `tests/ui_tmux.sh` pins the default behavior).
+porchr-ui doesn't change your tmux config. With tmux's defaults (checked with tmux 3.5a and no config), Hangul, Esc (escape-time 10 ms), Alt+Enter·Ctrl+J for a new line, bell notifications (`[ui] notify = "bell"`, the default) and resizing work as they are. The rest is below; where there are lines to add, add them to your tmux config (the "default tmux" scene of `tests/ui_tmux.sh` pins the default behavior).
 
-- **Shift+Enter, and Ctrl keys with the Korean input source on (Ctrl+ㅜ = Ctrl+N etc.):**
-  ```
-  set -s extended-keys on
-  set -as terminal-features ',xterm*:extkeys'
-  ```
-  Without these two lines (the default is `extended-keys off`), tmux sends Shift+Enter as plain Enter, so **the text is sent**, and sends Ctrl+ㅜ with the Korean input source on as `ㅜ` without Ctrl, so it is typed as a letter. Then use Alt+Enter·Ctrl+J for a new line, and type Ctrl keys with the English input source, or use ↓·↑ in the answer pane and lists
+- **Shift+Enter, and Ctrl keys with the Korean input source on (Ctrl+ㅜ = Ctrl+N etc.):** inside tmux porchr-ui doesn't ask for a keyboard extension, so it takes the keys tmux sends in the legacy encoding as they are (see "Keyboard extensions" below). What arrives depends on the outer terminal and your tmux config. What we saw with Ghostty 1.4.0 and tmux 3.5a:
+  - **The default (`extended-keys off`), recommended:** tmux doesn't ask the terminal for the new encoding, so Ghostty sends the legacy one. Ctrl+ㅜ with the Korean input source on arrives as Ctrl+N too. Shift+Enter arrives as the same byte as Enter, so **the text is sent**: for a new line use Alt+Enter·Ctrl+J, or have the terminal send Alt+Enter's bytes for Shift+Enter (Ghostty `keybind = shift+enter=text:\x1b\r`)
+  - **With `set -s extended-keys on` (and `extkeys` in `terminal-features`):** tmux takes keys from the terminal in the new encoding and turns them into the legacy one for porchr-ui, which didn't ask for more. Keys the legacy encoding doesn't have lose their modifiers: Ctrl+ㅜ with the Korean input source on arrives as `ㅜ` without Ctrl, so it is typed as a letter. Then type Ctrl keys with the English input source, or use ↓·↑ in the answer pane and lists
+  - Keys the legacy encoding doesn't have, like Ctrl+Enter, Ctrl+Tab and Ctrl+digit, lose their modifiers inside tmux (outside tmux they work in a terminal with the kitty protocol)
 - **Cmd+click on links (OSC 8):** tmux 3.4+ keeps porchr-ui's hyperlinks, but passes them to the outer terminal only if that terminal has the `hyperlinks` feature, which tmux's defaults don't give `xterm*`. For Ghostty (`TERM=xterm-ghostty`):
   ```
   set -as terminal-features ',xterm-ghostty:hyperlinks'
@@ -298,7 +296,7 @@ porchr-ui doesn't change your tmux config. With tmux's defaults (checked with tm
 - **`[ui] notify = "osc9"`·`"osc777"`, and copying (OSC 52) when connected over SSH:** these have to pass through tmux, so `set -g allow-passthrough on` is needed (the default is off and they vanish silently). Copying on the same computer uses `pbcopy`, so tmux doesn't matter
 - **If Esc is slow:** before tmux 3.5 the default escape-time is 500 ms. `set -s escape-time 10`
 - **Ctrl+h/j/k/l window movement:** with a vim-tmux-navigator style config, add `porchr-ui` to the `is_vim` regex so Ctrl+h/j/k/l reach porchr-ui
-- **Ctrl+i:** inside tmux porchr-ui asks for modifyOtherKeys 1 (see "Keyboard extensions"), and Ctrl+i arrives as Tab (`\t`). So porchr-nvim's `Ctrl+i` (jump forward) becomes Tab (accept ghost text). To tell them apart inside tmux too, send Ctrl+i in the kitty form to porchr-ui panes only (tmux tells Ctrl+i from Tab only with `extended-keys on`):
+- **Ctrl+i:** inside tmux Ctrl+i arrives as Tab (`\t`; they are the same byte in the legacy encoding). So porchr-nvim's `Ctrl+i` (jump forward) becomes Tab (accept ghost text). To tell them apart inside tmux too, send Ctrl+i in the kitty form to porchr-ui panes only (tmux tells Ctrl+i from Tab only with `extended-keys on`, and then Ctrl keys with the Korean input source on arrive as jamo, as above):
   ```
   bind -n C-i if -F '#{==:#{pane_current_command},porchr-ui}' 'send-keys -H 1b 5b 31 30 35 3b 35 75' 'send-keys C-i'
   ```
@@ -306,9 +304,9 @@ porchr-ui doesn't change your tmux config. With tmux's defaults (checked with tm
 
 ### Keyboard extensions
 
-- If the terminal supports the kitty keyboard protocol, porchr-ui uses it; otherwise (inside tmux, terminals without kitty) it asks for xterm modifyOtherKeys 1. It turns them off on exit, before `$EDITOR` and on a panic
-- tmux with `extended-keys on` then sends Ctrl+letter (n [ h …), Alt+key, Tab and Esc as before, and the other modified keys (Ctrl+ㅜ with the Korean input source on, Shift+Enter, Ctrl+Enter, Ctrl+Tab, Ctrl+digit·symbol, Shift+Tab) as `CSI 27;modifier;code~`. So they become the same keys as outside tmux (kitty). Only Shift+Space and Shift+BS are still turned into Space and BS (Space is the leader)
-- The original crossterm drops that form, so porchr-ui uses a patched copy (`vendor/crossterm/PORCHR.md`)
+- If the terminal supports the kitty keyboard protocol, porchr-ui turns it on (and off on exit, before `$EDITOR` and on a panic). Then keys like Shift+Enter, Ctrl+Enter and Ctrl+ㅜ with the Korean input source on arrive told apart
+- Otherwise (inside tmux, terminals without kitty) it asks for nothing and takes the legacy keys as they are. The legacy encoding doesn't have Ctrl+ㅜ with the Korean input source on, Shift+Enter, Ctrl+Enter, Ctrl+Tab or Ctrl+digit, or sends them as other keys (see "In tmux" above). It doesn't ask for xterm modifyOtherKeys: crossterm can't read the `CSI 27;modifier;code~` form tmux sends with it
+- Shift+Space and Shift+BS are taken as Space and BS (Space is the leader even with Shift held)
 - **Hangul jamo typed with Ctrl become the English key at the same place on the Dubeolsik layout**, before any key handling (Ctrl+ㅜ → Ctrl+n, Ctrl+ㅃ → Ctrl+Shift+q). Jamo without Ctrl stay text (a bare `ㅜ` in the answer pane is not an answer). But with `porchr.opt.hangul_keys = true` (default false; porchr-nvim turns it on), the keymaps of modes that don't take text read jamo without Ctrl as the English key at the same place too (`ㅇㅇ` = `dd`), and so do modes that take text when the focus is outside the input box or while a multi-key mapping waits for its next key (normal controls: `ㅂ` = `q` in the tree, `Ctrl+X ㄴ` = `Ctrl+X s`). Code: `src/termkeys.rs`
 - **Shift letters (`A` `I` `V` …) with the Korean input source on can't be told apart:** the terminal drops Shift and sends only the jamo. To use NORMAL and the answer pane in English, switch the macOS input source with the plugin API `porchr.on_ui` (called when the mode or focus changes). porchr doesn't switch input sources; an example with macism is in the [porchr-nvim README](https://github.com/porchr/porchr-nvim), "CJK input methods"
 
@@ -318,7 +316,7 @@ porchr-ui doesn't change your tmux config. With tmux's defaults (checked with tm
 
 ### Key log
 
-- With `PORCHR_UI_KEYLOG=<file>`, porchr-ui appends each terminal event it receives, with the focus at that moment, as one line to that file (the first line has `enhanced`, `keys` (kitty·modifyOtherKeys1), `TERM` and `TMUX`). Use it to see in what shape keys arrive through the terminal, the input method and tmux. It records the keys before the jamo conversion. What you type is written as it is, so turn it on only for diagnosis. Code: `src/keylog.rs`
+- With `PORCHR_UI_KEYLOG=<file>`, porchr-ui appends each terminal event it receives, with the focus at that moment, as one line to that file (the first line has `enhanced`, `keys` (kitty·legacy), `TERM` and `TMUX`). Use it to see in what shape keys arrive through the terminal, the input method and tmux. It records the keys before the jamo conversion. What you type is written as it is, so turn it on only for diagnosis. Code: `src/keylog.rs`
 
 ## Plugins
 
