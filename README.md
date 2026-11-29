@@ -287,7 +287,7 @@ porchr-ui doesn't change your tmux config. With tmux's defaults (checked with tm
 - **Shift+Enter, and Ctrl keys with the Korean input source on (Ctrl+ㅜ = Ctrl+N etc.):** inside tmux porchr-ui doesn't ask for a keyboard extension, so it takes the keys tmux sends in the legacy encoding as they are (see "Keyboard extensions" below). What arrives depends on the outer terminal and your tmux config. What we saw with Ghostty 1.4.0 and tmux 3.5a:
   - **The default (`extended-keys off`), recommended:** tmux doesn't ask the terminal for the new encoding, so Ghostty sends the legacy one. Ctrl+ㅜ with the Korean input source on arrives as Ctrl+N too. Shift+Enter arrives as the same byte as Enter, so **the text is sent**: for a new line use Alt+Enter·Ctrl+J, or have the terminal send Alt+Enter's bytes for Shift+Enter (Ghostty `keybind = shift+enter=text:\x1b\r`)
   - **With `set -s extended-keys on` (and `extkeys` in `terminal-features`):** tmux takes keys from the terminal in the new encoding and turns them into the legacy one for porchr-ui, which didn't ask for more. Keys the legacy encoding doesn't have lose their modifiers: Ctrl+ㅜ with the Korean input source on arrives as `ㅜ` without Ctrl, so it is typed as a letter. Then type Ctrl keys with the English input source, or use ↓·↑ in the answer pane and lists
-  - Keys the legacy encoding doesn't have, like Ctrl+Enter, Ctrl+Tab and Ctrl+digit, lose their modifiers inside tmux (outside tmux they work in a terminal with the kitty protocol)
+  - Keys the legacy encoding doesn't have, like Ctrl+Enter, Ctrl+Tab and Ctrl+digit, lose their modifiers or arrive as other keys inside tmux (outside tmux they work in a terminal with the kitty protocol)
 - **Cmd+click on links (OSC 8):** tmux 3.4+ keeps porchr-ui's hyperlinks, but passes them to the outer terminal only if that terminal has the `hyperlinks` feature, which tmux's defaults don't give `xterm*`. For Ghostty (`TERM=xterm-ghostty`):
   ```
   set -as terminal-features ',xterm-ghostty:hyperlinks'
@@ -400,6 +400,6 @@ cargo build && cargo test
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE). Code taken from Neovim·Vim and crossterm: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Apache-2.0. See [LICENSE](LICENSE). Code taken from Neovim·Vim: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 [config]: https://github.com/porchr/porchr/blob/main/docs/config.md

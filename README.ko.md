@@ -287,7 +287,7 @@ porchr-ui는 tmux 설정을 고치지 않는다. 기본값 tmux(설정 없는 tm
 - **Shift+Enter, 한글 입력 상태의 Ctrl 키(Ctrl+ㅜ = Ctrl+N 등):** tmux 안의 porchr-ui는 키보드 확장을 요청하지 않아서 tmux가 옛 방식으로 보내는 키를 그대로 받는다 (아래 "키보드 확장"). 그래서 무엇이 오는지는 바깥 터미널과 tmux 설정에 달렸다. Ghostty 1.4.0과 tmux 3.5a에서 본 것:
   - **기본값(`extended-keys off`), 권하는 것:** tmux가 터미널에 새 방식을 요청하지 않아서 Ghostty가 옛 방식으로 보낸다. 한글 상태의 Ctrl+ㅜ도 Ctrl+N으로 온다. Shift+Enter는 Enter와 같은 바이트로 와서 **글이 보내진다**: 줄바꿈은 Alt+Enter·Ctrl+J, 또는 터미널에서 Shift+Enter를 Alt+Enter 바이트로 보낸다 (Ghostty `keybind = shift+enter=text:\x1b\r`)
   - **`set -s extended-keys on`(과 `terminal-features`의 `extkeys`)이면:** tmux가 터미널에서 새 방식으로 받고, 요청하지 않은 porchr-ui에는 옛 방식으로 바꿔 보낸다. 옛 방식에 없는 키는 수식이 빠진다: 한글 상태의 Ctrl+ㅜ는 Ctrl을 빼고 `ㅜ`로 와서 글자로 들어간다. 그때는 Ctrl 키를 영문 상태로 치거나 답 창·목록에서는 ↓·↑를 쓴다
-  - Ctrl+Enter·Ctrl+Tab·Ctrl+숫자처럼 옛 방식에 없는 키는 tmux 안에서는 수식이 빠진다 (tmux 밖 kitty 프로토콜 터미널에서는 된다)
+  - Ctrl+Enter·Ctrl+Tab·Ctrl+숫자처럼 옛 방식에 없는 키는 tmux 안에서는 수식이 빠지거나 다른 키로 온다 (tmux 밖 kitty 프로토콜 터미널에서는 된다)
 - **링크 Cmd+클릭 (OSC 8):** tmux 3.4 이상은 porchr-ui의 하이퍼링크를 받아 두지만, 바깥 터미널에 `hyperlinks` 기능이 있을 때만 넘긴다 (tmux 기본값의 `xterm*`에는 없다). Ghostty(`TERM=xterm-ghostty`)면:
   ```
   set -as terminal-features ',xterm-ghostty:hyperlinks'
@@ -400,6 +400,6 @@ cargo build && cargo test
 
 ## 라이선스
 
-Apache-2.0. [LICENSE](LICENSE)를 본다. Neovim·Vim과 crossterm에서 가져온 코드는 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Apache-2.0. [LICENSE](LICENSE)를 본다. Neovim·Vim에서 가져온 코드는 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 [config]: https://github.com/porchr/porchr/blob/main/docs/config.ko.md
