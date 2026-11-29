@@ -73,11 +73,22 @@ pub struct Sounds {
     next_play: u64,
     /// 읽는 중인 플러그인 (번호, 폴더)
     pub loading: Option<(usize, PathBuf)>,
+    /// 명령 없이 적기만 한 소리 (파일, 소리 크기): 단위 시험의 기본 명령(`program`이 빈 것)이 진짜 소리를 내지 않게
+    pub log: Vec<(PathBuf, f64)>,
 }
 
+#[cfg(not(test))]
 impl Default for Sounds {
     fn default() -> Self {
         Sounds::with_player(Player::detect())
+    }
+}
+
+/// 단위 시험에서는 소리를 내지 않는다: 낸 것을 `log`에 적기만 한다 (화면 시험은 진짜 바이너리라 PATH의 가짜 명령으로 본다)
+#[cfg(test)]
+impl Default for Sounds {
+    fn default() -> Self {
+        Sounds::with_player(Some(Player { name: "afplay", program: PathBuf::new() }))
     }
 }
 
@@ -89,7 +100,7 @@ impl Drop for Sounds {
 
 impl Sounds {
     pub fn with_player(player: Option<Player>) -> Sounds {
-        Sounds { player, files: BTreeMap::new(), next_file: 0, playing: Default::default(), next_play: 0, loading: None }
+        Sounds { player, files: BTreeMap::new(), next_file: 0, playing: Default::default(), next_play: 0, loading: None, log: vec![] }
     }
 
     pub fn drop_owner(&mut self, i: usize) {
@@ -123,6 +134,11 @@ impl Sounds {
         let player = self.player.clone().ok_or_else(|| t!("sound.no_player").into_owned())?;
         if self.playing() >= MAX_PLAYING {
             return Err(t!("sound.busy", max = MAX_PLAYING).into_owned());
+        }
+        if player.program.as_os_str().is_empty() {
+            self.next_play += 1;
+            self.log.push((file.to_path_buf(), volume));
+            return Ok(self.next_play);
         }
         let mut cmd = Command::new(&player.program);
         cmd.args(player.args(file, volume)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());

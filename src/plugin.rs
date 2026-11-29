@@ -396,7 +396,7 @@ pub struct PluginHost {
     /// 플러그인이 읽고 놓은 그림 (`porchr.image`, image_api.rs). `UiState::images`도 같은 것을 가리킨다
     images: Rc<RefCell<crate::image_api::Images>>,
     /// 플러그인이 읽은 소리와 나는 소리 (`porchr.sound`, sound.rs). 호스트와 같이 버리면 나는 소리를 끈다 (다시 읽기·끝낼 때)
-    #[allow(dead_code)]
+    #[cfg_attr(not(test), allow(dead_code))]
     sounds: Rc<RefCell<crate::sound::Sounds>>,
     /// 끝난 작업을 받는 쪽 (main.rs 고리가 한 번 가져간다)
     job_rx: Option<tokio::sync::mpsc::UnboundedReceiver<crate::jobs::JobDone>>,
@@ -582,6 +582,12 @@ fn lua_err(e: mlua::Error) -> anyhow::Error {
 }
 
 impl PluginHost {
+    /// 시험: 플러그인이 낸 소리 (파일, 소리 크기). 시험 빌드의 소리는 명령 없이 적기만 한다
+    #[cfg(test)]
+    pub fn sounds_played(&self) -> Vec<(std::path::PathBuf, f64)> {
+        self.sounds.borrow().log.clone()
+    }
+
     /// 플러그인들을 읽는다. 하나라도 오류면 Err (시험용: main.rs는 하나씩 버리는 [`PluginHost::load_each`])
     #[cfg(test)]
     pub fn load(sources: &[PluginSource]) -> Result<Self> {
