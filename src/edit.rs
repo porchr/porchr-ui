@@ -545,6 +545,9 @@ pub enum Cmd {
     /// `u` `Ctrl+r`
     Undo,
     Redo,
+    /// `g-` `g+`: 바꾼 차례로 앞·뒤 글 상태 (실행 취소 나무의 갈래를 건너 간다)
+    UndoOlder,
+    UndoNewer,
     /// visual에서 `o` `O`: 고른 범위의 다른 끝으로
     VisualSwap,
     /// visual에서 `O`: 블록이면 같은 줄의 다른 모서리로, 아니면 `o`와 같다
@@ -625,6 +628,8 @@ impl Cmd {
         Cmd::Repeat,
         Cmd::Undo,
         Cmd::Redo,
+        Cmd::UndoOlder,
+        Cmd::UndoNewer,
         Cmd::VisualSwap,
         Cmd::VisualSwapCorner,
         Cmd::PasteAfterInner,
@@ -710,6 +715,8 @@ impl Cmd {
             Cmd::Repeat => "edit.repeat",
             Cmd::Undo => "edit.undo",
             Cmd::Redo => "edit.redo",
+            Cmd::UndoOlder => "edit.undo_older",
+            Cmd::UndoNewer => "edit.undo_newer",
             Cmd::VisualSwap => "visual.swap",
             Cmd::VisualSwapCorner => "visual.swap_corner",
             Cmd::PasteAfterInner => "edit.paste_after_inner",
@@ -775,6 +782,8 @@ impl Cmd {
             Cmd::Repeat => t!("edit.cmd_repeat"),
             Cmd::Undo => t!("edit.cmd_undo"),
             Cmd::Redo => t!("edit.cmd_redo"),
+            Cmd::UndoOlder => t!("edit.cmd_undo_older"),
+            Cmd::UndoNewer => t!("edit.cmd_undo_newer"),
             Cmd::VisualSwap => t!("edit.cmd_visual_swap"),
             Cmd::VisualSwapCorner => t!("edit.cmd_visual_swap_corner"),
             Cmd::PasteAfterInner => t!("edit.cmd_paste_after_inner"),

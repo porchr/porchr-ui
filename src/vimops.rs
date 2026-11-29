@@ -488,6 +488,12 @@ impl UiState {
                     }
                 }
             }
+            Cmd::UndoOlder | Cmd::UndoNewer => {
+                let step = if c == Cmd::UndoOlder { -(n as isize) } else { n as isize };
+                if !self.input.undo_time(step) {
+                    self.notify(if c == Cmd::UndoOlder { t!("vimops.oldest_change") } else { t!("vimops.newest_change") });
+                }
+            }
             Cmd::VisualSwap => self.input.visual_swap(),
             Cmd::VisualSwapCorner => self.input.visual_swap_corner(),
             Cmd::UndoLine => self.undo_line(),
