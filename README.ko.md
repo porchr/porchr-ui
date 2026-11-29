@@ -119,6 +119,7 @@ porchr ui [SESSION] [OPTIONS]
 - **단어 키:** 입력창에서 Alt+← / Alt+B는 단어 처음(`motion.word_prev`), Alt+→ / Alt+F는 단어 끝 뒤(`motion.word_end_after`, 셸·macOS의 Option+→. 단어 갈래는 nvim과 같다. 글을 받지 않는 모드와 대화 창에서는 `e`). Ghostty는 Option+← →를 기본 키(`alt+arrow_left=esc:b`)로 Alt+B·Alt+F로 보내고, Option+B·F는 `macos-option-as-alt`를 켰을 때 Alt로 온다. 플러그인이 내장 전역 키를 꺼도 이 키는 남는다
 - `porchr.opt.normal_after_submit` (기본 false): 글을 받는 모드(INSERT)에서 보내고 코어가 받으면 normal로 (턴이 도는 중이라 못 보냈으면 그대로). `porchr.opt.autoindent`·`porchr.opt.shiftwidth`: nvim autoindent·smarttab 같은 들여쓰기
 - **`$EDITOR`:** `editor.open`은 입력창 글을 `$VISUAL`·`$EDITOR`(없으면 nvim, vi)로 편집한다. 화면과 키 읽기를 넘겨주고 그동안 코어 이벤트는 계속 받는다. 편집기가 0으로 끝나면 입력창 글이 바뀐다 (실행 취소 한 번, 보내지 않는다). 코드: `src/editor.rs`, `src/main.rs`의 `external_editor`
+- **질문에 그림 (Claude Code처럼):** 그림 파일 경로를 붙여 넣거나 터미널에 파일을 끌어 놓으면(경로를 붙여 넣는다) 입력창에 경로 대신 `[Image #1]` (PNG·JPEG·GIF·WebP). `input.paste_image`는 클립보드 그림을 붙인다 (porchr-nvim INSERT `Alt+v`, porchr-code normal 조작 `Ctrl+V`. macOS `osascript`, Linux `wl-paste`·`xclip`). 보내면 친 글 그대로와 그 뒤에 자리 글이 남은 그림이 간다 (`[Image #1]`을 지우면 그 그림은 가지 않는다). 코어는 그림을 세션 폴더(`images/`)에 두고, 대화 창은 질문 밑에 그림마다 한 줄 (`[Image #1] 16×16 png`, porchr-code는 옆에 그림도). 자세한 것은 [플러그인 API](docs/plugin-api.ko.md) ("입력창 그림"). 코드: `src/attach.rs`
 
 ### 답 창
 
@@ -275,7 +276,7 @@ porchr 밖(터미널)에서 만든 Claude Code 세션이나, 지운 porchr 세�
 
 ### 플러그인 그림
 
-- 플러그인은 `porchr.image`로 PNG·GIF 그림을 창 안에 놓는다 (kitty graphics protocol, [플러그인 API 설명](docs/plugin-api.ko.md#그림-porchrimage)). GIF는 끝없이 돈다 (터미널이 돌린다). 그림은 그 창이 떠 있는 창에 덮이지 않은 곳에만 보인다
+- 플러그인은 `porchr.image`로 PNG·GIF·JPEG·WebP 그림을 창 안에 놓는다 (kitty graphics protocol, [플러그인 API 설명](docs/plugin-api.ko.md#그림-porchrimage)). GIF는 끝없이 돈다 (터미널이 돌린다). 그림은 그 창이 떠 있는 창에 덮이지 않은 곳에만 보인다
 - **어디서 그리나:** tmux 밖에서 kitty graphics 물음에 답하는 터미널(Ghostty, kitty 등)이면 바로 놓는다. 글 아래(`z < 0`)도 된다. tmux 안에서는 유니코드 자리 글자로 그리고 tmux가 글처럼 옮긴다: `allow-passthrough`("tmux에서")와 자리 글자를 그리는 바깥 터미널(Ghostty 1.4.0 이상, kitty 0.28.0 이상)이 있어야 한다. tmux 안에서는 글 아래 그림을 그리지 않는다. 그 밖에는 빈 상자
 - `[ui] images = "auto"`(기본: tmux 밖이면 켤 때 터미널에 묻고, tmux 안이면 묻지 않고 tmux에 `allow-passthrough`와 바깥 터미널 이름을 읽는다) `| "always" | "never"`. 코드: `src/graphics.rs`(터미널 쪽), `src/image_api.rs`(Lua API)
 - **대화 창 안 그림 상자:** 대화 창에 `float = "left" | "right"`로 놓으면 대화 글이 비켜 흐르는 그림 상자가 된다: 상자 옆 줄은 좁고 아래는 다시 창 폭이다. 상자는 대화 글의 일부라 같이 스크롤한다 (기본은 대화 끝, 처음이나 블록에도). 복사·찾기·커서는 상자가 없을 때와 같은 글을 본다. tmux 안에서는 자리 글자로 그려서 거기서도 된다. 코드: `src/boxflow.rs`

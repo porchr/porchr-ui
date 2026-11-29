@@ -104,7 +104,7 @@ fn the_plugin_draws_the_turn_end_line() {
     let mut st = UiState::new("s".into(), "/w".into(), None);
     h.start(&mut st);
     st.transcript.items = vec![
-        Item::User { text: "질문".into(), message_id: None },
+        Item::User { text: "질문".into(), message_id: None, images: vec![] },
         Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true, took_ms: Some(3_000), at_ms: Some(1_763_400_000_000) },
     ];
     st.transcript.seqs = vec![1, 2];
@@ -154,4 +154,74 @@ fn background_option_places_images_under_the_text() {
     assert!(notes.iter().any(|m| m.contains("배경 그림")), "{notes:?}");
     h.fire_ui(&mut st, Rect::new(0, 0, 90, 24));
     assert_eq!(st.images.borrow().placements().count(), 1, "화면 크기가 바뀌어도 한 번만");
+}
+
+/// 질문에 붙인 그림 상자 (images.lua): 높이는 옵션 칸 수(기본 8), 폭은 그림 비율대로 (칸 크기를 모르면 1:2), 대화 창 폭의 1/3까지.
+/// file:// 주소를 푼다. 그림을 그리지 않는 곳(시험은 none)에서는 놓지 않는다 (놓기는 화면 시험이 tmux 안에서 본다)
+#[test]
+fn prompt_image_boxes() {
+    let mut h = host(None);
+    let m: Table = h.lua.load(r#"return require("porchr_code.transcript.images")"#).eval().unwrap();
+    let size: Function = m.get("size").unwrap();
+    let cell = h.lua.create_table().unwrap();
+    cell.set("width", 8).unwrap();
+    cell.set("height", 16).unwrap();
+    assert_eq!(size.call::<(u32, u32)>((16, 16, mlua::Value::Nil, 8, 100)).unwrap(), (16, 8), "칸 크기를 모르면 칸 높이 = 폭 두 배");
+    assert_eq!(size.call::<(u32, u32)>((8, 4, cell.clone(), 8, 100)).unwrap(), (32, 8));
+    assert_eq!(size.call::<(u32, u32)>((1000, 10, cell, 8, 90)).unwrap(), (30, 8), "넓은 그림은 대화 창 폭의 1/3까지");
+    let path: Function = m.get("path_of").unwrap();
+    assert_eq!(path.call::<String>("file:///s/images/a%20b.png").unwrap(), "/s/images/a b.png");
+    assert_eq!(path.call::<String>("file://localhost/x.png").unwrap(), "/x.png");
+    assert_eq!(path.call::<Option<String>>("https://x/y.png").unwrap(), None);
+    let dir = crate::testdir::TestDir::new("code-prompt-images");
+    let pic = dir.join("1.png");
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/plugins/image/pic.png"), &pic).unwrap();
+    let mut st = UiState::new("s".into(), "/".into(), None);
+    h.start(&mut st);
+    let link = porchr_proto::ContentChunk {
+        content: porchr_proto::ContentBlock::ResourceLink(porchr_proto::ResourceLink { uri: format!("file://{}", pic.display()), name: "Image #1".into(), mime_type: Some("image/png".into()) }),
+        message_id: None,
+        meta: None,
+    };
+    for (seq, body) in [(1, EventBody::UserMessageChunk(porchr_proto::ContentChunk::text("[Image #1] 무엇?", None))), (2, EventBody::UserMessageChunk(link))] {
+        let v = serde_json::to_value(porchr_proto::Event { seq, session_id: "s".into(), ts: seq, body }).unwrap();
+        let ev: porchr_proto::RawEvent = serde_json::from_value(v).unwrap();
+        st.apply_event(&ev);
+        h.on_event(&ev, &mut st);
+    }
+    assert_eq!(st.images.borrow().placements().count(), 0, "그리는 길이 none이면 상자를 놓지 않는다 (엔진의 그림 한 줄만)");
+    let scr = drawn(&mut h, &mut st, 80, 12);
+    assert!(scr.contains("[Image #1] 16×8 png"), "{scr}");
+    // 그리는 곳이라 치고 (시험의 그리는 길은 none: 전역이라 바꾸지 않는다) 놓기·되감기·세션 바꾸기·한도
+    h.lua.load(r#"local m = require("porchr_code.transcript.images"); m.drawable = function() return true end; m.max = 2"#).exec().unwrap();
+    let count = |h: &PluginHost| h.lua.load(r#"return require("porchr_code.transcript.images").count()"#).eval::<u32>().unwrap();
+    let feed = |h: &mut PluginHost, st: &mut UiState, sid: &str, seq: u64, body: EventBody| {
+        let v = serde_json::to_value(porchr_proto::Event { seq, session_id: sid.into(), ts: seq, body }).unwrap();
+        let ev: porchr_proto::RawEvent = serde_json::from_value(v).unwrap();
+        h.on_event(&ev, st);
+    };
+    let img = |name: &str| {
+        EventBody::UserMessageChunk(porchr_proto::ContentChunk {
+            content: porchr_proto::ContentBlock::ResourceLink(porchr_proto::ResourceLink { uri: format!("file://{}", pic.display()), name: name.into(), mime_type: Some("image/png".into()) }),
+            message_id: None,
+            meta: None,
+        })
+    };
+    feed(&mut h, &mut st, "s", 2, img("Image #1"));
+    feed(&mut h, &mut st, "s", 2, img("Image #1"));
+    assert_eq!(count(&h), 1, "같은 이벤트를 다시 받아도 한 번");
+    let placed: Vec<_> = st.images.borrow().placements().map(|p| (p.float, p.anchor, p.session.clone(), p.height.map(|l| l.of(100)))).collect();
+    assert_eq!(placed, vec![(Some(crate::boxflow::Side::Right), crate::image_api::Anchor::Seq(2), Some("s".to_string()), Some(8))]);
+    feed(&mut h, &mut st, "s", 3, EventBody::TurnRewound(porchr_proto::TurnRewound { prompt_seq: 1, text: "[Image #1] 무엇?".into() }));
+    assert_eq!((count(&h), st.images.borrow().placements().count()), (0, 0), "되감은 턴의 상자는 치운다");
+    feed(&mut h, &mut st, "s", 5, img("Image #1"));
+    st.session_id = "t".into();
+    h.fire_ui(&mut st, Rect::new(0, 0, 80, 12));
+    assert_eq!(count(&h), 0, "세션을 바꾸면 앞 세션 상자는 치운다");
+    for seq in [7, 8, 9] {
+        feed(&mut h, &mut st, "t", seq, img("Image #1"));
+    }
+    assert_eq!(count(&h), 2, "한도(시험은 2)를 넘으면 오래된 것부터 치운다");
+    let anchors: Vec<_> = st.images.borrow().placements().map(|p| p.anchor).collect();
+    assert_eq!(anchors, vec![crate::image_api::Anchor::Seq(8), crate::image_api::Anchor::Seq(9)]);
 }

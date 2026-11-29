@@ -45,6 +45,7 @@
 #       멈춘 턴의 글을 입력창으로(porchr#27: 생각만 나온 턴을 빈 입력창에서 멈추면 대화 창에서 빼고 입력창에, 다시 그리기·세션 바꾸기·다시 띄우기, 그대로 두는 때)
 #       세션 고르기 창 폴더 묶기(porchr-code#1), 트리 지금 세션 줄 바탕(porchr-code#2: 포커스와 상관없이, 커서 줄이 이긴다, 테마 둘), 세션 정보 창 토큰(porchr#28: 모델마다·sub 합·옛 판)
 #       그림(porchr#24: 떠 있는 창 안 그림의 자리 글자·덮인 칸·never면 빈 상자, 대화 글이 비켜 흐르는 그림 상자·오른쪽·왼쪽·대화 처음·끝, 소리)
+#       입력창 그림(porchr#30: 경로 붙여 넣기·끌어 놓기·클립보드 Alt+V·Ctrl+V → [Image #N], 보낸 글의 그림 블록·세션 폴더 images/, 대화 창 그림 한 줄·상자)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -3997,6 +3998,124 @@ Y0=$(( $(line_of "w001") - 1 ))
 [ -z "$(cells_of "$Y0" 89 100 | tr -d ' ')" ] || fail "never면 상자 자리는 빈 칸: '$(cells_of "$Y0" 0 100)'"
 pass "그림 상자: images = never면 그리지 않고 자리만 (글 배치는 같다)"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+
+# --- 입력창 그림 (porchr#30): 그림 파일 경로를 붙여 넣으면(터미널에 파일을 끌어 놓아도 경로 붙여 넣기) 입력창에 [Image #N] 자리 글,
+#     클립보드 그림은 porchr-nvim INSERT Alt+V·normal 조작(porchr-code keymap) Ctrl+V (macOS osascript, Linux wl-paste·xclip: 시험은 PATH 앞
+#     가짜 명령이 정해 둔 답을 낸다). 보내면 코어가 그림을 세션 폴더 images/에 두고 claude에는 글 뒤 base64 그림 블록 (원본 in 줄), 대화 창은
+#     사용자 글 밑에 그림마다 한 줄(`[Image #1] 16×16 png`)과 porchr-code transcript의 그림 상자 (tmux 안 자리 글자, 사용자 블록 오른쪽).
+#     그림이 아닌 경로는 글로 붙고, 자리 글을 지운 그림은 보내지 않는다 ---
+mkpng() {
+  python3 -I - "$@" <<'PY'
+import struct, sys, zlib
+path, w, h, r, g, b = sys.argv[1], *map(int, sys.argv[2:7])
+raw = b"".join(b"\x00" + bytes((r, g, b)) * w for _ in range(h))
+def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+PY
+}
+IMGD="$TMP/img dir"; mkdir -p "$IMGD"
+mkpng "$IMGD/red 1.png" 16 16 255 0 0
+mkpng "$TMP/blue.png" 8 4 0 0 255
+printf 'not an image\n' > "$TMP/notes.txt"
+# 가짜 클립보드: osascript(macOS)는 받은 인자를 적고 clip.out을 그대로 낸다 (진짜는 그림이면 «data PNGf<16진수>», 파일이면 스크립트가 낸 "file:<경로>"),
+# wl-paste·xclip(Linux)은 clip.png 바이트
+CLIPBIN="$TMP/clip-bin"; mkdir -p "$CLIPBIN"; : > "$TMP/osascript.log"
+printf '#!/bin/sh\necho "$*" >> "%s"\ncat "%s"\n' "$TMP/osascript.log" "$TMP/clip.out" > "$CLIPBIN/osascript"
+for p in wl-paste xclip; do printf '#!/bin/sh\ncat "%s"\n' "$TMP/clip.png" > "$CLIPBIN/$p"; done
+chmod +x "$CLIPBIN"/*
+clip_png() { cp "$1" "$TMP/clip.png"; python3 -I -c 'import sys; print("«data PNGf" + open(sys.argv[1], "rb").read().hex().upper() + "»")' "$1" > "$TMP/clip.out"; }
+clip_file() { : > "$TMP/clip.png"; printf 'file:%s\n' "$1" > "$TMP/clip.out"; }
+clip_none() { : > "$TMP/clip.png"; : > "$TMP/clip.out"; }
+# 화면의 자리 글자 칸: "개수 x=<첫>-<끝> y=<첫>-<끝>" (0부터)
+img_cells() {
+  "${TM[@]}" capture-pane -t ui -p 2>/dev/null | python3 -I -c 'import sys, unicodedata as u
+xs, ys = [], []
+for y, line in enumerate(sys.stdin.read().split("\n")):
+    x = 0
+    for c in line:
+        if ord(c) == 0x10EEEE:
+            xs.append(x); ys.append(y); x += 1
+        elif not u.combining(c):
+            x += 2 if u.east_asian_width(c) in "WF" else 1
+print(len(xs), "x=%s-%s" % (min(xs, default="x"), max(xs, default="x")), "y=%s-%s" % (min(ys, default="x"), max(ys, default="x")))'
+}
+wait_img() { for _ in $(seq 1 50); do [ "$(img_cells)" = "$1" ] && return 0; sleep 0.1; done; return 1; }
+# 세션의 원본에서 마지막 user 입력 줄의 내용: 글이면 "text <글>", 조각이면 "blocks <종류,…> | <글 조각> | <그림 base64가 그 파일과 같나: 파일 이름…>"
+sent_blocks() {
+  python3 -I - "$PORCHR_STATE_DIR/sessions/$1/raw.jsonl" "${@:2}" <<'PY'
+import base64, json, sys
+last = None
+for line in open(sys.argv[1], encoding="utf-8"):
+    r = json.loads(line)
+    if r.get("dir") == "in" and r.get("msg", {}).get("type") == "user":
+        last = r["msg"]["message"]["content"]
+if isinstance(last, str):
+    print("text", last); sys.exit()
+files = [base64.b64encode(open(p, "rb").read()).decode() for p in sys.argv[2:]]
+kinds = ",".join(b["type"] + ("/" + b["source"]["media_type"] if b["type"] == "image" else "") for b in last)
+texts = " ".join(b["text"] for b in last if b["type"] == "text")
+imgs = [b["source"]["data"] for b in last if b["type"] == "image"]
+same = "same" if imgs == files else "differ"
+print("blocks", kinds, "|", texts, "|", same)
+PY
+}
+printf "$KO"'[ui]\nimages = "always"\n' > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+IMS="$("$BIN" new --cwd "$SANDBOX")"
+clip_png "$TMP/blue.png"
+PATH_KEEP="$PATH"; export PATH="$CLIPBIN:$PATH"
+ui "$IMS" --plugin "'$NVIM'"
+export PATH="$PATH_KEEP"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (입력창 그림)"
+keys i; text "무슨 색? "
+# 끌어 놓기처럼 빈칸을 \로 막은 경로 (Ghostty가 끌어 놓은 파일을 이렇게 붙인다)
+"${TM[@]}" set-buffer "$(printf '%s' "$IMGD/red 1.png" | sed 's/ /\\ /g')"; "${TM[@]}" paste-buffer -p -t ui
+wait_for "무슨 색? \[Image #1\]" || fail "그림 파일 경로를 붙여 넣으면 [Image #1] 자리 글"
+has "red 1.png" && fail "그림 경로 글은 입력창에 들어가지 않는다"
+pass "입력창 그림: 그림 파일 경로(끌어 놓기 모양 \\ 막음)를 붙여 넣으면 [Image #1]"
+text " 그리고 "; keys M-v
+wait_for "\[Image #1\] 그리고 \[Image #2\]" || fail "INSERT Alt+V는 클립보드 그림을 [Image #2]로"
+grep -c 'PNGf' "$TMP/osascript.log" > /dev/null || [ "$(uname)" != Darwin ] || fail "macOS는 osascript로 클립보드 그림(PNGf)을 읽는다: $(cat "$TMP/osascript.log")"
+"${TM[@]}" set-buffer " $TMP/notes.txt"; "${TM[@]}" paste-buffer -p -t ui
+wait_for "\[Image #2\] $TMP/notes.txt" || fail "그림이 아닌 파일 경로는 글로 붙는다"
+pass "입력창 그림: INSERT Alt+V 클립보드 그림 [Image #2], 그림이 아닌 경로는 글"
+keys Enter
+wait_for "$TE" || fail "턴이 끝나야 한다 (입력창 그림)"
+keys Escape; sleep 0.3
+[ "$(sent_blocks "$IMS" "$IMGD/red 1.png" "$TMP/blue.png")" = "blocks text,image/image/png,image/image/png | 무슨 색? [Image #1] 그리고 [Image #2] $TMP/notes.txt | same" ] \
+  || fail "claude에는 글 뒤 그림 블록 둘 (base64는 파일 그대로): $(sent_blocks "$IMS" "$IMGD/red 1.png" "$TMP/blue.png")"
+cmp -s "$PORCHR_STATE_DIR/sessions/$IMS/images/1.png" "$IMGD/red 1.png" && cmp -s "$PORCHR_STATE_DIR/sessions/$IMS/images/2.png" "$TMP/blue.png" \
+  || fail "코어가 그림을 세션 폴더 images/1.png·2.png에 그대로 둔다: $(ls "$PORCHR_STATE_DIR/sessions/$IMS/images" 2>&1)"
+[ "$(grep -c '"isReplay":true' "$PORCHR_STATE_DIR/sessions/$IMS/events.jsonl" || true)" = 0 ] || fail "보낸 글의 되돌림은 대화에 새지 않는다"
+pass "입력창 그림: 보내면 claude에 글 + base64 그림 블록, 세션 폴더 images/에 그대로"
+has "\[Image #1\] 16×16 png" || fail "대화 창: 사용자 글 밑 그림 한 줄 [Image #1] 16×16 png"
+has "\[Image #2\] 8×4 png" || fail "대화 창: [Image #2] 8×4 png"
+UY=$(( $(line_of "❯ 무슨 색?") - 1 ))
+# 그림 상자 (porchr-code transcript): 높이 8칸, 폭은 그림 비율대로 (칸 크기를 모르면 칸 높이 = 폭 두 배), 대화 창 폭의 1/3까지. 사용자 블록 첫 줄부터
+# 오른쪽에 차례로 쌓인다: 16×16 → 16x8칸, 8×4 → 32x8칸
+wait_img "384 x=68-99 y=$UY-$((UY + 15))" || fail "대화 창 그림 상자 둘 (사용자 블록 첫 줄부터 오른쪽, 16x8·32x8칸): $(img_cells), 사용자 줄 $UY"
+pass "입력창 그림: 대화 창은 그림마다 한 줄과 그림 상자 (사용자 블록 오른쪽)"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+# normal 조작: Ctrl+V. 클립보드가 그림 파일이면 그 파일, 그림이 없으면 알림. 자리 글을 지우고 보내면 글만
+printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\nimages = "always"\n' > "$PORCHR_CONFIG"
+IMN="$("$BIN" new --cwd "$SANDBOX")"
+clip_file "$IMGD/red 1.png"
+PATH_KEEP="$PATH"; export PATH="$CLIPBIN:$PATH"
+ui "$IMN"
+export PATH="$PATH_KEEP"
+wait_for "┌ 입력 ─" || fail "normal 조작 (입력창 그림)"
+keys C-v; wait_for "\[Image #1\]" || fail "normal 조작 Ctrl+V: 클립보드의 그림 파일을 [Image #1]로"
+clip_none
+keys C-v; wait_for "클립보드에 그림이 없다" || fail "클립보드에 그림이 없으면 알림"
+has "\[Image #2\]" && fail "그림이 없으면 자리 글을 넣지 않는다"
+keys C-u; text "글만 보낸다"; keys Enter
+wait_for "$TE" || fail "턴이 끝나야 한다 (자리 글을 지운 질문)"
+[ "$(sent_blocks "$IMN")" = "text 글만 보낸다" ] || fail "자리 글을 지운 그림은 보내지 않는다: $(sent_blocks "$IMN")"
+[ -e "$PORCHR_STATE_DIR/sessions/$IMN/images" ] && fail "그림 없는 질문은 images/를 만들지 않는다"
+pass "입력창 그림: normal 조작 Ctrl+V (클립보드의 그림 파일), 그림이 없으면 알림, 자리 글을 지우면 글만"
+keys C-c; keys C-c; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 

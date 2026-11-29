@@ -228,6 +228,15 @@ view.completion_dir:
 view.more_lines_open_full:
   en: "… (%{n} more lines · open full)"
   ko: "… (%{n}줄 더 · 전부 펴기)"
+view.user_image_sized:
+  en: "[%{name}] %{w}×%{h} %{kind}"
+  ko: "[%{name}] %{w}×%{h} %{kind}"
+view.user_image:
+  en: "[%{name}] %{kind}"
+  ko: "[%{name}] %{kind}"
+view.user_image_missing:
+  en: "[%{name}] %{kind} · file not found"
+  ko: "[%{name}] %{kind} · 파일 없음"
 view.image_sized:
   en: "[Image %{mime} · %{w}×%{h} · %{bytes} B]"
   ko: "[그림 %{mime} · %{w}×%{h} · %{bytes} B]"

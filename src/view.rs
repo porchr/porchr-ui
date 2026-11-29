@@ -2895,16 +2895,32 @@ fn question_lines(q: &QuestionItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
 
 /// 사용자 글 (porchr-ui#8, Claude Code 모양): `❯ 글`, 여러 줄이면 머리표 폭만큼 들여 쓰고, 줄마다 줄 끝까지 바탕 (`UserPromptBg`:
 /// 줄의 스타일로 두고 대화 창이 남은 칸을 칠한다. 칠한 칸은 본문 글이 아니라 복사되지 않는다). 아이콘 세트와 상관없이 `❯`
-fn user_rows(text: &str, width: usize, cx: &Cx) -> Vec<ScreenRow> {
+fn user_rows(text: &str, images: &[crate::model::UserImage], width: usize, cx: &Cx) -> Vec<ScreenRow> {
     let bg = hl(Hl::UserPromptBg);
     let head = marker(cx, width, || serde_json::json!({ "block": "user" }), "❯ ", hl(Hl::UserPromptMark), Some(Hl::UserPromptMark.name()), None);
-    head_rows(head, text, width, hl(Hl::UserPrompt))
-        .into_iter()
+    let mw = spans_width(&head);
+    let mut rows = head_rows(head, text, width, hl(Hl::UserPrompt));
+    // 붙인 그림마다 한 줄 (그림 자체는 화면 플러그인이 그림 상자로 놓는다). porchr가 만든 줄이라 장식이다: 찾기·복사에 걸리지 않는다
+    for i in images {
+        let spans = vec![Span::raw(" ".repeat(mw)), Span::styled(user_image_line(i), dim())];
+        rows.push(ScreenRow::new(Line::from(truncate_spans(spans, width)), width));
+    }
+    rows.into_iter()
         .map(|mut r| {
             r.line.style = bg;
             r
         })
         .collect()
+}
+
+/// 질문에 붙인 그림 한 줄: `[Image #1] 16×16 png` (파일이 없으면 그 말도)
+fn user_image_line(i: &crate::model::UserImage) -> String {
+    let kind = i.mime.as_deref().map(crate::attach::kind).unwrap_or("?");
+    match i.size {
+        _ if i.missing => t!("view.user_image_missing", name = i.name, kind = kind).into_owned(),
+        Some((w, h)) => t!("view.user_image_sized", name = i.name, w = w, h = h, kind = kind).into_owned(),
+        None => t!("view.user_image", name = i.name, kind = kind).into_owned(),
+    }
 }
 
 /// 엔진의 최소 턴 끝 줄 (꾸미기 고리 `turn_end`가 없을 때, 설정 lang): `턴 끝 (end_turn) · 30초 · 오류 2`. 까닭은 받은 값 그대로,
@@ -3107,7 +3123,7 @@ fn chunk_rows(chunks: &[crate::panel::Chunk], width: usize) -> Vec<ScreenRow> {
 
 fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
     match item {
-        Item::User { text, .. } => user_rows(text, width, cx),
+        Item::User { text, images, .. } => user_rows(text, images, width, cx),
         Item::Agent { text, .. } => crate::markdown::render_rows(text, width, Style::new()),
         Item::Thought { text, collapsed, .. } => {
             let style = hl(Hl::Thinking);
@@ -3818,7 +3834,7 @@ pub(crate) mod tests {
     #[test]
     fn transcript_links_reach_the_backend() {
         let mut s = UiState::new("9da9b80e-0000".into(), CWD.into(), None);
-        s.transcript.items.push(Item::User { text: "질문".into(), message_id: None });
+        s.transcript.items.push(Item::User { text: "질문".into(), message_id: None, images: vec![] });
         s.transcript.items.push(Item::Agent { text: "보기 [문서](https://a.b/x) 끝".into(), message_id: None, open: false });
         let shared = crate::hyperlink::Shared::default();
         s.hyperlinks = Some(shared.clone());
@@ -4275,7 +4291,7 @@ pub(crate) mod tests {
         use crate::edit::{Cmd, Motion, Operator, VisualKind};
         use crate::keymap::Action;
         let mut s = UiState::new("s".into(), CWD.into(), None);
-        s.transcript.items = (0..30).map(|i| Item::User { text: format!("질문 {i:02}"), message_id: None }).collect();
+        s.transcript.items = (0..30).map(|i| Item::User { text: format!("질문 {i:02}"), message_id: None, images: vec![] }).collect();
         s.transcript_pad_top = 0; // 이 시험의 줄 자리는 위 여백 없이 센다
         s.vi_normal = true;
         s.cursor_shape = crate::state::CursorShape::Block;
@@ -4338,12 +4354,12 @@ pub(crate) mod tests {
         assert_eq!(at(&s).0, (top + h - 2).min(last + 1 - h), "Ctrl+f: 한 쪽 (높이 - 2줄), 끝에서는 빈 줄 없이");
         // 맨 아래에 있으면 새 블록을 따라간다, 아니면 그대로
         s.handle(Action::Motion(Motion::LastLine));
-        s.transcript.items.push(Item::User { text: "새 질문".into(), message_id: None });
+        s.transcript.items.push(Item::User { text: "새 질문".into(), message_id: None, images: vec![] });
         t.draw(|f| draw(f, &mut s)).unwrap();
         assert!(s.body.text()[s.body.cursor()..].starts_with("새 질문"), "맨 아래 줄을 따라간다");
         assert_eq!(s.selected, 30);
         s.handle(Action::Motion(Motion::Up));
-        s.transcript.items.push(Item::User { text: "또".into(), message_id: None });
+        s.transcript.items.push(Item::User { text: "또".into(), message_id: None, images: vec![] });
         t.draw(|f| draw(f, &mut s)).unwrap();
         assert_eq!(s.selected, 29, "맨 아래가 아니면 따라가지 않는다 (블록 사이 빈 줄은 앞 블록)");
         // 폭이 바뀌어도 같은 글자
@@ -5402,7 +5418,7 @@ pub(crate) mod tests {
             Item::Tool(t)
         };
         s.transcript.items = vec![
-            Item::User { text: "질문".into(), message_id: None },
+            Item::User { text: "질문".into(), message_id: None, images: vec![] },
             tool("a", "읽기 하나", ToolCallStatus::Completed),
             tool("b", "읽기 둘", ToolCallStatus::Completed),
             tool("c", "도는 명령", ToolCallStatus::InProgress),
@@ -5545,7 +5561,7 @@ pub(crate) mod tests {
         use ratatui::{backend::TestBackend, Terminal};
         let mut s = UiState::new("s".into(), CWD.into(), None);
         s.transcript.items = vec![
-            Item::User { text: "첫 줄\n둘째 줄".into(), message_id: None },
+            Item::User { text: "첫 줄\n둘째 줄".into(), message_id: None, images: vec![] },
             Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true, took_ms: Some(3_000), at_ms: Some(1_763_400_000_000) },
         ];
         s.transcript.seqs = vec![1, 2];

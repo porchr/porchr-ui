@@ -1,0 +1,29 @@
+_version: 2
+# attach.rs·state.rs: 입력창 그림 (붙여 넣은 그림 경로, 클립보드 그림 input.paste_image)
+attach.too_large:
+  en: "Image: larger than %{max} MiB (the limit for one image)"
+  ko: "그림: %{max} MiB보다 크다 (그림 하나의 한도)"
+attach.not_image:
+  en: "Image: not a PNG, JPEG, GIF or WebP"
+  ko: "그림: PNG·JPEG·GIF·WebP가 아니다"
+attach.read_failed:
+  en: "Image: couldn't read %{path}: %{error}"
+  ko: "그림: %{path}을(를) 읽지 못했다: %{error}"
+attach.clip_remote:
+  en: "Clipboard image: not read over SSH (that machine's clipboard isn't yours)"
+  ko: "클립보드 그림: SSH로 붙은 곳에서는 읽지 않는다 (그 컴퓨터의 클립보드다)"
+attach.clip_tool:
+  en: "Clipboard image: couldn't run %{tool}: %{error}"
+  ko: "클립보드 그림: %{tool}을(를) 띄우지 못했다: %{error}"
+attach.clip_empty:
+  en: "No image in the clipboard"
+  ko: "클립보드에 그림이 없다"
+attach.clip_file:
+  en: "Clipboard file %{path}: %{error}"
+  ko: "클립보드의 파일 %{path}: %{error}"
+attach.pasted_failed:
+  en: "%{path}: %{error} (pasted as text)"
+  ko: "%{path}: %{error} (글로 붙였다)"
+attach.no_input:
+  en: "Images go into the input box (it is off or not focused)"
+  ko: "그림은 입력창에 붙인다 (입력창이 꺼졌거나 포커스가 없다)"
