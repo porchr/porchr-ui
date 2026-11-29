@@ -4,6 +4,6 @@
 useDefault = true
 
 [[allowlists]]
-description = "키보드 확장 이름 글자 (src/termkeys.rs, 비밀값이 아니다)"
+description = "옛 키보드 확장 이름 글자 (지운 src/termkeys.rs 줄, git 기록에 남는다. 비밀값이 아니다)"
 regexTarget = "match"
 regexes = ['''ModifyOtherKeys => "modifyOtherKeys1"''']

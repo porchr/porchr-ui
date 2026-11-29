@@ -6,7 +6,7 @@
 //! 키 제약: F키를 쓰지 않는다. Option+숫자는 AeroSpace가 쓴다. Ctrl+C는 입력 지우기일 뿐 중단이 아니다.
 //! 내장 키맵은 사용자 tmux가 prefix 없이 잡는 키(Ctrl+h/j/k/l, Ctrl+\, Ctrl+Shift+h/l/c)와 prefix(Ctrl+B)를 쓰지 않는다.
 //! 플러그인은 normal 계열 모드에 Ctrl+h/j/k/l을 묶는다 (사용자 tmux `is_vim`에 porchr-ui).
-//! 입력창의 Ctrl+J(줄바꿈)는 사용자 tmux에서는 오지 않지만 Alt+Enter·Shift+Enter가 있다.
+//! 입력창의 Ctrl+J(줄바꿈)는 사용자 tmux에서는 오지 않지만 Alt+Enter가 있다 (tmux 안의 Shift+Enter는 Enter로 온다: 터미널이 Alt+Enter 바이트로 보낼 때만 줄바꿈).
 //! 답 창(권한 요청·질문)의 키는 화면 플러그인의 답 창(porchr-code ask, keys_first 창 키맵)이나 엔진 최소판(ask.rs)이 플러그인 키맵보다 먼저 받는다. 여기 `WinName::PERMISSION`은 답 창이 쓰지 않은 키다.
 //! 세션 트리(`WinName::TREE`)는 화면 플러그인의 Lua 창이다 (porchr-code의 tree 플러그인). 내장 키맵은 Ctrl+T와 트리 안
 //! ↑↓ ←(접기) →(펴기) PgUp PgDn(반 화면) H(모든 세션 ↔ 띄운 폴더 아래) M Home End Enter Del Esc를 부품 동작 이름(`tree.*`, [`Bind::Component`])으로

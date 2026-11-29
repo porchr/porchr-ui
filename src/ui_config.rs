@@ -22,8 +22,8 @@
 //! theme = "terminal"
 //! # 아이콘 세트: "plain"(기본, porchr-ui) / "nerd"(porchr-code가 정의한다. Nerd Font가 깔린 터미널에서, 글꼴은 터미널이 정한다) (icons.rs)
 //! icons = "plain"
-//! # 투명: true면 테마의 바탕색(Normal의 bg)을 칠하지 않는다 (기본 false). 창의 불투명도는 터미널이 정한다
-//! # (Ghostty background-opacity): 칠한 칸은 터미널이 투명하게 두지 않는다 (theme.rs)
+//! # 투명: true면 테마의 바탕색(Normal의 bg)을 칠하지 않는다 (기본 false). "all"이면 떠 있는 창의 바탕(NormalFloat의 bg)도.
+//! # 창의 불투명도는 터미널이 정한다 (Ghostty background-opacity): 칠한 칸은 터미널이 투명하게 두지 않는다 (theme.rs)
 //! transparent = false
 //! # 대화 창 링크를 OSC 8 하이퍼링크로 (Cmd+클릭으로 연다): "auto"(기본, 터미널을 본다), "always", "never" (hyperlink.rs).
 //! # tmux 안에서는 tmux.conf에 `set -as terminal-features ',xterm-ghostty:hyperlinks'` 같은 줄이 있어야 바깥 터미널까지 간다
@@ -51,7 +51,7 @@ struct UiSection {
     input: Option<String>,
     theme: Option<String>,
     icons: Option<String>,
-    transparent: Option<bool>,
+    transparent: Option<Flag>,
     hyperlinks: Option<Flag>,
 }
 
@@ -117,9 +117,15 @@ pub fn icons(config: &Path) -> Result<Option<String>> {
     Ok(read(config)?.icons.filter(|v| !v.is_empty()))
 }
 
-/// `[ui] transparent` (없으면 false)
-pub fn transparent(config: &Path) -> Result<bool> {
-    Ok(read(config)?.transparent.unwrap_or(false))
+/// `[ui] transparent`: false(없을 때도)·true·"all". 모르는 값은 오류로 알린다 (부르는 쪽은 다 칠한다)
+pub fn transparent(config: &Path) -> Result<crate::theme::Transparent> {
+    use crate::theme::Transparent;
+    match read(config)?.transparent {
+        None | Some(Flag::Bool(false)) => Ok(Transparent::Off),
+        Some(Flag::Bool(true)) => Ok(Transparent::Normal),
+        Some(Flag::Text(v)) if v == "all" => Ok(Transparent::All),
+        Some(Flag::Text(v)) => anyhow::bail!(t!("ui_config.bad_transparent", value = v)),
+    }
 }
 
 /// `[ui] hyperlinks` (없으면 None). `true`·`false`는 always·never. 모르는 값은 오류로 알린다 (부르는 쪽은 auto로 돈다)
@@ -205,6 +211,14 @@ mod tests {
         std::fs::write(&f, "[ui]\nhyperlinks = \"on\"\n").unwrap();
         assert!(hyperlinks(&f).is_err());
         assert_eq!(hyperlinks(&dir.join("없음.toml")).unwrap(), None);
+        use crate::theme::Transparent;
+        for (v, want) in [("false", Transparent::Off), ("true", Transparent::Normal), ("\"all\"", Transparent::All)] {
+            std::fs::write(&f, format!("[ui]\ntransparent = {v}\n")).unwrap();
+            assert_eq!(transparent(&f).unwrap(), want, "{v}");
+        }
+        std::fs::write(&f, "[ui]\ntransparent = \"float\"\n").unwrap();
+        assert!(transparent(&f).is_err(), "모르는 값은 오류로 알린다");
+        assert_eq!(transparent(&dir.join("없음.toml")).unwrap(), Transparent::Off, "없으면 다 칠한다");
         assert_eq!(expand("nvim/init.lua", &dir), dir.join("nvim/init.lua"));
         assert_eq!(expand("/abs/x.lua", &dir), PathBuf::from("/abs/x.lua"));
         std::fs::remove_dir_all(&dir).ok();

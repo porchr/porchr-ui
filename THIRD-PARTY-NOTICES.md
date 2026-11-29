@@ -100,9 +100,3 @@ IV)  It is not allowed to remove this license from the distribution of the Vim
      with, at your option.
 
 ```
-
-## crossterm
-
-`vendor/crossterm/` is [crossterm](https://github.com/crossterm-rs/crossterm) 0.28.1 with one change, described in [`vendor/crossterm/PORCHR.md`](vendor/crossterm/PORCHR.md). MIT license: [`vendor/crossterm/LICENSE`](vendor/crossterm/LICENSE).
-
-`vendor/crossterm/`은 crossterm 0.28.1에 한 곳을 고친 판이다 (MIT, 라이선스는 `vendor/crossterm/LICENSE`).

@@ -3,7 +3,7 @@
 # 사용자의 tmux 서버·설정은 건드리지 않는다: 따로 소켓(-L)을 쓰고 설정 파일은 읽지 않는다(-f /dev/null).
 # 코어는 옆 저장소(../porchr)의 바이너리를, 기본 플러그인은 옆 저장소(../porchr-nvim)를, 화면 묶음은 옆 저장소(../porchr-code)를 시험용 데이터 폴더에 깔아서 쓴다.
 # 확인: 여러 턴(UI로), 답 창(↑↓·숫자·Enter, 거절 이유, 글자+Enter 막기), 질문(AskUserQuestion), 계획 승인(ExitPlanMode),
-#       사용자 tmux와 비슷한 설정의 tmux에서 답 창 키(↑↓·Ctrl+N/P·숫자·Enter·Esc, 한글 상태 Ctrl+ㅜ·ㅔ·ㅊ·ㅂ, Shift+Enter 줄바꿈), 중단(Ctrl+X), UI를 껐다 켜도 기록과 에이전트가 남음, Ctrl+C는 입력만 지움, 블록 이동, 새 세션,
+#       사용자 tmux와 비슷한 설정의 tmux에서 답 창 키(↑↓·Ctrl+N/P·숫자·Enter·Esc), 중단(Ctrl+X), UI를 껐다 켜도 기록과 에이전트가 남음, Ctrl+C는 입력만 지움, 블록 이동, 새 세션,
 #       코어가 다시 뜨면 저절로 다시 붙기, Ctrl+R, 턴 도중 코어가 죽었을 때, porchr-nvim, 한글 자모,
 #       플러그인 찾기(설치된 기본 플러그인, --no-plugins, [ui] plugins, API 버전이 다른 플러그인, --plugin),
 #       창 이동(is_vim 흉내), 입력창 숨기기, 세션 트리(트리 키, 지우기 확인 창, 다른 곳에서 지운 세션, 좁은 화면, 띄운 폴더 아래 ↔ H, h l za, Ctrl+d·Ctrl+u,
@@ -121,6 +121,9 @@ TE='✻ Worked for '
 wait_count() { for _ in $(seq 1 100); do [ "$(count "$1")" -ge "$2" ] && return 0; sleep 0.1; done; return 1; }
 # 터미널 커서의 줄 (0부터), 글이 처음 보이는 화면 줄 (1부터)
 cur_y() { "${TM[@]}" display -p -t ui '#{cursor_y}'; }
+cur_x() { "${TM[@]}" display -p -t ui '#{cursor_x}'; }
+# 터미널 커서가 보이나 (1이면 보인다)
+cur_shown() { "${TM[@]}" display -p -t ui '#{cursor_flag}'; }
 line_of() { screen | grep -n -- "$1" | head -1 | cut -d: -f1; }
 # 머리줄 (porchr-ui#9): 오른쪽이 `<권한 글리프 모드> · <세션 id 8자> · <상태> · … · <세션 이름>`(이름이 없으면 이름 칸이 빈다). 트리·보드가 열려 있으면 그 칸 안
 HDR_RE='[0-9a-f]{8} · (idle|running|awaiting_permission|exited|unknown)'
@@ -131,9 +134,26 @@ hdr_has() { header_line | grep -qF -- "$1"; }
 wait_hdr() { for _ in $(seq 1 100); do hdr_has "$1" && return 0; sleep 0.1; done; return 1; }
 # 세션의 보이는 이름 (porchr ls의 "이름", 없으면 id 8자). 머리줄이 그 세션인가
 label_of() { local t; t="$("$BIN" ls | grep "^$1" | sed -n 's/.*  "\(.*\)".*/\1/p')"; if [ -n "$t" ]; then echo "$t"; else echo "${1:0:8}"; fi; }
-# 이름은 남는 칸만큼 줄어든다 (…, 8칸까지는 남는다): 앞 4글자로 맞댄다. 이어받은 세션·fork한 세션은 이름 앞에 아이콘 (⤷ ⑂, porchr#10).
-# 이름이 없는 세션은 세션 id 8자 (권한 모드 바로 뒤, 모드를 모르면 맨 앞, porchr-ui#9)
-on_header() { local l; l="$(label_of "$1")"; hdr_has " · ${l:0:4}" || hdr_has "⤷ ${l:0:4}" || hdr_has "⑂ ${l:0:4}" || hdr_has "${l:0:8} · "; }
+# 이름은 남는 칸만큼 줄어든다: 칸이 모자라면 이름 칸은 아이콘까지 합쳐 8칸이고 넘치는 글은 …다. 이어받은 세션·fork한 세션은 이름 앞에 아이콘
+# (⤷ ⑂ + 빈칸 = 2칸, porchr#10). 그래서 아이콘이 없으면 앞 7칸, 있으면 앞 5칸으로 맞댄다 (넓은 글자는 2칸: 한글 이름은 2~3글자,
+# porchr-ui#15). 이름이 없는 세션은 세션 id 8자 (권한 모드 바로 뒤, 모드를 모르면 맨 앞, porchr-ui#9)
+# 앞에서 7칸·5칸에 드는 만큼 (두 줄)
+name_heads() { python3 -I -c 'import sys, unicodedata as u
+def head(s, n):
+    w, o = 0, ""
+    for c in s:
+        cw = 2 if u.east_asian_width(c) in "WF" else 1
+        if w + cw > n:
+            break
+        w, o = w + cw, o + c
+    return o
+print(head(sys.argv[1], 7)); print(head(sys.argv[1], 5))' "$1"; }
+on_header() {
+  local l h7 h5; l="$(label_of "$1")"; { IFS= read -r h7; IFS= read -r h5; } < <(name_heads "$l")
+  # 자르지 못했으면(python 실패) 아무 머리줄에나 맞지 않게
+  [ -n "$h7" ] && [ -n "$h5" ] || return 1
+  hdr_has " · $h7" || hdr_has "⤷ $h5" || hdr_has "⑂ $h5" || hdr_has "${l:0:8} · "
+}
 wait_session() { for _ in $(seq 1 100); do on_header "$1" && return 0; sleep 0.1; done; return 1; }
 keys() { "${TM[@]}" send-keys -t ui "$@"; }
 text() { "${TM[@]}" send-keys -t ui -l "$1"; }
@@ -425,11 +445,10 @@ pass "벨: 뒤에 있는 UI 창에 새 권한 요청이 오면 tmux 창 목록�
 keys C-q; wait_for "\[ui 끝남\]"
 
 # --- 사용자 tmux와 비슷한 설정에서 답 창 키 ---
-# 사용자 설정 파일은 읽지 않는다. 키에 닿는 옵션만 같게 둔 설정으로 따로 서버를 띄운다
+# 사용자 설정 파일은 읽지 않는다. 키에 닿는 옵션만 같게 둔 설정으로 따로 서버를 띄운다 (extended-keys는 기본값 off.
+# porchr-ui는 tmux 안에서 키보드 확장을 요청하지 않는다: 한글 상태 Ctrl 키·Shift+Enter는 바깥 터미널이 보내는 대로라 send-keys로는 볼 수 없다)
 cat > "$TMP/tmux-ext.conf" <<'CONF'
 set -g default-terminal "xterm-256color"
-set -s extended-keys on
-set -as terminal-features ",xterm*:extkeys"
 set -s escape-time 10
 set -g allow-passthrough all
 CONF
@@ -446,25 +465,14 @@ keys Up; wait_for "❯ 1. 허용" || fail "↑"
 keys C-n; wait_for "❯ 2. 이번 세션" || fail "Ctrl+N"
 keys C-n; wait_for "❯ 3. 거절" || fail "Ctrl+N 두 번"
 keys C-p; wait_for "❯ 2. 이번 세션" || fail "Ctrl+P"
-# 한글 입력 상태의 Ctrl+N/P: porchr-ui가 modifyOtherKeys 1을 요청해 tmux가 Ctrl+ㅜ를 CSI 27;5;12636~로 넘긴다
-keys C-ㅜ; wait_for "❯ 3. 거절" || fail "한글 상태 Ctrl+ㅜ도 Ctrl+N (extended-keys on이면 tmux가 Ctrl을 실어 준다)"
-keys C-ㅔ; wait_for "❯ 2. 이번 세션" || fail "한글 상태 Ctrl+ㅔ도 Ctrl+P"
 keys Escape; wait_for "Enter 보내기" || fail "Esc로 답 창에서 나와 입력창으로 가야 한다 (escape-time 10)"
 has "요청은 기다린다 (Tab 답 창으로)" || fail "나와도 요청은 기다린다 (안내는 내장 키 Tab)"
 keys Tab; wait_for "❯ 2. 이번 세션" || fail "Tab 한 번으로 답 창에 돌아오면 고른 줄이 그대로 (입력창 다음이 답 창)"
 keys 1
 wait_for "→ 허용 (porchr-ui)" || fail "숫자 1로 바로 허용"
 wait_count "$TE" 1 || fail "턴이 끝나야 한다"
-# 입력창: Shift+Enter는 줄바꿈 (modifyOtherKeys 1이면 tmux가 CSI 27;2;13~로 보낸다), 한글 상태 Ctrl+ㅊ은 Ctrl+C(입력 지우기)
-text "가나다"; keys S-Enter; text "둘째"
-wait_for "│둘째" || fail "extended-keys on인 tmux에서 Shift+Enter는 줄바꿈 (전에는 Enter로 와서 보내졌다)"
-has "│가나다" || fail "Shift+Enter 앞 줄도 입력창에"
-has "❯ 가나다" && fail "Shift+Enter로 보내면 안 된다"
-keys C-ㅊ; sleep 0.3
-has "│둘째" && fail "한글 상태 Ctrl+ㅊ은 Ctrl+C: 입력을 지운다"
-has "ㅊ" && fail "Ctrl과 같이 친 자모는 글자로 들어가지 않는다"
-pass "사용자 tmux와 같은 키 설정(extended-keys, escape-time 10): ↑↓·Ctrl+N/P·Esc·Tab·숫자, 한글 상태 Ctrl+ㅜ·ㅔ·ㅊ, Shift+Enter 줄바꿈"
-keys C-ㅂ; wait_for "\[ui 끝남\]" || fail "한글 상태 Ctrl+ㅂ은 Ctrl+Q (나가기)"
+pass "사용자 tmux와 같은 키 설정(escape-time 10, allow-passthrough all): ↑↓·Ctrl+N/P·Esc·Tab·숫자"
+keys C-q; wait_for "\[ui 끝남\]" || fail "Ctrl+Q (나가기)"
 "${TM[@]}" kill-server >/dev/null 2>&1 || true
 TM=("${TM_DEFAULT[@]}")
 
@@ -1094,6 +1102,18 @@ export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/markdown.jsonl" PORCHR_FAKE_DE
 SIDB="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SIDB" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
+# 빈 대화 창 (첫 질문 전): 빈 버퍼의 nvim처럼 첫 줄 첫 칸(블록 여백 2칸 뒤)에 글자 커서, 안내 줄 앞에 ▌. 움직이는 키는 그 자리 그대로
+EMPTY_HINT="질문을 입력하고 Enter"
+has "▌ $EMPTY_HINT" && fail "입력창에 있을 때 빈 대화 창의 안내 줄에는 ▌가 없다"
+keys C-k; wait_for "▌ $EMPTY_HINT" || fail "빈 대화 창으로 가면 안내 줄 앞에 ▌ (포커스가 보인다)"
+[ "$(cur_y)" = "$(( $(line_of "▌ $EMPTY_HINT") - 1 ))" ] && [ "$(cur_x)" = 2 ] && [ "$(cur_shown)" = 1 ] \
+  || fail "빈 대화 창: 글자 커서가 첫 줄 첫 칸에 보인다 (커서 $(cur_x),$(cur_y) 보임 $(cur_shown))"
+text "jGggl"; sleep 0.3
+[ "$(cur_x)" = 2 ] && has "▌ $EMPTY_HINT" || fail "빈 대화 창의 j G gg l은 커서를 옮기지 않는다 (커서 $(cur_x),$(cur_y))"
+# 입력창 제목의 모드는 대화 창에 있을 때도 보인다: ▌가 사라지기를 기다린다
+keys C-j; for _ in $(seq 1 50); do has "▌ $EMPTY_HINT" || break; sleep 0.1; done
+has "▌ $EMPTY_HINT" && fail "Ctrl+j로 입력창에 돌아오면 ▌가 없다"
+pass "빈 대화 창 (porchr-nvim): Ctrl+k로 가면 첫 줄 첫 칸에 글자 커서·안내 줄 앞에 ▌, 움직이는 키는 그대로"
 text "iMarkdown으로만 답해."; keys Enter
 wait_for "$TE" || fail "턴이 끝나야 한다"
 keys Escape; keys C-k; wait_for "▌ $TE" || fail "대화 창에 들어가면 커서는 맨 아래 줄 (그 블록에 ▌)"
@@ -1214,7 +1234,7 @@ keys C-q; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 pass "화면 묶음: 테마는 porchr-code theme 플러그인, --no-plugins면 테마가 없어 색 없는 기본"
 
-# --- 투명: [ui] transparent = true면 테마의 Normal 바탕(mocha base)을 칠하지 않는다. 떠 있는 창 바탕(mocha mantle #181825)은 그대로 ---
+# --- 투명: [ui] transparent = true면 테마의 Normal 바탕(mocha base)을 칠하지 않는다. 떠 있는 창 바탕(mocha mantle #181825)은 그대로, "all"이면 그것도 ---
 MANTLE='48;2;24;24;37'
 printf "$KO"'[ui]\ntheme = "catppuccin-mocha"\ntransparent = true\n' > "$PORCHR_CONFIG"
 ui "$SIDB" --plugin "'$TMP/nvim-copy'"
@@ -1225,6 +1245,24 @@ keys Space; text ","; wait_for "세션 고르기 (" || fail "Space , 세션 고�
 sgr | grep -q "$MANTLE" || fail "떠 있는 창 바탕(NormalFloat mantle)은 그대로"
 keys Escape
 pass "투명: [ui] transparent = true면 Normal 바탕을 칠하지 않고, 떠 있는 창 바탕·글 색은 테마 그대로"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+# transparent = "all"이면 떠 있는 창 바탕(NormalFloat mantle)도 칠하지 않는다 (porchr-ui#6). 자동완성 메뉴의 고른 줄(PmenuSel → Visual surface1) 바탕은 그대로
+printf "$KO"'[ui]\ntheme = "catppuccin-mocha"\ntransparent = "all"\n' > "$PORCHR_CONFIG"
+ui "$SIDB" --plugin "'$TMP/nvim-copy'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (투명 all)"
+has "transparent" && fail "transparent = \"all\"은 받는 값이다 (설정 오류 알림이 없다)"
+sgr | grep -q "$MOCHA" && fail "[ui] transparent = \"all\": mocha base 바탕을 칠하지 않는다"
+keys Space; text ","; wait_for "세션 고르기 (" || fail "Space , 세션 고르기 창 (투명 all)"
+sgr | grep -q "$MANTLE" && fail "[ui] transparent = \"all\": 떠 있는 창 바탕(mantle)도 칠하지 않는다"
+keys Escape
+# 슬래시 명령 메뉴 (앞 장면의 가짜 claude가 initialize에 답해 코어가 명령 목록을 기억한다): Ctrl+N으로 둘째 줄을 고른다
+text "i/comp"; wait_for "/compact .*Free up context" || fail "슬래시 명령 메뉴 (투명 all)"
+keys C-n; wait_for "│/computer-use" || fail "Ctrl+N으로 다음 줄 (투명 all)"
+sgr | grep -q "$MANTLE" && fail "[ui] transparent = \"all\": 자동완성 메뉴 바탕(Pmenu → NormalFloat mantle)도 칠하지 않는다"
+sgr | grep -q '48;2;69;71;90' || fail "자동완성 메뉴의 고른 줄 바탕(PmenuSel → Visual surface1)은 그대로 칠한다"
+keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 메뉴를 닫고 NORMAL"
+text "ggdG"; sleep 0.2
+pass "투명 all: [ui] transparent = \"all\"이면 떠 있는 창 바탕도 칠하지 않고, 고른 줄 바탕은 그대로"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 
@@ -1518,8 +1556,9 @@ text "i"; wait_for "입력 · INSERT" || fail "INSERT"
 text "가나다 한글"; wait_for "│가나다 한글" || fail "한글 글자가 입력창에"
 keys M-Enter; text "둘째"; keys C-j; text "셋째"
 wait_for "│셋째" || fail "Alt+Enter·Ctrl+J는 기본값 tmux에서도 줄바꿈"
-# 한글 상태 Ctrl 키: extended-keys off면 tmux가 Ctrl을 빼고 자모만 보낸다 → 글자로 들어간다 (README)
-keys C-ㅜ; wait_for "│셋째ㅜ" || fail "기본값 tmux는 한글 상태 Ctrl+ㅜ를 맨 ㅜ로 보낸다 (README의 안내가 맞는지)"
+# 한글 상태 Ctrl 키: tmux가 C-ㅜ 키를 받으면(send-keys, extended-keys on으로 터미널에서 새 방식으로 받을 때도) 키보드 확장을 요청하지 않은
+# porchr-ui에는 Ctrl을 빼고 자모만 보낸다 → 글자로 들어간다 (README). 기본값 tmux에서 Ghostty가 옛 방식으로 보내는 ^N은 send-keys로 볼 수 없다
+keys C-ㅜ; wait_for "│셋째ㅜ" || fail "tmux가 받은 C-ㅜ 키는 맨 ㅜ로 온다 (README의 안내가 맞는지)"
 keys BSpace; sleep 0.3; has "│셋째ㅜ" && fail "BS로 ㅜ를 지운다"
 has "│둘째" || fail "Alt+Enter 줄바꿈"
 has "❯ 가나다" && fail "줄바꿈 키로 보내면 안 된다"
@@ -1528,12 +1567,12 @@ keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL"
 ESC_MS="$(python3 -c "import time; print(int((time.time() - $T0) * 1000))")"
 # 문턱은 tmux 3.5 전 기본값(500ms)을 가려낼 만큼
 [ "$ESC_MS" -lt 400 ] || fail "Esc는 0.4초 안에 먹어야 한다 (${ESC_MS}ms, escape-time $ESC_TIME. README: 3.5 전 tmux면 escape-time 10)"
-# Shift+Enter: extended-keys가 꺼져 있으면 tmux가 그냥 Enter로 보낸다 → 글이 보내진다 (README에 적는다)
+# Shift+Enter: 키보드 확장을 요청하지 않은 porchr-ui에는 tmux가 그냥 Enter로 보낸다 → 글이 보내진다 (README에 적는다)
 keys S-Enter
 wait_for "❯ 가나다 한글" || fail "기본값 tmux의 Shift+Enter는 Enter로 온다 (README의 안내가 맞는지)"
 wait_count "$TE" 1 || fail "턴이 끝나야 한다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
-pass "기본값 tmux ($TV, escape-time $ESC_TIME): 한글, Alt+Enter·Ctrl+J 줄바꿈, Esc ${ESC_MS}ms, Shift+Enter는 Enter로·한글 상태 Ctrl+ㅜ는 ㅜ로 옴 (extended-keys off), allow-passthrough off"
+pass "기본값 tmux ($TV, escape-time $ESC_TIME): 한글, Alt+Enter·Ctrl+J 줄바꿈, Esc ${ESC_MS}ms, Shift+Enter는 Enter로·tmux가 받은 C-ㅜ는 ㅜ로 옴 (extended-keys off), allow-passthrough off"
 
 # --- 백그라운드 작업 줄·effort: 첫 턴이 끝나도 남은 작업 둘(백그라운드 명령·서브에이전트)이 입력창 밑 한 줄에,
 # Space ab로 그 작업을 띄운 블록, 둘째 턴에서 다 끝나면 줄이 없다. 머리줄 모델 옆에 get_settings의 effort ---
@@ -3231,6 +3270,11 @@ SNM="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SNM"
 wait_for "┌ 입력 ─" || fail "normal 조작: 입력창 제목에 모드가 없다 (모드 없는 입력)"
 has "NORMAL" && fail "normal 조작에는 NORMAL·INSERT가 없다"
+# 빈 대화 창 (첫 질문 전): Ctrl+O로 가면 안내 줄 앞에 ▌ (블록 단위 조작의 포커스 표시, 글자 커서는 없다). Esc로 입력창
+keys C-o; wait_for "▌ 질문을 입력하고 Enter" || fail "normal 조작: 빈 대화 창으로 가면 안내 줄 앞에 ▌ (포커스가 보인다)"
+keys Escape; wait_for "Enter 보내기" || fail "빈 대화 창에서 Esc로 입력창"
+has "▌ 질문을 입력하고 Enter" && fail "입력창으로 돌아오면 ▌가 없다"
+pass "빈 대화 창 (normal 조작): Ctrl+O로 가면 안내 줄 앞에 ▌, Esc로 입력창"
 text "노멀 조작 첫 질문"; keys Enter
 wait_for "$TE" || fail "normal 조작: 바로 친 글을 Enter로 보낸다 (i 없이)"
 has "❯ 노멀 조작 첫 질문" || fail "보낸 글이 대화에"

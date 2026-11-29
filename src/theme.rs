@@ -32,6 +32,9 @@
 //!   → 사용자 `~/.config/porchr/themes/*.toml` (설정 파일 옆 폴더, 읽기만 한다)
 //! - **투명 (`[ui] transparent = true`):** `Normal`의 바탕색을 칠하지 않는다 (catppuccin.nvim `transparent_background`와 같은 뜻).
 //!   `Normal`과 같은 바탕색을 가진 이름표(따라간 것)도 칠하지 않는다. 다른 바탕색(떠 있는 창 `NormalFloat`, 고른 줄, 찾기 칠하기)은 그대로.
+//!   `transparent = "all"`이면 떠 있는 창의 바탕(`NormalFloat`과 같은 바탕색, 그것을 따라간 `Pmenu` 등)도 칠하지 않는다. 고른 줄·찾기 칠하기처럼
+//!   다른 바탕색은 그대로 (catppuccin.nvim `float.transparent`와 비슷하지만 테마마다가 아니라 모든 테마에 간다. 테마 하나만이면 그 테마의
+//!   `NormalFloat`에 `bg = "none"`). 떠 있는 창은 아래 칸을 지우고 그리므로 대화 글이 비쳐 보이지는 않는다.
 //!   창의 불투명도는 터미널이 정한다 (Ghostty `background-opacity`): 칠한 칸에는 터미널이 투명도를 주지 않아서, 칠하지 않아야 비친다
 //! - **고르는 순서:** `[ui] theme` > 플러그인 `porchr.opt.theme`(porchr-code theme 플러그인이 `terminal`로 놓는다) > 테마 없음(색 없는 기본).
 //!   `theme.pick`(porchr-nvim `Space uC`)·`porchr.theme.set`은 미리 보며 고르고, 고른 것은 이 porchr-ui가 꺼질 때까지만 간다
@@ -538,7 +541,7 @@ struct Resolved {
 
 thread_local! {
     static CURRENT: RefCell<Arc<Theme>> = RefCell::new(default_theme());
-    static TRANSPARENT: Cell<bool> = const { Cell::new(false) };
+    static TRANSPARENT: Cell<Transparent> = const { Cell::new(Transparent::Off) };
     static PLUGIN: RefCell<PluginHls> = RefCell::new(PluginHls::default());
     static RESOLVED: RefCell<Option<std::rc::Rc<Resolved>>> = const { RefCell::new(None) };
     /// 테마·이름표가 바뀔 때마다 하나씩 는다 (그린 Markdown 캐시를 비울 때를 안다)
@@ -600,19 +603,37 @@ fn changed() {
     GENERATION.set(GENERATION.get() + 1);
 }
 
-/// 투명이면 `Normal`과 같은 바탕색은 터미널 기본 바탕으로
-fn see_through(st: Style, normal: Style) -> Style {
-    if TRANSPARENT.get() && st.bg.is_some() && st.bg == normal.bg {
+/// `[ui] transparent`: 칠하지 않는 바탕
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Transparent {
+    /// 다 칠한다 (기본)
+    #[default]
+    Off,
+    /// `true`: `Normal`과 같은 바탕색
+    Normal,
+    /// `"all"`: 떠 있는 창 바탕(`NormalFloat`과 같은 바탕색)도
+    All,
+}
+
+/// 투명이면 `Normal`과 같은 바탕색(`"all"`이면 `NormalFloat`과 같은 바탕색도)은 터미널 기본 바탕으로
+fn see_through(st: Style, r: &Resolved) -> Style {
+    let bg = |h: Hl| r.engine[h as usize].bg;
+    let clear = match (TRANSPARENT.get(), st.bg) {
+        (_, None) | (Transparent::Off, _) => false,
+        (Transparent::Normal, b) => b == bg(Hl::Normal),
+        (Transparent::All, b) => b == bg(Hl::Normal) || b == bg(Hl::NormalFloat),
+    };
+    if clear {
         st.bg(Color::Reset)
     } else {
         st
     }
 }
 
-/// 지금 테마에서 이름표의 스타일. 투명이면 `Normal`과 같은 바탕색은 터미널 기본 바탕으로
+/// 지금 테마에서 이름표의 스타일. 투명이면 `Normal`과 같은 바탕색은 터미널 기본 바탕으로 (`see_through`)
 pub fn hl(h: Hl) -> Style {
     let r = resolved();
-    see_through(r.engine[h as usize], r.engine[Hl::Normal as usize])
+    see_through(r.engine[h as usize], &r)
 }
 
 /// 이름으로 이름표 스타일 (플러그인 Lua 창의 조각, 플러그인 이름표도). 모르는 이름은 꾸밈 없이
@@ -621,7 +642,7 @@ pub fn hl_name(name: &str) -> Style {
         return hl(h);
     }
     let r = resolved();
-    see_through(r.extra.get(name).copied().unwrap_or_default(), r.engine[Hl::Normal as usize])
+    see_through(r.extra.get(name).copied().unwrap_or_default(), &r)
 }
 
 /// 이름표 이름 모두 (엔진 + 테마 파일 + 플러그인, 이름 순): `porchr.hl.list()`
@@ -705,8 +726,8 @@ pub fn generation() -> u64 {
 }
 
 /// `[ui] transparent` (켤 때 main.rs가 한 번). 테마를 바꿔도 그대로 간다
-pub fn set_transparent(on: bool) {
-    TRANSPARENT.set(on);
+pub fn set_transparent(t: Transparent) {
+    TRANSPARENT.set(t);
 }
 
 pub fn current() -> Arc<Theme> {

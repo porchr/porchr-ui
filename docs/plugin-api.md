@@ -402,7 +402,7 @@ AgentBusy = { link = "Warn", bold = false }  # follow it and change a little
 - Colors: `#rrggbb`, ANSI names (`red`, `bright-red`, `dark-gray` …), 0–255, palette names, `none` (the terminal's default color).
 - A group the theme writes replaces that group's engine default completely (like nvim `nvim_set_hl`); groups it doesn't write keep their defaults. `porchr.hl.set` from a plugin or `init.lua` still wins over the theme.
 - A name that isn't a group name, or an unknown color, skips only that entry, with a notice.
-- If `Normal` has a background, porchr-ui paints the whole screen with it (floating windows use `NormalFloat`). `[ui] transparent = true` leaves `Normal`'s background (and groups with the same background) unpainted.
+- If `Normal` has a background, porchr-ui paints the whole screen with it (floating windows use `NormalFloat`). `[ui] transparent = true` leaves `Normal`'s background (and groups with the same background) unpainted, and `[ui] transparent = "all"` also leaves `NormalFloat`'s background (and groups with the same background) unpainted.
 
 ### `porchr.icons`
 

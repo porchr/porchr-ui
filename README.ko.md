@@ -269,7 +269,7 @@ porchr 밖(터미널)에서 만든 Claude Code 세션이나, 지운 porchr 세�
 - 색을 쓰는 곳마다 **이름표**(nvim highlight group 같은 것)가 있다. 기본 이름표 13개(`Normal` `NormalFloat` `Dim` `Accent` `Attention` `Ok` `Warn` `Error` `Info` `Visual` `Search` `CurSearch` `Yank`)가 바탕 색이고, 부품 이름표(`TreeFolder`, `MdCode`, `AgentBusy`, `BoardTool` …)는 기본값으로 기본 이름표를 따라간다. 세션 트리·맥락 보드 자신의 이름표(`TreeCursor`, `BoardSection` …)는 그 porchr-code 플러그인이 정한다. 목록과 테마 파일 모양은 `src/theme.rs` 맨 위 주석
 - **테마:** porchr-ui 안에는 테마가 없다. 기본 테마 셋은 화면 묶음 [porchr-code](https://github.com/porchr/porchr-code)의 theme 플러그인에 있다: `terminal`(기본, 터미널의 ANSI 16색이라 터미널 테마를 따른다. 다만 Claude Code를 따라간 진행 줄·턴 끝 줄·사용자 글의 이름표 `AgentVerb` `AgentDetail` `TurnEnd` `UserPrompt` `UserPromptMark` `UserPromptBg`는 Claude Code 어두운 테마의 256색 174·246·246·231·246·237, 머리줄 권한 모드 `PermissionAuto` `PermissionPlan` `PermissionAcceptEdits` `PermissionDefault`는 Claude Code 모드 줄의 220·73·147·246이라 밝은 터미널이면 `catppuccin-latte`를 고른다), `catppuccin-mocha`, `catppuccin-latte`(24비트 색, 화면 전체를 `Normal` 바탕으로 칠한다). 테마 파일(TOML)은 `~/.config/porchr/themes/*.toml`(설정 파일 옆, 읽기만 한다)과 읽은 플러그인 폴더의 `themes/*.toml`에서 읽는다. 이름이 같으면 사용자 것이 이긴다. 테마가 없으면(화면 묶음이 없을 때, `--no-plugins`, 없는 이름) 색 없는 기본(굵게·뒤집기·흐리게)으로 그린다. 플러그인은 `porchr.hl.set`으로 이름표를 더하고 바꾼다
 - **고르기:** `[ui] theme` > 플러그인 `porchr.opt.theme`(porchr-code theme 플러그인이 `terminal`로 놓는다) > 테마 없음. 동작 `theme.pick`(porchr-nvim `<leader>uC`, 창은 화면 묶음 porchr-code의 `pickers`)은 커서를 옮기면 화면 전체가 그 테마로 바뀐다 (미리 보기). Enter 정하기, Esc 되돌리기. 고른 것은 이 porchr-ui를 닫을 때까지 간다 (porchr는 `~/.config`에 쓰지 않는다)
-- **투명:** `[ui] transparent = true`(기본 false)면 테마의 바탕색(`Normal`의 bg)을 칠하지 않는다 (catppuccin.nvim `transparent_background`와 같은 뜻). 떠 있는 창·고른 줄·찾기 칠하기·사용자 글 줄(`UserPromptBg`) 같은 다른 바탕은 그대로. **창의 불투명도는 터미널이 정한다** (Ghostty `background-opacity`): 터미널은 칠한 칸에는 투명도를 주지 않아서 바탕을 칠하는 테마(catppuccin)에서는 비치지 않는데, 이 설정이 그 칸을 칠하지 않는다. `terminal` 테마는 원래 칠하지 않는다. 다른 길: Ghostty `background-opacity-cells = true` (nvim 등 다른 프로그램에도 같이 든다)
+- **투명:** `[ui] transparent = true`(기본 false)면 테마의 바탕색(`Normal`의 bg)을 칠하지 않는다 (catppuccin.nvim `transparent_background`와 같은 뜻). 떠 있는 창·고른 줄·찾기 칠하기·사용자 글 줄(`UserPromptBg`) 같은 다른 바탕은 그대로. `transparent = "all"`이면 떠 있는 창(고르기·확인·답 창, 알림, 자동완성 메뉴: `NormalFloat`의 bg와 같은 바탕색을 가진 이름표)도 칠하지 않는다. 고른 줄·찾기 칠하기는 그대로 칠한다. 떠 있는 창은 아래 칸을 지우고 그려서 대화 글이 비쳐 보이지는 않지만, 창의 경계는 테두리로만 보인다. 테마 하나만 그렇게 하려면 그 테마에 `NormalFloat = { bg = "none" }`. **창의 불투명도는 터미널이 정한다** (Ghostty `background-opacity`): 터미널은 칠한 칸에는 투명도를 주지 않아서 바탕을 칠하는 테마(catppuccin)에서는 비치지 않는데, 이 설정이 그 칸을 칠하지 않는다. `terminal` 테마는 원래 칠하지 않는다. 다른 길: Ghostty `background-opacity-cells = true` (nvim 등 다른 프로그램에도 같이 든다)
 - **아이콘:** `[ui] icons = "plain"`(기본, porchr-ui의 어느 글꼴에나 있는 글리프) `| "nerd"`(porchr-code theme 플러그인이 정의하는 Nerd Font 글리프: 세션 상태, 트리 폴더, 도구 상태 + 종류, 블록 머리표, 에이전트 줄) > `porchr.opt.icons`. 플러그인이 `porchr.icons.set`으로 정의한 세트 이름이면 무엇이든, 없는 세트면 알리고 plain. 글꼴은 터미널이 정한다. 도는 아이콘(에이전트 줄의 턴 진행, 트리·고르기 창의 도는 세션)은 모든 세트가 Claude Code와 같은 `· ✢ ✳ ✶ ✻ ✽` 애니메이션(120ms)이다: 화면 플러그인이 도는 조각(`anim`)으로 그리고, porchr-ui는 화면에 보이는 동안만 다시 그린다. 코드: `src/icons.rs`
 - **마우스:** 기본으로 켠다 (`porchr.opt.mouse`, `false`면 끈다). 누르면 그 창으로 포커스, 플러그인 창의 버튼, 휠은 그 창을 넘긴다. 그래서 **터미널의 글 고르기(끌어서 복사)는 Shift+끌기**다 (Ghostty). 대화 창·입력창 안의 끌어 고르기는 아직 없다 (Shift+끌기나 visual `y`)
 
@@ -282,14 +282,12 @@ porchr 밖(터미널)에서 만든 Claude Code 세션이나, 지운 porchr 세�
 
 ### tmux에서
 
-porchr-ui는 tmux 설정을 고치지 않는다. 기본값 tmux(설정 없는 tmux 3.5a로 확인)에서 한글, Esc(escape-time 10ms), Alt+Enter·Ctrl+J 줄바꿈, 벨 알림(`[ui] notify = "bell"`, 기본), 창 크기 바꾸기는 그대로 된다. 다른 것은 아래 줄을 tmux 설정에 더한다 (`tests/ui_tmux.sh`의 "기본값 tmux" 장면이 기본값을 굳혀 둔다).
+porchr-ui는 tmux 설정을 고치지 않는다. 기본값 tmux(설정 없는 tmux 3.5a로 확인)에서 한글, Esc(escape-time 10ms), Alt+Enter·Ctrl+J 줄바꿈, 벨 알림(`[ui] notify = "bell"`, 기본), 창 크기 바꾸기는 그대로 된다. 다른 것은 아래와 같다. 더할 줄이 있으면 tmux 설정에 더한다 (`tests/ui_tmux.sh`의 "기본값 tmux" 장면이 기본값을 굳혀 둔다).
 
-- **Shift+Enter, 한글 입력 상태의 Ctrl 키(Ctrl+ㅜ = Ctrl+N 등):**
-  ```
-  set -s extended-keys on
-  set -as terminal-features ',xterm*:extkeys'
-  ```
-  이 두 줄이 없으면(기본값 `extended-keys off`) tmux가 Shift+Enter를 그냥 Enter로 보내서 **글이 보내지고**, 한글 상태의 Ctrl+ㅜ는 Ctrl을 빼고 `ㅜ`로 보내서 글자로 들어간다. 그때는 Alt+Enter·Ctrl+J로 줄을 바꾸고, Ctrl 키는 영문 상태로 치거나 답 창·목록에서는 ↓·↑를 쓴다
+- **Shift+Enter, 한글 입력 상태의 Ctrl 키(Ctrl+ㅜ = Ctrl+N 등):** tmux 안의 porchr-ui는 키보드 확장을 요청하지 않아서 tmux가 옛 방식으로 보내는 키를 그대로 받는다 (아래 "키보드 확장"). 그래서 무엇이 오는지는 바깥 터미널과 tmux 설정에 달렸다. Ghostty 1.4.0과 tmux 3.5a에서 본 것:
+  - **기본값(`extended-keys off`), 권하는 것:** tmux가 터미널에 새 방식을 요청하지 않아서 Ghostty가 옛 방식으로 보낸다. 한글 상태의 Ctrl+ㅜ도 Ctrl+N으로 온다. Shift+Enter는 Enter와 같은 바이트로 와서 **글이 보내진다**: 줄바꿈은 Alt+Enter·Ctrl+J, 또는 터미널에서 Shift+Enter를 Alt+Enter 바이트로 보낸다 (Ghostty `keybind = shift+enter=text:\x1b\r`)
+  - **`set -s extended-keys on`(과 `terminal-features`의 `extkeys`)이면:** tmux가 터미널에서 새 방식으로 받고, 요청하지 않은 porchr-ui에는 옛 방식으로 바꿔 보낸다. 옛 방식에 없는 키는 수식이 빠진다: 한글 상태의 Ctrl+ㅜ는 Ctrl을 빼고 `ㅜ`로 와서 글자로 들어간다. 그때는 Ctrl 키를 영문 상태로 치거나 답 창·목록에서는 ↓·↑를 쓴다
+  - Ctrl+Enter·Ctrl+Tab·Ctrl+숫자처럼 옛 방식에 없는 키는 tmux 안에서는 수식이 빠지거나 다른 키로 온다 (tmux 밖 kitty 프로토콜 터미널에서는 된다)
 - **링크 Cmd+클릭 (OSC 8):** tmux 3.4 이상은 porchr-ui의 하이퍼링크를 받아 두지만, 바깥 터미널에 `hyperlinks` 기능이 있을 때만 넘긴다 (tmux 기본값의 `xterm*`에는 없다). Ghostty(`TERM=xterm-ghostty`)면:
   ```
   set -as terminal-features ',xterm-ghostty:hyperlinks'
@@ -298,7 +296,7 @@ porchr-ui는 tmux 설정을 고치지 않는다. 기본값 tmux(설정 없는 tm
 - **`[ui] notify = "osc9"`·`"osc777"`, SSH로 붙었을 때의 복사(OSC 52):** tmux를 지나가야 해서 `set -g allow-passthrough on`이 필요하다 (기본은 off라 조용히 사라진다). 이 컴퓨터에서의 복사는 `pbcopy`라 tmux와 상관없다
 - **Esc가 늦으면:** tmux 3.5 전의 기본 escape-time은 500ms다. `set -s escape-time 10`
 - **Ctrl+h/j/k/l 창 이동:** vim-tmux-navigator식 설정이면 `is_vim` 정규식에 `porchr-ui`를 더해야 Ctrl+h/j/k/l이 porchr-ui까지 온다
-- **Ctrl+i:** tmux 안의 porchr-ui는 modifyOtherKeys 1을 요청해서("키보드 확장") Ctrl+i가 Tab(`\t`)으로 온다. 그래서 porchr-nvim의 `Ctrl+i`(뛰기 앞으로)가 Tab(흐린 글 받기)이 된다. tmux 안에서도 가르려면 porchr-ui 패인에만 Ctrl+i를 kitty 모양으로 넣는다 (`extended-keys on`이 있어야 tmux가 Ctrl+i와 Tab을 가른다):
+- **Ctrl+i:** tmux 안에서는 Ctrl+i가 Tab(`\t`)으로 온다 (옛 방식에서는 같은 바이트다). 그래서 porchr-nvim의 `Ctrl+i`(뛰기 앞으로)가 Tab(흐린 글 받기)이 된다. tmux 안에서도 가르려면 porchr-ui 패인에만 Ctrl+i를 kitty 모양으로 넣는다 (`extended-keys on`이 있어야 tmux가 Ctrl+i와 Tab을 가른다. 그러면 위처럼 한글 상태의 Ctrl 키가 자모로 온다):
   ```
   bind -n C-i if -F '#{==:#{pane_current_command},porchr-ui}' 'send-keys -H 1b 5b 31 30 35 3b 35 75' 'send-keys C-i'
   ```
@@ -306,9 +304,9 @@ porchr-ui는 tmux 설정을 고치지 않는다. 기본값 tmux(설정 없는 tm
 
 ### 키보드 확장
 
-- 터미널이 kitty 키보드 프로토콜을 쓸 수 있으면 그것을, 못 쓰면(tmux 안, kitty가 없는 터미널) xterm modifyOtherKeys 1을 요청한다. 끝날 때·`$EDITOR` 앞·패닉 때 끈다
-- 그러면 tmux(`extended-keys on`)는 Ctrl+글자(n [ h …)·Alt+키·Tab·Esc는 전과 같이 보내고, 그 밖의 수식 키(한글 상태 Ctrl+ㅜ, Shift+Enter, Ctrl+Enter, Ctrl+Tab, Ctrl+숫자·기호, Shift+Tab)를 `CSI 27;수식;코드~`로 넘긴다. 그래서 tmux 밖(kitty)과 같은 키가 된다. Shift+Space·Shift+BS만은 전처럼 Space·BS로 맞춘다 (Space가 leader)
-- 이 모양은 원래 crossterm이 버려서 porchr-ui가 고친 판을 쓴다 (`vendor/crossterm/PORCHR.md`)
+- 터미널이 kitty 키보드 프로토콜을 쓸 수 있으면 그것을 켠다 (끝날 때·`$EDITOR` 앞·패닉 때 끈다). 그러면 Shift+Enter·Ctrl+Enter·한글 상태 Ctrl+ㅜ 같은 키가 가려져 온다
+- 못 쓰면(tmux 안, kitty가 없는 터미널) 아무것도 요청하지 않고 옛 방식 키를 그대로 받는다. 옛 방식에는 한글 상태 Ctrl+ㅜ·Shift+Enter·Ctrl+Enter·Ctrl+Tab·Ctrl+숫자가 없거나 다른 키와 같다 (위 "tmux에서"). xterm modifyOtherKeys는 요청하지 않는다: tmux가 그것으로 보내는 `CSI 27;수식;코드~`를 crossterm이 읽지 못한다
+- Shift+Space·Shift+BS는 Space·BS로 받는다 (Shift를 쥔 채 쳐도 Space가 leader)
 - **Ctrl과 같이 친 한글 자모는 모든 키 처리 앞에서 두벌식 자판의 같은 자리 영문 키로 바꾼다** (Ctrl+ㅜ → Ctrl+n, Ctrl+ㅃ → Ctrl+Shift+q). Ctrl 없는 자모는 글 그대로다 (답 창의 맨 `ㅜ`는 답이 아니다). 다만 `porchr.opt.hangul_keys = true`(기본 false, porchr-nvim은 켠다)면 글을 받지 않는 모드의 키맵은 Ctrl 없는 자모도 같은 자리 영문 키로 본다 (`ㅇㅇ` = `dd`). 글을 받는 모드라도 포커스가 입력창 밖이거나 여러 키 묶음의 다음 키를 기다릴 때도 같다 (normal 조작: 트리의 `ㅂ` = `q`, `Ctrl+X ㄴ` = `Ctrl+X s`). 코드: `src/termkeys.rs`
 - **한글 상태의 Shift 글자(`A` `I` `V` …)는 가를 수 없다:** 터미널이 Shift를 빼고 자모만 보낸다. NORMAL·답 창을 영문으로 쓰려면 플러그인 API `porchr.on_ui`(모드·포커스가 바뀔 때)로 macOS 입력기를 바꾼다. porchr는 입력기를 바꾸지 않고, macism 예는 [porchr-nvim README.ko.md](https://github.com/porchr/porchr-nvim/blob/main/README.ko.md) "한·중·일 입력기"
 
@@ -318,7 +316,7 @@ porchr-ui는 tmux 설정을 고치지 않는다. 기본값 tmux(설정 없는 tm
 
 ### 키 기록
 
-- `PORCHR_UI_KEYLOG=<파일>`을 주면 받은 터미널 이벤트를 그때의 포커스와 함께 그 파일 끝에 한 줄씩 적는다 (첫 줄에 `enhanced`·`keys`(kitty·modifyOtherKeys1)·`TERM`·`TMUX`). 터미널·입력기·tmux를 거쳐 키가 어떤 모양으로 오는지 볼 때 쓴다. 적는 것은 자모를 바꾸기 전의 키다. 친 글자가 그대로 남으니 진단할 때만 켠다. 코드: `src/keylog.rs`
+- `PORCHR_UI_KEYLOG=<파일>`을 주면 받은 터미널 이벤트를 그때의 포커스와 함께 그 파일 끝에 한 줄씩 적는다 (첫 줄에 `enhanced`·`keys`(kitty·legacy)·`TERM`·`TMUX`). 터미널·입력기·tmux를 거쳐 키가 어떤 모양으로 오는지 볼 때 쓴다. 적는 것은 자모를 바꾸기 전의 키다. 친 글자가 그대로 남으니 진단할 때만 켠다. 코드: `src/keylog.rs`
 
 ## 플러그인
 
@@ -396,12 +394,12 @@ cargo build && cargo test
 
 - [Toad](https://github.com/batrachianai/toad) (AGPL-3.0): 블록 목록 구조와 스트리밍 Markdown 방식을 설계에서만 참고했다. 코드는 가져오지 않는다
 - [Neovim](https://neovim.io): vim 동작은 Neovim을 따르고 Neovim과 맞대어 시험한다. 블록 visual(`src/block.rs`)은 Neovim `ops.c`에서 옮겼고 `src/edit.rs`의 글자 갈래 표는 `mbyte.c`에서 가져왔다 (Vim 라이선스, [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md))
-- 쓴 것: [ratatui](https://ratatui.rs), [crossterm](https://github.com/crossterm-rs/crossterm) (0.28.1을 옮겨 한 곳을 고친 판, `vendor/crossterm/PORCHR.md`, MIT), [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark), [mlua](https://github.com/mlua-rs/mlua) (Lua 5.4)
+- 쓴 것: [ratatui](https://ratatui.rs), [crossterm](https://github.com/crossterm-rs/crossterm), [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark), [mlua](https://github.com/mlua-rs/mlua) (Lua 5.4)
 - 키 동작은 [blink.cmp](https://github.com/Saghen/blink.cmp)(자동완성), [which-key.nvim](https://github.com/folke/which-key.nvim), [neo-tree.nvim](https://github.com/nvim-neo-tree/neo-tree.nvim)(트리), [vim-tmux-navigator](https://github.com/christoomey/vim-tmux-navigator)(창 이동)를 따른다
 - TUI UX 원칙: lazygit [VISION.md](https://github.com/jesseduffield/lazygit/blob/master/VISION.md), [clig.dev](https://clig.dev)
 
 ## 라이선스
 
-Apache-2.0. [LICENSE](LICENSE)를 본다. Neovim·Vim과 crossterm에서 가져온 코드는 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Apache-2.0. [LICENSE](LICENSE)를 본다. Neovim·Vim에서 가져온 코드는 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 [config]: https://github.com/porchr/porchr/blob/main/docs/config.ko.md
