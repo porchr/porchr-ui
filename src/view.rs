@@ -3888,13 +3888,14 @@ pub(crate) mod tests {
         assert!(!s.set_theme("없는 테마") && s.live_notices(3).iter().any(|n| n.contains("없는 테마")));
     }
 
-    /// `[ui] transparent`: Normal 바탕은 칠하지 않고, 떠 있는 창·찾기 칠하기 바탕은 그대로
+    /// `[ui] transparent`: true면 Normal 바탕은 칠하지 않고, 떠 있는 창·찾기 칠하기 바탕은 그대로. "all"이면 떠 있는 창 바탕도 칠하지 않는다
     #[test]
     fn transparent_skips_the_normal_background_only() {
+        use crate::theme::Transparent;
         let mut s = state_with("multiturn", false);
         with_sessions(&mut s);
         assert!(s.set_theme("catppuccin-mocha"));
-        crate::theme::set_transparent(true);
+        crate::theme::set_transparent(Transparent::Normal);
         let (base, mantle) = (Color::Rgb(0x1e, 0x1e, 0x2e), Color::Rgb(0x18, 0x18, 0x25));
         let mut t = Terminal::new(TestBackend::new(100, 24)).unwrap();
         t.draw(|f| draw(f, &mut s)).unwrap();
@@ -3909,7 +3910,14 @@ pub(crate) mod tests {
             }, None);
         t.draw(|f| draw(f, &mut s)).unwrap();
         assert!(painted(&t, mantle) > 100, "떠 있는 창 바탕은 그대로");
-        crate::theme::set_transparent(false);
+        // "all": 떠 있는 창 바탕(NormalFloat mantle, 그것을 따라간 Pmenu)도. 다른 바탕(Visual surface1)은 그대로, 글 색도 그대로
+        crate::theme::set_transparent(Transparent::All);
+        t.draw(|f| draw(f, &mut s)).unwrap();
+        assert_eq!((painted(&t, base), painted(&t, mantle)), (0, 0), "Normal·NormalFloat 바탕을 칠한 칸이 없다");
+        assert_eq!(crate::theme::hl(Hl::Pmenu).bg, Some(Color::Reset), "NormalFloat을 따라간 이름표도");
+        assert_eq!(crate::theme::hl(Hl::Visual).bg, crate::theme::current().style(Hl::Visual).bg, "고른 줄 바탕은 그대로");
+        assert_eq!(crate::theme::hl(Hl::NormalFloat).fg, crate::theme::current().style(Hl::NormalFloat).fg, "글 색은 그대로");
+        crate::theme::set_transparent(Transparent::Off);
         t.draw(|f| draw(f, &mut s)).unwrap();
         assert!(painted(&t, base) > 0, "끄면 다시 칠한다");
         assert!(s.set_theme("terminal"));

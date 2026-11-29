@@ -402,7 +402,7 @@ AgentBusy = { link = "Warn", bold = false }  # 따라가면서 조금 바꾼다
 - 색: `#rrggbb`, ANSI 이름 (`red`, `bright-red`, `dark-gray` …), 0~255, palette 이름, `none`(터미널 기본색).
 - 테마가 적은 이름표는 그 이름표의 엔진 기본값을 통째로 바꾼다 (nvim `nvim_set_hl`과 같다). 적지 않은 이름표는 기본값 그대로. 플러그인·`init.lua`의 `porchr.hl.set`은 그래도 테마를 이긴다.
 - 이름표 이름이 아닌 것이나 모르는 색은 그 항목만 건너뛰고 알린다.
-- `Normal`에 바탕색이 있으면 porchr-ui가 화면 전체를 그 색으로 칠한다 (떠 있는 창은 `NormalFloat`). `[ui] transparent = true`면 `Normal`의 바탕색(과 같은 바탕색을 가진 이름표)을 칠하지 않는다.
+- `Normal`에 바탕색이 있으면 porchr-ui가 화면 전체를 그 색으로 칠한다 (떠 있는 창은 `NormalFloat`). `[ui] transparent = true`면 `Normal`의 바탕색(과 같은 바탕색을 가진 이름표)을 칠하지 않고, `[ui] transparent = "all"`이면 `NormalFloat`의 바탕색(과 같은 바탕색을 가진 이름표)도 칠하지 않는다.
 
 ### `porchr.icons`
 
