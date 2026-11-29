@@ -11,7 +11,8 @@
 //!   `fit`(`"contain"` 기본·`"fill"`·`"cover"`), `z`(정수, 기본 0: 0 이상은 글 위, 음수는 글 아래, -1073741824보다 작으면 바탕색이 있는 칸 밑)
 //!   대화 창(`win = "transcript"`)에서만 `float`(`"left"`·`"right"`): 대화 글이 비켜 흐르는 그림 상자 (boxflow.rs). 상자는 대화 글 안에 붙는다:
 //!   `anchor`(`"end"` 기본: 상자 아래 끝이 대화 마지막 줄, `"start"`: 대화 첫 줄, seq 번호: 그 이벤트가 든 블록의 첫 줄)와 `session`(seq를 줄 때
-//!   그 세션을 볼 때만, 없으면 어느 세션이든). `row`·`col`은 쓰지 않는다. `width` 기본 `"25%"`, `height` 기본은 그 폭에 그림 비율대로
+//!   그 세션을 볼 때만, 없으면 어느 세션이든). `row`·`col`은 쓰지 않는다. `width` 기본 `"25%"`, `height` 기본은 그 폭에 그림 비율대로.
+//!   `set(id, { float = false })`는 상자를 끈다 (보통 놓기로)
 //! - `porchr.image.set(id, opts)` → 있었나 (준 칸만 바꾼다), `porchr.image.remove(id)` → 있었나
 //! - `porchr.image.support()` → `{ mode = "kitty"·"tmux"·"none", under_text, cell = { width, height } | nil }`
 //!
@@ -259,7 +260,8 @@ fn apply(p: &mut Placement, t: &Table, panels: &Panels) -> mlua::Result<()> {
             }
             "float" => {
                 p.float = match &v {
-                    LuaValue::Nil => None,
+                    // false: 상자를 끈다 (set에서. nil은 표에 칸이 없어 바꾸지 않는다)
+                    LuaValue::Nil | LuaValue::Boolean(false) => None,
                     LuaValue::String(s) => Some(crate::boxflow::Side::parse(&s.to_string_lossy()).ok_or_else(|| rt(t!("image.bad_value", key = "float", value = s.to_string_lossy())))?),
                     other => return Err(rt(t!("image.bad_value", key = "float", value = other.type_name()))),
                 }
@@ -521,6 +523,8 @@ mod tests {
             OK4 = pcall(porchr.image.place, IMG, { win = "transcript", float = "right", anchor = -1 })
             OK5 = pcall(porchr.image.set, A, { win = "input" })
             SET = porchr.image.set(C, { float = nil, anchor = "end" })
+            D = porchr.image.place(IMG, { win = "transcript", float = "right" })
+            OFF = porchr.image.set(D, { float = false })
             "#,
         )
         .exec()
@@ -530,14 +534,14 @@ mod tests {
             assert!(!g.get::<bool>(k).unwrap(), "{k}는 오류");
         }
         assert!(g.get::<String>("ERR1").unwrap().contains("transcript"));
-        assert!(g.get::<bool>("SET").unwrap());
+        assert!(g.get::<bool>("SET").unwrap() && g.get::<bool>("OFF").unwrap());
         use crate::boxflow::Side;
         let im = images.borrow();
         let p: Vec<(Option<Side>, Anchor, Option<String>)> = im.placements().map(|p| (p.float, p.anchor, p.session.clone())).collect();
         assert_eq!(
             p,
-            vec![(Some(Side::Right), Anchor::End, None), (Some(Side::Left), Anchor::Seq(42), Some("s1".into())), (Some(Side::Left), Anchor::End, None)],
-            "set에서 nil 칸은 바꾸지 않는다 (pairs에 없다), 오류면 그대로"
+            vec![(Some(Side::Right), Anchor::End, None), (Some(Side::Left), Anchor::Seq(42), Some("s1".into())), (Some(Side::Left), Anchor::End, None), (None, Anchor::End, None)],
+            "set에서 nil 칸은 바꾸지 않는다 (pairs에 없다), false는 상자를 끈다, 오류면 그대로"
         );
     }
 
