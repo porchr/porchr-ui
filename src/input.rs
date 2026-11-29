@@ -83,6 +83,8 @@ pub struct TextInput {
     undo: UndoTree,
     /// 시작한 바꾸기의 커서 (줄, 줄 안 바이트). 바뀐 글은 다음 `sync_undo`가 새 상태로 남긴다
     undo_pending: Option<(usize, usize)>,
+    /// 연산자 하나 동안: 다음 `save`가 시작 커서로 남길 자리 (nvim의 연산자 시작 자리가 커서와 다를 때. 커서는 옮기지 않는다)
+    undo_at: Option<usize>,
     /// INSERT에 들어갈 때의 모습 (나올 때 글이 바뀌었으면 실행 취소 기록에 넣는다)
     insert_snap: Option<Snap>,
     /// 고치고 INSERT로 가는 명령(cc, o, C)이 이미 기록을 남겼다: INSERT에 들어갈 때 또 남기지 않는다
@@ -517,7 +519,16 @@ impl TextInput {
             self.insert_snap = Some(self.snap());
         }
         self.sync_undo();
-        self.undo_pending = Some(self.line_col(self.cursor));
+        let at = self.undo_at.take().unwrap_or(self.cursor).min(self.text.len());
+        self.undo_pending = Some(self.line_col(at));
+    }
+
+    /// 연산자를 하되 실행 취소 기록은 `at`에서 시작한 것으로 (줄 단위 지우기: 되돌리면 그리로)
+    fn operate_from(&mut self, at: usize, op: Operator, s: usize, e: usize, linewise: bool) -> (Option<Register>, bool) {
+        self.undo_at = Some(at);
+        let r = self.operate(op, s, e, linewise);
+        self.undo_at = None;
+        r
     }
 
     /// 시작한 바꾸기를 끝낸다: 글이 바뀌었으면 실행 취소 나무에 새 상태. 시작하지 않고 바뀐 글은 지금 상태에 든다
@@ -665,14 +676,15 @@ impl TextInput {
     pub fn op_motion(&mut self, op: Operator, m: Motion, count: Option<usize>) -> (Option<Register>, bool) {
         match edit::op_range(&self.text, self.cursor, m, count, op, self.col_want(), self.wrap_width) {
             Some((s, e, linewise)) => {
-                // 여러 줄 `c` + 줄 단위 이동 (cj ck cG): 첫 줄의 연산자 시작 열 (커서가 첫 줄이 아니면 이동이 간 열)
-                if op == Operator::Change && linewise && edit::line_of(&self.text, s) != edit::line_of(&self.text, e) {
-                    let at = if edit::line_of(&self.text, self.cursor) == edit::line_of(&self.text, s) {
-                        self.cursor
-                    } else {
-                        edit::clamp_normal(&self.text, edit::pos_at_col(&self.text, s, self.col_want()))
-                    };
-                    self.change_lines_start(s, e, Some(at - edit::line_start(&self.text, at)));
+                // 여러 줄 줄 단위 이동 (cj ck cG dk): 연산자 시작 자리는 첫 줄의 커서, 커서가 첫 줄이 아니면 이동이 간 자리
+                if linewise && edit::line_of(&self.text, s) != edit::line_of(&self.text, e) {
+                    let first = edit::line_of(&self.text, self.cursor) == edit::line_of(&self.text, s);
+                    let at = if first { self.cursor } else { edit::clamp_normal(&self.text, edit::pos_at_col(&self.text, s, self.col_want())) };
+                    match op {
+                        Operator::Change => self.change_lines_start(s, e, Some(at - edit::line_start(&self.text, at))),
+                        Operator::Delete if !first => return self.operate_from(at, op, s, e, linewise),
+                        _ => {}
+                    }
                 }
                 self.operate(op, s, e, linewise)
             }
@@ -712,9 +724,11 @@ impl TextInput {
                 (None, false)
             }
             Some((s, e, linewise)) => {
-                // 줄 단위 텍스트 객체(`cip` `cap` `ci{`의 줄 사이)는 visual처럼 줄 처음에서 바꾸기를 시작한다 (nvim)
+                // 줄 단위 텍스트 객체(`cip` `dap` `ci{`의 줄 사이)는 visual처럼 줄 처음에서 바꾸기를 시작한다 (nvim)
                 if linewise && op == Operator::Change {
                     self.change_lines_start(s, e, None);
+                } else if linewise && op == Operator::Delete {
+                    return self.operate_from(s, op, s, e, linewise);
                 }
                 self.operate(op, s, e, linewise)
             }
@@ -774,6 +788,9 @@ impl TextInput {
         }
         if linewise && op == Operator::Change {
             self.change_lines_start(s, e, None);
+        } else if linewise && op == Operator::Delete {
+            // 줄 단위 visual 지우기도 첫 줄 처음에서 시작한다 (되돌리면 그리로, nvim)
+            return self.operate_from(s, op, s, e, linewise);
         }
         self.operate(op, s, e, linewise)
     }
@@ -794,6 +811,8 @@ impl TextInput {
         }
         if op == Operator::Change {
             self.change_lines_start(s, e, None);
+        } else if op == Operator::Delete {
+            return self.operate_from(s, op, s, e, true);
         }
         self.operate(op, s, e, true)
     }

@@ -1568,3 +1568,22 @@ cipxy<Esc>u	  ab|cd\n\nx
 ci{xy<Esc>u	{\n  a|b\n  cd\n}
 ci{xy<Esc>u<C-r>	{\n  a|b\n  cd\n}
 ci{xy<Esc>u	{\n  a|b\n}
+# 줄 단위 지우기(visual·텍스트 객체)를 되돌리면 첫 줄 처음으로 (nvim). dd 2dd dj dG는 커서 자리 그대로
+dipu	ab|cd\nef\n\ngh
+dapu	ab|cd\nef\n\ngh
+dipu	  ab|cd\n  ef\n\ngh
+djp	ab|cd\nef\ngh
+dju	ab|cd\nef\ngh
+jdku	abcdef\nab|cd\ngh
+dGu	ab|cd\nef
+ddu	ab|cd\nef
+2ddu	ab|cd\nef\ngh
+Vjdu	ab|cd\nef\ngh
+di{u	{\n  a|b\n  cd\n}
+yipdipu	ab|cd\nef\n\ngh
+dipu<C-r>	ab|cd\nef\n\ngh
+vjDu	ab|cd\nef\ngh
+vXu	  ab|cd
+Vjxu	ab|cd\nef\ngh
+jjdggu	abcdef\nx\nab|cd
+jdkp	abcdef\nab|cd\ngh
