@@ -278,6 +278,12 @@ porchr 밖(터미널)에서 만든 Claude Code 세션이나, 지운 porchr 세�
 - 플러그인은 `porchr.image`로 PNG·GIF 그림을 창 안에 놓는다 (kitty graphics protocol, [플러그인 API 설명](docs/plugin-api.ko.md#그림-porchrimage)). GIF는 끝없이 돈다 (터미널이 돌린다). 그림은 그 창이 떠 있는 창에 덮이지 않은 곳에만 보인다
 - **어디서 그리나:** tmux 밖에서 kitty graphics 물음에 답하는 터미널(Ghostty, kitty 등)이면 바로 놓는다. 글 아래(`z < 0`)도 된다. tmux 안에서는 유니코드 자리 글자로 그리고 tmux가 글처럼 옮긴다: `allow-passthrough`("tmux에서")와 자리 글자를 그리는 바깥 터미널(Ghostty 1.4.0 이상, kitty 0.28.0 이상)이 있어야 한다. tmux 안에서는 글 아래 그림을 그리지 않는다. 그 밖에는 빈 상자
 - `[ui] images = "auto"`(기본: tmux 밖이면 켤 때 터미널에 묻고, tmux 안이면 묻지 않고 tmux에 `allow-passthrough`와 바깥 터미널 이름을 읽는다) `| "always" | "never"`. 코드: `src/graphics.rs`(터미널 쪽), `src/image_api.rs`(Lua API)
+- **대화 창 안 그림 상자:** 대화 창에 `float = "left" | "right"`로 놓으면 대화 글이 비켜 흐르는 그림 상자가 된다: 상자 옆 줄은 좁고 아래는 다시 창 폭이다. 상자는 대화 글의 일부라 같이 스크롤한다 (기본은 대화 끝, 처음이나 블록에도). 복사·찾기·커서는 상자가 없을 때와 같은 글을 본다. tmux 안에서는 자리 글자로 그려서 거기서도 된다. 코드: `src/boxflow.rs`
+- **배경:** `"transcript"`·`"input"`에 글 아래로(`z = -1`, `fit = "cover"`) 놓은 그림이 그 창의 배경이다 (porchr-code `background` 옵션이 이렇게 놓는다). 다른 글 아래 그림처럼 tmux 밖에서만 그린다
+
+### 플러그인 소리
+
+- 플러그인은 `porchr.sound`로 소리 파일을 낸다 ([플러그인 API 설명](docs/plugin-api.ko.md#소리-porchrsound)): porchr-ui가 macOS `afplay`, Linux `paplay`(없으면 `aplay`)를 뒤에서 띄운다. 소리는 터미널을 지나지 않아 tmux와 상관없다. porchr-ui는 스스로 소리를 내지 않는다 (porchr-code `notify`는 준 파일을 낸다). 코드: `src/sound.rs`
 
 ### 글 언어
 
@@ -393,7 +399,6 @@ cargo build && cargo test
 - Claude Code 말고 다른 에이전트 (Codex, Grok 등)
 - native 모드 세션: 에이전트의 원래 TUI를 터미널 위젯으로 보이기
 - 에이전트 표정: 동물(고양이, 강아지, 새)이 에이전트 상태를 kitty 그래픽 애니메이션으로 보인다
-- 플러그인 API의 소리, 대화 창·입력창 배경 그림, 대화 글이 비켜 흐르는 그림 상자
 - 안정판 플러그인 API, 플러그인 등록, 설치 명령, 마켓플레이스
 - 코드 블록 구문 강조
 

@@ -22,7 +22,7 @@ The default plugins are good examples: the screen bundle [porchr-code](https://g
 10. [Highlight groups, themes, icon sets](#highlight-groups-themes-icon-sets)
 11. [Mouse](#mouse)
 12. [Timers and jobs](#timers-and-jobs)
-13. [Images `porchr.image`](#images-porchrimage)
+13. [Images and sounds](#images-and-sounds)
 14. [Events `porchr.on`, `porchr.on_ui`](#events-porchron-porchron_ui)
 15. [Reading](#reading)
 16. [Claims and what porchr-ui guards](#claims-and-what-porchr-ui-guards)
@@ -432,7 +432,9 @@ On by default (`porchr.opt.mouse`). Selecting text in the terminal is then Shift
 
 `porchr.system` opts: `cwd`, `env` (added to porchr-ui's environment; a value `false` removes that variable, like `GIT_DIR`), `stdin` (text), `timeout` (ms). `fn(res)` gets `{ code, signal, stdout, stderr, timed_out, truncated }` (each output stops at 1 MiB). The job runs in its own process group: it can't read the terminal, and a timeout, `kill()` or porchr-ui quitting stops the whole group. The callback comes after the output pipes close (if the command leaves a child process that keeps them open, at the timeout). A command that can't start is a Lua error. Timers and jobs of a plugin that fails while loading are removed.
 
-## Images `porchr.image`
+## Images and sounds
+
+### Images `porchr.image`
 
 Pictures in windows, drawn with the kitty graphics protocol. porchr-ui sends the image to the terminal and places it in the window's text area; plugins only say where.
 
@@ -455,6 +457,9 @@ Pictures in windows, drawn with the kitty graphics protocol. porchr-ui sends the
 | `width`, `height` | Box size: cells or `"50%"` of the text area (at most 297 cells each way). Default: from `row`/`col` to the end of the text area |
 | `fit` | `"contain"` (default: the whole image, aspect kept, centered), `"fill"` (stretched to the box), `"cover"` (fills the box, aspect kept, the middle is kept) |
 | `z` | Integer, default 0. `0` and above: over the text (the cells under it are blank). Below 0: under the text. Below -1073741824: also under cells that have their own background color |
+| `float` | Only with `win = "transcript"`: `"left"` or `"right"` makes the image a box the conversation text flows around (below). In `set`, `false` makes it a plain placement again |
+| `anchor` | With `float`: where the box sits in the conversation. `"end"` (default: the box's bottom is the conversation's last line), `"start"` (its first line), or an event `seq` (the first line of the block that holds that event, like `porchr.transcript.current_block().seq`) |
+| `session` | With a `seq` anchor: show the box only while that session is viewed (a seq belongs to one session). Without it, in any viewed session that has that seq |
 
 `support().mode`:
 
@@ -469,6 +474,29 @@ Pictures in windows, drawn with the kitty graphics protocol. porchr-ui sends the
 - A client attached to the same tmux session from a terminal that doesn't draw placeholders sees them as odd characters.
 - Images go away when you leave for `$EDITOR` and when porchr-ui quits, and come back after `$EDITOR`.
 - Images and placements of a plugin that fails while loading are removed. `porchr.reload()` starts with none.
+
+**Image boxes in the conversation (`float`).** A box is part of the conversation: it scrolls with the text. The lines beside it are as wide as the pane minus the box and one cell, so the text wraps around the box and goes back to the full width below it; lines that are next to no box are drawn as before. No character is dropped: copying, search and the cursor see the same text as without the box. A left box sits after the 2-cell block gutter, and the lines beside it start after the box.
+
+- `row` and `col` aren't used. `width` defaults to `"25%"` of the pane, `height` to what the image needs at that width (`fit` still applies inside the box).
+- Boxes on one side that would overlap are stacked (the later one goes below), and so are boxes on both sides when less than 10 cells of text would stay between them. One `"end"` box per side. A box that would leave less than 10 cells of text isn't shown.
+- A box that reaches past the last line is cut at the bottom of the pane. Before the conversation has a line there is no box.
+- Boxes are drawn like other images (placeholders inside tmux, so they work there). With `mode = "none"` the box space stays empty.
+
+### Sounds `porchr.sound`
+
+porchr-ui plays sound files in the background with the operating system's player: `afplay` on macOS, `paplay` on Linux (PulseAudio, PipeWire), or `aplay` (ALSA: WAV only, no volume) when there is no `paplay`. The player is looked up in `PATH` when porchr-ui starts. Sounds don't go through the terminal, so tmux doesn't matter; over ssh they play on the machine porchr-ui runs on.
+
+| Function | Meaning |
+|---|---|
+| `porchr.sound.load(path)` | Check a sound file → sound id, or `nil, reason`. Only that it is a file of at most 64 MiB (the player reads the format). A relative path is taken from the folder of the plugin's start file while the plugin loads, so load a plugin's own sounds then and play them later |
+| `porchr.sound.play(sound, opts?)` | Play a sound id or a path (absolute or `~/`; relative only while loading) → play id, or `nil, reason` (no player, too many playing, the player couldn't start). `opts.volume`: 0 to 1, default 1 |
+| `porchr.sound.stop(id)` | Stop it → whether it was playing |
+| `porchr.sound.support()` | `{ player }`: `"afplay"`, `"paplay"`, `"aplay"`, or nil when there is none |
+
+- At most 8 sounds play at once.
+- The player runs in its own process group (it can't read the terminal). Sounds still playing stop when porchr-ui quits and on `porchr.reload()`.
+- Sounds a plugin loaded are forgotten when it fails while loading.
+- porchr-ui plays no sound by itself: plugins decide which events make a sound (porchr-code's `notify` plays the files you give it).
 
 ## Events `porchr.on`, `porchr.on_ui`
 
