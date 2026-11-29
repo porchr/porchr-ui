@@ -1492,3 +1492,10 @@
 {"keys":"cjxyz<Esc>u","text":"  ab|cd\\nef","out":"  abcd\nef","line":2,"col":1,"mode":"n","reg":"  abcd\nef\n","regtype":"V"}
 {"keys":"ckxyz<Esc>u","text":"ab\\n  ef|gh","out":"ab\n  efgh","line":2,"col":1,"mode":"n","reg":"ab\n  efgh\n","regtype":"V"}
 {"keys":"cGxyz<Esc>u","text":"ab|cd\\nx\\nyz","out":"abcd\nx\nyz","line":2,"col":0,"mode":"n","reg":"abcd\nx\nyz\n","regtype":"V"}
+{"keys":"cipxy<Esc>u","text":"ab|cd\\nef\\n\\ngh","out":"abcd\nef\n\ngh","line":2,"col":0,"mode":"n","reg":"abcd\nef\n","regtype":"V"}
+{"keys":"cipxy<Esc>u<C-r>","text":"ab|cd\\nef\\n\\ngh","out":"xy\n\ngh","line":2,"col":0,"mode":"n","reg":"abcd\nef\n","regtype":"V"}
+{"keys":"capxy<Esc>u","text":"ab|cd\\nef\\n\\ngh","out":"abcd\nef\n\ngh","line":2,"col":0,"mode":"n","reg":"abcd\nef\n\n","regtype":"V"}
+{"keys":"cipxy<Esc>u","text":"  ab|cd\\n\\nx","out":"  abcd\n\nx","line":1,"col":0,"mode":"n","reg":"  abcd\n","regtype":"V"}
+{"keys":"ci{xy<Esc>u","text":"{\\n  a|b\\n  cd\\n}","out":"{\n  ab\n  cd\n}","line":3,"col":0,"mode":"n","reg":"  ab\n  cd\n","regtype":"V"}
+{"keys":"ci{xy<Esc>u<C-r>","text":"{\\n  a|b\\n  cd\\n}","out":"{\n  xy\n}","line":3,"col":0,"mode":"n","reg":"  ab\n  cd\n","regtype":"V"}
+{"keys":"ci{xy<Esc>u","text":"{\\n  a|b\\n}","out":"{\n  ab\n}","line":2,"col":0,"mode":"n","reg":"  ab\n","regtype":"V"}

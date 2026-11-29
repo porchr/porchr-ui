@@ -711,7 +711,13 @@ impl TextInput {
                 self.cursor = edit::clamp_normal(&self.text, s);
                 (None, false)
             }
-            Some((s, e, linewise)) => self.operate(op, s, e, linewise),
+            Some((s, e, linewise)) => {
+                // 줄 단위 텍스트 객체(`cip` `cap` `ci{`의 줄 사이)는 visual처럼 줄 처음에서 바꾸기를 시작한다 (nvim)
+                if linewise && op == Operator::Change {
+                    self.change_lines_start(s, e, None);
+                }
+                self.operate(op, s, e, linewise)
+            }
             None => (None, false),
         }
     }

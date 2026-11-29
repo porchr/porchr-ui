@@ -1561,3 +1561,10 @@ ccxyz<Esc>g-g+	  ab|cd
 cjxyz<Esc>u	  ab|cd\nef
 ckxyz<Esc>u	ab\n  ef|gh
 cGxyz<Esc>u	ab|cd\nx\nyz
+cipxy<Esc>u	ab|cd\nef\n\ngh
+cipxy<Esc>u<C-r>	ab|cd\nef\n\ngh
+capxy<Esc>u	ab|cd\nef\n\ngh
+cipxy<Esc>u	  ab|cd\n\nx
+ci{xy<Esc>u	{\n  a|b\n  cd\n}
+ci{xy<Esc>u<C-r>	{\n  a|b\n  cd\n}
+ci{xy<Esc>u	{\n  a|b\n}
