@@ -478,7 +478,10 @@ Pictures in windows, drawn with the kitty graphics protocol. porchr-ui sends the
 **Image boxes in the conversation (`float`).** A box is part of the conversation: it scrolls with the text. The lines beside it are as wide as the pane minus the box and one cell, so the text wraps around the box and goes back to the full width below it; lines that are next to no box are drawn as before. No character is dropped: copying, search and the cursor see the same text as without the box. A left box sits after the 2-cell block gutter, and the lines beside it start after the box.
 
 - `row` and `col` aren't used. `width` defaults to `"25%"` of the pane, `height` to what the image needs at that width (`fit` still applies inside the box).
-- Boxes on one side that would overlap are stacked (the later one goes below), and so are boxes on both sides when less than 10 cells of text would stay between them. One `"end"` box per side. A box that would leave less than 10 cells of text isn't shown.
+- Boxes on one side that would overlap are stacked (the later one goes below), and so are boxes on both sides when less than 10 cells of text would stay between them. A box that would leave less than 10 cells of text isn't shown.
+- An `"end"` box can't move: there is one per side, a second one that would leave less than 10 cells of text between the two isn't shown, and another box that would reach into an `"end"` box on its side isn't shown.
+- Beside an `"end"` box the text is narrowed from the box's top line to the end. When that text doesn't fill exactly the box's height, up to that many lines above the box are narrow too.
+- A `seq` in a hidden tool block (`transcript.toggle_tools`) puts the box at the next line shown.
 - A box that reaches past the last line is cut at the bottom of the pane. Before the conversation has a line there is no box.
 - Boxes are drawn like other images (placeholders inside tmux, so they work there). With `mode = "none"` the box space stays empty.
 
@@ -494,7 +497,7 @@ porchr-ui plays sound files in the background with the operating system's player
 | `porchr.sound.support()` | `{ player }`: `"afplay"`, `"paplay"`, `"aplay"`, or nil when there is none |
 
 - At most 8 sounds play at once.
-- The player runs in its own process group (it can't read the terminal). Sounds still playing stop when porchr-ui quits and on `porchr.reload()`.
+- The player runs in its own process group (it can't read the terminal). Sounds still playing stop when porchr-ui quits (not when it is killed) and on `porchr.reload()`.
 - Sounds a plugin loaded are forgotten when it fails while loading.
 - porchr-ui plays no sound by itself: plugins decide which events make a sound (porchr-code's `notify` plays the files you give it).
 
