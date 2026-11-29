@@ -11,7 +11,8 @@
 //!   이상)을 읽는다. always는 묻지 않고 tmux 안이면 `Tmux`, 밖이면 `Kitty`
 //! - **tmux 안에서 보내기:** `allow-passthrough on`이면 tmux는 숨은 패인(다른 창·확대한 다른 패인)의 passthrough를, `on`·`all` 모두
 //!   copy-mode·choose-tree 중인 패인의 passthrough를 버린다. 그래서 그림 명령(보내기·지우기)은 이 패인이 보낼 수 있을 때 낸다 (못
-//!   냈으면 1초마다 다시 본다). 크기가 바뀌거나 포커스가 들어오면(다른 터미널에서 다시 붙기) 다시 보낸다
+//!   냈으면 1초마다 다시 본다). 크기가 바뀌거나, 포커스가 들어왔는데 붙은 클라이언트가 바뀌었으면(다른 터미널에서 다시 붙기: tmux는
+//!   그 창의 활성 패인에만 알린다) 다시 보낸다
 //! - **글 아래 그림은 tmux 밖에서만:** tmux 안에서 바로 놓으면 tmux가 그림을 몰라 창 바꾸기·copy-mode·여러 클라이언트에서 남거나
 //!   어긋난다
 //! - **번호:** 그림 번호의 맨 위 바이트는 프로세스마다 다르다 (tmux 안 여러 패인의 porchr-ui가 바깥 터미널 하나의 그림 번호를 같이
@@ -443,8 +444,10 @@ pub struct Gfx {
     cleared: bool,
     /// `Tmux`: 지금 그림 명령을 보낼 수 있나 (이 패인이 보이나). 없으면 늘 보낸다 (시험)
     pub can_send: Option<fn() -> bool>,
-    /// 마지막으로 본 때와 답 (1초에 한 번만 tmux에 묻는다)
-    probed: Option<(std::time::Instant, bool)>,
+    /// 마지막으로 "못 보낸다"고 본 때 (그 뒤 1초는 묻지 않는다. "보낸다"는 담아 두지 않는다: 창을 바꾼 바로 뒤의 명령이 버려진다)
+    probed: Option<std::time::Instant>,
+    /// `Tmux`: 이 세션에 붙은 클라이언트 (포커스가 들어올 때 바뀌었으면 다시 보낸다)
+    clients: Option<String>,
 }
 
 impl Default for Gfx {
@@ -483,6 +486,7 @@ impl Gfx {
             cleared: false,
             can_send: None,
             probed: None,
+            clients: None,
         }
     }
 
@@ -518,11 +522,21 @@ impl Gfx {
         self.cleared = true;
     }
 
-    /// 포커스가 들어왔다: `Tmux`면 다른 터미널에서 다시 붙었을 수 있다 (같은 크기면 크기 바뀜이 없다) → 다시 보낸다
-    pub fn note_focus_in(&mut self) {
-        if self.mode == Mode::Tmux {
+    /// 포커스가 들어왔다: `Tmux`면 다른 터미널에서 다시 붙었을 수 있다 (같은 크기면 크기 바뀜이 없다). 붙은 클라이언트(`clients`)가
+    /// 바뀌었을 때만 다시 보낸다 (`focus-events on`이면 패인·창을 바꿀 때마다 온다). 클라이언트를 모르면 다시 보낸다
+    pub fn note_focus_in(&mut self, clients: Option<String>) {
+        if self.mode != Mode::Tmux {
+            return;
+        }
+        if clients.is_none() || clients != self.clients {
             self.cleared = true;
         }
+        self.clients = clients;
+    }
+
+    /// 켤 때 붙어 있던 클라이언트
+    pub fn set_clients(&mut self, clients: Option<String>) {
+        self.clients = clients;
     }
 
     pub fn take_pending(&mut self) -> String {
@@ -627,17 +641,15 @@ impl Gfx {
         self.mode == Mode::Tmux && (!self.doomed.is_empty() || self.uploads.values().any(|u| !u.sent))
     }
 
-    /// `Tmux`: 지금 보낼 수 있나 (1초 동안은 지난 답)
+    /// `Tmux`: 지금 보낼 수 있나 ("못 보낸다"는 1초 동안 그대로)
     fn sendable(&mut self) -> bool {
         let Some(probe) = self.can_send else { return true };
         let now = std::time::Instant::now();
-        if let Some((at, ok)) = self.probed {
-            if now.duration_since(at) < std::time::Duration::from_secs(1) {
-                return ok;
-            }
+        if self.probed.is_some_and(|at| now.duration_since(at) < std::time::Duration::from_secs(1)) {
+            return false;
         }
         let ok = probe();
-        self.probed = Some((now, ok));
+        self.probed = (!ok).then_some(now);
         ok
     }
 
@@ -760,6 +772,23 @@ pub fn tmux_draws(v: &str) -> bool {
         "kitty" => v >= (0, 28, 0),
         _ => false,
     }
+}
+
+/// tmux 안: 이 패인의 세션에 붙은 클라이언트 (pid, 줄마다). 읽지 못하면 None
+pub fn tmux_clients() -> Option<String> {
+    let pane = std::env::var("TMUX_PANE").ok().filter(|p| !p.is_empty());
+    let mut cmd = std::process::Command::new("tmux");
+    cmd.arg("list-clients");
+    if let Some(p) = pane {
+        cmd.arg("-t").arg(p);
+    }
+    let out = cmd.arg("-F").arg("#{client_pid}").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let mut pids: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect();
+    pids.sort();
+    Some(pids.join(","))
 }
 
 /// tmux 안에서 지금 이 패인의 passthrough가 바깥 터미널까지 가나: copy-mode·choose-tree 중이면 아니다, 그 밖에 `all`이면 늘, `on`이면
@@ -1178,22 +1207,29 @@ mod tests {
         let other = g.tmux_id(4, 1, 1, None);
         assert_ne!(other, w.id, "지우기를 미룬 번호는 다시 쓰지 않는다");
         OK.store(true, std::sync::atomic::Ordering::Relaxed);
+        g.frame(&[], &HashSet::new());
+        assert_eq!(g.take_pending(), "", "못 보낸다는 답은 1초 동안 그대로");
         g.probed = None;
         g.frame(&[], &HashSet::new());
         assert_eq!(g.take_pending(), wrap_tmux(&delete_image_cmd(w.id)));
         // 위에서 번호만 받은 그림(그리지 않았다)은 다음 프레임에 잊는다
         g.frame(&[], &HashSet::new());
         assert!(!g.has_unsent());
-        // 포커스: 다시 보낸다 (Kitty는 할 것 없다)
+        // 포커스: 붙은 클라이언트가 바뀌었을 때만 다시 보낸다 (Kitty는 할 것 없다)
+        g.set_clients(Some("100".into()));
         w.id = g.tmux_id(3, 4, 2, None);
         g.frame(&[w.clone()], &HashSet::new());
         g.take_pending();
-        g.note_focus_in();
+        g.note_focus_in(Some("100".into()));
+        g.tmux_id(3, 4, 2, None);
+        g.frame(&[w.clone()], &HashSet::new());
+        assert_eq!(g.take_pending(), "", "같은 클라이언트 (패인·창을 바꿨을 뿐)");
+        g.note_focus_in(Some("100,200".into()));
         g.tmux_id(3, 4, 2, None);
         g.frame(&[w], &HashSet::new());
-        assert!(g.take_pending().contains("a=t,f=100"));
+        assert!(g.take_pending().contains("a=t,f=100"), "다른 터미널이 붙었다");
         let mut k = Gfx::new(Mode::Kitty, 0);
-        k.note_focus_in();
+        k.note_focus_in(None);
         assert!(!k.cleared);
     }
 

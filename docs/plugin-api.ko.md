@@ -465,7 +465,7 @@ AgentBusy = { link = "Warn", bold = false }  # 따라가면서 조금 바꾼다
 설정 파일 `[ui] images = "auto"`(기본) `| "always" | "never"`가 고른다. `auto`는 tmux 밖이면 켤 때 터미널에 묻고, tmux 안이면 묻지 않고(답이 키로 바뀌어 다른 패인에 들어갈 수 있다) tmux에 `allow-passthrough`와 바깥 터미널 이름(`client_termtype`)을 읽는다. `always`는 보지 않고 켠다.
 
 - 그림은 다 그린 뒤에도 그 창 것인 칸에만 보인다: 위에 뜬 창이 덮은 곳은 보이지 않는다 (떠 있는 창은 양옆 한 칸도 지운다).
-- tmux 안에서 tmux는 `allow-passthrough on`이면 숨은 패인(다른 창, 다른 패인을 확대했을 때)이 보낸 것을, `on`·`all` 모두 copy-mode·choose-tree 중인 패인이 보낸 것을 버린다. porchr-ui는 그 패인이 보낼 수 있을 때 그림 자료와 지우기를 보내고(1초마다 다시 본다), 크기가 바뀌거나 그 패인에 포커스가 들어오면(다른 터미널에서 붙기) 그림을 다시 보낸다.
+- tmux 안에서 tmux는 `allow-passthrough on`이면 숨은 패인(다른 창, 다른 패인을 확대했을 때)이 보낸 것을, `on`·`all` 모두 copy-mode·choose-tree 중인 패인이 보낸 것을 버린다. porchr-ui는 그 패인이 보낼 수 있을 때 그림 자료와 지우기를 보내고(1초마다 다시 본다), 크기가 바뀌거나, 그 패인이 보이는 창의 활성 패인일 때 새 클라이언트가 붙으면(그때 tmux가 포커스를 알린다) 그림을 다시 보낸다 (`focus-events off`면 그때 활성이 아닌 패인은 크기가 바뀐 뒤에야).
 - 같은 tmux 세션에 자리 글자를 그리지 못하는 터미널로 붙은 클라이언트에는 자리 글자가 이상한 글자로 보인다.
 - `$EDITOR`로 나갈 때와 porchr-ui가 끝날 때 그림을 지운다. `$EDITOR`에서 돌아오면 다시 그린다.
 - 읽다가 고장 난 플러그인의 그림·놓기는 지운다. `porchr.reload()`는 그림 없이 시작한다.

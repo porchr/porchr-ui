@@ -286,6 +286,7 @@ async fn main() -> Result<()> {
     let mut gfx = graphics::Gfx::new(gfx_mode, graphics::seed());
     if gfx_mode == graphics::Mode::Tmux {
         gfx.can_send = Some(graphics::tmux_pane_sendable);
+        gfx.set_clients(graphics::tmux_clients());
     }
     app.state.gfx = std::sync::Arc::new(std::sync::Mutex::new(gfx));
     let mut terminal = hyperlink::init(links, shared, app.state.gfx.clone())?;
@@ -628,8 +629,12 @@ async fn run(
                     // 크기가 바뀌면 칸의 픽셀 크기도 (그림 맞추기)
                     TermEvent::Resize(..) => note_cell_size(),
                     TermEvent::FocusGained => {
-                        if let Ok(mut g) = app.state.gfx.lock() {
-                            g.note_focus_in();
+                        let tmux = app.state.gfx.lock().is_ok_and(|g| g.mode == graphics::Mode::Tmux);
+                        if tmux {
+                            let clients = graphics::tmux_clients();
+                            if let Ok(mut g) = app.state.gfx.lock() {
+                                g.note_focus_in(clients);
+                            }
                         }
                     }
                     _ => {} // 다시 그린다

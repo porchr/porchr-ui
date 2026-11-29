@@ -108,6 +108,8 @@ fn placeholder_cell(cell: &mut ratatui::buffer::Cell, row: u16, col: u16, id: u3
     cell.set_fg(Color::Indexed(crate::graphics::low_byte(id)));
     cell.modifier = Modifier::empty();
     cell.underline_color = Color::Reset;
+    // 같은 창의 글 아래 그림이 단 표식을 뗀다 (남으면 다 그린 뒤 맞대기에서 덮인 것으로 보여 표식이 터미널로 나간다)
+    cell.skip = false;
 }
 
 /// 빈 칸 (바탕은 그대로): 못 그리는 터미널의 빈 상자, 바로 놓은 글 위 그림의 밑 칸
@@ -116,6 +118,7 @@ fn blank_cell(cell: &mut ratatui::buffer::Cell) {
     cell.set_fg(Color::Reset);
     cell.modifier = Modifier::empty();
     cell.underline_color = Color::Reset;
+    cell.skip = false;
 }
 
 /// 글 위 그림이 덮는 줄의 가장자리: 상자 왼쪽 바로 앞 칸이 넓은 글자면(뒤 반이 상자 첫 칸) 빈 칸으로, 상자 끝 칸이 넓은 글자의 앞 반이면

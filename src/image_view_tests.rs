@@ -182,3 +182,22 @@ fn wide_char_before_box_is_cleared() {
     assert!(b[(6, 20)].symbol().starts_with(crate::graphics::PLACEHOLDER));
     assert_eq!(b[(7, 20)].symbol(), " ");
 }
+
+/// 같은 창에서 글 아래 그림 위에 글 위 그림 (배경 위 아이콘): 아이콘도 놓고 표식은 터미널로 나가지 않는다, 배경은 아이콘 자리를 비켜 나뉜다
+#[test]
+fn above_on_top_of_under_in_one_window() {
+    let src = r#"
+        local img = assert(porchr.image.load("pic.png"))
+        local b = porchr.buf.create()
+        porchr.win.open(b, { name = "bg", float = { relative = "screen", row = 20, col = 2, width = 30, height = 6, zindex = 30 }, focusable = false })
+        porchr.image.place(img, { win = "bg", z = -1, fit = "fill" })
+        porchr.image.place(img, { win = "bg", row = 1, col = 4, width = 6, height = 3, fit = "fill" })
+    "#;
+    let (mut h, mut st, _d) = setup(Mode::Kitty, Some(src));
+    let (b, cmds) = draw(&mut h, &mut st);
+    assert!(cmds.contains("c=6,r=3,x=0,y=0,w=16,h=8,z=0"), "아이콘을 놓는다: {cmds:?}");
+    assert!(cmds.contains("z=-1"), "배경도: {cmds:?}");
+    let left: usize = (20..26).flat_map(|y| (2..32).map(move |x| (x, y))).filter(|&(x, y)| b[(x, y)].symbol().starts_with(crate::graphics::PLACEHOLDER)).count();
+    assert_eq!(left, 0, "표식은 빈 칸으로 바뀐다");
+    assert_eq!(b[(6, 21)].symbol(), " ");
+}
