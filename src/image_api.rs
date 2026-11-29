@@ -502,6 +502,45 @@ mod tests {
         assert!(images.borrow().live().is_empty());
     }
 
+    /// 그림 상자: float·anchor·session을 읽고, float는 대화 창에서만
+    #[test]
+    fn lua_float_fields() {
+        let root = crate::testdir::TestDir::new("image-float");
+        png(&root, "pic.png", 16, 8);
+        let (lua, images, _) = lua_with(&root);
+        lua.load(
+            r#"
+            IMG = assert(porchr.image.load("pic.png"))
+            A = porchr.image.place(IMG, { win = "transcript", float = "right", width = 10 })
+            B = porchr.image.place(IMG, { win = "transcript", float = "left", anchor = 42, session = "s1", height = 3 })
+            C = porchr.image.place(IMG, { win = "transcript", float = "left", anchor = "start" })
+            OK1, ERR1 = pcall(porchr.image.place, IMG, { win = "input", float = "right" })
+            ERR1 = tostring(ERR1)
+            OK2 = pcall(porchr.image.place, IMG, { win = "transcript", float = "up" })
+            OK3 = pcall(porchr.image.place, IMG, { win = "transcript", float = "right", anchor = "middle" })
+            OK4 = pcall(porchr.image.place, IMG, { win = "transcript", float = "right", anchor = -1 })
+            OK5 = pcall(porchr.image.set, A, { win = "input" })
+            SET = porchr.image.set(C, { float = nil, anchor = "end" })
+            "#,
+        )
+        .exec()
+        .unwrap();
+        let g = lua.globals();
+        for k in ["OK1", "OK2", "OK3", "OK4", "OK5"] {
+            assert!(!g.get::<bool>(k).unwrap(), "{k}는 오류");
+        }
+        assert!(g.get::<String>("ERR1").unwrap().contains("transcript"));
+        assert!(g.get::<bool>("SET").unwrap());
+        use crate::boxflow::Side;
+        let im = images.borrow();
+        let p: Vec<(Option<Side>, Anchor, Option<String>)> = im.placements().map(|p| (p.float, p.anchor, p.session.clone())).collect();
+        assert_eq!(
+            p,
+            vec![(Some(Side::Right), Anchor::End, None), (Some(Side::Left), Anchor::Seq(42), Some("s1".into())), (Some(Side::Left), Anchor::End, None)],
+            "set에서 nil 칸은 바꾸지 않는다 (pairs에 없다), 오류면 그대로"
+        );
+    }
+
     /// 읽다가 오류가 난 플러그인이 읽고 놓은 것만 지운다
     #[test]
     fn drop_owner_removes_only_that_plugin() {
