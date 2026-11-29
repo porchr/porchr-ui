@@ -234,6 +234,8 @@ pub fn install(lua: &Lua, porchr: &Table, sounds: &Rc<RefCell<Sounds>>) -> mlua:
             let mut g = so.borrow_mut();
             let file = match &sound {
                 LuaValue::Integer(n) if *n > 0 => g.files.get(&(*n as u64)).map(|(p, _)| p.clone()).ok_or_else(|| t!("sound.no_sound", id = n).into_owned()),
+                // 셈을 거친 번호(1.0)도
+                LuaValue::Number(n) if *n > 0.0 && n.fract() == 0.0 => g.files.get(&(*n as u64)).map(|(p, _)| p.clone()).ok_or_else(|| t!("sound.no_sound", id = n).into_owned()),
                 LuaValue::String(s) => {
                     let dir = g.loading.as_ref().map(|(_, d)| d.clone());
                     resolve(&s.to_string_lossy(), dir.as_deref())
@@ -295,7 +297,7 @@ mod tests {
             r#"
             S = assert(porchr.sound.load("beep.wav"))
             BAD, WHY = porchr.sound.load("없음.wav")
-            P1 = porchr.sound.play(S, { volume = 0.25 })
+            P1 = porchr.sound.play(S * 1.0, { volume = 0.25 })
             PLAYER = porchr.sound.support().player
             OK1 = pcall(porchr.sound.play, S, { volume = 2 })
             OK2 = pcall(porchr.sound.play, S, { loud = true })
