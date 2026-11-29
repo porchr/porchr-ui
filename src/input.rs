@@ -1008,7 +1008,8 @@ impl TextInput {
         if text == self.text {
             return;
         }
-        if self.insert_snap.is_none() {
+        // INSERT 안이면 그 INSERT의 기록에 든다 (cc·o·C로 들어온 INSERT는 들어올 때 모습이 없고 바꾸기가 이미 시작됐다)
+        if !self.in_insert() {
             self.save();
         }
         self.text = text;
@@ -2472,6 +2473,26 @@ mod tests {
         assert_eq!(t.text(), "one");
         assert!(t.redo());
         assert_eq!(t.text(), "two!");
+    }
+
+    #[test]
+    fn editor_text_in_an_insert_started_by_cc_is_part_of_that_insert() {
+        let mut t = typed("abcd");
+        t.op_lines(Operator::Change, None);
+        t.begin_insert();
+        t.insert_str("xy");
+        t.replace_all("EDITED".into(), false);
+        t.end_insert();
+        assert!(t.undo());
+        assert_eq!(t.text(), "abcd", "cc, 친 글, $EDITOR로 바꾼 글이 실행 취소 한 번");
+        assert!(!t.undo());
+        let mut t = typed("abcd");
+        t.begin_insert();
+        t.insert_str("xy");
+        t.replace_all("EDITED".into(), false);
+        t.end_insert();
+        assert!(t.undo());
+        assert_eq!(t.text(), "abcd", "i로 들어온 INSERT도 같다");
     }
 
     #[test]
