@@ -393,6 +393,8 @@ pub struct PluginHost {
     pushed_notify: RefCell<Option<(u64, usize)>>,
     /// 타이머·비동기 작업 (jobs.rs)
     jobs: Rc<RefCell<crate::jobs::Async>>,
+    /// 플러그인이 읽고 놓은 그림 (`porchr.image`, image_api.rs). `UiState::images`도 같은 것을 가리킨다
+    images: Rc<RefCell<crate::image_api::Images>>,
     /// 끝난 작업을 받는 쪽 (main.rs 고리가 한 번 가져간다)
     job_rx: Option<tokio::sync::mpsc::UnboundedReceiver<crate::jobs::JobDone>>,
     mode: Option<String>,
@@ -632,6 +634,8 @@ impl PluginHost {
         }
         install_decorate(&lua, &reg, &decor).map_err(lua_err)?;
         crate::jobs::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &jobs).map_err(lua_err)?;
+        let images: Rc<RefCell<crate::image_api::Images>> = Default::default();
+        crate::image_api::install(&lua, &lua.globals().get::<Table>("porchr").map_err(lua_err)?, &images, &panels).map_err(lua_err)?;
         // porchr.opt를 통째로 베끼는 함수와, 베낀 것을 그 표 자리에 다시 채우는 함수 (되돌릴 때: 앞 플러그인이 `local o = porchr.opt`로
         // 잡아 둔 표가 그대로 맞게)
         let copy: Function = lua
@@ -674,6 +678,8 @@ impl PluginHost {
             crate::icons::plugin_begin(Some(i));
             jobs.borrow_mut().loading = Some(i);
             let p = &s.entry;
+            // 그림의 상대 경로는 이 플러그인 폴더에서 (`porchr.image.load`)
+            images.borrow_mut().loading = Some((i, p.parent().map(|d| d.to_path_buf()).unwrap_or_default()));
             // Lua 오류 글의 자리는 "플러그인 폴더/파일:줄" (긴 경로는 Lua가 잘라 무엇인지 알 수 없었다). 알림은 오류의 첫 줄만 (stack traceback 없이)
             let short = match (p.parent().and_then(|d| d.file_name()), p.file_name()) {
                 (Some(d), Some(f)) => format!("@{}/{}", d.to_string_lossy(), f.to_string_lossy()),
@@ -713,6 +719,7 @@ impl PluginHost {
                     crate::theme::plugin_drop(i);
                     crate::icons::plugin_drop(i);
                     jobs.borrow_mut().drop_owner(i);
+                    images.borrow_mut().drop_owner(i);
                     if s.keymap.is_some() {
                         porchr.set("_style", LuaValue::Nil).map_err(lua_err)?;
                     }
@@ -728,6 +735,7 @@ impl PluginHost {
         crate::theme::plugin_begin(None);
         crate::icons::plugin_begin(None);
         jobs.borrow_mut().loading = None;
+        images.borrow_mut().loading = None;
         let porchr: Table = lua.globals().get("porchr").map_err(lua_err)?;
         let opt: Table = porchr.get("opt").map_err(lua_err)?;
         let leader_raw: String = opt.get("leader").unwrap_or_else(|_| " ".into());
@@ -800,6 +808,7 @@ impl PluginHost {
             ui_cmdline: None,
             pushed_pickers: RefCell::new([None; 3]),
             jobs,
+            images,
             job_rx: Some(job_rx),
             mode: start,
             leader,
@@ -864,6 +873,7 @@ impl PluginHost {
         let restarted = self.started;
         st.panels = self.panels.clone();
         st.decor = self.decor.clone();
+        st.images = self.images.clone();
         st.ask_gate = self.ask_gate.clone();
         st.confirm_gate = self.confirm_gate.clone();
         st.setup_gate = self.setup_gate.clone();
@@ -7232,3 +7242,8 @@ mod code_keymap_tests;
 #[cfg(test)]
 #[path = "code_history_tests.rs"]
 mod code_history_tests;
+
+/// 그림 그리기 시험: 놓기 → 화면 칸 → 터미널 명령 (image_api.rs·view.rs·graphics.rs)
+#[cfg(test)]
+#[path = "image_view_tests.rs"]
+mod image_view_tests;

@@ -28,6 +28,9 @@
 //! # 대화 창 링크를 OSC 8 하이퍼링크로 (Cmd+클릭으로 연다): "auto"(기본, 터미널을 본다), "always", "never" (hyperlink.rs).
 //! # tmux 안에서는 tmux.conf에 `set -as terminal-features ',xterm-ghostty:hyperlinks'` 같은 줄이 있어야 바깥 터미널까지 간다
 //! hyperlinks = "auto"
+//! # 플러그인 그림(porchr.image, kitty graphics): "auto"(기본, 켤 때 터미널에 묻는다), "always"(묻지 않고 켠다), "never"(그리지 않는다:
+//! # 빈 상자) (graphics.rs). tmux 안에서는 tmux.conf에 `set -g allow-passthrough on`이 있어야 바깥 터미널까지 간다
+//! images = "auto"
 //! ```
 
 use anyhow::{Context, Result};
@@ -53,6 +56,7 @@ struct UiSection {
     icons: Option<String>,
     transparent: Option<Flag>,
     hyperlinks: Option<Flag>,
+    images: Option<Flag>,
 }
 
 /// 글 값이거나 bool (`hyperlinks = false`처럼 쓰기 쉬워서 받는다)
@@ -125,6 +129,16 @@ pub fn transparent(config: &Path) -> Result<crate::theme::Transparent> {
         Some(Flag::Bool(true)) => Ok(Transparent::Normal),
         Some(Flag::Text(v)) if v == "all" => Ok(Transparent::All),
         Some(Flag::Text(v)) => anyhow::bail!(t!("ui_config.bad_transparent", value = v)),
+    }
+}
+
+/// `[ui] images` (없으면 None). `true`·`false`는 always·never. 모르는 값은 오류로 알린다 (부르는 쪽은 auto로 돈다)
+pub fn images(config: &Path) -> Result<Option<crate::graphics::Setting>> {
+    use crate::graphics::Setting;
+    match read(config)?.images {
+        None => Ok(None),
+        Some(Flag::Bool(on)) => Ok(Some(if on { Setting::Always } else { Setting::Never })),
+        Some(Flag::Text(v)) => Setting::parse(&v).map(Some).ok_or_else(|| anyhow::anyhow!(t!("ui_config.bad_images", value = v))),
     }
 }
 
@@ -208,6 +222,14 @@ mod tests {
             assert_eq!(hyperlinks(&f).unwrap(), want, "{v}");
             assert_eq!(theme(&f).unwrap(), None, "bool로 써도 [ui]의 다른 설정을 버리지 않는다");
         }
+        use crate::graphics::Setting;
+        for (v, want) in [("\"auto\"", Some(Setting::Auto)), ("\"never\"", Some(Setting::Never)), ("\"always\"", Some(Setting::Always)), ("false", Some(Setting::Never)), ("true", Some(Setting::Always))] {
+            std::fs::write(&f, format!("[ui]\nimages = {v}\n")).unwrap();
+            assert_eq!(images(&f).unwrap(), want, "{v}");
+        }
+        std::fs::write(&f, "[ui]\nimages = \"kitty\"\n").unwrap();
+        assert!(images(&f).is_err(), "모르는 값");
+        assert_eq!(images(&dir.join("없음.toml")).unwrap(), None);
         std::fs::write(&f, "[ui]\nhyperlinks = \"on\"\n").unwrap();
         assert!(hyperlinks(&f).is_err());
         assert_eq!(hyperlinks(&dir.join("없음.toml")).unwrap(), None);

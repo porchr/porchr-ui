@@ -274,6 +274,12 @@ pub struct UiState {
     pub decor: std::rc::Rc<crate::decor::Decor>,
     /// 대화 창 링크의 OSC 8: 켰으면 view가 그린 프레임의 링크 칸을 여기 적고 백엔드가 읽는다 (hyperlink.rs)
     pub hyperlinks: Option<crate::hyperlink::Shared>,
+    /// 플러그인이 놓은 그림 (`porchr.image`, image_api.rs). 플러그인 호스트가 가진 것을 가리킨다, 플러그인이 없으면 빈 것
+    pub images: std::rc::Rc<std::cell::RefCell<crate::image_api::Images>>,
+    /// 터미널 쪽 그림 상태 (graphics.rs): view가 프레임마다 바라는 그림을 넘기고 백엔드가 명령을 쓴다
+    pub gfx: crate::graphics::Shared,
+    /// 이 프레임에 창마다 그림을 놓은 칸 (view.rs `stamp_images`): 다 그린 뒤 덮이지 않은 칸만 보인다
+    pub image_stamps: Vec<crate::view::ImageStamp>,
     /// 마지막 그림의 Lua 창 화면 줄 (마우스 누르기로 줄·조각을 찾는다)
     pub click_rows: Vec<crate::panel::ClickRow>,
     /// 마지막 그림의 창 자리 (그린 차례: 뒤가 위. 마우스가 누른 창을 찾는다)
@@ -441,6 +447,9 @@ impl UiState {
             panels: Default::default(),
             decor: Default::default(),
             hyperlinks: None,
+            images: Default::default(),
+            gfx: Default::default(),
+            image_stamps: vec![],
             link_cells: vec![],
             mode_label: None,
             cursor_shape: CursorShape::Default,
@@ -1435,6 +1444,7 @@ impl UiState {
         self.component_calls.clear();
         self.panels = Default::default();
         self.decor = Default::default();
+        self.images = Default::default();
         // 답 창·확인 창·처음 실행 창의 막기(번호·보인 때·치던 글·이른 키)는 남기고 맡은 것만 잊는다: 새 호스트가 이것을 넘겨받는다
         // (`PluginHost::carry_gates`). 알림·메뉴 맡기는 새로
         self.ask_gate.borrow_mut().forget_claims();

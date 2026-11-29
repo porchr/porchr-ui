@@ -72,6 +72,9 @@ main.icons_setting_failed:
 main.transparent_setting_failed:
   en: "Couldn't read the transparent setting, painting the background: %{error}"
   ko: "투명 설정을 읽지 못해 바탕을 칠한다: %{error}"
+main.images_setting_failed:
+  en: "Couldn't read the images setting, using auto: %{error}"
+  ko: "그림 설정을 읽지 못해 auto로 돈다: %{error}"
 main.hyperlinks_setting_failed:
   en: "Couldn't read the hyperlinks setting, using auto: %{error}"
   ko: "하이퍼링크 설정을 읽지 못해 auto로 돈다: %{error}"

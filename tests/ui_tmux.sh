@@ -3831,5 +3831,65 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 export PORCHR_SOCKET="$TMP/core.sock" PORCHR_STATE_DIR="$STATE_BEFORE_GRP"
 
+# --- 그림 기본 요소 (porchr#24): 시험 플러그인(fixtures/plugins/image)이 porchr.image.load로 PNG를 읽고 porchr.image.place로 떠 있는 창 안에
+#     놓는다. tmux 안에서는 유니코드 자리 글자(U+10EEEE + 줄·칸 결합 문자, 글자색 = 그림 번호)로 그린다 (`[ui] images = "always"`: 시험 tmux에는
+#     바깥 터미널이 없어 묻지 않고 켠다). 위에 뜬 창이 덮은 칸은 자리 글자가 없다, 치우면 빈 칸, images = "never"면 빈 상자 ---
+IMG="$UI_ROOT/fixtures/plugins/image"
+# 화면의 자리 글자 칸: "개수 bad=<자리와 줄·칸 결합 문자가 어긋난 칸> rows=<첫>-<끝> cols=<첫>-<끝>". 그림 창 안 첫 칸이 화면 4줄 61칸 (0부터)
+ph_cells() {
+  "${TM[@]}" capture-pane -t ui -p 2>/dev/null | python3 -I -c 'import sys, unicodedata as u
+D = [0x305, 0x30D, 0x30E, 0x310, 0x312, 0x33D, 0x33E, 0x33F, 0x346, 0x34A, 0x34B, 0x34C, 0x350, 0x351, 0x352, 0x357]
+n = bad = 0; rows = []; cols = []
+for y, line in enumerate(sys.stdin.read().split("\n")):
+    x, i = 0, 0
+    while i < len(line):
+        c = line[i]
+        if ord(c) == 0x10EEEE:
+            marks = []
+            j = i + 1
+            while j < len(line) and u.combining(line[j]):
+                marks.append(ord(line[j])); j += 1
+            r = D.index(marks[0]) if len(marks) > 0 and marks[0] in D else -1
+            k = D.index(marks[1]) if len(marks) > 1 and marks[1] in D else -1
+            n += 1; rows.append(r); cols.append(k)
+            if (r, k) != (y - 4, x - 61):
+                bad += 1
+            x += 1; i = j
+            continue
+        if not u.combining(c):
+            x += 2 if u.east_asian_width(c) in "WF" else 1
+        i += 1
+print(n, "bad=%d" % bad, "rows=%s-%s" % (min(rows, default="x"), max(rows, default="x")), "cols=%s-%s" % (min(cols, default="x"), max(cols, default="x")))'
+}
+wait_ph() { for _ in $(seq 1 50); do [ "$(ph_cells)" = "$1" ] && return 0; sleep 0.1; done; return 1; }
+printf "$KO"'[ui]\nimages = "always"\n' > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+SIM="$("$BIN" new --cwd "$SANDBOX")"
+ui "$SIM" --plugin "'$NVIM'" --plugin "'$IMG'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (그림)"
+wait_for "그림 tmux 16x8" || fail "시험 플러그인이 PNG를 읽고 창 제목에 그리는 길(tmux 안 = tmux)과 그림 크기를 보인다"
+wait_ph "72 bad=0 rows=0-5 cols=0-11" || fail "창 안 12x6칸이 자리 글자, 칸마다 줄·칸 결합 문자가 그 자리: $(ph_cells)"
+[ "$("${TM[@]}" capture-pane -t ui -p -e | grep -c "$(printf '\033')\[[0-9;]*38;5;[0-9]*m$(printf '\364\216\273\256')")" -gt 0 ] || fail "자리 글자의 글자색은 256색 번호 (그림 번호)"
+pass "그림 기본 요소: tmux 안 그림은 자리 글자 12x6칸 (줄·칸 결합 문자, 글자색 = 그림 번호)"
+keys C-x; wait_for "덮개" || fail "Ctrl+X로 덮는 창"
+# 떠 있는 창은 양옆 한 칸도 지운다 (밑의 넓은 글자가 반쯤 걸리지 않게): 덮개 6칸 + 오른쪽 한 칸
+wait_ph "30 bad=0 rows=0-5 cols=7-11" || fail "위에 뜬 창이 덮은 왼쪽(그 옆 한 칸까지)은 자리 글자가 없다: $(ph_cells)"
+keys C-x; sleep 0.2
+wait_ph "72 bad=0 rows=0-5 cols=0-11" || fail "덮는 창을 닫으면 다시 다 보인다: $(ph_cells)"
+keys C-b; wait_ph "0 bad=0 rows=x-x cols=x-x" || fail "porchr.image.remove로 치우면 자리 글자가 없다: $(ph_cells)"
+has "그림 tmux 16x8" || fail "그림을 치워도 창은 그대로"
+keys C-b; wait_ph "72 bad=0 rows=0-5 cols=0-11" || fail "다시 놓기: $(ph_cells)"
+pass "그림 기본 요소: 덮은 칸은 그리지 않는다, 치우기·다시 놓기"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO"'[ui]\nimages = "never"\n' > "$PORCHR_CONFIG"
+ui "$SIM" --plugin "'$NVIM'" --plugin "'$IMG'"
+wait_for "그림 none 16x8" || fail "images = never면 그리는 길이 none"
+sleep 0.3
+[ "$(ph_cells)" = "0 bad=0 rows=x-x cols=x-x" ] || fail "못 그리면 자리 글자가 없다 (빈 상자): $(ph_cells)"
+pass "그림 기본 요소: images = never면 빈 상자"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+
 UI_TMUX_PASSED=1
 echo "PASS"

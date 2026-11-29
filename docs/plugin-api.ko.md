@@ -22,18 +22,19 @@ porchr-ui는 porchr의 그리는 엔진이다. 화면(배치, 세션 트리, 맥
 10. [이름표·테마·아이콘 세트](#이름표테마아이콘-세트)
 11. [마우스](#마우스)
 12. [타이머와 작업](#타이머와-작업)
-13. [이벤트 `porchr.on`, `porchr.on_ui`](#이벤트-porchron-porchron_ui)
-14. [읽기](#읽기)
-15. [맡기와 porchr-ui가 지키는 것](#맡기와-porchr-ui가-지키는-것)
-16. [대화 창 꾸미기 고리](#대화-창-꾸미기-고리)
-17. [고르기 자리 `porchr.ui`](#고르기-자리-porchrui)
-18. [다시 읽기 `porchr.reload()`](#다시-읽기-porchrreload)
-19. [도구](#도구)
+13. [그림 `porchr.image`](#그림-porchrimage)
+14. [이벤트 `porchr.on`, `porchr.on_ui`](#이벤트-porchron-porchron_ui)
+15. [읽기](#읽기)
+16. [맡기와 porchr-ui가 지키는 것](#맡기와-porchr-ui가-지키는-것)
+17. [대화 창 꾸미기 고리](#대화-창-꾸미기-고리)
+18. [고르기 자리 `porchr.ui`](#고르기-자리-porchrui)
+19. [다시 읽기 `porchr.reload()`](#다시-읽기-porchrreload)
+20. [도구](#도구)
 
 ## 바탕
 
 - 모든 것이 전역 표 `porchr`에 있다. 플러그인은 이 API만 쓰고 코어에 붙지 않는다.
-- **Lua는 이벤트·키·타이머·작업 때 돌고, 프레임마다 돌지 않는다.** 그리는 것은 porchr-ui다. 그리는 중에 부르는 Lua는 꾸미기 고리(16장)뿐이고, 그 결과는 담아 둔다.
+- **Lua는 이벤트·키·타이머·작업 때 돌고, 프레임마다 돌지 않는다.** 그리는 것은 porchr-ui다. 그리는 중에 부르는 Lua는 꾸미기 고리(17장)뿐이고, 그 결과는 담아 둔다.
 - **함수 대부분은 할 일을 쌓는다.** 동작, 포커스 옮기기, 알림, 답은 부른 Lua 함수가 끝난 뒤에 한다. 버퍼와 창(`porchr.buf`, `porchr.win`)은 바로 바뀌어서 방금 쓴 것을 바로 읽을 수 있다.
 - **읽기 함수는 사본을 돌려준다.** porchr-ui가 그 함수를 부르기 전에 만든 것이다 (`porchr.state()`, `porchr.sessions()` …). 그 표를 고치지 않는다. 큰 표는 바뀔 때만 다시 만들어서 같은 표가 돌아올 수 있다.
 - 표의 칸 이름은 Lua식 `snake_case`다. JSON `null`은 `nil`이다.
@@ -45,7 +46,7 @@ porchr-ui는 porchr의 그리는 엔진이다. 화면(배치, 세션 트리, 맥
 
 porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3을 같이 읽지 않는다). 옮기거나 없앤 것:
 
-- 화면이 플러그인으로 옮겼다: 세션 트리, 맥락 보드, 상태 줄들, 답 창, 확인 창·알림 창, 고르기 창들, which-key 창, 자동완성 메뉴, 찾기 줄은 화면 묶음(porchr-code)이 그린다. porchr-ui에는 데이터·동작·지키는 것(15장)이 남는다.
+- 화면이 플러그인으로 옮겼다: 세션 트리, 맥락 보드, 상태 줄들, 답 창, 확인 창·알림 창, 고르기 창들, which-key 창, 자동완성 메뉴, 찾기 줄은 화면 묶음(porchr-code)이 그린다. porchr-ui에는 데이터·동작·지키는 것(16장)이 남는다.
 - 없앴다: `porchr.agentline`(진행 줄 글을 프레임마다 부르던 Lua 함수: 진행 줄은 이제 플러그인 창이고 `porchr.status()`·`on_ui("status")`로 그린다), `porchr.statusline`.
 - porchr-code 플러그인으로 옮긴 옵션 (이름·기본값·뜻은 그대로): `tree_width`, `tree_open`, `tree_scope`(트리), `board_width`, `board_open`(보드), `hintline`(statusline).
 - `side.toggle`은 `tree.toggle`이다. `porchr.state()`의 `tree_open`·`tree_selected`는 없다: `porchr.win.get("tree")`를 쓴다.
@@ -177,7 +178,7 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 
 ### 키를 처리하는 차례
 
-1. 확인 창·처음 실행 창·찾기 줄은 모든 키를 먼저 받는다 (15장). 답 창의 최소판은 떠 있는 동안 키를 받는다.
+1. 확인 창·처음 실행 창·찾기 줄은 모든 키를 먼저 받는다 (16장). 답 창의 최소판은 떠 있는 동안 키를 받는다.
 2. 포커스가 있는 Lua 창이 `modal`이거나 글 받는 줄(`prompt`)이 있거나 `keys_first`면: 그 창의 키맵 (모드와 상관없이, 지금 모드 것이 먼저) → 글 받는 줄 (글자·한글 그대로, BS, Del, Ctrl+W, Ctrl+U, ←→, Home, End, Ctrl+A, Ctrl+E. `multiline`이면 Alt·Shift+Enter나 Ctrl+J로 줄바꿈. Enter는 `on_submit`. 붙여 넣기) → `modal` 창은 남은 키를 삼킨다 (묶지 않은 Esc는 창은 두고 포커스만 그 앞 창으로). `keys_first` 창은 삼키지 않는다: 묶지 않은 키는 다음 차례로 간다.
 3. 그 밖에는: 글자를 기다리는 동작(`m`, `f`, `r` …)의 글자 → 자동완성 메뉴 키 → 숫자 접두 (글을 받지 않는 모드) → 포커스 창의 키맵 → 모드의 키맵 → 내장 키맵. 글을 받지 않는 모드에서 묶지 않은 화살표·Home·End는 이동, Del은 `x`, BS는 `h`다.
 
@@ -430,6 +431,44 @@ AgentBusy = { link = "Warn", bold = false }  # 따라가면서 조금 바꾼다
 | `porchr.system(argv, opts?, fn?)` | 명령을 뒤에서 돌린다 (nvim `vim.system` 모양) → `{ id, pid, kill }` (`job:kill()`) |
 
 `porchr.system`의 opts: `cwd`, `env`(porchr-ui의 환경에 더한다. 값이 `false`면 그 변수를 물려주지 않는다: `GIT_DIR` 같은 것), `stdin`(글), `timeout`(ms). `fn(res)`는 `{ code, signal, stdout, stderr, timed_out, truncated }`를 받는다 (출력은 저마다 1 MiB까지). 작업은 제 프로세스 묶음에서 돈다: 터미널을 읽지 못하고, 시간 넘김·`kill()`·porchr-ui가 꺼질 때 묶음째 끈다. 콜백은 출력 파이프가 닫힌 뒤에 온다 (명령이 남긴 자식 프로세스가 쥐고 있으면 timeout에). 띄우지 못하는 명령은 Lua 오류다. 읽다가 고장 난 플러그인의 타이머·작업은 지운다.
+
+## 그림 `porchr.image`
+
+창 안의 그림. kitty graphics protocol로 그린다. 그림을 터미널에 보내고 창 글 칸에 놓는 것은 porchr-ui가 하고, 플러그인은 어디에 둘지만 정한다.
+
+| 함수 | 뜻 |
+|---|---|
+| `porchr.image.load(path)` | PNG·GIF를 읽는다 → 그림 번호, 못 읽으면 `nil, 까닭`. 상대 경로는 플러그인을 읽는 동안 그 플러그인의 시작 파일(`entry`)이 있는 폴더에서 (그 뒤에는 절대 경로를 준다: `info(img).path`). GIF는 프레임을 두고 터미널이 끝없이 돌린다. 한도: 파일 64 MiB, 한 변 8192픽셀, GIF 프레임 500개 |
+| `porchr.image.info(img)` | `{ width, height, frames, path }` (픽셀), 없으면 nil |
+| `porchr.image.unload(img)` | 그 그림과 그 놓기를 지운다 → 있었나 |
+| `porchr.image.place(img, opts)` | 놓는다 → 놓기 번호 |
+| `porchr.image.set(id, opts)` | 준 칸만 바꾼다 → 있었나 |
+| `porchr.image.remove(id)` | 치운다 → 있었나 |
+| `porchr.image.support()` | `{ mode, under_text, cell }`: 여기서 그리는 길(아래), `z < 0`을 그리나, 칸 하나의 픽셀 크기 `{ width, height }` (터미널이 알려 주지 않으면 nil) |
+
+`place`의 opts:
+
+| 칸 | 뜻 |
+|---|---|
+| `win` | 꼭 준다. 창 이름이나 번호, 엔진 창 `"input"`·`"transcript"`. 그 창을 그리는 동안 보인다 |
+| `row`, `col` | 창 글 칸(틀 안)에서 상자가 시작하는 자리, 0부터. 음수면 위·왼쪽으로 나가서 시작한다 (나간 곳은 잘린다) |
+| `width`, `height` | 상자 크기: 칸 수나 글 칸의 `"50%"` (가로·세로 297칸까지). 없으면 `row`·`col`부터 글 칸 끝까지 |
+| `fit` | `"contain"`(기본: 그림 전체를 비율 그대로 가운데), `"fill"`(상자에 맞게 늘인다), `"cover"`(비율 그대로 상자를 채우고 가운데를 남긴다) |
+| `z` | 정수, 기본 0. 0 이상: 글 위 (밑 칸은 빈 칸). 음수: 글 아래. -1073741824보다 작으면 제 바탕색이 있는 칸 밑으로도 |
+
+`support().mode`:
+
+- `"kitty"`: tmux 밖, kitty graphics 물음에 답한 터미널 (Ghostty, kitty 등). 그림을 바로 놓는다. `z < 0`도 된다.
+- `"tmux"`: tmux 안. 그림 자료는 tmux를 지나 보내고(`allow-passthrough`가 `on`이나 `all`이어야 한다) 상자는 유니코드 자리 글자(U+10EEEE)로 채운다. tmux가 글처럼 두고 옮긴다 (스크롤, 창 바꾸기). 바깥 터미널이 자리 글자를 그려야 한다: Ghostty 1.4.0 이상, kitty 0.28.0 이상. **tmux 안에서는 글 아래 그림(`z < 0`)을 그리지 않는다** (`under_text = false`): tmux는 그림을 몰라서 바로 놓은 그림이 창 바꾸기·copy-mode 스크롤·다른 클라이언트 붙기에서 남거나 어긋난다.
+- `"none"`: 그리지 않는다. 글 위 그림은 빈 상자, 글 아래 그림은 없다.
+
+설정 파일 `[ui] images = "auto"`(기본) `| "always" | "never"`가 고른다. `auto`는 tmux 밖이면 켤 때 터미널에 묻고, tmux 안이면 묻지 않고(답이 키로 바뀌어 다른 패인에 들어갈 수 있다) tmux에 `allow-passthrough`와 바깥 터미널 이름(`client_termtype`)을 읽는다. `always`는 보지 않고 켠다.
+
+- 그림은 다 그린 뒤에도 그 창 것인 칸에만 보인다: 위에 뜬 창이 덮은 곳은 보이지 않는다 (떠 있는 창은 양옆 한 칸도 지운다).
+- tmux 안에서 tmux는 `allow-passthrough on`이면 숨은 패인(다른 창, 다른 패인을 확대했을 때)이 보낸 것을, `on`·`all` 모두 copy-mode·choose-tree 중인 패인이 보낸 것을 버린다. porchr-ui는 그 패인이 보낼 수 있을 때 그림 자료와 지우기를 보내고(1초마다 다시 본다), 크기가 바뀌거나, 그 패인이 보이는 창의 활성 패인일 때 새 클라이언트가 붙으면(그때 tmux가 포커스를 알린다) 그림을 다시 보낸다 (`focus-events off`면 그때 활성이 아닌 패인은 크기가 바뀐 뒤에야).
+- 같은 tmux 세션에 자리 글자를 그리지 못하는 터미널로 붙은 클라이언트에는 자리 글자가 이상한 글자로 보인다.
+- `$EDITOR`로 나갈 때와 porchr-ui가 끝날 때 그림을 지운다. `$EDITOR`에서 돌아오면 다시 그린다.
+- 읽다가 고장 난 플러그인의 그림·놓기는 지운다. `porchr.reload()`는 그림 없이 시작한다.
 
 ## 이벤트 `porchr.on`, `porchr.on_ui`
 
