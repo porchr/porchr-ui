@@ -430,7 +430,7 @@ impl App {
         let hint = self.state.hint(crate::keymap::Action::SessionOther, &t!("app.hint_back"));
         self.state.notify(t!("app.forked", new = short_id(&r.session_id), old = short_id(&r.forked_from), hint = hint));
         if let Some(text) = then_prompt {
-            match self.client.call(method::SESSION_PROMPT, PromptParams { session_id: r.session_id.clone(), text: text.clone() }).await {
+            match self.client.call(method::SESSION_PROMPT, PromptParams { session_id: r.session_id.clone(), text: text.clone(), images: vec![] }).await {
                 Ok(_) => {}
                 // 보내지 못했으면 그 글은 새 세션 입력창에
                 Err(e) => {
@@ -1060,7 +1060,7 @@ impl App {
         let sid = self.state.session_id.clone();
         match e {
             Effect::Prompt(text) => {
-                match self.client.call(method::SESSION_PROMPT, PromptParams { session_id: sid, text: text.clone() }).await {
+                match self.client.call(method::SESSION_PROMPT, PromptParams { session_id: sid, text: text.clone(), images: vec![] }).await {
                     Ok(_) => {
                         self.state.input.clear();
                         // 보낸 글은 코어 기록에 들었다: 불러오기를 끝낸다 (다음 앞 글은 목록을 다시 묻는다)
