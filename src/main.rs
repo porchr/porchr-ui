@@ -14,6 +14,7 @@ mod block;
 mod board;
 mod board_state;
 mod body;
+mod boxflow;
 mod clipboard;
 mod complete;
 mod confirm_api;

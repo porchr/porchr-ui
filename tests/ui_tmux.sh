@@ -3928,10 +3928,12 @@ bad = sum(1 for (x, y, r, k) in cells if (r, k) != (y - y0, x - x0))
 print(len(cells), "bad=%d" % bad, "x=%d-%d" % (x0, max(c[0] for c in cells)), "y=%d-%d" % (y0, max(c[1] for c in cells)))'
 }
 wait_box() { for _ in $(seq 1 50); do [ "$(box_cells)" = "$1" ] && return 0; sleep 0.1; done; return 1; }
-# 보낸 낱말 w001~w120이 화면에 모두 한 번씩 보이나 (상자가 가린 글이 없다): "ok" 또는 빠지거나 겹친 낱말
+# 보낸 낱말 w001~w120이 대화 창(턴 끝 줄까지)에 모두 한 번씩 보이나 (상자가 가린 글이 없다): "ok" 또는 빠지거나 겹친 낱말.
+# 머리줄의 세션 이름(첫 질문 글)은 세지 않는다
 words() {
   screen | python3 -I -c 'import sys, re
-seen = re.findall(r"w\d{3}", sys.stdin.read())
+text = sys.stdin.read().split("Worked for")[0]
+seen = re.findall(r"w\d{3}", text)
 bad = [w for w in ("w%03d" % i for i in range(1, 121)) if seen.count(w) != 1]
 print("ok" if not bad else "bad " + " ".join(bad[:8]))'
 }

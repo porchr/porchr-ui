@@ -9,6 +9,9 @@
 //! - `porchr.image.place(img, opts)` → 놓기 번호. opts: `win`(창 이름·번호, 엔진 창 `"input"`·`"transcript"`도: 꼭 준다), `row`·`col`
 //!   (창 글 칸 안, 0부터, 음수면 위·왼쪽으로 나간다), `width`·`height`(칸 수나 `"50%"`: 창 글 칸의, 없으면 그 자리부터 창 끝까지),
 //!   `fit`(`"contain"` 기본·`"fill"`·`"cover"`), `z`(정수, 기본 0: 0 이상은 글 위, 음수는 글 아래, -1073741824보다 작으면 바탕색이 있는 칸 밑)
+//!   대화 창(`win = "transcript"`)에서만 `float`(`"left"`·`"right"`): 대화 글이 비켜 흐르는 그림 상자 (boxflow.rs). 상자는 대화 글 안에 붙는다:
+//!   `anchor`(`"end"` 기본: 상자 아래 끝이 대화 마지막 줄, `"start"`: 대화 첫 줄, seq 번호: 그 이벤트가 든 블록의 첫 줄)와 `session`(seq를 줄 때
+//!   그 세션을 볼 때만, 없으면 어느 세션이든). `row`·`col`은 쓰지 않는다. `width` 기본 `"25%"`, `height` 기본은 그 폭에 그림 비율대로
 //! - `porchr.image.set(id, opts)` → 있었나 (준 칸만 바꾼다), `porchr.image.remove(id)` → 있었나
 //! - `porchr.image.support()` → `{ mode = "kitty"·"tmux"·"none", under_text, cell = { width, height } | nil }`
 //!
@@ -57,6 +60,14 @@ impl Len {
     }
 }
 
+/// 그림 상자(`float`)가 붙는 자리
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Anchor {
+    End,
+    Start,
+    Seq(u64),
+}
+
 /// 플러그인이 놓은 그림 하나
 #[derive(Debug, Clone)]
 pub struct Placement {
@@ -69,6 +80,11 @@ pub struct Placement {
     pub height: Option<Len>,
     pub fit: Fit,
     pub z: i32,
+    /// 대화 글이 비켜 흐르는 상자 (대화 창에서만)
+    pub float: Option<crate::boxflow::Side>,
+    pub anchor: Anchor,
+    /// `anchor`가 seq일 때 그 세션에서만 (없으면 어느 세션이든)
+    pub session: Option<String>,
     owner: Option<usize>,
 }
 
@@ -241,8 +257,37 @@ fn apply(p: &mut Placement, t: &Table, panels: &Panels) -> mlua::Result<()> {
                     other => return Err(rt(t!("image.bad_value", key = "fit", value = other.type_name()))),
                 }
             }
+            "float" => {
+                p.float = match &v {
+                    LuaValue::Nil => None,
+                    LuaValue::String(s) => Some(crate::boxflow::Side::parse(&s.to_string_lossy()).ok_or_else(|| rt(t!("image.bad_value", key = "float", value = s.to_string_lossy())))?),
+                    other => return Err(rt(t!("image.bad_value", key = "float", value = other.type_name()))),
+                }
+            }
+            "anchor" => {
+                p.anchor = match &v {
+                    LuaValue::Nil => Anchor::End,
+                    LuaValue::String(s) if s.to_string_lossy() == "end" => Anchor::End,
+                    LuaValue::String(s) if s.to_string_lossy() == "start" => Anchor::Start,
+                    LuaValue::Integer(n) if *n >= 0 => Anchor::Seq(*n as u64),
+                    LuaValue::Number(n) if *n >= 0.0 && n.fract() == 0.0 => Anchor::Seq(*n as u64),
+                    LuaValue::String(s) => return Err(rt(t!("image.bad_value", key = "anchor", value = s.to_string_lossy()))),
+                    other => return Err(rt(t!("image.bad_value", key = "anchor", value = other.type_name()))),
+                }
+            }
+            "session" => {
+                p.session = match &v {
+                    LuaValue::Nil => None,
+                    LuaValue::String(s) => Some(s.to_string_lossy()),
+                    other => return Err(rt(t!("image.bad_value", key = "session", value = other.type_name()))),
+                }
+            }
             other => return Err(rt(t!("image.bad_key", key = other))),
         }
+    }
+    // 그림 상자는 대화 창에만 (글이 비켜 흐르는 것은 대화 글뿐이다)
+    if p.float.is_some() && p.win != WinName::TRANSCRIPT {
+        return Err(rt(t!("image.float_transcript_only")));
     }
     Ok(())
 }
@@ -302,7 +347,7 @@ pub fn install(lua: &Lua, porchr: &Table, images: &Rc<RefCell<Images>>, panels: 
             let mut g = im.borrow_mut();
             g.next_place += 1;
             let owner = g.owner();
-            let mut p = Placement { id: g.next_place, pic, win: WinName::TRANSCRIPT, row: 0, col: 0, width: None, height: None, fit: Fit::Contain, z: 0, owner };
+            let mut p = Placement { id: g.next_place, pic, win: WinName::TRANSCRIPT, row: 0, col: 0, width: None, height: None, fit: Fit::Contain, z: 0, float: None, anchor: Anchor::End, session: None, owner };
             apply(&mut p, &opts, &pn.borrow())?;
             let id = p.id;
             g.places.insert(id, p);
