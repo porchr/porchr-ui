@@ -1243,7 +1243,7 @@ sgr | grep -q "$MANTLE" || fail "떠 있는 창 바탕(NormalFloat mantle)은 �
 keys Escape
 pass "투명: [ui] transparent = true면 Normal 바탕을 칠하지 않고, 떠 있는 창 바탕·글 색은 테마 그대로"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
-# transparent = "all"이면 떠 있는 창 바탕(NormalFloat mantle)도 칠하지 않는다 (porchr-ui#6). 고른 줄(PmenuSel → Visual surface1) 바탕은 그대로
+# transparent = "all"이면 떠 있는 창 바탕(NormalFloat mantle)도 칠하지 않는다 (porchr-ui#6). 자동완성 메뉴의 고른 줄(PmenuSel → Visual surface1) 바탕은 그대로
 printf "$KO"'[ui]\ntheme = "catppuccin-mocha"\ntransparent = "all"\n' > "$PORCHR_CONFIG"
 ui "$SIDB" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (투명 all)"
@@ -1251,8 +1251,14 @@ has "transparent" && fail "transparent = \"all\"은 받는 값이다 (설정 오
 sgr | grep -q "$MOCHA" && fail "[ui] transparent = \"all\": mocha base 바탕을 칠하지 않는다"
 keys Space; text ","; wait_for "세션 고르기 (" || fail "Space , 세션 고르기 창 (투명 all)"
 sgr | grep -q "$MANTLE" && fail "[ui] transparent = \"all\": 떠 있는 창 바탕(mantle)도 칠하지 않는다"
-sgr | grep -q '48;2;69;71;90' || fail "고른 줄 바탕(surface1)은 그대로 칠한다"
 keys Escape
+# 슬래시 명령 메뉴 (앞 장면의 가짜 claude가 initialize에 답해 코어가 명령 목록을 기억한다): Ctrl+N으로 둘째 줄을 고른다
+text "i/comp"; wait_for "/compact .*Free up context" || fail "슬래시 명령 메뉴 (투명 all)"
+keys C-n; wait_for "│/computer-use" || fail "Ctrl+N으로 다음 줄 (투명 all)"
+sgr | grep -q "$MANTLE" && fail "[ui] transparent = \"all\": 자동완성 메뉴 바탕(Pmenu → NormalFloat mantle)도 칠하지 않는다"
+sgr | grep -q '48;2;69;71;90' || fail "자동완성 메뉴의 고른 줄 바탕(PmenuSel → Visual surface1)은 그대로 칠한다"
+keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 메뉴를 닫고 NORMAL"
+text "ggdG"; sleep 0.2
 pass "투명 all: [ui] transparent = \"all\"이면 떠 있는 창 바탕도 칠하지 않고, 고른 줄 바탕은 그대로"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
