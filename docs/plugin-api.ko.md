@@ -240,7 +240,8 @@ porchr-ui가 직접 부르는 것이 둘 있다: 엔진 동작 `search.sessions_
 
 원본 목록은 `src/keymap.rs`의 `Action::name`과 `src/edit.rs`·`src/complete.rs`의 `name()`이다. 편집 동작은 입력창에서만 먹는다 (이동·텍스트 객체·`op.yank`·visual은 대화 창의 읽기 전용 버퍼에서도).
 
-- **입력창 글** (글을 받는 모드): `prompt.submit`, `input.newline`, `input.clear`, `input.backspace`, `input.delete_word`, `input.delete`, `input.left`, `input.right`, `input.home`, `input.end`, `input.up`, `input.down`, `input.history_prev`, `input.history_next` (앞·뒤 보낸 글: 이 세션에서 보낸 글 다음 같은 폴더의 다른 세션 글, 새 것부터 100개. 처음 앞 글로 갈 때 코어에 목록을 묻고 쓰던 글과 커서를 따로 둔다. 가장 새 글에서 뒤로 가면 쓰던 글로 돌아온다. 불러온 글을 고친 것은 쓰던 글로 돌아오거나 보낼 때까지 그 자리에 남고, 기록은 바뀌지 않는다. 불러온 글로는 자동완성 메뉴가 뜨지 않는다. 보내지 않은 글은 기록에 들지 않는다)
+- **입력창 글** (글을 받는 모드): `prompt.submit`, `input.newline`, `input.clear`, `input.backspace`, `input.delete_word`, `input.delete`, `input.left`, `input.right`, `input.home`, `input.end`, `input.up`, `input.down`, `input.history_prev`, `input.history_next` (앞·뒤 보낸 글: 이 세션에서 보낸 글 다음 같은 폴더의 다른 세션 글, 새 것부터 100개. 처음 앞 글로 갈 때 코어에 목록을 묻고 쓰던 글과 커서를 따로 둔다. 가장 새 글에서 뒤로 가면 쓰던 글로 돌아온다. 불러온 글을 고친 것은 쓰던 글로 돌아오거나 보낼 때까지 그 자리에 남고, 기록은 바뀌지 않는다. 불러온 글로는 자동완성 메뉴가 뜨지 않는다. 보내지 않은 글은 기록에 들지 않는다), `input.paste_image` (클립보드 그림 붙이기, 아래)
+- **입력창 그림:** 붙여 넣은 글이 그림 파일 경로뿐이면(PNG·JPEG·GIF·WebP, 절대 경로·`~/`·`file://`·세션 폴더에서 상대 경로. 터미널에 파일을 끌어 놓을 때처럼 `\ ` 막음과 따옴표를 푼다, 여러 경로는 빈칸으로) 글 대신 그 파일을 붙인다. `input.paste_image`는 클립보드 그림을 붙인다: macOS는 `osascript`로 복사한 파일(`«class furl»`)을 먼저, 없으면 그림(`«class PNGf»`, 화면 갈무리 등), Linux는 `wl-paste`(Wayland)나 `xclip`. 뒤에서 읽고 클립보드를 바꾸지 않는다, SSH로 붙었으면 읽지 않는다. 그림을 붙이면 커서 자리에 자리 글 `[Image #N]` (N은 그 입력창에서 1부터, 보내면 다시 1). 보내면 글은 친 그대로(자리 글까지) 가고, 그 뒤에 글에 자리 글이 남은 그림만 글에 처음 나온 차례로 간다: 자리 글을 지우면 그 그림은 빠지고 되돌리면 다시 간다. 바이트는 읽은 그대로 (줄이거나 다시 인코딩하지 않는다), 그림 하나 32 MiB까지. 붙이지 못한 경로(못 읽음·너무 큼·그림 아님)는 알리고 글로 붙인다
 - **창:** `focus.next`, `focus.prev`, `focus.input`, `window.left`, `window.down`, `window.up`, `window.right` (가장자리면 tmux `select-pane`), `input.toggle`, `input.open`, `win.cursor_down`, `win.cursor_up`, `win.cursor_first`, `win.cursor_last`, `win.cursor_half_down`, `win.cursor_half_up` (포커스가 있는 Lua 창의 엔진 커서, 숫자 접두를 센다)
 - **대화 창:** `block.next`, `block.prev`, `block.first`, `block.last`, `block.page_up`, `block.page_down`, `block.toggle`, `block.full`, `block.close`, `block.open`, `block.close_all`, `block.toggle_all`, `block.open_every`, `block.close_every`, `block.next_fold`, `block.prev_fold`, `block.fold_start`, `block.fold_end`, `block.reveal`, `block.yank`(블록 원문), `transcript.toggle_tools`, `turn.next`, `turn.prev`
 - **답:** `ask.focus`, `ask.leave`(답 창에 오기 전 창으로), `permission.allow`, `permission.deny`
@@ -440,7 +441,7 @@ AgentBusy = { link = "Warn", bold = false }  # 따라가면서 조금 바꾼다
 
 | 함수 | 뜻 |
 |---|---|
-| `porchr.image.load(path)` | PNG·GIF를 읽는다 → 그림 번호, 못 읽으면 `nil, 까닭`. 상대 경로는 플러그인을 읽는 동안 그 플러그인의 시작 파일(`entry`)이 있는 폴더에서 (그 뒤에는 절대 경로를 준다: `info(img).path`). GIF는 프레임을 두고 터미널이 끝없이 돌린다. 한도: 파일 64 MiB, 한 변 8192픽셀, GIF 프레임 500개 |
+| `porchr.image.load(path)` | PNG·GIF·JPEG·WebP를 읽는다 → 그림 번호, 못 읽으면 `nil, 까닭`. 상대 경로는 플러그인을 읽는 동안 그 플러그인의 시작 파일(`entry`)이 있는 폴더에서 (그 뒤에는 절대 경로를 준다: `info(img).path`). GIF는 프레임을 두고 터미널이 끝없이 돌린다. JPEG·WebP는 풀어서 PNG 한 장으로 보낸다 (움직이는 WebP는 첫 장면). 한도: 파일 64 MiB, 한 변 8192픽셀, GIF 프레임 500개 |
 | `porchr.image.info(img)` | `{ width, height, frames, path }` (픽셀), 없으면 nil |
 | `porchr.image.unload(img)` | 그 그림과 그 놓기를 지운다 → 있었나 |
 | `porchr.image.place(img, opts)` | 놓는다 → 놓기 번호 |
@@ -610,6 +611,8 @@ UI의 사본:
 | `porchr.transcript.jump(seq, session?)` | 그 메시지 블록으로 (다른 세션이면 바꾼 뒤) |
 | `porchr.transcript.peek(seq)` | 입력창 포커스를 둔 채 미리 보기 |
 | `porchr.register.set(text)` | 레지스터에 넣는다 (`unnamedplus`면 시스템 클립보드에도) |
+
+질문에 붙인 그림: 코어는 그림마다 세션 폴더에 두고 기록에는 그 질문의 글 바로 뒤에 `content`가 `resource_link`(`uri` = 그 파일의 `file://` 주소, `name` = `Image #1`, `mimeType`)인 `user_message_chunk`로 남긴다. porchr-ui는 그것을 그 사용자 블록에 붙이고(그 seq가 그 블록이라 `porchr.image.place`의 `anchor = seq`로 상자를 둔다) 질문 밑에 그림마다 한 줄을 그린다: `[Image #1] 16×16 png` (파일이 없으면 `· 파일 없음`). 그 줄은 장식이다 (찾기·복사에 걸리지 않는다). 그림 자체를 그릴지는 화면 플러그인이 정한다 (porchr-code `transcript`가 상자를 놓는다)
 
 멈춘 턴을 에이전트의 대화에서 되감으면(빈 입력창에서 글·도구 호출이 나오기 전에 멈췄다, 이벤트 `turn_rewound`) 그 턴의 블록(사용자 글·생각·멈춤 줄·턴 끝)은 대화 창에서 빠진다 (그 사이에 온 에이전트 CLI의 다른 출력은 남는다). 그 턴의 seq는 앞 블록을 가리킨다 (`turn_of`는 앞 턴, `jump`는 앞 블록). 엔진이 멈춘 글을 입력창에 넣는 것은 그 UI가 멈추기를 보냈고 입력창이 아직 비었을 때뿐이다
 
