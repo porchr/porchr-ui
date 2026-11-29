@@ -97,15 +97,17 @@ pub struct ImageStamp {
     rows: u16,
     src: crate::graphics::Src,
     id: u32,
-    /// 칸과 그때의 칸: 글 위 그림(z ≥ 0)은 엔진이 쓴 자리 글자, 글 아래 그림은 창이 그린 칸
+    /// 칸과 그때의 칸: 글 위 그림(z ≥ 0)은 엔진이 쓴 자리 글자(바로 놓기는 그림마다 다른 표식), 글 아래 그림은 창이 그린 칸에 `skip`
+    /// 표식을 단 것 (뒤에 뜬 창이 같은 빈 칸을 그려도 그 창은 칸을 지우며(`Clear`) 표식을 떼니 덮인 것을 안다. 다 그린 뒤 뗀다)
     cells: Vec<((u16, u16), ratatui::buffer::Cell)>,
 }
 
-/// 그림 칸 하나: 자리 글자 (글자색 = 그림 번호의 아래 바이트), 바탕은 창 것 그대로, 글자 꾸밈은 지운다
+/// 그림 칸 하나: 자리 글자 (글자색 = 그림 번호의 아래 바이트), 바탕은 창 것 그대로, 글자 꾸밈·밑줄색은 지운다 (밑줄색은 놓기 번호로 읽힌다)
 fn placeholder_cell(cell: &mut ratatui::buffer::Cell, row: u16, col: u16, id: u32) {
     cell.set_symbol(&crate::graphics::placeholder(row, col, crate::graphics::high_byte(id)));
     cell.set_fg(Color::Indexed(crate::graphics::low_byte(id)));
     cell.modifier = Modifier::empty();
+    cell.underline_color = Color::Reset;
 }
 
 /// 빈 칸 (바탕은 그대로): 못 그리는 터미널의 빈 상자, 바로 놓은 글 위 그림의 밑 칸
@@ -113,6 +115,24 @@ fn blank_cell(cell: &mut ratatui::buffer::Cell) {
     cell.set_symbol(" ");
     cell.set_fg(Color::Reset);
     cell.modifier = Modifier::empty();
+    cell.underline_color = Color::Reset;
+}
+
+/// 글 위 그림이 덮는 줄의 가장자리: 상자 왼쪽 바로 앞 칸이 넓은 글자면(뒤 반이 상자 첫 칸) 빈 칸으로, 상자 끝 칸이 넓은 글자의 앞 반이면
+/// 그 뒤 칸도 빈 칸으로 (ratatui는 넓은 글자의 뒤 칸을 내보내지 않아 그림 첫 칸이 빠지거나 반쪽 글자가 남는다)
+fn clear_wide_edges(buf: &mut ratatui::buffer::Buffer, y: u16, x0: u16, x1: u16) {
+    use unicode_width::UnicodeWidthStr;
+    let wide = |b: &ratatui::buffer::Buffer, x: u16| b.cell((x, y)).is_some_and(|c| c.symbol().width() > 1);
+    if x0 > 0 && wide(buf, x0 - 1) {
+        if let Some(c) = buf.cell_mut((x0 - 1, y)) {
+            blank_cell(c);
+        }
+    }
+    if x1 > x0 && wide(buf, x1 - 1) {
+        if let Some(c) = buf.cell_mut((x1, y)) {
+            blank_cell(c);
+        }
+    }
 }
 
 /// 이 창(`inner` = 틀 안 글 칸)에 놓은 그림의 칸을 적는다 (image_api.rs 놓기 → graphics.rs 맞추기). 창을 다 그린 뒤에 부른다.
@@ -147,9 +167,14 @@ fn stamp_images(f: &mut Frame, s: &mut UiState, win: WinName, inner: Rect) {
                 let reshape = (p.fit != crate::graphics::Fit::Contain).then_some(fit.src);
                 s.gfx.lock().map(|mut g| g.tmux_id(p.pic.uid, fit.cols, fit.rows, reshape)).unwrap_or(0)
             }
-            (Mode::Kitty, _) => 0,
+            // 바로 놓기: 그림마다 다른 표식 (같은 자리에 겹친 두 그림이 서로 가린 것을 알게)
+            (Mode::Kitty, _) => {
+                let n = s.image_stamps.len() as u32;
+                ((n % 255) + 1) << 24 | ((n / 255) % 255 + 1)
+            }
             (Mode::None, true) => {
                 for y in y0..y1 {
+                    clear_wide_edges(f.buffer_mut(), y as u16, x0 as u16, x1 as u16);
                     for x in x0..x1 {
                         if let Some(c) = f.buffer_mut().cell_mut((x as u16, y as u16)) {
                             blank_cell(c);
@@ -163,10 +188,15 @@ fn stamp_images(f: &mut Frame, s: &mut UiState, win: WinName, inner: Rect) {
         };
         let mut cells = Vec::with_capacity(((x1 - x0) * (y1 - y0)) as usize);
         for y in y0..y1 {
+            if above {
+                clear_wide_edges(f.buffer_mut(), y as u16, x0 as u16, x1 as u16);
+            }
             for x in x0..x1 {
                 let Some(c) = f.buffer_mut().cell_mut((x as u16, y as u16)) else { continue };
                 if above {
                     placeholder_cell(c, (y - by) as u16, (x - bx) as u16, id);
+                } else {
+                    c.skip = true;
                 }
                 cells.push(((x as u16, y as u16), c.clone()));
             }
@@ -178,16 +208,25 @@ fn stamp_images(f: &mut Frame, s: &mut UiState, win: WinName, inner: Rect) {
 /// 다 그린 뒤: 그림마다 덮이지 않은 칸을 모아 터미널 쪽(graphics.rs)에 넘긴다. 바로 놓은 글 위 그림의 표식은 빈 칸으로 바꾼다
 fn publish_images(buf: &mut ratatui::buffer::Buffer, s: &mut UiState) {
     let stamps = std::mem::take(&mut s.image_stamps);
+    // 글 아래 그림의 칸: 덮였나(표식이 남았나)를 본 뒤 표식을 뗀다 (떼지 않으면 ratatui가 그 칸을 내보내지 않는다)
+    let under: Vec<Vec<bool>> = stamps.iter().map(|st| st.cells.iter().map(|(at, was)| st.z < 0 && buf.cell(*at) == Some(was)).collect()).collect();
+    for st in stamps.iter().filter(|st| st.z < 0) {
+        for (at, _) in &st.cells {
+            if let Some(c) = buf.cell_mut(*at) {
+                c.skip = false;
+            }
+        }
+    }
     let Ok(mut g) = s.gfx.lock() else { return };
     if g.mode == crate::graphics::Mode::None {
         return;
     }
     let direct = g.mode == crate::graphics::Mode::Kitty;
     let mut wants = Vec::with_capacity(stamps.len());
-    for st in stamps {
+    for (st, under) in stamps.into_iter().zip(under) {
         let mut visible = vec![];
-        for (at, was) in &st.cells {
-            if buf.cell(*at) == Some(was) {
+        for ((at, was), seen) in st.cells.iter().zip(under) {
+            if seen || (st.z >= 0 && buf.cell(*at) == Some(was)) {
                 visible.push(*at);
                 if direct && st.z >= 0 {
                     if let Some(c) = buf.cell_mut(*at) {

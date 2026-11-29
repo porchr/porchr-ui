@@ -138,3 +138,47 @@ fn under_text_only_outside_tmux() {
     assert_eq!(placeholders(&b).len(), 72, "글 위 그림(시험 플러그인)만");
     assert!(!cmds.contains("c=30"), "{cmds:?}");
 }
+
+/// 덮임은 칸 내용이 같은지만으로 가리지 않는다: 글 아래 그림 위에 빈 떠 있는 창(같은 빈 칸을 그린다)이 뜨면 그 칸은 덮였다.
+/// 같은 자리에 겹친 글 위 그림 둘은 나중 것이 앞 것을 가린다
+#[test]
+fn covered_cells_are_found_even_when_identical() {
+    let src = r#"
+        local img = assert(porchr.image.load("pic.png"))
+        local b = porchr.buf.create()
+        porchr.win.open(b, { name = "bg", float = { relative = "screen", row = 20, col = 2, width = 30, height = 6, zindex = 30 }, focusable = false })
+        porchr.image.place(img, { win = "bg", z = -1, fit = "fill" })
+        porchr.win.open(porchr.buf.create(), { name = "over", float = { relative = "screen", row = 20, col = 2, width = 30, height = 6, zindex = 35 }, focusable = false })
+        A = porchr.image.place(img, { win = "pic", row = 0, col = 0, width = 12, height = 6, fit = "fill" })
+    "#;
+    let (mut h, mut st, _d) = setup(Mode::Kitty, Some(src));
+    let (_, cmds) = draw(&mut h, &mut st);
+    assert!(!cmds.contains("z=-1"), "빈 창에 다 덮인 배경은 놓지 않는다: {cmds:?}");
+    // 시험 플러그인 그림(pic 창 안 12x6)과 같은 자리에 둔 둘째 그림 A: 나중에 놓은 A가 위다 (앞 것은 놓지 않는다)
+    let places = cmds.matches("a=p,").count();
+    assert_eq!(places, 1, "겹친 두 그림 중 위의 것만: {cmds:?}");
+    // 다음 프레임에도 그대로 (표식을 뗐다: 칸이 내보내진다)
+    let (b, cmds) = draw(&mut h, &mut st);
+    assert_eq!(cmds, "");
+    assert!(!b[(2, 20)].skip, "표식은 다 그린 뒤 뗀다");
+}
+
+/// 상자 왼쪽 바로 앞 칸이 넓은 글자면 빈 칸으로 (그 뒤 반이 그림 첫 칸이다)
+#[test]
+fn wide_char_before_box_is_cleared() {
+    let src = r#"
+        local img = assert(porchr.image.load("pic.png"))
+        local b = porchr.buf.create()
+        porchr.buf.set_lines(b, { "가나다라마바사" })
+        porchr.win.open(b, { name = "kr", float = { relative = "screen", row = 20, col = 2, width = 30, height = 4, zindex = 30 }, focusable = false })
+        porchr.image.place(img, { win = "kr", row = 0, col = 1, width = 4, height = 2, fit = "fill" })
+    "#;
+    let (mut h, mut st, _d) = setup(Mode::Tmux, Some(src));
+    let (b, _) = draw(&mut h, &mut st);
+    assert_eq!(b[(2, 20)].symbol(), " ", "가의 뒤 반이 그림 첫 칸: 가를 지운다");
+    assert!(b[(3, 20)].symbol().starts_with(crate::graphics::PLACEHOLDER));
+    assert_eq!(b[(3, 20)].underline_color, ratatui::style::Color::Reset);
+    // 끝 칸(6)이 넓은 글자 '다'의 앞 반이었다: 뒤 칸 7도 빈 칸
+    assert!(b[(6, 20)].symbol().starts_with(crate::graphics::PLACEHOLDER));
+    assert_eq!(b[(7, 20)].symbol(), " ");
+}
