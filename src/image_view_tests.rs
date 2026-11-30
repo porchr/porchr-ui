@@ -169,6 +169,22 @@ fn under_text_in_tmux_is_placed_relative_to_anchor() {
     assert_eq!(anchors(&b2), a, "닻 칸도 그대로");
 }
 
+/// 닻 칸 고르기: 앞 칸들 중 차례대로 그대로 빈 칸, 없으면 오른쪽 아래부터 (글·꾸밈 있는 빈칸·넓은 글자의 뒤 반은 건너뛴다)
+#[test]
+fn anchor_cell_prefers_kept_cells_then_bottom_right() {
+    use ratatui::style::{Modifier, Style};
+    let mut b = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 6, 3));
+    b.set_string(0, 2, "ab", Style::default());
+    b.set_string(3, 2, "가", Style::default());
+    b.set_string(5, 2, "c", Style::default());
+    b.set_string(2, 2, " ", Style::default().add_modifier(Modifier::REVERSED));
+    let find = |prev: &[Option<(u16, u16)>]| crate::view::anchor_cell(&b, prev);
+    assert_eq!(find(&[]), Some((5, 1)), "맨 아랫줄은 글(0·1·3·5)·반전 빈칸(2)·넓은 글자의 뒤 반(4)뿐: 그 윗줄 오른쪽 끝");
+    assert_eq!(find(&[Some((0, 2)), Some((2, 0))]), Some((2, 0)), "앞 칸이 글이면 다음 앞 칸");
+    assert_eq!(find(&[Some((1, 1)), Some((2, 0))]), Some((1, 1)), "앞 칸 차례대로");
+    assert_eq!(find(&[None, Some((4, 2))]), Some((5, 1)), "넓은 글자의 뒤 반은 앞 칸이어도 쓰지 않는다");
+}
+
 /// tmux 안 닻 칸에 떠 있는 창의 글이 오면 다른 빈 칸으로 옮기고 상대 놓기를 다시 보낸다 (떠 있는 창의 빈 칸이면 그대로 쓴다: 닻은
 /// 투명하다). 그림 일부를 덮으면 보이는 곳만 놓는다.
 /// 바깥 터미널이 상대 놓기를 모르면(under_text = false) 닻도 놓기도 없다

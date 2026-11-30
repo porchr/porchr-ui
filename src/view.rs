@@ -258,7 +258,8 @@ fn publish_images(buf: &mut ratatui::buffer::Buffer, s: &mut UiState) {
     }
     // tmux 안 글 아래 그림이 보이면 빈 칸 하나에 닻 자리 글자를 쓴다 (graphics.rs 모듈 설명). 상대 놓기를 그 칸 기준으로 보냈을
     // 때만 쓴다 (숨은 패인·copy-mode라 못 보냈는데 닻이 옮으면 바깥 터미널이 옛 거리로 그린다: 보낼 때까지 그리지 않는다)
-    let anchor = (tmux && wants.iter().any(|w| w.z < 0 && !w.visible.is_empty())).then(|| anchor_cell(buf, g.anchor_pick())).flatten();
+    // 앞 칸은 바깥 터미널이 지금 기준으로 삼는 칸부터 (못 보내는 동안 다른 칸으로 옮겼다가 그 칸이 다시 비면 그 칸으로 돌아가 그대로 그린다)
+    let anchor = (tmux && wants.iter().any(|w| w.z < 0 && !w.visible.is_empty())).then(|| anchor_cell(buf, &[g.anchor_placed(), g.anchor_pick()])).flatten();
     let live = s.images.borrow().live();
     g.frame(&wants, &live, anchor);
     if let Some(at) = anchor.filter(|at| g.anchor_placed() == Some(*at)) {
@@ -275,17 +276,18 @@ fn publish_images(buf: &mut ratatui::buffer::Buffer, s: &mut UiState) {
 }
 
 /// tmux 안 글 아래 그림의 닻 칸: 다 그린 화면에서 글이 없는 빈 칸 (꾸밈 없는 " ": 자리 글자로 바꿔도 바탕만 보인다. 넓은 글자의 뒤 반이
-/// 아니다: ratatui가 그 칸을 내보내지 않는다). 앞 프레임의 닻 칸이 그대로 비었으면 그 칸 (닻을 옮기면 그림을 모두 다시 놓는다), 아니면
-/// 오른쪽 아래부터 왼쪽으로, 그다음 윗줄 (떠 있는 창은 보통 위·가운데·입력창 곁에 뜬다). 빈 칸이 없으면 이 프레임은 그리지 않는다
-fn anchor_cell(buf: &ratatui::buffer::Buffer, prev: Option<(u16, u16)>) -> Option<(u16, u16)> {
+/// 아니다: ratatui가 그 칸을 내보내지 않는다). 앞 칸들(`prev`, 차례대로) 중 그대로 빈 칸이 있으면 그 칸 (닻을 옮기면 그림을 모두 다시
+/// 놓는다), 아니면 오른쪽 아래부터 왼쪽으로, 그다음 윗줄 (떠 있는 창은 보통 위·가운데·입력창 곁에 뜬다). 빈 칸이 없으면 이 프레임은
+/// 그리지 않는다
+pub(crate) fn anchor_cell(buf: &ratatui::buffer::Buffer, prev: &[Option<(u16, u16)>]) -> Option<(u16, u16)> {
     use unicode_width::UnicodeWidthStr;
     let blank = |x: u16, y: u16| {
         let Some(c) = buf.cell((x, y)) else { return false };
         let shown = Modifier::REVERSED | Modifier::UNDERLINED | Modifier::CROSSED_OUT;
         c.symbol() == " " && !c.skip && !c.modifier.intersects(shown) && !(x > 0 && buf.cell((x - 1, y)).is_some_and(|l| l.symbol().width() > 1))
     };
-    if let Some(at) = prev.filter(|&(x, y)| blank(x, y)) {
-        return Some(at);
+    if let Some(at) = prev.iter().flatten().find(|&&(x, y)| blank(x, y)) {
+        return Some(*at);
     }
     let a = buf.area;
     (a.y..a.y + a.height).rev().find_map(|y| (a.x..a.x + a.width).rev().find(|&x| blank(x, y)).map(|x| (x, y)))
