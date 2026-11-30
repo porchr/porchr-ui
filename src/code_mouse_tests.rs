@@ -412,3 +412,47 @@ fn picker_wheel_moves_the_cursor_and_a_scrolled_session_picker_keeps_its_rows() 
     let effects = { let mut e = click(&mut t, p, now); e.extend(click(&mut t, p, now)); e };
     assert!(effects.iter().any(|e| matches!(e, Effect::SwitchSession(s) if s.starts_with(&id[..2]))), "누른 세션으로: {id} {effects:?}\n{scr}");
 }
+
+#[test]
+fn wheel_back_to_the_bottom_keeps_following_and_a_short_wheel_keeps_the_clicked_cursor() {
+    // 블록 단위: 위로 굴렸다가 맨 아래로 굴리면 새 블록이 한 화면 넘게 와도 따라간다 (바퀴가 고른 블록은 밀려나도 된다)
+    let items: Vec<Item> = (1..=40).map(|i| agent(&format!("블록 {i:02}"))).collect();
+    let mut t = T::new(false, None, with_transcript(items));
+    let scr = t.frame();
+    let at = cell(&scr, "블록", 0);
+    mouse(&mut t, K::ScrollUp, at, Instant::now());
+    t.h.mousescroll = 100;
+    mouse(&mut t, K::ScrollDown, at, Instant::now());
+    for i in 41..=100 {
+        t.st.transcript.items.push(agent(&format!("블록 {i:03}")));
+        t.frame();
+    }
+    let v = t.st.body_view();
+    assert_eq!(v.top, t.st.body.rows.len() - v.height, "맨 아래를 따라간다");
+    assert!(t.frame().contains("블록 100"));
+    // nvim: 화면에 다 드는 짧은 대화에서 누른 뒤 아래로 굴려도 누른 자리 그대로 (끝에 닿은 바퀴가 아니다)
+    let mut t = T::new(true, None, with_transcript(vec![agent("alpha beta gamma"), agent("끝 블록")]));
+    let scr = t.frame();
+    let b = cell(&scr, "beta", 0);
+    click(&mut t, b, Instant::now());
+    let cur = t.st.body.cursor();
+    mouse(&mut t, K::ScrollDown, b, Instant::now());
+    assert_eq!(t.st.body.cursor(), cur, "누른 자리 그대로");
+}
+
+#[test]
+fn wheel_where_nothing_takes_the_focus_drops_keys_and_leaves_a_picker() {
+    let mut t = T::new(true, None, with_transcript(vec![agent("본문 글")]));
+    t.frame();
+    t.press("d");
+    // 창이 없는 칸 (화면 밖 줄)
+    let below = t.ht + 5;
+    mouse(&mut t, K::ScrollDown, (0, below), Instant::now());
+    assert!(t.h.op.is_none(), "창이 없는 곳에서 굴려도 누르는 중인 키를 버린다");
+    t.run("theme.pick");
+    assert!(super::code_lists_tests::list_window(&t.h).is_some());
+    let hdr = t.frame().lines().count() as u16 - 1;
+    mouse(&mut t, K::ScrollDown, (1, hdr), Instant::now());
+    t.frame();
+    assert!(super::code_lists_tests::list_window(&t.h).is_none(), "포커스를 받는 것이 없는 곳에서 굴리면 고르기 창을 연 창으로 (닫힌다)");
+}

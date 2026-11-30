@@ -297,6 +297,8 @@ pub struct UiState {
     /// 마우스가 엔진 창의 커서를 놓았다: 키를 누를 때까지 scrolloff로 화면을 밀지 않는다 (가장자리 줄을 누르면 화면이 밀려 두 번 누르기의
     /// 둘째가 다른 줄에 닿지 않게, 끌어 넘길 때 한 줄씩)
     pub mouse_hold: bool,
+    /// 블록 단위 대화 창에서 마우스로 누른 블록이다: 새 글을 따라갈 때 밀어내지 않는다 (바퀴·키가 풀린다)
+    pub block_pinned: bool,
     /// 엔진 창(입력창·대화 창·답 창)의 자리 크기 (테두리 포함, 숨었으면 0): 그리기 전에 배치를 풀 때 적는다 (`on_ui("win")`)
     pub engine_sizes: Vec<(WinName, (u16, u16))>,
     /// 화면에 보이는 도는 글(`anim`)의 다음 칸 때 (그때 깨어나 다시 그린다)
@@ -441,6 +443,7 @@ impl UiState {
             mouse: Default::default(),
             wheel_free: false,
             mouse_hold: false,
+            block_pinned: false,
             engine_sizes: vec![],
             anim_due: None,
             theme_gen: crate::theme::generation(),
@@ -1031,12 +1034,19 @@ impl UiState {
         let c = if down { crate::edit::Cmd::ScrollLineDown } else { crate::edit::Cmd::ScrollLineUp };
         match win {
             WinName::TRANSCRIPT if self.body_cursor() => {
+                let before = self.body_view().top;
+                // 넘길 것이 없으면 아무것도 하지 않는다 (Ctrl+e는 끝에서 커서만 내려가지만, 바퀴는 누른 자리를 지킨다)
+                let end = self.body.rows.len().saturating_sub(self.body_view().height.max(1));
+                if (down && before >= end) || (!down && before == 0) {
+                    return;
+                }
                 self.scroll_body(c, Some(n));
-                // 맨 아래까지 굴렸으면 커서도 맨 아래 줄로: 다시 새 글을 따라간다 (커서가 맨 아래 줄일 때 따라간다. 고르는 중이 아닐 때)
+                // 이번 바퀴로 끝에 닿았으면 커서도 맨 아래 줄로: 다시 새 글을 따라간다 (커서가 맨 아래 줄일 때 따라간다. 고르는 중이 아닐 때).
+                // 넘칠 것이 없는 짧은 대화·이미 끝이던 때는 커서를 그대로 둔다
                 let v = self.body_view();
-                let last = self.body.rows.len().saturating_sub(1);
-                if down && v.top + v.height.max(1) > last && self.body.visual().is_none() {
-                    self.body.goto_row(last, false);
+                let max = self.body.rows.len().saturating_sub(v.height.max(1));
+                if down && before < max && v.top >= max && self.body.visual().is_none() {
+                    self.body.goto_row(self.body.rows.len().saturating_sub(1), false);
                 }
             }
             WinName::TRANSCRIPT => {
@@ -1044,11 +1054,17 @@ impl UiState {
                 let max = self.body.rows.len().saturating_sub(v.height.max(1));
                 let top = if down { (v.top + n).min(max) } else { v.top.saturating_sub(n).min(max) };
                 self.wins.view_mut(WinName::TRANSCRIPT).top = top;
-                // 맨 아래로 왔으면 다시 새 글을 따라간다 (키로 넘길 때와 같다)
+                // 맨 아래로 왔으면 다시 새 글을 따라간다 (키로 넘길 때와 같다). 바퀴가 고른 블록은 따라가며 바뀌어도 된다
                 self.body_follow = top >= max;
                 self.wheel_free = true;
+                self.block_pinned = false;
             }
             WinName::INPUT => {
+                let v = self.input_view();
+                let end = self.input.screen_rows().0.len().saturating_sub(v.height.max(1));
+                if (down && v.top >= end) || (!down && v.top == 0) {
+                    return;
+                }
                 self.scroll_input(c, Some(n));
             }
             _ => {}

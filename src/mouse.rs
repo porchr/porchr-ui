@@ -273,9 +273,10 @@ fn put_cursor(st: &mut UiState, win: WinName, pos: usize) {
         WinName::TRANSCRIPT => {
             st.body.jump_to(pos);
             st.selected = st.body.item_of(st.body.cursor());
-            // 블록 단위: 누른 블록이 다 보이게 화면을 옮기지 않는다 (누른 자리가 밀리지 않게)
+            // 블록 단위: 누른 블록이 다 보이게 화면을 옮기지 않고 (누른 자리가 밀리지 않게), 새 글을 따라가도 그 블록을 밀어내지 않는다
             if !st.body_cursor() {
                 st.wheel_free = true;
+                st.block_pinned = true;
             }
         }
         _ => {
@@ -386,16 +387,17 @@ fn release(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16) ->
 }
 
 fn wheel(st: &mut UiState, plugin: Option<&mut PluginHost>, down: bool, x: u16, y: u16) -> Vec<Effect> {
-    let Some(win) = win_at(st, x, y) else { return vec![] };
     let mut plugin = plugin;
     // 굴려도 누르는 중인 키(which-key 창)는 버린다
     if let Some(p) = plugin.as_deref_mut() {
         p.cancel_keys(st);
     }
-    let lua = is_lua(st, win);
-    if !focusable(st, win, lua) {
-        return vec![];
-    }
+    let target = win_at(st, x, y);
+    let lua = target.is_some_and(|w| is_lua(st, w));
+    let Some(win) = target.filter(|w| focusable(st, *w, lua)) else {
+        // 포커스를 받는 창이 없는 곳: 넘기지 않는다. 떠 있는 목록·고르기 창 밖이면 그 창을 연 창으로 (그 플러그인이 닫는다)
+        return leave_modal(st, plugin);
+    };
     let n = plugin.as_deref().map(|p| p.mousescroll).unwrap_or(crate::plugin::MOUSESCROLL);
     let mut effects = vec![];
     if st.focus != win {

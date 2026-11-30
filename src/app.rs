@@ -458,6 +458,7 @@ impl App {
         // 키를 누르면 블록 단위 대화 창은 다시 고른 블록이 다 보이게 (바퀴·마우스로 줄 단위로 넘긴 것은 거기까지)
         self.state.wheel_free = false;
         self.state.mouse_hold = false;
+        self.state.block_pinned = false;
         // 사용자가 누른 키: 답(답 창 플러그인·엔진 동작 permission.allow 등)을 받을 수 있는 때 (ask_api.rs)
         self.state.ask_gate.borrow_mut().user_input(true);
         // 엔진이 지키는 창(처음 실행 창·확인 창)·찾기 줄이 떠 있으면 그것이 모든 키를 먼저 받는다

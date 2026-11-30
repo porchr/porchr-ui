@@ -1759,13 +1759,13 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
         let so = if s.mouse_hold { 0 } else { input_scrolloff(h) };
         top = s.body.scroll_for_cursor(top, h, so);
     } else if focused && s.wheel_free {
-        // 블록 단위를 바퀴·끌기·누르기로 줄 단위로 넘겼다: 보이는 곳은 그대로. 맨 아래였으면 새 글을 따라가되 고른 블록(누른 블록)을 밀어내지
-        // 않는다. 바퀴로 고른 블록이 보이는 곳 밖으로 나갔으면 보이는 블록 가운데 맨 위(위로 나갔으면)·맨 아래(아래로 나갔으면)를 고른다
+        // 블록 단위를 바퀴·끌기·누르기로 줄 단위로 넘겼다: 보이는 곳은 그대로. 맨 아래였으면 새 글을 따라가되 마우스로 누른 블록
+        // (`block_pinned`)은 밀어내지 않는다. 바퀴로 고른 블록이 보이는 곳 밖으로 나갔으면 보이는 블록 가운데 맨 위(위로 나갔으면)·맨 아래(아래로 나갔으면)를 고른다
         // (블록 사이 빈 줄은 어느 블록의 자리도 아니다)
         let seen = |t: usize, (a, b): (usize, usize)| a < b && a < t + h && b > t;
         let sel = ranges.get(s.selected).copied();
         top = top.min(max_scroll);
-        if s.body_follow && sel.is_none_or(|r| seen(max_scroll, r)) {
+        if s.body_follow && (!s.block_pinned || sel.is_none_or(|r| seen(max_scroll, r))) {
             top = max_scroll;
         }
         if let Some(r) = sel.filter(|r| !seen(top, *r)) {
