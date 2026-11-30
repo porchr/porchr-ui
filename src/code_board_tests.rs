@@ -634,7 +634,7 @@ fn wheel_keeps_the_cursor_in_view() {
     t.ht = 12;
     t.press("<Space>mm");
     for _ in 0..4 {
-        t.h.mouse_scroll(WinName::BOARD, true);
+        t.h.mouse_scroll(WinName::BOARD, true, 3);
         t.frame();
     }
     let v = t.st.panels.borrow().win(WinName::BOARD).unwrap().view;

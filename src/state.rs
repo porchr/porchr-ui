@@ -288,6 +288,12 @@ pub struct UiState {
     pub click_rows: Vec<crate::panel::ClickRow>,
     /// 마지막 그림의 창 자리 (그린 차례: 뒤가 위. 마우스가 누른 창을 찾는다)
     pub mouse_wins: Vec<(WinName, ratatui::layout::Rect)>,
+    /// 엔진 창(대화 창·입력창)의 글 칸 자리 (마지막으로 그린 것: 마우스 칸 → 글 위치, mouse.rs)
+    pub text_rects: Vec<(WinName, ratatui::layout::Rect)>,
+    /// 마우스 누르기·끌기 (여러 번 누르기, 끌어 고르기)
+    pub mouse: crate::mouse::Mouse,
+    /// 블록 단위 대화 창(모드 없는 조작)을 바퀴·끌기로 줄 단위로 넘겼다: 고른 블록이 다 보이게 맞추지 않는다 (키를 누르면 다시 맞춘다)
+    pub wheel_free: bool,
     /// 엔진 창(입력창·대화 창·답 창)의 자리 크기 (테두리 포함, 숨었으면 0): 그리기 전에 배치를 풀 때 적는다 (`on_ui("win")`)
     pub engine_sizes: Vec<(WinName, (u16, u16))>,
     /// 화면에 보이는 도는 글(`anim`)의 다음 칸 때 (그때 깨어나 다시 그린다)
@@ -428,6 +434,9 @@ impl UiState {
             md_cache: Default::default(),
             click_rows: vec![],
             mouse_wins: vec![],
+            text_rects: vec![],
+            mouse: Default::default(),
+            wheel_free: false,
             engine_sizes: vec![],
             anim_due: None,
             theme_gen: crate::theme::generation(),
@@ -1008,15 +1017,29 @@ impl UiState {
         self.setup.open || self.cmdline.is_some() || self.confirm.is_some()
     }
 
-    /// 마우스 휠: 대화 창 (트리·보드 같은 Lua 창은 플러그인 호스트가). 본문 버퍼면 세 줄, 내장 키맵이면 블록 하나
-    pub fn wheel(&mut self, win: WinName, down: bool) {
+    /// 마우스 바퀴·끌기가 엔진 창을 `n`줄 넘긴다 (트리·보드 같은 Lua 창은 플러그인 호스트가). 글자 커서(본문 버퍼·입력창)는 `Ctrl+e`
+    /// `Ctrl+y`처럼 보이는 곳 안으로 따라온다. 블록 단위 대화 창(모드 없는 조작)은 보이는 곳만 줄 단위로 옮기고, 고른 블록은 그릴 때 보이는
+    /// 블록으로 맞춘다 (`wheel_free`)
+    pub fn wheel(&mut self, win: WinName, down: bool, n: usize) {
+        if n == 0 {
+            return;
+        }
+        let c = if down { crate::edit::Cmd::ScrollLineDown } else { crate::edit::Cmd::ScrollLineUp };
         match win {
-            WinName::TRANSCRIPT if self.vi_normal => {
-                let c = if down { crate::edit::Cmd::ScrollLineDown } else { crate::edit::Cmd::ScrollLineUp };
-                self.scroll_body(c, Some(3));
+            WinName::TRANSCRIPT if self.body_cursor() => {
+                self.scroll_body(c, Some(n));
             }
             WinName::TRANSCRIPT => {
-                let _ = self.handle(if down { Action::BlockNext } else { Action::BlockPrev });
+                let v = self.body_view();
+                let max = self.body.rows.len().saturating_sub(v.height.max(1));
+                let top = if down { (v.top + n).min(max) } else { v.top.saturating_sub(n).min(max) };
+                self.wins.view_mut(WinName::TRANSCRIPT).top = top;
+                // 맨 아래로 왔으면 다시 새 글을 따라간다 (키로 넘길 때와 같다)
+                self.body_follow = top >= max;
+                self.wheel_free = true;
+            }
+            WinName::INPUT => {
+                self.scroll_input(c, Some(n));
             }
             _ => {}
         }

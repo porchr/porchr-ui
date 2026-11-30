@@ -162,8 +162,8 @@ fn engine_win(v: &LuaValue) -> Option<WinName> {
     }
 }
 
-/// 엔진 창의 틀 설정 칸 (그 밖의 칸은 오류: 엔진 창의 글·커서·포커스는 엔진이 갖는다)
-const FRAME_KEYS: &[&str] = &["border", "title", "title_pos", "footer", "footer_pos", "padding", "winhl"];
+/// 엔진 창의 틀 설정 칸 (그 밖의 칸은 오류: 엔진 창의 글·커서·포커스는 엔진이 갖는다). `on_click`은 엔진이 쓰지 않는 마우스 단추
+const FRAME_KEYS: &[&str] = &["border", "title", "title_pos", "footer", "footer_pos", "padding", "winhl", "on_click"];
 
 /// 엔진 창의 틀을 바꾼다 (`set_config("input"|"transcript", opts)`): 준 칸만, 틀 칸이 아닌 것은 오류
 fn apply_frame(lua: &Lua, n: WinName, f: &mut crate::panel::EngineFrame, t: &Table) -> mlua::Result<()> {
@@ -176,6 +176,12 @@ fn apply_frame(lua: &Lua, n: WinName, f: &mut crate::panel::EngineFrame, t: &Tab
         if !FRAME_KEYS.contains(&name.as_str()) {
             return Err(rt(t!("panel.engine_win_key", win = n.name(), key = name)));
         }
+    }
+    match t.get::<LuaValue>("on_click")? {
+        LuaValue::Nil => {}
+        LuaValue::Boolean(false) => f.on_click = None,
+        LuaValue::Function(func) => f.on_click = Some(Rc::new(lua.create_registry_value(func)?)),
+        other => return Err(rt(t!("panel.bad_value", key = "on_click", value = other.type_name()))),
     }
     apply_cfg(lua, &mut f.cfg, t)?;
     if t.contains_key("title")? {

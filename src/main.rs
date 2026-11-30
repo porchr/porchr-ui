@@ -43,6 +43,7 @@ mod lists_api;
 mod look_api;
 mod markdown;
 mod model;
+mod mouse;
 mod notify_api;
 mod overlay;
 mod panel;

@@ -352,13 +352,15 @@ pub struct EngineFrame {
     pub cfg: WinCfg,
     /// 제목을 플러그인이 정했나 (아니면 엔진의 기본 제목: 입력창 ` 입력 `)
     pub title: bool,
+    /// 엔진이 쓰지 않는 마우스 단추(오른쪽·가운데)로 누르면 (`on_click = fn(ev)`, mouse.rs)
+    pub on_click: Option<std::rc::Rc<RegistryKey>>,
 }
 
 impl EngineFrame {
     /// 엔진 기본 틀: 입력창은 한 줄 테두리, 대화 창은 틀 없음 (위 여백은 배치의 `pad_top`)
     pub fn default_for(n: WinName) -> Self {
         let border = if n == WinName::INPUT { Border::Single } else { Border::None };
-        EngineFrame { cfg: WinCfg { border, ..WinCfg::default() }, title: false }
+        EngineFrame { cfg: WinCfg { border, ..WinCfg::default() }, title: false, on_click: None }
     }
 }
 

@@ -164,8 +164,18 @@ impl Body {
         r.deco + str_width(&self.text()[r.start..p.max(r.start)])
     }
 
-    /// 화면 줄 r에서 화면 열 col을 덮는 글자 (줄이 짧으면 끝 글자, 빈 줄이면 그 자리)
-    fn pos_in_row(&self, r: usize, col: usize) -> usize {
+    /// 고르기를 이 두 자리로 (마우스로 끌어 고를 때, mouse.rs: 시작 자리 `anchor`, 커서 `cursor`)
+    pub fn set_visual(&mut self, anchor: usize, cursor: usize, kind: VisualKind) {
+        let t = self.text();
+        let (a, c) = (edit::clamp_normal(t, anchor.min(t.len())), edit::clamp_normal(t, cursor.min(t.len())));
+        self.buf.set_visual(a, c, kind);
+        self.want = None;
+        self.pending_item = None;
+    }
+
+    /// 화면 줄 r에서 화면 열 col을 덮는 글자 (줄이 짧으면 끝 글자, 빈 줄이면 그 자리). 줄 앞 장식(블록 여백·인용 막대·그림 상자 옆
+    /// 자리) 위면 그 줄 첫 글자
+    pub fn pos_in_row(&self, r: usize, col: usize) -> usize {
         let row = &self.rows[r];
         let mut w = row.deco;
         let mut last = row.start;
