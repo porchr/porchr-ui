@@ -4250,7 +4250,9 @@ printf "$KO" > "$PORCHR_CONFIG"
 # --- tmux 안 글 아래 그림 (porchr-ui#21): 시험 플러그인(fixtures/plugins/imagebg)이 떠 있는 창 글 아래(z = -1)에 그림을 놓는다. tmux 안에서는
 #     화면의 빈 칸 하나에 닻(1x1 투명 그림의 자리 글자: 줄·칸 0, 글자색 = 닻 번호)을 쓰고, 그림은 바깥 터미널에서 닻의 상대 놓기로 그린다 (시험
 #     tmux에는 바깥 터미널이 없어 화면의 닻과 창 글만 본다). 창 글은 그대로, 닻은 오른쪽 아래부터 고른 빈 칸, 떠 있는 창의 글이 닻 칸을 덮으면
-#     다른 빈 칸으로 옮는다, 그림을 치우면 닻도 없다, images = "never"면 그리지 않는다 ---
+#     다른 빈 칸으로 옮는다, 그림을 치우면 닻도 없다, images = "never"면 그리지 않는다. 닻은 상대 놓기를 보낸 뒤에만 쓰니(못 보내는 동안 옮은
+#     닻은 바깥 터미널이 옛 거리로 그린다) porchr-ui를 띄운 뒤 시험 서버에 allow-passthrough all (붙은 클라이언트가 없어도 보낼 수 있다고 본다.
+#     ui가 하나뿐인 세션을 지우면 서버가 내려가 기본값으로 다시 뜨니 띄운 뒤에 켠다: porchr-ui는 못 보내면 1초 뒤 다시 본다) ---
 BGP="$UI_ROOT/fixtures/plugins/imagebg"
 # 화면의 자리 글자 칸: "<개수> rc=<줄>,<칸> at=<x>,<y>" (마지막 칸의 줄·칸 결합 문자 번호와 화면 자리, 0부터)
 anchor_cells() {
@@ -4282,6 +4284,7 @@ printf "$KO"'[ui]\nimages = "always"\n' > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 BGS="$("$BIN" new --cwd "$SANDBOX")"
 ui "$BGS" --plugin "'$NVIM'" --plugin "'$BGP'"
+"${TM[@]}" set -g allow-passthrough all
 wait_for "입력 · NORMAL" || fail "porchr-nvim (글 아래 그림)"
 wait_for "배경 tmux under=true" || fail "tmux 안(images = always)에서도 글 아래 그림을 그린다 (support().under_text)"
 wait_anchor "1 rc=0,0 " || fail "닻 하나: 줄·칸 결합 문자가 0,0인 자리 글자 한 칸: $(anchor_cells)"
@@ -4310,6 +4313,7 @@ wait_anchor "0 " || fail "못 그리면 닻이 없다: $(anchor_cells)"
 has "│배경 위 글 하나" || fail "못 그려도 창 글은 그대로"
 pass "tmux 안 글 아래 그림: images = never면 그리지 않는다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
+"${TM[@]}" set -gu allow-passthrough
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 

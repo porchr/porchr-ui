@@ -576,6 +576,12 @@ impl Gfx {
         self.anchor_pick
     }
 
+    /// `Tmux`: 바깥 터미널의 상대 놓기가 기준으로 삼는 닻 칸 (마지막으로 보낸 프레임의 것). 못 보내는 동안 고른 칸이 이것과 다르면
+    /// 그 칸에 닻을 쓰지 않는다: 옛 거리로 엉뚱한 자리에 그리느니 보낼 때까지 그리지 않는다
+    pub fn anchor_placed(&self) -> Option<(u16, u16)> {
+        self.anchor_at
+    }
+
     /// 화면을 지웠다 (백엔드 `clear`)
     pub fn note_cleared(&mut self) {
         self.cleared = true;

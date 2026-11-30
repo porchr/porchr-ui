@@ -256,16 +256,17 @@ fn publish_images(buf: &mut ratatui::buffer::Buffer, s: &mut UiState) {
         }
         wants.push(crate::graphics::Want { key: st.key, pic: st.pic, z: st.z, bx: st.bx, by: st.by, cols: st.cols, rows: st.rows, src: st.src, visible, id: st.id });
     }
-    // tmux 안 글 아래 그림이 보이면 빈 칸 하나에 닻 자리 글자를 쓴다 (graphics.rs 모듈 설명)
-    let mut anchor = None;
-    if tmux && wants.iter().any(|w| w.z < 0 && !w.visible.is_empty()) {
-        anchor = anchor_cell(buf, g.anchor_pick());
-        if let Some(c) = anchor.and_then(|at| buf.cell_mut(at)) {
-            placeholder_cell(c, 0, 0, g.anchor_id());
-        }
-    }
+    // tmux 안 글 아래 그림이 보이면 빈 칸 하나에 닻 자리 글자를 쓴다 (graphics.rs 모듈 설명). 상대 놓기를 그 칸 기준으로 보냈을
+    // 때만 쓴다 (숨은 패인·copy-mode라 못 보냈는데 닻이 옮으면 바깥 터미널이 옛 거리로 그린다: 보낼 때까지 그리지 않는다)
+    let anchor = (tmux && wants.iter().any(|w| w.z < 0 && !w.visible.is_empty())).then(|| anchor_cell(buf, g.anchor_pick())).flatten();
     let live = s.images.borrow().live();
     g.frame(&wants, &live, anchor);
+    if let Some(at) = anchor.filter(|at| g.anchor_placed() == Some(*at)) {
+        let id = g.anchor_id();
+        if let Some(c) = buf.cell_mut(at) {
+            placeholder_cell(c, 0, 0, id);
+        }
+    }
     // tmux 안에서 이 패인이 숨어 있어 그림 자료를 못 보냈다: 1초 뒤에 다시 그려 다시 본다
     if g.has_unsent() {
         let at = std::time::Instant::now() + std::time::Duration::from_secs(1);

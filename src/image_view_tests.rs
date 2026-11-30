@@ -196,6 +196,13 @@ fn under_text_in_tmux_anchor_moves_and_crops() {
     let (b, cmds) = draw(&mut h, &mut st);
     let (nx, ny) = anchors(&b)[0];
     assert!(cmds.contains(&format!("a=p,i={bg},p=513,P={aid},Q=1,H={},V={},c=19,r=6,", 13 - nx as i32, 20 - ny as i32)), "보이는 곳만: {cmds:?}");
+    // 이 패인이 보낼 수 없다(숨은 패인·copy-mode): 상대 놓기를 보내기 전에는 닻을 쓰지 않는다 (옛 거리로 엉뚱한 자리에 그리지 않게)
+    let (mut h, mut st, _d) = setup(Mode::Tmux, Some(UNDER_SRC));
+    st.gfx.lock().unwrap().can_send = Some(|| false);
+    let (b, cmds) = draw(&mut h, &mut st);
+    assert!(anchors(&b).is_empty(), "보내기 전에는 닻이 없다");
+    assert_eq!(cmds, "");
+    assert!(st.anim_due.is_some(), "1초 뒤 다시 본다");
     // 상대 놓기를 모르는 바깥 터미널: 그리지 않는다
     let (mut h, mut st, _d) = setup(Mode::Tmux, Some(UNDER_SRC));
     st.gfx.lock().unwrap().under_text = false;
