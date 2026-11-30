@@ -47,6 +47,7 @@
 #       그림(porchr#24: 떠 있는 창 안 그림의 자리 글자·덮인 칸·never면 빈 상자, 대화 글이 비켜 흐르는 그림 상자·오른쪽·왼쪽·대화 처음·끝, 소리)
 #       입력창 그림(porchr#30: 경로 붙여 넣기·끌어 놓기·클립보드 Alt+V·Ctrl+V → [Image #N], 보낸 글의 그림 블록·세션 폴더 images/, 대화 창 그림 한 줄·상자)
 #       마우스(porchr-ui#11: 클릭 커서·끌어 고르기 VISUAL과 normal 조작의 놓을 때 복사·두 번 낱말·세 번 줄·바퀴 포커스와 세 줄·고르기 창 밖·on_click 단추·트리 두 번 열기)
+#       tmux 안 글 아래 그림(porchr-ui#21: 빈 칸 하나의 닻 자리 글자, 창 글은 그대로, 덮이면 닻이 옮음, 치우면 없음, never)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -4243,6 +4244,72 @@ pass "마우스 (normal 조작): 끌어 고른 글은 놓을 때 복사·알림,
 # 대화 창의 Ctrl+C는 입력창으로, 입력창을 비우고 Ctrl+C 두 번
 keys C-c; wait_for "focus=input" || fail "Ctrl+C로 입력창 (마우스)"
 keys C-l; keys C-c; keys C-c; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+
+# --- tmux 안 글 아래 그림 (porchr-ui#21): 시험 플러그인(fixtures/plugins/imagebg)이 떠 있는 창 글 아래(z = -1)에 그림을 놓는다. tmux 안에서는
+#     화면의 빈 칸 하나에 닻(1x1 투명 그림의 자리 글자: 줄·칸 0, 글자색 = 닻 번호)을 쓰고, 그림은 바깥 터미널에서 닻의 상대 놓기로 그린다 (시험
+#     tmux에는 바깥 터미널이 없어 화면의 닻과 창 글만 본다). 창 글은 그대로, 닻은 오른쪽 아래부터 고른 빈 칸, 떠 있는 창이 닻 칸을 덮으면 다른
+#     빈 칸으로 옮는다, 그림을 치우면 닻도 없다, images = "never"면 그리지 않는다 ---
+BGP="$UI_ROOT/fixtures/plugins/imagebg"
+# 화면의 자리 글자 칸: "<개수> rc=<줄>,<칸> at=<x>,<y>" (마지막 칸의 줄·칸 결합 문자 번호와 화면 자리, 0부터)
+anchor_cells() {
+  "${TM[@]}" capture-pane -t ui -p 2>/dev/null | python3 -I -c 'import sys, unicodedata as u
+D = [0x305, 0x30D, 0x30E, 0x310, 0x312, 0x33D, 0x33E, 0x33F, 0x346, 0x34A, 0x34B, 0x34C, 0x350, 0x351, 0x352, 0x357]
+n = 0; last = ("x", "x", "x", "x")
+for y, line in enumerate(sys.stdin.read().split("\n")):
+    x, i = 0, 0
+    while i < len(line):
+        c = line[i]
+        if ord(c) == 0x10EEEE:
+            marks = []
+            j = i + 1
+            while j < len(line) and u.combining(line[j]):
+                marks.append(ord(line[j])); j += 1
+            r = D.index(marks[0]) if len(marks) > 0 and marks[0] in D else -1
+            k = D.index(marks[1]) if len(marks) > 1 and marks[1] in D else -1
+            n += 1; last = (r, k, x, y)
+            x += 1; i = j
+            continue
+        if not u.combining(c):
+            x += 2 if u.east_asian_width(c) in "WF" else 1
+        i += 1
+print(n, "rc=%s,%s" % last[:2], "at=%s,%s" % last[2:])'
+}
+wait_anchor() { for _ in $(seq 1 50); do [[ "$(anchor_cells)" == "$1"* ]] && return 0; sleep 0.1; done; return 1; }
+anchor_at() { AX=""; AY=""; IFS=, read -r AX AY <<<"$(anchor_cells | sed 's/.* at=//')"; }
+printf "$KO"'[ui]\nimages = "always"\n' > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+BGS="$("$BIN" new --cwd "$SANDBOX")"
+ui "$BGS" --plugin "'$NVIM'" --plugin "'$BGP'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (글 아래 그림)"
+wait_for "배경 tmux under=true" || fail "tmux 안(images = always)에서도 글 아래 그림을 그린다 (support().under_text)"
+wait_anchor "1 rc=0,0 " || fail "닻 하나: 줄·칸 결합 문자가 0,0인 자리 글자 한 칸: $(anchor_cells)"
+has "│배경 위 글 하나" && has "│배경 위 글 둘" || fail "글 아래 그림이 놓인 창의 글은 그대로"
+[ "$("${TM[@]}" capture-pane -t ui -p -e | grep -c "$(printf '\033')\[[0-9;]*38;5;[0-9]*m$(printf '\364\216\273\256')")" -gt 0 ] || fail "닻의 글자색은 256색 번호 (닻 번호)"
+anchor_at
+[ "$AX" -ge 66 ] && [ "$AY" -ge 28 ] || fail "닻은 오른쪽 아래부터 고른 빈 칸 (at=$AX,$AY)"
+pass "tmux 안 글 아래 그림: 빈 칸 하나에 닻(자리 글자 줄·칸 0, 256색 글자색), 창 글은 그대로"
+keys C-x; wait_for "구석" || fail "Ctrl+X로 오른쪽 아래 구석을 덮는 창"
+for _ in $(seq 1 50); do anchor_at; { [ "$AX" -lt 66 ] || [ "$AY" -lt 28 ]; } && break; sleep 0.1; done
+wait_anchor "1 rc=0,0 " || fail "덮여도 닻은 하나: $(anchor_cells)"
+{ [ "$AX" -lt 66 ] || [ "$AY" -lt 28 ]; } || fail "떠 있는 창이 닻 칸을 덮으면 닻이 덮이지 않은 빈 칸으로 옮는다 (at=$AX,$AY)"
+keys C-x; sleep 0.3
+wait_anchor "1 rc=0,0 " || fail "덮개를 닫아도 닻은 하나: $(anchor_cells)"
+pass "tmux 안 글 아래 그림: 떠 있는 창이 닻 칸을 덮으면 닻이 다른 빈 칸으로"
+keys C-b; wait_anchor "0 " || fail "porchr.image.remove로 치우면 닻도 없다: $(anchor_cells)"
+has "│배경 위 글 하나" || fail "그림을 치워도 창 글은 그대로"
+keys C-b; wait_anchor "1 rc=0,0 " || fail "다시 놓으면 닻이 다시: $(anchor_cells)"
+pass "tmux 안 글 아래 그림: 치우면 닻도 없다, 다시 놓기"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO"'[ui]\nimages = "never"\n' > "$PORCHR_CONFIG"
+ui "$BGS" --plugin "'$NVIM'" --plugin "'$BGP'"
+wait_for "배경 none under=false" || fail "images = never면 글 아래 그림도 그리지 않는다"
+sleep 0.3
+wait_anchor "0 " || fail "못 그리면 닻이 없다: $(anchor_cells)"
+has "│배경 위 글 하나" || fail "못 그려도 창 글은 그대로"
+pass "tmux 안 글 아래 그림: images = never면 그리지 않는다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 
