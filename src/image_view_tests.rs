@@ -257,6 +257,7 @@ fn session_switch_keeps_gfx() {
     let mut next = st.for_session(&info);
     h.start(&mut next);
     assert!(std::sync::Arc::ptr_eq(&next.gfx, &gfx), "백엔드가 쥔 그림 출력 상태 그대로");
-    let (b, _) = draw(&mut h, &mut next);
+    let (b, cmds) = draw(&mut h, &mut next);
     assert_eq!(placeholders(&b).len(), 72, "세션을 바꾼 뒤에도 자리 글자");
+    assert_eq!(cmds, "", "보낸 그림을 다시 보내지 않는다");
 }
