@@ -243,3 +243,21 @@ fn transcript_box_flows_text_and_scrolls_with_it() {
     assert_eq!(st.body.text(), with_box, "본문 버퍼 글은 상자가 없을 때와 같다");
     assert!(h.sounds_played().is_empty());
 }
+
+/// 세션을 바꿔도 그림을 그린다 (app.rs `attach`와 같은 길: before_switch → for_session → start → 고리): 새 세션 상태는
+/// 터미널 백엔드가 쥔 그림 출력 상태(gfx)를 그대로 넘겨받는다. 넘겨받지 않으면 mode가 None인 새 상태라 자리 글자가 없다 (porchr-ui#20)
+#[test]
+fn session_switch_keeps_gfx() {
+    let (mut h, mut st, _d) = setup(Mode::Tmux, None);
+    let (b, _) = draw(&mut h, &mut st);
+    assert_eq!(placeholders(&b).len(), 72);
+    let gfx = st.gfx.clone();
+    let info = crate::sessions::tests::info("other", porchr_proto::SessionState::Idle, 9, 9);
+    h.before_switch(&mut st);
+    let mut next = st.for_session(&info);
+    h.start(&mut next);
+    assert!(std::sync::Arc::ptr_eq(&next.gfx, &gfx), "백엔드가 쥔 그림 출력 상태 그대로");
+    let (b, cmds) = draw(&mut h, &mut next);
+    assert_eq!(placeholders(&b).len(), 72, "세션을 바꾼 뒤에도 자리 글자");
+    assert_eq!(cmds, "", "보낸 그림을 다시 보내지 않는다");
+}

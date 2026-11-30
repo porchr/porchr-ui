@@ -4065,6 +4065,8 @@ PY
 printf "$KO"'[ui]\nimages = "always"\n' > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 IMS="$("$BIN" new --cwd "$SANDBOX")"
+# 세션을 바꿨다 돌아오는 데 쓰는 다른 세션 (만든 순서로 IMS 바로 뒤라 ]b)
+IMO="$("$BIN" new --cwd "$SANDBOX")"
 clip_png "$TMP/blue.png"
 PATH_KEEP="$PATH"; export PATH="$CLIPBIN:$PATH"
 ui "$IMS" --plugin "'$NVIM'"
@@ -4098,6 +4100,14 @@ UY=$(( $(line_of "❯ 무슨 색?") - 1 ))
 # 오른쪽에 차례로 쌓인다: 16×16 → 16x8칸, 8×4 → 32x8칸
 wait_img "384 x=68-99 y=$UY-$((UY + 15))" || fail "대화 창 그림 상자 둘 (사용자 블록 첫 줄부터 오른쪽, 16x8·32x8칸): $(img_cells), 사용자 줄 $UY"
 pass "입력창 그림: 대화 창은 그림마다 한 줄과 그림 상자 (사용자 블록 오른쪽)"
+# 세션을 바꿨다 돌아와도 그림을 그린다 (porchr-ui#20: 새 세션 상태가 그림 출력 상태를 넘겨받지 않으면 상자 자리만 남고 그림이 없다)
+text "]b"; wait_session "$IMO" || fail "]b로 다른 세션 (입력창 그림)"
+keys Space; text "bb"; wait_session "$IMS" || fail "Space bb로 그림 세션에 돌아온다"
+# 머리줄이 먼저 바뀌고 대화는 다시 받은 이벤트로 그 뒤에 그린다: 그림 줄이 보인 뒤에 사용자 줄을 센다
+wait_for "\[Image #2\] 8×4 png" || fail "돌아온 세션의 대화 (입력창 그림)"
+UY=$(( $(line_of "❯ 무슨 색?") - 1 ))
+wait_img "384 x=68-99 y=$UY-$((UY + 15))" || fail "세션을 바꿨다 돌아와도 그림 상자 둘: $(img_cells), 사용자 줄 $UY"
+pass "입력창 그림: 세션을 바꿨다 돌아와도 그림 상자"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 # normal 조작: Ctrl+V. 클립보드가 그림 파일이면 그 파일, 그림이 없으면 알림. 자리 글을 지우고 보내면 글만
 printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\nimages = "always"\n' > "$PORCHR_CONFIG"
