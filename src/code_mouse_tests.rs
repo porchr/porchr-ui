@@ -441,7 +441,7 @@ fn wheel_back_to_the_bottom_keeps_following_and_a_short_wheel_keeps_the_clicked_
 }
 
 #[test]
-fn wheel_where_nothing_takes_the_focus_drops_keys_and_leaves_a_picker() {
+fn wheel_where_nothing_takes_the_focus_only_drops_keys() {
     let mut t = T::new(true, None, with_transcript(vec![agent("본문 글")]));
     t.frame();
     t.press("d");
@@ -454,5 +454,5 @@ fn wheel_where_nothing_takes_the_focus_drops_keys_and_leaves_a_picker() {
     let hdr = t.frame().lines().count() as u16 - 1;
     mouse(&mut t, K::ScrollDown, (1, hdr), Instant::now());
     t.frame();
-    assert!(super::code_lists_tests::list_window(&t.h).is_none(), "포커스를 받는 것이 없는 곳에서 굴리면 고르기 창을 연 창으로 (닫힌다)");
+    assert!(super::code_lists_tests::list_window(&t.h).is_some(), "포커스를 받는 것이 없는 곳에서 굴리면 아무것도 하지 않는다 (고르기 창 그대로)");
 }

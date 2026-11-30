@@ -320,12 +320,14 @@ fn drag(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16) -> Ve
         };
     }
     let Some(r) = text_rect(st, d.win) else { return vec![] };
-    // 창 위·아래 밖으로 끌면 그쪽으로 한 줄
+    // 창 위·아래 밖으로 끌면 그쪽으로 한 줄 (누른 블록 표시는 그대로: 바퀴와 달리 누른 블록이 고른 블록이다)
+    let pinned = st.block_pinned;
     if y < r.y {
         st.wheel(d.win, false, 1);
     } else if y >= r.y + r.height {
         st.wheel(d.win, true, 1);
     }
+    st.block_pinned = pinned;
     let Some(pos) = text_pos(st, d.win, x, y) else { return vec![] };
     let Some(anchor) = d.anchor.map(|a| unpin(st, d.win, a)) else { return vec![] };
     if d.selecting.is_none() {
@@ -394,10 +396,8 @@ fn wheel(st: &mut UiState, plugin: Option<&mut PluginHost>, down: bool, x: u16, 
     }
     let target = win_at(st, x, y);
     let lua = target.is_some_and(|w| is_lua(st, w));
-    let Some(win) = target.filter(|w| focusable(st, *w, lua)) else {
-        // 포커스를 받는 창이 없는 곳: 넘기지 않는다. 떠 있는 목록·고르기 창 밖이면 그 창을 연 창으로 (그 플러그인이 닫는다)
-        return leave_modal(st, plugin);
-    };
+    // 포커스를 받는 창이 없는 곳: 아무것도 하지 않는다 (떠 있는 창도 닫지 않는다: 글 받는 창에 친 글을 바퀴 실수로 버리지 않게)
+    let Some(win) = target.filter(|w| focusable(st, *w, lua)) else { return vec![] };
     let n = plugin.as_deref().map(|p| p.mousescroll).unwrap_or(crate::plugin::MOUSESCROLL);
     let mut effects = vec![];
     if st.focus != win {
