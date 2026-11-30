@@ -469,10 +469,10 @@ AgentBusy = { link = "Warn", bold = false }  # 따라가면서 조금 바꾼다
 `support().mode`:
 
 - `"kitty"`: tmux 밖, kitty graphics 물음에 답한 터미널 (Ghostty, kitty 등). 그림을 바로 놓는다. `z < 0`도 된다.
-- `"tmux"`: tmux 안. 그림 자료는 tmux를 지나 보내고(`allow-passthrough`가 `on`이나 `all`이어야 한다) 상자는 유니코드 자리 글자(U+10EEEE)로 채운다. tmux가 글처럼 두고 옮긴다 (스크롤, 창 바꾸기). 바깥 터미널이 자리 글자를 그려야 한다: Ghostty 1.4.0 이상, kitty 0.28.0 이상. **tmux 안에서는 글 아래 그림(`z < 0`)을 그리지 않는다** (`under_text = false`): tmux는 그림을 몰라서 바로 놓은 그림이 창 바꾸기·copy-mode 스크롤·다른 클라이언트 붙기에서 남거나 어긋난다.
+- `"tmux"`: tmux 안. 그림 자료는 tmux를 지나 보내고(`allow-passthrough`가 `on`이나 `all`이어야 한다) 상자는 유니코드 자리 글자(U+10EEEE)로 채운다. tmux가 글처럼 두고 옮긴다 (스크롤, 창 바꾸기). 바깥 터미널이 자리 글자를 그려야 한다: Ghostty 1.4.0 이상, kitty 0.28.0 이상. 글 아래 그림(`z < 0`)은 자리 글자로 그릴 수 없고(자리 글자 칸에는 글을 둘 수 없다), tmux를 지나 바로 놓으면 tmux가 그림을 몰라서 창 바꾸기·copy-mode 스크롤·다른 클라이언트 붙기에서 남거나 어긋난다. 그래서 엔진이 다 그린 화면의 빈 칸 하나에 1x1 투명 그림의 자리 글자(닻)를 쓰고 (오른쪽 아래부터 고른다. 그 칸이 비어 있는 동안은 그대로, 글이 덮으면 옮긴다) 그림의 보이는 부분마다 그 칸을 기준으로 놓는다. 바깥 터미널은 닻이 화면에 있을 때만 그리니 tmux가 다시 그릴 때 닻과 같이 사라지고 돌아온다. 상대 놓기를 아는 바깥 터미널이 있어야 한다: Ghostty 1.4.0 이상, kitty 0.31.0 이상 (kitty 0.28~0.30은 `under_text = false`). 그림이 패인으로 잘리지 않고, tmux 팝업이 닻을 덮으면 숨고, tmux `choose-tree` 미리보기가 닻을 베낀다 (porchr-ui README "tmux에서").
 - `"none"`: 그리지 않는다. 글 위 그림은 빈 상자, 글 아래 그림은 없다.
 
-설정 파일 `[ui] images = "auto"`(기본) `| "always" | "never"`가 고른다. `auto`는 tmux 밖이면 켤 때 터미널에 묻고, tmux 안이면 묻지 않고(답이 키로 바뀌어 다른 패인에 들어갈 수 있다) tmux에 `allow-passthrough`와 바깥 터미널 이름(`client_termtype`)을 읽는다. `always`는 보지 않고 켠다.
+설정 파일 `[ui] images = "auto"`(기본) `| "always" | "never"`가 고른다. `auto`는 tmux 밖이면 켤 때 터미널에 묻고, tmux 안이면 묻지 않고(답이 키로 바뀌어 다른 패인에 들어갈 수 있다) tmux에 `allow-passthrough`와 바깥 터미널 이름(`client_termtype`)을 읽는다. `always`는 보지 않고 켠다 (글 아래 그림도).
 
 - 그림은 다 그린 뒤에도 그 창 것인 칸에만 보인다: 위에 뜬 창이 덮은 곳은 보이지 않는다 (떠 있는 창은 양옆 한 칸도 지운다).
 - tmux 안에서 tmux는 `allow-passthrough on`이면 숨은 패인(다른 창, 다른 패인을 확대했을 때)이 보낸 것을, `on`·`all` 모두 copy-mode·choose-tree 중인 패인이 보낸 것을 버린다. porchr-ui는 그 패인이 보낼 수 있을 때 그림 자료와 지우기를 보내고(1초마다 다시 본다), 크기가 바뀌거나, 그 패인이 보이는 창의 활성 패인일 때 새 클라이언트가 붙으면(그때 tmux가 포커스를 알린다) 그림을 다시 보낸다 (`focus-events off`면 그때 활성이 아닌 패인은 크기가 바뀐 뒤에야).

@@ -116,27 +116,117 @@ fn none_leaves_blank_box() {
     }
 }
 
-/// 글 아래 그림(z < 0): kitty는 창 글을 그대로 두고 그 밑에 놓는다, tmux 안에서는 그리지 않는다 (글도 그대로)
+/// 글 아래 그림(z < 0)을 놓는 시험 플러그인: 글 두 줄인 떠 있는 창 bg(화면 20줄 2칸부터 30x6칸) 밑을 채운다
+const UNDER_SRC: &str = r#"
+    local img = assert(porchr.image.load("pic.png"))
+    local b = porchr.buf.create()
+    porchr.buf.set_lines(b, { "배경 위 글", "둘째 줄" })
+    porchr.win.open(b, { name = "bg", float = { relative = "screen", row = 20, col = 2, width = 30, height = 6, zindex = 30 }, focusable = false })
+    porchr.image.place(img, { win = "bg", z = -1, fit = "fill" })
+"#;
+
+/// 화면의 자리 글자 중 시험 플러그인 그림 창(4~9줄, 61~72칸) 밖의 것: 닻 (x, y)
+fn anchors(b: &ratatui::buffer::Buffer) -> Vec<(u16, u16)> {
+    placeholders(b).into_iter().filter(|&(y, x)| !((4..10).contains(&y) && (61..73).contains(&x))).map(|(y, x)| (x, y)).collect()
+}
+
+/// 글 아래 그림(z < 0), tmux 밖: 창 글을 그대로 두고 그 밑에 바로 놓는다 (닻은 없다)
 #[test]
-fn under_text_only_outside_tmux() {
-    let src = r#"
-        local img = assert(porchr.image.load("pic.png"))
-        local b = porchr.buf.create()
-        porchr.buf.set_lines(b, { "배경 위 글", "둘째 줄" })
-        porchr.win.open(b, { name = "bg", float = { relative = "screen", row = 20, col = 2, width = 30, height = 6, zindex = 30 }, focusable = false })
-        porchr.image.place(img, { win = "bg", z = -1, fit = "fill" })
-    "#;
-    let (mut h, mut st, _d) = setup(Mode::Kitty, Some(src));
+fn under_text_kitty_places_directly() {
+    let (mut h, mut st, _d) = setup(Mode::Kitty, Some(UNDER_SRC));
     let (b, cmds) = draw(&mut h, &mut st);
     let row: String = (2..12).map(|x| b[(x, 20)].symbol().to_string()).collect();
     assert!(row.replace(" ", "").starts_with("배경위글"), "{row:?}");
     assert!(cmds.contains("\x1b[21;3H\x1b_Ga=p,") && cmds.contains("c=30,r=6,x=0,y=0,w=16,h=8,z=-1,C=1,q=2"), "{cmds:?}");
-    let (mut h, mut st, _d) = setup(Mode::Tmux, Some(src));
+    assert!(placeholders(&b).is_empty(), "닻은 tmux 안에서만");
+}
+
+/// 글 아래 그림, tmux 안: 창 글은 그대로, 오른쪽 아래부터 고른 빈 칸 하나에 닻 자리 글자(줄·칸 0, 글자색 = 닻 번호의 아래 바이트),
+/// 그림은 passthrough로 닻을 올리고 자료를 보내고 닻에서 떨어진 칸 수로 상대 놓기 (자리 글자 놓기 없이). 다시 그려도 그대로
+#[test]
+fn under_text_in_tmux_is_placed_relative_to_anchor() {
+    let (mut h, mut st, _d) = setup(Mode::Tmux, Some(UNDER_SRC));
     let (b, cmds) = draw(&mut h, &mut st);
     let row: String = (2..12).map(|x| b[(x, 20)].symbol().to_string()).collect();
+    assert!(row.replace(" ", "").starts_with("배경위글"), "글은 그대로: {row:?}");
+    assert_eq!(placeholders(&b).len(), 72 + 1, "글 위 그림(시험 플러그인) 72칸과 닻 하나");
+    let a = anchors(&b);
+    assert_eq!(a.len(), 1, "{a:?}");
+    let (ax, ay) = a[0];
+    // 그리는 차례: 낮은 창 bg(글 아래 그림)가 먼저 번호를 받고, 그다음 그림 창, 닻은 다 그린 뒤
+    let (bg, aid) = (5 << 24 | 1, 5 << 24 | 3);
+    assert_eq!(b[(ax, ay)].symbol(), crate::graphics::placeholder(0, 0, 5));
+    assert_eq!(b[(ax, ay)].fg, ratatui::style::Color::Indexed(3));
+    assert_eq!(ay, 35, "맨 아랫줄부터");
+    assert!((ax + 1..100).all(|x| b[(x, 35)].symbol() != " "), "그 줄의 오른쪽 끝 빈 칸: {ax}");
+    assert!(cmds.contains(&crate::graphics::wrap_tmux(&crate::graphics::anchor_cmd(aid))), "{cmds:?}");
+    assert!(!cmds.contains(&format!("U=1,i={bg},")), "글 아래 그림은 자리 글자 놓기가 없다");
+    // 놓기 번호: 플러그인 놓기 번호(시험 플러그인 그림 1, 이 배경 2) << 8 | 직사각형 차례
+    let place = format!("a=p,i={bg},p=513,P={aid},Q=1,H={},V={},c=30,r=6,x=0,y=0,w=16,h=8,z=-1,C=1,q=2", 2 - ax as i32, 20 - ay as i32);
+    assert!(cmds.contains(&place), "{place} in {cmds:?}");
+    let (b2, cmds) = draw(&mut h, &mut st);
+    assert_eq!(cmds, "", "다시 그려도 그대로");
+    assert_eq!(anchors(&b2), a, "닻 칸도 그대로");
+}
+
+/// 닻 칸 고르기: 앞 칸들 중 차례대로 그대로 빈 칸, 없으면 오른쪽 아래부터 (글·꾸밈 있는 빈칸·넓은 글자의 뒤 반은 건너뛴다)
+#[test]
+fn anchor_cell_prefers_kept_cells_then_bottom_right() {
+    use ratatui::style::{Modifier, Style};
+    let mut b = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 6, 3));
+    b.set_string(0, 2, "ab", Style::default());
+    b.set_string(3, 2, "가", Style::default());
+    b.set_string(5, 2, "c", Style::default());
+    b.set_string(2, 2, " ", Style::default().add_modifier(Modifier::REVERSED));
+    let find = |prev: &[Option<(u16, u16)>]| crate::view::anchor_cell(&b, prev);
+    assert_eq!(find(&[]), Some((5, 1)), "맨 아랫줄은 글(0·1·3·5)·반전 빈칸(2)·넓은 글자의 뒤 반(4)뿐: 그 윗줄 오른쪽 끝");
+    assert_eq!(find(&[Some((0, 2)), Some((2, 0))]), Some((2, 0)), "앞 칸이 글이면 다음 앞 칸");
+    assert_eq!(find(&[Some((1, 1)), Some((2, 0))]), Some((1, 1)), "앞 칸 차례대로");
+    assert_eq!(find(&[None, Some((4, 2))]), Some((5, 1)), "넓은 글자의 뒤 반은 앞 칸이어도 쓰지 않는다");
+}
+
+/// tmux 안 닻 칸에 떠 있는 창의 글이 오면 다른 빈 칸으로 옮기고 상대 놓기를 다시 보낸다 (떠 있는 창의 빈 칸이면 그대로 쓴다: 닻은
+/// 투명하다). 그림 일부를 덮으면 보이는 곳만 놓는다.
+/// 바깥 터미널이 상대 놓기를 모르면(under_text = false) 닻도 놓기도 없다
+#[test]
+fn under_text_in_tmux_anchor_moves_and_crops() {
+    let (mut h, mut st, _d) = setup(Mode::Tmux, Some(UNDER_SRC));
+    let (b, _) = draw(&mut h, &mut st);
+    let (ax, ay) = anchors(&b)[0];
+    h.lua.load(format!(r#"CB = porchr.buf.create()
+        porchr.win.open(CB, {{ name = "corner", float = {{ relative = "screen", row = {}, col = {}, width = 4, height = 2, zindex = 45 }}, focusable = false }})"#, ay - 1, ax - 2)).exec().unwrap();
+    let (b, cmds) = draw(&mut h, &mut st);
+    assert_eq!(anchors(&b), vec![(ax, ay)], "빈 떠 있는 창이 덮으면 그 빈 칸을 그대로 쓴다");
+    assert_eq!(cmds, "");
+    h.lua.load(r#"porchr.buf.set_lines(CB, { "글글", "글글" })"#).exec().unwrap();
+    let (b, cmds) = draw(&mut h, &mut st);
+    let a = anchors(&b);
+    assert_eq!(a.len(), 1, "{a:?}");
+    let (nx, ny) = a[0];
+    assert!(!((ax - 3..=ax + 2).contains(&nx) && (ay - 1..=ay).contains(&ny)), "덮인 칸을 비켜: {:?} → {:?}", (ax, ay), (nx, ny));
+    let (bg, aid) = (5 << 24 | 1, 5 << 24 | 3);
+    assert!(cmds.contains(&format!("a=p,i={bg},p=513,P={aid},Q=1,H={},V={},c=30,r=6,", 2 - nx as i32, 20 - ny as i32)), "새 닻에서 다시 놓는다: {cmds:?}");
+    assert!(!cmds.contains("a=t,") && !cmds.contains("a=T,"), "자료·닻은 다시 보내지 않는다: {cmds:?}");
+    // 그림 왼쪽 10칸을 덮는다 (떠 있는 창은 양옆 한 칸도 지운다: 0~12칸): 13칸부터 31칸까지 19칸
+    h.lua.load(r#"porchr.win.open(porchr.buf.create(), { name = "left", float = { relative = "screen", row = 18, col = 1, width = 11, height = 10, zindex = 45 }, focusable = false })"#).exec().unwrap();
+    let (b, cmds) = draw(&mut h, &mut st);
+    let (nx, ny) = anchors(&b)[0];
+    assert!(cmds.contains(&format!("a=p,i={bg},p=513,P={aid},Q=1,H={},V={},c=19,r=6,", 13 - nx as i32, 20 - ny as i32)), "보이는 곳만: {cmds:?}");
+    // 이 패인이 보낼 수 없다(숨은 패인·copy-mode): 상대 놓기를 보내기 전에는 닻을 쓰지 않는다 (옛 거리로 엉뚱한 자리에 그리지 않게)
+    let (mut h, mut st, _d) = setup(Mode::Tmux, Some(UNDER_SRC));
+    st.gfx.lock().unwrap().can_send = Some(|| false);
+    let (b, cmds) = draw(&mut h, &mut st);
+    assert!(anchors(&b).is_empty(), "보내기 전에는 닻이 없다");
+    assert_eq!(cmds, "");
+    assert!(st.anim_due.is_some(), "1초 뒤 다시 본다");
+    // 상대 놓기를 모르는 바깥 터미널: 그리지 않는다
+    let (mut h, mut st, _d) = setup(Mode::Tmux, Some(UNDER_SRC));
+    st.gfx.lock().unwrap().under_text = false;
+    let (b, cmds) = draw(&mut h, &mut st);
+    assert!(anchors(&b).is_empty());
+    assert!(!cmds.contains("z=-1") && !cmds.contains("a=T,"), "{cmds:?}");
+    let row: String = (2..12).map(|x| b[(x, 20)].symbol().to_string()).collect();
     assert!(row.replace(" ", "").starts_with("배경위글"), "{row:?}");
-    assert_eq!(placeholders(&b).len(), 72, "글 위 그림(시험 플러그인)만");
-    assert!(!cmds.contains("c=30"), "{cmds:?}");
 }
 
 /// 덮임은 칸 내용이 같은지만으로 가리지 않는다: 글 아래 그림 위에 빈 떠 있는 창(같은 빈 칸을 그린다)이 뜨면 그 칸은 덮였다.

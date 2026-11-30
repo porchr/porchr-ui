@@ -387,8 +387,8 @@ pub fn install(lua: &Lua, porchr: &Table, images: &Rc<RefCell<Images>>, panels: 
         lua.create_function(|lua, ()| {
             let m = crate::graphics::support();
             let r = lua.create_table()?;
-            r.set("mode", m.name())?;
-            r.set("under_text", m.under_text())?;
+            r.set("mode", m.mode.name())?;
+            r.set("under_text", m.under_text)?;
             let (w, h) = crate::graphics::cell();
             if w > 0 && h > 0 {
                 let c = lua.create_table()?;

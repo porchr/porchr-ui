@@ -219,8 +219,9 @@ async fn main() -> Result<()> {
             graphics::Setting::Auto
         }
     };
-    let gfx_mode = graphics::detect(images, |k| std::env::var(k).ok());
-    graphics::set_support(gfx_mode);
+    let gfx_support = graphics::detect(images, |k| std::env::var(k).ok());
+    graphics::set_support(gfx_support);
+    let gfx_mode = gfx_support.mode;
     note_cell_size();
     let (plugin, failed) = load_plugins(&found.plugins, found.user_init.as_ref(), &mut notices);
     answer_failed_notice(&found, &failed, &mut notices);
@@ -288,6 +289,7 @@ async fn main() -> Result<()> {
         app.state.hyperlinks = Some(shared.clone());
     }
     let mut gfx = graphics::Gfx::new(gfx_mode, graphics::seed());
+    gfx.under_text = gfx_support.under_text;
     if gfx_mode == graphics::Mode::Tmux {
         gfx.can_send = Some(graphics::tmux_pane_sendable);
         gfx.set_clients(graphics::tmux_clients());
