@@ -2872,9 +2872,9 @@ impl PluginHost {
         r
     }
 
-    /// 마우스 이벤트가 Lua 창에: 누르기(단추 무엇이든)면 포커스를 받는 창으로 (사용자가 누른 것이라 답 창에서도 옮긴다). 왼쪽 단추로 누른
+    /// 마우스 이벤트가 Lua 창에: 왼쪽 단추 누르기면 포커스를 받는 창으로 (사용자가 누른 것이라 답 창에서도 옮긴다). 왼쪽 단추로 누른
     /// 조각에 `click`이 있으면 그 동작·함수, 없으면 창의 `on_click(ev)`, 그것도 없고 엔진 커서 창이면 누른 줄로 커서.
-    /// ev = `{win, row(버퍼 줄, 0부터), col(글 칸 안 칸), button, kind, clicks, data}`. 끌기·떼기는 누른 창에 온다 (창 밖이면 가장 가까운 줄)
+    /// ev = `{win, row(버퍼 줄, 0부터), col(글 칸 안 칸), button, kind, clicks, lines(바퀴), data}`. 끌기·떼기는 누른 창에 온다 (창 밖이면 가장 가까운 줄)
     pub fn mouse_lua(&mut self, st: &mut UiState, win: WinName, x: u16, y: u16, ev: crate::mouse::MouseEv) -> Vec<Effect> {
         self.as_user(st, |h, st| {
             let mut effects = h.mouse_lua_inner(st, win, x, y, ev);
@@ -2885,7 +2885,8 @@ impl PluginHost {
 
     fn mouse_lua_inner(&mut self, st: &mut UiState, win: WinName, x: u16, y: u16, mev: crate::mouse::MouseEv) -> Vec<Effect> {
         let press = mev.kind == "press";
-        if press && self.panels.borrow().focus_ok(win) {
+        // 왼쪽 단추로 누를 때만 포커스 (오른쪽·가운데·바퀴는 넘기기만: 바퀴의 포커스는 mouse.rs가 먼저 옮긴다)
+        if press && mev.button == "left" && self.panels.borrow().focus_ok(win) {
             self.cmds.borrow_mut().push(Cmd::Focus(win));
         }
         let mut effects = self.drain(st);
@@ -2912,6 +2913,9 @@ impl PluginHost {
             t.set("button", mev.button)?;
             t.set("kind", mev.kind)?;
             t.set("clicks", mev.clicks)?;
+            if mev.kind == "wheel" {
+                t.set("lines", mev.lines)?;
+            }
             t.set("data", data)?;
             Ok(t)
         });

@@ -294,6 +294,9 @@ pub struct UiState {
     pub mouse: crate::mouse::Mouse,
     /// 블록 단위 대화 창(모드 없는 조작)을 바퀴·끌기로 줄 단위로 넘겼다: 고른 블록이 다 보이게 맞추지 않는다 (키를 누르면 다시 맞춘다)
     pub wheel_free: bool,
+    /// 마우스가 엔진 창의 커서를 놓았다: 키를 누를 때까지 scrolloff로 화면을 밀지 않는다 (가장자리 줄을 누르면 화면이 밀려 두 번 누르기의
+    /// 둘째가 다른 줄에 닿지 않게, 끌어 넘길 때 한 줄씩)
+    pub mouse_hold: bool,
     /// 엔진 창(입력창·대화 창·답 창)의 자리 크기 (테두리 포함, 숨었으면 0): 그리기 전에 배치를 풀 때 적는다 (`on_ui("win")`)
     pub engine_sizes: Vec<(WinName, (u16, u16))>,
     /// 화면에 보이는 도는 글(`anim`)의 다음 칸 때 (그때 깨어나 다시 그린다)
@@ -437,6 +440,7 @@ impl UiState {
             text_rects: vec![],
             mouse: Default::default(),
             wheel_free: false,
+            mouse_hold: false,
             engine_sizes: vec![],
             anim_due: None,
             theme_gen: crate::theme::generation(),
@@ -565,7 +569,7 @@ impl UiState {
     /// [`UiState::input_scroll`]이 정할 맨 위 줄 (바꾸지 않고 보기만: 그리기 전에 자동완성 메뉴 자리를 셀 때)
     pub fn input_scroll_peek(&self, crow: usize, rows: usize, total: usize) -> usize {
         let rows = rows.max(1);
-        let so = crate::view::input_scrolloff(rows);
+        let so = if self.mouse_hold { 0 } else { crate::view::input_scrolloff(rows) };
         let mut top = self.wins.view(WinName::INPUT).top;
         if crow < top + so {
             top = crow.saturating_sub(so);
@@ -1028,6 +1032,12 @@ impl UiState {
         match win {
             WinName::TRANSCRIPT if self.body_cursor() => {
                 self.scroll_body(c, Some(n));
+                // 맨 아래까지 굴렸으면 커서도 맨 아래 줄로: 다시 새 글을 따라간다 (커서가 맨 아래 줄일 때 따라간다. 고르는 중이 아닐 때)
+                let v = self.body_view();
+                let last = self.body.rows.len().saturating_sub(1);
+                if down && v.top + v.height.max(1) > last && self.body.visual().is_none() {
+                    self.body.goto_row(last, false);
+                }
             }
             WinName::TRANSCRIPT => {
                 let v = self.body_view();
@@ -1756,6 +1766,18 @@ impl UiState {
         }
         let alive = |n: WinName| n.is_builtin() || p.win(n).is_some();
         self.wins.recent_first().find(|n| *n != self.focus && alive(*n) && !modal_float(*n)) == Some(w)
+    }
+
+    /// 포커스가 떠 있는 modal Lua 창(목록 창·글 받는 창)에 있으면 그 창을 연 창 (그 앞에 있던, 아직 있는 창). 마우스로 그 창 밖의 포커스를
+    /// 받지 않는 곳을 누르면 이 창으로 돌려준다 (mouse.rs)
+    pub fn modal_opener(&self) -> Option<WinName> {
+        let p = self.panels.borrow();
+        let modal_float = |n: WinName| p.win(n).is_some_and(|x| x.cfg.modal && x.cfg.float.is_some());
+        if !modal_float(self.focus) {
+            return None;
+        }
+        let alive = |n: WinName| n.is_builtin() || p.win(n).is_some_and(|x| !x.hidden && x.cfg.focusable);
+        self.wins.recent_first().find(|n| *n != self.focus && alive(*n) && !modal_float(*n)).map(|n| self.usable(n))
     }
 
     pub fn set_focus(&mut self, f: WinName) {

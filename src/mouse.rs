@@ -32,11 +32,13 @@ pub struct MouseEv {
     pub kind: &'static str,
     /// 여러 번 누르기의 몇째 (1~3). 끌기·떼기는 그 누르기의 수
     pub clicks: u8,
+    /// 바퀴(`kind = "wheel"`, `button = "up" | "down"`)가 넘기는 줄 수 (`porchr.opt.mousescroll`)
+    pub lines: usize,
 }
 
 impl MouseEv {
     #[cfg(test)]
-    pub const LEFT_PRESS: MouseEv = MouseEv { button: "left", kind: "press", clicks: 1 };
+    pub const LEFT_PRESS: MouseEv = MouseEv { button: "left", kind: "press", clicks: 1, lines: 0 };
 }
 
 /// 누르기·끌기 상태
@@ -56,10 +58,10 @@ struct Drag {
     ev: MouseEv,
     /// 플러그인의 Lua 창인가 (아니면 엔진 창)
     lua: bool,
-    /// 엔진 창: 고르기 시작 자리 (누른 글자, 두 번이면 그 낱말 처음, 세 번이면 그 줄)
-    anchor: Option<usize>,
-    /// 두 번 누른 낱말 `[s, e)` (끌면 낱말을 넘어 늘린다)
-    word: Option<(usize, usize)>,
+    /// 엔진 창: 고르기 시작 자리 (누른 글자, 두 번이면 그 낱말 처음. [`pin`]: 대화 창은 블록과 블록 안 위치)
+    anchor: Option<(usize, usize)>,
+    /// 두 번 누른 낱말 `[s, e)` (끌면 낱말을 넘어 늘린다, [`pin`])
+    word: Option<((usize, usize), (usize, usize))>,
     /// 고르는 중인가와, 고르기를 조작 플러그인의 visual 모드가 맡았나 (아니면 놓을 때 복사)
     selecting: Option<bool>,
 }
@@ -140,15 +142,33 @@ fn press(st: &mut UiState, mut plugin: Option<&mut PluginHost>, b: MouseButton, 
     };
     st.mouse.last = Some((now, (x, y), b, clicks));
     st.mouse.drag = None;
-    let Some(win) = win_at(st, x, y) else { return vec![] };
-    let lua = is_lua(st, win);
-    let ev = MouseEv { button: button_name(b), kind: "press", clicks };
-    let mut effects = vec![];
+    let target = win_at(st, x, y);
+    let ev = MouseEv { button: button_name(b), kind: "press", clicks, lines: 0 };
+    // 엔진이 쓰지 않는 단추(오른쪽·가운데)는 플러그인에 넘기기만 한다: 포커스·모드·누르는 중인 키는 그대로
+    if b != MouseButton::Left {
+        let (Some(win), Some(p)) = (target, plugin) else { return vec![] };
+        if is_lua(st, win) {
+            return p.mouse_lua(st, win, x, y, ev);
+        }
+        return match screen_cell(st, win, x, y) {
+            Some((row, col)) if win == WinName::TRANSCRIPT || win == WinName::INPUT => p.engine_click(st, win, row, col, ev),
+            _ => vec![],
+        };
+    }
+    // 왼쪽 단추는 어디를 누르든 누르는 중인 키(which-key 창)를 버린다
     if let Some(p) = plugin.as_deref_mut() {
         p.cancel_keys(st);
-        // 누르면 고르기는 끝난다 (nvim과 같다). 입력창이 아닌 창으로 가면 INSERT에서 나온다 (답 창은 그 플러그인이 모드를 정한다)
+    }
+    let lua = target.is_some_and(|w| is_lua(st, w));
+    let Some(win) = target.filter(|w| focusable(st, *w, lua) || lua) else {
+        // 창이 없는 곳·포커스를 받지 않는 엔진 창(머리줄 등): 떠 있는 목록·고르기 창 밖이면 그 창을 연 창으로 (그 플러그인이 닫는다)
+        return leave_modal(st, plugin);
+    };
+    let mut effects = vec![];
+    if let Some(p) = plugin.as_deref_mut() {
+        // 누르면 고르기는 끝난다 (nvim과 같다). 다른 창으로 가면 INSERT에서 나온다 (입력창·답 창·떠 있는 목록 창 밖, 대화 창은 늘: 글자 커서가 normal에만 있다)
         p.leave_visual(st);
-        if win != WinName::INPUT && win != WinName::PERMISSION && focusable(st, win, lua) {
+        if leaves_input(st, win, lua) {
             p.leave_input(st);
         }
     } else {
@@ -158,48 +178,40 @@ fn press(st: &mut UiState, mut plugin: Option<&mut PluginHost>, b: MouseButton, 
         st.completion_quiet();
     }
     if lua {
+        if !focusable(st, win, true) {
+            effects.extend(leave_modal(st, plugin.as_deref_mut()));
+        }
         if let Some(p) = plugin {
             effects.extend(p.mouse_lua(st, win, x, y, ev));
         }
-        if b == MouseButton::Left {
-            st.mouse.drag = Some(Drag { win, last: (x, y), ev, lua: true, anchor: None, word: None, selecting: None });
-        }
+        st.mouse.drag = Some(Drag { win, last: (x, y), ev, lua: true, anchor: None, word: None, selecting: None });
         return effects;
     }
-    // 엔진 창 (대화 창·입력창·엔진의 최소판 답 고르기): 포커스를 받는 창만 (머리줄·바닥 줄은 키를 받지 않는다)
-    if focusable(st, win, false) && st.focus != win {
+    // 엔진 창 (대화 창·입력창·엔진의 최소판 답 고르기)
+    if st.focus != win {
         st.set_focus(win);
-    }
-    if b != MouseButton::Left {
-        if let (Some(p), Some((row, col))) = (plugin, screen_cell(st, win, x, y)) {
-            effects.extend(p.engine_click(st, win, row, col, ev));
-        }
-        return effects;
     }
     if win != WinName::TRANSCRIPT && win != WinName::INPUT {
         return effects;
     }
     let Some(pos) = text_pos(st, win, x, y) else { return effects };
-    let mut drag = Drag { win, last: (x, y), ev, lua: false, anchor: Some(pos), word: None, selecting: None };
-    match clicks {
-        1 => put_cursor(st, win, pos),
-        2 => {
-            put_cursor(st, win, pos);
-            let modal = start_select(st, plugin, win, VisualKind::Char);
+    let mut drag = Drag { win, last: (x, y), ev, lua: false, anchor: Some(pin(st, win, pos)), word: None, selecting: None };
+    put_cursor(st, win, pos);
+    if clicks >= 2 {
+        let kind = if clicks == 2 { VisualKind::Char } else { VisualKind::Line };
+        let modal = start_select(st, plugin, win, kind);
+        // INSERT에서 visual로 들어가면 커서가 Esc처럼 한 칸 앞으로 간다: 누른 글자에서 다시
+        set_visual(st, win, pos, pos, kind);
+        if clicks == 2 {
             match win {
                 WinName::TRANSCRIPT => st.body.visual_textobj(TextObj::Word { inner: true, big: false }, None),
                 _ => st.input.visual_textobj(TextObj::Word { inner: true, big: false }, None),
             }
-            let range = selected(st, win).map(|(s, e, _)| (s, e));
+            let range = selected(st, win).map(|(s, e, _)| (pin(st, win, s), pin(st, win, e)));
             drag.anchor = range.map(|r| r.0);
             drag.word = range;
-            drag.selecting = Some(modal);
         }
-        _ => {
-            put_cursor(st, win, pos);
-            let modal = start_select(st, plugin, win, VisualKind::Line);
-            drag.selecting = Some(modal);
-        }
+        drag.selecting = Some(modal);
     }
     if win == WinName::INPUT {
         st.completion_quiet();
@@ -208,8 +220,55 @@ fn press(st: &mut UiState, mut plugin: Option<&mut PluginHost>, b: MouseButton, 
     effects
 }
 
-/// 누른 글자로 커서 (블록 단위 대화 창은 그 블록을 고른다)
+/// 떠 있는 modal 창(목록·고르기 창)인가
+fn modal_float(st: &UiState, win: WinName) -> bool {
+    st.panels.borrow().win(win).is_some_and(|w| w.cfg.modal && w.cfg.float.is_some())
+}
+
+/// 이 창으로 가면 글을 받는 모드(INSERT)에서 나오나: 대화 창은 늘, 다른 창은 포커스가 옮을 때 (입력창·답 창·떠 있는 목록 창 밖)
+fn leaves_input(st: &UiState, win: WinName, lua: bool) -> bool {
+    win == WinName::TRANSCRIPT || (st.focus != win && win != WinName::INPUT && win != WinName::PERMISSION && focusable(st, win, lua) && !modal_float(st, win))
+}
+
+/// 떠 있는 modal 창에 포커스가 있는데 그 밖의 포커스를 받지 않는 곳을 눌렀다: 그 창을 연 창으로 포커스를 돌려준다 (그 플러그인이 포커스가
+/// 나간 것을 보고 닫는다: Esc와 같다)
+fn leave_modal(st: &mut UiState, plugin: Option<&mut PluginHost>) -> Vec<Effect> {
+    if !modal_float(st, st.focus) {
+        return vec![];
+    }
+    let Some(back) = st.modal_opener() else { return vec![] };
+    if back.is_builtin() {
+        st.set_focus(back);
+        return vec![];
+    }
+    plugin.map(|p| p.mouse_focus(st, back)).unwrap_or_default()
+}
+
+/// 글 위치를 끄는 동안 지킬 자리로: 대화 창은 (블록, 블록 안 위치)라 끄는 동안 글이 다시 그려져도 같은 글자 (입력창 글은 끄는 동안 바뀌지 않는다)
+fn pin(st: &UiState, win: WinName, p: usize) -> (usize, usize) {
+    match win {
+        WinName::TRANSCRIPT => st.body.anchor_of(p),
+        _ => (0, p),
+    }
+}
+
+fn unpin(st: &UiState, win: WinName, a: (usize, usize)) -> usize {
+    match win {
+        WinName::TRANSCRIPT => st.body.pos_of(a),
+        _ => a.1.min(st.input.text().len()),
+    }
+}
+
+fn set_visual(st: &mut UiState, win: WinName, a: usize, c: usize, kind: VisualKind) {
+    match win {
+        WinName::TRANSCRIPT => st.body.set_visual(a, c, kind),
+        _ => st.input.set_visual(a, c, kind),
+    }
+}
+
+/// 누른 글자로 커서 (블록 단위 대화 창은 그 블록을 고른다). 키를 누를 때까지 화면은 그 자리 (`mouse_hold`)
 fn put_cursor(st: &mut UiState, win: WinName, pos: usize) {
+    st.mouse_hold = true;
     match win {
         WinName::TRANSCRIPT => {
             st.body.jump_to(pos);
@@ -267,23 +326,21 @@ fn drag(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16) -> Ve
         st.wheel(d.win, true, 1);
     }
     let Some(pos) = text_pos(st, d.win, x, y) else { return vec![] };
-    let Some(anchor) = d.anchor else { return vec![] };
+    let Some(anchor) = d.anchor.map(|a| unpin(st, d.win, a)) else { return vec![] };
     if d.selecting.is_none() {
         // 한 번 누른 뒤 처음 끌기: 누른 글자에서 고르기를 시작한다
         d.selecting = Some(start_select(st, plugin, d.win, VisualKind::Char));
     }
     let kind = if d.ev.clicks >= 3 { VisualKind::Line } else { VisualKind::Char };
     // 두 번 누른 낱말에서 끌면 그 낱말을 넘어 늘린다 (앞으로 끌면 낱말 처음부터, 뒤로 끌면 낱말 끝부터)
-    let (a, c) = match d.word {
+    let word = d.word.map(|(s, e)| (unpin(st, d.win, s), unpin(st, d.win, e)));
+    let (a, c) = match word {
         Some((s, e)) if pos < s => (prev_char(st, d.win, e), pos),
         Some((s, e)) if pos < e => (s, prev_char(st, d.win, e)),
         Some((s, _)) => (s, pos),
         None => (anchor, pos),
     };
-    match d.win {
-        WinName::TRANSCRIPT => st.body.set_visual(a, c, kind),
-        _ => st.input.set_visual(a, c, kind),
-    }
+    set_visual(st, d.win, a, c, kind);
     st.mouse.drag = Some(d);
     vec![]
 }
@@ -294,7 +351,7 @@ fn prev_char(st: &UiState, win: WinName, e: usize) -> usize {
         WinName::TRANSCRIPT => st.body.text(),
         _ => st.input.text(),
     };
-    crate::edit::prev(t, e)
+    crate::edit::prev(t, crate::edit::snap(t, e.min(t.len())))
 }
 
 fn release(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16) -> Vec<Effect> {
@@ -330,18 +387,21 @@ fn release(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16) ->
 
 fn wheel(st: &mut UiState, plugin: Option<&mut PluginHost>, down: bool, x: u16, y: u16) -> Vec<Effect> {
     let Some(win) = win_at(st, x, y) else { return vec![] };
+    let mut plugin = plugin;
+    // 굴려도 누르는 중인 키(which-key 창)는 버린다
+    if let Some(p) = plugin.as_deref_mut() {
+        p.cancel_keys(st);
+    }
     let lua = is_lua(st, win);
     if !focusable(st, win, lua) {
         return vec![];
     }
     let n = plugin.as_deref().map(|p| p.mousescroll).unwrap_or(crate::plugin::MOUSESCROLL);
     let mut effects = vec![];
-    let mut plugin = plugin;
     if st.focus != win {
         if let Some(p) = plugin.as_deref_mut() {
-            p.cancel_keys(st);
             p.leave_visual(st);
-            if win != WinName::INPUT && win != WinName::PERMISSION {
+            if leaves_input(st, win, lua) {
                 p.leave_input(st);
             }
         } else {
@@ -357,8 +417,12 @@ fn wheel(st: &mut UiState, plugin: Option<&mut PluginHost>, down: bool, x: u16, 
         }
     }
     match (lua, plugin) {
-        (true, Some(p)) => p.mouse_scroll(win, down, n),
-        (true, None) => {}
+        // Lua 창: 엔진이 보이는 곳을 넘기고, on_click에도 알린다 (보이는 줄만 그리는 목록 창은 그 플러그인이 커서를 옮긴다)
+        (true, Some(p)) if n > 0 => {
+            p.mouse_scroll(win, down, n);
+            effects.extend(p.mouse_lua(st, win, x, y, MouseEv { button: if down { "down" } else { "up" }, kind: "wheel", clicks: 1, lines: n }));
+        }
+        (true, _) => {}
         (false, _) => st.wheel(win, down, n),
     }
     effects

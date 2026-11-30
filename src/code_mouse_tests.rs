@@ -199,7 +199,7 @@ fn plugin_windows_get_buttons_clicks_drag_release_and_engine_windows_get_other_b
     let two = cell(&scr, "item two", 0);
     mouse(&mut t, K::Down(MouseButton::Right), two, now);
     assert!(state(&mut t).contains("ev=right/press/1@1"), "{}", state(&mut t));
-    assert_eq!(t.st.focus.name(), "mlist", "어느 단추로 눌러도 그 창으로");
+    assert_eq!(t.st.focus, WinName::INPUT, "오른쪽 단추는 넘기기만 (포커스 그대로)");
     let three = cell(&scr, "item three", 0);
     let later = now + Duration::from_secs(1);
     click(&mut t, three, later);
@@ -211,10 +211,14 @@ fn plugin_windows_get_buttons_clicks_drag_release_and_engine_windows_get_other_b
     assert!(state(&mut t).contains("up=drag@4"), "{}", state(&mut t));
     mouse(&mut t, K::Up(MouseButton::Left), (three.0, three.1 + 20), later + Duration::from_secs(1));
     // 엔진 창의 on_click: 엔진이 쓰지 않는 단추만
+    assert_eq!(t.st.focus.name(), "mlist", "왼쪽 단추로 누르면 그 창으로");
+    // 바퀴는 넘긴 뒤 on_click에도 (kind = wheel)
+    mouse(&mut t, K::ScrollDown, three, later + Duration::from_secs(1));
+    assert!(state(&mut t).contains("up=wheel@"), "{}", state(&mut t));
     let body = cell(&scr, "본문", 0);
     mouse(&mut t, K::Down(MouseButton::Middle), body, later + Duration::from_secs(2));
     assert!(state(&mut t).contains("tev=middle@"), "{}", state(&mut t));
-    assert_eq!(t.st.focus, WinName::TRANSCRIPT);
+    assert_eq!(t.st.focus.name(), "mlist", "가운데 단추는 넘기기만 (포커스 그대로)");
     click(&mut t, body, later + Duration::from_secs(3));
     assert!(state(&mut t).contains("tev=middle@"), "왼쪽 단추는 엔진이 쓴다: {}", state(&mut t));
 }
@@ -255,4 +259,156 @@ fn list_window_click_moves_the_cursor_and_double_click_chooses() {
     click(&mut t, b, now + Duration::from_secs(1));
     click(&mut t, b, now + Duration::from_secs(1));
     assert_eq!(t.h.lua.globals().get::<String>("PICKED").unwrap(), "배:2", "두 번 누르면 고르기 (Enter와 같다)");
+}
+
+#[test]
+fn insert_double_click_selects_the_word_and_right_click_changes_nothing() {
+    let mut t = T::new(true, None, with_transcript(vec![agent("본문 글")]));
+    t.press("ihello world foo.bar");
+    assert_eq!(t.h.mode.as_deref(), Some("insert"));
+    let scr = t.frame();
+    let now = Instant::now();
+    // INSERT에서 visual로 들어가도 누른 글자의 낱말 (Esc처럼 한 칸 앞으로 가지 않는다)
+    let w = cell(&scr, "world", 0);
+    click(&mut t, w, now);
+    click(&mut t, w, now);
+    let (a, b, _) = t.st.input.visual_range().unwrap();
+    assert_eq!(&t.st.input.text()[a..b], "world");
+    let bar = cell(&scr, "bar", 0);
+    click(&mut t, bar, now + Duration::from_secs(1));
+    assert_eq!(t.h.mode.as_deref(), Some("insert"), "visual에서 누르면 그 앞 모드(INSERT)로 (입력창이라 INSERT 그대로)");
+    assert_eq!(&t.st.input.text()[t.st.input.cursor()..], "bar");
+    click(&mut t, bar, now + Duration::from_secs(2));
+    click(&mut t, bar, now + Duration::from_secs(2));
+    let (a, b, _) = t.st.input.visual_range().unwrap();
+    assert_eq!(&t.st.input.text()[a..b], "bar", "foo.bar의 b를 두 번: bar");
+}
+
+#[test]
+fn right_and_middle_buttons_keep_focus_mode_and_pending_keys() {
+    let mut t = T::new(true, None, with_transcript(vec![agent("본문 글")]));
+    t.press("iabc");
+    let scr = t.frame();
+    let body = cell(&scr, "본문", 0);
+    let cur = t.st.input.cursor();
+    mouse(&mut t, K::Down(MouseButton::Right), body, Instant::now());
+    mouse(&mut t, K::Down(MouseButton::Middle), body, Instant::now());
+    assert_eq!((t.st.focus, t.h.mode.as_deref(), t.st.input.cursor()), (WinName::INPUT, Some("insert"), cur), "INSERT 그대로, 커서도");
+    t.press("<Esc>v");
+    assert_eq!(t.h.mode.as_deref(), Some("visual"));
+    mouse(&mut t, K::Down(MouseButton::Right), body, Instant::now());
+    assert_eq!(t.h.mode.as_deref(), Some("visual"), "고르기도 그대로");
+    t.press("<Esc>d");
+    mouse(&mut t, K::Down(MouseButton::Middle), body, Instant::now());
+    assert!(t.h.op.is_some(), "누르는 중인 키도 그대로");
+}
+
+#[test]
+fn block_unit_wheel_skips_blank_rows_and_a_clicked_block_stays_when_text_arrives() {
+    let items: Vec<Item> = (1..=30).map(|i| agent(&format!("블록 {i:02}"))).collect();
+    let mut t = T::new(false, None, with_transcript(items));
+    t.st.set_focus(WinName::TRANSCRIPT);
+    t.st.selected = 0;
+    let scr = t.frame();
+    assert_eq!(t.st.body_view().top, 0, "첫 블록이 보이게");
+    let at = cell(&scr, "블록 01", 0);
+    // 블록 한 줄 + 사이 빈 줄: 세 줄 내리면 맨 위 줄이 빈 줄이다. 고른 블록은 보이는 첫 블록 (그 빈 줄의 앞 블록이 아니다)
+    mouse(&mut t, K::ScrollDown, at, Instant::now());
+    let scr = t.frame();
+    assert_eq!(t.st.body_view().top, 3);
+    assert_eq!(t.st.selected, 2, "보이는 첫 블록\n{scr}");
+    assert!(scr.contains("▌ 블록 03"), "{scr}");
+    // 맨 아래로 굴리면 따라간다. 거기서 위쪽 블록을 누르면 새 글이 와도 그 블록 그대로 (밀어내지 않는다)
+    t.h.mousescroll = 100;
+    mouse(&mut t, K::ScrollDown, at, Instant::now());
+    let scr = t.frame();
+    let top_block = scr.lines().find(|l| l.contains("블록 ")).unwrap().trim().trim_start_matches('▌').trim().to_string();
+    let p = cell(&scr, &top_block, 0);
+    click(&mut t, p, Instant::now() + Duration::from_secs(1));
+    let picked = t.st.selected;
+    for i in 31..=40 {
+        t.st.transcript.items.push(agent(&format!("블록 {i:02}")));
+    }
+    let scr = t.frame();
+    assert_eq!(t.st.selected, picked, "누른 블록 그대로");
+    assert!(scr.contains(&format!("▌ {top_block}")), "누른 블록이 보인다\n{scr}");
+}
+
+#[test]
+fn drag_past_the_edge_scrolls_and_word_drag_extends() {
+    let lines: Vec<String> = (1..=40).map(|i| format!("줄{i:02} 낱말")).collect();
+    let mut t = T::new(true, None, with_transcript(vec![agent(&lines.join("\n\n"))]));
+    let scr = t.frame();
+    let now = Instant::now();
+    let r = t.st.text_rects.iter().find(|(n, _)| *n == WinName::TRANSCRIPT).unwrap().1;
+    let top = t.st.body_view().top;
+    // 글 칸의 글이 있는 첫 줄 (블록 여백 2칸 뒤)
+    let y = (r.y..r.y + r.height).find(|y| !scr.lines().nth(*y as usize).unwrap_or("").trim().is_empty()).unwrap();
+    let p = (r.x + 2, y);
+    mouse(&mut t, K::Down(MouseButton::Left), p, now);
+    assert_eq!(t.st.focus, WinName::TRANSCRIPT);
+    mouse(&mut t, K::Drag(MouseButton::Left), (p.0, r.y.saturating_sub(1)), now);
+    mouse(&mut t, K::Drag(MouseButton::Left), (p.0 + 1, r.y.saturating_sub(1)), now);
+    assert!(t.st.body_view().top < top, "창 위로 끌면 위로 넘어간다 ({top} → {})", t.st.body_view().top);
+    assert_eq!(t.h.mode.as_deref(), Some("visual"));
+    mouse(&mut t, K::Up(MouseButton::Left), (p.0 + 1, r.y.saturating_sub(1)), now);
+    t.press("<Esc>");
+    // 두 번 누른 낱말에서 앞으로 끌면 낱말 처음부터
+    let scr = t.frame();
+    let w = cell(&scr, "낱말", 1);
+    let later = now + Duration::from_secs(1);
+    click(&mut t, w, later);
+    mouse(&mut t, K::Down(MouseButton::Left), w, later);
+    assert_eq!(body_selection(&t.st).as_deref(), Some("낱말"));
+    let below = (w.0, w.1 + 2);
+    mouse(&mut t, K::Drag(MouseButton::Left), below, later);
+    let sel = body_selection(&t.st).unwrap();
+    assert!(sel.starts_with("낱말\n\n줄"), "낱말 처음부터 늘린다: {sel:?}");
+    // 끄는 동안 글이 다시 그려져도 (앞 글이 줄었다) 패닉하지 않는다
+    if let Item::Agent { text, .. } = &mut t.st.transcript.items[0] {
+        *text = text.replacen("줄01 낱말\n\n", "", 1);
+    }
+    t.frame();
+    mouse(&mut t, K::Drag(MouseButton::Left), (w.0, w.1 + 1), later);
+    mouse(&mut t, K::Up(MouseButton::Left), (w.0, w.1 + 1), later);
+}
+
+#[test]
+fn input_click_maps_wrapped_rows() {
+    let mut t = T::new(true, None, with_transcript(vec![agent("본문")]));
+    let long = format!("{}끝말", "가".repeat(60));
+    t.press(&format!("i{long}<Esc>"));
+    let scr = t.frame();
+    let r = t.st.text_rects.iter().find(|(n, _)| *n == WinName::INPUT).unwrap().1;
+    // 한 줄에 넓은 글자 r.width/2개: 둘째 화면 줄 첫 칸은 그다음 글자
+    let per = (r.width / 2) as usize;
+    click(&mut t, (r.x, r.y + 1), Instant::now());
+    assert_eq!(t.st.input.cursor(), per * "가".len(), "둘째 화면 줄 첫 글자\n{scr}");
+    // 첫 줄 끝 너머(감긴 줄)를 누르면 그 줄 끝 글자
+    click(&mut t, (r.x + r.width - 1, r.y), Instant::now() + Duration::from_secs(1));
+    assert_eq!(t.st.input.cursor(), (per - 1) * "가".len());
+}
+
+#[test]
+fn picker_wheel_moves_the_cursor_and_a_scrolled_session_picker_keeps_its_rows() {
+    let mut t = T::new(true, None, with_transcript(vec![agent("본문 글")]));
+    let items: Vec<String> = (1..=40).map(|i| format!("항목{i:02}")).collect();
+    let lua_items = items.iter().map(|i| format!("{i:?}")).collect::<Vec<_>>().join(", ");
+    t.h.lua.load(format!(r#"porchr.ui.select({{ {lua_items} }}, {{ prompt = "목록" }}, function(item) PICKED = item end)"#)).exec().unwrap();
+    let scr = t.frame();
+    let at = cell(&scr, "항목01", 0);
+    mouse(&mut t, K::ScrollDown, at, Instant::now());
+    assert!(t.frame().contains("❯ 항목04"), "바퀴 한 칸에 세 줄 (커서)\n{}", t.frame());
+    t.press("<Esc>");
+    // 세션이 넘치는 세션 고르기 창: 아래로 넘긴 뒤 위쪽 줄을 두 번 누르면 그 세션 (첫 누르기로 목록이 밀리지 않는다)
+    t.st.sessions.set_all((1..=40).map(|i| crate::sessions::tests::info(&format!("{i:02}aaaaaa-x"), porchr_proto::SessionState::Idle, i, i)).collect());
+    t.run("session.pick");
+    t.press("<C-d><C-d><C-d><C-d><C-d><C-d>");
+    let scr = t.frame();
+    let line = scr.lines().filter(|l| l.contains("aaaaaa")).nth(1).unwrap().to_string();
+    let id = line.split_whitespace().find(|w| w.contains("aaaaaa")).unwrap().to_string();
+    let p = cell(&scr, &id, 0);
+    let now = Instant::now() + Duration::from_secs(5);
+    let effects = { let mut e = click(&mut t, p, now); e.extend(click(&mut t, p, now)); e };
+    assert!(effects.iter().any(|e| matches!(e, Effect::SwitchSession(s) if s.starts_with(&id[..2]))), "누른 세션으로: {id} {effects:?}\n{scr}");
 }

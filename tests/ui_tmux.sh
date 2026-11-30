@@ -4123,7 +4123,7 @@ printf "$KO" > "$PORCHR_CONFIG"
 # --- 마우스 (porchr-ui#11): 클릭 한 번은 그 자리로 커서(대화 창·입력창), 끌어 고르기는 누른 창 안에서만 (porchr-nvim은 VISUAL로 남고 y로 복사,
 #     normal 조작은 놓을 때 복사하고 알림), 두 번은 낱말·세 번은 줄, 바퀴는 마우스 밑 창으로 포커스가 옮고 세 줄씩 굴린다(normal 조작의 블록 단위
 #     대화 창도), 떠 있는 고르기 창 밖을 누르면 닫힌다, 플러그인 창의 on_click은 단추·누른 수·끌기·떼기를(오른쪽도), 엔진 창의 on_click은 엔진이
-#     쓰지 않는 단추를, 트리 줄을 두 번 누르면 그 세션을 연다 (시험 플러그인 fixtures/plugins/mouse가 받은 것을 화면에 적는다) ---
+#     쓰지 않는 단추를 (오른쪽·가운데는 넘기기만: 포커스 그대로), 트리 줄을 두 번 누르면 그 세션을 연다 (시험 플러그인 fixtures/plugins/mouse가 받은 것을 화면에 적는다) ---
 "$BIN" stop > /dev/null
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/markdown.jsonl" PORCHR_FAKE_DELAY=0.002
 MS2="$("$BIN" new --cwd "$SANDBOX")"
@@ -4189,12 +4189,13 @@ pass "마우스: 바퀴는 마우스 밑 창으로 포커스가 옮고 한 칸�
 # 플러그인 창의 on_click: 오른쪽 단추, 두 번 누르기(누른 수), 끌기·떼기. 엔진 창(대화 창)의 on_click은 엔진이 쓰지 않는 단추만
 at "item two"; m_send 2 "$MX" "$MY" M; m_send 2 "$MX" "$MY" m
 wait_for "ev=right/press/1@1" || fail "플러그인 창 on_click: 오른쪽 단추 (줄은 0부터)"
+has "focus=transcript" || fail "오른쪽 단추는 넘기기만 (포커스 그대로)"
 at "item three"; click "$MX" "$MY"; click "$MX" "$MY"
 wait_for "ev=left/press/2@2 up=release@2" || fail "플러그인 창 on_click: 두 번 누르기는 clicks = 2, 떼기도"
 has "focus=mlist" || fail "포커스를 받는 플러그인 창을 누르면 그 창으로"
 m_send 1 10 5 M; m_send 1 10 5 m
 wait_for "tev=middle@" || fail "대화 창의 on_click: 가운데 단추는 플러그인에"
-has "focus=transcript" || fail "가운데 단추로 누른 창으로 포커스"
+has "focus=mlist" || fail "가운데 단추는 넘기기만 (포커스 그대로)"
 pass "마우스: 플러그인 창 on_click은 단추·누른 수·떼기, 엔진 창 on_click은 엔진이 쓰지 않는 단추"
 # 떠 있는 고르기 창 밖을 누르면 닫히고 누른 창으로
 keys Space; text ","; wait_for "세션 고르기 (" || fail "Space , 세션 고르기 창 (마우스)"

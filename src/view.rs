@@ -1756,18 +1756,23 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     s.sync_selected();
     let max_scroll = rows.len().saturating_sub(h);
     if cursor {
-        top = s.body.scroll_for_cursor(top, h, input_scrolloff(h));
+        let so = if s.mouse_hold { 0 } else { input_scrolloff(h) };
+        top = s.body.scroll_for_cursor(top, h, so);
     } else if focused && s.wheel_free {
-        // 블록 단위를 바퀴·끌기로 줄 단위로 넘겼다: 보이는 곳은 그대로 (맨 아래였으면 새 글을 따라간다). 고른 블록이 보이는 곳 밖으로
-        // 나갔으면 보이는 곳 끝의 블록을 고른다 (위로 나갔으면 맨 위 줄의 블록, 아래로 나갔으면 맨 아래 줄의 블록)
-        if s.body_follow {
+        // 블록 단위를 바퀴·끌기·누르기로 줄 단위로 넘겼다: 보이는 곳은 그대로. 맨 아래였으면 새 글을 따라가되 고른 블록(누른 블록)을 밀어내지
+        // 않는다. 바퀴로 고른 블록이 보이는 곳 밖으로 나갔으면 보이는 블록 가운데 맨 위(위로 나갔으면)·맨 아래(아래로 나갔으면)를 고른다
+        // (블록 사이 빈 줄은 어느 블록의 자리도 아니다)
+        let seen = |t: usize, (a, b): (usize, usize)| a < b && a < t + h && b > t;
+        let sel = ranges.get(s.selected).copied();
+        top = top.min(max_scroll);
+        if s.body_follow && sel.is_none_or(|r| seen(max_scroll, r)) {
             top = max_scroll;
         }
-        top = top.min(max_scroll);
-        if let Some(&(start, end)) = ranges.get(s.selected) {
-            if end <= top || start >= top + h {
-                let row = if end <= top { top } else { (top + h).min(rows.len()).saturating_sub(1) };
-                s.selected = s.body.rows.get(row).map(|r| r.item).unwrap_or(s.selected);
+        if let Some(r) = sel.filter(|r| !seen(top, *r)) {
+            let mut shown = ranges.iter().enumerate().filter(|(_, x)| seen(top, **x)).map(|(i, _)| i);
+            let pick = if r.1 <= top { shown.next() } else { shown.last() };
+            if let Some(i) = pick {
+                s.selected = i;
             }
         }
     } else if focused {
