@@ -967,6 +967,8 @@ impl UiState {
         st.transcript_pad_top = self.transcript_pad_top;
         st.hide_tools = self.hide_tools;
         st.hyperlinks = self.hyperlinks.clone();
+        // 그림 출력 상태: 터미널 백엔드가 켤 때 받은 것을 쥐고 있다. 새 것(mode None)으로 두면 그 뒤로 그림을 그리지 않는다
+        st.gfx = self.gfx.clone();
         // 알림 설정 (`porchr.state().notify`): 세션을 바꿔도 설정 파일 값 그대로 (기본값으로 돌아가면 notify_turn_end = false가 풀린다)
         st.notifier = self.notifier.clone();
         st.key_names = std::mem::take(&mut self.key_names);
