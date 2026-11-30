@@ -140,13 +140,13 @@ fn clear_wide_edges(buf: &mut ratatui::buffer::Buffer, y: u16, x0: u16, x1: u16)
 
 /// 이 창(`inner` = 틀 안 글 칸)에 놓은 그림의 칸을 적는다 (image_api.rs 놓기 → graphics.rs 맞추기). 창을 다 그린 뒤에 부른다.
 /// 글 위 그림: tmux 안이면 자리 글자를 쓰고, 바로 놓으면 표식(자리 글자)을 썼다가 다 그린 뒤 빈 칸으로 (`publish_images`), 못 그리면 빈 칸.
-/// 글 아래 그림: 바로 놓을 때만 (창이 그린 칸을 적어 둔다)
+/// 글 아래 그림: 그릴 수 있을 때 (`Gfx::under_text`: 바로 놓기, tmux 안 닻 상대 놓기) 창이 그린 칸을 적어 둔다
 fn stamp_images(f: &mut Frame, s: &mut UiState, win: WinName, inner: Rect) {
     use crate::graphics::{Mode, MAX_CELLS};
     if inner.area() == 0 || !s.images.borrow().has_placements() {
         return;
     }
-    let mode = s.gfx.lock().map(|g| g.mode).unwrap_or_default();
+    let (mode, under) = s.gfx.lock().map(|g| (g.mode, g.under_text)).unwrap_or_default();
     let cell = crate::graphics::cell();
     let images = s.images.clone();
     let im = images.borrow();
@@ -183,6 +183,8 @@ fn stamp_images(f: &mut Frame, s: &mut UiState, win: WinName, inner: Rect) {
                 let reshape = (p.fit != crate::graphics::Fit::Contain).then_some(fit.src);
                 s.gfx.lock().map(|mut g| g.tmux_id(p.pic.uid, fit.cols, fit.rows, reshape)).unwrap_or(0)
             }
+            // tmux 안 글 아래 그림: 그림 전체를 보내고 보이는 직사각형마다 잘라 닻에 놓는다 (`publish_images`가 닻 칸을 고른다)
+            (Mode::Tmux, false) if under => s.gfx.lock().map(|mut g| g.tmux_under_id(p.pic.uid)).unwrap_or(0),
             // 바로 놓기: 그림마다 다른 표식 (같은 자리에 겹친 두 그림이 서로 가린 것을 알게)
             (Mode::Kitty, _) => {
                 let n = s.image_stamps.len() as u32;
@@ -199,7 +201,7 @@ fn stamp_images(f: &mut Frame, s: &mut UiState, win: WinName, inner: Rect) {
                 }
                 continue;
             }
-            // 글 아래 그림은 바로 놓을 때만 (자리 글자는 칸 하나가 그림이라 글을 둘 수 없다)
+            // 글 아래 그림을 그리지 않는 곳 (못 그리는 터미널, 상대 놓기를 모르는 바깥 터미널의 tmux 안)
             _ => continue,
         };
         let mut cells = Vec::with_capacity(((x1 - x0) * (y1 - y0)) as usize);
@@ -238,6 +240,7 @@ fn publish_images(buf: &mut ratatui::buffer::Buffer, s: &mut UiState) {
         return;
     }
     let direct = g.mode == crate::graphics::Mode::Kitty;
+    let tmux = g.mode == crate::graphics::Mode::Tmux;
     let mut wants = Vec::with_capacity(stamps.len());
     for (st, under) in stamps.into_iter().zip(under) {
         let mut visible = vec![];
@@ -253,13 +256,38 @@ fn publish_images(buf: &mut ratatui::buffer::Buffer, s: &mut UiState) {
         }
         wants.push(crate::graphics::Want { key: st.key, pic: st.pic, z: st.z, bx: st.bx, by: st.by, cols: st.cols, rows: st.rows, src: st.src, visible, id: st.id });
     }
+    // tmux 안 글 아래 그림이 보이면 빈 칸 하나에 닻 자리 글자를 쓴다 (graphics.rs 모듈 설명)
+    let mut anchor = None;
+    if tmux && wants.iter().any(|w| w.z < 0 && !w.visible.is_empty()) {
+        anchor = anchor_cell(buf, g.anchor_pick());
+        if let Some(c) = anchor.and_then(|at| buf.cell_mut(at)) {
+            placeholder_cell(c, 0, 0, g.anchor_id());
+        }
+    }
     let live = s.images.borrow().live();
-    g.frame(&wants, &live);
+    g.frame(&wants, &live, anchor);
     // tmux 안에서 이 패인이 숨어 있어 그림 자료를 못 보냈다: 1초 뒤에 다시 그려 다시 본다
     if g.has_unsent() {
         let at = std::time::Instant::now() + std::time::Duration::from_secs(1);
         s.anim_due = Some(s.anim_due.map_or(at, |d| d.min(at)));
     }
+}
+
+/// tmux 안 글 아래 그림의 닻 칸: 다 그린 화면에서 글이 없는 빈 칸 (꾸밈 없는 " ": 자리 글자로 바꿔도 바탕만 보인다. 넓은 글자의 뒤 반이
+/// 아니다: ratatui가 그 칸을 내보내지 않는다). 앞 프레임의 닻 칸이 그대로 비었으면 그 칸 (닻을 옮기면 그림을 모두 다시 놓는다), 아니면
+/// 오른쪽 아래부터 왼쪽으로, 그다음 윗줄 (떠 있는 창은 보통 위·가운데·입력창 곁에 뜬다). 빈 칸이 없으면 이 프레임은 그리지 않는다
+fn anchor_cell(buf: &ratatui::buffer::Buffer, prev: Option<(u16, u16)>) -> Option<(u16, u16)> {
+    use unicode_width::UnicodeWidthStr;
+    let blank = |x: u16, y: u16| {
+        let Some(c) = buf.cell((x, y)) else { return false };
+        let shown = Modifier::REVERSED | Modifier::UNDERLINED | Modifier::CROSSED_OUT;
+        c.symbol() == " " && !c.skip && !c.modifier.intersects(shown) && !(x > 0 && buf.cell((x - 1, y)).is_some_and(|l| l.symbol().width() > 1))
+    };
+    if let Some(at) = prev.filter(|&(x, y)| blank(x, y)) {
+        return Some(at);
+    }
+    let a = buf.area;
+    (a.y..a.y + a.height).rev().find_map(|y| (a.x..a.x + a.width).rev().find(|&x| blank(x, y)).map(|x| (x, y)))
 }
 
 /// 보이는 대화 줄의 링크 칸 (`ScreenRow::links`)을 화면 칸으로 남긴다. `x0`은 줄 글이 시작하는 열(블록 여백 뒤).

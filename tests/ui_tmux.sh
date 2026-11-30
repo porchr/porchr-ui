@@ -4249,8 +4249,8 @@ printf "$KO" > "$PORCHR_CONFIG"
 
 # --- tmux 안 글 아래 그림 (porchr-ui#21): 시험 플러그인(fixtures/plugins/imagebg)이 떠 있는 창 글 아래(z = -1)에 그림을 놓는다. tmux 안에서는
 #     화면의 빈 칸 하나에 닻(1x1 투명 그림의 자리 글자: 줄·칸 0, 글자색 = 닻 번호)을 쓰고, 그림은 바깥 터미널에서 닻의 상대 놓기로 그린다 (시험
-#     tmux에는 바깥 터미널이 없어 화면의 닻과 창 글만 본다). 창 글은 그대로, 닻은 오른쪽 아래부터 고른 빈 칸, 떠 있는 창이 닻 칸을 덮으면 다른
-#     빈 칸으로 옮는다, 그림을 치우면 닻도 없다, images = "never"면 그리지 않는다 ---
+#     tmux에는 바깥 터미널이 없어 화면의 닻과 창 글만 본다). 창 글은 그대로, 닻은 오른쪽 아래부터 고른 빈 칸, 떠 있는 창의 글이 닻 칸을 덮으면
+#     다른 빈 칸으로 옮는다, 그림을 치우면 닻도 없다, images = "never"면 그리지 않는다 ---
 BGP="$UI_ROOT/fixtures/plugins/imagebg"
 # 화면의 자리 글자 칸: "<개수> rc=<줄>,<칸> at=<x>,<y>" (마지막 칸의 줄·칸 결합 문자 번호와 화면 자리, 0부터)
 anchor_cells() {
@@ -4290,13 +4290,13 @@ has "│배경 위 글 하나" && has "│배경 위 글 둘" || fail "글 아�
 anchor_at
 [ "$AX" -ge 66 ] && [ "$AY" -ge 28 ] || fail "닻은 오른쪽 아래부터 고른 빈 칸 (at=$AX,$AY)"
 pass "tmux 안 글 아래 그림: 빈 칸 하나에 닻(자리 글자 줄·칸 0, 256색 글자색), 창 글은 그대로"
-keys C-x; wait_for "구석" || fail "Ctrl+X로 오른쪽 아래 구석을 덮는 창"
+keys C-x; wait_for "구석####" || fail "Ctrl+X로 오른쪽 아래 구석을 글로 채워 덮는 창"
 for _ in $(seq 1 50); do anchor_at; { [ "$AX" -lt 66 ] || [ "$AY" -lt 28 ]; } && break; sleep 0.1; done
 wait_anchor "1 rc=0,0 " || fail "덮여도 닻은 하나: $(anchor_cells)"
-{ [ "$AX" -lt 66 ] || [ "$AY" -lt 28 ]; } || fail "떠 있는 창이 닻 칸을 덮으면 닻이 덮이지 않은 빈 칸으로 옮는다 (at=$AX,$AY)"
+{ [ "$AX" -lt 66 ] || [ "$AY" -lt 28 ]; } || fail "떠 있는 창의 글이 닻 칸을 덮으면 닻이 덮이지 않은 빈 칸으로 옮는다 (at=$AX,$AY)"
 keys C-x; sleep 0.3
 wait_anchor "1 rc=0,0 " || fail "덮개를 닫아도 닻은 하나: $(anchor_cells)"
-pass "tmux 안 글 아래 그림: 떠 있는 창이 닻 칸을 덮으면 닻이 다른 빈 칸으로"
+pass "tmux 안 글 아래 그림: 떠 있는 창의 글이 닻 칸을 덮으면 닻이 다른 빈 칸으로"
 keys C-b; wait_anchor "0 " || fail "porchr.image.remove로 치우면 닻도 없다: $(anchor_cells)"
 has "│배경 위 글 하나" || fail "그림을 치워도 창 글은 그대로"
 keys C-b; wait_anchor "1 rc=0,0 " || fail "다시 놓으면 닻이 다시: $(anchor_cells)"

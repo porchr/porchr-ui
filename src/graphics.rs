@@ -13,8 +13,11 @@
 //!   copy-mode·choose-tree 중인 패인의 passthrough를 버린다. 그래서 그림 명령(보내기·지우기)은 이 패인이 보낼 수 있을 때 낸다 (못
 //!   냈으면 1초마다 다시 본다). 크기가 바뀌거나, 포커스가 들어왔는데 붙은 클라이언트가 바뀌었으면(다른 터미널에서 다시 붙기: tmux는
 //!   그 창의 활성 패인에만 알린다) 다시 보낸다
-//! - **글 아래 그림은 tmux 밖에서만:** tmux 안에서 바로 놓으면 tmux가 그림을 몰라 창 바꾸기·copy-mode·여러 클라이언트에서 남거나
-//!   어긋난다
+//! - **tmux 안 글 아래 그림 (자리 글자 닻 + 상대 놓기):** 바로 놓으면 tmux가 그림을 몰라 창 바꾸기·copy-mode·여러 클라이언트에서
+//!   남거나 어긋난다. 그래서 1x1 투명 그림을 자리 글자 놓기(`U=1`)로 올리고 화면의 빈 칸 하나에 그 자리 글자(닻)를 글처럼 쓴다. 진짜
+//!   그림은 닻의 상대 놓기(`P=닻,Q=1,H=,V=`)로 보이는 직사각형마다 놓는다. 바깥 터미널은 닻 칸이 화면에 있을 때만 그 칸을 기준으로
+//!   그리니, 창 바꾸기·copy-mode·떼기/붙기·패인 옮기기 때 tmux가 닻을 옮기거나 지우면 그림도 따른다. 닻 칸은 그 프레임의 빈 칸에서
+//!   고른다 (view.rs: 떠 있는 창이 덮으면 옮기고 다시 놓는다). 상대 놓기를 아는 바깥 터미널만 (Ghostty 1.4.0, kitty 0.31.0 이상)
 //! - **번호:** 그림 번호의 맨 위 바이트는 프로세스마다 다르다 (tmux 안 여러 패인의 porchr-ui가 바깥 터미널 하나의 그림 번호를 같이
 //!   쓴다). 자리 글자는 아래 바이트를 256색 글자색으로, 맨 위 바이트를 셋째 결합 문자로 싣는다 (tmux가 24비트 색을 줄여도 번호가 남게)
 //! - **화면 지우기:** Ghostty 1.4.0은 `ESC [2J`에 보이는 놓기와, 놓기가 없어진 그림 자료를 지운다. ratatui가 크기 바뀜에 화면을
@@ -66,21 +69,31 @@ impl Mode {
         }
     }
 
-    /// 글 아래(z < 0)에 그릴 수 있나
-    pub fn under_text(self) -> bool {
-        self == Mode::Kitty
+}
+
+/// 켤 때 고른 길과 글 아래(z < 0)에 그릴 수 있나 (`porchr.image.support()`)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Support {
+    pub mode: Mode,
+    /// `Kitty`는 늘, `Tmux`는 바깥 터미널이 상대 놓기를 알 때 (모듈 설명), `None`은 아니다
+    pub under_text: bool,
+}
+
+impl Support {
+    pub fn new(mode: Mode, under_text: bool) -> Support {
+        Support { mode, under_text: under_text && mode != Mode::None }
     }
 }
 
 /// 켤 때 고른 길 (플러그인을 읽기 전에 정한다: 읽는 동안 `porchr.image.support()`가 본다)
-static SUPPORT: Mutex<Mode> = Mutex::new(Mode::None);
+static SUPPORT: Mutex<Support> = Mutex::new(Support { mode: Mode::None, under_text: false });
 
-pub fn support() -> Mode {
+pub fn support() -> Support {
     *SUPPORT.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn set_support(m: Mode) {
-    *SUPPORT.lock().unwrap_or_else(|e| e.into_inner()) = m;
+pub fn set_support(s: Support) {
+    *SUPPORT.lock().unwrap_or_else(|e| e.into_inner()) = s;
 }
 
 /// 칸 하나의 픽셀 크기 (켤 때와 크기가 바뀔 때 main.rs가 적는다. 0이면 모른다)
@@ -369,6 +382,16 @@ pub fn virtual_cmd(id: u32, cols: u16, rows: u16) -> String {
     apc(&format!("a=p,U=1,i={id},p=1,c={cols},r={rows},C=1,q=2"), "")
 }
 
+/// 닻: 1x1 투명 그림을 자리 글자 놓기(`U=1`, 놓기 번호 1)로 올린다 (화면의 닻 칸 = 이 그림의 자리 글자 줄·칸 0)
+pub fn anchor_cmd(id: u32) -> String {
+    apc(&format!("a=T,U=1,i={id},p=1,f=32,s=1,v=1,c=1,r=1,q=2"), &b64(&[0, 0, 0, 0]))
+}
+
+/// 닻(`parent`의 놓기 1)에서 `h`칸 오른쪽·`v`줄 아래에 놓는다 (음수면 왼쪽·위)
+pub fn relative_cmd(id: u32, pid: u32, parent: u32, h: i32, v: i32, p: &Place) -> String {
+    apc(&format!("a=p,i={id},p={pid},P={parent},Q=1,H={h},V={v},c={},r={},x={},y={},w={},h={},z={},C=1,q=2", p.cols, p.rows, p.src.x, p.src.y, p.src.w, p.src.h, p.z), "")
+}
+
 pub fn delete_place_cmd(id: u32, pid: u32) -> String {
     apc(&format!("a=d,d=i,i={id},p={pid},q=2"), "")
 }
@@ -402,13 +425,14 @@ pub struct Want {
     pub cols: u16,
     pub rows: u16,
     pub src: Src,
-    /// `Kitty`: 덮이지 않고 보이는 화면 칸
+    /// 덮이지 않고 보이는 화면 칸 (`Kitty`, `Tmux`의 글 아래 그림)
     pub visible: Vec<(u16, u16)>,
-    /// `Tmux`: 그릴 때 받은 그림 번호 (`Gfx::tmux_id`)
+    /// `Tmux`: 그릴 때 받은 그림 번호 (`Gfx::tmux_id`·`tmux_under_id`)
     pub id: u32,
 }
 
-/// 보낸 그림 하나: `Kitty`는 그림마다, `Tmux`는 그림·상자 크기·쓰는 곳마다 (자리 글자 놓기가 그림 번호마다 하나)
+/// 보낸 그림 하나: `Kitty`와 `Tmux`의 글 아래 그림은 그림마다 (크기 0), `Tmux`의 글 위 그림은 그림·상자 크기·쓰는 곳마다 (자리 글자
+/// 놓기가 그림 번호마다 하나)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct UpKey {
     uid: u64,
@@ -428,12 +452,21 @@ struct Up {
 #[derive(Debug)]
 pub struct Gfx {
     pub mode: Mode,
+    /// 글 아래(z < 0) 그림을 그리나 (`Support::under_text`)
+    pub under_text: bool,
     /// 그림 번호의 맨 위 바이트 (프로세스마다 고른다, 1~255: tmux 안 여러 porchr-ui가 바깥 터미널 하나를 같이 쓴다)
     high: u32,
     next: u32,
     uploads: HashMap<UpKey, Up>,
-    /// 터미널에 바로 놓은 것: (그림 번호, 놓기 번호) → 자리
+    /// 터미널에 놓은 것 (`Kitty`의 바로 놓기, `Tmux`의 닻 상대 놓기): (그림 번호, 놓기 번호) → 화면 자리
     shown: HashMap<(u32, u32), Place>,
+    /// `Tmux`: 닻 그림 번호 (처음 쓸 때 받는다), 보냈나, 상대 놓기를 놓은 닻 칸, 앞 프레임에 고른 닻 칸 (view.rs가 먼저 본다)
+    anchor: Option<u32>,
+    anchor_sent: bool,
+    anchor_at: Option<(u16, u16)>,
+    anchor_pick: Option<(u16, u16)>,
+    /// `Tmux`: 이 패인이 보낼 수 없어 이번 프레임의 명령을 미뤘다 (그리는 쪽이 1초 뒤에 다시 그린다)
+    waiting: bool,
     /// 터미널에 있을 수 있는 그림 번호 (보낸 적이 있고 아직 지우지 않았다): 지울 때 `sent`와 상관없이 지운다
     on_term: HashSet<u32>,
     /// `Tmux`: 보내지 못해(숨은 패인) 미룬 지우기
@@ -476,10 +509,16 @@ impl Gfx {
     pub fn new(mode: Mode, seed: u32) -> Gfx {
         Gfx {
             mode,
+            under_text: mode != Mode::None,
             high: 1 + seed % 255,
             next: (seed / 255) % 255,
             uploads: HashMap::new(),
             shown: HashMap::new(),
+            anchor: None,
+            anchor_sent: false,
+            anchor_at: None,
+            anchor_pick: None,
+            waiting: false,
             on_term: HashSet::new(),
             doomed: vec![],
             pending: String::new(),
@@ -491,9 +530,9 @@ impl Gfx {
     }
 
     /// 새 그림 번호: 맨 위 바이트는 프로세스 것. `Tmux`면 아래 바이트(256색 글자색)가 1~255, 가운데 두 바이트는 0.
-    /// 터미널에 남았을 수 있는 번호(지우기를 미뤘다)는 쓰지 않는다
+    /// 터미널에 남았을 수 있는 번호(지우기를 미뤘다)와 닻 번호는 쓰지 않는다
     fn alloc(&mut self) -> u32 {
-        let used: HashSet<u32> = self.uploads.values().map(|u| u.id).chain(self.doomed.iter().copied()).collect();
+        let used: HashSet<u32> = self.uploads.values().map(|u| u.id).chain(self.doomed.iter().copied()).chain(self.anchor).collect();
         let span = if self.mode == Mode::Tmux { 255 } else { 0x00FF_FFFF };
         for _ in 0..span {
             self.next = self.next % span + 1;
@@ -515,6 +554,26 @@ impl Gfx {
         let id = self.alloc();
         self.uploads.insert(key, Up { id, sent: false, used: true });
         id
+    }
+
+    /// `Tmux`: 글 아래 그림의 번호 (그림마다 하나, 그림 전체를 보내고 놓을 때 자른다). 이 프레임에 쓴 것으로 적는다
+    pub fn tmux_under_id(&mut self, uid: u64) -> u32 {
+        self.tmux_id(uid, 0, 0, None)
+    }
+
+    /// `Tmux`: 닻 그림 번호 (닻 칸의 자리 글자에 싣는다)
+    pub fn anchor_id(&mut self) -> u32 {
+        if let Some(id) = self.anchor {
+            return id;
+        }
+        let id = self.alloc();
+        self.anchor = Some(id);
+        id
+    }
+
+    /// `Tmux`: 앞 프레임에 고른 닻 칸 (그대로 비었으면 그 칸을 다시 쓴다: 옮기면 상대 놓기를 모두 다시 보낸다)
+    pub fn anchor_pick(&self) -> Option<(u16, u16)> {
+        self.anchor_pick
     }
 
     /// 화면을 지웠다 (백엔드 `clear`)
@@ -560,15 +619,26 @@ impl Gfx {
         self.on_term.insert(id);
     }
 
-    /// 한 프레임: 바라는 그림(`wants`)에 맞춰 보내기·놓기·지우기 명령을 쌓는다. `live`는 플러그인이 아직 쥔 그림 (`Kitty`는 그것만 자료를 둔다)
-    pub fn frame(&mut self, wants: &[Want], live: &HashSet<u64>) {
+    /// 한 프레임: 바라는 그림(`wants`)에 맞춰 보내기·놓기·지우기 명령을 쌓는다. `live`는 플러그인이 아직 쥔 그림 (`Kitty`는 그것만 자료를 둔다).
+    /// `anchor`는 `Tmux`에서 이 프레임에 닻 자리 글자를 쓴 칸 (글 아래 그림이 보일 때만)
+    pub fn frame(&mut self, wants: &[Want], live: &HashSet<u64>, anchor: Option<(u16, u16)>) {
         if self.cleared {
             self.cleared = false;
-            // Kitty: 터미널이 놓기와 놓기 없는 자료를 지웠다 (그래도 옛 놓기를 지운다: ED2에 놓기를 남기는 터미널이면 유령이 된다).
-            // Tmux: 다른 터미널에서 다시 붙었을 수 있다 (자리 글자 놓기도 다시)
-            let old: Vec<(u32, u32)> = self.shown.drain().map(|(k, _)| k).collect();
-            for (id, pid) in old {
-                self.push(&delete_place_cmd(id, pid));
+            match self.mode {
+                // 터미널이 놓기와 놓기 없는 자료를 지웠다 (그래도 옛 놓기를 지운다: ED2에 놓기를 남기는 터미널이면 유령이 된다)
+                Mode::Kitty => {
+                    let old: Vec<(u32, u32)> = self.shown.drain().map(|(k, _)| k).collect();
+                    for (id, pid) in old {
+                        self.push(&delete_place_cmd(id, pid));
+                    }
+                }
+                // 다른 터미널에서 다시 붙었을 수 있다: 닻·자료·놓기를 다시 보낸다. 옛 상대 놓기는 지우기를 따로 내지 않는다 (보내지 못하는
+                // 동안 버려질 수 있다). 같은 번호로 자료를 다시 보내면 터미널이 그 그림의 놓기를, 닻을 다시 보내면 거기 매달린 놓기를 지운다
+                _ => {
+                    self.shown.clear();
+                    self.anchor_sent = false;
+                    self.anchor_at = None;
+                }
             }
             for u in self.uploads.values_mut() {
                 u.sent = false;
@@ -577,7 +647,7 @@ impl Gfx {
         match self.mode {
             Mode::None => {}
             Mode::Kitty => self.frame_kitty(wants, live),
-            Mode::Tmux => self.frame_tmux(wants),
+            Mode::Tmux => self.frame_tmux(wants, anchor),
         }
     }
 
@@ -636,9 +706,9 @@ impl Gfx {
         }
     }
 
-    /// `Tmux`: 보내지 못한 그림 자료나 지우기가 있나 (그리는 쪽이 1초 뒤에 다시 그린다)
+    /// `Tmux`: 보내지 못한 그림 자료·지우기·놓기가 있나 (그리는 쪽이 1초 뒤에 다시 그린다)
     pub fn has_unsent(&self) -> bool {
-        self.mode == Mode::Tmux && (!self.doomed.is_empty() || self.uploads.values().any(|u| !u.sent))
+        self.mode == Mode::Tmux && (self.waiting || !self.doomed.is_empty() || self.uploads.values().any(|u| !u.sent))
     }
 
     /// `Tmux`: 지금 보낼 수 있나 ("못 보낸다"는 1초 동안 그대로)
@@ -653,7 +723,8 @@ impl Gfx {
         ok
     }
 
-    fn frame_tmux(&mut self, wants: &[Want]) {
+    fn frame_tmux(&mut self, wants: &[Want], anchor: Option<(u16, u16)>) {
+        self.anchor_pick = anchor;
         // 이 프레임에 그리지 않은 것은 바깥 터미널에서 지운다 (자리 글자가 없으니 보이지 않는다. 다시 놓으면 다시 보낸다).
         // 터미널에 있을 수 있는 번호면 `sent`와 상관없이 (화면을 지운 뒤 다시 보내기 전에 크기가 바뀌었어도)
         let unused: Vec<UpKey> = self.uploads.iter().filter(|(_, u)| !u.used).map(|(k, _)| *k).collect();
@@ -664,31 +735,85 @@ impl Gfx {
                 }
             }
         }
-        let unsent = wants.iter().any(|w| self.uploads.values().any(|u| u.id == w.id && !u.sent));
-        if (unsent || !self.doomed.is_empty()) && self.sendable() {
-            for id in std::mem::take(&mut self.doomed) {
-                self.on_term.remove(&id);
-                self.push(&delete_image_cmd(id));
+        // 글 아래 그림: 보이는 칸의 직사각형마다 닻의 상대 놓기 (`Kitty`의 바로 놓기와 같은 나눔·자르기). 닻이 없으면 놓지 않는다
+        let mut want: BTreeMap<(u32, u32), Place> = BTreeMap::new();
+        if anchor.is_some() {
+            for w in wants.iter().filter(|w| w.z < 0) {
+                for (k, r) in rects(&w.visible).into_iter().take(255).enumerate() {
+                    let (ox, oy) = ((r.x as i32 - w.bx).max(0) as u16, (r.y as i32 - w.by).max(0) as u16);
+                    let src = sub_src(w.src, w.cols, w.rows, ox, oy, r.width, r.height);
+                    let pid = ((w.key as u32) & 0x00FF_FFFF) << 8 | (k as u32 + 1);
+                    want.insert((w.id, pid), Place { x: r.x, y: r.y, cols: r.width, rows: r.height, src, z: w.z });
+                }
             }
-            for w in wants {
-                let Some((key, up)) = self.uploads.iter().find(|(_, u)| u.id == w.id).map(|(k, u)| (*k, *u)) else { continue };
-                if up.sent {
-                    continue;
-                }
-                let frames = match key.src {
-                    Some(src) => reshape(&w.pic, src, w.cols, w.rows, cell()),
-                    None => w.pic.frames.clone(),
-                };
-                self.send_image(up.id, &frames);
-                self.push(&virtual_cmd(up.id, w.cols, w.rows));
-                if let Some(u) = self.uploads.get_mut(&key) {
-                    u.sent = true;
-                }
+        }
+        let unsent = wants.iter().any(|w| self.uploads.values().any(|u| u.id == w.id && !u.sent));
+        let need_anchor = anchor.is_some() && !self.anchor_sent;
+        let moved = anchor != self.anchor_at;
+        let replace = moved || want.len() != self.shown.len() || want.iter().any(|(k, p)| self.shown.get(k) != Some(p));
+        self.waiting = false;
+        if unsent || need_anchor || replace || !self.doomed.is_empty() {
+            if self.sendable() {
+                self.send_tmux(wants, anchor, want, moved);
+            } else {
+                self.waiting = true;
             }
         }
         for u in self.uploads.values_mut() {
             u.used = false;
         }
+    }
+
+    /// `Tmux`: 지우기 → 닻 → 그림 자료(글 위 그림은 자리 글자 놓기) → 상대 놓기 차례로 보낸다
+    fn send_tmux(&mut self, wants: &[Want], anchor: Option<(u16, u16)>, want: BTreeMap<(u32, u32), Place>, moved: bool) {
+        for id in std::mem::take(&mut self.doomed) {
+            self.on_term.remove(&id);
+            // 자료를 지우면 터미널이 그 그림의 놓기도 지운다
+            self.shown.retain(|(sid, _), _| *sid != id);
+            self.push(&delete_image_cmd(id));
+        }
+        if anchor.is_some() && !self.anchor_sent {
+            let aid = self.anchor_id();
+            self.push(END_LOAD);
+            self.push(&anchor_cmd(aid));
+            self.on_term.insert(aid);
+            self.anchor_sent = true;
+            // 닻을 다시 보내면 터미널이 거기 매달린 상대 놓기를 지운다
+            self.shown.clear();
+        }
+        for w in wants {
+            let Some((key, up)) = self.uploads.iter().find(|(_, u)| u.id == w.id).map(|(k, u)| (*k, *u)) else { continue };
+            if up.sent {
+                continue;
+            }
+            let frames = match key.src {
+                Some(src) => reshape(&w.pic, src, w.cols, w.rows, cell()),
+                None => w.pic.frames.clone(),
+            };
+            self.send_image(up.id, &frames);
+            if w.z >= 0 {
+                self.push(&virtual_cmd(up.id, w.cols, w.rows));
+            }
+            // 같은 번호로 자료를 다시 보내면 터미널이 그 그림의 놓기를 지운다
+            self.shown.retain(|(sid, _), _| *sid != up.id);
+            if let Some(u) = self.uploads.get_mut(&key) {
+                u.sent = true;
+            }
+        }
+        let gone: Vec<(u32, u32)> = self.shown.keys().filter(|k| !want.contains_key(k)).copied().collect();
+        for (id, pid) in gone {
+            self.shown.remove(&(id, pid));
+            self.push(&delete_place_cmd(id, pid));
+        }
+        if let (Some((ax, ay)), Some(aid)) = (anchor, self.anchor) {
+            for (k, p) in want {
+                if moved || self.shown.get(&k) != Some(&p) {
+                    self.push(&relative_cmd(k.0, k.1, aid, p.x as i32 - ax as i32, p.y as i32 - ay as i32, &p));
+                    self.shown.insert(k, p);
+                }
+            }
+        }
+        self.anchor_at = anchor;
     }
 
     /// 터미널을 떠날 때($EDITOR·끝낼 때): 터미널에 있을 수 있는 그림을 모두 지우는 명령을 돌려주고 잊는다 (돌아오면 화면을 지우고 다시 보낸다)
@@ -699,6 +824,9 @@ impl Gfx {
         self.uploads.clear();
         self.shown.clear();
         self.pending.clear();
+        self.anchor_sent = false;
+        self.anchor_at = None;
+        self.waiting = false;
         let mut out = String::new();
         for id in ids {
             let c = delete_image_cmd(id);
@@ -725,20 +853,20 @@ fn reshape(pic: &Picture, src: Src, cols: u16, rows: u16, cell: (u16, u16)) -> V
 }
 
 /// 켤 때 한 번: 어느 길로 그릴지. auto는 tmux 밖이면 터미널에 묻고 (raw 모드를 잠깐 켠다: 대체 화면에 들어가기 전), tmux 안이면
-/// tmux에 읽는다 (모듈 설명)
-pub fn detect(setting: Setting, env: impl Fn(&str) -> Option<String>) -> Mode {
+/// tmux에 읽는다 (모듈 설명). always는 글 아래 그림도 그린다
+pub fn detect(setting: Setting, env: impl Fn(&str) -> Option<String>) -> Support {
     let in_tmux = env("TMUX").is_some_and(|v| !v.is_empty());
     match setting {
-        Setting::Never => Mode::None,
-        Setting::Always if in_tmux => Mode::Tmux,
-        Setting::Always => Mode::Kitty,
-        Setting::Auto if in_tmux => match tmux_display(env("TMUX_PANE").as_deref(), "#{allow-passthrough}|#{client_termtype}") {
-            Some(v) if tmux_draws(&v) => Mode::Tmux,
-            _ => Mode::None,
+        Setting::Never => Support::default(),
+        Setting::Always if in_tmux => Support::new(Mode::Tmux, true),
+        Setting::Always => Support::new(Mode::Kitty, true),
+        Setting::Auto if in_tmux => match tmux_display(env("TMUX_PANE").as_deref(), "#{allow-passthrough}|#{client_termtype}").and_then(|v| tmux_draws(&v)) {
+            Some(under) => Support::new(Mode::Tmux, under),
+            None => Support::default(),
         },
         Setting::Auto => match ask_terminal(&format!("{}\x1b[c", apc("i=31,s=1,v=1,a=q,t=d,f=24", "AAAA"))) {
-            Some(reply) if answered_kitty(&reply) => Mode::Kitty,
-            _ => Mode::None,
+            Some(reply) if answered_kitty(&reply) => Support::new(Mode::Kitty, true),
+            _ => Support::default(),
         },
     }
 }
@@ -754,12 +882,12 @@ fn tmux_display(pane: Option<&str>, format: &str) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// `allow-passthrough|client_termtype`: passthrough가 켜져 있고 바깥 터미널이 자리 글자를 그리나 (Ghostty 1.4.0, kitty 0.28.0 이상.
-/// terminfo.dev 표에서 Ghostty 1.3.1은 자리 글자를 그리지 않았다)
-pub fn tmux_draws(v: &str) -> bool {
+/// `allow-passthrough|client_termtype`: passthrough가 켜져 있고 바깥 터미널이 자리 글자를 그리면(Ghostty 1.4.0, kitty 0.28.0 이상.
+/// terminfo.dev 표에서 Ghostty 1.3.1은 자리 글자를 그리지 않았다) 상대 놓기도 아나(글 아래 그림: Ghostty 1.4.0, kitty 0.31.0 이상)
+pub fn tmux_draws(v: &str) -> Option<bool> {
     let (pass, term) = v.split_once('|').unwrap_or((v, ""));
     if !matches!(pass.trim(), "on" | "all" | "1" | "2") {
-        return false;
+        return None;
     }
     let term = term.trim().to_ascii_lowercase();
     let name: String = term.chars().take_while(|c| c.is_ascii_alphabetic() || *c == '-').collect();
@@ -768,9 +896,9 @@ pub fn tmux_draws(v: &str) -> bool {
     let mut ver = digits.split('.').map(|n| n.parse::<u32>().unwrap_or(0));
     let v = (ver.next().unwrap_or(0), ver.next().unwrap_or(0), ver.next().unwrap_or(0));
     match name.as_str() {
-        "ghostty" => v >= (1, 4, 0),
-        "kitty" => v >= (0, 28, 0),
-        _ => false,
+        "ghostty" if v >= (1, 4, 0) => Some(true),
+        "kitty" if v >= (0, 28, 0) => Some(v >= (0, 31, 0)),
+        _ => None,
     }
 }
 
@@ -1091,24 +1219,24 @@ mod tests {
         let mut g = Gfx::new(Mode::Kitty, 0);
         let p = pic(7, 1);
         let live: HashSet<u64> = [7].into();
-        g.frame(&[want(1, &p, grid(2, 1, 4, 2))], &live);
+        g.frame(&[want(1, &p, grid(2, 1, 4, 2))], &live, None);
         let out = g.take_pending();
         let id = 1 << 24 | 1;
         assert!(out.starts_with(&format!("{END_LOAD}\x1b_Ga=t,f=100,i={id},q=2,m=0;")), "끊긴 조각 받기를 먼저 닫는다: {out:?}");
         assert!(out.contains(&format!("\x1b7\x1b[2;3H\x1b_Ga=p,i={id},p=257,c=4,r=2,x=0,y=0,w=16,h=8,z=0,C=1,q=2\x1b\\\x1b8")), "{out:?}");
         // 같은 프레임: 아무것도
-        g.frame(&[want(1, &p, grid(2, 1, 4, 2))], &live);
+        g.frame(&[want(1, &p, grid(2, 1, 4, 2))], &live, None);
         assert_eq!(g.take_pending(), "");
         // 왼쪽 두 칸이 덮였다: 오른쪽 2x2만, 그림의 오른쪽 반
-        g.frame(&[want(1, &p, grid(4, 1, 2, 2))], &live);
+        g.frame(&[want(1, &p, grid(4, 1, 2, 2))], &live, None);
         let out = g.take_pending();
         assert!(out.contains(&format!("\x1b[2;5H\x1b_Ga=p,i={id},p=257,c=2,r=2,x=8,y=0,w=8,h=8,z=0,C=1,q=2")), "{out:?}");
         assert!(!out.contains("a=t"), "다시 보내지 않는다");
         // 치웠다
-        g.frame(&[], &live);
+        g.frame(&[], &live, None);
         assert_eq!(g.take_pending(), format!("\x1b_Ga=d,d=i,i={id},p=257,q=2\x1b\\"));
         // 그림을 놓았다(unload): 자료까지
-        g.frame(&[], &HashSet::new());
+        g.frame(&[], &HashSet::new(), None);
         assert_eq!(g.take_pending(), format!("\x1b_Ga=d,d=I,i={id},q=2\x1b\\"));
     }
 
@@ -1118,10 +1246,10 @@ mod tests {
         let mut g = Gfx::new(Mode::Kitty, 0);
         let p = pic(7, 1);
         let live: HashSet<u64> = [7].into();
-        g.frame(&[want(1, &p, grid(2, 1, 4, 2))], &live);
+        g.frame(&[want(1, &p, grid(2, 1, 4, 2))], &live, None);
         g.take_pending();
         g.note_cleared();
-        g.frame(&[want(1, &p, grid(2, 1, 4, 2))], &live);
+        g.frame(&[want(1, &p, grid(2, 1, 4, 2))], &live, None);
         let out = g.take_pending();
         assert!(out.contains("a=t,f=100") && out.contains("a=p,i="), "{out:?}");
         assert!(out.starts_with(&delete_place_cmd(1 << 24 | 1, 257)), "옛 놓기도 지운다 (ED2에 놓기를 남기는 터미널): {out:?}");
@@ -1138,16 +1266,16 @@ mod tests {
         assert_eq!(g.tmux_id(3, 4, 2, None), id, "같은 그림·크기는 같은 번호");
         let mut w = want(1, &p, vec![]);
         w.id = id;
-        g.frame(&[w.clone()], &HashSet::new());
+        g.frame(&[w.clone()], &HashSet::new(), None);
         let out = g.take_pending();
         assert!(out.starts_with(&format!("{}\x1bPtmux;\x1b\x1b_Ga=t,f=100,", wrap_tmux(END_LOAD))), "{out:?}");
         assert!(out.contains(&format!("\x1b\x1b_Ga=p,U=1,i={id},p=1,c=4,r=2,C=1,q=2\x1b\x1b\\\x1b\\")), "{out:?}");
         // 다음 프레임에도 그리면 아무것도
         assert_eq!(g.tmux_id(3, 4, 2, None), id);
-        g.frame(&[w.clone()], &HashSet::new());
+        g.frame(&[w.clone()], &HashSet::new(), None);
         assert_eq!(g.take_pending(), "");
         // 그리지 않았다: 지운다
-        g.frame(&[], &HashSet::new());
+        g.frame(&[], &HashSet::new(), None);
         assert_eq!(g.take_pending(), wrap_tmux(&delete_image_cmd(id)));
         // 다른 크기는 다른 번호
         let id2 = g.tmux_id(3, 6, 3, None);
@@ -1164,7 +1292,7 @@ mod tests {
             assert!((1..=255).contains(&low_byte(id)), "{id:x}");
             assert_eq!(id & 0x00FF_FF00, 0);
             // 바로 그리지 않은 것으로 지워 번호가 돈다
-            g.frame(&[], &HashSet::new());
+            g.frame(&[], &HashSet::new(), None);
         }
     }
 
@@ -1176,13 +1304,13 @@ mod tests {
         let mut w = want(1, &p, vec![]);
         w.id = g.tmux_id(3, 4, 2, None);
         let old = w.id;
-        g.frame(&[w.clone()], &HashSet::new());
+        g.frame(&[w.clone()], &HashSet::new(), None);
         g.take_pending();
         g.note_cleared();
         let mut w2 = want(1, &p, vec![]);
         (w2.cols, w2.rows) = (6, 3);
         w2.id = g.tmux_id(3, 6, 3, None);
-        g.frame(&[w2.clone()], &HashSet::new());
+        g.frame(&[w2.clone()], &HashSet::new(), None);
         let out = g.take_pending();
         assert!(out.contains(&wrap_tmux(&delete_image_cmd(old))), "{out:?}");
         assert!(out.contains(&format!("a=p,U=1,i={},p=1,c=6,r=3", w2.id)), "{out:?}");
@@ -1197,36 +1325,36 @@ mod tests {
         let p = pic(3, 1);
         let mut w = want(1, &p, vec![]);
         w.id = g.tmux_id(3, 4, 2, None);
-        g.frame(&[w.clone()], &HashSet::new());
+        g.frame(&[w.clone()], &HashSet::new(), None);
         g.take_pending();
         OK.store(false, std::sync::atomic::Ordering::Relaxed);
         g.probed = None;
-        g.frame(&[], &HashSet::new());
+        g.frame(&[], &HashSet::new(), None);
         assert_eq!(g.take_pending(), "", "숨은 동안은 지우기도 버려진다");
         assert!(g.has_unsent());
         let other = g.tmux_id(4, 1, 1, None);
         assert_ne!(other, w.id, "지우기를 미룬 번호는 다시 쓰지 않는다");
         OK.store(true, std::sync::atomic::Ordering::Relaxed);
-        g.frame(&[], &HashSet::new());
+        g.frame(&[], &HashSet::new(), None);
         assert_eq!(g.take_pending(), "", "못 보낸다는 답은 1초 동안 그대로");
         g.probed = None;
-        g.frame(&[], &HashSet::new());
+        g.frame(&[], &HashSet::new(), None);
         assert_eq!(g.take_pending(), wrap_tmux(&delete_image_cmd(w.id)));
         // 위에서 번호만 받은 그림(그리지 않았다)은 다음 프레임에 잊는다
-        g.frame(&[], &HashSet::new());
+        g.frame(&[], &HashSet::new(), None);
         assert!(!g.has_unsent());
         // 포커스: 붙은 클라이언트가 바뀌었을 때만 다시 보낸다 (Kitty는 할 것 없다)
         g.set_clients(Some("100".into()));
         w.id = g.tmux_id(3, 4, 2, None);
-        g.frame(&[w.clone()], &HashSet::new());
+        g.frame(&[w.clone()], &HashSet::new(), None);
         g.take_pending();
         g.note_focus_in(Some("100".into()));
         g.tmux_id(3, 4, 2, None);
-        g.frame(&[w.clone()], &HashSet::new());
+        g.frame(&[w.clone()], &HashSet::new(), None);
         assert_eq!(g.take_pending(), "", "같은 클라이언트 (패인·창을 바꿨을 뿐)");
         g.note_focus_in(Some("100,200".into()));
         g.tmux_id(3, 4, 2, None);
-        g.frame(&[w], &HashSet::new());
+        g.frame(&[w], &HashSet::new(), None);
         assert!(g.take_pending().contains("a=t,f=100"), "다른 터미널이 붙었다");
         let mut k = Gfx::new(Mode::Kitty, 0);
         k.note_focus_in(None);
@@ -1247,7 +1375,7 @@ mod tests {
     fn forget_all_deletes_sent() {
         let mut g = Gfx::new(Mode::Kitty, 0);
         let p = pic(7, 1);
-        g.frame(&[want(1, &p, grid(0, 0, 1, 1))], &[7].into());
+        g.frame(&[want(1, &p, grid(0, 0, 1, 1))], &[7].into(), None);
         g.take_pending();
         assert_eq!(g.forget_all(), format!("\x1b_Ga=d,d=I,i={},q=2\x1b\\", 1 << 24 | 1));
         assert_eq!(g.forget_all(), "");
@@ -1256,14 +1384,15 @@ mod tests {
     /// tmux 안: passthrough가 켜져 있고 바깥 터미널이 자리 글자를 그릴 때만. 보낼 수 있나 (on이면 보이는 패인·copy-mode 아닐 때)
     #[test]
     fn tmux_probes() {
-        assert!(tmux_draws("on|ghostty 1.4.0"));
-        assert!(tmux_draws("all|ghostty 1.5.2"));
-        assert!(!tmux_draws("all|ghostty 1.3.1"), "1.3.1은 자리 글자를 그리지 않았다");
-        assert!(!tmux_draws("off|ghostty 1.4.0"));
-        assert!(tmux_draws("on|kitty(0.36.2)"));
-        assert!(!tmux_draws("on|kitty(0.27.1)"));
-        assert!(!tmux_draws("on|WezTerm 20240203"));
-        assert!(!tmux_draws("on|"));
+        assert_eq!(tmux_draws("on|ghostty 1.4.0"), Some(true), "Ghostty 1.4.0은 자리 글자와 상대 놓기(글 아래 그림)를 안다");
+        assert_eq!(tmux_draws("all|ghostty 1.5.2"), Some(true));
+        assert_eq!(tmux_draws("all|ghostty 1.3.1"), None, "1.3.1은 자리 글자를 그리지 않았다");
+        assert_eq!(tmux_draws("off|ghostty 1.4.0"), None);
+        assert_eq!(tmux_draws("on|kitty(0.36.2)"), Some(true));
+        assert_eq!(tmux_draws("on|kitty(0.30.1)"), Some(false), "kitty 0.28~0.30은 자리 글자만 (상대 놓기는 0.31부터)");
+        assert_eq!(tmux_draws("on|kitty(0.27.1)"), None);
+        assert_eq!(tmux_draws("on|WezTerm 20240203"), None);
+        assert_eq!(tmux_draws("on|"), None);
         assert!(tmux_sendable("all|0|0|0|0"), "all이면 숨어도 간다");
         assert!(!tmux_sendable("all|1|0|1|1"), "copy-mode는 all이어도 버린다");
         assert!(tmux_sendable("on|1|0|0|0"));
@@ -1282,19 +1411,126 @@ mod tests {
         let p = pic(3, 1);
         let mut w = want(1, &p, vec![]);
         w.id = g.tmux_id(3, 4, 2, None);
-        g.frame(&[w.clone()], &HashSet::new());
+        g.frame(&[w.clone()], &HashSet::new(), None);
         assert_eq!(g.take_pending(), "");
         assert!(g.has_unsent());
         OK.store(true, std::sync::atomic::Ordering::Relaxed);
         g.probed = None;
         g.tmux_id(3, 4, 2, None);
-        g.frame(&[w.clone()], &HashSet::new());
+        g.frame(&[w.clone()], &HashSet::new(), None);
         assert!(g.take_pending().contains("a=t,f=100"));
         assert!(!g.has_unsent());
         g.note_cleared();
         g.tmux_id(3, 4, 2, None);
-        g.frame(&[w], &HashSet::new());
+        g.frame(&[w], &HashSet::new(), None);
         assert!(g.take_pending().contains("U=1"), "화면을 지운 뒤 다시 보낸다");
+    }
+
+    /// Tmux 글 아래 그림: 닻(1x1 투명 그림의 자리 글자 놓기)을 한 번 올리고, 그림 자료는 자리 글자 놓기 없이, 보이는 직사각형마다 닻의
+    /// 상대 놓기 (닻 칸에서 떨어진 칸 수). 닻이 옮으면 모두 다시 놓고, 덮이면 보이는 곳만, 닻이 없으면(보이는 칸이 없다) 놓기를 지운다
+    #[test]
+    fn tmux_under_text_relative_to_anchor() {
+        let mut g = Gfx::new(Mode::Tmux, 0);
+        let p = pic(3, 1);
+        let mut w = want(1, &p, grid(2, 1, 4, 2));
+        w.z = -1;
+        w.id = g.tmux_under_id(3);
+        let aid = g.anchor_id();
+        assert_ne!(aid, w.id);
+        assert_eq!(high_byte(aid), 1);
+        g.frame(&[w.clone()], &HashSet::new(), Some((9, 5)));
+        let out = g.take_pending();
+        let anchor = wrap_tmux(&anchor_cmd(aid));
+        assert!(out.starts_with(&format!("{}{anchor}", wrap_tmux(END_LOAD))), "닻을 먼저: {out:?}");
+        assert!(anchor.contains(&format!("a=T,U=1,i={aid},p=1,f=32,s=1,v=1,c=1,r=1,q=2;AAAAAA==")), "{anchor:?}");
+        assert!(out.contains(&format!("\x1b\x1b_Ga=t,f=100,i={},q=2,m=0;", w.id)), "그림 자료: {out:?}");
+        assert!(!out.contains(&format!("U=1,i={},", w.id)), "글 아래 그림은 자리 글자 놓기가 없다: {out:?}");
+        let place = |h: i32, v: i32, rest: &str| format!("a=p,i={},p=257,P={aid},Q=1,H={h},V={v},{rest},C=1,q=2", w.id);
+        assert!(out.contains(&place(-7, -4, "c=4,r=2,x=0,y=0,w=16,h=8,z=-1")), "닻(9,5)에서 칸(2,1)까지: {out:?}");
+        assert!(out.find("a=T,U=1").unwrap() < out.find(",P=").unwrap(), "닻 → 놓기 차례");
+        // 같은 프레임: 아무것도
+        g.tmux_under_id(3);
+        g.frame(&[w.clone()], &HashSet::new(), Some((9, 5)));
+        assert_eq!(g.take_pending(), "");
+        // 닻이 옮았다: 자료는 그대로, 놓기만 새 거리로
+        g.tmux_under_id(3);
+        g.frame(&[w.clone()], &HashSet::new(), Some((0, 9)));
+        let out = g.take_pending();
+        assert_eq!(out, wrap_tmux(&format!("\x1b_G{}\x1b\\", place(2, -8, "c=4,r=2,x=0,y=0,w=16,h=8,z=-1"))));
+        // 왼쪽 두 칸이 덮였다: 오른쪽 2x2만 (그림의 오른쪽 반), 같은 놓기 번호를 바꿔 놓는다
+        let mut half = w.clone();
+        half.visible = grid(4, 1, 2, 2);
+        g.tmux_under_id(3);
+        g.frame(&[half.clone()], &HashSet::new(), Some((0, 9)));
+        let out = g.take_pending();
+        assert!(out.contains(&place(4, -8, "c=2,r=2,x=8,y=0,w=8,h=8,z=-1")), "{out:?}");
+        assert!(!out.contains("a=d"), "{out:?}");
+        // 가운데 줄만 덮였다: 직사각형 둘 (위·아래), 둘째 놓기 번호 258
+        let mut two = w.clone();
+        two.visible = grid(2, 1, 4, 1).into_iter().chain(grid(2, 3, 4, 1)).collect();
+        two.rows = 3;
+        g.tmux_under_id(3);
+        g.frame(&[two], &HashSet::new(), Some((0, 9)));
+        let out = g.take_pending();
+        assert!(out.contains(&format!("a=p,i={},p=258,P={aid},Q=1,H=2,V=-6,c=4,r=1", w.id)), "{out:?}");
+        // 다 덮였다(닻 없음): 놓기를 지운다, 자료는 둔다
+        g.tmux_under_id(3);
+        g.frame(&[half], &HashSet::new(), None);
+        let out = g.take_pending();
+        assert!(out.contains(&wrap_tmux(&delete_place_cmd(w.id, 257))) && out.contains(&wrap_tmux(&delete_place_cmd(w.id, 258))), "{out:?}");
+        assert!(!out.contains("d=I"), "{out:?}");
+        // 치웠다: 자료를 지운다 (터미널이 그 놓기도 지운다), 닻은 둔다
+        g.frame(&[], &HashSet::new(), None);
+        assert_eq!(g.take_pending(), wrap_tmux(&delete_image_cmd(w.id)));
+        for i in 10..300u64 {
+            assert_ne!(g.tmux_id(i, 1, 1, None), aid, "닻 번호는 다른 그림에 주지 않는다");
+            g.frame(&[], &HashSet::new(), None);
+        }
+        assert_eq!(g.take_pending(), "");
+        assert!(g.forget_all().contains(&format!("i={aid},")), "떠날 때 닻도 지운다");
+    }
+
+    /// Tmux 글 아래 그림: 못 보내는 동안(숨은 패인·copy-mode)은 닻·자료·놓기를 미루고 1초 뒤 다시 본다. 화면을 지우면(크기 바뀜·다시 붙기)
+    /// 닻과 자료를 다시 보내고 다시 놓는다 (옛 놓기는 따로 지우지 않는다: 다시 보내면 터미널이 지운다)
+    #[test]
+    fn tmux_under_text_waits_and_resends_after_clear() {
+        static OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let mut g = Gfx::new(Mode::Tmux, 0);
+        g.can_send = Some(|| OK.load(std::sync::atomic::Ordering::Relaxed));
+        let p = pic(3, 1);
+        let mut w = want(1, &p, grid(2, 1, 4, 2));
+        w.z = -1;
+        w.id = g.tmux_under_id(3);
+        g.frame(&[w.clone()], &HashSet::new(), Some((9, 5)));
+        assert_eq!(g.take_pending(), "");
+        assert!(g.has_unsent());
+        OK.store(true, std::sync::atomic::Ordering::Relaxed);
+        g.probed = None;
+        g.tmux_under_id(3);
+        g.frame(&[w.clone()], &HashSet::new(), Some((9, 5)));
+        let out = g.take_pending();
+        assert!(out.contains("a=T,U=1") && out.contains("a=t,f=100") && out.contains(",P="), "{out:?}");
+        assert!(!g.has_unsent());
+        // 보낸 뒤 숨었다: 덮개가 바뀌어도 미룬다
+        OK.store(false, std::sync::atomic::Ordering::Relaxed);
+        let mut half = w.clone();
+        half.visible = grid(4, 1, 2, 2);
+        g.tmux_under_id(3);
+        g.frame(&[half.clone()], &HashSet::new(), Some((9, 5)));
+        assert_eq!(g.take_pending(), "");
+        assert!(g.has_unsent(), "미룬 놓기가 있으면 다시 그린다");
+        OK.store(true, std::sync::atomic::Ordering::Relaxed);
+        g.probed = None;
+        g.tmux_under_id(3);
+        g.frame(&[half.clone()], &HashSet::new(), Some((9, 5)));
+        assert!(g.take_pending().contains("H=-5,V=-4,c=2,r=2,x=8"));
+        assert!(!g.has_unsent());
+        g.note_cleared();
+        g.tmux_under_id(3);
+        g.frame(&[half], &HashSet::new(), Some((9, 5)));
+        let out = g.take_pending();
+        assert!(out.contains("a=T,U=1") && out.contains("a=t,f=100") && out.contains("H=-5,V=-4,c=2,r=2,x=8"), "화면을 지운 뒤 닻·자료·놓기: {out:?}");
+        assert!(!out.contains("a=d"), "옛 놓기 지우기는 따로 내지 않는다: {out:?}");
     }
 
     /// 묻기: always는 tmux 안이면 Tmux, never는 None. 답 읽기
@@ -1302,9 +1538,10 @@ mod tests {
     fn settings_and_replies() {
         let tmux = |k: &str| (k == "TMUX").then(|| "/tmp/tmux-1/default,1,0".to_string());
         let plain = |_: &str| None;
-        assert_eq!(detect(Setting::Always, tmux), Mode::Tmux);
-        assert_eq!(detect(Setting::Always, plain), Mode::Kitty);
-        assert_eq!(detect(Setting::Never, tmux), Mode::None);
+        assert_eq!(detect(Setting::Always, tmux), Support { mode: Mode::Tmux, under_text: true });
+        assert_eq!(detect(Setting::Always, plain), Support { mode: Mode::Kitty, under_text: true });
+        assert_eq!(detect(Setting::Never, tmux), Support { mode: Mode::None, under_text: false });
+        assert!(!Support::new(Mode::None, true).under_text);
         assert!(answered_kitty(b"\x1b_Gi=31;OK\x1b\\\x1b[?62;22c"));
         assert!(!answered_kitty(b"\x1b[?62;22c"));
         assert!(!answered_kitty(b"\x1b_Gi=31;ENOTSUPPORTED:x\x1b\\"));
