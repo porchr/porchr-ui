@@ -114,6 +114,7 @@ While a plugin file runs there is no screen yet:
 | `builtin_keys` | `true` | `false` turns off the built-in global keys (Ctrl+Q …, Tab) and the conversation pane's default keys. Input box text keys (Enter, BS, arrows, Ctrl+W/A/E, Alt+Enter) stay |
 | `hangul_keys` | `false` | Read Hangul jamo as the English key at the same place on the Dubeolsik layout: in modes that don't take text, and in modes that do when the focus is outside the input box or a multi-key mapping waits for its next key |
 | `mouse` | `true` | Take mouse events (section 11) |
+| `mousescroll` | `3` | Lines one wheel notch scrolls (0–100, 0 = the wheel doesn't scroll) |
 | `clipboard` | `""` | `"unnamedplus"`: `y` `d` `c` `x` also go to the system clipboard and `p` takes from it |
 | `autoindent` | `false` | New lines follow the indent above, like nvim `autoindent` and `smarttab` |
 | `shiftwidth` | `2` | Indent width for `>` `<`, `edit.indent`, smarttab BS (1–16, always spaces) |
@@ -319,7 +320,7 @@ Opens a window showing a buffer. `name` is required and unique; `"input"` and `"
 | `tab` | Its place in the Tab order (the input box is 1, the answer pane 2, the conversation pane 3). `false` removes it |
 | `content_height` | Lines `"content"` counts (default: buffer lines). `false` clears it |
 | `prompt` | A text line: `{ text, prefix, row, multiline, wrap, body_hl, ellipsis, on_change, on_submit, on_paste }` (below) |
-| `on_click` | `function(ev)` when a click hits no chunk with `click` |
+| `on_click` | `function(ev)` for mouse events in the window that no chunk `click` took (section 11) |
 
 Text line fields: `text` (start text), `prefix` (chunks before it), `row` (`0` above the buffer, `-1` below it, `n ≥ 1` after the first n buffer lines), `multiline` (wraps at the window width, new lines with Alt/Shift+Enter or Ctrl+J, ↑↓ move between lines, height = wrapped lines), `wrap` (wraps but takes no new line keys), `body_hl` (group for lines after the first), `ellipsis` (a one-line text that overflows shows `…` where its start was cut), `on_change(text)`, `on_submit(text)` (Enter), `on_paste(text) → text | nil` (reshape pasted text before it is inserted; nil keeps it; a one-line text line still turns new lines into spaces). While a window with a text line has the focus, the terminal cursor is a bar.
 
@@ -330,7 +331,7 @@ Floating windows stack by `zindex`, then by opening order. `zindex` 200 and abov
 | Function | Meaning |
 |---|---|
 | `set_config(w, opts)` | Change only the given fields (same fields as `open`, `on_click = false` removes it). A `prompt` table without `text` keeps the typed text and cursor |
-| `set_config("input"·"transcript", opts)` | Frame of an engine window: only `border`, `title`, `title_pos`, `footer`, `footer_pos`, `padding`, `winhl` (other fields are errors). porchr-ui fills the text, cursor, ghost text and completion anchor inside the frame. Default: the input box has a single border and the title ` Input `, the conversation pane has no frame. `winhl` changes the frame (`Normal`, `WinBorder`, `WinBorderNC`) and the input box's `Visual`, `Search`, `CurSearch`, `ComplHint`, not the groups inside the conversation text |
+| `set_config("input"·"transcript", opts)` | Frame of an engine window: only `border`, `title`, `title_pos`, `footer`, `footer_pos`, `padding`, `winhl`, and `on_click` (the mouse buttons the engine doesn't use, section 11; other fields are errors). porchr-ui fills the text, cursor, ghost text and completion anchor inside the frame. Default: the input box has a single border and the title ` Input `, the conversation pane has no frame. `winhl` changes the frame (`Normal`, `WinBorder`, `WinBorderNC`) and the input box's `Visual`, `Search`, `CurSearch`, `ComplHint`, not the groups inside the conversation text |
 | `close(w)` | Close it. If it had the focus, the focus goes back to the window before it |
 | `get(name)` | Its number, or nil |
 | `set_cursor(w, row)`, `get_cursor(w)` | The window's cursor line (0-based) |
@@ -417,11 +418,14 @@ The current set: `[ui] icons` > `porchr.opt.icons` > `plain` (an unknown set giv
 
 ## Mouse
 
-On by default (`porchr.opt.mouse`). Selecting text in the terminal is then Shift+drag.
+On by default (`porchr.opt.mouse`, `false` turns it off). Selecting text in the terminal is then Shift+drag. It works like Neovim's `mouse=a`:
 
-- A click focuses the window under it. On a buffer chunk with `click`, that action runs (`click = "name"`) or the function is called (`click = fn(ev)`); otherwise the window's `on_click(ev)`. `ev = { win, row, col, button = "left", kind = "press", data }` (`row` is the buffer line, `col` the cell inside the window, `data` the line's `data`).
-- The wheel scrolls the window under it by three lines; an engine cursor stays inside the visible lines. Use `on_ui("scroll")` to follow it with a plugin cursor.
-- While a confirm window or the first-run window is open the mouse is ignored.
+- A press of any button focuses the window under it (the topmost one) if it takes the focus. It also drops keys being pressed (an operator, a count, the which-key window) and ends a visual selection. In a mode that takes text (INSERT), pressing a window other than the input box or the answer pane goes to the first mode that takes no text and isn't visual (like Esc), if the keymap plugin has one. A floating list or picker window that loses the focus this way is closed by its plugin (porchr-code's pickers treat it like Esc).
+- **The conversation pane and the input box** (engine windows), left button: one click puts the cursor on that character (in a block-unit conversation pane, a keymap without modes, it picks that block), two clicks select the word, three the line. Dragging selects from the pressed character, only inside the pressed window: past its edge the selection stops there, and above or below it the window scrolls one line per move. If the keymap plugin defines a visual mode of that kind (`visual = "char"`, three clicks `"line"`), porchr-ui enters it and the selection stays (porchr-nvim: VISUAL, then `y`). Otherwise the selection is copied to the clipboard when you release the button, with a notice, and doesn't stay. Clicks count as one series on the same cell with the same button within 0.5 s (Neovim's `mousetime`); a fourth starts over. The right and middle buttons go to the window's `on_click(ev)` (`porchr.win.set_config("transcript", { on_click = fn })`) with `ev = { win, row, col, button, kind = "press", clicks }` (`row` is the screen line of that window's text from its top, `col` the cell in the text area); porchr-ui does nothing else with them.
+- **Lua windows:** a left press on a buffer chunk with `click` runs that action (`click = "name"`) or calls the function (`click = fn(ev)`). Everything else goes to the window's `on_click(ev)`: presses of every button, and the drag and release of a left press made in that window (they come to the pressed window even outside it, with the nearest line). Without `on_click`, a left click in a window with the engine cursor moves the cursor to that line. `ev = { win, row, col, button = "left" | "right" | "middle", kind = "press" | "drag" | "release", clicks, data }` (`row` is the buffer line, `col` the cell inside the window, `clicks` 1–3 as above, `data` the line's `data`). Check `ev.kind` and `ev.button` before acting.
+- The wheel moves the focus to the window under it and scrolls that window by `porchr.opt.mousescroll` lines (3). Over a window that takes no focus (the header line, notification windows) it does nothing; the horizontal wheel is ignored. An engine cursor stays inside the visible lines (like Ctrl+e/Ctrl+y); in the block-unit conversation pane the picked block follows into the view. Scrolled up, the conversation stays where it is when new text arrives; back at the bottom it follows again (the same as scrolling with keys). Use `on_ui("scroll")` to follow it with a plugin cursor.
+- Dragging a window's border to resize it is not supported.
+- While a confirm window, the first-run window or the search line is open the mouse is ignored.
 
 ## Timers and jobs
 
