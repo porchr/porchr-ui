@@ -277,10 +277,10 @@ porchr 밖(터미널)에서 만든 Claude Code 세션이나, 지운 porchr 세�
 ### 플러그인 그림
 
 - 플러그인은 `porchr.image`로 PNG·GIF·JPEG·WebP 그림을 창 안에 놓는다 (kitty graphics protocol, [플러그인 API 설명](docs/plugin-api.ko.md#그림-porchrimage)). GIF는 끝없이 돈다 (터미널이 돌린다). 그림은 그 창이 떠 있는 창에 덮이지 않은 곳에만 보인다
-- **어디서 그리나:** tmux 밖에서 kitty graphics 물음에 답하는 터미널(Ghostty, kitty 등)이면 바로 놓는다. 글 아래(`z < 0`)도 된다. tmux 안에서는 유니코드 자리 글자로 그리고 tmux가 글처럼 옮긴다: `allow-passthrough`("tmux에서")와 자리 글자를 그리는 바깥 터미널(Ghostty 1.4.0 이상, kitty 0.28.0 이상)이 있어야 한다. tmux 안에서는 글 아래 그림을 그리지 않는다. 그 밖에는 빈 상자
+- **어디서 그리나:** tmux 밖에서 kitty graphics 물음에 답하는 터미널(Ghostty, kitty 등)이면 바로 놓는다. 글 아래(`z < 0`)도 된다. tmux 안에서는 유니코드 자리 글자로 그리고 tmux가 글처럼 옮긴다: `allow-passthrough`("tmux에서")와 자리 글자를 그리는 바깥 터미널(Ghostty 1.4.0 이상, kitty 0.28.0 이상)이 있어야 한다. tmux 안 글 아래 그림은 porchr-ui가 화면의 빈 자리 한 칸에 자리 글자 하나(닻)를 쓰고 그 칸을 기준으로 놓는다. 그래서 tmux가 다시 그릴 때 그림이 그 칸을 따른다. 상대 놓기를 아는 바깥 터미널(Ghostty 1.4.0 이상, kitty 0.31.0 이상)이 있어야 한다. 그 밖에는 빈 상자
 - `[ui] images = "auto"`(기본: tmux 밖이면 켤 때 터미널에 묻고, tmux 안이면 묻지 않고 tmux에 `allow-passthrough`와 바깥 터미널 이름을 읽는다) `| "always" | "never"`. 코드: `src/graphics.rs`(터미널 쪽), `src/image_api.rs`(Lua API)
 - **대화 창 안 그림 상자:** 대화 창에 `float = "left" | "right"`로 놓으면 대화 글이 비켜 흐르는 그림 상자가 된다: 상자 옆 줄은 좁고 아래는 다시 창 폭이다. 상자는 대화 글의 일부라 같이 스크롤한다 (기본은 대화 끝, 처음이나 블록에도). 복사·찾기·커서는 상자가 없을 때와 같은 글을 본다. tmux 안에서는 자리 글자로 그려서 거기서도 된다. 코드: `src/boxflow.rs`
-- **배경:** `"transcript"`·`"input"`에 글 아래로(`z = -1`, `fit = "cover"`) 놓은 그림이 그 창의 배경이다 (porchr-code `background` 옵션이 이렇게 놓는다). 다른 글 아래 그림처럼 tmux 밖에서만 그린다
+- **배경:** `"transcript"`·`"input"`에 글 아래로(`z = -1`, `fit = "cover"`) 놓은 그림이 그 창의 배경이다 (porchr-code `background` 옵션이 이렇게 놓는다). tmux 안에서는 다른 글 아래 그림처럼 그린다 (위)
 
 ### 플러그인 소리
 
@@ -307,7 +307,11 @@ porchr-ui는 tmux 설정을 고치지 않는다. 기본값 tmux(설정 없는 tm
   ```
   다른 터미널은 그 `TERM`(tmux 밖에서 `echo $TERM`)으로. 클라이언트가 붙을 때 적용되니 떼었다가 다시 붙는다. 이 줄이 없으면 Cmd+클릭은 터미널이 화면 글에서 주소를 스스로 찾는 곳만 된다 (Ghostty `link-url`): 링크 글, 두 줄로 나뉜 주소, 표 안 링크는 안 된다. tmux 안의 Claude Code도 같다
 - **`[ui] notify = "osc9"`·`"osc777"`, SSH로 붙었을 때의 복사(OSC 52):** tmux를 지나가야 해서 `set -g allow-passthrough on`이 필요하다 (기본은 off라 조용히 사라진다). 이 컴퓨터에서의 복사는 `pbcopy`라 tmux와 상관없다
-- **플러그인 그림(`porchr.image`):** 그림 자료가 tmux를 지나가야 해서 `set -g allow-passthrough on`(또는 `all`)이 필요하고, 바깥 터미널이 유니코드 자리 글자를 그려야 한다 (Ghostty 1.4.0 이상, kitty 0.28.0 이상). `on`이면 숨은 패인이, 둘 다 copy-mode 중인 패인이 보낸 것을 tmux가 버려서, porchr-ui는 그 패인이 보낼 수 있을 때 그림을 보내고 다른 터미널에서 붙으면 다시 보낸다. tmux 안에서는 글 아래 그림을 그리지 않는다 (tmux가 그림을 몰라 창을 바꾸면 남는다)
+- **플러그인 그림(`porchr.image`):** 그림 자료가 tmux를 지나가야 해서 `set -g allow-passthrough on`(또는 `all`)이 필요하고, 바깥 터미널이 유니코드 자리 글자를 그려야 한다 (Ghostty 1.4.0 이상, kitty 0.28.0 이상). `on`이면 숨은 패인이, 둘 다 copy-mode 중인 패인이 보낸 것을 tmux가 버려서, porchr-ui는 그 패인이 보낼 수 있을 때 그림을 보내고 다른 터미널에서 붙으면 다시 보낸다. 글 아래 그림(배경)은 porchr-ui가 제 화면의 빈 자리에 쓴 보이지 않는 자리 글자 한 칸(닻)에 매달린다: 바깥 터미널은 그 칸이 화면에 있을 때만 그림을 그리니, 창 바꾸기·떼기와 붙기·패인 옮기기 때 그 칸과 같이 사라지고 돌아온다 (porchr-ui가 따로 지우지 않는다). 그래서:
+  - 바깥 터미널이 상대 놓기를 알아야 한다 (Ghostty 1.4.0 이상, kitty 0.31.0 이상). kitty 0.28~0.30은 글 위 그림만 그린다
+  - 그림이 패인으로 잘리지 않는다: 패인이 줄면 porchr-ui가 새 크기로 다시 그릴 때까지 옆 패인에 걸칠 수 있다
+  - tmux 팝업(`display-popup`)이 닻 칸을 덮으면 떠 있는 동안 배경 전체가 사라진다. 그림 일부를 덮으면 팝업의 빈 칸으로 그림이 비칠 수 있다
+  - `choose-tree` 미리보기(`prefix w`, `prefix s`)는 닻 칸을 미리보기에 베껴 그려서, 목록이 떠 있는 동안 배경이 미리보기 자리에 그려질 수 있다 (tmux가 그리는 미리보기)
 - **Esc가 늦으면:** tmux 3.5 전의 기본 escape-time은 500ms다. `set -s escape-time 10`
 - **Ctrl+h/j/k/l 창 이동:** vim-tmux-navigator식 설정이면 `is_vim` 정규식에 `porchr-ui`를 더해야 Ctrl+h/j/k/l이 porchr-ui까지 온다
 - **Ctrl+i:** tmux 안에서는 Ctrl+i가 Tab(`\t`)으로 온다 (옛 방식에서는 같은 바이트다). 그래서 porchr-nvim의 `Ctrl+i`(뛰기 앞으로)가 Tab(흐린 글 받기)이 된다. tmux 안에서도 가르려면 porchr-ui 패인에만 Ctrl+i를 kitty 모양으로 넣는다 (`extended-keys on`이 있어야 tmux가 Ctrl+i와 Tab을 가른다. 그러면 위처럼 한글 상태의 Ctrl 키가 자모로 온다):
