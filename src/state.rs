@@ -969,6 +969,8 @@ impl UiState {
         st.hyperlinks = self.hyperlinks.clone();
         // 그림 출력 상태: 터미널 백엔드가 켤 때 받은 것을 쥐고 있다. 새 것(mode None)으로 두면 그 뒤로 그림을 그리지 않는다
         st.gfx = self.gfx.clone();
+        // 세션 폴더 자리 (`porchr.state().sessions_dir`, 세션 정보 창): 켤 때 한 번 정한다
+        st.sessions_dir = self.sessions_dir.clone();
         // 알림 설정 (`porchr.state().notify`): 세션을 바꿔도 설정 파일 값 그대로 (기본값으로 돌아가면 notify_turn_end = false가 풀린다)
         st.notifier = self.notifier.clone();
         st.key_names = std::mem::take(&mut self.key_names);
@@ -2466,10 +2468,12 @@ mod tests {
         assert_eq!(s.history.len(), 200, "지난 알림은 200개까지");
         assert_eq!(s.live_notices(3), vec!["알림 249", "알림 248", "알림 247"], "알림 창은 새것 세 개");
         // 세션을 바꾸면 바로 전 세션과 알림을 가져간다
+        s.sessions_dir = Some("/state/sessions".into());
         s.sessions.set_all(vec![info("s", porchr_proto::SessionState::Idle, 1, 1), info("t", porchr_proto::SessionState::Idle, 2, 2)]);
         let t = s.sessions.get("t").unwrap().clone();
         let next = s.for_session(&t);
         assert_eq!(next.prev_session.as_deref(), Some("s"));
+        assert_eq!(next.sessions_dir, s.sessions_dir, "세션 폴더 자리는 켤 때 정한 그대로");
         assert_eq!(next.history.len(), 200);
         assert_eq!(next.key_name(Action::Cancel), Some("Ctrl+X"));
     }
