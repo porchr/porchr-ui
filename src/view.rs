@@ -602,6 +602,14 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         }
         _ => None,
     };
+    // 엔진 창의 글 칸 (마우스 칸 → 글 위치, mouse.rs)
+    s.text_rects.clear();
+    if body_inner.area() > 0 {
+        s.text_rects.push((W::TRANSCRIPT, body_inner));
+    }
+    if let Some((_, inner, _)) = input_view.filter(|(_, i, _)| i.area() > 0) {
+        s.text_rects.push((W::INPUT, inner));
+    }
     // 머리줄 자리를 맡은 Lua 창이 없으면 엔진의 최소 상태 한 줄 (화면 플러그인이 없거나 statusline을 껐을 때)
     let header = rect(W::HEADER);
     let engine_status = header.area() > 0 && s.panels.borrow().win(W::HEADER).is_none();
@@ -1748,7 +1756,25 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     s.sync_selected();
     let max_scroll = rows.len().saturating_sub(h);
     if cursor {
-        top = s.body.scroll_for_cursor(top, h, input_scrolloff(h));
+        let so = if s.mouse_hold { 0 } else { input_scrolloff(h) };
+        top = s.body.scroll_for_cursor(top, h, so);
+    } else if focused && s.wheel_free {
+        // 블록 단위를 바퀴·끌기·누르기로 줄 단위로 넘겼다: 보이는 곳은 그대로. 맨 아래였으면 새 글을 따라가되 마우스로 누른 블록
+        // (`block_pinned`)은 밀어내지 않는다. 바퀴로 고른 블록이 보이는 곳 밖으로 나갔으면 보이는 블록 가운데 맨 위(위로 나갔으면)·맨 아래(아래로 나갔으면)를 고른다
+        // (블록 사이 빈 줄은 어느 블록의 자리도 아니다)
+        let seen = |t: usize, (a, b): (usize, usize)| a < b && a < t + h && b > t;
+        let sel = ranges.get(s.selected).copied();
+        top = top.min(max_scroll);
+        if s.body_follow && (!s.block_pinned || sel.is_none_or(|r| seen(max_scroll, r))) {
+            top = max_scroll;
+        }
+        if let Some(r) = sel.filter(|r| !seen(top, *r)) {
+            let mut shown = ranges.iter().enumerate().filter(|(_, x)| seen(top, **x)).map(|(i, _)| i);
+            let pick = if r.1 <= top { shown.next() } else { shown.last() };
+            if let Some(i) = pick {
+                s.selected = i;
+            }
+        }
     } else if focused {
         // 블록 단위 (내장 키맵): 고른 블록이 다 보이게, 넘치면 처음부터
         if let Some(&(start, end)) = ranges.get(s.selected) {

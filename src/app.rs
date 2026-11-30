@@ -455,6 +455,10 @@ impl App {
     pub fn handle_key(&mut self, key: &ratatui::crossterm::event::KeyEvent) -> Vec<Effect> {
         // 한글 입력 상태의 Ctrl+ㅜ는 Ctrl+n이다 (termkeys.rs). 모든 키 처리 앞에서 바꾼다
         let key = &crate::termkeys::normalize(key);
+        // 키를 누르면 블록 단위 대화 창은 다시 고른 블록이 다 보이게 (바퀴·마우스로 줄 단위로 넘긴 것은 거기까지)
+        self.state.wheel_free = false;
+        self.state.mouse_hold = false;
+        self.state.block_pinned = false;
         // 사용자가 누른 키: 답(답 창 플러그인·엔진 동작 permission.allow 등)을 받을 수 있는 때 (ask_api.rs)
         self.state.ask_gate.borrow_mut().user_input(true);
         // 엔진이 지키는 창(처음 실행 창·확인 창)·찾기 줄이 떠 있으면 그것이 모든 키를 먼저 받는다
@@ -508,8 +512,8 @@ impl App {
         self.plugin.as_ref().is_none_or(|p| p.mouse)
     }
 
-    /// 마우스: 왼쪽 단추 누르기는 누른 창으로 포커스·버튼·`on_click`, 휠은 그 창을 넘긴다. 맨 위 창부터 찾는다.
-    /// 처음 실행 창·확인 창·찾기 줄이 떠 있으면 받지 않는다 (`UiState::overlay_open`). 대화 창·입력창 안의 글자 커서·끌어 고르기는 아직 없다 (porchr-ui#11)
+    /// 마우스 (mouse.rs): 누르기는 누른 창으로 포커스·커서·버튼·`on_click`, 끌기는 누른 창 안에서 고르기, 바퀴는 마우스 밑 창으로 포커스를 옮기고
+    /// 넘긴다. 처음 실행 창·확인 창·찾기 줄이 떠 있으면 받지 않는다 (`UiState::overlay_open`)
     pub fn handle_mouse(&mut self, ev: &ratatui::crossterm::event::MouseEvent) -> Vec<Effect> {
         // 사용자가 누른 마우스도 답을 받을 수 있는 때
         self.state.ask_gate.borrow_mut().user_input(true);
@@ -519,36 +523,10 @@ impl App {
     }
 
     fn handle_mouse_inner(&mut self, ev: &ratatui::crossterm::event::MouseEvent) -> Vec<Effect> {
-        use ratatui::crossterm::event::{MouseButton, MouseEventKind};
         if !self.mouse_wanted() || self.state.overlay_open() {
             return vec![];
         }
-        let at = ratatui::layout::Position::new(ev.column, ev.row);
-        let Some(win) = self.state.mouse_wins.iter().rev().find(|(_, r)| r.contains(at)).map(|(n, _)| *n) else { return vec![] };
-        // 엔진의 최소판 답 고르기는 엔진이 받는다 (그 밑에 맡지 않은 플러그인 답 창이 있어도)
-        let lua = !win.is_builtin() && !(win == crate::wins::WinName::PERMISSION && self.state.ask_minimal_keys());
-        match ev.kind {
-            MouseEventKind::Down(MouseButton::Left) if lua => match self.plugin.as_mut() {
-                Some(p) => p.mouse_click(&mut self.state, win, ev.column, ev.row),
-                None => vec![],
-            },
-            MouseEventKind::Down(MouseButton::Left) => {
-                // 포커스를 받는 창만 (머리줄·바닥 줄·진행 줄·작업 줄은 키를 받지 않는다)
-                if win.focusable() && self.state.usable(win) == win {
-                    self.state.set_focus(win);
-                }
-                vec![]
-            }
-            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
-                let down = ev.kind == MouseEventKind::ScrollDown;
-                match self.plugin.as_mut() {
-                    Some(p) if lua => p.mouse_scroll(win, down),
-                    _ => self.state.wheel(win, down),
-                }
-                vec![]
-            }
-            _ => vec![],
-        }
+        crate::mouse::handle(&mut self.state, self.plugin.as_mut(), ev, std::time::Instant::now())
     }
 
     /// 붙여 넣은 글을 포커스 창의 글 받는 줄로 (플러그인의 Lua 창, 플러그인 API 3). 글 받는 줄이 없으면 None

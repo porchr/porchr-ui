@@ -37,6 +37,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+/// `porchr.opt.mousescroll` 기본값: 바퀴 한 칸에 세 줄 (nvim `mousescroll=ver:3`)
+pub const MOUSESCROLL: usize = 3;
 /// `porchr.opt.timeoutlen` 기본값 (LazyVim은 300ms)
 const TIMEOUTLEN_MS: u64 = 300;
 /// 대화 창 위 여백의 기본값 (`porchr.opt.transcript_padding_top`, 플러그인 없이 띄워도 같다: `State` 기본값)
@@ -452,6 +454,8 @@ pub struct PluginHost {
     hide_tools: bool,
     /// `porchr.opt.mouse` (기본 true): 마우스를 받는다 (터미널의 글 고르기는 Shift+끌기)
     pub mouse: bool,
+    /// `porchr.opt.mousescroll` (기본 3): 마우스 바퀴 한 칸에 넘기는 줄 수 (0이면 바퀴로 넘기지 않는다)
+    pub mousescroll: usize,
     started: bool,
     /// `porchr.on_ui`에 마지막으로 알린 (모드, 모드 이름표, 포커스). None이면 아직 한 번도 알리지 않았다
     ui_last: Option<(Option<String>, Option<String>, WinName)>,
@@ -760,6 +764,7 @@ impl PluginHost {
         let transcript_pad_top = opt.get::<Option<u16>>("transcript_padding_top").ok().flatten().unwrap_or(DEFAULT_TRANSCRIPT_PAD_TOP).clamp(0, 3);
         let hide_tools: bool = opt.get::<Option<bool>>("hide_tools").ok().flatten().unwrap_or(false);
         let mouse: bool = opt.get::<Option<bool>>("mouse").ok().flatten().unwrap_or(true);
+        let mousescroll = opt.get::<Option<usize>>("mousescroll").ok().flatten().unwrap_or(MOUSESCROLL).min(100);
         let clipboard = opt.get::<Option<String>>("clipboard").ok().flatten().is_some_and(|c| c.split(',').any(|x| x.trim() == "unnamedplus"));
         let autoindent: bool = opt.get::<Option<bool>>("autoindent").ok().flatten().unwrap_or(false);
         let normal_after_submit: bool = opt.get::<Option<bool>>("normal_after_submit").ok().flatten().unwrap_or(false);
@@ -855,6 +860,7 @@ impl PluginHost {
             transcript_pad_top,
             hide_tools,
             mouse,
+            mousescroll,
             started: false,
             ui_last: None,
             ui_keys: None,
@@ -2850,62 +2856,177 @@ impl PluginHost {
         self.drain(st)
     }
 
-    /// 마우스로 Lua 창을 눌렀다: 포커스를 받는 창이면 그 창으로 (사용자가 누른 것이라 답 창에서도 옮긴다), 누른 조각에
-    /// `click`이 있으면 그 동작·함수, 없으면 창의 `on_click(ev)`. ev = `{win, row(버퍼 줄, 0부터), col(글 칸 안 칸), button, kind, data}`
+    /// 마우스로 Lua 창을 눌렀다 (왼쪽 단추 한 번: 단위 시험). [`PluginHost::mouse_lua`]
+    #[cfg(test)]
     pub fn mouse_click(&mut self, st: &mut UiState, win: WinName, x: u16, y: u16) -> Vec<Effect> {
-        let was = std::mem::replace(&mut self.in_key, true);
-        // 사용자가 누른 마우스: 답 창 플러그인의 답을 받는다 (ask_api.rs)
-        self.ask_gate.borrow_mut().user_input(true);
-        let mut effects = self.mouse_click_inner(st, win, x, y);
-        effects.extend(self.run_component_calls(st));
-        self.ask_gate.borrow_mut().user_input(false);
-        self.in_key = was;
-        effects
+        self.mouse_lua(st, win, x, y, crate::mouse::MouseEv::LEFT_PRESS)
     }
 
-    fn mouse_click_inner(&mut self, st: &mut UiState, win: WinName, x: u16, y: u16) -> Vec<Effect> {
-        if self.panels.borrow().focus_ok(win) {
+    /// 사용자의 마우스로 플러그인을 부른다: 그동안은 키를 누른 것과 같다 (답 창 플러그인의 답을 받는다, ask_api.rs)
+    fn as_user<R>(&mut self, st: &mut UiState, f: impl FnOnce(&mut Self, &mut UiState) -> R) -> R {
+        let was = std::mem::replace(&mut self.in_key, true);
+        self.ask_gate.borrow_mut().user_input(true);
+        let r = f(self, st);
+        self.ask_gate.borrow_mut().user_input(false);
+        self.in_key = was;
+        r
+    }
+
+    /// 마우스 이벤트가 Lua 창에: 왼쪽 단추 누르기면 포커스를 받는 창으로 (사용자가 누른 것이라 답 창에서도 옮긴다). 왼쪽 단추로 누른
+    /// 조각에 `click`이 있으면 그 동작·함수, 없으면 창의 `on_click(ev)`, 그것도 없고 엔진 커서 창이면 누른 줄로 커서.
+    /// ev = `{win, row(버퍼 줄, 0부터), col(글 칸 안 칸), button, kind, clicks, lines(바퀴), data}`. 끌기·떼기는 누른 창에 온다 (창 밖이면 가장 가까운 줄)
+    pub fn mouse_lua(&mut self, st: &mut UiState, win: WinName, x: u16, y: u16, ev: crate::mouse::MouseEv) -> Vec<Effect> {
+        self.as_user(st, |h, st| {
+            let mut effects = h.mouse_lua_inner(st, win, x, y, ev);
+            effects.extend(h.run_component_calls(st));
+            effects
+        })
+    }
+
+    fn mouse_lua_inner(&mut self, st: &mut UiState, win: WinName, x: u16, y: u16, mev: crate::mouse::MouseEv) -> Vec<Effect> {
+        let press = mev.kind == "press";
+        // 왼쪽 단추로 누를 때만 포커스 (오른쪽·가운데·바퀴는 넘기기만: 바퀴의 포커스는 mouse.rs가 먼저 옮긴다)
+        if press && mev.button == "left" && self.panels.borrow().focus_ok(win) {
             self.cmds.borrow_mut().push(Cmd::Focus(win));
         }
         let mut effects = self.drain(st);
-        let row = st.click_rows.iter().find(|r| r.win == win && r.y == y).cloned();
-        if let Some(r) = row {
-            let ci = r.chunks.iter().find(|(a, b, _)| x >= *a && x < *b).map(|c| c.2);
-            let (click, data, on_click) = {
-                let p = self.panels.borrow();
-                let w = p.win(win);
-                let line = w.and_then(|w| p.lines_of(w).get(r.line));
-                let click = ci.and_then(|ci| line.and_then(|l| l.chunks.get(ci)).and_then(|c| c.click.clone()));
-                let data = line.and_then(|l| l.data.as_ref()).and_then(|k| self.lua.registry_value::<LuaValue>(k).ok()).unwrap_or(LuaValue::Nil);
-                (click, data, w.and_then(|w| w.on_click.clone()))
-            };
-            let ev = self.lua.create_table().and_then(|t| {
-                t.set("win", win.name())?;
-                t.set("row", r.line)?;
-                t.set("col", x.saturating_sub(r.x))?;
-                t.set("button", "left")?;
-                t.set("kind", "press")?;
-                t.set("data", data)?;
-                Ok(t)
-            });
-            let func = match &click {
-                Some(crate::panel::Click::Lua(k)) => self.lua.registry_value::<Function>(k).ok(),
-                Some(crate::panel::Click::Action(_)) => None,
-                None => on_click.and_then(|k| self.lua.registry_value::<Function>(&k).ok()),
-            };
-            if let Some(crate::panel::Click::Action(name)) = &click {
-                effects.extend(self.run_named(name, st, None));
-            } else if let (Some(f), Ok(ev)) = (func, ev) {
-                self.push_state(st);
-                let mark = self.cmds.borrow().len();
-                if let Err(e) = f.call::<()>(ev) {
-                    st.error(t!("plugin.error", error = e));
-                    self.drop_claims_since(mark);
-                }
-                effects.extend(self.drain(st));
+        let rows = st.click_rows.iter().filter(|r| r.win == win);
+        let row = match press {
+            true => rows.into_iter().find(|r| r.y == y).cloned(),
+            false => rows.into_iter().min_by_key(|r| r.y.abs_diff(y)).cloned(),
+        };
+        let Some(r) = row else { return effects };
+        let left_press = press && mev.button == "left";
+        let ci = r.chunks.iter().find(|(a, b, _)| left_press && x >= *a && x < *b).map(|c| c.2);
+        let (click, data, on_click, engine_cursor) = {
+            let p = self.panels.borrow();
+            let w = p.win(win);
+            let line = w.and_then(|w| p.lines_of(w).get(r.line));
+            let click = ci.and_then(|ci| line.and_then(|l| l.chunks.get(ci)).and_then(|c| c.click.clone()));
+            let data = line.and_then(|l| l.data.as_ref()).and_then(|k| self.lua.registry_value::<LuaValue>(k).ok()).unwrap_or(LuaValue::Nil);
+            (click, data, w.and_then(|w| w.on_click.clone()), w.is_some_and(|w| w.cfg.cursor == crate::panel::CursorMode::Engine))
+        };
+        let ev = self.lua.create_table().and_then(|t| {
+            t.set("win", win.name())?;
+            t.set("row", r.line)?;
+            t.set("col", x.saturating_sub(r.x))?;
+            t.set("button", mev.button)?;
+            t.set("kind", mev.kind)?;
+            t.set("clicks", mev.clicks)?;
+            if mev.kind == "wheel" {
+                t.set("lines", mev.lines)?;
             }
+            t.set("data", data)?;
+            Ok(t)
+        });
+        let func = match &click {
+            Some(crate::panel::Click::Lua(k)) => self.lua.registry_value::<Function>(k).ok(),
+            Some(crate::panel::Click::Action(_)) => None,
+            None => on_click.and_then(|k| self.lua.registry_value::<Function>(&k).ok()),
+        };
+        if let Some(crate::panel::Click::Action(name)) = &click {
+            effects.extend(self.run_named(name, st, None));
+        } else if let (Some(f), Ok(ev)) = (func, ev) {
+            self.push_state(st);
+            let mark = self.cmds.borrow().len();
+            if let Err(e) = f.call::<()>(ev) {
+                st.error(t!("plugin.error", error = e));
+                self.drop_claims_since(mark);
+            }
+            effects.extend(self.drain(st));
+        } else if left_press && engine_cursor {
+            // on_click이 없는 엔진 커서 창 (목록 창): 누른 줄로 커서
+            self.panels.borrow_mut().set_cursor(win, r.line);
         }
         effects
+    }
+
+    /// 마우스 이벤트가 엔진 창(대화 창·입력창)에: 엔진이 쓰지 않는 단추(오른쪽·가운데)는 그 창의 `on_click(ev)`에
+    /// (`porchr.win.set_config("transcript", { on_click = fn })`). ev = `{win, row(그 창 글의 화면 줄, 0부터), col(글 칸 안 칸), button, kind, clicks}`
+    pub fn engine_click(&mut self, st: &mut UiState, win: WinName, row: usize, col: u16, mev: crate::mouse::MouseEv) -> Vec<Effect> {
+        let Some(k) = self.panels.borrow().engine_frame(win).on_click.clone() else { return vec![] };
+        self.as_user(st, |h, st| {
+            let Ok(f) = h.lua.registry_value::<Function>(&k) else { return vec![] };
+            let ev = h.lua.create_table().and_then(|t| {
+                t.set("win", win.name())?;
+                t.set("row", row)?;
+                t.set("col", col)?;
+                t.set("button", mev.button)?;
+                t.set("kind", mev.kind)?;
+                t.set("clicks", mev.clicks)?;
+                Ok(t)
+            });
+            let Ok(ev) = ev else { return vec![] };
+            h.push_state(st);
+            let mark = h.cmds.borrow().len();
+            if let Err(e) = f.call::<()>(ev) {
+                st.error(t!("plugin.error", error = e));
+                h.drop_claims_since(mark);
+            }
+            let mut effects = h.drain(st);
+            effects.extend(h.run_component_calls(st));
+            effects
+        })
+    }
+
+    /// 마우스 바퀴가 옮긴 포커스 (그 Lua 창이 포커스를 받으면)
+    pub fn mouse_focus(&mut self, st: &mut UiState, win: WinName) -> Vec<Effect> {
+        self.as_user(st, |h, st| {
+            if h.panels.borrow().focus_ok(win) {
+                h.cmds.borrow_mut().push(Cmd::Focus(win));
+            }
+            h.drain(st)
+        })
+    }
+
+    /// 이 종류의 visual 모드 이름 (조작 플러그인이 정의했으면: 끌어 고르면 그 모드로 남는다)
+    pub fn visual_mode(&self, kind: VisualKind) -> Option<String> {
+        self.reg.borrow().modes.iter().find(|m| m.visual == Some(kind)).map(|m| m.name.clone())
+    }
+
+    /// 마우스로 고르기를 시작한다: 그 종류의 visual 모드로 (이미 그 모드면 그대로). 그런 모드가 없으면 false
+    pub fn mouse_visual(&mut self, st: &mut UiState, kind: VisualKind) -> bool {
+        let Some(name) = self.visual_mode(kind) else { return false };
+        if self.mode.as_deref() != Some(name.as_str()) {
+            self.set_mode(&name, st);
+        }
+        true
+    }
+
+    /// 글도 고르기도 받지 않는 첫 모드 (normal)
+    fn normal_mode(&self) -> Option<String> {
+        self.reg.borrow().modes.iter().find(|m| !m.input && m.visual.is_none()).map(|m| m.name.clone())
+    }
+
+    /// 마우스로 누르면 고르기는 끝난다 (nvim과 같다): visual 모드면 그 앞 모드(없으면 normal)로
+    pub fn leave_visual(&mut self, st: &mut UiState) {
+        if !self.current_mode().is_some_and(|m| m.visual.is_some()) {
+            return;
+        }
+        let known = |n: &String| self.reg.borrow().modes.iter().any(|m| &m.name == n && m.visual.is_none());
+        let back = self.visual_return.clone().filter(known).or_else(|| self.normal_mode());
+        match back {
+            Some(b) => self.set_mode(&b, st),
+            None => st.visual_stop(),
+        }
+    }
+
+    /// 글을 받는 모드(INSERT)에서 입력창이 아닌 창을 마우스로 눌렀다: normal 모드가 있으면 그리로 (Esc와 같다. 모드가 하나뿐인 normal
+    /// 조작은 그대로)
+    pub fn leave_input(&mut self, st: &mut UiState) {
+        if self.current_mode().is_some_and(|m| m.input) {
+            if let Some(n) = self.normal_mode() {
+                self.set_mode(&n, st);
+            }
+        }
+    }
+
+    /// 누르는 중인 키를 버린다 (마우스를 누르면: which-key 창도 닫힌다)
+    pub fn cancel_keys(&mut self, st: &mut UiState) {
+        if self.op.is_some() || self.count.is_some() || self.char_wait.is_some() || !self.pending_keys.is_empty() {
+            self.op = None;
+            self.clear_pending(st);
+        }
     }
 
     /// 내장 키맵이 묶은 부품 동작: 화면 플러그인이 등록한 것을 부르고, 없으면 알린다
@@ -3070,14 +3191,14 @@ impl PluginHost {
         self.drain(st)
     }
 
-    /// 마우스 휠로 Lua 창을 세 줄 넘긴다. 엔진 커서는 보이는 곳 안으로 따라온다 (nvim처럼)
-    pub fn mouse_scroll(&mut self, win: WinName, down: bool) {
+    /// 마우스 바퀴로 Lua 창을 `n`줄 넘긴다. 엔진 커서는 보이는 곳 안으로 따라온다 (nvim처럼)
+    pub fn mouse_scroll(&mut self, win: WinName, down: bool, n: usize) {
         let mut p = self.panels.borrow_mut();
         let total = p.line_count(win);
         let Some(w) = p.win_mut(win) else { return };
         let h = w.view.height.max(1);
         let last = total.saturating_sub(h);
-        w.view.top = if down { (w.view.top + 3).min(last) } else { w.view.top.saturating_sub(3) };
+        w.view.top = if down { (w.view.top + n).min(last) } else { w.view.top.saturating_sub(n) };
         if w.cfg.cursor == crate::panel::CursorMode::Engine && total > 0 {
             w.cursor = w.cursor.clamp(w.view.top, (w.view.top + h - 1).min(total - 1));
         }
@@ -3118,6 +3239,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("transcript_padding_top", DEFAULT_TRANSCRIPT_PAD_TOP)?;
     opt.set("hide_tools", false)?;
     opt.set("mouse", true)?;
+    opt.set("mousescroll", MOUSESCROLL)?;
     opt.set("clipboard", "")?;
     opt.set("autoindent", false)?;
     opt.set("normal_after_submit", false)?;
@@ -5617,15 +5739,15 @@ error('x')
         assert!(st.link_cells.iter().any(|((x, y), k, _)| (*x, *y) == (sx, sy) && k.url == "https://example.com"), "링크 칸");
         assert!(!st.link_cells.iter().any(|(_, k, _)| k.url.starts_with("file:")), "http(s)가 아닌 링크는 싣지 않는다");
         // 휠: 세 줄씩, 끝에서 멈춘다
-        h.mouse_scroll(win, true);
+        h.mouse_scroll(win, true, 3);
         assert_eq!(h.panels.borrow().win(win).unwrap().view.top, 3);
         for _ in 0..20 {
-            h.mouse_scroll(win, true);
+            h.mouse_scroll(win, true, 3);
         }
         let (top, cur) = { let p = h.panels.borrow(); let w = p.win(win).unwrap(); (w.view.top, w.cursor) };
         assert_eq!(top, 23 - 4, "줄 23개, 글 칸 4줄");
         assert!(cur >= top, "엔진 커서는 보이는 곳 안으로 따라온다");
-        h.mouse_scroll(win, false);
+        h.mouse_scroll(win, false, 3);
         assert_eq!(h.panels.borrow().win(win).unwrap().view.top, 16);
         // 도는 글이 화면 밖으로 넘어가면 그것 때문에는 깨어나지 않는다
         t.draw(|f| crate::view::draw(f, &mut st)).unwrap();
@@ -7237,6 +7359,11 @@ mod lists_api_tests;
 #[cfg(test)]
 #[path = "code_lists_tests.rs"]
 mod code_lists_tests;
+
+/// 마우스 시험 (mouse.rs): 화면 묶음 porchr-code (+ porchr-nvim)의 화면 칸으로 누르기·끌기·바퀴
+#[cfg(test)]
+#[path = "code_mouse_tests.rs"]
+mod code_mouse_tests;
 
 /// 세션 찾기·이름 바꾸기 창이 읽는 것·부르는 동작 시험 (search_api.rs)
 #[cfg(test)]

@@ -114,6 +114,7 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 | `builtin_keys` | `true` | `false`면 내장 전역 키(Ctrl+Q …, Tab)와 대화 창 기본 키를 끈다. 입력창 글 키(Enter, BS, 화살표, Ctrl+W/A/E, Alt+Enter)는 남는다 |
 | `hangul_keys` | `false` | 한글 자모를 두벌식 같은 자리 영문 키로 읽는다: 글을 받지 않는 모드에서, 그리고 글을 받는 모드라도 포커스가 입력창 밖이거나 여러 키 묶음의 다음 키를 기다릴 때 |
 | `mouse` | `true` | 마우스를 받는다 (11장) |
+| `mousescroll` | `3` | 마우스 바퀴 한 칸에 넘기는 줄 수 (0~100, 0이면 바퀴로 넘기지 않는다) |
 | `clipboard` | `""` | `"unnamedplus"`면 `y` `d` `c` `x`를 시스템 클립보드에도 넣고 `p`는 거기서 꺼낸다 |
 | `autoindent` | `false` | 새 줄이 윗줄 들여쓰기를 따른다 (nvim `autoindent`·`smarttab`) |
 | `shiftwidth` | `2` | `>` `<`, `edit.indent`, smarttab BS의 칸 수 (1~16, 늘 공백) |
@@ -319,7 +320,7 @@ vim 동작은 nvim을 따르고 nvim과 맞대어 시험한다 (`tests/vim/cases
 | `tab` | Tab 차례 (입력창 1, 답 창 2, 대화 창 3). `false`면 뺀다 |
 | `content_height` | `"content"`가 셀 줄 수 (기본: 버퍼 줄 수). `false`면 지운다 |
 | `prompt` | 글 받는 줄: `{ text, prefix, row, multiline, wrap, body_hl, ellipsis, on_change, on_submit, on_paste }` (아래) |
-| `on_click` | `function(ev)`: 누른 조각에 `click`이 없을 때 |
+| `on_click` | `function(ev)`: 그 창의 마우스 이벤트 중 조각의 `click`이 받지 않은 것 (11장) |
 
 글 받는 줄 칸: `text`(처음 글), `prefix`(앞에 붙는 조각), `row`(`0` 버퍼 위, `-1` 버퍼 아래, `n ≥ 1` 버퍼 첫 n줄 뒤), `multiline`(창 폭으로 감는다. Alt·Shift+Enter나 Ctrl+J로 줄바꿈, ↑↓는 글 줄 사이, 높이는 감은 줄 수), `wrap`(감지만 하고 줄바꿈 키는 받지 않는다), `body_hl`(첫 줄 다음 줄들의 이름표), `ellipsis`(한 줄 글이 넘쳐 앞을 자르면 그 자리에 `…`), `on_change(글)`, `on_submit(글)`(Enter), `on_paste(글) → 글 | nil`(붙여 넣은 글을 넣기 전에 다듬는다. nil이면 그대로. 한 줄 글 받는 줄은 그 뒤에도 줄바꿈을 빈칸으로). 글 받는 줄이 있는 창에 포커스가 있으면 터미널 커서는 막대다.
 
@@ -330,7 +331,7 @@ vim 동작은 nvim을 따르고 nvim과 맞대어 시험한다 (`tests/vim/cases
 | 함수 | 뜻 |
 |---|---|
 | `set_config(w, opts)` | 준 칸만 바꾼다 (`open`과 같은 칸, `on_click = false`는 지운다). `text` 없이 준 `prompt` 표는 쓰던 글·커서를 둔다 |
-| `set_config("input"·"transcript", opts)` | 엔진 창의 틀: `border`, `title`, `title_pos`, `footer`, `footer_pos`, `padding`, `winhl`만 (다른 칸은 오류). 글·커서·흐린 글·자동완성 자리는 porchr-ui가 틀 안에 둔다. 기본: 입력창은 한 줄 테두리와 제목 ` 입력 `, 대화 창은 틀 없음. `winhl`은 틀(`Normal`, `WinBorder`, `WinBorderNC`)과 입력창의 `Visual`, `Search`, `CurSearch`, `ComplHint`를 바꾸고 대화 글 안의 이름표는 바꾸지 않는다 |
+| `set_config("input"·"transcript", opts)` | 엔진 창의 틀: `border`, `title`, `title_pos`, `footer`, `footer_pos`, `padding`, `winhl`과 `on_click`(엔진이 쓰지 않는 마우스 단추, 11장)만 (다른 칸은 오류). 글·커서·흐린 글·자동완성 자리는 porchr-ui가 틀 안에 둔다. 기본: 입력창은 한 줄 테두리와 제목 ` 입력 `, 대화 창은 틀 없음. `winhl`은 틀(`Normal`, `WinBorder`, `WinBorderNC`)과 입력창의 `Visual`, `Search`, `CurSearch`, `ComplHint`를 바꾸고 대화 글 안의 이름표는 바꾸지 않는다 |
 | `close(w)` | 닫는다. 포커스가 있었으면 그 앞 창으로 |
 | `get(name)` | 번호, 없으면 nil |
 | `set_cursor(w, row)`, `get_cursor(w)` | 창의 커서 줄 (0부터) |
@@ -417,11 +418,14 @@ AgentBusy = { link = "Warn", bold = false }  # 따라가면서 조금 바꾼다
 
 ## 마우스
 
-기본으로 켜져 있다 (`porchr.opt.mouse`). 그래서 터미널의 글 고르기는 Shift+끌기다.
+기본으로 켜져 있다 (`porchr.opt.mouse`, `false`면 끈다). 그래서 터미널의 글 고르기는 Shift+끌기다. Neovim의 `mouse=a`와 같은 길이다:
 
-- 누르면 그 창으로 포커스가 간다. 버퍼 조각에 `click`이 있으면 그 동작을 하거나(`click = "이름"`) 그 함수를 부르고(`click = fn(ev)`), 없으면 창의 `on_click(ev)`. `ev = { win, row, col, button = "left", kind = "press", data }` (`row`는 버퍼 줄, `col`은 창 안 칸, `data`는 그 줄의 `data`).
-- 휠은 그 창을 세 줄씩 넘긴다. 엔진 커서는 보이는 줄 안으로 따라온다. 플러그인 커서는 `on_ui("scroll")`로 따라가게 한다.
-- 확인 창·처음 실행 창이 떠 있는 동안 마우스는 받지 않는다.
+- 왼쪽 단추로 누르면 누르는 중인 키(연산자, 숫자 접두, which-key 창)를 버리고, 마우스 밑 창(맨 위 창)이 포커스를 받으면 그 창으로 가고, visual 고르기는 끝난다. 글을 받는 모드(INSERT)에서 이렇게 다른 창으로 가면 (입력창·답 창·떠 있는 목록 창 밖. 대화 창은 늘) 글을 받지 않고 visual도 아닌 첫 모드로 간다 (Esc와 같다, 조작 플러그인에 그런 모드가 있으면). 포커스를 잃은 떠 있는 목록·고르기 창은 그 플러그인이 닫는다 (porchr-code pickers는 Esc와 같게). 그 창 밖의 포커스를 받는 것이 없는 곳을 누르면 포커스는 그 창을 연 창으로 돌아간다. 오른쪽·가운데 단추는 플러그인에 넘기기만 한다 (아래): 포커스·모드·누르는 중인 키는 그대로다.
+- **대화 창과 입력창**(엔진 창), 왼쪽 단추: 한 번은 그 글자로 커서 (블록 단위 대화 창, 곧 모드 없는 조작에서는 그 블록을 고른다), 두 번은 낱말, 세 번은 줄을 고른다. 끌면 누른 글자부터 고른다. 누른 창 안에서만: 가장자리를 넘기면 거기서 멈추고, 창 위·아래로 넘기면 움직일 때마다 한 줄씩 넘어간다. 조작 플러그인이 그 종류의 visual 모드(`visual = "char"`, 세 번은 `"line"`)를 정의했으면 그 모드로 들어가 고른 채 남는다 (porchr-nvim: VISUAL, 그다음 `y`). 아니면 단추를 놓을 때 고른 글을 클립보드로 복사하고 알리며 고르기는 남지 않는다. 여러 번 누르기는 같은 칸을 같은 단추로 0.5초 안에 (Neovim `mousetime`), 넷째는 다시 한 번이다. 오른쪽·가운데 단추는 그 창의 `on_click(ev)`로 (`porchr.win.set_config("transcript", { on_click = fn })`), `ev = { win, row, col, button, kind = "press", clicks }` (`row`는 그 창 글의 위에서부터 화면 줄, `col`은 글 칸 안 칸). porchr-ui는 그 밖에 아무것도 하지 않는다.
+- **Lua 창:** 버퍼 조각에 `click`이 있으면 왼쪽 단추로 누를 때 그 동작을 하거나(`click = "이름"`) 그 함수를 부른다(`click = fn(ev)`). 나머지는 모두 창의 `on_click(ev)`로: 모든 단추의 누르기, 그 창에서 누른 왼쪽 단추의 끌기와 떼기 (창 밖이어도 누른 창에, 가장 가까운 줄로). `on_click`이 없는 엔진 커서 창은 왼쪽 단추로 누른 줄로 커서가 간다. 바퀴가 그 창을 넘긴 뒤에도 `kind = "wheel"`, `button = "up" | "down"`, `lines`로 온다 (보이는 줄만 그리는 창은 스스로 커서를 옮긴다: porchr-code pickers). `ev = { win, row, col, button = "left" | "right" | "middle" | "up" | "down", kind = "press" | "drag" | "release" | "wheel", clicks, lines, data }` (`row`는 버퍼 줄, `col`은 창 안 칸, `clicks`는 위와 같이 1~3, `data`는 그 줄의 `data`). 앞 판의 porchr-ui는 왼쪽 누르기만 보냈다: `ev.kind`와 `ev.button`을 보고 움직인다.
+- 바퀴는 마우스 밑 창으로 포커스를 옮기고 그 창을 `porchr.opt.mousescroll`줄(3) 넘긴다. 포커스를 받지 않는 창(머리줄, 알림 창) 위에서는 누르는 중인 키만 버리고 아무것도 하지 않으며 (떠 있는 창도 그대로), 가로 바퀴는 버린다. 엔진 커서는 보이는 줄 안으로 따라오고 (Ctrl+e·Ctrl+y처럼) 끝까지 내리면 마지막 줄로 간다. 블록 단위 대화 창에서는 고른 블록이 보이는 곳으로 따라온다. 위로 굴려 둔 동안 새 글이 오면 대화 창은 그 자리에 머물고, 맨 아래로 오면 다시 따라간다 (누른 블록을 밀어내지는 않는다). 플러그인 커서는 `on_ui("scroll")`로 따라가게 한다.
+- 창 경계를 끌어 크기를 바꾸지는 않는다.
+- 확인 창·처음 실행 창·찾기 줄이 떠 있는 동안 마우스는 받지 않는다.
 
 ## 타이머와 작업
 

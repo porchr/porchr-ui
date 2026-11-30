@@ -43,6 +43,7 @@ mod lists_api;
 mod look_api;
 mod markdown;
 mod model;
+mod mouse;
 mod notify_api;
 mod overlay;
 mod panel;
@@ -614,6 +615,7 @@ async fn run(
                         }
                     }
                     TermEvent::Paste(text) => {
+                        app.state.mouse_hold = false;
                         // 처음 실행 창이 열려 있으면 붙여 넣은 글은 버린다 (뒤의 입력창으로 가지 않게).
                         // 엔진이 지키는 창·찾기 줄 → 포커스 창의 글 받는 줄(플러그인 Lua 창) → 답 창 → 입력창 (키 차례와 같다)
                         let taken = app.state.setup.open || app.state.cmdline_paste(&text);

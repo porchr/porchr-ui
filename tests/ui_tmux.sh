@@ -46,6 +46,7 @@
 #       세션 고르기 창 폴더 묶기(porchr-code#1), 트리 지금 세션 줄 바탕(porchr-code#2: 포커스와 상관없이, 커서 줄이 이긴다, 테마 둘), 세션 정보 창 토큰(porchr#28: 모델마다·sub 합·옛 판)
 #       그림(porchr#24: 떠 있는 창 안 그림의 자리 글자·덮인 칸·never면 빈 상자, 대화 글이 비켜 흐르는 그림 상자·오른쪽·왼쪽·대화 처음·끝, 소리)
 #       입력창 그림(porchr#30: 경로 붙여 넣기·끌어 놓기·클립보드 Alt+V·Ctrl+V → [Image #N], 보낸 글의 그림 블록·세션 폴더 images/, 대화 창 그림 한 줄·상자)
+#       마우스(porchr-ui#11: 클릭 커서·끌어 고르기 VISUAL과 normal 조작의 놓을 때 복사·두 번 낱말·세 번 줄·바퀴 포커스와 세 줄·고르기 창 밖·on_click 단추·트리 두 번 열기)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -4116,6 +4117,122 @@ wait_for "$TE" || fail "턴이 끝나야 한다 (자리 글을 지운 질문)"
 [ -e "$PORCHR_STATE_DIR/sessions/$IMN/images" ] && fail "그림 없는 질문은 images/를 만들지 않는다"
 pass "입력창 그림: normal 조작 Ctrl+V (클립보드의 그림 파일), 그림이 없으면 알림, 자리 글을 지우면 글만"
 keys C-c; keys C-c; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+
+# --- 마우스 (porchr-ui#11): 클릭 한 번은 그 자리로 커서(대화 창·입력창), 끌어 고르기는 누른 창 안에서만 (porchr-nvim은 VISUAL로 남고 y로 복사,
+#     normal 조작은 놓을 때 복사하고 알림), 두 번은 낱말·세 번은 줄, 바퀴는 마우스 밑 창으로 포커스가 옮고 세 줄씩 굴린다(normal 조작의 블록 단위
+#     대화 창도), 떠 있는 고르기 창 밖을 누르면 닫힌다, 플러그인 창의 on_click은 단추·누른 수·끌기·떼기를(오른쪽도), 엔진 창의 on_click은 엔진이
+#     쓰지 않는 단추를 (오른쪽·가운데는 넘기기만: 포커스 그대로), 트리 줄을 두 번 누르면 그 세션을 연다 (시험 플러그인 fixtures/plugins/mouse가 받은 것을 화면에 적는다) ---
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/markdown.jsonl" PORCHR_FAKE_DELAY=0.002
+MS2="$("$BIN" new --cwd "$SANDBOX")"
+MSE="$("$BIN" new --cwd "$SANDBOX")"
+MPLUG="$UI_ROOT/fixtures/plugins/mouse"
+# 화면 글 $1(그대로 맞대기)이 처음 보이는 칸: "칸 줄" (SGR 1006: 1부터, 넓은 글자는 두 칸). $2는 그 글 안 몇째 글자(0부터)
+pos_of() {
+  local row
+  row="$(screen | grep -nF -- "$1" | head -1 | cut -d: -f1)"
+  [ -n "$row" ] || return 1
+  screen | sed -n "${row}p" | python3 -I -c 'import sys, unicodedata
+l = sys.stdin.read(); i = l.index(sys.argv[1]) + int(sys.argv[2])
+print(1 + sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in l[:i]), sys.argv[3])' "$1" "${2:-0}" "$row"
+}
+at() { MX=""; MY=""; read -r MX MY <<<"$(pos_of "$@")" || true; [ -n "$MX" ] || fail "누를 글이 없다: $1"; }
+# 마우스 바이트 (SGR 1006): 단추 번호(0 왼쪽·1 가운데·2 오른쪽, +32 끌기, 64·65 바퀴 위·아래) 칸 줄 M(누르기·끌기·바퀴)|m(떼기)
+m_send() { keys -l $'\e[<'"$1;$2;$3$4"; }
+click() { m_send 0 "$1" "$2" M; m_send 0 "$1" "$2" m; }
+ui "$MSE" --plugin "'$NVIM'" --plugin "'$MPLUG'"
+wait_for "focus=input mode=normal" || fail "시험 플러그인 mouse의 창"
+text "iMarkdown으로만 답해."; keys Enter
+wait_for "$TE" || fail "턴이 끝나야 한다 (마우스)"
+keys Escape; sleep 0.3
+at "마크다운 렌더링"; click "$MX" "$MY"
+wait_for "focus=transcript mode=normal" || fail "대화 창을 누르면 그 창으로 (모드 그대로)"
+[ "$(cur_x)" = $((MX - 1)) ] && [ "$(cur_y)" = $((MY - 1)) ] || fail "누른 글자에 글자 커서 (누른 칸 $MX,$MY 커서 $(cur_x),$(cur_y))"
+# 끌어 고르기: 누른 글자부터 뗀 글자까지 VISUAL로 남는다. y로 복사해 입력창에 P로 붙여 본다
+at "이 문서는"; X0=$MX; Y0=$MY
+at "마크다운 렌더링" 3
+m_send 0 "$X0" "$Y0" M; m_send 32 $((X0 + 4)) "$Y0" M; m_send 32 "$MX" "$MY" M; m_send 0 "$MX" "$MY" m
+wait_for "입력 · VISUAL" || fail "끌어 고르면 VISUAL로 남는다"
+text "y"; wait_for "입력 · NORMAL" || fail "y로 복사하면 NORMAL"
+at "┌ 입력"; click $((MX + 2)) $((MY + 1))
+wait_for "focus=input mode=normal" || fail "입력창을 누르면 입력창으로"
+text "P"; wait_for "│이 문서는 마크다운 *│" || fail "끌어 고른 글(누른 글자부터 뗀 글자까지)을 y로 복사"
+pass "마우스: 대화 창 클릭은 그 글자로 글자 커서, 끌어 고르면 VISUAL로 남고 y로 복사"
+text "ggdG"; text "ihello world"; keys Escape; sleep 0.3
+at "hello world" 6; click "$MX" "$MY"
+text "x"; wait_for "│hello orld *│" || fail "입력창을 누르면 그 글자로 커서 (x가 w를 지운다)"
+sleep 0.6
+at "hello orld" 1; click "$MX" "$MY"; click "$MX" "$MY"
+wait_for "입력 · VISUAL" || fail "두 번 누르면 낱말을 고른다 (VISUAL)"
+text "d"; wait_for "│ orld *│" || fail "두 번 누른 낱말 hello를 d로 지운다"
+sleep 0.6
+at " orld" 2; click "$MX" "$MY"; click "$MX" "$MY"; click "$MX" "$MY"
+wait_for "입력 · V-LINE" || fail "세 번 누르면 줄을 고른다 (V-LINE)"
+keys Escape; wait_for "입력 · NORMAL" || fail "V-LINE에서 Esc"
+pass "마우스: 입력창 클릭은 그 글자로 커서, 두 번은 낱말(VISUAL), 세 번은 줄(V-LINE)"
+# 바퀴: 마우스 밑 창으로 포커스가 옮고 한 칸에 세 줄 (낮은 창, 대화 창 맨 위에서)
+"${TM[@]}" resize-window -t ui -x 100 -y 20 >/dev/null 2>&1; sleep 0.4
+keys C-k; text "gg"; sleep 0.3; keys C-j
+wait_for "focus=input" || fail "입력창으로 (바퀴 앞)"
+at "이 문서는"; Y0=$MY
+m_send 65 10 3 M
+wait_for "focus=transcript" || fail "바퀴를 굴리면 마우스 밑 창으로 포커스가 옮는다"
+for _ in $(seq 1 30); do at "이 문서는"; [ "$MY" = $((Y0 - 3)) ] && break; sleep 0.1; done
+[ "$MY" = $((Y0 - 3)) ] || fail "바퀴 한 칸에 세 줄 (이 문서는 줄 $Y0 → $MY)"
+m_send 64 10 3 M
+for _ in $(seq 1 30); do at "이 문서는"; [ "$MY" = "$Y0" ] && break; sleep 0.1; done
+[ "$MY" = "$Y0" ] || fail "바퀴 위로 세 줄 (이 문서는 줄 $MY, 처음 $Y0)"
+pass "마우스: 바퀴는 마우스 밑 창으로 포커스가 옮고 한 칸에 세 줄"
+"${TM[@]}" resize-window -t ui -x 100 -y 36 >/dev/null 2>&1; sleep 0.4
+# 플러그인 창의 on_click: 오른쪽 단추, 두 번 누르기(누른 수), 끌기·떼기. 엔진 창(대화 창)의 on_click은 엔진이 쓰지 않는 단추만
+at "item two"; m_send 2 "$MX" "$MY" M; m_send 2 "$MX" "$MY" m
+wait_for "ev=right/press/1@1" || fail "플러그인 창 on_click: 오른쪽 단추 (줄은 0부터)"
+has "focus=transcript" || fail "오른쪽 단추는 넘기기만 (포커스 그대로)"
+at "item three"; click "$MX" "$MY"; click "$MX" "$MY"
+wait_for "ev=left/press/2@2 up=release@2" || fail "플러그인 창 on_click: 두 번 누르기는 clicks = 2, 떼기도"
+has "focus=mlist" || fail "포커스를 받는 플러그인 창을 누르면 그 창으로"
+m_send 1 10 5 M; m_send 1 10 5 m
+wait_for "tev=middle@" || fail "대화 창의 on_click: 가운데 단추는 플러그인에"
+has "focus=mlist" || fail "가운데 단추는 넘기기만 (포커스 그대로)"
+pass "마우스: 플러그인 창 on_click은 단추·누른 수·떼기, 엔진 창 on_click은 엔진이 쓰지 않는 단추"
+# 떠 있는 고르기 창 밖을 누르면 닫히고 누른 창으로
+keys Space; text ","; wait_for "세션 고르기 (" || fail "Space , 세션 고르기 창 (마우스)"
+click 5 3
+for _ in $(seq 1 30); do has "세션 고르기 (" || break; sleep 0.1; done
+has "세션 고르기 (" && fail "고르기 창 밖을 누르면 닫힌다"
+wait_for "focus=transcript" || fail "고르기 창 밖을 누르면 누른 창으로"
+# 트리 줄: 한 번은 그 줄로 커서, 두 번은 열기 (Enter와 같다)
+keys Space; text "e"; wait_for "┌ 세션 [0-9]*개" || fail "Space e 트리 (마우스)"
+at "${MS2:0:8}"; click "$MX" "$MY"; sleep 0.6
+on_header "$MSE" || fail "트리 줄을 한 번 누르면 커서만 (세션은 그대로)"
+click "$MX" "$MY"; click "$MX" "$MY"
+wait_session "$MS2" || fail "트리 줄을 두 번 누르면 그 세션을 연다"
+pass "마우스: 고르기 창 밖을 누르면 닫힌다, 트리 줄 두 번은 열기"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+# normal 조작: 끌어 고른 글은 놓을 때 복사하고 알린다 (고르기는 남지 않는다), 대화 창 클릭은 그 블록, 블록 단위 대화 창도 바퀴는 세 줄
+printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n' > "$PORCHR_CONFIG"
+ui "$MSE" --plugin "'$MPLUG'"
+wait_for "focus=input mode=chat" || fail "normal 조작 (마우스)"
+wait_for "이 문서는" || fail "앞 대화 (normal 조작)"
+at "이 문서는"; X0=$MX; Y0=$MY
+at "마크다운 렌더링" 3
+m_send 0 "$X0" "$Y0" M; m_send 32 "$MX" "$MY" M; m_send 0 "$MX" "$MY" m
+wait_for "고른 글을 복사했다 (10자)" || fail "normal 조작: 끌어 고른 글은 놓을 때 복사하고 알린다"
+has "focus=transcript mode=chat" || fail "normal 조작: 모드는 그대로, 누른 창으로 포커스"
+wait_for "▌ 이 문서는" || fail "normal 조작: 대화 창을 누르면 그 블록을 고른다"
+"${TM[@]}" resize-window -t ui -x 100 -y 20 >/dev/null 2>&1; sleep 0.4
+text "g"; sleep 0.3; keys C-o; wait_for "focus=input" || fail "입력창으로 (normal 조작 바퀴 앞)"
+at "이 문서는"; Y0=$MY
+m_send 65 10 3 M
+wait_for "focus=transcript" || fail "normal 조작: 바퀴로 포커스"
+for _ in $(seq 1 30); do at "이 문서는"; [ "$MY" = $((Y0 - 3)) ] && break; sleep 0.1; done
+[ "$MY" = $((Y0 - 3)) ] || fail "normal 조작: 블록 단위 대화 창도 바퀴 한 칸에 세 줄 (이 문서는 줄 $Y0 → $MY)"
+pass "마우스 (normal 조작): 끌어 고른 글은 놓을 때 복사·알림, 클릭은 그 블록, 바퀴는 세 줄"
+# 대화 창의 Ctrl+C는 입력창으로, 입력창을 비우고 Ctrl+C 두 번
+keys C-c; wait_for "focus=input" || fail "Ctrl+C로 입력창 (마우스)"
+keys C-l; keys C-c; keys C-c; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 

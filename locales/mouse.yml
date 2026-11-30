@@ -1,0 +1,5 @@
+_version: 2
+# mouse.rs: 모드 없는 조작에서 끌어 고른 글을 놓을 때 복사했다
+mouse.copied:
+  en: "Copied the selection (%{n} chars)"
+  ko: "고른 글을 복사했다 (%{n}자)"

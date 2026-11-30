@@ -323,6 +323,58 @@ impl TextInput {
         self.want_col = None;
     }
 
+    /// 마우스로 누른 자리로 커서 (mouse.rs). normal이면 줄 끝 너머에 두지 않고, INSERT면 화살표로 옮길 때처럼 실행 취소·되풀이를 나눈다
+    pub fn click_to(&mut self, p: usize, normal: bool) {
+        self.set_cursor(edit::snap(&self.text, p.min(self.text.len())));
+        if normal && self.visual.is_none() {
+            self.clamp_normal();
+        } else if !normal {
+            self.log_move();
+        }
+    }
+
+    /// 고르기를 이 두 자리로 (마우스로 끌어 고를 때: 시작 자리 `anchor`, 커서 `cursor`)
+    pub fn set_visual(&mut self, anchor: usize, cursor: usize, kind: VisualKind) {
+        let len = self.text.len();
+        self.visual = Some((edit::snap(&self.text, anchor.min(len)), kind));
+        self.cursor = edit::snap(&self.text, cursor.min(len));
+        self.want_col = None;
+    }
+
+    /// 화면 줄 `row`(폭 `width`로 감은 줄, 0부터)의 화면 열 `col`을 덮는 글자 자리 (마우스, mouse.rs). 줄이 짧으면 그 줄 끝
+    /// (글 줄 끝이면 줄바꿈 자리, 감긴 줄이면 그 줄 마지막 글자), 글 아래면 글 끝
+    pub fn pos_at_screen(&self, row: usize, col: usize, width: usize) -> usize {
+        use unicode_segmentation::UnicodeSegmentation;
+        let width = width.max(2);
+        let (mut line, mut c) = (0usize, 0usize);
+        let mut last: Option<usize> = None;
+        for (i, g) in self.text.grapheme_indices(true) {
+            if g == "\n" {
+                if line == row {
+                    return i;
+                }
+                line += 1;
+                c = 0;
+                last = None;
+                continue;
+            }
+            let cw = crate::wrap::cluster_width(g);
+            if c + cw > width {
+                if line == row {
+                    return last.unwrap_or(i);
+                }
+                line += 1;
+                c = 0;
+            }
+            if line == row && col < c + cw.max(1) {
+                return i;
+            }
+            last = Some(i);
+            c += cw;
+        }
+        self.text.len()
+    }
+
     /// visual 고르기의 시작 자리와 종류
     pub fn visual_anchor(&self) -> Option<(usize, VisualKind)> {
         self.visual
