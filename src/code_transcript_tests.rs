@@ -156,7 +156,8 @@ fn background_option_places_images_under_the_text() {
     assert_eq!(st.images.borrow().placements().count(), 1, "화면 크기가 바뀌어도 한 번만");
 }
 
-/// 질문에 붙인 그림 상자 (images.lua): 높이는 옵션 칸 수(기본 8), 폭은 그림 비율대로 (칸 크기를 모르면 1:2), 대화 창 폭의 1/3까지.
+/// 질문에 붙인 그림 상자 (images.lua): 높이는 옵션 칸 수(기본 4), 폭은 그림 비율대로 (칸 크기를 모르면 1:2), 대화 창 폭의 1/3까지.
+/// 질문 블록이 상자 아래 끝까지 차지한다 (clear, 옵션 `clear = false`면 끈다).
 /// file:// 주소를 푼다. 그림을 그리지 않는 곳(시험은 none)에서는 놓지 않는다 (놓기는 화면 시험이 tmux 안에서 본다)
 #[test]
 fn prompt_image_boxes() {
@@ -210,8 +211,14 @@ fn prompt_image_boxes() {
     feed(&mut h, &mut st, "s", 2, img("Image #1"));
     feed(&mut h, &mut st, "s", 2, img("Image #1"));
     assert_eq!(count(&h), 1, "같은 이벤트를 다시 받아도 한 번");
-    let placed: Vec<_> = st.images.borrow().placements().map(|p| (p.float, p.anchor, p.session.clone(), p.height.map(|l| l.of(100)))).collect();
-    assert_eq!(placed, vec![(Some(crate::boxflow::Side::Right), crate::image_api::Anchor::Seq(2), Some("s".to_string()), Some(8))]);
+    let placed: Vec<_> = st.images.borrow().placements().map(|p| (p.float, p.anchor, p.session.clone(), p.height.map(|l| l.of(100)), p.clear)).collect();
+    assert_eq!(placed, vec![(Some(crate::boxflow::Side::Right), crate::image_api::Anchor::Seq(2), Some("s".to_string()), Some(4), true)]);
+    // 옵션: 높이와 clear = false
+    h.lua.load(r#"porchr.opt.prompt_images = { height = 6, clear = false }"#).exec().unwrap();
+    feed(&mut h, &mut st, "s", 4, img("Image #2"));
+    let last = st.images.borrow().placements().last().map(|p| (p.height.map(|l| l.of(100)), p.clear));
+    assert_eq!(last, Some((Some(6), false)));
+    h.lua.load(r#"porchr.opt.prompt_images = nil"#).exec().unwrap();
     feed(&mut h, &mut st, "s", 3, EventBody::TurnRewound(porchr_proto::TurnRewound { prompt_seq: 1, text: "[Image #1] 무엇?".into() }));
     assert_eq!((count(&h), st.images.borrow().placements().count()), (0, 0), "되감은 턴의 상자는 치운다");
     feed(&mut h, &mut st, "s", 5, img("Image #1"));
