@@ -373,6 +373,73 @@ fn drag_past_the_edge_scrolls_and_word_drag_extends() {
     mouse(&mut t, K::Up(MouseButton::Left), (w.0, w.1 + 1), later);
 }
 
+/// 끌어 고르는 중 창 밖에 멈춰 두어도 (이벤트가 더 오지 않아도) 타이머로 계속 넘기며 고르기를 늘린다 (porchr#34 1)
+#[test]
+fn drag_held_past_the_edge_keeps_scrolling_on_the_timer() {
+    let lines: Vec<String> = (1..=60).map(|i| format!("줄{i:02} 낱말")).collect();
+    for nvim in [true, false] {
+        let mut t = T::new(nvim, None, with_transcript(vec![agent(&lines.join("\n\n"))]));
+        t.frame();
+        let now = Instant::now();
+        let r = t.st.text_rects.iter().find(|(n, _)| *n == WinName::TRANSCRIPT).unwrap().1;
+        // 처음 줄부터 보이게 바퀴로 올린다 (새 글을 따라가 끝에 있다)
+        for _ in 0..60 {
+            mouse(&mut t, K::ScrollUp, (r.x + 2, r.y + 1), now);
+        }
+        assert_eq!(t.st.wins.view(WinName::TRANSCRIPT).top, 0);
+        let scr = t.frame();
+        let y = (r.y..r.y + r.height).find(|y| !scr.lines().nth(*y as usize).unwrap_or("").trim().is_empty()).unwrap();
+        let p = (r.x + 2, y);
+        mouse(&mut t, K::Down(MouseButton::Left), p, now);
+        mouse(&mut t, K::Drag(MouseButton::Left), (p.0, r.y + 1), now);
+        assert_eq!(t.st.mouse.deadline(), None, "창 안에서는 타이머가 없다");
+        // 창 바로 아래 칸: 곧바로 한 줄, 그 뒤로는 SCROLL_EVERY마다
+        let below = (p.0, r.y + r.height);
+        mouse(&mut t, K::Drag(MouseButton::Left), below, now);
+        let top1 = t.st.wins.view(WinName::TRANSCRIPT).top;
+        assert!(top1 > 0, "창 밑으로 나가면 곧바로 넘긴다 (nvim={nvim})");
+        let due = t.st.mouse.deadline().expect("창 밖이면 타이머");
+        assert_eq!(due, now + crate::mouse::SCROLL_EVERY);
+        // 밖에서 움직인 이벤트는 때가 되기 전에는 넘기지 않는다
+        mouse(&mut t, K::Drag(MouseButton::Left), (p.0 + 1, below.1), now);
+        assert_eq!(t.st.wins.view(WinName::TRANSCRIPT).top, top1, "때 전의 이벤트는 넘기지 않는다 (nvim={nvim})");
+        // 이벤트 없이 타이머만: 한 줄씩 넘기며 고른 글이 늘어난다
+        let sel1 = body_selection(&t.st).unwrap_or_default();
+        let mut at = due;
+        for _ in 0..3 {
+            crate::mouse::autoscroll(&mut t.st, Some(&mut t.h), at);
+            t.frame();
+            at += crate::mouse::SCROLL_EVERY;
+        }
+        let top2 = t.st.wins.view(WinName::TRANSCRIPT).top;
+        assert_eq!(top2, top1 + 3, "타이머마다 한 줄 (nvim={nvim})");
+        let sel2 = body_selection(&t.st).unwrap_or_default();
+        assert!(sel2.len() > sel1.len() && sel2.starts_with(&sel1[..sel1.len().min(4)]), "고르기가 늘어난다 (nvim={nvim}): {sel1:?} → {sel2:?}");
+        // 때가 안 됐으면 아무것도 하지 않는다
+        crate::mouse::autoscroll(&mut t.st, Some(&mut t.h), at - Duration::from_millis(1));
+        assert_eq!(t.st.wins.view(WinName::TRANSCRIPT).top, top2);
+        // 멀리(창 밑 4칸) 두면 한 번에 4줄
+        let far = (p.0, r.y + r.height + 3);
+        mouse(&mut t, K::Drag(MouseButton::Left), far, at);
+        assert_eq!(t.st.wins.view(WinName::TRANSCRIPT).top, top2 + 4, "멀수록 빠르게 (nvim={nvim})");
+        // 끝까지 넘기면 타이머가 멈춘다
+        for _ in 0..100 {
+            let Some(due) = t.st.mouse.deadline() else { break };
+            crate::mouse::autoscroll(&mut t.st, Some(&mut t.h), due);
+            t.frame();
+        }
+        assert_eq!(t.st.mouse.deadline(), None, "넘길 것이 없으면 멈춘다 (nvim={nvim})");
+        let sel = body_selection(&t.st).unwrap_or_default();
+        assert!(sel.contains("줄59 낱말\n\n줄"), "끝 줄까지 고른다 (nvim={nvim}): {:?}", sel.chars().rev().take(20).collect::<String>());
+        // 다시 창 안으로 오면 멈추고, 놓으면 끝
+        mouse(&mut t, K::Drag(MouseButton::Left), (p.0, r.y + 1), at);
+        assert_eq!(t.st.mouse.deadline(), None);
+        mouse(&mut t, K::Drag(MouseButton::Left), below, at);
+        mouse(&mut t, K::Up(MouseButton::Left), below, at);
+        assert_eq!(t.st.mouse.deadline(), None, "놓으면 타이머가 없다 (nvim={nvim})");
+    }
+}
+
 #[test]
 fn input_click_maps_wrapped_rows() {
     let mut t = T::new(true, None, with_transcript(vec![agent("본문")]));

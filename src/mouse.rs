@@ -3,7 +3,9 @@
 //! - 누르기(단추 무엇이든)는 마우스 밑 창(맨 위 창부터)으로 포커스를 옮긴다. 플러그인의 Lua 창은 플러그인 호스트가 받는다
 //!   (조각의 `click`, 창의 `on_click(ev)`: 단추·누른 수, 그 창에서 누른 왼쪽 단추의 끌기·떼기)
 //! - 엔진 창(대화 창·입력창)의 왼쪽 단추: 한 번은 그 글자로 커서 (블록 단위 대화 창은 그 블록), 두 번은 낱말, 세 번은 줄을 고른다.
-//!   끌면 누른 글자부터 고른다. 누른 창 안에서만: 창 밖으로 끌면 가장자리에서 멈추고, 위·아래 밖이면 그쪽으로 한 줄씩 넘긴다.
+//!   끌면 누른 글자부터 고른다. 누른 창 안에서만: 창 밖으로 끌면 가장자리에서 멈추고, 위·아래 밖이면 그쪽으로 넘기며 고르기를 늘린다.
+//!   마우스를 창 밖에 멈춰 두어도 놓을 때까지 `SCROLL_EVERY`마다 넘긴다 (터미널은 마우스가 움직일 때만 알린다: 엔진의 타이머로,
+//!   `deadline`·`autoscroll`). 창에서 멀수록 한 번에 많이 (`scroll_step`). 넘길 것이 없으면 타이머를 멈춘다
 //!   조작 플러그인이 그 종류의 visual 모드를 정의했으면(nvim 조작) 그 모드로 남고 `y`로 복사한다. 아니면(모드 없는 조작) 놓을 때
 //!   클립보드로 복사하고 알린다 (고른 채 남길 자리가 없다). 엔진이 쓰지 않는 단추(오른쪽·가운데)는 그 창의 `on_click(ev)`에
 //! - 바퀴는 마우스 밑 창으로 포커스를 옮기고 `porchr.opt.mousescroll`줄(기본 3) 넘긴다. 가로 바퀴는 버린다. 포커스를 받지 않는 창
@@ -22,6 +24,14 @@ use std::time::{Duration, Instant};
 
 /// 여러 번 누르기로 치는 사이 (nvim `mousetime` 기본 500ms)
 pub const MULTI_CLICK: Duration = Duration::from_millis(500);
+
+/// 끌어 고르는 중 창 위·아래 밖에 둔 동안 넘기는 사이
+pub const SCROLL_EVERY: Duration = Duration::from_millis(80);
+
+/// 창 위·아래 밖 `dist`칸에서 한 번에 넘기는 줄 수 (멀수록 빠르게: 1칸이면 1줄, 4칸부터 4줄)
+fn scroll_step(dist: u16) -> usize {
+    (dist as usize).clamp(1, 4)
+}
 
 /// 플러그인에 넘기는 마우스 이벤트 (`ev.button`·`ev.kind`·`ev.clicks`)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +60,13 @@ pub struct Mouse {
     drag: Option<Drag>,
 }
 
+impl Mouse {
+    /// 끌어 고르는 중 창 위·아래 밖에 멈춘 동안 다음에 넘길 때 (App::deadline → `autoscroll`)
+    pub fn deadline(&self) -> Option<Instant> {
+        self.drag.as_ref().and_then(|d| d.scroll_due)
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Drag {
     win: WinName,
@@ -64,6 +81,8 @@ struct Drag {
     word: Option<((usize, usize), (usize, usize))>,
     /// 고르는 중인가와, 고르기를 조작 플러그인의 visual 모드가 맡았나 (아니면 놓을 때 복사)
     selecting: Option<bool>,
+    /// 마지막 칸이 엔진 창 위·아래 밖이면 다음에 넘길 때 (놓거나 창 안으로 오면 None)
+    scroll_due: Option<Instant>,
 }
 
 /// 마우스 이벤트 하나 (App::handle_mouse가 처음 실행 창·확인 창·찾기 줄이 없을 때 부른다)
@@ -71,7 +90,7 @@ pub fn handle(st: &mut UiState, plugin: Option<&mut PluginHost>, ev: &MouseEvent
     let (x, y) = (ev.column, ev.row);
     match ev.kind {
         MouseEventKind::Down(b) => press(st, plugin, b, x, y, now),
-        MouseEventKind::Drag(MouseButton::Left) => drag(st, plugin, x, y),
+        MouseEventKind::Drag(MouseButton::Left) => drag(st, plugin, x, y, now),
         MouseEventKind::Up(MouseButton::Left) => release(st, plugin, x, y),
         MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => wheel(st, plugin, ev.kind == MouseEventKind::ScrollDown, x, y),
         // 가로 바퀴, 움직이기, 다른 단추의 끌기·떼기는 버린다
@@ -184,7 +203,7 @@ fn press(st: &mut UiState, mut plugin: Option<&mut PluginHost>, b: MouseButton, 
         if let Some(p) = plugin {
             effects.extend(p.mouse_lua(st, win, x, y, ev));
         }
-        st.mouse.drag = Some(Drag { win, last: (x, y), ev, lua: true, anchor: None, word: None, selecting: None });
+        st.mouse.drag = Some(Drag { win, last: (x, y), ev, lua: true, anchor: None, word: None, selecting: None, scroll_due: None });
         return effects;
     }
     // 엔진 창 (대화 창·입력창·엔진의 최소판 답 고르기)
@@ -195,7 +214,7 @@ fn press(st: &mut UiState, mut plugin: Option<&mut PluginHost>, b: MouseButton, 
         return effects;
     }
     let Some(pos) = text_pos(st, win, x, y) else { return effects };
-    let mut drag = Drag { win, last: (x, y), ev, lua: false, anchor: Some(pin(st, win, pos)), word: None, selecting: None };
+    let mut drag = Drag { win, last: (x, y), ev, lua: false, anchor: Some(pin(st, win, pos)), word: None, selecting: None, scroll_due: None };
     put_cursor(st, win, pos);
     if clicks >= 2 {
         let kind = if clicks == 2 { VisualKind::Char } else { VisualKind::Line };
@@ -306,7 +325,7 @@ fn selected(st: &UiState, win: WinName) -> Option<(usize, usize, bool)> {
     }
 }
 
-fn drag(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16) -> Vec<Effect> {
+fn drag(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16, now: Instant) -> Vec<Effect> {
     let Some(mut d) = st.mouse.drag.clone() else { return vec![] };
     if d.last == (x, y) {
         return vec![];
@@ -319,17 +338,51 @@ fn drag(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16) -> Ve
             None => vec![],
         };
     }
-    let Some(r) = text_rect(st, d.win) else { return vec![] };
-    // 창 위·아래 밖으로 끌면 그쪽으로 한 줄 (누른 블록 표시는 그대로: 바퀴와 달리 누른 블록이 고른 블록이다)
-    let pinned = st.block_pinned;
-    if y < r.y {
-        st.wheel(d.win, false, 1);
-    } else if y >= r.y + r.height {
-        st.wheel(d.win, true, 1);
+    extend(st, plugin, d, now);
+    vec![]
+}
+
+/// 끌어 고르는 중 마우스가 창 위·아래 밖에 멈춰 있다: 타이머(`Mouse::deadline`)가 되면 그쪽으로 넘기고 고르기를 늘린다
+pub fn autoscroll(st: &mut UiState, plugin: Option<&mut PluginHost>, now: Instant) {
+    let Some(d) = st.mouse.drag.clone() else { return };
+    if d.lua || d.scroll_due.is_none_or(|due| now < due) {
+        return;
     }
-    st.block_pinned = pinned;
-    let Some(pos) = text_pos(st, d.win, x, y) else { return vec![] };
-    let Some(anchor) = d.anchor.map(|a| unpin(st, d.win, a)) else { return vec![] };
+    extend(st, plugin, d, now);
+}
+
+/// 엔진 창에서 끈 칸 `d.last`까지 고르기를 늘린다. 창 위·아래 밖이면 먼저 그쪽으로 넘긴다: 처음 나갔을 때와 그 뒤 `SCROLL_EVERY`마다
+/// (밖에서 움직인 이벤트마다가 아니다: 넘기는 빠르기가 마우스를 움직이는 빠르기에 따르지 않게)
+fn extend(st: &mut UiState, plugin: Option<&mut PluginHost>, mut d: Drag, now: Instant) {
+    let (x, y) = d.last;
+    let Some(r) = text_rect(st, d.win) else {
+        // 창이 없어졌다 (세션을 바꾸는 등): 더 넘기지 않는다
+        d.scroll_due = None;
+        st.mouse.drag = Some(d);
+        return;
+    };
+    let dist = if y < r.y {
+        Some((false, r.y - y))
+    } else if y >= r.y + r.height {
+        Some((true, y - (r.y + r.height) + 1))
+    } else {
+        None
+    };
+    match dist {
+        Some((down, dist)) if d.scroll_due.is_none_or(|due| now >= due) => {
+            // 누른 블록 표시는 그대로 (바퀴와 달리 누른 블록이 고른 블록이다). 넘길 것이 없으면(끝) 타이머를 멈춘다
+            let (pinned, top) = (st.block_pinned, st.wins.view(d.win).top);
+            st.wheel(d.win, down, scroll_step(dist));
+            st.block_pinned = pinned;
+            d.scroll_due = (st.wins.view(d.win).top != top).then(|| now + SCROLL_EVERY);
+        }
+        Some(_) => {}
+        None => d.scroll_due = None,
+    }
+    // 고르기를 늘리지 못해도 (빈 대화 창 등) 타이머 자리는 남긴다
+    st.mouse.drag = Some(d.clone());
+    let Some(pos) = text_pos(st, d.win, x, y) else { return };
+    let Some(anchor) = d.anchor.map(|a| unpin(st, d.win, a)) else { return };
     if d.selecting.is_none() {
         // 한 번 누른 뒤 처음 끌기: 누른 글자에서 고르기를 시작한다
         d.selecting = Some(start_select(st, plugin, d.win, VisualKind::Char));
@@ -345,7 +398,6 @@ fn drag(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16) -> Ve
     };
     set_visual(st, d.win, a, c, kind);
     st.mouse.drag = Some(d);
-    vec![]
 }
 
 /// e 바로 앞 글자 자리 (고른 범위 `[s, e)`의 끝 글자)
