@@ -465,6 +465,7 @@ AgentBusy = { link = "Warn", bold = false }  # 따라가면서 조금 바꾼다
 | `float` | `win = "transcript"`일 때만: `"left"`·`"right"`면 대화 글이 비켜 흐르는 그림 상자가 된다 (아래). `set`에서 `false`면 보통 놓기로 돌아간다 |
 | `anchor` | `float`일 때: 상자가 대화 글 어디에 붙나. `"end"`(기본: 상자 아래 끝이 대화 마지막 줄), `"start"`(대화 첫 줄), 이벤트 `seq`(그 이벤트가 든 블록의 첫 줄, `porchr.transcript.current_block().seq` 같은 것) |
 | `session` | `seq`에 붙일 때: 그 세션을 볼 때만 상자를 보인다 (seq는 세션마다 따로다). 없으면 그 seq가 있는 어느 세션이든 |
+| `clear` | `seq`·`"start"`에 붙일 때: `true`면 그 블록이 상자 아래 끝까지 차지한다. 다음 블록은 상자 밑 한 줄 뒤에서 시작하고 (그 사이는 빈 줄), 대화 끝 블록이면 대화가 상자 아래 끝까지 늘어난다. 기본 `false`: 다음 블록 글도 상자를 비켜 감긴다 |
 
 `support().mode`:
 

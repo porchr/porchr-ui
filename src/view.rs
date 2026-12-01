@@ -1665,7 +1665,7 @@ fn float_wants(s: &UiState, w: usize, ranges: &[(usize, usize)]) -> Vec<crate::b
                 None => ((cols as u64 * cw as u64 * p.pic.height as u64).div_ceil((p.pic.width.max(1) as u64) * ch as u64)).min(max as u64) as u16,
             }
             .clamp(1, max);
-            Some(Want { key: p.id, side, cols: cols as usize, rows: rows as usize, at })
+            Some(Want { key: p.id, side, cols: cols as usize, rows: rows as usize, at, clear: p.clear })
         })
         .collect()
 }

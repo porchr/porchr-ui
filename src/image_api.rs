@@ -12,6 +12,7 @@
 //!   대화 창(`win = "transcript"`)에서만 `float`(`"left"`·`"right"`): 대화 글이 비켜 흐르는 그림 상자 (boxflow.rs). 상자는 대화 글 안에 붙는다:
 //!   `anchor`(`"end"` 기본: 상자 아래 끝이 대화 마지막 줄, `"start"`: 대화 첫 줄, seq 번호: 그 이벤트가 든 블록의 첫 줄)와 `session`(seq를 줄 때
 //!   그 세션을 볼 때만, 없으면 어느 세션이든). `row`·`col`은 쓰지 않는다. `width` 기본 `"25%"`, `height` 기본은 그 폭에 그림 비율대로.
+//!   `clear = true`면 붙은 블록이 상자 아래 끝까지 차지한다 (다음 블록은 상자 밑 한 줄 뒤에서, `anchor`가 seq·`"start"`일 때만).
 //!   `set(id, { float = false })`는 상자를 끈다 (보통 놓기로)
 //! - `porchr.image.set(id, opts)` → 있었나 (준 칸만 바꾼다), `porchr.image.remove(id)` → 있었나
 //! - `porchr.image.support()` → `{ mode = "kitty"·"tmux"·"none", under_text, cell = { width, height } | nil }`
@@ -86,6 +87,8 @@ pub struct Placement {
     pub anchor: Anchor,
     /// `anchor`가 seq일 때 그 세션에서만 (없으면 어느 세션이든)
     pub session: Option<String>,
+    /// 붙은 블록이 상자 아래 끝까지 차지한다 (다음 블록은 상자 밑에서)
+    pub clear: bool,
     owner: Option<usize>,
 }
 
@@ -288,6 +291,13 @@ fn apply(p: &mut Placement, t: &Table, panels: &Panels) -> mlua::Result<()> {
                     other => return Err(rt(t!("image.bad_value", key = "anchor", value = other.type_name()))),
                 }
             }
+            "clear" => {
+                p.clear = match &v {
+                    LuaValue::Nil => false,
+                    LuaValue::Boolean(b) => *b,
+                    other => return Err(rt(t!("image.bad_value", key = "clear", value = other.type_name()))),
+                }
+            }
             "session" => {
                 p.session = match &v {
                     LuaValue::Nil => None,
@@ -360,7 +370,7 @@ pub fn install(lua: &Lua, porchr: &Table, images: &Rc<RefCell<Images>>, panels: 
             let mut g = im.borrow_mut();
             g.next_place += 1;
             let owner = g.owner();
-            let mut p = Placement { id: g.next_place, pic, win: WinName::TRANSCRIPT, row: 0, col: 0, width: None, height: None, fit: Fit::Contain, z: 0, float: None, anchor: Anchor::End, session: None, owner };
+            let mut p = Placement { id: g.next_place, pic, win: WinName::TRANSCRIPT, row: 0, col: 0, width: None, height: None, fit: Fit::Contain, z: 0, float: None, anchor: Anchor::End, session: None, clear: false, owner };
             apply(&mut p, &opts, &pn.borrow())?;
             let id = p.id;
             g.places.insert(id, p);
@@ -534,7 +544,7 @@ mod tests {
         assert!(images.borrow().live().is_empty());
     }
 
-    /// 그림 상자: float·anchor·session을 읽고, float는 대화 창에서만
+    /// 그림 상자: float·anchor·session·clear를 읽고, float는 대화 창에서만
     #[test]
     fn lua_float_fields() {
         let root = crate::testdir::TestDir::new("image-float");
@@ -544,7 +554,7 @@ mod tests {
             r#"
             IMG = assert(porchr.image.load("pic.png"))
             A = porchr.image.place(IMG, { win = "transcript", float = "right", width = 10 })
-            B = porchr.image.place(IMG, { win = "transcript", float = "left", anchor = 42, session = "s1", height = 3 })
+            B = porchr.image.place(IMG, { win = "transcript", float = "left", anchor = 42, session = "s1", height = 3, clear = true })
             C = porchr.image.place(IMG, { win = "transcript", float = "left", anchor = "start" })
             OK1, ERR1 = pcall(porchr.image.place, IMG, { win = "input", float = "right" })
             ERR1 = tostring(ERR1)
@@ -552,6 +562,7 @@ mod tests {
             OK3 = pcall(porchr.image.place, IMG, { win = "transcript", float = "right", anchor = "middle" })
             OK4 = pcall(porchr.image.place, IMG, { win = "transcript", float = "right", anchor = -1 })
             OK5 = pcall(porchr.image.set, A, { win = "input" })
+            OK6 = pcall(porchr.image.set, A, { clear = "yes" })
             SET = porchr.image.set(C, { float = nil, anchor = "end" })
             D = porchr.image.place(IMG, { win = "transcript", float = "right" })
             OFF = porchr.image.set(D, { float = false })
@@ -560,17 +571,22 @@ mod tests {
         .exec()
         .unwrap();
         let g = lua.globals();
-        for k in ["OK1", "OK2", "OK3", "OK4", "OK5"] {
+        for k in ["OK1", "OK2", "OK3", "OK4", "OK5", "OK6"] {
             assert!(!g.get::<bool>(k).unwrap(), "{k}는 오류");
         }
         assert!(g.get::<String>("ERR1").unwrap().contains("transcript"));
         assert!(g.get::<bool>("SET").unwrap() && g.get::<bool>("OFF").unwrap());
         use crate::boxflow::Side;
         let im = images.borrow();
-        let p: Vec<(Option<Side>, Anchor, Option<String>)> = im.placements().map(|p| (p.float, p.anchor, p.session.clone())).collect();
+        let p: Vec<(Option<Side>, Anchor, Option<String>, bool)> = im.placements().map(|p| (p.float, p.anchor, p.session.clone(), p.clear)).collect();
         assert_eq!(
             p,
-            vec![(Some(Side::Right), Anchor::End, None), (Some(Side::Left), Anchor::Seq(42), Some("s1".into())), (Some(Side::Left), Anchor::End, None), (None, Anchor::End, None)],
+            vec![
+                (Some(Side::Right), Anchor::End, None, false),
+                (Some(Side::Left), Anchor::Seq(42), Some("s1".into()), true),
+                (Some(Side::Left), Anchor::End, None, false),
+                (None, Anchor::End, None, false)
+            ],
             "set에서 nil 칸은 바꾸지 않는다 (pairs에 없다), false는 상자를 끈다, 오류면 그대로"
         );
     }

@@ -465,6 +465,7 @@ Pictures in windows, drawn with the kitty graphics protocol. porchr-ui sends the
 | `float` | Only with `win = "transcript"`: `"left"` or `"right"` makes the image a box the conversation text flows around (below). In `set`, `false` makes it a plain placement again |
 | `anchor` | With `float`: where the box sits in the conversation. `"end"` (default: the box's bottom is the conversation's last line), `"start"` (its first line), or an event `seq` (the first line of the block that holds that event, like `porchr.transcript.current_block().seq`) |
 | `session` | With a `seq` anchor: show the box only while that session is viewed (a seq belongs to one session). Without it, in any viewed session that has that seq |
+| `clear` | With a `seq` or `"start"` anchor: `true` makes the block take up the space down to the box's bottom. The next block starts one line below the box (blank lines in between), and if it's the last block, the conversation grows down to the box's bottom. Default `false`: the next block's text also flows around the box |
 
 `support().mode`:
 
