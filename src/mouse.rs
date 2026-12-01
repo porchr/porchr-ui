@@ -342,10 +342,17 @@ fn drag(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16, now: 
     vec![]
 }
 
-/// 끌어 고르는 중 마우스가 창 위·아래 밖에 멈춰 있다: 타이머(`Mouse::deadline`)가 되면 그쪽으로 넘기고 고르기를 늘린다
+/// 끌어 고르는 중 마우스가 창 위·아래 밖에 멈춰 있다: 타이머(`Mouse::deadline`)가 되면 그쪽으로 넘기고 고르기를 늘린다.
+/// 마우스를 받지 않는 동안(처음 실행 창·찾기 줄·확인 창이 떠 있다, `porchr.opt.mouse = false`)은 놓기도 오지 않으니 멈춘다
 pub fn autoscroll(st: &mut UiState, plugin: Option<&mut PluginHost>, now: Instant) {
     let Some(d) = st.mouse.drag.clone() else { return };
     if d.lua || d.scroll_due.is_none_or(|due| now < due) {
+        return;
+    }
+    if st.overlay_open() || plugin.as_deref().is_some_and(|p| !p.mouse) {
+        if let Some(d) = st.mouse.drag.as_mut() {
+            d.scroll_due = None;
+        }
         return;
     }
     extend(st, plugin, d, now);

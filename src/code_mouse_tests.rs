@@ -434,6 +434,13 @@ fn drag_held_past_the_edge_keeps_scrolling_on_the_timer() {
         // 다시 창 안으로 오면 멈추고, 놓으면 끝
         mouse(&mut t, K::Drag(MouseButton::Left), (p.0, r.y + 1), at);
         assert_eq!(t.st.mouse.deadline(), None);
+        // 위로 나간 채 처음 실행 창이 뜨면(마우스를 받지 않아 놓기가 오지 않는다) 넘기지 않고 멈춘다
+        mouse(&mut t, K::Drag(MouseButton::Left), (p.0, r.y.saturating_sub(1)), at);
+        let (due, top) = (t.st.mouse.deadline().expect("창 밖이면 타이머"), t.st.wins.view(WinName::TRANSCRIPT).top);
+        t.st.setup.open = true;
+        crate::mouse::autoscroll(&mut t.st, Some(&mut t.h), due);
+        assert_eq!((t.st.mouse.deadline(), t.st.wins.view(WinName::TRANSCRIPT).top), (None, top), "처음 실행 창이 떠 있는 동안은 멈춘다 (nvim={nvim})");
+        t.st.setup.open = false;
         mouse(&mut t, K::Drag(MouseButton::Left), below, at);
         mouse(&mut t, K::Up(MouseButton::Left), below, at);
         assert_eq!(t.st.mouse.deadline(), None, "놓으면 타이머가 없다 (nvim={nvim})");
