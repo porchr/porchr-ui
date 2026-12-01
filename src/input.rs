@@ -692,6 +692,12 @@ impl TextInput {
 
     fn motion_inner(&mut self, m: Motion, count: Option<usize>, normal: bool) {
         let want = self.col_want();
+        let moved = edit::motion(&self.text, self.cursor, m, count, want, self.wrap_width);
+        // INSERT의 ← →는 줄 안에서만 (porchr-nvim, nvim 기본 whichwrap=b,s). 못 가면(줄 끝·처음) 아무것도 하지 않는다: 실행 취소도 끊지 않는다
+        // (nvim ins_left·ins_right는 못 가면 start_arrow를 부르지 않는다)
+        if !normal && moved.is_none() && matches!(m, Motion::Left | Motion::Right) {
+            return;
+        }
         if !normal {
             self.log_move();
         }
@@ -700,7 +706,6 @@ impl TextInput {
             self.want_col = None;
             return;
         }
-        let moved = edit::motion(&self.text, self.cursor, m, count, want, self.wrap_width);
         if let Some(q) = moved {
             self.cursor = q;
             self.want_col = match m {
@@ -2475,6 +2480,36 @@ mod tests {
         assert_eq!((marks(&lines[0]), marks(&lines[2])), ("-a+bcd".into(), "+가나다".into()));
         t.visual_stop();
         assert!(t.layout_marked(20).0.iter().flatten().all(|(_, m)| *m == Mark::None));
+    }
+
+    /// INSERT의 ← → 이동(porchr-nvim): 줄 안에서만, 못 가면 실행 취소를 끊지 않는다 (nvim ins_left·ins_right). 간 이동은 끊는다
+    #[test]
+    fn insert_left_right_stay_in_the_line_and_a_failed_move_keeps_the_undo() {
+        let mut t = TextInput::default();
+        t.set_text("ab\ncd");
+        t.cursor = 2;
+        t.begin_insert();
+        t.insert_char('x');
+        t.motion(Motion::Right, None, false);
+        t.motion(Motion::Right, None, false);
+        assert_eq!(t.cursor, 3, "줄 끝에서 멈춘다");
+        t.insert_char('y');
+        t.end_insert();
+        assert_eq!(t.text(), "abxy\ncd");
+        assert!(t.undo());
+        assert_eq!(t.text(), "ab\ncd", "못 간 →는 실행 취소를 끊지 않는다");
+        t.cursor = 3;
+        t.begin_insert();
+        t.motion(Motion::Left, None, false);
+        t.motion(Motion::Left, None, false);
+        assert_eq!(t.cursor, 3, "줄 처음에서 멈춘다");
+        t.insert_char('z');
+        t.motion(Motion::Right, None, false);
+        t.insert_char('w');
+        t.end_insert();
+        assert_eq!(t.text(), "ab\nzcwd");
+        assert!(t.undo());
+        assert_eq!(t.text(), "ab\nzcd", "간 →는 실행 취소를 끊는다");
     }
 
     #[test]
