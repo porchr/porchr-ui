@@ -135,8 +135,9 @@ fn without_the_plugin_the_engine_draws_a_minimal_line() {
     assert!(!scr.contains("✻ Worked") && !scr.contains("✻ Ended"), "{scr}");
 }
 
-/// theme 플러그인의 옵션 background: 대화 창·입력창 글 아래(z = -1)에 창을 채우게(cover) 놓는다. 글 아래 그림을 그리지 않는 곳
-/// (시험은 그리는 길 none)에서도 놓아 두고 한 번 알린다. 없는 파일은 알린다
+/// theme 플러그인의 옵션 background: 대화 창·입력창 글 아래에 창을 채우게(cover) 놓는다. 테마 바탕(Normal)을 칠하지 않으면 바탕색이 있는 칸
+/// 밑(z = -1073741825: 고르기·찾기 바탕이 그림 위에), 칠하면 글 바로 밑(z = -1). 테마를 바꾸면 포커스가 옮을 때 다시 본다.
+/// 글 아래 그림을 그리지 않는 곳(시험은 그리는 길 none)에서도 놓아 두고 한 번 알린다. 없는 파일은 알린다
 #[test]
 fn background_option_places_images_under_the_text() {
     let dir = crate::testdir::TestDir::new("code-background");
@@ -147,13 +148,23 @@ fn background_option_places_images_under_the_text() {
     let mut st = UiState::new("s".into(), "/".into(), None);
     h.start(&mut st);
     h.fire_ui(&mut st, Rect::new(0, 0, 80, 24));
-    let placed: Vec<(crate::wins::WinName, i32, crate::graphics::Fit, Option<crate::boxflow::Side>)> = st.images.borrow().placements().map(|p| (p.win, p.z, p.fit, p.float)).collect();
-    assert_eq!(placed, vec![(crate::wins::WinName::TRANSCRIPT, -1, crate::graphics::Fit::Cover, None)]);
+    let placed = |st: &UiState| -> Vec<(crate::wins::WinName, i32, crate::graphics::Fit, Option<crate::boxflow::Side>)> {
+        st.images.borrow().placements().map(|p| (p.win, p.z, p.fit, p.float)).collect()
+    };
+    // 시험의 테마는 terminal (Normal에 바탕이 없다)
+    assert_eq!(placed(&st), vec![(crate::wins::WinName::TRANSCRIPT, -1073741825, crate::graphics::Fit::Cover, None)]);
     let notes: Vec<String> = st.history.iter().map(|n| n.msg.clone()).collect();
     assert!(notes.iter().any(|m| m.contains("없음.png")), "{notes:?}");
     assert!(notes.iter().any(|m| m.contains("배경 그림")), "{notes:?}");
     h.fire_ui(&mut st, Rect::new(0, 0, 90, 24));
     assert_eq!(st.images.borrow().placements().count(), 1, "화면 크기가 바뀌어도 한 번만");
+    // 바탕을 칠하는 테마로 바꾸고 포커스가 옮으면 글 바로 밑으로
+    assert!(st.set_theme("catppuccin-mocha"));
+    st.set_focus(crate::wins::WinName::TRANSCRIPT);
+    h.fire_ui(&mut st, Rect::new(0, 0, 90, 24));
+    let z = placed(&st)[0].1;
+    crate::theme::set_current(crate::theme::test_terminal());
+    assert_eq!(z, -1, "칠하는 테마면 글 바로 밑");
 }
 
 /// 질문에 붙인 그림 상자 (images.lua): 높이는 옵션 칸 수(기본 4), 폭은 그림 비율대로 (칸 크기를 모르면 1:2), 대화 창 폭의 1/3까지.
