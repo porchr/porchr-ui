@@ -454,6 +454,16 @@ i<C-Home>x<Esc>	a\n|b
 i<C-End>x<Esc>	|a\nb
 ia<Left>b<Esc>	|x
 ia<Right>b<Esc>	|xy
+# INSERT·REPLACE의 ← →는 줄 안에서만 (nvim 기본 whichwrap=b,s: 줄 끝·처음에서 멈춘다, 못 간 →는 실행 취소를 끊지 않는다)
+Ad<Right>e<Esc>	ab|cd\nefgh
+i<Right><Right><Right>x<Esc>	a|b\ncd
+A<Right>x<Esc>	ab\ncd|
+i<Left>x<Esc>	ab\n|cd
+i<Left><Left>x<Esc>	ab\nc|d
+o<Left>x<Esc>	ab|\ncd
+Ra<Right><Right>b<Esc>	x|y\nzw
+R<Left>b<Esc>	ab\n|cd
+Ax<Right><Right>y<Esc>u	a|b\ncd
 ia<Del><Esc>	|xy
 A<Home>a<Esc>	  x|y
 i<End>a<Esc>	|xy
