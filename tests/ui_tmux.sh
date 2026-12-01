@@ -4122,14 +4122,17 @@ ui "$IMN"
 export PATH="$PATH_KEEP"
 wait_for "┌ 입력 ─" || fail "normal 조작 (입력창 그림)"
 keys C-v; wait_for "\[Image #1\]" || fail "normal 조작 Ctrl+V: 클립보드의 그림 파일을 [Image #1]로"
+# Finder에서 여러 파일을 복사했으면 파일마다 (osascript가 줄마다 file:<경로>)
+printf 'file:%s\nfile:%s\n' "$TMP/blue.png" "$IMGD/red 1.png" > "$TMP/clip.out"
+keys C-v; wait_for "\[Image #1\]\[Image #2\] \[Image #3\]" || fail "여러 그림 파일은 파일마다 [Image #N]"
 clip_none
 keys C-v; wait_for "클립보드에 그림이 없다" || fail "클립보드에 그림이 없으면 알림"
-has "\[Image #2\]" && fail "그림이 없으면 자리 글을 넣지 않는다"
+has "\[Image #4\]" && fail "그림이 없으면 자리 글을 넣지 않는다"
 keys C-u; text "글만 보낸다"; keys Enter
 wait_for "$TE" || fail "턴이 끝나야 한다 (자리 글을 지운 질문)"
 [ "$(sent_blocks "$IMN")" = "text 글만 보낸다" ] || fail "자리 글을 지운 그림은 보내지 않는다: $(sent_blocks "$IMN")"
 [ -e "$PORCHR_STATE_DIR/sessions/$IMN/images" ] && fail "그림 없는 질문은 images/를 만들지 않는다"
-pass "입력창 그림: normal 조작 Ctrl+V (클립보드의 그림 파일), 그림이 없으면 알림, 자리 글을 지우면 글만"
+pass "입력창 그림: normal 조작 Ctrl+V (클립보드의 그림 파일, 여러 파일은 파일마다), 그림이 없으면 알림, 자리 글을 지우면 글만"
 keys C-c; keys C-c; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
