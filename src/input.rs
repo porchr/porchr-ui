@@ -881,11 +881,12 @@ impl TextInput {
     /// 줄 단위 visual 연산의 시작 자리 (nvim oap->start): 고르기를 시작한 줄의 처음과 커서 중 앞의 것
     /// (위로 골랐으면 커서 그대로, 아래로 골랐거나 한 줄이면 줄 처음). `.`가 되풀이하는 고르기면 커서에서 고른 자리 그대로
     fn visual_lines_at(&self, anchor: Option<usize>) -> usize {
-        let a = anchor
-            .map(|p| p.min(self.text.len()))
-            .map(|p| if self.visual_redo { p } else { edit::line_start(&self.text, p) })
-            .unwrap_or(self.cursor);
-        a.min(self.cursor)
+        let a = anchor.map(|p| p.min(self.text.len()));
+        // `.`의 고르기는 커서에서 아래로 (한 줄이면 커서는 줄 처음이다): 커서를 누른 자리 그대로
+        if let (true, Some(p)) = (self.visual_redo, a) {
+            return p;
+        }
+        a.map(|p| edit::line_start(&self.text, p)).unwrap_or(self.cursor).min(self.cursor)
     }
 
     /// 줄 단위 visual 바꾸기·지우기: 시작 자리에서 실행 취소 기록을 시작한다
@@ -920,11 +921,16 @@ impl TextInput {
         // 커서가 갈 곳: 고른 곳 처음 (줄 단위면 첫 줄 처음)
         let start = if linewise { s } else { self.visual.map(|(a, _)| a.min(self.cursor)).unwrap_or(s) };
         let at = self.visual_lines_at(self.visual.map(|(a, _)| a));
+        // > <: 끝난 뒤 커서는 첫 줄의 세로 이동이 지킬 열 (nvim coladvance(curswant))
+        let want = self.col_want();
         self.end_visual();
         if matches!(op, Operator::ShiftRight | Operator::ShiftLeft) {
             let (a, b) = (edit::line_of(&self.text, s), edit::line_of(&self.text, if linewise { e } else { e.saturating_sub(1).max(s) }));
-            let col = self.vcol(start);
+            let col = want;
+            // 실행 취소는 연산자 시작 자리로 (줄 단위면 첫 줄 처음이나 위로 고른 커서, 글자 단위면 고른 곳 처음)
+            self.undo_at = Some(if linewise { at } else { start });
             self.shift_lines(a, b, op == Operator::ShiftRight, count.unwrap_or(1).max(1));
+            self.undo_at = None;
             self.cursor = self.pos_at_vcol(edit::nth_line_start(&self.text, a), col);
             self.clamp_normal();
             return (None, false);

@@ -1646,3 +1646,17 @@ Vjd	ab|cd\nef\ngh\nij
 jVkd	ab\ncd|ef\ngh\nij
 Az<Esc>ujg+dd	|abcdefgh\nxy\nabcdefgh
 Az<Esc>ujg+ccq<Esc>u	|abcdefgh\nxy
+Vdl.u	  ab\n  cd\n  ef
+VUjl.	|abcd\nefgh
+VUjll.u	|abcd\nefgh
+V>j.u	|abcd\nefgh
+V>	ab|cd
+Vj<	    ab|cd\n    ef
+vl>	ab|cd
+vj>	ab|cd\nef
+$V>	ab|cd
+jVk>	    ab\n    cd|ef
+vh>	ab|cd
+Vj>u	ab|cd\nef
+jVk>u	    ab\n    cd|ef
+vl>u	ab|cd
