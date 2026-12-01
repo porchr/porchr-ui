@@ -86,6 +86,8 @@ pub struct Flowed {
     /// 먼저 감은 줄 번호 → 다시 놓은 줄 번호 (논리 줄의 첫 줄과 끝(`len`)에서 맞다: 블록 경계는 늘 논리 줄 처음이다)
     pub map: Vec<usize>,
     pub placed: Vec<Placed>,
+    /// `clear` 상자 밑에 더한 빈 줄의 번호 (차례로). 본문 버퍼에서 커서가 서지 않는 줄이다 (글은 앞 줄 끝과 같은 자리)
+    pub pads: Vec<usize>,
 }
 
 /// 한쪽 상자가 차지하는 줄 (`b1`이 None이면 끝까지: 대화 끝 상자)
@@ -138,7 +140,7 @@ pub fn flow(rows: Vec<(ScreenRow, Option<usize>)>, owners: Vec<usize>, width: us
     if wants.is_empty() || rows.is_empty() {
         let mut map: Vec<usize> = (0..n_in).collect();
         map.push(n_in);
-        return Flowed { rows, owners, map, placed: vec![] };
+        return Flowed { rows, owners, map, placed: vec![], pads: vec![] };
     }
     let lines = logicals(&rows, &owners);
     // 대화 끝 상자는 한쪽에 하나, 양쪽 끝 상자 사이 글이 MIN_TEXT보다 좁아지면 뒤 것은 놓지 않는다 (끝 상자는 밀 곳이 없다)
@@ -262,6 +264,7 @@ fn pass(rows: &[(ScreenRow, Option<usize>)], owners: &[usize], lines: &[Logical]
 fn pad(out: &mut Flowed, n: &mut usize, to: usize, owner: usize, dry: bool) {
     while *n < to {
         if !dry {
+            out.pads.push(out.rows.len());
             out.rows.push((ScreenRow::cont(Line::raw(""), 0, ""), None));
             out.owners.push(owner);
         }
@@ -661,6 +664,7 @@ mod tests {
         assert!(row_text(&f, f.map[second]).starts_with("❯ w001"), "{:?}", row_text(&f, f.map[second]));
         assert!((1..f.map[second]).all(|i| row_text(&f, i).trim().is_empty() && f.rows[i].1.is_none()), "사이는 빈 줄");
         assert!((1..f.map[second]).all(|i| f.owners[i] == 0), "더한 빈 줄은 앞 블록에: {:?}", f.owners);
+        assert_eq!(f.pads, (2..f.map[second]).collect::<Vec<_>>(), "블록 사이 빈 줄(1) 뒤에 더한 줄");
         assert_eq!(body_text(&f.rows), before, "본문 버퍼의 글은 그대로 (더한 줄은 감겨 넘어온 빈 줄)");
         // clear가 아니면 전처럼 다음 블록이 상자 옆에 감긴다
         let f = flow(rows, owners, 60, &[Want { clear: false, ..w }]);
@@ -693,6 +697,7 @@ mod tests {
         assert_eq!(f.rows.len(), 4, "상자 높이까지");
         assert_eq!(f.map[1], 4, "블록 끝도 상자 아래 끝");
         assert_eq!(f.owners, vec![0; 4]);
+        assert_eq!(f.pads, vec![1, 2, 3]);
         assert_eq!(body_text(&f.rows), body_text(&rows));
         assert_eq!(flow(rows, vec![0], 60, &[Want { clear: false, ..w }]).rows.len(), 1);
     }

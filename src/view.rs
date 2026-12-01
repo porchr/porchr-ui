@@ -1724,14 +1724,20 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize
     }
     // 대화 창 안 그림 상자 (`porchr.image.place`의 float): 상자 옆 줄을 좁게 다시 감는다 (boxflow.rs)
     let wants = float_wants(s, w, &ranges);
+    let mut pads = vec![];
     if wants.is_empty() {
         s.flow_boxes.clear();
     } else {
         let f = crate::boxflow::flow(out, owners, w, &wants);
         ranges = ranges.into_iter().map(|(a, b)| (f.map[a], f.map[b])).collect();
-        (out, owners, s.flow_boxes) = (f.rows, f.owners, f.placed);
+        (out, owners, s.flow_boxes, pads) = (f.rows, f.owners, f.placed, f.pads);
     }
-    for ((r, _), owner) in out.iter().zip(&owners) {
+    for (i, ((r, _), owner)) in out.iter().zip(&owners).enumerate() {
+        if pads.binary_search(&i).is_ok() {
+            // clear 상자 밑에 더한 빈 줄: 글이 없고 커서가 서지 않는다
+            b.pad_row(*owner);
+            continue;
+        }
         // 앞 2칸은 블록 여백(고른 블록의 ▌)이다
         b.row(&r.content(), r.deco + 2, r.joint.as_deref(), *owner);
     }

@@ -29,6 +29,8 @@ pub struct BodyRow {
     pub deco: usize,
     /// 어느 블록인가 (블록 뒤의 빈 줄은 앞 블록)
     pub item: usize,
+    /// 커서가 서지 않는 줄 (대화 창 그림 상자 밑에 더한 빈 줄: 글은 앞 줄 끝과 같은 자리라 커서는 앞 줄에 있다). `j` `k`·화면 스크롤은 건너간다
+    pub pad: bool,
 }
 
 /// 본문 버퍼를 만든다 (view.rs). 화면 줄을 위에서부터 차례로 넣는다
@@ -52,7 +54,13 @@ impl BodyBuilder {
         }
         let start = self.text.len();
         self.text.push_str(content);
-        self.rows.push(BodyRow { start, end: self.text.len(), deco, item });
+        self.rows.push(BodyRow { start, end: self.text.len(), deco, item, pad: false });
+    }
+
+    /// 커서가 서지 않는 빈 줄 (대화 창 그림 상자 밑에 더한 줄): 글은 더하지 않는다
+    pub fn pad_row(&mut self, item: usize) {
+        let at = self.text.len();
+        self.rows.push(BodyRow { start: at, end: at, deco: 2, item, pad: true });
     }
 
     /// 만든 글 (블록 하나만 넣었으면 그 블록의 글: 찾기가 접힌 블록을 편 모양으로 찾을 때, view.rs `expanded_text`)
@@ -97,7 +105,7 @@ impl Body {
         if self.visual_range().is_some_and(|(s, e, _)| self.item_of(s) >= first || self.item_of(e) >= first) {
             self.visual_stop();
         }
-        if item < first || self.row_of(cur) + 1 == self.rows.len() {
+        if item < first || self.row_of(cur) == self.last_row() {
             return;
         }
         self.pending_item = moved(item).or_else(|| (0..item).rev().find_map(moved));
@@ -111,9 +119,30 @@ impl Body {
         self.rows.is_empty()
     }
 
-    /// p가 있는 화면 줄
+    /// p가 있는 화면 줄 (커서가 서지 않는 줄은 건너 앞 줄)
     pub fn row_of(&self, p: usize) -> usize {
-        self.rows.partition_point(|r| r.start <= p).saturating_sub(1)
+        let mut r = self.rows.partition_point(|r| r.start <= p).saturating_sub(1);
+        while r > 0 && self.rows[r].pad {
+            r -= 1;
+        }
+        r
+    }
+
+    /// 커서가 설 수 있는 맨 아래 화면 줄
+    pub fn last_row(&self) -> usize {
+        self.rows.iter().rposition(|r| !r.pad).unwrap_or(0)
+    }
+
+    /// 화면 줄 r이 커서가 서지 않는 줄이면 `down` 쪽(없으면 반대쪽)으로 가장 가까운 설 수 있는 줄
+    fn real_row(&self, r: usize, down: bool) -> usize {
+        let ok = |i: &usize| !self.rows[*i].pad;
+        let r = r.min(self.rows.len().saturating_sub(1));
+        if self.rows.get(r).is_none_or(|x| !x.pad) {
+            return r;
+        }
+        let below = (r + 1..self.rows.len()).find(ok);
+        let above = (0..r).rev().find(ok);
+        if down { below.or(above) } else { above.or(below) }.unwrap_or(r)
     }
 
     /// p가 있는 블록
@@ -203,7 +232,7 @@ impl Body {
             return;
         }
         let n = count.unwrap_or(1).max(1);
-        let (r, last) = (self.row_of(self.cursor()), self.rows.len() - 1);
+        let (r, last) = (self.row_of(self.cursor()), self.last_row());
         // 화면 줄 처음·끝·첫 글자·가운데 (`g0` `g$` `g^` `gm`): 본문은 화면 줄을 이미 안다
         let row = &self.rows[r];
         let in_row = &self.text()[row.start..row.end];
@@ -219,10 +248,22 @@ impl Body {
             self.want = None;
             return;
         }
+        // 커서가 서지 않는 줄은 세지 않고 건너간다
+        let step = |from: usize, down: bool| {
+            let mut t = from;
+            for _ in 0..n {
+                let next = if down { (t + 1..=last).find(|i| !self.rows[*i].pad) } else { (0..t).rev().find(|i| !self.rows[*i].pad) };
+                match next {
+                    Some(x) => t = x,
+                    None => break,
+                }
+            }
+            t
+        };
         let target = match (m, count) {
             // `j` `k`가 이미 화면 줄이라 `gj` `gk`도 같다
-            (Motion::Down | Motion::ScreenDown, _) => Some((r + n).min(last)),
-            (Motion::Up | Motion::ScreenUp, _) => Some(r.saturating_sub(n)),
+            (Motion::Down | Motion::ScreenDown, _) => Some(step(r, true)),
+            (Motion::Up | Motion::ScreenUp, _) => Some(step(r, false)),
             (Motion::FirstLine, None) => Some(0),
             (Motion::LastLine, None) => Some(last),
             _ => None,
@@ -257,7 +298,8 @@ impl Body {
         if self.rows.is_empty() {
             return;
         }
-        let r = r.min(self.rows.len() - 1);
+        // 커서가 서지 않는 줄이면 커서가 가던 쪽으로 (Ctrl+e는 아래, Ctrl+y는 위: 보이는 곳 밖으로 되밀리지 않게)
+        let r = self.real_row(r, r > self.row_of(self.cursor()));
         if first {
             let t = self.text();
             let p = edit::first_nonblank(t, edit::line_start(t, self.rows[r].start));
@@ -306,7 +348,7 @@ impl Body {
         }
         let first = self.rows.len().saturating_sub(height);
         if first > 0 && self.row_of(self.cursor()) < first + scrolloff {
-            let p = self.rows[self.rows.len() - 1].start;
+            let p = self.rows[self.last_row()].start;
             self.buf.set_cursor(p);
             self.want = None;
         }
@@ -323,7 +365,7 @@ impl Body {
         let lo = if top == 0 { 0 } else { (top + scrolloff).min(last) };
         let bottom = top + height.max(1) - 1;
         let hi = if bottom >= last { last } else { bottom.saturating_sub(scrolloff).max(lo) };
-        let t = r.clamp(lo, hi);
+        let t = self.real_row(r.clamp(lo, hi), r < lo);
         if t != r {
             self.buf.set_cursor(self.rows[t].start);
             self.want = None;
@@ -583,7 +625,7 @@ impl Body {
         let anchor = self.anchor(cur);
         let vis = self.buf.visual_anchor().map(|(a, k)| (self.anchor(a), k));
         let flash = self.flash.map(|(s, e, t)| (self.anchor(s), self.anchor(e), t));
-        let on_last = !self.rows.is_empty() && self.row_of(cur) + 1 == self.rows.len();
+        let on_last = !self.rows.is_empty() && self.row_of(cur) == self.last_row();
         let BodyBuilder { text, rows, item_start } = b;
         let mut p = Self::resolve(&item_start, &text, anchor);
         let mut goto_last = (follow && on_last && vis.is_none()) || self.rows.is_empty();
@@ -601,7 +643,7 @@ impl Body {
         self.rows = rows;
         self.item_start = item_start;
         // 맨 아래 줄이 바뀌었을 때만 따라간다 (열은 사용자가 정한 열, 없으면 줄 처음)
-        let last = self.rows.len().wrapping_sub(1);
+        let last = self.last_row();
         if goto_last && !self.rows.is_empty() && self.row_of(self.cursor()) != last {
             let p = self.pos_in_row(last, self.want.unwrap_or(0));
             self.buf.set_cursor(p);
@@ -745,6 +787,48 @@ mod tests {
         nb.row("답", 4, None, 3);
         b.rebuild(nb, true);
         assert_eq!(b.row_of(b.cursor()), 3, "맨 아래가 아니면 그대로");
+    }
+
+    /// 그림 상자 밑에 더한 줄(커서가 서지 않는 줄): `j` `k`는 건너가고 (전에는 `k`가 더한 줄에 걸렸다), 화면 줄로 가는 이동은
+    /// 가던 쪽의 설 수 있는 줄로, 맨 아래 따라가기는 그 위 줄을 맨 아래로 본다
+    #[test]
+    fn pad_rows_hold_no_cursor() {
+        let build = |answer: &str| {
+            let mut b = BodyBuilder::default();
+            b.row("질문", 2, None, 0); // 0
+            b.row("", 2, None, 0); // 1 블록 사이
+            b.pad_row(0); // 2
+            b.pad_row(0); // 3
+            b.row(answer, 2, None, 1); // 4
+            b.pad_row(1); // 5 대화 끝
+            b
+        };
+        let mut body = Body::default();
+        body.rebuild(build("답"), true);
+        let row = |b: &Body| b.row_of(b.cursor());
+        assert_eq!((body.last_row(), row(&body)), (4, 4), "처음에는 설 수 있는 맨 아래 줄");
+        body.motion(Motion::Up, None);
+        assert_eq!(row(&body), 1, "k는 더한 줄을 건너 블록 사이 빈 줄로");
+        body.motion(Motion::Up, None);
+        assert_eq!(row(&body), 0);
+        body.motion(Motion::Down, Some(2));
+        assert_eq!(row(&body), 4, "2j: 블록 사이 빈 줄, 답 (더한 줄은 세지 않는다)");
+        body.motion(Motion::Down, None);
+        assert_eq!(row(&body), 4, "끝의 더한 줄로 가지 않는다");
+        body.goto_row(3, false);
+        assert_eq!(row(&body), 1, "위로 가다 더한 줄이면 그 위");
+        body.goto_row(2, false);
+        assert_eq!(row(&body), 4, "아래로 가다 더한 줄이면 그 아래");
+        body.goto_row(5, false);
+        assert_eq!(row(&body), 4, "끝의 더한 줄이면 위");
+        // 맨 아래(4)에 있으면 새 글을 따라간다
+        body.rebuild(build("답 더 긴 글"), true);
+        assert_eq!(row(&body), 4);
+        let mut b = build("답");
+        b.row("", 2, None, 1);
+        b.row("다음", 2, None, 2);
+        body.rebuild(b, true);
+        assert_eq!(row(&body), 7, "새 맨 아래 줄로 따라간다");
     }
 
     /// 블록이 가운데에서 빠지면 (되감은 턴, porchr#27) 빠진 자리 뒤의 커서는 그 블록의 새 번호로, 맨 아래 줄이면 그대로 따라간다
