@@ -632,8 +632,10 @@ mod tests {
         assert_eq!(f.rows.len(), 1, "대화 줄은 늘지 않는다");
     }
 
-    /// 짧은 블록 + 블록 사이 빈 줄 + 긴 블록 (`transcript_rows` 모양: 사이 빈 줄은 앞 블록에 든다)
-    fn two_blocks(first: &str, second: &str) -> (Vec<(ScreenRow, Option<usize>)>, Vec<usize>, usize) {
+    type Rows = Vec<(ScreenRow, Option<usize>)>;
+
+    /// 짧은 블록 + 블록 사이 빈 줄 + 긴 블록 (`transcript_rows` 모양: 사이 빈 줄은 앞 블록에 든다). 줄, 줄마다 블록, 둘째 블록 첫 줄
+    fn two_blocks(first: &str, second: &str) -> (Rows, Vec<usize>, usize) {
         let mut rows = text_rows(first, 60, 0);
         let n0 = rows.len();
         rows.push((ScreenRow::plain(Line::raw("")), None));
