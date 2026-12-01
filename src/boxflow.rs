@@ -6,6 +6,9 @@
 //!   상자 옆은 좁게, 상자 아래는 다시 넓게. 상자에 걸치지 않은 줄은 그대로 둔다 (상자가 없을 때와 같은 화면)
 //! - 다시 감아도 글자는 하나도 버리지 않는다: 나눈 곳의 공백은 다음 줄의 `joint`로 남아 본문 버퍼(복사·찾기·커서)가 같은 글을 본다
 //! - 왼쪽 상자 옆 줄은 상자 폭 + 한 칸을 장식으로 앞에 둔다 (커서가 상자 위에 서지 않는다)
+//! - `clear` 상자(블록에 붙은 상자)는 그 블록이 상자 아래 끝까지 차지한다: 다음 블록은 상자 밑 한 줄(`CLEAR_GAP`) 뒤에서 시작하고 (사이는
+//!   빈 줄), 대화 끝 블록이면 대화가 상자 아래 끝까지 늘어난다 (끝을 따라가는 창에서 상자가 잘리지 않게). 더한 빈 줄은 앞 블록에 들고
+//!   앞 줄에서 감겨 넘어온 빈 줄이라 본문 버퍼의 글은 그대로다
 //! - 한쪽에 상자가 겹치면 뒤 상자를 앞 상자 아래로 민다. 양쪽 상자 사이 글이 `MIN_TEXT`보다 좁아지면 뒤 상자를 민다. 대화 끝 상자는 밀 수 없다:
 //!   한쪽에 하나, 양쪽 끝 상자 사이가 좁으면 뒤 것, 같은 쪽 끝 상자에 닿는 상자는 놓지 않는다
 //!
@@ -21,6 +24,8 @@ use unicode_segmentation::UnicodeSegmentation;
 pub const GAP: usize = 1;
 /// 상자 옆 글 폭이 이보다 좁아지면 그 상자는 놓지 않는다 (양쪽 상자가 겹치면 뒤 상자를 민다)
 pub const MIN_TEXT: usize = 10;
+/// `clear` 상자 아래 끝과 다음 블록 사이 빈 줄
+pub const CLEAR_GAP: usize = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -57,6 +62,8 @@ pub struct Want {
     pub cols: usize,
     pub rows: usize,
     pub at: At,
+    /// 붙은 블록이 상자 아래 끝까지 차지한다 (다음 블록은 상자 밑에서). 블록에 붙은 상자(`Start`·`Row`)만, 대화 끝 상자는 뜻이 없다
+    pub clear: bool,
 }
 
 /// 놓은 상자: 대화 글 줄 `top`부터 `rows`줄
@@ -79,6 +86,8 @@ pub struct Flowed {
     /// 먼저 감은 줄 번호 → 다시 놓은 줄 번호 (논리 줄의 첫 줄과 끝(`len`)에서 맞다: 블록 경계는 늘 논리 줄 처음이다)
     pub map: Vec<usize>,
     pub placed: Vec<Placed>,
+    /// `clear` 상자 밑에 더한 빈 줄의 번호 (차례로). 본문 버퍼에서 커서가 서지 않는 줄이다 (글은 앞 줄 끝과 같은 자리)
+    pub pads: Vec<usize>,
 }
 
 /// 한쪽 상자가 차지하는 줄 (`b1`이 None이면 끝까지: 대화 끝 상자)
@@ -90,6 +99,8 @@ struct Band {
     rows: usize,
     b0: usize,
     b1: Option<usize>,
+    /// `clear` 상자가 붙은 블록 (이 블록 뒤 블록은 상자 밑에서 시작한다)
+    clear_item: Option<usize>,
 }
 
 impl Band {
@@ -129,7 +140,7 @@ pub fn flow(rows: Vec<(ScreenRow, Option<usize>)>, owners: Vec<usize>, width: us
     if wants.is_empty() || rows.is_empty() {
         let mut map: Vec<usize> = (0..n_in).collect();
         map.push(n_in);
-        return Flowed { rows, owners, map, placed: vec![] };
+        return Flowed { rows, owners, map, placed: vec![], pads: vec![] };
     }
     let lines = logicals(&rows, &owners);
     // 대화 끝 상자는 한쪽에 하나, 양쪽 끝 상자 사이 글이 MIN_TEXT보다 좁아지면 뒤 것은 놓지 않는다 (끝 상자는 밀 곳이 없다)
@@ -184,16 +195,23 @@ fn pass(rows: &[(ScreenRow, Option<usize>)], owners: &[usize], lines: &[Logical]
     let mut pending = std::collections::VecDeque::from(pending);
     // 대화 끝 상자는 먼저 자리를 잡는다 (다른 상자가 그 쪽 끝 줄들과 겹치면 그 상자를 위로 당기지 않고 놓지 않는다)
     for (w, b0) in ends.iter().zip(end_b0) {
-        bands.push(Band { key: w.key, side: w.side, cols: w.cols, rows: w.rows, b0: *b0, b1: None });
+        bands.push(Band { key: w.key, side: w.side, cols: w.cols, rows: w.rows, b0: *b0, b1: None, clear_item: None });
     }
     let mut out = Flowed { map: vec![0; rows.len() + 1], ..Default::default() };
     // 낸 줄 수 (dry면 줄은 내지 않는다)
     let mut n = 0;
     for l in lines {
+        // 다른 블록에 붙은 clear 상자가 아직 이 줄 아래로 이어지면 이 블록은 그 상자 밑에서 (사이에 빈 줄)
+        if let Some(item) = rows[l.first].1 {
+            let below = bands.iter().filter(|b| b.clear_item.is_some_and(|c| c != item)).filter_map(|b| b.b1).map(|e| e + CLEAR_GAP).max();
+            let owner = out.owners.last().copied().unwrap_or(owners[l.first]);
+            pad(&mut out, &mut n, below.unwrap_or(0), owner, dry);
+        }
         let at = n;
         while pending.front().is_some_and(|(r, _)| *r <= l.first) {
-            let (_, w) = pending.pop_front().expect("front");
-            if let Some(b) = settle(&bands, w, at, width) {
+            let (r, w) = pending.pop_front().expect("front");
+            if let Some(mut b) = settle(&bands, w, at, width) {
+                b.clear_item = if w.clear { rows.get(r).and_then(|x| x.1) } else { None };
                 bands.push(b);
             }
         }
@@ -223,6 +241,11 @@ fn pass(rows: &[(ScreenRow, Option<usize>)], owners: &[usize], lines: &[Logical]
             }
         }
     }
+    // 대화 끝 블록의 clear 상자: 대화가 상자 아래 끝까지 (끝 블록에 든다)
+    if let Some(end) = bands.iter().filter(|b| b.clear_item.is_some()).filter_map(|b| b.b1).max() {
+        let owner = out.owners.last().copied().or(owners.last().copied()).unwrap_or(0);
+        pad(&mut out, &mut n, end, owner, dry);
+    }
     out.map[rows.len()] = n;
     // 밀려서 대화 끝보다 뒤로 간 상자도 놓는다: 대화 아래 빈 줄에 그리고 창 아래에서 잘린다 (짧은 대화에서 한 블록의 둘째 상자가 보이게.
     // 스크롤 범위는 늘리지 않는다)
@@ -236,6 +259,19 @@ fn pass(rows: &[(ScreenRow, Option<usize>)], owners: &[usize], lines: &[Logical]
     out
 }
 
+/// 줄 수가 `to`가 되도록 빈 줄을 더한다 (블록 사이 빈 줄처럼 블록 없이, 본문 버퍼는 `owner` 블록에). 빈 줄은 앞 줄에서 감겨 넘어온
+/// 빈 줄이라 본문 버퍼의 글은 그대로다 (복사·찾기가 같은 글을 본다)
+fn pad(out: &mut Flowed, n: &mut usize, to: usize, owner: usize, dry: bool) {
+    while *n < to {
+        if !dry {
+            out.pads.push(out.rows.len());
+            out.rows.push((ScreenRow::cont(Line::raw(""), 0, ""), None));
+            out.owners.push(owner);
+        }
+        *n += 1;
+    }
+}
+
 /// 새 상자의 줄 자리: 같은 쪽 상자와 겹치면 그 아래로, 양쪽 사이 글이 너무 좁으면 다른 쪽 상자 아래로. 끝까지 차지한 상자(대화 끝)와 부딪치면 놓지 않는다
 fn settle(bands: &[Band], w: &Want, at: usize, width: usize) -> Option<Band> {
     let mut b0 = at;
@@ -243,7 +279,7 @@ fn settle(bands: &[Band], w: &Want, at: usize, width: usize) -> Option<Band> {
         let b1 = Some(b0 + w.rows);
         let block = bands.iter().find(|b| b.overlaps(b0, b1) && (b.side == w.side || width < b.cols + w.cols + 2 * GAP + MIN_TEXT));
         match block {
-            None => return Some(Band { key: w.key, side: w.side, cols: w.cols, rows: w.rows, b0, b1 }),
+            None => return Some(Band { key: w.key, side: w.side, cols: w.cols, rows: w.rows, b0, b1, clear_item: None }),
             Some(b) => b0 = b.b1?,
         }
     }
@@ -516,7 +552,7 @@ mod tests {
         let rows = text_rows(&words(40), 50, 0);
         let before = body_text(&rows);
         let n = rows.len();
-        let f = flow(rows, vec![0; n], 50, &[Want { key: 7, side: Side::Right, cols: 10, rows: 4, at: At::Start }]);
+        let f = flow(rows, vec![0; n], 50, &[Want { key: 7, side: Side::Right, cols: 10, rows: 4, at: At::Start, clear: false }]);
         assert_eq!(f.placed, vec![Placed { key: 7, side: Side::Right, top: 0, rows: 4, cols: 10 }]);
         let w = widths(&f.rows);
         assert!(w[..4].iter().all(|x| *x <= 50 - 11), "상자 옆은 39칸 안: {w:?}");
@@ -530,7 +566,7 @@ mod tests {
     fn left_box_indents_rows() {
         let rows = text_rows(&words(30), 50, 0);
         let n = rows.len();
-        let f = flow(rows, vec![0; n], 50, &[Want { key: 1, side: Side::Left, cols: 8, rows: 3, at: At::Start }]);
+        let f = flow(rows, vec![0; n], 50, &[Want { key: 1, side: Side::Left, cols: 8, rows: 3, at: At::Start, clear: false }]);
         for (r, _) in &f.rows[..3] {
             let s: String = r.line.spans.iter().map(|s| s.content.as_ref()).collect();
             assert!(s.starts_with(&" ".repeat(9)), "{s:?}");
@@ -550,7 +586,7 @@ mod tests {
         let mut owners = vec![0; head + 1];
         owners.resize(rows.len(), 1);
         let first_block: Vec<_> = rows[..head].to_vec();
-        let f = flow(rows, owners, 50, &[Want { key: 2, side: Side::Right, cols: 12, rows: 3, at: At::End }]);
+        let f = flow(rows, owners, 50, &[Want { key: 2, side: Side::Right, cols: 12, rows: 3, at: At::End, clear: false }]);
         let n = f.rows.len();
         assert_eq!(f.placed, vec![Placed { key: 2, side: Side::Right, top: n - 3, rows: 3, cols: 12 }]);
         let w = widths(&f.rows);
@@ -564,7 +600,7 @@ mod tests {
     #[test]
     fn end_box_with_short_conversation() {
         let rows = text_rows("ok", 50, 0);
-        let f = flow(rows, vec![0], 50, &[Want { key: 3, side: Side::Left, cols: 6, rows: 5, at: At::End }]);
+        let f = flow(rows, vec![0], 50, &[Want { key: 3, side: Side::Left, cols: 6, rows: 5, at: At::End, clear: false }]);
         assert_eq!(f.placed, vec![Placed { key: 3, side: Side::Left, top: 0, rows: 5, cols: 6 }]);
         assert_eq!(f.rows.len(), 1);
     }
@@ -574,9 +610,9 @@ mod tests {
     fn boxes_on_one_side_stack() {
         let rows = text_rows(&words(80), 60, 0);
         let n = rows.len();
-        let a = Want { key: 1, side: Side::Right, cols: 8, rows: 3, at: At::Start };
-        let b = Want { key: 2, side: Side::Right, cols: 8, rows: 2, at: At::Start };
-        let c = Want { key: 3, side: Side::Left, cols: 8, rows: 2, at: At::Start };
+        let a = Want { key: 1, side: Side::Right, cols: 8, rows: 3, at: At::Start, clear: false };
+        let b = Want { key: 2, side: Side::Right, cols: 8, rows: 2, at: At::Start, clear: false };
+        let c = Want { key: 3, side: Side::Left, cols: 8, rows: 2, at: At::Start, clear: false };
         let f = flow(rows, vec![0; n], 60, &[a, b, c]);
         let top = |k| f.placed.iter().find(|p| p.key == k).map(|p| p.top);
         assert_eq!((top(1), top(2), top(3)), (Some(0), Some(3), Some(0)));
@@ -591,12 +627,79 @@ mod tests {
     #[test]
     fn box_pushed_below_a_short_conversation_is_kept() {
         let rows = text_rows("짧은 대화", 60, 0);
-        let a = Want { key: 1, side: Side::Right, cols: 8, rows: 3, at: At::Row(0) };
-        let b = Want { key: 2, side: Side::Right, cols: 8, rows: 3, at: At::Row(0) };
+        let a = Want { key: 1, side: Side::Right, cols: 8, rows: 3, at: At::Row(0), clear: false };
+        let b = Want { key: 2, side: Side::Right, cols: 8, rows: 3, at: At::Row(0), clear: false };
         let f = flow(rows, vec![0], 60, &[a, b]);
         let top = |k| f.placed.iter().find(|p| p.key == k).map(|p| p.top);
         assert_eq!((top(1), top(2)), (Some(0), Some(3)), "둘째 상자는 첫 상자 아래 (대화 끝 뒤)");
         assert_eq!(f.rows.len(), 1, "대화 줄은 늘지 않는다");
+    }
+
+    type Rows = Vec<(ScreenRow, Option<usize>)>;
+
+    /// 짧은 블록 + 블록 사이 빈 줄 + 긴 블록 (`transcript_rows` 모양: 사이 빈 줄은 앞 블록에 든다). 줄, 줄마다 블록, 둘째 블록 첫 줄
+    fn two_blocks(first: &str, second: &str) -> (Rows, Vec<usize>, usize) {
+        let mut rows = text_rows(first, 60, 0);
+        let n0 = rows.len();
+        rows.push((ScreenRow::plain(Line::raw("")), None));
+        rows.extend(text_rows(second, 60, 1));
+        let owners = (0..rows.len()).map(|i| usize::from(i > n0)).collect();
+        (rows, owners, n0 + 1)
+    }
+
+    fn row_text(f: &Flowed, i: usize) -> String {
+        f.rows[i].0.line.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    /// clear 상자: 다음 블록은 상자 밑 한 줄 뒤에서. 더한 빈 줄은 앞 블록에 들고, 글은 하나도 바뀌지 않는다
+    #[test]
+    fn clear_box_pushes_the_next_block_below_it() {
+        let (rows, owners, second) = two_blocks("짧은 질문", &words(40));
+        let before = body_text(&rows);
+        let w = Want { key: 1, side: Side::Right, cols: 8, rows: 4, at: At::Row(0), clear: true };
+        let f = flow(rows.clone(), owners.clone(), 60, std::slice::from_ref(&w));
+        assert_eq!(f.placed.iter().map(|p| p.top).collect::<Vec<_>>(), vec![0]);
+        // 상자 줄 0~3, 빈 줄 4, 다음 블록은 5부터
+        assert_eq!(f.map[second], 4 + CLEAR_GAP, "다음 블록 첫 줄");
+        assert!(row_text(&f, f.map[second]).starts_with("❯ w001"), "{:?}", row_text(&f, f.map[second]));
+        assert!((1..f.map[second]).all(|i| row_text(&f, i).trim().is_empty() && f.rows[i].1.is_none()), "사이는 빈 줄");
+        assert!((1..f.map[second]).all(|i| f.owners[i] == 0), "더한 빈 줄은 앞 블록에: {:?}", f.owners);
+        assert_eq!(f.pads, (2..f.map[second]).collect::<Vec<_>>(), "블록 사이 빈 줄(1) 뒤에 더한 줄");
+        assert_eq!(body_text(&f.rows), before, "본문 버퍼의 글은 그대로 (더한 줄은 감겨 넘어온 빈 줄)");
+        // clear가 아니면 전처럼 다음 블록이 상자 옆에 감긴다
+        let f = flow(rows, owners, 60, &[Want { clear: false, ..w }]);
+        assert_eq!(f.map[second], second, "clear가 아니면 줄을 더하지 않는다");
+    }
+
+    /// 블록이 상자보다 길면 줄을 더하지 않는다. 한 블록의 상자 둘은 둘 다 지난 뒤에서
+    #[test]
+    fn clear_boxes_stack_and_long_blocks_are_untouched() {
+        let (rows, owners, _) = two_blocks(&words(60), &words(10));
+        let w = Want { key: 1, side: Side::Right, cols: 8, rows: 2, at: At::Row(0), clear: true };
+        let f = flow(rows.clone(), owners.clone(), 60, std::slice::from_ref(&w));
+        let plain = flow(rows.clone(), owners.clone(), 60, &[Want { clear: false, ..w.clone() }]);
+        assert_eq!(f.rows, plain.rows, "블록이 상자보다 길면 같다");
+        let (rows, owners, second2) = two_blocks("짧은 질문", &words(10));
+        let a = Want { key: 1, side: Side::Right, cols: 8, rows: 3, at: At::Row(0), clear: true };
+        let b = Want { key: 2, side: Side::Right, cols: 8, rows: 3, at: At::Row(0), clear: true };
+        let f = flow(rows, owners, 60, &[a, b]);
+        let top = |k| f.placed.iter().find(|p| p.key == k).map(|p| p.top);
+        assert_eq!((top(1), top(2)), (Some(0), Some(3)));
+        assert_eq!(f.map[second2], 6 + CLEAR_GAP, "둘째 상자 밑 한 줄 뒤");
+    }
+
+    /// 대화 끝 블록의 clear 상자: 대화가 상자 아래 끝까지 늘어난다 (끝 블록에 든다)
+    #[test]
+    fn clear_box_on_the_last_block_extends_the_conversation() {
+        let rows = text_rows("짧은 대화", 60, 0);
+        let w = Want { key: 1, side: Side::Right, cols: 8, rows: 4, at: At::Row(0), clear: true };
+        let f = flow(rows.clone(), vec![0], 60, std::slice::from_ref(&w));
+        assert_eq!(f.rows.len(), 4, "상자 높이까지");
+        assert_eq!(f.map[1], 4, "블록 끝도 상자 아래 끝");
+        assert_eq!(f.owners, vec![0; 4]);
+        assert_eq!(f.pads, vec![1, 2, 3]);
+        assert_eq!(body_text(&f.rows), body_text(&rows));
+        assert_eq!(flow(rows, vec![0], 60, &[Want { clear: false, ..w }]).rows.len(), 1);
     }
 
     /// 상자가 너무 넓으면 놓지 않는다
@@ -604,7 +707,7 @@ mod tests {
     fn too_wide_box_is_not_placed() {
         let rows = text_rows(&words(10), 30, 0);
         let n = rows.len();
-        let f = flow(rows.clone(), vec![0; n], 30, &[Want { key: 1, side: Side::Right, cols: 25, rows: 2, at: At::Start }]);
+        let f = flow(rows.clone(), vec![0; n], 30, &[Want { key: 1, side: Side::Right, cols: 25, rows: 2, at: At::Start, clear: false }]);
         assert!(f.placed.is_empty());
         assert_eq!(f.rows, rows);
     }
@@ -619,7 +722,7 @@ mod tests {
         row.links = vec![RowLink { start: 10, end: 22, n: 0, url: url.clone() }];
         let rows = vec![(row, Some(0))];
         let before = body_text(&rows);
-        let f = flow(rows, vec![0], 60, &[Want { key: 1, side: Side::Right, cols: 30, rows: 3, at: At::Start }]);
+        let f = flow(rows, vec![0], 60, &[Want { key: 1, side: Side::Right, cols: 30, rows: 3, at: At::Start, clear: false }]);
         assert_eq!(body_text(&f.rows), before);
         assert!(f.rows.len() >= 2);
         let s0: String = f.rows[0].0.line.spans.iter().map(|s| s.content.as_ref()).collect();
@@ -637,8 +740,8 @@ mod tests {
     fn two_end_boxes_keep_room_for_text() {
         let rows = text_rows(&words(20), 50, 0);
         let n = rows.len();
-        let l = Want { key: 1, side: Side::Left, cols: 25, rows: 3, at: At::End };
-        let r = Want { key: 2, side: Side::Right, cols: 25, rows: 3, at: At::End };
+        let l = Want { key: 1, side: Side::Left, cols: 25, rows: 3, at: At::End, clear: false };
+        let r = Want { key: 2, side: Side::Right, cols: 25, rows: 3, at: At::End, clear: false };
         let f = flow(rows, vec![0; n], 50, &[l, r]);
         assert_eq!(f.placed.iter().map(|p| p.key).collect::<Vec<_>>(), vec![1]);
         assert!(f.rows.len() < 10, "글이 한 글자씩 감기지 않는다: {}", f.rows.len());
@@ -654,7 +757,7 @@ mod tests {
                     let rows = text_rows(&words(n_words), width, 0);
                     let n = rows.len();
                     let cols = 15;
-                    let f = flow(rows, vec![0; n], width, &[Want { key: 1, side: Side::Right, cols, rows: h, at: At::End }]);
+                    let f = flow(rows, vec![0; n], width, &[Want { key: 1, side: Side::Right, cols, rows: h, at: At::End, clear: false }]);
                     let p = &f.placed[0];
                     let w = widths(&f.rows);
                     let limit = width - cols - GAP;
@@ -680,7 +783,7 @@ mod tests {
         let head = ScreenRow::new(Line::from(vec![Span::raw("── "), Span::raw("cleared here and some more words to wrap")]), 3);
         let quote = ScreenRow::new(Line::from(vec![Span::raw("▎ "), Span::raw("quoted words that wrap beside the box")]), 2);
         for (row, want) in [(list, "  "), (inner, "    "), (head, "   "), (quote, "▎ ")] {
-            let f = flow(vec![(row, Some(0))], vec![0], 40, &[Want { key: 1, side: Side::Right, cols: 20, rows: 3, at: At::Start }]);
+            let f = flow(vec![(row, Some(0))], vec![0], 40, &[Want { key: 1, side: Side::Right, cols: 20, rows: 3, at: At::Start, clear: false }]);
             assert!(f.rows.len() >= 2);
             let s1: String = f.rows[1].0.line.spans.iter().map(|s| s.content.as_ref()).collect();
             assert!(s1.starts_with(want) && !s1[want.len()..].starts_with(' '), "{want:?}: {s1:?}");
@@ -694,7 +797,7 @@ mod tests {
         let rows = text_rows(&"가나다라마바사아자차카타파하".repeat(4), 40, 0);
         let n = rows.len();
         let before = body_text(&rows);
-        let f = flow(rows, vec![0; n], 40, &[Want { key: 1, side: Side::Right, cols: 13, rows: 4, at: At::Start }]);
+        let f = flow(rows, vec![0; n], 40, &[Want { key: 1, side: Side::Right, cols: 13, rows: 4, at: At::Start, clear: false }]);
         let w = widths(&f.rows);
         assert!(w[..4].iter().all(|x| *x <= 40 - 14), "{w:?}");
         assert_eq!(body_text(&f.rows), before);

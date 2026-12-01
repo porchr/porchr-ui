@@ -137,6 +137,9 @@ impl UiState {
         if ext.block {
             return self.input.select_block(ext.lines, ext.cols, ext.eol);
         }
+        // 세로 이동이 지킬 열 (nvim redo_VIsual): 줄 단위는 `.`를 누를 때의 것 그대로, 글자 단위는 고른 넓이의 끝 열, `$`였으면 줄 끝
+        // (되풀이한 > < d의 끝 커서가 그 열)
+        let want = self.input.want();
         let t = self.input.text();
         let p = self.input.cursor();
         let last = edit::line_count(t) - 1;
@@ -153,10 +156,15 @@ impl UiState {
         } else {
             (at(end_col), edit::VisualKind::Char)
         };
-        self.input.select_span_kind(p, end, kind);
-        if eol {
-            self.input.set_cursor_want(end, usize::MAX);
-        }
+        self.input.select_span_redo(p, end, kind);
+        let want = if ext.line {
+            want
+        } else if eol {
+            usize::MAX
+        } else {
+            end_col
+        };
+        self.input.set_cursor_want(end, want);
     }
 
     /// INSERT에 들어간다 (플러그인 모드가 바뀔 때)

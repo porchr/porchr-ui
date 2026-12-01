@@ -569,7 +569,8 @@ impl App {
         let second = self.plugin.as_ref().and_then(|_| crate::status_api::next_second(&self.state));
         let plugin = [plugin, second].into_iter().flatten().min();
         let docs = self.state.completion.as_ref().and_then(|m| m.docs_deadline());
-        [plugin, self.state.body.flash_deadline(), docs, self.state.file_ask_deadline(), self.state.anim_due].into_iter().flatten().min()
+        let drag = self.state.mouse.deadline();
+        [plugin, self.state.body.flash_deadline(), docs, self.state.file_ask_deadline(), self.state.anim_due, drag].into_iter().flatten().min()
     }
 
     /// 깨어났을 때 할 일 (플러그인 타이머, @ 경로 후보를 물을 때)
@@ -582,6 +583,8 @@ impl App {
             effects.extend(p.fire_timers(&mut self.state));
         }
         let now = std::time::Instant::now();
+        // 끌어 고르는 중 창 밖에 멈춘 마우스: 그쪽으로 넘기며 고르기를 늘린다
+        crate::mouse::autoscroll(&mut self.state, self.plugin.as_mut(), now);
         effects.extend(self.state.take_file_ask(now).map(Effect::FileSuggestions));
         effects
     }

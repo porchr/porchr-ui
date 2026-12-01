@@ -135,8 +135,9 @@ fn without_the_plugin_the_engine_draws_a_minimal_line() {
     assert!(!scr.contains("✻ Worked") && !scr.contains("✻ Ended"), "{scr}");
 }
 
-/// theme 플러그인의 옵션 background: 대화 창·입력창 글 아래(z = -1)에 창을 채우게(cover) 놓는다. 글 아래 그림을 그리지 않는 곳
-/// (시험은 그리는 길 none)에서도 놓아 두고 한 번 알린다. 없는 파일은 알린다
+/// theme 플러그인의 옵션 background: 대화 창·입력창 글 아래에 창을 채우게(cover) 놓는다. 테마 바탕(Normal)을 칠하지 않으면 바탕색이 있는 칸
+/// 밑(z = -1073741825: 고르기·찾기 바탕이 그림 위에), 칠하면 글 바로 밑(z = -1). 테마를 바꾸면 포커스가 옮을 때 다시 본다.
+/// 글 아래 그림을 그리지 않는 곳(시험은 그리는 길 none)에서도 놓아 두고 한 번 알린다. 없는 파일은 알린다
 #[test]
 fn background_option_places_images_under_the_text() {
     let dir = crate::testdir::TestDir::new("code-background");
@@ -147,16 +148,27 @@ fn background_option_places_images_under_the_text() {
     let mut st = UiState::new("s".into(), "/".into(), None);
     h.start(&mut st);
     h.fire_ui(&mut st, Rect::new(0, 0, 80, 24));
-    let placed: Vec<(crate::wins::WinName, i32, crate::graphics::Fit, Option<crate::boxflow::Side>)> = st.images.borrow().placements().map(|p| (p.win, p.z, p.fit, p.float)).collect();
-    assert_eq!(placed, vec![(crate::wins::WinName::TRANSCRIPT, -1, crate::graphics::Fit::Cover, None)]);
+    let placed = |st: &UiState| -> Vec<(crate::wins::WinName, i32, crate::graphics::Fit, Option<crate::boxflow::Side>)> {
+        st.images.borrow().placements().map(|p| (p.win, p.z, p.fit, p.float)).collect()
+    };
+    // 시험의 테마는 terminal (Normal에 바탕이 없다)
+    assert_eq!(placed(&st), vec![(crate::wins::WinName::TRANSCRIPT, -1073741825, crate::graphics::Fit::Cover, None)]);
     let notes: Vec<String> = st.history.iter().map(|n| n.msg.clone()).collect();
     assert!(notes.iter().any(|m| m.contains("없음.png")), "{notes:?}");
     assert!(notes.iter().any(|m| m.contains("배경 그림")), "{notes:?}");
     h.fire_ui(&mut st, Rect::new(0, 0, 90, 24));
     assert_eq!(st.images.borrow().placements().count(), 1, "화면 크기가 바뀌어도 한 번만");
+    // 바탕을 칠하는 테마로 바꾸고 포커스가 옮으면 글 바로 밑으로
+    assert!(st.set_theme("catppuccin-mocha"));
+    st.set_focus(crate::wins::WinName::TRANSCRIPT);
+    h.fire_ui(&mut st, Rect::new(0, 0, 90, 24));
+    let z = placed(&st)[0].1;
+    crate::theme::set_current(crate::theme::test_terminal());
+    assert_eq!(z, -1, "칠하는 테마면 글 바로 밑");
 }
 
-/// 질문에 붙인 그림 상자 (images.lua): 높이는 옵션 칸 수(기본 8), 폭은 그림 비율대로 (칸 크기를 모르면 1:2), 대화 창 폭의 1/3까지.
+/// 질문에 붙인 그림 상자 (images.lua): 높이는 옵션 칸 수(기본 4), 폭은 그림 비율대로 (칸 크기를 모르면 1:2), 대화 창 폭의 1/3까지.
+/// 질문 블록이 상자 아래 끝까지 차지한다 (clear, 옵션 `clear = false`면 끈다).
 /// file:// 주소를 푼다. 그림을 그리지 않는 곳(시험은 none)에서는 놓지 않는다 (놓기는 화면 시험이 tmux 안에서 본다)
 #[test]
 fn prompt_image_boxes() {
@@ -210,8 +222,14 @@ fn prompt_image_boxes() {
     feed(&mut h, &mut st, "s", 2, img("Image #1"));
     feed(&mut h, &mut st, "s", 2, img("Image #1"));
     assert_eq!(count(&h), 1, "같은 이벤트를 다시 받아도 한 번");
-    let placed: Vec<_> = st.images.borrow().placements().map(|p| (p.float, p.anchor, p.session.clone(), p.height.map(|l| l.of(100)))).collect();
-    assert_eq!(placed, vec![(Some(crate::boxflow::Side::Right), crate::image_api::Anchor::Seq(2), Some("s".to_string()), Some(8))]);
+    let placed: Vec<_> = st.images.borrow().placements().map(|p| (p.float, p.anchor, p.session.clone(), p.height.map(|l| l.of(100)), p.clear)).collect();
+    assert_eq!(placed, vec![(Some(crate::boxflow::Side::Right), crate::image_api::Anchor::Seq(2), Some("s".to_string()), Some(4), true)]);
+    // 옵션: 높이와 clear = false
+    h.lua.load(r#"porchr.opt.prompt_images = { height = 6, clear = false }"#).exec().unwrap();
+    feed(&mut h, &mut st, "s", 4, img("Image #2"));
+    let last = st.images.borrow().placements().last().map(|p| (p.height.map(|l| l.of(100)), p.clear));
+    assert_eq!(last, Some((Some(6), false)));
+    h.lua.load(r#"porchr.opt.prompt_images = nil"#).exec().unwrap();
     feed(&mut h, &mut st, "s", 3, EventBody::TurnRewound(porchr_proto::TurnRewound { prompt_seq: 1, text: "[Image #1] 무엇?".into() }));
     assert_eq!((count(&h), st.images.borrow().placements().count()), (0, 0), "되감은 턴의 상자는 치운다");
     feed(&mut h, &mut st, "s", 5, img("Image #1"));

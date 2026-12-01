@@ -636,11 +636,14 @@ impl UiState {
             return;
         }
         let bytes = match read {
-            Ok(crate::attach::Clip::Bytes(b)) => Ok(b),
-            Ok(crate::attach::Clip::File(p)) => crate::attach::read_file(&p).map_err(|e| t!("attach.clip_file", path = p.display(), error = e).into_owned()),
+            Ok(crate::attach::Clip::Bytes(b)) => Ok(vec![b]),
+            // 복사한 파일마다 그림 하나 (하나라도 읽지 못하면 아무것도 붙이지 않는다)
+            Ok(crate::attach::Clip::Files(ps)) => {
+                ps.iter().map(|p| crate::attach::read_file(p).map_err(|e| t!("attach.clip_file", path = p.display(), error = e).into_owned())).collect()
+            }
             Err(m) => Err(m),
         };
-        if let Err(m) = bytes.and_then(|b| self.attach_images(vec![b])) {
+        if let Err(m) = bytes.and_then(|b| self.attach_images(b)) {
             self.warn(m);
         }
     }

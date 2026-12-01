@@ -220,11 +220,33 @@ pub fn placeholders(text: &str) -> Vec<u32> {
 #[derive(Debug, PartialEq)]
 pub enum Clip {
     Bytes(Vec<u8>),
-    /// 클립보드에 파일(Finder에서 복사한 파일)이 있다
-    File(PathBuf),
+    /// 클립보드에 파일들(Finder에서 복사한 파일, 복사한 차례)이 있다
+    Files(Vec<PathBuf>),
 }
 
-/// 클립보드의 그림을 읽는다 (뒤에서 부른다: 명령이 도는 동안 기다린다). macOS는 `osascript`로 먼저 복사한 파일(`«class furl»`), 없으면
+/// macOS 클립보드 읽기 (`osascript`에 줄마다 `-e`): 복사한 파일 주소를 모두 (`NSPasteboard`의 파일 URL: `«class furl»`은 첫 파일
+/// 하나만 준다) 줄마다 `file:<경로>`로, 없으면 그림(`«class PNGf»`)
+#[cfg(target_os = "macos")]
+const OSASCRIPT: &[&str] = &[
+    "use framework \"AppKit\"",
+    "use scripting additions",
+    "set pb to current application's NSPasteboard's generalPasteboard()",
+    "set only to current application's NSDictionary's dictionaryWithObject:true forKey:(current application's NSPasteboardURLReadingFileURLsOnlyKey)",
+    "set urls to pb's readObjectsForClasses:{current application's NSURL} options:only",
+    "set out to \"\"",
+    "if urls is not missing value then",
+    "repeat with p in ((urls's valueForKey:\"path\") as list)",
+    "set out to out & \"file:\" & p & linefeed",
+    "end repeat",
+    "end if",
+    "if out is not \"\" then return out",
+    "try",
+    "return the clipboard as «class PNGf»",
+    "end try",
+    "return \"\"",
+];
+
+/// 클립보드의 그림을 읽는다 (뒤에서 부른다: 명령이 도는 동안 기다린다). macOS는 `osascript`로 먼저 복사한 파일들(`NSPasteboard`의 파일 URL), 없으면
 /// 그림(`«class PNGf»`: 화면 갈무리 등. Claude Code 터미널과 같은 길), Linux는 Wayland면 `wl-paste`, 아니면 `xclip`의 `image/png`.
 /// 읽기만 하고 클립보드를 바꾸지 않는다. SSH로 붙었으면 읽지 않는다 (그 컴퓨터의 클립보드가 사용자의 것이 아니다)
 pub fn read_clipboard() -> Result<Clip, String> {
@@ -234,8 +256,7 @@ pub fn read_clipboard() -> Result<Clip, String> {
     #[cfg(target_os = "macos")]
     {
         let out = std::process::Command::new("osascript")
-            .args(["-e", "try", "-e", "return \"file:\" & (POSIX path of (the clipboard as «class furl»))", "-e", "end try"])
-            .args(["-e", "try", "-e", "return the clipboard as «class PNGf»", "-e", "end try", "-e", "return \"\""])
+            .args(OSASCRIPT.iter().flat_map(|l| ["-e", l]))
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .output()
@@ -263,11 +284,12 @@ pub fn read_clipboard() -> Result<Clip, String> {
     }
 }
 
-/// osascript가 낸 것: `file:<경로>`(복사한 파일), `«data PNGf<16진수>»`(그림), 빈 글(그림 없음)
+/// osascript가 낸 것: 줄마다 `file:<경로>`(복사한 파일들), `«data PNGf<16진수>»`(그림), 빈 글(그림 없음)
 pub fn parse_osascript(out: &str) -> Result<Clip, String> {
     let out = out.trim_end_matches(['\n', '\r']);
-    if let Some(path) = out.strip_prefix("file:") {
-        return Ok(Clip::File(PathBuf::from(path)));
+    if out.starts_with("file:") {
+        let files: Vec<PathBuf> = out.lines().filter_map(|l| l.strip_prefix("file:")).filter(|p| !p.is_empty()).map(PathBuf::from).collect();
+        return if files.is_empty() { Err(t!("attach.clip_empty").into_owned()) } else { Ok(Clip::Files(files)) };
     }
     let Some(i) = out.find("PNGf") else { return Err(t!("attach.clip_empty").into_owned()) };
     let hex = out[i + 4..].trim_end().trim_end_matches('»');
@@ -345,9 +367,11 @@ pub(crate) mod tests {
 
     #[test]
     fn osascript_answers() {
-        assert_eq!(parse_osascript("file:/Users/a/b c.png\n"), Ok(Clip::File(PathBuf::from("/Users/a/b c.png"))));
+        assert_eq!(parse_osascript("file:/Users/a/b c.png\n"), Ok(Clip::Files(vec![PathBuf::from("/Users/a/b c.png")])));
+        assert_eq!(parse_osascript("file:/a/1.png\nfile:/a/2.jpg\n\n"), Ok(Clip::Files(vec![PathBuf::from("/a/1.png"), PathBuf::from("/a/2.jpg")])), "여러 파일은 줄마다");
         assert_eq!(parse_osascript("«data PNGf89504E47»\n"), Ok(Clip::Bytes(vec![0x89, 0x50, 0x4E, 0x47])));
         assert!(parse_osascript("\n").is_err());
+        assert!(parse_osascript("file:\n").is_err());
         assert!(parse_osascript("«data PNGf8950Z»").is_err());
     }
 
@@ -420,13 +444,24 @@ pub(crate) mod tests {
         assert_eq!(st.handle(crate::keymap::Action::PasteImage), Some(Effect::ReadClipboardImage));
         st.attach_clip("s", Ok(Clip::Bytes(png(2, 2))));
         st.attach_clip("other", Ok(Clip::Bytes(png(2, 2))));
-        st.attach_clip("s", Ok(Clip::File(f.clone())));
+        st.attach_clip("s", Ok(Clip::Files(vec![f.clone()])));
         assert_eq!(st.input.text(), "[Image #1][Image #2]", "다른 세션에서 읽은 것은 버린다");
         let before = st.history.len();
         st.attach_clip("s", Err(t!("attach.clip_empty").into_owned()));
-        st.attach_clip("s", Ok(Clip::File(d.join("notes.txt"))));
+        st.attach_clip("s", Ok(Clip::Files(vec![d.join("notes.txt")])));
         assert_eq!(st.input.text(), "[Image #1][Image #2]");
         assert_eq!(st.history.len(), before + 2, "그림이 없다·그림이 아닌 파일은 알린다");
+        // Finder에서 여러 그림 파일을 복사했으면 파일마다 (복사한 차례로)
+        let g = d.join("two.png");
+        std::fs::write(&g, png(4, 4)).unwrap();
+        st.attach_clip("s", Ok(Clip::Files(vec![g.clone(), f.clone()])));
+        assert_eq!(st.input.text(), "[Image #1][Image #2][Image #3] [Image #4]");
+        let sizes: Vec<_> = st.input.images_for(st.input.text()).iter().map(|i| i.size).collect();
+        assert_eq!(sizes[2..], [Some((4, 4)), Some((3, 2))]);
+        // 하나라도 그림이 아니면 아무것도 붙이지 않고 알린다
+        st.attach_clip("s", Ok(Clip::Files(vec![g, d.join("notes.txt")])));
+        assert_eq!(st.input.text(), "[Image #1][Image #2][Image #3] [Image #4]");
+        assert_eq!(st.history.len(), before + 3);
         st.set_focus(crate::wins::WinName::TRANSCRIPT);
         assert_eq!(st.handle(crate::keymap::Action::PasteImage), None, "입력창이 아니면 읽지 않는다");
     }

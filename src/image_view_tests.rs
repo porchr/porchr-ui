@@ -334,6 +334,51 @@ fn transcript_box_flows_text_and_scrolls_with_it() {
     assert!(h.sounds_played().is_empty());
 }
 
+/// clear 상자 (질문 그림 상자처럼 블록에 붙은 상자): 다음 블록은 상자 밑 한 줄 뒤에서, 그 사이 더한 줄은 본문 버퍼에서 커서가 서지 않는
+/// 줄이라 `k`가 걸리지 않고 블록 사이 빈 줄로 간다. 본문 버퍼 글은 상자가 없을 때와 같다
+#[test]
+fn clear_box_pads_rows_the_cursor_skips() {
+    let (mut h, mut st, _d) = setup(
+        Mode::Tmux,
+        Some(
+            r#"
+        local IMG = porchr.image.load("pic.png")
+        porchr.on("user_message_chunk", function(ev)
+          porchr.image.place(IMG, { win = "transcript", float = "right", anchor = ev.seq, width = 8, height = 6, clear = true })
+        end)
+    "#,
+        ),
+    );
+    // 코어 이벤트를 상태와 플러그인 둘 다에 (플러그인이 user_message_chunk에서 상자를 놓는다)
+    let feed = |h: &mut PluginHost, st: &mut UiState, seq: u64, body: porchr_proto::EventBody| {
+        let v = serde_json::to_value(porchr_proto::Event { seq, session_id: "s".into(), ts: seq, body }).unwrap();
+        let ev: porchr_proto::RawEvent = serde_json::from_value(v).unwrap();
+        st.apply_event(&ev);
+        h.on_event(&ev, st);
+    };
+    feed(&mut h, &mut st, 1, porchr_proto::EventBody::UserMessageChunk(porchr_proto::ContentChunk::text("질문", None)));
+    feed(&mut h, &mut st, 2, porchr_proto::EventBody::AgentMessageChunk(porchr_proto::ContentChunk::text("답 글", Some("m1".into()))));
+    let (b, _) = draw(&mut h, &mut st);
+    // 상자는 대화 글 0줄부터 6줄 (그림은 상자 안에 비율대로: 자리 글자는 오른쪽 끝 8칸 안)
+    let bx = &st.flow_boxes[0];
+    assert_eq!((bx.top, bx.rows, bx.cols), (0, 6, 8));
+    assert!(placeholders(&b).iter().any(|c| c.1 >= 92), "상자 자리 글자");
+    let line = |y: u16| (0..100).map(|x| b[(x, y)].symbol()).collect::<String>();
+    let q_y = (0..36).find(|y| line(*y).contains("❯")).unwrap();
+    let answer_y = (0..36).find(|y| line(*y).contains("답")).unwrap();
+    assert_eq!(answer_y, q_y + 7, "답은 상자 밑 한 줄 뒤 (상자 6줄 + 1)");
+    let pads: Vec<usize> = st.body.rows.iter().enumerate().filter(|(_, r)| r.pad).map(|(i, _)| i).collect();
+    assert_eq!(pads, vec![2, 3, 4, 5, 6], "질문 0, 블록 사이 1, 더한 줄 2~6, 답 7");
+    assert_eq!(st.body.text(), "질문\n\n답 글");
+    st.set_focus(crate::wins::WinName::TRANSCRIPT);
+    let _ = draw(&mut h, &mut st);
+    assert_eq!(st.body.row_of(st.body.cursor()), 7);
+    st.body.motion(crate::edit::Motion::Up, None);
+    assert_eq!(st.body.row_of(st.body.cursor()), 1, "k는 더한 줄을 건너 블록 사이 빈 줄로");
+    st.body.motion(crate::edit::Motion::Up, None);
+    assert_eq!(st.body.row_of(st.body.cursor()), 0);
+}
+
 /// 세션을 바꿔도 그림을 그린다 (app.rs `attach`와 같은 길: before_switch → for_session → start → 고리): 새 세션 상태는
 /// 터미널 백엔드가 쥔 그림 출력 상태(gfx)를 그대로 넘겨받는다. 넘겨받지 않으면 mode가 None인 새 상태라 자리 글자가 없다 (porchr-ui#20)
 #[test]

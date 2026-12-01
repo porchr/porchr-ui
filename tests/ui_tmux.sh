@@ -4097,17 +4097,20 @@ pass "입력창 그림: 보내면 claude에 글 + base64 그림 블록, 세션 �
 has "\[Image #1\] 16×16 png" || fail "대화 창: 사용자 글 밑 그림 한 줄 [Image #1] 16×16 png"
 has "\[Image #2\] 8×4 png" || fail "대화 창: [Image #2] 8×4 png"
 UY=$(( $(line_of "❯ 무슨 색?") - 1 ))
-# 그림 상자 (porchr-code transcript): 높이 8칸, 폭은 그림 비율대로 (칸 크기를 모르면 칸 높이 = 폭 두 배), 대화 창 폭의 1/3까지. 사용자 블록 첫 줄부터
-# 오른쪽에 차례로 쌓인다: 16×16 → 16x8칸, 8×4 → 32x8칸
-wait_img "384 x=68-99 y=$UY-$((UY + 15))" || fail "대화 창 그림 상자 둘 (사용자 블록 첫 줄부터 오른쪽, 16x8·32x8칸): $(img_cells), 사용자 줄 $UY"
-pass "입력창 그림: 대화 창은 그림마다 한 줄과 그림 상자 (사용자 블록 오른쪽)"
+# 그림 상자 (porchr-code transcript): 높이 4칸, 폭은 그림 비율대로 (칸 크기를 모르면 칸 높이 = 폭 두 배), 대화 창 폭의 1/3까지. 사용자 블록 첫 줄부터
+# 오른쪽에 차례로 쌓인다: 16×16 → 8x4칸, 8×4 → 16x4칸
+wait_img "96 x=84-99 y=$UY-$((UY + 7))" || fail "대화 창 그림 상자 둘 (사용자 블록 첫 줄부터 오른쪽, 8x4·16x4칸): $(img_cells), 사용자 줄 $UY"
+# 질문 블록이 상자 아래 끝까지 차지한다: 답(ok)은 상자 밑 한 줄 뒤 (질문 블록은 상자보다 짧다)
+OKY=$(( $(line_of "^  ok *$") - 1 ))
+[ "$OKY" = $((UY + 9)) ] || fail "답은 질문 그림 상자 밑 한 줄 뒤에서 (답 줄 $OKY, 사용자 줄 $UY)"
+pass "입력창 그림: 대화 창은 그림마다 한 줄과 그림 상자 (사용자 블록 오른쪽, 답은 상자 밑)"
 # 세션을 바꿨다 돌아와도 그림을 그린다 (porchr-ui#20: 새 세션 상태가 그림 출력 상태를 넘겨받지 않으면 상자 자리만 남고 그림이 없다)
 text "]b"; wait_session "$IMO" || fail "]b로 다른 세션 (입력창 그림)"
 keys Space; text "bb"; wait_session "$IMS" || fail "Space bb로 그림 세션에 돌아온다"
 # 머리줄이 먼저 바뀌고 대화는 다시 받은 이벤트로 그 뒤에 그린다: 그림 줄이 보인 뒤에 사용자 줄을 센다
 wait_for "\[Image #2\] 8×4 png" || fail "돌아온 세션의 대화 (입력창 그림)"
 UY=$(( $(line_of "❯ 무슨 색?") - 1 ))
-wait_img "384 x=68-99 y=$UY-$((UY + 15))" || fail "세션을 바꿨다 돌아와도 그림 상자 둘: $(img_cells), 사용자 줄 $UY"
+wait_img "96 x=84-99 y=$UY-$((UY + 7))" || fail "세션을 바꿨다 돌아와도 그림 상자 둘: $(img_cells), 사용자 줄 $UY"
 pass "입력창 그림: 세션을 바꿨다 돌아와도 그림 상자"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 # normal 조작: Ctrl+V. 클립보드가 그림 파일이면 그 파일, 그림이 없으면 알림. 자리 글을 지우고 보내면 글만
@@ -4119,14 +4122,17 @@ ui "$IMN"
 export PATH="$PATH_KEEP"
 wait_for "┌ 입력 ─" || fail "normal 조작 (입력창 그림)"
 keys C-v; wait_for "\[Image #1\]" || fail "normal 조작 Ctrl+V: 클립보드의 그림 파일을 [Image #1]로"
+# Finder에서 여러 파일을 복사했으면 파일마다 (osascript가 줄마다 file:<경로>)
+printf 'file:%s\nfile:%s\n' "$TMP/blue.png" "$IMGD/red 1.png" > "$TMP/clip.out"
+keys C-v; wait_for "\[Image #1\]\[Image #2\] \[Image #3\]" || fail "여러 그림 파일은 파일마다 [Image #N]"
 clip_none
 keys C-v; wait_for "클립보드에 그림이 없다" || fail "클립보드에 그림이 없으면 알림"
-has "\[Image #2\]" && fail "그림이 없으면 자리 글을 넣지 않는다"
+has "\[Image #4\]" && fail "그림이 없으면 자리 글을 넣지 않는다"
 keys C-u; text "글만 보낸다"; keys Enter
 wait_for "$TE" || fail "턴이 끝나야 한다 (자리 글을 지운 질문)"
 [ "$(sent_blocks "$IMN")" = "text 글만 보낸다" ] || fail "자리 글을 지운 그림은 보내지 않는다: $(sent_blocks "$IMN")"
 [ -e "$PORCHR_STATE_DIR/sessions/$IMN/images" ] && fail "그림 없는 질문은 images/를 만들지 않는다"
-pass "입력창 그림: normal 조작 Ctrl+V (클립보드의 그림 파일), 그림이 없으면 알림, 자리 글을 지우면 글만"
+pass "입력창 그림: normal 조작 Ctrl+V (클립보드의 그림 파일, 여러 파일은 파일마다), 그림이 없으면 알림, 자리 글을 지우면 글만"
 keys C-c; keys C-c; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
