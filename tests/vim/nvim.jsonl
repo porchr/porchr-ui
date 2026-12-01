@@ -1585,3 +1585,9 @@
 {"keys":"Vj>u","text":"ab|cd\\nef","out":"abcd\nef","line":1,"col":0,"mode":"n","reg":"","regtype":"v"}
 {"keys":"jVk>u","text":"    ab\\n    cd|ef","out":"    ab\n    cdef","line":1,"col":5,"mode":"n","reg":"","regtype":"v"}
 {"keys":"vl>u","text":"ab|cd","out":"abcd","line":1,"col":2,"mode":"n","reg":"","regtype":"v"}
+{"keys":"V>jl.","text":"|abcd\\nefgh","out":"  abcd\n  efgh","line":2,"col":1,"mode":"n","reg":"","regtype":"v"}
+{"keys":"V>jlll.","text":"|abcd\\nefgh","out":"  abcd\n  efgh","line":2,"col":3,"mode":"n","reg":"","regtype":"v"}
+{"keys":"Vj>jjll.","text":"|ab\\ncd\\nef\\ngh","out":"  ab\n  cd\n  ef\n  gh","line":3,"col":1,"mode":"n","reg":"","regtype":"v"}
+{"keys":"Vdjl.","text":"|abcd\\nefgh\\nijkl\\nmnop","out":"efgh\nmnop","line":2,"col":1,"mode":"n","reg":"ijkl\n","regtype":"V"}
+{"keys":"Vjdll.u","text":"|abcd\\nefgh\\nijkl\\nmnop\\nqrst\\nuvwx","out":"ijkl\nmnop\nqrst\nuvwx","line":1,"col":2,"mode":"n","reg":"ijkl\nmnop\n","regtype":"V"}
+{"keys":"vj>jl.","text":"|abcd\\nefgh\\nijkl\\nmnop","out":"  abcd\n    efgh\n  ijkl\nmnop","line":2,"col":0,"mode":"n","reg":"","regtype":"v"}

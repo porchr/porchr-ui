@@ -1660,3 +1660,9 @@ vh>	ab|cd
 Vj>u	ab|cd\nef
 jVk>u	    ab\n    cd|ef
 vl>u	ab|cd
+V>jl.	|abcd\nefgh
+V>jlll.	|abcd\nefgh
+Vj>jjll.	|ab\ncd\nef\ngh
+Vdjl.	|abcd\nefgh\nijkl\nmnop
+Vjdll.u	|abcd\nefgh\nijkl\nmnop\nqrst\nuvwx
+vj>jl.	|abcd\nefgh\nijkl\nmnop
