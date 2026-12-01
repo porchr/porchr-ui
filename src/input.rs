@@ -85,6 +85,9 @@ pub struct TextInput {
     undo_pending: Option<(usize, usize)>,
     /// 연산자 하나 동안: 다음 `save`가 시작 커서로 남길 자리 (nvim의 연산자 시작 자리가 커서와 다를 때. 커서는 옮기지 않는다)
     undo_at: Option<usize>,
+    /// 지금 고르기는 `.`가 되풀이하려고 커서에서 고른 넓이다 (nvim redo_VIsual: visual 모드가 아니라 줄 단위여도 연산자 시작 자리가
+    /// 줄 처음으로 가지 않고 커서 그대로)
+    visual_redo: bool,
     /// INSERT에 들어갈 때의 모습 (나올 때 글이 바뀌었으면 실행 취소 기록에 넣는다)
     insert_snap: Option<Snap>,
     /// 고치고 INSERT로 가는 명령(cc, o, C)이 이미 기록을 남겼다: INSERT에 들어갈 때 또 남기지 않는다
@@ -768,6 +771,10 @@ impl TextInput {
                     match op {
                         Operator::Change => self.change_lines_start(s, e, at - edit::line_start(&self.text, at), true),
                         Operator::Delete if !first => return self.operate_from(at, op, s, e, linewise),
+                        // yj yk gUj gUk: 커서는 연산자 시작 자리로 (실행 취소도 거기서), >j >k: 실행 취소가 거기로
+                        Operator::Yank => return self.operate_at(at, op, s, e),
+                        op if op.maps_case() => return self.operate_at(at, op, s, e),
+                        Operator::ShiftLeft | Operator::ShiftRight => return self.operate_from(at, op, s, e, linewise),
                         _ => {}
                     }
                 }
@@ -791,6 +798,13 @@ impl TextInput {
         self.visual = Some((s, kind));
         self.cursor = e;
         self.want_col = None;
+        self.visual_redo = false;
+    }
+
+    /// `.`가 되풀이할 고르기 (커서 s에서 e까지): 줄 단위 연산자도 s에서 시작한다 (`visual_redo`)
+    pub fn select_span_redo(&mut self, s: usize, e: usize, kind: VisualKind) {
+        self.select_span_kind(s, e, kind);
+        self.visual_redo = true;
     }
 
     /// 연산자 + 텍스트 객체 (`diw`)
@@ -814,6 +828,9 @@ impl TextInput {
                     self.change_lines_start(s, e, 0, false);
                 } else if linewise && op == Operator::Delete {
                     return self.operate_from(s, op, s, e, linewise);
+                } else if linewise {
+                    // yip yap: 커서는 고른 곳 처음 (nvim은 텍스트 객체가 정한 시작 자리에서 연산한다)
+                    return self.operate_at(s, op, s, e);
                 }
                 self.operate(op, s, e, linewise)
             }
@@ -821,15 +838,27 @@ impl TextInput {
         }
     }
 
-    /// 연산자를 두 번 (`dd` `cc` `yy`): 지금 줄부터 count줄
+    /// 연산자를 두 번 (`dd` `cc` `yy`): 지금 줄부터 count줄.
+    /// 연산자 시작 자리는 nvim nv_lineop처럼 커서와, count-1줄 아래에서 세로 이동이 지킬 열(`yy` `dd` `>>`)이나 첫 글자(`gUU` 등) 중 앞의 것:
+    /// `yy`는 거기로 가고(`g+` 뒤처럼 커서가 지킬 열과 다를 때), 실행 취소는 거기로 돌아온다
     pub fn op_lines(&mut self, op: Operator, count: Option<usize>) -> (Option<Register>, bool) {
         let a = edit::line_of(&self.text, self.cursor);
         let b = (a + count.unwrap_or(1).max(1) - 1).min(edit::line_count(&self.text) - 1);
         let (s, e, _) = edit::lines_range(&self.text, a, b);
-        if op == Operator::Change {
-            self.change_lines_start(s, e, self.cursor - s, true);
+        let bs = edit::nth_line_start(&self.text, b);
+        let dest = match op {
+            Operator::Yank | Operator::Delete | Operator::ShiftLeft | Operator::ShiftRight => edit::pos_at_col(&self.text, bs, self.col_want()),
+            _ => edit::first_nonblank(&self.text, bs),
+        };
+        let at = self.cursor.min(edit::clamp_normal(&self.text, dest));
+        match op {
+            Operator::Change => {
+                self.change_lines_start(s, e, self.cursor - s, true);
+                self.operate(op, s, e, true)
+            }
+            Operator::Delete | Operator::ShiftLeft | Operator::ShiftRight => self.operate_from(at, op, s, e, true),
+            _ => self.operate_at(at, op, s, e),
         }
-        self.operate(op, s, e, true)
     }
 
     /// 줄 단위 바꾸기를 시작하는 커서를 nvim처럼 둔다 (실행 취소가 돌아오는 자리. 바꾸기가 커서를 다시 정한다).
@@ -849,10 +878,13 @@ impl TextInput {
         };
     }
 
-    /// 줄 단위 visual 연산의 시작 자리 (nvim): 고르기를 시작한 줄의 처음과 커서 중 앞의 것
-    /// (위로 골랐으면 커서 그대로, 아래로 골랐거나 한 줄이면 줄 처음)
+    /// 줄 단위 visual 연산의 시작 자리 (nvim oap->start): 고르기를 시작한 줄의 처음과 커서 중 앞의 것
+    /// (위로 골랐으면 커서 그대로, 아래로 골랐거나 한 줄이면 줄 처음). `.`가 되풀이하는 고르기면 커서에서 고른 자리 그대로
     fn visual_lines_at(&self, anchor: Option<usize>) -> usize {
-        let a = anchor.map(|p| edit::line_start(&self.text, p.min(self.text.len()))).unwrap_or(self.cursor);
+        let a = anchor
+            .map(|p| p.min(self.text.len()))
+            .map(|p| if self.visual_redo { p } else { edit::line_start(&self.text, p) })
+            .unwrap_or(self.cursor);
         a.min(self.cursor)
     }
 
@@ -864,8 +896,19 @@ impl TextInput {
                 self.operate(op, s, e, true)
             }
             Operator::Delete => self.operate_from(at, op, s, e, true),
-            _ => self.operate(op, s, e, true),
+            _ => self.operate_at(at, op, s, e),
         }
+    }
+
+    /// 줄 단위 범위의 복사·대소문자 바꾸기를 nvim처럼 `at`(연산자 시작 자리, oap->start)에서: 실행 취소가 돌아오는 자리이고 끝난 뒤 커서도
+    /// 거기 (줄 처음이 아니다: 위로 가는 이동 `gUk`는 이동이 간 자리, `gUj`는 커서 그대로). 그 밖의 연산자는 `operate`대로
+    fn operate_at(&mut self, at: usize, op: Operator, s: usize, e: usize) -> (Option<Register>, bool) {
+        let r = self.operate_from(at, op, s, e, true);
+        if op == Operator::Yank || op.maps_case() {
+            self.cursor = edit::snap(&self.text, at.min(self.text.len()));
+            self.clamp_normal();
+        }
+        r
     }
 
     /// visual로 고른 범위에 연산자. 고르기는 끝난다. 들여쓰기(`>` `<`)는 숫자만큼, 대소문자는 커서가 고른 곳 처음으로
@@ -886,7 +929,7 @@ impl TextInput {
             self.clamp_normal();
             return (None, false);
         }
-        if op.maps_case() {
+        if op.maps_case() && !linewise {
             let r = self.operate(op, s, e, linewise);
             self.cursor = start.min(self.text.len());
             self.clamp_normal();
@@ -935,11 +978,11 @@ impl TextInput {
             self.clamp_normal();
             return (None, false);
         }
-        // > <: 범위가 걸친 줄을 한 번. 커서는 첫 줄, 화면 열은 그대로
+        // > <: 범위가 걸친 줄을 한 번. 커서는 첫 줄의 세로 이동이 지킬 열 (nvim: coladvance(curswant))
         if matches!(op, Operator::ShiftRight | Operator::ShiftLeft) {
             let a = edit::line_of(&self.text, s);
             let b = edit::line_of(&self.text, if linewise { e } else { e.saturating_sub(1).max(s) });
-            let vc = self.vcol(self.cursor);
+            let vc = self.want_col.unwrap_or_else(|| self.vcol(self.cursor));
             self.shift_lines(a, b, op == Operator::ShiftRight, 1);
             self.cursor = self.pos_at_vcol(edit::nth_line_start(&self.text, a), vc);
             self.want_col = None;
@@ -1303,6 +1346,7 @@ impl TextInput {
     pub fn visual_start(&mut self, kind: VisualKind) {
         let a = self.visual.map(|(a, _)| a).unwrap_or(self.cursor);
         self.visual = Some((a, kind));
+        self.visual_redo = false;
     }
 
     pub fn visual_stop(&mut self) {
@@ -1312,6 +1356,7 @@ impl TextInput {
     /// 고르기를 끝내고 `gv`가 다시 고를 수 있게 기억한다
     fn end_visual(&mut self) {
         self.forced_block = None;
+        self.visual_redo = false;
         if let Some((a, k)) = self.visual.take() {
             self.last_visual = Some((self.line_col(a), self.line_col(self.cursor), k, self.want_col == Some(usize::MAX)));
             self.visual_end = Some((a, self.cursor, k == VisualKind::Line));

@@ -1458,8 +1458,7 @@ d<C-v>w	ab|cd\nefgh
 # nvim과 다른 것 (그대로 둔다): 글이 바뀌지 않은 바꾸기(같은 글자로 r, 대소문자 없는 글자에 ~)는 실행 취소 기록에 남지 않는다.
 # porchr는 글이 바뀐 상태만 둔다. nvim은 그것도 한 번으로 세어 u가 아무것도 바꾸지 않는 한 번이 되고 g- g+의 차례도 하나 더 쓴다
 # (ab|cdefgh에서 rzrzu: nvim ab|zdefgh, porchr ab|cdefgh).
-# 아직 다른 것: g- g+ 바로 뒤 yy >>의 커서. nvim의 줄 연산은 세로 이동이 지킬 열로 커서를 옮기는데 porchr는 옮기지 않는다
-# (g- g+만 커서와 그 열을 다르게 남겨서 이때만 보인다. |abcdefgh\nxy에서 Az<Esc>ujg+yy: nvim 7열, porchr 8열)
+# g- g+ 바로 뒤 yy >>의 커서는 아래 "연산 뒤·되돌린 뒤 커서" 절 (nvim의 줄 연산은 세로 이동이 지킬 열로 커서를 옮긴다)
 xxg-	a|bcd
 xxg-g-	a|bcd
 xxg-g-g+	a|bcd
@@ -1613,3 +1612,37 @@ jd-u	  ab\n  cd|ef\nx
 jjd2-u	  a|b\n  cd\n  efgh\nx
 jc-xy<Esc>u	  ab\n  cd|ef\nx
 jVkyP	ab\ncd|ef\ngh
+# 연산 뒤·되돌린 뒤 커서 (porchr-ui#17). nvim은 연산자를 그 시작 자리(oap->start)에서 한다: 커서가 거기로 가고 실행 취소도 거기로 돌아온다.
+# 시작 자리는 이동 전후 커서 중 앞의 것 (gUk >k yk는 이동이 간 자리, gUj >j yj는 커서 그대로), 줄 단위 visual은 첫 줄 처음(위로 골랐으면 커서),
+# 줄 단위 텍스트 객체는 고른 곳 처음 (yip yap yi{), 두 번 누른 줄 연산(nv_lineop)은 커서와 지킬 열(yy dd >>)이나 첫 글자(gUU g~~) 중 앞의 것.
+# . 로 되풀이한 줄 단위 visual은 visual 모드가 아니라 줄 처음으로 가지 않고 커서 그대로 (redo_VIsual)
+Vjd.u	ab|cd\nef\ngh\nij
+jVkd.u	ab|cd\nef\ngh\nij
+Vjcxy<Esc>j.u	ab|cd\nef\ngh\nij
+j>ku	ab\ncd|ef
+jgUku	ab\ncd|ef
+jg~ku	ab\ncd|ef
+jVkUu	ab\ncd|ef\ngh
+Vjy	ab|cd\nef
+yip	ab|cd\nef
+Az<Esc>ujg+yy	|abcdefgh\nxy
+Az<Esc>ujg+>>	|abcdefgh\nxy
+gUU	  ab|cd\nef
+gUj	ab|cd\nef
+jgUk	ab\ncd|ef
+gUju	ab|cd\nef
+g~~u	  ab|cd
+jyk	ab\ncd|ef
+yap	ab|cd\nef\n\ngh
+kyip	x\n\nab\ncd|ef
+Vky	ab\ncd|ef
+yi{	{\n  a|b\n  cd\n}
+j>k	ab\ncd|ef
+>ju	ab|cd\nef
+jVkU	ab\ncd|ef\ngh
+VjUu	ab|cd\nef\ngh
+Vjd.	ab|cd\nef\ngh\nij
+Vjd	ab|cd\nef\ngh\nij
+jVkd	ab\ncd|ef\ngh\nij
+Az<Esc>ujg+dd	|abcdefgh\nxy\nabcdefgh
+Az<Esc>ujg+ccq<Esc>u	|abcdefgh\nxy

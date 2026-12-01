@@ -153,7 +153,7 @@ impl UiState {
         } else {
             (at(end_col), edit::VisualKind::Char)
         };
-        self.input.select_span_kind(p, end, kind);
+        self.input.select_span_redo(p, end, kind);
         if eol {
             self.input.set_cursor_want(end, usize::MAX);
         }
