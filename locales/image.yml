@@ -39,3 +39,12 @@ image.need_win:
 image.float_transcript_only:
   en: "porchr.image: float works only in the conversation pane (win = \"transcript\")"
   ko: "porchr.image: float는 대화 창(win = \"transcript\")에서만 쓴다"
+image.bg_opts_need_image:
+  en: "porchr.image.background: opts go with an image (not with \"screen\", \"none\" or nil)"
+  ko: "porchr.image.background: opts는 그림과만 준다 (\"screen\"·\"none\"·nil과는 아니다)"
+image.bg_border_window_only:
+  en: "porchr.image.background: border is for window backgrounds (not \"screen\")"
+  ko: "porchr.image.background: border는 창 배경에만 쓴다 (\"screen\"에는 아니다)"
+image.bg_screen_in_screen:
+  en: "porchr.image.background: \"screen\" is a value for windows (the screen background takes an image, \"none\" or nil)"
+  ko: "porchr.image.background: \"screen\"은 창에 주는 값이다 (화면 배경은 그림·\"none\"·nil)"

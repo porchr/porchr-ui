@@ -7389,3 +7389,8 @@ mod code_history_tests;
 #[cfg(test)]
 #[path = "image_view_tests.rs"]
 mod image_view_tests;
+
+/// 화면 배경·창 배경 그리기 시험 (background.rs·view.rs·graphics.rs)
+#[cfg(test)]
+#[path = "background_view_tests.rs"]
+mod background_view_tests;

@@ -8,6 +8,7 @@ rust_i18n::i18n!("locales", fallback = "en");
 extern crate rust_i18n;
 
 mod app;
+mod background;
 mod ask;
 mod ask_api;
 mod block;
@@ -510,6 +511,30 @@ fn choose_look(
         Ok(t) => theme::set_transparent(t),
         Err(e) => notices.push(t!("main.transparent_setting_failed", error = format!("{e:#}")).into_owned()),
     }
+    // 화면 배경·창 배경 [ui.background] (background.rs): 플러그인이 정한 것보다 먼저다. 그림은 여기서 읽어 둔다. 틀린 값·못 읽은 그림은
+    // 알리고 그 키만 뺀다 (그 자리는 플러그인이 정한 것)
+    let mut bgs = std::collections::BTreeMap::new();
+    match ui_config::background(&paths.config) {
+        Ok((list, bad)) => {
+            notices.extend(bad);
+            for (key, v) in list {
+                let value = match v {
+                    ui_config::BgSetting::None => background::Value::None,
+                    ui_config::BgSetting::Screen => background::Value::Screen,
+                    ui_config::BgSetting::Path(p) => match image_api::decode(&p) {
+                        Ok(pic) => background::Value::Image { pic: std::sync::Arc::new(pic), fit: graphics::Fit::Cover, border: true },
+                        Err(e) => {
+                            notices.push(t!("main.background_image_failed", key = key, error = e).into_owned());
+                            continue;
+                        }
+                    },
+                };
+                bgs.insert(key, value);
+            }
+        }
+        Err(e) => notices.push(t!("main.background_setting_failed", error = format!("{e:#}")).into_owned()),
+    }
+    background::set_config(bgs);
     (catalog, theme, icon_set)
 }
 

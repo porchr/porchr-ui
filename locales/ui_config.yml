@@ -24,3 +24,9 @@ ui_config.bad_images:
 ui_config.bad_transparent:
   en: "[ui] transparent must be true, false or \"all\": %{value}"
   ko: "[ui] transparent는 true·false·\"all\" 가운데 하나다: %{value}"
+ui_config.bad_background:
+  en: "[ui.background] %{key} must be an image path, \"none\" or \"screen\": %{value}"
+  ko: "[ui.background] %{key}는 그림 경로·\"none\"·\"screen\" 가운데 하나다: %{value}"
+ui_config.bad_background_screen:
+  en: "[ui.background] screen must be an image path or \"none\" (\"screen\" is for windows): %{value}"
+  ko: "[ui.background] screen은 그림 경로나 \"none\"이다 (\"screen\"은 창에 주는 값): %{value}"

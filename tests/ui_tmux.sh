@@ -4327,7 +4327,8 @@ printf "$KO" > "$PORCHR_CONFIG"
 # --- 화면 배경 (porchr#36, 이어서: 닻 읽기는 앞 장면 것): 시험 플러그인(fixtures/plugins/screenbg)이 porchr.image.background("screen", 그림)으로 화면 배경을 놓는다.
 #     화면 배경은 글 아래 그림이라 tmux 안에서는 빈 칸 하나의 닻에서 상대 놓기로 그린다 (시험 tmux에는 바깥 터미널이 없어 닻과 창 글만 본다:
 #     어느 칸을 덮나는 단위 시험이 본다). 창 글은 그대로, 치우면(nil) 닻도 없다. 설정 파일 [ui.background]가 플러그인을 이긴다
-#     (screen = "none"이면 플러그인이 놓아도 없다), 설정만으로도 놓인다, 모르는 값은 알리고 그 키만 뺀다 ---
+#     (screen = "none"이면 플러그인이 놓아도 없다), 설정만으로도 놓인다, 모르는 값은 알리고 그 키만 뺀다. ui가 하나뿐인 세션을 지우면 시험
+#     tmux 서버가 내려가 기본값으로 다시 뜨니 allow-passthrough는 띄울 때마다 켠다 ---
 SBP="$UI_ROOT/fixtures/plugins/screenbg"
 printf "$KO"'[ui]\nimages = "always"\n' > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
@@ -4346,6 +4347,7 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 # 설정 파일이 플러그인을 이긴다: screen = "none"
 printf "$KO"'[ui]\nimages = "always"\n[ui.background]\nscreen = "none"\n' > "$PORCHR_CONFIG"
 ui "$SBS" --plugin "'$NVIM'" --plugin "'$SBP'"
+"${TM[@]}" set -g allow-passthrough all
 wait_for "화면 배경 tmux under=true" || fail "시험 플러그인 (설정 screen = none)"
 sleep 0.5
 wait_anchor "0 " || fail "설정 [ui.background] screen = \"none\"이면 플러그인이 놓아도 화면 배경이 없다: $(anchor_cells)"
@@ -4355,6 +4357,7 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 mkdir -p "$HOME/pics"; cp "$SBP/pic.png" "$HOME/pics/bg.png"
 printf "$KO"'[ui]\nimages = "always"\n[ui.background]\nscreen = "~/pics/bg.png"\ntree = 3\n' > "$PORCHR_CONFIG"
 ui "$SBS" --plugin "'$NVIM'"
+"${TM[@]}" set -g allow-passthrough all
 wait_for "입력 · NORMAL" || fail "porchr-nvim (설정만으로 화면 배경)"
 wait_anchor "1 rc=0,0 " || fail "설정 [ui.background] screen = 그림 경로면 플러그인 없이도 화면 배경: $(anchor_cells)"
 wait_for "ui.background.*tree" || fail "모르는 값(tree = 3)은 알린다"

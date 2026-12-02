@@ -97,6 +97,9 @@ pub struct ImageStamp {
     rows: u16,
     src: crate::graphics::Src,
     id: u32,
+    /// 적은 층 (`UiState::stamp_layer`): 떠 있는 창이 제 그림·배경으로 다시 표식을 단 칸은 그 아래층 그림에서 빠진다 (같은 빈 칸에 같은 표식이면
+    /// 칸 맞대기로는 덮인 것을 모른다)
+    layer: u32,
     /// 칸과 그때의 칸: 글 위 그림(z ≥ 0)은 엔진이 쓴 자리 글자(바로 놓기는 그림마다 다른 표식), 글 아래 그림은 창이 그린 칸에 `skip`
     /// 표식을 단 것 (뒤에 뜬 창이 같은 빈 칸을 그려도 그 창은 칸을 지우며(`Clear`) 표식을 떼니 덮인 것을 안다. 다 그린 뒤 뗀다)
     cells: Vec<((u16, u16), ratatui::buffer::Cell)>,
@@ -219,15 +222,121 @@ fn stamp_images(f: &mut Frame, s: &mut UiState, win: WinName, inner: Rect) {
                 cells.push(((x as u16, y as u16), c.clone()));
             }
         }
-        s.image_stamps.push(ImageStamp { key: p.id, pic: p.pic.clone(), z: p.z, bx, by, cols: fit.cols, rows: fit.rows, src: fit.src, id, cells });
+        s.image_stamps.push(ImageStamp { key: p.id, pic: p.pic.clone(), z: p.z, bx, by, cols: fit.cols, rows: fit.rows, src: fit.src, id, layer: s.stamp_layer, cells });
+    }
+}
+
+/// 배경 한 조각 (background.rs): `boxr`(화면 배경은 화면 전체, 창 배경은 그 창)에 맞춘 그림 중 `area` 안이고 `holes`에 들지 않는 칸을 적는다.
+/// 글 아래 그림과 같은 길이라(`stamp_images`) 그 길을 그릴 수 있을 때만: 칸에 표식을 달고, 다 그린 뒤 그대로인 칸만 보인다. 같은 번호의 조각은
+/// `publish_images`가 놓기 하나로 합친다. 자리 글자를 쓰지 않으니 상자 한 변 297칸 한도가 없다
+#[allow(clippy::too_many_arguments)]
+fn stamp_bg(f: &mut Frame, s: &mut UiState, key: u64, pic: &std::sync::Arc<crate::graphics::Picture>, fit: crate::graphics::Fit, boxr: Rect, area: Rect, holes: &[Rect]) {
+    use crate::graphics::Mode;
+    let (mode, under) = s.gfx.lock().map(|g| (g.mode, g.under_text)).unwrap_or_default();
+    let id = match mode {
+        Mode::Kitty => 0,
+        Mode::Tmux if under => s.gfx.lock().map(|mut g| g.tmux_under_id(pic.uid)).unwrap_or(0),
+        _ => return,
+    };
+    let fitted = crate::graphics::fit(fit, boxr.width, boxr.height, crate::graphics::cell(), pic.width, pic.height);
+    if fitted.cols == 0 || fitted.rows == 0 {
+        return;
+    }
+    let (bx, by) = (boxr.x + fitted.dx, boxr.y + fitted.dy);
+    let shown = Rect { x: bx, y: by, width: fitted.cols, height: fitted.rows }.intersection(area).intersection(f.area());
+    let mut cells = Vec::with_capacity(shown.area() as usize);
+    for y in shown.y..shown.y + shown.height {
+        for x in shown.x..shown.x + shown.width {
+            if holes.iter().any(|h| h.contains(Position::new(x, y))) {
+                continue;
+            }
+            let Some(c) = f.buffer_mut().cell_mut((x, y)) else { continue };
+            c.skip = true;
+            cells.push(((x, y), c.clone()));
+        }
+    }
+    if cells.is_empty() {
+        return;
+    }
+    s.image_stamps.push(ImageStamp { key, pic: pic.clone(), z: crate::background::z(), bx: bx as i32, by: by as i32, cols: fitted.cols, rows: fitted.rows, src: fitted.src, id, layer: s.stamp_layer, cells });
+}
+
+/// 붙은 창을 다 그린 뒤 화면 배경과 붙은 창의 창 배경 (`docked` = 창, 자리, 틀 안 글 칸). 창 배경이 있는 창(테두리까지 또는 틀 안)과 배경 없음인
+/// 창, 엔진이 띄운 것(`overlays`)은 화면 배경에서 뺀다. 테두리·창 사이 빈 줄은 어느 창의 칸도 아니라 화면 배경이다
+fn stamp_backgrounds(f: &mut Frame, s: &mut UiState, full: Rect, docked: &[(WinName, Rect, Rect)], overlays: &[Rect]) {
+    use crate::background::{Pick, Value};
+    let images = s.images.clone();
+    let (screen, wins, holes) = {
+        let im = images.borrow();
+        let pick = Pick::new(&im.backgrounds);
+        if pick.is_empty() {
+            return;
+        }
+        let mut holes: Vec<Rect> = overlays.to_vec();
+        let mut wins = vec![];
+        for &(name, rect, inner) in docked {
+            match pick.window(name.name(), false) {
+                Value::Screen => {}
+                Value::None => holes.push(rect),
+                Value::Image { pic, fit, border } => {
+                    let area = if border { rect } else { inner };
+                    holes.push(area);
+                    wins.push((name, pic, fit, area));
+                }
+            }
+        }
+        (pick.screen(), wins, holes)
+    };
+    for (name, pic, fit, area) in wins {
+        stamp_bg(f, s, crate::background::win_key(name.name()), &pic, fit, area, area, overlays);
+    }
+    if let Some((pic, fit)) = screen {
+        stamp_bg(f, s, crate::background::SCREEN_KEY, &pic, fit, full, full, &holes);
+    }
+}
+
+/// 떠 있는 창을 그린 뒤 그 창의 배경: 창 배경 그림이면 그 창(테두리까지 또는 틀 안), `"screen"`이면 그 자리에 화면 배경 조각. 기본은 없다
+fn stamp_float_bg(f: &mut Frame, s: &mut UiState, name: WinName, rect: Rect, inner: Rect) {
+    use crate::background::{Pick, Value};
+    let images = s.images.clone();
+    let (value, screen) = {
+        let im = images.borrow();
+        let pick = Pick::new(&im.backgrounds);
+        if pick.is_empty() {
+            return;
+        }
+        (pick.window(name.name(), true), pick.screen())
+    };
+    match value {
+        Value::Image { pic, fit, border } => {
+            let area = if border { rect } else { inner };
+            stamp_bg(f, s, crate::background::win_key(name.name()), &pic, fit, area, area, &[]);
+        }
+        Value::Screen => {
+            if let Some((pic, fit)) = screen {
+                let full = f.area();
+                stamp_bg(f, s, crate::background::SCREEN_KEY, &pic, fit, full, rect, &[]);
+            }
+        }
+        Value::None => {}
     }
 }
 
 /// 다 그린 뒤: 그림마다 덮이지 않은 칸을 모아 터미널 쪽(graphics.rs)에 넘긴다. 바로 놓은 글 위 그림의 표식은 빈 칸으로 바꾼다
 fn publish_images(buf: &mut ratatui::buffer::Buffer, s: &mut UiState) {
     let stamps = std::mem::take(&mut s.image_stamps);
+    s.stamp_layer = 0;
+    // 칸마다 맨 위층 (그보다 아래층 그림은 그 칸에서 빠진다)
+    let mut top: std::collections::HashMap<(u16, u16), u32> = std::collections::HashMap::new();
+    for st in stamps.iter().filter(|st| st.layer > 0) {
+        for (at, _) in &st.cells {
+            let t = top.entry(*at).or_default();
+            *t = (*t).max(st.layer);
+        }
+    }
+    let on_top = |st: &ImageStamp, at: &(u16, u16)| top.get(at).is_none_or(|t| *t <= st.layer);
     // 글 아래 그림의 칸: 덮였나(표식이 남았나)를 본 뒤 표식을 뗀다 (떼지 않으면 ratatui가 그 칸을 내보내지 않는다)
-    let under: Vec<Vec<bool>> = stamps.iter().map(|st| st.cells.iter().map(|(at, was)| st.z < 0 && buf.cell(*at) == Some(was)).collect()).collect();
+    let under: Vec<Vec<bool>> = stamps.iter().map(|st| st.cells.iter().map(|(at, was)| st.z < 0 && buf.cell(*at) == Some(was) && on_top(st, at)).collect()).collect();
     for st in stamps.iter().filter(|st| st.z < 0) {
         for (at, _) in &st.cells {
             if let Some(c) = buf.cell_mut(*at) {
@@ -245,7 +354,7 @@ fn publish_images(buf: &mut ratatui::buffer::Buffer, s: &mut UiState) {
     for (st, under) in stamps.into_iter().zip(under) {
         let mut visible = vec![];
         for ((at, was), seen) in st.cells.iter().zip(under) {
-            if seen || (st.z >= 0 && buf.cell(*at) == Some(was)) {
+            if seen || (st.z >= 0 && buf.cell(*at) == Some(was) && on_top(&st, at)) {
                 visible.push(*at);
                 if direct && st.z >= 0 {
                     if let Some(c) = buf.cell_mut(*at) {
@@ -254,13 +363,25 @@ fn publish_images(buf: &mut ratatui::buffer::Buffer, s: &mut UiState) {
                 }
             }
         }
+        // 같은 번호·같은 상자의 조각은 하나로 (화면 배경의 조각들, 한 프레임에 두 번 그린 창): 터미널 놓기 번호가 겹치지 않게
+        if let Some(w) = wants.iter_mut().find(|w: &&mut crate::graphics::Want| {
+            w.key == st.key && w.pic.uid == st.pic.uid && (w.z, w.bx, w.by, w.cols, w.rows, w.src, w.id) == (st.z, st.bx, st.by, st.cols, st.rows, st.src, st.id)
+        }) {
+            w.visible.extend(visible);
+            continue;
+        }
         wants.push(crate::graphics::Want { key: st.key, pic: st.pic, z: st.z, bx: st.bx, by: st.by, cols: st.cols, rows: st.rows, src: st.src, visible, id: st.id });
     }
     // tmux 안 글 아래 그림이 보이면 빈 칸 하나에 닻 자리 글자를 쓴다 (graphics.rs 모듈 설명). 상대 놓기를 그 칸 기준으로 보냈을
     // 때만 쓴다 (숨은 패인·copy-mode라 못 보냈는데 닻이 옮으면 바깥 터미널이 옛 거리로 그린다: 보낼 때까지 그리지 않는다)
     // 앞 칸은 바깥 터미널이 지금 기준으로 삼는 칸부터 (못 보내는 동안 다른 칸으로 옮겼다가 그 칸이 다시 비면 그 칸으로 돌아가 그대로 그린다)
     let anchor = (tmux && wants.iter().any(|w| w.z < 0 && !w.visible.is_empty())).then(|| anchor_cell(buf, &[g.anchor_placed(), g.anchor_pick()])).flatten();
-    let live = s.images.borrow().live();
+    let live = {
+        let im = s.images.borrow();
+        let mut live = im.live();
+        live.extend(crate::background::Pick::new(&im.backgrounds).config_uids());
+        live
+    };
     g.frame(&wants, &live, anchor);
     if let Some(at) = anchor.filter(|at| g.anchor_placed() == Some(*at)) {
         let id = g.anchor_id();
@@ -667,13 +788,15 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     if let (Some(v), Some(r)) = (ask, docked(W::PERMISSION)) {
         slot_answerable = draw_ask(f, r, s, v);
     }
+    // 붙은 창 그림 뒤에 엔진이 띄운 것 (자동완성 메뉴): 화면 배경·창 배경에서 뺀다
+    let mut overlays: Vec<Rect> = vec![];
     if let (Some((input, inner, top)), Some((lines, (crow, ccol)))) = (input_view, &input_lines) {
         draw_input(f, input, s, lines, (*crow, *ccol), top);
         stamp_images(f, s, W::INPUT, inner);
         // 자동완성 창은 커서 줄 위에 (입력창이 아래에 있어서). 다른 떠 있는 창보다 아래 층. 화면 플러그인이 맡아 보이면 그 창이
         if s.focus == WinName::INPUT && *crow >= top && compl_owner.is_none() {
             let cursor = Position::new(inner.x + *ccol as u16, inner.y + (crow - top) as u16);
-            draw_completion(f, full, s, cursor, input, inner.y);
+            overlays.extend(draw_completion(f, full, s, cursor, input, inner.y));
         }
     }
     // 찾기 줄은 머리줄 자리에 (vim 명령줄 자리, LazyVim noice bottom_search). 터미널 커서도 여기로 (한글 조합 글자가 여기에 그려진다)
@@ -684,6 +807,22 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         }
     } else if s.cmdline.is_some() && header.area() > 0 {
         draw_cmdline(f, header, s);
+    }
+    // 화면 배경·창 배경 (background.rs): 붙은 창을 다 그린 뒤 한 번에. 떠 있는 창은 그 창을 그린 뒤 (`draw_lua_win`), 뒤에 그린 것이 덮은 칸은 빠진다
+    {
+        let docked_wins: Vec<(W, Rect, Rect)> = placed
+            .iter()
+            .filter(|p| !p.floating && p.rect.area() > 0)
+            .map(|p| {
+                let inner = match p.name {
+                    W::TRANSCRIPT => body_inner,
+                    W::INPUT => input_view.map(|(_, i, _)| i).unwrap_or(p.rect),
+                    n => s.panels.borrow().win(n).map(|w| panel_inner(&w.cfg, None, p.rect, false).0).unwrap_or(p.rect),
+                };
+                (p.name, p.rect, inner)
+            })
+            .collect();
+        stamp_backgrounds(f, s, full, &docked_wins, &overlays);
     }
     // 떠 있는 창: 트리(좁을 때, 왼쪽) → 보드(좁을 때, 오른쪽) → 플러그인의 떠 있는 창(자동완성 메뉴·which-key·목록 창, zindex 차례) → 고르기 창(가운데)
     // → 맨 위 층(알림) → 확인 창
@@ -1286,7 +1425,15 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
             f.set_cursor_position(c);
         }
     }
-    stamp_images(f, s, name, panel_inner(&cfg, None, rect, false).0);
+    let inner = panel_inner(&cfg, None, rect, false).0;
+    // 떠 있는 창의 그림·배경은 한 층 위 (`ImageStamp::layer`). 붙은 창은 0층 그대로
+    if floating {
+        s.stamp_layer += 1;
+    }
+    stamp_images(f, s, name, inner);
+    if floating {
+        stamp_float_bg(f, s, name, rect, inner);
+    }
 }
 
 /// 처음 실행 창 (setup.rs): 셋을 manual → auto → bypass로 한 줄씩, bypass 아래에 Claude Code 경고 원문.
@@ -2257,11 +2404,12 @@ fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::Mar
 /// 엔진의 최소판 자동완성 창: 화면 플러그인(porchr-code pickers)이 지금 메뉴를 맡아 보이지 않을 때. 글·자리는
 /// 화면 플러그인과 같다 (바꿀 낱말의 첫 글자와 줄을 맞춰 커서 줄 위에, 자리가 없으면 아래에. 최대 10줄. 슬래시 명령은 `/이름  인자 힌트  설명`,
 /// 낱말은 `낱말  출처`). 색 없이: 고른 줄은 뒤집기, 맞은 글자는 굵게, 인자 힌트·설명·출처는 흐리게. 설명 창은 없다
-fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, input: Rect, first_row: u16) {
+/// 그린 메뉴가 지운 자리를 돌려준다 (양옆 한 칸까지: 화면 배경에서 뺀다)
+fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, input: Rect, first_row: u16) -> Option<Rect> {
     use crate::complete::{Kind, MAX_ROWS};
-    let Some(m) = &s.completion else { return };
+    let Some(m) = &s.completion else { return None };
     if area.width < 20 || area.height < 6 {
-        return;
+        return None;
     }
     let max_inner = (area.width as usize).saturating_sub(4).min(90);
     // 칸 폭: 이름(별칭 포함) · 힌트 · 설명(남는 것)
@@ -2391,6 +2539,9 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
         panel = panel.title_bottom(Line::from(t!("view.completion_skills").into_owned()).left_aligned());
     }
     f.render_widget(Paragraph::new(lines).block(panel), rect);
+    let left = rect.x.saturating_sub(1).max(area.x);
+    let right = (rect.x + rect.width + 1).min(area.x + area.width);
+    Some(Rect { x: left, y: rect.y, width: right.saturating_sub(left), height: rect.height })
 }
 
 pub(crate) fn truncate(s: &str, width: usize) -> String {
