@@ -3578,6 +3578,11 @@ fn spec_text(sp: &crate::model::SpecItem, cx: &Cx) -> (String, bool) {
         _ => t!("view.spec_by_user").into_owned(),
     }];
     match (r.delivery, &sp.outcome) {
+        // `/clear`로 갈린 새 세션으로 넘어갔다 (그 세션이 보낸다)
+        _ if sp.moved_to.is_some() => {
+            let short: String = sp.moved_to.as_deref().unwrap_or_default().chars().take(8).collect();
+            tags.push(t!("view.spec_moved", session = short).into_owned())
+        }
         // 턴 끝에 보내려던 것을 코어가 다음에 띄울 때로 돌렸다 (에이전트가 끝났다)
         (Some(SpecDelivery::TurnEnd), Some(o)) if o.phase == SpecPhase::Requested => tags.push(t!("view.spec_next_launch").into_owned()),
         (Some(SpecDelivery::TurnEnd), None) => tags.push(t!("view.spec_turn_end_pending").into_owned()),
@@ -5699,6 +5704,13 @@ pub(crate) mod tests {
         assert_eq!(texts(&t), ["모델 → Opus 5.5 (사용자, 다음에 띄울 때)"]);
         push(&mut t, AgentSpecChanged { reported: Some(v(Some("m"), None)), model_differs: true, ..ev(SpecPhase::Applied, v(Some("opus"), None)) });
         assert_eq!(t.items.len(), 2, "닫힌 줄에는 붙지 않는다");
+        // /clear로 가르면 턴 끝에 보내려던 것은 새 세션이 보낸다: 앞 세션의 열린 턴 끝 줄을 닫는다, 뒤 결과는 거기 붙지 않는다
+        let mut t = crate::model::Transcript::default();
+        push(&mut t, AgentSpecChanged { delivery: Some(SpecDelivery::TurnEnd), ..ev(SpecPhase::Requested, v(Some("opus"), None)) });
+        let raw = serde_json::json!({ "seq": 100, "sessionId": "s", "ts": 1, "kind": "session_cleared", "payload": { "clearedTo": "abcdef123456" } });
+        t.apply(&serde_json::from_value(raw).unwrap());
+        let Item::Spec(sp) = &t.items[0] else { panic!("{:?}", t.items[0]) };
+        assert_eq!(spec_text(sp, &cx).0, "모델 → Opus 5.5 (사용자, /clear로 세션 abcdef12에서 보냄)");
     }
 
     #[test]

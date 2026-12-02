@@ -108,6 +108,8 @@ pub enum Item {
 pub struct SpecItem {
     pub req: porchr_proto::AgentSpecChanged,
     pub outcome: Option<porchr_proto::AgentSpecChanged>,
+    /// 턴 끝에 보내려던 것이 `/clear`로 갈린 새 세션으로 넘어갔다 (그 세션이 그 턴 끝에 보낸다: 결과는 그 세션에)
+    pub moved_to: Option<String>,
 }
 
 /// 그 CLI가 내보낸 앞 대화 블록 하나 (`prior_conversation` 그대로와 접힘)
@@ -1203,6 +1205,20 @@ impl Transcript {
                 self.items.push(Item::AutoContinue { ev: a.clone(), live: a.state == porchr_proto::AutoContinueState::Waiting })
             }
             EventBody::SessionCleared(c) => {
+                // 앞 세션: 턴 끝에 보내려던 spec은 프로세스를 따라 새 세션으로 간다. 열린 턴 끝 줄을 닫는다
+                if let Some(to) = &c.cleared_to {
+                    for i in self.items.iter_mut() {
+                        if let Item::Spec(x) = i {
+                            if x.req.phase == porchr_proto::SpecPhase::Requested
+                                && x.outcome.is_none()
+                                && x.moved_to.is_none()
+                                && x.req.delivery == Some(porchr_proto::SpecDelivery::TurnEnd)
+                            {
+                                x.moved_to = Some(to.clone());
+                            }
+                        }
+                    }
+                }
                 self.items.push(Item::Cleared { from: c.cleared_from.clone(), to: c.cleared_to.clone(), trigger: c.trigger.clone() })
             }
             EventBody::AgentSessionAdopted(a) => self.items.push(Item::Adopted(a.clone())),
@@ -1216,7 +1232,7 @@ impl Transcript {
             // 붙일 줄이 없으면 따로 한 줄
             EventBody::AgentSpec(c) => {
                 use porchr_proto::{SpecDelivery, SpecPhase};
-                let open = |x: &SpecItem| x.req.phase == SpecPhase::Requested && x.outcome.is_none();
+                let open = |x: &SpecItem| x.req.phase == SpecPhase::Requested && x.outcome.is_none() && x.moved_to.is_none();
                 let me = |v: &porchr_proto::SpecValues| v.model.is_some() || v.effort.is_some();
                 let turn_end = |x: &SpecItem| x.req.delivery == Some(SpecDelivery::TurnEnd) && me(&x.req.spec);
                 let relaunch = c.phase == SpecPhase::Requested && c.delivery == Some(SpecDelivery::NextLaunch) && c.by.as_deref() == Some("core");
@@ -1246,7 +1262,7 @@ impl Transcript {
                     }
                 }
                 if !attached {
-                    self.items.push(Item::Spec(SpecItem { req: c.clone(), outcome: None }));
+                    self.items.push(Item::Spec(SpecItem { req: c.clone(), outcome: None, moved_to: None }));
                 }
             }
             // 받은 글로 턴이 열린다: 사용자 글처럼 다음 질문 추천을 지운다
