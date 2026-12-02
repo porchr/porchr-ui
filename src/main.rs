@@ -877,8 +877,8 @@ async fn hand_over(
 
 /// 화면과 키 읽기를 바깥 프로그램(`$EDITOR`, 로그인)에 넘겨준다: 키 읽기를 멈추고, 그림을 지우고(바깥 화면에 남지 않게. 돌아오면
 /// 화면을 지우고 다시 보낸다), 붙여넣기 이벤트(바깥 프로그램의 Cmd+V가 이벤트로 바뀌지 않게)·키 모드·포커스 알림·마우스를 끄고 대체 화면을
-/// 나간다. 포커스 알림을 껐나를 돌려준다 ([`take_screen_back`]에 넘긴다)
-async fn leave_screen(app: &mut App, reader: &KeyReader, keys: termkeys::KeyMode) -> bool {
+/// 나간다. 그때의 터미널 모드(cooked)와 포커스 알림을 껐나를 돌려준다 ([`take_screen_back`]에 넘긴다)
+async fn leave_screen(app: &mut App, reader: &KeyReader, keys: termkeys::KeyMode) -> Handed {
     reader.pause().await;
     leave_images(&app.state.gfx);
     let off = app.paste_events.suspend();
@@ -891,16 +891,44 @@ async fn leave_screen(app: &mut App, reader: &KeyReader, keys: termkeys::KeyMode
     }
     mouse_mode(false);
     ratatui::restore();
-    focus
+    Handed { focus, mode: TermMode::now() }
+}
+
+/// 화면을 넘길 때 기억한 것
+struct Handed {
+    focus: bool,
+    mode: TermMode,
+}
+
+/// 터미널 모드(termios). 바깥 프로그램이 raw 모드·글 안 보이기 등으로 두고 끝나도(Ctrl+C로 끊긴 프롬프트 등) 넘길 때의 것으로
+/// 되돌린다: 그대로 두면 돌아가기 안내의 Enter를 못 읽거나, 그 모드가 porchr-ui가 끝날 때 되돌릴 모드가 된다
+struct TermMode(Option<libc::termios>);
+
+impl TermMode {
+    fn now() -> Self {
+        let mut t = std::mem::MaybeUninit::<libc::termios>::uninit();
+        // SAFETY: tcgetattr가 0을 돌려주면 t를 다 채웠다
+        let ok = unsafe { libc::tcgetattr(libc::STDIN_FILENO, t.as_mut_ptr()) } == 0;
+        Self(ok.then(|| unsafe { t.assume_init() }))
+    }
+
+    fn restore(&self) {
+        if let Some(t) = &self.0 {
+            // SAFETY: tcgetattr로 받은 termios를 그대로 돌려준다
+            unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, t) };
+        }
+    }
 }
 
 /// [`leave_screen`]을 되돌린다
-fn take_screen_back(terminal: &mut UiTerminal, app: &mut App, reader: &KeyReader, keys: termkeys::KeyMode, focus: bool) -> Result<()> {
+fn take_screen_back(terminal: &mut UiTerminal, app: &mut App, reader: &KeyReader, keys: termkeys::KeyMode, handed: &Handed) -> Result<()> {
     let mut out = std::io::stdout();
+    // raw 모드는 지금 모드를 기억했다가 끝날 때 되돌리니 넘길 때의 모드로 먼저 돌린다
+    handed.mode.restore();
     ratatui::crossterm::terminal::enable_raw_mode()?;
     execute!(out, ratatui::crossterm::terminal::EnterAlternateScreen, EnableBracketedPaste)?;
     let _ = execute!(out, keys.enable());
-    if focus {
+    if handed.focus {
         let _ = execute!(out, event::EnableFocusChange);
     }
     mouse_mode(app.mouse_wanted());
@@ -970,12 +998,16 @@ async fn agent_login(
 ) -> Result<()> {
     use std::io::Write;
     let bin = porchr_client::porchr_bin();
-    let focus = leave_screen(app, reader, keys).await;
+    let handed = leave_screen(app, reader, keys).await;
     let mut later = vec![];
     let status = match tokio::process::Command::new(&bin).arg("login").arg("--agent").arg(&agent).kill_on_drop(true).spawn() {
         Ok(mut child) => {
             let _quiet = IgnoreInterrupts::now();
             let status = wait_with_notes(child.wait(), app, notes, &mut later).await;
+            // 넘길 때의 모드로 (Enter를 읽게), 로그인이 도는 동안 눌러 남은 키는 버린다 (안내를 바로 지나치지 않게)
+            handed.mode.restore();
+            // SAFETY: 표준 입력의 읽지 않은 글을 버리기만 한다
+            unsafe { libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH) };
             let mut out = std::io::stdout();
             let _ = write!(out, "\n{}", t!("main.login_back"));
             let _ = out.flush();
@@ -988,7 +1020,7 @@ async fn agent_login(
             None
         }
     };
-    take_screen_back(terminal, app, reader, keys, focus)?;
+    take_screen_back(terminal, app, reader, keys, &handed)?;
     match status {
         Some(Err(e)) => app.state.error(t!("main.login_wait_failed", bin = bin.display(), error = e)),
         Some(Ok(s)) if !s.success() => match s.code() {
@@ -1031,7 +1063,7 @@ async fn external_editor(
             (path, Some(then))
         }
     };
-    let focus = leave_screen(app, reader, keys).await;
+    let handed = leave_screen(app, reader, keys).await;
     let status = match editor::shell_command(&editor, &path).kill_on_drop(true).spawn() {
         Ok(mut child) => {
             let mut later = vec![];
@@ -1043,7 +1075,7 @@ async fn external_editor(
             None
         }
     };
-    take_screen_back(terminal, app, reader, keys, focus)?;
+    take_screen_back(terminal, app, reader, keys, &handed)?;
     let Some((status, later)) = status else {
         // 에디터를 띄우지 못했다: 입력창 글을 담은 임시 파일은 지운다 (파일 그대로 연 것은 지우지 않는다)
         if then.is_none() {

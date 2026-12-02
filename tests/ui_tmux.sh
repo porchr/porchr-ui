@@ -4490,7 +4490,14 @@ back_prompt || fail "실패해도 Enter를 기다린다"
 has "Login failed\." || fail "claude의 표준 에러도 그대로"
 keys Enter
 wait_for "porchr login이 1(으)로 끝났다" || fail "0이 아니면 알린다"
-pass "로그인 (porchr-nvim): Space al로 화면·키를 넘겨 porchr login, claude 글 그대로, Enter로 돌아온다, 입력창 글 그대로, 0이 아니면 알림"
+# 로그인이 터미널을 raw 모드로 두고 끝나면(끊긴 전체 화면 프롬프트처럼) Enter가 \r로 와 안내가 줄을 못 읽는다: 넘길 때의 모드로 되돌린다
+keys Space; text "al"
+last_is "FAKE-LOGIN \[\]" || fail "raw 볼 Space al"
+text "raw"; keys Enter
+back_prompt || fail "raw 모드로 두고 끝나도 Enter를 기다린다"
+keys Enter
+wait_for "입력 · NORMAL" || fail "로그인이 raw 모드로 두고 끝나도 넘길 때의 모드로 되돌려 Enter로 돌아온다"
+pass "로그인 (porchr-nvim): Space al로 화면·키를 넘겨 porchr login, claude 글 그대로, Enter로 돌아온다, 입력창 글 그대로, 0이 아니면 알림, raw 모드로 끝나도 되돌린다"
 # Ctrl+C: 화면을 넘긴 터미널은 cooked 모드라 SIGINT가 프로세스 그룹 전부에 간다. 로그인(가짜 claude, python)만 끝나고 porchr-ui는 남는다.
 # Enter를 기다리는 동안의 Ctrl+C도 porchr-ui를 끄지 않는다
 keys Space; text "al"
