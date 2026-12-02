@@ -120,15 +120,45 @@ fn slash_args_preselect_and_spec_line() {
     assert_eq!((m, f.as_deref(), p), (None, Some("low"), None), "모델은 그대로라 effort만");
     t.h.callback(cb.unwrap(), true, Some(serde_json::json!({ "spec": { "effort": "low", "pending": true }, "delivery": "turn_end" })), &mut t.st);
     assert!(!t.frame().contains("┌ 모델·effort "), "턴 끝에 보내도 닫힌다");
-    // 목록에 없는 이름: 입력한 값 줄이 맨 위
+    // 목록에 없는 이름: 입력한 값 줄에 커서
     t.st.sessions.list[0].spec = None;
     t.st.focus = WinName::INPUT;
     t.st.input_set("/model claude-opus-4-8");
     t.press("<CR>");
     let scr = t.frame();
     assert!(scr.contains("❯ claude-opus-4-8 (입력한 값)"), "{scr}");
-    let (m, f, _, _) = spec_set(&t.press("<CR>")).expect("보낸다");
+    let (m, f, _, cb) = spec_set(&t.press("<CR>")).expect("보낸다");
     assert_eq!((m.as_deref(), f), (Some("claude-opus-4-8"), None));
+    t.h.callback(cb.unwrap(), true, Some(serde_json::json!({ "spec": { "model": "claude-opus-4-8" }, "delivery": "now" })), &mut t.st);
+    // 받은 이름이 목록에 없지만 맞는 모델이 있으면: 입력한 값 줄은 맨 아래, 커서는 그 줄 (사용자가 그 이름을 적었다)
+    t.st.focus = WinName::INPUT;
+    t.st.input_set("/model son");
+    t.press("<CR>");
+    let scr = t.frame();
+    assert!(scr.contains("  Sonnet 5.5") && scr.contains("❯ son (입력한 값)"), "{scr}");
+    assert!(scr.find("Sonnet 5.5").unwrap() < scr.find("son (입력한 값)").unwrap(), "입력한 값 줄은 맞는 모델 뒤: {scr}");
+    t.press("<Esc>");
+}
+
+/// 거르는 글을 치고 Enter: 맞은 첫 모델로 간다 (친 글 조각이 모델 이름으로 가지 않게). 입력한 값 줄은 맨 아래에 남는다
+#[test]
+fn filter_then_enter_picks_the_first_matching_model() {
+    let mut t = T::new(false, None, idle(None));
+    t.w = 130;
+    t.run("session.spec");
+    t.press("son");
+    let scr = t.frame();
+    assert!(scr.contains("❯ Sonnet 5.5"), "커서는 맞은 첫 모델: {scr}");
+    assert!(scr.contains("  son (입력한 값)"), "입력한 값 줄은 맨 아래: {scr}");
+    let (m, _, _, cb) = spec_set(&t.press("<CR>")).expect("보낸다");
+    assert_eq!(m.as_deref(), Some("sonnet"), "친 글(son)이 아니라 고른 모델");
+    t.h.callback(cb.unwrap(), true, Some(serde_json::json!({ "spec": { "model": "sonnet" }, "delivery": "now" })), &mut t.st);
+    assert!(!t.frame().contains("┌ 모델·effort "), "닫힌다");
+    // 맞는 모델이 없으면 입력한 값 줄 하나
+    t.run("session.spec");
+    t.press("nosuch");
+    let scr = t.frame();
+    assert!(scr.contains("❯ nosuch (입력한 값)") && !scr.contains("Sonnet 5.5  "), "{scr}");
 }
 
 /// 머리줄: 받아들였지만 다르게 알린 칸은 spec 값을 옆에 (주의 색), 턴 끝에 바뀔 spec은 따로 한 조각. 정한 것이 없거나 같으면 그대로

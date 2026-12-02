@@ -4587,7 +4587,7 @@ wait_for "⏵⏵ acceptEdits" || fail "Enter로 권한 모드를 바꾼다 (머�
 has "┌ 모델·effort" && fail "권한 모드를 바꾸면 창을 닫는다"
 pass "모델 창: Tab으로 권한 모드, Enter로 바꾼다"
 keys Escape; keys Space; text "bm"; wait_for "┌ 모델·effort" || fail "다시 Space bm"
-text "nosuch-model"; wait_for "(입력한 값)" || fail "목록에 없는 글은 친 글 줄로 맨 위"
+text "nosuch-model"; wait_for "❯ nosuch-model (입력한 값)" || fail "맞는 모델이 없는 글은 친 글 줄 하나 (커서)"
 keys Enter
 wait_for "바꾸지 못했다: .*Model 'nosuch-model' not found" || fail "claude가 거절하면 창이 남아 그 글을 보인다"
 has "┌ 모델·effort" || fail "거절되면 창은 닫지 않는다 (다시 고를 수 있게)"
