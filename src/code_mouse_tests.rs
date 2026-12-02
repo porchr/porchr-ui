@@ -614,6 +614,52 @@ fn link_click_opens_after_the_double_click_time() {
     }
 }
 
+/// 넓은 글자의 뒤 칸도 링크 칸이다. 같은 링크의 옆 칸을 이어 누른 두 번 누르기(손이 흔들렸다)는 열지 않는다. 기다리는 동안 다른 링크를
+/// 누르면 앞 링크는 바로 열고 새 링크를 기다린다. 기다리는 동안 세션을 바꿔도 연다
+#[test]
+fn link_click_wide_half_and_shaky_double_click() {
+    use crate::mouse::{open_link, MULTI_CLICK};
+    for nvim in [true, false] {
+        let mut t = T::new(nvim, None, with_transcript(vec![agent("첫 블록"), agent(LINKS)]));
+        t.st.link_term = crate::linkopen::Term::Plain;
+        let scr = t.frame();
+        let now = Instant::now();
+        let (x, y) = cell(&scr, "설치 안내", 1);
+        // "치"의 뒤 칸
+        click(&mut t, (x + 1, y), now);
+        assert_eq!(open_link(&mut t.st, now + MULTI_CLICK), opened("https://example.com/install"), "넓은 글자의 뒤 칸 (nvim={nvim})");
+        // 손이 흔들린 두 번 누르기: 둘째 누르기가 같은 링크의 옆 칸 (앞·뒤 반, 뒤 반·사이 공백, 보이는 주소의 두 글자)
+        let url = cell(&scr, "(https://example.com/install)", 3);
+        for (k, (a, b)) in [((x, y), (x + 1, y)), ((x + 1, y), (x + 2, y)), (url, (url.0 + 1, url.1))].into_iter().enumerate() {
+            let t1 = now + Duration::from_secs(2 + k as u64);
+            let mut e = click(&mut t, a, t1);
+            e.extend(click(&mut t, b, t1 + Duration::from_millis(150)));
+            e.extend(open_link(&mut t.st, t1 + Duration::from_secs(1)));
+            assert!(!has_open(&e) && t.st.mouse.deadline().is_none(), "옆 칸을 이어 누르면 열지 않는다 ({k}, nvim={nvim}): {e:?}");
+        }
+        // 두 번 누르기 시간이 지난 뒤 옆 칸을 누르면 따로 한 번 누르기
+        let t5 = now + Duration::from_secs(5);
+        click(&mut t, (x, y), t5);
+        assert_eq!(open_link(&mut t.st, t5 + MULTI_CLICK), opened("https://example.com/install"));
+        click(&mut t, (x + 1, y), t5 + MULTI_CLICK + Duration::from_millis(10));
+        assert_eq!(open_link(&mut t.st, t5 + MULTI_CLICK * 3), opened("https://example.com/install"), "시간이 지난 옆 칸은 다시 연다");
+        // 기다리는 동안 다른 링크: 앞 링크는 바로, 새 링크는 기다린다
+        let t6 = now + Duration::from_secs(6);
+        click(&mut t, (x, y), t6);
+        let t6b = t6 + Duration::from_millis(200);
+        let e = click(&mut t, cell(&scr, "표 링크", 0), t6b);
+        assert_eq!(e.first(), Some(&Effect::Open("https://example.com/install".into())), "다른 링크를 누르면 앞 링크는 바로 (nvim={nvim})");
+        assert_eq!(open_link(&mut t.st, t6b + MULTI_CLICK), opened("https://example.com/table"), "새 링크는 기다렸다가");
+        // 기다리는 동안 세션을 바꿨다
+        let t7 = now + Duration::from_secs(7);
+        click(&mut t, (x, y), t7);
+        let next = crate::sessions::tests::info("s2", porchr_proto::SessionState::Idle, 0, 0);
+        t.st = t.st.for_session(&next);
+        assert_eq!(t.st.mouse.deadline(), Some(t7 + MULTI_CLICK), "세션을 바꿔도 기다린다 (nvim={nvim})");
+        assert_eq!(open_link(&mut t.st, t7 + MULTI_CLICK), opened("https://example.com/install"));
+    }
+}
+
 /// 어느 클릭을 여나: Ghostty·Warp(macOS) 밖은 Ctrl·Alt가 실린 클릭만, 스스로 여는 터미널은 열지 않는다, `porchr.opt.mouselinks = false`면 끈다
 #[test]
 fn link_click_modifiers_terminal_and_option() {

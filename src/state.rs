@@ -1064,6 +1064,8 @@ impl UiState {
         st.transcript.status.state = Some(info.state);
         st.sessions = std::mem::take(&mut self.sessions);
         st.launch_cwd = self.launch_cwd.clone();
+        // 누르고 기다리던 링크는 세션을 바꿔도 연다 (porchr#37)
+        st.mouse = self.mouse.carry();
         // 보드 창(화면 플러그인)은 그대로, 보드 내용은 새 세션 것을 코어에서 읽는다 (app.rs). 부를 부품 동작도 가져간다
         st.component_calls = std::mem::take(&mut self.component_calls);
         // 창 저장소(자리·폭)는 그대로, 대화 창·입력창의 맨 위 줄은 새 세션의 글로 다시 (트리·보드는 세션과 상관없어 그대로)

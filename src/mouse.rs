@@ -14,15 +14,18 @@
 //!   normal 모드로 (그 조작에 normal 모드가 있으면). 떠 있는 고르기·목록 창은 포커스가 나가면 그 플러그인이 닫는다 (Esc와 같다)
 //! - 여러 번 누르기: 같은 칸을 같은 단추로 0.5초 안에 (nvim `mousetime`). 넷째는 다시 한 번
 //! - 링크 칸(대화 창 링크, 플러그인 창 조각의 `link`: OSC 8을 싣는 칸과 같다)을 끌지 않고 한 번 누르면 두 번 누르기 시간이 지난 뒤
-//!   그 주소를 연다 (porchr#37, 어느 클릭을 여나는 linkopen.rs). 같은 칸을 이어 누르면(두 번 누르기) 열지 않고, 다른 누르기면 바로 연다.
-//!   플러그인 창은 조각에 `click`이 있으면 `click`만. 누른 칸의 커서 놓기·블록 고르기는 그대로 같이 한다
+//!   그 주소를 연다 (porchr#37, 어느 클릭을 여나는 linkopen.rs). 같은 칸을 이어 누르면(두 번 누르기) 열지 않고 (같은 링크의 옆 칸도:
+//!   손이 흔들린 두 번 누르기), 다른 누르기면 바로 연다. 플러그인 창은 조각에 `click`이 있으면 `click`만. 누른 칸의 커서 놓기·블록
+//!   고르기는 그대로 같이 한다
 
 use crate::edit::{Register, TextObj, VisualKind};
+use crate::hyperlink::LinkKey;
 use crate::plugin::PluginHost;
 use crate::state::{Effect, UiState};
 use crate::wins::WinName;
 use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// 여러 번 누르기로 치는 사이 (nvim `mousetime` 기본 500ms)
@@ -64,11 +67,16 @@ pub struct Mouse {
     /// 대화 창 그림 줄을 한 번 눌러 그림 갤러리를 연 칸: 그 칸의 이어진 둘째·셋째 누르기(두 번 누르기)는 버린다 (그 누르기가 갤러리
     /// 밖에 떨어지면 포커스가 나가 바로 닫히고 낱말을 고르지 않게)
     opened: Option<(u16, u16)>,
-    /// 링크 칸을 한 번 누르고 뗐다: 열 주소와 열 때 (누른 때 + 두 번 누르기 시간)
-    link: Option<(String, Instant)>,
+    /// 링크 칸을 한 번 누르고 뗐다: 열 링크와 열 때 (누른 때 + 두 번 누르기 시간)
+    link: Option<(Arc<LinkKey>, Instant)>,
 }
 
 impl Mouse {
+    /// 세션을 바꿀 때 새 세션 화면으로 넘길 것 (state.rs `for_session`): 기다리던 링크는 그대로 연다
+    pub fn carry(&mut self) -> Mouse {
+        Mouse { link: self.link.take(), ..Mouse::default() }
+    }
+
     /// 다음에 깨어날 때 (App::deadline): 끌어 고르는 중 창 위·아래 밖에 멈춘 동안 다음에 넘길 때(`autoscroll`), 누른 링크를 열 때(`open_link`)
     pub fn deadline(&self) -> Option<Instant> {
         [self.drag.as_ref().and_then(|d| d.scroll_due), self.link.as_ref().map(|l| l.1)].into_iter().flatten().min()
@@ -80,7 +88,7 @@ pub fn open_link(st: &mut UiState, now: Instant) -> Option<Effect> {
     if st.mouse.link.as_ref().is_none_or(|l| now < l.1) {
         return None;
     }
-    st.mouse.link.take().map(|l| Effect::Open(l.0))
+    st.mouse.link.take().map(|l| Effect::Open(l.0.url.clone()))
 }
 
 #[derive(Debug, Clone)]
@@ -101,8 +109,8 @@ struct Drag {
     scroll_due: Option<Instant>,
     /// 누른 칸에서 끌어 옮겼다 (끌지 않은 한 번 누르기만 대화 창 그림 줄·링크를 연다)
     moved: bool,
-    /// 누른 칸이 링크 칸이면 그 주소 (마지막 프레임의 칸, 플러그인 창은 조각에 `click`이 없을 때만)
-    link: Option<String>,
+    /// 누른 칸이 링크 칸이면 그 링크 (마지막 프레임의 칸, 플러그인 창은 조각에 `click`이 없을 때만)
+    link: Option<Arc<LinkKey>>,
     /// 누를 때 실린 Shift·Alt·Ctrl (링크 칸의 어느 클릭을 여나, linkopen.rs)
     mods: KeyModifiers,
 }
@@ -183,9 +191,17 @@ fn press(st: &mut UiState, plugin: Option<&mut PluginHost>, b: MouseButton, x: u
     };
     st.mouse.last = Some((now, (x, y), b, clicks));
     st.mouse.drag = None;
-    // 한 번 누른 링크를 기다리는 중: 같은 칸을 이어 누르면(두 번 누르기) 열지 않고, 다른 누르기면 한 번 누르기였으니 지금 연다
-    let mut effects: Vec<Effect> = st.mouse.link.take().filter(|_| clicks < 2).map(|l| Effect::Open(l.0)).into_iter().collect();
+    // 한 번 누른 링크를 기다리는 중: 같은 칸을 이어 누르면(두 번 누르기) 열지 않고, 다른 누르기면 한 번 누르기였으니 지금 연다.
+    // 같은 링크의 다른 칸을 이어 눌렀으면 손이 흔들린 두 번 누르기로 본다: 열지 않고, 이 누르기로도 기다리지 않는다
+    let pending = st.mouse.link.take();
+    let again = pending.as_ref().is_some_and(|(k, due)| now < *due && st.link_map.get(&(x, y)) == Some(k));
+    let mut effects: Vec<Effect> = pending.filter(|_| clicks < 2 && !again).map(|l| Effect::Open(l.0.url.clone())).into_iter().collect();
     effects.extend(press_at(st, plugin, b, x, y, mods, clicks));
+    if again {
+        if let Some(d) = st.mouse.drag.as_mut() {
+            d.link = None;
+        }
+    }
     effects
 }
 
@@ -231,7 +247,7 @@ fn press_at(st: &mut UiState, mut plugin: Option<&mut PluginHost>, b: MouseButto
         st.completion_quiet();
     }
     // 누른 칸이 링크 칸이면 그 주소 (그리기 전에: 누르기가 화면을 바꿀 수 있다). 플러그인 창 조각에 `click`이 있으면 `click`이 먼저다
-    let link = st.link_map.get(&(x, y)).map(|k| k.url.clone()).filter(|_| !lua || plugin.as_deref().is_none_or(|p| !p.chunk_click_at(st, win, x, y)));
+    let link = st.link_map.get(&(x, y)).cloned().filter(|_| !lua || plugin.as_deref().is_none_or(|p| !p.chunk_click_at(st, win, x, y)));
     if lua {
         if !focusable(st, win, true) {
             effects.extend(leave_modal(st, plugin.as_deref_mut()));
@@ -462,8 +478,8 @@ fn release(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16, no
             Some(p) => p.mouse_lua(st, d.win, x, y, MouseEv { kind: "release", ..d.ev }),
             None => vec![],
         };
-        if let Some(url) = link {
-            effects.extend(wait_link(st, url, d.mods, now));
+        if let Some(link) = link {
+            effects.extend(wait_link(st, link, d.mods, now));
         }
         return effects;
     }
@@ -496,8 +512,8 @@ fn release(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16, no
             };
         }
     }
-    if let Some(url) = link {
-        return wait_link(st, url, d.mods, now);
+    if let Some(link) = link {
+        return wait_link(st, link, d.mods, now);
     }
     let Some(reg) = reg.filter(|r| !r.text.is_empty()) else { return vec![] };
     let text = reg.text.clone();
@@ -508,7 +524,7 @@ fn release(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16, no
 }
 
 /// 링크 칸을 끌지 않고 한 번 누르고 뗐다: 이 터미널에서 여는 클릭이면 두 번 누르기 시간이 지난 뒤 연다 (지났으면 지금)
-fn wait_link(st: &mut UiState, url: String, mods: KeyModifiers, now: Instant) -> Vec<Effect> {
+fn wait_link(st: &mut UiState, link: Arc<LinkKey>, mods: KeyModifiers, now: Instant) -> Vec<Effect> {
     let term = match st.link_term {
         crate::linkopen::Term::Tmux => crate::linkopen::ask_tmux(cfg!(target_os = "macos")),
         t => t,
@@ -518,9 +534,9 @@ fn wait_link(st: &mut UiState, url: String, mods: KeyModifiers, now: Instant) ->
     }
     let due = st.mouse.last.map_or(now, |(t, ..)| t + MULTI_CLICK);
     if now >= due {
-        return vec![Effect::Open(url)];
+        return vec![Effect::Open(link.url.clone())];
     }
-    st.mouse.link = Some((url, due));
+    st.mouse.link = Some((link, due));
     vec![]
 }
 
