@@ -191,7 +191,7 @@ PY
 ui() {
   "${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
   "${TM[@]}" new-session -d -s ui -x 100 -y 36 -c "$SANDBOX" \
-    "env PATH='$PATH' VISUAL='$TMP/fake-editor.sh' EDITOR='$TMP/fake-editor.sh' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' '$UI' $*; echo '[ui 끝남]'; sleep 60"
+    "env PATH='$PATH' VISUAL='$TMP/fake-editor.sh' EDITOR='$TMP/fake-editor.sh' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' ${UI_ENV:-} '$UI' $*; echo '[ui 끝남]'; sleep 60"
   wait_header || fail "UI가 떠야 한다 (머리줄)"
 }
 
@@ -4321,6 +4321,89 @@ pass "tmux 안 글 아래 그림: images = never면 그리지 않는다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "${TM[@]}" set -gu allow-passthrough
 printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+
+# --- Cmd+V 붙여넣기 이벤트 (porchr-ui#22, kitty clipboard protocol OSC 5522): 바깥 터미널(Ghostty 1.4.0)은 mode 5522가 켜져 있으면
+#     Cmd+V 때 글 대신 클립보드의 MIME 목록과 일회 암호를 보내고, porchr-ui가 그 암호로 읽기를 보내면 그 형식의 바이트를 4096바이트
+#     조각(base64)으로 보낸다. 시험 tmux에는 바깥 터미널이 없어 터미널이 보낼 바이트를 send-keys -H로 패인에 넣는다 (진짜 tmux 안에서도
+#     tmux가 바깥 터미널의 이 바이트를 키로 읽어 패인에 키로 다시 보낸다: M-] 5 5 2 2 …). 읽기 요청은 키 기록(PORCHR_UI_KEYLOG)으로 본다.
+#     그림만 있으면(화면 갈무리) [Image #N], 글이면 글 그대로, 복사한 파일(text/uri-list)이면 파일마다 [Image #N], 그림 파일이 아니면 글
+#     (text/plain: 셸 이스케이프한 경로), 입력창이 아닌 곳의 그림은 읽지 않고 알린다 ---
+CVD="$TMP/cmdv dir"; mkdir -p "$CVD"
+python3 -I - "$CVD" <<'PY'
+import struct, sys, zlib
+def png(path, w, h, rgb):
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+    def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+png(sys.argv[1] + "/shot.png", 12, 6, (0, 160, 0))
+png(sys.argv[1] + "/red 1.png", 16, 16, (255, 0, 0))
+png(sys.argv[1] + "/blue.png", 8, 4, (0, 0, 255))
+open(sys.argv[1] + "/notes.txt", "w").write("x\n")
+PY
+# 터미널이 보낼 바이트(16진수, send-keys -H 인자): `event <암호> <MIME>…` = 붙여넣기 이벤트 (OK·목록·DONE),
+# `read <id> <MIME>=<file:경로|text:글>…` = 읽기 답 (OK, MIME마다 4096바이트 조각, DONE). Ghostty 1.4.0의 모양 그대로 (조각마다 따로 base64)
+cat > "$TMP/osc5522.py" <<'PY'
+import base64, sys
+b64 = lambda b: base64.b64encode(b).decode()
+pk = lambda meta, payload=None: "\x1b]5522;" + meta + ("" if payload is None else ";" + payload) + "\x1b\\"
+kind, key, rest = sys.argv[1], sys.argv[2], sys.argv[3:]
+if kind == "event":
+    pw = ":pw=" + b64(key.encode())
+    out = pk("type=read:status=OK" + pw) + pk("type=read:status=DATA:mime=" + b64(b".") + pw, b64((" ".join(rest) + "\n").encode())) + pk("type=read:status=DONE" + pw)
+else:
+    out = pk("type=read:status=OK:id=" + key)
+    for item in rest:
+        mime, val = item.split("=", 1)
+        data = open(val[5:], "rb").read() if val.startswith("file:") else val[5:].encode()
+        for i in range(0, len(data), 4096):
+            out += pk("type=read:status=DATA:id=" + key + ":mime=" + b64(mime.encode()), b64(data[i:i + 4096]))
+    out += pk("type=read:status=DONE:id=" + key)
+print(" ".join("%02x" % ord(c) for c in out))
+PY
+term_send() { "${TM[@]}" send-keys -t ui -H $(python3 -I "$TMP/osc5522.py" "$@"); }
+CVLOG="$TMP/cmdv-keys.log"; : > "$CVLOG"
+wait_log() { for _ in $(seq 1 50); do grep -q -- "$1" "$CVLOG" && return 0; sleep 0.1; done; return 1; }
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+CVS="$("$BIN" new --cwd "$SANDBOX")"
+UI_ENV="PORCHR_UI_KEYLOG='$CVLOG'"
+ui "$CVS" --plugin "'$NVIM'"
+UI_ENV=""
+wait_for "입력 · NORMAL" || fail "porchr-nvim (Cmd+V 붙여넣기 이벤트)"
+keys i; text "보기: "
+term_send event pw-one image/png image/tiff
+wait_log "paste-event mimes=image/png,image/tiff" || fail "붙여넣기 이벤트의 MIME 목록을 받는다: $(cat "$CVLOG" | grep -v Key | tail -3)"
+wait_log "clip-read id=porchr1 mimes=image/png" || fail "그림만 있으면 image/png를 읽는다 (tiff보다 png): $(grep clip "$CVLOG")"
+has "5522" && fail "붙여넣기 이벤트 바이트는 입력창에 글자로 들어가지 않는다"
+term_send read porchr1 "image/png=file:$CVD/shot.png"
+wait_for "보기: \[Image #1\]" || fail "읽은 그림은 [Image #1]"
+grep -q "clip-data id=porchr1 image/png=$(wc -c < "$CVD/shot.png" | tr -d ' ')" "$CVLOG" || fail "받은 바이트 수는 파일 그대로: $(grep clip-data "$CVLOG")"
+pass "Cmd+V 붙여넣기 이벤트: 그림만 있으면(화면 갈무리) image/png를 읽어 [Image #1]"
+term_send event pw-two text/plain
+wait_log "clip-read id=porchr2 mimes=text/plain" || fail "글이면 text/plain을 읽는다: $(grep clip "$CVLOG")"
+term_send read porchr2 "text/plain=text: 붙인 글"
+wait_for "보기: \[Image #1\] 붙인 글" || fail "읽은 글은 입력창에 그대로"
+pass "Cmd+V 붙여넣기 이벤트: 글이면 text/plain을 읽어 그대로 붙인다"
+# Finder에서 복사한 파일: Ghostty는 text/plain(셸 이스케이프한 경로)·text/uri-list(파일 URL)와 아이콘 그림(tiff)을 늘어놓는다
+term_send event pw-three text/plain text/uri-list image/tiff
+wait_log "clip-read id=porchr3 mimes=text/uri-list,text/plain" || fail "복사한 파일이면 text/uri-list와 text/plain을 읽는다 (아이콘 그림은 읽지 않는다): $(grep clip "$CVLOG")"
+term_send read porchr3 "text/uri-list=text:file://$(printf '%s' "$CVD/red 1.png" | sed 's/ /%20/g')"$'\r\n'"file://$(printf '%s' "$CVD/blue.png" | sed 's/ /%20/g')"$'\r\n' "text/plain=text:x"
+wait_for "붙인 글\[Image #2\] \[Image #3\]" || fail "복사한 그림 파일마다 [Image #N] (복사한 차례)"
+pass "Cmd+V 붙여넣기 이벤트: 복사한 그림 파일들(text/uri-list)은 파일마다 [Image #N]"
+term_send event pw-four text/plain text/uri-list
+wait_log "clip-read id=porchr4 mimes=text/uri-list,text/plain" || fail "파일 붙이기 둘째"
+term_send read porchr4 "text/uri-list=text:file://$CVD/notes.txt"$'\r\n' "text/plain=text: $(printf '%s' "$CVD/notes.txt" | sed 's/ /\\ /g')"
+wait_for "\[Image #3\] $CVD/notes.txt" || fail "그림 파일이 아니면 text/plain(셸 이스케이프한 경로)을 글로"
+pass "Cmd+V 붙여넣기 이벤트: 그림 파일이 아니면 지금처럼 경로 글"
+# 입력창이 아닌 곳(대화 창)에서 그림만 있는 클립보드: 읽지 않고 알린다
+keys Escape; keys C-k; sleep 0.3
+term_send event pw-five image/png
+wait_for "그림은 입력창에 붙인다" || fail "입력창이 아닌 곳의 그림은 알린다"
+sleep 0.3
+grep -q "clip-read id=porchr5" "$CVLOG" && fail "입력창이 아니면 그림을 읽지 않는다"
+pass "Cmd+V 붙여넣기 이벤트: 입력창이 아닌 곳의 그림은 읽지 않고 알린다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+grep -q "$(printf pw-one | base64)" "$CVLOG" && fail "키 기록에 일회 암호를 남기지 않는다"
 "$BIN" stop > /dev/null
 
 UI_TMUX_PASSED=1
