@@ -672,6 +672,19 @@ async fn run(
     let mut background = app.take_background();
     // 플러그인 작업(porchr.system)이 끝난 것
     let mut jobs = app.take_jobs();
+    // 일들을 하고 루프가 할 일: 끝내기, 화면 넘기기(키든 마우스·타이머·알림·작업이든 같다), 그대로
+    macro_rules! settle {
+        ($effects:expr) => {
+            match apply(app, $effects, &mut notes).await {
+                After::Quit => return Ok(()),
+                After::Away(away) => {
+                    hand_over(terminal, app, &mut notes, &reader, keys, away).await?;
+                    cursor = CursorShape::Default;
+                }
+                After::Continue => {}
+            }
+        };
+    }
     loop {
         // 플러그인을 다시 읽었으면 새 Lua 상태의 작업을 받는다
         if app.take_reloaded() {
@@ -709,9 +722,7 @@ async fn run(
             // which-key 창을 띄울 때, 플러그인 타이머, @ 경로 후보를 물을 때 등
             _ = sleep_until(deadline) => {
                 let effects = app.on_deadline();
-                if let After::Quit = apply(app, effects, &mut notes).await {
-                    return Ok(());
-                }
+                settle!(effects);
             }
             Some(input) = key_rx.recv() => {
                 let ev = match input {
@@ -722,9 +733,7 @@ async fn run(
                             keylog.line(l);
                         }
                         term_write(&out.write);
-                        if let After::Quit = apply(app, out.effects, &mut notes).await {
-                            return Ok(());
-                        }
+                        settle!(out.effects);
                         continue;
                     }
                 };
@@ -732,27 +741,16 @@ async fn run(
                 match ev {
                     TermEvent::Key(k) if k.kind != KeyEventKind::Release => {
                         let effects = app.handle_key(&k);
-                        match apply(app, effects, &mut notes).await {
-                            After::Quit => return Ok(()),
-                            After::Away(away) => {
-                                hand_over(terminal, app, &mut notes, &reader, keys, away).await?;
-                                cursor = CursorShape::Default;
-                            }
-                            After::Continue => {}
-                        }
+                        settle!(effects);
                     }
                     TermEvent::Mouse(m) => {
                         let effects = app.handle_mouse(&m);
-                        if let After::Quit = apply(app, effects, &mut notes).await {
-                            return Ok(());
-                        }
+                        settle!(effects);
                     }
                     TermEvent::Paste(text) => {
                         app.state.mouse_hold = false;
                         let effects = app.paste(&text, None);
-                        if let After::Quit = apply(app, effects, &mut notes).await {
-                            return Ok(());
-                        }
+                        settle!(effects);
                     }
                     // 크기가 바뀌면 칸의 픽셀 크기도 (그림 맞추기)
                     TermEvent::Resize(..) => note_cell_size(),
@@ -783,9 +781,7 @@ async fn run(
                             effects.extend(app.on_notification(n));
                         }
                     }
-                    if let After::Quit = apply(app, effects, &mut notes).await {
-                        return Ok(());
-                    }
+                    settle!(effects);
                 }
                 None => {
                     notes = None;
@@ -801,15 +797,11 @@ async fn run(
             }
             Some(done) = recv_job(&mut jobs) => {
                 let effects = app.on_job(done);
-                if let After::Quit = apply(app, effects, &mut notes).await {
-                    return Ok(());
-                }
+                settle!(effects);
             }
             Some(done) = background.recv() => {
                 let effects = app.on_background(done);
-                if let After::Quit = apply(app, effects, &mut notes).await {
-                    return Ok(());
-                }
+                settle!(effects);
             }
             // SIGTERM (watch_signals)
             _ = quit.recv() => return Ok(()),

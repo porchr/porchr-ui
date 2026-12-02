@@ -4465,6 +4465,8 @@ printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 LGS="$("$BIN" new --cwd "$SANDBOX")"
 UI_ENV="PORCHR_FAKE_ARGV_LOG='$LG_ARGV'"
+# 키 밖(플러그인 타이머)에서 부른 agent.login도 화면을 넘긴다: 사용자 init.lua의 Q가 타이머로 부른다
+printf 'porchr.keymap.set("normal", "Q", function() porchr.timer.start(50, function() porchr.action("agent.login") end) end)\n' > "$TMP/init.lua"
 ui "$LGS" --plugin "'$NVIM'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim (로그인)"
 keys i; text "쓰던 글"; keys Escape; sleep 0.2
@@ -4503,6 +4505,14 @@ keys Enter
 wait_for "porchr login이 신호로 끝났다" || fail "신호로 끝나면 알린다"
 has "│쓰던 글" || fail "Ctrl+C 뒤에도 입력창 글은 그대로"
 pass "로그인 (porchr-nvim): Ctrl+C는 로그인만 끝내고(porchr-ui는 SIGINT를 무시) 신호로 끝났다고 알린다, Enter 기다리는 동안의 Ctrl+C도"
+keys Q
+last_is "FAKE-LOGIN \[\]" || fail "플러그인 타이머에서 부른 agent.login도 화면을 넘긴다"
+text "ok"; keys Enter
+back_prompt || fail "타이머에서 부른 로그인도 Enter를 기다린다"
+keys Enter
+wait_for "입력 · NORMAL" || fail "타이머에서 부른 로그인에서도 돌아온다"
+rm "$TMP/init.lua"
+pass "로그인: 키 밖(플러그인 타이머)에서 부른 agent.login도 화면을 넘긴다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "로그인에서 돌아온 뒤 Space qq로 나간다"
 printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n' > "$PORCHR_CONFIG"
 ui "$LGS"
