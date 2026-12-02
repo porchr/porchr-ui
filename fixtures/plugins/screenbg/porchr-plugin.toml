@@ -1,0 +1,5 @@
+# 시험 플러그인 (화면 시험 "화면 배경", 단위 시험): PNG 하나를 화면 배경으로 놓는다
+name = "screenbg"
+version = "0.0.0"
+api = 3
+entry = "init.lua"
