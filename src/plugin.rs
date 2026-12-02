@@ -4594,6 +4594,19 @@ mod tests {
         assert_eq!((st.input.text(), st.focus), ("대화 창에서", WinName::INPUT), "대화 창에서 열어도 입력창으로 간다");
     }
 
+    /// Space a l: 에이전트 CLI 로그인 (main.rs가 화면을 넘겨 `porchr login --agent <에이전트>`). 에이전트는 지금 세션의 것,
+    /// 세션 목록에 아직 없으면 claude
+    #[test]
+    fn nvim_leader_al_logs_in_the_session_agent() {
+        let mut h = nvim();
+        let mut st = state();
+        assert_eq!(press(&mut h, &mut st, "<leader>al"), vec![Effect::AgentLogin { agent: "claude".into() }]);
+        let mut me = crate::sessions::tests::info("s", porchr_proto::SessionState::Idle, 1, 1);
+        me.agent = "other".into();
+        st.sessions.set_all(vec![me]);
+        assert_eq!(press(&mut h, &mut st, "<leader>al"), vec![Effect::AgentLogin { agent: "other".into() }]);
+    }
+
     #[test]
     fn nvim_hangul_keys_in_normal_mode() {
         let mut h = nvim();

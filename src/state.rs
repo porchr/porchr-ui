@@ -129,6 +129,8 @@ pub enum Effect {
     Copy(String),
     /// 입력창 글을 `$EDITOR`로 편집한다. main.rs가 화면을 넘겨주고, 끝나면 `set_input_from_editor`
     OpenEditor,
+    /// 에이전트 CLI의 로그인 (`agent.login`): main.rs가 화면을 넘겨 `porchr login --agent <에이전트>`를 돌리고 Enter를 기다렸다가 되찾는다
+    AgentLogin { agent: String },
     /// 클립보드 그림을 뒤에서 읽는다 (`input.paste_image`, attach.rs). 다 읽으면 그 세션의 입력창에 붙인다 (`UiState::attach_clip`)
     ReadClipboardImage,
     /// 파일을 `$EDITOR`로 연다 (흐름의 보고 파일). 에디터가 0으로 끝나면 `then`을 한다 (흐름의 문: 고쳐서 승인)
@@ -663,6 +665,11 @@ impl UiState {
         }
         self.paste_text(&labels.join(" "));
         Ok(())
+    }
+
+    /// `agent.login`이 로그인할 에이전트: 지금 세션의 에이전트 (세션 목록에 아직 없으면 claude)
+    fn login_agent(&self) -> String {
+        self.sessions.get(&self.session_id).map(|i| i.agent.clone()).unwrap_or_else(|| "claude".into())
     }
 
     /// `input.paste_image`: 입력창에 있을 때만 뒤에서 클립보드를 읽는다
@@ -2263,6 +2270,7 @@ impl UiState {
             | Action::InsertLiteral
             | Action::InsertRegister => {}
             Action::EditorOpen => return Some(Effect::OpenEditor),
+            Action::AgentLogin => return Some(Effect::AgentLogin { agent: self.login_agent() }),
             Action::PasteImage => return self.paste_image(),
             Action::CharInfo | Action::ByteInfo | Action::PositionInfo => self.cursor_info(a),
             Action::OpenUnderCursor => return self.open_under_cursor(),

@@ -80,7 +80,7 @@ fn normal_keys_type_right_away_and_follow_claude_code() {
     assert_eq!(t.st.input.text(), "y", "글이 있으면 Ctrl+D는 커서 글자 지우기");
 }
 
-/// Ctrl+O 대화 창 ↔ 입력창, 대화 창 j k·Esc, Ctrl+X 묶음(세션 고르기·나가기·조작 다시 고르기)
+/// Ctrl+O 대화 창 ↔ 입력창, 대화 창 j k·Esc, Ctrl+X 묶음(세션 고르기·나가기·조작 다시 고르기·로그인)
 #[test]
 fn ctrl_o_transcript_and_the_ctrl_x_group() {
     let mut t = normal(state());
@@ -96,6 +96,7 @@ fn ctrl_o_transcript_and_the_ctrl_x_group() {
     t.press("<Esc>");
     // (사용자 키인가는 App이 키를 받을 때 켠다: 이 틀은 켜지 않는다)
     assert!(matches!(t.press("<C-x>k").as_slice(), [Effect::SetupKeymapOpen(_)]), "Ctrl+X k 조작 다시 고르기");
+    assert_eq!(t.press("<C-x>L"), vec![Effect::AgentLogin { agent: "claude".into() }], "Ctrl+X L 에이전트 CLI 로그인 (porchr login)");
     assert_eq!(t.press("<C-x><C-c>"), vec![Effect::Quit], "Ctrl+X Ctrl+C 나가기");
     t.press("<C-x>");
     t.press("z");

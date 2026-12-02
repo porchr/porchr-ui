@@ -99,6 +99,21 @@ main.edit_file_gate_waits:
 main.temp_write_failed:
   en: "Couldn't write the temp file (%{path}): %{error}"
   ko: "임시 파일을 쓰지 못했다 (%{path}): %{error}"
+main.login_back:
+  en: "[porchr] Press Enter to return to porchr-ui"
+  ko: "[porchr] Enter를 누르면 porchr-ui로 돌아간다"
+main.login_start_failed:
+  en: "Couldn't start the login (%{bin} login): %{error}"
+  ko: "로그인을 띄우지 못했다 (%{bin} login): %{error}"
+main.login_wait_failed:
+  en: "Lost track of the login (%{bin} login): %{error}"
+  ko: "로그인이 끝나기를 기다리지 못했다 (%{bin} login): %{error}"
+main.login_exit_code:
+  en: "porchr login exited with %{code}"
+  ko: "porchr login이 %{code}(으)로 끝났다"
+main.login_signal:
+  en: "porchr login was ended by a signal"
+  ko: "porchr login이 신호로 끝났다"
 main.editor_start_failed:
   en: "Couldn't start the editor (%{editor}): %{error}"
   ko: "에디터를 띄우지 못했다 (%{editor}): %{error}"

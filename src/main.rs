@@ -685,8 +685,8 @@ async fn run(
         if !effects.is_empty() {
             match apply(app, effects, &mut notes).await {
                 After::Quit => return Ok(()),
-                After::Editor(target) => {
-                    external_editor(terminal, app, &mut notes, &reader, keys, target).await?;
+                After::Away(away) => {
+                    hand_over(terminal, app, &mut notes, &reader, keys, away).await?;
                     cursor = CursorShape::Default;
                     continue;
                 }
@@ -734,8 +734,8 @@ async fn run(
                         let effects = app.handle_key(&k);
                         match apply(app, effects, &mut notes).await {
                             After::Quit => return Ok(()),
-                            After::Editor(target) => {
-                                external_editor(terminal, app, &mut notes, &reader, keys, target).await?;
+                            After::Away(away) => {
+                                hand_over(terminal, app, &mut notes, &reader, keys, away).await?;
                                 cursor = CursorShape::Default;
                             }
                             After::Continue => {}
@@ -826,8 +826,16 @@ async fn run(
 enum After {
     Continue,
     Quit,
+    /// 화면과 키를 바깥 프로그램에 넘겨준다 ([`hand_over`])
+    Away(Away),
+}
+
+/// 화면을 넘겨 무엇을 돌리나
+enum Away {
     /// `$EDITOR`로 (입력창 글이나 파일)
-    Editor(EditTarget),
+    Edit(EditTarget),
+    /// 에이전트 CLI의 로그인 (`porchr login --agent <에이전트>`)
+    Login { agent: String },
 }
 
 /// `$EDITOR`로 무엇을 여나
@@ -840,13 +848,14 @@ enum EditTarget {
 
 /// 일들을 차례로 한다
 async fn apply(app: &mut App, effects: Vec<Effect>, notes: &mut Option<mpsc::Receiver<Notification>>) -> After {
-    let mut editor = None;
+    let mut away = None;
     for e in effects {
         match app.run_effect(e).await {
             Flow::Continue => {}
             Flow::Quit => return After::Quit,
-            Flow::Editor => editor = Some(EditTarget::Input),
-            Flow::EditFile { path, then } => editor = Some(EditTarget::File { path: path.into(), then }),
+            Flow::Editor => away = Some(Away::Edit(EditTarget::Input)),
+            Flow::EditFile { path, then } => away = Some(Away::Edit(EditTarget::File { path: path.into(), then })),
+            Flow::Login { agent } => away = Some(Away::Login { agent }),
             Flow::Reconnect => match app.reconnect(true).await {
                 Ok(rx) => *notes = Some(rx),
                 Err(e) => app.state.error(t!("main.reconnect_failed", error = format!("{e:#}"))),
@@ -854,10 +863,151 @@ async fn apply(app: &mut App, effects: Vec<Effect>, notes: &mut Option<mpsc::Rec
             Flow::Reload => reload_plugins(app).await,
         }
     }
-    match editor {
-        Some(t) => After::Editor(t),
+    match away {
+        Some(a) => After::Away(a),
         None => After::Continue,
     }
+}
+
+async fn hand_over(
+    terminal: &mut UiTerminal,
+    app: &mut App,
+    notes: &mut Option<mpsc::Receiver<Notification>>,
+    reader: &KeyReader,
+    keys: termkeys::KeyMode,
+    away: Away,
+) -> Result<()> {
+    match away {
+        Away::Edit(target) => external_editor(terminal, app, notes, reader, keys, target).await,
+        Away::Login { agent } => agent_login(terminal, app, notes, reader, keys, agent).await,
+    }
+}
+
+/// 화면과 키 읽기를 바깥 프로그램(`$EDITOR`, 로그인)에 넘겨준다: 키 읽기를 멈추고, 그림을 지우고(바깥 화면에 남지 않게. 돌아오면
+/// 화면을 지우고 다시 보낸다), 붙여넣기 이벤트(바깥 프로그램의 Cmd+V가 이벤트로 바뀌지 않게)·키 모드·포커스 알림·마우스를 끄고 대체 화면을
+/// 나간다. 포커스 알림을 껐나를 돌려준다 ([`take_screen_back`]에 넘긴다)
+async fn leave_screen(app: &mut App, reader: &KeyReader, keys: termkeys::KeyMode) -> bool {
+    reader.pause().await;
+    leave_images(&app.state.gfx);
+    let off = app.paste_events.suspend();
+    term_write(&off);
+    let mut out = std::io::stdout();
+    let _ = execute!(out, keys.disable(), DisableBracketedPaste, SetCursorStyle::DefaultUserShape);
+    let focus = focus_reporting(app);
+    if focus {
+        let _ = execute!(out, event::DisableFocusChange);
+    }
+    mouse_mode(false);
+    ratatui::restore();
+    focus
+}
+
+/// [`leave_screen`]을 되돌린다
+fn take_screen_back(terminal: &mut UiTerminal, app: &mut App, reader: &KeyReader, keys: termkeys::KeyMode, focus: bool) -> Result<()> {
+    let mut out = std::io::stdout();
+    ratatui::crossterm::terminal::enable_raw_mode()?;
+    execute!(out, ratatui::crossterm::terminal::EnterAlternateScreen, EnableBracketedPaste)?;
+    let _ = execute!(out, keys.enable());
+    if focus {
+        let _ = execute!(out, event::EnableFocusChange);
+    }
+    mouse_mode(app.mouse_wanted());
+    let on = app.paste_events.resume();
+    term_write(&on);
+    terminal.clear()?;
+    reader.resume();
+    Ok(())
+}
+
+/// 바깥 프로그램을 기다리는 동안에도 코어 알림은 받아 상태에 넣는다 (그리지는 않는다). 알림이 만든 일은 `later`에 모은다
+async fn wait_with_notes<T>(
+    fut: impl std::future::Future<Output = T>,
+    app: &mut App,
+    notes: &mut Option<mpsc::Receiver<Notification>>,
+    later: &mut Vec<Effect>,
+) -> T {
+    tokio::pin!(fut);
+    loop {
+        tokio::select! {
+            v = &mut fut => return v,
+            n = recv_or_wait(notes) => match n {
+                Some(n) => later.extend(app.on_notification(n)),
+                None => {
+                    *notes = None;
+                    app.state.connected = false;
+                }
+            },
+        }
+    }
+}
+
+/// `system(3)`처럼 바깥 프로그램을 기다리는 동안 porchr-ui는 SIGINT·SIGQUIT를 무시한다: 화면을 넘긴 동안 터미널은 cooked 모드라
+/// Ctrl+C·Ctrl+\가 같은 프로세스 그룹의 porchr-ui에도 간다 (로그인을 그만두려던 Ctrl+C가 porchr-ui를 끄지 않게). 자식을 띄운 뒤에 걸어야
+/// 자식은 기본 처리를 그대로 가진다. 놓으면 앞 처리로 되돌린다
+struct IgnoreInterrupts {
+    int: libc::sighandler_t,
+    quit: libc::sighandler_t,
+}
+
+impl IgnoreInterrupts {
+    fn now() -> Self {
+        unsafe { Self { int: libc::signal(libc::SIGINT, libc::SIG_IGN), quit: libc::signal(libc::SIGQUIT, libc::SIG_IGN) } }
+    }
+}
+
+impl Drop for IgnoreInterrupts {
+    fn drop(&mut self) {
+        unsafe {
+            libc::signal(libc::SIGINT, self.int);
+            libc::signal(libc::SIGQUIT, self.quit);
+        }
+    }
+}
+
+/// 에이전트 CLI의 로그인 (`agent.login`). Claude Code는 `claude -p` 안에서 `/login`을 막으니 화면과 키를 넘겨 `porchr login --agent
+/// <에이전트>`를 돌린다 (그 명령이 같은 터미널에서 Claude Code의 `claude auth login`을 띄운다. 로그인은 Claude Code의 것이고 porchr-ui는
+/// 띄우기만 한다). 끝나면 그 프로그램이 쓴 글을 읽을 수 있게 Enter를 기다렸다가(vim `:!`처럼) 화면을 되찾고, 0이 아니면 알린다.
+/// 그동안 코어 알림은 계속 받는다
+async fn agent_login(
+    terminal: &mut UiTerminal,
+    app: &mut App,
+    notes: &mut Option<mpsc::Receiver<Notification>>,
+    reader: &KeyReader,
+    keys: termkeys::KeyMode,
+    agent: String,
+) -> Result<()> {
+    use std::io::Write;
+    let bin = porchr_client::porchr_bin();
+    let focus = leave_screen(app, reader, keys).await;
+    let mut later = vec![];
+    let status = match tokio::process::Command::new(&bin).arg("login").arg("--agent").arg(&agent).kill_on_drop(true).spawn() {
+        Ok(mut child) => {
+            let _quiet = IgnoreInterrupts::now();
+            let status = wait_with_notes(child.wait(), app, notes, &mut later).await;
+            let mut out = std::io::stdout();
+            let _ = write!(out, "\n{}", t!("main.login_back"));
+            let _ = out.flush();
+            let enter = tokio::task::spawn_blocking(|| std::io::stdin().read_line(&mut String::new()));
+            let _ = wait_with_notes(enter, app, notes, &mut later).await;
+            Some(status)
+        }
+        Err(e) => {
+            app.state.error(t!("main.login_start_failed", bin = bin.display(), error = e));
+            None
+        }
+    };
+    take_screen_back(terminal, app, reader, keys, focus)?;
+    match status {
+        Some(Err(e)) => app.state.error(t!("main.login_wait_failed", bin = bin.display(), error = e)),
+        Some(Ok(s)) if !s.success() => match s.code() {
+            Some(c) => app.state.warn(t!("main.login_exit_code", code = c)),
+            None => app.state.warn(t!("main.login_signal")),
+        },
+        _ => {}
+    }
+    // 로그인이 도는 동안 생긴 일 (다른 곳에서 지운 세션 등)
+    let _ = apply(app, later, notes).await;
+    Ok(())
 }
 
 /// 입력창 글을 `$EDITOR`로 편집한다 (editor.rs). 화면을 에디터에 넘겨주고(키 읽기도 멈춘다), 끝나면 되찾는다.
@@ -889,35 +1039,11 @@ async fn external_editor(
             (path, Some(then))
         }
     };
-    reader.pause().await;
-    // 그림을 지운다 (에디터 화면에 남지 않게). 돌아오면 화면을 지우고 다시 보낸다
-    leave_images(&app.state.gfx);
-    // 에디터의 Cmd+V가 이벤트로 바뀌지 않게
-    let off = app.paste_events.suspend();
-    term_write(&off);
-    let mut out = std::io::stdout();
-    let _ = execute!(out, keys.disable(), DisableBracketedPaste, SetCursorStyle::DefaultUserShape);
-    let focus = focus_reporting(app);
-    if focus {
-        let _ = execute!(out, event::DisableFocusChange);
-    }
-    mouse_mode(false);
-    ratatui::restore();
+    let focus = leave_screen(app, reader, keys).await;
     let status = match editor::shell_command(&editor, &path).kill_on_drop(true).spawn() {
         Ok(mut child) => {
             let mut later = vec![];
-            let status = loop {
-                tokio::select! {
-                    s = child.wait() => break s,
-                    n = recv_or_wait(notes) => match n {
-                        Some(n) => later.extend(app.on_notification(n)),
-                        None => {
-                            *notes = None;
-                            app.state.connected = false;
-                        }
-                    },
-                }
-            };
+            let status = wait_with_notes(child.wait(), app, notes, &mut later).await;
             Some((status, later))
         }
         Err(e) => {
@@ -925,17 +1051,7 @@ async fn external_editor(
             None
         }
     };
-    ratatui::crossterm::terminal::enable_raw_mode()?;
-    execute!(out, ratatui::crossterm::terminal::EnterAlternateScreen, EnableBracketedPaste)?;
-    let _ = execute!(out, keys.enable());
-    if focus {
-        let _ = execute!(out, event::EnableFocusChange);
-    }
-    mouse_mode(app.mouse_wanted());
-    let on = app.paste_events.resume();
-    term_write(&on);
-    terminal.clear()?;
-    reader.resume();
+    take_screen_back(terminal, app, reader, keys, focus)?;
     let Some((status, later)) = status else {
         // 에디터를 띄우지 못했다: 입력창 글을 담은 임시 파일은 지운다 (파일 그대로 연 것은 지우지 않는다)
         if then.is_none() {

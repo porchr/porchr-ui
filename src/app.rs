@@ -71,6 +71,8 @@ pub enum Flow {
     Editor,
     /// 파일을 `$EDITOR`로 연다. 0으로 끝나면 `then` (main.rs)
     EditFile { path: String, then: Option<Effect> },
+    /// 에이전트 CLI의 로그인: 화면을 넘겨 `porchr login`을 돌린다 (main.rs)
+    Login { agent: String },
     /// 플러그인을 다시 찾고 새 Lua 상태로 읽는다 (main.rs `reload_plugins`)
     Reload,
 }
@@ -1066,6 +1068,7 @@ impl App {
             Effect::Reconnect => return Flow::Reconnect,
             Effect::ReloadPlugins => return Flow::Reload,
             Effect::OpenEditor => return Flow::Editor,
+            Effect::AgentLogin { agent } => return Flow::Login { agent },
             Effect::EditFile { path, then } => return Flow::EditFile { path, then: then.map(|b| *b) },
             Effect::TmuxPane(dir) => {
                 tmux_select_pane(dir);
@@ -1492,7 +1495,7 @@ impl App {
                 });
             }
             Effect::ForkSession { session_id, then_prompt } => self.fork_session(session_id, then_prompt).await,
-            Effect::Quit | Effect::Reconnect | Effect::ReloadPlugins | Effect::OpenEditor | Effect::EditFile { .. } | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::ReadClipboardImage | Effect::Open(_) | Effect::DesktopNotify { .. } | Effect::PluginCallback { .. } | Effect::Fetch { .. } => unreachable!(),
+            Effect::Quit | Effect::Reconnect | Effect::ReloadPlugins | Effect::OpenEditor | Effect::AgentLogin { .. } | Effect::EditFile { .. } | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::ReadClipboardImage | Effect::Open(_) | Effect::DesktopNotify { .. } | Effect::PluginCallback { .. } | Effect::Fetch { .. } => unreachable!(),
         }
         Flow::Continue
     }
