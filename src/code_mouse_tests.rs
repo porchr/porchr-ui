@@ -614,8 +614,8 @@ fn link_click_opens_after_the_double_click_time() {
     }
 }
 
-/// 넓은 글자의 뒤 칸도 링크 칸이다. 같은 링크의 옆 칸을 이어 누른 두 번 누르기(손이 흔들렸다)는 열지 않는다. 기다리는 동안 다른 링크를
-/// 누르면 앞 링크는 바로 열고 새 링크를 기다린다. 기다리는 동안 세션을 바꿔도 연다
+/// 넓은 글자의 뒤 칸도 링크 칸이다. 같은 링크의 옆 칸을 이어 누른 두 번 누르기(손이 흔들렸다)는 열지 않는다. 기다리는 동안 다른 링크나
+/// 다른 단추로 누르면 앞 링크는 바로 연다. 기다리는 동안 세션을 바꿔도 연다
 #[test]
 fn link_click_wide_half_and_shaky_double_click() {
     use crate::mouse::{open_link, MULTI_CLICK};
@@ -650,13 +650,19 @@ fn link_click_wide_half_and_shaky_double_click() {
         let e = click(&mut t, cell(&scr, "표 링크", 0), t6b);
         assert_eq!(e.first(), Some(&Effect::Open("https://example.com/install".into())), "다른 링크를 누르면 앞 링크는 바로 (nvim={nvim})");
         assert_eq!(open_link(&mut t.st, t6b + MULTI_CLICK), opened("https://example.com/table"), "새 링크는 기다렸다가");
-        // 기다리는 동안 세션을 바꿨다
+        // 기다리는 동안 같은 링크를 다른 단추로 누르면 이어 누르기가 아니다: 바로 연다
         let t7 = now + Duration::from_secs(7);
         click(&mut t, (x, y), t7);
+        let e = mouse(&mut t, K::Down(MouseButton::Right), (x + 1, y), t7 + Duration::from_millis(100));
+        assert_eq!(e.first(), Some(&Effect::Open("https://example.com/install".into())), "오른쪽 단추 (nvim={nvim})");
+        assert_eq!(t.st.mouse.deadline(), None);
+        // 기다리는 동안 세션을 바꿨다
+        let t8 = now + Duration::from_secs(8);
+        click(&mut t, (x, y), t8);
         let next = crate::sessions::tests::info("s2", porchr_proto::SessionState::Idle, 0, 0);
         t.st = t.st.for_session(&next);
-        assert_eq!(t.st.mouse.deadline(), Some(t7 + MULTI_CLICK), "세션을 바꿔도 기다린다 (nvim={nvim})");
-        assert_eq!(open_link(&mut t.st, t7 + MULTI_CLICK), opened("https://example.com/install"));
+        assert_eq!(t.st.mouse.deadline(), Some(t8 + MULTI_CLICK), "세션을 바꿔도 기다린다 (nvim={nvim})");
+        assert_eq!(open_link(&mut t.st, t8 + MULTI_CLICK), opened("https://example.com/install"));
     }
 }
 

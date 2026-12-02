@@ -192,9 +192,9 @@ fn press(st: &mut UiState, plugin: Option<&mut PluginHost>, b: MouseButton, x: u
     st.mouse.last = Some((now, (x, y), b, clicks));
     st.mouse.drag = None;
     // 한 번 누른 링크를 기다리는 중: 같은 칸을 이어 누르면(두 번 누르기) 열지 않고, 다른 누르기면 한 번 누르기였으니 지금 연다.
-    // 같은 링크의 다른 칸을 이어 눌렀으면 손이 흔들린 두 번 누르기로 본다: 열지 않고, 이 누르기로도 기다리지 않는다
+    // 같은 링크의 다른 칸을 왼쪽 단추로 이어 눌렀으면 손이 흔들린 두 번 누르기로 본다: 열지 않고, 이 누르기로도 기다리지 않는다
     let pending = st.mouse.link.take();
-    let again = pending.as_ref().is_some_and(|(k, due)| now < *due && st.link_map.get(&(x, y)) == Some(k));
+    let again = b == MouseButton::Left && pending.as_ref().is_some_and(|(k, due)| now < *due && st.link_map.get(&(x, y)) == Some(k));
     let mut effects: Vec<Effect> = pending.filter(|_| clicks < 2 && !again).map(|l| Effect::Open(l.0.url.clone())).into_iter().collect();
     effects.extend(press_at(st, plugin, b, x, y, mods, clicks));
     if again {
