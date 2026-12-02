@@ -98,6 +98,18 @@ pub enum Item {
     Prior(PriorItem),
     /// porchr 세션 fork로 이어진 세션을 잇는 줄 (`session_forked`): 앞 세션 끝에는 `to`, 새 세션 맨 앞에는 `from`
     Forked { from: Option<String>, to: Option<String> },
+    /// agent spec을 바꾼 줄 (`agent_spec`): 바꾼 것(`requested`)에 에이전트에 보낸 결과(`applied`·`rejected`)가 오면 붙인다
+    /// (권한 요청 블록에 답이 붙듯이). 바꾼 것 없이 온 결과는 결과만 (`req`가 결과)
+    Spec(SpecItem),
+}
+
+/// agent spec 줄 하나 (`agent_spec`)
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpecItem {
+    pub req: porchr_proto::AgentSpecChanged,
+    pub outcome: Option<porchr_proto::AgentSpecChanged>,
+    /// 턴 끝에 보내려던 것이 `/clear`로 갈린 새 세션으로 넘어갔다 (그 세션이 그 턴 끝에 보낸다: 결과는 그 세션에)
+    pub moved_to: Option<String>,
 }
 
 /// 그 CLI가 내보낸 앞 대화 블록 하나 (`prior_conversation` 그대로와 접힘)
@@ -729,6 +741,8 @@ pub struct Transcript {
     pub pending: Vec<Ask>,
     /// 쓸 수 있는 슬래시 명령 (자동완성에 쓴다)
     pub commands: Vec<AvailableCommand>,
+    /// 에이전트 CLI가 고를 수 있다고 알린 모델 (`available_models`, spec 창 `porchr.models()`)
+    pub models: Vec<porchr_proto::AgentModel>,
     /// 다음 질문 추천 (`prompt_suggestion`). 사용자 글이 오거나 턴이 시작되면 지운다
     pub suggestion: Option<String>,
     pub last_seq: u64,
@@ -918,6 +932,7 @@ impl Transcript {
             Item::Adopted(_) => "adopted",
             Item::Prior(_) => "prior",
             Item::Forked { .. } => "forked",
+            Item::Spec(_) => "spec",
         }
     }
 
@@ -1008,6 +1023,7 @@ impl Transcript {
             EventBody::RateLimit(r) => self.status.rate_limit = Some(r.clone()),
             EventBody::UsageUpdate(u) => self.status.context = Some(u.clone()),
             EventBody::AvailableCommandsUpdate(c) => self.commands = c.available_commands.clone(),
+            EventBody::AvailableModels(m) => self.models = m.models.clone(),
             EventBody::PromptSuggestion(p) => self.suggestion = Some(p.suggestion.clone()),
             other => {
                 self.close(true, true);
@@ -1189,11 +1205,66 @@ impl Transcript {
                 self.items.push(Item::AutoContinue { ev: a.clone(), live: a.state == porchr_proto::AutoContinueState::Waiting })
             }
             EventBody::SessionCleared(c) => {
+                // 앞 세션: 턴 끝에 보내려던 spec은 프로세스를 따라 새 세션으로 간다. 열린 턴 끝 줄을 닫는다
+                if let Some(to) = &c.cleared_to {
+                    for i in self.items.iter_mut() {
+                        if let Item::Spec(x) = i {
+                            if x.req.phase == porchr_proto::SpecPhase::Requested
+                                && x.outcome.is_none()
+                                && x.moved_to.is_none()
+                                && x.req.delivery == Some(porchr_proto::SpecDelivery::TurnEnd)
+                            {
+                                x.moved_to = Some(to.clone());
+                            }
+                        }
+                    }
+                }
                 self.items.push(Item::Cleared { from: c.cleared_from.clone(), to: c.cleared_to.clone(), trigger: c.trigger.clone() })
             }
             EventBody::AgentSessionAdopted(a) => self.items.push(Item::Adopted(a.clone())),
             EventBody::PriorConversation(p) => self.items.push(Item::Prior(PriorItem { ev: p.clone(), collapsed: true })),
             EventBody::SessionForked(f) => self.items.push(Item::Forked { from: f.forked_from.clone(), to: f.forked_to.clone() }),
+            // spec: 결과는 그 칸을 바꾼, 아직 결과가 없는 가장 최근 줄에 붙인다 (턴 끝에 보낸 것은 그 사이 다른 블록이 있다).
+            // - 모델·effort 결과: 그 줄이 턴 끝에 보낸 것이면 결과 없는 다른 턴 끝 줄(모델·effort)에도 붙인다 (한 턴에 여러 번 바꾸면
+            //   코어가 합쳐 한 번 보내고 결과도 한 번이다)
+            // - 권한 모드 결과: 권한만 바꾼 줄에 (턴 중에도 바로 간다: 모델·effort가 턴 끝을 기다리는 줄은 닫지 않는다)
+            // - 코어가 턴 끝에 보낼 것을 다음에 띄울 때로 돌린 것(에이전트가 끝남, `requested`·`next_launch`·by core): 열린 턴 끝 줄을 닫는다
+            // 붙일 줄이 없으면 따로 한 줄
+            EventBody::AgentSpec(c) => {
+                use porchr_proto::{SpecDelivery, SpecPhase};
+                let open = |x: &SpecItem| x.req.phase == SpecPhase::Requested && x.outcome.is_none() && x.moved_to.is_none();
+                let me = |v: &porchr_proto::SpecValues| v.model.is_some() || v.effort.is_some();
+                let turn_end = |x: &SpecItem| x.req.delivery == Some(SpecDelivery::TurnEnd) && me(&x.req.spec);
+                let relaunch = c.phase == SpecPhase::Requested && c.delivery == Some(SpecDelivery::NextLaunch) && c.by.as_deref() == Some("core");
+                let mut attached = false;
+                if relaunch {
+                    for i in self.items.iter_mut() {
+                        if let Item::Spec(x) = i {
+                            if open(x) && turn_end(x) {
+                                x.outcome = Some(c.clone());
+                                attached = true;
+                            }
+                        }
+                    }
+                } else if c.phase != SpecPhase::Requested {
+                    let fields = me(&c.spec) || c.failed.iter().any(|f| f == "model" || f == "effort");
+                    let fits = |x: &SpecItem| open(x) && if fields { me(&x.req.spec) } else { x.req.spec.permission_mode.is_some() && !me(&x.req.spec) };
+                    if let Some(at) = self.items.iter().rposition(|i| matches!(i, Item::Spec(x) if fits(x))) {
+                        let spread = fields && matches!(&self.items[at], Item::Spec(x) if turn_end(x));
+                        for (k, i) in self.items.iter_mut().enumerate() {
+                            if let Item::Spec(x) = i {
+                                if k == at || (spread && open(x) && turn_end(x)) {
+                                    x.outcome = Some(c.clone());
+                                }
+                            }
+                        }
+                        attached = true;
+                    }
+                }
+                if !attached {
+                    self.items.push(Item::Spec(SpecItem { req: c.clone(), outcome: None, moved_to: None }));
+                }
+            }
             // 받은 글로 턴이 열린다: 사용자 글처럼 다음 질문 추천을 지운다
             EventBody::SessionMessage(m) => {
                 self.suggestion = None;

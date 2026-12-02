@@ -230,6 +230,7 @@ Registers an action. `fn(ctx)` gets `ctx = { count, args }`. `opts`: `desc` (sho
 | `board.copy` | `from`, `ids` | Copy those items from that session's board |
 | `flow.edit_report` | `flow_id`, `index` | Open that step's report file in `$EDITOR` |
 | `input.set` | `text` | Replace the input box text with that text (a message picked in the sent message search). It does not send. One undo brings back the text before (when browsing sent messages, it first returns to the draft). It turns the input box on and moves the focus to it (like text edited with `editor.open`) |
+| `session.spec.set` | `id?`, `model?`, `effort?`, `permission_mode?` | Change the model, effort and permission mode of a session (default: the viewed session). Only the given fields change. Values are the names the agent CLI takes (the model is a `value` from `porchr.models()`). The core's answer `{ spec, delivery, reported, permission_mode }`: `spec` is the changed `porchr.status().spec` shape (without `model_name`); `delivery` is when the model and effort reach the agent (`"now"` sent to the idle agent at once, `"turn_end"` when the running turn ends, before the next prompt, `"next_launch"` the agent is not running, so they go as launch arguments next time; nil when model and effort did not change); `reported` is what the agent reported when sent at once `{ model, effort, permission_mode }`; `permission_mode` is the changed permission mode. On a refusal (an effort the model does not take, a value the idle agent refused: that CLI's text, no answer from the agent, an agent or old core that cannot change it), porchr-ui shows an error and calls back with `ok = false` and that text. A refusal by the agent also stays as the spec line in the transcript. With `"turn_end"` the answer only says the core took it: the result sent at the turn end (a refusal too) shows up only as the spec line in the transcript |
 
 Several of these also run without arguments as plain engine actions on the current session (`session.new`, `session.new_sub`, `session.delete`, `session.fork`).
 
@@ -239,9 +240,9 @@ porchr-ui knows these names but doesn't implement them; a screen plugin register
 
 - `tree.*` (session tree), `board.*` except the data actions above (context board window)
 - `keymap.list`, `keymap.window`, `notify.history`, `theme.pick`, `flow.view`, `session.info`, `usage.view` (list windows)
-- `session.pick`, `session.rename`, `search.sessions`, `session.new_folder`, `session.adopt`, `search.history` (pickers; `search.history` is the sent message search)
+- `session.pick`, `session.rename`, `search.sessions`, `session.new_folder`, `session.adopt`, `search.history`, `session.spec` (pickers; `search.history` is the sent message search, `session.spec` the model·effort·permission mode window)
 
-porchr-ui itself calls two of them: `search.sessions{ text? }` from the engine action `search.sessions_word` (the word under the cursor or the selection), and `board.show{ id, focus? }` to show a board item (going to a search result that is a board item, after `board.copy`). Calls caused by your key run inside that key, so a window they open gets the focus.
+porchr-ui itself calls three of them: `search.sessions{ text? }` from the engine action `search.sessions_word` (the word under the cursor or the selection), `board.show{ id, focus? }` to show a board item (going to a search result that is a board item, after `board.copy`), and `session.spec{ model? }`·`session.spec{ effort? }` when the text submitted from the input box is `/model [value]`·`/effort [value]` (the value is all the text after the command, an empty table without one). That text is not sent to the agent and is cleared from the input box (it opens during a turn too, and only for the exact command name: not `/models`). Without a plugin that registers it, porchr-ui only says so, like other screen plugin actions. Calls caused by your key run inside that key, so a window they open gets the focus.
 
 ### Engine action names
 
@@ -622,7 +623,7 @@ A snapshot of the UI:
 
 ### `porchr.status()`
 
-The viewed session's state, for status lines: `session_id`, `agent`, `cwd`, `state`, `in_turn`, `model`, `model_name` (the CLI's display name), `context` (0–1), `effort`, `permission_mode` (reported by the agent), `requested_mode` (passed by porchr), `rate_limit` (this session's limits `{ ts, windows, overage_status, overage_disabled_reason, using_overage }`), `turn` (`{ started, seconds, chars, doing = "thinking"·"writing"·"tool", tool }`, nil outside a turn), `asks` (`{ kind, count }`), `waiting_others`, `mcp_pending`, `background_tasks` (as above plus `parent_task_id`), `connected`, `compat` (`{ tag, message }`), `core_gap`. Values are as reported; turning them into text and colors is the plugin's job.
+The viewed session's state, for status lines: `session_id`, `agent`, `cwd`, `state`, `in_turn`, `model`, `model_name` (the CLI's display name), `context` (0–1), `effort`, `permission_mode` (reported by the agent), `requested_mode` (passed by porchr), `rate_limit` (this session's limits `{ ts, windows, overage_status, overage_disabled_reason, using_overage }`), `turn` (`{ started, seconds, chars, doing = "thinking"·"writing"·"tool", tool }`, nil outside a turn), `asks` (`{ kind, count }`), `waiting_others`, `mcp_pending`, `background_tasks` (as above plus `parent_task_id`), `connected`, `compat` (`{ tag, message }`), `core_gap`, `spec` (the agent spec porchr passes `{ model, model_name, model_origin, effort, effort_origin, pending, model_differs, effort_differs }`, nil when nothing is chosen. `model_origin`·`effort_origin` are `"session"` (chosen in this session) or `"config"` (config file `[claude] default_model`·`default_effort`); `model_name` is the display name from `porchr.models()`; `pending` means something will be sent when the running turn ends; `model_differs`·`effort_differs` mean the agent accepted it but reports a different value (`model`·`effort`): porchr does not overwrite it again). Values are as reported; turning them into text and colors is the plugin's job.
 
 ### `porchr.usage()`
 
@@ -638,6 +639,7 @@ Agent name → the latest subscription usage the core collected from all session
 | `porchr.commands()` | Slash commands `{ name, description, hint, aliases, skill }` |
 | `porchr.flows()` | `{ {flow_id, cwd, created_ts, steps = { {index, name, session_id, earlier_session_ids, started_ts, report_path, handoff = { state = "awaiting"·"approved"·"done"·"unknown", by = "agent"·"user"·"unknown", edited, next_step } } } } }` |
 | `porchr.flow.report(flow_id, index)` | That step's report file text now; nil without a report file; nil and a reason when it can't be read |
+| `porchr.models()` | The models the viewed session's agent CLI says can be chosen, in that CLI's order: `{ value, display_name, description, resolved_model, supports_effort, effort_levels }` (`value` is the name to pass as `model` to `session.spec.set`, `effort_levels` the efforts that model takes. Values as reported; an empty list until the agent reports them) |
 | `porchr.lang()` | `"en"` or `"ko"` (the config file's `lang`; fixed while porchr-ui runs) |
 | `porchr.style()` | The loaded keymap plugin's style (`"nvim"`, `"normal"`) or nil |
 
@@ -646,7 +648,7 @@ Agent name → the latest subscription usage the core collected from all session
 | Function | Meaning |
 |---|---|
 | `porchr.transcript.turn_of(seq)` | Turn number of that event (1-based; 0 before the first turn or for a seq not received yet) |
-| `porchr.transcript.current_block()` | `{ seq, text, kind }` of the block under the cursor, or nil. `kind`: `user`, `agent`, `thought`, `tool`, `plan`, `permission`, `question`, `turn_end`, `error`, `output`, `cleared`, `message`, `flow`, `auto_continue`, `adopted`, `prior`, `forked` |
+| `porchr.transcript.current_block()` | `{ seq, text, kind }` of the block under the cursor, or nil. `kind`: `user`, `agent`, `thought`, `tool`, `plan`, `permission`, `question`, `turn_end`, `error`, `output`, `cleared`, `message`, `flow`, `auto_continue`, `adopted`, `prior`, `forked`, `spec` (porchr changed the model, effort or permission mode: the values, by whom, when they reach the agent, the agent's result) |
 | `porchr.transcript.jump(seq, session?)` | Go to that message block (in another session: switch, then go) |
 | `porchr.transcript.peek(seq)` | Preview it, keeping the input box focus |
 | `porchr.register.set(text)` | Put text in the register (and the system clipboard with `unnamedplus`) |

@@ -1910,7 +1910,15 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize
         owner = Some(i);
         let start = out.len();
         let session_agent = s.sessions.get(&s.session_id).map(|i| i.agent.as_str());
-        let cx = Cx { cwd: &s.cwd, sessions: &s.sessions.list, cancel_key: s.key_names.get(&crate::keymap::Action::Cancel).map(String::as_str), session_agent, decor: Some(&s.decor), nested: false };
+        let cx = Cx {
+            cwd: &s.cwd,
+            sessions: &s.sessions.list,
+            cancel_key: s.key_names.get(&crate::keymap::Action::Cancel).map(String::as_str),
+            session_agent,
+            decor: Some(&s.decor),
+            nested: false,
+            models: &s.transcript.models,
+        };
         // 에이전트 글·받은 글은 Markdown. 스트리밍 중에는 글이 길어질 때만 다시 그린다
         let mut md = |text: &str| match s.md_cache.get(&i) {
             Some((len, cw, rs)) if *len == text.len() && *cw == w => rs.clone(),
@@ -3522,6 +3530,95 @@ fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
             };
             prefixed_rows("── ", &format!("{text}{} ──", enter_mark(item.cleared_target(), cx)), width, hl(Hl::Info), hl(Hl::Info))
         }
+        Item::Spec(sp) => {
+            let (text, warn) = spec_text(sp, cx);
+            let h = if warn { Hl::Warn } else { Hl::Info };
+            prefixed_rows("── ", &format!("{text} ──"), width, hl(h), hl(h))
+        }
+    }
+}
+
+/// spec 칸 하나의 보이는 값: 모델은 그 CLI의 표시 이름 (모델 목록에 그 값이 있을 때), 나머지는 값 그대로
+fn spec_value(field: &str, v: &str, cx: &Cx) -> String {
+    match field {
+        "model" => cx.models.iter().find(|m| m.value == v).and_then(|m| m.display_name.clone()).unwrap_or_else(|| v.to_string()),
+        _ => v.to_string(),
+    }
+}
+
+/// spec 칸들: 첫 칸은 `모델 → opus`, 그다음은 `effort high` (`모델 → Opus 5.5 · effort high`)
+fn spec_values(v: &porchr_proto::SpecValues, cx: &Cx) -> String {
+    let fields = [("model", &v.model), ("effort", &v.effort), ("permission_mode", &v.permission_mode)];
+    let mut out: Vec<String> = vec![];
+    for (field, value) in fields {
+        let Some(value) = value else { continue };
+        let label = match field {
+            "model" => t!("view.spec_model"),
+            "effort" => t!("view.spec_effort"),
+            _ => t!("view.spec_permission"),
+        };
+        let shown = spec_value(field, value, cx);
+        out.push(if out.is_empty() { format!("{label} → {shown}") } else { format!("{label} {shown}") });
+    }
+    out.join(" · ")
+}
+
+/// agent spec 줄 (`agent_spec`)과 주의 색인가: 바꾼 값 (누가, 언제 갔나), 결과가 다르거나 거절이면 그 글
+fn spec_text(sp: &crate::model::SpecItem, cx: &Cx) -> (String, bool) {
+    use porchr_proto::{SpecDelivery, SpecPhase};
+    let cli = agent_display(cx);
+    let r = &sp.req;
+    // 결과만 온 줄 (바꾼 줄을 받지 못했다)
+    if r.phase != SpecPhase::Requested {
+        return spec_outcome(r, &spec_values(&r.spec, cx), &cli);
+    }
+    let mut tags = vec![match r.by.as_deref() {
+        Some("agent") => cli.clone(),
+        Some("core") => "porchr".to_string(),
+        _ => t!("view.spec_by_user").into_owned(),
+    }];
+    match (r.delivery, &sp.outcome) {
+        // `/clear`로 갈린 새 세션으로 넘어갔다 (그 세션이 보낸다)
+        _ if sp.moved_to.is_some() => {
+            let short: String = sp.moved_to.as_deref().unwrap_or_default().chars().take(8).collect();
+            tags.push(t!("view.spec_moved", session = short).into_owned())
+        }
+        // 턴 끝에 보내려던 것을 코어가 다음에 띄울 때로 돌렸다 (에이전트가 끝났다)
+        (Some(SpecDelivery::TurnEnd), Some(o)) if o.phase == SpecPhase::Requested => tags.push(t!("view.spec_next_launch").into_owned()),
+        (Some(SpecDelivery::TurnEnd), None) => tags.push(t!("view.spec_turn_end_pending").into_owned()),
+        (Some(SpecDelivery::TurnEnd), Some(_)) => tags.push(t!("view.spec_turn_end").into_owned()),
+        (Some(SpecDelivery::NextLaunch), _) => tags.push(t!("view.spec_next_launch").into_owned()),
+        _ => {}
+    }
+    let head = format!("{} ({})", spec_values(&r.spec, cx), tags.join(", "));
+    match &sp.outcome {
+        Some(o) => spec_outcome(o, &head, &cli),
+        None => (head, false),
+    }
+}
+
+/// 결과를 붙인 글: 거절이면 CLI 글 그대로, 받아들였지만 다르면 CLI가 알린 값
+fn spec_outcome(o: &porchr_proto::AgentSpecChanged, head: &str, cli: &str) -> (String, bool) {
+    use porchr_proto::SpecPhase;
+    match o.phase {
+        SpecPhase::Rejected | SpecPhase::Unknown => {
+            let error = o.error.as_deref().unwrap_or("-").trim().to_string();
+            (t!("view.spec_rejected", head = head, cli = cli, error = error).into_owned(), true)
+        }
+        _ if o.model_differs || o.effort_differs => {
+            let r = o.reported.clone().unwrap_or_default();
+            let shown = porchr_proto::SpecValues {
+                model: r.model.filter(|_| o.model_differs),
+                effort: r.effort.filter(|_| o.effort_differs),
+                permission_mode: None,
+            };
+            let reported: Vec<String> = [(t!("view.spec_model"), &shown.model), (t!("view.spec_effort"), &shown.effort)]
+                .into_iter()
+                .filter_map(|(l, v)| v.as_ref().map(|v| format!("{l} {v}")))
+                .collect();
+            (t!("view.spec_differs", head = head, cli = cli, values = reported.join(" · ")).into_owned(), true)
+        }
+        _ => (head.to_string(), false),
     }
 }
 
@@ -3706,12 +3803,22 @@ pub struct Cx<'a> {
     pub decor: Option<&'a crate::decor::Decor>,
     /// 서브에이전트 블록 안쪽을 그리는 중 (꾸미기 고리 ctx의 `nested`)
     pub nested: bool,
+    /// 에이전트 CLI가 알린 모델 (`available_models`): spec 줄의 모델 표시 이름
+    pub models: &'a [porchr_proto::AgentModel],
 }
 
 impl<'a> Cx<'a> {
     pub fn of(s: &'a UiState) -> Self {
         let session_agent = s.sessions.get(&s.session_id).map(|i| i.agent.as_str());
-        Self { cwd: &s.cwd, sessions: &s.sessions.list, cancel_key: s.key_name(crate::keymap::Action::Cancel), session_agent, decor: Some(&s.decor), nested: false }
+        Self {
+            cwd: &s.cwd,
+            sessions: &s.sessions.list,
+            cancel_key: s.key_name(crate::keymap::Action::Cancel),
+            session_agent,
+            decor: Some(&s.decor),
+            nested: false,
+            models: &s.transcript.models,
+        }
     }
 
     /// 꾸미기 고리를 부른 결과 (그 종류의 고리가 없으면 ctx도 만들지 않고 엔진 기본)
@@ -3730,7 +3837,7 @@ impl<'a> Cx<'a> {
     /// 세션 목록 없이 (시험)
     #[cfg(test)]
     pub fn bare(cwd: &'a str) -> Self {
-        Self { cwd, sessions: &[], cancel_key: None, session_agent: None, decor: None, nested: false }
+        Self { cwd, sessions: &[], cancel_key: None, session_agent: None, decor: None, nested: false, models: &[] }
     }
 
     /// id나 겹치지 않는 앞부분 (에이전트는 `session_send`·`session_wait`에 앞 4글자 이상만 줄 수 있다)
@@ -3818,7 +3925,7 @@ pub fn item_source(item: &Item, cwd: &str) -> Option<String> {
         ),
         // 이어 간 줄은 porchr가 보낸 글 그대로, 기다리기·그만둠은 보이는 글
         Item::AutoContinue { ev, .. } => ev.text.clone(),
-        Item::Permission(_) | Item::Question(_) | Item::TurnEnd { .. } | Item::Error { .. } => None,
+        Item::Permission(_) | Item::Question(_) | Item::TurnEnd { .. } | Item::Error { .. } | Item::Spec(_) => None,
     }
 }
 
@@ -5470,7 +5577,7 @@ pub(crate) mod tests {
             EventBody::AutoContinue(a) => a,
             _ => unreachable!(),
         };
-        let cx = Cx { cwd: "/", sessions: &[], cancel_key: Some("Ctrl+X"), session_agent: None, decor: None, nested: false };
+        let cx = Cx { cwd: "/", sessions: &[], cancel_key: Some("Ctrl+X"), session_agent: None, decor: None, nested: false, models: &[] };
         let (_, live, _) = auto_continue_text(&ev(auto(S::Waiting, Some(1), None)), true, &cx);
         assert!(live.contains("(1/3)") && live.ends_with(" · Ctrl+X 취소"), "{live}");
         let (_, done, _) = auto_continue_text(&ev(auto(S::Waiting, Some(1), None)), false, &cx);
@@ -5494,6 +5601,116 @@ pub(crate) mod tests {
         // 블록 원문(Y)은 이어 간 줄이면 보낸 글
         let it = Item::AutoContinue { ev: ev(auto(S::Continued, Some(1), None)), live: false };
         assert!(item_source(&it, "/").is_some_and(|t| t.starts_with("Your claude.ai")));
+    }
+
+    /// agent spec 줄 (`agent_spec`): 바꾼 줄에 결과가 붙는다. 모델은 그 CLI의 표시 이름, 턴 끝에 보낼 것은 "턴 끝에 바뀜"에서 "턴 끝에 보냄"으로,
+    /// 받아들였지만 다르면 CLI가 알린 값(주의 색), 거절이면 CLI 글 그대로. 결과만 온 줄도 그린다
+    #[test]
+    fn spec_lines() {
+        use porchr_proto::{AgentModel, AgentSpecChanged, SpecDelivery, SpecPhase, SpecValues};
+        let models = vec![AgentModel {
+            value: "opus".into(),
+            display_name: Some("Opus 5.5".into()),
+            description: None,
+            resolved_model: None,
+            supports_effort: Some(true),
+            effort_levels: vec![],
+        }];
+        let cx = Cx { cwd: "/", sessions: &[], cancel_key: None, session_agent: Some("claude"), decor: None, nested: false, models: &models };
+        let ev = |phase, spec: SpecValues| AgentSpecChanged {
+            phase,
+            spec,
+            previous: None,
+            by: None,
+            delivery: None,
+            reported: None,
+            model_differs: false,
+            effort_differs: false,
+            failed: vec![],
+            error: None,
+        };
+        let v = |m: Option<&str>, e: Option<&str>| SpecValues { model: m.map(String::from), effort: e.map(String::from), permission_mode: None };
+        let mut t = crate::model::Transcript::default();
+        let mut seq = 0;
+        let mut push = |t: &mut crate::model::Transcript, c: AgentSpecChanged| {
+            seq += 1;
+            let raw = serde_json::json!({ "seq": seq, "sessionId": "s", "ts": 1, "kind": "agent_spec", "payload": c });
+            t.apply(&serde_json::from_value(raw).unwrap());
+        };
+        let req = AgentSpecChanged { by: Some("porchr-ui".into()), delivery: Some(SpecDelivery::TurnEnd), ..ev(SpecPhase::Requested, v(Some("opus"), Some("high"))) };
+        push(&mut t, req.clone());
+        let line = |t: &crate::model::Transcript| match t.items.last() {
+            Some(Item::Spec(sp)) => spec_text(sp, &cx),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(line(&t), ("모델 → Opus 5.5 · effort high (사용자, 턴 끝에 바뀜)".to_string(), false));
+        push(&mut t, AgentSpecChanged { reported: Some(v(Some("claude-opus-5-5"), Some("high"))), ..ev(SpecPhase::Applied, v(Some("opus"), Some("high"))) });
+        assert_eq!(t.items.len(), 1, "결과는 바꾼 줄에 붙는다");
+        assert_eq!(line(&t), ("모델 → Opus 5.5 · effort high (사용자, 턴 끝에 보냄)".to_string(), false));
+        // 받아들였지만 effort가 잘렸다
+        push(&mut t, AgentSpecChanged { delivery: Some(SpecDelivery::Now), ..ev(SpecPhase::Requested, v(None, Some("max"))) });
+        push(&mut t, AgentSpecChanged { reported: Some(v(Some("claude-opus-5-5"), Some("high"))), effort_differs: true, ..ev(SpecPhase::Applied, v(None, Some("max"))) });
+        assert_eq!(line(&t), ("effort → max (사용자) · Claude Code가 알린 값 effort high".to_string(), true));
+        // 거절: CLI 글 그대로
+        push(&mut t, AgentSpecChanged { delivery: Some(SpecDelivery::Now), ..ev(SpecPhase::Requested, v(Some("nope"), None)) });
+        push(&mut t, AgentSpecChanged { failed: vec!["model".into()], error: Some("Unknown model: nope".into()), ..ev(SpecPhase::Rejected, v(Some("opus"), None)) });
+        assert_eq!(line(&t), ("모델 → nope (사용자) · Claude Code가 거절해 앞 값으로: Unknown model: nope".to_string(), true));
+        // 다음에 띄울 때, 권한 모드
+        push(&mut t, AgentSpecChanged {
+            delivery: Some(SpecDelivery::NextLaunch),
+            ..ev(SpecPhase::Requested, SpecValues { permission_mode: Some("plan".into()), ..v(Some("x-1"), None) })
+        });
+        assert_eq!(line(&t).0, "모델 → x-1 · 권한 plan (사용자, 다음에 띄울 때)");
+        // 결과만 온 줄 (바꾼 줄 없이: 앞 결과가 다 붙어 있다)
+        push(&mut t, AgentSpecChanged { reported: Some(v(Some("m"), None)), model_differs: true, ..ev(SpecPhase::Applied, v(Some("opus"), None)) });
+        assert_eq!(t.items.len(), 4, "열린 바꾼 줄(다음에 띄울 때)에 붙는다");
+        push(&mut t, AgentSpecChanged { reported: Some(v(Some("m"), None)), model_differs: true, ..ev(SpecPhase::Applied, v(Some("opus"), None)) });
+        assert_eq!(t.items.len(), 5);
+        assert_eq!(line(&t), ("모델 → Opus 5.5 · Claude Code가 알린 값 모델 m".to_string(), true));
+        assert!(item_source(t.items.last().unwrap(), "/").is_none(), "원문은 보이는 글");
+        // 한 턴에 두 번 바꾸면 코어가 합쳐 턴 끝에 한 번 보내고 결과도 한 번: 열린 턴 끝 줄 모두에 붙는다
+        let mut t = crate::model::Transcript::default();
+        push(&mut t, AgentSpecChanged { delivery: Some(SpecDelivery::TurnEnd), ..ev(SpecPhase::Requested, v(Some("opus"), None)) });
+        push(&mut t, AgentSpecChanged { delivery: Some(SpecDelivery::TurnEnd), ..ev(SpecPhase::Requested, v(None, Some("low"))) });
+        push(&mut t, AgentSpecChanged { reported: Some(v(Some("claude-opus-5-5"), Some("low"))), ..ev(SpecPhase::Applied, v(Some("opus"), Some("low"))) });
+        let texts: Vec<String> = t.items.iter().map(|i| match i {
+            Item::Spec(sp) => spec_text(sp, &cx).0,
+            other => panic!("{other:?}"),
+        }).collect();
+        assert_eq!(texts, ["모델 → Opus 5.5 (사용자, 턴 끝에 보냄)", "effort → low (사용자, 턴 끝에 보냄)"], "앞 줄이 \"턴 끝에 바뀜\"으로 남지 않는다");
+        let texts = |t: &crate::model::Transcript| -> Vec<String> {
+            t.items.iter().map(|i| match i {
+                Item::Spec(sp) => spec_text(sp, &cx).0,
+                other => panic!("{other:?}"),
+            }).collect()
+        };
+        let perm = |m: Option<&str>, p: &str| SpecValues { permission_mode: Some(p.into()), ..v(m, None) };
+        // 턴 중에 모델과 권한을 같이 바꾸면 권한은 바로 간다: 권한 결과는 모델이 턴 끝을 기다리는 줄을 닫지 않는다 (따로 한 줄)
+        let mut t = crate::model::Transcript::default();
+        push(&mut t, AgentSpecChanged { delivery: Some(SpecDelivery::TurnEnd), ..ev(SpecPhase::Requested, v(None, Some("low"))) });
+        push(&mut t, AgentSpecChanged { delivery: Some(SpecDelivery::TurnEnd), ..ev(SpecPhase::Requested, perm(Some("opus"), "plan")) });
+        push(&mut t, AgentSpecChanged { ..ev(SpecPhase::Applied, perm(None, "plan")) });
+        assert_eq!(texts(&t), ["effort → low (사용자, 턴 끝에 바뀜)", "모델 → Opus 5.5 · 권한 plan (사용자, 턴 끝에 바뀜)", "권한 → plan"]);
+        push(&mut t, AgentSpecChanged { ..ev(SpecPhase::Applied, v(Some("opus"), Some("low"))) });
+        assert_eq!(texts(&t)[..2], ["effort → low (사용자, 턴 끝에 보냄)", "모델 → Opus 5.5 · 권한 plan (사용자, 턴 끝에 보냄)"]);
+        // 권한만 바꾼 줄에는 권한 결과가 붙는다
+        push(&mut t, AgentSpecChanged { delivery: Some(SpecDelivery::Now), ..ev(SpecPhase::Requested, perm(None, "default")) });
+        push(&mut t, AgentSpecChanged { ..ev(SpecPhase::Applied, perm(None, "default")) });
+        assert_eq!(t.items.len(), 4);
+        // 에이전트가 끝나 코어가 턴 끝에 보낼 것을 다음에 띄울 때로 돌리면 열린 턴 끝 줄을 닫는다 (새 줄 없이), 다음 결과는 거기 붙지 않는다
+        let mut t = crate::model::Transcript::default();
+        push(&mut t, AgentSpecChanged { delivery: Some(SpecDelivery::TurnEnd), ..ev(SpecPhase::Requested, v(Some("opus"), None)) });
+        push(&mut t, AgentSpecChanged { by: Some("core".into()), delivery: Some(SpecDelivery::NextLaunch), ..ev(SpecPhase::Requested, v(Some("opus"), None)) });
+        assert_eq!(texts(&t), ["모델 → Opus 5.5 (사용자, 다음에 띄울 때)"]);
+        push(&mut t, AgentSpecChanged { reported: Some(v(Some("m"), None)), model_differs: true, ..ev(SpecPhase::Applied, v(Some("opus"), None)) });
+        assert_eq!(t.items.len(), 2, "닫힌 줄에는 붙지 않는다");
+        // /clear로 가르면 턴 끝에 보내려던 것은 새 세션이 보낸다: 앞 세션의 열린 턴 끝 줄을 닫는다, 뒤 결과는 거기 붙지 않는다
+        let mut t = crate::model::Transcript::default();
+        push(&mut t, AgentSpecChanged { delivery: Some(SpecDelivery::TurnEnd), ..ev(SpecPhase::Requested, v(Some("opus"), None)) });
+        let raw = serde_json::json!({ "seq": 100, "sessionId": "s", "ts": 1, "kind": "session_cleared", "payload": { "clearedTo": "abcdef123456" } });
+        t.apply(&serde_json::from_value(raw).unwrap());
+        let Item::Spec(sp) = &t.items[0] else { panic!("{:?}", t.items[0]) };
+        assert_eq!(spec_text(sp, &cx).0, "모델 → Opus 5.5 (사용자, /clear로 세션 abcdef12에서 보냄)");
     }
 
     #[test]

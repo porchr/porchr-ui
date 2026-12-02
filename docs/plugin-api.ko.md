@@ -230,6 +230,7 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 | `board.copy` | `from`, `ids` | 그 세션 보드의 그 항목을 가져온다 |
 | `flow.edit_report` | `flow_id`, `index` | 그 단계 보고 파일을 `$EDITOR`로 |
 | `input.set` | `text` | 입력창 글을 그 글로 바꾼다 (보낸 글 찾기 창에서 고른 글). 보내지 않는다. 실행 취소 한 번으로 그 앞 글 (앞·뒤 보낸 글을 불러오는 중이었으면 쓰던 글로 돌아온 뒤에 바꾼다). 입력창을 켜고 포커스를 입력창으로 옮긴다 (`editor.open`으로 고친 글과 같다) |
+| `session.spec.set` | `id?`, `model?`, `effort?`, `permission_mode?` | 세션(기본 보는 세션)의 모델·effort·권한 모드를 바꾼다. 준 칸만 바꾼다. 값은 에이전트 CLI가 받는 이름이다 (모델은 `porchr.models()`의 `value`). 코어의 답 `{ spec, delivery, reported, permission_mode }`: `spec`은 바꾼 뒤의 `porchr.status().spec` 모양(`model_name` 빼고), `delivery`는 모델·effort가 에이전트에 가는 때 (`"now"` 쉬던 에이전트에 바로, `"turn_end"` 도는 턴이 끝나면 다음 질문보다 먼저, `"next_launch"` 에이전트가 떠 있지 않아 다음에 띄울 때 실행 인자로. 모델·effort를 바꾸지 않았으면 nil), `reported`는 바로 보냈을 때 에이전트가 알린 `{ model, effort, permission_mode }`, `permission_mode`는 바꾼 권한 모드. 거절하면(그 모델이 받지 않는 effort, 쉬던 에이전트가 거절한 값: 그 CLI의 글, 에이전트의 답이 없음, 바꾸기를 모르는 에이전트·옛 코어) porchr-ui가 오류로 알리고 `ok = false`와 그 글. 에이전트의 거절은 대화 창 spec 줄에도 남는다. `"turn_end"`는 코어가 받아 둔 것만 답한다: 턴 끝에 보낸 결과(거절도)는 대화 창 spec 줄로만 보인다 |
 
 이 가운데 몇은 인자 없이 부르면 지금 세션에 하는 보통 엔진 동작이다 (`session.new`, `session.new_sub`, `session.delete`, `session.fork`).
 
@@ -239,9 +240,9 @@ porchr-ui는 이 이름을 알지만 하지는 않는다. 화면 플러그인이
 
 - `tree.*` (세션 트리), 위 데이터 동작 밖의 `board.*` (맥락 보드 창)
 - `keymap.list`, `keymap.window`, `notify.history`, `theme.pick`, `flow.view`, `session.info`, `usage.view` (목록 창)
-- `session.pick`, `session.rename`, `search.sessions`, `session.new_folder`, `session.adopt`, `search.history` (고르기 창. `search.history`는 보낸 글 찾기 창)
+- `session.pick`, `session.rename`, `search.sessions`, `session.new_folder`, `session.adopt`, `search.history`, `session.spec` (고르기 창. `search.history`는 보낸 글 찾기 창, `session.spec`은 모델·effort·권한 모드 창)
 
-porchr-ui가 직접 부르는 것이 둘 있다: 엔진 동작 `search.sessions_word`가 부르는 `search.sessions{ text? }`(커서 낱말이나 고른 글), 보드 항목을 보일 때 부르는 `board.show{ id, focus? }` (보드 항목인 찾기 결과로 갈 때, `board.copy` 뒤). 사용자 키가 일으킨 것은 그 키 안에서 부르므로 그것이 연 창이 포커스를 받는다.
+porchr-ui가 직접 부르는 것이 셋 있다: 엔진 동작 `search.sessions_word`가 부르는 `search.sessions{ text? }`(커서 낱말이나 고른 글), 보드 항목을 보일 때 부르는 `board.show{ id, focus? }` (보드 항목인 찾기 결과로 갈 때, `board.copy` 뒤), 입력창에서 보낸 글이 `/model [값]`·`/effort [값]`일 때 부르는 `session.spec{ model? }`·`session.spec{ effort? }` (값은 명령 뒤 글 전부, 없으면 빈 표). 그 글은 에이전트에 보내지 않고 입력창에서 지운다 (턴 중에도 연다, 명령 이름이 그대로 맞을 때만: `/models`는 아니다). 이 동작을 등록한 플러그인이 없으면 다른 화면 플러그인 동작처럼 알리기만 한다. 사용자 키가 일으킨 것은 그 키 안에서 부르므로 그것이 연 창이 포커스를 받는다.
 
 ### 엔진 동작 이름
 
@@ -622,7 +623,7 @@ UI의 사본:
 
 ### `porchr.status()`
 
-보는 세션의 상태 묶음 (상태 줄용): `session_id`, `agent`, `cwd`, `state`, `in_turn`, `model`, `model_name`(CLI 표시 이름), `context`(0~1), `effort`, `permission_mode`(에이전트가 알린 것), `requested_mode`(porchr가 넘긴 것), `rate_limit`(이 세션이 받은 한도 `{ ts, windows, overage_status, overage_disabled_reason, using_overage }`), `turn`(`{ started, seconds, chars, doing = "thinking"·"writing"·"tool", tool }`, 턴이 아니면 nil), `asks`(`{ kind, count }`), `waiting_others`, `mcp_pending`, `background_tasks`(위와 같고 `parent_task_id`도), `connected`, `compat`(`{ tag, message }`), `core_gap`. 값은 알린 그대로다. 글과 색으로 바꾸는 것은 플러그인 몫이다.
+보는 세션의 상태 묶음 (상태 줄용): `session_id`, `agent`, `cwd`, `state`, `in_turn`, `model`, `model_name`(CLI 표시 이름), `context`(0~1), `effort`, `permission_mode`(에이전트가 알린 것), `requested_mode`(porchr가 넘긴 것), `rate_limit`(이 세션이 받은 한도 `{ ts, windows, overage_status, overage_disabled_reason, using_overage }`), `turn`(`{ started, seconds, chars, doing = "thinking"·"writing"·"tool", tool }`, 턴이 아니면 nil), `asks`(`{ kind, count }`), `waiting_others`, `mcp_pending`, `background_tasks`(위와 같고 `parent_task_id`도), `connected`, `compat`(`{ tag, message }`), `core_gap`, `spec`(porchr가 넘기는 agent spec `{ model, model_name, model_origin, effort, effort_origin, pending, model_differs, effort_differs }`, 정한 것이 없으면 nil. `model_origin`·`effort_origin`은 `"session"`(이 세션에서 고름)·`"config"`(설정 파일 `[claude] default_model`·`default_effort`), `model_name`은 `porchr.models()`의 표시 이름, `pending`은 도는 턴이 끝나면 보낼 것이 있다, `model_differs`·`effort_differs`는 에이전트가 받아들였지만 알린 값(`model`·`effort`)이 spec과 다르다: porchr는 다시 덮어쓰지 않는다). 값은 알린 그대로다. 글과 색으로 바꾸는 것은 플러그인 몫이다.
 
 ### `porchr.usage()`
 
@@ -638,6 +639,7 @@ UI의 사본:
 | `porchr.commands()` | 슬래시 명령 `{ name, description, hint, aliases, skill }` |
 | `porchr.flows()` | `{ {flow_id, cwd, created_ts, steps = { {index, name, session_id, earlier_session_ids, started_ts, report_path, handoff = { state = "awaiting"·"approved"·"done"·"unknown", by = "agent"·"user"·"unknown", edited, next_step } } } } }` |
 | `porchr.flow.report(flow_id, index)` | 그 단계 보고 파일의 지금 글. 보고 파일이 없으면 nil, 읽지 못하면 nil과 까닭 |
+| `porchr.models()` | 보는 세션의 에이전트 CLI가 고를 수 있다고 알린 모델, 그 CLI의 차례: `{ value, display_name, description, resolved_model, supports_effort, effort_levels }` (`value`는 `session.spec.set`의 `model`로 넘기는 이름, `effort_levels`는 그 모델이 받는 effort. 값은 알린 그대로, 에이전트가 아직 알리지 않았으면 빈 목록) |
 | `porchr.lang()` | `"en"`이나 `"ko"` (설정 파일 `lang`, porchr-ui가 도는 동안 바뀌지 않는다) |
 | `porchr.style()` | 읽은 조작 플러그인의 조작 모양 (`"nvim"`, `"normal"`)이나 nil |
 
@@ -646,7 +648,7 @@ UI의 사본:
 | 함수 | 뜻 |
 |---|---|
 | `porchr.transcript.turn_of(seq)` | 그 이벤트의 턴 번호 (1부터. 첫 턴 앞이거나 아직 받지 않은 seq면 0) |
-| `porchr.transcript.current_block()` | 커서 블록의 `{ seq, text, kind }`, 없으면 nil. `kind`: `user`, `agent`, `thought`, `tool`, `plan`, `permission`, `question`, `turn_end`, `error`, `output`, `cleared`, `message`, `flow`, `auto_continue`, `adopted`, `prior`, `forked` |
+| `porchr.transcript.current_block()` | 커서 블록의 `{ seq, text, kind }`, 없으면 nil. `kind`: `user`, `agent`, `thought`, `tool`, `plan`, `permission`, `question`, `turn_end`, `error`, `output`, `cleared`, `message`, `flow`, `auto_continue`, `adopted`, `prior`, `forked`, `spec` (porchr가 모델·effort·권한 모드를 바꾼 줄: 바꾼 값, 누가, 언제 가나, 에이전트의 결과) |
 | `porchr.transcript.jump(seq, session?)` | 그 메시지 블록으로 (다른 세션이면 바꾼 뒤) |
 | `porchr.transcript.peek(seq)` | 입력창 포커스를 둔 채 미리 보기 |
 | `porchr.register.set(text)` | 레지스터에 넣는다 (`unnamedplus`면 시스템 클립보드에도) |

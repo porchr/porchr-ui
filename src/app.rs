@@ -36,6 +36,8 @@ pub struct Hello {
 pub enum Background {
     Files { session_id: String, query: String, result: Result<porchr_proto::rpc::FileSuggestionsResult> },
     PermissionMode { session_id: String, result: Result<porchr_proto::rpc::PermissionModeSetResult> },
+    /// 세션 spec 바꾸기 (`session.spec.set`): 화면 플러그인의 콜백, 답
+    SpecSet { cb: Option<u64>, result: Result<porchr_proto::rpc::SpecSetResult> },
     /// 이어받기 (`session.adopt`, adopt_api.rs): 보이는 이름(오류 글), 화면 플러그인의 콜백, 답
     Adopted { label: String, cb: Option<u64>, result: Result<porchr_proto::rpc::AdoptResult> },
     /// 뒤에서 한 `porchr.fetch` (에이전트 세션 목록: 그 CLI 기록을 읽는 데 걸린다): 콜백 번호와 답 (아니면 까닭 글)
@@ -311,6 +313,22 @@ impl App {
         match done {
             Background::Effects(e) => return e,
             Background::ClipImage { session_id, result } => self.state.attach_clip(&session_id, result),
+            // 세션 spec (`session.spec.set`): 답을 콜백으로. 코어가 거절했으면(에이전트의 거절 글 그대로, 받을 수 없는 값, 옛 코어) 엔진이
+            // 오류로 알리고 ok = false (콜백이 없어도 알린다)
+            Background::SpecSet { cb, result } => {
+                let (ok, value) = match result {
+                    Ok(r) => (true, crate::status_api::spec_set_json(&r)),
+                    Err(e) => {
+                        let m = match rpc_code(&e) {
+                            Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) => t!("app.spec_unsupported").into_owned(),
+                            _ => t!("app.spec_failed", error = rpc_message(&e)).into_owned(),
+                        };
+                        self.state.error(m.clone());
+                        (false, json!(m))
+                    }
+                };
+                return cb.map(|id| Effect::PluginCallback { id, ok, value: Some(value) }).into_iter().collect();
+            }
             // 화면 플러그인이 건 이어받기 (`session.adopt_id`·충돌 창, adopt_api.rs): 답을 콜백으로. 화면을 옮기는 일은 플러그인이 한다.
             // 코어가 거절했거나 알 수 없는 답이면 엔진이 오류로 알리고 ok = false (콜백이 없어도 알린다)
             Background::Adopted { label, cb, result } => {
@@ -809,7 +827,14 @@ impl App {
     /// `parent`가 있으면 그 main의 sub로. sub의 권한 모드는 코어가 부모 것으로 정한다 (모드를 주면 부모와 같아야 한다)
     pub async fn create_in(client: &MuxClient, cwd: &str, permission_mode: Option<String>, parent: Option<String>) -> Result<String> {
         let r: CreateResult = client
-            .call_as(method::SESSION_CREATE, CreateParams { agent: "claude".into(), cwd: cwd.into(), permission_mode, parent_session_id: parent })
+            .call_as(method::SESSION_CREATE, CreateParams {
+                    agent: "claude".into(),
+                    cwd: cwd.into(),
+                    permission_mode,
+                    parent_session_id: parent,
+                    model: None,
+                    effort: None,
+                })
             .await?;
         Ok(r.session_id)
     }
@@ -1489,9 +1514,18 @@ impl App {
                 let client = self.client.clone();
                 let permission_mode = self.new_session_mode.clone();
                 self.background(async move {
-                    let params = porchr_proto::rpc::AdoptParams { agent: agent.clone(), agent_session: key.clone(), fork, permission_mode, cwd: cwd.clone() };
+                    let params = porchr_proto::rpc::AdoptParams { agent: agent.clone(), agent_session: key.clone(), fork, permission_mode, cwd: cwd.clone(), model: None, effort: None };
                     let result = client.call_as(method::SESSION_ADOPT, params).await;
                     Background::Adopted { label, cb, result }
+                });
+            }
+            // 세션 spec: 쉬는 에이전트에 보내면 코어가 그 답까지 기다린다 (화면이 멈추지 않게 뒤에서)
+            Effect::SpecSet { session_id, model, effort, permission_mode, cb } => {
+                let client = self.client.clone();
+                self.background(async move {
+                    let params = porchr_proto::rpc::SpecSetParams { session_id, model, effort, permission_mode };
+                    let result = client.call_as(method::SESSION_SPEC_SET, params).await;
+                    Background::SpecSet { cb, result }
                 });
             }
             Effect::ForkSession { session_id, then_prompt } => self.fork_session(session_id, then_prompt).await,

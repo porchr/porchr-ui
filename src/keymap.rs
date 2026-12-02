@@ -220,6 +220,8 @@ const SCREEN_ACTIONS: &[&str] = &[
     "session.adopt",
     // 보낸 글 찾기 창 (porchr#26)
     "search.history",
+    // 세션의 모델·effort·권한 모드 창 (입력창 `/model`·`/effort`도 이 창을 연다)
+    "session.spec",
 ];
 
 /// 기본 화면 플러그인이 등록하는 동작 이름인가 ([`SCREEN_ACTIONS`], `tree.*`, `board.*`)
