@@ -74,14 +74,34 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     s.decor.end_frame();
 }
 
-/// 대화 창 링크 칸을 백엔드에 넘긴다 (hyperlink.rs). 대화 창을 그린 뒤 떠 있는 창(알림·목록·which-key 등)이
-/// 덮은 칸은 뺀다: 그린 때의 칸과 지금 칸이 다르면 덮인 것이다
+/// 대화 창·플러그인 창의 링크 칸을 적는다: 클릭으로 열 칸(`UiState::link_map`, linkopen.rs)과, OSC 8을 켰으면 백엔드에도
+/// (hyperlink.rs). 그 창을 그린 뒤 떠 있는 창(알림·목록·which-key 등)이 덮은 칸은 뺀다: 그린 때의 칸과 지금 칸이 다르면 덮인 것이다.
+/// 넓은 글자의 뒤 칸(그린 때 같은 링크의 넓은 글자 바로 뒤)은 앞 칸을 따른다: 그 칸은 빈 칸이라 떠 있는 창의 빈 칸이 덮어도 달라
+/// 보이지 않는다. 뒤 칸은 클릭으로 열 칸에는 두고 OSC 8에서는 뺀다 (앞 칸이 덮는다: ratatui가 그 칸을 내보내지 않는다)
 fn publish_links(buf: &ratatui::buffer::Buffer, s: &mut UiState) {
-    let Some(shared) = s.hyperlinks.as_ref() else { return };
+    use unicode_width::UnicodeWidthStr;
     let cells = std::mem::take(&mut s.link_cells);
-    let map = cells.into_iter().filter(|((x, y), _, cell)| buf.cell((*x, *y)) == Some(cell)).map(|(p, k, _)| (p, k)).collect();
+    // 한 링크의 칸은 x 차례로 적는다 (record_links·플러그인 창 조각): 바로 앞 기록이 같은 링크의 왼쪽 넓은 글자면 그것이 앞 칸
+    // (같은 자리에 뒤에 뜬 창의 기록이 있어도 섞이지 않는다)
+    let lead = |i: usize| {
+        let ((x, y), k, _) = &cells[i];
+        i.checked_sub(1).filter(|&j| {
+            let ((px, py), pk, pc) = &cells[j];
+            py == y && px + 1 == *x && pk == k && pc.symbol().width() > 1
+        })
+    };
+    let kept = |i: usize| buf.cell(cells[i].0) == Some(&cells[i].2);
+    let mut map: std::collections::HashMap<(u16, u16), (std::sync::Arc<crate::hyperlink::LinkKey>, bool)> = std::collections::HashMap::new();
+    for i in 0..cells.len() {
+        let half = lead(i);
+        if kept(i) && half.is_none_or(kept) {
+            map.insert(cells[i].0, (cells[i].1.clone(), half.is_some()));
+        }
+    }
+    s.link_map = map.iter().map(|(p, (k, _))| (*p, k.clone())).collect();
+    let Some(shared) = s.hyperlinks.as_ref() else { return };
     if let Ok(mut m) = shared.lock() {
-        *m = map;
+        *m = map.into_iter().filter(|(_, (_, half))| !half).map(|(p, (k, _))| (p, k)).collect();
     }
 }
 
@@ -464,17 +484,14 @@ pub(crate) fn anchor_cell(buf: &ratatui::buffer::Buffer, prev: &[Option<(u16, u1
 }
 
 /// 보이는 대화 줄의 링크 칸 (`ScreenRow::links`)을 화면 칸으로 남긴다. `x0`은 줄 글이 시작하는 열(블록 여백 뒤).
-/// 링크 id는 블록 번호.링크 번호 (두 줄로 나뉜 링크도 같은 id). 넓은 글자의 뒤 칸은 앞 칸이 덮으니 넣지 않는다
+/// 링크 id는 블록 번호.링크 번호 (두 줄로 나뉜 링크도 같은 id). 넓은 글자의 뒤 칸도 넣는다 (그 칸을 눌러도 연다, OSC 8에서는
+/// publish_links가 뺀다)
 fn record_links(buf: &ratatui::buffer::Buffer, area: Rect, y: u16, x0: u16, item: usize, links: &[crate::wrap::RowLink], out: &mut Vec<((u16, u16), std::sync::Arc<crate::hyperlink::LinkKey>, ratatui::buffer::Cell)>) {
-    use unicode_width::UnicodeWidthStr;
     let right = area.x + area.width;
     for l in links {
         let key = std::sync::Arc::new(crate::hyperlink::LinkKey::new(&format!("{item}.{}", l.n), &l.url));
         let (a, b) = ((x0 as usize + l.start).min(right as usize) as u16, (x0 as usize + l.end).min(right as usize) as u16);
         for x in a..b {
-            if x > area.x && buf.cell((x - 1, y)).is_some_and(|c| c.symbol().width() > 1) {
-                continue;
-            }
             if let Some(cell) = buf.cell((x, y)) {
                 out.push(((x, y), key.clone(), cell.clone()));
             }
@@ -1965,6 +1982,7 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize
         }
         // 앞 2칸은 블록 여백(고른 블록의 ▌)이다
         b.row(&r.content(), r.deco + 2, r.joint.as_deref(), *owner);
+        b.mark_links(&r.links, 2);
         if let Some(k) = r.image {
             let (from, to) = r.text_cols();
             b.mark_image(k, (from + 2, to + 2));
@@ -2078,16 +2096,15 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
         _ => vec![],
     };
     let cur_found = if focused && cursor { found.iter().find(|(a, _)| *a == s.body.cursor()).copied() } else { None };
-    // 링크 칸: (화면 줄, 블록, 줄의 링크들). 줄을 그린 뒤 그 칸을 남긴다
+    // 링크 칸: (화면 줄, 블록, 줄의 링크들). 줄을 그린 뒤 그 칸을 남긴다 (OSC 8을 꺼도: 클릭으로 연다)
     let mut row_links: Vec<(u16, usize, Vec<crate::wrap::RowLink>)> = vec![];
-    let want_links = s.hyperlinks.is_some();
     let visible: Vec<Line> = rows
         .into_iter()
         .enumerate()
         .skip(top)
         .take(h)
         .map(|(ri, (row, item))| {
-            if want_links && !row.links.is_empty() {
+            if !row.links.is_empty() {
                 if let Some(i) = item {
                     row_links.push(((ri - top) as u16, i, row.links.clone()));
                 }
@@ -4248,10 +4265,17 @@ pub(crate) mod tests {
         let (x, y) = cells[0];
         assert_eq!(buf[(x - 5, y)].symbol(), "보", "블록 여백 2칸 + \"보기 \" 뒤");
         assert_eq!(x, 2 + 5);
-        // 끄면 아무것도 남기지 않는다
+        // 클릭으로 열 칸은 넓은 글자의 뒤 칸까지 ("문서"의 두 글자)
+        let mut halves: Vec<(u16, u16)> = s.link_map.keys().filter(|p| !m.contains_key(p)).copied().collect();
+        halves.sort();
+        assert_eq!(halves, vec![(x + 1, y), (x + 3, y)], "넓은 글자의 뒤 칸");
+        assert!(m.iter().all(|(p, k)| s.link_map.get(p) == Some(k)));
+        // OSC 8을 꺼도 클릭으로 열 칸은 남긴다 (porchr#37), 백엔드에는 넘기지 않는다
         s.hyperlinks = None;
+        shared.lock().unwrap().clear();
         t.draw(|f| draw(f, &mut s)).unwrap();
-        assert!(s.link_cells.is_empty());
+        assert!(s.link_cells.is_empty() && shared.lock().unwrap().is_empty());
+        assert_eq!(s.link_map.len(), m.len() + 2);
     }
 
     /// 대화 창을 그린 뒤 떠 있는 창이 덮은 칸은 링크에서 뺀다
@@ -4269,6 +4293,41 @@ pub(crate) mod tests {
         publish_links(&buf, &mut s);
         let m: std::collections::HashMap<_, _> = shared.lock().unwrap().clone();
         assert_eq!(m.keys().copied().collect::<Vec<_>>(), vec![(0, 0)]);
+        assert_eq!(s.link_map.keys().copied().collect::<Vec<_>>(), vec![(0, 0)], "덮인 칸은 클릭으로도 열지 않는다");
+        // 넓은 글자의 뒤 칸은 빈 칸과 같아 떠 있는 창의 빈 칸이 덮어도 달라 보이지 않는다: 앞 칸을 따른다
+        let mut buf = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 6, 1));
+        buf[(0, 0)].set_symbol("치");
+        buf[(2, 0)].set_symbol("안");
+        let rec = |buf: &ratatui::buffer::Buffer| (0..4).map(|x| ((x, 0), key.clone(), buf[(x, 0)].clone())).collect::<Vec<_>>();
+        s.link_cells = rec(&buf);
+        publish_links(&buf, &mut s);
+        let mut cells: Vec<(u16, u16)> = s.link_map.keys().copied().collect();
+        cells.sort();
+        assert_eq!(cells, vec![(0, 0), (1, 0), (2, 0), (3, 0)], "덮이지 않았으면 뒤 칸도 클릭으로 연다");
+        let mut osc: Vec<(u16, u16)> = shared.lock().unwrap().keys().copied().collect();
+        osc.sort();
+        assert_eq!(osc, vec![(0, 0), (2, 0)], "OSC 8에는 앞 칸만");
+        // 떠 있는 창의 빈 칸이 "치"를 덮었다 (Clear 뒤 빈 칸): 그 뒤 칸도 뺀다
+        s.link_cells = rec(&buf);
+        buf[(0, 0)].reset();
+        publish_links(&buf, &mut s);
+        let mut cells: Vec<(u16, u16)> = s.link_map.keys().copied().collect();
+        cells.sort();
+        assert_eq!(cells, vec![(2, 0), (3, 0)], "앞 칸이 덮이면 뒤 칸도 덮였다");
+        assert!(shared.lock().unwrap().keys().all(|p| *p == (2, 0)));
+        // 떠 있는 창의 링크 조각이 "치" 앞 칸에서 끝나고 그 뒤는 창의 빈 칸: 같은 자리에 기록이 둘이어도 뒤 칸은 대화 창 링크의 앞 칸을 따른다
+        let mut buf = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 6, 1));
+        buf[(0, 0)].set_symbol("치");
+        let mut cells = rec(&buf)[..2].to_vec();
+        buf[(0, 0)].reset();
+        buf[(0, 0)].set_symbol("x");
+        let float = std::sync::Arc::new(crate::hyperlink::LinkKey::new("float", "https://float.x"));
+        cells.push(((0, 0), float.clone(), buf[(0, 0)].clone()));
+        s.link_cells = cells;
+        publish_links(&buf, &mut s);
+        assert_eq!(s.link_map.len(), 1, "{:?}", s.link_map);
+        assert_eq!(s.link_map.get(&(0, 0)), Some(&float), "떠 있는 창 조각의 링크만");
+        assert_eq!(shared.lock().unwrap().get(&(0, 0)), Some(&float));
     }
 
     /// 머리줄 (줄 번호, 줄): ` · <label>`이 든 마지막 줄 (세션 이름, 또는 이름 칸이 비었을 때 권한 모드 뒤의 세션 id 8자, porchr-ui#9)

@@ -36,12 +36,25 @@ pub struct BodyRow {
     pub image: Option<(usize, (usize, usize))>,
 }
 
+/// 글 속 링크 하나 (Markdown 링크 글·보이는 ` (주소)`·표 안 링크 글·맨 주소: 대화 창이 OSC 8을 싣는 칸과 같다). `gx`가 그 안이면 이 주소를 연다
+#[derive(Debug, Clone, PartialEq)]
+pub struct BodyLink {
+    /// 글 `[start, end)` (두 줄로 나뉜 링크는 사이에 버린 공백까지 하나로)
+    pub start: usize,
+    pub end: usize,
+    /// 블록과 그 글 안의 링크 번호 (두 줄로 나뉜 링크를 잇는다)
+    item: usize,
+    n: u32,
+    pub url: std::sync::Arc<str>,
+}
+
 /// 본문 버퍼를 만든다 (view.rs). 화면 줄을 위에서부터 차례로 넣는다
 #[derive(Debug, Default)]
 pub struct BodyBuilder {
     text: String,
     rows: Vec<BodyRow>,
     item_start: Vec<usize>,
+    links: Vec<BodyLink>,
 }
 
 impl BodyBuilder {
@@ -67,6 +80,33 @@ impl BodyBuilder {
         }
     }
 
+    /// 마지막으로 넣은 줄의 링크 칸 (`ScreenRow::links`). `shift`는 그 칸 열에 더할 폭 (블록 여백): 칸 열을 글 위치로 바꾼다.
+    /// 앞 줄에서 이어진 같은 링크(같은 블록·번호, 사이가 공백뿐)는 하나로 잇는다
+    pub fn mark_links(&mut self, links: &[crate::wrap::RowLink], shift: usize) {
+        use unicode_segmentation::UnicodeSegmentation;
+        let Some(r) = self.rows.last() else { return };
+        for l in links {
+            let (a, b) = (l.start + shift, l.end + shift);
+            let (mut w, mut s, mut e) = (r.deco, None, r.end);
+            for (i, g) in self.text[r.start..r.end].grapheme_indices(true) {
+                if w >= b {
+                    e = r.start + i;
+                    break;
+                }
+                let cw = crate::wrap::cluster_width(g);
+                if s.is_none() && w + cw > a {
+                    s = Some(r.start + i);
+                }
+                w += cw;
+            }
+            let Some(s) = s.filter(|s| *s < e) else { continue };
+            match self.links.last_mut() {
+                Some(p) if p.item == r.item && p.n == l.n && p.url == l.url && p.end <= s && self.text[p.end..s].chars().all(char::is_whitespace) => p.end = e,
+                _ => self.links.push(BodyLink { start: s, end: e, item: r.item, n: l.n, url: l.url.clone() }),
+            }
+        }
+    }
+
     /// 커서가 서지 않는 빈 줄 (대화 창 그림 상자 밑에 더한 줄): 글은 더하지 않는다
     pub fn pad_row(&mut self, item: usize) {
         let at = self.text.len();
@@ -83,6 +123,8 @@ impl BodyBuilder {
 pub struct Body {
     buf: TextInput,
     pub rows: Vec<BodyRow>,
+    /// 글 속 링크 (글 차례, `gx`)
+    links: Vec<BodyLink>,
     /// 블록 i의 글이 시작하는 곳
     item_start: Vec<usize>,
     /// `j` `k`가 지키는 화면 열 (장식 포함). None이면 지금 커서의 열
@@ -148,6 +190,13 @@ impl Body {
         let x = self.rows.get(r)?;
         let (k, (from, to)) = x.image?;
         (from..to).contains(&col).then_some((x.item, k))
+    }
+
+    /// 글 위치 p를 덮는 링크의 주소 (`gx`: 링크 글 위에서도 그 주소를 연다, porchr#38)
+    pub fn link_at(&self, p: usize) -> Option<&str> {
+        let i = self.links.partition_point(|l| l.start <= p).checked_sub(1)?;
+        let l = &self.links[i];
+        (p < l.end).then_some(&*l.url)
     }
 
     /// 커서가 설 수 있는 맨 아래 화면 줄
@@ -648,7 +697,8 @@ impl Body {
         let vis = self.buf.visual_anchor().map(|(a, k)| (self.anchor(a), k));
         let flash = self.flash.map(|(s, e, t)| (self.anchor(s), self.anchor(e), t));
         let on_last = !self.rows.is_empty() && self.row_of(cur) == self.last_row();
-        let BodyBuilder { text, rows, item_start } = b;
+        let BodyBuilder { text, rows, item_start, links } = b;
+        self.links = links;
         let mut p = Self::resolve(&item_start, &text, anchor);
         let mut goto_last = (follow && on_last && vis.is_none()) || self.rows.is_empty();
         if let Some(i) = self.pending_item.take() {
@@ -676,6 +726,45 @@ impl Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 링크 칸(장식부터 센 화면 열)을 글 위치로: 넓은 글자, 블록 여백, 두 줄로 나뉜 링크는 버린 공백까지 하나로 (porchr#38 `gx`)
+    #[test]
+    fn links_become_text_ranges() {
+        use crate::wrap::RowLink;
+        let link = |start, end, n, url: &str| RowLink { start, end, n, url: url.into() };
+        let mut b = BodyBuilder::default();
+        // 인용 막대 2칸 + 블록 여백 2칸: "보기 " 뒤 "링크 글"이 링크 0, 줄 끝까지 이어지는 링크 1
+        b.row("보기 링크 글 다음 긴", 4, None, 0);
+        b.mark_links(&[link(2 + 5, 2 + 12, 0, "https://a.b"), link(2 + 13, 2 + 20, 1, "https://c.d")], 2);
+        b.row("링크 끝 뒤", 4, Some(" "), 0);
+        b.mark_links(&[link(2, 2 + 7, 1, "https://c.d")], 2);
+        b.row("", 0, None, 0);
+        b.row("새 블록 링크", 2, None, 1);
+        b.mark_links(&[link(9, 13, 1, "https://e.f")], 2);
+        let mut body = Body::default();
+        body.rebuild(b, false);
+        let t = body.text().to_string();
+        let url_at = |needle: &str| body.link_at(t.find(needle).unwrap());
+        assert_eq!(url_at("링크 글"), Some("https://a.b"));
+        assert_eq!(url_at("글 다음"), Some("https://a.b"), "링크 끝 글자");
+        assert_eq!(url_at(" 다음"), None, "링크 뒤 공백");
+        assert_eq!(url_at("보기"), None);
+        assert_eq!((url_at("다음"), url_at("긴"), url_at(" 링크 끝"), url_at("끝 뒤")), (Some("https://c.d"), Some("https://c.d"), Some("https://c.d"), Some("https://c.d")), "두 줄로 나뉜 링크는 버린 공백까지 하나");
+        assert_eq!(url_at(" 뒤"), None);
+        assert_eq!(body.link_at(t.rfind("링크").unwrap()), Some("https://e.f"), "다른 블록의 같은 번호는 잇지 않는다");
+        assert_eq!(body.link_at(t.find("새 블록").unwrap()), None);
+        // 같은 블록·같은 번호라도 주소가 다르면 잇지 않는다
+        let mut b = BodyBuilder::default();
+        b.row("가", 2, None, 0);
+        b.mark_links(&[link(0, 2, 0, "https://a.b")], 2);
+        b.row("나", 2, Some(" "), 0);
+        b.mark_links(&[link(0, 2, 0, "https://c.d")], 2);
+        let mut body = Body::default();
+        body.rebuild(b, false);
+        let t = body.text().to_string();
+        assert_eq!((body.link_at(t.find('가').unwrap()), body.link_at(t.find('나').unwrap())), (Some("https://a.b"), Some("https://c.d")));
+        assert_eq!(body.link_at(t.find(' ').unwrap()), None, "사이 공백은 어느 링크도 아니다");
+    }
 
     /// 블록 둘: 첫 블록은 감긴 문단(두 화면 줄)과 짧은 줄, 둘째 블록은 한 줄
     fn sample() -> Body {

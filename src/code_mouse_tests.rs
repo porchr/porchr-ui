@@ -10,8 +10,13 @@ fn agent(t: &str) -> Item {
 }
 
 /// 마우스 이벤트 하나를 넣고 다시 그린다
-fn mouse(t: &mut T, kind: K, (x, y): (u16, u16), now: Instant) -> Vec<Effect> {
-    let ev = MouseEvent { kind, column: x, row: y, modifiers: KeyModifiers::NONE };
+fn mouse(t: &mut T, kind: K, at: (u16, u16), now: Instant) -> Vec<Effect> {
+    mouse_mods(t, kind, at, KeyModifiers::NONE, now)
+}
+
+/// Shift·Alt·Ctrl이 실린 마우스 이벤트
+fn mouse_mods(t: &mut T, kind: K, (x, y): (u16, u16), modifiers: KeyModifiers, now: Instant) -> Vec<Effect> {
+    let ev = MouseEvent { kind, column: x, row: y, modifiers };
     let mut e = crate::mouse::handle(&mut t.st, Some(&mut t.h), &ev, now);
     t.frame();
     e.append(&mut t.effects);
@@ -529,4 +534,221 @@ fn wheel_where_nothing_takes_the_focus_only_drops_keys() {
     mouse(&mut t, K::ScrollDown, (1, hdr), Instant::now());
     t.frame();
     assert!(super::code_lists_tests::list_window(&t.h).is_some(), "포커스를 받는 것이 없는 곳에서 굴리면 아무것도 하지 않는다 (고르기 창 그대로)");
+}
+
+// ---- 링크 칸 클릭 (porchr#37) ----
+
+const LINKS: &str = "보기 [설치 안내](https://example.com/install) 끝\n\n| 이름 | 곳 |\n|---|---|\n| 표 | [표 링크](https://example.com/table) |";
+
+fn opened(url: &str) -> Option<Effect> {
+    Some(Effect::Open(url.into()))
+}
+
+fn has_open(e: &[Effect]) -> bool {
+    e.iter().any(|e| matches!(e, Effect::Open(_)))
+}
+
+/// 링크 칸을 끌지 않고 한 번 누르면 두 번 누르기 시간 뒤에 연다 (그사이 같은 칸을 이어 누르면 열지 않는다). 누른 칸의 커서 놓기·블록 고르기는 그대로
+#[test]
+fn link_click_opens_after_the_double_click_time() {
+    use crate::mouse::{open_link, MULTI_CLICK};
+    for nvim in [true, false] {
+        let mut t = T::new(nvim, None, with_transcript(vec![agent("첫 블록"), agent(LINKS)]));
+        t.st.link_term = crate::linkopen::Term::Plain;
+        let scr = t.frame();
+        let now = Instant::now();
+        let at = cell(&scr, "설치 안내", 1);
+        assert!(click(&mut t, at, now).is_empty(), "바로 열지 않는다: 두 번 누르기를 기다린다 (nvim={nvim})");
+        assert_eq!(t.st.mouse.deadline(), Some(now + MULTI_CLICK), "그때 깨어난다");
+        assert_eq!(open_link(&mut t.st, now + Duration::from_millis(499)), None);
+        assert_eq!(open_link(&mut t.st, now + MULTI_CLICK), opened("https://example.com/install"));
+        assert_eq!((t.st.mouse.deadline(), open_link(&mut t.st, now + Duration::from_secs(9))), (None, None), "한 번만");
+        assert_eq!((t.st.focus, t.st.selected), (WinName::TRANSCRIPT, 1), "누른 블록을 고른다 (nvim={nvim})");
+        if nvim {
+            assert_eq!(&t.st.body.text()[t.st.body.cursor()..t.st.body.cursor() + 3], "치", "누른 글자로 글자 커서");
+        }
+        // 두 번 누르기: 열지 않고 낱말을 고른다
+        let t1 = now + Duration::from_secs(1);
+        let mut e = click(&mut t, at, t1);
+        e.extend(click(&mut t, at, t1 + Duration::from_millis(100)));
+        assert!(!has_open(&e) && t.st.mouse.deadline().is_none(), "두 번 누르면 열지 않는다 (nvim={nvim}): {e:?}");
+        assert_eq!(open_link(&mut t.st, t1 + Duration::from_secs(2)), None);
+        if nvim {
+            assert_eq!(body_selection(&t.st).as_deref(), Some("설치"), "두 번은 낱말");
+            t.press("<Esc>");
+        } else {
+            assert_eq!(e.last(), Some(&Effect::Copy("설치".into())), "모드 없는 조작은 놓을 때 복사");
+        }
+        // 끌기: 열지 않는다
+        let t2 = now + Duration::from_secs(2);
+        mouse(&mut t, K::Down(MouseButton::Left), at, t2);
+        mouse(&mut t, K::Drag(MouseButton::Left), (at.0 + 3, at.1), t2);
+        let e = mouse(&mut t, K::Up(MouseButton::Left), (at.0 + 3, at.1), t2);
+        assert!(!has_open(&e) && t.st.mouse.deadline().is_none(), "끌면 열지 않는다 (nvim={nvim})");
+        if nvim {
+            t.press("<Esc>");
+        }
+        // 보이는 (주소) 칸, 표 안 링크 글
+        let t3 = now + Duration::from_secs(3);
+        click(&mut t, cell(&scr, "(https://example.com/install)", 5), t3);
+        assert_eq!(open_link(&mut t.st, t3 + MULTI_CLICK), opened("https://example.com/install"), "(주소) 칸");
+        let t4 = now + Duration::from_secs(4);
+        click(&mut t, cell(&scr, "표 링크", 0), t4);
+        assert_eq!(open_link(&mut t.st, t4 + MULTI_CLICK), opened("https://example.com/table"), "표 안 링크 글 (주소는 보이지 않는다)");
+        // 링크가 아닌 칸은 열지 않는다
+        let t5 = now + Duration::from_secs(5);
+        click(&mut t, cell(&scr, "보기 ", 0), t5);
+        assert_eq!(t.st.mouse.deadline(), None, "링크 칸이 아니다");
+        // 기다리는 동안 다른 칸을 누르면 한 번 누르기였으니 그때 연다
+        let t6 = now + Duration::from_secs(6);
+        click(&mut t, at, t6);
+        let e = mouse(&mut t, K::Down(MouseButton::Left), cell(&scr, "첫 블록", 0), t6 + Duration::from_millis(200));
+        assert_eq!(e.first(), Some(&Effect::Open("https://example.com/install".into())), "다른 칸을 누르면 바로 (nvim={nvim})");
+        mouse(&mut t, K::Up(MouseButton::Left), cell(&scr, "첫 블록", 0), t6 + Duration::from_millis(200));
+        assert_eq!(t.st.mouse.deadline(), None);
+        // 두 번 누르기 시간보다 오래 누르고 떼면 바로 연다
+        let t7 = now + Duration::from_secs(7);
+        mouse(&mut t, K::Down(MouseButton::Left), at, t7);
+        let e = mouse(&mut t, K::Up(MouseButton::Left), at, t7 + Duration::from_millis(800));
+        assert_eq!(e, vec![Effect::Open("https://example.com/install".into())], "오래 누르면 뗄 때 (nvim={nvim})");
+    }
+}
+
+/// 넓은 글자의 뒤 칸도 링크 칸이다. 같은 링크의 옆 칸을 이어 누른 두 번 누르기(손이 흔들렸다)는 열지 않는다. 기다리는 동안 다른 링크나
+/// 다른 단추로 누르면 앞 링크는 바로 연다. 기다리는 동안 세션을 바꿔도 연다
+#[test]
+fn link_click_wide_half_and_shaky_double_click() {
+    use crate::mouse::{open_link, MULTI_CLICK};
+    for nvim in [true, false] {
+        let mut t = T::new(nvim, None, with_transcript(vec![agent("첫 블록"), agent(LINKS)]));
+        t.st.link_term = crate::linkopen::Term::Plain;
+        let scr = t.frame();
+        let now = Instant::now();
+        let (x, y) = cell(&scr, "설치 안내", 1);
+        // "치"의 뒤 칸
+        click(&mut t, (x + 1, y), now);
+        assert_eq!(open_link(&mut t.st, now + MULTI_CLICK), opened("https://example.com/install"), "넓은 글자의 뒤 칸 (nvim={nvim})");
+        // 손이 흔들린 두 번 누르기: 둘째 누르기가 같은 링크의 옆 칸 (앞·뒤 반, 뒤 반·사이 공백, 보이는 주소의 두 글자)
+        let url = cell(&scr, "(https://example.com/install)", 3);
+        for (k, (a, b)) in [((x, y), (x + 1, y)), ((x + 1, y), (x + 2, y)), (url, (url.0 + 1, url.1))].into_iter().enumerate() {
+            let t1 = now + Duration::from_secs(2 + k as u64);
+            let mut e = click(&mut t, a, t1);
+            e.extend(click(&mut t, b, t1 + Duration::from_millis(150)));
+            e.extend(open_link(&mut t.st, t1 + Duration::from_secs(1)));
+            assert!(!has_open(&e) && t.st.mouse.deadline().is_none(), "옆 칸을 이어 누르면 열지 않는다 ({k}, nvim={nvim}): {e:?}");
+        }
+        // 두 번 누르기 시간이 지난 뒤 옆 칸을 누르면 따로 한 번 누르기
+        let t5 = now + Duration::from_secs(5);
+        click(&mut t, (x, y), t5);
+        assert_eq!(open_link(&mut t.st, t5 + MULTI_CLICK), opened("https://example.com/install"));
+        click(&mut t, (x + 1, y), t5 + MULTI_CLICK + Duration::from_millis(10));
+        assert_eq!(open_link(&mut t.st, t5 + MULTI_CLICK * 3), opened("https://example.com/install"), "시간이 지난 옆 칸은 다시 연다");
+        // 기다리는 동안 다른 링크: 앞 링크는 바로, 새 링크는 기다린다
+        let t6 = now + Duration::from_secs(6);
+        click(&mut t, (x, y), t6);
+        let t6b = t6 + Duration::from_millis(200);
+        let e = click(&mut t, cell(&scr, "표 링크", 0), t6b);
+        assert_eq!(e.first(), Some(&Effect::Open("https://example.com/install".into())), "다른 링크를 누르면 앞 링크는 바로 (nvim={nvim})");
+        assert_eq!(open_link(&mut t.st, t6b + MULTI_CLICK), opened("https://example.com/table"), "새 링크는 기다렸다가");
+        // 기다리는 동안 같은 링크를 다른 단추로 누르면 이어 누르기가 아니다: 바로 연다
+        let t7 = now + Duration::from_secs(7);
+        click(&mut t, (x, y), t7);
+        let e = mouse(&mut t, K::Down(MouseButton::Right), (x + 1, y), t7 + Duration::from_millis(100));
+        assert_eq!(e.first(), Some(&Effect::Open("https://example.com/install".into())), "오른쪽 단추 (nvim={nvim})");
+        assert_eq!(t.st.mouse.deadline(), None);
+        // 기다리는 동안 세션을 바꿨다
+        let t8 = now + Duration::from_secs(8);
+        click(&mut t, (x, y), t8);
+        let next = crate::sessions::tests::info("s2", porchr_proto::SessionState::Idle, 0, 0);
+        t.st = t.st.for_session(&next);
+        assert_eq!(t.st.mouse.deadline(), Some(t8 + MULTI_CLICK), "세션을 바꿔도 기다린다 (nvim={nvim})");
+        assert_eq!(open_link(&mut t.st, t8 + MULTI_CLICK), opened("https://example.com/install"));
+    }
+}
+
+/// 어느 클릭을 여나: Ghostty·Warp(macOS) 밖은 Ctrl·Alt가 실린 클릭만, 스스로 여는 터미널은 열지 않는다, `porchr.opt.mouselinks = false`면 끈다
+#[test]
+fn link_click_modifiers_terminal_and_option() {
+    use crate::linkopen::Term;
+    use crate::mouse::{open_link, MULTI_CLICK};
+    let mut t = T::new(true, None, with_transcript(vec![agent(LINKS)]));
+    let scr = t.frame();
+    let at = cell(&scr, "설치 안내", 0);
+    let base = Instant::now();
+    let mut n = 0;
+    let mut try_click = |t: &mut T, term: Term, mods: KeyModifiers| {
+        t.st.link_term = term;
+        n += 1;
+        let now = base + Duration::from_secs(n);
+        mouse_mods(t, K::Down(MouseButton::Left), at, mods, now);
+        mouse_mods(t, K::Up(MouseButton::Left), at, mods, now);
+        open_link(&mut t.st, now + MULTI_CLICK)
+    };
+    let url = opened("https://example.com/install");
+    assert_eq!(try_click(&mut t, Term::Modified, KeyModifiers::NONE), None, "그 밖의 터미널: 그냥 클릭은 열지 않는다");
+    assert_eq!(try_click(&mut t, Term::Modified, KeyModifiers::SHIFT), None);
+    assert_eq!(try_click(&mut t, Term::Modified, KeyModifiers::CONTROL), url, "Ctrl+클릭");
+    assert_eq!(try_click(&mut t, Term::Modified, KeyModifiers::ALT), url, "Alt+클릭");
+    assert_eq!(try_click(&mut t, Term::Plain, KeyModifiers::NONE), url, "macOS Ghostty·Warp: 그냥 클릭 (Cmd+클릭이 수식 없이 온다)");
+    assert_eq!(try_click(&mut t, Term::Off, KeyModifiers::CONTROL), None, "스스로 여는 터미널 (VS Code)");
+    t.h.mouselinks = false;
+    assert_eq!(try_click(&mut t, Term::Plain, KeyModifiers::CONTROL), None, "porchr.opt.mouselinks = false");
+    assert_eq!(t.st.focus, WinName::TRANSCRIPT, "끈 동안도 누르기는 그대로");
+}
+
+/// 플러그인 창 조각의 `link`도 같은 길로 연다 (`click`이 있으면 `click`만). 떠 있는 창이 덮은 대화 창 링크 칸은 열지 않는다
+#[test]
+fn link_click_in_plugin_windows_and_under_floats() {
+    use crate::mouse::{open_link, MULTI_CLICK};
+    let long = format!("덮인 곳 https://example.com/covered/{}", "a".repeat(60));
+    let mut t = T::new(true, Some("linkfloat"), with_transcript(vec![agent(&long)]));
+    t.st.link_term = crate::linkopen::Term::Plain;
+    let scr = t.frame();
+    let base = Instant::now();
+    let p = cell(&scr, "[plain]", 1);
+    click(&mut t, p, base);
+    assert_eq!(open_link(&mut t.st, base + MULTI_CLICK), opened("https://example.com/plugin-plain"), "조각의 link (click이 없다)");
+    let b = cell(&scr, "[both]", 1);
+    let t1 = base + Duration::from_secs(1);
+    click(&mut t, b, t1);
+    assert_eq!(t.st.mouse.deadline(), None, "click이 있는 조각은 click만");
+    assert!(t.frame().contains("clicked=1"), "조각의 click을 불렀다");
+    // 대화 창 링크 줄: 떠 있는 창 밖 칸은 열고, 덮인 칸은 열지 않는다 (그 칸은 떠 있는 창이다)
+    let (_, y) = cell(&scr, "덮인 곳", 0);
+    let covered = (70, y);
+    assert!(!scr.lines().nth(y as usize).unwrap().contains("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), "줄 가운데가 덮였다\n{scr}");
+    let t2 = base + Duration::from_secs(2);
+    click(&mut t, covered, t2);
+    assert_eq!(open_link(&mut t.st, t2 + MULTI_CLICK), None, "떠 있는 창이 덮은 링크 칸");
+    let t3 = base + Duration::from_secs(3);
+    click(&mut t, cell(&scr, "https://example.com/covered", 2), t3);
+    assert_eq!(open_link(&mut t.st, t3 + MULTI_CLICK), Some(Effect::Open(format!("https://example.com/covered/{}", "a".repeat(60)))), "보이는 칸");
+}
+
+/// `gx`: 대화 창 링크 글 위에서도 그 링크 주소를 연다 (porchr#38). 표 안 링크 글, 두 줄로 나뉜 링크의 둘째 줄, 맨 주소도.
+/// 링크 글에 다른 호스트 주소가 보이는 링크는 링크 칸이 없어 보이는 주소를 연다
+#[test]
+fn gx_opens_the_link_under_the_cursor_in_the_transcript() {
+    let long = "아주 긴 링크 글이 여기서 줄을 넘어 다음 줄까지 가는 아주 길고 긴 글입니다 정말로 아주 아주 길게 이어지는 글";
+    let text = format!("{LINKS}\n\n[{long}](https://example.com/long) 뒤\n\n맨 주소 https://example.com/bare 끝\n\n[https://good.com](https://evil.com) 다른 곳");
+    let mut t = T::new(true, None, with_transcript(vec![agent(&text)]));
+    let scr = t.frame();
+    let mut n = 0;
+    let mut gx = |t: &mut T, needle: &str, skip: usize| {
+        n += 1;
+        click(t, cell(&scr, needle, skip), Instant::now() + Duration::from_secs(n));
+        t.press("gx")
+    };
+    let open = |u: &str| vec![Effect::Open(u.into())];
+    assert_eq!(gx(&mut t, "설치 안내", 0), open("https://example.com/install"), "링크 글 위");
+    assert_eq!(gx(&mut t, "(https://example.com/install)", 0), open("https://example.com/install"), "보이는 (주소)의 괄호 위");
+    assert_eq!(gx(&mut t, "표 링크", 1), open("https://example.com/table"), "표 안 링크 글 (주소는 보이지 않는다)");
+    let second = scr.lines().find(|l| l.contains("이어지는 글")).expect("둘째 줄");
+    assert!(!second.contains("아주 긴"), "링크가 두 줄로 나뉜다\n{scr}");
+    assert_eq!(gx(&mut t, "이어지는 글", 0), open("https://example.com/long"), "두 줄로 나뉜 링크의 둘째 줄");
+    assert_eq!(gx(&mut t, "길게", 1), open("https://example.com/long"), "첫 줄 끝");
+    assert_eq!(gx(&mut t, "아주 긴", 0), open("https://example.com/long"), "첫 줄");
+    assert_eq!(gx(&mut t, "example.com/bare", 0), open("https://example.com/bare"), "맨 주소");
+    assert_eq!(gx(&mut t, "https://good.com", 3), open("https://good.com"), "다른 호스트 주소가 보이는 링크 글은 보이는 주소");
+    assert_eq!(gx(&mut t, "다른 곳", 0), vec![], "링크 밖은 지금처럼 (낱말이 주소도 경로도 아니다)");
 }

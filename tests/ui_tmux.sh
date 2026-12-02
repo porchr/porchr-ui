@@ -51,6 +51,7 @@
 #       tmux 안 글 아래 그림(porchr-ui#21: 빈 칸 하나의 닻 자리 글자, 창 글은 그대로, 덮이면 닻이 옮음, 치우면 없음, never)
 #       화면 배경(porchr#36: 플러그인 화면 배경의 닻·창 글은 그대로·치우기, 설정 파일 [ui.background]가 플러그인을 이긴다·설정만으로도, 모르는 값은 알림)
 #       Claude Code 로그인(porchr#6: Space al·Ctrl+X L로 화면을 넘겨 porchr login, Enter로 돌아오기, 0이 아니면 알림)
+#       링크 칸 클릭(porchr#37: Ctrl+클릭으로 링크 글·(주소)·표 안·두 줄 링크·플러그인 조각 link를 연다, 두 번 누르기·끌기·덮인 칸·click 조각은 아니다, porchr#38 gx는 링크 글 위에서도)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -132,6 +133,19 @@ cur_x() { "${TM[@]}" display -p -t ui '#{cursor_x}'; }
 # 터미널 커서가 보이나 (1이면 보인다)
 cur_shown() { "${TM[@]}" display -p -t ui '#{cursor_flag}'; }
 line_of() { screen | grep -n -- "$1" | head -1 | cut -d: -f1; }
+# 화면 글 $1(그대로 맞대기)이 처음 보이는 칸: "칸 줄" (SGR 1006: 1부터, 넓은 글자는 두 칸). $2는 그 글 안 몇째 글자(0부터)
+pos_of() {
+  local row
+  row="$(screen | grep -nF -- "$1" | head -1 | cut -d: -f1)"
+  [ -n "$row" ] || return 1
+  screen | sed -n "${row}p" | python3 -I -c 'import sys, unicodedata
+l = sys.stdin.read(); i = l.index(sys.argv[1]) + int(sys.argv[2])
+print(1 + sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in l[:i]), sys.argv[3])' "$1" "${2:-0}" "$row"
+}
+at() { MX=""; MY=""; read -r MX MY <<<"$(pos_of "$@")" || true; [ -n "$MX" ] || fail "누를 글이 없다: $1"; }
+# 마우스 바이트 (SGR 1006): 단추 번호(0 왼쪽·1 가운데·2 오른쪽, +32 끌기, +16 Ctrl·+8 Alt, 64·65 바퀴 위·아래) 칸 줄 M(누르기·끌기·바퀴)|m(떼기)
+m_send() { keys -l $'\e[<'"$1;$2;$3$4"; }
+click() { m_send 0 "$1" "$2" M; m_send 0 "$1" "$2" m; }
 # 머리줄 (porchr-ui#9): 오른쪽이 `<권한 글리프 모드> · <세션 id 8자> · <상태> · … · <세션 이름>`(이름이 없으면 이름 칸이 빈다). 트리·보드가 열려 있으면 그 칸 안
 HDR_RE='[0-9a-f]{8} · (idle|running|awaiting_permission|exited|unknown)'
 header_line() { screen | grep -E -- "$HDR_RE" | tail -1; }
@@ -4239,19 +4253,6 @@ export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/markdown.jsonl" PORCHR_FAKE_DE
 MS2="$("$BIN" new --cwd "$SANDBOX")"
 MSE="$("$BIN" new --cwd "$SANDBOX")"
 MPLUG="$UI_ROOT/fixtures/plugins/mouse"
-# 화면 글 $1(그대로 맞대기)이 처음 보이는 칸: "칸 줄" (SGR 1006: 1부터, 넓은 글자는 두 칸). $2는 그 글 안 몇째 글자(0부터)
-pos_of() {
-  local row
-  row="$(screen | grep -nF -- "$1" | head -1 | cut -d: -f1)"
-  [ -n "$row" ] || return 1
-  screen | sed -n "${row}p" | python3 -I -c 'import sys, unicodedata
-l = sys.stdin.read(); i = l.index(sys.argv[1]) + int(sys.argv[2])
-print(1 + sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in l[:i]), sys.argv[3])' "$1" "${2:-0}" "$row"
-}
-at() { MX=""; MY=""; read -r MX MY <<<"$(pos_of "$@")" || true; [ -n "$MX" ] || fail "누를 글이 없다: $1"; }
-# 마우스 바이트 (SGR 1006): 단추 번호(0 왼쪽·1 가운데·2 오른쪽, +32 끌기, 64·65 바퀴 위·아래) 칸 줄 M(누르기·끌기·바퀴)|m(떼기)
-m_send() { keys -l $'\e[<'"$1;$2;$3$4"; }
-click() { m_send 0 "$1" "$2" M; m_send 0 "$1" "$2" m; }
 ui "$MSE" --plugin "'$NVIM'" --plugin "'$MPLUG'"
 wait_for "focus=input mode=normal" || fail "시험 플러그인 mouse의 창"
 text "iMarkdown으로만 답해."; keys Enter
@@ -4711,6 +4712,96 @@ wait_for "\[Opus 5.5\]" || fail "normal 조작: 머리줄 모델"
 pass "모델 창 (normal 조작): /model로 열고 Enter로 정한다"
 keys C-x; keys C-c; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+
+# --- 링크 칸 클릭 (porchr#37): 대화 창 링크 칸(링크 글·보이는 (주소)·표 안 링크 글·두 줄로 나뉜 링크)을 끌지 않고 한 번 누르면 두 번 누르기
+#     시간 뒤에 porchr-ui가 연다 (PATH 앞의 가짜 open·xdg-open이 받은 주소를 적는다). 이 tmux에는 붙은 클라이언트가 없어 바깥 터미널을 모르니
+#     Ctrl·Alt가 실린 클릭만 연다 (그냥 클릭은 열지 않는다). 두 번 누르기·끌기는 열지 않는다, 떠 있는 창이 덮은 칸은 열지 않는다, 플러그인 창
+#     조각의 link는 click이 없을 때만 (시험 플러그인 fixtures/plugins/linkfloat). gx는 링크 글 위에서도 그 주소 (porchr#38) ---
+"$BIN" stop > /dev/null
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+export PORCHR_FAKE_SCRIPT_DIR="$TMP/uq-script"; mkdir -p "$PORCHR_FAKE_SCRIPT_DIR" "$SANDBOX/uqlinks" "$TMP/uq-bin"
+python3 -I - "$PORCHR_FAKE_SCRIPT_DIR" <<'PY'
+import json, os, sys
+reply = ("덮인 곳 https://example.com/covered/" + "a" * 50 + "\n\n"
+         "문서는 [설치 안내](https://example.com/install) 보기.\n\n"
+         "주소만: https://example.com/a_b?c=1&d=2 끝.\n\n"
+         "아주 긴 [링크 글 하나가 여기서 줄을 넘어 다음 줄까지 가는 아주 길고 긴 글입니다 정말로](https://example.com/long) 뒤\n\n"
+         "| 이름 | 곳 |\n|---|---|\n| 표 | [표 링크](https://example.com/table) |")
+json.dump({"reply": reply}, open(os.path.join(sys.argv[1], "uqlinks.0.json"), "w"), ensure_ascii=False)
+PY
+# 가짜 open·xdg-open: 받은 주소를 한 줄씩 적는다 (porchr-ui가 PATH에서 찾는다)
+UQ_LOG="$TMP/uq-opened.log"; : > "$UQ_LOG"
+printf '#!/bin/sh\nprintf "%%s\\n" "$1" >> "%s"\n' "$UQ_LOG" > "$TMP/uq-bin/open"
+cp "$TMP/uq-bin/open" "$TMP/uq-bin/xdg-open"; chmod +x "$TMP/uq-bin/open" "$TMP/uq-bin/xdg-open"
+uq_n() { wc -l < "$UQ_LOG" | tr -d ' '; }
+# 연 주소가 앞 수 $1에서 하나 늘었고 그것이 $2인가
+uq_opened() { for _ in $(seq 1 30); do [ "$(uq_n)" -gt "$1" ] && break; sleep 0.1; done; [ "$(uq_n)" = $(($1 + 1)) ] && [ "$(tail -1 "$UQ_LOG")" = "$2" ]; }
+# 두 번 누르기 시간(0.5초)이 지나도 열지 않았나 (연 수가 $1 그대로)
+uq_none() { sleep 1; [ "$(uq_n)" = "$1" ]; }
+# Ctrl+클릭 (단추 번호 +16)
+cclick() { m_send 16 "$1" "$2" M; m_send 16 "$1" "$2" m; }
+UQ="$("$BIN" new --cwd "$SANDBOX/uqlinks")"
+"$BIN" prompt "$UQ" "링크 보여 줘" --wait > /dev/null
+LPLUG="$UI_ROOT/fixtures/plugins/linkfloat"
+UI_ENV="PATH='$TMP/uq-bin:$PATH'" ui "$UQ" --plugin "'$NVIM'" --plugin "'$LPLUG'"
+wait_for "문서는 설치 안내 (https://example.com/install) 보기" || fail "링크 글 (링크 칸 클릭)"
+wait_for "clicked=0" || fail "시험 플러그인 linkfloat의 창"
+keys Escape; sleep 0.3
+at "설치 안내" 1; click "$MX" "$MY"
+uq_none 0 || fail "바깥 터미널을 모르면 그냥 클릭은 열지 않는다: $(cat "$UQ_LOG")"
+cclick "$MX" "$MY"
+uq_opened 0 "https://example.com/install" || fail "Ctrl+클릭은 링크 글의 주소를 연다: $(cat "$UQ_LOG")"
+pass "링크 칸 클릭: 바깥 터미널을 모르면 그냥 클릭은 열지 않고, Ctrl+클릭은 두 번 누르기 시간 뒤에 연다"
+sleep 0.6
+at "(https://example.com/install)" 3; cclick "$MX" "$MY"
+uq_opened 1 "https://example.com/install" || fail "보이는 (주소) 칸: $(tail -1 "$UQ_LOG")"
+sleep 0.6
+at "표 링크" 1; cclick "$MX" "$MY"
+uq_opened 2 "https://example.com/table" || fail "표 안 링크 글 (주소는 보이지 않는다): $(tail -1 "$UQ_LOG")"
+Y1="$(line_of "아주 긴 링크 글")"
+[ -n "$Y1" ] || fail "긴 링크 줄이 없다"
+screen | sed -n "${Y1}p" | grep -q "example.com/long" && fail "긴 링크는 두 줄로 나뉘어야 한다"
+sleep 0.6
+cclick 3 $((Y1 + 1))
+uq_opened 3 "https://example.com/long" || fail "두 줄로 나뉜 링크의 둘째 줄: $(tail -1 "$UQ_LOG")"
+pass "링크 칸 클릭: 보이는 (주소)·표 안 링크 글·두 줄로 나뉜 링크의 둘째 줄"
+sleep 0.6
+at "example.com/a_b" 4; cclick "$MX" "$MY"; cclick "$MX" "$MY"
+wait_for "입력 · VISUAL" || fail "Ctrl+두 번 누르기는 낱말을 고른다"
+uq_none 4 || fail "두 번 누르면 열지 않는다: $(tail -1 "$UQ_LOG")"
+keys Escape; sleep 0.6
+at "설치 안내"; m_send 16 "$MX" "$MY" M; m_send 48 $((MX + 2)) "$MY" M; m_send 16 $((MX + 2)) "$MY" m
+uq_none 4 || fail "끌면 열지 않는다: $(tail -1 "$UQ_LOG")"
+keys Escape
+pass "링크 칸 클릭: 두 번 누르기(낱말 고르기)·끌어 고르기는 열지 않는다"
+YC="$(line_of "덮인 곳 https")"
+[ -n "$YC" ] && [ "$YC" -ge 3 ] && [ "$YC" -le 19 ] || fail "덮인 링크 줄이 떠 있는 창 줄 안에 있어야 한다 ($YC)"
+screen | sed -n "${YC}p" | grep -q "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" && fail "링크 줄 가운데를 떠 있는 창이 덮어야 한다"
+sleep 0.6
+cclick 71 "$YC"
+uq_none 4 || fail "떠 있는 창이 덮은 링크 칸은 열지 않는다: $(tail -1 "$UQ_LOG")"
+at "https://example.com/covered" 4; cclick "$MX" "$MY"
+uq_opened 4 "https://example.com/covered/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || fail "덮이지 않은 칸은 연다: $(tail -1 "$UQ_LOG")"
+sleep 0.6
+at "[plain]" 1; cclick "$MX" "$MY"
+uq_opened 5 "https://example.com/plugin-plain" || fail "플러그인 창 조각의 link: $(tail -1 "$UQ_LOG")"
+sleep 0.6
+at "[both]" 1; cclick "$MX" "$MY"
+wait_for "clicked=1" || fail "click이 있는 조각은 click을 부른다"
+uq_none 6 || fail "click이 있는 조각은 링크를 열지 않는다: $(tail -1 "$UQ_LOG")"
+pass "링크 칸 클릭: 떠 있는 창이 덮은 칸은 열지 않는다, 플러그인 창 조각의 link도 연다 (click이 있으면 click만)"
+sleep 0.6
+at "표 링크" 0; click "$MX" "$MY"; sleep 0.3
+text "gx"
+uq_opened 6 "https://example.com/table" || fail "gx: 표 안 링크 글 위: $(tail -1 "$UQ_LOG")"
+at "┌ 입력"; click $((MX + 2)) $((MY + 1)); sleep 0.6
+text "i"; text "보기 [입력 링크](https://example.com/input) 끝"; keys Escape
+wait_for "│보기 \[입력 링크\](https://example.com/input) 끝" || fail "입력창에 Markdown 링크"
+text "0wlgx"
+uq_opened 7 "https://example.com/input" || fail "gx: 입력창 [글](주소)의 글 위: $(tail -1 "$UQ_LOG")"
+pass "gx: 대화 창 표 안 링크 글·입력창 [글](주소)의 글 위에서도 그 주소 (porchr#38)"
+text "ggdG"; keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (링크 칸 클릭)"
 "$BIN" stop > /dev/null
 
 UI_TMUX_PASSED=1

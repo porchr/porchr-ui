@@ -745,6 +745,8 @@ impl App {
         let now = std::time::Instant::now();
         // 끌어 고르는 중 창 밖에 멈춘 마우스: 그쪽으로 넘기며 고르기를 늘린다
         crate::mouse::autoscroll(&mut self.state, self.plugin.as_mut(), now);
+        // 한 번 누른 링크 칸: 두 번 누르기 시간이 지났으면 연다
+        effects.extend(crate::mouse::open_link(&mut self.state, now));
         effects.extend(self.state.take_file_ask(now).map(Effect::FileSuggestions));
         effects
     }
