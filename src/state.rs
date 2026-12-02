@@ -587,17 +587,55 @@ impl UiState {
     /// 경로 대신 자리 글 `[Image #N]`을 넣는다 (attach.rs). 하나라도 읽지 못하면 알리고 글 그대로 붙인다
     pub fn paste(&mut self, text: &str) {
         if let Some(paths) = crate::attach::pasted_paths(text, std::path::Path::new(&self.cwd)) {
-            let read: Result<Vec<Vec<u8>>, String> = paths
-                .iter()
-                .map(|p| crate::attach::read_file(p).and_then(|b| crate::attach::sniff(&b).map(|_| b).ok_or_else(|| t!("attach.not_image").into_owned())).map_err(|e| (p, e)))
-                .collect::<Result<_, _>>()
-                .map_err(|(p, e)| t!("attach.pasted_failed", path = p.display(), error = e).into_owned());
-            match read.and_then(|b| self.attach_images(b)) {
+            match self.attach_paths(&paths) {
                 Ok(()) => return,
                 Err(msg) => self.warn(msg),
             }
         }
         self.paste_text(text);
+    }
+
+    /// 그림 파일들을 붙인다. 하나라도 읽지 못하면 아무것도 붙이지 않고 까닭을 돌려준다
+    fn attach_paths(&mut self, paths: &[std::path::PathBuf]) -> Result<(), String> {
+        let read: Result<Vec<Vec<u8>>, String> = paths
+            .iter()
+            .map(|p| crate::attach::read_file(p).and_then(|b| crate::attach::sniff(&b).map(|_| b).ok_or_else(|| t!("attach.not_image").into_owned())).map_err(|e| (p, e)))
+            .collect::<Result<_, _>>()
+            .map_err(|(p, e)| t!("attach.pasted_failed", path = p.display(), error = e).into_owned());
+        read.and_then(|b| self.attach_images(b))
+    }
+
+    /// Cmd+V 붙여넣기 이벤트로 읽은 복사한 파일들(`text/uri-list`, 복사한 차례): 모두 그림 파일이면 파일마다 `[Image #N]`, 아니면 글
+    /// (`text/plain`: 셸 이스케이프한 경로, 지금 Cmd+V와 같다)
+    pub fn paste_files(&mut self, files: &[std::path::PathBuf], text: &str) {
+        if files.is_empty() {
+            self.paste(text);
+            return;
+        }
+        if files.iter().all(|p| crate::attach::image_file(p)) {
+            match self.attach_paths(files) {
+                Ok(()) => return,
+                Err(msg) => self.warn(msg),
+            }
+        }
+        // 글의 경로는 같은 파일들이다: `paste`로 다시 보면 같은 알림이 또 뜬다
+        self.paste_text(text);
+    }
+
+    /// 그림을 받을 곳에 있나: 입력창 (처음 실행 창·찾기 줄이 열려 있지 않다)
+    pub fn image_target(&self) -> bool {
+        !self.setup.open && self.cmdline.is_none() && self.focus == WinName::INPUT && self.input_shown
+    }
+
+    /// Cmd+V 붙여넣기 이벤트로 읽은 그림 (화면 갈무리): 입력창에 있을 때만
+    pub fn paste_image_bytes(&mut self, bytes: Vec<u8>) {
+        if !self.image_target() {
+            self.warn(t!("attach.no_input"));
+            return;
+        }
+        if let Err(m) = self.attach_images(vec![bytes]) {
+            self.warn(m);
+        }
     }
 
     fn paste_text(&mut self, text: &str) {

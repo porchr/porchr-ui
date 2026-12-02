@@ -46,6 +46,7 @@ mod model;
 mod mouse;
 mod notify_api;
 mod overlay;
+mod pasteevent;
 mod panel;
 mod panel_api;
 mod pickers_api;
@@ -298,9 +299,11 @@ async fn main() -> Result<()> {
     let mut terminal = hyperlink::init(links, shared, app.state.gfx.clone())?;
     let mut out = std::io::stdout();
     let _ = execute!(out, EnableBracketedPaste);
+    // Cmd+V 붙여넣기 이벤트 (pasteevent.rs): tmux 밖이면 늘, tmux 안이면 focus-events가 켜져 있을 때 포커스 동안만
+    let paste = pasteevent::PasteEvents::detect();
     // tmux 안 그림: 포커스 알림을 켜 둔다. 다른 터미널에서 다시 붙으면(같은 크기면 크기 바뀜이 없다) tmux가 포커스 들어옴을 보내고,
-    // 그때 그림 자료를 다시 보낸다 (graphics.rs)
-    let focus = gfx_mode == graphics::Mode::Tmux;
+    // 그때 그림 자료를 다시 보낸다 (graphics.rs). tmux 안 붙여넣기 이벤트도 포커스 알림으로 모드를 켜고 끈다
+    let focus = gfx_mode == graphics::Mode::Tmux || paste.wants_focus();
     if focus {
         let _ = execute!(out, event::EnableFocusChange);
     }
@@ -314,29 +317,39 @@ async fn main() -> Result<()> {
     // 패닉하면 ratatui 훅(raw 모드·대체 화면)보다 먼저 마우스와 키보드 확장을 끈다. 마우스를 끄지 않으면 같은 창의 셸에
     // 마우스 글이 찍힌다
     let ratatui_hook = std::panic::take_hook();
+    let paste_off = paste.panic_off();
     std::panic::set_hook(Box::new(move |info| {
         let _ = execute!(std::io::stdout(), keys.disable());
         if focus {
             let _ = execute!(std::io::stdout(), event::DisableFocusChange);
         }
         mouse_mode(false);
+        term_write(&paste_off);
         ratatui_hook(info);
     }));
+    app.paste_events = paste;
+    let on = app.paste_events.start();
+    term_write(&on);
     let (mut keylog, keylog_err) = keylog::KeyLog::from_env();
     if let Some(e) = keylog_err {
         app.state.warn(e);
     }
     let env = |k: &str| std::env::var(k).unwrap_or_default();
     keylog.line(&format!(
-        "start enhanced={} keys={} TERM={} TERM_PROGRAM={} TMUX={}",
+        "start enhanced={} keys={} TERM={} TERM_PROGRAM={} TMUX={} paste-events={}",
         keys == termkeys::KeyMode::Kitty,
         keys.name(),
         env("TERM"),
         env("TERM_PROGRAM"),
-        !env("TMUX").is_empty()
+        !env("TMUX").is_empty(),
+        if app.paste_events.is_on() { "on" } else if app.paste_events.usable { "focus" } else { "off" }
     ));
-    let result = run(&mut terminal, &mut app, notes, &mut keylog, keys).await;
+    let (quit_tx, quit_rx) = mpsc::unbounded_channel();
+    watch_signals(app.paste_events.off_handle(), quit_tx);
+    let result = run(&mut terminal, &mut app, notes, &mut keylog, keys, quit_rx).await;
     leave_images(&app.state.gfx);
+    let off = app.paste_events.suspend();
+    term_write(&off);
     let _ = execute!(out, keys.disable());
     mouse_mode(false);
     let _ = execute!(out, SetCursorStyle::DefaultUserShape);
@@ -360,6 +373,22 @@ fn note_cell_size() {
             pixels: ratatui::layout::Size::new(ws.width, ws.height),
         }));
     }
+}
+
+/// 포커스 알림을 켜 두나: tmux 안 그림, tmux 안 붙여넣기 이벤트
+fn focus_reporting(app: &App) -> bool {
+    app.state.gfx.lock().is_ok_and(|g| g.mode == graphics::Mode::Tmux) || app.paste_events.wants_focus()
+}
+
+/// 터미널에 바로 쓴다 (그리기 사이에만: 붙여넣기 이벤트 모드·읽기 요청)
+fn term_write(s: &str) {
+    use std::io::Write;
+    if s.is_empty() {
+        return;
+    }
+    let mut out = std::io::stdout();
+    let _ = out.write_all(s.as_bytes());
+    let _ = out.flush();
 }
 
 /// 터미널을 떠날 때($EDITOR·끝낼 때) 보낸 그림을 모두 지운다
@@ -484,7 +513,15 @@ fn choose_look(
     (catalog, theme, icon_set)
 }
 
-/// 터미널 키를 읽는 스레드. `$EDITOR`가 도는 동안은 멈춘다 (멈추지 않으면 에디터에 갈 키를 가로챈다)
+/// 키 읽는 스레드가 보내는 것
+enum Input {
+    Term(TermEvent),
+    /// Cmd+V 붙여넣기 이벤트·읽기 답 (키 이벤트에서 다시 맞춘 OSC 5522)
+    Clip(pasteevent::Msg),
+}
+
+/// 터미널 키를 읽는 스레드. `$EDITOR`가 도는 동안은 멈춘다 (멈추지 않으면 에디터에 갈 키를 가로챈다).
+/// crossterm은 OSC를 읽지 못해 터미널의 붙여넣기 이벤트(OSC 5522)를 Alt+]와 글자 키로 낸다: 여기서 묶음으로 다시 맞춘다 (pasteevent.rs)
 struct KeyReader {
     paused: Arc<AtomicBool>,
     /// 멈춘 것을 스레드가 확인했다
@@ -492,27 +529,59 @@ struct KeyReader {
 }
 
 impl KeyReader {
-    fn spawn(tx: mpsc::Sender<TermEvent>) -> Self {
+    fn spawn(tx: mpsc::Sender<Input>) -> Self {
         let paused = Arc::new(AtomicBool::new(false));
         let idle = Arc::new(AtomicBool::new(false));
         let (p, i) = (paused.clone(), idle.clone());
-        std::thread::spawn(move || loop {
-            if p.load(Ordering::SeqCst) {
-                i.store(true, Ordering::SeqCst);
-                std::thread::sleep(Duration::from_millis(10));
-                continue;
-            }
-            match event::poll(Duration::from_millis(50)) {
-                Ok(true) => match event::read() {
-                    Ok(ev) => {
-                        if tx.blocking_send(ev).is_err() {
-                            break;
+        std::thread::spawn(move || {
+            let mut asm = pasteevent::Assembler::default();
+            let mut rcv = pasteevent::Receiver::default();
+            // 낸 것을 UI로: 묶음은 읽어 메시지로. 받는 쪽이 닫혔으면 false
+            let send = |fed: Vec<pasteevent::Fed>, rcv: &mut pasteevent::Receiver| -> bool {
+                for f in fed {
+                    let item = match f {
+                        pasteevent::Fed::Event(ev) => Input::Term(ev),
+                        pasteevent::Fed::Packet(body) => match rcv.packet(&body, std::time::Instant::now()) {
+                            Some(m) => Input::Clip(m),
+                            None => continue,
+                        },
+                        pasteevent::Fed::Broken => {
+                            rcv.broken();
+                            continue;
                         }
+                    };
+                    if tx.blocking_send(item).is_err() {
+                        return false;
+                    }
+                }
+                true
+            };
+            loop {
+                if p.load(Ordering::SeqCst) {
+                    i.store(true, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(10));
+                    continue;
+                }
+                let now = std::time::Instant::now();
+                let fed = match event::poll(Duration::from_millis(50)) {
+                    Ok(true) => match event::read() {
+                        Ok(ev) => asm.feed(ev, now, rcv.busy(now)),
+                        Err(_) => break,
+                    },
+                    Ok(false) => {
+                        // 멈춘 전송은 닫는다 (읽기면 실패로 알린다)
+                        if let Some(m) = rcv.idle(now) {
+                            if tx.blocking_send(Input::Clip(m)).is_err() {
+                                break;
+                            }
+                        }
+                        asm.idle(now, rcv.busy(now))
                     }
                     Err(_) => break,
-                },
-                Ok(false) => {}
-                Err(_) => break,
+                };
+                if !send(fed, &mut rcv) {
+                    break;
+                }
             }
         });
         Self { paused, idle }
@@ -536,14 +605,37 @@ impl KeyReader {
     }
 }
 
+/// SIGHUP·SIGTERM을 UI 고리 밖(tokio 작업자 스레드)에서 받는다: 고리가 막혀 있어도(플러그인 반복, `$EDITOR`를 기다리는 중) 바깥 터미널에
+/// 남는 붙여넣기 이벤트 모드를 끈다. SIGHUP(패인·터미널이 닫힘)이면 켠 터미널에 바로 끄고 곧바로 끝낸다 (화면 되돌리기는 닫힌 tty라
+/// 하지 않는다). SIGTERM이면 고리에 끝내기를 보내고 (터미널이 살아 있어 화면을 되돌린다), 3초 안에 끝나지 않으면 끄고 끝낸다
+fn watch_signals(off: pasteevent::OffHandle, quit: mpsc::UnboundedSender<()>) {
+    use tokio::signal::unix::{signal, SignalKind};
+    let (Ok(mut hangup), Ok(mut terminate)) = (signal(SignalKind::hangup()), signal(SignalKind::terminate())) else { return };
+    tokio::spawn(async move {
+        tokio::select! {
+            _ = hangup.recv() => {
+                off.off_now();
+                std::process::exit(129);
+            }
+            _ = terminate.recv() => {
+                let _ = quit.send(());
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                off.off_now();
+                std::process::exit(143);
+            }
+        }
+    });
+}
+
 async fn run(
     terminal: &mut UiTerminal,
     app: &mut App,
     first: mpsc::Receiver<Notification>,
     keylog: &mut keylog::KeyLog,
     keys: termkeys::KeyMode,
+    mut quit: mpsc::UnboundedReceiver<()>,
 ) -> Result<()> {
-    let (key_tx, mut key_rx) = mpsc::channel::<TermEvent>(64);
+    let (key_tx, mut key_rx) = mpsc::channel::<Input>(64);
     let reader = KeyReader::spawn(key_tx);
     // 연결이 끊기면 None. 다시 붙으면 새 채널로 바꾼다
     let mut notes: Option<mpsc::Receiver<Notification>> = Some(first);
@@ -596,7 +688,21 @@ async fn run(
                     return Ok(());
                 }
             }
-            Some(ev) = key_rx.recv() => {
+            Some(input) = key_rx.recv() => {
+                let ev = match input {
+                    Input::Term(ev) => ev,
+                    Input::Clip(msg) => {
+                        let out = app.on_clip(msg);
+                        for l in &out.log {
+                            keylog.line(l);
+                        }
+                        term_write(&out.write);
+                        if let After::Quit = apply(app, out.effects, &mut notes).await {
+                            return Ok(());
+                        }
+                        continue;
+                    }
+                };
                 keylog.event(&ev, &app.state.focus);
                 match ev {
                     TermEvent::Key(k) if k.kind != KeyEventKind::Release => {
@@ -618,19 +724,9 @@ async fn run(
                     }
                     TermEvent::Paste(text) => {
                         app.state.mouse_hold = false;
-                        // 처음 실행 창이 열려 있으면 붙여 넣은 글은 버린다 (뒤의 입력창으로 가지 않게).
-                        // 엔진이 지키는 창·찾기 줄 → 포커스 창의 글 받는 줄(플러그인 Lua 창) → 답 창 → 입력창 (키 차례와 같다)
-                        let taken = app.state.setup.open || app.state.cmdline_paste(&text);
-                        // 엔진의 최소판 답 고르기가 글을 받는 중이면 그것이 먼저 (그 밑에 맡지 않은 플러그인 답 창이 있어도)
-                        if taken || app.state.ask_paste(&text) {
-                        } else if let Some(effects) = app.prompt_paste(&text) {
-                            if let After::Quit = apply(app, effects, &mut notes).await {
-                                return Ok(());
-                            }
-                        } else if app.state.focus == keymap::WinName::INPUT {
-                            app.state.paste(&text);
-                            // 붙여 넣은 글로는 자동완성 메뉴를 띄우지 않는다
-                            app.state.completion_quiet();
+                        let effects = app.paste(&text, None);
+                        if let After::Quit = apply(app, effects, &mut notes).await {
+                            return Ok(());
                         }
                     }
                     // 크기가 바뀌면 칸의 픽셀 크기도 (그림 맞추기)
@@ -643,6 +739,12 @@ async fn run(
                                 g.note_focus_in(clients);
                             }
                         }
+                        let on = app.paste_events.focus(true, std::time::Instant::now());
+                        term_write(&on);
+                    }
+                    TermEvent::FocusLost => {
+                        let off = app.paste_events.focus(false, std::time::Instant::now());
+                        term_write(&off);
                     }
                     _ => {} // 다시 그린다
                 }
@@ -684,7 +786,13 @@ async fn run(
                     return Ok(());
                 }
             }
-            _ = tick.tick() => app.tick(),
+            // SIGTERM (watch_signals)
+            _ = quit.recv() => return Ok(()),
+            _ = tick.tick() => {
+                app.tick();
+                let s = app.clip_tick(std::time::Instant::now());
+                term_write(&s);
+            }
         }
     }
 }
@@ -759,9 +867,12 @@ async fn external_editor(
     reader.pause().await;
     // 그림을 지운다 (에디터 화면에 남지 않게). 돌아오면 화면을 지우고 다시 보낸다
     leave_images(&app.state.gfx);
+    // 에디터의 Cmd+V가 이벤트로 바뀌지 않게
+    let off = app.paste_events.suspend();
+    term_write(&off);
     let mut out = std::io::stdout();
     let _ = execute!(out, keys.disable(), DisableBracketedPaste, SetCursorStyle::DefaultUserShape);
-    let focus = app.state.gfx.lock().is_ok_and(|g| g.mode == graphics::Mode::Tmux);
+    let focus = focus_reporting(app);
     if focus {
         let _ = execute!(out, event::DisableFocusChange);
     }
@@ -796,6 +907,8 @@ async fn external_editor(
         let _ = execute!(out, event::EnableFocusChange);
     }
     mouse_mode(app.mouse_wanted());
+    let on = app.paste_events.resume();
+    term_write(&on);
     terminal.clear()?;
     reader.resume();
     let Some((status, later)) = status else {

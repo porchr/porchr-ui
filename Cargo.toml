@@ -25,9 +25,13 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 # ratatui·mlua 판은 손으로 올린다 (0.x는 작은 판이 바뀌면 API가 바뀐다)
 ratatui = "0.29"
+# ratatui가 쓰는 crossterm과 같은 판에 기능 하나만 더한다: use-dev-tty는 키 읽기를 poll(2)로 한다. 기본(mio, macOS kqueue는 바뀔 때만
+# 알린다)은 한 번의 poll에서 크기 바뀜(SIGWINCH)과 tty 읽을 거리를 같이 받으면 크기 바뀜만 돌려주고 tty 알림을 버려, 그때 온 바이트가
+# 다음 입력까지 묶였다 (tmux 패인 나누기의 포커스 알림, 붙여넣기 이벤트 전송 중이면 터미널 쓰기가 막혀 입력이 멈춘다)
+crossterm = { version = "0.28.1", default-features = false, features = ["use-dev-tty"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "signal"] }
 toml = "0.8"
 unicode-width = "0.2"
 # 세션 찾기 결과의 시각을 이 컴퓨터 시간대로 (localtime_r, porchr CLI와 같다)
