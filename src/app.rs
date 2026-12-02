@@ -1514,7 +1514,7 @@ impl App {
                 let client = self.client.clone();
                 let permission_mode = self.new_session_mode.clone();
                 self.background(async move {
-                    let params = porchr_proto::rpc::AdoptParams { agent: agent.clone(), agent_session: key.clone(), fork, permission_mode, cwd: cwd.clone() };
+                    let params = porchr_proto::rpc::AdoptParams { agent: agent.clone(), agent_session: key.clone(), fork, permission_mode, cwd: cwd.clone(), model: None, effort: None };
                     let result = client.call_as(method::SESSION_ADOPT, params).await;
                     Background::Adopted { label, cb, result }
                 });
