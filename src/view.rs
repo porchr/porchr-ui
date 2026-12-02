@@ -228,16 +228,14 @@ fn stamp_images(f: &mut Frame, s: &mut UiState, win: WinName, inner: Rect) {
 
 /// 배경 한 조각 (background.rs): `boxr`(화면 배경은 화면 전체, 창 배경은 그 창)에 맞춘 그림 중 `area` 안이고 `holes`에 들지 않는 칸을 적는다.
 /// 글 아래 그림과 같은 길이라(`stamp_images`) 그 길을 그릴 수 있을 때만: 칸에 표식을 달고, 다 그린 뒤 그대로인 칸만 보인다. 같은 번호의 조각은
-/// `publish_images`가 놓기 하나로 합친다. 자리 글자를 쓰지 않으니 상자 한 변 297칸 한도가 없다
+/// `publish_images`가 놓기 하나로 합친다 (그래서 같은 번호는 같은 `z`로). 자리 글자를 쓰지 않으니 상자 한 변 297칸 한도가 없다
 #[allow(clippy::too_many_arguments)]
-fn stamp_bg(f: &mut Frame, s: &mut UiState, key: u64, pic: &std::sync::Arc<crate::graphics::Picture>, fit: crate::graphics::Fit, boxr: Rect, area: Rect, holes: &[Rect]) {
+fn stamp_bg(f: &mut Frame, s: &mut UiState, key: u64, pic: &std::sync::Arc<crate::graphics::Picture>, fit: crate::graphics::Fit, boxr: Rect, area: Rect, holes: &[Rect], z: i32) {
     use crate::graphics::Mode;
     let (mode, under) = s.gfx.lock().map(|g| (g.mode, g.under_text)).unwrap_or_default();
-    let id = match mode {
-        Mode::Kitty => 0,
-        Mode::Tmux if under => s.gfx.lock().map(|mut g| g.tmux_under_id(pic.uid)).unwrap_or(0),
-        _ => return,
-    };
+    if !matches!((mode, under), (Mode::Kitty, _) | (Mode::Tmux, true)) {
+        return;
+    }
     let fitted = crate::graphics::fit(fit, boxr.width, boxr.height, crate::graphics::cell(), pic.width, pic.height);
     if fitted.cols == 0 || fitted.rows == 0 {
         return;
@@ -258,7 +256,12 @@ fn stamp_bg(f: &mut Frame, s: &mut UiState, key: u64, pic: &std::sync::Arc<crate
     if cells.is_empty() {
         return;
     }
-    s.image_stamps.push(ImageStamp { key, pic: pic.clone(), z: crate::background::z(), bx: bx as i32, by: by as i32, cols: fitted.cols, rows: fitted.rows, src: fitted.src, id, layer: s.stamp_layer, cells });
+    // tmux 안 닻 번호는 보일 칸이 있을 때만 받는다 (받으면 그 그림을 이 프레임에 쓴 것으로 적는다: 보내지 않을 그림이면 안 보낸 것으로 남는다)
+    let id = match mode {
+        Mode::Tmux => s.gfx.lock().map(|mut g| g.tmux_under_id(pic.uid)).unwrap_or(0),
+        _ => 0,
+    };
+    s.image_stamps.push(ImageStamp { key, pic: pic.clone(), z, bx: bx as i32, by: by as i32, cols: fitted.cols, rows: fitted.rows, src: fitted.src, id, layer: s.stamp_layer, cells });
 }
 
 /// 붙은 창을 다 그린 뒤 화면 배경과 붙은 창의 창 배경 (`docked` = 창, 자리, 틀 안 글 칸). 창 배경이 있는 창(테두리까지 또는 틀 안)과 배경 없음인
@@ -287,17 +290,22 @@ fn stamp_backgrounds(f: &mut Frame, s: &mut UiState, full: Rect, docked: &[(WinN
         }
         (pick.screen(), wins, holes)
     };
+    let z = crate::background::z();
     for (name, pic, fit, area) in wins {
-        stamp_bg(f, s, crate::background::win_key(name.name()), &pic, fit, area, area, overlays);
+        stamp_bg(f, s, crate::background::win_key(name.name()), &pic, fit, area, area, overlays, z);
     }
     if let Some((pic, fit)) = screen {
-        stamp_bg(f, s, crate::background::SCREEN_KEY, &pic, fit, full, full, &holes);
+        stamp_bg(f, s, crate::background::SCREEN_KEY, &pic, fit, full, full, &holes, z);
     }
 }
 
-/// 떠 있는 창을 그린 뒤 그 창의 배경: 창 배경 그림이면 그 창(테두리까지 또는 틀 안), `"screen"`이면 그 자리에 화면 배경 조각. 기본은 없다
-fn stamp_float_bg(f: &mut Frame, s: &mut UiState, name: WinName, rect: Rect, inner: Rect) {
-    use crate::background::{Pick, Value};
+/// 붙은 창을 다 그린 뒤에 그린 창 하나의 배경 (그 창을 그린 뒤, 한 층 위에서):
+/// - 떠 있는 창: 창 배경 그림이면 그 창(테두리까지 또는 틀 안), `"screen"`이면 그 자리에 화면 배경 조각. 기본(`None`)은 없다. 배경이 있으면
+///   테두리를 덮지 않는 틀 안 그림의 테두리와, 떠 있는 창이 지운 양옆 한 칸(`clear_rect`, `Normal` 바탕)에는 화면 배경이 비친다. 창 자리는
+///   `NormalFloat` 바탕이라 그것으로 z를 고르고(`background::z_for`), 그래서 창 자리의 화면 배경 조각은 화면 배경 놓기와 따로 (`float_screen_key`)
+/// - 붙은 창을 떠 있는 창 위에 다시 그렸을 때 (`floating = false`, 답 창): `stamp_backgrounds`가 그 창에 단 것과 같은 자리
+fn stamp_drawn_bg(f: &mut Frame, s: &mut UiState, name: WinName, rect: Rect, inner: Rect, floating: bool) {
+    use crate::background::{Pick, Value, SCREEN_KEY};
     let images = s.images.clone();
     let (value, screen) = {
         let im = images.borrow();
@@ -305,20 +313,50 @@ fn stamp_float_bg(f: &mut Frame, s: &mut UiState, name: WinName, rect: Rect, inn
         if pick.is_empty() {
             return;
         }
-        (pick.window(name.name(), true), pick.screen())
+        (pick.window(name.name(), floating), pick.screen())
     };
-    match value {
-        Value::Image { pic, fit, border } => {
-            let area = if border { rect } else { inner };
-            stamp_bg(f, s, crate::background::win_key(name.name()), &pic, fit, area, area, &[]);
+    let full = f.area();
+    let z = crate::background::z();
+    if !floating {
+        match value {
+            Value::Image { pic, fit, border } => {
+                let area = if border { rect } else { inner };
+                stamp_bg(f, s, crate::background::win_key(name.name()), &pic, fit, area, area, &[], z);
+                if let (false, Some((sp, sf))) = (border, &screen) {
+                    stamp_bg(f, s, SCREEN_KEY, sp, *sf, full, rect, &[inner], z);
+                }
+            }
+            Value::Screen => {
+                if let Some((sp, sf)) = &screen {
+                    stamp_bg(f, s, SCREEN_KEY, sp, *sf, full, rect, &[], z);
+                }
+            }
+            Value::None => {}
         }
-        Value::Screen => {
-            if let Some((pic, fit)) = screen {
-                let full = f.area();
-                stamp_bg(f, s, crate::background::SCREEN_KEY, &pic, fit, full, rect, &[]);
+        return;
+    }
+    let zf = crate::background::z_for(crate::theme::Hl::NormalFloat);
+    let in_float = crate::background::float_screen_key(name.name());
+    match &value {
+        Value::Image { pic, fit, border } => {
+            let area = if *border { rect } else { inner };
+            stamp_bg(f, s, crate::background::win_key(name.name()), pic, *fit, area, area, &[], zf);
+            if let (false, Some((sp, sf))) = (*border, &screen) {
+                stamp_bg(f, s, in_float, sp, *sf, full, rect, &[inner], zf);
             }
         }
-        Value::None => {}
+        Value::Screen => {
+            if let Some((sp, sf)) = &screen {
+                stamp_bg(f, s, in_float, sp, *sf, full, rect, &[], zf);
+            }
+        }
+        Value::None => return,
+    }
+    if let Some((sp, sf)) = &screen {
+        let left = rect.x.saturating_sub(1).max(full.x);
+        let right = (rect.x + rect.width + 1).min(full.x + full.width);
+        let wide = Rect { x: left, y: rect.y, width: right - left, height: rect.height };
+        stamp_bg(f, s, SCREEN_KEY, sp, *sf, full, wide, &[rect], z);
     }
 }
 
@@ -880,6 +918,9 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
             if let Some(v) = ask_view(s, (r.width as usize).saturating_sub(4)) {
                 f.render_widget(Clear, r);
                 let _ = draw_ask(f, r, s, v);
+                // 지운 자리의 배경을 떠 있는 창들보다 한 층 위에 다시
+                s.stamp_layer += 1;
+                stamp_drawn_bg(f, s, W::PERMISSION, r, r, false);
                 s.mouse_wins.push((W::PERMISSION, r));
             }
         }
@@ -908,9 +949,17 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
             }
         }
     } else if let (true, true, Some((r, floating))) = (any_float, s.focus == W::PERMISSION && plugin_shows, ask_rect) {
-        // 플러그인 답 창도 포커스가 있으면 다른 떠 있는 창 위에
+        // 플러그인 답 창도 포커스가 있으면 다른 떠 있는 창 위에. 붙은 답 창이면 지운 자리의 그림·배경을 떠 있는 창들보다 한 층 위에 다시
+        // (떠 있는 답 창은 draw_lua_win이 한다)
         f.render_widget(Clear, r);
+        if !floating {
+            s.stamp_layer += 1;
+        }
         draw_lua_win(f, r, s, W::PERMISSION, floating);
+        if !floating {
+            let inner = s.panels.borrow().win(W::PERMISSION).map(|w| panel_inner(&w.cfg, None, r, false).0).unwrap_or(r);
+            stamp_drawn_bg(f, s, W::PERMISSION, r, inner, false);
+        }
         s.mouse_wins.push((W::PERMISSION, r));
     }
     // 최소판이 새로 뜨면 그때부터 확정을 받지 않는 시간을 잰다 (플러그인 창이 고장 나서 뒤늦게 떠도)
@@ -1432,7 +1481,7 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
     }
     stamp_images(f, s, name, inner);
     if floating {
-        stamp_float_bg(f, s, name, rect, inner);
+        stamp_drawn_bg(f, s, name, rect, inner, true);
     }
 }
 

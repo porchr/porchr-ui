@@ -104,6 +104,8 @@ pub struct Images {
     next_place: u64,
     /// 플러그인이 정한 화면 배경·창 배경 (`porchr.image.background`, background.rs)
     pub backgrounds: crate::background::Slots,
+    /// 읽는 플러그인이 덮거나 지운 앞의 배경 칸 (그 플러그인, 칸 이름, 앞의 것): 그 플러그인이 읽다가 고장 나면 되살린다 (이름표 theme.rs와 같다)
+    bg_replaced: Vec<(usize, String, Option<crate::background::Slot>)>,
     /// 읽는 중인 플러그인 (번호, 폴더)
     pub loading: Option<(usize, PathBuf)>,
 }
@@ -127,6 +129,27 @@ impl Images {
         self.pics.retain(|_, (_, o)| *o != Some(i));
         self.places.retain(|_, p| p.owner != Some(i));
         self.backgrounds.retain(|_, b| b.owner != Some(i));
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.bg_replaced).into_iter().partition(|(o, _, _)| *o == i);
+        self.bg_replaced = rest;
+        for (_, at, old) in mine {
+            if let Some(old) = old {
+                self.backgrounds.insert(at, old);
+            }
+        }
+    }
+
+    /// 배경 칸 하나를 정하거나(`Some`) 지운다(`None`). 읽는 동안 앞 플러그인의 것을 바꾸면 남겨 둔다 (`drop_owner`가 되살린다)
+    fn set_background(&mut self, at: String, slot: Option<crate::background::Slot>) {
+        let owner = self.owner();
+        let old = match slot {
+            Some(slot) => self.backgrounds.insert(at.clone(), slot),
+            None => self.backgrounds.remove(&at),
+        };
+        if let Some(i) = owner {
+            if old.as_ref().is_none_or(|o| o.owner != Some(i)) && !self.bg_replaced.iter().any(|(o, n, _)| *o == i && *n == at) {
+                self.bg_replaced.push((i, at, old));
+            }
+        }
     }
 
     fn owner(&self) -> Option<usize> {
@@ -415,7 +438,7 @@ pub fn install(lua: &Lua, porchr: &Table, images: &Rc<RefCell<Images>>, panels: 
                     if opts.is_some() {
                         return Err(rt(t!("image.bg_opts_need_image")));
                     }
-                    g.backgrounds.remove(&at);
+                    g.set_background(at.to_string(), None);
                     return Ok(());
                 }
                 LuaValue::Integer(_) | LuaValue::Number(_) => {
@@ -455,7 +478,7 @@ pub fn install(lua: &Lua, porchr: &Table, images: &Rc<RefCell<Images>>, panels: 
                 other => return Err(rt(t!("image.bad_value", key = "value", value = other.type_name()))),
             };
             let owner = g.owner();
-            g.backgrounds.insert(at, crate::background::Slot { value, owner });
+            g.set_background(at.to_string(), Some(crate::background::Slot { value, owner }));
             Ok(())
         })?,
     )?;
@@ -677,6 +700,7 @@ mod tests {
     }
 
     /// porchr.image.background: 칸마다 하나 (다시 정하면 바뀐다), 값·opts 검사, nil은 지운다, unload·읽다가 오류 난 플러그인은 그 칸을 지운다
+/// (그 플러그인이 덮거나 지운 앞 플러그인의 칸은 되살린다)
     #[test]
     fn background_slots() {
         use crate::background::Value;
@@ -727,8 +751,17 @@ mod tests {
             assert_eq!(im.backgrounds.keys().map(|k| k.as_str()).collect::<Vec<_>>(), vec!["not-open-yet", "screen"], "nil·unload한 그림의 칸은 지운다");
         }
         images.borrow_mut().loading = Some((1, root.to_path_buf()));
-        lua.load(r#"porchr.image.background("board", B)"#).exec().unwrap();
+        lua.load(r#"porchr.image.background("board", B); porchr.image.background("screen", "none"); porchr.image.background("screen", B); porchr.image.background("not-open-yet", nil)"#)
+            .exec()
+            .unwrap();
         images.borrow_mut().drop_owner(1);
-        assert!(!images.borrow().backgrounds.contains_key("board"), "읽다가 오류 난 플러그인이 정한 칸은 지운다");
+        let im = images.borrow();
+        assert!(!im.backgrounds.contains_key("board"), "읽다가 오류 난 플러그인이 정한 칸은 지운다");
+        assert!(
+            matches!(&im.backgrounds["screen"].value, Value::Image { pic, fit: Fit::Contain, .. } if pic.uid == b),
+            "그 플러그인이 덮은 앞 플러그인의 칸은 되살린다 (두 번 덮어도 처음 것): {:?}",
+            im.backgrounds["screen"]
+        );
+        assert!(matches!(im.backgrounds["not-open-yet"].value, Value::Screen), "그 플러그인이 지운 칸도 되살린다");
     }
 }

@@ -170,8 +170,11 @@ pub enum BgSetting {
     None,
 }
 
+/// `[ui.background]`의 키마다 값, 알릴 글
+pub type BgSettings = (Vec<(String, BgSetting)>, Vec<String>);
+
 /// `[ui.background]`: 키(`screen`, 창 이름)마다 값과, 뺀 키의 알릴 글 (모르는 값은 그 키만 빼고 다른 키는 쓴다). 없으면 빈 것
-pub fn background(config: &Path) -> Result<(Vec<(String, BgSetting)>, Vec<String>)> {
+pub fn background(config: &Path) -> Result<BgSettings> {
     let table = read(config)?.background.unwrap_or_default();
     let base = config.parent().unwrap_or(Path::new("."));
     let (mut out, mut bad) = (vec![], vec![]);

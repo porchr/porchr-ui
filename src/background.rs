@@ -6,11 +6,12 @@
 //! - **차례:** 설정 파일 `[ui.background]`(`set_config`, 켤 때와 `porchr.reload()` 때 읽는다) > 플러그인(`porchr.image.background`, image_api.rs의
 //!   저장소에 둔다) > 기본값. 기본값: 화면 배경은 없고, 창은 화면 배경이 비친다. 다만 입력창과 떠 있는 창은 비치지 않는다 (치는 글·뜬 창의 글이
 //!   그림 위에서 읽히게. 그 창 자리는 화면 배경에서 빠진다)
-//! - **그리기 (view.rs `stamp_backgrounds`·`stamp_float_bg`):** 글 아래 그림과 같은 길 (바로 놓기, tmux 안 닻 상대 놓기)이라 그 길을 그릴 수
-//!   있을 때만. 붙은 창은 다 그린 뒤 한 번에, 떠 있는 창은 그 창을 그린 뒤에 적는다 (뒤에 뜬 창이 덮은 칸은 빠진다). 화면 배경의 조각들은 놓기
-//!   하나로 합친다. 상자 한 변 297칸 한도는 자리 글자에만 걸려 배경에는 없다
-//! - **z (`z`):** 테마가 바탕(`Normal`)을 칠하면 모든 칸에 바탕색이 있어 그 밑에서는 그림이 가려지니 바탕색 위·글 밑, 칠하지 않으면(`[ui]
-//!   transparent`, 바탕 없는 테마) 바탕색이 있는 칸(고른 줄·찾기 칠하기·사용자 글 바탕) 밑. 둘 다 플러그인이 `z < 0`으로 놓은 다른 그림보다 밑이다
+//! - **그리기 (view.rs `stamp_backgrounds`·`stamp_drawn_bg`):** 글 아래 그림과 같은 길 (바로 놓기, tmux 안 닻 상대 놓기)이라 그 길을 그릴 수
+//!   있을 때만. 붙은 창은 다 그린 뒤 한 번에, 떠 있는 창(과 떠 있는 창 위에 다시 그린 답 창)은 그 창을 그린 뒤에 한 층 위에 적는다 (뒤에 뜬 창이
+//!   덮은 칸은 빠진다). 화면 배경의 조각들은 놓기 하나로 합친다. 상자 한 변 297칸 한도는 자리 글자에만 걸려 배경에는 없다
+//! - **z (`z_for`):** 그 자리 바탕 이름표(붙은 창 `Normal`, 떠 있는 창 `NormalFloat`)를 테마가 칠하면 모든 칸에 바탕색이 있어 그 밑에서는
+//!   그림이 가려지니 바탕색 위·글 밑, 칠하지 않으면(`[ui] transparent`, 바탕 없는 테마) 바탕색이 있는 칸(고른 줄·찾기 칠하기·사용자 글 바탕) 밑.
+//!   둘 다 플러그인이 `z < 0`으로 놓은 다른 그림보다 밑이다
 
 use crate::graphics::{Fit, Picture};
 use std::collections::BTreeMap;
@@ -124,14 +125,19 @@ impl<'a> Pick<'a> {
     }
 }
 
-/// 배경의 z: 테마가 바탕(`Normal`)을 칠하나로 (모듈 설명)
-pub fn z() -> i32 {
-    let painted = crate::theme::hl(crate::theme::Hl::Normal).bg.is_some_and(|c| c != ratatui::style::Color::Reset);
+/// 배경의 z: 그 자리 바탕 이름표를 테마가 칠하나로 (모듈 설명)
+pub fn z_for(h: crate::theme::Hl) -> i32 {
+    let painted = crate::theme::hl(h).bg.is_some_and(|c| c != ratatui::style::Color::Reset);
     if painted {
         Z_OVER_CELL_BG
     } else {
         Z_UNDER_CELL_BG
     }
+}
+
+/// 붙은 창 자리의 z (`Normal`)
+pub fn z() -> i32 {
+    z_for(crate::theme::Hl::Normal)
 }
 
 /// 창 배경 놓기 번호: 창 이름마다 하나, 프로세스 안에서 그대로 (프레임마다 같은 번호라 터미널 놓기를 다시 내지 않는다)
@@ -146,6 +152,11 @@ pub fn win_key(name: &str) -> u64 {
         }
     };
     WIN_KEY_BASE + (i as u64 % 0xFFFF)
+}
+
+/// 떠 있는 창 자리에 비치는 화면 배경 조각의 놓기 번호: 그 자리는 `NormalFloat` 바탕이라 z가 화면 배경 놓기와 다를 수 있어 창마다 따로
+pub fn float_screen_key(name: &str) -> u64 {
+    win_key(&format!("\u{1}{name}"))
 }
 
 #[cfg(test)]
@@ -199,6 +210,6 @@ pub(crate) mod tests {
         let a = win_key("tree-key-test");
         assert_eq!(win_key("tree-key-test"), a);
         assert_ne!(win_key("board-key-test"), a);
-        assert!(a >= WIN_KEY_BASE && a < SCREEN_KEY);
+        assert!((WIN_KEY_BASE..SCREEN_KEY).contains(&a));
     }
 }
