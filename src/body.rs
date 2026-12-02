@@ -101,7 +101,7 @@ impl BodyBuilder {
             }
             let Some(s) = s.filter(|s| *s < e) else { continue };
             match self.links.last_mut() {
-                Some(p) if p.item == r.item && p.n == l.n && p.end <= s && self.text[p.end..s].chars().all(char::is_whitespace) => p.end = e,
+                Some(p) if p.item == r.item && p.n == l.n && p.url == l.url && p.end <= s && self.text[p.end..s].chars().all(char::is_whitespace) => p.end = e,
                 _ => self.links.push(BodyLink { start: s, end: e, item: r.item, n: l.n, url: l.url.clone() }),
             }
         }
@@ -753,6 +753,17 @@ mod tests {
         assert_eq!(url_at(" 뒤"), None);
         assert_eq!(body.link_at(t.rfind("링크").unwrap()), Some("https://e.f"), "다른 블록의 같은 번호는 잇지 않는다");
         assert_eq!(body.link_at(t.find("새 블록").unwrap()), None);
+        // 같은 블록·같은 번호라도 주소가 다르면 잇지 않는다
+        let mut b = BodyBuilder::default();
+        b.row("가", 2, None, 0);
+        b.mark_links(&[link(0, 2, 0, "https://a.b")], 2);
+        b.row("나", 2, Some(" "), 0);
+        b.mark_links(&[link(0, 2, 0, "https://c.d")], 2);
+        let mut body = Body::default();
+        body.rebuild(b, false);
+        let t = body.text().to_string();
+        assert_eq!((body.link_at(t.find('가').unwrap()), body.link_at(t.find('나').unwrap())), (Some("https://a.b"), Some("https://c.d")));
+        assert_eq!(body.link_at(t.find(' ').unwrap()), None, "사이 공백은 어느 링크도 아니다");
     }
 
     /// 블록 둘: 첫 블록은 감긴 문단(두 화면 줄)과 짧은 줄, 둘째 블록은 한 줄

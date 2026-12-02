@@ -299,7 +299,7 @@ impl UiState {
 }
 
 /// 글 `t`의 p가 든 줄에서 p를 덮는 Markdown 인라인 링크 `[글](주소)`의 주소 (글·괄호·주소 어디서나). 글 안의 짝 맞는 `[]`, 주소 안의 짝 맞는
-/// `()`는 그대로 두고, `<주소>`와 뒤의 제목(`[글](주소 "제목")`)은 뗀다. 그림 `![글](주소)`도 같다
+/// `()`는 그대로 두고, `<주소>`와 뒤의 제목(`[글](주소 "제목")`)은 뗀다. 그림 `![글](주소)`도 같다. `\`로 막은 `\[`는 링크가 아니다
 fn markdown_link_at(t: &str, p: usize) -> Option<&str> {
     let (ls, le) = (edit::line_start(t, p), edit::line_end(t, p));
     let line = &t[ls..le];
@@ -307,26 +307,28 @@ fn markdown_link_at(t: &str, p: usize) -> Option<&str> {
     let b = line.as_bytes();
     let mut i = 0;
     while i < b.len() {
-        if b[i] != b'[' {
-            i += 1;
-            continue;
+        match b[i] {
+            // `\`로 막은 글자는 건너뛴다
+            b'\\' => {
+                i += 2;
+                continue;
+            }
+            b'[' => {}
+            _ => {
+                i += 1;
+                continue;
+            }
         }
         // 짝 맞는 ] 와 바로 뒤의 (
-        let close = matching(b, i, b'[', b']');
-        let Some(c) = close.filter(|c| b.get(c + 1) == Some(&b'(')) else {
+        let Some(c) = matching(b, i, b'[', b']').filter(|c| b.get(c + 1) == Some(&b'(')) else {
             i += 1;
             continue;
         };
-        let Some(e) = matching(b, c + 1, b'(', b')') else {
+        let Some((url, e)) = destination(line, c + 1) else {
             i += 1;
             continue;
         };
         if (i..=e).contains(&off) {
-            let inner = line[c + 2..e].trim();
-            let url = match inner.strip_prefix('<') {
-                Some(rest) => rest.split('>').next().unwrap_or(""),
-                None => inner.split_whitespace().next().unwrap_or(""),
-            };
             return (!url.is_empty()).then_some(url);
         }
         i = c + 1;
@@ -334,10 +336,27 @@ fn markdown_link_at(t: &str, p: usize) -> Option<&str> {
     None
 }
 
+/// 링크의 `(`(`line[open]`) 뒤 주소와 닫는 `)` 자리. `<주소>`면 `>`까지가 주소 (안의 괄호도 주소 글자), 아니면 짝 맞는 `)` 안의 첫 낱말
+fn destination(line: &str, open: usize) -> Option<(&str, usize)> {
+    let b = line.as_bytes();
+    let rest = &line[open + 1..];
+    let k = open + 1 + rest.len() - rest.trim_start().len();
+    if b.get(k) == Some(&b'<') {
+        let gt = (k + 1..b.len()).find(|&j| b[j] == b'>' && b[j - 1] != b'\\')?;
+        let e = close_from(b, gt + 1, b'(', b')', 1)?;
+        return Some((&line[k + 1..gt], e));
+    }
+    let e = matching(b, open, b'(', b')')?;
+    Some((line[open + 1..e].split_whitespace().next().unwrap_or(""), e))
+}
+
 /// b[open]의 여는 괄호와 짝이 맞는 닫는 괄호 자리 (`\`로 막은 괄호는 세지 않는다)
 fn matching(b: &[u8], open: usize, o: u8, c: u8) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut k = open;
+    close_from(b, open + 1, o, c, 1)
+}
+
+/// b[k]부터 보아 열린 괄호 `depth`개가 모두 닫히는 닫는 괄호 자리 (`\`로 막은 괄호는 세지 않는다)
+fn close_from(b: &[u8], mut k: usize, o: u8, c: u8, mut depth: usize) -> Option<usize> {
     while k < b.len() {
         match b[k] {
             b'\\' => k += 1,
@@ -399,6 +418,12 @@ mod tests {
         assert_eq!(at("[a]()", "a"), None, "주소가 없다");
         // 다른 줄은 보지 않는다
         assert_eq!(at("[a\nb](https://a.b)", "b]"), None);
+        // `\[`는 링크가 아니다 (`\\` 뒤의 `[`는 링크), `<주소>` 안의 괄호는 주소 글자
+        assert_eq!(at("\\[a](https://a.b)", "a]"), None, "막은 [");
+        assert_eq!(at("\\\\[a](https://a.b)", "a]"), Some("https://a.b"), "막은 \\ 뒤");
+        assert_eq!(at("[a](<https://x/a)b>)", "a]"), Some("https://x/a)b"));
+        assert_eq!(at("[a](<https://x/a)b>)", "b>"), Some("https://x/a)b"), "링크 끝은 > 뒤의 )");
+        assert_eq!(at("[a](<https://x/(b>)", "a]"), Some("https://x/(b"), "<> 안의 짝 없는 (");
     }
 
     #[test]
