@@ -37,6 +37,7 @@ mod inmarks;
 mod jobs;
 mod input;
 mod jump;
+mod linkopen;
 mod keylog;
 mod keymap;
 mod layout;
@@ -290,6 +291,8 @@ async fn main() -> Result<()> {
     if links {
         app.state.hyperlinks = Some(shared.clone());
     }
+    // 링크 칸 클릭을 여는 클릭 (바깥 터미널로, linkopen.rs)
+    app.state.link_term = linkopen::detect(|k| std::env::var(k).ok(), cfg!(target_os = "macos"));
     let mut gfx = graphics::Gfx::new(gfx_mode, graphics::seed());
     gfx.under_text = gfx_support.under_text;
     if gfx_mode == graphics::Mode::Tmux {

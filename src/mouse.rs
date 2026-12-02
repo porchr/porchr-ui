@@ -13,12 +13,15 @@
 //! - 누르거나 굴리면 누르는 중인 키(which-key 창)를 버리고 고르기(visual)를 끝낸다. 글을 받는 모드(INSERT)에서 입력창이 아닌 창으로 가면
 //!   normal 모드로 (그 조작에 normal 모드가 있으면). 떠 있는 고르기·목록 창은 포커스가 나가면 그 플러그인이 닫는다 (Esc와 같다)
 //! - 여러 번 누르기: 같은 칸을 같은 단추로 0.5초 안에 (nvim `mousetime`). 넷째는 다시 한 번
+//! - 링크 칸(대화 창 링크, 플러그인 창 조각의 `link`: OSC 8을 싣는 칸과 같다)을 끌지 않고 한 번 누르면 두 번 누르기 시간이 지난 뒤
+//!   그 주소를 연다 (porchr#37, 어느 클릭을 여나는 linkopen.rs). 같은 칸을 이어 누르면(두 번 누르기) 열지 않고, 다른 누르기면 바로 연다.
+//!   플러그인 창은 조각에 `click`이 있으면 `click`만. 누른 칸의 커서 놓기·블록 고르기는 그대로 같이 한다
 
 use crate::edit::{Register, TextObj, VisualKind};
 use crate::plugin::PluginHost;
 use crate::state::{Effect, UiState};
 use crate::wins::WinName;
-use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 use std::time::{Duration, Instant};
 
@@ -61,13 +64,23 @@ pub struct Mouse {
     /// 대화 창 그림 줄을 한 번 눌러 그림 갤러리를 연 칸: 그 칸의 이어진 둘째·셋째 누르기(두 번 누르기)는 버린다 (그 누르기가 갤러리
     /// 밖에 떨어지면 포커스가 나가 바로 닫히고 낱말을 고르지 않게)
     opened: Option<(u16, u16)>,
+    /// 링크 칸을 한 번 누르고 뗐다: 열 주소와 열 때 (누른 때 + 두 번 누르기 시간)
+    link: Option<(String, Instant)>,
 }
 
 impl Mouse {
-    /// 끌어 고르는 중 창 위·아래 밖에 멈춘 동안 다음에 넘길 때 (App::deadline → `autoscroll`)
+    /// 다음에 깨어날 때 (App::deadline): 끌어 고르는 중 창 위·아래 밖에 멈춘 동안 다음에 넘길 때(`autoscroll`), 누른 링크를 열 때(`open_link`)
     pub fn deadline(&self) -> Option<Instant> {
-        self.drag.as_ref().and_then(|d| d.scroll_due)
+        [self.drag.as_ref().and_then(|d| d.scroll_due), self.link.as_ref().map(|l| l.1)].into_iter().flatten().min()
     }
+}
+
+/// 한 번 누른 링크를 열 때가 됐으면 연다 (App::on_deadline)
+pub fn open_link(st: &mut UiState, now: Instant) -> Option<Effect> {
+    if st.mouse.link.as_ref().is_none_or(|l| now < l.1) {
+        return None;
+    }
+    st.mouse.link.take().map(|l| Effect::Open(l.0))
 }
 
 #[derive(Debug, Clone)]
@@ -86,17 +99,21 @@ struct Drag {
     selecting: Option<bool>,
     /// 마지막 칸이 엔진 창 위·아래 밖이면 다음에 넘길 때 (놓거나 창 안으로 오면 None)
     scroll_due: Option<Instant>,
-    /// 누른 칸에서 끌어 옮겼다 (끌지 않은 한 번 누르기만 대화 창 그림 줄을 연다)
+    /// 누른 칸에서 끌어 옮겼다 (끌지 않은 한 번 누르기만 대화 창 그림 줄·링크를 연다)
     moved: bool,
+    /// 누른 칸이 링크 칸이면 그 주소 (마지막 프레임의 칸, 플러그인 창은 조각에 `click`이 없을 때만)
+    link: Option<String>,
+    /// 누를 때 실린 Shift·Alt·Ctrl (링크 칸의 어느 클릭을 여나, linkopen.rs)
+    mods: KeyModifiers,
 }
 
 /// 마우스 이벤트 하나 (App::handle_mouse가 처음 실행 창·확인 창·찾기 줄이 없을 때 부른다)
 pub fn handle(st: &mut UiState, plugin: Option<&mut PluginHost>, ev: &MouseEvent, now: Instant) -> Vec<Effect> {
     let (x, y) = (ev.column, ev.row);
     match ev.kind {
-        MouseEventKind::Down(b) => press(st, plugin, b, x, y, now),
+        MouseEventKind::Down(b) => press(st, plugin, b, x, y, ev.modifiers, now),
         MouseEventKind::Drag(MouseButton::Left) => drag(st, plugin, x, y, now),
-        MouseEventKind::Up(MouseButton::Left) => release(st, plugin, x, y),
+        MouseEventKind::Up(MouseButton::Left) => release(st, plugin, x, y, now),
         MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => wheel(st, plugin, ev.kind == MouseEventKind::ScrollDown, x, y),
         // 가로 바퀴, 움직이기, 다른 단추의 끌기·떼기는 버린다
         _ => vec![],
@@ -159,13 +176,20 @@ fn text_pos(st: &UiState, win: WinName, x: u16, y: u16) -> Option<usize> {
     }
 }
 
-fn press(st: &mut UiState, mut plugin: Option<&mut PluginHost>, b: MouseButton, x: u16, y: u16, now: Instant) -> Vec<Effect> {
+fn press(st: &mut UiState, plugin: Option<&mut PluginHost>, b: MouseButton, x: u16, y: u16, mods: KeyModifiers, now: Instant) -> Vec<Effect> {
     let clicks = match st.mouse.last {
         Some((t, at, lb, n)) if lb == b && at == (x, y) && now.saturating_duration_since(t) <= MULTI_CLICK => n % 3 + 1,
         _ => 1,
     };
     st.mouse.last = Some((now, (x, y), b, clicks));
     st.mouse.drag = None;
+    // 한 번 누른 링크를 기다리는 중: 같은 칸을 이어 누르면(두 번 누르기) 열지 않고, 다른 누르기면 한 번 누르기였으니 지금 연다
+    let mut effects: Vec<Effect> = st.mouse.link.take().filter(|_| clicks < 2).map(|l| Effect::Open(l.0)).into_iter().collect();
+    effects.extend(press_at(st, plugin, b, x, y, mods, clicks));
+    effects
+}
+
+fn press_at(st: &mut UiState, mut plugin: Option<&mut PluginHost>, b: MouseButton, x: u16, y: u16, mods: KeyModifiers, clicks: u8) -> Vec<Effect> {
     let opened = st.mouse.opened.take();
     if clicks >= 2 && opened == Some((x, y)) {
         st.mouse.opened = opened;
@@ -206,6 +230,8 @@ fn press(st: &mut UiState, mut plugin: Option<&mut PluginHost>, b: MouseButton, 
     if win != WinName::INPUT {
         st.completion_quiet();
     }
+    // 누른 칸이 링크 칸이면 그 주소 (그리기 전에: 누르기가 화면을 바꿀 수 있다). 플러그인 창 조각에 `click`이 있으면 `click`이 먼저다
+    let link = st.link_map.get(&(x, y)).map(|k| k.url.clone()).filter(|_| !lua || plugin.as_deref().is_none_or(|p| !p.chunk_click_at(st, win, x, y)));
     if lua {
         if !focusable(st, win, true) {
             effects.extend(leave_modal(st, plugin.as_deref_mut()));
@@ -213,7 +239,7 @@ fn press(st: &mut UiState, mut plugin: Option<&mut PluginHost>, b: MouseButton, 
         if let Some(p) = plugin {
             effects.extend(p.mouse_lua(st, win, x, y, ev));
         }
-        st.mouse.drag = Some(Drag { win, last: (x, y), ev, lua: true, anchor: None, word: None, selecting: None, scroll_due: None, moved: false });
+        st.mouse.drag = Some(Drag { win, last: (x, y), ev, lua: true, anchor: None, word: None, selecting: None, scroll_due: None, moved: false, link, mods });
         return effects;
     }
     // 엔진 창 (대화 창·입력창·엔진의 최소판 답 고르기)
@@ -224,7 +250,7 @@ fn press(st: &mut UiState, mut plugin: Option<&mut PluginHost>, b: MouseButton, 
         return effects;
     }
     let Some(pos) = text_pos(st, win, x, y) else { return effects };
-    let mut drag = Drag { win, last: (x, y), ev, lua: false, anchor: Some(pin(st, win, pos)), word: None, selecting: None, scroll_due: None, moved: false };
+    let mut drag = Drag { win, last: (x, y), ev, lua: false, anchor: Some(pin(st, win, pos)), word: None, selecting: None, scroll_due: None, moved: false, link, mods };
     put_cursor(st, win, pos);
     if clicks >= 2 {
         let kind = if clicks == 2 { VisualKind::Char } else { VisualKind::Line };
@@ -427,13 +453,19 @@ fn prev_char(st: &UiState, win: WinName, e: usize) -> usize {
     crate::edit::prev(t, crate::edit::snap(t, e.min(t.len())))
 }
 
-fn release(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16) -> Vec<Effect> {
+fn release(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16, now: Instant) -> Vec<Effect> {
     let Some(d) = st.mouse.drag.take() else { return vec![] };
+    // 링크 칸을 끌지 않고 한 번 눌렀다 (`porchr.opt.mouselinks`를 껐으면 아니다)
+    let link = d.link.clone().filter(|_| !d.moved && d.ev.clicks == 1 && plugin.as_deref().is_none_or(|p| p.mouselinks));
     if d.lua {
-        return match plugin {
+        let mut effects = match plugin {
             Some(p) => p.mouse_lua(st, d.win, x, y, MouseEv { kind: "release", ..d.ev }),
             None => vec![],
         };
+        if let Some(url) = link {
+            effects.extend(wait_link(st, url, d.mods, now));
+        }
+        return effects;
     }
     // 조작 플러그인의 visual 모드가 맡았으면 그대로 남는다 (y로 복사). 엔진이 고른 것은 놓을 때 복사하고 알린다
     let reg: Option<Register> = match (d.selecting, d.win) {
@@ -464,12 +496,32 @@ fn release(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16) ->
             };
         }
     }
+    if let Some(url) = link {
+        return wait_link(st, url, d.mods, now);
+    }
     let Some(reg) = reg.filter(|r| !r.text.is_empty()) else { return vec![] };
     let text = reg.text.clone();
     let n = text.trim_end_matches('\n').chars().count();
     st.register = reg;
     st.notify(t!("mouse.copied", n = n));
     vec![Effect::Copy(text)]
+}
+
+/// 링크 칸을 끌지 않고 한 번 누르고 뗐다: 이 터미널에서 여는 클릭이면 두 번 누르기 시간이 지난 뒤 연다 (지났으면 지금)
+fn wait_link(st: &mut UiState, url: String, mods: KeyModifiers, now: Instant) -> Vec<Effect> {
+    let term = match st.link_term {
+        crate::linkopen::Term::Tmux => crate::linkopen::ask_tmux(cfg!(target_os = "macos")),
+        t => t,
+    };
+    if !crate::linkopen::opens(term, mods) {
+        return vec![];
+    }
+    let due = st.mouse.last.map_or(now, |(t, ..)| t + MULTI_CLICK);
+    if now >= due {
+        return vec![Effect::Open(url)];
+    }
+    st.mouse.link = Some((url, due));
+    vec![]
 }
 
 fn wheel(st: &mut UiState, plugin: Option<&mut PluginHost>, down: bool, x: u16, y: u16) -> Vec<Effect> {

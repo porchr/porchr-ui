@@ -460,6 +460,8 @@ pub struct PluginHost {
     pub mouse: bool,
     /// `porchr.opt.mousescroll` (기본 3): 마우스 바퀴 한 칸에 넘기는 줄 수 (0이면 바퀴로 넘기지 않는다)
     pub mousescroll: usize,
+    /// `porchr.opt.mouselinks` (기본 true): 링크 칸 클릭을 porchr-ui가 연다 (porchr#37, linkopen.rs)
+    pub mouselinks: bool,
     started: bool,
     /// `porchr.on_ui`에 마지막으로 알린 (모드, 모드 이름표, 포커스). None이면 아직 한 번도 알리지 않았다
     ui_last: Option<(Option<String>, Option<String>, WinName)>,
@@ -769,6 +771,7 @@ impl PluginHost {
         let hide_tools: bool = opt.get::<Option<bool>>("hide_tools").ok().flatten().unwrap_or(false);
         let mouse: bool = opt.get::<Option<bool>>("mouse").ok().flatten().unwrap_or(true);
         let mousescroll = opt.get::<Option<usize>>("mousescroll").ok().flatten().unwrap_or(MOUSESCROLL).min(100);
+        let mouselinks: bool = opt.get::<Option<bool>>("mouselinks").ok().flatten().unwrap_or(true);
         let clipboard = opt.get::<Option<String>>("clipboard").ok().flatten().is_some_and(|c| c.split(',').any(|x| x.trim() == "unnamedplus"));
         let autoindent: bool = opt.get::<Option<bool>>("autoindent").ok().flatten().unwrap_or(false);
         let normal_after_submit: bool = opt.get::<Option<bool>>("normal_after_submit").ok().flatten().unwrap_or(false);
@@ -866,6 +869,7 @@ impl PluginHost {
             hide_tools,
             mouse,
             mousescroll,
+            mouselinks,
             started: false,
             ui_last: None,
             ui_keys: None,
@@ -2874,6 +2878,14 @@ impl PluginHost {
         self.mouse_lua(st, win, x, y, crate::mouse::MouseEv::LEFT_PRESS)
     }
 
+    /// Lua 창의 그 칸에 놓인 조각(마지막 그림)에 `click`이 있나 (링크 칸 클릭은 `click`이 먼저다, mouse.rs)
+    pub fn chunk_click_at(&self, st: &UiState, win: WinName, x: u16, y: u16) -> bool {
+        let Some(r) = st.click_rows.iter().find(|r| r.win == win && r.y == y) else { return false };
+        let Some(ci) = r.chunks.iter().find(|(a, b, _)| x >= *a && x < *b).map(|c| c.2) else { return false };
+        let p = self.panels.borrow();
+        p.win(win).and_then(|w| p.lines_of(w).get(r.line)).and_then(|l| l.chunks.get(ci)).is_some_and(|c| c.click.is_some())
+    }
+
     /// 엔진 창을 눌러 쌓인 부품 동작(대화 창 그림 줄 → `image.view`)을 지금 사용자 입력으로 부른다: 연 창이 포커스를 받는다
     pub fn mouse_component_calls(&mut self, st: &mut UiState) -> Vec<Effect> {
         self.as_user(st, |h, st| h.run_component_calls(st))
@@ -3269,6 +3281,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("hide_tools", false)?;
     opt.set("mouse", true)?;
     opt.set("mousescroll", MOUSESCROLL)?;
+    opt.set("mouselinks", true)?;
     opt.set("clipboard", "")?;
     opt.set("autoindent", false)?;
     opt.set("normal_after_submit", false)?;
@@ -5735,6 +5748,13 @@ error('x')
         crate::theme::set_current(crate::theme::test_terminal());
     }
 
+    /// `porchr.opt.mouselinks`: 기본 켬, false면 링크 칸 클릭을 열지 않는다 (porchr#37)
+    #[test]
+    fn mouselinks_option() {
+        assert!(plugin_src("").unwrap().mouselinks);
+        assert!(!plugin_src("porchr.opt.mouselinks = false").unwrap().mouselinks);
+    }
+
     #[test]
     fn mouse_buttons_on_click_wheel_anim_and_links() {
         // 조각의 click(Lua 함수·엔진 동작 이름), 창의 on_click(ev), 휠, anim(지금 칸), link(OSC 8 칸)
@@ -5779,8 +5799,8 @@ error('x')
         // anim: 시험은 첫 칸에 멈춰 있다, 다음 칸 때를 안다. link: http(s)만 OSC 8 칸
         assert!(find(&st, "A site").1 > 0 && st.anim_due.is_some());
         let (sx, sy) = find(&st, "site");
-        assert!(st.link_cells.iter().any(|((x, y), k, _)| (*x, *y) == (sx, sy) && k.url == "https://example.com"), "링크 칸");
-        assert!(!st.link_cells.iter().any(|(_, k, _)| k.url.starts_with("file:")), "http(s)가 아닌 링크는 싣지 않는다");
+        assert!(st.link_map.get(&(sx, sy)).is_some_and(|k| k.url == "https://example.com"), "링크 칸");
+        assert!(!st.link_map.values().any(|k| k.url.starts_with("file:")), "http(s)가 아닌 링크는 싣지 않는다");
         // 휠: 세 줄씩, 끝에서 멈춘다
         h.mouse_scroll(win, true, 3);
         assert_eq!(h.panels.borrow().win(win).unwrap().view.top, 3);

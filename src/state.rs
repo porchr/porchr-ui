@@ -334,6 +334,10 @@ pub struct UiState {
     pub anim_due: Option<Instant>,
     /// 대화 창을 그릴 때 남긴 링크 칸과 그때의 칸 (그 뒤 떠 있는 창이 덮은 칸은 빼고 적는다, view.rs)
     pub link_cells: Vec<((u16, u16), std::sync::Arc<crate::hyperlink::LinkKey>, ratatui::buffer::Cell)>,
+    /// 마지막 프레임에 보인 링크 칸 (떠 있는 창이 덮은 칸은 뺀 것, `[ui] hyperlinks`와 상관없이): 링크 칸 클릭을 연다 (mouse.rs, linkopen.rs)
+    pub link_map: std::collections::HashMap<(u16, u16), std::sync::Arc<crate::hyperlink::LinkKey>>,
+    /// 링크 칸의 어느 클릭을 여나 (켤 때 바깥 터미널로 정한다, linkopen.rs)
+    pub link_term: crate::linkopen::Term,
     /// 그린 Markdown (블록 위치 → 글 길이, 폭, 줄). 글이 길어지거나 폭이 바뀌면 다시 그린다 (view.rs)
     pub md_cache: std::collections::HashMap<usize, (usize, usize, Vec<crate::wrap::ScreenRow>)>,
     /// `md_cache`를 그린 때의 테마·이름표 판 (`theme::generation`, 바뀌면 비운다)
@@ -503,6 +507,8 @@ impl UiState {
             bg_holes: vec![],
             flow_boxes: vec![],
             link_cells: vec![],
+            link_map: Default::default(),
+            link_term: crate::linkopen::Term::Modified,
             mode_label: None,
             cursor_shape: CursorShape::Default,
             input_shown: true,
@@ -1082,6 +1088,7 @@ impl UiState {
         st.transcript_pad_top = self.transcript_pad_top;
         st.hide_tools = self.hide_tools;
         st.hyperlinks = self.hyperlinks.clone();
+        st.link_term = self.link_term;
         // 그림 출력 상태: 터미널 백엔드가 켤 때 받은 것을 쥐고 있다. 새 것(mode None)으로 두면 그 뒤로 그림을 그리지 않는다
         st.gfx = self.gfx.clone();
         // 세션 폴더 자리 (`porchr.state().sessions_dir`, 세션 정보 창): 켤 때 한 번 정한다

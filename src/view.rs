@@ -74,14 +74,14 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     s.decor.end_frame();
 }
 
-/// 대화 창 링크 칸을 백엔드에 넘긴다 (hyperlink.rs). 대화 창을 그린 뒤 떠 있는 창(알림·목록·which-key 등)이
-/// 덮은 칸은 뺀다: 그린 때의 칸과 지금 칸이 다르면 덮인 것이다
+/// 대화 창·플러그인 창의 링크 칸을 적는다: 클릭으로 열 칸(`UiState::link_map`, linkopen.rs)과, OSC 8을 켰으면 백엔드에도
+/// (hyperlink.rs). 그 창을 그린 뒤 떠 있는 창(알림·목록·which-key 등)이 덮은 칸은 뺀다: 그린 때의 칸과 지금 칸이 다르면 덮인 것이다
 fn publish_links(buf: &ratatui::buffer::Buffer, s: &mut UiState) {
-    let Some(shared) = s.hyperlinks.as_ref() else { return };
     let cells = std::mem::take(&mut s.link_cells);
-    let map = cells.into_iter().filter(|((x, y), _, cell)| buf.cell((*x, *y)) == Some(cell)).map(|(p, k, _)| (p, k)).collect();
+    s.link_map = cells.into_iter().filter(|((x, y), _, cell)| buf.cell((*x, *y)) == Some(cell)).map(|(p, k, _)| (p, k)).collect();
+    let Some(shared) = s.hyperlinks.as_ref() else { return };
     if let Ok(mut m) = shared.lock() {
-        *m = map;
+        *m = s.link_map.clone();
     }
 }
 
@@ -2078,16 +2078,15 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
         _ => vec![],
     };
     let cur_found = if focused && cursor { found.iter().find(|(a, _)| *a == s.body.cursor()).copied() } else { None };
-    // 링크 칸: (화면 줄, 블록, 줄의 링크들). 줄을 그린 뒤 그 칸을 남긴다
+    // 링크 칸: (화면 줄, 블록, 줄의 링크들). 줄을 그린 뒤 그 칸을 남긴다 (OSC 8을 꺼도: 클릭으로 연다)
     let mut row_links: Vec<(u16, usize, Vec<crate::wrap::RowLink>)> = vec![];
-    let want_links = s.hyperlinks.is_some();
     let visible: Vec<Line> = rows
         .into_iter()
         .enumerate()
         .skip(top)
         .take(h)
         .map(|(ri, (row, item))| {
-            if want_links && !row.links.is_empty() {
+            if !row.links.is_empty() {
                 if let Some(i) = item {
                     row_links.push(((ri - top) as u16, i, row.links.clone()));
                 }
@@ -4248,10 +4247,13 @@ pub(crate) mod tests {
         let (x, y) = cells[0];
         assert_eq!(buf[(x - 5, y)].symbol(), "보", "블록 여백 2칸 + \"보기 \" 뒤");
         assert_eq!(x, 2 + 5);
-        // 끄면 아무것도 남기지 않는다
+        assert_eq!(s.link_map, m, "클릭으로 열 칸도 같다");
+        // OSC 8을 꺼도 클릭으로 열 칸은 남긴다 (porchr#37), 백엔드에는 넘기지 않는다
         s.hyperlinks = None;
+        shared.lock().unwrap().clear();
         t.draw(|f| draw(f, &mut s)).unwrap();
-        assert!(s.link_cells.is_empty());
+        assert!(s.link_cells.is_empty() && shared.lock().unwrap().is_empty());
+        assert_eq!(s.link_map.len(), m.len());
     }
 
     /// 대화 창을 그린 뒤 떠 있는 창이 덮은 칸은 링크에서 뺀다
@@ -4269,6 +4271,7 @@ pub(crate) mod tests {
         publish_links(&buf, &mut s);
         let m: std::collections::HashMap<_, _> = shared.lock().unwrap().clone();
         assert_eq!(m.keys().copied().collect::<Vec<_>>(), vec![(0, 0)]);
+        assert_eq!(s.link_map.keys().copied().collect::<Vec<_>>(), vec![(0, 0)], "덮인 칸은 클릭으로도 열지 않는다");
     }
 
     /// 머리줄 (줄 번호, 줄): ` · <label>`이 든 마지막 줄 (세션 이름, 또는 이름 칸이 비었을 때 권한 모드 뒤의 세션 id 8자, porchr-ui#9)

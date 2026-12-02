@@ -1,0 +1,6 @@
+# 시험 플러그인 (화면 시험 "링크 칸 클릭", 단위 시험). 대화 창 오른쪽을 덮는 떠 있는 창에 조각 링크를 둔다
+name = "linkfloat"
+version = "0.0.0"
+api = 3
+kind = "screen"
+entry = "init.lua"
