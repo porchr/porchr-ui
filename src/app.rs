@@ -517,9 +517,9 @@ impl App {
                 self.state.sessions.ended.clear();
                 self.state.sessions.waits.clear();
                 // 플러그인이 하나도 없으면(--no-plugins) 부를 부품 동작은 알리기만 한다 (쌓이지 않게)
-                for (name, _, quiet) in std::mem::take(&mut self.state.component_calls) {
+                for (name, args, quiet) in std::mem::take(&mut self.state.component_calls) {
                     if !quiet {
-                        self.state.component_missing(&name);
+                        self.state.component_call_missing(&name, &args);
                     }
                 }
                 vec![]

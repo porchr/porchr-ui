@@ -222,6 +222,8 @@ const SCREEN_ACTIONS: &[&str] = &[
     "search.history",
     // 세션의 모델·effort·권한 모드 창 (입력창 `/model`·`/effort`도 이 창을 연다)
     "session.spec",
+    // 질문 그림 갤러리 (porchr#35): 대화 창 질문 밑 그림 줄을 누르거나 그 줄에서 Enter면 엔진이 인자와 함께 부른다
+    "image.view",
 ];
 
 /// 기본 화면 플러그인이 등록하는 동작 이름인가 ([`SCREEN_ACTIONS`], `tree.*`, `board.*`)

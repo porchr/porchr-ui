@@ -520,6 +520,61 @@ pub(crate) mod tests {
         assert!(!st.body.text().contains("16×8"), "그림 줄은 장식: {:?}", st.body.text());
     }
 
+    /// 그림 줄 (porchr#35): 글자 커서 대화 창에서 그림 줄의 Enter(`block.toggle`)는 화면 플러그인 동작 `image.view{ seq, session, index, images }`를
+    /// 부른다 (그 그림부터, 1부터). 질문 글 줄은 부르지 않는다. 블록 단위(모드 없는 조작)면 그림이 붙은 질문 블록의 Enter가 첫 그림부터.
+    /// 등록한 플러그인이 없으면 그 그림 파일 경로를 알린다
+    #[test]
+    fn image_lines_ask_the_screen_plugin_to_view_the_images() {
+        use crate::keymap::{Action, WinName};
+        let d = crate::testdir::TestDir::new("attach-view-open");
+        let (a, b) = (d.join("1.png"), d.join("2.png"));
+        std::fs::write(&a, png(16, 8)).unwrap();
+        std::fs::write(&b, png(4, 4)).unwrap();
+        let mut st = UiState::new("s".into(), d.display().to_string(), None);
+        st.apply_event(&raw(5, EventBody::UserMessageChunk(ContentChunk::text("[Image #1] [Image #2] 두 그림", None))));
+        st.apply_event(&raw(6, link(&a, "Image #1")));
+        st.apply_event(&raw(7, link(&b, "Image #2")));
+        let _ = crate::view::screen(&mut st, 60, 12);
+        let tagged: Vec<(usize, usize)> = st.body.rows.iter().filter_map(|r| r.image.map(|(k, _)| (r.item, k))).collect();
+        assert_eq!(tagged, vec![(0, 0), (0, 1)], "그림 줄마다 그 질문의 몇째 그림인지");
+        st.set_focus(WinName::TRANSCRIPT);
+        st.vi_normal = true;
+        let second = st.body.rows.iter().position(|r| r.image.map(|i| i.0) == Some(1)).unwrap();
+        let (from, to) = st.body.rows[second].image.unwrap().1;
+        assert_eq!(to - from, crate::wrap::str_width("[Image #2] 4×4 png"), "그림 줄 글자의 화면 열 (마우스는 그 위만 연다)");
+        assert_eq!((st.body.image_at(second, from), st.body.image_at(second, to - 1)), (Some((0, 1)), Some((0, 1))));
+        assert_eq!((st.body.image_at(second, from - 1), st.body.image_at(second, to)), (None, None), "앞 빈칸·글 끝 뒤는 아니다");
+        st.body.goto_row(second, false);
+        assert_eq!(st.handle(Action::BlockToggle), None);
+        let (name, args, quiet) = st.component_calls.pop().expect("image.view를 부른다");
+        assert_eq!((name.as_str(), quiet), ("image.view", false));
+        assert_eq!((args["seq"].as_u64(), args["session"].as_str(), args["index"].as_u64()), (Some(5), Some("s"), Some(2)), "{args}");
+        let img = &args["images"][0];
+        assert_eq!((img["name"].as_str(), img["path"].as_str(), img["mime"].as_str()), (Some("Image #1"), Some(a.to_str().unwrap()), Some("image/png")));
+        assert_eq!((img["width"].as_u64(), img["height"].as_u64(), img["missing"].as_bool()), (Some(16), Some(8), Some(false)));
+        assert_eq!(args["images"].as_array().map(Vec::len), Some(2));
+        // 질문 글 줄의 Enter는 그대로 (사용자 블록은 접지 않는다)
+        st.body.goto_row(0, false);
+        st.handle(Action::BlockToggle);
+        assert!(st.component_calls.is_empty(), "질문 글 줄은 부르지 않는다");
+        // 블록 단위: 고른 질문 블록의 Enter가 첫 그림부터
+        st.vi_normal = false;
+        st.selected = 0;
+        st.handle(Action::BlockToggle);
+        let (_, args, _) = st.component_calls.pop().expect("블록 단위도 부른다");
+        assert_eq!(args["index"].as_u64(), Some(1));
+        // 등록한 플러그인이 없으면 그 그림 파일 경로
+        st.component_call_missing("image.view", &args);
+        assert_eq!(st.history.last().map(|n| n.msg.clone()), Some(format!("[Image #1] {}", a.display())));
+        std::fs::remove_file(&a).unwrap();
+        let mut gone = args.clone();
+        gone["images"][0]["missing"] = serde_json::json!(true);
+        st.component_call_missing("image.view", &gone);
+        assert!(st.history.last().is_some_and(|n| n.msg.ends_with("· 파일 없음")), "{:?}", st.history.last());
+        st.component_call_missing("session.spec", &serde_json::json!({}));
+        assert!(st.history.last().is_some_and(|n| n.msg.contains("session.spec")), "다른 동작은 그대로 알린다");
+    }
+
     /// 멈춘 턴을 되감아 글을 입력창에 되돌리면 그 글의 그림도 같은 번호로 (세션 폴더의 파일에서)
     #[test]
     fn rewound_prompt_gets_its_images_back() {

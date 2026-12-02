@@ -476,7 +476,7 @@ fn rewrap(src: &[(ScreenRow, Option<usize>)], at: usize, room: &dyn Fn(usize) ->
             }
             col += g.w;
         }
-        let mut row = ScreenRow { line: Line::from(spans).style(line_style), deco: pw, joint: joint.take(), links };
+        let mut row = ScreenRow { line: Line::from(spans).style(line_style), deco: pw, joint: joint.take(), links, image: first.image };
         if lead > 0 {
             // indent는 줄 스타일(사용자 글 바탕)을 새로 만든 줄에 옮기지 않는다
             row = row.indent(lead);
@@ -733,6 +733,22 @@ mod tests {
         assert!(!links.is_empty() && links.iter().all(|l| l.n == 0 && &*l.url == "https://example.com"));
         let bolded: String = f.rows.iter().flat_map(|(r, _)| r.line.spans.iter()).filter(|s| s.style == bold).map(|s| s.content.as_ref()).collect();
         assert_eq!(bolded.replace(' ', ""), "examplelink");
+    }
+
+    /// 상자 옆에서 다시 감은 질문 밑 그림 줄도 몇째 그림인지 남는다 (porchr#35: 그 줄을 누르거나 Enter면 그 그림)
+    #[test]
+    fn rewrap_keeps_the_image_line_tag() {
+        let mut rows = text_rows(&words(6), 60, 0);
+        for k in 0..2 {
+            let mut r = ScreenRow::new(Line::from(vec![Span::raw("  "), Span::raw(format!("[Image #{}] 16×8 png", k + 1))]), 60);
+            r.image = Some(k);
+            rows.push((r, Some(0)));
+        }
+        let n = rows.len();
+        let f = flow(rows, vec![0; n], 60, &[Want { key: 1, side: Side::Right, cols: 20, rows: n + 2, at: At::Start, clear: false }]);
+        assert_eq!(f.placed.len(), 1, "상자가 그 줄들 옆에 놓였다");
+        let tags: Vec<Option<usize>> = f.rows.iter().map(|(r, _)| r.image).filter(Option::is_some).collect();
+        assert_eq!(tags, vec![Some(0), Some(1)]);
     }
 
     /// 양쪽 끝 상자 사이 글이 MIN_TEXT보다 좁아지면 뒤 끝 상자는 놓지 않는다

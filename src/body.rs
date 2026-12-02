@@ -31,6 +31,9 @@ pub struct BodyRow {
     pub item: usize,
     /// 커서가 서지 않는 줄 (대화 창 그림 상자 밑에 더한 빈 줄: 글은 앞 줄 끝과 같은 자리라 커서는 앞 줄에 있다). `j` `k`·화면 스크롤은 건너간다
     pub pad: bool,
+    /// 질문 밑 그림 줄이면 (그 질문의 몇째 그림인가 (0부터), 그 줄 글자의 화면 열 `[from, to)`, porchr#35). 그림 줄은 모두 장식이라
+    /// 글자 열을 따로 둔다 (마우스는 글자 위만 연다)
+    pub image: Option<(usize, (usize, usize))>,
 }
 
 /// 본문 버퍼를 만든다 (view.rs). 화면 줄을 위에서부터 차례로 넣는다
@@ -54,13 +57,20 @@ impl BodyBuilder {
         }
         let start = self.text.len();
         self.text.push_str(content);
-        self.rows.push(BodyRow { start, end: self.text.len(), deco, item, pad: false });
+        self.rows.push(BodyRow { start, end: self.text.len(), deco, item, pad: false, image: None });
+    }
+
+    /// 마지막으로 넣은 줄이 질문의 `k`째 그림 줄이다 (0부터). `cols`는 그 줄 글자의 화면 열 `[from, to)` (블록 여백 포함)
+    pub fn mark_image(&mut self, k: usize, cols: (usize, usize)) {
+        if let Some(r) = self.rows.last_mut() {
+            r.image = Some((k, cols));
+        }
     }
 
     /// 커서가 서지 않는 빈 줄 (대화 창 그림 상자 밑에 더한 줄): 글은 더하지 않는다
     pub fn pad_row(&mut self, item: usize) {
         let at = self.text.len();
-        self.rows.push(BodyRow { start: at, end: at, deco: 2, item, pad: true });
+        self.rows.push(BodyRow { start: at, end: at, deco: 2, item, pad: true, image: None });
     }
 
     /// 만든 글 (블록 하나만 넣었으면 그 블록의 글: 찾기가 접힌 블록을 편 모양으로 찾을 때, view.rs `expanded_text`)
@@ -126,6 +136,18 @@ impl Body {
             r -= 1;
         }
         r
+    }
+
+    /// 화면 줄 r이 질문 밑 그림 줄이면 (블록, 그 질문의 몇째 그림, 0부터)
+    pub fn image_of_row(&self, r: usize) -> Option<(usize, usize)> {
+        self.rows.get(r).and_then(|x| x.image.map(|(k, _)| (x.item, k)))
+    }
+
+    /// 화면 줄 r의 화면 열 col(블록 여백 포함)이 그림 줄의 글자 위면 (블록, 몇째 그림). 앞 빈칸·글 끝 뒤(그 옆에 놓인 그림 상자 자리)는 None
+    pub fn image_at(&self, r: usize, col: usize) -> Option<(usize, usize)> {
+        let x = self.rows.get(r)?;
+        let (k, (from, to)) = x.image?;
+        (from..to).contains(&col).then_some((x.item, k))
     }
 
     /// 커서가 설 수 있는 맨 아래 화면 줄
