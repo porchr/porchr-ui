@@ -25,8 +25,9 @@
 //! # 투명: true면 테마의 바탕색(Normal의 bg)을 칠하지 않는다 (기본 false). "all"이면 떠 있는 창의 바탕(NormalFloat의 bg)도.
 //! # 창의 불투명도는 터미널이 정한다 (Ghostty background-opacity): 칠한 칸은 터미널이 투명하게 두지 않는다 (theme.rs)
 //! transparent = false
-//! # 대화 창 링크를 OSC 8 하이퍼링크로 (Ghostty는 마우스를 받는 동안 Cmd+Shift+클릭, 끄면 Cmd+클릭으로 연다): "auto"(기본, 터미널을 본다), "always", "never" (hyperlink.rs).
-//! # tmux 안에서는 tmux.conf에 `set -as terminal-features ',xterm-ghostty:hyperlinks'` 같은 줄이 있어야 바깥 터미널까지 간다
+//! # 대화 창 링크를 OSC 8 하이퍼링크로 (터미널이 연다. Ghostty는 마우스를 받는 동안 Cmd+Shift+클릭, 끄면 Cmd+클릭): "auto"(기본, 터미널을 본다),
+//! # "always", "never" (hyperlink.rs). tmux 안에서는 tmux.conf에 `set -as terminal-features ',xterm-ghostty:hyperlinks'` 같은 줄이 있어야
+//! # 바깥 터미널까지 간다. porchr-ui가 여는 링크 칸 클릭(`porchr.opt.mouselinks`, linkopen.rs)과 `gx`는 이 값과 상관없다
 //! hyperlinks = "auto"
 //! # 플러그인 그림(porchr.image, kitty graphics): "auto"(기본, 켤 때 터미널에 묻는다), "always"(묻지 않고 켠다), "never"(그리지 않는다:
 //! # 빈 상자) (graphics.rs). tmux 안에서는 tmux.conf에 `set -g allow-passthrough on`이 있어야 바깥 터미널까지 간다
