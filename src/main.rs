@@ -344,7 +344,9 @@ async fn main() -> Result<()> {
         !env("TMUX").is_empty(),
         if app.paste_events.is_on() { "on" } else if app.paste_events.usable { "focus" } else { "off" }
     ));
-    let result = run(&mut terminal, &mut app, notes, &mut keylog, keys).await;
+    let (quit_tx, quit_rx) = mpsc::unbounded_channel();
+    watch_signals(app.paste_events.off_handle(), quit_tx);
+    let result = run(&mut terminal, &mut app, notes, &mut keylog, keys, quit_rx).await;
     leave_images(&app.state.gfx);
     let off = app.paste_events.suspend();
     term_write(&off);
@@ -603,12 +605,35 @@ impl KeyReader {
     }
 }
 
+/// SIGHUP·SIGTERM을 UI 고리 밖(tokio 작업자 스레드)에서 받는다: 고리가 막혀 있어도(플러그인 반복, `$EDITOR`를 기다리는 중) 바깥 터미널에
+/// 남는 붙여넣기 이벤트 모드를 끈다. SIGHUP(패인·터미널이 닫힘)이면 켠 터미널에 바로 끄고 곧바로 끝낸다 (화면 되돌리기는 닫힌 tty라
+/// 하지 않는다). SIGTERM이면 고리에 끝내기를 보내고 (터미널이 살아 있어 화면을 되돌린다), 3초 안에 끝나지 않으면 끄고 끝낸다
+fn watch_signals(off: pasteevent::OffHandle, quit: mpsc::UnboundedSender<()>) {
+    use tokio::signal::unix::{signal, SignalKind};
+    let (Ok(mut hangup), Ok(mut terminate)) = (signal(SignalKind::hangup()), signal(SignalKind::terminate())) else { return };
+    tokio::spawn(async move {
+        tokio::select! {
+            _ = hangup.recv() => {
+                off.off_now();
+                std::process::exit(129);
+            }
+            _ = terminate.recv() => {
+                let _ = quit.send(());
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                off.off_now();
+                std::process::exit(143);
+            }
+        }
+    });
+}
+
 async fn run(
     terminal: &mut UiTerminal,
     app: &mut App,
     first: mpsc::Receiver<Notification>,
     keylog: &mut keylog::KeyLog,
     keys: termkeys::KeyMode,
+    mut quit: mpsc::UnboundedReceiver<()>,
 ) -> Result<()> {
     let (key_tx, mut key_rx) = mpsc::channel::<Input>(64);
     let reader = KeyReader::spawn(key_tx);
@@ -622,10 +647,6 @@ async fn run(
     let mut background = app.take_background();
     // 플러그인 작업(porchr.system)이 끝난 것
     let mut jobs = app.take_jobs();
-    // 패인·터미널이 닫혀(SIGHUP) 죽을 때도 붙여넣기 이벤트 모드를 끈다 (모드는 바깥 터미널에 남는다). SIGTERM은 끝내기와 같다
-    use tokio::signal::unix::{signal, SignalKind};
-    let mut hangup = signal(SignalKind::hangup())?;
-    let mut terminate = signal(SignalKind::terminate())?;
     loop {
         // 플러그인을 다시 읽었으면 새 Lua 상태의 작업을 받는다
         if app.take_reloaded() {
@@ -765,13 +786,8 @@ async fn run(
                     return Ok(());
                 }
             }
-            _ = hangup.recv() => {
-                // 패인이 닫혀 stdout은 더 가지 않는다: 켠 터미널의 tty에 바로 끄고 곧바로 끝낸다 (화면 되돌리기는 닫힌 tty에 쓴다)
-                let off = app.paste_events.hangup();
-                term_write(&off);
-                std::process::exit(129);
-            }
-            _ = terminate.recv() => return Ok(()),
+            // SIGTERM (watch_signals)
+            _ = quit.recv() => return Ok(()),
             _ = tick.tick() => {
                 app.tick();
                 let s = app.clip_tick(std::time::Instant::now());

@@ -254,13 +254,14 @@ impl Assembler {
 
     /// 지금 묶음이 깨졌다: 남은 글자를 그 끝이나 다음 묶음까지 버리고([`DISCARD_MAX`]까지), 받는 쪽에 알린다 (한 번)
     fn broke(&mut self, now: Instant, out: &mut Vec<Fed>) {
+        // 이미 버리는 중이면 버리기를 늘리지 않는다 (그 뒤 친 키마다 3초씩 늘어 글자 키가 사라지지 않게)
         if !self.skip {
             out.push(Fed::Broken);
+            self.since = Some(now);
         }
         self.body = String::new();
         self.esc = false;
         self.skip = true;
-        self.since = Some(now);
         self.st = St::Packet;
     }
 
@@ -300,14 +301,8 @@ impl Assembler {
         match &self.st {
             St::HeldEsc | St::Prefix(_) if held_long(self) => self.flush(&mut out),
             St::Packet if self.skip && !within(self.since, now, DISCARD_MAX) => self.reset_packet(),
-            St::Packet if !self.skip && !within(self.last, now, PACKET_STALL) => {
-                if busy {
-                    self.broke(now, &mut out);
-                } else {
-                    self.reset_packet();
-                    out.push(Fed::Broken);
-                }
-            }
+            // 전송이 열리기 전의 묶음(붙여넣기 이벤트의 첫 묶음: 암호가 든다)도 남은 글자가 늦게 오면 버린다
+            St::Packet if !self.skip && !within(self.last, now, PACKET_STALL) => self.broke(now, &mut out),
             _ => {}
         }
         out
@@ -696,6 +691,55 @@ pub trait Tmux {
 /// 사용자 tmux 서버에는 읽기만 하고, 클라이언트 tty에는 끄기 하나만 쓴다
 pub struct RealTmux;
 
+/// 클라이언트 tty에 바로 쓴다: 막히지 않게, 그 tty를 제어 터미널로 잡지 않게. tmux가 그 tty에 나눠 쓰는 이스케이프 사이에 끼면 드물게
+/// 화면 한 곳이 깨질 수 있다 (tmux가 다시 그리면 사라진다): passthrough가 닿지 않을 때만 쓴다
+pub fn write_tty(tty: &str, bytes: &[u8]) {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open(tty) {
+        let _ = f.write_all(bytes);
+    }
+}
+
+/// 신호(SIGHUP·SIGTERM)를 받는 쪽이 UI 고리를 거치지 않고 모드를 끄는 손잡이 (UI 고리가 막혀 있어도)
+#[derive(Clone, Default)]
+pub struct OffHandle(std::sync::Arc<std::sync::Mutex<OffState>>);
+
+#[derive(Default)]
+struct OffState {
+    on: bool,
+    tmux: bool,
+    ttys: Vec<String>,
+}
+
+impl OffHandle {
+    /// 켜져 있으면 끈다: tmux 안이면 켠 클라이언트 tty에 바로 (패인이 닫혀 passthrough는 가지 않는다), 밖이면 stdout으로
+    pub fn off_now(&self) {
+        let Ok(mut st) = self.0.lock() else { return };
+        if !st.on {
+            return;
+        }
+        st.on = false;
+        if st.tmux {
+            for tty in std::mem::take(&mut st.ttys) {
+                write_tty(&tty, MODE_OFF.as_bytes());
+            }
+        } else {
+            use std::io::Write;
+            let mut out = std::io::stdout();
+            let _ = out.write_all(MODE_OFF.as_bytes());
+            let _ = out.flush();
+        }
+    }
+
+    fn set(&self, on: bool, ttys: &[String]) {
+        if let Ok(mut st) = self.0.lock() {
+            st.on = on;
+            st.ttys = ttys.to_vec();
+        }
+    }
+}
+
 const PANE_FORMAT: &str = "#{focus-events}\t#{allow-passthrough}\t#{session_id}\t#{window_id}\t#{pane_active}\t#{window_active}\t#{session_attached}";
 
 pub fn parse_pane(v: &str) -> Option<PaneInfo> {
@@ -748,12 +792,7 @@ impl Tmux for RealTmux {
     }
 
     fn write_tty(&self, tty: &str, bytes: &[u8]) {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        // 막히지 않게, 그 tty를 제어 터미널로 잡지 않게
-        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open(tty) {
-            let _ = f.write_all(bytes);
-        }
+        write_tty(tty, bytes);
     }
 }
 
@@ -797,6 +836,8 @@ pub struct PasteEvents {
     next_id: u32,
     /// 진행 중인 읽기 (Cmd+V를 빨리 두 번 쳐도 하나씩)
     pub pending: Vec<Pending>,
+    /// 켜짐·켠 tty를 신호 쪽에 알린다
+    off: OffHandle,
 }
 
 /// 켠 뒤 다시 켜기까지 (옆 porchr-ui 패인의 끄기가 늦게 닿아도 되게)
@@ -815,7 +856,20 @@ impl PasteEvents {
             },
         };
         let focus = usable && tmux.is_some();
-        Self { usable, focus, tmux, on: false, focused, suspended: false, reassert: None, enabled_on: vec![], next_id: 0, pending: vec![] }
+        let off = OffHandle::default();
+        if let Ok(mut st) = off.0.lock() {
+            st.tmux = tmux.is_some();
+        }
+        Self { usable, focus, tmux, on: false, focused, suspended: false, reassert: None, enabled_on: vec![], next_id: 0, pending: vec![], off }
+    }
+
+    /// 신호를 받는 쪽에 줄 손잡이
+    pub fn off_handle(&self) -> OffHandle {
+        self.off.clone()
+    }
+
+    fn sync_off(&self) {
+        self.off.set(self.on, &self.enabled_on);
     }
 
     /// 켤 때: 환경을 보고 고른다
@@ -872,6 +926,7 @@ impl PasteEvents {
             }
         }
         self.on = true;
+        self.sync_off();
         self.wrap(MODE_ON)
     }
 
@@ -894,6 +949,7 @@ impl PasteEvents {
                 }
             }
         }
+        self.sync_off();
         self.wrap(MODE_OFF)
     }
 
@@ -933,20 +989,6 @@ impl PasteEvents {
             self.focused = t.pane().is_some_and(|p| p.active);
         }
         self.enable()
-    }
-
-    /// 패인이 닫혀 죽을 때(SIGHUP): passthrough는 더 가지 않으니 켠 터미널 tty에 바로 끈다. tmux 밖이면 쓸 것을 돌려준다
-    pub fn hangup(&mut self) -> String {
-        if !self.on {
-            return String::new();
-        }
-        self.on = false;
-        if let Some(t) = &self.tmux {
-            for tty in std::mem::take(&mut self.enabled_on) {
-                t.write_tty(&tty, MODE_OFF.as_bytes());
-            }
-        }
-        self.wrap(MODE_OFF)
     }
 
     /// 터미널이 클립보드 읽기를 막는다: 이 실행 동안 끈다 (그러면 Cmd+V는 다시 글로 온다)
@@ -1150,6 +1192,20 @@ mod tests {
         assert!(a.idle(now + Duration::from_millis(100), false).is_empty());
         assert!(a.holding(), "1초 안에는 기다린다");
         assert_eq!(a.idle(now + Duration::from_secs(2), false), vec![Fed::Broken], "멈춘 묶음은 버리고 받는 쪽에 알린다 (글자는 넘기지 않는다)");
+        // 전송이 열리기 전의 묶음(암호가 든 이벤트 첫 묶음)도 남은 글자가 늦게 오면 버린다
+        let late = now + Duration::from_millis(2500);
+        for e in keys_of("ZW5k\x1b\\", &[]) {
+            assert!(a.feed(e, late, false).is_empty(), "늦게 온 남은 글자·끝");
+        }
+        assert!(!a.holding(), "끝(ESC \\)이 오면 버리기를 그친다");
+        // 끝이 오지 않으면 3초 뒤 그친다
+        for e in keys_of("\x1b]5522;type=read:status=OK:pw=cA==", &[]) {
+            a.feed(e, now, false);
+        }
+        assert_eq!(a.idle(now + Duration::from_secs(2), false), vec![Fed::Broken]);
+        assert!(a.idle(now + Duration::from_secs(4), false).is_empty());
+        assert!(a.holding(), "버리기는 깨진 때부터 3초");
+        assert!(a.idle(now + Duration::from_secs(6), false).is_empty());
         assert!(!a.holding());
     }
 
@@ -1199,7 +1255,10 @@ mod tests {
         a.feed(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)), now, true);
         assert_eq!(a.feed(key('q', KeyModifiers::NONE), now, true), vec![Fed::Broken], "ESC + 다른 글자: 깨진 묶음, 글자는 버린다");
         assert!(a.feed(key('w', KeyModifiers::NONE), now + Duration::from_secs(1), true).is_empty());
-        assert_eq!(a.feed(key('e', KeyModifiers::NONE), now + Duration::from_secs(4), false), vec![Fed::Event(key('e', KeyModifiers::NONE))]);
+        // 버리는 중 친 Enter는 넘기고 버리기를 늘리지 않는다
+        let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(a.feed(enter.clone(), now + Duration::from_secs(2), false), vec![Fed::Event(enter)]);
+        assert_eq!(a.feed(key('e', KeyModifiers::NONE), now + Duration::from_millis(3500), false), vec![Fed::Event(key('e', KeyModifiers::NONE))]);
         assert!(!a.holding());
     }
 
@@ -1423,13 +1482,24 @@ mod tests {
         *t.clients.borrow_mut() = vec![client("/dev/ttys001", "$1", "@1"), client("/dev/ttys002", "$1", "@1")];
         assert_eq!(p.focus(true, now), crate::graphics::wrap_tmux(MODE_OFF));
         assert!(t.written.borrow().is_empty());
-        // 한 터미널로 켠 채 같은 터미널에서 다시 포커스: 목록은 하나 그대로, SIGHUP이면 그 tty에 바로
-        *t.clients.borrow_mut() = vec![client("/dev/ttys001", "$1", "@1")];
+        // 한 터미널로 켠 채 같은 터미널에서 다시 포커스: 목록은 하나 그대로. SIGHUP이면(신호 쪽 손잡이) 그 tty에 바로 (시험은 tty 대신 파일)
+        let d = crate::testdir::TestDir::new("paste-off");
+        let tty = d.join("tty");
+        std::fs::write(&tty, "").unwrap();
+        let tty = tty.display().to_string();
+        *t.clients.borrow_mut() = vec![client(&tty, "$1", "@1")];
         p.focus(true, now);
         p.focus(true, now);
-        assert_eq!(p.hangup(), crate::graphics::wrap_tmux(MODE_OFF));
-        assert_eq!(*t.written.borrow(), vec![("/dev/ttys001".to_string(), MODE_OFF.to_string())], "passthrough가 닿아도 패인이 닫혔으니 바로");
-        assert_eq!(p.hangup(), "", "꺼져 있으면 아무것도");
+        let h = p.off_handle();
+        h.off_now();
+        assert_eq!(std::fs::read_to_string(&tty).unwrap(), MODE_OFF, "passthrough가 닿아도 패인이 닫혔으니 바로, 한 번");
+        h.off_now();
+        assert_eq!(std::fs::read_to_string(&tty).unwrap(), MODE_OFF, "꺼져 있으면 아무것도");
+        // 끈 뒤에는 손잡이도 꺼져 있다
+        p.focus(true, now);
+        p.focus(false, now);
+        p.off_handle().off_now();
+        assert_eq!(std::fs::read_to_string(&tty).unwrap(), MODE_OFF);
         // 읽기를 막는 터미널(EPERM)로 쓰지 않게 돼도 포커스 알림은 켤 때 값 그대로 (에디터 앞에 끈다)
         p.focus(true, now);
         p.give_up();
