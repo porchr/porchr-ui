@@ -9,7 +9,7 @@
 //! - **어느 클릭을 (`Term`):** 마우스 보고(SGR)에는 Shift·Alt·Ctrl만 실리고 Cmd는 없다. macOS의 Ghostty·Warp는 Cmd+클릭이 그냥 클릭으로
 //!   오니 그냥 클릭도 연다 (Ghostty의 Cmd+Shift+클릭은 터미널이 열고 앱에 보내지 않아 두 번 열리지 않는다). 그 밖의 터미널은 Ctrl·Alt가
 //!   실린 클릭만 연다. 마우스를 받는 앱 위에서도 스스로 링크를 여는 터미널(VS Code 터미널)에서는 열지 않는다 (두 번 열린다).
-//!   tmux 안이면 누를 때 tmux 클라이언트의 터미널 이름(`client_termname`·`client_termtype`)으로 바깥 터미널을 본다
+//!   tmux 안이면 클릭할 때마다(뗄 때) tmux 클라이언트의 터미널 이름(`client_termname`·`client_termtype`)으로 바깥 터미널을 본다
 //! - **끄기:** `porchr.opt.mouselinks = false` (기본 true). `[ui] hyperlinks`(OSC 8 내보내기)와는 따로다
 
 use ratatui::crossterm::event::KeyModifiers;
@@ -23,7 +23,7 @@ pub enum Term {
     Modified,
     /// 열지 않는다 (터미널이 마우스를 받는 앱 위에서도 스스로 링크를 연다)
     Off,
-    /// tmux 안: 누를 때 tmux 클라이언트의 터미널로 정한다 ([`tmux_outer`])
+    /// tmux 안: 클릭할 때마다 tmux 클라이언트의 터미널로 정한다 ([`tmux_outer`])
     Tmux,
 }
 
@@ -56,7 +56,7 @@ pub fn tmux_outer(termname: &str, termtype: &str, macos: bool) -> Term {
     by_names(&[termname, termtype], macos)
 }
 
-/// tmux 안: 지금 이 창을 보는 tmux 클라이언트의 터미널로 정한다 (누를 때마다: 다른 터미널에서 다시 붙을 수 있다). 물을 수 없으면 Ctrl·Alt만
+/// tmux 안: 지금 이 창을 보는 tmux 클라이언트의 터미널로 정한다 (클릭할 때마다: 다른 터미널에서 다시 붙을 수 있다). 물을 수 없으면 Ctrl·Alt만
 pub fn ask_tmux(macos: bool) -> Term {
     let mut cmd = std::process::Command::new("tmux");
     cmd.arg("display-message").arg("-p");
@@ -103,7 +103,7 @@ mod tests {
         assert_eq!(detect(env(&[]), true), Term::Modified);
         // VS Code 터미널은 스스로 연다
         assert_eq!(detect(env(&[("TERM_PROGRAM", "vscode")]), true), Term::Off);
-        // tmux 안이면 누를 때 바깥 터미널을 묻는다
+        // tmux 안이면 클릭할 때마다 바깥 터미널을 묻는다
         assert_eq!(detect(env(&[("TERM_PROGRAM", "tmux"), ("TMUX", "/tmp/x,1,0")]), true), Term::Tmux);
         assert_eq!(detect(env(&[("TERM_PROGRAM", "ghostty"), ("TMUX", "/tmp/x,1,0")]), true), Term::Tmux, "TMUX가 있으면 tmux 안");
     }
