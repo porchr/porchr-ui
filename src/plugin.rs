@@ -7500,6 +7500,11 @@ mod code_sessions_tests;
 #[path = "code_keymap_tests.rs"]
 mod code_keymap_tests;
 
+/// 화면 묶음 porchr-code의 모델·effort·권한 모드 창(세션 spec)과 머리줄 spec 시험
+#[cfg(test)]
+#[path = "code_spec_tests.rs"]
+mod code_spec_tests;
+
 /// 화면 묶음 porchr-code의 보낸 글 찾기 창과 normal 조작의 보낸 글 키 시험 (porchr#26)
 #[cfg(test)]
 #[path = "code_history_tests.rs"]
