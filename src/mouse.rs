@@ -83,6 +83,8 @@ struct Drag {
     selecting: Option<bool>,
     /// 마지막 칸이 엔진 창 위·아래 밖이면 다음에 넘길 때 (놓거나 창 안으로 오면 None)
     scroll_due: Option<Instant>,
+    /// 누른 칸에서 끌어 옮겼다 (끌지 않은 한 번 누르기만 대화 창 그림 줄을 연다)
+    moved: bool,
 }
 
 /// 마우스 이벤트 하나 (App::handle_mouse가 처음 실행 창·확인 창·찾기 줄이 없을 때 부른다)
@@ -203,7 +205,7 @@ fn press(st: &mut UiState, mut plugin: Option<&mut PluginHost>, b: MouseButton, 
         if let Some(p) = plugin {
             effects.extend(p.mouse_lua(st, win, x, y, ev));
         }
-        st.mouse.drag = Some(Drag { win, last: (x, y), ev, lua: true, anchor: None, word: None, selecting: None, scroll_due: None });
+        st.mouse.drag = Some(Drag { win, last: (x, y), ev, lua: true, anchor: None, word: None, selecting: None, scroll_due: None, moved: false });
         return effects;
     }
     // 엔진 창 (대화 창·입력창·엔진의 최소판 답 고르기)
@@ -214,7 +216,7 @@ fn press(st: &mut UiState, mut plugin: Option<&mut PluginHost>, b: MouseButton, 
         return effects;
     }
     let Some(pos) = text_pos(st, win, x, y) else { return effects };
-    let mut drag = Drag { win, last: (x, y), ev, lua: false, anchor: Some(pin(st, win, pos)), word: None, selecting: None, scroll_due: None };
+    let mut drag = Drag { win, last: (x, y), ev, lua: false, anchor: Some(pin(st, win, pos)), word: None, selecting: None, scroll_due: None, moved: false };
     put_cursor(st, win, pos);
     if clicks >= 2 {
         let kind = if clicks == 2 { VisualKind::Char } else { VisualKind::Line };
@@ -331,6 +333,7 @@ fn drag(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16, now: 
         return vec![];
     }
     d.last = (x, y);
+    d.moved = true;
     if d.lua {
         st.mouse.drag = Some(d.clone());
         return match plugin {
@@ -438,6 +441,18 @@ fn release(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16) ->
     if d.win == WinName::TRANSCRIPT && !st.vi_normal && st.body.visual().is_none() {
         let end = st.body.text().len();
         st.body.jump_to(end);
+    }
+    // 대화 창 질문 밑 그림 줄을 끌지 않고 한 번 눌렀다: 화면 플러그인이 그 그림부터 보인다 (porchr#35). 누를 때가 아니라 뗄 때 (그 줄에서
+    // 시작한 끌어 고르기를 막지 않게). 그 줄은 장식뿐이라 두 번 누르기(낱말 고르기)를 기다리지 않는다
+    if d.win == WinName::TRANSCRIPT && !d.moved && d.ev.clicks == 1 && !st.body.is_empty() {
+        let at = screen_cell(st, WinName::TRANSCRIPT, x, y).and_then(|(row, _)| st.body.image_of_row(row));
+        if let Some((item, k)) = at {
+            st.view_images(item, k);
+            return match plugin {
+                Some(p) => p.mouse_component_calls(st),
+                None => vec![],
+            };
+        }
     }
     let Some(reg) = reg.filter(|r| !r.text.is_empty()) else { return vec![] };
     let text = reg.text.clone();

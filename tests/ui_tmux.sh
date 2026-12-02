@@ -4216,7 +4216,8 @@ text "l"; sleep 0.3; has "\[Image #1\] 16×16 png · 1/3 " || fail "normal 조�
 keys Right; wait_for "\[Image #2\] 8×4 png · 2/3 " || fail "normal 조작: →는 다음 그림"
 keys Escape; g_closed || fail "normal 조작: Esc로 갤러리를 닫는다"
 pass "갤러리: normal 조작은 고른 질문 블록의 Enter가 첫 그림부터, ←/→로 넘기고 Esc로 닫는다"
-keys C-c; keys C-c; wait_for "\[ui 끝남\]"
+# 갤러리를 닫으면 대화 창: Esc로 입력창에 가서 Ctrl+C 두 번
+keys Escape; keys C-c; keys C-c; wait_for "\[ui 끝남\]" || fail "normal 조작 나가기 (갤러리)"
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 

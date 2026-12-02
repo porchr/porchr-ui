@@ -152,7 +152,8 @@ fn theme_plugin_places_no_background() {
 }
 
 /// 질문에 붙인 그림 상자 (images.lua): 높이는 옵션 칸 수(기본 4), 폭은 그림 비율대로 (칸 크기를 모르면 1:2), 대화 창 폭의 1/3까지.
-/// 질문 블록이 상자 아래 끝까지 차지한다 (clear, 옵션 `clear = false`면 끈다).
+/// 질문 블록이 상자 아래 끝까지 차지한다 (clear, 옵션 `clear = false`면 끈다). 그 질문의 첫 그림 하나만 (porchr#35: 바로 앞 seq가 그림 조각인
+/// 그림 조각은 같은 질문의 둘째 뒤 그림).
 /// file:// 주소를 푼다. 그림을 그리지 않는 곳(시험은 none)에서는 놓지 않는다 (놓기는 화면 시험이 tmux 안에서 본다)
 #[test]
 fn prompt_image_boxes() {
@@ -216,14 +217,171 @@ fn prompt_image_boxes() {
     h.lua.load(r#"porchr.opt.prompt_images = nil"#).exec().unwrap();
     feed(&mut h, &mut st, "s", 3, EventBody::TurnRewound(porchr_proto::TurnRewound { prompt_seq: 1, text: "[Image #1] 무엇?".into() }));
     assert_eq!((count(&h), st.images.borrow().placements().count()), (0, 0), "되감은 턴의 상자는 치운다");
-    feed(&mut h, &mut st, "s", 5, img("Image #1"));
+    feed(&mut h, &mut st, "s", 6, img("Image #1"));
+    assert_eq!(count(&h), 1);
     st.session_id = "t".into();
     h.fire_ui(&mut st, Rect::new(0, 0, 80, 12));
     assert_eq!(count(&h), 0, "세션을 바꾸면 앞 세션 상자는 치운다");
-    for seq in [7, 8, 9] {
+    for seq in [7, 9, 11] {
         feed(&mut h, &mut st, "t", seq, img("Image #1"));
     }
     assert_eq!(count(&h), 2, "한도(시험은 2)를 넘으면 오래된 것부터 치운다");
     let anchors: Vec<_> = st.images.borrow().placements().map(|p| p.anchor).collect();
-    assert_eq!(anchors, vec![crate::image_api::Anchor::Seq(8), crate::image_api::Anchor::Seq(9)]);
+    assert_eq!(anchors, vec![crate::image_api::Anchor::Seq(9), crate::image_api::Anchor::Seq(11)]);
+    // 같은 질문의 둘째·셋째 그림 (seq가 앞 그림 조각에 이어진다): 상자를 놓지 않는다
+    feed(&mut h, &mut st, "t", 12, img("Image #2"));
+    feed(&mut h, &mut st, "t", 13, img("Image #3"));
+    let anchors: Vec<_> = st.images.borrow().placements().map(|p| p.anchor).collect();
+    assert_eq!(anchors, vec![crate::image_api::Anchor::Seq(9), crate::image_api::Anchor::Seq(11)], "질문의 첫 그림만");
+    // 다른 세션의 그림 조각이 끼어도 세션마다 센다
+    feed(&mut h, &mut st, "u", 14, img("Image #1"));
+    feed(&mut h, &mut st, "t", 15, img("Image #1"));
+    assert_eq!(st.images.borrow().placements().last().map(|p| p.anchor), Some(crate::image_api::Anchor::Seq(15)), "앞 seq가 그 세션의 그림 조각이 아니면 첫 그림");
+}
+
+/// 질문 그림 셋 (모두 16×8, 세션 폴더 images/ 대신 시험 폴더): 글 조각 seq 1, 그림 조각 2·3·4
+fn three_images(dir: &crate::testdir::TestDir) -> UiState {
+    let mut st = UiState::new("s".into(), "/".into(), None);
+    st.apply_event(&gallery_event(1, EventBody::UserMessageChunk(porchr_proto::ContentChunk::text("세 그림", None))));
+    for n in 1..=3u64 {
+        let pic = dir.join(&format!("{n}.png"));
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/plugins/image/pic.png"), &pic).unwrap();
+        let link = porchr_proto::ContentChunk {
+            content: porchr_proto::ContentBlock::ResourceLink(porchr_proto::ResourceLink { uri: format!("file://{}", pic.display()), name: format!("Image #{n}"), mime_type: Some("image/png".into()) }),
+            message_id: None,
+            meta: None,
+        };
+        st.apply_event(&gallery_event(n + 1, EventBody::UserMessageChunk(link)));
+    }
+    st
+}
+
+fn gallery_event(seq: u64, body: EventBody) -> porchr_proto::RawEvent {
+    let v = serde_json::to_value(porchr_proto::Event { seq, session_id: "s".into(), ts: seq, body }).unwrap();
+    serde_json::from_value(v).unwrap()
+}
+
+/// 갤러리 창 (gallery.lua의 current()): (몇째, 몇 개, 제목). 닫혀 있으면 None
+fn gallery(t: &super::code_lists_tests::T) -> Option<(u32, u32, String)> {
+    t.h.lua
+        .load(r#"local c = require("porchr_code.transcript.gallery").current(); if not c then return nil end; return { c.index, c.count, c.title }"#)
+        .eval::<Option<Table>>()
+        .unwrap()
+        .map(|c| (c.get(1).unwrap(), c.get(2).unwrap(), c.get(3).unwrap()))
+}
+
+/// 그리는 곳이라 친다 (시험의 그리는 길은 none: 전역이라 바꾸지 않고 플러그인이 보는 함수만)
+fn pretend_drawing(t: &super::code_lists_tests::T) {
+    t.h.lua.load(r#"porchr.image.support = function() return { mode = "tmux", under_text = false } end"#).exec().unwrap();
+}
+
+/// 화면 글이 처음 보이는 칸 (넓은 글자는 두 칸)
+fn text_cell(screen: &str, text: &str) -> (u16, u16) {
+    for (y, line) in screen.lines().enumerate() {
+        if let Some(i) = line.find(text) {
+            return (crate::wrap::str_width(&line[..i]) as u16, y as u16);
+        }
+    }
+    panic!("{text} 없음\n{screen}");
+}
+
+/// 왼쪽 단추로 누르고 뗀다 (끌지 않은 한 번 누르기)
+fn left_click(t: &mut super::code_lists_tests::T, (x, y): (u16, u16), now: std::time::Instant) {
+    use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind as K};
+    for kind in [K::Down(MouseButton::Left), K::Up(MouseButton::Left)] {
+        let ev = MouseEvent { kind, column: x, row: y, modifiers: KeyModifiers::NONE };
+        let e = crate::mouse::handle(&mut t.st, Some(&mut t.h), &ev, now);
+        t.effects.extend(e);
+        t.frame();
+    }
+}
+
+fn arrow(t: &mut super::code_lists_tests::T, code: KeyCode) {
+    t.key(KeyEvent::new(code, KeyModifiers::NONE));
+}
+
+/// 질문 그림 갤러리 (gallery.lua, porchr#35), porchr-nvim: 그림 줄을 끌지 않고 한 번 누르면 그 그림부터 떠 있는 창에 크게 (제목
+/// `[Image #2] 16×8 png · 2/3`, 창 글 칸에 contain으로 놓기, 포커스). ←/→·h/l로 넘기고 끝에서는 그대로, 넘기면 앞 그림은 놓는다.
+/// Esc·q로 닫으면 대화 창으로 (그림도 놓는다). 그림 줄에서 Enter면 그 그림부터, 질문 글 줄은 열지 않는다. 창 밖을 누르면 닫힌다
+#[test]
+fn gallery_opens_from_image_lines_nvim() {
+    let dir = crate::testdir::TestDir::new("code-gallery");
+    let mut t = super::code_lists_tests::T::new(true, None, three_images(&dir));
+    pretend_drawing(&t);
+    let scr = t.frame();
+    assert!(scr.contains("[Image #3] 16×8 png"), "{scr}");
+    let now = std::time::Instant::now();
+    left_click(&mut t, text_cell(&scr, "[Image #2]"), now);
+    assert_eq!(gallery(&t), Some((2, 3, "[Image #2] 16×8 png · 2/3".into())), "그림 줄을 누르면 그 그림부터");
+    assert_eq!(t.st.focus.name(), "image_gallery", "갤러리가 포커스를 받는다");
+    let placed = |t: &super::code_lists_tests::T| -> Vec<(String, crate::graphics::Fit)> {
+        t.st.images.borrow().placements().map(|p| (p.win.name().to_string(), p.fit)).collect()
+    };
+    assert_eq!(placed(&t), vec![("image_gallery".to_string(), crate::graphics::Fit::Contain)], "창 글 칸에 그 그림 하나 (대화 창 상자는 이 시험에서 놓지 않는다)");
+    let scr = t.frame();
+    assert!(scr.contains("[Image #2] 16×8 png · 2/3"), "제목: {scr}");
+    assert!(scr.contains("←/→ h/l 넘기기 · Esc 닫기"), "바닥 안내 (nvim 조작): {scr}");
+    t.press("l");
+    assert_eq!(gallery(&t).map(|g| g.0), Some(3), "l은 다음");
+    t.press("l");
+    assert_eq!(gallery(&t).map(|g| g.0), Some(3), "마지막에서는 그대로");
+    assert_eq!(placed(&t).len(), 1, "넘기면 앞 그림은 놓는다");
+    arrow(&mut t, KeyCode::Left);
+    t.press("h");
+    assert_eq!(gallery(&t).map(|g| g.0), Some(1), "← h는 앞");
+    t.press("h");
+    assert_eq!(gallery(&t).map(|g| g.0), Some(1), "첫 그림에서는 그대로");
+    arrow(&mut t, KeyCode::Right);
+    assert_eq!(gallery(&t).map(|g| g.0), Some(2), "→는 다음");
+    t.press("<Esc>");
+    assert_eq!(gallery(&t), None, "Esc로 닫는다");
+    assert!(placed(&t).is_empty(), "닫으면 그림을 놓는다");
+    assert_eq!(t.st.focus, WinName::TRANSCRIPT, "닫으면 대화 창으로");
+    // 누른 그림 줄에 글자 커서가 있다: j로 다음 그림 줄, Enter면 그 그림부터
+    t.press("j<CR>");
+    assert_eq!(gallery(&t).map(|g| (g.0, g.1)), Some((3, 3)), "그림 줄에서 Enter면 그 그림부터");
+    t.press("q");
+    assert_eq!(gallery(&t), None, "q로 닫는다");
+    t.press("kkk<CR>");
+    assert_eq!(gallery(&t), None, "질문 글 줄의 Enter는 열지 않는다");
+    let scr = t.frame();
+    left_click(&mut t, text_cell(&scr, "세 그림"), now + std::time::Duration::from_secs(1));
+    assert_eq!(gallery(&t), None, "질문 글 줄을 눌러도 열지 않는다");
+    // 창 밖을 누르면 (포커스가 나가면) 닫힌다
+    let scr = t.frame();
+    left_click(&mut t, text_cell(&scr, "[Image #1]"), now + std::time::Duration::from_secs(2));
+    assert_eq!(gallery(&t).map(|g| g.0), Some(1));
+    let bottom = t.ht - 1;
+    left_click(&mut t, (1, bottom), now + std::time::Duration::from_secs(3));
+    assert_eq!(gallery(&t), None, "창 밖을 누르면 닫힌다");
+}
+
+/// 갤러리, 모드 없는 조작(porchr-code keymap): 대화 창에서 고른 질문 블록의 Enter가 첫 그림부터, ←/→로 넘기고 h/l은 넘기지 않는다,
+/// Ctrl+O로도 닫는다 (고르기 창과 같다). 그림을 그리지 않는 곳이면 창 대신 그 질문의 그림 파일 경로를 알린다
+#[test]
+fn gallery_normal_style_and_without_drawing() {
+    let dir = crate::testdir::TestDir::new("code-gallery-normal");
+    let mut t = super::code_keymap_tests::normal(three_images(&dir));
+    pretend_drawing(&t);
+    t.press("<C-o>");
+    assert_eq!(t.st.focus, WinName::TRANSCRIPT);
+    t.press("g<CR>");
+    assert_eq!(gallery(&t).map(|g| (g.0, g.1)), Some((1, 3)), "고른 질문 블록의 Enter는 첫 그림부터");
+    let scr = t.frame();
+    assert!(scr.contains("←/→ 넘기기 · Esc 닫기"), "바닥 안내 (모드 없는 조작): {scr}");
+    t.press("l");
+    assert_eq!(gallery(&t).map(|g| g.0), Some(1), "모드 없는 조작에서 l은 넘기지 않는다");
+    arrow(&mut t, KeyCode::Right);
+    assert_eq!(gallery(&t).map(|g| g.0), Some(2));
+    t.press("<C-o>");
+    assert_eq!(gallery(&t), None, "Ctrl+O로도 닫는다");
+    // 그림을 그리지 않는 곳 (시험의 그리는 길 그대로 none)
+    let mut t = super::code_keymap_tests::normal(three_images(&dir));
+    t.press("<C-o>");
+    t.press("g<CR>");
+    assert_eq!(gallery(&t), None, "그리지 않는 곳이면 창을 열지 않는다");
+    let note = t.notices().into_iter().find(|n| n.contains("그림 파일")).expect("그림 파일 경로를 알린다");
+    for n in 1..=3 {
+        assert!(note.contains(&format!("[Image #{n}] {}", dir.join(&format!("{n}.png")).display())), "{note}");
+    }
 }

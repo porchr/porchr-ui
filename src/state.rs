@@ -1002,6 +1002,44 @@ impl UiState {
         self.refresh_gate_file();
     }
 
+    /// Enter(`block.toggle`)가 보일 질문 그림 (porchr#35): 글자 커서 대화 창이면 커서 줄이 그림 줄일 때 그 그림, 블록 단위 대화 창(모드 없는
+    /// 조작)이면 고른 질문 블록의 첫 그림. (블록, 몇째 그림)
+    fn shown_image(&self) -> Option<(usize, usize)> {
+        if self.body_cursor() {
+            return self.body.image_of_row(self.body.row_of(self.body.cursor()));
+        }
+        match self.transcript.items.get(self.selected) {
+            Some(Item::User { images, .. }) if !images.is_empty() => Some((self.selected, 0)),
+            _ => None,
+        }
+    }
+
+    /// 질문(블록 `item`)의 그림을 `index`째(0부터)부터 보인다 (porchr#35): 화면 플러그인 동작 `image.view{ seq, session, index, images }`.
+    /// 엔진은 그림을 크게 그리지 않는다: 등록한 플러그인이 없으면 그 그림 파일 경로를 알린다 ([`Self::component_call_missing`])
+    pub fn view_images(&mut self, item: usize, index: usize) {
+        let Some(Item::User { images, .. }) = self.transcript.items.get(item) else { return };
+        if index >= images.len() {
+            return;
+        }
+        let list: Vec<serde_json::Value> = images
+            .iter()
+            .map(|i| {
+                serde_json::json!({
+                    "name": i.name,
+                    "uri": i.uri,
+                    "path": i.path.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                    "mime": i.mime,
+                    "width": i.size.map(|s| s.0),
+                    "height": i.size.map(|s| s.1),
+                    "missing": i.missing,
+                })
+            })
+            .collect();
+        let seq = self.transcript.seqs.get(item).copied().unwrap_or(0);
+        let args = serde_json::json!({ "seq": seq, "session": self.session_id, "index": index + 1, "images": list });
+        self.component_calls.push(("image.view".into(), args, false));
+    }
+
     /// 고른 블록이 조율 도구 블록이고 가리키는 세션이 목록에 하나 있으면 그 세션 id
     fn tool_session_target(&self) -> Option<String> {
         let Some(Item::Tool(t)) = self.transcript.items.get(self.selected) else { return None };
@@ -1400,6 +1438,23 @@ impl UiState {
     /// 내장 키맵이 묶은 부품 동작을 등록한 화면 플러그인이 없다 (`--no-plugins`, 그 플러그인을 껐다)
     pub fn component_missing(&mut self, name: &str) {
         self.notify(t!("state.component_missing", name = name));
+    }
+
+    /// 엔진이 부른 부품 동작(`component_calls`)을 등록한 플러그인이 없다: 보통은 [`Self::component_missing`]. 질문 그림(`image.view`)은
+    /// 그 그림 파일 경로를 알린다 (그림을 크게 보일 플러그인이 없어도 파일을 찾아 열 수 있게)
+    pub fn component_call_missing(&mut self, name: &str, args: &serde_json::Value) {
+        if name != "image.view" {
+            return self.component_missing(name);
+        }
+        let at = args["index"].as_u64().unwrap_or(1).saturating_sub(1) as usize;
+        let Some(img) = args["images"].get(at) else { return };
+        let label = img["name"].as_str().unwrap_or_default();
+        let path = img["path"].as_str().or(img["uri"].as_str()).unwrap_or_default();
+        if img["missing"].as_bool() == Some(true) {
+            self.notify(t!("state.image_path_missing", name = label, path = path));
+        } else {
+            self.notify(t!("state.image_path", name = label, path = path));
+        }
     }
 
     /// 내장 키맵의 앞부분: 흐린 글 Tab, 자동완성 메뉴, 입력창 글자는 여기서 하고, 남은 동작(엔진 동작이나 부품 동작 이름)을 돌려준다.
@@ -2167,6 +2222,12 @@ impl UiState {
             {
                 if let Some(crate::model::Cover::Head(k)) = self.tool_cover().get(self.selected).copied() {
                     self.reveal_run(self.selected, k);
+                }
+            }
+            // 질문 밑 그림 줄 (블록 단위면 그림이 붙은 질문 블록): 화면 플러그인이 그 그림부터 보인다 (porchr#35)
+            Action::BlockToggle if self.shown_image().is_some() => {
+                if let Some((item, k)) = self.shown_image() {
+                    self.view_images(item, k);
                 }
             }
             // `/clear` 이어짐 줄, 받은 글·끝 보고 줄 (보낸 세션): 그 세션으로

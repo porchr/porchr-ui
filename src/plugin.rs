@@ -1363,7 +1363,7 @@ impl PluginHost {
                     }
                     effects.extend(more);
                 }
-                None if !quiet => st.component_missing(&name),
+                None if !quiet => st.component_call_missing(&name, &args),
                 None => {}
             }
         }
@@ -2872,6 +2872,11 @@ impl PluginHost {
     #[cfg(test)]
     pub fn mouse_click(&mut self, st: &mut UiState, win: WinName, x: u16, y: u16) -> Vec<Effect> {
         self.mouse_lua(st, win, x, y, crate::mouse::MouseEv::LEFT_PRESS)
+    }
+
+    /// 엔진 창을 눌러 쌓인 부품 동작(대화 창 그림 줄 → `image.view`)을 지금 사용자 입력으로 부른다: 연 창이 포커스를 받는다
+    pub fn mouse_component_calls(&mut self, st: &mut UiState) -> Vec<Effect> {
+        self.as_user(st, |h, st| h.run_component_calls(st))
     }
 
     /// 사용자의 마우스로 플러그인을 부른다: 그동안은 키를 누른 것과 같다 (답 창 플러그인의 답을 받는다, ask_api.rs)

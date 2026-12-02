@@ -1965,6 +1965,9 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize
         }
         // 앞 2칸은 블록 여백(고른 블록의 ▌)이다
         b.row(&r.content(), r.deco + 2, r.joint.as_deref(), *owner);
+        if let Some(k) = r.image {
+            b.mark_image(k);
+        }
     }
     // 본문 커서가 맨 아래 줄이면 새 글을 따라간다 (고르는 중이 아닐 때. 입력창에 있는 동안에도)
     let follow = s.body.visual().is_none();
@@ -2644,7 +2647,7 @@ fn styled_lines(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
 
 /// 장식 없이 폭에 맞춰 나눈 줄 (감긴 줄은 버린 글을 기억한다: 본문 버퍼가 다시 잇는다)
 fn styled_rows(text: &str, width: usize, style: Style) -> Vec<ScreenRow> {
-    wrap_joints(text, width).into_iter().map(|(l, joint)| ScreenRow { line: Line::styled(l, style), deco: 0, joint, links: vec![] }).collect()
+    wrap_joints(text, width).into_iter().map(|(l, joint)| ScreenRow { line: Line::styled(l, style), deco: 0, joint, links: vec![], image: None }).collect()
 }
 
 /// 첫 줄에 머리표를 붙이고, 다음 줄은 같은 폭만큼 들여 쓴다
@@ -2666,7 +2669,7 @@ fn head_rows(head: Vec<Span<'static>>, text: &str, width: usize, style: Style) -
         .map(|(l, joint)| {
             let mut spans = head.take().unwrap_or_else(|| vec![Span::raw(" ".repeat(pw))]);
             spans.push(Span::styled(l, style));
-            ScreenRow { line: Line::from(spans), deco: pw, joint, links: vec![] }
+            ScreenRow { line: Line::from(spans), deco: pw, joint, links: vec![], image: None }
         })
         .collect()
 }
@@ -3192,10 +3195,13 @@ fn user_rows(text: &str, images: &[crate::model::UserImage], width: usize, cx: &
     let head = marker(cx, width, || serde_json::json!({ "block": "user" }), "❯ ", hl(Hl::UserPromptMark), Some(Hl::UserPromptMark.name()), None);
     let mw = spans_width(&head);
     let mut rows = head_rows(head, text, width, hl(Hl::UserPrompt));
-    // 붙인 그림마다 한 줄 (그림 자체는 화면 플러그인이 그림 상자로 놓는다). porchr가 만든 줄이라 장식이다: 찾기·복사에 걸리지 않는다
-    for i in images {
+    // 붙인 그림마다 한 줄 (그림 자체는 화면 플러그인이 그림 상자로 놓는다). porchr가 만든 줄이라 장식이다: 찾기·복사에 걸리지 않는다.
+    // 그 줄을 누르거나 그 줄에서 Enter(`block.toggle`)면 화면 플러그인의 `image.view` (porchr#35, state.rs `view_images`)
+    for (k, i) in images.iter().enumerate() {
         let spans = vec![Span::raw(" ".repeat(mw)), Span::styled(user_image_line(i), dim())];
-        rows.push(ScreenRow::new(Line::from(truncate_spans(spans, width)), width));
+        let mut r = ScreenRow::new(Line::from(truncate_spans(spans, width)), width);
+        r.image = Some(k);
+        rows.push(r);
     }
     rows.into_iter()
         .map(|mut r| {
