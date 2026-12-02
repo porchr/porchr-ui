@@ -49,6 +49,7 @@
 #       마우스(porchr-ui#11: 클릭 커서·끌어 고르기 VISUAL과 normal 조작의 놓을 때 복사·두 번 낱말·세 번 줄·바퀴 포커스와 세 줄·고르기 창 밖·on_click 단추·트리 두 번 열기)
 #       tmux 안 글 아래 그림(porchr-ui#21: 빈 칸 하나의 닻 자리 글자, 창 글은 그대로, 덮이면 닻이 옮음, 치우면 없음, never)
 #       화면 배경(porchr#36: 플러그인 화면 배경의 닻·창 글은 그대로·치우기, 설정 파일 [ui.background]가 플러그인을 이긴다·설정만으로도, 모르는 값은 알림)
+#       Claude Code 로그인(porchr#6: Space al·Ctrl+X L로 화면을 넘겨 porchr login, Enter로 돌아오기, 0이 아니면 알림)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -188,11 +189,13 @@ PY
 # UI가 끝나도 화면을 읽을 수 있게 끝난 뒤 잠깐 남겨 둔다
 # 시험 창 높이는 대화 창 위 여백(porchr.opt.transcript_padding_top, 기본 1)만큼, 그리고 진행 줄 위 빈 줄(porchr#8)만큼 두 줄 높다:
 # 장면의 대화 창 높이는 둘 다 없던 때와 같다 (2026-11-14 여백 기본값을 1로, 2026-11-18 진행 줄 위 빈 줄). 여백 자체는 아래 "대화 창 위 여백"
-# 장면과 단위 시험이, 빈 줄은 "대화 창 모양" 장면이 본다
+# 장면과 단위 시험이, 빈 줄은 "대화 창 모양" 장면이 본다.
+# 패인의 sh는 porchr-ui와 같은 프로세스 그룹이다 (작업 제어가 없다): 화면을 넘긴 동안(cooked 모드)의 Ctrl+C가 sh도 끄지 않게 trap을 건다
+# (무시가 아니라 처리기라 exec한 porchr-ui와 그 자식은 기본 처리 그대로다. 사용자의 셸은 porchr-ui를 따로 작업으로 띄운다)
 ui() {
   "${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
   "${TM[@]}" new-session -d -s ui -x 100 -y 36 -c "$SANDBOX" \
-    "env PATH='$PATH' VISUAL='$TMP/fake-editor.sh' EDITOR='$TMP/fake-editor.sh' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' ${UI_ENV:-} '$UI' $*; echo '[ui 끝남]'; sleep 60"
+    "trap : INT; env PATH='$PATH' VISUAL='$TMP/fake-editor.sh' EDITOR='$TMP/fake-editor.sh' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' ${UI_ENV:-} '$UI' $*; echo '[ui 끝남]'; sleep 60"
   wait_header || fail "UI가 떠야 한다 (머리줄)"
 }
 
@@ -4449,6 +4452,89 @@ grep -q "clip-read id=porchr5" "$CVLOG" && fail "입력창이 아니면 그림�
 pass "Cmd+V 붙여넣기 이벤트: 입력창이 아닌 곳의 그림은 읽지 않고 알린다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 grep -q "$(printf pw-one | base64)" "$CVLOG" && fail "키 기록에 일회 암호를 남기지 않는다"
+"$BIN" stop > /dev/null
+
+# --- Claude Code 로그인 (porchr#6): porchr-nvim Space al·normal 조작 Ctrl+X L은 $EDITOR처럼 화면과 키를 넘겨 `porchr login`(Claude Code의
+#     `claude auth login`)을 돌리고, 끝나면 Enter를 기다렸다가(claude가 쓴 글을 읽게) porchr-ui로 돌아온다. 0이 아니면 알린다. 입력창 글은 그대로.
+#     가짜 claude는 auth login이면 받은 인자를 쓰고 한 줄을 읽어 fail이면 1로 끝난다 ---
+LG_ARGV="$TMP/argv-login.log"; : > "$LG_ARGV"
+# 화면을 넘긴 동안의 화면(대체 화면 밖)에는 앞 로그인의 글이 남는다: 가짜 claude의 첫 줄·돌아가기 안내가 맨 끝 줄인지로 본다
+last_is() { for _ in $(seq 1 100); do screen | grep -v '^ *$' | tail -1 | grep -q -- "$1" && return 0; sleep 0.1; done; return 1; }
+back_prompt() { last_is "Enter를 누르면 porchr-ui로 돌아간다"; }
+printf "$KO" > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+LGS="$("$BIN" new --cwd "$SANDBOX")"
+UI_ENV="PORCHR_FAKE_ARGV_LOG='$LG_ARGV'"
+# 키 밖(플러그인 타이머)에서 부른 agent.login도 화면을 넘긴다: 사용자 init.lua의 Q가 타이머로 부른다
+printf 'porchr.keymap.set("normal", "Q", function() porchr.timer.start(50, function() porchr.action("agent.login") end) end)\n' > "$TMP/init.lua"
+ui "$LGS" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (로그인)"
+keys i; text "쓰던 글"; keys Escape; sleep 0.2
+keys Space; text "al"
+last_is "FAKE-LOGIN \[\]" || fail "Space al로 화면을 넘겨 porchr login (claude auth login, 더한 인자 없음)"
+has "입력 · NORMAL" && fail "로그인이 도는 동안은 porchr-ui 화면이 아니다"
+text "ok"; keys Enter
+wait_for "Login successful\." || fail "claude가 쓴 글이 그대로 보인다"
+back_prompt || fail "끝나면 Enter를 기다린다 (claude가 쓴 글을 읽게)"
+sleep 0.3; has "입력 · NORMAL" && fail "Enter 전에는 돌아가지 않는다"
+keys Enter
+wait_for "입력 · NORMAL" || fail "Enter로 porchr-ui에 돌아온다"
+has "│쓰던 글" || fail "입력창 글은 그대로"
+[ "$(tail -1 "$LG_ARGV")" = '["auth", "login"]' ] || fail "claude에 auth login만: $(tail -1 "$LG_ARGV")"
+text "A!"; keys Escape
+wait_for "│쓰던 글!" || fail "돌아오면 키는 다시 porchr-ui로"
+keys Space; text "al"
+last_is "FAKE-LOGIN \[\]" || fail "다시 Space al"
+text "fail"; keys Enter
+back_prompt || fail "실패해도 Enter를 기다린다"
+has "Login failed\." || fail "claude의 표준 에러도 그대로"
+keys Enter
+wait_for "porchr login이 1(으)로 끝났다" || fail "0이 아니면 알린다"
+# 로그인이 터미널을 raw 모드로 두고 끝나면(끊긴 전체 화면 프롬프트처럼) Enter가 \r로 와 안내가 줄을 못 읽는다: 넘길 때의 모드로 되돌린다
+keys Space; text "al"
+last_is "FAKE-LOGIN \[\]" || fail "raw 볼 Space al"
+text "raw"; keys Enter
+back_prompt || fail "raw 모드로 두고 끝나도 Enter를 기다린다"
+keys Enter
+wait_for "입력 · NORMAL" || fail "로그인이 raw 모드로 두고 끝나도 넘길 때의 모드로 되돌려 Enter로 돌아온다"
+pass "로그인 (porchr-nvim): Space al로 화면·키를 넘겨 porchr login, claude 글 그대로, Enter로 돌아온다, 입력창 글 그대로, 0이 아니면 알림, raw 모드로 끝나도 되돌린다"
+# Ctrl+C: 화면을 넘긴 터미널은 cooked 모드라 SIGINT가 프로세스 그룹 전부에 간다. 로그인(가짜 claude, python)만 끝나고 porchr-ui는 남는다.
+# Enter를 기다리는 동안의 Ctrl+C도 porchr-ui를 끄지 않는다
+keys Space; text "al"
+last_is "FAKE-LOGIN \[\]" || fail "Ctrl+C 볼 Space al"
+keys C-c
+back_prompt || fail "Ctrl+C는 로그인만 끝낸다 (porchr-ui는 남아 Enter를 기다린다)"
+has "KeyboardInterrupt" || fail "Ctrl+C는 로그인(가짜 claude)에 간다"
+keys C-c; sleep 0.5
+has "\[ui 끝남\]" && fail "Enter를 기다리는 동안의 Ctrl+C도 porchr-ui를 끄지 않는다"
+back_prompt || fail "Ctrl+C 뒤에도 Enter를 기다린다"
+keys Enter
+wait_for "porchr login이 신호로 끝났다" || fail "신호로 끝나면 알린다"
+has "│쓰던 글" || fail "Ctrl+C 뒤에도 입력창 글은 그대로"
+pass "로그인 (porchr-nvim): Ctrl+C는 로그인만 끝내고(porchr-ui는 SIGINT를 무시) 신호로 끝났다고 알린다, Enter 기다리는 동안의 Ctrl+C도"
+keys Q
+last_is "FAKE-LOGIN \[\]" || fail "플러그인 타이머에서 부른 agent.login도 화면을 넘긴다"
+text "ok"; keys Enter
+back_prompt || fail "타이머에서 부른 로그인도 Enter를 기다린다"
+keys Enter
+wait_for "입력 · NORMAL" || fail "타이머에서 부른 로그인에서도 돌아온다"
+rm "$TMP/init.lua"
+pass "로그인: 키 밖(플러그인 타이머)에서 부른 agent.login도 화면을 넘긴다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "로그인에서 돌아온 뒤 Space qq로 나간다"
+printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n' > "$PORCHR_CONFIG"
+ui "$LGS"
+UI_ENV=""
+wait_for "┌ 입력 ─" || fail "normal 조작 (로그인)"
+keys C-x; text "L"
+last_is "FAKE-LOGIN \[\]" || fail "normal 조작 Ctrl+X L로 porchr login"
+text "ok"; keys Enter
+back_prompt || fail "normal 조작: 끝나면 Enter를 기다린다"
+keys Enter
+wait_for "┌ 입력 ─" || fail "normal 조작: Enter로 돌아온다"
+has "porchr login이" && fail "0으로 끝나면 알리지 않는다"
+pass "로그인 (normal 조작): Ctrl+X L로 porchr login, Enter로 돌아온다, 0이면 알림 없음"
+keys C-x; keys C-c; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 
 UI_TMUX_PASSED=1

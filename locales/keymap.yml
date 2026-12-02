@@ -387,6 +387,9 @@ keymap.mark_prev_line:
 keymap.editor_open:
   en: "Edit in editor"
   ko: "에디터로 편집"
+keymap.agent_login:
+  en: "Log in to the agent CLI (porchr login)"
+  ko: "에이전트 CLI 로그인 (porchr login)"
 keymap.paste_image:
   en: "Paste image from clipboard"
   ko: "클립보드 그림 붙이기"
