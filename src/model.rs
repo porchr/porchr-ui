@@ -1208,19 +1208,27 @@ impl Transcript {
             EventBody::AgentSessionAdopted(a) => self.items.push(Item::Adopted(a.clone())),
             EventBody::PriorConversation(p) => self.items.push(Item::Prior(PriorItem { ev: p.clone(), collapsed: true })),
             EventBody::SessionForked(f) => self.items.push(Item::Forked { from: f.forked_from.clone(), to: f.forked_to.clone() }),
-            // spec: 결과는 아직 결과가 없는 가장 최근 바꾼 줄에 붙인다 (턴 끝에 보낸 것은 그 사이 다른 블록이 있다)
+            // spec: 결과는 아직 결과가 없는 가장 최근 바꾼 줄에 붙인다 (턴 끝에 보낸 것은 그 사이 다른 블록이 있다). 그 줄이 턴 끝에 보낸
+            // 것이면 결과 없는 다른 턴 끝 줄에도 붙인다: 한 턴에 여러 번 바꾸면 코어가 합쳐 한 번 보내고 결과도 한 번이다
             EventBody::AgentSpec(c) => {
-                use porchr_proto::SpecPhase;
-                let open = (c.phase != SpecPhase::Requested)
+                use porchr_proto::{SpecDelivery, SpecPhase};
+                let open = |x: &SpecItem| x.req.phase == SpecPhase::Requested && x.outcome.is_none();
+                let latest = (c.phase != SpecPhase::Requested)
                     .then(|| {
-                        self.items.iter_mut().rev().find_map(|i| match i {
-                            Item::Spec(x) if x.req.phase == SpecPhase::Requested && x.outcome.is_none() => Some(x),
-                            _ => None,
-                        })
+                        self.items.iter().rposition(|i| matches!(i, Item::Spec(x) if open(x)))
                     })
                     .flatten();
-                match open {
-                    Some(x) => x.outcome = Some(c.clone()),
+                match latest {
+                    Some(at) => {
+                        let turn_end = matches!(&self.items[at], Item::Spec(x) if x.req.delivery == Some(SpecDelivery::TurnEnd));
+                        for (k, i) in self.items.iter_mut().enumerate() {
+                            if let Item::Spec(x) = i {
+                                if open(x) && (k == at || (turn_end && x.req.delivery == Some(SpecDelivery::TurnEnd))) {
+                                    x.outcome = Some(c.clone());
+                                }
+                            }
+                        }
+                    }
                     None => self.items.push(Item::Spec(SpecItem { req: c.clone(), outcome: None })),
                 }
             }

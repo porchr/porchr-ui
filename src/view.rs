@@ -5661,6 +5661,16 @@ pub(crate) mod tests {
         assert_eq!(t.items.len(), 5);
         assert_eq!(line(&t), ("모델 → Opus 5.5 · Claude Code가 알린 값 모델 m".to_string(), true));
         assert!(item_source(t.items.last().unwrap(), "/").is_none(), "원문은 보이는 글");
+        // 한 턴에 두 번 바꾸면 코어가 합쳐 턴 끝에 한 번 보내고 결과도 한 번: 열린 턴 끝 줄 모두에 붙는다
+        let mut t = crate::model::Transcript::default();
+        push(&mut t, AgentSpecChanged { delivery: Some(SpecDelivery::TurnEnd), ..ev(SpecPhase::Requested, v(Some("opus"), None)) });
+        push(&mut t, AgentSpecChanged { delivery: Some(SpecDelivery::TurnEnd), ..ev(SpecPhase::Requested, v(None, Some("low"))) });
+        push(&mut t, AgentSpecChanged { reported: Some(v(Some("claude-opus-5-5"), Some("low"))), ..ev(SpecPhase::Applied, v(Some("opus"), Some("low"))) });
+        let texts: Vec<String> = t.items.iter().map(|i| match i {
+            Item::Spec(sp) => spec_text(sp, &cx).0,
+            other => panic!("{other:?}"),
+        }).collect();
+        assert_eq!(texts, ["모델 → Opus 5.5 (사용자, 턴 끝에 보냄)", "effort → low (사용자, 턴 끝에 보냄)"], "앞 줄이 \"턴 끝에 바뀜\"으로 남지 않는다");
     }
 
     #[test]
