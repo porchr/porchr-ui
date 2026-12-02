@@ -119,7 +119,7 @@ porchr ui [SESSION] [OPTIONS]
 - **단어 키:** 입력창에서 Alt+← / Alt+B는 단어 처음(`motion.word_prev`), Alt+→ / Alt+F는 단어 끝 뒤(`motion.word_end_after`, 셸·macOS의 Option+→. 단어 갈래는 nvim과 같다. 글을 받지 않는 모드와 대화 창에서는 `e`). Ghostty는 Option+← →를 기본 키(`alt+arrow_left=esc:b`)로 Alt+B·Alt+F로 보내고, Option+B·F는 `macos-option-as-alt`를 켰을 때 Alt로 온다. 플러그인이 내장 전역 키를 꺼도 이 키는 남는다
 - `porchr.opt.normal_after_submit` (기본 false): 글을 받는 모드(INSERT)에서 보내고 코어가 받으면 normal로 (턴이 도는 중이라 못 보냈으면 그대로). `porchr.opt.autoindent`·`porchr.opt.shiftwidth`: nvim autoindent·smarttab 같은 들여쓰기
 - **`$EDITOR`:** `editor.open`은 입력창 글을 `$VISUAL`·`$EDITOR`(없으면 nvim, vi)로 편집한다. 화면과 키 읽기를 넘겨주고 그동안 코어 이벤트는 계속 받는다. 편집기가 0으로 끝나면 입력창 글이 바뀐다 (실행 취소 한 번, 보내지 않는다). 코드: `src/editor.rs`, `src/main.rs`의 `external_editor`
-- **질문에 그림 (Claude Code처럼):** 그림 파일 경로를 붙여 넣거나 터미널에 파일을 끌어 놓으면(경로를 붙여 넣는다) 입력창에 경로 대신 `[Image #1]` (PNG·JPEG·GIF·WebP). `input.paste_image`는 클립보드 그림을 붙인다 (porchr-nvim INSERT `Alt+v`, porchr-code normal 조작 `Ctrl+V`. macOS `osascript`, Linux `wl-paste`·`xclip`). 보내면 친 글 그대로와 그 뒤에 자리 글이 남은 그림이 간다 (`[Image #1]`을 지우면 그 그림은 가지 않는다). 코어는 그림을 세션 폴더(`images/`)에 두고, 대화 창은 질문 밑에 그림마다 한 줄 (`[Image #1] 16×16 png`, porchr-code는 옆에 그림도). 자세한 것은 [플러그인 API](docs/plugin-api.ko.md) ("입력창 그림"). 코드: `src/attach.rs`
+- **질문에 그림 (Claude Code처럼):** 그림 파일 경로를 붙여 넣거나 터미널에 파일을 끌어 놓으면(경로를 붙여 넣는다) 입력창에 경로 대신 `[Image #1]` (PNG·JPEG·GIF·WebP). `input.paste_image`는 클립보드 그림을 붙인다 (porchr-nvim INSERT `Alt+v`, porchr-code normal 조작 `Ctrl+V`. macOS `osascript`, Linux `wl-paste`·`xclip`). **Cmd+V(터미널 붙여넣기)로도 붙는다:** 터미널이 붙여넣기 이벤트(kitty clipboard protocol, OSC 5522: Ghostty 1.4.0 이상, kitty)를 하면 porchr-ui가 켜 두고, Cmd+V 때 클립보드에 무엇이 있는지 받아 글 대신 필요한 것만 터미널에서 읽는다. 글이 있으면 글 (지금 붙여넣기와 같다), Finder에서 복사한 파일이면 파일마다 `[Image #N]` (그림 파일이 아니면 경로 글), 글 없이 그림만 있으면(화면 갈무리) `[Image #N]`. 터미널을 거쳐 읽으니 SSH로 붙어도 된다. 그림은 입력창에서만, TIFF뿐인 그림은 보낼 수 없어 알린다 (클립보드 그림 키는 macOS가 PNG로 바꿔 읽는다). 큰 그림은 받는 동안 알림. 읽을 때마다 터미널이 그 붙여넣기에만 쓰는 일회 암호를 싣는다: Ghostty `clipboard-read = ask`(기본)여도 묻지 않는다. 터미널이 클립보드 읽기를 막으면(`clipboard-read = deny`) 그 실행 동안 끄고 Cmd+V는 전처럼 글로 온다. tmux 안에서는 "tmux에서"의 한 줄이 든다. 보내면 친 글 그대로와 그 뒤에 자리 글이 남은 그림이 간다 (`[Image #1]`을 지우면 그 그림은 가지 않는다). 코어는 그림을 세션 폴더(`images/`)에 두고, 대화 창은 질문 밑에 그림마다 한 줄 (`[Image #1] 16×16 png`, porchr-code는 옆에 그림도). 자세한 것은 [플러그인 API](docs/plugin-api.ko.md) ("입력창 그림"). 코드: `src/attach.rs`
 
 ### 답 창
 
@@ -307,6 +307,12 @@ porchr-ui는 tmux 설정을 고치지 않는다. 기본값 tmux(설정 없는 tm
   ```
   다른 터미널은 그 `TERM`(tmux 밖에서 `echo $TERM`)으로. 클라이언트가 붙을 때 적용되니 떼었다가 다시 붙는다. 이 줄이 없으면 링크 열기는 터미널이 화면 글에서 주소를 스스로 찾는 곳만 된다 (Ghostty `link-url`): 링크 글, 두 줄로 나뉜 주소, 표 안 링크는 안 된다. tmux 안의 Claude Code도 같다
 - **`[ui] notify = "osc9"`·`"osc777"`, SSH로 붙었을 때의 복사(OSC 52):** tmux를 지나가야 해서 `set -g allow-passthrough on`이 필요하다 (기본은 off라 조용히 사라진다). 이 컴퓨터에서의 복사는 `pbcopy`라 tmux와 상관없다
+- **Cmd+V로 화면 갈무리 붙이기 (붙여넣기 이벤트, OSC 5522):** 이 모드는 바깥 터미널 창 하나에 걸린다. 켜 둔 동안에는 같은 창의 다른 tmux 패인(셸·nvim)에서 친 Cmd+V도 이벤트가 되어 그 패인에 글자로 들어가므로, porchr-ui는 제 패인에 포커스가 있는 동안만 켜고 떠나면 끈다. 그래서 tmux가 패인에 포커스 알림을 보내야 한다 (기본은 꺼져 있어 패인·창을 바꿔도 알리지 않는다):
+  ```
+  set -g focus-events on
+  set -g allow-passthrough on
+  ```
+  모드와 읽기는 passthrough로 바깥 터미널에 간다 (`on`이나 `all`). 켤 때 이 두 줄을 읽으니 바꾸면 porchr-ui를 다시 띄운다. 없으면 Cmd+V는 전처럼 글만이고 화면 갈무리는 클립보드 그림 키로 붙인다. 떠날 때 passthrough가 닿지 않는 터미널(떼어 낸 클라이언트, 다른 세션으로 옮긴 클라이언트, `on`에서 다른 창으로 옮긴 클라이언트: tmux가 그 클라이언트에는 보내지 않는다)에는 porchr-ui가 그 클라이언트의 tty에 끄기 하나를 바로 쓴다. porchr-ui가 죽어서(`kill -9`) 끄지 못했으면 그 창에서 `reset`이나 `printf '\e[?5522l'`
 - **플러그인 그림(`porchr.image`):** 그림 자료가 tmux를 지나가야 해서 `set -g allow-passthrough on`(또는 `all`)이 필요하고, 바깥 터미널이 유니코드 자리 글자를 그려야 한다 (Ghostty 1.4.0 이상, kitty 0.28.0 이상). `on`이면 숨은 패인이, 둘 다 copy-mode 중인 패인이 보낸 것을 tmux가 버려서, porchr-ui는 그 패인이 보낼 수 있을 때 그림을 보내고 다른 터미널에서 붙으면 다시 보낸다. 글 아래 그림(배경)은 porchr-ui가 제 화면의 빈 자리에 쓴 보이지 않는 자리 글자 한 칸(닻)에 매달린다: 바깥 터미널은 그 칸이 화면에 있을 때만 그림을 그리니, 창 바꾸기·떼기와 붙기·패인 옮기기 때 그 칸과 같이 사라지고 돌아온다 (porchr-ui가 따로 지우지 않는다). 그래서:
   - 바깥 터미널이 상대 놓기를 알아야 한다 (Ghostty 1.4.0 이상, kitty 0.31.0 이상). kitty 0.28~0.30은 글 위 그림만 그린다
   - 그림이 패인으로 잘리지 않는다: 패인이 줄면 porchr-ui가 새 크기로 다시 그릴 때까지 옆 패인에 걸칠 수 있다
