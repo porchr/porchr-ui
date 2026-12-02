@@ -4379,6 +4379,13 @@ mod tests {
         assert_eq!(eff, vec![Effect::Open("https://example.com/a?b=1".into())], "끝의 쉼표는 뺀다");
         assert_eq!(press(&mut h, &mut st, "0gx"), vec![], "주소가 아니고 없는 경로");
         assert!(notice(&st).contains("주소나 있는 경로가 없다"));
+        // Markdown 링크 `[글](주소)`: 글·괄호 위에서도 그 주소 (porchr#38). 낱말로 자르면 `글](https://…` 를 열려 했다
+        press(&mut h, &mut st, "cc보기 [링크 글](https://example.com/doc) 끝<Esc>0");
+        for (motion, what) in [("w", "["), ("wl", "링크"), ("ww", "글"), ("f]", "]"), ("f(", "("), ("fe", "주소")] {
+            let eff = press(&mut h, &mut st, &format!("0{motion}gx"));
+            assert_eq!(eff, vec![Effect::Open("https://example.com/doc".into())], "{what} 위");
+        }
+        assert_eq!(press(&mut h, &mut st, "$gx"), vec![], "링크 밖 (끝)");
     }
 
     /// 본문 접기: zo 한 단계씩, zC 다 접기, zA, zR zM 모든 블록, zj zk [z ]z, zv

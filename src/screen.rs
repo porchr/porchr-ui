@@ -257,22 +257,33 @@ impl UiState {
         self.notify(msg);
     }
 
-    /// `gx`: 커서 아래의 주소(`http` `https` `file` …)나 있는 경로를 연다 (nvim `vim.ui.open`)
+    /// `gx`: 커서 아래의 주소(`http` `https` `file` …)나 있는 경로를 연다 (nvim `vim.ui.open`). 커서가 링크 위면 그 링크의 주소를 연다
+    /// (porchr#38, nvim이 Markdown `[글](주소)` 전체를 그 주소로 보는 것과 같다): 대화 창은 그린 링크 칸(링크 글·보이는 ` (주소)`·표 안
+    /// 링크 글·두 줄로 나뉜 링크·맨 주소, OSC 8과 같다), 입력창은 커서 둘레의 Markdown 인라인 링크 `[글](주소)`(글·괄호·주소 어디서나)
     pub(crate) fn open_under_cursor(&mut self) -> Option<crate::state::Effect> {
         let (t, p) = self.text_here()?;
-        let (ls, le) = (edit::line_start(t, p), edit::line_end(t, p));
-        let line = &t[ls..le];
-        let off = p - ls;
-        let s = line[..off].rfind(char::is_whitespace).map(|i| i + 1).unwrap_or(0);
-        let e = line[off..].find(char::is_whitespace).map(|i| off + i).unwrap_or(line.len());
-        let word = line[s..e].trim_matches(|c: char| "()<>[]{}\"'`,.;:!?".contains(c) && c != '/');
-        let word = word.strip_prefix('<').unwrap_or(word).trim_end_matches(['>', ')', ']']);
+        let link = match self.focus {
+            WinName::TRANSCRIPT => self.body.link_at(p).map(str::to_string),
+            _ => markdown_link_at(t, p).map(str::to_string),
+        };
+        let word = match link {
+            Some(url) => url,
+            None => {
+                let (ls, le) = (edit::line_start(t, p), edit::line_end(t, p));
+                let line = &t[ls..le];
+                let off = p - ls;
+                let s = line[..off].rfind(char::is_whitespace).map(|i| i + 1).unwrap_or(0);
+                let e = line[off..].find(char::is_whitespace).map(|i| off + i).unwrap_or(line.len());
+                let word = line[s..e].trim_matches(|c: char| "()<>[]{}\"'`,.;:!?".contains(c) && c != '/');
+                word.strip_prefix('<').unwrap_or(word).trim_end_matches(['>', ')', ']']).to_string()
+            }
+        };
         let target = if word.contains("://") || word.starts_with("www.") || word.starts_with("mailto:") {
-            Some(word.to_string())
+            Some(word.clone())
         } else {
             let path = match (word.strip_prefix("~/"), std::env::var("HOME")) {
                 (Some(rest), Ok(home)) => format!("{home}/{rest}"),
-                _ => word.to_string(),
+                _ => word.clone(),
             };
             let path = if std::path::Path::new(&path).is_relative() { std::path::Path::new(&self.cwd).join(&path) } else { std::path::PathBuf::from(&path) };
             path.exists().then(|| path.to_string_lossy().into_owned())
@@ -285,6 +296,63 @@ impl UiState {
             }
         }
     }
+}
+
+/// 글 `t`의 p가 든 줄에서 p를 덮는 Markdown 인라인 링크 `[글](주소)`의 주소 (글·괄호·주소 어디서나). 글 안의 짝 맞는 `[]`, 주소 안의 짝 맞는
+/// `()`는 그대로 두고, `<주소>`와 뒤의 제목(`[글](주소 "제목")`)은 뗀다. 그림 `![글](주소)`도 같다
+fn markdown_link_at(t: &str, p: usize) -> Option<&str> {
+    let (ls, le) = (edit::line_start(t, p), edit::line_end(t, p));
+    let line = &t[ls..le];
+    let off = p - ls;
+    let b = line.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'[' {
+            i += 1;
+            continue;
+        }
+        // 짝 맞는 ] 와 바로 뒤의 (
+        let close = matching(b, i, b'[', b']');
+        let Some(c) = close.filter(|c| b.get(c + 1) == Some(&b'(')) else {
+            i += 1;
+            continue;
+        };
+        let Some(e) = matching(b, c + 1, b'(', b')') else {
+            i += 1;
+            continue;
+        };
+        if (i..=e).contains(&off) {
+            let inner = line[c + 2..e].trim();
+            let url = match inner.strip_prefix('<') {
+                Some(rest) => rest.split('>').next().unwrap_or(""),
+                None => inner.split_whitespace().next().unwrap_or(""),
+            };
+            return (!url.is_empty()).then_some(url);
+        }
+        i = c + 1;
+    }
+    None
+}
+
+/// b[open]의 여는 괄호와 짝이 맞는 닫는 괄호 자리 (`\`로 막은 괄호는 세지 않는다)
+fn matching(b: &[u8], open: usize, o: u8, c: u8) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut k = open;
+    while k < b.len() {
+        match b[k] {
+            b'\\' => k += 1,
+            x if x == o => depth += 1,
+            x if x == c => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(k);
+                }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    None
 }
 
 #[cfg(test)]
@@ -304,6 +372,33 @@ mod tests {
         assert_eq!(scroll(vp(0), 4, Scroll::Pages { down: true }, None), (8, 12));
         assert_eq!(scroll(vp(18), 22, Scroll::Pages { down: true }, None), (20, 29));
         assert_eq!(scroll(vp(10), 14, Scroll::Pages { down: false }, None), (2, 7));
+    }
+
+    /// 입력창 `gx`의 Markdown 인라인 링크: 글·괄호·주소 어디서나 그 주소 (porchr#38)
+    #[test]
+    fn markdown_link_under_the_cursor() {
+        fn at<'a>(t: &'a str, needle: &str) -> Option<&'a str> {
+            markdown_link_at(t, t.find(needle).unwrap())
+        }
+        let t = "앞 [링크 글](https://a.b/x) 뒤";
+        for n in ["[링크", "링크 글", "글]", "](", "https", "x)"] {
+            assert_eq!(at(t, n), Some("https://a.b/x"), "{n}");
+        }
+        assert_eq!(at(t, "앞"), None);
+        assert_eq!(at(t, "뒤"), None);
+        // 짝 맞는 괄호, <주소>, 제목, 그림, 한 줄에 둘, 링크가 아닌 []
+        assert_eq!(at("[a [b] c](https://a.b/x_(y)) z", "b]"), Some("https://a.b/x_(y)"));
+        assert_eq!(at("[a](<https://a.b/x y>)", "a]"), Some("https://a.b/x y"));
+        assert_eq!(at("[a](https://a.b \"제목\")", "제목"), Some("https://a.b"));
+        assert_eq!(at("![그림](./pic.png)", "그림"), Some("./pic.png"));
+        let two = "[하나](https://one.x) 와 [둘](https://two.x)";
+        assert_eq!((at(two, "하나"), at(two, "둘")), (Some("https://one.x"), Some("https://two.x")));
+        assert_eq!(at(two, "와"), None);
+        assert_eq!(at("[a] (https://a.b)", "a]"), None, "] 바로 뒤에 ( 가 있어야 한다");
+        assert_eq!(at("[a](", "a"), None, "닫히지 않았다");
+        assert_eq!(at("[a]()", "a"), None, "주소가 없다");
+        // 다른 줄은 보지 않는다
+        assert_eq!(at("[a\nb](https://a.b)", "b]"), None);
     }
 
     #[test]

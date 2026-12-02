@@ -672,3 +672,31 @@ fn link_click_in_plugin_windows_and_under_floats() {
     click(&mut t, cell(&scr, "https://example.com/covered", 2), t3);
     assert_eq!(open_link(&mut t.st, t3 + MULTI_CLICK), Some(Effect::Open(format!("https://example.com/covered/{}", "a".repeat(60)))), "보이는 칸");
 }
+
+/// `gx`: 대화 창 링크 글 위에서도 그 링크 주소를 연다 (porchr#38). 표 안 링크 글, 두 줄로 나뉜 링크의 둘째 줄, 맨 주소도.
+/// 링크 글에 다른 호스트 주소가 보이는 링크는 링크 칸이 없어 보이는 주소를 연다
+#[test]
+fn gx_opens_the_link_under_the_cursor_in_the_transcript() {
+    let long = "아주 긴 링크 글이 여기서 줄을 넘어 다음 줄까지 가는 아주 길고 긴 글입니다 정말로 아주 아주 길게 이어지는 글";
+    let text = format!("{LINKS}\n\n[{long}](https://example.com/long) 뒤\n\n맨 주소 https://example.com/bare 끝\n\n[https://good.com](https://evil.com) 다른 곳");
+    let mut t = T::new(true, None, with_transcript(vec![agent(&text)]));
+    let scr = t.frame();
+    let mut n = 0;
+    let mut gx = |t: &mut T, needle: &str, skip: usize| {
+        n += 1;
+        click(t, cell(&scr, needle, skip), Instant::now() + Duration::from_secs(n));
+        t.press("gx")
+    };
+    let open = |u: &str| vec![Effect::Open(u.into())];
+    assert_eq!(gx(&mut t, "설치 안내", 0), open("https://example.com/install"), "링크 글 위");
+    assert_eq!(gx(&mut t, "(https://example.com/install)", 0), open("https://example.com/install"), "보이는 (주소)의 괄호 위");
+    assert_eq!(gx(&mut t, "표 링크", 1), open("https://example.com/table"), "표 안 링크 글 (주소는 보이지 않는다)");
+    let second = scr.lines().find(|l| l.contains("이어지는 글")).expect("둘째 줄");
+    assert!(!second.contains("아주 긴"), "링크가 두 줄로 나뉜다\n{scr}");
+    assert_eq!(gx(&mut t, "이어지는 글", 0), open("https://example.com/long"), "두 줄로 나뉜 링크의 둘째 줄");
+    assert_eq!(gx(&mut t, "길게", 1), open("https://example.com/long"), "첫 줄 끝");
+    assert_eq!(gx(&mut t, "아주 긴", 0), open("https://example.com/long"), "첫 줄");
+    assert_eq!(gx(&mut t, "example.com/bare", 0), open("https://example.com/bare"), "맨 주소");
+    assert_eq!(gx(&mut t, "https://good.com", 3), open("https://good.com"), "다른 호스트 주소가 보이는 링크 글은 보이는 주소");
+    assert_eq!(gx(&mut t, "다른 곳", 0), vec![], "링크 밖은 지금처럼 (낱말이 주소도 경로도 아니다)");
+}
