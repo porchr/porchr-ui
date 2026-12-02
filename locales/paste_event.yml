@@ -24,3 +24,12 @@ paste_event.bad:
 paste_event.timeout:
   en: "Couldn't read the clipboard (no answer from the terminal for %{secs}s)"
   ko: "클립보드를 읽지 못했다 (터미널이 %{secs}초 동안 답하지 않았다)"
+paste_event.selection:
+  en: "Paste: this terminal can't read the selection paste (Ghostty 1.4.0 on macOS answers ENOSYS). Copy and use Cmd+V"
+  ko: "붙여넣기: 이 터미널은 선택 영역 붙여넣기를 읽지 못한다 (macOS Ghostty 1.4.0은 ENOSYS로 답한다). 복사해서 Cmd+V로"
+paste_event.too_large:
+  en: "Paste: larger than %{max} MiB, so nothing was pasted"
+  ko: "붙여넣기: %{max} MiB보다 커서 붙이지 않았다"
+paste_event.stalled:
+  en: "Couldn't read the clipboard (the terminal's answer stopped halfway)"
+  ko: "클립보드를 읽지 못했다 (터미널 답이 가다가 멈췄다)"

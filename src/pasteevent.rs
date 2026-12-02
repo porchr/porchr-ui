@@ -45,6 +45,10 @@ const AFTER_PACKET: Duration = Duration::from_millis(300);
 const AFTER_ESC: Duration = Duration::from_millis(100);
 /// 묶음 안에서 이만큼 아무것도 오지 않으면 깨진 묶음 (터미널은 묶음을 한 번에 쓴다)
 const PACKET_STALL: Duration = Duration::from_secs(1);
+/// 깨진 묶음의 남은 글자를 이만큼까지 버린다 (그 묶음의 끝·다음 묶음이 오면 그때 그친다)
+const DISCARD_MAX: Duration = Duration::from_secs(3);
+/// 전송(이벤트·읽기 답)이 이만큼 묶음 없이 멈추면 끝난 것으로 본다
+const TX_STALL: Duration = Duration::from_secs(3);
 /// 진행 알림 사이
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 
@@ -94,6 +98,8 @@ pub enum Fed {
     Event(Event),
     /// OSC 5522 묶음 하나의 글 (`5522;` 뒤부터 끝 앞까지)
     Packet(String),
+    /// 묶음 하나가 깨져 버렸다 (그 전송은 믿을 수 없다)
+    Broken,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -104,7 +110,7 @@ enum St {
     HeldEsc,
     /// `ESC ]` 뒤: 앞머리 `5522;`를 맞추는 중
     Prefix(String),
-    /// 묶음 안 (`skip`이면 너무 긴 묶음: 끝까지 버린다)
+    /// 묶음 안 (`skip`이면 깨지거나 너무 긴 묶음: 끝이나 다음 묶음까지 남은 글자를 버린다)
     Packet,
 }
 
@@ -115,7 +121,7 @@ pub struct Assembler {
     body: String,
     /// 묶음 안: 앞 키가 혼자 온 ESC였다 (다음 글자와 ESC 하나로)
     esc: bool,
-    /// 너무 긴 묶음을 끝까지 버리는 중
+    /// 깨지거나 너무 긴 묶음의 남은 글자를 버리는 중 (`since`부터 [`DISCARD_MAX`]까지)
     skip: bool,
     /// 잡아 둔 이벤트 (묶음인지 아직 모른다)
     held: Vec<Event>,
@@ -189,7 +195,14 @@ impl Assembler {
                     self.step(ev, now, busy, out);
                 }
             },
-            St::Packet => self.packet_step(ev, t, now, out),
+            St::Packet => {
+                // 깨진 묶음을 버린 지 오래면 그친다: 그 뒤 글자는 사용자가 친 것일 수 있다
+                if self.skip && !within(self.since, now, DISCARD_MAX) {
+                    self.reset_packet();
+                    return self.step(ev, now, busy, out);
+                }
+                self.packet_step(ev, t, now, out)
+            }
         }
     }
 
@@ -200,26 +213,28 @@ impl Assembler {
                 match c {
                     b'\\' => self.finish(now, out),
                     // 끝 없이 다음 묶음: 앞 것은 버린다
-                    b']' => self.start_prefix(ev, now),
-                    // 묶음 안에 ESC + 다른 글자는 없다: 깨진 묶음을 버리고 그 글자부터 다시 본다
-                    _ => {
-                        self.reset_packet();
-                        self.step(ev, now, false, out);
+                    b']' => {
+                        self.broke(now, out);
+                        self.start_prefix(ev, now);
                     }
+                    // 묶음 안에 ESC + 다른 글자는 없다: 깨진 묶음의 남은 글자는 버린다 (키로 새지 않게)
+                    _ => self.broke(now, out),
                 }
             }
             Some(Tok::Char(c)) => {
                 if !self.skip {
                     self.body.push(c as char);
                     if self.body.len() > MAX_PACKET {
-                        self.body = String::new();
-                        self.skip = true;
+                        self.broke(now, out);
                     }
                 }
                 self.st = St::Packet;
             }
             Some(Tok::EscChar(b'\\')) | Some(Tok::Bel) => self.finish(now, out),
-            Some(Tok::EscChar(b']')) => self.start_prefix(ev, now),
+            Some(Tok::EscChar(b']')) => {
+                self.broke(now, out);
+                self.start_prefix(ev, now);
+            }
             Some(Tok::Esc) => {
                 self.esc = true;
                 self.st = St::Packet;
@@ -229,12 +244,24 @@ impl Assembler {
                 out.push(Fed::Event(ev));
                 self.st = St::Packet;
             }
-            // 묶음 안에 올 수 없는 키: 깨진 묶음을 버리고 그 키는 넘긴다
+            // 묶음 안에 올 수 없는 키: 그 키는 넘기고, 깨진 묶음의 남은 글자는 버린다
             _ => {
-                self.reset_packet();
                 out.push(Fed::Event(ev));
+                self.broke(now, out);
             }
         }
+    }
+
+    /// 지금 묶음이 깨졌다: 남은 글자를 그 끝이나 다음 묶음까지 버리고([`DISCARD_MAX`]까지), 받는 쪽에 알린다 (한 번)
+    fn broke(&mut self, now: Instant, out: &mut Vec<Fed>) {
+        if !self.skip {
+            out.push(Fed::Broken);
+        }
+        self.body = String::new();
+        self.esc = false;
+        self.skip = true;
+        self.since = Some(now);
+        self.st = St::Packet;
     }
 
     fn reset_packet(&mut self) {
@@ -266,13 +293,21 @@ impl Assembler {
         self.st = St::Idle;
     }
 
-    /// 키가 잠깐(키 읽기 한 번) 오지 않았다: 잡아 둔 것을 넘기고, 멈춘 묶음은 버린다
+    /// 키가 잠깐(키 읽기 한 번) 오지 않았다: 잡아 둔 것을 넘기고, 멈춘 묶음은 깨진 것으로 (전송 중이면 남은 글자가 늦게 와도 버린다)
     pub fn idle(&mut self, now: Instant, busy: bool) -> Vec<Fed> {
         let mut out = vec![];
         let held_long = |s: &Self| !busy || !within(s.since, now, HOLD_BUSY);
         match &self.st {
             St::HeldEsc | St::Prefix(_) if held_long(self) => self.flush(&mut out),
-            St::Packet if !within(self.last, now, PACKET_STALL) => self.reset_packet(),
+            St::Packet if self.skip && !within(self.since, now, DISCARD_MAX) => self.reset_packet(),
+            St::Packet if !self.skip && !within(self.last, now, PACKET_STALL) => {
+                if busy {
+                    self.broke(now, &mut out);
+                } else {
+                    self.reset_packet();
+                    out.push(Fed::Broken);
+                }
+            }
             _ => {}
         }
         out
@@ -343,8 +378,10 @@ pub enum Why {
     Status(String),
     /// 한도([`MAX_BYTES`])를 넘었다
     TooLarge,
-    /// 깨진 base64
+    /// 깨진 base64·묶음
     Bad,
+    /// 답이 끝나지 않고 멈췄다
+    Stalled,
 }
 
 impl Msg {
@@ -384,20 +421,46 @@ struct ReadTx {
 pub struct Receiver {
     event: Option<EventTx>,
     read: Option<ReadTx>,
+    /// 마지막 묶음을 받은 때
+    last: Option<Instant>,
 }
 
 impl Receiver {
-    /// 전송이 열려 있나 (이벤트·읽기 답의 OK 뒤 DONE 앞)
-    pub fn busy(&self) -> bool {
-        self.event.is_some() || self.read.is_some()
+    /// 전송이 열려 있나 (이벤트·읽기 답의 OK 뒤 DONE 앞, 묶음이 [`TX_STALL`] 안에 왔다)
+    pub fn busy(&self, now: Instant) -> bool {
+        (self.event.is_some() || self.read.is_some()) && within(self.last, now, TX_STALL)
+    }
+
+    /// 묶음 하나가 깨졌다 ([`Fed::Broken`]): 열린 읽기는 실패로, 이벤트는 버린다
+    pub fn broken(&mut self) {
+        self.event = None;
+        if let Some(r) = self.read.as_mut() {
+            r.bad = true;
+            r.items.clear();
+        }
+    }
+
+    /// 키가 잠깐 오지 않았다: 멈춘 전송을 닫는다 (읽기면 실패로 알린다)
+    pub fn idle(&mut self, now: Instant) -> Option<Msg> {
+        if within(self.last, now, TX_STALL) {
+            return None;
+        }
+        self.event = None;
+        self.read.take().map(|r| Msg::Failed { id: r.id, why: Why::Stalled })
     }
 
     pub fn packet(&mut self, body: &str, now: Instant) -> Option<Msg> {
-        let p = Packet::parse(body)?;
+        self.last = Some(now);
+        let Some(p) = Packet::parse(body) else {
+            // 열린 읽기 안의 깨진 묶음: 조각이 빠진 그림을 붙이지 않게
+            self.broken();
+            return None;
+        };
         if p.kind != "read" {
             return None;
         }
-        if let Some(pw) = p.pw {
+        // 붙여넣기 이벤트는 암호가 있고 id가 없다 (읽기 답은 읽기의 id를 싣는다: 답에 암호를 되돌려 싣는 터미널이어도 가른다)
+        if let (Some(pw), true) = (p.pw.clone(), p.id.is_empty()) {
             return match p.status.as_str() {
                 "OK" => {
                     self.event = Some(EventTx { pw, primary: p.primary, mimes: vec![] });
@@ -708,8 +771,10 @@ fn reachable(c: &Client, p: &PaneInfo) -> bool {
 pub struct Pending {
     pub id: String,
     pub want: Want,
-    /// 붙여넣기 이벤트를 받을 때의 세션 (그림·파일은 그 세션일 때만 붙인다)
+    /// 붙여넣기 이벤트를 받을 때의 세션 (그 세션일 때만 붙인다)
     pub session_id: String,
+    /// 선택 영역 붙여넣기 (`loc=primary`)
+    pub primary: bool,
     pub started: Instant,
     /// 마지막으로 무언가 받은 때
     pub activity: Instant,
@@ -720,6 +785,8 @@ pub struct Pending {
 pub struct PasteEvents {
     /// 쓴다: tmux 밖이면 늘, tmux 안이면 `focus-events`가 켜져 있고 passthrough가 있을 때. 터미널이 클립보드 읽기를 막으면 끈다
     pub usable: bool,
+    /// 켤 때 tmux 안에서 쓸 수 있었다: 포커스 알림을 켰다 (`usable`이 뒤에 꺼져도 끌 때까지 그대로)
+    focus: bool,
     tmux: Option<Box<dyn Tmux>>,
     on: bool,
     focused: bool,
@@ -728,7 +795,8 @@ pub struct PasteEvents {
     /// 켤 때 passthrough가 닿은 클라이언트 tty
     enabled_on: Vec<String>,
     next_id: u32,
-    pub pending: Option<Pending>,
+    /// 진행 중인 읽기 (Cmd+V를 빨리 두 번 쳐도 하나씩)
+    pub pending: Vec<Pending>,
 }
 
 /// 켠 뒤 다시 켜기까지 (옆 porchr-ui 패인의 끄기가 늦게 닿아도 되게)
@@ -746,7 +814,8 @@ impl PasteEvents {
                 None => (false, false),
             },
         };
-        Self { usable, tmux, on: false, focused, suspended: false, reassert: None, enabled_on: vec![], next_id: 0, pending: None }
+        let focus = usable && tmux.is_some();
+        Self { usable, focus, tmux, on: false, focused, suspended: false, reassert: None, enabled_on: vec![], next_id: 0, pending: vec![] }
     }
 
     /// 켤 때: 환경을 보고 고른다
@@ -755,9 +824,9 @@ impl PasteEvents {
         Self::new(in_tmux.then(|| Box::new(RealTmux) as Box<dyn Tmux>))
     }
 
-    /// 포커스 알림이 든다 (tmux 안에서 쓸 때)
+    /// 포커스 알림이 든다 (켤 때 tmux 안에서 쓸 수 있었다)
     pub fn wants_focus(&self) -> bool {
-        self.usable && self.tmux.is_some()
+        self.focus
     }
 
     pub fn is_on(&self) -> bool {
@@ -786,13 +855,23 @@ impl PasteEvents {
         if !self.usable || self.suspended || !self.focused {
             return String::new();
         }
-        self.on = true;
         if let Some(t) = &self.tmux {
-            self.enabled_on = match t.pane() {
+            let reached: Vec<String> = match t.pane() {
                 Some(p) => t.clients().into_iter().filter(|c| reachable(c, &p)).map(|c| c.tty).collect(),
                 None => vec![],
             };
+            // passthrough가 터미널 여럿에 닿으면 켜지 않는다: 모드·읽기가 모두에게 가서 다른 터미널이 확인 창을 띄우거나 제 클립보드로
+            // 답하고, 한 터미널이 떨어져 나가도 다른 터미널의 포커스가 그대로면 끄기가 오지 않는다
+            if reached.len() != 1 {
+                return self.disable();
+            }
+            for tty in reached {
+                if !self.enabled_on.contains(&tty) {
+                    self.enabled_on.push(tty);
+                }
+            }
         }
+        self.on = true;
         self.wrap(MODE_ON)
     }
 
@@ -854,6 +933,20 @@ impl PasteEvents {
             self.focused = t.pane().is_some_and(|p| p.active);
         }
         self.enable()
+    }
+
+    /// 패인이 닫혀 죽을 때(SIGHUP): passthrough는 더 가지 않으니 켠 터미널 tty에 바로 끈다. tmux 밖이면 쓸 것을 돌려준다
+    pub fn hangup(&mut self) -> String {
+        if !self.on {
+            return String::new();
+        }
+        self.on = false;
+        if let Some(t) = &self.tmux {
+            for tty in std::mem::take(&mut self.enabled_on) {
+                t.write_tty(&tty, MODE_OFF.as_bytes());
+            }
+        }
+        self.wrap(MODE_OFF)
     }
 
     /// 터미널이 클립보드 읽기를 막는다: 이 실행 동안 끈다 (그러면 Cmd+V는 다시 글로 온다)
@@ -951,10 +1044,11 @@ mod tests {
     fn run(a: &mut Assembler, r: &mut Receiver, evs: Vec<Event>, now: Instant) -> (Vec<Event>, Vec<Msg>) {
         let (mut passed, mut msgs) = (vec![], vec![]);
         for ev in evs {
-            for f in a.feed(ev, now, r.busy()) {
+            for f in a.feed(ev, now, r.busy(now)) {
                 match f {
                     Fed::Event(e) => passed.push(e),
                     Fed::Packet(b) => msgs.extend(r.packet(&b, now)),
+                    Fed::Broken => r.broken(),
                 }
             }
         }
@@ -971,7 +1065,7 @@ mod tests {
         let (passed, msgs) = run(&mut a, &mut r, evs, now);
         assert_eq!(passed, vec![key('x', KeyModifiers::NONE), key('y', KeyModifiers::NONE)], "묶음 앞뒤 키는 그대로, 묶음은 하나도 넘기지 않는다");
         assert_eq!(msgs, vec![Msg::PasteEvent { pw: b64(b"secret"), primary: false, mimes: vec!["image/png".into(), "image/tiff".into()] }]);
-        assert!(!a.holding() && !r.busy());
+        assert!(!a.holding() && !r.busy(now));
     }
 
     #[test]
@@ -1055,8 +1149,79 @@ mod tests {
         assert!(a.holding());
         assert!(a.idle(now + Duration::from_millis(100), false).is_empty());
         assert!(a.holding(), "1초 안에는 기다린다");
-        assert!(a.idle(now + Duration::from_secs(2), false).is_empty());
-        assert!(!a.holding(), "멈춘 묶음은 버린다 (넘기지 않는다)");
+        assert_eq!(a.idle(now + Duration::from_secs(2), false), vec![Fed::Broken], "멈춘 묶음은 버리고 받는 쪽에 알린다 (글자는 넘기지 않는다)");
+        assert!(!a.holding());
+    }
+
+    /// 깨진 묶음의 남은 글자는 키로 새지 않는다: 묶음 안 ESC + 다른 글자, 묶음 안의 다른 키, 전송 중 1초 넘게 멈춘 묶음. 그 읽기는 실패로
+    #[test]
+    fn broken_packets_do_not_leak_their_rest() {
+        let now = Instant::now();
+        let data: Vec<u8> = (0..6000u32).map(|i| i as u8).collect();
+        let bytes = read_bytes("porchr7", &[("image/png", &data)]);
+        let evs = keys_of(&bytes, &[]);
+        // 둘째 DATA 묶음 가운데: ESC + 'x' (깨진 바이트)
+        let second = bytes.match_indices("\x1b]5522;type=read:status=DATA").nth(1).unwrap().0;
+        let cut = evs.len() - keys_of(&bytes[second + 40..], &[]).len();
+        let mut broken = evs[..cut].to_vec();
+        broken.push(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+        broken.push(key('x', KeyModifiers::NONE));
+        broken.extend_from_slice(&evs[cut..]);
+        let (mut a, mut r) = (Assembler::default(), Receiver::default());
+        let (passed, msgs) = run(&mut a, &mut r, broken, now);
+        assert!(passed.is_empty(), "깨진 묶음의 남은 글자는 넘기지 않는다: {} 개", passed.len());
+        assert_eq!(msgs, vec![Msg::Failed { id: "porchr7".into(), why: Why::Bad }], "조각이 빠진 그림은 붙이지 않는다");
+        // 묶음 안의 Ctrl+C: 그 키는 넘기고 남은 글자는 버린다
+        let mut with_key = evs[..cut].to_vec();
+        with_key.push(key('c', KeyModifiers::CONTROL));
+        with_key.extend_from_slice(&evs[cut..]);
+        let (mut a, mut r) = (Assembler::default(), Receiver::default());
+        let (passed, msgs) = run(&mut a, &mut r, with_key, now);
+        assert_eq!(passed, vec![key('c', KeyModifiers::CONTROL)]);
+        assert_eq!(msgs, vec![Msg::Failed { id: "porchr7".into(), why: Why::Bad }]);
+        // 전송 중 1초 넘게 멈췄다가 남은 글자가 온다
+        let (mut a, mut r) = (Assembler::default(), Receiver::default());
+        let (passed, _) = run(&mut a, &mut r, evs[..cut].to_vec(), now);
+        assert!(passed.is_empty());
+        let later = now + Duration::from_millis(1500);
+        let mut fed = a.idle(later, r.busy(later));
+        assert_eq!(fed, vec![Fed::Broken], "멈춘 묶음은 깨진 것으로");
+        r.broken();
+        fed.clear();
+        let (passed, msgs) = run(&mut a, &mut r, evs[cut..].to_vec(), later + Duration::from_millis(100));
+        assert!(passed.is_empty(), "늦게 온 남은 글자도 버린다: {} 개", passed.len());
+        assert_eq!(msgs, vec![Msg::Failed { id: "porchr7".into(), why: Why::Bad }]);
+        // 버리기는 3초까지: 그 뒤 글자는 사용자가 친 것으로 넘긴다
+        let mut a = Assembler::default();
+        for e in keys_of("\x1b]5522;type=read:status=DATA:id=p", &[]) {
+            a.feed(e, now, true);
+        }
+        a.feed(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)), now, true);
+        assert_eq!(a.feed(key('q', KeyModifiers::NONE), now, true), vec![Fed::Broken], "ESC + 다른 글자: 깨진 묶음, 글자는 버린다");
+        assert!(a.feed(key('w', KeyModifiers::NONE), now + Duration::from_secs(1), true).is_empty());
+        assert_eq!(a.feed(key('e', KeyModifiers::NONE), now + Duration::from_secs(4), false), vec![Fed::Event(key('e', KeyModifiers::NONE))]);
+        assert!(!a.holding());
+    }
+
+    /// 끝나지 않은 전송은 3초 뒤 닫는다: busy가 풀리고(Esc를 잡지 않는다) 읽기는 실패로
+    #[test]
+    fn stalled_transfers_close() {
+        let mut r = Receiver::default();
+        let now = Instant::now();
+        r.packet("type=read:status=OK:id=porchr8", now);
+        assert!(r.busy(now));
+        assert_eq!(r.idle(now + Duration::from_secs(1)), None);
+        assert!(!r.busy(now + Duration::from_secs(4)), "멈춘 전송은 busy가 아니다");
+        assert_eq!(r.idle(now + Duration::from_secs(4)), Some(Msg::Failed { id: "porchr8".into(), why: Why::Stalled }));
+        assert_eq!(r.idle(now + Duration::from_secs(5)), None);
+        // 깨진 메타의 묶음은 열린 읽기를 실패로
+        r.packet("type=read:status=OK:id=porchr9", now);
+        assert_eq!(r.packet("type=read:status=DATA:id=porchr9:mime=@@@;AAAA", now), None);
+        assert_eq!(r.packet("type=read:status=DONE:id=porchr9", now), Some(Msg::Failed { id: "porchr9".into(), why: Why::Bad }));
+        // 읽기 답에 암호를 되돌려 싣는 터미널이어도 id가 있으면 읽기 답
+        r.packet("type=read:status=OK:id=porchr10:pw=cA==", now);
+        r.packet(&format!("type=read:status=DATA:id=porchr10:pw=cA==:mime={};{}", b64(b"text/plain"), b64(b"hi")), now);
+        assert_eq!(r.packet("type=read:status=DONE:id=porchr10:pw=cA==", now), Some(Msg::Data { id: "porchr10".into(), items: vec![("text/plain".into(), b"hi".to_vec())] }));
     }
 
     #[test]
@@ -1067,7 +1232,7 @@ mod tests {
         r.packet("type=read:status=OK:id=porchr4", now);
         r.packet(&format!("type=read:status=DATA:id=porchr4:mime={};@@@@", b64(b"image/png")), now);
         assert_eq!(r.packet("type=read:status=DONE:id=porchr4", now), Some(Msg::Failed { id: "porchr4".into(), why: Why::Bad }));
-        assert!(!r.busy());
+        assert!(!r.busy(now));
         assert_eq!(r.packet("type=write:status=DONE", now), None, "쓰기 답은 보지 않는다");
         assert_eq!(r.packet("nonsense", now), None);
         // 진행: 250ms마다
@@ -1200,6 +1365,7 @@ mod tests {
         for (fe, pass, usable) in [(false, "all", false), (true, "off", false), (true, "on", true), (true, "all", true)] {
             let t = FakeTmux::default();
             *t.pane.borrow_mut() = Some(pane(fe, pass, true));
+            *t.clients.borrow_mut() = vec![client("/dev/ttys001", "$1", "@1")];
             let mut p = PasteEvents::new(Some(Box::new(t)));
             assert_eq!(p.usable, usable, "focus-events {fe}, passthrough {pass}");
             assert_eq!(p.start().is_empty(), !usable);
@@ -1241,6 +1407,35 @@ mod tests {
         assert_eq!(*t.written.borrow(), vec![("/dev/ttys001".to_string(), MODE_OFF.to_string())]);
     }
 
+    /// passthrough가 터미널 여럿에 닿으면 켜지 않는다. 다시 켤 때는 앞서 켠 tty를 잊지 않는다. 패인이 닫히면(SIGHUP) 켠 tty에 바로 끈다
+    #[test]
+    fn tmux_one_terminal_union_and_hangup() {
+        let t = FakeTmux::default();
+        *t.pane.borrow_mut() = Some(pane(true, "all", true));
+        *t.clients.borrow_mut() = vec![client("/dev/ttys001", "$1", "@1"), client("/dev/ttys002", "$1", "@1")];
+        let mut p = PasteEvents::new(Some(Box::new(t.clone())));
+        assert_eq!(p.start(), "", "같은 세션에 터미널 둘: 켜지 않는다");
+        assert!(!p.is_on() && p.wants_focus());
+        *t.clients.borrow_mut() = vec![client("/dev/ttys001", "$1", "@1")];
+        let now = Instant::now();
+        assert!(!p.focus(true, now).is_empty());
+        // 둘째 터미널이 붙었다: 다시 포커스가 오면 끈다 (켠 tty는 passthrough로)
+        *t.clients.borrow_mut() = vec![client("/dev/ttys001", "$1", "@1"), client("/dev/ttys002", "$1", "@1")];
+        assert_eq!(p.focus(true, now), crate::graphics::wrap_tmux(MODE_OFF));
+        assert!(t.written.borrow().is_empty());
+        // 한 터미널로 켠 채 같은 터미널에서 다시 포커스: 목록은 하나 그대로, SIGHUP이면 그 tty에 바로
+        *t.clients.borrow_mut() = vec![client("/dev/ttys001", "$1", "@1")];
+        p.focus(true, now);
+        p.focus(true, now);
+        assert_eq!(p.hangup(), crate::graphics::wrap_tmux(MODE_OFF));
+        assert_eq!(*t.written.borrow(), vec![("/dev/ttys001".to_string(), MODE_OFF.to_string())], "passthrough가 닿아도 패인이 닫혔으니 바로");
+        assert_eq!(p.hangup(), "", "꺼져 있으면 아무것도");
+        // 읽기를 막는 터미널(EPERM)로 쓰지 않게 돼도 포커스 알림은 켤 때 값 그대로 (에디터 앞에 끈다)
+        p.focus(true, now);
+        p.give_up();
+        assert!(p.wants_focus());
+    }
+
     #[test]
     fn tmux_passthrough_on_misses_other_windows() {
         let t = FakeTmux::default();
@@ -1268,6 +1463,7 @@ mod tests {
     fn editor_requeries_focus_in_tmux() {
         let t = FakeTmux::default();
         *t.pane.borrow_mut() = Some(pane(true, "all", true));
+        *t.clients.borrow_mut() = vec![client("/dev/ttys001", "$1", "@1")];
         let mut p = PasteEvents::new(Some(Box::new(t.clone())));
         assert!(!p.start().is_empty());
         assert!(!p.suspend().is_empty());

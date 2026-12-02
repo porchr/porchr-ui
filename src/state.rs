@@ -608,13 +608,18 @@ impl UiState {
     /// Cmd+V 붙여넣기 이벤트로 읽은 복사한 파일들(`text/uri-list`, 복사한 차례): 모두 그림 파일이면 파일마다 `[Image #N]`, 아니면 글
     /// (`text/plain`: 셸 이스케이프한 경로, 지금 Cmd+V와 같다)
     pub fn paste_files(&mut self, files: &[std::path::PathBuf], text: &str) {
-        if !files.is_empty() && files.iter().all(|p| crate::attach::image_file(p)) {
+        if files.is_empty() {
+            self.paste(text);
+            return;
+        }
+        if files.iter().all(|p| crate::attach::image_file(p)) {
             match self.attach_paths(files) {
                 Ok(()) => return,
                 Err(msg) => self.warn(msg),
             }
         }
-        self.paste(text);
+        // 글의 경로는 같은 파일들이다: `paste`로 다시 보면 같은 알림이 또 뜬다
+        self.paste_text(text);
     }
 
     /// 그림을 받을 곳에 있나: 입력창 (처음 실행 창·찾기 줄이 열려 있지 않다)

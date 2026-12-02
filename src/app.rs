@@ -581,8 +581,15 @@ impl App {
                         let id = self.paste_events.next_id();
                         out.log.push(format!("clip-read id={id} mimes={}", list.join(",")));
                         out.write = self.paste_events.wrap(&read_request(&id, &pw, primary, &list));
-                        self.paste_events.pending =
-                            Some(Pending { id, want, session_id: self.state.session_id.clone(), started: now, activity: now, noticed: None });
+                        self.paste_events.pending.push(Pending {
+                            id,
+                            want,
+                            session_id: self.state.session_id.clone(),
+                            primary,
+                            started: now,
+                            activity: now,
+                            noticed: None,
+                        });
                     }
                     Choice::NoImageTarget => self.state.warn(t!("attach.no_input")),
                     Choice::TiffOnly => {
@@ -593,7 +600,7 @@ impl App {
                 }
             }
             Msg::Progress { id, bytes } => {
-                if let Some(p) = self.paste_events.pending.as_mut().filter(|p| p.id == id) {
+                if let Some(p) = self.paste_events.pending.iter_mut().find(|p| p.id == id) {
                     p.activity = now;
                     // 1초가 넘으면 알리고, 그 뒤로는 5초마다
                     let due = match p.noticed {
@@ -607,7 +614,8 @@ impl App {
                 }
             }
             Msg::Data { id, items } => {
-                let Some(p) = self.paste_events.pending.take_if(|p| p.id == id) else { return out };
+                let Some(i) = self.paste_events.pending.iter().position(|p| p.id == id) else { return out };
+                let p = self.paste_events.pending.remove(i);
                 let get = |m: &str| items.iter().find(|(k, _)| k == m).map(|(_, v)| v.as_slice());
                 if p.session_id != self.state.session_id {
                     self.state.log(t!("paste_event.other_session"));
@@ -630,18 +638,26 @@ impl App {
                 }
             }
             Msg::Failed { id, why } => {
-                if self.paste_events.pending.take_if(|p| p.id == id).is_none() {
-                    return out;
-                }
+                let Some(i) = self.paste_events.pending.iter().position(|p| p.id == id) else { return out };
+                let p = self.paste_events.pending.remove(i);
                 match why {
                     // 터미널이 클립보드 읽기를 막는다 (Ghostty `clipboard-read = deny`): 글도 읽지 못하니 이 실행 동안 모드를 끈다
                     Why::Status(s) if s == "EPERM" => {
                         out.write = self.paste_events.give_up();
                         self.state.warn(t!("paste_event.denied"));
                     }
+                    // Ghostty 1.4.0(macOS)은 선택 영역 붙여넣기를 이벤트에 loc=primary로 알리고 그 읽기에는 ENOSYS로 답한다
+                    Why::Status(s) if s == "ENOSYS" && p.primary => self.state.warn(t!("paste_event.selection")),
                     Why::Status(s) => self.state.warn(t!("paste_event.failed", status = s)),
-                    Why::TooLarge => self.state.warn(t!("attach.too_large", max = porchr_proto::rpc::PROMPT_IMAGE_MAX_BYTES / (1024 * 1024))),
+                    Why::TooLarge => {
+                        let max = porchr_proto::rpc::PROMPT_IMAGE_MAX_BYTES / (1024 * 1024);
+                        match p.want {
+                            Want::Image(_) => self.state.warn(t!("attach.too_large", max = max)),
+                            _ => self.state.warn(t!("paste_event.too_large", max = max)),
+                        }
+                    }
                     Why::Bad => self.state.warn(t!("paste_event.bad")),
+                    Why::Stalled => self.state.warn(t!("paste_event.stalled")),
                 }
             }
         }
@@ -650,8 +666,9 @@ impl App {
 
     /// 0.5초마다: 모드 다시 켜기, 답이 오지 않는 읽기 버리기. 터미널에 쓸 것을 돌려준다
     pub fn clip_tick(&mut self, now: std::time::Instant) -> String {
-        if self.paste_events.pending.as_ref().is_some_and(|p| now.duration_since(p.activity) >= crate::pasteevent::READ_TIMEOUT) {
-            self.paste_events.pending = None;
+        let before = self.paste_events.pending.len();
+        self.paste_events.pending.retain(|p| now.duration_since(p.activity) < crate::pasteevent::READ_TIMEOUT);
+        if self.paste_events.pending.len() < before {
             self.state.warn(t!("paste_event.timeout", secs = crate::pasteevent::READ_TIMEOUT.as_secs()));
         }
         self.paste_events.tick(now)

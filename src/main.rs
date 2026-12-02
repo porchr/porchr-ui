@@ -543,6 +543,10 @@ impl KeyReader {
                             Some(m) => Input::Clip(m),
                             None => continue,
                         },
+                        pasteevent::Fed::Broken => {
+                            rcv.broken();
+                            continue;
+                        }
                     };
                     if tx.blocking_send(item).is_err() {
                         return false;
@@ -556,12 +560,21 @@ impl KeyReader {
                     std::thread::sleep(Duration::from_millis(10));
                     continue;
                 }
+                let now = std::time::Instant::now();
                 let fed = match event::poll(Duration::from_millis(50)) {
                     Ok(true) => match event::read() {
-                        Ok(ev) => asm.feed(ev, std::time::Instant::now(), rcv.busy()),
+                        Ok(ev) => asm.feed(ev, now, rcv.busy(now)),
                         Err(_) => break,
                     },
-                    Ok(false) => asm.idle(std::time::Instant::now(), rcv.busy()),
+                    Ok(false) => {
+                        // 멈춘 전송은 닫는다 (읽기면 실패로 알린다)
+                        if let Some(m) = rcv.idle(now) {
+                            if tx.blocking_send(Input::Clip(m)).is_err() {
+                                break;
+                            }
+                        }
+                        asm.idle(now, rcv.busy(now))
+                    }
                     Err(_) => break,
                 };
                 if !send(fed, &mut rcv) {
@@ -609,6 +622,10 @@ async fn run(
     let mut background = app.take_background();
     // 플러그인 작업(porchr.system)이 끝난 것
     let mut jobs = app.take_jobs();
+    // 패인·터미널이 닫혀(SIGHUP) 죽을 때도 붙여넣기 이벤트 모드를 끈다 (모드는 바깥 터미널에 남는다). SIGTERM은 끝내기와 같다
+    use tokio::signal::unix::{signal, SignalKind};
+    let mut hangup = signal(SignalKind::hangup())?;
+    let mut terminate = signal(SignalKind::terminate())?;
     loop {
         // 플러그인을 다시 읽었으면 새 Lua 상태의 작업을 받는다
         if app.take_reloaded() {
@@ -692,16 +709,7 @@ async fn run(
                         }
                     }
                     // 크기가 바뀌면 칸의 픽셀 크기도 (그림 맞추기)
-                    TermEvent::Resize(..) => {
-                        note_cell_size();
-                        // crossterm 0.28.1은 한 번의 poll에서 크기 바뀜(SIGWINCH)과 tty 읽을 거리를 같이 받으면 크기 바뀜만 돌려주고 tty 알림을
-                        // 버린다 (macOS kqueue는 바뀔 때만 알린다): 그때 온 바이트가 다음 입력까지 묶인다. tmux가 패인을 나누면 크기 바뀜과
-                        // 포커스 나감이 같이 와서 붙여넣기 이벤트 모드 끄기가 늦어진다. 터미널에 상태(DSR)를 물어 그 답이 새 입력이 되게 한다
-                        // (답 `CSI 0n`은 crossterm이 이벤트 없이 버린다)
-                        if focus_reporting(app) {
-                            term_write("\x1b[5n");
-                        }
-                    }
+                    TermEvent::Resize(..) => note_cell_size(),
                     TermEvent::FocusGained => {
                         let tmux = app.state.gfx.lock().is_ok_and(|g| g.mode == graphics::Mode::Tmux);
                         if tmux {
@@ -757,6 +765,13 @@ async fn run(
                     return Ok(());
                 }
             }
+            _ = hangup.recv() => {
+                // 패인이 닫혀 stdout은 더 가지 않는다: 켠 터미널의 tty에 바로 끄고 곧바로 끝낸다 (화면 되돌리기는 닫힌 tty에 쓴다)
+                let off = app.paste_events.hangup();
+                term_write(&off);
+                std::process::exit(129);
+            }
+            _ = terminate.recv() => return Ok(()),
             _ = tick.tick() => {
                 app.tick();
                 let s = app.clip_tick(std::time::Instant::now());
