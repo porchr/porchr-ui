@@ -6507,7 +6507,7 @@ error('x')
         assert_eq!(press(&mut h, &mut st, "<leader>ㅂㅂ"), vec![Effect::Quit], "한글 상태의 Space ㅂㅂ = Space qq");
         st.focus = WinName::TRANSCRIPT;
         press(&mut h, &mut st, "z");
-        assert!(which_key_now(&mut h, &mut st).entries.iter().any(|e| e.key == "a" && e.label == "펼치기/접기"), "leader가 아닌 앞 키(z)도");
+        assert!(which_key_now(&mut h, &mut st).entries.iter().any(|e| e.key == "a" && e.label == "펼치기/접기 · 그림 줄은 갤러리"), "leader가 아닌 앞 키(z)도");
         press(&mut h, &mut st, "<Esc>");
         press(&mut h, &mut st, "g");
         h.pending_since = Some(Instant::now() - Duration::from_secs(1));

@@ -535,11 +535,15 @@ pub(crate) mod tests {
         st.apply_event(&raw(6, link(&a, "Image #1")));
         st.apply_event(&raw(7, link(&b, "Image #2")));
         let _ = crate::view::screen(&mut st, 60, 12);
-        let tagged: Vec<(usize, usize)> = st.body.rows.iter().filter_map(|r| r.image.map(|k| (r.item, k))).collect();
+        let tagged: Vec<(usize, usize)> = st.body.rows.iter().filter_map(|r| r.image.map(|(k, _)| (r.item, k))).collect();
         assert_eq!(tagged, vec![(0, 0), (0, 1)], "그림 줄마다 그 질문의 몇째 그림인지");
         st.set_focus(WinName::TRANSCRIPT);
         st.vi_normal = true;
-        let second = st.body.rows.iter().position(|r| r.image == Some(1)).unwrap();
+        let second = st.body.rows.iter().position(|r| r.image.map(|i| i.0) == Some(1)).unwrap();
+        let (from, to) = st.body.rows[second].image.unwrap().1;
+        assert_eq!(to - from, crate::wrap::str_width("[Image #2] 4×4 png"), "그림 줄 글자의 화면 열 (마우스는 그 위만 연다)");
+        assert_eq!((st.body.image_at(second, from), st.body.image_at(second, to - 1)), (Some((0, 1)), Some((0, 1))));
+        assert_eq!((st.body.image_at(second, from - 1), st.body.image_at(second, to)), (None, None), "앞 빈칸·글 끝 뒤는 아니다");
         st.body.goto_row(second, false);
         assert_eq!(st.handle(Action::BlockToggle), None);
         let (name, args, quiet) = st.component_calls.pop().expect("image.view를 부른다");

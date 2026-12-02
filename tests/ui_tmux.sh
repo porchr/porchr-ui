@@ -4181,11 +4181,10 @@ ONE="$(img_cells)"
 text "l"; wait_for "\[Image #3\] 4×8 png · 3/3 " || fail "l은 다음 그림"
 for _ in $(seq 1 50); do [ "$(img_cells)" != "$ONE" ] && break; sleep 0.1; done
 [ "$(img_cells)" != "$ONE" ] || fail "넘기면 그 그림을 그린다 (자리 글자 칸이 그대로: $ONE)"
-text "l"; sleep 0.3; has "\[Image #3\] 4×8 png · 3/3 " || fail "마지막 그림에서 l은 그대로"
-keys Left; wait_for "\[Image #2\] 8×4 png · 2/3 " || fail "←는 앞 그림"
+# 끝에서 넘기면 그대로: 뒤이은 반대 키가 이웃 그림으로 가는지로 본다 (돌아 첫·끝 그림으로 갔으면 거기서 머문다)
+text "l"; keys Left; wait_for "\[Image #2\] 8×4 png · 2/3 " || fail "마지막 그림에서 l은 그대로, ←는 앞 그림"
 text "h"; wait_for "\[Image #1\] 16×16 png · 1/3 " || fail "h는 앞 그림"
-text "h"; sleep 0.3; has "\[Image #1\] 16×16 png · 1/3 " || fail "첫 그림에서 h는 그대로"
-keys Right; wait_for "\[Image #2\] 8×4 png · 2/3 " || fail "→는 다음 그림"
+text "h"; keys Right; wait_for "\[Image #2\] 8×4 png · 2/3 " || fail "첫 그림에서 h는 그대로, →는 다음 그림"
 pass "갤러리: 그림 줄을 누르면 그 그림부터 크게, ←/→·h/l로 넘긴다 (끝에서는 그대로)"
 keys Escape; g_closed || fail "Esc로 갤러리를 닫는다"
 # 닫으면 대화 창으로 돌아오고 글자 커서는 누른 그림 줄에 있다: j로 다음 그림 줄, Enter면 그 그림부터
@@ -4194,15 +4193,24 @@ wait_for "\[Image #3\] 4×8 png · 3/3 " || fail "그림 줄에서 Enter면 갤�
 text "q"; g_closed || fail "q로 갤러리를 닫는다"
 text "kkk"; keys Enter; sleep 0.4
 has "· [0-9]/3 " && fail "질문 글 줄의 Enter는 갤러리를 열지 않는다"
+# 늦게 뜬 갤러리도 잡게: 이어서 jjj Enter면 셋째 그림부터 (앞 Enter가 갤러리를 열었으면 jjj·Enter는 그 창이 먹는다)
+text "jjj"; keys Enter
+wait_for "\[Image #3\] 4×8 png · 3/3 " || fail "질문 글 줄의 Enter는 갤러리를 열지 않는다 (뒤이은 jjj Enter가 셋째 그림을 열지 못했다)"
+text "q"; g_closed || fail "q로 갤러리를 닫는다 (둘째)"
 g_at "❯ 세 그림"; g_click "$GX" "$GY"; sleep 0.4
 has "· [0-9]/3 " && fail "질문 글 줄을 눌러도 갤러리를 열지 않는다"
+text "jj"; keys Enter
+wait_for "\[Image #2\] 8×4 png · 2/3 " || fail "질문 글 줄을 눌러도 갤러리를 열지 않는다 (뒤이은 jj Enter가 둘째 그림을 열지 못했다)"
+text "q"; g_closed || fail "q로 갤러리를 닫는다 (셋째)"
 pass "갤러리: 그림 줄에서 Enter면 그 그림부터, Esc·q로 닫는다, 질문 글 줄은 열지 않는다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 printf "$KO"'[ui]\nimages = "never"\n' > "$PORCHR_CONFIG"
 ui "$GAL" --plugin "'$NVIM'"
 wait_for "\[Image #3\] 4×8 png" || fail "그림 줄 (images = never)"
 g_at "[Image #1] 16×16 png"; g_click "$GX" "$GY"
-wait_for "images/1.png" || fail "그림을 그리지 않는 곳이면 갤러리 대신 그림 파일 경로를 알린다"
+# porchr-code가 그 질문의 그림 경로를 모두 알린다: 같은 폴더(세션 폴더 images/)면 폴더 한 번과 파일 이름 (엔진 대신 알림은 누른 그림 하나: `[Image #1] 경로`)
+wait_for "그림 파일:" || fail "그림을 그리지 않는 곳이면 갤러리 대신 그림 파일 경로를 알린다"
+has "/images/" && has "\[Image #1\] 1.png · \[Image #2\] 2.png · \[Image #3\] 3.png" || fail "그 질문의 그림 경로 모두 (폴더 images/와 파일 이름 셋)"
 has "· [0-9]/3 " && fail "그림을 그리지 않는 곳이면 갤러리를 열지 않는다"
 pass "갤러리: 그림을 그리지 않는 곳(images = never)이면 갤러리 대신 그림 파일 경로를 알린다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
@@ -4212,8 +4220,9 @@ wait_for "┌ 입력 ─" || fail "normal 조작 (갤러리)"
 wait_for "\[Image #3\] 4×8 png" || fail "그림 줄 (normal 조작)"
 keys C-o; text "g"; keys Enter
 wait_for "\[Image #1\] 16×16 png · 1/3 " || fail "normal 조작: 대화 창에서 고른 질문 블록의 Enter면 갤러리가 첫 그림부터"
-text "l"; sleep 0.3; has "\[Image #1\] 16×16 png · 1/3 " || fail "normal 조작에서 l은 넘기지 않는다"
 keys Right; wait_for "\[Image #2\] 8×4 png · 2/3 " || fail "normal 조작: →는 다음 그림"
+# l이 넘겼으면 뒤이은 ←는 둘째로 간다 (첫 그림이 다시 보이지 않는다)
+text "l"; keys Left; wait_for "\[Image #1\] 16×16 png · 1/3 " || fail "normal 조작에서 l은 넘기지 않는다, ←는 앞 그림"
 keys Escape; g_closed || fail "normal 조작: Esc로 갤러리를 닫는다"
 pass "갤러리: normal 조작은 고른 질문 블록의 Enter가 첫 그림부터, ←/→로 넘기고 Esc로 닫는다"
 # 갤러리를 닫으면 대화 창: Esc로 입력창에 가서 Ctrl+C 두 번

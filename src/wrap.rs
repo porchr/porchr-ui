@@ -185,6 +185,20 @@ impl ScreenRow {
         ScreenRow { line: Line::from(spans), deco: self.deco + n, joint: self.joint, links, image: self.image }
     }
 
+    /// 줄에서 빈칸이 아닌 글자가 차지한 화면 열 `[from, to)` (장식 포함, 줄 맨 앞부터. 빈칸뿐이면 빈 범위)
+    pub fn text_cols(&self) -> (usize, usize) {
+        let (mut w, mut from, mut to) = (0, None, 0);
+        for c in self.line.spans.iter().flat_map(|sp| sp.content.chars()) {
+            let cw = char_width(c);
+            if !c.is_whitespace() {
+                from.get_or_insert(w);
+                to = w + cw;
+            }
+            w += cw;
+        }
+        (from.unwrap_or(0), to)
+    }
+
     /// 장식을 뺀 글
     pub fn content(&self) -> String {
         let mut out = String::new();

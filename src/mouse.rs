@@ -58,6 +58,9 @@ pub struct Mouse {
     last: Option<(Instant, (u16, u16), MouseButton, u8)>,
     /// 왼쪽 단추를 누른 채다
     drag: Option<Drag>,
+    /// 대화 창 그림 줄을 한 번 눌러 그림 갤러리를 연 칸: 그 칸의 이어진 둘째·셋째 누르기(두 번 누르기)는 버린다 (그 누르기가 갤러리
+    /// 밖에 떨어지면 포커스가 나가 바로 닫히고 낱말을 고르지 않게)
+    opened: Option<(u16, u16)>,
 }
 
 impl Mouse {
@@ -163,6 +166,11 @@ fn press(st: &mut UiState, mut plugin: Option<&mut PluginHost>, b: MouseButton, 
     };
     st.mouse.last = Some((now, (x, y), b, clicks));
     st.mouse.drag = None;
+    let opened = st.mouse.opened.take();
+    if clicks >= 2 && opened == Some((x, y)) {
+        st.mouse.opened = opened;
+        return vec![];
+    }
     let target = win_at(st, x, y);
     let ev = MouseEv { button: button_name(b), kind: "press", clicks, lines: 0 };
     // 엔진이 쓰지 않는 단추(오른쪽·가운데)는 플러그인에 넘기기만 한다: 포커스·모드·누르는 중인 키는 그대로
@@ -443,10 +451,12 @@ fn release(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16) ->
         st.body.jump_to(end);
     }
     // 대화 창 질문 밑 그림 줄을 끌지 않고 한 번 눌렀다: 화면 플러그인이 그 그림부터 보인다 (porchr#35). 누를 때가 아니라 뗄 때 (그 줄에서
-    // 시작한 끌어 고르기를 막지 않게). 그 줄은 장식뿐이라 두 번 누르기(낱말 고르기)를 기다리지 않는다
+    // 시작한 끌어 고르기를 막지 않게). 그 줄은 장식뿐이라 두 번 누르기(낱말 고르기)를 기다리지 않는다: 이어진 누르기는 press가 버린다.
+    // 줄의 글자 위만 (글 뒤 빈칸·그 옆 그림 상자 자리는 아니다)
     if d.win == WinName::TRANSCRIPT && !d.moved && d.ev.clicks == 1 && !st.body.is_empty() {
-        let at = screen_cell(st, WinName::TRANSCRIPT, x, y).and_then(|(row, _)| st.body.image_of_row(row));
+        let at = screen_cell(st, WinName::TRANSCRIPT, x, y).and_then(|(row, col)| st.body.image_at(row, col as usize));
         if let Some((item, k)) = at {
+            st.mouse.opened = Some(d.last);
             st.view_images(item, k);
             return match plugin {
                 Some(p) => p.mouse_component_calls(st),

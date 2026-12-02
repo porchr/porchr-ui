@@ -1966,7 +1966,8 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize
         // 앞 2칸은 블록 여백(고른 블록의 ▌)이다
         b.row(&r.content(), r.deco + 2, r.joint.as_deref(), *owner);
         if let Some(k) = r.image {
-            b.mark_image(k);
+            let (from, to) = r.text_cols();
+            b.mark_image(k, (from + 2, to + 2));
         }
     }
     // 본문 커서가 맨 아래 줄이면 새 글을 따라간다 (고르는 중이 아닐 때. 입력창에 있는 동안에도)

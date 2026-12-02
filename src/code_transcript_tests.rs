@@ -356,6 +356,42 @@ fn gallery_opens_from_image_lines_nvim() {
     assert_eq!(gallery(&t), None, "창 밖을 누르면 닫힌다");
 }
 
+/// 갤러리를 여는 누르기: 그림 줄의 글자 위만 (글 뒤 빈칸·그 옆에 놓이는 그림 상자 자리는 열지 않는다). 그림 줄을 두 번·세 번 누르면
+/// 첫 누르기가 연 갤러리가 그대로다 (이어진 누르기가 갤러리 밖에 떨어져도 닫지 않고 낱말도 고르지 않는다)
+#[test]
+fn gallery_click_on_image_text_and_double_click() {
+    let dir = crate::testdir::TestDir::new("code-gallery-click");
+    let mut t = super::code_lists_tests::T::new(true, None, three_images(&dir));
+    pretend_drawing(&t);
+    let scr = t.frame();
+    let (x, y) = text_cell(&scr, "[Image #2]");
+    let now = std::time::Instant::now();
+    let end = x + crate::wrap::str_width("[Image #2] 16×8 png") as u16;
+    left_click(&mut t, (end + 2, y), now);
+    assert_eq!(gallery(&t), None, "그림 줄 글 뒤 빈칸은 열지 않는다");
+    left_click(&mut t, (x.saturating_sub(1), y), now + std::time::Duration::from_secs(1));
+    assert_eq!(gallery(&t), None, "그림 줄 앞 빈칸도");
+    left_click(&mut t, (end - 1, y), now + std::time::Duration::from_secs(2));
+    assert_eq!(gallery(&t).map(|g| g.0), Some(2), "글 끝 글자는 연다");
+    t.press("<Esc>");
+    // 두 번 누르기: 둘째 누르기가 갤러리 밖에 떨어지게 갤러리를 작게
+    let at = text_cell(&t.frame(), "[Image #1]");
+    let t0 = now + std::time::Duration::from_secs(3);
+    left_click(&mut t, at, t0);
+    assert_eq!(gallery(&t).map(|g| g.0), Some(1));
+    t.h.lua.load(r#"porchr.win.set_config("image_gallery", { float = { relative = "screen", row = 0, col = 90, width = 8, height = 4 } })"#).exec().unwrap();
+    t.frame();
+    left_click(&mut t, at, t0 + std::time::Duration::from_millis(100));
+    left_click(&mut t, at, t0 + std::time::Duration::from_millis(200));
+    assert_eq!(gallery(&t).map(|g| g.0), Some(1), "두 번·세 번 누르기의 이어진 누르기는 버린다");
+    assert_eq!(t.st.focus.name(), "image_gallery");
+    assert!(t.st.body.visual().is_none(), "낱말을 고르지 않는다");
+    // 다른 칸 누르기는 평소대로 (창 밖이면 닫힌다)
+    let text = text_cell(&t.frame(), "세 그림");
+    left_click(&mut t, text, t0 + std::time::Duration::from_millis(300));
+    assert_eq!(gallery(&t), None, "다른 칸 누르기는 평소대로");
+}
+
 /// 갤러리, 모드 없는 조작(porchr-code keymap): 대화 창에서 고른 질문 블록의 Enter가 첫 그림부터, ←/→로 넘기고 h/l은 넘기지 않는다,
 /// Ctrl+O로도 닫는다 (고르기 창과 같다). 그림을 그리지 않는 곳이면 창 대신 그 질문의 그림 파일 경로를 알린다
 #[test]
@@ -381,7 +417,14 @@ fn gallery_normal_style_and_without_drawing() {
     t.press("g<CR>");
     assert_eq!(gallery(&t), None, "그리지 않는 곳이면 창을 열지 않는다");
     let note = t.notices().into_iter().find(|n| n.contains("그림 파일")).expect("그림 파일 경로를 알린다");
-    for n in 1..=3 {
-        assert!(note.contains(&format!("[Image #{n}] {}", dir.join(&format!("{n}.png")).display())), "{note}");
-    }
+    let folder = format!("{}/", dir.join("1.png").parent().unwrap().display());
+    assert_eq!(note, format!("여기서는 그림을 그리지 않는다. 그림 파일:\n{folder}\n[Image #1] 1.png · [Image #2] 2.png · [Image #3] 3.png"), "같은 폴더면 폴더 한 번과 파일 이름 (알림 창은 몇 줄만 보인다)");
+    // 폴더가 다르면 그림마다 전체 경로, 없는 파일은 그 표시
+    let other = t
+        .h
+        .lua
+        .load(r#"return require("porchr_code.transcript.gallery").paths_text({ { name = "Image #1", path = "/a/1.png" }, { name = "Image #2", path = "/b/2.png", missing = true } })"#)
+        .eval::<String>()
+        .unwrap();
+    assert_eq!(other, "여기서는 그림을 그리지 않는다. 그림 파일:\n[Image #1] /a/1.png\n[Image #2] /b/2.png · 파일 없음");
 }
