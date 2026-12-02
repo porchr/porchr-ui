@@ -242,6 +242,20 @@ fn floating_windows_are_left_out_unless_asked() {
     assert_eq!(cells(&p[&in_pop]), border, "테두리에는 화면 배경 조각");
 }
 
+/// 떠 있는 창 옆 지운 칸의 화면 배경도 붙은 창 그림의 구멍(입력창 기본 none)은 뺀다
+#[test]
+fn floating_sides_keep_the_docked_holes() {
+    let float = r#"porchr.win.open(porchr.buf.create(), { name = "pop", float = { relative = "screen", row = 33, col = 40, width = 20, height = 3, zindex = 50 }, focusable = false })"#;
+    let (mut h, mut st, _d) = setup(Mode::Kitty, &format!(r#"porchr.image.background("screen", BG); porchr.image.background("pop", "screen"); {float}"#));
+    let (_, cmds) = draw(&mut h, &mut st);
+    let p = places(&cmds);
+    let input = rect_of(&st, "input");
+    assert_eq!(input.y, 33, "떠 있는 창이 입력창 위에");
+    let got = cells(&p[&SCREEN]);
+    assert!(rect_cells(input).is_disjoint(&got), "입력창 자리의 양옆 칸에도 화면 배경을 깔지 않는다");
+    assert_eq!(cells(&p[&float_screen("pop")]), rect_cells(Rect::new(40, 33, 20, 3)), "떠 있는 창 자리는 \"screen\"");
+}
+
 /// 떠 있는 창 자리는 NormalFloat 바탕: 그것만 칠하는 테마면 그 자리의 조각만 바탕색 위 (양옆 한 칸과 나머지 화면은 Normal이라 바탕색 밑)
 #[test]
 fn floating_pieces_follow_the_float_background() {

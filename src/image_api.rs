@@ -132,7 +132,8 @@ impl Images {
         let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.bg_replaced).into_iter().partition(|(o, _, _)| *o == i);
         self.bg_replaced = rest;
         for (_, at, old) in mine {
-            if let Some(old) = old {
+            // 그동안 unload한 그림의 칸은 되살리지 않는다 (저장소에 없는 그림)
+            if let Some(old) = old.filter(|o| o.value.pic().is_none_or(|p| self.pics.contains_key(&p.uid))) {
                 self.backgrounds.insert(at, old);
             }
         }
@@ -763,5 +764,11 @@ mod tests {
             im.backgrounds["screen"]
         );
         assert!(matches!(im.backgrounds["not-open-yet"].value, Value::Screen), "그 플러그인이 지운 칸도 되살린다");
+        drop(im);
+        // 그동안 그 그림을 unload했으면 되살리지 않는다 (저장소에 없는 그림)
+        images.borrow_mut().loading = Some((2, root.to_path_buf()));
+        lua.load(r#"porchr.image.background("screen", "none"); porchr.image.unload(B)"#).exec().unwrap();
+        images.borrow_mut().drop_owner(2);
+        assert!(!images.borrow().backgrounds.contains_key("screen"), "unload한 그림의 칸은 되살리지 않는다");
     }
 }

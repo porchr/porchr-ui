@@ -269,6 +269,7 @@ fn stamp_bg(f: &mut Frame, s: &mut UiState, key: u64, pic: &std::sync::Arc<crate
 fn stamp_backgrounds(f: &mut Frame, s: &mut UiState, full: Rect, docked: &[(WinName, Rect, Rect)], overlays: &[Rect]) {
     use crate::background::{Pick, Value};
     let images = s.images.clone();
+    s.bg_holes.clear();
     let (screen, wins, holes) = {
         let im = images.borrow();
         let pick = Pick::new(&im.backgrounds);
@@ -297,14 +298,19 @@ fn stamp_backgrounds(f: &mut Frame, s: &mut UiState, full: Rect, docked: &[(WinN
     if let Some((pic, fit)) = screen {
         stamp_bg(f, s, crate::background::SCREEN_KEY, &pic, fit, full, full, &holes, z);
     }
+    // 뒤에 그린 창 옆의 지운 칸(`stamp_drawn_bg`)도 이 구멍(입력창·none 창·제 그림이 있는 창·자동완성 메뉴)은 뺀다
+    s.bg_holes = holes;
 }
 
-/// 붙은 창을 다 그린 뒤에 그린 창 하나의 배경 (그 창을 그린 뒤, 한 층 위에서):
+/// 붙은 창을 다 그린 뒤에 그린 창 하나의 배경 (그 창을 그린 뒤, 한 층 위에서). `sides`: 그 창을 그리며 양옆 한 칸도 지웠다 (`clear_rect`)
 /// - 떠 있는 창: 창 배경 그림이면 그 창(테두리까지 또는 틀 안), `"screen"`이면 그 자리에 화면 배경 조각. 기본(`None`)은 없다. 배경이 있으면
-///   테두리를 덮지 않는 틀 안 그림의 테두리와, 떠 있는 창이 지운 양옆 한 칸(`clear_rect`, `Normal` 바탕)에는 화면 배경이 비친다. 창 자리는
+///   테두리를 덮지 않는 틀 안 그림의 테두리와, 지운 양옆 한 칸(`Normal` 바탕)에는 화면 배경이 비친다. 창 자리는
 ///   `NormalFloat` 바탕이라 그것으로 z를 고르고(`background::z_for`), 그래서 창 자리의 화면 배경 조각은 화면 배경 놓기와 따로 (`float_screen_key`)
-/// - 붙은 창을 떠 있는 창 위에 다시 그렸을 때 (`floating = false`, 답 창): `stamp_backgrounds`가 그 창에 단 것과 같은 자리
-fn stamp_drawn_bg(f: &mut Frame, s: &mut UiState, name: WinName, rect: Rect, inner: Rect, floating: bool) {
+/// - 붙은 창을 떠 있는 창 위에 다시 그렸을 때 (`floating = false`, 답 창·확인 창·처음 실행 창): `stamp_backgrounds`가 그 창에 단 것과 같은 자리,
+///   지운 양옆 한 칸은 창 밖이라 화면 배경
+///
+/// 양옆 한 칸의 화면 배경도 붙은 창 그림의 구멍(`bg_holes`: 입력창·none 창 …)은 뺀다
+fn stamp_drawn_bg(f: &mut Frame, s: &mut UiState, name: WinName, rect: Rect, inner: Rect, floating: bool, sides: bool) {
     use crate::background::{Pick, Value, SCREEN_KEY};
     let images = s.images.clone();
     let (value, screen) = {
@@ -317,7 +323,17 @@ fn stamp_drawn_bg(f: &mut Frame, s: &mut UiState, name: WinName, rect: Rect, inn
     };
     let full = f.area();
     let z = crate::background::z();
+    let side_holes: Vec<Rect> = std::iter::once(rect).chain(s.bg_holes.iter().copied()).collect();
+    let stamp_sides = |f: &mut Frame, s: &mut UiState| {
+        if let (true, Some((sp, sf))) = (sides, &screen) {
+            let left = rect.x.saturating_sub(1).max(full.x);
+            let right = (rect.x + rect.width + 1).min(full.x + full.width);
+            let wide = Rect { x: left, y: rect.y, width: right - left, height: rect.height };
+            stamp_bg(f, s, SCREEN_KEY, sp, *sf, full, wide, &side_holes, z);
+        }
+    };
     if !floating {
+        stamp_sides(f, s);
         match value {
             Value::Image { pic, fit, border } => {
                 let area = if border { rect } else { inner };
@@ -352,12 +368,7 @@ fn stamp_drawn_bg(f: &mut Frame, s: &mut UiState, name: WinName, rect: Rect, inn
         }
         Value::None => return,
     }
-    if let Some((sp, sf)) = &screen {
-        let left = rect.x.saturating_sub(1).max(full.x);
-        let right = (rect.x + rect.width + 1).min(full.x + full.width);
-        let wide = Rect { x: left, y: rect.y, width: right - left, height: rect.height };
-        stamp_bg(f, s, SCREEN_KEY, sp, *sf, full, wide, &[rect], z);
-    }
+    stamp_sides(f, s);
 }
 
 /// 다 그린 뒤: 그림마다 덮이지 않은 칸을 모아 터미널 쪽(graphics.rs)에 넘긴다. 바로 놓은 글 위 그림의 표식은 빈 칸으로 바꾼다
@@ -920,7 +931,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
                 let _ = draw_ask(f, r, s, v);
                 // 지운 자리의 배경을 떠 있는 창들보다 한 층 위에 다시
                 s.stamp_layer += 1;
-                stamp_drawn_bg(f, s, W::PERMISSION, r, r, false);
+                stamp_drawn_bg(f, s, W::PERMISSION, r, r, false, false);
                 s.mouse_wins.push((W::PERMISSION, r));
             }
         }
@@ -949,17 +960,14 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
             }
         }
     } else if let (true, true, Some((r, floating))) = (any_float, s.focus == W::PERMISSION && plugin_shows, ask_rect) {
-        // 플러그인 답 창도 포커스가 있으면 다른 떠 있는 창 위에. 붙은 답 창이면 지운 자리의 그림·배경을 떠 있는 창들보다 한 층 위에 다시
-        // (떠 있는 답 창은 draw_lua_win이 한다)
-        f.render_widget(Clear, r);
-        if !floating {
-            s.stamp_layer += 1;
+        // 플러그인 답 창도 포커스가 있으면 다른 떠 있는 창 위에 (떠 있는 답 창은 처음 그릴 때처럼 양옆 한 칸도 지운다). 지운 자리의 그림·배경은
+        // 떠 있는 창들보다 한 층 위에 다시
+        if floating {
+            clear_rect(f, full, r);
+        } else {
+            f.render_widget(Clear, r);
         }
-        draw_lua_win(f, r, s, W::PERMISSION, floating);
-        if !floating {
-            let inner = s.panels.borrow().win(W::PERMISSION).map(|w| panel_inner(&w.cfg, None, r, false).0).unwrap_or(r);
-            stamp_drawn_bg(f, s, W::PERMISSION, r, inner, false);
-        }
+        redraw_lua_win(f, r, s, W::PERMISSION, floating, floating);
         s.mouse_wins.push((W::PERMISSION, r));
     }
     // 최소판이 새로 뜨면 그때부터 확정을 받지 않는 시간을 잰다 (플러그인 창이 고장 나서 뒤늦게 떠도)
@@ -1008,7 +1016,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
             // 글이 다 들어갈 때만 그린다 (잘린 확인 창 위에 최소판이 겹쳐 둘이 보이지 않게)
             if lua_win_fits(s, W::CONFIRM, r) {
                 clear_rect(f, full, r);
-                draw_lua_win(f, r, s, W::CONFIRM, floating);
+                redraw_lua_win(f, r, s, W::CONFIRM, floating, true);
                 confirm_seen = Some(id);
             }
         }
@@ -1038,7 +1046,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         if let (true, Some(false), Some((r, floating))) = (claimed, hidden, at) {
             if lua_win_fits(s, W::SETUP, r) {
                 clear_rect(f, full, r);
-                draw_lua_win(f, r, s, W::SETUP, floating);
+                redraw_lua_win(f, r, s, W::SETUP, floating, true);
                 setup_seen = Some(id);
             }
         }
@@ -1481,7 +1489,20 @@ fn draw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: crate::wins::W
     }
     stamp_images(f, s, name, inner);
     if floating {
-        stamp_drawn_bg(f, s, name, rect, inner, true);
+        stamp_drawn_bg(f, s, name, rect, inner, true, true);
+    }
+}
+
+/// 다른 창 위에 다시 그리는 Lua 창 (답 창·확인 창·처음 실행 창). 떠 있는 창이면 `draw_lua_win`이 한 층 위에 배경을 단다. 붙은 창이면 여기서
+/// 층을 올리고 그 자리 배경을 다시 단다 (`sides`: 양옆 한 칸도 지웠다)
+fn redraw_lua_win(f: &mut Frame, rect: Rect, s: &mut UiState, name: WinName, floating: bool, sides: bool) {
+    if !floating {
+        s.stamp_layer += 1;
+    }
+    draw_lua_win(f, rect, s, name, floating);
+    if !floating {
+        let inner = s.panels.borrow().win(name).map(|w| panel_inner(&w.cfg, None, rect, false).0).unwrap_or(rect);
+        stamp_drawn_bg(f, s, name, rect, inner, false, sides);
     }
 }
 
