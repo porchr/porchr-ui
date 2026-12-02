@@ -373,6 +373,11 @@ fn note_cell_size() {
     }
 }
 
+/// 포커스 알림을 켜 두나: tmux 안 그림, tmux 안 붙여넣기 이벤트
+fn focus_reporting(app: &App) -> bool {
+    app.state.gfx.lock().is_ok_and(|g| g.mode == graphics::Mode::Tmux) || app.paste_events.wants_focus()
+}
+
 /// 터미널에 바로 쓴다 (그리기 사이에만: 붙여넣기 이벤트 모드·읽기 요청)
 fn term_write(s: &str) {
     use std::io::Write;
@@ -687,7 +692,16 @@ async fn run(
                         }
                     }
                     // 크기가 바뀌면 칸의 픽셀 크기도 (그림 맞추기)
-                    TermEvent::Resize(..) => note_cell_size(),
+                    TermEvent::Resize(..) => {
+                        note_cell_size();
+                        // crossterm 0.28.1은 한 번의 poll에서 크기 바뀜(SIGWINCH)과 tty 읽을 거리를 같이 받으면 크기 바뀜만 돌려주고 tty 알림을
+                        // 버린다 (macOS kqueue는 바뀔 때만 알린다): 그때 온 바이트가 다음 입력까지 묶인다. tmux가 패인을 나누면 크기 바뀜과
+                        // 포커스 나감이 같이 와서 붙여넣기 이벤트 모드 끄기가 늦어진다. 터미널에 상태(DSR)를 물어 그 답이 새 입력이 되게 한다
+                        // (답 `CSI 0n`은 crossterm이 이벤트 없이 버린다)
+                        if focus_reporting(app) {
+                            term_write("\x1b[5n");
+                        }
+                    }
                     TermEvent::FocusGained => {
                         let tmux = app.state.gfx.lock().is_ok_and(|g| g.mode == graphics::Mode::Tmux);
                         if tmux {
@@ -827,7 +841,7 @@ async fn external_editor(
     term_write(&off);
     let mut out = std::io::stdout();
     let _ = execute!(out, keys.disable(), DisableBracketedPaste, SetCursorStyle::DefaultUserShape);
-    let focus = app.state.gfx.lock().is_ok_and(|g| g.mode == graphics::Mode::Tmux) || app.paste_events.wants_focus();
+    let focus = focus_reporting(app);
     if focus {
         let _ = execute!(out, event::DisableFocusChange);
     }
