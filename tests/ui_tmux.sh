@@ -4537,5 +4537,92 @@ keys C-x; keys C-c; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 
+# --- 모델·effort·권한 모드 (porchr#39): porchr-nvim Space bm·입력창 /model·/effort는 화면 묶음 porchr-code pickers의 창(session.spec)을 연다.
+#     /model·/effort 글은 claude에 보내지 않고 입력창에서 지운다 (값을 붙이면 그 모델에 커서, effort는 그 값을 고른 채). 줄은 에이전트가 알린 모델
+#     목록(porchr.models(): 표시 이름과 설명), 치면 거르고 목록에 똑같은 값이 없으면 친 글 줄. Enter는 바꾼 칸만 코어 session.spec.set으로: 쉬는
+#     에이전트에는 바로 가고 대화 창에 spec 줄 `── 모델 → Sonnet 5.5 (사용자) ──`, 머리줄은 에이전트가 알린 값으로 바뀐다. claude가 거절하면 그
+#     글이 spec 줄에. 가짜 claude는 녹화된 initialize 모델 목록과 set_model·apply_flag_settings·get_settings를 진짜처럼 한다. pickers를 끄면
+#     Space bm·/model은 등록한 플러그인이 없다고 알리기만 (그래도 claude에 보내지 않는다). normal 조작도 /model로 같은 창 ---
+"$BIN" stop > /dev/null
+export PORCHR_SOCKET="$TMP/core-spec.sock" PORCHR_STATE_DIR="$TMP/state-spec"; answered
+printf "$KO" > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+SPS="$("$BIN" new --cwd "$SANDBOX")"
+"$BIN" prompt "$SPS" "첫 글" --wait > /dev/null
+ui "$SPS" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (모델 창)"
+wait_for "\[Opus 5.5\]" || fail "머리줄은 에이전트가 알린 모델"
+keys Space; text "bm"; wait_for "┌ 모델·effort" || fail "Space bm 모델 창 (pickers 플러그인)"
+has "지금  Opus 5.5 · effort high" || fail "창 맨 위는 에이전트가 알린 모델(표시 이름)·effort"
+has "Sonnet 5.5 *Most efficient for simpler tasks" || fail "줄마다 에이전트가 알린 모델 이름과 설명"
+has "Haiku 4.5" || fail "목록의 모델 모두 (effort를 받지 않는 모델도)"
+text "sonnet"; wait_for "거르기 › sonnet" || fail "치면 거르는 줄에"
+has "Opus 5.5 *For complex" && fail "거르면 맞지 않는 모델은 빠진다"
+has "(입력한 값)" && fail "목록에 똑같은 값(sonnet)이 있으면 친 글 줄은 없다"
+keys Enter
+wait_for "── 모델 → Sonnet 5.5 (사용자) ──" || fail "쉬는 에이전트에 바로: 대화 창에 spec 줄 (표시 이름, 누가)"
+has "┌ 모델·effort" && fail "코어가 받으면 창을 닫는다"
+wait_for "\[Sonnet 5.5\]" || fail "머리줄 모델이 에이전트가 알린 값으로 바뀐다"
+wait_for "Set model to `sonnet (claude-sonnet-5-5)`" || fail "첫 턴 뒤 모델을 바꾸면 Claude Code가 내는 /model 기록 줄도 그대로 보인다"
+pass "모델 창 (porchr-nvim Space bm): 에이전트가 알린 목록, 거르기, Enter로 쉬는 에이전트에 바로, 대화 창 spec 줄, 머리줄, Claude Code의 /model 기록 줄 그대로"
+keys i; text "/model claude-haiku-4-5-20251001"; keys Enter
+wait_for "┌ 모델·effort" || fail "입력창 /model 값 + Enter는 모델 창을 연다"
+has "이 모델은 effort를 받지 않는다" || fail "/model 값: 그 모델에 커서 (effort를 받지 않는 모델)"
+has "│/model" && fail "/model 글은 입력창에서 지운다"
+keys Escape; sleep 0.3
+has "┌ 모델·effort" && fail "Esc로 모델 창을 닫는다"
+has "Set model to claude-haiku" && fail "/model은 claude에 보내지 않는다 (가짜 claude가 /model 글을 받으면 Set model to <푼 id>)"
+keys Escape; keys i; text "/effort max"; keys Enter
+wait_for "┌ 모델·effort" || fail "입력창 /effort 값 + Enter도 모델 창"
+has "\[max\]" || fail "/effort 값은 그 effort를 고른 채로 연다"
+keys Enter
+wait_for "── effort → max (사용자) ──" || fail "effort만 바꾸면 effort만 간다 (모델은 그대로)"
+has "── 모델 → Sonnet 5.5 (사용자) · effort" && fail "바꾸지 않은 모델은 다시 보내지 않는다"
+pass "입력창 /model·/effort: claude에 보내지 않고 모델 창 (값에 커서·그 effort), 입력창에서 지움, effort만 바꾸면 effort만"
+keys Escape; keys Space; text "bm"; wait_for "┌ 모델·effort" || fail "Space bm (권한 모드)"
+wait_for "지금  Sonnet 5.5 · effort max" || fail "effort는 에이전트가 알린 값으로 (창 맨 위 지금 줄, 모델은 그대로)"
+keys Tab; wait_for "권한  acceptEdits" || fail "Tab은 권한 모드를 다음으로 (Claude Code Shift+Tab 차례: default 다음 acceptEdits)"
+keys Enter
+wait_for "⏵⏵ acceptEdits" || fail "Enter로 권한 모드를 바꾼다 (머리줄)"
+has "┌ 모델·effort" && fail "권한 모드를 바꾸면 창을 닫는다"
+pass "모델 창: Tab으로 권한 모드, Enter로 바꾼다"
+keys Escape; keys Space; text "bm"; wait_for "┌ 모델·effort" || fail "다시 Space bm"
+text "nosuch-model"; wait_for "(입력한 값)" || fail "목록에 없는 글은 친 글 줄로 맨 위"
+keys Enter
+wait_for "바꾸지 못했다: .*Model 'nosuch-model' not found" || fail "claude가 거절하면 창이 남아 그 글을 보인다"
+has "┌ 모델·effort" || fail "거절되면 창은 닫지 않는다 (다시 고를 수 있게)"
+keys Escape; sleep 0.3
+has "┌ 모델·effort" && fail "Esc로 닫는다 (거절 뒤)"
+wait_for "── 모델 → nosuch-model (사용자) · Claude Code가 거절해 앞 값으로" || fail "claude가 거절하면 대화 창 spec 줄에도"
+has "Model 'nosuch-model' not found" || fail "거절 글은 claude의 글 그대로"
+has "\[Sonnet 5.5\]" || fail "거절되면 머리줄은 앞 모델"
+pass "모델 창: 목록에 없는 이름은 친 글 줄로 넘기고, claude가 거절하면 창이 남아 그 글을, 대화 창 spec 줄에도 그대로 (앞 값으로)"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+# pickers를 끄면 Space bm·/model은 알리기만 (그래도 claude에 보내지 않는다)
+printf "$KO"'[ui]\ndisable = ["porchr-code.pickers"]\n' > "$PORCHR_CONFIG"
+ui "$SPS" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (pickers만 끔, 모델 창)"
+keys Space; text "bm"; wait_for "session.spec을(를) 등록한" || fail "pickers를 끄면 Space bm은 등록한 플러그인이 없다고 알린다"
+for _ in $(seq 1 150); do has "session.spec을(를) 등록한" || break; sleep 0.1; done
+keys i; text "/model opus"; keys Enter
+wait_for "session.spec을(를) 등록한" || fail "pickers를 끄면 /model도 알리기만"
+has "│/model" && fail "pickers를 꺼도 /model 글은 입력창에서 지운다"
+has "Set model to claude-opus" && fail "pickers를 꺼도 /model은 claude에 보내지 않는다"
+keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]"
+pass "모델 창: pickers를 끄면 Space bm·/model은 등록한 플러그인이 없다고 알리기만 (claude에 보내지 않는다)"
+# normal 조작: Claude Code처럼 /model로 연다
+printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n' > "$PORCHR_CONFIG"
+ui "$SPS"
+wait_for "┌ 입력 ─" || fail "normal 조작 (모델 창)"
+text "/model opus"; keys Enter
+wait_for "┌ 모델·effort" || fail "normal 조작도 /model 값 + Enter로 모델 창"
+keys Enter
+wait_for "── 모델 → Opus 5.5 (사용자) ──" || fail "normal 조작: Enter로 정한다"
+wait_for "\[Opus 5.5\]" || fail "normal 조작: 머리줄 모델"
+pass "모델 창 (normal 조작): /model로 열고 Enter로 정한다"
+keys C-x; keys C-c; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+
 UI_TMUX_PASSED=1
 echo "PASS"
