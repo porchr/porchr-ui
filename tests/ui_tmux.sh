@@ -46,6 +46,7 @@
 #       세션 고르기 창 폴더 묶기(porchr-code#1), 트리 지금 세션 줄 바탕(porchr-code#2: 포커스와 상관없이, 커서 줄이 이긴다, 테마 둘), 세션 정보 창 토큰(porchr#28: 모델마다·sub 합·옛 판)
 #       그림(porchr#24: 떠 있는 창 안 그림의 자리 글자·덮인 칸·never면 빈 상자, 대화 글이 비켜 흐르는 그림 상자·오른쪽·왼쪽·대화 처음·끝, 소리)
 #       입력창 그림(porchr#30: 경로 붙여 넣기·끌어 놓기·클립보드 Alt+V·Ctrl+V → [Image #N], 보낸 글의 그림 블록·세션 폴더 images/, 대화 창 그림 한 줄·상자)
+#       질문 그림 갤러리(porchr#35: 첫 그림만 상자, 그림 줄 누르기·Enter로 갤러리, ←/→·h/l, Esc·q, normal 조작 Enter, never면 경로 알림)
 #       마우스(porchr-ui#11: 클릭 커서·끌어 고르기 VISUAL과 normal 조작의 놓을 때 복사·두 번 낱말·세 번 줄·바퀴 포커스와 세 줄·고르기 창 밖·on_click 단추·트리 두 번 열기)
 #       tmux 안 글 아래 그림(porchr-ui#21: 빈 칸 하나의 닻 자리 글자, 창 글은 그대로, 덮이면 닻이 옮음, 치우면 없음, never)
 #       화면 배경(porchr#36: 플러그인 화면 배경의 닻·창 글은 그대로·치우기, 설정 파일 [ui.background]가 플러그인을 이긴다·설정만으로도, 모르는 값은 알림)
@@ -4101,20 +4102,22 @@ pass "입력창 그림: 보내면 claude에 글 + base64 그림 블록, 세션 �
 has "\[Image #1\] 16×16 png" || fail "대화 창: 사용자 글 밑 그림 한 줄 [Image #1] 16×16 png"
 has "\[Image #2\] 8×4 png" || fail "대화 창: [Image #2] 8×4 png"
 UY=$(( $(line_of "❯ 무슨 색?") - 1 ))
-# 그림 상자 (porchr-code transcript): 높이 4칸, 폭은 그림 비율대로 (칸 크기를 모르면 칸 높이 = 폭 두 배), 대화 창 폭의 1/3까지. 사용자 블록 첫 줄부터
-# 오른쪽에 차례로 쌓인다: 16×16 → 8x4칸, 8×4 → 16x4칸
-wait_img "96 x=84-99 y=$UY-$((UY + 7))" || fail "대화 창 그림 상자 둘 (사용자 블록 첫 줄부터 오른쪽, 8x4·16x4칸): $(img_cells), 사용자 줄 $UY"
-# 질문 블록이 상자 아래 끝까지 차지한다: 답(ok)은 상자 밑 한 줄 뒤 (질문 블록은 상자보다 짧다)
+# 그림 상자 (porchr-code transcript): 그 질문의 첫 그림 하나만 (porchr#35). 높이 4칸, 폭은 그림 비율대로 (칸 크기를 모르면 칸 높이 = 폭 두 배),
+# 대화 창 폭의 1/3까지. 사용자 블록 첫 줄부터 오른쪽: 16×16 → 8x4칸
+wait_img "32 x=92-99 y=$UY-$((UY + 3))" || fail "대화 창 그림 상자는 첫 그림 하나 (사용자 블록 첫 줄부터 오른쪽, 8x4칸): $(img_cells), 사용자 줄 $UY"
+# 질문 블록이 상자 아래 끝까지 차지한다: 답(ok)은 상자 밑과 질문의 마지막 줄(그림 줄) 중 아래 것에서 한 줄 뒤
 OKY=$(( $(line_of "^  ok *$") - 1 ))
-[ "$OKY" = $((UY + 9)) ] || fail "답은 질문 그림 상자 밑 한 줄 뒤에서 (답 줄 $OKY, 사용자 줄 $UY)"
-pass "입력창 그림: 대화 창은 그림마다 한 줄과 그림 상자 (사용자 블록 오른쪽, 답은 상자 밑)"
+ILY=$(( $(line_of "\[Image #2\] 8×4 png") - 1 ))
+BOT=$(( ILY > UY + 3 ? ILY : UY + 3 ))
+[ "$OKY" = $((BOT + 2)) ] || fail "답은 질문 그림 상자·질문 끝 밑 한 줄 뒤에서 (답 줄 $OKY, 사용자 줄 $UY, 그림 줄 $ILY)"
+pass "입력창 그림: 대화 창은 그림마다 한 줄과 첫 그림 상자 (사용자 블록 오른쪽, 답은 상자 밑)"
 # 세션을 바꿨다 돌아와도 그림을 그린다 (porchr-ui#20: 새 세션 상태가 그림 출력 상태를 넘겨받지 않으면 상자 자리만 남고 그림이 없다)
 text "]b"; wait_session "$IMO" || fail "]b로 다른 세션 (입력창 그림)"
 keys Space; text "bb"; wait_session "$IMS" || fail "Space bb로 그림 세션에 돌아온다"
 # 머리줄이 먼저 바뀌고 대화는 다시 받은 이벤트로 그 뒤에 그린다: 그림 줄이 보인 뒤에 사용자 줄을 센다
 wait_for "\[Image #2\] 8×4 png" || fail "돌아온 세션의 대화 (입력창 그림)"
 UY=$(( $(line_of "❯ 무슨 색?") - 1 ))
-wait_img "96 x=84-99 y=$UY-$((UY + 7))" || fail "세션을 바꿨다 돌아와도 그림 상자 둘: $(img_cells), 사용자 줄 $UY"
+wait_img "32 x=92-99 y=$UY-$((UY + 3))" || fail "세션을 바꿨다 돌아와도 첫 그림 상자: $(img_cells), 사용자 줄 $UY"
 pass "입력창 그림: 세션을 바꿨다 돌아와도 그림 상자"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 # normal 조작: Ctrl+V. 클립보드가 그림 파일이면 그 파일, 그림이 없으면 알림. 자리 글을 지우고 보내면 글만
@@ -4137,6 +4140,82 @@ wait_for "$TE" || fail "턴이 끝나야 한다 (자리 글을 지운 질문)"
 [ "$(sent_blocks "$IMN")" = "text 글만 보낸다" ] || fail "자리 글을 지운 그림은 보내지 않는다: $(sent_blocks "$IMN")"
 [ -e "$PORCHR_STATE_DIR/sessions/$IMN/images" ] && fail "그림 없는 질문은 images/를 만들지 않는다"
 pass "입력창 그림: normal 조작 Ctrl+V (클립보드의 그림 파일, 여러 파일은 파일마다), 그림이 없으면 알림, 자리 글을 지우면 글만"
+keys C-c; keys C-c; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+
+# --- 질문 그림 갤러리 (porchr#35, 이어서): 그림이 여럿인 질문도 대화 창 상자는 첫 그림 하나, 질문 밑 그림 줄을 누르거나 그 줄에서 Enter면
+#     porchr-code transcript의 갤러리 창(그 질문의 그림을 크게, 제목 `[Image #N] 크기 종류 · n/전체`)이 그 그림부터 뜬다. 넘기기 ←/→ (porchr-nvim은
+#     h/l도, 끝에서는 그대로), 닫기는 다른 떠 있는 창처럼 Esc·q. 질문 글 줄의 Enter는 열지 않는다. normal 조작은 대화 창에서 고른 질문 블록의
+#     Enter가 첫 그림부터 (h/l은 넘기지 않는다). 그림을 그리지 않는 곳(images = never)이면 갤러리 대신 그림 파일 경로를 알린다 ---
+mkpng "$TMP/green.png" 4 8 0 255 0
+printf "$KO"'[ui]\nimages = "always"\n' > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+GAL="$("$BIN" new --cwd "$SANDBOX")"
+"$BIN" prompt "$GAL" "세 그림" --image "$IMGD/red 1.png" --image "$TMP/blue.png" --image "$TMP/green.png" --wait > /dev/null
+# 화면 글 $1(그대로 맞대기)이 처음 보이는 칸 GX GY (SGR 1006: 1부터, 넓은 글자는 두 칸), 왼쪽 단추 누르고 떼기
+g_at() {
+  local row
+  row="$(screen | grep -nF -- "$1" | head -1 | cut -d: -f1)"
+  [ -n "$row" ] || fail "누를 글이 없다: $1"
+  GY="$row"
+  GX="$(screen | sed -n "${row}p" | python3 -I -c 'import sys, unicodedata
+l = sys.stdin.read(); i = l.index(sys.argv[1])
+print(1 + sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in l[:i]))' "$1")"
+}
+g_click() { keys -l $'\e[<0;'"$1;$2M"; keys -l $'\e[<0;'"$1;$2m"; }
+# 갤러리가 닫힐 때까지 (제목의 `· n/3`이 없어질 때까지)
+g_closed() { for _ in $(seq 1 50); do has "· [0-9]/3 " || return 0; sleep 0.1; done; return 1; }
+g_cells() { set -- $(img_cells); echo "$1"; }
+ui "$GAL" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (갤러리)"
+wait_for "\[Image #3\] 4×8 png" || fail "질문 밑 그림 줄 셋"
+UY=$(( $(line_of "❯ 세 그림") - 1 ))
+wait_img "32 x=92-99 y=$UY-$((UY + 3))" || fail "그림이 셋이어도 대화 창 상자는 첫 그림 하나 (8x4칸): $(img_cells), 사용자 줄 $UY"
+pass "갤러리: 그림이 여럿인 질문도 대화 창 상자는 첫 그림 하나"
+g_at "[Image #2] 8×4 png"; g_click "$GX" "$GY"
+wait_for "\[Image #2\] 8×4 png · 2/3 " || fail "그림 줄을 누르면 갤러리가 그 그림부터 (제목 [Image #2] 8×4 png · 2/3)"
+for _ in $(seq 1 50); do [ "$(g_cells)" -gt 200 ] && break; sleep 0.1; done
+[ "$(g_cells)" -gt 200 ] || fail "갤러리 창 안에 그림을 크게 그린다 (자리 글자 칸 $(img_cells))"
+ONE="$(img_cells)"
+text "l"; wait_for "\[Image #3\] 4×8 png · 3/3 " || fail "l은 다음 그림"
+for _ in $(seq 1 50); do [ "$(img_cells)" != "$ONE" ] && break; sleep 0.1; done
+[ "$(img_cells)" != "$ONE" ] || fail "넘기면 그 그림을 그린다 (자리 글자 칸이 그대로: $ONE)"
+text "l"; sleep 0.3; has "\[Image #3\] 4×8 png · 3/3 " || fail "마지막 그림에서 l은 그대로"
+keys Left; wait_for "\[Image #2\] 8×4 png · 2/3 " || fail "←는 앞 그림"
+text "h"; wait_for "\[Image #1\] 16×16 png · 1/3 " || fail "h는 앞 그림"
+text "h"; sleep 0.3; has "\[Image #1\] 16×16 png · 1/3 " || fail "첫 그림에서 h는 그대로"
+keys Right; wait_for "\[Image #2\] 8×4 png · 2/3 " || fail "→는 다음 그림"
+pass "갤러리: 그림 줄을 누르면 그 그림부터 크게, ←/→·h/l로 넘긴다 (끝에서는 그대로)"
+keys Escape; g_closed || fail "Esc로 갤러리를 닫는다"
+# 닫으면 대화 창으로 돌아오고 글자 커서는 누른 그림 줄에 있다: j로 다음 그림 줄, Enter면 그 그림부터
+text "j"; keys Enter
+wait_for "\[Image #3\] 4×8 png · 3/3 " || fail "그림 줄에서 Enter면 갤러리가 그 그림부터"
+text "q"; g_closed || fail "q로 갤러리를 닫는다"
+text "kkk"; keys Enter; sleep 0.4
+has "· [0-9]/3 " && fail "질문 글 줄의 Enter는 갤러리를 열지 않는다"
+g_at "❯ 세 그림"; g_click "$GX" "$GY"; sleep 0.4
+has "· [0-9]/3 " && fail "질문 글 줄을 눌러도 갤러리를 열지 않는다"
+pass "갤러리: 그림 줄에서 Enter면 그 그림부터, Esc·q로 닫는다, 질문 글 줄은 열지 않는다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO"'[ui]\nimages = "never"\n' > "$PORCHR_CONFIG"
+ui "$GAL" --plugin "'$NVIM'"
+wait_for "\[Image #3\] 4×8 png" || fail "그림 줄 (images = never)"
+g_at "[Image #1] 16×16 png"; g_click "$GX" "$GY"
+wait_for "images/1.png" || fail "그림을 그리지 않는 곳이면 갤러리 대신 그림 파일 경로를 알린다"
+has "· [0-9]/3 " && fail "그림을 그리지 않는 곳이면 갤러리를 열지 않는다"
+pass "갤러리: 그림을 그리지 않는 곳(images = never)이면 갤러리 대신 그림 파일 경로를 알린다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\nimages = "always"\n' > "$PORCHR_CONFIG"
+ui "$GAL"
+wait_for "┌ 입력 ─" || fail "normal 조작 (갤러리)"
+wait_for "\[Image #3\] 4×8 png" || fail "그림 줄 (normal 조작)"
+keys C-o; text "g"; keys Enter
+wait_for "\[Image #1\] 16×16 png · 1/3 " || fail "normal 조작: 대화 창에서 고른 질문 블록의 Enter면 갤러리가 첫 그림부터"
+text "l"; sleep 0.3; has "\[Image #1\] 16×16 png · 1/3 " || fail "normal 조작에서 l은 넘기지 않는다"
+keys Right; wait_for "\[Image #2\] 8×4 png · 2/3 " || fail "normal 조작: →는 다음 그림"
+keys Escape; g_closed || fail "normal 조작: Esc로 갤러리를 닫는다"
+pass "갤러리: normal 조작은 고른 질문 블록의 Enter가 첫 그림부터, ←/→로 넘기고 Esc로 닫는다"
 keys C-c; keys C-c; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
