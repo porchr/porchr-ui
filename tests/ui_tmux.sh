@@ -4393,7 +4393,8 @@ pass "Cmd+V 붙여넣기 이벤트: 복사한 그림 파일들(text/uri-list)은
 term_send event pw-four text/plain text/uri-list
 wait_log "clip-read id=porchr4 mimes=text/uri-list,text/plain" || fail "파일 붙이기 둘째"
 term_send read porchr4 "text/uri-list=text:file://$CVD/notes.txt"$'\r\n' "text/plain=text: $(printf '%s' "$CVD/notes.txt" | sed 's/ /\\ /g')"
-wait_for "\[Image #3\] $CVD/notes.txt" || fail "그림 파일이 아니면 text/plain(셸 이스케이프한 경로)을 글로"
+wait_for "\[Image #3\] /.*cmdv\\\\ di" || fail "그림 파일이 아니면 text/plain(셸 이스케이프한 경로)을 글로"
+has "\[Image #4\]" && fail "그림 파일이 아닌 파일은 그림으로 붙이지 않는다"
 pass "Cmd+V 붙여넣기 이벤트: 그림 파일이 아니면 지금처럼 경로 글"
 # 입력창이 아닌 곳(대화 창)에서 그림만 있는 클립보드: 읽지 않고 알린다
 keys Escape; keys C-k; sleep 0.3

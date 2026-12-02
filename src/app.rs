@@ -126,6 +126,18 @@ pub struct App {
     pub keymap_answer: Option<String>,
     /// 플러그인을 다시 읽었다: main 고리가 새 Lua 상태의 작업 수신기를 받는다
     reloaded: bool,
+    /// Cmd+V 붙여넣기 이벤트 (OSC 5522): 모드와 진행 중인 읽기 (main.rs가 켤 때 환경을 보고 채운다)
+    pub paste_events: crate::pasteevent::PasteEvents,
+}
+
+/// 붙여넣기 이벤트 메시지를 다룬 결과 (main 고리가 쓴다)
+#[derive(Default)]
+pub struct ClipOut {
+    /// 터미널에 쓸 것 (읽기 요청·모드 끄기)
+    pub write: String,
+    /// 키 기록 줄
+    pub log: Vec<String>,
+    pub effects: Vec<Effect>,
 }
 
 impl App {
@@ -177,6 +189,7 @@ impl App {
             keymap_loaded: None,
             keymap_answer: None,
             reloaded: false,
+            paste_events: crate::pasteevent::PasteEvents::new(None),
         }
     }
 
@@ -532,6 +545,116 @@ impl App {
     /// 붙여 넣은 글을 포커스 창의 글 받는 줄로 (플러그인의 Lua 창, 플러그인 API 3). 글 받는 줄이 없으면 None
     pub fn prompt_paste(&mut self, text: &str) -> Option<Vec<Effect>> {
         self.plugin.as_mut()?.prompt_paste(&mut self.state, text)
+    }
+
+    /// 터미널 붙여넣기 글 (bracketed paste, Cmd+V 붙여넣기 이벤트의 글). 처음 실행 창이 열려 있으면 버린다 (뒤의 입력창으로 가지 않게).
+    /// 엔진이 지키는 창·찾기 줄 → 엔진의 최소판 답 고르기 → 포커스 창의 글 받는 줄(플러그인 Lua 창) → 입력창 (키 차례와 같다).
+    /// `files`는 붙여넣기 이벤트로 읽은 복사한 파일들: 입력창이면 모두 그림 파일일 때 그 그림들을 붙인다
+    pub fn paste(&mut self, text: &str, files: Option<&[std::path::PathBuf]>) -> Vec<Effect> {
+        if self.state.setup.open || self.state.cmdline_paste(text) || self.state.ask_paste(text) {
+            return vec![];
+        }
+        if let Some(effects) = self.prompt_paste(text) {
+            return effects;
+        }
+        if self.state.focus == crate::keymap::WinName::INPUT {
+            match files {
+                Some(f) => self.state.paste_files(f, text),
+                None => self.state.paste(text),
+            }
+            // 붙여 넣은 글로는 자동완성 메뉴를 띄우지 않는다
+            self.state.completion_quiet();
+        }
+        vec![]
+    }
+
+    /// 키 읽는 스레드가 받은 붙여넣기 이벤트·읽기 답 (pasteevent.rs)
+    pub fn on_clip(&mut self, msg: crate::pasteevent::Msg) -> ClipOut {
+        use crate::pasteevent::{choose, read_request, Choice, Msg, Pending, Want, Why};
+        let mut out = ClipOut { log: vec![msg.log_line()], ..Default::default() };
+        let now = std::time::Instant::now();
+        match msg {
+            Msg::PasteEvent { pw, primary, mimes } => {
+                self.state.mouse_hold = false;
+                match choose(&mimes, self.state.image_target()) {
+                    Choice::Read(want, list) => {
+                        let id = self.paste_events.next_id();
+                        out.log.push(format!("clip-read id={id} mimes={}", list.join(",")));
+                        out.write = self.paste_events.wrap(&read_request(&id, &pw, primary, &list));
+                        self.paste_events.pending =
+                            Some(Pending { id, want, session_id: self.state.session_id.clone(), started: now, activity: now, noticed: None });
+                    }
+                    Choice::NoImageTarget => self.state.warn(t!("attach.no_input")),
+                    Choice::TiffOnly => {
+                        let hint = self.state.hint(crate::keymap::Action::PasteImage, &t!("keymap.paste_image"));
+                        self.state.warn(t!("paste_event.tiff_only", hint = hint));
+                    }
+                    Choice::Nothing => self.state.log(t!("paste_event.nothing", mimes = mimes.join(" "))),
+                }
+            }
+            Msg::Progress { id, bytes } => {
+                if let Some(p) = self.paste_events.pending.as_mut().filter(|p| p.id == id) {
+                    p.activity = now;
+                    // 1초가 넘으면 알리고, 그 뒤로는 5초마다
+                    let due = match p.noticed {
+                        None => now.duration_since(p.started) >= std::time::Duration::from_secs(1),
+                        Some(t) => now.duration_since(t) >= std::time::Duration::from_secs(5),
+                    };
+                    if due {
+                        p.noticed = Some(now);
+                        self.state.notify(t!("paste_event.receiving", size = crate::pasteevent::human_size(bytes)));
+                    }
+                }
+            }
+            Msg::Data { id, items } => {
+                let Some(p) = self.paste_events.pending.take_if(|p| p.id == id) else { return out };
+                let get = |m: &str| items.iter().find(|(k, _)| k == m).map(|(_, v)| v.as_slice());
+                if p.session_id != self.state.session_id {
+                    self.state.log(t!("paste_event.other_session"));
+                    return out;
+                }
+                match p.want {
+                    Want::Text => {
+                        let text = crate::pasteevent::paste_text(get("text/plain").unwrap_or_default());
+                        out.effects = self.paste(&text, None);
+                    }
+                    Want::Files => {
+                        let text = crate::pasteevent::paste_text(get("text/plain").unwrap_or_default());
+                        let files = get("text/uri-list").and_then(crate::pasteevent::uri_list_files).unwrap_or_default();
+                        out.effects = self.paste(&text, Some(&files));
+                    }
+                    Want::Image(mime) => match get(mime) {
+                        Some(b) if !b.is_empty() => self.state.paste_image_bytes(b.to_vec()),
+                        _ => self.state.warn(t!("attach.clip_empty")),
+                    },
+                }
+            }
+            Msg::Failed { id, why } => {
+                if self.paste_events.pending.take_if(|p| p.id == id).is_none() {
+                    return out;
+                }
+                match why {
+                    // 터미널이 클립보드 읽기를 막는다 (Ghostty `clipboard-read = deny`): 글도 읽지 못하니 이 실행 동안 모드를 끈다
+                    Why::Status(s) if s == "EPERM" => {
+                        out.write = self.paste_events.give_up();
+                        self.state.warn(t!("paste_event.denied"));
+                    }
+                    Why::Status(s) => self.state.warn(t!("paste_event.failed", status = s)),
+                    Why::TooLarge => self.state.warn(t!("attach.too_large", max = porchr_proto::rpc::PROMPT_IMAGE_MAX_BYTES / (1024 * 1024))),
+                    Why::Bad => self.state.warn(t!("paste_event.bad")),
+                }
+            }
+        }
+        out
+    }
+
+    /// 0.5초마다: 모드 다시 켜기, 답이 오지 않는 읽기 버리기. 터미널에 쓸 것을 돌려준다
+    pub fn clip_tick(&mut self, now: std::time::Instant) -> String {
+        if self.paste_events.pending.as_ref().is_some_and(|p| now.duration_since(p.activity) >= crate::pasteevent::READ_TIMEOUT) {
+            self.paste_events.pending = None;
+            self.state.warn(t!("paste_event.timeout", secs = crate::pasteevent::READ_TIMEOUT.as_secs()));
+        }
+        self.paste_events.tick(now)
     }
 
     fn handle_key_inner(&mut self, key: &ratatui::crossterm::event::KeyEvent) -> Vec<Effect> {

@@ -1,0 +1,26 @@
+_version: 2
+# app.rs·pasteevent.rs: Cmd+V 붙여넣기 이벤트 (kitty clipboard protocol, OSC 5522)
+paste_event.tiff_only:
+  en: "Clipboard image: only TIFF, which can't be sent (PNG, JPEG, GIF, WebP). The clipboard image key reads it as PNG%{hint}"
+  ko: "클립보드 그림: TIFF뿐이라 보낼 수 없다 (PNG·JPEG·GIF·WebP). 클립보드 그림 키는 PNG로 읽는다%{hint}"
+paste_event.nothing:
+  en: "Paste: nothing to paste (clipboard types: %{mimes})"
+  ko: "붙여넣기: 붙일 것이 없다 (클립보드 형식: %{mimes})"
+paste_event.receiving:
+  en: "Receiving from the clipboard (%{size})…"
+  ko: "클립보드에서 받는 중 (%{size})…"
+paste_event.other_session:
+  en: "Paste: the session changed while reading the clipboard, so nothing was pasted"
+  ko: "붙여넣기: 클립보드를 읽는 동안 세션이 바뀌어 붙이지 않았다"
+paste_event.denied:
+  en: "The terminal refuses clipboard reads (EPERM), so paste events are off for this run: paste again and the text comes as usual (Ghostty clipboard-read)"
+  ko: "터미널이 클립보드 읽기를 막아(EPERM) 이번 실행 동안 붙여넣기 이벤트를 껐다: 다시 붙여 넣으면 글은 전처럼 온다 (Ghostty clipboard-read)"
+paste_event.failed:
+  en: "Couldn't read the clipboard (the terminal answered %{status})"
+  ko: "클립보드를 읽지 못했다 (터미널 답 %{status})"
+paste_event.bad:
+  en: "Couldn't read the clipboard (the terminal's answer was broken)"
+  ko: "클립보드를 읽지 못했다 (터미널 답이 깨졌다)"
+paste_event.timeout:
+  en: "Couldn't read the clipboard (no answer from the terminal for %{secs}s)"
+  ko: "클립보드를 읽지 못했다 (터미널이 %{secs}초 동안 답하지 않았다)"

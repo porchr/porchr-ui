@@ -112,6 +112,11 @@ pub fn pasted_paths(text: &str, base: &Path) -> Option<Vec<PathBuf>> {
     paths.filter(|p| !p.is_empty())
 }
 
+/// 있는 그림 파일인가 (확장자가 png·jpg·jpeg·gif·webp)
+pub fn image_file(p: &Path) -> bool {
+    p.extension().and_then(|e| e.to_str()).is_some_and(|e| EXTS.contains(&e.to_ascii_lowercase().as_str())) && p.is_file()
+}
+
 /// 낱말 하나가 그림 파일 경로면 그 경로
 fn image_path(word: &str, base: &Path) -> Option<PathBuf> {
     let raw = match word.strip_prefix("file://") {
@@ -122,8 +127,7 @@ fn image_path(word: &str, base: &Path) -> Option<PathBuf> {
         Some(rest) => PathBuf::from(std::env::var_os("HOME")?).join(rest),
         None => base.join(&raw),
     };
-    let ext = p.extension()?.to_str()?.to_ascii_lowercase();
-    (EXTS.contains(&ext.as_str()) && p.is_file()).then_some(p)
+    image_file(&p).then_some(p)
 }
 
 /// 셸 낱말로 나눈다 (`\` 막음, `'…'`, `"…"`). 닫히지 않은 따옴표면 None
@@ -464,6 +468,37 @@ pub(crate) mod tests {
         assert_eq!(st.history.len(), before + 3);
         st.set_focus(crate::wins::WinName::TRANSCRIPT);
         assert_eq!(st.handle(crate::keymap::Action::PasteImage), None, "입력창이 아니면 읽지 않는다");
+    }
+
+    /// Cmd+V 붙여넣기 이벤트 (pasteevent.rs): 복사한 파일들(`text/uri-list`)은 모두 그림 파일일 때 파일마다, 아니면 글(`text/plain`).
+    /// 그림 바이트(화면 갈무리)는 입력창에서만
+    #[test]
+    fn paste_event_files_and_image_bytes() {
+        let d = crate::testdir::TestDir::new("attach-event");
+        let a = d.join("a b.png");
+        let b = d.join("b.gif");
+        std::fs::write(&a, png(4, 2)).unwrap();
+        std::fs::write(&b, b"GIF89a\x01\x00\x01\x00\x00\x00\x00;").unwrap();
+        std::fs::write(d.join("notes.txt"), "x").unwrap();
+        let mut st = UiState::new("s".into(), d.display().to_string(), None);
+        assert!(image_file(&a) && !image_file(&d.join("notes.txt")) && !image_file(&d.join("없는.png")));
+        st.paste_files(&[a.clone(), b.clone()], "글");
+        assert_eq!(st.input.text(), "[Image #1] [Image #2]", "그림 파일마다 (복사한 차례)");
+        st.paste_files(&[a.clone(), d.join("notes.txt")], " 경로 글");
+        assert_eq!(st.input.text(), "[Image #1] [Image #2] 경로 글", "하나라도 그림 파일이 아니면 글");
+        st.paste_files(&[], " 빈");
+        assert_eq!(st.input.text(), "[Image #1] [Image #2] 경로 글 빈");
+        assert!(st.image_target());
+        st.paste_image_bytes(png(3, 3));
+        assert!(st.input.text().ends_with("빈[Image #3]"), "{}", st.input.text());
+        let before = st.history.len();
+        st.paste_image_bytes(b"not an image".to_vec());
+        assert_eq!(st.history.len(), before + 1, "그림이 아니면 알린다");
+        st.set_focus(crate::wins::WinName::TRANSCRIPT);
+        assert!(!st.image_target());
+        st.paste_image_bytes(png(3, 3));
+        assert!(st.history.last().is_some_and(|n| n.msg.contains("입력창")), "입력창이 아니면 알린다");
+        assert_eq!(st.input.next_image(), 4, "입력창이 아니면 붙이지 않는다");
     }
 
     /// 대화 창: 사용자 글 밑에 그림마다 한 줄 (가로×세로·형식, 파일이 없으면 그 말). 그 줄은 장식이라 본문 글(복사·찾기)에 없다
