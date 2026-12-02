@@ -31,6 +31,14 @@
 //! # 플러그인 그림(porchr.image, kitty graphics): "auto"(기본, 켤 때 터미널에 묻는다), "always"(묻지 않고 켠다), "never"(그리지 않는다:
 //! # 빈 상자) (graphics.rs). tmux 안에서는 tmux.conf에 `set -g allow-passthrough on`이 있어야 바깥 터미널까지 간다
 //! images = "auto"
+//!
+//! # 화면 배경·창 배경 (background.rs): 키는 screen(화면 배경)이나 창 이름(다른 플러그인의 창도), 값은 그림 경로(~/, 절대 경로, 상대 경로는
+//! # 이 파일이 있는 폴더 기준), "none"(배경 없음), "screen"(그 창에 화면 배경이 비친다, 창에만). 플러그인이 정한 것보다 먼저다.
+//! # 적지 않은 키는 플러그인이 정한다. 입력창은 아무도 정하지 않으면 비치지 않는다
+//! [ui.background]
+//! screen = "~/Pictures/bg.png"
+//! tree = "~/Pictures/tree.png"
+//! input = "none"
 //! ```
 
 use anyhow::{Context, Result};
@@ -57,6 +65,8 @@ struct UiSection {
     transparent: Option<Flag>,
     hyperlinks: Option<Flag>,
     images: Option<Flag>,
+    /// `[ui.background]`: 값은 키마다 본다 (틀린 키 하나가 `[ui]` 전체를 버리지 않게)
+    background: Option<std::collections::BTreeMap<String, toml::Value>>,
 }
 
 /// 글 값이거나 bool (`hyperlinks = false`처럼 쓰기 쉬워서 받는다)
@@ -152,6 +162,35 @@ pub fn hyperlinks(config: &Path) -> Result<Option<crate::hyperlink::Mode>> {
     }
 }
 
+/// `[ui.background]`의 값 하나 (그림은 경로만: 읽기는 main.rs)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BgSetting {
+    Path(PathBuf),
+    Screen,
+    None,
+}
+
+/// `[ui.background]`의 키마다 값, 알릴 글
+pub type BgSettings = (Vec<(String, BgSetting)>, Vec<String>);
+
+/// `[ui.background]`: 키(`screen`, 창 이름)마다 값과, 뺀 키의 알릴 글 (모르는 값은 그 키만 빼고 다른 키는 쓴다). 없으면 빈 것
+pub fn background(config: &Path) -> Result<BgSettings> {
+    let table = read(config)?.background.unwrap_or_default();
+    let base = config.parent().unwrap_or(Path::new("."));
+    let (mut out, mut bad) = (vec![], vec![]);
+    for (k, v) in table {
+        let screen = k == crate::background::SCREEN;
+        match &v {
+            toml::Value::String(s) if s == "none" => out.push((k, BgSetting::None)),
+            toml::Value::String(s) if s == "screen" && screen => bad.push(t!("ui_config.bad_background_screen", value = v.to_string()).into_owned()),
+            toml::Value::String(s) if s == "screen" => out.push((k, BgSetting::Screen)),
+            toml::Value::String(s) if !s.is_empty() => out.push((k, BgSetting::Path(expand(s, base)))),
+            _ => bad.push(t!("ui_config.bad_background", key = k, value = v.to_string()).into_owned()),
+        }
+    }
+    Ok((out, bad))
+}
+
 /// `[ui] plugins`. 설정 파일이 없거나 키가 없으면 None (기본 플러그인을 켠다)
 pub fn plugin_entries(config: &Path) -> Result<Option<Vec<String>>> {
     Ok(read(config)?.plugins)
@@ -241,6 +280,25 @@ mod tests {
         std::fs::write(&f, "[ui]\ntransparent = \"float\"\n").unwrap();
         assert!(transparent(&f).is_err(), "모르는 값은 오류로 알린다");
         assert_eq!(transparent(&dir.join("없음.toml")).unwrap(), Transparent::Off, "없으면 다 칠한다");
+        // [ui.background]: 경로(~/, 절대, 상대는 설정 파일 폴더 기준)·none·screen. 틀린 값은 그 키만 빼고 알린다 ([ui]의 다른 설정은 그대로)
+        std::fs::write(&f, "[ui]\ntheme = \"x\"\n[ui.background]\nscreen = \"bg.png\"\ntree = \"/abs/t.png\"\ninput = \"screen\"\nboard = \"none\"\nnotify = 3\nfooter = \"\"\n").unwrap();
+        let (got, bad) = background(&f).unwrap();
+        assert_eq!(
+            got,
+            vec![
+                ("board".to_string(), BgSetting::None),
+                ("input".to_string(), BgSetting::Screen),
+                ("screen".to_string(), BgSetting::Path(dir.join("bg.png"))),
+                ("tree".to_string(), BgSetting::Path(PathBuf::from("/abs/t.png"))),
+            ]
+        );
+        assert_eq!(bad.len(), 2, "{bad:?}");
+        assert!(bad.iter().any(|b| b.contains("notify") && b.contains('3')), "{bad:?}");
+        assert_eq!(theme(&f).unwrap().as_deref(), Some("x"), "틀린 배경 값이 [ui]의 다른 설정을 버리지 않는다");
+        std::fs::write(&f, "[ui.background]\nscreen = \"screen\"\n").unwrap();
+        let (got, bad) = background(&f).unwrap();
+        assert!(got.is_empty() && bad.len() == 1, "화면 배경에 screen은 틀렸다: {bad:?}");
+        assert_eq!(background(&dir.join("없음.toml")).unwrap(), (vec![], vec![]));
         assert_eq!(expand("nvim/init.lua", &dir), dir.join("nvim/init.lua"));
         assert_eq!(expand("/abs/x.lua", &dir), PathBuf::from("/abs/x.lua"));
         std::fs::remove_dir_all(&dir).ok();

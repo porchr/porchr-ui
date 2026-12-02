@@ -127,6 +127,12 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 | `theme` | 없음 | 플러그인의 기본 테마. 설정 파일 `[ui] theme`이 이긴다 |
 | `icons` | `"plain"` | 플러그인의 기본 아이콘 세트. `[ui] icons`가 이긴다 |
 
+**플러그인 자기 옵션.** 화면 묶음 밖의 플러그인은 자기 옵션을 플러그인 이름의 표 하나에 둔다: `porchr.opt.<플러그인 이름>` (예: `porchr.opt.mytheme = { … }`). 이름이 겹치지 않게.
+
+- 자산(그림·소리)은 폴더 통째만이 아니라 하나씩 덮을 수 있게 연다: 예 `porchr.opt.mytheme = { images = { background = "~/x.png" } }`. 파일이 없으면 알리고 플러그인의 자산을 쓴다.
+- 옵션은 사용자 `init.lua`를 읽은 뒤에 읽는다. 사용자 `init.lua`는 플러그인을 다 읽은 뒤에 읽는데 그때를 알리는 이벤트가 아직 없어, 첫 `porchr.on_ui("resize")`(첫 그림 앞에 온다)에서 읽는다.
+- 같은 것을 정하는 설정 파일 키가 있으면 그것이 이긴다: `[ui] theme` > `porchr.opt.theme`, `[ui] icons` > `porchr.opt.icons`, `[ui.background]` > `porchr.image.background`.
+
 ## 모드 `porchr.mode`
 
 ### `porchr.mode.define(name, opts?)`
@@ -452,6 +458,7 @@ AgentBusy = { link = "Warn", bold = false }  # 따라가면서 조금 바꾼다
 | `porchr.image.set(id, opts)` | 준 칸만 바꾼다 → 있었나 |
 | `porchr.image.remove(id)` | 치운다 → 있었나 |
 | `porchr.image.support()` | `{ mode, under_text, cell }`: 여기서 그리는 길(아래), `z < 0`을 그리나, 칸 하나의 픽셀 크기 `{ width, height }` (터미널이 알려 주지 않으면 nil) |
+| `porchr.image.background(at, value, opts?)` | 화면 배경(`at = "screen"`)이나 창 배경을 정한다 ([배경](#배경)) |
 
 `place`의 opts:
 
@@ -490,6 +497,33 @@ AgentBusy = { link = "Warn", bold = false }  # 따라가면서 조금 바꾼다
 - 숨긴 도구 블록(`transcript.toggle_tools`)의 `seq`면 상자는 그다음 보이는 줄에 붙는다. 그 뒤에 보이는 줄이 없으면 상자가 없다.
 - 대화 마지막 줄 아래로 나가거나 위 상자에 밀려 그 아래로 간 상자는 대화 밑 빈 줄에 그리고 대화 창 아래에서 잘린다 (스크롤 범위는 늘지 않는다). 대화에 줄이 하나도 없으면 상자가 없다.
 - 상자는 다른 그림처럼 그린다 (tmux 안에서는 자리 글자라 거기서도 된다). `mode = "none"`이면 상자 자리는 빈 칸이다.
+
+### 배경
+
+화면 전체 밑에 그림 한 장, 창마다 한 장: `porchr.image.background(at, value, opts?)`.
+
+| 인자 | 뜻 |
+|---|---|
+| `at` | `"screen"`(화면 배경)이나 창 이름: 엔진 창(`"transcript"`·`"input"`), 화면 플러그인의 창(porchr-code: `"tree"`·`"board"`·`"header"` …), 다른 플러그인의 창 (아직 열리지 않은 창도) |
+| `value` | 그림 번호(`load`가 준 것). `"screen"`: 그 창에 화면 배경이 비친다 (창에만). `"none"`: 그 자리에 배경 없음. `nil`: 정한 것을 지운다 (기본값으로) |
+| `opts` | 그림과만. `fit`: `"cover"`(기본)·`"contain"`·`"fill"` (`place`와 같다). `border`(창 배경만): `true`(기본)면 창 테두리까지 덮고, `false`면 틀 안만 덮고 테두리에는 화면 배경이 비친다 |
+
+- **창 배경이 그 창을 덮고, 나머지는 화면 배경이 채운다:** 화면 배경이 비치는 창, 테두리, 창 사이 빈 줄. 모드는 없다: 화면 전체에 한 장이면 화면 배경만, "트리만 따로"면 화면 배경 + `tree` 창 배경. 다른 플러그인이 더한 창에도 같은 규칙이 맞는다.
+- **자리마다 하나.** 같은 자리에 다시 정하면 바뀐다 (어느 플러그인이 정했든). 배경은 `place`와 따로라 두 플러그인이 한 창에 그림 둘을 겹치지 못한다.
+- **기본값:** 화면 배경은 없다. 창은 화면 배경이 비치는데, 입력창과 떠 있는 창(고르기 창·알림·which-key·자동완성 메뉴 …)은 비치지 않는다: 그 자리는 화면 배경에서 빠진다 (거기서 치거나 보이는 글이 읽히게). 바꾸려면 `"screen"`이나 그림을 준다. 화면이 배치의 경계보다 좁아 붙은 창이 떠 있는 창이 되면(porchr-code의 트리·보드) 그때는 떠 있는 창의 기본값을 따른다.
+- **설정 파일이 이긴다.** 설정 파일 `[ui.background]`(키는 `screen`과 창 이름, 값은 그림 경로·`"none"`·`"screen"`)가 적은 키는 플러그인이 정한 것보다 먼저다. 적지 않은 키는 플러그인이 정한다. 그래서 플러그인이 옵션을 열어 두지 않은 곳도 사용자가 배경을 바꿀 수 있다.
+- 배경은 글 아래 그림과 같은 길로 그린다 (`support().under_text`: tmux 밖은 바로 놓고, tmux 안은 닻에서 상대 놓기). `z`는 porchr-ui가 그 자리 바탕(`Normal`, 떠 있는 창 안은 `NormalFloat`)으로 고른다: 테마가 그 바탕을 칠하면 모든 칸에 바탕색이 있어 바탕색 위·글 밑(-1073741824), 칠하지 않으면 바탕색이 있는 칸 밑(-2000000000)이라 고른 줄·찾기 칠하기가 그림 위에 보인다. 플러그인이 그보다 큰 `z`로 글 아래에 놓은 그림은 배경 위에 그린다. 297칸 한도(자리 글자의 한도)는 없다.
+- 떠 있는 창의 창 배경, 또는 `"screen"`으로 그 창에 비치는 화면 배경은 그 창을 그린 뒤에 그린다. 뒤에 그 위에 그린 떠 있는 창은 그 자리를 뺀다. 떠 있는 창은 양옆 한 칸도 지운다: 배경(`"screen"`이나 그림)이 있으면 거기에 화면 배경이 비치고, 없으면 그 칸도 비운다. `border = false`는 붙은 창과 같다: 테두리에 화면 배경이 비친다.
+- 읽다가 오류가 난 플러그인이 정한 배경은 지운다. `unload(img)`는 그 그림을 쓰는 배경을 지운다. `porchr.reload()`는 배경 없이 시작한다 (설정 파일 것은 다시 읽는다).
+
+```lua
+-- "화면 전체" / "트리만 따로"를 고르게 하는 테마 플러그인
+local bg = assert(porchr.image.load("assets/background.png"))
+porchr.image.background("screen", bg)
+if tree_apart then
+  porchr.image.background("tree", assert(porchr.image.load("assets/tree.png")))
+end
+```
 
 ### 소리 `porchr.sound`
 

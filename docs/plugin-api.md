@@ -127,6 +127,12 @@ While a plugin file runs there is no screen yet:
 | `theme` | none | The plugin's default theme. `[ui] theme` in the config file wins |
 | `icons` | `"plain"` | The plugin's default icon set. `[ui] icons` wins |
 
+**Your plugin's own options.** A plugin outside the screen bundle keeps its options in one table named after it, `porchr.opt.<plugin name>` (for example `porchr.opt.mytheme = { … }`), so names don't clash.
+
+- Let users replace each asset (an image, a sound) on its own, not only a whole folder: for example `porchr.opt.mytheme = { images = { background = "~/x.png" } }`. Fall back to your own asset, with a notice, when the file is missing.
+- Read the options after the user's `init.lua`. It loads after all plugins, and there is no event for that yet, so read them at the first `porchr.on_ui("resize")` (it comes before the first frame).
+- Where the config file has a key for the same thing, it wins: `[ui] theme` over `porchr.opt.theme`, `[ui] icons` over `porchr.opt.icons`, `[ui.background]` over `porchr.image.background`.
+
 ## Modes `porchr.mode`
 
 ### `porchr.mode.define(name, opts?)`
@@ -452,6 +458,7 @@ Pictures in windows, drawn with the kitty graphics protocol. porchr-ui sends the
 | `porchr.image.set(id, opts)` | Change only the given fields → whether it existed |
 | `porchr.image.remove(id)` | Take it away → whether it existed |
 | `porchr.image.support()` | `{ mode, under_text, cell }`: how images are drawn here (below), whether `z < 0` is drawn, the cell size in pixels `{ width, height }` (nil when the terminal doesn't say) |
+| `porchr.image.background(at, value, opts?)` | Set the screen background (`at = "screen"`) or a window's background ([Backgrounds](#backgrounds)) |
 
 `place` options:
 
@@ -490,6 +497,33 @@ Pictures in windows, drawn with the kitty graphics protocol. porchr-ui sends the
 - A `seq` in a hidden tool block (`transcript.toggle_tools`) puts the box at the next line shown; when nothing is shown after it, there is no box.
 - A box that reaches past the last line, or is pushed below it by a box above, is drawn in the empty rows under the conversation and cut at the bottom of the pane (the scroll range doesn't grow). Before the conversation has a line there is no box.
 - Boxes are drawn like other images (placeholders inside tmux, so they work there). With `mode = "none"` the box space stays empty.
+
+### Backgrounds
+
+One image under the whole screen, and one per window: `porchr.image.background(at, value, opts?)`.
+
+| Argument | Meaning |
+|---|---|
+| `at` | `"screen"` (the screen background) or a window name: an engine window (`"transcript"`, `"input"`), a screen plugin's window (porchr-code: `"tree"`, `"board"`, `"header"` …) or any plugin's window, also one that isn't open yet |
+| `value` | An image id (from `load`); `"screen"`: that window shows the screen background (windows only); `"none"`: no background there; `nil`: take your setting away (the default applies again) |
+| `opts` | With an image only. `fit`: `"cover"` (default), `"contain"`, `"fill"` (as in `place`). `border` (window backgrounds only): `true` (default) covers the window's border too; `false` covers only inside the frame, and the screen background shows on the border |
+
+- **A window background covers its window, and the screen background fills the rest:** the windows that show it, the borders, and the blank rows between windows. There are no modes: one image for the whole screen is a screen background alone; "the tree on its own" is a screen background plus a `tree` background. The same rule fits windows other plugins add.
+- **One per place.** Setting a place again replaces it, whichever plugin set it. Backgrounds are apart from `place`, so two plugins can't stack two images in one window.
+- **Defaults:** no screen background. Windows show it, except the input box and floating windows (pickers, notifications, which-key, the completion menu …): their places are cut out of the screen background, so text typed or shown there stays readable. Give them `"screen"` or an image to change that. A screen narrower than the layout's breakpoint can turn a docked window into a floating one (porchr-code's tree and board); it then follows the floating default.
+- **The config file wins.** `[ui.background]` in the config file (keys `screen` and window names; values an image path, `"none"`, `"screen"`) overrides what plugins set for the keys it lists; the other keys are up to plugins. So a user can change a background even where no plugin offers an option for it.
+- Backgrounds are drawn the way images under the text are (`support().under_text`: placed directly outside tmux, relative to the anchor inside tmux). porchr-ui picks the `z` from the background the place is painted with (`Normal`; `NormalFloat` inside a floating window): when the theme paints it, every cell has a background color, so the image goes over the cell colors and under the text (-1073741824); otherwise it goes under the cells that have their own background color (-2000000000), so the selection and search highlights show over it. Images that plugins place under the text with a higher `z` are drawn over backgrounds. There is no 297-cell limit (that is for placeholders).
+- A floating window's own background, or the screen background through it with `"screen"`, is drawn after the window; floating windows drawn over it later cut it out. A floating window also clears one cell on each side: with a background (`"screen"` or an image) the screen background shows there, without one that column stays clear too. `border = false` works as for docked windows: the screen background shows on the border.
+- Backgrounds a plugin set are removed when it fails while loading, `unload(img)` removes the backgrounds that use that image, and `porchr.reload()` starts with none (the config file's are read again).
+
+```lua
+-- A theme plugin offering "the whole screen" or "the tree on its own"
+local bg = assert(porchr.image.load("assets/background.png"))
+porchr.image.background("screen", bg)
+if tree_apart then
+  porchr.image.background("tree", assert(porchr.image.load("assets/tree.png")))
+end
+```
 
 ### Sounds `porchr.sound`
 

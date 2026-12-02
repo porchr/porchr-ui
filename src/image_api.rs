@@ -16,6 +16,10 @@
 //!   `set(id, { float = false })`는 상자를 끈다 (보통 놓기로)
 //! - `porchr.image.set(id, opts)` → 있었나 (준 칸만 바꾼다), `porchr.image.remove(id)` → 있었나
 //! - `porchr.image.support()` → `{ mode = "kitty"·"tmux"·"none", under_text, cell = { width, height } | nil }`
+//! - `porchr.image.background(at, value, opts?)`: 화면 배경(`at = "screen"`)이나 창 배경(`at` = 창 이름, 아직 열리지 않은 창이어도)을 정한다
+//!   (background.rs). `value`: 그림 번호, `"screen"`(그 창에 화면 배경이 비친다, 창에서만), `"none"`(배경 없음), nil(정한 것을 지운다: 기본값으로).
+//!   opts: `fit`(기본 `"cover"`), `border`(창 배경만, 기본 true: 테두리까지 덮는다). 같은 칸에 다시 정하면 바뀐다 (놓기와 따로, 칸마다 하나).
+//!   설정 파일 `[ui.background]`가 이긴다
 //!
 //! 읽다가 오류가 난 플러그인이 읽거나 놓은 것은 지운다 (`drop_owner`). `porchr.reload()`는 새 저장소로 시작한다 (옛 그림은 다음 그림에 지운다)
 
@@ -98,6 +102,10 @@ pub struct Images {
     pics: BTreeMap<u64, (Arc<Picture>, Option<usize>)>,
     places: BTreeMap<u64, Placement>,
     next_place: u64,
+    /// 플러그인이 정한 화면 배경·창 배경 (`porchr.image.background`, background.rs)
+    pub backgrounds: crate::background::Slots,
+    /// 읽는 플러그인이 덮거나 지운 앞의 배경 칸 (그 플러그인, 칸 이름, 앞의 것): 그 플러그인이 읽다가 고장 나면 되살린다 (이름표 theme.rs와 같다)
+    bg_replaced: Vec<(usize, String, Option<crate::background::Slot>)>,
     /// 읽는 중인 플러그인 (번호, 폴더)
     pub loading: Option<(usize, PathBuf)>,
 }
@@ -120,6 +128,29 @@ impl Images {
     pub fn drop_owner(&mut self, i: usize) {
         self.pics.retain(|_, (_, o)| *o != Some(i));
         self.places.retain(|_, p| p.owner != Some(i));
+        self.backgrounds.retain(|_, b| b.owner != Some(i));
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.bg_replaced).into_iter().partition(|(o, _, _)| *o == i);
+        self.bg_replaced = rest;
+        for (_, at, old) in mine {
+            // 그동안 unload한 그림의 칸은 되살리지 않는다 (저장소에 없는 그림)
+            if let Some(old) = old.filter(|o| o.value.pic().is_none_or(|p| self.pics.contains_key(&p.uid))) {
+                self.backgrounds.insert(at, old);
+            }
+        }
+    }
+
+    /// 배경 칸 하나를 정하거나(`Some`) 지운다(`None`). 읽는 동안 앞 플러그인의 것을 바꾸면 남겨 둔다 (`drop_owner`가 되살린다)
+    fn set_background(&mut self, at: String, slot: Option<crate::background::Slot>) {
+        let owner = self.owner();
+        let old = match slot {
+            Some(slot) => self.backgrounds.insert(at.clone(), slot),
+            None => self.backgrounds.remove(&at),
+        };
+        if let Some(i) = owner {
+            if old.as_ref().is_none_or(|o| o.owner != Some(i)) && !self.bg_replaced.iter().any(|(o, n, _)| *o == i && *n == at) {
+                self.bg_replaced.push((i, at, old));
+            }
+        }
     }
 
     fn owner(&self) -> Option<usize> {
@@ -356,6 +387,7 @@ pub fn install(lua: &Lua, porchr: &Table, images: &Rc<RefCell<Images>>, panels: 
             let mut g = im.borrow_mut();
             let had = g.pics.remove(&img).is_some();
             g.places.retain(|_, p| p.pic.uid != img);
+            g.backgrounds.retain(|_, b| b.value.pic().is_none_or(|p| p.uid != img));
             Ok(had)
         })?,
     )?;
@@ -392,6 +424,65 @@ pub fn install(lua: &Lua, porchr: &Table, images: &Rc<RefCell<Images>>, panels: 
     )?;
     let im = images.clone();
     t.set("remove", lua.create_function(move |_, id: u64| Ok(im.borrow_mut().places.remove(&id).is_some()))?)?;
+    let im = images.clone();
+    t.set(
+        "background",
+        lua.create_function(move |_, (at, value, opts): (LuaValue, LuaValue, Option<Table>)| {
+            let at = match &at {
+                LuaValue::String(s) if !s.to_string_lossy().is_empty() => s.to_string_lossy(),
+                other => return Err(rt(t!("image.bad_value", key = "at", value = other.type_name()))),
+            };
+            let screen = at == crate::background::SCREEN;
+            let mut g = im.borrow_mut();
+            let value = match &value {
+                LuaValue::Nil => {
+                    if opts.is_some() {
+                        return Err(rt(t!("image.bg_opts_need_image")));
+                    }
+                    g.set_background(at.to_string(), None);
+                    return Ok(());
+                }
+                LuaValue::Integer(_) | LuaValue::Number(_) => {
+                    let id = int(value.clone(), "value")?.unwrap_or(0);
+                    let pic = u64::try_from(id).ok().and_then(|id| g.pics.get(&id)).map(|(p, _)| p.clone()).ok_or_else(|| rt(t!("image.no_image", id = id)))?;
+                    let (mut fit, mut border) = (Fit::Cover, true);
+                    if let Some(o) = &opts {
+                        for pair in o.clone().pairs::<LuaValue, LuaValue>() {
+                            let (k, v) = pair?;
+                            let key = match &k {
+                                LuaValue::String(s) => s.to_string_lossy(),
+                                other => return Err(rt(t!("image.bad_key", key = other.type_name()))),
+                            };
+                            match (key.as_str(), &v) {
+                                ("fit", LuaValue::String(s)) => fit = Fit::parse(&s.to_string_lossy()).ok_or_else(|| rt(t!("image.bad_value", key = "fit", value = s.to_string_lossy())))?,
+                                ("fit", other) => return Err(rt(t!("image.bad_value", key = "fit", value = other.type_name()))),
+                                ("border", _) if screen => return Err(rt(t!("image.bg_border_window_only"))),
+                                ("border", LuaValue::Boolean(b)) => border = *b,
+                                ("border", other) => return Err(rt(t!("image.bad_value", key = "border", value = other.type_name()))),
+                                (other, _) => return Err(rt(t!("image.bad_key", key = other))),
+                            }
+                        }
+                    }
+                    crate::background::Value::Image { pic, fit, border }
+                }
+                LuaValue::String(s) => {
+                    let w = s.to_string_lossy();
+                    if opts.is_some() {
+                        return Err(rt(t!("image.bg_opts_need_image")));
+                    }
+                    match crate::background::Value::word(&w) {
+                        Some(crate::background::Value::Screen) if screen => return Err(rt(t!("image.bg_screen_in_screen"))),
+                        Some(v) => v,
+                        None => return Err(rt(t!("image.bad_value", key = "value", value = w))),
+                    }
+                }
+                other => return Err(rt(t!("image.bad_value", key = "value", value = other.type_name()))),
+            };
+            let owner = g.owner();
+            g.set_background(at.to_string(), Some(crate::background::Slot { value, owner }));
+            Ok(())
+        })?,
+    )?;
     t.set(
         "support",
         lua.create_function(|lua, ()| {
@@ -607,5 +698,77 @@ mod tests {
         let im = images.borrow();
         assert_eq!(im.live().len(), 1);
         assert_eq!(im.placements().map(|p| p.win).collect::<Vec<_>>(), vec![WinName::TRANSCRIPT]);
+    }
+
+    /// porchr.image.background: 칸마다 하나 (다시 정하면 바뀐다), 값·opts 검사, nil은 지운다, unload·읽다가 오류 난 플러그인은 그 칸을 지운다
+/// (그 플러그인이 덮거나 지운 앞 플러그인의 칸은 되살린다)
+    #[test]
+    fn background_slots() {
+        use crate::background::Value;
+        let root = crate::testdir::TestDir::new("image-bg");
+        png(&root, "pic.png", 4, 4);
+        let (lua, images, _) = lua_with(&root);
+        lua.load(
+            r#"
+            A = porchr.image.load("pic.png")
+            B = porchr.image.load("pic.png")
+            porchr.image.background("screen", A)
+            porchr.image.background("screen", B, { fit = "contain" })
+            porchr.image.background("tree", A, { border = false })
+            porchr.image.background("not-open-yet", "screen")
+            porchr.image.background("input", "none")
+        "#,
+        )
+        .exec()
+        .unwrap();
+        let (a, b): (u64, u64) = (lua.globals().get("A").unwrap(), lua.globals().get("B").unwrap());
+        {
+            let im = images.borrow();
+            let bg = &im.backgrounds;
+            assert_eq!(bg.len(), 4, "칸마다 하나: {bg:?}");
+            assert!(matches!(&bg["screen"].value, Value::Image { pic, fit: Fit::Contain, border: true } if pic.uid == b), "다시 정하면 바뀐다");
+            assert!(matches!(&bg["tree"].value, Value::Image { pic, fit: Fit::Cover, border: false } if pic.uid == a), "기본 fit = cover");
+            assert!(matches!(bg["not-open-yet"].value, Value::Screen), "아직 없는 창 이름이어도");
+            assert!(matches!(bg["input"].value, Value::None));
+        }
+        for bad in [
+            r#"porchr.image.background("screen", "screen")"#,
+            r#"porchr.image.background("screen", A, { border = true })"#,
+            r#"porchr.image.background("tree", "none", { fit = "cover" })"#,
+            r#"porchr.image.background("tree", A, { fit = "stretch" })"#,
+            r#"porchr.image.background("tree", A, { z = 1 })"#,
+            r#"porchr.image.background("tree", 999)"#,
+            r#"porchr.image.background("tree", "all")"#,
+            r#"porchr.image.background("tree", true)"#,
+            r#"porchr.image.background("", A)"#,
+            r#"porchr.image.background(3, A)"#,
+        ] {
+            assert!(lua.load(bad).exec().is_err(), "{bad}");
+        }
+        assert_eq!(images.borrow().backgrounds.len(), 4, "틀린 부름은 아무것도 바꾸지 않는다");
+        lua.load(r#"porchr.image.background("input", nil); porchr.image.unload(A)"#).exec().unwrap();
+        {
+            let im = images.borrow();
+            assert_eq!(im.backgrounds.keys().map(|k| k.as_str()).collect::<Vec<_>>(), vec!["not-open-yet", "screen"], "nil·unload한 그림의 칸은 지운다");
+        }
+        images.borrow_mut().loading = Some((1, root.to_path_buf()));
+        lua.load(r#"porchr.image.background("board", B); porchr.image.background("screen", "none"); porchr.image.background("screen", B); porchr.image.background("not-open-yet", nil)"#)
+            .exec()
+            .unwrap();
+        images.borrow_mut().drop_owner(1);
+        let im = images.borrow();
+        assert!(!im.backgrounds.contains_key("board"), "읽다가 오류 난 플러그인이 정한 칸은 지운다");
+        assert!(
+            matches!(&im.backgrounds["screen"].value, Value::Image { pic, fit: Fit::Contain, .. } if pic.uid == b),
+            "그 플러그인이 덮은 앞 플러그인의 칸은 되살린다 (두 번 덮어도 처음 것): {:?}",
+            im.backgrounds["screen"]
+        );
+        assert!(matches!(im.backgrounds["not-open-yet"].value, Value::Screen), "그 플러그인이 지운 칸도 되살린다");
+        drop(im);
+        // 그동안 그 그림을 unload했으면 되살리지 않는다 (저장소에 없는 그림)
+        images.borrow_mut().loading = Some((2, root.to_path_buf()));
+        lua.load(r#"porchr.image.background("screen", "none"); porchr.image.unload(B)"#).exec().unwrap();
+        images.borrow_mut().drop_owner(2);
+        assert!(!images.borrow().backgrounds.contains_key("screen"), "unload한 그림의 칸은 되살리지 않는다");
     }
 }
