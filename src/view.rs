@@ -3578,6 +3578,8 @@ fn spec_text(sp: &crate::model::SpecItem, cx: &Cx) -> (String, bool) {
         _ => t!("view.spec_by_user").into_owned(),
     }];
     match (r.delivery, &sp.outcome) {
+        // 턴 끝에 보내려던 것을 코어가 다음에 띄울 때로 돌렸다 (에이전트가 끝났다)
+        (Some(SpecDelivery::TurnEnd), Some(o)) if o.phase == SpecPhase::Requested => tags.push(t!("view.spec_next_launch").into_owned()),
         (Some(SpecDelivery::TurnEnd), None) => tags.push(t!("view.spec_turn_end_pending").into_owned()),
         (Some(SpecDelivery::TurnEnd), Some(_)) => tags.push(t!("view.spec_turn_end").into_owned()),
         (Some(SpecDelivery::NextLaunch), _) => tags.push(t!("view.spec_next_launch").into_owned()),
@@ -5671,6 +5673,32 @@ pub(crate) mod tests {
             other => panic!("{other:?}"),
         }).collect();
         assert_eq!(texts, ["모델 → Opus 5.5 (사용자, 턴 끝에 보냄)", "effort → low (사용자, 턴 끝에 보냄)"], "앞 줄이 \"턴 끝에 바뀜\"으로 남지 않는다");
+        let texts = |t: &crate::model::Transcript| -> Vec<String> {
+            t.items.iter().map(|i| match i {
+                Item::Spec(sp) => spec_text(sp, &cx).0,
+                other => panic!("{other:?}"),
+            }).collect()
+        };
+        let perm = |m: Option<&str>, p: &str| SpecValues { permission_mode: Some(p.into()), ..v(m, None) };
+        // 턴 중에 모델과 권한을 같이 바꾸면 권한은 바로 간다: 권한 결과는 모델이 턴 끝을 기다리는 줄을 닫지 않는다 (따로 한 줄)
+        let mut t = crate::model::Transcript::default();
+        push(&mut t, AgentSpecChanged { delivery: Some(SpecDelivery::TurnEnd), ..ev(SpecPhase::Requested, v(None, Some("low"))) });
+        push(&mut t, AgentSpecChanged { delivery: Some(SpecDelivery::TurnEnd), ..ev(SpecPhase::Requested, perm(Some("opus"), "plan")) });
+        push(&mut t, AgentSpecChanged { ..ev(SpecPhase::Applied, perm(None, "plan")) });
+        assert_eq!(texts(&t), ["effort → low (사용자, 턴 끝에 바뀜)", "모델 → Opus 5.5 · 권한 plan (사용자, 턴 끝에 바뀜)", "권한 → plan"]);
+        push(&mut t, AgentSpecChanged { ..ev(SpecPhase::Applied, v(Some("opus"), Some("low"))) });
+        assert_eq!(texts(&t)[..2], ["effort → low (사용자, 턴 끝에 보냄)", "모델 → Opus 5.5 · 권한 plan (사용자, 턴 끝에 보냄)"]);
+        // 권한만 바꾼 줄에는 권한 결과가 붙는다
+        push(&mut t, AgentSpecChanged { delivery: Some(SpecDelivery::Now), ..ev(SpecPhase::Requested, perm(None, "default")) });
+        push(&mut t, AgentSpecChanged { ..ev(SpecPhase::Applied, perm(None, "default")) });
+        assert_eq!(t.items.len(), 4);
+        // 에이전트가 끝나 코어가 턴 끝에 보낼 것을 다음에 띄울 때로 돌리면 열린 턴 끝 줄을 닫는다 (새 줄 없이), 다음 결과는 거기 붙지 않는다
+        let mut t = crate::model::Transcript::default();
+        push(&mut t, AgentSpecChanged { delivery: Some(SpecDelivery::TurnEnd), ..ev(SpecPhase::Requested, v(Some("opus"), None)) });
+        push(&mut t, AgentSpecChanged { by: Some("core".into()), delivery: Some(SpecDelivery::NextLaunch), ..ev(SpecPhase::Requested, v(Some("opus"), None)) });
+        assert_eq!(texts(&t), ["모델 → Opus 5.5 (사용자, 다음에 띄울 때)"]);
+        push(&mut t, AgentSpecChanged { reported: Some(v(Some("m"), None)), model_differs: true, ..ev(SpecPhase::Applied, v(Some("opus"), None)) });
+        assert_eq!(t.items.len(), 2, "닫힌 줄에는 붙지 않는다");
     }
 
     #[test]

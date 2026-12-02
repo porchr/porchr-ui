@@ -1208,28 +1208,45 @@ impl Transcript {
             EventBody::AgentSessionAdopted(a) => self.items.push(Item::Adopted(a.clone())),
             EventBody::PriorConversation(p) => self.items.push(Item::Prior(PriorItem { ev: p.clone(), collapsed: true })),
             EventBody::SessionForked(f) => self.items.push(Item::Forked { from: f.forked_from.clone(), to: f.forked_to.clone() }),
-            // spec: 결과는 아직 결과가 없는 가장 최근 바꾼 줄에 붙인다 (턴 끝에 보낸 것은 그 사이 다른 블록이 있다). 그 줄이 턴 끝에 보낸
-            // 것이면 결과 없는 다른 턴 끝 줄에도 붙인다: 한 턴에 여러 번 바꾸면 코어가 합쳐 한 번 보내고 결과도 한 번이다
+            // spec: 결과는 그 칸을 바꾼, 아직 결과가 없는 가장 최근 줄에 붙인다 (턴 끝에 보낸 것은 그 사이 다른 블록이 있다).
+            // - 모델·effort 결과: 그 줄이 턴 끝에 보낸 것이면 결과 없는 다른 턴 끝 줄(모델·effort)에도 붙인다 (한 턴에 여러 번 바꾸면
+            //   코어가 합쳐 한 번 보내고 결과도 한 번이다)
+            // - 권한 모드 결과: 권한만 바꾼 줄에 (턴 중에도 바로 간다: 모델·effort가 턴 끝을 기다리는 줄은 닫지 않는다)
+            // - 코어가 턴 끝에 보낼 것을 다음에 띄울 때로 돌린 것(에이전트가 끝남, `requested`·`next_launch`·by core): 열린 턴 끝 줄을 닫는다
+            // 붙일 줄이 없으면 따로 한 줄
             EventBody::AgentSpec(c) => {
                 use porchr_proto::{SpecDelivery, SpecPhase};
                 let open = |x: &SpecItem| x.req.phase == SpecPhase::Requested && x.outcome.is_none();
-                let latest = (c.phase != SpecPhase::Requested)
-                    .then(|| {
-                        self.items.iter().rposition(|i| matches!(i, Item::Spec(x) if open(x)))
-                    })
-                    .flatten();
-                match latest {
-                    Some(at) => {
-                        let turn_end = matches!(&self.items[at], Item::Spec(x) if x.req.delivery == Some(SpecDelivery::TurnEnd));
+                let me = |v: &porchr_proto::SpecValues| v.model.is_some() || v.effort.is_some();
+                let turn_end = |x: &SpecItem| x.req.delivery == Some(SpecDelivery::TurnEnd) && me(&x.req.spec);
+                let relaunch = c.phase == SpecPhase::Requested && c.delivery == Some(SpecDelivery::NextLaunch) && c.by.as_deref() == Some("core");
+                let mut attached = false;
+                if relaunch {
+                    for i in self.items.iter_mut() {
+                        if let Item::Spec(x) = i {
+                            if open(x) && turn_end(x) {
+                                x.outcome = Some(c.clone());
+                                attached = true;
+                            }
+                        }
+                    }
+                } else if c.phase != SpecPhase::Requested {
+                    let fields = me(&c.spec) || c.failed.iter().any(|f| f == "model" || f == "effort");
+                    let fits = |x: &SpecItem| open(x) && if fields { me(&x.req.spec) } else { x.req.spec.permission_mode.is_some() && !me(&x.req.spec) };
+                    if let Some(at) = self.items.iter().rposition(|i| matches!(i, Item::Spec(x) if fits(x))) {
+                        let spread = fields && matches!(&self.items[at], Item::Spec(x) if turn_end(x));
                         for (k, i) in self.items.iter_mut().enumerate() {
                             if let Item::Spec(x) = i {
-                                if open(x) && (k == at || (turn_end && x.req.delivery == Some(SpecDelivery::TurnEnd))) {
+                                if k == at || (spread && open(x) && turn_end(x)) {
                                     x.outcome = Some(c.clone());
                                 }
                             }
                         }
+                        attached = true;
                     }
-                    None => self.items.push(Item::Spec(SpecItem { req: c.clone(), outcome: None })),
+                }
+                if !attached {
+                    self.items.push(Item::Spec(SpecItem { req: c.clone(), outcome: None }));
                 }
             }
             // 받은 글로 턴이 열린다: 사용자 글처럼 다음 질문 추천을 지운다
