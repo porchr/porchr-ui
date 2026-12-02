@@ -4479,7 +4479,8 @@ keys Enter
 wait_for "입력 · NORMAL" || fail "Enter로 porchr-ui에 돌아온다"
 has "│쓰던 글" || fail "입력창 글은 그대로"
 [ "$(tail -1 "$LG_ARGV")" = '["auth", "login"]' ] || fail "claude에 auth login만: $(tail -1 "$LG_ARGV")"
-text "jk"; sleep 0.2; has "FAKE-LOGIN" && fail "돌아오면 키는 다시 porchr-ui로"
+text "A!"; keys Escape
+wait_for "│쓰던 글!" || fail "돌아오면 키는 다시 porchr-ui로"
 keys Space; text "al"
 last_is "FAKE-LOGIN \[\]" || fail "다시 Space al"
 text "fail"; keys Enter
