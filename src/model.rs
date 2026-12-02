@@ -98,6 +98,16 @@ pub enum Item {
     Prior(PriorItem),
     /// porchr 세션 fork로 이어진 세션을 잇는 줄 (`session_forked`): 앞 세션 끝에는 `to`, 새 세션 맨 앞에는 `from`
     Forked { from: Option<String>, to: Option<String> },
+    /// agent spec을 바꾼 줄 (`agent_spec`): 바꾼 것(`requested`)에 에이전트에 보낸 결과(`applied`·`rejected`)가 오면 붙인다
+    /// (권한 요청 블록에 답이 붙듯이). 바꾼 것 없이 온 결과는 결과만 (`req`가 결과)
+    Spec(SpecItem),
+}
+
+/// agent spec 줄 하나 (`agent_spec`)
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpecItem {
+    pub req: porchr_proto::AgentSpecChanged,
+    pub outcome: Option<porchr_proto::AgentSpecChanged>,
 }
 
 /// 그 CLI가 내보낸 앞 대화 블록 하나 (`prior_conversation` 그대로와 접힘)
@@ -729,6 +739,8 @@ pub struct Transcript {
     pub pending: Vec<Ask>,
     /// 쓸 수 있는 슬래시 명령 (자동완성에 쓴다)
     pub commands: Vec<AvailableCommand>,
+    /// 에이전트 CLI가 고를 수 있다고 알린 모델 (`available_models`, spec 창 `porchr.models()`)
+    pub models: Vec<porchr_proto::AgentModel>,
     /// 다음 질문 추천 (`prompt_suggestion`). 사용자 글이 오거나 턴이 시작되면 지운다
     pub suggestion: Option<String>,
     pub last_seq: u64,
@@ -918,6 +930,7 @@ impl Transcript {
             Item::Adopted(_) => "adopted",
             Item::Prior(_) => "prior",
             Item::Forked { .. } => "forked",
+            Item::Spec(_) => "spec",
         }
     }
 
@@ -1008,6 +1021,7 @@ impl Transcript {
             EventBody::RateLimit(r) => self.status.rate_limit = Some(r.clone()),
             EventBody::UsageUpdate(u) => self.status.context = Some(u.clone()),
             EventBody::AvailableCommandsUpdate(c) => self.commands = c.available_commands.clone(),
+            EventBody::AvailableModels(m) => self.models = m.models.clone(),
             EventBody::PromptSuggestion(p) => self.suggestion = Some(p.suggestion.clone()),
             other => {
                 self.close(true, true);
@@ -1194,6 +1208,22 @@ impl Transcript {
             EventBody::AgentSessionAdopted(a) => self.items.push(Item::Adopted(a.clone())),
             EventBody::PriorConversation(p) => self.items.push(Item::Prior(PriorItem { ev: p.clone(), collapsed: true })),
             EventBody::SessionForked(f) => self.items.push(Item::Forked { from: f.forked_from.clone(), to: f.forked_to.clone() }),
+            // spec: 결과는 아직 결과가 없는 가장 최근 바꾼 줄에 붙인다 (턴 끝에 보낸 것은 그 사이 다른 블록이 있다)
+            EventBody::AgentSpec(c) => {
+                use porchr_proto::SpecPhase;
+                let open = (c.phase != SpecPhase::Requested)
+                    .then(|| {
+                        self.items.iter_mut().rev().find_map(|i| match i {
+                            Item::Spec(x) if x.req.phase == SpecPhase::Requested && x.outcome.is_none() => Some(x),
+                            _ => None,
+                        })
+                    })
+                    .flatten();
+                match open {
+                    Some(x) => x.outcome = Some(c.clone()),
+                    None => self.items.push(Item::Spec(SpecItem { req: c.clone(), outcome: None })),
+                }
+            }
             // 받은 글로 턴이 열린다: 사용자 글처럼 다음 질문 추천을 지운다
             EventBody::SessionMessage(m) => {
                 self.suggestion = None;

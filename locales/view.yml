@@ -340,6 +340,33 @@ view.prior_head:
 view.prior_failed:
   en: "Could not get the earlier conversation from %{cli}: %{error}"
   ko: "%{cli}가 내보낸 앞 대화를 받지 못했다: %{error}"
+view.spec_model:
+  en: "model"
+  ko: "모델"
+view.spec_effort:
+  en: "effort"
+  ko: "effort"
+view.spec_permission:
+  en: "permission"
+  ko: "권한"
+view.spec_by_user:
+  en: "you"
+  ko: "사용자"
+view.spec_turn_end_pending:
+  en: "changes when the turn ends"
+  ko: "턴 끝에 바뀜"
+view.spec_turn_end:
+  en: "sent when the turn ended"
+  ko: "턴 끝에 보냄"
+view.spec_next_launch:
+  en: "passed when it next starts"
+  ko: "다음에 띄울 때"
+view.spec_rejected:
+  en: "%{head} · %{cli} refused, back to the previous value: %{error}"
+  ko: "%{head} · %{cli}가 거절해 앞 값으로: %{error}"
+view.spec_differs:
+  en: "%{head} · %{cli} reports %{values}"
+  ko: "%{head} · %{cli}가 알린 값 %{values}"
 view.forked_to:
   en: "fork: forked to session %{id}"
   ko: "fork: 세션 %{id}로 fork했다"

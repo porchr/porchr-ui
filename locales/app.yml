@@ -280,3 +280,9 @@ app.keymap_none_installed:
 app.keymap_choice_off:
   en: "Started with --no-plugins or --no-keymap: no control plugin to pick"
   ko: "--no-plugins나 --no-keymap으로 띄웠다: 고를 조작 플러그인이 없다"
+app.spec_failed:
+  en: "Could not change the model·effort: %{error}"
+  ko: "모델·effort를 바꾸지 못했다: %{error}"
+app.spec_unsupported:
+  en: "This porchr core cannot change the model·effort of a session (update porchr)"
+  ko: "이 porchr 코어는 세션의 모델·effort를 바꾸지 못한다 (porchr를 올린다)"

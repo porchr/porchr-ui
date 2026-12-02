@@ -82,6 +82,26 @@ pub enum CursorShape {
     Underline,
 }
 
+/// 입력창 글이 `/model [값]`·`/effort [값]`이면 세션 spec 창(`session.spec`)의 인자 (`{model}`·`{effort}`, 값이 없으면 빈 표).
+/// 명령 이름은 그대로 맞아야 한다 (`/models`·`/model-x`는 아니다). 값은 명령 뒤 글 전부 (앞뒤 빈칸 뺀다)
+pub fn spec_command(text: &str) -> Option<serde_json::Value> {
+    let text = text.trim();
+    let (head, rest) = match text.find(char::is_whitespace) {
+        Some(i) => (&text[..i], text[i..].trim()),
+        None => (text, ""),
+    };
+    let key = match head {
+        "/model" => "model",
+        "/effort" => "effort",
+        _ => return None,
+    };
+    let mut args = serde_json::Map::new();
+    if !rest.is_empty() {
+        args.insert(key.into(), serde_json::Value::String(rest.into()));
+    }
+    Some(serde_json::Value::Object(args))
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     /// 데스크톱 알림·벨 (`porchr.desktop_notify(title, body)`): 방법은 `[ui] notify`, tmux 안이면 감싸서
@@ -129,6 +149,9 @@ pub enum Effect {
     Copy(String),
     /// 입력창 글을 `$EDITOR`로 편집한다. main.rs가 화면을 넘겨주고, 끝나면 `set_input_from_editor`
     OpenEditor,
+    /// 세션의 agent spec을 바꾼다 (`session.spec.set`, 동작 `session.spec.set`): 코어가 에이전트에 보내고 답할 때까지 뒤에서 기다린다.
+    /// `cb`: 플러그인 콜백 (코어의 답 `{spec, delivery, reported, permission_mode}`, 거절이면 ok = false와 코어 글)
+    SpecSet { session_id: String, model: Option<String>, effort: Option<String>, permission_mode: Option<String>, cb: Option<u64> },
     /// 에이전트 CLI의 로그인 (`agent.login`): main.rs가 화면을 넘겨 `porchr login --agent <에이전트>`를 돌리고 Enter를 기다렸다가 되찾는다
     AgentLogin { agent: String },
     /// 클립보드 그림을 뒤에서 읽는다 (`input.paste_image`, attach.rs). 다 읽으면 그 세션의 입력창에 붙인다 (`UiState::attach_clip`)
@@ -1998,6 +2021,15 @@ impl UiState {
             Action::Submit => {
                 let text = self.input.text().trim();
                 if text.is_empty() {
+                    return None;
+                }
+                // `/model`·`/effort`는 에이전트에 보내지 않고 세션 spec 창을 연다 (인자가 있으면 그 값을 골라 둔 채로). 턴이 도는 중에도 연다:
+                // 바꾼 모델·effort는 코어가 그 턴 끝에 보낸다. 쓴 명령은 입력창에서 지운다 (Claude Code 터미널의 `/model`처럼)
+                if let Some(args) = spec_command(text) {
+                    self.input.clear();
+                    self.completion = None;
+                    self.compl_ghost = None;
+                    self.component_calls.push(("session.spec".into(), args, false));
                     return None;
                 }
                 if self.in_turn() {

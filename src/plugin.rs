@@ -199,6 +199,8 @@ const ARG_ACTIONS: &[(&str, &[&str])] = &[
     ("session.adopt_conflict", &["key", "agent_session_id"]),
     // 보낸 글 찾기 창 (porchr#26, prompt_history.rs): 고른 글을 입력창에 (보내지 않는다)
     ("input.set", &["text"]),
+    // 세션 spec 창: 모델·effort·권한 모드를 바꾼다 (코어 `session.spec.set`, 콜백은 코어의 답). 칸은 모두 있어도 되고 없어도 된다
+    ("session.spec.set", &[]),
 ];
 
 /// 보드 데이터 동작 (`board.item.*`·`board.section.*`·`board.copy`). 꼭 있어야 하는 칸은 `missing_arg`가 봤다.
@@ -433,6 +435,8 @@ pub struct PluginHost {
     completion_opts: crate::complete::Opts,
     /// `porchr.commands()`에 마지막으로 넣은 목록
     pushed_commands: RefCell<Option<Vec<porchr_proto::AvailableCommand>>>,
+    /// 마지막으로 Lua에 넘긴 모델 목록 (`porchr.models()`)
+    pushed_models: RefCell<Option<Vec<porchr_proto::AgentModel>>>,
     /// `porchr.theme.list()`에 마지막으로 넣은 테마 목록
     pushed_themes: RefCell<Option<std::sync::Arc<crate::theme::Catalog>>>,
     /// 지금 실행하는 묶음의 키 (연산자 대기의 showcmd)
@@ -849,6 +853,7 @@ impl PluginHost {
             search_opts,
             completion_opts,
             pushed_commands: RefCell::new(None),
+            pushed_models: RefCell::new(None),
             pushed_themes: RefCell::new(None),
             binding_keys: String::new(),
             visual_return: None,
@@ -2527,6 +2532,13 @@ impl PluginHost {
                     *self.pushed_commands.borrow_mut() = Some(st.transcript.commands.clone());
                 }
             }
+            // porchr.models(): 에이전트 CLI가 알린 모델 (spec 창). 바뀌었을 때만
+            if self.pushed_models.borrow().as_ref() != Some(&st.transcript.models) {
+                if let Ok(v) = self.to_lua(&crate::status_api::models(st)) {
+                    let _ = p.set("_models", v);
+                    *self.pushed_models.borrow_mut() = Some(st.transcript.models.clone());
+                }
+            }
         }
     }
 
@@ -3148,6 +3160,18 @@ impl PluginHost {
                 st.input_set(&s("text"));
                 Ok(vec![])
             }
+            // 세션 spec (모델·effort·권한 모드): 코어가 에이전트에 보내고 답할 때까지 뒤에서 기다린다. 콜백은 코어의 답과 함께
+            ("session.spec.set", Some(a)) => {
+                let opt = |k: &str| -> Result<Option<String>, String> {
+                    match a.get(k) {
+                        None | Some(serde_json::Value::Null) => Ok(None),
+                        Some(serde_json::Value::String(v)) => Ok(Some(v.clone())),
+                        Some(_) => Err(t!("plugin.action_arg_missing", name = name, arg = k).into_owned()),
+                    }
+                };
+                let session_id = opt("id")?.unwrap_or_else(|| st.session_id.clone());
+                Ok(vec![Effect::SpecSet { session_id, model: opt("model")?, effort: opt("effort")?, permission_mode: opt("permission_mode")?, cb: cb.take() }])
+            }
             // 에이전트 세션 이어받기 (adopt_api.rs): 콜백은 코어의 답과 함께 (화면을 옮기는 일은 플러그인이)
             ("session.adopt_id", Some(a)) => Ok(vec![crate::adopt_api::Asked::from_args(name, a, st)?.effect(cb.take())]),
             ("session.adopt_conflict", Some(a)) => st.adopt_conflict_action(a, cb.take()),
@@ -3667,6 +3691,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     porchr.set("state", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_state"))?)?;
     porchr.set("sessions", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_sessions"))?)?;
     porchr.set("commands", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_commands"))?)?;
+    porchr.set("models", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_models"))?)?;
     porchr.set("board", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_board"))?)?;
     porchr.set("board_sections", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_board_sections"))?)?;
     // 흐름 (lists_api.rs): flows() → 엔진이 아는 흐름, flow.report(flow_id, index) → 그 단계 보고 파일의 지금 글 | nil, 까닭
@@ -6197,6 +6222,88 @@ error('x')
         st.confirm = None;
         let effects = press(&mut h, &mut st, "f");
         assert!(matches!(effects.as_slice(), [Effect::Fetch { name, .. }] if name == "agent_sessions"), "{effects:?}");
+    }
+
+    /// 세션 spec: `porchr.models()`·`status().spec`(모델 표시 이름), 동작 `session.spec.set`(인자 검사, 콜백은 코어의 답과 함께), 입력창
+    /// `/model`·`/effort`는 에이전트에 보내지 않고 화면 플러그인의 `session.spec`을 연다 (턴 중에도, 인자는 그 값, 쓴 명령은 지운다).
+    /// `/models`·글 가운데의 `/model`은 그대로 질문이다
+    #[test]
+    fn spec_reads_action_and_slash_commands_open_the_window() {
+        let mut h = plugin_src(r##"
+            porchr.mode.define("n", {})
+            porchr.action.register("session.spec", function(ctx)
+              OPENED = (OPENED or 0) + 1
+              ARG = (ctx.args and (ctx.args.model or ctx.args.effort)) or "-"
+            end)
+            local function send(t) porchr.action("input.set", { text = t }); porchr.action("prompt.submit") end
+            porchr.keymap.set("n", "m", function() send("/model  claude-opus-4-8 ") end)
+            porchr.keymap.set("n", "e", function() send("/effort") end)
+            porchr.keymap.set("n", "x", function() send("/models") end)
+            porchr.keymap.set("n", "s", function()
+              porchr.action("session.spec.set", { model = "opus", effort = "max" }, function(ok, r) GOT = tostring(ok) .. ":" .. r.delivery .. ":" .. tostring(r.spec.pending) end)
+            end)
+            porchr.keymap.set("n", "r", function()
+              local m = porchr.models()
+              local sp = porchr.status().spec
+              READ = #m .. ":" .. m[1].value .. ":" .. table.concat(m[1].effort_levels, ",") .. ":" .. tostring(m[2].supports_effort) .. "|" ..
+                sp.model .. ":" .. tostring(sp.model_name) .. ":" .. sp.model_origin .. ":" .. tostring(sp.effort_differs)
+            end)
+            BAD = pcall(porchr.action, "session.spec.set", { model = 3 })
+        "##)
+        .unwrap();
+        let mut st = state();
+        st.transcript.status.state = Some(porchr_proto::SessionState::Running);
+        st.sessions.update(crate::sessions::tests::info("s", porchr_proto::SessionState::AwaitingPermission, 1, 1));
+        st.sessions.list[0].spec = Some(porchr_proto::AgentSpec {
+            model: Some("opus".into()),
+            model_origin: Some(porchr_proto::ValueOrigin::Session),
+            effort_differs: true,
+            ..Default::default()
+        });
+        let ev = porchr_proto::Event {
+            seq: 900,
+            session_id: "s".into(),
+            ts: 1,
+            body: porchr_proto::EventBody::AvailableModels(porchr_proto::AvailableModels {
+                models: vec![
+                    porchr_proto::AgentModel {
+                        value: "opus".into(),
+                        display_name: Some("Opus 5.5".into()),
+                        description: None,
+                        resolved_model: Some("claude-opus-5-5".into()),
+                        supports_effort: Some(true),
+                        effort_levels: vec!["low".into(), "high".into()],
+                    },
+                    porchr_proto::AgentModel { value: "x".into(), display_name: None, description: None, resolved_model: None, supports_effort: Some(false), effort_levels: vec![] },
+                ],
+            }),
+        };
+        st.apply_event(&serde_json::from_value(serde_json::to_value(&ev).unwrap()).unwrap());
+        h.start(&mut st);
+        assert!(matches!(h.lua.globals().get::<LuaValue>("BAD").unwrap(), LuaValue::Boolean(false)), "글이 아닌 칸은 Lua 오류");
+        h.push_state(&mut st);
+        press(&mut h, &mut st, "r");
+        assert_eq!(h.lua.globals().get::<String>("READ").unwrap(), "2:opus:low,high:false|opus:Opus 5.5:session:true");
+        let e = press(&mut h, &mut st, "m");
+        assert!(!e.iter().any(|x| matches!(x, Effect::Prompt(_))), "보내지 않는다: {e:?}");
+        assert_eq!((h.lua.globals().get::<i64>("OPENED").unwrap(), h.lua.globals().get::<String>("ARG").unwrap()), (1, "claude-opus-4-8".to_string()), "턴 중에도 연다, 값은 뒤 글");
+        assert!(st.input.is_empty(), "쓴 명령은 지운다");
+        press(&mut h, &mut st, "e");
+        assert_eq!((h.lua.globals().get::<i64>("OPENED").unwrap(), h.lua.globals().get::<String>("ARG").unwrap()), (2, "-".to_string()), "값이 없으면 빈 표");
+        press(&mut h, &mut st, "x");
+        assert_eq!(h.lua.globals().get::<i64>("OPENED").unwrap(), 2, "/models는 창이 아니다");
+        assert_eq!(st.input.text(), "/models", "턴 중이라 보내지 못하고 남는다");
+        let e = press(&mut h, &mut st, "s");
+        let cb = match e.as_slice() {
+            [Effect::SpecSet { session_id, model: Some(m), effort: Some(f), permission_mode: None, cb: Some(id) }] if session_id == "s" && m == "opus" && f == "max" => *id,
+            other => panic!("{other:?}"),
+        };
+        let _ = h.callback(cb, true, Some(json!({ "spec": { "model": "opus", "pending": true }, "delivery": "turn_end" })), &mut st);
+        assert_eq!(h.lua.globals().get::<String>("GOT").unwrap(), "true:turn_end:true", "코어의 답과 함께");
+        assert_eq!(crate::state::spec_command("/model"), Some(json!({})));
+        assert_eq!(crate::state::spec_command("  /effort high "), Some(json!({ "effort": "high" })));
+        assert_eq!(crate::state::spec_command("이 /model 은"), None);
+        assert_eq!(crate::state::spec_command("/model-x"), None);
     }
 
     #[test]

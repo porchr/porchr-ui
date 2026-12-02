@@ -80,11 +80,76 @@ pub fn status(st: &UiState) -> Value {
     // json! 매크로 한도에 닿지 않게 따로
     v["background_tasks"] = Value::Array(tasks);
     v["connected"] = json!(st.connected);
+    // 세션의 agent spec (코어가 정한 것: 넘기는 모델·effort, 턴 끝에 바뀜, 받아들였지만 다름). 정한 것이 없으면 nil
+    v["spec"] = spec(st);
     // 코어와 프로토콜 판이 맞지 않는다 (머리줄 표 tag, 알림 글 message)
     v["compat"] = json!(st.compat.as_ref().map(|c| json!({"tag": c.tag, "message": c.message})));
     // 깐 porchr와 도는 코어의 버전 차이
     v["core_gap"] = json!(st.core_gap.as_ref().map(|g| json!({"installed": g.installed, "running": g.running})));
     v
+}
+
+/// `porchr.status().spec`: 지금 세션의 agent spec (`SessionInfo.spec`). 모델 표시 이름은 그 CLI가 알린 모델 목록에서 (`model_name`)
+pub fn spec(st: &UiState) -> Value {
+    let Some(sp) = st.sessions.get(&st.session_id).and_then(|i| i.spec.as_ref()).filter(|s| !s.is_empty()) else {
+        return Value::Null;
+    };
+    let origin = |o: Option<porchr_proto::ValueOrigin>| o.map(|o| o.name());
+    json!({
+        "model": sp.model,
+        "model_name": sp.model.as_ref().and_then(|m| model_name(st, m)),
+        "model_origin": origin(sp.model_origin),
+        "effort": sp.effort,
+        "effort_origin": origin(sp.effort_origin),
+        "pending": sp.pending,
+        "model_differs": sp.model_differs,
+        "effort_differs": sp.effort_differs,
+    })
+}
+
+/// `session.spec.set` 동작의 콜백 값: `{ spec, delivery, reported, permission_mode }` (Lua식 snake_case, 없는 칸은 nil)
+pub fn spec_set_json(r: &porchr_proto::rpc::SpecSetResult) -> Value {
+    let sp = &r.spec;
+    let origin = |o: Option<porchr_proto::ValueOrigin>| o.map(|o| o.name());
+    json!({
+        "spec": {
+            "model": sp.model,
+            "model_origin": origin(sp.model_origin),
+            "effort": sp.effort,
+            "effort_origin": origin(sp.effort_origin),
+            "pending": sp.pending,
+            "model_differs": sp.model_differs,
+            "effort_differs": sp.effort_differs,
+        },
+        "delivery": r.delivery.and_then(|d| serde_json::to_value(d).ok()),
+        "reported": r.reported.as_ref().map(|v| json!({"model": v.model, "effort": v.effort, "permission_mode": v.permission_mode})),
+        "permission_mode": r.permission_mode.as_ref().map(|p| p.mode.clone()),
+    })
+}
+
+/// 모델 값의 표시 이름 (그 CLI가 알린 목록에 그 값이 있을 때)
+fn model_name(st: &UiState, value: &str) -> Option<String> {
+    st.transcript.models.iter().find(|m| m.value == value).and_then(|m| m.display_name.clone())
+}
+
+/// `porchr.models()`: 지금 세션의 에이전트 CLI가 고를 수 있다고 알린 모델, 그 CLI의 차례 (`available_models`)
+pub fn models(st: &UiState) -> Value {
+    Value::Array(
+        st.transcript
+            .models
+            .iter()
+            .map(|m| {
+                json!({
+                    "value": m.value,
+                    "display_name": m.display_name,
+                    "description": m.description,
+                    "resolved_model": m.resolved_model,
+                    "supports_effort": m.supports_effort,
+                    "effort_levels": m.effort_levels,
+                })
+            })
+            .collect(),
+    )
 }
 
 /// `porchr.usage()`: 에이전트 이름 → 코어가 모든 세션에서 모은 가장 최근 값 (`{agent, ts, windows, overage_status, overage_disabled_reason,
