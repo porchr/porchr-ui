@@ -293,6 +293,34 @@ In the core's flows one step is one main session. Handing off, report files, the
 
 ## Terminals
 
+### Recommended settings at a glance
+
+porchr doesn't change your terminal or tmux config; you add these lines yourself. porchr runs without them; without a line only the features in its row are missing. Details are in "In tmux" and "Keyboard extensions" below and in each README.
+
+**tmux** (`~/.tmux.conf`, when you use porchr inside tmux):
+
+| Line | What it gives | Without it |
+|---|---|---|
+| `set -g allow-passthrough on` (or `all`) | plugin images and backgrounds, desktop notifications (`[ui] notify = "osc9"`·`"osc777"`), copying over SSH (OSC 52), Cmd+V for screenshots | images are empty boxes, notifications and copying vanish silently, Cmd+V pastes only text |
+| `set -g focus-events on` | Cmd+V for screenshots (porchr-ui turns it on only while its pane has the focus) | Cmd+V pastes only text (screenshots go in with the clipboard image key: porchr-nvim INSERT `Alt+v`, the normal keymap's `Ctrl+V`) |
+| `set -as terminal-features ',xterm-ghostty:hyperlinks'` (another terminal: its `TERM`) | opening links in the conversation pane (Cmd+Shift+click): link text, addresses split over two lines, links in tables | only addresses the terminal finds in the screen text itself |
+| `set -s escape-time 10` | Esc arrives at once | not needed from tmux 3.5, where the default is 10 ms (500 ms before) |
+| `porchr-ui` in vim-tmux-navigator's `is_vim` regex | Ctrl+h/j/k/l also moves between windows inside porchr-ui | it moves between tmux panes only |
+| (optional) a `bind` that sends Ctrl+i in the kitty form to porchr-ui's pane only ("Ctrl+i" in "In tmux" below) | porchr-nvim `Ctrl+i` (jump forward) | it becomes Tab (accept ghost text) |
+
+Leaving `extended-keys` off (the default) is recommended: with it on, Ctrl keys with the Korean input source arrive as jamo ("In tmux" below). porchr-ui reads `allow-passthrough` and `focus-events` at start, so restart it after changing them; `terminal-features` applies when a client attaches, so detach and attach again.
+
+**Ghostty** (`~/.config/ghostty/config`; for another terminal, its equivalent setting):
+
+| Line | What it gives | Without it |
+|---|---|---|
+| `keybind = shift+enter=text:\x1b\r` | Shift+Enter makes a new line inside tmux too (it sends the Alt+Enter bytes) | inside tmux Shift+Enter sends; new lines are Alt+Enter·Ctrl+J (not needed outside tmux) |
+| `keybind = alt+v=esc:v` | Option+V becomes Alt+V: porchr-nvim INSERT `Alt+v` attaches the clipboard image (for when Cmd+V screenshots aren't available, e.g. tmux with `focus-events` off) | Option+V types `√` |
+| `keybind = super+j=text:\x1bj`, `keybind = super+k=text:\x1bk` | porchr-nvim Cmd+j·Cmd+k (move input lines and tree rows; they send Alt+j·Alt+k) | Ghostty's default keys (scroll to selection, clear screen) |
+| a Korean font on the line after the main font: `font-family = Apple SD Gothic Neo` | Hangul isn't drawn as stray symbols (porchr `docs/troubleshooting.md`) | mixed fallback fonts can show Hangul as symbols |
+
+`macos-option-as-alt` also turns Option+V into Alt+V, but it turns every other Option character (`√` `ƒ` …) into Alt too. Leave Ghostty's `clipboard-read` at its default (`ask`): Cmd+V screenshots are read with a one-time password the terminal gives for that paste, so it doesn't ask. Switching the input source to English in NORMAL is in the [porchr-nvim README](https://github.com/porchr/porchr-nvim/blob/main/README.md) ("CJK input methods", macism).
+
 ### In tmux
 
 porchr-ui doesn't change your tmux config. With tmux's defaults (checked with tmux 3.5a and no config), Hangul, Esc (escape-time 10 ms), Alt+Enter·Ctrl+J for a new line, bell notifications (`[ui] notify = "bell"`, the default) and resizing work as they are. The rest is below; where there are lines to add, add them to your tmux config (the "default tmux" scene of `tests/ui_tmux.sh` pins the default behavior).

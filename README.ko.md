@@ -293,6 +293,34 @@ porchr 밖(터미널)에서 만든 Claude Code 세션이나, 지운 porchr 세�
 
 ## 터미널
 
+### 추천 설정 한눈에
+
+porchr는 터미널·tmux 설정을 고치지 않는다. 아래 줄은 사용자가 넣는다. 없어도 porchr는 돌고, 없으면 그 칸의 기능만 빠진다. 자세한 것은 아래 "tmux에서"·"키보드 확장"과 각 README.
+
+**tmux** (`~/.tmux.conf`, tmux 안에서 쓸 때):
+
+| 줄 | 되는 것 | 없으면 |
+|---|---|---|
+| `set -g allow-passthrough on` (또는 `all`) | 플러그인 그림·배경, 데스크톱 알림(`[ui] notify = "osc9"`·`"osc777"`), SSH로 붙었을 때의 복사(OSC 52), Cmd+V로 화면 갈무리 | 그림은 빈 상자, 알림·복사는 조용히 사라진다, Cmd+V는 글만 |
+| `set -g focus-events on` | Cmd+V로 화면 갈무리 (porchr-ui 패인에 포커스가 있는 동안만 켠다) | Cmd+V는 글만 (화면 갈무리는 클립보드 그림 키: porchr-nvim INSERT `Alt+v`, normal 조작 `Ctrl+V`) |
+| `set -as terminal-features ',xterm-ghostty:hyperlinks'` (다른 터미널은 그 `TERM`) | 대화 창 링크 열기(Cmd+Shift+클릭): 링크 글, 두 줄로 나뉜 주소, 표 안 링크 | 터미널이 화면 글에서 스스로 찾는 주소만 |
+| `set -s escape-time 10` | Esc가 바로 온다 | tmux 3.5부터는 기본이 10ms라 넣지 않아도 된다 (그 전은 500ms) |
+| vim-tmux-navigator의 `is_vim` 정규식에 `porchr-ui` | Ctrl+h/j/k/l이 porchr-ui 안 창 사이도 옮긴다 | tmux 패인만 옮긴다 |
+| (고를 것) porchr-ui 패인만 Ctrl+i를 kitty 모양으로 보내는 `bind` (아래 "tmux에서" Ctrl+i) | porchr-nvim `Ctrl+i`(뛰기 앞으로) | Tab(흐린 글 받기)이 된다 |
+
+`extended-keys`는 켜지 않는 것(기본 `off`)을 권한다: 켜면 한글 입력 상태의 Ctrl 키가 자모로 온다 (아래 "tmux에서"). `allow-passthrough`·`focus-events`는 porchr-ui가 켤 때 읽으니 바꾸면 porchr-ui를 다시 띄우고, `terminal-features`는 클라이언트가 붙을 때 적용되니 떼었다가 다시 붙는다.
+
+**Ghostty** (`~/.config/ghostty/config`, 다른 터미널은 그 터미널의 같은 설정):
+
+| 줄 | 되는 것 | 없으면 |
+|---|---|---|
+| `keybind = shift+enter=text:\x1b\r` | tmux 안에서도 Shift+Enter가 줄바꿈 (Alt+Enter 바이트를 보낸다) | tmux 안 Shift+Enter는 보내기, 줄바꿈은 Alt+Enter·Ctrl+J (tmux 밖은 넣지 않아도 된다) |
+| `keybind = alt+v=esc:v` | Option+V가 Alt+V: porchr-nvim INSERT `Alt+v` 클립보드 그림 (Cmd+V 화면 갈무리를 못 쓸 때: tmux `focus-events`를 끈 채 등) | Option+V는 `√` 글자 |
+| `keybind = super+j=text:\x1bj`, `keybind = super+k=text:\x1bk` | porchr-nvim Cmd+j·Cmd+k(입력창 줄·트리 옮기기, Alt+j·Alt+k를 보낸다) | Ghostty 기본 키(선택으로 스크롤·화면 지우기) |
+| 주 글꼴 다음 줄에 한글 글꼴 `font-family = Apple SD Gothic Neo` | 한글이 엉뚱한 기호로 그려지지 않는다 (porchr `docs/troubleshooting.ko.md`) | 대체 글꼴이 섞여 한글이 기호로 보일 수 있다 |
+
+`macos-option-as-alt`를 켜도 Option+V가 Alt+V가 되지만 다른 Option 글자(`√` `ƒ` …)도 모두 Alt로 바뀐다. Ghostty `clipboard-read`는 기본(`ask`) 그대로 둔다: Cmd+V 화면 갈무리는 터미널이 그 붙여넣기에만 주는 일회 암호로 읽어 묻지 않는다. 한글 입력기를 NORMAL에서 영문으로 바꾸는 것은 [porchr-nvim README](https://github.com/porchr/porchr-nvim/blob/main/README.ko.md) "한·중·일 입력기" (macism).
+
 ### tmux에서
 
 porchr-ui는 tmux 설정을 고치지 않는다. 기본값 tmux(설정 없는 tmux 3.5a로 확인)에서 한글, Esc(escape-time 10ms), Alt+Enter·Ctrl+J 줄바꿈, 벨 알림(`[ui] notify = "bell"`, 기본), 창 크기 바꾸기는 그대로 된다. 다른 것은 아래와 같다. 더할 줄이 있으면 tmux 설정에 더한다 (`tests/ui_tmux.sh`의 "기본값 tmux" 장면이 기본값을 굳혀 둔다).
