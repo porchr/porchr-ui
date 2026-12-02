@@ -280,7 +280,7 @@ porchr 밖(터미널)에서 만든 Claude Code 세션이나, 지운 porchr 세�
 - **어디서 그리나:** tmux 밖에서 kitty graphics 물음에 답하는 터미널(Ghostty, kitty 등)이면 바로 놓는다. 글 아래(`z < 0`)도 된다. tmux 안에서는 유니코드 자리 글자로 그리고 tmux가 글처럼 옮긴다: `allow-passthrough`("tmux에서")와 자리 글자를 그리는 바깥 터미널(Ghostty 1.4.0 이상, kitty 0.28.0 이상)이 있어야 한다. tmux 안 글 아래 그림은 porchr-ui가 화면의 빈 자리 한 칸에 자리 글자 하나(닻)를 쓰고 그 칸을 기준으로 놓는다. 그래서 tmux가 다시 그릴 때 그림이 그 칸을 따른다. 상대 놓기를 아는 바깥 터미널(Ghostty 1.4.0 이상, kitty 0.31.0 이상)이 있어야 한다. 그 밖에는 빈 상자
 - `[ui] images = "auto"`(기본: tmux 밖이면 켤 때 터미널에 묻고, tmux 안이면 묻지 않고 tmux에 `allow-passthrough`와 바깥 터미널 이름을 읽는다) `| "always" | "never"`. 코드: `src/graphics.rs`(터미널 쪽), `src/image_api.rs`(Lua API)
 - **대화 창 안 그림 상자:** 대화 창에 `float = "left" | "right"`로 놓으면 대화 글이 비켜 흐르는 그림 상자가 된다: 상자 옆 줄은 좁고 아래는 다시 창 폭이다. 상자는 대화 글의 일부라 같이 스크롤한다 (기본은 대화 끝, 처음이나 블록에도). 복사·찾기·커서는 상자가 없을 때와 같은 글을 본다. tmux 안에서는 자리 글자로 그려서 거기서도 된다. 코드: `src/boxflow.rs`
-- **배경:** `"transcript"`·`"input"`에 글 아래로(`z = -1`, `fit = "cover"`) 놓은 그림이 그 창의 배경이다 (porchr-code `background` 옵션이 이렇게 놓는다). tmux 안에서는 다른 글 아래 그림처럼 그린다 (위)
+- **배경:** 화면 전체 밑에 그림 한 장, 창마다 한 장 (`porchr.image.background`, [플러그인 API 설명](docs/plugin-api.ko.md#배경)). 창 배경이 그 창을 덮고, 나머지는 화면 배경이 채운다: 다른 창, 테두리, 창 사이 빈 줄. 입력창과 떠 있는 창은 따로 정하지 않으면 화면 배경이 비치지 않는다. 설정 파일 `[ui.background]`가 플러그인을 이긴다: 예 `screen = "~/Pictures/bg.png"`, `tree = "~/Pictures/tree.png"`, `input = "screen"` (porchr [설정 안내](https://github.com/porchr/porchr/blob/main/docs/config.ko.md#uibackground)). tmux 안에서는 다른 글 아래 그림처럼 그린다 (위). 코드: `src/background.rs`
 
 ### 플러그인 소리
 
