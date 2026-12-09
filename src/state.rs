@@ -1020,20 +1020,23 @@ impl UiState {
         }
     }
 
-    /// 대화 창 글 칸의 화면 줄 `row`(맨 위부터)·열 `col`(글 칸 폭 `width`)에 놓인 질문 그림 상자의 질문 블록: 대화 글 줄에 붙은 그림 상자
-    /// (`flow_boxes`, 칸 자리는 view.rs `stamp_images`와 같다) 중 그 놓기가 이 세션의 seq에 붙었고, 그 seq의 블록이 그림이 있는 질문일 때.
-    /// 상자를 눌러도 그 질문의 갤러리를 연다
+    /// 대화 창 글 칸의 화면 줄 `row`(맨 위부터)·열 `col`(글 칸 폭 `width`)에 그려진 질문 그림의 질문 블록: 대화 글 줄에 붙은 그림 상자
+    /// (`flow_boxes`) 안에 맞춰 그린 그림 칸 (자리는 view.rs `stamp_images`와 같다: 그림보다 큰 상자의 빈 곳은 아니다) 중 그 놓기가 이
+    /// 세션의 seq에 붙었고, 그 seq의 블록이 그림이 있는 질문일 때. 상자를 눌러도 그 질문의 갤러리를 연다
     pub fn image_box_at(&self, row: usize, col: u16, width: u16) -> Option<usize> {
         let im = self.images.borrow();
         self.flow_boxes.iter().find_map(|b| {
+            let p = im.placements().find(|p| p.id == b.key)?;
             let left = match b.side {
                 crate::boxflow::Side::Left => 2,
                 crate::boxflow::Side::Right => width.saturating_sub(b.cols as u16),
             };
-            if !(b.top..b.top + b.rows).contains(&row) || !(left..left.saturating_add(b.cols as u16)).contains(&col) {
+            let max = crate::graphics::MAX_CELLS;
+            let fit = crate::graphics::fit(p.fit, (b.cols as u16).min(max), (b.rows as u16).min(max), crate::graphics::cell(), p.pic.width, p.pic.height);
+            let (top, x0) = (b.top + fit.dy as usize, left + fit.dx);
+            if !(top..top + fit.rows as usize).contains(&row) || !(x0..x0.saturating_add(fit.cols)).contains(&col) {
                 return None;
             }
-            let p = im.placements().find(|p| p.id == b.key)?;
             let crate::image_api::Anchor::Seq(seq) = p.anchor else { return None };
             if p.session.as_ref().is_some_and(|id| *id != self.session_id) {
                 return None;

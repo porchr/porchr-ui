@@ -3946,14 +3946,14 @@ fn describe(r: &Registry, m: &Mapping) -> String {
     })
 }
 
-/// 안내에 보여 줄 키 표기: "<leader>c" → "<leader>c" (LazyVim 문서처럼, leader가 무엇인지는 키맵 목록 제목에), "<C-d>" → "Ctrl+d",
-/// "<CR>" → "Enter", "<Space>"(진짜 Space 키) → "Space"
 /// 키에 한글 자모(ㄱ·ㅑ …)가 들었나: 떠 있는 창 키는 엔진의 한글 키 바꾸기(`hangul_keys`)를 거치지 않아 플러그인이 한글 상태용 자모 키를
 /// 영문 키와 따로 묶는다. 키맵 목록·창 도움말·바닥 안내에는 영문 키만 보인다 (자모 키는 그대로 먹는다)
 fn has_jamo(keys: &[String]) -> bool {
     keys.iter().flat_map(|k| k.chars()).any(|c| matches!(c, '\u{1100}'..='\u{11FF}' | '\u{3131}'..='\u{318E}' | '\u{A960}'..='\u{A97F}' | '\u{D7B0}'..='\u{D7FF}'))
 }
 
+/// 안내에 보여 줄 키 표기: "<leader>c" → "<leader>c" (LazyVim 문서처럼, leader가 무엇인지는 키맵 목록 제목에), "<C-d>" → "Ctrl+d",
+/// "<CR>" → "Enter", "<Space>"(진짜 Space 키) → "Space"
 fn display_keys(keys: &[String]) -> String {
     // `<` 글자 하나(`<lt>`로 묶은 것)는 이름 붙은 키가 아니다
     let named = |k: &str| k.len() > 2 && k.starts_with('<') && k.ends_with('>');

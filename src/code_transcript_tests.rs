@@ -393,12 +393,14 @@ fn gallery_click_on_image_text_and_double_click() {
 }
 
 /// 대화 창의 질문 그림 상자(images.lua가 질문에 붙인 상자)를 눌러도 갤러리를 연다: 그 질문의 첫 그림부터. 엔진이 누른 칸의 대화 창 상자를
-/// 찾아 그 놓기가 붙은 질문(seq)의 그림을 보인다. 상자 왼쪽 빈칸·끌어 고르기는 열지 않는다
+/// 찾아 그 놓기가 붙은 질문(seq)의 그림을 보인다. 상자 왼쪽 빈칸·상자 안 그림이 없는 곳·끌어 고르기는 열지 않는다
 #[test]
 fn gallery_opens_from_prompt_image_box() {
     let dir = crate::testdir::TestDir::new("code-gallery-box");
     let mut t = super::code_lists_tests::T::new(true, None, UiState::new("s".into(), "/".into(), None));
     pretend_drawing(&t);
+    // 플러그인은 칸을 10x30으로 알고 상자를 넓게 잡는다 (엔진은 칸 크기를 몰라 10x20으로 맞춘다): 상자 왼쪽·오른쪽에 그림이 없는 곳이 남는다
+    t.h.lua.load(r#"porchr.image.support = function() return { mode = "tmux", under_text = false, cell = { width = 10, height = 30 } } end"#).exec().unwrap();
     t.h.lua.load(r#"require("porchr_code.transcript.images").drawable = function() return true end"#).exec().unwrap();
     three_images(&dir); // 그림 파일 1·2·3.png
     // 같은 이벤트를 엔진과 플러그인에 (플러그인이 첫 그림 조각에 상자를 놓는다)
@@ -420,10 +422,16 @@ fn gallery_opens_from_prompt_image_box() {
     let r = t.st.text_rects.iter().find(|(n, _)| *n == WinName::TRANSCRIPT).map(|(_, r)| *r).unwrap();
     let top = t.st.wins.view(WinName::TRANSCRIPT).top;
     let (bx, by) = (r.x + r.width - b.cols as u16, r.y + (b.top - top) as u16);
+    // 상자 안에 그림을 맞춘 칸 (view.rs stamp_images와 같다)
+    let f = crate::graphics::fit(crate::graphics::Fit::Contain, b.cols as u16, b.rows as u16, crate::graphics::cell(), 16, 8);
+    let (px, py) = (bx + f.dx, by + f.dy);
     let now = std::time::Instant::now();
     left_click(&mut t, (bx - 1, by), now);
     assert_eq!(gallery(&t), None, "상자 왼쪽 빈칸은 열지 않는다");
-    left_click(&mut t, (bx + b.cols as u16 / 2, by + b.rows as u16 - 1), now + std::time::Duration::from_secs(1));
+    assert!(f.dx > 0, "상자 왼쪽에 그림이 없는 곳: {f:?} 상자 {b:?}");
+    left_click(&mut t, (bx, py), now + std::time::Duration::from_millis(600));
+    assert_eq!(gallery(&t), None, "상자 안이라도 그림이 없는 곳은 열지 않는다");
+    left_click(&mut t, (px + f.cols / 2, py + f.rows - 1), now + std::time::Duration::from_secs(1));
     assert_eq!(gallery(&t), Some((1, 3, "[Image #1] 16×8 png · 1/3".into())), "상자를 누르면 첫 그림부터");
     assert_eq!(t.st.focus.name(), "image_gallery");
     t.press("<Esc>");
