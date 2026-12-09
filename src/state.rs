@@ -1020,6 +1020,29 @@ impl UiState {
         }
     }
 
+    /// 대화 창 글 칸의 화면 줄 `row`(맨 위부터)·열 `col`(글 칸 폭 `width`)에 놓인 질문 그림 상자의 질문 블록: 대화 글 줄에 붙은 그림 상자
+    /// (`flow_boxes`, 칸 자리는 view.rs `stamp_images`와 같다) 중 그 놓기가 이 세션의 seq에 붙었고, 그 seq의 블록이 그림이 있는 질문일 때.
+    /// 상자를 눌러도 그 질문의 갤러리를 연다
+    pub fn image_box_at(&self, row: usize, col: u16, width: u16) -> Option<usize> {
+        let im = self.images.borrow();
+        self.flow_boxes.iter().find_map(|b| {
+            let left = match b.side {
+                crate::boxflow::Side::Left => 2,
+                crate::boxflow::Side::Right => width.saturating_sub(b.cols as u16),
+            };
+            if !(b.top..b.top + b.rows).contains(&row) || !(left..left.saturating_add(b.cols as u16)).contains(&col) {
+                return None;
+            }
+            let p = im.placements().find(|p| p.id == b.key)?;
+            let crate::image_api::Anchor::Seq(seq) = p.anchor else { return None };
+            if p.session.as_ref().is_some_and(|id| *id != self.session_id) {
+                return None;
+            }
+            let item = self.transcript.item_at_seq(seq)?;
+            matches!(self.transcript.items.get(item), Some(Item::User { images, .. }) if !images.is_empty()).then_some(item)
+        })
+    }
+
     /// 질문(블록 `item`)의 그림을 `index`째(0부터)부터 보인다 (porchr#35): 화면 플러그인 동작 `image.view{ seq, session, index, images }`.
     /// 엔진은 그림을 크게 그리지 않는다: 등록한 플러그인이 없으면 그 그림 파일 경로를 알린다 ([`Self::component_call_missing`])
     pub fn view_images(&mut self, item: usize, index: usize) {

@@ -500,9 +500,12 @@ fn release(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16, no
     }
     // 대화 창 질문 밑 그림 줄을 끌지 않고 한 번 눌렀다: 화면 플러그인이 그 그림부터 보인다 (porchr#35). 누를 때가 아니라 뗄 때 (그 줄에서
     // 시작한 끌어 고르기를 막지 않게). 그 줄은 장식뿐이라 두 번 누르기(낱말 고르기)를 기다리지 않는다: 이어진 누르기는 press가 버린다.
-    // 줄의 글자 위만 (글 뒤 빈칸·그 옆 그림 상자 자리는 아니다)
+    // 줄의 글자 위만 (글 뒤 빈칸은 아니다). 질문 그림 상자를 눌러도 그 질문의 첫 그림부터
     if d.win == WinName::TRANSCRIPT && !d.moved && d.ev.clicks == 1 && !st.body.is_empty() {
-        let at = screen_cell(st, WinName::TRANSCRIPT, x, y).and_then(|(row, col)| st.body.image_at(row, col as usize));
+        let inside = text_rect(st, WinName::TRANSCRIPT).filter(|r| r.contains(ratatui::layout::Position { x, y }));
+        let at = screen_cell(st, WinName::TRANSCRIPT, x, y).and_then(|(row, col)| {
+            st.body.image_at(row, col as usize).or_else(|| inside.and_then(|r| st.image_box_at(row, col, r.width)).map(|item| (item, 0)))
+        });
         if let Some((item, k)) = at {
             st.mouse.opened = Some(d.last);
             st.view_images(item, k);

@@ -356,7 +356,7 @@ fn gallery_opens_from_image_lines_nvim() {
     assert_eq!(gallery(&t), None, "창 밖을 누르면 닫힌다");
 }
 
-/// 갤러리를 여는 누르기: 그림 줄의 글자 위만 (글 뒤 빈칸·그 옆에 놓이는 그림 상자 자리는 열지 않는다). 그림 줄을 두 번·세 번 누르면
+/// 갤러리를 여는 누르기: 그림 줄의 글자 위 (글 뒤 빈칸은 열지 않는다, 질문 그림 상자는 `gallery_opens_from_prompt_image_box`). 그림 줄을 두 번·세 번 누르면
 /// 첫 누르기가 연 갤러리가 그대로다 (이어진 누르기가 갤러리 밖에 떨어져도 닫지 않고 낱말도 고르지 않는다)
 #[test]
 fn gallery_click_on_image_text_and_double_click() {
@@ -390,6 +390,54 @@ fn gallery_click_on_image_text_and_double_click() {
     let text = text_cell(&t.frame(), "세 그림");
     left_click(&mut t, text, t0 + std::time::Duration::from_millis(300));
     assert_eq!(gallery(&t), None, "다른 칸 누르기는 평소대로");
+}
+
+/// 대화 창의 질문 그림 상자(images.lua가 질문에 붙인 상자)를 눌러도 갤러리를 연다: 그 질문의 첫 그림부터. 엔진이 누른 칸의 대화 창 상자를
+/// 찾아 그 놓기가 붙은 질문(seq)의 그림을 보인다. 상자 왼쪽 빈칸·끌어 고르기는 열지 않는다
+#[test]
+fn gallery_opens_from_prompt_image_box() {
+    let dir = crate::testdir::TestDir::new("code-gallery-box");
+    let mut t = super::code_lists_tests::T::new(true, None, UiState::new("s".into(), "/".into(), None));
+    pretend_drawing(&t);
+    t.h.lua.load(r#"require("porchr_code.transcript.images").drawable = function() return true end"#).exec().unwrap();
+    three_images(&dir); // 그림 파일 1·2·3.png
+    // 같은 이벤트를 엔진과 플러그인에 (플러그인이 첫 그림 조각에 상자를 놓는다)
+    t.st.apply_event(&gallery_event(1, EventBody::UserMessageChunk(porchr_proto::ContentChunk::text("세 그림", None))));
+    for n in 1..=3u64 {
+        let link = porchr_proto::ContentChunk {
+            content: porchr_proto::ContentBlock::ResourceLink(porchr_proto::ResourceLink { uri: format!("file://{}", dir.join(&format!("{n}.png")).display()), name: format!("Image #{n}"), mime_type: Some("image/png".into()) }),
+            message_id: None,
+            meta: None,
+        };
+        let ev = gallery_event(n + 1, EventBody::UserMessageChunk(link));
+        t.st.apply_event(&ev);
+        t.h.on_event(&ev, &mut t.st);
+    }
+    t.frame();
+    let scr = t.frame();
+    assert!(scr.contains("[Image #3] 16×8 png"), "{scr}");
+    let b = t.st.flow_boxes.first().cloned().expect("질문 그림 상자");
+    let r = t.st.text_rects.iter().find(|(n, _)| *n == WinName::TRANSCRIPT).map(|(_, r)| *r).unwrap();
+    let top = t.st.wins.view(WinName::TRANSCRIPT).top;
+    let (bx, by) = (r.x + r.width - b.cols as u16, r.y + (b.top - top) as u16);
+    let now = std::time::Instant::now();
+    left_click(&mut t, (bx - 1, by), now);
+    assert_eq!(gallery(&t), None, "상자 왼쪽 빈칸은 열지 않는다");
+    left_click(&mut t, (bx + b.cols as u16 / 2, by + b.rows as u16 - 1), now + std::time::Duration::from_secs(1));
+    assert_eq!(gallery(&t), Some((1, 3, "[Image #1] 16×8 png · 1/3".into())), "상자를 누르면 첫 그림부터");
+    assert_eq!(t.st.focus.name(), "image_gallery");
+    t.press("<Esc>");
+    assert_eq!(gallery(&t), None);
+    // 상자에서 시작해 끌면 고르기 (열지 않는다)
+    use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind as K};
+    let t2 = now + std::time::Duration::from_secs(2);
+    for (kind, x, y) in [(K::Down(MouseButton::Left), bx, by), (K::Drag(MouseButton::Left), r.x + 1, by), (K::Up(MouseButton::Left), r.x + 1, by)] {
+        let ev = MouseEvent { kind, column: x, row: y, modifiers: KeyModifiers::NONE };
+        let e = crate::mouse::handle(&mut t.st, Some(&mut t.h), &ev, t2);
+        t.effects.extend(e);
+        t.frame();
+    }
+    assert_eq!(gallery(&t), None, "끌면 열지 않는다");
 }
 
 /// 갤러리, 모드 없는 조작(porchr-code keymap): 대화 창에서 고른 질문 블록의 Enter가 첫 그림부터, ←/→로 넘기고 h/l은 넘기지 않는다,

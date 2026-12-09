@@ -4159,7 +4159,7 @@ printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 
 # --- 질문 그림 갤러리 (porchr#35, 이어서): 그림이 여럿인 질문도 대화 창 상자는 첫 그림 하나, 질문 밑 그림 줄을 누르거나 그 줄에서 Enter면
-#     porchr-code transcript의 갤러리 창(그 질문의 그림을 크게, 제목 `[Image #N] 크기 종류 · n/전체`)이 그 그림부터 뜬다. 넘기기 ←/→ (porchr-nvim은
+#     porchr-code transcript의 갤러리 창(그 질문의 그림을 크게, 제목 `[Image #N] 크기 종류 · n/전체`)이 그 그림부터 뜬다 (상자를 누르면 첫 그림부터). 넘기기 ←/→ (porchr-nvim은
 #     h/l도, 끝에서는 그대로), 닫기는 다른 떠 있는 창처럼 Esc·q. 질문 글 줄의 Enter는 열지 않는다. normal 조작은 대화 창에서 고른 질문 블록의
 #     Enter가 첫 그림부터 (h/l은 넘기지 않는다). 그림을 그리지 않는 곳(images = never)이면 갤러리 대신 그림 파일 경로를 알린다 ---
 mkpng "$TMP/green.png" 4 8 0 255 0
@@ -4187,6 +4187,11 @@ wait_for "\[Image #3\] 4×8 png" || fail "질문 밑 그림 줄 셋"
 UY=$(( $(line_of "❯ 세 그림") - 1 ))
 wait_img "32 x=92-99 y=$UY-$((UY + 3))" || fail "그림이 셋이어도 대화 창 상자는 첫 그림 하나 (8x4칸): $(img_cells), 사용자 줄 $UY"
 pass "갤러리: 그림이 여럿인 질문도 대화 창 상자는 첫 그림 하나"
+# 대화 창의 그림 상자(위 8x4칸, img_cells는 0부터라 SGR은 +1)를 눌러도 그 질문의 첫 그림부터
+g_click 97 $((UY + 2))
+wait_for "\[Image #1\] 16×16 png · 1/3 " || fail "대화 창 그림 상자를 누르면 갤러리가 첫 그림부터"
+keys Escape; g_closed || fail "Esc로 갤러리를 닫는다 (상자)"
+pass "갤러리: 대화 창 그림 상자를 눌러도 첫 그림부터"
 g_at "[Image #2] 8×4 png"; g_click "$GX" "$GY"
 wait_for "\[Image #2\] 8×4 png · 2/3 " || fail "그림 줄을 누르면 갤러리가 그 그림부터 (제목 [Image #2] 8×4 png · 2/3)"
 for _ in $(seq 1 50); do [ "$(g_cells)" -gt 200 ] && break; sleep 0.1; done
