@@ -297,6 +297,7 @@ async fn main() -> Result<()> {
     gfx.under_text = gfx_support.under_text;
     if gfx_mode == graphics::Mode::Tmux {
         gfx.can_send = Some(graphics::tmux_pane_sendable);
+        gfx.discard_probe = Some(graphics::tmux_discarded);
         gfx.set_clients(graphics::tmux_clients());
     }
     app.state.gfx = std::sync::Arc::new(std::sync::Mutex::new(gfx));

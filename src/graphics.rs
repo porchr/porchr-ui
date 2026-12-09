@@ -13,6 +13,10 @@
 //!   copy-mode·choose-tree 중인 패인의 passthrough를 버린다. 그래서 그림 명령(보내기·지우기)은 이 패인이 보낼 수 있을 때 낸다 (못
 //!   냈으면 1초마다 다시 본다). 크기가 바뀌거나, 포커스가 들어왔는데 붙은 클라이언트가 바뀌었으면(다른 터미널에서 다시 붙기: tmux는
 //!   그 창의 활성 패인에만 알린다) 다시 보낸다
+//! - **tmux가 버린 출력:** 클라이언트로 나갈 출력이 한도(가로×세로×8바이트)를 넘으면 tmux는 버퍼를 통째로 버리고 100ms 단위로 막는다
+//!   (3.5a `tty.c` `tty_block_maybe`, 막힌 동안 오는 것도 버린다). 글은 막힘이 풀린 뒤 tmux가 다시 그리지만 passthrough는 다시 보내지
+//!   않는다. 그래서 한 프레임의 그림 명령은 칸보다 먼저 쓰고 (passthrough가 쌓여 있는 동안은 tmux가 버리지 않는다: `TTY_NOBLOCK`),
+//!   그림 명령을 보낸 뒤 이 패인을 보는 클라이언트의 버린 양(`#{client_discarded}`)을 읽어, 늘었으면 더 늘지 않게 된 뒤 모두 다시 보낸다
 //! - **tmux 안 글 아래 그림 (자리 글자 닻 + 상대 놓기):** 바로 놓으면 tmux가 그림을 몰라 창 바꾸기·copy-mode·여러 클라이언트에서
 //!   남거나 어긋난다. 그래서 1x1 투명 그림을 자리 글자 놓기(`U=1`)로 올리고 화면의 빈 칸 하나에 그 자리 글자(닻)를 글처럼 쓴다. 진짜
 //!   그림은 닻의 상대 놓기(`P=닻,Q=1,H=,V=`)로 보이는 직사각형마다 놓는다. 바깥 터미널은 닻 칸이 화면에 있을 때만 그 칸을 기준으로
@@ -481,7 +485,22 @@ pub struct Gfx {
     probed: Option<std::time::Instant>,
     /// `Tmux`: 이 세션에 붙은 클라이언트 (포커스가 들어올 때 바뀌었으면 다시 보낸다)
     clients: Option<String>,
+    /// `Tmux`: 이 패인을 보는 클라이언트가 버린 출력의 합 (`#{client_discarded}`). 없으면 보지 않는다 (시험은 바꿔 끼운다)
+    pub discard_probe: Option<fn() -> Option<u64>>,
+    /// 마지막으로 읽은 버린 양 (그림 명령을 보내기 전에 읽는다)
+    discard_seen: Option<u64>,
+    /// 다음에 버린 양을 읽을 때 (그림 명령을 보낸 뒤)
+    discard_due: Option<std::time::Instant>,
+    /// 버린 양이 늘었다: 더 늘지 않게 되면(막힘이 풀렸다) 다시 보낸다
+    discard_rising: bool,
+    /// 버려져 이어서 다시 보낸 횟수 (`MAX_DISCARD_RESENDS`까지: 계속 버려지면 그만 보낸다)
+    discard_resends: u8,
 }
+
+/// 그림 명령을 보낸 뒤 버린 양을 읽는 사이 (tmux는 100ms마다 막힘을 풀지 본다)
+const DISCARD_CHECK: std::time::Duration = std::time::Duration::from_millis(300);
+/// 버려져 이어서 다시 보내는 횟수
+const MAX_DISCARD_RESENDS: u8 = 3;
 
 impl Default for Gfx {
     fn default() -> Self {
@@ -526,6 +545,11 @@ impl Gfx {
             can_send: None,
             probed: None,
             clients: None,
+            discard_probe: None,
+            discard_seen: None,
+            discard_due: None,
+            discard_rising: false,
+            discard_resends: 0,
         }
     }
 
@@ -628,6 +652,7 @@ impl Gfx {
     /// 한 프레임: 바라는 그림(`wants`)에 맞춰 보내기·놓기·지우기 명령을 쌓는다. `live`는 플러그인이 아직 쥔 그림 (`Kitty`는 그것만 자료를 둔다).
     /// `anchor`는 `Tmux`에서 이 프레임에 닻 자리 글자를 쓴 칸 (글 아래 그림이 보일 때만)
     pub fn frame(&mut self, wants: &[Want], live: &HashSet<u64>, anchor: Option<(u16, u16)>) {
+        self.check_discarded(std::time::Instant::now());
         if self.cleared {
             self.cleared = false;
             match self.mode {
@@ -712,6 +737,46 @@ impl Gfx {
         }
     }
 
+    /// `Tmux`: 다음에 버린 양을 읽을 때 (그리는 쪽이 그때 다시 그린다)
+    pub fn discard_due(&self) -> Option<std::time::Instant> {
+        self.discard_due
+    }
+
+    /// `Tmux`: 그림 명령을 보낸 뒤 때가 되면 버린 양을 읽는다. 늘었으면 더 늘지 않을 때까지 기다렸다가 (막힌 동안 보내면 또 버려진다)
+    /// 화면을 지운 것처럼 모두 다시 보낸다. 그대로면 끝
+    fn check_discarded(&mut self, now: std::time::Instant) {
+        let (Some(probe), Some(due)) = (self.discard_probe, self.discard_due) else { return };
+        if self.mode != Mode::Tmux || now < due {
+            return;
+        }
+        let Some(v) = probe() else {
+            self.discard_due = None;
+            return;
+        };
+        let before = self.discard_seen.replace(v);
+        if before.is_some_and(|b| v > b) {
+            self.discard_rising = true;
+            self.discard_due = Some(now + DISCARD_CHECK);
+            return;
+        }
+        self.discard_due = None;
+        if !std::mem::take(&mut self.discard_rising) {
+            self.discard_resends = 0;
+        } else if self.discard_resends < MAX_DISCARD_RESENDS {
+            self.discard_resends += 1;
+            self.cleared = true;
+        }
+    }
+
+    /// `Tmux`: 이 프레임에 그림 명령을 냈다 (아직 쓰지 않았다): 버린 양을 읽고 있지 않으면 지금 양을 적고 조금 뒤에 다시 읽는다
+    fn note_sent(&mut self, now: std::time::Instant) {
+        let Some(probe) = self.discard_probe else { return };
+        if self.discard_due.is_none() {
+            self.discard_seen = probe();
+            self.discard_due = Some(now + DISCARD_CHECK);
+        }
+    }
+
     /// `Tmux`: 보내지 못한 그림 자료·지우기·놓기가 있나 (그리는 쪽이 1초 뒤에 다시 그린다)
     pub fn has_unsent(&self) -> bool {
         self.mode == Mode::Tmux && (self.waiting || !self.doomed.is_empty() || self.uploads.values().any(|u| !u.sent))
@@ -761,6 +826,9 @@ impl Gfx {
         if unsent || need_anchor || replace || !self.doomed.is_empty() {
             if self.sendable() {
                 self.send_tmux(wants, anchor, want, moved);
+                if !self.pending.is_empty() {
+                    self.note_sent(std::time::Instant::now());
+                }
             } else {
                 self.waiting = true;
             }
@@ -908,6 +976,21 @@ pub fn tmux_draws(v: &str) -> Option<bool> {
     }
 }
 
+/// tmux 안: 이 패인의 세션에 붙은 클라이언트가 버린 출력 바이트의 합 (`#{client_discarded}`). 읽지 못하면 None
+pub fn tmux_discarded() -> Option<u64> {
+    let pane = std::env::var("TMUX_PANE").ok().filter(|p| !p.is_empty());
+    let mut cmd = std::process::Command::new("tmux");
+    cmd.arg("list-clients");
+    if let Some(p) = pane {
+        cmd.arg("-t").arg(p);
+    }
+    let out = cmd.arg("-F").arg("#{client_discarded}").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.trim().parse::<u64>().ok()).sum())
+}
+
 /// tmux 안: 이 패인의 세션에 붙은 클라이언트 (pid, 줄마다). 읽지 못하면 None
 pub fn tmux_clients() -> Option<String> {
     let pane = std::env::var("TMUX_PANE").ok().filter(|p| !p.is_empty());
@@ -1053,9 +1136,15 @@ impl<B: Backend + Write> Backend for GfxBackend<B> {
     where
         I: Iterator<Item = (u16, u16, &'a Cell)>,
     {
+        let (tmux, cmds) = self.gfx.lock().map(|mut g| (g.mode == Mode::Tmux, g.take_pending())).unwrap_or_default();
+        // tmux 안에서는 그림 명령을 칸보다 먼저 쓴다: tmux는 passthrough를 쌓으면 클라이언트 출력 버퍼가 빌 때까지 넘친 출력을 버리지
+        // 않는다 (3.5a `tty.c` `TTY_NOBLOCK`). 칸을 먼저 쓰면 큰 그림 상자(자리 글자)가 한도(가로×세로×8바이트)를 넘겨 버퍼를 통째로
+        // 버리고 막히고, 뒤이은 그림 명령도 막힌 동안이라 버려진다 (칸은 tmux가 막힘이 풀린 뒤 다시 그리지만 그림 자료는 다시 보내지 않는다)
+        if tmux && !cmds.is_empty() {
+            self.inner.write_all(cmds.as_bytes())?;
+        }
         self.inner.draw(content)?;
-        let cmds = self.gfx.lock().map(|mut g| g.take_pending()).unwrap_or_default();
-        if !cmds.is_empty() {
+        if !tmux && !cmds.is_empty() {
             self.inner.write_all(cmds.as_bytes())?;
         }
         Ok(())
@@ -1287,6 +1376,103 @@ mod tests {
         let id2 = g.tmux_id(3, 6, 3, None);
         assert_ne!(id2 & 0xFF, 0);
         assert_eq!(high_byte(id2), 5);
+    }
+
+    /// Tmux: 그림 명령을 보내면 보내기 전 버린 양을 읽고, 때가 되면 다시 읽는다. 늘었으면 더 늘지 않을 때까지 기다렸다가 자료와 놓기를
+    /// 모두 다시 보낸다 (tmux가 막힌 동안 버린 passthrough는 다시 오지 않는다). 그대로면 끝. 이어서 버려지면 세 번까지만
+    #[test]
+    fn tmux_resends_what_tmux_discarded() {
+        use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+        static DISCARDED: AtomicU64 = AtomicU64::new(1000);
+        static READS: AtomicUsize = AtomicUsize::new(0);
+        let mut g = Gfx::new(Mode::Tmux, 0);
+        g.discard_probe = Some(|| {
+            READS.fetch_add(1, Relaxed);
+            Some(DISCARDED.load(Relaxed))
+        });
+        let p = pic(3, 1);
+        let mut w = want(1, &p, vec![]);
+        let frame = |g: &mut Gfx, w: &mut Want| {
+            w.id = g.tmux_id(3, 4, 2, None);
+            g.frame(&[w.clone()], &HashSet::new(), None);
+            g.take_pending()
+        };
+        let due = |g: &mut Gfx| g.discard_due = g.discard_due.map(|_| std::time::Instant::now() - std::time::Duration::from_millis(1));
+        assert!(frame(&mut g, &mut w).contains("a=t,f=100"));
+        assert_eq!((READS.load(Relaxed), g.discard_seen), (1, Some(1000)), "보내기 전에 읽는다");
+        assert!(g.discard_due().is_some(), "조금 뒤에 다시 읽는다");
+        assert_eq!(frame(&mut g, &mut w), "", "때가 되기 전에는 읽지 않는다");
+        assert_eq!(READS.load(Relaxed), 1);
+        // 그대로: 끝
+        due(&mut g);
+        assert_eq!(frame(&mut g, &mut w), "");
+        assert_eq!((READS.load(Relaxed), g.discard_due()), (2, None), "버린 양이 그대로면 끝");
+        // 다른 그림을 보낸 뒤 tmux가 버렸다: 늘고 있는 동안은 기다리고, 더 늘지 않으면 모두 다시 보낸다
+        let q = pic(4, 1);
+        let mut w2 = want(2, &q, vec![]);
+        w2.id = g.tmux_id(4, 4, 2, None);
+        w.id = g.tmux_id(3, 4, 2, None);
+        g.frame(&[w.clone(), w2.clone()], &HashSet::new(), None);
+        assert!(g.take_pending().contains(&format!("i={},", w2.id)));
+        DISCARDED.store(90_000, Relaxed);
+        let both = |g: &mut Gfx, w: &mut Want, w2: &mut Want| {
+            w.id = g.tmux_id(3, 4, 2, None);
+            w2.id = g.tmux_id(4, 4, 2, None);
+            g.frame(&[w.clone(), w2.clone()], &HashSet::new(), None);
+            g.take_pending()
+        };
+        due(&mut g);
+        assert_eq!(both(&mut g, &mut w, &mut w2), "", "늘었다: 막힌 동안이라 아직 보내지 않는다");
+        assert!(g.discard_due().is_some(), "다시 읽는다");
+        DISCARDED.store(95_000, Relaxed);
+        due(&mut g);
+        assert_eq!(both(&mut g, &mut w, &mut w2), "", "아직 는다");
+        due(&mut g);
+        let out = both(&mut g, &mut w, &mut w2);
+        assert!(out.contains(&format!("a=t,f=100,i={},", w.id)) && out.contains(&format!("a=t,f=100,i={},", w2.id)), "더 늘지 않으면 모두 다시 보낸다: {out:?}");
+        assert!(out.contains(&format!("a=p,U=1,i={},", w.id)), "놓기도: {out:?}");
+        // 다시 보낸 것도 버려지면 세 번까지
+        for n in 2..=3 {
+            DISCARDED.fetch_add(10_000, Relaxed);
+            due(&mut g);
+            assert_eq!(both(&mut g, &mut w, &mut w2), "");
+            due(&mut g);
+            assert!(both(&mut g, &mut w, &mut w2).contains("a=t,f=100"), "{n}째 다시 보내기");
+        }
+        DISCARDED.fetch_add(10_000, Relaxed);
+        due(&mut g);
+        both(&mut g, &mut w, &mut w2);
+        due(&mut g);
+        assert_eq!(both(&mut g, &mut w, &mut w2), "", "넷째는 보내지 않는다");
+        assert_eq!(g.discard_due(), None);
+    }
+
+    /// Tmux: 그림 명령을 칸보다 먼저 쓴다 (tmux는 passthrough가 쌓인 동안 넘친 출력을 버리지 않는다). Kitty는 칸 뒤에 (놓기가 칸 위에)
+    #[test]
+    fn tmux_writes_commands_before_cells() {
+        #[derive(Default, Clone)]
+        struct Out(Arc<Mutex<Vec<u8>>>);
+        impl Write for Out {
+            fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        for (mode, first) in [(Mode::Tmux, true), (Mode::Kitty, false)] {
+            let out = Out::default();
+            let gfx: Shared = Arc::new(Mutex::new(Gfx::new(mode, 0)));
+            gfx.lock().unwrap().push("<그림>");
+            let mut b = GfxBackend::new(ratatui::backend::CrosstermBackend::new(out.clone()), gfx);
+            let cell = Cell::new("칸");
+            b.draw([(0u16, 0u16, &cell)].into_iter()).unwrap();
+            Backend::flush(&mut b).unwrap();
+            let s = String::from_utf8_lossy(&out.0.lock().unwrap()).into_owned();
+            let (g, x) = (s.find("<그림>").unwrap(), s.find('칸').unwrap());
+            assert_eq!(g < x, first, "{mode:?}: {s:?}");
+        }
     }
 
     /// Tmux 번호의 아래 바이트는 1~255 (256색 글자색, 0은 쓰지 않는다)

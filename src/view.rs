@@ -463,6 +463,10 @@ fn publish_images(buf: &mut ratatui::buffer::Buffer, s: &mut UiState) {
         let at = std::time::Instant::now() + std::time::Duration::from_secs(1);
         s.anim_due = Some(s.anim_due.map_or(at, |d| d.min(at)));
     }
+    // tmux 안에서 그림 명령을 보냈다: 때가 되면 다시 그려 tmux가 버린 양을 본다 (graphics.rs `check_discarded`)
+    if let Some(at) = g.discard_due() {
+        s.anim_due = Some(s.anim_due.map_or(at, |d| d.min(at)));
+    }
 }
 
 /// tmux 안 글 아래 그림의 닻 칸: 다 그린 화면에서 글이 없는 빈 칸 (꾸밈 없는 " ": 자리 글자로 바꿔도 바탕만 보인다. 넓은 글자의 뒤 반이
