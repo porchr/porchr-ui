@@ -347,7 +347,9 @@ fn logged_out_turns_the_window_into_a_login_guide() {
     assert!(scr.contains("❯ Sonnet 5.5") && scr.contains("거르기 › ") && !scr.contains("로그인하지 않았다"), "목록으로: {scr}");
     // 다시 로그인 안 됨: Enter는 닫고 로그인
     t.st.agents.update(agent(Some(true), Some(false)));
-    assert!(t.frame().contains("Claude Code에 로그인하지 않았다"));
+    let scr = t.frame();
+    assert!(scr.contains("Claude Code에 로그인하지 않았다") && !scr.contains("로그인을 다시 보는 중…"), "{scr}");
+    assert!(!t.effects.iter().any(|x| matches!(x, Effect::Fetch { .. })), "상태가 바뀌어 다시 열 때는 다시 묻지 않는다: {:?}", t.effects);
     let e = t.press("<CR>");
     assert!(e.iter().any(|x| matches!(x, Effect::AgentLogin { agent } if agent == "claude")), "{e:?}");
     assert!(!t.frame().contains("┌ 모델·effort "), "닫힌다");
