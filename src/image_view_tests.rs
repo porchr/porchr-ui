@@ -117,18 +117,21 @@ fn sent_png_size(cmds: &str, id: u32) -> Option<(u32, u32)> {
     (bytes.len() >= 24).then(|| (u32::from_be_bytes(bytes[16..20].try_into().unwrap()), u32::from_be_bytes(bytes[20..24].try_into().unwrap())))
 }
 
-/// tmux 안 contain: 상자 픽셀(칸 크기를 모르면 10x20)보다 큰 그림은 상자 크기로 줄여 보낸다 (passthrough를 줄인다). 작은 그림은 그대로
+/// tmux 안 contain: 상자 픽셀(칸 크기를 모르면 10x20)보다 큰 그림은 비율을 지켜 상자 안으로 줄여 보낸다 (passthrough를 줄인다: 상자를 칸에
+/// 맞춰 반올림한 크기로 늘이지 않는다). 작은 그림은 그대로
 #[test]
 fn tmux_contain_sends_big_pictures_at_box_size() {
     let d = crate::testdir::TestDir::new("image-view-shrink");
-    image::RgbaImage::from_pixel(400, 200, image::Rgba([255, 0, 0, 255])).save(d.join("big.png")).unwrap();
+    for (name, w, h) in [("big.png", 400, 200), ("wide.png", 900, 300), ("thin.png", 4, 400)] {
+        image::RgbaImage::from_pixel(w, h, image::Rgba([255, 0, 0, 255])).save(d.join(name)).unwrap();
+    }
     std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/plugins/image/pic.png"), d.join("pic.png")).unwrap();
     std::fs::write(
         d.join("shrink.lua"),
         r#"
-        for i, f in ipairs({ "big.png", "pic.png" }) do
+        for i, f in ipairs({ "big.png", "pic.png", "wide.png", "thin.png" }) do
           local name = "w" .. i
-          porchr.win.open(porchr.buf.create(), { name = name, float = { relative = "screen", row = 2 + i * 6, col = 2, width = 20, height = 5, zindex = 30 }, focusable = false })
+          porchr.win.open(porchr.buf.create(), { name = name, float = { relative = "screen", row = i * 6 - 4, col = 2, width = 20, height = 5, zindex = 30 }, focusable = false })
           porchr.image.place(assert(porchr.image.load(f)), { win = name, fit = "contain" })
         end
     "#,
@@ -140,9 +143,11 @@ fn tmux_contain_sends_big_pictures_at_box_size() {
     h.start(&mut st);
     let (_, cmds) = draw(&mut h, &mut st);
     let ids: Vec<u32> = cmds.match_indices("a=p,U=1,i=").map(|(i, _)| cmds[i + 10..].split(',').next().unwrap().parse().unwrap()).collect();
-    assert_eq!(ids.len(), 2, "{cmds:?}");
+    assert_eq!(ids.len(), 4, "{cmds:?}");
     assert_eq!(sent_png_size(&cmds, ids[0]), Some((200, 100)), "400x200 그림을 20x5칸(200x100) 상자 크기로");
     assert_eq!(sent_png_size(&cmds, ids[1]), Some((16, 8)), "상자보다 작은 그림은 그대로");
+    assert_eq!(sent_png_size(&cmds, ids[2]), Some((180, 60)), "900x300은 20x3칸(200x60) 상자 안으로 비율대로 (200x60으로 늘이지 않는다)");
+    assert_eq!(sent_png_size(&cmds, ids[3]), Some((1, 100)), "4x400은 1x5칸(10x100) 상자 안으로 비율대로 (가는 쪽을 늘이지 않는다)");
 }
 
 /// tmux 밖(kitty): 그림 칸은 빈 칸으로 쓰고 그 자리에 바로 놓는다 (커서를 지키며). 덮이면 보이는 곳만 다시 놓는다 (그림의 오른쪽 부분)
