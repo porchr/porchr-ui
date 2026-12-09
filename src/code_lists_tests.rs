@@ -381,6 +381,21 @@ fn session_info_rows_values_and_cursor() {
     assert_eq!(row("권한 모드"), "manual", "Claude Code 안쪽 값 default는 사람에게 manual로");
     assert_eq!(row("세션 폴더"), "/st/sessions/aaaa1111-2222");
     assert!(!rows.iter().any(|r| r[0].contains("fork") || r[0].contains("이어받은")), "출처가 없으면 출처 줄도 없다");
+    assert!(!rows.iter().any(|r| r[0].contains("spec")), "정한 spec이 없으면 spec 줄도 없다");
+    // 정한 spec이 있으면 값과 정한 곳 (모델 창·머리줄에는 정한 곳이 없다)
+    t.press("<Esc>");
+    t.st.sessions.list[0].spec = Some(porchr_proto::AgentSpec {
+        model: Some("sonnet".into()),
+        model_origin: Some(porchr_proto::ValueOrigin::Session),
+        effort: Some("low".into()),
+        effort_origin: Some(porchr_proto::ValueOrigin::Config),
+        effort_differs: true,
+        ..Default::default()
+    });
+    t.run("session.info");
+    let (_, rows) = list_window(&t.h).expect("세션 정보 창");
+    let spec = rows.iter().find(|r| r[0].contains("spec")).map(|r| r[1].clone()).unwrap_or_else(|| panic!("{rows:?}"));
+    assert_eq!(spec, "sonnet (세션) · effort low (설정 파일) · 알린 값과 다름");
     // 터미널 커서는 커서 줄의 ❯ 칸 (칸 단위로 센다)
     t.press("j");
     let (scr, cur) = t.draw();

@@ -340,6 +340,9 @@ view.prior_head:
 view.prior_failed:
   en: "Could not get the earlier conversation from %{cli}: %{error}"
   ko: "%{cli}가 내보낸 앞 대화를 받지 못했다: %{error}"
+view.spec_block:
+  en: "spec: %{text}"
+  ko: "spec: %{text}"
 view.spec_model:
   en: "model"
   ko: "모델"

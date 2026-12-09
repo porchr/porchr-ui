@@ -17,16 +17,20 @@ fn model(value: &str, name: &str, desc: &str, levels: &[&str]) -> AgentModel {
     }
 }
 
-/// 쉬는 세션: 에이전트가 알린 모델 claude-opus-5-5 · effort high · 권한 default, 모델 셋 (haiku는 effort를 받지 않는다)
+/// 쉬는 세션: 에이전트가 알린 모델 claude-opus-5-5 · effort high · 권한 default, 별칭 셋 (haiku는 effort를 받지 않는다)과 고정 판 둘
+/// (값이 곧 모델 id)
 fn idle(spec: Option<AgentSpec>) -> UiState {
     let mut st = UiState::new("s".into(), "/w".into(), None);
     let mut me = info("s", SessionState::Idle, 1, 1);
     me.spec = spec;
     st.sessions.set_all(vec![me]);
+    let pin = |value: &str, name: &str| AgentModel { resolved_model: Some(value.into()), ..model(value, name, "Older version", &["low", "medium", "high", "max"]) };
     st.transcript.models = vec![
         model("default", "Default (recommended)", "Opus 5.5 · Best for everyday, complex tasks", &["low", "medium", "high", "xhigh", "max"]),
         model("sonnet", "Sonnet 5.5", "Everyday tasks", &["low", "medium", "high"]),
         model("haiku", "Haiku 5.5", "Fastest for quick answers", &[]),
+        pin("claude-opus-4-8", "Opus 4.8"),
+        pin("claude-sonnet-4-6", "Sonnet 4.6"),
     ];
     st.transcript.models[0].resolved_model = Some("claude-opus-5-5".into());
     let s = &mut st.transcript.status;
@@ -49,8 +53,9 @@ fn spec_set(e: &[Effect]) -> Option<(Option<String>, Option<String>, Option<Stri
     })
 }
 
-/// 입력창 `/model`로 연다: 지금 값 줄, 목록은 CLI가 알린 차례·설명, 처음 커서는 에이전트가 알린 모델, effort 줄은 커서 모델이 받는 것만
-/// (지금 값이 [ ]), 받지 않는 모델은 그렇다고. 움직이지 않고 Enter면 보내지 않고 닫는다. ↓ → Tab Enter면 바꾼 칸만 보낸다
+/// 입력창 `/model`로 연다 (조작 플러그인 없음: 치면 거른다): 지금 값·spec 줄은 없다 (머리줄이 보인다). 에이전트 이름 머리 줄 아래 별칭,
+/// 고정 판은 감추고 수만, 처음 커서는 에이전트가 알린 모델, effort 줄은 커서 모델이 받는 것만 (지금 값이 [ ]), 받지 않는 모델은 그렇다고,
+/// 권한 줄은 머리줄과 같은 글리프·이름 (default는 manual). 움직이지 않고 Enter면 보내지 않고 닫는다. ↓ → Tab Enter면 바꾼 칸만 보낸다
 #[test]
 fn slash_model_opens_the_window_and_sends_only_changed_fields() {
     let mut t = T::new(false, None, idle(None));
@@ -60,10 +65,15 @@ fn slash_model_opens_the_window_and_sends_only_changed_fields() {
     assert!(!e.iter().any(|x| matches!(x, Effect::Prompt(_))), "에이전트에 보내지 않는다: {e:?}");
     let scr = t.frame();
     assert!(scr.contains("┌ 모델·effort "), "{scr}");
-    assert!(scr.contains("지금  Opus 5.5 · effort high · 권한 default"), "{scr}");
+    assert!(scr.contains("거르기 › "), "조작 플러그인이 없으면 거르기 줄이 있다: {scr}");
+    assert!(!scr.contains("지금  ") && !scr.contains("spec  "), "지금 값·spec 줄은 없다: {scr}");
+    assert!(scr.contains("│ Claude "), "에이전트 이름 머리 줄: {scr}");
     assert!(scr.contains("❯ Default (recommended)  Opus 5.5 · Best for everyday"), "처음 커서는 알린 모델의 줄: {scr}");
     assert!(scr.contains("  Haiku 5.5              Fastest for quick answers"), "이름 칸은 줄마다 같다: {scr}");
+    assert!(!scr.contains("Opus 4.8") && scr.contains("+ 고정 판 2개 (글자로 찾기)"), "고정 판은 감추고 수만: {scr}");
+    assert!(scr.find("Claude").unwrap() < scr.find("Default (recommended)").unwrap(), "머리 줄이 위: {scr}");
     assert!(scr.contains("effort  low · medium · [high] · xhigh · max"), "{scr}");
+    assert!(scr.contains("권한    ⏸ manual"), "권한은 머리줄과 같은 글리프·이름 (default는 manual): {scr}");
     assert!(scr.contains("↑↓ 모델 · ←→ effort · Tab 권한 · Enter 정하기 · Esc 닫기"), "{scr}");
     assert!(t.st.input.is_empty(), "쓴 명령은 지운다");
     assert!(spec_set(&t.press("<CR>")).is_none(), "바꾼 것이 없으면 보내지 않는다");
@@ -79,7 +89,7 @@ fn slash_model_opens_the_window_and_sends_only_changed_fields() {
     arrow(&mut t, KeyCode::Left);
     assert!(t.frame().contains("effort  low · [medium] · high"), "{}", t.frame());
     t.press("<Tab>");
-    assert!(t.frame().contains("권한  acceptEdits"), "{}", t.frame());
+    assert!(t.frame().contains("권한    ⏸ manual → ⏵⏵ acceptEdits"), "바꾸면 처음 모드 → 고른 모드: {}", t.frame());
     let e = t.press("<CR>");
     let (m, f, p, cb) = spec_set(&e).expect("보낸다");
     assert_eq!((m.as_deref(), f.as_deref(), p.as_deref()), (Some("sonnet"), Some("medium"), Some("acceptEdits")));
@@ -94,42 +104,51 @@ fn slash_model_opens_the_window_and_sends_only_changed_fields() {
     assert!(!t.frame().contains("┌ 모델·effort "), "맞으면 닫힌다");
 }
 
-/// `/model 값`·`/effort 값`: 그 값을 골라 둔 채로 연다. 목록에 없는 이름은 입력한 값 줄. spec이 있으면 spec 줄(정한 곳, 턴 끝에 바뀜,
-/// 받아들였지만 다름), 커서는 spec 모델
+/// `/model 값`·`/effort 값`: 그 값을 골라 둔 채로 연다. 커서는 spec 모델. 목록에 없는 이름은 입력한 값 줄. spec·받은 값이 고정 판이면
+/// 감춰도 그 줄은 보인다. 거르는 글은 고정 판까지 거른다
 #[test]
-fn slash_args_preselect_and_spec_line() {
-    let spec = AgentSpec {
-        model: Some("sonnet".into()),
-        model_origin: Some(ValueOrigin::Session),
-        effort: Some("max".into()),
-        effort_origin: Some(ValueOrigin::Config),
-        pending: true,
-        effort_differs: true,
-        ..Default::default()
-    };
+fn slash_args_preselect_and_pinned_rows() {
+    let spec = AgentSpec { model: Some("sonnet".into()), model_origin: Some(ValueOrigin::Session), effort: Some("max".into()), ..Default::default() };
     let mut t = T::new(false, None, idle(Some(spec)));
     t.w = 130;
     t.st.focus = WinName::INPUT;
     t.st.input_set("/effort low");
     t.press("<CR>");
     let scr = t.frame();
-    assert!(scr.contains("spec  Sonnet 5.5 (세션) · effort max (설정 파일) · 턴 끝에 바뀜 · 알린 값과 다름"), "{scr}");
     assert!(scr.contains("❯ Sonnet 5.5"), "커서는 spec 모델: {scr}");
     assert!(scr.contains("effort  [low] · medium · high"), "받은 effort: {scr}");
     let (m, f, p, cb) = spec_set(&t.press("<CR>")).expect("보낸다");
     assert_eq!((m, f.as_deref(), p), (None, Some("low"), None), "모델은 그대로라 effort만");
     t.h.callback(cb.unwrap(), true, Some(serde_json::json!({ "spec": { "effort": "low", "pending": true }, "delivery": "turn_end" })), &mut t.st);
     assert!(!t.frame().contains("┌ 모델·effort "), "턴 끝에 보내도 닫힌다");
-    // 목록에 없는 이름: 입력한 값 줄에 커서
-    t.st.sessions.list[0].spec = None;
+    // 고정 판 값을 받으면: 감춰도 그 줄은 보이고 커서
     t.st.focus = WinName::INPUT;
     t.st.input_set("/model claude-opus-4-8");
     t.press("<CR>");
     let scr = t.frame();
-    assert!(scr.contains("❯ claude-opus-4-8 (입력한 값)"), "{scr}");
+    assert!(scr.contains("❯ Opus 4.8") && !scr.contains("Sonnet 4.6") && scr.contains("+ 고정 판 1개"), "받은 고정 판만 보인다: {scr}");
+    assert!(scr.find("Haiku 5.5").unwrap() < scr.find("Opus 4.8").unwrap(), "고정 판은 별칭 뒤: {scr}");
+    t.press("<Esc>");
+    // spec이 고정 판이면 그 줄은 늘 보인다
+    t.st.sessions.list[0].spec = Some(AgentSpec { model: Some("claude-sonnet-4-6".into()), ..Default::default() });
+    t.run("session.spec");
+    let scr = t.frame();
+    assert!(scr.contains("❯ Sonnet 4.6") && !scr.contains("Opus 4.8"), "spec 고정 판: {scr}");
+    // 거르는 글은 고정 판까지
+    t.press("opus");
+    let scr = t.frame();
+    assert!(scr.contains("Opus 4.8") && !scr.contains("+ 고정 판"), "거르면 고정 판도: {scr}");
+    t.press("<Esc>");
+    // 목록에 없는 이름: 입력한 값 줄에 커서
+    t.st.sessions.list[0].spec = None;
+    t.st.focus = WinName::INPUT;
+    t.st.input_set("/model claude-opus-9");
+    t.press("<CR>");
+    let scr = t.frame();
+    assert!(scr.contains("❯ claude-opus-9 (입력한 값)"), "{scr}");
     let (m, f, _, cb) = spec_set(&t.press("<CR>")).expect("보낸다");
-    assert_eq!((m.as_deref(), f), (Some("claude-opus-4-8"), None));
-    t.h.callback(cb.unwrap(), true, Some(serde_json::json!({ "spec": { "model": "claude-opus-4-8" }, "delivery": "now" })), &mut t.st);
+    assert_eq!((m.as_deref(), f), (Some("claude-opus-9"), None));
+    t.h.callback(cb.unwrap(), true, Some(serde_json::json!({ "spec": { "model": "claude-opus-9" }, "delivery": "now" })), &mut t.st);
     // 받은 이름이 목록에 없지만 맞는 모델이 있으면: 입력한 값 줄은 맨 아래, 커서는 그 줄 (사용자가 그 이름을 적었다)
     t.st.focus = WinName::INPUT;
     t.st.input_set("/model son");
@@ -161,14 +180,15 @@ fn filter_then_enter_picks_the_first_matching_model() {
     assert!(scr.contains("❯ nosuch (입력한 값)") && !scr.contains("Sonnet 5.5  "), "{scr}");
 }
 
-/// 머리줄: 받아들였지만 다르게 알린 칸은 spec 값을 옆에 (주의 색), 턴 끝에 바뀔 spec은 따로 한 조각. 정한 것이 없거나 같으면 그대로
+/// 머리줄의 모델·effort는 porchr의 spec 값, 정한 것이 없는 칸만 에이전트가 알린 값. 받아들였지만 다르게 알린 칸은 경고 표시와 알린 값,
+/// 턴 끝에 바뀔 spec은 그렇다고. spec 모델로 돌고 있으면 그 CLI가 알린 표시 이름 (별칭 default도 지금 모델 이름)
 #[test]
-fn header_shows_spec_when_it_differs_or_waits_for_the_turn_end() {
-    let header = |t: &mut T| t.frame().lines().find(|l| l.contains("[Opus 5.5]")).unwrap_or_default().to_string();
+fn header_shows_the_spec_and_warns_when_the_agent_reports_otherwise() {
+    let header = |t: &mut T| t.frame().lines().find(|l| l.contains(" | w ")).unwrap_or_default().to_string();
     let mut t = T::new(false, None, idle(Some(AgentSpec { model: Some("default".into()), effort: Some("high".into()), ..Default::default() })));
     t.w = 130;
     let h = header(&mut t);
-    assert!(h.contains("[Opus 5.5] | w | eff high ") && !h.contains("spec"), "같으면 그대로: {h}");
+    assert!(h.contains("[Opus 5.5] | w | eff high ") && !h.contains("⚠"), "같으면 알린 이름: {h}");
     t.st.sessions.list[0].spec = Some(AgentSpec {
         model: Some("sonnet".into()),
         effort: Some("max".into()),
@@ -177,20 +197,120 @@ fn header_shows_spec_when_it_differs_or_waits_for_the_turn_end() {
         ..Default::default()
     });
     let h = header(&mut t);
-    assert!(h.contains("[Opus 5.5] (spec Sonnet 5.5) | w | eff high (spec max)"), "{h}");
+    assert!(h.contains("[Sonnet 5.5] ⚠ 알린 값 Opus 5.5 | w | eff max ⚠ 알린 값 high"), "{h}");
     t.st.sessions.list[0].spec = Some(AgentSpec { model: Some("haiku".into()), effort: Some("low".into()), pending: true, ..Default::default() });
     let h = header(&mut t);
-    assert!(h.contains("eff high | 턴 끝에 → Haiku 5.5 · eff low"), "{h}");
+    assert!(h.contains("[Haiku 5.5] | w | eff low | 턴 끝에 바뀜"), "턴 끝에 보낼 spec: {h}");
+    // 정한 effort가 없으면 알린 값
+    t.st.sessions.list[0].spec = Some(AgentSpec { model: Some("sonnet".into()), pending: true, ..Default::default() });
+    let h = header(&mut t);
+    assert!(h.contains("[Sonnet 5.5] | w | eff high | 턴 끝에 바뀜"), "{h}");
+    // claude가 떠 있지 않을 때 바꿨다 (다음에 띄울 때 간다: 턴 끝 표시도 다름 표시도 없다): 알린 값은 지난 프로세스 것이라 spec 값
+    t.st.sessions.list[0].spec = Some(AgentSpec { model: Some("sonnet".into()), ..Default::default() });
+    let h = header(&mut t);
+    assert!(h.contains("[Sonnet 5.5] | w | eff high") && !h.contains("Opus") && !h.contains("⚠"), "에이전트가 아직 spec 모델로 돌지 않는다: {h}");
+    // effort만 턴 끝을 기다린다: 모델은 spec 모델로 돌고 있으니 알린 이름 그대로
+    t.st.sessions.list[0].spec = Some(AgentSpec { model: Some("default".into()), effort: Some("low".into()), pending: true, ..Default::default() });
+    let h = header(&mut t);
+    assert!(h.contains("[Opus 5.5] | w | eff low | 턴 끝에 바뀜"), "{h}");
+    // 알린 모델 id 끝의 [1m] 꼬리는 떼고 맞댄다
+    t.st.transcript.status.model = Some("claude-opus-5-5[1m]".into());
+    t.st.sessions.list[0].spec = Some(AgentSpec { model: Some("default".into()), ..Default::default() });
+    let h = header(&mut t);
+    assert!(h.contains("[Opus 5.5] | w"), "{h}");
+    // effort를 받지 않는다고 알렸다 (알린 effort 없음): 경고와 없음
+    t.st.transcript.status.effort = None;
+    t.st.sessions.list[0].spec = Some(AgentSpec { model: Some("default".into()), effort: Some("high".into()), effort_differs: true, ..Default::default() });
+    let h = header(&mut t);
+    assert!(h.contains("eff high ⚠ 알린 값 없음"), "{h}");
 }
 
-/// porchr-nvim `<leader>bm`도 같은 창 (Esc로 닫는다)
+/// 대화 전 (에이전트를 띄우기 전): 머리줄은 띄울 때 넘길 spec(설정 파일 값)과 처음 띄울 때 넘길 권한 모드
 #[test]
-fn nvim_leader_bm_opens_the_window() {
+fn header_shows_the_launch_spec_before_the_agent_starts() {
+    let mut st = idle(Some(AgentSpec { model: Some("sonnet".into()), model_origin: Some(ValueOrigin::Config), effort: Some("medium".into()), effort_origin: Some(ValueOrigin::Config), ..Default::default() }));
+    st.transcript.status = Default::default();
+    st.sessions.list[0].permission_mode = None;
+    st.sessions.list[0].launch_permission_mode = Some(porchr_proto::EffectiveMode { mode: "auto".into(), origin: ValueOrigin::Setup });
+    let mut t = T::new(false, None, st);
+    t.w = 130;
+    let h = t.frame().lines().find(|l| l.contains(" | w ")).unwrap_or_default().to_string();
+    assert!(h.contains("[Sonnet 5.5] | w | eff medium"), "띄우기 전에도 spec: {h}");
+    assert!(h.contains("⏵⏵ auto"), "처음 띄울 때 넘길 권한 모드: {h}");
+}
+
+/// porchr-nvim `<leader>bm`: 거르기 줄 없이 연다. j k 모델, h l effort (한글 상태의 ㅓ ㅏ ㅗ ㅣ도), H 고정 판, gg G, Ctrl+F 거르기 줄 켜고
+/// 끄기 (끄면 거르는 글을 지운다, 켠 동안 글자는 거르는 글), q 닫기. 권한 manual을 고르면 manual을 보낸다
+#[test]
+fn nvim_leader_bm_moves_with_vim_keys_and_toggles_the_filter() {
     let mut t = T::new(true, None, idle(None));
+    t.w = 130;
+    t.st.transcript.status.permission_mode = Some("plan".into());
     t.st.focus = WinName::TRANSCRIPT;
     t.press("<Esc>");
     t.press("<Space>bm");
-    assert!(t.frame().contains("┌ 모델·effort "), "{}", t.frame());
+    let scr = t.frame();
+    assert!(scr.contains("┌ 모델·effort "), "{scr}");
+    assert!(!scr.contains("거르기 › "), "거르기 줄 없이 연다: {scr}");
+    assert!(scr.contains("+ 고정 판 2개 (H)"), "{scr}");
+    assert!(scr.contains("j k 모델 · h l effort · Tab 권한 · H 고정 판 · Ctrl+F 거르기 · Enter 정하기 · q 닫기"), "{scr}");
+    assert!(scr.contains("❯ Default (recommended)"), "{scr}");
+    t.press("j");
+    assert!(t.frame().contains("❯ Sonnet 5.5"), "j 아래: {}", t.frame());
+    t.press("ㅓ");
+    assert!(t.frame().contains("❯ Haiku 5.5"), "한글 상태 ㅓ도 아래: {}", t.frame());
+    t.press("k");
+    t.press("h");
+    assert!(t.frame().contains("effort  low · [medium] · high"), "h effort 아래: {}", t.frame());
+    t.press("ㅣ");
+    assert!(t.frame().contains("effort  low · medium · [high]"), "ㅣ effort 위: {}", t.frame());
+    t.press("H");
+    let scr = t.frame();
+    assert!(scr.contains("  고정 판") && scr.contains("Opus 4.8") && scr.contains("Sonnet 4.6") && !scr.contains("+ 고정 판"), "H 고정 판: {scr}");
+    assert!(scr.contains("❯ Sonnet 5.5"), "커서는 그대로: {scr}");
+    t.press("G");
+    assert!(t.frame().contains("❯ Sonnet 4.6"), "G 맨 아래: {}", t.frame());
+    t.press("H");
+    let scr = t.frame();
+    assert!(!scr.contains("Sonnet 4.6") && scr.contains("❯ Haiku 5.5"), "감추면 가까운 줄로: {scr}");
+    t.press("gg");
+    assert!(t.frame().contains("❯ Default (recommended)"), "gg 맨 위: {}", t.frame());
+    // Ctrl+F: 거르기 줄, 글자는 거르는 글 (고정 판까지). 그동안 H는 글자라 감춘 수 줄은 글자로 찾으라고
+    t.press("<C-f>");
+    assert!(t.frame().contains("거르기 › "), "{}", t.frame());
+    assert!(t.frame().contains("+ 고정 판 2개 (글자로 찾기)"), "{}", t.frame());
+    assert!(t.frame().contains("↑↓ 모델 · ←→ effort · Tab 권한 · Ctrl+F 거르기 끄기 · Enter 정하기 · Esc 닫기"), "{}", t.frame());
+    t.press("opus 4");
+    let scr = t.frame();
+    assert!(scr.contains("거르기 › opus 4") && scr.contains("❯ Opus 4.8") && !scr.contains("Sonnet 5.5"), "j·k·h·l도 글자: {scr}");
+    t.press("<C-f>");
+    let scr = t.frame();
+    assert!(!scr.contains("거르기 › ") && scr.contains("Sonnet 5.5") && scr.contains("❯ Opus 4.8"), "끄면 거르는 글을 지우고 커서는 같은 모델: {scr}");
+    t.press("gg");
+    // 권한: plan에서 Shift+Tab 둘 → manual을 보낸다
+    t.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
+    t.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
+    assert!(t.frame().contains("권한    ⏸ plan → ⏸ manual"), "{}", t.frame());
+    let (m, _, p, _) = spec_set(&t.press("<CR>")).expect("보낸다");
+    assert_eq!((m, p.as_deref()), (None, Some("manual")), "manual은 그 이름 그대로");
+    // q 닫기 (다시 열어)
+    t.st.focus = WinName::TRANSCRIPT;
     t.press("<Esc>");
-    assert!(!t.frame().contains("┌ 모델·effort "), "{}", t.frame());
+    t.press("<Space>bm");
+    t.press("q");
+    assert!(!t.frame().contains("┌ 모델·effort "), "q 닫기: {}", t.frame());
+}
+
+/// 별칭이 하나도 없는 목록이면 고정 판을 감추지 않는다
+#[test]
+fn pinned_versions_show_when_there_are_no_aliases() {
+    let mut st = idle(None);
+    st.transcript.models.retain(|m| m.resolved_model.as_deref() == Some(m.value.as_str()));
+    let mut t = T::new(true, None, st);
+    t.w = 130;
+    t.st.focus = WinName::TRANSCRIPT;
+    t.press("<Esc>");
+    t.press("<Space>bm");
+    let scr = t.frame();
+    assert!(scr.contains("Opus 4.8") && scr.contains("Sonnet 4.6") && !scr.contains("+ 고정 판") && !scr.contains("맞는 모델이 없다"), "{scr}");
 }

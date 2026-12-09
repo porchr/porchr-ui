@@ -2317,7 +2317,7 @@ impl PluginHost {
             "in_turn": st.in_turn(),
             "model": s.model,
             "login": s.login,
-            "permission_mode": s.permission_mode.clone().or_else(|| st.requested_mode.clone()),
+            "permission_mode": s.permission_mode.clone().or_else(|| crate::status_api::requested_mode(st, st.sessions.get(&st.session_id))),
             "agent_version": s.agent_version,
             "rate_limit": s.rate_limit.as_ref().map(|u| json!({"five_hour": u.five_hour, "seven_day": u.seven_day})),
             "context": s.context_ratio(),

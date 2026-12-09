@@ -1803,13 +1803,15 @@ pub(crate) fn mode_name(mode: &str) -> &str {
 }
 
 /// 최소 상태 한 줄: 머리줄 자리를 맡은 화면 플러그인 창이 없을 때 `<세션 id 8자> · <상태> · <권한 모드>`.
-/// 색 없이, bypass만 뒤집어 눈에 띄게. 권한 모드는 에이전트가 알린 것이 먼저, 모르면 porchr가 넘긴 값, 둘 다 모르면 빠진다. 코어와
+/// 색 없이, bypass만 뒤집어 눈에 띄게. 권한 모드는 에이전트가 알린 것이 먼저, 모르면 porchr가 넘긴(띄우기 전이면 처음 띄울 때 넘길) 값,
+/// 둘 다 모르면 빠진다. 코어와
 /// 끊겼으면 끝에 알리고 다시 붙는 키를 붙인다
 fn draw_status(f: &mut Frame, area: Rect, s: &UiState) {
     let st = &s.transcript.status;
     let state = st.state.unwrap_or(SessionState::Idle).name();
     let mut spans = vec![Span::raw(format!("{} · {state}", crate::sessions::short(&s.session_id)))];
-    if let Some(m) = st.permission_mode.as_deref().or(s.requested_mode.as_deref()) {
+    let requested = crate::status_api::requested_mode(s, s.sessions.get(&s.session_id));
+    if let Some(m) = st.permission_mode.as_deref().or(requested.as_deref()) {
         spans.push(Span::raw(" · "));
         let style = if m == "bypassPermissions" { Style::new().add_modifier(Modifier::REVERSED) } else { Style::new() };
         spans.push(Span::styled(mode_name(m).to_string(), style));
@@ -3566,12 +3568,39 @@ fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
             };
             prefixed_rows("── ", &format!("{text}{} ──", enter_mark(item.cleared_target(), cx)), width, hl(Hl::Info), hl(Hl::Info))
         }
-        Item::Spec(sp) => {
-            let (text, warn) = spec_text(sp, cx);
-            let h = if warn { Hl::Warn } else { Hl::Info };
-            prefixed_rows("── ", &format!("{text} ──"), width, hl(h), hl(h))
-        }
+        Item::Spec(sp) => spec_block_lines(sp, width, cx),
     }
+}
+
+/// spec 바꾸기 블록: 도구 블록처럼 접힌 한 줄 `▸ spec: 모델 → Sonnet 5.5 (사용자, 턴 끝에 보냄)` (거절·다름이면 주의 색), 펴면 그 글 전부와
+/// 그 모델 바꾸기로 에이전트 CLI가 남긴 기록 줄 (받은 그대로: 이름표와 글)
+fn spec_block_lines(sp: &crate::model::SpecItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
+    use porchr_proto::SpecPhase;
+    let (text, warn) = spec_text(sp, cx);
+    let h = if warn { Hl::Warn } else { Hl::Info };
+    let style = hl(h);
+    let open = !sp.collapsed;
+    // 고리에 주는 failed는 거절만 (받아들였지만 다름은 주의 색이지만 실패가 아니다)
+    let failed = [Some(&sp.req), sp.outcome.as_ref()].into_iter().flatten().any(|c| matches!(c.phase, SpecPhase::Rejected | SpecPhase::Unknown));
+    let mark = marker(cx, width, || serde_json::json!({ "block": "spec", "open": open, "failed": failed }), if open { "▾ " } else { "▸ " }, style, Some(h.name()), None);
+    let line = t!("view.spec_block", text = text).into_owned();
+    if sp.collapsed {
+        let room = width.saturating_sub(spans_width(&mark));
+        return head_rows(mark, &truncate(&line, room), width, style);
+    }
+    let mut v = head_rows(mark, &line, width, style);
+    // 기록 줄: 따로 한 블록일 때 펼친 것과 같이 이름표와 글, 원래 JSON (받은 그대로)
+    for o in &sp.records {
+        let label = output_label(o);
+        let body = match &o.text {
+            Some(t) => format!("{label}  {t}"),
+            None => label,
+        };
+        v.extend(prefixed_rows("  ", &body, width, Style::new(), dim()));
+        let raw = serde_json::to_string_pretty(&o.raw).unwrap_or_default();
+        v.extend(prefixed_rows("  ", &t!("view.raw_json", json = raw), width, Style::new(), dim()));
+    }
+    v
 }
 
 /// spec 칸 하나의 보이는 값: 모델은 그 CLI의 표시 이름 (모델 목록에 그 값이 있을 때), 나머지는 값 그대로
@@ -4473,6 +4502,17 @@ pub(crate) mod tests {
         assert!(scr.contains("→ 승인하고 이번 세션 동안 편집은 묻지 않기 (porchr-cli)"), "{scr}");
         assert!(scr.contains("hello.txt 생성"), "{scr}");
         assert!(scr.contains("9da9b80e · idle · manual"), "승인 뒤 바뀐 권한 모드가 머리줄 자리에 (Claude Code의 default는 manual로, 최소 상태 줄)\n{scr}");
+    }
+
+    /// 최소 상태 줄: 에이전트를 띄우기 전이면 코어가 알린 처음 띄울 때 넘길 권한 모드
+    #[test]
+    fn minimal_status_shows_the_launch_mode_before_the_agent_starts() {
+        let mut s = UiState::new("abcd1234-0000".into(), "/w".into(), None);
+        let mut me = crate::sessions::tests::info("abcd1234-0000", SessionState::Idle, 1, 1);
+        me.launch_permission_mode = Some(porchr_proto::EffectiveMode { mode: "plan".into(), origin: porchr_proto::ValueOrigin::Config });
+        s.sessions.set_all(vec![me]);
+        let scr = screen(&mut s, 80, 10);
+        assert!(scr.contains("abcd1234 · idle · plan"), "{scr}");
     }
 
     #[test]
@@ -5789,6 +5829,77 @@ pub(crate) mod tests {
         t.apply(&serde_json::from_value(raw).unwrap());
         let Item::Spec(sp) = &t.items[0] else { panic!("{:?}", t.items[0]) };
         assert_eq!(spec_text(sp, &cx).0, "모델 → Opus 5.5 (사용자, /clear로 세션 abcdef12에서 보냄)");
+    }
+
+    /// spec 바꾸기는 도구 블록처럼 접힌 한 줄 `▸ spec: …`, 펴면 그 글 전부와 그 모델 바꾸기로 Claude Code가 남긴 `/model` 기록 줄 (받은 그대로).
+    /// 기록 줄은 따로 한 블록이 되지 않는다. 값이 맞지 않거나 붙일 spec 블록이 없는 기록 줄은 따로 (기록·원본은 그대로: 보이는 곳만 다르다)
+    #[test]
+    fn spec_block_folds_and_holds_the_model_record() {
+        use porchr_proto::{AgentModel, AgentOutputKind, AgentSpecChanged, SpecDelivery, SpecPhase, SpecValues};
+        let text_of = |rows: Vec<ScreenRow>| rows.iter().map(|r| r.line.spans.iter().map(|s| s.content.as_ref()).collect::<String>().trim_end().to_string()).collect::<Vec<_>>();
+        let models = vec![AgentModel {
+            value: "sonnet".into(),
+            display_name: Some("Sonnet 5.5".into()),
+            description: None,
+            resolved_model: None,
+            supports_effort: Some(true),
+            effort_levels: vec![],
+        }];
+        let cx = Cx { cwd: "/", sessions: &[], cancel_key: None, session_agent: Some("claude"), decor: None, nested: false, models: &models };
+        let mut t = crate::model::Transcript::default();
+        let mut seq = 0;
+        let mut push = |t: &mut crate::model::Transcript, kind: &str, payload: serde_json::Value| {
+            seq += 1;
+            let raw = serde_json::json!({ "seq": seq, "sessionId": "s", "ts": 1, "kind": kind, "payload": payload });
+            t.apply(&serde_json::from_value(raw).unwrap());
+        };
+        let spec = |m: &str| SpecValues { model: Some(m.into()), effort: None, permission_mode: None };
+        let req = AgentSpecChanged {
+            phase: SpecPhase::Requested,
+            spec: spec("sonnet"),
+            previous: None,
+            by: Some("porchr-ui".into()),
+            delivery: Some(SpecDelivery::TurnEnd),
+            reported: None,
+            model_differs: false,
+            effort_differs: false,
+            failed: vec![],
+            error: None,
+        };
+        push(&mut t, "agent_spec", serde_json::to_value(&req).unwrap());
+        push(&mut t, "agent_spec", serde_json::to_value(AgentSpecChanged { phase: SpecPhase::Applied, by: None, delivery: None, ..req.clone() }).unwrap());
+        let stdout = "<local-command-stdout>Set model to `sonnet (claude-sonnet-5-5)`</local-command-stdout>";
+        let record = |args: &str| serde_json::json!({ "kind": "cli_text", "source": "user", "text": stdout, "raw": { "type": "user", "isReplay": true, "local_command_run": { "command": "model", "args": args } } });
+        push(&mut t, "agent_output", record("sonnet"));
+        assert_eq!(t.items.len(), 1, "기록 줄은 spec 블록 안에: {:?}", t.items);
+        let Item::Spec(sp) = &t.items[0] else { panic!("{:?}", t.items[0]) };
+        assert_eq!((sp.records.len(), sp.records[0].kind, sp.records[0].text.as_deref()), (1, AgentOutputKind::CliText, Some(stdout)), "받은 그대로");
+        assert!(t.items[0].collapsed() && t.items[0].foldable(), "처음에 접혀 있다");
+        let shut = text_of(item_lines(&t.items[0], 80, &cx));
+        assert_eq!(shut, vec!["▸ spec: 모델 → Sonnet 5.5 (사용자, 턴 끝에 보냄)".to_string()], "접힌 한 줄");
+        assert!(t.items[0].toggle());
+        let open = text_of(item_lines(&t.items[0], 120, &cx)).join("\n");
+        assert!(open.starts_with("▾ spec: 모델 → Sonnet 5.5 (사용자, 턴 끝에 보냄)"), "{open}");
+        assert!(open.contains("  user  <local-command-stdout>Set model to `sonnet (claude-sonnet-5-5)`</local-command-stdout>"), "펴면 기록 줄 그대로: {open}");
+        assert!(open.contains("  원래 JSON:") && open.contains("\"local_command_run\""), "따로 한 블록일 때처럼 원래 JSON도: {open}");
+        assert_eq!(t.item_at_seq(3), Some(0), "기록 줄의 seq는 그것이 든 spec 블록");
+        // 기록 줄이 있는 spec 블록에는 다시 붙이지 않는다, 값이 다른 기록 줄은 따로 한 블록
+        push(&mut t, "agent_output", record("sonnet"));
+        push(&mut t, "agent_output", record("haiku"));
+        assert_eq!(t.items.len(), 3);
+        assert!(matches!(&t.items[1], Item::Output(o) if o.text.as_deref() == Some(stdout)) && matches!(&t.items[2], Item::Output(_)));
+        // 좁으면 접힌 줄은 자른다 (한 줄)
+        let mut t2 = crate::model::Transcript::default();
+        push(&mut t2, "agent_spec", serde_json::to_value(&req).unwrap());
+        let shut = text_of(item_lines(&t2.items[0], 20, &cx));
+        assert_eq!(shut.len(), 1, "{shut:?}");
+        // 다음에 띄울 때 넘긴 값(실행 인자)·거절된 값의 블록에는 붙이지 않는다
+        let mut t3 = crate::model::Transcript::default();
+        push(&mut t3, "agent_spec", serde_json::to_value(AgentSpecChanged { delivery: Some(SpecDelivery::NextLaunch), ..req.clone() }).unwrap());
+        push(&mut t3, "agent_spec", serde_json::to_value(AgentSpecChanged { delivery: Some(SpecDelivery::Now), ..req.clone() }).unwrap());
+        push(&mut t3, "agent_spec", serde_json::to_value(AgentSpecChanged { phase: SpecPhase::Rejected, by: None, delivery: None, error: Some("no".into()), ..req.clone() }).unwrap());
+        push(&mut t3, "agent_output", record("sonnet"));
+        assert_eq!(t3.items.len(), 3, "따로 한 블록: {:?}", t3.items);
     }
 
     #[test]

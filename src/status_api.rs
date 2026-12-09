@@ -22,7 +22,8 @@ fn limits(r: &RateLimit, ts: u64) -> Value {
 /// `porchr.status()`: 지금 세션의 상태 묶음
 pub fn status(st: &UiState) -> Value {
     let s = &st.transcript.status;
-    let agent = st.sessions.get(&st.session_id).map(|i| i.agent.clone()).unwrap_or_else(|| "claude".into());
+    let me = st.sessions.get(&st.session_id);
+    let agent = me.map(|i| i.agent.clone()).unwrap_or_else(|| "claude".into());
     // 턴 진행: 몇 초째, 받은 글자 수(코어 알림 session.turn_progress), 하는 일(도는 도구가 있으면 tool, 쓰는 중인 답 글이면 writing, 그 밖은 thinking)
     let turn = st.in_turn().then(|| {
         let tool = st.running_tool();
@@ -69,7 +70,7 @@ pub fn status(st: &UiState) -> Value {
         "effort": s.effort.as_ref().and_then(|e| e.level.clone()),
         // 에이전트가 알린 지금 권한 모드, porchr가 넘긴(넘길) 모드
         "permission_mode": s.permission_mode,
-        "requested_mode": st.requested_mode,
+        "requested_mode": requested_mode(st, me),
         // 이 세션이 받은 한도 (코어가 모은 값이 없을 때 쓴다: 옛 코어, 올린 직후)
         "rate_limit": s.rate_limit.as_ref().map(|r| limits(r, s.rate_limit_ts.unwrap_or(0))),
         "turn": turn,
@@ -87,6 +88,15 @@ pub fn status(st: &UiState) -> Value {
     // 깐 porchr와 도는 코어의 버전 차이
     v["core_gap"] = json!(st.core_gap.as_ref().map(|g| json!({"installed": g.installed, "running": g.running})));
     v
+}
+
+/// porchr가 넘긴(넘길) 권한 모드: 세션 목록의 지금 값 (정한 모드, 아직 정하지 않았으면 처음 띄울 때 넘길 모드), 목록에 없으면 이 세션을
+/// 열 때 받은 값. 세션 목록이 바뀌면(처음 띄우며 정했다, 설정 파일·처음 실행 답을 고쳤다) 따라 바뀐다
+pub(crate) fn requested_mode(st: &UiState, me: Option<&porchr_proto::SessionInfo>) -> Option<String> {
+    match me {
+        Some(i) => i.permission_mode.clone().or_else(|| i.launch_permission_mode.as_ref().map(|m| m.mode.clone())),
+        None => st.requested_mode.clone(),
+    }
 }
 
 /// `porchr.status().spec`: 지금 세션의 agent spec (`SessionInfo.spec`). 모델 표시 이름은 그 CLI가 알린 모델 목록에서 (`model_name`)
@@ -205,6 +215,25 @@ mod tests {
         assert_eq!(v["turn"]["doing"], "tool", "권한을 기다리는 도구가 돈다");
         let w = &v["rate_limit"]["windows"];
         assert!(w.is_null() || w.is_array());
+    }
+
+    /// porchr가 넘길 권한 모드는 세션 목록을 따른다: 띄우기 전에는 처음 띄울 때 넘길 모드, 정하면 정한 모드
+    #[test]
+    fn requested_mode_follows_the_session_list() {
+        let mut st = UiState::new("s1".into(), "/w".into(), Some("plan".into()));
+        assert_eq!(status(&st)["requested_mode"], "plan", "목록에 없으면 열 때 받은 값");
+        let mut me = crate::sessions::tests::info("s1", porchr_proto::SessionState::Idle, 1, 1);
+        me.permission_mode = None;
+        me.launch_permission_mode = Some(porchr_proto::EffectiveMode { mode: "auto".into(), origin: porchr_proto::ValueOrigin::Setup });
+        st.sessions.set_all(vec![me.clone()]);
+        assert_eq!(status(&st)["requested_mode"], "auto", "띄우기 전: 처음 띄울 때 넘길 모드");
+        me.launch_permission_mode = None;
+        me.permission_mode = Some("manual".into());
+        st.sessions.set_all(vec![me.clone()]);
+        assert_eq!(status(&st)["requested_mode"], "manual", "정한 모드");
+        me.permission_mode = None;
+        st.sessions.set_all(vec![me]);
+        assert!(status(&st)["requested_mode"].is_null(), "넘기지 않는다 (CLI 자기 설정)");
     }
 
     #[test]

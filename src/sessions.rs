@@ -266,6 +266,7 @@ pub mod tests {
             deleting: false,
             tokens: None,
             spec: None,
+            launch_permission_mode: None,
         }
     }
 

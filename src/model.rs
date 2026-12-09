@@ -99,7 +99,8 @@ pub enum Item {
     /// porchr 세션 fork로 이어진 세션을 잇는 줄 (`session_forked`): 앞 세션 끝에는 `to`, 새 세션 맨 앞에는 `from`
     Forked { from: Option<String>, to: Option<String> },
     /// agent spec을 바꾼 줄 (`agent_spec`): 바꾼 것(`requested`)에 에이전트에 보낸 결과(`applied`·`rejected`)가 오면 붙인다
-    /// (권한 요청 블록에 답이 붙듯이). 바꾼 것 없이 온 결과는 결과만 (`req`가 결과)
+    /// (권한 요청 블록에 답이 붙듯이). 바꾼 것 없이 온 결과는 결과만 (`req`가 결과). 도구 블록처럼 접힌 한 줄이고, 그 모델 바꾸기로
+    /// 에이전트 CLI가 남긴 기록 줄(Claude Code `/model` 로컬 명령의 출력)을 안에 둔다 (펴면 보인다)
     Spec(SpecItem),
 }
 
@@ -110,6 +111,28 @@ pub struct SpecItem {
     pub outcome: Option<porchr_proto::AgentSpecChanged>,
     /// 턴 끝에 보내려던 것이 `/clear`로 갈린 새 세션으로 넘어갔다 (그 세션이 그 턴 끝에 보낸다: 결과는 그 세션에)
     pub moved_to: Option<String>,
+    /// 이 모델 바꾸기로 에이전트 CLI가 남긴 기록 줄 (받은 그대로, [`model_record`]). 대화 창에 따로 한 블록이 되지 않고 이 블록 안에 보인다
+    pub records: Vec<OutputItem>,
+    /// 기록 줄 이벤트의 seq (찾기·보드 원래 메시지가 그 seq로 이 블록을 찾는다)
+    pub record_seqs: Vec<u64>,
+    /// 처음에 접혀 있다 (대화 창이 spec 바꾸기로 길어지지 않게)
+    pub collapsed: bool,
+}
+
+impl SpecItem {
+    pub fn new(req: porchr_proto::AgentSpecChanged) -> Self {
+        Self { req, outcome: None, moved_to: None, records: vec![], record_seqs: vec![], collapsed: true }
+    }
+}
+
+/// 에이전트 CLI가 모델 바꾸기로 남긴 기록 줄이면 그 모델 값: Claude Code는 첫 턴이 지난 뒤 `set_model`을 받으면 `/model` 로컬 명령을
+/// 기록하고 그 출력을 되돌림 줄로 낸다 (`local_command_run: {command: "model", args: <보낸 값>}`). 글은 고치지 않는다
+pub fn model_record(o: &porchr_proto::AgentOutput) -> Option<&str> {
+    let run = o.raw.get("local_command_run")?;
+    if o.kind != AgentOutputKind::CliText || run.get("command")?.as_str()? != "model" {
+        return None;
+    }
+    run.get("args")?.as_str().map(str::trim)
 }
 
 /// 그 CLI가 내보낸 앞 대화 블록 하나 (`prior_conversation` 그대로와 접힘)
@@ -560,6 +583,7 @@ impl Item {
     pub fn collapsed(&self) -> bool {
         match self {
             Item::Thought { collapsed, .. } | Item::Tool(ToolItem { collapsed, .. }) | Item::Output(OutputItem { collapsed, .. }) => *collapsed,
+            Item::Spec(SpecItem { collapsed, .. }) => *collapsed,
             Item::Prior(PriorItem { collapsed, ev }) => *collapsed && ev.text.is_some(),
             Item::TurnEnd { collapsed, errors, .. } => *collapsed && !errors.is_empty(),
             _ => false,
@@ -569,6 +593,7 @@ impl Item {
     fn collapsed_mut(&mut self) -> Option<&mut bool> {
         match self {
             Item::Thought { collapsed, .. } | Item::Tool(ToolItem { collapsed, .. }) | Item::Output(OutputItem { collapsed, .. }) => Some(collapsed),
+            Item::Spec(SpecItem { collapsed, .. }) => Some(collapsed),
             Item::Prior(PriorItem { collapsed, ev }) if ev.text.is_some() => Some(collapsed),
             Item::TurnEnd { collapsed, errors, .. } if !errors.is_empty() => Some(collapsed),
             _ => None,
@@ -597,10 +622,10 @@ impl Item {
         }
     }
 
-    /// 접을 수 있는 블록인가 (생각·도구·에이전트 출력, 오류 글이 있는 턴 끝)
+    /// 접을 수 있는 블록인가 (생각·도구·에이전트 출력·spec 바꾸기, 오류 글이 있는 턴 끝)
     pub fn foldable(&self) -> bool {
         match self {
-            Item::Thought { .. } | Item::Tool(_) | Item::Output(_) => true,
+            Item::Thought { .. } | Item::Tool(_) | Item::Output(_) | Item::Spec(_) => true,
             Item::Prior(p) => p.ev.text.is_some(),
             Item::TurnEnd { errors, .. } => !errors.is_empty(),
             _ => false,
@@ -752,6 +777,8 @@ pub struct Transcript {
     pub rewound: Vec<usize>,
     /// 마지막 `turn_rewound`가 뺀 사용자 글에 붙어 있던 그림 (글과 같이 입력창에 되돌린다, rewind.rs가 비운다)
     pub rewound_images: Vec<UserImage>,
+    /// 지금 이벤트가 새 블록이 되지 않고 이 블록 안에 붙었다 (spec 블록의 기록 줄: 그 seq를 블록에 남긴다)
+    absorbed: Option<usize>,
 }
 
 impl Transcript {
@@ -803,6 +830,10 @@ impl Transcript {
         // 이 이벤트가 만든 블록 (블록은 뒤에 붙기만 한다)
         while self.seqs.len() < self.items.len() {
             self.seqs.push(ev.seq);
+        }
+        // 블록 안에 붙은 이벤트: 그 seq로 그 블록을 찾게 (item_at_seq)
+        if let Some(Item::Spec(x)) = self.absorbed.take().and_then(|i| self.items.get_mut(i)) {
+            x.record_seqs.push(ev.seq);
         }
         true
     }
@@ -858,6 +889,10 @@ impl Transcript {
     pub fn item_at_seq(&self, seq: u64) -> Option<usize> {
         if seq > self.last_seq {
             return None;
+        }
+        // spec 블록 안에 붙은 기록 줄 (따로 블록이 되지 않았다)
+        if let Some(i) = self.items.iter().rposition(|it| matches!(it, Item::Spec(x) if x.record_seqs.contains(&seq))) {
+            return Some(i);
         }
         self.seqs.partition_point(|s| *s <= seq).checked_sub(1)
     }
@@ -1189,7 +1224,28 @@ impl Transcript {
                 if o.kind == AgentOutputKind::PeerMessage {
                     self.suggestion = None;
                 }
-                self.items.push(output_item(o))
+                // 모델 바꾸기의 기록 줄은 그 값을 바꾼, 아직 기록 줄이 없는 가장 최근 spec 블록 안에 (없으면 따로 한 블록). 붙일 블록은
+                // 떠 있는 에이전트에 보낸 것(바로·턴 끝)이고 거절되지 않은 것만: 다음에 띄울 때 넘긴 값은 실행 인자라 기록 줄이 없다
+                let spec = model_record(o).and_then(|value| {
+                    use porchr_proto::{SpecDelivery, SpecPhase};
+                    self.items.iter().rposition(|i| {
+                        matches!(i, Item::Spec(x) if x.req.phase == SpecPhase::Requested
+                            && matches!(x.req.delivery, Some(SpecDelivery::Now | SpecDelivery::TurnEnd))
+                            && !x.outcome.as_ref().is_some_and(|c| c.phase != SpecPhase::Applied)
+                            && x.moved_to.is_none()
+                            && x.req.spec.model.as_deref() == Some(value)
+                            && x.records.is_empty())
+                    })
+                });
+                match spec {
+                    Some(at) => {
+                        if let (Item::Spec(x), Item::Output(out)) = (&mut self.items[at], output_item(o)) {
+                            x.records.push(out);
+                            self.absorbed = Some(at);
+                        }
+                    }
+                    None => self.items.push(output_item(o)),
+                }
             }
             // 사용량 한도 자동 이어 가기: 코어의 기다리기는 세션마다 하나라서, 새 줄이 오면 앞 기다리기 줄은 끝난 것
             // (새 기다리기도: 에이전트가 스스로 연 턴이 또 한도로 끝나면 코어는 앞 기다리기를 새것으로 바꾼다)
@@ -1262,7 +1318,7 @@ impl Transcript {
                     }
                 }
                 if !attached {
-                    self.items.push(Item::Spec(SpecItem { req: c.clone(), outcome: None, moved_to: None }));
+                    self.items.push(Item::Spec(SpecItem::new(c.clone())));
                 }
             }
             // 받은 글로 턴이 열린다: 사용자 글처럼 다음 질문 추천을 지운다
