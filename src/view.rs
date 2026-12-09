@@ -203,7 +203,11 @@ fn stamp_images(f: &mut Frame, s: &mut UiState, win: WinName, inner: Rect) {
         let above = p.z >= 0;
         let id = match (mode, above) {
             (Mode::Tmux, true) => {
-                let reshape = (p.fit != crate::graphics::Fit::Contain).then_some(fit.src);
+                // fill·cover는 상자 비율로 잘라 늘여 보낸다. contain도 상자 픽셀보다 큰 그림은 상자 크기로 줄여 보낸다 (늘이지는 않는다):
+                // passthrough가 짧을수록 tmux가 넘친 출력을 버릴 때 덜 잃는다 (graphics.rs 모듈 설명)
+                let (cw, ch) = if cell.0 == 0 || cell.1 == 0 { crate::graphics::DEFAULT_CELL } else { cell };
+                let big = p.pic.width > fit.cols as u32 * cw as u32 || p.pic.height > fit.rows as u32 * ch as u32;
+                let reshape = (p.fit != crate::graphics::Fit::Contain || big).then_some(fit.src);
                 s.gfx.lock().map(|mut g| g.tmux_id(p.pic.uid, fit.cols, fit.rows, reshape)).unwrap_or(0)
             }
             // tmux 안 글 아래 그림: 그림 전체를 보내고 보이는 직사각형마다 잘라 닻에 놓는다 (`publish_images`가 닻 칸을 고른다)

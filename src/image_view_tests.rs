@@ -87,6 +87,64 @@ fn tmux_draws_placeholders_and_covered_cells_drop() {
     assert_eq!(cmds, crate::graphics::wrap_tmux(&crate::graphics::delete_image_cmd(id)));
 }
 
+/// 명령들에서 그 그림 번호로 보낸 첫 프레임 PNG의 가로×세로 (passthrough를 풀고 조각을 이어 base64를 푼다)
+fn sent_png_size(cmds: &str, id: u32) -> Option<(u32, u32)> {
+    let plain = cmds.replace("\x1bPtmux;", "").replace("\x1b\x1b", "\x1b");
+    let mut data = String::new();
+    let mut on = false;
+    for apc in plain.split("\x1b_G").skip(1) {
+        let body = apc.split("\x1b\\").next().unwrap_or("");
+        let (ctrl, payload) = body.split_once(';').unwrap_or((body, ""));
+        if ctrl.starts_with(&format!("a=t,f=100,i={id},")) {
+            on = true;
+        } else if !ctrl.starts_with("q=2,m=") {
+            on = false;
+        }
+        if on {
+            data.push_str(payload);
+            if ctrl.ends_with("m=0") {
+                break;
+            }
+        }
+    }
+    const T: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut bytes = vec![];
+    for c in data.as_bytes().chunks(4) {
+        let v: Vec<u32> = c.iter().filter(|&&b| b != b'=').map(|&b| T.find(b as char).unwrap() as u32).collect();
+        let n = v.iter().enumerate().fold(0u32, |n, (i, x)| n | x << (18 - 6 * i));
+        bytes.extend((0..v.len().saturating_sub(1)).map(|i| (n >> (16 - 8 * i)) as u8));
+    }
+    (bytes.len() >= 24).then(|| (u32::from_be_bytes(bytes[16..20].try_into().unwrap()), u32::from_be_bytes(bytes[20..24].try_into().unwrap())))
+}
+
+/// tmux 안 contain: 상자 픽셀(칸 크기를 모르면 10x20)보다 큰 그림은 상자 크기로 줄여 보낸다 (passthrough를 줄인다). 작은 그림은 그대로
+#[test]
+fn tmux_contain_sends_big_pictures_at_box_size() {
+    let d = crate::testdir::TestDir::new("image-view-shrink");
+    image::RgbaImage::from_pixel(400, 200, image::Rgba([255, 0, 0, 255])).save(d.join("big.png")).unwrap();
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/plugins/image/pic.png"), d.join("pic.png")).unwrap();
+    std::fs::write(
+        d.join("shrink.lua"),
+        r#"
+        for i, f in ipairs({ "big.png", "pic.png" }) do
+          local name = "w" .. i
+          porchr.win.open(porchr.buf.create(), { name = name, float = { relative = "screen", row = 2 + i * 6, col = 2, width = 20, height = 5, zindex = 30 }, focusable = false })
+          porchr.image.place(assert(porchr.image.load(f)), { win = name, fit = "contain" })
+        end
+    "#,
+    )
+    .unwrap();
+    let mut h = PluginHost::load(&[PluginSource::new("shrink", d.join("shrink.lua"))]).expect("읽기");
+    let mut st = UiState::new("s".into(), "/".into(), None);
+    st.gfx = std::sync::Arc::new(std::sync::Mutex::new(Gfx::new(Mode::Tmux, 4)));
+    h.start(&mut st);
+    let (_, cmds) = draw(&mut h, &mut st);
+    let ids: Vec<u32> = cmds.match_indices("a=p,U=1,i=").map(|(i, _)| cmds[i + 10..].split(',').next().unwrap().parse().unwrap()).collect();
+    assert_eq!(ids.len(), 2, "{cmds:?}");
+    assert_eq!(sent_png_size(&cmds, ids[0]), Some((200, 100)), "400x200 그림을 20x5칸(200x100) 상자 크기로");
+    assert_eq!(sent_png_size(&cmds, ids[1]), Some((16, 8)), "상자보다 작은 그림은 그대로");
+}
+
 /// tmux 밖(kitty): 그림 칸은 빈 칸으로 쓰고 그 자리에 바로 놓는다 (커서를 지키며). 덮이면 보이는 곳만 다시 놓는다 (그림의 오른쪽 부분)
 #[test]
 fn kitty_places_directly_and_crops_covered_cells() {
