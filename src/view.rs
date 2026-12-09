@@ -1803,13 +1803,15 @@ pub(crate) fn mode_name(mode: &str) -> &str {
 }
 
 /// 최소 상태 한 줄: 머리줄 자리를 맡은 화면 플러그인 창이 없을 때 `<세션 id 8자> · <상태> · <권한 모드>`.
-/// 색 없이, bypass만 뒤집어 눈에 띄게. 권한 모드는 에이전트가 알린 것이 먼저, 모르면 porchr가 넘긴 값, 둘 다 모르면 빠진다. 코어와
+/// 색 없이, bypass만 뒤집어 눈에 띄게. 권한 모드는 에이전트가 알린 것이 먼저, 모르면 porchr가 넘긴(띄우기 전이면 처음 띄울 때 넘길) 값,
+/// 둘 다 모르면 빠진다. 코어와
 /// 끊겼으면 끝에 알리고 다시 붙는 키를 붙인다
 fn draw_status(f: &mut Frame, area: Rect, s: &UiState) {
     let st = &s.transcript.status;
     let state = st.state.unwrap_or(SessionState::Idle).name();
     let mut spans = vec![Span::raw(format!("{} · {state}", crate::sessions::short(&s.session_id)))];
-    if let Some(m) = st.permission_mode.as_deref().or(s.requested_mode.as_deref()) {
+    let requested = crate::status_api::requested_mode(s, s.sessions.get(&s.session_id));
+    if let Some(m) = st.permission_mode.as_deref().or(requested.as_deref()) {
         spans.push(Span::raw(" · "));
         let style = if m == "bypassPermissions" { Style::new().add_modifier(Modifier::REVERSED) } else { Style::new() };
         spans.push(Span::styled(mode_name(m).to_string(), style));
@@ -4494,6 +4496,17 @@ pub(crate) mod tests {
         assert!(scr.contains("→ 승인하고 이번 세션 동안 편집은 묻지 않기 (porchr-cli)"), "{scr}");
         assert!(scr.contains("hello.txt 생성"), "{scr}");
         assert!(scr.contains("9da9b80e · idle · manual"), "승인 뒤 바뀐 권한 모드가 머리줄 자리에 (Claude Code의 default는 manual로, 최소 상태 줄)\n{scr}");
+    }
+
+    /// 최소 상태 줄: 에이전트를 띄우기 전이면 코어가 알린 처음 띄울 때 넘길 권한 모드
+    #[test]
+    fn minimal_status_shows_the_launch_mode_before_the_agent_starts() {
+        let mut s = UiState::new("abcd1234-0000".into(), "/w".into(), None);
+        let mut me = crate::sessions::tests::info("abcd1234-0000", SessionState::Idle, 1, 1);
+        me.launch_permission_mode = Some(porchr_proto::EffectiveMode { mode: "plan".into(), origin: porchr_proto::ValueOrigin::Config });
+        s.sessions.set_all(vec![me]);
+        let scr = screen(&mut s, 80, 10);
+        assert!(scr.contains("abcd1234 · idle · plan"), "{scr}");
     }
 
     #[test]
