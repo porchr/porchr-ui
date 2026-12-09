@@ -3566,12 +3566,33 @@ fn item_lines(item: &Item, width: usize, cx: &Cx) -> Vec<ScreenRow> {
             };
             prefixed_rows("── ", &format!("{text}{} ──", enter_mark(item.cleared_target(), cx)), width, hl(Hl::Info), hl(Hl::Info))
         }
-        Item::Spec(sp) => {
-            let (text, warn) = spec_text(sp, cx);
-            let h = if warn { Hl::Warn } else { Hl::Info };
-            prefixed_rows("── ", &format!("{text} ──"), width, hl(h), hl(h))
-        }
+        Item::Spec(sp) => spec_block_lines(sp, width, cx),
     }
+}
+
+/// spec 바꾸기 블록: 도구 블록처럼 접힌 한 줄 `▸ spec: 모델 → Sonnet 5.5 (사용자, 턴 끝에 보냄)` (거절·다름이면 주의 색), 펴면 그 글 전부와
+/// 그 모델 바꾸기로 에이전트 CLI가 남긴 기록 줄 (받은 그대로: 이름표와 글)
+fn spec_block_lines(sp: &crate::model::SpecItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
+    let (text, warn) = spec_text(sp, cx);
+    let h = if warn { Hl::Warn } else { Hl::Info };
+    let style = hl(h);
+    let open = !sp.collapsed;
+    let mark = marker(cx, width, || serde_json::json!({ "block": "spec", "open": open, "failed": warn }), if open { "▾ " } else { "▸ " }, style, Some(h.name()), None);
+    let line = t!("view.spec_block", text = text).into_owned();
+    if sp.collapsed {
+        let room = width.saturating_sub(spans_width(&mark));
+        return head_rows(mark, &truncate(&line, room), width, style);
+    }
+    let mut v = head_rows(mark, &line, width, style);
+    for o in &sp.records {
+        let label = output_label(o);
+        let body = match &o.text {
+            Some(t) => format!("{label}  {t}"),
+            None => label,
+        };
+        v.extend(prefixed_rows("  ", &body, width, Style::new(), dim()));
+    }
+    v
 }
 
 /// spec 칸 하나의 보이는 값: 모델은 그 CLI의 표시 이름 (모델 목록에 그 값이 있을 때), 나머지는 값 그대로
@@ -5789,6 +5810,68 @@ pub(crate) mod tests {
         t.apply(&serde_json::from_value(raw).unwrap());
         let Item::Spec(sp) = &t.items[0] else { panic!("{:?}", t.items[0]) };
         assert_eq!(spec_text(sp, &cx).0, "모델 → Opus 5.5 (사용자, /clear로 세션 abcdef12에서 보냄)");
+    }
+
+    /// spec 바꾸기는 도구 블록처럼 접힌 한 줄 `▸ spec: …`, 펴면 그 글 전부와 그 모델 바꾸기로 Claude Code가 남긴 `/model` 기록 줄 (받은 그대로).
+    /// 기록 줄은 따로 한 블록이 되지 않는다. 값이 맞지 않거나 붙일 spec 블록이 없는 기록 줄은 따로 (기록·원본은 그대로: 보이는 곳만 다르다)
+    #[test]
+    fn spec_block_folds_and_holds_the_model_record() {
+        use porchr_proto::{AgentModel, AgentOutputKind, AgentSpecChanged, SpecDelivery, SpecPhase, SpecValues};
+        let text_of = |rows: Vec<ScreenRow>| rows.iter().map(|r| r.line.spans.iter().map(|s| s.content.as_ref()).collect::<String>().trim_end().to_string()).collect::<Vec<_>>();
+        let models = vec![AgentModel {
+            value: "sonnet".into(),
+            display_name: Some("Sonnet 5.5".into()),
+            description: None,
+            resolved_model: None,
+            supports_effort: Some(true),
+            effort_levels: vec![],
+        }];
+        let cx = Cx { cwd: "/", sessions: &[], cancel_key: None, session_agent: Some("claude"), decor: None, nested: false, models: &models };
+        let mut t = crate::model::Transcript::default();
+        let mut seq = 0;
+        let mut push = |t: &mut crate::model::Transcript, kind: &str, payload: serde_json::Value| {
+            seq += 1;
+            let raw = serde_json::json!({ "seq": seq, "sessionId": "s", "ts": 1, "kind": kind, "payload": payload });
+            t.apply(&serde_json::from_value(raw).unwrap());
+        };
+        let spec = |m: &str| SpecValues { model: Some(m.into()), effort: None, permission_mode: None };
+        let req = AgentSpecChanged {
+            phase: SpecPhase::Requested,
+            spec: spec("sonnet"),
+            previous: None,
+            by: Some("porchr-ui".into()),
+            delivery: Some(SpecDelivery::TurnEnd),
+            reported: None,
+            model_differs: false,
+            effort_differs: false,
+            failed: vec![],
+            error: None,
+        };
+        push(&mut t, "agent_spec", serde_json::to_value(&req).unwrap());
+        push(&mut t, "agent_spec", serde_json::to_value(AgentSpecChanged { phase: SpecPhase::Applied, by: None, delivery: None, ..req.clone() }).unwrap());
+        let stdout = "<local-command-stdout>Set model to `sonnet (claude-sonnet-5-5)`</local-command-stdout>";
+        let record = |args: &str| serde_json::json!({ "kind": "cli_text", "source": "user", "text": stdout, "raw": { "type": "user", "isReplay": true, "local_command_run": { "command": "model", "args": args } } });
+        push(&mut t, "agent_output", record("sonnet"));
+        assert_eq!(t.items.len(), 1, "기록 줄은 spec 블록 안에: {:?}", t.items);
+        let Item::Spec(sp) = &t.items[0] else { panic!("{:?}", t.items[0]) };
+        assert_eq!((sp.records.len(), sp.records[0].kind, sp.records[0].text.as_deref()), (1, AgentOutputKind::CliText, Some(stdout)), "받은 그대로");
+        assert!(t.items[0].collapsed() && t.items[0].foldable(), "처음에 접혀 있다");
+        let shut = text_of(item_lines(&t.items[0], 80, &cx));
+        assert_eq!(shut, vec!["▸ spec: 모델 → Sonnet 5.5 (사용자, 턴 끝에 보냄)".to_string()], "접힌 한 줄");
+        assert!(t.items[0].toggle());
+        let open = text_of(item_lines(&t.items[0], 120, &cx)).join("\n");
+        assert!(open.starts_with("▾ spec: 모델 → Sonnet 5.5 (사용자, 턴 끝에 보냄)"), "{open}");
+        assert!(open.contains("  user  <local-command-stdout>Set model to `sonnet (claude-sonnet-5-5)`</local-command-stdout>"), "펴면 기록 줄 그대로: {open}");
+        // 기록 줄이 있는 spec 블록에는 다시 붙이지 않는다, 값이 다른 기록 줄은 따로 한 블록
+        push(&mut t, "agent_output", record("sonnet"));
+        push(&mut t, "agent_output", record("haiku"));
+        assert_eq!(t.items.len(), 3);
+        assert!(matches!(&t.items[1], Item::Output(o) if o.text.as_deref() == Some(stdout)) && matches!(&t.items[2], Item::Output(_)));
+        // 좁으면 접힌 줄은 자른다 (한 줄)
+        let mut t2 = crate::model::Transcript::default();
+        push(&mut t2, "agent_spec", serde_json::to_value(&req).unwrap());
+        let shut = text_of(item_lines(&t2.items[0], 20, &cx));
+        assert_eq!(shut.len(), 1, "{shut:?}");
     }
 
     #[test]

@@ -652,7 +652,7 @@ UI의 사본:
 | 함수 | 뜻 |
 |---|---|
 | `porchr.transcript.turn_of(seq)` | 그 이벤트의 턴 번호 (1부터. 첫 턴 앞이거나 아직 받지 않은 seq면 0) |
-| `porchr.transcript.current_block()` | 커서 블록의 `{ seq, text, kind }`, 없으면 nil. `kind`: `user`, `agent`, `thought`, `tool`, `plan`, `permission`, `question`, `turn_end`, `error`, `output`, `cleared`, `message`, `flow`, `auto_continue`, `adopted`, `prior`, `forked`, `spec` (porchr가 모델·effort·권한 모드를 바꾼 줄: 바꾼 값, 누가, 언제 가나, 에이전트의 결과) |
+| `porchr.transcript.current_block()` | 커서 블록의 `{ seq, text, kind }`, 없으면 nil. `kind`: `user`, `agent`, `thought`, `tool`, `plan`, `permission`, `question`, `turn_end`, `error`, `output`, `cleared`, `message`, `flow`, `auto_continue`, `adopted`, `prior`, `forked`, `spec` (porchr가 모델·effort·권한 모드를 바꾼 블록: 바꾼 값, 누가, 언제 가나, 에이전트의 결과. 접힌 한 줄이고 펴면 그 모델 바꾸기로 에이전트 CLI가 남긴 기록 줄도) |
 | `porchr.transcript.jump(seq, session?)` | 그 메시지 블록으로 (다른 세션이면 바꾼 뒤) |
 | `porchr.transcript.peek(seq)` | 입력창 포커스를 둔 채 미리 보기 |
 | `porchr.register.set(text)` | 레지스터에 넣는다 (`unnamedplus`면 시스템 클립보드에도) |
@@ -739,7 +739,7 @@ UI의 사본:
 
 | 종류 | 돌려주는 것 | ctx |
 |---|---|---|
-| `block_marker` | 조각 한 줄: 블록 머리 줄 맨 앞 장식 (감긴 줄은 그 폭만큼 들여 쓴다, 줄 폭의 반을 넘으면 줄인다) | `block` (`user`·`thought`·`tool`·`plan`·`permission`·`question`·`error`·`output`·`peer`·`message`·`prior`·`auto_continue`)과 그 블록에 있는 칸: `open`, `nested`, `status`, `tool_name`, `tool_kind`, `variant`, `decided`, `state`, `live`, `failed`, `source` |
+| `block_marker` | 조각 한 줄: 블록 머리 줄 맨 앞 장식 (감긴 줄은 그 폭만큼 들여 쓴다, 줄 폭의 반을 넘으면 줄인다) | `block` (`user`·`thought`·`tool`·`plan`·`permission`·`question`·`error`·`output`·`peer`·`message`·`prior`·`auto_continue`·`spec`)과 그 블록에 있는 칸: `open`, `nested`, `status`, `tool_name`, `tool_kind`, `variant`, `decided`, `state`, `live`, `failed`, `source` |
 | `fold_summary` | 한 줄: 접힌 블록 줄의 글 (넘치면 자른다) | `block = "thought"` (`chars`, `nested`) · `"output"` (`label`, `first`, `source`) · `"prior"` (`cli`, `lines`) · `"tools_hidden"` (`count`: 자리 줄 전부, 빈 글이면 기본) |
 | `tool_summary` | 접힌 도구 블록 머리 아래 줄 목록. 줄은 `"글"`이나 `{ 조각, …, cut = true? }`. 조각이 둘 이상이면 첫 조각은 장식이다 (찾기·복사에 걸리지 않는다). `cut`이면 감지 않고 한 줄로 자른다 | `status`, `tool_name`, `tool_kind`, `title`, `board`, `first`, `image = {mime, bytes, width, height}`, `subagent = {name, tools, texts}`, `diff` |
 | `turn_end` | 한 줄: 턴 끝 줄 (넘치면 감는다, 오류 글은 porchr-ui 그대로) | `stop_reason`, `is_error`, `errors`(수), `took_ms`, `at_ms`, `day`(오늘, `YYYY-MM-DD`) |

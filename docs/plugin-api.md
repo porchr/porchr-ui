@@ -652,7 +652,7 @@ Agent name → the latest subscription usage the core collected from all session
 | Function | Meaning |
 |---|---|
 | `porchr.transcript.turn_of(seq)` | Turn number of that event (1-based; 0 before the first turn or for a seq not received yet) |
-| `porchr.transcript.current_block()` | `{ seq, text, kind }` of the block under the cursor, or nil. `kind`: `user`, `agent`, `thought`, `tool`, `plan`, `permission`, `question`, `turn_end`, `error`, `output`, `cleared`, `message`, `flow`, `auto_continue`, `adopted`, `prior`, `forked`, `spec` (porchr changed the model, effort or permission mode: the values, by whom, when they reach the agent, the agent's result) |
+| `porchr.transcript.current_block()` | `{ seq, text, kind }` of the block under the cursor, or nil. `kind`: `user`, `agent`, `thought`, `tool`, `plan`, `permission`, `question`, `turn_end`, `error`, `output`, `cleared`, `message`, `flow`, `auto_continue`, `adopted`, `prior`, `forked`, `spec` (porchr changed the model, effort or permission mode: the values, by whom, when they reach the agent, the agent's result. A folded line; opened, it also shows the record line the agent CLI left for that model change) |
 | `porchr.transcript.jump(seq, session?)` | Go to that message block (in another session: switch, then go) |
 | `porchr.transcript.peek(seq)` | Preview it, keeping the input box focus |
 | `porchr.register.set(text)` | Put text in the register (and the system clipboard with `unnamedplus`) |
@@ -739,7 +739,7 @@ porchr-ui draws the conversation text (agent text, Markdown, tool results). Plug
 
 | Kind | Returns | ctx |
 |---|---|---|
-| `block_marker` | One line of chunks: the decoration at the start of a block's head line (wrapped lines are indented by its width; cut if over half the width) | `block` (`user`·`thought`·`tool`·`plan`·`permission`·`question`·`error`·`output`·`peer`·`message`·`prior`·`auto_continue`) and the fields that block has: `open`, `nested`, `status`, `tool_name`, `tool_kind`, `variant`, `decided`, `state`, `live`, `failed`, `source` |
+| `block_marker` | One line of chunks: the decoration at the start of a block's head line (wrapped lines are indented by its width; cut if over half the width) | `block` (`user`·`thought`·`tool`·`plan`·`permission`·`question`·`error`·`output`·`peer`·`message`·`prior`·`auto_continue`·`spec`) and the fields that block has: `open`, `nested`, `status`, `tool_name`, `tool_kind`, `variant`, `decided`, `state`, `live`, `failed`, `source` |
 | `fold_summary` | One line: the text of a folded block's line (cut if too long) | `block = "thought"` (`chars`, `nested`) · `"output"` (`label`, `first`, `source`) · `"prior"` (`cli`, `lines`) · `"tools_hidden"` (`count`: the whole placeholder line; empty text = default) |
 | `tool_summary` | A list of lines under a folded tool block's head. A line is `"text"` or `{ chunk, …, cut = true? }`; with two or more chunks the first is a decoration (not searched or copied); `cut` cuts to one line instead of wrapping | `status`, `tool_name`, `tool_kind`, `title`, `board`, `first`, `image = {mime, bytes, width, height}`, `subagent = {name, tools, texts}`, `diff` |
 | `turn_end` | One line: the turn-end line (wrapped if too long; error text stays porchr-ui's) | `stop_reason`, `is_error`, `errors` (count), `took_ms`, `at_ms`, `day` (today, `YYYY-MM-DD`) |
