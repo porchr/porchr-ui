@@ -205,6 +205,24 @@ fn header_shows_the_spec_and_warns_when_the_agent_reports_otherwise() {
     t.st.sessions.list[0].spec = Some(AgentSpec { model: Some("sonnet".into()), pending: true, ..Default::default() });
     let h = header(&mut t);
     assert!(h.contains("[Sonnet 5.5] | w | eff high | 턴 끝에 바뀜"), "{h}");
+    // claude가 떠 있지 않을 때 바꿨다 (다음에 띄울 때 간다: 턴 끝 표시도 다름 표시도 없다): 알린 값은 지난 프로세스 것이라 spec 값
+    t.st.sessions.list[0].spec = Some(AgentSpec { model: Some("sonnet".into()), ..Default::default() });
+    let h = header(&mut t);
+    assert!(h.contains("[Sonnet 5.5] | w | eff high") && !h.contains("Opus") && !h.contains("⚠"), "에이전트가 아직 spec 모델로 돌지 않는다: {h}");
+    // effort만 턴 끝을 기다린다: 모델은 spec 모델로 돌고 있으니 알린 이름 그대로
+    t.st.sessions.list[0].spec = Some(AgentSpec { model: Some("default".into()), effort: Some("low".into()), pending: true, ..Default::default() });
+    let h = header(&mut t);
+    assert!(h.contains("[Opus 5.5] | w | eff low | 턴 끝에 바뀜"), "{h}");
+    // 알린 모델 id 끝의 [1m] 꼬리는 떼고 맞댄다
+    t.st.transcript.status.model = Some("claude-opus-5-5[1m]".into());
+    t.st.sessions.list[0].spec = Some(AgentSpec { model: Some("default".into()), ..Default::default() });
+    let h = header(&mut t);
+    assert!(h.contains("[Opus 5.5] | w"), "{h}");
+    // effort를 받지 않는다고 알렸다 (알린 effort 없음): 경고와 없음
+    t.st.transcript.status.effort = None;
+    t.st.sessions.list[0].spec = Some(AgentSpec { model: Some("default".into()), effort: Some("high".into()), effort_differs: true, ..Default::default() });
+    let h = header(&mut t);
+    assert!(h.contains("eff high ⚠ 알린 값 없음"), "{h}");
 }
 
 /// 대화 전 (에이전트를 띄우기 전): 머리줄은 띄울 때 넘길 spec(설정 파일 값)과 처음 띄울 때 넘길 권한 모드
@@ -257,9 +275,10 @@ fn nvim_leader_bm_moves_with_vim_keys_and_toggles_the_filter() {
     assert!(!scr.contains("Sonnet 4.6") && scr.contains("❯ Haiku 5.5"), "감추면 가까운 줄로: {scr}");
     t.press("gg");
     assert!(t.frame().contains("❯ Default (recommended)"), "gg 맨 위: {}", t.frame());
-    // Ctrl+F: 거르기 줄, 글자는 거르는 글 (고정 판까지)
+    // Ctrl+F: 거르기 줄, 글자는 거르는 글 (고정 판까지). 그동안 H는 글자라 감춘 수 줄은 글자로 찾으라고
     t.press("<C-f>");
     assert!(t.frame().contains("거르기 › "), "{}", t.frame());
+    assert!(t.frame().contains("+ 고정 판 2개 (글자로 찾기)"), "{}", t.frame());
     assert!(t.frame().contains("↑↓ 모델 · ←→ effort · Tab 권한 · Ctrl+F 거르기 끄기 · Enter 정하기 · Esc 닫기"), "{}", t.frame());
     t.press("opus 4");
     let scr = t.frame();
@@ -280,4 +299,18 @@ fn nvim_leader_bm_moves_with_vim_keys_and_toggles_the_filter() {
     t.press("<Space>bm");
     t.press("q");
     assert!(!t.frame().contains("┌ 모델·effort "), "q 닫기: {}", t.frame());
+}
+
+/// 별칭이 하나도 없는 목록이면 고정 판을 감추지 않는다
+#[test]
+fn pinned_versions_show_when_there_are_no_aliases() {
+    let mut st = idle(None);
+    st.transcript.models.retain(|m| m.resolved_model.as_deref() == Some(m.value.as_str()));
+    let mut t = T::new(true, None, st);
+    t.w = 130;
+    t.st.focus = WinName::TRANSCRIPT;
+    t.press("<Esc>");
+    t.press("<Space>bm");
+    let scr = t.frame();
+    assert!(scr.contains("Opus 4.8") && scr.contains("Sonnet 4.6") && !scr.contains("+ 고정 판") && !scr.contains("맞는 모델이 없다"), "{scr}");
 }

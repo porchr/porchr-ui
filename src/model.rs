@@ -113,13 +113,15 @@ pub struct SpecItem {
     pub moved_to: Option<String>,
     /// 이 모델 바꾸기로 에이전트 CLI가 남긴 기록 줄 (받은 그대로, [`model_record`]). 대화 창에 따로 한 블록이 되지 않고 이 블록 안에 보인다
     pub records: Vec<OutputItem>,
+    /// 기록 줄 이벤트의 seq (찾기·보드 원래 메시지가 그 seq로 이 블록을 찾는다)
+    pub record_seqs: Vec<u64>,
     /// 처음에 접혀 있다 (대화 창이 spec 바꾸기로 길어지지 않게)
     pub collapsed: bool,
 }
 
 impl SpecItem {
     pub fn new(req: porchr_proto::AgentSpecChanged) -> Self {
-        Self { req, outcome: None, moved_to: None, records: vec![], collapsed: true }
+        Self { req, outcome: None, moved_to: None, records: vec![], record_seqs: vec![], collapsed: true }
     }
 }
 
@@ -775,6 +777,8 @@ pub struct Transcript {
     pub rewound: Vec<usize>,
     /// 마지막 `turn_rewound`가 뺀 사용자 글에 붙어 있던 그림 (글과 같이 입력창에 되돌린다, rewind.rs가 비운다)
     pub rewound_images: Vec<UserImage>,
+    /// 지금 이벤트가 새 블록이 되지 않고 이 블록 안에 붙었다 (spec 블록의 기록 줄: 그 seq를 블록에 남긴다)
+    absorbed: Option<usize>,
 }
 
 impl Transcript {
@@ -826,6 +830,10 @@ impl Transcript {
         // 이 이벤트가 만든 블록 (블록은 뒤에 붙기만 한다)
         while self.seqs.len() < self.items.len() {
             self.seqs.push(ev.seq);
+        }
+        // 블록 안에 붙은 이벤트: 그 seq로 그 블록을 찾게 (item_at_seq)
+        if let Some(Item::Spec(x)) = self.absorbed.take().and_then(|i| self.items.get_mut(i)) {
+            x.record_seqs.push(ev.seq);
         }
         true
     }
@@ -881,6 +889,10 @@ impl Transcript {
     pub fn item_at_seq(&self, seq: u64) -> Option<usize> {
         if seq > self.last_seq {
             return None;
+        }
+        // spec 블록 안에 붙은 기록 줄 (따로 블록이 되지 않았다)
+        if let Some(i) = self.items.iter().rposition(|it| matches!(it, Item::Spec(x) if x.record_seqs.contains(&seq))) {
+            return Some(i);
         }
         self.seqs.partition_point(|s| *s <= seq).checked_sub(1)
     }
@@ -1212,16 +1224,24 @@ impl Transcript {
                 if o.kind == AgentOutputKind::PeerMessage {
                     self.suggestion = None;
                 }
-                // 모델 바꾸기의 기록 줄은 그 값을 바꾼, 아직 기록 줄이 없는 가장 최근 spec 블록 안에 (없으면 따로 한 블록)
+                // 모델 바꾸기의 기록 줄은 그 값을 바꾼, 아직 기록 줄이 없는 가장 최근 spec 블록 안에 (없으면 따로 한 블록). 붙일 블록은
+                // 떠 있는 에이전트에 보낸 것(바로·턴 끝)이고 거절되지 않은 것만: 다음에 띄울 때 넘긴 값은 실행 인자라 기록 줄이 없다
                 let spec = model_record(o).and_then(|value| {
+                    use porchr_proto::{SpecDelivery, SpecPhase};
                     self.items.iter().rposition(|i| {
-                        matches!(i, Item::Spec(x) if x.req.phase == porchr_proto::SpecPhase::Requested && x.req.spec.model.as_deref() == Some(value) && x.records.is_empty())
+                        matches!(i, Item::Spec(x) if x.req.phase == SpecPhase::Requested
+                            && matches!(x.req.delivery, Some(SpecDelivery::Now | SpecDelivery::TurnEnd))
+                            && !x.outcome.as_ref().is_some_and(|c| c.phase != SpecPhase::Applied)
+                            && x.moved_to.is_none()
+                            && x.req.spec.model.as_deref() == Some(value)
+                            && x.records.is_empty())
                     })
                 });
                 match spec {
                     Some(at) => {
                         if let (Item::Spec(x), Item::Output(out)) = (&mut self.items[at], output_item(o)) {
                             x.records.push(out);
+                            self.absorbed = Some(at);
                         }
                     }
                     None => self.items.push(output_item(o)),
