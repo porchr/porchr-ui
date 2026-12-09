@@ -180,7 +180,7 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 | `porchr.keymap.group(prefix, name)` | which-key 창이 보일 앞 키 묶음 이름 (`porchr.keymap.group("<leader>q", "나가기")`) |
 | `porchr.keymap.lookup(action)` | 그 동작에 묶인 키의 보이는 이름 (`"Enter"`, `"Space aa"`): 플러그인 키맵에서 처음 묶은 것, 없으면 (`builtin_keys`가 켜져 있을 때) 내장 키, 없으면 nil. 안내 글에 쓴다 |
 | `porchr.keymap.hints()` | 지금 모드에서 포커스 창에 묶인 키의 `"키 설명"` 글 목록 (창 전용 키가 먼저). 키를 묶은 플러그인이 없으면(내장 키맵) nil |
-| `porchr.keymap.list()` | `{ leader, items = { {place, keys, desc}, … } }`: porchr-ui가 만든 키맵 목록 (키·설명·창이 같은 줄은 모드를 합친다, 숨긴 키는 뒤로, 키를 묶은 플러그인이 없으면 내장 키맵 줄) |
+| `porchr.keymap.list()` | `{ leader, items = { {place, keys, desc}, … } }`: porchr-ui가 만든 키맵 목록 (키·설명·창이 같은 줄은 모드를 합친다, 숨긴 키는 뒤로, 키를 묶은 플러그인이 없으면 내장 키맵 줄). 한글 자모가 든 키(`ㅗ`·`<C-ㅜ>`, 한글 상태용으로 따로 묶은 것)는 여기·창 도움말·바닥 안내에서 뺀다 (키는 그대로 먹는다) |
 | `porchr.keymap.list({ win = 이름 })` | `{ label, items = { {keys, desc}, … } }`: 지금 모드에서 그 창에만 묶인 키, 숨긴 것 빼고 정의한 차례. `label`은 그 창의 보이는 이름 |
 | `porchr.keymap.normalize(keys)` | porchr-ui가 담는 표기 (`"<enter>"` → `"<CR>"`). 두 표기를 맞댈 때 |
 

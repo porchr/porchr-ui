@@ -180,7 +180,7 @@ Binding the same mode, keys, window and menu flag again replaces the old binding
 | `porchr.keymap.group(prefix, name)` | Sets the group name the which-key window shows for a prefix (`porchr.keymap.group("<leader>q", "quit")`) |
 | `porchr.keymap.lookup(action)` | The shown name of a key bound to that action (`"Enter"`, `"Space aa"`): the first plugin binding, else (with `builtin_keys` on) the built-in key, else nil. Use it in hint text |
 | `porchr.keymap.hints()` | List of `"keys desc"` strings bound in the current mode for the focused window (window-only keys first). nil when no plugin binds keys (built-in keymap) |
-| `porchr.keymap.list()` | `{ leader, items = { {place, keys, desc}, … } }`: the keymap list porchr-ui builds (rows with the same key, description and window merge their modes; hidden keys last; built-in rows when no plugin binds keys) |
+| `porchr.keymap.list()` | `{ leader, items = { {place, keys, desc}, … } }`: the keymap list porchr-ui builds (rows with the same key, description and window merge their modes; hidden keys last; built-in rows when no plugin binds keys). Keys with Hangul jamo (`ㅗ`, `<C-ㅜ>`, bound separately for the Korean input state) are left out here, in window help and in the bottom hints; they still work |
 | `porchr.keymap.list({ win = name })` | `{ label, items = { {keys, desc}, … } }`: keys bound only for that window in the current mode, without hidden ones, in definition order. `label` is the window's shown name |
 | `porchr.keymap.normalize(keys)` | The notation porchr-ui stores (`"<enter>"` → `"<CR>"`), to compare two spellings |
 
