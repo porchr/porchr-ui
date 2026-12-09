@@ -286,3 +286,21 @@ app.spec_failed:
 app.spec_unsupported:
   en: "This porchr core cannot change the model·effort of a session (update porchr)"
   ko: "이 porchr 코어는 세션의 모델·effort를 바꾸지 못한다 (porchr를 올린다)"
+app.agents_failed:
+  en: "Couldn't read the agent CLI status: %{error}"
+  ko: "에이전트 CLI 상태를 읽지 못했다: %{error}"
+app.agent_missing:
+  en: "Couldn't find %{name} (%{command}). Check that it is installed and on the core's PATH"
+  ko: "%{name}(%{command})를 찾지 못했다. 설치했는지, 코어의 PATH에 있는지 확인"
+app.agent_logged_out:
+  en: "%{name} is not logged in. Log in with porchr login in a shell%{hint}"
+  ko: "%{name}에 로그인하지 않았다. 셸에서 porchr login으로 로그인한다%{hint}"
+app.hint_login:
+  en: "log in"
+  ko: "로그인"
+app.agent_check_unsupported:
+  en: "This core can't check the agent login (restart the core with the new version: porchr stop)"
+  ko: "이 코어는 에이전트 로그인을 다시 보지 못한다 (새 판 코어로 다시 띄운다: porchr stop)"
+app.agent_check_failed:
+  en: "Couldn't check the agent login: %{error}"
+  ko: "에이전트 로그인을 다시 보지 못했다: %{error}"

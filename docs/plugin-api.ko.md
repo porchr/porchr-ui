@@ -569,6 +569,7 @@ UI 쪽이 바뀌면 부른다. 모르는 종류는 오류다. 고리마다 그�
 | `sessions` | 세션 목록이 바뀌거나, 세션이 턴을 마쳤거나, 답 대기가 새로 생겼을 때 | `ended = { {session_id, state = "idle"·"exited"} }` (지난번 뒤로 턴을 마친 세션. porchr-ui가 붙을 때 이미 쉬던 것은 아니다), `waits = { {session_id, request_id, kind = "permission"·"plan"·"held"·"question", text} }` (지난번 뒤로 새로 생긴 것) |
 | `status` | `porchr.status()`가 바뀔 때 (턴 중에는 1초마다) | |
 | `usage` | `porchr.usage()`가 바뀔 때 | |
+| `agents` | `porchr.agents()`가 바뀔 때 | |
 | `search` | 마지막 `/` 찾기 결과가 바뀔 때 (`state().search`) | |
 | `flows` | `porchr.flows()`가 바뀔 때 | |
 | `asks` | 기다리는 요청·보는 세션·흐름 문의 보고 파일 글이 바뀔 때 | |
@@ -579,7 +580,7 @@ UI 쪽이 바뀌면 부른다. 모르는 종류는 오류다. 고리마다 그�
 | `board` | 보드, 읽지 못한 까닭, 항목 메시지의 턴이 바뀔 때 | |
 | `notify` | 새 알림 | `new = { {id, level, msg, ttl_ms, age_ms} }` (지난번 뒤로, 처음에는 그 전의 것도) |
 
-한 고리 안의 차례: resize, session, win, mode, focus, keys, cursor, scroll, sessions, status, usage, flows, search, asks, completion, cmdline, setup, confirm, board, notify.
+한 고리 안의 차례: resize, session, win, mode, focus, keys, cursor, scroll, sessions, status, usage, agents, flows, search, asks, completion, cmdline, setup, confirm, board, notify.
 
 지난 이벤트를 다시 받는 동안(세션을 막 열었을 때)은 `mode`·`focus`·`asks`를 알리지 않는다 (끝난 뒤 끝 모양으로 한 번). 나머지는 알린다. `$EDITOR`가 떠 있는 동안은 `on_ui`를 부르지 않는다. 오류를 낸 `notify` 함수는 한 번 알리고 뺀다 (그 뒤 알림은 porchr-ui가 보인다).
 
@@ -633,6 +634,10 @@ UI의 사본:
 
 에이전트 이름 → 코어가 모든 세션에서 모은 가장 최근 구독 사용량: `{ agent, ts (ms), windows = { {name, utilization, resets_at, status} }, overage_status, overage_disabled_reason, using_overage, session_id, source = "event"·"get_usage" }`. `windows`는 받은 차례다.
 
+### `porchr.agents()`
+
+에이전트 이름 → 에이전트 CLI의 상태: `{ agent, command, found, version, login, login_checked }`. 코어가 뜰 때 뒤에서 확인한다 (Claude Code: `claude --version`, `claude auth status`). `command`는 코어가 띄우는 실행 파일 (이름이나 경로), `found = false`는 찾지 못했거나 실행하지 못했다, `version`은 CLI 판, `login = false`는 로그인하지 않았다 (API 키·Bedrock·Vertex는 `false`가 아니다), `login_checked`는 `login`이 이 코어가 뜬 뒤 본 값인가 (false면 코어가 막 떠 지난번 코어가 적어 둔 값이다). 모르는 칸은 nil (확인 전, 옛 코어면 빈 표). 찾지 못함·로그인 안 됨(이 코어가 본 것)은 porchr-ui가 오른쪽 위에 주의 알림을 한 번 띄운다. 로그인을 다시 보려면 `porchr.fetch("agent_check")`
+
 ### 세션·보드·명령·흐름
 
 | 함수 | 돌려주는 것 |
@@ -672,6 +677,7 @@ UI의 사본:
 | `search` | `{ query, cwd? }` | `{ hits = { {session_id, seq, kind, ts, cwd, title, parent_tool_call_id, board_item_id, snippet, matches = { {start, end} }} }, more, indexing }`. `kind`: `user`·`agent`·`thought`·`tool`·`ask`·`board`·`output`·`message`·`unknown`. `matches`는 `snippet` 안의 글자 자리 (0부터, end는 빼고). `cwd`를 주면 그 폴더와 그 아래만 |
 | `agent_sessions` | `{ agent? }` | `{ sessions = { {agent_session_id, cwd, title, first_prompt, git_branch, created_ts, modified_ts, porchr_session_id, open = {pid, kind, entrypoint, cwd, text}} }, skipped, unreadable, unsupported }`, 고친 때가 늦은 것부터 |
 | `prompt_history` | `{ scope?, query?, limit? }` | 사용자가 보낸 글 `{ items = { {session_id, seq, ts, text, cwd, title} }, more, indexing }`: 보는 세션의 글(새 것부터) 다음 다른 세션의 글(새 것부터), 같은 글은 하나. `scope`는 `"session"`(보는 세션만)·`"folder"`(기본, 보는 세션과 폴더가 같은 세션)·`"all"`, `query`는 `search`와 같은 뜻 (띄어 쓴 말은 모두 든 것), `limit`은 기본 100·많아야 1000. `text`는 보낸 글 그대로 (줄바꿈도). 다른 세션·에이전트가 보낸 글, 사용량 한도 뒤 porchr가 이어 간 글은 없다 |
+| `agent_check` | `{ agent? }` (기본: 보는 세션의 에이전트) | 그 에이전트의 로그인을 코어가 다시 본 상태 (`porchr.agents()`의 한 칸과 같은 모양). 로그인했으면 코어가 세션 없이 모델 목록을 받아 둔다 (기다리지 않는다: 바뀐 상태는 `on_ui("agents")`, 바뀐 목록은 세션에 `available_models`로) |
 
 ## 맡기와 porchr-ui가 지키는 것
 

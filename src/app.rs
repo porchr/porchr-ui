@@ -308,6 +308,32 @@ impl App {
         }
     }
 
+    /// 에이전트 CLI의 상태를 읽는다 (붙을 때, 다시 붙을 때). 그 뒤로는 `agents.changed`로 고친다. 찾지 못함·로그인 안 됨이면 주의 알림을 한
+    /// 번 띄운다. 옛 코어는 `agents.get`을 모른다: 그때는 모두 모름 (모델 창은 지금처럼 목록)
+    pub async fn load_agents(&mut self) {
+        match self.client.call_as::<_, porchr_proto::rpc::AgentsResult>(method::AGENTS_GET, json!({})).await {
+            Ok(r) => {
+                for (s, p) in self.state.agents.set_all(r.agents) {
+                    self.warn_agent(&s, p);
+                }
+            }
+            Err(e) if rpc_code(&e) == Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) => self.state.agents.set_unsupported(),
+            Err(e) => self.state.log(t!("app.agents_failed", error = format!("{e:#}"))),
+        }
+    }
+
+    /// 에이전트 CLI에 사용자가 할 일이 있다 (오른쪽 위 주의 알림). 모델 창이 같은 안내를 창 전체로 보인다
+    fn warn_agent(&mut self, s: &porchr_proto::rpc::AgentStatus, p: crate::agents::Problem) {
+        let name = crate::usage::agent_label(&s.agent);
+        match p {
+            crate::agents::Problem::Missing => self.state.warn(t!("app.agent_missing", name = name, command = s.command)),
+            crate::agents::Problem::LoggedOut => {
+                let hint = self.state.hint(crate::keymap::Action::AgentLogin, &t!("app.hint_login"));
+                self.state.warn(t!("app.agent_logged_out", name = name, hint = hint));
+            }
+        }
+    }
+
     /// 뒤에서 한 코어 호출의 답. 돌려준 일은 루프가 한다 (이어받은 세션으로 가기)
     pub fn on_background(&mut self, done: Background) -> Vec<Effect> {
         match done {
@@ -871,6 +897,7 @@ impl App {
         self.load_flows().await;
         self.load_folder_order().await;
         self.load_usage().await;
+        self.load_agents().await;
         Ok(rx)
     }
 
@@ -999,6 +1026,15 @@ impl App {
         if n.method == notify::FLOWS_CHANGED {
             if let Ok(f) = serde_json::from_value::<porchr_proto::FlowInfo>(n.params) {
                 self.state.sessions.update_flow(f);
+            }
+            return vec![];
+        }
+        // 에이전트 CLI 상태: 모든 연결에 온다 (코어가 뜰 때 한 확인이 끝났다, 세션의 CLI가 로그인 안 됨을 알렸다, 띄우지 못했다)
+        if n.method == notify::AGENTS_CHANGED {
+            if let Ok(s) = serde_json::from_value::<porchr_proto::rpc::AgentStatus>(n.params) {
+                if let Some((s, p)) = self.state.agents.update(s) {
+                    self.warn_agent(&s, p);
+                }
             }
             return vec![];
         }
@@ -1167,6 +1203,20 @@ impl App {
                         }
                     }
                 }
+                return Flow::Continue;
+            }
+            // 에이전트 로그인 다시 보기 (모델 창을 열었는데 로그인 안 됨): 뒤에서 (코어가 그 CLI에 묻는다). 바뀐 상태는 `agents.changed`로도 온다
+            Effect::Fetch { name, args, id } if name == "agent_check" && self.state.connected => {
+                let agent = args.get("agent").and_then(|v| v.as_str()).map(String::from).unwrap_or_else(|| self.state.login_agent());
+                let client = self.client.clone();
+                self.background(async move {
+                    let result = match client.call_as::<_, porchr_proto::rpc::AgentStatus>(method::AGENTS_CHECK, porchr_proto::rpc::AgentCheckParams { agent }).await {
+                        Ok(s) => Ok(crate::agents::status_json(&s)),
+                        Err(e) if rpc_code(&e) == Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) => Err(t!("app.agent_check_unsupported").into_owned()),
+                        Err(e) => Err(t!("app.agent_check_failed", error = rpc_message(&e)).into_owned()),
+                    };
+                    Background::Fetched { id, result }
+                });
                 return Flow::Continue;
             }
             Effect::Fetch { name, args, id } => {

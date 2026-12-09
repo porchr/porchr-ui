@@ -314,3 +314,81 @@ fn pinned_versions_show_when_there_are_no_aliases() {
     let scr = t.frame();
     assert!(scr.contains("Opus 4.8") && scr.contains("Sonnet 4.6") && !scr.contains("+ 고정 판") && !scr.contains("맞는 모델이 없다"), "{scr}");
 }
+
+fn agent(found: Option<bool>, login: Option<bool>) -> porchr_proto::rpc::AgentStatus {
+    porchr_proto::rpc::AgentStatus { agent: "claude".into(), command: "claude".into(), found, version: Some("2.1.335".into()), login, login_checked: login.is_some() }
+}
+
+/// 로그인 안 됨이면 창 전체가 로그인 안내 (거르기 줄 없이, 치는 글자·화살표·Tab은 아무것도 하지 않는다). 열 때 코어에 로그인을 다시 묻고,
+/// Enter는 창을 닫고 로그인 (agent.login). 그사이 로그인해 상태가 바뀌면 받은 인자 그대로 목록으로
+#[test]
+fn logged_out_turns_the_window_into_a_login_guide() {
+    let mut st = idle(None);
+    st.agents.set_all(vec![agent(Some(true), Some(false))]);
+    let mut t = T::new(false, None, st);
+    t.st.focus = WinName::INPUT;
+    t.st.input_set("/model sonnet");
+    let e = t.press("<CR>");
+    assert!(e.iter().any(|x| matches!(x, Effect::Fetch { name, args, .. } if name == "agent_check" && args["agent"] == "claude")), "열 때 로그인을 다시 묻는다: {e:?}");
+    let scr = t.frame();
+    assert!(scr.contains("┌ 모델·effort "), "{scr}");
+    assert!(scr.contains("Claude Code에 로그인하지 않았다") && scr.contains("로그인한 뒤에 모델·effort·권한을 고른다"), "{scr}");
+    assert!(scr.contains("Enter  로그인") && scr.contains("셸에서: porchr login"), "{scr}");
+    assert!(scr.contains("로그인을 다시 보는 중…") && scr.contains("Enter 로그인 · Esc 닫기"), "{scr}");
+    assert!(!scr.contains("거르기 › ") && !scr.contains("Sonnet 5.5") && !scr.contains("effort  "), "목록·거르기 줄·effort 줄이 없다: {scr}");
+    let e = t.press("x<Tab><Down>");
+    assert!(spec_set(&e).is_none() && t.frame().contains("Claude Code에 로그인하지 않았다"), "{e:?}");
+    // 코어의 답: 아직 로그인 안 됨 → 다시 보는 중 줄이 빠진다
+    let cb = e.iter().chain(t.effects.iter()).find_map(|x| match x { Effect::Fetch { id, .. } => Some(*id), _ => None });
+    assert!(cb.is_none(), "다시 묻지 않는다");
+    // 그사이 로그인했다 (agents.changed): 받은 인자 그대로 목록 (sonnet에 커서)
+    t.st.agents.update(agent(Some(true), Some(true)));
+    let scr = t.frame();
+    assert!(scr.contains("❯ Sonnet 5.5") && scr.contains("거르기 › ") && !scr.contains("로그인하지 않았다"), "목록으로: {scr}");
+    // 다시 로그인 안 됨: Enter는 닫고 로그인
+    t.st.agents.update(agent(Some(true), Some(false)));
+    let scr = t.frame();
+    assert!(scr.contains("Claude Code에 로그인하지 않았다") && !scr.contains("로그인을 다시 보는 중…"), "{scr}");
+    assert!(!t.effects.iter().any(|x| matches!(x, Effect::Fetch { .. })), "상태가 바뀌어 다시 열 때는 다시 묻지 않는다: {:?}", t.effects);
+    let e = t.press("<CR>");
+    assert!(e.iter().any(|x| matches!(x, Effect::AgentLogin { agent } if agent == "claude")), "{e:?}");
+    assert!(!t.frame().contains("┌ 모델·effort "), "닫힌다");
+}
+
+/// porchr-nvim 조작: 로그인 키 이름을 보이고 q로 닫는다. 코어 답이 오면 다시 보는 중 줄이 빠지고, 묻지 못했으면 그 글
+#[test]
+fn login_guide_with_nvim_keys_and_check_answer() {
+    let mut st = idle(None);
+    st.agents.set_all(vec![agent(Some(true), Some(false))]);
+    let mut t = T::new(true, None, st);
+    let e = t.run("session.spec");
+    let id = e.iter().find_map(|x| match x { Effect::Fetch { name, id, .. } if name == "agent_check" => Some(*id), _ => None }).expect("다시 묻는다");
+    let scr = t.frame();
+    assert!(scr.contains("Enter  로그인 (<leader>al)") && scr.contains("Enter 로그인 · q 닫기"), "{scr}");
+    t.h.callback(id, false, Some(serde_json::json!("에이전트 로그인을 다시 보지 못했다: 시험")), &mut t.st);
+    let scr = t.frame();
+    assert!(!scr.contains("로그인을 다시 보는 중…") && scr.contains("에이전트 로그인을 다시 보지 못했다: 시험"), "{scr}");
+    assert!(t.press("hlH").iter().all(|x| !matches!(x, Effect::SpecSet { .. })));
+    assert!(t.frame().contains("Claude Code에 로그인하지 않았다"), "h l H는 아무것도 하지 않는다");
+    t.press("q");
+    assert!(!t.frame().contains("┌ 모델·effort "), "q로 닫는다");
+}
+
+/// CLI를 찾지 못했으면 창 전체가 그 안내 (로그인보다 먼저). 다시 묻지 않고 Enter는 닫기만. 상태를 모르면 지금처럼 목록
+#[test]
+fn missing_cli_guide_and_unknown_status_keeps_the_list() {
+    let mut st = idle(None);
+    st.agents.set_all(vec![porchr_proto::rpc::AgentStatus { command: "/opt/x/claude".into(), ..agent(Some(false), Some(false)) }]);
+    let mut t = T::new(false, None, st);
+    let e = t.run("session.spec");
+    assert!(!e.iter().any(|x| matches!(x, Effect::Fetch { .. })), "찾지 못함은 다시 묻지 않는다: {e:?}");
+    let scr = t.frame();
+    assert!(scr.contains("Claude Code(/opt/x/claude)를 찾지 못했다") && scr.contains("설치했는지, 코어의 PATH에 있는지 확인"), "{scr}");
+    assert!(!scr.contains("로그인하지 않았다") && scr.contains("Esc 닫기"), "{scr}");
+    let e = t.press("<CR>");
+    assert!(!e.iter().any(|x| matches!(x, Effect::AgentLogin { .. })) && !t.frame().contains("┌ 모델·effort "), "닫기만: {e:?}");
+    // 모름 (확인 전, 옛 코어): 목록
+    t.st.agents.set_all(vec![agent(None, None)]);
+    t.run("session.spec");
+    assert!(t.frame().contains("❯ Default (recommended)"), "{}", t.frame());
+}

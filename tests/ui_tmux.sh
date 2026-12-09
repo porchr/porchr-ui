@@ -52,6 +52,7 @@
 #       화면 배경(porchr#36: 플러그인 화면 배경의 닻·창 글은 그대로·치우기, 설정 파일 [ui.background]가 플러그인을 이긴다·설정만으로도, 모르는 값은 알림)
 #       Claude Code 로그인(porchr#6: Space al·Ctrl+X L로 화면을 넘겨 porchr login, Enter로 돌아오기, 0이 아니면 알림)
 #       링크 칸 클릭(porchr#37: Ctrl+클릭으로 링크 글·(주소)·표 안·두 줄 링크·플러그인 조각 link를 연다, 두 번 누르기·끌기·덮인 칸·click 조각은 아니다, porchr#38 gx는 링크 글 위에서도)
+#       에이전트 CLI 상태(porchr#43: 로그인 안 됨이면 붙을 때 주의 알림·모델 창 로그인 안내·Enter로 porchr login 뒤 목록, claude를 찾지 못하면 주의 알림·모델 창 안내·띄우지 못한 글)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -4838,6 +4839,60 @@ text "0wlgx"
 uq_opened 7 "https://example.com/input" || fail "gx: 입력창 [글](주소)의 글 위: $(tail -1 "$UQ_LOG")"
 pass "gx: 대화 창 표 안 링크 글·입력창 [글](주소)의 글 위에서도 그 주소 (porchr#38)"
 text "ggdG"; keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (링크 칸 클릭)"
+"$BIN" stop > /dev/null
+
+
+# --- 에이전트 CLI 상태 (porchr#43): 코어가 뜰 때 뒤에서 claude 판·로그인을 보고, 로그인했으면 세션 없이 모델 목록을 받아 둔다. 가짜 claude는
+#     PORCHR_FAKE_LOGGED_OUT_FILE이 있으면 로그인 안 됨이고 auth login이 성공하면 그 파일을 지운다. 로그인 안 됨이면 붙을 때 오른쪽 위 주의 알림,
+#     모델 창은 창 전체가 로그인 안내이고 Enter로 porchr login (성공하면 porchr login이 코어에 다시 보게 해 목록이 온다). claude를 찾지 못하면
+#     주의 알림·모델 창 안내, 세션을 띄우지 못한 글도 같은 뜻 ---
+ag_last_is() { for _ in $(seq 1 100); do screen | grep -v '^ *$' | tail -1 | grep -q -- "$1" && return 0; sleep 0.1; done; return 1; }
+printf "$KO" > "$PORCHR_CONFIG"
+# 코어를 이 장면의 환경(로그아웃)으로 새로 띄운다 (앞 장면의 코어가 떠 있으면 그 코어의 확인 결과다)
+"$BIN" stop > /dev/null 2>&1 || true
+AG_OUT="$TMP/fake-logged-out"; : > "$AG_OUT"
+rm -f "$PORCHR_STATE_DIR/models.json"
+export PORCHR_FAKE_LOGGED_OUT_FILE="$AG_OUT" PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+AGS="$("$BIN" new --cwd "$SANDBOX")"
+ui "$AGS" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (에이전트 상태)"
+wait_for "Claude Code에 로그인하지 않았다" || fail "로그인 안 됨이면 붙을 때 주의 알림"
+keys Space; text "bm"
+wait_for "Enter  로그인 (" || fail "모델 창은 창 전체가 로그인 안내"
+has "셸에서: porchr login" || fail "셸에서 로그인하는 명령"
+has "거르기 › " && fail "로그인 안내에는 거르기 줄이 없다"
+has "Opus" && fail "로그인 안내에는 목록이 없다"
+pass "에이전트 상태: 로그인 안 됨이면 붙을 때 주의 알림, 모델 창은 로그인 안내 (로그인 키·porchr login)"
+keys Enter
+ag_last_is "FAKE-LOGIN \[\]" || fail "모델 창 Enter로 porchr login"
+text "ok"; keys Enter
+ag_last_is "Enter를 누르면 porchr-ui로 돌아간다" || fail "로그인이 끝나면 Enter를 기다린다"
+keys Enter
+wait_for "입력 · NORMAL" || fail "로그인에서 돌아온다"
+[ -e "$AG_OUT" ] && fail "가짜 claude 로그인이 로그아웃 파일을 지워야 한다"
+for _ in $(seq 1 50); do [ -s "$PORCHR_STATE_DIR/models.json" ] && break; sleep 0.1; done
+keys Space; text "bm"
+wait_for "│ Claude " || fail "로그인하면 porchr login이 코어에 다시 보게 해 세션 없이 받은 목록이 모델 창에"
+has "Enter  로그인 (" && fail "로그인했으면 안내가 아니다"
+grep -q '"login": *true' "$PORCHR_STATE_DIR/models.json" || fail "models.json에 로그인: $(cat "$PORCHR_STATE_DIR/models.json")"
+pass "에이전트 상태: Enter로 porchr login, 성공하면 코어가 로그인을 다시 보고 세션 없이 받은 목록이 모델 창에"
+keys q; sleep 0.2
+keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (에이전트 상태)"
+"$BIN" stop > /dev/null
+unset PORCHR_FAKE_LOGGED_OUT_FILE
+# claude를 찾지 못함: 코어가 띄우는 claude가 PATH에 없다 (코어를 그 환경으로 띄운다)
+AGM="$(PORCHR_CLAUDE_BIN=no-such-claude "$BIN" new --cwd "$SANDBOX")"
+ui "$AGM" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (claude 없음)"
+wait_for "no-such-claude)를 찾지 못했다" || fail "claude를 찾지 못하면 붙을 때 주의 알림"
+keys Space; text "bm"
+wait_for "설치했는지, 코어의 PATH에 있는지 확인" || fail "모델 창은 창 전체가 claude 없음 안내"
+has "Enter  로그인" && fail "찾지 못함은 로그인 안내가 아니다"
+keys q; sleep 0.2
+keys i; text "안녕"; keys Enter
+wait_for "no-such-claude.*를 찾지 못했다" || fail "세션을 띄우지 못한 글도 claude를 찾지 못했다고"
+pass "에이전트 상태: claude를 찾지 못하면 붙을 때 주의 알림, 모델 창 안내, 세션을 띄우지 못한 글도 같은 뜻"
+keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (claude 없음)"
 "$BIN" stop > /dev/null
 
 UI_TMUX_PASSED=1
