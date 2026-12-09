@@ -203,8 +203,16 @@ fn stamp_images(f: &mut Frame, s: &mut UiState, win: WinName, inner: Rect) {
         let above = p.z >= 0;
         let id = match (mode, above) {
             (Mode::Tmux, true) => {
-                let reshape = (p.fit != crate::graphics::Fit::Contain).then_some(fit.src);
-                s.gfx.lock().map(|mut g| g.tmux_id(p.pic.uid, fit.cols, fit.rows, reshape)).unwrap_or(0)
+                // fill·cover는 상자 비율로 잘라 늘여 보낸다. contain도 상자 픽셀보다 큰 그림은 비율을 지켜 상자 안으로 줄여 보낸다 (늘이지 않는다):
+                // passthrough가 짧을수록 tmux가 넘친 출력을 버릴 때 덜 잃는다 (graphics.rs 모듈 설명)
+                let (cw, ch) = if cell.0 == 0 || cell.1 == 0 { crate::graphics::DEFAULT_CELL } else { cell };
+                let big = p.pic.width > fit.cols as u32 * cw as u32 || p.pic.height > fit.rows as u32 * ch as u32;
+                let shape = match p.fit {
+                    crate::graphics::Fit::Contain if big => crate::graphics::Shape::Shrink,
+                    crate::graphics::Fit::Contain => crate::graphics::Shape::Whole,
+                    _ => crate::graphics::Shape::Cut(fit.src),
+                };
+                s.gfx.lock().map(|mut g| g.tmux_id(p.pic.uid, fit.cols, fit.rows, shape)).unwrap_or(0)
             }
             // tmux 안 글 아래 그림: 그림 전체를 보내고 보이는 직사각형마다 잘라 닻에 놓는다 (`publish_images`가 닻 칸을 고른다)
             (Mode::Tmux, false) if under => s.gfx.lock().map(|mut g| g.tmux_under_id(p.pic.uid)).unwrap_or(0),
@@ -461,6 +469,10 @@ fn publish_images(buf: &mut ratatui::buffer::Buffer, s: &mut UiState) {
     // tmux 안에서 이 패인이 숨어 있어 그림 자료를 못 보냈다: 1초 뒤에 다시 그려 다시 본다
     if g.has_unsent() {
         let at = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        s.anim_due = Some(s.anim_due.map_or(at, |d| d.min(at)));
+    }
+    // tmux 안에서 그림 명령을 보냈다: 때가 되면 다시 그려 tmux가 버린 양을 본다 (graphics.rs `check_discarded`)
+    if let Some(at) = g.discard_due() {
         s.anim_due = Some(s.anim_due.map_or(at, |d| d.min(at)));
     }
 }

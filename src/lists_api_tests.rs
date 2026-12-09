@@ -9,6 +9,10 @@ const PLUGIN: &str = r#"
   porchr.keymap.set("n", "a", function() end, { win = "tree", desc = "트리 키 A" })
   porchr.keymap.set("n", "b", function() end, { win = "tree", desc = "숨긴 트리 키", hidden = true })
   porchr.keymap.set("n", "c", function() end, { win = "board", desc = "보드 키" })
+  -- 한글 상태용 자모 키 (떠 있는 창 키는 엔진의 한글 키 바꾸기를 거치지 않아 플러그인이 따로 묶는다): 목록·도움말에는 보이지 않는다
+  porchr.keymap.set("n", "ㅁ", function() end, { win = "tree", desc = "트리 키 A" })
+  porchr.keymap.set("n", "<C-ㅜ>", "input.toggle", { desc = "입력창 켜고 끄기" })
+  porchr.keymap.set("n", "<leader>ㅡ", "my.thing")
   porchr.action.register("my.thing", function() end, { desc = "내 동작" })
   porchr.keymap.set("n", "<leader>m", "my.thing")
   -- 엔진 동작을 부르고 돌려준 값·오류를 적는다
@@ -51,6 +55,19 @@ fn keymap_list_and_window_keys() {
     "#);
     assert_eq!(win, "트리: a 트리 키 A", "그 창에만 묶인 키, 숨긴 것 빼고");
     assert_eq!(eval(&h, &st, r#"local w = porchr.keymap.list({ win = "없는 창" }); return w.label .. ":" .. #w.items"#), "없는 창:0", "모르는 창은 그 이름, 키 없음");
+    // 한글 자모가 든 키는 목록·창 도움말·바닥 안내에 없다 (키는 그대로 먹는다)
+    let jamo = eval(&h, &st, r#"
+        local out = {}
+        for _, it in ipairs(porchr.keymap.list().items) do
+          if it.keys:find("ㅁ") or it.keys:find("ㅜ") or it.keys:find("ㅡ") then out[#out + 1] = it.keys end
+        end
+        for _, it in ipairs(porchr.keymap.list({ win = "tree" }).items) do
+          if it.keys:find("ㅁ") then out[#out + 1] = it.keys end
+        end
+        return table.concat(out, ",")
+    "#);
+    assert_eq!(jamo, "", "자모 키 줄은 빠진다");
+    assert!(h.hints(WinName::TREE).iter().all(|l| !l.contains('ㅁ') && !l.contains('ㅜ') && !l.contains('ㅡ')), "바닥 안내에도 없다: {:?}", h.hints(WinName::TREE));
 }
 
 /// 흐름: 단계·넘기기 상태·보고 파일 자리, 보고 파일 글 (없으면 nil, 읽지 못하면 nil과 까닭). 흐름이 바뀌면 on_ui("flows")
