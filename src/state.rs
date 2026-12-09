@@ -242,6 +242,8 @@ pub struct UiState {
     pub compat: Option<CompatWarning>,
     /// 에이전트마다 가장 최근 구독 사용량 (`usage.get`·`usage.changed`). 세션과 상관없다
     pub usage: crate::usage::Usage,
+    /// 에이전트 CLI의 상태 (`agents.get`·`agents.changed`, `porchr.agents()`)
+    pub agents: crate::agents::Agents,
     /// 도는 코어와 깐 porchr의 버전이 다르다 (업그레이드는 도는 코어를 건드리지 않는다). 진행 줄에 늘 보인다 (`porchr.status().core_gap`)
     pub core_gap: Option<porchr_client::VersionGap>,
     /// 답 창으로 옮기기 전의 영역. 답하고 나면 여기로 돌아간다
@@ -462,6 +464,7 @@ impl UiState {
             connected: true,
             compat: None,
             usage: Default::default(),
+            agents: Default::default(),
             core_gap: None,
             prev_focus: WinName::INPUT,
             ask: None,
@@ -697,7 +700,7 @@ impl UiState {
     }
 
     /// `agent.login`이 로그인할 에이전트: 지금 세션의 에이전트 (세션 목록에 아직 없으면 claude)
-    fn login_agent(&self) -> String {
+    pub(crate) fn login_agent(&self) -> String {
         self.sessions.get(&self.session_id).map(|i| i.agent.clone()).unwrap_or_else(|| "claude".into())
     }
 

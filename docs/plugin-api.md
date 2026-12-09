@@ -569,6 +569,7 @@ UI changes. An unknown kind is an error. Each loop, right before drawing: the la
 | `sessions` | The session list changes, a session ended a turn, or a new answer wait appeared | `ended = { {session_id, state = "idle"·"exited"} }` (sessions that left a turn since the last call; not those already idle when porchr-ui attached), `waits = { {session_id, request_id, kind = "permission"·"plan"·"held"·"question", text} }` (new waits since the last call) |
 | `status` | `porchr.status()` changes (during a turn every second) | |
 | `usage` | `porchr.usage()` changes | |
+| `agents` | `porchr.agents()` changes | |
 | `search` | The last `/` search result changes (`state().search`) | |
 | `flows` | `porchr.flows()` changes | |
 | `asks` | Waiting requests, the viewed session or a flow gate's report file change | |
@@ -579,7 +580,7 @@ UI changes. An unknown kind is an error. Each loop, right before drawing: the la
 | `board` | The board, its read error, or the turn of an item's message changes | |
 | `notify` | New notifications | `new = { {id, level, msg, ttl_ms, age_ms} }` (since the last call; the first call includes earlier ones) |
 
-Order within a loop: resize, session, win, mode, focus, keys, cursor, scroll, sessions, status, usage, flows, search, asks, completion, cmdline, setup, confirm, board, notify.
+Order within a loop: resize, session, win, mode, focus, keys, cursor, scroll, sessions, status, usage, agents, flows, search, asks, completion, cmdline, setup, confirm, board, notify.
 
 While past events are replayed (a session just opened), `mode`, `focus` and `asks` are not reported (once afterwards with the final state); the others are. `on_ui` isn't called while `$EDITOR` runs. A `notify` handler that raises an error is removed after one notice (porchr-ui then shows notifications itself).
 
@@ -633,6 +634,10 @@ The viewed session's state, for status lines: `session_id`, `agent`, `cwd`, `sta
 
 Agent name → the latest subscription usage the core collected from all sessions: `{ agent, ts (ms), windows = { {name, utilization, resets_at, status} }, overage_status, overage_disabled_reason, using_overage, session_id, source = "event"·"get_usage" }`. `windows` are in the order received.
 
+### `porchr.agents()`
+
+Agent name → the agent CLI's status: `{ agent, command, found, version, login }`. The core checks it in the background when it starts (Claude Code: `claude --version`, `claude auth status`). `command` is the executable the core starts (a name or a path), `found = false` means it couldn't be found or run, `version` is the CLI version, `login = false` means not logged in (an API key, Bedrock or Vertex is never `false`). Unknown fields are nil (before the check; an empty table with an older core). porchr-ui shows a warning at the top right once when the CLI is missing or not logged in. To check the login again: `porchr.fetch("agent_check")`
+
 ### Sessions, board, commands, flows
 
 | Function | Returns |
@@ -672,6 +677,7 @@ Asks the core in the background. The callback is required. When it can't ask, `o
 | `search` | `{ query, cwd? }` | `{ hits = { {session_id, seq, kind, ts, cwd, title, parent_tool_call_id, board_item_id, snippet, matches = { {start, end} }} }, more, indexing }`. `kind`: `user`·`agent`·`thought`·`tool`·`ask`·`board`·`output`·`message`·`unknown`; `matches` are character offsets in `snippet` (0-based, end excluded); `cwd` limits it to that folder and below |
 | `agent_sessions` | `{ agent? }` | `{ sessions = { {agent_session_id, cwd, title, first_prompt, git_branch, created_ts, modified_ts, porchr_session_id, open = {pid, kind, entrypoint, cwd, text}} }, skipped, unreadable, unsupported }`, newest first |
 | `prompt_history` | `{ scope?, query?, limit? }` | Messages the user sent `{ items = { {session_id, seq, ts, text, cwd, title} }, more, indexing }`: the viewed session's messages (newest first), then the other sessions' (newest first), each text once. `scope` is `"session"` (the viewed session only), `"folder"` (default: sessions in the same folder as the viewed one) or `"all"`; `query` means the same as in `search` (space-separated words must all appear); `limit` defaults to 100, at most 1000. `text` is the message as sent (line breaks too). Messages from other sessions or agents and the text porchr sends to continue after a usage limit are not in it |
+| `agent_check` | `{ agent? }` (default: the viewed session's agent) | The agent's status after the core checked its login again (the same shape as one entry of `porchr.agents()`). If it is logged in, the core fetches the model list without a session (not waited for: a changed status comes as `on_ui("agents")`, a changed list as `available_models` in the sessions) |
 
 ## Claims and what porchr-ui guards
 

@@ -7,6 +7,7 @@ rust_i18n::i18n!("locales", fallback = "en");
 #[macro_use]
 extern crate rust_i18n;
 
+mod agents;
 mod app;
 mod background;
 mod ask;
@@ -275,6 +276,8 @@ async fn main() -> Result<()> {
     app.load_flows().await;
     app.load_folder_order().await;
     app.load_usage().await;
+    // 에이전트 CLI 상태 (찾음·로그인): 문제가 있으면 주의 알림을 한 번
+    app.load_agents().await;
     // 처음 실행 창: 답도 설정 파일 값도 없으면 띄운다
     app.load_setup(true, false).await;
 

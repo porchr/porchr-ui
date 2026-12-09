@@ -284,7 +284,7 @@ fn missing_arg(name: &str, args: &serde_json::Value) -> Option<String> {
     }).map(|(k, _)| k.clone())
 }
 /// `porchr.fetch`의 이름 (엔진이 정한다. 옮기는 단계마다 늘린다)
-pub const FETCH_NAMES: &[&str] = &["sessions", "board", "search", "agent_sessions", "prompt_history"];
+pub const FETCH_NAMES: &[&str] = &["sessions", "board", "search", "agent_sessions", "prompt_history", "agent_check"];
 
 /// 읽다가 오류가 난 플러그인 (그것만 되돌렸다)
 pub struct LoadFail {
@@ -482,6 +482,8 @@ pub struct PluginHost {
     /// `on_ui("status")`·`on_ui("usage")`·`on_ui("search")`에 마지막으로 알린 상태 묶음·사용량·찾은 결과의 지문
     ui_status: Option<u64>,
     ui_usage: Option<u64>,
+    /// `on_ui("agents")`에 마지막으로 알린 에이전트 상태 지문
+    ui_agents: Option<u64>,
     /// `on_ui("flows")`에 마지막으로 알린 흐름 목록 지문, `porchr.flows()`에 넣은 지문
     ui_flows: Option<u64>,
     pushed_flows: RefCell<Option<u64>>,
@@ -505,7 +507,7 @@ pub struct PluginHost {
 
 /// `porchr.on_ui`가 받는 종류
 const UI_KINDS: &[&str] =
-    &["mode", "focus", "keys", "win", "cursor", "scroll", "resize", "session", "sessions", "board", "status", "usage", "search", "asks", "confirm", "setup", "notify", "completion", "cmdline", "flows"];
+    &["mode", "focus", "keys", "win", "cursor", "scroll", "resize", "session", "sessions", "board", "status", "usage", "agents", "search", "asks", "confirm", "setup", "notify", "completion", "cmdline", "flows"];
 
 /// 세션 하나의 표 (`porchr.sessions()`와 `porchr.fetch("sessions")`가 같은 모양, Lua식 snake_case)
 pub fn session_json(i: &porchr_proto::SessionInfo, st: &UiState) -> serde_json::Value {
@@ -883,6 +885,7 @@ impl PluginHost {
             ui_board: None,
             ui_status: None,
             ui_usage: None,
+            ui_agents: None,
             ui_flows: None,
             pushed_flows: RefCell::new(None),
             modal_seen: RefCell::new(std::collections::HashSet::new()),
@@ -2421,6 +2424,10 @@ impl PluginHost {
             if let Ok(v) = self.to_lua(&crate::status_api::usage(st)) {
                 let _ = p.set("_usage", v);
             }
+            // porchr.agents(): 에이전트 CLI 상태 (agents.rs)
+            if let Ok(v) = self.to_lua(&crate::agents::agents_json(&st.agents)) {
+                let _ = p.set("_agents", v);
+            }
             // porchr.asks(): 기다리는 요청 (ask_api.rs). 요청 목록·흐름 문의 보고 파일 글이 바뀌었을 때만 다시 만든다
             let fp = crate::ask_api::fingerprint(st);
             if *self.pushed_asks.borrow() != Some(fp) {
@@ -2729,6 +2736,13 @@ impl PluginHost {
             let fp = crate::status_api::fingerprint(&json!([crate::status_api::usage(st), st.usage.unsupported]));
             if self.ui_usage.replace(fp) != Some(fp) {
                 events.push(("usage", json!({ "kind": "usage" })));
+            }
+        }
+        // 에이전트 CLI 상태 (모델 창의 로그인·CLI 없음 안내)
+        if wants("agents") {
+            let fp = crate::status_api::fingerprint(&crate::agents::agents_json(&st.agents));
+            if self.ui_agents.replace(fp) != Some(fp) {
+                events.push(("agents", json!({ "kind": "agents" })));
             }
         }
         // 흐름 목록 (흐름 보기 창): 단계·넘기기 상태·보고 파일 자리가 바뀌면
@@ -3753,6 +3767,8 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     // 지금 세션의 상태 묶음, 에이전트마다 구독 사용량 (status_api.rs)
     porchr.set("status", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_status"))?)?;
     porchr.set("usage", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_usage"))?)?;
+    // 에이전트 CLI 상태: 이름 → { agent, command, found, version, login } (agents.rs)
+    porchr.set("agents", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_agents"))?)?;
     // 대화 글 읽기: turn_of(seq) → 몇 번째 턴(1부터, 첫 턴 앞이거나 아직 받지 않은 seq면 0), current_block() → {seq, text, kind} | nil,
     // jump(seq, session?)·peek(seq): 그 블록으로(다른 세션이면 그 세션의 그 메시지로) / 미리 보기 (보드 창 Enter·p와 같다. goto는 Lua 예약어라 jump)
     let transcript = lua.create_table()?;
@@ -6111,6 +6127,45 @@ error('x')
     }
 
     #[test]
+    fn agents_status_and_check() {
+        // 에이전트 CLI 상태: porchr.agents()는 이름 → 상태 (모르면 nil 칸), on_ui("agents")는 바뀔 때만,
+        // porchr.fetch("agent_check")는 코어에 묻는 일 (인자를 주지 않으면 지금 세션의 에이전트는 엔진이 채운다)
+        let mut h = plugin_src(r##"
+            AG = 0
+            porchr.on_ui("agents", function() AG = AG + 1 end)
+            function READ()
+                local a = porchr.agents().claude
+                AGENT = a and (tostring(a.command) .. "|" .. tostring(a.found) .. "|" .. tostring(a.version) .. "|" .. tostring(a.login)) or "nil"
+            end
+            porchr.mode.define("n", {})
+            porchr.keymap.set("n", "x", function() porchr.fetch("agent_check", nil, function(ok, v) CHECKED = ok end) end)
+        "##).unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        let _ = h.fire_ui(&mut st, TEST_SCREEN);
+        let g = |h: &PluginHost, n: &str| h.lua.globals().get::<i64>(n).unwrap();
+        let gs = |h: &PluginHost, n: &str| h.lua.globals().get::<String>(n).unwrap();
+        h.lua.globals().get::<Function>("READ").unwrap().call::<()>(()).unwrap();
+        assert_eq!(gs(&h, "AGENT"), "nil", "받기 전에는 없다");
+        let s = |found, login| porchr_proto::rpc::AgentStatus { agent: "claude".into(), command: "claude".into(), found, version: None, login };
+        let warn = st.agents.set_all(vec![s(None, Some(false))]);
+        assert_eq!(warn.len(), 1, "지난번 로그인 안 됨도 붙을 때 알린다");
+        h.push_state(&mut st);
+        let _ = h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!(g(&h, "AG"), 2, "바뀌면");
+        let _ = h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!(g(&h, "AG"), 2, "바뀌지 않으면 부르지 않는다");
+        h.lua.globals().get::<Function>("READ").unwrap().call::<()>(()).unwrap();
+        assert_eq!(gs(&h, "AGENT"), "claude|nil|nil|false");
+        assert!(st.agents.update(porchr_proto::rpc::AgentStatus { version: Some("2.1.335".into()), ..s(Some(true), Some(true)) }).is_none());
+        h.push_state(&mut st);
+        h.lua.globals().get::<Function>("READ").unwrap().call::<()>(()).unwrap();
+        assert_eq!(gs(&h, "AGENT"), "claude|true|2.1.335|true");
+        let e = press(&mut h, &mut st, "x");
+        assert!(matches!(e.as_slice(), [Effect::Fetch { name, args, .. }] if name == "agent_check" && args.is_null()), "{e:?}");
+    }
+
+    #[test]
     fn read_apis_for_tree_and_board() {
         // 트리·보드가 쓰는 읽기: sessions() 칸, state().launch_cwd, transcript.*, register.set,
         // on_ui("sessions")·on_ui("board")
@@ -6315,6 +6370,7 @@ error('x')
                     },
                     porchr_proto::AgentModel { value: "x".into(), display_name: None, description: None, resolved_model: None, supports_effort: Some(false), effort_levels: vec![] },
                 ],
+                login: None,
             }),
         };
         st.apply_event(&serde_json::from_value(serde_json::to_value(&ev).unwrap()).unwrap());
