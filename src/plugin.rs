@@ -6147,7 +6147,7 @@ error('x')
         let gs = |h: &PluginHost, n: &str| h.lua.globals().get::<String>(n).unwrap();
         h.lua.globals().get::<Function>("READ").unwrap().call::<()>(()).unwrap();
         assert_eq!(gs(&h, "AGENT"), "nil", "받기 전에는 없다");
-        let s = |found, login| porchr_proto::rpc::AgentStatus { agent: "claude".into(), command: "claude".into(), found, version: None, login };
+        let s = |found, login: Option<bool>| porchr_proto::rpc::AgentStatus { agent: "claude".into(), command: "claude".into(), found, version: None, login, login_checked: login.is_some() };
         let warn = st.agents.set_all(vec![s(None, Some(false))]);
         assert_eq!(warn.len(), 1, "지난번 로그인 안 됨도 붙을 때 알린다");
         h.push_state(&mut st);

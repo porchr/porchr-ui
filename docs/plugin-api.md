@@ -636,7 +636,7 @@ Agent name → the latest subscription usage the core collected from all session
 
 ### `porchr.agents()`
 
-Agent name → the agent CLI's status: `{ agent, command, found, version, login }`. The core checks it in the background when it starts (Claude Code: `claude --version`, `claude auth status`). `command` is the executable the core starts (a name or a path), `found = false` means it couldn't be found or run, `version` is the CLI version, `login = false` means not logged in (an API key, Bedrock or Vertex is never `false`). Unknown fields are nil (before the check; an empty table with an older core). porchr-ui shows a warning at the top right once when the CLI is missing or not logged in. To check the login again: `porchr.fetch("agent_check")`
+Agent name → the agent CLI's status: `{ agent, command, found, version, login, login_checked }`. The core checks it in the background when it starts (Claude Code: `claude --version`, `claude auth status`). `command` is the executable the core starts (a name or a path), `found = false` means it couldn't be found or run, `version` is the CLI version, `login = false` means not logged in (an API key, Bedrock or Vertex is never `false`), `login_checked` tells whether `login` was seen since this core started (false: the core just started and it is the value the previous core wrote down). Unknown fields are nil (before the check; an empty table with an older core). porchr-ui shows a warning at the top right once when the CLI is missing or not logged in (as seen by this core). To check the login again: `porchr.fetch("agent_check")`
 
 ### Sessions, board, commands, flows
 

@@ -316,7 +316,7 @@ fn pinned_versions_show_when_there_are_no_aliases() {
 }
 
 fn agent(found: Option<bool>, login: Option<bool>) -> porchr_proto::rpc::AgentStatus {
-    porchr_proto::rpc::AgentStatus { agent: "claude".into(), command: "claude".into(), found, version: Some("2.1.335".into()), login }
+    porchr_proto::rpc::AgentStatus { agent: "claude".into(), command: "claude".into(), found, version: Some("2.1.335".into()), login, login_checked: login.is_some() }
 }
 
 /// 로그인 안 됨이면 창 전체가 로그인 안내 (거르기 줄 없이, 치는 글자·화살표·Tab은 아무것도 하지 않는다). 열 때 코어에 로그인을 다시 묻고,

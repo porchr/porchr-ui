@@ -636,7 +636,7 @@ UI의 사본:
 
 ### `porchr.agents()`
 
-에이전트 이름 → 에이전트 CLI의 상태: `{ agent, command, found, version, login }`. 코어가 뜰 때 뒤에서 확인한다 (Claude Code: `claude --version`, `claude auth status`). `command`는 코어가 띄우는 실행 파일 (이름이나 경로), `found = false`는 찾지 못했거나 실행하지 못했다, `version`은 CLI 판, `login = false`는 로그인하지 않았다 (API 키·Bedrock·Vertex는 `false`가 아니다). 모르는 칸은 nil (확인 전, 옛 코어면 빈 표). 찾지 못함·로그인 안 됨은 porchr-ui가 오른쪽 위에 주의 알림을 한 번 띄운다. 로그인을 다시 보려면 `porchr.fetch("agent_check")`
+에이전트 이름 → 에이전트 CLI의 상태: `{ agent, command, found, version, login, login_checked }`. 코어가 뜰 때 뒤에서 확인한다 (Claude Code: `claude --version`, `claude auth status`). `command`는 코어가 띄우는 실행 파일 (이름이나 경로), `found = false`는 찾지 못했거나 실행하지 못했다, `version`은 CLI 판, `login = false`는 로그인하지 않았다 (API 키·Bedrock·Vertex는 `false`가 아니다), `login_checked`는 `login`이 이 코어가 뜬 뒤 본 값인가 (false면 코어가 막 떠 지난번 코어가 적어 둔 값이다). 모르는 칸은 nil (확인 전, 옛 코어면 빈 표). 찾지 못함·로그인 안 됨(이 코어가 본 것)은 porchr-ui가 오른쪽 위에 주의 알림을 한 번 띄운다. 로그인을 다시 보려면 `porchr.fetch("agent_check")`
 
 ### 세션·보드·명령·흐름
 

@@ -2,7 +2,8 @@
 //! `porchr.agents()`로 읽는다 (porchr-code 모델 창: 로그인 안 됨·CLI 없음이면 창 전체를 안내로)
 //!
 //! - 사용자가 할 일이 있는 것(CLI를 찾지 못함, 로그인 안 됨)은 엔진이 오른쪽 위에 주의 알림을 한 번 띄운다: 붙을 때 이미 그렇거나,
-//!   붙은 뒤 확인이 끝나 그렇게 됐을 때. 같은 문제는 다시 알리지 않는다 (풀렸다가 다시 생기면 알린다)
+//!   붙은 뒤 확인이 끝나 그렇게 됐을 때. 같은 문제는 다시 알리지 않는다 (풀렸다가 다시 생기면 알린다). 로그인 안 됨은 이 코어가 본
+//!   로그인일 때만 (`login_checked`: 코어가 막 뜬 동안은 지난번 코어가 적어 둔 값이다)
 //! - 옛 코어(`agents.get`을 모른다)면 모두 모름: 모델 창은 지금처럼 목록
 
 use porchr_proto::rpc::AgentStatus;
@@ -22,7 +23,7 @@ pub fn problem(s: &AgentStatus) -> Option<Problem> {
     if s.found == Some(false) {
         return Some(Problem::Missing);
     }
-    (s.login == Some(false)).then_some(Problem::LoggedOut)
+    (s.login == Some(false) && s.login_checked).then_some(Problem::LoggedOut)
 }
 
 /// 코어에서 받은 에이전트 상태
@@ -68,9 +69,9 @@ impl Agents {
     }
 }
 
-/// `porchr.agents()`·`agent_check`의 한 에이전트: `{ agent, command, found, version, login }` (모르면 nil)
+/// `porchr.agents()`·`agent_check`의 한 에이전트: `{ agent, command, found, version, login, login_checked }` (모르면 nil)
 pub fn status_json(s: &AgentStatus) -> Value {
-    json!({ "agent": s.agent, "command": s.command, "found": s.found, "version": s.version, "login": s.login })
+    json!({ "agent": s.agent, "command": s.command, "found": s.found, "version": s.version, "login": s.login, "login_checked": s.login_checked })
 }
 
 /// `porchr.agents()`: 에이전트 이름 → 상태
@@ -83,7 +84,7 @@ mod tests {
     use super::*;
 
     fn st(found: Option<bool>, login: Option<bool>) -> AgentStatus {
-        AgentStatus { agent: "claude".into(), command: "claude".into(), found, version: None, login }
+        AgentStatus { agent: "claude".into(), command: "claude".into(), found, version: None, login, login_checked: login.is_some() }
     }
 
     #[test]
@@ -97,6 +98,11 @@ mod tests {
         assert!(a.update(st(Some(true), Some(true))).is_none());
         assert_eq!(a.update(st(Some(true), Some(false))).map(|w| w.1), Some(Problem::LoggedOut), "풀렸다가 다시 생기면 알린다");
         assert_eq!(problem(&st(Some(false), Some(false))), Some(Problem::Missing), "찾지 못함이 먼저");
+        let stale = AgentStatus { login_checked: false, ..st(None, Some(false)) };
+        assert_eq!(problem(&stale), None, "지난번 코어가 적어 둔 로그인만으로는 알리지 않는다");
+        let mut b = Agents::default();
+        assert!(b.set_all(vec![stale]).is_empty());
+        assert_eq!(b.update(st(Some(true), Some(false))).map(|w| w.1), Some(Problem::LoggedOut), "이 코어가 보면");
     }
 
     #[test]
