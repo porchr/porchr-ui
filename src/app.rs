@@ -146,17 +146,26 @@ pub struct ClipOut {
 }
 
 impl App {
+    /// `info`가 없으면 welcome 상태 (세션 없이 켰다: `launch_cwd`에 첫 글을 보내면 새 세션, porchr#46)
     pub fn new(
         client: Arc<MuxClient>,
         paths: Paths,
-        info: &SessionInfo,
+        info: Option<&SessionInfo>,
+        launch_cwd: &str,
         all: Vec<SessionInfo>,
         new_session_mode: Option<String>,
         mut plugin: Option<PluginHost>,
     ) -> Self {
-        let mut state = UiState::new(info.session_id.clone(), info.cwd.clone(), info.permission_mode.clone());
+        let mut state = match info {
+            Some(info) => {
+                let mut st = UiState::new(info.session_id.clone(), info.cwd.clone(), info.permission_mode.clone());
+                st.transcript.status.state = Some(info.state);
+                st
+            }
+            None => UiState::new(String::new(), launch_cwd.to_string(), None),
+        };
+        state.launch_cwd = Some(launch_cwd.to_string());
         state.sessions_dir = Some(paths.sessions_dir());
-        state.transcript.status.state = Some(info.state);
         state.sessions.set_all(all);
         state.clip_read = Some(crate::clipboard::read);
         let (bg_tx, bg_rx) = mpsc::unbounded_channel();
@@ -879,9 +888,12 @@ impl App {
         // 다시 뜬 코어는 다른 버전일 수 있다
         let compat = Self::hello(&client).await;
         let after = self.state.transcript.last_seq;
-        client
-            .call(method::EVENTS_SUBSCRIBE, SubscribeParams { session_id: self.state.session_id.clone(), after_seq: Some(after) })
-            .await?;
+        // welcome 상태면 받을 세션이 없다
+        if !self.state.welcome() {
+            client
+                .call(method::EVENTS_SUBSCRIBE, SubscribeParams { session_id: self.state.session_id.clone(), after_seq: Some(after) })
+                .await?;
+        }
         // 끊긴 동안 바뀐 세션 목록 (그동안 생긴 답 대기는 알리지 않는다)
         if let Ok(list) = Self::session_list(&client).await {
             self.state.sessions.set_all(list);
@@ -919,6 +931,12 @@ impl App {
     /// 지금 세션의 맥락 보드를 읽는다 (붙을 때, 세션을 바꿀 때, 다시 붙을 때). 옛 코어는 `board.get`을 모른다
     pub async fn load_board(&mut self) {
         let sid = self.state.session_id.clone();
+        // welcome 상태: 보드가 없다
+        if sid.is_empty() {
+            self.state.board = None;
+            self.state.board_err = None;
+            return;
+        }
         match self.client.call_as::<_, BoardResult>(method::BOARD_GET, SessionRef { session_id: sid }).await {
             Ok(r) if r.session_id == self.state.session_id => self.state.set_board(r.board),
             Ok(_) => {}
@@ -1096,6 +1114,15 @@ impl App {
         }
         if n.method == notify::SESSIONS_CHANGED {
             if let Ok(info) = serde_json::from_value::<SessionInfo>(n.params) {
+                // `porchr.opt.buffer_subs`: 처음 보는 sub (에이전트가 띄웠다)는 부모 세션이 목록에 있는 탭에 넣는다 (보이지는 않는다, porchr#46).
+                // 사용자가 띄운 sub는 그리로 가며 목록에 든다
+                if self.state.buffer_subs && self.state.sessions.get(&info.session_id).is_none() {
+                    if let Some(parent) = info.parent_session_id.as_deref() {
+                        if self.state.tab.list.contains(&crate::splits::Buf::Session(parent.to_string())) {
+                            self.state.tab.list_push(crate::splits::Buf::Session(info.session_id.clone()));
+                        }
+                    }
+                }
                 // 새로 생긴 답 대기(권한 요청·질문)는 sessions.waits에, 턴을 마친 세션은 sessions.ended에 적혀 화면 플러그인이 받는다
                 // (언제·어떤 글로 알릴지는 플러그인: 화면 묶음 porchr-code의 notify)
                 self.state.sessions.update(info);
@@ -1281,6 +1308,23 @@ impl App {
             }
             _ => {}
         }
+        // welcome 상태 (세션이 없다): 첫 글은 띄운 폴더에 새 세션을 만들어 보낸다. 세션에 하는 다른 일은 알리기만
+        if self.state.welcome() {
+            match e {
+                Effect::Prompt(text) => {
+                    if let Err(err) = self.start_from_welcome().await {
+                        self.state.error(t!("app.new_session_failed", error = format!("{err:#}")));
+                        return Flow::Continue;
+                    }
+                    return Box::pin(self.run_effect(Effect::Prompt(text))).await;
+                }
+                ref e if needs_session(e) => {
+                    self.state.notify(t!("canvas.no_session"));
+                    return Flow::Continue;
+                }
+                _ => {}
+            }
+        }
         let sid = self.state.session_id.clone();
         match e {
             Effect::Prompt(text) => {
@@ -1390,7 +1434,8 @@ impl App {
             Effect::LeaveRemoved => {
                 let old = short_id(&self.state.session_id);
                 match self.leave_removed().await {
-                    Ok(to) => self.state.warn(t!("app.left_removed", old = old, to = to)),
+                    Ok(Some(to)) => self.state.warn(t!("app.left_removed", old = old, to = to)),
+                    Ok(None) => self.state.warn(t!("app.left_removed_welcome", old = old)),
                     Err(e) => self.state.error(t!("app.left_removed_failed", old = old, error = format!("{e:#}"))),
                 }
             }
@@ -1409,12 +1454,16 @@ impl App {
                 // 지우는 중인 세션으로는 가지 않는다 (SwitchSession과 같다): 탭은 지금 세션으로 되돌린다
                 if let Some(i) = self.state.sessions.get(&id).filter(|i| i.deleting) {
                     self.state.notify(t!("app.switch_deleting", name = crate::sessions::label(i)));
-                    self.state.tab.show_session(&cur);
+                    if !cur.is_empty() {
+                        self.state.tab.show_session(&cur);
+                    }
                     return Flow::Continue;
                 }
                 if let Err(e) = self.attach_as(&id, Attach::Keep(focus)).await {
                     // 붙지 못했다: 탭은 지금 세션으로 되돌린다
-                    self.state.tab.show_session(&cur);
+                    if !cur.is_empty() {
+                        self.state.tab.show_session(&cur);
+                    }
                     self.state.error(t!("app.switch_failed", error = format!("{e:#}")));
                 }
             }
@@ -1495,7 +1544,7 @@ impl App {
             Effect::FollowFlow(h) => {
                 let old = self.state.session_id.clone();
                 let to = h.to.session_id.clone();
-                match self.attach_as(&to, Attach::Replace(old.clone())).await {
+                match self.attach_as(&to, Attach::Follow(old.clone())).await {
                     Ok(()) => {
                         let hint = self.state.hint(crate::keymap::Action::SessionOther, &t!("app.hint_back"));
                         self.state.notify(t!("app.followed_flow", index = h.to.index, name = h.to.name, new = short_id(&to), old = short_id(&old), hint = hint));
@@ -1700,7 +1749,8 @@ impl App {
         });
         if marked.iter().any(|id| *id == self.state.session_id) {
             match self.leave_removed().await {
-                Ok(to) => self.state.notify(t!("app.deleted_current_moved", to = to)),
+                Ok(Some(to)) => self.state.notify(t!("app.deleted_current_moved", to = to)),
+                Ok(None) => {}
                 Err(e) => self.state.error(t!("app.deleted_move_failed", error = format!("{e:#}"))),
             }
         }
@@ -1725,23 +1775,52 @@ impl App {
         }
     }
 
-    /// 지금 세션이 지워졌다: 바로 전 세션 → 가장 최근 세션 → 같은 폴더에 새 세션. 돌려주는 값: 간 세션 이름
-    async fn leave_removed(&mut self) -> Result<String> {
+    /// 지금 세션이 지워졌다: 이 탭 목록에서 가장 최근에 보인 세션, 없으면 welcome (새 세션을 만들지 않는다, porchr#46).
+    /// 돌려주는 값: 간 세션 이름 (welcome이면 None)
+    async fn leave_removed(&mut self) -> Result<Option<String>> {
         let gone = self.state.session_id.clone();
-        let id = match self.state.next_after_removal() {
-            Some(id) => id,
-            None => Self::create(&self.client, &self.state.cwd, self.new_session_mode.clone()).await?,
+        let Some(id) = self.state.next_after_removal() else {
+            // 목록의 지운·지우는 중인 세션을 빼고 세션을 떠난다: 그 세션을 보이던 window는 바로 전 buffer나 welcome
+            self.state.drop_dead_sessions(&gone);
+            self.attach_as("", Attach::Keep(None)).await?;
+            self.forget_session(&gone);
+            return Ok(None);
         };
         // 탭의 목록에서 지운 세션의 자리를 그 세션으로 (porchr#46)
         self.attach_as(&id, Attach::Replace(gone.clone())).await?;
-        if self.state.prev_session.as_deref() == Some(gone.as_str()) {
+        self.forget_session(&gone);
+        Ok(Some(self.state.sessions.get(&id).map(crate::sessions::label).unwrap_or_else(|| t!("app.new_session_label", id = short_id(&id)).into_owned())))
+    }
+
+    /// 지운 세션에서 떠난 뒤: attach가 넣어 둔 쓰던 글·마크는 쓸 일이 없다
+    fn forget_session(&mut self, gone: &str) {
+        if self.state.prev_session.as_deref() == Some(gone) {
             self.state.prev_session = None;
         }
-        // attach가 넣어 둔 지운 세션의 쓰던 글·마크는 쓸 일이 없다
-        self.state.other_inputs.remove(&gone);
-        self.state.other_browse.remove(&gone);
-        self.state.other_marks.remove(&gone);
-        Ok(self.state.sessions.get(&id).map(crate::sessions::label).unwrap_or_else(|| t!("app.new_session_label", id = short_id(&id)).into_owned()))
+        self.state.other_inputs.remove(gone);
+        self.state.other_browse.remove(gone);
+        self.state.other_marks.remove(gone);
+    }
+
+    /// welcome 상태에서 보낸 첫 글: porchr-ui를 띄운 폴더에 새 세션을 만들어 붙는다 (welcome window가 그 세션이 된다). 입력창의 글·그림은
+    /// 같이 간다 (`/clear` 따라가기와 같다). 보내는 것은 부른 쪽
+    async fn start_from_welcome(&mut self) -> Result<()> {
+        let cwd = self.state.launch_cwd.clone().unwrap_or_else(|| self.state.cwd.clone());
+        let id = Self::create(&self.client, &cwd, self.new_session_mode.clone()).await?;
+        let input = std::mem::take(&mut self.state.input);
+        let marks = std::mem::take(&mut self.state.input_marks);
+        let browse = self.state.browse.take();
+        let result = self.attach_as(&id, Attach::Show).await;
+        self.state.input = input;
+        self.state.input_marks = marks;
+        self.state.browse = browse;
+        self.state.compl_seen = (self.state.input.text().to_string(), self.state.input.cursor());
+        // 쓰던 글이 같이 갔으니 welcome 자리의 글은 비운다
+        self.state.other_inputs.remove("");
+        if result.is_ok() {
+            self.state.log(t!("app.new_session_welcome", id = short_id(&id)));
+        }
+        result
     }
 
     /// `/clear`로 열린 새 세션으로 옮겨 간다. 입력창의 쓰던 글은 같이 간다 (보낸 `/clear` 뒤에 이어 쓰던 글이다)
@@ -1751,7 +1830,7 @@ impl App {
         // 보낸 글을 불러오는 중이었으면 그것도 같이 간다 (쓰던 글이 같이 가니)
         let browse = self.state.browse.take();
         let old = self.state.session_id.clone();
-        let result = self.attach_as(to, Attach::Replace(old)).await;
+        let result = self.attach_as(to, Attach::Follow(old)).await;
         if result.is_ok() && self.state.input.text().is_empty() {
             self.state.input = input;
             self.state.input_marks = marks;
@@ -1780,9 +1859,13 @@ impl App {
         self.attach_as(id, Attach::Show).await
     }
 
-    /// 세션에 붙고 탭(window 나눔·buffer 목록, porchr#46)을 `how`대로 바꾼다
+    /// 세션에 붙고 탭(window 나눔·buffer 목록, porchr#46)을 `how`대로 바꾼다. `id`가 빈 글이면 세션을 떠나 welcome 상태로 (탭은 이미
+    /// 바뀌었다: 목록의 마지막 세션을 뺐다, 마지막 window를 닫았다, 지운 세션 뒤 갈 세션이 없다)
     async fn attach_as(&mut self, id: &str, how: Attach) -> Result<()> {
         let old = self.state.session_id.clone();
+        if id.is_empty() {
+            return self.leave_to_welcome(old, how).await;
+        }
         // canvas window에 포커스가 있었나: 다른 곳에서 세션을 바꾸면 포커스는 그 세션을 보이는 window로 (0.1.0 제한: 다른 window가 보이던
         // 세션이 바뀌고 포커스가 그리 간다). 대화 창·입력창·트리에서 바꾸면 전처럼 (새 세션 상태의 기본: 입력창)
         let canvas_focus = self.state.is_canvas_win(self.state.focus);
@@ -1790,7 +1873,9 @@ impl App {
         // 온다): 그때는 전처럼 입력창으로
         let char_cursor = self.state.vi_normal;
         let info = Self::session_info(&self.client, id).await?;
-        let _ = self.client.call(method::EVENTS_UNSUBSCRIBE, SessionRef { session_id: old }).await;
+        if !old.is_empty() {
+            let _ = self.client.call(method::EVENTS_UNSUBSCRIBE, SessionRef { session_id: old }).await;
+        }
         // INSERT였으면 나가는 입력창의 INSERT를 마무리한다 (들어오는 입력창은 start가 다시 연다)
         if let Some(p) = self.plugin.as_mut() {
             p.before_switch(&mut self.state);
@@ -1807,6 +1892,15 @@ impl App {
             }
             Attach::Replace(gone) => {
                 self.state.tab.replace_session(&gone, id);
+                None
+            }
+            // `porchr.opt.buffer_follow`: "append"면 옛 세션을 목록에 남기고 새 세션을 끝에
+            Attach::Follow(gone) => {
+                if self.state.buffer_follow_append {
+                    self.state.tab.append_session(&gone, id);
+                } else {
+                    self.state.tab.replace_session(&gone, id);
+                }
                 None
             }
             Attach::Keep(Some(WinName::TRANSCRIPT)) if !char_cursor => Some(WinName::INPUT),
@@ -1828,6 +1922,58 @@ impl App {
         self.load_board().await;
         Ok(())
     }
+
+    /// 세션을 떠나 welcome 상태로: 구독을 끊고 세션과 상관없는 것만 가져간다 (`attach_as`의 빈 id)
+    async fn leave_to_welcome(&mut self, old: String, how: Attach) -> Result<()> {
+        let canvas_focus = self.state.is_canvas_win(self.state.focus);
+        if !old.is_empty() {
+            let _ = self.client.call(method::EVENTS_UNSUBSCRIBE, SessionRef { session_id: old }).await;
+        }
+        if let Some(p) = self.plugin.as_mut() {
+            p.before_switch(&mut self.state);
+        }
+        self.state = self.state.for_welcome();
+        let focus = match how {
+            Attach::Keep(f) => f,
+            _ => None,
+        };
+        // 포커스: 준 window (이름이 그대로 있으면), canvas window에 있었으면 그대로, 아니면 입력창 (첫 글을 쓸 곳)
+        let f = match focus {
+            Some(f) => self.state.usable(f),
+            None if canvas_focus => self.state.focus,
+            None => WinName::INPUT,
+        };
+        let f = self.state.usable(f);
+        self.state.set_focus(f);
+        if let Some(p) = self.plugin.as_mut() {
+            let effects = p.start(&mut self.state);
+            if !effects.is_empty() {
+                let _ = self.bg_tx.send(Background::Effects(effects));
+            }
+        }
+        self.state.replay_seq = 0;
+        self.load_board().await;
+        Ok(())
+    }
+}
+
+/// welcome 상태(세션이 없다)에서 할 수 없는 일: 지금 세션에 보내는 것
+fn needs_session(e: &Effect) -> bool {
+    matches!(
+        e,
+        Effect::LoadPromptHistory { .. }
+            | Effect::RespondPermission { .. }
+            | Effect::RespondQuestion { .. }
+            | Effect::Cancel
+            | Effect::BoardAdd { .. }
+            | Effect::BoardUpdate { .. }
+            | Effect::BoardRemove(_)
+            | Effect::BoardSectionAdd { .. }
+            | Effect::BoardSectionUpdate { .. }
+            | Effect::BoardSectionRemove(_)
+            | Effect::FlowHandoff { .. }
+            | Effect::PermissionModeNext
+    ) || matches!(e, Effect::SpecSet { session_id, .. } | Effect::ForkSession { session_id, .. } | Effect::RenameSession { session_id, .. } if session_id.is_empty())
 }
 
 /// 세션에 붙은 뒤 탭(window 나눔·buffer 목록)을 어떻게 바꾸나 (porchr#46)
@@ -1835,8 +1981,10 @@ enum Attach {
     /// 다른 곳에서 그 세션으로 갔다 (고르기 창·트리·답 대기 세션 …): 세션을 보이는 window가 그 세션으로, 없으면 지금 window가.
     /// 목록에 없으면 끝에 넣는다
     Show,
-    /// `/clear`·흐름 넘기기로 이어진 새 세션, 지운 세션 대신 간 세션: 목록의 그 자리와 그 세션을 보이던 window가 새 세션으로
+    /// 지운 세션 대신 간 세션: 목록의 그 자리와 그 세션을 보이던 window가 새 세션으로
     Replace(String),
+    /// `/clear`·흐름 넘기기로 이어진 새 세션: `porchr.opt.buffer_follow`대로 (기본 "replace"는 `Replace`와 같다, "append"는 옛 세션을 남긴다)
+    Follow(String),
     /// buffer·window 동작이 탭을 이미 바꿨다: 포커스만 그 window로
     Keep(Option<WinName>),
 }

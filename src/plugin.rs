@@ -466,6 +466,10 @@ pub struct PluginHost {
     transcript_pad_top: u16,
     /// `porchr.opt.hide_tools` (처음 띄울 때 끝난 도구 블록을 숨긴다, porchr#9)
     hide_tools: bool,
+    /// `porchr.opt.buffer_follow = "append"`: `/clear`·흐름으로 이어진 새 세션이 옛 세션을 목록에 남긴다 (기본 "replace", porchr#46)
+    buffer_follow_append: bool,
+    /// `porchr.opt.buffer_subs` (기본 false): 에이전트가 띄운 sub를 부모 세션이 목록에 있는 탭에 넣는다 (porchr#46)
+    buffer_subs: bool,
     /// `porchr.opt.mouse` (기본 true): 마우스를 받는다 (터미널의 글 고르기는 Shift+끌기)
     pub mouse: bool,
     /// `porchr.opt.mousescroll` (기본 3): 마우스 바퀴 한 칸에 넘기는 줄 수 (0이면 바퀴로 넘기지 않는다)
@@ -790,6 +794,8 @@ impl PluginHost {
         let timeoutlen = Duration::from_millis(opt.get::<Option<u64>>("timeoutlen").ok().flatten().unwrap_or(TIMEOUTLEN_MS));
         let transcript_pad_top = opt.get::<Option<u16>>("transcript_padding_top").ok().flatten().unwrap_or(DEFAULT_TRANSCRIPT_PAD_TOP).clamp(0, 3);
         let hide_tools: bool = opt.get::<Option<bool>>("hide_tools").ok().flatten().unwrap_or(false);
+        let buffer_follow_append = opt.get::<Option<String>>("buffer_follow").ok().flatten().is_some_and(|v| v == "append");
+        let buffer_subs: bool = opt.get::<Option<bool>>("buffer_subs").ok().flatten().unwrap_or(false);
         let mouse: bool = opt.get::<Option<bool>>("mouse").ok().flatten().unwrap_or(true);
         let mousescroll = opt.get::<Option<usize>>("mousescroll").ok().flatten().unwrap_or(MOUSESCROLL).min(100);
         let mouselinks: bool = opt.get::<Option<bool>>("mouselinks").ok().flatten().unwrap_or(true);
@@ -888,6 +894,8 @@ impl PluginHost {
             shiftwidth,
             transcript_pad_top,
             hide_tools,
+            buffer_follow_append,
+            buffer_subs,
             mouse,
             mousescroll,
             mouselinks,
@@ -938,6 +946,8 @@ impl PluginHost {
         st.search_opts = self.search_opts;
         st.completion_opts = self.completion_opts;
         st.transcript_pad_top = self.transcript_pad_top;
+        st.buffer_follow_append = self.buffer_follow_append;
+        st.buffer_subs = self.buffer_subs;
         if !self.started {
             // 세션을 바꿀 때마다 다시 하지 않는다
             self.started = true;
@@ -2380,7 +2390,8 @@ impl PluginHost {
             // 이 seq까지의 이벤트는 세션을 열 때 다시 받는 지난 이벤트다 (`porchr.on`이 받은 이벤트의 seq와 맞댄다)
             "replay_seq": st.replay_seq,
             "focus": st.focus.name(),
-            "session_id": st.session_id,
+            // welcome 상태(세션이 없는 탭)면 nil
+            "session_id": (!st.welcome()).then_some(st.session_id.as_str()),
             "session_state": s.state.map(|x| x.name()),
             "in_turn": st.in_turn(),
             "model": s.model,
@@ -2714,8 +2725,8 @@ impl PluginHost {
         }
         // 보는 세션
         if self.ui_session.as_deref() != Some(st.session_id.as_str()) {
-            let from = self.ui_session.replace(st.session_id.clone());
-            events.push(("session", json!({ "kind": "session", "from": from, "to": st.session_id })));
+            let from = self.ui_session.replace(st.session_id.clone()).filter(|f| !f.is_empty());
+            events.push(("session", json!({ "kind": "session", "from": from, "to": (!st.welcome()).then_some(st.session_id.as_str()) })));
         }
         // Lua 창의 글 칸 크기 (처음 열림·바뀜)와 커서 줄 (처음·옮김). 닫힌 창은 잊는다
         let (wins, cursors, scrolls) = {
@@ -3402,6 +3413,8 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("timeoutlen", TIMEOUTLEN_MS)?;
     opt.set("transcript_padding_top", DEFAULT_TRANSCRIPT_PAD_TOP)?;
     opt.set("hide_tools", false)?;
+    opt.set("buffer_follow", "replace")?;
+    opt.set("buffer_subs", false)?;
     opt.set("mouse", true)?;
     opt.set("mousescroll", MOUSESCROLL)?;
     opt.set("mouselinks", true)?;

@@ -1,7 +1,8 @@
 //! 대화 창 꾸미기 고리 (플러그인 API 3): `porchr.transcript.decorate(kind, fn)`.
 //!
 //! 대화 글(에이전트 글·Markdown·도구 결과)은 엔진이 그리고, 그 둘레의 꾸밈 넷은 플러그인이 바꾼다: 블록 머리표(`block_marker`),
-//! 접힌 줄 글(`fold_summary`), 도구 요약 줄(`tool_summary`), 턴 끝 줄(`turn_end`). 원문 보기(`Y`)는 엔진에 남는다 (바꾸는 것은 표현뿐, 원문은 늘 볼 수 있다).
+//! 접힌 줄 글(`fold_summary`), 도구 요약 줄(`tool_summary`), 턴 끝 줄(`turn_end`), 그리고 대화 자리의 welcome 글(`welcome`, 세션이 없는 탭).
+//! 원문 보기(`Y`)는 엔진에 남는다 (바꾸는 것은 표현뿐, 원문은 늘 볼 수 있다).
 //!
 //! - 엔진은 블록의 사실과 엔진 기본 모양(`default`)을 담은 표(ctx)를 만든다. ctx는 화면 폭과 상관없다 (감기·자르기는 엔진)
 //! - **같은 ctx면 같은 결과로 본다**: 처음 그 ctx를 그릴 때만 Lua를 부르고 결과를 담아 둔다 (프레임마다 부르지 않는다: 블록이
@@ -28,9 +29,12 @@ pub enum Kind {
     ToolSummary,
     /// 턴 끝 줄: 조각 한 줄 (넘치면 엔진이 감는다)
     TurnEnd,
+    /// welcome window의 글 (세션이 없는 탭의 짧은 사용 안내, porchr#46): 줄 목록. 엔진이 가운데에 놓는다
+    Welcome,
 }
 
-pub const KINDS: [(&str, Kind); 4] = [("block_marker", Kind::BlockMarker), ("fold_summary", Kind::FoldSummary), ("tool_summary", Kind::ToolSummary), ("turn_end", Kind::TurnEnd)];
+pub const KINDS: [(&str, Kind); 5] =
+    [("block_marker", Kind::BlockMarker), ("fold_summary", Kind::FoldSummary), ("tool_summary", Kind::ToolSummary), ("turn_end", Kind::TurnEnd), ("welcome", Kind::Welcome)];
 
 impl Kind {
     pub fn parse(s: &str) -> Option<Kind> {
@@ -78,7 +82,7 @@ pub struct Decor {
     /// Lua (약하게 쥔다: Lua 안의 `decorate` 함수가 이것을 쥐어서 서로 쥐면 Lua가 풀리지 않는다)
     lua: RefCell<Option<WeakLua>>,
     /// 종류마다 놓은 고리 (뒤가 이긴다)
-    hooks: RefCell<[Vec<Hook>; 4]>,
+    hooks: RefCell<[Vec<Hook>; 5]>,
     /// 읽는 동안 `decorate(kind, nil)`로 뺀 고리: (뺀 플러그인, 종류, 뺀 고리들). 그 플러그인이 고장 나면 되살린다
     removed: RefCell<Vec<(usize, Kind, Vec<Hook>)>>,
     /// (종류, ctx JSON) → (결과, 마지막으로 쓴 프레임)
@@ -248,7 +252,7 @@ fn parse(lua: &Lua, kind: Kind, v: LuaValue) -> mlua::Result<Out> {
         return Ok(Out::Default);
     }
     match kind {
-        Kind::ToolSummary => match v {
+        Kind::ToolSummary | Kind::Welcome => match v {
             LuaValue::Table(t) => {
                 let mut lines = vec![];
                 for line in t.sequence_values::<LuaValue>() {

@@ -869,7 +869,11 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
             f.render_widget(frame_block(&tcfg, s.looks_focused(W::TRANSCRIPT), false), body);
         }
     }
-    if body_inner.area() > 0 {
+    let welcome = s.tab.convo_win().and_then(|id| s.tab.win(id)).is_some_and(|w| w.buf == crate::splits::Buf::Welcome);
+    if body_inner.area() > 0 && welcome {
+        // 세션이 없는 탭의 welcome window (porchr#46)
+        draw_welcome(f, body_inner, s);
+    } else if body_inner.area() > 0 {
         let was = s.use_body(W::TRANSCRIPT);
         draw_transcript(f, body_inner, s);
         s.use_body(was);
@@ -1841,7 +1845,9 @@ pub(crate) fn mode_name(mode: &str) -> &str {
 fn draw_status(f: &mut Frame, area: Rect, s: &UiState) {
     let st = &s.transcript.status;
     let state = st.state.unwrap_or(SessionState::Idle).name();
-    let mut spans = vec![Span::raw(format!("{} · {state}", crate::sessions::short(&s.session_id)))];
+    // welcome 상태(세션이 없는 탭)는 세션 id·상태 대신 welcome
+    let head = if s.welcome() { "welcome".to_string() } else { format!("{} · {state}", crate::sessions::short(&s.session_id)) };
+    let mut spans = vec![Span::raw(head)];
     let requested = crate::status_api::requested_mode(s, s.sessions.get(&s.session_id));
     if let Some(m) = st.permission_mode.as_deref().or(requested.as_deref()) {
         spans.push(Span::raw(" · "));
@@ -2223,6 +2229,47 @@ fn draw_sep(f: &mut Frame, sep: &crate::splits::Sep) {
             }
         }
     }
+}
+
+/// welcome window의 엔진 기본 줄 (조각: 글, 이름표): 첫 글 안내와 주요 키 (묶인 것만)
+fn welcome_default(s: &UiState) -> Vec<Vec<(String, Option<&'static str>)>> {
+    use crate::keymap::Action;
+    let path = home_short(s.launch_cwd.as_deref().unwrap_or(&s.cwd));
+    let mut v = vec![vec![(t!("canvas.welcome_title").into_owned(), Some("Info"))], vec![], vec![(t!("canvas.welcome_send", path = path).into_owned(), Some("Dim"))], vec![]];
+    let keys = [
+        (s.key_name(Action::NewSession).map(String::from), t!("canvas.welcome_new")),
+        (s.screen_key_names.get("session.pick").cloned(), t!("canvas.welcome_pick")),
+        (s.screen_key_names.get("canvas.pick").cloned(), t!("canvas.welcome_canvas")),
+        (s.key_name(Action::Quit).map(String::from), t!("canvas.welcome_quit")),
+    ];
+    for (key, what) in keys {
+        if let Some(k) = key {
+            v.push(vec![(t!("canvas.welcome_keys", key = k, what = what).into_owned(), None)]);
+        }
+    }
+    v
+}
+
+/// welcome window (porchr#46): 꾸미기 고리 `welcome`이 돌려준 줄 (화면 플러그인: 조작 플러그인에 맞는 키), 없으면 엔진 기본. 줄 묶음을 가운데에
+/// (넘치는 줄은 자른다). 본문 버퍼가 아니다 (커서·찾기 없음)
+fn draw_welcome(f: &mut Frame, area: Rect, s: &mut UiState) {
+    let default = welcome_default(s);
+    let ctx = || {
+        serde_json::json!({
+            "launch_cwd": s.launch_cwd.as_deref().unwrap_or(&s.cwd),
+            "default": default.iter().map(|l| crate::decor::chunks_json(&l.iter().map(|(t, h)| (t.as_str(), *h)).collect::<Vec<_>>())).collect::<Vec<_>>(),
+        })
+    };
+    let lines: Vec<Line> = match Cx::of(s).decorate(Kind::Welcome, ctx) {
+        Out::Lines(lines) => lines.iter().map(|(l, _)| Line::from(hook_spans(l))).collect(),
+        _ => default.iter().map(|l| Line::from(l.iter().map(|(t, h)| Span::styled(t.clone(), h.map(|h| hl_named(h, &[])).unwrap_or_default())).collect::<Vec<_>>())).collect(),
+    };
+    let w = lines.iter().map(|l| spans_width(&l.spans)).max().unwrap_or(0).min(area.width as usize) as u16;
+    let h = (lines.len() as u16).min(area.height);
+    // 가로는 가운데, 세로는 위에서 1/3쯤 (nvim 시작 화면처럼)
+    let x = area.x + (area.width - w) / 2;
+    let y = area.y + (area.height - h) / 3;
+    f.render_widget(Paragraph::new(lines), Rect { x, y, width: w, height: h });
 }
 
 /// canvas buffer를 보이는 window (porchr#46): 대화 창과 같은 길로 그린다. Markdown 줄 → 본문 버퍼 (글자 커서·찾기·고르기·복사·링크).
