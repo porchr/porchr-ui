@@ -585,8 +585,8 @@ ui "$SID6"
 wait_for "입력 · NORMAL" || fail "설치된 porchr-nvim이 켜져서 입력창 제목이 NORMAL로 떠야 한다"
 has "플러그인: porchr-nvim" && fail "읽은 플러그인은 알림 창에 띄우지 않는다 (지난 알림에만)"
 has "Enter 보내기" && fail "porchr-nvim은 바닥 안내 줄을 끈다 (hintline = false)"
-keys Space; wait_for "q → +나가기" || fail "Space를 누르고 잠깐 있으면 which-key 창이 떠야 한다"
-has "a → +에이전트" || fail "which-key 창에 묶음 이름"
+keys Space; wait_for "q  *→ +나가기" || fail "Space를 누르고 잠깐 있으면 which-key 창이 떠야 한다"
+has "a  *→ +에이전트" || fail "which-key 창에 묶음 이름"
 text "q"; wait_for "┌ <leader>q " || fail "묶음으로 들어가면 which-key 창이 바로 바뀐다"
 keys Escape; sleep 0.2
 has "┌ <leader>" && fail "Esc로 which-key 창을 닫는다"
@@ -1274,7 +1274,7 @@ ui "$SIDB" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (투명)"
 sgr | grep -q "$MOCHA" && fail "[ui] transparent = true: mocha base 바탕을 칠하지 않는다"
 sgr | grep -q '38;2;' || fail "글 색은 테마 그대로 (24비트 글자색)"
-keys Space; text ","; wait_for "세션 고르기 (" || fail "Space , 세션 고르기 창"
+keys Space; text " "; wait_for "세션 고르기 (" || fail "Space Space 세션 고르기 창"
 sgr | grep -q "$MANTLE" || fail "떠 있는 창 바탕(NormalFloat mantle)은 그대로"
 keys Escape
 pass "투명: [ui] transparent = true면 Normal 바탕을 칠하지 않고, 떠 있는 창 바탕·글 색은 테마 그대로"
@@ -1285,7 +1285,7 @@ ui "$SIDB" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (투명 all)"
 has "transparent" && fail "transparent = \"all\"은 받는 값이다 (설정 오류 알림이 없다)"
 sgr | grep -q "$MOCHA" && fail "[ui] transparent = \"all\": mocha base 바탕을 칠하지 않는다"
-keys Space; text ","; wait_for "세션 고르기 (" || fail "Space , 세션 고르기 창 (투명 all)"
+keys Space; text " "; wait_for "세션 고르기 (" || fail "Space Space 세션 고르기 창 (투명 all)"
 sgr | grep -q "$MANTLE" && fail "[ui] transparent = \"all\": 떠 있는 창 바탕(mantle)도 칠하지 않는다"
 keys Escape
 # 슬래시 명령 메뉴 (앞 장면의 가짜 claude가 initialize에 답해 코어가 명령 목록을 기억한다): Ctrl+N으로 둘째 줄을 고른다
@@ -1651,8 +1651,8 @@ keys Escape; sleep 0.3
 text "i"; text "hi"; keys Enter
 wait_for "$TE" || fail "영어 턴 끝 줄"
 # porchr-nvim 키 설명·묶음 이름도 영어 (porchr.lang())
-keys Space; wait_for "a → +agent" || fail "영어 which-key 창에 porchr-nvim 묶음 이름"
-has "q → +quit" || fail "영어 which-key 창의 묶음 이름 (나가기)"
+keys Space; wait_for "a  *→ +agent" || fail "영어 which-key 창에 porchr-nvim 묶음 이름"
+has "q  *→ +quit" || fail "영어 which-key 창의 묶음 이름 (나가기)"
 keys Escape; sleep 0.2
 keys Space; text "sk"; wait_for "Keymap (" || fail "영어 키맵 목록"
 text "background"; wait_for "<leader>ab  Go to background task" || fail "영어 키맵 목록에 porchr-nvim 설명 (Space ab)"
@@ -1717,8 +1717,9 @@ wait_for "── /clear: 앞 대화는 세션 ${SCL:0:8}에 있다 (Enter) ─�
 pass "/clear: 보던 화면이 새 세션으로 옮겨 간다(쓰던 글도), 앞뒤 세션을 잇는 줄의 Enter로 오간다"
 keys Space; text "mm"; wait_for "┌ 맥락 보드 0 " || fail "새 세션 보드는 비어 있다"
 keys P; wait_for "첫 질문(/clear 앞)에서 가져오기" || fail "보드 P: 앞 세션 보드에서 가져오기 창"
-has "· *결정 *clear 앞에서 정한 것" || fail "앞 세션의 항목이 칸과 같이 보인다"
-keys Tab; wait_for "✓ *결정 *clear 앞에서 정한 것" || fail "Tab으로 고른다"
+# 줄 끝은 세션을 바꿀 때 뜬 알림 창(대화 창 오른쪽 위: buffer 줄이 있으면 한 줄 아래)에 가려질 수 있다
+has "· *결정 *clear 앞에서 정한" || fail "앞 세션의 항목이 칸과 같이 보인다"
+keys Tab; wait_for "✓ *결정 *clear 앞에서 정한" || fail "Tab으로 고른다"
 keys Enter; wait_for "1개를 가져왔다" || fail "Enter로 가져온다"
 wait_for "◆ clear 앞에서 정한 것" || fail "가져온 항목이 새 세션 보드에"
 has "clear 앞의 할 일" && fail "고르지 않은 항목은 가져오지 않는다"
@@ -2385,7 +2386,7 @@ wait_for "⤷ 바깥 이름" || fail "트리: 이어받은 세션 이름 앞에 
 has "⑂ fork할 바깥" || fail "트리: fork로 이어받은 세션 이름 앞에 ⑂"
 has "⑂ 제목: 세션 표시 질문" || fail "트리: fork한 세션 이름 앞에 ⑂"
 [ "$(count "⤷ \|⑂ ")" = 3 ] || fail "아이콘은 그 셋만 (앞 세션 UF1은 없다): $(screen)"
-keys Escape; keys Space; text ","
+keys Escape; keys Space; text " "
 wait_for "⤷ 바깥 이름" || fail "세션 고르기 창: 이름 앞 ⤷"
 has "⑂ fork할 바깥" || fail "세션 고르기 창: ⑂"
 text "바깥 이름"; wait_for "❯ .*⤷ 바깥 이름" || fail "골라서"; keys Enter
@@ -2394,18 +2395,18 @@ hdr_has "· ⤷ 바깥 이름" || fail "머리줄: 이름 앞 ⤷: $(header_line
 keys Space; text "bc"; wait_for "세션 정보 · " || fail "세션 정보 (이어받은)"
 has "이어받은 Claude 세션 *$OA (바깥 이름)" || fail "이어받은 Claude 세션 줄"
 text "q"; sleep 0.2
-keys Space; text ","; text "fork할 바깥"; wait_for "❯ .*⑂ fork할 바깥" || fail "UFB 고르기"; keys Enter
+keys Space; text " "; text "fork할 바깥"; wait_for "❯ .*⑂ fork할 바깥" || fail "UFB 고르기"; keys Enter
 wait_session "$UFB" || fail "fork로 이어받은 세션으로: $(header_line)"
 hdr_has "· ⑂ fork할 바깥" || fail "머리줄: 이름 앞 ⑂: $(header_line)"
 keys Space; text "bc"; wait_for "세션 정보 · " || fail "세션 정보 (fork로 이어받은)"
 has "fork로 이어받은 Claude 세션 *$OB (fork할 바깥)" || fail "fork로 이어받은 Claude 세션 줄"
 text "q"; sleep 0.2
-keys Space; text ","; text "${UFC:0:8}"; wait_for "❯ .*⑂ 제목: 세션 표시" || fail "UFC 고르기"; keys Enter
+keys Space; text " "; text "${UFC:0:8}"; wait_for "❯ .*⑂ 제목: 세션 표시" || fail "UFC 고르기"; keys Enter
 wait_session "$UFC" || fail "fork한 세션으로: $(header_line)"
 keys Space; text "bc"; wait_for "세션 정보 · " || fail "세션 정보 (fork한)"
 has "fork한 앞 세션 *$UF1 (제목: 세션 표시 질문)" || fail "fork한 앞 세션 줄: id (이름)"
 text "q"; sleep 0.2
-keys Space; text ","; text "${UF1:0:8}"; wait_for "❯ .*${UF1:0:8}" || fail "UF1 고르기"; keys Enter
+keys Space; text " "; text "${UF1:0:8}"; wait_for "❯ .*${UF1:0:8}" || fail "UF1 고르기"; keys Enter
 wait_session "$UF1" || fail "앞 세션으로: $(header_line)"
 keys Space; text "bc"; wait_for "세션 정보 · " || fail "세션 정보 (앞 세션)"
 has "fork해 간 세션 *$UFC (제목: 세션 표시 질문)" || fail "fork해 간 세션 줄"
@@ -2563,7 +2564,7 @@ keys 2; wait_for "> 2" || fail "숫자는 숫자 접두가 아니라 글 받는 
 [ "$(count '포도 grape 22')" = 2 ] && [ "$(count '참외 melon 2')" = 2 ] || fail "on_change로 거른다 (2): 둘은 고르기 창에도"
 [ "$(count '사과 apple')" = 1 ] || fail "거른 목록에 사과는 없다 (panel 줄 하나만)"
 keys Space; text "x"; wait_for "> 2 x" || fail "Space는 leader가 아니라 글 받는 줄로"
-sleep 0.5; has "q → +나가기" && fail "Space로 which-key 창이 뜨지 않는다"
+sleep 0.5; has "q  *→ +나가기" && fail "Space로 which-key 창이 뜨지 않는다"
 keys BSpace BSpace BSpace; sleep 0.2
 [ "$(count '사과 apple')" = 2 ] || fail "BS로 다 지우면 목록 전부"
 text "참"; wait_for "> 참" || fail "한글은 영문 자리로 바뀌지 않고 글 받는 줄로"
@@ -3055,7 +3056,7 @@ wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
 keys C-x; wait_for "시험 주의 알림" || fail "init.lua 키의 알림 (notify 플러그인의 알림 창)"
 cn_colored "┌ 주의 " || fail "notify 플러그인의 알림 창: 주의는 테두리 색과 제목 (terminal 테마 NotifyWarn)"
 last_row | grep -q "시험 주의 알림" && fail "알림 창 플러그인이 있으면 맨 아래 줄에 알리지 않는다"
-keys Space; text "bd"; wait_for "세션 1개 지우기" || fail "Space bd로 지우기 확인 창 (confirm 플러그인)"
+keys Space; text "bD"; wait_for "세션 1개 지우기" || fail "Space bD로 지우기 확인 창 (confirm 플러그인)"
 cn_colored "세션 1개 지우기" || fail "confirm 플러그인의 확인 창 테두리는 테마 색 (ConfirmBorder)"
 has "y·Enter 지우기 · n·Esc 그만두기" || fail "확인 창 안내 줄"
 text "n"; sleep 0.3
@@ -3067,7 +3068,7 @@ wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
 keys C-x; wait_for "시험 주의 알림" || fail "알림 창 플러그인을 끄면 엔진이 알린다"
 has "┌ 주의 " && fail "엔진 최소판 알림은 창이 아니다"
 last_row | grep -q "주의: 시험 주의 알림" || fail "최소판 알림은 맨 아래 줄 끝에 수준과 같이"
-keys Space; text "bd"; wait_for "세션 1개 지우기" || fail "confirm 플러그인을 끄면 엔진 최소판 확인 창"
+keys Space; text "bD"; wait_for "세션 1개 지우기" || fail "confirm 플러그인을 끄면 엔진 최소판 확인 창"
 cn_colored "세션 1개 지우기" && fail "최소판 확인 창은 색이 없다 (제목)"
 cn_colored "y·Enter 지우기" && fail "최소판 확인 창은 색이 없다 (안내 줄)"
 has "돌던 에이전트는 멈추고" || fail "최소판도 같은 글"
@@ -3099,10 +3100,10 @@ wait_for "STALE 옛 확인 창" || fail "시험 플러그인이 확인 창 이�
 keys Space; text "n"; wait_for "이 함수는 더 부르지 않는다" || fail "알림을 받는 함수가 오류면 엔진이 알린다 (지난 알림)"
 has "일부러 알림 창 오류" || fail "그 오류 글"
 keys Escape; sleep 0.3
-keys Space; text "bd"; wait_for "세션 1개 지우기" || fail "맡은 창이 없으면 엔진 최소판 확인 창"
+keys Space; text "bD"; wait_for "세션 1개 지우기" || fail "맡은 창이 없으면 엔진 최소판 확인 창"
 has "STALE" && fail "확인 창이 떠 있는 동안 맡지 않은 confirm 창은 그리지 않는다"
 text "n"; wait_for "STALE 옛 확인 창 (시험 플러그인) · 없음" || fail "그만두면 최소판이 사라지고 플러그인 창이 다시 보인다"
-keys Space; text "bd"; wait_for "세션 1개 지우기"
+keys Space; text "bD"; wait_for "세션 1개 지우기"
 text "y"; wait_for "세션 1개를 휴지통으로 옮겼다" || fail "최소판에서 y로 지운다, 뺀 알림 함수 대신 그 알림은 엔진이 보인다"
 last_row | grep -q "휴지통으로 옮겼다" || fail "맨 아래 줄 끝에 (오류 알림이 가리지 않는다: 오류가 오류를 낳지 않는다)"
 [ -d "$PORCHR_STATE_DIR/trash/$SCS" ] || fail "휴지통에 옮겨야 한다"
@@ -3125,10 +3126,10 @@ wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
 # 첫 턴: 가짜 claude가 initialize에 답해 코어가 슬래시 명령 목록을 갖는다 (이 장면만 돌려도)
 text "i안녕"; keys Enter; wait_for "$TE" || fail "첫 턴"
 wait_for "입력 · NORMAL" || fail "보내면 NORMAL"
-keys Space; wait_for "q → +나가기" || fail "Space를 누르고 잠깐 있으면 which-key 창 (pickers 플러그인)"
-pk_colored "q → +나가기" || fail "pickers 플러그인의 which-key 창: 키는 테마 색 (WhichKey)"
+keys Space; wait_for "q  *→ +나가기" || fail "Space를 누르고 잠깐 있으면 which-key 창 (pickers 플러그인)"
+pk_colored "q  *→ +나가기" || fail "pickers 플러그인의 which-key 창: 키는 테마 색 (WhichKey)"
 keys Escape; sleep 0.2
-has "q → +나가기" && fail "Esc로 which-key 창을 닫는다"
+has "q  *→ +나가기" && fail "Esc로 which-key 창을 닫는다"
 text "i/comp"; wait_for "/compact .*Free up context" || fail "슬래시 명령 메뉴 (pickers 플러그인)"
 pk_colored "/compact .*Free up" || fail "자동완성 메뉴의 맞은 글자는 테마 색 (PmenuMatch)"
 wait_for "┌ /compact ─" || fail "고른 줄에 잠깐 머물면 설명 창 (pickers 플러그인)"
@@ -3146,7 +3147,7 @@ printf "$KO"'[ui]\ndisable = ["porchr-code.pickers", "porchr-code.statusline"]\n
 ui "$SPK" --plugin "'$NVIM'"
 wait_for "┌ 입력 " || fail "porchr-nvim이 켜져야 한다 (statusline을 끄면 엔진 최소 입력창 제목)"
 keys Space; sleep 0.8
-has "q → +나가기" && fail "pickers를 끄면 which-key 창이 없다"
+has "q  *→ +나가기" && fail "pickers를 끄면 which-key 창이 없다"
 keys Escape; sleep 0.2
 text "i/comp"; wait_for "/compact .*Free up context" || fail "pickers를 끄면 엔진 최소판 메뉴 (같은 글)"
 pk_colored "/compact .*Free up" && fail "최소판 메뉴는 색이 없다"
@@ -3211,8 +3212,8 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 pass "목록 창: porchr-code pickers가 porchr.ui.select 위에 (테마 색), 끄면 알리기만, 뒤에 읽은 플러그인이 select를 덮는다, porchr.ui.input"
 
-# --- 세션 고르기·세션 찾기·이름 바꾸기는 화면 플러그인: 세션 고르기(Space ,, 내장 Ctrl+O)·세션 찾기(Space sg·sw)·
-#     이름 바꾸기 창(Space br, 트리 r)은 화면 묶음 porchr-code의 pickers 플러그인이 그린다 (위 장면들이 글을 본다: 글 그대로). 세션 찾기는
+# --- 세션 고르기·세션 찾기·이름 바꾸기는 화면 플러그인: 세션 고르기(Space Space, 내장 Ctrl+O)·세션 찾기(Space sg·sw)·
+#     이름 바꾸기 창(Space bR, 트리 r)은 화면 묶음 porchr-code의 pickers 플러그인이 그린다 (위 장면들이 글을 본다: 글 그대로). 세션 찾기는
 #     엔진 읽기 porchr.fetch("search")로 찾는다. pickers를 끄면 그 창들은 없고 그 키는 등록한 플러그인이 없다고 알린다 ---
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
@@ -3223,7 +3224,7 @@ SGS="$("$BIN" new --cwd "$SANDBOX")"
 for _ in $(seq 1 50); do grep -q "하마" <<<"$("$BIN" search 하마 2>/dev/null)" && break; sleep 0.1; done
 ui "$SGS" --plugin "'$NVIM'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (고르기 창)"
-keys Space; text ","; wait_for "┌ 세션 고르기 (" || fail "Space , 세션 고르기 (pickers 플러그인)"
+keys Space; text " "; wait_for "┌ 세션 고르기 (" || fail "Space Space 세션 고르기 (pickers 플러그인)"
 ls_colored "❯ " || fail "pickers 플러그인의 세션 고르기: 커서 줄 표시는 테마 색 (PickerCursor)"
 keys Escape; sleep 0.2
 has "┌ 세션 고르기 (" && fail "Esc로 세션 고르기를 닫는다"
@@ -3231,7 +3232,7 @@ keys Space; text "sg"; wait_for "┌ 세션 찾기 · 모든 세션" || fail "Sp
 text "하마"; wait_for "질문 *고르기 장면의 하마" || fail "치고 멈추면 porchr.fetch(\"search\")로 찾는다"
 ls_colored "하마" || fail "결과 줄의 찾은 말은 칠한다 (Search)"
 keys Escape; sleep 0.2
-keys Space; text "br"; wait_for "┌ 세션 이름 바꾸기 ${SGS:0:8}" || fail "Space br 이름 바꾸기 (pickers 플러그인)"
+keys Space; text "bR"; wait_for "┌ 세션 이름 바꾸기 ${SGS:0:8}" || fail "Space bR 이름 바꾸기 (pickers 플러그인)"
 keys Escape; sleep 0.2
 has "┌ 세션 이름 바꾸기" && fail "Esc로 이름 바꾸기 창을 닫는다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
@@ -3239,11 +3240,11 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 printf "$KO"'[ui]\ndisable = ["porchr-code.pickers"]\n' > "$PORCHR_CONFIG"
 ui "$SGS" --plugin "'$NVIM'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (pickers만 끔, 고르기 창)"
-keys Space; text ","; wait_for "session.pick을(를) 등록한" || fail "pickers를 끄면 Space ,는 등록한 플러그인이 없다고 알린다"
+keys Space; text " "; wait_for "session.pick을(를) 등록한" || fail "pickers를 끄면 Space Space는 등록한 플러그인이 없다고 알린다"
 has "┌ 세션 고르기 (" && fail "pickers를 끄면 세션 고르기 창이 없다"
 keys Space; text "sg"; wait_for "search.sessions을(를) 등록한" || fail "pickers를 끄면 Space sg도 알리기만"
 has "┌ 세션 찾기" && fail "pickers를 끄면 세션 찾기 창이 없다"
-keys Space; text "br"; wait_for "session.rename을(를) 등록한" || fail "pickers를 끄면 Space br도 알리기만"
+keys Space; text "bR"; wait_for "session.rename을(를) 등록한" || fail "pickers를 끄면 Space bR도 알리기만"
 has "┌ 세션 이름 바꾸기" && fail "pickers를 끄면 이름 바꾸기 창이 없다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
@@ -3492,7 +3493,7 @@ keys Escape; sleep 0.2
 [ "$(count "✗")" -ge 1 ] || fail "도움말을 여닫는 동안에도 아직 지우는 중이어야 한다 (시험이 지우는 동안을 봤나)"
 keys Enter; wait_for "지우는 중" || fail "지우는 중인 줄로 바꾸기는 알림만"
 on_header "$KEEP" || fail "지우는 중인 세션으로 바꾸지 않는다"
-keys Space; text ","; wait_for "세션 고르기" || fail "Space ,로 세션 고르기 창"
+keys Space; text " "; wait_for "세션 고르기" || fail "Space Space로 세션 고르기 창"
 has "  ✗  지울 세션" || fail "세션 고르기 창에도 지우기 아이콘: $(screen | grep -m3 '지울 세션')"
 keys Escape; sleep 0.2
 for _ in $(seq 1 400); do has "세션 30개를 휴지통으로 옮겼다" && break; sleep 0.1; done
@@ -3739,7 +3740,7 @@ pick_rows() { screen | awk '/세션 고르기 \(/{on=1; getline; next} /↑↓ �
 row_of() { pick_rows | awk -v w="$1" 'index($0, w) {print NR - 1; f=1; exit} END {if (!f) print -1}'; }
 ui "$GA1" --plugin "'$NVIM'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim (묶기)"
-keys Space; text ","; wait_for "세션 고르기 (5개)" || fail "Space ,로 세션 고르기 창 (다섯)"
+keys Space; text " "; wait_for "세션 고르기 (5개)" || fail "Space Space로 세션 고르기 창 (다섯)"
 sleep 0.2
 [ "$(pick_rows | grep -c 'grp-beta')" = 1 ] || fail "grp-beta 머리 줄은 한 번: $(pick_rows)"
 [ "$(pick_rows | grep -c 'grp-alpha')" = 1 ] || fail "grp-alpha 머리 줄은 한 번 (sub는 main의 묶음, 줄에 폴더 꼬리 없음): $(pick_rows)"
@@ -3852,7 +3853,7 @@ has "claude-opus-5-5 .*입력 4, 출력 41, 캐시 읽기 28.6k, 캐시 쓰기 2
 has "sub 1개 합 .*입력 2, 출력 4, 캐시 읽기 13.4k, 캐시 쓰기 10.6k (\$0.0877)" || fail "main이면 sub 합 한 줄"
 has "서브에이전트 빠짐" && fail "그 턴의 몫을 받은 세션은 서브에이전트 빠짐이 없다"
 keys q; sleep 0.2
-keys Space; text ","; wait_for "세션 고르기 (5개)" || fail "세션 고르기 (토큰)"
+keys Space; text " "; wait_for "세션 고르기 (5개)" || fail "세션 고르기 (토큰)"
 text "비 하나"; sleep 0.3; keys Enter
 wait_session "$GB1" || fail "옛 판 세션으로"
 keys Space; text "bc"; wait_for "세션 정보 · " || fail "세션 정보 (옛 판)"
@@ -4139,7 +4140,7 @@ BOT=$(( ILY > UY + 3 ? ILY : UY + 3 ))
 [ "$OKY" = $((BOT + 2)) ] || fail "답은 질문 그림 상자·질문 끝 밑 한 줄 뒤에서 (답 줄 $OKY, 사용자 줄 $UY, 그림 줄 $ILY)"
 pass "입력창 그림: 대화 창은 그림마다 한 줄과 첫 그림 상자 (사용자 블록 오른쪽, 답은 상자 밑)"
 # 세션을 바꿨다 돌아와도 그림을 그린다 (porchr-ui#20: 새 세션 상태가 그림 출력 상태를 넘겨받지 않으면 상자 자리만 남고 그림이 없다)
-text "]b"; wait_session "$IMO" || fail "]b로 다른 세션 (입력창 그림)"
+keys Space; text " "; text "${IMO:0:8}"; wait_for "❯ .*${IMO:0:8}" || fail "IMO 고르기"; keys Enter; wait_session "$IMO" || fail "세션 고르기 창으로 다른 세션 (입력창 그림)"
 keys Space; text "bb"; wait_session "$IMS" || fail "Space bb로 그림 세션에 돌아온다"
 # 머리줄이 먼저 바뀌고 대화는 다시 받은 이벤트로 그 뒤에 그린다: 그림 줄이 보인 뒤에 사용자 줄을 센다
 wait_for "\[Image #2\] 8×4 png" || fail "돌아온 세션의 대화 (입력창 그림)"
@@ -4327,7 +4328,7 @@ wait_for "tev=middle@" || fail "대화 창의 on_click: 가운데 단추는 플�
 has "focus=mlist" || fail "가운데 단추는 넘기기만 (포커스 그대로)"
 pass "마우스: 플러그인 창 on_click은 단추·누른 수·떼기, 엔진 창 on_click은 엔진이 쓰지 않는 단추"
 # 떠 있는 고르기 창 밖을 누르면 닫히고 누른 창으로
-keys Space; text ","; wait_for "세션 고르기 (" || fail "Space , 세션 고르기 창 (마우스)"
+keys Space; text " "; wait_for "세션 고르기 (" || fail "Space Space 세션 고르기 창 (마우스)"
 click 5 3
 for _ in $(seq 1 30); do has "세션 고르기 (" || break; sleep 0.1; done
 has "세션 고르기 (" && fail "고르기 창 밖을 누르면 닫힌다"
