@@ -174,6 +174,8 @@ pub struct Entry {
     pub via_alias: Option<String>,
     /// 스킬인가 (글 가운데 `/이름`도 모델이 쓴다)
     pub skill: bool,
+    /// porchr가 맡는 슬래시 명령인가 (`porchr.slash.register`: 에이전트에 보내지 않는다, 메뉴에 `(porchr)`)
+    pub porchr: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -483,6 +485,7 @@ fn word_entries(index: &WordIndex, input: &str, skip: (usize, usize), prefix: &s
             aliases: vec![],
             via_alias: None,
             skill: false,
+            porchr: false,
         })
         .collect()
 }
@@ -511,12 +514,41 @@ pub(crate) fn score(name: &str, q: &str) -> Option<(u8, Vec<usize>)> {
     (i == lq.len()).then_some((2, at))
 }
 
-fn slash_entries(commands: &[AvailableCommand], q: &str, mid: bool) -> Vec<Entry> {
-    // 글 가운데는 스킬만 (스킬 표시가 하나도 없는 목록이면, 예: 옛 코어, 다 보인다)
+/// 슬래시 명령 후보: porchr가 맡는 명령(맨 앞에서만, 같은 이름의 에이전트 명령은 가린다)과 에이전트 명령. 친 글과 맞는 등급(앞부분·가운데·
+/// 띄엄띄엄, 다른 이름으로도) 차례, 같으면 이름 차례
+fn slash_entries(commands: &[AvailableCommand], porchr: &[crate::slash::SlashCommand], q: &str, mid: bool) -> Vec<Entry> {
+    // 글 가운데는 스킬만 (스킬 표시가 하나도 없는 목록이면, 예: 옛 코어, 다 보인다). porchr 명령은 보낸 글 맨 앞에서만 맡는다
     let skills_only = mid && commands.iter().any(AvailableCommand::is_skill);
+    let porchr: &[crate::slash::SlashCommand] = if mid { &[] } else { porchr };
+    let ours = porchr.iter().filter_map(|c| {
+        let by_name = score(&c.name, q).map(|(t, m)| (t, m, None));
+        let by_alias = c.aliases.iter().filter_map(|a| score(a, q).map(|(t, _)| (t, vec![], Some(a.clone())))).min_by_key(|x| x.0);
+        let (tier, matched, via_alias) = match (by_name, by_alias) {
+            (Some(n), Some(a)) if a.0 < n.0 => a,
+            (Some(n), _) => n,
+            (None, Some(a)) => a,
+            (None, None) => return None,
+        };
+        Some((
+            tier,
+            Entry {
+                label: c.name.clone(),
+                matched,
+                source: None,
+                hint: c.hint.clone(),
+                desc: c.desc.clone(),
+                aliases: c.aliases.clone(),
+                via_alias,
+                skill: false,
+                porchr: true,
+            },
+        ))
+    });
     let mut v: Vec<(u8, Entry)> = commands
         .iter()
         .filter(|c| !skills_only || c.is_skill())
+        // porchr가 맡는 이름(다른 이름도)의 에이전트 명령은 보내지 않으니 보이지 않는다
+        .filter(|c| !porchr.iter().any(|p| p.named(&c.name)))
         .filter_map(|c| {
             let aliases: Vec<String> = c.aliases().into_iter().map(String::from).collect();
             let by_name = score(&c.name, q).map(|(t, m)| (t, m, None));
@@ -538,9 +570,11 @@ fn slash_entries(commands: &[AvailableCommand], q: &str, mid: bool) -> Vec<Entry
                     aliases,
                     via_alias,
                     skill: c.is_skill(),
+                    porchr: false,
                 },
             ))
         })
+        .chain(ours)
         .collect();
     v.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.label.cmp(&b.1.label)));
     v.truncate(MAX_ITEMS);
@@ -568,7 +602,7 @@ fn file_entries(answer: &FileAnswer, q: &str) -> Vec<Entry> {
                 None if exact => (3, vec![]),
                 None => return None,
             };
-            let e = Entry { label: p.clone(), matched, source: None, hint: None, desc: String::new(), aliases: vec![], via_alias: None, skill: false };
+            let e = Entry { label: p.clone(), matched, source: None, hint: None, desc: String::new(), aliases: vec![], via_alias: None, skill: false, porchr: false };
             Some((if exact { 0 } else { tier }, i, e))
         })
         .collect();
@@ -794,7 +828,7 @@ impl UiState {
         let cursor = self.input.cursor();
         let mut dir = None;
         let (kind, start, mid, entries) = match context(&text, cursor) {
-            Context::Slash { start, query, mid } => (Kind::Slash, start, mid, slash_entries(&self.transcript.commands, &query, mid)),
+            Context::Slash { start, query, mid } => (Kind::Slash, start, mid, slash_entries(&self.transcript.commands, &self.slash_commands, &query, mid)),
             Context::At { start, query } => {
                 // 답을 기다리는 동안 앞 답으로 거르면 폴더도 앞 답의 것
                 let answer = self.file_answer.as_ref().filter(|a| a.session_id == self.session_id);
@@ -1141,20 +1175,45 @@ mod tests {
     #[test]
     fn slash_prefix_then_substring_then_fuzzy_and_aliases() {
         let cmds = vec![cmd("compact", Some("<지시>"), &[]), cmd("context", None, &[]), cmd("clear", None, &["reset", "new"]), cmd("code-review", None, &[])];
-        let names = |q: &str| slash_entries(&cmds, q, false).into_iter().map(|e| e.label).collect::<Vec<_>>();
+        let names = |q: &str| slash_entries(&cmds, &[], q, false).into_iter().map(|e| e.label).collect::<Vec<_>>();
         assert_eq!(names("co"), vec!["code-review", "compact", "context"]);
         assert_eq!(names("text"), vec!["context"]);
         assert_eq!(names("cpt"), vec!["compact"], "띄엄띄엄");
         assert_eq!(names("res"), vec!["clear"], "별칭으로");
-        assert_eq!(slash_entries(&cmds, "res", false)[0].via_alias.as_deref(), Some("reset"));
+        assert_eq!(slash_entries(&cmds, &[], "res", false)[0].via_alias.as_deref(), Some("reset"));
         assert_eq!(names("").len(), 4);
-        assert_eq!(slash_entries(&cmds, "rev", false)[0].matched, vec![5, 6, 7]);
+        assert_eq!(slash_entries(&cmds, &[], "rev", false)[0].matched, vec![5, 6, 7]);
         // 글 가운데: 스킬 표시가 없으면 다, 있으면 스킬만
-        assert_eq!(slash_entries(&cmds, "co", true).len(), 3);
+        assert_eq!(slash_entries(&cmds, &[], "co", true).len(), 3);
         let mut cmds = cmds;
         cmds[3] = cmds[3].clone().with_skill(true);
-        let mid = |q: &str| slash_entries(&cmds, q, true).into_iter().map(|e| e.label).collect::<Vec<_>>();
+        let mid = |q: &str| slash_entries(&cmds, &[], q, true).into_iter().map(|e| e.label).collect::<Vec<_>>();
         assert_eq!(mid("co"), vec!["code-review"]);
-        assert_eq!(slash_entries(&cmds, "co", false).len(), 3, "맨 앞은 다");
+        assert_eq!(slash_entries(&cmds, &[], "co", false).len(), 3, "맨 앞은 다");
+    }
+
+    /// porchr가 맡는 명령(`porchr.slash.register`)도 같은 차례로 섞여 보이고(`porchr` 표시, 다른 이름으로도), 같은 이름·다른 이름의
+    /// 에이전트 명령은 가린다. 글 가운데는 보이지 않는다
+    #[test]
+    fn porchr_slash_commands_join_the_menu_and_hide_the_agent_ones() {
+        let cmds = vec![cmd("model", None, &[]), cmd("compact", None, &[]), cmd("continue-x", None, &[]), cmd("quit", None, &[])];
+        let ours = |name: &str, aliases: &[&str]| crate::slash::SlashCommand {
+            name: name.into(),
+            aliases: aliases.iter().map(|a| a.to_string()).collect(),
+            action: "a".into(),
+            args: Default::default(),
+            arg: None,
+            desc: format!("{name} porchr"),
+            hint: Some("[x]".into()),
+        };
+        let porchr = vec![ours("model", &[]), ours("resume", &["continue"]), ours("exit", &["quit"])];
+        let got = |q: &str| slash_entries(&cmds, &porchr, q, false).into_iter().map(|e| (e.label, e.porchr)).collect::<Vec<_>>();
+        assert_eq!(got("mo"), vec![("model".to_string(), true)], "같은 이름의 에이전트 명령은 가린다");
+        assert_eq!(got("qu"), vec![("exit".to_string(), true)], "다른 이름(quit)과 같은 에이전트 명령도 가린다");
+        assert_eq!(got("cont"), vec![("continue-x".to_string(), false), ("resume".to_string(), true)], "다른 이름으로 앞부분: 에이전트 것과 같은 등급이면 이름 차례");
+        let e = slash_entries(&cmds, &porchr, "res", false).remove(0);
+        assert_eq!((e.desc.as_str(), e.hint.as_deref(), e.aliases.clone()), ("resume porchr", Some("[x]"), vec!["continue".to_string()]));
+        assert_eq!(got("").len(), 5, "porchr 셋 + 가리지 않은 에이전트 둘");
+        assert!(slash_entries(&cmds, &porchr, "mo", true).iter().all(|e| !e.porchr), "글 가운데는 porchr 명령이 없다");
     }
 }

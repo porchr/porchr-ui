@@ -4713,18 +4713,17 @@ has "Model 'nosuch-model' not found" || fail "거절 글은 claude의 글 그대
 has "\[Sonnet 5.5\]" || fail "거절되면 머리줄은 앞 모델"
 pass "모델 창: 목록에 없는 이름은 친 글 줄로 넘기고, claude가 거절하면 창이 남아 그 글을, 대화 창 spec 블록에도 그대로 (앞 값으로)"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
-# pickers를 끄면 Space bm·/model은 알리기만 (그래도 claude에 보내지 않는다)
+# pickers를 끄면 Space bm은 알리기만. porchr가 맡는 슬래시 명령의 표도 pickers가 알려서 /model은 claude에 그대로 간다
 printf "$KO"'[ui]\ndisable = ["porchr-code.pickers"]\n' > "$PORCHR_CONFIG"
 ui "$SPS" --plugin "'$NVIM'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim (pickers만 끔, 모델 창)"
 keys Space; text "bm"; wait_for "session.spec을(를) 등록한" || fail "pickers를 끄면 Space bm은 등록한 플러그인이 없다고 알린다"
 for _ in $(seq 1 150); do has "session.spec을(를) 등록한" || break; sleep 0.1; done
-keys i; text "/model opus"; keys Enter
-wait_for "session.spec을(를) 등록한" || fail "pickers를 끄면 /model도 알리기만"
-has "│/model" && fail "pickers를 꺼도 /model 글은 입력창에서 지운다"
-has "Set model to claude-opus" && fail "pickers를 꺼도 /model은 claude에 보내지 않는다"
+keys i; text "/model sonnet"; keys Enter
+wait_for "Set model to" || fail "pickers를 끄면 porchr가 맡는 명령의 표가 없어 /model은 claude에 그대로 간다"
+has "┌ 모델·effort" && fail "pickers를 끄면 모델 창은 없다"
 keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]"
-pass "모델 창: pickers를 끄면 Space bm·/model은 등록한 플러그인이 없다고 알리기만 (claude에 보내지 않는다)"
+pass "모델 창: pickers를 끄면 Space bm은 등록한 플러그인이 없다고 알리고, /model은 표가 없어 claude에 그대로"
 # normal 조작: Claude Code처럼 /model로 연다 (치면 거른다)
 printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n' > "$PORCHR_CONFIG"
 ui "$SPS"
@@ -4737,6 +4736,17 @@ keys Enter
 wait_for "▸ spec: 모델 → Opus 5.5 (사용자)" || fail "normal 조작: Enter로 정한다"
 wait_for "\[Opus 5.5\]" || fail "normal 조작: 머리줄 모델"
 pass "모델 창 (normal 조작): /model로 열고 Enter로 정한다"
+# porchr가 맡는 슬래시 명령 (화면 묶음 pickers의 표): 메뉴에 (porchr), 보내면 claude가 아니라 porchr 동작
+text "/stat"; wait_for "/status .*세션 정보.*(porchr)" || fail "슬래시 메뉴: porchr가 맡는 명령은 설명 끝에 (porchr)"
+keys Enter; wait_for "│/status " || fail "normal 조작: 메뉴의 Enter는 명령 이름을 넣는다"
+keys Enter; wait_for "┌ 세션 정보 · " || fail "/status는 claude에 보내지 않고 세션 정보 창"
+has "Unknown command" && fail "/status를 claude에 보내지 않는다"
+keys Escape; sleep 0.2
+text "/resume 1a2b"; keys Enter
+wait_for "에이전트 세션 이어받기" || fail "/resume은 이어받기 창"
+has "거르기 › 1a2b" || fail "/resume 뒤 글은 처음 거르는 글"
+keys Escape; sleep 0.2
+pass "porchr가 맡는 슬래시 명령: 메뉴에 (porchr), /status 세션 정보 창, /resume <글> 그 글로 거른 이어받기 창 (claude에 보내지 않는다)"
 keys C-x; keys C-c; wait_for "\[ui 끝남\]"
 # 대화 전: 설정 파일의 spec·권한 모드가 claude를 띄우기 전에도 머리줄에 (모델 이름은 지난번에 받은 목록에서)
 printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n[claude]\ndefault_model = "sonnet"\ndefault_effort = "low"\ndefault_permission_mode = "plan"\n' > "$PORCHR_CONFIG"

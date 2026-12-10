@@ -82,26 +82,6 @@ pub enum CursorShape {
     Underline,
 }
 
-/// 입력창 글이 `/model [값]`·`/effort [값]`이면 세션 spec 창(`session.spec`)의 인자 (`{model}`·`{effort}`, 값이 없으면 빈 표).
-/// 명령 이름은 그대로 맞아야 한다 (`/models`·`/model-x`는 아니다). 값은 명령 뒤 글 전부 (앞뒤 빈칸 뺀다)
-pub fn spec_command(text: &str) -> Option<serde_json::Value> {
-    let text = text.trim();
-    let (head, rest) = match text.find(char::is_whitespace) {
-        Some(i) => (&text[..i], text[i..].trim()),
-        None => (text, ""),
-    };
-    let key = match head {
-        "/model" => "model",
-        "/effort" => "effort",
-        _ => return None,
-    };
-    let mut args = serde_json::Map::new();
-    if !rest.is_empty() {
-        args.insert(key.into(), serde_json::Value::String(rest.into()));
-    }
-    Some(serde_json::Value::Object(args))
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     /// 데스크톱 알림·벨 (`porchr.desktop_notify(title, body)`): 방법은 `[ui] notify`, tmux 안이면 감싸서
@@ -270,6 +250,10 @@ pub struct UiState {
     /// 엔진이 부를 화면 플러그인의 부품 동작 (이름, 인자, 없으면 알리지 않는다): 세션 찾기의 보드 항목·가져온 첫 항목 → `board.show{id}`.
     /// 플러그인 호스트가 다음 고리(`fire_ui`)에서 부른다
     pub component_calls: Vec<(String, serde_json::Value, bool)>,
+    /// porchr가 맡는 슬래시 명령의 표 (`porchr.slash.register`, 화면 묶음이 알린다): 입력창에서 보낸 글이 이 명령이면 에이전트에 보내지 않는다
+    pub slash_commands: Vec<crate::slash::SlashCommand>,
+    /// 엔진이 부를 동작 (이름, 인자): 보낸 슬래시 명령이 맡긴 것. 플러그인 호스트가 그 키 안에서 `porchr.action`과 같은 차례로 부른다
+    pub action_calls: Vec<(String, Option<serde_json::Value>)>,
     /// 코어의 세션 폴더들이 있는 곳 (세션 정보 창이 보인다). app이 정한다
     pub sessions_dir: Option<std::path::PathBuf>,
     /// 알림 설정 (`[ui] notify`·`notify_scope`·`notify_turn_end`): `porchr.state().notify`로 화면 플러그인이 읽는다
@@ -487,6 +471,8 @@ impl UiState {
             board: None,
             board_err: None,
             component_calls: vec![],
+            slash_commands: vec![],
+            action_calls: vec![],
             sessions_dir: None,
             notifier: Default::default(),
             peek: None,
@@ -1723,6 +1709,9 @@ impl UiState {
         self.key_names.clear();
         self.screen_key_names.clear();
         self.component_calls.clear();
+        // 화면 묶음이 알린 슬래시 명령의 표: 새 호스트의 `start`가 다시 채운다 (호스트가 없으면 다 Claude에 간다)
+        self.slash_commands.clear();
+        self.action_calls.clear();
         self.panels = Default::default();
         self.decor = Default::default();
         self.images = Default::default();
@@ -2116,13 +2105,14 @@ impl UiState {
                 if text.is_empty() {
                     return None;
                 }
-                // `/model`·`/effort`는 에이전트에 보내지 않고 세션 spec 창을 연다 (인자가 있으면 그 값을 골라 둔 채로). 턴이 도는 중에도 연다:
-                // 바꾼 모델·effort는 코어가 그 턴 끝에 보낸다. 쓴 명령은 입력창에서 지운다 (Claude Code 터미널의 `/model`처럼)
-                if let Some(args) = spec_command(text) {
+                // porchr가 맡는 슬래시 명령(화면 묶음이 알린 표: `/model` → 세션 spec 창 등)은 에이전트에 보내지 않고 그 동작을 부른다. 턴이
+                // 도는 중에도 (바꾼 모델·effort는 코어가 그 턴 끝에 보낸다). 쓴 명령은 입력창에서 지운다 (Claude Code 터미널의 `/model`처럼)
+                if let Some((cmd, args)) = crate::slash::find(&self.slash_commands, text) {
+                    let action = cmd.action.clone();
                     self.input.clear();
                     self.completion = None;
                     self.compl_ghost = None;
-                    self.component_calls.push(("session.spec".into(), args, false));
+                    self.action_calls.push((action, args));
                     return None;
                 }
                 if self.in_turn() {

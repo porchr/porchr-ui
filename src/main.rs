@@ -63,6 +63,7 @@ mod search_api;
 mod setup;
 mod setup_api;
 mod sessions;
+mod slash;
 mod sound;
 mod theme;
 mod termkeys;

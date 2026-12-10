@@ -105,6 +105,15 @@ plugin.completion_one_key:
 plugin.unknown_action:
   en: "Unknown action: %{name}"
   ko: "모르는 동작: %{name}"
+plugin.slash_bad_name:
+  en: "porchr.slash.register: a command name or alias is not empty and has no spaces or / inside (got \"%{name}\")"
+  ko: "porchr.slash.register: 명령 이름·다른 이름은 비지 않고 빈칸·/가 들어가지 않는다 (\"%{name}\")"
+plugin.slash_no_action:
+  en: "porchr.slash.register: /%{name} needs an action name (action)"
+  ko: "porchr.slash.register: /%{name}에 부를 동작 이름(action)이 없다"
+plugin.slash_bad_args:
+  en: "porchr.slash.register: the args of /%{name} must be a table of fields"
+  ko: "porchr.slash.register: /%{name}의 args는 칸 이름이 있는 표다"
 plugin.bad_target_arg:
   en: "The third argument must be an action name or a function"
   ko: "세 번째 인자는 동작 이름이나 함수다"
