@@ -39,6 +39,9 @@ flow_state.confirm_from_step:
 flow_state.confirm_new_flow:
   en: "A new flow starts with this session as step 1; the next step is a new main in this folder, starting from the report."
   ko: "이 세션이 1단계인 새 흐름이 생기고, 같은 폴더에 다음 단계 main이 보고로 시작한다."
+flow_state.confirm_reopens:
+  en: "The flow was ended: handing off reopens it."
+  ko: "끝낸 흐름이다: 넘기면 다시 열린다."
 flow_state.confirm_hint:
   en: "y·Enter hand off · n·Esc cancel"
   ko: "y·Enter 넘기기 · n·Esc 그만두기"

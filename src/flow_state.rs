@@ -94,6 +94,10 @@ impl UiState {
         if in_turn {
             lines.push(t!("flow_state.confirm_after_turn").into_owned());
         }
+        // 끝낸 흐름: 사용자가 넘기면 다시 열린다
+        if self.current_flow().is_some_and(|f| f.ended_ts.is_some()) {
+            lines.push(t!("flow_state.confirm_reopens").into_owned());
+        }
         let first = report.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
         lines.push(format!("  {}", crate::view::truncate(first, 60)));
         self.open_confirm(Confirm {
@@ -114,7 +118,7 @@ pub mod tests {
     use porchr_proto::{FlowHandoffInfo, HandoffBy, SessionState};
 
     pub fn flow(steps: Vec<(&str, &str, Option<HandoffState>)>) -> FlowInfo {
-        FlowInfo {
+        FlowInfo { ended_ts: None,
             flow_id: "f1".into(),
             cwd: "/w".into(),
             created_ts: 1,
@@ -184,6 +188,15 @@ pub mod tests {
         assert!(c.lines[0].contains("입력창의 글(1줄)"), "{:?}", c.lines);
         assert!(c.lines[1].contains("① 요청 파악"), "{:?}", c.lines);
         assert_eq!(c.yes, vec![Effect::FlowHandoff { report: "입력창의 보고".into(), from_input: true }]);
+        assert!(!c.lines.iter().any(|l| l.contains("다시 열린다")), "{:?}", c.lines);
+        // 끝낸 흐름이면 넘기면 다시 열린다고
+        let mut ended = flow(vec![("s1", "요청 파악", None)]);
+        ended.ended_ts = Some(3);
+        s.sessions.set_flows(vec![ended]);
+        s.flow_handoff_confirm();
+        let c = s.confirm.take().expect("끝낸 흐름도 사용자는 넘긴다");
+        assert!(c.lines.iter().any(|l| l.contains("끝낸 흐름이다: 넘기면 다시 열린다")), "{:?}", c.lines);
+        s.sessions.set_flows(vec![flow(vec![("s1", "요청 파악", None)])]);
         // 턴이 도는 동안은 입력창의 글만 (흘러 들어오는 글이 보고가 되지 않게)
         s.input.clear();
         s.apply_event(&raw(2, EventBody::SessionState(porchr_proto::SessionStatePatch { state: Some(SessionState::Running), ..Default::default() })));

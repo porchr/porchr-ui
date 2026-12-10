@@ -87,7 +87,7 @@ fn flows_and_report_text() {
         report_path: report,
         handoff: None,
     };
-    st.sessions.flows = vec![FlowInfo {
+    st.sessions.flows = vec![FlowInfo { ended_ts: None,
         flow_id: "f1".into(),
         cwd: "/w".into(),
         created_ts: 1,
@@ -136,7 +136,7 @@ fn state_usage_and_ui_table() {
 #[test]
 fn list_actions() {
     let (mut h, mut st) = host();
-    st.sessions.flows = vec![FlowInfo {
+    st.sessions.flows = vec![FlowInfo { ended_ts: None,
         flow_id: "f1".into(),
         cwd: "/w".into(),
         created_ts: 1,
@@ -162,6 +162,15 @@ fn list_actions() {
     assert!(r.starts_with("false:"), "단계 번호는 수: {r}");
     let (r, _) = run(&mut h, &mut st, r#"return call("flow.edit_report", { flow_id = "f1" })"#);
     assert!(r.starts_with("false:"), "단계 번호가 없으면 오류: {r}");
+    // 흐름 끝내기·다시 열기
+    let (r, e) = run(&mut h, &mut st, r#"return call("flow.end", { flow_id = "f1" })"#);
+    assert_eq!((r.as_str(), e), ("true:nil", vec![Effect::FlowEnd { flow_id: "f1".into(), reopen: false }]));
+    let (_, e) = run(&mut h, &mut st, r#"return call("flow.end", { flow_id = "f1", reopen = true })"#);
+    assert_eq!(e, vec![Effect::FlowEnd { flow_id: "f1".into(), reopen: true }]);
+    let (r, _) = run(&mut h, &mut st, r#"return call("flow.end", { flow_id = "f1", reopen = "yes" })"#);
+    assert!(r.starts_with("false:"), "reopen은 참·거짓: {r}");
+    let (r, _) = run(&mut h, &mut st, r#"return call("flow.end", {})"#);
+    assert!(r.starts_with("false:"), "흐름 id가 없으면 오류: {r}");
 }
 
 /// 떠 있는 modal Lua 창(목록 창·글 받는 창)에 포커스가 있으면 그 창을 연 창이 포커스 모양 그대로 (테두리·고른 블록 표). 터미널 커서·키는

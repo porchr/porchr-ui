@@ -8,6 +8,7 @@
 //! - `porchr.flows()`: 엔진이 아는 흐름 (코어의 `flow.list`·`flows.changed`), 바뀌면 `on_ui("flows")` (`$EDITOR`로 파일을 고친 뒤에도:
 //!   보고 파일 글이 바뀌었을 수 있다)
 //! - `porchr.flow.report(flow_id, index)`: 그 단계 보고 파일의 지금 글 (보고 파일이 없으면 nil, 읽지 못하면 nil과 까닭)
+//! - 엔진 동작 `flow.end{flow_id, reopen}`: 흐름을 끝낸다 (`reopen`이면 다시 연다, 코어 `flow.end`). 바뀐 흐름은 `on_ui("flows")`로 온다
 //! - `porchr.fetch("board", { session })`: 그 세션의 맥락 보드 `{ session_id, items, sections }` (`porchr.board()`·`board_sections()`와 같은 모양)
 //!
 //! 표는 UI API라 Lua식 snake_case다. JSON null은 Lua nil.
@@ -48,7 +49,8 @@ pub fn board_fetched(session_id: &str, board: &Board) -> Value {
     json!({ "session_id": session_id, "items": board_items(board), "sections": board_sections(board) })
 }
 
-/// 흐름 하나 (`porchr.flows()`의 한 칸). 넘기기 상태는 `awaiting` | `approved` | `done` | `unknown`, 넘긴 이는 `agent` | `user` | `unknown`
+/// 흐름 하나 (`porchr.flows()`의 한 칸). 넘기기 상태는 `awaiting` | `approved` | `done` | `unknown`, 넘긴 이는 `agent` | `user` | `unknown`.
+/// `ended_ts`: 사용자가 흐름을 끝낸 시각 (끝내지 않았으면 nil)
 fn flow(f: &FlowInfo) -> Value {
     let steps: Vec<Value> = f
         .steps
@@ -70,7 +72,7 @@ fn flow(f: &FlowInfo) -> Value {
             })
         })
         .collect();
-    json!({ "flow_id": f.flow_id, "cwd": f.cwd, "created_ts": f.created_ts, "steps": steps })
+    json!({ "flow_id": f.flow_id, "cwd": f.cwd, "created_ts": f.created_ts, "ended_ts": f.ended_ts, "steps": steps })
 }
 
 /// `porchr.flows()`: 엔진이 아는 흐름 전부 (코어가 준 차례)
@@ -120,7 +122,7 @@ mod tests {
         let dir = std::path::PathBuf::from("/flows/f1");
         let p = dir.join("01-a.md");
         let mut st = UiState::new("s1".into(), "/".into(), None);
-        st.sessions.flows = vec![FlowInfo {
+        st.sessions.flows = vec![FlowInfo { ended_ts: None,
             flow_id: "f1".into(),
             cwd: "/w".into(),
             created_ts: 1,
@@ -139,5 +141,10 @@ mod tests {
         let fp = flows_fingerprint(&st);
         st.sessions.flows[0].steps[2].handoff = None;
         assert_ne!(flows_fingerprint(&st), fp, "넘기기 상태가 바뀌면 지문도");
+        assert!(flows(&st)[0]["ended_ts"].is_null(), "끝내지 않은 흐름");
+        let fp = flows_fingerprint(&st);
+        st.sessions.flows[0].ended_ts = Some(9);
+        assert_eq!(flows(&st)[0]["ended_ts"], 9, "끝낸 시각");
+        assert_ne!(flows_fingerprint(&st), fp, "끝내면 지문도");
     }
 }

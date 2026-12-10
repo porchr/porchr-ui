@@ -287,7 +287,7 @@ fn flow_view_preview_edit_and_go() {
             edited: true,
         }),
     };
-    st.sessions.flows = vec![FlowInfo { flow_id: "f1".into(), cwd: "/w".into(), created_ts: 1, path: "/flows/f1".into(), steps: vec![step(1, "s0", Some(p.display().to_string()), true), step(2, "s1", None, false)] }];
+    st.sessions.flows = vec![FlowInfo { ended_ts: None, flow_id: "f1".into(), cwd: "/w".into(), created_ts: 1, path: "/flows/f1".into(), steps: vec![step(1, "s0", Some(p.display().to_string()), true), step(2, "s1", None, false)] }];
     let mut t = T::new(false, None, st);
     t.run("flow.view");
     let scr = t.frame();
@@ -299,6 +299,17 @@ fn flow_view_preview_edit_and_go() {
     assert!(t.frame().contains("미리 보기 글"), "앞 단계의 보고");
     let e = t.press("<C-g>");
     assert_eq!(e, vec![Effect::EditFile { path: p.display().to_string(), then: None }]);
+    assert!(t.frame().contains("Ctrl+E 흐름 끝내기"), "안내 줄에 끝내기 키");
+    let e = t.press("<C-e>");
+    assert_eq!(e, vec![Effect::FlowEnd { flow_id: "f1".into(), reopen: false }], "Ctrl+E: 흐름을 끝낸다");
+    // 코어가 끝낸 흐름을 알리면(flows.changed) 제목·마지막 단계 줄·안내 줄에 끝 표시, Ctrl+E는 다시 열기
+    t.st.sessions.flows[0].ended_ts = Some(5);
+    let scr = t.frame();
+    assert!(scr.contains("┌ 흐름 · /w · 단계 2개 · 끝남 "), "{scr}");
+    assert!(scr.lines().any(|l| l.contains("② 분석") && l.contains("흐름 끝")), "{scr}");
+    assert!(scr.contains("Ctrl+E 흐름 다시 열기"), "{scr}");
+    let e = t.press("<C-e>");
+    assert_eq!(e, vec![Effect::FlowEnd { flow_id: "f1".into(), reopen: true }]);
     let e = t.press("<CR>");
     assert_eq!(e, vec![Effect::SwitchSession("s0".into())]);
 }

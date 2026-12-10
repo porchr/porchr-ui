@@ -193,8 +193,9 @@ const ARG_ACTIONS: &[(&str, &[&str])] = &[
     ("board.section.update", &["name"]),
     ("board.section.remove", &["name"]),
     ("board.copy", &["from", "ids"]),
-    // 흐름 보기: 그 단계의 보고 파일을 $EDITOR로 (index는 단계 번호, 1부터)
+    // 흐름 보기: 그 단계의 보고 파일을 $EDITOR로 (index는 단계 번호, 1부터), 흐름 끝내기 (reopen = true면 다시 연다)
     ("flow.edit_report", &["flow_id", "index"]),
+    ("flow.end", &["flow_id"]),
     // 세션 찾기·이름 바꾸기 창 (search_api.rs): 찾은 결과로 가기, 세션 이름 (title이 없으면 자동 이름으로)
     ("search.go", &["hit"]),
     ("session.title.set", &["id"]),
@@ -261,7 +262,7 @@ fn arg_action(name: &str) -> Option<&'static [&'static str]> {
 }
 
 /// 인자 검사: 꼭 있어야 하는 칸이 없거나 모양이 틀리면 그 칸 이름 (`ids`는 글의 목록, 나머지는 글). 있어도 되는 칸도 모양을 본다:
-/// `seq`는 0 이상의 수, `done`은 참·거짓, 그 밖은 글 (nil은 없는 것과 같다)
+/// `seq`는 0 이상의 수, `done`·`fork`·`reopen`은 참·거짓, 그 밖은 글 (nil은 없는 것과 같다)
 fn missing_arg(name: &str, args: &serde_json::Value) -> Option<String> {
     use serde_json::Value as V;
     let need = arg_action(name)?.iter().copied().find(|k| match (*k, args.get(k)) {
@@ -281,7 +282,7 @@ fn missing_arg(name: &str, args: &serde_json::Value) -> Option<String> {
         ("ids", V::Array(_)) => false,
         ("hit", V::Object(_)) => false,
         ("seq" | "index", v) => v.as_u64().is_none(),
-        ("done" | "fork", v) => !v.is_boolean(),
+        ("done" | "fork" | "reopen", v) => !v.is_boolean(),
         // 이어받기 충돌 창의 열고 있는 프로세스 (fetch("agent_sessions")·session.adopt_id 답의 open 표 그대로, adopt_api.rs)
         ("open", v) => !v.is_object(),
         (_, v) => !v.is_string(),
@@ -3268,6 +3269,15 @@ impl PluginHost {
                         Ok(vec![])
                     }
                 }
+            }
+            // 흐름을 끝낸다 (`reopen`이면 다시 연다): 코어 `flow.end`, 바뀐 흐름은 `flows.changed`로 온다
+            ("flow.end", Some(a)) => {
+                let reopen = match a.get("reopen") {
+                    None | Some(serde_json::Value::Null) => false,
+                    Some(serde_json::Value::Bool(b)) => *b,
+                    Some(_) => return Err(t!("plugin.action_arg_missing", name = name, arg = "reopen").into_owned()),
+                };
+                Ok(vec![Effect::FlowEnd { flow_id: s("flow_id"), reopen }])
             }
             (n, Some(a)) if n.starts_with("board.") => board_call(n, a, st, cb),
             (_, Some(_)) => Err(t!("plugin.action_no_args", name = name).into_owned()),
