@@ -618,6 +618,23 @@ impl UiState {
         was
     }
 
+    /// 대화 창의 본문 버퍼 (읽기만: canvas window가 `body`를 가진 동안은 바꿔 둔 것)
+    pub(crate) fn transcript_body(&self) -> &Body {
+        match (&self.parked, self.body_win == WinName::TRANSCRIPT) {
+            (Some(b), false) => b,
+            _ => &self.body,
+        }
+    }
+
+    /// `body`를 가진 canvas window가 보이는 파일의 폴더 (그 window에 포커스가 있을 때)
+    pub(crate) fn canvas_dir(&self) -> Option<std::path::PathBuf> {
+        let id = crate::splits::canvas_id(self.body_win).filter(|_| self.focus == self.body_win)?;
+        match &self.tab.win(id)?.buf {
+            crate::splits::Buf::Canvas(p) => p.parent().map(|d| d.to_path_buf()),
+            _ => None,
+        }
+    }
+
     /// 대화 창의 본문 버퍼로 `f`를 한다 (canvas window에 포커스가 있어도: 이벤트를 받을 때)
     pub fn with_transcript_body<R>(&mut self, f: impl FnOnce(&mut UiState) -> R) -> R {
         let was = self.use_body(WinName::TRANSCRIPT);

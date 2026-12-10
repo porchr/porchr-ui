@@ -286,7 +286,9 @@ impl UiState {
                 (Some(rest), Ok(home)) => format!("{home}/{rest}"),
                 _ => word.clone(),
             };
-            let path = if std::path::Path::new(&path).is_relative() { std::path::Path::new(&self.cwd).join(&path) } else { std::path::PathBuf::from(&path) };
+            // 상대 경로는 세션 폴더에서, canvas window면 그 파일의 폴더에서 (Markdown 안 상대 링크)
+            let base = self.canvas_dir().unwrap_or_else(|| std::path::PathBuf::from(&self.cwd));
+            let path = if std::path::Path::new(&path).is_relative() { base.join(&path) } else { std::path::PathBuf::from(&path) };
             path.exists().then(|| path.to_string_lossy().into_owned())
         };
         match target {

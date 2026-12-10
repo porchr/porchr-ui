@@ -733,6 +733,10 @@ impl UiState {
         let (text, p) = if self.focus == WinName::INPUT {
             (self.input.text().to_string(), self.input_mark_pos(c)?)
         } else {
+            // 마크는 세션의 대화 것 (canvas window의 글에는 없다)
+            if !self.transcript_cursor() {
+                return None;
+            }
             let m = self.body_mark(c)?;
             (self.body.text().to_string(), self.body.pos_of((m.item, m.off)))
         };
@@ -741,7 +745,7 @@ impl UiState {
 
     /// `'`·`` ` ``를 누르고 기다리면 which-key 창에 마크 목록 (LazyVim which-key의 marks)
     pub fn marks_which_key(&self, prefix: &str) -> Option<WhichKey> {
-        if !self.body_cursor() || self.body.is_empty() {
+        if !self.transcript_cursor() || self.body.is_empty() {
             return None;
         }
         let t = self.body.text();

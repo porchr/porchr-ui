@@ -556,4 +556,25 @@ mod tests {
         assert_eq!(s.tab.session_win(), Some(2), "지금 window가 대화를");
         assert_eq!(s.focus, WinName::TRANSCRIPT, "이름이 바뀐 window로 포커스");
     }
+
+    /// canvas window의 gx: 상대 경로는 그 파일의 폴더에서. 마크(세션의 대화 것)는 canvas에서 쓰지 않는다
+    #[test]
+    fn canvas_relative_paths_and_no_marks() {
+        let dir = crate::testdir::TestDir::new("bufwin");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub/b.md"), "나\n").unwrap();
+        let p = doc(&dir, "a.md", "참고 sub/b.md 를 본다\n");
+        let mut s = fresh();
+        s.set_focus(WinName::TRANSCRIPT);
+        s.open_canvas(p, Where::Right);
+        crate::view::screen(&mut s, 80, 20);
+        s.vi_normal = true;
+        let at = s.body.text().find("sub/b.md").unwrap();
+        s.body.jump_to(at + 2);
+        let e = s.open_under_cursor();
+        let want = dir.join("sub/b.md").to_string_lossy().into_owned();
+        assert!(matches!(&e, Some(Effect::Open(t)) if *t == want), "{e:?}");
+        assert!(s.mark_motion(Action::MarkJump, 'a').is_none());
+        assert!(s.marks_which_key("'").is_none());
+    }
 }

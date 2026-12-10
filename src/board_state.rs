@@ -119,7 +119,9 @@ impl UiState {
             None => {
                 let i = self.selected.min(self.transcript.items.len() - 1);
                 // 숨긴 도구 블록의 자리 줄(porchr#9)이면 보인 글(자리 줄) 대신 그 블록의 원문
-                let shown = self.body.item_range(i).map(|(s, e)| self.body.text()[s..e].to_string()).filter(|_| !self.is_hidden(i));
+                // (canvas window에 포커스가 있으면 대화 창 본문 버퍼는 바꿔 둔 것)
+                let body = self.transcript_body();
+                let shown = body.item_range(i).map(|(s, e)| body.text()[s..e].to_string()).filter(|_| !self.is_hidden(i));
                 let src = shown.or_else(|| crate::view::item_source(&self.transcript.items[i], &self.cwd)).unwrap_or_default();
                 let first = src.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
                 (one_line(first, BLOCK_TEXT_MAX), i)

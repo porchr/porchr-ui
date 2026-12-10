@@ -500,8 +500,9 @@ impl Tab {
             let sizes: Vec<i32> = rects.iter().map(|r| if dir == Dir::Row { r.width as i32 } else { r.height as i32 }).collect();
             let j = if i + 1 < kids.len() { i + 1 } else { i - 1 };
             // 둘 다 한 칸 넘게 남게 (자리가 모자라 0칸인 window가 있으면 바꾸지 않는다)
-            let (lo, hi) = (1 - sizes[i], sizes[j] - 1);
-            if lo > 0 || hi < 0 {
+            // (0칸인 window도 늘릴 수는 있다)
+            let (lo, hi) = ((1 - sizes[i]).min(0), sizes[j] - 1);
+            if hi < 0 {
                 return true;
             }
             let d = delta.max(lo).min(hi);
@@ -773,6 +774,15 @@ mod tests {
             u.resize(id, Dir::Col, 3, tiny);
             u.resize(id, Dir::Col, -3, tiny);
         }
+        // 0칸 window도 늘린다
+        let mut z = Tab::new("a");
+        let w = z.split(1, Dir::Row, c("/z.md")).unwrap();
+        let area = Rect::new(0, 0, 41, 5);
+        z.resize(1, Dir::Row, 100, area);
+        assert_eq!(z.rects(area).0[1].1.width, 1);
+        z.resize(w, Dir::Row, -100, area);
+        z.resize(w, Dir::Row, 5, area);
+        assert!(z.rects(area).0[1].1.width >= 5, "{:?}", z.rects(area).0);
     }
 
     #[test]

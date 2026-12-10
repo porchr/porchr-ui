@@ -398,7 +398,7 @@ vim 동작은 nvim을 따르고 nvim과 맞대어 시험한다 (`tests/vim/cases
 - **window:** buffer 하나를 보인다. 종류가 없다 (종류는 buffer가 갖는다). 이름은 보이는 buffer로 정한다: session buffer면 `"transcript"`, canvas buffer면 `"canvas.<번호>"` (번호는 그 window의 것, 다른 canvas로 바뀌어도 같다). 그래서 window가 대화 ↔ canvas로 바뀌면 이름도 바뀐다 (포커스도 따라간다). Lua 창은 `canvas.<번호>` 이름을 쓸 수 없다
 - **한 탭에서 session buffer를 보이는 window는 하나까지다.** 다른 window가 세션 A를 보이는데 세션 B로 가면 A를 보이던 window가 B로 바뀌고 포커스가 그리 간다. 그런 window가 없으면 지금 window가 B를 보인다
 - **탭의 지금 세션:** 그 탭에서 마지막으로 보인 session buffer (목록에 있는 동안). 보이는 window가 없어도 입력창은 그리로 보낸다 (`porchr.state().session_id`)
-- **canvas window:** 대화 창과 같은 길로 그린다 (Markdown, 본문 버퍼의 글자 커서·`/` 찾기·고르기·복사·링크·`gx`·마우스). window마다 커서·스크롤이 따로다. 마크·뛰기 목록은 세션의 대화 것이라 canvas에는 없다. 블록 동작(`block.*`·접기·`turn.*`)은 대화 창에서만. 틀 없이 왼쪽 여백 한 칸
+- **canvas window:** 대화 창과 같은 길로 그린다 (Markdown, 본문 버퍼의 글자 커서·`/` 찾기·고르기·복사·링크·`gx`·마우스). window마다 커서·스크롤이 따로다. `gx`의 상대 경로는 그 파일의 폴더에서. 마크·뛰기 목록은 세션의 대화 것이라 canvas에는 없다. 블록 동작(`block.*`·접기·`turn.*`)은 대화 창에서만. 틀 없이 왼쪽 여백 한 칸
 - window 사이는 한 칸 줄 (`│`·`─`, 이름표 `WinBorderNC`). 크게 보기(`window.maximize`)는 지금 window만 buffer 자리 전체에 (다른 window가 보이는 buffer가 바뀌면 그만둔다)
 - 목록의 마지막 session buffer는 빼지 않고, 마지막 window는 닫지 않는다 (세션이 없는 탭은 아직 없다). 목록에서 뺀 buffer를 보이던 window는 그 window의 바로 전 buffer로, 없으면 보이지 않던 지금 세션, 그것도 안 되면 그 window를 닫는다
 - 대화로 뛰는 동작(세션 찾기 결과·`tasks.jump`·보드 항목의 원래 메시지)은 대화를 보이는 window가 없으면 지금 window에 대화를 보인다

@@ -1801,13 +1801,16 @@ impl App {
         let focus = match how {
             Attach::Show => {
                 self.state.tab.show_session(id);
-                (canvas_focus && char_cursor).then_some(WinName::TRANSCRIPT)
+                // canvas window에 있었으면: 글자 커서면 그 세션을 보이는 window로, 아니면 입력창 (그 canvas window가 대화를 보이게 되어
+                // 이름이 없어졌을 수도 있다)
+                canvas_focus.then_some(if char_cursor { WinName::TRANSCRIPT } else { WinName::INPUT })
             }
             Attach::Replace(gone) => {
                 self.state.tab.replace_session(&gone, id);
                 None
             }
-            Attach::Keep(f) => f.filter(|f| *f != WinName::TRANSCRIPT || char_cursor),
+            Attach::Keep(Some(WinName::TRANSCRIPT)) if !char_cursor => Some(WinName::INPUT),
+            Attach::Keep(f) => f,
         };
         if let Some(f) = focus {
             let f = self.state.usable(f);
