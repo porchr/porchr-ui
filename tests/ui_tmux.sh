@@ -54,6 +54,7 @@
 #       링크 칸 클릭(porchr#37: Ctrl+클릭으로 링크 글·(주소)·표 안·두 줄 링크·플러그인 조각 link를 연다, 두 번 누르기·끌기·덮인 칸·click 조각은 아니다, porchr#38 gx는 링크 글 위에서도)
 #       에이전트 CLI 상태(porchr#43: 로그인 안 됨이면 붙을 때 주의 알림·모델 창 로그인 안내·Enter로 porchr login 뒤 목록, claude를 찾지 못하면 주의 알림·모델 창 안내·띄우지 못한 글)
 #       창 나누기·canvas buffer·buffer 목록(porchr#46: Space ff canvas 고르기 창·대화 옆 window·buffer 줄·파일이 바뀌면 다시 그리기·H L·Space bd·Space |·<C-w>o·Space Space·Space ,, normal Ctrl+X e·Tab·q)
+#       welcome·글 속 경로(porchr#46: 세션 없이 켜기·첫 글이 띄운 폴더에 새 세션·gf·canvas 안 상대 링크·<C-w>f·.md가 아니면 알림·마지막 세션 빼기와 마지막 window 닫기는 welcome)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -213,7 +214,9 @@ ui() {
   "${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
   "${TM[@]}" new-session -d -s ui -x 100 -y 36 -c "$SANDBOX" \
     "trap : INT; env PATH='$PATH' VISUAL='$TMP/fake-editor.sh' EDITOR='$TMP/fake-editor.sh' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' ${UI_ENV:-} '$UI' $*; echo '[ui 끝남]'; sleep 60"
-  wait_header || fail "UI가 떠야 한다 (머리줄)"
+  # 세션 없이 켜면 welcome (porchr#46): 머리줄에 세션 id 대신 welcome
+  for _ in $(seq 1 100); do [ -n "$(header_line)" ] && return 0; has "welcome" && return 0; sleep 0.1; done
+  fail "UI가 떠야 한다 (머리줄)"
 }
 
 echo "임시 폴더: $TMP"
@@ -4997,6 +5000,83 @@ has "고친 할 일" || fail "Ctrl+X Tab으로 대화 window에 가서 Ctrl+X q�
 win_has "창 나누기 첫 글" && fail "Ctrl+X q로 닫은 대화 window"
 pass "normal 조작: Ctrl+X e canvas 고르기 창, Ctrl+X Tab 다음 window, Ctrl+X q window 닫기"
 keys C-x; keys C-c; wait_for "\[ui 끝남\]" || fail "나가기 (normal 창 나누기)"
+printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+
+# --- welcome·글 속 경로 (porchr#46): 세션 없이 켜면 새 세션을 만들지 않고 welcome (화면 묶음의 사용 안내: 조작 플러그인에 맞는 키, 머리줄
+#     welcome). 첫 글을 보내면 띄운 폴더(--cwd)에 새 세션을 만들고 그 window가 그 세션이 된다. gf는 대화 글의 파일 경로를 canvas buffer로
+#     (대화 window면 오른쪽에 나눠서), canvas 안 상대 링크는 그 파일의 폴더에서 (canvas window면 그 window에), <C-w>f는 아래로 나눠서, .md가
+#     아니면 알리기만. 목록의 마지막 세션을 빼면(Space bd) 보일 것이 없는 window는 welcome (세션은 남는다), 마지막 window를 닫으면(<C-w>c)
+#     welcome. normal 조작의 welcome 글은 그 조작의 키 ---
+export PORCHR_SOCKET="$TMP/core-wel.sock" PORCHR_STATE_DIR="$TMP/state-wel"; answered
+printf "$KO" > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+WL="$TMP/wel-dir"; mkdir -p "$WL/docs"
+printf '# 안내 문서\n\n[다음 문서](next.md) 로 간다\n' > "$WL/docs/guide.md"
+printf '# 다음 문서\n\n이어지는 글\n' > "$WL/docs/next.md"
+printf 'x\n' > "$WL/docs/data.txt"
+nsess() { "$BIN" ls | grep -cE '^[0-9a-f]{8}-' || true; }
+win_has() { screen | sed -n '2,/┌ 입력/p' | grep -v '┌ 입력' | grep -q -- "$1"; }
+ui --cwd "'$WL'" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (welcome)"
+wait_for "새 세션을 연다" || fail "세션 없이 켜면 welcome 글"
+has "세션 고르기 *Space Space" || fail "welcome 글에 조작 플러그인의 키 (세션 고르기)"
+has "canvas 열기 *Space ff" || fail "welcome 글에 canvas 열기 키"
+has "나가기 *Space qq" || fail "welcome 글에 나가기 키"
+has "welcome" || fail "머리줄에 welcome"
+[ "$(nsess)" = 0 ] || fail "세션 없이 켜면 새 세션을 만들지 않는다: $("$BIN" ls)"
+pass "welcome: 세션 없이 켜면 새 세션을 만들지 않고 화면 묶음의 사용 안내 (조작 플러그인의 키)"
+keys i; text "docs/guide.md 와 docs/data.txt 를 본다"; keys Enter
+wait_for "$TE" || fail "첫 글을 보내면 새 세션에서 턴"
+has "❯ docs/guide.md 와 docs/data.txt 를 본다" || fail "그 window가 새 세션의 대화"
+has "새 세션을 연다" && fail "welcome 글이 사라진다"
+[ "$(nsess)" = 1 ] || fail "새 세션 하나: $("$BIN" ls)"
+"$BIN" ls | grep -q "wel-dir" || fail "새 세션은 띄운 폴더에: $("$BIN" ls)"
+WN="$("$BIN" ls | grep -oE '^[0-9a-f-]{36}' | head -1)"
+wait_session "$WN" || fail "머리줄이 새 세션"
+pass "welcome: 첫 글을 보내면 띄운 폴더에 새 세션을 만들고 그 window가 그 세션"
+keys Escape; keys C-k; sleep 0.2
+text "/data"; keys Enter; sleep 0.2; text "gf"
+wait_for "Markdown" || fail ".md가 아니면 gf는 알리기만"
+has "안내 문서" && fail ".md가 아니면 열지 않는다"
+text "/guide"; keys Enter; sleep 0.2; text "gf"
+wait_for "안내 문서" || fail "gf: 대화 글의 경로를 canvas buffer로"
+at "안내 문서"; [ "$MX" -gt 40 ] || fail "대화 window에서 gf는 오른쪽에 나눠서 (칸 $MX)"
+has "❯ docs/guide.md" || fail "대화는 남는다"
+pass "gf: 대화 글의 파일 경로를 오른쪽 canvas로, .md가 아니면 알리기만"
+text "/다음"; keys Enter; sleep 0.2; text "gf"
+wait_for "이어지는 글" || fail "canvas 안 상대 링크: 그 파일의 폴더에서 (docs/next.md)"
+win_has "안내 문서" && fail "canvas window에서 gf는 그 window에"
+at "이어지는 글"; [ "$MX" -gt 40 ] || fail "그 window 그대로 (칸 $MX)"
+keys C-h; sleep 0.2
+text "/guide"; keys Enter; sleep 0.2; keys C-w; text "f"
+wait_for "안내 문서" || fail "<C-w>f: 아래로 나눠서"
+at "안내 문서"; [ "$MX" -lt 40 ] || fail "대화 window 아래 (칸 $MX)"
+[ "$MY" -gt "$(line_of '❯ docs/guide.md')" ] || fail "대화 아래 (줄 $MY)"
+pass "gf: canvas 안 상대 링크는 그 파일의 폴더에서 그 window에, <C-w>f는 아래로 나눠서"
+keys C-k; sleep 0.2
+keys C-w; text "o"; sleep 0.3
+win_has "안내 문서" && fail "<C-w>o: 대화 window만"
+keys Space; text "bd"; sleep 0.3
+wait_for "새 세션을 연다" || fail "목록의 마지막 세션을 빼면 보일 것이 없는 window는 welcome"
+has "welcome" || fail "머리줄 welcome (세션 없는 탭)"
+[ "$(nsess)" = 1 ] || fail "Space bd는 세션을 지우지 않는다"
+keys Space; text " "; wait_for "세션 고르기\|세션 바꾸기" || fail "welcome에서 Space Space 세션 고르기 창"
+keys Enter; wait_for "❯ docs/guide.md" || fail "고른 세션이 welcome window에"
+has "새 세션을 연다" && fail "세션을 열면 welcome이 사라진다"
+keys C-w; text "c"; sleep 0.3
+wait_for "새 세션을 연다" || fail "마지막 window를 닫으면 welcome"
+win_has "❯ docs/guide.md" && fail "닫은 window의 대화는 사라진다"
+[ "$(line_of 'guide.md')" = 1 ] && fail "마지막 window를 닫으면 buffer 목록도 비운다 (buffer 줄 없음)"
+pass "목록의 마지막 세션 빼기·마지막 window 닫기는 welcome (세션은 남는다), welcome에서 세션 고르기"
+keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (welcome)"
+printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n' > "$PORCHR_CONFIG"
+ui --cwd "'$WL'"
+wait_for "새 세션을 연다" || fail "normal 조작도 welcome"
+has "canvas 열기 *Ctrl+X e" || fail "normal 조작의 welcome 글은 그 조작의 키"
+[ "$(nsess)" = 1 ] || fail "normal 조작도 켤 때 새 세션을 만들지 않는다"
+pass "welcome: normal 조작의 키"
+keys C-c; keys C-c; wait_for "\[ui 끝남\]" || fail "나가기 (normal welcome)"
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 
