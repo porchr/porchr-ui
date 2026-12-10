@@ -206,6 +206,10 @@ const ARG_ACTIONS: &[(&str, &[&str])] = &[
     ("input.set", &["text"]),
     // 세션 spec 창: 모델·effort·권한 모드를 바꾼다 (코어 `session.spec.set`, 콜백은 코어의 답). 칸은 모두 있어도 되고 없어도 된다
     ("session.spec.set", &[]),
+    // window 나누기·buffer 목록 (porchr#46): Markdown 파일을 canvas buffer로 연다 (`where`: auto·here·right·below), 이 탭 목록의
+    // `index`째 buffer를 지금 window에 (buffer 줄·buffer 고르기 창)
+    ("canvas.open", &["path"]),
+    ("buffer.select", &["index"]),
 ];
 
 /// 보드 데이터 동작 (`board.item.*`·`board.section.*`·`board.copy`). 꼭 있어야 하는 칸은 `missing_arg`가 봤다.
@@ -282,6 +286,7 @@ fn missing_arg(name: &str, args: &serde_json::Value) -> Option<String> {
         ("ids", V::Array(_)) => false,
         ("hit", V::Object(_)) => false,
         ("seq" | "index", v) => v.as_u64().is_none(),
+        ("where", V::String(w)) => crate::bufwin::Where::parse(w).is_none(),
         ("done" | "fork" | "reopen", v) => !v.is_boolean(),
         // 이어받기 충돌 창의 열고 있는 프로세스 (fetch("agent_sessions")·session.adopt_id 답의 open 표 그대로, adopt_api.rs)
         ("open", v) => !v.is_object(),
@@ -492,6 +497,9 @@ pub struct PluginHost {
     /// `on_ui("flows")`에 마지막으로 알린 흐름 목록 지문, `porchr.flows()`에 넣은 지문
     ui_flows: Option<u64>,
     pushed_flows: RefCell<Option<u64>>,
+    /// 탭·window 나눔·buffer 목록 (`on_ui("tabs")`, `porchr.tabs()`, porchr#46)
+    ui_tabs: Option<u64>,
+    pushed_tabs: RefCell<Option<u64>>,
     /// 포커스를 받은 적 있는 떠 있는 modal 창 이름 (목록 창·글 받는 창): 닫힌 뒤 거기서 돌아오는 포커스도 `on_ui("focus")`의 `modal`로
     modal_seen: RefCell<std::collections::HashSet<WinName>>,
     ui_search: Option<u64>,
@@ -511,8 +519,9 @@ pub struct PluginHost {
 }
 
 /// `porchr.on_ui`가 받는 종류
-const UI_KINDS: &[&str] =
-    &["mode", "focus", "keys", "win", "cursor", "scroll", "resize", "session", "sessions", "board", "status", "usage", "agents", "search", "asks", "confirm", "setup", "notify", "completion", "cmdline", "flows"];
+const UI_KINDS: &[&str] = &[
+    "mode", "focus", "keys", "win", "cursor", "scroll", "resize", "session", "sessions", "board", "status", "usage", "agents", "search", "asks", "confirm", "setup", "notify", "completion", "cmdline", "flows", "tabs",
+];
 
 /// 세션 하나의 표 (`porchr.sessions()`와 `porchr.fetch("sessions")`가 같은 모양, Lua식 snake_case)
 pub fn session_json(i: &porchr_proto::SessionInfo, st: &UiState) -> serde_json::Value {
@@ -898,6 +907,8 @@ impl PluginHost {
             ui_agents: None,
             ui_flows: None,
             pushed_flows: RefCell::new(None),
+            ui_tabs: None,
+            pushed_tabs: RefCell::new(None),
             modal_seen: RefCell::new(std::collections::HashSet::new()),
             ui_search: None,
             pushed_turns: RefCell::new(None),
@@ -1319,6 +1330,8 @@ impl PluginHost {
     /// 이 키들을 어느 키맵에서 찾나: 지금 창 전용 묶음 중에 맞는 것(딱 맞거나 앞부분)이 있으면 그 창, 없으면 보통 키맵(None).
     /// 그래서 창 전용 묶음은 같은 키로 시작하는 보통 묶음을 가린다 (nvim buffer-local + nowait, neo-tree와 같다)
     fn scope_for(&self, r: &Registry, mode: &str, win: WinName, buf: &[String]) -> Option<WinName> {
+        // canvas window(`canvas.<번호>`)의 창 전용 키맵은 `win = "canvas"` 하나
+        let win = crate::splits::keymap_win(win);
         // `keys_first` 창의 키맵은 키 차례 4에서 이미 봤다 (받지 않은 키가 여기 온다: 그 창의 묶음이 보통 키맵·leader를 가리지 않게)
         if self.panels.borrow().win(win).is_some_and(|w| w.cfg.keys_first) {
             return None;
@@ -2433,6 +2446,9 @@ impl PluginHost {
         snap["effort"] = json!(s.effort.as_ref().and_then(|e| e.level.clone()));
         // 띄운 폴더 (`--cwd`, 트리의 처음 범위, 플러그인 API 3), 레지스터를 시스템 클립보드에도 넣나 (`porchr.opt.clipboard`에 unnamedplus)
         snap["launch_cwd"] = json!(st.launch_cwd);
+        // 지금 탭 (1부터, 탭은 아직 하나), 지금 window 이름 (포커스가 입력창·트리에 있어도: 마지막으로 있던 대화 창·canvas window, porchr#46)
+        snap["tab"] = json!(1);
+        snap["window"] = json!(st.tab.name_of(st.cur_win()).map(|n| n.name()));
         // 지금 세션의 폴더 (세션 목록이 아직 그 세션을 받지 않았어도: 폴더 고르기·이어받기 창의 "지금 폴더")
         snap["cwd"] = json!(st.cwd);
         // 입력창 커서의 글 줄(0부터)·글 줄 수, 앞·뒤 보낸 글을 불러오는 중이면 `{ index, count }` (porchr#26: normal 조작의 첫 줄 ↑·마지막 줄 ↓)
@@ -2581,6 +2597,15 @@ impl PluginHost {
                 if let Ok(v) = self.to_lua(&crate::lists_api::flows(st)) {
                     let _ = p.set("_flows", v);
                     *self.pushed_flows.borrow_mut() = Some(fp);
+                }
+            }
+            // porchr.tabs(): 탭·window 나눔·buffer 목록 (bufwin.rs). 바뀌었을 때만 다시 만든다
+            let tabs = crate::bufwin::tabs_json(st);
+            let fp = crate::status_api::fingerprint(&tabs);
+            if *self.pushed_tabs.borrow() != Some(fp) {
+                if let Ok(v) = self.to_lua(&tabs) {
+                    let _ = p.set("_tabs", v);
+                    *self.pushed_tabs.borrow_mut() = Some(fp);
                 }
             }
             // porchr.commands(): 슬래시 명령 목록. 바뀌었을 때만 Lua 표를 다시 만든다 (88개쯤이고 설명이 길다)
@@ -2802,6 +2827,13 @@ impl PluginHost {
             let fp = crate::lists_api::flows_fingerprint(st);
             if self.ui_flows.replace(fp) != Some(fp) {
                 events.push(("flows", json!({ "kind": "flows" })));
+            }
+        }
+        // 탭·window 나눔·buffer 목록 (buffer 줄): 바뀌면
+        if wants("tabs") {
+            let fp = crate::status_api::fingerprint(&crate::bufwin::tabs_json(st));
+            if self.ui_tabs.replace(fp) != Some(fp) {
+                events.push(("tabs", json!({ "kind": "tabs" })));
             }
         }
         if wants("search") {
@@ -3204,7 +3236,24 @@ impl PluginHost {
         match (name, &args) {
             ("session.switch", Some(_)) => {
                 let id = s("id");
-                Ok((id != st.session_id).then_some(Effect::SwitchSession(id)).into_iter().collect())
+                if id == st.session_id {
+                    // 지금 세션이 보이지 않으면(canvas만 보인다) 지금 window에 (porchr#46)
+                    if st.tab.session_win().is_none() {
+                        return Ok(st.show_buf(st.cur_win(), crate::splits::Buf::Session(id)).into_iter().collect());
+                    }
+                    return Ok(vec![]);
+                }
+                Ok(vec![Effect::SwitchSession(id)])
+            }
+            // canvas buffer 열기: 경로는 `~/`·절대 경로·지금 세션 폴더에서 상대 경로
+            ("canvas.open", Some(a)) => {
+                let wh = a.get("where").and_then(|v| v.as_str()).and_then(crate::bufwin::Where::parse).unwrap_or(crate::bufwin::Where::Auto);
+                let path = crate::bufwin::resolve_path(&s("path"), &st.cwd);
+                Ok(st.open_canvas(path, wh).into_iter().collect())
+            }
+            ("buffer.select", Some(a)) => {
+                let index = a.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                Ok(st.select_buffer(index).into_iter().collect())
             }
             ("session.new", Some(a)) => Ok(vec![Effect::NewSession(a.get("cwd").and_then(|v| v.as_str()).map(String::from))]),
             // sub는 그 세션의 main 아래에 (sub를 주면 그 main: 한 단계), 폴더는 주지 않으면 main의 폴더
@@ -3858,6 +3907,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     porchr.set("board_sections", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_board_sections"))?)?;
     // 흐름 (lists_api.rs): flows() → 엔진이 아는 흐름, flow.report(flow_id, index) → 그 단계 보고 파일의 지금 글 | nil, 까닭
     porchr.set("flows", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_flows"))?)?;
+    porchr.set("tabs", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_tabs"))?)?;
     {
         let flow = lua.create_table()?;
         flow.set(

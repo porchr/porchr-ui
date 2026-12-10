@@ -15,6 +15,9 @@ keymap.win_tree:
 keymap.win_board:
   en: "Context board"
   ko: "맥락 보드"
+keymap.win_canvas:
+  en: "Canvas"
+  ko: "canvas"
 keymap.place_global:
   en: "Anywhere"
   ko: "어디서나"
@@ -270,6 +273,69 @@ keymap.window_up:
 keymap.window_right:
   en: "Right window"
   ko: "오른쪽 창"
+keymap.buffer_next:
+  en: "Next buffer"
+  ko: "다음 buffer"
+keymap.buffer_prev:
+  en: "Previous buffer"
+  ko: "앞 buffer"
+keymap.buffer_other:
+  en: "Alternate buffer"
+  ko: "바로 전 buffer"
+keymap.buffer_move_next:
+  en: "Move buffer next"
+  ko: "buffer를 뒤로 옮기기"
+keymap.buffer_move_prev:
+  en: "Move buffer prev"
+  ko: "buffer를 앞으로 옮기기"
+keymap.buffer_close:
+  en: "Remove buffer from list"
+  ko: "목록에서 빼기"
+keymap.buffer_close_others:
+  en: "Remove other buffers"
+  ko: "다른 buffer 빼기"
+keymap.buffer_close_left:
+  en: "Remove buffers to the left"
+  ko: "왼쪽 buffer 빼기"
+keymap.buffer_close_right:
+  en: "Remove buffers to the right"
+  ko: "오른쪽 buffer 빼기"
+keymap.window_split:
+  en: "Split window below"
+  ko: "아래로 나누기"
+keymap.window_vsplit:
+  en: "Split window right"
+  ko: "오른쪽으로 나누기"
+keymap.window_close:
+  en: "Close window"
+  ko: "window 닫기"
+keymap.window_only:
+  en: "Close other windows"
+  ko: "다른 window 닫기"
+keymap.window_next:
+  en: "Next window"
+  ko: "다음 window"
+keymap.window_prev:
+  en: "Previous window"
+  ko: "앞 window"
+keymap.window_wider:
+  en: "Increase window width"
+  ko: "window 넓히기"
+keymap.window_narrower:
+  en: "Decrease window width"
+  ko: "window 좁히기"
+keymap.window_taller:
+  en: "Increase window height"
+  ko: "window 높이기"
+keymap.window_shorter:
+  en: "Decrease window height"
+  ko: "window 낮추기"
+keymap.window_equal:
+  en: "Equal window sizes"
+  ko: "window 크기 맞추기"
+keymap.window_maximize:
+  en: "Maximize ↔ restore window"
+  ko: "window 크게 ↔ 되돌리기"
 keymap.cancel:
   en: "Stop turn"
   ko: "턴 멈추기"

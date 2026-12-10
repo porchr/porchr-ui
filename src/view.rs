@@ -667,11 +667,12 @@ pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
     }
     s.wins.screen = screen;
     let root = active_layout(s, screen);
-    let (placed, input_lines) = {
+    let (mut placed, input_lines) = {
         let mut q = BuiltinWins::new(s);
         let placed = crate::layout::resolve(&root, screen, &mut AllFocused(&mut q), crate::layout::Mode::Draw);
         (placed, q.input)
     };
+    let (slot, _) = split_placed(s, &mut placed);
     // 자동완성 메뉴를 놓을 자리 (pickers_api.rs): 그리기와 같은 셈으로 (입력창 틀 안 커서 칸, 맨 위 줄은 바꾸지 않고 본다).
     // 화면 플러그인이 그리기 전에 이 프레임의 자리를 안다. 입력창에 포커스가 있고 커서 줄이 보일 때만
     s.compl_anchor = None;
@@ -703,12 +704,13 @@ pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
         .into_iter()
         .map(|n| (n, placed.iter().find(|p| p.name == n).map(|p| (p.rect.width, p.rect.height)).unwrap_or((0, 0))))
         .collect();
-    // 엔진 창의 화면 자리와 틀 안 (`porchr.win.get_view("transcript")`: 알림 창은 대화 창 글 칸 오른쪽 위에 뜬다)
+    // 엔진 창의 화면 자리와 틀 안 (`porchr.win.get_view("transcript")`: 알림 창은 대화 창 글 칸 오른쪽 위에 뜬다). 대화를 보이는 window가
+    // 없으면(canvas만 보인다) 대화 창 자리는 buffer 자리 전체
     {
         let rects: Vec<(crate::wins::WinName, Rect, Rect)> = [crate::wins::WinName::INPUT, crate::wins::WinName::TRANSCRIPT]
             .into_iter()
             .map(|n| {
-                let r = placed.iter().find(|p| p.name == n).map(|p| p.rect).unwrap_or_default();
+                let r = placed.iter().find(|p| p.name == n).map(|p| p.rect).unwrap_or(if n == crate::wins::WinName::TRANSCRIPT { slot } else { Rect::default() });
                 (n, r, engine_cfg(s, n).inside(r))
             })
             .collect();
@@ -755,7 +757,20 @@ pub(crate) fn nav_layout(s: &UiState) -> Vec<(crate::wins::WinName, Rect)> {
     let screen = Rect::new(0, 0, s.wins.screen.width.max(400), s.wins.screen.height.max(100));
     let root = active_layout(s, screen);
     let mut q = BuiltinWins::new(s);
-    crate::layout::resolve(&root, screen, &mut q, crate::layout::Mode::Nav).into_iter().map(|p| (p.name, p.rect)).collect()
+    let mut placed = crate::layout::resolve(&root, screen, &mut q, crate::layout::Mode::Nav);
+    split_placed(s, &mut placed);
+    placed.into_iter().map(|p| (p.name, p.rect)).collect()
+}
+
+/// 배치의 대화 창 자리(`transcript`)를 탭의 window 나눔으로 푼다 (porchr#46): 그 자리가 buffer 자리다. session buffer를 보이는 window는
+/// `transcript`, canvas buffer를 보이는 window는 `canvas.<번호>`. window가 하나면 전과 같다. (buffer 자리, window 사이 줄)
+pub(crate) fn split_placed(s: &UiState, placed: &mut Vec<crate::layout::Placed>) -> (Rect, Vec<crate::splits::Sep>) {
+    let Some(i) = placed.iter().position(|p| p.name == crate::wins::WinName::TRANSCRIPT && !p.floating) else { return (Rect::default(), vec![]) };
+    let slot = placed[i].rect;
+    let (rects, seps) = s.tab.rects(slot);
+    let wins: Vec<crate::layout::Placed> = rects.into_iter().filter_map(|(id, r)| s.tab.name_of(id).map(|name| crate::layout::Placed { name, rect: r, floating: false })).collect();
+    placed.splice(i..=i, wins);
+    (slot, seps)
 }
 
 fn draw_frame(f: &mut Frame, s: &mut UiState) {
@@ -768,8 +783,10 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     f.render_widget(Panel::new().style(hl(Hl::Normal)), full);
     let root = active_layout(s, full);
     let mut q = BuiltinWins::new(s);
-    let placed = crate::layout::resolve(&root, full, &mut q, crate::layout::Mode::Draw);
+    let mut placed = crate::layout::resolve(&root, full, &mut q, crate::layout::Mode::Draw);
     let BuiltinWins { input: input_lines, ask, .. } = q;
+    // buffer 자리를 window마다 나눈다 (porchr#46)
+    let (buf_area, seps) = split_placed(s, &mut placed);
     // 0칸 창은 그리지 않는다 (아주 낮은 화면에서 잘려 나간 창)
     let at = |w: W| placed.iter().find(|p| p.name == w && p.rect.area() > 0);
     let rect = |w: W| at(w).map(|p| p.rect).unwrap_or_default();
@@ -780,8 +797,8 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     let tcfg = engine_cfg(s, W::TRANSCRIPT);
     let body_inner = panel_inner(&tcfg, None, body, false).0;
     let input_frame_h = s.panels.borrow().engine_frame(W::INPUT).cfg.frame_h();
-    // 입력창 글 폭은 가운데 칸 폭으로 (입력창이 숨어 있어도: 보이면 바로 그 폭으로 움직인다)
-    let middle_w = body.width;
+    // 입력창 글 폭은 가운데 칸 폭으로 (입력창이 숨어 있어도: 보이면 바로 그 폭으로 움직인다). window를 나눴으면 buffer 자리 폭
+    let middle_w = buf_area.width.max(body.width);
     s.input.set_wrap_width((middle_w.saturating_sub(input_frame_h) as usize).max(2));
     // 지난 이벤트를 다시 받는 동안 맨 앞 요청이 아닌 요청을 맡은 답 창 플러그인 창은 그리지 않는다 (세션을 바꾼 뒤 앞 세션의 요청이 이 세션의
     // 답 창처럼 보이지 않게: 플러그인은 다 받은 뒤 on_ui("asks")로 다시 맡는다)
@@ -853,13 +870,27 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         }
     }
     if body_inner.area() > 0 {
+        let was = s.use_body(W::TRANSCRIPT);
         draw_transcript(f, body_inner, s);
+        s.use_body(was);
         stamp_images(f, s, W::TRANSCRIPT, body_inner);
-    } else {
-        // 그리지 않아도 글 폭은 남긴다 (찾기·뛰기·본문 버퍼가 이 폭으로 센다)
+    } else if body.width > 0 {
+        // 그리지 않아도 글 폭은 남긴다 (찾기·뛰기·본문 버퍼가 이 폭으로 센다). 대화를 보이는 window가 없으면 지난 폭 그대로
         let v = s.wins.view_mut(W::TRANSCRIPT);
         v.width = (body_inner.width.saturating_sub(2) as usize).max(4);
         v.height = 0;
+    }
+    // canvas buffer를 보이는 window (porchr#46)와 window 사이 줄
+    let canvases: Vec<(W, Rect)> = placed.iter().filter(|p| !p.floating && crate::splits::canvas_id(p.name).is_some() && p.rect.area() > 0).map(|p| (p.name, p.rect)).collect();
+    for (n, r) in &canvases {
+        let inner = canvas_inner(*r);
+        if inner.area() > 0 {
+            s.text_rects.push((*n, inner));
+            draw_canvas(f, inner, s, *n);
+        }
+    }
+    for sep in &seps {
+        draw_sep(f, sep);
     }
     // 최소판을 그 자리에 그렸고 답할 줄이 보였나 (아래에서 키를 받을지 정한다)
     let mut slot_answerable = false;
@@ -895,6 +926,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
                 let inner = match p.name {
                     W::TRANSCRIPT => body_inner,
                     W::INPUT => input_view.map(|(_, i, _)| i).unwrap_or(p.rect),
+                    n if crate::splits::canvas_id(n).is_some() => canvas_inner(p.rect),
                     n => s.panels.borrow().win(n).map(|w| panel_inner(&w.cfg, None, p.rect, false).0).unwrap_or(p.rect),
                 };
                 (p.name, p.rect, inner)
@@ -968,12 +1000,12 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         // 플러그인 창이 맨 앞 요청을 맡아 보이지 않는다: 최소판을 그 창 위(없으면 입력창 위)에 띄운다. 옛 글이 답할 요청처럼 보이지 않게 그 창을 다 덮는다
         let (col_x, col_w) = match ask_rect {
             Some((r, _)) => (r.x, r.width),
-            None => (body.x, body.width),
+            None => (buf_area.x, buf_area.width),
         };
         let bottom = match (ask_rect, docked(W::INPUT)) {
             (Some((r, _)), _) => r.y + r.height,
             (None, Some(i)) => i.y,
-            (None, None) => body.y + body.height,
+            (None, None) => buf_area.y + buf_area.height,
         };
         if let Some(v) = ask_view(s, (col_w as usize).saturating_sub(4)) {
             let want = (v.body.len() + v.rest.len() + 2) as u16;
@@ -2165,6 +2197,116 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
             f.set_cursor_position(Position::new(area.x + col, area.y + (r - top) as u16));
         }
     }
+}
+
+/// canvas window의 글 칸 (틀 없이 window 자리 그대로)
+fn canvas_inner(r: Rect) -> Rect {
+    r
+}
+
+/// canvas 줄 앞 여백 (칸)
+const CANVAS_PAD: usize = 1;
+
+/// window 사이 줄 (`│`·`─`)
+fn draw_sep(f: &mut Frame, sep: &crate::splits::Sep) {
+    let style = hl(Hl::WinBorderNC);
+    let r = sep.rect.intersection(f.area());
+    let buf = f.buffer_mut();
+    for y in r.y..r.y + r.height {
+        for x in r.x..r.x + r.width {
+            if let Some(c) = buf.cell_mut(Position::new(x, y)) {
+                c.set_symbol(if sep.vertical { "│" } else { "─" });
+                c.set_style(style);
+            }
+        }
+    }
+}
+
+/// canvas buffer를 보이는 window (porchr#46): 대화 창과 같은 길로 그린다. Markdown 줄 → 본문 버퍼 (글자 커서·찾기·고르기·복사·링크).
+/// 본문 버퍼는 window마다다 (그리는 동안 `body`에 바꿔 끼운다). 파일이 바뀌면(`canvas.refresh`) 다시 만든다. 커서 자리는 본문 버퍼가 지킨다
+fn draw_canvas(f: &mut Frame, area: Rect, s: &mut UiState, name: WinName) {
+    let Some(id) = s.tab.id_of(name) else { return };
+    let Some(crate::splits::Buf::Canvas(path)) = s.tab.win(id).map(|w| w.buf.clone()) else { return };
+    let was = s.use_body(name);
+    let width = (area.width.saturating_sub(2) as usize).max(4);
+    let h = area.height as usize;
+    {
+        let v = s.wins.view_mut(name);
+        v.height = h;
+        v.width = width;
+    }
+    let rows = s.canvas.rows(&path, width);
+    let gen = s.canvas.docs.get(&path).map(|d| d.gen).unwrap_or(0);
+    let key = (path.clone(), width, gen);
+    if s.canvas.built.get(&id) != Some(&key) || s.body.rows.is_empty() {
+        let mut b = BodyBuilder::default();
+        for r in rows.iter() {
+            b.row(&r.content(), r.deco + CANVAS_PAD, r.joint.as_deref(), 0);
+            b.mark_links(&r.links, CANVAS_PAD);
+        }
+        s.body.rebuild(b, false);
+        s.canvas.built.insert(id, key);
+    }
+    let focused = s.looks_focused(name);
+    let cursor = s.body_cursor();
+    let max_scroll = rows.len().saturating_sub(h);
+    let mut top = s.wins.view(name).top;
+    if cursor {
+        let so = if s.mouse_hold { 0 } else { input_scrolloff(h) };
+        top = s.body.scroll_for_cursor(top, h, so);
+    }
+    top = top.min(max_scroll);
+    s.wins.view_mut(name).top = top;
+    let block = focused && s.body.block_rect().is_some();
+    let visual = if focused && !block { s.body.visual_range().map(|(a, b, line)| (a, if line { b + 1 } else { b })) } else { None };
+    let flash = s.body.flash.filter(|(_, _, t)| t.elapsed() < FLASH).map(|(a, b, _)| (a, b));
+    let found: Vec<(usize, usize)> = match (s.hl_pattern(), s.body.visible_range(top, h)) {
+        (Some(p), Some((a, b))) => crate::search::find_in(s.body.text(), a, b, &p),
+        _ => vec![],
+    };
+    let cur_found = if focused && cursor { found.iter().find(|(a, _)| *a == s.body.cursor()).copied() } else { None };
+    let mut row_links: Vec<(u16, Vec<crate::wrap::RowLink>)> = vec![];
+    let visible: Vec<Line> = rows
+        .iter()
+        .enumerate()
+        .skip(top)
+        .take(h)
+        .map(|(ri, row)| {
+            if !row.links.is_empty() {
+                row_links.push(((ri - top) as u16, row.links.clone()));
+            }
+            let line_style = row.line.style;
+            let mut spans = vec![Span::raw(" ".repeat(CANVAS_PAD))];
+            spans.extend(row.line.spans.iter().cloned());
+            let mut line = Line::from(spans).style(line_style);
+            for &(a, b) in &found {
+                let style = if Some((a, b)) == cur_found { hl(Hl::CurSearch) } else { hl(Hl::Search) };
+                if let Some(cols) = s.body.cols(ri, a, b) {
+                    line = paint(line, cols, style);
+                }
+            }
+            let blocked = if block { s.body.block_span(ri) } else { None };
+            for (range, style) in [(flash, hl(Hl::Yank)), (visual, hl(Hl::Visual)), (blocked, hl(Hl::Visual))] {
+                if let Some(cols) = range.and_then(|(a, b)| s.body.cols(ri, a, b)) {
+                    line = paint(line, cols, style);
+                }
+            }
+            line
+        })
+        .collect();
+    f.render_widget(Paragraph::new(visible), area);
+    for (dy, links) in row_links {
+        record_links(f.buffer_mut(), area, area.y + dy, area.x + CANVAS_PAD as u16, usize::MAX - id as usize, &links, &mut s.link_cells);
+    }
+    if cursor && focused {
+        let p = s.body.cursor();
+        let r = s.body.row_of(p);
+        if r >= top && r < top + h {
+            let col = (s.body.col_of(p) as u16).min(area.width.saturating_sub(1));
+            f.set_cursor_position(Position::new(area.x + col, area.y + (r - top) as u16));
+        }
+    }
+    s.use_body(was);
 }
 
 fn tool_view(t: &ToolCallUpdate) -> ToolView<'_> {
