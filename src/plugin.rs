@@ -5294,11 +5294,13 @@ mod tests {
         other.pending_permissions.push(perm("r"));
         st.sessions.set_all(vec![info("s", porchr_proto::SessionState::Idle, 1, 1), other]);
         assert_eq!(press(&mut h, &mut st, "<leader>aj"), vec![Effect::SwitchSession("other".into())]);
-        // 세션 고르기 창은 화면 묶음 pickers (code_sessions_tests.rs): 여기는 porchr-nvim만이라 알리기만
+        // 세션 고르기 창은 화면 묶음 pickers (code_sessions_tests.rs): 여기는 porchr-nvim만이라 알리기만. <leader>,는 이 탭 buffer 고르기
+        press(&mut h, &mut st, "<leader><Space>");
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("session.pick")), "<leader><Space> 세션 고르기: {:?}", st.notice);
         press(&mut h, &mut st, "<leader>,");
-        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("session.pick")), "<leader>, 세션 고르기: {:?}", st.notice);
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("buffer.pick")), "<leader>, buffer 고르기: {:?}", st.notice);
         let hints = h.hints(st.focus);
-        assert!(hints.iter().any(|x| x == "<leader>, 세션 고르기"), "{hints:?}");
+        assert!(hints.iter().any(|x| x == "<leader>Space 세션 고르기"), "{hints:?}");
         assert!(hints.iter().any(|x| x == "<leader>ac 턴 멈추기"), "{hints:?}");
         // 이벤트는 통신 모양(camelCase) 그대로 플러그인에 간다
         let end = fixture("interrupt").into_iter().find(|e| e.kind == "turn_ended" && e.payload["stopReason"] == "cancelled").unwrap();
@@ -6802,9 +6804,9 @@ error('x')
         press(&mut h, &mut st, "<Esc>");
         let me = st.session_id.clone();
         st.sessions.set_all(vec![info(&me, porchr_proto::SessionState::Idle, 2, 2), info("other", porchr_proto::SessionState::Idle, 1, 1)]);
-        // 이름 바꾸기 창은 화면 묶음 pickers (code_sessions_tests.rs): 여기는 porchr-nvim만이라 알리기만
-        press(&mut h, &mut st, "<leader>br");
-        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("session.rename")), "<leader>br 이름 바꾸기: {:?}", st.notice);
+        // 이름 바꾸기 창은 화면 묶음 pickers (code_sessions_tests.rs): 여기는 porchr-nvim만이라 알리기만. <leader>br은 오른쪽 buffer 빼기
+        press(&mut h, &mut st, "<leader>bR");
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("session.rename")), "<leader>bR 이름 바꾸기: {:?}", st.notice);
         // 세션 정보·구독 사용량 창은 화면 묶음 pickers 플러그인 (여기는 porchr-nvim만: 등록한 플러그인이 없다고 알린다, code_lists_tests.rs)
         press(&mut h, &mut st, "<leader>bc");
         assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("session.info")), "<leader>bc 세션 정보: {:?}", st.notice);
@@ -6832,7 +6834,8 @@ error('x')
         assert_eq!(find("q"), Some(("나가기".into(), true)));
         assert_eq!(find("a"), Some(("에이전트".into(), true)));
         assert_eq!(find("e"), None, "세션 트리 키는 화면 묶음 porchr-code의 tree 플러그인이 묶는다 (code_tree_tests.rs)");
-        assert_eq!(find(","), Some(("세션 고르기".into(), false)));
+        assert_eq!(find(","), Some(("buffer 고르기 (이 탭)".into(), false)));
+        assert_eq!(find("Space"), Some(("세션 고르기".into(), false)));
         assert!(h.deadline(&st).is_none(), "창이 뜬 뒤에는 시간 제한 없이 기다린다");
         press(&mut h, &mut st, "a");
         let wk = st.which_key.clone().expect("묶음으로 들어가면 바로 고친다");
@@ -6857,23 +6860,30 @@ error('x')
         press(&mut h, &mut st, "<Esc>");
     }
 
+    /// buffer 키 (porchr#46, LazyVim): ]b [b H L은 이 탭 buffer 목록의 다음·앞 (세션 목록이 아니다), <leader>bb는 이 window의 바로 전
+    /// buffer, <leader>bd는 목록에서 빼기 (마지막 세션은 남는다), <leader>bD는 세션 지우기
     #[test]
     fn nvim_session_buffer_keys() {
         use crate::sessions::tests::info;
+        use crate::splits::Buf;
         let mut h = nvim();
         let mut st = state();
         h.start(&mut st);
-        st.sessions.set_all(vec![
-            info("third", porchr_proto::SessionState::Idle, 3, 3),
-            info("s", porchr_proto::SessionState::Idle, 1, 1),
-            info("other", porchr_proto::SessionState::Idle, 2, 2),
-        ]);
-        assert_eq!(press(&mut h, &mut st, "]b"), vec![Effect::SwitchSession("other".into())], "만든 순서로 다음");
-        assert_eq!(press(&mut h, &mut st, "[b"), vec![Effect::SwitchSession("third".into())], "처음에서 이전이면 끝으로 돈다");
-        assert!(press(&mut h, &mut st, "<leader>bb").is_empty(), "바로 전 세션이 없으면 알리기만");
-        st.prev_session = Some("other".into());
-        assert_eq!(press(&mut h, &mut st, "<leader>bb"), vec![Effect::SwitchSession("other".into())]);
+        let me = st.session_id.clone();
+        st.sessions.set_all(vec![info(&me, porchr_proto::SessionState::Idle, 1, 1), info("other", porchr_proto::SessionState::Idle, 2, 2)]);
+        assert!(press(&mut h, &mut st, "]b").is_empty(), "목록에 buffer가 하나면 알리기만");
+        st.tab.show(1, Buf::Session("other".into()));
+        st.tab.show(1, Buf::Session(me.clone()));
+        st.focus = WinName::TRANSCRIPT;
+        assert_eq!(press(&mut h, &mut st, "]b"), vec![Effect::AttachSession { id: "other".into(), focus: Some(WinName::TRANSCRIPT) }], "목록의 다음");
+        st.tab.show(1, Buf::Session(me.clone()));
+        assert_eq!(press(&mut h, &mut st, "H"), vec![Effect::AttachSession { id: "other".into(), focus: Some(WinName::TRANSCRIPT) }], "H는 앞 buffer (돈다)");
+        st.tab.show(1, Buf::Session(me.clone()));
+        assert_eq!(press(&mut h, &mut st, "<leader>bb"), vec![Effect::AttachSession { id: "other".into(), focus: Some(WinName::TRANSCRIPT) }], "이 window의 바로 전");
         assert_eq!(press(&mut h, &mut st, "<leader>fn"), vec![Effect::NewSession(None)]);
+        // 세션 지우기는 <leader>bD (엔진 확인 창)
+        press(&mut h, &mut st, "<leader>bD");
+        assert!(st.confirm.is_some(), "<leader>bD 세션 지우기 확인 창");
     }
 
     /// 키맵 목록 줄 (porchr.keymap.list(): 창은 화면 묶음 pickers, code_lists_tests.rs). 여기는 porchr-nvim만: <leader>sk·<leader>n은

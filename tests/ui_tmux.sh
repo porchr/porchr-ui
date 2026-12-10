@@ -4929,6 +4929,8 @@ WD="$TMP/win-dir"; mkdir -p "$WD/.porchr/canvas/sub" "$WD/docs"
 printf '# 작업 계획\n\n- 첫째 할 일\n- 둘째 할 일\n' > "$WD/.porchr/canvas/plan.md"
 printf '# 하위 캔버스\n' > "$WD/.porchr/canvas/sub/deep.md"
 printf '# 읽어 보기\n\n문서 글\n' > "$WD/docs/notes.md"
+# buffer 줄(맨 위)과 입력창 사이 (세션 이름이 buffer 줄·입력창 제목에도 보여서 window 글만 본다)
+win_has() { screen | sed -n '2,/┌ 입력/p' | grep -v '┌ 입력' | grep -q -- "$1"; }
 WS1="$("$BIN" new --cwd "$WD")"
 "$BIN" prompt "$WS1" "창 나누기 첫 글" --wait > /dev/null
 WS2="$("$BIN" new --cwd "$WD")"
@@ -4966,7 +4968,8 @@ text "notes"; sleep 0.3; keys Enter
 wait_for "읽어 보기" || fail "고른 canvas를 오른쪽에 나눠서"
 at "읽어 보기"; [ "$MX" -gt 40 ] || fail "오른쪽 window (칸 $MX)"
 keys C-w; text "o"; sleep 0.3
-has "창 나누기 첫 글" && fail "<C-w>o: 지금 window(canvas)만 남는다"
+win_has "창 나누기 첫 글" && fail "<C-w>o: 지금 window(canvas)만 남는다"
+screen | grep -q "┌ 입력 → " || fail "대화를 보이는 window가 없으면 입력창 제목에 보내는 세션 이름"
 has "읽어 보기" || fail "<C-w>o 뒤에도 지금 window"
 at "읽어 보기"; [ "$MX" -lt 10 ] || fail "남은 window가 가운데 칸 전체 (칸 $MX)"
 pass "Space bd 목록에서 빼기 (세션은 남는다), Space | 대화 window에서 canvas 고르기 창, <C-w>o"
@@ -4990,7 +4993,7 @@ wait_for "고친 할 일" || fail "normal: 고른 canvas를 오른쪽에"
 keys C-x; keys Tab; sleep 0.3
 keys C-x; text "q"; sleep 0.3
 has "고친 할 일" || fail "Ctrl+X Tab으로 대화 window에 가서 Ctrl+X q로 닫으면 canvas가 남는다"
-has "창 나누기 첫 글" && fail "Ctrl+X q로 닫은 대화 window"
+win_has "창 나누기 첫 글" && fail "Ctrl+X q로 닫은 대화 window"
 pass "normal 조작: Ctrl+X e canvas 고르기 창, Ctrl+X Tab 다음 window, Ctrl+X q window 닫기"
 keys C-x; keys C-c; wait_for "\[ui 끝남\]" || fail "나가기 (normal 창 나누기)"
 printf "$KO" > "$PORCHR_CONFIG"
