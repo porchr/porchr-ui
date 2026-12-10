@@ -578,3 +578,96 @@ mod tests {
         assert!(s.marks_which_key("'").is_none());
     }
 }
+
+#[cfg(test)]
+mod gf_tests {
+    use super::*;
+    use crate::splits::canvas_name;
+
+    /// gf: canvas 안 Markdown 링크는 그 파일의 폴더에서 (링크 글 위에서도), 그 window에
+    #[test]
+    fn gf_on_a_canvas_link_opens_it_in_that_window() {
+        let dir = crate::testdir::TestDir::new("bufwin");
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        std::fs::write(dir.join("docs/next.md"), "# 다음 문서\n\n이어지는 글\n").unwrap();
+        std::fs::write(dir.join("docs/guide.md"), "# 안내 문서\n\n[다음 문서](next.md) 로 간다\n").unwrap();
+        let mut s = UiState::new("s1".into(), dir.display().to_string(), None);
+        s.set_focus(WinName::TRANSCRIPT);
+        s.open_canvas(dir.join("docs/guide.md"), Where::Right);
+        crate::view::screen(&mut s, 80, 20);
+        s.vi_normal = true;
+        let at = s.body.text().find("다음 문서").unwrap();
+        s.body.jump_to(at);
+        let want = std::fs::canonicalize(dir.join("docs/next.md")).unwrap();
+        assert_eq!(s.path_under_cursor().map(|p| std::fs::canonicalize(p).unwrap()), Some(want.clone()), "{:?}", s.body.text());
+        assert!(s.handle(Action::OpenFile).is_none());
+        assert_eq!(s.focus, canvas_name(2), "canvas window에서는 그 window에");
+        assert_eq!(s.tab.win(2).map(|w| w.buf.clone()), Some(Buf::Canvas(want)));
+    }
+}
+
+#[cfg(test)]
+mod gf_more_tests {
+    use super::*;
+
+    fn canvas_with(dir: &std::path::Path, text: &str) -> UiState {
+        std::fs::write(dir.join("docs/c.md"), text).unwrap();
+        let mut s = UiState::new("s1".into(), dir.display().to_string(), None);
+        s.set_focus(WinName::TRANSCRIPT);
+        s.open_canvas(dir.join("docs/c.md"), Where::Right);
+        crate::view::screen(&mut s, 80, 20);
+        s.vi_normal = true;
+        s
+    }
+
+    /// gf: `./`·`../`·`경로:줄`, .md가 아니면·없는 파일·경로가 없으면 알리기만, <C-w>f는 아래로
+    #[test]
+    fn gf_paths_and_notices() {
+        let dir = crate::testdir::TestDir::new("bufwin");
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        std::fs::write(dir.join("top.md"), "# 위\n").unwrap();
+        std::fs::write(dir.join("docs/a.md"), "# 가\n").unwrap();
+        std::fs::write(dir.join("docs/x.txt"), "x\n").unwrap();
+        let mut s = canvas_with(&dir, "보기 ./a.md 와 ../top.md:12 와 x.txt 와 없는/n.md 끝\n");
+        let at = |s: &mut UiState, w: &str| {
+            let i = s.body.text().find(w).unwrap();
+            s.body.jump_to(i + 1);
+        };
+        at(&mut s, "./a.md");
+        assert_eq!(s.path_under_cursor().map(|p| p.ends_with("docs/./a.md") || p.ends_with("docs/a.md")), Some(true), "{:?}", s.path_under_cursor());
+        at(&mut s, "../top.md");
+        assert!(s.path_under_cursor().is_some_and(|p| std::fs::canonicalize(p).unwrap() == std::fs::canonicalize(dir.join("top.md")).unwrap()));
+        at(&mut s, "x.txt");
+        assert!(s.handle(Action::OpenFile).is_none());
+        assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("Markdown")), "{:?}", s.notice);
+        at(&mut s, "없는/n.md");
+        s.handle(Action::OpenFile);
+        assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("그런 파일이 없다")), "{:?}", s.notice);
+        at(&mut s, "끝");
+        s.handle(Action::OpenFile);
+        assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("경로가 없다")), "{:?}", s.notice);
+        // <C-w>f: 아래로 나눠서 (새 window로 포커스)
+        at(&mut s, "./a.md");
+        s.handle(Action::OpenFileSplit);
+        assert_eq!(s.tab.order(), vec![1, 2, 3]);
+        assert!(matches!(&s.tab.root, crate::splits::Split::Node(Dir::Row, kids) if matches!(&kids[1].0, crate::splits::Split::Node(Dir::Col, _))));
+        assert_eq!(s.focus, crate::splits::canvas_name(3));
+    }
+
+    /// gf: 글자 커서가 없는 대화 창(블록 단위)에서는 고른 도구 블록(Write·Edit)의 파일
+    #[test]
+    fn gf_on_a_write_tool_block() {
+        let dir = crate::testdir::TestDir::new("bufwin");
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        std::fs::write(dir.join("docs/plan.md"), "# 계획\n").unwrap();
+        let mut s = UiState::new("s1".into(), dir.display().to_string(), None);
+        let mut t = crate::model::ToolItem::new("t1".into(), "Write".into());
+        t.raw_input = Some(serde_json::json!({ "file_path": dir.join("docs/plan.md").display().to_string(), "content": "# 계획\n" }));
+        s.transcript.items.push(crate::model::Item::Tool(t));
+        s.selected = 0;
+        s.set_focus(WinName::TRANSCRIPT);
+        assert!(s.handle(Action::OpenFile).is_none());
+        assert_eq!(s.focus, crate::splits::canvas_name(2), "대화 window에서는 오른쪽에 나눠서");
+        assert!(s.tab.list.contains(&Buf::Canvas(std::fs::canonicalize(dir.join("docs/plan.md")).unwrap())));
+    }
+}

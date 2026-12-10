@@ -2283,6 +2283,25 @@ impl UiState {
         self.handle_n(a, None)
     }
 
+    /// 대화 글의 파일 경로·도구 블록(Write·Edit)의 파일·canvas 안 상대 링크를 canvas buffer로 연다 (`open.file`·`open.file_split`, porchr#46):
+    /// `gf`는 `canvas.open`의 `where = "auto"`와 같은 자리, `<C-w>f`는 아래로 나눠서. `.md`가 아니면 알리기만
+    pub(crate) fn open_file_under_cursor(&mut self, wh: crate::bufwin::Where) -> Option<Effect> {
+        let Some(path) = self.path_under_cursor() else {
+            self.notify(t!("canvas.no_path"));
+            return None;
+        };
+        if !path.is_file() {
+            self.notify(t!("canvas.no_file", path = crate::view::home_short(&path.to_string_lossy())));
+            return None;
+        }
+        let md = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"));
+        if !md {
+            self.notify(t!("canvas.not_markdown", path = crate::view::home_short(&path.to_string_lossy())));
+            return None;
+        }
+        self.open_canvas(path, wh)
+    }
+
     /// 숫자 접두(vim count)와 함께. 세는 동작만 쓴다: 줄·블록 이동은 그만큼 움직이고, 처음·끝(`gg`·`G`)은 그 번째 줄로 간다.
     /// 다른 동작은 한 번만 한다 (`3 Space fn`이 세션을 셋 만들지 않게)
     pub fn handle_n(&mut self, a: Action, count: Option<usize>) -> Option<Effect> {
@@ -2605,6 +2624,8 @@ impl UiState {
             Action::PasteImage => return self.paste_image(),
             Action::CharInfo | Action::ByteInfo | Action::PositionInfo => self.cursor_info(a),
             Action::OpenUnderCursor => return self.open_under_cursor(),
+            Action::OpenFile => return self.open_file_under_cursor(crate::bufwin::Where::Auto),
+            Action::OpenFileSplit => return self.open_file_under_cursor(crate::bufwin::Where::Below),
             // 연산자를 기다릴 때만 뜻이 있다 (plugin.rs)
             Action::OpForceChar | Action::OpForceLine | Action::OpForceBlock | Action::NormalOnce => {}
             Action::JumpOlder | Action::JumpNewer => self.jump_step(if a == Action::JumpOlder { -n } else { n }),

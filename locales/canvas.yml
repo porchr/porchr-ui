@@ -21,6 +21,15 @@ canvas.last_window:
 canvas.last_session:
   en: "The last session stays in this tab's list"
   ko: "이 탭 목록의 마지막 세션은 빼지 않는다"
+canvas.not_markdown:
+  en: "Only Markdown (.md) files open as a canvas: %{path}"
+  ko: "canvas로는 Markdown(.md) 파일만 연다: %{path}"
+canvas.no_path:
+  en: "No file path under the cursor"
+  ko: "커서 아래에 파일 경로가 없다"
+canvas.no_file:
+  en: "No such file: %{path}"
+  ko: "그런 파일이 없다: %{path}"
 canvas.no_other_buffer:
   en: "No other buffer in this tab"
   ko: "이 탭에 다른 buffer가 없다"

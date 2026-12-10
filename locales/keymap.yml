@@ -471,6 +471,12 @@ keymap.position_info:
 keymap.open_under_cursor:
   en: "Open URL·path under cursor (gx)"
   ko: "커서의 주소·경로 열기 (gx)"
+keymap.open_file:
+  en: "Open the file under cursor as a canvas (gf)"
+  ko: "커서의 파일을 canvas로 (gf)"
+keymap.open_file_split:
+  en: "Open the file under cursor below (<C-w>f)"
+  ko: "커서의 파일을 아래에 나눠서 (<C-w>f)"
 keymap.find_forward:
   en: "Find char (+ char)"
   ko: "글자 찾기 (+ 글자)"
