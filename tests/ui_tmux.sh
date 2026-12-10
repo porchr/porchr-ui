@@ -53,6 +53,7 @@
 #       Claude Code 로그인(porchr#6: Space al·Ctrl+X L로 화면을 넘겨 porchr login, Enter로 돌아오기, 0이 아니면 알림)
 #       링크 칸 클릭(porchr#37: Ctrl+클릭으로 링크 글·(주소)·표 안·두 줄 링크·플러그인 조각 link를 연다, 두 번 누르기·끌기·덮인 칸·click 조각은 아니다, porchr#38 gx는 링크 글 위에서도)
 #       에이전트 CLI 상태(porchr#43: 로그인 안 됨이면 붙을 때 주의 알림·모델 창 로그인 안내·Enter로 porchr login 뒤 목록, claude를 찾지 못하면 주의 알림·모델 창 안내·띄우지 못한 글)
+#       창 나누기·canvas buffer·buffer 목록(porchr#46: Space ff canvas 고르기 창·대화 옆 window·buffer 줄·파일이 바뀌면 다시 그리기·H L·Space bd·Space |·<C-w>o·Space Space·Space ,, normal Ctrl+X e·Tab·q)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -4913,6 +4914,86 @@ keys i; text "안녕"; keys Enter
 wait_for "no-such-claude.*를 찾지 못했다" || fail "세션을 띄우지 못한 글도 claude를 찾지 못했다고"
 pass "에이전트 상태: claude를 찾지 못하면 붙을 때 주의 알림, 모델 창 안내, 세션을 띄우지 못한 글도 같은 뜻"
 keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (claude 없음)"
+"$BIN" stop > /dev/null
+
+# --- 창 나누기·canvas buffer·buffer 목록 (porchr#46): porchr-nvim Space ff는 화면 묶음의 canvas 고르기 창 (맨 위에 main 세션 폴더의
+#     .porchr/canvas/ 아래 .md와 하위 폴더, 그 아래 세션 폴더의 .md). Enter는 대화를 보이는 window면 오른쪽에 나눠서 canvas buffer (읽기 전용
+#     Markdown, 파일이 바뀌면 다시 그린다), 포커스는 새 window. buffer가 둘 이상이면 맨 위 buffer 줄. Ctrl+h/l로 window 사이, H L 앞·뒤 buffer,
+#     Space bd 목록에서 빼기 (세션은 지우지 않는다), Space | 는 대화 window에서 canvas 고르기 창, <C-w>o 지금 window만, Space , 이 탭 buffer 고르기,
+#     Space Space 세션 고르기. 다른 세션으로 가면 대화를 보이던 window가 그 세션으로 바뀌고 포커스가 그리 간다. normal 조작은 Ctrl+X e·Tab·q ---
+"$BIN" stop > /dev/null
+export PORCHR_SOCKET="$TMP/core-win.sock" PORCHR_STATE_DIR="$TMP/state-win"; answered
+printf "$KO" > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+WD="$TMP/win-dir"; mkdir -p "$WD/.porchr/canvas/sub" "$WD/docs"
+printf '# 작업 계획\n\n- 첫째 할 일\n- 둘째 할 일\n' > "$WD/.porchr/canvas/plan.md"
+printf '# 하위 캔버스\n' > "$WD/.porchr/canvas/sub/deep.md"
+printf '# 읽어 보기\n\n문서 글\n' > "$WD/docs/notes.md"
+WS1="$("$BIN" new --cwd "$WD")"
+"$BIN" prompt "$WS1" "창 나누기 첫 글" --wait > /dev/null
+WS2="$("$BIN" new --cwd "$WD")"
+"$BIN" prompt "$WS2" "둘째 세션 글" --wait > /dev/null
+ui "$WS1" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (창 나누기)"
+wait_for "창 나누기 첫 글" || fail "첫 세션 대화"
+has "plan.md" && fail "buffer가 하나면 buffer 줄이 없다"
+keys Space; text "ff"; wait_for "캔버스 열기" || fail "Space ff canvas 고르기 창"
+has "plan.md" || fail "고르기 창에 .porchr/canvas의 캔버스"
+has "sub/deep.md" || fail "캔버스 하위 폴더까지"
+has "docs/notes.md" || fail "세션 폴더 아래 .md"
+[ "$(line_of 'plan.md')" -lt "$(line_of 'docs/notes.md')" ] || fail "캔버스가 맨 위"
+keys Enter
+wait_for "작업 계획" || fail "Enter로 canvas buffer를 연다"
+has "창 나누기 첫 글" || fail "대화 window에서 열면 오른쪽에 나눠서 (대화는 남는다)"
+at "작업 계획"; [ "$MX" -gt 40 ] || fail "canvas는 오른쪽 window (칸 $MX)"
+has "^ *# 작업 계획" && fail "Markdown으로 그린다 (# 없이 머리)"
+has "첫째 할 일" || fail "canvas 글"
+[ "$(line_of 'plan.md')" = 1 ] || fail "buffer가 둘이면 맨 위 buffer 줄"
+TOP="$(screen | sed -n 1p)"; grep -qF "$(label_of "$WS1" | cut -c1-6)" <<<"$TOP" || fail "buffer 줄에 세션 이름: $TOP"
+pass "창 나누기: Space ff canvas 고르기 창(캔버스 먼저·하위 폴더·세션 폴더 .md), Enter는 대화 옆 오른쪽 window, buffer 줄"
+printf '# 작업 계획\n\n- 첫째 할 일\n- 고친 할 일\n' > "$WD/.porchr/canvas/plan.md"
+wait_for "고친 할 일" || fail "파일이 바뀌면 다시 그린다"
+has "둘째 할 일" && fail "옛 글은 사라진다"
+keys C-h; sleep 0.2; text "H"; sleep 0.3
+wait_for "작업 계획" || fail "대화 window에서 H: 앞 buffer는 canvas인데 이미 보이는 canvas도 이 window에 (canvas는 여러 window에 보일 수 있다)"
+keys C-l; sleep 0.2
+pass "canvas: 파일이 바뀌면 다시 그린다, Ctrl+h/l window 사이, H 앞 buffer"
+keys Space; text "bd"; sleep 0.3
+wait_for "창 나누기 첫 글" || fail "Space bd: 목록에서 빼고 그 window는 그 window의 바로 전 buffer로"
+"$BIN" ls | grep -q "^${WS1:0:8}" || fail "Space bd는 세션을 지우지 않는다"
+keys Space; text "|"; wait_for "캔버스 열기" || fail "대화 window에서 Space | 는 canvas 고르기 창"
+text "notes"; sleep 0.3; keys Enter
+wait_for "읽어 보기" || fail "고른 canvas를 오른쪽에 나눠서"
+at "읽어 보기"; [ "$MX" -gt 40 ] || fail "오른쪽 window (칸 $MX)"
+keys C-w; text "o"; sleep 0.3
+has "창 나누기 첫 글" && fail "<C-w>o: 지금 window(canvas)만 남는다"
+has "읽어 보기" || fail "<C-w>o 뒤에도 지금 window"
+at "읽어 보기"; [ "$MX" -lt 10 ] || fail "남은 window가 가운데 칸 전체 (칸 $MX)"
+pass "Space bd 목록에서 빼기 (세션은 남는다), Space | 대화 window에서 canvas 고르기 창, <C-w>o"
+keys Space; text " "; wait_for "세션 고르기\|세션 바꾸기" || fail "Space Space 세션 고르기 창"
+text "둘째"; sleep 0.3; keys Enter
+wait_for "둘째 세션 글" || fail "세션 고르기 창으로 다른 세션: 대화를 보이는 window가 없으면 지금 window가 그 세션을 보인다"
+wait_session "$WS2" || fail "머리줄이 둘째 세션"
+keys Space; text ","; wait_for "buffer 고르기" || fail "Space , 이 탭 buffer 고르기 창"
+has "notes.md" || fail "buffer 고르기 창에 canvas"
+has "$(label_of "$WS1" | cut -c1-6)" || fail "buffer 고르기 창에 앞 세션"
+keys Escape; sleep 0.2
+pass "Space Space 세션 고르기로 다른 세션, Space , buffer 고르기 창"
+keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (창 나누기)"
+# normal 조작 (porchr-code keymap): Ctrl+X e canvas 고르기 창, Ctrl+X Tab 다음 window, Ctrl+X q window 닫기
+printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n' > "$PORCHR_CONFIG"
+ui "$WS1"
+wait_for "창 나누기 첫 글" || fail "normal 조작 (창 나누기)"
+keys C-x; text "e"; wait_for "캔버스 열기" || fail "normal Ctrl+X e canvas 고르기 창"
+text "plan"; sleep 0.3; keys Enter
+wait_for "고친 할 일" || fail "normal: 고른 canvas를 오른쪽에"
+keys C-x; keys Tab; sleep 0.3
+keys C-x; text "q"; sleep 0.3
+has "고친 할 일" || fail "Ctrl+X Tab으로 대화 window에 가서 Ctrl+X q로 닫으면 canvas가 남는다"
+has "창 나누기 첫 글" && fail "Ctrl+X q로 닫은 대화 window"
+pass "normal 조작: Ctrl+X e canvas 고르기 창, Ctrl+X Tab 다음 window, Ctrl+X q window 닫기"
+keys C-x; keys C-c; wait_for "\[ui 끝남\]" || fail "나가기 (normal 창 나누기)"
+printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 
 UI_TMUX_PASSED=1
