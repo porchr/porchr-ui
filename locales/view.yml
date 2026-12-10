@@ -353,7 +353,7 @@ view.spec_permission:
   en: "permission"
   ko: "권한"
 view.spec_by_user:
-  en: "you"
+  en: "by user"
   ko: "사용자"
 view.spec_turn_end_pending:
   en: "changes when the turn ends"
