@@ -2514,6 +2514,16 @@ fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::Mar
     }
 }
 
+/// 슬래시 메뉴 줄의 설명 칸: 설명 첫 줄, porchr가 맡는 명령이면 끝에 `(porchr)` (에이전트에 보내지 않는다)
+fn slash_desc(e: &crate::complete::Entry) -> String {
+    let first = e.desc.lines().next().unwrap_or("");
+    match (e.porchr, first.is_empty()) {
+        (true, true) => "(porchr)".to_string(),
+        (true, false) => format!("{first} (porchr)"),
+        (false, _) => first.to_string(),
+    }
+}
+
 /// 엔진의 최소판 자동완성 창: 화면 플러그인(porchr-code pickers)이 지금 메뉴를 맡아 보이지 않을 때. 글·자리는
 /// 화면 플러그인과 같다 (바꿀 낱말의 첫 글자와 줄을 맞춰 커서 줄 위에, 자리가 없으면 아래에. 최대 10줄. 슬래시 명령은 `/이름  인자 힌트  설명`,
 /// 낱말은 `낱말  출처`). 색 없이: 고른 줄은 뒤집기, 맞은 글자는 굵게, 인자 힌트·설명·출처는 흐리게. 설명 창은 없다
@@ -2538,7 +2548,7 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
     let (hint_w, extra_w) = match m.kind {
         Kind::Slash => {
             let hint_w = m.entries.iter().filter_map(|e| e.hint.as_deref()).map(str_width).max().unwrap_or(0).min(22);
-            let desc_w = m.entries.iter().map(|e| str_width(e.desc.lines().next().unwrap_or(""))).max().unwrap_or(0);
+            let desc_w = m.entries.iter().map(|e| str_width(&slash_desc(e))).max().unwrap_or(0);
             let used = 1 + label_w + if hint_w > 0 { 2 + hint_w } else { 0 } + 2 + 1;
             (hint_w, desc_w.min(max_inner.saturating_sub(used)).min(48))
         }
@@ -2618,7 +2628,7 @@ fn draw_completion(f: &mut Frame, area: Rect, s: &UiState, cursor: Position, inp
             }
         };
         let extra = match m.kind {
-            Kind::Slash => e.desc.lines().next().unwrap_or("").to_string(),
+            Kind::Slash => slash_desc(e),
             Kind::Word => e.source.map(|s| s.label().to_string()).unwrap_or_default(),
             Kind::File => String::new(),
         };

@@ -95,13 +95,16 @@ fn which_key_window_is_the_pickers_plugin() {
 }
 
 /// 자동완성 메뉴: 커서 줄 위에 이름 첫 글자를 /에 맞춰, 고른 줄은 PmenuSel, 맞은 글자는 PmenuMatch, 아래 테두리에 고른 줄/모두.
-/// 고른 줄에 잠깐 머물면 설명 창. 글 가운데면 스킬만과 아래 테두리 " 스킬 "
+/// 고른 줄에 잠깐 머물면 설명 창. porchr가 맡는 명령(화면 묶음의 표: `/resume`, 다른 이름 continue)은 설명 끝에 `(porchr)`, 설명 창에
+/// porchr가 맡는다는 줄. 글 가운데면 스킬만과 아래 테두리 " 스킬 "
 #[test]
 fn completion_menu_and_docs_are_the_pickers_plugin() {
     let (mut h, mut st) = setup(false);
     slash(&mut st, "/co");
     let (scr, _, buf) = draw(&mut h, &mut st, 100, 24);
-    assert!(scr.contains("/compact") && scr.contains("<지시>") && scr.contains("/context") && scr.contains("1/3"), "{scr}");
+    assert!(scr.contains("/compact") && scr.contains("<지시>") && scr.contains("/context") && scr.contains("1/4"), "{scr}");
+    let ours = scr.lines().find(|l| l.contains("/resume (continue)")).expect(&scr);
+    assert!(ours.contains("[id or name]") && ours.contains("Claude Code 대화 이어받기 (porchr)"), "{ours}");
     assert!(!scr.contains("/compact ─"), "설명 창은 아직\n{scr}");
     let lines: Vec<&str> = scr.lines().collect();
     let input_row = lines.iter().position(|l| l.contains("│/co")).expect("입력창");
@@ -119,7 +122,12 @@ fn completion_menu_and_docs_are_the_pickers_plugin() {
     st.completion_action(crate::complete::Compl::Next);
     st.completion.as_mut().unwrap().selected_at -= crate::complete::DOCS_DELAY;
     let scr = frame(&mut h, &mut st, 100, 24);
-    assert!(scr.contains("2/3") && scr.contains("┌ /computer-use ─") && scr.contains("(설명 없음)"), "{scr}");
+    assert!(scr.contains("2/4") && scr.contains("┌ /computer-use ─") && scr.contains("(설명 없음)"), "{scr}");
+    st.completion_action(crate::complete::Compl::Next);
+    st.completion_action(crate::complete::Compl::Next);
+    st.completion.as_mut().unwrap().selected_at -= crate::complete::DOCS_DELAY;
+    let scr = frame(&mut h, &mut st, 100, 24);
+    assert!(scr.contains("4/4") && scr.contains("┌ /resume ─") && scr.contains("porchr가 맡는다: Claude에 보내지 않는다") && scr.contains("다른 이름: continue"), "{scr}");
     // 글 가운데: 스킬만
     slash(&mut st, "xx /co");
     let scr = frame(&mut h, &mut st, 100, 24);

@@ -158,6 +158,10 @@ struct Registry {
     /// 읽는 플러그인이 덮어 지운 키 묶음·동작 (그 플러그인이 고장 나면 되살린다)
     replaced_maps: Vec<Mapping>,
     replaced_actions: Vec<LuaAction>,
+    /// porchr가 맡는 슬래시 명령 (`porchr.slash.register`, 이름마다 하나: 늦게 알린 것이 이긴다)과 알린 플러그인
+    slash: Vec<(crate::slash::SlashCommand, Option<usize>)>,
+    /// 읽는 플러그인이 덮어 지운 슬래시 명령 (그 플러그인이 고장 나면 되살린다)
+    replaced_slash: Vec<(crate::slash::SlashCommand, Option<usize>)>,
 }
 
 /// 플러그인이 등록한 동작 하나
@@ -693,6 +697,7 @@ impl PluginHost {
                 r.loading = Some(i);
                 r.replaced_maps.clear();
                 r.replaced_actions.clear();
+                r.replaced_slash.clear();
                 (r.modes.clone(), r.groups.clone(), r.handlers.len(), r.ui_handlers.len())
             };
             let ncmds = cmds.borrow().len();
@@ -723,6 +728,9 @@ impl PluginHost {
                     r.actions.retain(|a| a.owner != Some(i));
                     let back = std::mem::take(&mut r.replaced_actions);
                     r.actions.extend(back);
+                    r.slash.retain(|(_, owner)| *owner != Some(i));
+                    let back = std::mem::take(&mut r.replaced_slash);
+                    r.slash.extend(back);
                     r.modes = modes;
                     r.groups = groups;
                     r.handlers.truncate(handlers);
@@ -755,6 +763,7 @@ impl PluginHost {
             r.loading = None;
             r.replaced_maps.clear();
             r.replaced_actions.clear();
+            r.replaced_slash.clear();
         }
         panels.borrow_mut().loading = None;
         crate::theme::plugin_begin(None);
@@ -922,6 +931,7 @@ impl PluginHost {
             self.started = true;
             st.hide_tools = self.hide_tools;
         }
+        self.sync_slash(st);
         // 키를 묶은 플러그인이 없으면(조작 플러그인 없이 화면 묶음만, `--no-keymap`) 안내 키·키맵 목록은 엔진의 내장 키맵 그대로
         if self.has_keys() {
             self.sync_keys(st);
@@ -979,7 +989,16 @@ impl PluginHost {
     }
 
     /// 안내 문구의 키(`key_names`)와 키맵 목록 줄을 지금 키맵으로 맞춘다
+    /// porchr가 맡는 슬래시 명령의 표를 상태로 (입력창 보내기·슬래시 메뉴가 쓴다)
+    fn sync_slash(&self, st: &mut UiState) {
+        let r = self.reg.borrow();
+        if st.slash_commands.len() != r.slash.len() || st.slash_commands.iter().zip(&r.slash).any(|(a, (b, _))| a != b) {
+            st.slash_commands = r.slash.iter().map(|(c, _)| c.clone()).collect();
+        }
+    }
+
     fn sync_keys(&self, st: &mut UiState) {
+        self.sync_slash(st);
         self.reg.borrow_mut().changed = false;
         let r = self.reg.borrow();
         let mode_label = |name: &str| match name {
@@ -1375,7 +1394,39 @@ impl PluginHost {
                 None => {}
             }
         }
+        // 보낸 슬래시 명령이 맡긴 동작: `porchr.action`과 같은 차례 (플러그인이 등록한 동작 → 인자를 받는 엔진 동작 → 엔진 동작). 그 키 안에서
+        // 부르니 연 창이 포커스를 받는다
+        for (name, args) in std::mem::take(&mut st.action_calls) {
+            effects.extend(self.run_slash_action(&name, args, st));
+        }
         effects
+    }
+
+    /// 슬래시 명령의 동작 하나를 부른다 ([`Self::run_component_calls`]). 없는 동작·맞지 않는 인자는 알린다 (Lua 오류가 아니다)
+    fn run_slash_action(&mut self, name: &str, args: Option<serde_json::Value>, st: &mut UiState) -> Vec<Effect> {
+        let lua = self.reg.borrow().actions.iter().rev().find(|a| a.name == name).map(|a| a.func.clone());
+        if let Some(k) = lua {
+            let args = args.as_ref().and_then(|a| self.to_lua(a).ok()).unwrap_or(LuaValue::Nil);
+            let (res, effects) = self.call_lua_action(&k, None, args, st);
+            if let Err(e) = res {
+                st.error(t!("plugin.error", error = e));
+            }
+            return effects;
+        }
+        if args.is_none() {
+            return self.run_named(name, st, None);
+        }
+        if screen_plugin_action(name) {
+            st.component_missing(name);
+            return vec![];
+        }
+        match self.call_engine(name, args, st, &mut None) {
+            Ok(effects) => effects,
+            Err(e) => {
+                st.error(e);
+                vec![]
+            }
+        }
     }
 
     pub fn on_key(&mut self, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
@@ -3610,6 +3661,74 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
             })?,
         )?;
     }
+    // porchr가 맡는 슬래시 명령: porchr.slash.register(name, { action, args?, arg?, desc?, hint?, aliases? })로 알리고 porchr.slash.list()로 읽는다
+    // (입력창에서 보낸 글이 그 명령이면 에이전트에 보내지 않고 그 동작을 부른다, slash.rs)
+    let slash = lua.create_table()?;
+    {
+        let reg = reg.clone();
+        slash.set(
+            "register",
+            lua.create_function(move |lua, (name, opts): (String, Table)| {
+                let bad = |n: &str| n.is_empty() || n.contains(|c: char| c.is_whitespace() || c == '/');
+                let name = name.strip_prefix('/').unwrap_or(&name).to_string();
+                if bad(&name) {
+                    return Err(rt(t!("plugin.slash_bad_name", name = name)));
+                }
+                let action: Option<String> = opts.get("action")?;
+                let Some(action) = action.filter(|a| !a.is_empty()) else {
+                    return Err(rt(t!("plugin.slash_no_action", name = name)));
+                };
+                let args = match opts.get::<LuaValue>("args")? {
+                    LuaValue::Nil => serde_json::Map::new(),
+                    v => match lua.from_value::<serde_json::Value>(v)? {
+                        serde_json::Value::Object(m) => m,
+                        serde_json::Value::Array(a) if a.is_empty() => serde_json::Map::new(),
+                        _ => return Err(rt(t!("plugin.slash_bad_args", name = name))),
+                    },
+                };
+                let aliases: Vec<String> = opts.get::<Option<Vec<String>>>("aliases")?.unwrap_or_default().into_iter().map(|a| a.strip_prefix('/').unwrap_or(&a).to_string()).collect();
+                if let Some(a) = aliases.iter().find(|a| bad(a)) {
+                    return Err(rt(t!("plugin.slash_bad_name", name = a)));
+                }
+                let cmd = crate::slash::SlashCommand {
+                    name,
+                    aliases,
+                    action,
+                    args,
+                    arg: opts.get::<Option<String>>("arg")?.filter(|a| !a.is_empty()),
+                    desc: opts.get::<Option<String>>("desc")?.unwrap_or_default(),
+                    hint: opts.get::<Option<String>>("hint")?.filter(|h| !h.is_empty()),
+                };
+                let mut r = reg.borrow_mut();
+                let owner = r.loading;
+                let (gone, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut r.slash).into_iter().partition(|(c, _)| c.name == cmd.name);
+                r.slash = keep;
+                if let Some(i) = owner {
+                    r.replaced_slash.extend(gone.into_iter().filter(|(_, o)| *o != Some(i)));
+                }
+                r.slash.push((cmd, owner));
+                r.changed = true;
+                r.generation += 1;
+                Ok(())
+            })?,
+        )?;
+    }
+    {
+        let reg = reg.clone();
+        slash.set(
+            "list",
+            lua.create_function(move |lua, ()| {
+                let list: Vec<serde_json::Value> = reg
+                    .borrow()
+                    .slash
+                    .iter()
+                    .map(|(c, _)| json!({"name": c.name, "aliases": c.aliases, "action": c.action, "args": c.args, "arg": c.arg, "desc": c.desc, "hint": c.hint}))
+                    .collect();
+                lua.to_value(&list)
+            })?,
+        )?;
+    }
+    porchr.set("slash", slash)?;
     let call = {
         let (reg, cmds) = (reg.clone(), cmds.clone());
         lua.create_function(move |lua, (_, name, args, cb): (LuaValue, String, LuaValue, Option<Function>)| {
@@ -6073,6 +6192,19 @@ error('x')
         assert!(h.lua.load("porchr.action('only_b')").exec().is_err(), "고장 난 플러그인의 동작은 남지 않는다");
     }
 
+    /// 고장 난 플러그인이 알린 슬래시 명령은 빼고, 그 플러그인이 덮은 앞 플러그인의 것은 되살린다
+    #[test]
+    fn a_broken_plugin_rolls_back_its_slash_commands() {
+        let dir = crate::testdir::TestDir::new("plugin-slash-broken");
+        let (a, b) = (dir.join("a.lua"), dir.join("b.lua"));
+        std::fs::write(&a, "porchr.slash.register('model', { action = 'a.spec' })").unwrap();
+        std::fs::write(&b, "porchr.slash.register('model', { action = 'b.spec' }); porchr.slash.register('only_b', { action = 'x' }); error('x')").unwrap();
+        let (h, fails) = PluginHost::load_each(&[PluginSource::new("a", a), PluginSource::new("b", b)]).unwrap();
+        assert_eq!(fails.len(), 1);
+        let got: Vec<(String, String)> = h.reg.borrow().slash.iter().map(|(c, _)| (c.name.clone(), c.action.clone())).collect();
+        assert_eq!(got, vec![("model".to_string(), "a.spec".to_string())]);
+    }
+
     #[test]
     fn clock_fixture_loads() {
         // 화면 시험 "버튼"·"타이머"의 시험 플러그인이 API 3 함수로 읽힌다
@@ -6319,8 +6451,8 @@ error('x')
     }
 
     /// 세션 spec: `porchr.models()`·`status().spec`(모델 표시 이름), 동작 `session.spec.set`(인자 검사, 콜백은 코어의 답과 함께), 입력창
-    /// `/model`·`/effort`는 에이전트에 보내지 않고 화면 플러그인의 `session.spec`을 연다 (턴 중에도, 인자는 그 값, 쓴 명령은 지운다).
-    /// `/models`·글 가운데의 `/model`은 그대로 질문이다
+    /// `/model`·`/effort`(화면 묶음이 `porchr.slash.register`로 알린 것)는 에이전트에 보내지 않고 화면 플러그인의 `session.spec`을 연다
+    /// (턴 중에도, 인자는 그 값, 쓴 명령은 지운다). `/models`·글 가운데의 `/model`은 그대로 질문이다
     #[test]
     fn spec_reads_action_and_slash_commands_open_the_window() {
         let mut h = plugin_src(r##"
@@ -6329,6 +6461,8 @@ error('x')
               OPENED = (OPENED or 0) + 1
               ARG = (ctx.args and (ctx.args.model or ctx.args.effort)) or "-"
             end)
+            porchr.slash.register("model", { action = "session.spec", arg = "model" })
+            porchr.slash.register("/effort", { action = "session.spec", arg = "effort" })
             local function send(t) porchr.action("input.set", { text = t }); porchr.action("prompt.submit") end
             porchr.keymap.set("n", "m", function() send("/model  claude-opus-4-8 ") end)
             porchr.keymap.set("n", "e", function() send("/effort") end)
@@ -6395,10 +6529,67 @@ error('x')
         };
         let _ = h.callback(cb, true, Some(json!({ "spec": { "model": "opus", "pending": true }, "delivery": "turn_end" })), &mut st);
         assert_eq!(h.lua.globals().get::<String>("GOT").unwrap(), "true:turn_end:true", "코어의 답과 함께");
-        assert_eq!(crate::state::spec_command("/model"), Some(json!({})));
-        assert_eq!(crate::state::spec_command("  /effort high "), Some(json!({ "effort": "high" })));
-        assert_eq!(crate::state::spec_command("이 /model 은"), None);
-        assert_eq!(crate::state::spec_command("/model-x"), None);
+    }
+
+    /// porchr가 맡는 슬래시 명령 (`porchr.slash.register`): 보낸 글이 그 명령이면 에이전트에 보내지 않고 그 동작을 부른다 (턴이 도는 중에도,
+    /// 쓴 명령은 지운다). 플러그인 동작(인자 그대로), 엔진 동작, 인자를 받는 엔진 동작(늘 주는 인자), 다른 이름. 받을 칸이 없는데 뒤에 글이 있으면
+    /// 에이전트에 간다. 없는 동작은 알린다. 같은 이름은 늦게 알린 것이 이긴다. `porchr.slash.list()`, 메뉴 줄의 `porchr`, 이름 검사
+    #[test]
+    fn slash_commands_run_their_action_instead_of_being_sent() {
+        let mut h = plugin_src(r##"
+            porchr.mode.define("n", {})
+            porchr.action.register("keymap.list", function(ctx) HELP = (HELP or 0) + 1 end)
+            porchr.action.register("session.adopt", function(ctx) ADOPT = (ctx.args and ctx.args.text) or "-" end)
+            porchr.slash.register("help", { action = "nothing", desc = "앞 것" })
+            porchr.slash.register("help", { action = "keymap.list", desc = "키맵" })
+            porchr.slash.register("resume", { action = "session.adopt", arg = "text", aliases = { "/continue" }, hint = "[id]" })
+            porchr.slash.register("login", { action = "agent.login" })
+            porchr.slash.register("plan", { action = "session.spec.set", args = { permission_mode = "plan" } })
+            porchr.slash.register("nope", { action = "no.such.action" })
+            local function send(t) porchr.action("input.set", { text = t }); porchr.action("prompt.submit") end
+            for k, t in pairs({ h = "/help", r = "/continue 1a2b", l = "/login", p = "/plan", P = "/plan 계획해줘", n = "/nope", m = "/resume" }) do
+              porchr.keymap.set("n", k, function() send(t) end)
+            end
+            local l = porchr.slash.list()
+            LIST = #l .. ":" .. l[1].name .. ":" .. l[1].desc .. ":" .. l[2].aliases[1] .. ":" .. l[2].arg .. ":" .. l[4].args.permission_mode
+            BADNAME = pcall(porchr.slash.register, "a b", { action = "x" }) or pcall(porchr.slash.register, "ab", { action = "x", aliases = { "c d" } })
+            NOACTION = pcall(porchr.slash.register, "x", {})
+        "##)
+        .unwrap();
+        let mut st = state();
+        st.transcript.status.state = Some(porchr_proto::SessionState::Running);
+        h.start(&mut st);
+        let g = |h: &PluginHost, n: &str| h.lua.globals().get::<LuaValue>(n).unwrap();
+        assert_eq!(h.lua.globals().get::<String>("LIST").unwrap(), "5:help:키맵:continue:text:plan", "같은 이름은 늦게 알린 것, `/`는 뗀다");
+        assert!(matches!((g(&h, "BADNAME"), g(&h, "NOACTION")), (LuaValue::Boolean(false), LuaValue::Boolean(false))), "이름·동작 검사는 Lua 오류");
+        let e = press(&mut h, &mut st, "h");
+        assert!(!e.iter().any(|x| matches!(x, Effect::Prompt(_))), "보내지 않는다 (턴 중에도): {e:?}");
+        assert_eq!((h.lua.globals().get::<i64>("HELP").unwrap(), st.input.is_empty()), (1, true), "플러그인 동작, 쓴 명령은 지운다");
+        press(&mut h, &mut st, "r");
+        assert_eq!(h.lua.globals().get::<String>("ADOPT").unwrap(), "1a2b", "다른 이름, 뒤 글은 그 칸으로");
+        press(&mut h, &mut st, "m");
+        assert_eq!(h.lua.globals().get::<String>("ADOPT").unwrap(), "-", "받을 칸이 있으면 글이 없어도 (빈 표)");
+        assert_eq!(press(&mut h, &mut st, "l"), vec![Effect::AgentLogin { agent: "claude".into() }], "엔진 동작");
+        let e = press(&mut h, &mut st, "p");
+        assert!(matches!(e.as_slice(), [Effect::SpecSet { permission_mode: Some(m), model: None, effort: None, .. }] if m == "plan"), "인자를 받는 엔진 동작: {e:?}");
+        press(&mut h, &mut st, "P");
+        assert_eq!(st.input.text(), "/plan 계획해줘", "받을 칸이 없는데 뒤에 글이 있으면 에이전트에 (턴 중이라 남는다)");
+        st.input.clear();
+        press(&mut h, &mut st, "n");
+        assert!(st.history.iter().any(|n| n.msg.contains("no.such.action")), "없는 동작은 알린다: {:?}", st.history.iter().map(|n| &n.msg).collect::<Vec<_>>());
+        // 슬래시 메뉴: porchr 명령은 porchr 표시
+        st.focus = WinName::INPUT;
+        st.vi_normal = false;
+        for c in "/he".chars() {
+            st.input.insert_char(c);
+        }
+        st.completion_refresh();
+        let menu = crate::pickers_api::completion(&st);
+        let help = menu["items"].as_array().unwrap().iter().find(|i| i["label"] == "help").expect("porchr 명령도 메뉴에");
+        assert_eq!((help["porchr"].as_bool(), help["desc"].as_str()), (Some(true), Some("키맵")));
+        // 플러그인을 다시 읽기 전: 표를 지운다 (호스트가 없으면 다 에이전트에 간다)
+        st.forget_plugins();
+        assert!(st.slash_commands.is_empty() && st.action_calls.is_empty());
     }
 
     #[test]

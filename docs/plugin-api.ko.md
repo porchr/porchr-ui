@@ -244,7 +244,21 @@ porchr-ui는 이 이름을 알지만 하지는 않는다. 화면 플러그인이
 - `session.pick`, `session.rename`, `search.sessions`, `session.new_folder`, `session.adopt`, `search.history`, `session.spec` (고르기 창. `search.history`는 보낸 글 찾기 창, `session.spec`은 모델·effort·권한 모드 창)
 - `image.view` (질문 그림 갤러리, 아래)
 
-porchr-ui가 직접 부르는 것이 넷 있다: 엔진 동작 `search.sessions_word`가 부르는 `search.sessions{ text? }`(커서 낱말이나 고른 글), 보드 항목을 보일 때 부르는 `board.show{ id, focus? }` (보드 항목인 찾기 결과로 갈 때, `board.copy` 뒤), 입력창에서 보낸 글이 `/model [값]`·`/effort [값]`일 때 부르는 `session.spec{ model? }`·`session.spec{ effort? }` (값은 명령 뒤 글 전부, 없으면 빈 표. 그 글은 에이전트에 보내지 않고 입력창에서 지운다: 턴 중에도 연다, 명령 이름이 그대로 맞을 때만: `/models`는 아니다), 대화 창 질문 밑 그림 줄(`[Image #2] 8×4 png`, 아래 "대화")이나 질문 그림 상자를 끌지 않고 한 번 누르거나(뗄 때) 그 줄에서 `block.toggle`(Enter)일 때 부르는 `image.view{ seq, session, index, images }`. `image.view`의 Enter는 글자 커서가 그 그림 줄에 있을 때, 글자 커서가 없는 블록 단위 대화 창(모드 없는 조작)이면 그림이 붙은 질문 블록을 고르고 Enter (첫 그림). 인자: `seq`·`session`은 그 질문 블록의 첫 seq와 세션, `index`는 누른 그림(1부터, 상자를 눌렀으면 1), `images`는 그 질문의 그림 모두 `{ name, uri, path, mime, width, height, missing }` (`path`는 `file://` 주소면 그 경로, `width`·`height`는 픽셀이고 모르면 nil, `missing`은 받을 때 파일이 없었다). 그림을 크게 보이는 것은 플러그인 몫이다 (porchr-code `transcript`의 갤러리 창). 이 동작들을 등록한 플러그인이 없으면 다른 화면 플러그인 동작처럼 알리기만 한다: `image.view`는 그 그림 파일 경로를 알린다. 사용자 키·마우스가 일으킨 것은 그 키 안에서 부르므로 그것이 연 창이 포커스를 받는다.
+porchr-ui가 직접 부르는 것이 셋 있다: 엔진 동작 `search.sessions_word`가 부르는 `search.sessions{ text? }`(커서 낱말이나 고른 글), 보드 항목을 보일 때 부르는 `board.show{ id, focus? }` (보드 항목인 찾기 결과로 갈 때, `board.copy` 뒤), 대화 창 질문 밑 그림 줄(`[Image #2] 8×4 png`, 아래 "대화")이나 질문 그림 상자를 끌지 않고 한 번 누르거나(뗄 때) 그 줄에서 `block.toggle`(Enter)일 때 부르는 `image.view{ seq, session, index, images }`. `image.view`의 Enter는 글자 커서가 그 그림 줄에 있을 때, 글자 커서가 없는 블록 단위 대화 창(모드 없는 조작)이면 그림이 붙은 질문 블록을 고르고 Enter (첫 그림). 인자: `seq`·`session`은 그 질문 블록의 첫 seq와 세션, `index`는 누른 그림(1부터, 상자를 눌렀으면 1), `images`는 그 질문의 그림 모두 `{ name, uri, path, mime, width, height, missing }` (`path`는 `file://` 주소면 그 경로, `width`·`height`는 픽셀이고 모르면 nil, `missing`은 받을 때 파일이 없었다). 그림을 크게 보이는 것은 플러그인 몫이다 (porchr-code `transcript`의 갤러리 창). 이 동작들을 등록한 플러그인이 없으면 다른 화면 플러그인 동작처럼 알리기만 한다: `image.view`는 그 그림 파일 경로를 알린다. 사용자 키·마우스가 일으킨 것은 그 키 안에서 부르므로 그것이 연 창이 포커스를 받는다.
+
+### `porchr.slash.register(name, opts)`·`porchr.slash.list()`
+
+porchr가 맡는 슬래시 명령. 입력창에서 보낸 글이 `/이름`(또는 다른 이름)이면 porchr-ui는 에이전트에 보내지 않는다: 입력창을 비우고 `opts.action`을 `porchr.action`과 같은 차례로 부른다 (플러그인이 등록한 동작, 인자를 받는 엔진 동작, 엔진 동작, 화면 플러그인 동작 이름. 없는 동작은 알리기만 한다). 턴 중에도 그렇다. 이름은 그대로 맞아야 한다 (`/models`는 `/model`이 아니다). 슬래시 메뉴는 이 명령을 `porchr = true`로 보이고 (porchr-ui 최소판 메뉴는 설명 끝에 `(porchr)`), 이름이 이 명령의 이름·다른 이름과 같은 에이전트 명령은 가린다. 글 맨 앞에서만 보이고 글 가운데에는 없다. 표에 없는 명령은 전처럼 에이전트에 간다 (모르는 명령이면 그 CLI의 글이 그대로 보인다). 기본 화면 묶음 porchr-code가 표를 알린다 (그 README에 목록).
+
+| `opts` | |
+|---|---|
+| `action` | 부를 동작 (꼭 있어야 한다) |
+| `args` | 동작에 늘 주는 인자 표 |
+| `arg` | 명령 뒤 글(앞뒤 빈칸 뺀)을 넣을 인자 칸. `arg`가 있으면 동작은 늘 표를 받는다 (뒤 글이 없으면 빈 표). 없으면 명령 뒤에 글이 있을 때 맡지 않는다: 글 전체가 에이전트에 간다 |
+| `aliases` | 다른 이름 (`/` 없이) |
+| `desc`·`hint` | 메뉴의 설명과 인자 힌트 (`[model]`) |
+
+`name`과 다른 이름은 `/`로 시작해도 된다 (뗀다). 비거나 빈칸·`/`가 들어가면 Lua 오류다. 같은 이름은 늦게 알린 것이 이긴다. 읽다가 고장 난 플러그인의 명령은 빠지고 그 플러그인이 덮은 앞 명령이 되살아난다. `porchr.slash.list()`는 알린 차례로 `{ {name, aliases, action, args, arg, desc, hint}, … }`.
 
 ### 엔진 동작 이름
 
@@ -724,7 +738,7 @@ UI의 사본:
 
 ### 자동완성 메뉴·찾기 줄·which-key 창
 
-- `porchr.completion()` → nil 또는 `{ rev, kind = "slash"·"word"·"file", items = { {label, matched (1부터 글자 자리), source = "input"·"history"·"body", source_label, hint, desc, aliases, via_alias, skill} }, selected (1부터), top (1부터), max_rows, mid (글 가운데: 스킬만), dir (파일 후보의 기준 폴더가 세션 폴더와 다를 때), docs = nil | { scroll }, keyword_width, anchor = nil | { row, col, first_row, input = {row, col, width, height} } }`. `anchor`(입력창 안 터미널 커서 칸)는 porchr-ui가 그리기 전에 이 프레임의 배치로 센다.
+- `porchr.completion()` → nil 또는 `{ rev, kind = "slash"·"word"·"file", items = { {label, matched (1부터 글자 자리), source = "input"·"history"·"body", source_label, hint, desc, aliases, via_alias, skill, porchr (porchr가 맡는 명령: `porchr.slash.register`)} }, selected (1부터), top (1부터), max_rows, mid (글 가운데: 스킬만), dir (파일 후보의 기준 폴더가 세션 폴더와 다를 때), docs = nil | { scroll }, keyword_width, anchor = nil | { row, col, first_row, input = {row, col, width, height} } }`. `anchor`(입력창 안 터미널 커서 칸)는 porchr-ui가 그리기 전에 이 프레임의 배치로 센다.
 - `porchr.cmdline()` → nil 또는 `{ rev, prompt = "/"·"?", text, cursor (바이트), found = nil | {index, total, wrapped}, incsearch }`.
 - `porchr.completion.claim(rev, win)`, `porchr.cmdline.claim(rev, win)`: 그 창이 지금 `rev`를 보인다 (보이는 것이 바뀔 때마다 는다). 지금 `rev`를 맡은 창이 보이지 않으면 porchr-ui가 최소판을 그린다 (메뉴: 고른 줄 뒤집기, 맞은 글자 굵게, 설명 창 없음). 옛 메뉴를 맡았던 창은 그리지 않는다. 찾기 줄을 맡은 창이 놓은 터미널 커서는 찾기 줄이 떠 있는 동안 포커스가 없어도 쓴다 (입력기가 한글을 조합하는 자리).
 - `porchr.keys.pending()` → nil 또는 `{ prefix, items = { {key, desc, group} } }`: 앞 키를 누르고 `timeoutlen`이 지난 뒤 (마크를 기다리면 마크 목록). which-key 창에는 최소판이 없다: 창이 없어도 키는 같다.

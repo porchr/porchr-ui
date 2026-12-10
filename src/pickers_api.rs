@@ -107,6 +107,7 @@ pub fn completion(st: &UiState) -> Value {
                 "aliases": e.aliases,
                 "via_alias": e.via_alias,
                 "skill": e.skill,
+                "porchr": e.porchr,
             })
         })
         .collect();

@@ -777,3 +777,40 @@ fn engine_arg_actions_without_args_say_the_missing_arg() {
     let c: String = l.host.lua.load(r#"return try("session.new")"#).eval().unwrap();
     assert!(c.starts_with("true"), "{c}");
 }
+
+/// 화면 묶음이 알린 슬래시 명령의 표 (pickers slash.lua): 입력창에서 보내면 Claude에 보내지 않고 porchr 동작. `/status` 세션 정보,
+/// `/help` 키맵 목록, `/resume <글>` 그 글로 거른 이어받기 창, `/plan` 권한 모드 plan, `/login` 로그인, `/branch` fork, `/exit` 닫기.
+/// 표에 없는 명령(`/compact`)과 받을 칸이 없는 명령 뒤의 글(`/plan 계획`)은 그대로 보낸다
+#[test]
+fn the_screen_bundle_slash_table_runs_porchr_actions() {
+    let mut t = T::new(false, None, state());
+    let names: Vec<&str> = t.st.slash_commands.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["model", "effort", "plan", "login", "status", "resume", "branch", "tasks", "help", "exit"]);
+    let send = |t: &mut T, text: &str| {
+        t.st.focus = WinName::INPUT;
+        t.st.input_set(text);
+        let e = t.press("<CR>");
+        (e, t.frame())
+    };
+    let (e, scr) = send(&mut t, "/status");
+    assert!(!e.iter().any(|x| matches!(x, Effect::Prompt(_))) && scr.contains("┌ 세션 정보 · 세션 s1 ") && t.st.input.is_empty(), "{e:?}\n{scr}");
+    t.press("q");
+    let (_, scr) = send(&mut t, "/help");
+    assert!(scr.contains("┌ 키맵 ("), "{scr}");
+    t.press("<Esc>");
+    let (e, scr) = send(&mut t, "/continue 1a2b");
+    assert!(e.iter().any(|x| matches!(x, Effect::Fetch { name, .. } if name == "agent_sessions")) && scr.contains("에이전트 세션 이어받기") && scr.contains("거르기 › 1a2b"), "{e:?}\n{scr}");
+    t.press("<Esc>");
+    let (e, _) = send(&mut t, "/plan");
+    assert!(matches!(e.as_slice(), [Effect::SpecSet { permission_mode: Some(m), model: None, effort: None, .. }] if m == "plan"), "{e:?}");
+    let (e, _) = send(&mut t, "/login");
+    assert_eq!(e, vec![Effect::AgentLogin { agent: "claude".into() }]);
+    let (e, _) = send(&mut t, "/branch");
+    assert!(matches!(e.as_slice(), [Effect::ForkSession { session_id, .. }] if session_id == "s1"), "{e:?}");
+    let (e, _) = send(&mut t, "/quit");
+    assert_eq!(e, vec![Effect::Quit]);
+    let (e, _) = send(&mut t, "/plan 이걸 계획해줘");
+    assert_eq!(e, vec![Effect::Prompt("/plan 이걸 계획해줘".into())], "받을 칸이 없는 명령 뒤에 글이 있으면 Claude에 그대로");
+    let (e, _) = send(&mut t, "/compact");
+    assert_eq!(e, vec![Effect::Prompt("/compact".into())], "표에 없는 명령은 Claude에");
+}
