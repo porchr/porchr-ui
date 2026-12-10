@@ -671,3 +671,29 @@ fn input_title_shows_mode_and_pending_keys() {
 fn title_of(out: &str, head: &str) -> String {
     out.lines().find(|l| l.starts_with(head)).map(|l| l.trim_end_matches(['─', '┐']).to_string()).unwrap_or_else(|| panic!("{head}:\n{out}"))
 }
+
+/// welcome 상태 (porchr#46): 머리줄 오른쪽은 welcome, 대화 자리에 porchr-code welcome 글 (porchr-nvim 키: <leader>는 Space로),
+/// welcome window가 숨으면(canvas만) 입력창 제목에 "→ 새 세션"
+#[test]
+fn welcome_header_text_and_input_title() {
+    let mut w = UiState::new(String::new(), CWD.into(), None);
+    w.launch_cwd = Some(CWD.into());
+    let mut s = S::new(true, w);
+    let scr = s.screen(100, 30);
+    let header = scr.lines().rev().find(|l| l.contains("welcome")).unwrap_or_else(|| panic!("{scr}"));
+    assert!(header.trim_end().ends_with("welcome") && !header.contains(" · idle"), "{header}");
+    assert!(scr.contains("새 세션을 연다"), "{scr}");
+    for line in ["세션 고르기", "canvas 열기", "나가기"] {
+        let l = scr.lines().find(|l| l.contains(line)).unwrap_or_else(|| panic!("{line}\n{scr}"));
+        assert!(l.contains("Space "), "{l}");
+    }
+    assert!(!scr.contains("<leader>"), "{scr}");
+    assert_eq!(title_of(&scr, "┌ 입력"), "┌ 입력 · NORMAL ", "welcome window가 보이면 제목은 그대로");
+    let dir = crate::testdir::TestDir::new("welcome");
+    let p = dir.join("a.md");
+    std::fs::write(&p, "# 가\n").unwrap();
+    s.st.set_focus(WinName::TRANSCRIPT);
+    s.st.open_canvas(p, crate::bufwin::Where::Here);
+    let scr = s.screen(100, 30);
+    assert_eq!(title_of(&scr, "┌ 입력"), "┌ 입력 → 새 세션 · NORMAL ", "welcome window가 숨으면 보내는 곳은 새 세션\n{scr}");
+}
