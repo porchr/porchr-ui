@@ -1406,10 +1406,15 @@ impl App {
             }
             Effect::AttachSession { id, focus } => {
                 let cur = self.state.session_id.clone();
+                // 지우는 중인 세션으로는 가지 않는다 (SwitchSession과 같다): 탭은 지금 세션으로 되돌린다
+                if let Some(i) = self.state.sessions.get(&id).filter(|i| i.deleting) {
+                    self.state.notify(t!("app.switch_deleting", name = crate::sessions::label(i)));
+                    self.state.tab.show_session(&cur);
+                    return Flow::Continue;
+                }
                 if let Err(e) = self.attach_as(&id, Attach::Keep(focus)).await {
                     // 붙지 못했다: 탭은 지금 세션으로 되돌린다
                     self.state.tab.show_session(&cur);
-                    self.state.tabs_gen += 1;
                     self.state.error(t!("app.switch_failed", error = format!("{e:#}")));
                 }
             }
@@ -1781,6 +1786,9 @@ impl App {
         // canvas window에 포커스가 있었나: 다른 곳에서 세션을 바꾸면 포커스는 그 세션을 보이는 window로 (0.1.0 제한: 다른 window가 보이던
         // 세션이 바뀌고 포커스가 그리 간다). 대화 창·입력창·트리에서 바꾸면 전처럼 (새 세션 상태의 기본: 입력창)
         let canvas_focus = self.state.is_canvas_win(self.state.focus);
+        // 블록 단위 대화 창(글자 커서 없는 조작)은 새 세션 상태의 대화 창에 포커스를 두면 고른 블록이 첫 블록에 머문다 (지난 이벤트가 그 뒤에
+        // 온다): 그때는 전처럼 입력창으로
+        let char_cursor = self.state.vi_normal;
         let info = Self::session_info(&self.client, id).await?;
         let _ = self.client.call(method::EVENTS_UNSUBSCRIBE, SessionRef { session_id: old }).await;
         // INSERT였으면 나가는 입력창의 INSERT를 마무리한다 (들어오는 입력창은 start가 다시 연다)
@@ -1793,15 +1801,14 @@ impl App {
         let focus = match how {
             Attach::Show => {
                 self.state.tab.show_session(id);
-                canvas_focus.then_some(WinName::TRANSCRIPT)
+                (canvas_focus && char_cursor).then_some(WinName::TRANSCRIPT)
             }
             Attach::Replace(gone) => {
                 self.state.tab.replace_session(&gone, id);
                 None
             }
-            Attach::Keep(f) => f,
+            Attach::Keep(f) => f.filter(|f| *f != WinName::TRANSCRIPT || char_cursor),
         };
-        self.state.tabs_gen += 1;
         if let Some(f) = focus {
             let f = self.state.usable(f);
             self.state.set_focus(f);

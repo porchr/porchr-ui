@@ -16,8 +16,8 @@ canvas.no_buffer:
   en: "No buffer %{index} in this tab"
   ko: "이 탭에 %{index}째 buffer가 없다"
 canvas.last_window:
-  en: "The last window stays open (quit with <leader>qq)"
-  ko: "마지막 window는 닫지 않는다 (나가기는 따로)"
+  en: "The last window stays open"
+  ko: "마지막 window는 닫지 않는다"
 canvas.last_session:
   en: "The last session stays in this tab's list"
   ko: "이 탭 목록의 마지막 세션은 빼지 않는다"

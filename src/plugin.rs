@@ -1655,7 +1655,7 @@ impl PluginHost {
             return vec![];
         }
         // 대화 창 normal·visual: 묶이지 않은 화살표·Home·End·BS도 이동이다 (입력창과 같다, 내장 전역 키를 끈 플러그인일 때)
-        if !mode.input && st.focus == WinName::TRANSCRIPT && !self.builtin_keys {
+        if !mode.input && st.focus == st.body_win && !self.builtin_keys {
             return match default_key(WinName::INPUT, key, false) {
                 KeyResult::Action(a) => match normal_fallback(a) {
                     Some(m @ Action::Motion(_)) => self.act(m, st, count),
@@ -2085,7 +2085,7 @@ impl PluginHost {
         // 글자 하나를 더 받는 동작 (마크): 다음 키를 기다린다. 마크로 가기는 기다리면 마크 목록. 마크는 대화 창만 되지만
         // 입력창에서도 글자를 먹는다 (vim처럼 `ma`의 a가 INSERT로 가지 않게)
         if a.takes_char() {
-            if matches!(st.focus, WinName::TRANSCRIPT | WinName::INPUT) {
+            if st.focus == WinName::INPUT || st.focus == st.body_win {
                 let keys = if keys.is_empty() { a.name().to_string() } else { keys };
                 self.char_wait = Some(CharWait { action: a, keys, count, op: None });
                 self.pending_since = Some(Instant::now());
@@ -2093,7 +2093,7 @@ impl PluginHost {
             return vec![];
         }
         // 연산자를 쓸 수 있는 곳: 입력창, 대화 창의 복사(y. 본문은 읽기 전용)
-        let op_here = |op: Operator| st.focus == WinName::INPUT || (st.focus == WinName::TRANSCRIPT && op == Operator::Yank);
+        let op_here = |op: Operator| st.focus == WinName::INPUT || (st.focus == st.body_win && op == Operator::Yank);
         if let Action::Op(op) = a {
             // 연산자: visual이면 고른 범위에 바로(아래 handle_n), 아니면 이동을 기다린다
             if st.visual().is_none() {
@@ -3237,10 +3237,8 @@ impl PluginHost {
             ("session.switch", Some(_)) => {
                 let id = s("id");
                 if id == st.session_id {
-                    // 지금 세션이 보이지 않으면(canvas만 보인다) 지금 window에 (porchr#46)
-                    if st.tab.session_win().is_none() {
-                        return Ok(st.show_buf(st.cur_win(), crate::splits::Buf::Session(id)).into_iter().collect());
-                    }
+                    // 지금 세션이 보이지 않으면(canvas만 보이거나 크게 보기) 보이게 (porchr#46)
+                    st.show_conversation();
                     return Ok(vec![]);
                 }
                 Ok(vec![Effect::SwitchSession(id)])
@@ -6858,6 +6856,29 @@ error('x')
         h.on_deadline(&mut st);
         assert!(st.which_key.is_none(), "다음 키가 모두 숨긴 기본 이동(gg)이면 창을 띄우지 않는다");
         press(&mut h, &mut st, "<Esc>");
+    }
+
+    /// canvas window (porchr#46)에서 porchr-nvim 키: 줄 복사 yy, visual v·y, 글자 찾기 f (다음 글자를 기다린다), H L은 buffer (visual에서는 보이는 곳)
+    #[test]
+    fn nvim_keys_select_copy_and_find_in_a_canvas() {
+        let dir = crate::testdir::TestDir::new("canvas-nvim");
+        let p = dir.join("a.md");
+        std::fs::write(&p, "첫 줄 글\n\n둘째 줄 글\n").unwrap();
+        let mut h = nvim();
+        let mut st = state();
+        h.start(&mut st);
+        st.set_focus(WinName::TRANSCRIPT);
+        st.open_canvas(p, crate::bufwin::Where::Right);
+        crate::view::screen(&mut st, 80, 20);
+        assert_eq!(st.focus, crate::splits::canvas_name(2));
+        press(&mut h, &mut st, "gg");
+        press(&mut h, &mut st, "yy");
+        assert_eq!(st.register.text, "첫 줄 글\n", "yy는 canvas 줄");
+        press(&mut h, &mut st, "f글");
+        assert_eq!(&st.body.text()[st.body.cursor()..], "글\n\n둘째 줄 글", "f는 다음 글자를 기다려 그 글자로");
+        press(&mut h, &mut st, "0vey");
+        assert_eq!(st.register.text, "첫 줄", "v로 고르고 y (한 글자 낱말 위의 e는 다음 낱말 끝: vim과 같다)");
+        assert!(st.visual().is_none(), "복사하면 고르기는 끝난다");
     }
 
     /// buffer 키 (porchr#46, LazyVim): ]b [b H L은 이 탭 buffer 목록의 다음·앞 (세션 목록이 아니다), <leader>bb는 이 window의 바로 전

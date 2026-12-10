@@ -211,7 +211,7 @@ Registers an action. `fn(ctx)` gets `ctx = { count, args }`. `opts`: `desc` (sho
 
 | Action | Arguments | Notes |
 |---|---|---|
-| `session.switch` | `id` | A session being deleted (`deleting`) is not opened: porchr-ui only shows a notice. The window showing a session switches to it (if none does, the current window), and the focus moves there if it was in a window. For the current session with no window showing it, the current window shows it |
+| `session.switch` | `id` | A session being deleted (`deleting`) is not opened: porchr-ui only shows a notice. The window showing a session switches to it (if none does, the current window), and the focus moves there if it was in a canvas window (from the conversation pane, the input box or the tree, or with controls that have no character cursor, it goes to the input box). For the current session with no window showing it, the current window shows it |
 | `session.new` | `cwd?` | New session in that folder (without args: the current session's folder) |
 | `session.new_sub` | `parent`, `cwd?` | A sub under that main (a sub's id means its main); folder defaults to the main's |
 | `session.delete` | `ids` (list) | Opens porchr-ui's confirm window. The callback comes after the answer: `ok` = deleting started, value `"all"` or `"main_only"`. The core deletes in the background: the sessions stay in `porchr.sessions()` with `deleting = true` until they are gone (porchr-ui shows one notice when all are done or some failed). If the current session is among them, porchr-ui moves to another session first. Not called if another confirm window replaced it or the session changed |
@@ -398,9 +398,10 @@ The layout's `{ win = "transcript" }` slot is the **buffer area**. The engine so
 - **Window:** shows one buffer. Windows have no kind (the buffer has it). The name follows the buffer shown: `"transcript"` for a session buffer, `"canvas.<n>"` for a canvas buffer (the number belongs to the window and stays when it shows another canvas). So when a window changes between the conversation and a canvas, its name changes too (the focus follows). Lua windows can't use the `canvas.<n>` names
 - **In one tab, at most one window shows a session buffer.** If another window shows session A and you go to session B, the window that showed A switches to B and the focus moves there. If no window shows a session, the current window shows B
 - **The tab's current session:** the session buffer last shown in that tab (while it is in the list). Even when no window shows it, the input box sends to it (`porchr.state().session_id`)
-- **Canvas windows** are drawn the same way as the conversation pane (Markdown; the body buffer's character cursor, `/` search, selection, copy, links, `gx`, the mouse). Cursor and scroll are per window. No frame, one cell of left margin
-- One cell between windows (`│`, `─`, highlight `WinBorderNC`). Maximize (`window.maximize`) shows only the current window in the whole buffer area
+- **Canvas windows** are drawn the same way as the conversation pane (Markdown; the body buffer's character cursor, `/` search, selection, copy, links, `gx`, the mouse). Cursor and scroll are per window. Marks and the jump list belong to the session's conversation, so a canvas has none. Block actions (`block.*`, folds, `turn.*`) only work in the conversation pane. No frame, one cell of left margin
+- One cell between windows (`│`, `─`, highlight `WinBorderNC`). Maximize (`window.maximize`) shows only the current window in the whole buffer area (it ends when another window's buffer changes)
 - The last session buffer in the list is not removed and the last window is not closed (a tab without a session doesn't exist yet). A window whose buffer was removed shows that window's previous buffer, else the current session if no window shows it, else the window closes
+- Actions that jump into the conversation (a session search result, `tasks.jump`, a board item's message) show the conversation in the current window when no window shows it
 - Splitting the conversation window (`window.split`, `window.vsplit`) makes the engine call the screen plugin action `canvas.pick` with `{ where = "right" | "below" }` (the chosen file goes there, since only one window shows the conversation). Splitting a canvas window shows the same canvas
 - The arrangement is gone when porchr-ui closes
 

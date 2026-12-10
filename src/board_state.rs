@@ -91,6 +91,7 @@ impl UiState {
         };
         // 전에 미리 보던 블록이 아니라 지금 커서 자리에서 뛴다 (뛰기 전 자리가 맞게)
         self.peek = None;
+        self.show_conversation();
         self.set_focus(WinName::TRANSCRIPT);
         self.reveal_block(i);
         self.body_jump(|s| {

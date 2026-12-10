@@ -77,6 +77,7 @@ impl UiState {
         // 대소문자는 가리지 않는다 (코어 검색과 같게)
         let pattern = crate::search_all::hit_word(hit).map(|w| Pattern::word(&w, false, search::Opts { ignorecase: true, ..self.search_opts }));
         self.peek = None;
+        self.show_conversation();
         self.set_focus(WinName::TRANSCRIPT);
         self.reveal_block(item);
         crate::view::rebuild_body(self);
@@ -141,6 +142,7 @@ impl UiState {
         };
         self.tasks_jump = k + 1;
         self.peek = None;
+        self.show_conversation();
         self.set_focus(WinName::TRANSCRIPT);
         self.reveal_block(item);
         self.body_jump(|s| {
@@ -154,7 +156,8 @@ impl UiState {
     /// 찾기를 할 수 있는 창이면 지금 자리 (대화 창은 글자 커서 모드일 때만)
     fn search_origin(&self) -> Option<Origin> {
         match self.focus {
-            WinName::TRANSCRIPT if self.body_cursor() && !self.body.is_empty() => {
+            // 대화 창과 canvas window (본문 버퍼, porchr#46)
+            f if f == self.body_win && self.body_cursor() && !self.body.is_empty() => {
                 Some(Origin::Transcript { anchor: self.body.anchor_of(self.body.cursor()), scroll: self.body_view().top })
             }
             WinName::INPUT => Some(Origin::Input { cursor: self.input.cursor(), top: self.input_view().top }),
@@ -167,7 +170,7 @@ impl UiState {
             Origin::Transcript { anchor, scroll } => {
                 let p = self.body.pos_of(anchor);
                 self.body.jump_to(p);
-                self.wins.view_mut(WinName::TRANSCRIPT).top = scroll;
+                self.wins.view_mut(self.body_win).top = scroll;
                 self.sync_selected();
             }
             Origin::Input { cursor, top } => {
@@ -190,6 +193,10 @@ impl UiState {
 
     /// 대화 창에서 찾은 곳들: (블록, 블록 안 처음, 끝), 앞에서부터. 다 펴지지 않은 블록은 "전부" 편 모양으로 찾는다
     fn transcript_matches(&self, p: &Pattern) -> Vec<(usize, usize, usize)> {
+        // canvas window: 본문 글 그대로 (블록 0)
+        if self.body_win != WinName::TRANSCRIPT {
+            return search::find_all(self.body.text(), p).into_iter().map(|(s, e)| (0, s, e)).collect();
+        }
         let mut out = vec![];
         for i in 0..self.transcript.items.len() {
             let text = self.item_find_text(i);
@@ -200,6 +207,12 @@ impl UiState {
 
     /// 블록 안 위치로 커서를 옮긴다. 다 펴지지 않은 블록이면 전부 펴고 본문을 다시 만든다. 편 블록과 펴기 전 단계를 돌려준다
     pub(crate) fn goto_in_item(&mut self, item: usize, off: usize, open: bool) -> Option<(usize, crate::model::Fold)> {
+        // canvas window: 블록이 하나(0)뿐이고 접기가 없다
+        if self.body_win != WinName::TRANSCRIPT {
+            let p = self.body.pos_of((item, off));
+            self.body.jump_to(p);
+            return None;
+        }
         let mut opened = None;
         let hidden = self.is_hidden(item);
         // 숨긴 블록이면 펴지 않아도(접힌 채 찍은 마크) 그 블록은 보이게 한다
@@ -263,7 +276,7 @@ impl UiState {
 
     /// 찾은 곳으로 뛴다: 뛰기 전 자리를 기억하고(대화 창), 못 찾으면 알린다
     fn search_jump(&mut self, p: &Pattern, forward: bool, count: Option<usize>, from: Option<Origin>) {
-        let here = (self.focus == WinName::TRANSCRIPT && self.body_cursor() && !self.body.is_empty()).then(|| self.mark_here());
+        let here = (self.focus == WinName::TRANSCRIPT && self.transcript_cursor() && !self.body.is_empty()).then(|| self.mark_here());
         let input_here = (self.focus == WinName::INPUT).then(|| self.input.cursor());
         match self.search_go(p, forward, count.unwrap_or(1).max(1), from) {
             Ok((f, _)) => {
@@ -504,7 +517,7 @@ impl UiState {
 
     /// 연산자 뒤 `/` `?` (`d/글<CR>`): 찾기 줄을 열고 Enter에 그 연산자를 한다 (입력창만)
     pub(crate) fn search_open_op(&mut self, backward: bool, op: crate::edit::Operator, count: Option<usize>) {
-        if self.focus != WinName::INPUT && !(self.focus == WinName::TRANSCRIPT && op == crate::edit::Operator::Yank) {
+        if self.focus != WinName::INPUT && !(self.focus == self.body_win && op == crate::edit::Operator::Yank) {
             return;
         }
         if let Some(o) = self.search_origin() {
@@ -520,7 +533,7 @@ impl UiState {
         let p = &self.last_search.as_ref()?.pattern;
         match self.focus {
             WinName::INPUT => Some((search::find_all(self.input.text(), p), self.input.cursor())),
-            WinName::TRANSCRIPT if self.body_cursor() => Some((search::find_all(self.body.text(), p), self.body.cursor())),
+            f if f == self.body_win && self.body_cursor() => Some((search::find_all(self.body.text(), p), self.body.cursor())),
             _ => None,
         }
     }
@@ -642,7 +655,8 @@ impl UiState {
 
     /// 뛰기: 뛰기 전 자리를 마크 `'`로 (자리가 바뀌었을 때만)
     pub(crate) fn body_jump(&mut self, f: impl FnOnce(&mut Self)) {
-        if !self.body_cursor() || self.body.is_empty() {
+        // 마크·뛰기 목록은 세션의 대화 것: canvas window의 뛰기는 남기지 않는다
+        if !self.transcript_cursor() || self.body.is_empty() {
             f(self);
             return;
         }
@@ -665,7 +679,8 @@ impl UiState {
         if self.focus == WinName::INPUT {
             return self.input_mark_char(a, c);
         }
-        if !self.body_cursor() {
+        // 마크는 세션의 대화 것 (canvas window에는 없다)
+        if !self.transcript_cursor() {
             self.warn(t!("jump.marks_where"));
             return;
         }

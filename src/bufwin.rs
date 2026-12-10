@@ -107,7 +107,6 @@ impl UiState {
 
     /// 탭을 바꾼 뒤: 포커스를 맞추고 세션이 바뀌었으면 붙는다. `was`는 바꾸기 전 포커스가 있던 window (window에 있었을 때)
     fn settle(&mut self, was: Option<u32>, o: Outcome) -> Option<Effect> {
-        self.tabs_gen += 1;
         // `body`를 가진 canvas window가 없어졌거나 세션을 보이게 되었다: 그 본문 버퍼는 버리고 대화 창 것을 되찾는다
         if self.body_win != WinName::TRANSCRIPT && !self.is_canvas_win(self.body_win) {
             self.use_body(WinName::TRANSCRIPT);
@@ -138,6 +137,21 @@ impl UiState {
         self.settle(was, o)
     }
 
+    /// 대화를 보이는 window가 없거나 크게 보기로 숨었으면 보이게 한다 (대화 창으로 뛰는 동작: 세션 찾기 결과·백그라운드 작업·보드 항목).
+    /// 없으면 지금 window가 대화를 보인다
+    pub(crate) fn show_conversation(&mut self) {
+        if self.tab.session_shown() {
+            return;
+        }
+        if self.tab.session_win().is_some() {
+            self.tab.zoom = None;
+            return;
+        }
+        let cur = self.cur_win();
+        let id = self.session_id.clone();
+        let _ = self.show_buf(cur, Buf::Session(id));
+    }
+
     /// 경로를 canvas buffer로 연다 (`canvas.open`, 고르기 창의 Enter)
     pub(crate) fn open_canvas(&mut self, path: PathBuf, wh: Where) -> Option<Effect> {
         if !path.is_file() {
@@ -156,7 +170,6 @@ impl UiState {
             Where::Right | Where::Below => {
                 let dir = if wh == Where::Right { Dir::Row } else { Dir::Col };
                 let new = self.tab.split(cur, dir, Buf::Canvas(path))?;
-                self.tabs_gen += 1;
                 // 새 window로 (nvim `:vsplit 파일`처럼)
                 let name = self.tab.name_of(new).unwrap_or(WinName::TRANSCRIPT);
                 self.set_focus(name);
@@ -217,7 +230,6 @@ impl UiState {
         match self.tab.win(cur).map(|w| w.buf.clone()) {
             Some(b @ Buf::Canvas(_)) => {
                 let new = self.tab.split(cur, dir, b)?;
-                self.tabs_gen += 1;
                 let name = self.tab.name_of(new).unwrap_or(WinName::TRANSCRIPT);
                 self.set_focus(name);
             }
@@ -252,7 +264,6 @@ impl UiState {
                         break;
                     }
                 }
-                self.tabs_gen += 1;
             }
             Action::BufferClose => {
                 let b = self.tab.win(cur)?.buf.clone();
@@ -331,15 +342,12 @@ impl UiState {
                 };
                 let area = self.buffer_area();
                 self.tab.resize(cur, dir, d, area);
-                self.tabs_gen += 1;
             }
             Action::WindowEqual => {
                 self.tab.equalize();
-                self.tabs_gen += 1;
             }
             Action::WindowMaximize => {
                 self.tab.toggle_zoom(cur);
-                self.tabs_gen += 1;
                 if let Some(name) = self.tab.name_of(cur) {
                     self.set_focus(name);
                 }
@@ -489,5 +497,63 @@ mod tests {
         assert_eq!(s.session_id, "s1");
         assert!(s.focus_order().contains(&canvas_name(2)));
         assert!(!s.focus_order().contains(&WinName::TRANSCRIPT));
+    }
+
+    fn long_doc(dir: &std::path::Path) -> PathBuf {
+        let text: String = (1..=60).map(|i| format!("줄 {i} 내용\n\n")).collect();
+        doc(dir, "long.md", &text)
+    }
+
+    /// canvas window에서 넘기기·찾기·복사는 그 window의 글에 (대화 창을 움직이지 않는다)
+    #[test]
+    fn canvas_scroll_search_and_copy_stay_in_the_canvas() {
+        let dir = crate::testdir::TestDir::new("bufwin");
+        let p = long_doc(&dir);
+        let mut s = fresh();
+        s.set_focus(WinName::TRANSCRIPT);
+        s.open_canvas(p.clone(), Where::Right);
+        let c = canvas_name(2);
+        crate::view::screen(&mut s, 80, 20);
+        s.wins.view_mut(WinName::TRANSCRIPT).top = 0;
+        // 글자 커서 없는 조작 (normal 조작의 canvas 키): 줄·쪽 넘기기
+        s.handle(Action::Edit(crate::edit::Cmd::ScrollLineDown));
+        s.handle(Action::Edit(crate::edit::Cmd::ScrollPageDown));
+        crate::view::screen(&mut s, 80, 20);
+        assert!(s.wins.view(c).top > 1, "canvas가 넘어간다: {}", s.wins.view(c).top);
+        assert_eq!(s.wins.view(WinName::TRANSCRIPT).top, 0, "대화 창은 그대로");
+        // 찾기 (n): canvas 글에서
+        s.vi_normal = true;
+        s.handle(Action::Motion(Motion::FirstLine));
+        let pat = crate::search::Pattern::word("줄 42", false, s.search_opts);
+        s.last_search = Some(crate::search::LastSearch { pattern: pat, backward: false });
+        s.handle(Action::SearchNext);
+        assert!(cursor_row_text(&s).contains("줄 42"), "{}", cursor_row_text(&s));
+        assert_eq!(s.found.map(|f| f.total), Some(1));
+        // 마크·뛰기 목록은 세션의 대화 것이라 canvas의 뛰기는 남기지 않는다
+        assert!(s.marks.jumps.list.is_empty() && s.marks.context.is_none());
+        // 숨긴 도구 블록 켜고 끄기는 대화 창 본문 버퍼만 다시 만든다 (canvas 글은 그대로)
+        s.handle(Action::TranscriptToggleTools);
+        assert!(s.body.text().contains("줄 42"), "canvas 본문 버퍼가 그대로");
+    }
+
+    /// 대화로 뛰는 동작·지금 세션 다시 보이기: 대화를 보이는 window가 없으면 지금 window가, 크게 보기면 풀린다
+    #[test]
+    fn conversation_comes_back_and_zoom_ends() {
+        let dir = crate::testdir::TestDir::new("bufwin");
+        let p = doc(&dir, "a.md", "가\n");
+        let mut s = fresh();
+        s.set_focus(WinName::TRANSCRIPT);
+        s.open_canvas(p.clone(), Where::Right);
+        s.handle(Action::WindowMaximize);
+        assert_eq!(s.tab.shown(), vec![2]);
+        assert!(!s.tab.session_shown());
+        s.show_conversation();
+        assert!(s.tab.session_shown(), "크게 보기를 그만둔다");
+        s.set_focus(canvas_name(2));
+        s.handle(Action::WindowOnly);
+        assert_eq!(s.tab.session_win(), None);
+        s.show_conversation();
+        assert_eq!(s.tab.session_win(), Some(2), "지금 window가 대화를");
+        assert_eq!(s.focus, WinName::TRANSCRIPT, "이름이 바뀐 window로 포커스");
     }
 }

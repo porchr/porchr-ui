@@ -24,7 +24,7 @@ impl crate::state::UiState {
         use crate::keymap::WinName;
         // 고른 글 (블록이면 줄마다 블록 글)
         let (text, cursor, picked) = match self.focus {
-            WinName::TRANSCRIPT if self.body_cursor() && !self.body.is_empty() => (self.body.text(), self.body.cursor(), self.body.visual_text()),
+            f if f == self.body_win && self.body_cursor() && !self.body.is_empty() => (self.body.text(), self.body.cursor(), self.body.visual_text()),
             WinName::INPUT => (self.input.text(), self.input.cursor(), self.input.visual_text()),
             _ => ("", 0, None),
         };

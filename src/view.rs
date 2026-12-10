@@ -2042,10 +2042,13 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize
 
 /// 본문 버퍼를 지금 대화 기록으로 다시 만든다 (찾기·마크가 접힌 블록을 펴고 바로 커서를 옮길 때, jump.rs). 그린 적이 없으면 하지 않는다
 pub fn rebuild_body(s: &mut UiState) {
-    let w = s.body_view().width;
-    if w > 0 {
-        let _ = transcript_rows(s, w);
-    }
+    // 대화 창의 본문 버퍼를 (canvas window에 포커스가 있으면 그 본문 버퍼가 아니라 바꿔 둔 대화 창 것을)
+    s.with_transcript_body(|s| {
+        let w = s.body_view().width;
+        if w > 0 {
+            let _ = transcript_rows(s, w);
+        }
+    });
 }
 
 /// 블록 하나의 본문 글 ("전부" 편 모양). 찾기가 다 펴지지 않은 블록 안을 찾을 때 쓴다: 전부 펴면 본문 버퍼에 이 글이 그대로 들어간다

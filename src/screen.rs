@@ -199,7 +199,8 @@ impl UiState {
         let v = self.body_viewport();
         let mut top = v.top;
         self.body.scroll(s, count, v.height, v.scrolloff, &mut top, first);
-        self.wins.view_mut(WinName::TRANSCRIPT).top = top;
+        // 본문 버퍼를 가진 window (대화 창이나 포커스가 있는 canvas window)
+        self.wins.view_mut(self.body_win).top = top;
         true
     }
 
@@ -212,7 +213,7 @@ impl UiState {
             Motion::WindowBottom => Place::Bottom,
             m => return m,
         };
-        let (text, start) = if self.focus == WinName::TRANSCRIPT {
+        let (text, start) = if self.focus == self.body_win {
             let v = self.body_viewport();
             let r = place(v, p, count, op);
             (self.body.text(), self.body.rows.get(r).map(|r| r.start).unwrap_or(0))
@@ -230,7 +231,7 @@ impl UiState {
     fn text_here(&self) -> Option<(&str, usize)> {
         match self.focus {
             WinName::INPUT => Some((self.input.text(), self.input.cursor())),
-            WinName::TRANSCRIPT if self.body_cursor() && !self.body.is_empty() => Some((self.body.text(), self.body.cursor())),
+            f if f == self.body_win && self.body_cursor() && !self.body.is_empty() => Some((self.body.text(), self.body.cursor())),
             _ => None,
         }
     }
@@ -263,7 +264,7 @@ impl UiState {
     pub(crate) fn open_under_cursor(&mut self) -> Option<crate::state::Effect> {
         let (t, p) = self.text_here()?;
         let link = match self.focus {
-            WinName::TRANSCRIPT => self.body.link_at(p).map(str::to_string),
+            f if f == self.body_win => self.body.link_at(p).map(str::to_string),
             _ => markdown_link_at(t, p).map(str::to_string),
         };
         let word = match link {

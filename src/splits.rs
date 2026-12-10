@@ -141,6 +141,11 @@ impl Tab {
         self.wins.iter().find(|w| matches!(w.buf, Buf::Session(_))).map(|w| w.id)
     }
 
+    /// 지금 세션이 화면에 보이나 (보이는 window가 있고 크게 보기로 숨지 않았다)
+    pub fn session_shown(&self) -> bool {
+        self.session_win().is_some_and(|id| self.shown().contains(&id))
+    }
+
     /// 나무 차례의 window (위·왼쪽부터)
     pub fn order(&self) -> Vec<u32> {
         fn walk(s: &Split, out: &mut Vec<u32>) {
@@ -207,6 +212,10 @@ impl Tab {
             }
             Buf::Canvas(_) => id,
         };
+        // 크게 보던 window가 아닌 window가 바뀌면 크게 보기를 그만둔다 (바뀐 것이 보이게)
+        if self.zoom.is_some_and(|z| z != target) {
+            self.zoom = None;
+        }
         if let Some(w) = self.win_mut(target) {
             if w.buf != b {
                 let old = std::mem::replace(&mut w.buf, b);
@@ -490,7 +499,12 @@ impl Tab {
             let Some(i) = kids.iter().position(|(k, _)| contains(k, id)) else { return false };
             let sizes: Vec<i32> = rects.iter().map(|r| if dir == Dir::Row { r.width as i32 } else { r.height as i32 }).collect();
             let j = if i + 1 < kids.len() { i + 1 } else { i - 1 };
-            let d = delta.clamp(-(sizes[i] - 1), sizes[j] - 1);
+            // 둘 다 한 칸 넘게 남게 (자리가 모자라 0칸인 window가 있으면 바꾸지 않는다)
+            let (lo, hi) = (1 - sizes[i], sizes[j] - 1);
+            if lo > 0 || hi < 0 {
+                return true;
+            }
+            let d = delta.max(lo).min(hi);
             for (n, (_, w)) in kids.iter_mut().enumerate() {
                 *w = (sizes[n] + if n == i { d } else if n == j { -d } else { 0 }).max(1) as u32;
             }
@@ -743,6 +757,22 @@ mod tests {
         assert_eq!(t.shown(), vec![w3]);
         t.toggle_zoom(w3);
         assert_eq!(t.shown().len(), 3);
+        // 다른 window가 바뀌면 크게 보기를 그만둔다
+        t.toggle_zoom(w3);
+        t.show(1, Buf::Session("b".into()));
+        assert_eq!(t.zoom, None);
+        assert!(t.session_shown());
+        // 자리가 모자라 0칸인 window의 크기를 바꿔도 멈추지 않는다
+        let tiny = Rect::new(0, 0, 80, 2);
+        let mut u = Tab::new("a");
+        let mut last = 1;
+        for k in 0..4 {
+            last = u.split(last, Dir::Col, c(&format!("/{k}.md"))).unwrap();
+        }
+        for id in u.order() {
+            u.resize(id, Dir::Col, 3, tiny);
+            u.resize(id, Dir::Col, -3, tiny);
+        }
     }
 
     #[test]

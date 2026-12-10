@@ -442,8 +442,6 @@ pub struct UiState {
     pub body_win: WinName,
     /// canvas window가 `body`를 가진 동안 대화 창의 본문 버퍼
     parked: Option<Body>,
-    /// buffer 목록·window 나눔이 바뀐 수 (`on_ui("tabs")`)
-    pub tabs_gen: u64,
 }
 
 impl UiState {
@@ -569,7 +567,6 @@ impl UiState {
             canvas: Default::default(),
             body_win: WinName::TRANSCRIPT,
             parked: None,
-            tabs_gen: 0,
         }
     }
 
@@ -1153,7 +1150,6 @@ impl UiState {
         // window 나눔·buffer 목록·canvas 글은 세션과 상관없다 (porchr#46). 이 세션을 어느 window가 보일지는 부른 쪽(app.rs `attach`)이 정한다
         st.tab = std::mem::replace(&mut self.tab, crate::splits::Tab::new(""));
         st.canvas = std::mem::take(&mut self.canvas);
-        st.tabs_gen = self.tabs_gen + 1;
         st.transcript.status.state = Some(info.state);
         st.sessions = std::mem::take(&mut self.sessions);
         st.launch_cwd = self.launch_cwd.clone();
@@ -1256,10 +1252,7 @@ impl UiState {
         let w = if self.is_canvas_win(self.focus) { self.focus } else { WinName::TRANSCRIPT };
         self.use_body(w);
         if let Some(id) = self.tab.id_of(self.focus) {
-            if self.tab.cur != id {
-                self.tab.note_cur(id);
-                self.tabs_gen += 1;
-            }
+            self.tab.note_cur(id);
         }
     }
 
@@ -1773,7 +1766,6 @@ impl UiState {
         // 탭의 buffer 목록에서도 (지금 세션이면 다른 세션으로 갈 때 app.rs가 그 자리를 바꾼다)
         if id != self.session_id {
             let o = self.tab.drop_session(id);
-            self.tabs_gen += 1;
             if o.attach.is_some() {
                 // 지금 세션이 아닌 세션을 빼서 지금 세션이 바뀌는 일은 없다
             }
@@ -2138,10 +2130,7 @@ impl UiState {
         // 본문 버퍼는 들어가는 window의 것 (canvas window), 아니면 대화 창의 것
         self.use_body(if self.is_canvas_win(f) { f } else { WinName::TRANSCRIPT });
         if let Some(id) = self.tab.id_of(f) {
-            if self.tab.cur != id {
-                self.tab.note_cur(id);
-                self.tabs_gen += 1;
-            }
+            self.tab.note_cur(id);
         }
         if f == WinName::TRANSCRIPT && self.focus != WinName::TRANSCRIPT {
             let view = self.body_view();
@@ -2251,7 +2240,8 @@ impl UiState {
         }
         self.selected = self.shown_block(self.selected);
         // 글자 커서가 있던 블록이 그대로 보이면 그 자리에 둔다 (본문을 다시 만들 때 블록 안 자리를 지킨다). 숨었으면 자리 줄로
-        let cursor_item = (self.body_cursor() && !self.body.is_empty()).then(|| self.body.item_of(self.body.cursor()));
+        // (canvas window에 포커스가 있으면 대화 창의 본문 버퍼는 바꿔 둔 것이다: 글자 커서는 그대로)
+        let cursor_item = (self.transcript_cursor() && !self.body.is_empty()).then(|| self.body.item_of(self.body.cursor()));
         crate::view::rebuild_body(self);
         if let Some(i) = cursor_item.filter(|&i| self.is_hidden(i)) {
             self.body.goto_item(self.shown_block(i));
@@ -2267,7 +2257,7 @@ impl UiState {
             }
         }
         crate::view::rebuild_body(self);
-        if self.body_cursor() && !self.body.is_empty() {
+        if self.transcript_cursor() && !self.body.is_empty() {
             self.body.goto_item(head);
         }
     }
