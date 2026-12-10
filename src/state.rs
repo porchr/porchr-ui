@@ -167,6 +167,8 @@ pub enum Effect {
     FollowFlow(Box<porchr_proto::FlowHandoff>),
     /// 흐름을 직접 넘긴다 (`flow.handoff`). 입력창의 글이 보고였으면 넘긴 뒤 입력창을 비운다
     FlowHandoff { report: String, from_input: bool },
+    /// 흐름을 끝낸다 (`flow.end`, 엔진 동작 `flow.end`). `reopen`이면 다시 연다
+    FlowEnd { flow_id: String, reopen: bool },
     /// `@경로` 파일 후보를 코어에 묻는다 (`session.file_suggestions`). 답은 뒤에서 와서 `file_suggestions_received`로
     FileSuggestions(String),
     /// 권한 모드를 다음 것으로 (`session.permission_mode.set`, Shift+Tab). 답은 뒤에서 온다

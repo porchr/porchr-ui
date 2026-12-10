@@ -230,6 +230,7 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 | `board.section.remove` | `name` | 확인 창 (기본 칸·설정 칸은 알리기만) |
 | `board.copy` | `from`, `ids` | 그 세션 보드의 그 항목을 가져온다 |
 | `flow.edit_report` | `flow_id`, `index` | 그 단계 보고 파일을 `$EDITOR`로 |
+| `flow.end` | `flow_id`, `reopen` (참·거짓, 없어도 된다) | 흐름을 끝낸다 (코어 `flow.end`: 에이전트는 더 넘기지 않고, 사용자는 넘길 수 있고 넘기면 다시 열린다). `reopen = true`면 다시 연다. 바뀐 흐름은 `on_ui("flows")`로 온다 |
 | `input.set` | `text` | 입력창 글을 그 글로 바꾼다 (보낸 글 찾기 창에서 고른 글). 보내지 않는다. 실행 취소 한 번으로 그 앞 글 (앞·뒤 보낸 글을 불러오는 중이었으면 쓰던 글로 돌아온 뒤에 바꾼다). 입력창을 켜고 포커스를 입력창으로 옮긴다 (`editor.open`으로 고친 글과 같다) |
 | `session.spec.set` | `id?`, `model?`, `effort?`, `permission_mode?` | 세션(기본 보는 세션)의 모델·effort·권한 모드를 바꾼다. 준 칸만 바꾼다. 값은 에이전트 CLI가 받는 이름이다 (모델은 `porchr.models()`의 `value`). 코어의 답 `{ spec, delivery, reported, permission_mode }`: `spec`은 바꾼 뒤의 `porchr.status().spec` 모양(`model_name` 빼고), `delivery`는 모델·effort가 에이전트에 가는 때 (`"now"` 쉬던 에이전트에 바로, `"turn_end"` 도는 턴이 끝나면 다음 질문보다 먼저, `"next_launch"` 에이전트가 떠 있지 않아 다음에 띄울 때 실행 인자로. 모델·effort를 바꾸지 않았으면 nil), `reported`는 바로 보냈을 때 에이전트가 알린 `{ model, effort, permission_mode }`, `permission_mode`는 바꾼 권한 모드. 거절하면(그 모델이 받지 않는 effort, 쉬던 에이전트가 거절한 값: 그 CLI의 글, 에이전트의 답이 없음, 바꾸기를 모르는 에이전트·옛 코어) porchr-ui가 오류로 알리고 `ok = false`와 그 글. 에이전트의 거절은 대화 창 spec 줄에도 남는다. `"turn_end"`는 코어가 받아 둔 것만 답한다: 턴 끝에 보낸 결과(거절도)는 대화 창 spec 줄로만 보인다 |
 
@@ -660,7 +661,7 @@ UI의 사본:
 | `porchr.board()` | 보는 세션의 보드 항목 `{ id, kind, text, detail, done, seq, seq_session }` (`kind`는 `decision`·`question`·`todo`·`note`나 사용자 칸 이름. `seq_session`이 있으면 `seq`는 그 세션의 것) |
 | `porchr.board_sections()` | `{ kind, title, desc, source = "builtin"·"config"·"session" }`: 기본 넷 → 설정 칸 → 세션 칸 |
 | `porchr.commands()` | 슬래시 명령 `{ name, description, hint, aliases, skill }` |
-| `porchr.flows()` | `{ {flow_id, cwd, created_ts, steps = { {index, name, session_id, earlier_session_ids, started_ts, report_path, handoff = { state = "awaiting"·"approved"·"done"·"unknown", by = "agent"·"user"·"unknown", edited, next_step } } } } }` |
+| `porchr.flows()` | `{ {flow_id, cwd, created_ts, ended_ts (사용자가 흐름을 끝낸 시각, 아니면 nil), steps = { {index, name, session_id, earlier_session_ids, started_ts, report_path, handoff = { state = "awaiting"·"approved"·"done"·"unknown", by = "agent"·"user"·"unknown", edited, next_step } } } } }` |
 | `porchr.flow.report(flow_id, index)` | 그 단계 보고 파일의 지금 글. 보고 파일이 없으면 nil, 읽지 못하면 nil과 까닭 |
 | `porchr.models()` | 보는 세션의 에이전트 CLI가 고를 수 있다고 알린 모델, 그 CLI의 차례: `{ value, display_name, description, resolved_model, supports_effort, effort_levels }` (`value`는 `session.spec.set`의 `model`로 넘기는 이름, `effort_levels`는 그 모델이 받는 effort. 값은 알린 그대로, 에이전트가 아직 알리지 않았으면 빈 목록) |
 | `porchr.lang()` | `"en"`이나 `"ko"` (설정 파일 `lang`, porchr-ui가 도는 동안 바뀌지 않는다) |

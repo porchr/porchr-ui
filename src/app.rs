@@ -11,7 +11,7 @@ use porchr_client::Compat;
 use porchr_proto::rpc::{
     method, notify, BoardAddParams, BoardChanged, BoardCopyParams, BoardCopyResult, BoardItemResult, BoardRemoveParams, BoardResult, BoardSectionAddParams,
     BoardSectionRemoveParams, BoardSectionResult, BoardSectionUpdateParams, BoardUpdateParams, CreateParams,
-    CreateResult, DeleteChildren, DeleteParams, DeleteResult, ElicitationRespondParams, FlowHandoffParams, FlowHandoffResult, FlowListResult, FlowRemoved,
+    CreateResult, DeleteChildren, DeleteParams, DeleteResult, ElicitationRespondParams, FlowEndParams, FlowHandoffParams, FlowHandoffResult, FlowListResult, FlowRemoved,
     HandoffStatus, Notification, PermissionRespondParams, PromptParams, SessionRef,
     SearchResult, SessionRemoved, SubscribeParams, SubscribeResult,
 };
@@ -1498,6 +1498,22 @@ impl App {
                         self.state.notify(t!("app.flow_handed_off", from = from, to = to, later = later));
                     }
                     Err(e) => self.state.error(t!("app.flow_handoff_failed", error = format!("{e:#}"))),
+                }
+            }
+            Effect::FlowEnd { flow_id, reopen } => {
+                let params = FlowEndParams { flow_id: Some(flow_id), session_id: None, reopen };
+                match self.client.call_as::<_, porchr_proto::FlowInfo>(method::FLOW_END, params).await {
+                    Ok(f) => {
+                        // 흐름 목록은 코어의 flows.changed가 바꾼다: 그 전에 그린 흐름 보기도 맞게 지금 넣는다
+                        if let Some(old) = self.state.sessions.flows.iter_mut().find(|x| x.flow_id == f.flow_id) {
+                            *old = f.clone();
+                        }
+                        match f.ended_ts {
+                            Some(_) => self.state.notify(t!("app.flow_ended")),
+                            None => self.state.notify(t!("app.flow_reopened")),
+                        }
+                    }
+                    Err(e) => self.state.error(t!("app.flow_end_failed", error = format!("{e:#}"))),
                 }
             }
             Effect::BoardCopy { from, ids } => {
