@@ -1778,8 +1778,9 @@ impl App {
     /// 세션에 붙고 탭(window 나눔·buffer 목록, porchr#46)을 `how`대로 바꾼다
     async fn attach_as(&mut self, id: &str, how: Attach) -> Result<()> {
         let old = self.state.session_id.clone();
-        // window(대화 창·canvas)에 포커스가 있었나: 다른 곳에서 세션을 바꾸면 포커스는 그 세션을 보이는 window로 (0.1.0 제한)
-        let win_focus = self.state.tab.id_of(self.state.focus).is_some();
+        // canvas window에 포커스가 있었나: 다른 곳에서 세션을 바꾸면 포커스는 그 세션을 보이는 window로 (0.1.0 제한: 다른 window가 보이던
+        // 세션이 바뀌고 포커스가 그리 간다). 대화 창·입력창·트리에서 바꾸면 전처럼 (새 세션 상태의 기본: 입력창)
+        let canvas_focus = self.state.is_canvas_win(self.state.focus);
         let info = Self::session_info(&self.client, id).await?;
         let _ = self.client.call(method::EVENTS_UNSUBSCRIBE, SessionRef { session_id: old }).await;
         // INSERT였으면 나가는 입력창의 INSERT를 마무리한다 (들어오는 입력창은 start가 다시 연다)
@@ -1792,7 +1793,7 @@ impl App {
         let focus = match how {
             Attach::Show => {
                 self.state.tab.show_session(id);
-                win_focus.then_some(WinName::TRANSCRIPT)
+                canvas_focus.then_some(WinName::TRANSCRIPT)
             }
             Attach::Replace(gone) => {
                 self.state.tab.replace_session(&gone, id);
