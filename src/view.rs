@@ -3769,6 +3769,7 @@ pub fn auto_continue_text(ev: &porchr_proto::AutoContinue, live: bool, cx: &Cx) 
                 Some(R::Cancelled) => t!("view.auto_why_cancelled"),
                 Some(R::Prompted) => t!("view.auto_why_prompted"),
                 Some(R::AgentStarted) => t!("view.auto_why_agent_started"),
+                Some(R::HandedOff) => t!("view.auto_why_handed_off"),
                 Some(R::Slept) => t!("view.auto_why_slept"),
                 Some(R::CoreRestarted) => t!("view.auto_why_core_restarted"),
                 Some(R::Failed) => t!("view.auto_why_failed"),
