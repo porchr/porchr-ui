@@ -76,9 +76,9 @@ impl WinName {
         set.get(name).map(|n| WinName(n))
     }
 
-    /// 엔진·내장 부품 창인가 (아니면 플러그인의 Lua 창 이름)
+    /// 엔진·내장 부품 창인가 (아니면 플러그인의 Lua 창 이름). canvas buffer를 보이는 window(`canvas.<번호>`, splits.rs)도 엔진 창이다
     pub fn is_builtin(self) -> bool {
-        BUILTIN.iter().any(|b| b.name == self)
+        BUILTIN.iter().any(|b| b.name == self) || crate::splits::is_canvas_name(self.0)
     }
 
     /// 키맵 목록에 보일 이름
@@ -89,6 +89,7 @@ impl WinName {
             WinName::PERMISSION => t!("keymap.win_permission"),
             WinName::TREE => t!("keymap.win_tree"),
             WinName::BOARD => t!("keymap.win_board"),
+            w if w.0 == "canvas" || crate::splits::is_canvas_name(w.0) => t!("keymap.win_canvas"),
             w => Cow::Borrowed(w.0),
         }
     }
@@ -98,6 +99,10 @@ impl WinName {
     pub fn tab(self) -> Option<u16> {
         if self == WinName::PERMISSION {
             return Some(PERMISSION_TAB);
+        }
+        // canvas window는 대화 창과 같은 차례 (그 뒤, state.rs `focus_order`)
+        if crate::splits::is_canvas_name(self.0) {
+            return Some(3);
         }
         BUILTIN.iter().find(|b| b.name == self).and_then(|b| b.tab)
     }

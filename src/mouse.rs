@@ -177,8 +177,8 @@ fn screen_cell(st: &UiState, win: WinName, x: u16, y: u16) -> Option<(usize, u16
 fn text_pos(st: &UiState, win: WinName, x: u16, y: u16) -> Option<usize> {
     let (row, col) = screen_cell(st, win, x, y)?;
     match win {
-        WinName::TRANSCRIPT if st.body.is_empty() => None,
-        WinName::TRANSCRIPT => Some(st.body.pos_in_row(row.min(st.body.rows.len() - 1), col as usize)),
+        w if st.is_body_win(w) && st.body.is_empty() => None,
+        w if st.is_body_win(w) => Some(st.body.pos_in_row(row.min(st.body.rows.len() - 1), col as usize)),
         WinName::INPUT => Some(st.input.pos_at_screen(row, col as usize, text_rect(st, win)?.width as usize)),
         _ => None,
     }
@@ -262,7 +262,8 @@ fn press_at(st: &mut UiState, mut plugin: Option<&mut PluginHost>, b: MouseButto
     if st.focus != win {
         st.set_focus(win);
     }
-    if win != WinName::TRANSCRIPT && win != WinName::INPUT {
+    // 대화 창·canvas window(본문 버퍼)·입력창만 글 위치가 있다
+    if !st.is_body_win(win) && win != WinName::INPUT {
         return effects;
     }
     let Some(pos) = text_pos(st, win, x, y) else { return effects };
@@ -275,7 +276,7 @@ fn press_at(st: &mut UiState, mut plugin: Option<&mut PluginHost>, b: MouseButto
         set_visual(st, win, pos, pos, kind);
         if clicks == 2 {
             match win {
-                WinName::TRANSCRIPT => st.body.visual_textobj(TextObj::Word { inner: true, big: false }, None),
+                w if st.is_body_win(w) => st.body.visual_textobj(TextObj::Word { inner: true, big: false }, None),
                 _ => st.input.visual_textobj(TextObj::Word { inner: true, big: false }, None),
             }
             let range = selected(st, win).map(|(s, e, _)| (pin(st, win, s), pin(st, win, e)));
@@ -298,7 +299,7 @@ fn modal_float(st: &UiState, win: WinName) -> bool {
 
 /// 이 창으로 가면 글을 받는 모드(INSERT)에서 나오나: 대화 창은 늘, 다른 창은 포커스가 옮을 때 (입력창·답 창·떠 있는 목록 창 밖)
 fn leaves_input(st: &UiState, win: WinName, lua: bool) -> bool {
-    win == WinName::TRANSCRIPT || (st.focus != win && win != WinName::INPUT && win != WinName::PERMISSION && focusable(st, win, lua) && !modal_float(st, win))
+    st.is_body_win(win) || (st.focus != win && win != WinName::INPUT && win != WinName::PERMISSION && focusable(st, win, lua) && !modal_float(st, win))
 }
 
 /// 떠 있는 modal 창에 포커스가 있는데 그 밖의 포커스를 받지 않는 곳을 눌렀다: 그 창을 연 창으로 포커스를 돌려준다 (그 플러그인이 포커스가
@@ -318,21 +319,21 @@ fn leave_modal(st: &mut UiState, plugin: Option<&mut PluginHost>) -> Vec<Effect>
 /// 글 위치를 끄는 동안 지킬 자리로: 대화 창은 (블록, 블록 안 위치)라 끄는 동안 글이 다시 그려져도 같은 글자 (입력창 글은 끄는 동안 바뀌지 않는다)
 fn pin(st: &UiState, win: WinName, p: usize) -> (usize, usize) {
     match win {
-        WinName::TRANSCRIPT => st.body.anchor_of(p),
+        w if st.is_body_win(w) => st.body.anchor_of(p),
         _ => (0, p),
     }
 }
 
 fn unpin(st: &UiState, win: WinName, a: (usize, usize)) -> usize {
     match win {
-        WinName::TRANSCRIPT => st.body.pos_of(a),
+        w if st.is_body_win(w) => st.body.pos_of(a),
         _ => a.1.min(st.input.text().len()),
     }
 }
 
 fn set_visual(st: &mut UiState, win: WinName, a: usize, c: usize, kind: VisualKind) {
     match win {
-        WinName::TRANSCRIPT => st.body.set_visual(a, c, kind),
+        w if st.is_body_win(w) => st.body.set_visual(a, c, kind),
         _ => st.input.set_visual(a, c, kind),
     }
 }
@@ -341,6 +342,8 @@ fn set_visual(st: &mut UiState, win: WinName, a: usize, c: usize, kind: VisualKi
 fn put_cursor(st: &mut UiState, win: WinName, pos: usize) {
     st.mouse_hold = true;
     match win {
+        // canvas window: 누른 글자로 (블록이 없다)
+        w if st.is_canvas_win(w) => st.body.jump_to(pos),
         WinName::TRANSCRIPT => {
             st.body.jump_to(pos);
             st.selected = st.body.item_of(st.body.cursor());
@@ -362,7 +365,7 @@ fn start_select(st: &mut UiState, plugin: Option<&mut PluginHost>, win: WinName,
     let modal = plugin.is_some_and(|p| p.mouse_visual(st, kind));
     if !modal {
         match win {
-            WinName::TRANSCRIPT => st.body.visual_start(kind),
+            w if st.is_body_win(w) => st.body.visual_start(kind),
             _ => st.input.visual_start(kind),
         }
     }
@@ -372,7 +375,7 @@ fn start_select(st: &mut UiState, plugin: Option<&mut PluginHost>, win: WinName,
 /// 고른 범위 `[s, e)`와 줄 단위인가
 fn selected(st: &UiState, win: WinName) -> Option<(usize, usize, bool)> {
     match win {
-        WinName::TRANSCRIPT => st.body.visual_range(),
+        w if st.is_body_win(w) => st.body.visual_range(),
         _ => st.input.visual_range(),
     }
 }
@@ -463,7 +466,7 @@ fn extend(st: &mut UiState, plugin: Option<&mut PluginHost>, mut d: Drag, now: I
 /// e 바로 앞 글자 자리 (고른 범위 `[s, e)`의 끝 글자)
 fn prev_char(st: &UiState, win: WinName, e: usize) -> usize {
     let t = match win {
-        WinName::TRANSCRIPT => st.body.text(),
+        w if st.is_body_win(w) => st.body.text(),
         _ => st.input.text(),
     };
     crate::edit::prev(t, crate::edit::snap(t, e.min(t.len())))
@@ -485,7 +488,7 @@ fn release(st: &mut UiState, plugin: Option<&mut PluginHost>, x: u16, y: u16, no
     }
     // 조작 플러그인의 visual 모드가 맡았으면 그대로 남는다 (y로 복사). 엔진이 고른 것은 놓을 때 복사하고 알린다
     let reg: Option<Register> = match (d.selecting, d.win) {
-        (Some(false), WinName::TRANSCRIPT) => st.body.yank_visual(),
+        (Some(false), w) if st.is_body_win(w) => st.body.yank_visual(),
         (Some(false), _) => {
             let r = st.input.op_visual(crate::edit::Operator::Yank, None).0;
             st.input.visual_stop();

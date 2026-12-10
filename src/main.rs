@@ -16,6 +16,8 @@ mod block;
 mod board;
 mod board_state;
 mod body;
+mod bufwin;
+mod canvas;
 mod boxflow;
 mod attach;
 mod clipboard;
@@ -65,6 +67,7 @@ mod setup_api;
 mod sessions;
 mod slash;
 mod sound;
+mod splits;
 mod theme;
 mod termkeys;
 #[cfg(test)]

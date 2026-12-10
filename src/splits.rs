@@ -1,0 +1,813 @@
+//! 탭 안의 window 나눔과 buffer 목록 (porchr#46). 배치 플러그인이 돌려준 나무의 `transcript` 자리를 엔진이 이 나눔으로 푼다.
+//!
+//! - **buffer:** 목록에 드는 볼 것. session buffer(porchr 세션 하나)와 canvas buffer(Markdown 파일 하나, 읽기 전용)를 똑같이 다룬다.
+//!   목록은 탭마다 따로다 (nvim과 달리 porchr는 buffer에서 글을 고치지 않는다)
+//! - **window:** buffer 하나를 보이는 가장 작은 단위. 종류가 없다 (종류는 buffer가 갖는다). 한 탭에서 session buffer를 보이는 window는
+//!   하나까지다 (대화 창은 엔진의 큰 부품): 그 window의 이름은 늘 `transcript`, 다른 window는 `canvas.<번호>`
+//! - **탭의 지금 세션:** 그 탭에서 마지막으로 보인 session buffer (목록에 있는 동안). 화면에 보이지 않아도 입력창은 그리로 간다
+//!
+//! 이 파일은 상태만 바꾸고 무엇을 해야 하는지(세션 붙기, 포커스)를 돌려준다. 그것을 하는 것은 state.rs·app.rs다.
+//! 세션이 없는 탭(welcome)은 아직 없다: 목록에는 늘 session buffer가 하나 이상 있다.
+
+use crate::layout::Dir;
+use crate::wins::WinName;
+use ratatui::layout::Rect;
+use std::path::PathBuf;
+
+/// 목록에 드는 buffer
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Buf {
+    Session(String),
+    Canvas(PathBuf),
+}
+
+impl Buf {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Buf::Session(_) => "session",
+            Buf::Canvas(_) => "canvas",
+        }
+    }
+
+    pub fn session(&self) -> Option<&str> {
+        match self {
+            Buf::Session(s) => Some(s),
+            Buf::Canvas(_) => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Window {
+    pub id: u32,
+    pub buf: Buf,
+    /// 이 window가 앞서 보인 buffer (뒤가 최근). 목록에서 빼면 바로 전 것으로 돌아간다, `buffer.other`
+    pub hist: Vec<Buf>,
+}
+
+/// window 나눔 나무. `Node`의 수는 크기 비율 (나눌 때 1, 크기를 바꾸면 칸 수)
+#[derive(Debug, Clone, PartialEq)]
+pub enum Split {
+    Leaf(u32),
+    Node(Dir, Vec<(Split, u32)>),
+}
+
+/// 나눈 window 사이 줄 (세로 나누기는 `─`, 가로 나누기는 `│`)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sep {
+    pub rect: Rect,
+    /// `│` (가로로 늘어선 window 사이)
+    pub vertical: bool,
+}
+
+/// 무엇을 해야 하나 (buffer·window를 바꾼 뒤)
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Outcome {
+    /// 탭의 지금 세션이 바뀌었다: 그 세션에 붙는다
+    pub attach: Option<String>,
+    /// 이 window로 포커스를 옮긴다
+    pub focus: Option<u32>,
+}
+
+/// 하지 못한 까닭 (알린다)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refuse {
+    /// 탭의 마지막 window는 닫지 않는다 (나가기는 따로)
+    LastWindow,
+    /// 목록의 마지막 session buffer는 빼지 않는다 (세션이 없는 탭은 아직 없다)
+    LastSession,
+    /// 목록에 그 buffer가 없다
+    NotListed,
+}
+
+#[derive(Debug, Clone)]
+pub struct Tab {
+    pub root: Split,
+    pub wins: Vec<Window>,
+    /// buffer 목록 (연 차례, `[B` `]B`로 바꾼다)
+    pub list: Vec<Buf>,
+    /// 지금 window (마지막으로 포커스가 있던 window)
+    pub cur: u32,
+    /// 탭의 지금 세션
+    pub session: String,
+    /// 보인 차례의 세션 (뒤가 최근): 지금 세션을 목록에서 빼면 그 앞 것이 지금 세션
+    seen: Vec<String>,
+    /// 크게 보기 (`window.maximize`): 이 window만 가운데 자리 전체에 보인다
+    pub zoom: Option<u32>,
+    next_id: u32,
+}
+
+impl Tab {
+    pub fn new(session: &str) -> Tab {
+        Tab {
+            root: Split::Leaf(1),
+            wins: vec![Window { id: 1, buf: Buf::Session(session.to_string()), hist: vec![] }],
+            list: vec![Buf::Session(session.to_string())],
+            cur: 1,
+            session: session.to_string(),
+            seen: vec![session.to_string()],
+            zoom: None,
+            next_id: 2,
+        }
+    }
+
+    pub fn win(&self, id: u32) -> Option<&Window> {
+        self.wins.iter().find(|w| w.id == id)
+    }
+
+    fn win_mut(&mut self, id: u32) -> Option<&mut Window> {
+        self.wins.iter_mut().find(|w| w.id == id)
+    }
+
+    /// window의 이름: session buffer를 보이면 `transcript`, 아니면 `canvas.<번호>`
+    pub fn name_of(&self, id: u32) -> Option<WinName> {
+        self.win(id).map(|w| match w.buf {
+            Buf::Session(_) => WinName::TRANSCRIPT,
+            Buf::Canvas(_) => canvas_name(id),
+        })
+    }
+
+    /// 이름 → window
+    pub fn id_of(&self, name: WinName) -> Option<u32> {
+        if name == WinName::TRANSCRIPT {
+            return self.session_win();
+        }
+        let id = canvas_id(name)?;
+        self.win(id).filter(|w| matches!(w.buf, Buf::Canvas(_))).map(|w| w.id)
+    }
+
+    /// session buffer를 보이는 window
+    pub fn session_win(&self) -> Option<u32> {
+        self.wins.iter().find(|w| matches!(w.buf, Buf::Session(_))).map(|w| w.id)
+    }
+
+    /// 지금 세션이 화면에 보이나 (보이는 window가 있고 크게 보기로 숨지 않았다)
+    pub fn session_shown(&self) -> bool {
+        self.session_win().is_some_and(|id| self.shown().contains(&id))
+    }
+
+    /// 나무 차례의 window (위·왼쪽부터)
+    pub fn order(&self) -> Vec<u32> {
+        fn walk(s: &Split, out: &mut Vec<u32>) {
+            match s {
+                Split::Leaf(id) => out.push(*id),
+                Split::Node(_, kids) => kids.iter().for_each(|(k, _)| walk(k, out)),
+            }
+        }
+        let mut v = vec![];
+        walk(&self.root, &mut v);
+        v
+    }
+
+    /// 보이는 window (크게 보기면 그 하나)
+    pub fn shown(&self) -> Vec<u32> {
+        match self.zoom {
+            Some(z) => vec![z],
+            None => self.order(),
+        }
+    }
+
+    /// 이 탭에서 보인 세션 가운데 목록에 있는 것 (최근 것부터)
+    pub fn recent_sessions(&self) -> impl Iterator<Item = &str> {
+        self.seen.iter().rev().filter(|s| self.list.contains(&Buf::Session((*s).clone()))).map(String::as_str)
+    }
+
+    /// 지금 window가 포커스를 받았다
+    pub fn note_cur(&mut self, id: u32) {
+        if self.win(id).is_some() {
+            self.cur = id;
+        }
+    }
+
+    fn see(&mut self, s: &str) {
+        self.seen.retain(|x| x != s);
+        self.seen.push(s.to_string());
+        self.session = s.to_string();
+    }
+
+    fn list_add(&mut self, b: &Buf) {
+        if !self.list.contains(b) {
+            self.list.push(b.clone());
+        }
+    }
+
+    /// window `id`가 `b`를 보인다 (목록에 없으면 끝에 넣는다). session buffer면 0.1.0 제한대로: 다른 window가 세션을 보이고 있으면
+    /// 그 window가 이 세션으로 바뀌고 포커스가 그리 간다
+    pub fn show(&mut self, id: u32, b: Buf) -> Outcome {
+        self.list_add(&b);
+        let mut out = Outcome::default();
+        let target = match &b {
+            Buf::Session(s) => {
+                if *s != self.session {
+                    out.attach = Some(s.clone());
+                }
+                self.see(s);
+                match self.session_win() {
+                    Some(w) if w != id => {
+                        out.focus = Some(w);
+                        w
+                    }
+                    _ => id,
+                }
+            }
+            Buf::Canvas(_) => id,
+        };
+        // 크게 보던 window가 아닌 window가 바뀌면 크게 보기를 그만둔다 (바뀐 것이 보이게)
+        if self.zoom.is_some_and(|z| z != target) {
+            self.zoom = None;
+        }
+        if let Some(w) = self.win_mut(target) {
+            if w.buf != b {
+                let old = std::mem::replace(&mut w.buf, b);
+                w.hist.retain(|x| *x != old);
+                w.hist.push(old);
+            }
+        }
+        out
+    }
+
+    /// 다른 곳에서 세션을 바꿨다 (세션 고르기 창·트리·답 대기 세션으로 가기 …): 세션을 보이는 window가 그 세션으로, 없으면 지금 window가
+    pub fn show_session(&mut self, s: &str) -> Outcome {
+        let at = self.session_win().unwrap_or(self.cur);
+        self.show(at, Buf::Session(s.to_string()))
+    }
+
+    /// `/clear`·흐름 넘기기로 세션이 새 세션으로 이어졌다: 목록의 그 자리와 그 세션을 보이던 window가 새 세션으로
+    pub fn replace_session(&mut self, old: &str, new: &str) {
+        let (o, n) = (Buf::Session(old.to_string()), Buf::Session(new.to_string()));
+        if self.list.contains(&n) {
+            self.list.retain(|b| *b != o);
+        } else if let Some(i) = self.list.iter().position(|b| *b == o) {
+            self.list[i] = n.clone();
+        } else {
+            self.list.push(n.clone());
+        }
+        for w in &mut self.wins {
+            if w.buf == o {
+                w.buf = n.clone();
+            }
+            w.hist.retain(|x| *x != o);
+        }
+        self.seen.retain(|x| x != old);
+        self.see(new);
+    }
+
+    /// 목록 안에서 window `id`의 buffer 다음(`d` = 1)·앞(-1) buffer
+    pub fn step(&self, id: u32, d: isize) -> Option<Buf> {
+        let n = self.list.len();
+        if n < 2 {
+            return None;
+        }
+        let cur = &self.win(id)?.buf;
+        let i = self.list.iter().position(|b| b == cur).unwrap_or(0) as isize;
+        Some(self.list[(i + d).rem_euclid(n as isize) as usize].clone())
+    }
+
+    /// 이 window의 바로 전 buffer (목록에 있는 것)
+    pub fn other(&self, id: u32) -> Option<Buf> {
+        let w = self.win(id)?;
+        w.hist.iter().rev().find(|b| self.list.contains(b) && **b != w.buf).cloned()
+    }
+
+    /// window `id`의 buffer를 목록에서 앞(-1)·뒤(1)로 옮긴다
+    pub fn move_buf(&mut self, id: u32, d: isize) -> bool {
+        let Some(cur) = self.win(id).map(|w| w.buf.clone()) else { return false };
+        let Some(i) = self.list.iter().position(|b| *b == cur) else { return false };
+        let j = i as isize + d;
+        if j < 0 || j >= self.list.len() as isize {
+            return false;
+        }
+        self.list.swap(i, j as usize);
+        true
+    }
+
+    /// 목록에서 뺀다 (세션은 지우지 않는다). 그 buffer를 보이던 window는 그 window의 바로 전 buffer로, 그것도 없으면 보이지 않던 지금 세션,
+    /// 그것도 안 되면 그 window를 닫는다 (마지막 window면 남은 다른 buffer)
+    pub fn remove(&mut self, b: &Buf) -> Result<Outcome, Refuse> {
+        if !self.list.contains(b) {
+            return Err(Refuse::NotListed);
+        }
+        if let Buf::Session(_) = b {
+            if self.list.iter().filter(|x| matches!(x, Buf::Session(_))).count() <= 1 {
+                return Err(Refuse::LastSession);
+            }
+        }
+        self.list.retain(|x| x != b);
+        let mut out = Outcome::default();
+        if let Buf::Session(s) = b {
+            self.seen.retain(|x| x != s);
+            if *s == self.session {
+                // 지금 세션: 보인 차례로 그 앞 세션 (목록에 있는), 없으면 목록의 첫 세션
+                let next = self.seen.iter().rev().find(|x| self.list.contains(&Buf::Session((*x).clone()))).cloned().or_else(|| self.list.iter().find_map(|x| x.session().map(String::from)));
+                if let Some(n) = next {
+                    self.see(&n);
+                    out.attach = Some(n);
+                }
+            }
+        }
+        for w in &mut self.wins {
+            w.hist.retain(|x| x != b);
+        }
+        let showing: Vec<u32> = self.wins.iter().filter(|w| w.buf == *b).map(|w| w.id).collect();
+        for id in showing {
+            self.refill(id, &mut out);
+        }
+        Ok(out)
+    }
+
+    /// 보일 것을 잃은 window를 채운다 (`remove`)
+    fn refill(&mut self, id: u32, out: &mut Outcome) {
+        let session_shown = |t: &Tab| t.wins.iter().any(|w| w.id != id && matches!(w.buf, Buf::Session(_)));
+        let hist = self.win(id).map(|w| w.hist.clone()).unwrap_or_default();
+        let pick = hist.iter().rev().find(|x| self.list.contains(x) && !(matches!(x, Buf::Session(_)) && session_shown(self))).cloned();
+        let pick = pick.or_else(|| (!session_shown(self)).then(|| Buf::Session(self.session.clone())));
+        match pick {
+            Some(Buf::Session(_)) => {
+                // 지금 세션 (다른 세션이면 붙는다)
+                let s = match &pick {
+                    Some(Buf::Session(s)) => s.clone(),
+                    _ => unreachable!(),
+                };
+                if s != self.session {
+                    self.see(&s);
+                    out.attach = Some(s.clone());
+                }
+                if let Some(w) = self.win_mut(id) {
+                    w.buf = Buf::Session(s);
+                }
+            }
+            Some(c) => {
+                if let Some(w) = self.win_mut(id) {
+                    w.buf = c;
+                }
+            }
+            None if self.wins.len() > 1 => {
+                let _ = self.close(id);
+                if out.focus == Some(id) {
+                    out.focus = None;
+                }
+            }
+            None => {
+                // 마지막 window: 목록의 아무 canvas (세션은 다른 곳에 보이지 않으니 위에서 골랐다)
+                if let Some(c) = self.list.iter().find(|x| matches!(x, Buf::Canvas(_))).cloned() {
+                    if let Some(w) = self.win_mut(id) {
+                        w.buf = c;
+                    }
+                }
+            }
+        }
+    }
+
+    /// 지운 세션 (코어에서 없어졌다): 목록·window에서 뺀다. 지금 세션이었으면 `attach`에 갈 세션 (없으면 None: 부른 쪽이 새 세션을 만든다)
+    pub fn drop_session(&mut self, s: &str) -> Outcome {
+        let b = Buf::Session(s.to_string());
+        if !self.list.contains(&b) && !self.wins.iter().any(|w| w.buf == b) {
+            return Outcome::default();
+        }
+        let sessions = self.list.iter().filter(|x| matches!(x, Buf::Session(_))).count();
+        if sessions <= 1 && self.list.contains(&b) {
+            // 마지막 세션: 부른 쪽이 고른 세션으로 바꾼다 (`replace_session`)
+            return Outcome::default();
+        }
+        self.remove(&b).unwrap_or_default()
+    }
+
+    /// window `id`를 `dir`로 나눠 새 window(오른쪽·아래)에 `b`를 보인다. 새 window 번호
+    pub fn split(&mut self, id: u32, dir: Dir, b: Buf) -> Option<u32> {
+        self.win(id)?;
+        self.zoom = None;
+        let new = self.next_id;
+        self.next_id += 1;
+        self.wins.push(Window { id: new, buf: Buf::Canvas(PathBuf::new()), hist: vec![] });
+        fn ins(s: &mut Split, id: u32, new: u32, dir: Dir) -> bool {
+            match s {
+                Split::Leaf(x) if *x == id => {
+                    *s = Split::Node(dir, vec![(Split::Leaf(id), 1), (Split::Leaf(new), 1)]);
+                    true
+                }
+                Split::Leaf(_) => false,
+                Split::Node(d, kids) => {
+                    if let Some(i) = kids.iter().position(|(k, _)| *k == Split::Leaf(id)) {
+                        if *d == dir {
+                            // 같은 쪽으로 나누면 그 자리를 반으로
+                            let w = kids[i].1;
+                            let half = (w / 2).max(1);
+                            kids[i].1 = w.saturating_sub(half).max(1);
+                            kids.insert(i + 1, (Split::Leaf(new), half));
+                            return true;
+                        }
+                        let (k, w) = kids.remove(i);
+                        kids.insert(i, (Split::Node(dir, vec![(k, 1), (Split::Leaf(new), 1)]), w));
+                        return true;
+                    }
+                    kids.iter_mut().any(|(k, _)| ins(k, id, new, dir))
+                }
+            }
+        }
+        ins(&mut self.root, id, new, dir);
+        // 새 window는 빈 것에서 b로 (앞 buffer가 없다)
+        if let Some(w) = self.win_mut(new) {
+            w.buf = b.clone();
+        }
+        self.list_add(&b);
+        Some(new)
+    }
+
+    /// window를 닫는다. 남은 window 가운데 그 자리를 받은 것 (포커스를 줄 곳)
+    pub fn close(&mut self, id: u32) -> Result<u32, Refuse> {
+        if self.win(id).is_none() {
+            return Err(Refuse::NotListed);
+        }
+        if self.wins.len() <= 1 {
+            return Err(Refuse::LastWindow);
+        }
+        // 그 자리를 받는 window: 같은 묶음의 앞 형제 (첫째면 뒤 형제)의 가장 가까운 window
+        fn rm(s: &mut Split, id: u32) -> Option<Option<u32>> {
+            let Split::Node(_, kids) = s else { return None };
+            if let Some(i) = kids.iter().position(|(k, _)| *k == Split::Leaf(id)) {
+                let (_, w) = kids.remove(i);
+                let j = i.saturating_sub(1).min(kids.len().saturating_sub(1));
+                if let Some(k) = kids.get_mut(j) {
+                    k.1 += w;
+                }
+                let heir = kids.get(j).map(|(k, _)| if i == 0 { first_leaf(k) } else { last_leaf(k) });
+                if kids.len() == 1 {
+                    let (only, _) = kids.remove(0);
+                    *s = only;
+                }
+                return Some(heir);
+            }
+            kids.iter_mut().find_map(|(k, _)| rm(k, id))
+        }
+        let heir = rm(&mut self.root, id).flatten();
+        self.wins.retain(|w| w.id != id);
+        if self.zoom == Some(id) {
+            self.zoom = None;
+        }
+        let heir = heir.or_else(|| self.wins.first().map(|w| w.id)).unwrap_or(0);
+        if self.cur == id {
+            self.cur = heir;
+        }
+        Ok(heir)
+    }
+
+    /// 지금 window만 남긴다
+    pub fn only(&mut self, id: u32) {
+        if self.win(id).is_none() {
+            return;
+        }
+        self.wins.retain(|w| w.id == id);
+        self.root = Split::Leaf(id);
+        self.zoom = None;
+        self.cur = id;
+    }
+
+    /// 크게 보기 ↔ 되돌리기
+    pub fn toggle_zoom(&mut self, id: u32) {
+        self.zoom = if self.zoom.is_some() || self.wins.len() < 2 { None } else { Some(id) };
+    }
+
+    /// 모든 나눔을 같은 크기로 (`<C-w>=`)
+    pub fn equalize(&mut self) {
+        fn eq(s: &mut Split) {
+            if let Split::Node(_, kids) = s {
+                for (k, w) in kids.iter_mut() {
+                    *w = 1;
+                    eq(k);
+                }
+            }
+        }
+        eq(&mut self.root);
+    }
+
+    /// window `id`를 `dir` 쪽으로 `delta`칸 늘이거나 줄인다 (`<C-w>` `>` `<` `+` `-`). 그 쪽으로 나눈 가장 가까운 묶음에서 옆 window가
+    /// 그만큼 내준다. `area`는 지난 배치의 가운데 자리 (칸 수로 비율을 다시 적는다)
+    pub fn resize(&mut self, id: u32, dir: Dir, delta: i32, area: Rect) {
+        self.zoom = None;
+        fn go(s: &mut Split, id: u32, dir: Dir, delta: i32, area: Rect) -> bool {
+            let Split::Node(d, kids) = s else { return false };
+            let rects = split_rects(*d, kids, area);
+            // 안쪽 묶음이 먼저 (가장 가까운 묶음)
+            for (i, (k, _)) in kids.iter_mut().enumerate() {
+                if contains(k, id) && go(k, id, dir, delta, rects[i]) {
+                    return true;
+                }
+            }
+            if *d != dir || kids.len() < 2 {
+                return false;
+            }
+            let Some(i) = kids.iter().position(|(k, _)| contains(k, id)) else { return false };
+            let sizes: Vec<i32> = rects.iter().map(|r| if dir == Dir::Row { r.width as i32 } else { r.height as i32 }).collect();
+            let j = if i + 1 < kids.len() { i + 1 } else { i - 1 };
+            // 둘 다 한 칸 넘게 남게 (자리가 모자라 0칸인 window가 있으면 바꾸지 않는다)
+            // (0칸인 window도 늘릴 수는 있다)
+            let (lo, hi) = ((1 - sizes[i]).min(0), sizes[j] - 1);
+            if hi < 0 {
+                return true;
+            }
+            let d = delta.max(lo).min(hi);
+            for (n, (_, w)) in kids.iter_mut().enumerate() {
+                *w = (sizes[n] + if n == i { d } else if n == j { -d } else { 0 }).max(1) as u32;
+            }
+            true
+        }
+        go(&mut self.root, id, dir, delta, area);
+    }
+
+    /// 가운데 자리 `area`를 window마다 나눈다 (window 번호, 자리)와 사이 줄
+    pub fn rects(&self, area: Rect) -> (Vec<(u32, Rect)>, Vec<Sep>) {
+        let mut out = vec![];
+        let mut seps = vec![];
+        if let Some(z) = self.zoom {
+            out.push((z, area));
+            return (out, seps);
+        }
+        fn walk(s: &Split, area: Rect, out: &mut Vec<(u32, Rect)>, seps: &mut Vec<Sep>) {
+            match s {
+                Split::Leaf(id) => out.push((*id, area)),
+                Split::Node(d, kids) => {
+                    let rs = split_rects(*d, kids, area);
+                    for (i, ((k, _), r)) in kids.iter().zip(&rs).enumerate() {
+                        walk(k, *r, out, seps);
+                        if i + 1 < kids.len() {
+                            let sep = match d {
+                                Dir::Row => Rect { x: r.x + r.width, y: area.y, width: 1.min(area.width), height: area.height },
+                                Dir::Col => Rect { x: area.x, y: r.y + r.height, width: area.width, height: 1.min(area.height) },
+                            };
+                            seps.push(Sep { rect: sep, vertical: *d == Dir::Row });
+                        }
+                    }
+                }
+            }
+        }
+        walk(&self.root, area, &mut out, &mut seps);
+        (out, seps)
+    }
+
+}
+
+fn contains(s: &Split, id: u32) -> bool {
+    match s {
+        Split::Leaf(x) => *x == id,
+        Split::Node(_, kids) => kids.iter().any(|(k, _)| contains(k, id)),
+    }
+}
+
+fn first_leaf(s: &Split) -> u32 {
+    match s {
+        Split::Leaf(x) => *x,
+        Split::Node(_, kids) => kids.first().map(|(k, _)| first_leaf(k)).unwrap_or(0),
+    }
+}
+
+fn last_leaf(s: &Split) -> u32 {
+    match s {
+        Split::Leaf(x) => *x,
+        Split::Node(_, kids) => kids.last().map(|(k, _)| last_leaf(k)).unwrap_or(0),
+    }
+}
+
+/// 묶음 하나를 비율대로 나눈다 (사이 줄 한 칸씩 뺀다). 남는 칸은 마지막 것에
+fn split_rects(d: Dir, kids: &[(Split, u32)], area: Rect) -> Vec<Rect> {
+    let n = kids.len() as u32;
+    let total = if d == Dir::Row { area.width } else { area.height } as u32;
+    let avail = total.saturating_sub(n.saturating_sub(1));
+    let sum: u32 = kids.iter().map(|(_, w)| (*w).max(1)).sum::<u32>().max(1);
+    let mut out = vec![];
+    let mut at = if d == Dir::Row { area.x } else { area.y } as u32;
+    let mut used = 0u32;
+    for (i, (_, w)) in kids.iter().enumerate() {
+        let len = if i + 1 == kids.len() { avail.saturating_sub(used) } else { (avail * (*w).max(1) / sum).min(avail.saturating_sub(used)) };
+        out.push(match d {
+            Dir::Row => Rect { x: at as u16, y: area.y, width: len as u16, height: area.height },
+            Dir::Col => Rect { x: area.x, y: at as u16, width: area.width, height: len as u16 },
+        });
+        used += len;
+        at += len + 1;
+    }
+    out
+}
+
+/// canvas buffer를 보이는 window의 이름
+pub fn canvas_name(id: u32) -> WinName {
+    WinName::intern(&format!("canvas.{id}"))
+}
+
+/// `canvas.<번호>` → 번호
+pub fn canvas_id(name: WinName) -> Option<u32> {
+    name.name().strip_prefix("canvas.").and_then(|n| n.parse().ok())
+}
+
+/// 창 전용 키맵(`win =`)을 찾을 이름: canvas window는 모두 `canvas`
+pub fn keymap_win(w: WinName) -> WinName {
+    if canvas_id(w).is_some() {
+        WinName::intern("canvas")
+    } else {
+        w
+    }
+}
+
+/// canvas window 이름인가 (플러그인이 Lua 창 이름으로 쓰지 못한다)
+pub fn is_canvas_name(name: &str) -> bool {
+    name.strip_prefix("canvas.").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn c(p: &str) -> Buf {
+        Buf::Canvas(PathBuf::from(p))
+    }
+    fn s(x: &str) -> Buf {
+        Buf::Session(x.to_string())
+    }
+
+    #[test]
+    fn one_session_window_per_tab_and_focus_follows() {
+        let mut t = Tab::new("a");
+        let w2 = t.split(1, Dir::Row, c("/p.md")).unwrap();
+        assert_eq!(t.name_of(1), Some(WinName::TRANSCRIPT));
+        assert_eq!(t.name_of(w2), Some(canvas_name(w2)));
+        assert_eq!(t.list, vec![s("a"), c("/p.md")]);
+        // canvas window에서 세션 b로 가면 세션 window가 b로, 포커스가 그리
+        let o = t.show(w2, s("b"));
+        assert_eq!(o, Outcome { attach: Some("b".into()), focus: Some(1) });
+        assert_eq!(t.win(1).unwrap().buf, s("b"));
+        assert_eq!(t.win(w2).unwrap().buf, c("/p.md"));
+        assert_eq!(t.list, vec![s("a"), c("/p.md"), s("b")]);
+        // 세션 window가 canvas를 보이면 세션은 숨지만 지금 세션은 그대로
+        let o = t.show(1, c("/p.md"));
+        assert_eq!(o, Outcome::default());
+        assert_eq!(t.session_win(), None);
+        assert_eq!(t.session, "b");
+        // 세션을 보이는 window가 없으면 지금 window가 세션을
+        let o = t.show(w2, s("a"));
+        assert_eq!(o, Outcome { attach: Some("a".into()), focus: None });
+        assert_eq!(t.session_win(), Some(w2));
+        assert_eq!(t.name_of(w2), Some(WinName::TRANSCRIPT));
+        assert_eq!(t.id_of(WinName::TRANSCRIPT), Some(w2));
+        assert_eq!(t.id_of(canvas_name(1)), Some(1));
+    }
+
+    #[test]
+    fn step_other_and_move_in_the_list() {
+        let mut t = Tab::new("a");
+        t.show(1, c("/x.md"));
+        t.show(1, c("/y.md"));
+        assert_eq!(t.list, vec![s("a"), c("/x.md"), c("/y.md")]);
+        assert_eq!(t.step(1, 1), Some(s("a")));
+        assert_eq!(t.step(1, -1), Some(c("/x.md")));
+        assert_eq!(t.other(1), Some(c("/x.md")));
+        assert!(t.move_buf(1, -1));
+        assert_eq!(t.list, vec![s("a"), c("/y.md"), c("/x.md")]);
+        assert!(!t.move_buf(1, -5));
+        assert!(t.move_buf(1, -1));
+        assert!(!t.move_buf(1, -1), "맨 앞");
+    }
+
+    #[test]
+    fn removing_goes_back_in_the_window_and_keeps_one_session() {
+        let mut t = Tab::new("a");
+        t.split(1, Dir::Row, c("/p.md")).unwrap();
+        assert_eq!(t.remove(&s("a")), Err(Refuse::LastSession));
+        // 새 window(앞 buffer 없음)에서 뺀 canvas: 세션은 다른 window에 보이니 그 window를 닫는다
+        let o = t.remove(&c("/p.md")).unwrap();
+        assert_eq!(o, Outcome::default());
+        assert_eq!(t.wins.len(), 1);
+        assert_eq!(t.root, Split::Leaf(1));
+        // 세션 window가 canvas를 보다 빼면 바로 전 buffer(세션)로
+        t.show(1, c("/q.md"));
+        t.remove(&c("/q.md")).unwrap();
+        assert_eq!(t.win(1).unwrap().buf, s("a"));
+        // 지금 세션을 빼면 보인 차례로 앞 세션이 지금 세션
+        t.show(1, s("b"));
+        t.show(1, s("c"));
+        let o = t.remove(&s("c")).unwrap();
+        assert_eq!(o.attach.as_deref(), Some("b"));
+        assert_eq!(t.session, "b");
+        assert_eq!(t.win(1).unwrap().buf, s("b"));
+        // 지금 세션이 아닌 세션은 목록에서만
+        let o = t.remove(&s("a")).unwrap();
+        assert_eq!(o.attach, None);
+        assert_eq!(t.list, vec![s("b")]);
+    }
+
+    #[test]
+    fn removing_a_hidden_current_session_shows_nothing_new() {
+        let mut t = Tab::new("a");
+        t.show(1, s("b"));
+        t.show(1, c("/p.md"));
+        // 세션 b는 숨었다. b를 빼면 지금 세션은 a (보이지 않은 채)
+        let o = t.remove(&s("b")).unwrap();
+        assert_eq!(o.attach.as_deref(), Some("a"));
+        assert_eq!(t.win(1).unwrap().buf, c("/p.md"));
+        // 마지막 window의 canvas를 빼면 보이지 않던 지금 세션을 그 window에
+        let o = t.remove(&c("/p.md")).unwrap();
+        assert_eq!(o.attach, None);
+        assert_eq!(t.win(1).unwrap().buf, s("a"));
+    }
+
+    #[test]
+    fn close_only_and_heir() {
+        let mut t = Tab::new("a");
+        let w2 = t.split(1, Dir::Row, c("/p.md")).unwrap();
+        let w3 = t.split(w2, Dir::Col, c("/q.md")).unwrap();
+        assert_eq!(t.order(), vec![1, w2, w3]);
+        assert_eq!(t.close(w3), Ok(w2));
+        assert_eq!(t.root, Split::Node(Dir::Row, vec![(Split::Leaf(1), 1), (Split::Leaf(w2), 1)]), "한 window만 남은 묶음은 그 window가 된다");
+        assert_eq!(t.close(1), Ok(w2));
+        assert_eq!(t.root, Split::Leaf(w2));
+        assert_eq!(t.close(w2), Err(Refuse::LastWindow));
+        let w4 = t.split(w2, Dir::Row, c("/r.md")).unwrap();
+        t.only(w4);
+        assert_eq!((t.root.clone(), t.wins.len(), t.cur), (Split::Leaf(w4), 1, w4));
+        // 세션을 보이던 window를 닫으면 세션은 숨고 지금 세션은 그대로
+        assert_eq!(t.session_win(), None);
+        assert_eq!(t.session, "a");
+    }
+
+    #[test]
+    fn rects_with_separators_resize_and_zoom() {
+        let mut t = Tab::new("a");
+        let w2 = t.split(1, Dir::Row, c("/p.md")).unwrap();
+        let area = Rect::new(10, 2, 81, 20);
+        let (r, seps) = t.rects(area);
+        assert_eq!(r, vec![(1, Rect::new(10, 2, 40, 20)), (w2, Rect::new(51, 2, 40, 20))]);
+        assert_eq!(seps, vec![Sep { rect: Rect::new(50, 2, 1, 20), vertical: true }]);
+        t.resize(1, Dir::Row, 5, area);
+        let (r, _) = t.rects(area);
+        assert_eq!((r[0].1.width, r[1].1.width), (45, 35));
+        t.resize(w2, Dir::Row, -100, area);
+        let (r, _) = t.rects(area);
+        assert_eq!((r[0].1.width, r[1].1.width), (79, 1), "옆 window는 한 칸까지");
+        t.equalize();
+        let (r, _) = t.rects(area);
+        assert_eq!((r[0].1.width, r[1].1.width), (40, 40));
+        let w3 = t.split(w2, Dir::Col, c("/q.md")).unwrap();
+        let (r, seps) = t.rects(area);
+        assert_eq!(r[1], (w2, Rect::new(51, 2, 40, 9)));
+        assert_eq!(r[2], (w3, Rect::new(51, 12, 40, 10)));
+        assert_eq!(seps.len(), 2);
+        // 세로 나눔 안의 window를 넓히면 바깥 가로 나눔이 바뀐다
+        t.resize(w3, Dir::Row, 4, area);
+        let (r, _) = t.rects(area);
+        assert_eq!((r[0].1.width, r[2].1.width), (36, 44));
+        t.toggle_zoom(w3);
+        assert_eq!(t.rects(area).0, vec![(w3, area)]);
+        assert_eq!(t.shown(), vec![w3]);
+        t.toggle_zoom(w3);
+        assert_eq!(t.shown().len(), 3);
+        // 다른 window가 바뀌면 크게 보기를 그만둔다
+        t.toggle_zoom(w3);
+        t.show(1, Buf::Session("b".into()));
+        assert_eq!(t.zoom, None);
+        assert!(t.session_shown());
+        // 자리가 모자라 0칸인 window의 크기를 바꿔도 멈추지 않는다
+        let tiny = Rect::new(0, 0, 80, 2);
+        let mut u = Tab::new("a");
+        let mut last = 1;
+        for k in 0..4 {
+            last = u.split(last, Dir::Col, c(&format!("/{k}.md"))).unwrap();
+        }
+        for id in u.order() {
+            u.resize(id, Dir::Col, 3, tiny);
+            u.resize(id, Dir::Col, -3, tiny);
+        }
+        // 0칸 window도 늘린다
+        let mut z = Tab::new("a");
+        let w = z.split(1, Dir::Row, c("/z.md")).unwrap();
+        let area = Rect::new(0, 0, 41, 5);
+        z.resize(1, Dir::Row, 100, area);
+        assert_eq!(z.rects(area).0[1].1.width, 1);
+        z.resize(w, Dir::Row, -100, area);
+        z.resize(w, Dir::Row, 5, area);
+        assert!(z.rects(area).0[1].1.width >= 5, "{:?}", z.rects(area).0);
+    }
+
+    #[test]
+    fn follow_replaces_the_list_slot() {
+        let mut t = Tab::new("a");
+        t.show(1, c("/p.md"));
+        t.show(1, s("a"));
+        t.replace_session("a", "a2");
+        assert_eq!(t.list, vec![s("a2"), c("/p.md")]);
+        assert_eq!(t.win(1).unwrap().buf, s("a2"));
+        assert_eq!(t.session, "a2");
+        // 지운 세션 (지금 것이 아님)
+        t.show(1, s("b"));
+        assert_eq!(t.drop_session("a2").attach, None);
+        assert_eq!(t.list, vec![c("/p.md"), s("b")]);
+        // 마지막 세션은 부른 쪽이 바꾼다
+        assert_eq!(t.drop_session("b"), Outcome::default());
+        assert_eq!(t.list, vec![c("/p.md"), s("b")]);
+    }
+
+    #[test]
+    fn canvas_names() {
+        assert!(is_canvas_name("canvas.12"));
+        assert!(!is_canvas_name("canvas."));
+        assert!(!is_canvas_name("canvas.x"));
+        assert_eq!(canvas_id(canvas_name(7)), Some(7));
+    }
+}

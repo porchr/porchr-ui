@@ -206,6 +206,10 @@ const ARG_ACTIONS: &[(&str, &[&str])] = &[
     ("input.set", &["text"]),
     // 세션 spec 창: 모델·effort·권한 모드를 바꾼다 (코어 `session.spec.set`, 콜백은 코어의 답). 칸은 모두 있어도 되고 없어도 된다
     ("session.spec.set", &[]),
+    // window 나누기·buffer 목록 (porchr#46): Markdown 파일을 canvas buffer로 연다 (`where`: auto·here·right·below), 이 탭 목록의
+    // `index`째 buffer를 지금 window에 (buffer 줄·buffer 고르기 창)
+    ("canvas.open", &["path"]),
+    ("buffer.select", &["index"]),
 ];
 
 /// 보드 데이터 동작 (`board.item.*`·`board.section.*`·`board.copy`). 꼭 있어야 하는 칸은 `missing_arg`가 봤다.
@@ -282,6 +286,7 @@ fn missing_arg(name: &str, args: &serde_json::Value) -> Option<String> {
         ("ids", V::Array(_)) => false,
         ("hit", V::Object(_)) => false,
         ("seq" | "index", v) => v.as_u64().is_none(),
+        ("where", V::String(w)) => crate::bufwin::Where::parse(w).is_none(),
         ("done" | "fork" | "reopen", v) => !v.is_boolean(),
         // 이어받기 충돌 창의 열고 있는 프로세스 (fetch("agent_sessions")·session.adopt_id 답의 open 표 그대로, adopt_api.rs)
         ("open", v) => !v.is_object(),
@@ -492,6 +497,9 @@ pub struct PluginHost {
     /// `on_ui("flows")`에 마지막으로 알린 흐름 목록 지문, `porchr.flows()`에 넣은 지문
     ui_flows: Option<u64>,
     pushed_flows: RefCell<Option<u64>>,
+    /// 탭·window 나눔·buffer 목록 (`on_ui("tabs")`, `porchr.tabs()`, porchr#46)
+    ui_tabs: Option<u64>,
+    pushed_tabs: RefCell<Option<u64>>,
     /// 포커스를 받은 적 있는 떠 있는 modal 창 이름 (목록 창·글 받는 창): 닫힌 뒤 거기서 돌아오는 포커스도 `on_ui("focus")`의 `modal`로
     modal_seen: RefCell<std::collections::HashSet<WinName>>,
     ui_search: Option<u64>,
@@ -511,8 +519,9 @@ pub struct PluginHost {
 }
 
 /// `porchr.on_ui`가 받는 종류
-const UI_KINDS: &[&str] =
-    &["mode", "focus", "keys", "win", "cursor", "scroll", "resize", "session", "sessions", "board", "status", "usage", "agents", "search", "asks", "confirm", "setup", "notify", "completion", "cmdline", "flows"];
+const UI_KINDS: &[&str] = &[
+    "mode", "focus", "keys", "win", "cursor", "scroll", "resize", "session", "sessions", "board", "status", "usage", "agents", "search", "asks", "confirm", "setup", "notify", "completion", "cmdline", "flows", "tabs",
+];
 
 /// 세션 하나의 표 (`porchr.sessions()`와 `porchr.fetch("sessions")`가 같은 모양, Lua식 snake_case)
 pub fn session_json(i: &porchr_proto::SessionInfo, st: &UiState) -> serde_json::Value {
@@ -898,6 +907,8 @@ impl PluginHost {
             ui_agents: None,
             ui_flows: None,
             pushed_flows: RefCell::new(None),
+            ui_tabs: None,
+            pushed_tabs: RefCell::new(None),
             modal_seen: RefCell::new(std::collections::HashSet::new()),
             ui_search: None,
             pushed_turns: RefCell::new(None),
@@ -1319,6 +1330,8 @@ impl PluginHost {
     /// 이 키들을 어느 키맵에서 찾나: 지금 창 전용 묶음 중에 맞는 것(딱 맞거나 앞부분)이 있으면 그 창, 없으면 보통 키맵(None).
     /// 그래서 창 전용 묶음은 같은 키로 시작하는 보통 묶음을 가린다 (nvim buffer-local + nowait, neo-tree와 같다)
     fn scope_for(&self, r: &Registry, mode: &str, win: WinName, buf: &[String]) -> Option<WinName> {
+        // canvas window(`canvas.<번호>`)의 창 전용 키맵은 `win = "canvas"` 하나
+        let win = crate::splits::keymap_win(win);
         // `keys_first` 창의 키맵은 키 차례 4에서 이미 봤다 (받지 않은 키가 여기 온다: 그 창의 묶음이 보통 키맵·leader를 가리지 않게)
         if self.panels.borrow().win(win).is_some_and(|w| w.cfg.keys_first) {
             return None;
@@ -1642,7 +1655,7 @@ impl PluginHost {
             return vec![];
         }
         // 대화 창 normal·visual: 묶이지 않은 화살표·Home·End·BS도 이동이다 (입력창과 같다, 내장 전역 키를 끈 플러그인일 때)
-        if !mode.input && st.focus == WinName::TRANSCRIPT && !self.builtin_keys {
+        if !mode.input && st.focus == st.body_win && !self.builtin_keys {
             return match default_key(WinName::INPUT, key, false) {
                 KeyResult::Action(a) => match normal_fallback(a) {
                     Some(m @ Action::Motion(_)) => self.act(m, st, count),
@@ -2072,7 +2085,7 @@ impl PluginHost {
         // 글자 하나를 더 받는 동작 (마크): 다음 키를 기다린다. 마크로 가기는 기다리면 마크 목록. 마크는 대화 창만 되지만
         // 입력창에서도 글자를 먹는다 (vim처럼 `ma`의 a가 INSERT로 가지 않게)
         if a.takes_char() {
-            if matches!(st.focus, WinName::TRANSCRIPT | WinName::INPUT) {
+            if st.focus == WinName::INPUT || st.focus == st.body_win {
                 let keys = if keys.is_empty() { a.name().to_string() } else { keys };
                 self.char_wait = Some(CharWait { action: a, keys, count, op: None });
                 self.pending_since = Some(Instant::now());
@@ -2080,7 +2093,7 @@ impl PluginHost {
             return vec![];
         }
         // 연산자를 쓸 수 있는 곳: 입력창, 대화 창의 복사(y. 본문은 읽기 전용)
-        let op_here = |op: Operator| st.focus == WinName::INPUT || (st.focus == WinName::TRANSCRIPT && op == Operator::Yank);
+        let op_here = |op: Operator| st.focus == WinName::INPUT || (st.focus == st.body_win && op == Operator::Yank);
         if let Action::Op(op) = a {
             // 연산자: visual이면 고른 범위에 바로(아래 handle_n), 아니면 이동을 기다린다
             if st.visual().is_none() {
@@ -2433,6 +2446,9 @@ impl PluginHost {
         snap["effort"] = json!(s.effort.as_ref().and_then(|e| e.level.clone()));
         // 띄운 폴더 (`--cwd`, 트리의 처음 범위, 플러그인 API 3), 레지스터를 시스템 클립보드에도 넣나 (`porchr.opt.clipboard`에 unnamedplus)
         snap["launch_cwd"] = json!(st.launch_cwd);
+        // 지금 탭 (1부터, 탭은 아직 하나), 지금 window 이름 (포커스가 입력창·트리에 있어도: 마지막으로 있던 대화 창·canvas window, porchr#46)
+        snap["tab"] = json!(1);
+        snap["window"] = json!(st.tab.name_of(st.cur_win()).map(|n| n.name()));
         // 지금 세션의 폴더 (세션 목록이 아직 그 세션을 받지 않았어도: 폴더 고르기·이어받기 창의 "지금 폴더")
         snap["cwd"] = json!(st.cwd);
         // 입력창 커서의 글 줄(0부터)·글 줄 수, 앞·뒤 보낸 글을 불러오는 중이면 `{ index, count }` (porchr#26: normal 조작의 첫 줄 ↑·마지막 줄 ↓)
@@ -2581,6 +2597,15 @@ impl PluginHost {
                 if let Ok(v) = self.to_lua(&crate::lists_api::flows(st)) {
                     let _ = p.set("_flows", v);
                     *self.pushed_flows.borrow_mut() = Some(fp);
+                }
+            }
+            // porchr.tabs(): 탭·window 나눔·buffer 목록 (bufwin.rs). 바뀌었을 때만 다시 만든다
+            let tabs = crate::bufwin::tabs_json(st);
+            let fp = crate::status_api::fingerprint(&tabs);
+            if *self.pushed_tabs.borrow() != Some(fp) {
+                if let Ok(v) = self.to_lua(&tabs) {
+                    let _ = p.set("_tabs", v);
+                    *self.pushed_tabs.borrow_mut() = Some(fp);
                 }
             }
             // porchr.commands(): 슬래시 명령 목록. 바뀌었을 때만 Lua 표를 다시 만든다 (88개쯤이고 설명이 길다)
@@ -2802,6 +2827,13 @@ impl PluginHost {
             let fp = crate::lists_api::flows_fingerprint(st);
             if self.ui_flows.replace(fp) != Some(fp) {
                 events.push(("flows", json!({ "kind": "flows" })));
+            }
+        }
+        // 탭·window 나눔·buffer 목록 (buffer 줄): 바뀌면
+        if wants("tabs") {
+            let fp = crate::status_api::fingerprint(&crate::bufwin::tabs_json(st));
+            if self.ui_tabs.replace(fp) != Some(fp) {
+                events.push(("tabs", json!({ "kind": "tabs" })));
             }
         }
         if wants("search") {
@@ -3204,7 +3236,22 @@ impl PluginHost {
         match (name, &args) {
             ("session.switch", Some(_)) => {
                 let id = s("id");
-                Ok((id != st.session_id).then_some(Effect::SwitchSession(id)).into_iter().collect())
+                if id == st.session_id {
+                    // 지금 세션이 보이지 않으면(canvas만 보이거나 크게 보기) 보이게 (porchr#46)
+                    st.show_conversation();
+                    return Ok(vec![]);
+                }
+                Ok(vec![Effect::SwitchSession(id)])
+            }
+            // canvas buffer 열기: 경로는 `~/`·절대 경로·지금 세션 폴더에서 상대 경로
+            ("canvas.open", Some(a)) => {
+                let wh = a.get("where").and_then(|v| v.as_str()).and_then(crate::bufwin::Where::parse).unwrap_or(crate::bufwin::Where::Auto);
+                let path = crate::bufwin::resolve_path(&s("path"), &st.cwd);
+                Ok(st.open_canvas(path, wh).into_iter().collect())
+            }
+            ("buffer.select", Some(a)) => {
+                let index = a.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                Ok(st.select_buffer(index).into_iter().collect())
             }
             ("session.new", Some(a)) => Ok(vec![Effect::NewSession(a.get("cwd").and_then(|v| v.as_str()).map(String::from))]),
             // sub는 그 세션의 main 아래에 (sub를 주면 그 main: 한 단계), 폴더는 주지 않으면 main의 폴더
@@ -3858,6 +3905,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     porchr.set("board_sections", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_board_sections"))?)?;
     // 흐름 (lists_api.rs): flows() → 엔진이 아는 흐름, flow.report(flow_id, index) → 그 단계 보고 파일의 지금 글 | nil, 까닭
     porchr.set("flows", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_flows"))?)?;
+    porchr.set("tabs", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_tabs"))?)?;
     {
         let flow = lua.create_table()?;
         flow.set(
@@ -5244,11 +5292,13 @@ mod tests {
         other.pending_permissions.push(perm("r"));
         st.sessions.set_all(vec![info("s", porchr_proto::SessionState::Idle, 1, 1), other]);
         assert_eq!(press(&mut h, &mut st, "<leader>aj"), vec![Effect::SwitchSession("other".into())]);
-        // 세션 고르기 창은 화면 묶음 pickers (code_sessions_tests.rs): 여기는 porchr-nvim만이라 알리기만
+        // 세션 고르기 창은 화면 묶음 pickers (code_sessions_tests.rs): 여기는 porchr-nvim만이라 알리기만. <leader>,는 이 탭 buffer 고르기
+        press(&mut h, &mut st, "<leader><Space>");
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("session.pick")), "<leader><Space> 세션 고르기: {:?}", st.notice);
         press(&mut h, &mut st, "<leader>,");
-        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("session.pick")), "<leader>, 세션 고르기: {:?}", st.notice);
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("buffer.pick")), "<leader>, buffer 고르기: {:?}", st.notice);
         let hints = h.hints(st.focus);
-        assert!(hints.iter().any(|x| x == "<leader>, 세션 고르기"), "{hints:?}");
+        assert!(hints.iter().any(|x| x == "<leader>Space 세션 고르기"), "{hints:?}");
         assert!(hints.iter().any(|x| x == "<leader>ac 턴 멈추기"), "{hints:?}");
         // 이벤트는 통신 모양(camelCase) 그대로 플러그인에 간다
         let end = fixture("interrupt").into_iter().find(|e| e.kind == "turn_ended" && e.payload["stopReason"] == "cancelled").unwrap();
@@ -6752,9 +6802,9 @@ error('x')
         press(&mut h, &mut st, "<Esc>");
         let me = st.session_id.clone();
         st.sessions.set_all(vec![info(&me, porchr_proto::SessionState::Idle, 2, 2), info("other", porchr_proto::SessionState::Idle, 1, 1)]);
-        // 이름 바꾸기 창은 화면 묶음 pickers (code_sessions_tests.rs): 여기는 porchr-nvim만이라 알리기만
-        press(&mut h, &mut st, "<leader>br");
-        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("session.rename")), "<leader>br 이름 바꾸기: {:?}", st.notice);
+        // 이름 바꾸기 창은 화면 묶음 pickers (code_sessions_tests.rs): 여기는 porchr-nvim만이라 알리기만. <leader>br은 오른쪽 buffer 빼기
+        press(&mut h, &mut st, "<leader>bR");
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("session.rename")), "<leader>bR 이름 바꾸기: {:?}", st.notice);
         // 세션 정보·구독 사용량 창은 화면 묶음 pickers 플러그인 (여기는 porchr-nvim만: 등록한 플러그인이 없다고 알린다, code_lists_tests.rs)
         press(&mut h, &mut st, "<leader>bc");
         assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("session.info")), "<leader>bc 세션 정보: {:?}", st.notice);
@@ -6782,7 +6832,8 @@ error('x')
         assert_eq!(find("q"), Some(("나가기".into(), true)));
         assert_eq!(find("a"), Some(("에이전트".into(), true)));
         assert_eq!(find("e"), None, "세션 트리 키는 화면 묶음 porchr-code의 tree 플러그인이 묶는다 (code_tree_tests.rs)");
-        assert_eq!(find(","), Some(("세션 고르기".into(), false)));
+        assert_eq!(find(","), Some(("buffer 고르기 (이 탭)".into(), false)));
+        assert_eq!(find("Space"), Some(("세션 고르기".into(), false)));
         assert!(h.deadline(&st).is_none(), "창이 뜬 뒤에는 시간 제한 없이 기다린다");
         press(&mut h, &mut st, "a");
         let wk = st.which_key.clone().expect("묶음으로 들어가면 바로 고친다");
@@ -6807,23 +6858,53 @@ error('x')
         press(&mut h, &mut st, "<Esc>");
     }
 
+    /// canvas window (porchr#46)에서 porchr-nvim 키: 줄 복사 yy, visual v·y, 글자 찾기 f (다음 글자를 기다린다), H L은 buffer (visual에서는 보이는 곳)
     #[test]
-    fn nvim_session_buffer_keys() {
-        use crate::sessions::tests::info;
+    fn nvim_keys_select_copy_and_find_in_a_canvas() {
+        let dir = crate::testdir::TestDir::new("canvas-nvim");
+        let p = dir.join("a.md");
+        std::fs::write(&p, "첫 줄 글\n\n둘째 줄 글\n").unwrap();
         let mut h = nvim();
         let mut st = state();
         h.start(&mut st);
-        st.sessions.set_all(vec![
-            info("third", porchr_proto::SessionState::Idle, 3, 3),
-            info("s", porchr_proto::SessionState::Idle, 1, 1),
-            info("other", porchr_proto::SessionState::Idle, 2, 2),
-        ]);
-        assert_eq!(press(&mut h, &mut st, "]b"), vec![Effect::SwitchSession("other".into())], "만든 순서로 다음");
-        assert_eq!(press(&mut h, &mut st, "[b"), vec![Effect::SwitchSession("third".into())], "처음에서 이전이면 끝으로 돈다");
-        assert!(press(&mut h, &mut st, "<leader>bb").is_empty(), "바로 전 세션이 없으면 알리기만");
-        st.prev_session = Some("other".into());
-        assert_eq!(press(&mut h, &mut st, "<leader>bb"), vec![Effect::SwitchSession("other".into())]);
+        st.set_focus(WinName::TRANSCRIPT);
+        st.open_canvas(p, crate::bufwin::Where::Right);
+        crate::view::screen(&mut st, 80, 20);
+        assert_eq!(st.focus, crate::splits::canvas_name(2));
+        press(&mut h, &mut st, "gg");
+        press(&mut h, &mut st, "yy");
+        assert_eq!(st.register.text, "첫 줄 글\n", "yy는 canvas 줄");
+        press(&mut h, &mut st, "f글");
+        assert_eq!(&st.body.text()[st.body.cursor()..], "글\n\n둘째 줄 글", "f는 다음 글자를 기다려 그 글자로");
+        press(&mut h, &mut st, "0vey");
+        assert_eq!(st.register.text, "첫 줄", "v로 고르고 y (한 글자 낱말 위의 e는 다음 낱말 끝: vim과 같다)");
+        assert!(st.visual().is_none(), "복사하면 고르기는 끝난다");
+    }
+
+    /// buffer 키 (porchr#46, LazyVim): ]b [b H L은 이 탭 buffer 목록의 다음·앞 (세션 목록이 아니다), <leader>bb는 이 window의 바로 전
+    /// buffer, <leader>bd는 목록에서 빼기 (마지막 세션은 남는다), <leader>bD는 세션 지우기
+    #[test]
+    fn nvim_session_buffer_keys() {
+        use crate::sessions::tests::info;
+        use crate::splits::Buf;
+        let mut h = nvim();
+        let mut st = state();
+        h.start(&mut st);
+        let me = st.session_id.clone();
+        st.sessions.set_all(vec![info(&me, porchr_proto::SessionState::Idle, 1, 1), info("other", porchr_proto::SessionState::Idle, 2, 2)]);
+        assert!(press(&mut h, &mut st, "]b").is_empty(), "목록에 buffer가 하나면 알리기만");
+        st.tab.show(1, Buf::Session("other".into()));
+        st.tab.show(1, Buf::Session(me.clone()));
+        st.focus = WinName::TRANSCRIPT;
+        assert_eq!(press(&mut h, &mut st, "]b"), vec![Effect::AttachSession { id: "other".into(), focus: Some(WinName::TRANSCRIPT) }], "목록의 다음");
+        st.tab.show(1, Buf::Session(me.clone()));
+        assert_eq!(press(&mut h, &mut st, "H"), vec![Effect::AttachSession { id: "other".into(), focus: Some(WinName::TRANSCRIPT) }], "H는 앞 buffer (돈다)");
+        st.tab.show(1, Buf::Session(me.clone()));
+        assert_eq!(press(&mut h, &mut st, "<leader>bb"), vec![Effect::AttachSession { id: "other".into(), focus: Some(WinName::TRANSCRIPT) }], "이 window의 바로 전");
         assert_eq!(press(&mut h, &mut st, "<leader>fn"), vec![Effect::NewSession(None)]);
+        // 세션 지우기는 <leader>bD (엔진 확인 창)
+        press(&mut h, &mut st, "<leader>bD");
+        assert!(st.confirm.is_some(), "<leader>bD 세션 지우기 확인 창");
     }
 
     /// 키맵 목록 줄 (porchr.keymap.list(): 창은 화면 묶음 pickers, code_lists_tests.rs). 여기는 porchr-nvim만: <leader>sk·<leader>n은

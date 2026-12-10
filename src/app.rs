@@ -3,6 +3,7 @@
 use crate::plugin::PluginHost;
 use crate::sessions::Notifier;
 use crate::state::{CompatWarning, Effect, UiState};
+use crate::wins::WinName;
 use std::io::Write;
 use anyhow::Result;
 use porchr_client::mux::MuxClient;
@@ -518,6 +519,8 @@ impl App {
         self.state.wheel_free = false;
         self.state.mouse_hold = false;
         self.state.block_pinned = false;
+        // 본문 버퍼를 포커스 window(대화 창·canvas)에 맞춘다 (porchr#46)
+        self.state.sync_body();
         // 사용자가 누른 키: 답(답 창 플러그인·엔진 동작 permission.allow 등)을 받을 수 있는 때 (ask_api.rs)
         self.state.ask_gate.borrow_mut().user_input(true);
         // 엔진이 지키는 창(처음 실행 창·확인 창)·찾기 줄이 떠 있으면 그것이 모든 키를 먼저 받는다
@@ -585,6 +588,7 @@ impl App {
         if !self.mouse_wanted() || self.state.overlay_open() {
             return vec![];
         }
+        self.state.sync_body();
         crate::mouse::handle(&mut self.state, self.plugin.as_mut(), ev, std::time::Instant::now())
     }
 
@@ -779,6 +783,7 @@ impl App {
 
     /// 그리기 전에: 세션 찾기에서 고른 곳으로 간다
     pub fn prepare_draw(&mut self) {
+        self.state.sync_body();
         // 세션 찾기에서 고른 곳의 이벤트가 왔으면 간다
         self.state.try_pending_hit();
     }
@@ -1399,6 +1404,20 @@ impl App {
                     self.state.error(t!("app.switch_failed", error = format!("{e:#}")));
                 }
             }
+            Effect::AttachSession { id, focus } => {
+                let cur = self.state.session_id.clone();
+                // 지우는 중인 세션으로는 가지 않는다 (SwitchSession과 같다): 탭은 지금 세션으로 되돌린다
+                if let Some(i) = self.state.sessions.get(&id).filter(|i| i.deleting) {
+                    self.state.notify(t!("app.switch_deleting", name = crate::sessions::label(i)));
+                    self.state.tab.show_session(&cur);
+                    return Flow::Continue;
+                }
+                if let Err(e) = self.attach_as(&id, Attach::Keep(focus)).await {
+                    // 붙지 못했다: 탭은 지금 세션으로 되돌린다
+                    self.state.tab.show_session(&cur);
+                    self.state.error(t!("app.switch_failed", error = format!("{e:#}")));
+                }
+            }
             Effect::BoardAdd { kind, text, detail, seq, cb } => {
                 let params = BoardAddParams { session_id: sid, kind, text, detail, seq, tool_call_id: None, by: Some(CLIENT_NAME.into()), launch_id: None };
                 match self.client.call_as::<_, BoardItemResult>(method::BOARD_ADD, params).await {
@@ -1476,7 +1495,7 @@ impl App {
             Effect::FollowFlow(h) => {
                 let old = self.state.session_id.clone();
                 let to = h.to.session_id.clone();
-                match self.attach(&to).await {
+                match self.attach_as(&to, Attach::Replace(old.clone())).await {
                     Ok(()) => {
                         let hint = self.state.hint(crate::keymap::Action::SessionOther, &t!("app.hint_back"));
                         self.state.notify(t!("app.followed_flow", index = h.to.index, name = h.to.name, new = short_id(&to), old = short_id(&old), hint = hint));
@@ -1713,7 +1732,8 @@ impl App {
             Some(id) => id,
             None => Self::create(&self.client, &self.state.cwd, self.new_session_mode.clone()).await?,
         };
-        self.attach(&id).await?;
+        // 탭의 목록에서 지운 세션의 자리를 그 세션으로 (porchr#46)
+        self.attach_as(&id, Attach::Replace(gone.clone())).await?;
         if self.state.prev_session.as_deref() == Some(gone.as_str()) {
             self.state.prev_session = None;
         }
@@ -1730,7 +1750,8 @@ impl App {
         let marks = std::mem::take(&mut self.state.input_marks);
         // 보낸 글을 불러오는 중이었으면 그것도 같이 간다 (쓰던 글이 같이 가니)
         let browse = self.state.browse.take();
-        let result = self.attach(to).await;
+        let old = self.state.session_id.clone();
+        let result = self.attach_as(to, Attach::Replace(old)).await;
         if result.is_ok() && self.state.input.text().is_empty() {
             self.state.input = input;
             self.state.input_marks = marks;
@@ -1754,9 +1775,20 @@ impl App {
         Ok(())
     }
 
-    /// 지금 세션의 구독을 끊고 `id`를 처음부터 받는다
+    /// 지금 세션의 구독을 끊고 `id`를 처음부터 받는다. 세션을 보이는 window가 그 세션으로 (없으면 지금 window가)
     async fn attach(&mut self, id: &str) -> Result<()> {
+        self.attach_as(id, Attach::Show).await
+    }
+
+    /// 세션에 붙고 탭(window 나눔·buffer 목록, porchr#46)을 `how`대로 바꾼다
+    async fn attach_as(&mut self, id: &str, how: Attach) -> Result<()> {
         let old = self.state.session_id.clone();
+        // canvas window에 포커스가 있었나: 다른 곳에서 세션을 바꾸면 포커스는 그 세션을 보이는 window로 (0.1.0 제한: 다른 window가 보이던
+        // 세션이 바뀌고 포커스가 그리 간다). 대화 창·입력창·트리에서 바꾸면 전처럼 (새 세션 상태의 기본: 입력창)
+        let canvas_focus = self.state.is_canvas_win(self.state.focus);
+        // 블록 단위 대화 창(글자 커서 없는 조작)은 새 세션 상태의 대화 창에 포커스를 두면 고른 블록이 첫 블록에 머문다 (지난 이벤트가 그 뒤에
+        // 온다): 그때는 전처럼 입력창으로
+        let char_cursor = self.state.vi_normal;
         let info = Self::session_info(&self.client, id).await?;
         let _ = self.client.call(method::EVENTS_UNSUBSCRIBE, SessionRef { session_id: old }).await;
         // INSERT였으면 나가는 입력창의 INSERT를 마무리한다 (들어오는 입력창은 start가 다시 연다)
@@ -1766,6 +1798,24 @@ impl App {
         let mut state = self.state.for_session(&info);
         state.sessions.update(info.clone());
         self.state = state;
+        let focus = match how {
+            Attach::Show => {
+                self.state.tab.show_session(id);
+                // canvas window에 있었으면: 글자 커서면 그 세션을 보이는 window로, 아니면 입력창 (그 canvas window가 대화를 보이게 되어
+                // 이름이 없어졌을 수도 있다)
+                canvas_focus.then_some(if char_cursor { WinName::TRANSCRIPT } else { WinName::INPUT })
+            }
+            Attach::Replace(gone) => {
+                self.state.tab.replace_session(&gone, id);
+                None
+            }
+            Attach::Keep(Some(WinName::TRANSCRIPT)) if !char_cursor => Some(WinName::INPUT),
+            Attach::Keep(f) => f,
+        };
+        if let Some(f) = focus {
+            let f = self.state.usable(f);
+            self.state.set_focus(f);
+        }
         if let Some(p) = self.plugin.as_mut() {
             let effects = p.start(&mut self.state);
             if !effects.is_empty() {
@@ -1778,6 +1828,17 @@ impl App {
         self.load_board().await;
         Ok(())
     }
+}
+
+/// 세션에 붙은 뒤 탭(window 나눔·buffer 목록)을 어떻게 바꾸나 (porchr#46)
+enum Attach {
+    /// 다른 곳에서 그 세션으로 갔다 (고르기 창·트리·답 대기 세션 …): 세션을 보이는 window가 그 세션으로, 없으면 지금 window가.
+    /// 목록에 없으면 끝에 넣는다
+    Show,
+    /// `/clear`·흐름 넘기기로 이어진 새 세션, 지운 세션 대신 간 세션: 목록의 그 자리와 그 세션을 보이던 window가 새 세션으로
+    Replace(String),
+    /// buffer·window 동작이 탭을 이미 바꿨다: 포커스만 그 window로
+    Keep(Option<WinName>),
 }
 
 /// porchr-ui 가장자리에서 tmux 패인으로 넘어간다 (vim-tmux-navigator와 같다). tmux 안이 아니면 아무것도 하지 않는다.

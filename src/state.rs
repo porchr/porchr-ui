@@ -106,8 +106,10 @@ pub enum Effect {
     NewSession(Option<String>),
     /// 이 main 아래에 sub 세션을 만들고 그리로 간다. 권한 모드는 코어가 부모 것으로 정한다
     NewSubSession { parent: String, cwd: String },
-    /// 다른 세션으로 바꾼다 (고르기 창, 답 대기 세션으로 이동)
+    /// 다른 세션으로 바꾼다 (고르기 창, 답 대기 세션으로 이동). 세션을 보이는 window가 그 세션으로, 없으면 지금 window가 (porchr#46)
     SwitchSession(String),
+    /// buffer·window 동작이 탭을 바꿨고 지금 세션이 바뀌었다: 그 세션에 붙기만 하고 (탭은 그대로) 포커스를 그 window로 (porchr#46)
+    AttachSession { id: String, focus: Option<WinName> },
     /// 세션들을 지운다 (`session.delete`). 지금 세션이 들어 있으면 다른 세션으로 간다. main이면 그 sub도 같이
     DeleteSessions(Vec<String>),
     /// 세션들을 지우되 main의 sub는 남겨 main으로 올린다 (`children: orphan`)
@@ -432,10 +434,19 @@ pub struct UiState {
     pub pending_wait: u64,
     /// 구독한 때의 마지막 seq. 여기까지는 지난 이벤트를 다시 받는 중이다 (`porchr.on_ui`는 그동안 부르지 않는다)
     pub replay_seq: u64,
+    /// 탭의 window 나눔·buffer 목록 (splits.rs, porchr#46). 세션을 바꿔도 남는다
+    pub tab: crate::splits::Tab,
+    /// canvas buffer의 글과 window마다 본문 버퍼 (canvas.rs). 세션을 바꿔도 남는다
+    pub canvas: crate::canvas::Canvases,
+    /// `body`를 가진 window: 대화 창(`transcript`)이나 포커스가 있는 canvas window. 그리는 동안은 그리는 window (`use_body`)
+    pub body_win: WinName,
+    /// canvas window가 `body`를 가진 동안 대화 창의 본문 버퍼
+    parked: Option<Body>,
 }
 
 impl UiState {
     pub fn new(session_id: String, cwd: String, requested_mode: Option<String>) -> Self {
+        let tab = crate::splits::Tab::new(&session_id);
         Self {
             launch_cwd: None,
             session_id,
@@ -552,6 +563,10 @@ impl UiState {
             pending_hit: None,
             pending_wait: 0,
             replay_seq: 0,
+            tab,
+            canvas: Default::default(),
+            body_win: WinName::TRANSCRIPT,
+            parked: None,
         }
     }
 
@@ -575,9 +590,67 @@ impl UiState {
         self.input.replace_all(text, self.vi_normal);
     }
 
-    /// 대화 창의 보이는 곳 (글 칸 폭·높이, 맨 위 줄, 창 저장소). 그린 적이 없으면 0
+    /// 본문 버퍼(`body`)를 가진 window의 보이는 곳 (글 칸 폭·높이, 맨 위 줄, 창 저장소): 대화 창이나 포커스가 있는 canvas window.
+    /// 그린 적이 없으면 0
     pub fn body_view(&self) -> crate::wins::WinView {
-        self.wins.view(WinName::TRANSCRIPT)
+        self.wins.view(self.body_win)
+    }
+
+    /// 본문 버퍼를 가진 window를 바꾼다 (`body`를 그 window의 것과 바꿔 끼운다). 바꾸기 전 window를 돌려준다.
+    /// 포커스가 canvas window에 있는 동안은 그 window의 본문 버퍼가 `body`에 있어 대화 창의 이동·찾기·복사가 그대로 canvas에 먹는다
+    pub fn use_body(&mut self, w: WinName) -> WinName {
+        let was = self.body_win;
+        if w == was {
+            return was;
+        }
+        let cur = std::mem::take(&mut self.body);
+        if was == WinName::TRANSCRIPT {
+            self.parked = Some(cur);
+        } else if let Some(id) = crate::splits::canvas_id(was) {
+            self.canvas.bodies.insert(id, cur);
+        }
+        self.body = if w == WinName::TRANSCRIPT {
+            self.parked.take().unwrap_or_default()
+        } else {
+            crate::splits::canvas_id(w).and_then(|id| self.canvas.bodies.remove(&id)).unwrap_or_default()
+        };
+        self.body_win = w;
+        was
+    }
+
+    /// 대화 창의 본문 버퍼 (읽기만: canvas window가 `body`를 가진 동안은 바꿔 둔 것)
+    pub(crate) fn transcript_body(&self) -> &Body {
+        match (&self.parked, self.body_win == WinName::TRANSCRIPT) {
+            (Some(b), false) => b,
+            _ => &self.body,
+        }
+    }
+
+    /// `body`를 가진 canvas window가 보이는 파일의 폴더 (그 window에 포커스가 있을 때)
+    pub(crate) fn canvas_dir(&self) -> Option<std::path::PathBuf> {
+        let id = crate::splits::canvas_id(self.body_win).filter(|_| self.focus == self.body_win)?;
+        match &self.tab.win(id)?.buf {
+            crate::splits::Buf::Canvas(p) => p.parent().map(|d| d.to_path_buf()),
+            _ => None,
+        }
+    }
+
+    /// 대화 창의 본문 버퍼로 `f`를 한다 (canvas window에 포커스가 있어도: 이벤트를 받을 때)
+    pub fn with_transcript_body<R>(&mut self, f: impl FnOnce(&mut UiState) -> R) -> R {
+        let was = self.use_body(WinName::TRANSCRIPT);
+        let r = f(self);
+        self.use_body(was);
+        r
+    }
+
+    /// canvas buffer를 보이는 window 이름인가 (지금 탭에 있는)
+    pub fn is_canvas_win(&self, w: WinName) -> bool {
+        crate::splits::canvas_id(w).is_some() && self.tab.id_of(w).is_some()
+    }
+
+    /// 본문 버퍼를 쓰는 window인가 (대화 창, canvas window)
+    pub fn is_body_win(&self, w: WinName) -> bool {
+        w == WinName::TRANSCRIPT || self.is_canvas_win(w)
     }
 
     /// 입력창의 보이는 곳 (테두리 안 줄 수, 맨 위 줄)
@@ -743,8 +816,8 @@ impl UiState {
             }
             return self.yanked(reg);
         }
-        // 본문은 읽기 전용: 복사(y)만
-        if self.focus == WinName::TRANSCRIPT && op == Operator::Yank {
+        // 본문은 읽기 전용: 복사(y)만 (대화 창·canvas window)
+        if self.focus == self.body_win && op == Operator::Yank {
             let reg = match target {
                 OpTarget::Motion(m) => self.body.yank_motion(m, count),
                 OpTarget::TextObj(o) => self.body.yank_textobj(o, count),
@@ -781,7 +854,7 @@ impl UiState {
     /// 지금 창의 visual 고르기 (입력창이나 대화 창)
     pub fn visual(&self) -> Option<VisualKind> {
         match self.focus {
-            WinName::TRANSCRIPT => self.body.visual(),
+            f if f == self.body_win => self.body.visual(),
             _ => self.input.visual(),
         }
     }
@@ -789,7 +862,7 @@ impl UiState {
     /// visual 고르기를 지금 창에서 시작한다 (이미 고르는 중이면 종류만 바꾼다: v ↔ V)
     pub fn visual_start(&mut self, kind: VisualKind) {
         match self.focus {
-            WinName::TRANSCRIPT => self.body.visual_start(kind),
+            f if f == self.body_win => self.body.visual_start(kind),
             _ => self.input.visual_start(kind),
         }
     }
@@ -802,12 +875,17 @@ impl UiState {
     /// 본문 글자 커서를 쓰는가: 대화 창에 있고 플러그인의 글을 받지 않는 모드(normal·visual)일 때.
     /// 내장 키맵(모드 없음)은 전처럼 블록 단위로만 움직인다
     pub fn body_cursor(&self) -> bool {
-        self.focus == WinName::TRANSCRIPT && self.vi_normal
+        self.focus == self.body_win && self.vi_normal
+    }
+
+    /// 대화 창의 글자 커서인가 (canvas window가 아니라)
+    pub fn transcript_cursor(&self) -> bool {
+        self.body_win == WinName::TRANSCRIPT && self.body_cursor()
     }
 
     /// 고른 블록을 본문 커서가 있는 블록으로 맞춘다
     pub fn sync_selected(&mut self) {
-        if self.body_cursor() && !self.body.is_empty() {
+        if self.transcript_cursor() && !self.body.is_empty() {
             self.selected = self.body.item_of(self.body.cursor());
         }
     }
@@ -968,6 +1046,11 @@ impl UiState {
 
     /// 이벤트 하나를 반영한다. 새 이벤트면 true (이미 본 seq면 false)
     pub fn apply_event(&mut self, ev: &RawEvent) -> bool {
+        // canvas window에 포커스가 있어도 대화 글은 대화 창의 본문 버퍼에 (되감기가 본문 버퍼의 블록을 뺀다)
+        self.with_transcript_body(|s| s.apply_event_inner(ev))
+    }
+
+    fn apply_event_inner(&mut self, ev: &RawEvent) -> bool {
         let had_pending = !self.transcript.pending.is_empty();
         let was_in_turn = self.transcript.status.state.is_some_and(|s| s.in_turn());
         if !self.transcript.apply(ev) {
@@ -1002,7 +1085,7 @@ impl UiState {
     /// Enter(`block.toggle`)가 보일 질문 그림 (porchr#35): 글자 커서 대화 창이면 커서 줄이 그림 줄일 때 그 그림, 블록 단위 대화 창(모드 없는
     /// 조작)이면 고른 질문 블록의 첫 그림. (블록, 몇째 그림)
     fn shown_image(&self) -> Option<(usize, usize)> {
-        if self.body_cursor() {
+        if self.transcript_cursor() {
             return self.body.image_of_row(self.body.row_of(self.body.cursor()));
         }
         match self.transcript.items.get(self.selected) {
@@ -1077,7 +1160,13 @@ impl UiState {
 
     /// 세션을 바꿀 때: 새 세션의 상태로 시작하고, 세션과 상관없는 것(세션 목록, 곁 창, 버전 경고, 연결)은 그대로 가져간다
     pub fn for_session(&mut self, info: &porchr_proto::SessionInfo) -> UiState {
+        // canvas window의 본문 버퍼를 제자리(`canvas`)에 두고 가져간다
+        self.use_body(WinName::TRANSCRIPT);
+        let canvas_focus = self.is_canvas_win(self.focus).then_some(self.focus);
         let mut st = UiState::new(info.session_id.clone(), info.cwd.clone(), info.permission_mode.clone());
+        // window 나눔·buffer 목록·canvas 글은 세션과 상관없다 (porchr#46). 이 세션을 어느 window가 보일지는 부른 쪽(app.rs `attach`)이 정한다
+        st.tab = std::mem::replace(&mut self.tab, crate::splits::Tab::new(""));
+        st.canvas = std::mem::take(&mut self.canvas);
         st.transcript.status.state = Some(info.state);
         st.sessions = std::mem::take(&mut self.sessions);
         st.launch_cwd = self.launch_cwd.clone();
@@ -1160,7 +1249,28 @@ impl UiState {
         st.register = std::mem::take(&mut self.register);
         st.clipboard = self.clipboard;
         st.clip_read = self.clip_read;
+        // canvas window에 있었으면 그 window에 남는다 (부른 쪽이 규칙대로 옮긴다)
+        if let Some(f) = canvas_focus.filter(|f| st.is_canvas_win(*f)) {
+            st.focus = f;
+            st.use_body(f);
+        }
         st
+    }
+
+    /// 본문 버퍼를 포커스에 맞춘다: canvas window면 그 window의 것, 아니면 대화 창의 것 (포커스를 바로 바꾸는 곳이 있어 키·마우스·그리기
+    /// 앞에 한 번)
+    pub fn sync_body(&mut self) {
+        // 포커스가 있던 window가 없어졌거나(닫힘, 세션을 보이게 됨) 크게 보기로 숨었다: 탭의 지금 window로
+        let gone = (crate::splits::canvas_id(self.focus).is_some() || self.focus == WinName::TRANSCRIPT) && self.usable(self.focus) != self.focus;
+        if gone {
+            let to = self.main_win();
+            self.set_focus(to);
+        }
+        let w = if self.is_canvas_win(self.focus) { self.focus } else { WinName::TRANSCRIPT };
+        self.use_body(w);
+        if let Some(id) = self.tab.id_of(self.focus) {
+            self.tab.note_cur(id);
+        }
     }
 
     /// 엔진이 모든 키를 먼저 받는 것(엔진이 지키는 처음 실행 창·확인 창, 찾기 줄)이 떠 있나: 그동안은 마우스를 받지 않는다.
@@ -1176,7 +1286,28 @@ impl UiState {
         if n == 0 {
             return;
         }
+        // 대화 창·canvas window는 그 window의 본문 버퍼로 (canvas window에 포커스가 있어도 대화 창 바퀴는 대화 창 것)
+        if self.is_body_win(win) {
+            let was = self.use_body(win);
+            self.wheel_body(win, down, n);
+            self.use_body(was);
+        } else {
+            self.wheel_body(win, down, n);
+        }
+    }
+
+    fn wheel_body(&mut self, win: WinName, down: bool, n: usize) {
         let c = if down { crate::edit::Cmd::ScrollLineDown } else { crate::edit::Cmd::ScrollLineUp };
+        if self.is_canvas_win(win) {
+            if self.body_cursor() {
+                self.scroll_body(c, Some(n));
+            } else {
+                let v = self.body_view();
+                let max = self.body.rows.len().saturating_sub(v.height.max(1));
+                self.wins.view_mut(win).top = if down { (v.top + n).min(max) } else { v.top.saturating_sub(n).min(max) };
+            }
+            return;
+        }
         match win {
             WinName::TRANSCRIPT if self.body_cursor() => {
                 let before = self.body_view().top;
@@ -1441,6 +1572,16 @@ impl UiState {
             self.notice = None;
         }
         self.refresh_gate_file();
+        self.refresh_canvas(Instant::now());
+    }
+
+    /// 보이는 canvas 파일이 바뀌었으면 다시 읽는다 (그릴 때 본문 버퍼를 다시 만든다, porchr#46)
+    pub fn refresh_canvas(&mut self, now: Instant) {
+        let shown: Vec<std::path::PathBuf> = self.tab.wins.iter().filter_map(|w| match &w.buf {
+            crate::splits::Buf::Canvas(p) => Some(p.clone()),
+            _ => None,
+        }).collect();
+        self.canvas.refresh(&shown, now);
     }
 
     /// 맨 앞 요청이 흐름의 문이면 보고 파일을 다시 읽는다 (`gate_file`). 읽지 못하면 요청에 담긴 글을 보인다
@@ -1526,7 +1667,7 @@ impl UiState {
 
     /// Tab 차례: 지금 있는 창을 창의 Tab 차례(`WinName::tab`)로. 화면 아래에서 위로 (입력창 → 답 창 → 대화 창), 그다음 곁 창.
     /// 답 창에서 Esc로 입력창에 온 뒤 Tab 한 번에 돌아간다 (에이전트 줄의 "Tab 답 창으로")
-    fn focus_order(&self) -> Vec<WinName> {
+    pub(crate) fn focus_order(&self) -> Vec<WinName> {
         let mut v: Vec<(u16, WinName)> = crate::wins::BUILTIN.iter().filter_map(|b| b.tab.map(|t| (t, b.name))).filter(|(_, w)| self.usable(*w) == *w).collect();
         // 답 창은 요청이 있을 때 차례 2 (플러그인의 Lua 창이든 최소판이든)
         if self.usable(WinName::PERMISSION) == WinName::PERMISSION {
@@ -1535,7 +1676,19 @@ impl UiState {
         // 플러그인의 Lua 창은 `tab`을 준 것만 (같은 차례면 내장 창이 먼저)
         v.extend(self.panels.borrow().wins().iter().filter(|w| !w.hidden && w.cfg.focusable && w.name != WinName::PERMISSION).filter_map(|w| w.cfg.tab.map(|t| (t, w.name))));
         v.sort_by_key(|(t, w)| (*t, !w.is_builtin() && *w != WinName::PERMISSION));
-        v.into_iter().map(|(_, w)| w).collect()
+        let mut out: Vec<WinName> = v.into_iter().map(|(_, w)| w).collect();
+        // 대화 창 자리에 보이는 window 모두 (나눔 차례: 위·왼쪽부터)
+        let bodies: Vec<WinName> = self.tab.shown().into_iter().filter_map(|id| self.tab.name_of(id)).collect();
+        match out.iter().position(|w| *w == WinName::TRANSCRIPT) {
+            Some(i) => {
+                out.splice(i..=i, bodies);
+            }
+            None => {
+                let at = out.iter().position(|w| self.win_tab(*w).is_some_and(|t| t > 3)).unwrap_or(out.len());
+                out.splice(at..at, bodies);
+            }
+        }
+        out
     }
 
     /// 포커스를 받는 창인가 (내장 창은 Tab 차례가 있는 창, Lua 창은 열렸고 숨지 않았고 `focusable`)
@@ -1595,22 +1748,45 @@ impl UiState {
         p.set_cursor(f, to);
     }
 
-    /// 돌아가려는 창이 지금 없으면 대화 창 (트리를 닫았거나, 입력창을 껐거나, 답 창이 없어졌을 때)
+    /// 돌아가려는 창이 지금 없으면 탭의 지금 window (대개 대화 창: 트리를 닫았거나, 입력창을 껐거나, 답 창이 없어졌을 때,
+    /// 대화 창·canvas window가 닫혔거나 크게 보기로 숨었을 때)
     pub(crate) fn usable(&self, f: WinName) -> WinName {
         match f {
-            WinName::INPUT if !self.input_shown => WinName::TRANSCRIPT,
+            WinName::INPUT if !self.input_shown => self.main_win(),
             // 답 창은 요청이 있는 동안 늘 쓸 수 있다: 플러그인의 Lua 창이 맡아 보이거나, 아니면 엔진의 최소판
-            WinName::PERMISSION if self.transcript.pending.is_empty() => WinName::TRANSCRIPT,
+            WinName::PERMISSION if self.transcript.pending.is_empty() => self.main_win(),
             WinName::PERMISSION => WinName::PERMISSION,
+            // 대화 창·canvas window: 지금 탭에 보이는 window만
+            f if f == WinName::TRANSCRIPT || crate::splits::canvas_id(f).is_some() => {
+                if self.tab.id_of(f).is_some_and(|id| self.tab.shown().contains(&id)) {
+                    f
+                } else {
+                    self.main_win()
+                }
+            }
             // 플러그인의 Lua 창: 닫혔거나 숨었거나 포커스를 받지 않으면
-            f if !f.is_builtin() && !self.panels.borrow().focus_ok(f) => WinName::TRANSCRIPT,
+            f if !f.is_builtin() && !self.panels.borrow().focus_ok(f) => self.main_win(),
             f => f,
         }
+    }
+
+    /// 탭의 지금 window의 이름 (마지막으로 포커스가 있던 대화 창·canvas window. 크게 보기로 숨었으면 보이는 것). 대개 `transcript`
+    pub fn main_win(&self) -> WinName {
+        let shown = self.tab.shown();
+        let id = if shown.contains(&self.tab.cur) { self.tab.cur } else { shown.first().copied().unwrap_or(self.tab.cur) };
+        self.tab.name_of(id).unwrap_or(WinName::TRANSCRIPT)
     }
 
     /// 세션이 지워졌다: 목록에서 뺀다
     pub fn remove_session(&mut self, id: &str) {
         self.sessions.list.retain(|i| i.session_id != id);
+        // 탭의 buffer 목록에서도 (지금 세션이면 다른 세션으로 갈 때 app.rs가 그 자리를 바꾼다)
+        if id != self.session_id {
+            let o = self.tab.drop_session(id);
+            if o.attach.is_some() {
+                // 지금 세션이 아닌 세션을 빼서 지금 세션이 바뀌는 일은 없다
+            }
+        }
         if self.prev_session.as_deref() == Some(id) {
             self.prev_session = None;
         }
@@ -1622,6 +1798,10 @@ impl UiState {
     /// 지금 세션이 지워진 뒤 갈 세션: 바로 전 세션 → 가장 최근에 움직인 세션. 지우는 중인 세션은 빼고 (porchr#25). 없으면 None (새 세션을 만든다)
     pub fn next_after_removal(&self) -> Option<String> {
         let alive = |id: &str| id != self.session_id && self.sessions.get(id).is_some_and(|i| !i.deleting);
+        // 이 탭 목록에서 가장 최근에 보인 세션 (porchr#46)
+        if let Some(p) = self.tab.recent_sessions().find(|p| alive(p)) {
+            return Some(p.to_string());
+        }
         if let Some(p) = self.prev_session.as_deref().filter(|p| alive(p)) {
             return Some(p.to_string());
         }
@@ -1964,6 +2144,11 @@ impl UiState {
     pub fn set_focus(&mut self, f: WinName) {
         // 떠나는 창도 적는다 (창 이동이 최근에 있던 창을 고른다: 바꾸기 전 포커스를 그리기 전에 바꿨어도)
         self.wins.note_focus(self.focus);
+        // 본문 버퍼는 들어가는 window의 것 (canvas window), 아니면 대화 창의 것
+        self.use_body(if self.is_canvas_win(f) { f } else { WinName::TRANSCRIPT });
+        if let Some(id) = self.tab.id_of(f) {
+            self.tab.note_cur(id);
+        }
         if f == WinName::TRANSCRIPT && self.focus != WinName::TRANSCRIPT {
             let view = self.body_view();
             let so = crate::view::input_scrolloff(view.height);
@@ -2072,7 +2257,8 @@ impl UiState {
         }
         self.selected = self.shown_block(self.selected);
         // 글자 커서가 있던 블록이 그대로 보이면 그 자리에 둔다 (본문을 다시 만들 때 블록 안 자리를 지킨다). 숨었으면 자리 줄로
-        let cursor_item = (self.body_cursor() && !self.body.is_empty()).then(|| self.body.item_of(self.body.cursor()));
+        // (canvas window에 포커스가 있으면 대화 창의 본문 버퍼는 바꿔 둔 것이다: 글자 커서는 그대로)
+        let cursor_item = (self.transcript_cursor() && !self.body.is_empty()).then(|| self.body.item_of(self.body.cursor()));
         crate::view::rebuild_body(self);
         if let Some(i) = cursor_item.filter(|&i| self.is_hidden(i)) {
             self.body.goto_item(self.shown_block(i));
@@ -2088,7 +2274,7 @@ impl UiState {
             }
         }
         crate::view::rebuild_body(self);
-        if self.body_cursor() && !self.body.is_empty() {
+        if self.transcript_cursor() && !self.body.is_empty() {
             self.body.goto_item(head);
         }
     }
@@ -2157,7 +2343,7 @@ impl UiState {
                 self.set_focus(WinName::INPUT);
             }
             // 대화 창은 읽기 전용 버퍼: 이동·고르기·복사만. 다른 창에서 vim 편집은 먹지 않는다
-            a if a.is_edit() && self.focus == WinName::TRANSCRIPT => return self.body_edit(a, count),
+            a if a.is_edit() && self.focus == self.body_win => return self.body_edit(a, count),
             a if a.is_edit() && self.focus != WinName::INPUT => {}
             Action::Motion(m) => {
                 if let Some(m) = self.resolve_motion(m) {
@@ -2363,6 +2549,28 @@ impl UiState {
                 self.set_focus(WinName::INPUT);
             }
             Action::WindowLeft | Action::WindowDown | Action::WindowUp | Action::WindowRight => return self.window_move(a),
+            // buffer 목록·window 나누기 (bufwin.rs, porchr#46)
+            Action::BufferNext
+            | Action::BufferPrev
+            | Action::BufferOther
+            | Action::BufferMoveNext
+            | Action::BufferMovePrev
+            | Action::BufferClose
+            | Action::BufferCloseOthers
+            | Action::BufferCloseLeft
+            | Action::BufferCloseRight
+            | Action::WindowSplit
+            | Action::WindowVsplit
+            | Action::WindowClose
+            | Action::WindowOnly
+            | Action::WindowNext
+            | Action::WindowPrev
+            | Action::WindowWider
+            | Action::WindowNarrower
+            | Action::WindowTaller
+            | Action::WindowShorter
+            | Action::WindowEqual
+            | Action::WindowMaximize => return self.buffer_window_action(a, count),
             Action::Cancel => return Some(Effect::Cancel),
             Action::NewSession => return Some(Effect::NewSession(None)),
             Action::NewSubSession => return self.new_sub_session(),
