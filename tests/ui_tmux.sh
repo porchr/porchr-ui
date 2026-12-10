@@ -1799,14 +1799,15 @@ export PORCHR_STATE_DIR="$STATE_BEFORE_MAIL"
 
 # --- 흐름 화면: 에이전트가 넘기면 사용자의 문 답 창(제목·보고 전부·답 넷), 보고를 고쳐서 승인($EDITOR로 보고 파일),
 #     승인하면 보던 화면이 다음 단계로 따라간다(맨 앞 이어짐 줄·앞 단계 보고 줄), 이어짐 줄 Enter로 오가기, 흐름 보기(Space af: 단계 줄·상태·
-#     보고 미리 보기, Enter로 그 단계), 트리 main 줄의 단계 표시, 보드 P로 앞 단계 항목 가져오기, 사용자가 직접 넘기기(Space ah: 입력창의 글이 보고) ---
+#     보고 미리 보기, Enter로 그 단계), 트리 main 줄의 단계 표시, 보드 P로 앞 단계 항목 가져오기, 사용자가 직접 넘기기(Space ah: 입력창의 글이 보고,
+#     이름을 주지 않으면 "단계 N"), 흐름 보기 Ctrl+E로 흐름 끝내기·다시 열기. 단계 이름은 에이전트가 넘길 때 준다 (기본 틀은 없다) ---
 "$BIN" stop > /dev/null
 STATE_BEFORE_FLOW="$PORCHR_STATE_DIR"
 export PORCHR_STATE_DIR="$TMP/state-flow"; answered
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 # 단계마다 새 프로세스가 같은 폴더에 뜬다: 각본은 `<폴더>.g<몇째 프로세스>.<n>.json`
 export PORCHR_FAKE_SCRIPT_DIR="$TMP/flow-script"; mkdir -p "$PORCHR_FAKE_SCRIPT_DIR" "$SANDBOX/flowui"
-printf '%s' '{"calls":[{"name":"board_add","arguments":{"kind":"decision","text":"요청 파악에서 정한 것"}},{"name":"flow_handoff","arguments":{"report":"# 요청 파악 보고\n\n- 목표: 화면 시험\n- 남은 것: 분석"}}],"reply":"넘겼다"}' > "$PORCHR_FAKE_SCRIPT_DIR/flowui.g0.0.json"
+printf '%s' '{"calls":[{"name":"board_add","arguments":{"kind":"decision","text":"요청 파악에서 정한 것"}},{"name":"flow_handoff","arguments":{"report":"# 요청 파악 보고\n\n- 목표: 화면 시험\n- 남은 것: 분석","step":"요청 파악","next_step":"분석"}}],"reply":"넘겼다"}' > "$PORCHR_FAKE_SCRIPT_DIR/flowui.g0.0.json"
 printf '%s' '{"reply":"보고를 받았다"}' > "$PORCHR_FAKE_SCRIPT_DIR/flowui.g1.0.json"
 printf '%s' '{"reply":"리서치를 시작한다"}' > "$PORCHR_FAKE_SCRIPT_DIR/flowui.g2.0.json"
 step_of() { python3 -I - "$PORCHR_STATE_DIR/flows" "$1" <<'PY'
@@ -1869,13 +1870,22 @@ keys C-k; sleep 0.2; keys C-j; sleep 0.2; keys i; text "분석 보고: 사용자
 keys Space; text "ah"; wait_for "┌ 흐름 넘기기" || fail "Space ah: 사용자가 직접 넘기기 확인 창"
 has "입력창의 글(1줄)을 보고로 넘긴다" || fail "입력창의 글이 보고"
 keys y
-wait_for '── 흐름: 단계 3 "리서치" · 앞 단계(2 "분석")는 세션 '"${FL2:0:8}"'에 있다 (Enter) ──' || fail "사용자가 넘기면 쉬던 단계는 바로 다음 단계로 (따라간다)"
+wait_for '── 흐름: 단계 3 "단계 3" · 앞 단계(2 "분석")는 세션 '"${FL2:0:8}"'에 있다 (Enter) ──' || fail "사용자가 넘기면 쉬던 단계는 바로 다음 단계로 (따라간다)"
 wait_for '⇤ 단계 2 "분석"의 보고 (사용자가 넘겼다)' || fail "사용자가 넘긴 보고 줄"
 has "^  분석 보고: 사용자가 쓴 것" || fail "입력창의 글 그대로 보고"
 wait_for "리서치를 시작한다" || fail "셋째 단계 첫 턴"
 FL3="$(step_of 3)"; [ -n "$FL3" ] || fail "셋째 단계 세션"
 [ "$(cat "$(dirname "$(grep -l "\"$FL3\"" "$PORCHR_STATE_DIR"/flows/*/flow.json)")/02-분석.md")" = "분석 보고: 사용자가 쓴 것" ] || fail "보고 파일은 입력창의 글 그대로"
 pass "흐름: Space ah로 사용자가 직접 넘기기 (입력창의 글이 보고, 다음 단계로 따라간다)"
+keys Space; text "af"; wait_for "┌ 흐름 · .* · 단계 3개 " || fail "Space af: 흐름 보기 (셋째 단계)"
+has "Ctrl+E 흐름 끝내기" || fail "흐름 보기 안내 줄에 끝내기 키"
+keys C-e; wait_for "단계 3개 · 끝남" || fail "Ctrl+E로 흐름을 끝내면 제목에 끝 표시"
+has "③ 단계 3 *흐름 끝" || fail "끝난 흐름의 마지막 단계 줄"
+[ -n "$(grep -l '"endedTs"' "$PORCHR_STATE_DIR"/flows/*/flow.json)" ] || fail "흐름 파일에 끝난 시각"
+keys C-e; wait_for "③ 단계 3 *진행 중" || fail "다시 Ctrl+E로 다시 연다"
+has "단계 3개 · 끝남" && fail "다시 열면 끝 표시가 없다"
+keys Escape; sleep 0.2
+pass "흐름: 흐름 보기 Ctrl+E로 흐름을 끝내고(제목·마지막 단계 줄·흐름 파일) 다시 연다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 unset PORCHR_FAKE_SCRIPT_DIR
