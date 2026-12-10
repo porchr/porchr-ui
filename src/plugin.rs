@@ -7678,6 +7678,42 @@ error('x')
         assert!(!st.hide_tools, "기본은 꺼짐");
     }
 
+    /// buffer 목록 옵션 (porchr#46): 기본은 replace·sub 넣지 않기, 세션을 바꿔 다시 시작해도 옵션대로. welcome 상태의 state()·status()는 세션
+    /// id가 nil, welcome 꾸미기 고리
+    #[test]
+    fn buffer_options_and_welcome_reads() {
+        let mut h = plugin_src("porchr.mode.define('n', {})").unwrap();
+        let mut st = state();
+        h.start(&mut st);
+        assert!(!st.buffer_follow_append && !st.buffer_subs);
+        assert_eq!(h.lua.load("return porchr.opt.buffer_follow").eval::<String>().unwrap(), "replace");
+        let mut h = plugin_src("porchr.opt.buffer_follow = 'append' porchr.opt.buffer_subs = true porchr.mode.define('n', {})").unwrap();
+        let mut st = state();
+        h.start(&mut st);
+        assert!(st.buffer_follow_append && st.buffer_subs);
+        h.start(&mut st);
+        assert!(st.buffer_follow_append && st.buffer_subs, "다시 시작해도");
+        // welcome 상태: 세션 id는 nil, 대화 자리에 welcome 고리의 줄
+        let mut h = plugin_src(
+            r#"porchr.mode.define('n', {})
+            porchr.transcript.decorate("welcome", function(ctx) return { { { "환영 글", "Info" } }, "폴더 " .. ctx.launch_cwd } end)"#,
+        )
+        .unwrap();
+        let mut w = UiState::new(String::new(), "/w".into(), None);
+        w.launch_cwd = Some("/w/proj".into());
+        h.start(&mut w);
+        h.fire_ui(&mut w, TEST_SCREEN);
+        h.push_state(&w);
+        let got: Vec<String> = h
+            .lua
+            .load("return { tostring(porchr.state().session_id), tostring(porchr.status().session_id), tostring(porchr.tabs()[1].session_id), porchr.tabs()[1].windows[1].kind }")
+            .eval()
+            .unwrap();
+        assert_eq!(got, vec!["nil", "nil", "nil", "welcome"]);
+        let out = crate::view::screen(&mut w, 80, 20);
+        assert!(out.contains("환영 글") && out.contains("폴더 /w/proj"), "{out}");
+    }
+
     /// 다시 읽기 (main.rs `reload_plugins`): `porchr.reload()`는 다시 읽기 일, 새 호스트로 바꾸면 옛 Lua 창·모드·안내 키가 남지 않고
     /// 콜백 번호는 이어 센다
     #[test]
