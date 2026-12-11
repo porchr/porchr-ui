@@ -174,7 +174,7 @@ impl UiState {
         let remembered = self.tab.focus.take();
         let focus = want.or(remembered).unwrap_or(WinName::INPUT);
         if self.tab.session != self.session_id {
-            self.entering_tab = !self.tab.session.is_empty();
+            self.entering_tab = Some(self.tab.session.clone()).filter(|s| !s.is_empty());
             return Some(Effect::AttachSession { id: self.tab.session.clone(), focus: Some(focus) });
         }
         // 같은 세션: 붙지 않고 포커스만 (그 창이 없으면 그 탭의 지금 window)
@@ -366,7 +366,7 @@ mod tests {
         let mut s = s;
         let e = s.handle(Action::TabNext);
         assert!(matches!(&e, Some(Effect::AttachSession { id, .. }) if id == "s3"), "{e:?}");
-        assert!(s.entering_tab, "붙지 못하면 app.rs가 이 탭에서 그 세션을 뺀다");
+        assert_eq!(s.entering_tab.as_deref(), Some("s3"), "붙지 못하면 app.rs가 이 탭에서 그 세션을 뺀다");
         assert!(!s.tab.list.contains(&Buf::Session("s2".into())));
         // 세션 목록에 없는 세션만 남은 탭은 welcome
         let mut s = attach(s, e);
@@ -375,7 +375,7 @@ mod tests {
         let mut s = s;
         let e = s.handle(Action::TabNext);
         assert!(matches!(&e, Some(Effect::AttachSession { id, .. }) if id.is_empty()), "{e:?}");
-        assert!(!s.entering_tab, "welcome으로 가는 것은 실패하지 않는다");
+        assert!(s.entering_tab.is_none(), "welcome으로 가는 것은 실패하지 않는다");
     }
 
     #[test]

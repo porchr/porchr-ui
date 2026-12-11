@@ -1477,7 +1477,7 @@ impl App {
             Effect::AttachSession { id, focus } => {
                 let cur = self.state.session_id.clone();
                 // 탭을 바꾸며 붙는다 (tabs.rs): 탭은 이미 새 탭이라, 붙지 못하면 앞 탭의 세션을 넣지 않고 이 탭에서 그 세션을 뺀다
-                let entering = std::mem::take(&mut self.state.entering_tab);
+                let entering = self.state.entering_tab.take().is_some_and(|s| s == id);
                 // 지우는 중인 세션으로는 가지 않는다 (SwitchSession과 같다): 탭은 지금 세션으로 되돌린다
                 if let Some(i) = self.state.sessions.get(&id).filter(|i| i.deleting) {
                     self.state.notify(t!("app.switch_deleting", name = crate::sessions::label(i)));
