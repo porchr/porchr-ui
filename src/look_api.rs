@@ -186,7 +186,7 @@ mod tests {
             let f: Vec<&str> = l.split('\t').collect();
             assert_eq!(crate::icons::glyph_in("nerd", f[0]), Some(f[2]), "{}", f[0]);
         }
-        assert_eq!(snap.lines().count(), 44);
+        assert_eq!(snap.lines().count(), 38);
     }
 
     #[test]

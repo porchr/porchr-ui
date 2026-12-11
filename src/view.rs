@@ -35,15 +35,13 @@ const TRANSCRIPT_GAP_MIN_HEIGHT: u16 = 6;
 const TRANSCRIPT_PAD_MIN_ROWS: u16 = 3;
 /// 진행 줄 위에 빈 줄을 두는 대화 창 높이 (진행 줄 포함, 이 높이 이하면 빈 줄 없이)
 const AGENT_LINE_GAP_MIN_HEIGHT: u16 = 4;
-/// porchr 맥락 보드 MCP 도구 이름의 앞 (대화 창에서 한 줄로 그린다)
-const BOARD_TOOL_PREFIX: &str = "mcp__porchr__board_";
 
 /// 입력창의 scrolloff: 보이는 줄이 적으면 줄인다 (커서가 가운데보다 안쪽에 묶이지 않게)
 pub fn input_scrolloff(rows: usize) -> usize {
     INPUT_SCROLLOFF.min(rows.saturating_sub(1) / 2)
 }
 
-/// 화면: [세션 트리 | 대화(+맨 아래 에이전트 줄) / 답 창 / 입력창 / 머리줄 / 바닥 안내 줄 | 맥락 보드].
+/// 화면: [세션 트리 | 대화(+맨 아래 에이전트 줄) / 답 창 / 입력창 / 머리줄 / 바닥 안내 줄].
 /// 머리줄은 입력창 아래에 둔다. 입력창 + 머리줄은 화면 세로의 50%까지 자란다. 플러그인 상태줄은 없다
 pub fn draw(f: &mut Frame, s: &mut UiState) {
     // 그리기 전 고리(on_ui 효과)가 탭 모델만 바꿨어도 lead session window의 보기를 맞춘다 (porchr#51)
@@ -563,7 +561,7 @@ pub(crate) fn builtin_layout(s: &UiState, screen: Rect) -> crate::layout::Node {
             .max(Pct(INPUT_AREA_MAX_PERCENT as u16)),
     );
     col.push(Node::win(W::FOOTER).size(Cells(1)));
-    // 세션 트리·맥락 보드는 화면 플러그인이 배치 함수로 놓는다: 내장 기본 배치에는 없다
+    // 세션 트리는 화면 플러그인이 배치 함수로 놓는다: 내장 기본 배치에는 없다
     let _ = screen;
     Node::row(vec![Node::col(col).min(Cells(40))])
 }
@@ -642,7 +640,7 @@ impl crate::layout::Query for BuiltinWins<'_> {
         if self.s.focus == w {
             return true;
         }
-        // 떠 있는 Lua 창(더하기·고르기 창)에 있으면 그 창을 연 곳(바로 앞 포커스)도 보인다: 떠 있는 보드에서 연 더하기 창
+        // 떠 있는 Lua 창(고르기 창)에 있으면 그 창을 연 곳(바로 앞 포커스)도 보인다: 떠 있는 트리에서 연 고르기 창
         let over = self.s.panels.borrow().win(self.s.focus).is_some_and(|x| x.cfg.float.is_some());
         over && self.s.wins.recent_first().find(|n| *n != self.s.focus) == Some(w)
     }
@@ -780,7 +778,7 @@ pub(crate) fn split_placed(s: &UiState, placed: &mut Vec<crate::layout::Placed>)
 fn draw_frame(f: &mut Frame, s: &mut UiState) {
     use crate::wins::WinName as W;
     let full = f.area();
-    // 화면 크기는 배치 전에 (좁으면 떠 있는 트리·보드: `tree_floating`·`board_floating`이 이 폭을 본다)
+    // 화면 크기는 배치 전에 (좁으면 떠 있는 트리: `tree_floating`이 이 폭을 본다)
     s.wins.screen = full;
     s.wins.note_focus(s.focus);
     // 바탕 (테마의 Normal에 바탕색이 있으면 화면 전체를 칠한다. terminal은 아무것도 안 한다)
@@ -956,7 +954,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
             .collect();
         stamp_backgrounds(f, s, full, &docked_wins, &overlays);
     }
-    // 떠 있는 창: 트리(좁을 때, 왼쪽) → 보드(좁을 때, 오른쪽) → 플러그인의 떠 있는 창(자동완성 메뉴·which-key·목록 창, zindex 차례) → 고르기 창(가운데)
+    // 떠 있는 창: 트리(좁을 때, 왼쪽) → 플러그인의 떠 있는 창(자동완성 메뉴·which-key·목록 창, zindex 차례) → 고르기 창(가운데)
     // → 맨 위 층(알림) → 확인 창
     for p in placed.iter().filter(|p| p.floating) {
         clear_rect(f, full, p.rect);
@@ -991,7 +989,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     s.ask_gate.borrow_mut().note_visible(if plugin_shows { front.as_deref() } else { None });
     let replaying = s.transcript.last_seq < s.replay_seq;
     let minimal = front.is_some() && !plugin_shows && s.ask.is_some() && (lua_ask.is_none() || !replaying);
-    // 마우스가 누를 창 (그린 차례: 붙은 창 → 떠 있는 트리·보드 → 떠 있는 Lua 창. 처음 실행 창·확인 창·찾기 줄이 떠 있으면 마우스를 받지 않는다)
+    // 마우스가 누를 창 (그린 차례: 붙은 창 → 떠 있는 트리 → 떠 있는 Lua 창. 처음 실행 창·확인 창·찾기 줄이 떠 있으면 마우스를 받지 않는다)
     let mut mouse_wins: Vec<(W, Rect)> = placed.iter().filter(|p| !p.floating && p.rect.area() > 0 && !skip(p.name)).map(|p| (p.name, p.rect)).collect();
     mouse_wins.extend(placed.iter().filter(|p| p.floating && p.rect.area() > 0 && !skip(p.name)).map(|p| (p.name, p.rect)));
     mouse_wins.extend(floats.iter().copied().filter(|(n, _)| !skip(*n)));
@@ -2143,7 +2141,7 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
         }
         top = top.min(max_scroll);
     } else if let Some(&(start, _)) = s.peek.and_then(|i| ranges.get(i)) {
-        // 보드의 미리 보기: 그 블록이 위쪽에 보이게 (앞 몇 줄을 남긴다). 입력창으로 가도 남는다
+        // 미리 보기(`porchr.transcript.peek`): 그 블록이 위쪽에 보이게 (앞 몇 줄을 남긴다). 입력창으로 가도 남는다
         top = start.saturating_sub(input_scrolloff(h)).min(max_scroll);
     } else if s.body_follow {
         // 입력 중에는 맨 아래(새 글)를 보여 준다
@@ -2255,7 +2253,7 @@ fn draw_session_win(f: &mut Frame, s: &mut UiState, name: WinName, rect: Rect, t
     }
     s.with_session(&session, |s| {
         s.with_session_view(id, |s| {
-            // 그리는 동안 포커스를 그 window 이름으로 (포커스 모양·글자 커서·보드 미리 보기는 lead 것)
+            // 그리는 동안 포커스를 그 window 이름으로 (포커스 모양·글자 커서·미리 보기는 lead 것)
             let focus = std::mem::replace(&mut s.focus, name);
             let peek = s.peek.take();
             let was = s.use_body(WinName::TRANSCRIPT);
@@ -3130,17 +3128,14 @@ struct SummaryFacts<'a> {
     diff: Option<&'a str>,
 }
 
-/// 접힌 도구 블록의 요약 줄 (`tool_summary`): 고리가 돌려준 줄들, 없으면 None (엔진 기본 줄). 보드 도구는 `facts`가 None (실패면 오류 첫 줄)
-fn tool_summary(cx: &Cx, t: &ToolItem, facts: Option<SummaryFacts>, default: &[Vec<(&str, Option<&str>)>], cut: &[usize], width: usize) -> Option<Vec<ScreenRow>> {
+/// 접힌 도구 블록의 요약 줄 (`tool_summary`): 고리가 돌려준 줄들, 없으면 None (엔진 기본 줄)
+fn tool_summary(cx: &Cx, t: &ToolItem, f: SummaryFacts, default: &[Vec<(&str, Option<&str>)>], cut: &[usize], width: usize) -> Option<Vec<ScreenRow>> {
     let ctx = || {
-        let board = facts.is_none();
-        let f = facts.unwrap_or(SummaryFacts { first: t.output.as_deref().and_then(first_line).filter(|_| t.status == ToolCallStatus::Failed), image: None, sub: None, diff: None });
         serde_json::json!({
             "status": tool_status_name(t.status),
             "tool_name": t.name,
             "tool_kind": icons::tool_kind_name(t.kind),
             "title": t.title,
-            "board": board,
             "first": f.first,
             "image": f.image.map(|i| serde_json::json!({ "mime": i.mime, "bytes": i.bytes, "width": i.size.map(|s| s.0), "height": i.size.map(|s| s.1) })),
             "subagent": f.sub.map(|(name, (tools, texts))| serde_json::json!({ "name": name, "tools": tools, "texts": texts })),
@@ -3257,24 +3252,6 @@ fn subagent_name(t: &ToolItem) -> Option<&str> {
 fn tool_lines(t: &ToolItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
     let cwd = cx.cwd;
     let head = tool_marker(t, cx, width);
-    let failed_first = || t.output.as_deref().and_then(first_line).filter(|_| t.status == ToolCallStatus::Failed);
-    // porchr 맥락 보드 도구 (`보드 + 결정: …`, 코어가 붙인 제목): 접혀 있으면 결과 줄 없이 한 줄 (실패면 오류 첫 줄). 펴면 다른 도구처럼
-    if t.collapsed && t.name.as_deref().is_some_and(|n| n.starts_with(BOARD_TOOL_PREFIX)) {
-        let mut v = head_rows(head, &t.title, width, hl(Hl::BoardTool));
-        let mut default: Vec<Vec<(&str, Option<&str>)>> = vec![];
-        if let Some(first) = failed_first() {
-            default.push(vec![("  → ", Some(Hl::ToolOutput.name())), (first, Some(Hl::ToolFailed.name()))]);
-        }
-        let cut: Vec<usize> = (1..=default.len()).collect();
-        if let Some(rows) = tool_summary(cx, t, None, &default, &cut, width) {
-            v.extend(rows);
-            return v;
-        }
-        if let Some(first) = failed_first() {
-            v.extend(prefixed_rows("  → ", &truncate(first, width.saturating_sub(4)), width, hl(Hl::ToolOutput), hl(Hl::ToolFailed)));
-        }
-        return v;
-    }
     let tv = ToolView { name: t.name.as_deref(), kind: t.kind, raw_input: t.raw_input.as_ref(), diffs: &t.diffs };
     let mut v = head_rows(head, &shorten(&t.title, cwd), width, hl(Hl::ToolTitle));
     let out = hl(Hl::ToolOutput);
@@ -3318,7 +3295,7 @@ fn tool_lines(t: &ToolItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
             default.push(vec![("  ", None), (sh.as_str(), Some(Hl::Dim.name()))]);
         }
         let facts = SummaryFacts { first, image, sub: (!t.children.is_empty()).then(|| (subagent_name(t), sub_counts())), diff: diff.as_deref() };
-        if let Some(rows) = tool_summary(cx, t, Some(facts), &default, &cut, width) {
+        if let Some(rows) = tool_summary(cx, t, facts, &default, &cut, width) {
             v.extend(session_target_rows(&targets, width, cx));
             v.extend(rows);
             return v;
@@ -4543,7 +4520,7 @@ pub(crate) mod tests {
         assert!(mid.contains("│위"), "zindex가 큰 창이 위: {mid}");
     }
 
-    /// 여러 줄 글 받는 줄만 있는 떠 있는 창 (보드 더하기·고치기 창): 글 칸 폭으로 감고, 높이는 감은 줄 수(`max_height`까지),
+    /// 여러 줄 글 받는 줄만 있는 떠 있는 창: 글 칸 폭으로 감고, 높이는 감은 줄 수(`max_height`까지),
     /// 커서 줄이 보이게 넘기고, 첫 글 줄 다음 줄들은 `body_hl`. 가운데 위쪽(`upper`)은 남는 칸의 1/3
     #[test]
     fn lua_multiline_prompt_wraps_scrolls_and_styles_the_body() {
@@ -5720,7 +5697,6 @@ pub(crate) mod tests {
             cwd: CWD.into(),
             title: None,
             parent_tool_call_id: None,
-            board_item_id: None,
             snippet: snippet.into(),
             matches: vec![porchr_proto::rpc::SearchSpan { start, end: start + word.chars().count() }],
         }
@@ -5791,13 +5767,7 @@ pub(crate) mod tests {
         let mut s = normal_drawn("multiturn");
         let last = s.transcript.last_seq;
         assert_eq!(s.goto_hit(&search_hit(Some(last + 5), "바나나", "바나나")), HitOutcome::NotYet, "아직 오지 않은 seq");
-        let mut board = search_hit(None, "코끼리 먹이 사기", "먹이");
-        board.kind = porchr_proto::rpc::SearchKind::Board;
-        board.board_item_id = Some("b1".into());
-        assert_eq!(s.goto_hit(&board), HitOutcome::Board("b1".into()), "원래 메시지가 없는 보드 항목");
-        board.seq = Some(s.transcript.seqs[0]);
-        assert_eq!(s.goto_hit(&board), HitOutcome::Done, "원래 메시지가 있으면 그 메시지로");
-        assert!(matches!(s.goto_hit(&search_hit(None, "x", "x")), HitOutcome::Missing(_)), "seq도 보드 항목도 없다");
+        assert!(matches!(s.goto_hit(&search_hit(None, "x", "x")), HitOutcome::Missing(_)), "seq가 없다");
         // 블록 안에 그 말이 보이지 않으면 블록 처음 (다른 블록으로 넘어가지 않는다)
         let first_agent = s.transcript.items.iter().position(|i| matches!(i, Item::Agent { .. })).unwrap();
         assert_eq!(s.goto_hit(&search_hit(Some(s.transcript.seqs[first_agent]), "없는말", "없는말")), HitOutcome::Done);
@@ -5864,36 +5834,6 @@ pub(crate) mod tests {
         v.pending_hit = Some(other);
         let w = v.for_session(&crate::sessions::tests::info("dddddddd-4", SessionState::Idle, 2, 2));
         assert_eq!(w.pending_hit, None);
-    }
-
-    #[test]
-    fn enter_on_a_board_item_without_a_message_opens_the_board_on_it() {
-        use crate::board::tests::item;
-        use porchr_proto::{Board, BoardKind};
-        let mut s = normal_drawn("multiturn");
-        let mut hit = search_hit(None, "코끼리 먹이 사기", "먹이");
-        hit.kind = porchr_proto::rpc::SearchKind::Board;
-        hit.board_item_id = Some("b2".into());
-        // 보드를 읽지 못한 세션: 기다리지 않고 알리고 그만둔다 (나중에 보드가 생겨 포커스를 빼앗지 않게)
-        s.board_err = Some("board.md를 읽지 못했다".into());
-        s.pending_hit = Some(hit.clone());
-        s.try_pending_hit();
-        assert_eq!(s.pending_hit, None, "기다리지 않는다");
-        assert!(s.live_notices(1)[0].contains("보드를 읽지 못해") && s.live_notices(1)[0].contains("board.md를 읽지 못했다"), "{:?}", s.live_notices(1));
-        assert_ne!(s.focus, WinName::BOARD);
-        s.board_err = None;
-        s.pending_hit = Some(hit.clone());
-        s.set_board(Board { items: vec![item("b1", BoardKind::Decision, "결정", false, None), item("b2", BoardKind::Todo, "코끼리 먹이 사기", false, None)], ..Default::default() });
-        s.try_pending_hit();
-        assert_eq!(s.pending_hit, None);
-        // 보드 창은 화면 플러그인: 그 플러그인의 board.show를 부른다 (보드가 열리고 그 항목에 커서: code_board_tests.rs)
-        assert_eq!(s.component_calls.last().map(|(n, a, q)| (n.as_str(), a["id"].as_str(), *q)), Some(("board.show", Some("b2"), false)), "보드 창으로");
-        // 그 뒤에 지운 항목
-        hit.board_item_id = Some("b9".into());
-        s.pending_hit = Some(hit);
-        s.try_pending_hit();
-        assert_eq!(s.pending_hit, None);
-        assert!(s.live_notices(1)[0].contains("보드에 그 항목이 없다"), "{:?}", s.live_notices(1));
     }
 
     #[test]
@@ -6597,7 +6537,7 @@ pub(crate) mod tests {
         s.transcript.status.background_tasks = vec![bg_task("t1", "local_bash", None, "서버", Some("b"), None)];
         let scr = screen(&mut s, 80, 30);
         assert!(scr.contains("읽기 둘") && scr.contains("⋯ 도구 1 숨김") && !scr.contains("읽기 하나"), "{scr}");
-        // 보드의 원래 메시지 등으로 숨긴 블록에 가면 그 블록만 보인다
+        // 세션 찾기 결과 등으로 숨긴 블록에 가면 그 블록만 보인다
         s.transcript.status.background_tasks.clear();
         s.reveal_block(6);
         assert!(screen(&mut s, 80, 30).contains("마지막 읽기"));
@@ -6769,7 +6709,7 @@ pub(crate) mod tests {
             assert_eq!(s.focus, WinName::TRANSCRIPT, "그 위는 대화 창");
             assert!(matches!(s.handle(Action::WindowUp), Some(crate::state::Effect::TmuxPane('U'))), "가장자리면 tmux");
         }
-        // 보드가 열린 낮은 화면의 창 이동은 화면 플러그인 시험 (트리 code_tree_tests.rs, 보드 code_board_tests.rs)
+        // 트리가 열린 낮은 화면의 창 이동은 화면 플러그인 시험 (code_tree_tests.rs)
     }
 
     /// 아주 낮고 좁은 화면에서도 버퍼 밖을 그리지 않는다 (고정 크기·입력창 3줄이 화면보다 크면 자리를 화면 안으로 자른다)
@@ -6813,7 +6753,7 @@ pub(crate) mod tests {
 
     #[test]
     fn transcript_padding_top_moves_only_transcript() {
-        // porchr-ui#1 `porchr.opt.transcript_padding_top`: 대화 창만 위에서 내린다 (트리·보드는 그대로 위 끝까지: code_tree_tests.rs·code_board_tests.rs)
+        // porchr-ui#1 `porchr.opt.transcript_padding_top`: 대화 창만 위에서 내린다 (트리는 그대로 위 끝까지: code_tree_tests.rs)
         porchr_client::lang::pin(porchr_proto::Lang::Ko);
         let (w, h) = (160u16, 24u16);
         let mut s = state_with("multiturn", false);
@@ -6866,33 +6806,9 @@ pub(crate) mod tests {
         assert_eq!(s.body_view().height, tiny_h, "대화 창이 3줄도 안 되면 여백 없음");
     }
 
-    /// 대화의 보드 도구 호출은 결과 줄 없이 한 줄 (펴면 다른 도구처럼). 보드 창은 화면 플러그인 시험 (code_board_tests.rs)
+    /// 플러그인 `porchr.transcript.jump`·`peek` 뒤 입력창으로 가서 써도 대화 창이 그 메시지에 남는다
     #[test]
-    fn board_tool_call_is_one_line() {
-        porchr_client::lang::pin(porchr_proto::Lang::Ko);
-        use porchr_proto::{ToolCall, ToolCallStatus};
-        let mut s = state_with("multiturn", false);
-        let tc = ToolCall {
-            tool_call_id: "toolu_b".into(),
-            title: "보드 + 결정: 시험은 pytest로".into(),
-            name: Some("mcp__porchr__board_add".into()),
-            kind: None,
-            status: Some(ToolCallStatus::Completed),
-            content: vec![porchr_proto::ToolCallContent::Content { content: porchr_proto::ContentBlock::text("더했다: b1 (decision)") }],
-            locations: vec![],
-            raw_input: None,
-            raw_output: None,
-            meta: None,
-        };
-        push(&mut s, EventBody::ToolCall(tc));
-        let scr = screen(&mut s, 100, 40);
-        assert!(scr.contains("✓ 보드 + 결정: 시험은 pytest로"), "{scr}");
-        assert!(!scr.contains("더했다: b1"), "결과 줄이 없다\n{scr}");
-    }
-
-    /// 보드 창의 Enter·p (플러그인 `porchr.transcript.jump`·`peek`) 뒤 입력창으로 가서 써도 대화 창이 그 메시지에 남는다
-    #[test]
-    fn board_jump_or_preview_keeps_the_view_while_typing() {
+    fn transcript_jump_or_peek_keeps_the_view_while_typing() {
         use crate::keymap::Action;
         let mut s = state_with("multiturn", false);
         let seq = s.transcript.seqs[0];
@@ -6903,9 +6819,9 @@ pub(crate) mod tests {
         s.transcript_peek(seq);
         assert!(screen(&mut s, 140, 12).contains(&format!("▌ {first}")));
         s.set_focus(WinName::INPUT);
-        s.input.insert_str("보드를 보며 쓰는 중");
+        s.input.insert_str("미리 보며 쓰는 중");
         let scr = screen(&mut s, 140, 12);
-        assert!(scr.contains(&format!("▌ {first}")) && scr.contains("보드를 보며 쓰는 중"), "입력창으로 가도 미리 본 블록에 남는다\n{scr}");
+        assert!(scr.contains(&format!("▌ {first}")) && scr.contains("미리 보며 쓰는 중"), "입력창으로 가도 미리 본 블록에 남는다\n{scr}");
         // 대화 창에 들어가면 그 블록으로 (미리 보기는 끝)
         s.set_focus(WinName::TRANSCRIPT);
         assert_eq!((s.selected, s.peek), (0, None));

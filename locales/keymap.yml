@@ -12,9 +12,6 @@ keymap.win_permission:
 keymap.win_tree:
   en: "Tree"
   ko: "트리"
-keymap.win_board:
-  en: "Context board"
-  ko: "맥락 보드"
 keymap.win_canvas:
   en: "Canvas"
   ko: "canvas"
@@ -204,33 +201,6 @@ keymap.tree_scope:
 keymap.tree_scope_main:
   en: "Current main only ↔ back"
   ko: "지금 main만 ↔ 되돌리기"
-keymap.board_toggle:
-  en: "Context board"
-  ko: "맥락 보드"
-keymap.board_down:
-  en: "Down"
-  ko: "아래"
-keymap.board_up:
-  en: "Up"
-  ko: "위"
-keymap.board_first:
-  en: "Top"
-  ko: "맨 위"
-keymap.board_last:
-  en: "Bottom"
-  ko: "맨 아래"
-keymap.board_open:
-  en: "Go to original message · toggle section"
-  ko: "원래 메시지로 · 칸 접기/펴기"
-keymap.board_delete:
-  en: "Delete"
-  ko: "지우기"
-keymap.board_half_down:
-  en: "Half page down"
-  ko: "반 화면 아래"
-keymap.board_half_up:
-  en: "Half page up"
-  ko: "반 화면 위"
 keymap.session_delete:
   en: "Delete session"
   ko: "세션 지우기"

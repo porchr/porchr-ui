@@ -4,7 +4,7 @@
 //! - 확인 창: 되돌리기 어려운 일(세션 지우기) 앞에서 묻는다. `y`·Enter 예, `n`·Esc·`q` 아니오. 그리기는 화면 플러그인(이름이 confirm인
 //!   Lua 창, confirm_api.rs)이 맡고, 맡아 보이는 창이 없으면 엔진의 최소판 (view.rs)
 //!
-//! 목록 창(키맵 목록·지난 알림·테마 고르기·보드 가져오기·흐름 보기·세션 정보·구독 사용량)은 엔진에 없다: 화면 플러그인이
+//! 목록 창(키맵 목록·지난 알림·테마 고르기·흐름 보기·세션 정보·구독 사용량)은 엔진에 없다: 화면 플러그인이
 //! `porchr.ui.select` 위에 그리고, 무엇이 있나는 lists_api.rs가 읽어 준다
 
 use crate::state::Effect;
@@ -15,7 +15,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 pub struct Confirm {
     /// 띄울 때 엔진이 붙이는 번호 (`porchr.confirm.get().id`): 맡기·답이 지금 확인 창 것인지 가린다. 0이면 아직 띄우지 않았다
     pub id: u64,
-    /// 어떤 확인 창인가: "delete" | "board_item" | "board_section" | "flow_handoff" | "adopt_open" | "prompt_open"
+    /// 어떤 확인 창인가: "delete" | "flow_handoff" | "adopt_open" | "prompt_open"
     pub kind: &'static str,
     pub title: String,
     pub lines: Vec<String>,

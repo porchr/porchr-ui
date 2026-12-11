@@ -246,10 +246,9 @@ fn confirms_not_opened_by_a_key_settle_like_the_answer_pane() {
     }
 }
 
-/// 떠 있던 확인 창을 다른 확인 창이 바꾸면, 앞 확인 창을 연 동작의 콜백은 "하지 않았다"로. 확인 창을 띄우지 못한 동작의 콜백은 떠 있던 다른 확인
-/// 창에 붙지 않는다
+/// 떠 있던 확인 창을 다른 확인 창이 바꾸면, 앞 확인 창을 연 동작의 콜백은 "하지 않았다"로
 #[test]
-fn replaced_or_unopened_confirms_resolve_their_callbacks() {
+fn replaced_confirms_resolve_their_callbacks() {
     let (mut l, mut st) = host("claim");
     let h = &mut l.host;
     h.lua.load(r#"porchr.action("session.delete", { ids = { "s-1" } }, function(ok, v) seen = tostring(ok) .. ":" .. tostring(v) end)"#).exec().unwrap();
@@ -259,11 +258,7 @@ fn replaced_or_unopened_confirms_resolve_their_callbacks() {
     st.prompt_conflict("글".into(), "열려 있다".into());
     let e = h.drain(&mut st);
     assert!(matches!(e.as_slice(), [Effect::PluginCallback { ok: false, .. }]), "{e:?}");
-    // 없는 보드 항목 지우기: 확인 창을 띄우지 못했다. 떠 있는 보내기 충돌 창에 콜백을 붙이지 않는다
-    h.lua.load(r#"porchr.action("board.item.remove", { id = "없는-항목" }, function(ok) gone = ok end)"#).exec().unwrap();
-    let e = h.drain(&mut st);
-    assert!(matches!(e.as_slice(), [Effect::PluginCallback { ok: false, .. }]), "{e:?}");
-    assert!(st.confirm.as_ref().is_some_and(|c| c.kind == "prompt_open" && c.cb.is_none()), "충돌 창은 그대로, 콜백 없음");
+    assert!(st.confirm.as_ref().is_some_and(|c| c.kind == "prompt_open" && c.cb.is_none()), "충돌 창은 콜백 없이");
 }
 
 /// 맨 위 층(zindex 200 이상)의 창은 보이는 답 창을 가리지 않고 (겹치면 그동안 그리지 않는다), 확인 창은 그 위에 그린다

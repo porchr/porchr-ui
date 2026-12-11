@@ -42,8 +42,6 @@ pub enum HitOutcome {
     Done,
     /// 그 seq의 이벤트가 아직 오지 않았다
     NotYet,
-    /// 원래 메시지가 없는 보드 항목 (이 id)
-    Board(String),
     /// 갈 곳을 찾지 못했다 (알릴 말)
     Missing(String),
 }
@@ -61,10 +59,7 @@ impl UiState {
     /// (펴야 보이면 펴서 둔다, 서브에이전트 안쪽이면 부모 블록), 찾은 말을 `/` 찾는 글로 둔다. 뛰기 전 자리는 마크 `'`
     pub(crate) fn goto_hit(&mut self, hit: &porchr_proto::rpc::SearchHit) -> HitOutcome {
         let Some(seq) = hit.seq else {
-            return match &hit.board_item_id {
-                Some(id) => HitOutcome::Board(id.clone()),
-                None => HitOutcome::Missing(t!("jump.no_message").into()),
-            };
+            return HitOutcome::Missing(t!("jump.no_message").into());
         };
         if seq > self.transcript.last_seq {
             return HitOutcome::NotYet;

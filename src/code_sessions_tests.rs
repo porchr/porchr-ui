@@ -336,7 +336,6 @@ fn hit(session: &str, seq: Option<u64>, kind: SearchKind, snippet: &str, start: 
         cwd: "/w".into(),
         title: Some("코어가 아는 이름".into()),
         parent_tool_call_id: None,
-        board_item_id: None,
         snippet: snippet.into(),
         matches: vec![SearchSpan { start, end }],
     }
@@ -387,19 +386,18 @@ fn session_search_window_rows_scope_and_states() {
     assert!(scr.contains("┌ 세션 찾기 · 모든 세션 "), "제목에 범위: {scr}");
     assert!(scr.contains("│ 찾기 › "), "위에 입력 줄: {scr}");
     assert!(scr.contains("찾을 말을 친다"), "아직 묻지 않았으면 안내: {scr}");
-    t.press("보드");
+    t.press("화면");
     assert!(asked(&t.effects).is_none(), "치는 동안은 묻지 않는다");
     assert!(t.frame().contains("찾는 중…"));
     let e = pause(&mut t);
     let (id, q, cwd) = asked(&e).expect("멈추면 묻는다");
-    assert_eq!((q.as_str(), cwd), ("보드", None), "처음은 모든 세션");
-    let mut sub = hit("bbbbbbbb-2", Some(9), SearchKind::Tool, "Bash for f in 보드", 14, 16);
+    assert_eq!((q.as_str(), cwd), ("화면", None), "처음은 모든 세션");
+    let mut sub = hit("bbbbbbbb-2", Some(9), SearchKind::Tool, "Bash for f in 화면", 14, 16);
     sub.parent_tool_call_id = Some("toolu_1".into());
-    let mut board = hit("zzzzzzzz-9", None, SearchKind::Board, "보드 칸을 늘린다", 0, 2);
-    board.board_item_id = Some("b1".into());
-    board.title = None;
-    let long = format!("…{}보드{}…", "가".repeat(30), "나".repeat(60));
-    let hits = vec![hit("s1", Some(3), SearchKind::User, "보드를 오른쪽 창에", 0, 2), sub, board, hit("cccccccc-3", Some(5), SearchKind::Ask, &long, 31, 33)];
+    let mut other = hit("zzzzzzzz-9", Some(7), SearchKind::Output, "화면 칸을 늘린다", 0, 2);
+    other.title = None;
+    let long = format!("…{}화면{}…", "가".repeat(30), "나".repeat(60));
+    let hits = vec![hit("s1", Some(3), SearchKind::User, "화면를 오른쪽 창에", 0, 2), sub, other, hit("cccccccc-3", Some(5), SearchKind::Ask, &long, 31, 33)];
     answer(&mut t, id, Ok(SearchResult { hits, more: true, indexing: true }));
     let scr = t.frame();
     for line in scr.lines() {
@@ -407,15 +405,15 @@ fn session_search_window_rows_scope_and_states() {
     }
     let when = crate::search_all::local_time(1_793_000_000_000);
     let row = |needle: &str| scr.lines().find(|l| l.contains(needle)).unwrap_or_else(|| panic!("{needle} 줄이 없다: {scr}")).to_string();
-    let first = row("보드를 오른쪽 창에");
+    let first = row("화면를 오른쪽 창에");
     assert!(first.contains(&format!("❯ {when}  지금 세션 이름")) && first.contains("질문"), "커서·시각·세션 이름(세션 목록의 이름)·종류: {first}");
     let sub = row("Bash for f in");
     assert!(sub.contains("다른 일") && sub.contains("↳도구"), "서브에이전트 안쪽은 ↳: {sub}");
-    let board = row("보드 칸을 늘린다");
-    assert!(board.contains("zzzzzzzz") && board.contains("보드"), "목록에 없는 세션은 id 앞 8글자: {board}");
+    let other = row("화면 칸을 늘린다");
+    assert!(other.contains("zzzzzzzz") && other.contains("출력"), "목록에 없는 세션은 id 앞 8글자: {other}");
     let ask = row("질문 창");
     let text = ask.trim_end().trim_end_matches('│').trim_end();
-    assert!(ask.contains("가가") && ask.contains("보드") && text.ends_with('…'), "넘치면 앞뒤 글을 자르고, 찾은 말은 보이게 앞도 자른다: {ask}");
+    assert!(ask.contains("가가") && ask.contains("화면") && text.ends_with('…'), "넘치면 앞뒤 글을 자르고, 찾은 말은 보이게 앞도 자른다: {ask}");
     assert!(scr.contains("더 있다") && scr.contains("색인을 따라잡는 중"), "{scr}");
     assert!(scr.contains("Enter 가기 · Ctrl+T 이 폴더 아래만 · Esc 닫기 · 1/4"), "안내 줄: {scr}");
     // 찾은 말을 칠한다 (글자 단위)
@@ -427,9 +425,9 @@ fn session_search_window_rows_scope_and_states() {
         let y = scr.lines().position(|l| l.contains(needle)).unwrap() as u16;
         (0..100).filter_map(|x| b.cell((x, y))).filter(|c| Some(c.bg) == search_bg && !c.symbol().trim().is_empty()).map(|c| c.symbol().to_string()).collect()
     };
-    assert_eq!(painted("보드를 오른쪽"), "보드", "첫 줄");
-    assert_eq!(painted("Bash for f in"), "보드", "서브에이전트 줄");
-    assert_eq!(painted("질문 창"), "보드", "잘린 줄도 그 자리");
+    assert_eq!(painted("화면를 오른쪽"), "화면", "첫 줄");
+    assert_eq!(painted("Bash for f in"), "화면", "서브에이전트 줄");
+    assert_eq!(painted("질문 창"), "화면", "잘린 줄도 그 자리");
     // 이 폴더 아래만 (바로 묻는다), 찾은 것 없음
     let e = t.key(key(KeyCode::Char('t'), KeyModifiers::CONTROL));
     let (id, _, cwd) = asked(&e).expect("Ctrl+T는 바로 묻는다");

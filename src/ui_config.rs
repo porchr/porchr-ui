@@ -282,14 +282,14 @@ mod tests {
         assert!(transparent(&f).is_err(), "모르는 값은 오류로 알린다");
         assert_eq!(transparent(&dir.join("없음.toml")).unwrap(), Transparent::Off, "없으면 다 칠한다");
         // [ui.background]: 경로(~/, 절대, 상대는 설정 파일 폴더 기준)·none·screen. 틀린 값은 그 키만 빼고 알린다 ([ui]의 다른 설정은 그대로)
-        std::fs::write(&f, "[ui]\ntheme = \"x\"\n[ui.background]\nscreen = \"bg.png\"\ntree = \"/abs/t.png\"\ninput = \"screen\"\nboard = \"none\"\nnotify = 3\nfooter = \"\"\n").unwrap();
+        std::fs::write(&f, "[ui]\ntheme = \"x\"\n[ui.background]\nscreen = \"bg.png\"\ntree = \"/abs/t.png\"\ninput = \"screen\"\nside = \"none\"\nnotify = 3\nfooter = \"\"\n").unwrap();
         let (got, bad) = background(&f).unwrap();
         assert_eq!(
             got,
             vec![
-                ("board".to_string(), BgSetting::None),
                 ("input".to_string(), BgSetting::Screen),
                 ("screen".to_string(), BgSetting::Path(dir.join("bg.png"))),
+                ("side".to_string(), BgSetting::None),
                 ("tree".to_string(), BgSetting::Path(PathBuf::from("/abs/t.png"))),
             ]
         );

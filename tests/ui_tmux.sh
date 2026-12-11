@@ -13,21 +13,20 @@
 #       찾기·턴 점프·마크·$EDITOR(/ 찾기 줄, n W, Esc 칠하기 끄기, [t ]t, m ' '', Ctrl+G로 화면 넘기기·:cq),
 #       테마·아이콘([ui] theme·icons, 24비트 바탕, nerd 글리프, Space uC 미리 보기·되돌리기·정하기, 도는 아이콘·에이전트 줄 아래 한 줄),
 #       자동완성(슬래시 명령 설명·인자 힌트·설명 창, 첫 질문 전 기억한 목록, 글 가운데 스킬, 흐린 낱말·다음 질문 추천과 Tab, blink.cmp 키),
-#       맥락 보드(Space mm 오른쪽 보드, Enter 원래 메시지로·p 미리 보기, a r x d, Space ma, board.md 직접 고치기, 좁은 화면, 내장 Ctrl+P),
-#       세션 찾기(Space sg 창, Ctrl+T 범위, Enter로 다른 세션의 그 블록·/ 찾는 글, 서브에이전트, 보드 항목, Space sw, --seq, 내장 Ctrl+F)
+#       세션 찾기(Space sg 창, Ctrl+T 범위, Enter로 다른 세션의 그 블록·/ 찾는 글, 서브에이전트, Space sw, --seq, 내장 Ctrl+F)
 #       처음 실행 창(셋의 순서·Claude Code 경고·처음엔 고른 줄 없음, Esc는 기억하지 않음, 켤 때 만든 세션도 답을 씀, Space ap, porchr setup과 같은 답),
 #       사용자 init.lua(플러그인 뒤에 읽기, --no-plugins, 고장 나면 빼고), 한·중·일 입력기(porchr.on_ui와 README의 macism 예),
 #       설치(실행 파일 옆 share의 플러그인, 깐 porchr와 도는 코어의 판 차이), NFD 한글(그릴 때만 완성형), 기본값 tmux(한글·줄바꿈 키·Esc·Shift+Enter·passthrough),
-#       /clear 새 세션(보던 화면이 옮겨 감, 앞뒤 이어짐 줄 Enter, 보드 P로 앞 세션 항목 가져오기·그 메시지로)
+#       /clear 새 세션(보던 화면이 옮겨 감, 앞뒤 이어짐 줄 Enter)
 #       세션 우편함 화면(session_spawn 블록의 sub 줄·Enter, 도는 sub 줄·Space as, 받은 글·끝 보고 줄 Enter, 트리 우편함 수, 잡아 둔 글 답 창)
-#       흐름 화면(사용자의 문 답 창·고쳐서 승인은 $EDITOR, 다음 단계로 따라가기, 앞뒤 단계 이어짐 줄 Enter, 앞 단계 보고 줄, Space af 흐름 보기, 트리 단계 표시, 보드 P로 앞 단계, Space ah 직접 넘기기)
+#       흐름 화면(사용자의 문 답 창·고쳐서 승인은 $EDITOR, 다음 단계로 따라가기, 앞뒤 단계 이어짐 줄 Enter, 앞 단계 보고 줄, Space af 흐름 보기, 트리 단계 표시, Space ah 직접 넘기기)
 #       Claude Code 자체 세션끼리 메시지(다른 Claude 세션의 글로 연 턴의 받은 글 줄, [t로 그 턴 처음, Enter로 에이전트가 받은 글 그대로)
-#       대화 창 위 여백(porchr-ui#1: transcript_padding_top = 1이면 가운데 칸 맨 위 줄만 비고 트리·보드는 위 끝까지)
+#       대화 창 위 여백(porchr-ui#1: transcript_padding_top = 1이면 가운데 칸 맨 위 줄만 비고 트리는 위 끝까지)
 #       사용량 한도 자동 이어 가기(기다리는 줄과 취소 키, 이어 간 줄, 보낸 글은 그리지 않는다, [t로 그 턴 처음, Space ac로 취소)
 #       트리 이름·차례·세션 정보(트리 r 이름 바꾸기, <A-j> <A-k> 같은 폴더 안 자리 맞바꾸기와 코어 차례, <leader>bc, 비우고 Enter면 자동 이름)
 #       Claude Code 제어 요청(@ 경로 창과 Enter, 입력창 Shift+Tab 다음 권한 모드·건너뛰기, 첫 턴 뒤 CLI 제목)
 #       머리줄·구독 사용량·투명(Claude Code 상태줄 모양의 머리줄과 남은 시간 색, 다른 세션의 턴으로 바뀌는 한도, Space au 창, [ui] transparent)
-#       에이전트 세션 이어받기·fork(Space fa 이어받기 창, 앞 대화 블록, 충돌 창 n·f·y, 친 id, Space bf·트리 c fork와 이어짐 줄·보드 P, 막힌 질문을 fork해서 보내기)
+#       에이전트 세션 이어받기·fork(Space fa 이어받기 창, 앞 대화 블록, 충돌 창 n·f·y, 친 id, Space bf·트리 c fork와 이어짐 줄, 막힌 질문을 fork해서 보내기)
 #       세션 표시(porchr-ui#9·porchr#10·porchr-ui#7: 머리줄 권한 글리프·세션 id·색, 세션 정보·구독 사용량 창 j k q, 이어받기·fork 아이콘 ⤷ ⑂·세션 정보 출처 줄)
 #       대화 창 링크(porchr-ui#10: 링크 글·(주소)·맨 주소·표 안 링크 글의 OSC 8, 두 줄로 나뉜 링크는 한 id, 화면이 밀려도 그 칸에만, never)
 #       Lua 패널(플러그인 API 3: 시험 플러그인의 붙은 창·떠 있는 고르기 창·배치 함수·창 키맵·글 받는 줄·Ctrl+hjkl, 좁으면 떠 있는 창),
@@ -35,8 +34,7 @@
 #       버튼(마우스 기본 켬, 누르면 등록한 동작·Lua 함수, 이름표 default, porchr.system, porchr.style), 타이머(1초마다 바뀌는 패널)
 #       화면 묶음(테마는 porchr-code theme 플러그인, --no-plugins면 테마도 없다, 실행 파일 옆 share의 묶음)
 #       세션 트리는 화면 플러그인(내장 Ctrl+T도 등록한 tree.toggle, 트리 플러그인을 끄면 알리기만), 세션 500개 트리(키 반응 시간)
-#       맥락 보드는 화면 플러그인(내장 Ctrl+P도 등록한 board.toggle, 보드 플러그인을 끄면 알리기만, 찾기의 보드 항목), 보드 항목 300개(키 반응 시간)
-#       머리줄·진행 줄·바닥 줄은 화면 플러그인(statusline을 끄면 엔진의 최소 상태 한 줄), 트리·보드 켜기 버튼(머리줄 양 끝 ◧ ◨)
+#       머리줄·진행 줄·바닥 줄은 화면 플러그인(statusline을 끄면 엔진의 최소 상태 한 줄), 트리 켜기 버튼(머리줄 왼쪽 끝 ◧)
 #       대화 창 꾸미기 고리(시험 플러그인의 머리표·접힌 줄·도구 요약·턴 끝 줄, 기본 턴 끝 줄은 porchr-code transcript, 끄면 엔진 최소 줄)
 #       엔진 창 틀·턴 끝 알림(시험 플러그인의 입력창·대화 창 틀, 입력창 제목의 모드는 porchr-code statusline·끄면 엔진 최소 제목, 턴 끝 벨은 porchr-code notify)
 #       normal 조작(porchr-code keymap, 모드 없는 입력·Claude Code 키·Ctrl+X 묶음, 화면 플러그인의 normal 키), 처음 실행 창의 조작 고르기(다시 읽기·[ui] plugins가 이긴다·최소판)
@@ -150,7 +148,7 @@ at() { MX=""; MY=""; read -r MX MY <<<"$(pos_of "$@")" || true; [ -n "$MX" ] || 
 # 마우스 바이트 (SGR 1006): 단추 번호(0 왼쪽·1 가운데·2 오른쪽, +32 끌기, +16 Ctrl·+8 Alt, 64·65 바퀴 위·아래) 칸 줄 M(누르기·끌기·바퀴)|m(떼기)
 m_send() { keys -l $'\e[<'"$1;$2;$3$4"; }
 click() { m_send 0 "$1" "$2" M; m_send 0 "$1" "$2" m; }
-# 머리줄 (porchr-ui#9): 오른쪽이 `<권한 글리프 모드> · <세션 id 8자> · <상태> · … · <세션 이름>`(이름이 없으면 이름 칸이 빈다). 트리·보드가 열려 있으면 그 칸 안
+# 머리줄 (porchr-ui#9): 오른쪽이 `<권한 글리프 모드> · <세션 id 8자> · <상태> · … · <세션 이름>`(이름이 없으면 이름 칸이 빈다). 트리가 열려 있으면 그 칸 안
 HDR_RE='[0-9a-f]{8} · (idle|running|awaiting_permission|exited|unknown)'
 header_line() { screen | grep -E -- "$HDR_RE" | tail -1; }
 header_row() { screen | grep -nE -- "$HDR_RE" | tail -1 | cut -d: -f1; }
@@ -1358,120 +1356,9 @@ pass "자동완성 글 가운데 /: 스킬만, Enter로 넣기"
 pass "자동완성 낱말: 흐린 글(두 글자부터) Tab으로 받기, Ctrl+Space 창 열고 닫기, Ctrl+N 미리 넣기, Enter 넣기, Esc NORMAL"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 
-# --- 맥락 보드: Space mm 오른쪽 보드, 보드 줄·턴, j k G { } ? Enter(원래 메시지로) p(미리 보기),
-#     a(더하기 창, 한글) r(고치기·Tab 칸) x d, Space ma(블록·visual), board.md를 직접 고치면 바로, 대화의 보드 도구는 한 줄, 좁은 화면, 내장 Ctrl+P ---
-"$BIN" stop > /dev/null
-export PORCHR_STATE_DIR="$TMP/state-board"; answered
-export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
-unset PORCHR_FAKE_SUGGESTION
-# 가짜 claude가 첫 턴 앞에 porchr MCP 보드 도구를 부른다 (코어가 띄울 때의 환경이라 코어보다 먼저 둔다)
-export PORCHR_FAKE_MCP_CALLS='[{"name":"board_add","arguments":{"kind":"decision","text":"로그는 JSON 줄로 한다"}},{"name":"board_add","arguments":{"kind":"question","text":"CI를 붙일지"}}]'
-SIDM="$("$BIN" new --cwd "$SANDBOX")"
-"$BIN" prompt "$SIDM" "첫 질문" --wait > /dev/null
-"$BIN" prompt "$SIDM" "둘째 질문" --wait > /dev/null
-ui "$SIDM" --plugin "'$TMP/nvim-copy'"
-wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (맥락 보드)"
-wait_for "✓ 보드 + 결정: 로그는 JSON 줄로 한다" || fail "대화에 보드 도구 호출이 한 줄로 보여야 한다"
-has "더했다: b1" && fail "보드 도구 호출은 접혀 있으면 결과 줄이 없다"
-keys Space; text "mm"; wait_for "┌ 맥락 보드 2 " || fail "Space mm으로 맥락 보드"
-[ "$(line_of '┌ 맥락 보드')" = 1 ] || fail "보드는 화면 맨 위부터"
-screen | sed -n 1p | grep -q "^ .*┌ 맥락 보드" || fail "보드는 오른쪽 (왼쪽에는 대화)"
-has "│❯▾ 결정 1" || fail "열면 커서는 맨 위 칸 제목"
-has "◆ 로그는 JSON 줄로 한다 *#1│" || fail "결정 항목, 오른쪽에 턴 (#1)"
-has "? CI를 붙일지 *#1│" || fail "정할 것 항목"
-has "▾ 할 일 0/0" || fail "빈 칸도 보인다 (할 일은 끝난 수/모두)"
-text "?"; wait_for " 맥락 보드 키 " || fail "? 보드 키 도움말"
-has "원래 메시지로" || fail "도움말에 Enter 원래 메시지로"
-keys Escape; sleep 0.2
-text "j"; wait_for "│❯ ◆ 로그는 JSON" || fail "j로 보드 줄 이동"
-keys Enter; wait_for "▌ ✓ 보드 + 결정: 로그는 JSON 줄로 한다" || fail "Enter는 원래 메시지(그 도구 호출 블록)로"
-has "┌ 맥락 보드 2 " || fail "보드는 열린 채 (붙은 창)"
-keys C-l; text "jj"; wait_for "│❯ ? CI를 붙일지" || fail "Ctrl+l로 보드에 돌아와 j"
-text "p"; wait_for "▌ ✓ 보드 + 정할 것: CI를 붙일지" || fail "p는 대화 창을 그 블록으로 옮긴다 (막대)"
-text "x"; wait_for "✓ CI를 붙일지" || fail "x 끝 표시 (정할 것)"
-has "▾ 정할 것 1/1" || fail "정할 것 칸에 정해진 수"
-B0="$("$BIN" board "$SIDM" 2>&1 || true)"; grep -q "\[x\] CI를 붙일지" <<<"$B0" || fail "끝 표시는 board.md에 들어간다: 처음 [$B0] 다시 [$("$BIN" board "$SIDM" 2>&1)]"
-text "G"; wait_for "│❯▾ 메모 0" || fail "G 맨 아래 (빈 메모 칸 제목)"
-text "a"; wait_for "┌ 보드 + 메모 " || fail "a로 커서 칸(메모)에 더하기 창"
-text "손으로 더한 메모"; wait_for "│ 손으로 더한 메모" || fail "더하기 창에 한글로 쓴다"
-keys Enter; wait_for "· 손으로 더한 메모" || fail "Enter로 더하면 보드에 보인다"
-has "┌ 보드 + 메모" && fail "더하면 창이 닫힌다"
-grep -q "손으로 더한 메모" <<<"$("$BIN" board "$SIDM")" || fail "UI에서 더한 항목이 board.md에: $("$BIN" board "$SIDM")"
-has "│❯ · 손으로 더한 메모" || fail "더한 항목에 커서"
-text "r"; wait_for "┌ 보드 b3 고치기 · 메모 " || fail "r 고치기 창 (지금 글로 시작)"
-keys Tab; wait_for "┌ 보드 b3 고치기 · 결정 " || fail "Tab으로 칸을 바꾼다 (메모 → 결정)"
-text "!"; keys Enter; wait_for "◆ 손으로 더한 메모!" || fail "고친 글과 칸 (결정)"
-has "▾ 결정 2" || fail "결정 칸으로 옮겼다"
-text "d"; wait_for "보드 항목 지우기" || fail "d 확인 창"
-has "· 결정: 손으로 더한 메모!" || fail "확인 창에 지울 항목"
-text "y"; sleep 0.5
-has "손으로 더한 메모!" && fail "y로 지운다"
-grep -q "손으로 더한 메모" <<<"$("$BIN" board "$SIDM")" && fail "board.md에서도 지운다"
-pass "맥락 보드: Space mm 오른쪽, 칸·턴, ? 도움말, Enter 원래 메시지로, Ctrl+l, p 미리 보기, x 끝 표시, G·a 더하기(한글), r 고치기(Tab 칸), d·y 지우기"
-# Space ma: 대화 창의 지금 블록 (원래 메시지는 그 블록). gg = 맨 위 블록(첫 질문)
-keys C-h; text "gg"; keys Space; text "ma"; wait_for "┌ 보드 + 메모 " || fail "Space ma로 지금 블록을 더하는 창"
-has "│ 첫 질문" || fail "블록의 첫 줄을 미리 채운다"
-keys Enter; wait_for "· 첫 질문 *#1│" || fail "블록에서 더한 항목은 그 턴"
-text "jVk"; keys Space; text "ma"; wait_for "┌ 보드 + 메모 " || fail "visual에서 Space ma"
-keys Escape; wait_for "입력 · NORMAL" || fail "visual에서 더하면 NORMAL로 (Esc로 창은 그만)"
-pass "맥락 보드: Space ma 지금 블록(첫 줄, 그 턴), visual에서도 (NORMAL로)"
-# 보드에서 고른 메시지를 보며 입력창에 쓴다: p·Enter 뒤 입력창으로 가도 대화 창이 맨 아래로 가지 않는다
-"${TM[@]}" resize-window -t ui -x 100 -y 15; sleep 0.3
-text "G"; keys C-j; sleep 0.3
-has "❯ 첫 질문" && fail "낮은 화면이면 첫 질문은 위로 넘어가 있다 (맨 아래를 따라간다)"
-keys C-l; text "G"; wait_for "│❯ · 첫 질문" || fail "보드 맨 아래는 Space ma로 더한 메모"
-text "p"; wait_for "▌ ❯ 첫 질문" || fail "p로 첫 질문 블록을 미리 본다"
-keys C-h; text "i"; text "보며 쓰기"; wait_for "│보며 쓰기" || fail "Ctrl+h로 입력창에 가서 쓴다"
-has "▌ ❯ 첫 질문" || fail "입력창에서 써도 미리 본 블록이 그대로 보인다"
-keys Escape; text "dd"; keys C-l; keys Enter; sleep 0.3; keys C-j; sleep 0.3
-has "❯ 첫 질문" || fail "Enter로 원래 메시지에 간 뒤 입력창으로 가도 그 자리를 지킨다"
-keys C-l; text "gg"; keys C-d; wait_for "│❯ · 첫 질문" || fail "보드 Ctrl+d 반 화면 아래"
-keys C-u; wait_for "│❯▾ 결정 1" || fail "보드 Ctrl+u 반 화면 위"
-keys C-h; text "G"; sleep 0.2
-"${TM[@]}" resize-window -t ui -x 100 -y 36; sleep 0.3
-pass "맥락 보드: p·Enter 뒤 입력창에서 써도 대화 창이 그 메시지에 남는다, 보드 Ctrl+d·Ctrl+u"
-# board.md를 직접 고치면 (nvim처럼) 1초쯤 뒤 보드가 바뀐다
-BOARD_M="$("$BIN" board "$SIDM" --path)"
-python3 -I -c 'import sys; p=sys.argv[1]; s=open(p).read().replace("## 할 일\n", "## 할 일\n\n- [ ] 밖에서 더한 일\n"); open(p,"w").write(s)' "$BOARD_M"
-wait_for "○ 밖에서 더한 일" || fail "board.md를 직접 고치면 보드가 바뀐다 (board.changed)"
-has "▾ 할 일 0/1" || fail "할 일 칸 수"
-pass "맥락 보드: board.md를 직접 고치면 바로 보인다"
-# 사용자 칸: A로 이 세션에 칸 더하기(이름 + Alt+Enter 설명), 그 칸에 a, K 정보, 설정 파일 [board] sections는 코어를 다시 띄우지 않아도
-keys C-l; text "A"; wait_for "┌ 칸 더하기 (이 세션) " || fail "A로 칸 더하기 창"
-text "위험"; keys M-Enter; text "깨질 수 있는 것"; keys Enter
-wait_for "│❯▾ 위험 0" || fail "더한 칸이 보드에 (커서는 그 칸 제목)"
-grep -q "^## 위험$" "$BOARD_M" && grep -q "^<!-- 설명: 깨질 수 있는 것 -->$" "$BOARD_M" || fail "세션 칸은 board.md 제목과 설명 줄: $(cat "$BOARD_M")"
-text "a"; wait_for "┌ 보드 + 위험 " || fail "칸 제목에서 a는 그 칸에 더한다"
-text "소켓 경로 길이"; keys Enter; wait_for "▪ 소켓 경로 길이" || fail "사용자 칸 항목은 ▪"
-text "K"; wait_for "b[0-9]* · 위험 · 손으로 더한 항목" || fail "K 항목 정보"
-printf "$KO"'[board]\nsections = [{ name = "요구사항", desc = "사용자가 요구한 기능" }]\n' > "$PORCHR_CONFIG"
-wait_for "▾ 요구사항 0" || fail "설정 파일 칸은 코어를 다시 띄우지 않아도 모든 세션 보드에"
-[ "$(line_of '▾ 요구사항')" -lt "$(line_of '▾ 위험')" ] || fail "설정 칸이 세션 칸보다 앞"
-printf "$KO" > "$PORCHR_CONFIG"
-wait_for_gone() { for _ in $(seq 1 100); do has "$1" || return 0; sleep 0.1; done; return 1; }
-wait_for_gone "▾ 요구사항" || fail "설정에서 빼면 빈 칸은 사라진다"
-keys C-h; sleep 0.2
-pass "맥락 보드 사용자 칸: A 칸 더하기(설명), 그 칸에 a(▪), K 정보, 설정 파일 칸은 바로 생기고 빼면 사라진다"
-# 좁은 화면(80칸): 오른쪽에 떠 있는 창, 나가면 닫힌다
-"${TM[@]}" resize-window -t ui -x 80 -y 31; sleep 0.3
-has "┌ 맥락 보드" && fail "좁으면 보드에 있지 않을 때는 보드가 숨는다"
-keys Space; text "mm"; wait_for "┌ 맥락 보드 5 " || fail "좁은 화면에서도 Space mm으로 (떠 있는) 보드"
-keys C-h; sleep 0.3
-has "┌ 맥락 보드" && fail "떠 있는 보드는 나가면 닫힌다"
-pass "맥락 보드: 좁은 화면(80칸)에서는 오른쪽에 떠 있는 창, 나가면 닫힌다"
-keys Space; text "qq"; wait_for "\[ui 끝남\]"
-# 내장 키맵 (플러그인 없이): Ctrl+P 열기, ↓ Enter 원래 메시지로
-ui "$SIDM" --no-keymap
-keys C-p; wait_for "┌ 맥락 보드 5 " || fail "내장 키맵 Ctrl+P로 보드"
-has "Enter 원래 메시지로" || fail "보드의 바닥 안내 줄"
-keys Down; keys Enter; wait_for "▌ ✓ 보드 + 결정: 로그는 JSON 줄로 한다" || fail "내장 키맵 ↓ Enter로 원래 메시지"
-pass "맥락 보드: 내장 키맵 Ctrl+P, ↓ Enter"
-keys C-q; wait_for "\[ui 끝남\]"
-unset PORCHR_FAKE_MCP_CALLS
-
 # --- 세션 찾기: Space sg 찾기 창(위에 입력 줄, 아래 결과 줄), 치고 멈추면 찾는다, Ctrl+T 범위, Ctrl+N,
 #     Enter로 다른 세션의 그 블록·찾은 말 위(/ 찾는 글이 되어 n으로 이어 찾는다), Space bb로 돌아오기, 다시 열면 그대로,
-#     서브에이전트 안쪽(부모 블록을 편다), 보드 항목(원래 메시지가 없으면 보드 창의 그 항목), Space sw, --seq, 내장 Ctrl+F ---
+#     서브에이전트 안쪽(부모 블록을 편다), Space sw, --seq, 내장 Ctrl+F ---
 "$BIN" stop > /dev/null
 export PORCHR_STATE_DIR="$TMP/state-search"; answered
 mkdir -p "$SANDBOX/sa" "$SANDBOX/sb"
@@ -1480,25 +1367,22 @@ export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_D
 SA="$("$BIN" new --cwd "$SANDBOX/sa")"
 "$BIN" prompt "$SA" "코끼리 첫 질문" --wait > /dev/null
 "$BIN" prompt "$SA" "둘째 질문도 코끼리" --wait > /dev/null
-# 원래 메시지가 없는 보드 항목 (board.md를 직접 쓴다)
-printf '## 할 일\n\n- [ ] 코끼리 먹이 사기\n' > "$("$BIN" board "$SA" --path)"
 "$BIN" stop > /dev/null
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/subagent_image.jsonl"
 SB="$("$BIN" new --cwd "$SANDBOX/sb")"
 "$BIN" prompt "$SB" "서브에이전트로 txt 파일을 읽어 줘" --wait > /dev/null
-for _ in $(seq 1 50); do grep -q "먹이" <<<"$("$BIN" search 먹이 2>/dev/null)" && break; sleep 0.1; done
+for _ in $(seq 1 50); do grep -q "코끼리" <<<"$("$BIN" search 코끼리 2>/dev/null)" && break; sleep 0.1; done
 ui "$SB" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (세션 찾기)"
 keys Space; text "sg"; wait_for "┌ 세션 찾기 · 모든 세션" || fail "Space sg로 세션 찾기 창 (처음 범위는 모든 세션)"
 text "코끼리"; wait_for "질문 *코끼리 첫 질문" || fail "치고 멈추면 찾는다 (다른 세션의 질문)"
 has "질문 *둘째 질문도 코끼리" || fail "같은 세션의 다른 질문도"
-has "보드 *코끼리 먹이 사기" || fail "보드 항목도"
 # 세션 이름도 첫 질문("코끼리 첫 질문")이라 종류 칸까지 넣어 찾는다
 [ "$(line_of '질문  둘째 질문도 코끼리')" -lt "$(line_of '질문  코끼리 첫 질문')" ] || fail "최신 순"
 keys C-t; wait_for "┌ 세션 찾기 · .*sb 아래" || fail "Ctrl+T 이 폴더 아래만 (창 제목에 범위)"
 wait_for "찾은 것 없음" || fail "이 폴더(sb) 아래에는 코끼리가 없다"
 keys C-t; wait_for "질문 *코끼리 첫 질문" || fail "Ctrl+T 다시 모든 세션"
-pass "세션 찾기: Space sg 창, 치고 멈추면 찾기, 질문·보드 결과 줄, 최신 순, Ctrl+T 범위"
+pass "세션 찾기: Space sg 창, 치고 멈추면 찾기, 질문 결과 줄, 최신 순, Ctrl+T 범위"
 # 둘째 줄(둘째 질문) → 셋째 줄(첫 질문)
 keys C-n; keys C-n; sleep 0.2
 keys Enter; wait_session "$SA" || fail "Enter로 그 세션으로 바꾼다"
@@ -1519,14 +1403,9 @@ keys Enter; wait_for "/printf \[2/3\]" || fail "서브에이전트 안쪽: 지�
 has "┌ 세션 찾기" && fail "창이 닫힌다 (서브에이전트)"
 [ "$(cur_y)" -eq "$(( $(line_of "✓ Bash for f in") - 1 ))" ] || fail "커서는 펴진 부모 블록 안의 그 줄 (커서 $(cur_y), 그 줄 $(line_of "✓ Bash for f in"))"
 pass "세션 찾기: 서브에이전트 안쪽은 부모 블록을 펴고 그 말 위로"
-# 원래 메시지가 없는 보드 항목: 그 세션의 보드 창에서 그 항목
-keys Space; text "sg"; keys C-c; text "먹이"; wait_for "보드 *코끼리 먹이 사기" || fail "보드 항목 결과"
-keys Enter; wait_session "$SA" || fail "보드 항목: 그 세션으로"
-wait_for "│❯ ○ 코끼리 먹이 사기" || fail "원래 메시지가 없는 보드 항목은 보드 창의 그 항목에 커서"
-pass "세션 찾기: 원래 메시지가 없는 보드 항목은 보드 창의 그 항목"
-# Space sw: 커서 낱말로 연다 (대화 창에서 /로 낱말 위에 둔다)
-# 보드의 Ctrl+h는 보드로 오기 전 창(찾기 창을 연 입력창)으로 돌아간다. 거기서 Ctrl+k로 대화 창
-keys C-h; keys C-k; text "/첫"; keys Enter; sleep 0.2
+# Space sw: 커서 낱말로 연다 (대화 창에서 /로 낱말 위에 둔다). Space bb로 SA에 돌아가 그 대화 창에서 (세션 찾기의 Enter로 대화 창에 있다)
+keys Space; text "bb"; wait_session "$SA" || fail "Space bb로 SA에"
+text "/첫"; keys Enter; sleep 0.2
 keys Space; text "sw"; wait_for "찾기 › 첫" || fail "Space sw는 커서 낱말로 연다"
 wait_for "질문 *코끼리 첫 질문" || fail "Space sw로 연 창도 바로 찾는다"
 keys Escape; sleep 0.2
@@ -1697,15 +1576,13 @@ printf "$KO" > "$PORCHR_CONFIG"
 pass "턴 끝 알림: 뒤에 있는 UI 창의 세션 턴이 끝나면 tmux 벨 표시, notify_turn_end = false면 없음"
 
 # --- /clear 새 세션: 보던 화면이 새 세션으로 옮겨 간다(쓰던 글도), 맨 위 이어짐 줄 Enter로 앞 세션 끝에,
-#     그 끝 줄 Enter로 다시 새 세션. 새 세션 보드 창 P로 앞 세션 항목을 골라(Tab) 가져오고(Enter), 가져온 항목의 Enter는 앞 세션의 그 메시지로 ---
+#     그 끝 줄 Enter로 다시 새 세션 ---
 "$BIN" stop > /dev/null
 STATE_BEFORE_CLEAR="$PORCHR_STATE_DIR"
 export PORCHR_STATE_DIR="$TMP/state-clear"; answered
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
-export PORCHR_FAKE_MCP_CALLS='[{"name":"board_add","arguments":{"kind":"decision","text":"clear 앞에서 정한 것"}},{"name":"board_add","arguments":{"kind":"todo","text":"clear 앞의 할 일"}}]'
 SCL="$("$BIN" new --cwd "$SANDBOX")"
 "$BIN" prompt "$SCL" "첫 질문" --wait > /dev/null
-unset PORCHR_FAKE_MCP_CALLS
 ui "$SCL" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (/clear)"
 keys i; text "이어 쓰던 글"; keys Escape
@@ -1723,21 +1600,6 @@ has "❯ 첫 질문" || fail "앞 세션에는 앞 대화"
 keys C-k; sleep 0.2; keys G; sleep 0.2; keys Enter
 wait_for "── /clear: 앞 대화는 세션 ${SCL:0:8}에 있다 (Enter) ──" || fail "끝 줄 Enter로 다시 새 세션"
 pass "/clear: 보던 화면이 새 세션으로 옮겨 간다(쓰던 글도), 앞뒤 세션을 잇는 줄의 Enter로 오간다"
-keys Space; text "mm"; wait_for "┌ 맥락 보드 0 " || fail "새 세션 보드는 비어 있다"
-keys P; wait_for "첫 질문(/clear 앞)에서 가져오기" || fail "보드 P: 앞 세션 보드에서 가져오기 창"
-# 줄 끝은 세션을 바꿀 때 뜬 알림 창(대화 창 오른쪽 위: buffer 줄이 있으면 한 줄 아래)에 가려질 수 있다
-has "· *결정 *clear 앞에서 정한" || fail "앞 세션의 항목이 칸과 같이 보인다"
-keys Tab; wait_for "✓ *결정 *clear 앞에서 정한" || fail "Tab으로 고른다"
-keys Enter; wait_for "1개를 가져왔다" || fail "Enter로 가져온다"
-wait_for "◆ clear 앞에서 정한 것" || fail "가져온 항목이 새 세션 보드에"
-has "clear 앞의 할 일" && fail "고르지 않은 항목은 가져오지 않는다"
-grep -q "seq:[0-9]* session:$SCL -->" "$PORCHR_STATE_DIR/sessions/$NEWC/board.md" || fail "board.md 줄 끝 표시가 앞 세션을 가리킨다: $(cat "$PORCHR_STATE_DIR/sessions/$NEWC/board.md")"
-keys P; wait_for "가져오기" || fail "다시 열기"
-keys Enter; wait_for "이미 이 보드에 있다" || fail "같은 항목은 다시 가져오지 않는다"
-keys g g; sleep 0.2; keys j; sleep 0.2; keys Enter
-wait_for "── /clear: 새 대화는 세션 ${NEWC:0:8}에서 이어진다 (Enter) ──" || fail "가져온 항목의 Enter는 앞 세션으로"
-wait_for "▌.*✓ 보드 + 결정: clear 앞에서 정한 것" || fail "앞 세션의 그 메시지(보드 도구 호출 블록)에 커서"
-pass "/clear: 새 세션 보드 창 P로 앞 세션 항목을 골라 가져오고, 가져온 항목의 Enter는 앞 세션의 그 메시지로"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 export PORCHR_STATE_DIR="$STATE_BEFORE_CLEAR"
@@ -1809,7 +1671,7 @@ export PORCHR_STATE_DIR="$STATE_BEFORE_MAIL"
 
 # --- 흐름 화면: 에이전트가 넘기면 사용자의 문 답 창(제목·보고 전부·답 넷), 보고를 고쳐서 승인($EDITOR로 보고 파일),
 #     승인하면 보던 화면이 다음 단계로 따라간다(맨 앞 이어짐 줄·앞 단계 보고 줄), 이어짐 줄 Enter로 오가기, 흐름 보기(Space af: 단계 줄·상태·
-#     보고 미리 보기, Enter로 그 단계), 트리 main 줄의 단계 표시, 보드 P로 앞 단계 항목 가져오기, 사용자가 직접 넘기기(Space ah: 입력창의 글이 보고,
+#     보고 미리 보기, Enter로 그 단계), 트리 main 줄의 단계 표시, 사용자가 직접 넘기기(Space ah: 입력창의 글이 보고,
 #     이름을 주지 않으면 "Step N"), 흐름 보기 Ctrl+E로 흐름 끝내기·다시 열기. 단계 이름은 에이전트가 넘길 때 준다 (기본 틀은 없다) ---
 "$BIN" stop > /dev/null
 STATE_BEFORE_FLOW="$PORCHR_STATE_DIR"
@@ -1817,7 +1679,7 @@ export PORCHR_STATE_DIR="$TMP/state-flow"; answered
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 # 단계마다 새 프로세스가 같은 폴더에 뜬다: 각본은 `<폴더>.g<몇째 프로세스>.<n>.json`
 export PORCHR_FAKE_SCRIPT_DIR="$TMP/flow-script"; mkdir -p "$PORCHR_FAKE_SCRIPT_DIR" "$SANDBOX/flowui"
-printf '%s' '{"calls":[{"name":"board_add","arguments":{"kind":"decision","text":"요청 파악에서 정한 것"}},{"name":"flow_handoff","arguments":{"report":"# 요청 파악 보고\n\n- 목표: 화면 시험\n- 남은 것: 분석","step":"요청 파악","next_step":"분석"}}],"reply":"넘겼다"}' > "$PORCHR_FAKE_SCRIPT_DIR/flowui.g0.0.json"
+printf '%s' '{"calls":[{"name":"flow_handoff","arguments":{"report":"# 요청 파악 보고\n\n- 목표: 화면 시험\n- 남은 것: 분석","step":"요청 파악","next_step":"분석"}}],"reply":"넘겼다"}' > "$PORCHR_FAKE_SCRIPT_DIR/flowui.g0.0.json"
 printf '%s' '{"reply":"보고를 받았다"}' > "$PORCHR_FAKE_SCRIPT_DIR/flowui.g1.0.json"
 printf '%s' '{"reply":"리서치를 시작한다"}' > "$PORCHR_FAKE_SCRIPT_DIR/flowui.g2.0.json"
 step_of() { python3 -I - "$PORCHR_STATE_DIR/flows" "$1" <<'PY'
@@ -1869,13 +1731,6 @@ has "② 분석" || fail "다음 단계 줄에도 단계 표시"
 keys Space; text "e"; sleep 0.3
 keys Space; text "bb"; wait_for '── 흐름: 단계 2 "분석" · 앞 단계(' || fail "Space bb로 다음 단계에 돌아온다"
 pass "흐름: 흐름 보기(단계 줄·상태·보고 미리 보기, Enter로 그 단계), 트리 main 줄의 단계 표시"
-keys Space; text "mm"; wait_for "┌ 맥락 보드 0 " || fail "다음 단계 보드는 비어 있다"
-keys P; wait_for '앞 단계 1 "요청 파악")에서 가져오기' || fail "보드 P: 앞 단계 보드에서 가져오기 창"
-has "· *결정 *요청 파악에서 정한 것" || fail "앞 단계의 항목"
-keys Enter; wait_for "1개를 가져왔다" || fail "Enter로 커서 줄을 가져온다"
-wait_for "◆ 요청 파악에서 정한 것" || fail "가져온 항목이 이 단계 보드에"
-keys Space; text "mm"; sleep 0.3
-pass "흐름: 보드 P로 앞 단계 항목을 가져온다"
 keys C-k; sleep 0.2; keys C-j; sleep 0.2; keys i; text "분석 보고: 사용자가 쓴 것"; keys Escape
 keys Space; text "ah"; wait_for "┌ 흐름 넘기기" || fail "Space ah: 사용자가 직접 넘기기 확인 창"
 has "입력창의 글(1줄)을 보고로 넘긴다" || fail "입력창의 글이 보고"
@@ -1929,10 +1784,10 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 unset PORCHR_FAKE_PEER
 export PORCHR_STATE_DIR="$STATE_BEFORE_PEER"
 
-# --- 대화 창 위 여백 (porchr-ui#1): 기본(transcript_padding_top 1, 2026-11-14)이면 가운데 칸(대화 창) 맨 위 한 줄만 비고, 세션 트리·맥락
-#     보드는 그대로 화면 위 끝까지 닿는다. init.lua에 = 0이면 여백 없음. 트리 + 보드 + 대화 60칸이 들어가게 140칸으로 띄운다
+# --- 대화 창 위 여백 (porchr-ui#1): 기본(transcript_padding_top 1, 2026-11-14)이면 가운데 칸(대화 창) 맨 위 한 줄만 비고, 세션 트리는
+#     그대로 화면 위 끝까지 닿는다. init.lua에 = 0이면 여백 없음. 140칸으로 띄운다
 #     (트리가 열려 있어 머리줄은 `┘porchr`로 시작한다. 그래서 ui 대신 직접 띄운다. 깐 porchr-nvim은 앞에서 지웠다: 복사본을 --plugin으로) ---
-printf 'porchr.opt.tree_open = true\nporchr.opt.board_open = true\n' > "$TMP/init.lua"
+printf 'porchr.opt.tree_open = true\n' > "$TMP/init.lua"
 SPAD="$("$BIN" new --cwd "$SANDBOX")"
 ui_pad() {
   "${TM[@]}" kill-session -t ui >/dev/null 2>&1 || true
@@ -1945,15 +1800,15 @@ wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (위 여백
 keys i; text "여백 시험"; keys Enter
 wait_for "$TE" || fail "턴이 끝나야 한다 (위 여백)"
 TOP="$(screen | sed -n 1p)"; SECOND="$(screen | sed -n 2p)"
-grep -q '^┌[^┐]*┐ *┌ 맥락 보드 ' <<<"$TOP" || fail "맨 위 줄: 트리·보드는 위 끝부터, 그 사이 가운데 칸은 빈 줄: $TOP"
+grep -qE '^┌[^┐]*┐ {20}' <<<"$TOP" || fail "맨 위 줄: 트리는 위 끝부터, 가운데 칸은 빈 줄: $TOP"
 grep -q '^│[^│]*│  ❯ 여백 시험' <<<"$SECOND" || fail "대화 창 첫 줄은 둘째 줄로 내려온다: $SECOND"
-pass "대화 창 위 여백: 기본(1)이면 가운데 칸 맨 위 줄만 비고 트리·보드는 위 끝까지"
+pass "대화 창 위 여백: 기본(1)이면 가운데 칸 맨 위 줄만 비고 트리는 위 끝까지"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
-printf 'porchr.opt.transcript_padding_top = 0\nporchr.opt.tree_open = true\nporchr.opt.board_open = true\n' > "$TMP/init.lua"
+printf 'porchr.opt.transcript_padding_top = 0\nporchr.opt.tree_open = true\n' > "$TMP/init.lua"
 ui_pad
 wait_for "$TE" || fail "다시 띄운 UI (여백 0)"
 TOP="$(screen | sed -n 1p)"
-grep -q '^┌[^┐]*┐  ❯ 여백 시험.*┌ 맥락 보드 ' <<<"$TOP" || fail "transcript_padding_top = 0이면 대화 창 첫 줄이 화면 맨 위: $TOP"
+grep -q '^┌[^┐]*┐  ❯ 여백 시험' <<<"$TOP" || fail "transcript_padding_top = 0이면 대화 창 첫 줄이 화면 맨 위: $TOP"
 pass "대화 창 위 여백: = 0이면 여백 없음"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 rm "$TMP/init.lua"
@@ -2133,8 +1988,8 @@ export PORCHR_STATE_DIR="$STATE_BEFORE_UC"
 
 # --- 에이전트 세션 이어받기·fork: <leader>fa 이어받기 창(지금 폴더와 그 아래가 먼저, porchr 세션이 가진 대화는 그 세션 이름이고
 #     Enter로 그 세션, porchr 밖에서 열린 것은 pid), 이어받은 세션 맨 위 이어받음 줄과 앞 대화 블록(접힘, Enter로 펴면 CLI가 내보낸 글 그대로),
-#     열려 있으면 충돌 창(n 그만 · f fork · y 닫은 뒤 다시), 맞는 줄이 없으면 친 id·이름으로, <leader>bf 세션 fork(앞뒤 이어짐 줄 Enter,
-#     보드 P로 앞 세션 항목), 트리 c, 이어 가기가 막히면(밖에서 열림) 충돌 창 f로 fork해서 보내기.
+#     열려 있으면 충돌 창(n 그만 · f fork · y 닫은 뒤 다시), 맞는 줄이 없으면 친 id·이름으로, <leader>bf 세션 fork(앞뒤 이어짐 줄 Enter),
+#     트리 c, 이어 가기가 막히면(밖에서 열림) 충돌 창 f로 fork해서 보내기.
 #     바깥(터미널)의 Claude Code 기록은 손으로 쓴다 (코어 e2e와 같은 모양). 가짜 claude는 PORCHR_FAKE_HISTORY일 때만 시험 HOME의 기록을 읽고 쓴다 ---
 "$BIN" stop > /dev/null
 STATE_BEFORE_UD="$PORCHR_STATE_DIR"
@@ -2154,11 +2009,9 @@ with open(os.path.join(d, pid + ".json"), "w") as f:
     json.dump({"pid": int(pid), "sessionId": sid, "cwd": cwd, "startedAt": 0, "procStart": ps, "version": "2.1.325", "kind": "interactive", "entrypoint": "cli", "status": "idle"}, f)
 PY
 }
-# fork할 porchr 세션 (보드 항목 둘, 그 대화도 Claude Code 기록에 남는다: porchr가 만든 세션도 이어받기 창에)
-export PORCHR_FAKE_MCP_CALLS='[{"name":"board_add","arguments":{"kind":"decision","text":"fork 앞에서 정한 것"}},{"name":"board_add","arguments":{"kind":"todo","text":"fork 앞의 할 일"}}]'
+# fork할 porchr 세션 (그 대화도 Claude Code 기록에 남는다: porchr가 만든 세션도 이어받기 창에)
 UF="$("$BIN" new --cwd "$UDDIR")"
 "$BIN" prompt "$UF" "fork할 질문" --wait > /dev/null
-unset PORCHR_FAKE_MCP_CALLS
 OD1=bbbbbbbb-0001-4001-8001-000000000001
 OD2=bbbbbbbb-0002-4002-8002-000000000002
 OD3=bbbbbbbb-0003-4003-8003-000000000003
@@ -2239,15 +2092,10 @@ has "fork했다: 새 세션" || fail "fork 알림"
 FK="$(python3 -I -c 'import json,os,sys; d=sys.argv[1]; print(next(s for s in os.listdir(d) if json.load(open(os.path.join(d,s,"session.json"))).get("forkedFrom")==sys.argv[2]))' "$PORCHR_STATE_DIR/sessions" "$UF")"
 wait_session "$FK" || fail "보던 화면이 fork한 세션으로: $(header_line)"
 has "❯ fork할 질문" && fail "fork한 세션에는 porchr 기록이 없다 (첫 질문 때 앞 대화를 이어받아 뜬다)"
-keys Space; text "mm"; wait_for "┌ 맥락 보드 0 " || fail "fork한 세션 보드는 비어 있다"
-keys P; wait_for "fork할 질문(fork 앞)에서 가져오기" || fail "보드 P: fork한 앞 세션 보드에서 가져오기 창"
-has "fork 앞에서 정한 것" || fail "앞 세션 항목"
-keys Enter; wait_for "1개를 가져왔다" || fail "Enter로 가져온다"
-keys Space; text "mm"; sleep 0.2
 keys C-k; sleep 0.2; keys g g; sleep 0.2; keys Enter
 wait_for "── fork: 세션 ${FK:0:8}로 fork했다 (Enter) ──" || fail "맨 위 줄 Enter로 앞 세션 (끝에 fork한 세션을 가리키는 줄)"
 has "❯ fork할 질문" || fail "앞 세션에는 앞 대화"
-pass "<leader>bf 세션 fork: 보던 화면이 fork한 세션으로, 앞뒤 이어짐 줄 Enter로 오가기, 보드 P로 앞 세션 항목"
+pass "<leader>bf 세션 fork: 보던 화면이 fork한 세션으로, 앞뒤 이어짐 줄 Enter로 오가기"
 keys Space; text "e"; wait_for "▾ .*ud-here" || fail "트리"
 keys c
 wait_for "── fork: 세션 ${UF:0:8}에서 fork했다 (Enter) ──" || fail "트리 c: 커서 세션을 fork"
@@ -2343,7 +2191,7 @@ wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
 # 권한 모드는 claude를 처음 띄울 때 정한다: 그전에도 처음 띄울 때 넘길 모드(처음 실행 답 auto, 코어의 launchPermissionMode)를 보인다.
 # 이름이 없으면 이름 칸이 빈다 (id를 두 번 쓰지 않는다)
 wait_hdr "${UF1:0:8} · idle" || fail "머리줄: 세션 id 8자 · 상태: $(header_line)"
-header_line | grep -qE "^◧ uf-here +⏵⏵ auto · ${UF1:0:8} · idle ◨$" || fail "띄우기 전에도 처음 띄울 때 넘길 모드, 이름 칸은 빈다 (양 끝은 트리·보드 버튼): $(header_line)"
+header_line | grep -qE "^◧ uf-here +⏵⏵ auto · ${UF1:0:8} · idle$" || fail "띄우기 전에도 처음 띄울 때 넘길 모드, 이름 칸은 빈다 (왼쪽 끝은 트리 버튼): $(header_line)"
 keys i; text "세션 표시 질문"; keys Enter
 wait_for "$TE" || fail "턴이 끝나야 한다"
 wait_hdr "⏵⏵ auto · ${UF1:0:8} · idle · 제목: 세션 표시 질문" || fail "글리프 + 모드 이름 · 세션 id · 상태 · 이름: $(header_line)"
@@ -2722,72 +2570,6 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 export PORCHR_SOCKET="$TMP/core.sock" PORCHR_STATE_DIR="$STATE_BEFORE_MANY"
 pass "세션 500개 트리: 열기·j 40번·G·gg·H가 시간 안에"
 
-# --- 맥락 보드는 화면 플러그인: 보드 창은 화면 묶음 porchr-code의 board 플러그인이 그린다. 내장 키맵(--no-keymap)의
-#     Ctrl+P도 누를 때 플러그인이 등록한 board.toggle을 찾는다(뒤에 읽는 init.lua가 덮으면 그것), 보드 플러그인을 끄면([ui] disable)·
-#     --no-plugins면 알리기만. 세션 찾기에서 고른 원래 메시지 없는 보드 항목도 보드 플러그인이 연다 ---
-SBP="$("$BIN" new --cwd "$SANDBOX")"
-printf '## 할 일\n\n- [ ] 보드 플러그인이 여는 항목\n' > "$("$BIN" board "$SBP" --path)"
-# 코어를 다시 띄우면 색인에 든다 (세션 찾기 장면과 같다)
-"$BIN" stop > /dev/null
-for _ in $(seq 1 50); do grep -q "플러그인이 여는" <<<"$("$BIN" search "플러그인이 여는" 2>/dev/null)" && break; sleep 0.1; done
-printf 'porchr.action.register("board.toggle", function() porchr.notify("init.lua의 보드 동작") end)\n' > "$TMP/init.lua"
-ui "$SBP" --no-keymap
-keys C-p; wait_for "init.lua의 보드 동작" || fail "내장 키맵의 Ctrl+P도 누를 때 등록한 동작을 찾는다 (뒤에 읽은 init.lua가 이긴다)"
-has "┌ 맥락 보드" && fail "덮은 동작만 돈다 (보드는 열리지 않는다)"
-keys C-q; wait_for "\[ui 끝남\]"
-rm "$TMP/init.lua"
-printf "$KO"'[ui]\ndisable = ["porchr-code.board"]\n' > "$PORCHR_CONFIG"
-ui "$SBP" --no-keymap
-keys C-p; wait_for "기본 화면 플러그인" || fail "보드 플러그인을 끄면 Ctrl+P는 알리기만 (기본 화면 플러그인이 맡는 동작)"
-has "┌ 맥락 보드" && fail "보드 플러그인이 없으면 보드도 없다"
-keys C-q; wait_for "\[ui 끝남\]"
-printf "$KO" > "$PORCHR_CONFIG"
-ui "$SBP" --no-plugins
-keys C-p; wait_for "기본 화면 플러그인" || fail "--no-plugins(최소판)에서도 Ctrl+P는 알리기만"
-has "┌ 맥락 보드" && fail "최소판에는 보드가 없다"
-keys C-q; wait_for "\[ui 끝남\]"
-# 세션 찾기의 보드 항목(원래 메시지 없음): 보드 플러그인이 보드를 열고 그 항목에 커서
-ui "$SBP" --plugin "'$NVIM'"
-wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
-keys Space; text "sg"; keys C-c; text "플러그인이 여는"; wait_for "보드 *보드 플러그인이 여는 항목" || fail "세션 찾기에 보드 항목"
-keys Enter; wait_for "│❯ ○ 보드 플러그인이 여는 항목" || fail "원래 메시지가 없는 보드 항목은 보드 창(플러그인)의 그 항목에 커서"
-keys Space; text "qq"; wait_for "\[ui 끝남\]"
-pass "맥락 보드는 화면 플러그인: 내장 Ctrl+P도 등록한 board.toggle(init.lua가 덮으면 그것), 보드 플러그인을 끄거나 --no-plugins면 알리기만, 찾기의 보드 항목"
-
-# --- 보드 항목 300개: 보드를 Lua로 옮겨도 항목이 많을 때 키 반응이 비슷하다. board.md에 칸마다 항목(자세히가 있는 것·끝난 것도)을
-#     쓰고 porchr-nvim으로 보드를 열어 j 40번 + gg, G + gg, za 두 번을 시간 안에 (걸린 시간을 찍는다) ---
-SBM="$("$BIN" new --cwd "$SANDBOX")"
-python3 -I -c '
-import sys
-out = []
-for title, check in (("결정", ""), ("정할 것", "[ ] "), ("할 일", "[ ] "), ("메모", "")):
-    out.append("## " + title + "\n")
-    for n in range(75):
-        c = "[x] " if check and n % 5 == 0 else check
-        out.append("- " + c + title + " 항목 " + str(n) + " 조금 긴 글이라 보드 폭에서 한 번 감긴다\n")
-        if n % 3 == 0:
-            out.append("  자세히 " + str(n) + "\n")
-    out.append("\n")
-open(sys.argv[1], "w").write("\n".join(out))
-' "$("$BIN" board "$SBM" --path)"
-ui "$SBM" --plugin "'$NVIM'"
-wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
-ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
-t0="$(ms)"; keys Space; text "mm"; wait_for "┌ 맥락 보드 300 " || fail "보드 항목 300개"
-t_open=$(( $(ms) - t0 ))
-t0="$(ms)"; text "jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj"; text "gg"; wait_for "│❯▾ 결정 75" || fail "j 40번 뒤 gg로 맨 위 칸 제목"
-t_move=$(( $(ms) - t0 ))
-t0="$(ms)"; text "G"; wait_for "│❯ · 메모 항목 74" || fail "G로 맨 아래 항목"
-text "gg"; wait_for "│❯▾ 결정 75" || fail "gg로 다시 맨 위"
-t_jump=$(( $(ms) - t0 ))
-t0="$(ms)"; text "za"; wait_for "│❯▸ 결정 75" || fail "za로 칸 접기"
-text "za"; wait_for "│❯▾ 결정 75" || fail "za로 다시 펴기"
-t_fold=$(( $(ms) - t0 ))
-echo "      보드 항목 300개: 열기 ${t_open}ms, j 40번 + gg ${t_move}ms, G + gg ${t_jump}ms, za 두 번 ${t_fold}ms"
-[ "$t_move" -lt 4000 ] && [ "$t_jump" -lt 3000 ] && [ "$t_fold" -lt 3000 ] && [ "$t_open" -lt 3000 ] || fail "보드 항목 300개에서 보드 키가 느리다"
-keys Space; text "qq"; wait_for "\[ui 끝남\]"
-pass "보드 항목 300개: 열기·j 40번·G·gg·za가 시간 안에"
-
 # --- 머리줄·진행 줄·바닥 줄은 화면 플러그인: 머리줄·진행 줄·작업 줄·바닥 안내 줄은 화면 묶음 porchr-code의
 #     statusline 플러그인이 그린다. statusline 플러그인을 끄거나([ui] disable) --no-plugins면 머리줄 자리에 엔진의 최소 상태 한 줄
 #     `<세션 id 8자> · <상태> · <권한 모드>`(폴더·모델·사용량 없음)만 남고 바닥 안내 줄도 없다 ---
@@ -2803,13 +2585,13 @@ header_line | grep -qE "^ *${SSL:0:8} · idle · manual *$" || fail "--no-plugin
 has "Enter 보내기" && fail "최소판에는 바닥 안내 줄이 없다"
 keys C-q; wait_for "\[ui 끝남\]"
 ui "$SSL" --no-keymap
-header_line | grep -qE "^◧ sandbox .* ${SSL:0:8} · idle ◨$" || fail "statusline 플러그인이 켜져 있으면 머리줄 왼쪽에 폴더 (양 끝은 트리·보드 버튼): $(header_line)"
+header_line | grep -qE "^◧ sandbox .* ${SSL:0:8} · idle$" || fail "statusline 플러그인이 켜져 있으면 머리줄 왼쪽에 폴더 (왼쪽 끝은 트리 버튼): $(header_line)"
 has "Enter 보내기" || fail "statusline 플러그인의 바닥 안내 줄 (내장 키맵)"
 keys C-q; wait_for "\[ui 끝남\]"
 pass "머리줄·바닥 줄은 화면 플러그인: statusline을 끄거나 --no-plugins면 엔진의 최소 상태 한 줄만, 켜져 있으면 폴더·바닥 안내 줄"
 
-# --- 트리·보드 켜기 버튼: 마우스는 기본으로 켜져 있다. 머리줄 왼쪽 끝 ◧를 누르면 세션 트리, 오른쪽 끝 ◨를 누르면
-#     맥락 보드가 열리고 닫힌다 (등록한 tree.toggle·board.toggle을 부른다: 키와 같다, 열면 그 창으로) ---
+# --- 트리 켜기 버튼: 마우스는 기본으로 켜져 있다. 머리줄 왼쪽 끝 ◧를 누르면 세션 트리가 열리고 닫힌다
+#     (등록한 tree.toggle을 부른다: 키와 같다, 열면 그 창으로) ---
 click_text() {
   local row col
   row="$(screen | grep -nF -- "$1" | tail -1 | cut -d: -f1)"
@@ -2824,15 +2606,11 @@ SBT="$("$BIN" new --cwd "$SANDBOX")"
 ui "$SBT" --no-keymap
 "${TM[@]}" resize-window -t ui -x 160 -y 36 >/dev/null 2>&1; sleep 0.3
 header_line | grep -q "^◧ " || fail "머리줄 왼쪽 끝에 트리 버튼 ◧: $(header_line)"
-header_line | grep -q " ◨$" || fail "머리줄 오른쪽 끝에 보드 버튼 ◨: $(header_line)"
 click_text "◧"; wait_for "┌ 세션 [0-9]*개" || fail "◧를 누르면 세션 트리가 열린다"
 click_text "◧"; sleep 0.3
 has "┌ 세션 [0-9]*개" && fail "다시 누르면 트리가 닫힌다"
-click_text "◨"; wait_for "┌ 맥락 보드" || fail "◨를 누르면 맥락 보드가 열린다"
-click_text "◨"; sleep 0.3
-has "┌ 맥락 보드" && fail "다시 누르면 보드가 닫힌다"
 keys C-q; wait_for "\[ui 끝남\]"
-pass "트리·보드 켜기 버튼: 머리줄 양 끝 ◧ ◨를 누르면 트리·보드가 열리고 닫힌다"
+pass "트리 켜기 버튼: 머리줄 왼쪽 끝 ◧를 누르면 트리가 열리고 닫힌다"
 
 # --- 대화 창 꾸미기 고리: 블록 머리표·접힌 줄 글·도구 요약 줄·턴 끝 줄은 플러그인이 porchr.transcript.decorate로
 #     바꾼다 (시험 플러그인 fixtures/plugins/decorate, nil이면 엔진 기본). 턴 끝 줄의 기본 모양 `✻ Worked for Ns · done H:MM AM`은 화면 묶음
@@ -3044,7 +2822,7 @@ printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 pass "답 창 플러그인 오류: 요청을 맡지 않은 permission 창 위에 엔진 최소판 답 고르기"
 
-# --- 확인 창·알림 창은 화면 플러그인: 엔진 동작이 여는 확인 창(세션 지우기·보드 항목·칸 지우기·흐름 넘기기·
+# --- 확인 창·알림 창은 화면 플러그인: 엔진 동작이 여는 확인 창(세션 지우기·흐름 넘기기·
 #     이어받기 충돌)은 화면 묶음 porchr-code의 confirm 플러그인이 porchr.confirm()을 읽어 그리고 porchr.confirm.claim으로 맡는다, 알림 창은
 #     notify 플러그인이 porchr.notify.claim으로 (위 장면들이 그것을 본다: 글·색 그대로). 그것을 끄거나 --no-plugins면 엔진 최소판:
 #     확인 창은 같은 글·키를 색 없이 가운데에, 알림은 창 없이 맨 아래 줄 끝에 (최소판이면 상태 줄 끝) ---
@@ -3086,7 +2864,7 @@ last_row | grep -q "휴지통으로 옮겼다" || fail "그 알림도 맨 아래
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 ui "$SCK" --no-plugins
-keys C-p; wait_for "기본 화면 플러그인" || fail "--no-plugins에서도 알린다"
+keys C-o; wait_for "기본 화면 플러그인" || fail "--no-plugins에서도 알린다 (Ctrl+O 세션 고르기)"
 last_row | grep -qE "${HDR_RE}.*기본 화면 플러그인" || fail "--no-plugins(최소판)면 알림은 상태 줄 끝에"
 has "┌ 정보" && fail "최소판 알림은 창이 아니다"
 keys C-q; wait_for "\[ui 끝남\]"
@@ -3175,7 +2953,7 @@ printf "$KO" > "$PORCHR_CONFIG"
 pass "which-key·자동완성·찾기 줄: porchr-code pickers·statusline 플러그인(테마 색, 설명 창), 끄면 which-key 없음·메뉴와 찾기 줄은 엔진 최소판(색 없이, 커서는 찾기 줄)"
 
 # --- 목록 창은 화면 플러그인: 목록 창(키맵 목록·창 도움말·지난 알림·테마 고르기·흐름 보기·세션 정보·구독 사용량)은
-#     화면 묶음 porchr-code의 pickers 플러그인이 porchr.ui.select 위에 그리고, 보드 가져오기 창은 board 플러그인이 같은 길로 (위 장면들이 글을
+#     화면 묶음 porchr-code의 pickers 플러그인이 porchr.ui.select 위에 그린다 (위 장면들이 글을
 #     본다: 글 그대로). pickers를 끄면 목록 창은 없고 그 키는 등록한 플러그인이 없다고 알린다. porchr.ui.select는 뒤에 읽은 플러그인이 덮을 수
 #     있고(fixtures/plugins/ui_select), porchr.ui.input은 글 받는 창 (기본 글, 한글, Enter는 그 글, Esc는 nil) ---
 printf "$KO" > "$PORCHR_CONFIG"
@@ -3311,7 +3089,7 @@ pass "폴더 고르기·이어받기·처음 실행: porchr-code pickers가 그�
 # --- normal 조작: 화면 묶음 porchr-code의 조작 플러그인 keymap(style = "normal")을 읽으면 Claude Code처럼 모드 없이
 #     바로 입력하고 Claude Code 키를 쓴다: Enter 보내기, 턴 중 Esc 멈추기(진행 줄 "Esc to stop"), Shift+Tab 다음 권한 모드, 빈 입력창의 ? 키 목록,
 #     Ctrl+C 쓰던 글 지우기 → 두 번이면 나가기, Ctrl+D 빈 입력창 두 번 나가기, Ctrl+O 대화 창(↑↓ j k 블록, Esc로 입력창). porchr 기능은 Ctrl+T 트리·
-#     Ctrl+P 보드·Ctrl+X 묶음(Ctrl+X s 세션 고르기). 화면 플러그인(트리·보드)은 porchr.style() = "normal"이면 normal 모양의 창 안 키를 묶는다
+#     Ctrl+X 묶음(Ctrl+X s 세션 고르기). 화면 플러그인(트리)은 porchr.style() = "normal"이면 normal 모양의 창 안 키를 묶는다
 #     (한글 상태 자모도 같은 자리 영문 키로). 설정 파일 [ui] plugins에 porchr-code.keymap(화면 묶음 안 조작 플러그인)을 적어 고른다 ---
 # 따로 쓰는 상태 폴더는 그것으로 뜬 코어가 읽는다: 앞 장면의 코어를 끈다
 "$BIN" stop > /dev/null
@@ -3351,9 +3129,6 @@ nm_tree && fail "트리 q로 닫는다"
 keys C-t; for _ in $(seq 1 50); do nm_tree && break; sleep 0.1; done
 text "ㅂ"; sleep 0.3
 nm_tree && fail "한글 상태 ㅂ도 트리의 q (모드 없는 입력이어도 입력창 밖이면 자모를 영문 자리로)"
-keys C-p; wait_for "┌ 맥락 보드" || fail "Ctrl+P 맥락 보드 (normal 모양)"
-keys q; sleep 0.3
-has "┌ 맥락 보드" && fail "보드 q로 닫는다"
 keys C-x; text "s"; wait_for "┌ 세션 고르기 (" || fail "Ctrl+X s 세션 고르기"
 keys Escape; sleep 0.2
 has "┌ 세션 고르기 (" && fail "Esc로 세션 고르기를 닫는다"
@@ -3375,7 +3150,7 @@ keys C-d; wait_for "한 번 더 누르면 나간다" || fail "빈 입력창의 C
 keys C-d; wait_for "\[ui 끝남\]" || fail "Ctrl+D 두 번으로 나간다"
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
-pass "normal 조작: 모드 없이 바로 입력·Enter, Shift+Tab 권한 모드, ? 키 목록, Ctrl+C 지우기·두 번 나가기, Ctrl+O 대화 창 j k, Ctrl+T 트리·Ctrl+P 보드(q, 한글 ㅂ), Ctrl+X s, 턴 중 Esc 멈추기, Ctrl+D 두 번"
+pass "normal 조작: 모드 없이 바로 입력·Enter, Shift+Tab 권한 모드, ? 키 목록, Ctrl+C 지우기·두 번 나가기, Ctrl+O 대화 창 j k, Ctrl+T 트리(q, 한글 ㅂ), Ctrl+X s, 턴 중 Esc 멈추기, Ctrl+D 두 번"
 
 # --- 처음 실행 창에서 조작 고르기: 처음 실행(권한 모드 답도 설정 파일 값도 없다)이고 조작 플러그인을 적지 않았으면
 #     처음 실행 창이 먼저 깔린 조작 플러그인(설치한 porchr-nvim, 화면 묶음의 porchr-code.keymap)을 묻는다 (이름 차례, 처음엔 고른 줄 없음).
@@ -5113,7 +4888,7 @@ keys Space; keys Tab; keys Tab
 wait_for "세션을 연다" || fail "Space Tab Tab: 새 탭은 welcome"
 wait_tabs " 1  2" || fail "탭이 둘이면 buffer 줄 오른쪽에 탭 번호"
 in_win "첫 탭의 글" && fail "새 탭에는 앞 탭의 대화가 없다"
-has "welcome ◨" || fail "새 탭에도 머리줄 (탭 아래 부품은 모든 탭에)"
+has "welcome *$" || fail "새 탭에도 머리줄 (탭 아래 부품은 모든 탭에)"
 screen | sed -n 2p | grep -qE "^─{20,}" || fail "buffer 줄 아래 구분선: $(screen | sed -n 2p)"
 keys i; text "둘째 탭의 글"; keys Enter
 wait_for "❯ 둘째 탭의 글" || fail "둘째 탭의 첫 글은 그 탭의 새 세션"

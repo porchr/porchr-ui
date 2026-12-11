@@ -1,0 +1,8 @@
+_version: 2
+# transcript_api.rs: 플러그인 porchr.transcript.jump·peek (그 메시지로 가기·미리 보기)
+transcript_api.source_not_found:
+  en: "Couldn't find that message"
+  ko: "그 메시지를 찾지 못했다"
+transcript_api.source_session_gone:
+  en: "Session %{id} with that message is gone (deleted)"
+  ko: "그 메시지가 있던 세션 %{id}가 없다 (지웠다)"

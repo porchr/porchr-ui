@@ -158,7 +158,7 @@ impl UiState {
         self.settle(was, o)
     }
 
-    /// 대화를 보이는 window가 없거나 크게 보기로 숨었으면 보이게 한다 (대화 창으로 뛰는 동작: 세션 찾기 결과·백그라운드 작업·보드 항목).
+    /// 대화를 보이는 window가 없거나 크게 보기로 숨었으면 보이게 한다 (대화 창으로 뛰는 동작: 세션 찾기 결과·백그라운드 작업·플러그인의 `transcript.jump`).
     /// 없으면 지금 window가 대화를 보인다. 세션이 없으면(welcome) 하지 않는다
     pub(crate) fn show_conversation(&mut self) {
         if self.tab.session_shown() || self.session_id.is_empty() {
@@ -340,9 +340,8 @@ impl UiState {
             Action::WindowOnly => {
                 let was = self.win_focused().then_some(cur);
                 self.tab.only(cur);
-                // 세션 트리·맥락 보드도 닫는다 (화면 플러그인의 Lua 창: 그 플러그인이 닫는다)
+                // 세션 트리도 닫는다 (화면 플러그인의 Lua 창: 그 플러그인이 닫는다)
                 self.component_calls.push(("tree.close".into(), serde_json::Value::Null, false));
-                self.component_calls.push(("board.close".into(), serde_json::Value::Null, false));
                 return self.settle(was.or(Some(cur)), Outcome::default());
             }
             Action::WindowNext | Action::WindowPrev => {

@@ -547,7 +547,7 @@ impl Body {
         Some((lines.join("\n"), width))
     }
 
-    /// 고른 글 (블록이면 줄마다 블록 글. 찾기·보드가 쓴다)
+    /// 고른 글 (블록이면 줄마다 블록 글. 찾기가 쓴다)
     pub fn visual_text(&self) -> Option<String> {
         if let Some((t, _)) = self.block_text(false) {
             return Some(t);

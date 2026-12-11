@@ -113,7 +113,7 @@ pub struct SpecItem {
     pub moved_to: Option<String>,
     /// 이 모델 바꾸기로 에이전트 CLI가 남긴 기록 줄 (받은 그대로, [`model_record`]). 대화 창에 따로 한 블록이 되지 않고 이 블록 안에 보인다
     pub records: Vec<OutputItem>,
-    /// 기록 줄 이벤트의 seq (찾기·보드 원래 메시지가 그 seq로 이 블록을 찾는다)
+    /// 기록 줄 이벤트의 seq (찾기·`porchr.transcript.jump`가 그 seq로 이 블록을 찾는다)
     pub record_seqs: Vec<u64>,
     /// 처음에 접혀 있다 (대화 창이 spec 바꾸기로 길어지지 않게)
     pub collapsed: bool,
@@ -771,7 +771,7 @@ pub struct Transcript {
     /// 다음 질문 추천 (`prompt_suggestion`). 사용자 글이 오거나 턴이 시작되면 지운다
     pub suggestion: Option<String>,
     pub last_seq: u64,
-    /// 블록마다 그 블록을 만든 이벤트의 seq (`items`와 같은 길이, 오름차순). 맥락 보드의 원래 메시지(seq) → 블록
+    /// 블록마다 그 블록을 만든 이벤트의 seq (`items`와 같은 길이, 오름차순). 찾기 결과·`porchr.transcript.jump`의 seq → 블록
     pub seqs: Vec<u64>,
     /// 마지막 `turn_rewound`가 뺀 블록의 옛 번호 (UiState가 블록 번호를 든 것을 맞추고 비운다, rewind.rs)
     pub rewound: Vec<usize>,
@@ -1700,7 +1700,7 @@ pub mod tests {
         }
         assert_eq!(t.items.len(), n);
         // 모르는 종류(더 새 코어)는 seq만 기억하고 무시한다
-        let future = RawEvent { seq: t.last_seq + 1, session_id: "s".into(), ts: 0, kind: "board_update".into(), payload: serde_json::json!({"x": 1}) };
+        let future = RawEvent { seq: t.last_seq + 1, session_id: "s".into(), ts: 0, kind: "future_update".into(), payload: serde_json::json!({"x": 1}) };
         assert!(t.apply(&future));
         assert_eq!(t.items.len(), n);
         assert_eq!(t.last_seq, future.seq);

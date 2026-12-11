@@ -204,21 +204,6 @@ fn notice_windows_take_and_show_notices() {
     assert!(st.unclaimed_notices(9).iter().any(|n| n.msg == "낮은 화면의 알림") && scr.lines().last().unwrap().contains("낮은 화면의 알림"), "{scr}");
 }
 
-/// 맥락 보드가 붙어 있으면 알림 창은 그 왼쪽(대화 칸 오른쪽 위)에
-#[test]
-fn notice_windows_stay_left_of_a_docked_board() {
-    let (mut h, mut st) = setup();
-    st.component_calls.push(("board.toggle".into(), serde_json::Value::Null, false));
-    screen_at(&mut h, &mut st, 120, 30);
-    st.notify("보드 왼쪽 알림");
-    let scr = screen_at(&mut h, &mut st, 120, 30);
-    let row = scr.lines().find(|l| l.contains("보드 왼쪽 알림")).unwrap_or_default();
-    let board = h.lua.load("return porchr.win.get_view('board').rect.width").eval::<u16>().unwrap();
-    assert!(board > 0, "보드가 붙었다");
-    let right = crate::wrap::str_width(row.split("보드 왼쪽 알림").next().unwrap()) + crate::wrap::str_width("보드 왼쪽 알림 │");
-    assert_eq!(right, 120 - board as usize - 1, "보드 앞 한 칸까지\n{scr}");
-}
-
 /// 알림 창의 테두리 색·제목은 수준마다 (terminal 테마: 오류 Error 빨강, 주의 Warn 노랑: 엔진이 그리던 알림 창과 같다), 대화 창 위 여백만큼 같이 내려온다
 #[test]
 fn notice_window_colors_and_padding() {

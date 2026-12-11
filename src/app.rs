@@ -10,8 +10,7 @@ use porchr_client::mux::MuxClient;
 use porchr_client::paths::Paths;
 use porchr_client::Compat;
 use porchr_proto::rpc::{
-    method, notify, BoardAddParams, BoardChanged, BoardCopyParams, BoardCopyResult, BoardItemResult, BoardRemoveParams, BoardResult, BoardSectionAddParams,
-    BoardSectionRemoveParams, BoardSectionResult, BoardSectionUpdateParams, BoardUpdateParams, CreateParams,
+    method, notify, CreateParams,
     CreateResult, DeleteChildren, DeleteParams, DeleteResult, ElicitationRespondParams, FlowEndParams, FlowHandoffParams, FlowHandoffResult, FlowListResult, FlowRemoved,
     HandoffStatus, Notification, PermissionRespondParams, PromptParams, SessionRef,
     SearchResult, SessionRemoved, SubscribeParams, SubscribeResult,
@@ -135,8 +134,6 @@ pub struct App {
     pub paste_events: crate::pasteevent::PasteEvents,
     /// 코어에 구독한 세션: 지금 세션과 탭에 보이는 다른 세션 (porchr#52, [`App::sync_visible`]). 켤 때의 세션은 main.rs가 구독했다
     subscribed: std::collections::HashSet<String>,
-    /// 맥락 보드를 읽은 세션 (지금 세션이 바뀌면 다시 읽는다: 포커스로 바꿔 끼운 세션도)
-    board_of: String,
 }
 
 /// 붙여넣기 이벤트 메시지를 다룬 결과 (main 고리가 쓴다)
@@ -209,7 +206,6 @@ impl App {
             reloaded: false,
             paste_events: crate::pasteevent::PasteEvents::new(None),
             subscribed: info.map(|i| i.session_id.clone()).into_iter().collect(),
-            board_of: String::new(),
         }
     }
 
@@ -942,8 +938,7 @@ impl App {
         self.state.connected = true;
         self.state.notify(t!("app.reconnected"));
         self.set_compat(compat);
-        // 끊긴 동안 바뀐 보드·흐름
-        self.load_board().await;
+        // 끊긴 동안 바뀐 흐름
         self.load_flows().await;
         self.load_folder_order().await;
         self.load_usage().await;
@@ -958,30 +953,6 @@ impl App {
                 self.state.sessions.set_flows(r.flows);
             }
             Err(e) => self.state.log(t!("app.flow_list_failed", error = format!("{e:#}"))),
-        }
-    }
-
-    /// 지금 세션의 맥락 보드를 읽는다 (붙을 때, 세션을 바꿀 때, 다시 붙을 때). 옛 코어는 `board.get`을 모른다
-    pub async fn load_board(&mut self) {
-        let sid = self.state.session_id.clone();
-        self.board_of = sid.clone();
-        // welcome 상태: 보드가 없다
-        if sid.is_empty() {
-            self.state.board = None;
-            self.state.board_err = None;
-            return;
-        }
-        match self.client.call_as::<_, BoardResult>(method::BOARD_GET, SessionRef { session_id: sid }).await {
-            Ok(r) if r.session_id == self.state.session_id => self.state.set_board(r.board),
-            Ok(_) => {}
-            Err(e) => {
-                let msg = t!("app.board_read_failed", error = format!("{e:#}")).into_owned();
-                // 보드 창(화면 플러그인)이 열려 있으면 알린다 (닫혀 있으면 열 때 창에 보인다)
-                if self.state.panels.borrow().win(crate::wins::WinName::BOARD).is_some() {
-                    self.state.error(msg.clone());
-                }
-                self.state.board_err = Some(msg);
-            }
         }
     }
 
@@ -1058,15 +1029,6 @@ impl App {
     /// 코어 알림. 플러그인의 이벤트 함수가 동작을 부르면 그 일을 돌려준다.
     /// 이벤트는 RawEvent로 받는다: 모르는 종류(더 새 코어)도 seq는 기억하고 플러그인에는 넘긴다
     pub fn on_notification(&mut self, n: Notification) -> Vec<Effect> {
-        if n.method == notify::BOARD_CHANGED {
-            // 모든 연결에 온다 (다른 세션의 보드도). 지금 세션 것만 받는다
-            if let Ok(c) = serde_json::from_value::<BoardChanged>(n.params) {
-                if c.session_id == self.state.session_id {
-                    self.state.set_board(c.board);
-                }
-            }
-            return vec![];
-        }
         if n.method == notify::SETUP_CHANGED {
             // 다른 곳(다른 UI, porchr setup)에서 답했다. 켤 때 뜬 창이면 닫는다
             if let Ok(r) = serde_json::from_value::<porchr_proto::SetupResult>(n.params) {
@@ -1306,15 +1268,6 @@ impl App {
                     match name.as_str() {
                         // porchr.sessions()와 같은 모양
                         "sessions" => Self::session_list(&self.client).await.map_err(|e| format!("{e:#}")).map(|l| serde_json::Value::Array(l.iter().map(|i| crate::plugin::session_json(i, &self.state)).collect())),
-                        // 그 세션의 맥락 보드 (porchr.board()·board_sections()와 같은 모양, 앞 세션 보드에서 가져오기 창). 세션을 주지 않으면 지금 세션
-                        "board" => {
-                            let session = args.get("session").and_then(|v| v.as_str()).map(String::from).unwrap_or_else(|| self.state.session_id.clone());
-                            self.client
-                                .call_as::<_, BoardResult>(method::BOARD_GET, SessionRef { session_id: session })
-                                .await
-                                .map_err(|e| format!("{e:#}"))
-                                .map(|r| crate::lists_api::board_fetched(&r.session_id, &r.board))
-                        }
                         // 보낸 글 찾기 창 (porchr#26, prompt_history.rs): 기준 세션은 지금 세션 (welcome 상태면 없다)
                         "prompt_history" if self.state.welcome() => Err(t!("canvas.no_session").into_owned()),
                         "prompt_history" => match crate::prompt_history::params(&args, &self.state.session_id) {
@@ -1377,9 +1330,9 @@ impl App {
                 ref e if needs_session(e) => {
                     let m = t!("canvas.no_session").into_owned();
                     self.state.notify(m.clone());
-                    // 콜백을 기다리는 창(모델 창·보드 창)이 "보내는 중"에 머물지 않게 하지 않았다고 답한다
+                    // 콜백을 기다리는 창(모델 창)이 "보내는 중"에 머물지 않게 하지 않았다고 답한다
                     let cb = match e {
-                        Effect::SpecSet { cb, .. } | Effect::BoardAdd { cb, .. } | Effect::BoardUpdate { cb, .. } | Effect::BoardSectionAdd { cb, .. } | Effect::BoardSectionUpdate { cb, .. } => *cb,
+                        Effect::SpecSet { cb, .. } => *cb,
                         _ => None,
                     };
                     self.plugin_answer(cb, false, json!(m));
@@ -1536,70 +1489,6 @@ impl App {
                     }
                 }
             }
-            Effect::BoardAdd { kind, text, detail, seq, cb } => {
-                let params = BoardAddParams { session_id: sid, kind, text, detail, seq, tool_call_id: None, by: Some(CLIENT_NAME.into()), launch_id: None };
-                match self.client.call_as::<_, BoardItemResult>(method::BOARD_ADD, params).await {
-                    // 더한 항목(커서를 둘 곳)을 콜백에: 보드 창 플러그인이 그 항목에 커서를 두고, 보드가 안 보이면 알린다
-                    Ok(r) => self.plugin_answer(cb, true, json!({"id": r.item.id, "kind": r.item.kind.name(), "text": r.item.text})),
-                    Err(e) => {
-                        let m = t!("app.board_add_failed", error = format!("{e:#}")).into_owned();
-                        self.state.error(m.clone());
-                        self.plugin_answer(cb, false, json!(m));
-                    }
-                }
-            }
-            Effect::BoardUpdate { id, kind, text, detail, done, cb } => {
-                let params = BoardUpdateParams { session_id: sid, id, kind, text, detail, done, tool_call_id: None, by: Some(CLIENT_NAME.into()), launch_id: None };
-                match self.client.call(method::BOARD_UPDATE, params).await {
-                    Ok(_) => self.plugin_answer(cb, true, serde_json::Value::Null),
-                    Err(e) => {
-                        let m = t!("app.board_update_failed", error = format!("{e:#}")).into_owned();
-                        self.state.error(m.clone());
-                        self.plugin_answer(cb, false, json!(m));
-                    }
-                }
-            }
-            Effect::BoardRemove(id) => {
-                let params = BoardRemoveParams { session_id: sid, id, by: Some(CLIENT_NAME.into()), launch_id: None };
-                if let Err(e) = self.client.call(method::BOARD_REMOVE, params).await {
-                    self.state.error(t!("app.board_remove_failed", error = format!("{e:#}")));
-                }
-            }
-            Effect::BoardSectionAdd { name, desc, cb } => {
-                let params = BoardSectionAddParams { session_id: sid, name, desc, by: Some(CLIENT_NAME.into()) };
-                match self.client.call_as::<_, BoardSectionResult>(method::BOARD_SECTION_ADD, params).await {
-                    Ok(r) => {
-                        self.state.notify(t!("app.section_added", name = r.section.title));
-                        self.plugin_answer(cb, true, json!({"name": r.section.kind.name(), "title": r.section.title}));
-                    }
-                    Err(e) => {
-                        let m = t!("app.section_add_failed", error = format!("{e:#}")).into_owned();
-                        self.state.error(m.clone());
-                        self.plugin_answer(cb, false, json!(m));
-                    }
-                }
-            }
-            Effect::BoardSectionUpdate { name, new_name, desc, cb } => {
-                let params = BoardSectionUpdateParams { session_id: sid, name, new_name, desc, by: Some(CLIENT_NAME.into()) };
-                match self.client.call_as::<_, BoardSectionResult>(method::BOARD_SECTION_UPDATE, params).await {
-                    Ok(r) => self.plugin_answer(cb, true, json!({"name": r.section.kind.name(), "title": r.section.title})),
-                    Err(e) => {
-                        let m = t!("app.section_update_failed", error = format!("{e:#}")).into_owned();
-                        self.state.error(m.clone());
-                        self.plugin_answer(cb, false, json!(m));
-                    }
-                }
-            }
-            Effect::BoardSectionRemove(name) => {
-                let params = BoardSectionRemoveParams { session_id: sid, name, by: Some(CLIENT_NAME.into()) };
-                match self.client.call_as::<_, BoardSectionResult>(method::BOARD_SECTION_REMOVE, params).await {
-                    Ok(r) => match r.moved.unwrap_or(0) {
-                        0 => self.state.notify(t!("app.section_removed", name = r.section.title)),
-                        n => self.state.notify(t!("app.section_removed_moved", name = r.section.title, n = n)),
-                    },
-                    Err(e) => self.state.error(t!("app.section_remove_failed", error = format!("{e:#}"))),
-                }
-            }
             // 다른 window가 보이던 세션이 이어졌다 (porchr#52): 그 세션을 보이던 window가 모두 새 세션으로, 지금 세션은 그대로
             Effect::FollowCleared { from, to } if from != self.state.session_id => {
                 self.follow_held(&from, &to);
@@ -1661,23 +1550,6 @@ impl App {
                         }
                     }
                     Err(e) => self.state.error(t!("app.flow_end_failed", error = format!("{e:#}"))),
-                }
-            }
-            Effect::BoardCopy { from, ids } => {
-                let params = BoardCopyParams { session_id: sid, from_session_id: from, ids, by: Some(CLIENT_NAME.into()) };
-                match self.client.call_as::<_, BoardCopyResult>(method::BOARD_COPY, params).await {
-                    Ok(r) => {
-                        // 가져온 첫 항목에 커서를 둔다: 보드 플러그인의 board.show (포커스는 그대로, 보드는 뒤따라 오는 board.changed로 바뀐다)
-                        if let Some(first) = r.items.first() {
-                            self.state.component_calls.push(("board.show".into(), json!({ "id": first.id, "focus": false }), true));
-                        }
-                        match (r.items.len(), r.skipped.len()) {
-                            (n, 0) => self.state.notify(t!("app.board_copied", n = n)),
-                            (0, m) => self.state.notify(t!("app.board_copy_all_there", m = m)),
-                            (n, m) => self.state.notify(t!("app.board_copied_skipped", n = n, m = m)),
-                        }
-                    }
-                    Err(e) => self.state.error(t!("app.board_copy_failed", error = format!("{e:#}"))),
                 }
             }
             Effect::SetupOpen(by_user) => self.load_setup(false, by_user).await,
@@ -1761,8 +1633,7 @@ impl App {
         Ok(())
     }
 
-    /// 트리 차례를 바꾸지 못했다. 옛 코어는 메서드를 모른다
-    /// 플러그인 동작의 콜백을 코어의 답과 함께 부른다 (보드 동작). 그 함수가 쌓은 일은 다음 고리에서
+    /// 플러그인 동작의 콜백을 코어의 답과 함께 부른다 (모델 창 등). 그 함수가 쌓은 일은 다음 고리에서
     fn plugin_answer(&mut self, cb: Option<u64>, ok: bool, value: serde_json::Value) {
         let (Some(id), Some(p)) = (cb, self.plugin.as_mut()) else { return };
         let more = p.callback(id, ok, Some(value), &mut self.state);
@@ -2034,7 +1905,6 @@ impl App {
             self.state.check_pending_hit(sub.last_seq);
         }
         self.sync_visible().await;
-        self.load_board().await;
         Ok(())
     }
 
@@ -2088,10 +1958,6 @@ impl App {
                 }
             }
         }
-        // 포커스로 지금 세션이 바뀌었으면 그 세션의 맥락 보드를 읽는다
-        if self.board_of != self.state.session_id {
-            self.load_board().await;
-        }
     }
 
     /// 탭에 들어가며 그 탭의 세션 `id`에 붙지 못했다: 이 탭 목록에서 그 세션을 빼고 남은 세션(없으면 welcome)으로. 그것도 안 되면 이 탭을
@@ -2135,7 +2001,6 @@ impl App {
         // 앞 세션의 구독은 끊는다 (끊겨 있으면 묻지 않는다: 받을 구독이 없고, 답을 읽지 못하는 연결이면 기다리다 멈춘다. 다시 붙을 때 welcome이면
         // 구독하지 않는다)
         self.sync_visible().await;
-        self.load_board().await;
         Ok(())
     }
 }
@@ -2148,15 +2013,8 @@ fn needs_session(e: &Effect) -> bool {
             | Effect::RespondPermission { .. }
             | Effect::RespondQuestion { .. }
             | Effect::Cancel
-            | Effect::BoardAdd { .. }
-            | Effect::BoardUpdate { .. }
-            | Effect::BoardRemove(_)
-            | Effect::BoardSectionAdd { .. }
-            | Effect::BoardSectionUpdate { .. }
-            | Effect::BoardSectionRemove(_)
             | Effect::FlowHandoff { .. }
             | Effect::PermissionModeNext
-            | Effect::BoardCopy { .. }
     ) || matches!(e, Effect::SpecSet { session_id, .. } | Effect::ForkSession { session_id, .. } | Effect::RenameSession { session_id, .. } if session_id.is_empty())
 }
 

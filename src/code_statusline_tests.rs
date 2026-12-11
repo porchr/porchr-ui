@@ -42,7 +42,7 @@ struct S {
 }
 
 impl S {
-    /// 머리줄 양 끝 트리·보드 버튼은 끄고 본다: 옮겨 온 머리줄 시험은 버튼이 없던 때의 줄이다 (버튼은 `buttons_at_both_ends_of_the_header`)
+    /// 머리줄 트리 버튼은 끄고 본다: 옮겨 온 머리줄 시험은 버튼이 없던 때의 줄이다 (버튼은 `tree_button_at_the_left_end_of_the_header`)
     fn new(nvim: bool, st: UiState) -> S {
         let s = S::with_buttons(nvim, st);
         s.h.lua.load("porchr.opt.header_buttons = false").exec().unwrap();
@@ -607,15 +607,14 @@ fn search_result_on_the_header() {
     assert!(!header_of(&s.screen(100, 20), "9da9b80e").1.contains("alpha"), "칠하기를 끄면 없다");
 }
 
-/// 머리줄 양 끝의 세션 트리·맥락 보드 켜기 버튼: ◧ ◨, 열려 있으면 다른 색, 누르면 tree.toggle·board.toggle. 버튼 칸만큼 가운데가 좁다
+/// 머리줄 왼쪽 끝의 세션 트리 켜기 버튼: ◧, 열려 있으면 다른 색, 누르면 tree.toggle. 버튼 칸만큼 가운데가 좁다
 #[test]
-fn buttons_at_both_ends_of_the_header() {
+fn tree_button_at_the_left_end_of_the_header() {
     let mut s = S::with_buttons(false, state_with("multiturn", false));
     let t = s.term(120, 20);
     let scr = s.screen(120, 20);
     let (row, h) = header_of(&scr, "9da9b80e");
-    assert!(h.starts_with("◧ ") && h.trim_end().ends_with(" ◨"), "{h}");
-    assert_eq!(crate::wrap::str_width(h.trim_end()), 120, "버튼이 양 끝에: {h}");
+    assert!(h.starts_with("◧ ") && !h.contains('◨'), "{h}");
     assert_eq!(fg_at(&t, h, "◧", row), color("HeaderButton"), "닫혀 있으면 흐리게");
     // 누르면 그 동작 (트리 플러그인의 tree.toggle)
     let _ = s.h.mouse_click(&mut s.st, WinName::HEADER, 0, row as u16);
@@ -628,13 +627,13 @@ fn buttons_at_both_ends_of_the_header() {
     // 좁아도 머리줄은 폭을 넘지 않는다
     for w in 20..=100u16 {
         let scr = s.screen(w, 20);
-        if let Some(l) = scr.lines().rfind(|l| l.contains("◨")) {
+        if let Some(l) = scr.lines().rfind(|l| l.starts_with("◧")) {
             assert!(crate::wrap::str_width(l.trim_end()) <= w as usize, "{w}: {l}");
         }
     }
     // 끌 수 있다 (porchr.opt.header_buttons = false)
     s.h.lua.load(r#"porchr.opt.header_buttons = false; require("porchr_code.statusline").render()"#).exec().unwrap();
-    assert!(!s.screen(120, 20).contains('◨'));
+    assert!(!s.screen(120, 20).contains('◧'));
 }
 
 /// 입력창 제목: statusline이 엔진 창 input의 제목을 ` 입력 · NORMAL · d2 `로 정한다 (테두리·여백은 엔진 기본 그대로).

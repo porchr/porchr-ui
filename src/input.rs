@@ -1837,7 +1837,7 @@ impl TextInput {
         self.want_col = Some(want);
     }
 
-    /// 고른 글 (블록이면 줄마다 블록 글을 '\n'으로 이은 것. 찾기·보드가 쓴다)
+    /// 고른 글 (블록이면 줄마다 블록 글을 '\n'으로 이은 것. 찾기가 쓴다)
     pub fn visual_text(&self) -> Option<String> {
         if let Some(b) = self.block() {
             let refs: Vec<&str> = self.text.split('\n').collect();

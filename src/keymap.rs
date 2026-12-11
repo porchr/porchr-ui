@@ -11,8 +11,6 @@
 //! 세션 트리(`WinName::TREE`)는 화면 플러그인의 Lua 창이다 (porchr-code의 tree 플러그인). 내장 키맵은 Ctrl+T와 트리 안
 //! ↑↓ ←(접기) →(펴기) PgUp PgDn(반 화면) H(모든 세션 ↔ 띄운 폴더 아래) M Home End Enter Del Esc를 부품 동작 이름(`tree.*`, [`Bind::Component`])으로
 //! 묶는다: 누를 때 화면 플러그인이 등록한 동작을 부른다 (여러 개 고르기 등은 그 플러그인의 키로).
-//! 맥락 보드(`WinName::BOARD`)도 화면 플러그인의 Lua 창이다 (porchr-code의 board 플러그인): Ctrl+P 열기/닫기, 보드에서
-//! ↑↓ Home End PgUp PgDn Enter Del을 부품 동작 이름(`board.*`)으로, Esc는 입력창으로 (더하기·고치기는 그 플러그인의 키로).
 //! 세션 찾기 창은 Ctrl+F로 연다. 창 안의 키(↑↓·Ctrl+N/P·Enter·Esc·Ctrl+T)는 창이 먼저 받는다 (search_all.rs).
 
 use crate::complete::Compl;
@@ -238,7 +236,7 @@ pub enum Action {
     Compl(Compl),
 }
 
-/// 엔진에는 없고 기본 화면 플러그인(porchr-code)이 등록하는 동작의 이름 (옮긴 부품: 트리 `tree.*`·보드 창 `board.*`(데이터 동작 밖)·
+/// 엔진에는 없고 기본 화면 플러그인(porchr-code)이 등록하는 동작의 이름 (옮긴 부품: 트리 `tree.*`·
 /// 목록 창·고르기 창). 조작 플러그인·사용자 init.lua·내장 키맵이 이 이름으로 묶는다: 누를 때 등록한 플러그인이 없으면 모르는 동작이 아니라
 /// 기본 화면 플러그인의 동작이라고 알린다 (목록 창 일곱, 세션 고르기·이름 바꾸기·세션 찾기, 폴더 고르기·이어받기)
 const SCREEN_ACTIONS: &[&str] = &[
@@ -265,9 +263,9 @@ const SCREEN_ACTIONS: &[&str] = &[
     "buffer.pick",
 ];
 
-/// 기본 화면 플러그인이 등록하는 동작 이름인가 ([`SCREEN_ACTIONS`], `tree.*`, `board.*`)
+/// 기본 화면 플러그인이 등록하는 동작 이름인가 ([`SCREEN_ACTIONS`], `tree.*`)
 pub fn screen_action(name: &str) -> bool {
-    name.starts_with("tree.") || name.starts_with("board.") || SCREEN_ACTIONS.contains(&name)
+    name.starts_with("tree.") || SCREEN_ACTIONS.contains(&name)
 }
 
 impl Action {
@@ -791,7 +789,6 @@ pub const BUILTIN: &[(Place, &str, Bind)] = &[
     (Place::Global, "Ctrl+R", Bind::Act(Action::Reconnect)),
     (Place::Global, "Ctrl+O", Bind::Component("session.pick")),
     (Place::Global, "Ctrl+T", Bind::Component("tree.toggle")),
-    (Place::Global, "Ctrl+P", Bind::Component("board.toggle")),
     (Place::Global, "Ctrl+F", Bind::Component("search.sessions")),
     (Place::Global, "Ctrl+G", Bind::Act(Action::SessionNextWaiting)),
     (Place::Global, "Ctrl+C", Bind::Act(Action::ClearInput)),
@@ -845,15 +842,6 @@ pub const BUILTIN: &[(Place, &str, Bind)] = &[
     (Place::Win(WinName::TREE), "Enter", Bind::Component("tree.open")),
     (Place::Win(WinName::TREE), "Del", Bind::Component("tree.delete")),
     (Place::Win(WinName::TREE), "Esc", Bind::Act(Action::FocusInput)),
-    (Place::Win(WinName::BOARD), "↑", Bind::Component("board.up")),
-    (Place::Win(WinName::BOARD), "↓", Bind::Component("board.down")),
-    (Place::Win(WinName::BOARD), "Home", Bind::Component("board.first")),
-    (Place::Win(WinName::BOARD), "End", Bind::Component("board.last")),
-    (Place::Win(WinName::BOARD), "PgDn", Bind::Component("board.half_down")),
-    (Place::Win(WinName::BOARD), "PgUp", Bind::Component("board.half_up")),
-    (Place::Win(WinName::BOARD), "Enter", Bind::Component("board.open")),
-    (Place::Win(WinName::BOARD), "Del", Bind::Component("board.delete")),
-    (Place::Win(WinName::BOARD), "Esc", Bind::Act(Action::FocusInput)),
 ];
 
 /// 내장 키맵이 묶는 것: 엔진 동작, 또는 화면 플러그인이 등록하는 부품 동작의 이름. 부품 동작은 누를 때 푼다: 플러그인이 그 이름으로
@@ -897,15 +885,6 @@ fn component_label(n: &'static str) -> Cow<'static, str> {
         "tree.scope_main" => t!("keymap.tree_scope_main"),
         "tree.open" => t!("keymap.tree_open"),
         "tree.delete" => t!("keymap.tree_delete"),
-        "board.toggle" => t!("keymap.board_toggle"),
-        "board.up" => t!("keymap.board_up"),
-        "board.down" => t!("keymap.board_down"),
-        "board.first" => t!("keymap.board_first"),
-        "board.last" => t!("keymap.board_last"),
-        "board.half_down" => t!("keymap.board_half_down"),
-        "board.half_up" => t!("keymap.board_half_up"),
-        "board.open" => t!("keymap.board_open"),
-        "board.delete" => t!("keymap.board_delete"),
         "session.pick" => t!("keymap.session_pick"),
         "search.sessions" => t!("keymap.search_sessions"),
         n => Cow::Borrowed(n),
@@ -964,7 +943,6 @@ pub fn default_key(focus: WinName, key: &KeyEvent, global: bool) -> KeyResult {
             K::Char('r') if ctrl => return A(Action::Reconnect),
             K::Char('o') if ctrl => return C("session.pick"),
             K::Char('t') if ctrl => return C("tree.toggle"),
-            K::Char('p') if ctrl => return C("board.toggle"),
             K::Char('f') if ctrl => return C("search.sessions"),
             K::Char('g') if ctrl => return A(Action::SessionNextWaiting),
             K::Char('c') if ctrl => return A(Action::ClearInput),
@@ -1026,19 +1004,6 @@ pub fn default_key(focus: WinName, key: &KeyEvent, global: bool) -> KeyResult {
             K::Char('M') => C("tree.scope_main"),
             K::Enter => C("tree.open"),
             K::Delete => C("tree.delete"),
-            K::Esc => A(Action::FocusInput),
-            _ => KeyResult::None,
-        },
-        WinName::BOARD if !global => KeyResult::None,
-        WinName::BOARD => match key.code {
-            K::Up => C("board.up"),
-            K::Down => C("board.down"),
-            K::Home => C("board.first"),
-            K::End => C("board.last"),
-            K::PageDown => C("board.half_down"),
-            K::PageUp => C("board.half_up"),
-            K::Enter => C("board.open"),
-            K::Delete => C("board.delete"),
             K::Esc => A(Action::FocusInput),
             _ => KeyResult::None,
         },
