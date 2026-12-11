@@ -86,6 +86,8 @@ impl UiState {
         // 블록 번호로 담아 둔 그림: 빠진 자리부터는 번호가 바뀌었다 (같은 번호의 다른 블록이 같은 길이면 지난 그림을 다시 쓴다)
         self.md_cache.retain(|i, _| *i < first);
         self.body.items_cut(gone);
+        // 같은 세션을 보이는 다른 session window도 (porchr#51)
+        self.views_cut(gone);
     }
 }
 

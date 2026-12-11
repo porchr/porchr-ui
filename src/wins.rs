@@ -76,9 +76,10 @@ impl WinName {
         set.get(name).map(|n| WinName(n))
     }
 
-    /// 엔진·내장 부품 창인가 (아니면 플러그인의 Lua 창 이름). canvas buffer를 보이는 window(`canvas.<번호>`, splits.rs)도 엔진 창이다
+    /// 엔진·내장 부품 창인가 (아니면 플러그인의 Lua 창 이름). canvas buffer를 보이는 window(`canvas.<번호>`, splits.rs)와 lead가 아닌
+    /// session window(`transcript.<번호>`)도 엔진 창이다
     pub fn is_builtin(self) -> bool {
-        BUILTIN.iter().any(|b| b.name == self) || crate::splits::is_canvas_name(self.0)
+        BUILTIN.iter().any(|b| b.name == self) || crate::splits::is_canvas_name(self.0) || crate::splits::is_session_name(self.0)
     }
 
     /// 키맵 목록에 보일 이름
@@ -90,6 +91,7 @@ impl WinName {
             WinName::TREE => t!("keymap.win_tree"),
             WinName::BOARD => t!("keymap.win_board"),
             w if w.0 == "canvas" || crate::splits::is_canvas_name(w.0) => t!("keymap.win_canvas"),
+            w if crate::splits::is_session_name(w.0) => t!("keymap.win_transcript"),
             w => Cow::Borrowed(w.0),
         }
     }
@@ -100,8 +102,8 @@ impl WinName {
         if self == WinName::PERMISSION {
             return Some(PERMISSION_TAB);
         }
-        // canvas window는 대화 창과 같은 차례 (그 뒤, state.rs `focus_order`)
-        if crate::splits::is_canvas_name(self.0) {
+        // canvas window·lead가 아닌 session window는 대화 창과 같은 차례 (나눔 차례로, state.rs `focus_order`)
+        if crate::splits::is_canvas_name(self.0) || crate::splits::is_session_name(self.0) {
             return Some(3);
         }
         BUILTIN.iter().find(|b| b.name == self).and_then(|b| b.tab)
@@ -177,6 +179,20 @@ impl Wins {
             w.floating = p.floating;
             w.shown = true;
         }
+    }
+
+    /// 창 하나의 자리·보이는 곳을 꺼낸다 (session window의 보기를 맞바꿀 때, sessionwin.rs)
+    pub fn take(&mut self, n: WinName) -> Option<Win> {
+        self.map.remove(&n)
+    }
+
+    pub fn put(&mut self, n: WinName, w: Win) {
+        self.map.insert(n, w);
+    }
+
+    /// 포커스 기록의 이름을 고친다 (lead session window가 바뀌어 이름 `transcript`가 다른 window로 갈 때)
+    pub fn rename_hist(&mut self, f: impl Fn(&mut WinName)) {
+        self.hist.iter_mut().for_each(f);
     }
 
     /// 포커스가 있었던 창을 최근 것부터 (닫힌 창의 포커스를 돌려줄 곳)

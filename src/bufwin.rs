@@ -66,8 +66,8 @@ fn tab_json(st: &UiState, t: &crate::splits::Tab, index: usize, current: bool) -
         "id": t.id,
         "current": current,
         "session_id": (!t.session.is_empty()).then_some(t.session.as_str()),
-        "session_shown": t.session_win().is_some_and(|id| shown.contains(&id)),
-        "welcome_shown": t.welcome_win().is_some_and(|id| shown.contains(&id)),
+        "session_shown": t.session_shown(),
+        "welcome_shown": shown.iter().any(|id| t.win(*id).is_some_and(|w| w.buf == Buf::Welcome)),
         "buffers": t.list.iter().map(buf_json).collect::<Vec<_>>(),
         "buffer": t.win(cur).and_then(|w| index_of(&w.buf)),
         "window": t.name_of(cur).map(|n| n.name()),
@@ -266,20 +266,14 @@ impl UiState {
         }
     }
 
-    /// 지금 window를 나눈다: canvas를 보이면 같은 canvas를, 대화를 보이면 canvas 고르기 창(화면 플러그인)을 열어 고른 것을 그쪽에
+    /// 지금 window를 나눈다: 새 window(오른쪽·아래)도 같은 buffer를 보인다 (세션이면 그 세션: porchr#51, 보기는 나눈 window의 자리·커서에서
+    /// 시작한다), 포커스는 새 window로 (nvim `splitright`·`splitbelow`처럼)
     fn split_win(&mut self, dir: Dir) -> Option<Effect> {
         let cur = self.cur_win();
-        match self.tab.win(cur).map(|w| w.buf.clone()) {
-            Some(b @ Buf::Canvas(_)) => {
-                let new = self.tab.split(cur, dir, b)?;
-                let name = self.tab.name_of(new).unwrap_or(WinName::TRANSCRIPT);
-                self.set_focus(name);
-            }
-            _ => {
-                let wh = if dir == Dir::Row { "right" } else { "below" };
-                self.component_calls.push(("canvas.pick".into(), serde_json::json!({ "where": wh }), true));
-            }
-        }
+        let b = self.tab.win(cur)?.buf.clone();
+        let new = self.tab.split(cur, dir, b)?;
+        let name = self.tab.name_of(new).unwrap_or(WinName::TRANSCRIPT);
+        self.set_focus(name);
         None
     }
 
@@ -568,27 +562,33 @@ mod tests {
         let p = doc(&dir, "a.md", "가\n");
         let mut s = fresh();
         s.set_focus(WinName::TRANSCRIPT);
-        // 대화 window를 나누면 화면 플러그인의 canvas 고르기 창
+        // 대화 window를 나누면 새 window도 그 세션 (porchr#51): 포커스는 새 window, 그 window가 lead (`transcript`)
         s.handle(Action::WindowVsplit);
-        assert_eq!(s.component_calls.last().map(|(n, a, _)| (n.as_str(), a["where"].as_str())), Some(("canvas.pick", Some("right"))));
+        assert!(s.component_calls.is_empty(), "canvas 고르기 창을 띄우지 않는다");
+        assert_eq!(s.tab.order(), vec![1, 2]);
+        assert_eq!(s.tab.win(2).map(|w| w.buf.clone()), Some(Buf::Session("s1".into())));
+        assert_eq!((s.focus, s.tab.lead()), (WinName::TRANSCRIPT, Some(2)));
+        assert_eq!(s.tab.name_of(1), Some(crate::splits::session_name(1)));
+        s.handle(Action::WindowClose);
+        assert_eq!((s.tab.order(), s.focus), (vec![1], WinName::TRANSCRIPT), "닫으면 남은 session window가 lead");
         s.open_canvas(p.clone(), Where::Right);
         // canvas window를 나누면 같은 canvas를 아래에
         s.handle(Action::WindowSplit);
-        assert_eq!(s.focus, canvas_name(3));
-        assert_eq!(s.tab.order(), vec![1, 2, 3]);
+        assert_eq!(s.focus, canvas_name(4));
+        assert_eq!(s.tab.order(), vec![1, 3, 4]);
         s.handle(Action::WindowNext);
         assert_eq!(s.focus, WinName::TRANSCRIPT, "다음 window는 돌아서 처음");
         s.handle(Action::WindowPrev);
-        assert_eq!(s.focus, canvas_name(3));
+        assert_eq!(s.focus, canvas_name(4));
         // 닫으면 그 자리를 받은 window로
         s.handle(Action::WindowClose);
-        assert_eq!(s.focus, canvas_name(2));
+        assert_eq!(s.focus, canvas_name(3));
         s.handle(Action::WindowOnly);
-        assert_eq!(s.tab.order(), vec![2]);
+        assert_eq!(s.tab.order(), vec![3]);
         assert!(s.component_calls.iter().any(|(n, _, _)| n == "tree.close"), "<C-w>o는 세션 트리도 닫는다");
         // 대화는 숨었지만 지금 세션은 그대로, Tab 차례에는 canvas window
         assert_eq!(s.session_id, "s1");
-        assert!(s.focus_order().contains(&canvas_name(2)));
+        assert!(s.focus_order().contains(&canvas_name(3)));
         assert!(!s.focus_order().contains(&WinName::TRANSCRIPT));
         // 마지막 window를 닫으면 탭이 welcome으로 (buffer 목록도 비운다), 포커스는 welcome window (`transcript`)
         let e = s.handle(Action::WindowClose);

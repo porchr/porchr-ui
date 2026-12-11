@@ -119,7 +119,7 @@ impl BodyBuilder {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Body {
     buf: TextInput,
     pub rows: Vec<BodyRow>,

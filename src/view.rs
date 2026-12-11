@@ -52,7 +52,7 @@ pub fn draw(f: &mut Frame, s: &mut UiState) {
     // 테마·이름표가 바뀌었으면(테마 고르기, 플러그인 `porchr.hl.set`) 그린 Markdown을 다시 그린다
     if s.theme_gen != crate::theme::generation() {
         s.theme_gen = crate::theme::generation();
-        s.md_cache.clear();
+        s.md_cache_clear();
     }
     draw_frame(f, s);
     publish_images(f.buffer_mut(), s);
@@ -307,7 +307,9 @@ fn stamp_backgrounds(f: &mut Frame, s: &mut UiState, full: Rect, docked: &[(WinN
         let mut holes: Vec<Rect> = overlays.to_vec();
         let mut wins = vec![];
         for &(name, rect, inner) in docked {
-            match pick.window(name.name(), false) {
+            // lead가 아닌 session window는 대화 창(`transcript`)의 창 배경 (porchr#51)
+            let look = if crate::splits::session_id(name).is_some() { WinName::TRANSCRIPT } else { name };
+            match pick.window(look.name(), false) {
                 Value::Screen => {}
                 Value::None => holes.push(rect),
                 Value::Image { pic, fit, border } => {
@@ -869,7 +871,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
             f.render_widget(frame_block(&tcfg, s.looks_focused(W::TRANSCRIPT), false), body);
         }
     }
-    let welcome = s.tab.convo_win().and_then(|id| s.tab.win(id)).is_some_and(|w| w.buf == crate::splits::Buf::Welcome);
+    let welcome = s.tab.welcome_win().is_some();
     if body_inner.area() > 0 && welcome {
         // 세션이 없는 탭의 welcome window (porchr#46)
         draw_welcome(f, body_inner, s);
@@ -883,6 +885,11 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         let v = s.wins.view_mut(W::TRANSCRIPT);
         v.width = (body_inner.width.saturating_sub(2) as usize).max(4);
         v.height = 0;
+    }
+    // lead가 아닌 session window (porchr#51): 같은 세션을 그 window의 보기로
+    let others: Vec<(W, Rect)> = placed.iter().filter(|p| !p.floating && crate::splits::session_id(p.name).is_some() && p.rect.area() > 0).map(|p| (p.name, p.rect)).collect();
+    for (n, r) in &others {
+        draw_session_win(f, s, *n, *r, &tcfg, welcome);
     }
     // canvas buffer를 보이는 window (porchr#46)와 window 사이 줄
     let canvases: Vec<(W, Rect)> = placed.iter().filter(|p| !p.floating && crate::splits::canvas_id(p.name).is_some() && p.rect.area() > 0).map(|p| (p.name, p.rect)).collect();
@@ -929,6 +936,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
             .map(|p| {
                 let inner = match p.name {
                     W::TRANSCRIPT => body_inner,
+                    n if crate::splits::session_id(n).is_some() => panel_inner(&tcfg, None, p.rect, false).0,
                     W::INPUT => input_view.map(|(_, i, _)| i).unwrap_or(p.rect),
                     n if crate::splits::canvas_id(n).is_some() => canvas_inner(p.rect),
                     n => s.panels.borrow().win(n).map(|w| panel_inner(&w.cfg, None, p.rect, false).0).unwrap_or(p.rect),
@@ -2217,6 +2225,35 @@ fn canvas_inner(r: Rect) -> Rect {
 const CANVAS_PAD: usize = 1;
 
 /// window 사이 줄 (`│`·`─`)
+/// lead가 아닌 session window 하나 (porchr#51): 그 window의 보기(스크롤·글자 커서·고른 블록)로 대화 창 길 그대로 그린다. 포커스는 lead나 다른
+/// 창에 있으니 포커스 모양 없이 (고른 블록 표·글자 커서 없이). 틀은 대화 창 것
+fn draw_session_win(f: &mut Frame, s: &mut UiState, name: WinName, rect: Rect, tcfg: &crate::panel::WinCfg, welcome: bool) {
+    let Some(id) = crate::splits::session_id(name) else { return };
+    if tcfg.border != crate::panel::Border::None || tcfg.padding != [0; 4] || !tcfg.winhl.is_empty() {
+        f.render_widget(frame_block(tcfg, false, false), rect);
+    }
+    let inner = panel_inner(tcfg, None, rect, false).0;
+    if inner.area() == 0 {
+        return;
+    }
+    s.text_rects.push((name, inner));
+    if welcome {
+        draw_welcome(f, inner, s);
+        return;
+    }
+    s.with_session_view(id, |s| {
+        // 그리는 동안 포커스를 그 window 이름으로 (포커스 모양·글자 커서·보드 미리 보기는 lead 것)
+        let focus = std::mem::replace(&mut s.focus, name);
+        let peek = s.peek.take();
+        let was = s.use_body(WinName::TRANSCRIPT);
+        draw_transcript(f, inner, s);
+        s.use_body(was);
+        stamp_images(f, s, WinName::TRANSCRIPT, inner);
+        s.peek = peek;
+        s.focus = focus;
+    });
+}
+
 fn draw_sep(f: &mut Frame, sep: &crate::splits::Sep) {
     let style = hl(Hl::WinBorderNC);
     let r = sep.rect.intersection(f.area());

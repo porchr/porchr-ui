@@ -452,11 +452,16 @@ pub struct UiState {
     pub body_win: WinName,
     /// canvas window가 `body`를 가진 동안 대화 창의 본문 버퍼
     parked: Option<Body>,
+    /// 지금 상태(`body`·`selected`·`body_follow` …)가 그 보기인 session window: 탭의 lead (이름 `transcript`, sessionwin.rs)
+    pub(crate) lead_win: u32,
+    /// lead가 아닌 session window(`transcript.<번호>`)의 보기 (window 번호마다, sessionwin.rs). 세션을 바꾸면 모두 새로 시작한다
+    pub(crate) session_views: HashMap<u32, crate::sessionwin::SessionView>,
 }
 
 impl UiState {
     pub fn new(session_id: String, cwd: String, requested_mode: Option<String>) -> Self {
         let tab = crate::splits::Tab::new(&session_id);
+        let lead_win = tab.lead().unwrap_or(0);
         Self {
             launch_cwd: None,
             session_id,
@@ -581,6 +586,8 @@ impl UiState {
             canvas: Default::default(),
             body_win: WinName::TRANSCRIPT,
             parked: None,
+            lead_win,
+            session_views: HashMap::new(),
         }
     }
 
@@ -1197,6 +1204,8 @@ impl UiState {
         // window 나눔·buffer 목록·canvas 글은 세션과 상관없다 (porchr#46). 이 세션을 어느 window가 보일지는 부른 쪽(app.rs `attach`)이 정한다
         st.tab = std::mem::replace(&mut self.tab, crate::splits::Tab::new(""));
         st.tabs = std::mem::take(&mut self.tabs);
+        // session window의 보기는 모두 새로 시작한다 (대화 창처럼): lead의 보기가 지금 상태 (porchr#51)
+        st.lead_win = st.tab.lead().unwrap_or(self.lead_win);
         st.canvas = std::mem::take(&mut self.canvas);
         st.transcript.status.state = state;
         st.sessions = std::mem::take(&mut self.sessions);
@@ -1295,6 +1304,8 @@ impl UiState {
     /// 본문 버퍼를 포커스에 맞춘다: canvas window면 그 window의 것, 아니면 대화 창의 것 (포커스를 바로 바꾸는 곳이 있어 키·마우스·그리기
     /// 앞에 한 번)
     pub fn sync_body(&mut self) {
+        // lead session window가 바뀌었으면 보기를 맞바꾼다 (porchr#51)
+        self.sync_lead();
         // 포커스가 있던 window가 없어졌거나(닫힘, 세션을 보이게 됨) 크게 보기로 숨었다: 탭의 지금 window로
         let gone = (crate::splits::canvas_id(self.focus).is_some() || self.focus == WinName::TRANSCRIPT) && self.usable(self.focus) != self.focus;
         if gone {
@@ -1597,7 +1608,7 @@ impl UiState {
             return false;
         };
         crate::theme::set_current(e.theme.clone());
-        self.md_cache.clear();
+        self.md_cache_clear();
         true
     }
 
@@ -1789,8 +1800,8 @@ impl UiState {
             // 답 창은 요청이 있는 동안 늘 쓸 수 있다: 플러그인의 Lua 창이 맡아 보이거나, 아니면 엔진의 최소판
             WinName::PERMISSION if self.transcript.pending.is_empty() => self.main_win(),
             WinName::PERMISSION => WinName::PERMISSION,
-            // 대화 창·canvas window: 지금 탭에 보이는 window만
-            f if f == WinName::TRANSCRIPT || crate::splits::canvas_id(f).is_some() => {
+            // 대화 창·session window·canvas window: 지금 탭에 보이는 window만
+            f if f == WinName::TRANSCRIPT || crate::splits::canvas_id(f).is_some() || crate::splits::session_id(f).is_some() => {
                 if self.tab.id_of(f).is_some_and(|id| self.tab.shown().contains(&id)) {
                     f
                 } else {
@@ -2187,12 +2198,21 @@ impl UiState {
     pub fn set_focus(&mut self, f: WinName) {
         // 떠나는 창도 적는다 (창 이동이 최근에 있던 창을 고른다: 바꾸기 전 포커스를 그리기 전에 바꿨어도)
         self.wins.note_focus(self.focus);
+        // 다른 session window(`transcript.<번호>`)로 가면 그 window가 lead: 이름이 `transcript`가 되고 보기를 맞바꾼다 (porchr#51)
+        let mut f = f;
+        let before = self.lead_win;
+        if let Some(id) = crate::splits::session_id(f).filter(|id| self.tab.win(*id).is_some_and(|w| w.buf.convo())) {
+            self.tab.note_cur(id);
+            f = WinName::TRANSCRIPT;
+        }
+        self.sync_lead();
+        let other_window = self.lead_win != before;
         // 본문 버퍼는 들어가는 window의 것 (canvas window), 아니면 대화 창의 것
         self.use_body(if self.is_canvas_win(f) { f } else { WinName::TRANSCRIPT });
         if let Some(id) = self.tab.id_of(f) {
             self.tab.note_cur(id);
         }
-        if f == WinName::TRANSCRIPT && self.focus != WinName::TRANSCRIPT {
+        if f == WinName::TRANSCRIPT && (self.focus != WinName::TRANSCRIPT || other_window) {
             let view = self.body_view();
             let so = crate::view::input_scrolloff(view.height);
             if let Some(i) = self.peek.take().filter(|i| *i < self.transcript.items.len()) {

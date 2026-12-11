@@ -224,6 +224,15 @@ pub fn sub_src(src: Src, cols: u16, rows: u16, ox: u16, oy: u16, w: u16, h: u16)
     Src { x: x0 as u32, y: y0 as u32, w: (x1 - x0).max(1) as u32, h: (y1 - y0).max(1) as u32 }
 }
 
+/// 그림 하나의 보이는 직사각형과 그 놓기 번호의 아래 바이트 (1부터, 그림 번호마다 255까지). 같은 그림 번호(`key`)가 한 프레임에 두 번
+/// 나와도(같은 세션을 보이는 session window 둘의 그림 상자, porchr#51) 놓기 번호가 겹치지 않게 그 번호에서 앞서 쓴 수 다음부터
+fn rect_slots(used: &mut HashMap<u64, u32>, w: &Want) -> Vec<(u32, Rect)> {
+    let n = used.entry(w.key).or_insert(0);
+    let out: Vec<(u32, Rect)> = rects(&w.visible).into_iter().take(255usize.saturating_sub(*n as usize)).enumerate().map(|(k, r)| (*n + k as u32 + 1, r)).collect();
+    *n += out.len() as u32;
+    out
+}
+
 /// 보이는 칸들을 직사각형으로: 줄마다 이어진 토막, 바로 위 줄과 같은 토막이면 그 직사각형을 늘인다
 pub fn rects(cells: &[(u16, u16)]) -> Vec<Rect> {
     let mut rows: BTreeMap<u16, Vec<u16>> = BTreeMap::new();
@@ -702,6 +711,7 @@ impl Gfx {
 
     fn frame_kitty(&mut self, wants: &[Want], live: &HashSet<u64>) {
         let mut want: BTreeMap<(u32, u32), Place> = BTreeMap::new();
+        let mut used = HashMap::new();
         for w in wants {
             let key = UpKey { uid: w.pic.uid, cols: 0, rows: 0, shape: Shape::Whole };
             let id = match self.uploads.get(&key) {
@@ -718,10 +728,10 @@ impl Gfx {
                     u.sent = true;
                 }
             }
-            for (k, r) in rects(&w.visible).into_iter().take(255).enumerate() {
+            for (k, r) in rect_slots(&mut used, w).into_iter() {
                 let (ox, oy) = ((r.x as i32 - w.bx).max(0) as u16, (r.y as i32 - w.by).max(0) as u16);
                 let src = sub_src(w.src, w.cols, w.rows, ox, oy, r.width, r.height);
-                let pid = ((w.key as u32) & 0x00FF_FFFF) << 8 | (k as u32 + 1);
+                let pid = ((w.key as u32) & 0x00FF_FFFF) << 8 | k;
                 want.insert((id, pid), Place { x: r.x, y: r.y, cols: r.width, rows: r.height, src, z: w.z });
             }
         }
@@ -839,11 +849,12 @@ impl Gfx {
         // 글 아래 그림: 보이는 칸의 직사각형마다 닻의 상대 놓기 (`Kitty`의 바로 놓기와 같은 나눔·자르기). 닻이 없으면 놓지 않는다
         let mut want: BTreeMap<(u32, u32), Place> = BTreeMap::new();
         if anchor.is_some() {
+            let mut used = HashMap::new();
             for w in wants.iter().filter(|w| w.z < 0) {
-                for (k, r) in rects(&w.visible).into_iter().take(255).enumerate() {
+                for (k, r) in rect_slots(&mut used, w).into_iter() {
                     let (ox, oy) = ((r.x as i32 - w.bx).max(0) as u16, (r.y as i32 - w.by).max(0) as u16);
                     let src = sub_src(w.src, w.cols, w.rows, ox, oy, r.width, r.height);
-                    let pid = ((w.key as u32) & 0x00FF_FFFF) << 8 | (k as u32 + 1);
+                    let pid = ((w.key as u32) & 0x00FF_FFFF) << 8 | k;
                     want.insert((w.id, pid), Place { x: r.x, y: r.y, cols: r.width, rows: r.height, src, z: w.z });
                 }
             }
@@ -1383,6 +1394,21 @@ mod tests {
         // 그림을 놓았다(unload): 자료까지
         g.frame(&[], &HashSet::new(), None);
         assert_eq!(g.take_pending(), format!("\x1b_Ga=d,d=I,i={id},q=2\x1b\\"));
+    }
+
+    /// 같은 그림 번호가 한 프레임에 두 상자로 (같은 세션을 보이는 session window 둘, porchr#51): 놓기 번호가 겹치지 않아 둘 다 놓인다
+    #[test]
+    fn same_key_in_two_boxes_gets_two_placements() {
+        let mut g = Gfx::new(Mode::Kitty, 0);
+        let p = pic(7, 1);
+        let live: HashSet<u64> = [7].into();
+        let mut right = want(1, &p, grid(42, 1, 4, 2));
+        right.bx = 42;
+        g.frame(&[want(1, &p, grid(2, 1, 4, 2)), right], &live, None);
+        let out = g.take_pending();
+        assert!(out.contains("\x1b[2;3H") && out.contains("p=257,"), "왼쪽 상자: {out:?}");
+        assert!(out.contains("\x1b[2;43H") && out.contains("p=258,"), "오른쪽 상자는 다음 놓기 번호: {out:?}");
+        assert_eq!(g.shown.len(), 2);
     }
 
     /// Kitty: 화면을 지우면 다시 보내고 다시 놓는다 (Ghostty는 ED2에 놓기와 놓기 없는 그림을 지운다)

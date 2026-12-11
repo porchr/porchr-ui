@@ -65,6 +65,7 @@ mod search_api;
 mod setup;
 mod setup_api;
 mod sessions;
+mod sessionwin;
 mod slash;
 mod sound;
 mod splits;
@@ -453,11 +454,11 @@ fn apply_look(state: &mut state::UiState, look: (theme::Catalog, Option<String>,
         Some(n) => {
             notices.push(t!("main.theme_missing", name = n).into_owned());
             theme::reset_current();
-            state.md_cache.clear();
+            state.md_cache_clear();
         }
         None => {
             theme::reset_current();
-            state.md_cache.clear();
+            state.md_cache_clear();
         }
     }
 }

@@ -2,12 +2,15 @@
 //!
 //! - **buffer:** 목록에 드는 볼 것. session buffer(porchr 세션 하나)와 canvas buffer(Markdown 파일 하나, 읽기 전용)를 똑같이 다룬다.
 //!   목록은 탭마다 따로다 (nvim과 달리 porchr는 buffer에서 글을 고치지 않는다)
-//! - **window:** buffer 하나를 보이는 가장 작은 단위. 종류가 없다 (종류는 buffer가 갖는다). 한 탭에서 session buffer를 보이는 window는
-//!   하나까지다 (대화 창은 엔진의 큰 부품): 그 window의 이름은 늘 `transcript`, 다른 window는 `canvas.<번호>`
+//! - **window:** buffer 하나를 보이는 가장 작은 단위. 종류가 없다 (종류는 buffer가 갖는다). 한 탭에서 session buffer를 보이는 window(session
+//!   window)는 여럿일 수 있지만 모두 그 탭의 지금 세션을 보인다 (porchr#51: 입력창이 하나라서). session window 가운데 마지막으로 포커스가
+//!   있던 것(**lead**)의 이름이 `transcript`이고 나머지는 `transcript.<번호>`, canvas를 보이는 window는 `canvas.<번호>`. 엔진은 lead의 보기
+//!   (스크롤·글자 커서·고른 블록)를 지금 상태로 쓰고 다른 session window의 것은 따로 둔다 (state.rs `SessionView`)
 //! - **탭의 지금 세션:** 그 탭에서 마지막으로 보인 session buffer (목록에 있는 동안). 화면에 보이지 않아도 입력창은 그리로 간다.
 //!   지금 세션이 없으면 **welcome 상태**다 (빈 글 ""): 세션 없이 켰을 때, 목록의 마지막 세션을 뺐을 때, 마지막 window를 닫았을 때
 //! - **welcome buffer:** 목록에 들지 않는 특별 buffer (짧은 사용 안내, 화면 플러그인이 그린다). 보일 것이 없는 마지막 window가 보인다.
-//!   대화 자리라서 그 window의 이름도 `transcript`다: welcome window는 탭에 지금 세션이 없을 때만 있고, 세션을 열면 그 window가 세션을 보인다
+//!   대화 자리라서 session window처럼 이름을 받는다 (`transcript`): welcome window는 탭에 지금 세션이 없을 때만 있고, 세션을 열면 그 window가
+//!   세션을 보인다
 //!
 //! - **탭:** window 나눔과 그 배치, buffer 목록, 지금 세션을 탭마다 따로 갖는다 (`TabRing`: 지금 탭 밖의 탭들). window 번호는 탭들이 같이
 //!   센다 (canvas window 이름 `canvas.<번호>`와 그 본문 버퍼가 탭 사이에 겹치지 않게)
@@ -61,8 +64,8 @@ impl Buf {
         }
     }
 
-    /// 대화 자리 buffer (session·welcome): 그 window의 이름은 `transcript`
-    fn convo(&self) -> bool {
+    /// 대화 자리 buffer (session·welcome): 그 window는 session window (이름이 `transcript`·`transcript.<번호>`)
+    pub fn convo(&self) -> bool {
         matches!(self, Buf::Session(_) | Buf::Welcome)
     }
 }
@@ -129,6 +132,8 @@ pub struct Tab {
     pub zoom: Option<u32>,
     /// 이 탭을 떠날 때 포커스가 있던 창 (돌아오면 그 창이 아직 있으면 거기로)
     pub focus: Option<WinName>,
+    /// 마지막으로 포커스가 있던 session window (이름이 `transcript`, [`Tab::lead`]: 대화 자리 window가 아니게 되면 나무 차례로 첫 것)
+    lead: u32,
     ids: Rc<Ids>,
 }
 
@@ -151,7 +156,7 @@ impl Tab {
         } else {
             (Buf::Session(session.to_string()), vec![Buf::Session(session.to_string())], vec![session.to_string()])
         };
-        Tab { id, root: Split::Leaf(win), wins: vec![Window { id: win, buf, hist: vec![] }], list, cur: win, session: session.to_string(), seen, gone: vec![], zoom: None, focus: None, ids }
+        Tab { id, root: Split::Leaf(win), wins: vec![Window { id: win, buf, hist: vec![] }], list, cur: win, session: session.to_string(), seen, gone: vec![], zoom: None, focus: None, lead: win, ids }
     }
 
     /// 탭을 welcome으로 (마지막 window를 닫았다: 새 탭과 같다). window 번호는 이어 센다
@@ -161,6 +166,7 @@ impl Tab {
         self.wins = vec![Window { id, buf: Buf::Welcome, hist: vec![] }];
         self.list.clear();
         self.cur = id;
+        self.lead = id;
         self.session.clear();
         self.seen.clear();
         self.gone.clear();
@@ -180,10 +186,11 @@ impl Tab {
         self.wins.iter_mut().find(|w| w.id == id)
     }
 
-    /// window의 이름: session·welcome buffer를 보이면 `transcript`, canvas면 `canvas.<번호>`
+    /// window의 이름: session·welcome buffer를 보이면 lead는 `transcript`, 다른 것은 `transcript.<번호>`, canvas면 `canvas.<번호>`
     pub fn name_of(&self, id: u32) -> Option<WinName> {
         self.win(id).map(|w| match w.buf {
-            Buf::Session(_) | Buf::Welcome => WinName::TRANSCRIPT,
+            Buf::Session(_) | Buf::Welcome if self.lead() == Some(id) => WinName::TRANSCRIPT,
+            Buf::Session(_) | Buf::Welcome => session_name(id),
             Buf::Canvas(_) => canvas_name(id),
         })
     }
@@ -191,30 +198,42 @@ impl Tab {
     /// 이름 → window
     pub fn id_of(&self, name: WinName) -> Option<u32> {
         if name == WinName::TRANSCRIPT {
-            return self.convo_win();
+            return self.lead();
+        }
+        if let Some(id) = session_id(name) {
+            return self.win(id).filter(|w| w.buf.convo() && self.lead() != Some(id)).map(|w| w.id);
         }
         let id = canvas_id(name)?;
         self.win(id).filter(|w| matches!(w.buf, Buf::Canvas(_))).map(|w| w.id)
     }
 
-    /// session buffer를 보이는 window
+    /// lead (이름이 `transcript`인 session window): 마지막으로 포커스가 있던 대화 자리 window, 그것이 없어졌으면 나무 차례로 첫 대화 자리
+    /// window. 대화 자리 window가 없으면 None
+    pub fn lead(&self) -> Option<u32> {
+        if self.win(self.lead).is_some_and(|w| w.buf.convo()) {
+            return Some(self.lead);
+        }
+        self.order().into_iter().find(|id| self.win(*id).is_some_and(|w| w.buf.convo()))
+    }
+
+    /// 대화 자리 window 모두 (session·welcome을 보이는 것, 나무 차례)
+    pub fn convo_wins(&self) -> Vec<u32> {
+        self.order().into_iter().filter(|id| self.win(*id).is_some_and(|w| w.buf.convo())).collect()
+    }
+
+    /// session buffer를 보이는 window (lead)
     pub fn session_win(&self) -> Option<u32> {
-        self.wins.iter().find(|w| matches!(w.buf, Buf::Session(_))).map(|w| w.id)
+        self.lead().filter(|id| self.win(*id).is_some_and(|w| matches!(w.buf, Buf::Session(_))))
     }
 
-    /// 대화 자리 window (session이나 welcome을 보이는 것: 이름이 `transcript`)
-    pub fn convo_win(&self) -> Option<u32> {
-        self.wins.iter().find(|w| w.buf.convo()).map(|w| w.id)
-    }
-
-    /// welcome을 보이는 window
+    /// welcome을 보이는 window (lead)
     pub fn welcome_win(&self) -> Option<u32> {
-        self.wins.iter().find(|w| w.buf == Buf::Welcome).map(|w| w.id)
+        self.lead().filter(|id| self.win(*id).is_some_and(|w| w.buf == Buf::Welcome))
     }
 
-    /// 지금 세션이 화면에 보이나 (보이는 window가 있고 크게 보기로 숨지 않았다)
+    /// 지금 세션이 화면에 보이나 (보이는 session window가 있다: 크게 보기로 숨지 않은)
     pub fn session_shown(&self) -> bool {
-        self.session_win().is_some_and(|id| self.shown().contains(&id))
+        self.shown().iter().any(|id| self.win(*id).is_some_and(|w| matches!(w.buf, Buf::Session(_))))
     }
 
     /// 나무 차례의 window (위·왼쪽부터)
@@ -243,9 +262,12 @@ impl Tab {
         self.seen.iter().rev().filter(|s| self.list.contains(&Buf::Session((*s).clone()))).map(String::as_str)
     }
 
-    /// 지금 window가 포커스를 받았다
+    /// 지금 window가 포커스를 받았다 (session window면 그것이 lead: 이름이 `transcript`)
     pub fn note_cur(&mut self, id: u32) {
-        if self.win(id).is_some() {
+        if let Some(w) = self.win(id) {
+            if w.buf.convo() {
+                self.lead = id;
+            }
             self.cur = id;
         }
     }
@@ -286,48 +308,53 @@ impl Tab {
         self.list_add(&b);
     }
 
-    /// window `id`가 `b`를 보인다 (목록에 없으면 끝에 넣는다). session buffer면 0.1.0 제한대로: 다른 window가 세션을 보이고 있으면
-    /// (welcome window도) 그 window가 이 세션으로 바뀌고 포커스가 그리 간다
+    /// window `id`가 `b`를 보인다 (목록에 없으면 끝에 넣는다). session buffer면 탭의 지금 세션이 되고 세션을 보이는 window(welcome window도)가
+    /// 모두 그 세션으로 바뀐다 (porchr#51). `id`가 canvas window이고 세션을 보이는 window가 있으면 `id`는 그대로 두고 포커스가 lead로 간다
+    /// (배치가 갑자기 바뀌지 않게)
     pub fn show(&mut self, id: u32, b: Buf) -> Outcome {
         self.list_add(&b);
         let mut out = Outcome::default();
-        let target = match &b {
+        let targets = match &b {
             Buf::Session(s) => {
                 if *s != self.session {
                     out.attach = Some(s.clone());
                 }
                 self.see(s);
-                match self.convo_win() {
-                    Some(w) if w != id => {
-                        out.focus = Some(w);
-                        w
+                let convo = self.convo_wins();
+                match self.lead() {
+                    _ if convo.contains(&id) => convo,
+                    Some(lead) => {
+                        out.focus = Some(lead);
+                        convo
                     }
-                    _ => id,
+                    None => vec![id],
                 }
             }
-            Buf::Canvas(_) | Buf::Welcome => id,
+            Buf::Canvas(_) | Buf::Welcome => vec![id],
         };
         // 크게 보던 window가 아닌 window가 바뀌면 크게 보기를 그만둔다 (바뀐 것이 보이게)
-        if self.zoom.is_some_and(|z| z != target) {
+        if self.zoom.is_some_and(|z| !targets.contains(&z)) {
             self.zoom = None;
         }
-        if let Some(w) = self.win_mut(target) {
-            if w.buf != b {
-                let old = std::mem::replace(&mut w.buf, b);
-                // welcome은 돌아갈 buffer가 아니다
-                if old != Buf::Welcome {
-                    w.hist.retain(|x| *x != old);
-                    w.hist.push(old);
+        for t in targets {
+            if let Some(w) = self.win_mut(t) {
+                if w.buf != b {
+                    let old = std::mem::replace(&mut w.buf, b.clone());
+                    // welcome은 돌아갈 buffer가 아니다
+                    if old != Buf::Welcome {
+                        w.hist.retain(|x| *x != old);
+                        w.hist.push(old);
+                    }
                 }
             }
         }
         out
     }
 
-    /// 다른 곳에서 세션을 바꿨다 (세션 고르기 창·트리·답 대기 세션으로 가기 …): 세션을 보이는 window(welcome window)가 그 세션으로, 없으면
-    /// 지금 window가
+    /// 다른 곳에서 세션을 바꿨다 (세션 고르기 창·트리·답 대기 세션으로 가기 …): 세션을 보이는 window(welcome window)가 모두 그 세션으로,
+    /// 없으면 지금 window가
     pub fn show_session(&mut self, s: &str) -> Outcome {
-        let at = self.convo_win().unwrap_or(self.cur);
+        let at = self.lead().unwrap_or(self.cur);
         self.show(at, Buf::Session(s.to_string()))
     }
 
@@ -441,23 +468,18 @@ impl Tab {
         Ok(out)
     }
 
-    /// 보일 것을 잃은 window를 채운다 (`remove`): 그 window의 바로 전 buffer → 보이지 않던 지금 세션 → 그 window 닫기 → (마지막 window면) welcome
+    /// 보일 것을 잃은 window를 채운다 (`remove`): 그 window의 바로 전 buffer (목록에 있는 것) → 지금 세션 (다른 window에 보여도: porchr#51,
+    /// LazyVim `<leader>bd`처럼 window를 남긴다) → 그 window 닫기 → (마지막 window면) welcome. 바로 전 buffer가 세션이면 탭의 지금 세션을
+    /// 보인다 (session window는 모두 지금 세션: 지금 세션을 뺐으면 `remove`가 정한 다음 세션)
     fn refill(&mut self, id: u32, out: &mut Outcome) {
-        let session_shown = |t: &Tab| t.wins.iter().any(|w| w.id != id && w.buf.convo());
         let hist = self.win(id).map(|w| w.hist.clone()).unwrap_or_default();
-        let pick = hist.iter().rev().find(|x| self.list.contains(x) && !(matches!(x, Buf::Session(_)) && session_shown(self))).cloned();
-        let pick = pick.or_else(|| (!self.session.is_empty() && !session_shown(self)).then(|| Buf::Session(self.session.clone())));
-        match pick {
-            Some(Buf::Session(_)) => {
-                // 지금 세션 (다른 세션이면 붙는다)
-                let s = match &pick {
-                    Some(Buf::Session(s)) => s.clone(),
-                    _ => unreachable!(),
-                };
-                if s != self.session {
-                    self.see(&s);
-                    out.attach = Some(s.clone());
-                }
+        let current = (!self.session.is_empty()).then(|| Buf::Session(self.session.clone()));
+        let pick = hist.iter().rev().find(|x| self.list.contains(x)).cloned().and_then(|x| match x {
+            Buf::Session(_) => current.clone(),
+            c => Some(c),
+        });
+        match pick.or(current) {
+            Some(Buf::Session(s)) => {
                 if let Some(w) = self.win_mut(id) {
                     w.buf = Buf::Session(s);
                 }
@@ -498,12 +520,19 @@ impl Tab {
         out
     }
 
-    /// window `id`를 `dir`로 나눠 새 window(오른쪽·아래)에 `b`를 보인다. 새 window 번호
+    /// window `id`를 `dir`로 나눠 새 window(오른쪽·아래)에 `b`를 보인다. 새 window 번호. 새 window는 원래 window의 바로 전 기록을 이어받고,
+    /// 다른 buffer를 보이면 원래 window의 buffer가 그 바로 전 buffer다 (nvim `:split`·`:vsplit 파일`의 `#`). 대화 자리 window를 그 buffer로
+    /// 나누면 새 window도 지금 세션(welcome)을 보인다 (porchr#51)
     pub fn split(&mut self, id: u32, dir: Dir, b: Buf) -> Option<u32> {
-        self.win(id)?;
+        let origin = self.win(id)?.clone();
         self.zoom = None;
         let new = Ids::take(&self.ids.win);
-        self.wins.push(Window { id: new, buf: Buf::Canvas(PathBuf::new()), hist: vec![] });
+        let mut hist = origin.hist;
+        if origin.buf != b && origin.buf != Buf::Welcome {
+            hist.retain(|x| *x != origin.buf);
+            hist.push(origin.buf);
+        }
+        self.wins.push(Window { id: new, buf: Buf::Canvas(PathBuf::new()), hist });
         fn ins(s: &mut Split, id: u32, new: u32, dir: Dir) -> bool {
             match s {
                 Split::Leaf(x) if *x == id => {
@@ -810,15 +839,32 @@ pub fn canvas_name(id: u32) -> WinName {
     WinName::intern(&format!("canvas.{id}"))
 }
 
+/// lead가 아닌 session window의 이름 (porchr#51)
+pub fn session_name(id: u32) -> WinName {
+    WinName::intern(&format!("transcript.{id}"))
+}
+
+/// `transcript.<번호>` → 번호
+pub fn session_id(name: WinName) -> Option<u32> {
+    name.name().strip_prefix("transcript.").and_then(|n| n.parse().ok())
+}
+
+/// lead가 아닌 session window 이름인가 (플러그인이 Lua 창 이름으로 쓰지 못한다)
+pub fn is_session_name(name: &str) -> bool {
+    name.strip_prefix("transcript.").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// `canvas.<번호>` → 번호
 pub fn canvas_id(name: WinName) -> Option<u32> {
     name.name().strip_prefix("canvas.").and_then(|n| n.parse().ok())
 }
 
-/// 창 전용 키맵(`win =`)을 찾을 이름: canvas window는 모두 `canvas`
+/// 창 전용 키맵(`win =`)을 찾을 이름: canvas window는 모두 `canvas`, session window는 모두 `transcript`
 pub fn keymap_win(w: WinName) -> WinName {
     if canvas_id(w).is_some() {
         WinName::intern("canvas")
+    } else if session_id(w).is_some() {
+        WinName::TRANSCRIPT
     } else {
         w
     }
@@ -868,6 +914,59 @@ mod tests {
     }
 
     #[test]
+    fn session_windows_all_show_the_tab_session() {
+        // 대화 window를 나누면 새 window도 그 세션 (porchr#51). lead(마지막으로 포커스가 있던 session window)만 이름이 `transcript`
+        let mut t = Tab::new("a");
+        let w2 = t.split(1, Dir::Row, s("a")).unwrap();
+        assert_eq!(t.list, vec![s("a")], "같은 buffer: 목록은 그대로");
+        assert_eq!(t.convo_wins(), vec![1, w2]);
+        assert_eq!((t.name_of(1), t.name_of(w2)), (Some(WinName::TRANSCRIPT), Some(session_name(w2))));
+        assert_eq!(t.id_of(session_name(w2)), Some(w2));
+        assert_eq!(t.id_of(session_name(1)), None, "lead는 `transcript`로만");
+        t.note_cur(w2);
+        assert_eq!((t.lead(), t.name_of(1), t.name_of(w2)), (Some(w2), Some(session_name(1)), Some(WinName::TRANSCRIPT)));
+        assert!(t.session_shown());
+        // 한 window에서 다른 세션으로 가면 세션을 보이는 window가 모두 (포커스는 그대로)
+        let o = t.show(w2, s("b"));
+        assert_eq!(o, Outcome { attach: Some("b".into()), focus: None });
+        assert_eq!((t.win(1).unwrap().buf.clone(), t.win(w2).unwrap().buf.clone()), (s("b"), s("b")));
+        assert_eq!(t.other(1), Some(s("a")), "window마다 바로 전 buffer는 앞 세션");
+        // canvas window에서 세션으로 가면 canvas는 그대로, session window가 모두 그 세션이고 포커스는 lead로
+        let w3 = t.split(w2, Dir::Col, c("/p.md")).unwrap();
+        let o = t.show(w3, s("a"));
+        assert_eq!(o, Outcome { attach: Some("a".into()), focus: Some(w2) });
+        assert_eq!(t.win(w3).unwrap().buf, c("/p.md"));
+        assert!(t.convo_wins().iter().all(|id| t.win(*id).unwrap().buf == s("a")));
+        // lead가 canvas를 보이면 다른 session window가 lead
+        t.show(w2, c("/p.md"));
+        assert_eq!((t.lead(), t.name_of(1)), (Some(1), Some(WinName::TRANSCRIPT)));
+        // lead를 닫으면 남은 session window가 lead
+        let w5 = t.split(1, Dir::Row, s("a")).unwrap();
+        t.note_cur(w5);
+        assert_eq!(t.lead(), Some(w5));
+        t.close(w5).unwrap();
+        assert_eq!(t.lead(), Some(1));
+        // 지금 세션을 빼면 session window 모두 다음 세션 (window를 남긴다)
+        t.show(1, s("b"));
+        let w4 = t.split(1, Dir::Col, s("b")).unwrap();
+        let o = t.remove(&s("b")).unwrap();
+        assert_eq!(o.attach.as_deref(), Some("a"));
+        assert_eq!((t.win(1).unwrap().buf.clone(), t.win(w4).unwrap().buf.clone()), (s("a"), s("a")));
+        assert_eq!((t.other(1), t.other(w4)), (Some(s("b")), Some(s("b"))), "뺀 세션이 window마다 바로 전 buffer");
+        // 크게 보던 session window도 같이 바뀌면 크게 보기 그대로
+        t.toggle_zoom(w4);
+        t.show(w4, s("c"));
+        assert_eq!(t.zoom, Some(w4));
+        // welcome window를 나누면 새 window도 welcome, 세션을 열면 모두 그 세션
+        let mut u = Tab::new("");
+        let v2 = u.split(1, Dir::Row, Buf::Welcome).unwrap();
+        assert!(u.win(v2).unwrap().hist.is_empty(), "welcome은 돌아갈 buffer가 아니다");
+        assert_eq!(u.name_of(v2), Some(session_name(v2)));
+        u.show_session("x");
+        assert_eq!((u.win(1).unwrap().buf.clone(), u.win(v2).unwrap().buf.clone()), (s("x"), s("x")));
+    }
+
+    #[test]
     fn step_other_and_move_in_the_list() {
         let mut t = Tab::new("a");
         t.show(1, c("/x.md"));
@@ -886,12 +985,25 @@ mod tests {
     #[test]
     fn removing_goes_back_in_the_window() {
         let mut t = Tab::new("a");
-        t.split(1, Dir::Row, c("/p.md")).unwrap();
-        // 새 window(앞 buffer 없음)에서 뺀 canvas: 세션은 다른 window에 보이니 그 window를 닫는다
+        let w2 = t.split(1, Dir::Row, c("/p.md")).unwrap();
+        // 나눈 새 window에서 뺀 canvas: 그 window의 바로 전 buffer(나눈 window의 세션)로, 세션이 다른 window에 보여도 window는 남는다
+        // (porchr#51, LazyVim `<leader>bd`처럼)
         let o = t.remove(&c("/p.md")).unwrap();
         assert_eq!(o, Outcome::default());
-        assert_eq!(t.wins.len(), 1);
-        assert_eq!(t.root, Split::Leaf(1));
+        assert_eq!(t.wins.len(), 2);
+        assert_eq!(t.win(w2).unwrap().buf, s("a"));
+        assert_eq!(t.name_of(w2), Some(session_name(w2)), "lead가 아닌 session window");
+        assert_eq!(t.other(w2), Some(c("/p.md")), "뺀 canvas가 바로 전 buffer");
+        t.close(w2).unwrap();
+        // 바로 전 buffer도 지금 세션도 없으면 그 window를 닫는다 (welcome 상태의 canvas)
+        let mut u = Tab::new("");
+        u.show(1, c("/q.md"));
+        let w = u.split(1, Dir::Row, c("/r.md")).unwrap();
+        assert_eq!(u.win(w).unwrap().hist, vec![c("/q.md")], "나눈 새 window는 원래 window의 buffer를 바로 전 buffer로");
+        u.remove(&c("/q.md")).unwrap();
+        u.remove(&c("/r.md")).unwrap();
+        assert_eq!(u.wins.len(), 1, "채울 것이 없는 window는 닫는다 (마지막 window는 welcome)");
+        assert_eq!(u.wins[0].buf, Buf::Welcome);
         // 세션 window가 canvas를 보다 빼면 바로 전 buffer(세션)로
         t.show(1, c("/q.md"));
         t.remove(&c("/q.md")).unwrap();
@@ -941,7 +1053,7 @@ mod tests {
         // welcome 상태에서 canvas만 보일 때 세션을 열면 지금 window가 (welcome window가 없다)
         let mut u = Tab::new("");
         u.show(1, c("/q.md"));
-        assert_eq!(u.convo_win(), None);
+        assert_eq!(u.lead(), None);
         let o = u.show_session("b");
         assert_eq!(o.attach.as_deref(), Some("b"));
         assert_eq!(u.win(1).unwrap().buf, s("b"));
