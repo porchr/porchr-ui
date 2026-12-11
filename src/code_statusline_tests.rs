@@ -689,6 +689,11 @@ fn welcome_header_text_and_input_title() {
     }
     assert!(!scr.contains("<leader>"), "{scr}");
     assert_eq!(title_of(&scr, "┌ 입력"), "┌ 입력 · NORMAL ", "welcome window가 보이면 제목은 그대로");
+    // 좁으면 긴 줄은 자르지 않고 감는다 (긴 폴더 경로)
+    let keep = s.st.launch_cwd.replace("/very/long/folder/name/for/the/welcome/test".into());
+    let narrow = s.screen(40, 30);
+    assert!(narrow.contains("/very/long") && narrow.contains("연다"), "{narrow}");
+    s.st.launch_cwd = keep;
     let dir = crate::testdir::TestDir::new("welcome");
     let p = dir.join("a.md");
     std::fs::write(&p, "# 가\n").unwrap();

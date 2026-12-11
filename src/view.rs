@@ -2251,7 +2251,7 @@ fn welcome_default(s: &UiState) -> Vec<Vec<(String, Option<&'static str>)>> {
 }
 
 /// welcome window (porchr#46): 꾸미기 고리 `welcome`이 돌려준 줄 (화면 플러그인: 조작 플러그인에 맞는 키), 없으면 엔진 기본. 줄 묶음을 가운데에
-/// (넘치는 줄은 자른다). 본문 버퍼가 아니다 (커서·찾기 없음)
+/// (넘치는 줄은 감는다: 좁은 window의 긴 폴더 경로). 본문 버퍼가 아니다 (커서·찾기 없음)
 fn draw_welcome(f: &mut Frame, area: Rect, s: &mut UiState) {
     let default = welcome_default(s);
     let ctx = || {
@@ -2260,10 +2260,12 @@ fn draw_welcome(f: &mut Frame, area: Rect, s: &mut UiState) {
             "default": default.iter().map(|l| crate::decor::chunks_json(&l.iter().map(|(t, h)| (t.as_str(), *h)).collect::<Vec<_>>())).collect::<Vec<_>>(),
         })
     };
-    let lines: Vec<Line> = match Cx::of(s).decorate(Kind::Welcome, ctx) {
-        Out::Lines(lines) => lines.iter().map(|(l, _)| Line::from(hook_spans(l))).collect(),
-        _ => default.iter().map(|l| Line::from(l.iter().map(|(t, h)| Span::styled(t.clone(), h.map(|h| hl_named(h, &[])).unwrap_or_default())).collect::<Vec<_>>())).collect(),
+    let chunks: Vec<Vec<crate::panel::Chunk>> = match Cx::of(s).decorate(Kind::Welcome, ctx) {
+        Out::Lines(lines) => lines.into_iter().map(|(l, _)| l).collect(),
+        _ => default.iter().map(|l| l.iter().map(|(t, h)| crate::panel::Chunk { text: t.clone(), hl: h.map(String::from), ..Default::default() }).collect()).collect(),
     };
+    let width = (area.width as usize).max(1);
+    let lines: Vec<Line> = chunks.iter().flat_map(|l| if l.iter().all(|c| c.text.is_empty()) { vec![Line::default()] } else { chunk_rows(l, width).into_iter().map(|r| r.line).collect() }).collect();
     let w = lines.iter().map(|l| spans_width(&l.spans)).max().unwrap_or(0).min(area.width as usize) as u16;
     let h = (lines.len() as u16).min(area.height);
     // 가로는 가운데, 세로는 위에서 1/3쯤 (nvim 시작 화면처럼)
