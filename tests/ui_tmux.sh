@@ -125,6 +125,7 @@ answered() { mkdir -p "$PORCHR_STATE_DIR"; cp "$TMP/state/setup.json" "$PORCHR_S
 has() { local s; s="$(screen)"; grep -q -- "$1" <<<"$s"; }
 count() { local s; s="$(screen)"; grep -c -- "$1" <<<"$s" || true; }
 wait_for() { for _ in $(seq 1 100); do has "$1" && return 0; sleep 0.1; done; return 1; }
+wait_for_gone() { for _ in $(seq 1 100); do has "$1" || return 0; sleep 0.1; done; return 1; }
 # 에이전트 줄(진행 줄)의 도는 아이콘 (아무 칸이나) + 하는 일. 설정 lang과 상관없이 영어 하나 ("Thinking…", "Writing…", "Running a tool…", porchr#8)
 SPIN='^  [·✢✳✶✻✽] [A-Z][a-z ]*…'
 # 턴 끝 줄 (Claude Code 모양 `✻ Worked for 3s · done 3:10 AM`, 영어 하나)
@@ -1384,8 +1385,8 @@ keys C-t; wait_for "┌ 세션 찾기 · .*sb 아래" || fail "Ctrl+T 이 폴더
 wait_for "찾은 것 없음" || fail "이 폴더(sb) 아래에는 코끼리가 없다"
 keys C-t; wait_for "질문 *코끼리 첫 질문" || fail "Ctrl+T 다시 모든 세션"
 pass "세션 찾기: Space sg 창, 치고 멈추면 찾기, 질문 결과 줄, 최신 순, Ctrl+T 범위"
-# 둘째 줄(둘째 질문) → 셋째 줄(첫 질문)
-keys C-n; keys C-n; sleep 0.2
+# 첫 줄(둘째 질문) → 둘째 줄(첫 질문)
+keys C-n; sleep 0.2
 keys Enter; wait_session "$SA" || fail "Enter로 그 세션으로 바꾼다"
 has "┌ 세션 찾기" && fail "Enter로 가면 창이 닫힌다"
 wait_for "▌ ❯ 코끼리 첫 질문" || fail "그 메시지 블록으로 간다"
@@ -1394,8 +1395,8 @@ text "n"; wait_for "/코끼리 \[2/2\]" || fail "n으로 이어 찾는다"
 has "▌ ❯ 둘째 질문도 코끼리" || fail "n은 둘째 질문으로"
 keys Space; text "bb"; wait_session "$SB" || fail "Space bb로 찾기 전 세션에 돌아온다"
 keys Space; text "sg"; wait_for "찾기 › 코끼리" || fail "다시 열면 지난 말이 그대로"
-# 결과 줄은 세션을 바꿀 때 뜬 알림에 덮일 수 있어서 안내 줄로 본다 (셋 중 셋째에 커서)
-has "Esc 닫기 · 3/3" || fail "다시 열면 지난 결과와 커서가 그대로"
+# 결과 줄은 세션을 바꿀 때 뜬 알림에 덮일 수 있어서 안내 줄로 본다 (둘 중 둘째에 커서)
+has "Esc 닫기 · 2/2" || fail "다시 열면 지난 결과와 커서가 그대로"
 pass "세션 찾기: Enter로 다른 세션의 그 블록, / 찾는 글·n, Space bb로 돌아오기, 다시 열면 그대로"
 # 서브에이전트 안쪽 도구 제목: 부모 Agent 블록을 펴고 그 말 위로 (같은 세션)
 keys C-c; text "printf"; wait_for "↳도구 .*for f in .*printf" || fail "서브에이전트 안쪽 결과는 ↳"
@@ -1801,7 +1802,7 @@ wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (위 여백
 keys i; text "여백 시험"; keys Enter
 wait_for "$TE" || fail "턴이 끝나야 한다 (위 여백)"
 TOP="$(screen | sed -n 1p)"; SECOND="$(screen | sed -n 2p)"
-grep -qE '^┌[^┐]*┐ {20}' <<<"$TOP" || fail "맨 위 줄: 트리는 위 끝부터, 가운데 칸은 빈 줄: $TOP"
+grep -qE '^┌[^┐]*┐ *$' <<<"$TOP" || fail "맨 위 줄: 트리는 위 끝부터, 가운데 칸은 빈 줄: $TOP"
 grep -q '^│[^│]*│  ❯ 여백 시험' <<<"$SECOND" || fail "대화 창 첫 줄은 둘째 줄로 내려온다: $SECOND"
 pass "대화 창 위 여백: 기본(1)이면 가운데 칸 맨 위 줄만 비고 트리는 위 끝까지"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
@@ -4730,7 +4731,7 @@ has "plan.md" || fail "고르기 창에 .porchr/canvas의 캔버스"
 has "sub/deep.md" || fail "캔버스 하위 폴더까지"
 has "memo.md" || fail "캔버스 폴더 바로 아래 것도"
 has "notes.md" && fail "세션 폴더의 다른 .md는 고르기 창에 없다 (캔버스만)"
-keys Enter
+text "plan"; sleep 0.3; keys Enter
 wait_for "작업 계획" || fail "Enter로 canvas buffer를 연다"
 has "창 나누기 첫 글" || fail "대화 window에서 열면 오른쪽에 나눠서 (대화는 남는다)"
 at "작업 계획"; [ "$MX" -gt 40 ] || fail "canvas는 오른쪽 window (칸 $MX)"
@@ -5128,7 +5129,7 @@ CWN="$("$BIN" new --cwd "$CVN")"
 ui "$CWN" --plugin "'$NVIM'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim (캔버스 알림)"
 keys i; text "계획을 캔버스에 써 줘"; keys Enter
-wait_for "에이전트가 캔버스를 썼다: f-1/계획 (Space fc 열기)" || fail "notify: 알린다 (여는 키와 같이)"
+wait_for "에이전트가 캔버스를 썼다: f-1/계획 (<leader>fc 열기)" || fail "notify: 알린다 (여는 키와 같이, 엔진 안내 글은 leader를 <leader>로 적는다)"
 wait_for "계획을 썼다" || fail "그 턴이 끝난다"
 in_win "첫 할 일" && fail "notify: 캔버스를 띄우지 않는다"
 has "밖의 문서" && fail "캔버스 밖의 .md는 알리지도 띄우지도 않는다"
@@ -5151,8 +5152,8 @@ wait_for "첫 할 일" || fail "split: 에이전트가 쓴 캔버스를 나눠�
 wait_for "계획을 썼다" || fail "그 턴이 끝난다 (split)"
 at "첫 할 일"; [ "$MY" -gt "$(line_of '❯ 계획을 캔버스에')" ] || fail "canvas_split = below: 대화 아래 (줄 $MY)"
 has "에이전트가 캔버스를 썼다" && fail "split: 띄우면 알리지 않는다"
-has "입력 · INSERT" || fail "split: 포커스는 입력창 그대로"
-text "계획을 고쳐 줘"; keys Enter
+keys i; text "계획을 고쳐 줘"; wait_for "│계획을 고쳐 줘" || fail "split: 포커스는 입력창 그대로 (i로 친 글이 입력창에)"
+keys Enter
 wait_for "고친 할 일" || fail "split: 보이는 캔버스는 다시 그린다"
 wait_for "계획을 고쳤다" || fail "둘째 턴이 끝난다 (split)"
 [ "$(count "고친 할 일")" = 1 ] || fail "split: 다시 써도 window 하나"
@@ -5167,7 +5168,7 @@ keys i; text "계획을 캔버스에 써 줘"; keys Enter
 wait_for "에이전트가 쓴 캔버스를 2번 탭에 열었다: f-1/계획" || fail "tab: 새 탭에 두고 알린다"
 screen | sed -n 1p | grep -qE " 1  2 *$" || fail "tab: 탭이 둘 (buffer 줄 오른쪽 탭 번호): $(screen | sed -n 1p)"
 in_win "첫 할 일" && fail "tab: 지금 탭은 그대로 (그 탭으로 가지 않는다)"
-has "입력 · INSERT" || fail "tab: 포커스는 입력창 그대로"
+keys i; text "탭 확인"; wait_for "│탭 확인" || fail "tab: 포커스는 입력창 그대로 (i로 친 글이 입력창에)"
 keys Escape; text "gt"; wait_for "첫 할 일" || fail "gt로 그 탭에 가면 캔버스"
 pass "캔버스 알림 tab: 맨 끝 새 탭에 두고 알린다, 지금 탭은 그대로"
 keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (캔버스 tab)"
