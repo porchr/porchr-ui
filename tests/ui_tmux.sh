@@ -5083,8 +5083,8 @@ printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 
 # --- 탭 (porchr#46): 새 탭은 welcome(Space Tab Tab), 탭마다 지금 세션·buffer 목록·세션 트리(열림), gt gT·Space Tab ] [, buffer 줄
-#     오른쪽 탭 번호, 트리 t·canvas 고르기 창 Ctrl+T·<C-w>gf는 새 탭(지금 탭 바로 뒤), 마지막 window를 닫으면 그 탭을 닫고 오른쪽 탭으로,
-#     Space Tab o 다른 탭 닫기, normal 조작 Ctrl+X + { } 1~9 x ---
+#     오른쪽 탭 번호와 그 아래 구분선, 트리 t·canvas 고르기 창 Ctrl+T·<C-w>gf는 새 탭(맨 끝), 마지막 window를 닫으면 그 탭을 닫고 오른쪽
+#     탭으로 (마지막 탭이면 왼쪽), Space Tab o 다른 탭 닫기, normal 조작 Ctrl+X + { } 1~9 x ---
 export PORCHR_SOCKET="$TMP/core-tab.sock" PORCHR_STATE_DIR="$TMP/state-tab"; answered
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
@@ -5108,6 +5108,7 @@ wait_for "세션을 연다" || fail "Space Tab Tab: 새 탭은 welcome"
 wait_tabs " 1  2" || fail "탭이 둘이면 buffer 줄 오른쪽에 탭 번호"
 in_win "첫 탭의 글" && fail "새 탭에는 앞 탭의 대화가 없다"
 has "welcome ◨" || fail "새 탭에도 머리줄 (탭 아래 부품은 모든 탭에)"
+screen | sed -n 2p | grep -qE "^─{20,}" || fail "buffer 줄 아래 구분선: $(screen | sed -n 2p)"
 keys i; text "둘째 탭의 글"; keys Enter
 wait_for "❯ 둘째 탭의 글" || fail "둘째 탭의 첫 글은 그 탭의 새 세션"
 wait_for "$TE" || fail "둘째 탭의 턴"
@@ -5131,22 +5132,29 @@ wait_tabs " 1  2  3" || fail "트리 t: 새 탭"
 has "세션 2개" && fail "새 탭의 트리는 닫혀 있다"
 in_win "❯ 둘째 탭의 글" || fail "트리 t: 커서 줄 세션을 새 탭에"
 pass "세션 트리는 탭마다 (연 탭에만), 트리 t는 커서 줄 세션을 새 탭에"
-# <C-w>gf: 글 속 경로를 새 탭에 (지금 탭 바로 뒤). 그 탭의 마지막 window를 닫으면 그 탭을 닫고 오른쪽 탭으로
+# <C-w>gf: 글 속 경로를 새 탭에 (맨 끝). 탭의 마지막 window를 닫으면 그 탭을 닫고 오른쪽 탭으로 (마지막 탭이면 왼쪽)
 text "1gt"; wait_for "❯ 첫 탭의 글" || fail "1gt: 첫 탭"
 keys C-k; sleep 0.2; text "/tabdoc"; keys Enter; sleep 0.2; keys C-w; text "gf"
 wait_for "탭에서 보는 글" || fail "<C-w>gf: 글 속 경로를 새 탭에"
 wait_tabs " 1  2  3  4" || fail "<C-w>gf: 탭이 넷"
 in_win "첫 탭의 글" && fail "새 탭은 canvas만 (대화는 앞 탭에)"
+text "gT"; wait_for "❯ 둘째 탭의 글" || fail "새 탭은 맨 끝: 그 앞은 트리 t로 연 셋째 탭"
+has "세션 2개" && fail "셋째 탭에는 트리가 없다"
+text "2gt"; wait_for "세션 2개" || fail "2gt: 트리를 연 둘째 탭"
 keys C-w; text "c"
-wait_for "❯ 둘째 탭의 글" || fail "마지막 window를 닫으면 그 탭을 닫고 오른쪽 탭(둘째 탭)으로"
+gone_for "세션 2개" || fail "가운데 탭의 마지막 window를 닫으면 그 탭을 닫고 오른쪽 탭(트리가 없는 탭)으로"
+in_win "❯ 둘째 탭의 글" || fail "오른쪽 탭은 트리 t로 연 탭"
 wait_tabs " 1  2  3" || fail "탭이 셋으로"
-has "세션 2개" || fail "둘째 탭의 트리 그대로"
-pass "<C-w>gf는 지금 탭 바로 뒤 새 탭에, 마지막 window를 닫으면 그 탭을 닫고 오른쪽 탭으로"
+text "3gt"; wait_for "탭에서 보는 글" || fail "3gt: canvas 탭 (맨 끝)"
+keys C-w; text "c"
+wait_for "❯ 둘째 탭의 글" || fail "마지막 탭의 마지막 window를 닫으면 그 탭을 닫고 왼쪽 탭으로"
+wait_tabs " 1  2" || fail "탭이 둘로"
+pass "<C-w>gf는 맨 끝 새 탭에, 탭의 마지막 window를 닫으면 그 탭을 닫고 오른쪽 탭으로 (마지막 탭이면 왼쪽)"
 # canvas 고르기 창 Ctrl+T: 새 탭에. Space Tab o: 다른 탭 모두 닫기 (세션은 남는다)
 keys Space; text "ff"; wait_for "캔버스 열기" || fail "canvas 고르기 창 (탭)"
 text "tabdoc"; sleep 0.3; keys C-t
 wait_for "탭에서 보는 글" || fail "canvas 고르기 창 Ctrl+T: 새 탭에"
-wait_tabs " 1  2  3  4" || fail "Ctrl+T: 탭이 넷"
+wait_tabs " 1  2  3" || fail "Ctrl+T: 탭이 셋"
 keys Space; keys Tab; text "o"; sleep 0.3
 tabs_are " 1  2" && fail "Space Tab o: 탭 하나"
 has "탭에서 보는 글" || fail "Space Tab o: 지금 탭은 남는다"
