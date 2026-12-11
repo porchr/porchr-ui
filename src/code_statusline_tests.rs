@@ -694,8 +694,11 @@ fn welcome_header_text_and_input_title() {
     assert!(narrow.contains("/very/long") && narrow.contains("연다"), "{narrow}");
     s.st.launch_cwd = keep;
     let dir = crate::testdir::TestDir::new("welcome");
-    let p = dir.join("a.md");
-    std::fs::write(&p, "# 가\n").unwrap();
+    let p = crate::canvas::tests::canvas_file(&dir, "a.md", "# 가\n");
+    // welcome 상태: 캔버스 폴더는 아는 세션의 것
+    let mut owner = crate::sessions::tests::info("owner", porchr_proto::SessionState::Idle, 1, 1);
+    owner.cwd = dir.display().to_string();
+    s.st.sessions.set_all(vec![owner]);
     s.st.set_focus(WinName::TRANSCRIPT);
     s.st.open_canvas(p, crate::bufwin::Where::Here);
     let scr = s.screen(100, 30);

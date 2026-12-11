@@ -3180,10 +3180,11 @@ impl PluginHost {
                 }
                 Ok(vec![Effect::SwitchSession(id)])
             }
-            // canvas buffer 열기: 경로는 `~/`·절대 경로·지금 세션 폴더에서 상대 경로
+            // canvas buffer 열기: 경로는 `~/`·절대 경로·지금 세션 폴더에서 상대 경로. 캔버스가 아니면 읽지 않고 오류 (기본 화면 묶음이 아닌
+            // 플러그인도 같은 규칙: porchr#47)
             ("canvas.open", Some(a)) => {
                 let wh = a.get("where").and_then(|v| v.as_str()).and_then(crate::bufwin::Where::parse).unwrap_or(crate::bufwin::Where::Auto);
-                let path = crate::bufwin::resolve_path(&s("path"), &st.cwd);
+                let path = st.canvas_target(&crate::bufwin::resolve_path(&s("path"), &st.cwd))?;
                 Ok(st.open_canvas(path, wh).into_iter().collect())
             }
             ("buffer.select", Some(a)) => {
@@ -6822,14 +6823,38 @@ error('x')
         press(&mut h, &mut st, "<Esc>");
     }
 
+    /// 플러그인이 부른 `canvas.open`도 캔버스만 (기본 화면 묶음이 아닌 플러그인도): 캔버스 폴더 밖이면 열지 않고 콜백에 오류 글,
+    /// 캔버스면 연다 (상대 경로는 지금 세션 폴더에서)
+    #[test]
+    fn plugin_canvas_open_refuses_files_outside_canvas_folders() {
+        let dir = crate::testdir::TestDir::new("canvas-open");
+        let inside = crate::canvas::tests::canvas_file(&dir, "a.md", "# 가\n");
+        std::fs::write(dir.join("README.md"), "# 밖\n").unwrap();
+        let mut h = plugin_src("").unwrap();
+        let mut st = state();
+        st.cwd = dir.display().to_string();
+        h.start(&mut st);
+        st.set_focus(WinName::TRANSCRIPT);
+        let open = |h: &mut Loaded, st: &mut UiState, path: &str| {
+            h.lua.load(format!(r#"porchr.action("canvas.open", {{ path = "{path}" }}, function() end)"#)).exec().unwrap();
+            h.drain(st)
+        };
+        let e = open(&mut h, &mut st, &dir.join("README.md").display().to_string());
+        assert!(matches!(e.as_slice(), [Effect::PluginCallback { ok: false, value: Some(v), .. }] if v.as_str().is_some_and(|m| m.contains("캔버스가 아니라"))), "{e:?}");
+        assert!(!st.tab.list.iter().any(|b| matches!(b, crate::splits::Buf::Canvas(_))), "buffer로 읽지 않는다");
+        let e = open(&mut h, &mut st, ".porchr/canvas/a.md");
+        assert!(matches!(e.as_slice(), [Effect::PluginCallback { ok: true, .. }]), "{e:?}");
+        assert!(st.tab.list.contains(&crate::splits::Buf::Canvas(std::fs::canonicalize(&inside).unwrap())));
+    }
+
     /// canvas window (porchr#46)에서 porchr-nvim 키: 줄 복사 yy, visual v·y, 글자 찾기 f (다음 글자를 기다린다), H L은 buffer (visual에서는 보이는 곳)
     #[test]
     fn nvim_keys_select_copy_and_find_in_a_canvas() {
         let dir = crate::testdir::TestDir::new("canvas-nvim");
-        let p = dir.join("a.md");
-        std::fs::write(&p, "첫 줄 글\n\n둘째 줄 글\n").unwrap();
+        let p = crate::canvas::tests::canvas_file(&dir, "a.md", "첫 줄 글\n\n둘째 줄 글\n");
         let mut h = nvim();
         let mut st = state();
+        st.cwd = dir.display().to_string();
         h.start(&mut st);
         st.set_focus(WinName::TRANSCRIPT);
         st.open_canvas(p, crate::bufwin::Where::Right);

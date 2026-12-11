@@ -4700,8 +4700,8 @@ pass "에이전트 상태: claude를 찾지 못하면 붙을 때 주의 알림, 
 keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (claude 없음)"
 "$BIN" stop > /dev/null
 
-# --- 창 나누기·canvas buffer·buffer 목록 (porchr#46): porchr-nvim Space ff는 화면 묶음의 canvas 고르기 창 (맨 위에 main 세션 폴더의
-#     .porchr/canvas/ 아래 .md와 하위 폴더, 그 아래 세션 폴더의 .md). Enter는 대화를 보이는 window면 오른쪽에 나눠서 canvas buffer (읽기 전용
+# --- 창 나누기·canvas buffer·buffer 목록 (porchr#46): porchr-nvim Space ff는 화면 묶음의 canvas 고르기 창 (캔버스만: main 세션 폴더의
+#     .porchr/canvas/ 아래 .md와 하위 폴더, 세션 폴더의 다른 .md는 없다, porchr#47). Enter는 대화를 보이는 window면 오른쪽에 나눠서 canvas buffer (읽기 전용
 #     Markdown, 파일이 바뀌면 다시 그린다), 포커스는 새 window. buffer가 둘 이상이면 맨 위 buffer 줄. Ctrl+h/l로 window 사이, H L 앞·뒤 buffer,
 #     Space bd 목록에서 빼기 (세션은 지우지 않는다: 나눈 window는 바로 전 buffer인 대화로 남는다), <C-w>o 지금 window만, Space , 이 탭 buffer 고르기,
 #     Space Space 세션 고르기. 다른 세션으로 가면 대화를 보이던 window가 그 세션으로 바뀌고 포커스가 그리 간다. normal 조작은 Ctrl+X e·Tab·q ---
@@ -4712,7 +4712,8 @@ export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_D
 WD="$TMP/win-dir"; mkdir -p "$WD/.porchr/canvas/sub" "$WD/docs"
 printf '# 작업 계획\n\n- 첫째 할 일\n- 둘째 할 일\n' > "$WD/.porchr/canvas/plan.md"
 printf '# 하위 캔버스\n' > "$WD/.porchr/canvas/sub/deep.md"
-printf '# 읽어 보기\n\n문서 글\n' > "$WD/docs/notes.md"
+printf '# 읽어 보기\n\n문서 글\n' > "$WD/.porchr/canvas/memo.md"
+printf '# 캔버스 밖\n' > "$WD/docs/notes.md"
 # buffer 줄(맨 위)과 입력창 사이 (세션 이름이 buffer 줄·입력창 제목에도 보여서 window 글만 본다)
 win_has() { screen | sed -n '2,/┌ 입력/p' | grep -v '┌ 입력' | grep -q -- "$1"; }
 WS1="$("$BIN" new --cwd "$WD")"
@@ -4726,8 +4727,8 @@ has "plan.md" && fail "buffer가 하나면 buffer 줄이 없다"
 keys Space; text "ff"; wait_for "캔버스 열기" || fail "Space ff canvas 고르기 창"
 has "plan.md" || fail "고르기 창에 .porchr/canvas의 캔버스"
 has "sub/deep.md" || fail "캔버스 하위 폴더까지"
-has "docs/notes.md" || fail "세션 폴더 아래 .md"
-[ "$(line_of 'plan.md')" -lt "$(line_of 'docs/notes.md')" ] || fail "캔버스가 맨 위"
+has "memo.md" || fail "캔버스 폴더 바로 아래 것도"
+has "notes.md" && fail "세션 폴더의 다른 .md는 고르기 창에 없다 (캔버스만)"
 keys Enter
 wait_for "작업 계획" || fail "Enter로 canvas buffer를 연다"
 has "창 나누기 첫 글" || fail "대화 window에서 열면 오른쪽에 나눠서 (대화는 남는다)"
@@ -4736,7 +4737,7 @@ has "^ *# 작업 계획" && fail "Markdown으로 그린다 (# 없이 머리)"
 has "첫째 할 일" || fail "canvas 글"
 [ "$(line_of 'plan.md')" = 1 ] || fail "buffer가 둘이면 맨 위 buffer 줄"
 TOP="$(screen | sed -n 1p)"; grep -qF "$(label_of "$WS1" | cut -c1-6)" <<<"$TOP" || fail "buffer 줄에 세션 이름: $TOP"
-pass "창 나누기: Space ff canvas 고르기 창(캔버스 먼저·하위 폴더·세션 폴더 .md), Enter는 대화 옆 오른쪽 window, buffer 줄"
+pass "창 나누기: Space ff canvas 고르기 창(캔버스만·하위 폴더), Enter는 대화 옆 오른쪽 window, buffer 줄"
 printf '# 작업 계획\n\n- 첫째 할 일\n- 고친 할 일\n' > "$WD/.porchr/canvas/plan.md"
 wait_for "고친 할 일" || fail "파일이 바뀌면 다시 그린다"
 has "둘째 할 일" && fail "옛 글은 사라진다"
@@ -4751,7 +4752,7 @@ wait_for "창 나누기 첫 글" || fail "Space bd: 목록에서 빼고 그 wind
 win_seen() { for _ in $(seq 1 100); do [ "$(screen | sed -n '2,/┌ 입력/p' | grep -v '┌ 입력' | grep -o -- "$1" | wc -l | tr -d ' ')" -ge "$2" ] && return 0; sleep 0.1; done; return 1; }
 win_seen "창 나누기 첫 글" 2 || fail "Space bd: 나눈 window는 바로 전 buffer(나눈 window의 대화)로 남는다"
 keys Space; text "ff"; wait_for "캔버스 열기" || fail "대화 window에서 Space ff canvas 고르기 창"
-text "notes"; sleep 0.3; keys Enter
+text "memo"; sleep 0.3; keys Enter
 wait_for "읽어 보기" || fail "고른 canvas를 오른쪽에 나눠서"
 at "읽어 보기"; [ "$MX" -gt 40 ] || fail "오른쪽 window (칸 $MX)"
 keys C-w; text "o"; sleep 0.3
@@ -4765,7 +4766,7 @@ text "둘째"; sleep 0.3; keys Enter
 wait_for "둘째 세션 글" || fail "세션 고르기 창으로 다른 세션: 대화를 보이는 window가 없으면 지금 window가 그 세션을 보인다"
 wait_session "$WS2" || fail "머리줄이 둘째 세션"
 keys Space; text ","; wait_for "buffer 고르기" || fail "Space , 이 탭 buffer 고르기 창"
-has "notes.md" || fail "buffer 고르기 창에 canvas"
+has "memo.md" || fail "buffer 고르기 창에 canvas"
 has "$(label_of "$WS1" | cut -c1-6)" || fail "buffer 고르기 창에 앞 세션"
 keys Escape; sleep 0.2
 pass "Space Space 세션 고르기로 다른 세션, Space , buffer 고르기 창"
@@ -4788,16 +4789,16 @@ printf "$KO" > "$PORCHR_CONFIG"
 
 # --- welcome·글 속 경로 (porchr#46): 세션 없이 켜면 새 세션을 만들지 않고 welcome (화면 묶음의 사용 안내: 조작 플러그인에 맞는 키, 머리줄
 #     welcome). 첫 글을 보내면 띄운 폴더(--cwd)에 새 세션을 만들고 그 window가 그 세션이 된다. gf는 대화 글의 파일 경로를 canvas buffer로
-#     (대화 window면 오른쪽에 나눠서), canvas 안 상대 링크는 그 파일의 폴더에서 (canvas window면 그 window에), <C-w>f는 아래로 나눠서, .md가
-#     아니면 알리기만. 목록의 마지막 세션을 빼면(Space bd) 보일 것이 없는 window는 welcome (세션은 남는다), 마지막 window를 닫으면(<C-w>c)
+#     (대화 window면 오른쪽에 나눠서), canvas 안 상대 링크는 그 파일의 폴더에서 (canvas window면 그 window에), <C-w>f는 아래로 나눠서, 캔버스가
+#     아니면(캔버스 폴더 밖의 .md도) 읽지 않고 알리기만 (porchr#47). 목록의 마지막 세션을 빼면(Space bd) 보일 것이 없는 window는 welcome (세션은 남는다), 마지막 window를 닫으면(<C-w>c)
 #     welcome. normal 조작의 welcome 글은 그 조작의 키 ---
 export PORCHR_SOCKET="$TMP/core-wel.sock" PORCHR_STATE_DIR="$TMP/state-wel"; answered
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
-WL="$TMP/wel-dir"; mkdir -p "$WL/docs"
-printf '# 안내 문서\n\n[다음 문서](next.md) 로 간다\n' > "$WL/docs/guide.md"
-printf '# 다음 문서\n\n이어지는 글\n' > "$WL/docs/next.md"
-printf 'x\n' > "$WL/docs/data.txt"
+WL="$TMP/wel-dir"; mkdir -p "$WL/docs" "$WL/.porchr/canvas"
+printf '# 안내 문서\n\n[다음 문서](next.md) 로 간다\n' > "$WL/.porchr/canvas/guide.md"
+printf '# 다음 문서\n\n이어지는 글\n' > "$WL/.porchr/canvas/next.md"
+printf '# 캔버스 밖 문서\n' > "$WL/docs/data.md"
 nsess() { "$BIN" ls | grep -cE '^[0-9a-f]{8}-' || true; }
 win_has() { screen | sed -n '2,/┌ 입력/p' | grep -v '┌ 입력' | grep -q -- "$1"; }
 ui --cwd "'$WL'" --plugin "'$NVIM'"
@@ -4809,9 +4810,9 @@ has "나가기 *Space qq" || fail "welcome 글에 나가기 키"
 has "welcome" || fail "머리줄에 welcome"
 [ "$(nsess)" = 0 ] || fail "세션 없이 켜면 새 세션을 만들지 않는다: $("$BIN" ls)"
 pass "welcome: 세션 없이 켜면 새 세션을 만들지 않고 화면 묶음의 사용 안내 (조작 플러그인의 키)"
-keys i; text "docs/guide.md 와 docs/data.txt 를 본다"; keys Enter
+keys i; text ".porchr/canvas/guide.md 와 docs/data.md 를 본다"; keys Enter
 wait_for "$TE" || fail "첫 글을 보내면 새 세션에서 턴"
-has "❯ docs/guide.md 와 docs/data.txt 를 본다" || fail "그 window가 새 세션의 대화"
+has "❯ .porchr/canvas/guide.md 와 docs/data.md 를 본다" || fail "그 window가 새 세션의 대화"
 has "세션을 연다" && fail "welcome 글이 사라진다"
 [ "$(nsess)" = 1 ] || fail "새 세션 하나: $("$BIN" ls)"
 "$BIN" ls | grep -q "wel-dir" || fail "새 세션은 띄운 폴더에: $("$BIN" ls)"
@@ -4820,22 +4821,22 @@ wait_session "$WN" || fail "머리줄이 새 세션"
 pass "welcome: 첫 글을 보내면 띄운 폴더에 새 세션을 만들고 그 window가 그 세션"
 keys Escape; keys C-k; sleep 0.2
 text "/data"; keys Enter; sleep 0.2; text "gf"
-wait_for "Markdown" || fail ".md가 아니면 gf는 알리기만"
-has "안내 문서" && fail ".md가 아니면 열지 않는다"
+wait_for "캔버스가 아니라" || fail "캔버스 폴더 밖의 .md면 gf는 알리기만"
+has "캔버스 밖 문서" && fail "캔버스가 아니면 읽지 않는다"
 text "/guide"; keys Enter; sleep 0.2; text "gf"
 wait_for "안내 문서" || fail "gf: 대화 글의 경로를 canvas buffer로"
 at "안내 문서"; [ "$MX" -gt 40 ] || fail "대화 window에서 gf는 오른쪽에 나눠서 (칸 $MX)"
-has "❯ docs/guide.md" || fail "대화는 남는다"
-pass "gf: 대화 글의 파일 경로를 오른쪽 canvas로, .md가 아니면 알리기만"
+has "❯ .porchr/canvas/guide.md" || fail "대화는 남는다"
+pass "gf: 대화 글의 캔버스 경로를 오른쪽 canvas로, 캔버스 폴더 밖이면 알리기만"
 text "/다음"; keys Enter; sleep 0.2; text "gf"
-wait_for "이어지는 글" || fail "canvas 안 상대 링크: 그 파일의 폴더에서 (docs/next.md)"
+wait_for "이어지는 글" || fail "canvas 안 상대 링크: 그 파일의 폴더에서 (.porchr/canvas/next.md)"
 win_has "안내 문서" && fail "canvas window에서 gf는 그 window에"
 at "이어지는 글"; [ "$MX" -gt 40 ] || fail "그 window 그대로 (칸 $MX)"
 keys C-h; sleep 0.2
 text "/guide"; keys Enter; sleep 0.2; keys C-w; text "f"
 wait_for "안내 문서" || fail "<C-w>f: 아래로 나눠서"
 at "안내 문서"; [ "$MX" -lt 40 ] || fail "대화 window 아래 (칸 $MX)"
-[ "$MY" -gt "$(line_of '❯ docs/guide.md')" ] || fail "대화 아래 (줄 $MY)"
+[ "$MY" -gt "$(line_of '❯ .porchr/canvas/guide.md')" ] || fail "대화 아래 (줄 $MY)"
 pass "gf: canvas 안 상대 링크는 그 파일의 폴더에서 그 window에, <C-w>f는 아래로 나눠서"
 keys C-k; sleep 0.2
 keys C-w; text "o"; sleep 0.3
@@ -4845,11 +4846,11 @@ wait_for "세션을 연다" || fail "목록의 마지막 세션을 빼면 보일
 has "welcome" || fail "머리줄 welcome (세션 없는 탭)"
 [ "$(nsess)" = 1 ] || fail "Space bd는 세션을 지우지 않는다"
 keys Space; text " "; wait_for "세션 고르기\|세션 바꾸기" || fail "welcome에서 Space Space 세션 고르기 창"
-keys Enter; wait_for "❯ docs/guide.md" || fail "고른 세션이 welcome window에"
+keys Enter; wait_for "❯ .porchr/canvas/guide.md" || fail "고른 세션이 welcome window에"
 has "세션을 연다" && fail "세션을 열면 welcome이 사라진다"
 keys C-w; text "c"; sleep 0.3
 wait_for "세션을 연다" || fail "마지막 window를 닫으면 welcome"
-win_has "❯ docs/guide.md" && fail "닫은 window의 대화는 사라진다"
+win_has "❯ .porchr/canvas/guide.md" && fail "닫은 window의 대화는 사라진다"
 [ "$(line_of 'guide.md')" = 1 ] && fail "마지막 window를 닫으면 buffer 목록도 비운다 (buffer 줄 없음)"
 pass "목록의 마지막 세션 빼기·마지막 window 닫기는 welcome (세션은 남는다), welcome에서 세션 고르기"
 keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (welcome)"
@@ -4869,8 +4870,8 @@ printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_SOCKET="$TMP/core-tab.sock" PORCHR_STATE_DIR="$TMP/state-tab"; answered
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
-TB="$TMP/tab-dir"; mkdir -p "$TB/docs"
-printf '# 탭 문서\n\n탭에서 보는 글\n' > "$TB/docs/tabdoc.md"
+TB="$TMP/tab-dir"; mkdir -p "$TB/.porchr/canvas"
+printf '# 탭 문서\n\n탭에서 보는 글\n' > "$TB/.porchr/canvas/tabdoc.md"
 # buffer 줄(맨 위 줄) 오른쪽 끝의 탭 번호
 tabs_are() { screen | sed -n 1p | grep -qE -- "$1 *\$"; }
 wait_tabs() { for _ in $(seq 1 50); do tabs_are "$1" && return 0; sleep 0.1; done; return 1; }
@@ -4880,7 +4881,7 @@ ui --cwd "'$TB'" --plugin "'$NVIM'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim (탭)"
 wait_for "세션을 연다" || fail "welcome (탭)"
 has "새 탭 *Space Tab Tab" || fail "welcome 글에 새 탭 키"
-keys i; text "첫 탭의 글 docs/tabdoc.md"; keys Enter
+keys i; text "첫 탭의 글 .porchr/canvas/tabdoc.md"; keys Enter
 wait_for "$TE" || fail "첫 탭에 새 세션"
 keys Escape; sleep 0.2
 tabs_are " 1  2" && fail "탭이 하나면 탭 번호가 없다"
@@ -4968,8 +4969,8 @@ export PORCHR_SOCKET="$TMP/core-same.sock" PORCHR_STATE_DIR="$TMP/state-same"; a
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 export PORCHR_FAKE_SCRIPT_DIR="$TMP/same-script"; mkdir -p "$PORCHR_FAKE_SCRIPT_DIR"
-SD="$TMP/same-dir"; mkdir -p "$SD/docs" "$SD/b"
-printf '# 같이 볼 문서\n\n문서 글\n' > "$SD/docs/same.md"
+SD="$TMP/same-dir"; mkdir -p "$SD/.porchr/canvas" "$SD/b"
+printf '# 같이 볼 문서\n\n문서 글\n' > "$SD/.porchr/canvas/same.md"
 # 첫 세션의 긴 답 (window보다 길다: 맨 위 "긴 답 01"과 맨 아래 "긴 답 40"이 한 화면에 다 들지 않는다)
 LONG="$(for i in $(seq -w 1 40); do printf '긴 답 %s\\n\\n' "$i"; done)"
 printf '{"reply":"%s"}' "$LONG" > "$PORCHR_FAKE_SCRIPT_DIR/same-dir.0.json"

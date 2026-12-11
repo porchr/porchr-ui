@@ -599,6 +599,39 @@ fn the_tree_stays_under_a_list_window() {
     t.press("<Esc>");
 }
 
+/// canvas 고르기 창 (pickers canvas.lua): 캔버스만 (main 세션 폴더의 `.porchr/canvas/` 아래 `.md`, 하위 폴더·숨은 폴더까지, sub는 main의 것),
+/// 세션 폴더의 다른 `.md`·`.md`가 아닌 파일은 없다. Enter는 고른 캔버스를 canvas buffer로
+#[test]
+fn canvas_picker_lists_only_canvases_of_the_main_folder() {
+    let dir = crate::testdir::TestDir::new("canvas-pick");
+    crate::canvas::tests::canvas_file(&dir, "plan.md", "# 계획\n");
+    crate::canvas::tests::canvas_file(&dir, "f-1/결정.md", "# 결정\n");
+    crate::canvas::tests::canvas_file(&dir, ".hidden/숨은.md", "# 숨은\n");
+    crate::canvas::tests::canvas_file(&dir, "notes.txt", "x");
+    std::fs::write(dir.join("README.md"), "# 밖\n").unwrap();
+    std::fs::create_dir_all(dir.join("sub").join(crate::canvas::DIR)).unwrap();
+    std::fs::write(dir.join("sub").join(crate::canvas::DIR).join("sub만.md"), "x").unwrap();
+    let cwd = |d: &std::path::Path| d.display().to_string();
+    // sub 세션 (하위 폴더): main 폴더의 캔버스
+    let mut st = UiState::new("sub1".into(), cwd(&dir.join("sub")), None);
+    let mut main = info("m1", Idle, 1, 1);
+    main.cwd = cwd(&dir);
+    let mut sub = info("sub1", Idle, 1, 1);
+    sub.cwd = cwd(&dir.join("sub"));
+    sub.parent_session_id = Some("m1".into());
+    st.sessions.set_all(vec![main, sub]);
+    let mut t = T::new(false, None, st);
+    t.run("canvas.pick");
+    let (title, rows) = list_window(&t.h).expect("canvas 고르기 창");
+    assert!(title.contains("캔버스 열기"), "{title}");
+    let mut shown: Vec<String> = rows.iter().map(|r| r.join(" ")).collect();
+    shown.sort();
+    assert_eq!(shown, [".hidden/숨은.md", "f-1/결정.md", "plan.md"], "캔버스만 (main 폴더의 것)");
+    t.press("plan<CR>");
+    let want = std::fs::canonicalize(dir.join(crate::canvas::DIR).join("plan.md")).unwrap();
+    assert!(t.st.tab.list.contains(&crate::splits::Buf::Canvas(want)), "Enter로 연다: {:?} {:?}", t.st.tab.list, t.notices());
+}
+
 /// 고르기 창이 더한 키(opts.keys)는 그 창에서만: 기본 키(Enter·j …)를 더해도 다른 고르기 창의 기본 키는 그대로. 손잡이는 그 창에만
 #[test]
 fn picker_keys_and_handles_are_per_picker() {
