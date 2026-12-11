@@ -907,7 +907,9 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     if !seps.is_empty() {
         let cur = s.tab.name_of(s.tab.cur).and_then(|n| placed.iter().find(|p| !p.floating && p.name == n)).map(|p| p.rect);
         if let Some(r) = cur {
-            shade_window(f, r, &seps);
+            // 그림 칸은 칠하지 않는다: 그림이 위에 있고, 칠하면 다 그린 뒤 맞대 보는 칸(`publish_images`)이 달라져 그림이 잘린다
+            let pics: std::collections::HashSet<(u16, u16)> = s.image_stamps.iter().flat_map(|st| st.cells.iter().map(|(at, _)| *at)).collect();
+            shade_window(f, r, &seps, &pics);
         }
         draw_seps(f, &seps, cur, buf_area, s.transcript_pad_top, &placed);
     }
@@ -2263,7 +2265,7 @@ fn draw_session_win(f: &mut Frame, s: &mut UiState, name: WinName, rect: Rect, t
 }
 
 /// window 사이 줄 (`WinBorderNC`). `cur`(지금 window의 자리)에 닿는 칸은 `WinBorder`: 세로 줄은 그 window 옆 줄들, 가로 줄은 그 window
-/// 위·아래 칸들. 줄이 만나는 칸은 이음새(`├ ┤ ┬ ┴ ┼`, nvim처럼 반 칸 틈 없이). buffer 자리(`slot`) 맨 위에서 시작하는 세로 줄은 그 위 빈
+/// 위·아래 칸들, 그리고 그 window 모서리의 이음새. 줄이 만나는 칸은 이음새(`├ ┤ ┬ ┴ ┼`, nvim처럼 반 칸 틈 없이). buffer 자리(`slot`) 맨 위에서 시작하는 세로 줄은 그 위 빈
 /// 여백(`pad`줄까지, 배치의 `pad_top`)을 지나 올라가고, 바로 위 칸이 가로 줄(buffer 줄 아래 구분선)이면 거기에 `┬`로 잇는다
 pub(crate) fn draw_seps(f: &mut Frame, seps: &[crate::splits::Sep], cur: Option<Rect>, slot: Rect, pad: u16, placed: &[crate::layout::Placed]) {
     use std::collections::HashMap;
@@ -2275,11 +2277,12 @@ pub(crate) fn draw_seps(f: &mut Frame, seps: &[crate::splits::Sep], cur: Option<
         let r = sep.rect.intersection(area);
         for y in r.y..r.y + r.height {
             for x in r.x..r.x + r.width {
+                // 줄 방향으로 한 칸 더: 그 window 모서리의 이음새도 (tmux 활성 패인 테두리의 모서리처럼)
                 let lit = cur.is_some_and(|w| {
                     if sep.vertical {
-                        (x + 1 == w.x || x == w.x + w.width) && (w.y..w.y + w.height).contains(&y)
+                        (x + 1 == w.x || x == w.x + w.width) && (w.y.saturating_sub(1)..=w.y + w.height).contains(&y)
                     } else {
-                        (y + 1 == w.y || y == w.y + w.height) && (w.x..w.x + w.width).contains(&x)
+                        (y + 1 == w.y || y == w.y + w.height) && (w.x.saturating_sub(1)..=w.x + w.width).contains(&x)
                     }
                 });
                 cells.insert((x, y), (sep.vertical, lit));
@@ -2350,8 +2353,8 @@ pub(crate) fn draw_seps(f: &mut Frame, seps: &[crate::splits::Sep], cur: Option<
 
 /// 지금 window 안쪽 가장자리의 그림자 (나눔 줄에 닿는 쪽만): 세로 줄 옆은 두 칸(`WinShadow`·`WinShadowFar`), 가로 줄 옆은 한 줄
 /// (`WinShadowFar`: 칸이 세로로 두 배쯤 길어 두께가 비슷하다. 글 줄 하나를 짙게 칠하면 고른 줄처럼 보여 옅은 쪽으로). 바탕색만 바꾸고 글은
-/// 그대로. 제 바탕이 있는 칸(사용자 글·고른 글)은 두고, 이름표에 바탕색이 없으면(엔진 기본·terminal 테마) 칠하지 않는다
-fn shade_window(f: &mut Frame, w: Rect, seps: &[crate::splits::Sep]) {
+/// 그대로. 제 바탕이 있는 칸(사용자 글·고른 글)과 그림 칸(`pics`)은 두고, 이름표에 바탕색이 없으면(엔진 기본·terminal 테마) 칠하지 않는다
+pub(crate) fn shade_window(f: &mut Frame, w: Rect, seps: &[crate::splits::Sep], pics: &std::collections::HashSet<(u16, u16)>) {
     let (near, far) = (hl(Hl::WinShadow).bg, hl(Hl::WinShadowFar).bg);
     if near.is_none() && far.is_none() {
         return;
@@ -2396,6 +2399,9 @@ fn shade_window(f: &mut Frame, w: Rect, seps: &[crate::splits::Sep]) {
     let buf = f.buffer_mut();
     for ((x, y), d) in depth {
         let Some(bg) = (if d == 0 { near.or(far) } else { far }) else { continue };
+        if pics.contains(&(x, y)) {
+            continue;
+        }
         if let Some(c) = buf.cell_mut(Position::new(x, y)) {
             if c.bg == Color::Reset || Some(c.bg) == base {
                 c.set_bg(bg);

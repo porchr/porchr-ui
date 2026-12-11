@@ -312,6 +312,7 @@ mod tests {
         assert_eq!(buf[(r3.x, hy)].symbol(), "─");
         assert_eq!(fg(r3.x + 1, hy), lit, "3 위 가로 줄");
         assert_eq!(buf[(vx, hy)].symbol(), "├", "세로 줄과 가로 줄이 만나는 칸");
+        assert_eq!(fg(vx, hy), lit, "지금 window 모서리의 이음새도 칠한다");
         // 입력창에 있어도 지금 window(3, 입력창이 보내는 곳)에 닿는 줄은 그대로
         s.set_focus(WinName::INPUT);
         term.draw(|f| crate::view::draw(f, &mut s)).unwrap();
@@ -326,6 +327,11 @@ mod tests {
         let buf = term.backend().buffer().clone();
         assert_eq!((buf[(vx, r2.y)].fg, buf[(vx, r3.y)].fg), (lit, lit), "1 옆 세로 줄은 위아래 모두");
         assert_eq!(buf[(r3.x + 1, hy)].fg, dim);
+        // 오른쪽 위(2)면 2 아래 가로 줄과 그 모서리 이음새, 3 옆 세로 줄은 흐리게
+        s.set_focus(session_name(2));
+        term.draw(|f| crate::view::draw(f, &mut s)).unwrap();
+        let buf = term.backend().buffer().clone();
+        assert_eq!((buf[(vx, r2.y)].fg, buf[(vx, hy)].fg, buf[(r3.x + 1, hy)].fg, buf[(vx, r3.y + 1)].fg), (lit, lit, lit, dim));
     }
 
     /// 세로 나눔 줄은 대화 칸 위 여백을 지나 올라가고, 바로 위가 가로 줄(buffer 줄 구분선)이면 `┬`로 잇는다. 네 칸 나눔의 가운데는 `┼`
@@ -394,6 +400,12 @@ mod tests {
         assert_eq!(buf[(r3.x + r3.width - 1, y)].bg, Color::Reset, "화면 가장자리 쪽은 칠하지 않는다");
         let r1 = s.wins.rect(session_name(1)).unwrap();
         assert_eq!(buf[(r1.x + r1.width - 1, y)].bg, Color::Reset, "다른 window는 칠하지 않는다");
+        // 그림 칸은 칠하지 않는다 (다 그린 뒤 그림 칸을 맞대 보므로)
+        let seps = vec![crate::splits::Sep { rect: ratatui::layout::Rect::new(4, 0, 1, 4), vertical: true }];
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(10, 4)).unwrap();
+        t.draw(|f| crate::view::shade_window(f, ratatui::layout::Rect::new(5, 0, 5, 4), &seps, &[(5u16, 1u16)].into_iter().collect())).unwrap();
+        let b = t.backend().buffer().clone();
+        assert_eq!((b[(5u16, 0u16)].bg, b[(5u16, 1u16)].bg, b[(6u16, 1u16)].bg), (near, Color::Reset, far));
         // window가 하나면 그림자도 없다
         s.handle(Action::WindowOnly);
         let buf = draw(&mut s);
