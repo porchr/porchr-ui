@@ -109,6 +109,8 @@ impl UiState {
         // 글을 받는 모드였으면 나가는 입력창의 INSERT를 마무리하고 들어오는 입력창에서 다시 연다 (플러그인 `before_switch`·`start`와 같다)
         let inserting = !self.vi_normal && self.input.in_insert();
         let replace = self.input.replacing();
+        // 들여쓰기 옵션은 플러그인이 붙을 때 입력창에 넣는다: 붙은 적 없이 포커스로 처음 오는 세션의 입력창에도 (같은 옵션이다)
+        let (autoindent, shiftwidth) = self.input.indent_opts();
         if inserting {
             self.input.keep_cursor_on_end();
             self.end_insert();
@@ -121,6 +123,7 @@ impl UiState {
             self.input = i;
             self.input_marks = m;
         }
+        self.input.set_indent_opts(autoindent, shiftwidth);
         if !from.is_empty() {
             self.other_marks.insert(from.clone(), take(&mut self.marks));
         }
@@ -253,6 +256,19 @@ mod tests {
         let scr = screen(&mut s, 80, 12);
         assert!(scr.contains("에이 둘째 글") && scr.contains("비 밖에서 온 글"), "{scr}");
         assert_eq!(s.input.text(), "에이 쓰던 글");
+    }
+
+    #[test]
+    fn a_session_first_reached_by_focus_keeps_the_input_options() {
+        // 붙은 적 없이 포커스로 처음 오는 세션(다른 window가 이어진 새 세션을 보인다 …)의 입력창도 플러그인이 넣은 들여쓰기 옵션 그대로
+        let (mut s, _) = two();
+        s.input.set_indent_opts(true, 4);
+        let w3 = s.tab.split(1, crate::layout::Dir::Col, Buf::Session("c".into())).unwrap();
+        s.tab.show(w3, Buf::Session("c".into()));
+        s.set_focus(session_name(1));
+        s.set_focus(session_name(w3));
+        assert_eq!(s.session_id, "c");
+        assert_eq!(s.input.indent_opts(), (true, 4));
     }
 
     #[test]

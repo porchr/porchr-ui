@@ -900,18 +900,26 @@ impl App {
         let after = self.state.transcript.last_seq;
         // welcome 상태면 받을 세션이 없다
         self.subscribed.clear();
+        // 받은 것이 없는 세션(끊긴 동안 포커스로 바꿔 끼웠거나 그린 세션, porchr#52)은 처음부터 받는 것이라 지난 이벤트로 친다: 지난
+        // `/clear`·흐름 넘기기를 따라가거나 지난 턴 끝을 알리지 않게
         if !self.state.welcome() {
-            client
-                .call(method::EVENTS_SUBSCRIBE, SubscribeParams { session_id: self.state.session_id.clone(), after_seq: Some(after) })
+            let sub: SubscribeResult = client
+                .call_as(method::EVENTS_SUBSCRIBE, SubscribeParams { session_id: self.state.session_id.clone(), after_seq: Some(after) })
                 .await?;
+            if after == 0 {
+                self.state.replay_seq = sub.last_seq;
+            }
             self.subscribed.insert(self.state.session_id.clone());
         }
         // 다른 window가 보이는 세션도 마지막으로 받은 것 다음부터 (porchr#52). 받지 못하면 그 상태를 버려 `sync_visible`이 처음부터 다시 받는다
         let held: Vec<(String, u64)> = self.state.held.iter().map(|(id, h)| (id.clone(), h.transcript.last_seq)).collect();
         for (id, after) in held {
-            let r = client.call(method::EVENTS_SUBSCRIBE, SubscribeParams { session_id: id.clone(), after_seq: Some(after) }).await;
+            let r = client.call_as::<_, SubscribeResult>(method::EVENTS_SUBSCRIBE, SubscribeParams { session_id: id.clone(), after_seq: Some(after) }).await;
             match r {
-                Ok(_) => {
+                Ok(sub) => {
+                    if let Some(h) = self.state.held.get_mut(&id).filter(|_| after == 0) {
+                        h.replay_seq = sub.last_seq;
+                    }
                     self.subscribed.insert(id);
                 }
                 Err(_) => {
@@ -2017,8 +2025,8 @@ impl App {
             }
         }
         if held {
-            // 받아 둔 이벤트가 모두 왔다: 세션 찾기에서 고른 곳은 지금 글에서 찾는다
-            let last = self.state.transcript.last_seq;
+            // 받아 둔 이벤트까지: 세션 찾기에서 고른 곳은 구독한 때의 마지막 seq까지 기다린다 (처음 받는 중일 수 있다)
+            let last = self.state.transcript.last_seq.max(self.state.replay_seq);
             self.state.check_pending_hit(last);
         } else {
             let sub = self.subscribe_as(id).await?;

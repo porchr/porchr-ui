@@ -524,14 +524,17 @@ impl Tab {
                 }
             }
         }
-        // lead부터 채운다: lead가 보이게 된 세션이 지금 세션이고, 다른 window는 그 세션으로 채운다
+        // lead부터 채운다: lead가 보이게 된 세션이 지금 세션이고, 다른 window는 그 세션으로 채운다. 다 채우기 전에는 lead를 다시 고르지
+        // 않는다 (lead를 닫으면 자리를 받은 window가 아직 뺀 buffer를 보일 수 있다: 뺀 세션이 다시 지금 세션이 되지 않게)
         let lead = self.lead();
         let mut showing: Vec<u32> = self.wins.iter().filter(|w| w.buf == *b).map(|w| w.id).collect();
         showing.sort_by_key(|id| Some(*id) != lead);
         for id in showing {
             self.refill(id, &mut out);
             if Some(id) == lead {
-                self.follow_lead();
+                if let Some(Buf::Session(s)) = self.win(id).map(|w| w.buf.clone()) {
+                    self.see(&s);
+                }
             }
             // 뺀 buffer는 그 window의 바로 전 buffer (nvim `:bdelete` 뒤의 `#`)
             if let Some(w) = self.win_mut(id) {
@@ -561,7 +564,7 @@ impl Tab {
                 }
             }
             None if self.wins.len() > 1 => {
-                let _ = self.close(id);
+                let _ = self.close_win(id);
                 if out.focus == Some(id) {
                     out.focus = None;
                 }
@@ -639,8 +642,15 @@ impl Tab {
         Some(new)
     }
 
-    /// window를 닫는다. 남은 window 가운데 그 자리를 받은 것 (포커스를 줄 곳)
+    /// window를 닫는다. 남은 window 가운데 그 자리를 받은 것 (포커스를 줄 곳). 지금 세션은 lead가 보이는 세션으로
     pub fn close(&mut self, id: u32) -> Result<u32, Refuse> {
+        let heir = self.close_win(id)?;
+        self.follow_lead();
+        Ok(heir)
+    }
+
+    /// window를 닫기만 한다 (지금 세션은 부른 쪽이: `remove`가 다 채운 뒤에)
+    fn close_win(&mut self, id: u32) -> Result<u32, Refuse> {
         if self.win(id).is_none() {
             return Err(Refuse::NotListed);
         }
@@ -675,11 +685,10 @@ impl Tab {
         if self.cur == id {
             self.cur = heir;
         }
-        // lead를 닫았으면 그 자리를 받은 session window가 lead (포커스가 입력창에 있어도 지금 window와 맞게), 지금 세션은 그 window의 세션
+        // lead를 닫았으면 그 자리를 받은 session window가 lead (포커스가 입력창에 있어도 지금 window와 맞게)
         if self.lead == id && heir_convo {
             self.lead = heir;
         }
-        self.follow_lead();
         Ok(heir)
     }
 
@@ -1082,6 +1091,27 @@ mod tests {
         assert_eq!(u.name_of(v2), Some(session_name(v2)));
         u.show_session("x");
         assert_eq!((u.win(1).unwrap().buf.clone(), u.win(v2).unwrap().buf.clone()), (s("x"), s("x")));
+    }
+
+    #[test]
+    fn removing_the_only_session_shown_in_two_windows_goes_to_welcome() {
+        // 목록의 세션이 하나뿐인데 두 window가 그 세션을 보인다: 빼면 lead를 닫고 남은 window는 welcome (닫힌 lead의 자리를 받은 window가 아직
+        // 뺀 세션을 보여도 그 세션이 다시 지금 세션이 되지 않는다)
+        let mut t = Tab::new("a");
+        let w2 = t.split(1, Dir::Row, s("a")).unwrap();
+        t.note_cur(w2);
+        let o = t.remove(&s("a")).unwrap();
+        assert_eq!(o.attach.as_deref(), Some(""), "welcome으로");
+        assert_eq!((t.session.as_str(), t.wins.len()), ("", 1));
+        assert_eq!(t.wins[0].buf, Buf::Welcome);
+        // lead의 바로 전 buffer가 canvas여도: lead는 canvas, 다른 window는 뺀 세션 대신 남은 것으로
+        let mut t = Tab::new("a");
+        let w2 = t.split(1, Dir::Row, c("/p.md")).unwrap();
+        t.show(w2, s("a"));
+        t.note_cur(w2);
+        let o = t.remove(&s("a")).unwrap();
+        assert_eq!(o.attach.as_deref(), Some(""));
+        assert!(t.wins.iter().all(|w| w.buf != s("a")), "뺀 세션을 보이는 window가 없다: {:?}", t.wins);
     }
 
     #[test]
