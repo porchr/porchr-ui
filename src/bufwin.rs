@@ -11,7 +11,7 @@ use crate::splits::{Buf, Outcome, Refuse};
 use crate::state::{Effect, UiState};
 use std::path::PathBuf;
 
-/// `canvas.open`의 경로: `~/`, 절대 경로, 지금 세션 폴더에서 상대 경로
+/// `canvas.open`의 경로: `~/`, 절대 경로, 지금 세션 폴더에서 상대 경로. 캔버스인지는 여는 곳이 본다 ([`UiState::canvas_target`])
 pub fn resolve_path(p: &str, cwd: &str) -> PathBuf {
     let p = p.trim();
     if let Some(rest) = p.strip_prefix("~/") {
@@ -88,6 +88,10 @@ pub enum Where {
     Right,
     /// 아래에 나눠서
     Below,
+    /// 왼쪽에 나눠서
+    Left,
+    /// 위에 나눠서
+    Above,
     /// 새 탭에 (맨 끝)
     Tab,
 }
@@ -99,7 +103,20 @@ impl Where {
             "here" => Where::Here,
             "right" => Where::Right,
             "below" => Where::Below,
+            "left" => Where::Left,
+            "above" => Where::Above,
             "tab" => Where::Tab,
+            _ => return None,
+        })
+    }
+
+    /// 나눠서 여는 자리면 (나누는 방향, 새 window를 앞에 두나)
+    pub fn split_dir(self) -> Option<(Dir, bool)> {
+        Some(match self {
+            Where::Right => (Dir::Row, false),
+            Where::Left => (Dir::Row, true),
+            Where::Below => (Dir::Col, false),
+            Where::Above => (Dir::Col, true),
             _ => return None,
         })
     }
@@ -158,7 +175,7 @@ impl UiState {
         self.settle(was, o)
     }
 
-    /// 대화를 보이는 window가 없거나 크게 보기로 숨었으면 보이게 한다 (대화 창으로 뛰는 동작: 세션 찾기 결과·백그라운드 작업·보드 항목).
+    /// 대화를 보이는 window가 없거나 크게 보기로 숨었으면 보이게 한다 (대화 창으로 뛰는 동작: 세션 찾기 결과·백그라운드 작업·플러그인의 `transcript.jump`).
     /// 없으면 지금 window가 대화를 보인다. 세션이 없으면(welcome) 하지 않는다
     pub(crate) fn show_conversation(&mut self) {
         if self.tab.session_shown() || self.session_id.is_empty() {
@@ -173,13 +190,15 @@ impl UiState {
         let _ = self.show_buf(cur, Buf::Session(id));
     }
 
-    /// 경로를 canvas buffer로 연다 (`canvas.open`, 고르기 창의 Enter)
+    /// 경로를 canvas buffer로 연다 (`canvas.open`, 고르기 창의 Enter, `gf`). 캔버스가 아니면 읽지 않고 알리기만 ([`UiState::canvas_target`])
     pub(crate) fn open_canvas(&mut self, path: PathBuf, wh: Where) -> Option<Effect> {
-        if !path.is_file() {
-            self.warn(t!("canvas.not_file", path = path.display()));
-            return None;
-        }
-        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        let path = match self.canvas_target(&path) {
+            Ok(p) => p,
+            Err(m) => {
+                self.notify(m);
+                return None;
+            }
+        };
         if wh == Where::Tab {
             return self.tab_new(crate::tabs::NewTab::Canvas(path));
         }
@@ -190,16 +209,15 @@ impl UiState {
             Where::Auto => Where::Here,
             w => w,
         };
-        match wh {
-            Where::Right | Where::Below => {
-                let dir = if wh == Where::Right { Dir::Row } else { Dir::Col };
-                let new = self.tab.split(cur, dir, Buf::Canvas(path))?;
+        match wh.split_dir() {
+            Some((dir, before)) => {
+                let new = self.tab.split_at(cur, dir, Buf::Canvas(path), before)?;
                 // 새 window로 (nvim `:vsplit 파일`처럼)
                 let name = self.tab.name_of(new).unwrap_or(WinName::TRANSCRIPT);
                 self.set_focus(name);
                 None
             }
-            _ => self.show_buf(cur, Buf::Canvas(path)),
+            None => self.show_buf(cur, Buf::Canvas(path)),
         }
     }
 
@@ -340,9 +358,8 @@ impl UiState {
             Action::WindowOnly => {
                 let was = self.win_focused().then_some(cur);
                 self.tab.only(cur);
-                // 세션 트리·맥락 보드도 닫는다 (화면 플러그인의 Lua 창: 그 플러그인이 닫는다)
+                // 세션 트리도 닫는다 (화면 플러그인의 Lua 창: 그 플러그인이 닫는다)
                 self.component_calls.push(("tree.close".into(), serde_json::Value::Null, false));
-                self.component_calls.push(("board.close".into(), serde_json::Value::Null, false));
                 return self.settle(was.or(Some(cur)), Outcome::default());
             }
             Action::WindowNext | Action::WindowPrev => {
@@ -399,14 +416,23 @@ mod tests {
     use crate::edit::Motion;
     use crate::splits::canvas_name;
 
-    fn fresh() -> UiState {
-        let mut s = UiState::new("s1".into(), "/".into(), None);
+    /// 세션 폴더 `dir`의 세션 (canvas는 그 `.porchr/canvas/` 아래만 연다)
+    fn fresh(dir: &std::path::Path) -> UiState {
+        let mut s = UiState::new("s1".into(), dir.display().to_string(), None);
         s.ask_settle = std::time::Duration::ZERO;
         s
     }
 
+    /// 세션 폴더의 캔버스 폴더 (만든다)
+    pub(super) fn canvas_dir(dir: &std::path::Path) -> PathBuf {
+        let c = dir.join(crate::canvas::DIR);
+        std::fs::create_dir_all(&c).unwrap();
+        c
+    }
+
+    /// 캔버스 하나 (세션 폴더의 캔버스 폴더 아래)
     fn doc(dir: &std::path::Path, name: &str, text: &str) -> PathBuf {
-        let p = dir.join(name);
+        let p = canvas_dir(dir).join(name);
         std::fs::write(&p, text).unwrap();
         p
     }
@@ -420,7 +446,7 @@ mod tests {
     fn canvas_opens_right_of_the_conversation_with_its_own_body() {
         let dir = crate::testdir::TestDir::new("bufwin");
         let p = doc(&dir, "plan.md", "# 작업 계획\n\n- 첫째 할 일\n- 둘째 할 일\n");
-        let mut s = fresh();
+        let mut s = fresh(&dir);
         s.set_focus(WinName::TRANSCRIPT);
         assert!(s.open_canvas(p.clone(), Where::Auto).is_none());
         let c = canvas_name(2);
@@ -453,7 +479,7 @@ mod tests {
     fn buffers_cycle_in_the_window_and_the_last_buffer_leaves_welcome() {
         let dir = crate::testdir::TestDir::new("bufwin");
         let p = doc(&dir, "a.md", "# 가\n");
-        let mut s = fresh();
+        let mut s = fresh(&dir);
         s.set_focus(WinName::TRANSCRIPT);
         // 지금 window에: 대화 window가 canvas를 보인다 (세션은 숨는다, 입력창은 그대로 그 세션)
         assert!(s.open_canvas(p.clone(), Where::Here).is_none());
@@ -480,7 +506,7 @@ mod tests {
         assert_eq!(s.tab.win(1).map(|w| w.buf.clone()), Some(Buf::Welcome));
         let mut w = s.for_welcome();
         assert!(w.welcome() && w.tab.welcome());
-        assert_eq!(w.cwd, "/", "welcome의 폴더는 띄운 폴더 (없으면 앞 세션 폴더)");
+        assert_eq!(w.cwd, dir.display().to_string(), "welcome의 폴더는 띄운 폴더 (없으면 앞 세션 폴더)");
         assert_eq!(tabs_json(&w)[0]["session_id"], serde_json::Value::Null);
         assert_eq!(tabs_json(&w)[0]["welcome_shown"], true);
         // welcome에서 지금 세션에 하는 동작은 알리기만
@@ -494,7 +520,7 @@ mod tests {
         let dir = crate::testdir::TestDir::new("bufwin");
         let a = std::fs::canonicalize(doc(&dir, "a.md", "# 가\n")).unwrap();
         let b = std::fs::canonicalize(doc(&dir, "b.md", "# 나\n")).unwrap();
-        let mut s = fresh();
+        let mut s = fresh(&dir);
         s.set_focus(WinName::TRANSCRIPT);
         s.open_canvas(a.clone(), Where::Here);
         s.open_canvas(b.clone(), Where::Here);
@@ -546,7 +572,7 @@ mod tests {
     fn other_buffer_round_trip_in_a_split_window() {
         let dir = crate::testdir::TestDir::new("bufwin");
         let p = std::fs::canonicalize(doc(&dir, "a.md", "가\n")).unwrap();
-        let mut s = fresh();
+        let mut s = fresh(&dir);
         s.set_focus(WinName::TRANSCRIPT);
         s.open_canvas(p.clone(), Where::Right);
         assert_eq!(s.focus, canvas_name(2));
@@ -565,7 +591,7 @@ mod tests {
     fn another_session_from_a_canvas_window_shows_only_there() {
         let dir = crate::testdir::TestDir::new("bufwin");
         let p = doc(&dir, "a.md", "가\n");
-        let mut s = fresh();
+        let mut s = fresh(&dir);
         s.tab.show(1, Buf::Session("s2".into()));
         s.tab.show(1, Buf::Session("s1".into()));
         assert_eq!(s.tab.list, vec![Buf::Session("s1".into()), Buf::Session("s2".into())]);
@@ -586,7 +612,7 @@ mod tests {
     fn split_close_only_and_window_order() {
         let dir = crate::testdir::TestDir::new("bufwin");
         let p = doc(&dir, "a.md", "가\n");
-        let mut s = fresh();
+        let mut s = fresh(&dir);
         s.set_focus(WinName::TRANSCRIPT);
         // 대화 window를 나누면 새 window도 그 세션 (porchr#51): 포커스는 새 window, 그 window가 lead (`transcript`)
         s.handle(Action::WindowVsplit);
@@ -634,7 +660,7 @@ mod tests {
     fn canvas_scroll_search_and_copy_stay_in_the_canvas() {
         let dir = crate::testdir::TestDir::new("bufwin");
         let p = long_doc(&dir);
-        let mut s = fresh();
+        let mut s = fresh(&dir);
         s.set_focus(WinName::TRANSCRIPT);
         s.open_canvas(p.clone(), Where::Right);
         let c = canvas_name(2);
@@ -666,7 +692,7 @@ mod tests {
     fn conversation_comes_back_and_zoom_ends() {
         let dir = crate::testdir::TestDir::new("bufwin");
         let p = doc(&dir, "a.md", "가\n");
-        let mut s = fresh();
+        let mut s = fresh(&dir);
         s.set_focus(WinName::TRANSCRIPT);
         s.open_canvas(p.clone(), Where::Right);
         s.handle(Action::WindowMaximize);
@@ -686,10 +712,10 @@ mod tests {
     #[test]
     fn canvas_relative_paths_and_no_marks() {
         let dir = crate::testdir::TestDir::new("bufwin");
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
-        std::fs::write(dir.join("sub/b.md"), "나\n").unwrap();
+        std::fs::create_dir_all(canvas_dir(&dir).join("sub")).unwrap();
+        std::fs::write(canvas_dir(&dir).join("sub/b.md"), "나\n").unwrap();
         let p = doc(&dir, "a.md", "참고 sub/b.md 를 본다\n");
-        let mut s = fresh();
+        let mut s = fresh(&dir);
         s.set_focus(WinName::TRANSCRIPT);
         s.open_canvas(p, Where::Right);
         crate::view::screen(&mut s, 80, 20);
@@ -697,7 +723,7 @@ mod tests {
         let at = s.body.text().find("sub/b.md").unwrap();
         s.body.jump_to(at + 2);
         let e = s.open_under_cursor();
-        let want = dir.join("sub/b.md").to_string_lossy().into_owned();
+        let want = canvas_dir(&dir).join("sub/b.md").to_string_lossy().into_owned();
         assert!(matches!(&e, Some(Effect::Open(t)) if *t == want), "{e:?}");
         assert!(s.mark_motion(Action::MarkJump, 'a').is_none());
         assert!(s.marks_which_key("'").is_none());
@@ -713,17 +739,18 @@ mod gf_tests {
     #[test]
     fn gf_on_a_canvas_link_opens_it_in_that_window() {
         let dir = crate::testdir::TestDir::new("bufwin");
-        std::fs::create_dir_all(dir.join("docs")).unwrap();
-        std::fs::write(dir.join("docs/next.md"), "# 다음 문서\n\n이어지는 글\n").unwrap();
-        std::fs::write(dir.join("docs/guide.md"), "# 안내 문서\n\n[다음 문서](next.md) 로 간다\n").unwrap();
+        let c = super::tests::canvas_dir(&dir);
+        std::fs::create_dir_all(c.join("docs")).unwrap();
+        std::fs::write(c.join("docs/next.md"), "# 다음 문서\n\n이어지는 글\n").unwrap();
+        std::fs::write(c.join("docs/guide.md"), "# 안내 문서\n\n[다음 문서](next.md) 로 간다\n").unwrap();
         let mut s = UiState::new("s1".into(), dir.display().to_string(), None);
         s.set_focus(WinName::TRANSCRIPT);
-        s.open_canvas(dir.join("docs/guide.md"), Where::Right);
+        s.open_canvas(c.join("docs/guide.md"), Where::Right);
         crate::view::screen(&mut s, 80, 20);
         s.vi_normal = true;
         let at = s.body.text().find("다음 문서").unwrap();
         s.body.jump_to(at);
-        let want = std::fs::canonicalize(dir.join("docs/next.md")).unwrap();
+        let want = std::fs::canonicalize(c.join("docs/next.md")).unwrap();
         assert_eq!(s.path_under_cursor().map(|p| std::fs::canonicalize(p).unwrap()), Some(want.clone()), "{:?}", s.body.text());
         assert!(s.handle(Action::OpenFile).is_none());
         assert_eq!(s.focus, canvas_name(2), "canvas window에서는 그 window에");
@@ -735,25 +762,31 @@ mod gf_tests {
 mod gf_more_tests {
     use super::*;
 
+    /// 세션 폴더 `dir`, 캔버스 `docs/c.md`를 오른쪽 window에
     fn canvas_with(dir: &std::path::Path, text: &str) -> UiState {
-        std::fs::write(dir.join("docs/c.md"), text).unwrap();
+        let c = super::tests::canvas_dir(dir);
+        std::fs::write(c.join("docs/c.md"), text).unwrap();
         let mut s = UiState::new("s1".into(), dir.display().to_string(), None);
         s.set_focus(WinName::TRANSCRIPT);
-        s.open_canvas(dir.join("docs/c.md"), Where::Right);
+        s.open_canvas(c.join("docs/c.md"), Where::Right);
         crate::view::screen(&mut s, 80, 20);
         s.vi_normal = true;
         s
     }
 
-    /// gf: `./`·`../`·`경로:줄`, .md가 아니면·없는 파일·경로가 없으면 알리기만, <C-w>f는 아래로
+    /// gf: `./`·`../`·`경로:줄`, 캔버스가 아니면(.md가 아니다·캔버스 폴더 밖·밖을 가리키는 링크)·없는 파일·경로가 없으면 읽지 않고 알리기만,
+    /// <C-w>f는 아래로
     #[test]
     fn gf_paths_and_notices() {
         let dir = crate::testdir::TestDir::new("bufwin");
-        std::fs::create_dir_all(dir.join("docs")).unwrap();
-        std::fs::write(dir.join("top.md"), "# 위\n").unwrap();
-        std::fs::write(dir.join("docs/a.md"), "# 가\n").unwrap();
-        std::fs::write(dir.join("docs/x.txt"), "x\n").unwrap();
-        let mut s = canvas_with(&dir, "보기 ./a.md 와 ../top.md:12 와 x.txt 와 없는/n.md 끝\n");
+        let c = super::tests::canvas_dir(&dir);
+        std::fs::create_dir_all(c.join("docs")).unwrap();
+        std::fs::write(c.join("top.md"), "# 위\n").unwrap();
+        std::fs::write(c.join("docs/a.md"), "# 가\n").unwrap();
+        std::fs::write(c.join("docs/x.txt"), "x\n").unwrap();
+        std::fs::write(dir.join("README.md"), "# 프로젝트\n").unwrap();
+        std::os::unix::fs::symlink(dir.join("README.md"), c.join("docs/link.md")).unwrap();
+        let mut s = canvas_with(&dir, "보기 ./a.md 와 ../top.md:12 와 x.txt 와 ../../../README.md 와 link.md 와 없는/n.md 끝\n");
         let at = |s: &mut UiState, w: &str| {
             let i = s.body.text().find(w).unwrap();
             s.body.jump_to(i + 1);
@@ -761,10 +794,15 @@ mod gf_more_tests {
         at(&mut s, "./a.md");
         assert_eq!(s.path_under_cursor().map(|p| p.ends_with("docs/./a.md") || p.ends_with("docs/a.md")), Some(true), "{:?}", s.path_under_cursor());
         at(&mut s, "../top.md");
-        assert!(s.path_under_cursor().is_some_and(|p| std::fs::canonicalize(p).unwrap() == std::fs::canonicalize(dir.join("top.md")).unwrap()));
-        at(&mut s, "x.txt");
-        assert!(s.handle(Action::OpenFile).is_none());
-        assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("Markdown")), "{:?}", s.notice);
+        assert!(s.path_under_cursor().is_some_and(|p| std::fs::canonicalize(p).unwrap() == std::fs::canonicalize(c.join("top.md")).unwrap()));
+        let before = s.tab.list.len();
+        for w in ["x.txt", "../../../README.md", "link.md"] {
+            at(&mut s, w);
+            assert!(s.handle(Action::OpenFile).is_none());
+            assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("캔버스가 아니라")), "{w}: {:?}", s.notice);
+            s.notice = None;
+        }
+        assert_eq!(s.tab.list.len(), before, "캔버스가 아니면 buffer로 읽지 않는다");
         at(&mut s, "없는/n.md");
         s.handle(Action::OpenFile);
         assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("그런 파일이 없다")), "{:?}", s.notice);
@@ -783,16 +821,17 @@ mod gf_more_tests {
     #[test]
     fn gf_on_a_write_tool_block() {
         let dir = crate::testdir::TestDir::new("bufwin");
-        std::fs::create_dir_all(dir.join("docs")).unwrap();
-        std::fs::write(dir.join("docs/plan.md"), "# 계획\n").unwrap();
+        let c = super::tests::canvas_dir(&dir);
+        std::fs::create_dir_all(c.join("docs")).unwrap();
+        std::fs::write(c.join("docs/plan.md"), "# 계획\n").unwrap();
         let mut s = UiState::new("s1".into(), dir.display().to_string(), None);
         let mut t = crate::model::ToolItem::new("t1".into(), "Write".into());
-        t.raw_input = Some(serde_json::json!({ "file_path": dir.join("docs/plan.md").display().to_string(), "content": "# 계획\n" }));
+        t.raw_input = Some(serde_json::json!({ "file_path": c.join("docs/plan.md").display().to_string(), "content": "# 계획\n" }));
         s.transcript.items.push(crate::model::Item::Tool(t));
         s.selected = 0;
         s.set_focus(WinName::TRANSCRIPT);
         assert!(s.handle(Action::OpenFile).is_none());
         assert_eq!(s.focus, crate::splits::canvas_name(2), "대화 window에서는 오른쪽에 나눠서");
-        assert!(s.tab.list.contains(&Buf::Canvas(std::fs::canonicalize(dir.join("docs/plan.md")).unwrap())));
+        assert!(s.tab.list.contains(&Buf::Canvas(std::fs::canonicalize(c.join("docs/plan.md")).unwrap())));
     }
 }

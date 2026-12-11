@@ -1,5 +1,5 @@
 //! 화면 묶음 porchr-code의 normal 조작 플러그인 시험: `keymap/`(style = "normal", Claude Code처럼 모드 없는 입력)을
-//! 조작 플러그인으로 읽은 호스트로 키·동작을 본다. 화면 플러그인(트리·보드)의 normal 모양 키, 처음 실행 창의 조작 고르기 쪽(pickers setup.lua)도.
+//! 조작 플러그인으로 읽은 호스트로 키·동작을 본다. 화면 플러그인(트리)의 normal 모양 키, 처음 실행 창의 조작 고르기 쪽(pickers setup.lua)도.
 //! 옆 저장소 porchr-code(`PORCHR_CODE_DIR`)를 찾기대로 읽는다 (code_lists_tests.rs의 틀)
 use super::code_lists_tests::{list_window, T};
 use super::*;
@@ -97,6 +97,8 @@ fn ctrl_o_transcript_and_the_ctrl_x_group() {
     // (사용자 키인가는 App이 키를 받을 때 켠다: 이 틀은 켜지 않는다)
     assert!(matches!(t.press("<C-x>k").as_slice(), [Effect::SetupKeymapOpen(_)]), "Ctrl+X k 조작 다시 고르기");
     assert_eq!(t.press("<C-x>L"), vec![Effect::AgentLogin { agent: "claude".into() }], "Ctrl+X L 에이전트 CLI 로그인 (porchr login)");
+    t.press("<C-x>E");
+    assert!(t.notices().iter().any(|m| m.contains("아직 에이전트가 쓴 캔버스가 없다")), "Ctrl+X E 쓴 캔버스 열기: {:?}", t.notices());
     assert_eq!(t.press("<C-x><C-c>"), vec![Effect::Quit], "Ctrl+X Ctrl+C 나가기");
     t.press("<C-x>");
     t.press("z");
@@ -108,9 +110,9 @@ fn ctrl_o_transcript_and_the_ctrl_x_group() {
     assert_eq!(t.st.input.text(), "zㅎ", "묶음에 없으면 그 키는 혼자 다시 (입력창에서는 한글 그대로)");
 }
 
-/// 트리(Ctrl+T)·보드(Ctrl+P)는 화면 플러그인의 normal 모양 키: 창 안 글자 키, 한글 자모도, q 닫기, Esc 입력창
+/// 트리(Ctrl+T)는 화면 플러그인의 normal 모양 키: 창 안 글자 키, 한글 자모도, q 닫기, Esc 입력창
 #[test]
-fn tree_and_board_have_normal_keys() {
+fn the_tree_has_normal_keys() {
     let mut t = normal(state());
     t.press("<C-t>");
     assert!(t.st.panels.borrow().win(WinName::TREE).is_some() && t.st.focus == WinName::TREE, "Ctrl+T 트리");
@@ -119,13 +121,9 @@ fn tree_and_board_have_normal_keys() {
     t.press("<C-t>");
     t.press("<Esc>");
     assert_eq!(t.st.focus, WinName::INPUT, "트리 Esc는 입력창으로 (고르는 중이 아니면)");
-    t.press("<C-p>");
-    assert!(t.st.panels.borrow().win(WinName::BOARD).is_some() && t.st.focus == WinName::BOARD, "Ctrl+P 맥락 보드");
-    t.press("q");
-    assert!(t.st.panels.borrow().win(WinName::BOARD).is_none(), "보드 q 닫기");
     t.press("한글");
     assert_eq!(t.st.input.text(), "한글", "입력창에서는 한글 그대로");
-    // 트리·보드에서 Ctrl+C는 입력창으로 돌아가기만 (보이지 않는 쓰던 글을 지우지 않는다), Ctrl+D는 아무것도 (vim 습관으로 나가지 않게)
+    // 트리에서 Ctrl+C는 입력창으로 돌아가기만 (보이지 않는 쓰던 글을 지우지 않는다), Ctrl+D는 아무것도 (vim 습관으로 나가지 않게)
     // (붙어 있는 트리가 열린 채 다른 창에 있으면 Ctrl+T는 닫는다: 트리에 들어갈 때까지)
     for _ in 0..2 {
         if t.st.focus != WinName::TREE {
@@ -136,20 +134,6 @@ fn tree_and_board_have_normal_keys() {
     assert!(t.press("<C-d><C-d>").is_empty() && t.st.panels.borrow().win(WinName::TREE).is_some(), "트리의 Ctrl+D 두 번은 나가지 않는다");
     t.press("<C-c>");
     assert_eq!((t.st.focus, t.st.input.text()), (WinName::INPUT, "한글"), "트리의 Ctrl+C는 입력창으로, 쓰던 글은 그대로");
-    // Ctrl+P(보드)는 대화 창·트리에서도 열고 보드 안에서 닫는다 (창 키가 가리지 않는다)
-    t.press("<C-o>");
-    t.press("<C-p>");
-    assert!(t.st.panels.borrow().win(WinName::BOARD).is_some(), "대화 창에서 Ctrl+P 보드");
-    t.press("<C-p>");
-    assert!(t.st.panels.borrow().win(WinName::BOARD).is_none(), "보드 안에서 Ctrl+P 닫기");
-    for _ in 0..2 {
-        if t.st.focus != WinName::TREE {
-            t.press("<C-t>");
-        }
-    }
-    assert_eq!(t.st.focus, WinName::TREE);
-    t.press("<C-p>");
-    assert!(t.st.panels.borrow().win(WinName::BOARD).is_some(), "트리에서 Ctrl+P 보드");
 }
 
 /// Claude Code의 Ctrl+X Ctrl+K(백그라운드 에이전트 끄기)는 알리기만 (Ctrl+K가 혼자 다시 처리되어 줄 끝까지 지우지 않게)

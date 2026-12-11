@@ -1,5 +1,5 @@
 //! 목록 창이 읽는 것·부르는 동작 시험 (lists_api.rs): 키맵 목록·창 도움말 줄, 흐름·보고 파일 글, 세션 폴더,
-//! 추가 사용량, 고르기 자리 `porchr.ui`, 보드 가져오기(고른 항목)·사용량 다시 묻기·보고 파일 고치기 동작
+//! 추가 사용량, 고르기 자리 `porchr.ui`, 사용량 다시 묻기·보고 파일 고치기 동작
 use super::*;
 use porchr_proto::{FlowInfo, FlowStepInfo};
 
@@ -8,7 +8,7 @@ const PLUGIN: &str = r#"
   porchr.keymap.set("n", "x", "input.toggle", { desc = "입력창 켜고 끄기" })
   porchr.keymap.set("n", "a", function() end, { win = "tree", desc = "트리 키 A" })
   porchr.keymap.set("n", "b", function() end, { win = "tree", desc = "숨긴 트리 키", hidden = true })
-  porchr.keymap.set("n", "c", function() end, { win = "board", desc = "보드 키" })
+  porchr.keymap.set("n", "c", function() end, { win = "notes", desc = "다른 창 키" })
   -- 한글 상태용 자모 키 (떠 있는 창 키는 엔진의 한글 키 바꾸기를 거치지 않아 플러그인이 따로 묶는다): 목록·도움말에는 보이지 않는다
   porchr.keymap.set("n", "ㅁ", function() end, { win = "tree", desc = "트리 키 A" })
   porchr.keymap.set("n", "<C-ㅜ>", "input.toggle", { desc = "입력창 켜고 끄기" })
@@ -132,7 +132,7 @@ fn state_usage_and_ui_table() {
     assert_eq!(v, "/st/sessions true | claude allowed true nil | table nil");
 }
 
-/// 엔진 동작: 보드 가져오기는 고른 항목(ids)을 바로, 사용량 다시 묻기, 흐름 단계의 보고 파일 고치기 (없으면 알리기, 단계 번호는 수)
+/// 엔진 동작: 사용량 다시 묻기, 흐름 단계의 보고 파일 고치기 (없으면 알리기, 단계 번호는 수)
 #[test]
 fn list_actions() {
     let (mut h, mut st) = host();
@@ -148,10 +148,8 @@ fn list_actions() {
         let r = eval(h, st, src);
         (r, h.drain(st))
     };
-    let (r, e) = run(&mut h, &mut st, r#"return call("board.copy", { from = "old", ids = { "b1", "b3" } })"#);
+    let (r, e) = run(&mut h, &mut st, r#"return call("usage.refresh")"#);
     assert_eq!(r, "true:nil");
-    assert_eq!(e, vec![Effect::BoardCopy { from: "old".into(), ids: vec!["b1".into(), "b3".into()] }]);
-    let (_, e) = run(&mut h, &mut st, r#"return call("usage.refresh")"#);
     assert_eq!(e, vec![Effect::LoadUsage]);
     let (_, e) = run(&mut h, &mut st, r#"return call("flow.edit_report", { flow_id = "f1", index = 1 })"#);
     assert_eq!(e, vec![Effect::EditFile { path: "/flows/f1/01-a.md".into(), then: None }]);

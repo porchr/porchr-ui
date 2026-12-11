@@ -2,7 +2,7 @@
 //!
 //! - 다른 세션을 보이는 탭으로 가면 그 세션에 붙는다 (`Effect::AttachSession`: 탭은 이미 바뀌었고 app.rs가 붙은 뒤 포커스를 둔다).
 //!   지금 세션이 없는 탭이면 welcome 상태로
-//! - `tab_local` Lua 창(세션 트리·맥락 보드)은 연 탭에 속한다: 탭을 떠나면 치워 두고 돌아오면 되살린다 (panel.rs `switch_tab`).
+//! - `tab_local` Lua 창(세션 트리)은 연 탭에 속한다: 탭을 떠나면 치워 두고 돌아오면 되살린다 (panel.rs `switch_tab`).
 //!   다른 Lua 창(머리줄·답 창·buffer 줄·떠 있는 창)은 모든 탭에 그대로 (탭 아래 부품은 그 탭의 지금 세션을 따른다)
 //! - 포커스는 탭마다 기억한다 (돌아오면 그 창이 아직 있으면 거기로)
 //! - 새 탭은 맨 끝에, 탭을 닫으면 오른쪽 탭으로 (마지막 탭이면 왼쪽: vim과 같다). 마지막 탭을 닫으면 welcome
@@ -292,9 +292,9 @@ mod tests {
     #[test]
     fn the_last_window_closes_the_tab_when_there_are_others() {
         let dir = crate::testdir::TestDir::new("tabs");
-        let p = dir.join("a.md");
-        std::fs::write(&p, "# 가\n").unwrap();
+        let p = crate::canvas::tests::canvas_file(&dir, "a.md", "# 가\n");
         let mut s = fresh();
+        s.cwd = dir.display().to_string();
         s.set_focus(WinName::TRANSCRIPT);
         // canvas를 새 탭에 (gf 새 탭·고르기 창 Ctrl+T): 그 탭은 세션이 없고 canvas window에 포커스
         let e = s.open_canvas(p.clone(), crate::bufwin::Where::Tab);
@@ -314,9 +314,12 @@ mod tests {
     #[test]
     fn canvas_bodies_of_other_tabs_stay() {
         let dir = crate::testdir::TestDir::new("tabs");
-        let p = dir.join("a.md");
-        std::fs::write(&p, (1..=40).map(|i| format!("줄 {i}\n\n")).collect::<String>()).unwrap();
+        let p = crate::canvas::tests::canvas_file(&dir, "a.md", &(1..=40).map(|i| format!("줄 {i}\n\n")).collect::<String>());
         let mut s = fresh();
+        // welcome 탭에서도 열게: 그 폴더의 세션을 안다
+        let mut me = crate::sessions::tests::info("s1", porchr_proto::SessionState::Idle, 1, 1);
+        me.cwd = dir.display().to_string();
+        s.sessions.set_all(vec![me]);
         s.set_focus(WinName::TRANSCRIPT);
         s.open_canvas(p.clone(), crate::bufwin::Where::Right);
         let c = canvas_name(2);

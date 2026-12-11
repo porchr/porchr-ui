@@ -133,7 +133,7 @@ impl UiState {
         }
         self.browse = self.other_browse.remove(to);
         self.compl_seen = (self.input.text().to_string(), self.input.cursor());
-        // 그 세션의 글에 매인 것은 새로 (찾기 결과·자동완성·@경로 후보·확인 창·맥락 보드: 보드는 app.rs가 새 세션 것을 읽는다)
+        // 그 세션의 글에 매인 것은 새로 (찾기 결과·자동완성·@경로 후보·확인 창)
         self.found = None;
         self.completion = None;
         self.compl_ghost = None;
@@ -142,8 +142,6 @@ impl UiState {
         self.file_wanted = None;
         let dropped = self.confirm.take().and_then(|c| c.cb);
         self.confirm_dropped.extend(dropped);
-        self.board = None;
-        self.board_err = None;
         if self.focus == WinName::PERMISSION {
             self.focus = self.usable(self.prev_focus);
         }

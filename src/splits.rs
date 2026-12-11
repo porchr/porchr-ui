@@ -598,6 +598,11 @@ impl Tab {
     /// 다른 buffer를 보이면 원래 window의 buffer가 그 바로 전 buffer다 (nvim `:split`·`:vsplit 파일`의 `#`). 대화 자리 window를 그 buffer로
     /// 나누면 새 window도 그 세션(welcome)을 보인다 (porchr#51). 그 뒤로는 window마다 따로다 (porchr#52)
     pub fn split(&mut self, id: u32, dir: Dir, b: Buf) -> Option<u32> {
+        self.split_at(id, dir, b, false)
+    }
+
+    /// [`Tab::split`]에서 새 window를 앞(왼쪽·위)에 둘 수도 있다 (`before`: 캔버스 띄우기 `canvas_split = "left"`·`"above"`)
+    pub fn split_at(&mut self, id: u32, dir: Dir, b: Buf, before: bool) -> Option<u32> {
         let origin = self.win(id)?.clone();
         self.zoom = None;
         let new = Ids::take(&self.ids.win);
@@ -608,10 +613,17 @@ impl Tab {
             alt_wiped = false;
         }
         self.wins.push(Window { id: new, buf: Buf::Canvas(PathBuf::new()), hist, alt_wiped });
-        fn ins(s: &mut Split, id: u32, new: u32, dir: Dir) -> bool {
+        fn pair(id: u32, new: u32, before: bool) -> Vec<(Split, u32)> {
+            if before {
+                vec![(Split::Leaf(new), 1), (Split::Leaf(id), 1)]
+            } else {
+                vec![(Split::Leaf(id), 1), (Split::Leaf(new), 1)]
+            }
+        }
+        fn ins(s: &mut Split, id: u32, new: u32, dir: Dir, before: bool) -> bool {
             match s {
                 Split::Leaf(x) if *x == id => {
-                    *s = Split::Node(dir, vec![(Split::Leaf(id), 1), (Split::Leaf(new), 1)]);
+                    *s = Split::Node(dir, pair(id, new, before));
                     true
                 }
                 Split::Leaf(_) => false,
@@ -622,18 +634,18 @@ impl Tab {
                             let w = kids[i].1;
                             let half = (w / 2).max(1);
                             kids[i].1 = w.saturating_sub(half).max(1);
-                            kids.insert(i + 1, (Split::Leaf(new), half));
+                            kids.insert(if before { i } else { i + 1 }, (Split::Leaf(new), half));
                             return true;
                         }
-                        let (k, w) = kids.remove(i);
-                        kids.insert(i, (Split::Node(dir, vec![(k, 1), (Split::Leaf(new), 1)]), w));
+                        let (_, w) = kids.remove(i);
+                        kids.insert(i, (Split::Node(dir, pair(id, new, before)), w));
                         return true;
                     }
-                    kids.iter_mut().any(|(k, _)| ins(k, id, new, dir))
+                    kids.iter_mut().any(|(k, _)| ins(k, id, new, dir, before))
                 }
             }
         }
-        ins(&mut self.root, id, new, dir);
+        ins(&mut self.root, id, new, dir, before);
         // 새 window는 빈 것에서 b로 (앞 buffer가 없다)
         if let Some(w) = self.win_mut(new) {
             w.buf = b.clone();
@@ -848,6 +860,12 @@ impl TabRing {
         self.slots[self.at] = Some(std::mem::replace(cur, t));
         self.at = j;
         true
+    }
+
+    /// 새 탭을 맨 끝에 넣는다 (가지 않는다: 에이전트가 쓴 캔버스를 띄울 때 `canvas_open = "tab"`). 그 탭의 번호 (1부터)
+    pub fn push(&mut self, t: Tab) -> usize {
+        self.slots.push(Some(t));
+        self.slots.len()
     }
 
     /// 새 탭을 맨 끝에 넣고 그리로 간다

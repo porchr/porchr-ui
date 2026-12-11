@@ -140,18 +140,6 @@ pub enum Effect {
     ReadClipboardImage,
     /// 파일을 `$EDITOR`로 연다 (흐름의 보고 파일). 에디터가 0으로 끝나면 `then`을 한다 (흐름의 문: 고쳐서 승인)
     EditFile { path: String, then: Option<Box<Effect>> },
-    /// 맥락 보드: 코어 `board.add` (UI에서 블록을 더하면 그 블록의 첫 이벤트 seq).
-    /// `cb`: 플러그인 동작(`porchr.action("board.item.add", …, fn)`)의 콜백, 코어의 답(`{id, kind, text}`)과 함께 부른다
-    BoardAdd { kind: porchr_proto::BoardKind, text: String, detail: Option<String>, seq: Option<u64>, cb: Option<u64> },
-    /// `board.update`: 준 것만 바꾼다 (detail의 빈 글은 자세히 지우기)
-    BoardUpdate { id: String, kind: Option<porchr_proto::BoardKind>, text: Option<String>, detail: Option<String>, done: Option<bool>, cb: Option<u64> },
-    /// `board.remove` (확인 창에서 예)
-    BoardRemove(String),
-    /// 이 세션의 칸: `board.section_add`, `board.section_update`(준 것만, desc의 빈 글은 설명 지우기), `board.section_remove`.
-    /// `cb`는 코어의 답(`{name, title}`)과 함께
-    BoardSectionAdd { name: String, desc: Option<String>, cb: Option<u64> },
-    BoardSectionUpdate { name: String, new_name: Option<String>, desc: Option<String>, cb: Option<u64> },
-    BoardSectionRemove(String),
     /// 처음 실행 창을 연다: 코어 `setup.get`을 읽고 `setup.show`. 사용자가 누른 키·마우스로 부른 동작인가
     /// (아니면 보인 뒤 잠깐 답을 받지 않는다: setup_api.rs)
     SetupOpen(bool),
@@ -184,8 +172,6 @@ pub enum Effect {
     /// 세션을 fork하고 새 세션으로 간다 (`session.fork`). `then_prompt`: 그 글을 새 세션에 보낸다
     /// (이어 가기가 막혀 충돌 창에서 fork를 골랐다: 보내려던 글. 앞 세션의 입력창은 비운다)
     ForkSession { session_id: String, then_prompt: Option<String> },
-    /// 그 세션 보드의 항목들을 이 세션 보드에 복사한다 (`board.copy{from, ids}`: 고르는 창은 화면 플러그인)
-    BoardCopy { from: String, ids: Vec<String> },
     Quit,
 }
 
@@ -249,11 +235,7 @@ pub struct UiState {
     pub sessions: Sessions,
     /// porchr-ui를 띄운 폴더 (`--cwd`, 실제 경로). 세션 트리 플러그인의 처음 보기 범위 (`porchr.state().launch_cwd`)
     pub launch_cwd: Option<String>,
-    /// 맥락 보드 (board.rs·board_state.rs): 코어가 보낸 보드 (아직 못 읽었으면 None), 읽지 못한 까닭.
-    /// 보드 창은 화면 플러그인이 그린다
-    pub board: Option<porchr_proto::Board>,
-    pub board_err: Option<String>,
-    /// 엔진이 부를 화면 플러그인의 부품 동작 (이름, 인자, 없으면 알리지 않는다): 세션 찾기의 보드 항목·가져온 첫 항목 → `board.show{id}`.
+    /// 엔진이 부를 화면 플러그인의 부품 동작 (이름, 인자, 없으면 알리지 않는다): `window.only`가 세션 트리를 닫는 `tree.close` 등.
     /// 플러그인 호스트가 다음 고리(`fire_ui`)에서 부른다
     pub component_calls: Vec<(String, serde_json::Value, bool)>,
     /// porchr가 맡는 슬래시 명령의 표 (`porchr.slash.register`, 화면 묶음이 알린다): 입력창에서 보낸 글이 이 명령이면 에이전트에 보내지 않는다
@@ -264,7 +246,7 @@ pub struct UiState {
     pub sessions_dir: Option<std::path::PathBuf>,
     /// 알림 설정 (`[ui] notify`·`notify_scope`·`notify_turn_end`): `porchr.state().notify`로 화면 플러그인이 읽는다
     pub notifier: crate::sessions::Notifier,
-    /// 보드의 미리 보기(`board.preview`): 대화 창이 보여 줄 블록 (막대). 보드를 나가도(입력창으로 가도) 남는다.
+    /// 미리 보기(플러그인 `porchr.transcript.peek`): 대화 창이 보여 줄 블록 (막대). 입력창으로 가도 남는다.
     /// 대화 창에 들어가면(커서가 그 블록으로) 또는 보내면 지운다
     pub peek: Option<usize>,
     /// 대화 창에 있지 않을 때 맨 아래를 따라가나. 대화 창(또는 미리 보기)이 맨 아래가 아닌 곳을 보고 있었으면 false:
@@ -339,7 +321,7 @@ pub struct UiState {
     pub cursor_shape: CursorShape,
     /// 입력창을 켜 두었나 (`[ui] input`, `--input`, `input.toggle`). 답 창이 뜨면 켜 두었어도 숨는다 (`input_visible`)
     pub input_shown: bool,
-    /// 대화 창 맨 위 빈 줄 수 (플러그인 `porchr.opt.transcript_padding_top`, 0~3, 기본 1). 트리·보드는 그대로 위 끝까지
+    /// 대화 창 맨 위 빈 줄 수 (플러그인 `porchr.opt.transcript_padding_top`, 0~3, 기본 1). 트리는 그대로 위 끝까지
     pub transcript_pad_top: u16,
     /// 끝난 도구 블록을 숨기나 (`transcript.toggle_tools`, porchr#9). 그 porchr-ui 전체: 세션을 바꿔도 그대로다.
     /// 플러그인 `porchr.opt.hide_tools = true`면 켠 채로 시작한다
@@ -502,8 +484,6 @@ impl UiState {
             anim_due: None,
             theme_gen: crate::theme::generation(),
             sessions: Sessions::default(),
-            board: None,
-            board_err: None,
             component_calls: vec![],
             slash_commands: vec![],
             action_calls: vec![],
@@ -600,7 +580,7 @@ impl UiState {
 
     /// 터미널 커서 모양: 찾기 줄에 치는 동안은 막대 (nvim 명령줄과 같다)
     pub fn shown_cursor(&self) -> CursorShape {
-        // 글 받는 줄이 있는 플러그인 창(보드 더하기 창, 고르기 창의 거르기 칸)에 있을 때도 (옛 내장 글 칸과 같다)
+        // 글 받는 줄이 있는 플러그인 창(고르기 창의 거르기 칸)에 있을 때도 (옛 내장 글 칸과 같다)
         if self.cmdline.is_some() || self.panels.borrow().win(self.focus).is_some_and(|w| w.prompt.is_some()) {
             CursorShape::Bar
         } else {
@@ -1235,9 +1215,9 @@ impl UiState {
         st.launch_cwd = self.launch_cwd.clone();
         // 누르고 기다리던 링크는 세션을 바꿔도 연다 (porchr#37)
         st.mouse = self.mouse.carry();
-        // 보드 창(화면 플러그인)은 그대로, 보드 내용은 새 세션 것을 코어에서 읽는다 (app.rs). 부를 부품 동작도 가져간다
+        // 부를 부품 동작도 가져간다
         st.component_calls = std::mem::take(&mut self.component_calls);
-        // 창 저장소(자리·폭)는 그대로, 대화 창·입력창의 맨 위 줄은 새 세션의 글로 다시 (트리·보드는 세션과 상관없어 그대로)
+        // 창 저장소(자리·폭)는 그대로, 대화 창·입력창의 맨 위 줄은 새 세션의 글로 다시 (트리는 세션과 상관없어 그대로)
         st.wins = std::mem::take(&mut self.wins);
         st.panels = self.panels.clone();
         st.wins.view_mut(WinName::TRANSCRIPT).top = 0;
@@ -1274,7 +1254,7 @@ impl UiState {
         if !st.input_shown {
             st.focus = WinName::TRANSCRIPT;
         }
-        // 플러그인의 Lua 창에 있었으면 그 창에 남는다 (저장소는 세션을 바꿔도 같다). 세션 트리·맥락 보드(화면 플러그인)에서 ]b·지우기
+        // 플러그인의 Lua 창에 있었으면 그 창에 남는다 (저장소는 세션을 바꿔도 같다). 세션 트리(화면 플러그인)에서 ]b·지우기
         // 등으로 바꿨으면 그 창에 남는다
         // 답 창은 세션마다다: 앞 세션의 답 창에 있었어도 가져가지 않는다 (새 세션에 요청이 있으면 그 세션의 규칙대로 옮긴다)
         if !self.focus.is_builtin() && self.focus != WinName::PERMISSION && st.panels.borrow().focus_ok(self.focus) {
@@ -1349,7 +1329,7 @@ impl UiState {
         self.setup.open || self.cmdline.is_some() || self.confirm.is_some()
     }
 
-    /// 마우스 바퀴·끌기가 엔진 창을 `n`줄 넘긴다 (트리·보드 같은 Lua 창은 플러그인 호스트가). 글자 커서(본문 버퍼·입력창)는 `Ctrl+e`
+    /// 마우스 바퀴·끌기가 엔진 창을 `n`줄 넘긴다 (트리 같은 Lua 창은 플러그인 호스트가). 글자 커서(본문 버퍼·입력창)는 `Ctrl+e`
     /// `Ctrl+y`처럼 보이는 곳 안으로 따라온다. 블록 단위 대화 창(모드 없는 조작)은 보이는 곳만 줄 단위로 옮기고, 고른 블록은 그릴 때 보이는
     /// 블록으로 맞춘다 (`wheel_free`)
     pub fn wheel(&mut self, win: WinName, down: bool, n: usize) {
@@ -2141,7 +2121,7 @@ impl UiState {
     }
 
     /// Ctrl+h/j/k/l: 그쪽 옆 창으로 (화면 위 자리로, nvim `wincmd`). 그쪽 가장 가까운 줄에 창이 여럿이면 최근에 있던 창
-    /// (트리에서 오른쪽은 들어오기 전 창). 떠 있는 트리·보드는 붙었을 때의 자리로 친다 (좁은 화면에서도 Ctrl+h로 트리에 들어간다).
+    /// (트리에서 오른쪽은 들어오기 전 창). 떠 있는 트리는 붙었을 때의 자리로 친다 (좁은 화면에서도 Ctrl+h로 트리에 들어간다).
     /// 가장자리면 tmux 패인으로 넘긴다
     fn window_move(&mut self, a: Action) -> Option<Effect> {
         use crate::layout::Side;
@@ -2159,8 +2139,8 @@ impl UiState {
         let tab = |w: WinName| self.win_tab(w);
         match self.wins.neighbor(&nav, from, side, &open, &tab) {
             Some(WinName::PERMISSION) => {
-                // 답 창에서 나가면 돌아갈 창 (Esc). 곁 창(트리·보드)에서 들어오면 그 앞의 것을 그대로 둔다 (곁 창을 나가는 길이었다)
-                if !matches!(self.focus, WinName::TREE | WinName::BOARD) {
+                // 답 창에서 나가면 돌아갈 창 (Esc). 곁 창(트리)에서 들어오면 그 앞의 것을 그대로 둔다 (곁 창을 나가는 길이었다)
+                if self.focus != WinName::TREE {
                     self.prev_focus = self.focus;
                 }
                 self.set_focus(WinName::PERMISSION);
@@ -2240,7 +2220,7 @@ impl UiState {
             let view = self.body_view();
             let so = crate::view::input_scrolloff(view.height);
             if let Some(i) = self.peek.take().filter(|i| *i < self.transcript.items.len()) {
-                // 보드에서 미리 보던 블록으로 (대화 창이 그 블록을 보이고 있었다)
+                // 미리 보던 블록으로 (`porchr.transcript.peek`: 대화 창이 그 블록을 보이고 있었다)
                 self.selected = i;
                 if self.vi_normal && !self.body.is_empty() {
                     self.body.goto_item(i);
@@ -2287,7 +2267,7 @@ impl UiState {
         self.tool_cover().get(i).is_some_and(|c| *c != crate::model::Cover::Shown)
     }
 
-    /// 블록 i로 뛰기 전에: 숨긴 도구 블록이면 그 블록만 보이게 한다 (보드의 원래 메시지·백그라운드 작업 블록·세션 찾기 결과로 갈 때,
+    /// 블록 i로 뛰기 전에: 숨긴 도구 블록이면 그 블록만 보이게 한다 (플러그인의 `transcript.jump`·백그라운드 작업 블록·세션 찾기 결과로 갈 때,
     /// 원문을 보러 가는 길이다). 바뀌었으면 본문을 다시 만든다
     pub(crate) fn reveal_block(&mut self, i: usize) {
         if !self.is_hidden(i) {
@@ -2370,20 +2350,16 @@ impl UiState {
         self.handle_n(a, None)
     }
 
-    /// 대화 글의 파일 경로·도구 블록(Write·Edit)의 파일·canvas 안 상대 링크를 canvas buffer로 연다 (`open.file`·`open.file_split`, porchr#46):
-    /// `gf`는 `canvas.open`의 `where = "auto"`와 같은 자리, `<C-w>f`는 아래로 나눠서. `.md`가 아니면 알리기만
+    /// 대화 글의 파일 경로·도구 블록(Write·Edit)의 파일·canvas 안 상대 링크를 canvas buffer로 연다 (`open.file`·`open.file_split`·
+    /// `open.file_tab`, porchr#46): `gf`는 `canvas.open`의 `where = "auto"`와 같은 자리, `<C-w>f`는 아래로 나눠서, `<C-w>gf`는 새 탭에.
+    /// 캔버스(세션 main 폴더의 `.porchr/canvas/` 아래 `.md`)가 아니면 읽지 않고 알리기만 (porchr#47)
     pub(crate) fn open_file_under_cursor(&mut self, wh: crate::bufwin::Where) -> Option<Effect> {
         let Some(path) = self.path_under_cursor() else {
             self.notify(t!("canvas.no_path"));
             return None;
         };
-        if !path.is_file() {
+        if !path.exists() {
             self.notify(t!("canvas.no_file", path = crate::view::home_short(&path.to_string_lossy())));
-            return None;
-        }
-        let md = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"));
-        if !md {
-            self.notify(t!("canvas.not_markdown", path = crate::view::home_short(&path.to_string_lossy())));
             return None;
         }
         self.open_canvas(path, wh)
@@ -2722,6 +2698,7 @@ impl UiState {
             Action::OpenFile => return self.open_file_under_cursor(crate::bufwin::Where::Auto),
             Action::OpenFileSplit => return self.open_file_under_cursor(crate::bufwin::Where::Below),
             Action::OpenFileTab => return self.open_file_under_cursor(crate::bufwin::Where::Tab),
+            Action::CanvasOpenLast => return self.open_last_canvas(),
             // 연산자를 기다릴 때만 뜻이 있다 (plugin.rs)
             Action::OpForceChar | Action::OpForceLine | Action::OpForceBlock | Action::NormalOnce => {}
             Action::JumpOlder | Action::JumpNewer => self.jump_step(if a == Action::JumpOlder { -n } else { n }),

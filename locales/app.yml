@@ -1,5 +1,5 @@
 _version: 2
-# app.rs: 코어 연결·버전 확인, 세션 바꾸기·만들기·지우기, 코어에 보낸 일(보내기·답하기·보드·처음 실행)의 결과
+# app.rs: 코어 연결·버전 확인, 세션 바꾸기·만들기·지우기, 코어에 보낸 일(보내기·답하기·처음 실행)의 결과
 app.plugins_loaded:
   en: "Plugins: %{names}"
   ko: "플러그인: %{names}"
@@ -30,9 +30,6 @@ app.no_session:
 app.reconnected:
   en: "Reconnected to the core"
   ko: "코어에 다시 붙었다"
-app.board_read_failed:
-  en: "Couldn't read the context board (the core may be old): %{error}"
-  ko: "맥락 보드를 읽지 못했다 (옛 코어일 수 있다): %{error}"
 app.setup_open_failed:
   en: "Couldn't open the first-run window: %{error}"
   ko: "처음 실행 창을 열지 못했다: %{error}"
@@ -81,18 +78,6 @@ app.left_removed_failed:
 app.switch_failed:
   en: "Couldn't switch sessions: %{error}"
   ko: "세션을 바꾸지 못했다: %{error}"
-app.board_copied:
-  en: "Copied %{n} items from the session before"
-  ko: "앞 세션에서 %{n}개를 가져왔다"
-app.board_copied_skipped:
-  en: "Copied %{n} items from the session before (%{m} were already here)"
-  ko: "앞 세션에서 %{n}개를 가져왔다 (%{m}개는 이미 있다)"
-app.board_copy_all_there:
-  en: "Already on this board (%{m} items)"
-  ko: "이미 이 보드에 있다 (%{m}개)"
-app.board_copy_failed:
-  en: "Could not copy board items: %{error}"
-  ko: "보드 항목을 가져오지 못했다: %{error}"
 app.subscribe_failed:
   en: "Could not receive session %{id} shown in another window: %{error}"
   ko: "다른 window가 보이는 세션 %{id}를 받지 못했다: %{error}"
@@ -144,33 +129,6 @@ app.flow_handoff_failed:
 app.hint_back:
   en: "back"
   ko: "돌아가기"
-app.board_add_failed:
-  en: "Couldn't add to the board: %{error}"
-  ko: "보드에 더하지 못했다: %{error}"
-app.board_update_failed:
-  en: "Couldn't update the board: %{error}"
-  ko: "보드를 고치지 못했다: %{error}"
-app.board_remove_failed:
-  en: "Couldn't remove from the board: %{error}"
-  ko: "보드에서 지우지 못했다: %{error}"
-app.section_added:
-  en: "Added section %{name} (this session)"
-  ko: "칸 %{name}을(를) 더했다 (이 세션)"
-app.section_add_failed:
-  en: "Couldn't add the section: %{error}"
-  ko: "칸을 더하지 못했다: %{error}"
-app.section_update_failed:
-  en: "Couldn't update the section: %{error}"
-  ko: "칸을 고치지 못했다: %{error}"
-app.section_removed:
-  en: "Removed section %{name}"
-  ko: "칸 %{name}을(를) 지웠다"
-app.section_removed_moved:
-  en: "Removed section %{name} (items moved to Notes: %{n})"
-  ko: "칸 %{name}을(를) 지웠다 (항목 %{n}개는 메모로)"
-app.section_remove_failed:
-  en: "Couldn't remove the section: %{error}"
-  ko: "칸을 지우지 못했다: %{error}"
 app.mode_saved_overridden:
   en: "Saved permission mode %{choice}. The config file value %{value} wins, so new sessions start with %{value}"
   ko: "권한 모드 %{choice}을(를) 남겼다. 설정 파일 값 %{value}이(가) 이겨서 새 세션은 %{value}로 띄운다"

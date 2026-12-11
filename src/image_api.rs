@@ -752,12 +752,12 @@ mod tests {
             assert_eq!(im.backgrounds.keys().map(|k| k.as_str()).collect::<Vec<_>>(), vec!["not-open-yet", "screen"], "nil·unload한 그림의 칸은 지운다");
         }
         images.borrow_mut().loading = Some((1, root.to_path_buf()));
-        lua.load(r#"porchr.image.background("board", B); porchr.image.background("screen", "none"); porchr.image.background("screen", B); porchr.image.background("not-open-yet", nil)"#)
+        lua.load(r#"porchr.image.background("side", B); porchr.image.background("screen", "none"); porchr.image.background("screen", B); porchr.image.background("not-open-yet", nil)"#)
             .exec()
             .unwrap();
         images.borrow_mut().drop_owner(1);
         let im = images.borrow();
-        assert!(!im.backgrounds.contains_key("board"), "읽다가 오류 난 플러그인이 정한 칸은 지운다");
+        assert!(!im.backgrounds.contains_key("side"), "읽다가 오류 난 플러그인이 정한 칸은 지운다");
         assert!(
             matches!(&im.backgrounds["screen"].value, Value::Image { pic, fit: Fit::Contain, .. } if pic.uid == b),
             "그 플러그인이 덮은 앞 플러그인의 칸은 되살린다 (두 번 덮어도 처음 것): {:?}",

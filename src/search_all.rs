@@ -62,7 +62,6 @@ impl crate::state::UiState {
         match self.goto_hit(&hit) {
             crate::jump::HitOutcome::NotYet => return,
             crate::jump::HitOutcome::Done => {}
-            crate::jump::HitOutcome::Board(id) => self.board_show_item(&id),
             crate::jump::HitOutcome::Missing(m) => self.notify(m),
         }
         self.pending_hit = None;
@@ -79,7 +78,6 @@ pub fn seq_hit(session_id: &str, seq: u64) -> SearchHit {
         cwd: String::new(),
         title: None,
         parent_tool_call_id: None,
-        board_item_id: None,
         snippet: String::new(),
         matches: vec![],
     }

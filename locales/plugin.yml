@@ -61,8 +61,8 @@ plugin.error_layout:
   en: "Plugin error (layout function, using the built-in layout): %{error}"
   ko: "플러그인 오류 (배치 함수, 내장 기본 배치로 돈다): %{error}"
 plugin.bad_focus:
-  en: "focus is a window name (input, transcript, tree, board, a plugin window): %{value}"
-  ko: "focus는 창 이름(input, transcript, tree, board, 플러그인 창)이다: %{value}"
+  en: "focus is a window name (input, transcript, tree, a plugin window): %{value}"
+  ko: "focus는 창 이름(input, transcript, tree, 플러그인 창)이다: %{value}"
 plugin.bad_cursor:
   en: "cursor must be one of bar, block, underline: %{value}"
   ko: "cursor는 bar, block, underline 중 하나다: %{value}"
@@ -85,8 +85,8 @@ plugin.bad_modes_arg:
   en: "The first argument must be a mode name or a table of mode names"
   ko: "첫 인자는 모드 이름이나 모드 이름들의 표다"
 plugin.bad_win:
-  en: "win is a window name (input, transcript, permission, tree, board, a plugin window) or completion: %{value}"
-  ko: "win은 창 이름(input, transcript, permission, tree, board, 플러그인 창)이나 completion이다: %{value}"
+  en: "win is a window name (input, transcript, permission, tree, a plugin window) or completion: %{value}"
+  ko: "win은 창 이름(input, transcript, permission, tree, 플러그인 창)이나 completion이다: %{value}"
 plugin.bad_opts_arg:
   en: "The fourth argument must be a description or a table ({ desc, win })"
   ko: "네 번째 인자는 설명 글이나 표({ desc, win })다"

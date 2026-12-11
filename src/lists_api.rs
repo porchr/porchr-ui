@@ -1,4 +1,4 @@
-//! 플러그인 API 3의 목록 창 읽기: 화면 묶음이 목록 창(키맵 목록·창 도움말·흐름 보기·보드 가져오기 …)을
+//! 플러그인 API 3의 목록 창 읽기: 화면 묶음이 목록 창(키맵 목록·창 도움말·흐름 보기 …)을
 //! 그릴 때 읽는 것. 무엇이 있나는 엔진이 알고, 어떤 글로 어떻게 보이나는 플러그인이 정한다.
 //!
 //! - `porchr.keymap.list()`: 키맵 목록 `{ leader, items = { {place, keys, desc} } }` (엔진이 모은 키맵: 같은 키·설명·창이면 모드를 합친 줄,
@@ -9,45 +9,12 @@
 //!   보고 파일 글이 바뀌었을 수 있다)
 //! - `porchr.flow.report(flow_id, index)`: 그 단계 보고 파일의 지금 글 (보고 파일이 없으면 nil, 읽지 못하면 nil과 까닭)
 //! - 엔진 동작 `flow.end{flow_id, reopen}`: 흐름을 끝낸다 (`reopen`이면 다시 연다, 코어 `flow.end`). 바뀐 흐름은 `on_ui("flows")`로 온다
-//! - `porchr.fetch("board", { session })`: 그 세션의 맥락 보드 `{ session_id, items, sections }` (`porchr.board()`·`board_sections()`와 같은 모양)
 //!
 //! 표는 UI API라 Lua식 snake_case다. JSON null은 Lua nil.
 
 use crate::state::UiState;
-use porchr_proto::{Board, FlowInfo};
+use porchr_proto::FlowInfo;
 use serde_json::{json, Value};
-
-/// 맥락 보드 항목 (`porchr.board()`와 같은 모양)
-pub fn board_items(board: &Board) -> Value {
-    Value::Array(
-        board
-            .items
-            .iter()
-            .map(|i| json!({"id": i.id, "kind": i.kind.name(), "text": i.text, "detail": i.detail, "done": i.done, "seq": i.seq, "seq_session": i.seq_session}))
-            .collect(),
-    )
-}
-
-/// 맥락 보드의 칸 (`porchr.board_sections()`와 같은 모양): 기본 넷 → 설정 칸 → 세션 칸, 칸이 없는 항목의 칸은 뒤에
-pub fn board_sections(board: &Board) -> Value {
-    Value::Array(
-        crate::board::sections(board)
-            .into_iter()
-            .map(|c| {
-                json!({"kind": c.kind.name(), "title": c.title, "desc": c.desc, "source": match c.source {
-                    porchr_proto::SectionSource::Builtin => "builtin",
-                    porchr_proto::SectionSource::Config => "config",
-                    _ => "session",
-                }})
-            })
-            .collect(),
-    )
-}
-
-/// `porchr.fetch("board", { session })`의 답
-pub fn board_fetched(session_id: &str, board: &Board) -> Value {
-    json!({ "session_id": session_id, "items": board_items(board), "sections": board_sections(board) })
-}
 
 /// 흐름 하나 (`porchr.flows()`의 한 칸). 넘기기 상태는 `awaiting` | `approved` | `done` | `unknown`, 넘긴 이는 `agent` | `user` | `unknown`.
 /// `ended_ts`: 사용자가 흐름을 끝낸 시각 (끝내지 않았으면 nil)

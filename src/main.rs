@@ -13,8 +13,6 @@ mod background;
 mod ask;
 mod ask_api;
 mod block;
-mod board;
-mod board_state;
 mod body;
 mod bufwin;
 mod canvas;
@@ -75,6 +73,7 @@ mod theme;
 mod termkeys;
 #[cfg(test)]
 mod testdir;
+mod transcript_api;
 mod state;
 mod status_api;
 mod ui_config;
@@ -283,8 +282,6 @@ async fn main() -> Result<()> {
     if let Some(shown) = shown {
         app.set_input_shown(shown);
     }
-    // 맥락 보드. 창을 열지 않아도 읽어 둔다 (Space mm을 누르면 바로 보이게)
-    app.load_board().await;
     app.load_flows().await;
     app.load_folder_order().await;
     app.load_usage().await;

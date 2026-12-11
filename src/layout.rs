@@ -15,7 +15,7 @@
 //! 대화 창이 남은 칸을 갖는다 (지금 화면 그대로).
 //!
 //! 떠 있는 창 `float_if`: 흐름에서 빠지고 부모의 그 쪽 가장자리(남은 것 마디보다 앞이면 처음, 뒤면 끝)에 뜬다. 포커스가 있을 때만
-//! 보인다 (좁은 화면의 트리·보드). 창 이동의 기하(`Mode::Nav`)에서는 붙었을 때의 자리로 친다.
+//! 보인다 (좁은 화면의 트리). 창 이동의 기하(`Mode::Nav`)에서는 붙었을 때의 자리로 친다.
 
 use crate::wins::WinName;
 use ratatui::layout::Rect;
@@ -377,6 +377,11 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    /// 오른쪽 가장자리 창 (플러그인의 곁 창 자리)
+    fn right() -> WinName {
+        WinName::intern("right")
+    }
+
     struct Q {
         hidden: Vec<WinName>,
         content: HashMap<WinName, u16>,
@@ -415,7 +420,7 @@ mod tests {
                 .size(Size::Content)
                 .max(Size::Pct(50)),
         );
-        Node::row(vec![Node::win(WinName::TREE).size(Size::Cells(32)).min(Size::Cells(16)), Node::col(col).min(Size::Cells(40)), Node::win(WinName::BOARD).size(Size::Cells(36)).min(Size::Cells(20))])
+        Node::row(vec![Node::win(WinName::TREE).size(Size::Cells(32)).min(Size::Cells(16)), Node::col(col).min(Size::Cells(40)), Node::win(right()).size(Size::Cells(36)).min(Size::Cells(20))])
     }
 
     #[test]
@@ -423,7 +428,7 @@ mod tests {
         let mut q = q(&[(WinName::INPUT, 5), (WinName::PERMISSION, 10), (WinName::TASKS, 1)]);
         let p = resolve(&screen_like(1, true), Rect::new(0, 0, 200, 40), &mut q, Mode::Draw);
         assert_eq!(at(&p, WinName::TREE), Some((0, 0, 32, 40)));
-        assert_eq!(at(&p, WinName::BOARD), Some((164, 0, 36, 40)));
+        assert_eq!(at(&p, right()), Some((164, 0, 36, 40)));
         // 아래부터: 머리줄 1 (39), 작업 1 (38), 입력창 5 (33..38), 답 창 10 (23..33), 사이 1 (22), 대화 칸 0..22: 여백 1, 진행 줄 1
         assert_eq!(at(&p, WinName::HEADER), Some((32, 39, 132, 1)));
         assert_eq!(at(&p, WinName::TASKS), Some((32, 38, 132, 1)));
@@ -437,7 +442,7 @@ mod tests {
     fn caps_and_floors() {
         // 입력창 글이 길면 묶음(입력창 + 작업 + 머리줄)이 50%까지: 입력창이 줄어든다 (스크롤)
         let mut q = q(&[(WinName::INPUT, 40), (WinName::TASKS, 2)]);
-        q.hidden.extend([WinName::PERMISSION, WinName::TREE, WinName::BOARD]);
+        q.hidden.extend([WinName::PERMISSION, WinName::TREE, right()]);
         let p = resolve(&screen_like(0, true), Rect::new(0, 0, 60, 30), &mut q, Mode::Draw);
         assert_eq!(at(&p, WinName::INPUT).map(|r| r.3), Some(15 - 1 - 2));
         // 낮은 화면에서도 입력창은 3칸 (min이 이긴다), 묶음이 50%를 넘는다
@@ -446,7 +451,7 @@ mod tests {
         assert_eq!(at(&p, WinName::HEADER).map(|r| r.1), Some(7));
         // 답 창은 60%(30칸이면 18)까지, 대화 칸 3줄을 남기고
         let mut q2 = self::q(&[(WinName::PERMISSION, 50), (WinName::INPUT, 3)]);
-        q2.hidden.extend([WinName::TREE, WinName::BOARD]);
+        q2.hidden.extend([WinName::TREE, right()]);
         let p = resolve(&screen_like(0, true), Rect::new(0, 0, 60, 30), &mut q2, Mode::Draw);
         assert_eq!(at(&p, WinName::PERMISSION).map(|r| r.3), Some(18));
         // 낮은 화면(12): 60%는 7이지만 8까지, 그래도 대화 칸 3 + 입력창 3 + 머리줄 1을 남긴다 → 5
@@ -461,7 +466,7 @@ mod tests {
     #[test]
     fn gap_and_pad_give_way_on_low_screens() {
         let mut q = q(&[(WinName::INPUT, 3)]);
-        q.hidden.extend([WinName::PERMISSION, WinName::BOARD]);
+        q.hidden.extend([WinName::PERMISSION, right()]);
         // 남은 칸(30 - 3 - 1 = 26) > 6: 사이 1줄
         let p = resolve(&screen_like(0, true), Rect::new(0, 0, 60, 30), &mut q, Mode::Draw);
         assert_eq!(at(&p, WinName::INPUT).map(|r| r.1), Some(26));
@@ -480,7 +485,7 @@ mod tests {
     #[test]
     fn hidden_windows_take_no_room_and_floats_show_only_when_focused() {
         let mut q = q(&[(WinName::INPUT, 3)]);
-        q.hidden.extend([WinName::BOARD, WinName::PERMISSION]);
+        q.hidden.extend([right(), WinName::PERMISSION]);
         let tree_float = |on: bool| {
             let mut n = screen_like(0, true);
             if let Kind::Split(_, ch) = &mut n.kind {
@@ -489,7 +494,7 @@ mod tests {
             n
         };
         let p = resolve(&tree_float(false), Rect::new(0, 0, 120, 20), &mut q, Mode::Draw);
-        assert_eq!(at(&p, WinName::TRANSCRIPT).map(|r| (r.0, r.2)), Some((32, 88)), "보드가 없으면 대화가 넓어진다");
+        assert_eq!(at(&p, WinName::TRANSCRIPT).map(|r| (r.0, r.2)), Some((32, 88)), "오른쪽 창이 없으면 대화가 넓어진다");
         let p = resolve(&tree_float(true), Rect::new(0, 0, 90, 20), &mut q, Mode::Draw);
         assert_eq!(at(&p, WinName::TREE), None, "떠 있는 트리는 포커스가 없으면 안 보인다");
         assert_eq!(at(&p, WinName::TRANSCRIPT).map(|r| (r.0, r.2)), Some((0, 90)));
@@ -531,19 +536,19 @@ mod tests {
             (WinName::TRANSCRIPT, r(32, 0, 100, 20)),
             (WinName::PERMISSION, r(32, 21, 100, 10)),
             (WinName::INPUT, r(32, 31, 100, 5)),
-            (WinName::BOARD, r(132, 0, 36, 40)),
+            (right(), r(132, 0, 36, 40)),
         ];
         let none = |_: WinName| 0;
         assert_eq!(neighbor(&wins, WinName::INPUT, Side::Up, &none), Some(WinName::PERMISSION));
         assert_eq!(neighbor(&wins, WinName::TRANSCRIPT, Side::Down, &none), Some(WinName::PERMISSION));
         assert_eq!(neighbor(&wins, WinName::TRANSCRIPT, Side::Up, &none), None, "가장자리");
         assert_eq!(neighbor(&wins, WinName::INPUT, Side::Left, &none), Some(WinName::TREE));
-        assert_eq!(neighbor(&wins, WinName::TRANSCRIPT, Side::Right, &none), Some(WinName::BOARD));
+        assert_eq!(neighbor(&wins, WinName::TRANSCRIPT, Side::Right, &none), Some(right()));
         assert_eq!(neighbor(&wins, WinName::TREE, Side::Left, &none), None);
         // 트리에서 오른쪽: 바로 옆 줄 셋 중 최근에 있던 창, 없으면 많이 겹치는 창
         assert_eq!(neighbor(&wins, WinName::TREE, Side::Right, &none), Some(WinName::TRANSCRIPT));
         let recent = |w: WinName| if w == WinName::INPUT { 7 } else { 0 };
         assert_eq!(neighbor(&wins, WinName::TREE, Side::Right, &recent), Some(WinName::INPUT));
-        assert_eq!(neighbor(&wins, WinName::BOARD, Side::Left, &recent), Some(WinName::INPUT), "보드에서 왼쪽은 바로 옆 줄 (트리는 멀다)");
+        assert_eq!(neighbor(&wins, right(), Side::Left, &recent), Some(WinName::INPUT), "오른쪽 창에서 왼쪽은 바로 옆 줄 (트리는 멀다)");
     }
 }

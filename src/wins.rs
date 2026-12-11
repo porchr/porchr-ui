@@ -1,6 +1,6 @@
 //! 창 이름과 창 저장소. 포커스·창 전용 키맵(`win=`)·배치가 모두 창 이름을 쓴다.
 //! 엔진 창 둘(`transcript` 대화 글, `input` 입력 글)과, 옮기는 동안의 내장 부품 창(답 창)이 배치 나무(layout.rs) 위에 이름으로 놓인다.
-//! 부품 창이 하나씩 플러그인의 Lua 창으로 옮겨 갔다 (트리·보드·머리줄·진행 줄·작업 줄·바닥 줄: 이름만 엔진이 안다).
+//! 부품 창이 하나씩 플러그인의 Lua 창으로 옮겨 갔다 (트리·머리줄·진행 줄·작업 줄·바닥 줄: 이름만 엔진이 안다).
 //!
 //! 플러그인의 Lua 창(panel.rs)도 같은 이름 칸을 쓴다: 이름은 [`WinName::intern`]으로 한 번만 남겨(leak) `Copy` 그대로다.
 //!
@@ -12,7 +12,7 @@ use ratatui::layout::Rect;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-/// 창 이름. 지금 이름 다섯(`input`·`transcript`·`permission`·`tree`·`board`)은 porchr-nvim·README·사용자 `init.lua`가 기대서 그대로다
+/// 창 이름. 지금 이름 넷(`input`·`transcript`·`permission`·`tree`)은 porchr-nvim·README·사용자 `init.lua`가 기대서 그대로다
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WinName(&'static str);
 
@@ -24,11 +24,8 @@ impl WinName {
     /// 요청이 있는 동안만 포커스를 받는 자리 이름이고 Tab 차례는 늘 2 (입력창 다음)
     pub const PERMISSION: WinName = WinName("permission");
     /// 세션 트리 (왼쪽). 화면 플러그인의 Lua 창이다 (porchr-code의 tree 플러그인): 내장 창이 아니라 이름만 엔진이 안다
-    /// (내장 키맵의 트리 키, 키맵 목록의 창 이름, 보드가 붙은 트리 폭을 볼 때)
+    /// (내장 키맵의 트리 키, 키맵 목록의 창 이름)
     pub const TREE: WinName = WinName("tree");
-    /// 맥락 보드 (오른쪽). 화면 플러그인의 Lua 창이다 (porchr-code의 board 플러그인): 이름만 엔진이 안다
-    /// (내장 키맵의 보드 키, 키맵 목록의 창 이름, 바닥 안내 줄)
-    pub const BOARD: WinName = WinName("board");
     /// 진행 줄 (대화 창 맨 아래, 턴이 도는 동안). 화면 플러그인의 Lua 창이다 (porchr-code의 statusline 플러그인):
     /// 이름만 엔진이 안다 (내장 기본 배치의 자리)
     pub const PROGRESS: WinName = WinName("progress");
@@ -39,7 +36,7 @@ impl WinName {
     pub const HEADER: WinName = WinName("header");
     /// 바닥 안내 줄. 화면 플러그인의 Lua 창
     pub const FOOTER: WinName = WinName("footer");
-    /// 확인 창 (세션 지우기·보드 항목·칸 지우기·흐름 넘기기·이어받기 충돌). 화면 플러그인의 Lua 창이다 (porchr-code의
+    /// 확인 창 (세션 지우기·흐름 넘기기·이어받기 충돌). 화면 플러그인의 Lua 창이다 (porchr-code의
     /// confirm 플러그인): 확인 창이 떠 있는 동안 그 이름의 창이 지금 확인 창을 맡아 다 보이면 키는 모두 그 창으로, 아니면 엔진의 최소판
     /// 확인 창 (그 창은 그리지 않는다)
     pub const CONFIRM: WinName = WinName("confirm");
@@ -89,14 +86,13 @@ impl WinName {
             WinName::TRANSCRIPT => t!("keymap.win_transcript"),
             WinName::PERMISSION => t!("keymap.win_permission"),
             WinName::TREE => t!("keymap.win_tree"),
-            WinName::BOARD => t!("keymap.win_board"),
             w if w.0 == "canvas" || crate::splits::is_canvas_name(w.0) => t!("keymap.win_canvas"),
             w if crate::splits::is_session_name(w.0) => t!("keymap.win_transcript"),
             w => Cow::Borrowed(w.0),
         }
     }
 
-    /// Tab 차례 (작은 것 먼저, None이면 Tab이 들르지 않는다). 지금 차례: 입력 → 답 → 대화 → 트리 → 보드.
+    /// Tab 차례 (작은 것 먼저, None이면 Tab이 들르지 않는다). 지금 차례: 입력 → 답 → 대화 → 트리.
     /// 답 창은 Lua 창이어도 엔진이 정한 차례 (2)
     pub fn tab(self) -> Option<u16> {
         if self == WinName::PERMISSION {
@@ -260,8 +256,6 @@ mod tests {
 
     #[test]
     fn intern_keeps_builtin_names_and_one_copy_per_name() {
-        assert_eq!(WinName::intern("board"), WinName::BOARD);
-        assert!(!WinName::BOARD.is_builtin(), "보드는 화면 플러그인의 Lua 창");
         // 세션 트리는 화면 플러그인의 Lua 창: 이름은 엔진이 알지만 내장 창이 아니다
         assert_eq!(WinName::intern("tree"), WinName::TREE);
         assert!(!WinName::TREE.is_builtin());

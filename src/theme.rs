@@ -213,11 +213,6 @@ groups! {
     /// 지금 세션 이름 (트리, 고르기 창의 "(지금)"). 폴더(`TreeFolder`)·커서(`TreeCursor`)와 다른 색으로
     TreeCurrent = link_bold(Hl::Accent);
 
-    // ── 맥락 보드 (보드 창은 화면 플러그인 porchr-code의 board가 그린다. 칸 제목·머리표·커서 등 `Board*` 이름표는 그 플러그인이
-    // 기본값을 놓는다) ──
-    /// 대화 창의 보드 도구 호출 한 줄 (`보드 + 결정: …`)
-    BoardTool = link(Hl::Info);
-
     // ── 떠 있는 창 ──
     /// which-key·목록·고르기 창 테두리 (목록·고르기 창은 굵게)
     FloatBorder = link(Hl::Accent);
@@ -989,7 +984,7 @@ mod tests {
             let mut f = line.splitn(3, '\t');
             let (theme, name, want) = (f.next().unwrap(), f.next().unwrap(), f.next().unwrap());
             let t = &cat.get(theme).unwrap_or_else(|| panic!("{theme} 테마가 없다")).theme;
-            // 부품 플러그인으로 옮긴 이름표는 그 플러그인을 읽고 맞댄다 (트리: code_tree_tests.rs, 보드: code_board_tests.rs, 상태 줄:
+            // 부품 플러그인으로 옮긴 이름표는 그 플러그인을 읽고 맞댄다 (트리: code_tree_tests.rs, 상태 줄:
             // code_statusline_tests.rs)
             let Some(h) = Hl::from_name(name) else {
                 moved.insert(name);
@@ -1002,8 +997,7 @@ mod tests {
         assert_eq!(
             moved.into_iter().collect::<Vec<_>>(),
             [
-                "AgentDetail", "AgentMode", "AgentVerb", "AgentWaiting", "BoardCursor", "BoardCustom", "BoardDecision", "BoardDetail", "BoardDone", "BoardNote",
-                "BoardQuestion", "BoardSection", "BoardTodo", "BoardTurn", "EffortHigh", "EffortLow", "EffortMax", "EffortMedium", "HeaderAlert", "HeaderText",
+                "AgentDetail", "AgentMode", "AgentVerb", "AgentWaiting", "EffortHigh", "EffortLow", "EffortMax", "EffortMedium", "HeaderAlert", "HeaderText",
                 "HeaderTitle", "PermissionAcceptEdits", "PermissionAuto", "PermissionDanger", "PermissionDefault", "PermissionPlan", "ResetFar", "ResetMid",
                 "ResetSoon", "SearchWrap", "TreeCursor", "TreePicked", "UsageHigh",
             ],

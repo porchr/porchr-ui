@@ -1,5 +1,5 @@
 //! 화면 묶음 porchr-code의 목록 창 시험: pickers 플러그인이 porchr.ui.select·porchr.ui.input을 놓고 그 위에 목록 창
-//! (키맵 목록·창 도움말·지난 알림·테마 고르기·흐름 보기·세션 정보·구독 사용량)을, board 플러그인이 앞 세션 보드에서 가져오기 창을 연다.
+//! (키맵 목록·창 도움말·지난 알림·테마 고르기·흐름 보기·세션 정보·구독 사용량)을 연다.
 //! 엔진이 읽어 주는 것은 lists_api_tests.rs. 옆 저장소 porchr-code(`PORCHR_CODE_DIR`)·porchr-nvim(`PORCHR_NVIM_DIR`)을 찾기대로 읽는다
 use super::*;
 use crate::sessions::tests::info;
@@ -220,7 +220,7 @@ fn session_info_keys() {
     let (scr, cur) = t.draw();
     assert!(scr.contains("┌ 세션 정보 · 세션 s1 "), "{scr}");
     assert!(!scr.contains("거르기 › "), "거르기 줄이 없다");
-    assert!(scr.contains("porchr 세션 id") && scr.contains("세션 폴더 (원본 raw.jso…") && scr.contains("/st/sessions/s1"), "긴 이름은 앞 칸 폭(24)에서 자른다: {scr}");
+    assert!(scr.contains("porchr 세션 id") && scr.contains("세션 폴더 (원본 raw.jsonl)") && scr.contains("/st/sessions/s1"), "이름 칸과 값: {scr}");
     assert!(scr.contains("Enter 값 복사 · y id 복사 · r 이름 바꾸기 · j k · q 닫기 · 1/"), "{scr}");
     t.press("j");
     let (_, cur2) = t.draw();
@@ -312,35 +312,6 @@ fn flow_view_preview_edit_and_go() {
     assert_eq!(e, vec![Effect::FlowEnd { flow_id: "f1".into(), reopen: true }]);
     let e = t.press("<CR>");
     assert_eq!(e, vec![Effect::SwitchSession("s0".into())]);
-}
-
-/// 앞 세션 보드에서 가져오기 (board 플러그인 + porchr.ui.select 여럿 고르기): 그 보드를 읽고 칸 차례대로, Tab 고르기, Enter 가져오기
-#[test]
-fn board_copy_prev_picks_items() {
-    let mut st = state();
-    let mut me = info("s1", Idle, 1, 1);
-    me.cleared_from = Some("old-0001".into());
-    st.sessions.set_all(vec![me, info("old-0001", Idle, 0, 0)]);
-    let mut t = T::new(false, None, st);
-    let e = t.run("board.copy_prev");
-    let (id, args) = e
-        .iter()
-        .find_map(|x| match x {
-            Effect::Fetch { name, args, id } if name == "board" => Some((*id, args.clone())),
-            _ => None,
-        })
-        .expect("그 세션 보드를 읽는다");
-    assert_eq!(args["session"], "old-0001");
-    let board = porchr_proto::Board { items: vec![crate::board::tests::item("b1", porchr_proto::BoardKind::Decision, "정한 것", false, None), crate::board::tests::item("b2", porchr_proto::BoardKind::Todo, "할 것", false, None)], ..Default::default() };
-    let more = t.h.callback(id, true, Some(crate::lists_api::board_fetched("old-0001", &board)), &mut t.st);
-    assert!(more.is_empty(), "{more:?}");
-    let scr = t.frame();
-    assert!(scr.contains("┌ 세션 old-0001(/clear 앞)에서 가져오기 "), "{scr}");
-    assert!(scr.lines().any(|l| l.contains("❯ · ") && l.contains("정한 것")), "{scr}");
-    t.press("<Down><Tab>");
-    assert!(t.frame().lines().any(|l| l.contains("✓ ") && l.contains("할 것")), "Tab으로 고른다");
-    let e = t.press("<CR>");
-    assert_eq!(e, vec![Effect::BoardCopy { from: "old-0001".into(), ids: vec!["b2".into()] }]);
 }
 
 /// porchr.ui.input: 머리 글·처음 글, 한글을 치고 Enter는 그 글, Esc는 nil. 뒤에 읽은 플러그인이 porchr.ui.select를 덮으면 목록 창이 그것을 부른다
@@ -559,62 +530,17 @@ fn usage_rows_countdown_and_empty() {
     assert!(scr.lines().nth(p.y as usize).is_some_and(|l| l.contains("이 코어는 usage.get을 모른다")), "빈 창 글 줄: {p:?}\n{scr}");
 }
 
-/// 앞 세션 보드에서 가져오기 창 제목의 "어떤 앞 세션인가" (fork 앞, 앞 단계), 빈 보드면 창 없이 알린다
-#[test]
-fn board_copy_titles_and_empty_board() {
-    let reply = |t: &mut T, board: &porchr_proto::Board| {
-        let e = t.run("board.copy_prev");
-        let (id, sid) = e
-            .iter()
-            .find_map(|x| match x {
-                Effect::Fetch { name, args, id } if name == "board" => Some((*id, args["session"].as_str().unwrap().to_string())),
-                _ => None,
-            })
-            .expect("그 세션 보드를 읽는다");
-        let _ = t.h.callback(id, true, Some(crate::lists_api::board_fetched(&sid, board)), &mut t.st);
-        t.frame()
-    };
-    let one = porchr_proto::Board { items: vec![crate::board::tests::item("b1", porchr_proto::BoardKind::Decision, "정한 것", false, Some(3))], ..Default::default() };
-    let mut st = state();
-    let mut me = info("s1", Idle, 1, 1);
-    me.forked_from = Some("aaaa0001".into());
-    st.sessions.set_all(vec![me, info("aaaa0001", Idle, 1, 1)]);
-    let mut t = T::new(false, None, st);
-    assert!(reply(&mut t, &one).contains("(fork 앞)에서 가져오기"));
-    t.press("<Esc>");
-    let f = crate::flow_state::tests::flow(vec![("step-1", "요청 파악", Some(porchr_proto::HandoffState::Done)), ("s1", "분석", None)]);
-    let mut me = info("s1", Idle, 2, 2);
-    (me.flow_id, me.flow_step) = (Some("f1".into()), Some(2));
-    let mut prev = info("step-1", Idle, 1, 1);
-    (prev.flow_id, prev.flow_step) = (Some("f1".into()), Some(1));
-    t.st.sessions.set_all(vec![me, prev]);
-    t.st.sessions.set_flows(vec![f]);
-    let scr = reply(&mut t, &one);
-    assert!(scr.contains("(앞 단계 1 \"요청 파악\")에서 가져오기"), "{scr}");
-    t.press("<Esc>");
-    let scr = reply(&mut t, &porchr_proto::Board::default());
-    assert!(!scr.contains("에서 가져오기 "), "빈 보드면 창을 열지 않는다: {scr}");
-    assert!(t.notices().iter().any(|m| m.contains("의 보드가 비어 있다")), "{:?}", t.notices());
-}
-
-/// 보는 세션이 바뀌면 고르기 창·글 받는 창은 그만둔다 (줄은 앞 세션 것: 앞 세션 보드에서 고른 항목을 새 세션 보드로 가져오지 않게).
+/// 보는 세션이 바뀌면 고르기 창·글 받는 창은 그만둔다 (줄은 앞 세션 것: 앞 세션에서 고른 것을 새 세션에 하지 않게).
 /// 테마 고르기면 되돌린다
 #[test]
 fn lists_close_when_the_session_changes() {
     let mut st = state();
-    let mut me = info("s1", Idle, 1, 1);
-    me.cleared_from = Some("old-0001".into());
-    st.sessions.set_all(vec![me, info("old-0001", Idle, 0, 0), info("s2", Idle, 2, 2)]);
+    st.sessions.set_all(vec![info("s1", Idle, 1, 1), info("s2", Idle, 2, 2)]);
     let mut t = T::new(false, None, st);
-    let e = t.run("board.copy_prev");
-    let id = e.iter().find_map(|x| match x {
-        Effect::Fetch { name, id, .. } if name == "board" => Some(*id),
-        _ => None,
-    });
-    let board = porchr_proto::Board { items: vec![crate::board::tests::item("b1", porchr_proto::BoardKind::Decision, "정한 것", false, None)], ..Default::default() };
-    let _ = t.h.callback(id.unwrap(), true, Some(crate::lists_api::board_fetched("old-0001", &board)), &mut t.st);
+    t.h.lua.load(r#"porchr.ui.select({ "앞 세션의 줄" }, { prompt = "고르기" }, function(v) PICKED = tostring(v) end)"#).exec().unwrap();
+    t.effects.extend(t.h.drain(&mut t.st));
     t.frame();
-    assert!(list_window(&t.h).is_some(), "가져오기 창");
+    assert!(list_window(&t.h).is_some(), "고르기 창");
     // 세션을 바꾼다 (app.rs attach와 같은 길)
     let next = t.st.sessions.get("s2").unwrap().clone();
     t.h.before_switch(&mut t.st);
@@ -623,8 +549,8 @@ fn lists_close_when_the_session_changes() {
     t.effects.extend(more);
     t.frame();
     assert!(list_window(&t.h).is_none(), "세션을 바꾸면 닫는다");
-    let e = t.press("<CR>");
-    assert!(!e.iter().any(|x| matches!(x, Effect::BoardCopy { .. })), "앞 세션의 고르기가 새 세션 보드로 가지 않는다: {e:?}");
+    t.press("<CR>");
+    assert_ne!(t.h.lua.globals().get::<Option<String>>("PICKED").unwrap().as_deref(), Some("앞 세션의 줄"), "앞 세션의 고르기가 새 세션에서 돌지 않는다");
     // 테마 고르기는 되돌린다
     let before = crate::theme::current().name.clone();
     t.run("theme.pick");
@@ -645,11 +571,11 @@ fn win_open(h: &PluginHost, name: &str) -> bool {
     h.lua.load(format!("return porchr.win.get('{name}') ~= nil")).eval::<bool>().unwrap()
 }
 
-/// 트리·보드에서 연 목록 창(? 도움말): 떠 있는 트리·보드도 닫히지 않고(좁은 화면), 붙은 트리도 그동안 포커스 모양 그대로, Esc로 돌아온다
+/// 트리에서 연 목록 창(? 도움말): 떠 있는 트리도 닫히지 않고(좁은 화면), 붙은 트리도 그동안 포커스 모양 그대로, Esc로 돌아온다
 #[test]
-fn tree_and_board_stay_under_a_list_window() {
+fn the_tree_stays_under_a_list_window() {
     let mut t = T::new(true, None, state());
-    // 좁은 화면 (80칸): 트리·보드는 떠 있는 창
+    // 좁은 화면 (80칸): 트리는 떠 있는 창
     t.w = 80;
     t.frame();
     t.press("<Space>e");
@@ -663,18 +589,6 @@ fn tree_and_board_stay_under_a_list_window() {
     assert!(win_open(&t.h, "tree") && t.st.focus.name() == "tree", "Esc로 트리에 돌아온다");
     t.press("q");
     assert!(!win_open(&t.h, "tree") && t.st.focus == WinName::INPUT, "q는 트리를 닫고 들어오기 전 창으로 (닫힌 목록 창이 아니라)");
-    t.press("<Space>mm");
-    assert!(win_open(&t.h, "board") && t.st.focus.name() == "board", "보드 (떠 있는 창)");
-    t.press("?");
-    assert!(list_window(&t.h).is_some() && win_open(&t.h, "board"), "떠 있는 보드도 그대로");
-    t.press("<Esc>");
-    assert!(win_open(&t.h, "board") && t.st.focus.name() == "board");
-    // 목록 창에서 다른 창으로 가면(목록 창을 닫고 입력창으로) 보드를 나간 것: 떠 있는 보드는 닫힌다
-    t.press("?");
-    t.h.lua.load(r#"require("porchr_code.pickers.select").current()"#).exec().unwrap();
-    t.st.set_focus(WinName::INPUT);
-    t.frame();
-    assert!(!win_open(&t.h, "board"), "목록 창에서 입력창으로 갔으면 떠 있는 보드는 닫는다");
     // 붙은 트리 (넓은 화면): 포커스 모양 그대로
     t.w = 140;
     t.frame();
@@ -683,6 +597,56 @@ fn tree_and_board_stay_under_a_list_window() {
     t.press("?");
     assert!(t.st.looks_focused(WinName::TREE) && !t.st.looks_focused(WinName::INPUT), "붙은 트리도 포커스 모양 그대로 (그 앞 창이 아니라)");
     t.press("<Esc>");
+}
+
+/// canvas 고르기 창 (pickers canvas.lua): 캔버스만 (main 세션 폴더의 `.porchr/canvas/` 아래 `.md`, 하위 폴더·숨은 폴더까지, sub는 main의 것),
+/// 세션 폴더의 다른 `.md`·`.md`가 아닌 파일은 없다. Enter는 고른 캔버스를 canvas buffer로
+#[test]
+fn canvas_picker_lists_only_canvases_of_the_main_folder() {
+    let dir = crate::testdir::TestDir::new("canvas-pick");
+    crate::canvas::tests::canvas_file(&dir, "plan.md", "# 계획\n");
+    crate::canvas::tests::canvas_file(&dir, "f-1/결정.md", "# 결정\n");
+    crate::canvas::tests::canvas_file(&dir, ".hidden/숨은.md", "# 숨은\n");
+    crate::canvas::tests::canvas_file(&dir, "notes.txt", "x");
+    std::fs::write(dir.join("README.md"), "# 밖\n").unwrap();
+    // 캔버스 폴더 안에서 밖을 가리키는 링크 폴더 (porchr-ui가 열지 않는다: 고르기 창에도 없다)
+    let outside = crate::testdir::TestDir::new("canvas-pick-out");
+    std::fs::write(outside.join("밖.md"), "x").unwrap();
+    std::os::unix::fs::symlink(&*outside, dir.join(crate::canvas::DIR).join("링크")).unwrap();
+    std::fs::create_dir_all(dir.join("sub").join(crate::canvas::DIR)).unwrap();
+    std::fs::write(dir.join("sub").join(crate::canvas::DIR).join("sub만.md"), "x").unwrap();
+    let cwd = |d: &std::path::Path| d.display().to_string();
+    // sub 세션 (하위 폴더): main 폴더의 캔버스
+    let mut st = UiState::new("sub1".into(), cwd(&dir.join("sub")), None);
+    let mut main = info("m1", Idle, 1, 1);
+    main.cwd = cwd(&dir);
+    let mut sub = info("sub1", Idle, 1, 1);
+    sub.cwd = cwd(&dir.join("sub"));
+    sub.parent_session_id = Some("m1".into());
+    st.sessions.set_all(vec![main, sub]);
+    let mut t = T::new(false, None, st);
+    t.run("canvas.pick");
+    let (title, rows) = list_window(&t.h).expect("canvas 고르기 창");
+    assert!(title.contains("캔버스 열기"), "{title}");
+    let mut shown: Vec<String> = rows.iter().map(|r| r.join(" ")).collect();
+    shown.sort();
+    assert_eq!(shown, [".hidden/숨은.md", "f-1/결정.md", "plan.md"], "캔버스만 (main 폴더의 것, 밖을 가리키는 링크는 빼고)");
+    t.press("plan<CR>");
+    let want = std::fs::canonicalize(dir.join(crate::canvas::DIR).join("plan.md")).unwrap();
+    assert!(t.st.tab.list.contains(&crate::splits::Buf::Canvas(want)), "Enter로 연다: {:?} {:?}", t.st.tab.list, t.notices());
+    // 세션이 없는 탭(welcome): 그 폴더가 아는 세션의 main 폴더면 그 캔버스, 아니면 없다 (porchr-ui가 열지 않는 것을 보이지 않게)
+    let mut w = t.st.for_welcome();
+    w.cwd = cwd(&dir);
+    let mut t2 = T::new(false, None, w);
+    t2.run("canvas.pick");
+    assert_eq!(list_window(&t2.h).map(|(_, r)| r.len()), Some(3), "아는 세션의 main 폴더");
+    let mut w = t2.st.for_welcome();
+    let lone = crate::testdir::TestDir::new("canvas-pick-lone");
+    crate::canvas::tests::canvas_file(&lone, "혼자.md", "x");
+    w.cwd = cwd(&lone);
+    let mut t3 = T::new(false, None, w);
+    t3.run("canvas.pick");
+    assert_eq!(list_window(&t3.h).map(|(_, r)| r.len()), Some(0), "세션이 없는 폴더의 캔버스는 없다");
 }
 
 /// 고르기 창이 더한 키(opts.keys)는 그 창에서만: 기본 키(Enter·j …)를 더해도 다른 고르기 창의 기본 키는 그대로. 손잡이는 그 창에만
@@ -770,7 +734,7 @@ fn picker_keys_compare_normalized_names() {
     assert!(list_window(&t.h).is_none(), "다른 목록 창의 Enter는 기본 그대로");
 }
 
-/// 인자를 받는 엔진 동작(보드 데이터 동작 board.*)을 인자 없이 부르면 빠진 인자를 (화면 플러그인 동작이라고 하지 않는다). 인자가 없어도
+/// 인자를 받는 엔진 동작(canvas.open·buffer.select)을 인자 없이 부르면 빠진 인자를 (화면 플러그인 동작이라고 하지 않는다). 인자가 없어도
 /// 되는 엔진 동작(session.new)은 그대로
 #[test]
 fn engine_arg_actions_without_args_say_the_missing_arg() {
@@ -781,10 +745,10 @@ fn engine_arg_actions_without_args_say_the_missing_arg() {
     .unwrap();
     let mut st = state();
     l.host.start(&mut st);
-    let a: String = l.host.lua.load(r#"return try("board.copy")"#).eval().unwrap();
-    assert!(a.starts_with("false") && a.contains("from") && !a.contains("등록한 플러그인"), "{a}");
-    let b: String = l.host.lua.load(r#"return try("board.item.add")"#).eval().unwrap();
-    assert!(b.contains("kind") && !b.contains("등록한 플러그인"), "{b}");
+    let a: String = l.host.lua.load(r#"return try("canvas.open")"#).eval().unwrap();
+    assert!(a.starts_with("false") && a.contains("path") && !a.contains("등록한 플러그인"), "{a}");
+    let b: String = l.host.lua.load(r#"return try("buffer.select")"#).eval().unwrap();
+    assert!(b.contains("index") && !b.contains("등록한 플러그인"), "{b}");
     let c: String = l.host.lua.load(r#"return try("session.new")"#).eval().unwrap();
     assert!(c.starts_with("true"), "{c}");
 }

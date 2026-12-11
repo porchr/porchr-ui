@@ -41,7 +41,7 @@ view.setup_too_small:
 view.setup_title:
   en: " First run · Permission mode "
   ko: " 처음 실행 · 권한 모드 "
-# 맥락 보드 창, 보드 더하기·고치기 창, 확인 창
+# 확인 창
 view.confirm_hint:
   en: "y·Enter delete · n·Esc cancel"
   ko: "y·Enter 지우기 · n·Esc 그만두기"

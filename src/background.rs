@@ -1,6 +1,6 @@
 //! 화면 배경과 창 배경: 화면에 한 칸, 창마다 한 칸. 창 배경이 그 창의 자리를 덮고, 나머지(화면 배경이 비치는 창, 테두리, 창 사이 빈 줄)에는
 //! 화면 배경 한 장이 이어진다. 엔진에 모드는 없다: 화면 전체는 화면 배경만, 트리만 따로는 화면 배경 + `tree` 창 배경이다.
-//! 트리·보드는 엔진이 아니라 화면 플러그인의 창이라 엔진이 이름으로 박지 않는다 (다른 화면 플러그인, 다른 플러그인이 더한 창에도 같은 규칙).
+//! 트리는 엔진이 아니라 화면 플러그인의 창이라 엔진이 이름으로 박지 않는다 (다른 화면 플러그인, 다른 플러그인이 더한 창에도 같은 규칙).
 //!
 //! - **칸의 값 (`Value`):** 그림 (`fit`, 창 배경이면 `border` = 테두리까지 덮나) / `Screen` (화면 배경이 비친다, 창 칸에서만) / `None` (배경 없음)
 //! - **차례:** 설정 파일 `[ui.background]`(`set_config`, 켤 때와 `porchr.reload()` 때 읽는다) > 플러그인(`porchr.image.background`, image_api.rs의
@@ -193,13 +193,13 @@ pub(crate) mod tests {
         let mut cfg = BTreeMap::new();
         cfg.insert(SCREEN.to_string(), Value::None);
         cfg.insert("input".to_string(), Value::None);
-        cfg.insert("board".to_string(), Value::Image { pic: pic(3), fit: Fit::Cover, border: true });
+        cfg.insert("side".to_string(), Value::Image { pic: pic(3), fit: Fit::Cover, border: true });
         set_config(cfg);
         let p = Pick::new(&plugin);
         assert!(p.screen().is_none(), "설정 screen = none");
         assert!(matches!(p.window("input", false), Value::None));
         assert_eq!(p.window("tree", false).pic().map(|p| p.uid), Some(2), "설정에 없는 키는 플러그인 것");
-        assert_eq!(p.window("board", false).pic().map(|p| p.uid), Some(3));
+        assert_eq!(p.window("side", false).pic().map(|p| p.uid), Some(3));
         assert_eq!(p.config_uids(), vec![3]);
         set_config(BTreeMap::new());
         assert!(config().is_none(), "빈 설정은 없는 것과 같다");
@@ -209,7 +209,7 @@ pub(crate) mod tests {
     fn window_keys_are_stable_and_apart_from_screen() {
         let a = win_key("tree-key-test");
         assert_eq!(win_key("tree-key-test"), a);
-        assert_ne!(win_key("board-key-test"), a);
+        assert_ne!(win_key("side-key-test"), a);
         assert!((WIN_KEY_BASE..SCREEN_KEY).contains(&a));
     }
 }
