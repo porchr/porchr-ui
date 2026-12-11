@@ -46,6 +46,8 @@ pub fn input_scrolloff(rows: usize) -> usize {
 /// 화면: [세션 트리 | 대화(+맨 아래 에이전트 줄) / 답 창 / 입력창 / 머리줄 / 바닥 안내 줄 | 맥락 보드].
 /// 머리줄은 입력창 아래에 둔다. 입력창 + 머리줄은 화면 세로의 50%까지 자란다. 플러그인 상태줄은 없다
 pub fn draw(f: &mut Frame, s: &mut UiState) {
+    // 그리기 전 고리(on_ui 효과)가 탭 모델만 바꿨어도 lead session window의 보기를 맞춘다 (porchr#51)
+    s.sync_lead();
     s.link_cells.clear();
     s.click_rows.clear();
     s.anim_due = None;

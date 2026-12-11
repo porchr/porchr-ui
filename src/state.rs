@@ -1304,8 +1304,9 @@ impl UiState {
     /// 본문 버퍼를 포커스에 맞춘다: canvas window면 그 window의 것, 아니면 대화 창의 것 (포커스를 바로 바꾸는 곳이 있어 키·마우스·그리기
     /// 앞에 한 번)
     pub fn sync_body(&mut self) {
-        // lead session window가 바뀌었으면 보기를 맞바꾼다 (porchr#51)
+        // lead session window가 바뀌었으면 보기를 맞바꾸고, 닫힌 window의 보기는 버린다 (porchr#51)
         self.sync_lead();
+        self.forget_views();
         // 포커스가 있던 window가 없어졌거나(닫힘, 세션을 보이게 됨) 크게 보기로 숨었다: 탭의 지금 window로
         let gone = (crate::splits::canvas_id(self.focus).is_some() || self.focus == WinName::TRANSCRIPT) && self.usable(self.focus) != self.focus;
         if gone {
