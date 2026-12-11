@@ -342,11 +342,11 @@ impl Tab {
             if let Some(w) = self.win_mut(t) {
                 if w.buf != b {
                     let old = std::mem::replace(&mut w.buf, b.clone());
+                    w.alt_wiped = false;
                     // welcome은 돌아갈 buffer가 아니다
                     if old != Buf::Welcome {
                         w.hist.retain(|x| *x != old);
                         w.hist.push(old);
-                        w.alt_wiped = false;
                     }
                 }
             }
@@ -376,7 +376,12 @@ impl Tab {
             if w.buf == o {
                 w.buf = n.clone();
             }
-            w.hist.retain(|x| *x != o);
+            // 바로 전 기록의 옛 세션도 그 자리를 이은 새 세션으로 (지운 세션 대신 간 세션이어도: 그 앞 기록으로 조용히 넘어가지 않게)
+            if w.hist.contains(&n) {
+                w.hist.retain(|x| *x != o);
+            } else {
+                w.hist.iter_mut().filter(|x| **x == o).for_each(|x| *x = n.clone());
+            }
         }
         self.gone.retain(|(x, _)| *x != o);
         self.seen.retain(|x| x != old);
@@ -1250,6 +1255,20 @@ mod tests {
         assert_eq!(t.list, vec![c("/p.md")]);
         assert_eq!(t.win(1).unwrap().buf, c("/p.md"));
         assert!(t.welcome());
+        // 옆 canvas window의 바로 전 기록에 있던 옛 세션도 그 자리를 이은 새 세션으로
+        let mut u = Tab::new("x");
+        let w = u.split(1, Dir::Row, c("/q.md")).unwrap();
+        u.replace_session("x", "x2");
+        assert_eq!(u.other(w), Some(s("x2")));
+        // 바로 전 buffer가 지워진 채 welcome이 된 window도 다른 buffer를 보이면 풀린다
+        let mut v = Tab::new("");
+        v.show(1, c("/r.md"));
+        v.show(1, s("y"));
+        v.show(1, c("/z.md"));
+        v.drop_session("y");
+        assert_eq!(v.other(1), None);
+        v.show(1, s("y2"));
+        assert_eq!(v.other(1), Some(c("/z.md")));
     }
 
     #[test]

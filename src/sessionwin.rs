@@ -156,6 +156,15 @@ impl UiState {
     }
 }
 
+/// 세션을 바꾼 뒤 포커스를 둘 창 (부른 쪽이 정한 것): 블록 단위 대화 창(글자 커서 없는 조작)이면 session window 대신 입력창. 새 세션 상태의
+/// 대화 창에 포커스를 두면 지난 이벤트가 그 뒤에 와서 고른 블록이 첫 블록에 머문다 (lead가 아닌 session window `transcript.<번호>`도)
+pub fn attach_focus(f: Option<WinName>, char_cursor: bool) -> Option<WinName> {
+    match f {
+        Some(w) if !char_cursor && (w == WinName::TRANSCRIPT || crate::splits::session_id(w).is_some()) => Some(WinName::INPUT),
+        f => f,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::edit::Motion;
@@ -173,6 +182,15 @@ mod tests {
         let text: String = (1..=40).map(|i| format!("답 {i:02}\n\n")).collect();
         push(&mut s, EventBody::AgentMessageChunk(ContentChunk::text(&text, Some("m1".into()))));
         s
+    }
+
+    #[test]
+    fn block_controls_land_in_the_input_after_a_switch() {
+        assert_eq!(super::attach_focus(Some(session_name(3)), false), Some(WinName::INPUT));
+        assert_eq!(super::attach_focus(Some(WinName::TRANSCRIPT), false), Some(WinName::INPUT));
+        assert_eq!(super::attach_focus(Some(session_name(3)), true), Some(session_name(3)));
+        assert_eq!(super::attach_focus(Some(crate::splits::canvas_name(3)), false), Some(crate::splits::canvas_name(3)));
+        assert_eq!(super::attach_focus(None, false), None);
     }
 
     /// 나눈 두 window(왼쪽·오른쪽)의 화면 글
