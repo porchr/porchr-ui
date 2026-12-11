@@ -4925,7 +4925,7 @@ keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 
 # --- 창 나누기·canvas buffer·buffer 목록 (porchr#46): porchr-nvim Space ff는 화면 묶음의 canvas 고르기 창 (맨 위에 main 세션 폴더의
 #     .porchr/canvas/ 아래 .md와 하위 폴더, 그 아래 세션 폴더의 .md). Enter는 대화를 보이는 window면 오른쪽에 나눠서 canvas buffer (읽기 전용
 #     Markdown, 파일이 바뀌면 다시 그린다), 포커스는 새 window. buffer가 둘 이상이면 맨 위 buffer 줄. Ctrl+h/l로 window 사이, H L 앞·뒤 buffer,
-#     Space bd 목록에서 빼기 (세션은 지우지 않는다), Space | 는 대화 window에서 canvas 고르기 창, <C-w>o 지금 window만, Space , 이 탭 buffer 고르기,
+#     Space bd 목록에서 빼기 (세션은 지우지 않는다: 나눈 window는 바로 전 buffer인 대화로 남는다), <C-w>o 지금 window만, Space , 이 탭 buffer 고르기,
 #     Space Space 세션 고르기. 다른 세션으로 가면 대화를 보이던 window가 그 세션으로 바뀌고 포커스가 그리 간다. normal 조작은 Ctrl+X e·Tab·q ---
 "$BIN" stop > /dev/null
 export PORCHR_SOCKET="$TMP/core-win.sock" PORCHR_STATE_DIR="$TMP/state-win"; answered
@@ -4969,7 +4969,10 @@ pass "canvas: 파일이 바뀌면 다시 그린다, Ctrl+h/l window 사이, H �
 keys Space; text "bd"; sleep 0.3
 wait_for "창 나누기 첫 글" || fail "Space bd: 목록에서 빼고 그 window는 그 window의 바로 전 buffer로"
 "$BIN" ls | grep -q "^${WS1:0:8}" || fail "Space bd는 세션을 지우지 않는다"
-keys Space; text "|"; wait_for "캔버스 열기" || fail "대화 window에서 Space | 는 canvas 고르기 창"
+# window들에 그 글이 몇 번 보이나 (buffer 줄·입력창 제목의 세션 이름은 빼고)
+win_seen() { for _ in $(seq 1 100); do [ "$(screen | sed -n '2,/┌ 입력/p' | grep -v '┌ 입력' | grep -o -- "$1" | wc -l | tr -d ' ')" -ge "$2" ] && return 0; sleep 0.1; done; return 1; }
+win_seen "창 나누기 첫 글" 2 || fail "Space bd: 나눈 window는 바로 전 buffer(나눈 window의 대화)로 남는다"
+keys Space; text "ff"; wait_for "캔버스 열기" || fail "대화 window에서 Space ff canvas 고르기 창"
 text "notes"; sleep 0.3; keys Enter
 wait_for "읽어 보기" || fail "고른 canvas를 오른쪽에 나눠서"
 at "읽어 보기"; [ "$MX" -gt 40 ] || fail "오른쪽 window (칸 $MX)"
@@ -4978,7 +4981,7 @@ win_has "창 나누기 첫 글" && fail "<C-w>o: 지금 window(canvas)만 남는
 screen | grep -q "┌ 입력 → " || fail "대화를 보이는 window가 없으면 입력창 제목에 보내는 세션 이름"
 has "읽어 보기" || fail "<C-w>o 뒤에도 지금 window"
 at "읽어 보기"; [ "$MX" -lt 10 ] || fail "남은 window가 가운데 칸 전체 (칸 $MX)"
-pass "Space bd 목록에서 빼기 (세션은 남는다), Space | 대화 window에서 canvas 고르기 창, <C-w>o"
+pass "Space bd 목록에서 빼기 (세션은 남는다, 나눈 window는 대화로 남는다), 대화 window에서 Space ff는 오른쪽에, <C-w>o"
 keys Space; text " "; wait_for "세션 고르기\|세션 바꾸기" || fail "Space Space 세션 고르기 창"
 text "둘째"; sleep 0.3; keys Enter
 wait_for "둘째 세션 글" || fail "세션 고르기 창으로 다른 세션: 대화를 보이는 window가 없으면 지금 window가 그 세션을 보인다"
