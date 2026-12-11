@@ -9,8 +9,8 @@
 #       창 이동(is_vim 흉내), 입력창 숨기기, 세션 트리(트리 키, 지우기 확인 창, 다른 곳에서 지운 세션, 좁은 화면, 띄운 폴더 아래 ↔ H, h l za, Ctrl+d·Ctrl+u,
 #       트리 y 세션 id 복사, 세션 찾기에 세션 id 앞자리, Space fN·트리 A 폴더 골라 새 세션),
 #       입력창 vim 편집(이동·연산자·showcmd·실행 취소·visual·붙이기, nvim 기본 동작이 터미널 키로 닿는지),
-#       본문 읽기 전용 버퍼(글자 커서, { } 블록, yy·V·Y 복사, 감긴 문단은 한 줄, 읽기 전용),
-#       찾기·턴 점프·마크·$EDITOR(/ 찾기 줄, n W, Esc 칠하기 끄기, [[ ]], m ' '', Ctrl+G로 화면 넘기기·:cq),
+#       본문 읽기 전용 버퍼(글자 커서, [[ 블록, } 블록 안 문단, yy·V·Y 복사, 감긴 문단은 한 줄, 읽기 전용),
+#       찾기·턴 점프·마크·$EDITOR(/ 찾기 줄, n W, Esc 칠하기 끄기, [t ]t, m ' '', Ctrl+G로 화면 넘기기·:cq),
 #       테마·아이콘([ui] theme·icons, 24비트 바탕, nerd 글리프, Space uC 미리 보기·되돌리기·정하기, 도는 아이콘·에이전트 줄 아래 한 줄),
 #       자동완성(슬래시 명령 설명·인자 힌트·설명 창, 첫 질문 전 기억한 목록, 글 가운데 스킬, 흐린 낱말·다음 질문 추천과 Tab, blink.cmp 키),
 #       맥락 보드(Space mm 오른쪽 보드, Enter 원래 메시지로·p 미리 보기, a r x d, Space ma, board.md 직접 고치기, 좁은 화면, 내장 Ctrl+P),
@@ -21,9 +21,9 @@
 #       /clear 새 세션(보던 화면이 옮겨 감, 앞뒤 이어짐 줄 Enter, 보드 P로 앞 세션 항목 가져오기·그 메시지로)
 #       세션 우편함 화면(session_spawn 블록의 sub 줄·Enter, 도는 sub 줄·Space as, 받은 글·끝 보고 줄 Enter, 트리 우편함 수, 잡아 둔 글 답 창)
 #       흐름 화면(사용자의 문 답 창·고쳐서 승인은 $EDITOR, 다음 단계로 따라가기, 앞뒤 단계 이어짐 줄 Enter, 앞 단계 보고 줄, Space af 흐름 보기, 트리 단계 표시, 보드 P로 앞 단계, Space ah 직접 넘기기)
-#       Claude Code 자체 세션끼리 메시지(다른 Claude 세션의 글로 연 턴의 받은 글 줄, [[로 그 턴 처음, Enter로 에이전트가 받은 글 그대로)
+#       Claude Code 자체 세션끼리 메시지(다른 Claude 세션의 글로 연 턴의 받은 글 줄, [t로 그 턴 처음, Enter로 에이전트가 받은 글 그대로)
 #       대화 창 위 여백(porchr-ui#1: transcript_padding_top = 1이면 가운데 칸 맨 위 줄만 비고 트리·보드는 위 끝까지)
-#       사용량 한도 자동 이어 가기(기다리는 줄과 취소 키, 이어 간 줄, 보낸 글은 그리지 않는다, [[로 그 턴 처음, Space ac로 취소)
+#       사용량 한도 자동 이어 가기(기다리는 줄과 취소 키, 이어 간 줄, 보낸 글은 그리지 않는다, [t로 그 턴 처음, Space ac로 취소)
 #       트리 이름·차례·세션 정보(트리 r 이름 바꾸기, <A-j> <A-k> 같은 폴더 안 자리 맞바꾸기와 코어 차례, <leader>bc, 비우고 Enter면 자동 이름)
 #       Claude Code 제어 요청(@ 경로 창과 Enter, 입력창 Shift+Tab 다음 권한 모드·건너뛰기, 첫 턴 뒤 CLI 제목)
 #       머리줄·구독 사용량·투명(Claude Code 상태줄 모양의 머리줄과 남은 시간 색, 다른 세션의 턴으로 바뀌는 한도, Space au 창, [ui] transparent)
@@ -620,11 +620,11 @@ keys Escape; wait_for "입력 · NORMAL" || fail "Esc로 NORMAL이 되어야 한
 keys C-k; wait_for "▌ $TE" || fail "Ctrl+k로 대화 창에 가면 커서가 맨 아래 줄 (마지막 블록)"
 text "i"; sleep 0.2
 has "입력 · INSERT" && fail "본문에서 i는 아무것도 하지 않는다"
-text "{"; wait_for "▌ ok" || fail "{로 앞 블록"
+text "[["; wait_for "▌ ok" || fail "[[로 앞 블록"
 text "gg"; wait_for "▌ ❯ 암호는" || fail "gg로 맨 위 줄"
 text "ㅓㅓ"; wait_for "▌ ok" || fail "한글 입력 상태의 ㅓ도 j로 먹어야 한다 (화면 줄 이동)"
 text "G"; wait_for "▌ $TE" || fail "G로 맨 아래 줄"
-pass "기본 플러그인 찾기 + porchr-nvim: NORMAL/INSERT, Ctrl+k, { gg j G (본문 글자 커서), 본문 i 없음 / 한글 자모 ㅓ→j"
+pass "기본 플러그인 찾기 + porchr-nvim: NORMAL/INSERT, Ctrl+k, [[ gg j G (본문 글자 커서), 본문 i 없음 / 한글 자모 ㅓ→j"
 keys Space; text "ui"; sleep 0.3
 has "┌ 입력" && fail "Space ui로 입력창을 끈다"
 has "  NORMAL" || fail "입력창이 꺼지면 모드는 에이전트 줄에"
@@ -1156,7 +1156,10 @@ text "iMarkdown으로만 답해."; keys Enter
 wait_for "$TE" || fail "턴이 끝나야 한다"
 keys Escape; keys C-k; wait_for "▌ $TE" || fail "대화 창에 들어가면 커서는 맨 아래 줄 (그 블록에 ▌)"
 [ "$(cur_y)" = "$(( $(line_of "▌ $TE") - 1 ))" ] || fail "글자 커서가 맨 아래 줄에 있어야 한다 (커서 줄 $(cur_y))"
-text "{"; wait_for "▌ 정리" || fail "{로 앞 블록(에이전트 글) 처음"
+text "[["; wait_for "▌ 정리" || fail "[[로 앞 블록(에이전트 글) 처음"
+# }는 vim 문단: 블록 안 빈 줄에 서고 블록을 나가지 않는다 (▌는 그대로 에이전트 글에)
+y0=$(cur_y); text "}"; for _ in $(seq 1 30); do [ "$(cur_y)" != "$y0" ] && break; sleep 0.1; done
+[ "$(cur_y)" -gt "$y0" ] && [ "$(cur_y)" -lt "$(( $(line_of "$TE") - 2 ))" ] && has "▌ 정리" || fail "}는 블록 안 다음 빈 줄 (커서 줄 $y0 → $(cur_y))"
 # 화면 줄 → 대화 창 줄 (gg 뒤 j 수): 화면 맨 위 한 줄은 대화 창 위 여백(기본 1)이다
 row() { echo $(( $(line_of "$1") - 2 )); }
 clear_input() { text "ggdG"; sleep 0.2; }
@@ -1189,7 +1192,7 @@ clear_input
 keys C-k; text "xpdduio"; sleep 0.3
 has "입력 · NORMAL" || fail "본문에서 편집 키는 아무것도 하지 않는다 (INSERT로도 가지 않는다)"
 has "▌ 정리" || fail "본문 글은 그대로"
-pass "본문 읽기 전용 버퍼: 맨 아래 줄에서 시작, { 블록, j 화면 줄, yy(감긴 문단은 한 줄·목록 표시는 글·코드 막대는 빠짐), V j y, Y 원문, 편집 키 없음"
+pass "본문 읽기 전용 버퍼: 맨 아래 줄에서 시작, [[ 블록, } 블록 안 문단, j 화면 줄, yy(감긴 문단은 한 줄·목록 표시는 글·코드 막대는 빠짐), V j y, Y 원문, 편집 키 없음"
 
 # --- 찾기·턴 점프·마크. 같은 대화에서 이어서 ---
 text "gg/항목"; wait_for "^/항목" || fail "/로 찾기 줄이 머리줄 자리(맨 아래 줄)에"
@@ -1201,12 +1204,12 @@ text "3n"; wait_for "/항목 \[4/5\]" || fail "3n"
 [ "$(cur_y)" = "$(( $(line_of "안쪽 항목 B") - 1 ))" ] || fail "커서가 넷째 찾은 곳 줄에 (커서 줄 $(cur_y))"
 text "nn"; wait_for "W \[1/5\]" || fail "끝에서 처음으로 돌면 W (nvim과 같다)"
 keys Escape; sleep 0.3; has "\[1/5\]" && fail "normal Esc로 칠하기와 결과를 끈다"
-text "G[["; wait_for "▌ ❯ Markdown으로만" || fail "[[로 턴 처음 (사용자 질문)"
-text "]]"; wait_for "▌ $TE" || fail "]]는 다음 턴이 없으면 맨 아래 줄"
-text "[[}ma"; text "G'a"; wait_for "▌ 정리" || fail "ma 뒤 'a로 마크 줄"
+text "G[t"; wait_for "▌ ❯ Markdown으로만" || fail "[t로 턴 처음 (사용자 질문)"
+text "]t"; wait_for "▌ $TE" || fail "]t는 다음 턴이 없으면 맨 아래 줄"
+text "[t]]ma"; text "G'a"; wait_for "▌ 정리" || fail "ma 뒤 'a로 마크 줄"
 text "''"; wait_for "▌ $TE" || fail "''로 뛰기 전 자리"
 text "gg"; keys C-o; wait_for "▌ $TE" || fail "Ctrl+o로 뛰기 목록 앞 자리"
-pass "찾기·턴 점프·마크: / 찾기 줄(맨 아래 줄, 커서), 치는 동안 [1/5], Esc, Enter, 3n, W, Esc 칠하기 끄기, [[ ]], ma 'a '', Ctrl+o"
+pass "찾기·턴 점프·마크: / 찾기 줄(맨 아래 줄, 커서), 치는 동안 [1/5], Esc, Enter, 3n, W, Esc 칠하기 끄기, [t ]t, ma 'a '', Ctrl+o"
 
 # --- $EDITOR: 화면과 키를 에디터에 넘겨준다. 가짜 에디터는 터미널에서 한 줄을 읽어 덧붙인다 (cancel이면 1로 끝난다) ---
 cat > "$TMP/fake-editor.sh" <<'SH'
@@ -1899,7 +1902,7 @@ unset PORCHR_FAKE_SCRIPT_DIR
 export PORCHR_STATE_DIR="$STATE_BEFORE_FLOW"
 
 # --- Claude Code 자체의 세션끼리 메시지: 첫 턴 뒤 쉬던 세션이 다른 Claude 세션의 글(SendMessage)로
-#     스스로 턴을 연다. 보던 화면에 받은 글 줄 `✉ Claude Code 세션 <이름>가 보낸 글`과 글 전부, [[로 그 턴 처음, Enter로 펴면
+#     스스로 턴을 연다. 보던 화면에 받은 글 줄 `✉ Claude Code 세션 <이름>가 보낸 글`과 글 전부, [t로 그 턴 처음, Enter로 펴면
 #     에이전트가 받은 글 그대로(Claude Code가 붙인 틀)와 원래 JSON ---
 "$BIN" stop > /dev/null
 STATE_BEFORE_PEER="$PORCHR_STATE_DIR"
@@ -1915,12 +1918,12 @@ has "^  ping from alpha" || fail "받은 글 전부 (Markdown)"
 wait_for "pong을 보냈다" || fail "받은 글로 연 턴의 답"
 has "cross-session-message" && fail "접혀 있으면 Claude Code가 붙인 틀은 보이지 않는다"
 has "alpha-proj-92가 보낸 글 (Enter)" && fail "porchr 세션이 아니라 갈 곳 표시가 없다"
-keys C-k; sleep 0.2; keys G; sleep 0.2; keys "["; keys "["; sleep 0.2
-wait_for "▌.*✉ Claude Code 세션 alpha-proj-92가 보낸 글" || fail "[[로 받은 글로 연 턴의 처음"
+keys C-k; sleep 0.2; keys G; sleep 0.2; keys "["; keys "t"; sleep 0.2
+wait_for "▌.*✉ Claude Code 세션 alpha-proj-92가 보낸 글" || fail "[t로 받은 글로 연 턴의 처음"
 keys Enter
 wait_for "에이전트가 받은 글 그대로 (그 CLI가 붙인 틀 포함):" || fail "Enter로 펴면 에이전트가 받은 글 그대로"
 has "<cross-session-message from=" || fail "Claude Code가 붙인 틀"
-pass "Claude Code 세션끼리 메시지: 받은 글로 연 턴의 받은 글 줄(보낸 세션 이름·글 전부), [[로 그 턴 처음, Enter로 에이전트가 받은 글 그대로"
+pass "Claude Code 세션끼리 메시지: 받은 글로 연 턴의 받은 글 줄(보낸 세션 이름·글 전부), [t로 그 턴 처음, Enter로 에이전트가 받은 글 그대로"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 unset PORCHR_FAKE_PEER
@@ -1957,7 +1960,7 @@ rm "$TMP/init.lua"
 
 # --- 사용량 한도 자동 이어 가기 (porchr#1): 가짜 claude가 첫 턴을 한도로 끝낸다 (PORCHR_FAKE_LIMIT). 대화에 한도 안내 글
 #     그대로와 기다리는 줄(`⏸ … 자동으로 이어 간다 (1/3) · Space ac 취소`), 풀리면 이어 간 줄(`▶ …`)로 턴이 열린다. porchr가 보낸 글은
-#     그리지 않는다. [[는 이어 간 줄을 턴 처음으로 친다. 둘째 세션은 기다리는 동안 Space ac로 취소한다 ---
+#     그리지 않는다. [t는 이어 간 줄을 턴 처음으로 친다. 둘째 세션은 기다리는 동안 Space ac로 취소한다 ---
 "$BIN" stop > /dev/null
 STATE_BEFORE_LIMIT="$PORCHR_STATE_DIR"
 export PORCHR_STATE_DIR="$TMP/state-limit"; answered
@@ -1973,9 +1976,9 @@ wait_for "▶ 사용량 한도가 풀렸다 · 자동으로 이어 간다 (1/3)"
 wait_for "$TE" || fail "이어 간 턴이 끝난다"
 has "<leader>ac 취소" && fail "이어 간 뒤 기다리던 줄에는 취소 안내가 없다"
 has "Your claude.ai usage limit" && fail "porchr가 보낸 글은 대화에 그리지 않는다"
-keys C-k; sleep 0.2; keys G; sleep 0.2; keys "["; keys "["; sleep 0.2
-wait_for "▌.*▶ 사용량 한도가 풀렸다" || fail "[[로 이어 간 턴의 처음"
-pass "자동 이어 가기: 한도 안내 글, 기다리는 줄과 취소 키, 이어 간 줄로 턴이 열리고 보낸 글은 그리지 않는다, [[로 그 턴 처음"
+keys C-k; sleep 0.2; keys G; sleep 0.2; keys "["; keys "t"; sleep 0.2
+wait_for "▌.*▶ 사용량 한도가 풀렸다" || fail "[t로 이어 간 턴의 처음"
+pass "자동 이어 가기: 한도 안내 글, 기다리는 줄과 취소 키, 이어 간 줄로 턴이 열리고 보낸 글은 그리지 않는다, [t로 그 턴 처음"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 export PORCHR_TEST_AUTO_CONTINUE_DELAY_MS=600000
@@ -2187,7 +2190,7 @@ has "에이전트 세션 이어받기 · Claude Code" && fail "이어받으면 �
 UA="$("$BIN" ls | grep '"바깥 세션"' | awk '{print $1}')"
 [ -n "$UA" ] || fail "porchr ls에 이어받은 세션: $("$BIN" ls)"
 wait_session "$UA" || fail "보던 화면이 이어받은 세션으로: $(header_line)"
-keys C-k; sleep 0.2; keys g g; sleep 0.2; keys "}"; sleep 0.2; keys Enter
+keys C-k; sleep 0.2; keys g g; sleep 0.2; keys "]"; keys "]"; sleep 0.2; keys Enter
 wait_for "❯ 바깥에서 한 질문" || fail "Enter로 펴면 CLI가 내보낸 글 그대로"
 has "⏺ 바깥에서 한 답" || fail "답도 그대로"
 pass "이어받기: Enter로 새 세션, 맨 위 이어받음 줄, 앞 대화 블록(마지막 압축 뒤, 접힘 → Enter로 CLI 글 그대로)"

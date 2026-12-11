@@ -4371,16 +4371,16 @@ mod tests {
         assert_eq!(st.focus, WinName::TRANSCRIPT, "Ctrl+k 위 창(대화)");
         let last = st.transcript.items.len() - 1;
         assert_eq!(st.selected, last);
-        // 그리기 전(본문 버퍼가 없을 때)에도 { }는 블록을 옮긴다. 글자 커서 이동은 nvim_transcript_body
-        press(&mut h, &mut st, "{");
+        // 그리기 전(본문 버퍼가 없을 때)에도 [[ ]]는 블록을 옮긴다. 글자 커서 이동({ } 문단 포함)은 nvim_transcript_body
+        press(&mut h, &mut st, "[[");
         assert_eq!(st.selected, last - 1);
         press(&mut h, &mut st, "xqw");
         assert!(st.input.is_empty(), "normal에서는 글자를 넣지 않는다");
         st.selected = 3;
-        press(&mut h, &mut st, "g}");
-        assert_eq!(st.selected, 4, "맞는 묶음이 없으면 마지막 키(}})를 혼자 다시 처리한다");
-        press(&mut h, &mut st, "z{");
-        assert_eq!(st.selected, 3, "za의 앞부분 z 다음의 {{도 사라지지 않는다");
+        press(&mut h, &mut st, "g]]");
+        assert_eq!(st.selected, 4, "맞는 묶음이 없으면 마지막 키(])를 혼자 다시 처리한다");
+        press(&mut h, &mut st, "z[[");
+        assert_eq!(st.selected, 3, "za의 앞부분 z 다음의 [도 사라지지 않는다");
         press(&mut h, &mut st, "ia");
         assert_eq!(st.mode_label.as_deref(), Some("NORMAL"), "본문에서 i·a는 아무것도 하지 않는다");
         press(&mut h, &mut st, "<C-j>");
@@ -4528,8 +4528,8 @@ mod tests {
         press(&mut h, &mut st, "<C-k>");
         assert!(at(&st).starts_with("턴 끝 (end_turn)"), "들어가면 맨 아래 줄 (화면 묶음 없이: 엔진의 최소 턴 끝 줄): {}", at(&st));
         assert_eq!(st.selected, 2);
-        press(&mut h, &mut st, "{");
-        assert!(at(&st).starts_with("첫 문단") && st.selected == 1, "{{는 앞 블록 처음");
+        press(&mut h, &mut st, "[[");
+        assert!(at(&st).starts_with("첫 문단") && st.selected == 1, "[[는 앞 블록 처음");
         let scr = crate::view::screen(&mut st, 60, 30);
         assert!(scr.contains("▌ 첫 문단"), "커서가 있는 블록에 ▌\n{scr}");
         // yy: 화면에서 감긴 문단도 한 줄로 (시스템 클립보드에도)
@@ -4561,15 +4561,31 @@ mod tests {
         let e = press(&mut h, &mut st, "Y");
         assert_eq!(e, vec![Effect::Copy(format!("{md}\n"))]);
         assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("블록 원문")));
-        // } 다음 블록, 숫자 접두 2{
-        press(&mut h, &mut st, "}");
+        // ]] 다음 블록, 숫자 접두 2[[
+        press(&mut h, &mut st, "]]");
         assert_eq!(st.selected, 2);
-        press(&mut h, &mut st, "2{");
+        press(&mut h, &mut st, "2[[");
         assert_eq!(st.selected, 0);
-        // visual에서 }는 고른 범위를 블록 단위로 늘린다
-        press(&mut h, &mut st, "v}");
+        // visual에서 ]]는 고른 범위를 블록 단위로 늘린다
+        press(&mut h, &mut st, "v]]");
         assert!(st.body.visual_range().is_some_and(|(a, b, _)| a == 0 && st.body.text()[a..b].contains("질문\n\n첫")));
         press(&mut h, &mut st, "<Esc>");
+        // { }는 vim 문단: 블록 사이 빈 줄과 블록 안 빈 줄(에이전트 글의 문단 사이)에 선다. 뛰기라 ''로 돌아온다
+        let empty_line = |st: &UiState| st.body.text()[st.body.cursor()..].starts_with('\n');
+        press(&mut h, &mut st, "gg}");
+        assert!(empty_line(&st) && at(&st).starts_with("\n첫 문단") && st.selected == 0, "}}: 블록 사이 빈 줄 (앞 블록에 든다): {:?}", at(&st));
+        press(&mut h, &mut st, "}");
+        assert!(empty_line(&st) && at(&st).starts_with("\n• 하나") && st.selected == 1, "}}: 블록 안 빈 줄 (문단 사이): {:?}", at(&st));
+        let mid = st.body.cursor();
+        press(&mut h, &mut st, "{");
+        assert!(at(&st).starts_with("\n첫 문단"), "{{: 앞 빈 줄 (블록 사이): {:?}", at(&st));
+        press(&mut h, &mut st, "''");
+        assert_eq!(st.body.cursor(), mid, "''는 {{ 앞 자리 (문단 이동도 뛰기)");
+        press(&mut h, &mut st, "2{");
+        assert_eq!(st.body.cursor(), 0, "숫자 접두, 더 없으면 글 처음");
+        // 연산자 뒤에서도 이동이다 (전에는 }}가 블록 동작이라 y}}가 아무것도 하지 않았다)
+        press(&mut h, &mut st, "]]");
+        assert_eq!(press(&mut h, &mut st, "y}"), vec![Effect::Copy(format!("{first}\n"))], "y}}: 문단 끝까지 (줄 처음에서 빈 줄 앞까지는 줄 단위)");
         // 글이 바뀌어도(스트리밍) 커서는 같은 글자에
         press(&mut h, &mut st, "w");
         let before = at(&st);
@@ -4697,9 +4713,11 @@ mod tests {
         assert_eq!(st.selected, 3, "zk: 앞 접는 블록 (끝)");
         press(&mut h, &mut st, "2zk");
         assert_eq!(st.selected, 1, "숫자만큼, 더 없으면 멈춘다");
-        // [z는 보통 키라 [[ [b를 가리지 않는다
-        press(&mut h, &mut st, "G[[");
-        assert_eq!(st.selected, 4, "[[: 셋째 질문 (턴 처음)");
+        // [z는 보통 키라 [[ [t [b를 가리지 않는다
+        press(&mut h, &mut st, "G[t");
+        assert_eq!(st.selected, 4, "[t: 셋째 질문 (턴 처음)");
+        press(&mut h, &mut st, "[[");
+        assert_eq!(st.selected, 3, "[[: 앞 블록");
         // 블록 글이 한글로 끝나면 ]z zk가 글자 가운데를 가리켜 죽었다
         st.transcript.items = vec![user("질문"), Item::Thought { text: "생각 중".into(), message_id: None, open: false, collapsed: true }, user("둘째")];
         crate::view::screen(&mut st, 60, 80);
@@ -4713,7 +4731,7 @@ mod tests {
         assert_eq!(st.selected, 1, "zk: 앞 접는 블록 (생각)");
     }
 
-    /// 찾기·턴 점프·마크·$EDITOR: / ? n N * #, 접힌 블록 펴기, 찾기 줄, ]] [[, m ' ` '', Ctrl+G
+    /// 찾기·턴 점프·마크·$EDITOR: / ? n N * #, 접힌 블록 펴기, 찾기 줄, ]t [t, m ' ` '', Ctrl+G
     #[test]
     fn nvim_search_turns_and_marks() {
         use crate::model::{Item, ToolItem};
@@ -4815,16 +4833,16 @@ mod tests {
         st.cmdline_key(&KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
         assert_eq!(st.cmdline.as_ref().map(|c| c.input.text().to_string()), Some("Alpha".into()), "#의 낱말도 지난 찾기에");
         press(&mut h, &mut st, "<Esc>");
-        // 턴 점프: [[ 는 턴 가운데면 그 턴 처음, 더 없으면 맨 위. ]] 더 없으면 맨 아래
-        press(&mut h, &mut st, "G[[");
+        // 턴 점프: [t 는 턴 가운데면 그 턴 처음, 더 없으면 맨 위. ]t 더 없으면 맨 아래
+        press(&mut h, &mut st, "G[t");
         assert!(item(&st) == 4 && at(&st).starts_with("둘째 질문"));
-        press(&mut h, &mut st, "[[");
+        press(&mut h, &mut st, "[t");
         assert_eq!((item(&st), st.body.cursor()), (0, 0));
-        press(&mut h, &mut st, "]]");
+        press(&mut h, &mut st, "]t");
         assert_eq!(item(&st), 4);
-        press(&mut h, &mut st, "]]");
+        press(&mut h, &mut st, "]t");
         assert_eq!(st.body.row_of(st.body.cursor()) + 1, st.body.rows.len(), "더 없으면 맨 아래 줄");
-        press(&mut h, &mut st, "2[[");
+        press(&mut h, &mut st, "2[t");
         assert_eq!(item(&st), 0, "숫자 접두");
         // 마크: ma 두고 'a 가기, '' 뛰기 전 자리
         press(&mut h, &mut st, "wma");
@@ -4858,7 +4876,7 @@ mod tests {
         press(&mut h, &mut st, "<Esc>");
         h.timeoutlen = Duration::from_millis(TIMEOUTLEN_MS);
         // 한글 상태: ㅡㅁ = ma, 글이 흘러 들어와도 마크는 같은 글자
-        press(&mut h, &mut st, "]]ㅡㅁ");
+        press(&mut h, &mut st, "]tㅡㅁ");
         assert!(at(&st).starts_with("둘째 질문"));
         if let Item::Agent { text, .. } = &mut st.transcript.items[1] {
             text.push_str("\n\n더 흘러 들어온 글");
