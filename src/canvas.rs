@@ -218,14 +218,14 @@ impl crate::state::UiState {
         dirs
     }
 
-    /// 이 porchr-ui가 그 세션을 보나: 지금 탭의 세션이거나 지금 탭의 window가 보인다
+    /// 이 porchr-ui가 그 세션을 보나: 지금 탭의 세션이거나 지금 탭의 window가 보인다 (크게 보기로 가려진 window도)
     fn sees_session(&self, sid: &str) -> bool {
-        self.session_id == sid || self.tab.shown().iter().any(|id| self.tab.win(*id).is_some_and(|w| w.buf.session() == Some(sid)))
+        self.session_id == sid || self.tab.order().iter().any(|id| self.tab.win(*id).is_some_and(|w| w.buf.session() == Some(sid)))
     }
 
-    /// 지금 탭에서 그 캔버스를 보이는 window
+    /// 지금 탭에서 그 캔버스를 보이는 window (크게 보기로 가려진 window도: 탭에 있으면 다시 나누지 않는다)
     fn canvas_shown_at(&self, path: &Path) -> Option<u32> {
-        self.tab.shown().into_iter().find(|id| self.tab.win(*id).is_some_and(|w| matches!(&w.buf, crate::splits::Buf::Canvas(p) if p == path)))
+        self.tab.order().into_iter().find(|id| self.tab.win(*id).is_some_and(|w| matches!(&w.buf, crate::splits::Buf::Canvas(p) if p == path)))
     }
 
     /// 에이전트가 캔버스를 썼다 (코어 알림 `canvas.written`, 모든 연결에 온다). 이 porchr-ui가 그 세션을 보면 `canvas_open`대로: 알리기만
@@ -238,7 +238,7 @@ impl crate::state::UiState {
         }
         let path = self.canvas_target(Path::new(&c.path)).ok()?;
         self.canvas.last = Some(path.clone());
-        let shown_elsewhere = || self.tabs.all(&self.tab).any(|t| t.shown().iter().any(|id| t.win(*id).is_some_and(|w| w.buf == Buf::Canvas(path.clone()))));
+        let shown_elsewhere = || self.tabs.all(&self.tab).any(|t| t.order().iter().any(|id| t.win(*id).is_some_and(|w| w.buf == Buf::Canvas(path.clone()))));
         if self.canvas_shown_at(&path).is_some() || (self.canvas.open == OpenMode::Tab && shown_elsewhere()) {
             self.canvas.reload(&path);
             return None;
@@ -278,6 +278,10 @@ impl crate::state::UiState {
             return None;
         };
         if let Some(id) = self.canvas_shown_at(&path) {
+            // 크게 보기가 그 window를 가리고 있으면 되돌린다
+            if self.tab.zoom.is_some_and(|z| z != id) {
+                self.tab.zoom = None;
+            }
             if let Some(name) = self.tab.name_of(id) {
                 self.set_focus(name);
             }
@@ -504,6 +508,13 @@ pub mod tests {
         assert_eq!(st.focus, WinName::INPUT, "포커스는 그대로");
         st.canvas_written(&c);
         assert_eq!(st.tab.order().len(), 2, "다시 써도 한 번만");
+        // 대화 window를 크게 보는 동안 다시 써도: 탭에 있는 캔버스라 다시 나누지 않고 크게 보기도 그대로
+        st.tab.zoom = Some(1);
+        st.canvas_written(&c);
+        assert_eq!((st.tab.order().len(), st.tab.zoom), (2, Some(1)), "크게 보기로 가려진 캔버스도 탭에 있다");
+        // 여는 키는 크게 보기를 풀고 그 window로
+        st.handle(crate::keymap::Action::CanvasOpenLast);
+        assert_eq!((st.tab.zoom, st.focus), (None, crate::splits::canvas_name(2)));
         // split, 아래
         let (mut st, _, c) = written_setup(&dir);
         (st.canvas.open, st.canvas.split) = (OpenMode::Split, SplitSide::Below);

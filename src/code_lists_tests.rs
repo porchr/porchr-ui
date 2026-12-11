@@ -609,6 +609,10 @@ fn canvas_picker_lists_only_canvases_of_the_main_folder() {
     crate::canvas::tests::canvas_file(&dir, ".hidden/숨은.md", "# 숨은\n");
     crate::canvas::tests::canvas_file(&dir, "notes.txt", "x");
     std::fs::write(dir.join("README.md"), "# 밖\n").unwrap();
+    // 캔버스 폴더 안에서 밖을 가리키는 링크 폴더 (porchr-ui가 열지 않는다: 고르기 창에도 없다)
+    let outside = crate::testdir::TestDir::new("canvas-pick-out");
+    std::fs::write(outside.join("밖.md"), "x").unwrap();
+    std::os::unix::fs::symlink(&*outside, dir.join(crate::canvas::DIR).join("링크")).unwrap();
     std::fs::create_dir_all(dir.join("sub").join(crate::canvas::DIR)).unwrap();
     std::fs::write(dir.join("sub").join(crate::canvas::DIR).join("sub만.md"), "x").unwrap();
     let cwd = |d: &std::path::Path| d.display().to_string();
@@ -626,10 +630,23 @@ fn canvas_picker_lists_only_canvases_of_the_main_folder() {
     assert!(title.contains("캔버스 열기"), "{title}");
     let mut shown: Vec<String> = rows.iter().map(|r| r.join(" ")).collect();
     shown.sort();
-    assert_eq!(shown, [".hidden/숨은.md", "f-1/결정.md", "plan.md"], "캔버스만 (main 폴더의 것)");
+    assert_eq!(shown, [".hidden/숨은.md", "f-1/결정.md", "plan.md"], "캔버스만 (main 폴더의 것, 밖을 가리키는 링크는 빼고)");
     t.press("plan<CR>");
     let want = std::fs::canonicalize(dir.join(crate::canvas::DIR).join("plan.md")).unwrap();
     assert!(t.st.tab.list.contains(&crate::splits::Buf::Canvas(want)), "Enter로 연다: {:?} {:?}", t.st.tab.list, t.notices());
+    // 세션이 없는 탭(welcome): 그 폴더가 아는 세션의 main 폴더면 그 캔버스, 아니면 없다 (porchr-ui가 열지 않는 것을 보이지 않게)
+    let mut w = t.st.for_welcome();
+    w.cwd = cwd(&dir);
+    let mut t2 = T::new(false, None, w);
+    t2.run("canvas.pick");
+    assert_eq!(list_window(&t2.h).map(|(_, r)| r.len()), Some(3), "아는 세션의 main 폴더");
+    let mut w = t2.st.for_welcome();
+    let lone = crate::testdir::TestDir::new("canvas-pick-lone");
+    crate::canvas::tests::canvas_file(&lone, "혼자.md", "x");
+    w.cwd = cwd(&lone);
+    let mut t3 = T::new(false, None, w);
+    t3.run("canvas.pick");
+    assert_eq!(list_window(&t3.h).map(|(_, r)| r.len()), Some(0), "세션이 없는 폴더의 캔버스는 없다");
 }
 
 /// 고르기 창이 더한 키(opts.keys)는 그 창에서만: 기본 키(Enter·j …)를 더해도 다른 고르기 창의 기본 키는 그대로. 손잡이는 그 창에만
