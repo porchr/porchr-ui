@@ -190,6 +190,11 @@ groups! {
     WinBorder = link(Hl::Accent);
     /// 포커스가 없는 창의 테두리
     WinBorderNC = link(Hl::Dim);
+    /// 지금 window 안쪽 가장자리의 그림자 (window가 둘 이상일 때 나눔 줄에 닿는 쪽): 바탕색만 쓴다. 나눔 줄 바로 옆 칸. 엔진 기본은 바탕이
+    /// 없어 칠하지 않는다 (바탕을 아는 팔레트 테마가 정한다)
+    WinShadow = Def::Style(s());
+    /// 세로 나눔 줄 옆 둘째 칸과 가로 나눔 줄 옆 한 줄 (칸이 세로로 길어 가로 줄 옆은 한 줄, 옅은 쪽)
+    WinShadowFar = Def::Style(s());
     /// 플러그인 Lua 창의 커서 줄 (`cursorline = true`, 플러그인 API 3). 줄 끝까지 칠한다. 트리 커서 줄과 같은 색
     CursorLine = link(Hl::TreeCursorLine);
 

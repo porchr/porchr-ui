@@ -286,9 +286,10 @@ mod tests {
         assert!(l.contains("답 39"), "왼쪽은 그대로\n{l}");
     }
 
-    /// 포커스 window에 닿는 나눔 줄만 입력창 테두리 색 (`WinBorder`), 나머지는 `WinBorderNC`
+    /// 지금 window(마지막 포커스)에 닿는 나눔 줄만 입력창 테두리 색 (`WinBorder`), 나머지는 `WinBorderNC`. 포커스가 입력창에 가도 그대로.
+    /// 줄이 만나는 칸은 이음새
     #[test]
-    fn split_lines_touching_the_focused_window_are_lit() {
+    fn split_lines_touching_the_current_window_are_lit() {
         use crate::theme::{hl, Hl};
         let mut s = long();
         s.set_focus(WinName::TRANSCRIPT);
@@ -310,12 +311,106 @@ mod tests {
         let hy = r3.y - 1;
         assert_eq!(buf[(r3.x, hy)].symbol(), "─");
         assert_eq!(fg(r3.x + 1, hy), lit, "3 위 가로 줄");
-        // 입력창에 있으면 모두 흐리게
+        assert_eq!(buf[(vx, hy)].symbol(), "├", "세로 줄과 가로 줄이 만나는 칸");
+        assert_eq!(fg(vx, hy), lit, "지금 window 모서리의 이음새도 칠한다");
+        // 입력창에 있어도 지금 window(3, 입력창이 보내는 곳)에 닿는 줄은 그대로
         s.set_focus(WinName::INPUT);
         term.draw(|f| crate::view::draw(f, &mut s)).unwrap();
         let buf = term.backend().buffer().clone();
-        assert_eq!(buf[(vx, r3.y)].fg, dim);
+        assert_eq!(buf[(vx, r3.y)].fg, lit);
+        assert_eq!(buf[(r3.x + 1, hy)].fg, lit);
+        assert_eq!(buf[(vx, r2.y)].fg, dim);
+        // 왼쪽(1)으로 갔다가 입력창에 가면 1 옆 줄이
+        s.set_focus(session_name(1));
+        s.set_focus(WinName::INPUT);
+        term.draw(|f| crate::view::draw(f, &mut s)).unwrap();
+        let buf = term.backend().buffer().clone();
+        assert_eq!((buf[(vx, r2.y)].fg, buf[(vx, r3.y)].fg), (lit, lit), "1 옆 세로 줄은 위아래 모두");
         assert_eq!(buf[(r3.x + 1, hy)].fg, dim);
+        // 오른쪽 위(2)면 2 아래 가로 줄과 그 모서리 이음새, 3 옆 세로 줄은 흐리게
+        s.set_focus(session_name(2));
+        term.draw(|f| crate::view::draw(f, &mut s)).unwrap();
+        let buf = term.backend().buffer().clone();
+        assert_eq!((buf[(vx, r2.y)].fg, buf[(vx, hy)].fg, buf[(r3.x + 1, hy)].fg, buf[(vx, r3.y + 1)].fg), (lit, lit, lit, dim));
+    }
+
+    /// 세로 나눔 줄은 대화 칸 위 여백을 지나 올라가고, 바로 위가 가로 줄(buffer 줄 구분선)이면 `┬`로 잇는다. 네 칸 나눔의 가운데는 `┼`
+    #[test]
+    fn split_lines_join_up_through_the_padding_and_cross() {
+        let mut s = long();
+        s.set_focus(WinName::TRANSCRIPT);
+        s.handle(Action::WindowVsplit);
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        term.draw(|f| crate::view::draw(f, &mut s)).unwrap();
+        let r = s.wins.rect(WinName::TRANSCRIPT).unwrap();
+        let vx = r.x - 1;
+        assert!(s.transcript_pad_top > 0 && r.y > 0, "대화 칸 위 여백이 있다: {r:?}");
+        let buf = term.backend().buffer().clone();
+        assert_eq!(buf[(vx, r.y - 1)].symbol(), "│", "여백 줄도 세로 줄");
+        // 바로 위에 가로 줄이 있으면 잇는다: buffer 줄 구분선(buffer 사이 │ 아래 ┴)을 그려 둔 칸에 나눔 줄을 바로 그린다
+        let mut seps = vec![];
+        let area = ratatui::layout::Rect::new(0, 0, 20, 8);
+        let slot = ratatui::layout::Rect::new(0, 3, 20, 5);
+        seps.push(crate::splits::Sep { rect: ratatui::layout::Rect::new(9, 3, 1, 5), vertical: true });
+        seps.push(crate::splits::Sep { rect: ratatui::layout::Rect::new(0, 5, 9, 1), vertical: false });
+        seps.push(crate::splits::Sep { rect: ratatui::layout::Rect::new(10, 5, 10, 1), vertical: false });
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(area.width, area.height)).unwrap();
+        t.draw(|f| {
+            for x in 0..20 {
+                f.buffer_mut()[(x, 1)].set_symbol(if x == 9 { "┴" } else { "─" });
+            }
+            crate::view::draw_seps(f, &seps, None, slot, 1, &[]);
+        })
+        .unwrap();
+        let b = t.backend().buffer().clone();
+        let col: String = (0..8).map(|y| b[(9u16, y)].symbol().to_string()).collect();
+        assert_eq!(col, " ┼│││┼││", "구분선의 ┴ 아래로 이어 ┼, 여백 한 줄, 네 칸 가운데 ┼");
+        assert_eq!(b[(9u16, 0)].symbol(), " ");
+    }
+
+    /// 지금 window 안쪽 가장자리 그림자: 세로 줄 옆 두 칸(`WinShadow`·`WinShadowFar`), 가로 줄 옆 한 줄(`WinShadowFar`). 바탕만 바꾸고 제 바탕이
+    /// 있는 칸은 둔다.
+    /// 테마에 그림자 바탕이 없으면 칠하지 않는다
+    #[test]
+    fn the_current_window_has_an_inner_shadow_along_split_lines() {
+        use ratatui::style::Color;
+        let mut s = long();
+        s.set_focus(WinName::TRANSCRIPT);
+        s.handle(Action::WindowVsplit);
+        s.handle(Action::WindowSplit);
+        // [1 | 2 / 3], 지금 window는 3 (오른쪽 아래): 왼쪽·위에 나눔 줄
+        let draw = |s: &mut UiState| {
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+            term.draw(|f| crate::view::draw(f, s)).unwrap();
+            term.backend().buffer().clone()
+        };
+        let buf = draw(&mut s);
+        let r3 = s.wins.rect(WinName::TRANSCRIPT).unwrap();
+        assert_eq!(buf[(r3.x, r3.y + 2)].bg, Color::Reset, "엔진 기본 테마는 칠하지 않는다");
+        let (near, far) = (Color::Rgb(1, 2, 3), Color::Rgb(4, 5, 6));
+        let (theme, _) = crate::theme::Theme::parse("t", "[hl]\nWinShadow = { bg = \"#010203\" }\nWinShadowFar = { bg = \"#040506\" }\n").unwrap();
+        crate::theme::set_current(std::sync::Arc::new(theme));
+        s.set_focus(WinName::INPUT);
+        let buf = draw(&mut s);
+        let (x, y) = (r3.x, r3.y + r3.height / 2);
+        assert_eq!((buf[(x, y)].bg, buf[(x + 1, y)].bg, buf[(x + 2, y)].bg), (near, far, Color::Reset), "세로 줄 옆 두 칸");
+        let mid = r3.x + r3.width / 2;
+        assert_eq!((buf[(mid, r3.y)].bg, buf[(mid, r3.y + 1)].bg), (far, Color::Reset), "가로 줄 옆 한 줄 (옅은 쪽)");
+        assert_eq!(buf[(r3.x, r3.y)].bg, near, "모서리는 짙은 쪽");
+        assert_eq!(buf[(r3.x + r3.width - 1, y)].bg, Color::Reset, "화면 가장자리 쪽은 칠하지 않는다");
+        let r1 = s.wins.rect(session_name(1)).unwrap();
+        assert_eq!(buf[(r1.x + r1.width - 1, y)].bg, Color::Reset, "다른 window는 칠하지 않는다");
+        // 그림 칸은 칠하지 않는다 (다 그린 뒤 그림 칸을 맞대 보므로)
+        let seps = vec![crate::splits::Sep { rect: ratatui::layout::Rect::new(4, 0, 1, 4), vertical: true }];
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(10, 4)).unwrap();
+        t.draw(|f| crate::view::shade_window(f, ratatui::layout::Rect::new(5, 0, 5, 4), &seps, &[(5u16, 1u16)].into_iter().collect())).unwrap();
+        let b = t.backend().buffer().clone();
+        assert_eq!((b[(5u16, 0u16)].bg, b[(5u16, 1u16)].bg, b[(6u16, 1u16)].bg), (near, Color::Reset, far));
+        // window가 하나면 그림자도 없다
+        s.handle(Action::WindowOnly);
+        let buf = draw(&mut s);
+        let r = s.wins.rect(WinName::TRANSCRIPT).unwrap();
+        assert!((r.y..r.y + r.height).all(|y| buf[(r.x, y)].bg == Color::Reset));
     }
 
     /// 그린 Markdown은 window마다 (폭이 다른 두 window가 서로의 캐시를 버리지 않게), 되감기는 모든 window의 보기를 맞춘다

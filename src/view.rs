@@ -902,10 +902,16 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
             draw_canvas(f, inner, s, *n);
         }
     }
-    // 포커스가 있는 window(목록 창을 연 window도)에 닿는 나눔 줄은 입력창 테두리 색 (porchr#51, tmux 활성 패인 테두리처럼)
-    let focused = placed.iter().find(|p| !p.floating && s.tab.id_of(p.name).is_some() && s.looks_focused(p.name)).map(|p| p.rect);
-    for sep in &seps {
-        draw_sep(f, sep, focused);
+    // 지금 window(마지막으로 포커스가 있던 window, 입력창이 보내는 곳)에 닿는 나눔 줄은 입력창 테두리 색, 안쪽 가장자리에 그림자. 포커스가
+    // 입력창·트리·목록 창에 있어도 그대로 (nvim의 지금 window처럼: 어느 window에 쓰는지 보인다). window가 하나면 나눔 줄이 없다
+    if !seps.is_empty() {
+        let cur = s.tab.name_of(s.tab.cur).and_then(|n| placed.iter().find(|p| !p.floating && p.name == n)).map(|p| p.rect);
+        if let Some(r) = cur {
+            // 그림 칸은 칠하지 않는다: 그림이 위에 있고, 칠하면 다 그린 뒤 맞대 보는 칸(`publish_images`)이 달라져 그림이 잘린다
+            let pics: std::collections::HashSet<(u16, u16)> = s.image_stamps.iter().flat_map(|st| st.cells.iter().map(|(at, _)| *at)).collect();
+            shade_window(f, r, &seps, &pics);
+        }
+        draw_seps(f, &seps, cur, buf_area, s.transcript_pad_top, &placed);
     }
     // 최소판을 그 자리에 그렸고 답할 줄이 보였나 (아래에서 키를 받을지 정한다)
     let mut slot_answerable = false;
@@ -2258,26 +2264,147 @@ fn draw_session_win(f: &mut Frame, s: &mut UiState, name: WinName, rect: Rect, t
     });
 }
 
-/// window 사이 줄 하나 (`WinBorderNC`). `focused`(포커스 window의 자리)에 닿는 칸은 `WinBorder`: 세로 줄은 그 window 옆 줄들, 가로 줄은 그
-/// window 위·아래 칸들
-fn draw_sep(f: &mut Frame, sep: &crate::splits::Sep, focused: Option<Rect>) {
+/// window 사이 줄 (`WinBorderNC`). `cur`(지금 window의 자리)에 닿는 칸은 `WinBorder`: 세로 줄은 그 window 옆 줄들, 가로 줄은 그 window
+/// 위·아래 칸들, 그리고 그 window 모서리의 이음새. 줄이 만나는 칸은 이음새(`├ ┤ ┬ ┴ ┼`, nvim처럼 반 칸 틈 없이). buffer 자리(`slot`) 맨 위에서 시작하는 세로 줄은 그 위 빈
+/// 여백(`pad`줄까지, 배치의 `pad_top`)을 지나 올라가고, 바로 위 칸이 가로 줄(buffer 줄 아래 구분선)이면 거기에 `┬`로 잇는다
+pub(crate) fn draw_seps(f: &mut Frame, seps: &[crate::splits::Sep], cur: Option<Rect>, slot: Rect, pad: u16, placed: &[crate::layout::Placed]) {
+    use std::collections::HashMap;
     let (dim, lit) = (hl(Hl::WinBorderNC), hl(Hl::WinBorder));
-    let touches = |x: u16, y: u16| {
-        focused.is_some_and(|w| {
-            if sep.vertical {
-                (x + 1 == w.x || x == w.x + w.width) && (w.y..w.y + w.height).contains(&y)
-            } else {
-                (y + 1 == w.y || y == w.y + w.height) && (w.x..w.x + w.width).contains(&x)
+    let area = f.area();
+    // 줄 칸 → (세로 줄인가, 칠하나)
+    let mut cells: HashMap<(u16, u16), (bool, bool)> = HashMap::new();
+    for sep in seps {
+        let r = sep.rect.intersection(area);
+        for y in r.y..r.y + r.height {
+            for x in r.x..r.x + r.width {
+                // 줄 방향으로 한 칸 더: 그 window 모서리의 이음새도 (tmux 활성 패인 테두리의 모서리처럼)
+                let lit = cur.is_some_and(|w| {
+                    if sep.vertical {
+                        (x + 1 == w.x || x == w.x + w.width) && (w.y.saturating_sub(1)..=w.y + w.height).contains(&y)
+                    } else {
+                        (y + 1 == w.y || y == w.y + w.height) && (w.x.saturating_sub(1)..=w.x + w.width).contains(&x)
+                    }
+                });
+                cells.insert((x, y), (sep.vertical, lit));
             }
-        })
-    };
-    let r = sep.rect.intersection(f.area());
+        }
+    }
+    // 위 여백을 지나 올라가는 세로 줄 (buffer 줄 구분선에 닿으면 거기에 이음새)
+    let mut joins: Vec<(u16, u16)> = vec![];
+    for sep in seps.iter().filter(|s| s.vertical && s.rect.y == slot.y && s.rect.width > 0) {
+        let x = sep.rect.x;
+        let lit = cells.get(&(x, sep.rect.y)).is_some_and(|c| c.1);
+        let covered = |y: u16| placed.iter().any(|p| !p.floating && p.rect.contains(Position::new(x, y)));
+        let mut y = sep.rect.y;
+        let mut climbed = 0;
+        while climbed < pad && y > area.y {
+            let above = f.buffer_mut().cell(Position::new(x, y - 1)).map(|c| c.symbol().to_string());
+            if above.as_deref() != Some(" ") || covered(y - 1) {
+                break;
+            }
+            y -= 1;
+            climbed += 1;
+            cells.insert((x, y), (true, lit));
+        }
+        if y > area.y {
+            joins.push((x, y - 1));
+        }
+    }
+    let vert = |x: u16, y: u16| cells.get(&(x, y)).is_some_and(|c| c.0);
+    let horiz = |x: u16, y: u16| cells.get(&(x, y)).is_some_and(|c| !c.0);
     let buf = f.buffer_mut();
-    for y in r.y..r.y + r.height {
-        for x in r.x..r.x + r.width {
-            if let Some(c) = buf.cell_mut(Position::new(x, y)) {
-                c.set_symbol(if sep.vertical { "│" } else { "─" });
-                c.set_style(if touches(x, y) { lit } else { dim });
+    for (&(x, y), &(vertical, on)) in &cells {
+        let sym = if vertical {
+            let (l, r) = (x > 0 && horiz(x - 1, y), horiz(x + 1, y));
+            match (l, r) {
+                (true, true) => "┼",
+                (false, true) => "├",
+                (true, false) => "┤",
+                _ => "│",
+            }
+        } else {
+            let (u, d) = (y > 0 && vert(x, y - 1), vert(x, y + 1));
+            match (u, d) {
+                (true, true) => "┼",
+                (true, false) => "┴",
+                (false, true) => "┬",
+                _ => "─",
+            }
+        };
+        if let Some(c) = buf.cell_mut(Position::new(x, y)) {
+            c.set_symbol(sym);
+            c.set_style(if on { lit } else { dim });
+        }
+    }
+    // 바로 위의 가로 줄(그 칸의 색 그대로)에 세로 줄을 잇는다
+    for (x, y) in joins {
+        if let Some(c) = buf.cell_mut(Position::new(x, y)) {
+            let sym = match c.symbol() {
+                "─" => Some("┬"),
+                "┴" => Some("┼"),
+                _ => None,
+            };
+            if let Some(sym) = sym {
+                c.set_symbol(sym);
+            }
+        }
+    }
+}
+
+/// 지금 window 안쪽 가장자리의 그림자 (나눔 줄에 닿는 쪽만): 세로 줄 옆은 두 칸(`WinShadow`·`WinShadowFar`), 가로 줄 옆은 한 줄
+/// (`WinShadowFar`: 칸이 세로로 두 배쯤 길어 두께가 비슷하다. 글 줄 하나를 짙게 칠하면 고른 줄처럼 보여 옅은 쪽으로). 바탕색만 바꾸고 글은
+/// 그대로. 제 바탕이 있는 칸(사용자 글·고른 글)과 그림 칸(`pics`)은 두고, 이름표에 바탕색이 없으면(엔진 기본·terminal 테마) 칠하지 않는다
+pub(crate) fn shade_window(f: &mut Frame, w: Rect, seps: &[crate::splits::Sep], pics: &std::collections::HashSet<(u16, u16)>) {
+    let (near, far) = (hl(Hl::WinShadow).bg, hl(Hl::WinShadowFar).bg);
+    if near.is_none() && far.is_none() {
+        return;
+    }
+    let base = hl(Hl::Normal).bg;
+    let w = w.intersection(f.area());
+    if w.area() == 0 {
+        return;
+    }
+    // 나눔 줄이 닿는 쪽 (그 줄이 겹치는 칸 범위)
+    let rows = |s: &crate::splits::Sep| (s.rect.y.max(w.y), (s.rect.y + s.rect.height).min(w.y + w.height));
+    let cols = |s: &crate::splits::Sep| (s.rect.x.max(w.x), (s.rect.x + s.rect.width).min(w.x + w.width));
+    // 칸 → 가장자리에서 몇째 칸 (0: 바로 옆)
+    let mut depth: std::collections::HashMap<(u16, u16), u16> = std::collections::HashMap::new();
+    let mut mark = |x: u16, y: u16, d: u16| {
+        let e = depth.entry((x, y)).or_insert(d);
+        *e = (*e).min(d);
+    };
+    for s in seps {
+        if s.vertical {
+            let (a, b) = rows(s);
+            for y in a..b {
+                for d in 0..2u16.min(w.width) {
+                    if s.rect.x + 1 == w.x {
+                        mark(w.x + d, y, d);
+                    } else if s.rect.x == w.x + w.width {
+                        mark(w.x + w.width - 1 - d, y, d);
+                    }
+                }
+            }
+        } else {
+            let (a, b) = cols(s);
+            for x in a..b {
+                if s.rect.y + 1 == w.y {
+                    mark(x, w.y, 1);
+                } else if s.rect.y == w.y + w.height {
+                    mark(x, w.y + w.height - 1, 1);
+                }
+            }
+        }
+    }
+    let buf = f.buffer_mut();
+    for ((x, y), d) in depth {
+        let Some(bg) = (if d == 0 { near.or(far) } else { far }) else { continue };
+        if pics.contains(&(x, y)) {
+            continue;
+        }
+        if let Some(c) = buf.cell_mut(Position::new(x, y)) {
+            if c.bg == Color::Reset || Some(c.bg) == base {
+                c.set_bg(bg);
             }
         }
     }
