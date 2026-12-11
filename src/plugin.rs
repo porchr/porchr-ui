@@ -480,8 +480,8 @@ pub struct PluginHost {
     /// `porchr.opt.mouselinks` (기본 true): 링크 칸 클릭을 porchr-ui가 연다 (porchr#37, linkopen.rs)
     pub mouselinks: bool,
     started: bool,
-    /// `porchr.on_ui`에 마지막으로 알린 (모드, 모드 이름표, 포커스). None이면 아직 한 번도 알리지 않았다
-    ui_last: Option<(Option<String>, Option<String>, WinName)>,
+    /// `porchr.on_ui`에 마지막으로 알린 (모드, 모드 이름표, 포커스, 탭 번호). None이면 아직 한 번도 알리지 않았다
+    ui_last: Option<(Option<String>, Option<String>, WinName, u32)>,
     /// `on_ui("keys")`에 마지막으로 알린 누르는 중인 키 (showcmd)와 which-key 창의 지문. None이면 아직 알리지 않았다
     ui_keys: Option<u64>,
     /// `on_ui`의 resize·session·win·cursor에 마지막으로 알린 것 (화면 크기, 보는 세션, Lua 창마다 글 칸 크기·커서 줄)
@@ -2720,7 +2720,8 @@ impl PluginHost {
         // 세션 목록·보는 세션·창 크기·커서는 알린다 (세션 트리 같은 패널이 그동안 지운 세션을 그린 채 멈추지 않게)
         let replaying = st.transcript.last_seq < st.replay_seq;
         // 모드 이름표만 바뀌어도 (INSERT Ctrl+o의 `(INSERT)`) 모드를 알린다: 입력창 제목·진행 줄이 이름표를 보인다
-        let now = (self.mode.clone(), st.mode_label.clone(), st.focus);
+        // 지금 탭 번호도 (포커스 이동이 탭을 바꾸며 옮긴 것인지: 다른 세션의 탭이면 지난 이벤트를 다 받은 뒤에 알린다)
+        let now = (self.mode.clone(), st.mode_label.clone(), st.focus, st.tab.id);
         let last = if replaying { self.ui_last.clone() } else { self.ui_last.replace(now.clone()) };
         let mut events = vec![];
         // 화면 크기 (처음 한 번과 바뀔 때)
@@ -2798,7 +2799,9 @@ impl PluginHost {
                 }
                 (is_modal(now.2), from.is_some_and(|f| is_modal(f) || self.modal_seen.borrow().contains(&f)))
             };
-            events.push(("focus", json!({ "kind": "focus", "from": from.map(|f| f.name()), "to": now.2.name(), "to_modal": to_modal, "from_modal": from_modal })));
+            // 탭을 바꾸며 옮겼다 (from은 앞 탭의 창: 그 탭에 속한 Lua 창이면 지금은 치워 두었다)
+            let tab_changed = last.as_ref().is_some_and(|l| l.3 != now.3);
+            events.push(("focus", json!({ "kind": "focus", "from": from.map(|f| f.name()), "to": now.2.name(), "to_modal": to_modal, "from_modal": from_modal, "tab_changed": tab_changed })));
         }
         // 누르는 중인 키 (vim showcmd: 연산자·숫자 접두·앞 키): 처음 한 번과 바뀔 때. 입력창 제목에 보이는 화면 플러그인이 받는다
         // which-key 창: 엔진이 timeoutlen이 지나 정한 다음 키 목록도 같은 이벤트로 (바뀔 때)

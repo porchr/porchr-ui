@@ -191,8 +191,8 @@ pub struct WinCfg {
     pub keys_first: bool,
     /// 배치의 `"content"`가 셀 글 줄 수 (없으면 버퍼 줄 수 + 글 받는 줄). 보이는 만큼만 줄을 채우는 창이 다 보이면 몇 줄인지 알린다 (답 창의 본문 넘기기)
     pub content_height: Option<u16>,
-    /// 붙은 창이 모든 탭에 보인다 (buffer 줄처럼 탭과 상관없는 줄). 아니면 붙은 창은 연 탭에 속한다 (porchr#46)
-    pub all_tabs: bool,
+    /// 연 탭에 속한다 (porchr#46): 다른 탭에 있는 동안은 치워 둔다 (세션 트리처럼 탭마다 따로 여닫는 창). 아니면 모든 탭에 보인다
+    pub tab_local: bool,
 }
 
 impl Default for WinCfg {
@@ -215,7 +215,7 @@ impl Default for WinCfg {
             tab: None,
             keys_first: false,
             content_height: None,
-            all_tabs: false,
+            tab_local: false,
         }
     }
 }
@@ -349,9 +349,9 @@ pub struct PWin {
 }
 
 impl PWin {
-    /// 연 탭에 속하는 창: 붙은 창 (떠 있지 않다) 가운데 `all_tabs`가 아닌 것 (porchr#46)
+    /// 연 탭에 속하는 창 (`tab_local`, porchr#46)
     pub fn tab_bound(&self) -> bool {
-        self.cfg.float.is_none() && !self.cfg.all_tabs
+        self.cfg.tab_local
     }
 }
 
@@ -483,8 +483,8 @@ impl Panels {
         &self.wins
     }
 
-    /// 탭을 바꾼다 (porchr#46): 떠나는 탭 `from`의 붙은 창(`tab_bound`)을 치워 두고 들어오는 탭 `to`의 것을 되살린다 (같은 번호 그대로).
-    /// 떠 있는 창·`all_tabs` 창은 그대로
+    /// 탭을 바꾼다 (porchr#46): 떠나는 탭 `from`의 `tab_local` 창을 치워 두고 들어오는 탭 `to`의 것을 되살린다 (같은 번호 그대로).
+    /// 다른 창(머리줄·답 창·떠 있는 창 …)은 모든 탭에 그대로
     pub fn switch_tab(&mut self, from: u32, to: u32) {
         if from == to {
             return;
@@ -495,7 +495,7 @@ impl Panels {
             self.stashed.insert(from, away);
         }
         if let Some(back) = self.stashed.remove(&to) {
-            // 붙은 창은 떠 있는 창보다 앞에 (그리는 차례: 떠 있는 창이 위)
+            // 앞에 (그리는 차례: 같은 z면 늦게 연 것이 위라, 되살린 창이 그사이 연 떠 있는 창을 덮지 않게)
             self.wins.splice(0..0, back);
         }
         self.layout_dirty = true;

@@ -283,6 +283,10 @@ fn tree_per_tab_and_t_opens_a_new_tab() {
     assert!(t.press("t").is_empty());
     assert_eq!((t.st.tabs.count(), t.st.tab_index()), (2, 2));
     assert!(!t.open(), "새 탭의 트리는 닫혀 있다");
+    // 탭 아래 부품(머리줄·바닥 줄 …)과 buffer 줄은 모든 탭에 (tab_local이 아닌 Lua 창)
+    for name in ["header", "footer", "bufferline"] {
+        assert!(t.st.panels.borrow().win(WinName::intern(name)).is_some(), "새 탭에도 {name}");
+    }
     let top = t.frame();
     let first = top.lines().next().unwrap_or_default();
     assert!(first.trim_end().ends_with(" 1  2"), "buffer 줄 오른쪽에 탭 번호: {first:?}");
@@ -303,6 +307,28 @@ fn tree_per_tab_and_t_opens_a_new_tab() {
     assert!(t.open() && t.rows().len() == 6);
     let first = t.frame().lines().next().unwrap_or_default().to_string();
     assert!(!first.trim_end().ends_with(" 1  2"), "탭이 하나면 탭 번호가 없다: {first:?}");
+}
+
+/// 트리에 있던 탭으로 돌아오면 트리에 포커스, 트리에서 나가면 그 탭에서 트리에 들어오기 전 창으로 (다른 탭에서 있던 창이 아니라)
+#[test]
+fn tree_back_stays_per_tab() {
+    let mut st = state();
+    st.launch_cwd = Some("/w/a".into());
+    let mut t = T::new(true, None, st);
+    assert_eq!(t.st.focus, WinName::INPUT);
+    t.press("<Space>e");
+    assert_eq!(t.st.focus, WinName::TREE);
+    // 지금 세션 줄에서 t: 새 탭, 거기서 대화 창으로
+    while t.cursor() != "s" {
+        t.press("j");
+    }
+    t.press("t");
+    t.st.set_focus(WinName::TRANSCRIPT);
+    t.frame();
+    t.press("gT");
+    assert_eq!((t.st.tab_index(), t.st.focus), (1, WinName::TREE), "그 탭에 있던 트리로");
+    t.press("q");
+    assert_eq!(t.st.focus, WinName::INPUT, "트리를 닫으면 그 탭에서 들어오기 전 창 (둘째 탭의 대화 창이 아니다)");
 }
 
 /// y r e c s A <A-j> (옛 y 복사·이름 바꾸기·넓게·자리 옮기기·fork·sub·폴더 고르기 시험)

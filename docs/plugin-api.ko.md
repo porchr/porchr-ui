@@ -352,7 +352,7 @@ vim 동작은 nvim을 따르고 nvim과 맞대어 시험한다 (`tests/vim/cases
 | `keys_first` | 이 창의 키맵을 숫자 접두·연산자보다 먼저 보지만 묶지 않은 키는 다음 차례로 |
 | `tab` | Tab 차례 (입력창 1, 답 창 2, 대화 창 3). `false`면 뺀다 |
 | `content_height` | `"content"`가 셀 줄 수 (기본: 버퍼 줄 수). `false`면 지운다 |
-| `all_tabs` | 붙은 창(떠 있지 않은 창)이 모든 탭에 보인다 (buffer 줄처럼 탭과 상관없는 줄). 기본 `false`: 붙은 창은 연 탭에 속한다 (아래 "window 나누기·buffer 목록"의 탭) |
+| `tab_local` | `true`면 연 탭에 속한다: 세션 트리처럼 탭마다 따로 여닫는 창 (아래 "window 나누기·buffer 목록"의 탭). 기본 `false`: 모든 탭에 보인다 (머리줄·답 창처럼 탭 아래 부품은 그 탭의 지금 세션을 따른다) |
 | `prompt` | 글 받는 줄: `{ text, prefix, row, multiline, wrap, body_hl, ellipsis, on_change, on_submit, on_paste }` (아래) |
 | `on_click` | `function(ev)`: 그 창의 마우스 이벤트 중 조각의 `click`이 받지 않은 것 (11장) |
 
@@ -414,7 +414,7 @@ vim 동작은 nvim을 따르고 nvim과 맞대어 시험한다 (`tests/vim/cases
 - 대화 window를 나누면(`window.split`·`window.vsplit`) 엔진이 화면 플러그인 동작 `canvas.pick`을 `{ where = "right" | "below" }`와 함께 부른다 (고른 것을 그쪽에: 대화를 보이는 window는 하나라서). canvas window를 나누면 같은 canvas를
 - **탭:** window 나눔과 그 배치·buffer 목록·지금 세션·포커스를 탭마다 따로 갖는다. 새 탭(`tab.new`)은 welcome이고 지금 탭 바로 뒤에 (vim `:tabnew`), 탭을 닫으면(`tab.close`) 오른쪽 탭으로 가고 마지막 탭이면 왼쪽으로 (vim과 같다). 탭의 마지막 window를 닫으면(`window.close`) 다른 탭이 있으면 그 탭을 닫고, 마지막 탭이면 위처럼 welcome. 마지막 탭의 `tab.close`도 welcome. 탭을 닫아도 세션은 지우지 않는다
 - 다른 세션을 보이는 탭으로 가면 porchr-ui가 그 세션에 붙는다 (`on_ui("session")`), 지금 세션이 없는 탭이면 welcome 상태. 포커스는 그 탭에 있던 창으로 (그 창이 없으면 그 탭의 지금 window). 코어와 끊겨 있으면 다른 세션의 탭으로 가지 않고 알린다
-- **붙은 Lua 창(떠 있지 않은 창)은 연 탭에 속한다:** 다른 탭에 있는 동안은 없는 것처럼 (이름으로도 번호로도 찾지 못한다, 그리지 않는다) 치워 두고, 그 탭으로 돌아오면 같은 번호로 되살린다. 닫은 탭의 창은 버린다. 그래서 탭마다 같은 이름의 창을 따로 열 수 있다 (porchr-code 세션 트리는 탭마다 열림·커서·접힘·보기 범위가 따로). 화면 플러그인은 `on_ui("tabs")`에서 지금 탭(`porchr.tabs()`의 `current`, 그 `id`)을 보고 자기 상태를 탭마다 둔다. 떠 있는 창과 `all_tabs = true`인 붙은 창은 모든 탭에 그대로
+- **`tab_local = true`로 연 Lua 창은 연 탭에 속한다** (porchr-code의 세션 트리·맥락 보드): 다른 탭에 있는 동안은 없는 것처럼 (이름으로도 번호로도 찾지 못한다, 그리지 않는다) 치워 두고, 그 탭으로 돌아오면 같은 번호로 되살린다. 닫은 탭의 창은 버린다. 그래서 탭마다 같은 이름의 창을 따로 열 수 있다 (porchr-code 세션 트리는 탭마다 열림·커서·접힘·보기 범위가 따로). 화면 플러그인은 `on_ui("tabs")`에서 지금 탭(`porchr.tabs()`의 `current`, 그 `id`)을 보고 자기 상태를 탭마다 둔다. 다른 Lua 창(머리줄·진행 줄·답 창·buffer 줄·떠 있는 창 …)은 모든 탭에 그대로다
 - window 번호는 탭들이 같이 센다 (`canvas.<번호>`가 탭 사이에 겹치지 않는다). 다른 탭의 canvas window도 커서·스크롤을 지키고, 파일이 바뀌면 다시 읽는다
 - 지운 세션은 모든 탭의 목록에서 빠진다 (그 탭의 지금 세션이었으면 그 탭은 위 규칙대로 다른 세션이나 welcome). `buffer_subs`는 부모 세션이 목록에 있는 모든 탭에 넣는다
 - 배치는 porchr-ui를 닫으면 사라진다
@@ -612,7 +612,7 @@ UI 쪽이 바뀌면 부른다. 모르는 종류는 오류다. 고리마다 그�
 | `session` | 처음과 보는 세션이 바뀔 때 | `from`(처음과 welcome 상태에서 올 때는 nil), `to` (welcome 상태로 가면 nil) |
 | `win` | Lua 창이 열리거나 글 칸 크기가 바뀔 때, 엔진 창(`input`, `transcript`, `permission`)의 자리 크기가 바뀔 때 | `name`, `width`, `height`, `engine` (엔진 창: 틀까지의 크기, 숨으면 0) |
 | `mode` | 모드나 그 보이는 이름이 바뀔 때 | `from`, `to`, `input`, `label`, `once` (INSERT Ctrl+o) |
-| `focus` | 포커스가 옮을 때 | `from`, `to`, `to_modal`, `from_modal` |
+| `focus` | 포커스가 옮을 때 | `from`, `to`, `to_modal`, `from_modal`, `tab_changed` (탭을 바꾸며 옮겼다: `from`은 앞 탭의 창이고, 그 탭에 속한 `tab_local` 창이면 지금은 치워 두었다) |
 | `keys` | 누르는 중인 키(showcmd)나 which-key 데이터가 바뀔 때, 처음 한 번 | `showcmd` (`"d2"`나 nil), `pending` (= `porchr.keys.pending()`) |
 | `cursor` | Lua 창의 커서 줄이 바뀔 때 | `win`, `row` |
 | `scroll` | Lua 창의 맨 위 줄이 바뀔 때 (처음 열 때는 아니다) | `win`, `top` |

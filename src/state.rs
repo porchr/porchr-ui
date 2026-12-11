@@ -443,6 +443,9 @@ pub struct UiState {
     pub tab: crate::splits::Tab,
     /// 탭 차례와 다른 탭들 (지금 탭 자리는 비어 있다: `tab`). 세션을 바꿔도 남는다
     pub tabs: crate::splits::TabRing,
+    /// 탭을 바꾸며 그 탭의 세션에 붙으라고 했다 (`Effect::AttachSession`, tabs.rs): 붙지 못하면 app.rs가 이 탭에서 그 세션을 뺀다 (앞 탭의
+    /// 세션을 이 탭에 넣지 않는다)
+    pub entering_tab: bool,
     /// canvas buffer의 글과 window마다 본문 버퍼 (canvas.rs). 세션을 바꿔도 남는다
     pub canvas: crate::canvas::Canvases,
     /// `body`를 가진 window: 대화 창(`transcript`)이나 포커스가 있는 canvas window. 그리는 동안은 그리는 window (`use_body`)
@@ -574,6 +577,7 @@ impl UiState {
             replay_seq: 0,
             tab,
             tabs: Default::default(),
+            entering_tab: false,
             canvas: Default::default(),
             body_win: WinName::TRANSCRIPT,
             parked: None,

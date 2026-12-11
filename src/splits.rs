@@ -687,6 +687,10 @@ impl TabRing {
         self.slots.get(j).and_then(Option::as_ref)
     }
 
+    pub fn get_mut(&mut self, j: usize) -> Option<&mut Tab> {
+        self.slots.get_mut(j).and_then(Option::as_mut)
+    }
+
     /// `j`째(0부터) 탭으로: 지금 탭을 제자리에 두고 그 탭을 꺼낸다. 없는 자리면 false (지금 탭이면 true, 바뀌지 않는다)
     pub fn go(&mut self, cur: &mut Tab, j: usize) -> bool {
         if j == self.at {

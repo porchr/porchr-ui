@@ -5107,6 +5107,7 @@ keys Space; keys Tab; keys Tab
 wait_for "세션을 연다" || fail "Space Tab Tab: 새 탭은 welcome"
 wait_tabs " 1  2" || fail "탭이 둘이면 buffer 줄 오른쪽에 탭 번호"
 in_win "첫 탭의 글" && fail "새 탭에는 앞 탭의 대화가 없다"
+has "welcome ◨" || fail "새 탭에도 머리줄 (탭 아래 부품은 모든 탭에)"
 keys i; text "둘째 탭의 글"; keys Enter
 wait_for "❯ 둘째 탭의 글" || fail "둘째 탭의 첫 글은 그 탭의 새 세션"
 wait_for "$TE" || fail "둘째 탭의 턴"
@@ -5114,6 +5115,7 @@ keys Escape; sleep 0.2
 [ "$("$BIN" ls | grep -cE '^[0-9a-f]{8}-')" = 2 ] || fail "세션 둘: $("$BIN" ls)"
 text "gt"; wait_for "❯ 첫 탭의 글" || fail "gt: 다음 탭 (돌아서 첫 탭)"
 in_win "둘째 탭의 글" && fail "첫 탭은 그 탭의 세션"
+[ -n "$(header_line)" ] || fail "탭을 바꿔도 머리줄 (그 탭의 세션)"
 text "gT"; wait_for "❯ 둘째 탭의 글" || fail "gT: 앞 탭"
 keys Space; keys Tab; text "["; wait_for "❯ 첫 탭의 글" || fail "Space Tab [: 앞 탭"
 keys Space; keys Tab; text "]"; wait_for "❯ 둘째 탭의 글" || fail "Space Tab ]: 다음 탭"

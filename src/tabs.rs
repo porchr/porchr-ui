@@ -2,8 +2,8 @@
 //!
 //! - 다른 세션을 보이는 탭으로 가면 그 세션에 붙는다 (`Effect::AttachSession`: 탭은 이미 바뀌었고 app.rs가 붙은 뒤 포커스를 둔다).
 //!   지금 세션이 없는 탭이면 welcome 상태로
-//! - 붙은 Lua 창(세션 트리처럼 떠 있지 않은 창, `all_tabs`가 아닌 것)은 연 탭에 속한다: 탭을 떠나면 치워 두고 돌아오면 되살린다
-//!   (panel.rs `switch_tab`). 떠 있는 창은 그대로
+//! - `tab_local` Lua 창(세션 트리·맥락 보드)은 연 탭에 속한다: 탭을 떠나면 치워 두고 돌아오면 되살린다 (panel.rs `switch_tab`).
+//!   다른 Lua 창(머리줄·답 창·buffer 줄·떠 있는 창)은 모든 탭에 그대로 (탭 아래 부품은 그 탭의 지금 세션을 따른다)
 //! - 포커스는 탭마다 기억한다 (돌아오면 그 창이 아직 있으면 거기로)
 //! - 새 탭은 지금 탭 바로 뒤에 (vim `:tabnew`), 탭을 닫으면 오른쪽 탭으로 (마지막 탭이면 왼쪽: vim과 같다). 마지막 탭을 닫으면 welcome
 
@@ -76,11 +76,27 @@ impl UiState {
         false
     }
 
+    /// 그 탭 목록에서 갈 수 없는 세션(지우는 중이거나 세션 목록에 없다)을 뺀다: 그 탭의 지금 세션이었으면 그 탭은 다른 세션이나 welcome
+    fn prune_tab(&mut self, j: usize) {
+        let sessions = &self.sessions;
+        let Some(t) = self.tabs.get_mut(j) else { return };
+        // 세션 목록을 아직 받지 않았으면 (켠 직후) 보지 않는다
+        let dead = |id: &str| match sessions.get(id) {
+            Some(i) => i.deleting,
+            None => !sessions.list.is_empty(),
+        };
+        let gone: Vec<String> = t.list.iter().filter_map(|b| b.session()).chain(std::iter::once(t.session.as_str())).filter(|id| !id.is_empty() && dead(id)).map(String::from).collect();
+        for id in gone {
+            t.drop_session(&id);
+        }
+    }
+
     /// `j`째(0부터) 탭으로
     fn tab_go(&mut self, j: usize) -> Option<Effect> {
         if j == self.tabs.at {
             return None;
         }
+        self.prune_tab(j);
         let session = self.tabs.get(j)?.session.clone();
         if !self.can_enter(&session) {
             return None;
@@ -117,6 +133,7 @@ impl UiState {
             return self.tab_reset(in_win);
         }
         let j = if self.tabs.at + 1 < self.tabs.count() { self.tabs.at + 1 } else { self.tabs.at - 1 };
+        self.prune_tab(j);
         let session = self.tabs.get(j)?.session.clone();
         if !self.can_enter(&session) {
             return None;
@@ -157,6 +174,7 @@ impl UiState {
         let remembered = self.tab.focus.take();
         let focus = want.or(remembered).unwrap_or(WinName::INPUT);
         if self.tab.session != self.session_id {
+            self.entering_tab = !self.tab.session.is_empty();
             return Some(Effect::AttachSession { id: self.tab.session.clone(), focus: Some(focus) });
         }
         // 같은 세션: 붙지 않고 포커스만 (그 창이 없으면 그 탭의 지금 window)
@@ -330,6 +348,36 @@ mod tests {
         assert!(s.welcome(), "세션이 없어진 탭은 welcome");
     }
 
+    /// 지우는 중이거나 세션 목록에 없는 세션의 탭으로 가면 그 탭에서 그 세션을 빼고 간다 (붙지 못해 앞 탭의 세션이 들어가지 않게)
+    #[test]
+    fn entering_a_tab_drops_sessions_that_cannot_be_shown() {
+        let mut s = fresh();
+        let gone = porchr_proto::SessionInfo { deleting: true, ..info("s2") };
+        s.sessions.set_all(vec![info("s1"), gone, info("s3")]);
+        let e = s.tab_new(NewTab::Session("s2".into()));
+        let mut s = attach(s, e);
+        s.tab.show_session("s3");
+        let mut s = s.for_session(&info("s3"));
+        s.tab.show_session("s2");
+        let s = attach(s, Some(Effect::AttachSession { id: "s2".into(), focus: None }));
+        let s = act(s, Action::TabFirst);
+        assert_eq!(s.session_id, "s1");
+        // 둘째 탭: s2(지우는 중)는 빼고 그 탭에서 앞서 본 s3으로
+        let mut s = s;
+        let e = s.handle(Action::TabNext);
+        assert!(matches!(&e, Some(Effect::AttachSession { id, .. }) if id == "s3"), "{e:?}");
+        assert!(s.entering_tab, "붙지 못하면 app.rs가 이 탭에서 그 세션을 뺀다");
+        assert!(!s.tab.list.contains(&Buf::Session("s2".into())));
+        // 세션 목록에 없는 세션만 남은 탭은 welcome
+        let mut s = attach(s, e);
+        s.sessions.set_all(vec![info("s1")]);
+        let s = act(s, Action::TabFirst);
+        let mut s = s;
+        let e = s.handle(Action::TabNext);
+        assert!(matches!(&e, Some(Effect::AttachSession { id, .. }) if id.is_empty()), "{e:?}");
+        assert!(!s.entering_tab, "welcome으로 가는 것은 실패하지 않는다");
+    }
+
     #[test]
     fn attached_lua_windows_belong_to_their_tab() {
         let mut s = fresh();
@@ -338,21 +386,21 @@ mod tests {
         {
             let mut p = s.panels.borrow_mut();
             let b = p.buf_create();
-            p.win_open("side", b, Default::default(), None).unwrap();
-            // 모든 탭에 보이는 붙은 창 (buffer 줄처럼)
-            p.win_open("bar", b, crate::panel::WinCfg { all_tabs: true, ..Default::default() }, None).unwrap();
+            p.win_open("side", b, crate::panel::WinCfg { tab_local: true, ..Default::default() }, None).unwrap();
+            // 그냥 붙은 창 (머리줄·buffer 줄처럼): 모든 탭에
+            p.win_open("bar", b, Default::default(), None).unwrap();
         }
         let first = s.tab.id;
         let e = s.tab_new(NewTab::Welcome);
         let s = attach(s, e);
         assert_eq!(s.panels.borrow().stashed_names(first), vec![side]);
         assert!(s.panels.borrow().win(side).is_none(), "다른 탭의 붙은 창은 찾지 못한다");
-        assert!(s.panels.borrow().win(bar).is_some(), "all_tabs 창은 그대로");
+        assert!(s.panels.borrow().win(bar).is_some(), "tab_local이 아닌 창은 모든 탭에 그대로");
         // 새 탭에서 같은 이름의 창을 연다 (탭마다 따로)
         {
             let mut p = s.panels.borrow_mut();
             let b = p.buf_create();
-            p.win_open("side", b, Default::default(), None).unwrap();
+            p.win_open("side", b, crate::panel::WinCfg { tab_local: true, ..Default::default() }, None).unwrap();
         }
         let s = act(s, Action::TabPrev);
         assert!(s.panels.borrow().win(side).is_some(), "그 탭으로 돌아오면 되살아난다");

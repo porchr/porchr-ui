@@ -356,7 +356,7 @@ fn apply_cfg(lua: &Lua, cfg: &mut WinCfg, t: &Table) -> mlua::Result<Option<Opti
     flag("focusable", &mut cfg.focusable)?;
     flag("modal", &mut cfg.modal)?;
     flag("keys_first", &mut cfg.keys_first)?;
-    flag("all_tabs", &mut cfg.all_tabs)?;
+    flag("tab_local", &mut cfg.tab_local)?;
     match t.get::<LuaValue>("content_height")? {
         LuaValue::Nil => {}
         LuaValue::Boolean(false) => cfg.content_height = None,
