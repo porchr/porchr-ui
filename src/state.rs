@@ -1822,11 +1822,11 @@ impl UiState {
         self.other_browse.remove(id);
     }
 
-    /// 지금 세션이 지워진 뒤 갈 세션: 이 탭 목록에서 가장 최근에 보인 세션 (porchr#46). 지우는 중인 세션은 빼고 (porchr#25). 없으면 None
-    /// (welcome: 새 세션을 만들지 않는다)
+    /// 지금 세션이 지워진 뒤 갈 세션: 이 탭 목록에서 가장 최근에 보인 세션, 그다음 목록의 (보인 적 없는) 세션 차례로 (`buffer_subs`가 넣은 sub:
+    /// 탭 모델의 `remove`와 같은 규칙, porchr#46). 지우는 중인 세션은 빼고 (porchr#25). 없으면 None (welcome: 새 세션을 만들지 않는다)
     pub fn next_after_removal(&self) -> Option<String> {
         let alive = |id: &str| id != self.session_id && self.sessions.get(id).is_some_and(|i| !i.deleting);
-        self.tab.recent_sessions().find(|p| alive(p)).map(String::from)
+        self.tab.recent_sessions().find(|p| alive(p)).or_else(|| self.tab.list.iter().filter_map(|b| b.session()).find(|p| alive(p))).map(String::from)
     }
 
     /// 이 탭 목록에서 살아 있지 않은 세션(지운·지우는 중인 것과 `gone`)을 모두 뺀다: 갈 세션이 없어 welcome으로 갈 때
@@ -3064,6 +3064,13 @@ mod tests {
         // 지우는 중인 세션으로는 가지 않는다 (곧 없어진다, porchr#25)
         s.sessions.set_deleting("recent", true);
         assert_eq!(s.next_after_removal().as_deref(), Some("old"), "지우는 중인 세션은 건너뛴다");
+        // 보인 적 없이 목록에 든 세션 (`buffer_subs`가 넣은 sub)도 간다: 탭 모델의 `remove`와 같은 규칙
+        s.sessions.update(info("sub", Idle, 5, 5));
+        s.tab.list_push(Buf::Session("sub".into()));
+        s.sessions.set_deleting("old", true);
+        assert_eq!(s.next_after_removal().as_deref(), Some("sub"), "보인 세션 다음 목록 차례");
+        s.sessions.set_deleting("old", false);
+        s.tab.drop_session("sub");
         // 갈 세션이 없어 welcome으로 갈 때: 지운·지우는 중인 세션은 목록에서 모두 빠진다
         s.remove_session("old");
         assert_eq!(s.next_after_removal(), None);

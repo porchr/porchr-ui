@@ -600,7 +600,7 @@ UI 쪽이 바뀌면 부른다. 모르는 종류는 오류다. 고리마다 그�
 | 종류 | 언제 | 칸 |
 |---|---|---|
 | `resize` | 처음과 화면 크기가 바뀔 때 | `width`, `height` |
-| `session` | 처음과 보는 세션이 바뀔 때 | `from`(처음은 nil), `to` (welcome 상태로 가면 nil) |
+| `session` | 처음과 보는 세션이 바뀔 때 | `from`(처음과 welcome 상태에서 올 때는 nil), `to` (welcome 상태로 가면 nil) |
 | `win` | Lua 창이 열리거나 글 칸 크기가 바뀔 때, 엔진 창(`input`, `transcript`, `permission`)의 자리 크기가 바뀔 때 | `name`, `width`, `height`, `engine` (엔진 창: 틀까지의 크기, 숨으면 0) |
 | `mode` | 모드나 그 보이는 이름이 바뀔 때 | `from`, `to`, `input`, `label`, `once` (INSERT Ctrl+o) |
 | `focus` | 포커스가 옮을 때 | `from`, `to`, `to_modal`, `from_modal` |

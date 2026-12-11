@@ -600,7 +600,7 @@ UI changes. An unknown kind is an error. Each loop, right before drawing: the la
 | Kind | When | Fields |
 |---|---|---|
 | `resize` | First time and when the screen size changes | `width`, `height` |
-| `session` | First time and when the viewed session changes | `from` (nil the first time), `to` (nil when the tab goes to the welcome state) |
+| `session` | First time and when the viewed session changes | `from` (nil the first time and when coming from the welcome state), `to` (nil when the tab goes to the welcome state) |
 | `win` | A Lua window opens or its text area size changes; an engine window's (`input`, `transcript`, `permission`) place size changes | `name`, `width`, `height`, `engine` (engine windows: size with the frame, 0 when hidden) |
 | `mode` | The mode or its shown label changes | `from`, `to`, `input`, `label`, `once` (INSERT Ctrl+o) |
 | `focus` | The focus moves | `from`, `to`, `to_modal`, `from_modal` |

@@ -151,7 +151,7 @@ impl App {
         client: Arc<MuxClient>,
         paths: Paths,
         info: Option<&SessionInfo>,
-        launch_cwd: &str,
+        launch_cwd: Option<&str>,
         all: Vec<SessionInfo>,
         new_session_mode: Option<String>,
         mut plugin: Option<PluginHost>,
@@ -162,9 +162,9 @@ impl App {
                 st.transcript.status.state = Some(info.state);
                 st
             }
-            None => UiState::new(String::new(), launch_cwd.to_string(), None),
+            None => UiState::new(String::new(), launch_cwd.unwrap_or(".").to_string(), None),
         };
-        state.launch_cwd = Some(launch_cwd.to_string());
+        state.launch_cwd = launch_cwd.map(String::from);
         state.sessions_dir = Some(paths.sessions_dir());
         state.sessions.set_all(all);
         state.clip_read = Some(crate::clipboard::read);
@@ -267,6 +267,10 @@ impl App {
     }
 
     fn ask_files(&self, query: String) {
+        // welcome 상태: 물을 세션이 없다 (파일 후보는 세션이 생긴 뒤)
+        if self.state.welcome() {
+            return;
+        }
         let client = self.client.clone();
         let session_id = self.state.session_id.clone();
         self.background(async move {
@@ -1267,7 +1271,8 @@ impl App {
                                 .map_err(|e| format!("{e:#}"))
                                 .map(|r| crate::lists_api::board_fetched(&r.session_id, &r.board))
                         }
-                        // 보낸 글 찾기 창 (porchr#26, prompt_history.rs): 기준 세션은 지금 세션
+                        // 보낸 글 찾기 창 (porchr#26, prompt_history.rs): 기준 세션은 지금 세션 (welcome 상태면 없다)
+                        "prompt_history" if self.state.welcome() => Err(t!("canvas.no_session").into_owned()),
                         "prompt_history" => match crate::prompt_history::params(&args, &self.state.session_id) {
                             Ok(p) => match self.client.call_as::<_, porchr_proto::rpc::PromptHistoryResult>(method::PROMPT_HISTORY_LIST, p).await {
                                 Ok(r) => Ok(crate::prompt_history::result_json(&r)),
@@ -1301,6 +1306,14 @@ impl App {
                 }
                 return Flow::Continue;
             }
+            // 세션을 떠나 welcome으로 (목록의 마지막 세션을 뺐다·마지막 window를 닫았다): 탭은 이미 바뀌었고 코어는 구독 끊기만이라 끊겨 있어도 한다
+            Effect::AttachSession { id, focus } if id.is_empty() => {
+                let old = self.state.session_id.clone();
+                if let Err(e) = self.leave_to_welcome(old, Attach::Keep(focus)).await {
+                    self.state.error(t!("app.switch_failed", error = format!("{e:#}")));
+                }
+                return Flow::Continue;
+            }
             _ if !self.state.connected => {
                 let hint = self.state.hint(crate::keymap::Action::Reconnect, &t!("app.hint_reconnect"));
                 self.state.warn(t!("app.disconnected", hint = hint));
@@ -1319,7 +1332,14 @@ impl App {
                     return Box::pin(self.run_effect(Effect::Prompt(text))).await;
                 }
                 ref e if needs_session(e) => {
-                    self.state.notify(t!("canvas.no_session"));
+                    let m = t!("canvas.no_session").into_owned();
+                    self.state.notify(m.clone());
+                    // 콜백을 기다리는 창(모델 창·보드 창)이 "보내는 중"에 머물지 않게 하지 않았다고 답한다
+                    let cb = match e {
+                        Effect::SpecSet { cb, .. } | Effect::BoardAdd { cb, .. } | Effect::BoardUpdate { cb, .. } | Effect::BoardSectionAdd { cb, .. } | Effect::BoardSectionUpdate { cb, .. } => *cb,
+                        _ => None,
+                    };
+                    self.plugin_answer(cb, false, json!(m));
                     return Flow::Continue;
                 }
                 _ => {}
@@ -1782,9 +1802,11 @@ impl App {
         let Some(id) = self.state.next_after_removal() else {
             // 목록의 지운·지우는 중인 세션을 빼고 세션을 떠난다: 그 세션을 보이던 window는 바로 전 buffer나 welcome
             self.state.drop_dead_sessions(&gone);
-            self.attach_as("", Attach::Keep(None)).await?;
+            // 탭이 아직 세션을 쥐었으면 (지우는 중 표시가 늦게 온 세션 …) 그 세션으로: 탭과 붙은 세션이 어긋나지 않게
+            let keep = self.state.tab.session.clone();
+            self.attach_as(&keep, Attach::Keep(None)).await?;
             self.forget_session(&gone);
-            return Ok(None);
+            return Ok((!keep.is_empty()).then(|| self.state.sessions.get(&keep).map(crate::sessions::label).unwrap_or_else(|| short_id(&keep))));
         };
         // 탭의 목록에서 지운 세션의 자리를 그 세션으로 (porchr#46)
         self.attach_as(&id, Attach::Replace(gone.clone())).await?;
@@ -1973,6 +1995,7 @@ fn needs_session(e: &Effect) -> bool {
             | Effect::BoardSectionRemove(_)
             | Effect::FlowHandoff { .. }
             | Effect::PermissionModeNext
+            | Effect::BoardCopy { .. }
     ) || matches!(e, Effect::SpecSet { session_id, .. } | Effect::ForkSession { session_id, .. } | Effect::RenameSession { session_id, .. } if session_id.is_empty())
 }
 

@@ -84,7 +84,7 @@ mod vim_parity;
 mod wins;
 mod wrap;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use app::{short_id, App, Flow};
 use clap::Parser;
 use plugin::PluginHost;
@@ -188,10 +188,16 @@ async fn main() -> Result<()> {
     let (client, notes) = MuxClient::connect(&paths, true).await?;
     // 세션을 만들거나 붙기 전에 프로토콜 버전부터 본다. 맞지 않아도 알리고 계속 돈다
     let compat = App::hello(&client).await;
-    // 띄운 폴더 (--cwd, 실제 경로): welcome에서 보낸 첫 글의 새 세션 자리, 세션 트리의 처음 보기 범위
-    let launch_cwd = std::fs::canonicalize(&args.cwd).with_context(|| t!("main.no_folder", path = args.cwd.display()))?.to_string_lossy().into_owned();
     // 세션을 주지 않으면 만들지 않고 welcome (porchr#46). 구독이 줄여 쓴 id를 풀어 준다. 지난 이벤트는 알림 채널에 쌓여 있다가 루프에서 그려진다
-    let sub = match args.target()? {
+    let target = args.target()?;
+    // 띄운 폴더 (--cwd, 실제 경로): welcome에서 보낸 첫 글의 새 세션 자리, 세션 트리의 처음 보기 범위. 없는 폴더는 세션 없이 켤 때만 오류
+    // (세션을 주면 전처럼 그 세션으로 켠다)
+    let launch_cwd = match std::fs::canonicalize(&args.cwd) {
+        Ok(p) => Some(p.to_string_lossy().into_owned()),
+        Err(e) if target.is_none() => return Err(anyhow::Error::new(e).context(t!("main.no_folder", path = args.cwd.display()).into_owned())),
+        Err(_) => None,
+    };
+    let sub = match target {
         Some(s) => Some(App::subscribe(&client, &s).await?),
         None => None,
     };
@@ -238,7 +244,7 @@ async fn main() -> Result<()> {
     let loaded: Vec<discover::PluginSource> = found.plugins.iter().enumerate().filter(|(i, _)| !failed.contains(i)).map(|(_, p)| p.clone()).collect();
     let look = choose_look(&paths, if plugin.is_some() { &loaded } else { &[] }, plugin.as_ref(), &mut notices);
     let keymap_loaded = loaded_keymap(&loaded, plugin.is_some());
-    let mut app = App::new(client, paths.clone(), info.as_ref(), &launch_cwd, all, args.permission_mode, plugin);
+    let mut app = App::new(client, paths.clone(), info.as_ref(), launch_cwd.as_deref(), all, args.permission_mode, plugin);
     // 다시 읽을 때 같은 인자로 찾는다 (처음 실행 창의 조작 고르기, porchr.reload())
     app.plugin_args = app::PluginArgs {
         no_plugins: args.no_plugins,
