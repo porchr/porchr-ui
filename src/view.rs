@@ -902,10 +902,13 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
             draw_canvas(f, inner, s, *n);
         }
     }
-    // 지금 window(마지막으로 포커스가 있던 window, 입력창이 보내는 곳)에 닿는 나눔 줄은 입력창 테두리 색. 포커스가 입력창·트리·목록 창에
-    // 있어도 그대로 (nvim의 지금 window처럼: 어느 window에 쓰는지 보인다). window가 하나면 나눔 줄이 없다
+    // 지금 window(마지막으로 포커스가 있던 window, 입력창이 보내는 곳)에 닿는 나눔 줄은 입력창 테두리 색, 안쪽 가장자리에 그림자. 포커스가
+    // 입력창·트리·목록 창에 있어도 그대로 (nvim의 지금 window처럼: 어느 window에 쓰는지 보인다). window가 하나면 나눔 줄이 없다
     if !seps.is_empty() {
         let cur = s.tab.name_of(s.tab.cur).and_then(|n| placed.iter().find(|p| !p.floating && p.name == n)).map(|p| p.rect);
+        if let Some(r) = cur {
+            shade_window(f, r, &seps);
+        }
         draw_seps(f, &seps, cur, buf_area, s.transcript_pad_top, &placed);
     }
     // 최소판을 그 자리에 그렸고 답할 줄이 보였나 (아래에서 키를 받을지 정한다)
@@ -2340,6 +2343,62 @@ pub(crate) fn draw_seps(f: &mut Frame, seps: &[crate::splits::Sep], cur: Option<
             };
             if let Some(sym) = sym {
                 c.set_symbol(sym);
+            }
+        }
+    }
+}
+
+/// 지금 window 안쪽 가장자리의 그림자 (나눔 줄에 닿는 쪽만): 세로 줄 옆은 두 칸(`WinShadow`·`WinShadowFar`), 가로 줄 옆은 한 줄
+/// (`WinShadowFar`: 칸이 세로로 두 배쯤 길어 두께가 비슷하다. 글 줄 하나를 짙게 칠하면 고른 줄처럼 보여 옅은 쪽으로). 바탕색만 바꾸고 글은
+/// 그대로. 제 바탕이 있는 칸(사용자 글·고른 글)은 두고, 이름표에 바탕색이 없으면(엔진 기본·terminal 테마) 칠하지 않는다
+fn shade_window(f: &mut Frame, w: Rect, seps: &[crate::splits::Sep]) {
+    let (near, far) = (hl(Hl::WinShadow).bg, hl(Hl::WinShadowFar).bg);
+    if near.is_none() && far.is_none() {
+        return;
+    }
+    let base = hl(Hl::Normal).bg;
+    let w = w.intersection(f.area());
+    if w.area() == 0 {
+        return;
+    }
+    // 나눔 줄이 닿는 쪽 (그 줄이 겹치는 칸 범위)
+    let rows = |s: &crate::splits::Sep| (s.rect.y.max(w.y), (s.rect.y + s.rect.height).min(w.y + w.height));
+    let cols = |s: &crate::splits::Sep| (s.rect.x.max(w.x), (s.rect.x + s.rect.width).min(w.x + w.width));
+    // 칸 → 가장자리에서 몇째 칸 (0: 바로 옆)
+    let mut depth: std::collections::HashMap<(u16, u16), u16> = std::collections::HashMap::new();
+    let mut mark = |x: u16, y: u16, d: u16| {
+        let e = depth.entry((x, y)).or_insert(d);
+        *e = (*e).min(d);
+    };
+    for s in seps {
+        if s.vertical {
+            let (a, b) = rows(s);
+            for y in a..b {
+                for d in 0..2u16.min(w.width) {
+                    if s.rect.x + 1 == w.x {
+                        mark(w.x + d, y, d);
+                    } else if s.rect.x == w.x + w.width {
+                        mark(w.x + w.width - 1 - d, y, d);
+                    }
+                }
+            }
+        } else {
+            let (a, b) = cols(s);
+            for x in a..b {
+                if s.rect.y + 1 == w.y {
+                    mark(x, w.y, 1);
+                } else if s.rect.y == w.y + w.height {
+                    mark(x, w.y + w.height - 1, 1);
+                }
+            }
+        }
+    }
+    let buf = f.buffer_mut();
+    for ((x, y), d) in depth {
+        let Some(bg) = (if d == 0 { near.or(far) } else { far }) else { continue };
+        if let Some(c) = buf.cell_mut(Position::new(x, y)) {
+            if c.bg == Color::Reset || Some(c.bg) == base {
+                c.set_bg(bg);
             }
         }
     }

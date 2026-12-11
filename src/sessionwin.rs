@@ -362,6 +362,45 @@ mod tests {
         assert_eq!(b[(9u16, 0)].symbol(), " ");
     }
 
+    /// 지금 window 안쪽 가장자리 그림자: 세로 줄 옆 두 칸(`WinShadow`·`WinShadowFar`), 가로 줄 옆 한 줄(`WinShadowFar`). 바탕만 바꾸고 제 바탕이
+    /// 있는 칸은 둔다.
+    /// 테마에 그림자 바탕이 없으면 칠하지 않는다
+    #[test]
+    fn the_current_window_has_an_inner_shadow_along_split_lines() {
+        use ratatui::style::Color;
+        let mut s = long();
+        s.set_focus(WinName::TRANSCRIPT);
+        s.handle(Action::WindowVsplit);
+        s.handle(Action::WindowSplit);
+        // [1 | 2 / 3], 지금 window는 3 (오른쪽 아래): 왼쪽·위에 나눔 줄
+        let draw = |s: &mut UiState| {
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+            term.draw(|f| crate::view::draw(f, s)).unwrap();
+            term.backend().buffer().clone()
+        };
+        let buf = draw(&mut s);
+        let r3 = s.wins.rect(WinName::TRANSCRIPT).unwrap();
+        assert_eq!(buf[(r3.x, r3.y + 2)].bg, Color::Reset, "엔진 기본 테마는 칠하지 않는다");
+        let (near, far) = (Color::Rgb(1, 2, 3), Color::Rgb(4, 5, 6));
+        let (theme, _) = crate::theme::Theme::parse("t", "[hl]\nWinShadow = { bg = \"#010203\" }\nWinShadowFar = { bg = \"#040506\" }\n").unwrap();
+        crate::theme::set_current(std::sync::Arc::new(theme));
+        s.set_focus(WinName::INPUT);
+        let buf = draw(&mut s);
+        let (x, y) = (r3.x, r3.y + r3.height / 2);
+        assert_eq!((buf[(x, y)].bg, buf[(x + 1, y)].bg, buf[(x + 2, y)].bg), (near, far, Color::Reset), "세로 줄 옆 두 칸");
+        let mid = r3.x + r3.width / 2;
+        assert_eq!((buf[(mid, r3.y)].bg, buf[(mid, r3.y + 1)].bg), (far, Color::Reset), "가로 줄 옆 한 줄 (옅은 쪽)");
+        assert_eq!(buf[(r3.x, r3.y)].bg, near, "모서리는 짙은 쪽");
+        assert_eq!(buf[(r3.x + r3.width - 1, y)].bg, Color::Reset, "화면 가장자리 쪽은 칠하지 않는다");
+        let r1 = s.wins.rect(session_name(1)).unwrap();
+        assert_eq!(buf[(r1.x + r1.width - 1, y)].bg, Color::Reset, "다른 window는 칠하지 않는다");
+        // window가 하나면 그림자도 없다
+        s.handle(Action::WindowOnly);
+        let buf = draw(&mut s);
+        let r = s.wins.rect(WinName::TRANSCRIPT).unwrap();
+        assert!((r.y..r.y + r.height).all(|y| buf[(r.x, y)].bg == Color::Reset));
+    }
+
     /// 그린 Markdown은 window마다 (폭이 다른 두 window가 서로의 캐시를 버리지 않게), 되감기는 모든 window의 보기를 맞춘다
     #[test]
     fn markdown_cache_and_rewind_are_per_window() {
