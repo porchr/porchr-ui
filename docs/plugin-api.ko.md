@@ -793,7 +793,7 @@ UI의 사본:
 | `fold_summary` | 한 줄: 접힌 블록 줄의 글 (넘치면 자른다) | `block = "thought"` (`chars`, `nested`) · `"output"` (`label`, `first`, `source`) · `"prior"` (`cli`, `lines`) · `"tools_hidden"` (`count`: 자리 줄 전부, 빈 글이면 기본) |
 | `tool_summary` | 접힌 도구 블록 머리 아래 줄 목록. 줄은 `"글"`이나 `{ 조각, …, cut = true? }`. 조각이 둘 이상이면 첫 조각은 장식이다 (찾기·복사에 걸리지 않는다). `cut`이면 감지 않고 한 줄로 자른다 | `status`, `tool_name`, `tool_kind`, `title`, `board`, `first`, `image = {mime, bytes, width, height}`, `subagent = {name, tools, texts}`, `diff` |
 | `turn_end` | 한 줄: 턴 끝 줄 (넘치면 감는다, 오류 글은 porchr-ui 그대로) | `stop_reason`, `is_error`, `errors`(수), `took_ms`, `at_ms`, `day`(오늘, `YYYY-MM-DD`) |
-| `welcome` | welcome window의 줄 목록 (`tool_summary`와 같은 모양, `cut`은 없다). porchr-ui가 줄 묶음을 가운데에 놓는다 (가로 가운데, 세로 위에서 1/3), 넘치는 줄은 자른다. 본문 버퍼가 아니다 (커서·찾기 없음) | `launch_cwd` (첫 글이 새 세션을 여는 폴더). 키 이름은 함수 안에서 `porchr.keymap.lookup`으로 |
+| `welcome` | welcome window의 줄 목록 (`tool_summary`와 같은 모양, `cut`은 없다). porchr-ui가 줄 묶음을 가운데에 놓는다 (가로 가운데, 세로 위에서 1/3), 넘치는 줄은 감는다. 본문 버퍼가 아니다 (커서·찾기 없음) | `launch_cwd` (첫 글이 새 세션을 여는 폴더). 키 이름은 함수 안에서 `porchr.keymap.lookup`으로 |
 
 모든 ctx에 `default`(porchr-ui 기본 모양. 그대로 돌려주면 기본과 같은 줄)가 있다. 머리표·접힌 줄·턴 끝 줄 ctx에는 있으면 `hl`(이름표 이름)과 `icon`(아이콘 이름)도 있다.
 
