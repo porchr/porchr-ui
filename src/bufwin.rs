@@ -27,17 +27,22 @@ pub fn resolve_path(p: &str, cwd: &str) -> PathBuf {
     }
 }
 
-/// `porchr.tabs()`: 탭마다 (지금은 하나) 번호·지금 세션·buffer 목록·지금 buffer·window 나눔
+/// `porchr.tabs()`: 탭 차례대로 번호·지금 세션·buffer 목록·지금 buffer·window 나눔
 pub fn tabs_json(st: &UiState) -> serde_json::Value {
+    let tabs: Vec<serde_json::Value> = st.tabs.all(&st.tab).enumerate().map(|(i, t)| tab_json(st, t, i + 1, i == st.tabs.at)).collect();
+    serde_json::Value::Array(tabs)
+}
+
+/// 탭 하나. 지금 탭의 지금 window는 포커스를 따르고 (`cur_win`), 다른 탭은 마지막으로 있던 window
+fn tab_json(st: &UiState, t: &crate::splits::Tab, index: usize, current: bool) -> serde_json::Value {
     use serde_json::json;
-    let t = &st.tab;
     let buf_json = |b: &Buf| match b {
         Buf::Session(id) => json!({ "kind": "session", "id": id, "name": st.sessions.get(id).map(crate::sessions::label).unwrap_or_else(|| crate::sessions::short(id)) }),
         Buf::Canvas(p) => json!({ "kind": "canvas", "path": p.to_string_lossy(), "name": crate::canvas::label(p) }),
         Buf::Welcome => json!({ "kind": "welcome" }),
     };
     let index_of = |b: &Buf| t.list.iter().position(|x| x == b).map(|i| i + 1);
-    let cur = st.cur_win();
+    let cur = if current { st.cur_win() } else { t.cur };
     let shown = t.shown();
     let windows: Vec<serde_json::Value> = t
         .order()
@@ -56,9 +61,10 @@ pub fn tabs_json(st: &UiState) -> serde_json::Value {
             }
         }
     }
-    json!([{
-        "index": 1,
-        "current": true,
+    json!({
+        "index": index,
+        "id": t.id,
+        "current": current,
         "session_id": (!t.session.is_empty()).then_some(t.session.as_str()),
         "session_shown": t.session_win().is_some_and(|id| shown.contains(&id)),
         "welcome_shown": t.welcome_win().is_some_and(|id| shown.contains(&id)),
@@ -68,7 +74,7 @@ pub fn tabs_json(st: &UiState) -> serde_json::Value {
         "windows": windows,
         "layout": layout(t, &t.root),
         "zoom": t.zoom.and_then(|id| t.name_of(id)).map(|n| n.name()),
-    }])
+    })
 }
 
 /// canvas를 어디에 여나 (`canvas.open`의 `where`)
@@ -82,6 +88,8 @@ pub enum Where {
     Right,
     /// 아래에 나눠서
     Below,
+    /// 새 탭에 (지금 탭 바로 뒤)
+    Tab,
 }
 
 impl Where {
@@ -91,6 +99,7 @@ impl Where {
             "here" => Where::Here,
             "right" => Where::Right,
             "below" => Where::Below,
+            "tab" => Where::Tab,
             _ => return None,
         })
     }
@@ -107,14 +116,24 @@ impl UiState {
         self.tab.id_of(self.focus).is_some()
     }
 
+    /// 마지막 탭을 welcome으로 (그 탭의 마지막 window를 닫았다·`tab.close`): buffer 목록도 비운다 (새 탭과 같다). `in_win`은 포커스가
+    /// window에 있었나 (그러면 welcome window로)
+    pub(crate) fn tab_reset(&mut self, in_win: bool) -> Option<Effect> {
+        let had = !self.tab.welcome();
+        self.tab.reset();
+        let o = Outcome { attach: had.then(String::new), focus: Some(self.tab.cur) };
+        self.settle(in_win.then_some(self.tab.cur), o)
+    }
+
     /// 탭을 바꾼 뒤: 포커스를 맞추고 세션이 바뀌었으면 붙는다. `was`는 바꾸기 전 포커스가 있던 window (window에 있었을 때)
-    fn settle(&mut self, was: Option<u32>, o: Outcome) -> Option<Effect> {
+    pub(crate) fn settle(&mut self, was: Option<u32>, o: Outcome) -> Option<Effect> {
         // `body`를 가진 canvas window가 없어졌거나 세션을 보이게 되었다: 그 본문 버퍼는 버리고 대화 창 것을 되찾는다
         if self.body_win != WinName::TRANSCRIPT && !self.is_canvas_win(self.body_win) {
             self.use_body(WinName::TRANSCRIPT);
         }
         // 없어진 window의 본문 버퍼, 세션을 보이게 된 window의 옛 canvas 본문 버퍼
-        let alive: Vec<u32> = self.tab.wins.iter().filter(|w| matches!(w.buf, Buf::Canvas(_))).map(|w| w.id).collect();
+        // 다른 탭의 canvas window 것은 남긴다 (돌아오면 그 커서·스크롤 그대로)
+        let alive: Vec<u32> = self.tabs.all(&self.tab).flat_map(|t| t.canvas_wins()).collect();
         let gone: Vec<u32> = self.canvas.bodies.keys().chain(self.canvas.built.keys()).copied().filter(|id| !alive.contains(id)).collect();
         for id in gone {
             self.canvas.forget_win(id);
@@ -161,6 +180,9 @@ impl UiState {
             return None;
         }
         let path = std::fs::canonicalize(&path).unwrap_or(path);
+        if wh == Where::Tab {
+            return self.tab_new(crate::tabs::NewTab::Canvas(path));
+        }
         let cur = self.cur_win();
         let on_session = self.tab.win(cur).is_some_and(|w| matches!(w.buf, Buf::Session(_)));
         let wh = match wh {
@@ -225,7 +247,8 @@ impl UiState {
         }
     }
 
-    /// 지금 window를 닫는다. 탭의 마지막 window(세션 트리 빼고)면 탭이 welcome으로 (buffer 목록도 비운다: 새 탭과 같다. 나가기는 `quit`)
+    /// 지금 window를 닫는다. 탭의 마지막 window(세션 트리 빼고)면 다른 탭이 있으면 그 탭을 닫고, 마지막 탭이면 탭이 welcome으로 (buffer
+    /// 목록도 비운다: 새 탭과 같다. 나가기는 `quit`)
     fn window_close(&mut self, cur: u32) -> Option<Effect> {
         let was = self.win_focused().then_some(cur);
         match self.tab.close(cur) {
@@ -233,12 +256,9 @@ impl UiState {
                 let o = Outcome { attach: None, focus: Some(heir) };
                 self.settle(was.map(|_| heir), o)
             }
-            Err(Refuse::LastWindow) => {
-                let had = !self.tab.welcome();
-                self.tab.reset();
-                let o = Outcome { attach: had.then(String::new), focus: Some(self.tab.cur) };
-                self.settle(was.map(|_| self.tab.cur), o)
-            }
+            // 탭의 마지막 window: 다른 탭이 있으면 그 탭을 닫고, 마지막 탭이면 welcome
+            Err(Refuse::LastWindow) if self.tabs.count() > 1 => self.tab_close(),
+            Err(Refuse::LastWindow) => self.tab_reset(was.is_some()),
             Err(r) => {
                 self.refused(r);
                 None

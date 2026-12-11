@@ -210,6 +210,9 @@ const ARG_ACTIONS: &[(&str, &[&str])] = &[
     // `index`째 buffer를 지금 window에 (buffer 줄·buffer 고르기 창)
     ("canvas.open", &["path"]),
     ("buffer.select", &["index"]),
+    // 탭 (porchr#46): 새 탭에 그 세션을 (`session`이 없으면 welcome: 인자 없는 `tab.new`와 같다), `index`째(1부터) 탭으로
+    ("tab.new", &[]),
+    ("tab.select", &["index"]),
 ];
 
 /// 보드 데이터 동작 (`board.item.*`·`board.section.*`·`board.copy`). 꼭 있어야 하는 칸은 `missing_arg`가 봤다.
@@ -477,8 +480,8 @@ pub struct PluginHost {
     /// `porchr.opt.mouselinks` (기본 true): 링크 칸 클릭을 porchr-ui가 연다 (porchr#37, linkopen.rs)
     pub mouselinks: bool,
     started: bool,
-    /// `porchr.on_ui`에 마지막으로 알린 (모드, 모드 이름표, 포커스). None이면 아직 한 번도 알리지 않았다
-    ui_last: Option<(Option<String>, Option<String>, WinName)>,
+    /// `porchr.on_ui`에 마지막으로 알린 (모드, 모드 이름표, 포커스, 탭 번호). None이면 아직 한 번도 알리지 않았다
+    ui_last: Option<(Option<String>, Option<String>, WinName, u32)>,
     /// `on_ui("keys")`에 마지막으로 알린 누르는 중인 키 (showcmd)와 which-key 창의 지문. None이면 아직 알리지 않았다
     ui_keys: Option<u64>,
     /// `on_ui`의 resize·session·win·cursor에 마지막으로 알린 것 (화면 크기, 보는 세션, Lua 창마다 글 칸 크기·커서 줄)
@@ -2457,8 +2460,10 @@ impl PluginHost {
         snap["effort"] = json!(s.effort.as_ref().and_then(|e| e.level.clone()));
         // 띄운 폴더 (`--cwd`, 트리의 처음 범위, 플러그인 API 3), 레지스터를 시스템 클립보드에도 넣나 (`porchr.opt.clipboard`에 unnamedplus)
         snap["launch_cwd"] = json!(st.launch_cwd);
-        // 지금 탭 (1부터, 탭은 아직 하나), 지금 window 이름 (포커스가 입력창·트리에 있어도: 마지막으로 있던 대화 창·canvas window, porchr#46)
-        snap["tab"] = json!(1);
+        // 지금 탭 (차례 번호, 1부터)과 그 탭 번호 (닫거나 옮겨도 바뀌지 않는다: 탭마다 상태를 둘 때), 지금 window 이름 (포커스가
+        // 입력창·트리에 있어도: 마지막으로 있던 대화 창·canvas window, porchr#46)
+        snap["tab"] = json!(st.tab_index());
+        snap["tab_id"] = json!(st.tab.id);
         snap["window"] = json!(st.tab.name_of(st.cur_win()).map(|n| n.name()));
         // 지금 세션의 폴더 (세션 목록이 아직 그 세션을 받지 않았어도: 폴더 고르기·이어받기 창의 "지금 폴더")
         snap["cwd"] = json!(st.cwd);
@@ -2715,13 +2720,21 @@ impl PluginHost {
         // 세션 목록·보는 세션·창 크기·커서는 알린다 (세션 트리 같은 패널이 그동안 지운 세션을 그린 채 멈추지 않게)
         let replaying = st.transcript.last_seq < st.replay_seq;
         // 모드 이름표만 바뀌어도 (INSERT Ctrl+o의 `(INSERT)`) 모드를 알린다: 입력창 제목·진행 줄이 이름표를 보인다
-        let now = (self.mode.clone(), st.mode_label.clone(), st.focus);
+        // 지금 탭 번호도 (포커스 이동이 탭을 바꾸며 옮긴 것인지: 다른 세션의 탭이면 지난 이벤트를 다 받은 뒤에 알린다)
+        let now = (self.mode.clone(), st.mode_label.clone(), st.focus, st.tab.id);
         let last = if replaying { self.ui_last.clone() } else { self.ui_last.replace(now.clone()) };
         let mut events = vec![];
         // 화면 크기 (처음 한 번과 바뀔 때)
         let size = (screen.width, screen.height);
         if self.ui_screen.replace(size) != Some(size) {
             events.push(("resize", json!({ "kind": "resize", "width": size.0, "height": size.1 })));
+        }
+        // 탭·window 나눔·buffer 목록: 보는 세션보다 먼저 (탭을 바꾸면 화면 플러그인이 그 탭의 상태로 바꾼 뒤 session·focus를 받는다)
+        if self.reg.borrow().ui_handlers.iter().any(|(k, _)| k == "tabs") {
+            let fp = crate::status_api::fingerprint(&crate::bufwin::tabs_json(st));
+            if self.ui_tabs.replace(fp) != Some(fp) {
+                events.push(("tabs", json!({ "kind": "tabs" })));
+            }
         }
         // 보는 세션
         if self.ui_session.as_deref() != Some(st.session_id.as_str()) {
@@ -2786,7 +2799,9 @@ impl PluginHost {
                 }
                 (is_modal(now.2), from.is_some_and(|f| is_modal(f) || self.modal_seen.borrow().contains(&f)))
             };
-            events.push(("focus", json!({ "kind": "focus", "from": from.map(|f| f.name()), "to": now.2.name(), "to_modal": to_modal, "from_modal": from_modal })));
+            // 탭을 바꾸며 옮겼다 (from은 앞 탭의 창: 그 탭에 속한 Lua 창이면 지금은 치워 두었다)
+            let tab_changed = last.as_ref().is_some_and(|l| l.3 != now.3);
+            events.push(("focus", json!({ "kind": "focus", "from": from.map(|f| f.name()), "to": now.2.name(), "to_modal": to_modal, "from_modal": from_modal, "tab_changed": tab_changed })));
         }
         // 누르는 중인 키 (vim showcmd: 연산자·숫자 접두·앞 키): 처음 한 번과 바뀔 때. 입력창 제목에 보이는 화면 플러그인이 받는다
         // which-key 창: 엔진이 timeoutlen이 지나 정한 다음 키 목록도 같은 이벤트로 (바뀔 때)
@@ -2841,12 +2856,6 @@ impl PluginHost {
             }
         }
         // 탭·window 나눔·buffer 목록 (buffer 줄): 바뀌면
-        if wants("tabs") {
-            let fp = crate::status_api::fingerprint(&crate::bufwin::tabs_json(st));
-            if self.ui_tabs.replace(fp) != Some(fp) {
-                events.push(("tabs", json!({ "kind": "tabs" })));
-            }
-        }
         if wants("search") {
             let found = st.last_search.as_ref().filter(|_| st.hl_on).map(|l| (l.pattern.display(), l.backward, st.found.map(|f| (f.index, f.total, f.wrapped))));
             let fp = fingerprint(&found);
@@ -3263,6 +3272,27 @@ impl PluginHost {
             ("buffer.select", Some(a)) => {
                 let index = a.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
                 Ok(st.select_buffer(index).into_iter().collect())
+            }
+            // 새 탭: 그 세션을 (세션 트리 t·세션 고르기 창 Ctrl+T), 없으면 welcome
+            ("tab.new", Some(_)) => {
+                let id = s("session");
+                if id.is_empty() {
+                    return Ok(st.tab_new(crate::tabs::NewTab::Welcome).into_iter().collect());
+                }
+                let Some(info) = st.sessions.get(&id) else {
+                    return Err(t!("plugin.action_unknown_session", name = name, id = id).into_owned());
+                };
+                // 지우는 중인 세션으로는 가지 않는다 (session.switch와 같다)
+                if info.deleting {
+                    let label = crate::sessions::label(info);
+                    st.notify(t!("app.switch_deleting", name = label));
+                    return Ok(vec![]);
+                }
+                Ok(st.tab_new(crate::tabs::NewTab::Session(id)).into_iter().collect())
+            }
+            ("tab.select", Some(a)) => {
+                let index = a.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                Ok(st.tab_select(index).into_iter().collect())
             }
             ("session.new", Some(a)) => Ok(vec![Effect::NewSession(a.get("cwd").and_then(|v| v.as_str()).map(String::from))]),
             // sub는 그 세션의 main 아래에 (sub를 주면 그 main: 한 단계), 폴더는 주지 않으면 main의 폴더
@@ -6196,6 +6226,38 @@ error('x')
         // 이름 바꾸기 창은 화면 플러그인: 등록한 플러그인이 없으면 인자를 주어도 그렇다고
         press(&mut h, &mut st, "r");
         assert!(st.history.iter().any(|n| n.msg.contains("session.rename")), "이름 바꾸기는 화면 플러그인: {:?}", st.history.iter().map(|n| &n.msg).collect::<Vec<_>>());
+    }
+
+    /// 탭 동작의 인자 (porchr#46): tab.new{session}은 그 세션을 새 탭에 (모르는 세션은 오류 알림, 지우는 중이면 알리기만), tab.select{index}
+    #[test]
+    fn tab_actions_with_args() {
+        use crate::sessions::tests::info;
+        let mut h = plugin_src(r#"
+            porchr.mode.define("n", {})
+            porchr.keymap.set("n", "x", function()
+                porchr.action("tab.new", { session = "없는" })
+                porchr.action("tab.new", { session = "지우는" })
+                porchr.action("tab.new", { session = "다른" })
+            end)
+            porchr.keymap.set("n", "y", function()
+                porchr.action("tab.select", { index = 1 })
+                TAB = porchr.state().tab
+            end)
+        "#).unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        let gone = porchr_proto::SessionInfo { deleting: true, ..info("지우는", porchr_proto::SessionState::Idle, 1, 1) };
+        st.sessions.set_all(vec![info("s", porchr_proto::SessionState::Idle, 1, 1), info("다른", porchr_proto::SessionState::Idle, 2, 2), gone]);
+        h.start(&mut st);
+        let effects = press(&mut h, &mut st, "x");
+        assert!(st.history.iter().any(|n| n.msg.contains("없는")), "모르는 세션은 오류 알림: {:?}", st.history.iter().map(|n| &n.msg).collect::<Vec<_>>());
+        assert!(st.history.iter().any(|n| n.msg.contains("지우는")), "지우는 중인 세션은 알리기만: {:?}", st.history.iter().map(|n| &n.msg).collect::<Vec<_>>());
+        assert_eq!(effects, vec![Effect::AttachSession { id: "다른".into(), focus: Some(WinName::INPUT) }], "그 세션을 새 탭에");
+        assert_eq!((st.tabs.count(), st.tab_index(), st.tab.session.as_str()), (2, 2, "다른"));
+        // app.rs가 붙는다
+        let mut st = st.for_session(&info("다른", porchr_proto::SessionState::Idle, 2, 2));
+        let effects = press(&mut h, &mut st, "y");
+        assert_eq!(effects, vec![Effect::AttachSession { id: "s".into(), focus: Some(WinName::INPUT) }], "첫 탭으로");
+        assert_eq!(st.tab_index(), 1);
     }
 
     #[test]

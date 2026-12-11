@@ -1122,8 +1122,13 @@ impl App {
                 // 사용자가 띄운 sub는 그리로 가며 목록에 든다
                 if self.state.buffer_subs && self.state.sessions.get(&info.session_id).is_none() {
                     if let Some(parent) = info.parent_session_id.as_deref() {
-                        if self.state.tab.list.contains(&crate::splits::Buf::Session(parent.to_string())) {
-                            self.state.tab.list_push(crate::splits::Buf::Session(info.session_id.clone()));
+                        let p = crate::splits::Buf::Session(parent.to_string());
+                        let sub = crate::splits::Buf::Session(info.session_id.clone());
+                        let st = &mut self.state;
+                        for t in std::iter::once(&mut st.tab).chain(st.tabs.others_mut()) {
+                            if t.list.contains(&p) {
+                                t.list_push(sub.clone());
+                            }
                         }
                     }
                 }
@@ -1471,20 +1476,26 @@ impl App {
             }
             Effect::AttachSession { id, focus } => {
                 let cur = self.state.session_id.clone();
+                // 탭을 바꾸며 붙는다 (tabs.rs): 탭은 이미 새 탭이라, 붙지 못하면 앞 탭의 세션을 넣지 않고 이 탭에서 그 세션을 뺀다
+                let entering = self.state.entering_tab.take().is_some_and(|s| s == id);
                 // 지우는 중인 세션으로는 가지 않는다 (SwitchSession과 같다): 탭은 지금 세션으로 되돌린다
                 if let Some(i) = self.state.sessions.get(&id).filter(|i| i.deleting) {
                     self.state.notify(t!("app.switch_deleting", name = crate::sessions::label(i)));
-                    if !cur.is_empty() {
+                    if entering {
+                        self.enter_without(&id, focus).await;
+                    } else if !cur.is_empty() {
                         self.state.tab.show_session(&cur);
                     }
                     return Flow::Continue;
                 }
                 if let Err(e) = self.attach_as(&id, Attach::Keep(focus)).await {
-                    // 붙지 못했다: 탭은 지금 세션으로 되돌린다
-                    if !cur.is_empty() {
+                    self.state.error(t!("app.switch_failed", error = format!("{e:#}")));
+                    if entering {
+                        self.enter_without(&id, focus).await;
+                    } else if !cur.is_empty() {
+                        // 붙지 못했다: 탭은 지금 세션으로 되돌린다
                         self.state.tab.show_session(&cur);
                     }
-                    self.state.error(t!("app.switch_failed", error = format!("{e:#}")));
                 }
             }
             Effect::BoardAdd { kind, text, detail, seq, cb } => {
@@ -1943,6 +1954,20 @@ impl App {
         self.state.check_pending_hit(sub.last_seq);
         self.load_board().await;
         Ok(())
+    }
+
+    /// 탭에 들어가며 그 탭의 세션 `id`에 붙지 못했다: 이 탭 목록에서 그 세션을 빼고 남은 세션(없으면 welcome)으로. 그것도 안 되면 이 탭을
+    /// welcome으로
+    async fn enter_without(&mut self, id: &str, focus: Option<WinName>) {
+        self.state.tab.drop_session(id);
+        let next = self.state.tab.session.clone();
+        let old = self.state.session_id.clone();
+        let r = if next.is_empty() { self.leave_to_welcome(old, Attach::Keep(focus)).await } else { self.attach_as(&next, Attach::Keep(focus)).await };
+        if r.is_err() {
+            self.state.tab.reset();
+            let old = self.state.session_id.clone();
+            let _ = self.leave_to_welcome(old, Attach::Keep(None)).await;
+        }
     }
 
     /// 세션을 떠나 welcome 상태로: 구독을 끊고 세션과 상관없는 것만 가져간다 (`attach_as`의 빈 id)

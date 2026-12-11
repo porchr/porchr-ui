@@ -234,8 +234,10 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 | `flow.edit_report` | `flow_id`, `index` | 그 단계 보고 파일을 `$EDITOR`로 |
 | `flow.end` | `flow_id`, `reopen` (참·거짓, 없어도 된다) | 흐름을 끝낸다 (코어 `flow.end`: 에이전트는 더 넘기지 않고, 사용자는 넘길 수 있고 넘기면 다시 열린다). `reopen = true`면 다시 연다. 바뀐 흐름은 `on_ui("flows")`로 온다 |
 | `input.set` | `text` | 입력창 글을 그 글로 바꾼다 (보낸 글 찾기 창에서 고른 글). 보내지 않는다. 실행 취소 한 번으로 그 앞 글 (앞·뒤 보낸 글을 불러오는 중이었으면 쓰던 글로 돌아온 뒤에 바꾼다). 입력창을 켜고 포커스를 입력창으로 옮긴다 (`editor.open`으로 고친 글과 같다) |
-| `canvas.open` | `path`, `where?` | Markdown 파일을 canvas buffer로 연다 (`~/`·절대 경로·지금 세션 폴더에서 상대 경로). `where`: `"auto"`(기본: 지금 window가 canvas·welcome이면 그 window에, 대화를 보이면 오른쪽에 나눠서) · `"here"` · `"right"` · `"below"`. 나눠 열면 포커스는 새 window. 파일이 아니면 알리기만 |
+| `canvas.open` | `path`, `where?` | Markdown 파일을 canvas buffer로 연다 (`~/`·절대 경로·지금 세션 폴더에서 상대 경로). `where`: `"auto"`(기본: 지금 window가 canvas·welcome이면 그 window에, 대화를 보이면 오른쪽에 나눠서) · `"here"` · `"right"` · `"below"` · `"tab"`(새 탭에: 지금 탭 바로 뒤, 그 탭은 세션이 없다). 나눠 열거나 새 탭이면 포커스는 그 canvas window. 파일이 아니면 알리기만 |
 | `buffer.select` | `index` | 이 탭 buffer 목록의 `index`째(1부터)를 지금 window에 (`porchr.tabs()`) |
+| `tab.new` | `session?` | 새 탭 (지금 탭 바로 뒤)에 그 세션을 (세션 트리 `t`·세션 고르기 창 `Ctrl+T`). `session`이 없으면 welcome (인자 없는 `tab.new`와 같다). 모르는 세션은 오류, 지우는 중인 세션은 알리기만 |
+| `tab.select` | `index` | `index`째(1부터) 탭으로 (`porchr.tabs()`의 차례). 없는 번호면 알리기만 |
 | `session.spec.set` | `id?`, `model?`, `effort?`, `permission_mode?` | 세션(기본 보는 세션)의 모델·effort·권한 모드를 바꾼다. 준 칸만 바꾼다. 값은 에이전트 CLI가 받는 이름이다 (모델은 `porchr.models()`의 `value`). 코어의 답 `{ spec, delivery, reported, permission_mode }`: `spec`은 바꾼 뒤의 `porchr.status().spec` 모양(`model_name` 빼고), `delivery`는 모델·effort가 에이전트에 가는 때 (`"now"` 쉬던 에이전트에 바로, `"turn_end"` 도는 턴이 끝나면 다음 질문보다 먼저, `"next_launch"` 에이전트가 떠 있지 않아 다음에 띄울 때 실행 인자로. 모델·effort를 바꾸지 않았으면 nil), `reported`는 바로 보냈을 때 에이전트가 알린 `{ model, effort, permission_mode }`, `permission_mode`는 바꾼 권한 모드. 거절하면(그 모델이 받지 않는 effort, 쉬던 에이전트가 거절한 값: 그 CLI의 글, 에이전트의 답이 없음, 바꾸기를 모르는 에이전트·옛 코어) porchr-ui가 오류로 알리고 `ok = false`와 그 글. 에이전트의 거절은 대화 창 spec 줄에도 남는다. `"turn_end"`는 코어가 받아 둔 것만 답한다: 턴 끝에 보낸 결과(거절도)는 대화 창 spec 줄로만 보인다 |
 
 이 가운데 몇은 인자 없이 부르면 지금 세션에 하는 보통 엔진 동작이다 (`session.new`, `session.new_sub`, `session.delete`, `session.fork`).
@@ -248,7 +250,7 @@ porchr-ui는 이 이름을 알지만 하지는 않는다. 화면 플러그인이
 - `keymap.list`, `keymap.window`, `notify.history`, `theme.pick`, `flow.view`, `session.info`, `usage.view` (목록 창)
 - `session.pick`, `session.rename`, `search.sessions`, `session.new_folder`, `session.adopt`, `search.history`, `session.spec` (고르기 창. `search.history`는 보낸 글 찾기 창, `session.spec`은 모델·effort·권한 모드 창)
 - `image.view` (질문 그림 갤러리, 아래)
-- `canvas.pick` (canvas 고르기 창: 고른 파일을 `canvas.open`으로), `buffer.pick` (이 탭 buffer 고르기 창: `buffer.select`로)
+- `canvas.pick` (canvas 고르기 창: 고른 파일을 `canvas.open`으로), `buffer.pick` (이 탭 buffer 고르기 창: `buffer.select`로). porchr-code의 두 고르기 창과 세션 고르기 창은 `Ctrl+T`로 새 탭에 연다 (`canvas.open{ where = "tab" }`·`tab.new{ session }`)
 
 porchr-ui가 직접 부르는 것이 셋 있다 (그리고 window 나누기의 `canvas.pick{ where }`·`tree.close`·`board.close`, 아래): 엔진 동작 `search.sessions_word`가 부르는 `search.sessions{ text? }`(커서 낱말이나 고른 글), 보드 항목을 보일 때 부르는 `board.show{ id, focus? }` (보드 항목인 찾기 결과로 갈 때, `board.copy` 뒤), 대화 창 질문 밑 그림 줄(`[Image #2] 8×4 png`, 아래 "대화")이나 질문 그림 상자를 끌지 않고 한 번 누르거나(뗄 때) 그 줄에서 `block.toggle`(Enter)일 때 부르는 `image.view{ seq, session, index, images }`. `image.view`의 Enter는 글자 커서가 그 그림 줄에 있을 때, 글자 커서가 없는 블록 단위 대화 창(모드 없는 조작)이면 그림이 붙은 질문 블록을 고르고 Enter (첫 그림). 인자: `seq`·`session`은 그 질문 블록의 첫 seq와 세션, `index`는 누른 그림(1부터, 상자를 눌렀으면 1), `images`는 그 질문의 그림 모두 `{ name, uri, path, mime, width, height, missing }` (`path`는 `file://` 주소면 그 경로, `width`·`height`는 픽셀이고 모르면 nil, `missing`은 받을 때 파일이 없었다). 그림을 크게 보이는 것은 플러그인 몫이다 (porchr-code `transcript`의 갤러리 창). 이 동작들을 등록한 플러그인이 없으면 다른 화면 플러그인 동작처럼 알리기만 한다: `image.view`는 그 그림 파일 경로를 알린다. 사용자 키·마우스가 일으킨 것은 그 키 안에서 부르므로 그것이 연 창이 포커스를 받는다.
 
@@ -272,7 +274,8 @@ porchr가 맡는 슬래시 명령. 입력창에서 보낸 글이 `/이름`(또�
 
 - **입력창 글** (글을 받는 모드): `prompt.submit`, `input.newline`, `input.clear`, `input.backspace`, `input.delete_word`, `input.delete`, `input.left`, `input.right`, `input.home`, `input.end`, `input.up`, `input.down`, `input.history_prev`, `input.history_next` (앞·뒤 보낸 글: 이 세션에서 보낸 글 다음 같은 폴더의 다른 세션 글, 새 것부터 100개. 처음 앞 글로 갈 때 코어에 목록을 묻고 쓰던 글과 커서를 따로 둔다. 가장 새 글에서 뒤로 가면 쓰던 글로 돌아온다. 불러온 글을 고친 것은 쓰던 글로 돌아오거나 보낼 때까지 그 자리에 남고, 기록은 바뀌지 않는다. 불러온 글로는 자동완성 메뉴가 뜨지 않는다. 보내지 않은 글은 기록에 들지 않는다), `input.paste_image` (클립보드 그림 붙이기, 아래)
 - **입력창 그림:** 붙여 넣은 글이 그림 파일 경로뿐이면(PNG·JPEG·GIF·WebP, 절대 경로·`~/`·`file://`·세션 폴더에서 상대 경로. 터미널에 파일을 끌어 놓을 때처럼 `\ ` 막음과 따옴표를 푼다, 여러 경로는 빈칸으로) 글 대신 그 파일을 붙인다. `input.paste_image`는 클립보드 그림을 붙인다: macOS는 `osascript`로 복사한 파일들(`NSPasteboard`의 파일 주소: Finder에서 여러 파일을 복사했으면 파일마다, 하나라도 그림이 아니면 아무것도 붙이지 않고 알린다)을 먼저, 없으면 그림(`«class PNGf»`, 화면 갈무리 등), Linux는 `wl-paste`(Wayland)나 `xclip`. 뒤에서 읽고 클립보드를 바꾸지 않는다, SSH로 붙었으면 읽지 않는다. 터미널이 붙여넣기 이벤트(kitty clipboard protocol, OSC 5522)를 하면 Cmd+V로도 붙는다: 엔진이 클립보드에 있는 형식을 받아 터미널에서 읽는다. 글은 터미널 붙여넣기 글과 같은 길로 가고(포커스 창의 글 받는 줄, 그 `on_paste`도), Finder에서 복사한 파일은 모두 그림 파일이면 파일마다, 글 없이 그림만 있으면(화면 갈무리) 그 그림을 입력창에 붙인다 (README "질문에 그림"). 그림을 붙이면 커서 자리에 자리 글 `[Image #N]` (N은 그 입력창에서 1부터, 보내면 다시 1). 보내면 글은 친 그대로(자리 글까지) 가고, 그 뒤에 글에 자리 글이 남은 그림만 글에 처음 나온 차례로 간다: 자리 글을 지우면 그 그림은 빠지고 되돌리면 다시 간다. 바이트는 읽은 그대로 (줄이거나 다시 인코딩하지 않는다), 그림 하나 32 MiB까지. 붙이지 못한 경로(못 읽음·너무 큼·그림 아님)는 알리고 글로 붙인다
-- **window·buffer** ([window 나누기·buffer 목록](#window-나누기buffer-목록)): `buffer.next`, `buffer.prev` (이 탭 목록의 다음·앞을 지금 window에), `buffer.other` (이 window의 바로 전 buffer), `buffer.move_next`, `buffer.move_prev` (지금 buffer의 목록 차례), `buffer.close` (목록에서 빼기: 세션은 지우지 않는다), `buffer.close_others`, `buffer.close_left`, `buffer.close_right`, `window.split` (아래로), `window.vsplit` (오른쪽으로), `window.close`, `window.only` (지금 window만, 화면 플러그인 동작 `tree.close`·`board.close`도 부른다), `window.next`, `window.prev`, `window.wider`, `window.narrower`, `window.taller`, `window.shorter` (숫자 접두는 칸 수), `window.equal`, `window.maximize` (크게 ↔ 되돌리기), `open.file` (커서의 파일을 canvas로: `canvas.open`의 `"auto"` 자리, nvim `gf`), `open.file_split` (아래로 나눠서, nvim `<C-w>f`)
+- **window·buffer** ([window 나누기·buffer 목록](#window-나누기buffer-목록)): `buffer.next`, `buffer.prev` (이 탭 목록의 다음·앞을 지금 window에), `buffer.other` (이 window의 바로 전 buffer), `buffer.move_next`, `buffer.move_prev` (지금 buffer의 목록 차례), `buffer.close` (목록에서 빼기: 세션은 지우지 않는다), `buffer.close_others`, `buffer.close_left`, `buffer.close_right`, `window.split` (아래로), `window.vsplit` (오른쪽으로), `window.close`, `window.only` (지금 window만, 화면 플러그인 동작 `tree.close`·`board.close`도 부른다), `window.next`, `window.prev`, `window.wider`, `window.narrower`, `window.taller`, `window.shorter` (숫자 접두는 칸 수), `window.equal`, `window.maximize` (크게 ↔ 되돌리기), `open.file` (커서의 파일을 canvas로: `canvas.open`의 `"auto"` 자리, nvim `gf`), `open.file_split` (아래로 나눠서, nvim `<C-w>f`), `open.file_tab` (새 탭에, nvim `<C-w>gf`)
+- **탭** ([window 나누기·buffer 목록](#window-나누기buffer-목록)의 탭): `tab.new` (새 탭: welcome, 지금 탭 바로 뒤), `tab.next` (다음 탭, 돈다. 숫자 접두는 그 번호의 탭: vim `{count}gt`), `tab.prev` (앞 탭, 숫자 접두만큼 앞: `{count}gT`), `tab.first`, `tab.last`, `tab.close` (지금 탭 닫기: 오른쪽 탭으로, 마지막 탭이면 왼쪽. 탭이 하나면 welcome), `tab.only` (다른 탭 모두 닫기. 세션은 지우지 않는다)
 - **창:** `focus.next`, `focus.prev`, `focus.input`, `window.left`, `window.down`, `window.up`, `window.right` (화면 위 자리로: window·세션 트리·입력창, 가장자리면 tmux `select-pane`), `input.toggle`, `input.open`, `win.cursor_down`, `win.cursor_up`, `win.cursor_first`, `win.cursor_last`, `win.cursor_half_down`, `win.cursor_half_up` (포커스가 있는 Lua 창의 엔진 커서, 숫자 접두를 센다)
 - **대화 창:** `block.next`, `block.prev`, `block.first`, `block.last`, `block.page_up`, `block.page_down`, `block.toggle`, `block.full`, `block.close`, `block.open`, `block.close_all`, `block.toggle_all`, `block.open_every`, `block.close_every`, `block.next_fold`, `block.prev_fold`, `block.fold_start`, `block.fold_end`, `block.reveal`, `block.yank`(블록 원문), `transcript.toggle_tools`, `turn.next`, `turn.prev`
 - **답:** `ask.focus`, `ask.leave`(답 창에 오기 전 창으로), `permission.allow`, `permission.deny`
@@ -349,6 +352,7 @@ vim 동작은 nvim을 따르고 nvim과 맞대어 시험한다 (`tests/vim/cases
 | `keys_first` | 이 창의 키맵을 숫자 접두·연산자보다 먼저 보지만 묶지 않은 키는 다음 차례로 |
 | `tab` | Tab 차례 (입력창 1, 답 창 2, 대화 창 3). `false`면 뺀다 |
 | `content_height` | `"content"`가 셀 줄 수 (기본: 버퍼 줄 수). `false`면 지운다 |
+| `tab_local` | `true`면 연 탭에 속한다: 세션 트리처럼 탭마다 따로 여닫는 창 (아래 "window 나누기·buffer 목록"의 탭). 기본 `false`: 모든 탭에 보인다 (머리줄·답 창처럼 탭 아래 부품은 그 탭의 지금 세션을 따른다) |
 | `prompt` | 글 받는 줄: `{ text, prefix, row, multiline, wrap, body_hl, ellipsis, on_change, on_submit, on_paste }` (아래) |
 | `on_click` | `function(ev)`: 그 창의 마우스 이벤트 중 조각의 `click`이 받지 않은 것 (11장) |
 
@@ -400,17 +404,22 @@ vim 동작은 nvim을 따르고 nvim과 맞대어 시험한다 (`tests/vim/cases
 - **window:** buffer 하나를 보인다. 종류가 없다 (종류는 buffer가 갖는다). 이름은 보이는 buffer로 정한다: session buffer면 `"transcript"`, canvas buffer면 `"canvas.<번호>"` (번호는 그 window의 것, 다른 canvas로 바뀌어도 같다). 그래서 window가 대화 ↔ canvas로 바뀌면 이름도 바뀐다 (포커스도 따라간다). Lua 창은 `canvas.<번호>` 이름을 쓸 수 없다
 - **한 탭에서 session buffer를 보이는 window는 하나까지다.** 다른 window가 세션 A를 보이는데 세션 B로 가면 A를 보이던 window가 B로 바뀌고 포커스가 그리 간다. 그런 window가 없으면 지금 window가 B를 보인다
 - **탭의 지금 세션:** 그 탭에서 마지막으로 보인 session buffer (목록에 있는 동안). 보이는 window가 없어도 입력창은 그리로 보낸다 (`porchr.state().session_id`). 없으면 **welcome 상태**다
-- **welcome:** 탭에 지금 세션이 없는 상태. porchr-ui를 세션 없이 켰을 때(새 세션을 만들지 않는다), 목록의 마지막 세션을 뺐을 때, 마지막 window를 닫았을 때, 보던 세션이 지워지고 이 탭 목록에 다른 세션이 없을 때. 보일 것이 없는 window는 **welcome buffer**(목록에 들지 않는다, 종류 이름 `welcome`)를 보인다: 대화 자리라서 이름은 `"transcript"`이고, 글은 꾸미기 고리 `welcome`(아래 "대화 창 꾸미기 고리", 없으면 porchr-ui 기본 글)이다. 세션을 열면 welcome window가 그 세션이 되고, canvas를 열면(`"auto"`) 그 window에. 입력창은 그대로이고 첫 글을 보내면 porchr-ui를 띄운 폴더(`launch_cwd`)에 새 세션을 만들어 보낸다 (쓰던 글·그림이 같이 간다). welcome 상태에서 `porchr.state()`·`porchr.status()`의 `session_id`, `porchr.tabs()`의 `session_id`, `on_ui("session")`의 `to`는 nil이고 `cwd`는 띄운 폴더다. 지금 세션에 하는 동작(`session.delete`·`session.fork`·`agent.cancel`·`permission_mode.next`·`flow.handoff` …)은 알리기만 한다
+- **welcome:** 탭에 지금 세션이 없는 상태. porchr-ui를 세션 없이 켰을 때(새 세션을 만들지 않는다), 새 탭, 목록의 마지막 세션을 뺐을 때, 마지막 탭의 마지막 window를 닫았을 때, 보던 세션이 지워지고 이 탭 목록에 다른 세션이 없을 때. 보일 것이 없는 window는 **welcome buffer**(목록에 들지 않는다, 종류 이름 `welcome`)를 보인다: 대화 자리라서 이름은 `"transcript"`이고, 글은 꾸미기 고리 `welcome`(아래 "대화 창 꾸미기 고리", 없으면 porchr-ui 기본 글)이다. 세션을 열면 welcome window가 그 세션이 되고, canvas를 열면(`"auto"`) 그 window에. 입력창은 그대로이고 첫 글을 보내면 porchr-ui를 띄운 폴더(`launch_cwd`)에 새 세션을 만들어 보낸다 (쓰던 글·그림이 같이 간다). welcome 상태에서 `porchr.state()`·`porchr.status()`의 `session_id`, `porchr.tabs()`의 `session_id`, `on_ui("session")`의 `to`는 nil이고 `cwd`는 띄운 폴더다. 지금 세션에 하는 동작(`session.delete`·`session.fork`·`agent.cancel`·`permission_mode.next`·`flow.handoff` …)은 알리기만 한다
 - **canvas window:** 대화 창과 같은 길로 그린다 (Markdown, 본문 버퍼의 글자 커서·`/` 찾기·고르기·복사·링크·`gx`·마우스). window마다 커서·스크롤이 따로다. `gx`의 상대 경로는 그 파일의 폴더에서. 마크·뛰기 목록은 세션의 대화 것이라 canvas에는 없다. 블록 동작(`block.*`·접기·`turn.*`)은 대화 창에서만. 틀 없이 왼쪽 여백 한 칸
 - window 사이는 한 칸 줄 (`│`·`─`, 이름표 `WinBorderNC`). 크게 보기(`window.maximize`)는 지금 window만 buffer 자리 전체에 (다른 window가 보이는 buffer가 바뀌면 그만둔다)
-- 목록에서 뺀 buffer를 보이던 window는 그 window의 바로 전 buffer로, 없으면 보이지 않던 지금 세션, 그것도 안 되면 그 window를 닫는다 (마지막 window면 welcome). 지금 세션을 빼면 보인 차례로 그 앞 세션이 지금 세션, 목록에 세션이 없으면 welcome 상태. 탭의 마지막 window를 닫으면(`window.close`) 탭이 welcome으로 (buffer 목록도 비운다: 새 탭과 같다). porchr-ui를 나가는 것은 `quit`
+- 목록에서 뺀 buffer를 보이던 window는 그 window의 바로 전 buffer로, 없으면 보이지 않던 지금 세션, 그것도 안 되면 그 window를 닫는다 (마지막 window면 welcome). 지금 세션을 빼면 보인 차례로 그 앞 세션이 지금 세션, 목록에 세션이 없으면 welcome 상태. 탭의 마지막 window를 닫으면(`window.close`) 다른 탭이 있으면 그 탭을 닫고, 마지막 탭이면 탭이 welcome으로 (buffer 목록도 비운다: 새 탭과 같다). porchr-ui를 나가는 것은 `quit`
 - 보던 세션이 지워지면(다른 UI·`porchr rm`이 지워도) 이 탭 목록에서 가장 최근에 보인 세션으로, 그다음 목록의 다른 세션 차례로 (`buffer_subs`가 넣은 sub), 없으면 welcome
 - 글 속 경로 (`open.file`·`open.file_split`): 커서 아래 경로(링크면 그 주소, `file://`도, 끝의 `:줄`·`:줄:칸`·`#조각`은 뗀다) → 커서가 있는(글자 커서가 없으면 고른) 도구 블록이 쓴 파일(Write·Edit의 `file_path`, 바꾼 내용의 경로) → nvim `gf`처럼 커서 뒤 같은 줄의 있는 파일. 상대 경로는 세션 폴더에서, canvas window면 그 파일의 폴더에서 (canvas는 상대 링크를 `글 (경로)`로 그려서 글 위에서도). `.md`가 아니면·없는 파일·경로가 없으면 알리기만
 - 대화로 뛰는 동작(세션 찾기 결과·`tasks.jump`·보드 항목의 원래 메시지)은 대화를 보이는 window가 없으면 지금 window에 대화를 보인다
 - 대화 window를 나누면(`window.split`·`window.vsplit`) 엔진이 화면 플러그인 동작 `canvas.pick`을 `{ where = "right" | "below" }`와 함께 부른다 (고른 것을 그쪽에: 대화를 보이는 window는 하나라서). canvas window를 나누면 같은 canvas를
+- **탭:** window 나눔과 그 배치·buffer 목록·지금 세션·포커스를 탭마다 따로 갖는다. 새 탭(`tab.new`)은 welcome이고 지금 탭 바로 뒤에 (vim `:tabnew`), 탭을 닫으면(`tab.close`) 오른쪽 탭으로 가고 마지막 탭이면 왼쪽으로 (vim과 같다). 탭의 마지막 window를 닫으면(`window.close`) 다른 탭이 있으면 그 탭을 닫고, 마지막 탭이면 위처럼 welcome. 마지막 탭의 `tab.close`도 welcome. 탭을 닫아도 세션은 지우지 않는다
+- 다른 세션을 보이는 탭으로 가면 porchr-ui가 그 세션에 붙는다 (`on_ui("session")`), 지금 세션이 없는 탭이면 welcome 상태. 포커스는 그 탭에 있던 창으로 (그 창이 없으면 그 탭의 지금 window). 코어와 끊겨 있으면 다른 세션의 탭으로 가지 않고 알린다
+- **`tab_local = true`로 연 Lua 창은 연 탭에 속한다** (porchr-code의 세션 트리·맥락 보드): 다른 탭에 있는 동안은 없는 것처럼 (이름으로도 번호로도 찾지 못한다, 그리지 않는다) 치워 두고, 그 탭으로 돌아오면 같은 번호로 되살린다. 닫은 탭의 창은 버린다. 그래서 탭마다 같은 이름의 창을 따로 열 수 있다 (porchr-code 세션 트리는 탭마다 열림·커서·접힘·보기 범위가 따로). 화면 플러그인은 `on_ui("tabs")`에서 지금 탭(`porchr.tabs()`의 `current`, 그 `id`)을 보고 자기 상태를 탭마다 둔다. 다른 Lua 창(머리줄·진행 줄·답 창·buffer 줄·떠 있는 창 …)은 모든 탭에 그대로다
+- window 번호는 탭들이 같이 센다 (`canvas.<번호>`가 탭 사이에 겹치지 않는다). 다른 탭의 canvas window도 커서·스크롤을 지키고, 파일이 바뀌면 다시 읽는다
+- 지운 세션은 모든 탭의 목록에서 빠진다 (그 탭의 지금 세션이었으면 그 탭은 위 규칙대로 다른 세션이나 welcome). `buffer_subs`는 부모 세션이 목록에 있는 모든 탭에 넣는다
 - 배치는 porchr-ui를 닫으면 사라진다
 
-읽기는 `porchr.tabs()`, 바뀌면 `on_ui("tabs")`.
+읽기는 `porchr.tabs()`, 바뀌면 `on_ui("tabs")` (탭을 바꾸면 같은 고리의 `on_ui("session")`·`on_ui("focus")`보다 먼저 온다).
 
 ## 이름표·테마·아이콘 세트
 
@@ -603,7 +612,7 @@ UI 쪽이 바뀌면 부른다. 모르는 종류는 오류다. 고리마다 그�
 | `session` | 처음과 보는 세션이 바뀔 때 | `from`(처음과 welcome 상태에서 올 때는 nil), `to` (welcome 상태로 가면 nil) |
 | `win` | Lua 창이 열리거나 글 칸 크기가 바뀔 때, 엔진 창(`input`, `transcript`, `permission`)의 자리 크기가 바뀔 때 | `name`, `width`, `height`, `engine` (엔진 창: 틀까지의 크기, 숨으면 0) |
 | `mode` | 모드나 그 보이는 이름이 바뀔 때 | `from`, `to`, `input`, `label`, `once` (INSERT Ctrl+o) |
-| `focus` | 포커스가 옮을 때 | `from`, `to`, `to_modal`, `from_modal` |
+| `focus` | 포커스가 옮을 때 | `from`, `to`, `to_modal`, `from_modal`, `tab_changed` (탭을 바꾸며 옮겼다: `from`은 앞 탭의 창이고, 그 탭에 속한 `tab_local` 창이면 지금은 치워 두었다) |
 | `keys` | 누르는 중인 키(showcmd)나 which-key 데이터가 바뀔 때, 처음 한 번 | `showcmd` (`"d2"`나 nil), `pending` (= `porchr.keys.pending()`) |
 | `cursor` | Lua 창의 커서 줄이 바뀔 때 | `win`, `row` |
 | `scroll` | Lua 창의 맨 위 줄이 바뀔 때 (처음 열 때는 아니다) | `win`, `top` |
@@ -613,7 +622,7 @@ UI 쪽이 바뀌면 부른다. 모르는 종류는 오류다. 고리마다 그�
 | `agents` | `porchr.agents()`가 바뀔 때 | |
 | `search` | 마지막 `/` 찾기 결과가 바뀔 때 (`state().search`) | |
 | `flows` | `porchr.flows()`가 바뀔 때 | |
-| `tabs` | `porchr.tabs()`가 바뀔 때 (buffer 목록·지금 window·window 나눔) | |
+| `tabs` | `porchr.tabs()`가 바뀔 때 (탭·buffer 목록·지금 window·window 나눔). 같은 고리의 `session`·`focus`보다 먼저 온다 (탭을 바꾸면 그 탭의 상태로 먼저 바꾸게) | |
 | `asks` | 기다리는 요청·보는 세션·흐름 문의 보고 파일 글이 바뀔 때 | |
 | `completion` | 자동완성 메뉴가 열리고 닫히고 바뀔 때 (설명 창을 보일 때가 될 때도) | |
 | `cmdline` | 찾기 줄이 열리고 닫히고 바뀔 때 | |
@@ -641,7 +650,7 @@ UI의 사본:
 | `visual` | `"char"` · `"line"` · `"block"`이나 nil |
 | `operator` | 기다리는 연산자 (`"op.delete"`)나 nil |
 | `session_id`, `session_title`, `cwd`, `launch_cwd` | 보는 세션(탭의 지금 세션: 그 대화를 보이는 window가 없어도, welcome 상태면 nil), 그 이름, 그 폴더(welcome이면 띄운 폴더), porchr-ui를 띄운 폴더 (`--cwd`) |
-| `tab`, `window` | 지금 탭 번호 (1부터, 탭은 아직 하나), 지금 window 이름 (`"transcript"`·`"canvas.<번호>"`: 포커스가 입력창·트리에 있어도 마지막으로 있던 window) |
+| `tab`, `tab_id`, `window` | 지금 탭의 차례 번호 (1부터), 그 탭 번호 (`porchr.tabs()`의 `id`: 닫거나 옮겨도 바뀌지 않는다), 지금 window 이름 (`"transcript"`·`"canvas.<번호>"`: 포커스가 입력창·트리에 있어도 마지막으로 있던 window) |
 | `session_state`, `in_turn`, `connected` | 세션 상태 이름, 턴 중인가, 코어에 붙어 있나 |
 | `model`, `login`, `agent_version`, `effort`, `context` | 알린 그대로 (context 0~1) |
 | `permission_mode` | 에이전트가 알린 모드, 없으면 porchr가 넘기는 모드 |
@@ -689,7 +698,7 @@ UI의 사본:
 | `porchr.board()` | 보는 세션의 보드 항목 `{ id, kind, text, detail, done, seq, seq_session }` (`kind`는 `decision`·`question`·`todo`·`note`나 사용자 칸 이름. `seq_session`이 있으면 `seq`는 그 세션의 것) |
 | `porchr.board_sections()` | `{ kind, title, desc, source = "builtin"·"config"·"session" }`: 기본 넷 → 설정 칸 → 세션 칸 |
 | `porchr.commands()` | 슬래시 명령 `{ name, description, hint, aliases, skill }` |
-| `porchr.tabs()` | 탭마다 `{ index, current, session_id, session_shown, welcome_shown, buffers, buffer, window, windows, layout, zoom }` (`session_id`는 welcome 상태면 nil, `welcome_shown`은 welcome window가 보이나): `buffers`는 목록 차례 `{ kind = "session", id, name }` · `{ kind = "canvas", path, name }` (`name`은 세션 이름·파일 이름), `buffer`는 지금 window가 보이는 buffer의 차례 (1부터), `session_shown`은 지금 세션을 보이는 window가 있나, `windows`는 나눔 차례 `{ name, kind, buffer, shown, current }` (`kind`는 `session`·`canvas`·`welcome`, welcome window의 `buffer`는 nil, `shown`: 크게 보기로 숨지 않았다), `layout`은 나눔 나무 `{ dir = "row" \| "col", children }` · `{ win }`, `zoom`은 크게 보는 window 이름이나 nil |
+| `porchr.tabs()` | 탭 차례대로 `{ index, id, current, session_id, session_shown, welcome_shown, buffers, buffer, window, windows, layout, zoom }` (`index`는 차례 번호, `id`는 탭 번호: 한 porchr-ui 안에서 다시 쓰지 않는다, `current`는 지금 탭, `session_id`는 그 탭의 지금 세션이고 welcome 상태면 nil, `welcome_shown`은 welcome window가 보이나. 다른 탭의 `window`·`buffer`는 그 탭에서 마지막으로 있던 window): `buffers`는 목록 차례 `{ kind = "session", id, name }` · `{ kind = "canvas", path, name }` (`name`은 세션 이름·파일 이름), `buffer`는 지금 window가 보이는 buffer의 차례 (1부터), `session_shown`은 지금 세션을 보이는 window가 있나, `windows`는 나눔 차례 `{ name, kind, buffer, shown, current }` (`kind`는 `session`·`canvas`·`welcome`, welcome window의 `buffer`는 nil, `shown`: 크게 보기로 숨지 않았다), `layout`은 나눔 나무 `{ dir = "row" \| "col", children }` · `{ win }`, `zoom`은 크게 보는 window 이름이나 nil |
 | `porchr.flows()` | `{ {flow_id, cwd, created_ts, ended_ts (사용자가 흐름을 끝낸 시각, 아니면 nil), steps = { {index, name, session_id, earlier_session_ids, started_ts, report_path, handoff = { state = "awaiting"·"approved"·"done"·"unknown", by = "agent"·"user"·"unknown", edited, next_step } } } } }` |
 | `porchr.flow.report(flow_id, index)` | 그 단계 보고 파일의 지금 글. 보고 파일이 없으면 nil, 읽지 못하면 nil과 까닭 |
 | `porchr.models()` | 보는 세션의 에이전트 CLI가 고를 수 있다고 알린 모델, 그 CLI의 차례: `{ value, display_name, description, resolved_model, supports_effort, effort_levels }` (`value`는 `session.spec.set`의 `model`로 넘기는 이름, `effort_levels`는 그 모델이 받는 effort. 값은 알린 그대로, 에이전트가 아직 알리지 않았으면 빈 목록) |

@@ -116,6 +116,7 @@ impl T {
                     "Right" => KeyEvent::new(KeyCode::Right, KeyModifiers::NONE),
                     "Del" => KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE),
                     "S-Tab" => KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT),
+                    "Tab" => KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
                     t if t.starts_with("C-") => KeyEvent::new(KeyCode::Char(t.chars().nth(2).unwrap()), KeyModifiers::CONTROL),
                     t if t.starts_with("A-") => KeyEvent::new(KeyCode::Char(t.chars().nth(2).unwrap()), KeyModifiers::ALT),
                     t => panic!("모르는 키 {t}"),
@@ -211,7 +212,7 @@ fn nvim_counts_arrows_folders_and_help() {
     let (title, rows) = super::code_lists_tests::list_window(&t.h).expect("? 도움말 (화면 묶음 pickers의 목록 창)");
     assert_eq!(title, " 트리 키 ");
     let keys: Vec<&str> = rows.iter().map(|r| r[0].as_str()).collect();
-    assert_eq!(keys, ["Ctrl+d", "Ctrl+u", "Enter", "h", "l", "za", "H", "M", "a", "s", "A", "y", "r", "e", "c", "Alt+j", "Alt+k", "d", "V", "Esc", "q", "?"], "{rows:?}");
+    assert_eq!(keys, ["Ctrl+d", "Ctrl+u", "Enter", "t", "h", "l", "za", "H", "M", "a", "s", "A", "y", "r", "e", "c", "Alt+j", "Alt+k", "d", "V", "Esc", "q", "?"], "{rows:?}");
     t.press("<Esc>");
     assert!(super::code_lists_tests::list_window(&t.h).is_none());
     // 트리에 있으면 트리 전용 키가 먼저 (바닥 안내)
@@ -260,6 +261,74 @@ fn nvim_fold_half_page_and_scope() {
     t.ht = 30;
     t.press("H");
     assert_eq!(t.rows().len(), 3, "H로 다시 아래만");
+}
+
+/// 탭마다 트리 (porchr#46): 열림·보기 범위·커서는 탭마다 따로, t는 커서 줄 세션을 새 탭에 (그 탭의 트리는 닫혀 있다), 닫은 탭의 트리는
+/// 버린다. buffer 줄 오른쪽에 탭 번호
+#[test]
+fn tree_per_tab_and_t_opens_a_new_tab() {
+    let mut st = state();
+    st.launch_cwd = Some("/w/a".into());
+    let mut t = T::new(true, None, st);
+    t.press("<Space>e");
+    t.press("H");
+    assert_eq!(t.rows().len(), 6, "첫 탭: 모든 세션");
+    t.press("G");
+    assert_eq!(t.cursor(), "b1");
+    // 지금 세션 줄(s)에서 t: 새 탭에 (같은 세션이라 붙지 않는다)
+    t.press("gg");
+    while t.cursor() != "s" {
+        t.press("j");
+    }
+    assert!(t.press("t").is_empty());
+    assert_eq!((t.st.tabs.count(), t.st.tab_index()), (2, 2));
+    assert!(!t.open(), "새 탭의 트리는 닫혀 있다");
+    // 탭 아래 부품(머리줄·바닥 줄 …)과 buffer 줄은 모든 탭에 (tab_local이 아닌 Lua 창)
+    for name in ["header", "footer", "bufferline"] {
+        assert!(t.st.panels.borrow().win(WinName::intern(name)).is_some(), "새 탭에도 {name}");
+    }
+    let top = t.frame();
+    let first = top.lines().next().unwrap_or_default();
+    assert!(first.trim_end().ends_with(" 1  2"), "buffer 줄 오른쪽에 탭 번호: {first:?}");
+    // 새 탭의 트리는 새 상태 (옵션의 보기 범위: 띄운 폴더 아래)
+    t.press("<Space>e");
+    assert_eq!(keys_of(&t.rows()), ["[/w/a]", "a2", "s"], "둘째 탭: 띄운 폴더 아래");
+    // 첫 탭으로: 그 탭의 트리 (모든 세션, 커서 그대로)
+    t.press("gT");
+    assert_eq!(t.st.tab_index(), 1);
+    assert!(t.open());
+    assert_eq!(t.rows().len(), 6, "첫 탭의 보기 범위 그대로");
+    assert_eq!(t.cursor(), "s");
+    // 다른 탭 닫기: 둘째 탭의 트리는 버린다 (첫 탭 것은 남는다)
+    t.press("<Esc>");
+    t.st.set_focus(WinName::TRANSCRIPT);
+    t.press("<Space><Tab>o");
+    assert_eq!(t.st.tabs.count(), 1);
+    assert!(t.open() && t.rows().len() == 6);
+    let first = t.frame().lines().next().unwrap_or_default().to_string();
+    assert!(!first.trim_end().ends_with(" 1  2"), "탭이 하나면 탭 번호가 없다: {first:?}");
+}
+
+/// 트리에 있던 탭으로 돌아오면 트리에 포커스, 트리에서 나가면 그 탭에서 트리에 들어오기 전 창으로 (다른 탭에서 있던 창이 아니라)
+#[test]
+fn tree_back_stays_per_tab() {
+    let mut st = state();
+    st.launch_cwd = Some("/w/a".into());
+    let mut t = T::new(true, None, st);
+    assert_eq!(t.st.focus, WinName::INPUT);
+    t.press("<Space>e");
+    assert_eq!(t.st.focus, WinName::TREE);
+    // 지금 세션 줄에서 t: 새 탭, 거기서 대화 창으로
+    while t.cursor() != "s" {
+        t.press("j");
+    }
+    t.press("t");
+    t.st.set_focus(WinName::TRANSCRIPT);
+    t.frame();
+    t.press("gT");
+    assert_eq!((t.st.tab_index(), t.st.focus), (1, WinName::TREE), "그 탭에 있던 트리로");
+    t.press("q");
+    assert_eq!(t.st.focus, WinName::INPUT, "트리를 닫으면 그 탭에서 들어오기 전 창 (둘째 탭의 대화 창이 아니다)");
 }
 
 /// y r e c s A <A-j> (옛 y 복사·이름 바꾸기·넓게·자리 옮기기·fork·sub·폴더 고르기 시험)

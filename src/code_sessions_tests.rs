@@ -44,7 +44,7 @@ fn session_picker_orders_marks_and_switches() {
     assert!(row("다른 일") < row("세션 cccccccc-3") && row("세션 cccccccc-3") < row("지금 세션 이름"), "답 대기 → 턴 중 → 최근: {scr}");
     assert!(scr.contains("지금 세션 이름 (지금)") && scr.contains("bbbbbbbb") && !scr.contains("bbbbbbbb · /w"), "지금 세션 표시, id 8자 (폴더는 머리 줄에): {scr}");
     assert!(scr.lines().nth(row("다른 일") - 1).unwrap().contains("│ /w"), "폴더 머리 줄이 묶음 맨 위: {scr}");
-    assert!(scr.contains("↑↓ 고르기 · Enter 바꾸기 · 글자로 거르기 · Esc 닫기"), "{scr}");
+    assert!(scr.contains("↑↓ 고르기 · Enter 바꾸기 · Ctrl+T 새 탭에 · 글자로 거르기 · Esc 닫기"), "{scr}");
     assert_eq!(t.st.shown_cursor(), CursorShape::Bar, "거르는 줄에 막대 커서");
     let e = t.press("<CR>");
     assert_eq!(e, vec![Effect::SwitchSession("bbbbbbbb-2".into())]);
