@@ -54,6 +54,7 @@
 #       창 나누기·canvas buffer·buffer 목록(porchr#46: Space ff canvas 고르기 창·대화 옆 window·buffer 줄·파일이 바뀌면 다시 그리기·H L·Space bd·Space |·<C-w>o·Space Space·Space ,, normal Ctrl+X e·Tab·q)
 #       welcome·글 속 경로(porchr#46: 세션 없이 켜기·첫 글이 띄운 폴더에 새 세션·gf·canvas 안 상대 링크·<C-w>f·.md가 아니면 알림·마지막 세션 빼기와 마지막 window 닫기는 welcome)
 #       탭(porchr#46: 새 탭은 welcome·탭마다 지금 세션과 세션 트리·gt gT·buffer 줄 탭 번호·트리 t·Ctrl+T·<C-w>gf 새 탭·마지막 window를 닫으면 탭 닫기·다른 탭 닫기·normal Ctrl+X + { } 1~9 x)
+#       캔버스(porchr#47: 캔버스 밖 .md는 gf·고르기 창에 없음, 에이전트가 쓴 캔버스 알림 canvas_open notify·Space fc·split below·tab, 보이면 다시 그리기만)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -5097,6 +5098,80 @@ wait_session "$SA" || fail "<C-w>c: 다른 세션의 window를 닫으면 남은 
 has "비비 첫 답" && fail "<C-w>c: 닫은 window의 세션은 보이지 않는다"
 pass "window마다 buffer: H L은 그 window만, 닫으면 남은 window의 세션"
 keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (window마다 buffer)"
+unset PORCHR_FAKE_SCRIPT_DIR
+"$BIN" stop > /dev/null
+
+# --- 캔버스 알림 (porchr#47): 에이전트가 캔버스(세션 main 폴더 .porchr/canvas/ 아래 .md)를 Write·Edit로 쓰면 그 세션을 보는 porchr-ui가
+#     porchr.opt.canvas_open대로 한다. notify(기본)면 알리기만 (여는 키 Space fc와 같이, Space fc는 대화 옆에 연다), split이면
+#     canvas_split 쪽에 나눠서 (포커스는 입력창 그대로, 다시 쓰면 그 window만 다시 그린다), tab이면 맨 끝 새 탭에 두고 알린다 (지금 탭은
+#     그대로). 캔버스 밖의 .md를 써도 아무것도 없다 ---
+export PORCHR_SOCKET="$TMP/core-cvw.sock" PORCHR_STATE_DIR="$TMP/state-cvw"; answered
+printf "$KO" > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+export PORCHR_FAKE_SCRIPT_DIR="$TMP/cvw-script"; mkdir -p "$PORCHR_FAKE_SCRIPT_DIR"
+CVN="$TMP/cvw-n"; CVS="$TMP/cvw-s"; CVT="$TMP/cvw-t"; mkdir -p "$CVN" "$CVS" "$CVT"
+# 각본: <폴더 이름>.<턴>.json. 첫 턴은 캔버스 밖 .md와 캔버스를 쓰고, 둘째 턴은 같은 캔버스를 고친다
+python3 -I - "$PORCHR_FAKE_SCRIPT_DIR" "$CVN" "$CVS" "$CVT" <<'PY'
+import json, os, sys
+out = sys.argv[1]
+for d in sys.argv[2:]:
+    name = os.path.basename(d)
+    plan = os.path.join(d, ".porchr/canvas/f-1/계획.md")
+    first = {"calls": [{"tool": "Write", "input": {"file_path": os.path.join(d, "notes.md"), "content": "# 밖의 문서\n"}},
+                       {"tool": "Write", "input": {"file_path": plan, "content": "# 계획\n\n- 첫 할 일\n"}}], "reply": "계획을 썼다"}
+    second = {"calls": [{"tool": "Edit", "input": {"file_path": plan, "old_string": "- 첫 할 일", "new_string": "- 첫 할 일\n- 고친 할 일"}}], "reply": "계획을 고쳤다"}
+    json.dump(first, open(os.path.join(out, name + ".0.json"), "w"), ensure_ascii=False)
+    json.dump(second, open(os.path.join(out, name + ".1.json"), "w"), ensure_ascii=False)
+PY
+in_win() { screen | sed -n '2,/┌ 입력/p' | grep -v '┌ 입력' | grep -q -- "$1"; }
+CWN="$("$BIN" new --cwd "$CVN")"
+ui "$CWN" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (캔버스 알림)"
+keys i; text "계획을 캔버스에 써 줘"; keys Enter
+wait_for "에이전트가 캔버스를 썼다: f-1/계획 (Space fc 열기)" || fail "notify: 알린다 (여는 키와 같이)"
+wait_for "계획을 썼다" || fail "그 턴이 끝난다"
+in_win "첫 할 일" && fail "notify: 캔버스를 띄우지 않는다"
+has "밖의 문서" && fail "캔버스 밖의 .md는 알리지도 띄우지도 않는다"
+[ "$(count "에이전트가 캔버스를 썼다")" = 1 ] || fail "캔버스 밖의 .md는 알리지 않는다 (알림 하나)"
+keys Escape; keys Space; text "fc"; wait_for "첫 할 일" || fail "Space fc: 에이전트가 쓴 캔버스를 연다"
+at "첫 할 일"; [ "$MX" -gt 40 ] || fail "Space fc는 대화 옆 오른쪽에 (칸 $MX)"
+keys C-h; sleep 0.2; keys C-j; sleep 0.2; keys i; text "계획을 고쳐 줘"; keys Enter
+wait_for "고친 할 일" || fail "보이는 캔버스는 다시 그린다"
+wait_for "계획을 고쳤다" || fail "둘째 턴이 끝난다"
+[ "$(count "에이전트가 캔버스를 썼다")" -le 1 ] || fail "이미 보이는 캔버스는 다시 알리지 않는다"
+pass "캔버스 알림 notify: 알리기만 (Space fc), 캔버스 밖 .md는 없음, Space fc는 대화 옆, 보이면 다시 그리기만"
+keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (캔버스 notify)"
+# split, 아래: 포커스는 입력창 그대로, 다시 써도 그 window만
+printf 'porchr.opt.canvas_open = "split"\nporchr.opt.canvas_split = "below"\n' > "$TMP/init.lua"
+CWS="$("$BIN" new --cwd "$CVS")"
+ui "$CWS" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (캔버스 split)"
+keys i; text "계획을 캔버스에 써 줘"; keys Enter
+wait_for "첫 할 일" || fail "split: 에이전트가 쓴 캔버스를 나눠서 띄운다"
+wait_for "계획을 썼다" || fail "그 턴이 끝난다 (split)"
+at "첫 할 일"; [ "$MY" -gt "$(line_of '❯ 계획을 캔버스에')" ] || fail "canvas_split = below: 대화 아래 (줄 $MY)"
+has "에이전트가 캔버스를 썼다" && fail "split: 띄우면 알리지 않는다"
+has "입력 · INSERT" || fail "split: 포커스는 입력창 그대로"
+text "계획을 고쳐 줘"; keys Enter
+wait_for "고친 할 일" || fail "split: 보이는 캔버스는 다시 그린다"
+wait_for "계획을 고쳤다" || fail "둘째 턴이 끝난다 (split)"
+[ "$(count "고친 할 일")" = 1 ] || fail "split: 다시 써도 window 하나"
+pass "캔버스 알림 split (below): 나눠서 띄우고 포커스는 입력창, 다시 쓰면 그 window만"
+keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (캔버스 split)"
+# tab: 맨 끝 새 탭에 두고 알린다, 지금 탭은 그대로
+printf 'porchr.opt.canvas_open = "tab"\n' > "$TMP/init.lua"
+CWT="$("$BIN" new --cwd "$CVT")"
+ui "$CWT" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (캔버스 tab)"
+keys i; text "계획을 캔버스에 써 줘"; keys Enter
+wait_for "에이전트가 쓴 캔버스를 2번 탭에 열었다: f-1/계획" || fail "tab: 새 탭에 두고 알린다"
+screen | sed -n 1p | grep -qE " 1  2 *$" || fail "tab: 탭이 둘 (buffer 줄 오른쪽 탭 번호): $(screen | sed -n 1p)"
+in_win "첫 할 일" && fail "tab: 지금 탭은 그대로 (그 탭으로 가지 않는다)"
+has "입력 · INSERT" || fail "tab: 포커스는 입력창 그대로"
+keys Escape; text "gt"; wait_for "첫 할 일" || fail "gt로 그 탭에 가면 캔버스"
+pass "캔버스 알림 tab: 맨 끝 새 탭에 두고 알린다, 지금 탭은 그대로"
+keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (캔버스 tab)"
+rm "$TMP/init.lua"
 unset PORCHR_FAKE_SCRIPT_DIR
 "$BIN" stop > /dev/null
 

@@ -471,6 +471,9 @@ keymap.open_file_split:
 keymap.open_file_tab:
   en: "Open the file under cursor in a new tab (<C-w>gf)"
   ko: "커서의 파일을 새 탭에 (<C-w>gf)"
+keymap.canvas_open_last:
+  en: "Open the canvas the agent wrote last"
+  ko: "에이전트가 마지막으로 쓴 캔버스 열기"
 keymap.find_forward:
   en: "Find char (+ char)"
   ko: "글자 찾기 (+ 글자)"

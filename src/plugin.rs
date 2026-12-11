@@ -422,6 +422,9 @@ pub struct PluginHost {
     buffer_follow_append: bool,
     /// `porchr.opt.buffer_subs` (기본 false): 에이전트가 띄운 sub를 부모 세션이 목록에 있는 탭에 넣는다 (porchr#46)
     buffer_subs: bool,
+    /// `porchr.opt.canvas_open`·`canvas_split`: 에이전트가 쓴 캔버스를 띄우는 방법·쪽 (porchr#47)
+    canvas_open: crate::canvas::OpenMode,
+    canvas_split: crate::canvas::SplitSide,
     /// `porchr.opt.mouse` (기본 true): 마우스를 받는다 (터미널의 글 고르기는 Shift+끌기)
     pub mouse: bool,
     /// `porchr.opt.mousescroll` (기본 3): 마우스 바퀴 한 칸에 넘기는 줄 수 (0이면 바퀴로 넘기지 않는다)
@@ -745,6 +748,8 @@ impl PluginHost {
         let hide_tools: bool = opt.get::<Option<bool>>("hide_tools").ok().flatten().unwrap_or(false);
         let buffer_follow_append = opt.get::<Option<String>>("buffer_follow").ok().flatten().is_some_and(|v| v == "append");
         let buffer_subs: bool = opt.get::<Option<bool>>("buffer_subs").ok().flatten().unwrap_or(false);
+        let canvas_open = opt.get::<Option<String>>("canvas_open").ok().flatten().and_then(|v| crate::canvas::OpenMode::parse(&v)).unwrap_or_default();
+        let canvas_split = opt.get::<Option<String>>("canvas_split").ok().flatten().and_then(|v| crate::canvas::SplitSide::parse(&v)).unwrap_or_default();
         let mouse: bool = opt.get::<Option<bool>>("mouse").ok().flatten().unwrap_or(true);
         let mousescroll = opt.get::<Option<usize>>("mousescroll").ok().flatten().unwrap_or(MOUSESCROLL).min(100);
         let mouselinks: bool = opt.get::<Option<bool>>("mouselinks").ok().flatten().unwrap_or(true);
@@ -845,6 +850,8 @@ impl PluginHost {
             hide_tools,
             buffer_follow_append,
             buffer_subs,
+            canvas_open,
+            canvas_split,
             mouse,
             mousescroll,
             mouselinks,
@@ -895,6 +902,8 @@ impl PluginHost {
         st.transcript_pad_top = self.transcript_pad_top;
         st.buffer_follow_append = self.buffer_follow_append;
         st.buffer_subs = self.buffer_subs;
+        st.canvas.open = self.canvas_open;
+        st.canvas.split = self.canvas_split;
         if !self.started {
             // 세션을 바꿀 때마다 다시 하지 않는다
             self.started = true;
@@ -3362,6 +3371,8 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("hide_tools", false)?;
     opt.set("buffer_follow", "replace")?;
     opt.set("buffer_subs", false)?;
+    opt.set("canvas_open", "notify")?;
+    opt.set("canvas_split", "right")?;
     opt.set("mouse", true)?;
     opt.set("mousescroll", MOUSESCROLL)?;
     opt.set("mouselinks", true)?;
@@ -4832,6 +4843,18 @@ mod tests {
         me.agent = "other".into();
         st.sessions.set_all(vec![me]);
         assert_eq!(press(&mut h, &mut st, "<leader>al"), vec![Effect::AgentLogin { agent: "other".into() }]);
+    }
+
+    /// `<leader>fc`: 에이전트가 마지막으로 쓴 캔버스 (`canvas.open_last`), 알림의 키 이름도 그 키
+    #[test]
+    fn nvim_leader_fc_opens_the_written_canvas() {
+        porchr_client::lang::pin(porchr_proto::Lang::Ko);
+        let mut h = nvim();
+        let mut st = state();
+        h.start(&mut st);
+        press(&mut h, &mut st, "<leader>fc");
+        assert!(st.live_notices(1)[0].contains("아직 에이전트가 쓴 캔버스가 없다"), "{:?}", st.live_notices(1));
+        assert!(st.key_name(Action::CanvasOpenLast).is_some_and(|k| k.ends_with("fc")), "{:?}", st.key_name(Action::CanvasOpenLast));
     }
 
     #[test]
@@ -7652,6 +7675,31 @@ error('x')
         let mut st = state();
         h.start(&mut st);
         assert!(!st.hide_tools, "기본은 꺼짐");
+    }
+
+    /// 캔버스 띄우기 옵션 (porchr#47): 기본은 notify·right, 읽은 값, 모르는 값은 기본, 세션을 바꿔도 (canvas 상태는 가져간다)
+    #[test]
+    fn canvas_open_options() {
+        use crate::canvas::{OpenMode, SplitSide};
+        let mut h = plugin_src("").unwrap();
+        let mut st = state();
+        h.start(&mut st);
+        assert_eq!((st.canvas.open, st.canvas.split), (OpenMode::Notify, SplitSide::Right));
+        assert_eq!(h.lua.load("return porchr.opt.canvas_open .. ' ' .. porchr.opt.canvas_split").eval::<String>().unwrap(), "notify right");
+        for (src, want) in [
+            ("porchr.opt.canvas_open = 'tab' porchr.opt.canvas_split = 'above'", (OpenMode::Tab, SplitSide::Above)),
+            ("porchr.opt.canvas_open = 'window' porchr.opt.canvas_split = 'left'", (OpenMode::Window, SplitSide::Left)),
+            ("porchr.opt.canvas_open = 'split' porchr.opt.canvas_split = 'below'", (OpenMode::Split, SplitSide::Below)),
+            ("porchr.opt.canvas_open = 'popup' porchr.opt.canvas_split = 'middle'", (OpenMode::Notify, SplitSide::Right)),
+        ] {
+            let mut h = plugin_src(src).unwrap();
+            let mut st = state();
+            h.start(&mut st);
+            assert_eq!((st.canvas.open, st.canvas.split), want, "{src}");
+            let mut next = st.for_welcome();
+            h.start(&mut next);
+            assert_eq!((next.canvas.open, next.canvas.split), want, "다시 시작해도 ({src})");
+        }
     }
 
     /// buffer 목록 옵션 (porchr#46): 기본은 replace·sub 넣지 않기, 세션을 바꿔 다시 시작해도 옵션대로. welcome 상태의 state()·status()는 세션

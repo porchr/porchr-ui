@@ -207,6 +207,8 @@ pub enum Action {
     OpenFileSplit,
     /// 글 속 경로를 새 탭에 (`<C-w>gf`)
     OpenFileTab,
+    /// 에이전트가 마지막으로 쓴 캔버스를 연다 (`canvas.written` 알림이 이 키를 보인다)
+    CanvasOpenLast,
     /// 글자 하나를 더 받는 vim 동작: `f F t T` 글자 찾기, `r` 글자 바꾸기, INSERT `Ctrl+v` 그대로 넣기,
     /// INSERT `Ctrl+r` 레지스터 넣기
     FindForward,
@@ -452,6 +454,7 @@ impl Action {
         Action::OpenFile,
         Action::OpenFileSplit,
         Action::OpenFileTab,
+        Action::CanvasOpenLast,
         Action::FindForward,
         Action::FindBackward,
         Action::TillForward,
@@ -602,6 +605,7 @@ impl Action {
             Action::OpenFile => "open.file",
             Action::OpenFileSplit => "open.file_split",
             Action::OpenFileTab => "open.file_tab",
+            Action::CanvasOpenLast => "canvas.open_last",
             Action::FindForward => "motion.find_forward",
             Action::FindBackward => "motion.find_backward",
             Action::TillForward => "motion.till_forward",
@@ -763,6 +767,7 @@ impl Action {
             Action::OpenFile => t!("keymap.open_file"),
             Action::OpenFileSplit => t!("keymap.open_file_split"),
             Action::OpenFileTab => t!("keymap.open_file_tab"),
+            Action::CanvasOpenLast => t!("keymap.canvas_open_last"),
             Action::FindForward => t!("keymap.find_forward"),
             Action::FindBackward => t!("keymap.find_backward"),
             Action::TillForward => t!("keymap.till_forward"),

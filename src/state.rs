@@ -2698,6 +2698,7 @@ impl UiState {
             Action::OpenFile => return self.open_file_under_cursor(crate::bufwin::Where::Auto),
             Action::OpenFileSplit => return self.open_file_under_cursor(crate::bufwin::Where::Below),
             Action::OpenFileTab => return self.open_file_under_cursor(crate::bufwin::Where::Tab),
+            Action::CanvasOpenLast => return self.open_last_canvas(),
             // 연산자를 기다릴 때만 뜻이 있다 (plugin.rs)
             Action::OpForceChar | Action::OpForceLine | Action::OpForceBlock | Action::NormalOnce => {}
             Action::JumpOlder | Action::JumpNewer => self.jump_step(if a == Action::JumpOlder { -n } else { n }),

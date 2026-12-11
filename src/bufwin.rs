@@ -88,6 +88,10 @@ pub enum Where {
     Right,
     /// 아래에 나눠서
     Below,
+    /// 왼쪽에 나눠서
+    Left,
+    /// 위에 나눠서
+    Above,
     /// 새 탭에 (맨 끝)
     Tab,
 }
@@ -99,7 +103,20 @@ impl Where {
             "here" => Where::Here,
             "right" => Where::Right,
             "below" => Where::Below,
+            "left" => Where::Left,
+            "above" => Where::Above,
             "tab" => Where::Tab,
+            _ => return None,
+        })
+    }
+
+    /// 나눠서 여는 자리면 (나누는 방향, 새 window를 앞에 두나)
+    pub fn split_dir(self) -> Option<(Dir, bool)> {
+        Some(match self {
+            Where::Right => (Dir::Row, false),
+            Where::Left => (Dir::Row, true),
+            Where::Below => (Dir::Col, false),
+            Where::Above => (Dir::Col, true),
             _ => return None,
         })
     }
@@ -192,16 +209,15 @@ impl UiState {
             Where::Auto => Where::Here,
             w => w,
         };
-        match wh {
-            Where::Right | Where::Below => {
-                let dir = if wh == Where::Right { Dir::Row } else { Dir::Col };
-                let new = self.tab.split(cur, dir, Buf::Canvas(path))?;
+        match wh.split_dir() {
+            Some((dir, before)) => {
+                let new = self.tab.split_at(cur, dir, Buf::Canvas(path), before)?;
                 // 새 window로 (nvim `:vsplit 파일`처럼)
                 let name = self.tab.name_of(new).unwrap_or(WinName::TRANSCRIPT);
                 self.set_focus(name);
                 None
             }
-            _ => self.show_buf(cur, Buf::Canvas(path)),
+            None => self.show_buf(cur, Buf::Canvas(path)),
         }
     }
 

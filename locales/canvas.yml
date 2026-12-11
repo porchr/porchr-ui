@@ -57,3 +57,15 @@ canvas.no_alternate:
 canvas.nothing_to_remove:
   en: "Nothing to remove"
   ko: "뺄 buffer가 없다"
+canvas.written:
+  en: "The agent wrote a canvas: %{name}%{hint}"
+  ko: "에이전트가 캔버스를 썼다: %{name}%{hint}"
+canvas.written_tab:
+  en: "Opened the canvas the agent wrote in tab %{tab}: %{name}"
+  ko: "에이전트가 쓴 캔버스를 %{tab}번 탭에 열었다: %{name}"
+canvas.hint_open:
+  en: "open"
+  ko: "열기"
+canvas.no_written:
+  en: "No canvas written by the agent yet (in the sessions this porchr-ui shows)"
+  ko: "아직 에이전트가 쓴 캔버스가 없다 (이 porchr-ui가 보는 세션에서)"

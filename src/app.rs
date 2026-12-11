@@ -1029,6 +1029,14 @@ impl App {
     /// 코어 알림. 플러그인의 이벤트 함수가 동작을 부르면 그 일을 돌려준다.
     /// 이벤트는 RawEvent로 받는다: 모르는 종류(더 새 코어)도 seq는 기억하고 플러그인에는 넘긴다
     pub fn on_notification(&mut self, n: Notification) -> Vec<Effect> {
+        // 에이전트가 캔버스를 썼다: 모든 연결에 온다 (그 세션을 보는 탭이면 `porchr.opt.canvas_open`대로). 그 도구 블록 이벤트보다 먼저
+        // 닿을 수 있다 (알림과 세션 이벤트는 다른 길): 블록이 화면에 있다고 기대하지 않는다
+        if n.method == notify::CANVAS_WRITTEN {
+            if let Ok(c) = serde_json::from_value::<porchr_proto::rpc::CanvasWritten>(n.params) {
+                return self.state.canvas_written(&c).into_iter().collect();
+            }
+            return vec![];
+        }
         if n.method == notify::SETUP_CHANGED {
             // 다른 곳(다른 UI, porchr setup)에서 답했다. 켤 때 뜬 창이면 닫는다
             if let Ok(r) = serde_json::from_value::<porchr_proto::SetupResult>(n.params) {

@@ -34,9 +34,72 @@ pub struct Doc {
     pub gen: u64,
 }
 
+/// `porchr.opt.canvas_open`: 에이전트가 이 porchr-ui가 보는 세션에서 캔버스를 쓰면 (코어 알림 `canvas.written`)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OpenMode {
+    /// 알리기만 (그 캔버스를 여는 키와 같이)
+    #[default]
+    Notify,
+    /// 지금 window를 나눠서 (`canvas_split` 쪽에)
+    Split,
+    /// 나누지 않고 지금 window의 buffer를 그 캔버스로
+    Window,
+    /// 새 탭(맨 끝)에. 그 탭으로 가지는 않고 알린다
+    Tab,
+}
+
+impl OpenMode {
+    pub fn parse(s: &str) -> Option<OpenMode> {
+        Some(match s {
+            "notify" => OpenMode::Notify,
+            "split" => OpenMode::Split,
+            "window" => OpenMode::Window,
+            "tab" => OpenMode::Tab,
+            _ => return None,
+        })
+    }
+}
+
+/// `porchr.opt.canvas_split`: 캔버스를 나눠서 띄울 쪽 (`canvas_open = "split"`, `canvas.open_last`)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SplitSide {
+    #[default]
+    Right,
+    Left,
+    Below,
+    Above,
+}
+
+impl SplitSide {
+    pub fn parse(s: &str) -> Option<SplitSide> {
+        Some(match s {
+            "right" => SplitSide::Right,
+            "left" => SplitSide::Left,
+            "below" => SplitSide::Below,
+            "above" => SplitSide::Above,
+            _ => return None,
+        })
+    }
+
+    pub fn place(self) -> crate::bufwin::Where {
+        use crate::bufwin::Where;
+        match self {
+            SplitSide::Right => Where::Right,
+            SplitSide::Left => Where::Left,
+            SplitSide::Below => Where::Below,
+            SplitSide::Above => Where::Above,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Canvases {
     pub docs: HashMap<PathBuf, Doc>,
+    /// 띄우기 옵션 (`porchr.opt.canvas_open`·`canvas_split`, 플러그인 호스트가 놓는다)
+    pub open: OpenMode,
+    pub split: SplitSide,
+    /// 이 porchr-ui가 보는 세션에서 에이전트가 마지막으로 쓴 캔버스 (실제 경로, `canvas.open_last`가 연다)
+    pub last: Option<PathBuf>,
     /// window마다 본문 버퍼. 지금 `UiState::body`에 든 window의 것은 여기 없다
     pub bodies: HashMap<u32, Body>,
     /// window마다 본문 버퍼를 만든 때의 (경로, 폭, 글 판)
@@ -83,6 +146,13 @@ impl Canvases {
             }
         }
         changed
+    }
+
+    /// 그 파일을 지금 다시 읽는다 (읽어 둔 글이 있을 때만: 에이전트가 썼다는 알림)
+    pub fn reload(&mut self, path: &Path) {
+        if let Some(d) = self.docs.get_mut(path) {
+            load(path, d);
+        }
     }
 
     /// window가 없어졌다 (닫았거나 session buffer로 바뀌었다)
@@ -146,6 +216,76 @@ impl crate::state::UiState {
         dirs.sort();
         dirs.dedup();
         dirs
+    }
+
+    /// 이 porchr-ui가 그 세션을 보나: 지금 탭의 세션이거나 지금 탭의 window가 보인다
+    fn sees_session(&self, sid: &str) -> bool {
+        self.session_id == sid || self.tab.shown().iter().any(|id| self.tab.win(*id).is_some_and(|w| w.buf.session() == Some(sid)))
+    }
+
+    /// 지금 탭에서 그 캔버스를 보이는 window
+    fn canvas_shown_at(&self, path: &Path) -> Option<u32> {
+        self.tab.shown().into_iter().find(|id| self.tab.win(*id).is_some_and(|w| matches!(&w.buf, crate::splits::Buf::Canvas(p) if p == path)))
+    }
+
+    /// 에이전트가 캔버스를 썼다 (코어 알림 `canvas.written`, 모든 연결에 온다). 이 porchr-ui가 그 세션을 보면 `canvas_open`대로: 알리기만
+    /// (여는 키와 같이)·나눠서·지금 window에·새 탭에. 지금 탭에 이미 보이는 캔버스면 다시 그리기만 (`tab`이면 다른 탭에 보여도). 띄울 때
+    /// 포커스는 옮기지 않는다 (에이전트의 일이 사용자가 치던 곳을 바꾸지 않게). 캔버스가 아니게 된 경로(지웠다)면 아무것도 하지 않는다
+    pub fn canvas_written(&mut self, c: &porchr_proto::rpc::CanvasWritten) -> Option<crate::state::Effect> {
+        use crate::splits::Buf;
+        if !self.sees_session(&c.session_id) {
+            return None;
+        }
+        let path = self.canvas_target(Path::new(&c.path)).ok()?;
+        self.canvas.last = Some(path.clone());
+        let shown_elsewhere = || self.tabs.all(&self.tab).any(|t| t.shown().iter().any(|id| t.win(*id).is_some_and(|w| w.buf == Buf::Canvas(path.clone()))));
+        if self.canvas_shown_at(&path).is_some() || (self.canvas.open == OpenMode::Tab && shown_elsewhere()) {
+            self.canvas.reload(&path);
+            return None;
+        }
+        let hint = self.hint(crate::keymap::Action::CanvasOpenLast, &t!("canvas.hint_open"));
+        match self.canvas.open {
+            OpenMode::Notify => {
+                self.notify(t!("canvas.written", name = c.name, hint = hint));
+                None
+            }
+            OpenMode::Split => {
+                let (dir, before) = self.canvas.split.place().split_dir()?;
+                let cur = self.cur_win();
+                self.tab.split_at(cur, dir, Buf::Canvas(path), before);
+                None
+            }
+            OpenMode::Window => {
+                let cur = self.cur_win();
+                self.show_buf(cur, Buf::Canvas(path))
+            }
+            OpenMode::Tab => {
+                let mut t = self.tab.sibling("");
+                let w = t.cur;
+                t.show(w, Buf::Canvas(path));
+                let n = self.tabs.push(t);
+                self.notify(t!("canvas.written_tab", name = c.name, tab = n));
+                None
+            }
+        }
+    }
+
+    /// 에이전트가 마지막으로 쓴 캔버스를 연다 (`canvas.open_last`): 지금 탭에 보이면 그 window로, 아니면 지금 window가 대화를 보이면
+    /// `canvas_split` 쪽에 나눠서, canvas·welcome이면 그 window에
+    pub(crate) fn open_last_canvas(&mut self) -> Option<crate::state::Effect> {
+        let Some(path) = self.canvas.last.clone() else {
+            self.notify(t!("canvas.no_written"));
+            return None;
+        };
+        if let Some(id) = self.canvas_shown_at(&path) {
+            if let Some(name) = self.tab.name_of(id) {
+                self.set_focus(name);
+            }
+            return None;
+        }
+        let on_session = self.tab.win(self.cur_win()).is_some_and(|w| matches!(w.buf, crate::splits::Buf::Session(_)));
+        let wh = if on_session { self.canvas.split.place() } else { crate::bufwin::Where::Here };
+        self.open_canvas(path, wh)
     }
 
     /// 캔버스로 열 수 있나: 그 실제 경로, 아니면 알릴 글 (파일을 읽지 않는다)
@@ -285,6 +425,106 @@ pub mod tests {
         assert_eq!(st.canvas_dirs(), want, "하위 폴더 sub는 main 폴더의 것 (자기 폴더의 .porchr/canvas가 아니다), 부모가 없으면 자기 폴더");
         std::fs::write(a.join("sub").join(DIR).join("x.md"), "x").unwrap();
         assert!(st.canvas_target(&a.join("sub").join(DIR).join("x.md")).is_err(), "하위 폴더 sub의 폴더 안 .porchr/canvas는 캔버스가 아니다");
+    }
+
+    /// `canvas.written` 시험 틀: 세션 폴더 `dir`의 세션 s1 (목록에 있다), 캔버스 하나, 포커스는 입력창
+    fn written_setup(dir: &Path) -> (crate::state::UiState, PathBuf, porchr_proto::rpc::CanvasWritten) {
+        let p = canvas_file(dir, "f-1/계획.md", "# 계획\n");
+        let mut st = crate::state::UiState::new("s1".into(), dir.display().to_string(), None);
+        let mut me = crate::sessions::tests::info("s1", porchr_proto::SessionState::Idle, 1, 1);
+        me.cwd = dir.display().to_string();
+        st.sessions.set_all(vec![me]);
+        st.set_focus(crate::keymap::WinName::INPUT);
+        let c = porchr_proto::rpc::CanvasWritten {
+            session_id: "s1".into(),
+            dir: dir.join(DIR).display().to_string(),
+            name: "f-1/계획".into(),
+            path: p.display().to_string(),
+            tool_call_id: "t1".into(),
+        };
+        (st, std::fs::canonicalize(&p).unwrap(), c)
+    }
+
+    /// `canvas_open = "notify"`(기본): 알리기만 (여는 키와 같이), 보지 않는 세션이면 아무것도, 이미 보이면 다시 그리기만.
+    /// `canvas.open_last`는 마지막으로 쓴 캔버스를 대화 옆(`canvas_split`)에
+    #[test]
+    fn written_canvas_notifies_and_open_last_opens_it() {
+        use crate::keymap::{Action, WinName};
+        use crate::splits::Buf;
+        porchr_client::lang::pin(porchr_proto::Lang::Ko);
+        let dir = crate::testdir::TestDir::new("canvas-written");
+        let (mut st, real, c) = written_setup(&dir);
+        st.handle(Action::CanvasOpenLast);
+        assert!(st.live_notices(1)[0].contains("아직 에이전트가 쓴 캔버스가 없다"), "{:?}", st.live_notices(1));
+        let other = porchr_proto::rpc::CanvasWritten { session_id: "다른".into(), ..c.clone() };
+        assert!(st.canvas_written(&other).is_none());
+        assert!(st.canvas.last.is_none(), "보지 않는 세션의 캔버스는 받지 않는다");
+        st.key_names.insert(Action::CanvasOpenLast, "Space fc".into());
+        assert!(st.canvas_written(&c).is_none());
+        assert_eq!(st.live_notices(1)[0], "에이전트가 캔버스를 썼다: f-1/계획 (Space fc 열기)");
+        assert_eq!(st.tab.order(), vec![1], "알리기만 (나누지 않는다)");
+        assert_eq!(st.focus, WinName::INPUT);
+        // 여는 키: 대화 옆 canvas_split 쪽 (기본 오른쪽)
+        st.set_focus(WinName::TRANSCRIPT);
+        st.handle(Action::CanvasOpenLast);
+        assert_eq!(st.tab.win(2).map(|w| w.buf.clone()), Some(Buf::Canvas(real.clone())));
+        assert_eq!(st.focus, crate::splits::canvas_name(2));
+        // 이미 보이면 다시 그리기만 (알림 없음), 여는 키는 그 window로
+        let n = st.history.len();
+        std::fs::write(&real, "# 계획\n\n- 고친 줄\n").unwrap();
+        let _ = st.canvas.doc(&real);
+        st.canvas.docs.get_mut(&real).unwrap().text.clear();
+        assert!(st.canvas_written(&c).is_none());
+        assert_eq!(st.history.len(), n, "이미 보이면 알리지 않는다");
+        assert!(st.canvas.doc(&real).text.contains("고친 줄"), "바로 다시 읽는다");
+        st.set_focus(WinName::TRANSCRIPT);
+        st.handle(Action::CanvasOpenLast);
+        assert_eq!((st.focus, st.tab.order()), (crate::splits::canvas_name(2), vec![1, 2]), "보이는 canvas window로");
+        // 캔버스가 아니게 된 경로 (지웠다): 아무것도
+        std::fs::remove_file(&real).unwrap();
+        st.canvas.last = None;
+        assert!(st.canvas_written(&c).is_none());
+        assert!(st.canvas.last.is_none());
+    }
+
+    /// `canvas_open = "split"`(canvas_split 쪽에 나눠서)·`"window"`(지금 window에)·`"tab"`(새 탭, 가지 않는다): 포커스는 그대로,
+    /// 다시 써도 한 번만 띄운다
+    #[test]
+    fn written_canvas_opens_by_the_option_without_moving_the_focus() {
+        use crate::keymap::WinName;
+        use crate::splits::{Buf, Split};
+        porchr_client::lang::pin(porchr_proto::Lang::Ko);
+        let dir = crate::testdir::TestDir::new("canvas-written");
+        // split, 왼쪽
+        let (mut st, real, c) = written_setup(&dir);
+        (st.canvas.open, st.canvas.split) = (OpenMode::Split, SplitSide::Left);
+        assert!(st.canvas_written(&c).is_none());
+        assert!(matches!(&st.tab.root, Split::Node(crate::layout::Dir::Row, kids) if kids[0].0 == Split::Leaf(2) && kids[1].0 == Split::Leaf(1)), "왼쪽에: {:?}", st.tab.root);
+        assert_eq!(st.tab.win(2).map(|w| w.buf.clone()), Some(Buf::Canvas(real.clone())));
+        assert_eq!(st.focus, WinName::INPUT, "포커스는 그대로");
+        st.canvas_written(&c);
+        assert_eq!(st.tab.order().len(), 2, "다시 써도 한 번만");
+        // split, 아래
+        let (mut st, _, c) = written_setup(&dir);
+        (st.canvas.open, st.canvas.split) = (OpenMode::Split, SplitSide::Below);
+        st.canvas_written(&c);
+        assert!(matches!(&st.tab.root, Split::Node(crate::layout::Dir::Col, kids) if kids[1].0 == Split::Leaf(2)), "{:?}", st.tab.root);
+        // window: 지금 window의 buffer가 그 캔버스
+        let (mut st, real, c) = written_setup(&dir);
+        st.canvas.open = OpenMode::Window;
+        st.canvas_written(&c);
+        assert_eq!((st.tab.order(), st.tab.win(1).map(|w| w.buf.clone())), (vec![1], Some(Buf::Canvas(real.clone()))));
+        assert_eq!(st.focus, WinName::INPUT);
+        assert_eq!(st.session_id, "s1", "입력창은 그 세션 그대로");
+        // tab: 맨 끝 새 탭, 지금 탭 그대로, 알린다. 다른 탭에 보이면 다시 띄우지 않는다
+        let (mut st, real, c) = written_setup(&dir);
+        st.canvas.open = OpenMode::Tab;
+        st.canvas_written(&c);
+        assert_eq!((st.tabs.count(), st.tab_index()), (2, 1), "새 탭에 두고 가지 않는다");
+        assert_eq!(st.live_notices(1)[0], "에이전트가 쓴 캔버스를 2번 탭에 열었다: f-1/계획");
+        assert!(st.tabs.get(1).is_some_and(|t| t.win(t.cur).is_some_and(|w| w.buf == Buf::Canvas(real.clone()))));
+        st.canvas_written(&c);
+        assert_eq!(st.tabs.count(), 2, "다른 탭에 보이면 다시 그리기만");
     }
 
     #[test]
