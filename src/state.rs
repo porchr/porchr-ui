@@ -439,8 +439,10 @@ pub struct UiState {
     pub pending_wait: u64,
     /// 구독한 때의 마지막 seq. 여기까지는 지난 이벤트를 다시 받는 중이다 (`porchr.on_ui`는 그동안 부르지 않는다)
     pub replay_seq: u64,
-    /// 탭의 window 나눔·buffer 목록 (splits.rs, porchr#46). 세션을 바꿔도 남는다
+    /// 지금 탭의 window 나눔·buffer 목록 (splits.rs, porchr#46). 세션을 바꿔도 남는다
     pub tab: crate::splits::Tab,
+    /// 탭 차례와 다른 탭들 (지금 탭 자리는 비어 있다: `tab`). 세션을 바꿔도 남는다
+    pub tabs: crate::splits::TabRing,
     /// canvas buffer의 글과 window마다 본문 버퍼 (canvas.rs). 세션을 바꿔도 남는다
     pub canvas: crate::canvas::Canvases,
     /// `body`를 가진 window: 대화 창(`transcript`)이나 포커스가 있는 canvas window. 그리는 동안은 그리는 window (`use_body`)
@@ -571,6 +573,7 @@ impl UiState {
             pending_wait: 0,
             replay_seq: 0,
             tab,
+            tabs: Default::default(),
             canvas: Default::default(),
             body_win: WinName::TRANSCRIPT,
             parked: None,
@@ -1189,6 +1192,7 @@ impl UiState {
         let mut st = UiState::new(id.to_string(), cwd.to_string(), mode);
         // window 나눔·buffer 목록·canvas 글은 세션과 상관없다 (porchr#46). 이 세션을 어느 window가 보일지는 부른 쪽(app.rs `attach`)이 정한다
         st.tab = std::mem::replace(&mut self.tab, crate::splits::Tab::new(""));
+        st.tabs = std::mem::take(&mut self.tabs);
         st.canvas = std::mem::take(&mut self.canvas);
         st.transcript.status.state = state;
         st.sessions = std::mem::take(&mut self.sessions);
@@ -1604,10 +1608,8 @@ impl UiState {
 
     /// 보이는 canvas 파일이 바뀌었으면 다시 읽는다 (그릴 때 본문 버퍼를 다시 만든다, porchr#46)
     pub fn refresh_canvas(&mut self, now: Instant) {
-        let shown: Vec<std::path::PathBuf> = self.tab.wins.iter().filter_map(|w| match &w.buf {
-            crate::splits::Buf::Canvas(p) => Some(p.clone()),
-            _ => None,
-        }).collect();
+        // 다른 탭의 canvas도 (돌아왔을 때 바뀐 글을 놓치지 않게)
+        let shown: Vec<std::path::PathBuf> = self.tabs.all(&self.tab).flat_map(|t| t.canvas_paths().cloned()).collect();
         self.canvas.refresh(&shown, now);
     }
 
@@ -1813,6 +1815,10 @@ impl UiState {
             if o.attach.is_some() {
                 // 지금 세션이 아닌 세션을 빼서 지금 세션이 바뀌는 일은 없다
             }
+        }
+        // 다른 탭에서도 뺀다 (그 탭의 지금 세션이었으면 그 탭은 다른 세션이나 welcome: 그 탭으로 갈 때 붙는다)
+        for t in self.tabs.others_mut() {
+            t.drop_session(id);
         }
         if self.prev_session.as_deref() == Some(id) {
             self.prev_session = None;
@@ -2628,6 +2634,9 @@ impl UiState {
             | Action::WindowShorter
             | Action::WindowEqual
             | Action::WindowMaximize => return self.buffer_window_action(a, count),
+            Action::TabNew | Action::TabNext | Action::TabPrev | Action::TabFirst | Action::TabLast | Action::TabClose | Action::TabOnly => {
+                return self.tab_action(a, count)
+            }
             Action::Cancel => return Some(Effect::Cancel),
             Action::NewSession => return Some(Effect::NewSession(None)),
             Action::NewSubSession => return self.new_sub_session(),
@@ -2664,6 +2673,7 @@ impl UiState {
             Action::OpenUnderCursor => return self.open_under_cursor(),
             Action::OpenFile => return self.open_file_under_cursor(crate::bufwin::Where::Auto),
             Action::OpenFileSplit => return self.open_file_under_cursor(crate::bufwin::Where::Below),
+            Action::OpenFileTab => return self.open_file_under_cursor(crate::bufwin::Where::Tab),
             // 연산자를 기다릴 때만 뜻이 있다 (plugin.rs)
             Action::OpForceChar | Action::OpForceLine | Action::OpForceBlock | Action::NormalOnce => {}
             Action::JumpOlder | Action::JumpNewer => self.jump_step(if a == Action::JumpOlder { -n } else { n }),

@@ -9,12 +9,32 @@
 //! - **welcome buffer:** 목록에 들지 않는 특별 buffer (짧은 사용 안내, 화면 플러그인이 그린다). 보일 것이 없는 마지막 window가 보인다.
 //!   대화 자리라서 그 window의 이름도 `transcript`다: welcome window는 탭에 지금 세션이 없을 때만 있고, 세션을 열면 그 window가 세션을 보인다
 //!
+//! - **탭:** window 나눔과 그 배치, buffer 목록, 지금 세션을 탭마다 따로 갖는다 (`TabRing`: 지금 탭 밖의 탭들). window 번호는 탭들이 같이
+//!   센다 (canvas window 이름 `canvas.<번호>`와 그 본문 버퍼가 탭 사이에 겹치지 않게)
+//!
 //! 이 파일은 상태만 바꾸고 무엇을 해야 하는지(세션 붙기, 포커스)를 돌려준다. 그것을 하는 것은 state.rs·app.rs다.
 
 use crate::layout::Dir;
 use crate::wins::WinName;
 use ratatui::layout::Rect;
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
+
+/// 다음 window·탭 번호 (한 porchr-ui의 탭들이 같이 센다)
+#[derive(Debug)]
+struct Ids {
+    win: Cell<u32>,
+    tab: Cell<u32>,
+}
+
+impl Ids {
+    fn take(c: &Cell<u32>) -> u32 {
+        let n = c.get();
+        c.set(n + 1);
+        n
+    }
+}
 
 /// 목록에 드는 buffer
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -90,6 +110,8 @@ pub enum Refuse {
 
 #[derive(Debug, Clone)]
 pub struct Tab {
+    /// 탭 번호 (한 porchr-ui 안에서 다시 쓰지 않는다: 차례가 바뀌어도 같다, `porchr.tabs()`의 `id`)
+    pub id: u32,
     pub root: Split,
     pub wins: Vec<Window>,
     /// buffer 목록 (연 차례, `[B` `]B`로 바꾼다)
@@ -102,24 +124,36 @@ pub struct Tab {
     seen: Vec<String>,
     /// 크게 보기 (`window.maximize`): 이 window만 가운데 자리 전체에 보인다
     pub zoom: Option<u32>,
-    next_id: u32,
+    /// 이 탭을 떠날 때 포커스가 있던 창 (돌아오면 그 창이 아직 있으면 거기로)
+    pub focus: Option<WinName>,
+    ids: Rc<Ids>,
 }
 
 impl Tab {
-    /// 세션 하나를 보이는 탭. 빈 글이면 welcome window 하나 (빈 목록)
+    /// 세션 하나를 보이는 첫 탭 (탭 번호 1, window 번호 1부터). 빈 글이면 welcome window 하나 (빈 목록)
     pub fn new(session: &str) -> Tab {
+        Tab::make(session, 1, 1, Rc::new(Ids { win: Cell::new(2), tab: Cell::new(2) }))
+    }
+
+    /// 같은 porchr-ui의 새 탭 (번호를 이어 센다): 세션 하나를 보이거나, 빈 글이면 welcome
+    pub fn sibling(&self, session: &str) -> Tab {
+        let id = Ids::take(&self.ids.tab);
+        let win = Ids::take(&self.ids.win);
+        Tab::make(session, id, win, self.ids.clone())
+    }
+
+    fn make(session: &str, id: u32, win: u32, ids: Rc<Ids>) -> Tab {
         let (buf, list, seen) = if session.is_empty() {
             (Buf::Welcome, vec![], vec![])
         } else {
             (Buf::Session(session.to_string()), vec![Buf::Session(session.to_string())], vec![session.to_string()])
         };
-        Tab { root: Split::Leaf(1), wins: vec![Window { id: 1, buf, hist: vec![] }], list, cur: 1, session: session.to_string(), seen, zoom: None, next_id: 2 }
+        Tab { id, root: Split::Leaf(win), wins: vec![Window { id: win, buf, hist: vec![] }], list, cur: win, session: session.to_string(), seen, zoom: None, focus: None, ids }
     }
 
     /// 탭을 welcome으로 (마지막 window를 닫았다: 새 탭과 같다). window 번호는 이어 센다
     pub fn reset(&mut self) {
-        let id = self.next_id;
-        self.next_id += 1;
+        let id = Ids::take(&self.ids.win);
         self.root = Split::Leaf(id);
         self.wins = vec![Window { id, buf: Buf::Welcome, hist: vec![] }];
         self.list.clear();
@@ -437,8 +471,7 @@ impl Tab {
     pub fn split(&mut self, id: u32, dir: Dir, b: Buf) -> Option<u32> {
         self.win(id)?;
         self.zoom = None;
-        let new = self.next_id;
-        self.next_id += 1;
+        let new = Ids::take(&self.ids.win);
         self.wins.push(Window { id: new, buf: Buf::Canvas(PathBuf::new()), hist: vec![] });
         fn ins(s: &mut Split, id: u32, new: u32, dir: Dir) -> bool {
             match s {
@@ -523,6 +556,19 @@ impl Tab {
         self.cur = id;
     }
 
+    /// 이 탭의 canvas window 번호 (그 본문 버퍼를 남긴다)
+    pub fn canvas_wins(&self) -> impl Iterator<Item = u32> + '_ {
+        self.wins.iter().filter(|w| matches!(w.buf, Buf::Canvas(_))).map(|w| w.id)
+    }
+
+    /// 이 탭의 canvas 파일 (바뀌었는지 본다)
+    pub fn canvas_paths(&self) -> impl Iterator<Item = &PathBuf> + '_ {
+        self.wins.iter().filter_map(|w| match &w.buf {
+            Buf::Canvas(p) => Some(p),
+            _ => None,
+        })
+    }
+
     /// 크게 보기 ↔ 되돌리기
     pub fn toggle_zoom(&mut self, id: u32) {
         self.zoom = if self.zoom.is_some() || self.wins.len() < 2 { None } else { Some(id) };
@@ -604,7 +650,82 @@ impl Tab {
         walk(&self.root, area, &mut out, &mut seps);
         (out, seps)
     }
+}
 
+/// 탭 차례 (porchr#46). 지금 탭은 밖(`UiState::tab`)에 두고 그 자리는 비워 둔다 (엔진 곳곳이 지금 탭을 바로 쓴다)
+#[derive(Debug, Clone)]
+pub struct TabRing {
+    slots: Vec<Option<Tab>>,
+    /// 지금 탭의 자리 (0부터)
+    pub at: usize,
+}
+
+impl Default for TabRing {
+    fn default() -> Self {
+        TabRing { slots: vec![None], at: 0 }
+    }
+}
+
+impl TabRing {
+    /// 탭 수 (지금 탭까지)
+    pub fn count(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// 지금 탭 밖의 탭들
+    pub fn others_mut(&mut self) -> impl Iterator<Item = &mut Tab> {
+        self.slots.iter_mut().flatten()
+    }
+
+    /// 탭 차례대로 (지금 탭 자리는 `cur`)
+    pub fn all<'a>(&'a self, cur: &'a Tab) -> impl Iterator<Item = &'a Tab> {
+        self.slots.iter().map(move |s| s.as_ref().unwrap_or(cur))
+    }
+
+    /// `j`째(0부터) 탭: 지금 탭이면 None (그것은 `cur`)
+    pub fn get(&self, j: usize) -> Option<&Tab> {
+        self.slots.get(j).and_then(Option::as_ref)
+    }
+
+    /// `j`째(0부터) 탭으로: 지금 탭을 제자리에 두고 그 탭을 꺼낸다. 없는 자리면 false (지금 탭이면 true, 바뀌지 않는다)
+    pub fn go(&mut self, cur: &mut Tab, j: usize) -> bool {
+        if j == self.at {
+            return true;
+        }
+        let Some(t) = self.slots.get_mut(j).and_then(Option::take) else { return false };
+        self.slots[self.at] = Some(std::mem::replace(cur, t));
+        self.at = j;
+        true
+    }
+
+    /// 지금 탭 바로 뒤에 새 탭을 넣고 그리로 간다 (vim `:tabnew`)
+    pub fn open(&mut self, cur: &mut Tab, t: Tab) {
+        self.slots.insert(self.at + 1, Some(t));
+        self.go(cur, self.at + 1);
+    }
+
+    /// 지금 탭을 닫고 오른쪽 탭으로 (마지막 탭이면 왼쪽: vim과 같다). 닫은 탭, 탭이 하나면 None
+    pub fn close(&mut self, cur: &mut Tab) -> Option<Tab> {
+        if self.slots.len() < 2 {
+            return None;
+        }
+        let j = if self.at + 1 < self.slots.len() { self.at + 1 } else { self.at - 1 };
+        let next = self.slots[j].take()?;
+        let closed = std::mem::replace(cur, next);
+        self.slots.remove(self.at);
+        if j < self.at {
+            self.at = j;
+        }
+        Some(closed)
+    }
+
+    /// 지금 탭만 남긴다. 닫은 탭들
+    pub fn only(&mut self) -> Vec<Tab> {
+        let gone = std::mem::take(&mut self.slots).into_iter().flatten().collect();
+        self.slots = vec![None];
+        self.at = 0;
+        gone
+    }
 }
 
 fn contains(s: &Split, id: u32) -> bool {
@@ -915,6 +1036,36 @@ mod tests {
         assert_eq!(t.session, "a2");
         // 지금 세션을 빼면 보인 차례로 옛 세션
         assert_eq!(t.remove(&s("a2")).unwrap().attach.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn tabs_count_window_ids_together_and_close_like_vim() {
+        let mut cur = Tab::new("a");
+        let w2 = cur.split(1, Dir::Row, c("/p.md")).unwrap();
+        let mut ring = TabRing::default();
+        // 새 탭은 지금 탭 바로 뒤, window·탭 번호는 이어 센다 (canvas window 이름이 겹치지 않게)
+        let t2 = cur.sibling("");
+        assert!(t2.welcome() && t2.cur > w2 && t2.id == 2);
+        ring.open(&mut cur, t2);
+        assert_eq!((ring.count(), ring.at, cur.id), (2, 1, 2));
+        let w = cur.cur;
+        assert!(cur.split(w, Dir::Row, c("/q.md")).unwrap() > w);
+        ring.go(&mut cur, 0);
+        assert_eq!((ring.at, cur.id), (0, 1));
+        let t3 = cur.sibling("b");
+        ring.open(&mut cur, t3);
+        assert_eq!(ring.all(&cur).map(|t| t.id).collect::<Vec<_>>(), vec![1, 3, 2], "지금 탭 바로 뒤");
+        // 닫으면 오른쪽 탭, 마지막 탭이면 왼쪽
+        assert_eq!(ring.close(&mut cur).map(|t| t.id), Some(3));
+        assert_eq!((ring.at, cur.id), (1, 2));
+        assert_eq!(ring.close(&mut cur).map(|t| t.id), Some(2));
+        assert_eq!((ring.at, cur.id, ring.count()), (0, 1, 1));
+        assert!(ring.close(&mut cur).is_none(), "마지막 탭은 닫지 않는다 (부른 쪽이 welcome으로)");
+        assert!(!ring.go(&mut cur, 3));
+        let t4 = cur.sibling("");
+        ring.open(&mut cur, t4);
+        assert_eq!(ring.only().len(), 1);
+        assert_eq!((ring.count(), ring.at, cur.id), (1, 0, 4));
     }
 
     #[test]

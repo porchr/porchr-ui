@@ -191,6 +191,8 @@ pub struct WinCfg {
     pub keys_first: bool,
     /// 배치의 `"content"`가 셀 글 줄 수 (없으면 버퍼 줄 수 + 글 받는 줄). 보이는 만큼만 줄을 채우는 창이 다 보이면 몇 줄인지 알린다 (답 창의 본문 넘기기)
     pub content_height: Option<u16>,
+    /// 붙은 창이 모든 탭에 보인다 (buffer 줄처럼 탭과 상관없는 줄). 아니면 붙은 창은 연 탭에 속한다 (porchr#46)
+    pub all_tabs: bool,
 }
 
 impl Default for WinCfg {
@@ -213,6 +215,7 @@ impl Default for WinCfg {
             tab: None,
             keys_first: false,
             content_height: None,
+            all_tabs: false,
         }
     }
 }
@@ -345,6 +348,13 @@ pub struct PWin {
     owner: Option<usize>,
 }
 
+impl PWin {
+    /// 연 탭에 속하는 창: 붙은 창 (떠 있지 않다) 가운데 `all_tabs`가 아닌 것 (porchr#46)
+    pub fn tab_bound(&self) -> bool {
+        self.cfg.float.is_none() && !self.cfg.all_tabs
+    }
+}
+
 /// 엔진 창(입력창 `input`·대화 창 `transcript`)의 틀 (`porchr.win.set_config("input"|"transcript", …)`).
 /// 글은 엔진이 채우고 플러그인은 틀(테두리·제목·바닥 글·여백·이름표 바꾸기)만 정한다
 #[derive(Debug, Clone)]
@@ -371,6 +381,8 @@ pub struct Panels {
     /// 열린 창 (연 차례: 같은 z 차례면 늦게 연 것이 위)
     wins: Vec<PWin>,
     next_win: u32,
+    /// 다른 탭에 속한 붙은 창 (탭 번호마다, porchr#46): 그 탭으로 가면 되살린다. 이름으로도 번호로도 찾지 못한다
+    stashed: BTreeMap<u32, Vec<PWin>>,
     /// 지금 읽는 플러그인 (차례 번호)
     pub loading: Option<usize>,
     /// 배치 함수 (`porchr.layout.set`, 마지막으로 부른 것이 이긴다)
@@ -471,6 +483,36 @@ impl Panels {
         &self.wins
     }
 
+    /// 탭을 바꾼다 (porchr#46): 떠나는 탭 `from`의 붙은 창(`tab_bound`)을 치워 두고 들어오는 탭 `to`의 것을 되살린다 (같은 번호 그대로).
+    /// 떠 있는 창·`all_tabs` 창은 그대로
+    pub fn switch_tab(&mut self, from: u32, to: u32) {
+        if from == to {
+            return;
+        }
+        let (away, keep): (Vec<PWin>, Vec<PWin>) = std::mem::take(&mut self.wins).into_iter().partition(PWin::tab_bound);
+        self.wins = keep;
+        if !away.is_empty() {
+            self.stashed.insert(from, away);
+        }
+        if let Some(back) = self.stashed.remove(&to) {
+            // 붙은 창은 떠 있는 창보다 앞에 (그리는 차례: 떠 있는 창이 위)
+            self.wins.splice(0..0, back);
+        }
+        self.layout_dirty = true;
+        self.forget_places();
+    }
+
+    /// 닫은 탭의 붙은 창을 버린다
+    pub fn drop_tab(&mut self, id: u32) {
+        self.stashed.remove(&id);
+    }
+
+    /// 그 탭에 치워 둔 창 이름 (시험)
+    #[cfg(test)]
+    pub fn stashed_names(&self, tab: u32) -> Vec<WinName> {
+        self.stashed.get(&tab).map(|v| v.iter().map(|w| w.name).collect()).unwrap_or_default()
+    }
+
     /// 포커스를 받을 수 있나 (열렸고 숨지 않았고 focusable이고 화면에 자리가 있다: 배치에 놓였거나 떠 있는 창)
     pub fn focus_ok(&self, n: WinName) -> bool {
         self.win(n).is_some_and(|w| !w.hidden && w.cfg.focusable && w.placed != Some(false))
@@ -522,6 +564,9 @@ impl Panels {
     /// 읽다가 고장 난 플러그인이 연 창·만든 버퍼·정한 배치 함수를 되돌린다
     pub fn drop_owner(&mut self, i: usize) {
         self.wins.retain(|w| w.owner != Some(i));
+        for v in self.stashed.values_mut() {
+            v.retain(|w| w.owner != Some(i));
+        }
         self.bufs.retain(|_, b| b.owner != Some(i));
         if self.layout_owner == Some(i) {
             if let Some((k, o)) = self.layout_prev.take() {

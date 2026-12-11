@@ -210,6 +210,9 @@ const ARG_ACTIONS: &[(&str, &[&str])] = &[
     // `index`째 buffer를 지금 window에 (buffer 줄·buffer 고르기 창)
     ("canvas.open", &["path"]),
     ("buffer.select", &["index"]),
+    // 탭 (porchr#46): 새 탭에 그 세션을 (`session`이 없으면 welcome: 인자 없는 `tab.new`와 같다), `index`째(1부터) 탭으로
+    ("tab.new", &[]),
+    ("tab.select", &["index"]),
 ];
 
 /// 보드 데이터 동작 (`board.item.*`·`board.section.*`·`board.copy`). 꼭 있어야 하는 칸은 `missing_arg`가 봤다.
@@ -2457,8 +2460,10 @@ impl PluginHost {
         snap["effort"] = json!(s.effort.as_ref().and_then(|e| e.level.clone()));
         // 띄운 폴더 (`--cwd`, 트리의 처음 범위, 플러그인 API 3), 레지스터를 시스템 클립보드에도 넣나 (`porchr.opt.clipboard`에 unnamedplus)
         snap["launch_cwd"] = json!(st.launch_cwd);
-        // 지금 탭 (1부터, 탭은 아직 하나), 지금 window 이름 (포커스가 입력창·트리에 있어도: 마지막으로 있던 대화 창·canvas window, porchr#46)
-        snap["tab"] = json!(1);
+        // 지금 탭 (차례 번호, 1부터)과 그 탭 번호 (닫거나 옮겨도 바뀌지 않는다: 탭마다 상태를 둘 때), 지금 window 이름 (포커스가
+        // 입력창·트리에 있어도: 마지막으로 있던 대화 창·canvas window, porchr#46)
+        snap["tab"] = json!(st.tab_index());
+        snap["tab_id"] = json!(st.tab.id);
         snap["window"] = json!(st.tab.name_of(st.cur_win()).map(|n| n.name()));
         // 지금 세션의 폴더 (세션 목록이 아직 그 세션을 받지 않았어도: 폴더 고르기·이어받기 창의 "지금 폴더")
         snap["cwd"] = json!(st.cwd);
@@ -2723,6 +2728,13 @@ impl PluginHost {
         if self.ui_screen.replace(size) != Some(size) {
             events.push(("resize", json!({ "kind": "resize", "width": size.0, "height": size.1 })));
         }
+        // 탭·window 나눔·buffer 목록: 보는 세션보다 먼저 (탭을 바꾸면 화면 플러그인이 그 탭의 상태로 바꾼 뒤 session·focus를 받는다)
+        if self.reg.borrow().ui_handlers.iter().any(|(k, _)| k == "tabs") {
+            let fp = crate::status_api::fingerprint(&crate::bufwin::tabs_json(st));
+            if self.ui_tabs.replace(fp) != Some(fp) {
+                events.push(("tabs", json!({ "kind": "tabs" })));
+            }
+        }
         // 보는 세션
         if self.ui_session.as_deref() != Some(st.session_id.as_str()) {
             let from = self.ui_session.replace(st.session_id.clone()).filter(|f| !f.is_empty());
@@ -2841,12 +2853,6 @@ impl PluginHost {
             }
         }
         // 탭·window 나눔·buffer 목록 (buffer 줄): 바뀌면
-        if wants("tabs") {
-            let fp = crate::status_api::fingerprint(&crate::bufwin::tabs_json(st));
-            if self.ui_tabs.replace(fp) != Some(fp) {
-                events.push(("tabs", json!({ "kind": "tabs" })));
-            }
-        }
         if wants("search") {
             let found = st.last_search.as_ref().filter(|_| st.hl_on).map(|l| (l.pattern.display(), l.backward, st.found.map(|f| (f.index, f.total, f.wrapped))));
             let fp = fingerprint(&found);
@@ -3263,6 +3269,21 @@ impl PluginHost {
             ("buffer.select", Some(a)) => {
                 let index = a.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
                 Ok(st.select_buffer(index).into_iter().collect())
+            }
+            // 새 탭: 그 세션을 (세션 트리 t·세션 고르기 창 Ctrl+T), 없으면 welcome
+            ("tab.new", Some(_)) => {
+                let id = s("session");
+                if id.is_empty() {
+                    return Ok(st.tab_new(crate::tabs::NewTab::Welcome).into_iter().collect());
+                }
+                if st.sessions.get(&id).is_none() {
+                    return Err(t!("plugin.action_unknown_session", name = name, id = id).into_owned());
+                }
+                Ok(st.tab_new(crate::tabs::NewTab::Session(id)).into_iter().collect())
+            }
+            ("tab.select", Some(a)) => {
+                let index = a.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                Ok(st.tab_select(index).into_iter().collect())
             }
             ("session.new", Some(a)) => Ok(vec![Effect::NewSession(a.get("cwd").and_then(|v| v.as_str()).map(String::from))]),
             // sub는 그 세션의 main 아래에 (sub를 주면 그 main: 한 단계), 폴더는 주지 않으면 main의 폴더

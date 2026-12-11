@@ -1,0 +1,11 @@
+_version: 2
+# tabs.rs: 탭 동작 (porchr#46)
+tabs.no_other:
+  en: "No other tab"
+  ko: "다른 탭이 없다"
+tabs.no_tab:
+  en: "No tab %{index}"
+  ko: "%{index}번 탭이 없다"
+tabs.disconnected:
+  en: "Not connected to the core: can't show that tab's session. Try again after reconnecting"
+  ko: "코어와 연결이 끊겨 그 탭의 세션을 보이지 못한다. 다시 붙은 뒤에 다시 한다"

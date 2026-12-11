@@ -1122,8 +1122,13 @@ impl App {
                 // 사용자가 띄운 sub는 그리로 가며 목록에 든다
                 if self.state.buffer_subs && self.state.sessions.get(&info.session_id).is_none() {
                     if let Some(parent) = info.parent_session_id.as_deref() {
-                        if self.state.tab.list.contains(&crate::splits::Buf::Session(parent.to_string())) {
-                            self.state.tab.list_push(crate::splits::Buf::Session(info.session_id.clone()));
+                        let p = crate::splits::Buf::Session(parent.to_string());
+                        let sub = crate::splits::Buf::Session(info.session_id.clone());
+                        let st = &mut self.state;
+                        for t in std::iter::once(&mut st.tab).chain(st.tabs.others_mut()) {
+                            if t.list.contains(&p) {
+                                t.list_push(sub.clone());
+                            }
                         }
                     }
                 }

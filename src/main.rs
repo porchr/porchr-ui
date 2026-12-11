@@ -68,6 +68,7 @@ mod sessions;
 mod slash;
 mod sound;
 mod splits;
+mod tabs;
 mod theme;
 mod termkeys;
 #[cfg(test)]

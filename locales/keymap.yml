@@ -336,6 +336,27 @@ keymap.window_equal:
 keymap.window_maximize:
   en: "Maximize ↔ restore window"
   ko: "window 크게 ↔ 되돌리기"
+keymap.tab_new:
+  en: "New tab"
+  ko: "새 탭"
+keymap.tab_next:
+  en: "Next tab (with a count: that tab)"
+  ko: "다음 탭 (숫자 접두는 그 번호의 탭)"
+keymap.tab_prev:
+  en: "Previous tab"
+  ko: "앞 탭"
+keymap.tab_first:
+  en: "First tab"
+  ko: "처음 탭"
+keymap.tab_last:
+  en: "Last tab"
+  ko: "마지막 탭"
+keymap.tab_close:
+  en: "Close tab"
+  ko: "탭 닫기"
+keymap.tab_only:
+  en: "Close other tabs"
+  ko: "다른 탭 닫기"
 keymap.cancel:
   en: "Stop turn"
   ko: "턴 멈추기"
@@ -477,6 +498,9 @@ keymap.open_file:
 keymap.open_file_split:
   en: "Open the file under cursor below (<C-w>f)"
   ko: "커서의 파일을 아래에 나눠서 (<C-w>f)"
+keymap.open_file_tab:
+  en: "Open the file under cursor in a new tab (<C-w>gf)"
+  ko: "커서의 파일을 새 탭에 (<C-w>gf)"
 keymap.find_forward:
   en: "Find char (+ char)"
   ko: "글자 찾기 (+ 글자)"
