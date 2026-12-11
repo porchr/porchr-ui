@@ -296,6 +296,14 @@ fn tree_per_tab_and_t_opens_a_new_tab() {
         let link: String = t.h.lua.load(format!("return porchr.hl.get('{name}').link")).eval().unwrap();
         assert_eq!(link, "WinBorder", "{name}: 포커스가 있는 입력창 테두리 색");
     }
+    // buffer 사이 │ 바로 아래 구분선 칸은 ┴ (반 칸 틈 없이 잇는다)
+    let sep: String = t
+        .h
+        .lua
+        .load(r#"local s = "" for _, c in ipairs(require("porchr_code.bufferline").sep({ { " a " }, { "│", "BufferLineEdge" }, { " bb " } }, 10)) do s = s .. c[1] end return s"#)
+        .eval()
+        .unwrap();
+    assert_eq!(sep, "───┴──────");
     // 새 탭의 트리는 새 상태 (옵션의 보기 범위: 띄운 폴더 아래)
     t.press("<Space>e");
     assert_eq!(keys_of(&t.rows()), ["[/w/a]", "a2", "s"], "둘째 탭: 띄운 폴더 아래");
