@@ -929,9 +929,14 @@ impl UiState {
                 let m = self.resolve_window(m, count, false);
                 self.body_jump(|s| s.body.motion(m, count))
             }
+            // { } ( ) %도 뛰기 (입력창·vim과 같다)
             Action::Motion(m) => {
                 if let Some(m) = self.resolve_motion(m) {
-                    self.body.motion(m, count);
+                    if m.is_jump() {
+                        self.body_jump(|s| s.body.motion(m, count));
+                    } else {
+                        self.body.motion(m, count);
+                    }
                 }
             }
             Action::TextObj(o) if self.body.visual().is_some() => self.body.visual_textobj(o, count),
@@ -2518,9 +2523,9 @@ impl UiState {
             | Action::BlockFoldEnd
             | Action::BlockReveal
                 if self.focus != WinName::TRANSCRIPT => {}
-            // 글자 커서 모드: 커서를 블록 처음으로. `{`는 블록 가운데면 먼저 그 블록 처음으로 (vim 문단 이동처럼)
+            // 글자 커서 모드: 커서를 블록 처음으로. `block.prev`(porchr-nvim `[[`)는 블록 가운데면 먼저 그 블록 처음으로 (vim `[[`처럼)
             Action::BlockNext | Action::BlockPrev if self.body_cursor() && !self.body.is_empty() => {
-                // 숨긴 도구 블록(porchr#9)은 자리 줄 하나로 센다. `{`는 블록 가운데면 먼저 그 블록 처음으로 (vim 문단 이동처럼)
+                // 숨긴 도구 블록(porchr#9)은 자리 줄 하나로 센다
                 let next = a == Action::BlockNext;
                 self.body_jump(|s| {
                     let cur = s.body.item_of(s.body.cursor());

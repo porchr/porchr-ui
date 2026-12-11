@@ -5363,7 +5363,7 @@ pub(crate) mod tests {
         assert!(scr.contains("  ping from alpha") && scr.contains("  둘째 문단"), "글 전부 (Markdown)\n{scr}");
         assert!(!scr.contains("cross-session-message"), "접혀 있으면 CLI가 붙인 틀은 보이지 않는다\n{scr}");
         let at = s.transcript.items.iter().position(|i| matches!(i, Item::Output(o) if o.kind == AgentOutputKind::PeerMessage)).unwrap();
-        assert!(s.transcript.is_turn_start(at), "받은 글은 턴을 연다 ([[ ]])");
+        assert!(s.transcript.is_turn_start(at), "받은 글은 턴을 연다 (턴 점프)");
         assert_eq!(item_source(&s.transcript.items[at], CWD).as_deref(), Some("**ping** from alpha\n\n둘째 문단"), "블록 원문은 받은 글 그대로");
         s.focus = crate::keymap::WinName::TRANSCRIPT;
         s.selected = at;
