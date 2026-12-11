@@ -88,7 +88,7 @@ pub enum Where {
     Right,
     /// 아래에 나눠서
     Below,
-    /// 새 탭에 (지금 탭 바로 뒤)
+    /// 새 탭에 (맨 끝)
     Tab,
 }
 

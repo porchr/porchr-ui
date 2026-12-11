@@ -702,10 +702,10 @@ impl TabRing {
         true
     }
 
-    /// 지금 탭 바로 뒤에 새 탭을 넣고 그리로 간다 (vim `:tabnew`)
+    /// 새 탭을 맨 끝에 넣고 그리로 간다
     pub fn open(&mut self, cur: &mut Tab, t: Tab) {
-        self.slots.insert(self.at + 1, Some(t));
-        self.go(cur, self.at + 1);
+        self.slots.push(Some(t));
+        self.go(cur, self.slots.len() - 1);
     }
 
     /// 지금 탭을 닫고 오른쪽 탭으로 (마지막 탭이면 왼쪽: vim과 같다). 닫은 탭, 탭이 하나면 None
@@ -1047,7 +1047,7 @@ mod tests {
         let mut cur = Tab::new("a");
         let w2 = cur.split(1, Dir::Row, c("/p.md")).unwrap();
         let mut ring = TabRing::default();
-        // 새 탭은 지금 탭 바로 뒤, window·탭 번호는 이어 센다 (canvas window 이름이 겹치지 않게)
+        // 새 탭은 맨 끝, window·탭 번호는 이어 센다 (canvas window 이름이 겹치지 않게)
         let t2 = cur.sibling("");
         assert!(t2.welcome() && t2.cur > w2 && t2.id == 2);
         ring.open(&mut cur, t2);
@@ -1058,11 +1058,13 @@ mod tests {
         assert_eq!((ring.at, cur.id), (0, 1));
         let t3 = cur.sibling("b");
         ring.open(&mut cur, t3);
-        assert_eq!(ring.all(&cur).map(|t| t.id).collect::<Vec<_>>(), vec![1, 3, 2], "지금 탭 바로 뒤");
-        // 닫으면 오른쪽 탭, 마지막 탭이면 왼쪽
-        assert_eq!(ring.close(&mut cur).map(|t| t.id), Some(3));
-        assert_eq!((ring.at, cur.id), (1, 2));
+        assert_eq!(ring.all(&cur).map(|t| t.id).collect::<Vec<_>>(), vec![1, 2, 3], "맨 끝 (첫 탭에서 열어도)");
+        assert_eq!((ring.at, cur.id), (2, 3));
+        // 가운데 탭을 닫으면 오른쪽 탭, 마지막 탭이면 왼쪽
+        ring.go(&mut cur, 1);
         assert_eq!(ring.close(&mut cur).map(|t| t.id), Some(2));
+        assert_eq!((ring.at, cur.id), (1, 3));
+        assert_eq!(ring.close(&mut cur).map(|t| t.id), Some(3));
         assert_eq!((ring.at, cur.id, ring.count()), (0, 1, 1));
         assert!(ring.close(&mut cur).is_none(), "마지막 탭은 닫지 않는다 (부른 쪽이 welcome으로)");
         assert!(!ring.go(&mut cur, 3));
