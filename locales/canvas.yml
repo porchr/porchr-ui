@@ -15,12 +15,39 @@ canvas.not_file:
 canvas.no_buffer:
   en: "No buffer %{index} in this tab"
   ko: "이 탭에 %{index}째 buffer가 없다"
-canvas.last_window:
-  en: "The last window stays open"
-  ko: "마지막 window는 닫지 않는다"
-canvas.last_session:
-  en: "The last session stays in this tab's list"
-  ko: "이 탭 목록의 마지막 세션은 빼지 않는다"
+canvas.not_markdown:
+  en: "Only Markdown (.md) files open as a canvas: %{path}"
+  ko: "canvas로는 Markdown(.md) 파일만 연다: %{path}"
+canvas.no_path:
+  en: "No file path under the cursor"
+  ko: "커서 아래에 파일 경로가 없다"
+canvas.no_file:
+  en: "No such file: %{path}"
+  ko: "그런 파일이 없다: %{path}"
+canvas.no_session:
+  en: "No session in this tab (send a message to start one)"
+  ko: "이 탭에 세션이 없다 (글을 보내면 새 세션을 연다)"
+canvas.welcome_title:
+  en: "porchr"
+  ko: "porchr"
+canvas.welcome_send:
+  en: "Send a message to start a new session in %{path}"
+  ko: "글을 보내면 %{path}에 새 세션을 연다"
+canvas.welcome_keys:
+  en: "%{key}  %{what}"
+  ko: "%{key}  %{what}"
+canvas.welcome_new:
+  en: "new session"
+  ko: "새 세션"
+canvas.welcome_pick:
+  en: "pick a session"
+  ko: "세션 고르기"
+canvas.welcome_canvas:
+  en: "open a canvas"
+  ko: "canvas 열기"
+canvas.welcome_quit:
+  en: "quit"
+  ko: "나가기"
 canvas.no_other_buffer:
   en: "No other buffer in this tab"
   ko: "이 탭에 다른 buffer가 없다"

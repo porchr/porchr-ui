@@ -261,13 +261,14 @@ impl UiState {
     /// `gx`: 커서 아래의 주소(`http` `https` `file` …)나 있는 경로를 연다 (nvim `vim.ui.open`). 커서가 링크 위면 그 링크의 주소를 연다
     /// (porchr#38, nvim이 Markdown `[글](주소)` 전체를 그 주소로 보는 것과 같다): 대화 창은 그린 링크 칸(링크 글·보이는 ` (주소)`·표 안
     /// 링크 글·두 줄로 나뉜 링크·맨 주소, OSC 8과 같다), 입력창은 커서 둘레의 Markdown 인라인 링크 `[글](주소)`(글·괄호·주소 어디서나)
-    pub(crate) fn open_under_cursor(&mut self) -> Option<crate::state::Effect> {
+    /// 커서 아래 링크의 주소, 아니면 커서 둘레 빈칸 사이 낱말 (둘레 괄호·따옴표·끝 문장 부호를 뗀다): `gx`·`gf`
+    fn word_or_link_here(&self) -> Option<String> {
         let (t, p) = self.text_here()?;
         let link = match self.focus {
             f if f == self.body_win => self.body.link_at(p).map(str::to_string),
             _ => markdown_link_at(t, p).map(str::to_string),
         };
-        let word = match link {
+        Some(match link {
             Some(url) => url,
             None => {
                 let (ls, le) = (edit::line_start(t, p), edit::line_end(t, p));
@@ -275,20 +276,89 @@ impl UiState {
                 let off = p - ls;
                 let s = line[..off].rfind(char::is_whitespace).map(|i| i + 1).unwrap_or(0);
                 let e = line[off..].find(char::is_whitespace).map(|i| off + i).unwrap_or(line.len());
-                let word = line[s..e].trim_matches(|c: char| "()<>[]{}\"'`,.;:!?".contains(c) && c != '/');
-                word.strip_prefix('<').unwrap_or(word).trim_end_matches(['>', ')', ']']).to_string()
+                trim_word(&line[s..e])
             }
+        })
+    }
+
+    /// 커서가 든 낱말 뒤, 같은 줄의 낱말들 (`gf`는 nvim처럼 커서 아래나 뒤의 파일 이름: canvas의 Markdown 링크 `글 (경로)`의 글 위에서도)
+    fn words_after_cursor(&self) -> Vec<String> {
+        let Some((t, p)) = self.text_here() else { return vec![] };
+        let le = edit::line_end(t, p);
+        let rest = &t[p..le];
+        let rest = rest.find(char::is_whitespace).map(|i| &rest[i..]).unwrap_or("");
+        rest.split_whitespace().map(trim_word).filter(|w| !w.is_empty()).collect()
+    }
+
+    /// 경로 글 → 파일 경로: `~/`는 집, 상대 경로는 세션 폴더에서 (canvas window면 그 파일의 폴더에서: Markdown 안 상대 링크)
+    fn resolve_here(&self, word: &str) -> std::path::PathBuf {
+        let path = match (word.strip_prefix("~/"), std::env::var("HOME")) {
+            (Some(rest), Ok(home)) => format!("{home}/{rest}"),
+            _ => word.to_string(),
         };
+        let base = self.canvas_dir().unwrap_or_else(|| std::path::PathBuf::from(&self.cwd));
+        if std::path::Path::new(&path).is_relative() {
+            base.join(&path)
+        } else {
+            std::path::PathBuf::from(&path)
+        }
+    }
+
+    /// `gf`의 파일 (porchr#46): 커서 아래 경로 (링크면 그 주소: `file://`도, 웹 주소는 아니다. 끝의 `:줄`·`:줄:칸`과 `#조각`은 뗀다),
+    /// 아니면 커서가 있는(글자 커서가 없으면 고른) 도구 블록이 쓴 파일 (Write·Edit의 `file_path`, 바꾼 내용의 경로)
+    pub(crate) fn path_under_cursor(&self) -> Option<std::path::PathBuf> {
+        // 경로 글 → (경로, 있나). 웹 주소는 아니다
+        let path_of = |word: &str| -> Option<(std::path::PathBuf, bool)> {
+            let word = word.strip_prefix("file://").unwrap_or(word);
+            if word.is_empty() || word.contains("://") || word.starts_with("www.") || word.starts_with("mailto:") {
+                return None;
+            }
+            // `경로#조각`, `경로:12`·`경로:12:3` (컴파일러·grep 모양)
+            let mut w = word.split('#').next().unwrap_or(word);
+            for _ in 0..2 {
+                if let Some((head, tail)) = w.rsplit_once(':') {
+                    if !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()) {
+                        w = head;
+                    }
+                }
+            }
+            let path = self.resolve_here(w);
+            let exists = path.is_file();
+            // 파일 이름처럼 보이는 것만 (없는 파일이면 부른 쪽이 그 경로를 알린다)
+            (exists || w.contains('/') || w.rsplit_once('.').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty())).then_some((path, exists))
+        };
+        let here = self.word_or_link_here().and_then(|w| path_of(&w));
+        if let Some((p, true)) = here {
+            return Some(p);
+        }
+        // 도구 블록(Write·Edit)이 쓴 파일, 그다음 커서 뒤 같은 줄의 있는 파일
+        if let Some(p) = self.tool_file_here() {
+            return Some(self.resolve_here(&p));
+        }
+        if let Some((p, _)) = self.words_after_cursor().iter().filter_map(|w| path_of(w)).find(|(_, e)| *e) {
+            return Some(p);
+        }
+        here.map(|(p, _)| p)
+    }
+
+    /// 커서가 있는 도구 블록이 쓴 파일 (대화 창에서만)
+    fn tool_file_here(&self) -> Option<String> {
+        if self.focus != WinName::TRANSCRIPT {
+            return None;
+        }
+        let i = if self.body_cursor() && !self.body.is_empty() { self.body.item_of(self.body.cursor()) } else { self.selected };
+        let crate::model::Item::Tool(t) = self.transcript.items.get(i)? else { return None };
+        let input = t.raw_input.as_ref();
+        let from_input = ["file_path", "path", "notebook_path"].iter().find_map(|k| input.and_then(|v| v.get(*k)).and_then(|v| v.as_str()).map(String::from));
+        from_input.or_else(|| t.diffs.first().map(|d| d.path.clone()))
+    }
+
+    pub(crate) fn open_under_cursor(&mut self) -> Option<crate::state::Effect> {
+        let word = self.word_or_link_here()?;
         let target = if word.contains("://") || word.starts_with("www.") || word.starts_with("mailto:") {
             Some(word.clone())
         } else {
-            let path = match (word.strip_prefix("~/"), std::env::var("HOME")) {
-                (Some(rest), Ok(home)) => format!("{home}/{rest}"),
-                _ => word.clone(),
-            };
-            // 상대 경로는 세션 폴더에서, canvas window면 그 파일의 폴더에서 (Markdown 안 상대 링크)
-            let base = self.canvas_dir().unwrap_or_else(|| std::path::PathBuf::from(&self.cwd));
-            let path = if std::path::Path::new(&path).is_relative() { base.join(&path) } else { std::path::PathBuf::from(&path) };
+            let path = self.resolve_here(&word);
             path.exists().then(|| path.to_string_lossy().into_owned())
         };
         match target {
@@ -299,6 +369,12 @@ impl UiState {
             }
         }
     }
+}
+
+/// 낱말 둘레의 괄호·따옴표와 끝 문장 부호를 뗀다 (앞의 `.`은 남긴다: `./a.md`·`../a.md`)
+fn trim_word(w: &str) -> String {
+    let word = w.trim_start_matches(|c: char| "()<>[]{}\"'`".contains(c)).trim_end_matches(|c: char| "()<>[]{}\"'`,.;:!?".contains(c));
+    word.to_string()
 }
 
 /// 글 `t`의 p가 든 줄에서 p를 덮는 Markdown 인라인 링크 `[글](주소)`의 주소 (글·괄호·주소 어디서나). 글 안의 짝 맞는 `[]`, 주소 안의 짝 맞는

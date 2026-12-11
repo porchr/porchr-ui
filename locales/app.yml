@@ -69,6 +69,12 @@ app.new_sub_failed:
 app.left_removed:
   en: "Session %{old} was deleted elsewhere, moved to %{to}"
   ko: "보던 세션 %{old}이 다른 곳에서 지워져서 %{to}(으)로 옮겼다"
+app.left_removed_welcome:
+  en: "Session %{old} was deleted elsewhere (no other session in this tab)"
+  ko: "보던 세션 %{old}이 다른 곳에서 지워졌다 (이 탭에 다른 세션이 없다)"
+app.new_session_welcome:
+  en: "New session %{id} (from the welcome screen)"
+  ko: "새 세션 %{id} (welcome에서)"
 app.left_removed_failed:
   en: "Session %{old} was deleted, and couldn't move to another session: %{error}"
   ko: "보던 세션 %{old}이 지워졌는데 다른 세션으로 옮기지 못했다: %{error}"

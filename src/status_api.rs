@@ -59,7 +59,8 @@ pub fn status(st: &UiState) -> Value {
         })
         .collect();
     let mut v = json!({
-        "session_id": st.session_id,
+        // welcome 상태(세션이 없는 탭)면 nil
+        "session_id": (!st.welcome()).then_some(st.session_id.as_str()),
         "agent": agent,
         "cwd": st.cwd,
         "state": s.state.map(|x| x.name()),

@@ -34,6 +34,7 @@ pub fn tabs_json(st: &UiState) -> serde_json::Value {
     let buf_json = |b: &Buf| match b {
         Buf::Session(id) => json!({ "kind": "session", "id": id, "name": st.sessions.get(id).map(crate::sessions::label).unwrap_or_else(|| crate::sessions::short(id)) }),
         Buf::Canvas(p) => json!({ "kind": "canvas", "path": p.to_string_lossy(), "name": crate::canvas::label(p) }),
+        Buf::Welcome => json!({ "kind": "welcome" }),
     };
     let index_of = |b: &Buf| t.list.iter().position(|x| x == b).map(|i| i + 1);
     let cur = st.cur_win();
@@ -58,8 +59,9 @@ pub fn tabs_json(st: &UiState) -> serde_json::Value {
     json!([{
         "index": 1,
         "current": true,
-        "session_id": t.session,
+        "session_id": (!t.session.is_empty()).then_some(t.session.as_str()),
         "session_shown": t.session_win().is_some_and(|id| shown.contains(&id)),
+        "welcome_shown": t.welcome_win().is_some_and(|id| shown.contains(&id)),
         "buffers": t.list.iter().map(buf_json).collect::<Vec<_>>(),
         "buffer": t.win(cur).and_then(|w| index_of(&w.buf)),
         "window": t.name_of(cur).map(|n| n.name()),
@@ -138,9 +140,9 @@ impl UiState {
     }
 
     /// 대화를 보이는 window가 없거나 크게 보기로 숨었으면 보이게 한다 (대화 창으로 뛰는 동작: 세션 찾기 결과·백그라운드 작업·보드 항목).
-    /// 없으면 지금 window가 대화를 보인다
+    /// 없으면 지금 window가 대화를 보인다. 세션이 없으면(welcome) 하지 않는다
     pub(crate) fn show_conversation(&mut self) {
-        if self.tab.session_shown() {
+        if self.tab.session_shown() || self.session_id.is_empty() {
             return;
         }
         if self.tab.session_win().is_some() {
@@ -218,9 +220,29 @@ impl UiState {
 
     fn refused(&mut self, r: Refuse) {
         match r {
-            Refuse::LastWindow => self.notify(t!("canvas.last_window")),
-            Refuse::LastSession => self.notify(t!("canvas.last_session")),
-            Refuse::NotListed => {}
+            // 마지막 window는 `window_close`가 탭을 welcome으로 한다
+            Refuse::LastWindow | Refuse::NotListed => {}
+        }
+    }
+
+    /// 지금 window를 닫는다. 탭의 마지막 window(세션 트리 빼고)면 탭이 welcome으로 (buffer 목록도 비운다: 새 탭과 같다. 나가기는 `quit`)
+    fn window_close(&mut self, cur: u32) -> Option<Effect> {
+        let was = self.win_focused().then_some(cur);
+        match self.tab.close(cur) {
+            Ok(heir) => {
+                let o = Outcome { attach: None, focus: Some(heir) };
+                self.settle(was.map(|_| heir), o)
+            }
+            Err(Refuse::LastWindow) => {
+                let had = !self.tab.welcome();
+                self.tab.reset();
+                let o = Outcome { attach: had.then(String::new), focus: Some(self.tab.cur) };
+                self.settle(was.map(|_| self.tab.cur), o)
+            }
+            Err(r) => {
+                self.refused(r);
+                None
+            }
         }
     }
 
@@ -284,12 +306,6 @@ impl UiState {
                     })
                     .map(|(_, x)| x.clone())
                     .collect();
-                // 목록에 세션이 하나는 남는다 (세션이 없는 탭은 아직 없다): 다 빠지면 지금 세션을 남긴다
-                let mut gone = gone;
-                if !self.tab.list.iter().any(|x| matches!(x, Buf::Session(_)) && !gone.contains(x)) {
-                    let keep = Buf::Session(self.tab.session.clone());
-                    gone.retain(|x| *x != keep);
-                }
                 if gone.is_empty() {
                     self.notify(t!("canvas.nothing_to_remove"));
                     return None;
@@ -298,16 +314,7 @@ impl UiState {
             }
             Action::WindowSplit => return self.split_win(Dir::Col),
             Action::WindowVsplit => return self.split_win(Dir::Row),
-            Action::WindowClose => {
-                let was = self.win_focused().then_some(cur);
-                match self.tab.close(cur) {
-                    Ok(heir) => {
-                        let o = Outcome { attach: None, focus: Some(heir) };
-                        return self.settle(was.map(|_| heir), o);
-                    }
-                    Err(r) => self.refused(r),
-                }
-            }
+            Action::WindowClose => return self.window_close(cur),
             Action::WindowOnly => {
                 let was = self.win_focused().then_some(cur);
                 self.tab.only(cur);
@@ -421,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn buffers_cycle_in_the_window_and_the_last_session_stays() {
+    fn buffers_cycle_in_the_window_and_the_last_buffer_leaves_welcome() {
         let dir = crate::testdir::TestDir::new("bufwin");
         let p = doc(&dir, "a.md", "# 가\n");
         let mut s = fresh();
@@ -438,15 +445,25 @@ mod tests {
         assert!(s.handle(Action::BufferNext).is_none());
         assert_eq!(s.focus, WinName::TRANSCRIPT);
         assert_eq!(s.tab.session_win(), Some(1));
-        // 마지막 세션은 빼지 않는다
-        s.handle(Action::BufferClose);
-        assert_eq!(s.tab.list.len(), 2);
         // canvas를 빼면 그 window는 바로 전 buffer로
         s.handle(Action::BufferPrev);
         assert_eq!(s.focus, canvas_name(1));
         s.handle(Action::BufferClose);
         assert_eq!(s.tab.list, vec![Buf::Session("s1".into())]);
         assert_eq!(s.focus, WinName::TRANSCRIPT);
+        // 목록의 마지막 세션을 빼면 welcome 상태 (세션은 지우지 않는다: 붙는 일은 app.rs, 빈 id는 세션을 떠난다)
+        let e = s.handle(Action::BufferClose);
+        assert!(matches!(&e, Some(Effect::AttachSession { id, .. }) if id.is_empty()), "{e:?}");
+        assert!(s.tab.welcome() && s.tab.list.is_empty());
+        assert_eq!(s.tab.win(1).map(|w| w.buf.clone()), Some(Buf::Welcome));
+        let mut w = s.for_welcome();
+        assert!(w.welcome() && w.tab.welcome());
+        assert_eq!(w.cwd, "/", "welcome의 폴더는 띄운 폴더 (없으면 앞 세션 폴더)");
+        assert_eq!(tabs_json(&w)[0]["session_id"], serde_json::Value::Null);
+        assert_eq!(tabs_json(&w)[0]["welcome_shown"], true);
+        // welcome에서 지금 세션에 하는 동작은 알리기만
+        assert!(w.handle(Action::SessionFork).is_none());
+        assert!(w.notice.as_ref().is_some_and(|(m, _)| m.contains("세션이 없다")), "{:?}", w.notice);
     }
 
     #[test]
@@ -491,12 +508,16 @@ mod tests {
         s.handle(Action::WindowOnly);
         assert_eq!(s.tab.order(), vec![2]);
         assert!(s.component_calls.iter().any(|(n, _, _)| n == "tree.close"), "<C-w>o는 세션 트리도 닫는다");
-        s.handle(Action::WindowClose);
-        assert_eq!(s.tab.order(), vec![2], "마지막 window는 닫지 않는다");
         // 대화는 숨었지만 지금 세션은 그대로, Tab 차례에는 canvas window
         assert_eq!(s.session_id, "s1");
         assert!(s.focus_order().contains(&canvas_name(2)));
         assert!(!s.focus_order().contains(&WinName::TRANSCRIPT));
+        // 마지막 window를 닫으면 탭이 welcome으로 (buffer 목록도 비운다), 포커스는 welcome window (`transcript`)
+        let e = s.handle(Action::WindowClose);
+        assert!(matches!(&e, Some(Effect::AttachSession { id, focus: Some(WinName::TRANSCRIPT) }) if id.is_empty()), "{e:?}");
+        assert!(s.tab.welcome() && s.tab.list.is_empty());
+        assert_eq!(s.tab.wins.len(), 1);
+        assert_eq!(s.tab.wins[0].buf, Buf::Welcome);
     }
 
     fn long_doc(dir: &std::path::Path) -> PathBuf {
@@ -576,5 +597,98 @@ mod tests {
         assert!(matches!(&e, Some(Effect::Open(t)) if *t == want), "{e:?}");
         assert!(s.mark_motion(Action::MarkJump, 'a').is_none());
         assert!(s.marks_which_key("'").is_none());
+    }
+}
+
+#[cfg(test)]
+mod gf_tests {
+    use super::*;
+    use crate::splits::canvas_name;
+
+    /// gf: canvas 안 Markdown 링크는 그 파일의 폴더에서 (링크 글 위에서도), 그 window에
+    #[test]
+    fn gf_on_a_canvas_link_opens_it_in_that_window() {
+        let dir = crate::testdir::TestDir::new("bufwin");
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        std::fs::write(dir.join("docs/next.md"), "# 다음 문서\n\n이어지는 글\n").unwrap();
+        std::fs::write(dir.join("docs/guide.md"), "# 안내 문서\n\n[다음 문서](next.md) 로 간다\n").unwrap();
+        let mut s = UiState::new("s1".into(), dir.display().to_string(), None);
+        s.set_focus(WinName::TRANSCRIPT);
+        s.open_canvas(dir.join("docs/guide.md"), Where::Right);
+        crate::view::screen(&mut s, 80, 20);
+        s.vi_normal = true;
+        let at = s.body.text().find("다음 문서").unwrap();
+        s.body.jump_to(at);
+        let want = std::fs::canonicalize(dir.join("docs/next.md")).unwrap();
+        assert_eq!(s.path_under_cursor().map(|p| std::fs::canonicalize(p).unwrap()), Some(want.clone()), "{:?}", s.body.text());
+        assert!(s.handle(Action::OpenFile).is_none());
+        assert_eq!(s.focus, canvas_name(2), "canvas window에서는 그 window에");
+        assert_eq!(s.tab.win(2).map(|w| w.buf.clone()), Some(Buf::Canvas(want)));
+    }
+}
+
+#[cfg(test)]
+mod gf_more_tests {
+    use super::*;
+
+    fn canvas_with(dir: &std::path::Path, text: &str) -> UiState {
+        std::fs::write(dir.join("docs/c.md"), text).unwrap();
+        let mut s = UiState::new("s1".into(), dir.display().to_string(), None);
+        s.set_focus(WinName::TRANSCRIPT);
+        s.open_canvas(dir.join("docs/c.md"), Where::Right);
+        crate::view::screen(&mut s, 80, 20);
+        s.vi_normal = true;
+        s
+    }
+
+    /// gf: `./`·`../`·`경로:줄`, .md가 아니면·없는 파일·경로가 없으면 알리기만, <C-w>f는 아래로
+    #[test]
+    fn gf_paths_and_notices() {
+        let dir = crate::testdir::TestDir::new("bufwin");
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        std::fs::write(dir.join("top.md"), "# 위\n").unwrap();
+        std::fs::write(dir.join("docs/a.md"), "# 가\n").unwrap();
+        std::fs::write(dir.join("docs/x.txt"), "x\n").unwrap();
+        let mut s = canvas_with(&dir, "보기 ./a.md 와 ../top.md:12 와 x.txt 와 없는/n.md 끝\n");
+        let at = |s: &mut UiState, w: &str| {
+            let i = s.body.text().find(w).unwrap();
+            s.body.jump_to(i + 1);
+        };
+        at(&mut s, "./a.md");
+        assert_eq!(s.path_under_cursor().map(|p| p.ends_with("docs/./a.md") || p.ends_with("docs/a.md")), Some(true), "{:?}", s.path_under_cursor());
+        at(&mut s, "../top.md");
+        assert!(s.path_under_cursor().is_some_and(|p| std::fs::canonicalize(p).unwrap() == std::fs::canonicalize(dir.join("top.md")).unwrap()));
+        at(&mut s, "x.txt");
+        assert!(s.handle(Action::OpenFile).is_none());
+        assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("Markdown")), "{:?}", s.notice);
+        at(&mut s, "없는/n.md");
+        s.handle(Action::OpenFile);
+        assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("그런 파일이 없다")), "{:?}", s.notice);
+        at(&mut s, "끝");
+        s.handle(Action::OpenFile);
+        assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("경로가 없다")), "{:?}", s.notice);
+        // <C-w>f: 아래로 나눠서 (새 window로 포커스)
+        at(&mut s, "./a.md");
+        s.handle(Action::OpenFileSplit);
+        assert_eq!(s.tab.order(), vec![1, 2, 3]);
+        assert!(matches!(&s.tab.root, crate::splits::Split::Node(Dir::Row, kids) if matches!(&kids[1].0, crate::splits::Split::Node(Dir::Col, _))));
+        assert_eq!(s.focus, crate::splits::canvas_name(3));
+    }
+
+    /// gf: 글자 커서가 없는 대화 창(블록 단위)에서는 고른 도구 블록(Write·Edit)의 파일
+    #[test]
+    fn gf_on_a_write_tool_block() {
+        let dir = crate::testdir::TestDir::new("bufwin");
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        std::fs::write(dir.join("docs/plan.md"), "# 계획\n").unwrap();
+        let mut s = UiState::new("s1".into(), dir.display().to_string(), None);
+        let mut t = crate::model::ToolItem::new("t1".into(), "Write".into());
+        t.raw_input = Some(serde_json::json!({ "file_path": dir.join("docs/plan.md").display().to_string(), "content": "# 계획\n" }));
+        s.transcript.items.push(crate::model::Item::Tool(t));
+        s.selected = 0;
+        s.set_focus(WinName::TRANSCRIPT);
+        assert!(s.handle(Action::OpenFile).is_none());
+        assert_eq!(s.focus, crate::splits::canvas_name(2), "대화 window에서는 오른쪽에 나눠서");
+        assert!(s.tab.list.contains(&Buf::Canvas(std::fs::canonicalize(dir.join("docs/plan.md")).unwrap())));
     }
 }

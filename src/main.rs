@@ -84,7 +84,7 @@ mod vim_parity;
 mod wins;
 mod wrap;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use app::{short_id, App, Flow};
 use clap::Parser;
 use plugin::PluginHost;
@@ -107,7 +107,7 @@ use tokio::sync::mpsc;
 #[command(name = "porchr-ui", version, about = t!("main.about").into_owned())]
 struct Args {
     // 도움말 글은 locales/main.yml (`--help`도 설정 `lang`을 따른다: Args::parse 앞에서 언어를 고른다)
-    // 붙을 세션 id (겹치지 않으면 앞 4글자 이상). 없으면 --cwd에 새 세션을 만든다
+    // 붙을 세션 id (겹치지 않으면 앞 4글자 이상). 없으면 세션 없이 welcome으로 켠다 (첫 글을 보내면 --cwd에 새 세션)
     #[arg(help = t!("main.arg_session").into_owned())]
     session: Option<String>,
     #[arg(long, default_value = ".", help = t!("main.arg_cwd").into_owned())]
@@ -188,17 +188,24 @@ async fn main() -> Result<()> {
     let (client, notes) = MuxClient::connect(&paths, true).await?;
     // 세션을 만들거나 붙기 전에 프로토콜 버전부터 본다. 맞지 않아도 알리고 계속 돈다
     let compat = App::hello(&client).await;
-    let session = match args.target()? {
-        Some(s) => s,
-        None => {
-            let cwd = std::fs::canonicalize(&args.cwd).with_context(|| t!("main.no_folder", path = args.cwd.display()))?;
-            App::create(&client, &cwd.to_string_lossy(), args.permission_mode.clone()).await?
-        }
+    // 세션을 주지 않으면 만들지 않고 welcome (porchr#46). 구독이 줄여 쓴 id를 풀어 준다. 지난 이벤트는 알림 채널에 쌓여 있다가 루프에서 그려진다
+    let target = args.target()?;
+    // 띄운 폴더 (--cwd, 실제 경로): welcome에서 보낸 첫 글의 새 세션 자리, 세션 트리의 처음 보기 범위. 없는 폴더는 세션 없이 켤 때만 오류
+    // (세션을 주면 전처럼 그 세션으로 켠다)
+    let launch_cwd = match std::fs::canonicalize(&args.cwd) {
+        Ok(p) => Some(p.to_string_lossy().into_owned()),
+        Err(e) if target.is_none() => return Err(anyhow::Error::new(e).context(t!("main.no_folder", path = args.cwd.display()).into_owned())),
+        Err(_) => None,
     };
-    // 구독이 줄여 쓴 id를 풀어 준다. 지난 이벤트는 알림 채널에 쌓여 있다가 루프에서 그려진다
-    let sub = App::subscribe(&client, &session).await?;
+    let sub = match target {
+        Some(s) => Some(App::subscribe(&client, &s).await?),
+        None => None,
+    };
     let all = App::session_list(&client).await?;
-    let info = all.iter().find(|i| i.session_id == sub.session_id).cloned().ok_or_else(|| anyhow::anyhow!("{}", t!("main.no_session", id = sub.session_id)))?;
+    let info = match &sub {
+        Some(sub) => Some(all.iter().find(|i| i.session_id == sub.session_id).cloned().ok_or_else(|| anyhow::anyhow!("{}", t!("main.no_session", id = sub.session_id)))?),
+        None => None,
+    };
     // 플러그인: 찾지 못하거나 읽지 못하면 내장 키맵으로 돌고 이유를 알린다
     // 화면 묶음 폴더: --screen > PORCHR_SCREEN_DIR > 설치한 porchr-code
     let screen = args.screen.clone().or_else(|| std::env::var_os("PORCHR_SCREEN_DIR").filter(|v| !v.is_empty()).map(PathBuf::from));
@@ -237,7 +244,7 @@ async fn main() -> Result<()> {
     let loaded: Vec<discover::PluginSource> = found.plugins.iter().enumerate().filter(|(i, _)| !failed.contains(i)).map(|(_, p)| p.clone()).collect();
     let look = choose_look(&paths, if plugin.is_some() { &loaded } else { &[] }, plugin.as_ref(), &mut notices);
     let keymap_loaded = loaded_keymap(&loaded, plugin.is_some());
-    let mut app = App::new(client, paths.clone(), &info, all, args.permission_mode, plugin);
+    let mut app = App::new(client, paths.clone(), info.as_ref(), launch_cwd.as_deref(), all, args.permission_mode, plugin);
     // 다시 읽을 때 같은 인자로 찾는다 (처음 실행 창의 조작 고르기, porchr.reload())
     app.plugin_args = app::PluginArgs {
         no_plugins: args.no_plugins,
@@ -250,11 +257,9 @@ async fn main() -> Result<()> {
     app.keymap_from = found.keymap_from;
     app.keymap_loaded = keymap_loaded;
     app.keymap_answer = keymap_answer;
-    app.state.replay_seq = sub.last_seq;
-    // 트리의 진입 경로: 띄운 폴더 (`--cwd`, 기본은 지금 폴더). 기본은 그 아래 세션만 보인다
-    app.state.launch_cwd = std::fs::canonicalize(&args.cwd).ok().map(|p| p.to_string_lossy().into_owned());
-    // --seq: 그 메시지 블록에서 연다 (세션 찾기의 Enter와 같은 길, 이벤트가 그 seq까지 오면 간다)
-    if let Some(seq) = args.seq {
+    app.state.replay_seq = sub.as_ref().map_or(0, |s| s.last_seq);
+    // --seq: 그 메시지 블록에서 연다 (세션 찾기의 Enter와 같은 길, 이벤트가 그 seq까지 오면 간다). --seq는 세션이 있어야 한다
+    if let (Some(seq), Some(sub)) = (args.seq, sub.as_ref()) {
         app.state.pending_hit = Some(search_all::seq_hit(&sub.session_id, seq));
         app.state.check_pending_hit(sub.last_seq);
     }
@@ -370,7 +375,7 @@ async fn main() -> Result<()> {
         let _ = execute!(out, event::DisableFocusChange);
     }
     ratatui::restore();
-    if result.is_ok() {
+    if result.is_ok() && !app.state.welcome() {
         let id = short_id(&app.state.session_id);
         println!("{}", t!("main.closed", id = id));
     }

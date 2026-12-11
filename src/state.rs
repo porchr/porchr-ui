@@ -342,6 +342,11 @@ pub struct UiState {
     /// 끝난 도구 블록을 숨기나 (`transcript.toggle_tools`, porchr#9). 그 porchr-ui 전체: 세션을 바꿔도 그대로다.
     /// 플러그인 `porchr.opt.hide_tools = true`면 켠 채로 시작한다
     pub hide_tools: bool,
+    /// `porchr.opt.buffer_follow = "append"`: `/clear`·흐름 넘기기로 이어진 새 세션이 옛 세션을 목록에 남기고 끝에 든다 (기본 "replace": 그 자리를
+    /// 새 세션이 갖는다, porchr#46)
+    pub buffer_follow_append: bool,
+    /// `porchr.opt.buffer_subs = true`: 에이전트가 sub를 띄우면 부모 세션이 목록에 있는 탭에 넣는다 (기본 false: 볼 때 든다)
+    pub buffer_subs: bool,
     /// 지난 알림 (오래된 것부터). 알림 창은 이 중 Debug가 아니고 보이는 시간(`Level::ttl`) 안의 것을 보여 준다
     pub history: Vec<Notice>,
     /// which-key 창 (플러그인이 채운다)
@@ -516,6 +521,8 @@ impl UiState {
             input_shown: true,
             transcript_pad_top: crate::plugin::DEFAULT_TRANSCRIPT_PAD_TOP,
             hide_tools: false,
+            buffer_follow_append: false,
+            buffer_subs: false,
             history: vec![],
             which_key: None,
             key_names: crate::keymap::builtin_key_names().into_iter().collect(),
@@ -1160,14 +1167,30 @@ impl UiState {
 
     /// 세션을 바꿀 때: 새 세션의 상태로 시작하고, 세션과 상관없는 것(세션 목록, 곁 창, 버전 경고, 연결)은 그대로 가져간다
     pub fn for_session(&mut self, info: &porchr_proto::SessionInfo) -> UiState {
+        self.switch_state(&info.session_id, &info.cwd, info.permission_mode.clone(), Some(info.state))
+    }
+
+    /// 세션을 떠나 welcome 상태로 (탭에 지금 세션이 없다, porchr#46): `for_session`과 같이 세션과 상관없는 것을 가져간다. 폴더는 porchr-ui를 띄운
+    /// 폴더 (첫 글을 보내면 거기에 새 세션)
+    pub fn for_welcome(&mut self) -> UiState {
+        let cwd = self.launch_cwd.clone().unwrap_or_else(|| self.cwd.clone());
+        self.switch_state("", &cwd, None, None)
+    }
+
+    /// 세션이 없다 (welcome 상태: 세션 없이 켰거나, 목록의 마지막 세션을 뺐거나, 마지막 window를 닫았다)
+    pub fn welcome(&self) -> bool {
+        self.session_id.is_empty()
+    }
+
+    fn switch_state(&mut self, id: &str, cwd: &str, mode: Option<String>, state: Option<porchr_proto::SessionState>) -> UiState {
         // canvas window의 본문 버퍼를 제자리(`canvas`)에 두고 가져간다
         self.use_body(WinName::TRANSCRIPT);
         let canvas_focus = self.is_canvas_win(self.focus).then_some(self.focus);
-        let mut st = UiState::new(info.session_id.clone(), info.cwd.clone(), info.permission_mode.clone());
+        let mut st = UiState::new(id.to_string(), cwd.to_string(), mode);
         // window 나눔·buffer 목록·canvas 글은 세션과 상관없다 (porchr#46). 이 세션을 어느 window가 보일지는 부른 쪽(app.rs `attach`)이 정한다
         st.tab = std::mem::replace(&mut self.tab, crate::splits::Tab::new(""));
         st.canvas = std::mem::take(&mut self.canvas);
-        st.transcript.status.state = Some(info.state);
+        st.transcript.status.state = state;
         st.sessions = std::mem::take(&mut self.sessions);
         st.launch_cwd = self.launch_cwd.clone();
         // 누르고 기다리던 링크는 세션을 바꿔도 연다 (porchr#37)
@@ -1195,6 +1218,8 @@ impl UiState {
         st.notice = self.notice.take();
         st.transcript_pad_top = self.transcript_pad_top;
         st.hide_tools = self.hide_tools;
+        st.buffer_follow_append = self.buffer_follow_append;
+        st.buffer_subs = self.buffer_subs;
         st.hyperlinks = self.hyperlinks.clone();
         st.link_term = self.link_term;
         // 그림 출력 상태: 터미널 백엔드가 켤 때 받은 것을 쥐고 있다. 새 것(mode None)으로 두면 그 뒤로 그림을 그리지 않는다
@@ -1215,7 +1240,7 @@ impl UiState {
         if !self.focus.is_builtin() && self.focus != WinName::PERMISSION && st.panels.borrow().focus_ok(self.focus) {
             st.focus = self.focus;
         }
-        st.prev_session = Some(self.session_id.clone()).filter(|old| *old != info.session_id).or_else(|| self.prev_session.take());
+        st.prev_session = Some(self.session_id.clone()).filter(|old| !old.is_empty() && old != id).or_else(|| self.prev_session.take());
         // 찾기는 vim처럼 하나 (마지막으로 찾은 것, 지난 찾기, 칠하기). 마크는 세션마다
         st.search_opts = self.search_opts;
         st.last_search = self.last_search.take();
@@ -1225,17 +1250,19 @@ impl UiState {
         st.setup = std::mem::take(&mut self.setup);
         st.setup_gate = self.setup_gate.clone();
         // 그 세션으로 바꿀 때만 고른 곳을 가져간다. 본문 폭도 가져가서 그리기 전에도 커서를 옮긴다
-        st.pending_hit = self.pending_hit.take().filter(|h| h.session_id == info.session_id);
+        st.pending_hit = self.pending_hit.take().filter(|h| h.session_id == id);
         st.themes = self.themes.clone();
         st.completion_opts = self.completion_opts;
         let mut other = std::mem::take(&mut self.other_marks);
-        other.insert(self.session_id.clone(), std::mem::take(&mut self.marks));
-        st.marks = other.remove(&info.session_id).unwrap_or_default();
+        if !self.session_id.is_empty() {
+            other.insert(self.session_id.clone(), std::mem::take(&mut self.marks));
+        }
+        st.marks = other.remove(id).unwrap_or_default();
         st.other_marks = other;
-        // 쓰던 글도 세션마다 (마크와 같다). 처음 가는 세션은 빈 입력창
+        // 쓰던 글도 세션마다 (마크와 같다). 처음 가는 세션은 빈 입력창. welcome에서 쓰던 글은 빈 id 자리에
         let mut inputs = std::mem::take(&mut self.other_inputs);
         inputs.insert(self.session_id.clone(), (std::mem::take(&mut self.input), std::mem::take(&mut self.input_marks)));
-        if let Some((input, marks)) = inputs.remove(&info.session_id) {
+        if let Some((input, marks)) = inputs.remove(id) {
             st.input = input;
             st.input_marks = marks;
             // 자동완성이 되살린 글을 "새로 친 글"로 보지 않게 (전에는 커서만 옮겨도 슬래시 메뉴가 떴다)
@@ -1243,7 +1270,7 @@ impl UiState {
         }
         st.other_inputs = inputs;
         let from = self.session_id.clone();
-        self.history_switch(&from, &info.session_id, &mut st);
+        self.history_switch(&from, id, &mut st);
         // 레지스터와 시스템 클립보드는 세션과 상관없다 (nvim 레지스터도 버퍼마다가 아니다). 전에는
         // 세션을 바꾸면 클립보드 읽기를 놓쳐 `p`가 그 세션에서 복사한 것만 붙였다
         st.register = std::mem::take(&mut self.register);
@@ -1795,22 +1822,28 @@ impl UiState {
         self.other_browse.remove(id);
     }
 
-    /// 지금 세션이 지워진 뒤 갈 세션: 바로 전 세션 → 가장 최근에 움직인 세션. 지우는 중인 세션은 빼고 (porchr#25). 없으면 None (새 세션을 만든다)
+    /// 지금 세션이 지워진 뒤 갈 세션: 이 탭 목록에서 가장 최근에 보인 세션, 그다음 목록의 (보인 적 없는) 세션 차례로 (`buffer_subs`가 넣은 sub:
+    /// 탭 모델의 `remove`와 같은 규칙, porchr#46). 지우는 중인 세션은 빼고 (porchr#25). 없으면 None (welcome: 새 세션을 만들지 않는다)
     pub fn next_after_removal(&self) -> Option<String> {
         let alive = |id: &str| id != self.session_id && self.sessions.get(id).is_some_and(|i| !i.deleting);
-        // 이 탭 목록에서 가장 최근에 보인 세션 (porchr#46)
-        if let Some(p) = self.tab.recent_sessions().find(|p| alive(p)) {
-            return Some(p.to_string());
-        }
-        if let Some(p) = self.prev_session.as_deref().filter(|p| alive(p)) {
-            return Some(p.to_string());
-        }
-        self.sessions
+        self.tab.recent_sessions().find(|p| alive(p)).or_else(|| self.tab.list.iter().filter_map(|b| b.session()).find(|p| alive(p))).map(String::from)
+    }
+
+    /// 이 탭 목록에서 살아 있지 않은 세션(지운·지우는 중인 것과 `gone`)을 모두 뺀다: 갈 세션이 없어 welcome으로 갈 때
+    pub(crate) fn drop_dead_sessions(&mut self, gone: &str) {
+        let dead: Vec<String> = self
+            .tab
             .list
             .iter()
-            .filter(|i| alive(&i.session_id))
-            .max_by_key(|i| i.updated_ts.unwrap_or(i.created_ts))
-            .map(|i| i.session_id.clone())
+            .filter_map(|b| b.session())
+            .filter(|id| *id == gone || self.sessions.get(id).is_none_or(|i| i.deleting))
+            .map(String::from)
+            .collect();
+        for id in dead {
+            self.tab.drop_session(&id);
+        }
+        // 목록에 없이 보이던 지운 세션 (보통은 없다)
+        self.tab.drop_session(gone);
     }
 
     /// 지우기 확인 창을 띄운다. sub가 딸린 main이 있으면 갈래가 둘이다: y 같이 지우기 / m main만.
@@ -2283,10 +2316,34 @@ impl UiState {
         self.handle_n(a, None)
     }
 
+    /// 대화 글의 파일 경로·도구 블록(Write·Edit)의 파일·canvas 안 상대 링크를 canvas buffer로 연다 (`open.file`·`open.file_split`, porchr#46):
+    /// `gf`는 `canvas.open`의 `where = "auto"`와 같은 자리, `<C-w>f`는 아래로 나눠서. `.md`가 아니면 알리기만
+    pub(crate) fn open_file_under_cursor(&mut self, wh: crate::bufwin::Where) -> Option<Effect> {
+        let Some(path) = self.path_under_cursor() else {
+            self.notify(t!("canvas.no_path"));
+            return None;
+        };
+        if !path.is_file() {
+            self.notify(t!("canvas.no_file", path = crate::view::home_short(&path.to_string_lossy())));
+            return None;
+        }
+        let md = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"));
+        if !md {
+            self.notify(t!("canvas.not_markdown", path = crate::view::home_short(&path.to_string_lossy())));
+            return None;
+        }
+        self.open_canvas(path, wh)
+    }
+
     /// 숫자 접두(vim count)와 함께. 세는 동작만 쓴다: 줄·블록 이동은 그만큼 움직이고, 처음·끝(`gg`·`G`)은 그 번째 줄로 간다.
     /// 다른 동작은 한 번만 한다 (`3 Space fn`이 세션을 셋 만들지 않게)
     pub fn handle_n(&mut self, a: Action, count: Option<usize>) -> Option<Effect> {
         let n = count.unwrap_or(1).max(1) as isize;
+        // welcome 상태(세션이 없다): 지금 세션에 하는 동작은 알리기만 (글을 보내면 새 세션을 연다)
+        if self.welcome() && needs_session(a) {
+            self.notify(t!("canvas.no_session"));
+            return None;
+        }
         match a {
             Action::Submit => {
                 let text = self.input.text().trim();
@@ -2605,6 +2662,8 @@ impl UiState {
             Action::PasteImage => return self.paste_image(),
             Action::CharInfo | Action::ByteInfo | Action::PositionInfo => self.cursor_info(a),
             Action::OpenUnderCursor => return self.open_under_cursor(),
+            Action::OpenFile => return self.open_file_under_cursor(crate::bufwin::Where::Auto),
+            Action::OpenFileSplit => return self.open_file_under_cursor(crate::bufwin::Where::Below),
             // 연산자를 기다릴 때만 뜻이 있다 (plugin.rs)
             Action::OpForceChar | Action::OpForceLine | Action::OpForceBlock | Action::NormalOnce => {}
             Action::JumpOlder | Action::JumpNewer => self.jump_step(if a == Action::JumpOlder { -n } else { n }),
@@ -2618,6 +2677,23 @@ impl UiState {
 /// 확인 창 콜백 (`Confirm::cb`): ok = 예·둘째 갈래를 골랐다, 값 = 고른 갈래
 fn answered(cb: Option<u64>, how: Option<&str>) -> Option<Effect> {
     cb.map(|id| Effect::PluginCallback { id, ok: how.is_some(), value: how.map(|h| serde_json::json!(h)) })
+}
+
+/// 지금 세션에 하는 동작 (welcome 상태에서는 알리기만)
+fn needs_session(a: Action) -> bool {
+    matches!(
+        a,
+        Action::SessionDelete
+            | Action::SessionYank
+            | Action::SessionFork
+            | Action::NewSubSession
+            | Action::PermissionModeNext
+            | Action::Cancel
+            | Action::FlowHandoff
+            | Action::TasksJump
+            | Action::SubsJump
+            | Action::BlockYank
+    )
 }
 
 #[cfg(test)]
@@ -2973,21 +3049,34 @@ mod tests {
     #[test]
     fn where_to_go_after_the_current_session_is_removed() {
         use crate::sessions::tests::info;
+        use crate::splits::Buf;
         use porchr_proto::SessionState::Idle;
         let mut s = fresh();
         s.sessions.set_all(vec![info("s", Idle, 1, 1), info("old", Idle, 2, 50), info("recent", Idle, 3, 90), info("prev", Idle, 4, 10)]);
+        // 이 탭 목록에 없는 세션으로는 가지 않는다 (porchr#46: 갈 세션이 없으면 welcome)
         s.prev_session = Some("prev".into());
-        assert_eq!(s.next_after_removal().as_deref(), Some("prev"), "바로 전 세션이 먼저");
-        s.remove_session("prev");
-        assert_eq!(s.prev_session, None, "지운 세션은 바로 전 세션에서도 뺀다");
-        assert_eq!(s.next_after_removal().as_deref(), Some("recent"), "그다음은 가장 최근에 움직인 세션");
+        assert_eq!(s.next_after_removal(), None, "탭 목록에 다른 세션이 없으면 welcome");
+        // 탭 목록에서 가장 최근에 보인 세션
+        s.tab.show(1, Buf::Session("old".into()));
+        s.tab.show(1, Buf::Session("recent".into()));
+        s.tab.show(1, Buf::Session("s".into()));
+        assert_eq!(s.next_after_removal().as_deref(), Some("recent"), "보인 차례로 바로 전");
         // 지우는 중인 세션으로는 가지 않는다 (곧 없어진다, porchr#25)
         s.sessions.set_deleting("recent", true);
         assert_eq!(s.next_after_removal().as_deref(), Some("old"), "지우는 중인 세션은 건너뛴다");
-        s.sessions.set_deleting("recent", false);
-        s.remove_session("recent");
+        // 보인 적 없이 목록에 든 세션 (`buffer_subs`가 넣은 sub)도 간다: 탭 모델의 `remove`와 같은 규칙
+        s.sessions.update(info("sub", Idle, 5, 5));
+        s.tab.list_push(Buf::Session("sub".into()));
+        s.sessions.set_deleting("old", true);
+        assert_eq!(s.next_after_removal().as_deref(), Some("sub"), "보인 세션 다음 목록 차례");
+        s.sessions.set_deleting("old", false);
+        s.tab.drop_session("sub");
+        // 갈 세션이 없어 welcome으로 갈 때: 지운·지우는 중인 세션은 목록에서 모두 빠진다
         s.remove_session("old");
-        assert_eq!(s.next_after_removal(), None, "남은 것이 없으면 새 세션");
+        assert_eq!(s.next_after_removal(), None);
+        s.drop_dead_sessions("s");
+        assert!(s.tab.welcome() && s.tab.list.is_empty(), "{:?}", s.tab.list);
+        assert_eq!(s.tab.win(1).map(|w| w.buf.clone()), Some(Buf::Welcome));
     }
 
     /// 세션 찾기 창은 화면 플러그인 (code_sessions_tests.rs): 플러그인이 없으면 내장 Ctrl+F는 알리기만, 글자는 입력창 그대로
