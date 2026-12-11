@@ -71,7 +71,8 @@ impl Buf {
 pub struct Window {
     pub id: u32,
     pub buf: Buf,
-    /// 이 window가 앞서 보인 buffer (뒤가 최근). 목록에서 빼면 바로 전 것으로 돌아간다, `buffer.other`
+    /// 이 window가 앞서 보인 buffer (뒤가 최근). 목록에서 빼면 바로 전 것으로 돌아간다, `buffer.other`. 목록에서 뺀 buffer도 남는다
+    /// (nvim `:bdelete` 뒤의 `#`처럼): 지운 세션·없어진 파일만 빠진다 (`wipe`)
     pub hist: Vec<Buf>,
 }
 
@@ -122,6 +123,8 @@ pub struct Tab {
     pub session: String,
     /// 보인 차례의 세션 (뒤가 최근): 지금 세션을 목록에서 빼면 그 앞 것이 지금 세션
     seen: Vec<String>,
+    /// 목록에서 뺀 buffer와 뺄 때의 목록 자리: `buffer.other`가 다시 넣을 때 그 자리로 (nvim `:ls` 차례처럼, `relist`)
+    gone: Vec<(Buf, usize)>,
     /// 크게 보기 (`window.maximize`): 이 window만 가운데 자리 전체에 보인다
     pub zoom: Option<u32>,
     /// 이 탭을 떠날 때 포커스가 있던 창 (돌아오면 그 창이 아직 있으면 거기로)
@@ -148,7 +151,7 @@ impl Tab {
         } else {
             (Buf::Session(session.to_string()), vec![Buf::Session(session.to_string())], vec![session.to_string()])
         };
-        Tab { id, root: Split::Leaf(win), wins: vec![Window { id: win, buf, hist: vec![] }], list, cur: win, session: session.to_string(), seen, zoom: None, focus: None, ids }
+        Tab { id, root: Split::Leaf(win), wins: vec![Window { id: win, buf, hist: vec![] }], list, cur: win, session: session.to_string(), seen, gone: vec![], zoom: None, focus: None, ids }
     }
 
     /// 탭을 welcome으로 (마지막 window를 닫았다: 새 탭과 같다). window 번호는 이어 센다
@@ -160,6 +163,7 @@ impl Tab {
         self.cur = id;
         self.session.clear();
         self.seen.clear();
+        self.gone.clear();
         self.zoom = None;
     }
 
@@ -255,7 +259,26 @@ impl Tab {
     fn list_add(&mut self, b: &Buf) {
         if *b != Buf::Welcome && !self.list.contains(b) {
             self.list.push(b.clone());
+            self.gone.retain(|(x, _)| x != b);
         }
+    }
+
+    /// 목록에서 뺀 buffer를 뺄 때의 자리에 다시 넣는다 (`buffer.other`). 그 사이 목록이 줄었으면 끝을 넘지 않게, 뺀 적이 없으면 끝에
+    pub fn relist(&mut self, b: &Buf) {
+        if *b == Buf::Welcome || self.list.contains(b) {
+            return;
+        }
+        let at = self.gone.iter().find(|(x, _)| x == b).map(|(_, i)| *i).unwrap_or(self.list.len());
+        self.list.insert(at.min(self.list.len()), b.clone());
+        self.gone.retain(|(x, _)| x != b);
+    }
+
+    /// 지운 세션·없어진 파일: 목록 밖의 기록(window마다 바로 전 buffer, 뺀 자리)에서도 지운다 (nvim `:bwipeout`)
+    pub fn wipe(&mut self, b: &Buf) {
+        for w in &mut self.wins {
+            w.hist.retain(|x| x != b);
+        }
+        self.gone.retain(|(x, _)| x != b);
     }
 
     /// 목록 끝에 넣기만 한다 (보이지 않는다: 에이전트가 띄운 sub, `porchr.opt.buffer_subs`)
@@ -325,6 +348,7 @@ impl Tab {
             }
             w.hist.retain(|x| *x != o);
         }
+        self.gone.retain(|(x, _)| *x != o);
         self.seen.retain(|x| x != old);
         self.see(new);
     }
@@ -359,10 +383,10 @@ impl Tab {
         Some(self.list[(i + d).rem_euclid(n as isize) as usize].clone())
     }
 
-    /// 이 window의 바로 전 buffer (목록에 있는 것)
+    /// 이 window의 바로 전 buffer (목록에서 뺀 것도: 부른 쪽이 `relist`로 다시 넣는다)
     pub fn other(&self, id: u32) -> Option<Buf> {
         let w = self.win(id)?;
-        w.hist.iter().rev().find(|b| self.list.contains(b) && **b != w.buf).cloned()
+        w.hist.iter().rev().find(|b| **b != w.buf).cloned()
     }
 
     /// window `id`의 buffer를 목록에서 앞(-1)·뒤(1)로 옮긴다
@@ -379,12 +403,14 @@ impl Tab {
 
     /// 목록에서 뺀다 (세션은 지우지 않는다). 그 buffer를 보이던 window는 그 window의 바로 전 buffer로, 그것도 없으면 보이지 않던 지금 세션,
     /// 그것도 안 되면 그 window를 닫는다 (마지막 window면 welcome). 지금 세션을 빼면 보인 차례로 그 앞 세션, 목록에 세션이 없으면 welcome 상태
-    /// (`attach`가 빈 글)
+    /// (`attach`가 빈 글). 뺀 buffer는 그 window의 바로 전 buffer로 남고(`buffer.other`가 다시 연다) 뺀 자리를 적어 둔다
     pub fn remove(&mut self, b: &Buf) -> Result<Outcome, Refuse> {
-        if !self.list.contains(b) {
+        let Some(at) = self.list.iter().position(|x| x == b) else {
             return Err(Refuse::NotListed);
-        }
-        self.list.retain(|x| x != b);
+        };
+        self.list.remove(at);
+        self.gone.retain(|(x, _)| x != b);
+        self.gone.push((b.clone(), at));
         let mut out = Outcome::default();
         if let Buf::Session(s) = b {
             self.seen.retain(|x| x != s);
@@ -403,12 +429,14 @@ impl Tab {
                 }
             }
         }
-        for w in &mut self.wins {
-            w.hist.retain(|x| x != b);
-        }
         let showing: Vec<u32> = self.wins.iter().filter(|w| w.buf == *b).map(|w| w.id).collect();
         for id in showing {
             self.refill(id, &mut out);
+            // 뺀 buffer는 그 window의 바로 전 buffer (nvim `:bdelete` 뒤의 `#`)
+            if let Some(w) = self.win_mut(id) {
+                w.hist.retain(|x| x != b && *x != w.buf);
+                w.hist.push(b.clone());
+            }
         }
         Ok(out)
     }
@@ -459,12 +487,15 @@ impl Tab {
         let b = Buf::Session(s.to_string());
         if !self.list.contains(&b) {
             if !self.wins.iter().any(|w| w.buf == b) {
+                self.wipe(&b);
                 return Outcome::default();
             }
             // 목록에서 빠졌는데 보이는 세션 (부른 쪽이 먼저 뺐다): 다시 넣고 뺀다
             self.list.push(b.clone());
         }
-        self.remove(&b).unwrap_or_default()
+        let out = self.remove(&b).unwrap_or_default();
+        self.wipe(&b);
+        out
     }
 
     /// window `id`를 `dir`로 나눠 새 window(오른쪽·아래)에 `b`를 보인다. 새 window 번호
@@ -914,6 +945,55 @@ mod tests {
         let o = u.show_session("b");
         assert_eq!(o.attach.as_deref(), Some("b"));
         assert_eq!(u.win(1).unwrap().buf, s("b"));
+    }
+
+    #[test]
+    fn removed_buffer_stays_the_alternate_and_comes_back_in_its_place() {
+        // A → B, B를 빼면 A로 가고 바로 전 buffer는 뺀 B (nvim `:bdelete` 뒤의 `#`)
+        let mut t = Tab::new("a");
+        t.show(1, c("/x.md"));
+        t.show(1, c("/y.md"));
+        assert_eq!(t.list, vec![s("a"), c("/x.md"), c("/y.md")]);
+        t.show(1, c("/x.md"));
+        t.remove(&c("/x.md")).unwrap();
+        assert_eq!(t.win(1).unwrap().buf, c("/y.md"));
+        assert_eq!(t.other(1), Some(c("/x.md")), "목록에서 뺀 buffer도 바로 전 buffer");
+        // 다시 넣으면 뺀 자리 (끝이 아니라)
+        t.relist(&c("/x.md"));
+        assert_eq!(t.list, vec![s("a"), c("/x.md"), c("/y.md")]);
+        t.show(1, c("/x.md"));
+        assert_eq!(t.other(1), Some(c("/y.md")), "한 번 더 누르면 앞 buffer로");
+        // 그 사이 목록이 줄었으면 끝을 넘지 않게
+        t.remove(&c("/x.md")).unwrap();
+        t.remove(&s("a")).unwrap();
+        assert_eq!(t.list, vec![c("/y.md")]);
+        t.relist(&c("/x.md"));
+        assert_eq!(t.list, vec![c("/y.md"), c("/x.md")]);
+        // 다른 길로 다시 든 buffer는 뺀 자리를 잊는다, 뺀 적이 없으면 끝에
+        t.relist(&c("/z.md"));
+        assert_eq!(t.list.last(), Some(&c("/z.md")));
+        // 지금 세션을 빼도 바로 전 buffer로 남는다
+        let mut u = Tab::new("a");
+        u.show(1, s("b"));
+        let o = u.remove(&s("b")).unwrap();
+        assert_eq!(o.attach.as_deref(), Some("a"));
+        assert_eq!(u.win(1).unwrap().buf, s("a"));
+        assert_eq!(u.other(1), Some(s("b")));
+        u.relist(&s("b"));
+        assert_eq!(u.list, vec![s("a"), s("b")]);
+        // 지운 세션은 바로 전 buffer에서도 빠진다 (nvim `:bwipeout`)
+        u.remove(&s("b")).unwrap();
+        u.drop_session("b");
+        assert_eq!(u.other(1), None);
+        assert!(u.gone.is_empty());
+        // 목록에서 빼는 동안 보이지 않던 buffer는 window 기록 그대로
+        let mut v = Tab::new("a");
+        v.show(1, c("/p.md"));
+        v.show(1, s("a"));
+        v.remove(&c("/p.md")).unwrap();
+        assert_eq!(v.other(1), Some(c("/p.md")), "보이지 않던 것도 기록에 남는다");
+        v.wipe(&c("/p.md"));
+        assert_eq!(v.other(1), None);
     }
 
     #[test]

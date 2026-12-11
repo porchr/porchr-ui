@@ -295,8 +295,16 @@ impl UiState {
                     None => self.notify(t!("canvas.no_other_buffer")),
                 }
             }
+            // 바로 전 buffer: 목록에서 뺀 것이면 뺀 자리에 다시 넣는다 (nvim `:e #`). 뺀 사이 없어진 파일은 기록에서 지우고 알리기만
             Action::BufferOther => match self.tab.other(cur) {
-                Some(b) => return self.show_buf(cur, b),
+                Some(Buf::Canvas(p)) if !p.is_file() && !self.tab.list.contains(&Buf::Canvas(p.clone())) => {
+                    self.tab.wipe(&Buf::Canvas(p.clone()));
+                    self.warn(t!("canvas.not_file", path = p.display()));
+                }
+                Some(b) => {
+                    self.tab.relist(&b);
+                    return self.show_buf(cur, b);
+                }
                 None => self.notify(t!("canvas.no_alternate")),
             },
             Action::BufferMoveNext | Action::BufferMovePrev => {
@@ -484,6 +492,56 @@ mod tests {
         // welcome에서 지금 세션에 하는 동작은 알리기만
         assert!(w.handle(Action::SessionFork).is_none());
         assert!(w.notice.as_ref().is_some_and(|(m, _)| m.contains("세션이 없다")), "{:?}", w.notice);
+    }
+
+    #[test]
+    fn other_buffer_reopens_a_removed_one_in_its_place() {
+        // 사용자 보고: A → B 차례로 띄우고 B에서 B를 빼면 A로 가는데, `buffer.other`가 B를 다시 열지 않았다
+        let dir = crate::testdir::TestDir::new("bufwin");
+        let a = std::fs::canonicalize(doc(&dir, "a.md", "# 가\n")).unwrap();
+        let b = std::fs::canonicalize(doc(&dir, "b.md", "# 나\n")).unwrap();
+        let mut s = fresh();
+        s.set_focus(WinName::TRANSCRIPT);
+        s.open_canvas(a.clone(), Where::Here);
+        s.open_canvas(b.clone(), Where::Here);
+        let c1 = canvas_name(1);
+        assert_eq!(s.tab.list, vec![Buf::Session("s1".into()), Buf::Canvas(a.clone()), Buf::Canvas(b.clone())]);
+        s.handle(Action::BufferClose);
+        assert_eq!(s.tab.win(1).map(|w| w.buf.clone()), Some(Buf::Canvas(a.clone())));
+        assert!(s.handle(Action::BufferOther).is_none());
+        assert_eq!(s.tab.win(1).map(|w| w.buf.clone()), Some(Buf::Canvas(b.clone())), "뺀 B를 다시 연다");
+        assert_eq!(s.focus, c1, "포커스는 그 window");
+        assert_eq!(s.tab.list, vec![Buf::Session("s1".into()), Buf::Canvas(a.clone()), Buf::Canvas(b.clone())], "목록에 다시 든다");
+        s.handle(Action::BufferOther);
+        assert_eq!(s.tab.win(1).map(|w| w.buf.clone()), Some(Buf::Canvas(a.clone())), "한 번 더 누르면 앞 buffer로");
+        // 가운데 것을 빼고 다시 열면 원래 자리 (끝이 아니라)
+        s.handle(Action::BufferClose);
+        assert_eq!(s.tab.list, vec![Buf::Session("s1".into()), Buf::Canvas(b.clone())]);
+        s.handle(Action::BufferOther);
+        assert_eq!(s.tab.list, vec![Buf::Session("s1".into()), Buf::Canvas(a.clone()), Buf::Canvas(b.clone())]);
+        // 뺀 사이 없어진 파일은 알리기만 (바로 전 buffer에서도 빠진다)
+        s.handle(Action::BufferClose);
+        std::fs::remove_file(&a).unwrap();
+        s.notice = None;
+        assert!(s.handle(Action::BufferOther).is_none());
+        assert_eq!(s.tab.win(1).map(|w| w.buf.clone()), Some(Buf::Canvas(b.clone())));
+        assert!(s.notice.is_some(), "알린다");
+        assert!(!s.tab.list.contains(&Buf::Canvas(a.clone())));
+        assert_eq!(s.tab.other(1), Some(Buf::Session("s1".into())), "없어진 파일은 바로 전 buffer에서 빠진다");
+        // 지금 세션을 빼도 그 세션이 바로 전 buffer (다시 열면 붙는다: app.rs)
+        s.tab.show(1, Buf::Session("s2".into()));
+        s.session_id = "s2".into();
+        s.set_focus(WinName::TRANSCRIPT);
+        let e = s.handle(Action::BufferClose);
+        assert!(matches!(&e, Some(Effect::AttachSession { id, .. }) if id == "s1"), "{e:?}");
+        // 붙는 일(app.rs)을 흉내: 지금 세션과 포커스
+        s.session_id = "s1".into();
+        if let Some(Effect::AttachSession { focus: Some(f), .. }) = e {
+            s.set_focus(f);
+        }
+        let e = s.handle(Action::BufferOther);
+        assert!(matches!(&e, Some(Effect::AttachSession { id, focus: Some(WinName::TRANSCRIPT) }) if id == "s2"), "{e:?}");
+        assert!(s.tab.list.contains(&Buf::Session("s2".into())));
     }
 
     #[test]
