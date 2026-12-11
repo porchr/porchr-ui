@@ -1,0 +1,401 @@
+//! 한 탭에서 같은 세션을 여러 window에 (porchr#51).
+//!
+//! - 한 탭의 session window는 모두 그 탭의 지금 세션을 보인다 (입력창이 하나라서). 대화 글(블록·접기·그림)은 하나이고, window마다
+//!   따로인 것은 **보기**다: 스크롤(창 저장소의 맨 위 줄), 본문 버퍼(글자 커서·고르기), 고른 블록, 맨 아래 따라가기, 그림 상자 자리
+//! - 그린 Markdown(`md_cache`)도 window마다다: 폭이 다른 두 window가 같은 캐시를 쓰면 그릴 때마다 모든 블록을 다시 그린다
+//! - session window 가운데 **lead**(마지막으로 포커스가 있던 것, splits.rs `Tab::lead`)의 이름이 `transcript`다. 엔진 곳곳이 대화 창을
+//!   `transcript` 하나로 다루므로 lead의 보기는 `UiState`의 칸들(`body`·`selected`·`body_follow` …)이 지금 상태로 갖고, 다른 session window
+//!   (`transcript.<번호>`)의 보기는 여기 window 번호마다 둔다 (`UiState::session_views`)
+//! - 포커스가 다른 session window로 가면 lead가 바뀌고 보기를 맞바꾼다 (`sync_lead`). 그리기·바퀴는 그 window의 보기를 잠깐 지금 상태로
+//!   바꿔 끼워 대화 창 길 그대로 한다 (`with_session_view`)
+//! - 세션을 바꾸면(`UiState::for_session`) 지금 상태처럼 모든 session window의 보기도 새로 시작한다
+
+use crate::body::Body;
+use crate::keymap::WinName;
+use crate::splits::session_name;
+use crate::state::UiState;
+use crate::wins::Win;
+
+/// session window 하나의 보기 (lead가 아닌 window의 것)
+#[derive(Debug, Clone)]
+pub struct SessionView {
+    body: Body,
+    selected: usize,
+    follow: bool,
+    wheel_free: bool,
+    block_pinned: bool,
+    flow_boxes: Vec<crate::boxflow::Placed>,
+    md_cache: std::collections::HashMap<usize, (usize, usize, Vec<crate::wrap::ScreenRow>)>,
+}
+
+impl Default for SessionView {
+    /// 새 세션의 대화 창과 같다: 맨 아래를 따라간다
+    fn default() -> Self {
+        SessionView { body: Body::default(), selected: 0, follow: true, wheel_free: false, block_pinned: false, flow_boxes: vec![], md_cache: Default::default() }
+    }
+}
+
+impl UiState {
+    /// lead의 보기를 꺼낸다 (지금 상태 칸은 빈 것으로). 본문 버퍼는 canvas window가 `body`를 가진 동안에도 대화 창 것
+    fn take_live(&mut self) -> (SessionView, Win) {
+        let was = self.use_body(WinName::TRANSCRIPT);
+        let v = SessionView {
+            body: std::mem::take(&mut self.body),
+            selected: self.selected,
+            follow: self.body_follow,
+            wheel_free: self.wheel_free,
+            block_pinned: self.block_pinned,
+            flow_boxes: std::mem::take(&mut self.flow_boxes),
+            md_cache: std::mem::take(&mut self.md_cache),
+        };
+        self.use_body(was);
+        (v, self.wins.take(WinName::TRANSCRIPT).unwrap_or_default())
+    }
+
+    /// 보기를 lead의 지금 상태로
+    fn put_live(&mut self, v: SessionView, w: Win) {
+        let was = self.use_body(WinName::TRANSCRIPT);
+        self.body = v.body;
+        // 그 사이 블록이 빠졌어도 (되감기는 `views_cut`이 맞춘다) 넘지 않게
+        self.selected = v.selected.min(self.transcript.items.len().saturating_sub(1));
+        self.body_follow = v.follow;
+        self.wheel_free = v.wheel_free;
+        self.block_pinned = v.block_pinned;
+        self.flow_boxes = v.flow_boxes;
+        self.md_cache = v.md_cache;
+        self.use_body(was);
+        self.wins.put(WinName::TRANSCRIPT, w);
+    }
+
+    /// 탭의 lead가 바뀌었으면 보기를 맞바꾼다: 옛 lead의 보기는 그 window 번호로 두고(아직 대화 자리 window면), 새 lead의 보기를 지금
+    /// 상태로. 새 lead에 둔 보기가 없으면 옛 lead의 것을 이어받는다 (나눈 window처럼 같은 자리에서 시작한다, 옛 lead가 없어졌으면 그대로 넘긴다).
+    /// 포커스를 옮기는 곳·키·마우스·그리기 앞에 부른다
+    pub fn sync_lead(&mut self) {
+        let Some(lead) = self.tab.lead() else { return };
+        let old = self.lead_win;
+        if lead == old {
+            return;
+        }
+        let old_alive = self.tabs.all(&self.tab).any(|t| t.win(old).is_some_and(|w| w.buf.convo()));
+        let (live, live_win) = self.take_live();
+        let (next, next_win) = match self.session_views.remove(&lead) {
+            Some(v) => (v, self.wins.take(session_name(lead)).unwrap_or(live_win)),
+            None => (live.clone(), live_win),
+        };
+        if old_alive {
+            self.session_views.insert(old, live);
+            self.wins.put(session_name(old), live_win);
+        }
+        self.put_live(next, next_win);
+        self.lead_win = lead;
+        // 이름이 바뀐 두 window: 지난 그림의 자리 목록·포커스 기록도 (마우스가 지난 그림으로 window를 찾는다)
+        let (to_lead, to_old) = (session_name(lead), session_name(old));
+        let swap = |n: &mut WinName| {
+            if *n == WinName::TRANSCRIPT {
+                *n = to_old;
+            } else if *n == to_lead {
+                *n = WinName::TRANSCRIPT;
+            }
+        };
+        self.text_rects.iter_mut().for_each(|(n, _)| swap(n));
+        self.mouse_wins.iter_mut().for_each(|(n, _)| swap(n));
+        self.engine_sizes.iter_mut().for_each(|(n, _)| swap(n));
+        self.wins.rename_hist(swap);
+        self.forget_views();
+    }
+
+    /// session window `id`(lead가 아닌 것)의 보기로 `f`를 한다: 그 window의 보기를 잠깐 lead 자리에 바꿔 끼운다 (그리기·바퀴). `f` 안에서
+    /// 이름 `transcript`의 창 저장소 자리·보이는 곳은 그 window의 것이다
+    pub fn with_session_view<R>(&mut self, id: u32, f: impl FnOnce(&mut UiState) -> R) -> R {
+        let (live, live_win) = self.take_live();
+        let v = self.session_views.remove(&id).unwrap_or_default();
+        let w = self.wins.take(session_name(id)).unwrap_or(live_win);
+        self.put_live(v, w);
+        let r = f(self);
+        let (v, w) = self.take_live();
+        self.session_views.insert(id, v);
+        self.wins.put(session_name(id), w);
+        self.put_live(live, live_win);
+        r
+    }
+
+    /// 대화 자리 window가 아니게 된 window의 보기를 버린다 (닫힘, canvas를 보임, 닫은 탭)
+    pub fn forget_views(&mut self) {
+        let alive: Vec<u32> = self.tabs.all(&self.tab).flat_map(|t| t.convo_wins()).collect();
+        self.session_views.retain(|id, _| alive.contains(id));
+    }
+
+    /// 그린 Markdown을 모든 session window에서 버린다 (테마·이름표가 바뀌었다)
+    pub fn md_cache_clear(&mut self) {
+        self.md_cache.clear();
+        self.session_views.values_mut().for_each(|v| v.md_cache.clear());
+    }
+
+    /// 되감기로 대화 창 블록이 빠졌다 (`gone`: 옛 번호, 오름차순): lead가 아닌 session window의 보기도 남은 블록의 새 번호로 (rewind.rs
+    /// `blocks_cut`과 같다)
+    pub fn views_cut(&mut self, gone: &[usize]) {
+        let Some(&first) = gone.first() else { return };
+        let moved = |i: usize| match gone.binary_search(&i) {
+            Ok(_) => None,
+            Err(k) => Some(i - k),
+        };
+        let n = self.transcript.items.len();
+        for v in self.session_views.values_mut() {
+            v.selected = moved(v.selected).or_else(|| (0..v.selected).rev().find_map(moved)).unwrap_or(0).min(n.saturating_sub(1));
+            v.md_cache.retain(|i, _| *i < first);
+            v.body.items_cut(gone);
+        }
+    }
+
+    /// 이름이 `transcript.<번호>`인 window가 지금 lead면 `transcript` (포커스를 옮긴 뒤 지난 이름을 고친다)
+    pub fn alias(&self, w: WinName) -> WinName {
+        match crate::splits::session_id(w) {
+            Some(id) if self.tab.lead() == Some(id) => WinName::TRANSCRIPT,
+            _ => w,
+        }
+    }
+}
+
+/// 세션을 바꾼 뒤 포커스를 둘 창 (부른 쪽이 정한 것): 블록 단위 대화 창(글자 커서 없는 조작)이면 session window 대신 입력창. 새 세션 상태의
+/// 대화 창에 포커스를 두면 지난 이벤트가 그 뒤에 와서 고른 블록이 첫 블록에 머문다 (lead가 아닌 session window `transcript.<번호>`도)
+pub fn attach_focus(f: Option<WinName>, char_cursor: bool) -> Option<WinName> {
+    match f {
+        Some(w) if !char_cursor && (w == WinName::TRANSCRIPT || crate::splits::session_id(w).is_some()) => Some(WinName::INPUT),
+        f => f,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::edit::Motion;
+    use crate::keymap::{Action, WinName};
+    use crate::splits::session_name;
+    use crate::state::UiState;
+    use crate::view::screen;
+    use crate::view::tests::push;
+    use porchr_proto::{ContentChunk, EventBody};
+
+    /// 대화 창보다 긴 세션: 에이전트 글 "답 01" ~ "답 40" (문단마다 한 줄)
+    fn long() -> UiState {
+        let mut s = UiState::new("s1".into(), "/".into(), None);
+        s.ask_settle = std::time::Duration::ZERO;
+        let text: String = (1..=40).map(|i| format!("답 {i:02}\n\n")).collect();
+        push(&mut s, EventBody::AgentMessageChunk(ContentChunk::text(&text, Some("m1".into()))));
+        s
+    }
+
+    #[test]
+    fn block_controls_land_in_the_input_after_a_switch() {
+        assert_eq!(super::attach_focus(Some(session_name(3)), false), Some(WinName::INPUT));
+        assert_eq!(super::attach_focus(Some(WinName::TRANSCRIPT), false), Some(WinName::INPUT));
+        assert_eq!(super::attach_focus(Some(session_name(3)), true), Some(session_name(3)));
+        assert_eq!(super::attach_focus(Some(crate::splits::canvas_name(3)), false), Some(crate::splits::canvas_name(3)));
+        assert_eq!(super::attach_focus(None, false), None);
+    }
+
+    /// 나눈 두 window(왼쪽·오른쪽)의 화면 글
+    fn halves(scr: &str) -> (String, String) {
+        let (mut l, mut r) = (String::new(), String::new());
+        for line in scr.lines() {
+            let mut it = line.splitn(2, '│');
+            l.push_str(it.next().unwrap_or(""));
+            l.push('\n');
+            r.push_str(it.next().unwrap_or(""));
+            r.push('\n');
+        }
+        (l, r)
+    }
+
+    #[test]
+    fn split_session_windows_keep_their_own_scroll_and_cursor() {
+        let mut s = long();
+        s.vi_normal = true;
+        s.set_focus(WinName::TRANSCRIPT);
+        let scr = screen(&mut s, 80, 20);
+        assert!(scr.contains("답 40") && !scr.contains("답 01"), "{scr}");
+        // 나누면 새 window(오른쪽)도 그 세션, 같은 자리에서 시작한다. 포커스는 새 window (lead: `transcript`)
+        assert!(s.handle(Action::WindowVsplit).is_none());
+        assert!(s.component_calls.is_empty(), "canvas 고르기 창을 띄우지 않는다");
+        assert_eq!((s.focus, s.tab.lead()), (WinName::TRANSCRIPT, Some(2)));
+        let (l, r) = halves(&screen(&mut s, 80, 20));
+        assert!(l.contains("답 40") && r.contains("답 40"), "{l}\n{r}");
+        // 포커스 window만 맨 위로 (window마다 스크롤·글자 커서)
+        s.handle(Action::Motion(Motion::FirstLine));
+        let (l, r) = halves(&screen(&mut s, 80, 20));
+        assert!(r.contains("답 01") && !l.contains("답 01"), "오른쪽만 맨 위\n{l}\n{r}");
+        assert!(l.contains("답 40"), "왼쪽은 맨 아래 그대로\n{l}");
+        let right_cursor = s.body.cursor();
+        // 왼쪽 window로: 그 window가 lead, 그 window의 커서 그대로 (맨 아래)
+        s.set_focus(session_name(1));
+        assert_eq!((s.focus, s.tab.lead()), (WinName::TRANSCRIPT, Some(1)));
+        assert_eq!(s.tab.name_of(2), Some(session_name(2)));
+        assert!(s.body.cursor() > right_cursor, "왼쪽 window의 커서 (맨 아래)");
+        let (l, r) = halves(&screen(&mut s, 80, 20));
+        assert!(r.contains("답 01") && l.contains("답 40"), "자리는 window마다 그대로\n{l}\n{r}");
+        // 오른쪽으로 돌아오면 그 window의 커서 그대로
+        s.handle(Action::WindowNext);
+        assert_eq!(s.tab.lead(), Some(2));
+        assert_eq!(s.body.cursor(), right_cursor);
+        // 새 글: 맨 아래를 보던 window(왼쪽)는 따라가고, 맨 위를 보던 window는 그 자리
+        push(&mut s, EventBody::AgentMessageChunk(ContentChunk::text("새로 온 글", Some("m2".into()))));
+        let (l, r) = halves(&screen(&mut s, 80, 20));
+        assert!(l.contains("새로 온 글"), "맨 아래를 보던 window는 새 글을 따라간다\n{l}");
+        assert!(r.contains("답 01") && !r.contains("새로 온 글"), "{r}");
+    }
+
+    /// 화면에서 `text`가 든 칸 (왼쪽 window에서만 찾는다: `left`)
+    fn cell_of(scr: &str, text: &str, left: bool) -> (u16, u16) {
+        use unicode_width::UnicodeWidthStr;
+        for (y, line) in scr.lines().enumerate() {
+            let (l, r) = line.split_once('│').unwrap_or((line, ""));
+            let (part, base) = if left { (l, 0) } else { (r, l.width() + 1) };
+            if let Some(i) = part.find(text) {
+                return ((base + part[..i].width()) as u16, y as u16);
+            }
+        }
+        panic!("{text} 없음\n{scr}");
+    }
+
+    #[test]
+    fn mouse_on_another_session_window_moves_there() {
+        use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        let mut s = long();
+        s.vi_normal = true;
+        s.set_focus(WinName::TRANSCRIPT);
+        screen(&mut s, 80, 20);
+        s.handle(Action::WindowVsplit);
+        s.handle(Action::Motion(Motion::FirstLine));
+        let scr = screen(&mut s, 80, 20);
+        // 왼쪽 window(lead가 아니다)의 "답 39"를 누르면 그 window가 lead가 되고 커서가 그 자리
+        let (x, y) = cell_of(&scr, "답 39", true);
+        let now = std::time::Instant::now();
+        let ev = |kind| MouseEvent { kind, column: x, row: y, modifiers: KeyModifiers::NONE };
+        crate::mouse::handle(&mut s, None, &ev(MouseEventKind::Down(MouseButton::Left)), now);
+        crate::mouse::handle(&mut s, None, &ev(MouseEventKind::Up(MouseButton::Left)), now);
+        assert_eq!((s.focus, s.tab.lead()), (WinName::TRANSCRIPT, Some(1)));
+        let r = &s.body.rows[s.body.row_of(s.body.cursor())];
+        assert!(s.body.text()[r.start..r.end].contains("답 39"), "누른 줄에 커서");
+        // 오른쪽 window에서 굴리면 그 window가 lead, 그 window의 자리에서 넘긴다
+        let scr = screen(&mut s, 80, 20);
+        let (x, y) = cell_of(&scr, "답 01", false);
+        let wheel = MouseEvent { kind: MouseEventKind::ScrollDown, column: x, row: y, modifiers: KeyModifiers::NONE };
+        crate::mouse::handle(&mut s, None, &wheel, now);
+        assert_eq!(s.tab.lead(), Some(2));
+        assert!(s.wins.view(WinName::TRANSCRIPT).top > 0, "오른쪽 window가 넘어간다");
+        let (l, _) = halves(&screen(&mut s, 80, 20));
+        assert!(l.contains("답 39"), "왼쪽은 그대로\n{l}");
+    }
+
+    /// 포커스 window에 닿는 나눔 줄만 입력창 테두리 색 (`WinBorder`), 나머지는 `WinBorderNC`
+    #[test]
+    fn split_lines_touching_the_focused_window_are_lit() {
+        use crate::theme::{hl, Hl};
+        let mut s = long();
+        s.set_focus(WinName::TRANSCRIPT);
+        s.handle(Action::WindowVsplit);
+        s.handle(Action::WindowSplit);
+        // [1 | 2 / 3], 포커스는 3 (오른쪽 아래)
+        assert_eq!(s.tab.order(), vec![1, 2, 3]);
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        term.draw(|f| crate::view::draw(f, &mut s)).unwrap();
+        let (r2, r3) = (s.wins.rect(session_name(2)).unwrap(), s.wins.rect(WinName::TRANSCRIPT).unwrap());
+        let buf = term.backend().buffer().clone();
+        let fg = |x: u16, y: u16| buf[(x, y)].fg;
+        let (lit, dim) = (hl(Hl::WinBorder).fg.unwrap(), hl(Hl::WinBorderNC).fg.unwrap());
+        assert_ne!(lit, dim);
+        let vx = r3.x - 1;
+        assert_eq!(buf[(vx, r3.y)].symbol(), "│");
+        assert_eq!(fg(vx, r3.y), lit, "3 옆 세로 줄");
+        assert_eq!(fg(vx, r2.y), dim, "2 옆 세로 줄은 흐리게");
+        let hy = r3.y - 1;
+        assert_eq!(buf[(r3.x, hy)].symbol(), "─");
+        assert_eq!(fg(r3.x + 1, hy), lit, "3 위 가로 줄");
+        // 입력창에 있으면 모두 흐리게
+        s.set_focus(WinName::INPUT);
+        term.draw(|f| crate::view::draw(f, &mut s)).unwrap();
+        let buf = term.backend().buffer().clone();
+        assert_eq!(buf[(vx, r3.y)].fg, dim);
+        assert_eq!(buf[(r3.x + 1, hy)].fg, dim);
+    }
+
+    /// 그린 Markdown은 window마다 (폭이 다른 두 window가 서로의 캐시를 버리지 않게), 되감기는 모든 window의 보기를 맞춘다
+    #[test]
+    fn markdown_cache_and_rewind_are_per_window() {
+        let mut s = long();
+        push(&mut s, EventBody::AgentMessageChunk(ContentChunk::text("둘째 블록", Some("m2".into()))));
+        push(&mut s, EventBody::AgentMessageChunk(ContentChunk::text("셋째 블록", Some("m3".into()))));
+        s.set_focus(WinName::TRANSCRIPT);
+        s.handle(Action::WindowVsplit);
+        screen(&mut s, 81, 20);
+        s.handle(Action::WindowWider);
+        screen(&mut s, 81, 20);
+        let w_lead = s.md_cache.values().next().map(|(_, w, _)| *w).unwrap();
+        let w_other = s.session_views[&1].md_cache.values().next().map(|(_, w, _)| *w).unwrap();
+        assert_ne!(w_lead, w_other, "두 window의 폭이 다르다");
+        screen(&mut s, 81, 20);
+        assert!(s.md_cache.values().all(|(_, w, _)| *w == w_lead), "lead의 캐시는 lead 폭 그대로");
+        assert!(s.session_views[&1].md_cache.values().all(|(_, w, _)| *w == w_other));
+        // 테마가 바뀌면 모든 window의 캐시를 버린다
+        s.md_cache_clear();
+        assert!(s.md_cache.is_empty() && s.session_views[&1].md_cache.is_empty());
+        // 되감기로 블록이 빠지면 다른 window의 고른 블록도 남은 블록의 새 번호로
+        s.session_views.get_mut(&1).unwrap().selected = 2;
+        s.transcript.items.remove(1);
+        s.views_cut(&[1]);
+        assert_eq!(s.session_views[&1].selected, 1);
+    }
+
+    /// Ctrl+h/l·Tab 차례로 session window 사이를 오간다 (그 window가 lead)
+    #[test]
+    fn window_keys_move_between_session_windows() {
+        let mut s = long();
+        s.set_focus(WinName::TRANSCRIPT);
+        s.handle(Action::WindowVsplit);
+        screen(&mut s, 80, 20);
+        assert_eq!(s.tab.lead(), Some(2));
+        s.handle(Action::WindowLeft);
+        assert_eq!((s.focus, s.tab.lead()), (WinName::TRANSCRIPT, Some(1)));
+        s.handle(Action::WindowRight);
+        assert_eq!((s.focus, s.tab.lead()), (WinName::TRANSCRIPT, Some(2)));
+        let order = s.focus_order();
+        assert!(order.contains(&session_name(1)) && order.contains(&WinName::TRANSCRIPT), "{order:?}");
+        s.set_focus(WinName::INPUT);
+        s.handle(Action::FocusNext);
+        s.handle(Action::FocusNext);
+        assert_eq!(s.focus, WinName::TRANSCRIPT);
+    }
+
+    #[test]
+    fn closing_and_switching_keep_one_view_per_window() {
+        let mut s = long();
+        s.vi_normal = true;
+        s.set_focus(WinName::TRANSCRIPT);
+        screen(&mut s, 80, 20);
+        s.handle(Action::WindowSplit);
+        assert_eq!(s.tab.lead(), Some(2));
+        screen(&mut s, 80, 20);
+        assert!(s.session_views.contains_key(&1), "lead가 아닌 window의 보기");
+        // lead를 닫으면 남은 window가 lead (그 window의 보기를 지금 상태로)
+        s.handle(Action::WindowClose);
+        assert_eq!((s.tab.lead(), s.focus), (Some(1), WinName::TRANSCRIPT));
+        screen(&mut s, 80, 20);
+        assert!(s.session_views.is_empty(), "닫은 window의 보기는 버린다");
+        let scr = screen(&mut s, 80, 20);
+        assert!(scr.contains("답 40"), "{scr}");
+        // 다른 세션으로 바꾸면 모든 session window의 보기는 새로 시작한다
+        s.handle(Action::WindowVsplit);
+        screen(&mut s, 80, 20);
+        let info = crate::sessions::tests::info("s2", porchr_proto::SessionState::Idle, 1, 1);
+        s.tab.show_session("s2");
+        let mut t = s.for_session(&info);
+        assert!(t.session_views.is_empty());
+        assert_eq!(t.lead_win, 3, "나눈 새 window (window 번호는 다시 쓰지 않는다)");
+        let scr = screen(&mut t, 80, 20);
+        assert!(!scr.contains("답 40"), "새 세션의 대화 (빈 대화)\n{scr}");
+        // porchr.tabs(): window 이름과 종류
+        let tabs = crate::bufwin::tabs_json(&t);
+        let names: Vec<&str> = tabs[0]["windows"].as_array().unwrap().iter().map(|w| w["name"].as_str().unwrap()).collect();
+        assert_eq!(names, vec!["transcript.1", "transcript"]);
+        assert!(tabs[0]["windows"].as_array().unwrap().iter().all(|w| w["kind"] == "session"));
+    }
+}

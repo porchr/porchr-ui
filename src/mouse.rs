@@ -262,6 +262,8 @@ fn press_at(st: &mut UiState, mut plugin: Option<&mut PluginHost>, b: MouseButto
     if st.focus != win {
         st.set_focus(win);
     }
+    // 다른 session window를 눌렀으면 그 window가 lead가 되어 이름이 `transcript`로 (porchr#51)
+    let win = st.alias(win);
     // 대화 창·canvas window(본문 버퍼)·입력창만 글 위치가 있다
     if !st.is_body_win(win) && win != WinName::INPUT {
         return effects;
@@ -576,6 +578,8 @@ fn wheel(st: &mut UiState, plugin: Option<&mut PluginHost>, down: bool, x: u16, 
             (false, _) => st.set_focus(win),
         }
     }
+    // 다른 session window에서 굴렸으면 그 window가 lead가 되어 이름이 `transcript`로 (porchr#51)
+    let win = st.alias(win);
     match (lua, plugin) {
         // Lua 창: 엔진이 보이는 곳을 넘기고, on_click에도 알린다 (보이는 줄만 그리는 목록 창은 그 플러그인이 커서를 옮긴다)
         (true, Some(p)) if n > 0 => {

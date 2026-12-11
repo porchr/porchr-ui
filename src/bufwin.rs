@@ -66,8 +66,8 @@ fn tab_json(st: &UiState, t: &crate::splits::Tab, index: usize, current: bool) -
         "id": t.id,
         "current": current,
         "session_id": (!t.session.is_empty()).then_some(t.session.as_str()),
-        "session_shown": t.session_win().is_some_and(|id| shown.contains(&id)),
-        "welcome_shown": t.welcome_win().is_some_and(|id| shown.contains(&id)),
+        "session_shown": t.session_shown(),
+        "welcome_shown": shown.iter().any(|id| t.win(*id).is_some_and(|w| w.buf == Buf::Welcome)),
         "buffers": t.list.iter().map(buf_json).collect::<Vec<_>>(),
         "buffer": t.win(cur).and_then(|w| index_of(&w.buf)),
         "window": t.name_of(cur).map(|n| n.name()),
@@ -266,20 +266,14 @@ impl UiState {
         }
     }
 
-    /// 지금 window를 나눈다: canvas를 보이면 같은 canvas를, 대화를 보이면 canvas 고르기 창(화면 플러그인)을 열어 고른 것을 그쪽에
+    /// 지금 window를 나눈다: 새 window(오른쪽·아래)도 같은 buffer를 보인다 (세션이면 그 세션: porchr#51, 보기는 나눈 window의 자리·커서에서
+    /// 시작한다), 포커스는 새 window로 (nvim `splitright`·`splitbelow`처럼)
     fn split_win(&mut self, dir: Dir) -> Option<Effect> {
         let cur = self.cur_win();
-        match self.tab.win(cur).map(|w| w.buf.clone()) {
-            Some(b @ Buf::Canvas(_)) => {
-                let new = self.tab.split(cur, dir, b)?;
-                let name = self.tab.name_of(new).unwrap_or(WinName::TRANSCRIPT);
-                self.set_focus(name);
-            }
-            _ => {
-                let wh = if dir == Dir::Row { "right" } else { "below" };
-                self.component_calls.push(("canvas.pick".into(), serde_json::json!({ "where": wh }), true));
-            }
-        }
+        let b = self.tab.win(cur)?.buf.clone();
+        let new = self.tab.split(cur, dir, b)?;
+        let name = self.tab.name_of(new).unwrap_or(WinName::TRANSCRIPT);
+        self.set_focus(name);
         None
     }
 
@@ -295,8 +289,16 @@ impl UiState {
                     None => self.notify(t!("canvas.no_other_buffer")),
                 }
             }
+            // 바로 전 buffer: 목록에서 뺀 것이면 뺀 자리에 다시 넣는다 (nvim `:e #`). 뺀 사이 없어진 파일은 기록에서 지우고 알리기만
             Action::BufferOther => match self.tab.other(cur) {
-                Some(b) => return self.show_buf(cur, b),
+                Some(Buf::Canvas(p)) if !p.is_file() && !self.tab.list.contains(&Buf::Canvas(p.clone())) => {
+                    self.tab.wipe(&Buf::Canvas(p.clone()));
+                    self.warn(t!("canvas.not_file", path = p.display()));
+                }
+                Some(b) => {
+                    self.tab.relist(&b);
+                    return self.show_buf(cur, b);
+                }
                 None => self.notify(t!("canvas.no_alternate")),
             },
             Action::BufferMoveNext | Action::BufferMovePrev => {
@@ -487,7 +489,80 @@ mod tests {
     }
 
     #[test]
-    fn another_session_in_the_list_attaches_and_takes_the_focus() {
+    fn other_buffer_reopens_a_removed_one_in_its_place() {
+        // 사용자 보고: A → B 차례로 띄우고 B에서 B를 빼면 A로 가는데, `buffer.other`가 B를 다시 열지 않았다
+        let dir = crate::testdir::TestDir::new("bufwin");
+        let a = std::fs::canonicalize(doc(&dir, "a.md", "# 가\n")).unwrap();
+        let b = std::fs::canonicalize(doc(&dir, "b.md", "# 나\n")).unwrap();
+        let mut s = fresh();
+        s.set_focus(WinName::TRANSCRIPT);
+        s.open_canvas(a.clone(), Where::Here);
+        s.open_canvas(b.clone(), Where::Here);
+        let c1 = canvas_name(1);
+        assert_eq!(s.tab.list, vec![Buf::Session("s1".into()), Buf::Canvas(a.clone()), Buf::Canvas(b.clone())]);
+        s.handle(Action::BufferClose);
+        assert_eq!(s.tab.win(1).map(|w| w.buf.clone()), Some(Buf::Canvas(a.clone())));
+        assert!(s.handle(Action::BufferOther).is_none());
+        assert_eq!(s.tab.win(1).map(|w| w.buf.clone()), Some(Buf::Canvas(b.clone())), "뺀 B를 다시 연다");
+        assert_eq!(s.focus, c1, "포커스는 그 window");
+        assert_eq!(s.tab.list, vec![Buf::Session("s1".into()), Buf::Canvas(a.clone()), Buf::Canvas(b.clone())], "목록에 다시 든다");
+        s.handle(Action::BufferOther);
+        assert_eq!(s.tab.win(1).map(|w| w.buf.clone()), Some(Buf::Canvas(a.clone())), "한 번 더 누르면 앞 buffer로");
+        // 가운데 것을 빼고 다시 열면 원래 자리 (끝이 아니라)
+        s.handle(Action::BufferClose);
+        assert_eq!(s.tab.list, vec![Buf::Session("s1".into()), Buf::Canvas(b.clone())]);
+        s.handle(Action::BufferOther);
+        assert_eq!(s.tab.list, vec![Buf::Session("s1".into()), Buf::Canvas(a.clone()), Buf::Canvas(b.clone())]);
+        // 뺀 사이 없어진 파일은 알리기만 (바로 전 buffer에서도 빠진다)
+        s.handle(Action::BufferClose);
+        std::fs::remove_file(&a).unwrap();
+        s.notice = None;
+        assert!(s.handle(Action::BufferOther).is_none());
+        assert_eq!(s.tab.win(1).map(|w| w.buf.clone()), Some(Buf::Canvas(b.clone())));
+        assert!(s.notice.is_some(), "알린다");
+        assert!(!s.tab.list.contains(&Buf::Canvas(a.clone())));
+        assert_eq!(s.tab.other(1), None, "없어진 파일은 바로 전 buffer에서 빠지고, 그 앞 기록으로 넘어가지 않는다 (알리기만)");
+        s.notice = None;
+        s.handle(Action::BufferOther);
+        assert!(s.notice.is_some() && s.tab.win(1).is_some_and(|w| w.buf == Buf::Canvas(b.clone())), "다시 눌러도 알리기만");
+        // 지금 세션을 빼도 그 세션이 바로 전 buffer (다시 열면 붙는다: app.rs)
+        s.tab.show(1, Buf::Session("s2".into()));
+        s.session_id = "s2".into();
+        s.set_focus(WinName::TRANSCRIPT);
+        let e = s.handle(Action::BufferClose);
+        assert!(matches!(&e, Some(Effect::AttachSession { id, .. }) if id == "s1"), "{e:?}");
+        // 붙는 일(app.rs)을 흉내: 지금 세션과 포커스
+        s.session_id = "s1".into();
+        if let Some(Effect::AttachSession { focus: Some(f), .. }) = e {
+            s.set_focus(f);
+        }
+        let e = s.handle(Action::BufferOther);
+        assert!(matches!(&e, Some(Effect::AttachSession { id, focus: Some(WinName::TRANSCRIPT) }) if id == "s2"), "{e:?}");
+        assert!(s.tab.list.contains(&Buf::Session("s2".into())));
+    }
+
+    /// 나눈 window에서 canvas를 빼고 `buffer.other`로 오가기: window는 남고 그 window 안에서 canvas ↔ 세션 (porchr#51 8·10)
+    #[test]
+    fn other_buffer_round_trip_in_a_split_window() {
+        let dir = crate::testdir::TestDir::new("bufwin");
+        let p = std::fs::canonicalize(doc(&dir, "a.md", "가\n")).unwrap();
+        let mut s = fresh();
+        s.set_focus(WinName::TRANSCRIPT);
+        s.open_canvas(p.clone(), Where::Right);
+        assert_eq!(s.focus, canvas_name(2));
+        assert!(s.handle(Action::BufferClose).is_none());
+        assert_eq!(s.tab.wins.len(), 2, "window는 남는다");
+        assert_eq!(s.tab.win(2).map(|w| w.buf.clone()), Some(Buf::Session("s1".into())));
+        assert_eq!((s.focus, s.tab.lead()), (WinName::TRANSCRIPT, Some(2)));
+        s.handle(Action::BufferOther);
+        assert_eq!((s.focus, s.tab.win(2).map(|w| w.buf.clone())), (canvas_name(2), Some(Buf::Canvas(p.clone()))));
+        s.handle(Action::BufferOther);
+        assert_eq!(s.tab.win(2).map(|w| w.buf.clone()), Some(Buf::Session("s1".into())), "그 window에 (포커스를 옮기지 않고)");
+        assert_eq!((s.focus, s.tab.lead(), s.tab.wins.len()), (WinName::TRANSCRIPT, Some(2), 2));
+    }
+
+    #[test]
+    fn another_session_from_a_canvas_window_shows_there_and_in_every_session_window() {
         let dir = crate::testdir::TestDir::new("bufwin");
         let p = doc(&dir, "a.md", "가\n");
         let mut s = fresh();
@@ -497,11 +572,13 @@ mod tests {
         s.set_focus(WinName::TRANSCRIPT);
         s.open_canvas(p.clone(), Where::Right);
         assert_eq!(s.tab.list.len(), 3);
-        // canvas window에서 앞 buffer는 s2: 대화 window가 s2로 바뀌고 포커스가 그리 (붙는 일은 app.rs)
+        // canvas window에서 앞 buffer는 s2: 그 window가 s2를 보이고 대화 window도 s2 (session window는 모두 지금 세션), 포커스는 그 window
+        // (붙는 일은 app.rs: 붙은 뒤 그 window가 lead `transcript`)
         let e = s.handle(Action::BufferPrev);
-        assert!(matches!(&e, Some(Effect::AttachSession { id, focus: Some(WinName::TRANSCRIPT) }) if id == "s2"), "{e:?}");
+        assert!(matches!(&e, Some(Effect::AttachSession { id, focus: Some(f) }) if id == "s2" && *f == crate::splits::session_name(2)), "{e:?}");
         assert_eq!(s.tab.win(1).map(|w| w.buf.clone()), Some(Buf::Session("s2".into())));
-        assert_eq!(s.tab.win(2).map(|w| w.buf.clone()), Some(Buf::Canvas(std::fs::canonicalize(&p).unwrap())));
+        assert_eq!(s.tab.win(2).map(|w| w.buf.clone()), Some(Buf::Session("s2".into())));
+        assert_eq!(s.tab.other(2), Some(Buf::Canvas(std::fs::canonicalize(&p).unwrap())));
     }
 
     #[test]
@@ -510,27 +587,33 @@ mod tests {
         let p = doc(&dir, "a.md", "가\n");
         let mut s = fresh();
         s.set_focus(WinName::TRANSCRIPT);
-        // 대화 window를 나누면 화면 플러그인의 canvas 고르기 창
+        // 대화 window를 나누면 새 window도 그 세션 (porchr#51): 포커스는 새 window, 그 window가 lead (`transcript`)
         s.handle(Action::WindowVsplit);
-        assert_eq!(s.component_calls.last().map(|(n, a, _)| (n.as_str(), a["where"].as_str())), Some(("canvas.pick", Some("right"))));
+        assert!(s.component_calls.is_empty(), "canvas 고르기 창을 띄우지 않는다");
+        assert_eq!(s.tab.order(), vec![1, 2]);
+        assert_eq!(s.tab.win(2).map(|w| w.buf.clone()), Some(Buf::Session("s1".into())));
+        assert_eq!((s.focus, s.tab.lead()), (WinName::TRANSCRIPT, Some(2)));
+        assert_eq!(s.tab.name_of(1), Some(crate::splits::session_name(1)));
+        s.handle(Action::WindowClose);
+        assert_eq!((s.tab.order(), s.focus), (vec![1], WinName::TRANSCRIPT), "닫으면 남은 session window가 lead");
         s.open_canvas(p.clone(), Where::Right);
         // canvas window를 나누면 같은 canvas를 아래에
         s.handle(Action::WindowSplit);
-        assert_eq!(s.focus, canvas_name(3));
-        assert_eq!(s.tab.order(), vec![1, 2, 3]);
+        assert_eq!(s.focus, canvas_name(4));
+        assert_eq!(s.tab.order(), vec![1, 3, 4]);
         s.handle(Action::WindowNext);
         assert_eq!(s.focus, WinName::TRANSCRIPT, "다음 window는 돌아서 처음");
         s.handle(Action::WindowPrev);
-        assert_eq!(s.focus, canvas_name(3));
+        assert_eq!(s.focus, canvas_name(4));
         // 닫으면 그 자리를 받은 window로
         s.handle(Action::WindowClose);
-        assert_eq!(s.focus, canvas_name(2));
+        assert_eq!(s.focus, canvas_name(3));
         s.handle(Action::WindowOnly);
-        assert_eq!(s.tab.order(), vec![2]);
+        assert_eq!(s.tab.order(), vec![3]);
         assert!(s.component_calls.iter().any(|(n, _, _)| n == "tree.close"), "<C-w>o는 세션 트리도 닫는다");
         // 대화는 숨었지만 지금 세션은 그대로, Tab 차례에는 canvas window
         assert_eq!(s.session_id, "s1");
-        assert!(s.focus_order().contains(&canvas_name(2)));
+        assert!(s.focus_order().contains(&canvas_name(3)));
         assert!(!s.focus_order().contains(&WinName::TRANSCRIPT));
         // 마지막 window를 닫으면 탭이 welcome으로 (buffer 목록도 비운다), 포커스는 welcome window (`transcript`)
         let e = s.handle(Action::WindowClose);

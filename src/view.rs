@@ -46,13 +46,15 @@ pub fn input_scrolloff(rows: usize) -> usize {
 /// 화면: [세션 트리 | 대화(+맨 아래 에이전트 줄) / 답 창 / 입력창 / 머리줄 / 바닥 안내 줄 | 맥락 보드].
 /// 머리줄은 입력창 아래에 둔다. 입력창 + 머리줄은 화면 세로의 50%까지 자란다. 플러그인 상태줄은 없다
 pub fn draw(f: &mut Frame, s: &mut UiState) {
+    // 그리기 전 고리(on_ui 효과)가 탭 모델만 바꿨어도 lead session window의 보기를 맞춘다 (porchr#51)
+    s.sync_lead();
     s.link_cells.clear();
     s.click_rows.clear();
     s.anim_due = None;
     // 테마·이름표가 바뀌었으면(테마 고르기, 플러그인 `porchr.hl.set`) 그린 Markdown을 다시 그린다
     if s.theme_gen != crate::theme::generation() {
         s.theme_gen = crate::theme::generation();
-        s.md_cache.clear();
+        s.md_cache_clear();
     }
     draw_frame(f, s);
     publish_images(f.buffer_mut(), s);
@@ -307,7 +309,9 @@ fn stamp_backgrounds(f: &mut Frame, s: &mut UiState, full: Rect, docked: &[(WinN
         let mut holes: Vec<Rect> = overlays.to_vec();
         let mut wins = vec![];
         for &(name, rect, inner) in docked {
-            match pick.window(name.name(), false) {
+            // lead가 아닌 session window는 대화 창(`transcript`)의 창 배경 (porchr#51)
+            let look = if crate::splits::session_id(name).is_some() { WinName::TRANSCRIPT } else { name };
+            match pick.window(look.name(), false) {
                 Value::Screen => {}
                 Value::None => holes.push(rect),
                 Value::Image { pic, fit, border } => {
@@ -869,7 +873,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
             f.render_widget(frame_block(&tcfg, s.looks_focused(W::TRANSCRIPT), false), body);
         }
     }
-    let welcome = s.tab.convo_win().and_then(|id| s.tab.win(id)).is_some_and(|w| w.buf == crate::splits::Buf::Welcome);
+    let welcome = s.tab.welcome_win().is_some();
     if body_inner.area() > 0 && welcome {
         // 세션이 없는 탭의 welcome window (porchr#46)
         draw_welcome(f, body_inner, s);
@@ -884,6 +888,11 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         v.width = (body_inner.width.saturating_sub(2) as usize).max(4);
         v.height = 0;
     }
+    // lead가 아닌 session window (porchr#51): 같은 세션을 그 window의 보기로
+    let others: Vec<(W, Rect)> = placed.iter().filter(|p| !p.floating && crate::splits::session_id(p.name).is_some() && p.rect.area() > 0).map(|p| (p.name, p.rect)).collect();
+    for (n, r) in &others {
+        draw_session_win(f, s, *n, *r, &tcfg, welcome);
+    }
     // canvas buffer를 보이는 window (porchr#46)와 window 사이 줄
     let canvases: Vec<(W, Rect)> = placed.iter().filter(|p| !p.floating && crate::splits::canvas_id(p.name).is_some() && p.rect.area() > 0).map(|p| (p.name, p.rect)).collect();
     for (n, r) in &canvases {
@@ -893,8 +902,10 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
             draw_canvas(f, inner, s, *n);
         }
     }
+    // 포커스가 있는 window(목록 창을 연 window도)에 닿는 나눔 줄은 입력창 테두리 색 (porchr#51, tmux 활성 패인 테두리처럼)
+    let focused = placed.iter().find(|p| !p.floating && s.tab.id_of(p.name).is_some() && s.looks_focused(p.name)).map(|p| p.rect);
     for sep in &seps {
-        draw_sep(f, sep);
+        draw_sep(f, sep, focused);
     }
     // 최소판을 그 자리에 그렸고 답할 줄이 보였나 (아래에서 키를 받을지 정한다)
     let mut slot_answerable = false;
@@ -929,6 +940,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
             .map(|p| {
                 let inner = match p.name {
                     W::TRANSCRIPT => body_inner,
+                    n if crate::splits::session_id(n).is_some() => panel_inner(&tcfg, None, p.rect, false).0,
                     W::INPUT => input_view.map(|(_, i, _)| i).unwrap_or(p.rect),
                     n if crate::splits::canvas_id(n).is_some() => canvas_inner(p.rect),
                     n => s.panels.borrow().win(n).map(|w| panel_inner(&w.cfg, None, p.rect, false).0).unwrap_or(p.rect),
@@ -2217,15 +2229,55 @@ fn canvas_inner(r: Rect) -> Rect {
 const CANVAS_PAD: usize = 1;
 
 /// window 사이 줄 (`│`·`─`)
-fn draw_sep(f: &mut Frame, sep: &crate::splits::Sep) {
-    let style = hl(Hl::WinBorderNC);
+/// lead가 아닌 session window 하나 (porchr#51): 그 window의 보기(스크롤·글자 커서·고른 블록)로 대화 창 길 그대로 그린다. 포커스는 lead나 다른
+/// 창에 있으니 포커스 모양 없이 (고른 블록 표·글자 커서 없이). 틀은 대화 창 것
+fn draw_session_win(f: &mut Frame, s: &mut UiState, name: WinName, rect: Rect, tcfg: &crate::panel::WinCfg, welcome: bool) {
+    let Some(id) = crate::splits::session_id(name) else { return };
+    if tcfg.border != crate::panel::Border::None || tcfg.padding != [0; 4] || !tcfg.winhl.is_empty() {
+        f.render_widget(frame_block(tcfg, false, false), rect);
+    }
+    let inner = panel_inner(tcfg, None, rect, false).0;
+    if inner.area() == 0 {
+        return;
+    }
+    s.text_rects.push((name, inner));
+    if welcome {
+        draw_welcome(f, inner, s);
+        return;
+    }
+    s.with_session_view(id, |s| {
+        // 그리는 동안 포커스를 그 window 이름으로 (포커스 모양·글자 커서·보드 미리 보기는 lead 것)
+        let focus = std::mem::replace(&mut s.focus, name);
+        let peek = s.peek.take();
+        let was = s.use_body(WinName::TRANSCRIPT);
+        draw_transcript(f, inner, s);
+        s.use_body(was);
+        stamp_images(f, s, WinName::TRANSCRIPT, inner);
+        s.peek = peek;
+        s.focus = focus;
+    });
+}
+
+/// window 사이 줄 하나 (`WinBorderNC`). `focused`(포커스 window의 자리)에 닿는 칸은 `WinBorder`: 세로 줄은 그 window 옆 줄들, 가로 줄은 그
+/// window 위·아래 칸들
+fn draw_sep(f: &mut Frame, sep: &crate::splits::Sep, focused: Option<Rect>) {
+    let (dim, lit) = (hl(Hl::WinBorderNC), hl(Hl::WinBorder));
+    let touches = |x: u16, y: u16| {
+        focused.is_some_and(|w| {
+            if sep.vertical {
+                (x + 1 == w.x || x == w.x + w.width) && (w.y..w.y + w.height).contains(&y)
+            } else {
+                (y + 1 == w.y || y == w.y + w.height) && (w.x..w.x + w.width).contains(&x)
+            }
+        })
+    };
     let r = sep.rect.intersection(f.area());
     let buf = f.buffer_mut();
     for y in r.y..r.y + r.height {
         for x in r.x..r.x + r.width {
             if let Some(c) = buf.cell_mut(Position::new(x, y)) {
                 c.set_symbol(if sep.vertical { "│" } else { "─" });
-                c.set_style(style);
+                c.set_style(if touches(x, y) { lit } else { dim });
             }
         }
     }

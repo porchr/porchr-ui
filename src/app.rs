@@ -1936,8 +1936,7 @@ impl App {
                 }
                 None
             }
-            Attach::Keep(Some(WinName::TRANSCRIPT)) if !char_cursor => Some(WinName::INPUT),
-            Attach::Keep(f) => f,
+            Attach::Keep(f) => crate::sessionwin::attach_focus(f, char_cursor),
         };
         if let Some(f) = focus {
             let f = self.state.usable(f);
