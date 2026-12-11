@@ -892,7 +892,7 @@ pass "세션 트리: Space e, k/↑↓/{ }/2j/G, ? 도움말, Enter로 바꾸기
 "$BIN" rm "$NEW" > /dev/null || fail "porchr rm이 돼야 한다"
 wait_for "다른 곳에서 지워졌다" || fail "보던 세션이 다른 곳에서 지워지면 알린다"
 wait_for "┌ 세션 0개" || fail "트리에 세션이 없다"
-wait_for "새 세션을 연다" || fail "이 탭에 다른 세션이 없으면 welcome (porchr#46)"
+wait_for "세션을 연다" || fail "이 탭에 다른 세션이 없으면 welcome (porchr#46)"
 [ -z "$("$BIN" ls | grep -E '^[0-9a-f]{8}-')" ] || fail "새 세션을 만들지 않는다: $("$BIN" ls)"
 pass "보던 세션을 다른 곳(porchr rm)에서 지우면 이 탭의 다른 세션으로 (남은 게 없으면 welcome, 새 세션을 만들지 않는다)"
 "${TM[@]}" resize-window -t ui -x 80 -y 31; sleep 0.3
@@ -5020,7 +5020,7 @@ nsess() { "$BIN" ls | grep -cE '^[0-9a-f]{8}-' || true; }
 win_has() { screen | sed -n '2,/┌ 입력/p' | grep -v '┌ 입력' | grep -q -- "$1"; }
 ui --cwd "'$WL'" --plugin "'$NVIM'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim (welcome)"
-wait_for "새 세션을 연다" || fail "세션 없이 켜면 welcome 글"
+wait_for "세션을 연다" || fail "세션 없이 켜면 welcome 글"
 has "세션 고르기 *Space Space" || fail "welcome 글에 조작 플러그인의 키 (세션 고르기)"
 has "canvas 열기 *Space ff" || fail "welcome 글에 canvas 열기 키"
 has "나가기 *Space qq" || fail "welcome 글에 나가기 키"
@@ -5030,7 +5030,7 @@ pass "welcome: 세션 없이 켜면 새 세션을 만들지 않고 화면 묶음
 keys i; text "docs/guide.md 와 docs/data.txt 를 본다"; keys Enter
 wait_for "$TE" || fail "첫 글을 보내면 새 세션에서 턴"
 has "❯ docs/guide.md 와 docs/data.txt 를 본다" || fail "그 window가 새 세션의 대화"
-has "새 세션을 연다" && fail "welcome 글이 사라진다"
+has "세션을 연다" && fail "welcome 글이 사라진다"
 [ "$(nsess)" = 1 ] || fail "새 세션 하나: $("$BIN" ls)"
 "$BIN" ls | grep -q "wel-dir" || fail "새 세션은 띄운 폴더에: $("$BIN" ls)"
 WN="$("$BIN" ls | grep -oE '^[0-9a-f-]{36}' | head -1)"
@@ -5059,21 +5059,21 @@ keys C-k; sleep 0.2
 keys C-w; text "o"; sleep 0.3
 win_has "안내 문서" && fail "<C-w>o: 대화 window만"
 keys Space; text "bd"; sleep 0.3
-wait_for "새 세션을 연다" || fail "목록의 마지막 세션을 빼면 보일 것이 없는 window는 welcome"
+wait_for "세션을 연다" || fail "목록의 마지막 세션을 빼면 보일 것이 없는 window는 welcome"
 has "welcome" || fail "머리줄 welcome (세션 없는 탭)"
 [ "$(nsess)" = 1 ] || fail "Space bd는 세션을 지우지 않는다"
 keys Space; text " "; wait_for "세션 고르기\|세션 바꾸기" || fail "welcome에서 Space Space 세션 고르기 창"
 keys Enter; wait_for "❯ docs/guide.md" || fail "고른 세션이 welcome window에"
-has "새 세션을 연다" && fail "세션을 열면 welcome이 사라진다"
+has "세션을 연다" && fail "세션을 열면 welcome이 사라진다"
 keys C-w; text "c"; sleep 0.3
-wait_for "새 세션을 연다" || fail "마지막 window를 닫으면 welcome"
+wait_for "세션을 연다" || fail "마지막 window를 닫으면 welcome"
 win_has "❯ docs/guide.md" && fail "닫은 window의 대화는 사라진다"
 [ "$(line_of 'guide.md')" = 1 ] && fail "마지막 window를 닫으면 buffer 목록도 비운다 (buffer 줄 없음)"
 pass "목록의 마지막 세션 빼기·마지막 window 닫기는 welcome (세션은 남는다), welcome에서 세션 고르기"
 keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (welcome)"
 printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n' > "$PORCHR_CONFIG"
 ui --cwd "'$WL'"
-wait_for "새 세션을 연다" || fail "normal 조작도 welcome"
+wait_for "세션을 연다" || fail "normal 조작도 welcome"
 has "canvas 열기 *Ctrl+x e" || fail "normal 조작의 welcome 글은 그 조작의 키"
 [ "$(nsess)" = 1 ] || fail "normal 조작도 켤 때 새 세션을 만들지 않는다"
 pass "welcome: normal 조작의 키"
