@@ -175,6 +175,11 @@ impl TextInput {
         (range, self.insert_exit.take(), self.visual_end.take())
     }
 
+    /// 들여쓰기 옵션 (autoindent, shiftwidth)
+    pub fn indent_opts(&self) -> (bool, usize) {
+        (self.autoindent, self.shiftwidth)
+    }
+
     /// 들여쓰기 옵션 (플러그인 `porchr.opt.autoindent`, `porchr.opt.shiftwidth`)
     pub fn set_indent_opts(&mut self, autoindent: bool, shiftwidth: usize) {
         self.autoindent = autoindent;

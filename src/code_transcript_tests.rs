@@ -219,9 +219,16 @@ fn prompt_image_boxes() {
     assert_eq!((count(&h), st.images.borrow().placements().count()), (0, 0), "되감은 턴의 상자는 치운다");
     feed(&mut h, &mut st, "s", 6, img("Image #1"));
     assert_eq!(count(&h), 1);
+    // 나눈 window에서 다른 세션으로: 앞 세션을 다른 window가 보이는 동안은 그 상자를 둔다 (window마다 세션, porchr#52)
+    let w2 = st.tab.split(1, crate::layout::Dir::Row, crate::splits::Buf::Session("s".into())).unwrap();
+    st.tab.show(w2, crate::splits::Buf::Session("t".into()));
     st.session_id = "t".into();
     h.fire_ui(&mut st, Rect::new(0, 0, 80, 12));
-    assert_eq!(count(&h), 0, "세션을 바꾸면 앞 세션 상자는 치운다");
+    assert_eq!(count(&h), 1, "다른 window가 앞 세션을 보이면 그 상자는 그대로");
+    // 어느 window에도 보이지 않으면 치운다
+    st.tab.close(1).unwrap();
+    h.fire_ui(&mut st, Rect::new(0, 0, 80, 12));
+    assert_eq!(count(&h), 0, "보이지 않게 된 세션의 상자는 치운다");
     for seq in [7, 9, 11] {
         feed(&mut h, &mut st, "t", seq, img("Image #1"));
     }

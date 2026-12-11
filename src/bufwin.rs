@@ -49,7 +49,7 @@ fn tab_json(st: &UiState, t: &crate::splits::Tab, index: usize, current: bool) -
         .into_iter()
         .filter_map(|id| {
             let w = t.win(id)?;
-            Some(json!({ "name": t.name_of(id)?.name(), "kind": w.buf.kind(), "buffer": index_of(&w.buf), "shown": shown.contains(&id), "current": id == cur }))
+            Some(json!({ "name": t.name_of(id)?.name(), "kind": w.buf.kind(), "buffer": index_of(&w.buf), "session": w.buf.session(), "shown": shown.contains(&id), "current": id == cur }))
         })
         .collect();
     fn layout(t: &crate::splits::Tab, s: &crate::splits::Split) -> serde_json::Value {
@@ -562,7 +562,7 @@ mod tests {
     }
 
     #[test]
-    fn another_session_from_a_canvas_window_shows_there_and_in_every_session_window() {
+    fn another_session_from_a_canvas_window_shows_only_there() {
         let dir = crate::testdir::TestDir::new("bufwin");
         let p = doc(&dir, "a.md", "가\n");
         let mut s = fresh();
@@ -572,12 +572,13 @@ mod tests {
         s.set_focus(WinName::TRANSCRIPT);
         s.open_canvas(p.clone(), Where::Right);
         assert_eq!(s.tab.list.len(), 3);
-        // canvas window에서 앞 buffer는 s2: 그 window가 s2를 보이고 대화 window도 s2 (session window는 모두 지금 세션), 포커스는 그 window
-        // (붙는 일은 app.rs: 붙은 뒤 그 window가 lead `transcript`)
+        // canvas window에서 앞 buffer는 s2: 그 window만 s2를 보이고 (window마다 buffer가 따로, porchr#52) 그 window가 lead, 대화 window는 s1
+        // 그대로. 포커스는 그 window (붙는 일은 app.rs)
         let e = s.handle(Action::BufferPrev);
-        assert!(matches!(&e, Some(Effect::AttachSession { id, focus: Some(f) }) if id == "s2" && *f == crate::splits::session_name(2)), "{e:?}");
-        assert_eq!(s.tab.win(1).map(|w| w.buf.clone()), Some(Buf::Session("s2".into())));
+        assert!(matches!(&e, Some(Effect::AttachSession { id, focus: Some(WinName::TRANSCRIPT) }) if id == "s2"), "{e:?}");
+        assert_eq!(s.tab.win(1).map(|w| w.buf.clone()), Some(Buf::Session("s1".into())));
         assert_eq!(s.tab.win(2).map(|w| w.buf.clone()), Some(Buf::Session("s2".into())));
+        assert_eq!(s.tab.lead(), Some(2));
         assert_eq!(s.tab.other(2), Some(Buf::Canvas(std::fs::canonicalize(&p).unwrap())));
     }
 

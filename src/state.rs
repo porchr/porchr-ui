@@ -163,9 +163,11 @@ pub enum Effect {
     SetupKeymapSet { name: String, chain: bool },
     /// 켤 때의 처음 실행에서 조작 고르기 쪽을 Esc로 닫았다: 권한 모드 쪽을 연다
     SetupChain,
-    /// 보던 세션에서 `/clear`로 새 세션이 열렸다: 그리로 옮겨 간다. 쓰던 글도 같이
-    FollowCleared(String),
-    /// 보던 세션(흐름의 단계)이 다음 단계로 넘어갔다: 다음 단계 세션으로 옮겨 간다. 쓰던 글은 앞 단계 세션에 남는다
+    /// 보던 세션(`from`)에서 `/clear`로 새 세션(`to`)이 열렸다: 그리로 옮겨 간다. 쓰던 글도 같이. `from`이 지금 세션이 아니면(다른 window가
+    /// 보이던 세션, porchr#52) 그 세션을 보이던 window만 따라간다
+    FollowCleared { from: String, to: String },
+    /// 보던 세션(흐름의 단계)이 다음 단계로 넘어갔다: 다음 단계 세션으로 옮겨 간다. 쓰던 글은 앞 단계 세션에 남는다. 앞 단계가 지금 세션이
+    /// 아니면 `FollowCleared`와 같다
     FollowFlow(Box<porchr_proto::FlowHandoff>),
     /// 흐름을 직접 넘긴다 (`flow.handoff`). 입력창의 글이 보고였으면 넘긴 뒤 입력창을 비운다
     FlowHandoff { report: String, from_input: bool },
@@ -454,8 +456,12 @@ pub struct UiState {
     parked: Option<Body>,
     /// 지금 상태(`body`·`selected`·`body_follow` …)가 그 보기인 session window: 탭의 lead (이름 `transcript`, sessionwin.rs)
     pub(crate) lead_win: u32,
-    /// lead가 아닌 session window(`transcript.<번호>`)의 보기 (window 번호마다, sessionwin.rs). 세션을 바꾸면 모두 새로 시작한다
+    /// lead가 아닌 session window(`transcript.<번호>`)의 보기 (window 번호마다, sessionwin.rs). 보기마다 그 세션이 적혀 있어 window가 다른
+    /// 세션을 보이게 되면 그 window의 보기만 새로 시작한다 (porchr#52)
     pub(crate) session_views: HashMap<u32, crate::sessionwin::SessionView>,
+    /// 탭에 보이는 다른 세션(지금 세션이 아닌 window가 보이는 세션)의 상태 (held.rs, porchr#52): 그 세션의 이벤트를 받아 두었다가 포커스가 그
+    /// window로 가면 바꿔 끼운다. 구독은 app.rs `sync_visible`
+    pub(crate) held: HashMap<String, Box<UiState>>,
 }
 
 impl UiState {
@@ -588,6 +594,7 @@ impl UiState {
             parked: None,
             lead_win,
             session_views: HashMap::new(),
+            held: HashMap::new(),
         }
     }
 
@@ -1204,8 +1211,19 @@ impl UiState {
         // window 나눔·buffer 목록·canvas 글은 세션과 상관없다 (porchr#46). 이 세션을 어느 window가 보일지는 부른 쪽(app.rs `attach`)이 정한다
         st.tab = std::mem::replace(&mut self.tab, crate::splits::Tab::new(""));
         st.tabs = std::mem::take(&mut self.tabs);
-        // session window의 보기는 모두 새로 시작한다 (대화 창처럼): lead의 보기가 지금 상태 (porchr#51)
+        // lead의 보기는 새로 시작한다 (대화 창처럼, 지금 상태). 다른 session window의 보기와 탭에 보이는 다른 세션의 상태는 그대로 (window마다 그
+        // 세션의 것: 보기에 적힌 세션이 window의 세션과 다르면 버린다, porchr#52)
         st.lead_win = st.tab.lead().unwrap_or(self.lead_win);
+        st.session_views = std::mem::take(&mut self.session_views);
+        st.held = std::mem::take(&mut self.held);
+        // 다른 window가 보이던 세션이면 든 상태(받아 둔 대화 글·답 대기·구독 seq)를 그대로 쓴다: app.rs가 다시 구독하지 않는다
+        if let Some(mut p) = st.held.remove(id) {
+            st.swap_session(&mut p);
+            st.cwd = cwd.to_string();
+            if p.requested_mode.is_some() {
+                st.requested_mode = p.requested_mode.take();
+            }
+        }
         st.canvas = std::mem::take(&mut self.canvas);
         st.transcript.status.state = state;
         st.sessions = std::mem::take(&mut self.sessions);

@@ -33,6 +33,7 @@ mod flow_state;
 mod fs_api;
 mod adopt_api;
 mod graphics;
+mod held;
 mod hyperlink;
 mod image_api;
 mod icons;
@@ -708,6 +709,8 @@ async fn run(
         if app.take_reloaded() {
             jobs = app.take_jobs();
         }
+        // 탭에 보이는 세션마다 구독 (window마다 다른 세션, porchr#52): 키·알림이 window의 buffer를 바꿨으면 그 세션을 받고 보이지 않게 된 것은 끊는다
+        app.sync_visible().await;
         app.prepare_draw();
         // 모드·포커스가 바뀌었으면 플러그인에 알린다 (porchr.on_ui). 키·알림·세션 바꾸기·$EDITOR에서 돌아오기 뒤 모두
         // 이 한 곳이다. $EDITOR가 떠 있는 동안은 루프가 여기 오지 않는다

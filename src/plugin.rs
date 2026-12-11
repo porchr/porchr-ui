@@ -138,7 +138,8 @@ struct Registry {
     maps: Vec<Mapping>,
     /// which-key 묶음 이름 (앞 키들, 이름)
     groups: Vec<(Vec<String>, String)>,
-    handlers: Vec<(String, RegistryKey)>,
+    /// `porchr.on(kind, fn, opts?)`: 종류, 함수, 다른 window가 보이는 세션의 이벤트도 받나 (`{ shown = true }`, porchr#52)
+    handlers: Vec<(String, RegistryKey, bool)>,
     /// `porchr.on_ui(kind, fn)`: UI 쪽 바뀜 (`mode`, `focus`)
     ui_handlers: Vec<(String, RegistryKey)>,
     /// 키맵이 바뀌었다 (안내 문구와 키맵 목록을 다시 만든다)
@@ -2651,15 +2652,24 @@ impl PluginHost {
         self.lua.to_value_with(v, SerializeOptions::new().serialize_none_to_null(false).serialize_unit_to_null(false))
     }
 
-    /// 코어 이벤트를 `porchr.on`으로 등록한 함수들에 넘긴다. 받은 모양 그대로 넘긴다 (모르는 종류도)
+    /// 지금 세션의 코어 이벤트를 `porchr.on`으로 등록한 함수들에 넘긴다. 받은 모양 그대로 넘긴다 (모르는 종류도)
     pub fn on_event(&mut self, ev: &RawEvent, st: &mut UiState) -> Vec<Effect> {
+        self.call_handlers(ev, st, false)
+    }
+
+    /// 다른 window가 보이는 세션의 코어 이벤트 (porchr#52): `{ shown = true }`로 등록한 함수들에만 넘긴다
+    pub fn on_held_event(&mut self, ev: &RawEvent, st: &mut UiState) -> Vec<Effect> {
+        self.call_handlers(ev, st, true)
+    }
+
+    fn call_handlers(&mut self, ev: &RawEvent, st: &mut UiState, held: bool) -> Vec<Effect> {
         let kind = ev.kind.as_str();
         let funcs: Vec<Function> = {
             let r = self.reg.borrow();
             r.handlers
                 .iter()
-                .filter(|(k, _)| k == kind || k == "*")
-                .filter_map(|(_, key)| self.lua.registry_value::<Function>(key).ok())
+                .filter(|(k, _, shown)| (k == kind || k == "*") && (*shown || !held))
+                .filter_map(|(_, key, _)| self.lua.registry_value::<Function>(key).ok())
                 .collect()
         };
         if funcs.is_empty() {
@@ -3710,8 +3720,9 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
         let reg = reg.clone();
         porchr.set(
             "on",
-            lua.create_function(move |lua, (kind, f): (String, Function)| {
-                reg.borrow_mut().handlers.push((kind, lua.create_registry_value(f)?));
+            lua.create_function(move |lua, (kind, f, opts): (String, Function, Option<Table>)| {
+                let shown = opts.map(|o| o.get::<Option<bool>>("shown")).transpose()?.flatten().unwrap_or(false);
+                reg.borrow_mut().handlers.push((kind, lua.create_registry_value(f)?, shown));
                 Ok(())
             })?,
         )?;
@@ -5357,6 +5368,19 @@ mod tests {
         st.apply_event(&ev);
         h.on_event(&ev, &mut st);
         assert!(st.notice.as_ref().is_some_and(|(m, _)| m == "보드 결정"), "{:?}", st.notice);
+    }
+
+    /// 다른 window가 보이는 세션의 이벤트 (porchr#52)는 `{ shown = true }`로 등록한 함수에만, 지금 세션 것은 모두에
+    #[test]
+    fn held_session_events_reach_only_shown_handlers() {
+        let src = "got = {}\nporchr.on('agent_message_chunk', function(ev) got[#got + 1] = 'cur ' .. ev.sessionId end)\nporchr.on('*', function(ev) got[#got + 1] = 'shown ' .. ev.sessionId end, { shown = true })";
+        let mut h = plugin_src(src).unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        let raw = |id: &str| RawEvent { seq: 1, session_id: id.into(), ts: 0, kind: "agent_message_chunk".into(), payload: json!({}) };
+        h.on_event(&raw("s"), &mut st);
+        h.on_held_event(&raw("b"), &mut st);
+        let got: Vec<String> = h.lua.globals().get::<Vec<String>>("got").unwrap();
+        assert_eq!(got, vec!["cur s", "shown s", "shown b"]);
     }
 
     /// `keys_first` 창: porchr-nvim normal에서도 창 키맵이 숫자 접두보다 먼저, 묶지 않은 키는 삼키지 않고 보통 차례로

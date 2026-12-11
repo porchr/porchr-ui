@@ -5185,7 +5185,7 @@ printf "$KO" > "$PORCHR_CONFIG"
 
 # --- 한 탭에서 같은 세션을 여러 window에 (porchr#51): 대화 window를 나누면(<C-w>v) 새 window도 그 세션 (canvas 고르기 창을 띄우지 않는다),
 #     window마다 스크롤·글자 커서가 따로, 입력창은 하나라 보낸 글은 세션을 보이는 window 모두에. 나눈 window에서 canvas를 빼도 window는
-#     남아 지금 세션을 보인다. 다른 세션으로 가면 세션을 보이는 window가 모두 그 세션으로. 목록에서 뺀 세션도 Space bb가 다시 연다 ---
+#     남아 지금 세션을 보인다. 다른 세션으로 가면 지금 window만 그 세션으로 (porchr#52). 목록에서 뺀 세션도 Space bb가 다시 연다 ---
 export PORCHR_SOCKET="$TMP/core-same.sock" PORCHR_STATE_DIR="$TMP/state-same"; answered
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
@@ -5231,18 +5231,93 @@ wait_seen "보낸 글의 답" 3 || fail "나눈 window에서 빼도 window는 �
 pass "같은 세션 window: 입력창의 글은 두 window에, 나눈 window에서 빼도 window가 남는다"
 keys Space; text " "; wait_for "세션 고르기\|세션 바꾸기" || fail "Space Space 세션 고르기 창 (같은 세션 window)"
 text "둘째"; sleep 0.3; keys Enter
-wait_seen "둘째 세션의 답" 3 || fail "다른 세션으로 가면 세션을 보이는 window가 모두 그 세션"
+wait_seen "둘째 세션의 답" 1 || fail "다른 세션으로 가면 지금 window가 그 세션"
 wait_session "$SB" || fail "머리줄이 둘째 세션"
-[ "$(seen_n "보낸 글의 답")" = 0 ] || fail "앞 세션은 어느 window에도 남지 않는다"
+[ "$(seen_n "둘째 세션의 답")" = 1 ] || fail "지금 window만 그 세션 (window마다 buffer, porchr#52)"
+[ "$(seen_n "보낸 글의 답")" = 2 ] || fail "다른 window는 앞 세션 그대로"
 keys Space; text "bd"; sleep 0.4
-wait_seen "보낸 글의 답" 3 || fail "Space bd: 지금 세션을 빼면 모든 window가 앞 세션"
+wait_seen "보낸 글의 답" 3 || fail "Space bd: 지금 세션을 빼면 그 window는 바로 전 buffer(앞 세션)"
 wait_session "$SA" || fail "머리줄이 앞 세션"
 keys Space; text "bb"
-wait_seen "둘째 세션의 답" 3 || fail "Space bb: 목록에서 뺀 세션도 바로 전 buffer로 다시 연다"
+wait_seen "둘째 세션의 답" 1 || fail "Space bb: 목록에서 뺀 세션도 바로 전 buffer로 다시 연다"
 wait_session "$SB" || fail "Space bb: 다시 연 세션에 붙는다"
+[ "$(seen_n "보낸 글의 답")" = 2 ] || fail "Space bb: 그 window만"
 TOP="$(screen | sed -n 1p)"; grep -qF "$(label_of "$SB" | cut -c1-6)" <<<"$TOP" || fail "다시 연 세션은 목록에 다시 든다: $TOP"
-pass "같은 세션 window: 다른 세션으로 가면 모든 window가, Space bb는 목록에서 뺀 세션도 다시 연다"
+pass "같은 세션 window: 다른 세션으로 가면 지금 window만, Space bb는 목록에서 뺀 세션도 다시 연다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (같은 세션 window)"
+unset PORCHR_FAKE_SCRIPT_DIR
+"$BIN" stop > /dev/null
+
+# --- window마다 buffer 따로 (porchr#52): 나눈 window에서 다른 세션으로 가면(Space Space) 그 window만, 머리줄·입력창은 지금 window(마지막
+#     포커스)의 세션. 포커스가 없는 window의 세션도 실시간 (밖에서 보낸 글의 답이 흘러 들어온다), 포커스를 옮기면 쓰던 글도 그 세션의 것,
+#     H L은 그 window만, 다른 세션을 보이는 window를 닫으면 남은 window의 세션으로 ---
+export PORCHR_SOCKET="$TMP/core-own.sock" PORCHR_STATE_DIR="$TMP/state-own"; answered
+printf "$KO" > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+export PORCHR_FAKE_SCRIPT_DIR="$TMP/own-script"; mkdir -p "$PORCHR_FAKE_SCRIPT_DIR"
+OA="$TMP/own-a"; OB="$TMP/own-b"; mkdir -p "$OA" "$OB"
+printf '%s' '{"reply":"에이 첫 답"}' > "$PORCHR_FAKE_SCRIPT_DIR/own-a.0.json"
+printf '%s' '{"reply":"에이 둘째 답"}' > "$PORCHR_FAKE_SCRIPT_DIR/own-a.1.json"
+printf '%s' '{"reply":"비비 첫 답"}' > "$PORCHR_FAKE_SCRIPT_DIR/own-b.0.json"
+printf '%s' '{"reply":"비비 밖에서 온 답"}' > "$PORCHR_FAKE_SCRIPT_DIR/own-b.1.json"
+printf '%s' '{"reply":"비비 입력창 답"}' > "$PORCHR_FAKE_SCRIPT_DIR/own-b.2.json"
+# 화면 줄들에 그 글이 몇 번 보이나 (window마다 한 번, 앞 장면과 같다: 이 장면만 돌려도 되게)
+seen_n() { screen | grep -o -- "$1" | wc -l | tr -d ' '; }
+wait_seen() { for _ in $(seq 1 100); do [ "$(seen_n "$1")" -ge "$2" ] && return 0; sleep 0.1; done; return 1; }
+SA="$("$BIN" new --cwd "$OA")"
+"$BIN" prompt "$SA" "에이 세션 글" --wait > /dev/null
+SB="$("$BIN" new --cwd "$OB")"
+"$BIN" prompt "$SB" "비비 세션 글" --wait > /dev/null
+ui "$SA" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (window마다 buffer)"
+wait_for "에이 첫 답" || fail "첫 세션의 대화"
+keys C-k; sleep 0.2
+keys C-w; text "v"; sleep 0.4
+wait_seen "에이 첫 답" 2 || fail "<C-w>v: 새 window도 그 세션"
+keys Space; text " "; wait_for "세션 고르기\|세션 바꾸기" || fail "Space Space 세션 고르기 창 (window마다 buffer)"
+text "비비"; sleep 0.3; keys Enter
+wait_for "비비 첫 답" || fail "세션 고르기: 지금 window(오른쪽)가 그 세션"
+wait_session "$SB" || fail "머리줄은 지금 window의 세션"
+at "비비 첫 답"; [ "$MX" -gt 50 ] || fail "다른 세션은 지금 window(오른쪽, 칸 $MX)에"
+at "에이 첫 답"; [ "$MX" -lt 50 ] || fail "왼쪽 window는 앞 세션 그대로 (칸 $MX)"
+[ "$(seen_n "에이 첫 답")" = 1 ] || fail "앞 세션은 왼쪽 window에만"
+pass "window마다 buffer: 나눈 window에서 다른 세션으로 가면 그 window만, 머리줄은 그 세션"
+keys C-k; sleep 0.2; on_header "$SB" || fail "입력창에서 위로 가면 지금 window(오른쪽)"
+keys C-h; wait_session "$SA" || fail "<C-h>: 포커스가 앞 세션의 window로 가면 머리줄이 그 세션"
+has "비비 첫 답" || fail "다른 window는 그 세션 그대로"
+"$BIN" prompt "$SB" "밖에서 보낸 글" --wait > /dev/null
+wait_for "비비 밖에서 온 답" || fail "포커스가 없는 window의 세션도 실시간"
+at "비비 밖에서 온 답"; [ "$MX" -gt 50 ] || fail "밖에서 온 답은 오른쪽 window에 (칸 $MX)"
+on_header "$SA" || fail "포커스가 없는 window의 글로 지금 세션이 바뀌지 않는다"
+pass "window마다 buffer: 포커스로 지금 세션이 바뀌고, 포커스가 없는 window도 실시간"
+keys C-j; sleep 0.2; keys i; text "에이에게 보낸 글"; keys Enter
+wait_for "에이 둘째 답" || fail "입력창은 지금 window(왼쪽)의 세션으로"
+at "에이 둘째 답"; [ "$MX" -lt 50 ] || fail "보낸 글의 답은 왼쪽 window에 (칸 $MX)"
+[ "$(seen_n "❯ 에이에게 보낸 글")" = 1 ] || fail "보낸 글은 그 세션의 window에만"
+keys i; text "에이 쓰던 글"; wait_for "에이 쓰던 글" || fail "입력창에 쓰던 글"
+keys Escape; sleep 0.2
+keys C-k; sleep 0.2; keys C-l; wait_session "$SB" || fail "<C-l>: 오른쪽 window로 가면 머리줄이 그 세션"
+has "에이 쓰던 글" && fail "쓰던 글은 세션마다: 다른 세션의 window로 가면 그 세션의 쓰던 글 (빈 입력창)"
+keys C-h; wait_session "$SA" || fail "<C-h>: 다시 앞 세션"
+wait_for "에이 쓰던 글" || fail "앞 세션으로 돌아오면 그 세션의 쓰던 글"
+keys C-l; wait_session "$SB" || fail "<C-l>: 다시 오른쪽"
+keys C-j; sleep 0.2; keys i; text "비비에게 보낸 글"; keys Enter
+wait_for "비비 입력창 답" || fail "입력창은 지금 window(오른쪽)의 세션으로"
+at "비비 입력창 답"; [ "$MX" -gt 50 ] || fail "그 답은 오른쪽 window에 (칸 $MX)"
+pass "window마다 buffer: 입력창은 지금 window의 세션으로, 쓰던 글은 세션마다"
+keys Escape; keys C-k; sleep 0.2
+on_header "$SB" || fail "입력창에서 위로 가면 지금 window(오른쪽)"
+text "L"; wait_seen "에이 첫 답" 2 || fail "L: 그 window만 다음 buffer (두 window가 앞 세션)"
+wait_session "$SA" || fail "L: 지금 window의 세션이 머리줄에"
+has "비비 첫 답" && fail "L: 둘째 세션은 어느 window에도 보이지 않는다"
+text "H"; wait_for "비비 첫 답" || fail "H: 그 window만 앞 buffer"
+wait_session "$SB" || fail "H: 머리줄이 둘째 세션"
+[ "$(seen_n "에이 첫 답")" = 1 ] || fail "H: 왼쪽 window는 그대로"
+keys C-w; text "c"; sleep 0.4
+wait_session "$SA" || fail "<C-w>c: 다른 세션의 window를 닫으면 남은 window의 세션"
+has "비비 첫 답" && fail "<C-w>c: 닫은 window의 세션은 보이지 않는다"
+pass "window마다 buffer: H L은 그 window만, 닫으면 남은 window의 세션"
+keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (window마다 buffer)"
 unset PORCHR_FAKE_SCRIPT_DIR
 "$BIN" stop > /dev/null
 

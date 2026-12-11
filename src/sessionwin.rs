@@ -1,17 +1,21 @@
-//! 한 탭에서 같은 세션을 여러 window에 (porchr#51).
+//! session window마다의 보기 (porchr#51·#52).
 //!
-//! - 한 탭의 session window는 모두 그 탭의 지금 세션을 보인다 (입력창이 하나라서). 대화 글(블록·접기·그림)은 하나이고, window마다
-//!   따로인 것은 **보기**다: 스크롤(창 저장소의 맨 위 줄), 본문 버퍼(글자 커서·고르기), 고른 블록, 맨 아래 따라가기, 그림 상자 자리
+//! - window마다 buffer가 따로다: 한 탭의 session window는 서로 다른 세션을 보일 수도 있고(porchr#52) 같은 세션을 여럿이 보일 수도 있다
+//!   (porchr#51). 세션의 대화 글(블록·접기·그림)은 세션마다 하나이고(다른 세션의 것은 held.rs), window마다 따로인 것은 **보기**다:
+//!   스크롤(창 저장소의 맨 위 줄), 본문 버퍼(글자 커서·고르기), 고른 블록, 맨 아래 따라가기, 그림 상자 자리. 보기에는 그 세션이 적혀 있어
+//!   window가 다른 세션을 보이게 되면 그 window의 보기만 새로 시작한다
 //! - 그린 Markdown(`md_cache`)도 window마다다: 폭이 다른 두 window가 같은 캐시를 쓰면 그릴 때마다 모든 블록을 다시 그린다
 //! - session window 가운데 **lead**(마지막으로 포커스가 있던 것, splits.rs `Tab::lead`)의 이름이 `transcript`다. 엔진 곳곳이 대화 창을
 //!   `transcript` 하나로 다루므로 lead의 보기는 `UiState`의 칸들(`body`·`selected`·`body_follow` …)이 지금 상태로 갖고, 다른 session window
 //!   (`transcript.<번호>`)의 보기는 여기 window 번호마다 둔다 (`UiState::session_views`)
-//! - 포커스가 다른 session window로 가면 lead가 바뀌고 보기를 맞바꾼다 (`sync_lead`). 그리기·바퀴는 그 window의 보기를 잠깐 지금 상태로
-//!   바꿔 끼워 대화 창 길 그대로 한다 (`with_session_view`)
-//! - 세션을 바꾸면(`UiState::for_session`) 지금 상태처럼 모든 session window의 보기도 새로 시작한다
+//! - 포커스가 다른 session window로 가면 lead가 바뀌고 보기를 맞바꾼다 (`sync_lead`). 그 window가 다른 세션을 보이면 지금 세션도 바꿔
+//!   끼운다 (held.rs `swap_current`). 그리기·바퀴는 그 window의 보기를 잠깐 지금 상태로 바꿔 끼워 대화 창 길 그대로 한다
+//!   (`with_session_view`, 다른 세션이면 그 세션의 몫도: held.rs `with_session`)
+//! - 지금 window(lead)에 다른 세션을 붙이면(`UiState::for_session`) lead의 보기만 새로 시작한다
 
 use crate::body::Body;
 use crate::keymap::WinName;
+use std::collections::HashMap;
 use crate::splits::session_name;
 use crate::state::UiState;
 use crate::wins::Win;
@@ -19,6 +23,8 @@ use crate::wins::Win;
 /// session window 하나의 보기 (lead가 아닌 window의 것)
 #[derive(Debug, Clone)]
 pub struct SessionView {
+    /// 이 보기가 보이는 세션 (window가 다른 세션을 보이게 되면 버린다)
+    session: String,
     body: Body,
     selected: usize,
     follow: bool,
@@ -28,10 +34,14 @@ pub struct SessionView {
     md_cache: std::collections::HashMap<usize, (usize, usize, Vec<crate::wrap::ScreenRow>)>,
 }
 
-impl Default for SessionView {
+impl SessionView {
     /// 새 세션의 대화 창과 같다: 맨 아래를 따라간다
-    fn default() -> Self {
-        SessionView { body: Body::default(), selected: 0, follow: true, wheel_free: false, block_pinned: false, flow_boxes: vec![], md_cache: Default::default() }
+    fn new(session: &str) -> Self {
+        SessionView { session: session.to_string(), body: Body::default(), selected: 0, follow: true, wheel_free: false, block_pinned: false, flow_boxes: vec![], md_cache: Default::default() }
+    }
+
+    pub fn session(&self) -> &str {
+        &self.session
     }
 }
 
@@ -40,6 +50,7 @@ impl UiState {
     fn take_live(&mut self) -> (SessionView, Win) {
         let was = self.use_body(WinName::TRANSCRIPT);
         let v = SessionView {
+            session: self.session_id.clone(),
             body: std::mem::take(&mut self.body),
             selected: self.selected,
             follow: self.body_follow,
@@ -52,12 +63,12 @@ impl UiState {
         (v, self.wins.take(WinName::TRANSCRIPT).unwrap_or_default())
     }
 
-    /// 보기를 lead의 지금 상태로
-    fn put_live(&mut self, v: SessionView, w: Win) {
+    /// 보기를 lead의 지금 상태로. 고른 블록은 지금 대화 글에 맞춘다 (그 사이 블록이 빠졌어도 넘지 않게, 되감기는 `views_cut`이 맞춘다):
+    /// 지금 상태 자리에 그 보기의 세션 몫이 있을 때만 (`clamp`)
+    fn put_live(&mut self, v: SessionView, w: Win, clamp: bool) {
         let was = self.use_body(WinName::TRANSCRIPT);
         self.body = v.body;
-        // 그 사이 블록이 빠졌어도 (되감기는 `views_cut`이 맞춘다) 넘지 않게
-        self.selected = v.selected.min(self.transcript.items.len().saturating_sub(1));
+        self.selected = if clamp { v.selected.min(self.transcript.items.len().saturating_sub(1)) } else { v.selected };
         self.body_follow = v.follow;
         self.wheel_free = v.wheel_free;
         self.block_pinned = v.block_pinned;
@@ -68,7 +79,8 @@ impl UiState {
     }
 
     /// 탭의 lead가 바뀌었으면 보기를 맞바꾼다: 옛 lead의 보기는 그 window 번호로 두고(아직 대화 자리 window면), 새 lead의 보기를 지금
-    /// 상태로. 새 lead에 둔 보기가 없으면 옛 lead의 것을 이어받는다 (나눈 window처럼 같은 자리에서 시작한다, 옛 lead가 없어졌으면 그대로 넘긴다).
+    /// 상태로. 새 lead에 둔 보기가 없으면 같은 세션이면 옛 lead의 것을 이어받고 (나눈 window처럼 같은 자리에서 시작한다, 옛 lead가 없어졌으면
+    /// 그대로 넘긴다), 다른 세션이면 맨 아래부터. 새 lead가 다른 세션을 보이면 지금 세션도 그 세션으로 바꿔 끼운다 (porchr#52).
     /// 포커스를 옮기는 곳·키·마우스·그리기 앞에 부른다
     pub fn sync_lead(&mut self) {
         let Some(lead) = self.tab.lead() else { return };
@@ -76,17 +88,28 @@ impl UiState {
         if lead == old {
             return;
         }
+        let lead_session = self.tab.session_of(lead).unwrap_or_default().to_string();
         let old_alive = self.tabs.all(&self.tab).any(|t| t.win(old).is_some_and(|w| w.buf.convo()));
         let (live, live_win) = self.take_live();
-        let (next, next_win) = match self.session_views.remove(&lead) {
-            Some(v) => (v, self.wins.take(session_name(lead)).unwrap_or(live_win)),
-            None => (live.clone(), live_win),
+        let saved_win = self.wins.take(session_name(lead));
+        let (next, next_win) = match self.session_views.remove(&lead).filter(|v| v.session == lead_session) {
+            Some(v) => (v, saved_win.unwrap_or(live_win)),
+            None if live.session == lead_session => (live.clone(), live_win),
+            None => {
+                let mut w = saved_win.unwrap_or(live_win);
+                w.view.top = 0;
+                (SessionView::new(&lead_session), w)
+            }
         };
         if old_alive {
             self.session_views.insert(old, live);
             self.wins.put(session_name(old), live_win);
         }
-        self.put_live(next, next_win);
+        // 다른 세션을 보이는 window: 그 세션의 몫을 바꿔 끼운 뒤에 그 window의 보기를 (고른 블록은 그 세션의 글에 맞춘다)
+        if !lead_session.is_empty() && lead_session != self.session_id {
+            self.swap_current(&lead_session);
+        }
+        self.put_live(next, next_win, true);
         self.lead_win = lead;
         // 이름이 바뀐 두 window: 지난 그림의 자리 목록·포커스 기록도 (마우스가 지난 그림으로 window를 찾는다)
         let (to_lead, to_old) = (session_name(lead), session_name(old));
@@ -106,23 +129,26 @@ impl UiState {
 
     /// session window `id`(lead가 아닌 것)의 보기로 `f`를 한다: 그 window의 보기를 잠깐 lead 자리에 바꿔 끼운다 (그리기·바퀴). `f` 안에서
     /// 이름 `transcript`의 창 저장소 자리·보이는 곳은 그 window의 것이다
+    /// `f` 안의 지금 상태 세션 몫은 그 window의 세션이어야 한다 (다른 세션을 보이는 window는 held.rs `with_session` 안에서 부른다)
     pub fn with_session_view<R>(&mut self, id: u32, f: impl FnOnce(&mut UiState) -> R) -> R {
         let (live, live_win) = self.take_live();
-        let v = self.session_views.remove(&id).unwrap_or_default();
+        let session = self.session_id.clone();
+        let v = self.session_views.remove(&id).filter(|v| v.session == session).unwrap_or_else(|| SessionView::new(&session));
         let w = self.wins.take(session_name(id)).unwrap_or(live_win);
-        self.put_live(v, w);
+        self.put_live(v, w, true);
         let r = f(self);
         let (v, w) = self.take_live();
         self.session_views.insert(id, v);
         self.wins.put(session_name(id), w);
-        self.put_live(live, live_win);
+        // lead의 보기는 제 세션의 것이라 지금 상태 자리의 글에 맞추지 않는다
+        self.put_live(live, live_win, false);
         r
     }
 
-    /// 대화 자리 window가 아니게 된 window의 보기를 버린다 (닫힘, canvas를 보임, 닫은 탭)
+    /// 대화 자리 window가 아니게 된 window의 보기를 버린다 (닫힘, canvas를 보임, 닫은 탭), 다른 세션을 보이게 된 window의 보기도 (porchr#52)
     pub fn forget_views(&mut self) {
-        let alive: Vec<u32> = self.tabs.all(&self.tab).flat_map(|t| t.convo_wins()).collect();
-        self.session_views.retain(|id, _| alive.contains(id));
+        let alive: HashMap<u32, String> = self.tabs.all(&self.tab).flat_map(|t| t.convo_wins().into_iter().map(move |id| (id, t.session_of(id).unwrap_or_default().to_string()))).collect();
+        self.session_views.retain(|id, v| alive.get(id) == Some(&v.session));
     }
 
     /// 그린 Markdown을 모든 session window에서 버린다 (테마·이름표가 바뀌었다)
@@ -131,7 +157,7 @@ impl UiState {
         self.session_views.values_mut().for_each(|v| v.md_cache.clear());
     }
 
-    /// 되감기로 대화 창 블록이 빠졌다 (`gone`: 옛 번호, 오름차순): lead가 아닌 session window의 보기도 남은 블록의 새 번호로 (rewind.rs
+    /// 되감기로 대화 창 블록이 빠졌다 (`gone`: 옛 번호, 오름차순): 이 세션을 보이는 lead가 아닌 session window의 보기도 남은 블록의 새 번호로 (rewind.rs
     /// `blocks_cut`과 같다)
     pub fn views_cut(&mut self, gone: &[usize]) {
         let Some(&first) = gone.first() else { return };
@@ -140,7 +166,8 @@ impl UiState {
             Err(k) => Some(i - k),
         };
         let n = self.transcript.items.len();
-        for v in self.session_views.values_mut() {
+        let session = self.session_id.clone();
+        for v in self.session_views.values_mut().filter(|v| v.session == session) {
             v.selected = moved(v.selected).or_else(|| (0..v.selected).rev().find_map(moved)).unwrap_or(0).min(n.saturating_sub(1));
             v.md_cache.retain(|i, _| *i < first);
             v.body.items_cut(gone);
@@ -477,20 +504,25 @@ mod tests {
         assert!(s.session_views.is_empty(), "닫은 window의 보기는 버린다");
         let scr = screen(&mut s, 80, 20);
         assert!(scr.contains("답 40"), "{scr}");
-        // 다른 세션으로 바꾸면 모든 session window의 보기는 새로 시작한다
+        // 지금 window에 다른 세션을 붙이면 그 window의 보기만 새로 시작하고, 다른 window는 앞 세션을 그 보기 그대로 (porchr#52)
         s.handle(Action::WindowVsplit);
         screen(&mut s, 80, 20);
         let info = crate::sessions::tests::info("s2", porchr_proto::SessionState::Idle, 1, 1);
         s.tab.show_session("s2");
         let mut t = s.for_session(&info);
-        assert!(t.session_views.is_empty());
+        // app.rs가 하는 일: 앞 세션은 다른 window가 보여 그 상태를 든다
+        t.held.insert("s1".into(), Box::new(s));
+        assert_eq!(t.session_views.keys().copied().collect::<Vec<_>>(), vec![1], "앞 세션을 보이는 window의 보기는 그대로");
         assert_eq!(t.lead_win, 3, "나눈 새 window (window 번호는 다시 쓰지 않는다)");
         let scr = screen(&mut t, 80, 20);
-        assert!(!scr.contains("답 40"), "새 세션의 대화 (빈 대화)\n{scr}");
-        // porchr.tabs(): window 이름과 종류
+        let (l, r) = halves(&scr);
+        assert!(l.contains("답 40") && !r.contains("답 40"), "왼쪽은 앞 세션, 오른쪽은 새 세션의 대화 (빈 대화)\n{scr}");
+        // porchr.tabs(): window 이름과 종류·세션
         let tabs = crate::bufwin::tabs_json(&t);
-        let names: Vec<&str> = tabs[0]["windows"].as_array().unwrap().iter().map(|w| w["name"].as_str().unwrap()).collect();
+        let wins = tabs[0]["windows"].as_array().unwrap();
+        let names: Vec<&str> = wins.iter().map(|w| w["name"].as_str().unwrap()).collect();
         assert_eq!(names, vec!["transcript.1", "transcript"]);
-        assert!(tabs[0]["windows"].as_array().unwrap().iter().all(|w| w["kind"] == "session"));
+        assert!(wins.iter().all(|w| w["kind"] == "session"));
+        assert_eq!((wins[0]["session"].as_str(), wins[1]["session"].as_str()), (Some("s1"), Some("s2")));
     }
 }

@@ -133,6 +133,10 @@ pub struct App {
     reloaded: bool,
     /// Cmd+V 붙여넣기 이벤트 (OSC 5522): 모드와 진행 중인 읽기 (main.rs가 켤 때 환경을 보고 채운다)
     pub paste_events: crate::pasteevent::PasteEvents,
+    /// 코어에 구독한 세션: 지금 세션과 탭에 보이는 다른 세션 (porchr#52, [`App::sync_visible`]). 켤 때의 세션은 main.rs가 구독했다
+    subscribed: std::collections::HashSet<String>,
+    /// 맥락 보드를 읽은 세션 (지금 세션이 바뀌면 다시 읽는다: 포커스로 바꿔 끼운 세션도)
+    board_of: String,
 }
 
 /// 붙여넣기 이벤트 메시지를 다룬 결과 (main 고리가 쓴다)
@@ -204,6 +208,8 @@ impl App {
             keymap_answer: None,
             reloaded: false,
             paste_events: crate::pasteevent::PasteEvents::new(None),
+            subscribed: info.map(|i| i.session_id.clone()).into_iter().collect(),
+            board_of: String::new(),
         }
     }
 
@@ -893,10 +899,33 @@ impl App {
         let compat = Self::hello(&client).await;
         let after = self.state.transcript.last_seq;
         // welcome 상태면 받을 세션이 없다
+        self.subscribed.clear();
+        // 받은 것이 없는 세션(끊긴 동안 포커스로 바꿔 끼웠거나 그린 세션, porchr#52)은 처음부터 받는 것이라 지난 이벤트로 친다: 지난
+        // `/clear`·흐름 넘기기를 따라가거나 지난 턴 끝을 알리지 않게
         if !self.state.welcome() {
-            client
-                .call(method::EVENTS_SUBSCRIBE, SubscribeParams { session_id: self.state.session_id.clone(), after_seq: Some(after) })
+            let sub: SubscribeResult = client
+                .call_as(method::EVENTS_SUBSCRIBE, SubscribeParams { session_id: self.state.session_id.clone(), after_seq: Some(after) })
                 .await?;
+            if after == 0 {
+                self.state.replay_seq = sub.last_seq;
+            }
+            self.subscribed.insert(self.state.session_id.clone());
+        }
+        // 다른 window가 보이는 세션도 마지막으로 받은 것 다음부터 (porchr#52). 받지 못하면 그 상태를 버려 `sync_visible`이 처음부터 다시 받는다
+        let held: Vec<(String, u64)> = self.state.held.iter().map(|(id, h)| (id.clone(), h.transcript.last_seq)).collect();
+        for (id, after) in held {
+            let r = client.call_as::<_, SubscribeResult>(method::EVENTS_SUBSCRIBE, SubscribeParams { session_id: id.clone(), after_seq: Some(after) }).await;
+            match r {
+                Ok(sub) => {
+                    if let Some(h) = self.state.held.get_mut(&id).filter(|_| after == 0) {
+                        h.replay_seq = sub.last_seq;
+                    }
+                    self.subscribed.insert(id);
+                }
+                Err(_) => {
+                    self.state.held.remove(&id);
+                }
+            }
         }
         // 끊긴 동안 바뀐 세션 목록 (그동안 생긴 답 대기는 알리지 않는다)
         if let Ok(list) = Self::session_list(&client).await {
@@ -935,6 +964,7 @@ impl App {
     /// 지금 세션의 맥락 보드를 읽는다 (붙을 때, 세션을 바꿀 때, 다시 붙을 때). 옛 코어는 `board.get`을 모른다
     pub async fn load_board(&mut self) {
         let sid = self.state.session_id.clone();
+        self.board_of = sid.clone();
         // welcome 상태: 보드가 없다
         if sid.is_empty() {
             self.state.board = None;
@@ -1077,6 +1107,9 @@ impl App {
             if let Ok(p) = serde_json::from_value::<porchr_proto::rpc::TurnProgress>(n.params) {
                 if p.session_id == self.state.session_id {
                     self.state.transcript.status.set_turn_chars(p.turn_chars);
+                } else if let Some(h) = self.state.held.get_mut(&p.session_id) {
+                    // 다른 window가 보이는 세션 (porchr#52)
+                    h.transcript.status.set_turn_chars(p.turn_chars);
                 }
             }
             return vec![];
@@ -1143,25 +1176,31 @@ impl App {
         }
         let Ok(ev) = serde_json::from_value::<RawEvent>(n.params) else { return vec![] };
         if ev.session_id != self.state.session_id {
-            return vec![];
+            // 다른 window가 보이는 세션 (porchr#52): 그 세션의 상태에 넣는다 (포커스가 없는 window도 실시간). `porchr.on`은 `{ shown = true }`로
+            // 등록한 함수에만 (그 밖의 함수는 전처럼 지금 세션 것만)
+            if !self.state.apply_held(&ev) {
+                return vec![];
+            }
+            let replay = self.state.held.get(&ev.session_id).map_or(u64::MAX, |h| h.replay_seq);
+            let mut effects = match self.plugin.as_mut() {
+                Some(p) => p.on_held_event(&ev, &mut self.state),
+                None => vec![],
+            };
+            effects.extend(follow_effects(&ev, replay));
+            return effects;
         }
         if !self.state.apply_event(&ev) {
             return vec![];
         }
         // 보던 세션에서 `/clear`로 새 세션이 열렸다: 그리로 옮겨 간다. 지난 이벤트를 다시 받는 동안은 옮기지 않는다
         // (그 세션을 나중에 열면 끝의 이어짐 줄에서 Enter로 간다)
-        let follow = (ev.seq > self.state.replay_seq && ev.kind == "session_cleared")
-            .then(|| ev.payload.get("clearedTo").and_then(|v| v.as_str()).map(String::from))
-            .flatten()
-            .map(Effect::FollowCleared);
-        let follow_flow = flow_follow_target(&ev, self.state.replay_seq).map(|h| Effect::FollowFlow(Box::new(h)));
+        let follow = follow_effects(&ev, self.state.replay_seq);
         // 턴 끝 데스크톱 알림은 화면 플러그인이 낸다 (porchr-code notify가 이 이벤트를 받아 porchr.desktop_notify)
         let mut effects = match self.plugin.as_mut() {
             Some(p) => p.on_event(&ev, &mut self.state),
             None => vec![],
         };
         effects.extend(follow);
-        effects.extend(follow_flow);
         effects
     }
 
@@ -1313,8 +1352,7 @@ impl App {
             }
             // 세션을 떠나 welcome으로 (목록의 마지막 세션을 뺐다·마지막 window를 닫았다): 탭은 이미 바뀌었고 코어는 구독 끊기만이라 끊겨 있어도 한다
             Effect::AttachSession { id, focus } if id.is_empty() => {
-                let old = self.state.session_id.clone();
-                if let Err(e) = self.leave_to_welcome(old, Attach::Keep(focus)).await {
+                if let Err(e) = self.leave_to_welcome(Attach::Keep(focus)).await {
                     self.state.error(t!("app.switch_failed", error = format!("{e:#}")));
                 }
                 return Flow::Continue;
@@ -1562,7 +1600,17 @@ impl App {
                     Err(e) => self.state.error(t!("app.section_remove_failed", error = format!("{e:#}"))),
                 }
             }
-            Effect::FollowCleared(to) => {
+            // 다른 window가 보이던 세션이 이어졌다 (porchr#52): 그 세션을 보이던 window가 모두 새 세션으로, 지금 세션은 그대로
+            Effect::FollowCleared { from, to } if from != self.state.session_id => {
+                self.follow_held(&from, &to);
+                self.state.notify(t!("app.followed_clear", new = short_id(&to), old = short_id(&from), hint = ""));
+            }
+            Effect::FollowFlow(h) if h.from.session_id != self.state.session_id => {
+                let (from, to) = (h.from.session_id.clone(), h.to.session_id.clone());
+                self.follow_held(&from, &to);
+                self.state.notify(t!("app.followed_flow", index = h.to.index, name = h.to.name, new = short_id(&to), old = short_id(&from), hint = ""));
+            }
+            Effect::FollowCleared { to, .. } => {
                 let old = self.state.session_id.clone();
                 match self.follow_cleared(&to).await {
                     Ok(()) => {
@@ -1856,6 +1904,16 @@ impl App {
         result
     }
 
+    /// 다른 window가 보이던 세션 `from`이 새 세션 `to`로 이어졌다 (`/clear`·흐름 넘기기, porchr#52): 이 탭에서 `from`을 보이던 window가 모두
+    /// `to`로 (`porchr.opt.buffer_follow`대로). 지금 세션은 그대로, `to`의 구독은 [`App::sync_visible`]이
+    fn follow_held(&mut self, from: &str, to: &str) {
+        if self.state.buffer_follow_append {
+            self.state.tab.append_session(from, to);
+        } else {
+            self.state.tab.replace_session(from, to);
+        }
+    }
+
     /// `/clear`로 열린 새 세션으로 옮겨 간다. 입력창의 쓰던 글은 같이 간다 (보낸 `/clear` 뒤에 이어 쓰던 글이다)
     async fn follow_cleared(&mut self, to: &str) -> Result<()> {
         let input = std::mem::take(&mut self.state.input);
@@ -1897,7 +1955,22 @@ impl App {
     async fn attach_as(&mut self, id: &str, how: Attach) -> Result<()> {
         let old = self.state.session_id.clone();
         if id.is_empty() {
-            return self.leave_to_welcome(old, how).await;
+            return self.leave_to_welcome(how).await;
+        }
+        // 포커스가 그 세션의 window로 가며 이미 바꿔 끼웠다 (sessionwin.rs `sync_lead`, porchr#52): 다시 붙지 않고 탭·포커스만
+        if id == old && self.subscribed.contains(id) {
+            match how {
+                Attach::Show => {
+                    self.state.tab.show_session(id);
+                }
+                Attach::Keep(Some(f)) => {
+                    let f = self.state.usable(f);
+                    self.state.set_focus(f);
+                }
+                Attach::Keep(None) | Attach::Replace(_) | Attach::Follow(_) => {}
+            }
+            self.sync_visible().await;
+            return Ok(());
         }
         // canvas window에 포커스가 있었나: 다른 곳에서 세션을 바꾸면 포커스는 그 세션을 보이는 window로 (0.1.0 제한: 다른 window가 보이던
         // 세션이 바뀌고 포커스가 그리 간다). 대화 창·입력창·트리에서 바꾸면 전처럼 (새 세션 상태의 기본: 입력창)
@@ -1906,16 +1979,15 @@ impl App {
         // 온다): 그때는 전처럼 입력창으로
         let char_cursor = self.state.vi_normal;
         let info = Self::session_info(&self.client, id).await?;
-        if !old.is_empty() {
-            let _ = self.client.call(method::EVENTS_UNSUBSCRIBE, SessionRef { session_id: old }).await;
-        }
         // INSERT였으면 나가는 입력창의 INSERT를 마무리한다 (들어오는 입력창은 start가 다시 연다)
         if let Some(p) = self.plugin.as_mut() {
             p.before_switch(&mut self.state);
         }
+        // 다른 window가 보이던 세션이면 든 상태(받아 둔 대화 글)를 그대로 쓴다: 다시 구독하지 않는다 (porchr#52)
+        let held = self.state.held.contains_key(id) && self.subscribed.contains(id);
         let mut state = self.state.for_session(&info);
         state.sessions.update(info.clone());
-        self.state = state;
+        let old_state = std::mem::replace(&mut self.state, state);
         let focus = match how {
             Attach::Show => {
                 self.state.tab.show_session(id);
@@ -1938,6 +2010,10 @@ impl App {
             }
             Attach::Keep(f) => crate::sessionwin::attach_focus(f, char_cursor),
         };
+        // 앞 세션을 이 탭의 다른 window가 아직 보이면 그 상태를 든다: 구독도 그대로 (porchr#52). 보이지 않으면 `sync_visible`이 구독을 끊는다
+        if !old.is_empty() && old != id && self.state.tab.sessions_shown().contains(&old) {
+            self.state.held.insert(old, old_state.into_held());
+        }
         if let Some(f) = focus {
             let f = self.state.usable(f);
             self.state.set_focus(f);
@@ -1948,11 +2024,74 @@ impl App {
                 let _ = self.bg_tx.send(Background::Effects(effects));
             }
         }
-        let sub = Self::subscribe(&self.client, id).await?;
-        self.state.replay_seq = sub.last_seq;
-        self.state.check_pending_hit(sub.last_seq);
+        if held {
+            // 받아 둔 이벤트까지: 세션 찾기에서 고른 곳은 구독한 때의 마지막 seq까지 기다린다 (처음 받는 중일 수 있다)
+            let last = self.state.transcript.last_seq.max(self.state.replay_seq);
+            self.state.check_pending_hit(last);
+        } else {
+            let sub = self.subscribe_as(id).await?;
+            self.state.replay_seq = sub.last_seq;
+            self.state.check_pending_hit(sub.last_seq);
+        }
+        self.sync_visible().await;
         self.load_board().await;
         Ok(())
+    }
+
+    /// 세션을 구독한다 (처음부터 다시 받는다)
+    async fn subscribe_as(&mut self, id: &str) -> Result<SubscribeResult> {
+        let sub = Self::subscribe(&self.client, id).await?;
+        self.subscribed.insert(id.to_string());
+        Ok(sub)
+    }
+
+    /// 탭에 보이는 세션마다 구독을 둔다 (porchr#52): 지금 세션과, 다른 window가 보이는 세션 (그 상태는 `UiState::held`: 포커스가 없는 window도
+    /// 글이 바로 흘러 들어오고 포커스를 옮길 때 다시 받지 않는다). 보이지 않게 된 세션은 그 상태를 버리고 구독을 끊는다. main 고리가 그리기
+    /// 전마다, 세션에 붙은 뒤에 부른다 (바뀐 것이 없으면 코어에 묻지 않는다)
+    pub async fn sync_visible(&mut self) {
+        if !self.state.connected {
+            return;
+        }
+        let current = self.state.session_id.clone();
+        self.state.drop_unshown();
+        let mut want: Vec<String> = self.state.tab.sessions_shown();
+        want.push(current.clone());
+        want.retain(|id| !id.is_empty());
+        let gone: Vec<String> = self.subscribed.iter().filter(|id| !want.contains(id)).cloned().collect();
+        for id in gone {
+            self.subscribed.remove(&id);
+            let _ = self.client.call(method::EVENTS_UNSUBSCRIBE, SessionRef { session_id: id }).await;
+        }
+        for id in want {
+            if self.subscribed.contains(&id) {
+                continue;
+            }
+            // 지금 세션이 아니면 새 상태를 들고 구독한다. 지금 세션(포커스로 바꿔 끼웠는데 아직 들지 않았던 세션)은 지금 상태에
+            if id != current && !self.state.held.contains_key(&id) {
+                let h = self.state.fresh_held(&id);
+                self.state.held.insert(id.clone(), h);
+            }
+            match self.subscribe_as(&id).await {
+                Ok(sub) if id == current => {
+                    self.state.replay_seq = sub.last_seq;
+                    self.state.check_pending_hit(sub.last_seq);
+                }
+                Ok(sub) => {
+                    if let Some(h) = self.state.held.get_mut(&id) {
+                        h.replay_seq = sub.last_seq;
+                    }
+                }
+                // 받지 못한 세션은 다시 묻지 않는다 (지워지면 세션 목록에서 빠진다): 보이는 동안 빈 대화
+                Err(e) => {
+                    self.subscribed.insert(id.clone());
+                    self.state.log(t!("app.subscribe_failed", id = short_id(&id), error = format!("{e:#}")));
+                }
+            }
+        }
+        // 포커스로 지금 세션이 바뀌었으면 그 세션의 맥락 보드를 읽는다
+        if self.board_of != self.state.session_id {
+            self.load_board().await;
+        }
     }
 
     /// 탭에 들어가며 그 탭의 세션 `id`에 붙지 못했다: 이 탭 목록에서 그 세션을 빼고 남은 세션(없으면 welcome)으로. 그것도 안 되면 이 탭을
@@ -1960,22 +2099,16 @@ impl App {
     async fn enter_without(&mut self, id: &str, focus: Option<WinName>) {
         self.state.tab.drop_session(id);
         let next = self.state.tab.session.clone();
-        let old = self.state.session_id.clone();
-        let r = if next.is_empty() { self.leave_to_welcome(old, Attach::Keep(focus)).await } else { self.attach_as(&next, Attach::Keep(focus)).await };
+        let r = if next.is_empty() { self.leave_to_welcome(Attach::Keep(focus)).await } else { self.attach_as(&next, Attach::Keep(focus)).await };
         if r.is_err() {
             self.state.tab.reset();
-            let old = self.state.session_id.clone();
-            let _ = self.leave_to_welcome(old, Attach::Keep(None)).await;
+            let _ = self.leave_to_welcome(Attach::Keep(None)).await;
         }
     }
 
     /// 세션을 떠나 welcome 상태로: 구독을 끊고 세션과 상관없는 것만 가져간다 (`attach_as`의 빈 id)
-    async fn leave_to_welcome(&mut self, old: String, how: Attach) -> Result<()> {
+    async fn leave_to_welcome(&mut self, how: Attach) -> Result<()> {
         let canvas_focus = self.state.is_canvas_win(self.state.focus);
-        // 끊겨 있으면 묻지 않는다 (받을 구독이 없고, 답을 읽지 못하는 연결이면 기다리다 멈춘다. 다시 붙을 때 welcome이면 구독하지 않는다)
-        if !old.is_empty() && self.state.connected {
-            let _ = self.client.call(method::EVENTS_UNSUBSCRIBE, SessionRef { session_id: old }).await;
-        }
         if let Some(p) = self.plugin.as_mut() {
             p.before_switch(&mut self.state);
         }
@@ -1999,6 +2132,9 @@ impl App {
             }
         }
         self.state.replay_seq = 0;
+        // 앞 세션의 구독은 끊는다 (끊겨 있으면 묻지 않는다: 받을 구독이 없고, 답을 읽지 못하는 연결이면 기다리다 멈춘다. 다시 붙을 때 welcome이면
+        // 구독하지 않는다)
+        self.sync_visible().await;
         self.load_board().await;
         Ok(())
     }
@@ -2054,6 +2190,17 @@ fn tmux_select_pane(dir: char) {
 
 /// 보던 단계가 다음 단계로 넘어갔나: 이 세션이 앞 단계인 실시간 이어짐 이벤트면 다음 단계.
 /// 지난 이벤트를 다시 받는 동안(`replay_seq`까지)은 아니다 (`/clear` 따라가기와 같다). 다음 단계 쪽 이벤트(맨 앞 줄)도 아니다
+/// 이벤트가 그 세션을 새 세션으로 잇나 (`/clear`, 흐름 넘기기): 따라갈 일. 지난 이벤트를 다시 받는 동안(`replay_seq`까지)은 따라가지 않는다
+/// (그 세션을 나중에 열면 끝의 이어짐 줄에서 Enter로 간다)
+fn follow_effects(ev: &RawEvent, replay_seq: u64) -> Vec<Effect> {
+    let cleared = (ev.seq > replay_seq && ev.kind == "session_cleared")
+        .then(|| ev.payload.get("clearedTo").and_then(|v| v.as_str()).map(String::from))
+        .flatten()
+        .map(|to| Effect::FollowCleared { from: ev.session_id.clone(), to });
+    let flow = flow_follow_target(ev, replay_seq).map(|h| Effect::FollowFlow(Box::new(h)));
+    cleared.into_iter().chain(flow).collect()
+}
+
 pub fn flow_follow_target(ev: &RawEvent, replay_seq: u64) -> Option<porchr_proto::FlowHandoff> {
     if ev.seq <= replay_seq || ev.kind != "flow_handoff" {
         return None;
