@@ -900,8 +900,10 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
             draw_canvas(f, inner, s, *n);
         }
     }
+    // 포커스가 있는 window(목록 창을 연 window도)에 닿는 나눔 줄은 입력창 테두리 색 (porchr#51, tmux 활성 패인 테두리처럼)
+    let focused = placed.iter().find(|p| !p.floating && s.tab.id_of(p.name).is_some() && s.looks_focused(p.name)).map(|p| p.rect);
     for sep in &seps {
-        draw_sep(f, sep);
+        draw_sep(f, sep, focused);
     }
     // 최소판을 그 자리에 그렸고 답할 줄이 보였나 (아래에서 키를 받을지 정한다)
     let mut slot_answerable = false;
@@ -2254,15 +2256,26 @@ fn draw_session_win(f: &mut Frame, s: &mut UiState, name: WinName, rect: Rect, t
     });
 }
 
-fn draw_sep(f: &mut Frame, sep: &crate::splits::Sep) {
-    let style = hl(Hl::WinBorderNC);
+/// window 사이 줄 하나 (`WinBorderNC`). `focused`(포커스 window의 자리)에 닿는 칸은 `WinBorder`: 세로 줄은 그 window 옆 줄들, 가로 줄은 그
+/// window 위·아래 칸들
+fn draw_sep(f: &mut Frame, sep: &crate::splits::Sep, focused: Option<Rect>) {
+    let (dim, lit) = (hl(Hl::WinBorderNC), hl(Hl::WinBorder));
+    let touches = |x: u16, y: u16| {
+        focused.is_some_and(|w| {
+            if sep.vertical {
+                (x + 1 == w.x || x == w.x + w.width) && (w.y..w.y + w.height).contains(&y)
+            } else {
+                (y + 1 == w.y || y == w.y + w.height) && (w.x..w.x + w.width).contains(&x)
+            }
+        })
+    };
     let r = sep.rect.intersection(f.area());
     let buf = f.buffer_mut();
     for y in r.y..r.y + r.height {
         for x in r.x..r.x + r.width {
             if let Some(c) = buf.cell_mut(Position::new(x, y)) {
                 c.set_symbol(if sep.vertical { "│" } else { "─" });
-                c.set_style(style);
+                c.set_style(if touches(x, y) { lit } else { dim });
             }
         }
     }

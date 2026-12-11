@@ -268,6 +268,38 @@ mod tests {
         assert!(l.contains("답 39"), "왼쪽은 그대로\n{l}");
     }
 
+    /// 포커스 window에 닿는 나눔 줄만 입력창 테두리 색 (`WinBorder`), 나머지는 `WinBorderNC`
+    #[test]
+    fn split_lines_touching_the_focused_window_are_lit() {
+        use crate::theme::{hl, Hl};
+        let mut s = long();
+        s.set_focus(WinName::TRANSCRIPT);
+        s.handle(Action::WindowVsplit);
+        s.handle(Action::WindowSplit);
+        // [1 | 2 / 3], 포커스는 3 (오른쪽 아래)
+        assert_eq!(s.tab.order(), vec![1, 2, 3]);
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        term.draw(|f| crate::view::draw(f, &mut s)).unwrap();
+        let (r2, r3) = (s.wins.rect(session_name(2)).unwrap(), s.wins.rect(WinName::TRANSCRIPT).unwrap());
+        let buf = term.backend().buffer().clone();
+        let fg = |x: u16, y: u16| buf[(x, y)].fg;
+        let (lit, dim) = (hl(Hl::WinBorder).fg.unwrap(), hl(Hl::WinBorderNC).fg.unwrap());
+        assert_ne!(lit, dim);
+        let vx = r3.x - 1;
+        assert_eq!(buf[(vx, r3.y)].symbol(), "│");
+        assert_eq!(fg(vx, r3.y), lit, "3 옆 세로 줄");
+        assert_eq!(fg(vx, r2.y), dim, "2 옆 세로 줄은 흐리게");
+        let hy = r3.y - 1;
+        assert_eq!(buf[(r3.x, hy)].symbol(), "─");
+        assert_eq!(fg(r3.x + 1, hy), lit, "3 위 가로 줄");
+        // 입력창에 있으면 모두 흐리게
+        s.set_focus(WinName::INPUT);
+        term.draw(|f| crate::view::draw(f, &mut s)).unwrap();
+        let buf = term.backend().buffer().clone();
+        assert_eq!(buf[(vx, r3.y)].fg, dim);
+        assert_eq!(buf[(r3.x + 1, hy)].fg, dim);
+    }
+
     /// 그린 Markdown은 window마다 (폭이 다른 두 window가 서로의 캐시를 버리지 않게), 되감기는 모든 window의 보기를 맞춘다
     #[test]
     fn markdown_cache_and_rewind_are_per_window() {
