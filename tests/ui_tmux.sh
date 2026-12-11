@@ -5282,6 +5282,7 @@ at "비비 첫 답"; [ "$MX" -gt 50 ] || fail "다른 세션은 지금 window(�
 at "에이 첫 답"; [ "$MX" -lt 50 ] || fail "왼쪽 window는 앞 세션 그대로 (칸 $MX)"
 [ "$(seen_n "에이 첫 답")" = 1 ] || fail "앞 세션은 왼쪽 window에만"
 pass "window마다 buffer: 나눈 window에서 다른 세션으로 가면 그 window만, 머리줄은 그 세션"
+keys C-k; sleep 0.2; on_header "$SB" || fail "입력창에서 위로 가면 지금 window(오른쪽)"
 keys C-h; wait_session "$SA" || fail "<C-h>: 포커스가 앞 세션의 window로 가면 머리줄이 그 세션"
 has "비비 첫 답" || fail "다른 window는 그 세션 그대로"
 "$BIN" prompt "$SB" "밖에서 보낸 글" --wait > /dev/null
@@ -5293,7 +5294,8 @@ keys C-j; sleep 0.2; keys i; text "에이에게 보낸 글"; keys Enter
 wait_for "에이 둘째 답" || fail "입력창은 지금 window(왼쪽)의 세션으로"
 at "에이 둘째 답"; [ "$MX" -lt 50 ] || fail "보낸 글의 답은 왼쪽 window에 (칸 $MX)"
 [ "$(seen_n "❯ 에이에게 보낸 글")" = 1 ] || fail "보낸 글은 그 세션의 window에만"
-text "에이 쓰던 글"; keys Escape; sleep 0.2
+keys i; text "에이 쓰던 글"; wait_for "에이 쓰던 글" || fail "입력창에 쓰던 글"
+keys Escape; sleep 0.2
 keys C-k; sleep 0.2; keys C-l; wait_session "$SB" || fail "<C-l>: 오른쪽 window로 가면 머리줄이 그 세션"
 has "에이 쓰던 글" && fail "쓰던 글은 세션마다: 다른 세션의 window로 가면 그 세션의 쓰던 글 (빈 입력창)"
 keys C-h; wait_session "$SA" || fail "<C-h>: 다시 앞 세션"

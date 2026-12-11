@@ -891,7 +891,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     // lead가 아닌 session window (porchr#51): 같은 세션을 그 window의 보기로
     let others: Vec<(W, Rect)> = placed.iter().filter(|p| !p.floating && crate::splits::session_id(p.name).is_some() && p.rect.area() > 0).map(|p| (p.name, p.rect)).collect();
     for (n, r) in &others {
-        draw_session_win(f, s, *n, *r, &tcfg, welcome);
+        draw_session_win(f, s, *n, *r, &tcfg);
     }
     // canvas buffer를 보이는 window (porchr#46)와 window 사이 줄
     let canvases: Vec<(W, Rect)> = placed.iter().filter(|p| !p.floating && crate::splits::canvas_id(p.name).is_some() && p.rect.area() > 0).map(|p| (p.name, p.rect)).collect();
@@ -2236,9 +2236,11 @@ const CANVAS_PAD: usize = 1;
 
 /// window 사이 줄 (`│`·`─`)
 /// lead가 아닌 session window 하나 (porchr#51): 그 window의 보기(스크롤·글자 커서·고른 블록)로 대화 창 길 그대로 그린다. 포커스는 lead나 다른
-/// 창에 있으니 포커스 모양 없이 (고른 블록 표·글자 커서 없이). 틀은 대화 창 것
-fn draw_session_win(f: &mut Frame, s: &mut UiState, name: WinName, rect: Rect, tcfg: &crate::panel::WinCfg, welcome: bool) {
+/// 창에 있으니 포커스 모양 없이 (고른 블록 표·글자 커서 없이). 틀은 대화 창 것. 다른 세션을 보이는 window는 그 세션의 몫으로 (porchr#52)
+fn draw_session_win(f: &mut Frame, s: &mut UiState, name: WinName, rect: Rect, tcfg: &crate::panel::WinCfg) {
     let Some(id) = crate::splits::session_id(name) else { return };
+    let Some(session) = s.tab.session_of(id).map(String::from) else { return };
+    let welcome = session.is_empty();
     if tcfg.border != crate::panel::Border::None || tcfg.padding != [0; 4] || !tcfg.winhl.is_empty() {
         f.render_widget(frame_block(tcfg, false, false), rect);
     }
@@ -2251,16 +2253,18 @@ fn draw_session_win(f: &mut Frame, s: &mut UiState, name: WinName, rect: Rect, t
         draw_welcome(f, inner, s);
         return;
     }
-    s.with_session_view(id, |s| {
-        // 그리는 동안 포커스를 그 window 이름으로 (포커스 모양·글자 커서·보드 미리 보기는 lead 것)
-        let focus = std::mem::replace(&mut s.focus, name);
-        let peek = s.peek.take();
-        let was = s.use_body(WinName::TRANSCRIPT);
-        draw_transcript(f, inner, s);
-        s.use_body(was);
-        stamp_images(f, s, WinName::TRANSCRIPT, inner);
-        s.peek = peek;
-        s.focus = focus;
+    s.with_session(&session, |s| {
+        s.with_session_view(id, |s| {
+            // 그리는 동안 포커스를 그 window 이름으로 (포커스 모양·글자 커서·보드 미리 보기는 lead 것)
+            let focus = std::mem::replace(&mut s.focus, name);
+            let peek = s.peek.take();
+            let was = s.use_body(WinName::TRANSCRIPT);
+            draw_transcript(f, inner, s);
+            s.use_body(was);
+            stamp_images(f, s, WinName::TRANSCRIPT, inner);
+            s.peek = peek;
+            s.focus = focus;
+        })
     });
 }
 

@@ -93,6 +93,9 @@ app.board_copy_all_there:
 app.board_copy_failed:
   en: "Could not copy board items: %{error}"
   ko: "보드 항목을 가져오지 못했다: %{error}"
+app.subscribe_failed:
+  en: "Could not receive session %{id} shown in another window: %{error}"
+  ko: "다른 window가 보이는 세션 %{id}를 받지 못했다: %{error}"
 app.followed_clear:
   en: "/clear: the new conversation is session %{new}. Session %{old} stays in the tree%{hint}"
   ko: "/clear: 새 대화는 세션 %{new}다. 세션 %{old}는 트리에 남는다%{hint}"
