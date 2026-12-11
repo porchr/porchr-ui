@@ -603,7 +603,7 @@ porchr-ui plays sound files in the background with the operating system's player
 
 Core events, exactly as the core sent them: `{ seq, sessionId, ts, kind, payload }` (camelCase, the core's protocol). Kinds porchr-ui doesn't know are passed too. When a session opens, its past events are passed again from the start; `porchr.state().replay_seq` is the last replayed seq.
 
-`porchr.on(kind, fn, { shown = true })`: besides the current session's events, also those of sessions other windows of the tab show (windows can show different sessions; tell them apart by `ev.sessionId`). When such a session is first shown, its past events are passed from the start too. Without it (the default), only the current session's: when the focus changes the current session, that session's past events are not passed again.
+`porchr.on(kind, fn, { shown = true })`: besides the current session's events, also those of sessions other windows of the tab show (windows can show different sessions; tell them apart by `ev.sessionId`). When such a session is first shown, its past events are passed from the start too (`porchr.state().replay_seq` can't tell whether such an event is a past one: it is the current session's). Without it (the default), only the current session's: when the focus changes the current session, that session's past events are not passed again.
 
 ### `porchr.on_ui(kind, fn(ev))`
 

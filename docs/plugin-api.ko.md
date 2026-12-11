@@ -603,7 +603,7 @@ porchr-ui가 운영체제의 소리 명령으로 뒤에서 소리 파일을 낸�
 
 코어 이벤트를 코어가 보낸 모양 그대로 받는다: `{ seq, sessionId, ts, kind, payload }` (camelCase, 코어 프로토콜). porchr-ui가 모르는 종류도 넘긴다. 세션을 열면 그 세션의 지난 이벤트를 처음부터 다시 넘긴다. `porchr.state().replay_seq`가 다시 받는 마지막 seq다.
 
-`porchr.on(kind, fn, { shown = true })`: 지금 세션 것뿐 아니라 탭의 다른 window가 보이는 세션의 이벤트도 받는다 (window마다 다른 세션을 보일 수 있다: `ev.sessionId`로 가린다). 그 세션을 처음 보일 때도 지난 이벤트를 처음부터 다시 넘긴다. 없으면(기본) 지금 세션 것만: 포커스로 지금 세션이 바뀌어도 그 세션의 지난 이벤트는 다시 넘기지 않는다.
+`porchr.on(kind, fn, { shown = true })`: 지금 세션 것뿐 아니라 탭의 다른 window가 보이는 세션의 이벤트도 받는다 (window마다 다른 세션을 보일 수 있다: `ev.sessionId`로 가린다). 그 세션을 처음 보일 때도 지난 이벤트를 처음부터 다시 넘긴다 (그 세션의 이벤트가 지난 것인지는 `porchr.state().replay_seq`로 가리지 못한다: 지금 세션의 것이다). 없으면(기본) 지금 세션 것만: 포커스로 지금 세션이 바뀌어도 그 세션의 지난 이벤트는 다시 넘기지 않는다.
 
 ### `porchr.on_ui(kind, fn(ev))`
 
