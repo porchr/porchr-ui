@@ -1168,12 +1168,18 @@ impl App {
         }
         let Ok(ev) = serde_json::from_value::<RawEvent>(n.params) else { return vec![] };
         if ev.session_id != self.state.session_id {
-            // 다른 window가 보이는 세션 (porchr#52): 그 세션의 상태에 넣는다 (포커스가 없는 window도 실시간). `porchr.on_event`는 지금 세션 것만
+            // 다른 window가 보이는 세션 (porchr#52): 그 세션의 상태에 넣는다 (포커스가 없는 window도 실시간). `porchr.on`은 `{ shown = true }`로
+            // 등록한 함수에만 (그 밖의 함수는 전처럼 지금 세션 것만)
             if !self.state.apply_held(&ev) {
                 return vec![];
             }
             let replay = self.state.held.get(&ev.session_id).map_or(u64::MAX, |h| h.replay_seq);
-            return follow_effects(&ev, replay);
+            let mut effects = match self.plugin.as_mut() {
+                Some(p) => p.on_held_event(&ev, &mut self.state),
+                None => vec![],
+            };
+            effects.extend(follow_effects(&ev, replay));
+            return effects;
         }
         if !self.state.apply_event(&ev) {
             return vec![];
