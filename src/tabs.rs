@@ -5,7 +5,7 @@
 //! - `tab_local` Lua 창(세션 트리·맥락 보드)은 연 탭에 속한다: 탭을 떠나면 치워 두고 돌아오면 되살린다 (panel.rs `switch_tab`).
 //!   다른 Lua 창(머리줄·답 창·buffer 줄·떠 있는 창)은 모든 탭에 그대로 (탭 아래 부품은 그 탭의 지금 세션을 따른다)
 //! - 포커스는 탭마다 기억한다 (돌아오면 그 창이 아직 있으면 거기로)
-//! - 새 탭은 지금 탭 바로 뒤에 (vim `:tabnew`), 탭을 닫으면 오른쪽 탭으로 (마지막 탭이면 왼쪽: vim과 같다). 마지막 탭을 닫으면 welcome
+//! - 새 탭은 맨 끝에, 탭을 닫으면 오른쪽 탭으로 (마지막 탭이면 왼쪽: vim과 같다). 마지막 탭을 닫으면 welcome
 
 use crate::keymap::{Action, WinName};
 use crate::splits::{canvas_name, Buf};
@@ -106,7 +106,7 @@ impl UiState {
         self.enter_tab(from, None)
     }
 
-    /// 새 탭 (지금 탭 바로 뒤)
+    /// 새 탭 (맨 끝)
     pub(crate) fn tab_new(&mut self, what: NewTab) -> Option<Effect> {
         let (t, focus) = match &what {
             NewTab::Welcome => (self.tab.sibling(""), WinName::INPUT),
@@ -228,7 +228,7 @@ mod tests {
     fn new_tab_is_welcome_and_tabs_keep_their_session() {
         let mut s = fresh();
         s.set_focus(WinName::TRANSCRIPT);
-        // 새 탭: welcome (세션을 떠난다), 지금 탭 바로 뒤
+        // 새 탭: welcome (세션을 떠난다), 맨 끝
         let e = s.handle(Action::TabNew);
         assert!(matches!(&e, Some(Effect::AttachSession { id, focus: Some(WinName::INPUT) }) if id.is_empty()), "{e:?}");
         let mut s = attach(s, e);
@@ -270,13 +270,15 @@ mod tests {
     #[test]
     fn closing_goes_right_then_left_and_the_last_tab_is_welcome() {
         let mut s = fresh();
-        // 탭 셋: s1 | welcome | s3. 가운데에서 닫으면 오른쪽(s3)으로
-        let e = s.tab_new(NewTab::Session("s3".into()));
-        let s = attach(s, e);
-        let mut s = act(s, Action::TabFirst);
+        // 탭 셋: s1 | welcome | s3 (새 탭은 첫 탭에서 열어도 맨 끝). 가운데에서 닫으면 오른쪽(s3)으로
         let e = s.tab_new(NewTab::Welcome);
         let s = attach(s, e);
-        assert_eq!((s.tabs.count(), s.tab_index()), (3, 2));
+        let mut s = act(s, Action::TabFirst);
+        let e = s.tab_new(NewTab::Session("s3".into()));
+        let s = attach(s, e);
+        assert_eq!((s.tabs.count(), s.tab_index()), (3, 3), "맨 끝");
+        let s = act(s, Action::TabPrev);
+        assert!(s.welcome() && s.tab_index() == 2);
         let s = act(s, Action::TabClose);
         assert_eq!((s.tabs.count(), s.tab_index(), s.session_id.as_str()), (2, 2, "s3"));
         // 마지막 탭을 닫으면 왼쪽으로
