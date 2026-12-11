@@ -3276,8 +3276,14 @@ impl PluginHost {
                 if id.is_empty() {
                     return Ok(st.tab_new(crate::tabs::NewTab::Welcome).into_iter().collect());
                 }
-                if st.sessions.get(&id).is_none() {
+                let Some(info) = st.sessions.get(&id) else {
                     return Err(t!("plugin.action_unknown_session", name = name, id = id).into_owned());
+                };
+                // 지우는 중인 세션으로는 가지 않는다 (session.switch와 같다)
+                if info.deleting {
+                    let label = crate::sessions::label(info);
+                    st.notify(t!("app.switch_deleting", name = label));
+                    return Ok(vec![]);
                 }
                 Ok(st.tab_new(crate::tabs::NewTab::Session(id)).into_iter().collect())
             }
@@ -6217,6 +6223,38 @@ error('x')
         // 이름 바꾸기 창은 화면 플러그인: 등록한 플러그인이 없으면 인자를 주어도 그렇다고
         press(&mut h, &mut st, "r");
         assert!(st.history.iter().any(|n| n.msg.contains("session.rename")), "이름 바꾸기는 화면 플러그인: {:?}", st.history.iter().map(|n| &n.msg).collect::<Vec<_>>());
+    }
+
+    /// 탭 동작의 인자 (porchr#46): tab.new{session}은 그 세션을 새 탭에 (모르는 세션은 오류 알림, 지우는 중이면 알리기만), tab.select{index}
+    #[test]
+    fn tab_actions_with_args() {
+        use crate::sessions::tests::info;
+        let mut h = plugin_src(r#"
+            porchr.mode.define("n", {})
+            porchr.keymap.set("n", "x", function()
+                porchr.action("tab.new", { session = "없는" })
+                porchr.action("tab.new", { session = "지우는" })
+                porchr.action("tab.new", { session = "다른" })
+            end)
+            porchr.keymap.set("n", "y", function()
+                porchr.action("tab.select", { index = 1 })
+                TAB = porchr.state().tab
+            end)
+        "#).unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        let gone = porchr_proto::SessionInfo { deleting: true, ..info("지우는", porchr_proto::SessionState::Idle, 1, 1) };
+        st.sessions.set_all(vec![info("s", porchr_proto::SessionState::Idle, 1, 1), info("다른", porchr_proto::SessionState::Idle, 2, 2), gone]);
+        h.start(&mut st);
+        let effects = press(&mut h, &mut st, "x");
+        assert!(st.history.iter().any(|n| n.msg.contains("없는")), "모르는 세션은 오류 알림: {:?}", st.history.iter().map(|n| &n.msg).collect::<Vec<_>>());
+        assert!(st.history.iter().any(|n| n.msg.contains("지우는")), "지우는 중인 세션은 알리기만: {:?}", st.history.iter().map(|n| &n.msg).collect::<Vec<_>>());
+        assert_eq!(effects, vec![Effect::AttachSession { id: "다른".into(), focus: Some(WinName::INPUT) }], "그 세션을 새 탭에");
+        assert_eq!((st.tabs.count(), st.tab_index(), st.tab.session.as_str()), (2, 2, "다른"));
+        // app.rs가 붙는다
+        let mut st = st.for_session(&info("다른", porchr_proto::SessionState::Idle, 2, 2));
+        let effects = press(&mut h, &mut st, "y");
+        assert_eq!(effects, vec![Effect::AttachSession { id: "s".into(), focus: Some(WinName::INPUT) }], "첫 탭으로");
+        assert_eq!(st.tab_index(), 1);
     }
 
     #[test]
