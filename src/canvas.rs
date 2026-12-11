@@ -229,7 +229,8 @@ impl crate::state::UiState {
     }
 
     /// 에이전트가 캔버스를 썼다 (코어 알림 `canvas.written`, 모든 연결에 온다). 이 porchr-ui가 그 세션을 보면 `canvas_open`대로: 알리기만
-    /// (여는 키와 같이)·나눠서·지금 window에·새 탭에. 지금 탭에 이미 보이는 캔버스면 다시 그리기만 (`tab`이면 다른 탭에 보여도). 띄울 때
+    /// (여는 키와 같이)·나눠서·지금 window에·새 탭에. 지금 탭에 이미 보이는 캔버스면 다시 그리기만 (`tab`이면 다른 탭에 보여도, 크게 보기에
+    /// 가려진 window면 다시 읽고 `notify`는 알린다). 띄울 때
     /// 포커스는 옮기지 않는다 (에이전트의 일이 사용자가 치던 곳을 바꾸지 않게). 캔버스가 아니게 된 경로(지웠다)면 아무것도 하지 않는다
     pub fn canvas_written(&mut self, c: &porchr_proto::rpc::CanvasWritten) -> Option<crate::state::Effect> {
         use crate::splits::Buf;
@@ -239,11 +240,19 @@ impl crate::state::UiState {
         let path = self.canvas_target(Path::new(&c.path)).ok()?;
         self.canvas.last = Some(path.clone());
         let shown_elsewhere = || self.tabs.all(&self.tab).any(|t| t.order().iter().any(|id| t.win(*id).is_some_and(|w| w.buf == Buf::Canvas(path.clone()))));
-        if self.canvas_shown_at(&path).is_some() || (self.canvas.open == OpenMode::Tab && shown_elsewhere()) {
+        let hint = self.hint(crate::keymap::Action::CanvasOpenLast, &t!("canvas.hint_open"));
+        if let Some(id) = self.canvas_shown_at(&path) {
+            self.canvas.reload(&path);
+            // 크게 보기에 가려져 보이지 않으면 알리기는 한다 (다시 나누거나 지금 window를 바꾸지는 않는다)
+            if self.canvas.open == OpenMode::Notify && !self.tab.shown().contains(&id) {
+                self.notify(t!("canvas.written", name = c.name, hint = hint));
+            }
+            return None;
+        }
+        if self.canvas.open == OpenMode::Tab && shown_elsewhere() {
             self.canvas.reload(&path);
             return None;
         }
-        let hint = self.hint(crate::keymap::Action::CanvasOpenLast, &t!("canvas.hint_open"));
         match self.canvas.open {
             OpenMode::Notify => {
                 self.notify(t!("canvas.written", name = c.name, hint = hint));
@@ -481,6 +490,11 @@ pub mod tests {
         assert!(st.canvas_written(&c).is_none());
         assert_eq!(st.history.len(), n, "이미 보이면 알리지 않는다");
         assert!(st.canvas.doc(&real).text.contains("고친 줄"), "바로 다시 읽는다");
+        // 대화를 크게 보는 동안(캔버스 window가 가려졌다): 다시 읽고 알린다 (나누지는 않는다)
+        st.tab.zoom = Some(1);
+        st.canvas_written(&c);
+        assert_eq!((st.history.len(), st.tab.order().len()), (n + 1, 2), "가려졌으면 알린다");
+        st.tab.zoom = None;
         st.set_focus(WinName::TRANSCRIPT);
         st.handle(Action::CanvasOpenLast);
         assert_eq!((st.focus, st.tab.order()), (crate::splits::canvas_name(2), vec![1, 2]), "보이는 canvas window로");
