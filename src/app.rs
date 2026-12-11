@@ -1948,7 +1948,8 @@ impl App {
     /// 세션을 떠나 welcome 상태로: 구독을 끊고 세션과 상관없는 것만 가져간다 (`attach_as`의 빈 id)
     async fn leave_to_welcome(&mut self, old: String, how: Attach) -> Result<()> {
         let canvas_focus = self.state.is_canvas_win(self.state.focus);
-        if !old.is_empty() {
+        // 끊겨 있으면 묻지 않는다 (받을 구독이 없고, 답을 읽지 못하는 연결이면 기다리다 멈춘다. 다시 붙을 때 welcome이면 구독하지 않는다)
+        if !old.is_empty() && self.state.connected {
             let _ = self.client.call(method::EVENTS_UNSUBSCRIBE, SessionRef { session_id: old }).await;
         }
         if let Some(p) = self.plugin.as_mut() {

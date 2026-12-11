@@ -404,7 +404,7 @@ vim 동작은 nvim을 따르고 nvim과 맞대어 시험한다 (`tests/vim/cases
 - **canvas window:** 대화 창과 같은 길로 그린다 (Markdown, 본문 버퍼의 글자 커서·`/` 찾기·고르기·복사·링크·`gx`·마우스). window마다 커서·스크롤이 따로다. `gx`의 상대 경로는 그 파일의 폴더에서. 마크·뛰기 목록은 세션의 대화 것이라 canvas에는 없다. 블록 동작(`block.*`·접기·`turn.*`)은 대화 창에서만. 틀 없이 왼쪽 여백 한 칸
 - window 사이는 한 칸 줄 (`│`·`─`, 이름표 `WinBorderNC`). 크게 보기(`window.maximize`)는 지금 window만 buffer 자리 전체에 (다른 window가 보이는 buffer가 바뀌면 그만둔다)
 - 목록에서 뺀 buffer를 보이던 window는 그 window의 바로 전 buffer로, 없으면 보이지 않던 지금 세션, 그것도 안 되면 그 window를 닫는다 (마지막 window면 welcome). 지금 세션을 빼면 보인 차례로 그 앞 세션이 지금 세션, 목록에 세션이 없으면 welcome 상태. 탭의 마지막 window를 닫으면(`window.close`) 탭이 welcome으로 (buffer 목록도 비운다: 새 탭과 같다). porchr-ui를 나가는 것은 `quit`
-- 보던 세션이 지워지면(다른 UI·`porchr rm`이 지워도) 이 탭 목록에서 가장 최근에 보인 세션으로, 없으면 welcome
+- 보던 세션이 지워지면(다른 UI·`porchr rm`이 지워도) 이 탭 목록에서 가장 최근에 보인 세션으로, 그다음 목록의 다른 세션 차례로 (`buffer_subs`가 넣은 sub), 없으면 welcome
 - 글 속 경로 (`open.file`·`open.file_split`): 커서 아래 경로(링크면 그 주소, `file://`도, 끝의 `:줄`·`:줄:칸`·`#조각`은 뗀다) → 커서가 있는(글자 커서가 없으면 고른) 도구 블록이 쓴 파일(Write·Edit의 `file_path`, 바꾼 내용의 경로) → nvim `gf`처럼 커서 뒤 같은 줄의 있는 파일. 상대 경로는 세션 폴더에서, canvas window면 그 파일의 폴더에서 (canvas는 상대 링크를 `글 (경로)`로 그려서 글 위에서도). `.md`가 아니면·없는 파일·경로가 없으면 알리기만
 - 대화로 뛰는 동작(세션 찾기 결과·`tasks.jump`·보드 항목의 원래 메시지)은 대화를 보이는 window가 없으면 지금 window에 대화를 보인다
 - 대화 window를 나누면(`window.split`·`window.vsplit`) 엔진이 화면 플러그인 동작 `canvas.pick`을 `{ where = "right" | "below" }`와 함께 부른다 (고른 것을 그쪽에: 대화를 보이는 window는 하나라서). canvas window를 나누면 같은 canvas를
