@@ -5180,5 +5180,68 @@ keys C-x; keys C-c; wait_for "\[ui 끝남\]" || fail "나가기 (normal 탭)"
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 
+# --- 한 탭에서 같은 세션을 여러 window에 (porchr#51): 대화 window를 나누면(<C-w>v) 새 window도 그 세션 (canvas 고르기 창을 띄우지 않는다),
+#     window마다 스크롤·글자 커서가 따로, 입력창은 하나라 보낸 글은 세션을 보이는 window 모두에. 나눈 window에서 canvas를 빼도 window는
+#     남아 지금 세션을 보인다. 다른 세션으로 가면 세션을 보이는 window가 모두 그 세션으로. 목록에서 뺀 세션도 Space bb가 다시 연다 ---
+export PORCHR_SOCKET="$TMP/core-same.sock" PORCHR_STATE_DIR="$TMP/state-same"; answered
+printf "$KO" > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+export PORCHR_FAKE_SCRIPT_DIR="$TMP/same-script"; mkdir -p "$PORCHR_FAKE_SCRIPT_DIR"
+SD="$TMP/same-dir"; mkdir -p "$SD/docs" "$SD/b"
+printf '# 같이 볼 문서\n\n문서 글\n' > "$SD/docs/same.md"
+# 첫 세션의 긴 답 (window보다 길다: 맨 위 "긴 답 01"과 맨 아래 "긴 답 40"이 한 화면에 다 들지 않는다)
+LONG="$(for i in $(seq -w 1 40); do printf '긴 답 %s\\n\\n' "$i"; done)"
+printf '{"reply":"%s"}' "$LONG" > "$PORCHR_FAKE_SCRIPT_DIR/same-dir.0.json"
+printf '%s' '{"reply":"보낸 글의 답"}' > "$PORCHR_FAKE_SCRIPT_DIR/same-dir.1.json"
+printf '%s' '{"reply":"둘째 세션의 답"}' > "$PORCHR_FAKE_SCRIPT_DIR/b.0.json"
+# 화면 줄들에 그 글이 몇 번 보이나 (window마다 한 번)
+seen_n() { screen | grep -o -- "$1" | wc -l | tr -d ' '; }
+wait_seen() { for _ in $(seq 1 100); do [ "$(seen_n "$1")" -ge "$2" ] && return 0; sleep 0.1; done; return 1; }
+SA="$("$BIN" new --cwd "$SD")"
+"$BIN" prompt "$SA" "긴 답을 줘" --wait > /dev/null
+SB="$("$BIN" new --cwd "$SD/b")"
+"$BIN" prompt "$SB" "둘째 세션 글" --wait > /dev/null
+ui "$SA" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (같은 세션 window)"
+wait_for "긴 답 40" || fail "대화는 맨 아래를 보인다"
+has "긴 답 01" && fail "대화가 window보다 길어야 한다"
+keys C-k; sleep 0.2
+keys C-w; text "v"; sleep 0.4
+has "캔버스 열기" && fail "<C-w>v: 대화 window를 나누면 canvas 고르기 창을 띄우지 않는다"
+wait_seen "긴 답 40" 2 || fail "<C-w>v: 새 window도 그 세션 (두 window가 같은 자리)"
+text "gg"; wait_for "긴 답 01" || fail "gg: 포커스 window만 맨 위로"
+at "긴 답 01"; [ "$MX" -gt 50 ] || fail "포커스는 새 window (오른쪽, 칸 $MX)"
+[ "$(seen_n "긴 답 01")" = 1 ] || fail "다른 window는 그 자리 그대로 (window마다 스크롤)"
+has "긴 답 40" || fail "왼쪽 window는 맨 아래 그대로"
+text "G"; wait_seen "긴 답 40" 2 || fail "G: 오른쪽 window도 맨 아래로"
+pass "같은 세션 window: <C-w>v는 새 window도 그 세션, window마다 스크롤"
+keys C-j; sleep 0.2; keys i; text "둘 다 보이는 글"; keys Enter
+wait_seen "❯ 둘 다 보이는 글" 2 || fail "입력창은 하나: 보낸 글이 두 window에"
+wait_seen "보낸 글의 답" 2 || fail "답도 두 window에 (맨 아래를 따라간다)"
+keys Escape; keys C-k; sleep 0.2
+keys Space; text "ff"; wait_for "캔버스 열기" || fail "Space ff canvas 고르기 창 (같은 세션 window)"
+text "same"; sleep 0.3; keys Enter
+wait_for "같이 볼 문서" || fail "대화 window에서 연 canvas는 오른쪽에 나눠서"
+keys Space; text "bd"; sleep 0.4
+has "같이 볼 문서" && fail "Space bd: canvas를 목록에서 뺀다"
+wait_seen "보낸 글의 답" 3 || fail "나눈 window에서 빼도 window는 남아 지금 세션을 보인다 (세 window)"
+pass "같은 세션 window: 입력창의 글은 두 window에, 나눈 window에서 빼도 window가 남는다"
+keys Space; text " "; wait_for "세션 고르기\|세션 바꾸기" || fail "Space Space 세션 고르기 창 (같은 세션 window)"
+text "둘째"; sleep 0.3; keys Enter
+wait_seen "둘째 세션의 답" 3 || fail "다른 세션으로 가면 세션을 보이는 window가 모두 그 세션"
+wait_session "$SB" || fail "머리줄이 둘째 세션"
+[ "$(seen_n "보낸 글의 답")" = 0 ] || fail "앞 세션은 어느 window에도 남지 않는다"
+keys Space; text "bd"; sleep 0.4
+wait_seen "보낸 글의 답" 3 || fail "Space bd: 지금 세션을 빼면 모든 window가 앞 세션"
+wait_session "$SA" || fail "머리줄이 앞 세션"
+keys Space; text "bb"
+wait_seen "둘째 세션의 답" 3 || fail "Space bb: 목록에서 뺀 세션도 바로 전 buffer로 다시 연다"
+wait_session "$SB" || fail "Space bb: 다시 연 세션에 붙는다"
+TOP="$(screen | sed -n 1p)"; grep -qF "$(label_of "$SB" | cut -c1-6)" <<<"$TOP" || fail "다시 연 세션은 목록에 다시 든다: $TOP"
+pass "같은 세션 window: 다른 세션으로 가면 모든 window가, Space bb는 목록에서 뺀 세션도 다시 연다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (같은 세션 window)"
+unset PORCHR_FAKE_SCRIPT_DIR
+"$BIN" stop > /dev/null
+
 UI_TMUX_PASSED=1
 echo "PASS"
