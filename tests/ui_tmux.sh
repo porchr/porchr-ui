@@ -55,6 +55,7 @@
 #       에이전트 CLI 상태(porchr#43: 로그인 안 됨이면 붙을 때 주의 알림·모델 창 로그인 안내·Enter로 porchr login 뒤 목록, claude를 찾지 못하면 주의 알림·모델 창 안내·띄우지 못한 글)
 #       창 나누기·canvas buffer·buffer 목록(porchr#46: Space ff canvas 고르기 창·대화 옆 window·buffer 줄·파일이 바뀌면 다시 그리기·H L·Space bd·Space |·<C-w>o·Space Space·Space ,, normal Ctrl+X e·Tab·q)
 #       welcome·글 속 경로(porchr#46: 세션 없이 켜기·첫 글이 띄운 폴더에 새 세션·gf·canvas 안 상대 링크·<C-w>f·.md가 아니면 알림·마지막 세션 빼기와 마지막 window 닫기는 welcome)
+#       탭(porchr#46: 새 탭은 welcome·탭마다 지금 세션과 세션 트리·gt gT·buffer 줄 탭 번호·트리 t·Ctrl+T·<C-w>gf 새 탭·마지막 window를 닫으면 탭 닫기·다른 탭 닫기·normal Ctrl+X + { } 1~9 x)
 # 실행: bash tests/ui_tmux.sh   (먼저 이 저장소와 ../porchr에서 cargo build). 장면 몇 개만: bash tests/ui_scene.sh --list
 set -euo pipefail
 # tests/ui_scene.sh는 고른 장면으로 만든 스크립트와 바이너리 사본을 임시 폴더에서 돌리며 둘을 준다
@@ -5078,6 +5079,94 @@ has "canvas 열기 *Ctrl+x e" || fail "normal 조작의 welcome 글은 그 조�
 [ "$(nsess)" = 1 ] || fail "normal 조작도 켤 때 새 세션을 만들지 않는다"
 pass "welcome: normal 조작의 키"
 keys C-c; keys C-c; wait_for "\[ui 끝남\]" || fail "나가기 (normal welcome)"
+printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+
+# --- 탭 (porchr#46): 새 탭은 welcome(Space Tab Tab), 탭마다 지금 세션·buffer 목록·세션 트리(열림), gt gT·Space Tab ] [, buffer 줄
+#     오른쪽 탭 번호, 트리 t·canvas 고르기 창 Ctrl+T·<C-w>gf는 새 탭(지금 탭 바로 뒤), 마지막 window를 닫으면 그 탭을 닫고 오른쪽 탭으로,
+#     Space Tab o 다른 탭 닫기, normal 조작 Ctrl+X + { } 1~9 x ---
+export PORCHR_SOCKET="$TMP/core-tab.sock" PORCHR_STATE_DIR="$TMP/state-tab"; answered
+printf "$KO" > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+TB="$TMP/tab-dir"; mkdir -p "$TB/docs"
+printf '# 탭 문서\n\n탭에서 보는 글\n' > "$TB/docs/tabdoc.md"
+# buffer 줄(맨 위 줄) 오른쪽 끝의 탭 번호
+tabs_are() { screen | sed -n 1p | grep -qE -- "$1 *\$"; }
+wait_tabs() { for _ in $(seq 1 50); do tabs_are "$1" && return 0; sleep 0.1; done; return 1; }
+in_win() { screen | sed -n '2,/┌ 입력/p' | grep -v '┌ 입력' | grep -q -- "$1"; }
+gone_for() { for _ in $(seq 1 100); do has "$1" || return 0; sleep 0.1; done; return 1; }
+ui --cwd "'$TB'" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (탭)"
+wait_for "세션을 연다" || fail "welcome (탭)"
+has "새 탭 *Space Tab Tab" || fail "welcome 글에 새 탭 키"
+keys i; text "첫 탭의 글 docs/tabdoc.md"; keys Enter
+wait_for "$TE" || fail "첫 탭에 새 세션"
+keys Escape; sleep 0.2
+tabs_are " 1  2" && fail "탭이 하나면 탭 번호가 없다"
+keys Space; keys Tab; keys Tab
+wait_for "세션을 연다" || fail "Space Tab Tab: 새 탭은 welcome"
+wait_tabs " 1  2" || fail "탭이 둘이면 buffer 줄 오른쪽에 탭 번호"
+in_win "첫 탭의 글" && fail "새 탭에는 앞 탭의 대화가 없다"
+keys i; text "둘째 탭의 글"; keys Enter
+wait_for "❯ 둘째 탭의 글" || fail "둘째 탭의 첫 글은 그 탭의 새 세션"
+wait_for "$TE" || fail "둘째 탭의 턴"
+keys Escape; sleep 0.2
+[ "$("$BIN" ls | grep -cE '^[0-9a-f]{8}-')" = 2 ] || fail "세션 둘: $("$BIN" ls)"
+text "gt"; wait_for "❯ 첫 탭의 글" || fail "gt: 다음 탭 (돌아서 첫 탭)"
+in_win "둘째 탭의 글" && fail "첫 탭은 그 탭의 세션"
+text "gT"; wait_for "❯ 둘째 탭의 글" || fail "gT: 앞 탭"
+keys Space; keys Tab; text "["; wait_for "❯ 첫 탭의 글" || fail "Space Tab [: 앞 탭"
+keys Space; keys Tab; text "]"; wait_for "❯ 둘째 탭의 글" || fail "Space Tab ]: 다음 탭"
+pass "탭: 새 탭은 welcome, 첫 글은 그 탭의 새 세션, 탭마다 지금 세션, gt gT·Space Tab ] [, buffer 줄 오른쪽 탭 번호"
+# 세션 트리는 탭마다 (열림): 둘째 탭에서 연 트리는 첫 탭에 없다
+keys Space; text "e"; wait_for "세션 2개" || fail "세션 트리 (둘째 탭)"
+text "gt"; wait_for "❯ 첫 탭의 글" || fail "gt (트리)"
+has "세션 2개" && fail "트리는 연 탭에만 (첫 탭에는 없다)"
+text "gT"; wait_for "세션 2개" || fail "둘째 탭으로 오면 그 탭의 트리"
+# 트리 t: 커서 줄 세션을 새 탭에 (그 탭의 트리는 닫혀 있다)
+keys C-h; sleep 0.2; text "t"
+wait_tabs " 1  2  3" || fail "트리 t: 새 탭"
+has "세션 2개" && fail "새 탭의 트리는 닫혀 있다"
+in_win "❯ 둘째 탭의 글" || fail "트리 t: 커서 줄 세션을 새 탭에"
+pass "세션 트리는 탭마다 (연 탭에만), 트리 t는 커서 줄 세션을 새 탭에"
+# <C-w>gf: 글 속 경로를 새 탭에 (지금 탭 바로 뒤). 그 탭의 마지막 window를 닫으면 그 탭을 닫고 오른쪽 탭으로
+text "1gt"; wait_for "❯ 첫 탭의 글" || fail "1gt: 첫 탭"
+keys C-k; sleep 0.2; text "/tabdoc"; keys Enter; sleep 0.2; keys C-w; text "gf"
+wait_for "탭에서 보는 글" || fail "<C-w>gf: 글 속 경로를 새 탭에"
+wait_tabs " 1  2  3  4" || fail "<C-w>gf: 탭이 넷"
+in_win "첫 탭의 글" && fail "새 탭은 canvas만 (대화는 앞 탭에)"
+keys C-w; text "c"
+wait_for "❯ 둘째 탭의 글" || fail "마지막 window를 닫으면 그 탭을 닫고 오른쪽 탭(둘째 탭)으로"
+wait_tabs " 1  2  3" || fail "탭이 셋으로"
+has "세션 2개" || fail "둘째 탭의 트리 그대로"
+pass "<C-w>gf는 지금 탭 바로 뒤 새 탭에, 마지막 window를 닫으면 그 탭을 닫고 오른쪽 탭으로"
+# canvas 고르기 창 Ctrl+T: 새 탭에. Space Tab o: 다른 탭 모두 닫기 (세션은 남는다)
+keys Space; text "ff"; wait_for "캔버스 열기" || fail "canvas 고르기 창 (탭)"
+text "tabdoc"; sleep 0.3; keys C-t
+wait_for "탭에서 보는 글" || fail "canvas 고르기 창 Ctrl+T: 새 탭에"
+wait_tabs " 1  2  3  4" || fail "Ctrl+T: 탭이 넷"
+keys Space; keys Tab; text "o"; sleep 0.3
+tabs_are " 1  2" && fail "Space Tab o: 탭 하나"
+has "탭에서 보는 글" || fail "Space Tab o: 지금 탭은 남는다"
+has "세션 2개" && fail "닫은 탭의 트리도 닫힌다"
+[ "$("$BIN" ls | grep -cE '^[0-9a-f]{8}-')" = 2 ] || fail "탭을 닫아도 세션은 남는다"
+pass "canvas 고르기 창 Ctrl+T는 새 탭에, Space Tab o는 다른 탭 모두 닫기 (세션은 남는다)"
+keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (탭)"
+# normal 조작 (porchr-code keymap): Ctrl+X + 새 탭, { } 앞·다음 탭, 1~9 그 번호의 탭, x 탭 닫기
+printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n' > "$PORCHR_CONFIG"
+TA="$("$BIN" ls | grep -oE '^[0-9a-f-]{36}' | head -1)"
+ui --cwd "'$TB'" "$TA"
+wait_for "탭의 글" || fail "normal 조작 (탭)"
+keys C-x; text "+"; wait_for "세션을 연다" || fail "normal Ctrl+X +: 새 탭은 welcome"
+wait_tabs " 1  2" || fail "normal: 탭 번호"
+keys C-x; text "{"; gone_for "세션을 연다" || fail "normal Ctrl+X {: 앞 탭"
+keys C-x; text "}"; wait_for "세션을 연다" || fail "normal Ctrl+X }: 다음 탭"
+keys C-x; text "1"; gone_for "세션을 연다" || fail "normal Ctrl+X 1: 첫 탭"
+keys C-x; text "2"; wait_for "세션을 연다" || fail "normal Ctrl+X 2: 둘째 탭"
+keys C-x; text "x"; gone_for "세션을 연다" || fail "normal Ctrl+X x: 탭 닫기 (마지막 탭이라 왼쪽 탭으로)"
+tabs_are " 1  2" && fail "normal Ctrl+X x: 탭 하나"
+pass "normal 조작: Ctrl+X + 새 탭, { } 앞·다음 탭, 1~9 그 번호의 탭, x 탭 닫기"
+keys C-x; keys C-c; wait_for "\[ui 끝남\]" || fail "나가기 (normal 탭)"
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 
