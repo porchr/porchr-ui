@@ -667,12 +667,41 @@ fn input_title_shows_mode_and_pending_keys() {
     assert_eq!(title_of(&u.screen(60, 20), "┌ 내 제목"), "┌ 내 제목 ", "모드가 바뀌어도");
 }
 
+/// 입력창 제목의 보내는 세션: 보이는 window가 하나이고 지금 세션을 보일 때만 뺀다. 나눴으면 같은 세션 둘이어도, canvas가 곁에
+/// 있어도, canvas만 보여도(크게 보기) 지금 세션 이름
+#[test]
+fn input_title_names_the_target_unless_one_window_shows_it() {
+    use crate::layout::Dir;
+    use crate::splits::Buf;
+    let mut s = S::new(true, UiState::new("9da9b80e-0000".into(), CWD.into(), None));
+    let a = Buf::Session("9da9b80e-0000".into());
+    assert_eq!(title_of(&s.screen(80, 20), "┌ 입력"), "┌ 입력 · NORMAL ", "window 하나");
+    let w2 = s.st.tab.split(1, Dir::Row, a.clone()).unwrap();
+    assert_eq!(title_of(&s.screen(80, 20), "┌ 입력"), "┌ 입력 → 9da9b80e · NORMAL ", "같은 세션을 두 window에");
+    s.st.tab.toggle_zoom(w2);
+    assert_eq!(title_of(&s.screen(80, 20), "┌ 입력"), "┌ 입력 · NORMAL ", "크게 보기로 window 하나만 보이면");
+    s.st.tab.toggle_zoom(w2);
+    // 나눈 window가 다른 세션을 보이면 그 세션이 탭의 지금 세션(보내는 곳)
+    s.st.tab.show(w2, Buf::Session("7c41aa02-0000".into()));
+    assert_eq!(title_of(&s.screen(80, 20), "┌ 입력"), "┌ 입력 → 7c41aa02 · NORMAL ", "다른 세션도 보이면");
+    // canvas를 보이면 남은 session window의 세션이 보내는 곳
+    let dir = crate::testdir::TestDir::new("input-title");
+    let p = crate::canvas::tests::canvas_file(&dir, "a.md", "# 가\n");
+    s.st.tab.show(w2, Buf::Canvas(p));
+    assert_eq!(title_of(&s.screen(80, 20), "┌ 입력"), "┌ 입력 → 9da9b80e · NORMAL ", "세션 하나 + canvas");
+    s.st.tab.toggle_zoom(w2);
+    assert_eq!(title_of(&s.screen(80, 20), "┌ 입력"), "┌ 입력 → 9da9b80e · NORMAL ", "canvas만 보이면");
+    s.st.tab.toggle_zoom(w2);
+    s.st.tab.toggle_zoom(1);
+    assert_eq!(title_of(&s.screen(80, 20), "┌ 입력"), "┌ 입력 · NORMAL ", "크게 보기로 세션 window 하나만 보이면");
+}
+
 fn title_of(out: &str, head: &str) -> String {
     out.lines().find(|l| l.starts_with(head)).map(|l| l.trim_end_matches(['─', '┐']).to_string()).unwrap_or_else(|| panic!("{head}:\n{out}"))
 }
 
 /// welcome 상태 (porchr#46): 머리줄 오른쪽은 welcome, 대화 자리에 porchr-code welcome 글 (porchr-nvim 키: <leader>는 Space로),
-/// welcome window가 숨으면(canvas만) 입력창 제목에 "→ 새 세션"
+/// welcome window 하나만 보이는 것이 아니면(canvas가 곁에, canvas만) 입력창 제목에 "→ 새 세션"
 #[test]
 fn welcome_header_text_and_input_title() {
     let mut w = UiState::new(String::new(), CWD.into(), None);
@@ -700,7 +729,11 @@ fn welcome_header_text_and_input_title() {
     owner.cwd = dir.display().to_string();
     s.st.sessions.set_all(vec![owner]);
     s.st.set_focus(WinName::TRANSCRIPT);
-    s.st.open_canvas(p, crate::bufwin::Where::Here);
+    s.st.open_canvas(p.clone(), crate::bufwin::Where::Right);
+    let scr = s.screen(100, 30);
+    assert_eq!(title_of(&scr, "┌ 입력"), "┌ 입력 → 새 세션 · NORMAL ", "welcome window 곁에 canvas가 있어도 보내는 곳은 새 세션\n{scr}");
+    s.st.handle(crate::keymap::Action::WindowOnly);
+    assert_eq!(s.st.tab.shown().len(), 1, "canvas window만 남는다");
     let scr = s.screen(100, 30);
     assert_eq!(title_of(&scr, "┌ 입력"), "┌ 입력 → 새 세션 · NORMAL ", "welcome window가 숨으면 보내는 곳은 새 세션\n{scr}");
 }
