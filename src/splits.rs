@@ -84,7 +84,7 @@ pub struct Window {
     pub alt_wiped: bool,
 }
 
-/// window 나눔 나무. `Node`의 수는 크기 비율 (나눌 때 1, 크기를 바꾸면 칸 수)
+/// window 나눔 나무. `Node`의 수는 크기 비율 (고르게 하면 그 갈래의 window 수, 크기를 바꾸면 칸 수)
 #[derive(Debug, Clone, PartialEq)]
 pub enum Split {
     Leaf(u32),
@@ -596,7 +596,9 @@ impl Tab {
 
     /// window `id`를 `dir`로 나눠 새 window(오른쪽·아래)에 `b`를 보인다. 새 window 번호. 새 window는 원래 window의 바로 전 기록을 이어받고,
     /// 다른 buffer를 보이면 원래 window의 buffer가 그 바로 전 buffer다 (nvim `:split`·`:vsplit 파일`의 `#`). 대화 자리 window를 그 buffer로
-    /// 나누면 새 window도 그 세션(welcome)을 보인다 (porchr#51). 그 뒤로는 window마다 따로다 (porchr#52)
+    /// 나누면 새 window도 그 세션(welcome)을 보인다 (porchr#51). 그 뒤로는 window마다 따로다 (porchr#52).
+    /// 크기는 nvim `equalalways`처럼: 원래 window를 반으로 나누되, 같은 묶음의 형제 window(묶음이 아닌 것) 가운데 반보다 큰 것이 있으면
+    /// `dir` 쪽 크기를 고르게 한다 ([`equal_along`], 새 window의 묶음만)
     pub fn split(&mut self, id: u32, dir: Dir, b: Buf) -> Option<u32> {
         self.split_at(id, dir, b, false)
     }
@@ -620,32 +622,42 @@ impl Tab {
                 vec![(Split::Leaf(id), 1), (Split::Leaf(new), 1)]
             }
         }
-        fn ins(s: &mut Split, id: u32, new: u32, dir: Dir, before: bool) -> bool {
+        /// 나눴으면 `Some(고르게 하나)`: 형제 window 가운데 원래 window의 반보다 큰 것이 있다 (nvim `win_split_ins`의 `do_equal`)
+        fn ins(s: &mut Split, id: u32, new: u32, dir: Dir, before: bool) -> Option<bool> {
             match s {
                 Split::Leaf(x) if *x == id => {
                     *s = Split::Node(dir, pair(id, new, before));
-                    true
+                    Some(false)
                 }
-                Split::Leaf(_) => false,
+                Split::Leaf(_) => None,
                 Split::Node(d, kids) => {
                     if let Some(i) = kids.iter().position(|(k, _)| *k == Split::Leaf(id)) {
+                        let leaf_sibs = kids.iter().enumerate().filter(|(j, (k, _))| *j != i && matches!(k, Split::Leaf(_)));
                         if *d == dir {
-                            // 같은 쪽으로 나누면 그 자리를 반으로
-                            let w = kids[i].1;
-                            let half = (w / 2).max(1);
-                            kids[i].1 = w.saturating_sub(half).max(1);
-                            kids.insert(if before { i } else { i + 1 }, (Split::Leaf(new), half));
-                            return true;
+                            // 같은 쪽으로 나누면 그 자리를 반으로 (비율을 두 배로 해 한 칸 비율도 반으로 나뉘게)
+                            let w = kids[i].1.max(1);
+                            let equal = leaf_sibs.clone().any(|(_, (_, sw))| sw.saturating_mul(2) > w);
+                            for (_, sw) in kids.iter_mut() {
+                                *sw = (*sw).max(1).saturating_mul(2);
+                            }
+                            kids[i].1 = w;
+                            kids.insert(if before { i } else { i + 1 }, (Split::Leaf(new), w));
+                            reduce(kids);
+                            return Some(equal);
                         }
+                        // 다른 쪽으로 나누면 형제 window는 그 쪽 길이가 원래 window와 같다: 하나라도 있으면 고르게
+                        let equal = leaf_sibs.count() > 0;
                         let (_, w) = kids.remove(i);
                         kids.insert(i, (Split::Node(dir, pair(id, new, before)), w));
-                        return true;
+                        return Some(equal);
                     }
-                    kids.iter_mut().any(|(k, _)| ins(k, id, new, dir, before))
+                    kids.iter_mut().find_map(|(k, _)| ins(k, id, new, dir, before))
                 }
             }
         }
-        ins(&mut self.root, id, new, dir, before);
+        if ins(&mut self.root, id, new, dir, before) == Some(true) {
+            equal_along(&mut self.root, dir, Some(new));
+        }
         // 새 window는 빈 것에서 b로 (앞 buffer가 없다)
         if let Some(w) = self.win_mut(new) {
             w.buf = b.clone();
@@ -669,25 +681,41 @@ impl Tab {
         if self.wins.len() <= 1 {
             return Err(Refuse::LastWindow);
         }
-        // 그 자리를 받는 window: 같은 묶음의 앞 형제 (첫째면 뒤 형제)의 가장 가까운 window
-        fn rm(s: &mut Split, id: u32) -> Option<Option<u32>> {
-            let Split::Node(_, kids) = s else { return None };
+        // 그 자리를 받는 window: 같은 묶음의 앞 형제 (첫째면 뒤 형제)의 가장 가까운 window.
+        // 크기는 nvim `equalalways`처럼 닫힌 window가 있던 묶음의 쪽으로 고르게 한다: 닫은 뒤의 지금 window가 그 묶음에 바로 들었으면 그
+        // 묶음만, 아니면 (묶음이 window 하나로 줄어 사라졌거나 다른 곳의 window를 닫았으면) 모든 window를 (nvim `win_close`)
+        struct Gone {
+            heir: Option<u32>,
+            dir: Dir,
+            only_group: bool,
+        }
+        fn rm(s: &mut Split, id: u32, cur: u32, up: Option<Dir>) -> Option<Gone> {
+            let Split::Node(d, kids) = s else { return None };
+            let d = *d;
             if let Some(i) = kids.iter().position(|(k, _)| *k == Split::Leaf(id)) {
-                let (_, w) = kids.remove(i);
+                kids.remove(i);
                 let j = i.saturating_sub(1).min(kids.len().saturating_sub(1));
-                if let Some(k) = kids.get_mut(j) {
-                    k.1 += w;
-                }
                 let heir = kids.get(j).map(|(k, _)| if i == 0 { first_leaf(k) } else { last_leaf(k) });
+                let next = if cur == id { heir } else { Some(cur) };
+                let direct = |kids: &[(Split, u32)]| next.is_some_and(|n| kids.iter().any(|(k, _)| *k == Split::Leaf(n)));
+                let mut only_group = direct(kids);
                 if kids.len() == 1 {
                     let (only, _) = kids.remove(0);
+                    // 남은 것이 묶음이면 그것이 이 자리를 잇는다 (위 묶음과 같은 쪽이면 위에 펼쳐져 이 묶음은 없어진다)
+                    only_group = matches!(&only, Split::Node(od, gk) if Some(*od) != up && direct(gk));
                     *s = only;
                 }
-                return Some(heir);
+                return Some(Gone { heir, dir: d, only_group });
             }
-            kids.iter_mut().find_map(|(k, _)| rm(k, id))
+            kids.iter_mut().find_map(|(k, _)| rm(k, id, cur, Some(d)))
         }
-        let heir = rm(&mut self.root, id).flatten();
+        let gone = rm(&mut self.root, id, self.cur, None);
+        flatten(&mut self.root);
+        let heir = gone.as_ref().and_then(|g| g.heir);
+        if let Some(g) = &gone {
+            let next = if self.cur == id { heir } else { Some(self.cur) };
+            equal_along(&mut self.root, g.dir, if g.only_group { next } else { None });
+        }
         self.wins.retain(|w| w.id != id);
         if self.zoom == Some(id) {
             self.zoom = None;
@@ -734,12 +762,12 @@ impl Tab {
         self.zoom = if self.zoom.is_some() || self.wins.len() < 2 { None } else { Some(id) };
     }
 
-    /// 모든 나눔을 같은 크기로 (`<C-w>=`)
+    /// 모든 window를 같은 크기로 (`<C-w>=`): nvim처럼 window마다 같은 칸이라, 안에서 또 나뉜 묶음은 그 수만큼 받는다
     pub fn equalize(&mut self) {
         fn eq(s: &mut Split) {
-            if let Split::Node(_, kids) = s {
+            if let Split::Node(d, kids) = s {
                 for (k, w) in kids.iter_mut() {
-                    *w = 1;
+                    *w = count_along(k, *d);
                     eq(k);
                 }
             }
@@ -905,6 +933,76 @@ fn contains(s: &Split, id: u32) -> bool {
     }
 }
 
+/// `s` 안에서 `dir` 쪽으로 늘어선 window 수: 같은 쪽 묶음은 더하고 다른 쪽 묶음은 가장 많은 갈래 (nvim이 크기를 고르게 할 때 세는 것)
+fn count_along(s: &Split, dir: Dir) -> u32 {
+    match s {
+        Split::Leaf(_) => 1,
+        Split::Node(d, kids) if *d == dir => kids.iter().map(|(k, _)| count_along(k, dir)).sum::<u32>().max(1),
+        Split::Node(_, kids) => kids.iter().map(|(k, _)| count_along(k, dir)).max().unwrap_or(1),
+    }
+}
+
+/// `dir` 쪽 크기를 고르게 한다 (nvim `win_equal`): 그 쪽 묶음마다 window 하나가 같은 칸을 받게 비율을 다시 적고, 다른 쪽 비율은 그대로.
+/// `keep`(nvim `current`)이 있으면 맨 위가 다른 쪽 묶음일 때 그 window가 없는 갈래는 건드리지 않는다 (나누거나 닫은 곳만)
+fn equal_along(s: &mut Split, dir: Dir, keep: Option<u32>) {
+    let Split::Node(d, kids) = s else { return };
+    let same = *d == dir;
+    for (k, w) in kids.iter_mut() {
+        if same {
+            *w = count_along(k, dir);
+        } else if keep.is_some_and(|c| !contains(k, c)) {
+            continue;
+        }
+        equal_along(k, dir, None);
+    }
+}
+
+/// 같은 쪽 묶음 안의 같은 쪽 묶음을 위로 펼친다 (nvim처럼 나무가 늘 번갈아 나뉘게). 보이는 크기는 그대로
+fn flatten(s: &mut Split) {
+    let Split::Node(d, kids) = s else { return };
+    for (k, _) in kids.iter_mut() {
+        flatten(k);
+    }
+    let d = *d;
+    let inner = |k: &Split| match k {
+        Split::Node(kd, ik) if *kd == d => Some(ik.iter().map(|(_, w)| (*w).max(1)).sum::<u32>()),
+        _ => None,
+    };
+    if !kids.iter().any(|(k, _)| inner(k).is_some()) {
+        return;
+    }
+    // 안 묶음의 비율 합들의 최소공배수를 바깥 비율에 곱해 칸 비율을 그대로
+    let m = kids.iter().filter_map(|(k, _)| inner(k)).fold(1u32, |a, b| (a / gcd(a, b)).saturating_mul(b));
+    let mut out = vec![];
+    for (k, w) in std::mem::take(kids) {
+        let w = w.max(1);
+        match (inner(&k), k) {
+            (Some(sum), Split::Node(_, ik)) => {
+                for (k2, w2) in ik {
+                    out.push((k2, w.saturating_mul(w2.max(1)).saturating_mul(m / sum)));
+                }
+            }
+            (_, k) => out.push((k, w.saturating_mul(m))),
+        }
+    }
+    *kids = out;
+    reduce(kids);
+}
+
+/// 비율을 최대공약수로 나눠 작게 (보이는 크기는 그대로)
+fn reduce(kids: &mut [(Split, u32)]) {
+    let g = kids.iter().fold(0, |a, (_, w)| gcd(a, (*w).max(1)));
+    if g > 1 {
+        for (_, w) in kids.iter_mut() {
+            *w = (*w).max(1) / g;
+        }
+    }
+}
+
+fn gcd(a: u32, b: u32) -> u32 {
+    if b == 0 { a } else { gcd(b, a % b) }
+}
+
 fn first_leaf(s: &Split) -> u32 {
     match s {
         Split::Leaf(x) => *x,
@@ -919,22 +1017,24 @@ fn last_leaf(s: &Split) -> u32 {
     }
 }
 
-/// 묶음 하나를 비율대로 나눈다 (사이 줄 한 칸씩 뺀다). 남는 칸은 마지막 것에
+/// 묶음 하나를 비율대로 나눈다 (사이 줄 한 칸씩 뺀다). nvim처럼 앞에서부터 남은 칸을 남은 비율로 반올림해 나누고 마지막 것이 나머지를
+/// (121칸을 셋이면 40·40·39)
 fn split_rects(d: Dir, kids: &[(Split, u32)], area: Rect) -> Vec<Rect> {
-    let n = kids.len() as u32;
-    let total = if d == Dir::Row { area.width } else { area.height } as u32;
-    let avail = total.saturating_sub(n.saturating_sub(1));
-    let sum: u32 = kids.iter().map(|(_, w)| (*w).max(1)).sum::<u32>().max(1);
+    let n = kids.len() as u64;
+    let total = if d == Dir::Row { area.width } else { area.height } as u64;
+    let mut room = total.saturating_sub(n.saturating_sub(1));
+    let mut sum: u64 = kids.iter().map(|(_, w)| (*w).max(1) as u64).sum::<u64>().max(1);
     let mut out = vec![];
-    let mut at = if d == Dir::Row { area.x } else { area.y } as u32;
-    let mut used = 0u32;
+    let mut at = if d == Dir::Row { area.x } else { area.y } as u64;
     for (i, (_, w)) in kids.iter().enumerate() {
-        let len = if i + 1 == kids.len() { avail.saturating_sub(used) } else { (avail * (*w).max(1) / sum).min(avail.saturating_sub(used)) };
+        let w = (*w).max(1) as u64;
+        let len = if i + 1 == kids.len() { room } else { ((room * w + sum / 2) / sum.max(1)).min(room) };
         out.push(match d {
             Dir::Row => Rect { x: at as u16, y: area.y, width: len as u16, height: area.height },
             Dir::Col => Rect { x: area.x, y: at as u16, width: area.width, height: len as u16 },
         });
-        used += len;
+        room -= len;
+        sum = sum.saturating_sub(w);
         at += len + 1;
     }
     out
@@ -1358,8 +1458,8 @@ mod tests {
         assert_eq!((r[0].1.width, r[1].1.width), (40, 40));
         let w3 = t.split(w2, Dir::Col, c("/q.md")).unwrap();
         let (r, seps) = t.rects(area);
-        assert_eq!(r[1], (w2, Rect::new(51, 2, 40, 9)));
-        assert_eq!(r[2], (w3, Rect::new(51, 12, 40, 10)));
+        assert_eq!(r[1], (w2, Rect::new(51, 2, 40, 10)), "nvim처럼 앞 것이 반올림한 칸을");
+        assert_eq!(r[2], (w3, Rect::new(51, 13, 40, 9)));
         assert_eq!(seps.len(), 2);
         // 세로 나눔 안의 window를 넓히면 바깥 가로 나눔이 바뀐다
         t.resize(w3, Dir::Row, 4, area);
@@ -1395,6 +1495,152 @@ mod tests {
         z.resize(w, Dir::Row, -100, area);
         z.resize(w, Dir::Row, 5, area);
         assert!(z.rects(area).0[1].1.width >= 5, "{:?}", z.rects(area).0);
+    }
+
+    /// nvim `equalalways` (nvim 0.12를 121×41 칸에서 띄워 잰 모양과 같다. 칸은 nvim이 지금 window에 주는 반올림 한 칸까지 다를 수 있다)
+    #[test]
+    fn close_and_split_equalize_like_nvim() {
+        let area = Rect::new(0, 0, 121, 40);
+        let ws = |t: &Tab| t.rects(area).0.iter().map(|(_, r)| r.width).collect::<Vec<_>>();
+        let hs = |t: &Tab| t.rects(area).0.iter().map(|(_, r)| r.height).collect::<Vec<_>>();
+        let row = |n: usize| {
+            let mut t = Tab::new("a");
+            let mut ids = vec![1];
+            for k in 1..n {
+                ids.push(t.split(ids[k - 1], Dir::Row, c(&format!("/{k}.md"))).unwrap());
+            }
+            (t, ids)
+        };
+        // 넷 가운데 하나를 닫으면 남은 셋이 같다 (전에는 옆 window가 닫힌 자리를 다 받았다)
+        let (mut t, ids) = row(4);
+        assert_eq!(ws(&t), vec![30, 29, 30, 29]);
+        t.close(ids[1]).unwrap();
+        assert_eq!(ws(&t), vec![40, 40, 39]);
+        // 크기를 바꾼 뒤에도 그 묶음은 다시 같게
+        let (mut t, ids) = row(4);
+        t.resize(1, Dir::Row, 30, area);
+        assert_eq!(ws(&t), vec![58, 1, 30, 29]);
+        t.note_cur(ids[3]);
+        t.close(ids[2]).unwrap();
+        assert_eq!(ws(&t), vec![40, 40, 39]);
+        // 같은 쪽으로 나눌 때 형제가 반보다 크면 묶음 전체를 같게 ([A(80) | B]에서 B를 나누면 셋이 40)
+        let (mut t, ids) = row(2);
+        t.resize(1, Dir::Row, 20, area);
+        assert_eq!(ws(&t), vec![80, 40]);
+        t.split(ids[1], Dir::Row, c("/x.md")).unwrap();
+        assert_eq!(ws(&t), vec![40, 40, 39]);
+        // 다른 쪽으로 나누면 그 쪽(높이)만: 넓이는 그대로 (Row(A 70, B 10, C 39)에서 B를 위아래로)
+        let (mut t, ids) = row(3);
+        t.resize(1, Dir::Row, 30, area);
+        assert_eq!(ws(&t), vec![70, 10, 39]);
+        let b2 = t.split(ids[1], Dir::Col, c("/b2.md")).unwrap();
+        assert_eq!(ws(&t), vec![70, 10, 10, 39]);
+        assert_eq!(t.rects(area).0.iter().find(|(id, _)| *id == b2).map(|(_, r)| r.height), Some(19));
+        assert_eq!(hs(&t), vec![40, 20, 19, 40]);
+        // [A | Col(B1, B2, B3)]에서 B2를 닫으면 B1·B3만 같은 높이, A 넓이는 그대로
+        let (mut t, ids) = row(2);
+        let b2 = t.split(ids[1], Dir::Col, c("/b2.md")).unwrap();
+        t.split(b2, Dir::Col, c("/b3.md")).unwrap();
+        t.resize(1, Dir::Row, 20, area);
+        t.resize(ids[1], Dir::Col, 10, area);
+        assert_eq!(ws(&t)[0], 80);
+        assert_eq!(hs(&t), vec![40, 23, 3, 12]);
+        t.note_cur(ids[1]);
+        t.close(b2).unwrap();
+        assert_eq!((ws(&t), hs(&t)), (vec![80, 40, 40], vec![40, 20, 19]));
+    }
+
+    /// 닫은 window의 묶음에 지금 window가 바로 들었으면 그 묶음만, 아니면 모든 window를 그 쪽으로 같게 (nvim `win_close`)
+    #[test]
+    fn close_equalizes_the_group_or_everything_like_nvim() {
+        let area = Rect::new(0, 0, 121, 40);
+        let hs = |t: &Tab| t.rects(area).0.iter().map(|(_, r)| r.height).collect::<Vec<_>>();
+        // [Col(A1, A2, A3) | Col(B1, B2)], A1은 크게·B1은 작게
+        let make = || {
+            let mut t = Tab::new("a");
+            let b1 = t.split(1, Dir::Row, c("/b1.md")).unwrap();
+            let a2 = t.split(1, Dir::Col, c("/a2.md")).unwrap();
+            t.split(a2, Dir::Col, c("/a3.md")).unwrap();
+            t.split(b1, Dir::Col, c("/b2.md")).unwrap();
+            t.resize(1, Dir::Col, 12, area);
+            t.resize(b1, Dir::Col, -14, area);
+            (t, a2, b1)
+        };
+        let (mut t, a2, _) = make();
+        assert_eq!(hs(&t), vec![25, 1, 12, 6, 33]);
+        t.note_cur(1);
+        t.close(a2).unwrap();
+        assert_eq!(hs(&t), vec![20, 19, 6, 33], "A 묶음만");
+        let (mut t, a2, b1) = make();
+        t.note_cur(b1);
+        t.close(a2).unwrap();
+        assert_eq!(hs(&t), vec![20, 19, 20, 19], "지금 window가 다른 묶음이면 모두");
+        // 묶음이 window 하나로 줄면 (그 묶음이 사라져) 모두: Row(Col(A1 크게, A2), Col(B1, B2))에서 B1을 닫으면 A1·A2도 같게
+        let mut t = Tab::new("a");
+        let b1 = t.split(1, Dir::Row, c("/b1.md")).unwrap();
+        t.split(1, Dir::Col, c("/a2.md")).unwrap();
+        let b2 = t.split(b1, Dir::Col, c("/b2.md")).unwrap();
+        t.resize(1, Dir::Col, 10, area);
+        assert_eq!(hs(&t), vec![30, 9, 20, 19]);
+        t.note_cur(b1);
+        assert_eq!(t.close(b1), Ok(b2));
+        assert_eq!(hs(&t), vec![20, 19, 40]);
+        // 같은 쪽 묶음은 안에서 나뉜 window 수만큼 (Col(A, B, Row(C, Col(D 작게, E))): A를 닫으면 B 1 : Row 2, D·E도 같게)
+        let mut t = Tab::new("a");
+        let b = t.split(1, Dir::Col, c("/b.md")).unwrap();
+        let cc = t.split(b, Dir::Col, c("/c.md")).unwrap();
+        let d = t.split(cc, Dir::Row, c("/d.md")).unwrap();
+        t.split(d, Dir::Col, c("/e.md")).unwrap();
+        t.resize(d, Dir::Col, -4, area);
+        t.note_cur(b);
+        t.close(1).unwrap();
+        assert_eq!(hs(&t), vec![13, 26, 13, 12]);
+    }
+
+    #[test]
+    fn split_keeps_a_neighbour_group_and_equalize_counts_windows_like_nvim() {
+        let area = Rect::new(0, 0, 121, 40);
+        let ws = |t: &Tab| t.rects(area).0.iter().map(|(_, r)| r.width).collect::<Vec<_>>();
+        let hs = |t: &Tab| t.rects(area).0.iter().map(|(_, r)| r.height).collect::<Vec<_>>();
+        // Row(A, Col(B1, B2))에서 A를 나누면 형제가 묶음이라 고르게 하지 않는다: A만 반으로 (nvim 30·29·60)
+        let mut t = Tab::new("a");
+        let b1 = t.split(1, Dir::Row, c("/b1.md")).unwrap();
+        t.split(b1, Dir::Col, c("/b2.md")).unwrap();
+        t.split(1, Dir::Row, c("/a2.md")).unwrap();
+        assert_eq!(ws(&t), vec![30, 30, 59, 59]);
+        // 한 칸 비율도 반으로 (전에는 1 → 1·1이라 셋이 같아졌다)
+        assert!(matches!(&t.root, Split::Node(Dir::Row, kids) if kids.iter().map(|(_, w)| *w).collect::<Vec<_>>() == vec![1, 1, 2]), "{:?}", t.root);
+        // Col(X 작게, Row(Y, Z))에서 Y를 위아래로 나누면 맨 위 묶음 높이도 window 수대로 (X 13 : Row 26)
+        let mut t = Tab::new("a");
+        let y = t.split(1, Dir::Col, c("/y.md")).unwrap();
+        t.split(y, Dir::Row, c("/z.md")).unwrap();
+        t.resize(1, Dir::Col, -10, area);
+        assert_eq!(hs(&t)[0], 10);
+        t.split(y, Dir::Col, c("/y2.md")).unwrap();
+        assert_eq!(hs(&t), vec![13, 13, 12, 26]);
+        // `<C-w>=`도 window 수대로: Col(A, Row(C, Col(D, E)))는 A 13 : Row 26
+        let mut t = Tab::new("a");
+        let cc = t.split(1, Dir::Col, c("/c.md")).unwrap();
+        let d = t.split(cc, Dir::Row, c("/d.md")).unwrap();
+        t.split(d, Dir::Col, c("/e.md")).unwrap();
+        t.resize(1, Dir::Col, 5, area);
+        t.equalize();
+        assert_eq!(hs(&t), vec![13, 26, 13, 12]);
+        // 묶음이 사라져 같은 쪽 묶음 안에 같은 쪽 묶음이 남으면 펼친다 (크기는 그대로): Row(A, Col(B, Row(C, D)))에서 B를 닫으면 Row(A, C, D)
+        let mut t = Tab::new("a");
+        let b = t.split(1, Dir::Row, c("/b.md")).unwrap();
+        let cc = t.split(b, Dir::Col, c("/c.md")).unwrap();
+        let d = t.split(cc, Dir::Row, c("/d.md")).unwrap();
+        t.resize(1, Dir::Row, 20, area);
+        let before = ws(&t);
+        t.note_cur(cc);
+        t.close(b).unwrap();
+        assert_eq!(t.order(), vec![1, cc, d]);
+        assert!(matches!(&t.root, Split::Node(Dir::Row, kids) if kids.len() == 3), "{:?}", t.root);
+        assert_eq!(ws(&t), vec![before[0], before[2], before[3]]);
+        // 그 뒤 같은 쪽으로 나누면 펼친 넷이 같다 (nvim 30·29·30·29)
+        t.split(d, Dir::Row, c("/e.md")).unwrap();
+        assert_eq!(ws(&t), vec![30, 29, 30, 29]);
     }
 
     #[test]
