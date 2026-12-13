@@ -163,7 +163,7 @@ fn without_hooks_the_transcript_is_the_engine_default() {
 /// 턴 끝 블록만 n개 (끝난 때가 모두 달라 ctx도 n개)
 fn many_turn_ends(n: u64) -> UiState {
     let mut st = UiState::new("s".into(), "/w".into(), None);
-    st.transcript.items = (0..n)
+    *st.transcript.items = (0..n)
         .map(|i| crate::model::Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true, took_ms: Some(i), at_ms: Some(1_763_400_000_000 + i) })
         .collect();
     st.transcript.seqs = (1..=n).collect();
@@ -367,7 +367,7 @@ fn a_folded_output_with_a_tab_takes_the_engine_path_without_hooks() {
     let text = format!("goroutine 1 [running]:\tmain.main()\t{}", "x".repeat(120));
     let item = Item::Output(OutputItem { kind: K::Stderr, source: "stderr".into(), text: Some(text), raw: serde_json::json!({}), meta: None, collapsed: true });
     let mut st = UiState::new("s".into(), "/w".into(), None);
-    st.transcript.items = vec![item];
+    *st.transcript.items = vec![item];
     st.transcript.seqs = vec![1];
     st.transcript.last_seq = 1;
     let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 12)).unwrap();

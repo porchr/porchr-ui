@@ -103,7 +103,7 @@ fn the_plugin_draws_the_turn_end_line() {
     // terminal 테마(porchr-code theme 플러그인의 기본)의 흐린 회색
     let mut st = UiState::new("s".into(), "/w".into(), None);
     h.start(&mut st);
-    st.transcript.items = vec![
+    *st.transcript.items = vec![
         Item::User { text: "질문".into(), message_id: None, images: vec![] },
         Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true, took_ms: Some(3_000), at_ms: Some(1_763_400_000_000) },
     ];

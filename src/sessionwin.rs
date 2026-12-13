@@ -32,12 +32,13 @@ pub struct SessionView {
     block_pinned: bool,
     flow_boxes: Vec<crate::boxflow::Placed>,
     md_cache: std::collections::HashMap<usize, (usize, usize, Vec<crate::wrap::ScreenRow>)>,
+    rows_cache: crate::view::RowsCache,
 }
 
 impl SessionView {
     /// 새 세션의 대화 창과 같다: 맨 아래를 따라간다
     fn new(session: &str) -> Self {
-        SessionView { session: session.to_string(), body: Body::default(), selected: 0, follow: true, wheel_free: false, block_pinned: false, flow_boxes: vec![], md_cache: Default::default() }
+        SessionView { session: session.to_string(), body: Body::default(), selected: 0, follow: true, wheel_free: false, block_pinned: false, flow_boxes: vec![], md_cache: Default::default(), rows_cache: Default::default() }
     }
 
     pub fn session(&self) -> &str {
@@ -58,6 +59,7 @@ impl UiState {
             block_pinned: self.block_pinned,
             flow_boxes: std::mem::take(&mut self.flow_boxes),
             md_cache: std::mem::take(&mut self.md_cache),
+            rows_cache: std::mem::take(&mut self.rows_cache),
         };
         self.use_body(was);
         (v, self.wins.take(WinName::TRANSCRIPT).unwrap_or_default())
@@ -74,6 +76,7 @@ impl UiState {
         self.block_pinned = v.block_pinned;
         self.flow_boxes = v.flow_boxes;
         self.md_cache = v.md_cache;
+        self.rows_cache = v.rows_cache;
         self.use_body(was);
         self.wins.put(WinName::TRANSCRIPT, w);
     }
@@ -154,7 +157,11 @@ impl UiState {
     /// 그린 Markdown을 모든 session window에서 버린다 (테마·이름표가 바뀌었다)
     pub fn md_cache_clear(&mut self) {
         self.md_cache.clear();
-        self.session_views.values_mut().for_each(|v| v.md_cache.clear());
+        self.rows_cache = Default::default();
+        self.session_views.values_mut().for_each(|v| {
+            v.md_cache.clear();
+            v.rows_cache = Default::default();
+        });
     }
 
     /// 되감기로 대화 창 블록이 빠졌다 (`gone`: 옛 번호, 오름차순): 이 세션을 보이는 lead가 아닌 session window의 보기도 남은 블록의 새 번호로 (rewind.rs
@@ -170,6 +177,7 @@ impl UiState {
         for v in self.session_views.values_mut().filter(|v| v.session == session) {
             v.selected = moved(v.selected).or_else(|| (0..v.selected).rev().find_map(moved)).unwrap_or(0).min(n.saturating_sub(1));
             v.md_cache.retain(|i, _| *i < first);
+            v.rows_cache = Default::default();
             v.body.items_cut(gone);
         }
     }

@@ -760,7 +760,8 @@ impl Status {
 
 #[derive(Debug, Default)]
 pub struct Transcript {
-    pub items: Vec<Item>,
+    /// 블록들. 고칠 수 있게 꺼내면 새 판이다 (대화 창이 그린 줄을 다시 쓸지 본다, view.rs `transcript_rows`)
+    pub items: crate::tracked::Tracked<Vec<Item>>,
     pub status: Status,
     /// 답을 기다리는 권한 요청과 질문 (온 순서)
     pub pending: Vec<Ask>,

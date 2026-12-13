@@ -52,6 +52,62 @@ mod tests {
     use super::*;
     use std::time::Instant;
 
+    use crate::model::{Item, ToolItem};
+    use crate::view::screen;
+    use porchr_proto::{SessionState, ToolCallStatus};
+
+    /// 줄을 만드는 데 쓰는 것이 그대로면 대화 창 줄과 본문 버퍼를 다시 만들지 않는다. 하나라도 바뀌면 다시 (낡은 줄이 남지 않게)
+    #[test]
+    fn rows_are_reused_until_something_they_show_changes() {
+        let mut s = long_state(1);
+        s.sessions.set_all(vec![crate::sessions::tests::info("peer-0001", SessionState::Running, 1, 1)]);
+        let mut t = ToolItem::new("w1".into(), "기다리기".into());
+        t.name = Some("mcp__porchr__session_wait".into());
+        t.status = ToolCallStatus::Completed;
+        t.raw_input = Some(serde_json::json!({ "session_ids": ["peer-0001"] }));
+        t.output = Some("다 끝났다".into());
+        s.transcript.items.push(Item::Tool(t));
+        let first = screen(&mut s, 100, 30);
+        let built = s.body.built();
+        assert!(first.contains("도는 중"), "{first}");
+        // 바뀐 것이 없다: 키·스크롤·tick 프레임
+        assert_eq!(screen(&mut s, 100, 30), first);
+        assert_eq!(s.body.built(), built, "바뀐 것이 없으면 본문 버퍼를 다시 만들지 않는다");
+        let step = |s: &mut UiState, what: &str, change: &dyn Fn(&mut UiState), w: u16| -> String {
+            let before = s.body.built();
+            change(s);
+            let scr = screen(s, w, 30);
+            assert_ne!(s.body.built(), before, "{what}: 다시 만든다");
+            scr
+        };
+        // 세션 목록이 바뀌었다 (조율 도구 블록의 세션 줄)
+        let scr = step(&mut s, "세션 목록", &|s| s.sessions.set_all(vec![crate::sessions::tests::info("peer-0001", SessionState::Idle, 1, 2)]), 100);
+        assert!(scr.contains("쉼") && !scr.contains("도는 중"), "{scr}");
+        // 블록을 폈다 (블록을 고칠 수 있게 꺼냄)
+        let scr = step(&mut s, "블록 펴기", &|s| {
+            if let Some(Item::Tool(t)) = s.transcript.items.last_mut() {
+                t.collapsed = false;
+            }
+        }, 100);
+        assert!(scr.contains("다 끝났다"), "{scr}");
+        // 새 이벤트
+        let scr = step(&mut s, "새 이벤트", &|s| {
+            let seq = s.transcript.last_seq + 1;
+            let ev = crate::model::tests::raw(seq, porchr_proto::EventBody::AgentMessageChunk(porchr_proto::ContentChunk::text("새로 온 글", Some("new".into()))));
+            s.apply_event(&RawEvent { session_id: "long".into(), ..ev });
+        }, 100);
+        assert!(scr.contains("새로 온 글"), "{scr}");
+        // 폭
+        step(&mut s, "폭", &|_| {}, 90);
+        // 도구 블록 숨기기
+        let scr = step(&mut s, "도구 숨기기", &|s| s.hide_tools = true, 90);
+        assert!(!scr.contains("다 끝났다"), "{scr}");
+        // 테마·이름표 (색이 바뀐다)
+        let red = crate::theme::HlDef { link: None, style: ratatui::style::Style::new().fg(ratatui::style::Color::Red) };
+        step(&mut s, "테마", &|_| crate::theme::plugin_set("Info", red.clone(), false).unwrap(), 90);
+        crate::theme::reset_plugin_hls();
+    }
+
     /// 한 번 그리는 시간 (ms)
     fn per_draw(s: &mut UiState, t: &mut ratatui::Terminal<ratatui::backend::TestBackend>, n: u32, mut between: impl FnMut(&mut UiState, u32)) -> f64 {
         let start = Instant::now();
@@ -80,7 +136,7 @@ mod tests {
             // 흘러 들어오는 글 조각 (마지막 블록이 길어진다)
             let stream = per_draw(&mut s, &mut t, 30, |s, i| {
                 let seq = s.transcript.last_seq + 1;
-                let ev = crate::model::tests::raw(seq, porchr_proto::EventBody::AgentMessageChunk(porchr_proto::ContentChunk::text(&format!("조각 {i} "), Some("stream".into()))));
+                let ev = crate::model::tests::raw(seq, porchr_proto::EventBody::AgentMessageChunk(porchr_proto::ContentChunk::text(format!("조각 {i} "), Some("stream".into()))));
                 s.apply_event(&RawEvent { session_id: "long".into(), ..ev });
             });
             println!("이벤트 {events}개, 블록 {}개: 가만히 {idle:.2}ms, 글 조각 {stream:.2}ms", s.transcript.items.len());

@@ -49,6 +49,7 @@ impl UiState {
     pub(crate) fn into_held(mut self) -> Box<UiState> {
         self.body = Default::default();
         self.md_cache.clear();
+        self.rows_cache = Default::default();
         self.flow_boxes.clear();
         self.link_cells.clear();
         self.link_map.clear();

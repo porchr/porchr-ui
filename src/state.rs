@@ -316,6 +316,8 @@ pub struct UiState {
     pub link_term: crate::linkopen::Term,
     /// 그린 Markdown (블록 위치 → 글 길이, 폭, 줄). 글이 길어지거나 폭이 바뀌면 다시 그린다 (view.rs)
     pub md_cache: std::collections::HashMap<usize, (usize, usize, Vec<crate::wrap::ScreenRow>)>,
+    /// 대화 창이 만든 줄 (view.rs `transcript_rows`: 줄을 만드는 데 쓰는 것이 그대로면 다시 쓴다). `md_cache`처럼 window마다
+    pub rows_cache: crate::view::RowsCache,
     /// `md_cache`를 그린 때의 테마·이름표 판 (`theme::generation`, 바뀌면 비운다)
     pub theme_gen: u64,
     /// 플러그인이 채운다: 모드 이름, 커서 모양
@@ -475,6 +477,7 @@ impl UiState {
             ask_gate: Default::default(),
             ask_minimal_shown: false,
             md_cache: Default::default(),
+            rows_cache: Default::default(),
             click_rows: vec![],
             mouse_wins: vec![],
             text_rects: vec![],

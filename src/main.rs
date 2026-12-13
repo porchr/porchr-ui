@@ -76,6 +76,7 @@ mod testdir;
 #[cfg(test)]
 mod long_session;
 mod transcript_api;
+mod tracked;
 mod state;
 mod status_api;
 mod ui_config;

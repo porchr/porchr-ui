@@ -90,6 +90,8 @@ pub struct Decor {
     frame: Cell<u64>,
     /// 꾸미기 함수를 부르는 중
     decorating: Cell<bool>,
+    /// 고리가 바뀐 판 (놓기·빼기·고장 난 고리 빼기). 대화 창이 그린 줄을 다시 쓸지 본다 (view.rs `transcript_rows`)
+    gen: Cell<u64>,
     fence: RefCell<Option<Fence>>,
     /// 꾸미기 함수 안에서 쌓은 일을 버렸다고 알렸나 (한 번만)
     fence_told: Cell<bool>,
@@ -135,6 +137,7 @@ impl Decor {
         }
         drop(hooks);
         self.cache.borrow_mut().clear();
+        self.gen.set(crate::tracked::fresh());
         Ok(())
     }
 
@@ -155,9 +158,15 @@ impl Decor {
         }
         drop(hooks);
         self.cache.borrow_mut().clear();
+        self.gen.set(crate::tracked::fresh());
     }
 
     /// 그 종류의 고리가 있나 (없으면 ctx도 만들지 않는다)
+    /// 고리가 바뀐 판 (0이면 바뀐 적 없다)
+    pub fn generation(&self) -> u64 {
+        self.gen.get()
+    }
+
     pub fn has(&self, kind: Kind) -> bool {
         self.lua.borrow().is_some() && !self.hooks.borrow()[kind.index()].is_empty()
     }
@@ -228,6 +237,7 @@ impl Decor {
                 // 그 고리를 빼고 앞 고리·엔진 기본으로 (그린 뒤 알린다)
                 self.hooks.borrow_mut()[kind.index()].retain(|h| !Rc::ptr_eq(&h.func, &func));
                 self.cache.borrow_mut().retain(|(k, _), _| *k != kind);
+                self.gen.set(crate::tracked::fresh());
                 self.notes.borrow_mut().push((false, t!("plugin.error_decorate", kind = kind.name(), error = e.to_string().lines().next().unwrap_or_default()).into_owned()));
                 None
             }
