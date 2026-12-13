@@ -35,6 +35,13 @@ pub struct SessionView {
     rows_cache: crate::view::RowsCache,
 }
 
+/// 세션을 떠날 때 대화 창의 자리 (porchr-ui#31): 커서와 맨 위 줄의 글 자리 (블록, 블록 안 위치). 글이 더 와도 같은 글이다
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spot {
+    cursor: (usize, usize),
+    top: (usize, usize),
+}
+
 impl SessionView {
     /// 새 세션의 대화 창과 같다: 맨 아래를 따라간다
     fn new(session: &str) -> Self {
@@ -146,6 +153,37 @@ impl UiState {
         // lead의 보기는 제 세션의 것이라 지금 상태 자리의 글에 맞추지 않는다
         self.put_live(live, live_win, false);
         r
+    }
+
+    /// 지금 대화 창의 자리. 맨 아래를 따라가고 있으면(또는 그린 적이 없으면) 없다: 돌아와도 맨 아래
+    pub(crate) fn spot(&self) -> Option<Spot> {
+        if self.body_follow || self.body.is_empty() {
+            return None;
+        }
+        let top = self.body.rows.get(self.wins.view(WinName::TRANSCRIPT).top)?;
+        Some(Spot { cursor: self.body.anchor_of(self.body.cursor()), top: self.body.anchor_of(top.start) })
+    }
+
+    /// 돌아온 세션의 자리로 간다 (lead를 그릴 때, 대화 창 줄을 만든 뒤): 지난 이벤트를 다 받았을 때 한 번. 세션 찾기에서 고른 곳으로 가는
+    /// 중이면 그쪽이 먼저다
+    pub(crate) fn take_restore(&mut self) {
+        if self.restore.is_none() {
+            return;
+        }
+        if self.pending_hit.is_some() {
+            self.restore = None;
+            return;
+        }
+        if self.transcript.last_seq < self.replay_seq || self.body.is_empty() {
+            return;
+        }
+        let Some(sp) = self.restore.take() else { return };
+        let p = self.body.pos_of(sp.cursor);
+        self.body.jump_to(p);
+        self.selected = sp.cursor.0.min(self.transcript.items.len().saturating_sub(1));
+        self.body_follow = false;
+        let top = self.body.row_of(self.body.pos_of(sp.top));
+        self.wins.view_mut(WinName::TRANSCRIPT).top = top;
     }
 
     /// 대화 자리 window가 아니게 된 window의 보기를 버린다 (닫힘, canvas를 보임, 닫은 탭), 다른 세션을 보이게 된 window의 보기도 (porchr#52)

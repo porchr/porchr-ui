@@ -914,7 +914,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         draw_welcome(f, body_inner, s);
     } else if body_inner.area() > 0 {
         let was = s.use_body(W::TRANSCRIPT);
-        draw_transcript(f, body_inner, s);
+        draw_transcript(f, body_inner, s, true);
         s.use_body(was);
         stamp_images(f, s, W::TRANSCRIPT, body_inner);
     } else if body.width > 0 {
@@ -2251,7 +2251,8 @@ pub fn full_text(item: &Item, width: usize, cx: &Cx) -> String {
     b.into_text()
 }
 
-fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
+/// `lead`: lead window (지금 상태의 보기). 돌아온 세션의 자리로 가는 것은 lead에서만 (porchr-ui#31)
+fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState, lead: bool) {
     let width = area.width.saturating_sub(2) as usize;
     // 포커스 모양 (목록 창을 연 대화 창도: 고른 블록 표·스크롤이 그대로)
     let focused = s.looks_focused(WinName::TRANSCRIPT);
@@ -2261,6 +2262,9 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     view.width = width.max(4);
     // 보이는 곳은 줄을 만든 뒤에 읽는다 (폭이 바뀌어 다시 감았으면 보던 글로 옮겨 두었다)
     let (rows, ranges) = transcript_rows(s, width.max(4));
+    if lead {
+        s.take_restore();
+    }
     let mut top = s.wins.view(crate::wins::WinName::TRANSCRIPT).top;
     if rows.is_empty() {
         // 대화가 시작되기 전: 흐린 안내 줄 하나. 포커스가 있으면 고른 블록처럼 안내 줄 앞에 ▌ (블록 단위 조작에도 포커스가 보이게),
@@ -2426,7 +2430,7 @@ fn draw_session_win(f: &mut Frame, s: &mut UiState, name: WinName, rect: Rect, t
             let focus = std::mem::replace(&mut s.focus, name);
             let peek = s.peek.take();
             let was = s.use_body(WinName::TRANSCRIPT);
-            draw_transcript(f, inner, s);
+            draw_transcript(f, inner, s, false);
             s.use_body(was);
             stamp_images(f, s, WinName::TRANSCRIPT, inner);
             s.peek = peek;

@@ -137,6 +137,62 @@ mod tests {
         }
     }
 
+    /// 세션을 바꿨다 돌아오면 떠날 때의 자리 (porchr-ui#31): 위로 올라가 있었으면 그 글에(그사이 글이 더 와도), 맨 아래를 따라가고 있었으면
+    /// 맨 아래. window마다·세션마다
+    #[test]
+    fn coming_back_to_a_session_returns_to_where_it_was_left() {
+        use crate::keymap::WinName;
+        let info = |id: &str| crate::sessions::tests::info(id, SessionState::Idle, 1, 1);
+        let mut s = long_state(2);
+        s.sessions.set_all(vec![info("long"), info("other")]);
+        s.vi_normal = true;
+        s.set_focus(WinName::TRANSCRIPT);
+        screen(&mut s, 100, 30);
+        let r = s.body.last_row() - 80;
+        s.body.goto_row(r, true);
+        s.body_follow = false;
+        s.wins.view_mut(WinName::TRANSCRIPT).top = r - 10;
+        screen(&mut s, 100, 30);
+        let at = |s: &UiState| {
+            let top = s.wins.view(WinName::TRANSCRIPT).top;
+            (s.body.anchor_of(s.body.cursor()), s.body.anchor_of(s.body.rows[top].start))
+        };
+        let left = at(&s);
+        // 다른 세션으로 갔다가 (새 상태) 돌아온다: 처음부터 다시 받는다 (그사이 글이 하나 더 왔다)
+        let mut o = s.for_session(&info("other"));
+        screen(&mut o, 100, 30);
+        let mut back = o.for_session(&info("long"));
+        let mut evs = long_session("long", 2);
+        let more = crate::model::tests::raw(evs.len() as u64 + 1, porchr_proto::EventBody::AgentMessageChunk(porchr_proto::ContentChunk::text("그사이 온 글", Some("more".into()))));
+        evs.push(RawEvent { session_id: "long".into(), ..more });
+        back.replay_seq = evs.len() as u64;
+        back.vi_normal = true;
+        back.set_focus(WinName::TRANSCRIPT);
+        let (head, tail) = evs.split_at(evs.len() / 2);
+        for ev in head {
+            back.apply_event(ev);
+        }
+        screen(&mut back, 100, 30);
+        for ev in tail {
+            back.apply_event(ev);
+        }
+        screen(&mut back, 100, 30);
+        assert_eq!(at(&back), left, "떠날 때의 커서와 맨 위 글");
+        assert!(!back.body_follow);
+        // 맨 아래를 따라가다 떠났으면 돌아와도 맨 아래
+        back.body.goto_row(back.body.last_row(), true);
+        back.body_follow = true;
+        screen(&mut back, 100, 30);
+        let mut o = back.for_session(&info("other"));
+        let mut again = o.for_session(&info("long"));
+        again.replay_seq = evs.len() as u64;
+        for ev in &evs {
+            again.apply_event(ev);
+        }
+        let scr = screen(&mut again, 100, 30);
+        assert!(again.body_follow && scr.contains("그사이 온 글"), "{scr}");
+    }
+
     /// 한 번 그리는 시간 (ms)
     fn per_draw(s: &mut UiState, t: &mut ratatui::Terminal<ratatui::backend::TestBackend>, n: u32, mut between: impl FnMut(&mut UiState, u32)) -> f64 {
         let start = Instant::now();

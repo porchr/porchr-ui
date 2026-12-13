@@ -442,6 +442,10 @@ pub struct UiState {
     parked: Option<Body>,
     /// 지금 상태(`body`·`selected`·`body_follow` …)가 그 보기인 session window: 탭의 lead (이름 `transcript`, sessionwin.rs)
     pub(crate) lead_win: u32,
+    /// window마다·세션마다 떠날 때의 자리 (porchr-ui#31, sessionwin.rs `Spot`). 맨 아래를 따라가다 떠났으면 없다. porchr-ui를 끄면 사라진다
+    pub(crate) spots: HashMap<(u32, String), crate::sessionwin::Spot>,
+    /// 돌아온 세션에서 갈 자리 (지난 이벤트를 다 받은 뒤 대화 창을 그릴 때 간다)
+    pub(crate) restore: Option<crate::sessionwin::Spot>,
     /// lead가 아닌 session window(`transcript.<번호>`)의 보기 (window 번호마다, sessionwin.rs). 보기마다 그 세션이 적혀 있어 window가 다른
     /// 세션을 보이게 되면 그 window의 보기만 새로 시작한다 (porchr#52)
     pub(crate) session_views: HashMap<u32, crate::sessionwin::SessionView>,
@@ -579,6 +583,8 @@ impl UiState {
             body_win: WinName::TRANSCRIPT,
             parked: None,
             lead_win,
+            spots: HashMap::new(),
+            restore: None,
             session_views: HashMap::new(),
             held: HashMap::new(),
         }
@@ -1205,6 +1211,17 @@ impl UiState {
         // lead의 보기는 새로 시작한다 (대화 창처럼, 지금 상태). 다른 session window의 보기와 탭에 보이는 다른 세션의 상태는 그대로 (window마다 그
         // 세션의 것: 보기에 적힌 세션이 window의 세션과 다르면 버린다, porchr#52)
         st.lead_win = st.tab.lead().unwrap_or(self.lead_win);
+        // buffer마다 마지막 자리 (porchr-ui#31): 떠나는 세션의 자리를 그 window에 남기고, 오는 세션의 자리가 그 window에 있으면 간다
+        let mut spots = std::mem::take(&mut self.spots);
+        if !self.session_id.is_empty() {
+            let at = (self.lead_win, self.session_id.clone());
+            match self.spot() {
+                Some(sp) => spots.insert(at, sp),
+                None => spots.remove(&at),
+            };
+        }
+        st.restore = spots.get(&(st.lead_win, id.to_string())).cloned();
+        st.spots = spots;
         st.session_views = std::mem::take(&mut self.session_views);
         st.held = std::mem::take(&mut self.held);
         // 다른 window가 보이던 세션이면 든 상태(받아 둔 대화 글·답 대기·구독 seq)를 그대로 쓴다: app.rs가 다시 구독하지 않는다
