@@ -1160,7 +1160,7 @@ impl App {
             effects.extend(follow_effects(&ev, replay));
             return effects;
         }
-        if !self.state.apply_event(&ev) {
+        if !self.state.apply_live(&ev) {
             return vec![];
         }
         // 보던 세션에서 `/clear`로 새 세션이 열렸다: 그리로 옮겨 간다. 지난 이벤트를 다시 받는 동안은 옮기지 않는다

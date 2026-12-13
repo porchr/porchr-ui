@@ -82,6 +82,10 @@ impl UiState {
     pub fn apply_held(&mut self, ev: &RawEvent) -> bool {
         let id = ev.session_id.as_str();
         let Some(mut p) = self.held.remove(id) else { return false };
+        if p.stale_event(ev) {
+            self.held.insert(id.to_string(), p);
+            return false;
+        }
         if let Some((i, m)) = self.other_inputs.remove(id) {
             p.input = i;
             p.input_marks = m;
@@ -96,6 +100,19 @@ impl UiState {
         }
         self.held.insert(id.to_string(), p);
         applied
+    }
+
+    /// 구독으로 온 지금 세션의 이벤트 (app.rs). 앞 구독의 늦은 이벤트는 버린다 ([`UiState::stale_event`])
+    pub fn apply_live(&mut self, ev: &RawEvent) -> bool {
+        !self.stale_event(ev) && self.apply_event(ev)
+    }
+
+    /// 앞 구독의 늦은 이벤트인가 (porchr-ui#27): 세션을 보이지 않게 해 구독을 끊고 상태를 버린 뒤 곧 다시 보이면, 새 상태로 처음부터 다시
+    /// 구독한다. 그때 앞 구독에서 와 알림 채널에 남은 이벤트가 다시 받는 지난 이벤트보다 먼저 든다. 대화 글은 받은 마지막 seq 이하를 버리므로
+    /// 그대로 넣으면 그 뒤 처음부터 오는 지난 이벤트가 모두 버려져 앞 기록이 빠진다. 코어는 한 구독 안에서 seq를 빠짐없이 차례로 보내므로(빈
+    /// 번호는 저장소에서 메운다), 다시 받는 동안(`replay_seq`까지) 받은 마지막 seq 바로 다음이 아닌 이벤트는 앞 구독의 것이다
+    pub fn stale_event(&self, ev: &RawEvent) -> bool {
+        self.transcript.last_seq < self.replay_seq && ev.seq > self.transcript.last_seq + 1
     }
 
     /// 탭의 지금 세션이 다른 window가 보이던 세션 `to`로 바뀌었다 (포커스가 그 window로): 다시 받지 않고 든 상태를 바꿔 끼운다. 지금 세션은
@@ -267,6 +284,35 @@ mod tests {
         s.set_focus(session_name(w3));
         assert_eq!(s.session_id, "c");
         assert_eq!(s.input.indent_opts(), (true, 4));
+    }
+
+    /// 보이지 않게 했다 곧 다시 보인 세션 (porchr-ui#27): 앞 구독의 늦은 이벤트가 처음부터 다시 받는 이벤트보다 먼저 와도 앞 기록이 잘리지 않는다
+    #[test]
+    fn late_events_of_an_old_subscription_do_not_cut_the_replay() {
+        let (mut s, w2) = two();
+        // b를 보이지 않게 했다 다시 보인다: app.rs가 새 상태를 들고 처음부터 구독한다 (구독한 때의 마지막 seq 5)
+        s.tab.close(w2).unwrap();
+        s.drop_unshown();
+        let w3 = s.tab.split(1, crate::layout::Dir::Row, Buf::Session("a".into())).unwrap();
+        s.tab.show(w3, Buf::Session("b".into()));
+        let mut h = s.fresh_held("b");
+        h.replay_seq = 5;
+        s.held.insert("b".into(), h);
+        // 채널에 남은 앞 구독의 이벤트 (seq 4)가 먼저, 그다음 처음부터 다시 받는 이벤트
+        assert!(!s.apply_held(&ev("b", 4, "늦게 온 옛 글")), "다시 받는 중에 이어지지 않는 seq는 앞 구독의 것: 버린다");
+        for seq in 1..=5 {
+            assert!(s.apply_held(&ev("b", seq, &format!("다시 받은 글 {seq}"))), "seq {seq}");
+        }
+        assert_eq!(s.held["b"].transcript.items.len(), 5, "앞 기록이 모두 있다");
+        // 다 받은 뒤의 새 글은 그대로 (번호가 비어도: 다 받은 뒤에는 거르지 않는다)
+        assert!(s.apply_held(&ev("b", 7, "새 글")));
+        // 지금 세션도 같다 (세션을 바꿨다 곧 돌아옴: 새 상태로 처음부터)
+        let mut c = UiState::new("b".into(), "/".into(), None);
+        c.replay_seq = 3;
+        assert!(!c.apply_live(&ev("b", 2, "늦게 온 옛 글")));
+        assert!(c.apply_live(&ev("b", 1, "다시 받은 글 1")));
+        assert!(c.apply_live(&ev("b", 2, "다시 받은 글 2")));
+        assert_eq!(c.transcript.items.len(), 2);
     }
 
     #[test]
