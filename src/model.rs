@@ -761,7 +761,7 @@ impl Status {
 #[derive(Debug, Default)]
 pub struct Transcript {
     /// 블록들. 고칠 수 있게 꺼내면 새 판이다 (대화 창이 그린 줄을 다시 쓸지 본다, view.rs `transcript_rows`)
-    pub items: crate::tracked::Tracked<Vec<Item>>,
+    pub items: crate::tracked::TrackedVec<Item>,
     pub status: Status,
     /// 답을 기다리는 권한 요청과 질문 (온 순서)
     pub pending: Vec<Ask>,
@@ -995,7 +995,7 @@ impl Transcript {
     pub fn apply_body(&mut self, body: &EventBody) {
         // 서브에이전트 안쪽: 부모 도구 블록 안에 (부모를 못 찾으면 제자리)
         if let Some(parent) = parent_of(body) {
-            if let Some(t) = tool_in(&mut self.items, &parent) {
+            if let Some(t) = tool_in_items(&mut self.items, &parent) {
                 push_child(&mut t.children, body);
                 return;
             }
@@ -1114,7 +1114,7 @@ impl Transcript {
 
     /// 도구 블록 (서브에이전트 안쪽까지)
     fn tool_mut(&mut self, id: &str) -> Option<&mut ToolItem> {
-        tool_in(&mut self.items, id)
+        tool_in_items(&mut self.items, id)
     }
 
     fn apply_content(&mut self, body: &EventBody) {
@@ -1186,11 +1186,9 @@ impl Transcript {
                 self.pending.push(Ask::Question(q.clone()));
             }
             EventBody::ElicitationResolved(r) => {
-                let found = self.items.iter_mut().rev().find_map(|i| match i {
-                    Item::Question(q) if q.request.request_id == r.request_id => Some(q),
-                    _ => None,
-                });
-                if let Some(q) = found {
+                // 그 블록만 고칠 수 있게 꺼낸다 (그 블록만 새 판: 대화 창이 그 블록만 다시 그린다)
+                let at = self.items.iter().rposition(|i| matches!(i, Item::Question(q) if q.request.request_id == r.request_id));
+                if let Some(Item::Question(q)) = at.and_then(|at| self.items.get_mut(at)) {
                     q.action = Some(r.action);
                     q.content = r.content.clone();
                     q.by = Some(r.by.clone());
@@ -1199,11 +1197,8 @@ impl Transcript {
                 self.pending.retain(|p| p.request_id() != r.request_id);
             }
             EventBody::PermissionResolved(r) => {
-                let found = self.items.iter_mut().rev().find_map(|i| match i {
-                    Item::Permission(p) if p.request.request_id == r.request_id => Some(p),
-                    _ => None,
-                });
-                if let Some(p) = found {
+                let at = self.items.iter().rposition(|i| matches!(i, Item::Permission(p) if p.request.request_id == r.request_id));
+                if let Some(Item::Permission(p)) = at.and_then(|at| self.items.get_mut(at)) {
                     p.decision = Some(r.decision);
                     p.option_id = r.option_id.clone();
                     p.by = Some(r.by.clone());
@@ -1350,12 +1345,17 @@ impl Transcript {
 
     /// 흘러 들어오던 생각·글 블록을 닫는다
     fn close(&mut self, agent: bool, thought: bool) {
-        if let Some(last) = self.items.last_mut() {
-            match last {
-                Item::Agent { open, .. } if agent => *open = false,
-                Item::Thought { open, .. } if thought => *open = false,
-                _ => {}
-            }
+        // 닫을 것이 있을 때만 고칠 수 있게 꺼낸다 (꺼내면 그 블록이 새 판: 대화 창이 다시 그린다)
+        let open = match self.items.last() {
+            Some(Item::Agent { open, .. }) => *open && agent,
+            Some(Item::Thought { open, .. }) => *open && thought,
+            _ => false,
+        };
+        if !open {
+            return;
+        }
+        if let Some(Item::Agent { open, .. } | Item::Thought { open, .. }) = self.items.last_mut() {
+            *open = false;
         }
     }
 }
@@ -1371,6 +1371,15 @@ fn parent_of(body: &EventBody) -> Option<String> {
 }
 
 /// 블록 목록에서 도구 블록을 찾는다 (뒤에서부터, 서브에이전트 안쪽까지)
+/// 대화 블록에서 도구 블록 (서브에이전트 안쪽까지). 그 도구가 든 맨 위 블록 하나만 고칠 수 있게 꺼낸다 (그 블록만 새 판)
+fn tool_in_items<'a>(items: &'a mut crate::tracked::TrackedVec<Item>, id: &str) -> Option<&'a mut ToolItem> {
+    fn has(t: &ToolItem, id: &str) -> bool {
+        t.id == id || t.children.iter().any(|c| matches!(c, Item::Tool(c) if has(c, id)))
+    }
+    let i = items.iter().rposition(|i| matches!(i, Item::Tool(t) if has(t, id)))?;
+    tool_in(std::slice::from_mut(items.get_mut(i)?), id)
+}
+
 fn tool_in<'a>(items: &'a mut [Item], id: &str) -> Option<&'a mut ToolItem> {
     for i in items.iter_mut().rev() {
         if let Item::Tool(t) = i {

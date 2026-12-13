@@ -47,7 +47,7 @@ fn body_selection(st: &UiState) -> Option<String> {
 
 fn with_transcript(items: Vec<Item>) -> UiState {
     let mut st = UiState::new("s".into(), "/".into(), None);
-    *st.transcript.items = items;
+    st.transcript.items = crate::tracked::TrackedVec::from(items);
     st
 }
 

@@ -10,6 +10,7 @@ use crate::state::UiState;
 use crate::icons::{self, Icon};
 use crate::theme::{hl, Hl};
 use crate::body::{BodyBuilder, FLASH};
+use std::collections::HashMap;
 use std::rc::Rc;
 use crate::input::Mark;
 use crate::decor::{Kind, Out};
@@ -2019,7 +2020,8 @@ fn float_wants(s: &UiState, w: usize, ranges: &[(usize, usize)]) -> Vec<crate::b
 }
 
 /// 대화 창이 만든 줄 (그림 상자로 다시 감기 전). 줄을 만드는 데 쓰는 것이 바뀌지 않았으면 다시 쓴다 (porchr-ui#29: 그리기 비용이 세션
-/// 길이에 비례했다. 가만히 있어도·글자 하나를 쳐도 모든 블록의 줄을 다시 만들었다). window마다 (`md_cache`와 같이 든다)
+/// 길이에 비례했다. 가만히 있어도·글자 하나를 쳐도 모든 블록의 줄을 다시 만들었다). 블록 목록이 바뀌어도(글 조각 하나) 판이 그대로인 블록의
+/// 줄은 다시 쓴다 (`blocks`). window마다 (`md_cache`와 같이 든다)
 #[derive(Debug, Default, Clone)]
 pub struct RowsCache {
     key: Option<RowsKey>,
@@ -2029,45 +2031,59 @@ pub struct RowsCache {
     ranges: Rc<Vec<(usize, usize)>>,
     /// 이 줄로 만든 본문 버퍼의 판 (`Body::built`). 그림 상자로 다시 감아 만들었으면 0 (다음에 다시 만든다)
     body: u64,
+    /// 블록의 판 → 그 블록의 줄 (`key.block`이 같은 동안만 쓴다)
+    blocks: HashMap<u64, Rc<Vec<ScreenRow>>>,
 }
 
-/// 대화 창 줄을 만드는 데 쓰는 것 (블록 글은 판으로). 하나라도 다르면 다시 만든다
+/// 대화 창 줄을 만드는 데 쓰는 것 (블록 글은 판으로). 하나라도 다르면 줄을 다시 모은다
 #[derive(Debug, Clone, PartialEq)]
 struct RowsKey {
-    session: String,
-    /// 블록들의 판 (`Tracked`: 고칠 수 있게 꺼내면 바뀐다)
+    /// 블록 하나의 줄을 만드는 데 쓰는 블록 밖의 것: 다르면 모든 블록을 다시 만든다
+    block: BlockKey,
+    /// 블록들의 판 (`TrackedVec`: 블록을 고칠 수 있게 꺼내거나 넣고 빼면 바뀐다)
     items: u64,
-    /// 받은 마지막 이벤트 (블록 밖의 대화 상태: 모델 목록·백그라운드 작업 …)
+    /// 받은 마지막 이벤트
     last_seq: u64,
+    /// 도구 블록 숨기기
+    cover: Vec<crate::model::Cover>,
+}
+
+/// 블록 하나의 줄을 만드는 데 쓰는 블록 밖의 것 (`Cx`·테마·꾸미기 고리). 블록의 줄은 블록과 이것으로만 정해진다
+#[derive(Debug, Clone, PartialEq)]
+struct BlockKey {
+    session: String,
     width: usize,
     /// 테마·이름표, 아이콘 묶음, 꾸미기 고리 (Rc 자리와 판)
     theme: u64,
     icons: u64,
     decor: (usize, u64),
-    /// 세션 목록의 판 (조율 도구 블록의 세션 줄: 이름·상태)
+    /// 세션 목록의 판 (조율 도구 블록의 세션 줄: 이름·상태, 이 세션의 에이전트)
     sessions: u64,
     cwd: String,
     cancel: Option<String>,
-    /// 도구 블록 숨기기
-    cover: Vec<crate::model::Cover>,
+    /// 에이전트 CLI가 알린 모델 (spec 줄의 모델 표시 이름)
+    models: Vec<porchr_proto::AgentModel>,
     /// 오늘 날 (턴 끝 줄의 끝난 때: 오늘이면 시각만)
     day: String,
 }
 
 fn rows_key(s: &UiState, w: usize, cover: Vec<crate::model::Cover>) -> RowsKey {
     RowsKey {
-        session: s.session_id.clone(),
+        block: BlockKey {
+            session: s.session_id.clone(),
+            width: w,
+            theme: crate::theme::generation(),
+            icons: crate::icons::generation(),
+            decor: (Rc::as_ptr(&s.decor) as usize, s.decor.generation()),
+            sessions: s.sessions.list.generation(),
+            cwd: s.cwd.clone(),
+            cancel: s.key_names.get(&crate::keymap::Action::Cancel).cloned(),
+            models: s.transcript.models.clone(),
+            day: crate::decor::day(crate::decor::now_ms()),
+        },
         items: s.transcript.items.generation(),
         last_seq: s.transcript.last_seq,
-        width: w,
-        theme: crate::theme::generation(),
-        icons: crate::icons::generation(),
-        decor: (Rc::as_ptr(&s.decor) as usize, s.decor.generation()),
-        sessions: s.sessions.list.generation(),
-        cwd: s.cwd.clone(),
-        cancel: s.key_names.get(&crate::keymap::Action::Cancel).cloned(),
         cover,
-        day: crate::decor::day(crate::decor::now_ms()),
     }
 }
 
@@ -2077,11 +2093,23 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Rc<Vec<TranscriptRow>>, Rc<Vec
     let mut keep = None;
     if s.rows_cache.key.as_ref() != Some(&key) {
         // 같은 세션을 다른 폭으로 다시 감는다: 보던 곳을 글로 붙잡아 둔다 (porchr-ui#30)
-        if s.rows_cache.key.as_ref().is_some_and(|k| k.session == key.session && k.width != key.width) {
+        if s.rows_cache.key.as_ref().is_some_and(|k| k.block.session == key.block.session && k.block.width != key.block.width) {
             keep = view_anchor(s);
         }
-        let (rows, owners, ranges) = build_rows(s, w, &key.cover);
-        s.rows_cache = RowsCache { key: Some(key), rows: Rc::new(rows), owners: Rc::new(owners), ranges: Rc::new(ranges), body: 0 };
+        // 블록 밖의 것이 그대로면 판이 같은 블록의 줄은 다시 쓴다
+        let blocks = match &s.rows_cache.key {
+            Some(k) if k.block == key.block => std::mem::take(&mut s.rows_cache.blocks),
+            _ => HashMap::new(),
+        };
+        let (rows, owners, ranges, blocks) = build_rows(s, w, &key.cover, blocks);
+        s.rows_cache = RowsCache {
+            key: Some(key),
+            rows: Rc::new(rows),
+            owners: Rc::new(owners),
+            ranges: Rc::new(ranges),
+            body: 0,
+            blocks,
+        };
     }
     let out = rows_and_body(s, w);
     if let Some(a) = keep {
@@ -2164,11 +2192,12 @@ fn fill_body(s: &mut UiState, rows: &[TranscriptRow], owners: &[usize], pads: &[
     s.body.rebuild(b, follow);
 }
 
-/// 만든 줄: (줄, 줄마다의 블록, 블록마다의 줄 범위)
-type BuiltRows = (Vec<TranscriptRow>, Vec<usize>, Vec<(usize, usize)>);
+/// 만든 줄: (줄, 줄마다의 블록, 블록마다의 줄 범위, 블록의 판 → 그 블록의 줄)
+type BuiltRows = (Vec<TranscriptRow>, Vec<usize>, Vec<(usize, usize)>, HashMap<u64, Rc<Vec<ScreenRow>>>);
 
-/// 블록마다 줄을 만든다
-fn build_rows(s: &mut UiState, w: usize, cover: &[crate::model::Cover]) -> BuiltRows {
+/// 블록마다 줄을 만든다. `blocks`(블록의 판 → 줄)에 있는 블록은 그 줄을 다시 쓴다 (블록 밖의 것이 그대로일 때만 준다)
+fn build_rows(s: &mut UiState, w: usize, cover: &[crate::model::Cover], mut blocks: HashMap<u64, Rc<Vec<ScreenRow>>>) -> BuiltRows {
+    let mut kept: HashMap<u64, Rc<Vec<ScreenRow>>> = HashMap::with_capacity(s.transcript.items.len());
     let mut out: Vec<TranscriptRow> = Vec::new();
     // 줄마다 본문 버퍼의 블록 (블록 사이 빈 줄은 앞 블록에 든다)
     let mut owners: Vec<usize> = Vec::new();
@@ -2207,26 +2236,35 @@ fn build_rows(s: &mut UiState, w: usize, cover: &[crate::model::Cover]) -> Built
                 rs
             }
         };
+        let gen = s.transcript.items.generation_of(i).unwrap_or_default();
         let rows = match item {
             _ if matches!(cover[i], crate::model::Cover::Head(_)) => {
                 let crate::model::Cover::Head(n) = cover[i] else { unreachable!() };
-                vec![hidden_tools_row(n, w, &cx)]
+                Rc::new(vec![hidden_tools_row(n, w, &cx)])
             }
-            Item::Agent { text, .. } => md(text),
-            Item::Message(m) => {
-                let mut v = message_head(m, w, &cx);
-                v.extend(md(&m.text));
-                v
+            _ => {
+                let rows = blocks.remove(&gen).unwrap_or_else(|| {
+                    Rc::new(match item {
+                        Item::Agent { text, .. } => md(text),
+                        Item::Message(m) => {
+                            let mut v = message_head(m, w, &cx);
+                            v.extend(md(&m.text));
+                            v
+                        }
+                        _ => item_lines(item, w, &cx),
+                    })
+                });
+                kept.insert(gen, rows.clone());
+                rows
             }
-            _ => item_lines(item, w, &cx),
         };
-        for r in rows {
-            out.push((r, Some(i)));
+        for r in rows.iter() {
+            out.push((r.clone(), Some(i)));
             owners.push(i);
         }
         ranges.push((start, out.len()));
     }
-    (out, owners, ranges)
+    (out, owners, ranges, kept)
 }
 
 /// 본문 버퍼를 지금 대화 기록으로 다시 만든다 (찾기·마크가 접힌 블록을 펴고 바로 커서를 옮길 때, jump.rs). 그린 적이 없으면 하지 않는다
@@ -4570,6 +4608,40 @@ pub(crate) mod tests {
     /// 녹화의 도구 경로는 /work/sandbox 로 가려 두었다
     pub(crate) const CWD: &str = "/work/sandbox";
 
+    /// 대화 창 줄 캐시의 블록마다 줄 (블록의 판 → 줄의 자리)
+    fn cached_blocks(s: &UiState) -> HashMap<u64, *const Vec<ScreenRow>> {
+        s.rows_cache.blocks.iter().map(|(g, r)| (*g, Rc::as_ptr(r))).collect()
+    }
+
+    /// 글 조각 하나에는 그 블록만 다시 만든다: 다른 블록의 줄은 담아 둔 그대로 (porchr-ui#29: 블록 목록이 바뀌면 모든 블록을 다시 만들었다).
+    /// 블록 밖의 것(모델 목록 …)이 바뀌면 모두 다시
+    #[test]
+    fn a_chunk_rebuilds_only_the_block_it_changed() {
+        let mut s = crate::long_session::long_state(1);
+        screen(&mut s, 100, 30);
+        let before = cached_blocks(&s);
+        let n = s.transcript.items.len();
+        assert!(n > 20 && before.len() == n, "블록마다 줄을 담는다: {} / {n}", before.len());
+        let ev = raw(s.transcript.last_seq + 1, EventBody::AgentMessageChunk(ContentChunk::text("새 글 조각", Some("chunk".into()))));
+        s.apply_event(&porchr_proto::RawEvent { session_id: s.session_id.clone(), ..ev });
+        let scr = screen(&mut s, 100, 30);
+        assert!(scr.contains("새 글 조각"), "{scr}");
+        let after = cached_blocks(&s);
+        // 다시 만든 블록: 판이 새것이거나 줄의 자리가 바뀐 것
+        let rebuilt: Vec<usize> = (0..s.transcript.items.len())
+            .filter(|&i| {
+                let g = s.transcript.items.generation_of(i).unwrap();
+                before.get(&g) != after.get(&g)
+            })
+            .collect();
+        assert_eq!(rebuilt, vec![s.transcript.items.len() - 1], "새 블록(또는 길어진 마지막 블록)만 다시 만든다");
+        // 모델 목록이 바뀌면 (spec 줄의 모델 표시 이름) 모든 블록을 다시
+        s.transcript.models = vec![serde_json::from_value(serde_json::json!({ "value": "m", "displayName": "M" })).unwrap()];
+        screen(&mut s, 100, 30);
+        let again = cached_blocks(&s);
+        assert!(after.iter().all(|(g, p)| again.get(g) != Some(p)), "블록 밖의 것이 바뀌면 다시 만든다");
+    }
+
     /// stop_at_first_permission: 첫 권한 요청 뒤 awaiting_permission 상태가 된 곳에서 멈춘다
     pub(crate) fn state_with(name: &str, stop_at_first_permission: bool) -> UiState {
         let mut s = UiState::new("9da9b80e-0000".into(), CWD.into(), None);
@@ -5311,7 +5383,7 @@ pub(crate) mod tests {
         use crate::edit::{Cmd, Motion, Operator, VisualKind};
         use crate::keymap::Action;
         let mut s = UiState::new("s".into(), CWD.into(), None);
-        *s.transcript.items = (0..30).map(|i| Item::User { text: format!("질문 {i:02}"), message_id: None, images: vec![] }).collect();
+        s.transcript.items = crate::tracked::TrackedVec::from((0..30).map(|i| Item::User { text: format!("질문 {i:02}"), message_id: None, images: vec![] }).collect::<Vec<_>>());
         s.transcript_pad_top = 0; // 이 시험의 줄 자리는 위 여백 없이 센다
         s.vi_normal = true;
         s.cursor_shape = crate::state::CursorShape::Block;
@@ -6581,7 +6653,7 @@ pub(crate) mod tests {
             t.status = st;
             Item::Tool(t)
         };
-        *s.transcript.items = vec![
+        s.transcript.items = crate::tracked::TrackedVec::from(vec![
             Item::User { text: "질문".into(), message_id: None, images: vec![] },
             tool("a", "읽기 하나", ToolCallStatus::Completed),
             tool("b", "읽기 둘", ToolCallStatus::Completed),
@@ -6589,7 +6661,7 @@ pub(crate) mod tests {
             tool("d", "실패한 명령", ToolCallStatus::Failed),
             Item::Agent { text: "답 글".into(), message_id: None, open: false },
             tool("e", "마지막 읽기", ToolCallStatus::Completed),
-        ];
+        ]);
         let n = s.transcript.items.len() as u64;
         s.transcript.seqs = (1..=n).collect();
         s.transcript.last_seq = n;
@@ -6724,10 +6796,10 @@ pub(crate) mod tests {
     fn user_prompt_fills_the_row_and_turn_end_is_dim() {
         use ratatui::{backend::TestBackend, Terminal};
         let mut s = UiState::new("s".into(), CWD.into(), None);
-        *s.transcript.items = vec![
+        s.transcript.items = crate::tracked::TrackedVec::from(vec![
             Item::User { text: "첫 줄\n둘째 줄".into(), message_id: None, images: vec![] },
             Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true, took_ms: Some(3_000), at_ms: Some(1_763_400_000_000) },
-        ];
+        ]);
         s.transcript.seqs = vec![1, 2];
         s.transcript.last_seq = 2;
         let mut t = Terminal::new(TestBackend::new(60, 16)).unwrap();
@@ -6787,7 +6859,7 @@ pub(crate) mod tests {
             Item::Output(OutputItem { kind, source: source.into(), text: text.map(String::from), raw: serde_json::json!({"hook_name": "SessionStart:startup"}), meta: None, collapsed: true })
         };
         let mut s = UiState::new("s".into(), CWD.into(), None);
-        *s.transcript.items = vec![
+        s.transcript.items = crate::tracked::TrackedVec::from(vec![
             out(K::Hook, "system/hook_response", Some("오늘의 할 일: 시험\n둘째 줄")),
             out(K::Interrupted, "user/text", Some("[Request interrupted by user]")),
             out(K::Stderr, "stderr", Some("Warning: 무엇")),
@@ -6795,7 +6867,7 @@ pub(crate) mod tests {
             out(K::Unlisted, "system/api_retry", None),
             out(K::UnsupportedRequest, "control_request/hook_callback", Some("hook_callback")),
             Item::TurnEnd { stop_reason: "cancelled".into(), is_error: false, errors: vec!["[ede_diagnostic] 무엇".into()], collapsed: true, took_ms: None, at_ms: None },
-        ];
+        ]);
         s.transcript.seqs = (1..=7).collect();
         s.transcript.last_seq = 7;
         let scr = screen(&mut s, 100, 30);
