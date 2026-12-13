@@ -6,7 +6,7 @@ use crate::state::{CompatWarning, Effect, UiState};
 use crate::wins::WinName;
 use std::io::Write;
 use anyhow::Result;
-use porchr_client::mux::MuxClient;
+use porchr_client::mux::{MuxClient, Notes};
 use porchr_client::paths::Paths;
 use porchr_client::Compat;
 use porchr_proto::rpc::{
@@ -890,7 +890,7 @@ impl App {
 
     /// 다시 붙어서 마지막으로 받은 seq 다음부터 이어받는다.
     /// autostart가 false면 코어가 다시 뜰 때까지 기다리기만 한다 (사용자가 일부러 끈 코어를 UI가 되살리지 않게)
-    pub async fn reconnect(&mut self, autostart: bool) -> Result<mpsc::Receiver<Notification>> {
+    pub async fn reconnect(&mut self, autostart: bool) -> Result<Notes> {
         let (client, rx) = MuxClient::connect(&self.paths, autostart).await?;
         // 다시 뜬 코어는 다른 버전일 수 있다
         let compat = Self::hello(&client).await;

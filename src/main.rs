@@ -90,7 +90,7 @@ use anyhow::Result;
 use app::{short_id, App, Flow};
 use clap::Parser;
 use plugin::PluginHost;
-use porchr_client::mux::MuxClient;
+use porchr_client::mux::{MuxClient, Notes};
 use porchr_client::paths::Paths;
 use porchr_proto::rpc::Notification;
 use ratatui::crossterm::cursor::SetCursorStyle;
@@ -671,7 +671,7 @@ fn watch_signals(off: pasteevent::OffHandle, quit: mpsc::UnboundedSender<()>) {
 async fn run(
     terminal: &mut UiTerminal,
     app: &mut App,
-    first: mpsc::Receiver<Notification>,
+    first: Notes,
     keylog: &mut keylog::KeyLog,
     keys: termkeys::KeyMode,
     mut quit: mpsc::UnboundedReceiver<()>,
@@ -679,7 +679,7 @@ async fn run(
     let (key_tx, mut key_rx) = mpsc::channel::<Input>(64);
     let reader = KeyReader::spawn(key_tx);
     // 연결이 끊기면 None. 다시 붙으면 새 채널로 바꾼다
-    let mut notes: Option<mpsc::Receiver<Notification>> = Some(first);
+    let mut notes: Option<Notes> = Some(first);
     let mut tick = tokio::time::interval(Duration::from_millis(500));
     let mut retry = tokio::time::interval(Duration::from_secs(1));
     retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -857,7 +857,7 @@ enum EditTarget {
 }
 
 /// 일들을 차례로 한다
-async fn apply(app: &mut App, effects: Vec<Effect>, notes: &mut Option<mpsc::Receiver<Notification>>) -> After {
+async fn apply(app: &mut App, effects: Vec<Effect>, notes: &mut Option<Notes>) -> After {
     let mut away = None;
     for e in effects {
         match app.run_effect(e).await {
@@ -882,7 +882,7 @@ async fn apply(app: &mut App, effects: Vec<Effect>, notes: &mut Option<mpsc::Rec
 async fn hand_over(
     terminal: &mut UiTerminal,
     app: &mut App,
-    notes: &mut Option<mpsc::Receiver<Notification>>,
+    notes: &mut Option<Notes>,
     reader: &KeyReader,
     keys: termkeys::KeyMode,
     away: Away,
@@ -961,7 +961,7 @@ fn take_screen_back(terminal: &mut UiTerminal, app: &mut App, reader: &KeyReader
 async fn wait_with_notes<T>(
     fut: impl std::future::Future<Output = T>,
     app: &mut App,
-    notes: &mut Option<mpsc::Receiver<Notification>>,
+    notes: &mut Option<Notes>,
     later: &mut Vec<Effect>,
 ) -> T {
     tokio::pin!(fut);
@@ -1009,7 +1009,7 @@ impl Drop for IgnoreInterrupts {
 async fn agent_login(
     terminal: &mut UiTerminal,
     app: &mut App,
-    notes: &mut Option<mpsc::Receiver<Notification>>,
+    notes: &mut Option<Notes>,
     reader: &KeyReader,
     keys: termkeys::KeyMode,
     agent: String,
@@ -1058,7 +1058,7 @@ async fn agent_login(
 async fn external_editor(
     terminal: &mut UiTerminal,
     app: &mut App,
-    notes: &mut Option<mpsc::Receiver<Notification>>,
+    notes: &mut Option<Notes>,
     reader: &KeyReader,
     keys: termkeys::KeyMode,
     target: EditTarget,
@@ -1150,7 +1150,7 @@ async fn recv_job(rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<jobs::Job
 }
 
 /// 채널이 있으면 다음 알림(닫히면 None), 없으면 영영 기다린다
-async fn recv_or_wait(rx: &mut Option<mpsc::Receiver<Notification>>) -> Option<Notification> {
+async fn recv_or_wait(rx: &mut Option<Notes>) -> Option<Notification> {
     match rx {
         Some(r) => r.recv().await,
         None => std::future::pending().await,

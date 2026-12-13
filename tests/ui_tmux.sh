@@ -5182,5 +5182,37 @@ rm "$TMP/init.lua"
 unset PORCHR_FAKE_SCRIPT_DIR
 "$BIN" stop > /dev/null
 
+# --- 긴 세션을 지정해 띄우기 (porchr-ui#28): 이벤트가 1024개 넘는 세션을 지정해 띄워도 뜬다. 전에는 켤 때 구독한 세션의 지난 이벤트가
+#     알림 채널(1024칸)을 채워 그 뒤에 온 세션 목록 답을 읽지 못하고 빈 화면으로 멈췄다 ---
+export PORCHR_SOCKET="$TMP/core-long.sock" PORCHR_STATE_DIR="$TMP/state-long"; answered
+printf "$KO" > "$PORCHR_CONFIG"
+# 녹화의 첫 글 조각을 1300개로 (조각마다 이벤트 하나)
+python3 -I - "$CORE/fixtures/claude/multiturn.jsonl" "$TMP/long.jsonl" <<'PY'
+import json, sys
+out, done = [], False
+for line in open(sys.argv[1], encoding="utf-8"):
+    m = json.loads(line).get("msg", {})
+    if not done and m.get("type") == "stream_event" and m["event"].get("delta", {}).get("type") == "text_delta":
+        for i in range(1, 1301):
+            c = json.loads(line)
+            c["msg"]["event"]["delta"]["text"] = f"조각 {i}\n\n" if i < 1300 else "마지막 조각"
+            out.append(json.dumps(c, ensure_ascii=False))
+        done = True
+        continue
+    out.append(line.rstrip("\n"))
+open(sys.argv[2], "w", encoding="utf-8").write("\n".join(out) + "\n")
+PY
+export PORCHR_FAKE_FIXTURE="$TMP/long.jsonl" PORCHR_FAKE_DELAY=0
+LONG="$("$BIN" new --cwd "$SANDBOX")"
+"$BIN" prompt "$LONG" "길게 답해" --wait > /dev/null
+LONGN="$("$BIN" events "$LONG" | wc -l | tr -d ' ')"
+[ "$LONGN" -gt 1100 ] || fail "긴 세션의 이벤트가 1100개 넘게 ($LONGN)"
+ui "$LONG" --plugin "'$NVIM'"
+wait_for "마지막 조각" || fail "이벤트가 1024개 넘는 세션(${LONGN}개)을 지정해 띄워도 대화가 뜬다"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (긴 세션)"
+pass "이벤트가 1024개 넘는 세션을 지정해 띄우기 (${LONGN}개)"
+keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (긴 세션)"
+"$BIN" stop > /dev/null
+
 UI_TMUX_PASSED=1
 echo "PASS"
