@@ -775,12 +775,13 @@ impl App {
         let plugin = [plugin, second].into_iter().flatten().min();
         let docs = self.state.completion.as_ref().and_then(|m| m.docs_deadline());
         let drag = self.state.mouse.deadline();
-        [plugin, self.state.body.flash_deadline(), docs, self.state.file_ask_deadline(), self.state.anim_due, drag].into_iter().flatten().min()
+        [plugin, self.state.body.flash_deadline(), self.state.input_flash_deadline(), docs, self.state.file_ask_deadline(), self.state.anim_due, drag].into_iter().flatten().min()
     }
 
     /// 깨어났을 때 할 일 (플러그인 타이머, @ 경로 후보를 물을 때)
     pub fn on_deadline(&mut self) -> Vec<Effect> {
         self.state.body.clear_expired_flash();
+        self.state.clear_expired_input_flash();
         let mut effects: Vec<Effect> = vec![];
         if let Some(p) = self.plugin.as_mut() {
             p.on_deadline(&mut self.state);

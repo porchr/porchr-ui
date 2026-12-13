@@ -633,7 +633,7 @@ impl crate::layout::Query for BuiltinWins<'_> {
                 // 입력창 줄 수: 틀(테두리·여백, 엔진 창 설정) 안의 글 줄
                 let cfg = self.s.panels.borrow().engine_frame(W::INPUT).cfg;
                 let iw = (cross.saturating_sub(cfg.frame_h()) as usize).max(2);
-                let (lines, cur) = self.s.input.layout_hl(iw, &self.found);
+                let (lines, cur) = self.s.input.layout_flash(iw, &self.found, self.s.input_flash());
                 let n = lines.len().max(1) + cfg.frame_v() as usize;
                 self.input = Some((lines, cur));
                 n
@@ -2873,6 +2873,7 @@ fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::Mar
                     .map(|(t, m)| {
                         let style = match m {
                             Mark::Visual => hl_named("Visual", wh),
+                            Mark::Yank => hl_named("Yank", wh),
                             Mark::CurSearch if focused => hl_named("CurSearch", wh),
                             Mark::Search | Mark::CurSearch => hl_named("Search", wh),
                             Mark::None => Style::new(),

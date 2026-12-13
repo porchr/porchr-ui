@@ -19,6 +19,8 @@ pub enum Mark {
     CurSearch,
     /// visual로 고른 곳
     Visual,
+    /// 막 복사한 곳 (잠깐)
+    Yank,
 }
 
 /// 화면 한 줄: (글, 칠하는 까닭) 조각들
@@ -2312,6 +2314,11 @@ impl TextInput {
 
     /// `layout_marked`에 찾은 곳 `[s, e)`들도 칠한다 (hlsearch). 커서가 처음에 있는 찾은 곳은 `CurSearch`
     pub fn layout_hl(&self, width: usize, found: &[(usize, usize)]) -> (Vec<MarkedLine>, (usize, usize)) {
+        self.layout_flash(width, found, None)
+    }
+
+    /// `layout_hl`에 막 복사한 곳 `[s, e)`도 칠한다 (`Yank`: 고른 곳 다음, 찾은 곳보다 먼저)
+    pub fn layout_flash(&self, width: usize, found: &[(usize, usize)], flash: Option<(usize, usize)>) -> (Vec<MarkedLine>, (usize, usize)) {
         let width = width.max(2);
         // 줄 단위면 끝 줄의 줄바꿈까지 고른 것으로 친다
         let blk = self.block();
@@ -2322,6 +2329,9 @@ impl TextInput {
         let marked = |i: usize| -> Mark {
             if sel.is_some_and(|(a, b)| i >= a && i < b) {
                 return Mark::Visual;
+            }
+            if flash.is_some_and(|(a, b)| i >= a && i < b) {
+                return Mark::Yank;
             }
             let k = found.partition_point(|(_, e)| *e <= i);
             match found.get(k) {

@@ -110,7 +110,7 @@ porchr ui [SESSION] [OPTIONS]
 ### 입력창과 vim 편집
 
 - vim 편집 엔진은 porchr-ui(Rust)에 있고 키는 플러그인이 묶는다. 글을 받지 않는 플러그인 모드(normal·visual)에서 쓴다. 내장 키맵은 모드가 없어서 vim 동작을 묶지 않는다. 키는 porchr-nvim README에 있다
-- **입력창:** 이동 `motion.*`, 연산자(`op.delete/change/yank` 등) + 이동·텍스트 객체 (연산자 대기, 숫자 접두는 곱한다), 붙이기, 실행 취소 (nvim처럼 나무: 되돌린 뒤 고쳐도 되돌린 상태가 갈래로 남고, `edit.undo_older`·`edit.undo_newer`는 갈래를 건너 만든 차례로 앞·뒤 상태로 간다. `g-` `g+`와 같다), 글자·줄·블록 visual, `.` 되풀이, 레지스터, 줄 옮기기(`edit.move_line_down`·`edit.move_line_up`: 지금 줄, visual이면 고른 줄들을 숫자만큼 아래·위로. LazyVim `<A-j>` `<A-k>`와 같고 INSERT에서도). 코드: `src/edit.rs` (순수 함수), `src/input.rs`
+- **입력창:** 이동 `motion.*`, 연산자(`op.delete/change/yank` 등) + 이동·텍스트 객체 (연산자 대기, 숫자 접두는 곱한다), 붙이기, 실행 취소 (nvim처럼 나무: 되돌린 뒤 고쳐도 되돌린 상태가 갈래로 남고, `edit.undo_older`·`edit.undo_newer`는 갈래를 건너 만든 차례로 앞·뒤 상태로 간다. `g-` `g+`와 같다), 글자·줄·블록 visual, `.` 되풀이, 레지스터 (복사한 곳은 대화 창처럼 300ms 칠한다: `Yank`), 줄 옮기기(`edit.move_line_down`·`edit.move_line_up`: 지금 줄, visual이면 고른 줄들을 숫자만큼 아래·위로. LazyVim `<A-j>` `<A-k>`와 같고 INSERT에서도). 코드: `src/edit.rs` (순수 함수), `src/input.rs`
 - **nvim 기본 동작:** nvim `:h index`와 맞대어 입력창·대화 창에서 뜻이 있는 것: 화면 스크롤(`src/screen.rs`), 뛰기 목록·바꾼 곳 목록·입력창 마크(`src/inmarks.rs`), 찾기 잇기(`gn`, `d/글`), 대화 창 접기(`zo` `zR` …), 바꿔 쓰기 모드(`porchr.mode.define`의 `replace = true`), INSERT `Ctrl+o`, `U`, visual 바꾸기의 `.`, 글자 모음(NFD 한글·결합 부호·ZWJ 그림 글자를 글자 하나로, unicode-segmentation), `gx`(macOS `open`으로 연다, 링크 글 위면 그 링크 주소)
 - **블록 visual** (`src/block.rs`, Neovim `ops.c`의 `block_prep`과 블록 연산을 옮겼다): `porchr.mode.define`의 `visual = "block"`. 블록 레지스터는 폭을 기억한다(`Register.block`). 대화 창에서는 화면 줄 × 화면 열의 네모다. 연산자 뒤 `Ctrl+v`(`op.force_block`). visual에서 커서는 줄 끝 너머 한 칸에 설 수 있고 (nvim과 같다), 탭은 다음 tabstop까지 센다
 - **nvim과 맞댄다:** 같은 글·같은 키를 `nvim --headless --clean`에 넣은 결과와 맞댄다 ("시험")

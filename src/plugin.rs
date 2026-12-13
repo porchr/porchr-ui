@@ -6772,6 +6772,51 @@ error('x')
     }
 
     /// 키: <A-j> <A-k> 줄 옮기기(NORMAL·visual·INSERT), <leader>br bc by (트리 r e <A-j>는 code_tree_tests.rs)
+    /// 입력창에서 복사하면 대화 창처럼 복사한 곳을 잠깐 칠한다 (`Yank`). 붙인 곳은 칠하지 않고, 글이 바뀌거나 시간이 지나면 없다
+    #[test]
+    fn nvim_input_yank_flashes() {
+        let mut h = nvim();
+        let mut st = state();
+        h.start(&mut st);
+        st.input.set_text("하나 둘\n셋");
+        st.input.set_cursor(0);
+        // 칠한 칸: 입력창 글 칸 가운데 `Yank` 꾸밈인 칸의 글
+        let ys = crate::theme::hl_name("Yank");
+        assert!(ys != ratatui::style::Style::new(), "Yank에 꾸밈이 있다");
+        let flashed = |st: &mut UiState| {
+            let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 20)).unwrap();
+            t.draw(|f| crate::view::draw(f, st)).unwrap();
+            let r = st.text_rects.iter().find(|(n, _)| *n == WinName::INPUT).map(|(_, r)| *r).expect("입력창 글 칸");
+            let b = t.backend().buffer();
+            let mut out = String::new();
+            for y in r.y..r.y + r.height {
+                for x in r.x..r.x + r.width {
+                    let c = &b[(x, y)];
+                    let yank = ys.fg.is_none_or(|v| c.fg == v) && ys.bg.is_none_or(|v| c.bg == v) && c.modifier.contains(ys.add_modifier);
+                    if yank && !c.symbol().trim().is_empty() {
+                        out.push_str(c.symbol());
+                    }
+                }
+            }
+            out
+        };
+        press(&mut h, &mut st, "yiw");
+        assert_eq!(st.register.text, "하나");
+        assert_eq!(st.input_flash(), Some((0, "하나".len())));
+        assert_eq!(flashed(&mut st), "하나", "복사한 곳을 칠한다");
+        press(&mut h, &mut st, "jyy");
+        assert_eq!(flashed(&mut st), "셋", "줄 복사도");
+        press(&mut h, &mut st, "p");
+        assert_eq!(st.input.text(), "하나 둘\n셋\n셋");
+        assert_eq!((st.input_flash(), flashed(&mut st).as_str()), (None, ""), "붙인 곳은 칠하지 않고 앞 복사 칠하기도 끝난다");
+        press(&mut h, &mut st, "yy");
+        assert!(st.input_flash().is_some());
+        std::thread::sleep(crate::body::FLASH);
+        assert_eq!(st.input_flash(), None, "잠깐 뒤 끝난다");
+        st.clear_expired_input_flash();
+        assert!(st.input_flash_deadline().is_none());
+    }
+
     #[test]
     fn nvim_line_move_and_session_keys() {
         use crate::sessions::tests::info;
