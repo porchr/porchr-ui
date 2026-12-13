@@ -402,12 +402,58 @@ fn transcript_box_flows_text_and_scrolls_with_it() {
     let (b3, _) = draw(&mut h, &mut st);
     assert_ne!(st.body.built(), built);
     assert!(st.body.text().ends_with(" 더온글"));
-    assert_eq!(placeholders(&b3).len(), 40);
+    assert_eq!(placeholders(&b3).len(), 40, "맨 아래를 따라가면 끝 상자가 다 보인다");
+    // 대화 창에서 맨 위로 가면 끝 상자는 창 밖, 입력창으로 돌아와 맨 아래를 따라가면 다시 다 보인다
+    st.set_focus(crate::wins::WinName::TRANSCRIPT);
+    st.body.goto_row(0, true);
+    let (b4, _) = draw(&mut h, &mut st);
+    assert_eq!(st.wins.view(crate::wins::WinName::TRANSCRIPT).top, 0);
+    assert!(placeholders(&b4).is_empty(), "끝 상자는 대화 끝에 붙어 있다");
+    st.set_focus(crate::wins::WinName::INPUT);
+    st.body_follow = true;
+    let (b5, _) = draw(&mut h, &mut st);
+    assert_eq!(placeholders(&b5).len(), 40);
     h.lua.load("porchr.image.set(1, { float = false })").exec().unwrap();
     let _ = draw(&mut h, &mut st);
     assert!(st.flow_boxes.is_empty());
     assert_eq!(st.body.text(), format!("{with_box} 더온글"), "본문 버퍼 글은 상자가 없을 때와 같다");
     assert!(h.sounds_played().is_empty());
+}
+
+/// 대화 창 그림 상자의 기본 크기와 세션 거르기: 폭을 주지 않으면 대화 창 폭의 25%, 높이를 주지 않으면 그 폭에 그림 비율대로 (칸 픽셀 크기를
+/// 모르면 칸 높이를 폭의 두 배로). seq에 붙은 상자에 `session`을 주면 그 세션을 볼 때만
+#[test]
+fn transcript_box_default_size_and_session() {
+    let (mut h, mut st, _d) = setup(
+        Mode::Tmux,
+        Some(
+            r#"
+        local IMG = porchr.image.load("pic.png")
+        porchr.on("user_message_chunk", function(ev)
+          porchr.image.place(IMG, { win = "transcript", float = "left", anchor = ev.seq, session = "other" })
+          porchr.image.place(IMG, { win = "transcript", float = "right", anchor = ev.seq, session = "s" })
+        end)
+    "#,
+        ),
+    );
+    let feed = |h: &mut PluginHost, st: &mut UiState, seq: u64, body: porchr_proto::EventBody| {
+        let v = serde_json::to_value(porchr_proto::Event { seq, session_id: "s".into(), ts: seq, body }).unwrap();
+        let ev: porchr_proto::RawEvent = serde_json::from_value(v).unwrap();
+        st.apply_event(&ev);
+        h.on_event(&ev, st);
+    };
+    feed(&mut h, &mut st, 1, porchr_proto::EventBody::UserMessageChunk(porchr_proto::ContentChunk::text("질문", None)));
+    let words: Vec<String> = (1..=300).map(|i| format!("w{i:03}")).collect();
+    feed(&mut h, &mut st, 2, porchr_proto::EventBody::AgentMessageChunk(porchr_proto::ContentChunk::text(&words.join(" "), Some("m1".into()))));
+    let _ = draw(&mut h, &mut st);
+    assert_eq!(st.flow_boxes.len(), 1, "다른 세션의 상자는 놓지 않는다: {:?}", st.flow_boxes);
+    let bx = st.flow_boxes[0].clone();
+    assert_eq!(bx.side, crate::boxflow::Side::Right);
+    let area_w = st.wins.view(crate::wins::WinName::TRANSCRIPT).width + 2;
+    assert_eq!(bx.cols, area_w / 4, "폭 기본은 대화 창의 25%");
+    // pic.png는 16x8 픽셀: 칸 수 × 1 × 8 / (16 × 2), 올림
+    assert_eq!(bx.rows, (bx.cols * 8).div_ceil(32), "높이 기본은 그림 비율대로");
+    assert_eq!(bx.top, 0, "질문 블록 첫 줄에");
 }
 
 /// clear 상자 (질문 그림 상자처럼 블록에 붙은 상자): 다음 블록은 상자 밑 한 줄 뒤에서, 그 사이 더한 줄은 본문 버퍼에서 커서가 서지 않는
