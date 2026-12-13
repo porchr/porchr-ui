@@ -147,8 +147,14 @@ pub(crate) fn exited(pid: u32, block: bool) -> std::io::Result<bool> {
         let flags = libc::WEXITED | libc::WNOWAIT | if block { 0 } else { libc::WNOHANG };
         let r = unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, flags) };
         if r == 0 {
-            // WNOHANG이고 아직이면 si_pid가 0
-            return Ok(unsafe { info.si_pid() } != 0);
+            // WNOHANG이고 아직이면 si_pid가 0. 끝난 것만 끝으로 본다: macOS는 WEXITED만 줘도 멈춘 자식(/dev/tty를 읽으려다 SIGTTIN 등)을 알릴 수
+            // 있다 (멈춘 자식은 끌 수 있어야 한다)
+            let done = unsafe { info.si_pid() } != 0 && matches!(info.si_code, libc::CLD_EXITED | libc::CLD_KILLED | libc::CLD_DUMPED);
+            if done || !block {
+                return Ok(done);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            continue;
         }
         let e = std::io::Error::last_os_error();
         if e.kind() != std::io::ErrorKind::Interrupted {
@@ -380,6 +386,15 @@ mod tests {
         assert!(exited(child.id(), true).unwrap());
         assert!(exited(child.id(), false).unwrap(), "거두지 않았으니 또 보인다");
         assert_eq!(child.try_wait().unwrap().and_then(|s| s.code()), Some(3), "상태는 그대로 거둔다");
+        // 멈춘 자식은 끝난 것이 아니다 (끌 수 있다)
+        let mut stopped = std::process::Command::new("sleep").arg("5").spawn().unwrap();
+        // SAFETY: 이 시험이 띄운 자식에게 신호를 보낼 뿐이다
+        unsafe { libc::kill(stopped.id() as libc::pid_t, libc::SIGSTOP) };
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!exited(stopped.id(), false).unwrap(), "멈춤은 끝이 아니다");
+        let _ = stopped.kill();
+        assert!(exited(stopped.id(), true).unwrap());
+        let _ = stopped.wait();
     }
 
     /// 거두기 전에 pid를 비운다: 끝난 작업에는 (끝을 알리기 전에도) 끄기를 보내지 않는다. 도는 작업은 묶음째 끈다
