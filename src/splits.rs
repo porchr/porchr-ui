@@ -137,6 +137,9 @@ pub struct Tab {
     pub zoom: Option<u32>,
     /// 이 탭을 떠날 때 포커스가 있던 창 (돌아오면 그 창이 아직 있으면 거기로)
     pub focus: Option<WinName>,
+    /// porchr가 에이전트가 쓴 캔버스를 띄우려고 나눈 window (`porchr.opt.canvas_open = "split"`): 남아서 캔버스를 보이면 다음 캔버스도
+    /// 이 window에 (캔버스마다 또 나누지 않는다)
+    pub auto_canvas: Option<u32>,
     /// 마지막으로 포커스가 있던 session window (이름이 `transcript`, [`Tab::lead`]: 대화 자리 window가 아니게 되면 나무 차례로 첫 것)
     lead: u32,
     ids: Rc<Ids>,
@@ -161,7 +164,7 @@ impl Tab {
         } else {
             (Buf::Session(session.to_string()), vec![Buf::Session(session.to_string())], vec![session.to_string()])
         };
-        Tab { id, root: Split::Leaf(win), wins: vec![Window { id: win, buf, hist: vec![], alt_wiped: false }], list, cur: win, session: session.to_string(), seen, gone: vec![], zoom: None, focus: None, lead: win, ids }
+        Tab { id, root: Split::Leaf(win), wins: vec![Window { id: win, buf, hist: vec![], alt_wiped: false }], list, cur: win, session: session.to_string(), seen, gone: vec![], zoom: None, focus: None, auto_canvas: None, lead: win, ids }
     }
 
     /// 탭을 welcome으로 (마지막 window를 닫았다: 새 탭과 같다). window 번호는 이어 센다
@@ -176,6 +179,7 @@ impl Tab {
         self.seen.clear();
         self.gone.clear();
         self.zoom = None;
+        self.auto_canvas = None;
     }
 
     /// 지금 세션이 없다 (welcome 상태)
