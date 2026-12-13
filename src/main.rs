@@ -50,6 +50,7 @@ mod model;
 mod mouse;
 mod notify_api;
 mod overlay;
+mod pace;
 mod pasteevent;
 mod panel;
 mod panel_api;
@@ -73,7 +74,10 @@ mod theme;
 mod termkeys;
 #[cfg(test)]
 mod testdir;
+#[cfg(test)]
+mod long_session;
 mod transcript_api;
+mod tracked;
 mod state;
 mod status_api;
 mod ui_config;
@@ -90,7 +94,7 @@ use anyhow::Result;
 use app::{short_id, App, Flow};
 use clap::Parser;
 use plugin::PluginHost;
-use porchr_client::mux::MuxClient;
+use porchr_client::mux::{MuxClient, Notes};
 use porchr_client::paths::Paths;
 use porchr_proto::rpc::Notification;
 use ratatui::crossterm::cursor::SetCursorStyle;
@@ -671,7 +675,7 @@ fn watch_signals(off: pasteevent::OffHandle, quit: mpsc::UnboundedSender<()>) {
 async fn run(
     terminal: &mut UiTerminal,
     app: &mut App,
-    first: mpsc::Receiver<Notification>,
+    first: Notes,
     keylog: &mut keylog::KeyLog,
     keys: termkeys::KeyMode,
     mut quit: mpsc::UnboundedReceiver<()>,
@@ -679,11 +683,13 @@ async fn run(
     let (key_tx, mut key_rx) = mpsc::channel::<Input>(64);
     let reader = KeyReader::spawn(key_tx);
     // 연결이 끊기면 None. 다시 붙으면 새 채널로 바꾼다
-    let mut notes: Option<mpsc::Receiver<Notification>> = Some(first);
+    let mut notes: Option<Notes> = Some(first);
     let mut tick = tokio::time::interval(Duration::from_millis(500));
     let mut retry = tokio::time::interval(Duration::from_secs(1));
     retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut cursor = CursorShape::Default;
+    // 알림만으로 깬 그리기는 한 프레임에 한 번까지 (글을 흘리는 동안)
+    let mut pacer = pace::Pacer::default();
     // 뒤에서 한 코어 호출의 답 (파일 후보, 권한 모드 바꾸기)
     let mut background = app.take_background();
     // 플러그인 작업(porchr.system)이 끝난 것
@@ -706,37 +712,45 @@ async fn run(
         if app.take_reloaded() {
             jobs = app.take_jobs();
         }
-        // 탭에 보이는 세션마다 구독 (window마다 다른 세션, porchr#52): 키·알림이 window의 buffer를 바꿨으면 그 세션을 받고 보이지 않게 된 것은 끊는다
-        app.sync_visible().await;
-        app.prepare_draw();
-        // 모드·포커스가 바뀌었으면 플러그인에 알린다 (porchr.on_ui). 키·알림·세션 바꾸기·$EDITOR에서 돌아오기 뒤 모두
-        // 이 한 곳이다. $EDITOR가 떠 있는 동안은 루프가 여기 오지 않는다
-        let size = terminal.size().unwrap_or_default();
-        let effects = app.fire_ui(ratatui::layout::Rect::new(0, 0, size.width, size.height));
-        if !effects.is_empty() {
-            match apply(app, effects, &mut notes).await {
-                After::Quit => return Ok(()),
-                After::Away(away) => {
-                    hand_over(terminal, app, &mut notes, &reader, keys, away).await?;
-                    cursor = CursorShape::Default;
-                    continue;
+        // 알림으로 깼고 앞 그리기에서 한 프레임이 지나지 않았다: 그리지 않고 다음 깨기를 기다린다 (그 프레임 끝에 깬다)
+        if pacer.should_draw() {
+            // 탭에 보이는 세션마다 구독 (window마다 다른 세션, porchr#52): 키·알림이 window의 buffer를 바꿨으면 그 세션을 받고 보이지 않게 된 것은 끊는다
+            app.sync_visible().await;
+            app.prepare_draw();
+            // 모드·포커스가 바뀌었으면 플러그인에 알린다 (porchr.on_ui). 키·알림·세션 바꾸기·$EDITOR에서 돌아오기 뒤 모두
+            // 이 한 곳이다. $EDITOR가 떠 있는 동안은 루프가 여기 오지 않는다
+            let size = terminal.size().unwrap_or_default();
+            let effects = app.fire_ui(ratatui::layout::Rect::new(0, 0, size.width, size.height));
+            if !effects.is_empty() {
+                match apply(app, effects, &mut notes).await {
+                    After::Quit => return Ok(()),
+                    After::Away(away) => {
+                        hand_over(terminal, app, &mut notes, &reader, keys, away).await?;
+                        cursor = CursorShape::Default;
+                        continue;
+                    }
+                    After::Continue => {}
                 }
-                After::Continue => {}
             }
-        }
-        terminal.draw(|f| view::draw(f, &mut app.state))?;
-        if app.state.shown_cursor() != cursor {
-            cursor = app.state.shown_cursor();
-            let style = match cursor {
-                CursorShape::Default => SetCursorStyle::DefaultUserShape,
-                CursorShape::Bar => SetCursorStyle::SteadyBar,
-                CursorShape::Block => SetCursorStyle::SteadyBlock,
-                CursorShape::Underline => SetCursorStyle::SteadyUnderScore,
-            };
-            let _ = execute!(std::io::stdout(), style);
+            terminal.draw(|f| view::draw(f, &mut app.state))?;
+            if app.state.shown_cursor() != cursor {
+                cursor = app.state.shown_cursor();
+                let style = match cursor {
+                    CursorShape::Default => SetCursorStyle::DefaultUserShape,
+                    CursorShape::Bar => SetCursorStyle::SteadyBar,
+                    CursorShape::Block => SetCursorStyle::SteadyBlock,
+                    CursorShape::Underline => SetCursorStyle::SteadyUnderScore,
+                };
+                let _ = execute!(std::io::stdout(), style);
+            }
+            pacer.drawn(std::time::Instant::now());
         }
         let deadline = app.deadline();
+        let due = pacer.due();
+        pacer.woke();
         tokio::select! {
+            // 미룬 그리기
+            _ = sleep_until(due), if due.is_some() => {}
             // which-key 창을 띄울 때, 플러그인 타이머, @ 경로 후보를 물을 때 등
             _ = sleep_until(deadline) => {
                 let effects = app.on_deadline();
@@ -800,6 +814,7 @@ async fn run(
                         }
                     }
                     settle!(effects);
+                    pacer.note(std::time::Instant::now());
                 }
                 None => {
                     notes = None;
@@ -857,7 +872,7 @@ enum EditTarget {
 }
 
 /// 일들을 차례로 한다
-async fn apply(app: &mut App, effects: Vec<Effect>, notes: &mut Option<mpsc::Receiver<Notification>>) -> After {
+async fn apply(app: &mut App, effects: Vec<Effect>, notes: &mut Option<Notes>) -> After {
     let mut away = None;
     for e in effects {
         match app.run_effect(e).await {
@@ -882,7 +897,7 @@ async fn apply(app: &mut App, effects: Vec<Effect>, notes: &mut Option<mpsc::Rec
 async fn hand_over(
     terminal: &mut UiTerminal,
     app: &mut App,
-    notes: &mut Option<mpsc::Receiver<Notification>>,
+    notes: &mut Option<Notes>,
     reader: &KeyReader,
     keys: termkeys::KeyMode,
     away: Away,
@@ -961,7 +976,7 @@ fn take_screen_back(terminal: &mut UiTerminal, app: &mut App, reader: &KeyReader
 async fn wait_with_notes<T>(
     fut: impl std::future::Future<Output = T>,
     app: &mut App,
-    notes: &mut Option<mpsc::Receiver<Notification>>,
+    notes: &mut Option<Notes>,
     later: &mut Vec<Effect>,
 ) -> T {
     tokio::pin!(fut);
@@ -1009,7 +1024,7 @@ impl Drop for IgnoreInterrupts {
 async fn agent_login(
     terminal: &mut UiTerminal,
     app: &mut App,
-    notes: &mut Option<mpsc::Receiver<Notification>>,
+    notes: &mut Option<Notes>,
     reader: &KeyReader,
     keys: termkeys::KeyMode,
     agent: String,
@@ -1058,7 +1073,7 @@ async fn agent_login(
 async fn external_editor(
     terminal: &mut UiTerminal,
     app: &mut App,
-    notes: &mut Option<mpsc::Receiver<Notification>>,
+    notes: &mut Option<Notes>,
     reader: &KeyReader,
     keys: termkeys::KeyMode,
     target: EditTarget,
@@ -1150,7 +1165,7 @@ async fn recv_job(rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<jobs::Job
 }
 
 /// 채널이 있으면 다음 알림(닫히면 None), 없으면 영영 기다린다
-async fn recv_or_wait(rx: &mut Option<mpsc::Receiver<Notification>>) -> Option<Notification> {
+async fn recv_or_wait(rx: &mut Option<Notes>) -> Option<Notification> {
     match rx {
         Some(r) => r.recv().await,
         None => std::future::pending().await,

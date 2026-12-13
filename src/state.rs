@@ -316,6 +316,8 @@ pub struct UiState {
     pub link_term: crate::linkopen::Term,
     /// 그린 Markdown (블록 위치 → 글 길이, 폭, 줄). 글이 길어지거나 폭이 바뀌면 다시 그린다 (view.rs)
     pub md_cache: std::collections::HashMap<usize, (usize, usize, Vec<crate::wrap::ScreenRow>)>,
+    /// 대화 창이 만든 줄 (view.rs `transcript_rows`: 줄을 만드는 데 쓰는 것이 그대로면 다시 쓴다). `md_cache`처럼 window마다
+    pub rows_cache: crate::view::RowsCache,
     /// `md_cache`를 그린 때의 테마·이름표 판 (`theme::generation`, 바뀌면 비운다)
     pub theme_gen: u64,
     /// 플러그인이 채운다: 모드 이름, 커서 모양
@@ -425,6 +427,11 @@ pub struct UiState {
     pub pending_wait: u64,
     /// 구독한 때의 마지막 seq. 여기까지는 지난 이벤트를 다시 받는 중이다 (`porchr.on_ui`는 그동안 부르지 않는다)
     pub replay_seq: u64,
+    /// 이 세션의 앞 상태를 버리고(구독을 끊고) 새로 받는 상태면 그 앞 상태가 받은 마지막 seq: 앞 구독의 늦은 이벤트는 이보다 뒤다
+    /// (`stale_event`, porchr-ui#27). 이번 구독의 이벤트를 하나 받으면 비운다
+    pub(crate) stale_floor: Option<u64>,
+    /// 구독을 끊으며 버린 세션 상태가 받은 마지막 seq (세션마다). 그 세션을 새 상태로 다시 받을 때 `stale_floor`가 된다
+    pub(crate) dropped_seqs: HashMap<String, u64>,
     /// 지금 탭의 window 나눔·buffer 목록 (splits.rs, porchr#46). 세션을 바꿔도 남는다
     pub tab: crate::splits::Tab,
     /// 탭 차례와 다른 탭들 (지금 탭 자리는 비어 있다: `tab`). 세션을 바꿔도 남는다
@@ -440,6 +447,10 @@ pub struct UiState {
     parked: Option<Body>,
     /// 지금 상태(`body`·`selected`·`body_follow` …)가 그 보기인 session window: 탭의 lead (이름 `transcript`, sessionwin.rs)
     pub(crate) lead_win: u32,
+    /// window마다·세션마다 떠날 때의 자리 (porchr-ui#31, sessionwin.rs `Spot`). 맨 아래를 따라가다 떠났으면 없다. porchr-ui를 끄면 사라진다
+    pub(crate) spots: HashMap<(u32, String), crate::sessionwin::Spot>,
+    /// 돌아온 세션에서 갈 자리 (지난 이벤트를 다 받은 뒤 대화 창을 그릴 때 간다)
+    pub(crate) restore: Option<crate::sessionwin::Spot>,
     /// lead가 아닌 session window(`transcript.<번호>`)의 보기 (window 번호마다, sessionwin.rs). 보기마다 그 세션이 적혀 있어 window가 다른
     /// 세션을 보이게 되면 그 window의 보기만 새로 시작한다 (porchr#52)
     pub(crate) session_views: HashMap<u32, crate::sessionwin::SessionView>,
@@ -475,6 +486,7 @@ impl UiState {
             ask_gate: Default::default(),
             ask_minimal_shown: false,
             md_cache: Default::default(),
+            rows_cache: Default::default(),
             click_rows: vec![],
             mouse_wins: vec![],
             text_rects: vec![],
@@ -569,6 +581,8 @@ impl UiState {
             pending_hit: None,
             pending_wait: 0,
             replay_seq: 0,
+            stale_floor: None,
+            dropped_seqs: HashMap::new(),
             tab,
             tabs: Default::default(),
             entering_tab: None,
@@ -576,6 +590,8 @@ impl UiState {
             body_win: WinName::TRANSCRIPT,
             parked: None,
             lead_win,
+            spots: HashMap::new(),
+            restore: None,
             session_views: HashMap::new(),
             held: HashMap::new(),
         }
@@ -1202,6 +1218,23 @@ impl UiState {
         // lead의 보기는 새로 시작한다 (대화 창처럼, 지금 상태). 다른 session window의 보기와 탭에 보이는 다른 세션의 상태는 그대로 (window마다 그
         // 세션의 것: 보기에 적힌 세션이 window의 세션과 다르면 버린다, porchr#52)
         st.lead_win = st.tab.lead().unwrap_or(self.lead_win);
+        // buffer마다 마지막 자리 (porchr-ui#31): 떠나는 세션의 자리를 그 window에 남기고, 오는 세션의 자리가 그 window에 있으면 간다
+        let mut spots = std::mem::take(&mut self.spots);
+        if !self.session_id.is_empty() {
+            let at = (self.lead_win, self.session_id.clone());
+            match self.spot() {
+                Some(sp) => spots.insert(at, sp),
+                None => spots.remove(&at),
+            };
+        }
+        st.restore = spots.get(&(st.lead_win, id.to_string())).cloned();
+        st.spots = spots;
+        // 떠나는 세션의 상태는 버린다 (다른 window가 보이면 app.rs가 든 상태로 되살린다): 다시 받을 때 앞 구독의 늦은 이벤트를 가린다
+        st.dropped_seqs = std::mem::take(&mut self.dropped_seqs);
+        if !self.session_id.is_empty() {
+            st.dropped_seqs.insert(self.session_id.clone(), self.transcript.last_seq);
+        }
+        st.stale_floor = st.dropped_seqs.get(id).copied();
         st.session_views = std::mem::take(&mut self.session_views);
         st.held = std::mem::take(&mut self.held);
         // 다른 window가 보이던 세션이면 든 상태(받아 둔 대화 글·답 대기·구독 seq)를 그대로 쓴다: app.rs가 다시 구독하지 않는다

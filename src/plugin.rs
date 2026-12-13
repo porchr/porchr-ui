@@ -4222,6 +4222,44 @@ mod tests {
         std::fs::write(&p, src).unwrap();
         PluginHost::load(&[PluginSource::new("시험", p)]).map(|host| Loaded { host, _dir: dir })
     }
+    /// 플러그인을 다시 읽으면(`porchr.reload()`: 옛 Lua 상태를 버린다) 옛 상태가 낸 소리를 끈다
+    #[test]
+    fn reload_stops_sounds_of_the_old_plugins() {
+        let dir = crate::testdir::TestDir::new("plugin-sound-reload");
+        let pidfile = dir.join("pid");
+        let fake = dir.join("fake-afplay");
+        std::fs::write(&fake, format!("#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n", pidfile.display())).unwrap();
+        std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        std::fs::write(dir.join("beep.wav"), b"RIFF").unwrap();
+        let mut h = plugin_src("").unwrap();
+        *h.sounds.borrow_mut() = crate::sound::Sounds::with_player(Some(crate::sound::Player { name: "afplay", program: fake }));
+        let wav = dir.join("beep.wav").to_string_lossy().into_owned();
+        h.lua.load(format!("assert(porchr.sound.play('{wav}'))")).exec().unwrap();
+        let mut pid = None;
+        for _ in 0..100 {
+            pid = std::fs::read_to_string(&pidfile).ok().and_then(|s| s.trim().parse::<i32>().ok());
+            if pid.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let pid = pid.expect("소리 명령이 떴다");
+        // SAFETY: 신호 0은 있는지만 본다
+        let alive = || unsafe { libc::kill(pid, 0) } == 0;
+        assert!(alive());
+        // 다시 읽기 (app.rs `replace_plugin`: 옛 호스트를 버린다)
+        drop(h);
+        let mut gone = false;
+        for _ in 0..100 {
+            if !alive() {
+                gone = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(gone, "옛 Lua 상태가 낸 소리는 꺼진다");
+    }
+
     fn press(h: &mut PluginHost, st: &mut UiState, keys: &str) -> Vec<Effect> {
         let mut effects = vec![];
         for tok in parse_keys(keys).unwrap() {
@@ -4437,11 +4475,11 @@ mod tests {
         let mut h = nvim();
         let mut st = UiState::new("s".into(), "/".into(), None);
         let md = "첫 문단은 화면 폭보다 길어서 다음 화면 줄로 감긴다. 그래도 복사하면 한 줄로 들어간다 lorem ipsum dolor\n\n- 하나\n- 둘\n\n```sh\nls -la\n```";
-        st.transcript.items = vec![
+        st.transcript.items = crate::tracked::TrackedVec::from(vec![
             Item::User { text: "질문".into(), message_id: None, images: vec![] },
             Item::Agent { text: md.into(), message_id: None, open: false },
             Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true, took_ms: None, at_ms: None },
-        ];
+        ]);
         h.start(&mut st);
         crate::view::screen(&mut st, 60, 30);
         let at = |st: &UiState| st.body.text()[st.body.cursor()..].to_string();
@@ -4531,7 +4569,7 @@ mod tests {
         t.status = porchr_proto::ToolCallStatus::Completed;
         t.raw_input = Some(json!({"command": "seq 40", "description": "숫자"}));
         t.output = Some((1..=40).map(|i| format!("n{i}\n")).collect());
-        st.transcript.items = vec![Item::User { text: "질문".into(), message_id: None, images: vec![] }, Item::Tool(t)];
+        st.transcript.items = crate::tracked::TrackedVec::from(vec![Item::User { text: "질문".into(), message_id: None, images: vec![] }, Item::Tool(t)]);
         h.start(&mut st);
         crate::view::screen(&mut st, 60, 80);
         press(&mut h, &mut st, "<C-k>G");
@@ -4595,7 +4633,7 @@ mod tests {
             Item::Tool(t)
         };
         let user = |s: &str| Item::User { text: s.into(), message_id: None, images: vec![] };
-        st.transcript.items = vec![user("질문"), tool("t1"), user("둘째"), tool("t2"), user("셋째")];
+        st.transcript.items = crate::tracked::TrackedVec::from(vec![user("질문"), tool("t1"), user("둘째"), tool("t2"), user("셋째")]);
         h.start(&mut st);
         crate::view::screen(&mut st, 60, 80);
         press(&mut h, &mut st, "<C-k>gg");
@@ -4641,7 +4679,7 @@ mod tests {
         press(&mut h, &mut st, "[[");
         assert_eq!(st.selected, 3, "[[: 앞 블록");
         // 블록 글이 한글로 끝나면 ]z zk가 글자 가운데를 가리켜 죽었다
-        st.transcript.items = vec![user("질문"), Item::Thought { text: "생각 중".into(), message_id: None, open: false, collapsed: true }, user("둘째")];
+        st.transcript.items = crate::tracked::TrackedVec::from(vec![user("질문"), Item::Thought { text: "생각 중".into(), message_id: None, open: false, collapsed: true }, user("둘째")]);
         crate::view::screen(&mut st, 60, 80);
         press(&mut h, &mut st, "gg");
         crate::view::screen(&mut st, 60, 80);
@@ -4662,7 +4700,7 @@ mod tests {
         let agent = |t: &str| Item::Agent { text: t.into(), message_id: None, open: false };
         let user = |t: &str| Item::User { text: t.into(), message_id: None, images: vec![] };
         let end = || Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true, took_ms: None, at_ms: None };
-        st.transcript.items = vec![
+        st.transcript.items = crate::tracked::TrackedVec::from(vec![
             user("첫 질문 alpha"),
             agent("답 하나 Alpha beta"),
             Item::Tool(ToolItem {
@@ -4685,7 +4723,7 @@ mod tests {
             user("둘째 질문"),
             agent("alpha again"),
             end(),
-        ];
+        ]);
         h.start(&mut st);
         crate::view::screen(&mut st, 60, 30);
         let at = |st: &UiState| st.body.text()[st.body.cursor()..].to_string();

@@ -168,6 +168,8 @@ impl Set {
 }
 
 thread_local! {
+    /// 아이콘 묶음이 바뀐 횟수 (대화 창이 그린 줄을 다시 쓸지 본다, view.rs `transcript_rows`)
+    static GEN: Cell<u64> = const { Cell::new(0) };
     /// 쓰는 세트 이름 ("plain"이면 엔진 글리프)
     static ACTIVE: RefCell<String> = RefCell::new(PLAIN.to_string());
     /// 플러그인이 정의한 세트들
@@ -176,6 +178,12 @@ thread_local! {
     static LOADING: Cell<Option<usize>> = const { Cell::new(None) };
     /// 도는 아이콘을 한 칸에 멈춰 둔다 (시험)
     static FROZEN: Cell<Option<usize>> = const { Cell::new(FROZEN_DEFAULT) };
+}
+
+/// 시험: 도는 아이콘·도는 글을 멈추거나(`Some`) 시계대로 돌린다(`None`). 이 스레드만
+#[cfg(test)]
+pub fn set_frozen(v: Option<usize>) {
+    FROZEN.with(|f| f.set(v));
 }
 
 /// 엔진의 세트 이름
@@ -229,6 +237,7 @@ pub fn define(set: &str, glyphs: Vec<(String, String)>) -> Result<(), String> {
         m.insert(k, crate::panel::static_str(&v));
     }
     let owner = LOADING.get();
+    changed();
     SETS.with(|s| {
         let mut s = s.borrow_mut();
         let layers = &mut s.entry(set.to_string()).or_default().layers;
@@ -247,7 +256,17 @@ pub fn plugin_begin(i: Option<usize>) {
 }
 
 /// 플러그인이 정의한 세트를 모두 지우고 엔진 글리프로: 플러그인을 다시 읽을 때 (`porchr.reload()`)
+fn changed() {
+    GEN.with(|g| g.set(g.get() + 1));
+}
+
+/// 아이콘 묶음이 바뀐 횟수
+pub fn generation() -> u64 {
+    GEN.with(Cell::get)
+}
+
 pub fn reset_plugin_sets() {
+    changed();
     SETS.with(|s| s.borrow_mut().clear());
     ACTIVE.with(|a| *a.borrow_mut() = PLAIN.to_string());
     LOADING.set(None);
@@ -255,6 +274,7 @@ pub fn reset_plugin_sets() {
 
 /// 읽다가 고장 난 플러그인이 정의한 것을 되돌린다
 pub fn plugin_drop(i: usize) {
+    changed();
     SETS.with(|s| {
         let mut s = s.borrow_mut();
         for set in s.values_mut() {
@@ -271,6 +291,7 @@ pub fn has_set(name: &str) -> bool {
 
 /// 쓰는 세트를 바꾼다. 없는 세트면 false (그대로)
 pub fn set_active(name: &str) -> bool {
+    changed();
     if !has_set(name) {
         return false;
     }

@@ -6,7 +6,7 @@ use crate::state::{CompatWarning, Effect, UiState};
 use crate::wins::WinName;
 use std::io::Write;
 use anyhow::Result;
-use porchr_client::mux::MuxClient;
+use porchr_client::mux::{MuxClient, Notes};
 use porchr_client::paths::Paths;
 use porchr_client::Compat;
 use porchr_proto::rpc::{
@@ -890,7 +890,7 @@ impl App {
 
     /// 다시 붙어서 마지막으로 받은 seq 다음부터 이어받는다.
     /// autostart가 false면 코어가 다시 뜰 때까지 기다리기만 한다 (사용자가 일부러 끈 코어를 UI가 되살리지 않게)
-    pub async fn reconnect(&mut self, autostart: bool) -> Result<mpsc::Receiver<Notification>> {
+    pub async fn reconnect(&mut self, autostart: bool) -> Result<Notes> {
         let (client, rx) = MuxClient::connect(&self.paths, autostart).await?;
         // 다시 뜬 코어는 다른 버전일 수 있다
         let compat = Self::hello(&client).await;
@@ -1160,7 +1160,7 @@ impl App {
             effects.extend(follow_effects(&ev, replay));
             return effects;
         }
-        if !self.state.apply_event(&ev) {
+        if !self.state.apply_live(&ev) {
             return vec![];
         }
         // 보던 세션에서 `/clear`로 새 세션이 열렸다: 그리로 옮겨 간다. 지난 이벤트를 다시 받는 동안은 옮기지 않는다

@@ -10,6 +10,8 @@ use crate::state::UiState;
 use crate::icons::{self, Icon};
 use crate::theme::{hl, Hl};
 use crate::body::{BodyBuilder, FLASH};
+use std::collections::HashMap;
+use std::rc::Rc;
 use crate::input::Mark;
 use crate::decor::{Kind, Out};
 use crate::wrap::{str_width, wrap, wrap_joints, ScreenRow};
@@ -913,7 +915,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
         draw_welcome(f, body_inner, s);
     } else if body_inner.area() > 0 {
         let was = s.use_body(W::TRANSCRIPT);
-        draw_transcript(f, body_inner, s);
+        draw_transcript(f, body_inner, s, true);
         s.use_body(was);
         stamp_images(f, s, W::TRANSCRIPT, body_inner);
     } else if body.width > 0 {
@@ -2017,14 +2019,229 @@ fn float_wants(s: &UiState, w: usize, ranges: &[(usize, usize)]) -> Vec<crate::b
         .collect()
 }
 
-fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize, usize)>) {
+/// 대화 창이 만든 줄 (그림 상자로 다시 감기 전). 줄을 만드는 데 쓰는 것이 바뀌지 않았으면 다시 쓴다 (porchr-ui#29: 그리기 비용이 세션
+/// 길이에 비례했다. 가만히 있어도·글자 하나를 쳐도 모든 블록의 줄을 다시 만들었다). 블록 목록이 바뀌어도(글 조각 하나) 판이 그대로인 블록의
+/// 줄은 다시 쓴다 (`blocks`). window마다 (`md_cache`와 같이 든다)
+#[derive(Debug, Default, Clone)]
+pub struct RowsCache {
+    key: Option<RowsKey>,
+    rows: Rc<Vec<TranscriptRow>>,
+    /// 줄마다 본문 버퍼의 블록 (블록 사이 빈 줄은 앞 블록)
+    owners: Rc<Vec<usize>>,
+    ranges: Rc<Vec<(usize, usize)>>,
+    /// 이 줄로 만든 본문 버퍼의 판 (`Body::built`). 그림 상자로 다시 감아 만들었으면 0 (다음에 다시 만든다)
+    body: u64,
+    /// 블록의 판 → 그 블록의 줄 (`key.block`이 같은 동안만 쓴다)
+    blocks: HashMap<u64, Rc<Vec<ScreenRow>>>,
+    /// 그림 상자로 다시 감은 것: (상자들, 담아 둔 줄의 판) → 다시 감은 줄 (porchr-ui#19: 상자가 있으면 그릴 때마다 줄 전체를 다시 감았다)
+    flowed: Option<Flowed>,
+    /// 담아 둔 줄의 판 (줄을 다시 만들 때마다 새 판)
+    built: u64,
+    /// 꾸미기 고리의 도는 글(`anim`)을 그린 블록이 있다: 다음 그리기에 줄을 다시 모은다 (그 블록만 다시 만든다)
+    animated: bool,
+}
+
+/// 그림 상자로 다시 감은 줄 (`RowsCache::flowed`)
+#[derive(Debug, Clone)]
+struct Flowed {
+    built: u64,
+    wants: Vec<crate::boxflow::Want>,
+    rows: Rc<Vec<TranscriptRow>>,
+    owners: Rc<Vec<usize>>,
+    /// clear 상자 밑에 더한 빈 줄
+    pads: Rc<Vec<usize>>,
+    ranges: Rc<Vec<(usize, usize)>>,
+    placed: Vec<crate::boxflow::Placed>,
+    /// 다시 감은 줄로 만든 본문 버퍼의 판 (`Body::built`)
+    body: u64,
+}
+
+/// 대화 창 줄을 만드는 데 쓰는 것 (블록 글은 판으로). 하나라도 다르면 줄을 다시 모은다
+#[derive(Debug, Clone, PartialEq)]
+struct RowsKey {
+    /// 블록 하나의 줄을 만드는 데 쓰는 블록 밖의 것: 다르면 모든 블록을 다시 만든다
+    block: BlockKey,
+    /// 블록들의 판 (`TrackedVec`: 블록을 고칠 수 있게 꺼내거나 넣고 빼면 바뀐다)
+    items: u64,
+    /// 받은 마지막 이벤트
+    last_seq: u64,
+    /// 도구 블록 숨기기
+    cover: Vec<crate::model::Cover>,
+}
+
+/// 블록 하나의 줄을 만드는 데 쓰는 블록 밖의 것 (`Cx`·테마·꾸미기 고리). 블록의 줄은 블록과 이것으로만 정해진다
+#[derive(Debug, Clone, PartialEq)]
+struct BlockKey {
+    session: String,
+    width: usize,
+    /// 테마·이름표, 아이콘 묶음, 꾸미기 고리 (Rc 자리와 판)
+    theme: u64,
+    icons: u64,
+    decor: (usize, u64),
+    /// 세션 목록의 판 (조율 도구 블록의 세션 줄: 이름·상태, 이 세션의 에이전트)
+    sessions: u64,
+    cwd: String,
+    cancel: Option<String>,
+    /// 에이전트 CLI가 알린 모델 (spec 줄의 모델 표시 이름)
+    models: Vec<porchr_proto::AgentModel>,
+    /// 오늘 날 (턴 끝 줄의 끝난 때: 오늘이면 시각만)
+    day: String,
+}
+
+fn rows_key(s: &UiState, w: usize, cover: Vec<crate::model::Cover>) -> RowsKey {
+    RowsKey {
+        block: BlockKey {
+            session: s.session_id.clone(),
+            width: w,
+            theme: crate::theme::generation(),
+            icons: crate::icons::generation(),
+            decor: (Rc::as_ptr(&s.decor) as usize, s.decor.generation()),
+            sessions: s.sessions.list.generation(),
+            cwd: s.cwd.clone(),
+            cancel: s.key_names.get(&crate::keymap::Action::Cancel).cloned(),
+            models: s.transcript.models.clone(),
+            day: crate::decor::day(crate::decor::now_ms()),
+        },
+        items: s.transcript.items.generation(),
+        last_seq: s.transcript.last_seq,
+        cover,
+    }
+}
+
+/// 대화 창의 줄과 블록마다의 줄 범위 `[시작, 끝)`. 본문 버퍼도 그 줄로 다시 만든다 (줄이 그대로고 버퍼가 그 줄로 만든 것이면 그대로 둔다)
+fn transcript_rows(s: &mut UiState, w: usize) -> (Rc<Vec<TranscriptRow>>, Rc<Vec<(usize, usize)>>) {
+    let key = rows_key(s, w, s.tool_cover());
+    let mut keep = None;
+    if s.rows_cache.key.as_ref() != Some(&key) || s.rows_cache.animated {
+        // 같은 세션을 다른 폭으로 다시 감는다: 보던 곳을 글로 붙잡아 둔다 (porchr-ui#30)
+        if s.rows_cache.key.as_ref().is_some_and(|k| k.block.session == key.block.session && k.block.width != key.block.width) {
+            keep = view_anchor(s);
+        }
+        // 블록 밖의 것이 그대로면 판이 같은 블록의 줄은 다시 쓴다
+        let blocks = match &s.rows_cache.key {
+            Some(k) if k.block == key.block => std::mem::take(&mut s.rows_cache.blocks),
+            _ => HashMap::new(),
+        };
+        s.rows_cache.animated = false;
+        let (rows, owners, ranges, blocks) = build_rows(s, w, &key.cover, blocks);
+        let animated = s.rows_cache.animated;
+        s.rows_cache = RowsCache {
+            key: Some(key),
+            rows: Rc::new(rows),
+            owners: Rc::new(owners),
+            ranges: Rc::new(ranges),
+            body: 0,
+            blocks,
+            flowed: None,
+            built: crate::tracked::fresh(),
+            animated,
+        };
+    }
+    let out = rows_and_body(s, w);
+    if let Some(a) = keep {
+        restore_view(s, a);
+    }
+    out
+}
+
+/// 다시 감기 전에 보이던 곳 (porchr-ui#30)
+enum ViewAnchor {
+    /// 커서가 창 안에 있었다: 커서 줄이 창 안에서 위에서 몇째 줄이었나 (커서는 본문 버퍼가 글 자리로 지킨다)
+    Cursor(usize),
+    /// 커서가 창 밖이었다: 맨 위 줄의 글 자리 (블록, 블록 안 위치)
+    Top((usize, usize)),
+}
+
+fn view_anchor(s: &UiState) -> Option<ViewAnchor> {
+    if s.body.is_empty() {
+        return None;
+    }
+    let v = s.wins.view(WinName::TRANSCRIPT);
+    let cur = s.body.row_of(s.body.cursor());
+    if (v.top..v.top + v.height.max(1)).contains(&cur) {
+        return Some(ViewAnchor::Cursor(cur - v.top));
+    }
+    let row = s.body.rows.get(v.top)?;
+    Some(ViewAnchor::Top(s.body.anchor_of(row.start)))
+}
+
+/// 다시 감은 뒤 보이던 곳으로: 커서는 창 안 같은 줄에 (위가 모자라면 맨 위부터), 아니면 같은 글이 맨 위에
+fn restore_view(s: &mut UiState, a: ViewAnchor) {
+    let top = match a {
+        ViewAnchor::Cursor(d) => s.body.row_of(s.body.cursor()).saturating_sub(d),
+        ViewAnchor::Top(at) => s.body.row_of(s.body.pos_of(at)),
+    };
+    s.wins.view_mut(WinName::TRANSCRIPT).top = top;
+}
+
+/// 담아 둔 줄로 본문 버퍼를 맞추고 그 줄을 준다 (그림 상자가 있으면 다시 감은 줄)
+fn rows_and_body(s: &mut UiState, w: usize) -> (Rc<Vec<TranscriptRow>>, Rc<Vec<(usize, usize)>>) {
+    let (rows, owners, ranges) = (s.rows_cache.rows.clone(), s.rows_cache.owners.clone(), s.rows_cache.ranges.clone());
+    // 대화 창 안 그림 상자 (`porchr.image.place`의 float): 상자 옆 줄을 좁게 다시 감는다 (boxflow.rs)
+    let wants = float_wants(s, w, &ranges);
+    if wants.is_empty() {
+        s.flow_boxes.clear();
+        if s.rows_cache.body != 0 && s.rows_cache.body == s.body.built() && !s.body.pending() {
+            return (rows, ranges);
+        }
+        fill_body(s, &rows, &owners, &[]);
+        s.rows_cache.body = s.body.built();
+        return (rows, ranges);
+    }
+    // 담아 둔 줄과 상자가 그대로면 다시 감은 것을 다시 쓴다 (본문 버퍼도 그것으로 만든 것이면 그대로)
+    let built = s.rows_cache.built;
+    if !s.rows_cache.flowed.as_ref().is_some_and(|fl| fl.built == built && fl.wants == wants) {
+        let f = crate::boxflow::flow((*rows).clone(), (*owners).clone(), w, &wants);
+        let ranges: Vec<(usize, usize)> = ranges.iter().map(|&(a, b)| (f.map[a], f.map[b])).collect();
+        s.rows_cache.flowed =
+            Some(Flowed { built, wants, rows: Rc::new(f.rows), owners: Rc::new(f.owners), pads: Rc::new(f.pads), ranges: Rc::new(ranges), placed: f.placed, body: 0 });
+    }
+    let fl = s.rows_cache.flowed.clone().expect("flowed");
+    s.flow_boxes = fl.placed.clone();
+    if fl.body == 0 || fl.body != s.body.built() || s.body.pending() {
+        fill_body(s, &fl.rows, &fl.owners, &fl.pads);
+        if let Some(f) = s.rows_cache.flowed.as_mut() {
+            f.body = s.body.built();
+        }
+    }
+    // 상자 없이 담아 둔 줄로 만든 본문 버퍼가 아니다 (상자가 없어지면 다시 만든다)
+    s.rows_cache.body = 0;
+    (fl.rows, fl.ranges)
+}
+
+/// 본문 버퍼를 그린 줄로 다시 만든다 (`pads`: clear 상자 밑에 더한 빈 줄)
+fn fill_body(s: &mut UiState, rows: &[TranscriptRow], owners: &[usize], pads: &[usize]) {
+    let mut b = BodyBuilder::default();
+    for (i, ((r, _), owner)) in rows.iter().zip(owners).enumerate() {
+        if pads.binary_search(&i).is_ok() {
+            // clear 상자 밑에 더한 빈 줄: 글이 없고 커서가 서지 않는다
+            b.pad_row(*owner);
+            continue;
+        }
+        // 앞 2칸은 블록 여백(고른 블록의 ▌)이다
+        b.row(&r.content(), r.deco + 2, r.joint.as_deref(), *owner);
+        b.mark_links(&r.links, 2);
+        if let Some(k) = r.image {
+            let (from, to) = r.text_cols();
+            b.mark_image(k, (from + 2, to + 2));
+        }
+    }
+    // 본문 커서가 맨 아래 줄이면 새 글을 따라간다 (고르는 중이 아닐 때. 입력창에 있는 동안에도)
+    let follow = s.body.visual().is_none();
+    s.body.rebuild(b, follow);
+}
+
+/// 만든 줄: (줄, 줄마다의 블록, 블록마다의 줄 범위, 블록의 판 → 그 블록의 줄)
+type BuiltRows = (Vec<TranscriptRow>, Vec<usize>, Vec<(usize, usize)>, HashMap<u64, Rc<Vec<ScreenRow>>>);
+
+/// 블록마다 줄을 만든다. `blocks`(블록의 판 → 줄)에 있는 블록은 그 줄을 다시 쓴다 (블록 밖의 것이 그대로일 때만 준다)
+fn build_rows(s: &mut UiState, w: usize, cover: &[crate::model::Cover], mut blocks: HashMap<u64, Rc<Vec<ScreenRow>>>) -> BuiltRows {
+    let mut kept: HashMap<u64, Rc<Vec<ScreenRow>>> = HashMap::with_capacity(s.transcript.items.len());
     let mut out: Vec<TranscriptRow> = Vec::new();
     // 줄마다 본문 버퍼의 블록 (블록 사이 빈 줄은 앞 블록에 든다)
     let mut owners: Vec<usize> = Vec::new();
     let mut ranges = Vec::new();
-    let mut b = BodyBuilder::default();
-    // 도구 블록 숨기기 (porchr#9): 이어진 숨긴 블록은 맨 앞 블록의 자리 줄 하나, 둘째부터는 줄이 없다
-    let cover = s.tool_cover();
+    // 도구 블록 숨기기 (porchr#9, `cover`): 이어진 숨긴 블록은 맨 앞 블록의 자리 줄 하나, 둘째부터는 줄이 없다
     // 마지막으로 줄을 낸 블록 (블록 사이 빈 줄은 그 블록에 든다)
     let mut owner: Option<usize> = None;
     for (i, item) in s.transcript.items.iter().enumerate() {
@@ -2058,53 +2275,41 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Vec<TranscriptRow>, Vec<(usize
                 rs
             }
         };
+        let gen = s.transcript.items.generation_of(i).unwrap_or_default();
         let rows = match item {
             _ if matches!(cover[i], crate::model::Cover::Head(_)) => {
                 let crate::model::Cover::Head(n) = cover[i] else { unreachable!() };
-                vec![hidden_tools_row(n, w, &cx)]
+                Rc::new(vec![hidden_tools_row(n, w, &cx)])
             }
-            Item::Agent { text, .. } => md(text),
-            Item::Message(m) => {
-                let mut v = message_head(m, w, &cx);
-                v.extend(md(&m.text));
-                v
+            _ => {
+                HOOK_ANIM.with(|f| f.set(false));
+                let rows = blocks.remove(&gen).unwrap_or_else(|| {
+                    Rc::new(match item {
+                        Item::Agent { text, .. } => md(text),
+                        Item::Message(m) => {
+                            let mut v = message_head(m, w, &cx);
+                            v.extend(md(&m.text));
+                            v
+                        }
+                        _ => item_lines(item, w, &cx),
+                    })
+                });
+                // 고리의 도는 글(`anim`)을 그린 블록은 담아 두지 않고 다음 그리기에 다시 만든다 (그때의 칸으로)
+                if HOOK_ANIM.with(|f| f.replace(false)) {
+                    s.rows_cache.animated = true;
+                } else {
+                    kept.insert(gen, rows.clone());
+                }
+                rows
             }
-            _ => item_lines(item, w, &cx),
         };
-        for r in rows {
-            out.push((r, Some(i)));
+        for r in rows.iter() {
+            out.push((r.clone(), Some(i)));
             owners.push(i);
         }
         ranges.push((start, out.len()));
     }
-    // 대화 창 안 그림 상자 (`porchr.image.place`의 float): 상자 옆 줄을 좁게 다시 감는다 (boxflow.rs)
-    let wants = float_wants(s, w, &ranges);
-    let mut pads = vec![];
-    if wants.is_empty() {
-        s.flow_boxes.clear();
-    } else {
-        let f = crate::boxflow::flow(out, owners, w, &wants);
-        ranges = ranges.into_iter().map(|(a, b)| (f.map[a], f.map[b])).collect();
-        (out, owners, s.flow_boxes, pads) = (f.rows, f.owners, f.placed, f.pads);
-    }
-    for (i, ((r, _), owner)) in out.iter().zip(&owners).enumerate() {
-        if pads.binary_search(&i).is_ok() {
-            // clear 상자 밑에 더한 빈 줄: 글이 없고 커서가 서지 않는다
-            b.pad_row(*owner);
-            continue;
-        }
-        // 앞 2칸은 블록 여백(고른 블록의 ▌)이다
-        b.row(&r.content(), r.deco + 2, r.joint.as_deref(), *owner);
-        b.mark_links(&r.links, 2);
-        if let Some(k) = r.image {
-            let (from, to) = r.text_cols();
-            b.mark_image(k, (from + 2, to + 2));
-        }
-    }
-    // 본문 커서가 맨 아래 줄이면 새 글을 따라간다 (고르는 중이 아닐 때. 입력창에 있는 동안에도)
-    let follow = s.body.visual().is_none();
-    s.body.rebuild(b, follow);
-    (out, ranges)
+    (out, owners, ranges, kept)
 }
 
 /// 본문 버퍼를 지금 대화 기록으로 다시 만든다 (찾기·마크가 접힌 블록을 펴고 바로 커서를 옮길 때, jump.rs). 그린 적이 없으면 하지 않는다
@@ -2129,7 +2334,8 @@ pub fn full_text(item: &Item, width: usize, cx: &Cx) -> String {
     b.into_text()
 }
 
-fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
+/// `lead`: lead window (지금 상태의 보기). 돌아온 세션의 자리로 가는 것은 lead에서만 (porchr-ui#31)
+fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState, lead: bool) {
     let width = area.width.saturating_sub(2) as usize;
     // 포커스 모양 (목록 창을 연 대화 창도: 고른 블록 표·스크롤이 그대로)
     let focused = s.looks_focused(WinName::TRANSCRIPT);
@@ -2137,8 +2343,12 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     let view = s.wins.view_mut(crate::wins::WinName::TRANSCRIPT);
     view.height = h;
     view.width = width.max(4);
-    let mut top = view.top;
+    // 보이는 곳은 줄을 만든 뒤에 읽는다 (폭이 바뀌어 다시 감았으면 보던 글로 옮겨 두었다)
     let (rows, ranges) = transcript_rows(s, width.max(4));
+    if lead {
+        s.take_restore();
+    }
+    let mut top = s.wins.view(crate::wins::WinName::TRANSCRIPT).top;
     if rows.is_empty() {
         // 대화가 시작되기 전: 흐린 안내 줄 하나. 포커스가 있으면 고른 블록처럼 안내 줄 앞에 ▌ (블록 단위 조작에도 포커스가 보이게),
         // 글자 커서(플러그인 normal·visual)면 빈 버퍼의 nvim처럼 첫 줄 첫 칸(블록 여백 2칸 뒤)에 터미널 커서
@@ -2215,11 +2425,12 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     // 링크 칸: (화면 줄, 블록, 줄의 링크들). 줄을 그린 뒤 그 칸을 남긴다 (OSC 8을 꺼도: 클릭으로 연다)
     let mut row_links: Vec<(u16, usize, Vec<crate::wrap::RowLink>)> = vec![];
     let visible: Vec<Line> = rows
-        .into_iter()
+        .iter()
         .enumerate()
         .skip(top)
         .take(h)
         .map(|(ri, (row, item))| {
+            let item = *item;
             if !row.links.is_empty() {
                 if let Some(i) = item {
                     row_links.push(((ri - top) as u16, i, row.links.clone()));
@@ -2234,7 +2445,7 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
             let line_style = row.line.style;
             let used = 2 + str_width(&row.line.spans.iter().map(|sp| sp.content.as_ref()).collect::<String>());
             let mut spans = vec![gutter];
-            spans.extend(row.line.spans);
+            spans.extend(row.line.spans.iter().cloned());
             if line_style.bg.is_some() && used < area.width as usize {
                 spans.push(Span::raw(" ".repeat(area.width as usize - used)));
             }
@@ -2302,7 +2513,7 @@ fn draw_session_win(f: &mut Frame, s: &mut UiState, name: WinName, rect: Rect, t
             let focus = std::mem::replace(&mut s.focus, name);
             let peek = s.peek.take();
             let was = s.use_body(WinName::TRANSCRIPT);
-            draw_transcript(f, inner, s);
+            draw_transcript(f, inner, s, false);
             s.use_body(was);
             stamp_images(f, s, WinName::TRANSCRIPT, inner);
             s.peek = peek;
@@ -3059,12 +3270,18 @@ pub(crate) fn truncate(s: &str, width: usize) -> String {
     if str_width(&one) <= width {
         return one;
     }
+    // 폭은 글자 모음마다 더해 간다 (모음을 쪼개지 않는다). 전에는 글자마다 지금까지 쓴 글의 폭을 처음부터 다시 셌다 (폭의 제곱: 접힌 도구
+    // 블록의 결과 첫 줄이 길면 그릴 때마다 블록 하나에 0.2ms쯤)
+    use unicode_segmentation::UnicodeSegmentation;
     let mut out = String::new();
-    for c in one.chars() {
-        if str_width(&out) + crate::wrap::char_width(c) + 1 > width {
+    let mut w = 0;
+    for g in one.graphemes(true) {
+        let gw = crate::wrap::cluster_width(g);
+        if w + gw + 1 > width {
             break;
         }
-        out.push(c);
+        out.push_str(g);
+        w += gw;
     }
     out.push('…');
     out
@@ -3076,7 +3293,7 @@ fn styled_lines(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
 
 /// 장식 없이 폭에 맞춰 나눈 줄 (감긴 줄은 버린 글을 기억한다: 본문 버퍼가 다시 잇는다)
 fn styled_rows(text: &str, width: usize, style: Style) -> Vec<ScreenRow> {
-    wrap_joints(text, width).into_iter().map(|(l, joint)| ScreenRow { line: Line::styled(l, style), deco: 0, joint, links: vec![], image: None }).collect()
+    wrap_joints(text, width).into_iter().map(|(l, joint)| ScreenRow { line: Line::styled(l, style), deco: 0, joint, links: vec![], image: None, table: false }).collect()
 }
 
 /// 첫 줄에 머리표를 붙이고, 다음 줄은 같은 폭만큼 들여 쓴다
@@ -3098,7 +3315,7 @@ fn head_rows(head: Vec<Span<'static>>, text: &str, width: usize, style: Style) -
         .map(|(l, joint)| {
             let mut spans = head.take().unwrap_or_else(|| vec![Span::raw(" ".repeat(pw))]);
             spans.push(Span::styled(l, style));
-            ScreenRow { line: Line::from(spans), deco: pw, joint, links: vec![], image: None }
+            ScreenRow { line: Line::from(spans), deco: pw, joint, links: vec![], image: None, table: false }
         })
         .collect()
 }
@@ -3753,12 +3970,20 @@ fn cap_head(head: Vec<Span<'static>>, width: usize) -> Vec<Span<'static>> {
 
 /// 고리가 준 조각 → 글 조각. 제어 문자는 빼고(모델이 쓴 글의 escape가 터미널로 나가지 않게) 탭은 남긴다: 엔진의 글 감기(`wrap_joints`)가
 /// 탭을 네 칸으로 편다 (엔진 기본 글과 같게). 줄에 그대로 넣는 조각은 `expand_tabs`로
+thread_local! {
+    /// 꾸미기 고리 조각의 `anim`(시각마다 다른 칸)을 그렸다: 그 블록의 줄은 담아 두지 않는다 (`build_rows`)
+    static HOOK_ANIM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn hook_spans(chunks: &[crate::panel::Chunk]) -> Vec<Span<'static>> {
     chunks
         .iter()
         .map(|c| {
             let text = match &c.anim {
-                Some(a) => a.frame(),
+                Some(a) => {
+                    HOOK_ANIM.with(|f| f.set(true));
+                    a.frame()
+                }
                 None => &c.text,
             };
             let text: String = text.chars().filter(|ch| *ch == '\t' || !ch.is_control()).collect();
@@ -4435,6 +4660,40 @@ pub(crate) mod tests {
 
     /// 녹화의 도구 경로는 /work/sandbox 로 가려 두었다
     pub(crate) const CWD: &str = "/work/sandbox";
+
+    /// 대화 창 줄 캐시의 블록마다 줄 (블록의 판 → 줄의 자리)
+    fn cached_blocks(s: &UiState) -> HashMap<u64, *const Vec<ScreenRow>> {
+        s.rows_cache.blocks.iter().map(|(g, r)| (*g, Rc::as_ptr(r))).collect()
+    }
+
+    /// 글 조각 하나에는 그 블록만 다시 만든다: 다른 블록의 줄은 담아 둔 그대로 (porchr-ui#29: 블록 목록이 바뀌면 모든 블록을 다시 만들었다).
+    /// 블록 밖의 것(모델 목록 …)이 바뀌면 모두 다시
+    #[test]
+    fn a_chunk_rebuilds_only_the_block_it_changed() {
+        let mut s = crate::long_session::long_state(1);
+        screen(&mut s, 100, 30);
+        let before = cached_blocks(&s);
+        let n = s.transcript.items.len();
+        assert!(n > 20 && before.len() == n, "블록마다 줄을 담는다: {} / {n}", before.len());
+        let ev = raw(s.transcript.last_seq + 1, EventBody::AgentMessageChunk(ContentChunk::text("새 글 조각", Some("chunk".into()))));
+        s.apply_event(&porchr_proto::RawEvent { session_id: s.session_id.clone(), ..ev });
+        let scr = screen(&mut s, 100, 30);
+        assert!(scr.contains("새 글 조각"), "{scr}");
+        let after = cached_blocks(&s);
+        // 다시 만든 블록: 판이 새것이거나 줄의 자리가 바뀐 것
+        let rebuilt: Vec<usize> = (0..s.transcript.items.len())
+            .filter(|&i| {
+                let g = s.transcript.items.generation_of(i).unwrap();
+                before.get(&g) != after.get(&g)
+            })
+            .collect();
+        assert_eq!(rebuilt, vec![s.transcript.items.len() - 1], "새 블록(또는 길어진 마지막 블록)만 다시 만든다");
+        // 모델 목록이 바뀌면 (spec 줄의 모델 표시 이름) 모든 블록을 다시
+        s.transcript.models = vec![serde_json::from_value(serde_json::json!({ "value": "m", "displayName": "M" })).unwrap()];
+        screen(&mut s, 100, 30);
+        let again = cached_blocks(&s);
+        assert!(after.iter().all(|(g, p)| again.get(g) != Some(p)), "블록 밖의 것이 바뀌면 다시 만든다");
+    }
 
     /// stop_at_first_permission: 첫 권한 요청 뒤 awaiting_permission 상태가 된 곳에서 멈춘다
     pub(crate) fn state_with(name: &str, stop_at_first_permission: bool) -> UiState {
@@ -5177,7 +5436,7 @@ pub(crate) mod tests {
         use crate::edit::{Cmd, Motion, Operator, VisualKind};
         use crate::keymap::Action;
         let mut s = UiState::new("s".into(), CWD.into(), None);
-        s.transcript.items = (0..30).map(|i| Item::User { text: format!("질문 {i:02}"), message_id: None, images: vec![] }).collect();
+        s.transcript.items = crate::tracked::TrackedVec::from((0..30).map(|i| Item::User { text: format!("질문 {i:02}"), message_id: None, images: vec![] }).collect::<Vec<_>>());
         s.transcript_pad_top = 0; // 이 시험의 줄 자리는 위 여백 없이 센다
         s.vi_normal = true;
         s.cursor_shape = crate::state::CursorShape::Block;
@@ -6447,7 +6706,7 @@ pub(crate) mod tests {
             t.status = st;
             Item::Tool(t)
         };
-        s.transcript.items = vec![
+        s.transcript.items = crate::tracked::TrackedVec::from(vec![
             Item::User { text: "질문".into(), message_id: None, images: vec![] },
             tool("a", "읽기 하나", ToolCallStatus::Completed),
             tool("b", "읽기 둘", ToolCallStatus::Completed),
@@ -6455,7 +6714,7 @@ pub(crate) mod tests {
             tool("d", "실패한 명령", ToolCallStatus::Failed),
             Item::Agent { text: "답 글".into(), message_id: None, open: false },
             tool("e", "마지막 읽기", ToolCallStatus::Completed),
-        ];
+        ]);
         let n = s.transcript.items.len() as u64;
         s.transcript.seqs = (1..=n).collect();
         s.transcript.last_seq = n;
@@ -6590,10 +6849,10 @@ pub(crate) mod tests {
     fn user_prompt_fills_the_row_and_turn_end_is_dim() {
         use ratatui::{backend::TestBackend, Terminal};
         let mut s = UiState::new("s".into(), CWD.into(), None);
-        s.transcript.items = vec![
+        s.transcript.items = crate::tracked::TrackedVec::from(vec![
             Item::User { text: "첫 줄\n둘째 줄".into(), message_id: None, images: vec![] },
             Item::TurnEnd { stop_reason: "end_turn".into(), is_error: false, errors: vec![], collapsed: true, took_ms: Some(3_000), at_ms: Some(1_763_400_000_000) },
-        ];
+        ]);
         s.transcript.seqs = vec![1, 2];
         s.transcript.last_seq = 2;
         let mut t = Terminal::new(TestBackend::new(60, 16)).unwrap();
@@ -6653,7 +6912,7 @@ pub(crate) mod tests {
             Item::Output(OutputItem { kind, source: source.into(), text: text.map(String::from), raw: serde_json::json!({"hook_name": "SessionStart:startup"}), meta: None, collapsed: true })
         };
         let mut s = UiState::new("s".into(), CWD.into(), None);
-        s.transcript.items = vec![
+        s.transcript.items = crate::tracked::TrackedVec::from(vec![
             out(K::Hook, "system/hook_response", Some("오늘의 할 일: 시험\n둘째 줄")),
             out(K::Interrupted, "user/text", Some("[Request interrupted by user]")),
             out(K::Stderr, "stderr", Some("Warning: 무엇")),
@@ -6661,7 +6920,7 @@ pub(crate) mod tests {
             out(K::Unlisted, "system/api_retry", None),
             out(K::UnsupportedRequest, "control_request/hook_callback", Some("hook_callback")),
             Item::TurnEnd { stop_reason: "cancelled".into(), is_error: false, errors: vec!["[ede_diagnostic] 무엇".into()], collapsed: true, took_ms: None, at_ms: None },
-        ];
+        ]);
         s.transcript.seqs = (1..=7).collect();
         s.transcript.last_seq = 7;
         let scr = screen(&mut s, 100, 30);
@@ -6924,5 +7183,18 @@ pub(crate) mod tests {
         s.setup.info.as_mut().unwrap().errors = vec!["답 파일을 읽지 못했다".into()];
         let scr = screen(&mut s, 100, 40);
         assert!(scr.contains("답 파일을 읽지 못했다"), "읽지 못한 것을 보인다\n{scr}");
+    }
+    /// 한 줄로 자르기: 폭 안에서 끝에 …, 글자 모음(결합 부호·ZWJ 그림 글자)은 쪼개지 않는다, 긴 줄도 폭만큼만 센다
+    #[test]
+    fn truncate_keeps_clusters_and_width() {
+        assert_eq!(truncate("짧은 글", 20), "짧은 글");
+        assert_eq!(truncate("가나\n다", 20), "가나 다", "줄바꿈은 빈칸으로");
+        let cut = truncate(&"가나다라".repeat(500), 11);
+        assert_eq!((cut.as_str(), str_width(&cut)), ("가나다라가…", 11));
+        let family = "👨\u{200d}👩\u{200d}👧";
+        let cut = truncate(&format!("ab{family}{family}cd"), 5);
+        assert_eq!(cut, format!("ab{family}…"), "모음을 쪼개지 않는다");
+        let e = "e\u{301}";
+        assert_eq!(truncate(&format!("{e}{e}{e}{e}"), 3), format!("{e}{e}…"));
     }
 }

@@ -12,7 +12,8 @@ use std::collections::HashSet;
 
 #[derive(Debug, Default)]
 pub struct Sessions {
-    pub list: Vec<SessionInfo>,
+    /// 고칠 수 있게 꺼내면 새 판이다 (대화 창의 세션 줄이 이름·상태를 쓴다: 그린 줄을 다시 쓸지 본다)
+    pub list: crate::tracked::Tracked<Vec<SessionInfo>>,
     /// 흐름들 (`flow.list`·`flows.changed`·`flows.removed`). 세션을 바꿔도 남는다
     pub flows: Vec<porchr_proto::FlowInfo>,
     /// 세션 트리의 폴더 차례 (`folder.order`·`folders.changed`): 여기 있는 폴더가 이 차례로 위에, 없는 폴더는 그 뒤 이름순
@@ -61,7 +62,7 @@ impl Sessions {
             self.known.extend(pending_ids(i).cloned());
         }
         self.turning = list.iter().filter(|i| i.state.in_turn()).map(|i| i.session_id.clone()).collect();
-        self.list = list;
+        *self.list = list;
     }
 
     /// 세션 하나가 바뀌었다. 새로 생긴 답 대기와 끝난 턴을 돌려준다

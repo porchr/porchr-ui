@@ -9,6 +9,10 @@
 //! - `clear` 상자(블록에 붙은 상자)는 그 블록이 상자 아래 끝까지 차지한다: 다음 블록은 상자 밑 한 줄(`CLEAR_GAP`) 뒤에서 시작하고 (사이는
 //!   빈 줄), 대화 끝 블록이면 대화가 상자 아래 끝까지 늘어난다 (끝을 따라가는 창에서 상자가 잘리지 않게). 더한 빈 줄은 앞 블록에 들고
 //!   앞 줄에서 감겨 넘어온 빈 줄이라 본문 버퍼의 글은 그대로다
+//! - 상자 옆에서 다시 감지 않는 줄: 칸을 맞춘 표의 행(`ScreenRow::table`, 감으면 표 모양이 깨진다)과 앞 장식(깊은 인용 막대, 줄 전체가
+//!   장식인 숨긴 도구 자리 줄)이 상자 옆 글 폭에서 `MIN_TEXT`를 남기지 못하는 줄(감아도 글자가 좁힌 폭 밖, 상자 밑에 놓인다).
+//!   처음·블록 상자 옆이면 그 줄을 상자 밑으로 내리고(사이는 빈 줄), 대화 끝 상자 옆이면 상자를 그 줄 밑으로 내린다 (대화가 상자
+//!   아래 끝까지 늘어난다)
 //! - 한쪽에 상자가 겹치면 뒤 상자를 앞 상자 아래로 민다. 양쪽 상자 사이 글이 `MIN_TEXT`보다 좁아지면 뒤 상자를 민다. 대화 끝 상자는 밀 수 없다:
 //!   한쪽에 하나, 양쪽 끝 상자 사이가 좁으면 뒤 것, 같은 쪽 끝 상자에 닿는 상자는 놓지 않는다
 //!
@@ -86,8 +90,10 @@ pub struct Flowed {
     /// 먼저 감은 줄 번호 → 다시 놓은 줄 번호 (논리 줄의 첫 줄과 끝(`len`)에서 맞다: 블록 경계는 늘 논리 줄 처음이다)
     pub map: Vec<usize>,
     pub placed: Vec<Placed>,
-    /// `clear` 상자 밑에 더한 빈 줄의 번호 (차례로). 본문 버퍼에서 커서가 서지 않는 줄이다 (글은 앞 줄 끝과 같은 자리)
+    /// `clear` 상자 밑과 상자 밑으로 내린 줄 앞에 더한 빈 줄의 번호 (차례로). 본문 버퍼에서 커서가 서지 않는 줄이다 (글은 앞 줄 끝과 같은 자리)
     pub pads: Vec<usize>,
+    /// 대화 끝 상자 옆에 다시 감지 않는 줄이 있었다: 그 줄들이 끝나는 줄 (대화 끝 상자를 여기부터 놓는다)
+    end_floor: Option<usize>,
 }
 
 /// 한쪽 상자가 차지하는 줄 (`b1`이 None이면 끝까지: 대화 끝 상자)
@@ -140,7 +146,7 @@ pub fn flow(rows: Vec<(ScreenRow, Option<usize>)>, owners: Vec<usize>, width: us
     if wants.is_empty() || rows.is_empty() {
         let mut map: Vec<usize> = (0..n_in).collect();
         map.push(n_in);
-        return Flowed { rows, owners, map, placed: vec![], pads: vec![] };
+        return Flowed { rows, owners, map, placed: vec![], pads: vec![], end_floor: None };
     }
     let lines = logicals(&rows, &owners);
     // 대화 끝 상자는 한쪽에 하나, 양쪽 끝 상자 사이 글이 MIN_TEXT보다 좁아지면 뒤 것은 놓지 않는다 (끝 상자는 밀 곳이 없다)
@@ -175,7 +181,33 @@ pub fn flow(rows: Vec<(ScreenRow, Option<usize>)>, owners: Vec<usize>, width: us
             end_b0[i] = lo;
         }
     }
-    pass(&rows, &owners, &lines, width, &wants, &ends, &end_b0, false)
+    let out = pass(&rows, &owners, &lines, width, &wants, &ends, &end_b0, false);
+    // 대화 끝 상자 옆에 다시 감지 않는 줄(표·넓은 장식)이 있었다: 상자를 그 줄 밑으로 내리고 한 번 더 놓는다. 그 위 줄은 상자 옆이 아니게 되어
+    // 넓게 감기니 그 줄은 위로 올라갈 뿐이다 (내린 상자 옆에 다시 오지 않는다)
+    match out.end_floor {
+        Some(floor) if end_b0.iter().any(|b| *b < floor) => {
+            for b in &mut end_b0 {
+                *b = (*b).max(floor);
+            }
+            let mut out = pass(&rows, &owners, &lines, width, &wants, &ends, &end_b0, false);
+            // 대화가 내린 상자 아래 끝까지 (끝 블록에 든다)
+            let end = ends.iter().zip(&end_b0).map(|(w, b)| b + w.rows).max().unwrap_or(0);
+            let mut n = out.rows.len();
+            let owner = out.owners.last().copied().unwrap_or(0);
+            pad(&mut out, &mut n, end, owner, false);
+            out.map[rows.len()] = n;
+            for p in out.placed.iter_mut().filter(|p| ends.iter().any(|w| w.key == p.key)) {
+                p.top = end_b0[ends.iter().position(|w| w.key == p.key).unwrap_or(0)];
+            }
+            out
+        }
+        _ => out,
+    }
+}
+
+/// 상자 옆에서 다시 감지 않는 줄인가: 칸을 맞춘 표의 행, 또는 앞 장식이 상자 옆 글 폭에서 `MIN_TEXT`를 남기지 못하는 줄
+fn keeps_shape(first: &ScreenRow, bands: &[Band], at: usize, n: usize, width: usize) -> bool {
+    first.table || (at..at + n.max(1)).any(|r| first.deco + MIN_TEXT > room_at(bands, r, width).0)
 }
 
 /// 한 번 놓기 (대화 끝 상자의 첫 줄 `end_b0`를 정해 두고). `dry`면 줄을 내지 않고 줄 수만 센다 (`map`의 끝 칸)
@@ -215,10 +247,31 @@ fn pass(rows: &[(ScreenRow, Option<usize>)], owners: &[usize], lines: &[Logical]
                 bands.push(b);
             }
         }
+        // 다시 감지 않는 줄이 처음·블록 상자 옆이면 상자 밑으로 (사이는 빈 줄). 대화 끝 상자 옆이면 그대로 두고 상자를 내린다 (`end_floor`)
+        let mut at = at;
+        for _ in 0..=bands.len() {
+            let beside: Vec<&Band> = bands.iter().filter(|b| b.overlaps(at, Some(at + l.n))).collect();
+            if beside.is_empty() || !keeps_shape(&rows[l.first].0, &bands, at, l.n, width) {
+                break;
+            }
+            match beside.iter().map(|b| b.b1).collect::<Option<Vec<usize>>>() {
+                Some(ends) => {
+                    let below = ends.into_iter().max().unwrap_or(at);
+                    let owner = out.owners.last().copied().unwrap_or(owners[l.first]);
+                    let item = out.rows.last().and_then(|r| r.1).filter(|i| Some(*i) == rows[l.first].1);
+                    pad_in(&mut out, &mut n, below, owner, item, dry);
+                    at = n;
+                }
+                None => {
+                    out.end_floor = Some(out.end_floor.unwrap_or(0).max(at + l.n));
+                    break;
+                }
+            }
+        }
         for k in 0..l.n {
             out.map[l.first + k] = at;
         }
-        let touched = bands.iter().any(|b| b.overlaps(at, Some(at + l.n)));
+        let touched = bands.iter().any(|b| b.overlaps(at, Some(at + l.n))) && !keeps_shape(&rows[l.first].0, &bands, at, l.n, width);
         if !touched {
             n += l.n;
             if !dry {
@@ -262,10 +315,15 @@ fn pass(rows: &[(ScreenRow, Option<usize>)], owners: &[usize], lines: &[Logical]
 /// 줄 수가 `to`가 되도록 빈 줄을 더한다 (블록 사이 빈 줄처럼 블록 없이, 본문 버퍼는 `owner` 블록에). 빈 줄은 앞 줄에서 감겨 넘어온
 /// 빈 줄이라 본문 버퍼의 글은 그대로다 (복사·찾기가 같은 글을 본다)
 fn pad(out: &mut Flowed, n: &mut usize, to: usize, owner: usize, dry: bool) {
+    pad_in(out, n, to, owner, None, dry)
+}
+
+/// [`pad`]: 블록 안이면 그 블록의 줄로 (`item`: 고른 블록 막대가 끊기지 않게)
+fn pad_in(out: &mut Flowed, n: &mut usize, to: usize, owner: usize, item: Option<usize>, dry: bool) {
     while *n < to {
         if !dry {
             out.pads.push(out.rows.len());
-            out.rows.push((ScreenRow::cont(Line::raw(""), 0, ""), None));
+            out.rows.push((ScreenRow::cont(Line::raw(""), 0, ""), item));
             out.owners.push(owner);
         }
         *n += 1;
@@ -476,7 +534,7 @@ fn rewrap(src: &[(ScreenRow, Option<usize>)], at: usize, room: &dyn Fn(usize) ->
             }
             col += g.w;
         }
-        let mut row = ScreenRow { line: Line::from(spans).style(line_style), deco: pw, joint: joint.take(), links, image: first.image };
+        let mut row = ScreenRow { line: Line::from(spans).style(line_style), deco: pw, joint: joint.take(), links, image: first.image, table: false };
         if lead > 0 {
             // indent는 줄 스타일(사용자 글 바탕)을 새로 만든 줄에 옮기지 않는다
             row = row.indent(lead);
@@ -638,6 +696,62 @@ mod tests {
     type Rows = Vec<(ScreenRow, Option<usize>)>;
 
     /// 짧은 블록 + 블록 사이 빈 줄 + 긴 블록 (`transcript_rows` 모양: 사이 빈 줄은 앞 블록에 든다). 줄, 줄마다 블록, 둘째 블록 첫 줄
+    /// 글 한 문단 뒤 표 (한 블록)
+    fn para_and_table(width: usize) -> (Rows, Vec<usize>) {
+        let md = format!("{}\n\n| 이름 | 값 |\n|---|---|\n| 하나 | 1 |\n| 둘 | 2 |\n| 셋 | 3 |", words(6));
+        let rows: Rows = crate::markdown::render_rows(&md, width, Style::default()).into_iter().map(|r| (r, Some(0))).collect();
+        let owners = vec![0; rows.len()];
+        (rows, owners)
+    }
+
+    fn table_rows(f: &Flowed) -> Vec<(usize, String)> {
+        f.rows.iter().enumerate().filter(|(_, (r, _))| r.table).map(|(i, _)| (i, row_text(f, i))).collect()
+    }
+
+    /// 표는 상자 옆에서 다시 감지 않는다: 처음 상자 옆이면 상자 밑으로 (사이는 빈 줄, 본문 버퍼 글은 그대로). 대화 끝 상자 옆이면 상자를 표
+    /// 밑으로 내리고 대화가 상자 아래 끝까지 늘어난다
+    #[test]
+    fn table_rows_are_not_rewrapped_beside_a_box() {
+        let (rows, owners) = para_and_table(40);
+        let plain = flow(rows.clone(), owners.clone(), 40, &[]);
+        let before = table_rows(&plain);
+        assert_eq!(before.len(), 5, "머리·구분·행 셋: {before:?}");
+        let start = Want { key: 1, side: Side::Right, cols: 19, rows: 6, at: At::Start, clear: false };
+        let f = flow(rows.clone(), owners.clone(), 40, &[start]);
+        let after = table_rows(&f);
+        assert_eq!(after.iter().map(|(_, t)| t).collect::<Vec<_>>(), before.iter().map(|(_, t)| t).collect::<Vec<_>>(), "표 줄은 그대로");
+        assert!(after[0].0 >= 6, "표는 상자(0~5줄) 밑에서: {after:?}");
+        assert!(f.pads.iter().all(|p| *p < 6) && !f.pads.is_empty(), "상자 옆 빈 줄: {:?}", f.pads);
+        assert!(f.pads.iter().all(|p| f.rows[*p].1 == Some(0)), "블록 안 빈 줄은 그 블록 줄");
+        assert_eq!(body_text(&f.rows), body_text(&plain.rows), "본문 버퍼 글은 그대로");
+        // 대화 끝 상자: 표 밑에
+        let end = Want { key: 2, side: Side::Right, cols: 19, rows: 4, at: At::End, clear: false };
+        let f = flow(rows, owners, 40, &[end]);
+        let after = table_rows(&f);
+        assert_eq!(after.iter().map(|(_, t)| t).collect::<Vec<_>>(), before.iter().map(|(_, t)| t).collect::<Vec<_>>());
+        let last_table = after.last().unwrap().0;
+        assert_eq!(f.placed[0].top, last_table + 1, "상자는 표 바로 밑");
+        assert_eq!(f.rows.len(), f.placed[0].top + 4, "대화가 상자 아래 끝까지 늘어난다");
+        assert_eq!(body_text(&f.rows), body_text(&plain.rows));
+    }
+
+    /// 앞 장식이 상자 옆 글 폭을 거의 다 차지하는 줄(깊은 인용)은 상자 밑으로: 감아도 글자가 좁힌 폭 밖, 상자 밑에 놓였다
+    #[test]
+    fn rows_whose_decoration_fills_the_room_go_below_the_box() {
+        // 인용 11겹: 장식 22칸, 글 폭 40, 오른쪽 상자 19칸 (옆 글 폭 20)
+        let md = format!("{}\n\n{}{}", words(4), "> ".repeat(11), words(3));
+        let rows: Rows = crate::markdown::render_rows(&md, 40, Style::default()).into_iter().map(|r| (r, Some(0))).collect();
+        let owners = vec![0; rows.len()];
+        let deep = rows.iter().position(|(r, _)| r.deco >= 22).expect("깊은 인용 줄");
+        let plain = flow(rows.clone(), owners.clone(), 40, &[]);
+        let f = flow(rows, owners, 40, &[Want { key: 1, side: Side::Right, cols: 19, rows: 5, at: At::Start, clear: false }]);
+        let at = f.rows.iter().position(|(r, _)| r.deco >= 22).unwrap();
+        assert!(at >= 5 && deep < 5, "상자(0~4줄) 밑으로: {deep} → {at}");
+        assert_eq!(row_text(&f, at), row_text(&plain, deep), "다시 감지 않았다");
+        assert!(widths(&f.rows[..5]).iter().all(|w| *w <= 20), "상자 옆 줄은 상자 앞까지만");
+        assert_eq!(body_text(&f.rows), body_text(&plain.rows));
+    }
+
     fn two_blocks(first: &str, second: &str) -> (Rows, Vec<usize>, usize) {
         let mut rows = text_rows(first, 60, 0);
         let n0 = rows.len();

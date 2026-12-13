@@ -133,11 +133,23 @@ pub struct Body {
     pending_item: Option<usize>,
     /// 복사한 곳 `[s, e)`과 복사한 때. `FLASH` 동안 칠한다
     pub flash: Option<(usize, usize, Instant)>,
+    /// 마지막으로 다시 만든 판 (만들 때마다 새 번호, 만든 적 없으면 0). 대화 창이 그린 줄을 다시 쓸 때 이 버퍼가 그 줄로 만든 것인지 본다
+    built: u64,
 }
 
 impl Body {
     pub fn text(&self) -> &str {
         self.buf.text()
+    }
+
+    /// 마지막으로 다시 만든 판 ([`Body::rebuild`]마다 새 번호)
+    pub fn built(&self) -> u64 {
+        self.built
+    }
+
+    /// 아직 그리지 않은 블록으로 가라고 한 것이 남았다 (다음에 다시 만들어야 간다)
+    pub fn pending(&self) -> bool {
+        self.pending_item.is_some()
     }
 
     /// 블록이 빠졌다 (되감은 턴, porchr#27. `gone`: 뺀 블록의 옛 번호, 오름차순). 다음에 다시 만들 때 커서는 옛 블록 번호로 새 배치를
@@ -692,6 +704,7 @@ impl Body {
     /// 새로 그린 줄로 다시 만든다 (그릴 때마다). 커서·고르기·칠하기는 같은 글자에 남는다.
     /// 처음 만들 때는 맨 아래 줄로. `follow`면 커서가 맨 아래 화면 줄일 때 새 맨 아래 줄로 따라간다 (고르는 중이 아닐 때)
     pub fn rebuild(&mut self, b: BodyBuilder, follow: bool) {
+        self.built = crate::tracked::fresh();
         let cur = self.cursor();
         let anchor = self.anchor(cur);
         let vis = self.buf.visual_anchor().map(|(a, k)| (self.anchor(a), k));
