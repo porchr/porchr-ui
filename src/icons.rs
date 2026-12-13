@@ -180,6 +180,12 @@ thread_local! {
     static FROZEN: Cell<Option<usize>> = const { Cell::new(FROZEN_DEFAULT) };
 }
 
+/// 시험: 도는 아이콘·도는 글을 멈추거나(`Some`) 시계대로 돌린다(`None`). 이 스레드만
+#[cfg(test)]
+pub fn set_frozen(v: Option<usize>) {
+    FROZEN.with(|f| f.set(v));
+}
+
 /// 엔진의 세트 이름
 pub const PLAIN: &str = "plain";
 

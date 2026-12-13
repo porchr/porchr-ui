@@ -2037,6 +2037,8 @@ pub struct RowsCache {
     flowed: Option<Flowed>,
     /// 담아 둔 줄의 판 (줄을 다시 만들 때마다 새 판)
     built: u64,
+    /// 꾸미기 고리의 도는 글(`anim`)을 그린 블록이 있다: 다음 그리기에 줄을 다시 모은다 (그 블록만 다시 만든다)
+    animated: bool,
 }
 
 /// 그림 상자로 다시 감은 줄 (`RowsCache::flowed`)
@@ -2110,7 +2112,7 @@ fn rows_key(s: &UiState, w: usize, cover: Vec<crate::model::Cover>) -> RowsKey {
 fn transcript_rows(s: &mut UiState, w: usize) -> (Rc<Vec<TranscriptRow>>, Rc<Vec<(usize, usize)>>) {
     let key = rows_key(s, w, s.tool_cover());
     let mut keep = None;
-    if s.rows_cache.key.as_ref() != Some(&key) {
+    if s.rows_cache.key.as_ref() != Some(&key) || s.rows_cache.animated {
         // 같은 세션을 다른 폭으로 다시 감는다: 보던 곳을 글로 붙잡아 둔다 (porchr-ui#30)
         if s.rows_cache.key.as_ref().is_some_and(|k| k.block.session == key.block.session && k.block.width != key.block.width) {
             keep = view_anchor(s);
@@ -2120,7 +2122,9 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Rc<Vec<TranscriptRow>>, Rc<Vec
             Some(k) if k.block == key.block => std::mem::take(&mut s.rows_cache.blocks),
             _ => HashMap::new(),
         };
+        s.rows_cache.animated = false;
         let (rows, owners, ranges, blocks) = build_rows(s, w, &key.cover, blocks);
+        let animated = s.rows_cache.animated;
         s.rows_cache = RowsCache {
             key: Some(key),
             rows: Rc::new(rows),
@@ -2130,6 +2134,7 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Rc<Vec<TranscriptRow>>, Rc<Vec
             blocks,
             flowed: None,
             built: crate::tracked::fresh(),
+            animated,
         };
     }
     let out = rows_and_body(s, w);
@@ -2277,6 +2282,7 @@ fn build_rows(s: &mut UiState, w: usize, cover: &[crate::model::Cover], mut bloc
                 Rc::new(vec![hidden_tools_row(n, w, &cx)])
             }
             _ => {
+                HOOK_ANIM.with(|f| f.set(false));
                 let rows = blocks.remove(&gen).unwrap_or_else(|| {
                     Rc::new(match item {
                         Item::Agent { text, .. } => md(text),
@@ -2288,7 +2294,12 @@ fn build_rows(s: &mut UiState, w: usize, cover: &[crate::model::Cover], mut bloc
                         _ => item_lines(item, w, &cx),
                     })
                 });
-                kept.insert(gen, rows.clone());
+                // 고리의 도는 글(`anim`)을 그린 블록은 담아 두지 않고 다음 그리기에 다시 만든다 (그때의 칸으로)
+                if HOOK_ANIM.with(|f| f.replace(false)) {
+                    s.rows_cache.animated = true;
+                } else {
+                    kept.insert(gen, rows.clone());
+                }
                 rows
             }
         };
@@ -3959,12 +3970,20 @@ fn cap_head(head: Vec<Span<'static>>, width: usize) -> Vec<Span<'static>> {
 
 /// 고리가 준 조각 → 글 조각. 제어 문자는 빼고(모델이 쓴 글의 escape가 터미널로 나가지 않게) 탭은 남긴다: 엔진의 글 감기(`wrap_joints`)가
 /// 탭을 네 칸으로 편다 (엔진 기본 글과 같게). 줄에 그대로 넣는 조각은 `expand_tabs`로
+thread_local! {
+    /// 꾸미기 고리 조각의 `anim`(시각마다 다른 칸)을 그렸다: 그 블록의 줄은 담아 두지 않는다 (`build_rows`)
+    static HOOK_ANIM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn hook_spans(chunks: &[crate::panel::Chunk]) -> Vec<Span<'static>> {
     chunks
         .iter()
         .map(|c| {
             let text = match &c.anim {
-                Some(a) => a.frame(),
+                Some(a) => {
+                    HOOK_ANIM.with(|f| f.set(true));
+                    a.frame()
+                }
                 None => &c.text,
             };
             let text: String = text.chars().filter(|ch| *ch == '\t' || !ch.is_control()).collect();

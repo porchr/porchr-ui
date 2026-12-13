@@ -32,6 +32,29 @@ fn calls(h: &PluginHost) -> std::collections::BTreeMap<String, i64> {
     t.pairs::<String, i64>().map(|p| p.unwrap()).collect()
 }
 
+/// 고리 조각의 도는 글(`anim`)은 그릴 때의 칸으로 돈다: 대화 창 줄을 담아 두어도 그 블록은 다시 만든다
+#[test]
+fn hook_anim_keeps_turning_with_cached_rows() {
+    let dir = crate::testdir::TestDir::new("decor-anim");
+    let p = dir.join("anim.lua");
+    std::fs::write(&p, r#"porchr.transcript.decorate("turn_end", function(ctx) return { { "SPIN-", anim = { frames = { "SPIN-A", "SPIN-B" }, ms = 60 } } } end)"#).unwrap();
+    let (mut h, mut st) = loaded(&[PluginSource::new("anim", p)]);
+    push(&mut st, EventBody::TurnEnded(TurnEnded::new("end_turn", false)));
+    crate::icons::set_frozen(None);
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..12 {
+        let out = screen(&mut h, &mut st);
+        for f in ["SPIN-A", "SPIN-B"] {
+            if out.contains(f) {
+                seen.insert(f);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(35));
+    }
+    crate::icons::set_frozen(Some(4));
+    assert_eq!(seen.len(), 2, "두 칸이 다 보인다: {seen:?}");
+}
+
 /// 네 종류가 그 글로 그려지고, 같은 ctx는 다시 부르지 않는다 (그릴 때마다 부르지 않는다). 블록이 바뀌면 그 블록만 다시
 #[test]
 fn hooks_draw_their_text_and_are_called_once_per_ctx() {
