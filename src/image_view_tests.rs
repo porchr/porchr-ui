@@ -377,6 +377,11 @@ fn transcript_box_flows_text_and_scrolls_with_it() {
     for y in y0..=y1 {
         assert_eq!(b[(89, y)].symbol(), " ", "{y}줄");
     }
+    // 바뀐 것이 없으면 다시 감지 않는다: 본문 버퍼도 그대로 (전에는 상자가 있으면 그릴 때마다 대화 글 줄 전체를 다시 감고 버퍼를 다시 만들었다)
+    let built = st.body.built();
+    let (again, _) = draw(&mut h, &mut st);
+    assert_eq!(st.body.built(), built, "상자도 줄도 그대로면 본문 버퍼를 다시 만들지 않는다");
+    assert_eq!(placeholders(&again), cells);
     let with_box = st.body.text().to_string();
     let rows_with_box = st.body_view().height;
     assert!(rows_with_box > 0);
@@ -390,10 +395,18 @@ fn transcript_box_flows_text_and_scrolls_with_it() {
     let ys2: Vec<u16> = placeholders(&b2).iter().map(|c| c.0).collect();
     assert_eq!((ys2.iter().min(), ys2.len()), (Some(&(y0 + 2)), 20), "상자가 글과 같이 두 줄 아래로, 창 밖 두 줄은 잘린다");
     assert_eq!(st.flow_boxes[0].top, top, "상자 줄은 스크롤과 상관없다");
+    assert_eq!(st.body.built(), built, "넘기기만 했다");
+    // 글이 더 오면 다시 감는다
+    crate::view::tests::push(&mut st, porchr_proto::EventBody::AgentMessageChunk(porchr_proto::ContentChunk::text(" 더온글", Some("m1".into()))));
+    st.body_follow = true;
+    let (b3, _) = draw(&mut h, &mut st);
+    assert_ne!(st.body.built(), built);
+    assert!(st.body.text().ends_with(" 더온글"));
+    assert_eq!(placeholders(&b3).len(), 40);
     h.lua.load("porchr.image.set(1, { float = false })").exec().unwrap();
     let _ = draw(&mut h, &mut st);
     assert!(st.flow_boxes.is_empty());
-    assert_eq!(st.body.text(), with_box, "본문 버퍼 글은 상자가 없을 때와 같다");
+    assert_eq!(st.body.text(), format!("{with_box} 더온글"), "본문 버퍼 글은 상자가 없을 때와 같다");
     assert!(h.sounds_played().is_empty());
 }
 

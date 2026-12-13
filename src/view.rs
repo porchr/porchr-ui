@@ -2033,6 +2033,25 @@ pub struct RowsCache {
     body: u64,
     /// 블록의 판 → 그 블록의 줄 (`key.block`이 같은 동안만 쓴다)
     blocks: HashMap<u64, Rc<Vec<ScreenRow>>>,
+    /// 그림 상자로 다시 감은 것: (상자들, 담아 둔 줄의 판) → 다시 감은 줄 (porchr-ui#19: 상자가 있으면 그릴 때마다 줄 전체를 다시 감았다)
+    flowed: Option<Flowed>,
+    /// 담아 둔 줄의 판 (줄을 다시 만들 때마다 새 판)
+    built: u64,
+}
+
+/// 그림 상자로 다시 감은 줄 (`RowsCache::flowed`)
+#[derive(Debug, Clone)]
+struct Flowed {
+    built: u64,
+    wants: Vec<crate::boxflow::Want>,
+    rows: Rc<Vec<TranscriptRow>>,
+    owners: Rc<Vec<usize>>,
+    /// clear 상자 밑에 더한 빈 줄
+    pads: Rc<Vec<usize>>,
+    ranges: Rc<Vec<(usize, usize)>>,
+    placed: Vec<crate::boxflow::Placed>,
+    /// 다시 감은 줄로 만든 본문 버퍼의 판 (`Body::built`)
+    body: u64,
 }
 
 /// 대화 창 줄을 만드는 데 쓰는 것 (블록 글은 판으로). 하나라도 다르면 줄을 다시 모은다
@@ -2109,6 +2128,8 @@ fn transcript_rows(s: &mut UiState, w: usize) -> (Rc<Vec<TranscriptRow>>, Rc<Vec
             ranges: Rc::new(ranges),
             body: 0,
             blocks,
+            flowed: None,
+            built: crate::tracked::fresh(),
         };
     }
     let out = rows_and_body(s, w);
@@ -2162,12 +2183,25 @@ fn rows_and_body(s: &mut UiState, w: usize) -> (Rc<Vec<TranscriptRow>>, Rc<Vec<(
         s.rows_cache.body = s.body.built();
         return (rows, ranges);
     }
-    let f = crate::boxflow::flow((*rows).clone(), (*owners).clone(), w, &wants);
-    let ranges: Vec<(usize, usize)> = ranges.iter().map(|&(a, b)| (f.map[a], f.map[b])).collect();
-    s.flow_boxes = f.placed;
-    fill_body(s, &f.rows, &f.owners, &f.pads);
+    // 담아 둔 줄과 상자가 그대로면 다시 감은 것을 다시 쓴다 (본문 버퍼도 그것으로 만든 것이면 그대로)
+    let built = s.rows_cache.built;
+    if !s.rows_cache.flowed.as_ref().is_some_and(|fl| fl.built == built && fl.wants == wants) {
+        let f = crate::boxflow::flow((*rows).clone(), (*owners).clone(), w, &wants);
+        let ranges: Vec<(usize, usize)> = ranges.iter().map(|&(a, b)| (f.map[a], f.map[b])).collect();
+        s.rows_cache.flowed =
+            Some(Flowed { built, wants, rows: Rc::new(f.rows), owners: Rc::new(f.owners), pads: Rc::new(f.pads), ranges: Rc::new(ranges), placed: f.placed, body: 0 });
+    }
+    let fl = s.rows_cache.flowed.clone().expect("flowed");
+    s.flow_boxes = fl.placed.clone();
+    if fl.body == 0 || fl.body != s.body.built() || s.body.pending() {
+        fill_body(s, &fl.rows, &fl.owners, &fl.pads);
+        if let Some(f) = s.rows_cache.flowed.as_mut() {
+            f.body = s.body.built();
+        }
+    }
+    // 상자 없이 담아 둔 줄로 만든 본문 버퍼가 아니다 (상자가 없어지면 다시 만든다)
     s.rows_cache.body = 0;
-    (Rc::new(f.rows), Rc::new(ranges))
+    (fl.rows, fl.ranges)
 }
 
 /// 본문 버퍼를 그린 줄로 다시 만든다 (`pads`: clear 상자 밑에 더한 빈 줄)
