@@ -395,49 +395,58 @@ mod tests {
         assert_eq!(b[(9u16, 0)].symbol(), " ");
     }
 
-    /// 지금 window 안쪽 가장자리 그림자: 세로 줄 옆 두 칸(`WinShadow`·`WinShadowFar`), 가로 줄 옆 한 줄(`WinShadowFar`). 바탕만 바꾸고 제 바탕이
-    /// 있는 칸은 둔다.
-    /// 테마에 그림자 바탕이 없으면 칠하지 않는다
+    /// 지금 window 표시 (window가 둘 이상일 때): window 안 맨 오른쪽 칸의 위 3줄을 입력창 테두리 색(`WinBorder`)으로 통째로. 그 칸은 모든
+    /// window에서 비워 두어 글 폭이 한 칸 준다 (포커스가 옮겨도 다시 감기지 않게). 포커스가 입력창에 가도 그대로, window가 하나면 없다
     #[test]
-    fn the_current_window_has_an_inner_shadow_along_split_lines() {
+    fn the_current_window_has_a_mark_at_its_top_right() {
+        use crate::theme::{hl, Hl};
+        use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
         use ratatui::style::Color;
         let mut s = long();
         s.set_focus(WinName::TRANSCRIPT);
-        s.handle(Action::WindowVsplit);
-        s.handle(Action::WindowSplit);
-        // [1 | 2 / 3], 지금 window는 3 (오른쪽 아래): 왼쪽·위에 나눔 줄
         let draw = |s: &mut UiState| {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
             term.draw(|f| crate::view::draw(f, s)).unwrap();
             term.backend().buffer().clone()
         };
+        draw(&mut s);
+        let alone = s.wins.rect(WinName::TRANSCRIPT).unwrap();
+        s.handle(Action::WindowVsplit);
+        s.handle(Action::WindowSplit);
+        // [1 | 2 / 3], 지금 window는 3 (오른쪽 아래)
         let buf = draw(&mut s);
-        let r3 = s.wins.rect(WinName::TRANSCRIPT).unwrap();
-        assert_eq!(buf[(r3.x, r3.y + 2)].bg, Color::Reset, "엔진 기본 테마는 칠하지 않는다");
-        let (near, far) = (Color::Rgb(1, 2, 3), Color::Rgb(4, 5, 6));
-        let (theme, _) = crate::theme::Theme::parse("t", "[hl]\nWinShadow = { bg = \"#010203\" }\nWinShadowFar = { bg = \"#040506\" }\n").unwrap();
-        crate::theme::set_current(std::sync::Arc::new(theme));
+        let lit = hl(Hl::WinBorder).fg.unwrap();
+        let (r1, r3) = (s.wins.rect(session_name(1)).unwrap(), s.wins.rect(WinName::TRANSCRIPT).unwrap());
+        let (e1, e3) = (r1.x + r1.width, r3.x + r3.width);
+        assert_eq!(e3, alone.x + alone.width - 1, "가장 오른쪽 window는 화면 쪽 끝 칸이 표시 자리 (그만큼 글 폭이 준다)");
+        let col = |buf: &ratatui::buffer::Buffer, x: u16, y0: u16| (y0..y0 + 4).map(|y| buf[(x, y)].bg).collect::<Vec<_>>();
+        assert_eq!(col(&buf, e3, r3.y), vec![lit, lit, lit, Color::Reset], "지금 window 오른쪽 위 3줄");
+        assert_eq!(buf[(e3, r3.y)].symbol(), " ");
+        assert_eq!(col(&buf, e1, r1.y), vec![Color::Reset; 4], "다른 window의 칸은 비워 둔다");
+        assert_eq!(buf[(e1 + 1, r1.y)].symbol(), "│", "그 옆이 나눔 줄");
+        // 입력창에 가도 그대로
         s.set_focus(WinName::INPUT);
         let buf = draw(&mut s);
-        let (x, y) = (r3.x, r3.y + r3.height / 2);
-        assert_eq!((buf[(x, y)].bg, buf[(x + 1, y)].bg, buf[(x + 2, y)].bg), (near, far, Color::Reset), "세로 줄 옆 두 칸");
-        let mid = r3.x + r3.width / 2;
-        assert_eq!((buf[(mid, r3.y)].bg, buf[(mid, r3.y + 1)].bg), (far, Color::Reset), "가로 줄 옆 한 줄 (옅은 쪽)");
-        assert_eq!(buf[(r3.x, r3.y)].bg, near, "모서리는 짙은 쪽");
-        assert_eq!(buf[(r3.x + r3.width - 1, y)].bg, Color::Reset, "화면 가장자리 쪽은 칠하지 않는다");
-        let r1 = s.wins.rect(session_name(1)).unwrap();
-        assert_eq!(buf[(r1.x + r1.width - 1, y)].bg, Color::Reset, "다른 window는 칠하지 않는다");
-        // 그림 칸은 칠하지 않는다 (다 그린 뒤 그림 칸을 맞대 보므로)
-        let seps = vec![crate::splits::Sep { rect: ratatui::layout::Rect::new(4, 0, 1, 4), vertical: true }];
-        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(10, 4)).unwrap();
-        t.draw(|f| crate::view::shade_window(f, ratatui::layout::Rect::new(5, 0, 5, 4), &seps, &[(5u16, 1u16)].into_iter().collect())).unwrap();
-        let b = t.backend().buffer().clone();
-        assert_eq!((b[(5u16, 0u16)].bg, b[(5u16, 1u16)].bg, b[(6u16, 1u16)].bg), (near, Color::Reset, far));
-        // window가 하나면 그림자도 없다
+        assert_eq!(col(&buf, e3, r3.y), vec![lit, lit, lit, Color::Reset]);
+        // 왼쪽(1)으로 갔다가 입력창에 가면 1의 칸 (나눔 줄 바로 왼쪽)
+        s.set_focus(session_name(1));
+        s.set_focus(WinName::INPUT);
+        let buf = draw(&mut s);
+        assert_eq!(col(&buf, e1, r1.y), vec![lit, lit, lit, Color::Reset]);
+        assert_eq!(col(&buf, e3, r3.y), vec![Color::Reset; 4]);
+        assert_eq!(s.wins.rect(WinName::TRANSCRIPT).map(|r| r.width), Some(r1.width), "포커스가 옮겨도 글 폭은 그대로");
+        // 그 칸을 누르면 그 window
+        let now = std::time::Instant::now();
+        let ev = |kind| MouseEvent { kind, column: e3, row: r3.y + 1, modifiers: KeyModifiers::NONE };
+        crate::mouse::handle(&mut s, None, &ev(MouseEventKind::Down(MouseButton::Left)), now);
+        crate::mouse::handle(&mut s, None, &ev(MouseEventKind::Up(MouseButton::Left)), now);
+        assert_eq!(s.tab.cur, 3, "비워 둔 칸도 그 window");
+        // window가 하나면 표시도, 비워 둔 칸도 없다
         s.handle(Action::WindowOnly);
         let buf = draw(&mut s);
         let r = s.wins.rect(WinName::TRANSCRIPT).unwrap();
-        assert!((r.y..r.y + r.height).all(|y| buf[(r.x, y)].bg == Color::Reset));
+        assert_eq!(r, alone);
+        assert!((r.y..r.y + 3).all(|y| buf[(r.x + r.width - 1, y)].bg == Color::Reset));
     }
 
     /// 그린 Markdown은 window마다 (폭이 다른 두 window가 서로의 캐시를 버리지 않게), 되감기는 모든 window의 보기를 맞춘다
