@@ -990,6 +990,8 @@ impl TextInput {
     fn operate(&mut self, op: Operator, s: usize, e: usize, linewise: bool) -> (Option<Register>, bool) {
         if op == Operator::Yank {
             self.yank_range = Some((s, e));
+            // 글 범위 복사: 앞 블록 복사의 모양을 남기지 않는다 (마크를 맞추기 전에 복사가 둘 있어도)
+            self.yank_block = None;
         }
         let col = self.col_want();
         // gu gU g~ g?: 그 자리에서 바꾸고 커서는 범위 처음으로
@@ -2399,7 +2401,9 @@ impl TextInput {
             if i == self.cursor {
                 cur = (lines.len() - 1, col);
             }
-            push(&mut lines, g, if blocked { Mark::Visual } else if flashed { Mark::Yank } else { marked(i) });
+            // 고른 곳(블록·글자·줄 visual)이 복사 칠하기보다 먼저
+            let m = marked(i);
+            push(&mut lines, g, if blocked || m == Mark::Visual { Mark::Visual } else if flashed { Mark::Yank } else { m });
             col += cw;
         }
         if self.cursor == self.text.len() {

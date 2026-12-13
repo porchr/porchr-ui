@@ -6856,6 +6856,17 @@ error('x')
         press(&mut h, &mut st, "<C-v>jly");
         assert_eq!(st.register.text, "bc\nfg");
         assert_eq!(flashed(&mut st), "bcfg", "블록 안만");
+        // 칠하는 동안 v로 고르면 고른 곳이 먼저 (블록 칠하기가 고른 칸을 덮지 않는다)
+        press(&mut h, &mut st, "vl");
+        assert_eq!(flashed(&mut st), "fg", "고른 b·c는 Visual, 블록의 나머지 f·g만 칠한다");
+        press(&mut h, &mut st, "<Esc>");
+        // 블록 복사 뒤 마크를 맞추기 전에 글자 복사가 또 있으면 나중 것의 모양 (Lua 키 함수 하나가 둘 다 한다)
+        st.input.set_cursor(0);
+        press(&mut h, &mut st, "<C-v>jl");
+        let _ = st.input.block_op(crate::edit::Operator::Yank, None, false);
+        let _ = st.input.op_span(crate::edit::Operator::Yank, 0, 1);
+        st.sync_input_marks();
+        assert_eq!(st.input_flash(), Some(crate::input::Flash::Range(0, 1)), "나중 글자 복사의 범위");
     }
 
     #[test]
