@@ -769,14 +769,14 @@ impl Renderer {
                                 col += right;
                             }
                         }
-                        ScreenRow { links, ..ScreenRow::new(Line::from(spans), used) }
+                        ScreenRow { links, table: true, ..ScreenRow::new(Line::from(spans), used) }
                     })
                     .collect()
             };
             let mut rows = row_lines(&head);
             let mut sep = cont.clone();
             sep.push(Span::styled(widths.iter().map(|w| "─".repeat(*w)).collect::<Vec<_>>().join("─┼─"), dim()));
-            rows.push(ScreenRow::new(Line::from(sep), used));
+            rows.push(ScreenRow { table: true, ..ScreenRow::new(Line::from(sep), used) });
             for r in &t.rows {
                 rows.extend(row_lines(r));
             }

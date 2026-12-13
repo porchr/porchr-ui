@@ -3282,7 +3282,7 @@ fn styled_lines(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
 
 /// 장식 없이 폭에 맞춰 나눈 줄 (감긴 줄은 버린 글을 기억한다: 본문 버퍼가 다시 잇는다)
 fn styled_rows(text: &str, width: usize, style: Style) -> Vec<ScreenRow> {
-    wrap_joints(text, width).into_iter().map(|(l, joint)| ScreenRow { line: Line::styled(l, style), deco: 0, joint, links: vec![], image: None }).collect()
+    wrap_joints(text, width).into_iter().map(|(l, joint)| ScreenRow { line: Line::styled(l, style), deco: 0, joint, links: vec![], image: None, table: false }).collect()
 }
 
 /// 첫 줄에 머리표를 붙이고, 다음 줄은 같은 폭만큼 들여 쓴다
@@ -3304,7 +3304,7 @@ fn head_rows(head: Vec<Span<'static>>, text: &str, width: usize, style: Style) -
         .map(|(l, joint)| {
             let mut spans = head.take().unwrap_or_else(|| vec![Span::raw(" ".repeat(pw))]);
             spans.push(Span::styled(l, style));
-            ScreenRow { line: Line::from(spans), deco: pw, joint, links: vec![], image: None }
+            ScreenRow { line: Line::from(spans), deco: pw, joint, links: vec![], image: None, table: false }
         })
         .collect()
 }

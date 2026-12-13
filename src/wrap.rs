@@ -160,11 +160,13 @@ pub struct ScreenRow {
     pub links: Vec<RowLink>,
     /// 질문 밑 그림 줄이면 그 질문의 몇째 그림인가 (0부터, porchr#35: 누르거나 그 줄에서 Enter면 화면 플러그인의 `image.view`)
     pub image: Option<usize>,
+    /// 칸을 맞춘 표의 행·구분 줄: 그림 상자 옆에서 다시 감지 않는다 (감으면 표 모양이 깨진다, boxflow.rs)
+    pub table: bool,
 }
 
 impl ScreenRow {
     pub fn new(line: Line<'static>, deco: usize) -> ScreenRow {
-        ScreenRow { line, deco, joint: None, links: vec![], image: None }
+        ScreenRow { line, deco, joint: None, links: vec![], image: None, table: false }
     }
 
     /// 장식 없는 줄
@@ -174,7 +176,7 @@ impl ScreenRow {
 
     /// 앞 줄에서 감겨 넘어온 줄
     pub fn cont(line: Line<'static>, deco: usize, joint: impl Into<String>) -> ScreenRow {
-        ScreenRow { line, deco, joint: Some(joint.into()), links: vec![], image: None }
+        ScreenRow { line, deco, joint: Some(joint.into()), links: vec![], image: None, table: false }
     }
 
     /// 줄 앞에 `n`칸 장식을 더한 줄 (들여쓰기). 링크 칸도 같이 민다
@@ -182,7 +184,7 @@ impl ScreenRow {
         let mut spans = vec![Span::raw(" ".repeat(n))];
         spans.extend(self.line.spans);
         let links = self.links.into_iter().map(|l| RowLink { start: l.start + n, end: l.end + n, ..l }).collect();
-        ScreenRow { line: Line::from(spans), deco: self.deco + n, joint: self.joint, links, image: self.image }
+        ScreenRow { line: Line::from(spans), deco: self.deco + n, joint: self.joint, links, image: self.image, table: self.table }
     }
 
     /// 줄에서 빈칸이 아닌 글자가 차지한 화면 열 `[from, to)` (장식 포함, 줄 맨 앞부터. 빈칸뿐이면 빈 범위)
@@ -355,7 +357,7 @@ impl Wrapper<'_> {
         let mut spans = std::mem::replace(&mut self.prefix, self.cont.clone());
         spans.extend(self.cur.drain(..).map(|(t, st)| Span::styled(t, st)));
         let deco = std::mem::replace(&mut self.deco, self.cont_w);
-        self.rows.push(ScreenRow { line: Line::from(spans), deco, joint: self.joint.take(), links, image: None });
+        self.rows.push(ScreenRow { line: Line::from(spans), deco, joint: self.joint.take(), links, image: None, table: false });
         self.joint = soft.then(|| " ".repeat(dropped));
         self.avail = self.width.saturating_sub(self.cont_w).max(1);
         self.prefix_w = self.cont_w;
