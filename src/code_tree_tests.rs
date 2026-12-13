@@ -292,10 +292,15 @@ fn tree_per_tab_and_t_opens_a_new_tab() {
     assert!(first.trim_end().ends_with(" 1  2"), "buffer 줄 오른쪽에 탭 번호: {first:?}");
     let second = top.lines().nth(1).unwrap_or_default();
     assert!(second.starts_with("──────────"), "buffer 줄 아래 구분선: {second:?}");
-    for name in ["BufferLineSel", "BufferLineTabSel", "BufferLineSep"] {
+    for name in ["BufferLineSel", "BufferLineTabSel"] {
         let link: String = t.h.lua.load(format!("return porchr.hl.get('{name}').link")).eval().unwrap();
         assert_eq!(link, "WinBorder", "{name}: 포커스가 있는 입력창 테두리 색");
     }
+    let link: String = t.h.lua.load("return porchr.hl.get('BufferLineSep').link").eval().unwrap();
+    assert_eq!(link, "WinBorderNC", "구분선은 회색 (window 사이 줄과 같은 색)");
+    // buffer 줄이 보이면 대화 칸 위 여백 없이 구분선 바로 아래부터 window
+    let body = t.st.wins.rect(WinName::TRANSCRIPT).expect("대화 창");
+    assert_eq!(body.y, 2, "buffer 줄 두 줄 바로 아래: {body:?}");
     // buffer 사이 │ 바로 아래 구분선 칸은 ┴ (반 칸 틈 없이 잇는다)
     let sep: String = t
         .h
@@ -321,6 +326,9 @@ fn tree_per_tab_and_t_opens_a_new_tab() {
     assert!(t.open() && t.rows().len() == 6);
     let first = t.frame().lines().next().unwrap_or_default().to_string();
     assert!(!first.trim_end().ends_with(" 1  2"), "탭이 하나면 탭 번호가 없다: {first:?}");
+    // buffer 줄이 없으면 대화 칸 위 여백 그대로 (기본 1줄)
+    assert!(t.st.panels.borrow().win(WinName::intern("bufferline")).is_none(), "buffer 하나, 탭 하나");
+    assert_eq!(t.st.wins.rect(WinName::TRANSCRIPT).map(|r| r.y), Some(1), "위 여백 한 줄");
 }
 
 /// 트리에 있던 탭으로 돌아오면 트리에 포커스, 트리에서 나가면 그 탭에서 트리에 들어오기 전 창으로 (다른 탭에서 있던 창이 아니라)
