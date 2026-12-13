@@ -108,6 +108,35 @@ mod tests {
         crate::theme::reset_plugin_hls();
     }
 
+    /// 대화 창 폭이 바뀌어도 커서는 같은 글에, 창 안에서 같은 줄에 남는다 (porchr-ui#30: 전에는 보이는 곳을 화면 줄 번호로 지켜, 다시 감은 뒤 다른
+    /// 글을 보였다)
+    #[test]
+    fn width_change_keeps_the_cursor_text_and_its_row_in_the_window() {
+        use crate::keymap::WinName;
+        let mut s = long_state(2);
+        s.vi_normal = true;
+        s.set_focus(WinName::TRANSCRIPT);
+        screen(&mut s, 100, 30);
+        let r = s.body.last_row() - 80;
+        s.body.goto_row(r, true);
+        s.body_follow = false;
+        s.wins.view_mut(WinName::TRANSCRIPT).top = r - 10;
+        screen(&mut s, 100, 30);
+        let at = |s: &UiState| {
+            let top = s.wins.view(WinName::TRANSCRIPT).top;
+            let p = s.body.cursor();
+            (s.body.anchor_of(p), s.body.row_of(p) as isize - top as isize)
+        };
+        let (anchor, row) = at(&s);
+        assert_eq!(row, 10, "커서는 창 안 11째 줄");
+        for w in [70, 130, 100] {
+            screen(&mut s, w, 30);
+            let (a, r) = at(&s);
+            assert_eq!(a, anchor, "폭 {w}: 커서는 같은 글");
+            assert_eq!(r, row, "폭 {w}: 창 안에서 같은 줄");
+        }
+    }
+
     /// 한 번 그리는 시간 (ms)
     fn per_draw(s: &mut UiState, t: &mut ratatui::Terminal<ratatui::backend::TestBackend>, n: u32, mut between: impl FnMut(&mut UiState, u32)) -> f64 {
         let start = Instant::now();

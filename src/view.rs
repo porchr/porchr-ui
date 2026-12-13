@@ -2074,10 +2074,54 @@ fn rows_key(s: &UiState, w: usize, cover: Vec<crate::model::Cover>) -> RowsKey {
 /// 대화 창의 줄과 블록마다의 줄 범위 `[시작, 끝)`. 본문 버퍼도 그 줄로 다시 만든다 (줄이 그대로고 버퍼가 그 줄로 만든 것이면 그대로 둔다)
 fn transcript_rows(s: &mut UiState, w: usize) -> (Rc<Vec<TranscriptRow>>, Rc<Vec<(usize, usize)>>) {
     let key = rows_key(s, w, s.tool_cover());
+    let mut keep = None;
     if s.rows_cache.key.as_ref() != Some(&key) {
+        // 같은 세션을 다른 폭으로 다시 감는다: 보던 곳을 글로 붙잡아 둔다 (porchr-ui#30)
+        if s.rows_cache.key.as_ref().is_some_and(|k| k.session == key.session && k.width != key.width) {
+            keep = view_anchor(s);
+        }
         let (rows, owners, ranges) = build_rows(s, w, &key.cover);
         s.rows_cache = RowsCache { key: Some(key), rows: Rc::new(rows), owners: Rc::new(owners), ranges: Rc::new(ranges), body: 0 };
     }
+    let out = rows_and_body(s, w);
+    if let Some(a) = keep {
+        restore_view(s, a);
+    }
+    out
+}
+
+/// 다시 감기 전에 보이던 곳 (porchr-ui#30)
+enum ViewAnchor {
+    /// 커서가 창 안에 있었다: 커서 줄이 창 안에서 위에서 몇째 줄이었나 (커서는 본문 버퍼가 글 자리로 지킨다)
+    Cursor(usize),
+    /// 커서가 창 밖이었다: 맨 위 줄의 글 자리 (블록, 블록 안 위치)
+    Top((usize, usize)),
+}
+
+fn view_anchor(s: &UiState) -> Option<ViewAnchor> {
+    if s.body.is_empty() {
+        return None;
+    }
+    let v = s.wins.view(WinName::TRANSCRIPT);
+    let cur = s.body.row_of(s.body.cursor());
+    if (v.top..v.top + v.height.max(1)).contains(&cur) {
+        return Some(ViewAnchor::Cursor(cur - v.top));
+    }
+    let row = s.body.rows.get(v.top)?;
+    Some(ViewAnchor::Top(s.body.anchor_of(row.start)))
+}
+
+/// 다시 감은 뒤 보이던 곳으로: 커서는 창 안 같은 줄에 (위가 모자라면 맨 위부터), 아니면 같은 글이 맨 위에
+fn restore_view(s: &mut UiState, a: ViewAnchor) {
+    let top = match a {
+        ViewAnchor::Cursor(d) => s.body.row_of(s.body.cursor()).saturating_sub(d),
+        ViewAnchor::Top(at) => s.body.row_of(s.body.pos_of(at)),
+    };
+    s.wins.view_mut(WinName::TRANSCRIPT).top = top;
+}
+
+/// 담아 둔 줄로 본문 버퍼를 맞추고 그 줄을 준다 (그림 상자가 있으면 다시 감은 줄)
+fn rows_and_body(s: &mut UiState, w: usize) -> (Rc<Vec<TranscriptRow>>, Rc<Vec<(usize, usize)>>) {
     let (rows, owners, ranges) = (s.rows_cache.rows.clone(), s.rows_cache.owners.clone(), s.rows_cache.ranges.clone());
     // 대화 창 안 그림 상자 (`porchr.image.place`의 float): 상자 옆 줄을 좁게 다시 감는다 (boxflow.rs)
     let wants = float_wants(s, w, &ranges);
@@ -2215,8 +2259,9 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState) {
     let view = s.wins.view_mut(crate::wins::WinName::TRANSCRIPT);
     view.height = h;
     view.width = width.max(4);
-    let mut top = view.top;
+    // 보이는 곳은 줄을 만든 뒤에 읽는다 (폭이 바뀌어 다시 감았으면 보던 글로 옮겨 두었다)
     let (rows, ranges) = transcript_rows(s, width.max(4));
+    let mut top = s.wins.view(crate::wins::WinName::TRANSCRIPT).top;
     if rows.is_empty() {
         // 대화가 시작되기 전: 흐린 안내 줄 하나. 포커스가 있으면 고른 블록처럼 안내 줄 앞에 ▌ (블록 단위 조작에도 포커스가 보이게),
         // 글자 커서(플러그인 normal·visual)면 빈 버퍼의 nvim처럼 첫 줄 첫 칸(블록 여백 2칸 뒤)에 터미널 커서
