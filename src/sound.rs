@@ -116,8 +116,11 @@ impl Sounds {
     }
 
     pub fn stop(&mut self, id: u64) -> bool {
-        let Some(pid) = self.playing.lock().ok().and_then(|mut m| m.remove(&id)) else { return false };
-        // SAFETY: 신호를 보낼 뿐이다. 이미 끝난 묶음이면 ESRCH로 끝난다
+        // 잠금을 쥔 채 끈다: 기다리는 스레드는 이 잠금 안에서 번호를 지운 뒤에야 거두니, 여기서 본 번호는 아직 거둬지지 않았다
+        // (거둔 번호는 다른 프로세스가 다시 쓸 수 있다)
+        let Ok(mut m) = self.playing.lock() else { return false };
+        let Some(pid) = m.remove(&id) else { return false };
+        // SAFETY: 신호를 보낼 뿐이다. 이미 끝난(거두기 전) 묶음이면 ESRCH로 끝난다
         unsafe {
             libc::killpg(pid as libc::pid_t, libc::SIGKILL);
         }
@@ -153,10 +156,12 @@ impl Sounds {
         }
         let playing = self.playing.clone();
         std::thread::spawn(move || {
-            let _ = child.wait();
+            // 끝난 것을 거두지 않고 본 뒤 번호를 지우고 거둔다 (`stop`이 거둔 번호에 보내지 않게)
+            let _ = crate::jobs::exited(pid, true);
             if let Ok(mut m) = playing.lock() {
                 m.remove(&id);
             }
+            let _ = child.wait();
         });
         Ok(id)
     }

@@ -4222,6 +4222,44 @@ mod tests {
         std::fs::write(&p, src).unwrap();
         PluginHost::load(&[PluginSource::new("시험", p)]).map(|host| Loaded { host, _dir: dir })
     }
+    /// 플러그인을 다시 읽으면(`porchr.reload()`: 옛 Lua 상태를 버린다) 옛 상태가 낸 소리를 끈다
+    #[test]
+    fn reload_stops_sounds_of_the_old_plugins() {
+        let dir = crate::testdir::TestDir::new("plugin-sound-reload");
+        let pidfile = dir.join("pid");
+        let fake = dir.join("fake-afplay");
+        std::fs::write(&fake, format!("#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n", pidfile.display())).unwrap();
+        std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        std::fs::write(dir.join("beep.wav"), b"RIFF").unwrap();
+        let mut h = plugin_src("").unwrap();
+        *h.sounds.borrow_mut() = crate::sound::Sounds::with_player(Some(crate::sound::Player { name: "afplay", program: fake }));
+        let wav = dir.join("beep.wav").to_string_lossy().into_owned();
+        h.lua.load(format!("assert(porchr.sound.play('{wav}'))")).exec().unwrap();
+        let mut pid = None;
+        for _ in 0..100 {
+            pid = std::fs::read_to_string(&pidfile).ok().and_then(|s| s.trim().parse::<i32>().ok());
+            if pid.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let pid = pid.expect("소리 명령이 떴다");
+        // SAFETY: 신호 0은 있는지만 본다
+        let alive = || unsafe { libc::kill(pid, 0) } == 0;
+        assert!(alive());
+        // 다시 읽기 (app.rs `replace_plugin`: 옛 호스트를 버린다)
+        drop(h);
+        let mut gone = false;
+        for _ in 0..100 {
+            if !alive() {
+                gone = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(gone, "옛 Lua 상태가 낸 소리는 꺼진다");
+    }
+
     fn press(h: &mut PluginHost, st: &mut UiState, keys: &str) -> Vec<Effect> {
         let mut effects = vec![];
         for tok in parse_keys(keys).unwrap() {

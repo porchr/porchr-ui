@@ -31,7 +31,9 @@ pub struct Timer {
 
 struct Job {
     id: u64,
-    pid: u32,
+    /// 자식이 아직 거둬지지 않았으면 그 pid (= 프로세스 묶음 번호). 뒤 스레드가 거두기 전에 이 잠금 안에서 비운다: 이 잠금을 쥐고
+    /// `Some`을 본 동안은 그 번호가 다른 프로세스에 다시 쓰이지 않는다 ([`kill_alive`])
+    pid: Alive,
     cb: Option<RegistryKey>,
     kill: Arc<AtomicBool>,
     owner: Option<usize>,
@@ -107,7 +109,7 @@ impl Async {
     pub fn kill_all(&mut self) {
         for j in self.jobs.drain(..) {
             j.kill.store(true, Ordering::SeqCst);
-            kill_group(j.pid);
+            kill_alive(&j.pid);
         }
     }
 
@@ -121,7 +123,41 @@ impl Async {
     }
 }
 
-/// 작업의 프로세스 묶음(띄울 때 `process_group(0)`: 묶음 번호 = 자식 pid)을 끈다
+/// 거둬지지 않은 자식의 pid (거두기 전에 비운다)
+pub(crate) type Alive = Arc<std::sync::Mutex<Option<u32>>>;
+
+/// 아직 거둬지지 않은 자식이면 그 프로세스 묶음을 끈다. 잠금을 쥔 채 보낸다: 기다리는 쪽은 이 잠금 안에서 pid를 비운 뒤에야 거두니, 이미
+/// 거둔(다른 프로세스가 다시 쓸 수 있는) 번호에 보내지 않는다
+pub(crate) fn kill_alive(alive: &std::sync::Mutex<Option<u32>>) -> bool {
+    let Ok(g) = alive.lock() else { return false };
+    match *g {
+        Some(pid) => {
+            kill_group(pid);
+            true
+        }
+        None => false,
+    }
+}
+
+/// 자식 `pid`가 끝났나 (거두지 않고 본다: `waitid(WNOWAIT)`, 끝난 자식은 거둘 때까지 그 번호를 쥔다). `block`이면 끝날 때까지 기다린다
+pub(crate) fn exited(pid: u32, block: bool) -> std::io::Result<bool> {
+    loop {
+        // SAFETY: siginfo를 0으로 채워 넘기고, 끝난 자식의 상태만 읽는다 (WNOWAIT: 거두지 않는다)
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let flags = libc::WEXITED | libc::WNOWAIT | if block { 0 } else { libc::WNOHANG };
+        let r = unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, flags) };
+        if r == 0 {
+            // WNOHANG이고 아직이면 si_pid가 0
+            return Ok(unsafe { info.si_pid() } != 0);
+        }
+        let e = std::io::Error::last_os_error();
+        if e.kind() != std::io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+    }
+}
+
+/// 작업의 프로세스 묶음(띄울 때 `process_group(0)`: 묶음 번호 = 자식 pid)을 끈다. 그 자식이 아직 거둬지지 않았을 때만 부른다
 fn kill_group(pid: u32) {
     // SAFETY: 신호를 보낼 뿐이다. 이미 없는 묶음이면 ESRCH로 끝난다
     unsafe {
@@ -157,8 +193,9 @@ struct Spec {
     timeout: Option<Duration>,
 }
 
-/// 작업 하나를 띄운다 (띄우지 못하면 Err). 뒤 스레드가 기다리다 끝나면(시간 넘김·kill이면 끄고) `tx`로 알린다
-fn spawn(id: u64, spec: Spec, kill: Arc<AtomicBool>, tx: tokio::sync::mpsc::UnboundedSender<JobDone>) -> Result<u32, String> {
+/// 작업 하나를 띄운다 (띄우지 못하면 Err). 뒤 스레드가 기다리다 끝나면(시간 넘김·kill이면 끄고) `tx`로 알린다.
+/// 자식은 출력 파이프가 닫힐 때까지 거두지 않는다: 그동안 묶음 번호가 다른 프로세스에 다시 쓰이지 않아 남은 손자를 묶음째 끌 수 있다
+fn spawn(id: u64, spec: Spec, kill: Arc<AtomicBool>, tx: tokio::sync::mpsc::UnboundedSender<JobDone>) -> Result<(u32, Alive), String> {
     use std::process::{Command, Stdio};
     let Spec { argv, cwd, env, stdin, timeout } = spec;
     let (prog, args) = argv.split_first().ok_or_else(|| t!("jobs.empty_argv").into_owned())?;
@@ -177,6 +214,8 @@ fn spawn(id: u64, spec: Spec, kill: Arc<AtomicBool>, tx: tokio::sync::mpsc::Unbo
     }
     let mut child = cmd.spawn().map_err(|e| t!("jobs.spawn_failed", program = prog, error = e).into_owned())?;
     let pid = child.id();
+    let alive: Alive = Arc::new(std::sync::Mutex::new(Some(pid)));
+    let guard = alive.clone();
     let (out, err) = (child.stdout.take(), child.stderr.take());
     let input = child.stdin.take();
     std::thread::spawn(move || {
@@ -196,21 +235,22 @@ fn spawn(id: u64, spec: Spec, kill: Arc<AtomicBool>, tx: tokio::sync::mpsc::Unbo
         }
         let start = Instant::now();
         let mut timed_out = false;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(s)) => break Some(s),
-                Ok(None) => {}
-                Err(_) => break None,
+        // 끝났는지만 본다 (거두지 않는다)
+        loop {
+            match exited(pid, false) {
+                Ok(true) | Err(_) => break,
+                Ok(false) => {}
             }
             let over = timeout.is_some_and(|t| start.elapsed() >= t);
             if over || kill.load(Ordering::SeqCst) {
                 timed_out |= over;
                 kill_group(pid);
                 let _ = child.kill();
-                break child.wait().ok();
+                let _ = exited(pid, true);
+                break;
             }
             std::thread::sleep(Duration::from_millis(10));
-        };
+        }
         // 출력 파이프가 닫힐 때까지 기다린다 (자식이 남긴 프로세스가 쥐고 있으면 그것이 끝날 때까지, vim.system과 같다). timeout이 있으면
         // 남은 시간까지만 기다리고 넘으면 묶음째 끈다 (정상으로 끝난 작업이 남긴 프로세스는 끄지 않는다)
         let mut wait = |rx: &std::sync::mpsc::Receiver<(Vec<u8>, bool)>| match timeout.map(|t| (start + t).saturating_duration_since(Instant::now())) {
@@ -223,6 +263,11 @@ fn spawn(id: u64, spec: Spec, kill: Arc<AtomicBool>, tx: tokio::sync::mpsc::Unbo
         };
         let (so, cut_o) = wait(&orx);
         let (se, cut_e) = wait(&erx);
+        // 이제 거둔다: 먼저 pid를 비운다 (`kill_alive`가 거둔 번호에 보내지 않게)
+        if let Ok(mut g) = guard.lock() {
+            *g = None;
+        }
+        let status = child.wait().ok();
         use std::os::unix::process::ExitStatusExt;
         let _ = tx.send(JobDone {
             id,
@@ -234,7 +279,7 @@ fn spawn(id: u64, spec: Spec, kill: Arc<AtomicBool>, tx: tokio::sync::mpsc::Unbo
             truncated: cut_o || cut_e,
         });
     });
-    Ok(pid)
+    Ok((pid, alive))
 }
 
 /// 끝난 작업 → 콜백에 넘길 표 `{ code, signal, stdout, stderr, timed_out, truncated }`
@@ -303,9 +348,9 @@ pub fn install(lua: &Lua, porchr: &Table, jobs: &Rc<RefCell<Async>>) -> mlua::Re
                 a.next += 1;
                 (a.next, a.tx.clone(), a.loading)
             };
-            let pid = spawn(id, Spec { argv, cwd, env, stdin, timeout }, kill.clone(), tx).map_err(rt)?;
+            let (pid, alive) = spawn(id, Spec { argv, cwd, env, stdin, timeout }, kill.clone(), tx).map_err(rt)?;
             let cb = cb.map(|f| lua.create_registry_value(f)).transpose()?;
-            jobs.borrow_mut().jobs.push(Job { id, pid, cb, kill: kill.clone(), owner });
+            jobs.borrow_mut().jobs.push(Job { id, pid: alive, cb, kill: kill.clone(), owner });
             // 작업 표: { id, pid, kill = function(self) } (`job:kill()`)
             let t = lua.create_table()?;
             t.set("id", id)?;
@@ -318,4 +363,37 @@ pub fn install(lua: &Lua, porchr: &Table, jobs: &Rc<RefCell<Async>>) -> mlua::Re
         })?,
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 끝난 자식을 거두지 않고 본다 (그래서 거둘 때까지 그 번호를 쥔다): 본 뒤에도 상태를 거둘 수 있다
+    #[test]
+    fn exited_looks_without_reaping() {
+        let mut long = std::process::Command::new("sleep").arg("5").spawn().unwrap();
+        assert!(!exited(long.id(), false).unwrap(), "아직 돈다");
+        let _ = long.kill();
+        let _ = long.wait();
+        let mut child = std::process::Command::new("sh").args(["-c", "exit 3"]).spawn().unwrap();
+        assert!(exited(child.id(), true).unwrap());
+        assert!(exited(child.id(), false).unwrap(), "거두지 않았으니 또 보인다");
+        assert_eq!(child.try_wait().unwrap().and_then(|s| s.code()), Some(3), "상태는 그대로 거둔다");
+    }
+
+    /// 거두기 전에 pid를 비운다: 끝난 작업에는 (끝을 알리기 전에도) 끄기를 보내지 않는다. 도는 작업은 묶음째 끈다
+    #[test]
+    fn kill_alive_only_before_the_child_is_reaped() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let spec = |argv: &[&str]| Spec { argv: argv.iter().map(|a| a.to_string()).collect(), cwd: None, env: vec![], stdin: None, timeout: None };
+        let (_, done) = spawn(1, spec(&["true"]), Arc::new(AtomicBool::new(false)), tx.clone()).unwrap();
+        assert_eq!(rx.blocking_recv().unwrap().code, Some(0));
+        assert_eq!(*done.lock().unwrap(), None, "거두기 전에 비웠다");
+        assert!(!kill_alive(&done));
+        let (_, running) = spawn(2, spec(&["sh", "-c", "sleep 5 & wait"]), Arc::new(AtomicBool::new(false)), tx).unwrap();
+        assert!(kill_alive(&running));
+        let d = rx.blocking_recv().unwrap();
+        assert_eq!((d.id, d.signal), (2, Some(libc::SIGKILL)));
+    }
 }
