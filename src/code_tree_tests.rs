@@ -584,7 +584,7 @@ fn deleting_sessions_show_a_red_delete_icon_and_a_dim_name() {
     assert!(effects.contains(&Effect::SwitchSession("b2".into())) && t.st.focus != WinName::TREE, "다른 줄은 그대로 대화 쪽으로: {effects:?}");
 }
 
-/// 커서 줄 바탕은 트리에 있을 때만, 줄 끝까지 (TreeCursorLine). 커서 ❯는 트리에 있을 때 TreeCursor, 아니면 흐리게
+/// 커서 줄 바탕은 트리에 있을 때만, 줄 끝까지 (TreeCursorLine). 커서 ❯도 트리에 있을 때만 (TreeCursor)
 #[test]
 fn cursor_line_is_painted_only_when_focused() {
     let mut t = T::new(true, None, state());
@@ -602,8 +602,12 @@ fn cursor_line_is_painted_only_when_focused() {
     assert!(line_bg.is_some());
     assert_eq!(Some(cell(&mut t, 30, 3).bg), line_bg, "줄 끝까지 칠한다");
     assert_eq!(Some(cell(&mut t, 1, 3).fg), crate::theme::hl_name("TreeCursor").fg, "❯는 TreeCursor");
+    assert_eq!(cell(&mut t, 1, 3).symbol(), "❯");
     t.press("<C-l>");
     assert_ne!(Some(cell(&mut t, 30, 3).bg), line_bg, "트리 밖이면 칠하지 않는다");
+    assert_eq!(cell(&mut t, 1, 3).symbol(), " ", "트리 밖이면 ❯도 없다");
+    t.press("<C-h>");
+    assert_eq!(cell(&mut t, 1, 3).symbol(), "❯", "돌아오면 다시");
     crate::theme::set_current(crate::theme::test_terminal());
 }
 
