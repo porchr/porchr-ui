@@ -587,6 +587,23 @@ impl<'a> BuiltinWins<'a> {
         let found = s.hl_pattern().as_ref().map(|p| crate::search::find_all(s.input.text(), p)).unwrap_or_default();
         BuiltinWins { s, found, memo: Default::default(), input: None, ask: None }
     }
+
+    /// 배치가 원하는 크기를 묻지 않은 입력창·최소판 답 창 (고정 크기 `size = 3`·`"30%"`로 놓였다): 놓인 자리 폭으로 한 번 센다.
+    /// 그리기는 센 것(입력창 줄, 최소판 글)을 그대로 쓰므로 세지 않으면 자리만 있고 글이 없다. 고정 크기가 글보다 낮으면 입력창은
+    /// 스크롤이 맡는다
+    pub(crate) fn fill_placed(&mut self, placed: &[crate::layout::Placed]) {
+        use crate::wins::WinName as W;
+        for w in [W::INPUT, W::PERMISSION] {
+            let Some(r) = placed.iter().find(|p| p.name == w && !p.floating && p.rect.area() > 0).map(|p| p.rect) else { continue };
+            let missing = match w {
+                W::INPUT => self.input.is_none(),
+                _ => self.ask.is_none() && self.s.panels.borrow().win(W::PERMISSION).is_none(),
+            };
+            if missing {
+                crate::layout::Query::content(self, w, crate::layout::Dir::Col, r.width);
+            }
+        }
+    }
 }
 
 impl crate::layout::Query for BuiltinWins<'_> {
@@ -672,6 +689,7 @@ pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
     let (mut placed, input_lines) = {
         let mut q = BuiltinWins::new(s);
         let placed = crate::layout::resolve(&root, screen, &mut AllFocused(&mut q), crate::layout::Mode::Draw);
+        q.fill_placed(&placed);
         (placed, q.input)
     };
     let (slot, _) = split_placed(s, &mut placed);
@@ -786,6 +804,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     let root = active_layout(s, full);
     let mut q = BuiltinWins::new(s);
     let mut placed = crate::layout::resolve(&root, full, &mut q, crate::layout::Mode::Draw);
+    q.fill_placed(&placed);
     let BuiltinWins { input: input_lines, ask, .. } = q;
     // buffer 자리를 window마다 나눈다 (porchr#46)
     let (buf_area, seps) = split_placed(s, &mut placed);
