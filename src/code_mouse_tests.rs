@@ -752,3 +752,54 @@ fn gx_opens_the_link_under_the_cursor_in_the_transcript() {
     assert_eq!(gx(&mut t, "https://good.com", 3), open("https://good.com"), "다른 호스트 주소가 보이는 링크 글은 보이는 주소");
     assert_eq!(gx(&mut t, "다른 곳", 0), vec![], "링크 밖은 지금처럼 (낱말이 주소도 경로도 아니다)");
 }
+
+/// buffer 줄 항목은 `아이콘 이름 ×` (porchr#54): session buffer는 세션 트리와 같은 상태 아이콘 (도는 세션은 도는 아이콘), canvas buffer는
+/// 문서 아이콘. 이름을 누르면 그 buffer를 지금 window에, ×는 목록에서 빼기 (세션은 지우지 않는다: `<leader>bd`와 같다)
+#[test]
+fn bufferline_items_show_a_state_icon_and_close_on_x() {
+    use crate::sessions::tests::info;
+    use crate::splits::Buf;
+    use porchr_proto::SessionState::{Idle, Running};
+    let mut st = UiState::new("s".into(), "/".into(), None);
+    st.sessions.set_all(vec![info("s", Idle, 3, 3), info("s2", Running, 2, 2), info("s3", Idle, 1, 1)]);
+    st.tab.list_push(Buf::Session("s2".into()));
+    st.tab.list_push(Buf::Session("s3".into()));
+    let mut t = T::new(true, None, st);
+    let scr = t.frame();
+    let first = scr.lines().next().unwrap_or_default().to_string();
+    // 도는 세션(s2)은 도는 아이콘 (시험은 첫 칸 ·에 멈춰 둔다)
+    let idle = crate::icons::get_named("SessionIdle").unwrap();
+    assert!(first.starts_with(&format!(" {idle} 세션 s × │ · 세션 s2 × │ {idle} 세션 s3 × ")), "{first:?}");
+    let icon = |lua: &str| -> (String, String, bool) {
+        t.h.lua
+            .load(format!(r#"local c = require("porchr_code.bufferline").icon({lua}) return c[1], c[2] or "", c.anim ~= nil"#))
+            .eval()
+            .unwrap()
+    };
+    assert_eq!(icon(r#"{ kind = "session" }, { state = "running" }"#), ("·".into(), "StateRunning".into(), true));
+    assert_eq!(icon(r#"{ kind = "session" }, { state = "idle", waiting = 2 }"#), (crate::icons::get_named("SessionWaiting").unwrap().into(), "StateWaiting".into(), false));
+    assert_eq!(icon(r#"{ kind = "session" }, { state = "idle", deleting = true }"#), ("✗".into(), "TreeDeleting".into(), false));
+    assert_eq!(icon(r#"{ kind = "session" }, { state = "exited" }"#).1, "StateExited");
+    // 구분선의 ┴는 항목 사이 │ 바로 아래 그대로
+    let second = scr.lines().nth(1).unwrap_or_default();
+    let bar = crate::wrap::str_width(&first[..first.find('│').unwrap()]);
+    assert_eq!(second.chars().nth(bar), Some('┴'), "{second:?}");
+    assert_eq!(icon(r#"{ kind = "canvas" }"#), ("≡".into(), "".into(), false), "canvas buffer는 문서 아이콘 (plain 세트, 항목 색)");
+    // 이름을 누르면 그 buffer
+    let now = Instant::now();
+    click(&mut t, cell(&scr, "세션 s3", 0), now);
+    assert_eq!(t.st.tab.win(t.st.tab.cur).map(|w| w.buf.clone()), Some(Buf::Session("s3".into())));
+    // s2의 ×: 목록에서 빼고 지금 window는 그대로 (세션은 남는다)
+    let scr = t.frame();
+    let x = cell(&scr, "세션 s2 ×", "세션 s2 ".chars().count());
+    click(&mut t, x, now + Duration::from_secs(1));
+    assert_eq!(t.st.tab.list, vec![Buf::Session("s".into()), Buf::Session("s3".into())]);
+    assert_eq!(t.st.tab.win(t.st.tab.cur).map(|w| w.buf.clone()), Some(Buf::Session("s3".into())));
+    assert!(t.st.sessions.get("s2").is_some(), "세션은 지우지 않는다");
+    // 지금 buffer의 ×: 그 window는 바로 전 buffer로 (`<leader>bd`와 같다)
+    let scr = t.frame();
+    let x = cell(&scr, "세션 s3 ×", "세션 s3 ".chars().count());
+    click(&mut t, x, now + Duration::from_secs(2));
+    assert_eq!(t.st.tab.list, vec![Buf::Session("s".into())]);
+    assert_eq!(t.st.tab.win(t.st.tab.cur).map(|w| w.buf.clone()), Some(Buf::Session("s".into())));
+}
