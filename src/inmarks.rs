@@ -103,8 +103,8 @@ pub struct InputMarks {
     pub visual: Option<(usize, usize, bool)>,
     /// `U`: 마지막으로 바꾼 줄(0부터)과 그 줄을 처음 바꾸기 전 글, `U` 뒤 커서 열(처음 바꾼 곳). 여러 줄에 걸친 바꾸기면 없다
     pub uline: Option<(usize, String, usize)>,
-    /// 막 복사한 곳 `[s, e)`과 그때·그때의 글 (대화 창처럼 잠깐 칠한다: [`UiState::input_flash`])
-    flash: Option<(usize, usize, std::time::Instant, String)>,
+    /// 막 복사한 곳(글 범위나 블록)과 그때·그때의 글 (대화 창처럼 잠깐 칠한다: [`UiState::input_flash`])
+    flash: Option<(crate::input::Flash, std::time::Instant, String)>,
 }
 
 /// 앞뒤 글이 다른 곳: (처음, 옛 글의 끝, 새 글의 끝)
@@ -276,6 +276,7 @@ impl UiState {
     pub fn sync_input_marks(&mut self) {
         let g = self.input.generation();
         let (yank, exit, vis) = self.input.take_mark_events();
+        let yank_block = self.input.take_yank_block();
         // 끝낸 고르기는 바꾸기 전 글의 자리다: 맞추기 전에 넣어 같이 옮긴다. 복사·붙인 곳, INSERT에서 나온 자리는 지금 글의 자리
         if vis.is_some() && g == self.input_marks.generation {
             self.input_marks.visual = vis;
@@ -285,7 +286,8 @@ impl UiState {
             self.input_marks.ranged(s, e, self.input.text(), pasted);
             // 복사한 곳은 대화 창처럼 잠깐 칠한다 (붙인 곳은 칠하지 않는다: nvim highlight-on-yank처럼)
             if !pasted && s < e {
-                self.input_marks.flash = Some((s, e, std::time::Instant::now(), self.input.text().to_string()));
+                let shape = yank_block.map_or(crate::input::Flash::Range(s, e), crate::input::Flash::Block);
+                self.input_marks.flash = Some((shape, std::time::Instant::now(), self.input.text().to_string()));
             }
         }
         if exit.is_some() {
@@ -293,20 +295,20 @@ impl UiState {
         }
     }
 
-    /// 입력창에서 막 복사한 곳 `[s, e)` (잠깐 칠한다). 그 뒤 글이 바뀌었거나 칠하는 시간이 지났으면 없다
-    pub fn input_flash(&self) -> Option<(usize, usize)> {
-        let (s, e, at, text) = self.input_marks.flash.as_ref()?;
-        (at.elapsed() < crate::body::FLASH && text == self.input.text()).then_some((*s, *e))
+    /// 입력창에서 막 복사한 곳 (잠깐 칠한다). 그 뒤 글이 바뀌었거나 칠하는 시간이 지났으면 없다
+    pub fn input_flash(&self) -> Option<crate::input::Flash> {
+        let (shape, at, text) = self.input_marks.flash.as_ref()?;
+        (at.elapsed() < crate::body::FLASH && text == self.input.text()).then_some(*shape)
     }
 
     /// 입력창 복사 칠하기가 끝나는 때 (그때 다시 그린다)
     pub fn input_flash_deadline(&self) -> Option<std::time::Instant> {
-        self.input_marks.flash.as_ref().map(|(_, _, at, _)| *at + crate::body::FLASH)
+        self.input_marks.flash.as_ref().map(|(_, at, _)| *at + crate::body::FLASH)
     }
 
     /// 끝난 입력창 복사 칠하기를 지운다
     pub fn clear_expired_input_flash(&mut self) {
-        if self.input_marks.flash.as_ref().is_some_and(|(_, _, at, _)| at.elapsed() >= crate::body::FLASH) {
+        if self.input_marks.flash.as_ref().is_some_and(|(_, at, _)| at.elapsed() >= crate::body::FLASH) {
             self.input_marks.flash = None;
         }
     }

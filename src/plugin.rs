@@ -6837,7 +6837,7 @@ error('x')
         };
         press(&mut h, &mut st, "yiw");
         assert_eq!(st.register.text, "하나");
-        assert_eq!(st.input_flash(), Some((0, "하나".len())));
+        assert_eq!(st.input_flash(), Some(crate::input::Flash::Range(0, "하나".len())));
         assert_eq!(flashed(&mut st), "하나", "복사한 곳을 칠한다");
         press(&mut h, &mut st, "jyy");
         assert_eq!(flashed(&mut st), "셋", "줄 복사도");
@@ -6850,6 +6850,12 @@ error('x')
         assert_eq!(st.input_flash(), None, "잠깐 뒤 끝난다");
         st.clear_expired_input_flash();
         assert!(st.input_flash_deadline().is_none());
+        // 블록 visual 복사는 블록 모양으로 (글 범위로 칠하면 블록 밖 d·e도 칠했다)
+        st.input.set_text("abcd\nefgh");
+        st.input.set_cursor(1);
+        press(&mut h, &mut st, "<C-v>jly");
+        assert_eq!(st.register.text, "bc\nfg");
+        assert_eq!(flashed(&mut st), "bcfg", "블록 안만");
     }
 
     #[test]

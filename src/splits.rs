@@ -137,9 +137,9 @@ pub struct Tab {
     pub zoom: Option<u32>,
     /// 이 탭을 떠날 때 포커스가 있던 창 (돌아오면 그 창이 아직 있으면 거기로)
     pub focus: Option<WinName>,
-    /// porchr가 에이전트가 쓴 캔버스를 띄우려고 나눈 window (`porchr.opt.canvas_open = "split"`): 남아서 캔버스를 보이면 다음 캔버스도
-    /// 이 window에 (캔버스마다 또 나누지 않는다)
-    pub auto_canvas: Option<u32>,
+    /// porchr가 에이전트가 쓴 캔버스를 띄우려고 나눈 window와 거기 넣은 캔버스 (`porchr.opt.canvas_open = "split"`): 그 window가 남아
+    /// 그 캔버스를 보이면 다음 캔버스도 이 window에 (캔버스마다 또 나누지 않는다). 사용자가 그 window에 다른 것을 열었으면 다시 쓰지 않는다
+    pub auto_canvas: Option<(u32, PathBuf)>,
     /// 마지막으로 포커스가 있던 session window (이름이 `transcript`, [`Tab::lead`]: 대화 자리 window가 아니게 되면 나무 차례로 첫 것)
     lead: u32,
     ids: Rc<Ids>,

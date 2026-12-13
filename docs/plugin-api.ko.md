@@ -128,7 +128,7 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 | `hide_tools` | `false` | 끝난 도구 블록을 숨긴 채 시작한다 (`transcript.toggle_tools`) |
 | `buffer_follow` | `"replace"` | `/clear`·흐름 넘기기로 이어진 새 세션이 buffer 목록의 옛 세션 자리를 갖는다. `"append"`면 옛 세션을 남기고 새 세션을 끝에 ([window 나누기·buffer 목록](#window-나누기buffer-목록)) |
 | `buffer_subs` | `false` | `true`면 에이전트가 띄운 sub 세션을 부모 세션이 목록에 있는 탭의 buffer 목록 끝에 넣는다 (보이지는 않는다). `false`면 볼 때 든다 |
-| `canvas_open` | `"notify"` | 지금 탭이 보이는 세션에서 에이전트가 캔버스를 쓰면 (코어의 `canvas.written`): `"notify"`는 알리기만 (`canvas.open_last`의 키와 같이), `"split"`은 지금 window를 `canvas_split` 쪽에 나눠서 (porchr가 이렇게 나눈 캔버스 window가 탭에 남아 캔버스를 보이면 다음 캔버스는 또 나누지 않고 그 window에, 사용자가 연 window는 그대로), `"window"`는 지금 window에, `"tab"`은 맨 끝 새 탭에 두고 알린다 (탭은 그대로). 지금 탭에 이미 보이는 캔버스면 다시 읽기만. 포커스는 옮기지 않는다 ([window 나누기·buffer 목록](#window-나누기buffer-목록)) |
+| `canvas_open` | `"notify"` | 지금 탭이 보이는 세션에서 에이전트가 캔버스를 쓰면 (코어의 `canvas.written`): `"notify"`는 알리기만 (`canvas.open_last`의 키와 같이), `"split"`은 지금 window를 `canvas_split` 쪽에 나눠서 (porchr가 이렇게 나눈 window가 탭에 남아 porchr가 넣은 캔버스를 보이면 다음 캔버스는 또 나누지 않고 그 window에, 사용자가 연 window나 사용자가 다른 것을 연 그 window는 그대로), `"window"`는 지금 window에, `"tab"`은 맨 끝 새 탭에 두고 알린다 (탭은 그대로). 지금 탭에 이미 보이는 캔버스면 다시 읽기만. 포커스는 옮기지 않는다 ([window 나누기·buffer 목록](#window-나누기buffer-목록)) |
 | `canvas_split` | `"right"` | `canvas_open = "split"`과 (대화 window에서 부른) `canvas.open_last`가 캔버스를 놓을 쪽: `"right"`, `"left"`, `"below"`, `"above"` |
 | `ignorecase`, `smartcase` | `false` | 찾기, nvim과 같다 |
 | `hlsearch`, `incsearch`, `wrapscan` | `true` | 찾기, nvim과 같다 |

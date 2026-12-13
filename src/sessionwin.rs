@@ -421,7 +421,9 @@ mod tests {
         assert_eq!(e3, alone.x + alone.width - 1, "가장 오른쪽 window는 화면 쪽 끝 칸이 표시 자리 (그만큼 글 폭이 준다)");
         let col = |buf: &ratatui::buffer::Buffer, x: u16, y0: u16| (y0..y0 + 4).map(|y| buf[(x, y)].bg).collect::<Vec<_>>();
         assert_eq!(col(&buf, e3, r3.y), vec![lit, lit, lit, Color::Reset], "지금 window 오른쪽 위 3줄");
-        assert_eq!(buf[(e3, r3.y)].symbol(), " ");
+        // 글자로도 (화면 배경 그림은 바탕색 위·글 밑이라 바탕만 칠하면 가려진다)
+        assert_eq!((buf[(e3, r3.y)].symbol(), buf[(e3, r3.y)].fg), ("█", lit));
+        assert_eq!(buf[(e3, r3.y + 3)].symbol(), " ");
         assert_eq!(col(&buf, e1, r1.y), vec![Color::Reset; 4], "다른 window의 칸은 비워 둔다");
         assert_eq!(buf[(e1 + 1, r1.y)].symbol(), "│", "그 옆이 나눔 줄");
         // 입력창에 가도 그대로
@@ -442,6 +444,18 @@ mod tests {
         crate::mouse::handle(&mut s, None, &ev(MouseEventKind::Up(MouseButton::Left)), now);
         assert_eq!(s.tab.cur, 3, "비워 둔 칸도 그 window");
         // window가 하나면 표시도, 비워 둔 칸도 없다
+        // 키로 크기를 바꾸면 한 칸씩 (비워 둔 칸 때문에 buffer 자리를 한 칸 좁게 보면 두 칸씩 움직였다)
+        s.handle(Action::WindowOnly);
+        s.handle(Action::WindowVsplit);
+        draw(&mut s);
+        let w0 = s.wins.rect(WinName::TRANSCRIPT).unwrap().width;
+        s.handle(Action::WindowWider);
+        draw(&mut s);
+        assert_eq!(s.wins.rect(WinName::TRANSCRIPT).unwrap().width, w0 + 1, "<C-w>>는 한 칸");
+        s.handle(Action::WindowNarrower);
+        s.handle(Action::WindowNarrower);
+        draw(&mut s);
+        assert_eq!(s.wins.rect(WinName::TRANSCRIPT).unwrap().width, w0 - 1, "<C-w><는 한 칸씩");
         s.handle(Action::WindowOnly);
         let buf = draw(&mut s);
         let r = s.wins.rect(WinName::TRANSCRIPT).unwrap();

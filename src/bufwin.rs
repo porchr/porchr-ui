@@ -413,8 +413,12 @@ impl UiState {
         None
     }
 
-    /// 지난 배치의 buffer 자리 (window 나눔이 차지한 곳): 그린 window 자리를 합친 것
+    /// 지난 배치의 buffer 자리 (window 나눔이 차지한 곳). 아직 배치를 풀지 않았으면 그린 window 자리를 합친 것 (window가 둘 이상이면
+    /// window마다 비워 둔 맨 오른쪽 칸이 빠진다: 배치를 푼 자리를 먼저 쓴다)
     pub fn buffer_area(&self) -> ratatui::layout::Rect {
+        if self.buf_slot.area() > 0 {
+            return self.buf_slot;
+        }
         let rects: Vec<ratatui::layout::Rect> = self.tab.shown().into_iter().filter_map(|id| self.tab.name_of(id)).filter_map(|n| self.wins.rect(n)).collect();
         rects.into_iter().reduce(|a, b| a.union(b)).unwrap_or_default()
     }

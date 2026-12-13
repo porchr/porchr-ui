@@ -259,15 +259,16 @@ impl crate::state::UiState {
                 None
             }
             OpenMode::Split => {
-                // porchr가 이렇게 띄운 캔버스 window가 남아 캔버스를 보이면 새로 나누지 않고 그 window의 buffer를 바꾼다. 사용자가 연
-                // 캔버스 window(고르기 창·`gf` …)는 건드리지 않는다
-                let auto = self.tab.auto_canvas.filter(|id| self.tab.win(*id).is_some_and(|w| matches!(w.buf, Buf::Canvas(_))));
+                // porchr가 이렇게 띄운 캔버스 window가 남아 porchr가 넣은 캔버스를 보이면 새로 나누지 않고 그 window의 buffer를 바꾼다.
+                // 사용자가 연 캔버스 window(고르기 창·`gf` …)와, 사용자가 그 window에 다른 buffer를 연 뒤는 건드리지 않는다
+                let auto = self.tab.auto_canvas.as_ref().filter(|(id, p)| self.tab.win(*id).is_some_and(|w| w.buf == Buf::Canvas(p.clone()))).map(|(id, _)| *id);
                 if let Some(id) = auto {
+                    self.tab.auto_canvas = Some((id, path.clone()));
                     return self.show_buf(id, Buf::Canvas(path));
                 }
                 let (dir, before) = self.canvas.split.place().split_dir()?;
                 let cur = self.cur_win();
-                self.tab.auto_canvas = self.tab.split_at(cur, dir, Buf::Canvas(path), before);
+                self.tab.auto_canvas = self.tab.split_at(cur, dir, Buf::Canvas(path.clone()), before).map(|id| (id, path));
                 None
             }
             OpenMode::Window => {
@@ -589,17 +590,24 @@ pub mod tests {
         assert_eq!(st.tab.order().len(), 3);
         assert_eq!(st.tab.win(2).map(|w| w.buf.clone()), Some(Buf::Canvas(four)), "porchr가 띄운 window에");
         assert_eq!(st.tab.win(mine).map(|w| w.buf.clone()), Some(Buf::Canvas(three)), "사용자가 연 window는 그대로");
-        // porchr가 띄운 window가 대화를 보이게 되면 다시 쓰지 않는다 (사용자가 그 window를 다른 데 쓴다)
-        let id = st.session_id.clone();
-        let _ = st.show_buf(2, Buf::Session(id));
+        // porchr가 띄운 window에 사용자가 다른 캔버스를 열었으면 다시 쓰지 않는다 (이제 사용자의 것)
+        let (five, _) = written("다섯");
+        let _ = st.show_buf(2, Buf::Canvas(five.clone()));
         st.canvas_written(&c2);
         assert_eq!(st.tab.order().len(), 4, "새로 나눈다");
-        let auto = st.tab.auto_canvas.expect("새 window");
+        assert_eq!(st.tab.win(2).map(|w| w.buf.clone()), Some(Buf::Canvas(five)), "사용자가 연 캔버스 그대로");
+        let (auto, _) = st.tab.auto_canvas.clone().expect("새 window");
+        // 대화를 보이게 바꿔도 다시 쓰지 않는다
+        let id = st.session_id.clone();
+        let _ = st.show_buf(auto, Buf::Session(id));
+        st.canvas_written(&c4);
+        assert_eq!(st.tab.order().len(), 5, "새로 나눈다");
+        let (auto, _) = st.tab.auto_canvas.clone().expect("새 window");
         // 닫으면 다시 나눈다
         st.tab.close(auto).unwrap();
         st.canvas_written(&c);
-        assert_eq!(st.tab.order().len(), 4, "닫은 뒤에는 다시 나눈다");
-        assert_ne!(st.tab.auto_canvas, Some(auto));
+        assert_eq!(st.tab.order().len(), 5, "닫은 뒤에는 다시 나눈다");
+        assert_ne!(st.tab.auto_canvas.map(|(id, _)| id), Some(auto));
     }
 
     #[test]

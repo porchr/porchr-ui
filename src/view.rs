@@ -693,6 +693,7 @@ pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
         (placed, q.input)
     };
     let (slot, _, _) = split_placed(s, &mut placed);
+    s.buf_slot = slot;
     // 자동완성 메뉴를 놓을 자리 (pickers_api.rs): 그리기와 같은 셈으로 (입력창 틀 안 커서 칸, 맨 위 줄은 바꾸지 않고 본다).
     // 화면 플러그인이 그리기 전에 이 프레임의 자리를 안다. 입력창에 포커스가 있고 커서 줄이 보일 때만
     s.compl_anchor = None;
@@ -823,6 +824,7 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     let BuiltinWins { input: input_lines, ask, .. } = q;
     // buffer 자리를 window마다 나눈다 (porchr#46)
     let (buf_area, seps, edges) = split_placed(s, &mut placed);
+    s.buf_slot = buf_area;
     // 0칸 창은 그리지 않는다 (아주 낮은 화면에서 잘려 나간 창)
     let at = |w: W| placed.iter().find(|p| p.name == w && p.rect.area() > 0);
     let rect = |w: W| at(w).map(|p| p.rect).unwrap_or_default();
@@ -985,7 +987,12 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
                     n if crate::splits::canvas_id(n).is_some() => canvas_inner(p.rect),
                     n => s.panels.borrow().win(n).map(|w| panel_inner(&w.cfg, None, p.rect, false).0).unwrap_or(p.rect),
                 };
-                (p.name, p.rect, inner)
+                // window마다 비워 둔 맨 오른쪽 칸도 그 window의 배경 (창 배경 그림이 한 칸 모자라 화면 배경 띠가 보이지 않게)
+                match edges.iter().find(|(n, _)| *n == p.name) {
+                    // 글 칸은 오른쪽 틀이 없어 비워 둔 칸에 바로 닿을 때만 넓힌다 (틀이 있으면 그 틀 칸까지 덮지 않게)
+                    Some((_, e)) => (p.name, p.rect.union(*e), if inner.right() == e.x { inner.union(*e) } else { inner }),
+                    None => (p.name, p.rect, inner),
+                }
             })
             .collect();
         stamp_backgrounds(f, s, full, &docked_wins, &overlays);
@@ -2395,12 +2402,13 @@ pub(crate) fn draw_seps(f: &mut Frame, seps: &[crate::splits::Sep], cur: Option<
 pub(crate) const FOCUS_MARK_ROWS: u16 = 3;
 
 /// 지금 window 표시: window 안 맨 오른쪽 칸(window가 둘 이상일 때 비워 둔 칸, [`split_placed`])의 위 3줄을 한 칸 통째로 입력창 테두리
-/// 색(`WinBorder`의 글자색을 바탕으로)으로 칠한다. 가장 오른쪽 window는 오른쪽에 나눔 줄이 없어 window 안에 그린다. `WinBorder`에
-/// 글자색이 없으면(터미널 기본색) 뒤집기로
+/// 색(`WinBorder`의 글자색)으로 칠한다. 가장 오른쪽 window는 오른쪽에 나눔 줄이 없어 window 안에 그린다. 바탕만 칠하지 않고 `█` 글자로
+/// 그린다: 화면 배경 그림은 바탕색 위·글 밑이라 바탕만 칠한 칸은 그림에 가려진다 (나눔 줄처럼 글자는 보인다). 바탕도 같은 색 (글꼴의 `█`에
+/// 줄 사이 틈이 있어도). `WinBorder`에 글자색이 없으면 터미널 기본 글자색의 `█`
 pub(crate) fn draw_focus_mark(f: &mut Frame, edge: Rect) {
     let fill = match hl(Hl::WinBorder).fg {
-        Some(c) if c != Color::Reset => Style::new().bg(c),
-        _ => Style::new().add_modifier(Modifier::REVERSED),
+        Some(c) if c != Color::Reset => Style::new().fg(c).bg(c),
+        _ => Style::new(),
     };
     let r = Rect { height: edge.height.min(FOCUS_MARK_ROWS), ..edge }.intersection(f.area());
     let buf = f.buffer_mut();
@@ -2408,7 +2416,7 @@ pub(crate) fn draw_focus_mark(f: &mut Frame, edge: Rect) {
         for x in r.x..r.x + r.width {
             if let Some(c) = buf.cell_mut(Position::new(x, y)) {
                 c.reset();
-                c.set_symbol(" ");
+                c.set_symbol("█");
                 c.set_style(fill);
             }
         }

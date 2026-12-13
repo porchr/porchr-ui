@@ -293,6 +293,8 @@ pub struct UiState {
     pub mouse_wins: Vec<(WinName, ratatui::layout::Rect)>,
     /// 엔진 창(대화 창·입력창)의 글 칸 자리 (마지막으로 그린 것: 마우스 칸 → 글 위치, mouse.rs)
     pub text_rects: Vec<(WinName, ratatui::layout::Rect)>,
+    /// 마지막으로 푼 배치의 buffer 자리 (window 나눔이 차지한 곳, 나눔 줄과 window마다 비워 둔 칸까지): 키로 window 크기를 바꿀 때 쓴다
+    pub buf_slot: ratatui::layout::Rect,
     /// 마우스 누르기·끌기 (여러 번 누르기, 끌어 고르기)
     pub mouse: crate::mouse::Mouse,
     /// 블록 단위 대화 창(모드 없는 조작)을 바퀴·끌기로 줄 단위로 넘겼다: 고른 블록이 다 보이게 맞추지 않는다 (키를 누르면 다시 맞춘다)
@@ -476,6 +478,7 @@ impl UiState {
             click_rows: vec![],
             mouse_wins: vec![],
             text_rects: vec![],
+            buf_slot: Default::default(),
             mouse: Default::default(),
             wheel_free: false,
             mouse_hold: false,
