@@ -230,6 +230,16 @@ impl UiState {
         self.show_buf(self.cur_win(), b)
     }
 
+    /// 목록의 `index`째(1부터) buffer를 목록에서 뺀다 (`buffer.close { index }`: buffer 줄의 ×). 세션은 지우지 않는다. 그 buffer를 보이던
+    /// window는 `buffer.close`처럼 그 window의 바로 전 buffer로
+    pub(crate) fn close_buffer_at(&mut self, index: usize) -> Option<Effect> {
+        let Some(b) = index.checked_sub(1).and_then(|i| self.tab.list.get(i)).cloned() else {
+            self.notify(t!("canvas.no_buffer", index = index));
+            return None;
+        };
+        self.remove_bufs(vec![b])
+    }
+
     /// 목록에서 뺀다 (세션은 지우지 않는다)
     fn remove_bufs(&mut self, bufs: Vec<Buf>) -> Option<Effect> {
         let was = self.win_focused().then(|| self.cur_win());

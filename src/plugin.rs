@@ -199,9 +199,11 @@ const ARG_ACTIONS: &[(&str, &[&str])] = &[
     // 세션 spec 창: 모델·effort·권한 모드를 바꾼다 (코어 `session.spec.set`, 콜백은 코어의 답). 칸은 모두 있어도 되고 없어도 된다
     ("session.spec.set", &[]),
     // window 나누기·buffer 목록 (porchr#46): Markdown 파일을 canvas buffer로 연다 (`where`: auto·here·right·below), 이 탭 목록의
-    // `index`째 buffer를 지금 window에 (buffer 줄·buffer 고르기 창)
+    // `index`째 buffer를 지금 window에 (buffer 줄·buffer 고르기 창), `index`째 buffer를 목록에서 빼기 (buffer 줄의 ×, 없으면 지금 window의
+    // buffer: 인자 없는 `buffer.close`와 같다)
     ("canvas.open", &["path"]),
     ("buffer.select", &["index"]),
+    ("buffer.close", &[]),
     // 탭 (porchr#46): 새 탭에 그 세션을 (`session`이 없으면 welcome: 인자 없는 `tab.new`와 같다), `index`째(1부터) 탭으로
     ("tab.new", &[]),
     ("tab.select", &["index"]),
@@ -3200,6 +3202,10 @@ impl PluginHost {
                 let index = a.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
                 Ok(st.select_buffer(index).into_iter().collect())
             }
+            ("buffer.close", Some(a)) => match a.get("index").and_then(|v| v.as_u64()) {
+                Some(index) => Ok(st.close_buffer_at(index as usize).into_iter().collect()),
+                None => Ok(st.handle(Action::BufferClose).into_iter().collect()),
+            },
             // 새 탭: 그 세션을 (세션 트리 t·세션 고르기 창 Ctrl+T), 없으면 welcome
             ("tab.new", Some(_)) => {
                 let id = s("session");
@@ -6225,6 +6231,35 @@ error('x')
         let effects = press(&mut h, &mut st, "y");
         assert_eq!(effects, vec![Effect::AttachSession { id: "s".into(), focus: Some(WinName::INPUT) }], "첫 탭으로");
         assert_eq!(st.tab_index(), 1);
+    }
+
+    /// buffer.close{index}: 이 탭 목록의 index째를 목록에서 뺀다 (buffer 줄의 ×, 세션은 지우지 않는다). index가 없으면 지금 window의 buffer
+    /// (인자 없는 buffer.close와 같다), 없는 번호는 알리기만
+    #[test]
+    fn buffer_close_takes_an_index() {
+        use crate::sessions::tests::info;
+        use crate::splits::Buf;
+        let mut h = plugin_src(r#"
+            porchr.mode.define("n", {})
+            porchr.keymap.set("n", "x", function() porchr.action("buffer.close", { index = 2 }) end)
+            porchr.keymap.set("n", "y", function() porchr.action("buffer.close", { index = 9 }) end)
+            porchr.keymap.set("n", "z", function() porchr.action("buffer.close", {}) end)
+        "#).unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        st.sessions.set_all(vec![info("s", porchr_proto::SessionState::Idle, 1, 1), info("b", porchr_proto::SessionState::Idle, 2, 2), info("c", porchr_proto::SessionState::Idle, 3, 3)]);
+        st.tab.list_push(Buf::Session("b".into()));
+        st.tab.list_push(Buf::Session("c".into()));
+        h.start(&mut st);
+        assert!(press(&mut h, &mut st, "x").is_empty());
+        assert_eq!(st.tab.list, vec![Buf::Session("s".into()), Buf::Session("c".into())], "둘째를 뺐다");
+        assert!(st.sessions.get("b").is_some(), "세션은 그대로");
+        press(&mut h, &mut st, "y");
+        assert_eq!(st.tab.list.len(), 2, "없는 번호는 그대로");
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains('9')), "{:?}", st.notice);
+        // 인자 없이: 지금 window의 buffer(s)를 빼고 그 window는 목록의 다른 세션으로
+        let effects = press(&mut h, &mut st, "z");
+        assert_eq!(st.tab.list, vec![Buf::Session("c".into())]);
+        assert!(matches!(effects.as_slice(), [Effect::AttachSession { id, .. }] if id == "c"), "{effects:?}");
     }
 
     #[test]
