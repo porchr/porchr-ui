@@ -73,6 +73,8 @@ mod theme;
 mod termkeys;
 #[cfg(test)]
 mod testdir;
+#[cfg(test)]
+mod long_session;
 mod transcript_api;
 mod state;
 mod status_api;

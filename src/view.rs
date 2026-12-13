@@ -3059,12 +3059,18 @@ pub(crate) fn truncate(s: &str, width: usize) -> String {
     if str_width(&one) <= width {
         return one;
     }
+    // 폭은 글자 모음마다 더해 간다 (모음을 쪼개지 않는다). 전에는 글자마다 지금까지 쓴 글의 폭을 처음부터 다시 셌다 (폭의 제곱: 접힌 도구
+    // 블록의 결과 첫 줄이 길면 그릴 때마다 블록 하나에 0.2ms쯤)
+    use unicode_segmentation::UnicodeSegmentation;
     let mut out = String::new();
-    for c in one.chars() {
-        if str_width(&out) + crate::wrap::char_width(c) + 1 > width {
+    let mut w = 0;
+    for g in one.graphemes(true) {
+        let gw = crate::wrap::cluster_width(g);
+        if w + gw + 1 > width {
             break;
         }
-        out.push(c);
+        out.push_str(g);
+        w += gw;
     }
     out.push('…');
     out
@@ -6924,5 +6930,19 @@ pub(crate) mod tests {
         s.setup.info.as_mut().unwrap().errors = vec!["답 파일을 읽지 못했다".into()];
         let scr = screen(&mut s, 100, 40);
         assert!(scr.contains("답 파일을 읽지 못했다"), "읽지 못한 것을 보인다\n{scr}");
+    }
+
+    /// 한 줄로 자르기: 폭 안에서 끝에 …, 글자 모음(결합 부호·ZWJ 그림 글자)은 쪼개지 않는다, 긴 줄도 폭만큼만 센다
+    #[test]
+    fn truncate_keeps_clusters_and_width() {
+        assert_eq!(truncate("짧은 글", 20), "짧은 글");
+        assert_eq!(truncate("가나\n다", 20), "가나 다", "줄바꿈은 빈칸으로");
+        let cut = truncate(&"가나다라".repeat(500), 11);
+        assert_eq!((cut.as_str(), str_width(&cut)), ("가나다라가…", 11));
+        let family = "👨\u{200d}👩\u{200d}👧";
+        let cut = truncate(&format!("ab{family}{family}cd"), 5);
+        assert_eq!(cut, format!("ab{family}…"), "모음을 쪼개지 않는다");
+        let e = "e\u{301}";
+        assert_eq!(truncate(&format!("{e}{e}{e}{e}"), 3), format!("{e}{e}…"));
     }
 }
