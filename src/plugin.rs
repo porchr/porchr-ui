@@ -199,9 +199,11 @@ const ARG_ACTIONS: &[(&str, &[&str])] = &[
     // 세션 spec 창: 모델·effort·권한 모드를 바꾼다 (코어 `session.spec.set`, 콜백은 코어의 답). 칸은 모두 있어도 되고 없어도 된다
     ("session.spec.set", &[]),
     // window 나누기·buffer 목록 (porchr#46): Markdown 파일을 canvas buffer로 연다 (`where`: auto·here·right·below), 이 탭 목록의
-    // `index`째 buffer를 지금 window에 (buffer 줄·buffer 고르기 창)
+    // `index`째 buffer를 지금 window에 (buffer 줄·buffer 고르기 창), `index`째 buffer를 목록에서 빼기 (buffer 줄의 ×, 없으면 지금 window의
+    // buffer: 인자 없는 `buffer.close`와 같다)
     ("canvas.open", &["path"]),
     ("buffer.select", &["index"]),
+    ("buffer.close", &[]),
     // 탭 (porchr#46): 새 탭에 그 세션을 (`session`이 없으면 welcome: 인자 없는 `tab.new`와 같다), `index`째(1부터) 탭으로
     ("tab.new", &[]),
     ("tab.select", &["index"]),
@@ -3200,6 +3202,10 @@ impl PluginHost {
                 let index = a.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
                 Ok(st.select_buffer(index).into_iter().collect())
             }
+            ("buffer.close", Some(a)) => match a.get("index").and_then(|v| v.as_u64()) {
+                Some(index) => Ok(st.close_buffer_at(index as usize).into_iter().collect()),
+                None => Ok(st.handle(Action::BufferClose).into_iter().collect()),
+            },
             // 새 탭: 그 세션을 (세션 트리 t·세션 고르기 창 Ctrl+T), 없으면 welcome
             ("tab.new", Some(_)) => {
                 let id = s("session");
@@ -6227,6 +6233,35 @@ error('x')
         assert_eq!(st.tab_index(), 1);
     }
 
+    /// buffer.close{index}: 이 탭 목록의 index째를 목록에서 뺀다 (buffer 줄의 ×, 세션은 지우지 않는다). index가 없으면 지금 window의 buffer
+    /// (인자 없는 buffer.close와 같다), 없는 번호는 알리기만
+    #[test]
+    fn buffer_close_takes_an_index() {
+        use crate::sessions::tests::info;
+        use crate::splits::Buf;
+        let mut h = plugin_src(r#"
+            porchr.mode.define("n", {})
+            porchr.keymap.set("n", "x", function() porchr.action("buffer.close", { index = 2 }) end)
+            porchr.keymap.set("n", "y", function() porchr.action("buffer.close", { index = 9 }) end)
+            porchr.keymap.set("n", "z", function() porchr.action("buffer.close", {}) end)
+        "#).unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        st.sessions.set_all(vec![info("s", porchr_proto::SessionState::Idle, 1, 1), info("b", porchr_proto::SessionState::Idle, 2, 2), info("c", porchr_proto::SessionState::Idle, 3, 3)]);
+        st.tab.list_push(Buf::Session("b".into()));
+        st.tab.list_push(Buf::Session("c".into()));
+        h.start(&mut st);
+        assert!(press(&mut h, &mut st, "x").is_empty());
+        assert_eq!(st.tab.list, vec![Buf::Session("s".into()), Buf::Session("c".into())], "둘째를 뺐다");
+        assert!(st.sessions.get("b").is_some(), "세션은 그대로");
+        press(&mut h, &mut st, "y");
+        assert_eq!(st.tab.list.len(), 2, "없는 번호는 그대로");
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains('9')), "{:?}", st.notice);
+        // 인자 없이: 지금 window의 buffer(s)를 빼고 그 window는 목록의 다른 세션으로
+        let effects = press(&mut h, &mut st, "z");
+        assert_eq!(st.tab.list, vec![Buf::Session("c".into())]);
+        assert!(matches!(effects.as_slice(), [Effect::AttachSession { id, .. }] if id == "c"), "{effects:?}");
+    }
+
     #[test]
     fn registered_actions_args_callbacks_and_fetch() {
         let mut h = plugin_src(r#"
@@ -6772,6 +6807,68 @@ error('x')
     }
 
     /// 키: <A-j> <A-k> 줄 옮기기(NORMAL·visual·INSERT), <leader>br bc by (트리 r e <A-j>는 code_tree_tests.rs)
+    /// 입력창에서 복사하면 대화 창처럼 복사한 곳을 잠깐 칠한다 (`Yank`). 붙인 곳은 칠하지 않고, 글이 바뀌거나 시간이 지나면 없다
+    #[test]
+    fn nvim_input_yank_flashes() {
+        let mut h = nvim();
+        let mut st = state();
+        h.start(&mut st);
+        st.input.set_text("하나 둘\n셋");
+        st.input.set_cursor(0);
+        // 칠한 칸: 입력창 글 칸 가운데 `Yank` 꾸밈인 칸의 글
+        let ys = crate::theme::hl_name("Yank");
+        assert!(ys != ratatui::style::Style::new(), "Yank에 꾸밈이 있다");
+        let flashed = |st: &mut UiState| {
+            let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 20)).unwrap();
+            t.draw(|f| crate::view::draw(f, st)).unwrap();
+            let r = st.text_rects.iter().find(|(n, _)| *n == WinName::INPUT).map(|(_, r)| *r).expect("입력창 글 칸");
+            let b = t.backend().buffer();
+            let mut out = String::new();
+            for y in r.y..r.y + r.height {
+                for x in r.x..r.x + r.width {
+                    let c = &b[(x, y)];
+                    let yank = ys.fg.is_none_or(|v| c.fg == v) && ys.bg.is_none_or(|v| c.bg == v) && c.modifier.contains(ys.add_modifier);
+                    if yank && !c.symbol().trim().is_empty() {
+                        out.push_str(c.symbol());
+                    }
+                }
+            }
+            out
+        };
+        press(&mut h, &mut st, "yiw");
+        assert_eq!(st.register.text, "하나");
+        assert_eq!(st.input_flash(), Some(crate::input::Flash::Range(0, "하나".len())));
+        assert_eq!(flashed(&mut st), "하나", "복사한 곳을 칠한다");
+        press(&mut h, &mut st, "jyy");
+        assert_eq!(flashed(&mut st), "셋", "줄 복사도");
+        press(&mut h, &mut st, "p");
+        assert_eq!(st.input.text(), "하나 둘\n셋\n셋");
+        assert_eq!((st.input_flash(), flashed(&mut st).as_str()), (None, ""), "붙인 곳은 칠하지 않고 앞 복사 칠하기도 끝난다");
+        press(&mut h, &mut st, "yy");
+        assert!(st.input_flash().is_some());
+        std::thread::sleep(crate::body::FLASH);
+        assert_eq!(st.input_flash(), None, "잠깐 뒤 끝난다");
+        st.clear_expired_input_flash();
+        assert!(st.input_flash_deadline().is_none());
+        // 블록 visual 복사는 블록 모양으로 (글 범위로 칠하면 블록 밖 d·e도 칠했다)
+        st.input.set_text("abcd\nefgh");
+        st.input.set_cursor(1);
+        press(&mut h, &mut st, "<C-v>jly");
+        assert_eq!(st.register.text, "bc\nfg");
+        assert_eq!(flashed(&mut st), "bcfg", "블록 안만");
+        // 칠하는 동안 v로 고르면 고른 곳이 먼저 (블록 칠하기가 고른 칸을 덮지 않는다)
+        press(&mut h, &mut st, "vl");
+        assert_eq!(flashed(&mut st), "fg", "고른 b·c는 Visual, 블록의 나머지 f·g만 칠한다");
+        press(&mut h, &mut st, "<Esc>");
+        // 블록 복사 뒤 마크를 맞추기 전에 글자 복사가 또 있으면 나중 것의 모양 (Lua 키 함수 하나가 둘 다 한다)
+        st.input.set_cursor(0);
+        press(&mut h, &mut st, "<C-v>jl");
+        let _ = st.input.block_op(crate::edit::Operator::Yank, None, false);
+        let _ = st.input.op_span(crate::edit::Operator::Yank, 0, 1);
+        st.sync_input_marks();
+        assert_eq!(st.input_flash(), Some(crate::input::Flash::Range(0, 1)), "나중 글자 복사의 범위");
+    }
+
     #[test]
     fn nvim_line_move_and_session_keys() {
         use crate::sessions::tests::info;

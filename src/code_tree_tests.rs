@@ -292,10 +292,15 @@ fn tree_per_tab_and_t_opens_a_new_tab() {
     assert!(first.trim_end().ends_with(" 1  2"), "buffer 줄 오른쪽에 탭 번호: {first:?}");
     let second = top.lines().nth(1).unwrap_or_default();
     assert!(second.starts_with("──────────"), "buffer 줄 아래 구분선: {second:?}");
-    for name in ["BufferLineSel", "BufferLineTabSel", "BufferLineSep"] {
+    for name in ["BufferLineSel", "BufferLineTabSel"] {
         let link: String = t.h.lua.load(format!("return porchr.hl.get('{name}').link")).eval().unwrap();
         assert_eq!(link, "WinBorder", "{name}: 포커스가 있는 입력창 테두리 색");
     }
+    let link: String = t.h.lua.load("return porchr.hl.get('BufferLineSep').link").eval().unwrap();
+    assert_eq!(link, "WinBorderNC", "구분선은 회색 (window 사이 줄과 같은 색)");
+    // buffer 줄이 보이면 대화 칸 위 여백 없이 구분선 바로 아래부터 window
+    let body = t.st.wins.rect(WinName::TRANSCRIPT).expect("대화 창");
+    assert_eq!(body.y, 2, "buffer 줄 두 줄 바로 아래: {body:?}");
     // buffer 사이 │ 바로 아래 구분선 칸은 ┴ (반 칸 틈 없이 잇는다)
     let sep: String = t
         .h
@@ -321,6 +326,9 @@ fn tree_per_tab_and_t_opens_a_new_tab() {
     assert!(t.open() && t.rows().len() == 6);
     let first = t.frame().lines().next().unwrap_or_default().to_string();
     assert!(!first.trim_end().ends_with(" 1  2"), "탭이 하나면 탭 번호가 없다: {first:?}");
+    // buffer 줄이 없으면 대화 칸 위 여백 그대로 (기본 1줄)
+    assert!(t.st.panels.borrow().win(WinName::intern("bufferline")).is_none(), "buffer 하나, 탭 하나");
+    assert_eq!(t.st.wins.rect(WinName::TRANSCRIPT).map(|r| r.y), Some(1), "위 여백 한 줄");
 }
 
 /// 트리에 있던 탭으로 돌아오면 트리에 포커스, 트리에서 나가면 그 탭에서 트리에 들어오기 전 창으로 (다른 탭에서 있던 창이 아니라)
@@ -576,7 +584,7 @@ fn deleting_sessions_show_a_red_delete_icon_and_a_dim_name() {
     assert!(effects.contains(&Effect::SwitchSession("b2".into())) && t.st.focus != WinName::TREE, "다른 줄은 그대로 대화 쪽으로: {effects:?}");
 }
 
-/// 커서 줄 바탕은 트리에 있을 때만, 줄 끝까지 (TreeCursorLine). 커서 ❯는 트리에 있을 때 TreeCursor, 아니면 흐리게
+/// 커서 줄 바탕은 트리에 있을 때만, 줄 끝까지 (TreeCursorLine). 커서 ❯도 트리에 있을 때만 (TreeCursor)
 #[test]
 fn cursor_line_is_painted_only_when_focused() {
     let mut t = T::new(true, None, state());
@@ -594,8 +602,12 @@ fn cursor_line_is_painted_only_when_focused() {
     assert!(line_bg.is_some());
     assert_eq!(Some(cell(&mut t, 30, 3).bg), line_bg, "줄 끝까지 칠한다");
     assert_eq!(Some(cell(&mut t, 1, 3).fg), crate::theme::hl_name("TreeCursor").fg, "❯는 TreeCursor");
+    assert_eq!(cell(&mut t, 1, 3).symbol(), "❯");
     t.press("<C-l>");
     assert_ne!(Some(cell(&mut t, 30, 3).bg), line_bg, "트리 밖이면 칠하지 않는다");
+    assert_eq!(cell(&mut t, 1, 3).symbol(), " ", "트리 밖이면 ❯도 없다");
+    t.press("<C-h>");
+    assert_eq!(cell(&mut t, 1, 3).symbol(), "❯", "돌아오면 다시");
     crate::theme::set_current(crate::theme::test_terminal());
 }
 

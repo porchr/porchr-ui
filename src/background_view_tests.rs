@@ -180,6 +180,22 @@ fn window_background_takes_its_place_out_of_the_screen() {
     assert!(!cells(&p[&SCREEN]).contains(&(inner.x, inner.y)));
 }
 
+/// window가 둘 이상이면 window마다 비워 둔 맨 오른쪽 칸(지금 window 표시 자리)도 그 window의 배경이다 (대화 창 배경이 한 칸 모자라 화면
+/// 배경 띠가 보이지 않게)
+#[test]
+fn window_background_covers_the_reserved_right_column() {
+    let (mut h, mut st, _d) = setup(Mode::Kitty, r#"porchr.image.background("screen", BG); porchr.image.background("transcript", BG)"#);
+    st.set_focus(crate::keymap::WinName::TRANSCRIPT);
+    st.handle(crate::keymap::Action::WindowVsplit);
+    let (_, cmds) = draw(&mut h, &mut st);
+    let p = places(&cmds);
+    let t = rect_of(&st, "transcript");
+    let edge = (t.x + t.width, t.y);
+    assert!(rect_of(&st, "transcript").width > 0 && st.tab.order().len() == 2);
+    assert!(cells(&p[&win("transcript")]).contains(&edge), "대화 창 배경이 비워 둔 칸까지: {t:?}");
+    assert!(!cells(&p[&SCREEN]).contains(&edge), "그 칸은 화면 배경에서 빠진다");
+}
+
 /// 입력창 "screen"이면 화면 배경이 비치고, 창 "none"이면 그 창 자리(테두리까지)에 배경이 없다. nil은 정한 것을 지운다 (기본값으로)
 #[test]
 fn screen_and_none_values() {

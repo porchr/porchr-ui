@@ -587,6 +587,23 @@ impl<'a> BuiltinWins<'a> {
         let found = s.hl_pattern().as_ref().map(|p| crate::search::find_all(s.input.text(), p)).unwrap_or_default();
         BuiltinWins { s, found, memo: Default::default(), input: None, ask: None }
     }
+
+    /// 배치가 원하는 크기를 묻지 않은 입력창·최소판 답 창 (고정 크기 `size = 3`·`"30%"`로 놓였다): 놓인 자리 폭으로 한 번 센다.
+    /// 그리기는 센 것(입력창 줄, 최소판 글)을 그대로 쓰므로 세지 않으면 자리만 있고 글이 없다. 고정 크기가 글보다 낮으면 입력창은
+    /// 스크롤이 맡는다
+    pub(crate) fn fill_placed(&mut self, placed: &[crate::layout::Placed]) {
+        use crate::wins::WinName as W;
+        for w in [W::INPUT, W::PERMISSION] {
+            let Some(r) = placed.iter().find(|p| p.name == w && !p.floating && p.rect.area() > 0).map(|p| p.rect) else { continue };
+            let missing = match w {
+                W::INPUT => self.input.is_none(),
+                _ => self.ask.is_none() && self.s.panels.borrow().win(W::PERMISSION).is_none(),
+            };
+            if missing {
+                crate::layout::Query::content(self, w, crate::layout::Dir::Col, r.width);
+            }
+        }
+    }
 }
 
 impl crate::layout::Query for BuiltinWins<'_> {
@@ -616,7 +633,7 @@ impl crate::layout::Query for BuiltinWins<'_> {
                 // 입력창 줄 수: 틀(테두리·여백, 엔진 창 설정) 안의 글 줄
                 let cfg = self.s.panels.borrow().engine_frame(W::INPUT).cfg;
                 let iw = (cross.saturating_sub(cfg.frame_h()) as usize).max(2);
-                let (lines, cur) = self.s.input.layout_hl(iw, &self.found);
+                let (lines, cur) = self.s.input.layout_flash(iw, &self.found, self.s.input_flash());
                 let n = lines.len().max(1) + cfg.frame_v() as usize;
                 self.input = Some((lines, cur));
                 n
@@ -672,9 +689,11 @@ pub(crate) fn measure_panels(s: &mut UiState, screen: Rect) {
     let (mut placed, input_lines) = {
         let mut q = BuiltinWins::new(s);
         let placed = crate::layout::resolve(&root, screen, &mut AllFocused(&mut q), crate::layout::Mode::Draw);
+        q.fill_placed(&placed);
         (placed, q.input)
     };
-    let (slot, _) = split_placed(s, &mut placed);
+    let (slot, _, _) = split_placed(s, &mut placed);
+    s.buf_slot = slot;
     // 자동완성 메뉴를 놓을 자리 (pickers_api.rs): 그리기와 같은 셈으로 (입력창 틀 안 커서 칸, 맨 위 줄은 바꾸지 않고 본다).
     // 화면 플러그인이 그리기 전에 이 프레임의 자리를 안다. 입력창에 포커스가 있고 커서 줄이 보일 때만
     s.compl_anchor = None;
@@ -765,14 +784,29 @@ pub(crate) fn nav_layout(s: &UiState) -> Vec<(crate::wins::WinName, Rect)> {
 }
 
 /// 배치의 대화 창 자리(`transcript`)를 탭의 window 나눔으로 푼다 (porchr#46): 그 자리가 buffer 자리다. session buffer를 보이는 window는
-/// `transcript`, canvas buffer를 보이는 window는 `canvas.<번호>`. window가 하나면 전과 같다. (buffer 자리, window 사이 줄)
-pub(crate) fn split_placed(s: &UiState, placed: &mut Vec<crate::layout::Placed>) -> (Rect, Vec<crate::splits::Sep>) {
-    let Some(i) = placed.iter().position(|p| p.name == crate::wins::WinName::TRANSCRIPT && !p.floating) else { return (Rect::default(), vec![]) };
+/// `transcript`, canvas buffer를 보이는 window는 `canvas.<번호>`. window가 하나면 전과 같다. window가 둘 이상 보이면 window마다 맨 오른쪽
+/// 한 칸을 비워 둔다 (지금 window 표시 자리, [`draw_focus_mark`]: 표시가 글을 가리지 않게 글 폭이 한 칸 준다. 포커스가 옮겨도 글이 다시
+/// 감기지 않게 모든 window에서). (buffer 자리, window 사이 줄, window마다 비워 둔 칸)
+pub(crate) fn split_placed(s: &UiState, placed: &mut Vec<crate::layout::Placed>) -> (Rect, Vec<crate::splits::Sep>, Vec<(crate::wins::WinName, Rect)>) {
+    let Some(i) = placed.iter().position(|p| p.name == crate::wins::WinName::TRANSCRIPT && !p.floating) else { return (Rect::default(), vec![], vec![]) };
     let slot = placed[i].rect;
     let (rects, seps) = s.tab.rects(slot);
-    let wins: Vec<crate::layout::Placed> = rects.into_iter().filter_map(|(id, r)| s.tab.name_of(id).map(|name| crate::layout::Placed { name, rect: r, floating: false })).collect();
+    let mark = rects.len() > 1;
+    let mut edges = vec![];
+    let wins: Vec<crate::layout::Placed> = rects
+        .into_iter()
+        .filter_map(|(id, r)| {
+            let name = s.tab.name_of(id)?;
+            let mut rect = r;
+            if mark && r.width > 1 {
+                rect.width -= 1;
+                edges.push((name, Rect { x: r.x + rect.width, width: 1, ..r }));
+            }
+            Some(crate::layout::Placed { name, rect, floating: false })
+        })
+        .collect();
     placed.splice(i..=i, wins);
-    (slot, seps)
+    (slot, seps, edges)
 }
 
 fn draw_frame(f: &mut Frame, s: &mut UiState) {
@@ -786,9 +820,11 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     let root = active_layout(s, full);
     let mut q = BuiltinWins::new(s);
     let mut placed = crate::layout::resolve(&root, full, &mut q, crate::layout::Mode::Draw);
+    q.fill_placed(&placed);
     let BuiltinWins { input: input_lines, ask, .. } = q;
     // buffer 자리를 window마다 나눈다 (porchr#46)
-    let (buf_area, seps) = split_placed(s, &mut placed);
+    let (buf_area, seps, edges) = split_placed(s, &mut placed);
+    s.buf_slot = buf_area;
     // 0칸 창은 그리지 않는다 (아주 낮은 화면에서 잘려 나간 창)
     let at = |w: W| placed.iter().find(|p| p.name == w && p.rect.area() > 0);
     let rect = |w: W| at(w).map(|p| p.rect).unwrap_or_default();
@@ -900,14 +936,16 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
             draw_canvas(f, inner, s, *n);
         }
     }
-    // 지금 window(마지막으로 포커스가 있던 window, 입력창이 보내는 곳)에 닿는 나눔 줄은 입력창 테두리 색, 안쪽 가장자리에 그림자. 포커스가
-    // 입력창·트리·목록 창에 있어도 그대로 (nvim의 지금 window처럼: 어느 window에 쓰는지 보인다). window가 하나면 나눔 줄이 없다
+    // 지금 window(마지막으로 포커스가 있던 window, 입력창이 보내는 곳)에 닿는 나눔 줄은 입력창 테두리 색, window 안 맨 오른쪽 칸 위에
+    // 표시. 포커스가 입력창·트리·목록 창에 있어도 그대로 (nvim의 지금 window처럼: 어느 window에 쓰는지 보인다). window가 하나면 나눔 줄도
+    // 표시도 없다
     if !seps.is_empty() {
-        let cur = s.tab.name_of(s.tab.cur).and_then(|n| placed.iter().find(|p| !p.floating && p.name == n)).map(|p| p.rect);
-        if let Some(r) = cur {
-            // 그림 칸은 칠하지 않는다: 그림이 위에 있고, 칠하면 다 그린 뒤 맞대 보는 칸(`publish_images`)이 달라져 그림이 잘린다
-            let pics: std::collections::HashSet<(u16, u16)> = s.image_stamps.iter().flat_map(|st| st.cells.iter().map(|(at, _)| *at)).collect();
-            shade_window(f, r, &seps, &pics);
+        let cur_name = s.tab.name_of(s.tab.cur);
+        let edge = cur_name.and_then(|n| edges.iter().find(|(m, _)| *m == n)).map(|(_, e)| *e);
+        // 나눔 줄에 닿는지는 비워 둔 칸까지 넣은 window 자리로 본다
+        let cur = cur_name.and_then(|n| placed.iter().find(|p| !p.floating && p.name == n)).map(|p| edge.map_or(p.rect, |e| p.rect.union(e)));
+        if let Some(e) = edge {
+            draw_focus_mark(f, e);
         }
         draw_seps(f, &seps, cur, buf_area, s.transcript_pad_top, &placed);
     }
@@ -949,7 +987,12 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
                     n if crate::splits::canvas_id(n).is_some() => canvas_inner(p.rect),
                     n => s.panels.borrow().win(n).map(|w| panel_inner(&w.cfg, None, p.rect, false).0).unwrap_or(p.rect),
                 };
-                (p.name, p.rect, inner)
+                // window마다 비워 둔 맨 오른쪽 칸도 그 window의 배경 (창 배경 그림이 한 칸 모자라 화면 배경 띠가 보이지 않게)
+                match edges.iter().find(|(n, _)| *n == p.name) {
+                    // 글 칸은 오른쪽 틀이 없어 비워 둔 칸에 바로 닿을 때만 넓힌다 (틀이 있으면 그 틀 칸까지 덮지 않게)
+                    Some((_, e)) => (p.name, p.rect.union(*e), if inner.right() == e.x { inner.union(*e) } else { inner }),
+                    None => (p.name, p.rect, inner),
+                }
             })
             .collect();
         stamp_backgrounds(f, s, full, &docked_wins, &overlays);
@@ -991,6 +1034,8 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     let minimal = front.is_some() && !plugin_shows && s.ask.is_some() && (lua_ask.is_none() || !replaying);
     // 마우스가 누를 창 (그린 차례: 붙은 창 → 떠 있는 트리 → 떠 있는 Lua 창. 처음 실행 창·확인 창·찾기 줄이 떠 있으면 마우스를 받지 않는다)
     let mut mouse_wins: Vec<(W, Rect)> = placed.iter().filter(|p| !p.floating && p.rect.area() > 0 && !skip(p.name)).map(|p| (p.name, p.rect)).collect();
+    // window마다 비워 둔 맨 오른쪽 칸도 그 window
+    mouse_wins.extend(edges.iter().copied());
     mouse_wins.extend(placed.iter().filter(|p| p.floating && p.rect.area() > 0 && !skip(p.name)).map(|p| (p.name, p.rect)));
     mouse_wins.extend(floats.iter().copied().filter(|(n, _)| !skip(*n)));
     s.mouse_wins = mouse_wins;
@@ -2353,60 +2398,26 @@ pub(crate) fn draw_seps(f: &mut Frame, seps: &[crate::splits::Sep], cur: Option<
     }
 }
 
-/// 지금 window 안쪽 가장자리의 그림자 (나눔 줄에 닿는 쪽만): 세로 줄 옆은 두 칸(`WinShadow`·`WinShadowFar`), 가로 줄 옆은 한 줄
-/// (`WinShadowFar`: 칸이 세로로 두 배쯤 길어 두께가 비슷하다. 글 줄 하나를 짙게 칠하면 고른 줄처럼 보여 옅은 쪽으로). 바탕색만 바꾸고 글은
-/// 그대로. 제 바탕이 있는 칸(사용자 글·고른 글)과 그림 칸(`pics`)은 두고, 이름표에 바탕색이 없으면(엔진 기본·terminal 테마) 칠하지 않는다
-pub(crate) fn shade_window(f: &mut Frame, w: Rect, seps: &[crate::splits::Sep], pics: &std::collections::HashSet<(u16, u16)>) {
-    let (near, far) = (hl(Hl::WinShadow).bg, hl(Hl::WinShadowFar).bg);
-    if near.is_none() && far.is_none() {
-        return;
-    }
-    let base = hl(Hl::Normal).bg;
-    let w = w.intersection(f.area());
-    if w.area() == 0 {
-        return;
-    }
-    // 나눔 줄이 닿는 쪽 (그 줄이 겹치는 칸 범위)
-    let rows = |s: &crate::splits::Sep| (s.rect.y.max(w.y), (s.rect.y + s.rect.height).min(w.y + w.height));
-    let cols = |s: &crate::splits::Sep| (s.rect.x.max(w.x), (s.rect.x + s.rect.width).min(w.x + w.width));
-    // 칸 → 가장자리에서 몇째 칸 (0: 바로 옆)
-    let mut depth: std::collections::HashMap<(u16, u16), u16> = std::collections::HashMap::new();
-    let mut mark = |x: u16, y: u16, d: u16| {
-        let e = depth.entry((x, y)).or_insert(d);
-        *e = (*e).min(d);
+/// 지금 window 표시의 줄 수
+pub(crate) const FOCUS_MARK_ROWS: u16 = 3;
+
+/// 지금 window 표시: window 안 맨 오른쪽 칸(window가 둘 이상일 때 비워 둔 칸, [`split_placed`])의 위 3줄을 한 칸 통째로 입력창 테두리
+/// 색(`WinBorder`의 글자색)으로 칠한다. 가장 오른쪽 window는 오른쪽에 나눔 줄이 없어 window 안에 그린다. 바탕만 칠하지 않고 `█` 글자로
+/// 그린다: 화면 배경 그림은 바탕색 위·글 밑이라 바탕만 칠한 칸은 그림에 가려진다 (나눔 줄처럼 글자는 보인다). 바탕도 같은 색 (글꼴의 `█`에
+/// 줄 사이 틈이 있어도). `WinBorder`에 글자색이 없으면 터미널 기본 글자색의 `█`
+pub(crate) fn draw_focus_mark(f: &mut Frame, edge: Rect) {
+    let fill = match hl(Hl::WinBorder).fg {
+        Some(c) if c != Color::Reset => Style::new().fg(c).bg(c),
+        _ => Style::new(),
     };
-    for s in seps {
-        if s.vertical {
-            let (a, b) = rows(s);
-            for y in a..b {
-                for d in 0..2u16.min(w.width) {
-                    if s.rect.x + 1 == w.x {
-                        mark(w.x + d, y, d);
-                    } else if s.rect.x == w.x + w.width {
-                        mark(w.x + w.width - 1 - d, y, d);
-                    }
-                }
-            }
-        } else {
-            let (a, b) = cols(s);
-            for x in a..b {
-                if s.rect.y + 1 == w.y {
-                    mark(x, w.y, 1);
-                } else if s.rect.y == w.y + w.height {
-                    mark(x, w.y + w.height - 1, 1);
-                }
-            }
-        }
-    }
+    let r = Rect { height: edge.height.min(FOCUS_MARK_ROWS), ..edge }.intersection(f.area());
     let buf = f.buffer_mut();
-    for ((x, y), d) in depth {
-        let Some(bg) = (if d == 0 { near.or(far) } else { far }) else { continue };
-        if pics.contains(&(x, y)) {
-            continue;
-        }
-        if let Some(c) = buf.cell_mut(Position::new(x, y)) {
-            if c.bg == Color::Reset || Some(c.bg) == base {
-                c.set_bg(bg);
+    for y in r.y..r.y + r.height {
+        for x in r.x..r.x + r.width {
+            if let Some(c) = buf.cell_mut(Position::new(x, y)) {
+                c.reset();
+                c.set_symbol("█");
+                c.set_style(fill);
             }
         }
     }
@@ -2854,6 +2865,7 @@ fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::Mar
                     .map(|(t, m)| {
                         let style = match m {
                             Mark::Visual => hl_named("Visual", wh),
+                            Mark::Yank => hl_named("Yank", wh),
                             Mark::CurSearch if focused => hl_named("CurSearch", wh),
                             Mark::Search | Mark::CurSearch => hl_named("Search", wh),
                             Mark::None => Style::new(),

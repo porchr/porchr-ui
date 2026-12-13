@@ -19,10 +19,19 @@ pub enum Mark {
     CurSearch,
     /// visual로 고른 곳
     Visual,
+    /// 막 복사한 곳 (잠깐)
+    Yank,
 }
 
 /// 화면 한 줄: (글, 칠하는 까닭) 조각들
 pub type MarkedLine = Vec<(String, Mark)>;
+
+/// 막 복사한 곳의 모양 (잠깐 칠한다): 글 범위 `[s, e)`, 블록 visual로 복사했으면 그 블록 (nvim highlight-on-yank처럼 블록 모양으로)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flash {
+    Range(usize, usize),
+    Block(Block),
+}
 
 /// INSERT 하나에서 친 것 (`.` 되풀이가 다시 친다). 커서를 옮기면 그 뒤에 친 것만 남는다 (nvim과 같다)
 #[derive(Debug, Clone, PartialEq)]
@@ -117,6 +126,8 @@ pub struct TextInput {
     generation: u64,
     /// 마크에 넘길 것 (UiState가 키 하나 뒤에 꺼낸다): 복사한 곳 `[s, e)`, INSERT에서 나온 자리, 끝낸 고르기
     yank_range: Option<(usize, usize)>,
+    /// 블록으로 복사했으면 그 블록 (`yank_range`는 마크 `'[ ']`용 글 범위라 블록 밖 글자도 든다)
+    yank_block: Option<Block>,
     pasted: Option<(usize, usize)>,
     insert_exit: Option<usize>,
     visual_end: Option<(usize, usize, bool)>,
@@ -173,6 +184,11 @@ impl TextInput {
             _ => None,
         };
         (range, self.insert_exit.take(), self.visual_end.take())
+    }
+
+    /// 마크 이벤트와 같이 꺼낸다: 막 블록으로 복사했으면 그 블록 (복사한 곳 칠하기)
+    pub fn take_yank_block(&mut self) -> Option<Block> {
+        self.yank_block.take()
     }
 
     /// 들여쓰기 옵션 (autoindent, shiftwidth)
@@ -974,6 +990,8 @@ impl TextInput {
     fn operate(&mut self, op: Operator, s: usize, e: usize, linewise: bool) -> (Option<Register>, bool) {
         if op == Operator::Yank {
             self.yank_range = Some((s, e));
+            // 글 범위 복사: 앞 블록 복사의 모양을 남기지 않는다 (마크를 맞추기 전에 복사가 둘 있어도)
+            self.yank_block = None;
         }
         let col = self.col_want();
         // gu gU g~ g?: 그 자리에서 바꾸고 커서는 범위 처음으로
@@ -1521,6 +1539,7 @@ impl TextInput {
             Operator::Yank => {
                 let reg = block::yank(&refs, &b, trim);
                 self.yank_range = Some((start, edit::next(&self.text, end)));
+                self.yank_block = Some(b);
                 self.cursor = start;
                 self.clamp_normal();
                 (Some(reg), false)
@@ -2312,16 +2331,29 @@ impl TextInput {
 
     /// `layout_marked`에 찾은 곳 `[s, e)`들도 칠한다 (hlsearch). 커서가 처음에 있는 찾은 곳은 `CurSearch`
     pub fn layout_hl(&self, width: usize, found: &[(usize, usize)]) -> (Vec<MarkedLine>, (usize, usize)) {
+        self.layout_flash(width, found, None)
+    }
+
+    /// `layout_hl`에 막 복사한 곳도 칠한다 (`Yank`: 고른 곳 다음, 찾은 곳보다 먼저. 블록이면 블록 모양으로)
+    pub fn layout_flash(&self, width: usize, found: &[(usize, usize)], flash: Option<Flash>) -> (Vec<MarkedLine>, (usize, usize)) {
         let width = width.max(2);
         // 줄 단위면 끝 줄의 줄바꿈까지 고른 것으로 친다
         let blk = self.block();
         let sel = if blk.is_some() { None } else { self.visual_range().map(|(s, e, linewise)| (s, if linewise { e + 1 } else { e })) };
         // 블록: 고른 줄에서 화면 열이 블록에 걸치는 글자 (nvim과 같다. `$`면 줄 끝까지)
         let in_block = |line: usize, vs: usize, ve: usize| blk.is_some_and(|b| line >= b.l0 && line <= b.l1 && ve >= b.start && (b.max || vs <= b.end));
+        let flash_blk = match flash {
+            Some(Flash::Block(b)) => Some(b),
+            _ => None,
+        };
+        let in_flash = |line: usize, vs: usize, ve: usize| flash_blk.is_some_and(|b| line >= b.l0 && line <= b.l1 && ve >= b.start && (b.max || vs <= b.end));
         let cursor = self.cursor;
         let marked = |i: usize| -> Mark {
             if sel.is_some_and(|(a, b)| i >= a && i < b) {
                 return Mark::Visual;
+            }
+            if matches!(flash, Some(Flash::Range(a, b)) if i >= a && i < b) {
+                return Mark::Yank;
             }
             let k = found.partition_point(|(_, e)| *e <= i);
             match found.get(k) {
@@ -2359,6 +2391,7 @@ impl TextInput {
             }
             let vw = block::width_at(vcol, g);
             let blocked = in_block(tline, vcol, vcol + vw.max(1) - 1);
+            let flashed = in_flash(tline, vcol, vcol + vw.max(1) - 1);
             vcol += vw;
             let cw = crate::wrap::cluster_width(g);
             if col + cw > width {
@@ -2368,7 +2401,9 @@ impl TextInput {
             if i == self.cursor {
                 cur = (lines.len() - 1, col);
             }
-            push(&mut lines, g, if blocked { Mark::Visual } else { marked(i) });
+            // 고른 곳(블록·글자·줄 visual)이 복사 칠하기보다 먼저
+            let m = marked(i);
+            push(&mut lines, g, if blocked || m == Mark::Visual { Mark::Visual } else if flashed { Mark::Yank } else { m });
             col += cw;
         }
         if self.cursor == self.text.len() {

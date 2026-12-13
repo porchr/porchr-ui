@@ -243,6 +243,33 @@ fn tiny_or_missing_slots() {
     assert_eq!(key(&mut l2.host, &mut st, enter()).len(), 1, "그린 최소판은 키를 받는다");
 }
 
+/// 배치 함수가 입력창·답 창 자리를 고정 크기로 놓아도 글을 그린다 (porchr-ui#24: 원하는 크기를 묻지 않으면 세지 않아 자리만 있었다)
+#[test]
+fn fixed_size_input_and_answer_slots_draw_text() {
+    let src = "porchr.layout.set(function() return { dir = 'col', { win = 'transcript', grow = 1 }, { win = 'permission', size = 8 }, { win = 'input', size = 3 } } end)";
+    // 입력창: 친 글이 보인다
+    let mut l = crate::plugin::tests::plugin_src(src).expect("읽기");
+    let mut st = UiState::new("s".into(), "/".into(), None);
+    l.host.start(&mut st);
+    st.input.set_text("고정 크기 입력창 글");
+    let scr = frame(&mut l.host, &mut st);
+    let rows: Vec<&str> = scr.lines().collect();
+    let at = rows.iter().position(|r| r.contains("고정 크기 입력창 글"));
+    assert!(at.is_some_and(|y| y >= 27), "입력창 자리(맨 아래 3줄)에 글\n{scr}");
+    // 최소판 답 창: 떠서 그리지 않고 그 자리(입력창 위 8줄)에
+    let mut l = crate::plugin::tests::plugin_src(src).expect("읽기");
+    let mut st = state_with("permission", true);
+    if let Some(a) = st.ask.as_mut() {
+        a.settle = std::time::Duration::ZERO;
+    }
+    l.host.start(&mut st);
+    let scr = frame(&mut l.host, &mut st);
+    let rows: Vec<&str> = scr.lines().collect();
+    let at = rows.iter().position(|r| r.contains("❯ 1. 허용"));
+    assert!(at.is_some_and(|y| (19..27).contains(&y)), "답 창 자리에 최소판\n{scr}");
+    assert!(st.ask_minimal_keys(), "그 자리에 그린 최소판은 키를 받는다");
+}
+
 /// 답은 사용자가 누른 키·마우스를 처리하는 동안에만: 고리·타이머 안의 답은 받지 않는다
 #[test]
 fn answers_only_from_user_input() {

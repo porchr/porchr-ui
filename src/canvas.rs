@@ -259,9 +259,16 @@ impl crate::state::UiState {
                 None
             }
             OpenMode::Split => {
+                // porchr가 이렇게 띄운 캔버스 window가 남아 porchr가 넣은 캔버스를 보이면 새로 나누지 않고 그 window의 buffer를 바꾼다.
+                // 사용자가 연 캔버스 window(고르기 창·`gf` …)와, 사용자가 그 window에 다른 buffer를 연 뒤는 건드리지 않는다
+                let auto = self.tab.auto_canvas.as_ref().filter(|(id, p)| self.tab.win(*id).is_some_and(|w| w.buf == Buf::Canvas(p.clone()))).map(|(id, _)| *id);
+                if let Some(id) = auto {
+                    self.tab.auto_canvas = Some((id, path.clone()));
+                    return self.show_buf(id, Buf::Canvas(path));
+                }
                 let (dir, before) = self.canvas.split.place().split_dir()?;
                 let cur = self.cur_win();
-                self.tab.split_at(cur, dir, Buf::Canvas(path), before);
+                self.tab.auto_canvas = self.tab.split_at(cur, dir, Buf::Canvas(path.clone()), before).map(|id| (id, path));
                 None
             }
             OpenMode::Window => {
@@ -550,6 +557,57 @@ pub mod tests {
         assert!(st.tabs.get(1).is_some_and(|t| t.win(t.cur).is_some_and(|w| w.buf == Buf::Canvas(real.clone()))));
         st.canvas_written(&c);
         assert_eq!(st.tabs.count(), 2, "다른 탭에 보이면 다시 그리기만");
+    }
+
+    /// `canvas_open = "split"`: porchr가 띄운 캔버스 window가 남아 있으면 다른 캔버스도 그 window에 (캔버스마다 또 나누지 않는다,
+    /// 포커스는 그대로). 사용자가 연 캔버스 window는 그대로, porchr가 띄운 window를 닫으면 다시 나눈다
+    #[test]
+    fn split_reuses_the_canvas_window_porchr_opened() {
+        use crate::keymap::WinName;
+        use crate::splits::Buf;
+        porchr_client::lang::pin(porchr_proto::Lang::Ko);
+        let dir = crate::testdir::TestDir::new("canvas-split-reuse");
+        let (mut st, real, c) = written_setup(&dir);
+        st.canvas.open = OpenMode::Split;
+        let written = |name: &str| {
+            let p = canvas_file(&dir, &format!("{name}.md"), &format!("# {name}\n"));
+            (std::fs::canonicalize(&p).unwrap(), porchr_proto::rpc::CanvasWritten { name: name.into(), path: p.display().to_string(), ..c.clone() })
+        };
+        st.canvas_written(&c);
+        assert_eq!(st.tab.win(2).map(|w| w.buf.clone()), Some(Buf::Canvas(real.clone())));
+        let (two, c2) = written("둘");
+        st.canvas_written(&c2);
+        assert_eq!(st.tab.order(), vec![1, 2], "window는 대화·캔버스 둘");
+        assert_eq!(st.tab.win(2).map(|w| w.buf.clone()), Some(Buf::Canvas(two.clone())), "나중 캔버스를 보인다");
+        assert_eq!(st.focus, WinName::INPUT, "포커스는 그대로");
+        // 사용자가 연 캔버스 window는 그대로
+        st.set_focus(WinName::TRANSCRIPT);
+        let (three, _) = written("셋");
+        st.open_canvas(three.clone(), crate::bufwin::Where::Below);
+        let mine = st.tab.order().into_iter().find(|id| st.tab.win(*id).is_some_and(|w| w.buf == Buf::Canvas(three.clone()))).expect("사용자가 연 window");
+        let (four, c4) = written("넷");
+        st.canvas_written(&c4);
+        assert_eq!(st.tab.order().len(), 3);
+        assert_eq!(st.tab.win(2).map(|w| w.buf.clone()), Some(Buf::Canvas(four)), "porchr가 띄운 window에");
+        assert_eq!(st.tab.win(mine).map(|w| w.buf.clone()), Some(Buf::Canvas(three)), "사용자가 연 window는 그대로");
+        // porchr가 띄운 window에 사용자가 다른 캔버스를 열었으면 다시 쓰지 않는다 (이제 사용자의 것)
+        let (five, _) = written("다섯");
+        let _ = st.show_buf(2, Buf::Canvas(five.clone()));
+        st.canvas_written(&c2);
+        assert_eq!(st.tab.order().len(), 4, "새로 나눈다");
+        assert_eq!(st.tab.win(2).map(|w| w.buf.clone()), Some(Buf::Canvas(five)), "사용자가 연 캔버스 그대로");
+        let (auto, _) = st.tab.auto_canvas.clone().expect("새 window");
+        // 대화를 보이게 바꿔도 다시 쓰지 않는다
+        let id = st.session_id.clone();
+        let _ = st.show_buf(auto, Buf::Session(id));
+        st.canvas_written(&c4);
+        assert_eq!(st.tab.order().len(), 5, "새로 나눈다");
+        let (auto, _) = st.tab.auto_canvas.clone().expect("새 window");
+        // 닫으면 다시 나눈다
+        st.tab.close(auto).unwrap();
+        st.canvas_written(&c);
+        assert_eq!(st.tab.order().len(), 5, "닫은 뒤에는 다시 나눈다");
+        assert_ne!(st.tab.auto_canvas.map(|(id, _)| id), Some(auto));
     }
 
     #[test]

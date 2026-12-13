@@ -230,6 +230,16 @@ impl UiState {
         self.show_buf(self.cur_win(), b)
     }
 
+    /// 목록의 `index`째(1부터) buffer를 목록에서 뺀다 (`buffer.close { index }`: buffer 줄의 ×). 세션은 지우지 않는다. 그 buffer를 보이던
+    /// window는 `buffer.close`처럼 그 window의 바로 전 buffer로
+    pub(crate) fn close_buffer_at(&mut self, index: usize) -> Option<Effect> {
+        let Some(b) = index.checked_sub(1).and_then(|i| self.tab.list.get(i)).cloned() else {
+            self.notify(t!("canvas.no_buffer", index = index));
+            return None;
+        };
+        self.remove_bufs(vec![b])
+    }
+
     /// 목록에서 뺀다 (세션은 지우지 않는다)
     fn remove_bufs(&mut self, bufs: Vec<Buf>) -> Option<Effect> {
         let was = self.win_focused().then(|| self.cur_win());
@@ -403,8 +413,12 @@ impl UiState {
         None
     }
 
-    /// 지난 배치의 buffer 자리 (window 나눔이 차지한 곳): 그린 window 자리를 합친 것
+    /// 지난 배치의 buffer 자리 (window 나눔이 차지한 곳). 아직 배치를 풀지 않았으면 그린 window 자리를 합친 것 (window가 둘 이상이면
+    /// window마다 비워 둔 맨 오른쪽 칸이 빠진다: 배치를 푼 자리를 먼저 쓴다)
     pub fn buffer_area(&self) -> ratatui::layout::Rect {
+        if self.buf_slot.area() > 0 {
+            return self.buf_slot;
+        }
         let rects: Vec<ratatui::layout::Rect> = self.tab.shown().into_iter().filter_map(|id| self.tab.name_of(id)).filter_map(|n| self.wins.rect(n)).collect();
         rects.into_iter().reduce(|a, b| a.union(b)).unwrap_or_default()
     }
