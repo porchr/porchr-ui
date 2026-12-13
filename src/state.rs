@@ -427,6 +427,11 @@ pub struct UiState {
     pub pending_wait: u64,
     /// 구독한 때의 마지막 seq. 여기까지는 지난 이벤트를 다시 받는 중이다 (`porchr.on_ui`는 그동안 부르지 않는다)
     pub replay_seq: u64,
+    /// 이 세션의 앞 상태를 버리고(구독을 끊고) 새로 받는 상태면 그 앞 상태가 받은 마지막 seq: 앞 구독의 늦은 이벤트는 이보다 뒤다
+    /// (`stale_event`, porchr-ui#27). 이번 구독의 이벤트를 하나 받으면 비운다
+    pub(crate) stale_floor: Option<u64>,
+    /// 구독을 끊으며 버린 세션 상태가 받은 마지막 seq (세션마다). 그 세션을 새 상태로 다시 받을 때 `stale_floor`가 된다
+    pub(crate) dropped_seqs: HashMap<String, u64>,
     /// 지금 탭의 window 나눔·buffer 목록 (splits.rs, porchr#46). 세션을 바꿔도 남는다
     pub tab: crate::splits::Tab,
     /// 탭 차례와 다른 탭들 (지금 탭 자리는 비어 있다: `tab`). 세션을 바꿔도 남는다
@@ -576,6 +581,8 @@ impl UiState {
             pending_hit: None,
             pending_wait: 0,
             replay_seq: 0,
+            stale_floor: None,
+            dropped_seqs: HashMap::new(),
             tab,
             tabs: Default::default(),
             entering_tab: None,
@@ -1222,6 +1229,12 @@ impl UiState {
         }
         st.restore = spots.get(&(st.lead_win, id.to_string())).cloned();
         st.spots = spots;
+        // 떠나는 세션의 상태는 버린다 (다른 window가 보이면 app.rs가 든 상태로 되살린다): 다시 받을 때 앞 구독의 늦은 이벤트를 가린다
+        st.dropped_seqs = std::mem::take(&mut self.dropped_seqs);
+        if !self.session_id.is_empty() {
+            st.dropped_seqs.insert(self.session_id.clone(), self.transcript.last_seq);
+        }
+        st.stale_floor = st.dropped_seqs.get(id).copied();
         st.session_views = std::mem::take(&mut self.session_views);
         st.held = std::mem::take(&mut self.held);
         // 다른 window가 보이던 세션이면 든 상태(받아 둔 대화 글·답 대기·구독 seq)를 그대로 쓴다: app.rs가 다시 구독하지 않는다
