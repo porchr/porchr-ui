@@ -94,6 +94,8 @@ pub struct Flowed {
     pub pads: Vec<usize>,
     /// 대화 끝 상자 옆에 다시 감지 않는 줄이 있었다: 그 줄들이 끝나는 줄 (대화 끝 상자를 여기부터 놓는다)
     end_floor: Option<usize>,
+    /// `end_floor`의 먼저 감은 줄 번호 (다시 놓으면 위 줄이 다르게 감겨 줄 번호가 바뀐다: `map`으로 다시 읽는다)
+    end_floor_src: Option<usize>,
 }
 
 /// 한쪽 상자가 차지하는 줄 (`b1`이 None이면 끝까지: 대화 끝 상자)
@@ -107,6 +109,8 @@ struct Band {
     b1: Option<usize>,
     /// `clear` 상자가 붙은 블록 (이 블록 뒤 블록은 상자 밑에서 시작한다)
     clear_item: Option<usize>,
+    /// 블록에 붙은 상자(`At::Row`)면 그 블록
+    item: Option<usize>,
 }
 
 impl Band {
@@ -146,7 +150,7 @@ pub fn flow(rows: Vec<(ScreenRow, Option<usize>)>, owners: Vec<usize>, width: us
     if wants.is_empty() || rows.is_empty() {
         let mut map: Vec<usize> = (0..n_in).collect();
         map.push(n_in);
-        return Flowed { rows, owners, map, placed: vec![], pads: vec![], end_floor: None };
+        return Flowed { rows, owners, map, placed: vec![], pads: vec![], end_floor: None, end_floor_src: None };
     }
     let lines = logicals(&rows, &owners);
     // 대화 끝 상자는 한쪽에 하나, 양쪽 끝 상자 사이 글이 MIN_TEXT보다 좁아지면 뒤 것은 놓지 않는다 (끝 상자는 밀 곳이 없다)
@@ -183,13 +187,23 @@ pub fn flow(rows: Vec<(ScreenRow, Option<usize>)>, owners: Vec<usize>, width: us
     }
     let out = pass(&rows, &owners, &lines, width, &wants, &ends, &end_b0, false);
     // 대화 끝 상자 옆에 다시 감지 않는 줄(표·넓은 장식)이 있었다: 상자를 그 줄 밑으로 내리고 한 번 더 놓는다. 그 위 줄은 상자 옆이 아니게 되어
-    // 넓게 감기니 그 줄은 위로 올라갈 뿐이다 (내린 상자 옆에 다시 오지 않는다)
+    // 넓게 감기니 그 줄은 위로 올라갈 뿐이다 (내린 상자 옆에 다시 오지 않는다). 올라간 만큼 상자도 올린다: 그 줄이 끝나는 줄을 새 놓기에서
+    // 다시 읽어 한 번 더 (상자가 그 줄 밑이라 위 줄은 그대로다)
     match out.end_floor {
-        Some(floor) if end_b0.iter().any(|b| *b < floor) => {
-            for b in &mut end_b0 {
-                *b = (*b).max(floor);
+        Some(mut floor) if end_b0.iter().any(|b| *b < floor) => {
+            let orig = end_b0.clone();
+            let src = out.end_floor_src;
+            let mut out;
+            loop {
+                for (b, o) in end_b0.iter_mut().zip(&orig) {
+                    *b = (*o).max(floor);
+                }
+                out = pass(&rows, &owners, &lines, width, &wants, &ends, &end_b0, false);
+                match src.map(|s| out.map[s]) {
+                    Some(now) if now < floor => floor = now,
+                    _ => break,
+                }
             }
-            let mut out = pass(&rows, &owners, &lines, width, &wants, &ends, &end_b0, false);
             // 대화가 내린 상자 아래 끝까지 (끝 블록에 든다)
             let end = ends.iter().zip(&end_b0).map(|(w, b)| b + w.rows).max().unwrap_or(0);
             let mut n = out.rows.len();
@@ -227,7 +241,7 @@ fn pass(rows: &[(ScreenRow, Option<usize>)], owners: &[usize], lines: &[Logical]
     let mut pending = std::collections::VecDeque::from(pending);
     // 대화 끝 상자는 먼저 자리를 잡는다 (다른 상자가 그 쪽 끝 줄들과 겹치면 그 상자를 위로 당기지 않고 놓지 않는다)
     for (w, b0) in ends.iter().zip(end_b0) {
-        bands.push(Band { key: w.key, side: w.side, cols: w.cols, rows: w.rows, b0: *b0, b1: None, clear_item: None });
+        bands.push(Band { key: w.key, side: w.side, cols: w.cols, rows: w.rows, b0: *b0, b1: None, clear_item: None, item: None });
     }
     let mut out = Flowed { map: vec![0; rows.len() + 1], ..Default::default() };
     // 낸 줄 수 (dry면 줄은 내지 않는다)
@@ -244,32 +258,47 @@ fn pass(rows: &[(ScreenRow, Option<usize>)], owners: &[usize], lines: &[Logical]
             let (r, w) = pending.pop_front().expect("front");
             if let Some(mut b) = settle(&bands, w, at, width) {
                 b.clear_item = if w.clear { rows.get(r).and_then(|x| x.1) } else { None };
+                b.item = matches!(w.at, At::Row(_)).then(|| rows.get(r).and_then(|x| x.1)).flatten();
                 bands.push(b);
             }
         }
         // 다시 감지 않는 줄이 처음·블록 상자 옆이면 상자 밑으로 (사이는 빈 줄). 대화 끝 상자 옆이면 그대로 두고 상자를 내린다 (`end_floor`)
         let mut at = at;
+        // 블록 첫 줄을 그 블록에 붙은 상자 밑으로 내렸다: 더한 빈 줄부터 그 블록이다 (블록 범위가 상자 위 끝부터, 고른 블록 막대가 상자 옆을 덮는다)
+        let mut block_top = None;
+        let first_of_block = rows[l.first].1.is_some() && (l.first == 0 || rows[l.first - 1].1 != rows[l.first].1);
         for _ in 0..=bands.len() {
             let beside: Vec<&Band> = bands.iter().filter(|b| b.overlaps(at, Some(at + l.n))).collect();
             if beside.is_empty() || !keeps_shape(&rows[l.first].0, &bands, at, l.n, width) {
                 break;
             }
+            let own = first_of_block && beside.iter().any(|b| b.item.is_some() && b.item == rows[l.first].1);
             match beside.iter().map(|b| b.b1).collect::<Option<Vec<usize>>>() {
                 Some(ends) => {
                     let below = ends.into_iter().max().unwrap_or(at);
-                    let owner = out.owners.last().copied().unwrap_or(owners[l.first]);
-                    let item = out.rows.last().and_then(|r| r.1).filter(|i| Some(*i) == rows[l.first].1);
+                    let (owner, item) = if own {
+                        block_top = block_top.or(Some(n));
+                        (owners[l.first], rows[l.first].1)
+                    } else {
+                        (out.owners.last().copied().unwrap_or(owners[l.first]), out.rows.last().and_then(|r| r.1).filter(|i| Some(*i) == rows[l.first].1))
+                    };
                     pad_in(&mut out, &mut n, below, owner, item, dry);
                     at = n;
                 }
                 None => {
-                    out.end_floor = Some(out.end_floor.unwrap_or(0).max(at + l.n));
+                    if out.end_floor.is_none_or(|f| at + l.n >= f) {
+                        out.end_floor = Some(at + l.n);
+                        out.end_floor_src = Some(l.first + l.n);
+                    }
                     break;
                 }
             }
         }
         for k in 0..l.n {
             out.map[l.first + k] = at;
+        }
+        if let Some(top) = block_top {
+            out.map[l.first] = top;
         }
         let touched = bands.iter().any(|b| b.overlaps(at, Some(at + l.n))) && !keeps_shape(&rows[l.first].0, &bands, at, l.n, width);
         if !touched {
@@ -337,7 +366,7 @@ fn settle(bands: &[Band], w: &Want, at: usize, width: usize) -> Option<Band> {
         let b1 = Some(b0 + w.rows);
         let block = bands.iter().find(|b| b.overlaps(b0, b1) && (b.side == w.side || width < b.cols + w.cols + 2 * GAP + MIN_TEXT));
         match block {
-            None => return Some(Band { key: w.key, side: w.side, cols: w.cols, rows: w.rows, b0, b1, clear_item: None }),
+            None => return Some(Band { key: w.key, side: w.side, cols: w.cols, rows: w.rows, b0, b1, clear_item: None, item: None }),
             Some(b) => b0 = b.b1?,
         }
     }
@@ -732,6 +761,42 @@ mod tests {
         let last_table = after.last().unwrap().0;
         assert_eq!(f.placed[0].top, last_table + 1, "상자는 표 바로 밑");
         assert_eq!(f.rows.len(), f.placed[0].top + 4, "대화가 상자 아래 끝까지 늘어난다");
+        assert_eq!(body_text(&f.rows), body_text(&plain.rows));
+    }
+
+    /// 대화 끝 상자를 표 밑으로 내리면 처음 놓기에서 상자 옆이던 위 문단이 넓게 다시 감겨 줄이 준다: 상자는 줄어든 표 끝 바로 밑에 (porchr-ui#40:
+    /// 처음 놓기의 표 끝 줄 번호로 내려 표와 상자 사이에 빈 줄이 남았다)
+    #[test]
+    fn end_box_moved_below_a_table_sits_right_under_it() {
+        let md = format!("{}\n\n| 이름 | 값 |\n|---|---|\n| 하나 | 1 |\n| 둘 | 2 |\n| 셋 | 3 |", words(30));
+        let rows: Rows = crate::markdown::render_rows(&md, 40, Style::default()).into_iter().map(|r| (r, Some(0))).collect();
+        let owners = vec![0; rows.len()];
+        let plain = flow(rows.clone(), owners.clone(), 40, &[]);
+        let end = Want { key: 2, side: Side::Right, cols: 19, rows: 12, at: At::End, clear: false };
+        let f = flow(rows, owners, 40, &[end]);
+        let last_table = table_rows(&f).last().unwrap().0;
+        assert_eq!(f.placed[0].top, last_table + 1, "상자는 표 바로 밑: {:?}", f.rows.iter().map(|(r, _)| r.content()).collect::<Vec<_>>());
+        assert_eq!(f.rows.len(), f.placed[0].top + 12, "대화가 상자 아래 끝까지");
+        assert_eq!(body_text(&f.rows), body_text(&plain.rows));
+    }
+
+    /// 블록에 붙은 상자인데 그 블록 첫 줄이 표: 표를 상자 밑으로 내리며 더한 빈 줄은 그 블록의 줄이고 블록 범위는 상자 위 끝부터 (porchr-ui#40:
+    /// 더한 빈 줄이 앞 블록에 들어 그 블록을 고르면 막대가 상자 옆을 덮지 않았다)
+    #[test]
+    fn block_box_beside_a_leading_table_keeps_its_rows_in_the_block() {
+        let mut rows = text_rows("짧은 질문", 40, 0);
+        rows.push((ScreenRow::plain(Line::raw("")), None));
+        let second = rows.len();
+        let md = "| 이름 | 값 |\n|---|---|\n| 하나 | 1 |\n| 둘 | 2 |\n\n뒤 글";
+        rows.extend(crate::markdown::render_rows(md, 40, Style::default()).into_iter().map(|r| (r, Some(1))));
+        let owners: Vec<usize> = (0..rows.len()).map(|i| usize::from(i >= second)).collect();
+        let plain = flow(rows.clone(), owners.clone(), 40, &[]);
+        let f = flow(rows, owners, 40, &[Want { key: 1, side: Side::Right, cols: 19, rows: 4, at: At::Row(second), clear: false }]);
+        let top = f.placed[0].top;
+        let first_table = table_rows(&f)[0].0;
+        assert!(first_table >= top + 4, "표는 상자 밑: 상자 {top}, 표 {first_table}");
+        assert_eq!(f.map[second], top, "블록 범위는 상자 위 끝부터");
+        assert!((top..first_table).all(|i| f.rows[i].1 == Some(1) && f.owners[i] == 1), "상자 옆 빈 줄은 그 블록 줄: {:?} {:?}", f.rows.iter().map(|r| r.1).collect::<Vec<_>>(), f.owners);
         assert_eq!(body_text(&f.rows), body_text(&plain.rows));
     }
 
