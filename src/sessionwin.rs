@@ -38,8 +38,8 @@ pub struct SessionView {
 /// 세션을 떠날 때 대화 창의 자리 (porchr-ui#31): 커서와 맨 위 줄의 글 자리 (블록, 블록 안 위치). 글이 더 와도 같은 글이다
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spot {
-    cursor: (usize, usize),
-    top: (usize, usize),
+    pub(crate) cursor: (usize, usize),
+    pub(crate) top: (usize, usize),
 }
 
 impl SessionView {
@@ -186,10 +186,16 @@ impl UiState {
         self.wins.view_mut(WinName::TRANSCRIPT).top = top;
     }
 
-    /// 대화 자리 window가 아니게 된 window의 보기를 버린다 (닫힘, canvas를 보임, 닫은 탭), 다른 세션을 보이게 된 window의 보기도 (porchr#52)
+    /// 대화 자리 window가 아니게 된 window의 보기를 버린다 (닫힘, canvas를 보임, 닫은 탭), 다른 세션을 보이게 된 window의 보기도 (porchr#52).
+    /// 닫힌 window의 자리(`spots`)도 버린다
     pub fn forget_views(&mut self) {
         let alive: HashMap<u32, String> = self.tabs.all(&self.tab).flat_map(|t| t.convo_wins().into_iter().map(move |id| (id, t.session_of(id).unwrap_or_default().to_string()))).collect();
         self.session_views.retain(|id, v| alive.get(id) == Some(&v.session));
+        // 닫힌 window의 세션마다 자리도 (porchr-ui#40. canvas를 보이는 window는 남긴다: 다시 세션을 보이면 간다)
+        if !self.spots.is_empty() {
+            let wins: std::collections::HashSet<u32> = self.tabs.all(&self.tab).flat_map(|t| t.wins.iter().map(|w| w.id)).collect();
+            self.spots.retain(|(w, _), _| wins.contains(w));
+        }
     }
 
     /// 그린 Markdown을 모든 session window에서 버린다 (테마·이름표가 바뀌었다)

@@ -903,9 +903,7 @@ impl App {
             let sub: SubscribeResult = client
                 .call_as(method::EVENTS_SUBSCRIBE, SubscribeParams { session_id: self.state.session_id.clone(), after_seq: Some(after) })
                 .await?;
-            if after == 0 {
-                self.state.replay_seq = sub.last_seq;
-            }
+            self.state.note_subscribed((after == 0).then_some(sub.last_seq));
             self.subscribed.insert(self.state.session_id.clone());
         }
         // 다른 window가 보이는 세션도 마지막으로 받은 것 다음부터 (porchr#52). 받지 못하면 그 상태를 버려 `sync_visible`이 처음부터 다시 받는다
@@ -914,8 +912,8 @@ impl App {
             let r = client.call_as::<_, SubscribeResult>(method::EVENTS_SUBSCRIBE, SubscribeParams { session_id: id.clone(), after_seq: Some(after) }).await;
             match r {
                 Ok(sub) => {
-                    if let Some(h) = self.state.held.get_mut(&id).filter(|_| after == 0) {
-                        h.replay_seq = sub.last_seq;
+                    if let Some(h) = self.state.held.get_mut(&id) {
+                        h.note_subscribed((after == 0).then_some(sub.last_seq));
                     }
                     self.subscribed.insert(id);
                 }
@@ -1910,7 +1908,7 @@ impl App {
             self.state.check_pending_hit(last);
         } else {
             let sub = self.subscribe_as(id).await?;
-            self.state.replay_seq = sub.last_seq;
+            self.state.note_subscribed(Some(sub.last_seq));
             self.state.check_pending_hit(sub.last_seq);
         }
         self.sync_visible().await;
@@ -1952,12 +1950,12 @@ impl App {
             }
             match self.subscribe_as(&id).await {
                 Ok(sub) if id == current => {
-                    self.state.replay_seq = sub.last_seq;
+                    self.state.note_subscribed(Some(sub.last_seq));
                     self.state.check_pending_hit(sub.last_seq);
                 }
                 Ok(sub) => {
                     if let Some(h) = self.state.held.get_mut(&id) {
-                        h.replay_seq = sub.last_seq;
+                        h.note_subscribed(Some(sub.last_seq));
                     }
                 }
                 // 받지 못한 세션은 다시 묻지 않는다 (지워지면 세션 목록에서 빠진다): 보이는 동안 빈 대화
