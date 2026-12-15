@@ -31,6 +31,7 @@ mod flow_state;
 mod fs_api;
 mod adopt_api;
 mod graphics;
+mod gfxprep;
 mod held;
 mod hyperlink;
 mod image_api;
@@ -312,6 +313,7 @@ async fn main() -> Result<()> {
     }
     // 링크 칸 클릭을 여는 클릭 (바깥 터미널로, linkopen.rs)
     app.state.link_term = linkopen::detect(|k| std::env::var(k).ok(), cfg!(target_os = "macos"));
+    let (prep_tx, prep_rx) = mpsc::unbounded_channel::<()>();
     let mut gfx = graphics::Gfx::new(gfx_mode, graphics::seed());
     gfx.under_text = gfx_support.under_text;
     gfx.keep = detected.keep;
@@ -324,6 +326,10 @@ async fn main() -> Result<()> {
             gfx.set_high(h);
         }
         gfx.set_clients(graphics::tmux_clients());
+        // 글 위 그림을 상자 크기로 고치는 일은 뒤에서: 끝나면 루프를 깨워 다시 그린다
+        gfx.prep = Some(gfxprep::Prep::new(std::sync::Arc::new(move || {
+            let _ = prep_tx.send(());
+        })));
     }
     app.state.gfx = std::sync::Arc::new(std::sync::Mutex::new(gfx));
     let mut terminal = hyperlink::init(links, shared, app.state.gfx.clone())?;
@@ -379,7 +385,7 @@ async fn main() -> Result<()> {
     watch_signals(app.paste_events.off_handle(), quit_tx);
     // 켤 때 터미널에 묻는 동안 친 키: 버리지 않고 먼저 낸다
     let typed = termkeys::typed_keys(&detected.typed);
-    let result = run(&mut terminal, &mut app, notes, &mut keylog, keys, quit_rx, typed).await;
+    let result = run(&mut terminal, &mut app, notes, &mut keylog, keys, quit_rx, typed, prep_rx).await;
     leave_images(&app.state.gfx);
     let off = app.paste_events.suspend();
     term_write(&off);
@@ -727,6 +733,7 @@ async fn run(
     keys: termkeys::KeyMode,
     mut quit: mpsc::UnboundedReceiver<()>,
     typed: Vec<KeyEvent>,
+    mut prepped: mpsc::UnboundedReceiver<()>,
 ) -> Result<()> {
     let (key_tx, mut key_rx) = mpsc::channel::<Input>(64);
     let reader = KeyReader::spawn(key_tx, typed);
@@ -883,6 +890,8 @@ async fn run(
                 let effects = app.on_background(done);
                 settle!(effects);
             }
+            // 뒤에서 고친 그림이 다 됐다 (gfxprep.rs): 다시 그려 보낸다
+            Some(()) = prepped.recv() => {}
             // SIGTERM (watch_signals)
             _ = quit.recv() => return Ok(()),
             _ = tick.tick() => {

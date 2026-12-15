@@ -540,6 +540,8 @@ pub struct Gfx {
     discard_waits: u8,
     /// 버려져 이어서 다시 보낸 횟수 (`MAX_DISCARD_RESENDS`까지: 계속 버려지면 그만 보낸다)
     discard_resends: u8,
+    /// `Tmux`: 글 위 그림을 상자 크기로 고치는 일을 뒤에서 (gfxprep.rs). 없으면 그 자리에서 (시험)
+    pub prep: Option<crate::gfxprep::Prep>,
 }
 
 /// 그림 명령을 쓴 뒤 버린 양을 읽는 사이 (tmux는 100ms마다 막힘을 풀지 보고 그동안 버린 양을 더한다)
@@ -603,6 +605,7 @@ impl Gfx {
             discard_rising: false,
             discard_waits: 0,
             discard_resends: 0,
+            prep: None,
         }
     }
 
@@ -919,6 +922,9 @@ impl Gfx {
         // 터미널에 있을 수 있는 번호면 `sent`와 상관없이 (화면을 지운 뒤 다시 보내기 전에 크기가 바뀌었어도)
         let unused: Vec<UpKey> = self.uploads.iter().filter(|(_, u)| !u.used).map(|(k, _)| *k).collect();
         for k in unused {
+            if let Some(p) = self.prep.as_mut() {
+                p.cancel(&prep_key(&k));
+            }
             if let Some(u) = self.uploads.remove(&k) {
                 if self.on_term.contains(&u.id) {
                     self.doomed.push(u.id);
@@ -938,7 +944,8 @@ impl Gfx {
                 }
             }
         }
-        let unsent = wants.iter().any(|w| self.uploads.values().any(|u| u.id == w.id && !u.sent));
+        // 뒤에서 고치는 중인 그림은 끝날 때까지 보낼 것이 없다 (끝나면 깨운다: 그때까지 보낼 수 있나 묻지 않는다)
+        let unsent = wants.iter().any(|w| self.uploads.iter().any(|(k, u)| u.id == w.id && !u.sent && !self.prep.as_ref().is_some_and(|p| p.pending(&prep_key(k)))));
         let need_anchor = anchor.is_some() && !self.anchor_sent;
         let moved = anchor != self.anchor_at;
         let replace = moved || want.len() != self.shown.len() || want.iter().any(|(k, p)| self.shown.get(k) != Some(p));
@@ -981,8 +988,15 @@ impl Gfx {
                 continue;
             }
             let frames = match key.shape {
-                Shape::Whole => w.pic.frames.clone(),
-                shape => reshape(&w.pic, shape, w.cols, w.rows, cell()),
+                Shape::Whole => Arc::new(w.pic.frames.clone()),
+                shape => match self.prep.as_mut() {
+                    None => Arc::new(reshape(&w.pic, shape, w.cols, w.rows, cell())),
+                    Some(p) => match p.get_or_ask(prep_key(&key), &w.pic, cell()) {
+                        Some(f) => f,
+                        // 뒤에서 고치는 중: 보내지 않은 채로 둔다 (끝나면 깨워 다시 그린다)
+                        None => continue,
+                    },
+                },
             };
             self.send_image(up.id, &frames, w.z < 0);
             if w.z >= 0 {
@@ -1016,6 +1030,9 @@ impl Gfx {
         ids.sort_unstable();
         ids.dedup();
         self.uploads.clear();
+        if let Some(p) = self.prep.as_mut() {
+            p.clear();
+        }
         self.shown.clear();
         self.pending.clear();
         self.anchor_sent = false;
@@ -1035,10 +1052,14 @@ impl Gfx {
     }
 }
 
-/// `Tmux`에서 보내기 전에 그림을 고친다. fill·cover(`Cut`): 자리 글자 그림은 터미널이 비율을 지켜 상자에 맞추니(Ghostty 1.4.0
+fn prep_key(k: &UpKey) -> crate::gfxprep::Key {
+    crate::gfxprep::Key { uid: k.uid, cols: k.cols, rows: k.rows, shape: k.shape }
+}
+
+/// `Tmux`에서 보내기 전에 그림을 고친다 (뒤 스레드에서: gfxprep.rs). fill·cover(`Cut`): 자리 글자 그림은 터미널이 비율을 지켜 상자에 맞추니(Ghostty 1.4.0
 /// `graphics_unicode.zig`), 쓰는 곳을 잘라 상자 비율의 픽셀로 미리 늘인다. 상자보다 큰 contain(`Shrink`): 비율을 지켜 상자 픽셀 안으로
 /// 줄인다 (터미널이 전처럼 상자 안 가운데에 맞춘다). 한 변이 4096을 넘으면 비율을 지켜 줄인다
-fn reshape(pic: &Picture, shape: Shape, cols: u16, rows: u16, cell: (u16, u16)) -> Vec<Frame> {
+pub(crate) fn reshape(pic: &Picture, shape: Shape, cols: u16, rows: u16, cell: (u16, u16)) -> Vec<Frame> {
     let (cw, ch) = if cell.0 == 0 || cell.1 == 0 { DEFAULT_CELL } else { cell };
     let (bw, bh) = ((cols as f64 * cw as f64).max(1.0), (rows as f64 * ch as f64).max(1.0));
     let (src, w, h) = match shape {
@@ -2175,6 +2196,44 @@ mod tests {
         // 끝나지 않은 APC(늦게 오는 중)는 답 쪽에 (키로 내지 않는다)
         let (_, typed) = split_replies(b"x\x1b_Gi=31;O");
         assert_eq!(typed, b"x".to_vec());
+    }
+
+    /// Tmux 글 위 fill·cover: 상자 크기로 고치는 일은 뒤에서, 그동안 보내지 않고(보낼 수 있나도 묻지 않는다) 끝나면 보낸다
+    #[test]
+    fn tmux_reshapes_off_the_draw_path() {
+        static WOKE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        static PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let mut g = Gfx::new(Mode::Tmux, 0);
+        g.can_send = Some(|| {
+            PROBES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            true
+        });
+        g.prep = Some(crate::gfxprep::Prep::new(Arc::new(|| {
+            WOKE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        })));
+        let png = crate::image_api::encode_png(&image::RgbaImage::from_pixel(40, 20, image::Rgba([9, 9, 9, 255]))).unwrap();
+        let p = Arc::new(Picture { uid: 5, path: String::new(), width: 40, height: 20, frames: vec![Frame { png, delay_ms: 0 }] });
+        let shape = Shape::Cut(Src { x: 10, y: 0, w: 20, h: 20 });
+        let mut w = want(1, &p, vec![]);
+        w.id = g.tmux_id(5, 4, 2, shape);
+        g.frame(&[w.clone()], &HashSet::new(), None);
+        assert_eq!(g.take_pending(), "", "고치는 중에는 보내지 않는다");
+        assert!(g.has_unsent());
+        let start = std::time::Instant::now();
+        while WOKE.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            assert!(start.elapsed() < std::time::Duration::from_secs(10));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let probes = PROBES.load(std::sync::atomic::Ordering::SeqCst);
+        g.tmux_id(5, 4, 2, shape);
+        g.frame(&[w.clone()], &HashSet::new(), None);
+        let out = g.take_pending();
+        assert!(out.contains("a=t,f=100") && out.contains(&wrap_tmux(&virtual_cmd(w.id, 4, 2))), "다 되면 보낸다: {out:?}");
+        assert_eq!(probes, 1, "고치는 동안에는 보낼 수 있나 묻지 않았다 (첫 프레임만)");
+        assert!(!g.has_unsent());
+        // 더 쓰지 않으면 고친 것도 버린다
+        g.frame(&[], &HashSet::new(), None);
+        assert!(!g.prep.as_ref().unwrap().pending(&prep_key(&UpKey { uid: 5, cols: 4, rows: 2, shape })));
     }
 
     /// 붙은 클라이언트: 이 창에 이어진 세션(세션 묶음)의 클라이언트만, 모두 그리면 그린다
