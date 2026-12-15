@@ -33,6 +33,10 @@ struct State {
     wanted: HashSet<Key>,
     /// 고친 것: 칸 픽셀 크기와 프레임
     done: HashMap<Key, ((u16, u16), Arc<Vec<Frame>>)>,
+    /// 일꾼이 지금 하는 것 (다시 부탁하지 않게)
+    running: Option<(Key, (u16, u16))>,
+    /// 일꾼이 한 일 수 (시험)
+    runs: usize,
 }
 
 type Shared = Arc<(Mutex<State>, Condvar)>;
@@ -67,7 +71,7 @@ impl Prep {
             }
             st.done.remove(&key);
         }
-        if st.jobs.iter().any(|j| j.key == key && j.cell == cell) {
+        if st.jobs.iter().any(|j| j.key == key && j.cell == cell) || st.running == Some((key, cell)) {
             return None;
         }
         st.jobs.retain(|j| j.key != key);
@@ -93,10 +97,30 @@ impl Prep {
         st.done.remove(key);
     }
 
-    /// 모두 버린다 (터미널을 떠날 때)
+    /// 모두 버린다 (터미널을 떠날 때). 일꾼이 하는 중인 것은 끝난 뒤 버린다
     pub fn clear(&mut self) {
         let mut st = self.shared.0.lock().unwrap_or_else(|e| e.into_inner());
+        let (running, runs) = (st.running, st.runs);
         *st = State::default();
+        st.running = running;
+        st.runs = runs;
+    }
+
+    /// 시험: 일꾼을 띄우지 않고 부탁만 쌓는다 (`go`로 띄운다)
+    #[cfg(test)]
+    pub fn held(wake: Wake) -> Prep {
+        Prep { started: true, ..Prep::new(wake) }
+    }
+
+    #[cfg(test)]
+    pub fn go(&mut self) {
+        self.started = false;
+        self.start();
+    }
+
+    #[cfg(test)]
+    pub fn runs(&self) -> usize {
+        self.shared.0.lock().unwrap_or_else(|e| e.into_inner()).runs
     }
 
     fn start(&mut self) {
@@ -119,6 +143,7 @@ fn work(shared: Shared, wake: Wake) {
             let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
             loop {
                 if let Some(j) = st.jobs.pop() {
+                    st.running = Some((j.key, j.cell));
                     break j;
                 }
                 st = cv.wait(st).unwrap_or_else(|e| e.into_inner());
@@ -126,6 +151,8 @@ fn work(shared: Shared, wake: Wake) {
         };
         let frames = crate::graphics::reshape(&job.pic, job.key.shape, job.key.cols, job.key.rows, job.cell);
         let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+        st.running = None;
+        st.runs += 1;
         // 그동안 취소했거나 다른 칸 크기로 다시 부탁했으면 버린다
         if st.wanted.contains(&job.key) && !st.jobs.iter().any(|j| j.key == job.key) {
             st.done.insert(job.key, (job.cell, Arc::new(frames)));
@@ -171,6 +198,7 @@ mod tests {
         wait_until(|| WOKE.load(Ordering::SeqCst) == 1);
         let frames = p.get_or_ask(key, &pic, (10, 20)).expect("끝났다");
         assert_eq!(frames.len(), 3);
+        assert_eq!(p.runs(), 1, "두 번 부탁해도 한 번만 고쳤다");
         let img = image::load_from_memory(&frames[0].png).unwrap();
         assert_eq!((img.width(), img.height()), (40, 40), "상자 픽셀(4×10, 2×20)로");
         assert!(!p.pending(&key));
@@ -180,5 +208,24 @@ mod tests {
         p.cancel(&key);
         assert!(!p.pending(&key));
         assert!(p.get_or_ask(key, &pic, (8, 16)).is_none(), "취소한 것은 버렸다");
+    }
+
+    /// 일꾼이 하는 중에 같은 것을 다시 부탁해도 다시 하지 않고, 끝난 것을 버리지 않는다
+    #[test]
+    fn asking_while_running_keeps_the_result() {
+        static WOKE: AtomicUsize = AtomicUsize::new(0);
+        let mut p = Prep::new(Arc::new(|| {
+            WOKE.fetch_add(1, Ordering::SeqCst);
+        }));
+        let big = pic(1, 60);
+        let key = Key { uid: 1, cols: 8, rows: 4, shape: Shape::Cut(Src::full(40, 20)) };
+        assert!(p.get_or_ask(key, &big, (10, 20)).is_none());
+        wait_until(|| p.shared.0.lock().unwrap().running.is_some() || WOKE.load(Ordering::SeqCst) > 0);
+        for _ in 0..20 {
+            let _ = p.get_or_ask(key, &big, (10, 20));
+        }
+        wait_until(|| WOKE.load(Ordering::SeqCst) > 0);
+        assert!(p.get_or_ask(key, &big, (10, 20)).is_some(), "끝난 것이 남았다");
+        assert_eq!(p.runs(), 1);
     }
 }

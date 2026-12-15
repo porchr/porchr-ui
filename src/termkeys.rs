@@ -118,8 +118,8 @@ impl Command for Disable {
     }
 }
 
-/// 켤 때 터미널에 묻는 동안 사용자가 친 바이트(graphics.rs `Detected::typed`)를 키로: 글자, Enter(CR·LF), Tab, Backspace(DEL·BS),
-/// Ctrl+글자. 확장 키를 켜기 전이라 옛 방식 바이트다. ESC로 시작하는 줄(화살표 등)은 뺀다 (화면이 뜨기 전에 친 이동은 뜻이 없다)
+/// 켤 때 터미널에 묻는 동안 사용자가 친 바이트(graphics.rs `Detected::typed`)를 키로: 글자, Enter(CR·LF), Tab, Backspace(DEL),
+/// Ctrl+글자(BS는 crossterm처럼 Ctrl+H). 확장 키를 켜기 전이라 옛 방식 바이트다. ESC로 시작하는 줄(화살표 등)은 뺀다 (화면이 뜨기 전에 친 이동은 뜻이 없다)
 pub fn typed_keys(b: &[u8]) -> Vec<KeyEvent> {
     let mut out = vec![];
     let s = String::from_utf8_lossy(b);
@@ -143,9 +143,10 @@ pub fn typed_keys(b: &[u8]) -> Vec<KeyEvent> {
                 }
                 continue;
             }
+            // LF도 Enter: 묻기 전(raw 모드를 켜기 전)에 친 Enter는 터미널 줄 처리(ICRNL)가 LF로 바꿨다. 그 뒤에 친 Ctrl+J와는 가르지 못한다
             '\r' | '\n' => KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
             '\t' => KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
-            '\x7f' | '\x08' => KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
+            '\x7f' => KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
             '\x01'..='\x1a' => KeyEvent::new(KeyCode::Char((b'a' + c as u8 - 1) as char), KeyModifiers::CONTROL),
             c if c.is_control() || c == char::REPLACEMENT_CHARACTER => continue,
             c => KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
@@ -161,7 +162,7 @@ mod tests {
 
     #[test]
     fn typed_bytes_become_keys() {
-        let keys = typed_keys("hi 한\r\x7f\t\x01\x1b[A\x1bOPz\x1bx".as_bytes());
+        let keys = typed_keys("hi 한\r\x7f\t\x01\x1b[A\x1bOPz\x1bx\x08".as_bytes());
         let want = vec![
             k('h', KeyModifiers::NONE),
             k('i', KeyModifiers::NONE),
@@ -172,6 +173,7 @@ mod tests {
             KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
             k('a', KeyModifiers::CONTROL),
             k('z', KeyModifiers::NONE),
+            k('h', KeyModifiers::CONTROL),
         ];
         assert_eq!(keys, want, "화살표(CSI)·F1(SS3)·Alt+x는 빼고 글자·Enter·BS·Tab·Ctrl+글자는 키로");
     }

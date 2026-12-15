@@ -242,8 +242,6 @@ async fn main() -> Result<()> {
         }
     };
     let detected = graphics::detect(images, |k| std::env::var(k).ok());
-    // 묻느라 켠 raw 모드 (늦은 답이 화면에 찍히지 않게 그대로 둔다): 화면을 띄우기 전에 끝나면 되돌린다
-    let raw_guard = RawGuard(detected.raw);
     let gfx_support = detected.support;
     graphics::set_support(gfx_support);
     let gfx_mode = gfx_support.mode;
@@ -333,7 +331,6 @@ async fn main() -> Result<()> {
     }
     app.state.gfx = std::sync::Arc::new(std::sync::Mutex::new(gfx));
     let mut terminal = hyperlink::init(links, shared, app.state.gfx.clone())?;
-    raw_guard.disarm();
     let mut out = std::io::stdout();
     let _ = execute!(out, EnableBracketedPaste);
     // Cmd+V 붙여넣기 이벤트 (pasteevent.rs): tmux 밖이면 늘, tmux 안이면 focus-events가 켜져 있을 때 포커스 동안만
@@ -404,23 +401,6 @@ async fn main() -> Result<()> {
     result
 }
 
-/// 켤 때 터미널에 묻느라 켠 raw 모드 (graphics.rs `Detected::raw`): 화면을 띄우면 `disarm`, 그 전에 끝나면(오류) 되돌린다
-struct RawGuard(bool);
-
-impl RawGuard {
-    fn disarm(mut self) {
-        self.0 = false;
-    }
-}
-
-impl Drop for RawGuard {
-    fn drop(&mut self) {
-        if self.0 {
-            let _ = ratatui::crossterm::terminal::disable_raw_mode();
-        }
-    }
-}
-
 /// 칸 하나의 픽셀 크기를 적는다 (터미널이 알려 주면: 그림을 상자에 맞출 때, graphics.rs)
 fn note_cell_size() {
     if let Ok(ws) = ratatui::crossterm::terminal::window_size() {
@@ -431,11 +411,12 @@ fn note_cell_size() {
     }
 }
 
-/// tmux 안 그림: 포커스가 들어왔다·크기가 바뀌었다·2초마다(그린 그림이 있을 때) → 붙은 클라이언트가 바뀌었으면 그림 자료를 다시 보내고,
-/// 그릴 수 없는 클라이언트가 붙었으면 쉰다 (graphics.rs `note_clients`)
+/// tmux 안 그림: 포커스가 들어왔다·크기가 바뀌었다·2초마다 → 붙은 클라이언트가 바뀌었으면 그림 자료를 다시 보내고, 그릴 수 없는
+/// 클라이언트가 붙었으면 쉰다 (graphics.rs `note_clients`). 그린 그림이 있거나 쉬는 중일 때만 (tmux 프로세스를 띄운다: 패인 경계를 끄는
+/// 동안 크기 바뀜마다 띄우지 않게)
 fn note_tmux_clients(app: &App) {
-    let tmux = app.state.gfx.lock().is_ok_and(|g| g.mode == graphics::Mode::Tmux);
-    if tmux {
+    let watching = app.state.gfx.lock().is_ok_and(|g| g.watching());
+    if watching {
         let clients = graphics::tmux_clients();
         if let Ok(mut g) = app.state.gfx.lock() {
             g.note_clients(clients);
@@ -852,6 +833,10 @@ async fn run(
                         term_write(&on);
                     }
                     TermEvent::FocusLost => {
+                        // tmux 안 그림: 자료를 보내는 중에 창을 바꿨으면 끊겼을 수 있다
+                        if let Ok(mut g) = app.state.gfx.lock() {
+                            g.note_focus_out();
+                        }
                         let off = app.paste_events.focus(false, std::time::Instant::now());
                         term_write(&off);
                     }
@@ -896,8 +881,10 @@ async fn run(
             _ = quit.recv() => return Ok(()),
             _ = tick.tick() => {
                 // tmux 안 그림: 2초마다 붙은 클라이언트 (보이는 창의 활성 패인이 아니면 다시 붙어도 포커스 알림이 없다)
+                // 이름을 모르는 클라이언트가 막 붙었으면 0.5초마다 (tmux가 바깥 터미널 이름을 받기 전)
                 ticks = ticks.wrapping_add(1);
-                if ticks % 4 == 0 && app.state.gfx.lock().is_ok_and(|g| g.watching()) {
+                let soon = app.state.gfx.lock().is_ok_and(|mut g| g.recheck_soon());
+                if ticks % 4 == 0 || soon {
                     note_tmux_clients(app);
                 }
                 app.tick();
