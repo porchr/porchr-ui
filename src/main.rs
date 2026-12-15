@@ -318,6 +318,11 @@ async fn main() -> Result<()> {
     if gfx_mode == graphics::Mode::Tmux {
         gfx.can_send = Some(graphics::tmux_pane_sendable);
         gfx.discard_probe = Some(graphics::tmux_discarded);
+        // auto: 붙은 클라이언트가 그릴 수 있는지 본다 (always는 묻지 않고 그린다)
+        gfx.watch_clients = images == graphics::Setting::Auto;
+        if let Some(h) = graphics::pane_high(std::env::var("TMUX_PANE").ok().as_deref()) {
+            gfx.set_high(h);
+        }
         gfx.set_clients(graphics::tmux_clients());
     }
     app.state.gfx = std::sync::Arc::new(std::sync::Mutex::new(gfx));
@@ -420,13 +425,14 @@ fn note_cell_size() {
     }
 }
 
-/// tmux 안 그림: 포커스가 들어왔다·크기가 바뀌었다 → 붙은 클라이언트가 바뀌었으면 그림 자료를 다시 보낸다 (graphics.rs `note_focus_in`)
+/// tmux 안 그림: 포커스가 들어왔다·크기가 바뀌었다·2초마다(그린 그림이 있을 때) → 붙은 클라이언트가 바뀌었으면 그림 자료를 다시 보내고,
+/// 그릴 수 없는 클라이언트가 붙었으면 쉰다 (graphics.rs `note_clients`)
 fn note_tmux_clients(app: &App) {
     let tmux = app.state.gfx.lock().is_ok_and(|g| g.mode == graphics::Mode::Tmux);
     if tmux {
         let clients = graphics::tmux_clients();
         if let Ok(mut g) = app.state.gfx.lock() {
-            g.note_focus_in(clients);
+            g.note_clients(clients);
         }
     }
 }
@@ -727,6 +733,7 @@ async fn run(
     // 연결이 끊기면 None. 다시 붙으면 새 채널로 바꾼다
     let mut notes: Option<Notes> = Some(first);
     let mut tick = tokio::time::interval(Duration::from_millis(500));
+    let mut ticks: u32 = 0;
     let mut retry = tokio::time::interval(Duration::from_secs(1));
     retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut cursor = CursorShape::Default;
@@ -879,6 +886,11 @@ async fn run(
             // SIGTERM (watch_signals)
             _ = quit.recv() => return Ok(()),
             _ = tick.tick() => {
+                // tmux 안 그림: 2초마다 붙은 클라이언트 (보이는 창의 활성 패인이 아니면 다시 붙어도 포커스 알림이 없다)
+                ticks = ticks.wrapping_add(1);
+                if ticks % 4 == 0 && app.state.gfx.lock().is_ok_and(|g| g.watching()) {
+                    note_tmux_clients(app);
+                }
                 app.tick();
                 let s = app.clip_tick(std::time::Instant::now());
                 term_write(&s);
