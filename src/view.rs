@@ -171,7 +171,7 @@ fn stamp_images(f: &mut Frame, s: &mut UiState, win: WinName, inner: Rect) {
     if inner.area() == 0 || !s.images.borrow().has_placements() {
         return;
     }
-    let (mode, under) = s.gfx.lock().map(|g| (g.mode, g.under_text)).unwrap_or_default();
+    let (mode, under) = s.gfx.lock().map(|g| g.drawing()).unwrap_or_default();
     let cell = crate::graphics::cell();
     let images = s.images.clone();
     let im = images.borrow();
@@ -262,7 +262,7 @@ fn stamp_images(f: &mut Frame, s: &mut UiState, win: WinName, inner: Rect) {
 #[allow(clippy::too_many_arguments)]
 fn stamp_bg(f: &mut Frame, s: &mut UiState, key: u64, pic: &std::sync::Arc<crate::graphics::Picture>, fit: crate::graphics::Fit, boxr: Rect, area: Rect, holes: &[Rect], z: i32) {
     use crate::graphics::Mode;
-    let (mode, under) = s.gfx.lock().map(|g| (g.mode, g.under_text)).unwrap_or_default();
+    let (mode, under) = s.gfx.lock().map(|g| g.drawing()).unwrap_or_default();
     if !matches!((mode, under), (Mode::Kitty, _) | (Mode::Tmux, true)) {
         return;
     }
@@ -426,7 +426,8 @@ fn publish_images(buf: &mut ratatui::buffer::Buffer, s: &mut UiState) {
         }
     }
     let Ok(mut g) = s.gfx.lock() else { return };
-    if g.mode == crate::graphics::Mode::None {
+    // 못 그리는 터미널, tmux 안에서 쉬는 동안 (붙은 클라이언트가 그리지 못한다: 터미널의 자료는 그대로 둔다)
+    if g.drawing().0 == crate::graphics::Mode::None {
         return;
     }
     let direct = g.mode == crate::graphics::Mode::Kitty;

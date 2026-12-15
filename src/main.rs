@@ -31,6 +31,7 @@ mod flow_state;
 mod fs_api;
 mod adopt_api;
 mod graphics;
+mod gfxprep;
 mod held;
 mod hyperlink;
 mod image_api;
@@ -98,7 +99,7 @@ use porchr_client::mux::{MuxClient, Notes};
 use porchr_client::paths::Paths;
 use porchr_proto::rpc::Notification;
 use ratatui::crossterm::cursor::SetCursorStyle;
-use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event as TermEvent, KeyEventKind};
+use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event as TermEvent, KeyEvent, KeyEventKind};
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::supports_keyboard_enhancement;
 use hyperlink::UiTerminal;
@@ -240,9 +241,15 @@ async fn main() -> Result<()> {
             graphics::Setting::Auto
         }
     };
-    let gfx_support = graphics::detect(images, |k| std::env::var(k).ok());
+    let detected = graphics::detect(images, |k| std::env::var(k).ok());
+    let gfx_support = detected.support;
     graphics::set_support(gfx_support);
     let gfx_mode = gfx_support.mode;
+    // tmux 안: 붙은 클라이언트 (auto면 그리지 못하는 터미널만 붙어 있을 때 플러그인이 읽기 전에 support()를 none으로: Gfx를 만들 때 적는다)
+    let start_clients = if gfx_mode == graphics::Mode::Tmux { graphics::tmux_clients() } else { None };
+    if images == graphics::Setting::Auto && start_clients.as_ref().is_some_and(|c| c.draws.is_none() && !c.key.is_empty()) {
+        graphics::set_support(graphics::Support::new(graphics::Mode::None, false));
+    }
     note_cell_size();
     let (plugin, failed) = load_plugins(&found.plugins, found.user_init.as_ref(), &mut notices);
     answer_failed_notice(&found, &failed, &mut notices);
@@ -309,12 +316,24 @@ async fn main() -> Result<()> {
     }
     // 링크 칸 클릭을 여는 클릭 (바깥 터미널로, linkopen.rs)
     app.state.link_term = linkopen::detect(|k| std::env::var(k).ok(), cfg!(target_os = "macos"));
+    let (prep_tx, prep_rx) = mpsc::unbounded_channel::<()>();
     let mut gfx = graphics::Gfx::new(gfx_mode, graphics::seed());
     gfx.under_text = gfx_support.under_text;
+    gfx.keep = detected.keep;
     if gfx_mode == graphics::Mode::Tmux {
         gfx.can_send = Some(graphics::tmux_pane_sendable);
         gfx.discard_probe = Some(graphics::tmux_discarded);
-        gfx.set_clients(graphics::tmux_clients());
+        // auto: 붙은 클라이언트가 그릴 수 있는지 본다 (always는 묻지 않고 그린다)
+        gfx.watch_clients = images == graphics::Setting::Auto;
+        gfx.publish = true;
+        if let Some(h) = graphics::pane_high(std::env::var("TMUX_PANE").ok().as_deref()) {
+            gfx.set_high(h);
+        }
+        gfx.set_clients(start_clients);
+        // 글 위 그림을 상자 크기로 고치는 일은 뒤에서: 끝나면 루프를 깨워 다시 그린다
+        gfx.prep = Some(gfxprep::Prep::new(std::sync::Arc::new(move || {
+            let _ = prep_tx.send(());
+        })));
     }
     app.state.gfx = std::sync::Arc::new(std::sync::Mutex::new(gfx));
     let mut terminal = hyperlink::init(links, shared, app.state.gfx.clone())?;
@@ -367,7 +386,9 @@ async fn main() -> Result<()> {
     ));
     let (quit_tx, quit_rx) = mpsc::unbounded_channel();
     watch_signals(app.paste_events.off_handle(), quit_tx);
-    let result = run(&mut terminal, &mut app, notes, &mut keylog, keys, quit_rx).await;
+    // 켤 때 터미널에 묻는 동안 친 키: 버리지 않고 먼저 낸다
+    let typed = termkeys::typed_keys(&detected.typed);
+    let result = run(&mut terminal, &mut app, notes, &mut keylog, keys, quit_rx, typed, prep_rx).await;
     leave_images(&app.state.gfx);
     let off = app.paste_events.suspend();
     term_write(&off);
@@ -393,6 +414,39 @@ fn note_cell_size() {
             columns_rows: ratatui::layout::Size::new(ws.columns, ws.rows),
             pixels: ratatui::layout::Size::new(ws.width, ws.height),
         }));
+    }
+}
+
+/// tmux 안 그림: 포커스가 들어왔다·크기가 바뀌었다·2초마다 → 붙은 클라이언트가 바뀌었으면 그림 자료를 다시 보내고, 그릴 수 없는
+/// 클라이언트가 붙었으면 쉰다 (graphics.rs `note_clients`). 그린 그림이 있거나 쉬는 중일 때만 (tmux 프로세스를 띄운다: 패인 경계를 끄는
+/// 동안 크기 바뀜마다 띄우지 않게)
+fn note_tmux_clients(app: &App) {
+    let watching = app.state.gfx.lock().is_ok_and(|g| g.watching());
+    if watching {
+        let clients = graphics::tmux_clients();
+        if let Ok(mut g) = app.state.gfx.lock() {
+            g.note_clients(clients);
+        }
+    } else if let Ok(mut g) = app.state.gfx.lock() {
+        g.mark_clients_stale();
+    }
+}
+
+/// tmux 안 그림: 그린 그림이 없어 붙은 클라이언트를 읽지 않은 사이에 그릴 그림이 생겼다 → 그리기 전에 한 번 읽는다 (그동안 못 그리는
+/// 터미널이 붙었으면 쉰다)
+fn refresh_tmux_clients(app: &App) {
+    if !app.state.gfx.lock().is_ok_and(|g| g.clients_stale()) {
+        return;
+    }
+    let pictures = {
+        let im = app.state.images.borrow();
+        im.has_placements() || !im.backgrounds.is_empty()
+    };
+    if pictures {
+        let clients = graphics::tmux_clients();
+        if let Ok(mut g) = app.state.gfx.lock() {
+            g.note_clients(clients);
+        }
     }
 }
 
@@ -574,11 +628,17 @@ struct KeyReader {
 }
 
 impl KeyReader {
-    fn spawn(tx: mpsc::Sender<Input>) -> Self {
+    /// `typed`: 켤 때 터미널에 묻는 동안 친 키 (먼저 낸다)
+    fn spawn(tx: mpsc::Sender<Input>, typed: Vec<KeyEvent>) -> Self {
         let paused = Arc::new(AtomicBool::new(false));
         let idle = Arc::new(AtomicBool::new(false));
         let (p, i) = (paused.clone(), idle.clone());
         std::thread::spawn(move || {
+            for k in typed {
+                if tx.blocking_send(Input::Term(TermEvent::Key(k))).is_err() {
+                    return;
+                }
+            }
             let mut asm = pasteevent::Assembler::default();
             let mut rcv = pasteevent::Receiver::default();
             // 낸 것을 UI로: 묶음은 읽어 메시지로. 받는 쪽이 닫혔으면 false
@@ -679,12 +739,15 @@ async fn run(
     keylog: &mut keylog::KeyLog,
     keys: termkeys::KeyMode,
     mut quit: mpsc::UnboundedReceiver<()>,
+    typed: Vec<KeyEvent>,
+    mut prepped: mpsc::UnboundedReceiver<()>,
 ) -> Result<()> {
     let (key_tx, mut key_rx) = mpsc::channel::<Input>(64);
-    let reader = KeyReader::spawn(key_tx);
+    let reader = KeyReader::spawn(key_tx, typed);
     // 연결이 끊기면 None. 다시 붙으면 새 채널로 바꾼다
     let mut notes: Option<Notes> = Some(first);
     let mut tick = tokio::time::interval(Duration::from_millis(500));
+    let mut ticks: u32 = 0;
     let mut retry = tokio::time::interval(Duration::from_secs(1));
     retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut cursor = CursorShape::Default;
@@ -732,6 +795,7 @@ async fn run(
                     After::Continue => {}
                 }
             }
+            refresh_tmux_clients(app);
             terminal.draw(|f| view::draw(f, &mut app.state))?;
             if app.state.shown_cursor() != cursor {
                 cursor = app.state.shown_cursor();
@@ -784,20 +848,22 @@ async fn run(
                         let effects = app.paste(&text, None);
                         settle!(effects);
                     }
-                    // 크기가 바뀌면 칸의 픽셀 크기도 (그림 맞추기)
-                    TermEvent::Resize(..) => note_cell_size(),
+                    // 크기가 바뀌면 칸의 픽셀 크기도 (그림 맞추기). tmux 안이면 다른 터미널에서 다시 붙었을 수 있다: 그림 자료를 다시 보낼지
+                    // 붙은 클라이언트로 본다 (가상 놓기로 자료를 붙들어 두면 크기 바뀜에는 놓기만 다시 한다)
+                    TermEvent::Resize(..) => {
+                        note_cell_size();
+                        note_tmux_clients(app);
+                    }
                     TermEvent::FocusGained => {
-                        let tmux = app.state.gfx.lock().is_ok_and(|g| g.mode == graphics::Mode::Tmux);
-                        if tmux {
-                            let clients = graphics::tmux_clients();
-                            if let Ok(mut g) = app.state.gfx.lock() {
-                                g.note_focus_in(clients);
-                            }
-                        }
+                        note_tmux_clients(app);
                         let on = app.paste_events.focus(true, std::time::Instant::now());
                         term_write(&on);
                     }
                     TermEvent::FocusLost => {
+                        // tmux 안 그림: 자료를 보내는 중에 창을 바꿨으면 끊겼을 수 있다
+                        if let Ok(mut g) = app.state.gfx.lock() {
+                            g.note_focus_out();
+                        }
                         let off = app.paste_events.focus(false, std::time::Instant::now());
                         term_write(&off);
                     }
@@ -836,9 +902,18 @@ async fn run(
                 let effects = app.on_background(done);
                 settle!(effects);
             }
+            // 뒤에서 고친 그림이 다 됐다 (gfxprep.rs): 다시 그려 보낸다
+            Some(()) = prepped.recv() => {}
             // SIGTERM (watch_signals)
             _ = quit.recv() => return Ok(()),
             _ = tick.tick() => {
+                // tmux 안 그림: 2초마다 붙은 클라이언트 (보이는 창의 활성 패인이 아니면 다시 붙어도 포커스 알림이 없다)
+                // 이름을 모르는 클라이언트가 막 붙었으면 0.5초마다 (tmux가 바깥 터미널 이름을 받기 전)
+                ticks = ticks.wrapping_add(1);
+                let soon = app.state.gfx.lock().is_ok_and(|mut g| g.recheck_soon());
+                if ticks % 4 == 0 || soon {
+                    note_tmux_clients(app);
+                }
                 app.tick();
                 let s = app.clip_tick(std::time::Instant::now());
                 term_write(&s);
