@@ -2038,8 +2038,9 @@ pub struct RowsCache {
     flowed: Option<Flowed>,
     /// 담아 둔 줄의 판 (줄을 다시 만들 때마다 새 판)
     built: u64,
-    /// 꾸미기 고리의 도는 글(`anim`)을 그린 블록이 있다: 다음 그리기에 줄을 다시 모은다 (그 블록만 다시 만든다)
-    animated: bool,
+    /// 꾸미기 고리의 도는 글(`anim`)을 그린 블록: 그 블록이 창에 보이면 다음 그리기에 줄을 다시 모은다 (그 블록만 다시 만든다). 창 밖이면
+    /// 그대로 둔다 (보이게 되면 다시 만든다)
+    anim: Vec<usize>,
 }
 
 /// 그림 상자로 다시 감은 줄 (`RowsCache::flowed`)
@@ -2114,7 +2115,7 @@ fn rows_key(s: &UiState, w: usize, cover: Vec<crate::model::Cover>) -> RowsKey {
 fn transcript_rows(s: &mut UiState, w: usize, prev_h: usize) -> (Rc<Vec<TranscriptRow>>, Rc<Vec<(usize, usize)>>) {
     let key = rows_key(s, w, s.tool_cover());
     let mut keep = None;
-    if s.rows_cache.key.as_ref() != Some(&key) || s.rows_cache.animated {
+    if s.rows_cache.key.as_ref() != Some(&key) || anim_shown(s) {
         // 같은 세션을 다른 폭으로 다시 감는다: 보던 곳을 글로 붙잡아 둔다 (porchr-ui#30)
         if s.rows_cache.key.as_ref().is_some_and(|k| k.block.session == key.block.session && k.block.width != key.block.width) {
             keep = view_anchor(s, prev_h);
@@ -2124,9 +2125,9 @@ fn transcript_rows(s: &mut UiState, w: usize, prev_h: usize) -> (Rc<Vec<Transcri
             Some(k) if k.block == key.block => std::mem::take(&mut s.rows_cache.blocks),
             _ => HashMap::new(),
         };
-        s.rows_cache.animated = false;
+        s.rows_cache.anim.clear();
         let (rows, owners, ranges, blocks) = build_rows(s, w, &key.cover, blocks);
-        let animated = s.rows_cache.animated;
+        let anim = std::mem::take(&mut s.rows_cache.anim);
         s.rows_cache = RowsCache {
             key: Some(key),
             rows: Rc::new(rows),
@@ -2136,7 +2137,7 @@ fn transcript_rows(s: &mut UiState, w: usize, prev_h: usize) -> (Rc<Vec<Transcri
             blocks,
             flowed: None,
             built: crate::tracked::fresh(),
-            animated,
+            anim,
         };
     }
     let out = rows_and_body(s, w);
@@ -2144,6 +2145,22 @@ fn transcript_rows(s: &mut UiState, w: usize, prev_h: usize) -> (Rc<Vec<Transcri
         restore_view(s, a);
     }
     out
+}
+
+/// 도는 글을 그린 블록이 창에 보이나 (앞에 그린 줄 범위와 지금 보이는 곳으로). 창 밖의 도는 글로 그리기마다 줄을 다시 모으고 본문 버퍼를
+/// 다시 만들지 않는다
+fn anim_shown(s: &UiState) -> bool {
+    let c = &s.rows_cache;
+    if c.anim.is_empty() {
+        return false;
+    }
+    let ranges = match &c.flowed {
+        Some(f) if f.built == c.built => &f.ranges,
+        _ => &c.ranges,
+    };
+    let v = s.wins.view(WinName::TRANSCRIPT);
+    let (top, bottom) = (v.top, v.top + v.height.max(1));
+    c.anim.iter().any(|i| ranges.get(*i).is_none_or(|&(a, b)| a < bottom && b > top))
 }
 
 /// 다시 감기 전에 보이던 곳 (porchr-ui#30)
@@ -2282,7 +2299,13 @@ fn build_rows(s: &mut UiState, w: usize, cover: &[crate::model::Cover], mut bloc
         let rows = match item {
             _ if matches!(cover[i], crate::model::Cover::Head(_)) => {
                 let crate::model::Cover::Head(n) = cover[i] else { unreachable!() };
-                Rc::new(vec![hidden_tools_row(n, w, &cx)])
+                HOOK_ANIM.with(|f| f.set(false));
+                let row = hidden_tools_row(n, w, &cx);
+                // 접힌 줄 글 고리의 도는 글도 (이 줄은 늘 다시 만든다)
+                if HOOK_ANIM.with(|f| f.replace(false)) {
+                    s.rows_cache.anim.push(i);
+                }
+                Rc::new(vec![row])
             }
             _ => {
                 HOOK_ANIM.with(|f| f.set(false));
@@ -2299,7 +2322,7 @@ fn build_rows(s: &mut UiState, w: usize, cover: &[crate::model::Cover], mut bloc
                 });
                 // 고리의 도는 글(`anim`)을 그린 블록은 담아 두지 않고 다음 그리기에 다시 만든다 (그때의 칸으로)
                 if HOOK_ANIM.with(|f| f.replace(false)) {
-                    s.rows_cache.animated = true;
+                    s.rows_cache.anim.push(i);
                 } else {
                     kept.insert(gen, rows.clone());
                 }
