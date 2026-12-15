@@ -2109,14 +2109,15 @@ fn rows_key(s: &UiState, w: usize, cover: Vec<crate::model::Cover>) -> RowsKey {
     }
 }
 
-/// 대화 창의 줄과 블록마다의 줄 범위 `[시작, 끝)`. 본문 버퍼도 그 줄로 다시 만든다 (줄이 그대로고 버퍼가 그 줄로 만든 것이면 그대로 둔다)
-fn transcript_rows(s: &mut UiState, w: usize) -> (Rc<Vec<TranscriptRow>>, Rc<Vec<(usize, usize)>>) {
+/// 대화 창의 줄과 블록마다의 줄 범위 `[시작, 끝)`. 본문 버퍼도 그 줄로 다시 만든다 (줄이 그대로고 버퍼가 그 줄로 만든 것이면 그대로 둔다).
+/// `prev_h`는 앞에 그린 창 높이 (폭이 바뀌어 다시 감을 때 그때 보이던 곳을 본다)
+fn transcript_rows(s: &mut UiState, w: usize, prev_h: usize) -> (Rc<Vec<TranscriptRow>>, Rc<Vec<(usize, usize)>>) {
     let key = rows_key(s, w, s.tool_cover());
     let mut keep = None;
     if s.rows_cache.key.as_ref() != Some(&key) || s.rows_cache.animated {
         // 같은 세션을 다른 폭으로 다시 감는다: 보던 곳을 글로 붙잡아 둔다 (porchr-ui#30)
         if s.rows_cache.key.as_ref().is_some_and(|k| k.block.session == key.block.session && k.block.width != key.block.width) {
-            keep = view_anchor(s);
+            keep = view_anchor(s, prev_h);
         }
         // 블록 밖의 것이 그대로면 판이 같은 블록의 줄은 다시 쓴다
         let blocks = match &s.rows_cache.key {
@@ -2153,13 +2154,14 @@ enum ViewAnchor {
     Top((usize, usize)),
 }
 
-fn view_anchor(s: &UiState) -> Option<ViewAnchor> {
+/// `height`: 앞에 그린 창 높이 (터미널 크기가 바뀌면 폭과 높이가 같이 바뀐다: 새 높이로 보면 창 밖이던 커서가 창 안으로 친다)
+fn view_anchor(s: &UiState, height: usize) -> Option<ViewAnchor> {
     if s.body.is_empty() {
         return None;
     }
     let v = s.wins.view(WinName::TRANSCRIPT);
     let cur = s.body.row_of(s.body.cursor());
-    if (v.top..v.top + v.height.max(1)).contains(&cur) {
+    if (v.top..v.top + height.max(1)).contains(&cur) {
         return Some(ViewAnchor::Cursor(cur - v.top));
     }
     let row = s.body.rows.get(v.top)?;
@@ -2317,9 +2319,9 @@ fn build_rows(s: &mut UiState, w: usize, cover: &[crate::model::Cover], mut bloc
 pub fn rebuild_body(s: &mut UiState) {
     // 대화 창의 본문 버퍼를 (canvas window에 포커스가 있으면 그 본문 버퍼가 아니라 바꿔 둔 대화 창 것을)
     s.with_transcript_body(|s| {
-        let w = s.body_view().width;
+        let (w, h) = (s.body_view().width, s.body_view().height);
         if w > 0 {
-            let _ = transcript_rows(s, w);
+            let _ = transcript_rows(s, w, h);
         }
     });
 }
@@ -2342,10 +2344,10 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState, lead: bool) {
     let focused = s.looks_focused(WinName::TRANSCRIPT);
     let h = area.height as usize;
     let view = s.wins.view_mut(crate::wins::WinName::TRANSCRIPT);
-    view.height = h;
+    let prev_h = std::mem::replace(&mut view.height, h);
     view.width = width.max(4);
     // 보이는 곳은 줄을 만든 뒤에 읽는다 (폭이 바뀌어 다시 감았으면 보던 글로 옮겨 두었다)
-    let (rows, ranges) = transcript_rows(s, width.max(4));
+    let (rows, ranges) = transcript_rows(s, width.max(4), prev_h);
     if lead {
         s.take_restore();
     }

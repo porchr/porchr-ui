@@ -137,6 +137,31 @@ mod tests {
         }
     }
 
+    /// 폭과 높이가 같이 바뀌어도(터미널 크기) 커서가 창 안이었나는 그때 창 높이로 본다 (porchr-ui#40: 새 높이로 보아, 창 밑에 있던 커서가 큰
+    /// 창 안으로 친 줄에 들어 맨 위 글이 바뀌었다)
+    #[test]
+    fn terminal_resize_judges_the_cursor_by_the_old_height() {
+        use crate::keymap::WinName;
+        let mut s = long_state(2);
+        s.vi_normal = true;
+        s.set_focus(WinName::TRANSCRIPT);
+        screen(&mut s, 100, 30);
+        let h = s.wins.view(WinName::TRANSCRIPT).height;
+        let r = s.body.last_row() - 80;
+        s.body.goto_row(r, true);
+        s.body_follow = false;
+        // 커서는 창 밑 5줄 (입력창에 포커스를 두고 바퀴로 올려 본 곳)
+        s.set_focus(WinName::INPUT);
+        s.wins.view_mut(WinName::TRANSCRIPT).top = r - h - 5;
+        screen(&mut s, 100, 30);
+        let top_text = |s: &UiState| s.body.anchor_of(s.body.rows[s.wins.view(WinName::TRANSCRIPT).top].start);
+        assert!(s.body.row_of(s.body.cursor()) >= s.wins.view(WinName::TRANSCRIPT).top + h, "커서는 창 밖");
+        let before = top_text(&s);
+        screen(&mut s, 36, 60);
+        assert!(s.wins.view(WinName::TRANSCRIPT).height > h + 5, "새 창은 커서 줄까지 든다");
+        assert_eq!(top_text(&s), before, "커서가 창 밖이었다: 맨 위 글을 지킨다");
+    }
+
     /// 세션을 바꿨다 돌아오면 떠날 때의 자리 (porchr-ui#31): 위로 올라가 있었으면 그 글에(그사이 글이 더 와도), 맨 아래를 따라가고 있었으면
     /// 맨 아래. window마다·세션마다
     #[test]
