@@ -2032,8 +2032,11 @@ pub struct RowsCache {
     ranges: Rc<Vec<(usize, usize)>>,
     /// 이 줄로 만든 본문 버퍼의 판 (`Body::built`). 그림 상자로 다시 감아 만들었으면 0 (다음에 다시 만든다)
     body: u64,
-    /// 블록의 판 → 그 블록의 줄 (`key.block`이 같은 동안만 쓴다)
-    blocks: HashMap<u64, Rc<Vec<ScreenRow>>>,
+    /// 블록의 판 → 그 블록의 줄과, 그 블록이 세션 목록을 읽었으면 그때 세션 목록의 판 (`key.block`이 같은 동안만 쓴다. 세션 목록을 읽은 블록은
+    /// 세션 목록의 판도 같을 때만)
+    blocks: HashMap<u64, (Rc<Vec<ScreenRow>>, Option<u64>)>,
+    /// 세션 목록을 읽은 블록이 있다 (조율 도구 블록의 세션 줄 …): 세션 목록이 바뀌면 줄을 다시 모은다 (그 블록만 다시 만든다)
+    sessions_used: bool,
     /// 그림 상자로 다시 감은 것: (상자들, 담아 둔 줄의 판) → 다시 감은 줄 (porchr-ui#19: 상자가 있으면 그릴 때마다 줄 전체를 다시 감았다)
     flowed: Option<Flowed>,
     /// 담아 둔 줄의 판 (줄을 다시 만들 때마다 새 판)
@@ -2065,6 +2068,8 @@ struct RowsKey {
     block: BlockKey,
     /// 블록들의 판 (`TrackedVec`: 블록을 고칠 수 있게 꺼내거나 넣고 빼면 바뀐다)
     items: u64,
+    /// 세션 목록의 판: 세션 목록을 읽은 블록이 있을 때만 (없으면 0: 다른 세션의 상태가 바뀌어도 줄을 다시 모으지 않는다)
+    sessions: u64,
     /// 받은 마지막 이벤트
     last_seq: u64,
     /// 도구 블록 숨기기
@@ -2080,8 +2085,6 @@ struct BlockKey {
     theme: u64,
     icons: u64,
     decor: (usize, u64),
-    /// 세션 목록의 판 (조율 도구 블록의 세션 줄: 이름·상태, 이 세션의 에이전트)
-    sessions: u64,
     cwd: String,
     cancel: Option<String>,
     /// 에이전트 CLI가 알린 모델 (spec 줄의 모델 표시 이름)
@@ -2098,13 +2101,13 @@ fn rows_key(s: &UiState, w: usize, cover: Vec<crate::model::Cover>) -> RowsKey {
             theme: crate::theme::generation(),
             icons: crate::icons::generation(),
             decor: (Rc::as_ptr(&s.decor) as usize, s.decor.generation()),
-            sessions: s.sessions.list.generation(),
             cwd: s.cwd.clone(),
             cancel: s.key_names.get(&crate::keymap::Action::Cancel).cloned(),
             models: s.transcript.models.clone(),
             day: crate::decor::day(crate::decor::now_ms()),
         },
         items: s.transcript.items.generation(),
+        sessions: if s.rows_cache.sessions_used { s.sessions.list.generation() } else { 0 },
         last_seq: s.transcript.last_seq,
         cover,
     }
@@ -2126,8 +2129,12 @@ fn transcript_rows(s: &mut UiState, w: usize, prev_h: usize) -> (Rc<Vec<Transcri
             _ => HashMap::new(),
         };
         s.rows_cache.anim.clear();
+        s.rows_cache.sessions_used = false;
         let (rows, owners, ranges, blocks) = build_rows(s, w, &key.cover, blocks);
         let anim = std::mem::take(&mut s.rows_cache.anim);
+        let sessions_used = s.rows_cache.sessions_used;
+        let mut key = key;
+        key.sessions = if sessions_used { s.sessions.list.generation() } else { 0 };
         s.rows_cache = RowsCache {
             key: Some(key),
             rows: Rc::new(rows),
@@ -2138,6 +2145,7 @@ fn transcript_rows(s: &mut UiState, w: usize, prev_h: usize) -> (Rc<Vec<Transcri
             flowed: None,
             built: crate::tracked::fresh(),
             anim,
+            sessions_used,
         };
     }
     let out = rows_and_body(s, w);
@@ -2251,12 +2259,14 @@ fn fill_body(s: &mut UiState, rows: &[TranscriptRow], owners: &[usize], pads: &[
     s.body.rebuild(b, follow);
 }
 
-/// 만든 줄: (줄, 줄마다의 블록, 블록마다의 줄 범위, 블록의 판 → 그 블록의 줄)
-type BuiltRows = (Vec<TranscriptRow>, Vec<usize>, Vec<(usize, usize)>, HashMap<u64, Rc<Vec<ScreenRow>>>);
+/// 만든 줄: (줄, 줄마다의 블록, 블록마다의 줄 범위, 블록의 판 → 그 블록의 줄과 읽은 세션 목록의 판)
+type BuiltRows = (Vec<TranscriptRow>, Vec<usize>, Vec<(usize, usize)>, HashMap<u64, (Rc<Vec<ScreenRow>>, Option<u64>)>);
 
-/// 블록마다 줄을 만든다. `blocks`(블록의 판 → 줄)에 있는 블록은 그 줄을 다시 쓴다 (블록 밖의 것이 그대로일 때만 준다)
-fn build_rows(s: &mut UiState, w: usize, cover: &[crate::model::Cover], mut blocks: HashMap<u64, Rc<Vec<ScreenRow>>>) -> BuiltRows {
-    let mut kept: HashMap<u64, Rc<Vec<ScreenRow>>> = HashMap::with_capacity(s.transcript.items.len());
+/// 블록마다 줄을 만든다. `blocks`(블록의 판 → 줄)에 있는 블록은 그 줄을 다시 쓴다 (블록 밖의 것이 그대로일 때만 준다. 세션 목록을 읽은 블록은
+/// 세션 목록의 판도 같을 때만). 세션 목록을 읽은 블록이 있으면 `rows_cache.sessions_used`
+fn build_rows(s: &mut UiState, w: usize, cover: &[crate::model::Cover], mut blocks: HashMap<u64, (Rc<Vec<ScreenRow>>, Option<u64>)>) -> BuiltRows {
+    let mut kept: HashMap<u64, (Rc<Vec<ScreenRow>>, Option<u64>)> = HashMap::with_capacity(s.transcript.items.len());
+    let sessions_gen = s.sessions.list.generation();
     let mut out: Vec<TranscriptRow> = Vec::new();
     // 줄마다 본문 버퍼의 블록 (블록 사이 빈 줄은 앞 블록에 든다)
     let mut owners: Vec<usize> = Vec::new();
@@ -2300,31 +2310,41 @@ fn build_rows(s: &mut UiState, w: usize, cover: &[crate::model::Cover], mut bloc
             _ if matches!(cover[i], crate::model::Cover::Head(_)) => {
                 let crate::model::Cover::Head(n) = cover[i] else { unreachable!() };
                 HOOK_ANIM.with(|f| f.set(false));
+                SESSIONS_READ.with(|f| f.set(false));
                 let row = hidden_tools_row(n, w, &cx);
                 // 접힌 줄 글 고리의 도는 글도 (이 줄은 늘 다시 만든다)
                 if HOOK_ANIM.with(|f| f.replace(false)) {
                     s.rows_cache.anim.push(i);
                 }
+                if SESSIONS_READ.with(|f| f.replace(false)) {
+                    s.rows_cache.sessions_used = true;
+                }
                 Rc::new(vec![row])
             }
             _ => {
                 HOOK_ANIM.with(|f| f.set(false));
-                let rows = blocks.remove(&gen).unwrap_or_else(|| {
-                    Rc::new(match item {
-                        Item::Agent { text, .. } => md(text),
-                        Item::Message(m) => {
-                            let mut v = message_head(m, w, &cx);
-                            v.extend(md(&m.text));
-                            v
-                        }
-                        _ => item_lines(item, w, &cx),
-                    })
-                });
+                let (rows, used) = match blocks.remove(&gen) {
+                    Some((rows, used)) if used.is_none_or(|g| g == sessions_gen) => (rows, used),
+                    _ => {
+                        SESSIONS_READ.with(|f| f.set(false));
+                        let rows = Rc::new(match item {
+                            Item::Agent { text, .. } => md(text),
+                            Item::Message(m) => {
+                                let mut v = message_head(m, w, &cx);
+                                v.extend(md(&m.text));
+                                v
+                            }
+                            _ => item_lines(item, w, &cx),
+                        });
+                        (rows, SESSIONS_READ.with(|f| f.replace(false)).then_some(sessions_gen))
+                    }
+                };
+                s.rows_cache.sessions_used |= used.is_some();
                 // 고리의 도는 글(`anim`)을 그린 블록은 담아 두지 않고 다음 그리기에 다시 만든다 (그때의 칸으로)
                 if HOOK_ANIM.with(|f| f.replace(false)) {
                     s.rows_cache.anim.push(i);
                 } else {
-                    kept.insert(gen, rows.clone());
+                    kept.insert(gen, (rows.clone(), used));
                 }
                 rows
             }
@@ -3999,6 +4019,8 @@ fn cap_head(head: Vec<Span<'static>>, width: usize) -> Vec<Span<'static>> {
 thread_local! {
     /// 꾸미기 고리 조각의 `anim`(시각마다 다른 칸)을 그렸다: 그 블록의 줄은 담아 두지 않는다 (`build_rows`)
     static HOOK_ANIM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 블록을 그리며 세션 목록을 읽었다 (`Cx::session`·`Cx::agent`): 그 블록의 줄은 세션 목록의 판에 묶는다 (`build_rows`)
+    static SESSIONS_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn hook_spans(chunks: &[crate::panel::Chunk]) -> Vec<Span<'static>> {
@@ -4524,6 +4546,7 @@ impl<'a> Cx<'a> {
 
     /// 이 세션의 에이전트 (목록에 없으면 0.1.0의 하나뿐인 에이전트 `claude`)
     pub fn agent(&self) -> &str {
+        SESSIONS_READ.with(|f| f.set(true));
         self.session_agent.unwrap_or("claude")
     }
 
@@ -4535,6 +4558,7 @@ impl<'a> Cx<'a> {
 
     /// id나 겹치지 않는 앞부분 (에이전트는 `session_send`·`session_wait`에 앞 4글자 이상만 줄 수 있다)
     pub fn session(&self, id: &str) -> Option<&'a porchr_proto::SessionInfo> {
+        SESSIONS_READ.with(|f| f.set(true));
         if let Some(i) = self.sessions.iter().find(|i| i.session_id == id) {
             return Some(i);
         }
@@ -4689,7 +4713,7 @@ pub(crate) mod tests {
 
     /// 대화 창 줄 캐시의 블록마다 줄 (블록의 판 → 줄의 자리)
     fn cached_blocks(s: &UiState) -> HashMap<u64, *const Vec<ScreenRow>> {
-        s.rows_cache.blocks.iter().map(|(g, r)| (*g, Rc::as_ptr(r))).collect()
+        s.rows_cache.blocks.iter().map(|(g, (r, _))| (*g, Rc::as_ptr(r))).collect()
     }
 
     /// 글 조각 하나에는 그 블록만 다시 만든다: 다른 블록의 줄은 담아 둔 그대로 (porchr-ui#29: 블록 목록이 바뀌면 모든 블록을 다시 만들었다).
@@ -4719,6 +4743,41 @@ pub(crate) mod tests {
         screen(&mut s, 100, 30);
         let again = cached_blocks(&s);
         assert!(after.iter().all(|(g, p)| again.get(g) != Some(p)), "블록 밖의 것이 바뀌면 다시 만든다");
+    }
+
+    /// 세션 목록이 바뀌면(다른 세션이 도는 중 ↔ 쉼) 세션 줄을 그리는 블록(조율 도구 블록)만 다시 만든다. 그런 블록이 없으면 본문 버퍼도
+    /// 그대로 (porchr-ui#40: 세션 목록의 판이 모든 블록의 열쇠에 있어 보이는 window마다 대화 전체를 다시 만들었다)
+    #[test]
+    fn a_session_list_change_rebuilds_only_blocks_that_show_sessions() {
+        use porchr_proto::{SessionState, ToolCallStatus};
+        let info = |state| crate::sessions::tests::info("peer-0001", state, 1, 1);
+        let mut s = crate::long_session::long_state(1);
+        s.sessions.set_all(vec![info(SessionState::Running)]);
+        screen(&mut s, 100, 30);
+        let built = s.body.built();
+        s.sessions.set_all(vec![info(SessionState::Idle)]);
+        screen(&mut s, 100, 30);
+        assert_eq!(s.body.built(), built, "세션 줄을 그리는 블록이 없다: 다시 만들지 않는다");
+        // 조율 도구 블록 (session_wait: 기다리는 세션의 이름·상태)
+        let mut t = crate::model::ToolItem::new("w1".into(), "기다리기".into());
+        t.name = Some("mcp__porchr__session_wait".into());
+        t.status = ToolCallStatus::Completed;
+        t.raw_input = Some(serde_json::json!({ "session_ids": ["peer-0001"] }));
+        t.output = Some("다 끝났다".into());
+        s.transcript.items.push(Item::Tool(t));
+        screen(&mut s, 100, 30);
+        let before = cached_blocks(&s);
+        s.sessions.set_all(vec![info(SessionState::Running)]);
+        let scr = screen(&mut s, 100, 30);
+        assert!(scr.contains("도는 중"), "{scr}");
+        let after = cached_blocks(&s);
+        let rebuilt: Vec<usize> = (0..s.transcript.items.len())
+            .filter(|&i| {
+                let g = s.transcript.items.generation_of(i).unwrap();
+                before.get(&g) != after.get(&g)
+            })
+            .collect();
+        assert_eq!(rebuilt, vec![s.transcript.items.len() - 1], "세션 줄을 그리는 블록만");
     }
 
     /// stop_at_first_permission: 첫 권한 요청 뒤 awaiting_permission 상태가 된 곳에서 멈춘다

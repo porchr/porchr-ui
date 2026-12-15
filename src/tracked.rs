@@ -169,6 +169,22 @@ impl<T> TrackedVec<T> {
         self.get_mut(i)
     }
 
+    /// `pick`(차례, 값)이 고른 값만 `f`로 고친다: 고른 값만 새 판 (다른 값의 판은 그대로). 고른 수
+    pub fn update_where(&mut self, mut pick: impl FnMut(usize, &T) -> bool, mut f: impl FnMut(&mut T)) -> usize {
+        let mut n = 0;
+        for (i, v) in self.values.iter_mut().enumerate() {
+            if pick(i, v) {
+                f(v);
+                self.gens[i] = next();
+                n += 1;
+            }
+        }
+        if n > 0 {
+            self.gen = next();
+        }
+        n
+    }
+
     /// 모든 값을 고칠 수 있게 (모두 새 판)
     pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
         self.gen = next();

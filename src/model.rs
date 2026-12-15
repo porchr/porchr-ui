@@ -1246,11 +1246,14 @@ impl Transcript {
             // 사용량 한도 자동 이어 가기: 코어의 기다리기는 세션마다 하나라서, 새 줄이 오면 앞 기다리기 줄은 끝난 것
             // (새 기다리기도: 에이전트가 스스로 연 턴이 또 한도로 끝나면 코어는 앞 기다리기를 새것으로 바꾼다)
             EventBody::AutoContinue(a) => {
-                for it in self.items.iter_mut() {
-                    if let Item::AutoContinue { live, .. } = it {
-                        *live = false;
-                    }
-                }
+                self.items.update_where(
+                    |_, it| matches!(it, Item::AutoContinue { live: true, .. }),
+                    |it| {
+                        if let Item::AutoContinue { live, .. } = it {
+                            *live = false;
+                        }
+                    },
+                );
                 if a.state == porchr_proto::AutoContinueState::Continued {
                     self.suggestion = None;
                 }
@@ -1259,17 +1262,17 @@ impl Transcript {
             EventBody::SessionCleared(c) => {
                 // 앞 세션: 턴 끝에 보내려던 spec은 프로세스를 따라 새 세션으로 간다. 열린 턴 끝 줄을 닫는다
                 if let Some(to) = &c.cleared_to {
-                    for i in self.items.iter_mut() {
-                        if let Item::Spec(x) = i {
-                            if x.req.phase == porchr_proto::SpecPhase::Requested
-                                && x.outcome.is_none()
-                                && x.moved_to.is_none()
-                                && x.req.delivery == Some(porchr_proto::SpecDelivery::TurnEnd)
-                            {
+                    let open = |x: &SpecItem| {
+                        x.req.phase == porchr_proto::SpecPhase::Requested && x.outcome.is_none() && x.moved_to.is_none() && x.req.delivery == Some(porchr_proto::SpecDelivery::TurnEnd)
+                    };
+                    self.items.update_where(
+                        |_, i| matches!(i, Item::Spec(x) if open(x)),
+                        |i| {
+                            if let Item::Spec(x) = i {
                                 x.moved_to = Some(to.clone());
                             }
-                        }
-                    }
+                        },
+                    );
                 }
                 self.items.push(Item::Cleared { from: c.cleared_from.clone(), to: c.cleared_to.clone(), trigger: c.trigger.clone() })
             }
@@ -1290,26 +1293,28 @@ impl Transcript {
                 let relaunch = c.phase == SpecPhase::Requested && c.delivery == Some(SpecDelivery::NextLaunch) && c.by.as_deref() == Some("core");
                 let mut attached = false;
                 if relaunch {
-                    for i in self.items.iter_mut() {
-                        if let Item::Spec(x) = i {
-                            if open(x) && turn_end(x) {
+                    let n = self.items.update_where(
+                        |_, i| matches!(i, Item::Spec(x) if open(x) && turn_end(x)),
+                        |i| {
+                            if let Item::Spec(x) = i {
                                 x.outcome = Some(c.clone());
-                                attached = true;
                             }
-                        }
-                    }
+                        },
+                    );
+                    attached = n > 0;
                 } else if c.phase != SpecPhase::Requested {
                     let fields = me(&c.spec) || c.failed.iter().any(|f| f == "model" || f == "effort");
                     let fits = |x: &SpecItem| open(x) && if fields { me(&x.req.spec) } else { x.req.spec.permission_mode.is_some() && !me(&x.req.spec) };
                     if let Some(at) = self.items.iter().rposition(|i| matches!(i, Item::Spec(x) if fits(x))) {
                         let spread = fields && matches!(&self.items[at], Item::Spec(x) if turn_end(x));
-                        for (k, i) in self.items.iter_mut().enumerate() {
-                            if let Item::Spec(x) = i {
-                                if k == at || (spread && open(x) && turn_end(x)) {
+                        self.items.update_where(
+                            |k, i| matches!(i, Item::Spec(x) if k == at || (spread && open(x) && turn_end(x))),
+                            |i| {
+                                if let Item::Spec(x) = i {
                                     x.outcome = Some(c.clone());
                                 }
-                            }
-                        }
+                            },
+                        );
                         attached = true;
                     }
                 }
@@ -1782,6 +1787,54 @@ pub mod tests {
             text: (state == porchr_proto::AutoContinueState::Continued).then(|| "Your claude.ai usage limit has reset. …".into()),
             reason,
         })
+    }
+
+    /// 앞 블록을 고치는 이벤트(자동 이어 가기, `/clear`, spec 결과)는 고친 블록만 새 판으로 (porchr-ui#40: 모든 블록을 고칠 수 있게 꺼내 모든
+    /// 블록이 새 판이 되어 대화 창이 모든 블록의 줄을 다시 만들었다)
+    #[test]
+    fn events_renew_only_the_blocks_they_change() {
+        use porchr_proto::{AgentSpecChanged, AutoContinueState as S, SessionCleared, SpecDelivery, SpecPhase, SpecValues};
+        let gens = |t: &Transcript| (0..t.items.len()).map(|i| t.items.generation_of(i).unwrap()).collect::<Vec<_>>();
+        let renewed = |before: &[u64], t: &Transcript| -> Vec<usize> { (0..before.len()).filter(|&i| t.items.generation_of(i) != Some(before[i])).collect() };
+        // 자동 이어 가기: 앞 기다리기 줄만
+        let mut t = Transcript::default();
+        feed(&mut t, vec![EventBody::UserMessageChunk(ContentChunk::text("일", None)), agent("답", Some("a")), EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", true)), auto(S::Waiting, Some(1), None)]);
+        let before = gens(&t);
+        feed(&mut t, vec![auto(S::Continued, Some(1), None)]);
+        assert_eq!(renewed(&before, &t), vec![3]);
+        // spec: 턴 끝에 보낼 요청 하나 뒤 글 하나
+        let req = AgentSpecChanged {
+            phase: SpecPhase::Requested,
+            spec: SpecValues { model: Some("sonnet".into()), effort: None, permission_mode: None },
+            previous: None,
+            by: Some("porchr-ui".into()),
+            delivery: Some(SpecDelivery::TurnEnd),
+            reported: None,
+            model_differs: false,
+            effort_differs: false,
+            failed: vec![],
+            error: None,
+        };
+        let with_req = || {
+            let mut t = Transcript::default();
+            feed(&mut t, vec![agent("앞 글", Some("a")), EventBody::AgentSpec(req.clone()), EventBody::UserMessageChunk(ContentChunk::text("뒤 글", None))]);
+            t
+        };
+        // 결과: 그 줄만
+        let mut t = with_req();
+        let before = gens(&t);
+        feed(&mut t, vec![EventBody::AgentSpec(AgentSpecChanged { phase: SpecPhase::Applied, by: None, delivery: None, ..req.clone() })]);
+        assert_eq!(renewed(&before, &t), vec![1]);
+        // 코어가 다음에 띄울 때로 돌림: 열린 턴 끝 줄만
+        let mut t = with_req();
+        let before = gens(&t);
+        feed(&mut t, vec![EventBody::AgentSpec(AgentSpecChanged { delivery: Some(SpecDelivery::NextLaunch), by: Some("core".into()), ..req.clone() })]);
+        assert_eq!(renewed(&before, &t), vec![1]);
+        // /clear: 열린 턴 끝 줄만
+        let mut t = with_req();
+        let before = gens(&t);
+        feed(&mut t, vec![EventBody::SessionCleared(SessionCleared { cleared_to: Some("new-0001".into()), ..Default::default() })]);
+        assert_eq!(renewed(&before, &t), vec![1]);
     }
 
     /// 기다리기 줄은 이어 갔다·그만둠이 오면 끝난 것(live=false), 이어 간 줄은 그 턴의 처음 (사용자 글은 없다)

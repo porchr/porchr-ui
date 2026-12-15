@@ -2378,11 +2378,15 @@ impl UiState {
 
     /// 자리 줄(이어진 숨긴 블록 n개)을 편다: 그 블록들은 숨기기를 끌 때까지 보인다 (porchr#9)
     fn reveal_run(&mut self, head: usize, n: usize) {
-        for it in self.transcript.items.iter_mut().skip(head).take(n) {
-            if let Item::Tool(t) = it {
-                t.revealed = true;
-            }
-        }
+        // 그 블록들만 새 판으로 (대화 창이 다른 블록의 줄은 다시 쓴다)
+        self.transcript.items.update_where(
+            |i, it| (head..head + n).contains(&i) && matches!(it, Item::Tool(_)),
+            |it| {
+                if let Item::Tool(t) = it {
+                    t.revealed = true;
+                }
+            },
+        );
         crate::view::rebuild_body(self);
         if self.transcript_cursor() && !self.body.is_empty() {
             self.body.goto_item(head);
