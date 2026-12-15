@@ -314,6 +314,7 @@ async fn main() -> Result<()> {
     app.state.link_term = linkopen::detect(|k| std::env::var(k).ok(), cfg!(target_os = "macos"));
     let mut gfx = graphics::Gfx::new(gfx_mode, graphics::seed());
     gfx.under_text = gfx_support.under_text;
+    gfx.keep = detected.keep;
     if gfx_mode == graphics::Mode::Tmux {
         gfx.can_send = Some(graphics::tmux_pane_sendable);
         gfx.discard_probe = Some(graphics::tmux_discarded);
@@ -416,6 +417,17 @@ fn note_cell_size() {
             columns_rows: ratatui::layout::Size::new(ws.columns, ws.rows),
             pixels: ratatui::layout::Size::new(ws.width, ws.height),
         }));
+    }
+}
+
+/// tmux 안 그림: 포커스가 들어왔다·크기가 바뀌었다 → 붙은 클라이언트가 바뀌었으면 그림 자료를 다시 보낸다 (graphics.rs `note_focus_in`)
+fn note_tmux_clients(app: &App) {
+    let tmux = app.state.gfx.lock().is_ok_and(|g| g.mode == graphics::Mode::Tmux);
+    if tmux {
+        let clients = graphics::tmux_clients();
+        if let Ok(mut g) = app.state.gfx.lock() {
+            g.note_focus_in(clients);
+        }
     }
 }
 
@@ -814,16 +826,14 @@ async fn run(
                         let effects = app.paste(&text, None);
                         settle!(effects);
                     }
-                    // 크기가 바뀌면 칸의 픽셀 크기도 (그림 맞추기)
-                    TermEvent::Resize(..) => note_cell_size(),
+                    // 크기가 바뀌면 칸의 픽셀 크기도 (그림 맞추기). tmux 안이면 다른 터미널에서 다시 붙었을 수 있다: 그림 자료를 다시 보낼지
+                    // 붙은 클라이언트로 본다 (가상 놓기로 자료를 붙들어 두면 크기 바뀜에는 놓기만 다시 한다)
+                    TermEvent::Resize(..) => {
+                        note_cell_size();
+                        note_tmux_clients(app);
+                    }
                     TermEvent::FocusGained => {
-                        let tmux = app.state.gfx.lock().is_ok_and(|g| g.mode == graphics::Mode::Tmux);
-                        if tmux {
-                            let clients = graphics::tmux_clients();
-                            if let Ok(mut g) = app.state.gfx.lock() {
-                                g.note_focus_in(clients);
-                            }
-                        }
+                        note_tmux_clients(app);
                         let on = app.paste_events.focus(true, std::time::Instant::now());
                         term_write(&on);
                     }

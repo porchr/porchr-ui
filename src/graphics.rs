@@ -25,8 +25,10 @@
 //!   고른다 (view.rs: 떠 있는 창이 덮으면 옮기고 다시 놓는다). 상대 놓기를 아는 바깥 터미널만 (Ghostty 1.4.0, kitty 0.31.0 이상)
 //! - **번호:** 그림 번호의 맨 위 바이트는 프로세스마다 다르다 (tmux 안 여러 패인의 porchr-ui가 바깥 터미널 하나의 그림 번호를 같이
 //!   쓴다). 자리 글자는 아래 바이트를 256색 글자색으로, 맨 위 바이트를 셋째 결합 문자로 싣는다 (tmux가 24비트 색을 줄여도 번호가 남게)
-//! - **화면 지우기:** Ghostty 1.4.0은 `ESC [2J`에 보이는 놓기와, 놓기가 없어진 그림 자료를 지운다. ratatui가 크기 바뀜에 화면을
-//!   지우면(`clear`) 바로 놓은 그림은 다시 보내고 다시 놓는다
+//! - **화면 지우기:** Ghostty 1.4.0은 `ESC [2J`에 보이는 놓기와, 놓기가 없어진 그림 자료를 지운다 (kitty도 놓기가 없는 자료를 지운다).
+//!   둘 다 가상 놓기(`U=1`)는 남긴다. 그래서 그 둘이면(`Gfx::keep`) 자리 글자가 가리키지 않는 자료에도 가상 놓기를 하나 붙여 두고, ratatui가
+//!   크기 바뀜에 화면을 지우면(`clear`) 놓기만 다시 한다. 다른 터미널은 자료를 다시 보내고 다시 놓는다. tmux 안에서는 크기 바뀜·포커스 때
+//!   붙은 클라이언트가 바뀌었으면(다른 터미널에서 다시 붙기) 모두 다시 보낸다
 //! - 명령마다 `q=2` (터미널이 답하지 않게: 답은 키 입력으로 들어온다)
 
 use ratatui::backend::{Backend, ClearType, WindowSize};
@@ -415,6 +417,14 @@ pub fn relative_cmd(id: u32, pid: u32, parent: u32, h: i32, v: i32, p: &Place) -
     apc(&format!("a=p,i={id},p={pid},P={parent},Q=1,H={h},V={v},c={},r={},x={},y={},w={},h={},z={},C=1,q=2", p.cols, p.rows, p.src.x, p.src.y, p.src.w, p.src.h, p.z), "")
 }
 
+/// 자료를 붙드는 가상 놓기의 번호: 보이는 놓기 번호는 아래 바이트가 1~255라(`rect_slots`) 겹치지 않는다
+pub const KEEP_PID: u32 = 0xFFFF_FF00;
+
+/// 자료를 붙드는 가상 놓기 (`Gfx::keep`): 자리 글자가 가리키지 않으니 그려지지 않는다
+pub fn keeper_cmd(id: u32) -> String {
+    apc(&format!("a=p,U=1,i={id},p={KEEP_PID},c=1,r=1,C=1,q=2"), "")
+}
+
 pub fn delete_place_cmd(id: u32, pid: u32) -> String {
     apc(&format!("a=d,d=i,i={id},p={pid},q=2"), "")
 }
@@ -496,8 +506,15 @@ pub struct Gfx {
     doomed: Vec<u32>,
     /// 다음에 백엔드가 쓸 명령
     pending: String,
-    /// 화면을 지웠다·다시 붙었다 (다음 프레임에 다시 보내고 놓는다)
+    /// 다시 붙었다·버려졌다·(가상 놓기 없이) 화면을 지웠다: 다음 프레임에 자료부터 모두 다시 보내고 놓는다
     cleared: bool,
+    /// 화면을 지웠는데 자료는 가상 놓기로 남았다 (`keep`): 다음 프레임에 놓기만 다시 한다
+    relayout: bool,
+    /// 바깥 터미널이 가상 놓기를 알고 화면 지우기에 남긴다 (`Detected::keep`): 자리 글자가 가리키지 않는 그림 자료(바로 놓기, tmux 안
+    /// 글 아래 그림)에 가상 놓기를 하나씩 붙여 둔다. Ghostty 1.4.0은 화면 지우기(ED2)에 보이는 놓기와 놓기가 없어진 자료를 지우고,
+    /// kitty도 놓기가 없는 자료를 지운다. 둘 다 가상 놓기는 남긴다 (`graphics_storage.zig` `clearScreen`, kitty `graphics.c`
+    /// `clear_filter_func`). 그래서 크기를 바꿀 때마다 그림 자료를 다시 보내지 않는다
+    pub keep: bool,
     /// `Tmux`: 지금 그림 명령을 보낼 수 있나 (이 패인이 보이나). 없으면 늘 보낸다 (시험)
     pub can_send: Option<fn() -> bool>,
     /// 마지막으로 "못 보낸다"고 본 때 (그 뒤 1초는 묻지 않는다. "보낸다"는 담아 두지 않는다: 창을 바꾼 바로 뒤의 명령이 버려진다)
@@ -568,6 +585,8 @@ impl Gfx {
             doomed: vec![],
             pending: String::new(),
             cleared: false,
+            relayout: false,
+            keep: false,
             can_send: None,
             probed: None,
             clients: None,
@@ -634,12 +653,17 @@ impl Gfx {
         self.anchor_at
     }
 
-    /// 화면을 지웠다 (백엔드 `clear`)
+    /// 화면을 지웠다 (백엔드 `clear`: 크기가 바뀌었다). 자료에 가상 놓기를 붙여 두었으면(`keep`) 놓기만 다시 한다. tmux 안에서 크기
+    /// 바뀜이 다른 터미널에서 다시 붙은 것이면 `note_focus_in`(크기 바뀜·포커스 때 붙은 클라이언트를 본다)이 모두 다시 보내게 한다
     pub fn note_cleared(&mut self) {
-        self.cleared = true;
+        if self.keep {
+            self.relayout = true;
+        } else {
+            self.cleared = true;
+        }
     }
 
-    /// 포커스가 들어왔다: `Tmux`면 다른 터미널에서 다시 붙었을 수 있다 (같은 크기면 크기 바뀜이 없다). 붙은 클라이언트(`clients`)가
+    /// 포커스가 들어왔다·크기가 바뀌었다: `Tmux`면 다른 터미널에서 다시 붙었을 수 있다 (같은 크기면 크기 바뀜이 없다). 붙은 클라이언트(`clients`)가
     /// 바뀌었을 때만 다시 보낸다 (`focus-events on`이면 패인·창을 바꿀 때마다 온다). 클라이언트를 모르면 다시 보낸다
     pub fn note_focus_in(&mut self, clients: Option<String>) {
         if self.mode != Mode::Tmux {
@@ -668,11 +692,15 @@ impl Gfx {
         }
     }
 
-    /// 그림 자료를 보낸다 (끊긴 조각 받기를 먼저 닫는다)
-    fn send_image(&mut self, id: u32, frames: &[Frame]) {
+    /// 그림 자료를 보낸다 (끊긴 조각 받기를 먼저 닫는다). `keeper`면 자료를 붙들 가상 놓기도 (`keep`일 때만: 자리 글자가 가리키는
+    /// 그림은 제 가상 놓기가 있으니 붙이지 않는다. 가상 놓기가 둘이면 놓기 번호 없는 자리 글자가 어느 것을 쓸지 모른다)
+    fn send_image(&mut self, id: u32, frames: &[Frame], keeper: bool) {
         self.push(END_LOAD);
         for c in transmit(id, frames) {
             self.push(&c);
+        }
+        if keeper && self.keep {
+            self.push(&keeper_cmd(id));
         }
         self.on_term.insert(id);
     }
@@ -683,6 +711,7 @@ impl Gfx {
         self.check_discarded(std::time::Instant::now());
         if self.cleared {
             self.cleared = false;
+            self.relayout = false;
             match self.mode {
                 // 터미널이 놓기와 놓기 없는 자료를 지웠다 (그래도 옛 놓기를 지운다: ED2에 놓기를 남기는 터미널이면 유령이 된다)
                 Mode::Kitty => {
@@ -702,6 +731,15 @@ impl Gfx {
             for u in self.uploads.values_mut() {
                 u.sent = false;
             }
+        } else if std::mem::take(&mut self.relayout) {
+            // 자료와 가상 놓기(tmux 안 자리 글자 그림·닻)는 남았다: 놓기만 다시 (화면 지우기가 지웠을 수 있다. 같은 번호로 놓으면 바꾼다)
+            if self.mode == Mode::Kitty {
+                let old: Vec<(u32, u32)> = self.shown.drain().map(|(k, _)| k).collect();
+                for (id, pid) in old {
+                    self.push(&delete_place_cmd(id, pid));
+                }
+            }
+            self.shown.clear();
         }
         match self.mode {
             Mode::None => {}
@@ -724,7 +762,7 @@ impl Gfx {
                 }
             };
             if !self.uploads[&key].sent {
-                self.send_image(id, &w.pic.frames);
+                self.send_image(id, &w.pic.frames, true);
                 if let Some(u) = self.uploads.get_mut(&key) {
                     u.sent = true;
                 }
@@ -906,7 +944,7 @@ impl Gfx {
                 Shape::Whole => w.pic.frames.clone(),
                 shape => reshape(&w.pic, shape, w.cols, w.rows, cell()),
             };
-            self.send_image(up.id, &frames);
+            self.send_image(up.id, &frames, w.z < 0);
             if w.z >= 0 {
                 self.push(&virtual_cmd(up.id, w.cols, w.rows));
             }
@@ -1523,6 +1561,67 @@ mod tests {
         assert!(out.contains("a=t,f=100") && out.contains("a=p,i="), "{out:?}");
         assert!(out.starts_with(&delete_place_cmd(1 << 24 | 1, 257)), "옛 놓기도 지운다 (ED2에 놓기를 남기는 터미널): {out:?}");
         assert!(!out.contains("d=I"), "자료는 다시 보낸 것으로 바꾼다");
+    }
+
+    /// Kitty + 가상 놓기를 아는 터미널(`keep`): 자료마다 가상 놓기를 붙이고, 화면을 지워도(크기 바뀜) 자료는 다시 보내지 않고 놓기만
+    #[test]
+    fn kitty_keeps_data_over_clear() {
+        let mut g = Gfx::new(Mode::Kitty, 0);
+        g.keep = true;
+        let p = pic(7, 1);
+        let live: HashSet<u64> = [7].into();
+        g.frame(&[want(1, &p, grid(2, 1, 4, 2))], &live, None);
+        let out = g.take_pending();
+        let id = 1 << 24 | 1;
+        assert!(out.contains("a=t,f=100") && out.contains(&keeper_cmd(id)) && out.contains("a=p,i="), "{out:?}");
+        g.note_cleared();
+        g.frame(&[want(1, &p, grid(2, 1, 5, 2))], &live, None);
+        let out = g.take_pending();
+        assert!(!out.contains("a=t") && !out.contains("U=1"), "자료·가상 놓기는 남았다: {out:?}");
+        assert!(out.contains(&format!("a=p,i={id},p=257,c=5,r=2")), "놓기만 다시 (새 크기로): {out:?}");
+        // 같은 크기로 다시 지워도 놓기는 다시 한다 (화면 지우기가 보이는 놓기를 지웠다)
+        g.note_cleared();
+        g.frame(&[want(1, &p, grid(2, 1, 5, 2))], &live, None);
+        assert!(g.take_pending().contains("a=p,i="));
+        // 다른 그림이 와도 자료를 보내고 가상 놓기를 붙인다. 플러그인이 놓은 그림을 버리면 자료째 (가상 놓기도) 지운다
+        g.frame(&[], &HashSet::new(), None);
+        assert!(g.take_pending().contains(&delete_image_cmd(id)));
+    }
+
+    /// Tmux + `keep`: 글 아래 그림 자료에 가상 놓기, 크기 바뀜엔 상대 놓기만 다시. 붙은 클라이언트가 바뀌면 모두 다시. 자리 글자 그림에는 붙이지 않는다
+    #[test]
+    fn tmux_keeps_under_text_data_over_resize() {
+        let mut g = Gfx::new(Mode::Tmux, 0);
+        g.keep = true;
+        g.set_clients(Some("100".into()));
+        let p = pic(3, 1);
+        let mut w = want(1, &p, grid(2, 1, 4, 2));
+        w.z = -1;
+        w.id = g.tmux_under_id(3);
+        g.frame(&[w.clone()], &HashSet::new(), Some((9, 5)));
+        let out = g.take_pending();
+        assert!(out.contains("a=T,U=1") && out.contains(&wrap_tmux(&keeper_cmd(w.id))) && out.contains(",P="), "{out:?}");
+        g.note_cleared();
+        g.note_focus_in(Some("100".into()));
+        g.tmux_under_id(3);
+        let mut moved = w.clone();
+        moved.visible = grid(2, 1, 6, 3);
+        g.frame(&[moved.clone()], &HashSet::new(), Some((9, 5)));
+        let out = g.take_pending();
+        assert!(!out.contains("a=t") && !out.contains("a=T") && !out.contains("U=1"), "자료·닻은 남았다: {out:?}");
+        assert!(out.contains("P=") && out.contains("c=6,r=3"), "상대 놓기만 다시: {out:?}");
+        g.note_cleared();
+        g.note_focus_in(Some("200".into()));
+        g.tmux_under_id(3);
+        g.frame(&[moved], &HashSet::new(), Some((9, 5)));
+        let out = g.take_pending();
+        assert!(out.contains("a=T,U=1") && out.contains("a=t,f=100") && out.contains(&wrap_tmux(&keeper_cmd(w.id))), "다른 터미널: 모두 다시: {out:?}");
+        // 자리 글자 그림: 제 가상 놓기만
+        let mut above = want(2, &pic(4, 1), vec![]);
+        above.id = g.tmux_id(4, 4, 2, Shape::Whole);
+        g.frame(&[above.clone()], &HashSet::new(), None);
+        let out = g.take_pending();
+        assert!(out.contains(&wrap_tmux(&virtual_cmd(above.id, 4, 2))) && !out.contains(&format!("p={KEEP_PID}")), "{out:?}");
     }
 
     /// Tmux: 명령은 passthrough로, 자료를 보내고 자리 글자 놓기(U=1). 그리지 않은 프레임에 자료를 지운다
