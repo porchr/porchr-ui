@@ -114,7 +114,8 @@ pub fn set_cell(c: (u16, u16)) {
     *CELL.lock().unwrap_or_else(|e| e.into_inner()) = c;
 }
 
-/// 읽은 그림 (image_api.rs가 만든다). 프레임마다 PNG와 다음 프레임까지의 시간
+/// 읽은 그림 (image_api.rs가 만든다). 크기·프레임 수는 읽을 때 파일 머리에서, 프레임(프레임마다 PNG와 다음 프레임까지의 시간)은 GIF·JPEG·WebP면
+/// 뒤 스레드가 푼 뒤에 든다 (그동안 그 그림은 그리지 않는다: 칸은 비어 보인다)
 #[derive(Debug)]
 pub struct Picture {
     /// 프로세스 안에서 하나뿐인 번호
@@ -122,7 +123,44 @@ pub struct Picture {
     pub path: String,
     pub width: u32,
     pub height: u32,
-    pub frames: Vec<Frame>,
+    /// 프레임 수 (읽을 때 센다)
+    pub count: usize,
+    /// 푼 프레임. 푸는 동안 비어 있고, 못 풀었으면 까닭 글
+    frames: std::sync::OnceLock<Result<Vec<Frame>, String>>,
+}
+
+impl Picture {
+    /// 프레임이 다 든 그림
+    pub fn ready(uid: u64, path: String, width: u32, height: u32, frames: Vec<Frame>) -> Picture {
+        let count = frames.len();
+        Picture { uid, path, width, height, count, frames: std::sync::OnceLock::from(Ok(frames)) }
+    }
+
+    /// 프레임을 뒤에서 푸는 그림 ([`Picture::fill`]로 든다)
+    pub fn pending(uid: u64, path: String, width: u32, height: u32, count: usize) -> Picture {
+        Picture { uid, path, width, height, count, frames: std::sync::OnceLock::new() }
+    }
+
+    /// 푼 프레임 (푸는 중이거나 못 풀었으면 None: 그리지 않는다)
+    pub fn frames(&self) -> Option<&[Frame]> {
+        self.frames.get().and_then(|r| r.as_deref().ok())
+    }
+
+    /// 그릴 수 있다 (프레임이 다 들었다)
+    pub fn ready_to_draw(&self) -> bool {
+        self.frames().is_some()
+    }
+
+    /// 못 푼 까닭 (엔진은 풀 때 알린다: image_api.rs `take_failures`)
+    #[cfg(test)]
+    pub fn error(&self) -> Option<&str> {
+        self.frames.get().and_then(|r| r.as_ref().err()).map(String::as_str)
+    }
+
+    /// 뒤에서 푼 결과를 넣는다 (한 번만)
+    pub fn fill(&self, r: Result<Vec<Frame>, String>) {
+        let _ = self.frames.set(r);
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -897,7 +935,9 @@ impl Gfx {
                 }
             };
             if !self.uploads[&key].sent {
-                self.send_image(id, &w.pic.frames, true);
+                // 아직 푸는 중이면 보내지 않는다 (그리는 쪽이 이런 그림은 놓지 않는다: 다 풀면 깨워 다시 그린다)
+                let Some(frames) = w.pic.frames() else { continue };
+                self.send_image(id, frames, true);
                 if let Some(u) = self.uploads.get_mut(&key) {
                     u.sent = true;
                 }
@@ -1088,8 +1128,10 @@ impl Gfx {
             if up.sent {
                 continue;
             }
+            // 아직 푸는 중이면 보내지 않는다 (다 풀면 깨워 다시 그린다)
+            let Some(whole) = w.pic.frames() else { continue };
             let frames = match key.shape {
-                Shape::Whole => Arc::new(w.pic.frames.clone()),
+                Shape::Whole => Arc::new(whole.to_vec()),
                 shape => match self.prep.as_mut() {
                     None => Arc::new(reshape(&w.pic, shape, w.cols, w.rows, cell())),
                     Some(p) => match p.get_or_ask(prep_key(&key), &w.pic, cell()) {
@@ -1175,7 +1217,8 @@ pub(crate) fn reshape(pic: &Picture, shape: Shape, cols: u16, rows: u16, cell: (
     };
     let cap = (4096.0 / w).min(4096.0 / h).min(1.0);
     let (w, h) = (((w * cap).round() as u32).max(1), ((h * cap).round() as u32).max(1));
-    pic.frames
+    pic.frames()
+        .unwrap_or_default()
         .iter()
         .filter_map(|f| {
             let img = image::load_from_memory_with_format(&f.png, image::ImageFormat::Png).ok()?.to_rgba8();
@@ -1618,7 +1661,7 @@ mod tests {
     }
 
     fn pic(uid: u64, frames: usize) -> Arc<Picture> {
-        Arc::new(Picture { uid, path: "x.png".into(), width: 16, height: 8, frames: (0..frames).map(|i| Frame { png: vec![i as u8; 5], delay_ms: 40 }).collect() })
+        Arc::new(Picture::ready(uid, "x.png".into(), 16, 8, (0..frames).map(|i| Frame { png: vec![i as u8; 5], delay_ms: 40 }).collect()))
     }
 
     fn want(key: u64, p: &Arc<Picture>, visible: Vec<(u16, u16)>) -> Want {
@@ -1666,13 +1709,13 @@ mod tests {
     #[test]
     fn animation_commands() {
         let p = pic(1, 3);
-        let cmds = transmit(9, &p.frames);
+        let cmds = transmit(9, p.frames().unwrap());
         assert!(cmds[0].starts_with("\x1b_Ga=t,f=100,i=9,q=2,m=0;"));
         assert!(cmds[1].starts_with("\x1b_Ga=f,f=100,i=9,z=40,q=2,m=0;"));
         assert!(cmds[2].starts_with("\x1b_Ga=f,f=100,i=9,z=40,q=2,m=0;"));
         assert_eq!(cmds[3], "\x1b_Ga=a,i=9,r=1,z=40,q=2\x1b\\");
         assert_eq!(cmds[4], "\x1b_Ga=a,i=9,s=3,v=1,q=2\x1b\\");
-        assert_eq!(transmit(9, &pic(1, 1).frames).len(), 1, "한 프레임이면 돌리지 않는다");
+        assert_eq!(transmit(9, pic(1, 1).frames().unwrap()).len(), 1, "한 프레임이면 돌리지 않는다");
     }
 
     /// 자리 글자: U+10EEEE + 줄·칸·맨 위 바이트 결합 문자, 폭 1칸
@@ -2327,7 +2370,7 @@ mod tests {
             WOKE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         })));
         let png = crate::image_api::encode_png(&image::RgbaImage::from_pixel(40, 20, image::Rgba([9, 9, 9, 255]))).unwrap();
-        let p = Arc::new(Picture { uid: 5, path: String::new(), width: 40, height: 20, frames: vec![Frame { png, delay_ms: 0 }] });
+        let p = Arc::new(Picture::ready(5, String::new(), 40, 20, vec![Frame { png, delay_ms: 0 }]));
         let shape = Shape::Cut(Src { x: 10, y: 0, w: 20, h: 20 });
         let mut w = want(1, &p, vec![]);
         w.id = g.tmux_id(5, 4, 2, shape);

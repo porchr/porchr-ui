@@ -317,6 +317,11 @@ async fn main() -> Result<()> {
     // 링크 칸 클릭을 여는 클릭 (바깥 터미널로, linkopen.rs)
     app.state.link_term = linkopen::detect(|k| std::env::var(k).ok(), cfg!(target_os = "macos"));
     let (prep_tx, prep_rx) = mpsc::unbounded_channel::<()>();
+    // 뒤에서 푼 그림(porchr.image.load, image_api.rs)이 다 됐으면 루프를 깨워 다시 그린다 (못 풀었으면 알린다)
+    let loaded_tx = prep_tx.clone();
+    image_api::set_wake(std::sync::Arc::new(move || {
+        let _ = loaded_tx.send(());
+    }));
     let mut gfx = graphics::Gfx::new(gfx_mode, graphics::seed());
     gfx.under_text = gfx_support.under_text;
     gfx.keep = detected.keep;
@@ -595,8 +600,8 @@ fn choose_look(
                 let value = match v {
                     ui_config::BgSetting::None => background::Value::None,
                     ui_config::BgSetting::Screen => background::Value::Screen,
-                    ui_config::BgSetting::Path(p) => match image_api::decode(&p) {
-                        Ok(pic) => background::Value::Image { pic: std::sync::Arc::new(pic), fit: graphics::Fit::Cover, border: true },
+                    ui_config::BgSetting::Path(p) => match image_api::open(&p) {
+                        Ok(pic) => background::Value::Image { pic, fit: graphics::Fit::Cover, border: true },
                         Err(e) => {
                             notices.push(t!("main.background_image_failed", key = key, error = e).into_owned());
                             continue;
@@ -902,8 +907,12 @@ async fn run(
                 let effects = app.on_background(done);
                 settle!(effects);
             }
-            // 뒤에서 고친 그림이 다 됐다 (gfxprep.rs): 다시 그려 보낸다
-            Some(()) = prepped.recv() => {}
+            // 뒤에서 고친 그림(gfxprep.rs)·푼 그림(image_api.rs)이 다 됐다: 다시 그려 보낸다. 못 푼 그림은 알린다 (그 그림은 그리지 않는다)
+            Some(()) = prepped.recv() => {
+                for msg in image_api::take_failures() {
+                    app.state.warn(msg);
+                }
+            }
             // SIGTERM (watch_signals)
             _ = quit.recv() => return Ok(()),
             _ = tick.tick() => {

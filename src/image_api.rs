@@ -1,7 +1,9 @@
 //! 플러그인 API 3의 그림 (`porchr.image`): 그림 파일 읽기와 플러그인이 놓은 그림의 저장소. 터미널에 보내고 놓는 것은 graphics.rs,
 //! 어느 칸에 보이나는 view.rs (`stamp_images`·`publish_images`)다.
 //!
-//! - `porchr.image.load(path)` → 그림 번호, 못 읽으면 nil과 까닭 글. PNG·GIF (GIF는 프레임마다 PNG로 바꿔 둔다: 터미널이 돌린다).
+//! - `porchr.image.load(path)` → 그림 번호, 못 읽으면 nil과 까닭 글. PNG·GIF·JPEG·WebP (GIF는 프레임마다 PNG로 바꿔 둔다: 터미널이 돌린다).
+//!   파일 머리(크기·프레임 수)와 한도는 바로 보고, 프레임을 푸는 것은 뒤 스레드가 한다 (그동안 그 그림 칸은 비어 보인다. 풀다 난 오류는
+//!   엔진이 알리고 그 그림은 그리지 않는다).
 //!   상대 경로는 읽는 중인 플러그인의 시작 파일(`entry`)이 있는 폴더에서 (그 뒤에는 절대 경로를 준다: `info(img).path`).
 //!   한도: 파일 64 MiB, 한 변 8192픽셀, GIF 프레임 500개 (다 푼 픽셀 512 MiB)
 //! - `porchr.image.info(img)` → `{ width, height, frames, path }` (픽셀), 없으면 nil
@@ -156,6 +158,14 @@ impl Images {
     fn owner(&self) -> Option<usize> {
         self.loading.as_ref().map(|(i, _)| *i)
     }
+
+    /// 시험: 만든 그림을 저장소에 넣는다 (그림 번호)
+    #[cfg(test)]
+    pub fn add(&mut self, pic: Arc<Picture>) -> u64 {
+        let uid = pic.uid;
+        self.pics.insert(uid, (pic, None));
+        uid
+    }
 }
 
 /// PNG로 (GIF 프레임, tmux 안 fill·cover)
@@ -167,63 +177,190 @@ pub fn encode_png(img: &image::RgbaImage) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// 그림 파일을 읽는다: PNG는 그대로 (크기만 읽는다), GIF는 프레임마다 PNG로 (프레임 시간: 20ms보다 짧으면 브라우저처럼 100ms), JPEG·WebP는 PNG 한 장으로
-pub fn decode(path: &Path) -> Result<Picture, String> {
+/// 뒤에서 풀 픽셀 (파일 바이트)
+#[derive(Debug)]
+enum Pixels {
+    Gif(Vec<u8>),
+    /// JPEG·WebP: 한 장으로
+    Still(Vec<u8>, image::ImageFormat),
+}
+
+/// 뒤 스레드에 맡기는 풀기 하나 (그동안 그림을 버렸으면 하지 않는다)
+struct Job {
+    pic: std::sync::Weak<Picture>,
+    pixels: Pixels,
+    /// 오류 글에 쓰는 경로
+    shown: String,
+}
+
+/// 그림 파일을 연다: 파일을 읽고 머리에서 크기·프레임 수를 읽어 한도를 본다 (못 읽거나 형식·크기·프레임 수가 맞지 않으면 까닭 글).
+/// PNG는 그대로 프레임 하나 (터미널에 PNG로 보낸다), GIF·JPEG·WebP는 프레임을 풀 일(`Pixels`)을 같이 준다
+fn read_head(path: &Path) -> Result<(Picture, Option<Pixels>), String> {
     let meta = std::fs::metadata(path).map_err(|e| t!("image.read_failed", path = path.display(), error = e).into_owned())?;
     if meta.len() > MAX_FILE {
         return Err(t!("image.too_large", path = path.display()).into_owned());
     }
     let bytes = std::fs::read(path).map_err(|e| t!("image.read_failed", path = path.display(), error = e).into_owned())?;
-    let bad = |e: image::ImageError| t!("image.decode_failed", path = path.display(), error = e).into_owned();
-    let (width, height, frames) = match image::guess_format(&bytes) {
+    let bad = |e: &dyn std::fmt::Display| t!("image.decode_failed", path = path.display(), error = e).into_owned();
+    let too_large = || t!("image.too_large", path = path.display()).into_owned();
+    let (width, height, count, pixels) = match image::guess_format(&bytes) {
         Ok(image::ImageFormat::Png) => {
-            let (w, h) = image::ImageReader::with_format(std::io::Cursor::new(&bytes), image::ImageFormat::Png).into_dimensions().map_err(bad)?;
-            (w, h, vec![Frame { png: bytes, delay_ms: 0 }])
+            let (w, h) = image::ImageReader::with_format(std::io::Cursor::new(&bytes), image::ImageFormat::Png).into_dimensions().map_err(|e| bad(&e))?;
+            (w, h, 1, None)
         }
+        // GIF: 프레임을 풀지 않고 센다 (압축된 자료는 건너뛴다). 크기는 화면 크기 (프레임은 그 판에 겹쳐 그린다)
         Ok(image::ImageFormat::Gif) => {
-            use image::AnimationDecoder;
-            let dec = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(&bytes)).map_err(bad)?;
-            let mut frames = vec![];
-            let (mut w, mut h, mut total) = (0, 0, 0u64);
-            for f in dec.into_frames() {
-                let f = f.map_err(bad)?;
-                if frames.len() >= MAX_FRAMES {
+            let mut opts = gif::DecodeOptions::new();
+            opts.skip_frame_decoding(true);
+            let mut dec = opts.read_info(std::io::Cursor::new(&bytes)).map_err(|e| bad(&e))?;
+            let (w, h) = (u32::from(dec.width()), u32::from(dec.height()));
+            let mut n = 0usize;
+            while dec.read_next_frame().map_err(|e| bad(&e))?.is_some() {
+                n += 1;
+                if n > MAX_FRAMES {
                     return Err(t!("image.too_many_frames", path = path.display(), max = MAX_FRAMES).into_owned());
                 }
-                let (num, den) = f.delay().numer_denom_ms();
-                let ms = if den == 0 { 0 } else { num / den };
-                let buf = f.into_buffer();
-                (w, h) = (buf.width(), buf.height());
-                total += w as u64 * h as u64 * 4;
-                if total > MAX_DECODED || w > MAX_SIDE || h > MAX_SIDE {
-                    return Err(t!("image.too_large", path = path.display()).into_owned());
-                }
-                let png = encode_png(&buf).ok_or_else(|| t!("image.decode_failed", path = path.display(), error = "png").into_owned())?;
-                frames.push(Frame { png, delay_ms: if ms < 20 { 100 } else { ms } });
             }
-            if frames.is_empty() {
-                return Err(t!("image.decode_failed", path = path.display(), error = "no frames").into_owned());
+            if n == 0 {
+                return Err(bad(&"no frames"));
             }
-            (w, h, frames)
+            if w as u64 * h as u64 * 4 * n as u64 > MAX_DECODED {
+                return Err(too_large());
+            }
+            (w, h, n, Some(Pixels::Gif(bytes.clone())))
         }
         // JPEG·WebP (질문에 붙인 그림 등): 풀어서 PNG 한 장으로 (터미널에 보내는 것은 PNG). 움직이는 WebP는 첫 장면만
         Ok(f @ (image::ImageFormat::Jpeg | image::ImageFormat::WebP)) => {
-            let r = image::ImageReader::with_format(std::io::Cursor::new(&bytes), f);
-            let (w, h) = r.into_dimensions().map_err(bad)?;
-            if w as u64 * h as u64 * 4 > MAX_DECODED || w > MAX_SIDE || h > MAX_SIDE {
-                return Err(t!("image.too_large", path = path.display()).into_owned());
+            let (w, h) = image::ImageReader::with_format(std::io::Cursor::new(&bytes), f).into_dimensions().map_err(|e| bad(&e))?;
+            if w as u64 * h as u64 * 4 > MAX_DECODED {
+                return Err(too_large());
             }
-            let img = image::load_from_memory_with_format(&bytes, f).map_err(bad)?.to_rgba8();
-            let png = encode_png(&img).ok_or_else(|| t!("image.decode_failed", path = path.display(), error = "png").into_owned())?;
-            (w, h, vec![Frame { png, delay_ms: 0 }])
+            (w, h, 1, Some(Pixels::Still(bytes.clone(), f)))
         }
         _ => return Err(t!("image.bad_format", path = path.display()).into_owned()),
     };
     if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
-        return Err(t!("image.too_large", path = path.display()).into_owned());
+        return Err(too_large());
     }
-    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().into_owned();
-    Ok(Picture { uid: NEXT_UID.fetch_add(1, Ordering::Relaxed), path, width, height, frames })
+    let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().into_owned();
+    let uid = NEXT_UID.fetch_add(1, Ordering::Relaxed);
+    Ok(match pixels {
+        None => (Picture::ready(uid, canon, width, height, vec![Frame { png: bytes, delay_ms: 0 }]), None),
+        Some(px) => (Picture::pending(uid, canon, width, height, count), Some(px)),
+    })
+}
+
+impl Pixels {
+    /// 프레임으로 푼다: GIF는 프레임마다 PNG로 (프레임 시간: 20ms보다 짧으면 브라우저처럼 100ms), JPEG·WebP는 PNG 한 장으로
+    fn decode(self, shown: &str) -> Result<Vec<Frame>, String> {
+        let bad = |e: &dyn std::fmt::Display| t!("image.decode_failed", path = shown, error = e).into_owned();
+        match self {
+            Pixels::Gif(bytes) => {
+                use image::AnimationDecoder;
+                let dec = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(&bytes)).map_err(|e| bad(&e))?;
+                let mut frames = vec![];
+                let mut total = 0u64;
+                for f in dec.into_frames() {
+                    let f = f.map_err(|e| bad(&e))?;
+                    if frames.len() >= MAX_FRAMES {
+                        return Err(t!("image.too_many_frames", path = shown, max = MAX_FRAMES).into_owned());
+                    }
+                    let (num, den) = f.delay().numer_denom_ms();
+                    let ms = if den == 0 { 0 } else { num / den };
+                    let buf = f.into_buffer();
+                    total += buf.width() as u64 * buf.height() as u64 * 4;
+                    if total > MAX_DECODED {
+                        return Err(t!("image.too_large", path = shown).into_owned());
+                    }
+                    let png = encode_png(&buf).ok_or_else(|| bad(&"png"))?;
+                    frames.push(Frame { png, delay_ms: if ms < 20 { 100 } else { ms } });
+                }
+                if frames.is_empty() {
+                    return Err(bad(&"no frames"));
+                }
+                Ok(frames)
+            }
+            Pixels::Still(bytes, f) => {
+                let img = image::load_from_memory_with_format(&bytes, f).map_err(|e| bad(&e))?.to_rgba8();
+                let png = encode_png(&img).ok_or_else(|| bad(&"png"))?;
+                Ok(vec![Frame { png, delay_ms: 0 }])
+            }
+        }
+    }
+}
+
+/// 다 풀면 그리는 쪽을 깨운다 (main.rs: 루프가 다시 그린다)
+static WAKE: std::sync::Mutex<Option<crate::gfxprep::Wake>> = std::sync::Mutex::new(None);
+/// 뒤에서 풀다 난 오류 (그리는 쪽이 알린다: [`take_failures`])
+static FAILED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// 풀기 일꾼 (처음 맡길 때 띄운다)
+static LOADER: std::sync::OnceLock<std::sync::Mutex<std::sync::mpsc::Sender<Job>>> = std::sync::OnceLock::new();
+
+pub fn set_wake(w: crate::gfxprep::Wake) {
+    *WAKE.lock().unwrap_or_else(|e| e.into_inner()) = Some(w);
+}
+
+/// 뒤에서 풀다 난 오류 글 (알릴 것: 그 그림은 그리지 않는다)
+pub fn take_failures() -> Vec<String> {
+    std::mem::take(&mut *FAILED.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// 일꾼 스레드 하나가 맡긴 차례로 푼다. 그동안 버린 그림(unload·다시 읽기)은 건너뛴다
+fn loader() -> &'static std::sync::Mutex<std::sync::mpsc::Sender<Job>> {
+    LOADER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        let spawned = std::thread::Builder::new().name("porchr-image-load".into()).spawn(move || {
+            for job in rx {
+                let Some(pic) = job.pic.upgrade() else { continue };
+                let r = job.pixels.decode(&job.shown);
+                if let Err(e) = &r {
+                    FAILED.lock().unwrap_or_else(|e| e.into_inner()).push(e.clone());
+                }
+                pic.fill(r);
+                drop(pic);
+                let wake = WAKE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                if let Some(w) = wake {
+                    w();
+                }
+            }
+        });
+        if let Err(e) = spawned {
+            // 스레드를 못 띄우면 일이 쌓이기만 한다: 그 그림들은 그리지 않는다
+            FAILED.lock().unwrap_or_else(|e| e.into_inner()).push(e.to_string());
+        }
+        std::sync::Mutex::new(tx)
+    })
+}
+
+/// 그림 파일을 읽는다: 크기·프레임 수와 한도는 바로 보고(못 읽으면 까닭 글), 프레임은 GIF·JPEG·WebP면 뒤 스레드가 푼다 (Lua 부름과 그리는 길을
+/// 막지 않게: 프레임 수백 개 GIF는 몇백 ms). 푸는 동안·못 풀었으면 그 그림은 그리지 않는다 (못 푼 것은 엔진이 알린다)
+pub fn open(path: &Path) -> Result<Arc<Picture>, String> {
+    let (pic, pixels) = read_head(path)?;
+    let pic = Arc::new(pic);
+    if let Some(pixels) = pixels {
+        let job = Job { pic: Arc::downgrade(&pic), pixels, shown: path.display().to_string() };
+        let _ = loader().lock().unwrap_or_else(|e| e.into_inner()).send(job);
+    }
+    Ok(pic)
+}
+
+/// 그 자리에서 다 풀어 읽는다 (시험)
+#[cfg(test)]
+pub fn decode(path: &Path) -> Result<Picture, String> {
+    let (pic, pixels) = read_head(path)?;
+    if let Some(px) = pixels {
+        pic.fill(Ok(px.decode(&path.display().to_string())?));
+    }
+    Ok(pic)
+}
+
+/// 뒤에서 푸는 그림이 다 될 때까지 기다린다 (시험)
+#[cfg(test)]
+pub fn wait_decoded(pic: &Picture) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while pic.frames().is_none() && pic.error().is_none() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
 }
 
 /// 경로 풀기: 절대 경로, `~/`, 상대 경로는 읽는 중인 플러그인 폴더에서
@@ -353,13 +490,13 @@ pub fn install(lua: &Lua, porchr: &Table, images: &Rc<RefCell<Images>>, panels: 
         "load",
         lua.create_function(move |_, path: String| {
             let dir = im.borrow().loading.as_ref().map(|(_, d)| d.clone());
-            let res = resolve(&path, dir.as_deref()).and_then(|p| decode(&p));
+            let res = resolve(&path, dir.as_deref()).and_then(|p| open(&p));
             match res {
                 Ok(pic) => {
                     let uid = pic.uid;
                     let mut g = im.borrow_mut();
                     let owner = g.owner();
-                    g.pics.insert(uid, (Arc::new(pic), owner));
+                    g.pics.insert(uid, (pic, owner));
                     Ok((Some(uid), None))
                 }
                 Err(e) => Ok((None, Some(e))),
@@ -375,7 +512,7 @@ pub fn install(lua: &Lua, porchr: &Table, images: &Rc<RefCell<Images>>, panels: 
             let r = lua.create_table()?;
             r.set("width", p.width)?;
             r.set("height", p.height)?;
-            r.set("frames", p.frames.len())?;
+            r.set("frames", p.count)?;
             r.set("path", p.path.clone())?;
             Ok(Some(r))
         })?,
@@ -523,7 +660,7 @@ mod tests {
             let mut enc = GifEncoder::new(&mut out);
             enc.set_repeat(Repeat::Infinite).unwrap();
             for (i, d) in delays.iter().enumerate() {
-                let buf = image::RgbaImage::from_pixel(6, 4, image::Rgba([i as u8 * 40, 0, 0, 255]));
+                let buf = image::RgbaImage::from_pixel(6, 4, image::Rgba([(i % 6) as u8 * 40, 0, 0, 255]));
                 enc.encode_frame(image::Frame::from_parts(buf, 0, 0, image::Delay::from_numer_denom_ms(*d, 1))).unwrap();
             }
         }
@@ -536,16 +673,96 @@ mod tests {
     fn decodes_png_and_gif() {
         let root = crate::testdir::TestDir::new("image-decode");
         let p = decode(&png(&root, "a.png", 16, 8)).unwrap();
-        assert_eq!((p.width, p.height, p.frames.len()), (16, 8, 1));
-        assert_eq!(&p.frames[0].png[..4], b"\x89PNG");
+        assert_eq!((p.width, p.height, p.frames().unwrap().len()), (16, 8, 1));
+        assert_eq!(&p.frames().unwrap()[0].png[..4], b"\x89PNG");
         let g = decode(&gif(&root, "b.gif", &[50, 0, 120])).unwrap();
         assert_eq!((g.width, g.height), (6, 4));
-        assert_eq!(g.frames.iter().map(|f| f.delay_ms).collect::<Vec<_>>(), vec![50, 100, 120]);
-        assert!(g.frames.iter().all(|f| &f.png[..4] == b"\x89PNG"));
+        assert_eq!(g.frames().unwrap().iter().map(|f| f.delay_ms).collect::<Vec<_>>(), vec![50, 100, 120]);
+        assert!(g.frames().unwrap().iter().all(|f| &f.png[..4] == b"\x89PNG"));
         assert_ne!(p.uid, g.uid);
         std::fs::write(&root.join("c.txt"), "hello").unwrap();
         assert!(decode(&&root.join("c.txt")).unwrap_err().contains("PNG"), "모르는 형식");
         assert!(decode(&&root.join("없음.png")).is_err());
+    }
+
+    /// 큰 GIF (`frames`장, 색 256개 안이라 만들기는 빠르다)
+    fn big_gif(dir: &Path, name: &str, side: u32, frames: u32) -> PathBuf {
+        use image::codecs::gif::{GifEncoder, Repeat};
+        let p = dir.join(name);
+        let mut out = vec![];
+        {
+            let mut enc = GifEncoder::new_with_speed(&mut out, 30);
+            enc.set_repeat(Repeat::Infinite).unwrap();
+            for i in 0..frames {
+                let buf = image::RgbaImage::from_fn(side, side, |x, y| {
+                    let v = ((x + y + i * 7) % 256) as u8;
+                    image::Rgba([v, v, v, 255])
+                });
+                enc.encode_frame(image::Frame::from_parts(buf, 0, 0, image::Delay::from_numer_denom_ms(40, 1))).unwrap();
+            }
+        }
+        std::fs::write(&p, out).unwrap();
+        p
+    }
+
+    /// `porchr.image.load`는 프레임을 풀지 않고 바로 돌아온다: 크기·프레임 수는 바로 (porchr-ui#18: GIF 프레임을 모두 풀고 PNG로 바꾸는 동안
+    /// Lua 부름이, 그래서 그 플러그인을 부른 그리기·이벤트 처리가 멈췄다. 78프레임 GIF 하나가 release로 74ms)
+    #[test]
+    fn load_returns_before_decoding_frames() {
+        let root = crate::testdir::TestDir::new("image-load-fast");
+        big_gif(&root, "big.gif", 160, 40);
+        let t = std::time::Instant::now();
+        decode(&root.join("big.gif")).unwrap();
+        let full = t.elapsed();
+        let (lua, _, _) = lua_with(&root);
+        let t = std::time::Instant::now();
+        lua.load("IMG = assert(porchr.image.load('big.gif')); local i = porchr.image.info(IMG); INFO = i.width .. 'x' .. i.height .. ' ' .. i.frames").exec().unwrap();
+        let load = t.elapsed();
+        assert_eq!(lua.globals().get::<String>("INFO").unwrap(), "160x160 40");
+        assert!(load * 5 < full, "load {load:?}, 다 풀기 {full:?}");
+    }
+
+    /// 머리만 읽는다: GIF는 프레임을 풀지 않고 세고 한도를 본다 (풀 일을 따로 준다), PNG는 그대로 프레임 하나
+    #[test]
+    fn head_counts_frames_without_decoding() {
+        let root = crate::testdir::TestDir::new("image-head");
+        let (g, px) = read_head(&gif(&root, "b.gif", &[50, 0, 120])).unwrap();
+        assert!(px.is_some() && g.frames().is_none(), "GIF는 뒤에서 푼다");
+        assert_eq!((g.width, g.height, g.count), (6, 4, 3));
+        let (p, px) = read_head(&png(&root, "a.png", 16, 8)).unwrap();
+        assert!(px.is_none());
+        assert_eq!((p.width, p.height, p.count, p.frames().map(<[Frame]>::len)), (16, 8, 1, Some(1)));
+        let many = gif(&root, "many.gif", &vec![40; MAX_FRAMES + 1]);
+        assert!(read_head(&many).map(|_| ()).unwrap_err().contains(&MAX_FRAMES.to_string()), "프레임 한도는 바로");
+    }
+
+    /// 2x2 GIF: 머리·블록 모양은 맞고 압축 자료가 틀렸다 (첫 코드가 아직 없는 번호)
+    const BROKEN_GIF: &[u8] = &[
+        b'G', b'I', b'F', b'8', b'9', b'a', 2, 0, 2, 0, 0x80, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0x2C, 0, 0, 0, 0, 2, 0, 2, 0, 0, 2, 2, 0xFF, 0xFF, 0, 0x3B,
+    ];
+
+    /// 머리는 맞는데 풀다 틀린 그림: `load`는 그림 번호를 주고, 뒤에서 풀다 난 오류는 엔진이 알린다 (그 그림은 그리지 않는다)
+    #[test]
+    fn broken_pixels_fail_later_and_are_reported() {
+        let root = crate::testdir::TestDir::new("image-late-error");
+        std::fs::write(root.join("broken.gif"), BROKEN_GIF).unwrap();
+        let pic = open(&root.join("broken.gif")).expect("머리는 맞다");
+        assert_eq!((pic.width, pic.height, pic.count), (2, 2, 1));
+        wait_decoded(&pic);
+        assert!(pic.frames().is_none() && !pic.ready_to_draw());
+        assert!(pic.error().is_some_and(|e| e.contains("broken.gif")), "{:?}", pic.error());
+        assert!(take_failures().iter().any(|m| m.contains("broken.gif")), "알릴 것");
+    }
+
+    /// 뒤에서 다 풀면 깨운다. 그동안 버린 그림은 풀지 않는다
+    #[test]
+    fn open_decodes_in_the_background() {
+        let root = crate::testdir::TestDir::new("image-open");
+        let pic = open(&gif(&root, "b.gif", &[50, 0, 120])).unwrap();
+        wait_decoded(&pic);
+        let f = pic.frames().expect("다 풀었다");
+        assert_eq!(f.iter().map(|f| f.delay_ms).collect::<Vec<_>>(), vec![50, 100, 120]);
+        assert!(f.iter().all(|f| &f.png[..4] == b"\x89PNG"));
     }
 
     /// JPEG·WebP(질문에 붙인 그림)는 풀어서 PNG 한 장으로
@@ -562,8 +779,8 @@ mod tests {
         std::fs::write(root.join("b.webp"), webp).unwrap();
         for name in ["a.jpg", "b.webp"] {
             let p = decode(&root.join(name)).unwrap();
-            assert_eq!((p.width, p.height, p.frames.len()), (12, 6, 1), "{name}");
-            assert_eq!(&p.frames[0].png[..4], b"\x89PNG", "{name}");
+            assert_eq!((p.width, p.height, p.frames().unwrap().len()), (12, 6, 1), "{name}");
+            assert_eq!(&p.frames().unwrap()[0].png[..4], b"\x89PNG", "{name}");
         }
     }
 

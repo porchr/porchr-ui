@@ -164,7 +164,7 @@ pub(crate) mod tests {
     use super::*;
 
     pub(crate) fn pic(uid: u64) -> Arc<Picture> {
-        Arc::new(Picture { uid, path: format!("/p/{uid}.png"), width: 16, height: 8, frames: vec![] })
+        Arc::new(Picture::ready(uid, format!("/p/{uid}.png"), 16, 8, vec![]))
     }
 
     fn slot(value: Value) -> Slot {

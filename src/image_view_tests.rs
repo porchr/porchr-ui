@@ -55,6 +55,25 @@ fn placeholders(b: &ratatui::buffer::Buffer) -> Vec<(u16, u16)> {
     out
 }
 
+/// 아직 푸는 중인 그림(GIF·JPEG·WebP는 뒤에서 푼다)은 그리지 못하는 터미널처럼: 그림 자료·놓기를 보내지 않는다 (글 위 그림은 빈 상자).
+/// 다 풀면 보낸다
+#[test]
+fn pictures_still_decoding_are_not_sent_until_ready() {
+    for mode in [Mode::Kitty, Mode::Tmux] {
+        let (mut h, mut st, _d) = setup(mode, None);
+        draw(&mut h, &mut st);
+        let pic = std::sync::Arc::new(crate::graphics::Picture::pending(900_000_001, "/x.gif".into(), 16, 8, 2));
+        let uid = st.images.borrow_mut().add(pic.clone());
+        h.lua.load(format!("porchr.image.place({uid}, {{ win = 'transcript', row = 0, col = 0, width = 8, height = 4 }})")).exec().unwrap();
+        let (_, cmds) = draw(&mut h, &mut st);
+        assert_eq!(cmds, "", "{mode:?}: 푸는 동안은 아무것도 보내지 않는다");
+        let png = crate::image_api::encode_png(&image::RgbaImage::from_pixel(16, 8, image::Rgba([1, 2, 3, 255]))).unwrap();
+        pic.fill(Ok(vec![crate::graphics::Frame { png: png.clone(), delay_ms: 50 }, crate::graphics::Frame { png, delay_ms: 50 }]));
+        let (_, cmds) = draw(&mut h, &mut st);
+        assert!(cmds.contains("a=t,f=100,") && cmds.contains("a=f,f=100,"), "{mode:?}: 다 풀면 두 프레임을 보낸다: {cmds:?}");
+    }
+}
+
 /// tmux 안: 창 안 12x6칸이 자리 글자 (칸마다 줄·칸 결합 문자, 글자색 = 그림 번호의 아래 바이트), 그림 자료는 passthrough로 한 번,
 /// 자리 글자 놓기(U=1). 위에 뜬 창이 덮은 칸은 자리 글자가 없다 (그 옆 한 칸까지: 떠 있는 창은 양옆 한 칸도 지운다)
 #[test]

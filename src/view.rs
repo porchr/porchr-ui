@@ -203,6 +203,9 @@ fn stamp_images(f: &mut Frame, s: &mut UiState, win: WinName, inner: Rect) {
             continue;
         }
         let above = p.z >= 0;
+        // 아직 푸는 중(GIF·JPEG·WebP, image_api.rs)이거나 못 푼 그림: 그리지 못하는 터미널처럼 (글 위 그림은 빈 상자, 글 아래 그림은 없다).
+        // 다 풀면 깨워 다시 그린다
+        let mode = if p.pic.ready_to_draw() { mode } else { Mode::None };
         let id = match (mode, above) {
             (Mode::Tmux, true) => {
                 // fill·cover는 상자 비율로 잘라 늘여 보낸다. contain도 상자 픽셀보다 큰 그림은 비율을 지켜 상자 안으로 줄여 보낸다 (늘이지 않는다):
@@ -263,7 +266,8 @@ fn stamp_images(f: &mut Frame, s: &mut UiState, win: WinName, inner: Rect) {
 fn stamp_bg(f: &mut Frame, s: &mut UiState, key: u64, pic: &std::sync::Arc<crate::graphics::Picture>, fit: crate::graphics::Fit, boxr: Rect, area: Rect, holes: &[Rect], z: i32) {
     use crate::graphics::Mode;
     let (mode, under) = s.gfx.lock().map(|g| g.drawing()).unwrap_or_default();
-    if !matches!((mode, under), (Mode::Kitty, _) | (Mode::Tmux, true)) {
+    // 아직 푸는 중이거나 못 푼 그림은 배경 없이 (다 풀면 깨워 다시 그린다)
+    if !matches!((mode, under), (Mode::Kitty, _) | (Mode::Tmux, true)) || !pic.ready_to_draw() {
         return;
     }
     let fitted = crate::graphics::fit(fit, boxr.width, boxr.height, crate::graphics::cell(), pic.width, pic.height);
