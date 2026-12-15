@@ -527,6 +527,12 @@ pub struct Gfx {
     paused: bool,
     /// `Tmux`: 이 때까지 0.5초마다 클라이언트를 다시 읽는다 (이름을 모르는 클라이언트가 막 붙었다)
     recheck: Option<std::time::Instant>,
+    /// `Tmux`: 마지막으로 읽은 클라이언트 (`clients`는 자료를 가진 클라이언트: 그리는 동안 읽은 것)
+    seen: Option<String>,
+    /// `Tmux`: 그린 그림이 없어 크기 바뀜·포커스 때 클라이언트를 읽지 않았다
+    clients_stale: bool,
+    /// 쉬기가 바뀌면 플러그인이 보는 그리는 길(`support()`)도 바꾼다 (main.rs가 켠다. 시험은 전역 값을 건드리지 않는다)
+    pub publish: bool,
     /// `Tmux`: 이 패인의 세션에 붙은 클라이언트가 버린 출력의 합 (`#{client_discarded}`). 없으면 보지 않는다 (시험은 바꿔 끼운다)
     pub discard_probe: Option<fn() -> Option<u64>>,
     /// 마지막으로 읽은 버린 양 (그림 명령을 보내기 전에 읽는다)
@@ -604,6 +610,9 @@ impl Gfx {
             watch_clients: false,
             paused: false,
             recheck: None,
+            seen: None,
+            clients_stale: false,
+            publish: false,
             discard_probe: None,
             discard_seen: None,
             discard_due: None,
@@ -690,16 +699,35 @@ impl Gfx {
             return;
         }
         let Some(c) = clients else { return };
-        if !c.key.is_empty() && self.clients.as_ref() != Some(&c.key) {
-            self.cleared = true;
-        }
+        self.clients_stale = false;
         // 이름을 아직 모르는 클라이언트(붙은 직후: tmux가 바깥 터미널의 XTVERSION 답을 받기 전): 곧 다시 읽는다
         if !c.unnamed {
             self.recheck = None;
-        } else if self.clients.as_ref() != Some(&c.key) {
+        } else if self.seen.as_ref() != Some(&c.key) {
             self.recheck = Some(std::time::Instant::now() + std::time::Duration::from_secs(3));
         }
+        self.seen = Some(c.key.clone());
+        // 자료를 가진 클라이언트(`clients`)에 없던 클라이언트가 붙었으면 모두 다시 보낸다. 그리는 동안만 견준다: 쉬는 동안(못 그리는 터미널이
+        // 같이 붙었다, 붙은 클라이언트가 없다)은 보내지 않으니 견주지 않고, 다시 그리게 되었을 때 견준다. 클라이언트가 떠나기만 했으면 그대로
+        let drawing = !c.key.is_empty() && !(self.watch_clients && c.draws.is_none());
+        if drawing {
+            let had: HashSet<&str> = self.clients.as_deref().unwrap_or("").split(',').filter(|p| !p.is_empty()).collect();
+            if c.key.split(',').any(|p| !had.contains(p)) {
+                self.cleared = true;
+            }
+        }
         self.set_clients(Some(c));
+    }
+
+    /// 그린 그림이 없어 크기 바뀜·포커스 때 클라이언트를 읽지 않았다: 처음 그리기 전에 읽는다 ([`Gfx::clients_stale`])
+    pub fn mark_clients_stale(&mut self) {
+        if self.mode == Mode::Tmux {
+            self.clients_stale = true;
+        }
+    }
+
+    pub fn clients_stale(&self) -> bool {
+        self.clients_stale
     }
 
     /// 다음 0.5초 tick에 클라이언트를 다시 읽나 (붙은 직후 이름을 모르는 클라이언트가 있으면 3초 동안: 2초를 기다리지 않게)
@@ -714,9 +742,11 @@ impl Gfx {
         }
     }
 
-    /// 포커스가 나갔다 (`focus-events on`이면 창을 바꿀 때): 그림 자료를 보내는 중이었으면 끊겼을 수 있다 → 보이게 되면 모두 다시 보낸다
+    /// 포커스가 나갔다 (`focus-events on`이면 창을 바꿀 때): 그림 자료를 보내는 중이었고 이 패인이 지금 보낼 수 없으면(숨었다·copy-mode)
+    /// 끊겼을 수 있다 → 보이게 되면 모두 다시 보낸다 (보이는 채 다른 패인·다른 앱으로 간 것은 그대로)
     pub fn note_focus_out(&mut self) {
-        if self.mode == Mode::Tmux && self.data_in_flight {
+        if self.mode == Mode::Tmux && self.data_in_flight && self.can_send.is_some_and(|f| !f()) {
+            self.data_in_flight = false;
             self.cleared = true;
         }
     }
@@ -724,14 +754,19 @@ impl Gfx {
     /// 붙은 클라이언트를 적는다 (켤 때는 이것만: 처음 그릴 때 보낸다). 붙은 클라이언트가 없으면 앞의 것을 그대로 기억한다
     pub fn set_clients(&mut self, clients: Option<Clients>) {
         let Some(c) = clients else { return };
-        if !c.key.is_empty() {
-            self.clients = Some(c.key);
-        }
         if self.watch_clients {
             self.paused = c.draws.is_none();
             if let Some(under) = c.draws {
                 self.under_text = under;
             }
+            // 플러그인이 보는 그리는 길도 (`porchr.image.support()`: 쉬는 동안은 none, 화면 묶음이 빈 그림 상자를 두지 않는다)
+            if self.publish {
+                let (mode, under) = self.drawing();
+                set_support(Support::new(mode, under));
+            }
+        }
+        if !c.key.is_empty() && !self.paused {
+            self.clients = Some(c.key);
         }
     }
 
@@ -896,6 +931,7 @@ impl Gfx {
             self.discard_due = None;
             self.discard_rising = false;
             self.discard_waits = 0;
+            self.data_in_flight = false;
             return;
         };
         // 자료를 보낸 뒤 이 패인이 숨었다·copy-mode: 전송이 중간에 끊겼을 수 있다 (보이게 되면 다시 보낸다: `frame_tmux`가 미룬다)
@@ -2315,8 +2351,13 @@ mod tests {
         SHOWN.store(true, Relaxed);
         g.probed = None;
         assert!(frame(&mut g).contains("a=t,f=100"), "보이게 되자 모두 다시");
-        // 포커스가 나간 때 자료를 보내는 중이었으면 (300ms 안에 돌아와 보이는 것으로 읽혀도) 다시 보낸다
+        // 포커스가 나간 때 자료를 보내는 중이었고 숨었으면 (300ms 안에 돌아와 보이는 것으로 읽혀도) 다시 보낸다
         g.note_focus_out();
+        assert!(!g.cleared, "보이는 채 포커스만 나갔다 (다른 패인·다른 앱)");
+        SHOWN.store(false, Relaxed);
+        g.note_focus_out();
+        SHOWN.store(true, Relaxed);
+        g.probed = None;
         assert!(frame(&mut g).contains("a=t,f=100"), "창을 바꿨다가 바로 돌아왔다");
         // 다 보낸 것을 본 뒤에 숨은 것은 다시 보내지 않는다
         due(&mut g);
@@ -2362,8 +2403,18 @@ mod tests {
         g.note_clients(Some(Clients { key: "10".into(), draws: Some(false), ..Default::default() }));
         assert_eq!(g.drawing(), (Mode::Tmux, false), "상대 놓기를 모르는 터미널(kitty 0.30)만: 글 아래 그림은 없다");
         g.tmux_id(3, 4, 2, Shape::Whole);
+        g.frame(&[w.clone()], &HashSet::new(), None);
+        assert!(!g.take_pending().contains("a=t"), "쉬다가 자료를 가진 클라이언트만 남았다: 다시 보내지 않는다 (못 그리는 터미널이 떠났을 뿐)");
+        // 클라이언트 하나가 떠나기만 했다: 그대로. 새 클라이언트가 붙었다: 모두 다시
+        g.note_clients(Some(cl("10,13")));
+        g.tmux_id(3, 4, 2, Shape::Whole);
+        g.frame(&[w.clone()], &HashSet::new(), None);
+        assert!(g.take_pending().contains("a=t,f=100"), "새 클라이언트");
+        g.note_clients(Some(cl("10")));
+        g.tmux_id(3, 4, 2, Shape::Whole);
         g.frame(&[w], &HashSet::new(), None);
-        assert!(g.take_pending().contains("a=t,f=100"), "쉬다가 다시 그리면 모두 다시 보낸다 (클라이언트가 바뀌었다)");
+        assert!(!g.take_pending().contains("a=t"), "하나가 떠났을 뿐");
+        g.note_clients(Some(Clients { key: "10".into(), draws: Some(false), ..Default::default() }));
         // 같은 클라이언트가 다른 세션을 보다(`switch-client`) 돌아왔다: 바깥 터미널에 자료가 그대로라 다시 보내지 않는다
         g.note_clients(Some(Clients { key: String::new(), draws: None, ..Default::default() }));
         assert_eq!(g.drawing(), (Mode::None, false));
@@ -2385,6 +2436,12 @@ mod tests {
         g.note_clients(Some(Clients { key: "10,12".into(), draws: Some(true), unnamed: false }));
         assert!(!g.recheck_soon());
         assert_eq!(g.drawing(), (Mode::Tmux, true));
+        assert!(g.cleared, "이름을 알게 된 새 클라이언트(12)에는 보낸다");
+        // 크기 바뀜·포커스 때 읽지 않았으면 처음 그리기 전에 읽는다
+        g.mark_clients_stale();
+        assert!(g.clients_stale());
+        g.note_clients(Some(cl("10,12")));
+        assert!(!g.clients_stale());
         // always(`watch_clients` 꺼짐)는 쉬지 않는다
         let mut a = Gfx::new(Mode::Tmux, 0);
         a.note_clients(Some(Clients { key: "10".into(), draws: None, ..Default::default() }));

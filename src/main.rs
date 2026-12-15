@@ -245,6 +245,11 @@ async fn main() -> Result<()> {
     let gfx_support = detected.support;
     graphics::set_support(gfx_support);
     let gfx_mode = gfx_support.mode;
+    // tmux 안: 붙은 클라이언트 (auto면 그리지 못하는 터미널만 붙어 있을 때 플러그인이 읽기 전에 support()를 none으로: Gfx를 만들 때 적는다)
+    let start_clients = if gfx_mode == graphics::Mode::Tmux { graphics::tmux_clients() } else { None };
+    if images == graphics::Setting::Auto && start_clients.as_ref().is_some_and(|c| c.draws.is_none()) {
+        graphics::set_support(graphics::Support::new(graphics::Mode::None, false));
+    }
     note_cell_size();
     let (plugin, failed) = load_plugins(&found.plugins, found.user_init.as_ref(), &mut notices);
     answer_failed_notice(&found, &failed, &mut notices);
@@ -320,10 +325,11 @@ async fn main() -> Result<()> {
         gfx.discard_probe = Some(graphics::tmux_discarded);
         // auto: 붙은 클라이언트가 그릴 수 있는지 본다 (always는 묻지 않고 그린다)
         gfx.watch_clients = images == graphics::Setting::Auto;
+        gfx.publish = true;
         if let Some(h) = graphics::pane_high(std::env::var("TMUX_PANE").ok().as_deref()) {
             gfx.set_high(h);
         }
-        gfx.set_clients(graphics::tmux_clients());
+        gfx.set_clients(start_clients);
         // 글 위 그림을 상자 크기로 고치는 일은 뒤에서: 끝나면 루프를 깨워 다시 그린다
         gfx.prep = Some(gfxprep::Prep::new(std::sync::Arc::new(move || {
             let _ = prep_tx.send(());
@@ -417,6 +423,26 @@ fn note_cell_size() {
 fn note_tmux_clients(app: &App) {
     let watching = app.state.gfx.lock().is_ok_and(|g| g.watching());
     if watching {
+        let clients = graphics::tmux_clients();
+        if let Ok(mut g) = app.state.gfx.lock() {
+            g.note_clients(clients);
+        }
+    } else if let Ok(mut g) = app.state.gfx.lock() {
+        g.mark_clients_stale();
+    }
+}
+
+/// tmux 안 그림: 그린 그림이 없어 붙은 클라이언트를 읽지 않은 사이에 그릴 그림이 생겼다 → 그리기 전에 한 번 읽는다 (그동안 못 그리는
+/// 터미널이 붙었으면 쉰다)
+fn refresh_tmux_clients(app: &App) {
+    if !app.state.gfx.lock().is_ok_and(|g| g.clients_stale()) {
+        return;
+    }
+    let pictures = {
+        let im = app.state.images.borrow();
+        im.has_placements() || !im.backgrounds.is_empty()
+    };
+    if pictures {
         let clients = graphics::tmux_clients();
         if let Ok(mut g) = app.state.gfx.lock() {
             g.note_clients(clients);
@@ -769,6 +795,7 @@ async fn run(
                     After::Continue => {}
                 }
             }
+            refresh_tmux_clients(app);
             terminal.draw(|f| view::draw(f, &mut app.state))?;
             if app.state.shown_cursor() != cursor {
                 cursor = app.state.shown_cursor();

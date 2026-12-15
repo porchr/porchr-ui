@@ -37,6 +37,9 @@ struct State {
     running: Option<(Key, (u16, u16))>,
     /// 일꾼이 한 일 수 (시험)
     runs: usize,
+    /// 시험: 일꾼이 꺼낸 뒤 고치기 전에 기다린다
+    #[cfg(test)]
+    hold: bool,
 }
 
 type Shared = Arc<(Mutex<State>, Condvar)>;
@@ -72,6 +75,8 @@ impl Prep {
             st.done.remove(&key);
         }
         if st.jobs.iter().any(|j| j.key == key && j.cell == cell) || st.running == Some((key, cell)) {
+            // 하는 중인 것을 취소했다가 다시 부탁했으면 끝난 것을 둔다
+            st.wanted.insert(key);
             return None;
         }
         st.jobs.retain(|j| j.key != key);
@@ -101,9 +106,15 @@ impl Prep {
     pub fn clear(&mut self) {
         let mut st = self.shared.0.lock().unwrap_or_else(|e| e.into_inner());
         let (running, runs) = (st.running, st.runs);
+        #[cfg(test)]
+        let hold = st.hold;
         *st = State::default();
         st.running = running;
         st.runs = runs;
+        #[cfg(test)]
+        {
+            st.hold = hold;
+        }
     }
 
     /// 시험: 일꾼을 띄우지 않고 부탁만 쌓는다 (`go`로 띄운다)
@@ -116,6 +127,14 @@ impl Prep {
     pub fn go(&mut self) {
         self.started = false;
         self.start();
+    }
+
+    /// 시험: 일꾼이 꺼낸 뒤 고치기 전에 붙잡는다·놓는다
+    #[cfg(test)]
+    pub fn set_hold(&self, hold: bool) {
+        let (lock, cv) = &*self.shared;
+        lock.lock().unwrap_or_else(|e| e.into_inner()).hold = hold;
+        cv.notify_all();
     }
 
     #[cfg(test)]
@@ -149,6 +168,13 @@ fn work(shared: Shared, wake: Wake) {
                 st = cv.wait(st).unwrap_or_else(|e| e.into_inner());
             }
         };
+        #[cfg(test)]
+        {
+            let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+            while st.hold {
+                st = cv.wait(st).unwrap_or_else(|e| e.into_inner());
+            }
+        }
         let frames = crate::graphics::reshape(&job.pic, job.key.shape, job.key.cols, job.key.rows, job.cell);
         let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
         st.running = None;
@@ -210,22 +236,28 @@ mod tests {
         assert!(p.get_or_ask(key, &pic, (8, 16)).is_none(), "취소한 것은 버렸다");
     }
 
-    /// 일꾼이 하는 중에 같은 것을 다시 부탁해도 다시 하지 않고, 끝난 것을 버리지 않는다
+    /// 일꾼이 하는 중에 같은 것을 다시 부탁해도 다시 하지 않고, 끝난 것을 버리지 않는다. 하는 중인 것을 취소했다가 다시 부탁해도 남는다
     #[test]
     fn asking_while_running_keeps_the_result() {
         static WOKE: AtomicUsize = AtomicUsize::new(0);
         let mut p = Prep::new(Arc::new(|| {
             WOKE.fetch_add(1, Ordering::SeqCst);
         }));
-        let big = pic(1, 60);
+        p.set_hold(true);
+        let one = pic(1, 2);
         let key = Key { uid: 1, cols: 8, rows: 4, shape: Shape::Cut(Src::full(40, 20)) };
-        assert!(p.get_or_ask(key, &big, (10, 20)).is_none());
-        wait_until(|| p.shared.0.lock().unwrap().running.is_some() || WOKE.load(Ordering::SeqCst) > 0);
-        for _ in 0..20 {
-            let _ = p.get_or_ask(key, &big, (10, 20));
+        assert!(p.get_or_ask(key, &one, (10, 20)).is_none());
+        wait_until(|| p.shared.0.lock().unwrap().running.is_some());
+        for _ in 0..5 {
+            assert!(p.get_or_ask(key, &one, (10, 20)).is_none());
         }
+        assert!(p.shared.0.lock().unwrap().jobs.is_empty(), "하는 중인 것을 다시 쌓지 않는다");
+        p.cancel(&key);
+        assert!(p.get_or_ask(key, &one, (10, 20)).is_none(), "취소했다가 다시 부탁");
+        assert!(p.pending(&key));
+        p.set_hold(false);
         wait_until(|| WOKE.load(Ordering::SeqCst) > 0);
-        assert!(p.get_or_ask(key, &big, (10, 20)).is_some(), "끝난 것이 남았다");
+        assert!(p.get_or_ask(key, &one, (10, 20)).is_some(), "끝난 것이 남았다");
         assert_eq!(p.runs(), 1);
     }
 }
