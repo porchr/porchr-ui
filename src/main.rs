@@ -247,7 +247,7 @@ async fn main() -> Result<()> {
     let gfx_mode = gfx_support.mode;
     // tmux 안: 붙은 클라이언트 (auto면 그리지 못하는 터미널만 붙어 있을 때 플러그인이 읽기 전에 support()를 none으로: Gfx를 만들 때 적는다)
     let start_clients = if gfx_mode == graphics::Mode::Tmux { graphics::tmux_clients() } else { None };
-    if images == graphics::Setting::Auto && start_clients.as_ref().is_some_and(|c| c.draws.is_none()) {
+    if images == graphics::Setting::Auto && start_clients.as_ref().is_some_and(|c| c.draws.is_none() && !c.key.is_empty()) {
         graphics::set_support(graphics::Support::new(graphics::Mode::None, false));
     }
     note_cell_size();

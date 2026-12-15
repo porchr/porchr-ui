@@ -519,8 +519,11 @@ pub struct Gfx {
     pub can_send: Option<fn() -> bool>,
     /// 마지막으로 "못 보낸다"고 본 때 (그 뒤 1초는 묻지 않는다. "보낸다"는 담아 두지 않는다: 창을 바꾼 바로 뒤의 명령이 버려진다)
     probed: Option<std::time::Instant>,
-    /// `Tmux`: 이 창을 보는 세션들에 붙은 클라이언트 (pid들: 바뀌었으면 다시 보낸다)
-    clients: Option<String>,
+    /// `Tmux`: 마지막으로 읽은, 이 창을 보고 있는 클라이언트 (pid들: passthrough는 이 패인을 보는 클라이언트에만 간다)
+    viewing: HashSet<String>,
+    /// `Tmux`: 보낸 그림 자료를 모두 가진 클라이언트. None이면 아직 보낸 것이 없다 (모두 가졌다). 자료를 보낼 때마다 그때 보던
+    /// 클라이언트로 좁히고, 모두 다시 보내면 보던 클라이언트로. 보는 클라이언트 중 여기 없는 것이 있으면 모두 다시 보낸다
+    have: Option<HashSet<String>>,
     /// `Tmux`: 붙은 클라이언트가 그릴 수 있는지 본다 (`[ui] images = "auto"`: always는 묻지 않고 그린다)
     pub watch_clients: bool,
     /// `Tmux`: 붙은 클라이언트 중 자리 글자를 못 그리는 것이 있거나 붙은 클라이언트가 없다: 그리지 않고 쉰다 ([`Gfx::drawing`])
@@ -606,7 +609,8 @@ impl Gfx {
             keep: false,
             can_send: None,
             probed: None,
-            clients: None,
+            viewing: HashSet::new(),
+            have: None,
             watch_clients: false,
             paused: false,
             recheck: None,
@@ -698,8 +702,8 @@ impl Gfx {
         if self.mode != Mode::Tmux {
             return;
         }
-        let Some(c) = clients else { return };
         self.clients_stale = false;
+        let Some(c) = clients else { return };
         // 이름을 아직 모르는 클라이언트(붙은 직후: tmux가 바깥 터미널의 XTVERSION 답을 받기 전): 곧 다시 읽는다
         if !c.unnamed {
             self.recheck = None;
@@ -707,13 +711,15 @@ impl Gfx {
             self.recheck = Some(std::time::Instant::now() + std::time::Duration::from_secs(3));
         }
         self.seen = Some(c.key.clone());
-        // 자료를 가진 클라이언트(`clients`)에 없던 클라이언트가 붙었으면 모두 다시 보낸다. 그리는 동안만 견준다: 쉬는 동안(못 그리는 터미널이
-        // 같이 붙었다, 붙은 클라이언트가 없다)은 보내지 않으니 견주지 않고, 다시 그리게 되었을 때 견준다. 클라이언트가 떠나기만 했으면 그대로
+        // 이 창을 보는 클라이언트 중 자료를 다 갖지 않은 것(`have`)이 있으면 모두 다시 보낸다: 다른 터미널이 붙었다, 세션 묶음의 다른 창을
+        // 보던 클라이언트가 그사이 보낸 자료를 못 받고 이 창으로 왔다. 그리는 동안만 견준다 (쉬는 동안은 보내지 않는다: 다시 그리게 되면
+        // 견준다). 클라이언트가 떠나기만 했거나, 다른 세션·창을 보다 그사이 보낸 것 없이 돌아왔으면 그대로
         let drawing = !c.key.is_empty() && !(self.watch_clients && c.draws.is_none());
         if drawing {
-            let had: HashSet<&str> = self.clients.as_deref().unwrap_or("").split(',').filter(|p| !p.is_empty()).collect();
-            if c.key.split(',').any(|p| !had.contains(p)) {
-                self.cleared = true;
+            if let Some(have) = &self.have {
+                if c.viewing.split(',').any(|p| !p.is_empty() && !have.contains(p)) {
+                    self.cleared = true;
+                }
             }
         }
         self.set_clients(Some(c));
@@ -759,14 +765,20 @@ impl Gfx {
             if let Some(under) = c.draws {
                 self.under_text = under;
             }
-            // 플러그인이 보는 그리는 길도 (`porchr.image.support()`: 쉬는 동안은 none, 화면 묶음이 빈 그림 상자를 두지 않는다)
+            // 플러그인이 보는 그리는 길도 (`porchr.image.support()`): 붙은 터미널이 그리지 못할 때만 none (화면 묶음이 빈 그림 상자를 두지
+            // 않는다). 붙은 클라이언트가 없거나 막 붙어 이름을 기다리는 동안은 tmux 그대로 (그동안 받은 그림을 플러그인이 버리지 않게: 바뀌어도
+            // 플러그인에 알리지 않는다)
             if self.publish {
-                let (mode, under) = self.drawing();
+                let cannot = self.paused && !c.key.is_empty() && self.recheck.is_none();
+                let (mode, under) = if cannot { (Mode::None, false) } else { (self.mode, self.under_text) };
                 set_support(Support::new(mode, under));
             }
         }
-        if !c.key.is_empty() && !self.paused {
-            self.clients = Some(c.key);
+        self.viewing = c.viewing.split(',').filter(|p| !p.is_empty()).map(str::to_string).collect();
+        // 떠난 클라이언트는 뺀다 (다시 붙으면 새 pid다)
+        if let Some(have) = self.have.as_mut() {
+            let attached: HashSet<&str> = c.key.split(',').collect();
+            have.retain(|p| attached.contains(p.as_str()));
         }
     }
 
@@ -814,6 +826,14 @@ impl Gfx {
         }
         self.on_term.insert(id);
         self.data_in_flight = true;
+        // 지금 이 창을 보는 클라이언트만 받는다 (`Tmux`: 모두 다시 보낼 때는 `frame`이 보던 클라이언트로 다시 정한다)
+        if self.mode == Mode::Tmux {
+            let viewing = &self.viewing;
+            match self.have.as_mut() {
+                Some(h) => h.retain(|p| viewing.contains(p)),
+                None => self.have = Some(viewing.clone()),
+            }
+        }
     }
 
     /// 한 프레임: 바라는 그림(`wants`)에 맞춰 보내기·놓기·지우기 명령을 쌓는다. `live`는 플러그인이 아직 쥔 그림 (`Kitty`는 그것만 자료를 둔다).
@@ -823,6 +843,10 @@ impl Gfx {
         if self.cleared {
             self.cleared = false;
             self.relayout = false;
+            // 모두 다시 보낸다: 지금 보는 클라이언트가 모두 갖게 된다
+            if self.mode == Mode::Tmux {
+                self.have = Some(self.viewing.clone());
+            }
             match self.mode {
                 // 터미널이 놓기와 놓기 없는 자료를 지웠다 (그래도 옛 놓기를 지운다: ED2에 놓기를 남기는 터미널이면 유령이 된다)
                 Mode::Kitty => {
@@ -1036,6 +1060,10 @@ impl Gfx {
         for u in self.uploads.values_mut() {
             u.used = false;
         }
+        // 그림이 하나도 남지 않았다: 빠진 자료가 있는 클라이언트도 없다
+        if self.uploads.is_empty() && self.doomed.is_empty() {
+            self.have = None;
+        }
     }
 
     /// `Tmux`: 지우기 → 닻 → 그림 자료(글 위 그림은 자리 글자 놓기) → 상대 놓기 차례로 보낸다
@@ -1103,6 +1131,7 @@ impl Gfx {
         ids.sort_unstable();
         ids.dedup();
         self.uploads.clear();
+        self.have = None;
         if let Some(p) = self.prep.as_mut() {
             p.clear();
         }
@@ -1318,16 +1347,18 @@ pub fn tmux_discarded() -> Option<u64> {
 /// tmux 안 이 창을 보는 클라이언트 ([`tmux_clients`])
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Clients {
-    /// pid들 (차례대로, 쉼표로): 바뀌면 다른 터미널이 붙었다
+    /// 이 창에 이어진 세션들에 붙은 클라이언트 pid들 (차례대로, 쉼표로)
     pub key: String,
+    /// 그중 지금 이 창을 보는 것 (passthrough를 받는 클라이언트)
+    pub viewing: String,
     /// 모두 자리 글자를 그리면 상대 놓기(글 아래 그림)도 모두 아나. 하나라도 못 그리거나 붙은 클라이언트가 없으면 None
     pub draws: Option<bool>,
     /// 이름(`client_termtype`)이 빈 클라이언트가 있다 (붙은 직후이거나 XTVERSION에 답하지 않는 터미널)
     pub unnamed: bool,
 }
 
-/// 이 패인의 창에 이어진 세션들(세션 묶음 `new -t`이면 여럿)에 붙은 클라이언트. 읽지 못하면 None.
-/// tmux 한 번: `display -p '#{window_linked_sessions_list}' ; list-clients -F …`
+/// 이 패인의 창에 이어진 세션들(세션 묶음 `new -t`이면 여럿)에 붙은 클라이언트와 그중 이 창을 보는 것. 읽지 못하면 None.
+/// tmux 한 번: `display -p '#{window_linked_sessions_list}\t#{window_id}' ; list-clients -F …` (클라이언트의 `window_id`는 그 클라이언트가 보는 창)
 pub fn tmux_clients() -> Option<Clients> {
     let pane = std::env::var("TMUX_PANE").ok().filter(|p| !p.is_empty());
     let mut cmd = std::process::Command::new("tmux");
@@ -1335,7 +1366,7 @@ pub fn tmux_clients() -> Option<Clients> {
     if let Some(p) = pane {
         cmd.arg("-t").arg(p);
     }
-    cmd.arg("#{window_linked_sessions_list}").arg(";").arg("list-clients").arg("-F").arg("#{client_pid}\t#{client_session}\t#{client_termtype}");
+    cmd.arg("#{window_linked_sessions_list}\t#{window_id}").arg(";").arg("list-clients").arg("-F").arg("#{client_pid}\t#{client_session}\t#{window_id}\t#{client_termtype}");
     let out = cmd.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
     if !out.status.success() {
         return None;
@@ -1343,20 +1374,27 @@ pub fn tmux_clients() -> Option<Clients> {
     Some(parse_clients(&String::from_utf8_lossy(&out.stdout)))
 }
 
-/// [`tmux_clients`]의 출력: 첫 줄은 이 창에 이어진 세션 이름들(쉼표로), 그 뒤는 서버의 모든 클라이언트 (pid, 세션, 바깥 터미널 이름·판)
+/// [`tmux_clients`]의 출력: 첫 줄은 이 창에 이어진 세션 이름들(쉼표로)과 이 창, 그 뒤는 서버의 모든 클라이언트 (pid, 세션, 보는 창,
+/// 바깥 터미널 이름·판)
 pub fn parse_clients(out: &str) -> Clients {
     let mut lines = out.lines();
-    let linked: Vec<&str> = lines.next().unwrap_or("").split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+    let mut head = lines.next().unwrap_or("").splitn(2, '\t');
+    let linked: Vec<&str> = head.next().unwrap_or("").split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+    let window = head.next().unwrap_or("").trim();
     let mut pids = vec![];
+    let mut viewing = vec![];
     let mut draws = Some(true);
     let mut unnamed = false;
     for l in lines {
-        let mut f = l.splitn(3, '\t');
-        let (pid, session, term) = (f.next().unwrap_or("").trim(), f.next().unwrap_or(""), f.next().unwrap_or(""));
+        let mut f = l.splitn(4, '\t');
+        let (pid, session, win, term) = (f.next().unwrap_or("").trim(), f.next().unwrap_or(""), f.next().unwrap_or("").trim(), f.next().unwrap_or(""));
         if pid.is_empty() || (!linked.is_empty() && !linked.contains(&session)) {
             continue;
         }
         pids.push(pid.to_string());
+        if !window.is_empty() && win == window {
+            viewing.push(pid.to_string());
+        }
         unnamed |= term.trim().is_empty();
         draws = match (draws, tmux_draws(&format!("on|{term}"))) {
             (Some(a), Some(b)) => Some(a && b),
@@ -1367,7 +1405,8 @@ pub fn parse_clients(out: &str) -> Clients {
         draws = None;
     }
     pids.sort();
-    Clients { key: pids.join(","), draws, unnamed }
+    viewing.sort();
+    Clients { key: pids.join(","), viewing: viewing.join(","), draws, unnamed }
 }
 
 /// tmux 안 그림 번호의 맨 위 바이트: 패인 번호(`TMUX_PANE` = `%N`)에서. 패인마다 다르니 바깥 터미널 하나를 같이 쓰는 porchr-ui들의
@@ -1575,7 +1614,7 @@ mod tests {
     use super::*;
 
     fn cl(key: &str) -> Clients {
-        Clients { key: key.into(), draws: Some(true), ..Default::default() }
+        Clients { key: key.into(), viewing: key.into(), draws: Some(true), ..Default::default() }
     }
 
     fn pic(uid: u64, frames: usize) -> Arc<Picture> {
@@ -2372,11 +2411,12 @@ mod tests {
     /// 붙은 클라이언트: 이 창에 이어진 세션(세션 묶음)의 클라이언트만, 모두 그리면 그린다
     #[test]
     fn clients_of_linked_sessions() {
-        let out = "main,main-2\n10\tmain\tghostty 1.4.0\n30\tother\tApple_Terminal\n20\tmain-2\tkitty(0.30.1)\n";
-        assert_eq!(parse_clients(out), Clients { key: "10,20".into(), draws: Some(false), ..Default::default() }, "다른 세션의 클라이언트는 빼고, kitty 0.30은 상대 놓기를 모른다");
-        assert_eq!(parse_clients("main\n10\tmain\tghostty 1.4.0\n").draws, Some(true));
-        assert_eq!(parse_clients("main\n10\tmain\tghostty 1.4.0\n11\tmain\t\n").draws, None, "이름을 모르는 클라이언트(Terminal.app 등)가 붙었다");
-        assert_eq!(parse_clients("main\n"), Clients { key: String::new(), draws: None, ..Default::default() }, "붙은 클라이언트가 없다");
+        let out = "main,main-2\t@0\n10\tmain\t@0\tghostty 1.4.0\n30\tother\t@4\tApple_Terminal\n20\tmain-2\t@1\tkitty(0.30.1)\n";
+        assert_eq!(parse_clients(out), Clients { key: "10,20".into(), viewing: "10".into(), draws: Some(false), unnamed: false }, "다른 세션의 클라이언트는 빼고, 세션 묶음의 다른 창을 보는 20은 이 창을 보지 않는다, kitty 0.30은 상대 놓기를 모른다");
+        assert_eq!(parse_clients("main\t@0\n10\tmain\t@0\tghostty 1.4.0\n").draws, Some(true));
+        let unknown = parse_clients("main\t@0\n10\tmain\t@0\tghostty 1.4.0\n11\tmain\t@0\t\n");
+        assert_eq!((unknown.draws, unknown.unnamed), (None, true), "이름을 모르는 클라이언트(Terminal.app 등)가 붙었다");
+        assert_eq!(parse_clients("main\t@0\n"), Clients::default(), "붙은 클라이언트가 없다");
         assert_eq!(pane_high(Some("%3")), Some(4));
         assert_eq!(pane_high(Some("%254")), Some(255));
         assert_eq!(pane_high(Some("%255")), Some(1));
@@ -2429,23 +2469,51 @@ mod tests {
         g.frame(&[w2.clone()], &HashSet::new(), None);
         assert!(!g.take_pending().contains("a=t"), "읽지 못한 것을 바뀜으로 보지 않는다");
         // 이름을 모르는 클라이언트가 막 붙었다: 곧 다시 읽는다 (3초 동안), 이름을 알면 그만
-        g.note_clients(Some(Clients { key: "10,12".into(), draws: None, unnamed: true }));
+        g.note_clients(Some(Clients { key: "10,12".into(), viewing: "10,12".into(), draws: None, unnamed: true }));
         assert!(g.recheck_soon());
-        g.note_clients(Some(Clients { key: "10,12".into(), draws: None, unnamed: true }));
+        g.note_clients(Some(Clients { key: "10,12".into(), viewing: "10,12".into(), draws: None, unnamed: true }));
         assert!(g.recheck_soon(), "같은 클라이언트를 다시 읽어도 3초까지는 이어서");
-        g.note_clients(Some(Clients { key: "10,12".into(), draws: Some(true), unnamed: false }));
+        g.note_clients(Some(Clients { key: "10,12".into(), viewing: "10,12".into(), draws: Some(true), unnamed: false }));
         assert!(!g.recheck_soon());
         assert_eq!(g.drawing(), (Mode::Tmux, true));
         assert!(g.cleared, "이름을 알게 된 새 클라이언트(12)에는 보낸다");
-        // 크기 바뀜·포커스 때 읽지 않았으면 처음 그리기 전에 읽는다
+        // 크기 바뀜·포커스 때 읽지 않았으면 처음 그리기 전에 읽는다 (읽지 못해도 표시는 내린다: 그리기마다 tmux를 띄우지 않게)
         g.mark_clients_stale();
         assert!(g.clients_stale());
-        g.note_clients(Some(cl("10,12")));
+        g.note_clients(None);
         assert!(!g.clients_stale());
         // always(`watch_clients` 꺼짐)는 쉬지 않는다
         let mut a = Gfx::new(Mode::Tmux, 0);
         a.note_clients(Some(Clients { key: "10".into(), draws: None, ..Default::default() }));
         assert_eq!(a.drawing(), (Mode::Tmux, true));
+    }
+
+    /// 세션 묶음: 다른 창을 보는 클라이언트는 그동안 보낸 자료를 받지 못한다 → 이 창으로 오면 다시 보낸다. 보낸 것 없이 돌아오면 그대로
+    #[test]
+    fn tmux_resends_to_a_group_client_that_missed_data() {
+        let mut g = Gfx::new(Mode::Tmux, 0);
+        g.watch_clients = true;
+        let both = |viewing: &str| Clients { key: "10,20".into(), viewing: viewing.into(), draws: Some(true), unnamed: false };
+        g.set_clients(Some(both("10,20")));
+        let p = pic(3, 1);
+        let mut w = want(1, &p, vec![]);
+        w.id = g.tmux_id(3, 4, 2, Shape::Whole);
+        g.frame(&[w.clone()], &HashSet::new(), None);
+        assert!(g.take_pending().contains("a=t,f=100"));
+        // 20이 다른 창으로 갔다가 그사이 보낸 것 없이 돌아왔다
+        g.note_clients(Some(both("10")));
+        g.note_clients(Some(both("10,20")));
+        assert!(!g.cleared);
+        // 20이 다른 창에 있는 동안 새 그림을 보냈다 → 20이 돌아오면 다시
+        g.note_clients(Some(both("10")));
+        let q = pic(4, 1);
+        let mut w2 = want(2, &q, vec![]);
+        w.id = g.tmux_id(3, 4, 2, Shape::Whole);
+        w2.id = g.tmux_id(4, 4, 2, Shape::Whole);
+        g.frame(&[w.clone(), w2.clone()], &HashSet::new(), None);
+        assert!(g.take_pending().contains(&format!("i={},", w2.id)));
+        g.note_clients(Some(both("10,20")));
+        assert!(g.cleared, "20은 새 그림을 받지 못했다");
     }
 
     /// 바깥 터미널 이름·판: 자리 글자를 그리나, 상대 놓기를 아나
