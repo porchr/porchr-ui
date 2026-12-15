@@ -540,6 +540,9 @@ pub struct Gfx {
     discard_waits: u8,
     /// 버려져 이어서 다시 보낸 횟수 (`MAX_DISCARD_RESENDS`까지: 계속 버려지면 그만 보낸다)
     discard_resends: u8,
+    /// `Tmux`: 이번에 읽을 때까지 그림 자료를 보냈다: 그때 이 패인이 숨었거나 copy-mode면 전송 중간에 끊겼을 수 있다 (tmux는 숨은 패인·
+    /// copy-mode 패인의 passthrough를 버린다: 남은 조각이 버려져 그림이 깨진 채로 남는다) → 보일 때 모두 다시 보낸다
+    data_in_flight: bool,
     /// `Tmux`: 글 위 그림을 상자 크기로 고치는 일을 뒤에서 (gfxprep.rs). 없으면 그 자리에서 (시험)
     pub prep: Option<crate::gfxprep::Prep>,
 }
@@ -605,6 +608,7 @@ impl Gfx {
             discard_rising: false,
             discard_waits: 0,
             discard_resends: 0,
+            data_in_flight: false,
             prep: None,
         }
     }
@@ -746,6 +750,7 @@ impl Gfx {
             self.push(&keeper_cmd(id));
         }
         self.on_term.insert(id);
+        self.data_in_flight = true;
     }
 
     /// 한 프레임: 바라는 그림(`wants`)에 맞춰 보내기·놓기·지우기 명령을 쌓는다. `live`는 플러그인이 아직 쥔 그림 (`Kitty`는 그것만 자료를 둔다).
@@ -865,6 +870,10 @@ impl Gfx {
             self.discard_waits = 0;
             return;
         };
+        // 자료를 보낸 뒤 이 패인이 숨었다·copy-mode: 전송이 중간에 끊겼을 수 있다 (보이게 되면 다시 보낸다: `frame_tmux`가 미룬다)
+        if std::mem::take(&mut self.data_in_flight) && self.can_send.is_some_and(|f| !f()) {
+            self.cleared = true;
+        }
         let before = self.discard_seen.replace(v);
         if before.is_some_and(|b| v > b) && self.discard_waits < MAX_DISCARD_WAITS {
             self.discard_rising = true;
@@ -1043,6 +1052,7 @@ impl Gfx {
         self.discard_rising = false;
         self.discard_waits = 0;
         self.discard_resends = 0;
+        self.data_in_flight = false;
         let mut out = String::new();
         for id in ids {
             let c = delete_image_cmd(id);
@@ -2234,6 +2244,47 @@ mod tests {
         // 더 쓰지 않으면 고친 것도 버린다
         g.frame(&[], &HashSet::new(), None);
         assert!(!g.prep.as_ref().unwrap().pending(&prep_key(&UpKey { uid: 5, cols: 4, rows: 2, shape })));
+    }
+
+    /// Tmux: 자료를 보낸 뒤 읽을 때 이 패인이 숨었다(창 바꾸기·copy-mode): 전송이 끊겼을 수 있어 보이게 되면 모두 다시 보낸다
+    #[test]
+    fn tmux_resends_transfer_cut_by_hiding() {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+        static SHOWN: AtomicBool = AtomicBool::new(true);
+        let mut g = Gfx::new(Mode::Tmux, 0);
+        g.can_send = Some(|| SHOWN.load(Relaxed));
+        g.discard_probe = Some(|| Some(0));
+        let p = pic(3, 1);
+        let mut w = want(1, &p, vec![]);
+        let mut frame = |g: &mut Gfx| {
+            w.id = g.tmux_id(3, 4, 2, Shape::Whole);
+            g.frame(&[w.clone()], &HashSet::new(), None);
+            g.take_pending()
+        };
+        let due = |g: &mut Gfx| g.discard_due = g.discard_due.map(|_| std::time::Instant::now() - std::time::Duration::from_millis(1));
+        assert!(frame(&mut g).contains("a=t,f=100"));
+        // 그대로 보이면: 끝
+        due(&mut g);
+        assert_eq!(frame(&mut g), "");
+        assert!(!g.cleared);
+        // 다시 보낸 뒤(다시 붙기) 읽기 전에 숨었다
+        g.note_clients(None);
+        assert!(frame(&mut g).contains("a=t,f=100"));
+        SHOWN.store(false, Relaxed);
+        due(&mut g);
+        assert_eq!(frame(&mut g), "", "숨은 동안은 보내지 않는다");
+        assert!(g.has_unsent(), "보이게 되면 다시 보낸다");
+        SHOWN.store(true, Relaxed);
+        g.probed = None;
+        assert!(frame(&mut g).contains("a=t,f=100"), "보이게 되자 모두 다시");
+        // 다 보낸 것을 본 뒤에 숨은 것은 다시 보내지 않는다
+        due(&mut g);
+        frame(&mut g);
+        SHOWN.store(false, Relaxed);
+        frame(&mut g);
+        SHOWN.store(true, Relaxed);
+        g.probed = None;
+        assert!(!frame(&mut g).contains("a=t"));
     }
 
     /// 붙은 클라이언트: 이 창에 이어진 세션(세션 묶음)의 클라이언트만, 모두 그리면 그린다
