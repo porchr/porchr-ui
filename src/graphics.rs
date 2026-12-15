@@ -5,8 +5,9 @@
 //!   모르니 그림 자료만 passthrough(`ESC P tmux; … ESC \`)로 바깥 터미널에 보내고, 화면에는 유니코드 자리 글자(U+10EEEE + 줄·칸 결합
 //!   문자, 글자색 = 그림 번호)를 글처럼 쓴다. tmux가 글자처럼 옮기고 지운다 (스크롤·창 바꾸기). 그래서 같은 칸에 글을 둘 수 없다.
 //!   `None` = 못 그린다: 글 위 그림 자리는 빈 칸 (빈 상자), 글 아래 그림은 그리지 않는다
-//! - **켜기:** `[ui] images = "auto"(기본) | "always" | "never"`. auto는 tmux 밖이면 켤 때 터미널에 묻는다 (`a=q` 물음 뒤 DA1: DA1
-//!   답보다 먼저 그림 답이 오면 그린다). tmux 안에서는 묻지 않는다: 답이 키로 바뀌어 그 클라이언트의 활성 패인(다른 패인일 수 있다)에
+//! - **켜기:** `[ui] images = "auto"(기본) | "always" | "never"`. auto는 tmux 밖이면 켤 때 터미널에 묻는다 (`a=q` 물음, XTVERSION, DA1:
+//!   DA1 답보다 먼저 그림 답이 오면 그린다. DA1이 올 때까지 2초까지 기다리고, 그동안 친 키는 버리지 않고 키 읽기가 먼저 낸다. 늦은 답이
+//!   화면에 찍히지 않게 raw 모드를 그대로 두고 화면을 띄운다). tmux 안에서는 묻지 않는다: 답이 키로 바뀌어 그 클라이언트의 활성 패인(다른 패인일 수 있다)에
 //!   들어간다. 대신 tmux에 `allow-passthrough`(on·all)와 바깥 터미널 이름(`client_termtype`: 자리 글자를 그리는 Ghostty 1.4·kitty 0.28
 //!   이상)을 읽는다. always는 묻지 않고 tmux 안이면 `Tmux`, 밖이면 `Kitty`
 //! - **tmux 안에서 보내기:** `allow-passthrough on`이면 tmux는 숨은 패인(다른 창·확대한 다른 패인)의 passthrough를, `on`·`all` 모두
@@ -983,23 +984,113 @@ fn reshape(pic: &Picture, shape: Shape, cols: u16, rows: u16, cell: (u16, u16)) 
         .collect()
 }
 
-/// 켤 때 한 번: 어느 길로 그릴지. auto는 tmux 밖이면 터미널에 묻고 (raw 모드를 잠깐 켠다: 대체 화면에 들어가기 전), tmux 안이면
-/// tmux에 읽는다 (모듈 설명). always는 글 아래 그림도 그린다
-pub fn detect(setting: Setting, env: impl Fn(&str) -> Option<String>) -> Support {
+/// 켤 때 고른 것 ([`detect`])
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Detected {
+    pub support: Support,
+    /// 바깥 터미널이 가상 놓기(`U=1`)를 알고 화면 지우기에 남긴다 (Ghostty 1.4.0, kitty 0.28.0 이상): 그림 자료마다 가상 놓기를 하나
+    /// 붙여 두면 화면을 지워도(크기 바뀜) 자료가 남아 놓기만 다시 하면 된다 (`Gfx::keep`). tmux 안은 늘 (그런 터미널에서만 그린다)
+    pub keep: bool,
+    /// 터미널에 묻는 동안 사용자가 친 키 (답이 아닌 바이트): 버리지 않고 키 읽기 스레드가 먼저 낸다
+    pub typed: Vec<u8>,
+    /// 묻느라 켠 raw 모드를 그대로 두었다 (늦은 답이 화면에 찍히지 않게): 화면을 띄우기 전에 끝나면 되돌린다
+    pub raw: bool,
+}
+
+/// 묻는 글: 그림 물음(`a=q`) → XTVERSION(`CSI > q`, 바깥 터미널 이름·판) → DA1. DA1은 모든 터미널이 답하니 그 답이 오면 끝이다
+pub fn query() -> String {
+    format!("{}\x1b[>q\x1b[c", apc("i=31,s=1,v=1,a=q,t=d,f=24", "AAAA"))
+}
+
+/// 켤 때 한 번: 어느 길로 그릴지. auto는 tmux 밖이면 터미널에 묻고 (raw 모드를 켠다: 대체 화면에 들어가기 전), tmux 안이면
+/// tmux에 읽는다 (모듈 설명). always는 글 아래 그림도 그린다. tmux 안에서 passthrough가 켜져 있는데 붙은 클라이언트가 없으면
+/// (`client_termtype`이 비었다) tmux 길로 두고 클라이언트가 붙을 때 본다 (`Gfx::note_clients`)
+pub fn detect(setting: Setting, env: impl Fn(&str) -> Option<String>) -> Detected {
     let in_tmux = env("TMUX").is_some_and(|v| !v.is_empty());
+    let plain = |support: Support, keep: bool| Detected { support, keep, ..Default::default() };
     match setting {
-        Setting::Never => Support::default(),
-        Setting::Always if in_tmux => Support::new(Mode::Tmux, true),
-        Setting::Always => Support::new(Mode::Kitty, true),
-        Setting::Auto if in_tmux => match tmux_display(env("TMUX_PANE").as_deref(), "#{allow-passthrough}|#{client_termtype}").and_then(|v| tmux_draws(&v)) {
-            Some(under) => Support::new(Mode::Tmux, under),
-            None => Support::default(),
+        Setting::Never => Detected::default(),
+        Setting::Always if in_tmux => plain(Support::new(Mode::Tmux, true), true),
+        Setting::Always => plain(Support::new(Mode::Kitty, true), env_term(&env).and_then(|t| term_draws(&t)).is_some()),
+        Setting::Auto if in_tmux => match tmux_display(env("TMUX_PANE").as_deref(), "#{allow-passthrough}|#{client_termtype}").and_then(|v| tmux_start(&v)) {
+            Some(under) => plain(Support::new(Mode::Tmux, under), true),
+            None => Detected::default(),
         },
-        Setting::Auto => match ask_terminal(&format!("{}\x1b[c", apc("i=31,s=1,v=1,a=q,t=d,f=24", "AAAA"))) {
-            Some(reply) if answered_kitty(&reply) => Support::new(Mode::Kitty, true),
-            _ => Support::default(),
+        Setting::Auto => match ask_terminal(&query()) {
+            Some(reply) => {
+                let (replies, typed) = split_replies(&reply);
+                let term = xtversion(&replies).or_else(|| env_term(&env));
+                let support = if answered_kitty(&replies) { Support::new(Mode::Kitty, true) } else { Support::default() };
+                Detected { support, keep: support.mode == Mode::Kitty && term.and_then(|t| term_draws(&t)).is_some(), typed, raw: true }
+            }
+            None => Detected::default(),
         },
     }
+}
+
+/// 환경 변수로 본 바깥 터미널 이름·판 (`TERM_PROGRAM`·`TERM_PROGRAM_VERSION`: Ghostty, `TERM=xterm-kitty`: kitty, 판은 모른다)
+fn env_term(env: &impl Fn(&str) -> Option<String>) -> Option<String> {
+    match env("TERM_PROGRAM") {
+        Some(p) if p.eq_ignore_ascii_case("ghostty") => return Some(format!("ghostty {}", env("TERM_PROGRAM_VERSION").unwrap_or_default())),
+        _ => {}
+    }
+    env("TERM").filter(|t| t == "xterm-kitty").map(|_| "kitty".to_string())
+}
+
+/// 바깥 터미널 이름·판 글(`client_termtype`, XTVERSION: `ghostty 1.4.0`·`kitty(0.36.2)`)이 자리 글자를 그리면(Ghostty 1.4.0, kitty 0.28.0
+/// 이상. terminfo.dev 표에서 Ghostty 1.3.1은 자리 글자를 그리지 않았다) 상대 놓기도 아나(글 아래 그림: Ghostty 1.4.0, kitty 0.31.0 이상).
+/// 판이 없는 kitty(`TERM=xterm-kitty`)는 0.31.0 이상으로 본다 (자리 글자는 2023년 판부터)
+pub fn term_draws(term: &str) -> Option<bool> {
+    let term = term.trim().to_ascii_lowercase();
+    let name: String = term.chars().take_while(|c| c.is_ascii_alphabetic() || *c == '-').collect();
+    let rest = &term[name.len()..];
+    let digits: String = rest.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    let mut ver = digits.split('.').map(|n| n.parse::<u32>().unwrap_or(0));
+    let v = (ver.next().unwrap_or(0), ver.next().unwrap_or(0), ver.next().unwrap_or(0));
+    match name.as_str() {
+        "ghostty" if v >= (1, 4, 0) => Some(true),
+        "kitty" if digits.is_empty() => Some(true),
+        "kitty" if v >= (0, 28, 0) => Some(v >= (0, 31, 0)),
+        _ => None,
+    }
+}
+
+/// XTVERSION 답(`ESC P > | 이름 판 ESC \`)의 이름·판
+pub fn xtversion(reply: &[u8]) -> Option<String> {
+    let s = String::from_utf8_lossy(reply);
+    let start = s.find("\x1bP>|")? + 4;
+    let end = s[start..].find("\x1b\\")? + start;
+    Some(s[start..end].to_string())
+}
+
+/// 읽은 바이트를 답(그림 물음 APC, XTVERSION DCS, DA1 `ESC [ ? … c`)과 그 밖(그동안 친 키)으로 가른다
+pub fn split_replies(b: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let (mut replies, mut typed) = (vec![], vec![]);
+    let mut i = 0;
+    // `ESC \`까지 (없으면 끝까지)
+    let st_end = |from: usize| (from..b.len().saturating_sub(1)).find(|&j| b[j] == 0x1b && b[j + 1] == b'\\').map_or(b.len(), |j| j + 2);
+    while i < b.len() {
+        if b[i] == 0x1b && i + 1 < b.len() && matches!(b[i + 1], b'_' | b'P') {
+            let end = st_end(i + 2);
+            replies.extend_from_slice(&b[i..end]);
+            i = end;
+            continue;
+        }
+        if b[i] == 0x1b && i + 2 < b.len() && b[i + 1] == b'[' && b[i + 2] == b'?' {
+            let mut j = i + 3;
+            while j < b.len() && (b[j].is_ascii_digit() || b[j] == b';') {
+                j += 1;
+            }
+            if j < b.len() && b[j] == b'c' {
+                replies.extend_from_slice(&b[i..=j]);
+                i = j + 1;
+                continue;
+            }
+        }
+        typed.push(b[i]);
+        i += 1;
+    }
+    (replies, typed)
 }
 
 /// tmux에 형식 하나를 읽는다 (`display -p`, 이 패인 기준). 사용자 tmux 서버는 읽기만 한다
@@ -1013,24 +1104,28 @@ fn tmux_display(pane: Option<&str>, format: &str) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// `allow-passthrough|client_termtype`: passthrough가 켜져 있고 바깥 터미널이 자리 글자를 그리면(Ghostty 1.4.0, kitty 0.28.0 이상.
-/// terminfo.dev 표에서 Ghostty 1.3.1은 자리 글자를 그리지 않았다) 상대 놓기도 아나(글 아래 그림: Ghostty 1.4.0, kitty 0.31.0 이상)
+/// `allow-passthrough|client_termtype`: passthrough가 켜져 있고 바깥 터미널이 자리 글자를 그리면 상대 놓기도 아나 ([`term_draws`])
 pub fn tmux_draws(v: &str) -> Option<bool> {
     let (pass, term) = v.split_once('|').unwrap_or((v, ""));
     if !matches!(pass.trim(), "on" | "all" | "1" | "2") {
         return None;
     }
-    let term = term.trim().to_ascii_lowercase();
-    let name: String = term.chars().take_while(|c| c.is_ascii_alphabetic() || *c == '-').collect();
-    let rest = &term[name.len()..];
-    let digits: String = rest.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit() || *c == '.').collect();
-    let mut ver = digits.split('.').map(|n| n.parse::<u32>().unwrap_or(0));
-    let v = (ver.next().unwrap_or(0), ver.next().unwrap_or(0), ver.next().unwrap_or(0));
-    match name.as_str() {
-        "ghostty" if v >= (1, 4, 0) => Some(true),
-        "kitty" if v >= (0, 28, 0) => Some(v >= (0, 31, 0)),
-        _ => None,
+    let term = term.trim();
+    // 판 없는 이름(`kitty`)은 tmux가 판을 읽지 못한 것: 모른다
+    if !term.chars().any(|c| c.is_ascii_digit()) {
+        return None;
     }
+    term_draws(term)
+}
+
+/// 켤 때 (tmux 안): [`tmux_draws`]에 더해, passthrough가 켜져 있는데 붙은 클라이언트가 없으면(`client_termtype`이 비었다) tmux 길로 둔다
+/// (글 아래 그림도 그린다고 보고, 클라이언트가 붙으면 `Gfx::note_clients`가 본다)
+pub fn tmux_start(v: &str) -> Option<bool> {
+    let (pass, term) = v.split_once('|').unwrap_or((v, ""));
+    if matches!(pass.trim(), "on" | "all" | "1" | "2") && term.trim().is_empty() {
+        return Some(true);
+    }
+    tmux_draws(v)
 }
 
 /// tmux 안: 이 패인의 세션에 붙은 클라이언트가 버린 출력 바이트의 합 (`#{client_discarded}`). 읽지 못하면 None
@@ -1115,7 +1210,8 @@ fn da1_done(b: &[u8]) -> bool {
     false
 }
 
-/// 터미널에 묻고 DA1 답까지 읽는다 (0.5초까지). 표준 입력이 터미널이 아니면 None
+/// 터미널에 묻고 DA1 답까지 읽는다 (2초까지: 먼 ssh도 기다린다. 모든 터미널이 DA1에 답하니 보통은 바로 끝난다). 표준 입력이
+/// 터미널이 아니면 None. 읽은 뒤에도 raw 모드를 그대로 둔다 (그 뒤에 온 답이 화면에 찍히지 않게: 부른 쪽이 화면을 띄우거나 되돌린다)
 fn ask_terminal(query: &str) -> Option<Vec<u8>> {
     // SAFETY: isatty는 fd만 본다
     if unsafe { libc::isatty(0) } != 1 {
@@ -1127,7 +1223,7 @@ fn ask_terminal(query: &str) -> Option<Vec<u8>> {
     let mut buf = vec![];
     if wrote {
         let start = std::time::Instant::now();
-        let limit = std::time::Duration::from_millis(500);
+        let limit = std::time::Duration::from_secs(2);
         while !da1_done(&buf) {
             let left = limit.saturating_sub(start.elapsed());
             if left.is_zero() {
@@ -1148,7 +1244,9 @@ fn ask_terminal(query: &str) -> Option<Vec<u8>> {
             buf.extend_from_slice(&tmp[..n as usize]);
         }
     }
-    let _ = ratatui::crossterm::terminal::disable_raw_mode();
+    if !wrote {
+        let _ = ratatui::crossterm::terminal::disable_raw_mode();
+    }
     wrote.then_some(buf)
 }
 
@@ -1859,9 +1957,17 @@ mod tests {
     fn settings_and_replies() {
         let tmux = |k: &str| (k == "TMUX").then(|| "/tmp/tmux-1/default,1,0".to_string());
         let plain = |_: &str| None;
-        assert_eq!(detect(Setting::Always, tmux), Support { mode: Mode::Tmux, under_text: true });
-        assert_eq!(detect(Setting::Always, plain), Support { mode: Mode::Kitty, under_text: true });
-        assert_eq!(detect(Setting::Never, tmux), Support { mode: Mode::None, under_text: false });
+        assert_eq!(detect(Setting::Always, tmux).support, Support { mode: Mode::Tmux, under_text: true });
+        assert!(detect(Setting::Always, tmux).keep, "tmux 안은 자리 글자를 그리는 터미널에서만 그리니 늘 가상 놓기를 둔다");
+        assert_eq!(detect(Setting::Always, plain).support, Support { mode: Mode::Kitty, under_text: true });
+        assert!(!detect(Setting::Always, plain).keep, "모르는 터미널에는 가상 놓기를 보내지 않는다 (모르면 커서 자리에 그릴 수 있다)");
+        let ghostty = |k: &str| match k {
+            "TERM_PROGRAM" => Some("ghostty".to_string()),
+            "TERM_PROGRAM_VERSION" => Some("1.4.0".to_string()),
+            _ => None,
+        };
+        assert!(detect(Setting::Always, ghostty).keep);
+        assert_eq!(detect(Setting::Never, tmux).support, Support { mode: Mode::None, under_text: false });
         assert!(!Support::new(Mode::None, true).under_text);
         assert!(answered_kitty(b"\x1b_Gi=31;OK\x1b\\\x1b[?62;22c"));
         assert!(!answered_kitty(b"\x1b[?62;22c"));
@@ -1870,5 +1976,34 @@ mod tests {
         assert!(!da1_done(b"\x1b[?1;2"));
         assert_eq!(Setting::parse("auto"), Some(Setting::Auto));
         assert_eq!(Setting::parse("yes"), None);
+    }
+
+    /// 켤 때 묻기의 답 가르기: 그림 답·XTVERSION·DA1은 답, 그 사이에 친 키는 그대로 남긴다
+    #[test]
+    fn replies_and_typed_keys_split() {
+        let (r, typed) = split_replies(b"ab\x1b_Gi=31;OK\x1b\\c\x1bP>|ghostty 1.4.0\x1b\\d\x1b[?62;22c\r\x1b[A");
+        assert_eq!(typed, b"abcd\r\x1b[A".to_vec(), "답이 아닌 바이트(친 글자·화살표)는 키로 남는다");
+        assert!(answered_kitty(&r));
+        assert_eq!(xtversion(&r).as_deref(), Some("ghostty 1.4.0"));
+        assert!(da1_done(&r));
+        assert_eq!(xtversion(b"\x1bP>|kitty(0.36.2)\x1b\\"), Some("kitty(0.36.2)".to_string()));
+        assert_eq!(xtversion(b"\x1b[?62c"), None, "XTVERSION을 모르는 터미널");
+        // 끝나지 않은 APC(늦게 오는 중)는 답 쪽에 (키로 내지 않는다)
+        let (_, typed) = split_replies(b"x\x1b_Gi=31;O");
+        assert_eq!(typed, b"x".to_vec());
+    }
+
+    /// 바깥 터미널 이름·판: 자리 글자를 그리나, 상대 놓기를 아나
+    #[test]
+    fn terminal_names() {
+        assert_eq!(term_draws("ghostty 1.4.0"), Some(true));
+        assert_eq!(term_draws("ghostty 1.3.1"), None);
+        assert_eq!(term_draws("kitty(0.30.1)"), Some(false));
+        assert_eq!(term_draws("kitty"), Some(true), "판 없는 kitty(TERM=xterm-kitty)는 새 판으로 본다");
+        assert_eq!(term_draws("WezTerm 20240203"), None);
+        assert_eq!(tmux_draws("on|kitty"), None, "tmux가 판을 읽지 못한 kitty는 모른다");
+        assert_eq!(tmux_start("on|"), Some(true), "붙은 클라이언트가 없으면 tmux 길로 두고 붙을 때 본다");
+        assert_eq!(tmux_start("off|"), None);
+        assert_eq!(tmux_start("on|ghostty 1.3.1"), None);
     }
 }

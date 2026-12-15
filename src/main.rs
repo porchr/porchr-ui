@@ -98,7 +98,7 @@ use porchr_client::mux::{MuxClient, Notes};
 use porchr_client::paths::Paths;
 use porchr_proto::rpc::Notification;
 use ratatui::crossterm::cursor::SetCursorStyle;
-use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event as TermEvent, KeyEventKind};
+use ratatui::crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event as TermEvent, KeyEvent, KeyEventKind};
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::supports_keyboard_enhancement;
 use hyperlink::UiTerminal;
@@ -240,7 +240,10 @@ async fn main() -> Result<()> {
             graphics::Setting::Auto
         }
     };
-    let gfx_support = graphics::detect(images, |k| std::env::var(k).ok());
+    let detected = graphics::detect(images, |k| std::env::var(k).ok());
+    // 묻느라 켠 raw 모드 (늦은 답이 화면에 찍히지 않게 그대로 둔다): 화면을 띄우기 전에 끝나면 되돌린다
+    let raw_guard = RawGuard(detected.raw);
+    let gfx_support = detected.support;
     graphics::set_support(gfx_support);
     let gfx_mode = gfx_support.mode;
     note_cell_size();
@@ -318,6 +321,7 @@ async fn main() -> Result<()> {
     }
     app.state.gfx = std::sync::Arc::new(std::sync::Mutex::new(gfx));
     let mut terminal = hyperlink::init(links, shared, app.state.gfx.clone())?;
+    raw_guard.disarm();
     let mut out = std::io::stdout();
     let _ = execute!(out, EnableBracketedPaste);
     // Cmd+V 붙여넣기 이벤트 (pasteevent.rs): tmux 밖이면 늘, tmux 안이면 focus-events가 켜져 있을 때 포커스 동안만
@@ -367,7 +371,9 @@ async fn main() -> Result<()> {
     ));
     let (quit_tx, quit_rx) = mpsc::unbounded_channel();
     watch_signals(app.paste_events.off_handle(), quit_tx);
-    let result = run(&mut terminal, &mut app, notes, &mut keylog, keys, quit_rx).await;
+    // 켤 때 터미널에 묻는 동안 친 키: 버리지 않고 먼저 낸다
+    let typed = termkeys::typed_keys(&detected.typed);
+    let result = run(&mut terminal, &mut app, notes, &mut keylog, keys, quit_rx, typed).await;
     leave_images(&app.state.gfx);
     let off = app.paste_events.suspend();
     term_write(&off);
@@ -384,6 +390,23 @@ async fn main() -> Result<()> {
         println!("{}", t!("main.closed", id = id));
     }
     result
+}
+
+/// 켤 때 터미널에 묻느라 켠 raw 모드 (graphics.rs `Detected::raw`): 화면을 띄우면 `disarm`, 그 전에 끝나면(오류) 되돌린다
+struct RawGuard(bool);
+
+impl RawGuard {
+    fn disarm(mut self) {
+        self.0 = false;
+    }
+}
+
+impl Drop for RawGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            let _ = ratatui::crossterm::terminal::disable_raw_mode();
+        }
+    }
 }
 
 /// 칸 하나의 픽셀 크기를 적는다 (터미널이 알려 주면: 그림을 상자에 맞출 때, graphics.rs)
@@ -574,11 +597,17 @@ struct KeyReader {
 }
 
 impl KeyReader {
-    fn spawn(tx: mpsc::Sender<Input>) -> Self {
+    /// `typed`: 켤 때 터미널에 묻는 동안 친 키 (먼저 낸다)
+    fn spawn(tx: mpsc::Sender<Input>, typed: Vec<KeyEvent>) -> Self {
         let paused = Arc::new(AtomicBool::new(false));
         let idle = Arc::new(AtomicBool::new(false));
         let (p, i) = (paused.clone(), idle.clone());
         std::thread::spawn(move || {
+            for k in typed {
+                if tx.blocking_send(Input::Term(TermEvent::Key(k))).is_err() {
+                    return;
+                }
+            }
             let mut asm = pasteevent::Assembler::default();
             let mut rcv = pasteevent::Receiver::default();
             // 낸 것을 UI로: 묶음은 읽어 메시지로. 받는 쪽이 닫혔으면 false
@@ -679,9 +708,10 @@ async fn run(
     keylog: &mut keylog::KeyLog,
     keys: termkeys::KeyMode,
     mut quit: mpsc::UnboundedReceiver<()>,
+    typed: Vec<KeyEvent>,
 ) -> Result<()> {
     let (key_tx, mut key_rx) = mpsc::channel::<Input>(64);
-    let reader = KeyReader::spawn(key_tx);
+    let reader = KeyReader::spawn(key_tx, typed);
     // 연결이 끊기면 None. 다시 붙으면 새 채널로 바꾼다
     let mut notes: Option<Notes> = Some(first);
     let mut tick = tokio::time::interval(Duration::from_millis(500));
