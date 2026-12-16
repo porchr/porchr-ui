@@ -122,8 +122,8 @@ pub struct App {
     plugin: Option<PluginHost>,
     /// tmux 패인 표시 `@pane-is-vim` (tmuxpane.rs): nvim식 조작이면 켜 두고, 끝날 때·화면을 넘기는 동안 끈다
     pub pane_mark: crate::tmuxpane::PaneMark,
-    /// 가장자리에서 넘길 tmux 패인 (처음 넘길 때 정한다: 바깥 None은 아직 모름, 안 None은 제 패인이 아님)
-    tmux_own_pane: Option<Option<String>>,
+    /// 가장자리에서 넘길 tmux 패인으로 맞은 판정 (켤 때 본 판정이 없을 때 넘기며 본다: tmuxpane::nav_pane)
+    tmux_own_pane: Option<String>,
     /// 새 권한 요청·질문 알림 (`[ui] notify`)
     notifier: Notifier,
     /// 뒤에서 한 코어 호출의 답 ([`Background`])
@@ -1259,10 +1259,9 @@ impl App {
             Effect::AgentLogin { agent } => return Flow::Login { agent },
             Effect::EditFile { path, then } => return Flow::EditFile { path, then: then.map(|b| *b) },
             Effect::TmuxPane(dir) => {
-                // 제 패인인지는 처음 넘길 때 한 번 본다 (tmuxpane::own_pane)
-                let pane = self.tmux_own_pane.get_or_insert_with(|| crate::tmuxpane::own_pane(crate::tmuxpane::PaneMark::env_pane(), &crate::tmuxpane::RealTmux));
+                let pane = crate::tmuxpane::nav_pane(&self.pane_mark, &mut self.tmux_own_pane, crate::tmuxpane::PaneMark::env_pane(), &crate::tmuxpane::RealTmux);
                 if let Some(pane) = pane {
-                    tmux_select_pane(pane, dir);
+                    tmux_select_pane(&pane, dir);
                 }
                 return Flow::Continue;
             }
@@ -2185,9 +2184,8 @@ enum Attach {
 /// tmux 밖·물려받은 `TMUX_PANE`이면 부르지 않는다). 사용자 tmux가 이 패인에 Ctrl+h/j/k/l을 넘기려면 그 바인딩이 패인 표시
 /// `@pane-is-vim`을 봐야 한다 (tmuxpane.rs, README "tmux에서")
 fn tmux_select_pane(pane: &str, dir: char) {
-    let mut cmd = std::process::Command::new("tmux");
-    cmd.args(["select-pane", "-t", pane]).arg(format!("-{dir}"));
-    let _ = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+    // 한도를 둔다 (tmux가 답하지 않아도 UI 고리가 멈추지 않게)
+    let _ = crate::tmuxpane::tmux_bounded(&["select-pane", "-t", pane, &format!("-{dir}")]);
 }
 
 /// 보던 단계가 다음 단계로 넘어갔나: 이 세션이 앞 단계인 실시간 이어짐 이벤트면 다음 단계.

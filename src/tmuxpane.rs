@@ -6,8 +6,8 @@
 //! - 켤 때 이미 1이면 바깥 프로그램(같은 패인의 nvim 등)이 표시한 것이라 건드리지 않는다 (끝날 때도. smart-splits와 같다)
 //! - 표시는 `tmux set-option -p -t $TMUX_PANE @pane-is-vim 1|0`, 읽기는 `show-options -pqv`. tmux 밖이거나 `TMUX_PANE`이 없으면 아무것도
 //!   하지 않는다. `TMUX_PANE`을 물려받았어도 그 패인의 tty가 porchr-ui의 tty가 아니면(tmux 안에서 `open -na Ghostty`로 띄운 창 등) 두지 않는다
-//!   (띄운 쪽 셸 패인의 Ctrl+h/j/k/l을 막지 않게). 가장자리 window에서 tmux 패인으로 넘기기(app.rs)도 같은 판정([`own_pane`])을 거친다
-//!   (띄운 쪽 tmux 세션의 활성 패인을 보이지 않게 옮기지 않게)
+//!   (띄운 쪽 셸 패인의 Ctrl+h/j/k/l을 막지 않게). 가장자리 window에서 tmux 패인으로 넘기기(app.rs)도 같은 판정을 거친다
+//!   (띄운 쪽 tmux 세션의 활성 패인을 보이지 않게 옮기지 않게): 켤 때 본 판정을 쓰고, 없으면 넘길 때 보고 맞은 것만 기억한다 ([`nav_pane`])
 //! - tmux 부르기는 한도를 둔다 (끝낼 때 tmux가 답하지 않아도 porchr-ui가 남지 않게)
 
 /// tmux에 묻고 쓰기 (시험은 가짜)
@@ -27,7 +27,7 @@ pub struct RealTmux;
 const LIMIT: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// tmux를 부르고 한도까지만 기다린다: 끝났으면 성공한 때의 출력, 아니면 끄고 None
-fn tmux_bounded(args: &[&str]) -> Option<String> {
+pub(crate) fn tmux_bounded(args: &[&str]) -> Option<String> {
     use std::process::{Command, Stdio};
     let mut child = Command::new("tmux").args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let until = std::time::Instant::now() + LIMIT;
@@ -99,6 +99,17 @@ pub fn own_pane(tmux_pane: Option<String>, t: &dyn Tmux) -> Option<String> {
     }
 }
 
+/// 가장자리 window에서 tmux 패인으로 넘길 패인 ([`own_pane`]): 켤 때 표시를 두며 본 판정이 있으면 그것, 앞서 맞은 판정(`known`)이 있으면
+/// 그것, 아니면 지금 본다. 맞으면 기억하고, 못 보면(tmux가 한도 안에 답하지 않았다) 기억하지 않아 다음 넘기기에 다시 본다
+pub fn nav_pane(mark: &PaneMark, known: &mut Option<String>, env: Option<String>, t: &dyn Tmux) -> Option<String> {
+    if let Some(p) = mark.here.clone().or_else(|| known.clone()) {
+        return Some(p);
+    }
+    let p = own_pane(env, t);
+    known.clone_from(&p);
+    p
+}
+
 /// 이 porchr-ui가 둔 표시
 #[derive(Debug, Default)]
 pub struct PaneMark {
@@ -106,6 +117,8 @@ pub struct PaneMark {
     pane: Option<String>,
     /// 지금 1로 두었나
     on: bool,
+    /// 켤 때 본 porchr-ui의 패인 (그 패인의 tty가 porchr-ui의 tty였다. 바깥이 이미 1로 둬서 표시를 두지 않았어도): 가장자리 넘기기가 쓴다
+    here: Option<String>,
 }
 
 impl PaneMark {
@@ -113,12 +126,13 @@ impl PaneMark {
     /// 이미 1이면 바깥 것이라 두지 않는다
     pub fn claim(want: bool, tmux_pane: Option<String>, t: &dyn Tmux) -> Self {
         let Some(pane) = own_pane(tmux_pane.filter(|_| want), t) else { return Self::default() };
+        let here = Some(pane.clone());
         if t.show(&pane).as_deref() == Some("1") {
-            return Self::default();
+            return Self { here, ..Self::default() };
         }
         t.set(&pane, true);
         note(Some(&pane));
-        Self { pane: Some(pane), on: true }
+        Self { pane: Some(pane), on: true, here }
     }
 
     /// 이 환경의 tmux 패인 (`TMUX`와 `TMUX_PANE`이 있을 때)
@@ -160,13 +174,15 @@ mod tests {
         value: RefCell<String>,
         log: RefCell<Vec<String>>,
         /// (패인의 tty, porchr-ui의 tty)
-        ttys: (Option<String>, Option<String>),
+        ttys: RefCell<(Option<String>, Option<String>)>,
+        /// 패인의 tty를 물은 수
+        asked: std::cell::Cell<usize>,
     }
 
     impl Default for Fake {
         fn default() -> Self {
             let tty = Some("/dev/ttys003".to_string());
-            Fake { value: RefCell::default(), log: RefCell::default(), ttys: (tty.clone(), tty) }
+            Fake { value: RefCell::default(), log: RefCell::default(), ttys: RefCell::new((tty.clone(), tty)), asked: Default::default() }
         }
     }
 
@@ -179,10 +195,11 @@ mod tests {
             self.log.borrow_mut().push(format!("{pane}={}", on as u8));
         }
         fn pane_tty(&self, _: &str) -> Option<String> {
-            self.ttys.0.clone()
+            self.asked.set(self.asked.get() + 1);
+            self.ttys.borrow().0.clone()
         }
         fn my_tty(&self) -> Option<String> {
-            self.ttys.1.clone()
+            self.ttys.borrow().1.clone()
         }
     }
 
@@ -213,7 +230,7 @@ mod tests {
         assert!(t.log.borrow().is_empty() && m.owned().is_none(), "바깥이 둔 표시는 건드리지 않는다");
         // 물려받은 TMUX_PANE: 그 패인의 tty가 내 tty가 아니면(tmux 안에서 띄운 다른 터미널 창) 두지 않는다. 모르면 두지 않는다
         for ttys in [(Some("/dev/ttys003".into()), Some("/dev/ttys009".into())), (None, Some("/dev/ttys009".into())), (Some("/dev/ttys003".into()), None)] {
-            let t = Fake { ttys, ..Default::default() };
+            let t = Fake { ttys: RefCell::new(ttys), ..Default::default() };
             let m = PaneMark::claim(true, Some("%3".into()), &t);
             assert!(t.log.borrow().is_empty() && m.owned().is_none(), "다른 tty");
             // 가장자리 넘기기도 (조작과 상관없이)
@@ -223,5 +240,28 @@ mod tests {
         assert_eq!(own_pane(Some("%3".into()), &t).as_deref(), Some("%3"), "같은 tty면 그 패인");
         assert_eq!(own_pane(None, &t), None, "tmux 밖");
         assert_eq!(own_pane(Some(String::new()), &t), None);
+    }
+
+    /// 가장자리 넘기기의 패인: 못 본 판정(tmux가 답하지 않았다)은 기억하지 않고 다음에 다시, 맞은 판정은 기억한다. 켤 때 표시를 두며 본
+    /// 판정이 있으면(바깥이 이미 1로 둔 패인이라 표시를 두지 않았어도) tmux를 다시 부르지 않는다
+    #[test]
+    fn edge_navigation_pane_is_checked_until_known() {
+        let tty = Some("/dev/ttys003".to_string());
+        let t = Fake { ttys: RefCell::new((None, tty.clone())), ..Default::default() };
+        let mut known = Default::default();
+        let none = PaneMark::default();
+        assert_eq!(nav_pane(&none, &mut known, Some("%3".into()), &t), None, "모르면 넘기지 않는다");
+        *t.ttys.borrow_mut() = (tty.clone(), tty.clone());
+        assert_eq!(nav_pane(&none, &mut known, Some("%3".into()), &t).as_deref(), Some("%3"), "못 본 판정은 다음에 다시 본다");
+        let asked = t.asked.get();
+        assert_eq!(nav_pane(&none, &mut known, Some("%3".into()), &t).as_deref(), Some("%3"));
+        assert_eq!(t.asked.get(), asked, "맞은 판정은 기억한다");
+        for value in ["", "1"] {
+            let t = Fake { value: RefCell::new(value.into()), ..Default::default() };
+            let mark = PaneMark::claim(true, Some("%5".into()), &t);
+            let asked = t.asked.get();
+            assert_eq!(nav_pane(&mark, &mut Default::default(), Some("%5".into()), &t).as_deref(), Some("%5"), "켤 때 본 판정 ({value:?})");
+            assert_eq!(t.asked.get(), asked, "켤 때 본 판정이 있으면 다시 묻지 않는다 ({value:?})");
+        }
     }
 }
