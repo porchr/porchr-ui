@@ -4558,6 +4558,84 @@ keys C-x; keys C-c; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 
+# --- 모델 창 Pinned 영역 (porchr#64): 설정 파일 [[pinned]]의 이름 붙인 spec이 모델 창 맨 위 Pinned 머리 줄 아래에 적은 차례로 (왼쪽 이름, 오른쪽
+#     `모델 이름·effort·권한 모드`: 모델 이름은 그 CLI가 알린 표시 이름). 지금 세션의 에이전트가 아닌 항목은 흐리고 커서가 서지 않는다. 처음 커서는
+#     vendor 영역(Claude)의 지금 모델, Pinned 줄에 서면 effort·권한 줄이 그 항목의 값 (h l Tab으로 바뀌지 않는다). Enter는 지금과 다른 칸만
+#     session.spec.set (대화 창 spec 블록, 머리줄), 다 같으면 닫기만. 모델 id 판 줄은 `+ 판 N개 더 (H)` ---
+"$BIN" stop > /dev/null
+export PORCHR_SOCKET="$TMP/core-pinned.sock" PORCHR_STATE_DIR="$TMP/state-pinned"; answered
+printf "$KO"'[[pinned]]\nname = "코딩용"\nagent = "claude"\nmodel = "opus"\neffort = "xhigh"\npermission_mode = "auto"\n[[pinned]]\nname = "남의도구"\nagent = "codex"\nmodel = "gpt-9"\neffort = "high"\n[[pinned]]\nname = "간단한질문"\nagent = "claude"\nmodel = "haiku"\n' > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+SPP="$("$BIN" new --cwd "$SANDBOX")"
+"$BIN" prompt "$SPP" "첫 글" --wait > /dev/null
+# 그 글이 시작하는 칸의 글자색과 흐림 (capture-pane -e의 SGR을 칸마다 푼다)
+fg_at() { "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | python3 -I -c 'import re, sys
+w = sys.argv[1]
+for line in sys.stdin.read().split("\n"):
+    fg, dim, cells = "39", False, []
+    for m in re.finditer(r"\x1b\[([0-9;:]*)m|([^\x1b]+)", line):
+        if m.group(2) is not None:
+            cells += [(fg, dim)] * len(m.group(2))
+            continue
+        p = m.group(1).replace(":", ";").split(";")
+        k = 0
+        while k < len(p):
+            c = p[k]
+            if c in ("", "0"):
+                fg, dim = "39", False
+            elif c == "2":
+                dim = True
+            elif c == "22":
+                dim = False
+            elif c in ("38", "48", "58"):
+                n = 4 if k + 1 < len(p) and p[k + 1] == "2" else 2
+                if c == "38":
+                    fg = ";".join(p[k + 1:k + 1 + n])
+                k += n
+            elif c == "39" or re.fullmatch(r"3[0-7]|9[0-7]", c):
+                fg = c
+            k += 1
+    plain = re.sub(r"\x1b\[[0-9;:]*m", "", line)
+    i = plain.find(w)
+    if i >= 0:
+        print(cells[i][0], cells[i][1])
+        break' "$1"; }
+ui "$SPP" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (Pinned)"
+wait_for "\[Opus 5.5\]" || fail "머리줄 (Pinned)"
+keys Space; text "bm"; wait_for "┌ 모델·effort" || fail "Space bm 모델 창 (Pinned)"
+wait_for "│ Pinned " || fail "맨 위 Pinned 머리 줄 (vendor 머리 줄과 같은 층)"
+has "코딩용 *Opus 5.5·xhigh·auto" || fail "Pinned 줄: 왼쪽 이름, 오른쪽 모델 표시 이름·effort·권한 모드"
+has "간단한질문 *Haiku 5.5 " || fail "Pinned 줄: 적은 칸만"
+has "남의도구 *gpt-9·high" || fail "다른 에이전트 항목도 보인다 (값 그대로)"
+P_HEAD="$(line_of "│ Pinned ")"; P_A="$(line_of "코딩용")"; P_B="$(line_of "남의도구")"; P_C="$(line_of "간단한질문")"; P_V="$(line_of "│ Claude ")"
+[ "$P_HEAD" -lt "$P_A" ] && [ "$P_A" -lt "$P_B" ] && [ "$P_B" -lt "$P_C" ] && [ "$P_C" -lt "$P_V" ] || fail "차례: Pinned 머리 줄, 적은 차례의 항목, 그 아래 Claude 영역 ($P_HEAD $P_A $P_B $P_C $P_V)"
+has "❯ Default (recommended)" || fail "처음 커서는 vendor 영역의 지금 모델"
+has "+ 판 8개 더 (H)" || fail "모델 id 판 줄은 판 N개 더"
+[ "$(fg_at "남의도구")" = "$(fg_at "Most efficient")" ] || fail "다른 에이전트 항목은 흐리다 (설명 글과 같은 색: $(fg_at "남의도구") / $(fg_at "Most efficient"))"
+[ "$(fg_at "코딩용")" != "$(fg_at "남의도구")" ] || fail "고를 수 있는 항목은 흐리지 않다"
+text "k"; wait_for "❯ 간단한질문" || fail "k: Pinned 줄로"
+text "k"; wait_for "❯ 코딩용" || fail "k: 다른 에이전트 항목은 커서가 건너뛴다"
+has "❯ 남의도구" && fail "다른 에이전트 항목에는 커서가 서지 않는다"
+has "effort  low · medium · high · \[xhigh\] · max" || fail "Pinned 줄: effort 줄은 그 항목의 값"
+has "권한    ⏸ manual → ⏵⏵ auto" || fail "Pinned 줄: 권한 줄은 그 항목의 값"
+text "l"; keys Tab; sleep 0.3
+has "\[max\]" && fail "Pinned 줄에서 l은 effort를 바꾸지 않는다"
+has "권한    ⏸ manual → ⏵⏵ auto" || fail "Pinned 줄에서 Tab은 권한을 바꾸지 않는다"
+keys Enter
+wait_for "▸ spec: 모델 → Opus 5.5 · effort xhigh" || fail "Enter: 그 항목의 칸 가운데 지금과 다른 칸을 보낸다 (spec 블록)"
+wait_for "⏵⏵ auto · " || fail "Pinned 권한 모드가 머리줄에"
+has "┌ 모델·effort" && fail "코어가 받으면 창을 닫는다 (Pinned)"
+keys Space; text "bm"; wait_for "┌ 모델·effort" || fail "다시 Space bm (Pinned)"
+text "gg"; wait_for "❯ 코딩용" || fail "gg는 Pinned 첫 줄"
+keys Enter; sleep 0.5
+has "┌ 모델·effort" && fail "다 같으면 보내지 않고 닫는다"
+[ "$(count "spec: 모델 → Opus 5.5")" = 1 ] || fail "다 같으면 다시 보내지 않는다"
+pass "모델 창 Pinned: 맨 위 머리 줄과 적은 차례의 항목 (이름, 모델 표시 이름·effort·권한), 다른 에이전트 항목은 흐리고 건너뛴다, 그 항목의 값을 보이고 Enter는 다른 칸만"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+
 # --- 링크 칸 클릭 (porchr#37): 대화 창 링크 칸(링크 글·보이는 (주소)·표 안 링크 글·두 줄로 나뉜 링크)을 끌지 않고 한 번 누르면 두 번 누르기
 #     시간 뒤에 porchr-ui가 연다 (PATH 앞의 가짜 open·xdg-open이 받은 주소를 적는다). 이 tmux에는 붙은 클라이언트가 없어 바깥 터미널을 모르니
 #     Ctrl·Alt가 실린 클릭만 연다 (그냥 클릭은 열지 않는다). 두 번 누르기·끌기는 열지 않는다, 떠 있는 창이 덮은 칸은 열지 않는다, 플러그인 창
