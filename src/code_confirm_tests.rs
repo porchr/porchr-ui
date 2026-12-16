@@ -152,9 +152,9 @@ fn quit_confirm_draws_engine_text_and_takes_yes_no() {
     for nvim in [false, true] {
         let (mut h, mut st) = setup(nvim);
         st.sessions.update(info("s", SessionState::Running, 1, 2));
-        let r = OnUiQuitResult { action: UiQuitAction::Stop, turns: 1, waiting: 0, busy: true, started_by_ui: true, ui_clients: 1, draining: false };
+        let r = OnUiQuitResult { action: UiQuitAction::Stop, turns: 1, waiting: 0, background: 0, busy: true, started_by_ui: true, ui_clients: 1, draining: false };
         for (k, yes) in [(ch('y'), true), (code(KeyCode::Enter), true), (ch('n'), false), (code(KeyCode::Esc), false)] {
-            assert_eq!(st.quit_asked(Some(&r)), crate::quit::QuitStep::Asked);
+            assert_eq!(st.quit_asked(Some(&r), false), crate::quit::QuitStep::Asked);
             let scr = frame(&mut h, &mut st, 100, 30);
             assert!(
                 scr.contains("┌ porchr-ui 닫기: 코어도 끈다 ") && scr.contains("코어도 같이 꺼져 하던 일이 멈춘다: 도는 턴 1개") && scr.contains("· 세션 s") && scr.contains("y·Enter 닫기 · n·Esc 그만두기"),

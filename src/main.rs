@@ -421,27 +421,13 @@ async fn main() -> Result<()> {
     }
     ratatui::restore();
     if result.is_ok() {
-        // 코어도 껐다 (설정 `[core] on_ui_quit = "stop"`): 꺼질 때까지 조금 기다린다 (곧바로 다시 켜면 꺼지는 코어에 붙지 않게)
-        if let quit::QuitNote::Stopped { slow } = &mut app.state.quit_note {
-            *slow = !core_gone(&paths.socket).await;
-        }
+        // 닫은 뒤 줄 (quit.rs): 코어를 껐으면 꺼지길 기다리는 것은 닫기 전에 했다 (화면을 넘긴 뒤 기다리면 키 읽기 스레드가 셸에 친 글을 먹는다)
         let id = (!app.state.welcome()).then(|| short_id(&app.state.session_id));
         for line in quit::closing_lines(&app.state.quit_note, id.as_deref()) {
             println!("{line}");
         }
     }
     result
-}
-
-/// 끈 코어의 소켓이 없어질 때까지 5초까지 기다린다 (`porchr stop`과 같다). 없어졌나
-async fn core_gone(socket: &std::path::Path) -> bool {
-    for _ in 0..100 {
-        if !socket.exists() {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    false
 }
 
 /// 칸 하나의 픽셀 크기를 적는다 (터미널이 알려 주면: 그림을 상자에 맞출 때, graphics.rs)
@@ -922,11 +908,17 @@ async fn run(
                 None => {
                     notes = None;
                     app.state.connected = false;
-                    let hint = app.state.hint(keymap::Action::Reconnect, &t!("main.hint_reconnect"));
-                    app.state.error(t!("main.disconnected", hint = hint));
+                    // 끊기기 전 코어의 답으로 띄운 닫기 확인 창은 닫는다 (quit.rs)
+                    app.state.drop_quit_confirm();
+                    // 닫으려고 코어를 끄는 중이면 끊기는 것이 맞다: 알리지 않는다
+                    if !app.state.quit_pending {
+                        let hint = app.state.hint(keymap::Action::Reconnect, &t!("main.hint_reconnect"));
+                        app.state.error(t!("main.disconnected", hint = hint));
+                    }
                 }
             },
-            _ = retry.tick(), if !app.state.connected => {
+            // 닫으려고 코어를 끄는 중이면 다시 붙지 않는다 (꺼지는 코어에 붙지 않게)
+            _ = retry.tick(), if !app.state.connected && !app.state.quit_pending => {
                 if let Ok(rx) = app.reconnect(false).await {
                     notes = Some(rx);
                 }
@@ -1104,6 +1096,7 @@ async fn wait_with_notes<T>(
                 None => {
                     *notes = None;
                     app.state.connected = false;
+                    app.state.drop_quit_confirm();
                 }
             },
         }
