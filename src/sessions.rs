@@ -268,6 +268,9 @@ pub mod tests {
             tokens: None,
             spec: None,
             launch_permission_mode: None,
+            turn: None,
+            background_task_count: 0,
+            compactions: 0,
         }
     }
 

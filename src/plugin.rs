@@ -5366,6 +5366,29 @@ mod tests {
         assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("멈췄다")), "{:?}", st.notice);
     }
 
+    /// porchr-ui#32: 세션을 다시 띄워 지난 이벤트를 처음부터 다시 받는 동안(`replay_seq`까지)은 멈춘 턴 알림을 내지 않는다. 코어가 다시 뜨면
+    /// 세션이 모두 끝남(exited)이 되고, 그런 세션을 buffer·탭 전환으로 다시 띄울 때마다(구독을 끊었다 다시 처음부터 받는다) 지난 멈춘 턴의
+    /// "턴을 멈췄다"가 다시 떴다. 다시 받은 뒤에 멈춘 턴은 알린다
+    #[test]
+    fn nvim_turn_stopped_notice_skips_replayed_events() {
+        let mut h = nvim();
+        let evs = fixture("interrupt");
+        assert!(evs.iter().any(|e| e.kind == "turn_ended" && e.payload["stopReason"] == "cancelled"), "멈춘 턴이 있는 녹화");
+        // 다시 띄운 세션: 구독한 때의 마지막 seq까지가 지난 이벤트 (app.rs가 구독 답으로 정한다)
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        st.replay_seq = evs.last().unwrap().seq;
+        for ev in &evs {
+            assert!(st.apply_live(ev));
+            h.on_event(ev, &mut st);
+        }
+        assert!(st.notice.is_none(), "지난 멈춘 턴은 알리지 않는다: {:?}", st.notice);
+        let mut again = evs.iter().find(|e| e.kind == "turn_ended" && e.payload["stopReason"] == "cancelled").unwrap().clone();
+        again.seq = st.replay_seq + 1;
+        h.on_event(&again, &mut st);
+        assert!(st.notice.as_ref().is_some_and(|(m, _)| m.contains("멈췄다")), "다시 받은 뒤에 멈춘 턴은 알린다: {:?}", st.notice);
+    }
+
     #[test]
     fn unknown_event_kinds_reach_plugins() {
         let mut h = plugin_src("porchr.on('future_update', function(ev) porchr.notify('새 종류 ' .. ev.payload.title) end)").unwrap();
