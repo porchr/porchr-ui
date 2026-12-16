@@ -5547,5 +5547,65 @@ for _ in $(seq 1 50); do [ -S "$PORCHR_SOCKET" ] || break; sleep 0.1; done
 "$BIN" stop > /dev/null 2>&1 || true
 pass "코어를 띄우는 데 오래 걸리면: 켤 때 터미널에 한 줄, 다시 붙기(Ctrl+R)는 기다리기 전에 알림"
 
+# --- flash식 찾기 (porchr-ui#33): porchr-nvim의 s는 친 글이 맞는 보이는 곳마다 그 뒤 글자 칸에 이름표를 덮어 그리고, 이름표 키로 그리로 간다
+#     (터미널 키가 그 길을 지난다). f는 찾는 글자를 이름표 색(terminal 테마: 분홍 바탕)으로 칠했다가 다른 키로 커서가 움직이면 끈다 ---
+export PORCHR_SOCKET="$TMP/core-flash.sock" PORCHR_STATE_DIR="$TMP/state-flash"; answered
+printf "$KO" > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+FL="$("$BIN" new --cwd "$SANDBOX")"
+ui "$FL" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (flash)"
+keys i; text "abc abc"; keys Escape; text "0"
+text "sb"
+wait_for "│aba abs *│" || fail "s b: 맞는 b 뒤 글자 칸에 이름표 a s (b 뒤 c는 이름표가 아니다)"
+text "s"
+wait_for "│abc abc *│" || fail "이름표를 치면 이름표가 사라진다"
+text "x"
+wait_for "│abc ac *│" || fail "이름표 s로 둘째 b에 갔다 (x가 그 글자를 지운다)"
+pass "flash s: 이름표가 그 글자 칸에 보이고 이름표 키로 그리로 간다 (입력창)"
+# 입력창 "│<글>" 줄의 그 글 글자마다 바탕이 분홍(이름표 색)이면 M, 아니면 .
+flash_bgs() {
+  "${TM[@]}" capture-pane -t ui -p -e | python3 -I -c '
+import re, sys
+want = sys.argv[1]
+for raw in sys.stdin.read().split("\n"):
+    chars, bg = [], "-"
+    for tok in re.split(r"(\x1b\[[0-9;]*m)", raw):
+        if tok.startswith("\x1b["):
+            ps = tok[2:-1].split(";") if tok[2:-1] else ["0"]
+            i = 0
+            while i < len(ps):
+                p = ps[i]
+                if p in ("", "0", "49"):
+                    bg = "-"
+                elif p in ("38", "48"):
+                    n = 3 if ps[i + 1] == "5" else 5
+                    if p == "48":
+                        bg = ";".join(ps[i + 1:i + n])
+                    i += n - 1
+                elif p.isdigit() and (40 <= int(p) <= 47 or 100 <= int(p) <= 107):
+                    bg = p
+                i += 1
+            continue
+        chars.extend((c, bg) for c in tok)
+    text = "".join(c for c, _ in chars)
+    at = text.find("│" + want)
+    if at >= 0:
+        print("".join("M" if b in ("45", "5;5") else "." for _, b in chars[at + 1:at + 1 + len(want)]))
+        break
+' "$1"
+}
+text "0"; sleep 0.3
+[ "$(flash_bgs "abc ac")" = "......" ] || fail "찾기 전에는 칠하지 않는다: $(flash_bgs "abc ac")"
+text "fc"
+for _ in $(seq 1 30); do [ "$(flash_bgs "abc ac")" = "..M..M" ] && break; sleep 0.1; done
+[ "$(flash_bgs "abc ac")" = "..M..M" ] || fail "f c: 찾는 글자 c 둘을 이름표 색으로: $(flash_bgs "abc ac")"
+text "l"
+for _ in $(seq 1 30); do [ "$(flash_bgs "abc ac")" = "......" ] && break; sleep 0.1; done
+[ "$(flash_bgs "abc ac")" = "......" ] || fail "다른 키로 커서가 움직이면 칠을 끈다: $(flash_bgs "abc ac")"
+pass "flash f: 찾는 글자를 이름표 색으로 칠했다가 다른 키로 움직이면 끈다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (flash)"
+"$BIN" stop > /dev/null
+
 UI_TMUX_PASSED=1
 echo "PASS"
