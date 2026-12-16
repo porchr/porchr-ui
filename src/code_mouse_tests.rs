@@ -836,6 +836,20 @@ fn transcript_ys_yanks_through_the_label_like_the_input() {
     assert_eq!(t.st.register.text, "hello wobble world", "뒤로: 커서 글자까지");
 }
 
+/// `s`가 키를 기다리는 동안 다른 창이 포커스를 가져가면(답 창이 떴다) `s`는 그만두고, 돌아와 친 키는 그 창의 키로 간다
+#[test]
+fn flash_jump_gives_up_when_the_focus_moves_away() {
+    let mut t = T::new(true, None, with_transcript(vec![agent("hello wobble world")]));
+    t.st.set_focus(WinName::INPUT);
+    t.press("iabc abc<Esc>0sb");
+    assert!(t.st.flash_jumping(), "s가 키를 기다린다");
+    t.st.set_focus(WinName::TRANSCRIPT);
+    t.press("<C-j>");
+    assert!(!t.st.flash_jumping() && t.st.flash.is_none(), "포커스가 옮겨 갔으면 그만둔다");
+    assert_eq!(t.st.focus, WinName::INPUT, "그 키는 그 창의 키 (대화 창 Ctrl+j: 입력창으로)");
+    assert_eq!(t.st.input.text(), "abc abc", "이름표로 먹지 않았다");
+}
+
 /// buffer 줄 항목은 `아이콘 이름 ×` (porchr#54): session buffer는 세션 트리와 같은 상태 아이콘 (도는 세션은 도는 아이콘), canvas buffer는
 /// 문서 아이콘. 이름을 누르면 그 buffer를 지금 window에, ×는 목록에서 빼기 (세션은 지우지 않는다: `<leader>bd`와 같다)
 #[test]

@@ -6,15 +6,21 @@
 //!   (`t` `T`는 설 곳을 맞는 곳 색으로, 찾는 글자를 이름표 색으로)
 //! - 칠한 것이 남아 있는 동안 같은 글자 키를 다시 누르면 글자를 묻지 않고 다음·앞으로: 소문자(`f` `t`)는 처음 찾은 쪽, 대문자(`F` `T`)는
 //!   그 반대 (flash `char_actions`). `;` `,`도 그대로. 다른 찾기 키(`f` 뒤의 `t`)는 새로 찾는다
-//! - 다른 까닭으로 커서·글·모드·창이 바뀌거나 normal·visual에서 `Esc`를 누르면 칠한 것을 끈다. `y` 연산자 뒤의 찾기는 바로 끈다
+//! - 다른 까닭으로 커서·글·모드·창이 바뀌거나 normal·visual에서 `Esc`를 누르면 칠한 것을 끈다. `y` 연산자 뒤의 찾기는 바로 끈다.
+//!   글자를 기다리다 글자가 아닌 키(Ctrl+C 등)로 그만두어도 끈다
+//! - 앞서 찾은 글자가 없으면 `;` `,`도 글자를 묻는다: `f`로 기억하고 `;`는 앞으로, `,`는 뒤로 (연산자 뒤에서도)
 //!
 //! **이름표 뛰기 (`s`):** 친 글(smartcase)이 맞는 보이는 곳마다 그 뒤 글자 자리에 이름표를 붙이고, 이름표를 치면 그 맞는 곳 처음으로 간다.
 //! - 이름표는 `asdfghjklqwertyuiopzxcvbnm`과 그 대문자, 커서에서 가까운 차례로 (줄 × 화면 폭 + 바이트 열의 차, 같으면 앞 것).
 //!   맞는 곳 바로 뒤에 오는 글자(글 전체에서)는 이름표로 쓰지 않는다: 그 글자를 치면 찾는 글을 늘린다. 글을 늘려도 소문자 이름표는 그 자리에 남는다
 //! - `Enter`는 커서 다음(끝이면 처음부터)의 맞는 곳으로, `BS`는 친 글 한 글자를 지운다, `Esc`·맞는 곳이 없는 글자는 그만둔다
-//! - 연산자 뒤면 커서에서 그 맞는 곳 첫 글자까지(그 글자도), visual이면 고른 범위를 늘린다. 숫자는 쓰지 않는다
+//! - 연산자 뒤면 커서에서 그 맞는 곳 첫 글자까지(그 글자도), visual이면 고른 범위를 늘린다. 숫자는 쓰지 않는다. `Esc`로 그만두면 visual도
+//!   끝난다 (flash는 그만둘 때 Esc를 다시 넣는다). 키를 기다리는 동안 포커스가 다른 창으로 가면(답 창) 그만두고 그 키는 그 창으로
 //! - flash.nvim과 다른 곳: flash는 창 바로 아래 줄 첫 칸의 맞는 곳에도 (보이지 않는) 이름표를 붙인다. porchr는 보이는 곳만.
-//!   다른 window로는 뛰지 않는다 (flash는 모든 창). `.`는 연산자를 같은 자리까지 되풀이한다 (flash는 이름표를 다시 묻는다)
+//!   다른 window로는 뛰지 않는다 (flash는 모든 창). `.`는 연산자를 같은 자리까지 되풀이한다 (flash는 이름표를 다시 묻는다).
+//!   이름표에서 뺄 글자(맞는 곳 바로 뒤 글자)는 보이는 맞는 곳에서만 본다 (flash는 글 전체: 긴 대화 창에서 키마다 글 전체를 훑지 않게).
+//!   한글 자판 상태에서는 대문자 이름표를 칠 수 없다 (터미널이 Shift를 빼고 자모만 보낸다)
+//! - 글자 찾기에서 flash와 다른 곳: flash는 앞으로 찾다가 반대쪽(`F`·`,`)으로 한 번 가면 그 뒤로는 끝에서 돌아 찾는다. porchr는 돌지 않는다
 
 use crate::edit::{self, Find};
 use crate::keymap::WinName;
@@ -46,16 +52,41 @@ pub enum Mode {
 pub struct Painted {
     pub marks: Vec<(usize, usize, Paint)>,
     pub labels: Vec<(usize, char)>,
+    /// 흐리게가 아닌 범위의 가장 긴 길이 ([`Painted::at`]이 얼마나 앞까지 볼지)
+    longest: usize,
 }
 
 impl Painted {
-    /// 글자 위치 i를 칠하는 까닭 (가장 센 것)
+    /// 글자 위치 i를 칠하는 까닭 (가장 센 것). 처음 자리 차례로 놓여 있어 i 앞의 짧은 범위만 거꾸로 본다 (입력창 그리기가 글자마다 부른다)
     pub fn at(&self, i: usize) -> Option<Paint> {
-        self.marks.iter().filter(|(s, e, _)| *s <= i && i < *e).map(|(_, _, p)| *p).max()
+        // 흐리게는 넓은 범위 하나라 따로, 나머지(맞는 곳·이름표)는 짧다
+        let mut best = self.marks.iter().filter(|m| m.2 == Paint::Backdrop && m.0 <= i && i < m.1).map(|m| m.2).max();
+        let k = self.marks.partition_point(|m| m.0 <= i);
+        for m in self.marks[..k].iter().rev() {
+            if m.2 == Paint::Backdrop {
+                continue;
+            }
+            if i - m.0 > self.longest {
+                break;
+            }
+            if i < m.1 {
+                best = best.max(Some(m.2));
+            }
+        }
+        best
     }
 
     pub fn label_at(&self, i: usize) -> Option<char> {
-        self.labels.iter().find(|(p, _)| *p == i).map(|(_, c)| *c)
+        let k = self.labels.partition_point(|l| l.0 < i);
+        self.labels.get(k).filter(|l| l.0 == i).map(|l| l.1)
+    }
+
+    /// 찾기 좋게 놓는다: 칠할 범위와 이름표를 처음 자리 차례로, 흐리게가 아닌 범위의 가장 긴 길이
+    fn sorted(mut self) -> Self {
+        self.marks.sort_by_key(|m| m.0);
+        self.labels.sort();
+        self.longest = self.marks.iter().filter(|m| m.2 != Paint::Backdrop).map(|m| m.1 - m.0).max().unwrap_or(0);
+        self
     }
 }
 
@@ -129,6 +160,7 @@ impl Flash {
             Mode::Char { forward, till, find } => self.paint_char(v, *forward, *till, *find),
             Mode::Jump { pattern } => self.paint_jump(v, pattern.is_empty()),
         }
+        .sorted()
     }
 
     fn paint_char(&self, v: &View, forward: bool, till: bool, find: Option<Find>) -> Painted {
@@ -141,8 +173,11 @@ impl Flash {
             out.marks.push((bs, be, Paint::Backdrop));
         }
         let Some(f) = find else { return out };
-        // 보이는 맞는 곳: (설 곳, 찾은 글자 자리)
-        let hits = char_hits(t, f, till, forward, 0, t.len());
+        // 맞는 곳: (설 곳, 찾은 글자 자리). 보이는 곳과 만든 때의 커서 사이만 훑는다 (다음 맞는 곳이 보이는지만 알면 된다. t T의 설 곳은
+        // 찾은 글자 한 글자 옆이라 한 글자 넓게)
+        let lo = edit::prev(t, v.from.min(start));
+        let hi = edit::next(t, v.to.max(edit::next(t, start)).min(t.len())).min(t.len());
+        let hits = char_hits(t, f, till, forward, lo, hi);
         let visible = |p: usize| p >= v.from && p < v.to;
         // 다음 맞는 곳: 만든 때의 커서에서 찾는 쪽으로 처음 것 (보이지 않으면 반대쪽, 그것도 아니면 없다)
         let after = hits.iter().map(|h| h.0).find(|p| *p > start);
@@ -183,7 +218,7 @@ impl Flash {
         out
     }
 
-    /// `s`: 친 글이 바뀌었다. 보이는 맞는 곳·다음 맞는 곳·이름표를 다시 정한다
+    /// `s`: 친 글이 바뀌었다. 보이는 맞는 곳·다음 맞는 곳·이름표를 다시 정한다. 긴 글(대화 창)에서도 키마다 보이는 곳 둘레만 찾는다
     pub fn relabel(&mut self, v: &View, opts: search::Opts) {
         let Mode::Jump { pattern } = &self.mode else { return };
         self.matches.clear();
@@ -193,16 +228,12 @@ impl Flash {
         }
         let pat = Pattern::typed(pattern, opts);
         let t = v.text;
-        let all = overlapping(t, &pat);
-        let visible = |p: usize| p >= v.from && p < v.to;
-        // 다음 맞는 곳: 만든 때의 커서 다음 (끝이면 처음부터), 보이지 않으면 앞쪽 (끝이면 뒤에서부터), 그것도 아니면 없다
-        let next = all.iter().find(|m| m.0 > self.start).or(all.first()).copied();
-        let prev = all.iter().rev().find(|m| m.0 < self.start).or(all.last()).copied();
-        self.target = next.filter(|m| visible(m.0)).or(prev.filter(|m| visible(m.0)));
-        let shown: Vec<(usize, usize)> = all.iter().copied().filter(|m| visible(m.0)).collect();
-        // 이름표로 쓸 글자: 소문자·대문자 차례에서 맞는 곳 바로 뒤 글자를 뺀다 (대소문자 둘 다. flash labeler `skip`)
+        let shown = search::find_in(t, v.from, v.to.min(t.len()), &pat);
+        self.target = jump_target(t, &shown, self.start, v, &pat);
+        // 이름표로 쓸 글자: 소문자·대문자 차례에서 보이는 맞는 곳 바로 뒤 글자를 뺀다 (대소문자 둘 다. flash labeler `skip`은 글 전체를 보지만
+        // 이름표는 보이는 맞는 곳에만 붙으니 보이는 곳만 본다)
         let mut after: Vec<char> = vec![];
-        for &(_, e) in &all {
+        for &(_, e) in &shown {
             if let Some(c) = edit::char_at(t, e) {
                 // 대소문자를 가리는 글(smartcase)이면 flash는 소문자 이름표 묶음으로 찾아 소문자 글자만 걸린다
                 if !pat.ignore_case && !c.is_lowercase() {
@@ -215,30 +246,42 @@ impl Flash {
             }
         }
         let mut free: Vec<char> = LABELS.chars().chain(LABELS.chars().map(|c| c.to_ascii_uppercase())).filter(|c| !after.contains(&search::fold(*c))).collect();
-        // 커서에서 가까운 차례 (같으면 앞 것)
-        let key = |p: usize| (edit::line_of(t, p) + 1) * v.columns + (p - edit::line_start(t, p));
-        let from = key(v.cursor) as i64;
-        let mut order: Vec<(usize, usize)> = shown.clone();
-        order.sort_by_key(|m| (key(m.0) as i64 - from).abs());
+        // 커서에서 가까운 차례 (줄 × 폭 + 줄 안 바이트 열의 차, 같으면 앞 것). 줄 번호는 보이는 곳 처음에서 이어 센다 (비교마다 글 처음부터 세지 않게)
+        let nl = |a: usize, b: usize| t.as_bytes()[a..b].iter().filter(|c| **c == b'\n').count();
+        let top = v.from.min(t.len());
+        let base = edit::line_of(t, top);
+        let (mut line, mut at) = (base, top);
+        let mut keys: Vec<i64> = Vec::with_capacity(shown.len());
+        for m in &shown {
+            line += nl(at, m.0);
+            at = m.0;
+            keys.push(((line + 1) * v.columns + (m.0 - edit::line_start(t, m.0))) as i64);
+        }
+        let cur = v.cursor.min(t.len());
+        let cur_line = if cur >= top { base + nl(top, cur) } else { edit::line_of(t, cur) };
+        let from = ((cur_line + 1) * v.columns + (cur - edit::line_start(t, cur))) as i64;
+        let mut order: Vec<usize> = (0..shown.len()).collect();
+        order.sort_by_key(|&i| (keys[i] - from).abs());
         let mut labels: HashMap<usize, char> = HashMap::new();
         // 앞서 붙인 이름표를 먼저 그 자리에
-        for m in &order {
-            if let Some(&c) = self.used.get(&m.0) {
-                if let Some(i) = free.iter().position(|x| *x == c) {
-                    free.remove(i);
-                    labels.insert(m.0, c);
+        for &i in &order {
+            let s = shown[i].0;
+            if let Some(&c) = self.used.get(&s) {
+                if let Some(k) = free.iter().position(|x| *x == c) {
+                    free.remove(k);
+                    labels.insert(s, c);
                 }
             }
         }
-        for m in &order {
-            if labels.contains_key(&m.0) {
+        for &i in &order {
+            let s = shown[i].0;
+            if labels.contains_key(&s) {
                 continue;
             }
             if free.is_empty() {
                 break;
             }
-            let c = free.remove(0);
-            labels.insert(m.0, c);
+            labels.insert(s, free.remove(0));
         }
         for (&p, &c) in &labels {
             if c.is_lowercase() {
@@ -290,6 +333,52 @@ pub enum JumpKey {
     Esc,
 }
 
+/// `s`의 다음 맞는 곳 (Enter가 가는 곳, `FlashCurrent`): 만든 때의 커서 뒤 첫 맞는 곳 (없으면 돌아서 맨 처음 것), 보이지 않으면 커서 앞
+/// 마지막 맞는 곳 (없으면 돌아서 맨 끝 것), 그것도 보이지 않으면 없다 (flash `update_target`). 보이는 곳 밖은 있나 없나만 본다
+fn jump_target(t: &str, shown: &[(usize, usize)], start: usize, v: &View, pat: &Pattern) -> Option<(usize, usize)> {
+    #[derive(PartialEq)]
+    enum Hit {
+        Seen((usize, usize)),
+        Hidden,
+        Nothing,
+    }
+    let (from, to, len) = (v.from.min(t.len()), v.to.min(t.len()), t.len());
+    let any = |a: usize, b: usize| a < b && search::find_first(t, a, b, pat).is_some();
+    let seen = |m: Option<&(usize, usize)>| m.map_or(Hit::Nothing, |m| Hit::Seen(*m));
+    let after = start + 1;
+    let next = if start < from && any(after, from) {
+        Hit::Hidden
+    } else if let Some(m) = shown.iter().find(|m| m.0 > start) {
+        Hit::Seen(*m)
+    } else if any(to.max(after), len) {
+        Hit::Hidden
+    } else if any(0, from.min(after)) {
+        // 커서 뒤에 없으면 돌아서 맨 처음 것: 보이는 곳 앞에 있다
+        Hit::Hidden
+    } else {
+        seen(shown.first())
+    };
+    if let Hit::Seen(m) = next {
+        return Some(m);
+    }
+    let prev = if start > to && any(to, start) {
+        Hit::Hidden
+    } else if let Some(m) = shown.iter().rev().find(|m| m.0 < start) {
+        Hit::Seen(*m)
+    } else if any(0, from.min(start)) {
+        Hit::Hidden
+    } else if any(to.max(start), len) {
+        // 커서 앞에 없으면 돌아서 맨 끝 것: 보이는 곳 뒤에 있다
+        Hit::Hidden
+    } else {
+        seen(shown.last())
+    };
+    match prev {
+        Hit::Seen(m) => Some(m),
+        _ => None,
+    }
+}
+
 /// 글자 찾기의 맞는 곳들 `[from, to)`: (설 곳, 찾은 글자 자리). `f` `F`는 둘이 같고, `t`는 찾은 글자 앞, `T`는 뒤 (줄바꿈이면 설 곳이 아니다)
 fn char_hits(t: &str, f: Find, till: bool, forward: bool, from: usize, to: usize) -> Vec<(usize, usize)> {
     let mut out = vec![];
@@ -316,11 +405,6 @@ fn char_hits(t: &str, f: Find, till: bool, forward: bool, from: usize, to: usize
     }
     out.sort();
     out
-}
-
-/// 글 전체의 맞는 곳 (겹치지 않게. flash는 겹친 것도 찾는다: `aa`로 `aaa`. 드물어 따르지 않는다)
-fn overlapping(t: &str, p: &Pattern) -> Vec<(usize, usize)> {
-    search::find_all(t, p)
 }
 
 #[cfg(test)]
@@ -573,5 +657,36 @@ impl crate::state::UiState {
             self.body_jump(|s| s.body.motion(Motion::Pos(p), None));
             self.sync_selected();
         }
+    }
+}
+
+#[cfg(test)]
+mod perf_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// 긴 글(대화 창 4MB)에서도 `s` 한 키와 `f` 칠 그리기는 보이는 곳 둘레만 본다 (전에는 이름표 차례를 가릴 때 비교마다 글 처음부터 줄을 세어
+    /// 한 키에 수백 ms, `f` 칠은 그릴 때마다 글 전체를 훑었다)
+    #[test]
+    fn long_text_stays_near_the_visible_part() {
+        let line = "the quick brown fox jumps over the lazy dog, eh?\n";
+        let t = line.repeat(4_000_000 / line.len());
+        let from = t.len() - 40 * line.len();
+        let v = View { text: &t, cursor: t.len() - 20 * line.len(), from, to: t.len(), columns: 100 };
+        let opts = search::Opts { ignorecase: true, smartcase: true, ..search::Opts::default() };
+        let started = Instant::now();
+        let mut fl = Flash::jump(WinName::INPUT, v.cursor);
+        assert_eq!(fl.jump_key(JumpKey::Char('e', None), &v, opts), Step::More);
+        let p = fl.paint(&v);
+        assert!(p.labels.len() > 40, "보이는 맞는 곳에 이름표 ({})", p.labels.len());
+        let jump = started.elapsed();
+        let started = Instant::now();
+        let mut fl = Flash::char_wait(WinName::INPUT, true, false, v.cursor);
+        fl.mode = Mode::Char { forward: true, till: false, find: Some(Find { ch: 'q', forward: true, till: false, skip: false, fold: true }) };
+        for _ in 0..10 {
+            assert!(fl.paint(&v).marks.len() > 10);
+        }
+        let paint = started.elapsed();
+        assert!(jump < Duration::from_millis(800) && paint < Duration::from_millis(800), "s 한 키 {jump:?}, f 칠 그리기 10번 {paint:?}");
     }
 }

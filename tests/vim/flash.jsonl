@@ -36,6 +36,11 @@
 {"keys":"fbzz","text":"|abc abc\\nabc Abc","out":"abc abc\nabc Abc","line":1,"col":1,"mode":"n","reg":"","regtype":"v","top":1,"paint":".lbbblb/blbbblb","labels":""}
 {"keys":"fbzzf","text":"|abc abc\\nabc Abc","out":"abc abc\nabc Abc","line":1,"col":5,"mode":"n","reg":"","regtype":"v","top":1,"paint":".lbbbmb/blbbblb","labels":""}
 {"keys":"fbt","text":"|abc abc\\nabc Abc","out":"abc abc\nabc Abc","line":1,"col":1,"mode":"n","reg":"","regtype":"v","top":1,"paint":"..bbbbb/bbbbbbb","labels":""}
+{"keys":"f<C-c>","text":"ab|cd","out":"abcd","line":1,"col":2,"mode":"n","reg":"","regtype":"v","top":1,"paint":"","labels":""}
+{"keys":";b","text":"|abcabc","out":"abcabc","line":1,"col":1,"mode":"n","reg":"","regtype":"v","top":1,"paint":".lbblb","labels":""}
+{"keys":";b;","text":"|abcabc","out":"abcabc","line":1,"col":4,"mode":"n","reg":"","regtype":"v","top":1,"paint":".lbbmb","labels":""}
+{"keys":",a","text":"abc|abc","out":"abcabc","line":1,"col":0,"mode":"n","reg":"","regtype":"v","top":1,"paint":"...lbb","labels":""}
+{"keys":"d;b","text":"|abcabc","out":"cabc","line":1,"col":0,"mode":"n","reg":"ab","regtype":"v","top":1,"paint":".blb","labels":""}
 {"keys":"fbtc","text":"|abc abc\\nabc Abc","out":"abc abc\nabc Abc","line":1,"col":1,"mode":"n","reg":"","regtype":"v","top":1,"paint":".mlbbml/bmlbbml","labels":""}
 {"keys":"fl","text":"*1","out":"line 1\nline 2\n  line 3\nline 4\nline 5\n  line 6\nline 7\nline 8\n  line 9\nline 10\nline 11\n  line 12\nline 13\nline 14\n  line 15\nline 16\nline 17\n  line 18\nline 19\nline 20\n  line 21\nline 22\nline 23\n  line 24\nline 25\nline 26\n  line 27\nline 28\nline 29\n  line 30","line":2,"col":0,"mode":"n","reg":"","regtype":"v","top":1,"paint":"lbbbbb/lbbbbb/bblbbbbb/lbbbbb/lbbbbb/bblbbbbb/lbbbbb/lbbbbb/bblbbbbb/lbbbbbb","labels":""}
 {"keys":"3fl","text":"*1","out":"line 1\nline 2\n  line 3\nline 4\nline 5\n  line 6\nline 7\nline 8\n  line 9\nline 10\nline 11\n  line 12\nline 13\nline 14\n  line 15\nline 16\nline 17\n  line 18\nline 19\nline 20\n  line 21\nline 22\nline 23\n  line 24\nline 25\nline 26\n  line 27\nline 28\nline 29\n  line 30","line":4,"col":0,"mode":"n","reg":"","regtype":"v","top":1,"paint":"lbbbbb/lbbbbb/bblbbbbb/mbbbbb/lbbbbb/bblbbbbb/lbbbbb/lbbbbb/bblbbbbb/lbbbbbb","labels":""}
@@ -86,4 +91,6 @@
 {"keys":"dsbd","text":"|abc abc\\nabc Abc","out":"c Abc","line":1,"col":0,"mode":"n","reg":"abc abc\nab","regtype":"v","top":1,"paint":"","labels":""}
 {"keys":"ysbd","text":"|abc abc\\nabc Abc","out":"abc abc\nabc Abc","line":1,"col":0,"mode":"n","reg":"abc abc\nab","regtype":"v","top":1,"paint":"","labels":""}
 {"keys":"vsbdd","text":"|abc abc\\nabc Abc","out":"c Abc","line":1,"col":0,"mode":"n","reg":"abc abc\nab","regtype":"v","top":1,"paint":"","labels":""}
+{"keys":"vs<Esc>l","text":"ab|cd","out":"abcd","line":1,"col":3,"mode":"n","reg":"","regtype":"v","top":1,"paint":"","labels":""}
+{"keys":"vsb<Esc>","text":"|abcabc","out":"abcabc","line":1,"col":0,"mode":"n","reg":"","regtype":"v","top":1,"paint":"","labels":""}
 {"keys":"dsx<CR>","text":"ab x|cd x","out":"ab x","line":1,"col":3,"mode":"n","reg":"cd x","regtype":"v","top":1,"paint":"","labels":""}

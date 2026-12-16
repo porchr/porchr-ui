@@ -116,6 +116,22 @@ pub fn find_in(t: &str, from: usize, to: usize, p: &Pattern) -> Vec<(usize, usiz
     clusters_only(t, find_in_raw(t, from, to, p))
 }
 
+/// `[from, to)`에서 시작하는 첫 찾은 곳. 앞에서부터 조금씩(4KB부터 두 배씩) 찾아 찾으면 멈춘다 (긴 글에서 있나 없나만 볼 때)
+pub fn find_first(t: &str, from: usize, to: usize, p: &Pattern) -> Option<(usize, usize)> {
+    let to = to.min(t.len());
+    let (mut a, mut n) = (from, 4096);
+    while a < to {
+        let b = edit::snap(t, (a + n).min(to));
+        let b = if b <= a { to } else { b };
+        if let Some(m) = find_in(t, a, b, p).first() {
+            return Some(*m);
+        }
+        a = b;
+        n *= 2;
+    }
+    None
+}
+
 /// 찾은 곳을 글자 모음에 맞춘다 (nvim과 같다): 끝 뒤가 결합 부호면 찾은 것이 아니다 (`e`는 `é`의
 /// 앞 반쪽을 찾지 않는다), 그 밖에 모음 가운데에서 끝나면 모음 끝까지 (`👍`는 `👍🏽`를 통째로)
 fn clusters_only(t: &str, found: Vec<(usize, usize)>) -> Vec<(usize, usize)> {

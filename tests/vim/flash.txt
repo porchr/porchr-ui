@@ -41,6 +41,12 @@ fbx	1	|abc abc\nabc Abc
 fbzz	1	|abc abc\nabc Abc
 fbzzf	1	|abc abc\nabc Abc
 fbt	1	|abc abc\nabc Abc
+f<C-c>	1	ab|cd
+# 앞서 찾은 글자가 없으면 ; ,도 글자를 묻는다 (flash는 f로 친다: , 뒤 칠은 앞으로 찾는 모양)
+;b	1	|abcabc
+;b;	1	|abcabc
+,a	1	abc|abc
+d;b	1	|abcabc
 fbtc	1	|abc abc\nabc Abc
 # 보이는 곳 밖으로도 찾는다 (칠하기는 보이는 곳만)
 fl	1	*1
@@ -96,4 +102,7 @@ dsba	1	|abc abc\nabc Abc
 dsbd	1	|abc abc\nabc Abc
 ysbd	1	|abc abc\nabc Abc
 vsbdd	1	|abc abc\nabc Abc
+# s를 Esc로 그만두면 visual도 끝난다 (flash가 Esc를 다시 넣는다)
+vs<Esc>l	1	ab|cd
+vsb<Esc>	1	|abcabc
 dsx<CR>	1	ab x|cd x

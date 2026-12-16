@@ -68,6 +68,8 @@ struct CharWait {
     count: Option<usize>,
     /// 연산자 뒤의 글자 찾기 (`dfx`)
     op: Option<PendingOp>,
+    /// 앞서 찾은 글자 없이 누른 `,`: 받은 글자로 `f`를 기억하고 뒤로 간다 (flash는 `;` `,`도 글자를 묻는다)
+    reverse: bool,
 }
 
 /// 연산자 뒤 이동을 기다리는 중 (nvim operator-pending)
@@ -1566,9 +1568,13 @@ impl PluginHost {
             st.which_key = None;
             return self.char_arrived(w, &tok, &raw, key, st);
         }
-        // `s`(flash.jump): 친 키는 모두 찾는 글·이름표로 (flash.rs)
+        // `s`(flash.jump): 친 키는 모두 찾는 글·이름표로 (flash.rs). 그사이 포커스가 다른 창으로 갔으면(답 창이 떴다) 그만두고 이 키는 그대로
         if st.flash_jumping() {
-            return self.flash_jump_key(&tok, &raw, key, st);
+            if st.flash.as_ref().is_some_and(|f| f.win == st.focus) {
+                return self.flash_jump_key(&tok, &raw, key, st);
+            }
+            st.flash_hide();
+            self.flash_op = None;
         }
         // 자동완성 메뉴가 열려 있으면 `win = "completion"` 키를 먼저 찾는다. 그 동작이 지금 할 일이 없으면
         // (고른 줄 없이 Enter 등) 키를 원래대로 처리한다 (blink.cmp `fallback`)
@@ -2000,13 +2006,20 @@ impl PluginHost {
                     st.flash_char_begin(fwd, till);
                 }
             }
-            if let Run::Action(Action::Motion(Motion::RepeatFind | Motion::RepeatFindBack)) = run {
+            if let Run::Action(Action::Motion(m @ (Motion::RepeatFind | Motion::RepeatFindBack))) = run {
+                // 앞서 찾은 글자가 없으면 `f`처럼 글자를 묻는다 (`d;b`)
+                if st.vim.last_find.is_none() {
+                    st.flash_char_begin(true, false);
+                    self.char_wait = Some(CharWait { action: Action::FindForward, keys: format!("{}{keys}", p.keys), count, op: Some(p), reverse: m == Motion::RepeatFindBack });
+                    self.pending_since = Some(Instant::now());
+                    return vec![];
+                }
                 st.flash_char_repeat();
             }
             // 연산자 뒤의 `f` `t`·마크로 가기: 글자를 기다린다 (`dfx`, `d'a`)
             if let Run::Action(a) = run {
                 if a.find_kind().is_some() || matches!(a, Action::MarkJump | Action::MarkJumpLine) {
-                    self.char_wait = Some(CharWait { action: a, keys: format!("{}{keys}", p.keys), count, op: Some(p) });
+                    self.char_wait = Some(CharWait { action: a, keys: format!("{}{keys}", p.keys), count, op: Some(p), reverse: false });
                     self.pending_since = Some(Instant::now());
                     return vec![];
                 }
@@ -2118,7 +2131,7 @@ impl PluginHost {
                     st.flash_char_begin(fwd, till);
                 }
                 let keys = if keys.is_empty() { a.name().to_string() } else { keys };
-                self.char_wait = Some(CharWait { action: a, keys, count, op: None });
+                self.char_wait = Some(CharWait { action: a, keys, count, op: None, reverse: false });
                 self.pending_since = Some(Instant::now());
             }
             return vec![];
@@ -2130,7 +2143,15 @@ impl PluginHost {
             }
             return vec![];
         }
-        if matches!(a, Action::Motion(Motion::RepeatFind | Motion::RepeatFindBack)) {
+        if let Action::Motion(m @ (Motion::RepeatFind | Motion::RepeatFindBack)) = a {
+            // 앞서 찾은 글자가 없으면 `f`처럼 글자를 묻는다 (flash: `,`면 받은 글자로 뒤로)
+            if st.vim.last_find.is_none() && (st.focus == WinName::INPUT || st.focus == st.body_win) {
+                st.flash_char_begin(true, false);
+                let keys = if keys.is_empty() { a.name().to_string() } else { keys };
+                self.char_wait = Some(CharWait { action: Action::FindForward, keys, count, op: None, reverse: m == Motion::RepeatFindBack });
+                self.pending_since = Some(Instant::now());
+                return vec![];
+            }
             st.flash_char_repeat();
         }
         // 연산자를 쓸 수 있는 곳: 입력창, 대화 창의 복사(y. 본문은 읽기 전용)
@@ -2213,6 +2234,10 @@ impl PluginHost {
             Step::More => vec![],
             Step::Exit => {
                 self.flash_op = None;
+                // Esc로 그만두면 visual도 끝난다 (flash는 그만둘 때 Esc를 다시 넣는다): 그 Esc를 지금 모드의 키로 한 번 더
+                if key.code == KeyCode::Esc && st.visual().is_some() {
+                    return self.on_key_regular(key, st);
+                }
                 vec![]
             }
             Step::Jump(pos) => {
@@ -2243,7 +2268,13 @@ impl PluginHost {
             KeyCode::Char(' ') if key.modifiers.is_empty() => Some(' '),
             _ => one(raw),
         };
-        let Some(c) = ch else { return vec![] };
+        let Some(c) = ch else {
+            // 글자가 아닌 키(Ctrl+C 등)로 그만둔 찾기는 흐리게 칠한 것도 끈다
+            if w.action.find_kind().is_some() {
+                st.flash_hide();
+            }
+            return vec![];
+        };
         // 연산자 뒤 마크로 가기 (`d'a` `` y`a ``): 그 자리까지
         if let (Some(p), Action::MarkJump | Action::MarkJumpLine) = (&w.op, w.action) {
             let c = one(tok).unwrap_or(c);
@@ -2253,9 +2284,12 @@ impl PluginHost {
             return effects;
         }
         if let Some((forward, till)) = w.action.find_kind() {
-            let m = st.find_motion(c, forward, till);
+            let mut m = st.find_motion(c, forward, till);
             if let Motion::Find(f) = m {
                 st.flash_char_found(f);
+                if w.reverse {
+                    m = Motion::Find(crate::edit::Find { forward: !f.forward, skip: true, ..f });
+                }
             }
             if let (Some(p), Motion::Find(f)) = (w.op, m) {
                 return self.op_find(p, f, w.count, st);
