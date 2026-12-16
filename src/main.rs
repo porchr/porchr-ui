@@ -59,6 +59,7 @@ mod panel_api;
 mod pickers_api;
 mod plugin;
 mod prompt_history;
+mod quit;
 mod rewind;
 mod search;
 mod screen;
@@ -418,11 +419,28 @@ async fn main() -> Result<()> {
         let _ = execute!(out, event::DisableFocusChange);
     }
     ratatui::restore();
-    if result.is_ok() && !app.state.welcome() {
-        let id = short_id(&app.state.session_id);
-        println!("{}", t!("main.closed", id = id));
+    if result.is_ok() {
+        // 코어도 껐다 (설정 `[core] on_ui_quit = "stop"`): 꺼질 때까지 조금 기다린다 (곧바로 다시 켜면 꺼지는 코어에 붙지 않게)
+        if let quit::QuitNote::Stopped { slow } = &mut app.state.quit_note {
+            *slow = !core_gone(&paths.socket).await;
+        }
+        let id = (!app.state.welcome()).then(|| short_id(&app.state.session_id));
+        for line in quit::closing_lines(&app.state.quit_note, id.as_deref()) {
+            println!("{line}");
+        }
     }
     result
+}
+
+/// 끈 코어의 소켓이 없어질 때까지 5초까지 기다린다 (`porchr stop`과 같다). 없어졌나
+async fn core_gone(socket: &std::path::Path) -> bool {
+    for _ in 0..100 {
+        if !socket.exists() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
 }
 
 /// 칸 하나의 픽셀 크기를 적는다 (터미널이 알려 주면: 그림을 상자에 맞출 때, graphics.rs)

@@ -20,8 +20,11 @@ use serde_json::json;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
-/// `core.hello`에 보내는 이름
-pub const CLIENT_NAME: &str = "porchr-ui";
+/// `core.hello`에 보내는 이름 (코어는 이 이름의 연결을 porchr-ui로 센다: 마지막 porchr-ui가 닫힐 때 설정 `[core] on_ui_quit`, quit.rs)
+pub const CLIENT_NAME: &str = porchr_proto::rpc::UI_CLIENT;
+
+/// 닫을 때 코어에 묻기·코어 끄기를 기다리는 한도 (코어가 멈춰 있어도 닫히게)
+const QUIT_ASK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// `core.hello`로 본 것
 pub struct Hello {
@@ -1203,7 +1206,11 @@ impl App {
     /// 코어에 보낼 일을 한다
     pub async fn run_effect(&mut self, e: Effect) -> Flow {
         match e {
-            Effect::Quit => return Flow::Quit,
+            Effect::Quit => return self.quit().await,
+            Effect::QuitStop => {
+                self.stop_core().await;
+                return Flow::Quit;
+            }
             Effect::Reconnect => return Flow::Reconnect,
             Effect::ReloadPlugins => return Flow::Reload,
             Effect::OpenEditor => return Flow::Editor,
@@ -1661,9 +1668,42 @@ impl App {
                     Background::Closed { session_id, result }
                 });
             }
-            Effect::Quit | Effect::Reconnect | Effect::ReloadPlugins | Effect::OpenEditor | Effect::AgentLogin { .. } | Effect::EditFile { .. } | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::ReadClipboardImage | Effect::Open(_) | Effect::DesktopNotify { .. } | Effect::PluginCallback { .. } | Effect::Fetch { .. } => unreachable!(),
+            Effect::Quit | Effect::QuitStop | Effect::Reconnect | Effect::ReloadPlugins | Effect::OpenEditor | Effect::AgentLogin { .. } | Effect::EditFile { .. } | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::ReadClipboardImage | Effect::Open(_) | Effect::DesktopNotify { .. } | Effect::PluginCallback { .. } | Effect::Fetch { .. } => unreachable!(),
         }
         Flow::Continue
+    }
+
+    /// 닫기 (quit.rs): 코어에 붙어 있으면 이 porchr-ui가 닫힐 때 코어가 할 일을 묻는다 (`core.on_ui_quit`). 옛 코어·오류·끊김·늦으면 묻지 않은
+    /// 것처럼 닫는다. `stop`이면 코어도 끄고 닫는다 (도는 턴이 있으면 확인 창을 띄우고 그대로 돈다)
+    async fn quit(&mut self) -> Flow {
+        let asked = if self.state.connected {
+            let call = self.client.call_as::<_, porchr_proto::rpc::OnUiQuitResult>(method::CORE_ON_UI_QUIT, json!({}));
+            tokio::time::timeout(QUIT_ASK_TIMEOUT, call).await.ok().and_then(Result::ok)
+        } else {
+            None
+        };
+        match self.state.quit_asked(asked.as_ref()) {
+            crate::quit::QuitStep::Close => Flow::Quit,
+            crate::quit::QuitStep::Shutdown => {
+                self.stop_core().await;
+                Flow::Quit
+            }
+            crate::quit::QuitStep::Asked => Flow::Continue,
+        }
+    }
+
+    /// 코어를 끈다 (`core.shutdown`, 닫기 전에): 닫은 뒤 남길 것을 적는다. 끊겼으면(코어가 이미 없다) 묻지 않은 것처럼
+    async fn stop_core(&mut self) {
+        if !self.state.connected {
+            self.state.quit_note = crate::quit::QuitNote::Plain;
+            return;
+        }
+        let call = self.client.call(method::SHUTDOWN, json!({}));
+        self.state.quit_note = match tokio::time::timeout(QUIT_ASK_TIMEOUT, call).await {
+            Ok(Ok(_)) => crate::quit::QuitNote::Stopped { slow: false },
+            Ok(Err(e)) => crate::quit::QuitNote::StopFailed(rpc_message(&e)),
+            Err(_) => crate::quit::QuitNote::StopFailed(t!("quit.timeout").into_owned()),
+        };
     }
 
     async fn switch_to_new_session(&mut self, cwd: Option<String>, parent: Option<String>) -> Result<()> {

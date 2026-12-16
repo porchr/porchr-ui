@@ -174,7 +174,10 @@ pub enum Effect {
     /// 세션을 fork하고 새 세션으로 간다 (`session.fork`). `then_prompt`: 그 글을 새 세션에 보낸다
     /// (이어 가기가 막혀 충돌 창에서 fork를 골랐다: 보내려던 글. 앞 세션의 입력창은 비운다)
     ForkSession { session_id: String, then_prompt: Option<String> },
+    /// porchr-ui를 닫는다: 코어에 묻고(`core.on_ui_quit`) 설정 `[core] on_ui_quit`대로 (quit.rs). `stop`이고 도는 턴이 있으면 확인 창
     Quit,
+    /// 코어도 끄고(`core.shutdown`) 닫는다 (quit.rs: `stop` 확인 창의 예)
+    QuitStop,
 }
 
 /// 연산자가 다룰 곳 (연산자 뒤에 누른 키)
@@ -262,6 +265,8 @@ pub struct UiState {
     pub confirm_gate: std::rc::Rc<std::cell::RefCell<crate::confirm_api::Gate>>,
     /// 바뀌거나 닫힌(세션을 바꿨다) 확인 창의 콜백: 플러그인 호스트가 "하지 않았다"로 부른다
     pub confirm_dropped: Vec<u64>,
+    /// 닫은 뒤 터미널에 남길 것 (quit.rs: 닫기 전에 물은 코어의 답, 코어를 껐나)
+    pub(crate) quit_note: crate::quit::QuitNote,
     /// 알림의 맡기·보냈나 (notify_api.rs): 플러그인 호스트와 같은 것을 가리킨다
     pub notify_gate: std::rc::Rc<std::cell::RefCell<crate::notify_api::Gate>>,
     /// 자동완성 창·찾기 줄의 맡기 (pickers_api.rs): 플러그인 호스트와 같은 것을 가리킨다
@@ -517,6 +522,7 @@ impl UiState {
             confirm: None,
             confirm_gate: Default::default(),
             confirm_dropped: vec![],
+            quit_note: Default::default(),
             notify_gate: Default::default(),
             pick_gate: Default::default(),
             compl_anchor: None,
