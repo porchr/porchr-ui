@@ -780,6 +780,7 @@ fn bufferline_items_show_a_state_icon_and_close_on_x() {
     assert_eq!(icon(r#"{ kind = "session" }, { state = "idle", waiting = 2 }"#), (crate::icons::get_named("SessionWaiting").unwrap().into(), "StateWaiting".into(), false));
     assert_eq!(icon(r#"{ kind = "session" }, { state = "idle", deleting = true }"#), ("✗".into(), "TreeDeleting".into(), false));
     assert_eq!(icon(r#"{ kind = "session" }, { state = "exited" }"#).1, "StateExited");
+    assert_eq!(icon(r#"{ kind = "session" }, { state = "idle", background_task_count = 1 }"#), ("↻".into(), "StateIdle".into(), false), "쉬지만 백그라운드 작업이 남았다");
     // 구분선의 ┴는 항목 사이 │ 바로 아래 그대로
     let second = scr.lines().nth(1).unwrap_or_default();
     let bar = crate::wrap::str_width(&first[..first.find('│').unwrap()]);

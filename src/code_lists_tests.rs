@@ -364,6 +364,16 @@ fn session_info_rows_values_and_cursor() {
     assert_eq!(row("세션 폴더"), "/st/sessions/aaaa1111-2222");
     assert!(!rows.iter().any(|r| r[0].contains("fork") || r[0].contains("이어받은")), "출처가 없으면 출처 줄도 없다");
     assert!(!rows.iter().any(|r| r[0].contains("spec")), "정한 spec이 없으면 spec 줄도 없다");
+    assert_eq!(row("대화 압축"), "0번 (/compact·자동 압축, 이 porchr 세션에서)", "옛 코어·압축이 없으면 0");
+    assert_eq!(row("상태"), "쉼");
+    // 압축 횟수, 쉬지만 도는 백그라운드 작업 (porchr#56)
+    t.press("<Esc>");
+    (t.st.sessions.list[0].compactions, t.st.sessions.list[0].background_task_count) = (3, 2);
+    t.run("session.info");
+    let (_, rows) = list_window(&t.h).expect("세션 정보 창");
+    let row = |k: &str| rows.iter().find(|r| r[0].contains(k)).map(|r| r[1].clone()).unwrap_or_else(|| panic!("{k}: {rows:?}"));
+    assert_eq!(row("대화 압축"), "3번 (/compact·자동 압축, 이 porchr 세션에서)");
+    assert_eq!(row("상태"), "쉼 · 백그라운드 작업 2");
     // 정한 spec이 있으면 값과 정한 곳 (모델 창·머리줄에는 정한 곳이 없다)
     t.press("<Esc>");
     t.st.sessions.list[0].spec = Some(porchr_proto::AgentSpec {

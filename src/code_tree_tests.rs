@@ -542,6 +542,36 @@ fn narrow_screen_floats_and_closes_on_leave() {
     assert!(!t.open() && t.st.focus == WinName::INPUT, "Enter로 세션을 열어도 (지금 세션) 나가며 닫힌다");
 }
 
+/// 쉬지만 백그라운드 작업(백그라운드 명령·하위 에이전트)이 남은 세션 (porchr#56): 쉼과 같은 색(StateIdle)의 다른 아이콘 ↻, nerd는 톱니바퀴.
+/// 턴 중이면 도는 아이콘, 끝남이면 끝남 아이콘 그대로
+#[test]
+fn idle_sessions_with_background_tasks_show_their_own_icon() {
+    let mut st = state();
+    // [/w/a] a2 s / [/w/b] b2 b1
+    st.sessions.list[1].background_task_count = 2;
+    st.sessions.list[3].background_task_count = 1;
+    st.sessions.list[3].state = SessionState::Running;
+    let mut t = T::new(true, None, st);
+    t.press("<Space>e");
+    let scr = t.frame();
+    let idle = crate::icons::get_named("SessionIdle").unwrap();
+    let (y, line) = scr.lines().enumerate().find(|(_, l)| l.contains("b1")).expect("b1 줄");
+    assert!(line.contains("↻  b1"), "쉬지만 작업이 남았다\n{scr}");
+    assert!(scr.lines().any(|l| l.contains(&format!("{idle}  a2"))), "작업이 없으면 쉼 아이콘\n{scr}");
+    assert!(!scr.lines().any(|l| l.contains("b2") && l.contains('↻')), "턴 중이면 도는 아이콘\n{scr}");
+    let x = cell_of(line, '↻') as u16;
+    t.h.fire_ui(&mut t.st, Rect::new(0, 0, t.w, t.ht));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(t.w, t.ht)).unwrap();
+    term.draw(|f| crate::view::draw(f, &mut t.st)).unwrap();
+    assert_eq!(Some(term.backend().buffer()[(x, y as u16)].fg), crate::theme::hl_name("StateIdle").fg, "쉼과 같은 색");
+    crate::icons::use_test_nerd(true);
+    t.press("q");
+    t.press("<Space>e");
+    let scr = t.frame();
+    crate::icons::use_test_nerd(false);
+    assert!(scr.contains("\u{f085}  b1"), "nerd: 톱니바퀴 (theme 플러그인의 nerd 세트)\n{scr}");
+}
+
 /// 지우는 중인 세션 (porchr#25): 상태 칸에 지우기 아이콘 ✗(TreeDeleting, 기본은 Error 색)이 답 대기 수보다 먼저, 이름은 흐리게(Dim).
 /// nerd 아이콘이면 휴지통 글리프. 고른 줄은 고른 색 그대로
 #[test]
