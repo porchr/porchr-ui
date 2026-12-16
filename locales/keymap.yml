@@ -204,6 +204,9 @@ keymap.tree_scope_main:
 keymap.session_delete:
   en: "Delete session"
   ko: "세션 지우기"
+keymap.session_close_agent:
+  en: "Close the agent process (asks during a turn or with background tasks)"
+  ko: "에이전트 프로세스 닫기 (턴 중·백그라운드 작업이 남았으면 묻는다)"
 keymap.usage_refresh:
   en: "Ask again for subscription usage"
   ko: "구독 사용량 다시 묻기"

@@ -19,6 +19,7 @@ mod canvas;
 mod boxflow;
 mod attach;
 mod clipboard;
+mod close_agent;
 mod complete;
 mod confirm_api;
 mod decor;

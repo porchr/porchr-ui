@@ -182,6 +182,8 @@ const ARG_ACTIONS: &[(&str, &[&str])] = &[
     ("session.new", &[]),
     ("session.new_sub", &["parent"]),
     ("session.delete", &["ids"]),
+    // 에이전트 프로세스 닫기 (트리의 커서 세션, close_agent.rs): 턴 중·백그라운드 작업이 남았으면 엔진의 확인 창
+    ("session.close_agent", &["id"]),
     ("session.fork", &["id"]),
     ("session.order.move", &["id", "with"]),
     ("folder.order.move", &["cwd", "with"]),
@@ -3295,6 +3297,7 @@ impl PluginHost {
                 Ok(vec![])
             }
             ("session.fork", Some(_)) => Ok(vec![Effect::ForkSession { session_id: s("id"), then_prompt: None }]),
+            ("session.close_agent", Some(_)) => Ok(st.close_agent(&s("id")).into_iter().collect()),
             ("session.order.move", Some(_)) => Ok(vec![Effect::ReorderSession { session_id: s("id"), with: s("with") }]),
             // 세션 찾기에서 고른 결과로 (fetch("search")가 준 hit 그대로)
             ("search.go", Some(a)) => {
@@ -6285,6 +6288,29 @@ error('x')
             press(&mut h, &mut st, "<C-o>");
             assert!(st.notice.as_ref().is_some_and(|(n, _)| n.contains("session.pick")), "세션 고르기는 알리기만 ({src:?}): {:?}", st.notice);
         }
+    }
+
+    /// 에이전트 프로세스 닫기 동작 (`session.close_agent`, close_agent.rs): 인자 없으면 지금 세션, `{ id }`면 그 세션. 쉬면 바로 닫을 일,
+    /// 턴 중이면 엔진의 확인 창, id가 글이 아니면 오류
+    #[test]
+    fn close_agent_action() {
+        use crate::sessions::tests::info;
+        use porchr_proto::SessionState;
+        let mut h = plugin_src(r#"
+            porchr.mode.define("n", {})
+            porchr.keymap.set("n", "a", "session.close_agent")
+            porchr.keymap.set("n", "b", function() porchr.action("session.close_agent", { id = "busy" }) end)
+            porchr.keymap.set("n", "c", function() BAD = pcall(porchr.action, "session.close_agent", { id = 3 }) end)
+        "#).unwrap();
+        let mut st = UiState::new("s".into(), "/w".into(), None);
+        st.sessions.set_all(vec![info("s", SessionState::Idle, 1, 1), info("busy", SessionState::Running, 2, 2)]);
+        h.start(&mut st);
+        assert_eq!(press(&mut h, &mut st, "a"), vec![Effect::CloseAgent("s".into())]);
+        assert!(press(&mut h, &mut st, "b").is_empty());
+        assert_eq!(st.confirm.as_ref().map(|c| c.kind), Some("close_agent"));
+        assert_eq!(st.confirm.as_ref().unwrap().yes, vec![Effect::CloseAgent("busy".into())]);
+        press(&mut h, &mut st, "c");
+        assert!(!h.lua.globals().get::<bool>("BAD").unwrap(), "id는 글");
     }
 
     /// 트리가 쓰는 인자 동작: sub 만들기(sub를 주면 그 main, 폴더는 main의 폴더)·fork·차례 옮기기·지우기(엔진의 확인 창)·

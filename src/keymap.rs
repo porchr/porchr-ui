@@ -99,6 +99,8 @@ pub enum Action {
     WinCursorHalfDown,
     WinCursorHalfUp,
     SessionDelete,
+    /// 세션의 에이전트 프로세스 닫기 (턴 중·백그라운드 작업이 남았으면 확인 창, close_agent.rs). 기록은 남고 다음 글이 다시 띄운다
+    SessionCloseAgent,
     /// 지금 세션 id 복사 (이름 바꾸기 창 `session.rename`은 화면 플러그인)
     SessionYank,
     /// 구독 사용량을 코어에 다시 묻는다 (받은 때가 새로 바뀐다, 화면 플러그인의 사용량 창이 열 때 부른다)
@@ -366,6 +368,7 @@ impl Action {
         Action::WinCursorHalfDown,
         Action::WinCursorHalfUp,
         Action::SessionDelete,
+        Action::SessionCloseAgent,
         Action::SessionYank,
         Action::UsageRefresh,
         Action::PermissionModeNext,
@@ -517,6 +520,7 @@ impl Action {
             Action::WinCursorHalfDown => "win.cursor_half_down",
             Action::WinCursorHalfUp => "win.cursor_half_up",
             Action::SessionDelete => "session.delete",
+            Action::SessionCloseAgent => "session.close_agent",
             Action::UsageRefresh => "usage.refresh",
             Action::PermissionModeNext => "permission_mode.next",
             Action::SessionYank => "session.yank",
@@ -679,6 +683,7 @@ impl Action {
             Action::WinCursorHalfDown => t!("keymap.tree_half_down"),
             Action::WinCursorHalfUp => t!("keymap.tree_half_up"),
             Action::SessionDelete => t!("keymap.session_delete"),
+            Action::SessionCloseAgent => t!("keymap.session_close_agent"),
             Action::UsageRefresh => t!("keymap.usage_refresh"),
             Action::PermissionModeNext => t!("keymap.permission_mode_next"),
             Action::SessionYank => t!("keymap.session_yank"),
