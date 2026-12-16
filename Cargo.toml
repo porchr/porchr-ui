@@ -47,6 +47,8 @@ rust-i18n = "4.2"
 # 플러그인 그림(porchr.image): PNG 크기 읽기, GIF 프레임 풀기, JPEG·WebP 풀기, 프레임을 PNG로 (터미널에는 kitty graphics로 PNG를 보낸다).
 # 입력창 그림(질문에 붙이는 PNG·JPEG·GIF·WebP)의 가로×세로도
 image = { version = "0.25", default-features = false, features = ["png", "gif", "jpeg", "webp"] }
+# GIF 프레임 수를 풀지 않고 센다 (porchr.image.load가 바로 돌아오게: image가 쓰는 것과 같은 판)
+gif = "0.14"
 
 [dev-dependencies]
 # 단위 시험 바이너리가 시작할 때 글 언어를 한국어로 못 박는다 (main.rs `pin_korean`). 시험마다 부르면 순서에 따라 언어가 갈린다

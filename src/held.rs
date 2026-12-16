@@ -30,6 +30,7 @@ impl UiState {
         swap(&mut self.pending_wait, &mut o.pending_wait);
         swap(&mut self.replay_seq, &mut o.replay_seq);
         swap(&mut self.stale_floor, &mut o.stale_floor);
+        swap(&mut self.before_sub, &mut o.before_sub);
         swap(&mut self.compl_index, &mut o.compl_index);
         swap(&mut self.tasks_jump, &mut o.tasks_jump);
     }
@@ -41,6 +42,8 @@ impl UiState {
         let mut p = UiState::new(id.to_string(), cwd, info.and_then(|i| i.permission_mode.clone()));
         p.transcript.status.state = info.map(|i| i.state);
         p.stale_floor = self.dropped_seqs.get(id).copied();
+        // 앞 상태를 버린 세션이면 구독하기 전에 온 이벤트는 끊은 구독의 것이다 (버린 적이 없으면 구독 전에 올 이벤트가 없다)
+        p.before_sub = p.stale_floor.is_some();
         p.ask_settle = self.ask_settle;
         p.panels = self.panels.clone();
         Box::new(p)
@@ -122,8 +125,25 @@ impl UiState {
     /// seq(`replay_seq`) 이하다. 그래서 이번 구독의 이벤트를 하나 받기 전까지만 그 범위에서 받은 마지막 seq 바로 다음이 아닌 것을 버린다.
     /// 앞 상태를 버린 적이 없으면 거르지 않는다. 코어가 저장소에서 읽지 못한 이벤트를 건너뛰어 seq가 비어도, 다시 받는 첫 이벤트는 대개 앞
     /// 상태가 받은 것 안이라 받고, 그 뒤로는 거르지 않는다 (빈 번호에서 멈추지 않는다)
+    /// 구독하기 전에 든 새 상태(`before_sub`)면 모두 늦은 이벤트다: 구독한 때의 마지막 seq를 아직 몰라 위 범위로는 가리지 못한다 (porchr-ui#40)
     pub fn stale_event(&self, ev: &RawEvent) -> bool {
-        self.stale_floor.is_some_and(|floor| ev.seq > floor && ev.seq <= self.replay_seq && ev.seq > self.transcript.last_seq + 1)
+        self.before_sub || self.stale_floor.is_some_and(|floor| ev.seq > floor && ev.seq <= self.replay_seq && ev.seq > self.transcript.last_seq + 1)
+    }
+
+    /// 세션 `id`의 상태(지금 상태나 든 상태)가 구독 전 표시를 달았나
+    pub(crate) fn awaits_sub(&self, id: &str) -> bool {
+        if id == self.session_id {
+            return self.before_sub;
+        }
+        self.held.get(id).is_some_and(|h| h.before_sub)
+    }
+
+    /// 이 세션을 구독했다 (app.rs): 이제 이벤트를 받는다. `replay`는 처음부터 받을 때 구독한 때의 마지막 seq (거기까지는 지난 이벤트다)
+    pub(crate) fn note_subscribed(&mut self, replay: Option<u64>) {
+        if let Some(last) = replay {
+            self.replay_seq = last;
+        }
+        self.before_sub = false;
     }
 
     /// 탭의 지금 세션이 다른 window가 보이던 세션 `to`로 바뀌었다 (포커스가 그 window로): 다시 받지 않고 든 상태를 바꿔 끼운다. 지금 세션은
@@ -312,7 +332,7 @@ mod tests {
         let w3 = s.tab.split(1, crate::layout::Dir::Row, Buf::Session("a".into())).unwrap();
         s.tab.show(w3, Buf::Session("b".into()));
         let mut h = s.fresh_held("b");
-        h.replay_seq = 5;
+        h.note_subscribed(Some(5));
         s.held.insert("b".into(), h);
         // 채널에 남은 앞 구독의 이벤트 (seq 4)가 먼저, 그다음 처음부터 다시 받는 이벤트
         assert!(!s.apply_held(&ev("b", 4, "늦게 온 옛 글")), "다시 받는 중에 이어지지 않는 seq는 앞 구독의 것: 버린다");
@@ -334,6 +354,62 @@ mod tests {
         assert!(c.apply_live(&ev("b", 1, "다시 받은 글 1")));
         assert!(c.apply_live(&ev("b", 2, "다시 받은 글 2")));
         assert_eq!(c.transcript.items.len(), 2);
+    }
+
+    /// 버렸던 세션의 새 상태를 구독하기 전에 들었다 (그리기가 다시 보이게 된 window를 그렸다, 포커스로 바꿔 끼웠다): 그동안 온 앞 구독의 늦은
+    /// 이벤트는 받지 않는다 (porchr-ui#40: 구독 전이라 구독한 때의 마지막 seq를 몰라 거르지 못했고, 다음 구독이 다시 보내는 앞 기록이 모두
+    /// 버려졌다)
+    #[test]
+    fn late_events_before_the_new_subscription_are_dropped() {
+        let (mut s, w2) = two();
+        s.tab.close(w2).unwrap();
+        s.drop_unshown();
+        let w3 = s.tab.split(1, crate::layout::Dir::Row, Buf::Session("a".into())).unwrap();
+        s.tab.show(w3, Buf::Session("b".into()));
+        // 그리기: 포커스가 새 window로 가 b의 새 상태를 지금 상태로 바꿔 끼운다 (app.rs가 구독하기 전)
+        screen(&mut s, 80, 12);
+        assert_eq!(s.session_id, "b");
+        assert!(!s.apply_live(&ev("b", 4, "늦게 온 옛 글")), "구독 전에 온 것은 앞 구독의 것");
+        // 포커스를 a로: b는 든 상태로 (구독 전 그대로)
+        s.set_focus(session_name(1));
+        assert_eq!(s.session_id, "a");
+        assert!(!s.apply_held(&ev("b", 4, "늦게 온 옛 글")), "든 상태도 구독 전에는 받지 않는다");
+        assert_eq!(s.held["b"].transcript.last_seq, 0);
+        // app.rs가 처음부터 구독한다 (구독한 때의 마지막 seq 5): 다시 받는 앞 기록이 모두 든다
+        s.held.get_mut("b").unwrap().note_subscribed(Some(5));
+        for seq in 1..=5 {
+            assert!(s.apply_held(&ev("b", seq, &format!("다시 받은 글 {seq}"))), "seq {seq}");
+        }
+        assert_eq!(s.held["b"].transcript.items.len(), 5, "앞 기록이 모두 있다");
+        // 버린 상태가 아무것도 받지 않았던 빈 세션: 구독한 뒤의 첫 이벤트는 받는다 (구독한 때의 마지막 seq 0)
+        s.dropped_seqs.insert("c".into(), 0);
+        let mut c = s.fresh_held("c");
+        assert!(c.apply_live(&ev("c", 1, "늦게 온 옛 글")) == false);
+        c.note_subscribed(Some(0));
+        assert!(c.apply_live(&ev("c", 1, "첫 글")));
+        // 버린 적이 없는 세션의 새 상태는 구독 전 표시가 없다 (올 이벤트가 없다)
+        assert!(!s.fresh_held("d").before_sub);
+    }
+
+    /// 지운 세션의 버린 상태 seq·window마다의 자리는 남기지 않는다 (porchr-ui#40)
+    #[test]
+    fn removed_sessions_leave_no_seqs_or_spots() {
+        let (mut s, w2) = two();
+        s.tab.close(w2).unwrap();
+        s.drop_unshown();
+        assert!(s.dropped_seqs.contains_key("b"));
+        let spot = crate::sessionwin::Spot { cursor: (0, 0), top: (0, 0) };
+        s.spots.insert((1, "b".into()), spot.clone());
+        s.spots.insert((1, "a".into()), spot);
+        s.spots.insert((w2, "a".into()), crate::sessionwin::Spot { cursor: (0, 0), top: (0, 0) });
+        s.remove_session("b");
+        assert!(!s.dropped_seqs.contains_key("b"));
+        let mut left: Vec<(u32, String)> = s.spots.keys().cloned().collect();
+        left.sort();
+        assert_eq!(left, vec![(1, "a".to_string()), (w2, "a".to_string())]);
+        // 닫힌 window(w2)의 자리도 남기지 않는다
+        s.sync_body();
+        assert_eq!(s.spots.keys().cloned().collect::<Vec<_>>(), vec![(1, "a".to_string())]);
     }
 
     /// 코어가 저장소에서 읽지 못한 이벤트를 건너뛰어 seq가 비어도 다시 받기가 멈추지 않는다 (늦은 이벤트 거르기는 이번 구독의 이벤트를 하나

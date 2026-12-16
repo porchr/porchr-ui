@@ -430,6 +430,9 @@ pub struct UiState {
     /// 이 세션의 앞 상태를 버리고(구독을 끊고) 새로 받는 상태면 그 앞 상태가 받은 마지막 seq: 앞 구독의 늦은 이벤트는 이보다 뒤다
     /// (`stale_event`, porchr-ui#27). 이번 구독의 이벤트를 하나 받으면 비운다
     pub(crate) stale_floor: Option<u64>,
+    /// 앞 상태를 버린 세션의 새 상태를 들었고 아직 구독하지 않았다 (그리기·포커스가 app.rs `sync_visible`보다 먼저 들었다): 그동안 오는 이 세션의
+    /// 이벤트는 모두 끊은 구독의 늦은 것이라 받지 않는다 (porchr-ui#40). 구독하면 뗀다 (`note_subscribed`)
+    pub(crate) before_sub: bool,
     /// 구독을 끊으며 버린 세션 상태가 받은 마지막 seq (세션마다). 그 세션을 새 상태로 다시 받을 때 `stale_floor`가 된다
     pub(crate) dropped_seqs: HashMap<String, u64>,
     /// 지금 탭의 window 나눔·buffer 목록 (splits.rs, porchr#46). 세션을 바꿔도 남는다
@@ -582,6 +585,7 @@ impl UiState {
             pending_wait: 0,
             replay_seq: 0,
             stale_floor: None,
+            before_sub: false,
             dropped_seqs: HashMap::new(),
             tab,
             tabs: Default::default(),
@@ -1881,6 +1885,9 @@ impl UiState {
         self.other_marks.remove(id);
         self.other_inputs.remove(id);
         self.other_browse.remove(id);
+        // 다시 받을 일이 없다: 버린 상태의 마지막 seq, window마다의 자리 (porchr-ui#40)
+        self.dropped_seqs.remove(id);
+        self.spots.retain(|(_, s), _| s != id);
     }
 
     /// 지금 세션이 지워진 뒤 갈 세션: 이 탭 목록에서 가장 최근에 보인 세션, 그다음 목록의 (보인 적 없는) 세션 차례로 (`buffer_subs`가 넣은 sub:
@@ -2371,11 +2378,15 @@ impl UiState {
 
     /// 자리 줄(이어진 숨긴 블록 n개)을 편다: 그 블록들은 숨기기를 끌 때까지 보인다 (porchr#9)
     fn reveal_run(&mut self, head: usize, n: usize) {
-        for it in self.transcript.items.iter_mut().skip(head).take(n) {
-            if let Item::Tool(t) = it {
-                t.revealed = true;
-            }
-        }
+        // 그 블록들만 새 판으로 (대화 창이 다른 블록의 줄은 다시 쓴다)
+        self.transcript.items.update_where(
+            |i, it| (head..head + n).contains(&i) && matches!(it, Item::Tool(_)),
+            |it| {
+                if let Item::Tool(t) = it {
+                    t.revealed = true;
+                }
+            },
+        );
         crate::view::rebuild_body(self);
         if self.transcript_cursor() && !self.body.is_empty() {
             self.body.goto_item(head);

@@ -509,8 +509,8 @@ AgentBusy = { link = "Warn", bold = false }  # 따라가면서 조금 바꾼다
 
 | 함수 | 뜻 |
 |---|---|
-| `porchr.image.load(path)` | PNG·GIF·JPEG·WebP를 읽는다 → 그림 번호, 못 읽으면 `nil, 까닭`. 상대 경로는 플러그인을 읽는 동안 그 플러그인의 시작 파일(`entry`)이 있는 폴더에서 (그 뒤에는 절대 경로를 준다: `info(img).path`). GIF는 프레임을 두고 터미널이 끝없이 돌린다. JPEG·WebP는 풀어서 PNG 한 장으로 보낸다 (움직이는 WebP는 첫 장면). 한도: 파일 64 MiB, 한 변 8192픽셀, GIF 프레임 500개 |
-| `porchr.image.info(img)` | `{ width, height, frames, path }` (픽셀), 없으면 nil |
+| `porchr.image.load(path)` | PNG·GIF·JPEG·WebP를 읽는다 → 그림 번호, 못 읽으면 `nil, 까닭`. 상대 경로는 플러그인을 읽는 동안 그 플러그인의 시작 파일(`entry`)이 있는 폴더에서 (그 뒤에는 절대 경로를 준다: `info(img).path`). GIF는 프레임을 두고 터미널이 끝없이 돌린다. JPEG·WebP는 풀어서 PNG 한 장으로 보낸다 (움직이는 WebP는 첫 장면). 한도: 파일 64 MiB, 한 변 8192픽셀, GIF 프레임 500개. 파일을 읽고 머리(크기·프레임 수)와 한도만 보고 바로 돌아온다: GIF·JPEG·WebP의 프레임은 porchr-ui가 뒤에서 풀고, 그동안 그 그림의 칸은 비어 보인다 (다 풀면 그린다). 머리는 맞는데 풀다 틀린 그림(깨진 자료)은 그림 번호를 받고, porchr-ui가 그 오류를 알리고 그 그림은 그리지 않는다: 그 그림의 놓기는 칸도 대화 창 상자 자리도 차지하지 않는다. 그 파일이 그대로면 다음 `load`는 바로 `nil, 까닭`이다 (PNG는 전처럼 터미널이 푼다) |
+| `porchr.image.info(img)` | `{ width, height, frames, path }` (픽셀), 없으면 nil. 다 풀기 전에도 다 있다 |
 | `porchr.image.unload(img)` | 그 그림과 그 놓기를 지운다 → 있었나 |
 | `porchr.image.place(img, opts)` | 놓는다 → 놓기 번호 |
 | `porchr.image.set(id, opts)` | 준 칸만 바꾼다 → 있었나 |

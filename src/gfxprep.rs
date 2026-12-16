@@ -199,7 +199,7 @@ mod tests {
     }
 
     fn pic(uid: u64, frames: usize) -> Arc<Picture> {
-        Arc::new(Picture { uid, path: String::new(), width: 40, height: 20, frames: (0..frames).map(|_| Frame { png: png(40, 20), delay_ms: 50 }).collect() })
+        Arc::new(Picture::ready(uid, String::new(), 40, 20, (0..frames).map(|_| Frame { png: png(40, 20), delay_ms: 50 }).collect()))
     }
 
     fn wait_until(f: impl Fn() -> bool) {

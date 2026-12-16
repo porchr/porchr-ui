@@ -903,9 +903,7 @@ impl App {
             let sub: SubscribeResult = client
                 .call_as(method::EVENTS_SUBSCRIBE, SubscribeParams { session_id: self.state.session_id.clone(), after_seq: Some(after) })
                 .await?;
-            if after == 0 {
-                self.state.replay_seq = sub.last_seq;
-            }
+            self.state.note_subscribed((after == 0).then_some(sub.last_seq));
             self.subscribed.insert(self.state.session_id.clone());
         }
         // 다른 window가 보이는 세션도 마지막으로 받은 것 다음부터 (porchr#52). 받지 못하면 그 상태를 버려 `sync_visible`이 처음부터 다시 받는다
@@ -914,8 +912,8 @@ impl App {
             let r = client.call_as::<_, SubscribeResult>(method::EVENTS_SUBSCRIBE, SubscribeParams { session_id: id.clone(), after_seq: Some(after) }).await;
             match r {
                 Ok(sub) => {
-                    if let Some(h) = self.state.held.get_mut(&id).filter(|_| after == 0) {
-                        h.replay_seq = sub.last_seq;
+                    if let Some(h) = self.state.held.get_mut(&id) {
+                        h.note_subscribed((after == 0).then_some(sub.last_seq));
                     }
                     self.subscribed.insert(id);
                 }
@@ -1910,7 +1908,7 @@ impl App {
             self.state.check_pending_hit(last);
         } else {
             let sub = self.subscribe_as(id).await?;
-            self.state.replay_seq = sub.last_seq;
+            self.state.note_subscribed(Some(sub.last_seq));
             self.state.check_pending_hit(sub.last_seq);
         }
         self.sync_visible().await;
@@ -1942,7 +1940,9 @@ impl App {
             let _ = self.client.call(method::EVENTS_UNSUBSCRIBE, SessionRef { session_id: id }).await;
         }
         for id in want {
-            if self.subscribed.contains(&id) {
+            // 구독 중인데 그 상태가 구독 전 표시를 달았으면(구독 중에 상태를 새로 들었다: 없어야 하는 일) 다시 구독해 처음부터 받는다 (코어는 같은
+            // 세션의 앞 구독을 끊고 바꾼다). 그대로 두면 그 세션의 이벤트를 모두 버린다
+            if self.subscribed.contains(&id) && !self.state.awaits_sub(&id) {
                 continue;
             }
             // 지금 세션이 아니면 새 상태를 들고 구독한다. 지금 세션(포커스로 바꿔 끼웠는데 아직 들지 않았던 세션)은 지금 상태에
@@ -1952,17 +1952,23 @@ impl App {
             }
             match self.subscribe_as(&id).await {
                 Ok(sub) if id == current => {
-                    self.state.replay_seq = sub.last_seq;
+                    self.state.note_subscribed(Some(sub.last_seq));
                     self.state.check_pending_hit(sub.last_seq);
                 }
                 Ok(sub) => {
                     if let Some(h) = self.state.held.get_mut(&id) {
-                        h.replay_seq = sub.last_seq;
+                        h.note_subscribed(Some(sub.last_seq));
                     }
                 }
-                // 받지 못한 세션은 다시 묻지 않는다 (지워지면 세션 목록에서 빠진다): 보이는 동안 빈 대화
+                // 받지 못한 세션은 다시 묻지 않는다 (지워지면 세션 목록에서 빠진다): 보이는 동안 빈 대화. 구독 전 표시도 뗀다 (그대로면
+                // 위의 다시 구독이 그리기마다 묻는다)
                 Err(e) => {
                     self.subscribed.insert(id.clone());
+                    if id == current {
+                        self.state.note_subscribed(None);
+                    } else if let Some(h) = self.state.held.get_mut(&id) {
+                        h.note_subscribed(None);
+                    }
                     self.state.log(t!("app.subscribe_failed", id = short_id(&id), error = format!("{e:#}")));
                 }
             }

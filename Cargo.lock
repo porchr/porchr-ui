@@ -952,6 +952,7 @@ dependencies = [
  "clap",
  "crossterm",
  "ctor",
+ "gif",
  "image",
  "libc",
  "mlua",

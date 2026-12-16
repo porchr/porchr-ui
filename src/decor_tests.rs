@@ -55,6 +55,73 @@ fn hook_anim_keeps_turning_with_cached_rows() {
     assert_eq!(seen.len(), 2, "두 칸이 다 보인다: {seen:?}");
 }
 
+/// 도구를 숨긴 자리 줄(`fold_summary`, block = "tools_hidden")의 도는 글도 돈다 (porchr-ui#40: 그 줄은 도는 글을 그렸는지 보지 않아 줄을
+/// 담아 둔 채 멈췄다)
+#[test]
+fn hidden_tools_row_anim_keeps_turning() {
+    let dir = crate::testdir::TestDir::new("decor-anim-hidden");
+    let p = dir.join("anim.lua");
+    std::fs::write(
+        &p,
+        r#"porchr.transcript.decorate("fold_summary", function(ctx)
+  if ctx.block == "tools_hidden" then return { { "HID-", anim = { frames = { "HID-A", "HID-B" }, ms = 60 } } } end
+end)"#,
+    )
+    .unwrap();
+    let (mut h, mut st) = loaded(&[PluginSource::new("anim", p)]);
+    st.hide_tools = true;
+    crate::icons::set_frozen(None);
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..12 {
+        let out = screen(&mut h, &mut st);
+        for f in ["HID-A", "HID-B"] {
+            if out.contains(f) {
+                seen.insert(f);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(35));
+    }
+    crate::icons::set_frozen(Some(4));
+    assert_eq!(seen.len(), 2, "두 칸이 다 보인다: {seen:?}");
+}
+
+/// 도는 글을 그린 블록이 창 밖이면 그리기마다 줄을 다시 모으지 않는다 (본문 버퍼도 그대로). 창에 보이면 돈다 (porchr-ui#40)
+#[test]
+fn offscreen_anim_does_not_rebuild_rows_every_draw() {
+    let dir = crate::testdir::TestDir::new("decor-anim-off");
+    let p = dir.join("anim.lua");
+    std::fs::write(&p, r#"porchr.transcript.decorate("turn_end", function(ctx) return { { "SPIN-", anim = { frames = { "SPIN-A", "SPIN-B" }, ms = 60 } } } end)"#).unwrap();
+    let (mut h, mut st) = loaded(&[PluginSource::new("anim", p)]);
+    push(&mut st, EventBody::TurnEnded(TurnEnded::new("end_turn", false)));
+    for i in 0..40 {
+        push(&mut st, EventBody::AgentMessageChunk(porchr_proto::ContentChunk::text(&format!("뒤에 온 글 {i}\n\n둘째 줄"), Some(format!("later-{i}")))));
+    }
+    crate::icons::set_frozen(None);
+    let out = screen(&mut h, &mut st);
+    assert!(!out.contains("SPIN-"), "턴 끝 줄은 창 위로 나갔다: {out}");
+    let built = st.body.built();
+    for _ in 0..4 {
+        std::thread::sleep(std::time::Duration::from_millis(35));
+        screen(&mut h, &mut st);
+    }
+    assert_eq!(st.body.built(), built, "창 밖의 도는 글로 본문 버퍼를 다시 만들지 않는다");
+    // 위로 올려 보이게 하면 돈다
+    st.body_follow = false;
+    st.wins.view_mut(WinName::TRANSCRIPT).top = 0;
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..12 {
+        let out = screen(&mut h, &mut st);
+        for f in ["SPIN-A", "SPIN-B"] {
+            if out.contains(f) {
+                seen.insert(f);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(35));
+    }
+    crate::icons::set_frozen(Some(4));
+    assert_eq!(seen.len(), 2, "보이면 두 칸이 다 보인다: {seen:?}");
+}
+
 /// 네 종류가 그 글로 그려지고, 같은 ctx는 다시 부르지 않는다 (그릴 때마다 부르지 않는다). 블록이 바뀌면 그 블록만 다시
 #[test]
 fn hooks_draw_their_text_and_are_called_once_per_ctx() {
