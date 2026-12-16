@@ -38,7 +38,7 @@ porchr ui [SESSION] [OPTIONS]
 | `--screen <폴더>` | 설치한 화면 묶음 대신 이 폴더(porchr-code)를 읽는다 (개발할 때. `PORCHR_SCREEN_DIR`도 같다) |
 | `--no-plugins` | 플러그인을 하나도 읽지 않는다. 화면 묶음도 `init.lua`도 (테마가 없어 색 없는 최소판, 내장 키맵) |
 
-- 코어가 돌고 있지 않으면 porchr-ui가 띄운다. 그렇게 띄운 코어가 마지막 porchr-ui가 닫힐 때 무엇을 하나는 코어 설정 `[core] on_ui_quit`이다 ([설정 안내][config]): `drain`(기본)은 하던 일(도는 턴, 세션 사이에 쌓인 글, 승인된 흐름의 다음 단계. 답을 기다리는 턴은 아니다)을 마치면 코어가 스스로 꺼지고, `keep`은 코어를 남기고, `stop`은 porchr-ui와 같이 끈다 (도는 턴이 있으면 porchr-ui가 먼저 묻는다: 그 일도 멈춘다). 사용자가 직접 띄운 코어(`porchr daemon`)나 다른 porchr-ui가 아직 붙어 있는 코어는 그대로 두고, 에이전트도 거기서 계속 돈다. 닫은 뒤 코어가 아직 돌면 porchr-ui가 터미널에 한 줄 남긴다: 까닭, 남은 턴 수, 지금 끄는 명령 `porchr stop`. 신호로 닫히면(터미널이 닫혔다) 묻지 않고, 코어는 `drain`처럼 한다
+- 코어가 돌고 있지 않으면 porchr-ui가 띄운다. 그렇게 띄운 코어가 마지막 porchr-ui가 닫힐 때 무엇을 하나는 코어 설정 `[core] on_ui_quit`이다 ([설정 안내][config-core]): `drain`(기본)은 하던 일(도는 턴, 에이전트가 남긴 백그라운드 작업, 세션 사이에 쌓인 글, 승인된 흐름의 다음 단계. 답을 기다리는 턴은 아니다)을 마치면 코어가 스스로 꺼지고, `keep`은 코어를 남기고, `stop`은 porchr-ui와 같이 끈다 (도는 턴이나 백그라운드 작업이 있으면 porchr-ui가 먼저 묻는다: 그 일도 멈춘다). 사용자가 직접 띄운 코어(`porchr daemon`)나 다른 porchr-ui가 아직 붙어 있는 코어는 그대로 두고, 에이전트도 거기서 계속 돈다. 닫은 뒤 코어가 아직 돌면 porchr-ui가 터미널에 한 줄 남긴다: 까닭, 남은 턴과 백그라운드 작업 수, 지금 끄는 명령 `porchr stop`. 신호로 닫히면(터미널이 닫혔다) 묻지 않고, 코어는 설정대로 한다 (`stop`이면 `drain`처럼)
 - 코어와 연결이 끊기면 머리줄에 `[코어와 연결 끊김]`이 뜨고, 코어가 다시 뜨면 저절로 다시 붙는다 (사용자가 끈 코어를 되살리지는 않는다). `core.reconnect`(내장 Ctrl+R)는 코어가 없으면 띄운다. 어느 쪽이든 마지막으로 받은 이벤트 다음부터 이어받는다
 - **버전:** 붙을 때마다 `core.hello`를 보낸다. 프로토콜이 다르면 머리줄과 알림으로 알리고 계속 돈다. 깐 porchr(실행 파일 옆이나 PATH의 `porchr --version`)와 도는 코어의 판이 다르면 알림 한 번과 에이전트 줄 `porchr 0.1.1 installed · core 0.1.0 running · porchr stop when no turn is running`으로 알린다 (idle에도, 영어 하나: 아래 "에이전트 줄"). 업그레이드는 도는 코어를 건드리지 않는다. 코어를 끄는 것은 사용자가 정한다. 플러그인은 state 표의 `core_gap`으로 받는다
 - **설정 파일:** `~/.config/porchr/config.toml` (`PORCHR_CONFIG`). porchr-ui는 맨 위 `lang`과 `[ui]` 표를 읽고, 나머지는 코어가 읽는다. porchr-ui는 `~/.config`에 쓰지 않는다. 모든 키: [설정 문서][config]
@@ -461,3 +461,4 @@ cargo build && cargo test
 Apache-2.0. [LICENSE](LICENSE)를 본다. Neovim·Vim에서 가져온 코드는 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 [config]: https://github.com/porchr/porchr/blob/main/docs/config.ko.md
+[config-core]: https://github.com/porchr/porchr/blob/main/docs/config.ko.md#core
