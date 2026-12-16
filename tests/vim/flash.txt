@@ -94,6 +94,13 @@ Fbd,	1	abcab|c
 # 되풀이(.)는 처음 찾기 키 쪽으로 그 돌아 찾기대로 (flash: 찾기 상태로 뛴다)
 fc$d,.	1	|abcabcabcabc
 fc$d,..	1	|abcabcabcabc
+# 칠이 남은 동안 반대 키로 한 연산자(못 가도 되풀이로 적는다)의 .는 그 칠의 돌아 찾기를 따른다. c의 .는 칠을 켜지 않는다 (INSERT에 들어가며 끈다)
+fbdF.	1	|abcabcac
+fbdF.	1	|abcabc
+tbdT.	1	|abcabcac
+tbdT.	1	|abcabc
+fbcfbX<Esc>.	1	|abcabcabc
+fc$c,X<Esc>.	1	|abcabcabc
 # 반대쪽으로 간 뒤에는 끝에서 돌아 찾는다 (flash char: 그 앞 맞는 곳이 처음 찾은 쪽에 있으면)
 fc$,;;	1	|abcabcabc
 fc$,,,	1	|abcabcabc

@@ -893,12 +893,16 @@ impl UiState {
             OpTarget::Block(m) => self.input.op_motion_block(op, m, count),
         };
         self.enter_insert = insert;
-        // `.`가 다시 할 바꾸기 (지우기·바꾸기는 범위가 있었을 때만)
-        if op.changes() && (reg.is_some() || insert || !matches!(op, Operator::Delete | Operator::Change)) {
+        // `.`가 다시 할 바꾸기 (지우기·바꾸기는 범위가 있었을 때만). 글자 찾기로 한 지우기는 못 가도 적는다 (flash char: 연산자 대기의 찾기가
+        // 못 가도 `.`가 그 찾기 상태로 다시 뛴다. 칠이 남은 동안 반대 키 `dF`가 못 가며 돌아 찾기를 켜면 `.`는 돌아 찾는다)
+        let find_delete = op == Operator::Delete && matches!(target, OpTarget::Motion(Motion::Find(_)));
+        if op.changes() && (reg.is_some() || insert || find_delete || !matches!(op, Operator::Delete | Operator::Change)) {
             let rec = match orig {
                 OpTarget::Motion(Motion::SearchNext | Motion::SearchPrev | Motion::WindowTop | Motion::WindowMiddle | Motion::WindowBottom)
                 | OpTarget::Forced(Motion::SearchNext | Motion::SearchPrev | Motion::WindowTop | Motion::WindowMiddle | Motion::WindowBottom, _)
                 | OpTarget::Block(Motion::SearchNext | Motion::SearchPrev | Motion::WindowTop | Motion::WindowMiddle | Motion::WindowBottom) => orig,
+                // 글자 찾기는 그 칠의 돌아 찾기를 같이 적는다 (이 찾기가 반대쪽으로 가며 켰어도: flash `.`는 찾기 상태의 돌아 찾기로 뛴다)
+                OpTarget::Motion(Motion::Find(f)) => OpTarget::Motion(Motion::Find(crate::edit::Find { wrap: f.wrap || self.flash_wrap(), ..f })),
                 _ => target,
             };
             self.record(crate::vimops::ChangeKind::Op(op, rec), count, insert);

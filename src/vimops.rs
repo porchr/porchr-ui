@@ -274,7 +274,10 @@ impl UiState {
                 if let OpTarget::Motion(Motion::Find(f)) = target {
                     let f = Find { forward: f.motion_forward, ..f };
                     target = OpTarget::Motion(Motion::Find(f));
-                    self.flash_char_found(f);
+                    // `c`는 INSERT에 들어가며 칠을 끈다 (flash char는 InsertEnter에 끈다)
+                    if op != Operator::Change {
+                        self.flash_char_found(f);
+                    }
                 }
                 self.operate(op, target, count)
             }
