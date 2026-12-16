@@ -12,15 +12,18 @@
 //!
 //! **이름표 뛰기 (`s`):** 친 글(smartcase)이 맞는 보이는 곳마다 그 뒤 글자 자리에 이름표를 붙이고, 이름표를 치면 그 맞는 곳 처음으로 간다.
 //! - 이름표는 `asdfghjklqwertyuiopzxcvbnm`과 그 대문자, 커서에서 가까운 차례로 (줄 × 화면 폭 + 바이트 열의 차, 같으면 앞 것).
-//!   맞는 곳 바로 뒤에 오는 글자(글 전체에서)는 이름표로 쓰지 않는다: 그 글자를 치면 찾는 글을 늘린다. 글을 늘려도 소문자 이름표는 그 자리에 남는다
+//!   보이는 맞는 곳 바로 뒤에 오는 글자는 이름표로 쓰지 않는다: 그 글자를 치면 찾는 글을 늘린다. 글을 늘려도 소문자 이름표는 그 자리에 남는다
 //! - `Enter`는 커서 다음(끝이면 처음부터)의 맞는 곳으로, `BS`는 친 글 한 글자를 지운다, `Esc`·맞는 곳이 없는 글자는 그만둔다
 //! - 연산자 뒤면 커서에서 그 맞는 곳 첫 글자까지(그 글자도), visual이면 고른 범위를 늘린다. 숫자는 쓰지 않는다. `Esc`로 그만두면 visual도
 //!   끝난다 (flash는 그만둘 때 Esc를 다시 넣는다). 키를 기다리는 동안 포커스가 다른 창으로 가면(답 창) 그만두고 그 키는 그 창으로
 //! - flash.nvim과 다른 곳: flash는 창 바로 아래 줄 첫 칸의 맞는 곳에도 (보이지 않는) 이름표를 붙인다. porchr는 보이는 곳만.
 //!   다른 window로는 뛰지 않는다 (flash는 모든 창). `.`는 연산자를 같은 자리까지 되풀이한다 (flash는 이름표를 다시 묻는다).
-//!   이름표에서 뺄 글자(맞는 곳 바로 뒤 글자)는 보이는 맞는 곳에서만 본다 (flash는 글 전체: 긴 대화 창에서 키마다 글 전체를 훑지 않게).
+//!   이름표에서 뺄 글자(맞는 곳 바로 뒤 글자)는 보이는 맞는 곳에서만 본다 (flash는 글 전체: 보이지 않는 곳에만 `as`가 있으면 flash는 `s`를
+//!   이름표로 쓰지 않고 porchr는 쓴다. 긴 대화 창에서 키마다 글 전체를 훑지 않게).
 //!   한글 자판 상태에서는 대문자 이름표를 칠 수 없다 (터미널이 Shift를 빼고 자모만 보낸다)
-//! - 글자 찾기에서 flash와 다른 곳: flash는 앞으로 찾다가 반대쪽(`F`·`,`)으로 한 번 가면 그 뒤로는 끝에서 돌아 찾는다. porchr는 돌지 않는다
+//! - 글자 찾기는 flash처럼 `;` `,`·반대 키로 쪽을 뒤집어도 처음 키의 모양(`t`는 찾은 글자 앞, `T`는 뒤에 선다, 연산자 범위는 `f` `t`면 끝 글자를
+//!   넣고 `F` `T`면 뺀다)을 지키고, 반대쪽으로 간 뒤 그 앞 맞는 곳이 처음 찾은 쪽에 있으면 그 뒤로는 끝에서 돌아 찾는다 (보이는 곳 전체를
+//!   흐리게, 보이는 맞는 곳을 모두 칠한다)
 
 use crate::edit::{self, Find};
 use crate::keymap::WinName;
@@ -105,6 +108,8 @@ pub struct Flash {
     pub target: Option<(usize, usize)>,
     /// `s`: 맞는 곳 처음 → 앞서 붙인 소문자 이름표 (글을 늘려도 그 자리에 남게, flash `reuse = "lowercase"`)
     used: HashMap<usize, char>,
+    /// 글자 찾기가 반대쪽으로 간 뒤 돌아 찾기를 켰다 (flash char `M.prev`: 그 뒤 찾기는 끝에서 돌고, 보이는 곳 전체를 흐리게·보이는 맞는 곳을 모두 칠한다)
+    pub wrap: bool,
 }
 
 /// `s`에서 친 키 하나의 결과
@@ -139,7 +144,7 @@ impl Flash {
     }
 
     fn new(win: WinName, mode: Mode, start: usize) -> Self {
-        Self { win, mode, start, seen: (start, 0, false), matches: vec![], target: None, used: HashMap::new() }
+        Self { win, mode, start, seen: (start, 0, false), matches: vec![], target: None, used: HashMap::new(), wrap: false }
     }
 
     pub fn is_jump(&self) -> bool {
@@ -167,8 +172,14 @@ impl Flash {
         let t = v.text;
         let start = self.start.min(t.len());
         let mut out = Painted::default();
-        // 흐리게: 찾는 쪽 (앞으로면 커서 글자 다음부터, 뒤로면 커서 앞까지)
-        let (bs, be) = if forward { (edit::next(t, start).max(v.from), v.to) } else { (v.from, start.min(v.to)) };
+        // 흐리게: 찾는 쪽 (앞으로면 커서 글자 다음부터, 뒤로면 커서 앞까지). 돌아 찾으면 보이는 곳 전체
+        let (bs, be) = if self.wrap {
+            (v.from, v.to)
+        } else if forward {
+            (edit::next(t, start).max(v.from), v.to)
+        } else {
+            (v.from, start.min(v.to))
+        };
         if bs < be {
             out.marks.push((bs, be, Paint::Backdrop));
         }
@@ -177,16 +188,19 @@ impl Flash {
         // 찾은 글자 한 글자 옆이라 한 글자 넓게)
         let lo = edit::prev(t, v.from.min(start));
         let hi = edit::next(t, v.to.max(edit::next(t, start)).min(t.len())).min(t.len());
+        // 돌아 찾으면 다음 맞는 곳이 보이는 곳 밖을 돌아 올 수 있어 글 전체 (반대쪽으로 간 뒤에만)
+        let (lo, hi) = if self.wrap { (0, t.len()) } else { (lo, hi) };
         let hits = char_hits(t, f, till, forward, lo, hi);
         let visible = |p: usize| p >= v.from && p < v.to;
-        // 다음 맞는 곳: 만든 때의 커서에서 찾는 쪽으로 처음 것 (보이지 않으면 반대쪽, 그것도 아니면 없다)
-        let after = hits.iter().map(|h| h.0).find(|p| *p > start);
-        let before = hits.iter().map(|h| h.0).rev().find(|p| *p < start);
+        // 다음 맞는 곳: 만든 때의 커서에서 찾는 쪽으로 처음 것 (돌아 찾으면 끝에서 돌아, 보이지 않으면 반대쪽, 그것도 아니면 없다)
+        let wrapped = |a: Option<usize>, b: Option<usize>| if self.wrap { a.or(b) } else { a };
+        let after = wrapped(hits.iter().map(|h| h.0).find(|p| *p > start), hits.first().map(|h| h.0));
+        let before = wrapped(hits.iter().map(|h| h.0).rev().find(|p| *p < start), hits.last().map(|h| h.0));
         let (first, second) = if forward { (after, before) } else { (before, after) };
         let target = first.filter(|p| visible(*p)).or(second.filter(|p| visible(*p)));
         // 칠하는 맞는 곳: 보이는 곳에서 만든 때의 커서부터 찾는 쪽만 (flash char는 돌지 않아 그 자리까지만 찾는다).
         // f F는 다음 맞는 곳도 이름표 색, t T는 맞는 곳 색 (flash: `current`가 f면 이름표 이름표)
-        let ahead = |p: usize| if forward { p >= start } else { p <= start };
+        let ahead = |p: usize| self.wrap || if forward { p >= start } else { p <= start };
         for &(land, at) in hits.iter().filter(|h| visible(h.0) && ahead(h.0)) {
             let base = if Some(land) == target && !till { Paint::Label } else { Paint::Match };
             out.marks.push((land, edit::next(t, land), base));
@@ -441,7 +455,7 @@ mod tests {
     #[test]
     fn char_mode_paints_like_flash() {
         let t = "abc abc\nabc Abc";
-        let f = |ch: char, forward: bool, till: bool| Find { ch, forward, till, skip: false, fold: true };
+        let f = |ch: char, forward: bool, till: bool| Find { ch, forward, till, skip: false, fold: true, motion_forward: forward, wrap: false };
         // fb: 커서 1, 만든 때 0
         let mut fl = Flash::char_wait(WinName::INPUT, true, false, 0);
         assert_eq!(shape(t, &fl.paint(&view(t, 0))), ".bbbbbb/bbbbbbb", "글자를 기다리는 동안 흐리게만");
@@ -574,9 +588,39 @@ impl crate::state::UiState {
     /// 칠한 것이 남은 글자 찾기에서 같은 글자 키(`f`·`F` 또는 `t`·`T`)를 다시 눌렀다: 글자를 묻지 않는 다음(소문자)·앞(대문자) 찾기
     pub fn flash_char_again(&mut self, forward_key: bool, till: bool) -> Option<Find> {
         let win = self.focus;
-        let f = self.flash.as_ref().filter(|fl| fl.win == win).and_then(|fl| fl.char_find()).filter(|f| f.till == till)?;
+        let fl = self.flash.as_ref().filter(|fl| fl.win == win)?;
+        let f = fl.char_find().filter(|f| f.till == till)?;
+        let wrap = fl.wrap;
         self.flash_touch();
-        Some(Find { forward: if forward_key { f.forward } else { !f.forward }, skip: true, ..f })
+        Some(Find { forward: if forward_key { f.forward } else { !f.forward }, skip: true, wrap, ..f })
+    }
+
+    /// 칠이 남은 글자 찾기가 돌아 찾나 (`;` `,`가 따른다)
+    pub fn flash_wrap(&self) -> bool {
+        self.flash.as_ref().is_some_and(|fl| fl.win == self.focus && fl.wrap && fl.char_find().is_some())
+    }
+
+    /// 글자 찾기가 반대쪽(`,`, 칠이 남은 동안의 반대 키)으로 `at`에 갔다 (연산자 뒤면 바꾸기 전 글에서): flash char `M.prev`처럼 `at` 앞의 맞는 곳이
+    /// 만든 때의 커서와 처음 찾은 쪽에 있으면 그 뒤로 돌아 찾는다
+    pub fn flash_reversed(&mut self, at: usize) {
+        let win = self.focus;
+        let Some((t, _)) = self.flash_text(win) else { return };
+        let Some(fl) = self.flash.as_ref().filter(|fl| fl.win == win) else { return };
+        let Some(f) = fl.char_find() else { return };
+        let turn = edit::find_back(t, at.min(t.len()), f).is_some_and(|b| (b < fl.start) == f.motion_forward);
+        if let Some(fl) = self.flash.as_mut() {
+            fl.wrap |= turn;
+        }
+    }
+
+    /// 반대쪽 찾기 `f`(숫자 count)를 하기 전에: 갈 자리로 [`Self::flash_reversed`] (연산자가 글을 바꾸기 전에 본다)
+    pub fn flash_reversed_by(&mut self, f: Find, count: Option<usize>) {
+        if f.forward == f.motion_forward {
+            return;
+        }
+        let Some((t, cursor)) = self.flash_text(self.focus) else { return };
+        let at = edit::find_char(t, cursor, f, count.unwrap_or(1).max(1)).unwrap_or(cursor);
+        self.flash_reversed(at);
     }
 
     /// `;` `,`: 칠한 것이 없으면 마지막 글자 찾기를 지금 커서에서 다시 칠한다
@@ -682,7 +726,7 @@ mod perf_tests {
         let jump = started.elapsed();
         let started = Instant::now();
         let mut fl = Flash::char_wait(WinName::INPUT, true, false, v.cursor);
-        fl.mode = Mode::Char { forward: true, till: false, find: Some(Find { ch: 'q', forward: true, till: false, skip: false, fold: true }) };
+        fl.mode = Mode::Char { forward: true, till: false, find: Some(Find { ch: 'q', forward: true, till: false, skip: false, fold: true, motion_forward: true, wrap: false }) };
         for _ in 0..10 {
             assert!(fl.paint(&v).marks.len() > 10);
         }

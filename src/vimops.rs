@@ -207,7 +207,8 @@ impl UiState {
             Motion::RepeatFind | Motion::RepeatFindBack => {
                 let f = self.vim.last_find?;
                 let forward = if m == Motion::RepeatFind { f.forward } else { !f.forward };
-                Some(Motion::Find(Find { forward, skip: true, ..f }))
+                // flash 칠이 남아 있고 반대쪽으로 간 적이 있으면 돌아 찾는다
+                Some(Motion::Find(Find { forward, skip: true, wrap: self.flash_wrap(), ..f }))
             }
             m => Some(m),
         }
@@ -217,7 +218,7 @@ impl UiState {
     pub fn find_motion(&mut self, ch: char, forward: bool, till: bool) -> Motion {
         let o = self.search_opts;
         let fold = o.ignorecase && !(o.smartcase && ch.is_uppercase());
-        let f = Find { ch, forward, till, skip: false, fold };
+        let f = Find { ch, forward, till, skip: false, fold, motion_forward: forward, wrap: false };
         self.vim.last_find = Some(f);
         Motion::Find(f)
     }

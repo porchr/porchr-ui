@@ -23,6 +23,11 @@ pub struct Find {
     pub skip: bool,
     /// 대소문자를 가리지 않는다 (ignorecase. smartcase면 대문자를 친 때는 가린다: 찾기를 만들 때 정한다)
     pub fold: bool,
+    /// 처음 친 찾기 키의 쪽 (`f` `t`: 앞, `F` `T`: 뒤). `;` `,`·반대 키로 찾는 쪽(`forward`)을 뒤집어도 설 곳(`t`는 찾은 글자 앞, `T`는 뒤)과
+    /// 연산자 범위의 끝 글자 넣기(`f` `t`는 넣고 `F` `T`는 뺀다)는 이것을 따른다 (flash.nvim: `,`도 처음 키의 모양으로 찾는다)
+    pub motion_forward: bool,
+    /// 끝에서 돌아 찾는다 (flash: 반대쪽으로 한 번 간 뒤의 찾기. [`crate::flash`])
+    pub wrap: bool,
 }
 
 impl Find {
@@ -194,7 +199,7 @@ impl Motion {
             | Motion::GotoLine(_)
             | Motion::LineFirst(_) => Kind::Linewise,
             Motion::WordEnd | Motion::BigWordEnd | Motion::WordEndPrev | Motion::BigWordEndPrev | Motion::LineEnd | Motion::MatchPair | Motion::LastNonBlank | Motion::ScreenLineEnd | Motion::BufferEnd => Kind::Inclusive,
-            Motion::Find(f) if f.forward => Kind::Inclusive,
+            Motion::Find(f) if f.motion_forward => Kind::Inclusive,
             _ => Kind::Exclusive,
         }
     }
@@ -1313,51 +1318,52 @@ pub fn find_char(t: &str, p: usize, f: Find, count: usize) -> Option<usize> {
     for i in 0..count {
         // 처음 한 번만 커서 자리를 설 곳으로 친다 (`t` `T`를 처음 칠 때. f F는 늘 커서 다음부터)
         let here = f.till && !f.skip && i == 0;
-        q = if f.forward { find_next(t, q, f, here)? } else { find_prev(t, q, f, here)? };
+        let found = if f.forward { find_next(t, q, f, here) } else { find_prev(t, q, f, here) };
+        q = match found {
+            Some(x) => x,
+            // 돌아 찾기: 반대쪽 끝에서 (커서 자리 것도 될 수 있다: vim searchpos의 wrapscan)
+            None if f.wrap => {
+                let all = t.char_indices().filter(|(_, c)| f.hits(*c)).filter_map(|(i, _)| land_of(t, i, f));
+                if f.forward { all.min()? } else { all.max()? }
+            }
+            None => return None,
+        };
     }
     Some(q)
 }
 
-/// q 다음(here면 q도)의 설 곳
-fn find_next(t: &str, q: usize, f: Find, here: bool) -> Option<usize> {
-    // f: 글자 자리, t: 그 앞 글자 자리
-    let mut s = next(t, q);
-    loop {
-        let off = t.get(s..)?.char_indices().find(|(_, c)| f.hits(*c)).map(|(i, _)| s + i)?;
-        if !f.till {
-            return Some(off);
-        }
-        if off > 0 {
-            let land = prev(t, off);
-            if char_at(t, land) != Some('\n') && (land > q || (here && land == q)) {
-                return Some(land);
-            }
-        }
-        s = next(t, off);
-        if s <= off {
-            return None;
-        }
-    }
+/// q 앞의 마지막 설 곳 (찾는 쪽과 상관없이 뒤로, 돌지 않는다): flash가 반대쪽으로 간 뒤 돌아 찾기를 켤지 볼 때
+pub fn find_back(t: &str, q: usize, f: Find) -> Option<usize> {
+    find_prev(t, q, f, false)
 }
 
-/// q 앞(here면 q도)의 설 곳
-fn find_prev(t: &str, q: usize, f: Find, here: bool) -> Option<usize> {
-    // F: 글자 자리, T: 그 뒤 글자 자리. T는 q 바로 앞 글자도 본다 (그 뒤가 q)
-    let mut e = q;
-    loop {
-        let off = t[..e].char_indices().rev().find(|(_, c)| f.hits(*c)).map(|(i, _)| i)?;
-        if !f.till {
-            return Some(off);
-        }
-        let land = next(t, off);
-        if land < t.len() && char_at(t, land) != Some('\n') && (land < q || (here && land == q)) {
-            return Some(land);
-        }
-        e = off;
-        if e == 0 {
+/// 찾은 글자 자리 occ의 설 곳: `f` `F`는 그 글자, `t`는 앞 글자, `T`는 뒤 글자 (처음 키의 모양). 설 곳이 줄바꿈·글 끝이면 없다 (flash의
+/// `.\ze글자`·`글자\zs.`)
+fn land_of(t: &str, occ: usize, f: Find) -> Option<usize> {
+    if !f.till {
+        return Some(occ);
+    }
+    let l = if f.motion_forward {
+        if occ == 0 {
             return None;
         }
-    }
+        prev(t, occ)
+    } else {
+        next(t, occ)
+    };
+    (l < t.len() && char_at(t, l) != Some('\n')).then_some(l)
+}
+
+/// 설 곳이 q 뒤(here면 q도)인 첫 것. 설 곳은 찾은 글자에서 한 글자 안이라 q 앞 글자부터 본다
+fn find_next(t: &str, q: usize, f: Find, here: bool) -> Option<usize> {
+    let from = if q > 0 { prev(t, q) } else { 0 };
+    t[from..].char_indices().filter(|(_, c)| f.hits(*c)).find_map(|(i, _)| land_of(t, from + i, f).filter(|l| *l > q || (here && *l == q)))
+}
+
+/// 설 곳이 q 앞(here면 q도)인 마지막 것. q 뒤 글자까지 본다
+fn find_prev(t: &str, q: usize, f: Find, here: bool) -> Option<usize> {
+    let end = next(t, next(t, q).min(t.len())).min(t.len());
+    t[..end].char_indices().rev().filter(|(_, c)| f.hits(*c)).find_map(|(i, _)| land_of(t, i, f).filter(|l| *l < q || (here && *l == q)))
 }
 
 fn pair_of(c: char) -> Option<(char, char, bool)> {

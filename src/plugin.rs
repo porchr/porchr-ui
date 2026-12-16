@@ -2015,7 +2015,12 @@ impl PluginHost {
                     return vec![];
                 }
                 st.flash_char_repeat();
+                if let Some(Motion::Find(f)) = st.resolve_motion(m) {
+                    st.flash_reversed_by(f, mul(p.count, count));
+                }
             }
+            // `y;` `y,`는 칠을 바로 끈다 (flash `autohide`: y 연산자 뒤 찾기)
+            let yank_find = p.op == Operator::Yank && matches!(run, Run::Action(Action::Motion(Motion::RepeatFind | Motion::RepeatFindBack)));
             // 연산자 뒤의 `f` `t`·마크로 가기: 글자를 기다린다 (`dfx`, `d'a`)
             if let Run::Action(a) = run {
                 if a.find_kind().is_some() || matches!(a, Action::MarkJump | Action::MarkJumpLine) {
@@ -2057,6 +2062,9 @@ impl PluginHost {
             };
             let Some(target) = target else { return vec![] };
             let effects: Vec<Effect> = st.operate(p.op, target, mul(p.count, count)).into_iter().collect();
+            if yank_find {
+                st.flash_hide();
+            }
             self.after_edit(st, false);
             return effects;
         }
@@ -2126,6 +2134,7 @@ impl PluginHost {
                 // flash: 칠이 남은 같은 찾기면 글자를 묻지 않고 다음·앞으로, 아니면 기다리는 동안 흐리게 (flash.rs)
                 if let Some((fwd, till)) = a.find_kind() {
                     if let Some(f) = st.flash_char_again(fwd, till) {
+                        st.flash_reversed_by(f, count);
                         return self.act(Action::Motion(Motion::Find(f)), st, count);
                     }
                     st.flash_char_begin(fwd, till);
@@ -2138,6 +2147,8 @@ impl PluginHost {
         }
         // `s`: 이름표 뛰기를 시작한다 (입력창·대화 창·canvas window. 숫자는 쓰지 않는다)
         if a == Action::FlashJump {
+            // 앞서 연산자 뒤에서 시작했다 그만둔 `s`의 연산자는 버린다
+            self.flash_op = None;
             if st.focus == WinName::INPUT || st.focus == st.body_win {
                 st.flash_jump_begin();
             }
@@ -2153,6 +2164,9 @@ impl PluginHost {
                 return vec![];
             }
             st.flash_char_repeat();
+            if let Some(Motion::Find(f)) = st.resolve_motion(m) {
+                st.flash_reversed_by(f, count);
+            }
         }
         // 연산자를 쓸 수 있는 곳: 입력창, 대화 창의 복사(y. 본문은 읽기 전용)
         let op_here = |op: Operator| st.focus == WinName::INPUT || (st.focus == st.body_win && op == Operator::Yank);
@@ -2197,6 +2211,7 @@ impl PluginHost {
 
     /// 연산자 + 글자 찾기 (`dfx`, flash 칠이 남았을 때의 `df`). `y`면 칠을 바로 끈다 (flash `autohide`)
     fn op_find(&mut self, p: PendingOp, f: crate::edit::Find, count: Option<usize>, st: &mut UiState) -> Vec<Effect> {
+        st.flash_reversed_by(f, mul(p.count, count));
         let m = Motion::Find(f);
         // 연산자 뒤 Ctrl+v도 (`d<C-v>fd`)
         let target = if p.block { OpTarget::Block(m) } else { OpTarget::Motion(m) };
@@ -2269,8 +2284,8 @@ impl PluginHost {
             _ => one(raw),
         };
         let Some(c) = ch else {
-            // 글자가 아닌 키(Ctrl+C 등)로 그만둔 찾기는 흐리게 칠한 것도 끈다
-            if w.action.find_kind().is_some() {
+            // Ctrl+C로 그만둔 찾기는 흐리게 칠한 것도 끈다 (Esc는 키가 끝날 때 끈다). 화살표·BS 등은 flash처럼 칠이 남는다
+            if w.action.find_kind().is_some() && key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
                 st.flash_hide();
             }
             return vec![];
@@ -2288,7 +2303,11 @@ impl PluginHost {
             if let Motion::Find(f) = m {
                 st.flash_char_found(f);
                 if w.reverse {
-                    m = Motion::Find(crate::edit::Find { forward: !f.forward, skip: true, ..f });
+                    let back = crate::edit::Find { forward: !f.forward, skip: true, ..f };
+                    if w.op.is_none() {
+                        st.flash_reversed_by(back, w.count);
+                    }
+                    m = Motion::Find(back);
                 }
             }
             if let (Some(p), Motion::Find(f)) = (w.op, m) {

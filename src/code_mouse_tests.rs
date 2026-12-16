@@ -848,6 +848,14 @@ fn flash_jump_gives_up_when_the_focus_moves_away() {
     assert!(!t.st.flash_jumping() && t.st.flash.is_none(), "포커스가 옮겨 갔으면 그만둔다");
     assert_eq!(t.st.focus, WinName::INPUT, "그 키는 그 창의 키 (대화 창 Ctrl+j: 입력창으로)");
     assert_eq!(t.st.input.text(), "abc abc", "이름표로 먹지 않았다");
+    // 답 창처럼 포커스가 나갔다가 돌아온 뒤에도: 돌아와 친 키는 이름표·찾는 글이 아니고, 흐린 칠도 남지 않는다
+    t.press("0sb");
+    assert!(t.st.flash_jumping());
+    t.st.set_focus(WinName::TRANSCRIPT);
+    t.st.set_focus(WinName::INPUT);
+    assert!(t.st.flash.is_none(), "포커스가 떠나면 바로 그만둔다");
+    t.press("x");
+    assert_eq!(t.st.input.text(), "bc abc", "돌아와 친 x는 지우기");
 }
 
 /// buffer 줄 항목은 `아이콘 이름 ×` (porchr#54): session buffer는 세션 트리와 같은 상태 아이콘 (도는 세션은 도는 아이콘), canvas buffer는

@@ -2278,6 +2278,11 @@ impl UiState {
         }
         self.sync_lead();
         let other_window = self.lead_win != before;
+        // flash 찾기(`s`가 키를 기다리는 중, 글자 찾기 칠)는 그 창을 떠나면 바로 끝난다: 답 창 등에서 돌아와 친 키를 먹거나 칠이 다시 보이지 않게.
+        // 다른 session window로 가도 (본문 버퍼가 바뀐다)
+        if self.flash.as_ref().is_some_and(|fl| fl.win != f || other_window) {
+            self.flash = None;
+        }
         // 본문 버퍼는 들어가는 window의 것 (canvas window), 아니면 대화 창의 것
         self.use_body(if self.is_canvas_win(f) { f } else { WinName::TRANSCRIPT });
         if let Some(id) = self.tab.id_of(f) {

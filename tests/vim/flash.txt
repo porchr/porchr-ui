@@ -42,6 +42,10 @@ fbzz	1	|abc abc\nabc Abc
 fbzzf	1	|abc abc\nabc Abc
 fbt	1	|abc abc\nabc Abc
 f<C-c>	1	ab|cd
+# 글자가 아닌 다른 키(화살표·BS)로 그만두면 흐린 칠이 남는다 (Ctrl+C·Esc는 끈다)
+f<Left>	1	ab|cd
+f<BS>	1	ab|cd
+f<Down>	1	ab|cd\nef
 # 앞서 찾은 글자가 없으면 ; ,도 글자를 묻는다 (flash는 f로 친다: , 뒤 칠은 앞으로 찾는 모양)
 ;b	1	|abcabc
 ;b;	1	|abcabc
@@ -72,6 +76,26 @@ vfb	1	|abc abc\nabc Abc
 vfbf	1	|abc abc\nabc Abc
 vfbd	1	|abc abc\nabc Abc
 vfbfd	1	|abc abc\nabc Abc
+# 연산자 뒤 ; ,: 쪽을 뒤집어도 처음 키의 모양 (t는 찾은 글자 앞에 서고, f t는 끝 글자를 넣고 F T는 뺀다). y 뒤는 칠을 끈다
+fc$d,	1	|abcabc
+fc$y,	1	|abcabc
+Fa0d,	1	abca|bc
+Fa0y,	1	abca|bc
+y,a	1	abcab|c
+d,a	1	abcab|c
+y,a	1	abca|bc
+d,a	1	abca|bc
+fby;	1	|abcabc
+fb$y,	1	|abcabc
+tc$y,	1	|abcabc
+tc$d,	1	|abcabc
+Tb$d,	1	abcab|c
+Fbd,	1	abcab|c
+# 반대쪽으로 간 뒤에는 끝에서 돌아 찾는다 (flash char: 그 앞 맞는 곳이 처음 찾은 쪽에 있으면)
+fc$,;;	1	|abcabcabc
+fc$,,,	1	|abcabcabc
+fc$,f	1	|abcabcabc
+fcF;	1	|abcabc
 
 # s: 친 글이 맞는 보이는 곳마다 그 뒤 글자에 이름표 (가까운 차례, 맞는 곳 뒤 글자는 빼고, 글을 늘려도 소문자 이름표는 그 자리)
 s	1	|abc abc\nabc Abc
