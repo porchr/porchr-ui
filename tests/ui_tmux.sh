@@ -6,7 +6,7 @@
 #       사용자 tmux와 비슷한 설정의 tmux에서 답 창 키(↑↓·Ctrl+N/P·숫자·Enter·Esc), 중단(Ctrl+X), UI를 껐다 켜도 기록과 에이전트가 남음, Ctrl+C는 입력만 지움, 블록 이동, 새 세션,
 #       코어가 다시 뜨면 저절로 다시 붙기, Ctrl+R, 턴 도중 코어가 죽었을 때, porchr-nvim, 한글 자모,
 #       플러그인 찾기(설치된 기본 플러그인, --no-plugins, [ui] plugins, API 버전이 다른 플러그인, --plugin),
-#       창 이동(is_vim 흉내), 입력창 숨기기, 세션 트리(트리 키, 지우기 확인 창, 다른 곳에서 지운 세션, 좁은 화면, 띄운 폴더 아래 ↔ H, h l za, Ctrl+d·Ctrl+u,
+#       창 이동(패인 표시 @pane-is-vim), 입력창 숨기기, 세션 트리(트리 키, 지우기 확인 창, 다른 곳에서 지운 세션, 좁은 화면, 띄운 폴더 아래 ↔ H, h l za, Ctrl+d·Ctrl+u,
 #       트리 y 세션 id 복사, 세션 찾기에 세션 id 앞자리, Space fN·트리 A 폴더 골라 새 세션),
 #       입력창 vim 편집(이동·연산자·showcmd·실행 취소·visual·붙이기, nvim 기본 동작이 터미널 키로 닿는지),
 #       본문 읽기 전용 버퍼(글자 커서, [[ 블록, } 블록 안 문단, yy·V·Y 복사, 감긴 문단은 한 줄, 읽기 전용),
@@ -800,16 +800,16 @@ PATH="$OLD_PATH"
 rm "$TMP/init.lua"
 pass "한·중·일 입력기: README의 macism 예가 켤 때·INSERT를 나갈 때(보내서 NORMAL이 될 때도)·답 창이 뜰 때 불리고, 지난 권한 요청으로는 불리지 않는다 ($(macs)번)"
 
-# --- 창 이동과 tmux 넘기기: 사용자 tmux의 is_vim 흉내 ---
-# send-keys는 tmux 키 묶음을 거치지 않는다. 그래서 둘을 따로 본다: is_vim이 porchr-ui 패인에서 참인지,
-# porchr-ui가 가장자리에서 tmux select-pane을 불러 옆 패인으로 넘기는지
+# --- 창 이동과 tmux 넘기기 (porchr-ui#35): 사용자 tmux 설정(README "tmux에서")이 패인 표시 @pane-is-vim을 본다 ---
+# send-keys는 tmux 키 묶음을 거치지 않는다. 그래서 둘을 따로 본다: nvim식 조작(porchr-nvim)이면 porchr-ui 패인에 @pane-is-vim이 1이고
+# 끝나면 0인지 (normal 조작이면 두지 않는다), porchr-ui가 가장자리에서 tmux select-pane을 불러 옆 패인으로 넘기는지
 cat > "$TMP/tmux-nav.conf" <<'CONF'
 set -s escape-time 10
-is_vim="ps -o state= -o comm= -t '#{pane_tty}' | grep -iqE '^[^TXZ ]+ +(\\S+\\/)?g?(view|l?n?vim?x?|fzf|porchr-ui)(diff)?$'"
-bind -n C-h if-shell "$is_vim" "send-keys C-h" "select-pane -L"
-bind -n C-j if-shell "$is_vim" "send-keys C-j" "select-pane -D"
-bind -n C-k if-shell "$is_vim" "send-keys C-k" "select-pane -U"
-bind -n C-l if-shell "$is_vim" "send-keys C-l" "select-pane -R"
+is_vim="ps -o state= -o comm= -t '#{pane_tty}' | grep -iqE '^[^TXZ ]+ +(\\S+\\/)?g?(view|l?n?vim?x?|fzf)(diff)?$'"
+bind -n C-h if -F '#{@pane-is-vim}' { send-keys C-h } { if-shell "$is_vim" 'send-keys C-h' 'select-pane -L' }
+bind -n C-j if -F '#{@pane-is-vim}' { send-keys C-j } { if-shell "$is_vim" 'send-keys C-j' 'select-pane -D' }
+bind -n C-k if -F '#{@pane-is-vim}' { send-keys C-k } { if-shell "$is_vim" 'send-keys C-k' 'select-pane -U' }
+bind -n C-l if -F '#{@pane-is-vim}' { send-keys C-l } { if-shell "$is_vim" 'send-keys C-l' 'select-pane -R' }
 CONF
 TM_NAV=(tmux -u -L "porchr-uitest-nav-$$" -f "$TMP/tmux-nav.conf")
 TM=("${TM_NAV[@]}")
@@ -821,10 +821,11 @@ ui "$SID7" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
 "${TM[@]}" split-window -v -d -t ui "sleep 120"
 active() { "${TM[@]}" display -p -t ui '#{pane_index}'; }
-UI_TTY="$("${TM[@]}" display -p -t ui:0.0 '#{pane_tty}')"
-ps -o state= -o comm= -t "$UI_TTY" | grep -iqE '^[^TXZ ]+ +(\S+\/)?g?(view|l?n?vim?x?|fzf|porchr-ui)(diff)?$' || fail "is_vim이 porchr-ui 패인에서 참이어야 한다"
-SLEEP_TTY="$("${TM[@]}" display -p -t ui:0.1 '#{pane_tty}')"
-ps -o state= -o comm= -t "$SLEEP_TTY" | grep -iqE '^[^TXZ ]+ +(\S+\/)?g?(view|l?n?vim?x?|fzf|porchr-ui)(diff)?$' && fail "is_vim이 다른 패인에서는 거짓이어야 한다"
+mark() { "${TM[@]}" show-options -pqv -t "$1" @pane-is-vim; }
+UI_PANE="$("${TM[@]}" display -p -t ui:0.0 '#{pane_id}')"
+[ "$(mark "$UI_PANE")" = 1 ] || fail "nvim식 조작이면 porchr-ui 패인에 @pane-is-vim 1 ($(mark "$UI_PANE"))"
+[ -z "$(mark ui:0.1)" ] || fail "다른 패인에는 표시가 없다 ($(mark ui:0.1))"
+"${TM[@]}" list-keys -T root C-j | grep -qF "if-shell -F \"#{@pane-is-vim}\"" || fail "README의 tmux 줄이 읽혀야 한다: $("${TM[@]}" list-keys -T root C-j)"
 [ "$(active)" = 0 ] || fail "처음에는 porchr-ui 패인"
 keys i; text "안녕"; keys Enter; wait_for "$TE" || fail "턴이 끝나야 한다"
 keys Escape; keys C-k; wait_for "▌ $TE" || fail "Ctrl+k로 대화 창"
@@ -841,10 +842,20 @@ keys i; keys C-k; sleep 0.3
 has "입력 · INSERT" || fail "INSERT 그대로"
 keys C-c; wait_for "입력 · NORMAL" || fail "INSERT의 Ctrl+C는 NORMAL로"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
+[ "$(mark "$UI_PANE")" = 0 ] || fail "끝나면 @pane-is-vim 0 ($(mark "$UI_PANE"))"
+# 모드 없는 normal 조작은 표시를 두지 않는다 (Ctrl+h/j/k/l은 tmux 패인 이동)
+OLD_CONF="$(cat "$PORCHR_CONFIG")"
+printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n' > "$PORCHR_CONFIG"
+ui "$SID7"
+wait_for "입력" || fail "normal 조작 porchr-ui"
+sleep 0.4
+[ -z "$(mark ui:0.0)" ] || fail "normal 조작이면 표시가 없다 ($(mark ui:0.0))"
+keys C-c; keys C-c; wait_for "\[ui 끝남\]" || fail "normal 조작 나가기 (Ctrl+C 두 번)"
+printf '%s\n' "$OLD_CONF" > "$PORCHR_CONFIG"
 "${TM[@]}" kill-server >/dev/null 2>&1 || true
 rm -f "$TMUX_SOCK_DIR/porchr-uitest-nav-$$"
 TM=("${TM_DEFAULT[@]}")
-pass "창 이동: is_vim이 porchr-ui 패인에서 참, Ctrl+j 대화 → 입력창 → (가장자리) tmux 아래 패인, INSERT에서는 넘기지 않음"
+pass "창 이동: nvim식 조작이면 porchr-ui 패인에 @pane-is-vim 1·끝나면 0, normal 조작은 두지 않음, Ctrl+j 대화 → 입력창 → (가장자리) tmux 아래 패인, INSERT에서는 넘기지 않음"
 
 ui "$SID7" --plugin "'$TMP/nvim-copy'" --input hide
 sleep 0.5

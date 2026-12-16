@@ -312,7 +312,7 @@ porchr doesn't change your terminal or tmux config; you add these lines yourself
 | `set -g focus-events on` | Cmd+V for screenshots (porchr-ui turns it on only while its pane has the focus) | Cmd+V pastes only text (screenshots go in with the clipboard image key: porchr-nvim INSERT `Alt+v`, the normal keymap's `Ctrl+V`) |
 | `set -as terminal-features ',xterm-ghostty:hyperlinks'` (another terminal: its `TERM`) | the terminal opening links in the conversation pane (Cmd+Shift+click): link text, addresses split over two lines, links in tables | the terminal opens only addresses it finds in the screen text itself (porchr-ui's link clicks and `gx` work without this line) |
 | `set -s escape-time 10` | Esc arrives at once | not needed from tmux 3.5, where the default is 10 ms (500 ms before) |
-| `porchr-ui` in vim-tmux-navigator's `is_vim` regex | Ctrl+h/j/k/l also moves between windows inside porchr-ui | it moves between tmux panes only |
+| Ctrl+h/j/k/l bindings that check the pane mark `#{@pane-is-vim}` ("In tmux" Ctrl+h/j/k/l below) | with the nvim-style keymap (porchr-nvim), Ctrl+h/j/k/l also moves between windows inside porchr-ui | it moves between tmux panes only |
 | (optional) a `bind` that sends Ctrl+i in the kitty form to porchr-ui's pane only ("Ctrl+i" in "In tmux" below) | porchr-nvim `Ctrl+i` (jump forward) | it becomes Tab (accept ghost text) |
 
 Leaving `extended-keys` off (the default) is recommended: with it on, Ctrl keys with the Korean input source arrive as jamo ("In tmux" below). porchr-ui reads `allow-passthrough` and `focus-events` at start, so restart it after changing them; `terminal-features` applies when a client attaches, so detach and attach again.
@@ -354,7 +354,15 @@ porchr-ui doesn't change your tmux config. With tmux's defaults (checked with tm
   - a tmux popup (`display-popup`) over the anchor cell hides the whole background while it is open; a popup over part of the image can show the image through the popup's empty cells
   - the `choose-tree` preview (`prefix w`, `prefix s`) copies the anchor cell into the preview, so the background may be drawn at the preview's spot while the list is open (tmux draws the preview)
 - **If Esc is slow:** before tmux 3.5 the default escape-time is 500 ms. `set -s escape-time 10`
-- **Ctrl+h/j/k/l window movement:** with a vim-tmux-navigator style config, add `porchr-ui` to the `is_vim` regex so Ctrl+h/j/k/l reach porchr-ui
+- **Ctrl+h/j/k/l window movement:** when the keymap plugin turns on `porchr.opt.tmux_pane_is_vim` (porchr-nvim does), porchr-ui sets the user option `@pane-is-vim` of its tmux pane to 1, and to 0 when it quits and while it hands the screen to `$EDITOR` or a login (the same name and values smart-splits.nvim's tmux backend sets on Neovim panes; if it is already 1 at startup, a program outside porchr-ui in the same pane set it, and porchr-ui leaves it alone). The modeless normal keymap uses Ctrl+K and Ctrl+L for editing, so it sets nothing and Ctrl+h/j/k/l move tmux panes. Make your tmux Ctrl+h/j/k/l bindings check the mark first (if you added `porchr-ui` to vim-tmux-navigator's `is_vim` regex, remove it. This form still finds Neovim by process name and finds porchr-ui and Neovim with smart-splits.nvim by the mark):
+  ```
+  is_vim="ps -o state= -o comm= -t '#{pane_tty}' | grep -iqE '^[^TXZ ]+ +(\\S+\\/)?g?(view|l?n?vim?x?|fzf)(diff)?$'"
+  bind -n C-h if -F '#{@pane-is-vim}' { send-keys C-h } { if-shell "$is_vim" 'send-keys C-h' 'select-pane -L' }
+  bind -n C-j if -F '#{@pane-is-vim}' { send-keys C-j } { if-shell "$is_vim" 'send-keys C-j' 'select-pane -D' }
+  bind -n C-k if -F '#{@pane-is-vim}' { send-keys C-k } { if-shell "$is_vim" 'send-keys C-k' 'select-pane -U' }
+  bind -n C-l if -F '#{@pane-is-vim}' { send-keys C-l } { if-shell "$is_vim" 'send-keys C-l' 'select-pane -R' }
+  ```
+  With smart-splits.nvim alone, drop the `if-shell` branch: `bind -n C-h if -F '#{@pane-is-vim}' 'send-keys C-h' 'select-pane -L'`. When porchr-ui gets Ctrl+h/j/k/l in an edge window it passes it on to the tmux pane on that side (like vim-tmux-navigator). porchr-ui reached over SSH doesn't set the mark: the tmux it would set it in isn't that pane's tmux
 - **Ctrl+i:** inside tmux Ctrl+i arrives as Tab (`\t`; they are the same byte in the legacy encoding). So porchr-nvim's `Ctrl+i` (jump forward) becomes Tab (accept ghost text). To tell them apart inside tmux too, send Ctrl+i in the kitty form to porchr-ui panes only (tmux tells Ctrl+i from Tab only with `extended-keys on`, and then Ctrl keys with the Korean input source on arrive as jamo, as above):
   ```
   bind -n C-i if -F '#{==:#{pane_current_command},porchr-ui}' 'send-keys -H 1b 5b 31 30 35 3b 35 75' 'send-keys C-i'

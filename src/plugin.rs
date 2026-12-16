@@ -437,6 +437,8 @@ pub struct PluginHost {
     pub mousescroll: usize,
     /// `porchr.opt.mouselinks` (기본 true): 링크 칸 클릭을 porchr-ui가 연다 (porchr#37, linkopen.rs)
     pub mouselinks: bool,
+    /// `porchr.opt.tmux_pane_is_vim` (기본 false, nvim식 조작 플러그인이 켠다): tmux 안이면 패인에 `@pane-is-vim`을 둔다 (tmuxpane.rs)
+    pub tmux_pane_is_vim: bool,
     started: bool,
     /// `porchr.on_ui`에 마지막으로 알린 (모드, 모드 이름표, 포커스, 탭 번호). None이면 아직 한 번도 알리지 않았다
     ui_last: Option<(Option<String>, Option<String>, WinName, u32)>,
@@ -773,6 +775,7 @@ impl PluginHost {
         let mouse: bool = opt.get::<Option<bool>>("mouse").ok().flatten().unwrap_or(true);
         let mousescroll = opt.get::<Option<usize>>("mousescroll").ok().flatten().unwrap_or(MOUSESCROLL).min(100);
         let mouselinks: bool = opt.get::<Option<bool>>("mouselinks").ok().flatten().unwrap_or(true);
+        let tmux_pane_is_vim: bool = opt.get::<Option<bool>>("tmux_pane_is_vim").ok().flatten().unwrap_or(false);
         let clipboard = opt.get::<Option<String>>("clipboard").ok().flatten().is_some_and(|c| c.split(',').any(|x| x.trim() == "unnamedplus"));
         let autoindent: bool = opt.get::<Option<bool>>("autoindent").ok().flatten().unwrap_or(false);
         let normal_after_submit: bool = opt.get::<Option<bool>>("normal_after_submit").ok().flatten().unwrap_or(false);
@@ -876,6 +879,7 @@ impl PluginHost {
             mouse,
             mousescroll,
             mouselinks,
+            tmux_pane_is_vim,
             started: false,
             ui_last: None,
             ui_keys: None,
@@ -3538,6 +3542,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("mouse", true)?;
     opt.set("mousescroll", MOUSESCROLL)?;
     opt.set("mouselinks", true)?;
+    opt.set("tmux_pane_is_vim", false)?;
     opt.set("clipboard", "")?;
     opt.set("autoindent", false)?;
     opt.set("normal_after_submit", false)?;
@@ -6214,6 +6219,13 @@ error('x')
         assert!(!h.lua.globals().get::<bool>("BAD").unwrap(), "없는 테마는 Lua 오류");
         assert_eq!(crate::theme::current().name, "catppuccin-mocha");
         crate::theme::set_current(crate::theme::test_terminal());
+    }
+
+    /// `porchr.opt.tmux_pane_is_vim`: 기본 끔, 조작 플러그인이 켠다 (tmux 패인 `@pane-is-vim`, porchr-ui#35)
+    #[test]
+    fn tmux_pane_is_vim_option() {
+        assert!(!plugin_src("").unwrap().tmux_pane_is_vim);
+        assert!(plugin_src("porchr.opt.tmux_pane_is_vim = true").unwrap().tmux_pane_is_vim);
     }
 
     /// `porchr.opt.mouselinks`: 기본 켬, false면 링크 칸 클릭을 열지 않는다 (porchr#37)

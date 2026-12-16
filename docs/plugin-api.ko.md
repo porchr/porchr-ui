@@ -119,6 +119,7 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 | `hangul_keys` | `false` | 한글 자모를 두벌식 같은 자리 영문 키로 읽는다: 글을 받지 않는 모드에서, 그리고 글을 받는 모드라도 포커스가 입력창 밖이거나 여러 키 묶음의 다음 키를 기다릴 때 |
 | `mouse` | `true` | 마우스를 받는다 (11장) |
 | `mousescroll` | `3` | 마우스 바퀴 한 칸에 넘기는 줄 수 (0~100, 0이면 바퀴로 넘기지 않는다) |
+| `tmux_pane_is_vim` | `false` | tmux 안이면 porchr-ui 패인에 `@pane-is-vim` 표시를 둔다 (끝날 때·`$EDITOR`에 화면을 넘긴 동안은 0, smart-splits.nvim과 같은 관례): Ctrl+h/j/k/l을 창 이동에 쓰는 조작 플러그인이 켠다 (porchr-nvim). 사용자 tmux 설정이 이 표시를 보고 그 키를 패인에 넘긴다 (README "tmux에서") |
 | `mouselinks` | `true` | 링크 칸(대화 창 링크, 조각의 `link`)을 누르면 porchr-ui가 연다 (11장). `[ui] hyperlinks`(OSC 8)와 따로다 |
 | `clipboard` | `""` | `"unnamedplus"`면 `y` `d` `c` `x`를 시스템 클립보드에도 넣고 `p`는 거기서 꺼낸다 |
 | `autoindent` | `false` | 새 줄이 윗줄 들여쓰기를 따른다 (nvim `autoindent`·`smarttab`) |

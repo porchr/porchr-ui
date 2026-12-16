@@ -312,7 +312,7 @@ porchr는 터미널·tmux 설정을 고치지 않는다. 아래 줄은 사용자
 | `set -g focus-events on` | Cmd+V로 화면 갈무리 (porchr-ui 패인에 포커스가 있는 동안만 켠다) | Cmd+V는 글만 (화면 갈무리는 클립보드 그림 키: porchr-nvim INSERT `Alt+v`, normal 조작 `Ctrl+V`) |
 | `set -as terminal-features ',xterm-ghostty:hyperlinks'` (다른 터미널은 그 `TERM`) | 터미널이 여는 대화 창 링크(Cmd+Shift+클릭): 링크 글, 두 줄로 나뉜 주소, 표 안 링크 | 터미널은 화면 글에서 스스로 찾는 주소만 (porchr-ui가 여는 링크 칸 클릭과 `gx`는 이 줄 없이도 된다) |
 | `set -s escape-time 10` | Esc가 바로 온다 | tmux 3.5부터는 기본이 10ms라 넣지 않아도 된다 (그 전은 500ms) |
-| vim-tmux-navigator의 `is_vim` 정규식에 `porchr-ui` | Ctrl+h/j/k/l이 porchr-ui 안 창 사이도 옮긴다 | tmux 패인만 옮긴다 |
+| Ctrl+h/j/k/l 바인딩이 패인 표시 `#{@pane-is-vim}`을 보게 (아래 "tmux에서" Ctrl+h/j/k/l) | nvim식 조작(porchr-nvim)에서 Ctrl+h/j/k/l이 porchr-ui 안 창 사이도 옮긴다 | tmux 패인만 옮긴다 |
 | (고를 것) porchr-ui 패인만 Ctrl+i를 kitty 모양으로 보내는 `bind` (아래 "tmux에서" Ctrl+i) | porchr-nvim `Ctrl+i`(뛰기 앞으로) | Tab(흐린 글 받기)이 된다 |
 
 `extended-keys`는 켜지 않는 것(기본 `off`)을 권한다: 켜면 한글 입력 상태의 Ctrl 키가 자모로 온다 (아래 "tmux에서"). `allow-passthrough`·`focus-events`는 porchr-ui가 켤 때 읽으니 바꾸면 porchr-ui를 다시 띄우고, `terminal-features`는 클라이언트가 붙을 때 적용되니 떼었다가 다시 붙는다.
@@ -354,7 +354,15 @@ porchr-ui는 tmux 설정을 고치지 않는다. 기본값 tmux(설정 없는 tm
   - tmux 팝업(`display-popup`)이 닻 칸을 덮으면 떠 있는 동안 배경 전체가 사라진다. 그림 일부를 덮으면 팝업의 빈 칸으로 그림이 비칠 수 있다
   - `choose-tree` 미리보기(`prefix w`, `prefix s`)는 닻 칸을 미리보기에 베껴 그려서, 목록이 떠 있는 동안 배경이 미리보기 자리에 그려질 수 있다 (tmux가 그리는 미리보기)
 - **Esc가 늦으면:** tmux 3.5 전의 기본 escape-time은 500ms다. `set -s escape-time 10`
-- **Ctrl+h/j/k/l 창 이동:** vim-tmux-navigator식 설정이면 `is_vim` 정규식에 `porchr-ui`를 더해야 Ctrl+h/j/k/l이 porchr-ui까지 온다
+- **Ctrl+h/j/k/l 창 이동:** 조작 플러그인이 `porchr.opt.tmux_pane_is_vim`을 켜면(porchr-nvim) porchr-ui는 tmux 안에서 제 패인에 사용자 옵션 `@pane-is-vim`을 1로 두고, 끝날 때와 `$EDITOR`·로그인에 화면을 넘긴 동안은 0으로 둔다 (smart-splits.nvim의 tmux 백엔드가 nvim 패인에 두는 것과 같은 이름·값. 켤 때 이미 1이면 같은 패인의 바깥 프로그램 것이라 건드리지 않는다). 모드 없는 normal 조작은 Ctrl+K·Ctrl+L을 글 편집에 쓰니 두지 않는다: 그때 Ctrl+h/j/k/l은 tmux 패인을 옮긴다. 사용자 tmux 설정의 Ctrl+h/j/k/l 바인딩이 이 표시를 먼저 보게 한다 (vim-tmux-navigator의 `is_vim` 정규식에 `porchr-ui`를 넣었으면 뺀다. 아래는 nvim은 전처럼 프로세스 이름으로 찾고, porchr-ui와 smart-splits.nvim을 쓰는 nvim은 표시로 찾는 모양):
+  ```
+  is_vim="ps -o state= -o comm= -t '#{pane_tty}' | grep -iqE '^[^TXZ ]+ +(\\S+\\/)?g?(view|l?n?vim?x?|fzf)(diff)?$'"
+  bind -n C-h if -F '#{@pane-is-vim}' { send-keys C-h } { if-shell "$is_vim" 'send-keys C-h' 'select-pane -L' }
+  bind -n C-j if -F '#{@pane-is-vim}' { send-keys C-j } { if-shell "$is_vim" 'send-keys C-j' 'select-pane -D' }
+  bind -n C-k if -F '#{@pane-is-vim}' { send-keys C-k } { if-shell "$is_vim" 'send-keys C-k' 'select-pane -U' }
+  bind -n C-l if -F '#{@pane-is-vim}' { send-keys C-l } { if-shell "$is_vim" 'send-keys C-l' 'select-pane -R' }
+  ```
+  smart-splits.nvim만 쓰면 `if-shell` 갈래 없이 `bind -n C-h if -F '#{@pane-is-vim}' 'send-keys C-h' 'select-pane -L'`. porchr-ui가 가장자리 window에서 Ctrl+h/j/k/l을 받으면 그 쪽 tmux 패인으로 넘긴다 (vim-tmux-navigator와 같다). SSH로 붙은 porchr-ui는 표시를 둘 tmux가 그 패인의 tmux가 아니라 두지 않는다
 - **Ctrl+i:** tmux 안에서는 Ctrl+i가 Tab(`\t`)으로 온다 (옛 방식에서는 같은 바이트다). 그래서 porchr-nvim의 `Ctrl+i`(뛰기 앞으로)가 Tab(흐린 글 받기)이 된다. tmux 안에서도 가르려면 porchr-ui 패인에만 Ctrl+i를 kitty 모양으로 넣는다 (`extended-keys on`이 있어야 tmux가 Ctrl+i와 Tab을 가른다. 그러면 위처럼 한글 상태의 Ctrl 키가 자모로 온다):
   ```
   bind -n C-i if -F '#{==:#{pane_current_command},porchr-ui}' 'send-keys -H 1b 5b 31 30 35 3b 35 75' 'send-keys C-i'

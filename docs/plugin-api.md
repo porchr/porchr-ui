@@ -119,6 +119,7 @@ While a plugin file runs there is no screen yet:
 | `hangul_keys` | `false` | Read Hangul jamo as the English key at the same place on the Dubeolsik layout: in modes that don't take text, and in modes that do when the focus is outside the input box or a multi-key mapping waits for its next key |
 | `mouse` | `true` | Take mouse events (section 11) |
 | `mousescroll` | `3` | Lines one wheel notch scrolls (0–100, 0 = the wheel doesn't scroll) |
+| `tmux_pane_is_vim` | `false` | Inside tmux, porchr-ui marks its pane with `@pane-is-vim` (0 when it quits and while the screen is handed to `$EDITOR`; the smart-splits.nvim convention). A keymap plugin that uses Ctrl+h/j/k/l for window movement turns it on (porchr-nvim). The user's tmux config checks the mark to pass those keys to the pane (README "In tmux") |
 | `mouselinks` | `true` | Clicking a link cell (a link in the conversation pane, a chunk's `link`) opens it in porchr-ui (chapter 11). Separate from `[ui] hyperlinks` (OSC 8) |
 | `clipboard` | `""` | `"unnamedplus"`: `y` `d` `c` `x` also go to the system clipboard and `p` takes from it |
 | `autoindent` | `false` | New lines follow the indent above, like nvim `autoindent` and `smarttab` |

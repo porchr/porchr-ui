@@ -120,6 +120,8 @@ pub struct App {
     new_session_mode: Option<String>,
     /// Lua 플러그인 (없으면 내장 키맵)
     plugin: Option<PluginHost>,
+    /// tmux 패인 표시 `@pane-is-vim` (tmuxpane.rs): nvim식 조작이면 켜 두고, 끝날 때·화면을 넘기는 동안 끈다
+    pub pane_mark: crate::tmuxpane::PaneMark,
     /// 새 권한 요청·질문 알림 (`[ui] notify`)
     notifier: Notifier,
     /// 뒤에서 한 코어 호출의 답 ([`Background`])
@@ -202,6 +204,7 @@ impl App {
             paths,
             state,
             new_session_mode,
+            pane_mark: crate::tmuxpane::PaneMark::default(),
             plugin,
             notifier,
             bg_tx,
@@ -242,6 +245,12 @@ impl App {
             n.carry_gates(&self.state);
         }
         self.plugin = new;
+        // 다시 읽은 조작이 nvim식이 아니게 됐으면 표시를 거두고, 새로 nvim식이면 둔다
+        let want = self.plugin.as_ref().is_some_and(|p| p.tmux_pane_is_vim);
+        if want != self.pane_mark.owned().is_some() {
+            self.pane_mark.release(&crate::tmuxpane::RealTmux);
+            self.pane_mark = crate::tmuxpane::PaneMark::claim(want, crate::tmuxpane::PaneMark::env_pane(), &crate::tmuxpane::RealTmux);
+        }
         self.keymap_from = from;
         self.keymap_loaded = keymap;
         self.reloaded = true;
@@ -254,6 +263,11 @@ impl App {
         } else {
             self.state.notify(t!("app.plugins_reloaded_none"));
         }
+    }
+
+    /// 읽은 조작이 nvim식인가 (`porchr.opt.tmux_pane_is_vim`): tmux 패인 표시를 둔다 (tmuxpane.rs)
+    pub fn plugin_tmux_pane_is_vim(&self) -> bool {
+        self.plugin.as_ref().is_some_and(|p| p.tmux_pane_is_vim)
     }
 
     /// 플러그인을 다시 읽었나 (한 번만 참)
@@ -2160,7 +2174,7 @@ enum Attach {
 }
 
 /// porchr-ui 가장자리에서 tmux 패인으로 넘어간다 (vim-tmux-navigator와 같다). tmux 안이 아니면 아무것도 하지 않는다.
-/// 사용자 tmux가 이 패인에 Ctrl+h/j/k/l을 넘기려면 `is_vim`에 porchr-ui가 있어야 한다
+/// 사용자 tmux가 이 패인에 Ctrl+h/j/k/l을 넘기려면 그 바인딩이 패인 표시 `@pane-is-vim`을 봐야 한다 (tmuxpane.rs, README "tmux에서")
 fn tmux_select_pane(dir: char) {
     if std::env::var_os("TMUX").is_none() {
         return;

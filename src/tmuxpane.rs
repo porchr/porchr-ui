@@ -1,0 +1,135 @@
+//! tmux 패인 표시 `@pane-is-vim`: nvim식 조작(`porchr.opt.tmux_pane_is_vim`, porchr-nvim이 켠다)으로 tmux 안에서 돌면 이 패인에
+//! 사용자 옵션 `@pane-is-vim`을 1로 두고, 끝나거나 화면을 바깥 프로그램(`$EDITOR`, 로그인)에 넘기는 동안은 0으로 둔다.
+//! smart-splits.nvim의 tmux 백엔드가 nvim 패인에 두는 것과 같은 이름·값이라, 사용자 tmux 설정이 `if -F "#{@pane-is-vim}"`으로
+//! Ctrl+h/j/k/l을 이 패인에 넘길지 고른다. 모드 없는 normal 조작은 그 키를 창 이동에 쓰지 않으니 표시하지 않는다 (tmux가 패인을 옮긴다).
+//!
+//! - 켤 때 이미 1이면 바깥 프로그램(같은 패인의 nvim 등)이 표시한 것이라 건드리지 않는다 (끝날 때도. smart-splits와 같다)
+//! - 표시는 `tmux set-option -p -t $TMUX_PANE @pane-is-vim 1|0`, 읽기는 `show-options -pqv`. tmux 밖이거나 `TMUX_PANE`이 없으면 아무것도
+//!   하지 않는다
+
+/// tmux에 묻고 쓰기 (시험은 가짜)
+pub trait Tmux {
+    /// 패인의 `@pane-is-vim` 값 (없으면 빈 글)
+    fn show(&self, pane: &str) -> Option<String>;
+    fn set(&self, pane: &str, on: bool);
+}
+
+pub struct RealTmux;
+
+impl Tmux for RealTmux {
+    fn show(&self, pane: &str) -> Option<String> {
+        let out = std::process::Command::new("tmux")
+            .args(["show-options", "-pqv", "-t", pane, "@pane-is-vim"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+
+    fn set(&self, pane: &str, on: bool) {
+        set_now(pane, on);
+    }
+}
+
+/// 표시를 바로 쓴다 (패닉 훅에서도 부른다)
+pub fn set_now(pane: &str, on: bool) {
+    let _ = std::process::Command::new("tmux")
+        .args(["set-option", "-p", "-t", pane, "@pane-is-vim", if on { "1" } else { "0" }])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+/// 이 porchr-ui가 둔 표시
+#[derive(Debug, Default)]
+pub struct PaneMark {
+    /// 표시를 둔 패인 (두지 않았으면 None)
+    pane: Option<String>,
+    /// 지금 1로 두었나
+    on: bool,
+}
+
+impl PaneMark {
+    /// 켤 때: `want`(nvim식 조작)이고 tmux 안이면 1로 둔다. 이미 1이면 바깥 것이라 두지 않는다
+    pub fn claim(want: bool, tmux_pane: Option<String>, t: &dyn Tmux) -> Self {
+        let Some(pane) = tmux_pane.filter(|p| want && !p.is_empty()) else { return Self::default() };
+        if t.show(&pane).as_deref() == Some("1") {
+            return Self::default();
+        }
+        t.set(&pane, true);
+        Self { pane: Some(pane), on: true }
+    }
+
+    /// 이 환경의 tmux 패인 (`TMUX`와 `TMUX_PANE`이 있을 때)
+    pub fn env_pane() -> Option<String> {
+        std::env::var_os("TMUX")?;
+        std::env::var("TMUX_PANE").ok()
+    }
+
+    /// 끝날 때·화면을 넘길 때: 0으로
+    pub fn release(&mut self, t: &dyn Tmux) {
+        if let (Some(p), true) = (&self.pane, self.on) {
+            t.set(p, false);
+            self.on = false;
+        }
+    }
+
+    /// 화면을 돌려받았다: 다시 1로
+    pub fn reclaim(&mut self, t: &dyn Tmux) {
+        if let (Some(p), false) = (&self.pane, self.on) {
+            t.set(p, true);
+            self.on = true;
+        }
+    }
+
+    /// 패닉 훅이 끌 패인 (둔 것이 있으면)
+    pub fn owned(&self) -> Option<String> {
+        self.pane.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    struct Fake {
+        value: RefCell<String>,
+        log: RefCell<Vec<String>>,
+    }
+
+    impl Tmux for Fake {
+        fn show(&self, _: &str) -> Option<String> {
+            Some(self.value.borrow().clone())
+        }
+        fn set(&self, pane: &str, on: bool) {
+            *self.value.borrow_mut() = if on { "1" } else { "0" }.into();
+            self.log.borrow_mut().push(format!("{pane}={}", on as u8));
+        }
+    }
+
+    /// nvim식 조작이면 1, 화면을 넘기는 동안 0, 돌려받으면 1, 끝나면 0. normal 조작·tmux 밖은 건드리지 않는다.
+    /// 이미 1(바깥 nvim 등)이면 끝날 때도 그대로
+    #[test]
+    fn marks_the_pane_only_for_the_nvim_keymap() {
+        let t = Fake::default();
+        let mut m = PaneMark::claim(true, Some("%3".into()), &t);
+        assert_eq!(*t.value.borrow(), "1");
+        m.release(&t);
+        m.reclaim(&t);
+        m.release(&t);
+        m.release(&t);
+        assert_eq!(*t.log.borrow(), ["%3=1", "%3=0", "%3=1", "%3=0"]);
+        let t = Fake::default();
+        PaneMark::claim(false, Some("%3".into()), &t).release(&t);
+        PaneMark::claim(true, None, &t).release(&t);
+        assert!(t.log.borrow().is_empty(), "normal 조작·tmux 밖");
+        let t = Fake { value: RefCell::new("1".into()), ..Default::default() };
+        let mut m = PaneMark::claim(true, Some("%3".into()), &t);
+        m.release(&t);
+        assert!(t.log.borrow().is_empty() && m.owned().is_none(), "바깥이 둔 표시는 건드리지 않는다");
+    }
+}
