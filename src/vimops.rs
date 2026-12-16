@@ -213,9 +213,11 @@ impl UiState {
         }
     }
 
-    /// `f F t T` 뒤에 받은 글자: 기억하고 그 이동을 돌려준다
+    /// `f F t T` 뒤에 받은 글자: 기억하고 그 이동을 돌려준다. 대소문자는 찾기 옵션대로 (ignorecase, smartcase면 대문자를 치면 가린다)
     pub fn find_motion(&mut self, ch: char, forward: bool, till: bool) -> Motion {
-        let f = Find { ch, forward, till, skip: false };
+        let o = self.search_opts;
+        let fold = o.ignorecase && !(o.smartcase && ch.is_uppercase());
+        let f = Find { ch, forward, till, skip: false, fold };
         self.vim.last_find = Some(f);
         Motion::Find(f)
     }
@@ -265,7 +267,13 @@ impl UiState {
         self.vim.replaying = true;
         self.enter_insert = false;
         let effect = match ch.kind {
-            ChangeKind::Op(op, target) => self.operate(op, target, count),
+            ChangeKind::Op(op, target) => {
+                // 글자 찾기로 한 연산자를 되풀이하면 그 찾기를 다시 칠한다 (flash는 `.`에도 칠을 보인다)
+                if let OpTarget::Motion(Motion::Find(f)) = target {
+                    self.flash_char_found(f);
+                }
+                self.operate(op, target, count)
+            }
             ChangeKind::Cmd(c) => self.edit_cmd(c, count),
             ChangeKind::Replace(c) => {
                 self.replace_char(c, count);

@@ -29,6 +29,7 @@ mod describe;
 mod discover;
 mod edit;
 mod editor;
+mod flash;
 mod flow_state;
 mod fs_api;
 mod adopt_api;

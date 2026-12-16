@@ -867,9 +867,9 @@ mod tests {
         b.motion(Motion::ScreenLineStart, None);
         assert_eq!(&b.text()[b.cursor()..b.cursor() + 5], "world");
         b.motion(Motion::FirstLine, None);
-        b.motion(Motion::Find(edit::Find { ch: 'w', forward: true, till: false, skip: false }), Some(2));
+        b.motion(Motion::Find(edit::Find { ch: 'w', forward: true, till: false, skip: false, fold: false }), Some(2));
         assert_eq!(&b.text()[b.cursor()..b.cursor() + 5], "world", "2fw: 둘째 w (감긴 줄을 이은 글에서 찾는다)");
-        let r = b.yank_motion(Motion::Find(edit::Find { ch: 'l', forward: false, till: true, skip: false }), None).unwrap();
+        let r = b.yank_motion(Motion::Find(edit::Find { ch: 'l', forward: false, till: true, skip: false, fold: false }), None).unwrap();
         assert_eq!(r.text, "o wide ", "yTl: 앞의 l(hello) 바로 뒤까지");
     }
 

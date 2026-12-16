@@ -643,7 +643,8 @@ impl crate::layout::Query for BuiltinWins<'_> {
                 // 입력창 줄 수: 틀(테두리·여백, 엔진 창 설정) 안의 글 줄
                 let cfg = self.s.panels.borrow().engine_frame(W::INPUT).cfg;
                 let iw = (cross.saturating_sub(cfg.frame_h()) as usize).max(2);
-                let (lines, cur) = self.s.input.layout_flash(iw, &self.found, self.s.input_flash());
+                let paint = self.s.flash_paint(W::INPUT);
+                let (lines, cur) = self.s.input.layout_paint(iw, &self.found, self.s.input_flash(), paint.as_ref());
                 let n = lines.len().max(1) + cfg.frame_v() as usize;
                 self.input = Some((lines, cur));
                 n
@@ -2476,6 +2477,8 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState, lead: bool) {
         _ => vec![],
     };
     let cur_found = if focused && cursor { found.iter().find(|(a, _)| *a == s.body.cursor()).copied() } else { None };
+    // flash.nvim식 찾기 (flash.rs): 이 창에서 찾는 중이면
+    let flash_paint = if focused { s.flash_paint(WinName::TRANSCRIPT) } else { None };
     // 링크 칸: (화면 줄, 블록, 줄의 링크들). 줄을 그린 뒤 그 칸을 남긴다 (OSC 8을 꺼도: 클릭으로 연다)
     let mut row_links: Vec<(u16, usize, Vec<crate::wrap::RowLink>)> = vec![];
     let visible: Vec<Line> = rows
@@ -2515,6 +2518,9 @@ fn draw_transcript(f: &mut Frame, area: Rect, s: &mut UiState, lead: bool) {
                 if let Some(cols) = range.and_then(|(a, b)| s.body.cols(ri, a, b)) {
                     line = paint(line, cols, style);
                 }
+            }
+            if let Some(p) = &flash_paint {
+                line = paint_flash(s, line, ri, p);
             }
             line
         })
@@ -2774,6 +2780,7 @@ fn draw_canvas(f: &mut Frame, area: Rect, s: &mut UiState, name: WinName) {
         _ => vec![],
     };
     let cur_found = if focused && cursor { found.iter().find(|(a, _)| *a == s.body.cursor()).copied() } else { None };
+    let flash_paint = if focused { s.flash_paint(name) } else { None };
     let mut row_links: Vec<(u16, Vec<crate::wrap::RowLink>)> = vec![];
     let visible: Vec<Line> = rows
         .iter()
@@ -2799,6 +2806,9 @@ fn draw_canvas(f: &mut Frame, area: Rect, s: &mut UiState, name: WinName) {
                 if let Some(cols) = range.and_then(|(a, b)| s.body.cols(ri, a, b)) {
                     line = paint(line, cols, style);
                 }
+            }
+            if let Some(p) = &flash_paint {
+                line = paint_flash(s, line, ri, p);
             }
             line
         })
@@ -3133,6 +3143,10 @@ fn draw_input(f: &mut Frame, area: Rect, s: &UiState, lines: &[crate::input::Mar
                             Mark::Yank => hl_named("Yank", wh),
                             Mark::CurSearch if focused => hl_named("CurSearch", wh),
                             Mark::Search | Mark::CurSearch => hl_named("Search", wh),
+                            Mark::FlashBackdrop => hl_named("FlashBackdrop", wh),
+                            Mark::FlashMatch => hl_named("FlashMatch", wh),
+                            Mark::FlashCurrent => hl_named("FlashCurrent", wh),
+                            Mark::FlashLabel => hl_named("FlashLabel", wh),
                             Mark::None => Style::new(),
                         };
                         Span::styled(t.clone(), style)
@@ -4661,6 +4675,60 @@ pub fn item_source(item: &Item, cwd: &str) -> Option<String> {
 }
 
 /// 줄의 화면 열 `[from, to)`에 스타일을 더한다 (고르기, 복사 칠하기). 줄보다 넓으면 빈칸으로 채운다
+/// 본문 화면 줄 ri에 flash.nvim식 찾기의 칠과 이름표 (대화 창·canvas window, flash.rs). 흐리게 → 맞는 곳 → 다음 맞는 곳 → 이름표 차례로
+/// 덮어 칠하고, 이름표는 그 글자 칸에 덮어 쓴다 (줄 끝이면 줄 끝 뒤 칸)
+fn paint_flash(s: &UiState, line: Line<'static>, ri: usize, p: &crate::flash::Painted) -> Line<'static> {
+    use crate::flash::Paint;
+    let style = |k: Paint| {
+        hl(match k {
+            Paint::Backdrop => Hl::FlashBackdrop,
+            Paint::Match => Hl::FlashMatch,
+            Paint::Current => Hl::FlashCurrent,
+            Paint::Label => Hl::FlashLabel,
+        })
+    };
+    let mut line = line;
+    let mut marks = p.marks.clone();
+    marks.sort_by_key(|m| m.2);
+    for (a, b, k) in marks {
+        if let Some(cols) = s.body.cols(ri, a, b) {
+            line = paint(line, cols, style(k));
+        }
+    }
+    let t = s.body.text();
+    for &(at, c) in &p.labels {
+        if let Some((from, _)) = s.body.cols(ri, at, crate::edit::next(t, at).max(at + 1)) {
+            line = overlay(line, from, c, style(Paint::Label));
+        }
+    }
+    line
+}
+
+/// 줄의 화면 열 col 칸에 글자 하나를 덮어 쓴다 (넓은 글자 위면 남는 칸은 빈칸, 줄이 짧으면 빈칸을 채워서)
+fn overlay(line: Line<'static>, col: usize, c: char, style: Style) -> Line<'static> {
+    let line_style = line.style;
+    let mut out: Vec<Span<'static>> = vec![];
+    let mut at = 0;
+    let mut done = false;
+    for sp in line.spans {
+        for ch in sp.content.chars() {
+            let w = crate::wrap::char_width(ch);
+            if !done && at <= col && col < at + w.max(1) {
+                out.push(Span::styled(format!("{c}{}", " ".repeat(w.saturating_sub(1))), sp.style.patch(style)));
+                done = true;
+            } else {
+                out.push(Span::styled(ch.to_string(), sp.style));
+            }
+            at += w;
+        }
+    }
+    if !done {
+        out.push(Span::raw(" ".repeat(col.saturating_sub(at))));
+        out.push(Span::styled(c.to_string(), style));
+    }
+    Line::from(out).style(line_style)
+}
+
 fn paint(line: Line<'static>, (from, to): (usize, usize), style: Style) -> Line<'static> {
     // 줄의 스타일(사용자 글 바탕, 턴 끝 줄 색)은 그대로 둔다 (칠한 칸만 바꾼다)
     let line_style = line.style;

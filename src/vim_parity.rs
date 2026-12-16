@@ -171,6 +171,12 @@ fn run(keys: &str, raw: &str) -> Outcome {
 
 /// `top`이 있으면 화면 갈래: 입력창 높이 ROWS, 맨 위 줄(1부터)에서 시작하고 키마다 그린다. (결과, 끝난 맨 위 줄)
 fn run_in(keys: &str, raw: &str, top: Option<usize>) -> (Outcome, usize) {
+    let (o, t, _) = run_with(keys, raw, top);
+    (o, t)
+}
+
+/// [`run_in`]과 같고 끝난 화면 상태도 (flash 칠한 모양을 본다)
+fn run_with(keys: &str, raw: &str, top: Option<usize>) -> (Outcome, usize, UiState) {
     let (mut h, mut st) = host();
     let (text, cur) = match raw.strip_prefix('*') {
         Some(n) => {
@@ -213,7 +219,50 @@ fn run_in(keys: &str, raw: &str, top: Option<usize>) -> (Outcome, usize) {
         Some("V-BLOCK") => "\u{16}",
         other => panic!("모르는 모드 {other:?}"),
     };
-    (Outcome { text: mark(&t, line, col), mode: mode.into(), reg: st.register.text.clone(), linewise: st.register.linewise, block: st.register.block }, st.input_view().top + 1)
+    let top = st.input_view().top + 1;
+    (Outcome { text: mark(&t, line, col), mode: mode.into(), reg: st.register.text.clone(), linewise: st.register.linewise, block: st.register.block }, top, st)
+}
+
+/// flash 칠한 모양을 flash.lua와 같은 글로: 보이는 글 줄마다 글자 하나에 `.` `b` `m` `c` `l` (줄 사이 `/`, 칠한 것이 없으면 빈 글),
+/// 이름표는 "줄:글자 열=이름표" (차례대로, 빈칸으로 잇는다)
+fn flash_shape(st: &UiState) -> (String, String) {
+    use crate::flash::Paint;
+    let Some(p) = st.flash_paint(WinName::INPUT) else { return (String::new(), String::new()) };
+    let t = st.input.text();
+    let v = st.input_view();
+    let starts: Vec<usize> = std::iter::once(0).chain(t.match_indices('\n').map(|(i, _)| i + 1)).collect();
+    let mut rows = vec![];
+    let mut any = false;
+    for ls in starts.iter().skip(v.top).take(ROWS) {
+        let le = crate::edit::line_end(t, *ls);
+        let row: String = t[*ls..le]
+            .char_indices()
+            .map(|(i, _)| match p.at(ls + i) {
+                None => '.',
+                Some(k) => {
+                    any = true;
+                    match k {
+                        Paint::Backdrop => 'b',
+                        Paint::Match => 'm',
+                        Paint::Current => 'c',
+                        Paint::Label => 'l',
+                    }
+                }
+            })
+            .collect();
+        rows.push(row);
+    }
+    let mut labels: Vec<String> = p
+        .labels
+        .iter()
+        .map(|(at, c)| {
+            let line = t[..*at].matches('\n').count() + 1;
+            let ls = crate::edit::line_start(t, *at);
+            format!("{line}:{}={c}", t[ls..*at].chars().count())
+        })
+        .collect();
+    labels.sort();
+    (if any { rows.join("/") } else { String::new() }, labels.join(" "))
 }
 
 #[test]
@@ -281,4 +330,44 @@ fn matches_nvim_screen() {
         }
     }
     assert!(fails.is_empty(), "nvim과 다른 것 {}/{}:\n{}", fails.len(), cases.len(), fails.join("\n"));
+}
+
+/// flash 갈래 (flash.txt): flash.nvim을 얹은 nvim(LazyVim 기본 설정)과 글자 찾기·`s` 뛰기를 맞댄다. 창 높이 10, scrolloff 4.
+/// 글·커서·모드·레지스터·맨 위 줄에 더해 flash가 칠한 모양과 이름표도 맞댄다
+#[test]
+fn matches_flash() {
+    let cases = std::fs::read_to_string(dir().join("flash.txt")).expect("flash.txt");
+    let expect = std::fs::read_to_string(dir().join("flash.jsonl")).expect("flash.jsonl (tests/vim_expect.sh)");
+    let cases: Vec<Vec<&str>> = cases.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).map(|l| l.splitn(3, '\t').collect()).collect();
+    let expect: Vec<serde_json::Value> = expect.lines().skip(1).map(|l| serde_json::from_str(l).expect("jsonl")).collect();
+    assert_eq!(cases.len(), expect.len(), "flash.txt와 flash.jsonl의 수가 다르다: tests/vim_expect.sh로 다시 만든다");
+    let mut fails = vec![];
+    for (c, e) in cases.iter().zip(&expect) {
+        let (keys, top, raw) = (c[0], c[1].parse::<usize>().expect("맨 위 줄"), c[2]);
+        assert_eq!((e["keys"].as_str(), e["text"].as_str()), (Some(keys), Some(raw)), "flash.jsonl이 낡았다: tests/vim_expect.sh");
+        let out = e["out"].as_str().unwrap();
+        let total = out.lines().count().max(1);
+        let (linewise, block) = regtype(e);
+        let want = Outcome {
+            text: mark(out, e["line"].as_u64().unwrap() as usize, e["col"].as_u64().unwrap() as usize),
+            mode: e["mode"].as_str().unwrap().to_string(),
+            reg: e["reg"].as_str().unwrap().to_string(),
+            linewise,
+            block,
+        };
+        let want_top = (e["top"].as_u64().unwrap() as usize).min(total.saturating_sub(ROWS) + 1);
+        let want_paint = (e["paint"].as_str().unwrap_or_default().to_string(), e["labels"].as_str().unwrap_or_default().to_string());
+        match std::panic::catch_unwind(|| {
+            let (o, t, st) = run_with(keys, raw, Some(top));
+            (o, t, flash_shape(&st))
+        }) {
+            Ok((got, t, paint)) if got == want && t == want_top && paint == want_paint => {}
+            Ok((got, t, paint)) => fails.push(format!(
+                "{keys:<12} {raw:<22}\n    nvim   {} {} {:?} 맨 위 {want_top} 칠 {} 이름표 {}\n    porchr {} {} {:?} 맨 위 {t} 칠 {} 이름표 {}",
+                want.text, want.mode, want.reg, want_paint.0, want_paint.1, got.text, got.mode, got.reg, paint.0, paint.1
+            )),
+            Err(_) => fails.push(format!("{keys:<12} {raw:<22} 패닉")),
+        }
+    }
+    assert!(fails.is_empty(), "nvim(flash)과 다른 것 {}/{}:\n{}", fails.len(), cases.len(), fails.join("\n"));
 }

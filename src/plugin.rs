@@ -396,6 +396,8 @@ pub struct PluginHost {
     op: Option<PendingOp>,
     /// 글자 하나를 기다리는 중 (`m` 다음)
     char_wait: Option<CharWait>,
+    /// `s`(flash.jump)를 연산자 뒤에서 시작했다: 뛰면 그 자리까지 이 연산자를 한다
+    flash_op: Option<PendingOp>,
     /// 찾기 옵션 (`porchr.opt.ignorecase` 등)
     search_opts: crate::search::Opts,
     completion_opts: crate::complete::Opts,
@@ -852,6 +854,7 @@ impl PluginHost {
             call_count: None,
             op: None,
             char_wait: None,
+            flash_op: None,
             search_opts,
             completion_opts,
             pushed_commands: RefCell::new(None),
@@ -1438,8 +1441,15 @@ impl PluginHost {
             self.ask_gate.borrow_mut().key_begin(key.code == KeyCode::Enter && plain);
         }
         self.win_consumed = false;
+        if !was {
+            st.flash_touched = false;
+        }
         let mut effects = self.on_key_inner(key, st);
         effects.extend(self.run_component_calls(st));
+        // flash 글자 찾기 칠하기: 찾기 밖의 키가 커서·글·모드를 바꿨거나 Esc면 끈다 (flash.rs)
+        if !was {
+            st.flash_settle(key.code == KeyCode::Esc && key.modifiers.is_empty());
+        }
         if answering {
             let letter = matches!(key.code, KeyCode::Char(_)) && plain && !self.win_consumed;
             self.ask_gate.borrow_mut().key_end(letter);
@@ -1549,6 +1559,10 @@ impl PluginHost {
             self.pending_since = None;
             st.which_key = None;
             return self.char_arrived(w, &tok, &raw, key, st);
+        }
+        // `s`(flash.jump): 친 키는 모두 찾는 글·이름표로 (flash.rs)
+        if st.flash_jumping() {
+            return self.flash_jump_key(&tok, &raw, key, st);
         }
         // 자동완성 메뉴가 열려 있으면 `win = "completion"` 키를 먼저 찾는다. 그 동작이 지금 할 일이 없으면
         // (고른 줄 없이 Enter 등) 키를 원래대로 처리한다 (blink.cmp `fallback`)
@@ -1964,6 +1978,25 @@ impl PluginHost {
         };
         // 연산자 뒤: 이동·텍스트 객체·같은 연산자(dd)만 받는다. 다른 것은 연산자를 그만둔다
         if let Some(p) = self.op.take() {
+            // 연산자 뒤의 `s`: 이름표로 뛴 자리까지 (flash.rs)
+            if let Run::Action(Action::FlashJump) = run {
+                if st.flash_jump_begin() {
+                    self.flash_op = Some(p);
+                }
+                return vec![];
+            }
+            // 연산자 뒤 `f` `t`: flash 칠이 남은 같은 찾기면 글자를 묻지 않고 다음·앞까지 (`fb` 뒤 `df`)
+            if let Run::Action(a) = run {
+                if let Some(f) = a.find_kind().and_then(|(fwd, till)| st.flash_char_again(fwd, till)) {
+                    return self.op_find(p, f, count, st);
+                }
+                if let Some((fwd, till)) = a.find_kind() {
+                    st.flash_char_begin(fwd, till);
+                }
+            }
+            if let Run::Action(Action::Motion(Motion::RepeatFind | Motion::RepeatFindBack)) = run {
+                st.flash_char_repeat();
+            }
             // 연산자 뒤의 `f` `t`·마크로 가기: 글자를 기다린다 (`dfx`, `d'a`)
             if let Run::Action(a) = run {
                 if a.find_kind().is_some() || matches!(a, Action::MarkJump | Action::MarkJumpLine) {
@@ -2071,11 +2104,28 @@ impl PluginHost {
         // 입력창에서도 글자를 먹는다 (vim처럼 `ma`의 a가 INSERT로 가지 않게)
         if a.takes_char() {
             if st.focus == WinName::INPUT || st.focus == st.body_win {
+                // flash: 칠이 남은 같은 찾기면 글자를 묻지 않고 다음·앞으로, 아니면 기다리는 동안 흐리게 (flash.rs)
+                if let Some((fwd, till)) = a.find_kind() {
+                    if let Some(f) = st.flash_char_again(fwd, till) {
+                        return self.act(Action::Motion(Motion::Find(f)), st, count);
+                    }
+                    st.flash_char_begin(fwd, till);
+                }
                 let keys = if keys.is_empty() { a.name().to_string() } else { keys };
                 self.char_wait = Some(CharWait { action: a, keys, count, op: None });
                 self.pending_since = Some(Instant::now());
             }
             return vec![];
+        }
+        // `s`: 이름표 뛰기를 시작한다 (입력창·대화 창·canvas window. 숫자는 쓰지 않는다)
+        if a == Action::FlashJump {
+            if st.focus == WinName::INPUT || st.focus == st.body_win {
+                st.flash_jump_begin();
+            }
+            return vec![];
+        }
+        if matches!(a, Action::Motion(Motion::RepeatFind | Motion::RepeatFindBack)) {
+            st.flash_char_repeat();
         }
         // 연산자를 쓸 수 있는 곳: 입력창, 대화 창의 복사(y. 본문은 읽기 전용)
         let op_here = |op: Operator| st.focus == WinName::INPUT || (st.focus == st.body_win && op == Operator::Yank);
@@ -2118,6 +2168,59 @@ impl PluginHost {
         }
     }
 
+    /// 연산자 + 글자 찾기 (`dfx`, flash 칠이 남았을 때의 `df`). `y`면 칠을 바로 끈다 (flash `autohide`)
+    fn op_find(&mut self, p: PendingOp, f: crate::edit::Find, count: Option<usize>, st: &mut UiState) -> Vec<Effect> {
+        let m = Motion::Find(f);
+        // 연산자 뒤 Ctrl+v도 (`d<C-v>fd`)
+        let target = if p.block { OpTarget::Block(m) } else { OpTarget::Motion(m) };
+        let effects: Vec<Effect> = st.operate(p.op, target, mul(p.count, count)).into_iter().collect();
+        if p.op == Operator::Yank {
+            st.flash_hide();
+        }
+        self.after_edit(st, false);
+        effects
+    }
+
+    /// `s`(flash.jump)가 받은 키: 글자는 찾는 글·이름표, Enter는 다음 맞는 곳, BS는 한 글자 지우기, 그 밖은 그만두기.
+    /// 뛰면 연산자 뒤면 그 자리 글자까지 연산자를(flash: 연산자 뒤는 그 글자도), 아니면 커서를 그리로 (뛰기 목록에)
+    fn flash_jump_key(&mut self, tok: &str, raw: &str, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
+        use crate::flash::{JumpKey, Step};
+        let one = |s: &str| {
+            let mut it = s.chars();
+            match (it.next(), it.next()) {
+                (Some(c), None) => Some(c),
+                _ => None,
+            }
+        };
+        let plain = !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let k = match key.code {
+            KeyCode::Enter if plain => JumpKey::Enter,
+            KeyCode::Backspace if plain => JumpKey::Backspace,
+            KeyCode::Char(' ') if plain => JumpKey::Char(' ', None),
+            KeyCode::Char(_) if plain => match one(raw) {
+                Some(c) => JumpKey::Char(c, one(tok).filter(|t| *t != c)),
+                None => JumpKey::Esc,
+            },
+            _ => JumpKey::Esc,
+        };
+        match st.flash_jump_key(k) {
+            Step::More => vec![],
+            Step::Exit => {
+                self.flash_op = None;
+                vec![]
+            }
+            Step::Jump(pos) => {
+                if let Some(p) = self.flash_op.take() {
+                    let effects: Vec<Effect> = st.operate(p.op, OpTarget::Forced(Motion::Pos(pos), false), p.count).into_iter().collect();
+                    self.after_edit(st, false);
+                    return effects;
+                }
+                st.flash_goto(pos);
+                vec![]
+            }
+        }
+    }
+
     /// 기다리던 글자가 왔다. `tok`은 한글 자판을 영문 자리로 바꾼 키(마크), `raw`는 받은 그대로(찾기·바꾸기·넣기)
     fn char_arrived(&mut self, w: CharWait, tok: &str, raw: &str, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
         let one = |s: &str| {
@@ -2145,12 +2248,11 @@ impl PluginHost {
         }
         if let Some((forward, till)) = w.action.find_kind() {
             let m = st.find_motion(c, forward, till);
-            if let Some(p) = w.op {
-                // 연산자 뒤 Ctrl+v도 (`d<C-v>fd`)
-                let target = if p.block { OpTarget::Block(m) } else { OpTarget::Motion(m) };
-                let effects: Vec<Effect> = st.operate(p.op, target, mul(p.count, w.count)).into_iter().collect();
-                self.after_edit(st, false);
-                return effects;
+            if let Motion::Find(f) = m {
+                st.flash_char_found(f);
+            }
+            if let (Some(p), Motion::Find(f)) = (w.op, m) {
+                return self.op_find(p, f, w.count, st);
             }
             return self.act(Action::Motion(m), st, w.count);
         }

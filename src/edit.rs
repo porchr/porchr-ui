@@ -12,15 +12,24 @@
 use crate::wrap::cluster_width;
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
-/// 글자 찾기 (`f F t T`, `;` `,`로 되풀이)
+/// 글자 찾기 (`f F t T`, `;` `,`로 되풀이). flash.nvim(LazyVim)처럼 줄을 넘어 글 끝·처음까지 찾는다 (돌지 않는다)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Find {
     pub ch: char,
     pub forward: bool,
     /// `t` `T`: 그 글자 바로 앞(뒤)까지
     pub till: bool,
-    /// `;` `,`로 되풀이한 `t` `T`: 바로 옆 글자면 건너뛴다 (nvim `cpo`에 `;`가 없을 때)
+    /// 되풀이한 `t` `T`(`;` `,`, 다시 누른 `t`): 커서가 이미 그 글자 바로 옆이면 그것은 건너뛴다 (nvim `cpo`에 `;`가 없을 때와 같다)
     pub skip: bool,
+    /// 대소문자를 가리지 않는다 (ignorecase. smartcase면 대문자를 친 때는 가린다: 찾기를 만들 때 정한다)
+    pub fold: bool,
+}
+
+impl Find {
+    /// 글자 c가 찾는 글자인가
+    pub fn hits(&self, c: char) -> bool {
+        c == self.ch || (self.fold && crate::search::fold(c) == crate::search::fold(self.ch))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1296,35 +1305,59 @@ fn word_end_prev(t: &str, p: usize, big: bool) -> Option<usize> {
 
 // ---- 글자 찾기·괄호·문장 ----
 
-/// `f F t T`: 같은 줄에서 count째 글자
-fn find_char(t: &str, p: usize, f: Find, count: usize) -> Option<usize> {
-    let (ls, le) = (line_start(t, p), line_end(t, p));
+/// `f F t T`: count째 글자 (flash.nvim char 모드: 줄을 넘어 찾는다, 끝에서 돌지 않는다. 하나라도 모자라면 None).
+/// `t`는 찾은 글자 바로 앞, `T`는 바로 뒤에 선다: 그 자리가 줄바꿈이면 (찾은 글자가 줄 처음·끝) 설 곳이 아니라 건너뛴다 (flash의 `.\ze글자`).
+/// 처음 친 `t` `T`는 커서 자리도 설 곳으로 친다 (바로 옆이 그 글자면 움직이지 않는다), 되풀이(`skip`)면 그 다음 것
+pub fn find_char(t: &str, p: usize, f: Find, count: usize) -> Option<usize> {
     let mut q = p;
     for i in 0..count {
-        // 되풀이한 t T는 바로 옆 글자를 건너뛴다 (처음 한 번만)
-        let skip = f.till && f.skip && i == 0;
-        if f.forward {
-            let mut s = next(t, q);
-            if skip && char_at(t, s) == Some(f.ch) {
-                s = next(t, s);
+        // 처음 한 번만 커서 자리를 설 곳으로 친다 (`t` `T`를 처음 칠 때. f F는 늘 커서 다음부터)
+        let here = f.till && !f.skip && i == 0;
+        q = if f.forward { find_next(t, q, f, here)? } else { find_prev(t, q, f, here)? };
+    }
+    Some(q)
+}
+
+/// q 다음(here면 q도)의 설 곳
+fn find_next(t: &str, q: usize, f: Find, here: bool) -> Option<usize> {
+    // f: 글자 자리, t: 그 앞 글자 자리
+    let mut s = next(t, q);
+    loop {
+        let off = t.get(s..)?.char_indices().find(|(_, c)| f.hits(*c)).map(|(i, _)| s + i)?;
+        if !f.till {
+            return Some(off);
+        }
+        if off > 0 {
+            let land = prev(t, off);
+            if char_at(t, land) != Some('\n') && (land > q || (here && land == q)) {
+                return Some(land);
             }
-            let off = t[s.min(le)..le].find(f.ch)?;
-            q = s + off;
-        } else {
-            let mut s = q;
-            if skip && s > ls && char_at(t, prev(t, s)) == Some(f.ch) {
-                s = prev(t, s);
-            }
-            q = t[ls..s].rfind(f.ch).map(|i| ls + i)?;
+        }
+        s = next(t, off);
+        if s <= off {
+            return None;
         }
     }
-    Some(if !f.till {
-        q
-    } else if f.forward {
-        prev(t, q)
-    } else {
-        next(t, q)
-    })
+}
+
+/// q 앞(here면 q도)의 설 곳
+fn find_prev(t: &str, q: usize, f: Find, here: bool) -> Option<usize> {
+    // F: 글자 자리, T: 그 뒤 글자 자리. T는 q 바로 앞 글자도 본다 (그 뒤가 q)
+    let mut e = if f.till { q } else { q };
+    loop {
+        let off = t[..e].char_indices().rev().find(|(_, c)| f.hits(*c)).map(|(i, _)| i)?;
+        if !f.till {
+            return Some(off);
+        }
+        let land = next(t, off);
+        if land < t.len() && char_at(t, land) != Some('\n') && (land < q || (here && land == q)) {
+            return Some(land);
+        }
+        e = off;
+        if e == 0 {
+            return None;
+        }
+    }
 }
 
 fn pair_of(c: char) -> Option<(char, char, bool)> {

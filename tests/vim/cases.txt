@@ -79,7 +79,8 @@ cfbX<Esc>	|abcabc
 yfb	|aab
 fbd;	|abcabc
 vfbd	|abcabc
-fb	|a\nb
+
+# (f F t T ; ,가 줄을 넘는 것·칠하기는 flash.txt: flash.nvim을 얹은 nvim과 맞댄다)
 
 # 이동 ge gE % N% ( ) + - _ g_ | go
 ge	foo b|ar
@@ -235,7 +236,7 @@ g~iw	|한글ab
 <j	    |a\n  b
 >>	\t|a
 
-# 편집 r J gJ ~ s S Y gp gP gI Ctrl-A Ctrl-X
+# 편집 r J gJ ~ Y gp gP gI Ctrl-A Ctrl-X (s S는 LazyVim처럼 묶지 않아 같은 일의 cl cc, visual은 c R로)
 r-	|abc
 3r-	|abcd
 5r-	|abc
@@ -275,12 +276,12 @@ gJ	|a\n> b
 ~	a|b
 ~	|가나
 ~	|
-s	a|bc
-sX<Esc>	a|bc
-3sX<Esc>	|abcd
-SX<Esc>	  a|bc
-SX<Esc>	|a\nb
-2SX<Esc>	|a\nb\nc
+cl	a|bc
+clX<Esc>	a|bc
+3clX<Esc>	|abcd
+ccX<Esc>	  a|bc
+ccX<Esc>	|a\nb
+2ccX<Esc>	|a\nb\nc
 Y	a|bc
 2Y	a|b\ncd
 yiwgp	|ab
@@ -406,7 +407,7 @@ vC<Esc>	a|b\ncd
 vCx<Esc>	a|b\ncd
 vjX	a|b\ncd\nef
 vR<Esc>	a|b
-vSx<Esc>	a|b
+vRx<Esc>	a|b
 v>	|a
 vj>	|a\nb
 V<	 |a
@@ -528,10 +529,10 @@ r-l.	|abc
 5<C-a>.	|1
 <C-a>3.	|1
 cct<Esc>j.	|a\nb
-SX<Esc>j.	|a\nb
+ccX<Esc>j.	|a\nb
 CX<Esc>j.	a|b\nab
 Dj.	a|b\nab
-sY<Esc>j.	a|b\nab
+clY<Esc>j.	a|b\nab
 Xj.	ab|\nab
 dd.	|a\nb\nc
 2dd.	|a\nb\nc\nd\ne
@@ -566,7 +567,7 @@ v%d	|(a\nb) c
 vitd	<a>x|y</a>
 viwc가<Esc>	foo |bar
 Vjc가<Esc>	  |a\n  b
-vjS가<Esc>	  |a\n  b
+vjR가<Esc>	  |a\n  b
 cw가<Esc>	|한글, 단어
 dw	|한글, 단어
 de	|한글, 단어
@@ -1117,9 +1118,9 @@ j$k	|a\n\tb
 <C-v>jX	ab|cd\nefgh\nijkl
 <C-v>jY	ab|cd\nefgh\nijkl
 <C-v>jC	ab|cd\nefgh\nijkl
-<C-v>jS	ab|cd\nefgh\nijkl
 <C-v>jR	ab|cd\nefgh\nijkl
-<C-v>js	ab|cd\nefgh\nijkl
+<C-v>jR	ab|cd\nefgh\nijkl
+<C-v>jc	ab|cd\nefgh\nijkl
 <C-v>j$y	ab|cd\ne
 <C-v>j$d	ab|cd\ne
 <C-v>IX<Esc>	a|bc
@@ -1293,8 +1294,8 @@ vly<C-v>jp	ab|cd\nefgh
 <C-v>jj2AXY<Esc>	ab|cd\nefgh\nijkl
 <C-v>jjcXY<Esc>	ab|cd\n\nijkl
 <C-v>jjCXY<Esc>	ab|cd\nef\nijkl
-<C-v>jjsXY<Esc>	ab|cd\nefgh\nijkl
-<C-v>jjSXY<Esc>	ab|cd\nefgh\nijkl
+<C-v>jjcXY<Esc>	ab|cd\nefgh\nijkl
+<C-v>jjRXY<Esc>	ab|cd\nefgh\nijkl
 <C-v>jjDP	ab|cd\nefgh\nijkl
 <C-v>jj$y$p	ab|cd\nef\nijkl
 <C-v>jj$yjjp	ab|cd\nef\nijkl
@@ -1521,7 +1522,7 @@ x~uj	|abc\nxyz
 xu~g-.	|abc
 # 여러 바이트 글자: 바꾸기를 시작한 커서(앞 글의 바이트 열)가 다시 한 글에서 글자 가운데면 그 글자의 처음으로 (nvim check_cursor)
 cc한글<Esc>u<C-r>	ab|cd
-S한글<Esc>u<C-r>	ab|cd
+cc한글<Esc>u<C-r>	ab|cd
 Vc한<Esc>u<C-r>	ab|cd
 ciw한글<Esc>u<C-r>	ab|cd
 ciw한글<Esc>ug+	ab|cd
@@ -1567,7 +1568,7 @@ ccxyz<Esc>u	ab|cd
 ccxyz<Esc>u<C-r>	ab|cd
 ccxyz<Esc>u	  ab|cd
 ccxyz<Esc>u<C-r>	  ab|cd
-Sxyz<Esc>u	  ab|cd
+ccxyz<Esc>u	  ab|cd
 ccxyz<Esc>u	   |
 2ccxyz<Esc>u	  ab|cd\n  ef
 2ccxyz<Esc>u	  ab|cd\nefghijk
@@ -1576,10 +1577,10 @@ Vcxyz<Esc>u	  ab|cd
 Vcxyz<Esc>u<C-r>	  ab|cd
 Vjcxyz<Esc>u	  ab|cd\n  ef
 Vjcxyz<Esc>u	ab\n  c|d
-vSxyz<Esc>u	  ab|cd
-VSxyz<Esc>u	  ab|cd
+vRxyz<Esc>u	  ab|cd
+VRxyz<Esc>u	  ab|cd
 vCxyz<Esc>u	  ab|cd
-vjSxyz<Esc>u	  ab|cd\n  ef
+vjRxyz<Esc>u	  ab|cd\n  ef
 ccxyz<Esc>g-g+	  ab|cd
 cjxyz<Esc>u	  ab|cd\nef
 ckxyz<Esc>u	ab\n  ef|gh
@@ -1613,7 +1614,7 @@ jdkp	abcdef\nab|cd\ngh
 # 위로 고른 줄 단위 visual은 커서 자리에서 시작한다 (고르기를 시작한 줄의 처음과 커서 중 앞의 것), 위로 가는 줄 이동은 이동이 간 자리
 jVkdu	ab\ncd|ef\ngh
 jVkcxy<Esc>u	ab\ncd|ef\ngh
-jVkSxy<Esc>u	ab\ncd|ef\ngh
+jVkRxy<Esc>u	ab\ncd|ef\ngh
 jvkDu	ab\ncd|ef\ngh
 jvkXu	ab\ncd|ef\ngh
 jvkCxy<Esc>u	ab\ncd|ef\ngh

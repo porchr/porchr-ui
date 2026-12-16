@@ -385,6 +385,10 @@ pub struct UiState {
     pub input_total: usize,
     /// 찾기 (search.rs·jump.rs): 옵션 (`porchr.opt.ignorecase` 등)
     pub search_opts: crate::search::Opts,
+    /// flash.nvim식 글자 찾기 칠하기·`s` 이름표 뛰기 (flash.rs)
+    pub flash: Option<crate::flash::Flash>,
+    /// 이 키가 flash 찾기를 했다 (키가 끝나면 `flash_settle`이 본다)
+    pub flash_touched: bool,
     /// 마지막으로 찾은 것 (`n` `N`). 세션을 바꿔도 남는다 (vim처럼 하나)
     pub last_search: Option<crate::search::LastSearch>,
     /// 찾은 곳을 칠하나 (찾으면 켜지고 `search.clear`로 끈다)
@@ -571,6 +575,8 @@ impl UiState {
             enter_replace: false,
             input_total: 1,
             search_opts: crate::search::Opts::default(),
+            flash: None,
+            flash_touched: false,
             last_search: None,
             hl_on: false,
             found: None,
@@ -2766,8 +2772,8 @@ impl UiState {
             Action::OpenFileSplit => return self.open_file_under_cursor(crate::bufwin::Where::Below),
             Action::OpenFileTab => return self.open_file_under_cursor(crate::bufwin::Where::Tab),
             Action::CanvasOpenLast => return self.open_last_canvas(),
-            // 연산자를 기다릴 때만 뜻이 있다 (plugin.rs)
-            Action::OpForceChar | Action::OpForceLine | Action::OpForceBlock | Action::NormalOnce => {}
+            // 연산자를 기다릴 때만 뜻이 있다 (plugin.rs). `s`는 키 처리기가 이어지는 키를 받는다 (flash.rs)
+            Action::OpForceChar | Action::OpForceLine | Action::OpForceBlock | Action::NormalOnce | Action::FlashJump => {}
             Action::JumpOlder | Action::JumpNewer => self.jump_step(if a == Action::JumpOlder { -n } else { n }),
             Action::ChangeOlder | Action::ChangeNewer => self.change_step(if a == Action::ChangeOlder { -n } else { n }),
             Action::MarkNext | Action::MarkPrev | Action::MarkNextLine | Action::MarkPrevLine => self.mark_step(a, count),

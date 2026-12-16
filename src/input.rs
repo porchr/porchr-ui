@@ -21,6 +21,11 @@ pub enum Mark {
     Visual,
     /// 막 복사한 곳 (잠깐)
     Yank,
+    /// flash.nvim식 찾기 (flash.rs): 흐리게, 맞는 곳, 다음 맞는 곳, 이름표 (이름표 자리는 글자 대신 이름표 글자가 들어 있다)
+    FlashBackdrop,
+    FlashMatch,
+    FlashCurrent,
+    FlashLabel,
 }
 
 /// 화면 한 줄: (글, 칠하는 까닭) 조각들
@@ -328,6 +333,11 @@ impl TextInput {
     /// 화면 줄 폭 (그릴 때마다, 화면 줄 이동이 쓴다)
     pub fn set_wrap_width(&mut self, w: usize) {
         self.wrap_width = w;
+    }
+
+    /// 화면 줄 폭 (0이면 글 줄)
+    pub fn wrap_width(&self) -> usize {
+        self.wrap_width
     }
 
     /// 세로 이동이 지킬 화면 열 (INSERT `Ctrl+o`가 돌아올 자리를 정한다)
@@ -2340,6 +2350,13 @@ impl TextInput {
 
     /// `layout_hl`에 막 복사한 곳도 칠한다 (`Yank`: 고른 곳 다음, 찾은 곳보다 먼저. 블록이면 블록 모양으로)
     pub fn layout_flash(&self, width: usize, found: &[(usize, usize)], flash: Option<Flash>) -> (Vec<MarkedLine>, (usize, usize)) {
+        self.layout_paint(width, found, flash, None)
+    }
+
+    /// `layout_flash`에 flash.nvim식 찾기의 칠(`paint`, flash.rs)도: 이름표는 그 글자 자리에 덮어 쓰고(줄 끝이면 줄 끝 뒤에), 이름표 색은 고른 곳보다,
+    /// 맞는 곳 색은 찾은 곳(hlsearch)보다 먼저, 흐리게는 찾은 곳 다음
+    pub fn layout_paint(&self, width: usize, found: &[(usize, usize)], flash: Option<Flash>, paint: Option<&crate::flash::Painted>) -> (Vec<MarkedLine>, (usize, usize)) {
+        use crate::flash::Paint;
         let width = width.max(2);
         // 줄 단위면 끝 줄의 줄바꿈까지 고른 것으로 친다
         let blk = self.block();
@@ -2352,20 +2369,31 @@ impl TextInput {
         };
         let in_flash = |line: usize, vs: usize, ve: usize| flash_blk.is_some_and(|b| line >= b.l0 && line <= b.l1 && ve >= b.start && (b.max || vs <= b.end));
         let cursor = self.cursor;
+        let fp = |i: usize| paint.and_then(|p| p.at(i));
         let marked = |i: usize| -> Mark {
+            if fp(i) == Some(Paint::Label) {
+                return Mark::FlashLabel;
+            }
             if sel.is_some_and(|(a, b)| i >= a && i < b) {
                 return Mark::Visual;
             }
             if matches!(flash, Some(Flash::Range(a, b)) if i >= a && i < b) {
                 return Mark::Yank;
             }
+            match fp(i) {
+                Some(Paint::Current) => return Mark::FlashCurrent,
+                Some(Paint::Match) => return Mark::FlashMatch,
+                _ => {}
+            }
             let k = found.partition_point(|(_, e)| *e <= i);
             match found.get(k) {
                 Some(&(s, _)) if s <= i && s == cursor => Mark::CurSearch,
                 Some(&(s, _)) if s <= i => Mark::Search,
+                _ if fp(i) == Some(Paint::Backdrop) => Mark::FlashBackdrop,
                 _ => Mark::None,
             }
         };
+        let label_at = |i: usize| paint.and_then(|p| p.label_at(i));
         let mut lines: Vec<MarkedLine> = vec![vec![]];
         let push = |lines: &mut Vec<MarkedLine>, g: &str, mark: Mark| {
             let line = lines.last_mut().expect("줄이 있다");
@@ -2383,6 +2411,11 @@ impl TextInput {
             if g == "\n" {
                 if i == self.cursor {
                     cur = (lines.len() - 1, col);
+                }
+                // 줄 끝 이름표는 줄 끝 뒤에 (nvim 겹쳐 그리기처럼)
+                if let Some(c) = label_at(i) {
+                    push(&mut lines, &c.to_string(), Mark::FlashLabel);
+                    col += 1;
                 }
                 if marked(i) == Mark::Visual && col < width {
                     push(&mut lines, " ", Mark::Visual);
@@ -2405,10 +2438,21 @@ impl TextInput {
             if i == self.cursor {
                 cur = (lines.len() - 1, col);
             }
+            // flash 이름표: 그 글자 자리에 이름표 글자 (넓은 글자면 남는 칸은 빈칸)
+            if let Some(c) = label_at(i) {
+                push(&mut lines, &format!("{c}{}", " ".repeat(cw.saturating_sub(1))), Mark::FlashLabel);
+                col += cw;
+                continue;
+            }
             // 고른 곳(블록·글자·줄 visual)이 복사 칠하기보다 먼저
             let m = marked(i);
-            push(&mut lines, g, if blocked || m == Mark::Visual { Mark::Visual } else if flashed { Mark::Yank } else { m });
+            let m = if m == Mark::FlashLabel { m } else if blocked || m == Mark::Visual { Mark::Visual } else if flashed { Mark::Yank } else { m };
+            push(&mut lines, g, m);
             col += cw;
+        }
+        if let Some(c) = label_at(self.text.len()) {
+            push(&mut lines, &c.to_string(), Mark::FlashLabel);
+            col += 1;
         }
         if self.cursor == self.text.len() {
             cur = if col >= width {

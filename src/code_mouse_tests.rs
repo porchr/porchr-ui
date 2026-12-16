@@ -782,6 +782,46 @@ fn bracket_l_jumps_between_link_texts_in_the_transcript() {
     assert_eq!(at(&t), "설치 안내", "더 앞은 없다");
 }
 
+/// flash.nvim식 `s`와 `f` (porchr-ui#33): 대화 창·입력창에 이름표가 그 글자 자리에 보이고, 이름표를 치면 그리로 간다. `f`는 칠이 남은 동안
+/// 다시 누르면 다음 글자로, 다른 키로 커서가 움직이면 새로 찾는다. Esc는 그만두기 (글은 그대로 보인다)
+#[test]
+fn flash_jump_labels_show_in_transcript_and_input() {
+    let mut t = T::new(true, None, with_transcript(vec![agent("hello wobble world")]));
+    let scr = t.frame();
+    click(&mut t, cell(&scr, "hello", 0), Instant::now());
+    let at = |t: &T| t.st.body.text()[t.st.body.cursor()..].chars().take(5).collect::<String>();
+    t.press("sw");
+    // w 뒤 글자(o)는 이름표가 아니다: 가까운 차례로 a s가 w 다음 칸에
+    let scr = t.frame();
+    assert!(scr.contains("hello wabble wsrld"), "대화 창 이름표\n{scr}");
+    t.press("s");
+    assert_eq!(at(&t), "world", "이름표 s로 갔다");
+    assert!(t.frame().contains("hello wobble world"), "뛰면 이름표가 사라진다");
+    // f: 다시 누르면 다음, 다른 이동 뒤에는 새로 찾는다
+    click(&mut t, cell(&scr, "hello", 0), Instant::now() + Duration::from_secs(1));
+    t.press("fo");
+    assert_eq!(at(&t), "o wob");
+    t.press("f");
+    assert_eq!(at(&t), "obble", "칠이 남은 동안 f는 다음 o");
+    t.press("F");
+    assert_eq!(at(&t), "o wob", "F는 앞 o");
+    t.press("l");
+    t.press("fd");
+    assert_eq!(at(&t), "d", "움직인 뒤의 f는 글자를 묻는다");
+    // 입력창: 글을 쓰고 normal에서 s
+    t.press("<Esc>");
+    t.st.set_focus(WinName::INPUT);
+    t.press("i");
+    t.press("abc abc<Esc>0sb");
+    let scr = t.frame();
+    assert!(scr.contains("aba abs"), "입력창 이름표 (b 뒤 c는 빠진다)\n{scr}");
+    t.press("<Esc>");
+    let scr = t.frame();
+    assert!(scr.contains("abc abc") && !scr.contains("aba abs"), "Esc는 그만두기\n{scr}");
+    t.press("dsbs");
+    assert_eq!(t.st.input.text(), "c", "연산자 뒤 s는 그 글자까지");
+}
+
 /// buffer 줄 항목은 `아이콘 이름 ×` (porchr#54): session buffer는 세션 트리와 같은 상태 아이콘 (도는 세션은 도는 아이콘), canvas buffer는
 /// 문서 아이콘. 이름을 누르면 그 buffer를 지금 window에, ×는 목록에서 빼기 (세션은 지우지 않는다: `<leader>bd`와 같다)
 #[test]

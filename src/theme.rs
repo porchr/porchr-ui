@@ -123,6 +123,16 @@ groups! {
     /// 방금 복사한 곳 (잠깐)
     Yank = Def::Style(s().add_modifier(Modifier::REVERSED));
 
+    // ── flash.nvim식 찾기 (`f` `t` `s`, flash.rs. 이름은 flash.nvim과 같다) ──
+    /// 찾는 쪽의 보이는 글 (흐리게)
+    FlashBackdrop = link(Hl::Dim);
+    /// 맞는 곳 (`s`), `t` `T`가 설 곳
+    FlashMatch = link(Hl::Search);
+    /// 다음 맞는 곳 (`s`의 Enter가 가는 곳)
+    FlashCurrent = link(Hl::CurSearch);
+    /// 이름표, `f` `F` `t` `T`로 찾는 글자
+    FlashLabel = Def::Style(s().add_modifier(Modifier::REVERSED.union(B)));
+
     // ── 머리줄·진행 줄·작업 줄 (화면 플러그인 porchr-code의 statusline이 그린다. `Header*`·`Permission*`·`Usage*`·`Reset*`·
     //    `Effort*`·`SearchWrap`·`AgentVerb`·`AgentDetail`·`AgentWaiting`·`AgentMode` 이름표는 그 플러그인이 기본값을 놓는다) ──
     /// 세션 상태 (트리, 고르기 창, 머리줄)
