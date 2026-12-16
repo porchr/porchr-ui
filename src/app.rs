@@ -122,6 +122,8 @@ pub struct App {
     plugin: Option<PluginHost>,
     /// tmux 패인 표시 `@pane-is-vim` (tmuxpane.rs): nvim식 조작이면 켜 두고, 끝날 때·화면을 넘기는 동안 끈다
     pub pane_mark: crate::tmuxpane::PaneMark,
+    /// 가장자리에서 넘길 tmux 패인 (처음 넘길 때 정한다: 바깥 None은 아직 모름, 안 None은 제 패인이 아님)
+    tmux_own_pane: Option<Option<String>>,
     /// 새 권한 요청·질문 알림 (`[ui] notify`)
     notifier: Notifier,
     /// 뒤에서 한 코어 호출의 답 ([`Background`])
@@ -205,6 +207,7 @@ impl App {
             state,
             new_session_mode,
             pane_mark: crate::tmuxpane::PaneMark::default(),
+            tmux_own_pane: None,
             plugin,
             notifier,
             bg_tx,
@@ -1256,7 +1259,11 @@ impl App {
             Effect::AgentLogin { agent } => return Flow::Login { agent },
             Effect::EditFile { path, then } => return Flow::EditFile { path, then: then.map(|b| *b) },
             Effect::TmuxPane(dir) => {
-                tmux_select_pane(dir);
+                // 제 패인인지는 처음 넘길 때 한 번 본다 (tmuxpane::own_pane)
+                let pane = self.tmux_own_pane.get_or_insert_with(|| crate::tmuxpane::own_pane(crate::tmuxpane::PaneMark::env_pane(), &crate::tmuxpane::RealTmux));
+                if let Some(pane) = pane {
+                    tmux_select_pane(pane, dir);
+                }
                 return Flow::Continue;
             }
             Effect::DesktopNotify { title, body } => {
@@ -2174,18 +2181,12 @@ enum Attach {
     Keep(Option<WinName>),
 }
 
-/// porchr-ui 가장자리에서 tmux 패인으로 넘어간다 (vim-tmux-navigator와 같다). tmux 안이 아니면 아무것도 하지 않는다.
-/// 사용자 tmux가 이 패인에 Ctrl+h/j/k/l을 넘기려면 그 바인딩이 패인 표시 `@pane-is-vim`을 봐야 한다 (tmuxpane.rs, README "tmux에서")
-fn tmux_select_pane(dir: char) {
-    if std::env::var_os("TMUX").is_none() {
-        return;
-    }
+/// porchr-ui 가장자리에서 tmux 패인으로 넘어간다 (vim-tmux-navigator와 같다). `pane`은 porchr-ui가 도는 패인 (tmuxpane::own_pane:
+/// tmux 밖·물려받은 `TMUX_PANE`이면 부르지 않는다). 사용자 tmux가 이 패인에 Ctrl+h/j/k/l을 넘기려면 그 바인딩이 패인 표시
+/// `@pane-is-vim`을 봐야 한다 (tmuxpane.rs, README "tmux에서")
+fn tmux_select_pane(pane: &str, dir: char) {
     let mut cmd = std::process::Command::new("tmux");
-    cmd.arg("select-pane");
-    if let Some(pane) = std::env::var_os("TMUX_PANE") {
-        cmd.arg("-t").arg(pane);
-    }
-    cmd.arg(format!("-{dir}"));
+    cmd.args(["select-pane", "-t", pane]).arg(format!("-{dir}"));
     let _ = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
 }
 

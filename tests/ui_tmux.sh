@@ -854,7 +854,9 @@ keys C-c; keys C-c; wait_for "\[ui 끝남\]" || fail "normal 조작 나가기 (C
 printf '%s\n' "$OLD_CONF" > "$PORCHR_CONFIG"
 # TMUX_PANE을 물려받은 다른 터미널 흉내 (tmux 안 셸에서 띄운 다른 터미널 창): 그 패인의 tty가 porchr-ui의 tty가 아니면 두지 않는다
 "${TM[@]}" new-session -d -s other "sleep 120"
+"${TM[@]}" split-window -v -d -t other "sleep 120"
 OTHER_PANE="$("${TM[@]}" display -p -t other '#{pane_id}')"
+other_active() { "${TM[@]}" display -p -t other '#{pane_index}'; }
 UI_ENV="TMUX_PANE='$OTHER_PANE'"
 ui "$SID7" --plugin "'$TMP/nvim-copy'"
 UI_ENV=""
@@ -862,11 +864,17 @@ wait_for "입력 · NORMAL" || fail "porchr-nvim (물려받은 TMUX_PANE)"
 sleep 0.4
 [ -z "$(mark "$OTHER_PANE")" ] || fail "물려받은 TMUX_PANE의 패인에는 두지 않는다 ($(mark "$OTHER_PANE"))"
 [ -z "$(mark ui:0.0)" ] || fail "제 패인 번호를 모르니 제 패인에도 두지 않는다 ($(mark ui:0.0))"
+# 가장자리 넘기기도 같은 tty 판정을 거친다: 물려받은 TMUX_PANE의 세션 활성 패인을 옮기지 않는다 (입력창 맨 아래에서 Ctrl+j)
+"${TM[@]}" select-pane -t ui:0.0
+has "┌ 입력 · NORMAL" || fail "입력창에서 (물려받은 TMUX_PANE)"
+keys C-j; sleep 0.6
+[ "$(other_active)" = 0 ] || fail "물려받은 TMUX_PANE의 세션 패인을 옮기지 않는다 (활성 $(other_active))"
+[ "$(active)" = 0 ] || fail "제 패인 번호를 모르니 넘기지 않는다 (활성 $(active))"
 keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (물려받은 TMUX_PANE)"
 "${TM[@]}" kill-server >/dev/null 2>&1 || true
 rm -f "$TMUX_SOCK_DIR/porchr-uitest-nav-$$"
 TM=("${TM_DEFAULT[@]}")
-pass "창 이동: nvim식 조작이면 porchr-ui 패인에 @pane-is-vim 1·끝나면 0, normal 조작·물려받은 TMUX_PANE은 두지 않음, Ctrl+j 대화 → 입력창 → (가장자리) tmux 아래 패인, INSERT에서는 넘기지 않음"
+pass "창 이동: nvim식 조작이면 porchr-ui 패인에 @pane-is-vim 1·끝나면 0, normal 조작·물려받은 TMUX_PANE은 두지 않음, Ctrl+j 대화 → 입력창 → (가장자리) tmux 아래 패인, INSERT·물려받은 TMUX_PANE에서는 넘기지 않음"
 
 ui "$SID7" --plugin "'$TMP/nvim-copy'" --input hide
 sleep 0.5

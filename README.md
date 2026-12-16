@@ -362,7 +362,7 @@ porchr-ui doesn't change your tmux config. With tmux's defaults (checked with tm
   bind -n C-k if -F '#{@pane-is-vim}' { send-keys C-k } { if-shell "$is_vim" 'send-keys C-k' 'select-pane -U' }
   bind -n C-l if -F '#{@pane-is-vim}' { send-keys C-l } { if-shell "$is_vim" 'send-keys C-l' 'select-pane -R' }
   ```
-  With smart-splits.nvim alone, drop the `if-shell` branch: `bind -n C-h if -F '#{@pane-is-vim}' 'send-keys C-h' 'select-pane -L'`. When porchr-ui gets Ctrl+h/j/k/l in an edge window it passes it on to the tmux pane on that side (like vim-tmux-navigator). porchr-ui reached over SSH doesn't set the mark: the tmux it would set it in isn't that pane's tmux
+  With smart-splits.nvim alone, drop the `if-shell` branch: `bind -n C-h if -F '#{@pane-is-vim}' 'send-keys C-h' 'select-pane -L'`. When porchr-ui gets Ctrl+h/j/k/l in an edge window it passes it on to the tmux pane on that side (like vim-tmux-navigator). If the inherited `TMUX_PANE` is another pane (a terminal window started from a shell inside tmux: that pane's tty isn't porchr-ui's), porchr-ui neither sets the mark nor passes the keys on. porchr-ui reached over SSH doesn't set the mark: the tmux it would set it in isn't that pane's tmux
 - **Ctrl+i:** inside tmux Ctrl+i arrives as Tab (`\t`; they are the same byte in the legacy encoding). So porchr-nvim's `Ctrl+i` (jump forward) becomes Tab (accept ghost text). To tell them apart inside tmux too, send Ctrl+i in the kitty form to porchr-ui panes only (tmux tells Ctrl+i from Tab only with `extended-keys on`, and then Ctrl keys with the Korean input source on arrive as jamo, as above):
   ```
   bind -n C-i if -F '#{==:#{pane_current_command},porchr-ui}' 'send-keys -H 1b 5b 31 30 35 3b 35 75' 'send-keys C-i'

@@ -6,7 +6,8 @@
 //! - 켤 때 이미 1이면 바깥 프로그램(같은 패인의 nvim 등)이 표시한 것이라 건드리지 않는다 (끝날 때도. smart-splits와 같다)
 //! - 표시는 `tmux set-option -p -t $TMUX_PANE @pane-is-vim 1|0`, 읽기는 `show-options -pqv`. tmux 밖이거나 `TMUX_PANE`이 없으면 아무것도
 //!   하지 않는다. `TMUX_PANE`을 물려받았어도 그 패인의 tty가 porchr-ui의 tty가 아니면(tmux 안에서 `open -na Ghostty`로 띄운 창 등) 두지 않는다
-//!   (띄운 쪽 셸 패인의 Ctrl+h/j/k/l을 막지 않게)
+//!   (띄운 쪽 셸 패인의 Ctrl+h/j/k/l을 막지 않게). 가장자리 window에서 tmux 패인으로 넘기기(app.rs)도 같은 판정([`own_pane`])을 거친다
+//!   (띄운 쪽 tmux 세션의 활성 패인을 보이지 않게 옮기지 않게)
 //! - tmux 부르기는 한도를 둔다 (끝낼 때 tmux가 답하지 않아도 porchr-ui가 남지 않게)
 
 /// tmux에 묻고 쓰기 (시험은 가짜)
@@ -88,6 +89,16 @@ pub fn release_now() {
     }
 }
 
+/// porchr-ui가 도는 tmux 패인: `tmux_pane`(`TMUX_PANE`)의 tty가 porchr-ui의 tty일 때만. 물려받은 `TMUX_PANE`(tmux 안 셸에서 띄운
+/// 다른 터미널 창)이거나 모르면 None
+pub fn own_pane(tmux_pane: Option<String>, t: &dyn Tmux) -> Option<String> {
+    let pane = tmux_pane.filter(|p| !p.is_empty())?;
+    match (t.pane_tty(&pane), t.my_tty()) {
+        (Some(a), Some(b)) if a == b => Some(pane),
+        _ => None,
+    }
+}
+
 /// 이 porchr-ui가 둔 표시
 #[derive(Debug, Default)]
 pub struct PaneMark {
@@ -101,11 +112,7 @@ impl PaneMark {
     /// 켤 때: `want`(nvim식 조작)이고 tmux 안이면 1로 둔다. 그 패인의 tty가 porchr-ui의 tty가 아니면(물려받은 `TMUX_PANE`) 두지 않는다.
     /// 이미 1이면 바깥 것이라 두지 않는다
     pub fn claim(want: bool, tmux_pane: Option<String>, t: &dyn Tmux) -> Self {
-        let Some(pane) = tmux_pane.filter(|p| want && !p.is_empty()) else { return Self::default() };
-        match (t.pane_tty(&pane), t.my_tty()) {
-            (Some(a), Some(b)) if a == b => {}
-            _ => return Self::default(),
-        }
+        let Some(pane) = own_pane(tmux_pane.filter(|_| want), t) else { return Self::default() };
         if t.show(&pane).as_deref() == Some("1") {
             return Self::default();
         }
@@ -209,6 +216,12 @@ mod tests {
             let t = Fake { ttys, ..Default::default() };
             let m = PaneMark::claim(true, Some("%3".into()), &t);
             assert!(t.log.borrow().is_empty() && m.owned().is_none(), "다른 tty");
+            // 가장자리 넘기기도 (조작과 상관없이)
+            assert_eq!(own_pane(Some("%3".into()), &t), None, "다른 tty는 넘기지 않는다");
         }
+        let t = Fake::default();
+        assert_eq!(own_pane(Some("%3".into()), &t).as_deref(), Some("%3"), "같은 tty면 그 패인");
+        assert_eq!(own_pane(None, &t), None, "tmux 밖");
+        assert_eq!(own_pane(Some(String::new()), &t), None);
     }
 }

@@ -362,7 +362,7 @@ porchr-ui는 tmux 설정을 고치지 않는다. 기본값 tmux(설정 없는 tm
   bind -n C-k if -F '#{@pane-is-vim}' { send-keys C-k } { if-shell "$is_vim" 'send-keys C-k' 'select-pane -U' }
   bind -n C-l if -F '#{@pane-is-vim}' { send-keys C-l } { if-shell "$is_vim" 'send-keys C-l' 'select-pane -R' }
   ```
-  smart-splits.nvim만 쓰면 `if-shell` 갈래 없이 `bind -n C-h if -F '#{@pane-is-vim}' 'send-keys C-h' 'select-pane -L'`. porchr-ui가 가장자리 window에서 Ctrl+h/j/k/l을 받으면 그 쪽 tmux 패인으로 넘긴다 (vim-tmux-navigator와 같다). SSH로 붙은 porchr-ui는 표시를 둘 tmux가 그 패인의 tmux가 아니라 두지 않는다
+  smart-splits.nvim만 쓰면 `if-shell` 갈래 없이 `bind -n C-h if -F '#{@pane-is-vim}' 'send-keys C-h' 'select-pane -L'`. porchr-ui가 가장자리 window에서 Ctrl+h/j/k/l을 받으면 그 쪽 tmux 패인으로 넘긴다 (vim-tmux-navigator와 같다). 물려받은 `TMUX_PANE`이 다른 패인이면(tmux 안 셸에서 띄운 다른 터미널 창: 그 패인의 tty가 porchr-ui의 tty가 아니다) 표시를 두지 않고 넘기지도 않는다. SSH로 붙은 porchr-ui는 표시를 둘 tmux가 그 패인의 tmux가 아니라 두지 않는다
 - **Ctrl+i:** tmux 안에서는 Ctrl+i가 Tab(`\t`)으로 온다 (옛 방식에서는 같은 바이트다). 그래서 porchr-nvim의 `Ctrl+i`(뛰기 앞으로)가 Tab(흐린 글 받기)이 된다. tmux 안에서도 가르려면 porchr-ui 패인에만 Ctrl+i를 kitty 모양으로 넣는다 (`extended-keys on`이 있어야 tmux가 Ctrl+i와 Tab을 가른다. 그러면 위처럼 한글 상태의 Ctrl 키가 자모로 온다):
   ```
   bind -n C-i if -F '#{==:#{pane_current_command},porchr-ui}' 'send-keys -H 1b 5b 31 30 35 3b 35 75' 'send-keys C-i'
