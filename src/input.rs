@@ -725,9 +725,14 @@ impl TextInput {
     }
 
     fn motion_inner(&mut self, m: Motion, count: Option<usize>, normal: bool) {
-        let want = self.col_want();
-        // `gj` `gk`는 지킬 열을 화면 줄 폭만큼 옮겨 둔다 (nvim nv_screengo: 다음 `gj`·`j`가 그 열을 쓴다)
         let screen = matches!(m, Motion::ScreenDown | Motion::ScreenUp) && self.wrap_width > 0;
+        // 화면 줄 이동의 지킬 열이 비었으면 감긴 줄의 화면 열 (줄 끝에 들어가지 않아 다음 화면 줄로 간 넓은 글자 앞 빈칸도 센다: nvim virtcol).
+        // 한 화면 줄이면 전처럼 (탭 위 커서는 탭 끝 칸)
+        let want = match (screen, self.want_col) {
+            (true, None) if edit::line_rows(&self.text, self.cursor, self.wrap_width) > 1 => edit::screen_vcol(&self.text, self.cursor, self.wrap_width),
+            _ => self.col_want(),
+        };
+        // `gj` `gk`는 지킬 열을 화면 줄 폭만큼 옮겨 둔다 (nvim nv_screengo: 다음 `gj`·`j`가 그 열을 쓴다)
         let go = screen.then(|| edit::screen_go(&self.text, self.cursor, m == Motion::ScreenDown, count.unwrap_or(1).max(1), want, self.wrap_width)).flatten();
         let moved = if screen { go.map(|(q, _)| q) } else { edit::motion(&self.text, self.cursor, m, count, want, self.wrap_width) };
         // INSERT의 ← →는 줄 안에서만 (porchr-nvim, nvim 기본 whichwrap=b,s). 못 가면(줄 끝·처음) 아무것도 하지 않는다: 실행 취소도 끊지 않는다

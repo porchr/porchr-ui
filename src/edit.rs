@@ -1343,7 +1343,7 @@ fn find_next(t: &str, q: usize, f: Find, here: bool) -> Option<usize> {
 /// q 앞(here면 q도)의 설 곳
 fn find_prev(t: &str, q: usize, f: Find, here: bool) -> Option<usize> {
     // F: 글자 자리, T: 그 뒤 글자 자리. T는 q 바로 앞 글자도 본다 (그 뒤가 q)
-    let mut e = if f.till { q } else { q };
+    let mut e = q;
     loop {
         let off = t[..e].char_indices().rev().find(|(_, c)| f.hits(*c)).map(|(i, _)| i)?;
         if !f.till {
@@ -1527,13 +1527,21 @@ fn pos_in_row(t: &str, s: usize, e: usize, col: usize) -> usize {
 
 /// 글 줄 처음부터 센 p의 화면 열. 감긴 줄은 줄마다 폭 `width`를 다 쓴 것으로 센다 (nvim virtcol: 줄 끝에 들어가지 않아 다음 줄로 간
 /// 넓은 글자 앞 빈칸도 센다)
-fn screen_vcol(t: &str, p: usize, width: usize) -> usize {
+pub fn screen_vcol(t: &str, p: usize, width: usize) -> usize {
     let (s, _, rows, r) = screen_row(t, p, width);
     // 한 화면 줄이면 탭을 tabstop까지로 센다 (`col_of`. 감긴 줄 안의 탭은 글자 폭으로 어림한다)
     if rows.len() == 1 {
         return col_of(t, p);
     }
     r * width + crate::wrap::str_width(&t[s..p])
+}
+
+/// p가 든 글 줄의 화면 줄 수 (폭 width)
+pub fn line_rows(t: &str, p: usize, width: usize) -> usize {
+    if width == 0 {
+        return 1;
+    }
+    screen_rows(t, line_start(t, p), width).len()
 }
 
 /// 글 줄 처음 ls에서 화면 열 vc(`screen_vcol`과 같이 센다)를 덮는 글자 (nvim coladvance). 마지막 화면 줄의 끝 너머면 줄 끝,

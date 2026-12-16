@@ -144,6 +144,13 @@
 {"keys":"Vjd","text":"a|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\nb\\nc","out":"b\nc","line":1,"col":0,"mode":"n","reg":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n","regtype":"V"}
 {"keys":"dj","text":"a|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\nb\\nc","out":"c","line":1,"col":0,"mode":"n","reg":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb\n","regtype":"V"}
 {"keys":"yk","text":"x\\na|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","out":"x\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","line":1,"col":0,"mode":"n","reg":"x\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n","regtype":"V"}
+{"keys":"j","text":"a가가가가가가가가가가가가가가가가가가가|가가가가가가\\nb","out":"a가가가가가가가가가가가가가가가가가가가가가가가가가\nb","line":2,"col":0,"mode":"n","reg":"","regtype":"v"}
+{"keys":"k","text":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa가|나다","out":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa가나다","line":1,"col":2,"mode":"n","reg":"","regtype":"v"}
+{"keys":"gj","text":"a가가가가가가가가가가가가가가가가가가가|가가가가가가\\nb","out":"a가가가가가가가가가가가가가가가가가가가가가가가가가\nb","line":2,"col":0,"mode":"n","reg":"","regtype":"v"}
+{"keys":"gk","text":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa가|나다","out":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa가나다","line":1,"col":2,"mode":"n","reg":"","regtype":"v"}
+{"keys":"jj","text":"|a가가가가가가가가가가가가가가가가가가가가가가가가가\\nb","out":"a가가가가가가가가가가가가가가가가가가가가가가가가가\nb","line":2,"col":0,"mode":"n","reg":"","regtype":"v"}
+{"keys":"j","text":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|가나다\\nb","out":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa가나다\nb","line":1,"col":44,"mode":"n","reg":"","regtype":"v"}
+{"keys":"vjd","text":"a가가가가가가가가가가가가가가가가가가가|가가가가가가\\nbc","out":"a가가가가가가가가가가가가가가가가가가가c","line":1,"col":58,"mode":"n","reg":"가가가가가가\nb","regtype":"v"}
 {"keys":"dw","text":"foo |bar baz","out":"foo baz","line":1,"col":4,"mode":"n","reg":"bar ","regtype":"v"}
 {"keys":"dw","text":"|foo bar","out":"bar","line":1,"col":0,"mode":"n","reg":"foo ","regtype":"v"}
 {"keys":"cwx<Esc>","text":"|foo bar","out":"x bar","line":1,"col":0,"mode":"n","reg":"foo","regtype":"v"}
