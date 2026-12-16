@@ -423,12 +423,12 @@ pub(crate) mod tests {
         assert_eq!(sent.iter().map(|p| p.name.clone().unwrap()).collect::<Vec<_>>(), ["Image #1", "Image #2"]);
         assert_eq!(sent[0].data, crate::graphics::b64(&std::fs::read(&a).unwrap()), "바이트 그대로");
         assert_eq!(sent[0].mime_type, "image/png");
-        st.input.replace_all("무엇? [Image #2]".into(), false);
+        st.input.replace_all("무엇? [Image #2]".into(), None, false);
         assert_eq!(st.input.images_for(st.input.text()).iter().map(|i| i.n).collect::<Vec<_>>(), [2], "자리 글을 지운 그림은 가지 않는다");
-        st.input.replace_all(String::new(), false);
+        st.input.replace_all(String::new(), None, false);
         st.paste("notes.txt");
         assert_eq!(st.input.text(), "notes.txt", "그림이 아닌 파일 경로는 글");
-        st.input.replace_all(String::new(), false);
+        st.input.replace_all(String::new(), None, false);
         st.paste("big.png");
         assert_eq!(st.input.text(), "big.png", "읽지 못한 그림은 알리고 글로");
         assert!(st.history.last().is_some_and(|n| n.msg.contains("big.png")), "{:?}", st.history.last());
@@ -589,7 +589,7 @@ pub(crate) mod tests {
         st.apply_event(&raw(3, link(&a, "Image #1")));
         // 턴이 도는 동안 다른 그림을 붙였다가 자리 글만 지웠다: 글은 비었고 그림 #1은 입력창에 남는다
         st.attach_images(vec![png(2, 2)]).unwrap();
-        st.input.replace_all(String::new(), false);
+        st.input.replace_all(String::new(), None, false);
         assert!(st.cancel_allows_rewind());
         st.apply_event(&raw(4, EventBody::TurnEnded(TurnEnded::new("cancelled", false))));
         st.apply_event(&raw(5, EventBody::TurnRewound(TurnRewound { prompt_seq: 2, text: "[Image #1] 멈출 글".into() })));
@@ -603,7 +603,7 @@ pub(crate) mod tests {
         st.apply_event(&raw(2, EventBody::UserMessageChunk(ContentChunk::text("stopped [Image #1]", None))));
         st.apply_event(&raw(3, link(&d.join("지운.png"), "Image #1")));
         st.attach_images(vec![png(2, 2)]).unwrap();
-        st.input.replace_all(String::new(), false);
+        st.input.replace_all(String::new(), None, false);
         assert!(st.cancel_allows_rewind());
         st.apply_event(&raw(4, EventBody::TurnEnded(TurnEnded::new("cancelled", false))));
         st.apply_event(&raw(5, EventBody::TurnRewound(TurnRewound { prompt_seq: 2, text: "stopped [Image #1]".into() })));

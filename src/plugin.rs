@@ -3481,7 +3481,7 @@ impl PluginHost {
             // 입력창 글을 바꾼다 (보낸 글 찾기 창에서 고른 글, porchr#26). 보내지 않는다, 실행 취소 한 번으로 그 앞 글
             ("input.set", Some(a)) => {
                 let images = crate::prompt_history::images_arg(a.get("images"))?;
-                st.input_set(&s("text"), &images);
+                st.input_set(&s("text"), images.as_deref());
                 Ok(vec![])
             }
             // 세션 spec (모델·effort·권한 모드): 코어가 에이전트에 보내고 답할 때까지 뒤에서 기다린다. 콜백은 코어의 답과 함께

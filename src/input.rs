@@ -143,7 +143,7 @@ pub struct TextInput {
     /// 다음 `end_insert`는 커서를 왼쪽으로 옮기지 않는다 (INSERT `Ctrl+o`)
     keep_cursor: bool,
     /// 붙인 그림 (attach.rs, 자리 글 `[Image #N]`). 자리 글을 지워도 남는다 (되돌리면 다시 보낸다): 보낼 때 글에 남은 것만 간다.
-    /// 실행 취소 나무의 상태마다 같이 적어, 글을 통째로 바꾼 것(보낸 글 불러오기·되감기, [`TextInput::set_images`])을 되돌리면 그 앞 그림이 돌아온다.
+    /// 실행 취소 나무의 상태마다 같이 적어, 글을 통째로 바꾼 것(`input.set`·되감기, [`TextInput::replace_all`])을 되돌리면 그 앞 그림이 돌아온다.
     /// 비우면(보낸 뒤) 같이 비운다
     images: Vec<std::sync::Arc<crate::attach::InputImage>>,
 }
@@ -165,7 +165,8 @@ impl TextInput {
         self.images.push(std::sync::Arc::new(img));
     }
 
-    /// 붙인 그림을 통째로 바꾼다 (글을 통째로 바꿀 때: 보낸 글을 불러오거나 되감을 때). 그 앞 그림은 실행 취소 나무에 남는다
+    /// 붙인 그림을 통째로 바꾼다. 실행 취소 기록은 다음에 적을 때 든다: 놓기 전의 새 입력(보낸 글 불러오기)에 쓴다. 입력창의 글과 같이 바꾸려면
+    /// [`TextInput::replace_all`]
     pub fn set_images(&mut self, images: Vec<crate::attach::InputImage>) {
         self.images = images.into_iter().map(std::sync::Arc::new).collect();
     }
@@ -251,7 +252,7 @@ impl TextInput {
             return;
         }
         let changed = match &self.insert_snap {
-            Some(s) => s.text != self.text,
+            Some(s) => s.text != self.text || !same_images(&s.images, &self.images),
             None => true,
         };
         if changed {
@@ -270,7 +271,7 @@ impl TextInput {
     /// (nvim은 실행 취소가 끊긴 뒤 처음 글을 바꿀 때의 커서를 남긴다)
     fn follow_insert_snap(&mut self) {
         if let Some(s) = &mut self.insert_snap {
-            if s.text == self.text {
+            if s.text == self.text && same_images(&s.images, &self.images) {
                 s.cursor = self.cursor;
             }
         }
@@ -649,7 +650,8 @@ impl TextInput {
     /// (그 앞 바꾸기와 같이 되돌린다)
     fn sync_undo(&mut self) {
         let pending = self.undo_pending.take();
-        if self.text == self.undo.text() {
+        // 글이 같아도 그림이 다르면 새 상태 (같은 글을 다른 그림으로 통째로 바꿨다)
+        if self.text == self.undo.text() && same_images(&self.images, self.undo.images()) {
             return;
         }
         match pending {
@@ -661,7 +663,7 @@ impl TextInput {
 
     /// `before`에서 지금 글까지가 실행 취소 한 번이다 (INSERT에서 나올 때, INSERT 화살표로 나눌 때)
     fn commit_from(&mut self, before: Snap) {
-        if before.text != self.undo.text() {
+        if before.text != self.undo.text() || !same_images(&before.images, self.undo.images()) {
             // before 전에 시작한 바꾸기 (없으면 기록 없이 바뀐 글)
             match self.undo_pending.take() {
                 Some(c) => self.undo.push(before.text.clone(), c),
@@ -1232,8 +1234,10 @@ impl TextInput {
 
     /// 글을 통째로 바꾼다 (`$EDITOR`로 고친 글). 실행 취소 한 번으로 되돌린다 (INSERT 중이면 그 INSERT에 든다).
     /// 커서는 글 끝 (`normal`이면 마지막 글자 위). 같은 글이면 아무것도 하지 않는다
-    pub fn replace_all(&mut self, text: String, normal: bool) {
-        if text == self.text {
+    /// 글을 통째로 바꾼다 (실행 취소 한 번). `images`를 주면 붙인 그림도 통째로 그것으로 (글이 같아도 그림이 다르면 바꾸기 하나), 없으면 그대로
+    pub fn replace_all(&mut self, text: String, images: Option<Vec<crate::attach::InputImage>>, normal: bool) {
+        let images: Option<crate::undotree::Images> = images.map(|v| v.into_iter().map(std::sync::Arc::new).collect());
+        if text == self.text && images.as_ref().is_none_or(|im| same_images(im, &self.images)) {
             return;
         }
         // INSERT 안이면 그 INSERT의 기록에 든다 (cc·o·C로 들어온 INSERT는 들어올 때 모습이 없고 바꾸기가 이미 시작됐다)
@@ -1241,6 +1245,9 @@ impl TextInput {
             self.save();
         }
         self.text = text;
+        if let Some(im) = images {
+            self.images = im;
+        }
         self.cursor = self.text.len();
         self.want_col = None;
         self.visual = None;
@@ -1349,8 +1356,8 @@ impl TextInput {
         loop {
             let step = if undo { self.undo.undo() } else { self.undo.redo() };
             let Some(step) = step else { return false };
-            // 기록 없이 바뀐 글이 앞 상태와 같아졌으면 그 칸은 건너뛴다 (바뀌는 것이 없는 실행 취소는 하지 않는다)
-            if step.text == self.text {
+            // 기록 없이 바뀐 글이 앞 상태와 같아졌으면 그 칸은 건너뛴다 (바뀌는 것이 없는 실행 취소는 하지 않는다. 그림만 다르면 한다)
+            if step.text == self.text && same_images(self.undo.images(), &self.images) {
                 continue;
             }
             self.go_undo_step(step, want);
@@ -2515,6 +2522,11 @@ fn nth_char(text: &str, start: usize, end: usize, n: usize) -> usize {
     text[start..end].grapheme_indices(true).nth(n).map(|(i, _)| start + i).unwrap_or(end)
 }
 
+/// 두 그림 묶음이 같은가 (같은 차례로 같은 그림)
+fn same_images(a: &crate::undotree::Images, b: &crate::undotree::Images) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| std::sync::Arc::ptr_eq(x, y) || x == y)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2746,11 +2758,11 @@ mod tests {
     #[test]
     fn replace_all_is_one_undo() {
         let mut t = typed("old");
-        t.replace_all("new\ntext".into(), true);
+        t.replace_all("new\ntext".into(), None, true);
         assert_eq!((t.text(), t.cursor), ("new\ntext", 7), "normal이면 마지막 글자 위");
         assert!(t.undo());
         assert_eq!(t.text(), "old");
-        t.replace_all("old".into(), false);
+        t.replace_all("old".into(), None, false);
         assert!(!t.undo(), "같은 글이면 기록을 남기지 않는다");
     }
 
@@ -2758,9 +2770,9 @@ mod tests {
     fn undo_tree_keeps_the_undone_branch_for_g_minus_and_g_plus() {
         // nvim `xu~g-`처럼 (src/vim_parity.rs가 키로 진짜 nvim과 맞댄다)
         let mut t = typed("abc");
-        t.replace_all("bc".into(), true);
+        t.replace_all("bc".into(), None, true);
         assert!(t.undo());
-        t.replace_all("Abc".into(), true);
+        t.replace_all("Abc".into(), None, true);
         assert!(!t.redo(), "새로 고친 곳에서는 다시 할 것이 없다");
         assert!(t.undo_time(-1));
         assert_eq!(t.text(), "bc", "g-: 되돌렸던 갈래의 상태");
@@ -2827,7 +2839,7 @@ mod tests {
     fn text_changed_without_a_record_is_undone_with_the_change_before_it() {
         let mut t = typed("one");
         assert!(!t.undo(), "기록 없이 친 처음 글은 되돌리지 않는다");
-        t.replace_all("two".into(), true);
+        t.replace_all("two".into(), None, true);
         t.set_text("two!");
         assert!(t.undo());
         assert_eq!(t.text(), "one");
@@ -2841,7 +2853,7 @@ mod tests {
         t.op_lines(Operator::Change, None);
         t.begin_insert();
         t.insert_str("xy");
-        t.replace_all("EDITED".into(), false);
+        t.replace_all("EDITED".into(), None, false);
         t.end_insert();
         assert!(t.undo());
         assert_eq!(t.text(), "abcd", "cc, 친 글, $EDITOR로 바꾼 글이 실행 취소 한 번");
@@ -2849,7 +2861,7 @@ mod tests {
         let mut t = typed("abcd");
         t.begin_insert();
         t.insert_str("xy");
-        t.replace_all("EDITED".into(), false);
+        t.replace_all("EDITED".into(), None, false);
         t.end_insert();
         assert!(t.undo());
         assert_eq!(t.text(), "abcd", "i로 들어온 INSERT도 같다");

@@ -39,8 +39,7 @@ impl UiState {
         if self.input.is_empty() {
             // 글과 그림을 통째로 (남아 있던 그림이 같은 번호로 가지 않게: 읽지 못한 그림의 자리 글은 아무 그림도 데려가지 않는다)
             let read = self.read_images(&images, |name, error| t!("rewind.image_lost", name = name, error = error));
-            self.input_replace(&r.text);
-            self.input.set_images(read);
+            self.input_replace(&r.text, Some(read));
         } else {
             self.notify(t!("rewind.not_empty"));
         }
@@ -184,7 +183,7 @@ mod tests {
             st.apply_event(ev);
         }
         assert!(st.cancel_allows_rewind());
-        st.input.replace_all("그사이 쓴 글".into(), false);
+        st.input.replace_all("그사이 쓴 글".into(), None, false);
         for ev in &evs[8..] {
             st.apply_event(ev);
         }
@@ -268,7 +267,7 @@ mod tests {
             st.apply_event(ev);
         }
         assert!(st.cancel_allows_rewind());
-        st.input.replace_all("그사이 쓴 글".into(), false);
+        st.input.replace_all("그사이 쓴 글".into(), None, false);
         assert!(!st.cancel_allows_rewind(), "두 번째 멈추기는 입력창에 글이 있어 싣지 않는다");
         assert!(st.rewind_wanted, "그래도 앞 바람은 남는다");
         for ev in &evs[8..] {

@@ -284,10 +284,10 @@ mod tests {
         // 든 세션이 아니면 받지 않는다
         assert!(!s.apply_held(&ev("c", 1, "모르는 세션")));
         // 쓰던 글은 세션마다
-        s.input_set("에이에 쓰던 글", &[]);
+        s.input_set("에이에 쓰던 글", None);
         s.set_focus(session_name(w2));
         assert_eq!((s.session_id.as_str(), s.input.text()), ("b", ""));
-        s.input_set("비에 쓰던 글", &[]);
+        s.input_set("비에 쓰던 글", None);
         s.set_focus(session_name(1));
         assert_eq!((s.session_id.as_str(), s.input.text()), ("a", "에이에 쓰던 글"));
         s.set_focus(session_name(w2));
@@ -300,7 +300,7 @@ mod tests {
         assert!(s.apply_held(&ev("b", 2, "비 밖에서 온 글")));
         assert!(s.apply_event(&ev("a", 2, "에이 둘째 글")));
         screen(&mut s, 80, 12);
-        s.input_set("에이 쓰던 글", &[]);
+        s.input_set("에이 쓰던 글", None);
         s.set_focus(session_name(w2));
         screen(&mut s, 80, 12);
         s.set_focus(session_name(1));

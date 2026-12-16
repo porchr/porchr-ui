@@ -640,7 +640,7 @@ impl UiState {
         if self.focus != WinName::INPUT {
             self.set_focus(WinName::INPUT);
         }
-        self.input.replace_all(text, self.vi_normal);
+        self.input.replace_all(text, None, self.vi_normal);
     }
 
     /// 본문 버퍼(`body`)를 가진 window의 보이는 곳 (글 칸 폭·높이, 맨 위 줄, 창 저장소): 대화 창이나 포커스가 있는 canvas window.

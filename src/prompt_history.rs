@@ -121,12 +121,14 @@ impl UiState {
             Some(t) => (t, None),
             None => (self.input.fresh_with(&b.items[i].text), Some(b.items[i].images.clone())),
         };
-        // 고친 자리면 그 그림 그대로, 아니면 보낸 글의 그림으로 (새 입력이라 그 앞 그림이 없다)
-        let read = images.map(|im| self.read_sent_images(&im));
-        self.put_input(t);
-        if let Some(read) = read {
-            self.input.set_images(read);
+        // 고친 자리면 그 그림 그대로, 아니면 보낸 글의 그림으로 (새 입력이라 그 앞 그림이 없다). 놓기 전에 붙인다: INSERT 안이면 놓을 때
+        // 새로 시작하는 INSERT가 그 모습(그림도)을 실행 취소 기록의 앞 상태로 찍는다
+        let mut t = t;
+        if let Some(im) = images {
+            let read = self.read_sent_images(&im);
+            t.set_images(read);
         }
+        self.put_input(t);
     }
 
     /// 보낸 글의 그림을 같은 번호로 읽는다. 읽지 못한 그림은 알린다
@@ -167,25 +169,24 @@ impl UiState {
     /// `input.set{text, images?}` (보낸 글 찾기 창에서 고른 글 등): 입력창 글을 그 글로 바꾼다. 보내지 않는다. 실행 취소 한 번으로 그 앞 글로
     /// (불러오는 중이었으면 쓰던 글로 돌아온 뒤에 바꾼다: 되돌리면 쓰던 글). 바꾼 글이 보이게 입력창을 켜고 포커스를 옮긴다
     /// (`$EDITOR`로 고친 글과 같다: 대화 창에서 찾기 창을 열었거나 입력창을 꺼 두었어도 모르는 새 쓰던 글이 바뀌지 않게).
-    /// `images`(보낸 글의 그림)는 같은 번호로 다시 붙인다
-    pub fn input_set(&mut self, text: &str, images: &[ResourceLink]) {
+    /// `images`(보낸 글의 그림)를 주면 붙인 그림을 그것으로 통째로 바꾼다 (빈 목록이면 뗀다), 없으면 붙인 그림은 그대로
+    pub fn input_set(&mut self, text: &str, images: Option<&[ResourceLink]>) {
         // 글과 그림을 통째로 (보낸 번호 그대로): 그 앞 글과 그림은 실행 취소 한 번으로 같이 돌아온다. 읽지 못한 그림의 자리 글은 아무 그림도
         // 데려가지 않는다
-        let read = self.read_sent_images(images);
-        self.input_replace(text);
-        self.input.set_images(read);
+        let read = images.map(|im| self.read_sent_images(im));
+        self.input_replace(text, read);
     }
 
-    /// 입력창 글을 통째로 바꾼다 (실행 취소 한 번으로 그 앞 글과 그 그림, 불러오는 중이었으면 쓰던 글로 돌아온 뒤에). 새 글의 그림은 부르는
-    /// 쪽이 [`crate::input::TextInput::set_images`]로 통째로 (찾기 창, 멈춘 턴 되감기)
-    pub fn input_replace(&mut self, text: &str) {
+    /// 입력창 글을 통째로 바꾼다 (실행 취소 한 번으로 그 앞 글과 그 그림, 불러오는 중이었으면 쓰던 글로 돌아온 뒤에). `images`를 주면 붙인
+    /// 그림도 그것으로 통째로 (찾기 창, 멈춘 턴 되감기: 글이 같아도 그림이 다르면 바꾸기 하나)
+    pub fn input_replace(&mut self, text: &str, images: Option<Vec<crate::attach::InputImage>>) {
         self.input_shown = true;
         if self.focus != crate::wins::WinName::INPUT {
             self.set_focus(crate::wins::WinName::INPUT);
         }
         self.history_return();
         let normal = self.vi_normal;
-        self.input.replace_all(text.to_string(), normal);
+        self.input.replace_all(text.to_string(), images, normal);
         self.input_settled();
     }
 
@@ -261,20 +262,21 @@ pub fn images_json(images: &[ResourceLink]) -> Value {
     Value::Array(images.iter().map(|l| json!({ "name": l.name, "uri": l.uri, "mime_type": l.mime_type })).collect())
 }
 
-/// `input.set`의 `images` (Lua 표 `{ { name, uri, mime_type? }, … }`) → 그림 고리. 없으면 빈 목록
-pub fn images_arg(v: Option<&Value>) -> Result<Vec<ResourceLink>, String> {
+/// `input.set`의 `images` (Lua 표 `{ { name, uri, mime_type? }, … }`) → 그림 고리. 없으면 None (붙인 그림을 둔다), 빈 표는 빈 목록 (뗀다)
+pub fn images_arg(v: Option<&Value>) -> Result<Option<Vec<ResourceLink>>, String> {
     let bad = || t!("prompt_history.images_arg").into_owned();
     match v {
-        None | Some(Value::Null) => Ok(vec![]),
+        None | Some(Value::Null) => Ok(None),
         Some(Value::Array(a)) => a
             .iter()
             .map(|x| {
                 let s = |k: &str| x.get(k).and_then(|v| v.as_str()).map(String::from);
                 Ok(ResourceLink { name: s("name").ok_or_else(bad)?, uri: s("uri").ok_or_else(bad)?, mime_type: s("mime_type") })
             })
-            .collect(),
+            .collect::<Result<Vec<_>, String>>()
+            .map(Some),
         // 빈 Lua 표는 빈 객체로 온다
-        Some(Value::Object(o)) if o.is_empty() => Ok(vec![]),
+        Some(Value::Object(o)) if o.is_empty() => Ok(Some(vec![])),
         Some(_) => Err(bad()),
     }
 }
@@ -356,7 +358,7 @@ mod tests {
         s.history_loaded("s2", vec![Sent::from("다른 세션")]);
         assert!(s.browse.is_none() && s.input.text() == "쓰던", "다른 세션의 늦은 답은 버린다");
         load(&mut s, &["둘째"]);
-        s.input_set("고른 글", &[]);
+        s.input_set("고른 글", None);
         assert_eq!(s.input.text(), "고른 글");
         assert!(s.browse.is_none(), "넣으면 불러오기가 끝난다");
         assert!(s.input.undo());
@@ -425,15 +427,15 @@ mod tests {
         // 찾기 창: input.set에 images
         s.history_next();
         let v = serde_json::json!([{ "name": "Image #1", "uri": format!("file://{}", png.display()), "mime_type": "image/png" }]);
-        s.input_set("다시 [Image #1]", &images_arg(Some(&v)).unwrap());
+        s.input_set("다시 [Image #1]", images_arg(Some(&v)).unwrap().as_deref());
         assert_eq!(sent(&s).iter().map(|x| x.0).collect::<Vec<_>>(), [1], "input.set에 images");
-        assert_eq!(images_arg(None).unwrap(), vec![]);
-        assert_eq!(images_arg(Some(&serde_json::json!({}))).unwrap(), vec![], "빈 Lua 표");
+        assert_eq!(images_arg(None).unwrap(), None, "없으면 붙인 그림을 둔다");
+        assert_eq!(images_arg(Some(&serde_json::json!({}))).unwrap(), Some(vec![]), "빈 Lua 표는 빈 목록");
         assert!(images_arg(Some(&serde_json::json!([{ "name": "Image #1" }]))).is_err(), "uri가 없다");
         assert!(images_arg(Some(&serde_json::json!("x"))).is_err());
         assert_eq!(images_arg(Some(&serde_json::json!({ "name": "Image #1", "uri": "file:///a.png" }))).unwrap_err(), t!("prompt_history.images_arg"), "목록으로 감싸지 않은 표는 모양을 알린다");
         // 이름이 `Image #N` 모양이 아니면 알린다 (글의 자리 글과 이을 수 없다)
-        s.input_set("z", &[ResourceLink { name: "그림".into(), uri: format!("file://{}", png.display()), mime_type: None }]);
+        s.input_set("z", Some(&[ResourceLink { name: "그림".into(), uri: format!("file://{}", png.display()), mime_type: None }][..]));
         assert!(s.history.iter().any(|n| n.msg.contains(&*t!("rewind.image_bad_name"))), "이름 모양 알림");
     }
 

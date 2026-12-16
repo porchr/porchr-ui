@@ -251,7 +251,7 @@ fn history_window_keeps_the_draft_images_apart() {
     let mut t = history_t(sessions());
     t.st.input.add_image(crate::attach::InputImage::new(1, std::fs::read(&a).unwrap()).unwrap());
     t.st.input.insert_str("[Image #1]");
-    t.st.input.replace_all(String::new(), false);
+    t.st.input.replace_all(String::new(), None, false);
     let (id, _, _) = asked(&t.run("search.history")).unwrap();
     answer(&mut t, id, vec![PromptHistoryItem { images: vec![link(1, &c)], ..item("s1", 11, "again [Image #1]") }], false);
     t.press("<CR>");
@@ -272,4 +272,84 @@ fn recalls_drop_the_count_and_the_pending_change_of_the_insert() {
     t.st.history_loaded("s1", vec!["one two".into()]);
     t.press("<Esc>0.");
     assert_eq!(t.st.input.text(), "one two", "cw는 마무리되지 않았으니 .는 되풀이할 것이 없다");
+}
+
+fn image_files(name: &str) -> (crate::testdir::TestDir, [(std::path::PathBuf, usize); 2]) {
+    let d = crate::testdir::TestDir::new(name);
+    let files = [("a.png", 2, 2), ("b.png", 5, 3)].map(|(f, w, h)| {
+        let p = d.join(f);
+        std::fs::write(&p, crate::attach::tests::png(w, h)).unwrap();
+        let n = std::fs::read(&p).unwrap().len();
+        (p, n)
+    });
+    (d, files)
+}
+
+fn image_link(n: u32, path: &std::path::Path) -> porchr_proto::ResourceLink {
+    porchr_proto::ResourceLink { name: format!("Image #{n}"), uri: format!("file://{}", path.display()), mime_type: Some("image/png".into()) }
+}
+
+/// 보내면 갈 그림 (바이트 수)
+fn sent_images(st: &UiState) -> Vec<usize> {
+    st.input.images_for(st.input.text()).iter().map(|i| i.data.len()).collect()
+}
+
+/// porchr-nvim: 그림 든 보낸 글을 INSERT에서 불러와 고친 뒤 `u`면 불러온 글과 그 그림, `Ctrl+r`이면 고친 글과 그 그림 (NORMAL에서 불러와
+/// `A`로 고쳐도 같다)
+#[test]
+fn undo_after_editing_a_recalled_message_keeps_its_images() {
+    let (_d, [_, (b, lb)]) = image_files("history-recall-undo-images");
+    for (recall, edit) in [("i<C-p>", " please<Esc>"), ("<C-p>", "A please<Esc>")] {
+        let mut t = T::new(true, None, sessions());
+        assert!(t.press(recall).contains(&Effect::LoadPromptHistory { session_id: "s1".into() }));
+        t.st.history_loaded("s1", vec![crate::prompt_history::Sent { text: "what color? [Image #1]".into(), images: vec![image_link(1, &b)] }]);
+        t.press(edit);
+        assert_eq!((t.st.input.text(), sent_images(&t.st)), ("what color? [Image #1] please", vec![lb]), "{recall}");
+        t.press("u");
+        assert_eq!((t.st.input.text(), sent_images(&t.st)), ("what color? [Image #1]", vec![lb]), "{recall}: u는 불러온 글과 그 그림");
+        t.press("<C-r>");
+        assert_eq!((t.st.input.text(), sent_images(&t.st)), ("what color? [Image #1] please", vec![lb]), "{recall}: Ctrl+r");
+    }
+}
+
+/// `input.set`: 고른 글이 지금 글과 같아도 그림이 다르면 바꾸기 하나 (`u`는 그 앞 그림, `Ctrl+r`은 고른 그림). `images`가 없으면 붙인 그림을
+/// 두고 글만, 목록을 주면(빈 목록도) 그림을 통째로. 찾기 창은 그림 없이 보낸 글이면 빈 목록을 넘긴다 (쓰던 글의 그림을 데려가지 않는다)
+#[test]
+fn input_set_with_the_same_text_and_without_images() {
+    let (_d, [(a, la), (b, lb)]) = image_files("input-set-same-text");
+    let draft = |t: &mut T, text: &str| {
+        t.st.input.add_image(crate::attach::InputImage::new(1, std::fs::read(&a).unwrap()).unwrap());
+        t.st.input.insert_str(text);
+        assert_eq!(sent_images(&t.st), [la]);
+    };
+    let set = |t: &mut T, args: &str| {
+        t.h.lua.load(format!("porchr.action(\"input.set\", {args})")).exec().unwrap();
+        let more = t.h.drain(&mut t.st);
+        assert!(more.is_empty(), "{more:?}");
+        t.frame();
+    };
+    let mut t = history_t(sessions());
+    draft(&mut t, "x [Image #1]");
+    set(&mut t, &format!("{{ text = \"x [Image #1]\", images = {{ {{ name = \"Image #1\", uri = \"file://{}\" }} }} }}", b.display()));
+    assert_eq!((t.st.input.text(), sent_images(&t.st)), ("x [Image #1]", vec![lb]), "같은 글, 고른 그림");
+    assert!(t.st.input.undo());
+    assert_eq!((t.st.input.text(), sent_images(&t.st)), ("x [Image #1]", vec![la]), "u는 그 앞 그림");
+    assert!(t.st.input.redo());
+    assert_eq!((t.st.input.text(), sent_images(&t.st)), ("x [Image #1]", vec![lb]), "Ctrl+r은 고른 그림");
+    // images 없이: 글만 바꾸고 붙인 그림은 그대로
+    let mut t = history_t(sessions());
+    draft(&mut t, "a [Image #1]");
+    set(&mut t, "{ text = \"b [Image #1]\" }");
+    assert_eq!((t.st.input.text(), sent_images(&t.st)), ("b [Image #1]", vec![la]), "images가 없으면 그림은 그대로");
+    set(&mut t, "{ text = \"c [Image #1]\", images = {} }");
+    assert_eq!((t.st.input.text(), sent_images(&t.st)), ("c [Image #1]", vec![]), "빈 목록이면 그림을 뗀다");
+    assert!(t.st.input.undo());
+    assert_eq!((t.st.input.text(), sent_images(&t.st)), ("b [Image #1]", vec![la]), "u는 그 앞 글과 그림");
+    // 찾기 창에서 그림 없이 보낸 글을 고르면 쓰던 글의 그림을 데려가지 않는다
+    let mut t = history_t(sessions());
+    draft(&mut t, "draft [Image #1]");
+    let (id, _, _) = asked(&t.run("search.history")).unwrap();
+    answer(&mut t, id, vec![item("s1", 12, "plain [Image #1]")], false);
+    t.press("<CR>");
+    assert_eq!((t.st.input.text(), sent_images(&t.st)), ("plain [Image #1]", vec![]), "그림 없이 보낸 글");
 }
