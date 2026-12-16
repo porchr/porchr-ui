@@ -1531,27 +1531,38 @@ fn pos_in_row(t: &str, s: usize, e: usize, col: usize) -> usize {
     }
 }
 
-/// 글 줄 처음 ls부터 글자마다 (바이트, 화면 열 처음, 폭)과 줄 전체 칸 수: nvim virtcol처럼 감긴 줄을 이어 센다. 탭은 이어 센 열의 다음 tabstop까지,
-/// 화면 줄 끝에 들어가지 않는 넓은 글자는 그 앞 빈칸을 건너 다음 화면 줄 처음에서
-fn vcells(t: &str, ls: usize, width: usize) -> (Vec<(usize, usize, usize)>, usize) {
-    let le = line_end(t, ls);
-    let mut v = 0;
-    let mut out = vec![];
-    for (i, g) in t[ls..le].grapheme_indices(true) {
-        let w = width_at(v, g);
-        if w == 2 && width > 1 && v % width == width - 1 {
-            v += 1;
+/// 글 줄 처음 ls부터 글자마다 (바이트, 화면 열 처음, 폭)과 줄 전체 칸 수, 화면 줄 수. 감긴 줄은 입력창이 그린 대로 (탭도 한 칸,
+/// 화면 줄 끝에 들어가지 않는 넓은 글자는 다음 화면 줄 처음에서: [`screen_rows`]) 화면 줄마다 폭 width를 다 쓴 것으로 이어 센다
+/// (그 앞 빈칸도 센다, nvim virtcol처럼). 한 화면 줄이면 nvim처럼 탭은 다음 tabstop까지 (`col_of`: 숫자를 준 `j` `k`와 같다)
+fn vcells(t: &str, ls: usize, width: usize) -> (Vec<(usize, usize, usize)>, usize, usize) {
+    let gs: Vec<(usize, &str)> = t[ls..line_end(t, ls)].grapheme_indices(true).collect();
+    let mut out = Vec::with_capacity(gs.len());
+    let (mut row, mut col) = (0, 0);
+    for &(i, g) in &gs {
+        let cw = cluster_width(g);
+        if width > 0 && col + cw > width && col > 0 {
+            row += 1;
+            col = 0;
         }
-        out.push((ls + i, v, w));
+        out.push((ls + i, row * width + col, cw));
+        col += cw;
+    }
+    if row > 0 {
+        return (out, row * width + col, row + 1);
+    }
+    let mut v = 0;
+    for (c, &(_, g)) in out.iter_mut().zip(&gs) {
+        let w = width_at(v, g);
+        (c.1, c.2) = (v, w);
         v += w;
     }
-    (out, v)
+    (out, v, 1)
 }
 
-/// 글 줄 처음부터 센 p의 화면 열 ([`vcells`]: 감긴 줄을 이어 세고, 넓은 글자 앞 빈칸·탭 폭도 센다). `tab_end`면 커서가 탭 위일 때 탭 끝 칸
-/// (normal 커서는 탭 끝에 보인다)
+/// 글 줄 처음부터 센 p의 화면 열 ([`vcells`]: 감긴 줄은 그린 화면 줄을 이어 센다). `tab_end`면 커서가 탭 위일 때 탭 끝 칸
+/// (normal 커서는 탭 끝에 보인다. 감긴 줄의 탭은 한 칸이라 그대로)
 pub fn screen_vcol(t: &str, p: usize, width: usize, tab_end: bool) -> usize {
-    let (cells, total) = vcells(t, line_start(t, p), width);
+    let (cells, total, _) = vcells(t, line_start(t, p), width);
     match cells.iter().find(|c| c.0 == p) {
         Some(&(_, v, w)) if tab_end && char_at(t, p) == Some('\t') => v + w.max(1) - 1,
         Some(&(_, v, _)) => v,
@@ -1559,19 +1570,18 @@ pub fn screen_vcol(t: &str, p: usize, width: usize, tab_end: bool) -> usize {
     }
 }
 
-/// p가 든 글 줄의 화면 줄 수 (폭 width)
+/// p가 든 글 줄의 화면 줄 수 (폭 width, 입력창이 그린 대로)
 pub fn line_rows(t: &str, p: usize, width: usize) -> usize {
     if width == 0 {
         return 1;
     }
-    let (_, total) = vcells(t, line_start(t, p), width);
-    total.div_ceil(width).max(1)
+    vcells(t, line_start(t, p), width).2
 }
 
 /// 글 줄 처음 ls에서 화면 열 vc([`screen_vcol`]과 같이 센다)를 덮는 글자 (nvim coladvance). 줄 끝 너머면 줄 끝,
 /// 감긴 줄 끝의 빈칸(넓은 글자가 다음 줄로 갔다)이면 그 앞 글자
 fn pos_at_vcol(t: &str, ls: usize, vc: usize, width: usize) -> usize {
-    let (cells, total) = vcells(t, ls, width);
+    let (cells, total, _) = vcells(t, ls, width);
     if vc >= total {
         return line_end(t, ls);
     }

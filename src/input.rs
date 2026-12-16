@@ -736,8 +736,8 @@ impl TextInput {
 
     fn motion_inner(&mut self, m: Motion, count: Option<usize>, normal: bool) {
         let screen = matches!(m, Motion::ScreenDown | Motion::ScreenUp) && self.wrap_width > 0;
-        // 화면 줄 이동의 지킬 열이 비었으면 감긴 줄의 화면 열 (줄 끝에 들어가지 않아 다음 화면 줄로 간 넓은 글자 앞 빈칸, 이어 센 열의 탭 폭도
-        // 센다: nvim virtcol). 탭 위 커서는 탭 끝 칸 (`col_want`와 같은 때)
+        // 화면 줄 이동의 지킬 열이 비었으면 감긴 줄의 화면 열 (그린 화면 줄을 이어 센다: 줄 끝에 들어가지 않아 다음 화면 줄로 간 넓은 글자 앞
+        // 빈칸도 센다, 탭은 그린 대로 한 칸). 한 화면 줄이면 `col_want` (탭 위 커서는 탭 끝 칸)
         let want = match (screen, self.want_col) {
             (true, None) if edit::line_rows(&self.text, self.cursor, self.wrap_width) > 1 => {
                 let before_anchor = self.visual.is_some_and(|(a, _)| self.cursor < a);
@@ -2525,6 +2525,51 @@ mod tests {
             t.insert_char(c);
         }
         t
+    }
+
+    /// 숫자 없는 화면 줄 이동(`j` `k` `gj` `gk`)은 그려진 화면 줄을 따른다: 입력창은 탭을 한 칸으로 감고 그리니 탭이 든 감긴 줄도
+    /// 그린 대로 한 화면 줄씩, 그 줄에서 같은 화면 열을 덮는 글자로 (짧으면 끝 글자, 넓은 글자가 넘어가 빈 칸이면 그 앞 글자)
+    #[test]
+    fn screen_moves_follow_drawn_rows() {
+        use unicode_segmentation::UnicodeSegmentation;
+        let a45 = "a".repeat(45);
+        let cases: Vec<(String, usize)> = vec![
+            (format!("\t{a45}"), 40),
+            (format!("\t{a45}\nbcdefghijk"), 40),
+            (format!("xyz\n\t{a45}\nbcdefghijk"), 40),
+            (format!("ab\tcd{}\tx{}\nend", "가".repeat(9), "a".repeat(30)), 20),
+            (format!("\t\t{}가가{}\tq", "b".repeat(17), "c".repeat(18)), 20),
+        ];
+        for (text, w) in cases {
+            let mut t = TextInput::default();
+            t.set_wrap_width(w);
+            t.set_text(&text);
+            let starts: Vec<usize> = text.grapheme_indices(true).map(|(i, _)| i).filter(|i| !text[*i..].starts_with('\n')).collect();
+            let drawn = |t: &mut TextInput, p: usize| {
+                t.cursor = p;
+                t.layout_paint(w, &[], None, None).1
+            };
+            let at: Vec<(usize, (usize, usize))> = starts.iter().map(|&p| (p, drawn(&mut t, p))).collect();
+            let last_row = at.iter().map(|(_, (r, _))| *r).max().unwrap();
+            // 화면 줄 r에서 화면 열 c를 덮는 글자 (그 줄에서 c 앞으로 가장 가까운 글자)
+            let cover = |r: usize, c: usize| at.iter().filter(|(_, (rr, cc))| *rr == r && *cc <= c).map(|(p, _)| *p).max();
+            for &(p, (r, c)) in &at {
+                for down in [true, false] {
+                    t.cursor = p;
+                    t.want_col = None;
+                    t.motion(if down { Motion::ScreenDown } else { Motion::ScreenUp }, None, true);
+                    let target = if down { (r < last_row).then(|| r + 1) } else { r.checked_sub(1) };
+                    let want = target.map(|rr| cover(rr, c).expect("그 화면 줄에 글자가 있다")).unwrap_or(p);
+                    let got = t.cursor;
+                    assert_eq!(
+                        (got, drawn(&mut t, got)),
+                        (want, drawn(&mut t, want)),
+                        "{text:?} 폭 {w}: 바이트 {p} (화면 {r}줄 {c}열)에서 {}",
+                        if down { "j" } else { "k" }
+                    );
+                }
+            }
+        }
     }
 
     #[test]
