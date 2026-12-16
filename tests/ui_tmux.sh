@@ -112,6 +112,13 @@ cleanup() {
   tmux -L "porchr-uitest-nav-$$" kill-server >/dev/null 2>&1 || true
   rm -f "$TMUX_SOCK_DIR/porchr-uitest-$$" "$TMUX_SOCK_DIR/porchr-uitest-ext-$$" "$TMUX_SOCK_DIR/porchr-uitest-nav-$$"
   "$BIN" stop >/dev/null 2>&1 || true
+  # 장면마다 제 소켓(PORCHR_SOCKET)으로 바꾼다: 장면을 골라 돌리면(ui_scene.sh) 앞 소켓의 코어를 끄는 장면이 빠져 그 코어가 남고, 이 폴더를
+  # 지우면 소켓도 없어져 다음 회차가 끄지 못한다 (porchr-ui가 띄운 코어는 `porchr daemon`이라 폴더 이름으로 찾을 수도 없다, porchr-ui#26).
+  # 이 회차의 소켓마다 끈다
+  local s
+  for s in "$TMP"/*.sock; do
+    [ -S "$s" ] && { PORCHR_SOCKET="$s" "$BIN" stop >/dev/null 2>&1 || true; }
+  done
   # 다 지났으면 임시 폴더를 지운다 (빌드 산출물·상태 폴더가 돌 때마다 쌓여 디스크를 채웠다). 실패하면 남겨 둔다 (화면·기록을 본다)
   test_tmp_done "$TMP" "${UI_TMUX_PASSED:-}"
 }
