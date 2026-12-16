@@ -51,6 +51,31 @@ impl UiState {
         });
         None
     }
+
+    /// 닫기를 보낸다 (app.rs가 코어에 `session.close`를 보내기 전에): 닫는 것을 세션 목록에 적는다. 이미 끝남이면 적지 않는다 (확인 창이
+    /// 떠 있는 동안 스스로 끝났다: 끝남 알림이 다시 오지 않아 표시가 남으면 뒤의 진짜 "턴 도중에 끝남"을 가린다)
+    pub(crate) fn closing_agent(&mut self, id: &str) {
+        if !self.exited(id) {
+            self.sessions.note_closing(id, true);
+        }
+    }
+
+    /// 코어가 닫기에 답했다 (app.rs `Background::Closed`): 알린다. 닫지 못했거나 목록이 이미 끝남이면 닫는 표시를 뗀다 (끝남 알림이 답보다
+    /// 먼저 왔으면 그 턴 끝이 표시를 이미 썼다, 보낸 뒤 스스로 끝났으면 쓸 끝남 알림이 없다)
+    pub(crate) fn agent_closed(&mut self, id: &str, result: Result<(), String>) {
+        let name = self.sessions.get(id).map(crate::sessions::label).unwrap_or_else(|| crate::sessions::short(id));
+        if result.is_err() || self.exited(id) {
+            self.sessions.note_closing(id, false);
+        }
+        match result {
+            Ok(()) => self.notify(t!("close_agent.closed", name = name)),
+            Err(e) => self.error(t!("close_agent.failed", name = name, error = e)),
+        }
+    }
+
+    fn exited(&self, id: &str) -> bool {
+        self.sessions.get(id).is_some_and(|i| i.state == SessionState::Exited)
+    }
 }
 
 #[cfg(test)]
@@ -100,5 +125,42 @@ mod tests {
         assert!(s.confirm_answer(ConfirmOutcome::No).is_empty());
         assert_eq!(s.close_agent("w"), None);
         assert_eq!(s.confirm.as_ref().unwrap().lines[1], "턴이 도는 중이다", "답 대기도 턴 중");
+    }
+
+    /// 닫은 턴 끝에만 닫았다는 표시: 끝남 알림이 답보다 먼저 와도 뒤에 와도. 확인 창이 떠 있는 동안 프로세스가 스스로 끝났는데 예를 누르면
+    /// 표시가 남지 않는다 (끝남 알림이 다시 오지 않아 표시가 남으면 뒤의 진짜 "턴 도중에 끝남"을 가린다). 닫지 못하면 뗀다
+    #[test]
+    fn the_closed_mark_goes_only_to_the_turn_it_closed() {
+        let closed = |s: &mut UiState| -> Vec<bool> { std::mem::take(&mut s.sessions.ended).into_iter().map(|e| e.closed).collect() };
+        let mut s = st(vec![info("s", SessionState::Running, 1, 1)]);
+        // 끝남 알림이 먼저
+        s.closing_agent("s");
+        s.sessions.update(info("s", SessionState::Exited, 1, 2));
+        s.agent_closed("s", Ok(()));
+        assert_eq!(closed(&mut s), vec![true]);
+        assert!(s.notice.as_ref().is_some_and(|(m, _)| m.contains("닫았다")), "{:?}", s.notice);
+        // 답이 먼저
+        s.sessions.update(info("s", SessionState::Running, 1, 3));
+        s.closing_agent("s");
+        s.agent_closed("s", Ok(()));
+        s.sessions.update(info("s", SessionState::Exited, 1, 4));
+        assert_eq!(closed(&mut s), vec![true]);
+        // 확인 창이 떠 있는 동안 스스로 끝났다
+        s.sessions.update(info("s", SessionState::Running, 1, 5));
+        assert_eq!(s.close_agent(""), None);
+        s.sessions.update(info("s", SessionState::Exited, 1, 6));
+        assert_eq!(closed(&mut s), vec![false]);
+        assert_eq!(s.confirm_answer(ConfirmOutcome::Yes), vec![Effect::CloseAgent("s".into())]);
+        s.closing_agent("s");
+        s.agent_closed("s", Ok(()));
+        s.sessions.update(info("s", SessionState::Running, 1, 7));
+        s.sessions.update(info("s", SessionState::Exited, 1, 8));
+        assert_eq!(closed(&mut s), vec![false], "다시 띄운 뒤 진짜로 턴 도중에 끝났다");
+        // 닫지 못했다
+        s.sessions.update(info("s", SessionState::Running, 1, 9));
+        s.closing_agent("s");
+        s.agent_closed("s", Err("오류".into()));
+        s.sessions.update(info("s", SessionState::Exited, 1, 10));
+        assert_eq!(closed(&mut s), vec![false]);
     }
 }
