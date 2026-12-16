@@ -485,25 +485,93 @@ fn pinned_area_on_top_dims_other_agents_and_sends_only_differences() {
     assert!(!t.frame().contains("┌ 모델·effort "), "닫힌다");
 }
 
-/// 거르는 글은 Pinned 줄의 이름·값도 거른다 (맞은 첫 줄에 커서, 흐린 줄은 보이기만). Pinned 이름과 같은 글이면 입력한 값 줄이 없다
+/// 거르는 글은 Pinned 줄의 이름·값도 거르지만 (흐린 줄은 보이기만), 거르는 글이 바뀌면 커서는 맞은 첫 모델 줄 (없으면 Pinned가 아닌 첫 줄,
+/// 그것도 없으면 맨 위): 거르다 Enter로 Pinned 항목이 골라지지 않는다. 지울 것이 없는 BS·Ctrl+C도 같은 줄로. Pinned 이름과 같은 글이면 입력한
+/// 값 줄이 없다
 #[test]
-fn filter_matches_pinned_names_and_values() {
+fn filter_matches_pinned_but_the_cursor_goes_to_the_first_model() {
     let mut t = T::new(false, None, with_pinned(idle(None)));
     t.w = 130;
     t.run("session.spec");
     t.press("sonnet");
     let scr = t.frame();
-    assert!(scr.contains("│ Pinned ") && scr.contains("❯ 코딩용") && !scr.contains("간단한질문") && !scr.contains("남의도구"), "모델 표시 이름으로: {scr}");
-    assert!(scr.contains("  Sonnet 5.5 ") && scr.contains("│ Claude "), "에이전트 영역도: {scr}");
-    t.press("<BS><BS><BS><BS><BS><BS>high");
+    assert!(scr.contains("│ Pinned ") && scr.contains("  코딩용 ") && !scr.contains("간단한질문") && !scr.contains("남의도구"), "모델 표시 이름으로 Pinned도 거른다: {scr}");
+    assert!(scr.contains("❯ Sonnet 5.5 ") && scr.contains("│ Claude "), "커서는 맞은 첫 모델 줄 (Pinned 줄이 위에 있어도): {scr}");
+    let (m, f, p, cb) = spec_set(&t.press("<CR>")).expect("보낸다");
+    assert_eq!((m.as_deref(), f, p), (Some("sonnet"), None, None), "거르다 Enter는 모델 줄 (Pinned 항목의 effort·권한이 따라가지 않는다)");
+    t.h.callback(cb.unwrap(), true, Some(serde_json::json!({ "spec": { "model": "sonnet" }, "delivery": "now" })), &mut t.st);
+    t.st.sessions.list[0].spec = None;
+    t.run("session.spec");
+    t.press("high");
     let scr = t.frame();
-    assert!(scr.contains("❯ 코딩용") && scr.contains("남의도구") && !scr.contains("간단한질문"), "effort 값으로, 다른 에이전트 항목도 보인다 (흐리게): {scr}");
-    assert!(!scr.contains("│ Claude "), "맞는 모델이 없으면 에이전트 영역은 없다: {scr}");
-    t.press("<BS><BS><BS><BS>간단한질문");
+    assert!(scr.contains("  코딩용 ") && scr.contains("남의도구") && !scr.contains("간단한질문") && !scr.contains("│ Claude "), "effort 값으로, 다른 에이전트 항목도 (흐리게): {scr}");
+    assert!(scr.contains("❯ high (입력한 값)"), "맞은 모델이 없으면 Pinned가 아닌 첫 줄 (입력한 값 줄): {scr}");
+    t.press("<BS><BS><BS><BS>");
+    assert!(t.frame().contains("❯ Default (recommended)"), "다 지우면 맞은 첫 모델 줄: {}", t.frame());
+    t.press("<Up>");
+    assert!(t.frame().contains("❯ 간단한질문"), "{}", t.frame());
+    t.press("<BS>");
+    assert!(t.frame().contains("❯ Default (recommended)"), "지울 것이 없는 BS도 맨 위 Pinned가 아니라 첫 모델 줄: {}", t.frame());
+    t.press("<Up><C-c>");
+    assert!(t.frame().contains("❯ Default (recommended)"), "Ctrl+C도: {}", t.frame());
+    t.press("간단한질문");
     let scr = t.frame();
-    assert!(scr.contains("❯ 간단한질문") && !scr.contains("(입력한 값)"), "Pinned 이름과 같으면 입력한 값 줄이 없다: {scr}");
-    let (m, _, _, _) = spec_set(&t.press("<CR>")).expect("보낸다");
-    assert_eq!(m.as_deref(), Some("haiku"), "거르다 Enter는 맞은 Pinned 줄");
+    assert!(scr.contains("❯ 간단한질문") && !scr.contains("(입력한 값)"), "Pinned 이름과 같으면 입력한 값 줄이 없고, 다른 줄이 없으면 그 줄: {scr}");
+    let (m, _, _, _) = spec_set(&t.press("<CR>")).expect("이름을 다 쳐서 선 Pinned 줄은 Enter로 정한다");
+    assert_eq!(m.as_deref(), Some("haiku"));
+}
+
+/// 창을 연 자리의 Pinned 줄에서 움직이지 않고 Enter면 닫기만: 모델 목록이 없어 처음 커서가 Pinned 줄일 때, `/model <Pinned 이름>`. 옮겼다
+/// 돌아오면 정한다. `/model <Pinned 이름>`은 그 Pinned 줄에 커서 (이름에 맞는 다른 모델 줄이 있어도)
+#[test]
+fn enter_on_the_pinned_row_the_window_opened_on_just_closes() {
+    let mut st = with_pinned(idle(None));
+    st.transcript.models.clear();
+    let mut t = T::new(true, None, st);
+    t.w = 130;
+    t.run("session.spec");
+    assert!(t.frame().contains("❯ 코딩용"), "모델이 없으면 첫 Pinned 줄: {}", t.frame());
+    let e = t.press("<CR>");
+    assert!(spec_set(&e).is_none() && !t.frame().contains("┌ 모델·effort "), "열자마자 Enter는 닫기만: {e:?}");
+    t.run("session.spec");
+    t.press("jk");
+    assert!(t.frame().contains("❯ 코딩용"), "{}", t.frame());
+    let (m, f, p, _) = spec_set(&t.press("<CR>")).expect("옮겼다 돌아오면 정한다");
+    assert_eq!((m.as_deref(), f.as_deref(), p.as_deref()), (Some("sonnet"), Some("high"), Some("auto")));
+    // /model <Pinned 이름>: 이름에 맞는 모델 줄(Haiku 5.5 · Fastest …)이 있어도 그 Pinned 줄에 커서, 움직이지 않고 Enter는 닫기만
+    let mut st = with_pinned(idle(None));
+    st.pinned.push(pin("fast", "claude", Some("haiku"), Some("low"), None));
+    let mut t = T::new(false, None, st);
+    t.w = 130;
+    t.st.focus = WinName::INPUT;
+    t.st.input_set("/model fast");
+    t.press("<CR>");
+    let scr = t.frame();
+    assert!(scr.contains("❯ fast ") && scr.contains("  Haiku 5.5 ") && !scr.contains("(입력한 값)"), "{scr}");
+    let e = t.press("<CR>");
+    assert!(spec_set(&e).is_none() && !t.frame().contains("┌ 모델·effort "), "{e:?}");
+    // 목록에 없는 다른 이름은 지금처럼 입력한 값 줄
+    t.st.focus = WinName::INPUT;
+    t.st.input_set("/model fas");
+    t.press("<CR>");
+    assert!(t.frame().contains("❯ fas (입력한 값)"), "{}", t.frame());
+}
+
+/// 짧은 화면: 커서가 맨 위 Pinned 줄로 오면 그 위 흐린 줄·Pinned 머리 줄도 다시 보인다
+#[test]
+fn short_screen_shows_the_dim_rows_and_head_above_the_first_pinned_row() {
+    let mut st = idle(None);
+    st.pinned = vec![pin("남의도구", "codex", Some("gpt-9"), None, None), pin("코딩용", "claude", Some("sonnet"), Some("high"), Some("auto"))];
+    let mut t = T::new(true, None, st);
+    t.w = 130;
+    // 목록 4줄: 처음 커서(Default)가 보이게 맨 위 줄이 흐린 줄 다음
+    t.ht = 11;
+    t.run("session.spec");
+    let scr = t.frame();
+    assert!(scr.contains("❯ Default (recommended)") && !scr.contains("│ Pinned ") && !scr.contains("남의도구"), "처음엔 아래로 넘겨 있다: {scr}");
+    t.press("gg");
+    let scr = t.frame();
+    assert!(scr.contains("❯ 코딩용") && scr.contains("│ Pinned ") && scr.contains("남의도구"), "위 흐린 줄과 머리 줄도: {scr}");
 }
 
 /// 처음 커서는 에이전트 영역: 알린 모델을 모르면 그 영역의 첫 줄. Pinned가 없으면 영역도 없다. 모델 목록이 아직 없으면 Pinned 아래에 그 안내
@@ -538,7 +606,9 @@ fn pinned_changes_redraw_with_the_cursor_on_the_same_row() {
     t.run("session.spec");
     t.press("gg");
     assert!(t.frame().contains("❯ 코딩용"), "{}", t.frame());
+    // Pinned와 상태 묶음이 같은 고리에 바뀐다 (on_ui("status")가 on_ui("pinned")보다 먼저 그려도)
     t.st.pinned.insert(0, pin("새것", "claude", Some("default"), None, None));
+    t.st.transcript.status.effort = Some(AppliedEffort { level: Some("max".into()) });
     let scr = t.frame();
     assert!(scr.contains("새것") && scr.contains("Default (recommended)") && scr.contains("❯ 코딩용"), "새 줄이 위에 와도 커서는 같은 줄: {scr}");
     t.st.pinned.clear();
