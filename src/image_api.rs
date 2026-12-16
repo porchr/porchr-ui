@@ -3,7 +3,7 @@
 //!
 //! - `porchr.image.load(path)` → 그림 번호, 못 읽으면 nil과 까닭 글. PNG·GIF·JPEG·WebP (GIF는 프레임마다 PNG로 바꿔 둔다: 터미널이 돌린다).
 //!   파일 머리(크기·프레임 수)와 한도는 바로 보고, 프레임을 푸는 것은 뒤 스레드가 한다 (그동안 그 그림 칸은 비어 보인다. 풀다 난 오류는
-//!   엔진이 알리고 그 그림은 그리지 않는다).
+//!   엔진이 알리고 그 그림은 그리지 않는다: 놓기는 자리를 차지하지 않고, 그 파일이 그대로면 다음 load는 바로 nil과 까닭 글).
 //!   상대 경로는 읽는 중인 플러그인의 시작 파일(`entry`)이 있는 폴더에서 (그 뒤에는 절대 경로를 준다: `info(img).path`).
 //!   한도: 파일 64 MiB, 한 변 8192픽셀, GIF 프레임 500개 (다 푼 픽셀 512 MiB)
 //! - `porchr.image.info(img)` → `{ width, height, frames, path }` (픽셀), 없으면 nil
@@ -185,28 +185,52 @@ enum Pixels {
     Still(Vec<u8>, image::ImageFormat),
 }
 
+/// 파일이 그대로인지 가르는 것 (크기, 고친 때)
+type Stamp = (u64, Option<std::time::SystemTime>);
+
+/// 읽은 머리: 그림(PNG면 프레임까지), 뒤에서 풀 픽셀, 정규 경로와 그때의 파일
+struct Head {
+    pic: Picture,
+    pixels: Option<Pixels>,
+    canon: PathBuf,
+    stamp: Stamp,
+}
+
 /// 뒤 스레드에 맡기는 풀기 하나 (그동안 그림을 버렸으면 하지 않는다)
 struct Job {
     pic: std::sync::Weak<Picture>,
     pixels: Pixels,
     /// 오류 글에 쓰는 경로
     shown: String,
+    /// 못 풀면 기억할 파일 ([`GAVE_UP`])
+    canon: PathBuf,
+    stamp: Stamp,
 }
 
-/// 그림 파일을 연다: 파일을 읽고 머리에서 크기·프레임 수를 읽어 한도를 본다 (못 읽거나 형식·크기·프레임 수가 맞지 않으면 까닭 글).
-/// PNG는 그대로 프레임 하나 (터미널에 PNG로 보낸다), GIF·JPEG·WebP는 프레임을 풀 일(`Pixels`)을 같이 준다
-fn read_head(path: &Path) -> Result<(Picture, Option<Pixels>), String> {
+/// 그림 파일을 연다: 파일을 읽고 머리에서 크기·프레임 수를 읽어 한도를 본다 (못 읽거나 형식·크기·프레임 수가 맞지 않으면 까닭 글, 전에
+/// 풀다 틀린 파일이 그대로면 그 까닭 글). PNG는 그대로 프레임 하나 (터미널에 PNG로 보낸다), GIF·JPEG·WebP는 프레임을 풀 일(`Pixels`)을 같이 준다
+fn read_head(path: &Path) -> Result<Head, String> {
     let meta = std::fs::metadata(path).map_err(|e| t!("image.read_failed", path = path.display(), error = e).into_owned())?;
     if meta.len() > MAX_FILE {
         return Err(t!("image.too_large", path = path.display()).into_owned());
     }
+    let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let stamp = (meta.len(), meta.modified().ok());
+    if let Some(why) = gave_up(&canon, stamp) {
+        return Err(why);
+    }
     let bytes = std::fs::read(path).map_err(|e| t!("image.read_failed", path = path.display(), error = e).into_owned())?;
     let bad = |e: &dyn std::fmt::Display| t!("image.decode_failed", path = path.display(), error = e).into_owned();
     let too_large = || t!("image.too_large", path = path.display()).into_owned();
-    let (width, height, count, pixels) = match image::guess_format(&bytes) {
+    enum Kind {
+        Png,
+        Gif,
+        Still(image::ImageFormat),
+    }
+    let (width, height, count, kind) = match image::guess_format(&bytes) {
         Ok(image::ImageFormat::Png) => {
             let (w, h) = image::ImageReader::with_format(std::io::Cursor::new(&bytes), image::ImageFormat::Png).into_dimensions().map_err(|e| bad(&e))?;
-            (w, h, 1, None)
+            (w, h, 1, Kind::Png)
         }
         // GIF: 프레임을 풀지 않고 센다 (압축된 자료는 건너뛴다). 크기는 화면 크기 (프레임은 그 판에 겹쳐 그린다)
         Ok(image::ImageFormat::Gif) => {
@@ -227,7 +251,7 @@ fn read_head(path: &Path) -> Result<(Picture, Option<Pixels>), String> {
             if w as u64 * h as u64 * 4 * n as u64 > MAX_DECODED {
                 return Err(too_large());
             }
-            (w, h, n, Some(Pixels::Gif(bytes.clone())))
+            (w, h, n, Kind::Gif)
         }
         // JPEG·WebP (질문에 붙인 그림 등): 풀어서 PNG 한 장으로 (터미널에 보내는 것은 PNG). 움직이는 WebP는 첫 장면만
         Ok(f @ (image::ImageFormat::Jpeg | image::ImageFormat::WebP)) => {
@@ -235,19 +259,21 @@ fn read_head(path: &Path) -> Result<(Picture, Option<Pixels>), String> {
             if w as u64 * h as u64 * 4 > MAX_DECODED {
                 return Err(too_large());
             }
-            (w, h, 1, Some(Pixels::Still(bytes.clone(), f)))
+            (w, h, 1, Kind::Still(f))
         }
         _ => return Err(t!("image.bad_format", path = path.display()).into_owned()),
     };
     if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
         return Err(too_large());
     }
-    let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().into_owned();
+    let shown = canon.to_string_lossy().into_owned();
     let uid = NEXT_UID.fetch_add(1, Ordering::Relaxed);
-    Ok(match pixels {
-        None => (Picture::ready(uid, canon, width, height, vec![Frame { png: bytes, delay_ms: 0 }]), None),
-        Some(px) => (Picture::pending(uid, canon, width, height, count), Some(px)),
-    })
+    let (pic, pixels) = match kind {
+        Kind::Png => (Picture::ready(uid, shown, width, height, vec![Frame { png: bytes, delay_ms: 0 }]), None),
+        Kind::Gif => (Picture::pending(uid, shown, width, height, count), Some(Pixels::Gif(bytes))),
+        Kind::Still(f) => (Picture::pending(uid, shown, width, height, count), Some(Pixels::Still(bytes, f))),
+    };
+    Ok(Head { pic, pixels, canon, stamp })
 }
 
 impl Pixels {
@@ -293,8 +319,17 @@ impl Pixels {
 static WAKE: std::sync::Mutex<Option<crate::gfxprep::Wake>> = std::sync::Mutex::new(None);
 /// 뒤에서 풀다 난 오류 (그리는 쪽이 알린다: [`take_failures`])
 static FAILED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-/// 풀기 일꾼 (처음 맡길 때 띄운다)
-static LOADER: std::sync::OnceLock<std::sync::Mutex<std::sync::mpsc::Sender<Job>>> = std::sync::OnceLock::new();
+/// 풀다 틀린 파일 (정규 경로, 그때의 파일, 까닭 글): 그 파일이 그대로면 다음 `load`는 바로 nil과 까닭 글 (다시 풀어 다시 알리지 않는다)
+static GAVE_UP: std::sync::Mutex<Vec<(PathBuf, Stamp, String)>> = std::sync::Mutex::new(Vec::new());
+/// 기억하는 틀린 파일 수 (넘으면 오래된 것부터 잊는다)
+const GAVE_UP_MAX: usize = 256;
+/// 풀기 일꾼의 일 (처음 맡길 때 띄운다. 띄우지 못했으면 None: 그 자리에서 푼다)
+static QUEUE: std::sync::OnceLock<Option<Arc<Queue>>> = std::sync::OnceLock::new();
+
+struct Queue {
+    jobs: std::sync::Mutex<Vec<Job>>,
+    cv: std::sync::Condvar,
+}
 
 pub fn set_wake(w: crate::gfxprep::Wake) {
     *WAKE.lock().unwrap_or_else(|e| e.into_inner()) = Some(w);
@@ -305,41 +340,74 @@ pub fn take_failures() -> Vec<String> {
     std::mem::take(&mut *FAILED.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-/// 일꾼 스레드 하나가 맡긴 차례로 푼다. 그동안 버린 그림(unload·다시 읽기)은 건너뛴다
-fn loader() -> &'static std::sync::Mutex<std::sync::mpsc::Sender<Job>> {
-    LOADER.get_or_init(|| {
-        let (tx, rx) = std::sync::mpsc::channel::<Job>();
-        let spawned = std::thread::Builder::new().name("porchr-image-load".into()).spawn(move || {
-            for job in rx {
-                let Some(pic) = job.pic.upgrade() else { continue };
-                let r = job.pixels.decode(&job.shown);
-                if let Err(e) = &r {
-                    FAILED.lock().unwrap_or_else(|e| e.into_inner()).push(e.clone());
-                }
-                pic.fill(r);
-                drop(pic);
-                let wake = WAKE.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                if let Some(w) = wake {
-                    w();
-                }
-            }
-        });
-        if let Err(e) = spawned {
-            // 스레드를 못 띄우면 일이 쌓이기만 한다: 그 그림들은 그리지 않는다
-            FAILED.lock().unwrap_or_else(|e| e.into_inner()).push(e.to_string());
+fn gave_up(canon: &Path, stamp: Stamp) -> Option<String> {
+    let g = GAVE_UP.lock().unwrap_or_else(|e| e.into_inner());
+    g.iter().find(|(p, s, _)| p == canon && *s == stamp).map(|(_, _, why)| why.clone())
+}
+
+/// 일꾼 스레드 하나가 나중에 맡긴 것부터 푼다 (지금 여는 갤러리 그림이 켤 때·다시 받을 때 쌓인 그림 뒤를 기다리지 않게)
+fn queue() -> Option<&'static Queue> {
+    QUEUE
+        .get_or_init(|| {
+            let q = Arc::new(Queue { jobs: std::sync::Mutex::new(vec![]), cv: std::sync::Condvar::new() });
+            let w = q.clone();
+            let spawned = std::thread::Builder::new().name("porchr-image-load".into()).spawn(move || loop {
+                let job = {
+                    let mut jobs = w.jobs.lock().unwrap_or_else(|e| e.into_inner());
+                    while jobs.is_empty() {
+                        jobs = w.cv.wait(jobs).unwrap_or_else(|e| e.into_inner());
+                    }
+                    jobs.pop().expect("일")
+                };
+                run(job);
+            });
+            spawned.ok().map(|_| q)
+        })
+        .as_deref()
+}
+
+/// 맡은 풀기 하나: 그동안 버린 그림(unload·다시 읽기)이면 하지 않는다. 풀다 panic이 나도 그 그림만 못 푼 것으로 (일꾼은 남는다). 못 풀었으면
+/// 알릴 것에 넣고 그 파일을 기억한다. 끝나면 그리는 쪽을 깨운다
+fn run(job: Job) {
+    let Some(pic) = job.pic.upgrade() else { return };
+    let Job { pixels, shown, canon, stamp, .. } = job;
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pixels.decode(&shown)))
+        .unwrap_or_else(|_| Err(t!("image.decode_failed", path = shown, error = "panic").into_owned()));
+    if let Err(e) = &r {
+        FAILED.lock().unwrap_or_else(|e| e.into_inner()).push(e.clone());
+        let mut g = GAVE_UP.lock().unwrap_or_else(|e| e.into_inner());
+        g.retain(|(p, _, _)| *p != canon);
+        g.push((canon, stamp, e.clone()));
+        if g.len() > GAVE_UP_MAX {
+            g.remove(0);
         }
-        std::sync::Mutex::new(tx)
-    })
+    }
+    pic.fill(r);
+    drop(pic);
+    let wake = WAKE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(w) = wake {
+        w();
+    }
 }
 
 /// 그림 파일을 읽는다: 크기·프레임 수와 한도는 바로 보고(못 읽으면 까닭 글), 프레임은 GIF·JPEG·WebP면 뒤 스레드가 푼다 (Lua 부름과 그리는 길을
 /// 막지 않게: 프레임 수백 개 GIF는 몇백 ms). 푸는 동안·못 풀었으면 그 그림은 그리지 않는다 (못 푼 것은 엔진이 알린다)
 pub fn open(path: &Path) -> Result<Arc<Picture>, String> {
-    let (pic, pixels) = read_head(path)?;
-    let pic = Arc::new(pic);
-    if let Some(pixels) = pixels {
-        let job = Job { pic: Arc::downgrade(&pic), pixels, shown: path.display().to_string() };
-        let _ = loader().lock().unwrap_or_else(|e| e.into_inner()).send(job);
+    let head = read_head(path)?;
+    let pic = Arc::new(head.pic);
+    if let Some(pixels) = head.pixels {
+        let job = Job { pic: Arc::downgrade(&pic), pixels, shown: path.display().to_string(), canon: head.canon, stamp: head.stamp };
+        match queue() {
+            Some(q) => {
+                let mut jobs = q.jobs.lock().unwrap_or_else(|e| e.into_inner());
+                // 그동안 버린 그림의 일은 파일 바이트를 쥔 채 기다리지 않게 뺀다
+                jobs.retain(|j| j.pic.strong_count() > 0);
+                jobs.push(job);
+                q.cv.notify_one();
+            }
+            // 일꾼을 띄우지 못했다: 그 자리에서 (전처럼)
+            None => run(job),
+        }
     }
     Ok(pic)
 }
@@ -347,11 +415,11 @@ pub fn open(path: &Path) -> Result<Arc<Picture>, String> {
 /// 그 자리에서 다 풀어 읽는다 (시험)
 #[cfg(test)]
 pub fn decode(path: &Path) -> Result<Picture, String> {
-    let (pic, pixels) = read_head(path)?;
-    if let Some(px) = pixels {
-        pic.fill(Ok(px.decode(&path.display().to_string())?));
+    let head = read_head(path)?;
+    if let Some(px) = head.pixels {
+        head.pic.fill(Ok(px.decode(&path.display().to_string())?));
     }
-    Ok(pic)
+    Ok(head.pic)
 }
 
 /// 뒤에서 푸는 그림이 다 될 때까지 기다린다 (시험)
@@ -726,12 +794,12 @@ mod tests {
     #[test]
     fn head_counts_frames_without_decoding() {
         let root = crate::testdir::TestDir::new("image-head");
-        let (g, px) = read_head(&gif(&root, "b.gif", &[50, 0, 120])).unwrap();
-        assert!(px.is_some() && g.frames().is_none(), "GIF는 뒤에서 푼다");
-        assert_eq!((g.width, g.height, g.count), (6, 4, 3));
-        let (p, px) = read_head(&png(&root, "a.png", 16, 8)).unwrap();
-        assert!(px.is_none());
-        assert_eq!((p.width, p.height, p.count, p.frames().map(<[Frame]>::len)), (16, 8, 1, Some(1)));
+        let h = read_head(&gif(&root, "b.gif", &[50, 0, 120])).unwrap();
+        assert!(h.pixels.is_some() && h.pic.frames().is_none(), "GIF는 뒤에서 푼다");
+        assert_eq!((h.pic.width, h.pic.height, h.pic.count), (6, 4, 3));
+        let h = read_head(&png(&root, "a.png", 16, 8)).unwrap();
+        assert!(h.pixels.is_none());
+        assert_eq!((h.pic.width, h.pic.height, h.pic.count, h.pic.frames().map(<[Frame]>::len)), (16, 8, 1, Some(1)));
         let many = gif(&root, "many.gif", &vec![40; MAX_FRAMES + 1]);
         assert!(read_head(&many).map(|_| ()).unwrap_err().contains(&MAX_FRAMES.to_string()), "프레임 한도는 바로");
     }
@@ -752,9 +820,17 @@ mod tests {
         assert!(pic.frames().is_none() && !pic.ready_to_draw());
         assert!(pic.error().is_some_and(|e| e.contains("broken.gif")), "{:?}", pic.error());
         assert!(take_failures().iter().any(|m| m.contains("broken.gif")), "알릴 것");
+        // 그 파일이 그대로면 다음 load는 바로 nil과 까닭 글 (다시 풀어 다시 알리지 않는다)
+        let again = open(&root.join("broken.gif")).map(|_| ()).unwrap_err();
+        assert!(again.contains("broken.gif"), "{again}");
+        // 고친 파일은 다시 읽는다
+        gif(&root, "broken.gif", &[50]);
+        let fixed = open(&root.join("broken.gif")).unwrap();
+        wait_decoded(&fixed);
+        assert!(fixed.ready_to_draw());
     }
 
-    /// 뒤에서 다 풀면 깨운다. 그동안 버린 그림은 풀지 않는다
+    /// 뒤 스레드가 프레임을 푼다 (프레임 시간까지)
     #[test]
     fn open_decodes_in_the_background() {
         let root = crate::testdir::TestDir::new("image-open");

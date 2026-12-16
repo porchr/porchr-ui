@@ -130,6 +130,14 @@ impl UiState {
         self.before_sub || self.stale_floor.is_some_and(|floor| ev.seq > floor && ev.seq <= self.replay_seq && ev.seq > self.transcript.last_seq + 1)
     }
 
+    /// 세션 `id`의 상태(지금 상태나 든 상태)가 구독 전 표시를 달았나
+    pub(crate) fn awaits_sub(&self, id: &str) -> bool {
+        if id == self.session_id {
+            return self.before_sub;
+        }
+        self.held.get(id).is_some_and(|h| h.before_sub)
+    }
+
     /// 이 세션을 구독했다 (app.rs): 이제 이벤트를 받는다. `replay`는 처음부터 받을 때 구독한 때의 마지막 seq (거기까지는 지난 이벤트다)
     pub(crate) fn note_subscribed(&mut self, replay: Option<u64>) {
         if let Some(last) = replay {

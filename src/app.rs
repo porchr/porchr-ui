@@ -1940,7 +1940,9 @@ impl App {
             let _ = self.client.call(method::EVENTS_UNSUBSCRIBE, SessionRef { session_id: id }).await;
         }
         for id in want {
-            if self.subscribed.contains(&id) {
+            // 구독 중인데 그 상태가 구독 전 표시를 달았으면(구독 중에 상태를 새로 들었다: 없어야 하는 일) 다시 구독해 처음부터 받는다 (코어는 같은
+            // 세션의 앞 구독을 끊고 바꾼다). 그대로 두면 그 세션의 이벤트를 모두 버린다
+            if self.subscribed.contains(&id) && !self.state.awaits_sub(&id) {
                 continue;
             }
             // 지금 세션이 아니면 새 상태를 들고 구독한다. 지금 세션(포커스로 바꿔 끼웠는데 아직 들지 않았던 세션)은 지금 상태에

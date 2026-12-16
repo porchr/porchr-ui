@@ -151,6 +151,11 @@ impl Picture {
         self.frames().is_some()
     }
 
+    /// 못 풀었다 (그 그림의 놓기는 없는 것처럼: 칸·대화 창 상자 자리를 차지하지 않는다)
+    pub fn failed(&self) -> bool {
+        self.frames.get().is_some_and(|r| r.is_err())
+    }
+
     /// 못 푼 까닭 (엔진은 풀 때 알린다: image_api.rs `take_failures`)
     #[cfg(test)]
     pub fn error(&self) -> Option<&str> {

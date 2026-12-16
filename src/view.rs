@@ -203,8 +203,11 @@ fn stamp_images(f: &mut Frame, s: &mut UiState, win: WinName, inner: Rect) {
             continue;
         }
         let above = p.z >= 0;
-        // 아직 푸는 중(GIF·JPEG·WebP, image_api.rs)이거나 못 푼 그림: 그리지 못하는 터미널처럼 (글 위 그림은 빈 상자, 글 아래 그림은 없다).
-        // 다 풀면 깨워 다시 그린다
+        // 아직 푸는 중(GIF·JPEG·WebP, image_api.rs): 그리지 못하는 터미널처럼 (글 위 그림은 빈 상자, 글 아래 그림은 없다). 다 풀면 깨워 다시
+        // 그린다. 못 푼 그림은 놓기가 없는 것처럼 (빈 상자가 글을 가리지 않게)
+        if p.pic.failed() {
+            continue;
+        }
         let mode = if p.pic.ready_to_draw() { mode } else { Mode::None };
         let id = match (mode, above) {
             (Mode::Tmux, true) => {
@@ -1999,7 +2002,8 @@ fn float_wants(s: &UiState, w: usize, ranges: &[(usize, usize)]) -> Vec<crate::b
     };
     let max = crate::graphics::MAX_CELLS;
     im.placements()
-        .filter(|p| p.win == WinName::TRANSCRIPT)
+        // 못 푼 그림의 상자는 자리를 차지하지 않는다 (푸는 동안은 차지한다: 다 풀어도 글이 다시 감기지 않게)
+        .filter(|p| p.win == WinName::TRANSCRIPT && !p.pic.failed())
         .filter_map(|p| {
             let side = p.float?;
             let at = match p.anchor {
@@ -4513,11 +4517,12 @@ fn message_head(m: &MessageItem, width: usize, cx: &Cx) -> Vec<ScreenRow> {
 #[derive(Clone, Copy)]
 pub struct Cx<'a> {
     pub cwd: &'a str,
-    pub sessions: &'a [porchr_proto::SessionInfo],
+    /// 세션 목록: `Cx::session`으로만 읽는다 (읽은 블록을 세션 목록의 판에 묶는다, `SESSIONS_READ`)
+    sessions: &'a [porchr_proto::SessionInfo],
     /// 턴 멈추기 키 이름 (기다리는 자동 이어 가기 줄의 취소 안내). 묶이지 않았으면 없다
     pub cancel_key: Option<&'a str>,
-    /// 이 세션의 에이전트 (`claude`): 이어받음 줄·앞 대화 블록의 CLI 이름
-    pub session_agent: Option<&'a str>,
+    /// 이 세션의 에이전트 (`claude`): 이어받음 줄·앞 대화 블록의 CLI 이름. `Cx::agent`로만 읽는다 (세션 목록의 것)
+    session_agent: Option<&'a str>,
     /// 대화 창 꾸미기 고리 (decor.rs). 없으면 엔진 기본 모양
     pub decor: Option<&'a crate::decor::Decor>,
     /// 서브에이전트 블록 안쪽을 그리는 중 (꾸미기 고리 ctx의 `nested`)

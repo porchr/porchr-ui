@@ -322,6 +322,10 @@ async fn main() -> Result<()> {
     image_api::set_wake(std::sync::Arc::new(move || {
         let _ = loaded_tx.send(());
     }));
+    // 깨우기를 두기 전(플러그인을 읽을 때, 설정 [ui.background])에 풀다 틀린 그림도 알린다 (그 뒤의 것은 깨워서 알린다)
+    for msg in image_api::take_failures() {
+        app.state.warn(msg);
+    }
     let mut gfx = graphics::Gfx::new(gfx_mode, graphics::seed());
     gfx.under_text = gfx_support.under_text;
     gfx.keep = detected.keep;
