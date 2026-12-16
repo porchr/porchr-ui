@@ -159,6 +159,11 @@ v1jd	a|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbc
 Vjd	a|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb\nc
 dj	a|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb\nc
 yk	x\na|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+# 탭이 든 감긴 줄 (탭 위 커서는 탭 끝 칸에서)
+jj	|\t aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbcdefghijk
+j	|\t aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbcdefghijk
+k	\t aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbcdefg|hijk
+gjgk	|\t aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb
 # 넓은 글자가 화면 줄 끝에 들어가지 않아 다음 화면 줄로 간 감긴 줄 (그 앞 빈칸도 화면 열로 센다)
 j	a가가가가가가가가가가가가가가가가가가가|가가가가가가\nb
 k	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa가|나다

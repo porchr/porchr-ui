@@ -731,10 +731,13 @@ impl TextInput {
 
     fn motion_inner(&mut self, m: Motion, count: Option<usize>, normal: bool) {
         let screen = matches!(m, Motion::ScreenDown | Motion::ScreenUp) && self.wrap_width > 0;
-        // 화면 줄 이동의 지킬 열이 비었으면 감긴 줄의 화면 열 (줄 끝에 들어가지 않아 다음 화면 줄로 간 넓은 글자 앞 빈칸도 센다: nvim virtcol).
-        // 한 화면 줄이면 전처럼 (탭 위 커서는 탭 끝 칸)
+        // 화면 줄 이동의 지킬 열이 비었으면 감긴 줄의 화면 열 (줄 끝에 들어가지 않아 다음 화면 줄로 간 넓은 글자 앞 빈칸, 이어 센 열의 탭 폭도
+        // 센다: nvim virtcol). 탭 위 커서는 탭 끝 칸 (`col_want`와 같은 때)
         let want = match (screen, self.want_col) {
-            (true, None) if edit::line_rows(&self.text, self.cursor, self.wrap_width) > 1 => edit::screen_vcol(&self.text, self.cursor, self.wrap_width),
+            (true, None) if edit::line_rows(&self.text, self.cursor, self.wrap_width) > 1 => {
+                let before_anchor = self.visual.is_some_and(|(a, _)| self.cursor < a);
+                edit::screen_vcol(&self.text, self.cursor, self.wrap_width, self.rec.is_none() && !before_anchor)
+            }
             _ => self.col_want(),
         };
         // `gj` `gk`는 지킬 열을 화면 줄 폭만큼 옮겨 둔다 (nvim nv_screengo: 다음 `gj`·`j`가 그 열을 쓴다)

@@ -144,6 +144,10 @@
 {"keys":"Vjd","text":"a|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\nb\\nc","out":"b\nc","line":1,"col":0,"mode":"n","reg":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n","regtype":"V"}
 {"keys":"dj","text":"a|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\nb\\nc","out":"c","line":1,"col":0,"mode":"n","reg":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb\n","regtype":"V"}
 {"keys":"yk","text":"x\\na|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","out":"x\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","line":1,"col":0,"mode":"n","reg":"x\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n","regtype":"V"}
+{"keys":"jj","text":"|\\t aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\nbcdefghijk","out":"\t aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbcdefghijk","line":2,"col":7,"mode":"n","reg":"","regtype":"v"}
+{"keys":"j","text":"|\\t aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\nbcdefghijk","out":"\t aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbcdefghijk","line":1,"col":40,"mode":"n","reg":"","regtype":"v"}
+{"keys":"k","text":"\\t aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\nbcdefg|hijk","out":"\t aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbcdefghijk","line":1,"col":39,"mode":"n","reg":"","regtype":"v"}
+{"keys":"gjgk","text":"|\\t aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\nb","out":"\t aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb","line":1,"col":0,"mode":"n","reg":"","regtype":"v"}
 {"keys":"j","text":"a가가가가가가가가가가가가가가가가가가가|가가가가가가\\nb","out":"a가가가가가가가가가가가가가가가가가가가가가가가가가\nb","line":2,"col":0,"mode":"n","reg":"","regtype":"v"}
 {"keys":"k","text":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa가|나다","out":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa가나다","line":1,"col":2,"mode":"n","reg":"","regtype":"v"}
 {"keys":"gj","text":"a가가가가가가가가가가가가가가가가가가가|가가가가가가\\nb","out":"a가가가가가가가가가가가가가가가가가가가가가가가가가\nb","line":2,"col":0,"mode":"n","reg":"","regtype":"v"}
