@@ -371,6 +371,7 @@ async fn main() -> Result<()> {
         // 그림을 풀다 난 panic (image_api.rs `run`이 잡아 그 그림만 못 푼 것으로 한다): 터미널을 되돌리지 않는다 (앱은 계속 돈다.
         // 되돌리면 대체 화면 밖·cooked 모드에서 그리게 된다)
         if image_api::decoding() {
+            image_api::note_panic(info);
             return;
         }
         let _ = execute!(std::io::stdout(), keys.disable());

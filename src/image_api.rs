@@ -372,9 +372,13 @@ fn run(job: Job) {
     let Some(pic) = job.pic.upgrade() else { return };
     let Job { pixels, shown, canon, stamp, .. } = job;
     DECODING.with(|d| d.set(true));
-    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pixels.decode(&shown)))
-        .unwrap_or_else(|_| Err(t!("image.decode_failed", path = shown, error = "panic").into_owned()));
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pixels.decode(&shown)));
     DECODING.with(|d| d.set(false));
+    // 잡은 panic은 훅이 적어 둔 글(메시지·자리)로 알린다
+    let r = caught.unwrap_or_else(|_| {
+        let why = PANICKED.with(|p| p.take()).unwrap_or_default();
+        Err(t!("image.decode_failed", path = shown, error = format!("panic {why}")).into_owned())
+    });
     if let Err(e) = &r {
         FAILED.lock().unwrap_or_else(|e| e.into_inner()).push(e.clone());
         let mut g = GAVE_UP.lock().unwrap_or_else(|e| e.into_inner());
@@ -395,11 +399,18 @@ fn run(job: Job) {
 thread_local! {
     /// 이 스레드가 그림을 푸는 중이다 ([`run`]): 그동안 난 panic은 잡히니 panic 훅(main.rs)이 터미널을 되돌리지 않는다
     static DECODING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 푸는 동안 난 panic의 글 (훅이 적고 [`run`]이 알림 글에 쓴다)
+    static PANICKED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
 /// 이 스레드가 그림을 푸는 중인가 (panic 훅이 본다)
 pub fn decoding() -> bool {
     DECODING.with(|d| d.get())
+}
+
+/// panic 훅: 푸는 중에 난 panic의 글을 적어 둔다 (터미널에는 쓰지 않는다)
+pub fn note_panic(info: &std::panic::PanicHookInfo) {
+    PANICKED.with(|p| *p.borrow_mut() = Some(info.to_string()));
 }
 
 /// 그림 파일을 읽는다: 크기·프레임 수와 한도는 바로 보고(못 읽으면 까닭 글), 프레임은 GIF·JPEG·WebP면 뒤 스레드가 푼다 (Lua 부름과 그리는 길을
