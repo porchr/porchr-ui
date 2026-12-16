@@ -1993,6 +1993,45 @@ keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]"
 unset PORCHR_FAKE_TITLES
 export PORCHR_STATE_DIR="$STATE_BEFORE_UB"
 
+# --- @ 후보 (porchr#61): 코어가 세션 폴더 기준으로 낸 후보를 보일 글(물은 모양 그대로: ../side/)로 보이고, 넣기는 코어가 준 경로다.
+#     셸이 세션 폴더에 있고 턴이 아니면 상대 경로, ../ 밖은 절대 경로(그 폴더를 고르면 넣은 경로로 그 안을 다시 묻는다), 턴이 도는 동안은
+#     세션 폴더 안도 절대 경로 (보낼 때까지 셸이 옮겨 갈 수 있다) ---
+"$BIN" stop > /dev/null
+STATE_BEFORE_AT="$PORCHR_STATE_DIR"
+export PORCHR_STATE_DIR="$TMP/state-at"; answered
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+export PORCHR_FAKE_SCRIPT_DIR="$TMP/at-script"; mkdir -p "$PORCHR_FAKE_SCRIPT_DIR"
+ATROOT="$TMP/at-root"; mkdir -p "$ATROOT/atwork/src" "$ATROOT/side"; echo a > "$ATROOT/atwork/src/main.rs"; echo b > "$ATROOT/side/plan.md"
+printf '%s' '{"sleep":30,"reply":"오래 걸린 답"}' > "$PORCHR_FAKE_SCRIPT_DIR/atwork.0.json"
+AT="$("$BIN" new --cwd "$ATROOT/atwork")"
+ui "$AT" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (@ 후보)"
+keys i; text "@mai"
+wait_for "@src/main.rs" || fail "세션 폴더 안 후보"
+keys Enter
+wait_for "│@src/main.rs *│" || fail "셸이 세션 폴더에 있고 턴이 아니면 상대 경로를 넣는다"
+keys C-u; text "@../si"
+wait_for "@\.\./side/" || fail "../ 후보는 물은 모양 그대로 보인다"
+has "@$ATROOT/side/" && fail "목록에는 절대 경로가 아니라 보일 글"
+keys Enter
+wait_for "@$ATROOT/side/plan\.md" || fail "../ 폴더를 고르면 넣은 절대 경로로 그 안을 다시 묻는다"
+keys Enter
+wait_for "│@$ATROOT/side/plan\.md *│" || fail "넣기는 절대 경로"
+pass "@ 후보: 세션 폴더 안은 상대 경로, ../는 보일 글 그대로·넣기는 절대 경로·고른 폴더 안을 다시 묻기"
+# 턴이 도는 동안: 보일 글은 세션 폴더 기준 그대로, 넣기는 절대 경로
+keys C-u; text "오래 걸리는 질문"; keys Enter
+wait_for "$SPIN" || fail "턴이 돌아야 한다 (@ 후보)"
+keys i; text "@mai"
+wait_for "@src/main\.rs" || fail "턴 중에도 보일 글은 세션 폴더 기준"
+keys Enter
+wait_for "│@$ATROOT/atwork/src/main\.rs *│" || fail "턴이 도는 동안은 세션 폴더 안도 절대 경로를 넣는다"
+pass "@ 후보: 턴이 도는 동안은 세션 폴더 안도 절대 경로"
+"$BIN" cancel "$AT" > /dev/null
+keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (@ 후보)"
+"$BIN" stop > /dev/null
+unset PORCHR_FAKE_SCRIPT_DIR
+export PORCHR_STATE_DIR="$STATE_BEFORE_AT"
+
 # --- 머리줄·구독 사용량: 머리줄 왼쪽은 Claude Code 상태줄 모양 [모델 표시 이름] | 폴더 | 브랜치* | ctx | ses | wk | eff,
 #     오른쪽은 [권한 모드 ·] 세션 id · 상태 · 세션 이름 (porchr-ui#9). 한도는 코어가 모든 세션에서 모은 최근 값이라 다른 세션의 턴으로도 바뀐다 (usage.changed). Space au 사용량 창 ---
 "$BIN" stop > /dev/null

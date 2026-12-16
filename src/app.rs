@@ -490,8 +490,9 @@ impl App {
             }
             Background::Files { session_id, query, result } => match result {
                 Ok(r) => {
-                    let paths = r.suggestions.into_iter().map(|s| s.path).collect();
-                    self.state.file_suggestions_received(crate::complete::FileAnswer { session_id, query, paths, cwd: r.cwd });
+                    let items = r.suggestions.into_iter().map(|s| crate::complete::FileItem { path: s.path, label: s.label }).collect();
+                    let agent = r.source == porchr_proto::rpc::FileSuggestionSource::Agent;
+                    self.state.file_suggestions_received(crate::complete::FileAnswer { session_id, query, items, cwd: r.cwd, agent });
                 }
                 // 기록만 (알림 창에 뜨지 않는다: 치는 동안 덮지 않게). 옛 코어는 메서드를 모른다: 그 세션에서는 더 묻지 않는다
                 Err(e) => {

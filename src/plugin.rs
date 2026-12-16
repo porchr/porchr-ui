@@ -7718,6 +7718,61 @@ error('x')
         assert_eq!(st.input.text(), "porcu 뒤");
     }
 
+    /// `@` 후보의 보일 글과 넣을 경로 (porchr#61): 목록은 물은 모양 그대로(`label`, `../x/`·`~/x/`), 넣기는 `path`(셸 폴더·턴에 맞춘 절대 경로일 수
+    /// 있다). 답을 기다리는 동안의 거르기와 고른 줄 지키기는 보일 글로. 폴더를 고르면 넣은 절대 경로로 그 안을 다시 묻는다
+    #[test]
+    fn nvim_at_path_shows_labels_and_inserts_paths() {
+        use crate::complete::{FileAnswer, FileItem};
+        let mut h = nvim();
+        let mut st = compl_state();
+        h.start(&mut st);
+        let later = || std::time::Instant::now() + std::time::Duration::from_secs(1);
+        let item = |path: &str, label: Option<&str>| FileItem { path: path.into(), label: label.map(String::from) };
+        let answer = |q: &str, items: Vec<FileItem>| FileAnswer { session_id: "s".into(), query: q.into(), items, cwd: Some("/w/sub".into()), agent: false };
+        press(&mut h, &mut st, "i@../o");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("../o"));
+        st.file_suggestions_received(answer("../o", vec![item("/w/other/", Some("../other/")), item("/w/old.md", Some("../old.md")), item("/w/one.txt", Some("../one.txt"))]));
+        assert_eq!(labels(&st), ["../other/", "../old.md", "../one.txt"], "보일 글");
+        assert_eq!(st.completion.as_ref().unwrap().dir, None, "이 코어의 후보는 제목에 폴더가 없다");
+        // 줄을 옮기면 넣을 경로를 미리 넣는다 (창은 그대로, 다시 묻지 않는다)
+        press(&mut h, &mut st, "<C-n>");
+        assert_eq!(st.input.text(), "@/w/old.md", "옮기면 넣을 경로를 미리 넣는다");
+        assert_eq!(labels(&st), ["../other/", "../old.md", "../one.txt"], "미리 넣어도 창은 그대로");
+        assert!(st.take_file_ask(later()).is_none(), "미리 넣은 글로는 묻지 않는다");
+        // 더 치면 앞 답을 보일 글로 거르고, 고른 줄은 새 답에서도 같은 보일 글을 지킨다
+        press(&mut h, &mut st, "<Esc>");
+        st.input.clear();
+        press(&mut h, &mut st, "a@../ol");
+        assert_eq!(labels(&st), ["../old.md"], "답을 기다리며 보일 글로 거른다");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("../ol"));
+        st.file_suggestions_received(answer("../ol", vec![item("/w/old.md", Some("../old.md")), item("/w/older/", Some("../older/"))]));
+        press(&mut h, &mut st, "<C-n>");
+        assert_eq!(st.completion.as_ref().unwrap().current().map(|e| e.label.as_str()), Some("../older/"));
+        st.file_wanted = Some("../ol".into());
+        st.file_suggestions_received(answer("../ol", vec![item("/w/older/", Some("../older/")), item("/w/old.md", Some("../old.md"))]));
+        assert_eq!(st.completion.as_ref().unwrap().current().map(|e| e.label.as_str()), Some("../older/"), "고른 보일 글을 지킨다");
+        // 폴더를 고르면 넣은 절대 경로로 다시 묻고, 그 답(보일 글 없음: 경로 그대로)에서 들어온 폴더 자신은 뺀다
+        st.input.clear();
+        st.completion = None;
+        press(&mut h, &mut st, "@../ot");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("../ot"));
+        st.file_suggestions_received(answer("../ot", vec![item("/w/other/", Some("../other/"))]));
+        press(&mut h, &mut st, "<CR>");
+        assert_eq!(st.input.text(), "@/w/other/", "넣기는 경로");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("/w/other/"), "넣은 경로로 그 안을 묻는다");
+        st.file_suggestions_received(answer("/w/other/", vec![item("/w/other/", None), item("/w/other/a b.md", None)]));
+        assert_eq!(labels(&st), ["/w/other/a b.md"], "들어온 폴더 자신은 뺀다");
+        press(&mut h, &mut st, "<CR>");
+        assert_eq!(st.input.text(), "@\"/w/other/a b.md\" ", "빈칸이 든 경로는 전처럼 따옴표");
+        // 세션 폴더 안 (셸이 거기 있고 턴이 아니다): 보일 글이 없고 경로가 상대
+        st.input.clear();
+        press(&mut h, &mut st, "@ma");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("ma"));
+        st.file_suggestions_received(answer("ma", vec![item("main.rs", None)]));
+        press(&mut h, &mut st, "<CR>");
+        assert_eq!(st.input.text(), "@main.rs ");
+    }
+
     /// `@경로`: 쓰기를 멈추면 코어에 묻고, 답이 오면 첫 줄을 고른 창, Enter는 `@경로 `까지 (보내지 않는다).
     /// 폴더는 `@폴더/`까지 넣고 그 안을 다시 묻는다, 빈칸이 든 경로는 따옴표, 답을 기다리는 동안은 앞 답을 친 글로 거른다
     #[test]
@@ -7727,7 +7782,7 @@ error('x')
         let mut st = compl_state();
         h.start(&mut st);
         let later = std::time::Instant::now() + std::time::Duration::from_secs(1);
-        let answer = |q: &str, paths: &[&str]| FileAnswer { session_id: "s".into(), query: q.into(), paths: paths.iter().map(|p| p.to_string()).collect(), cwd: None };
+        let answer = |q: &str, paths: &[&str]| FileAnswer::paths("s", q, paths, None);
         press(&mut h, &mut st, "i읽어 @src/ma");
         assert!(st.completion.is_none(), "답이 오기 전에는 창이 없다");
         assert!(st.take_file_ask(std::time::Instant::now()).is_none(), "바로 묻지 않는다 (쓰기를 멈출 때)");
@@ -7781,7 +7836,8 @@ error('x')
         st.cwd = "/없는/묶음".into();
         h.start(&mut st);
         let later = || std::time::Instant::now() + std::time::Duration::from_secs(1);
-        let answer = |q: &str, cwd: Option<&str>| FileAnswer { session_id: "s".into(), query: q.into(), paths: vec!["main.rs".into(), "manual.md".into()], cwd: cwd.map(String::from) };
+        // 옛 코어의 CLI 후보 (경로가 셸 폴더 기준 상대): 그 폴더를 제목에
+        let answer = |q: &str, cwd: Option<&str>| FileAnswer { agent: true, ..FileAnswer::paths("s", q, &["main.rs", "manual.md"], cwd) };
         let dir = |st: &UiState| st.completion.as_ref().expect("창").dir.clone();
         press(&mut h, &mut st, "i@m");
         assert_eq!(st.take_file_ask(later()).as_deref(), Some("m"));
@@ -7797,6 +7853,11 @@ error('x')
         assert_eq!(st.take_file_ask(later()).as_deref(), Some("mai"));
         st.file_suggestions_received(answer("mai", None));
         assert_eq!(dir(&st), None, "폴더를 싣지 않은 답 (옛 코어)");
+        // 이 코어의 후보(`folder`)는 보일 글이 늘 세션 폴더 기준이라 셸이 다른 폴더여도 제목에 폴더가 없다 (넣을 경로가 절대 경로다)
+        press(&mut h, &mut st, "n");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("main"));
+        st.file_suggestions_received(FileAnswer { agent: false, ..answer("main", Some("/없는/묶음/porchr-docs")) });
+        assert_eq!(dir(&st), None, "이 코어의 후보");
     }
 
     /// 들어온 폴더 자신은 빼기, 빈칸이 든 따옴표 경로, 닫은 뒤 늦은 답, 앞 글의 늦은 답,
@@ -7808,7 +7869,7 @@ error('x')
         let mut st = compl_state();
         h.start(&mut st);
         let later = || std::time::Instant::now() + std::time::Duration::from_secs(1);
-        let answer = |q: &str, paths: &[&str]| FileAnswer { session_id: "s".into(), query: q.into(), paths: paths.iter().map(|p| p.to_string()).collect(), cwd: None };
+        let answer = |q: &str, paths: &[&str]| FileAnswer::paths("s", q, paths, None);
         let labels = |st: &UiState| st.completion.as_ref().map(|m| m.entries.iter().map(|e| e.label.clone()).collect::<Vec<_>>()).unwrap_or_default();
         // 들어온 폴더 자신은 뺀다
         press(&mut h, &mut st, "i@do");

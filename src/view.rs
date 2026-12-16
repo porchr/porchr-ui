@@ -6798,7 +6798,8 @@ pub(crate) mod tests {
     #[test]
     fn file_menu_title_shows_a_folder_other_than_the_session() {
         let mut s = UiState::new("s".into(), CWD.into(), None);
-        let answer = |cwd: &str| crate::complete::FileAnswer { session_id: "s".into(), query: "ma".into(), paths: vec!["main.rs".into()], cwd: Some(cwd.into()) };
+        // 옛 코어의 CLI 후보 (경로가 셸 폴더 기준 상대): 그 폴더를 제목에
+        let answer = |cwd: &str| crate::complete::FileAnswer { agent: true, ..crate::complete::FileAnswer::paths("s", "ma", &["main.rs"], Some(cwd)) };
         for c in "@ma".chars() {
             s.input.insert_char(c);
         }
