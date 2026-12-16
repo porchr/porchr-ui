@@ -799,3 +799,23 @@ fn the_screen_bundle_slash_table_runs_porchr_actions() {
     let (e, _) = send(&mut t, "/compact");
     assert_eq!(e, vec![Effect::Prompt("/compact".into())], "표에 없는 명령은 Claude에");
 }
+
+/// 입력창 화면 줄 이동의 폭은 그린 입력창 글 폭과 같다 (트리를 열거나 window를 나눠도: 그린 줄과 이동이 같은 줄을 센다)
+#[test]
+fn input_wrap_width_is_the_drawn_width() {
+    use crate::wins::WinName as W;
+    let mut t = T::new(true, None, UiState::new("s1".into(), "/w".into(), None));
+    let mut check = |t: &mut T, what: &str| {
+        t.frame();
+        let r = t.st.wins.rect(W::INPUT).expect("입력창");
+        let fh = t.st.panels.borrow().engine_frame(W::INPUT).cfg.frame_h() as usize;
+        assert_eq!(t.st.input.wrap_width(), (r.width as usize).saturating_sub(fh).max(2), "{what}: 입력창 {r:?}");
+    };
+    check(&mut t, "처음");
+    t.press("<Space>e");
+    check(&mut t, "트리");
+    t.press("<C-l><C-w>v");
+    check(&mut t, "window 나눔");
+    t.w = 50;
+    check(&mut t, "좁은 화면");
+}

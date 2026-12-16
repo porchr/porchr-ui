@@ -1,4 +1,6 @@
 # nvim 맞대기 시험. 줄: 키<Tab>글. 글의 첫 | 가 커서, \n 줄바꿈, \t 탭, \| \\ 는 그 글자.
+# 입력창은 탭을 한 칸으로 그리고 숫자 없는 j k(화면 줄)는 그린 칸으로 센다 (nvim은 탭을 tabstop까지로 센다): 탭 줄을 오가는 맞대기는
+# 숫자를 준 1j 1k(글 줄, nvim처럼 tabstop)로 센다. 그린 화면 줄 이동은 input.rs screen_moves_follow_drawn_rows
 # 고치면 tests/vim_expect.sh로 nvim.jsonl을 다시 만든다. porchr-ui 쪽은 src/vim_parity.rs
 
 # 이동
@@ -1098,9 +1100,9 @@ vj.	ab|cd\ne\nf
 vjd.	ab|cd\ne\nf\ngh\nij
 
 # 탭은 다음 tabstop까지 센다 (nvim virtcol): j k |가 탭 줄에서 같은 글자로
-jx	a|bc\n\tde
+1jx	a|bc\n\tde
 jjx	abcdefghij|k\n\tde\nabcdefghijkl
-kx	\tab\nabcdefgh|ij
+1kx	\tab\nabcdefgh|ij
 9|x	|\tdef
 j$k	|a\n\tb
 
@@ -1280,17 +1282,17 @@ vly<C-v>jp	ab|cd\nefgh
 <C-v>jlly	a|bcdef\n가나다라
 <C-v>j>	a|bcdef\n가나다라
 <C-v>jlyjp	가|나다\nabcdef\nabcdef
-<C-v>jd	a|bc\n\tde
-<C-v>jy	a|bc\n\tde
-<C-v>jIX<Esc>	a|bc\n\tde
-<C-v>jAX<Esc>	a|bc\n\tde
-<C-v>jrX	a|bc\n\tde
-<C-v>jcX<Esc>	a|bc\n\tde
-<C-v>j>	a|bc\n\tde
-<C-v>j<lt>	a|bc\n\tde
+<C-v>1jd	a|bc\n\tde
+<C-v>1jy	a|bc\n\tde
+<C-v>1jIX<Esc>	a|bc\n\tde
+<C-v>1jAX<Esc>	a|bc\n\tde
+<C-v>1jrX	a|bc\n\tde
+<C-v>1jcX<Esc>	a|bc\n\tde
+<C-v>1j>	a|bc\n\tde
+<C-v>1j<lt>	a|bc\n\tde
 <C-v>j$d	a|bc\n\tde
-<C-v>jlyjp	a|bc\n\tde\nxyz
-<C-v>jlyp	ab|c\n\tdefghijk
+<C-v>1jly1jp	a|bc\n\tde\nxyz
+<C-v>1jlyp	ab|c\n\tdefghijk
 <C-v>jIX<Esc>	|\nabc
 <C-v>jAX<Esc>	|\nabc
 <C-v>jd	|\nabc
@@ -1386,15 +1388,15 @@ gU<C-v>j	ab|cd\nefgh
 <C-v>jAX<Esc>	a|👍b\n🇰🇷cd
 <C-v>jlrX	|👨‍👩‍👧x\nabc
 <C-v>jllr👍	|abc\nabc
-<C-v>jlllx	abc|defghijk\n\tdefghij
+<C-v>1jlllx	abc|defghijk\n\tdefghij
 <C-v>jlllIX<Esc>	abc|defghijk\n\tdefghij
-<C-v>jlllAX<Esc>	abc|defghijk\n\tdefghij
-<C-v>jlllcX<Esc>	abc|defghijk\n\tdefghij
-<C-v>jlllr가	abc|defghijk\n\tdefghij
+<C-v>1jlllAX<Esc>	abc|defghijk\n\tdefghij
+<C-v>1jlllcX<Esc>	abc|defghijk\n\tdefghij
+<C-v>1jlllr가	abc|defghijk\n\tdefghij
 <C-v>jlll<lt>	abc|defghijk\nab\t\tdefghij
-<C-v>j3<lt>	abc|defghijk\nab\t\tdefghij
-<C-v>jlllyjjp	abc|defghijk\nxyz\n\tdefghij
-<C-v>jlllyjjzp	abc|defghijk\nxyz\n\tdefghij
+<C-v>1j3<lt>	abc|defghijk\nab\t\tdefghij
+<C-v>1jllly1j1jp	abc|defghijk\nxyz\n\tdefghij
+<C-v>1jllly1j1jzp	abc|defghijk\nxyz\n\tdefghij
 <C-v>jhAX<Esc>	\t|x\n\ty
 <C-v>jh<lt>	\t|x\n\ty
 <C-v>jj$AX<Esc>	|\n\n
@@ -1462,10 +1464,10 @@ r가0x	a다|라
 <C-v>jcXYZ<C-j>가나<Esc>	ab|cd\nefgh
 <C-v>kc<C-r>"<Esc>	éx\n|👍🏽ab
 <C-v>jcXYZW<C-j>가나<Esc>	ab|cd\nefgh
-jx	|\tx\nabcdefghij
-kx	abcdefghij\n|\tx
-<C-v>jyjjp	\t|x\nab\nabc\nabcd
-<C-v>jlOd	a|\tb\nabcdefghijk
+1jx	|\tx\nabcdefghij
+1kx	abcdefghij\n|\tx
+<C-v>1jy1j1jp	\t|x\nab\nabc\nabcd
+<C-v>1jlOd	a|\tb\nabcdefghijk
 <C-v>ekd	abcdef\nab|c
 <C-v>lfzgkd	ab\n|x\nab
 <C-v>2j$Wd	가\n12 34\n|가\t나\nabcdef

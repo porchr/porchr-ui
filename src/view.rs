@@ -846,8 +846,9 @@ fn draw_frame(f: &mut Frame, s: &mut UiState) {
     let tcfg = engine_cfg(s, W::TRANSCRIPT);
     let body_inner = panel_inner(&tcfg, None, body, false).0;
     let input_frame_h = s.panels.borrow().engine_frame(W::INPUT).cfg.frame_h();
-    // 입력창 글 폭은 가운데 칸 폭으로 (입력창이 숨어 있어도: 보이면 바로 그 폭으로 움직인다). window를 나눴으면 buffer 자리 폭
-    let middle_w = buf_area.width.max(body.width);
+    // 입력창 글 폭(화면 줄 이동이 감는 폭)은 그린 입력창 자리 폭으로 (그리기 `content`와 같은 폭). 입력창이 숨어 있으면 가운데 칸 폭으로
+    // (보이면 바로 그 폭으로 움직인다). window를 나눴으면 buffer 자리 폭
+    let middle_w = at(W::INPUT).map(|p| p.rect.width).unwrap_or(buf_area.width.max(body.width));
     s.input.set_wrap_width((middle_w.saturating_sub(input_frame_h) as usize).max(2));
     // 지난 이벤트를 다시 받는 동안 맨 앞 요청이 아닌 요청을 맡은 답 창 플러그인 창은 그리지 않는다 (세션을 바꾼 뒤 앞 세션의 요청이 이 세션의
     // 답 창처럼 보이지 않게: 플러그인은 다 받은 뒤 on_ui("asks")로 다시 맡는다)

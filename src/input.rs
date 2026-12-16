@@ -402,7 +402,7 @@ impl TextInput {
                 continue;
             }
             let cw = crate::wrap::cluster_width(g);
-            if c + cw > width {
+            if edit::wraps_before(c, cw, width) {
                 if line == row {
                     return last.unwrap_or(i);
                 }
@@ -738,13 +738,10 @@ impl TextInput {
 
     fn motion_inner(&mut self, m: Motion, count: Option<usize>, normal: bool) {
         let screen = matches!(m, Motion::ScreenDown | Motion::ScreenUp) && self.wrap_width > 0;
-        // 화면 줄 이동의 지킬 열이 비었으면 감긴 줄의 화면 열 (그린 화면 줄을 이어 센다: 줄 끝에 들어가지 않아 다음 화면 줄로 간 넓은 글자 앞
-        // 빈칸도 센다, 탭은 그린 대로 한 칸). 한 화면 줄이면 `col_want` (탭 위 커서는 탭 끝 칸)
+        // 화면 줄 이동의 지킬 열이 비었으면 그린 화면 열 (그린 화면 줄을 이어 센다: 줄 끝에 들어가지 않아 다음 화면 줄로 간 넓은 글자 앞
+        // 빈칸도 센다, 탭은 그린 대로 한 칸. 이동은 그려진 줄을 따른다: 한 화면 줄인 탭 줄도)
         let want = match (screen, self.want_col) {
-            (true, None) if edit::line_rows(&self.text, self.cursor, self.wrap_width) > 1 => {
-                let before_anchor = self.visual.is_some_and(|(a, _)| self.cursor < a);
-                edit::screen_vcol(&self.text, self.cursor, self.wrap_width, self.rec.is_none() && !before_anchor)
-            }
+            (true, None) => edit::screen_vcol(&self.text, self.cursor, self.wrap_width),
             _ => self.col_want(),
         };
         // `gj` `gk`는 지킬 열을 화면 줄 폭만큼 옮겨 둔다 (nvim nv_screengo: 다음 `gj`·`j`가 그 열을 쓴다)
@@ -2459,7 +2456,8 @@ impl TextInput {
             let flashed = in_flash(tline, vcol, vcol + vw.max(1) - 1);
             vcol += vw;
             let cw = crate::wrap::cluster_width(g);
-            if col + cw > width {
+            // 화면 줄 나누기는 이동·스크롤과 같은 규칙 (edit::wraps_before)
+            if edit::wraps_before(col, cw, width) {
                 lines.push(vec![]);
                 col = 0;
             }
@@ -2539,8 +2537,9 @@ mod tests {
         t
     }
 
-    /// 숫자 없는 화면 줄 이동(`j` `k` `gj` `gk`)은 그려진 화면 줄을 따른다: 입력창은 탭을 한 칸으로 감고 그리니 탭이 든 감긴 줄도
-    /// 그린 대로 한 화면 줄씩, 그 줄에서 같은 화면 열을 덮는 글자로 (짧으면 끝 글자, 넓은 글자가 넘어가 빈 칸이면 그 앞 글자)
+    /// 숫자 없는 화면 줄 이동(`j` `k` `gj` `gk`)은 그려진 화면 줄을 따른다: 입력창은 탭을 한 칸으로 감고 그리니 탭이 든 줄도(감겼든
+    /// 아니든) 그린 대로 한 화면 줄씩, 그 줄에서 같은 화면 열을 덮는 글자로 (짧으면 끝 글자, 넓은 글자가 넘어가 빈 칸이면 그 앞 글자).
+    /// 화면 줄을 나누는 곳(`edit::all_screen_rows`: 스크롤·`H` `M` `L`·flash 보이는 곳)도 그린 것과 같다
     #[test]
     fn screen_moves_follow_drawn_rows() {
         use unicode_segmentation::UnicodeSegmentation;
@@ -2551,6 +2550,10 @@ mod tests {
             (format!("xyz\n\t{a45}\nbcdefghijk"), 40),
             (format!("ab\tcd{}\tx{}\nend", "가".repeat(9), "a".repeat(30)), 20),
             (format!("\t\t{}가가{}\tq", "b".repeat(17), "c".repeat(18)), 20),
+            // 탭이 든 줄을 오간다: 감긴 탭 줄 → 한 줄 탭 줄, 한 줄 탭 줄 → 감긴 탭 줄, tabstop으로는 창 폭을 넘는 한 줄 탭 줄 (그린 칸으로 센다)
+            (format!("\t{a45}\n\tbcdefghijk"), 40),
+            (format!("\tbcd\n\t{a45}"), 40),
+            (format!("{}{}\n{}", "\t".repeat(5), "a".repeat(30), "b".repeat(39)), 40),
         ];
         for (text, w) in cases {
             let mut t = TextInput::default();
@@ -2563,6 +2566,8 @@ mod tests {
             };
             let at: Vec<(usize, (usize, usize))> = starts.iter().map(|&p| (p, drawn(&mut t, p))).collect();
             let last_row = at.iter().map(|(_, (r, _))| *r).max().unwrap();
+            let drawn_starts: Vec<usize> = (0..=last_row).filter_map(|r| at.iter().filter(|(_, (rr, _))| *rr == r).map(|(p, _)| *p).min()).collect();
+            assert_eq!(edit::all_screen_rows(&text, w), drawn_starts, "{text:?} 폭 {w}: 화면 줄 나누기");
             // 화면 줄 r에서 화면 열 c를 덮는 글자 (그 줄에서 c 앞으로 가장 가까운 글자)
             let cover = |r: usize, c: usize| at.iter().filter(|(_, (rr, cc))| *rr == r && *cc <= c).map(|(p, _)| *p).max();
             for &(p, (r, c)) in &at {

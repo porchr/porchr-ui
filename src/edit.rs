@@ -1473,17 +1473,36 @@ fn sentence_prev(t: &str, p: usize) -> usize {
 
 /// 글 줄 ls의 화면 줄 처음들 (폭 width로 글자 단위로 감는다. input.rs `layout_hl`과 같다)
 fn screen_rows(t: &str, ls: usize, width: usize) -> Vec<usize> {
-    let le = line_end(t, ls);
     let mut rows = vec![ls];
-    let mut col = 0;
-    for (i, cw) in clusters(&t[ls..le]) {
-        if col + cw > width && col > 0 {
-            rows.push(ls + i);
-            col = 0;
+    let mut row = 0;
+    for (b, r, _, _) in drawn_cells(t, ls, width) {
+        if r > row {
+            rows.push(b);
+            row = r;
         }
-        col += cw;
     }
     rows
+}
+
+/// 입력창이 글을 화면 줄로 감는 규칙 (그리기 `TextInput::layout_paint`·화면 줄 이동·스크롤이 같이 쓴다): 화면 열 col에서 폭 cw인 글자가
+/// 줄에 들어가지 않으면 다음 화면 줄 처음으로 (넓은 글자는 그 앞 빈칸을 남긴다). 탭도 글자 폭(한 칸)이다
+pub fn wraps_before(col: usize, cw: usize, width: usize) -> bool {
+    width > 0 && col > 0 && col + cw > width
+}
+
+/// 글 줄 처음 ls부터 그린 대로 글자마다 (바이트, 화면 줄, 줄 안 화면 열, 폭)
+fn drawn_cells(t: &str, ls: usize, width: usize) -> Vec<(usize, usize, usize, usize)> {
+    let (mut row, mut col) = (0, 0);
+    clusters(&t[ls..line_end(t, ls)])
+        .map(|(i, cw)| {
+            if wraps_before(col, cw, width) {
+                row += 1;
+                col = 0;
+            }
+            col += cw;
+            (ls + i, row, col - cw, cw)
+        })
+        .collect()
 }
 
 /// 글 전체의 화면 줄 처음들 (폭 width, 0이면 글 줄)
@@ -1531,43 +1550,19 @@ fn pos_in_row(t: &str, s: usize, e: usize, col: usize) -> usize {
     }
 }
 
-/// 글 줄 처음 ls부터 글자마다 (바이트, 화면 열 처음, 폭)과 줄 전체 칸 수, 화면 줄 수. 감긴 줄은 입력창이 그린 대로 (탭도 한 칸,
-/// 화면 줄 끝에 들어가지 않는 넓은 글자는 다음 화면 줄 처음에서: [`screen_rows`]) 화면 줄마다 폭 width를 다 쓴 것으로 이어 센다
-/// (그 앞 빈칸도 센다, nvim virtcol처럼). 한 화면 줄이면 nvim처럼 탭은 다음 tabstop까지 (`col_of`: 숫자를 준 `j` `k`와 같다)
+/// 글 줄 처음 ls부터 글자마다 (바이트, 화면 열 처음, 폭)과 줄 전체 칸 수, 화면 줄 수: 그린 화면 줄([`drawn_cells`])을 줄마다 폭 width를
+/// 다 쓴 것으로 이어 센다 (화면 줄 끝에 들어가지 않아 다음 줄로 간 넓은 글자 앞 빈칸도 센다, nvim virtcol처럼). 탭은 그린 대로 한 칸
+/// (입력창은 탭을 tabstop으로 그리지 않는다: 숫자를 준 `j` `k`의 글 줄 이동은 nvim처럼 tabstop으로 센다, `col_of`)
 fn vcells(t: &str, ls: usize, width: usize) -> (Vec<(usize, usize, usize)>, usize, usize) {
-    let gs: Vec<(usize, &str)> = t[ls..line_end(t, ls)].grapheme_indices(true).collect();
-    let mut out = Vec::with_capacity(gs.len());
-    let (mut row, mut col) = (0, 0);
-    for &(i, g) in &gs {
-        let cw = cluster_width(g);
-        if width > 0 && col + cw > width && col > 0 {
-            row += 1;
-            col = 0;
-        }
-        out.push((ls + i, row * width + col, cw));
-        col += cw;
-    }
-    if row > 0 {
-        return (out, row * width + col, row + 1);
-    }
-    let mut v = 0;
-    for (c, &(_, g)) in out.iter_mut().zip(&gs) {
-        let w = width_at(v, g);
-        (c.1, c.2) = (v, w);
-        v += w;
-    }
-    (out, v, 1)
+    let cells = drawn_cells(t, ls, width);
+    let (rows, end) = cells.last().map_or((1, 0), |&(_, r, c, w)| (r + 1, r * width + c + w));
+    (cells.into_iter().map(|(b, r, c, w)| (b, r * width + c, w)).collect(), end, rows)
 }
 
-/// 글 줄 처음부터 센 p의 화면 열 ([`vcells`]: 감긴 줄은 그린 화면 줄을 이어 센다). `tab_end`면 커서가 탭 위일 때 탭 끝 칸
-/// (normal 커서는 탭 끝에 보인다. 감긴 줄의 탭은 한 칸이라 그대로)
-pub fn screen_vcol(t: &str, p: usize, width: usize, tab_end: bool) -> usize {
+/// 글 줄 처음부터 센 p의 화면 열 ([`vcells`]: 그린 화면 줄을 이어 센다)
+pub fn screen_vcol(t: &str, p: usize, width: usize) -> usize {
     let (cells, total, _) = vcells(t, line_start(t, p), width);
-    match cells.iter().find(|c| c.0 == p) {
-        Some(&(_, v, w)) if tab_end && char_at(t, p) == Some('\t') => v + w.max(1) - 1,
-        Some(&(_, v, _)) => v,
-        None => total,
-    }
+    cells.iter().find(|c| c.0 == p).map_or(total, |c| c.1)
 }
 
 /// p가 든 글 줄의 화면 줄 수 (폭 width, 입력창이 그린 대로)
@@ -1603,7 +1598,7 @@ pub fn screen_go(t: &str, p: usize, down: bool, n: usize, want: usize, width: us
     let atend = want == usize::MAX;
     let mut cw = if atend {
         // 줄 끝에 붙어 간다: 화면 줄의 마지막 열
-        let vc = screen_vcol(t, p, width, false);
+        let vc = screen_vcol(t, p, width);
         let mut c = width - 1;
         if vc > c {
             c += ((vc - c - 1) / width + 1) * width;
