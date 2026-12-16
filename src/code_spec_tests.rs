@@ -392,3 +392,156 @@ fn missing_cli_guide_and_unknown_status_keeps_the_list() {
     t.run("session.spec");
     assert!(t.frame().contains("❯ Default (recommended)"), "{}", t.frame());
 }
+
+fn pin(name: &str, agent: &str, model: Option<&str>, effort: Option<&str>, mode: Option<&str>) -> porchr_proto::rpc::PinnedSpec {
+    porchr_proto::rpc::PinnedSpec { name: name.into(), agent: agent.into(), model: model.map(Into::into), effort: effort.map(Into::into), permission_mode: mode.map(Into::into) }
+}
+
+/// 설정 파일 [[pinned]] 셋 (가운데는 다른 에이전트)
+fn with_pinned(mut st: UiState) -> UiState {
+    st.pinned = vec![
+        pin("코딩용", "claude", Some("sonnet"), Some("high"), Some("auto")),
+        pin("남의도구", "codex", Some("gpt-9"), Some("high"), None),
+        pin("간단한질문", "claude", Some("haiku"), None, Some("default")),
+    ];
+    st
+}
+
+/// 화면 줄에서 그 글이 시작하는 칸의 글자색·꾸밈
+fn cell_style(t: &mut T, needle: &str) -> (ratatui::style::Color, ratatui::style::Modifier) {
+    let scr = t.frame();
+    let (y, line) = scr.lines().enumerate().find(|(_, l)| l.contains(needle)).unwrap_or_else(|| panic!("{needle} 없음: {scr}"));
+    let x = unicode_width::UnicodeWidthStr::width(&line[..line.find(needle).unwrap()]) as u16;
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(t.w, t.ht)).unwrap();
+    term.draw(|f| crate::view::draw(f, &mut t.st)).unwrap();
+    let c = term.backend().buffer().cell((x, y as u16)).unwrap().clone();
+    (c.fg, c.modifier)
+}
+
+/// porchr-nvim <leader>bm: 맨 위 Pinned 머리 줄(에이전트 머리 줄과 같은 모양) 아래 적은 차례의 항목 (왼쪽 이름, 오른쪽 모델 표시 이름·effort·
+/// 권한, 적은 칸만, default는 manual), 빈 줄, 그 아래 Claude 영역. 다른 에이전트 항목은 흐리고 커서가 건너뛴다. 처음 커서는 에이전트 영역의
+/// 지금 모델. Pinned 줄에 서면 effort·권한 줄은 그 항목의 값이고 h l Tab은 아무것도 하지 않는다. Enter는 다른 칸만 보내고, 다 같으면 닫기만
+#[test]
+fn pinned_area_on_top_dims_other_agents_and_sends_only_differences() {
+    let mut t = T::new(true, None, with_pinned(idle(None)));
+    t.w = 130;
+    t.st.focus = WinName::TRANSCRIPT;
+    t.press("<Esc>");
+    t.press("<Space>bm");
+    let scr = t.frame();
+    assert!(scr.contains("│ Pinned "), "Pinned 머리 줄: {scr}");
+    // 이름 칸은 모든 줄에 같다 (가장 긴 이름 Default (recommended) 21칸 + 2)
+    let row = |name: &str, desc: &str| format!("  {name}{}{desc}", " ".repeat(21 + 2 - unicode_width::UnicodeWidthStr::width(name)));
+    assert!(scr.contains(&row("코딩용", "Sonnet 5.5·high·auto")), "이름 칸, 모델 표시 이름·effort·권한: {scr}");
+    assert!(scr.contains(&row("남의도구", "gpt-9·high")), "다른 에이전트 항목은 값 그대로: {scr}");
+    assert!(scr.contains(&row("간단한질문", "Haiku 5.5·manual")), "적은 칸만, default는 manual: {scr}");
+    let at = |n: &str| scr.find(n).unwrap_or_else(|| panic!("{n}: {scr}"));
+    assert!(at("Pinned") < at("코딩용") && at("코딩용") < at("남의도구") && at("남의도구") < at("간단한질문") && at("간단한질문") < at("│ Claude "), "차례: {scr}");
+    let lines: Vec<&str> = scr.lines().collect();
+    let claude = lines.iter().position(|l| l.contains("│ Claude ")).unwrap();
+    assert!(lines[claude - 1].trim_matches(|c| c == '│' || c == ' ').is_empty(), "두 영역 사이 빈 줄: {scr}");
+    assert!(scr.contains("❯ Default (recommended)"), "처음 커서는 에이전트 영역의 지금 모델: {scr}");
+    assert!(scr.contains(&row("Sonnet 5.5", "Everyday tasks")), "모델 줄도 같은 이름 칸: {scr}");
+    // 흐림: 다른 에이전트 항목의 이름은 설명 글과 같은 Dim, 고를 수 있는 항목의 이름은 아니다
+    let dim = cell_style(&mut t, "Everyday tasks");
+    assert_eq!(cell_style(&mut t, "남의도구"), dim, "다른 에이전트 항목은 흐리다");
+    assert_ne!(cell_style(&mut t, "코딩용"), dim, "고를 수 있는 항목은 흐리지 않다");
+    // k: Pinned 줄로, 다른 에이전트 항목은 건너뛴다
+    t.press("k");
+    let scr = t.frame();
+    assert!(scr.contains("❯ 간단한질문"), "{scr}");
+    assert!(scr.contains("effort  이 모델은 effort를 받지 않는다") && scr.contains("권한    ⏸ manual "), "그 항목의 모델·권한 (default는 manual): {scr}");
+    t.press("k");
+    let scr = t.frame();
+    assert!(scr.contains("❯ 코딩용") && !scr.contains("❯ 남의도구"), "다른 에이전트 항목에는 커서가 서지 않는다: {scr}");
+    assert!(scr.contains("effort  low · medium · [high]"), "Pinned 줄: effort 줄은 그 항목의 값: {scr}");
+    assert!(scr.contains("권한    ⏸ manual → ⏵⏵ auto"), "Pinned 줄: 권한 줄은 그 항목의 값: {scr}");
+    assert!(t.press("hl<Tab>").iter().all(|x| !matches!(x, Effect::SpecSet { .. })));
+    t.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
+    let after = t.frame();
+    assert!(after.contains("effort  low · medium · [high]") && after.contains("권한    ⏸ manual → ⏵⏵ auto"), "h l Tab은 그 줄의 값을 바꾸지 않는다: {after}");
+    t.press("k");
+    assert!(t.frame().contains("❯ 코딩용"), "맨 위");
+    // Enter: 그 항목의 칸 가운데 지금과 다른 칸 (spec이 없다: 모델·effort, 권한은 manual과 다르다)
+    let (m, f, p, cb) = spec_set(&t.press("<CR>")).expect("보낸다");
+    assert_eq!((m.as_deref(), f.as_deref(), p.as_deref()), (Some("sonnet"), Some("high"), Some("auto")));
+    // 일부만 됐어도 ok면 닫는다 (엔진이 된 칸과 안 된 칸을 알린다)
+    t.h.callback(cb.unwrap(), true, Some(serde_json::json!({ "spec": { "model": "sonnet" }, "failed": [{ "field": "permission_mode", "error": "x" }] })), &mut t.st);
+    assert!(!t.frame().contains("┌ 모델·effort "), "닫힌다");
+    // 적지 않은 칸은 보내지 않는다, default는 manual로 맞댄다 (지금 manual이라 보내지 않는다)
+    t.press("<Space>bm");
+    t.press("ggj");
+    assert!(t.frame().contains("❯ 간단한질문"), "{}", t.frame());
+    let (m, f, p, _) = spec_set(&t.press("<CR>")).expect("보낸다");
+    assert_eq!((m.as_deref(), f, p), (Some("haiku"), None, None));
+    t.press("<Esc>");
+    // 다 같으면 보내지 않고 닫는다
+    t.st.sessions.list[0].spec = Some(AgentSpec { model: Some("sonnet".into()), effort: Some("high".into()), ..Default::default() });
+    t.st.transcript.status.permission_mode = Some("auto".into());
+    t.press("<Space>bm");
+    assert!(t.frame().contains("❯ Sonnet 5.5"), "처음 커서는 spec 모델 (Pinned 줄의 모델 값이 아니다): {}", t.frame());
+    t.press("gg");
+    assert!(spec_set(&t.press("<CR>")).is_none(), "다 같으면 보내지 않는다");
+    assert!(!t.frame().contains("┌ 모델·effort "), "닫힌다");
+}
+
+/// 거르는 글은 Pinned 줄의 이름·값도 거른다 (맞은 첫 줄에 커서, 흐린 줄은 보이기만). Pinned 이름과 같은 글이면 입력한 값 줄이 없다
+#[test]
+fn filter_matches_pinned_names_and_values() {
+    let mut t = T::new(false, None, with_pinned(idle(None)));
+    t.w = 130;
+    t.run("session.spec");
+    t.press("sonnet");
+    let scr = t.frame();
+    assert!(scr.contains("│ Pinned ") && scr.contains("❯ 코딩용") && !scr.contains("간단한질문") && !scr.contains("남의도구"), "모델 표시 이름으로: {scr}");
+    assert!(scr.contains("  Sonnet 5.5 ") && scr.contains("│ Claude "), "에이전트 영역도: {scr}");
+    t.press("<BS><BS><BS><BS><BS><BS>high");
+    let scr = t.frame();
+    assert!(scr.contains("❯ 코딩용") && scr.contains("남의도구") && !scr.contains("간단한질문"), "effort 값으로, 다른 에이전트 항목도 보인다 (흐리게): {scr}");
+    assert!(!scr.contains("│ Claude "), "맞는 모델이 없으면 에이전트 영역은 없다: {scr}");
+    t.press("<BS><BS><BS><BS>간단한질문");
+    let scr = t.frame();
+    assert!(scr.contains("❯ 간단한질문") && !scr.contains("(입력한 값)"), "Pinned 이름과 같으면 입력한 값 줄이 없다: {scr}");
+    let (m, _, _, _) = spec_set(&t.press("<CR>")).expect("보낸다");
+    assert_eq!(m.as_deref(), Some("haiku"), "거르다 Enter는 맞은 Pinned 줄");
+}
+
+/// 처음 커서는 에이전트 영역: 알린 모델을 모르면 그 영역의 첫 줄. Pinned가 없으면 영역도 없다. 모델 목록이 아직 없으면 Pinned 아래에 그 안내
+#[test]
+fn first_cursor_is_in_the_agent_area_and_no_models_note_stays() {
+    let mut st = with_pinned(idle(None));
+    st.transcript.status.model = None;
+    let mut t = T::new(true, None, st);
+    t.w = 130;
+    t.run("session.spec");
+    let scr = t.frame();
+    assert!(scr.contains("❯ Default (recommended)") && !scr.contains("❯ 코딩용"), "{scr}");
+    t.press("<Esc>");
+    t.st.pinned.clear();
+    t.run("session.spec");
+    assert!(!t.frame().contains("Pinned"), "{}", t.frame());
+    t.press("<Esc>");
+    t.st.pinned = with_pinned(idle(None)).pinned;
+    t.st.transcript.models.clear();
+    t.run("session.spec");
+    let scr = t.frame();
+    assert!(scr.contains("│ Pinned ") && scr.contains("   sonnet·high·auto"), "목록에 없으면 모델 값 그대로: {scr}");
+    assert!(scr.contains("모델 목록이 아직 없다: 에이전트를 한 번 띄우면 온다. Ctrl+F로 이름을 쓰면 그대로 넘긴다"), "{scr}");
+    assert!(scr.find("코딩용").unwrap() < scr.find("모델 목록이 아직 없다").unwrap(), "안내는 에이전트 영역 자리에: {scr}");
+}
+
+/// 설정 파일 [[pinned]]가 바뀌면(on_ui("pinned")) 열린 창을 다시 그리고 커서는 같은 줄에
+#[test]
+fn pinned_changes_redraw_with_the_cursor_on_the_same_row() {
+    let mut t = T::new(true, None, with_pinned(idle(None)));
+    t.w = 130;
+    t.run("session.spec");
+    t.press("gg");
+    assert!(t.frame().contains("❯ 코딩용"), "{}", t.frame());
+    t.st.pinned.insert(0, pin("새것", "claude", Some("default"), None, None));
+    let scr = t.frame();
+    assert!(scr.contains("새것") && scr.contains("Default (recommended)") && scr.contains("❯ 코딩용"), "새 줄이 위에 와도 커서는 같은 줄: {scr}");
+    t.st.pinned.clear();
+    let scr = t.frame();
+    assert!(!scr.contains("Pinned") && !scr.contains("코딩용") && scr.contains("┌ 모델·effort "), "비면 영역이 없다: {scr}");
+}
