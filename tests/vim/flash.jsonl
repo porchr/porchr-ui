@@ -81,10 +81,17 @@
 {"keys":"tc$d,","text":"|abcabc","out":"abca","line":1,"col":3,"mode":"n","reg":"bc","regtype":"v","top":1,"paint":"bmlb","labels":""}
 {"keys":"Tb$d,","text":"abcab|c","out":"abcabc","line":1,"col":5,"mode":"n","reg":"","regtype":"v","top":1,"paint":"blmblm","labels":""}
 {"keys":"Fbd,","text":"abcab|c","out":"abcabc","line":1,"col":4,"mode":"n","reg":"","regtype":"v","top":1,"paint":"blbbl.","labels":""}
+{"keys":"fc$d,.","text":"|abcabcabcabc","out":"ab","line":1,"col":1,"mode":"n","reg":"cabcab","regtype":"v","top":1,"paint":"bb","labels":""}
+{"keys":"fc$d,..","text":"|abcabcabcabc","out":"ab","line":1,"col":1,"mode":"n","reg":"cabcab","regtype":"v","top":1,"paint":"bb","labels":""}
 {"keys":"fc$,;;","text":"|abcabcabc","out":"abcabcabc","line":1,"col":2,"mode":"n","reg":"","regtype":"v","top":1,"paint":"bblbblbbl","labels":""}
 {"keys":"fc$,,,","text":"|abcabcabc","out":"abcabcabc","line":1,"col":8,"mode":"n","reg":"","regtype":"v","top":1,"paint":"bblbblbbm","labels":""}
 {"keys":"fc$,f","text":"|abcabcabc","out":"abcabcabc","line":1,"col":8,"mode":"n","reg":"","regtype":"v","top":1,"paint":"bblbblbbm","labels":""}
 {"keys":"fcF;","text":"|abcabc","out":"abcabc","line":1,"col":5,"mode":"n","reg":"","regtype":"v","top":1,"paint":".blbbm","labels":""}
+{"keys":"fb3,","text":"|abababab","out":"abababab","line":1,"col":1,"mode":"n","reg":"","regtype":"v","top":1,"paint":".mblblbl","labels":""}
+{"keys":"fb2,","text":"|abababab","out":"abababab","line":1,"col":1,"mode":"n","reg":"","regtype":"v","top":1,"paint":".mblblbl","labels":""}
+{"keys":"fb5;","text":"|abababab","out":"abababab","line":1,"col":1,"mode":"n","reg":"","regtype":"v","top":1,"paint":".mblblbl","labels":""}
+{"keys":"fb2;","text":"|abababab","out":"abababab","line":1,"col":5,"mode":"n","reg":"","regtype":"v","top":1,"paint":".lblbmbl","labels":""}
+{"keys":"fb3;","text":"|abababab","out":"abababab","line":1,"col":7,"mode":"n","reg":"","regtype":"v","top":1,"paint":".lblblbm","labels":""}
 {"keys":"s","text":"|abc abc\\nabc Abc","out":"abc abc\nabc Abc","line":1,"col":0,"mode":"n","reg":"","regtype":"v","top":1,"paint":"bbbbbbb/bbbbbbb","labels":""}
 {"keys":"sb","text":"|abc abc\\nabc Abc","out":"abc abc\nabc Abc","line":1,"col":0,"mode":"n","reg":"","regtype":"v","top":1,"paint":"bcbbbmb/bmbbbmb","labels":"1:2=a 1:6=s 2:2=d 2:6=f"}
 {"keys":"sbs","text":"|abc abc\\nabc Abc","out":"abc abc\nabc Abc","line":1,"col":5,"mode":"n","reg":"","regtype":"v","top":1,"paint":"","labels":""}

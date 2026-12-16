@@ -2135,6 +2135,7 @@ impl PluginHost {
                 if let Some((fwd, till)) = a.find_kind() {
                     if let Some(f) = st.flash_char_again(fwd, till) {
                         st.flash_reversed_by(f, count);
+                        st.flash_count(f, count);
                         return self.act(Action::Motion(Motion::Find(f)), st, count);
                     }
                     st.flash_char_begin(fwd, till);
@@ -2166,6 +2167,8 @@ impl PluginHost {
             st.flash_char_repeat();
             if let Some(Motion::Find(f)) = st.resolve_motion(m) {
                 st.flash_reversed_by(f, count);
+                // 갈 이동은 돌아 찾기를 켠 뒤의 것
+                st.flash_count(crate::edit::Find { wrap: st.flash_wrap(), ..f }, count);
             }
         }
         // 연산자를 쓸 수 있는 곳: 입력창, 대화 창의 복사(y. 본문은 읽기 전용)

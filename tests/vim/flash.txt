@@ -91,11 +91,20 @@ tc$y,	1	|abcabc
 tc$d,	1	|abcabc
 Tb$d,	1	abcab|c
 Fbd,	1	abcab|c
+# 되풀이(.)는 처음 찾기 키 쪽으로 그 돌아 찾기대로 (flash: 찾기 상태로 뛴다)
+fc$d,.	1	|abcabcabcabc
+fc$d,..	1	|abcabcabcabc
 # 반대쪽으로 간 뒤에는 끝에서 돌아 찾는다 (flash char: 그 앞 맞는 곳이 처음 찾은 쪽에 있으면)
 fc$,;;	1	|abcabcabc
 fc$,,,	1	|abcabcabc
 fc$,f	1	|abcabcabc
 fcF;	1	|abcabc
+# 숫자를 준 ; ,가 못 가면 다음 맞는 곳(커서 자리 칠)이 그 숫자째, 가면 하나째
+fb3,	1	|abababab
+fb2,	1	|abababab
+fb5;	1	|abababab
+fb2;	1	|abababab
+fb3;	1	|abababab
 
 # s: 친 글이 맞는 보이는 곳마다 그 뒤 글자에 이름표 (가까운 차례, 맞는 곳 뒤 글자는 빼고, 글을 늘려도 소문자 이름표는 그 자리)
 s	1	|abc abc\nabc Abc

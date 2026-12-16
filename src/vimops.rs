@@ -268,9 +268,12 @@ impl UiState {
         self.vim.replaying = true;
         self.enter_insert = false;
         let effect = match ch.kind {
-            ChangeKind::Op(op, target) => {
-                // 글자 찾기로 한 연산자를 되풀이하면 그 찾기를 다시 칠한다 (flash는 `.`에도 칠을 보인다)
+            ChangeKind::Op(op, mut target) => {
+                // 글자 찾기로 한 연산자를 되풀이하면 그 찾기를 다시 칠한다 (flash는 `.`에도 칠을 보인다). flash char의 `.`는 찾기 상태의
+                // 쪽(처음 찾기 키의 쪽)으로 그 돌아 찾기대로 뛴다: `d,`의 `.`도 `,`의 반대쪽, 처음 키 쪽으로
                 if let OpTarget::Motion(Motion::Find(f)) = target {
+                    let f = Find { forward: f.motion_forward, ..f };
+                    target = OpTarget::Motion(Motion::Find(f));
                     self.flash_char_found(f);
                 }
                 self.operate(op, target, count)

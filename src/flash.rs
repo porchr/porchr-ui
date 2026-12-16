@@ -110,6 +110,9 @@ pub struct Flash {
     used: HashMap<usize, char>,
     /// 글자 찾기가 반대쪽으로 간 뒤 돌아 찾기를 켰다 (flash char `M.prev`: 그 뒤 찾기는 끝에서 돌고, 보이는 곳 전체를 흐리게·보이는 맞는 곳을 모두 칠한다)
     pub wrap: bool,
+    /// 글자 찾기: 다음 맞는 곳은 만든 때의 커서에서 이 숫자째 (flash는 찾기 키마다 그 키의 숫자 `count1`로 다음 맞는 곳을 다시 정한다.
+    /// 커서가 움직이면 다시 그릴 때 하나째로 돌아가니, 숫자를 준 `;` `,`·찾기 키가 못 갔을 때만 남는다)
+    count: usize,
 }
 
 /// `s`에서 친 키 하나의 결과
@@ -144,7 +147,7 @@ impl Flash {
     }
 
     fn new(win: WinName, mode: Mode, start: usize) -> Self {
-        Self { win, mode, start, seen: (start, 0, false), matches: vec![], target: None, used: HashMap::new(), wrap: false }
+        Self { win, mode, start, seen: (start, 0, false), matches: vec![], target: None, used: HashMap::new(), wrap: false, count: 1 }
     }
 
     pub fn is_jump(&self) -> bool {
@@ -188,14 +191,17 @@ impl Flash {
         // 찾은 글자 한 글자 옆이라 한 글자 넓게)
         let lo = edit::prev(t, v.from.min(start));
         let hi = edit::next(t, v.to.max(edit::next(t, start)).min(t.len())).min(t.len());
-        // 돌아 찾으면 다음 맞는 곳이 보이는 곳 밖을 돌아 올 수 있어 글 전체 (반대쪽으로 간 뒤에만)
-        let (lo, hi) = if self.wrap { (0, t.len()) } else { (lo, hi) };
         let hits = char_hits(t, f, till, forward, lo, hi);
         let visible = |p: usize| p >= v.from && p < v.to;
-        // 다음 맞는 곳: 만든 때의 커서에서 찾는 쪽으로 처음 것 (돌아 찾으면 끝에서 돌아, 보이지 않으면 반대쪽, 그것도 아니면 없다)
-        let wrapped = |a: Option<usize>, b: Option<usize>| if self.wrap { a.or(b) } else { a };
-        let after = wrapped(hits.iter().map(|h| h.0).find(|p| *p > start), hits.first().map(|h| h.0));
-        let before = wrapped(hits.iter().map(|h| h.0).rev().find(|p| *p < start), hits.last().map(|h| h.0));
+        // 다음 맞는 곳: 만든 때의 커서에서 찾는 쪽으로 처음 것 (돌아 찾으면 끝에서 돌아, 보이지 않으면 반대쪽, 그것도 아니면 없다).
+        // 돌아 찾으면(반대쪽으로 간 뒤에만) 훑은 곳 밖을 돌아 올 수 있다: 훑은 곳에 없을 때만 밖을 가까운 쪽부터 보고 처음 것에서 멈춘다
+        // (밖이면 보이지 않으니 있나 없나만 알면 된다)
+        let outside = |from: usize, to: usize, rev: bool| if self.wrap { first_hit(t, f, till, forward, from, to, rev) } else { None };
+        let wrap_to = |p: Option<&(usize, usize)>| if self.wrap { p.map(|h| h.0) } else { None };
+        // 숫자째([`Flash::count`])는 돌지 않을 때만 (돌아 찾으면 맞는 곳이 있는 한 늘 간다)
+        let n = if self.wrap { 1 } else { self.count.max(1) };
+        let after = hits.iter().map(|h| h.0).filter(|p| *p > start).nth(n - 1).or_else(|| outside(hi, t.len(), false)).or_else(|| outside(0, lo, false)).or_else(|| wrap_to(hits.first()));
+        let before = hits.iter().map(|h| h.0).rev().filter(|p| *p < start).nth(n - 1).or_else(|| outside(0, lo, true)).or_else(|| outside(hi, t.len(), true)).or_else(|| wrap_to(hits.last()));
         let (first, second) = if forward { (after, before) } else { (before, after) };
         let target = first.filter(|p| visible(*p)).or(second.filter(|p| visible(*p)));
         // 칠하는 맞는 곳: 보이는 곳에서 만든 때의 커서부터 찾는 쪽만 (flash char는 돌지 않아 그 자리까지만 찾는다).
@@ -395,30 +401,51 @@ fn jump_target(t: &str, shown: &[(usize, usize)], start: usize, v: &View, pat: &
 
 /// 글자 찾기의 맞는 곳들 `[from, to)`: (설 곳, 찾은 글자 자리). `f` `F`는 둘이 같고, `t`는 찾은 글자 앞, `T`는 뒤 (줄바꿈이면 설 곳이 아니다)
 fn char_hits(t: &str, f: Find, till: bool, forward: bool, from: usize, to: usize) -> Vec<(usize, usize)> {
-    let mut out = vec![];
-    for (i, c) in t[from..to].char_indices() {
-        let at = from + i;
-        if !f.hits(c) {
-            continue;
-        }
-        if !till {
-            out.push((at, at));
-        } else if forward {
-            if at > 0 {
-                let land = edit::prev(t, at);
-                if edit::char_at(t, land) != Some('\n') {
-                    out.push((land, at));
-                }
-            }
-        } else {
-            let land = edit::next(t, at);
-            if land < t.len() && edit::char_at(t, land) != Some('\n') {
-                out.push((land, at));
-            }
-        }
-    }
+    scanned(to - from);
+    let mut out: Vec<(usize, usize)> = t[from..to].char_indices().filter_map(|(i, c)| land(t, f, till, forward, from + i, c).map(|l| (l, from + i))).collect();
     out.sort();
     out
+}
+
+/// 글자 c(자리 at)가 찾는 글자면 설 곳: `t`는 앞으로면 그 앞 글자, 뒤로면 그 뒤 글자 (줄바꿈이면 설 곳이 아니다)
+fn land(t: &str, f: Find, till: bool, forward: bool, at: usize, c: char) -> Option<usize> {
+    if !f.hits(c) {
+        return None;
+    }
+    if !till {
+        return Some(at);
+    }
+    let land = if forward {
+        (at > 0).then(|| edit::prev(t, at))?
+    } else {
+        Some(edit::next(t, at)).filter(|l| *l < t.len())?
+    };
+    (edit::char_at(t, land) != Some('\n')).then_some(land)
+}
+
+/// [`char_hits`]의 처음 것 하나만 (`rev`면 끝에서부터): 맞는 곳이 있나만 볼 때 글을 다 훑지 않는다
+fn first_hit(t: &str, f: Find, till: bool, forward: bool, from: usize, to: usize, rev: bool) -> Option<usize> {
+    let s = &t[from..to];
+    let mut look = |(i, c): (usize, char)| {
+        scanned(c.len_utf8());
+        land(t, f, till, forward, from + i, c)
+    };
+    if rev {
+        s.char_indices().rev().find_map(&mut look)
+    } else {
+        s.char_indices().find_map(&mut look)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// 시험: 칠하며 훑은 바이트 수
+    static SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn scanned(_n: usize) {
+    #[cfg(test)]
+    SCANNED.with(|s| s.set(s.get() + _n));
 }
 
 #[cfg(test)]
@@ -579,10 +606,21 @@ impl crate::state::UiState {
         match self.flash.as_mut().filter(|fl| fl.win == win && !fl.is_jump()) {
             Some(fl) => fl.mode = Mode::Char { forward: f.forward, till: f.till, find: Some(f) },
             None => {
-                self.flash = self.flash_text(win).map(|(_, cursor)| Flash::new(win, Mode::Char { forward: f.forward, till: f.till, find: Some(f) }, cursor));
+                self.flash = self.flash_text(win).map(|(_, cursor)| Flash { wrap: f.wrap, ..Flash::new(win, Mode::Char { forward: f.forward, till: f.till, find: Some(f) }, cursor) });
             }
         }
         self.flash_touch();
+    }
+
+    /// 숫자를 준 찾기 키(`3;` `2,`, 칠이 남은 `3f`): 못 가면 다음 맞는 곳을 그 숫자째로 칠한다 ([`Flash::count`]), 가면 하나째
+    pub fn flash_count(&mut self, f: Find, count: Option<usize>) {
+        let win = self.focus;
+        let n = count.unwrap_or(1).max(1);
+        let Some((t, cursor)) = self.flash_text(win) else { return };
+        let moved = edit::find_char(t, cursor, f, n).is_some_and(|q| q != cursor);
+        if let Some(fl) = self.flash.as_mut().filter(|fl| fl.win == win) {
+            fl.count = if moved { 1 } else { n };
+        }
     }
 
     /// 칠한 것이 남은 글자 찾기에서 같은 글자 키(`f`·`F` 또는 `t`·`T`)를 다시 눌렀다: 글자를 묻지 않는 다음(소문자)·앞(대문자) 찾기
@@ -732,5 +770,28 @@ mod perf_tests {
         }
         let paint = started.elapsed();
         assert!(jump < Duration::from_millis(800) && paint < Duration::from_millis(800), "s 한 키 {jump:?}, f 칠 그리기 10번 {paint:?}");
+    }
+
+    /// 돌아 찾는 칠(반대쪽으로 간 뒤)도 보이는 곳과 커서 둘레만 훑는다: 다음 맞는 곳이 밖을 돌아 오면 가까운 쪽 처음 것에서 멈춘다
+    #[test]
+    fn wrapped_paint_stays_near_the_visible_part() {
+        let line = "the quick brown fox jumps over the lazy dog, eh?\n";
+        let t = line.repeat(4_000_000 / line.len());
+        let from = t.len() - 40 * line.len();
+        let f = Find { ch: 'q', forward: true, till: false, skip: false, fold: true, motion_forward: true, wrap: true };
+        // 커서가 보이는 곳 가운데, 마지막 q (앞으로 다음 맞는 곳은 글 처음으로 돈다)
+        for cursor in [t.len() - 20 * line.len(), t.rfind('q').unwrap()] {
+            let v = View { text: &t, cursor, from, to: t.len(), columns: 100 };
+            for till in [false, true] {
+                let mut fl = Flash::char_wait(WinName::INPUT, true, till, cursor);
+                fl.mode = Mode::Char { forward: true, till, find: Some(Find { till, ..f }) };
+                fl.wrap = true;
+                SCANNED.with(|s| s.set(0));
+                let p = fl.paint(&v);
+                let n = SCANNED.with(|s| s.get());
+                assert!(p.marks.iter().filter(|m| m.2 == Paint::Match || m.2 == Paint::Label).count() > 10);
+                assert!(n < 64 * 1024, "커서 {cursor} t {till}: {n}바이트를 훑었다");
+            }
+        }
     }
 }
