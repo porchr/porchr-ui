@@ -109,18 +109,30 @@ TM_DEFAULT=("${TM[@]}")
 TM_EXT=(tmux -u -L "porchr-uitest-ext-$$" -f "$TMP/tmux-ext.conf")
 # tmux는 -L 서버를 끝내도 소켓 파일을 남긴다. 시험 서버의 것만 지운다
 TMUX_SOCK_DIR="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)"
+# 시험 코어 하나를 끈다: porchr stop을 5초까지 기다리고, 넘으면(받기만 하고 답하지 않는 코어) 그 소켓을 쥔 프로세스를 끝낸다
+# (앞 회차 정리 test_tmp_sweep과 같다: 끝낼 때 trap이 멈추지 않게)
+stop_core_at() {
+  local sp i
+  PORCHR_SOCKET="$1" "$BIN" stop >/dev/null 2>&1 &
+  sp=$!
+  for i in $(seq 1 50); do kill -0 "$sp" 2>/dev/null || break; sleep 0.1; done
+  if kill -0 "$sp" 2>/dev/null; then
+    kill "$sp" 2>/dev/null || true
+    lsof -t -- "$1" 2>/dev/null | xargs kill 2>/dev/null || true
+  fi
+  wait "$sp" 2>/dev/null || true
+}
 cleanup() {
   "${TM_DEFAULT[@]}" kill-server >/dev/null 2>&1 || true
   "${TM_EXT[@]}" kill-server >/dev/null 2>&1 || true
   tmux -L "porchr-uitest-nav-$$" kill-server >/dev/null 2>&1 || true
   rm -f "$TMUX_SOCK_DIR/porchr-uitest-$$" "$TMUX_SOCK_DIR/porchr-uitest-ext-$$" "$TMUX_SOCK_DIR/porchr-uitest-nav-$$"
-  "$BIN" stop >/dev/null 2>&1 || true
   # 장면마다 제 소켓(PORCHR_SOCKET)으로 바꾼다: 장면을 골라 돌리면(ui_scene.sh) 앞 소켓의 코어를 끄는 장면이 빠져 그 코어가 남고, 이 폴더를
   # 지우면 소켓도 없어져 다음 회차가 끄지 못한다 (porchr-ui가 띄운 코어는 `porchr daemon`이라 폴더 이름으로 찾을 수도 없다, porchr-ui#26).
-  # 이 회차의 소켓마다 끈다
+  # 이 회차의 소켓마다 끈다 (지금 소켓도 이 폴더 안이다)
   local s
   for s in "$TMP"/*.sock; do
-    [ -S "$s" ] && { PORCHR_SOCKET="$s" "$BIN" stop >/dev/null 2>&1 || true; }
+    if [ -S "$s" ]; then stop_core_at "$s"; fi
   done
   # 다 지났으면 임시 폴더를 지운다 (빌드 산출물·상태 폴더가 돌 때마다 쌓여 디스크를 채웠다). 실패하면 남겨 둔다 (화면·기록을 본다)
   test_tmp_done "$TMP" "${UI_TMUX_PASSED:-}"
@@ -5332,6 +5344,15 @@ quit_conf() { printf 'lang = "ko"\n[core]\non_ui_quit = "%s"\n' "$1" > "$PORCHR_
 core_up() { [ -S "$PORCHR_SOCKET" ]; }
 # 코어가 꺼질 때까지 (0.1초 × $1)
 core_gone() { for _ in $(seq 1 "${1:-100}"); do core_up || return 0; sleep 0.1; done; return 1; }
+# 같은 tmux 세션의 창 1에 둘째 porchr-ui (welcome, 폴더 $1)
+screen1() { "${TM[@]}" capture-pane -t ui:1 -p 2>/dev/null; }
+ui1() {
+  "${TM[@]}" new-window -d -t ui:1 \
+    "env PATH='$PATH' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' '$UI' --no-keymap --cwd '$1'; echo '[ui 끝남]'; sleep 60"
+  for _ in $(seq 1 100); do screen1 | grep -q "welcome" && return 0; sleep 0.1; done
+  fail "둘째 porchr-ui가 떠야 한다"
+}
+wait1() { for _ in $(seq 1 100); do screen1 | grep -q -- "$1" && return 0; sleep 0.1; done; return 1; }
 export PORCHR_FAKE_SCRIPT_DIR="$TMP/quit-script"; mkdir -p "$PORCHR_FAKE_SCRIPT_DIR" "$SANDBOX/quitstop" "$SANDBOX/quitdrain" "$SANDBOX/quitwait"
 printf '%s' '{"sleep":60,"reply":"멈출 답"}' > "$PORCHR_FAKE_SCRIPT_DIR/quitstop.0.json"
 printf '%s' '{"sleep":4,"reply":"drain이 기다린 답"}' > "$PORCHR_FAKE_SCRIPT_DIR/quitdrain.0.json"
@@ -5351,11 +5372,20 @@ has "\[ui 끝남\]" && fail "아니오면 닫지 않는다"
 has "porchr-ui 닫기: 코어도 끈다" && fail "아니오면 확인 창이 닫힌다"
 core_up || fail "아니오면 코어도 그대로"
 keys C-q; wait_for "porchr-ui 닫기: 코어도 끈다" || fail "다시 묻는다"
+# 창을 띄워 둔 사이 다른 porchr-ui가 붙었다: 예를 골라도 다시 물어 코어는 끄지 않는다
+ui1 "$SANDBOX/quitstop"
 sleep 0.4; keys y
-wait_for "\[ui 끝남\]" || fail "예면 닫는다"
-has "porchr-ui와 코어를 닫았다 (다시 보기: porchr ui [0-9a-f]\{8\})" || fail "닫은 뒤 줄: 코어도 닫았다"
+wait_for "\[ui 끝남\]" || fail "예면 닫는다 (다른 porchr-ui가 붙었다)"
+has "porchr-ui와 코어를 닫았다" && fail "창을 띄운 사이 다른 porchr-ui가 붙었으면 예여도 코어를 끄지 않는다"
+sleep 1; core_up || fail "다른 porchr-ui가 붙어 있으면 코어는 그대로"
+# 마지막 porchr-ui: 묻고 예면 코어도 끈다
+"${TM[@]}" send-keys -t ui:1 C-q
+wait1 "porchr-ui 닫기: 코어도 끈다" || fail "마지막 porchr-ui를 닫으면 묻는다: $(screen1 | tail -5)"
+sleep 0.4; "${TM[@]}" send-keys -t ui:1 y
+wait1 "\[ui 끝남\]" || fail "예면 닫는다"
+screen1 | grep -q "porchr-ui와 코어를 닫았다" || fail "닫은 뒤 줄: 코어도 닫았다: $(screen1 | tail -5)"
 core_gone 30 || fail "예면 코어도 꺼진다"
-pass "stop: 도는 턴이 있으면 묻는다 (아니오면 그대로, 예면 porchr-ui와 코어를 같이 닫는다)"
+pass "stop: 도는 턴이 있으면 묻는다 (아니오면 그대로, 예면 다시 묻고 porchr-ui와 코어를 같이 닫는다, 그사이 다른 porchr-ui가 붙었으면 끄지 않는다)"
 ui --no-keymap --cwd "'$SANDBOX/quitstop'"
 keys C-q; wait_for "\[ui 끝남\]" || fail "stop: 턴이 없으면 바로 닫는다"
 has "porchr-ui 닫기: 코어도 끈다" && fail "턴이 없으면 묻지 않는다"
@@ -5384,15 +5414,12 @@ pass "drain: 도는 턴은 끝까지 마치고 코어가 스스로 꺼진다 (�
 # 다른 porchr-ui가 붙어 있으면 코어와 상관없다: 마지막 것을 닫을 때 설정대로 (keep)
 quit_conf keep
 ui --no-keymap --cwd "'$SANDBOX/quitdrain'"
-"${TM[@]}" new-window -d -t ui:1 \
-  "env PATH='$PATH' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' '$UI' --no-keymap --cwd '$SANDBOX/quitdrain'; echo '[ui 끝남]'; sleep 60"
-screen1() { "${TM[@]}" capture-pane -t ui:1 -p 2>/dev/null; }
-for _ in $(seq 1 100); do screen1 | grep -q "welcome" && break; sleep 0.1; done
+ui1 "$SANDBOX/quitdrain"
 keys C-q; wait_for "\[ui 끝남\]" || fail "keep: 첫 porchr-ui 닫기"
 has "코어가 아직 돈다" && fail "다른 porchr-ui가 붙어 있으면 코어 줄이 없다"
 sleep 3; core_up || fail "다른 porchr-ui가 붙어 있으면 코어는 그대로"
 "${TM[@]}" send-keys -t ui:1 C-q
-for _ in $(seq 1 100); do screen1 | grep -q "\[ui 끝남\]" && break; sleep 0.1; done
+wait1 "\[ui 끝남\]"
 screen1 | grep -q "코어가 아직 돈다. 지금 끄려면: porchr stop" || fail "keep: 마지막 porchr-ui를 닫으면 코어가 아직 돈다는 줄: $(screen1 | tail -5)"
 sleep 3; core_up || fail "keep: 코어를 남긴다"
 pass "keep: 마지막 porchr-ui를 닫아도 코어를 남기고 알린다, 다른 porchr-ui가 붙어 있으면 줄이 없다"
