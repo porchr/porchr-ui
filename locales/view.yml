@@ -371,8 +371,8 @@ view.spec_rejected:
   en: "%{head} · %{cli} refused, back to the previous value: %{error}"
   ko: "%{head} · %{cli}가 거절해 앞 값으로: %{error}"
 view.spec_no_answer:
-  en: "%{head} · no answer from %{cli}, so it is passed when it next starts: %{error}"
-  ko: "%{head} · %{cli}의 답이 없어 다음에 띄울 때 넘긴다: %{error}"
+  en: "%{head} · no answer: %{error}"
+  ko: "%{head} · 답 없음: %{error}"
 view.spec_differs:
   en: "%{head} · %{cli} reports %{values}"
   ko: "%{head} · %{cli}가 알린 값 %{values}"

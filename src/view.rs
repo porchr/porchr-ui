@@ -4320,13 +4320,13 @@ fn spec_text(sp: &crate::model::SpecItem, cx: &Cx) -> (String, bool) {
 }
 
 /// 결과를 붙인 글: 거절이면 CLI 글 그대로, 받아들였지만 다르면 CLI가 알린 값. 보낸 뒤 답이 없던 칸(`rejected`·`next_launch`)은 거절이
-/// 아니다: 값은 되돌리지 않고 다음에 띄울 때 넘긴다 (코어의 글을 붙인다)
+/// 아니다: 값은 되돌리지 않고 다음에 띄울 때 넘긴다 (그 뜻은 코어의 글이 다 말한다: "답 없음"과 그 글만)
 fn spec_outcome(o: &porchr_proto::AgentSpecChanged, head: &str, cli: &str) -> (String, bool) {
     use porchr_proto::{SpecDelivery, SpecPhase};
     match o.phase {
         SpecPhase::Rejected if o.delivery == Some(SpecDelivery::NextLaunch) => {
             let error = o.error.as_deref().unwrap_or("-").trim().to_string();
-            (t!("view.spec_no_answer", head = head, cli = cli, error = error).into_owned(), true)
+            (t!("view.spec_no_answer", head = head, error = error).into_owned(), true)
         }
         SpecPhase::Rejected | SpecPhase::Unknown => {
             let error = o.error.as_deref().unwrap_or("-").trim().to_string();
@@ -6477,11 +6477,15 @@ pub(crate) mod tests {
         push(&mut t, AgentSpecChanged {
             failed: vec!["model".into()],
             delivery: Some(SpecDelivery::NextLaunch),
-            error: Some("no answer in 10s".into()),
+            error: Some("에이전트가 모델 바꾸기에 답하지 않았다 (세션에는 바꾼 값이 남고 다음에 띄울 때 넘긴다)".into()),
             ..ev(SpecPhase::Rejected, v(Some("opus"), None))
         });
         assert_eq!(t.items.len(), n, "답 없음 결과도 바꾼 줄에 붙는다");
-        assert_eq!(line(&t), ("모델 → Opus 5.5 (사용자) · Claude Code의 답이 없어 다음에 띄울 때 넘긴다: no answer in 10s".to_string(), true));
+        assert_eq!(
+            line(&t),
+            ("모델 → Opus 5.5 (사용자) · 답 없음: 에이전트가 모델 바꾸기에 답하지 않았다 (세션에는 바꾼 값이 남고 다음에 띄울 때 넘긴다)".to_string(), true),
+            "코어의 글이 뜻을 다 말한다: 거절해 앞 값으로가 아니다"
+        );
         t.items.truncate(n - 1);
         // 다음에 띄울 때, 권한 모드
         push(&mut t, AgentSpecChanged {

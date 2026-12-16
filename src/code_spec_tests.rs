@@ -5,6 +5,7 @@ use super::code_lists_tests::T;
 use super::*;
 use crate::sessions::tests::info;
 use porchr_proto::{AgentModel, AgentSpec, AppliedEffort, SessionState, ValueOrigin};
+use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 
 fn model(value: &str, name: &str, desc: &str, levels: &[&str]) -> AgentModel {
     AgentModel {
@@ -521,8 +522,9 @@ fn filter_matches_pinned_but_the_cursor_goes_to_the_first_model() {
     assert_eq!(m.as_deref(), Some("haiku"));
 }
 
-/// 창을 연 자리의 Pinned 줄에서 움직이지 않고 Enter면 닫기만: 모델 목록이 없어 처음 커서가 Pinned 줄일 때, `/model <Pinned 이름>`. 옮겼다
-/// 돌아오면 정한다. `/model <Pinned 이름>`은 그 Pinned 줄에 커서 (이름에 맞는 다른 모델 줄이 있어도)
+/// 모델 목록이 없어 처음 커서가 선 Pinned 줄에서 움직이지 않고 Enter면 닫기만 (열자마자 Enter로 그 항목이 정해지지 않게). 옮겼다 돌아오면,
+/// 그 줄을 두 번 누르면 정한다. 그 항목을 설정에서 지워 커서가 다른 항목에 서도 고른 적 없으니 닫기만. `/model <Pinned 이름>`은 그 Pinned
+/// 줄에 커서를 두고 (이름에 맞는 다른 모델 줄이 있어도) 이름으로 댔으니 Enter로 정한다
 #[test]
 fn enter_on_the_pinned_row_the_window_opened_on_just_closes() {
     let mut st = with_pinned(idle(None));
@@ -538,7 +540,32 @@ fn enter_on_the_pinned_row_the_window_opened_on_just_closes() {
     assert!(t.frame().contains("❯ 코딩용"), "{}", t.frame());
     let (m, f, p, _) = spec_set(&t.press("<CR>")).expect("옮겼다 돌아오면 정한다");
     assert_eq!((m.as_deref(), f.as_deref(), p.as_deref()), (Some("sonnet"), Some("high"), Some("auto")));
-    // /model <Pinned 이름>: 이름에 맞는 모델 줄(Haiku 5.5 · Fastest …)이 있어도 그 Pinned 줄에 커서, 움직이지 않고 Enter는 닫기만
+    // 열자마자 그 줄을 두 번 누르기: 고른 것
+    t.press("<Esc>");
+    t.run("session.spec");
+    let scr = t.frame();
+    let (y, line) = scr.lines().enumerate().find(|(_, l)| l.contains("❯ 코딩용")).unwrap();
+    let x = unicode_width::UnicodeWidthStr::width(&line[..line.find("코딩용").unwrap()]) as u16;
+    let now = std::time::Instant::now();
+    let mut e = vec![];
+    for _ in 0..2 {
+        for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Up(MouseButton::Left)] {
+            let ev = MouseEvent { kind, column: x, row: y as u16, modifiers: KeyModifiers::NONE };
+            e.extend(crate::mouse::handle(&mut t.st, Some(&mut t.h), &ev, now));
+            t.frame();
+            e.append(&mut t.effects);
+        }
+    }
+    let (m, _, _, _) = spec_set(&e).expect("두 번 누르면 정한다");
+    assert_eq!(m.as_deref(), Some("sonnet"));
+    t.press("<Esc>");
+    // 연 자리의 항목을 설정에서 지웠다: 커서가 다른 항목에 서도 고른 적 없다
+    t.run("session.spec");
+    t.st.pinned.remove(0);
+    assert!(t.frame().contains("❯ 간단한질문"), "{}", t.frame());
+    let e = t.press("<CR>");
+    assert!(spec_set(&e).is_none() && !t.frame().contains("┌ 모델·effort "), "고른 적 없는 항목은 정하지 않는다: {e:?}");
+    // /model <Pinned 이름>: 이름에 맞는 모델 줄(Haiku 5.5 · Fastest …)이 있어도 그 Pinned 줄에 커서, 이름으로 댔으니 Enter로 정한다
     let mut st = with_pinned(idle(None));
     st.pinned.push(pin("fast", "claude", Some("haiku"), Some("low"), None));
     let mut t = T::new(false, None, st);
@@ -548,8 +575,9 @@ fn enter_on_the_pinned_row_the_window_opened_on_just_closes() {
     t.press("<CR>");
     let scr = t.frame();
     assert!(scr.contains("❯ fast ") && scr.contains("  Haiku 5.5 ") && !scr.contains("(입력한 값)"), "{scr}");
-    let e = t.press("<CR>");
-    assert!(spec_set(&e).is_none() && !t.frame().contains("┌ 모델·effort "), "{e:?}");
+    let (m, f, _, _) = spec_set(&t.press("<CR>")).expect("이름으로 댄 Pinned 줄은 Enter로 정한다");
+    assert_eq!((m.as_deref(), f.as_deref()), (Some("haiku"), Some("low")));
+    t.press("<Esc>");
     // 목록에 없는 다른 이름은 지금처럼 입력한 값 줄
     t.st.focus = WinName::INPUT;
     t.st.input_set("/model fas");
