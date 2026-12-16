@@ -5437,5 +5437,49 @@ unset PORCHR_FAKE_SCRIPT_DIR
 printf "$KO" > "$PORCHR_CONFIG"
 pass "CLI가 띄운 코어: 닫아도 전처럼 남는다"
 
+# --- 코어를 띄울 때 (porchr#58): --started-by를 모르는 옛 porchr면 인자 없이 다시 띄워 켜진다 (그 코어는 사용자가 띄운 코어처럼 drain이어도
+#     남는다). 코어를 띄우는 데 1초 넘게 걸리면 화면을 그리기 전에 터미널에 한 줄, 다시 붙기(Ctrl+R)는 기다리기 전에 알림 ---
+export PORCHR_SOCKET="$TMP/core-start.sock" PORCHR_STATE_DIR="$TMP/state-start"; answered
+printf 'lang = "ko"\n[core]\non_ui_quit = "drain"\n' > "$PORCHR_CONFIG"
+mkdir -p "$TMP/oldbin" "$TMP/slowbin" "$SANDBOX/corestart"
+# 옛 porchr: --started-by를 모른다 (사용법 오류 2). 받은 인자를 적는다
+cat > "$TMP/oldbin/porchr" <<SH
+#!/bin/bash
+echo "\$*" >> "$TMP/oldbin/calls"
+for a in "\$@"; do [ "\$a" = "--started-by" ] && { echo "error: unexpected argument '--started-by' found" >&2; exit 2; }; done
+exec "$BIN" "\$@"
+SH
+# 늦게 뜨는 코어: daemon이면 2초 뒤에
+cat > "$TMP/slowbin/porchr" <<SH
+#!/bin/bash
+[ "\$1" = daemon ] && sleep 2
+exec "$BIN" "\$@"
+SH
+chmod +x "$TMP/oldbin/porchr" "$TMP/slowbin/porchr"
+UI_ENV="PORCHR_BIN='$TMP/oldbin/porchr'"
+ui --no-keymap --cwd "'$SANDBOX/corestart'"
+[ -S "$PORCHR_SOCKET" ] || fail "옛 porchr여도 코어가 뜬다"
+grep -qx -- "daemon --started-by porchr-ui" "$TMP/oldbin/calls" || fail "먼저 --started-by로 띄운다: $(cat "$TMP/oldbin/calls")"
+grep -qx -- "daemon" "$TMP/oldbin/calls" || fail "옛 porchr면 인자 없이 다시 띄운다: $(cat "$TMP/oldbin/calls")"
+keys C-q; wait_for "\[ui 끝남\]" || fail "옛 porchr: 닫기"
+has "코어가 아직 돈다" && fail "인자 없이 띄운 코어는 porchr-ui가 띄운 코어가 아니다: 코어 줄이 없다"
+sleep 4; [ -S "$PORCHR_SOCKET" ] || fail "인자 없이 띄운 코어는 drain이어도 남는다"
+"$BIN" stop > /dev/null
+pass "--started-by를 모르는 옛 porchr면 인자 없이 다시 띄워 켜진다 (사용자가 띄운 코어처럼 남는다)"
+UI_ENV="PORCHR_BIN='$TMP/slowbin/porchr'"
+ui --no-keymap --cwd "'$SANDBOX/corestart'"
+[ -S "$PORCHR_SOCKET" ] || fail "늦게 뜨는 코어"
+"$BIN" stop > /dev/null
+wait_for "코어와 연결이 끊겼다" || fail "코어를 끄면 끊겼다고"
+keys C-r
+wait_for "코어에 다시 붙는 중" || fail "다시 붙기(코어를 띄운다)는 기다리기 전에 알림"
+wait_for "코어에 다시 붙었다" || fail "늦게 뜬 코어에 다시 붙는다"
+keys C-q; wait_for "\[ui 끝남\]" || fail "늦게 뜨는 코어: 닫기"
+has "porchr-ui: 코어를 띄우는 중" || fail "코어를 띄우는 데 1초 넘게 걸리면 화면을 그리기 전에 터미널에 한 줄"
+UI_ENV=""
+for _ in $(seq 1 50); do [ -S "$PORCHR_SOCKET" ] || break; sleep 0.1; done
+"$BIN" stop > /dev/null 2>&1 || true
+pass "코어를 띄우는 데 오래 걸리면: 켤 때 터미널에 한 줄, 다시 붙기(Ctrl+R)는 기다리기 전에 알림"
+
 UI_TMUX_PASSED=1
 echo "PASS"
