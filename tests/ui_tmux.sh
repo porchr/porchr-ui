@@ -81,8 +81,11 @@ TMP="$(test_tmp_new porchr-uitest "$BIN")"
 SANDBOX="$TMP/sandbox"; mkdir -p "$SANDBOX"
 export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
 export PORCHR_SOCKET="$TMP/core.sock" PORCHR_STATE_DIR="$TMP/state" PORCHR_CONFIG="$TMP/config.toml" PORCHR_DATA_DIR="$TMP/data"
-# 화면 시험은 한국어로 (lang이 없으면 영어). 설정을 쓸 때마다 맨 위에 둔다
-KO='lang = "ko"\n'
+# 코어 설정 [core] on_ui_quit: porchr-ui가 띄운 코어도 마지막 porchr-ui를 닫으면 남긴다 (keep). 장면들이 porchr-ui를 닫은 뒤 같은 코어에
+# 다시 붙거나 코어에서 계속 돈 것을 본다. 기본 drain과 stop은 "닫을 때 코어" 장면이 본다
+CORE_KEEP='[core]\non_ui_quit = "keep"\n'
+# 화면 시험은 한국어로 (lang이 없으면 영어). 설정을 쓸 때마다 맨 위에 둔다 (KO는 [core] 표로 끝난다: 뒤에 붙이는 것은 표 머리부터)
+KO='lang = "ko"\n'"$CORE_KEEP"
 printf "$KO" > "$PORCHR_CONFIG"
 export PORCHR_CLAUDE_BIN="$CORE/tests/fake_claude.py"
 # HOME은 빈 시험 폴더로: 코어는 claude를 이어 가기 전에 Claude Code 기록(claude가 보는 HOME/.claude)에 그 대화가 있는지, 다른 곳에서
@@ -1540,7 +1543,7 @@ pass "백그라운드 작업 줄: 턴이 끝나도 입력창 밑에·트리에 �
 
 # --- 영어: 설정 파일에 lang이 없으면 porchr-ui 글이 영어다 (셸 로케일은 보지 않는다).
 # 단위 시험은 한국어로 못 박혀 있어서 영어 글은 여기서 본다. 데이터 폴더의 porchr-nvim은 앞 장면이 지웠다 → 사본 ---
-printf '' > "$PORCHR_CONFIG"
+printf "$CORE_KEEP" > "$PORCHR_CONFIG"
 LC_ALL=ko_KR.UTF-8 "$UI" --help | grep -q "attaches to the core and shows one agent session" || fail "lang이 없으면 --help는 영어 (로케일이 ko여도)"
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
 SEN="$("$BIN" new --cwd "$SANDBOX")"
@@ -1563,7 +1566,7 @@ keys Space; text "n"; wait_for "Notifications (" || fail "영어 지난 알림 �
 has "Plugins: " || fail "지난 알림에 영어 기록 (읽은 플러그인)"
 keys Escape; sleep 0.2
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
-printf '[ui]\nnotify = "loud"\n' > "$PORCHR_CONFIG"
+printf "$CORE_KEEP"'[ui]\nnotify = "loud"\n' > "$PORCHR_CONFIG"
 ui "$SEN" --plugin "'$TMP/nvim-copy'"
 wait_for "Couldn't read the notification setting, using the bell" || fail "영어 주의 알림"
 has "┌ Warning" || fail "주의 알림은 테두리에 제목"
@@ -1579,11 +1582,11 @@ bell_after_turn() {
   "${TM[@]}" select-window -t ui:0
   "${TM[@]}" kill-window -t ui:1
 }
-printf '[ui]\nnotify_turn_end = false\n' > "$PORCHR_CONFIG"
+printf "$CORE_KEEP"'[ui]\nnotify_turn_end = false\n' > "$PORCHR_CONFIG"
 ui "$SEN" --plugin "'$TMP/nvim-copy'"; wait_for "┌ Input · NORMAL" || fail "porchr-nvim"
 [ "$(bell_after_turn "둘째 턴")" = 0 ] || fail "notify_turn_end = false면 턴 끝에 벨이 없다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
-printf '' > "$PORCHR_CONFIG"
+printf "$CORE_KEEP" > "$PORCHR_CONFIG"
 ui "$SEN" --plugin "'$TMP/nvim-copy'"; wait_for "┌ Input · NORMAL" || fail "porchr-nvim"
 [ "$(bell_after_turn "셋째 턴")" = 1 ] || fail "뒤에 있는 UI 창의 세션 턴이 끝나면 벨 표시 (기본 notify_turn_end = true)"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
@@ -5320,6 +5323,92 @@ wait_for "입력 · NORMAL" || fail "porchr-nvim (긴 세션)"
 pass "이벤트가 1024개 넘는 세션을 지정해 띄우기 (${LONGN}개)"
 keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (긴 세션)"
 "$BIN" stop > /dev/null
+
+# --- 닫을 때 코어 (porchr#58): porchr-ui가 띄운 코어에서 마지막 porchr-ui를 닫으면 코어 설정 [core] on_ui_quit대로. stop은 도는 턴이 있으면
+#     묻고(아니오면 그대로, 예면 코어도 끈다) 없으면 묻지 않고 끈다, drain(기본)은 하던 일을 마치면 코어가 꺼지고 답을 기다리는 턴은 기다리지
+#     않는다, keep은 남기고 "코어가 아직 돈다" 줄. 다른 porchr-ui가 붙어 있거나 CLI가 띄운 코어면 전처럼 ---
+export PORCHR_SOCKET="$TMP/core-quit.sock" PORCHR_STATE_DIR="$TMP/state-quit"; answered
+quit_conf() { printf 'lang = "ko"\n[core]\non_ui_quit = "%s"\n' "$1" > "$PORCHR_CONFIG"; }
+core_up() { [ -S "$PORCHR_SOCKET" ]; }
+# 코어가 꺼질 때까지 (0.1초 × $1)
+core_gone() { for _ in $(seq 1 "${1:-100}"); do core_up || return 0; sleep 0.1; done; return 1; }
+export PORCHR_FAKE_SCRIPT_DIR="$TMP/quit-script"; mkdir -p "$PORCHR_FAKE_SCRIPT_DIR" "$SANDBOX/quitstop" "$SANDBOX/quitdrain" "$SANDBOX/quitwait"
+printf '%s' '{"sleep":60,"reply":"멈출 답"}' > "$PORCHR_FAKE_SCRIPT_DIR/quitstop.0.json"
+printf '%s' '{"sleep":4,"reply":"drain이 기다린 답"}' > "$PORCHR_FAKE_SCRIPT_DIR/quitdrain.0.json"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/permission_stdio.jsonl" PORCHR_FAKE_DELAY=0.002
+quit_conf stop
+# 코어가 없다: porchr-ui가 띄운다 (porchr-ui가 띄운 코어)
+ui --no-keymap --cwd "'$SANDBOX/quitstop'"
+core_up || fail "porchr-ui가 코어를 띄운다"
+text "길게 일해"; keys Enter
+wait_for "$SPIN" || fail "닫을 때 코어: 턴이 돈다"
+keys C-q
+wait_for "porchr-ui 닫기: 코어도 끈다" || fail "stop이고 도는 턴이 있으면 닫기 전에 묻는다"
+has "코어도 같이 꺼져 하던 일이 멈춘다: 도는 턴 1개" || fail "확인 창에 도는 턴 수"
+has "y·Enter 닫기 · n·Esc 그만두기" || fail "확인 창 안내 줄"
+sleep 0.4; keys n; sleep 0.3
+has "\[ui 끝남\]" && fail "아니오면 닫지 않는다"
+has "porchr-ui 닫기: 코어도 끈다" && fail "아니오면 확인 창이 닫힌다"
+core_up || fail "아니오면 코어도 그대로"
+keys C-q; wait_for "porchr-ui 닫기: 코어도 끈다" || fail "다시 묻는다"
+sleep 0.4; keys y
+wait_for "\[ui 끝남\]" || fail "예면 닫는다"
+has "porchr-ui와 코어를 닫았다 (다시 보기: porchr ui [0-9a-f]\{8\})" || fail "닫은 뒤 줄: 코어도 닫았다"
+core_gone 30 || fail "예면 코어도 꺼진다"
+pass "stop: 도는 턴이 있으면 묻는다 (아니오면 그대로, 예면 porchr-ui와 코어를 같이 닫는다)"
+ui --no-keymap --cwd "'$SANDBOX/quitstop'"
+keys C-q; wait_for "\[ui 끝남\]" || fail "stop: 턴이 없으면 바로 닫는다"
+has "porchr-ui 닫기: 코어도 끈다" && fail "턴이 없으면 묻지 않는다"
+has "porchr-ui와 코어를 닫았다" || fail "닫은 뒤 줄 (welcome)"
+core_gone 30 || fail "stop: 턴이 없어도 코어를 끈다"
+pass "stop: 도는 턴이 없으면 묻지 않고 코어도 끈다"
+quit_conf drain
+ui --no-keymap --cwd "'$SANDBOX/quitwait'"
+text "target.txt 파일의 내용을 정확히 allowed 한 단어로 바꿔줘."; keys Enter
+wait_for "❯ 1. 허용" || fail "drain: 답을 기다리는 턴"
+keys C-q; wait_for "\[ui 끝남\]" || fail "drain: 바로 닫는다 (묻지 않는다)"
+has "답을 기다리던 턴 1개는 코어와 같이 멈춘다" || fail "drain: 답을 기다리는 턴만 있으면 코어가 꺼지며 멈춘다고 알린다"
+has "코어가 아직 돈다" && fail "drain: 기다릴 일이 없으면 코어가 아직 돈다는 줄은 없다"
+core_gone 100 || fail "drain: 답을 기다리는 턴은 기다리지 않고 코어가 꺼진다"
+pass "drain: 답을 기다리는 턴은 기다리지 않고 코어가 꺼진다 (그 턴이 멈춘다고 알린다)"
+ui --no-keymap --cwd "'$SANDBOX/quitdrain'"
+text "조금 일해"; keys Enter
+wait_for "$SPIN" || fail "drain: 턴이 돈다"
+keys C-q; wait_for "\[ui 끝남\]" || fail "drain: 도는 턴이 있어도 묻지 않고 닫는다"
+has "코어가 아직 돈다 (도는 턴 1개): 하던 일을 마치면 스스로 꺼진다. 지금 끄려면: porchr stop" || fail "drain: 코어가 아직 돈다는 줄"
+has "porchr-ui를 닫았다 (다시 보기: porchr ui [0-9a-f]\{8\})" || fail "drain: 세션 줄은 다시 보는 명령만"
+core_up || fail "drain: 턴이 도는 동안은 코어가 남는다"
+core_gone 200 || fail "drain: 턴이 끝나면 코어가 스스로 꺼진다"
+grep -rq "drain이 기다린 답" "$PORCHR_STATE_DIR/sessions" || fail "drain: 턴을 끝까지 마쳤다"
+pass "drain: 도는 턴은 끝까지 마치고 코어가 스스로 꺼진다 (닫은 뒤 줄)"
+# 다른 porchr-ui가 붙어 있으면 코어와 상관없다: 마지막 것을 닫을 때 설정대로 (keep)
+quit_conf keep
+ui --no-keymap --cwd "'$SANDBOX/quitdrain'"
+"${TM[@]}" new-window -d -t ui:1 \
+  "env PATH='$PATH' PORCHR_UI_CLIPBOARD=off PORCHR_SOCKET='$PORCHR_SOCKET' PORCHR_STATE_DIR='$PORCHR_STATE_DIR' PORCHR_CONFIG='$PORCHR_CONFIG' PORCHR_DATA_DIR='$PORCHR_DATA_DIR' '$UI' --no-keymap --cwd '$SANDBOX/quitdrain'; echo '[ui 끝남]'; sleep 60"
+screen1() { "${TM[@]}" capture-pane -t ui:1 -p 2>/dev/null; }
+for _ in $(seq 1 100); do screen1 | grep -q "welcome" && break; sleep 0.1; done
+keys C-q; wait_for "\[ui 끝남\]" || fail "keep: 첫 porchr-ui 닫기"
+has "코어가 아직 돈다" && fail "다른 porchr-ui가 붙어 있으면 코어 줄이 없다"
+sleep 3; core_up || fail "다른 porchr-ui가 붙어 있으면 코어는 그대로"
+"${TM[@]}" send-keys -t ui:1 C-q
+for _ in $(seq 1 100); do screen1 | grep -q "\[ui 끝남\]" && break; sleep 0.1; done
+screen1 | grep -q "코어가 아직 돈다. 지금 끄려면: porchr stop" || fail "keep: 마지막 porchr-ui를 닫으면 코어가 아직 돈다는 줄: $(screen1 | tail -5)"
+sleep 3; core_up || fail "keep: 코어를 남긴다"
+pass "keep: 마지막 porchr-ui를 닫아도 코어를 남기고 알린다, 다른 porchr-ui가 붙어 있으면 줄이 없다"
+"$BIN" stop > /dev/null
+# CLI가 띄운 코어는 설정과 상관없이 전처럼 (drain이어도 꺼지지 않는다)
+quit_conf drain
+SQ="$("$BIN" new --cwd "$SANDBOX/quitwait")"
+ui "$SQ" --no-keymap
+keys C-q; wait_for "\[ui 끝남\]" || fail "CLI가 띄운 코어: 닫기"
+has "에이전트는 코어에서 계속 돈다" || fail "CLI가 띄운 코어: 전처럼 세션 줄"
+has "코어가 아직 돈다" && fail "CLI가 띄운 코어: 코어 줄은 없다"
+sleep 4; core_up || fail "CLI가 띄운 코어는 drain이어도 꺼지지 않는다"
+"$BIN" stop > /dev/null
+unset PORCHR_FAKE_SCRIPT_DIR
+printf "$KO" > "$PORCHR_CONFIG"
+pass "CLI가 띄운 코어: 닫아도 전처럼 남는다"
 
 UI_TMUX_PASSED=1
 echo "PASS"
