@@ -7788,6 +7788,11 @@ error('x')
         st.file_wanted = Some("../ol".into());
         st.file_suggestions_received(answer("../ol", vec![item("/w/older/", Some("../older/")), item("/w/old.md", Some("../old.md"))]));
         assert_eq!(st.completion.as_ref().unwrap().current().map(|e| e.label.as_str()), Some("../older/"), "고른 보일 글을 지킨다");
+        // 새 답에 고른 보일 글이 없으면 첫 줄 (옛 번호가 다른 줄을 가리키지 않게)
+        st.file_wanted = Some("../ol".into());
+        st.file_suggestions_received(answer("../ol", vec![item("/w/old.md", Some("../old.md")), item("/w/olive.txt", Some("../olive.txt"))]));
+        let m = st.completion.as_ref().unwrap();
+        assert_eq!((m.selected, m.current().map(|e| e.label.as_str())), (Some(0), Some("../old.md")), "없으면 첫 줄");
         // 폴더를 고르면 넣은 절대 경로로 다시 묻고, 그 답(보일 글 없음: 경로 그대로)에서 들어온 폴더 자신은 뺀다
         st.input.clear();
         st.completion = None;

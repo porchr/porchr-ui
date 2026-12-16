@@ -18,7 +18,8 @@
 //!   않는다 (펼치기는 CLI가 한다). 넣을 경로는 에이전트 셸이 세션 폴더에 있고 턴이 돌지 않을 때만 상대 경로다: Claude Code는 상대 `@경로`를
 //!   셸이 마지막으로 `cd`한 폴더 기준으로 푼다. 답을 기다리는 동안의 거르기와 고른 줄 지키기는 보일 글로. 폴더(`/`로 끝)는 `@폴더/`까지 넣고
 //!   그 안을 넣은 경로로 다시 묻는다. 빈칸이 든 경로는 `@"경로"` (Claude Code와 같다). 옛 코어가 CLI 후보를 그대로 냈으면(경로가 셸 폴더 기준
-//!   상대) 그 폴더(`cwd`)가 세션 폴더와 다를 때 창 제목에 보인다 ([`shown_dir`])
+//!   상대) 그 폴더(`cwd`)가 세션 폴더와 다를 때 창 제목에 보인다 ([`shown_dir`]). 한계: 쉴 때 넣은 상대 `@경로`는 보내기 전에 다른 길로
+//!   열린 턴(다른 세션의 글, 흐름, 사용량 한도 뒤 이어 가기)에서 셸이 `cd`하면 보낼 때 다른 폴더로 풀린다
 //! - **다음 질문 추천:** 코어가 낸 `prompt_suggestion`을 입력창이 비었고 턴이 아닐 때 흐리게 보이고 Tab으로 넣는다 (보내지 않는다)
 //! - 줄을 옮기면 고른 글을 미리 넣는다 (blink `auto_insert`). 메뉴가 열려 있는 동안 쓰면 다시 거른다
 //! - 동작(`completion.*`)이 할 일이 없으면(고른 줄 없이 accept 등) 키 처리기가 그 키를 원래대로 처리한다 (blink `fallback`)
@@ -781,12 +782,13 @@ impl UiState {
         if !matches!(context(&text, self.input.cursor()), Context::At { .. }) {
             return;
         }
-        // 사용자가 옮겨 고른 줄을 지킨다 (같은 보일 글이 새 답에도 있으면). 미리 고른 첫 줄이면 새 답의 첫 줄
-        let moved = self.completion.take().filter(|m| m.kind == Kind::File && m.selected.is_some_and(|i| i > 0));
-        let kept = moved.as_ref().and_then(|m| m.current()).map(|e| e.label.clone());
-        // 옮긴 줄을 입력창에 미리 넣은 채면(넣을 경로가 보일 글과 다를 수 있다: 절대 경로) 미리 넣은 글이 아니라 물은 글로 거른다
-        let previewing = moved.as_ref().and_then(|m| m.current().map(|e| (m.start, at_text(e.insert.as_deref().unwrap_or(&e.label))))).is_some_and(|(s, w)| text.get(s..self.input.cursor()) == Some(w.as_str()));
-        self.completion = match moved {
+        // 옮겨 고른 줄을 입력창에 미리 넣은 채인가 (넣을 경로가 보일 글과 다를 수 있다: 절대 경로). 그러면 미리 넣은 글이 아니라 물은 글로 거른다
+        let old = self.completion.take().filter(|m| m.kind == Kind::File);
+        let preview = old.as_ref().and_then(|m| m.current().map(|e| (m.start, at_text(e.insert.as_deref().unwrap_or(&e.label)))));
+        let previewing = preview.is_some_and(|(s, w)| text.get(s..self.input.cursor()) == Some(w.as_str()));
+        // 사용자가 옮겨 고른 줄을 지킨다 (같은 보일 글이 새 답에도 있으면, 없으면 첫 줄). 미리 고른 첫 줄이면 새 답의 첫 줄
+        let kept = old.as_ref().filter(|m| previewing || m.selected.is_some_and(|i| i > 0)).and_then(|m| m.current()).map(|e| e.label.clone());
+        self.completion = match old {
             Some(mut m) if previewing => {
                 let a = self.file_answer.as_ref().expect("방금 넣었다");
                 m.entries = file_entries(a, &a.query.clone());
@@ -795,9 +797,8 @@ impl UiState {
             _ => self.build_menu(true, false),
         };
         if let (Some(m), Some(k)) = (self.completion.as_mut(), kept) {
-            if let Some(i) = m.entries.iter().position(|e| e.label == k) {
-                m.select(Some(i));
-            }
+            let i = m.entries.iter().position(|e| e.label == k).unwrap_or(0);
+            m.select(Some(i));
         }
         if self.completion.is_some() {
             self.compl_ghost = None;
