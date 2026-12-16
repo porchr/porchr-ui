@@ -345,8 +345,8 @@ impl Body {
         };
         let target = match (m, count) {
             // `j` `k`가 이미 화면 줄이라 `gj` `gk`도 같다
-            (Motion::Down | Motion::ScreenDown, _) => Some(step(r, true)),
-            (Motion::Up | Motion::ScreenUp, _) => Some(step(r, false)),
+            (Motion::Down | Motion::ScreenDown | Motion::DisplayDown, _) => Some(step(r, true)),
+            (Motion::Up | Motion::ScreenUp | Motion::DisplayUp, _) => Some(step(r, false)),
             (Motion::FirstLine, None) => Some(0),
             (Motion::LastLine, None) => Some(last),
             _ => None,

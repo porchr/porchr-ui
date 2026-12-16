@@ -2496,6 +2496,8 @@ impl UiState {
             a if a.is_edit() && self.focus == self.body_win => return self.body_edit(a, count),
             a if a.is_edit() && self.focus != WinName::INPUT => {}
             Action::Motion(m) => {
+                // normal·visual의 `j` `k`: 숫자가 없으면 화면 줄 (LazyVim)
+                let m = if self.vi_normal { m.display(count) } else { m };
                 if let Some(m) = self.resolve_motion(m) {
                     let jump = m.is_jump() && self.vi_normal;
                     let m = self.resolve_window(m, count, false);

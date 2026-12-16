@@ -716,7 +716,10 @@ impl TextInput {
 
     fn motion_inner(&mut self, m: Motion, count: Option<usize>, normal: bool) {
         let want = self.col_want();
-        let moved = edit::motion(&self.text, self.cursor, m, count, want, self.wrap_width);
+        // `gj` `gk`는 지킬 열을 화면 줄 폭만큼 옮겨 둔다 (nvim nv_screengo: 다음 `gj`·`j`가 그 열을 쓴다)
+        let screen = matches!(m, Motion::ScreenDown | Motion::ScreenUp) && self.wrap_width > 0;
+        let go = screen.then(|| edit::screen_go(&self.text, self.cursor, m == Motion::ScreenDown, count.unwrap_or(1).max(1), want, self.wrap_width)).flatten();
+        let moved = if screen { go.map(|(q, _)| q) } else { edit::motion(&self.text, self.cursor, m, count, want, self.wrap_width) };
         // INSERT의 ← →는 줄 안에서만 (porchr-nvim, nvim 기본 whichwrap=b,s). 못 가면(줄 끝·처음) 아무것도 하지 않는다: 실행 취소도 끊지 않는다
         // (nvim ins_left·ins_right는 못 가면 start_arrow를 부르지 않는다)
         if !normal && moved.is_none() && matches!(m, Motion::Left | Motion::Right) {
@@ -735,6 +738,7 @@ impl TextInput {
             self.want_col = match m {
                 Motion::LineEnd => Some(usize::MAX),
                 m if m.vertical() => Some(want),
+                _ if screen => go.map(|(_, w)| w),
                 _ => None,
             };
         }
@@ -2425,6 +2429,8 @@ fn one_more(m: Motion) -> bool {
         Motion::Right
             | Motion::Up
             | Motion::Down
+            | Motion::DisplayUp
+            | Motion::DisplayDown
             | Motion::ScreenUp
             | Motion::ScreenDown
             | Motion::FirstLine

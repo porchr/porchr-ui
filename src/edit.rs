@@ -29,6 +29,9 @@ pub enum Motion {
     Right,
     Up,
     Down,
+    /// LazyVim `j` `k`: 숫자가 없으면 화면 줄(`gj` `gk`), 숫자를 주면 글 줄. 연산자 뒤는 늘 글 줄 (UiState가 [`Motion::display`]로 바꾼다)
+    DisplayDown,
+    DisplayUp,
     WordNext,
     WordPrev,
     WordEnd,
@@ -117,6 +120,8 @@ impl Motion {
         Motion::Right,
         Motion::Up,
         Motion::Down,
+        Motion::DisplayDown,
+        Motion::DisplayUp,
         Motion::WordNext,
         Motion::WordPrev,
         Motion::WordEnd,
@@ -167,6 +172,8 @@ impl Motion {
         match self {
             Motion::Up
             | Motion::Down
+            | Motion::DisplayDown
+            | Motion::DisplayUp
             | Motion::FirstLine
             | Motion::LastLine
             | Motion::NextLineFirst
@@ -202,7 +209,18 @@ impl Motion {
 
     /// 세로 이동인가 (원하는 열을 지킨다)
     pub fn vertical(self) -> bool {
-        matches!(self, Motion::Up | Motion::Down | Motion::FirstLine | Motion::LastLine | Motion::GotoLine(_))
+        matches!(self, Motion::Up | Motion::Down | Motion::DisplayDown | Motion::DisplayUp | Motion::FirstLine | Motion::LastLine | Motion::GotoLine(_))
+    }
+
+    /// normal·visual에서 움직일 때: `DisplayDown` `DisplayUp`은 숫자가 없으면 화면 줄, 있으면 글 줄 (LazyVim의 `j` `k`)
+    pub fn display(self, count: Option<usize>) -> Motion {
+        match (self, count) {
+            (Motion::DisplayDown, None) => Motion::ScreenDown,
+            (Motion::DisplayUp, None) => Motion::ScreenUp,
+            (Motion::DisplayDown, Some(_)) => Motion::Down,
+            (Motion::DisplayUp, Some(_)) => Motion::Up,
+            (m, _) => m,
+        }
     }
 
     pub fn name(self) -> &'static str {
@@ -211,6 +229,8 @@ impl Motion {
             Motion::Right => "motion.right",
             Motion::Up => "motion.up",
             Motion::Down => "motion.down",
+            Motion::DisplayDown => "motion.display_down",
+            Motion::DisplayUp => "motion.display_up",
             Motion::WordNext => "motion.word_next",
             Motion::WordPrev => "motion.word_prev",
             Motion::WordEnd => "motion.word_end",
@@ -270,6 +290,8 @@ impl Motion {
             Motion::Right => t!("edit.motion_right"),
             Motion::Up => t!("edit.motion_up"),
             Motion::Down => t!("edit.motion_down"),
+            Motion::DisplayDown => t!("edit.motion_display_down"),
+            Motion::DisplayUp => t!("edit.motion_display_up"),
             Motion::WordNext => t!("edit.motion_word_next"),
             Motion::WordPrev => t!("edit.motion_word_prev"),
             Motion::WordEnd => t!("edit.motion_word_end"),
@@ -1470,41 +1492,97 @@ fn pos_in_row(t: &str, s: usize, e: usize, col: usize) -> usize {
     }
 }
 
-fn screen_vertical(t: &str, p: usize, down: bool, n: usize, width: usize) -> Option<usize> {
-    let (s, _, _, _) = screen_row(t, p, width);
-    let col = crate::wrap::str_width(&t[s..p]);
-    let mut q = p;
-    for _ in 0..n {
-        let (s, e, rows, r) = screen_row(t, q, width);
-        let target = if down {
-            match rows.get(r + 1) {
-                Some(&ns) => Some((ns, rows.get(r + 2).copied().unwrap_or(line_end(t, ns)))),
-                None => {
-                    let le = line_end(t, s);
-                    if le >= t.len() {
-                        None
-                    } else {
-                        let ns = le + 1;
-                        let nr = screen_rows(t, ns, width);
-                        Some((ns, nr.get(1).copied().unwrap_or(line_end(t, ns))))
-                    }
-                }
-            }
-        } else if r > 0 {
-            Some((rows[r - 1], s))
-        } else if s == 0 {
-            None
-        } else {
-            let pl = line_start(t, s - 1);
-            let pr = screen_rows(t, pl, width);
-            let last = *pr.last().unwrap();
-            Some((last, s - 1))
-        };
-        let Some((rs, re)) = target else { break };
-        let _ = e;
-        q = pos_in_row(t, rs, re, col);
+/// 글 줄 처음부터 센 p의 화면 열. 감긴 줄은 줄마다 폭 `width`를 다 쓴 것으로 센다 (nvim virtcol: 줄 끝에 들어가지 않아 다음 줄로 간
+/// 넓은 글자 앞 빈칸도 센다)
+fn screen_vcol(t: &str, p: usize, width: usize) -> usize {
+    let (s, _, rows, r) = screen_row(t, p, width);
+    // 한 화면 줄이면 탭을 tabstop까지로 센다 (`col_of`. 감긴 줄 안의 탭은 글자 폭으로 어림한다)
+    if rows.len() == 1 {
+        return col_of(t, p);
     }
-    (q != p).then_some(q)
+    r * width + crate::wrap::str_width(&t[s..p])
+}
+
+/// 글 줄 처음 ls에서 화면 열 vc(`screen_vcol`과 같이 센다)를 덮는 글자 (nvim coladvance). 마지막 화면 줄의 끝 너머면 줄 끝,
+/// 감긴 줄 끝의 빈칸(넓은 글자가 다음 줄로 갔다)이면 그 줄 끝 글자
+fn pos_at_vcol(t: &str, ls: usize, vc: usize, width: usize) -> usize {
+    let rows = screen_rows(t, ls, width);
+    if rows.len() == 1 {
+        return pos_at_col(t, ls, vc);
+    }
+    let (r, col) = (vc / width, vc % width);
+    let le = line_end(t, ls);
+    match rows.get(r) {
+        None => le,
+        Some(&s) => match rows.get(r + 1) {
+            Some(&e) => pos_in_row(t, s, e, col),
+            None => {
+                let mut w = 0;
+                for (i, cw) in clusters(&t[s..le]) {
+                    if w + cw > col {
+                        return s + i;
+                    }
+                    w += cw;
+                }
+                le
+            }
+        },
+    }
+}
+
+/// `gj` `gk` (nvim nv_screengo): 지킬 열 `want`(글 줄 처음부터 센 화면 열, 감긴 줄을 이어 센다. `usize::MAX`면 줄 끝 `$`)에서
+/// 화면 줄 폭만큼 더하고 빼며 간다. 글 줄을 넘으면 다음 줄은 그 줄 안의 열로, 앞 줄은 그 마지막 화면 줄로.
+/// (간 자리, 새 지킬 열). 한 화면 줄도 못 가면 None
+pub fn screen_go(t: &str, p: usize, down: bool, n: usize, want: usize, width: usize) -> Option<(usize, usize)> {
+    if width == 0 {
+        let q = motion(t, p, if down { Motion::Down } else { Motion::Up }, Some(n), want, 0)?;
+        return Some((q, want));
+    }
+    // 마지막 화면 줄 끝까지의 칸 (nvim의 n)
+    let span = |ls: usize| screen_rows(t, ls, width).len() * width;
+    let mut ls = line_start(t, p);
+    let atend = want == usize::MAX;
+    let mut cw = if atend {
+        // 줄 끝에 붙어 간다: 화면 줄의 마지막 열
+        let vc = screen_vcol(t, p, width);
+        let mut c = width - 1;
+        if vc > c {
+            c += ((vc - c - 1) / width + 1) * width;
+        }
+        c
+    } else {
+        let lim = span(ls);
+        let mut c = want;
+        while c >= lim {
+            c -= width;
+        }
+        c
+    };
+    let mut moved = false;
+    for _ in 0..n {
+        if down {
+            if cw + width < span(ls) {
+                cw += width;
+            } else {
+                let le = line_end(t, ls);
+                if le >= t.len() {
+                    break;
+                }
+                ls = le + 1;
+                cw %= width;
+            }
+        } else if cw >= width {
+            cw -= width;
+        } else {
+            if ls == 0 {
+                break;
+            }
+            ls = line_start(t, ls - 1);
+            cw += span(ls) - width;
+        }
+        moved = true;
+    }
+    moved.then(|| (pos_at_vcol(t, ls, cw, width), if atend { usize::MAX } else { cw }))
 }
 
 // ---- 이동 ----
@@ -1584,6 +1662,10 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize, w
                 return None;
             }
             to_line((line + n).min(last))
+        }
+        // 연산자 범위 등 글 줄로 볼 때 (normal·visual의 이동은 UiState가 `display`로 먼저 바꾼다)
+        Motion::DisplayDown | Motion::DisplayUp => {
+            return motion(t, p, if m == Motion::DisplayDown { Motion::Down } else { Motion::Up }, count, want, width);
         }
         Motion::NextLineFirst | Motion::LineFirstDown => {
             let k = if m == Motion::NextLineFirst { n } else { n - 1 };
@@ -1699,7 +1781,7 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize, w
         Motion::ScreenDown | Motion::ScreenUp if width == 0 => {
             return motion(t, p, if m == Motion::ScreenDown { Motion::Down } else { Motion::Up }, count, want, 0);
         }
-        Motion::ScreenDown | Motion::ScreenUp => screen_vertical(t, p, m == Motion::ScreenDown, n, width)?,
+        Motion::ScreenDown | Motion::ScreenUp => screen_go(t, p, m == Motion::ScreenDown, n, want, width)?.0,
         Motion::ScreenLineStart | Motion::ScreenFirstChar | Motion::ScreenLineEnd | Motion::ScreenMiddle => {
             let (s, e) = if width == 0 {
                 (ls, line_end(t, p))

@@ -4033,8 +4033,9 @@ fn normal_fallback(a: Action) -> Option<Action> {
     Some(match a {
         Action::Left | Action::Backspace => Action::Motion(Motion::Left),
         Action::Right => Action::Motion(Motion::Right),
-        Action::Up => Action::Motion(Motion::Up),
-        Action::Down => Action::Motion(Motion::Down),
+        // ↑ ↓도 `k` `j`처럼 숫자가 없으면 화면 줄 (LazyVim)
+        Action::Up => Action::Motion(Motion::DisplayUp),
+        Action::Down => Action::Motion(Motion::DisplayDown),
         Action::Home => Action::Motion(Motion::LineStart),
         Action::End => Action::Motion(Motion::LineEnd),
         // Alt+→: 단어 끝 뒤는 줄 끝 너머일 수 있어 normal에서는 끝 글자로 돌아와 걸린다. normal·visual·대화 창에서는 `e`

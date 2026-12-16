@@ -12,6 +12,12 @@ edit.motion_up:
 edit.motion_down:
   en: "Down"
   ko: "아랫줄"
+edit.motion_display_down:
+  en: "Down (screen line without a count)"
+  ko: "아래 (숫자가 없으면 화면 줄)"
+edit.motion_display_up:
+  en: "Up (screen line without a count)"
+  ko: "위 (숫자가 없으면 화면 줄)"
 edit.motion_word_next:
   en: "Next word"
   ko: "다음 단어"

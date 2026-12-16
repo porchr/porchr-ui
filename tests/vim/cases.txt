@@ -144,6 +144,20 @@ gjgj	|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb
 gj	|ab\ncd
 gk	ab\n|cd
 dg$	|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+# LazyVim j k: 숫자 없으면 화면 줄, 숫자를 주면 글 줄, 연산자 뒤는 글 줄 (normal·visual)
+j	aa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb
+jj	aa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbcd
+1j	aa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbcd
+k	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaa
+k	ab\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaa
+1k	ab\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaa
+<Down>	|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb
+<Up>	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaa
+vjd	a|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb
+v1jd	a|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbc
+Vjd	a|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb\nc
+dj	a|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb\nc
+yk	x\na|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 # 연산자 d c y
 dw	foo |bar baz
@@ -1442,7 +1456,7 @@ kx	abcdefghij\n|\tx
 <C-v>jyjjp	\t|x\nab\nabc\nabcd
 <C-v>jlOd	a|\tb\nabcdefghijk
 <C-v>ekd	abcdef\nab|c
-<C-v>lfzkd	ab\n|x\nab
+<C-v>lfzgkd	ab\n|x\nab
 <C-v>2j$Wd	가\n12 34\n|가\t나\nabcdef
 <C-v>jl<Esc>ggOnew<Esc>gvd	ab|cd\nefgh\nijkl
 <C-v>jl<Esc>ggddgvd	xy\nab|cd\nefgh\nijkl
