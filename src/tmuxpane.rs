@@ -42,6 +42,24 @@ pub fn set_now(pane: &str, on: bool) {
         .status();
 }
 
+/// 지금 1로 둔 패인 (신호·패닉으로 끝날 때 [`release_now`]가 끈다: 그 길은 [`PaneMark`]에 닿지 못한다)
+static ON: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn note(pane: Option<&str>) {
+    if let Ok(mut g) = ON.lock() {
+        *g = pane.map(String::from);
+    }
+}
+
+/// 신호(SIGHUP·SIGTERM)·패닉으로 끝날 때: 1로 둔 표시가 있으면 0으로 (남으면 다음 porchr-ui가 바깥 것으로 보고 두어, 그 패인에서 normal 조작·셸의
+/// Ctrl+h/j/k/l을 tmux가 패인 이동으로 쓰지 못한다)
+pub fn release_now() {
+    let pane = ON.lock().ok().and_then(|mut g| g.take());
+    if let Some(p) = pane {
+        set_now(&p, false);
+    }
+}
+
 /// 이 porchr-ui가 둔 표시
 #[derive(Debug, Default)]
 pub struct PaneMark {
@@ -59,6 +77,7 @@ impl PaneMark {
             return Self::default();
         }
         t.set(&pane, true);
+        note(Some(&pane));
         Self { pane: Some(pane), on: true }
     }
 
@@ -73,6 +92,7 @@ impl PaneMark {
         if let (Some(p), true) = (&self.pane, self.on) {
             t.set(p, false);
             self.on = false;
+            note(None);
         }
     }
 
@@ -81,10 +101,11 @@ impl PaneMark {
         if let (Some(p), false) = (&self.pane, self.on) {
             t.set(p, true);
             self.on = true;
+            note(Some(p));
         }
     }
 
-    /// 패닉 훅이 끌 패인 (둔 것이 있으면)
+    /// 둔 패인 (둔 것이 있으면)
     pub fn owned(&self) -> Option<String> {
         self.pane.clone()
     }
@@ -116,13 +137,18 @@ mod tests {
     #[test]
     fn marks_the_pane_only_for_the_nvim_keymap() {
         let t = Fake::default();
+        let noted = || ON.lock().unwrap().clone();
         let mut m = PaneMark::claim(true, Some("%3".into()), &t);
         assert_eq!(*t.value.borrow(), "1");
+        assert_eq!(noted().as_deref(), Some("%3"), "신호·패닉으로 끝날 때 끌 패인");
         m.release(&t);
+        assert_eq!(noted(), None);
         m.reclaim(&t);
+        assert_eq!(noted().as_deref(), Some("%3"));
         m.release(&t);
         m.release(&t);
         assert_eq!(*t.log.borrow(), ["%3=1", "%3=0", "%3=1", "%3=0"]);
+        assert_eq!(noted(), None);
         let t = Fake::default();
         PaneMark::claim(false, Some("%3".into()), &t).release(&t);
         PaneMark::claim(true, None, &t).release(&t);

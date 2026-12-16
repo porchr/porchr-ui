@@ -373,7 +373,6 @@ async fn main() -> Result<()> {
     // tmux 패인 표시 `@pane-is-vim` (tmuxpane.rs): nvim식 조작이면 Ctrl+h/j/k/l을 이 패인에 넘기라고 사용자 tmux 설정에 알린다
     let want_mark = app.plugin_tmux_pane_is_vim();
     app.pane_mark = tmuxpane::PaneMark::claim(want_mark, tmuxpane::PaneMark::env_pane(), &tmuxpane::RealTmux);
-    let mark_pane = app.pane_mark.owned();
     // 패닉하면 ratatui 훅(raw 모드·대체 화면)보다 먼저 마우스와 키보드 확장을 끈다. 마우스를 끄지 않으면 같은 창의 셸에
     // 마우스 글이 찍힌다
     let ratatui_hook = std::panic::take_hook();
@@ -391,9 +390,8 @@ async fn main() -> Result<()> {
         }
         mouse_mode(false);
         term_write(&paste_off);
-        if let Some(p) = &mark_pane {
-            tmuxpane::set_now(p, false);
-        }
+        // 켤 때 둔 것이든 플러그인을 다시 읽어 둔 것이든 지금 1인 표시를
+        tmuxpane::release_now();
         ratatui_hook(info);
     }));
     app.paste_events = paste;
@@ -776,12 +774,14 @@ fn watch_signals(off: pasteevent::OffHandle, quit: mpsc::UnboundedSender<()>) {
         tokio::select! {
             _ = hangup.recv() => {
                 off.off_now();
+                tmuxpane::release_now();
                 std::process::exit(129);
             }
             _ = terminate.recv() => {
                 let _ = quit.send(());
                 tokio::time::sleep(Duration::from_secs(3)).await;
                 off.off_now();
+                tmuxpane::release_now();
                 std::process::exit(143);
             }
         }
