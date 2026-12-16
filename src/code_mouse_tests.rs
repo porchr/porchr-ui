@@ -753,6 +753,35 @@ fn gx_opens_the_link_under_the_cursor_in_the_transcript() {
     assert_eq!(gx(&mut t, "다른 곳", 0), vec![], "링크 밖은 지금처럼 (낱말이 주소도 경로도 아니다)");
 }
 
+/// `]l` `[l`: 대화 창에서 다음·앞 링크 글로 (porchr-ui#34). Markdown 링크는 링크 글 처음(보이는 `(주소)`가 아니라), 맨 주소는 그 주소,
+/// 표 안 링크 글도. 파일 경로는 링크가 아니다. 숫자만큼, 링크 가운데서 `[l`은 그 링크 처음, 더 없으면 그대로
+#[test]
+fn bracket_l_jumps_between_link_texts_in_the_transcript() {
+    let text = format!("{LINKS}\n\n경로 src/main.rs 와 ./docs/a.md\n\n맨 주소 https://example.com/bare 끝");
+    let mut t = T::new(true, None, with_transcript(vec![agent(&text)]));
+    let scr = t.frame();
+    // 대화 창 맨 처음에서
+    click(&mut t, cell(&scr, "보기", 0), Instant::now());
+    let at = |t: &T| t.st.body.text()[t.st.body.cursor()..].chars().take(5).collect::<String>();
+    assert_eq!(at(&t), "보기 설치");
+    t.press("]l");
+    assert_eq!(at(&t), "설치 안내", "Markdown 링크는 링크 글 처음");
+    t.press("]l");
+    assert_eq!(&at(&t)[.."표 링크".len()], "표 링크", "보이는 (주소)는 같은 링크라 건너뛴다. 표 안 링크 글");
+    t.press("]l");
+    assert_eq!(at(&t), "https", "파일 경로는 건너뛰고 맨 주소");
+    assert!(t.st.body.text()[t.st.body.cursor()..].starts_with("https://example.com/bare"));
+    t.press("]l");
+    assert!(t.st.body.text()[t.st.body.cursor()..].starts_with("https://example.com/bare"), "더 없으면 그대로");
+    t.press("2[l");
+    assert_eq!(at(&t), "설치 안내", "숫자만큼 앞으로");
+    t.press("w");
+    t.press("[l");
+    assert_eq!(at(&t), "설치 안내", "링크 가운데서는 그 링크 처음");
+    t.press("[l");
+    assert_eq!(at(&t), "설치 안내", "더 앞은 없다");
+}
+
 /// buffer 줄 항목은 `아이콘 이름 ×` (porchr#54): session buffer는 세션 트리와 같은 상태 아이콘 (도는 세션은 도는 아이콘), canvas buffer는
 /// 문서 아이콘. 이름을 누르면 그 buffer를 지금 window에, ×는 목록에서 빼기 (세션은 지우지 않는다: `<leader>bd`와 같다)
 #[test]

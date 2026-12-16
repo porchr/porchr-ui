@@ -2744,6 +2744,7 @@ impl UiState {
             Action::SearchDeclaration => self.search_declaration(),
             Action::SearchClear => self.search_clear(),
             Action::TurnNext | Action::TurnPrev => self.turn_step(a == Action::TurnNext, n as usize),
+            Action::LinkNext | Action::LinkPrev => self.link_step(a == Action::LinkNext, n as usize),
             // 글자 하나를 받는 동작: 키 처리기(plugin.rs)가 다음 키와 함께 `mark_char`를 부른다
             // 글자 하나를 더 받는 동작: 키 처리기(plugin.rs)가 다음 키를 받아 mark_char·find_motion·replace_char 등을 부른다
             Action::MarkSet

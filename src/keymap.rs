@@ -180,6 +180,9 @@ pub enum Action {
     /// 턴 점프 (대화 창): 앞·다음 사용자 질문 블록
     TurnNext,
     TurnPrev,
+    /// 링크 글 점프 (대화 창·canvas window): 다음·앞 링크 글 처음 (Markdown 링크는 링크 글, 맨 주소는 그 주소)
+    LinkNext,
+    LinkPrev,
     /// 마크 (대화 창). 키 처리기가 글자 하나를 더 받는다 (`ma`, `'a`, `` `a ``)
     MarkSet,
     MarkJump,
@@ -436,6 +439,8 @@ impl Action {
         Action::SearchSessionsWord,
         Action::TurnNext,
         Action::TurnPrev,
+        Action::LinkNext,
+        Action::LinkPrev,
         Action::MarkSet,
         Action::MarkJump,
         Action::MarkJumpLine,
@@ -587,6 +592,8 @@ impl Action {
             Action::SearchDeclaration => "search.declaration",
             Action::SearchSessionsWord => "search.sessions_word",
             Action::TurnNext => "turn.next",
+            Action::LinkNext => "link.next",
+            Action::LinkPrev => "link.prev",
             Action::TurnPrev => "turn.prev",
             Action::MarkSet => "mark.set",
             Action::MarkJump => "mark.jump",
@@ -750,6 +757,8 @@ impl Action {
             Action::SearchDeclaration => t!("keymap.search_declaration"),
             Action::SearchSessionsWord => t!("keymap.search_sessions_word"),
             Action::TurnNext => t!("keymap.turn_next"),
+            Action::LinkNext => t!("keymap.link_next"),
+            Action::LinkPrev => t!("keymap.link_prev"),
             Action::TurnPrev => t!("keymap.turn_prev"),
             Action::MarkSet => t!("keymap.mark_set"),
             Action::MarkJump => t!("keymap.mark_jump"),

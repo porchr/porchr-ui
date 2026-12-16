@@ -211,6 +211,18 @@ impl Body {
         (p < l.end).then_some(&*l.url)
     }
 
+    /// p에서 다음·앞 n째 링크의 처음 (`]l` `[l`). 앞으로 갈 때 p가 링크 가운데면 그 링크 처음이 첫째. 모자라면 있는 데까지, 하나도 없으면 None.
+    /// 링크는 Markdown 링크 글(보이는 ` (주소)`까지 한 링크)·표 안 링크 글·맨 주소라 처음은 링크 글이나 주소다
+    pub fn link_step(&self, p: usize, next: bool, n: usize) -> Option<usize> {
+        let n = n.max(1);
+        let pick = |it: &mut dyn Iterator<Item = usize>| it.take(n).last();
+        if next {
+            pick(&mut self.links.iter().map(|l| l.start).filter(|s| *s > p))
+        } else {
+            pick(&mut self.links.iter().rev().map(|l| l.start).filter(|s| *s < p))
+        }
+    }
+
     /// 커서가 설 수 있는 맨 아래 화면 줄
     pub fn last_row(&self) -> usize {
         self.rows.iter().rposition(|r| !r.pad).unwrap_or(0)
