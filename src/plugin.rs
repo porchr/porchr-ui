@@ -454,6 +454,8 @@ pub struct PluginHost {
     ui_usage: Option<u64>,
     /// `on_ui("agents")`에 마지막으로 알린 에이전트 상태 지문
     ui_agents: Option<u64>,
+    /// `on_ui("pinned")`에 마지막으로 알린 Pinned 목록 지문
+    ui_pinned: Option<u64>,
     /// `on_ui("flows")`에 마지막으로 알린 흐름 목록 지문, `porchr.flows()`에 넣은 지문
     ui_flows: Option<u64>,
     pushed_flows: RefCell<Option<u64>>,
@@ -478,7 +480,7 @@ pub struct PluginHost {
 
 /// `porchr.on_ui`가 받는 종류
 const UI_KINDS: &[&str] = &[
-    "mode", "focus", "keys", "win", "cursor", "scroll", "resize", "session", "sessions", "status", "usage", "agents", "search", "asks", "confirm", "setup", "notify", "completion", "cmdline", "flows", "tabs",
+    "mode", "focus", "keys", "win", "cursor", "scroll", "resize", "session", "sessions", "status", "usage", "agents", "pinned", "search", "asks", "confirm", "setup", "notify", "completion", "cmdline", "flows", "tabs",
 ];
 
 /// 세션 하나의 표 (`porchr.sessions()`와 `porchr.fetch("sessions")`가 같은 모양, Lua식 snake_case)
@@ -870,6 +872,7 @@ impl PluginHost {
             ui_status: None,
             ui_usage: None,
             ui_agents: None,
+            ui_pinned: None,
             ui_flows: None,
             pushed_flows: RefCell::new(None),
             ui_tabs: None,
@@ -2454,6 +2457,10 @@ impl PluginHost {
             if let Ok(v) = self.to_lua(&crate::agents::agents_json(&st.agents)) {
                 let _ = p.set("_agents", v);
             }
+            // porchr.pinned(): 설정 파일 [[pinned]] (status_api.rs)
+            if let Ok(v) = self.to_lua(&crate::status_api::pinned(st)) {
+                let _ = p.set("_pinned", v);
+            }
             // porchr.asks(): 기다리는 요청 (ask_api.rs). 요청 목록·흐름 문의 보고 파일 글이 바뀌었을 때만 다시 만든다
             let fp = crate::ask_api::fingerprint(st);
             if *self.pushed_asks.borrow() != Some(fp) {
@@ -2781,6 +2788,13 @@ impl PluginHost {
             let fp = crate::status_api::fingerprint(&crate::agents::agents_json(&st.agents));
             if self.ui_agents.replace(fp) != Some(fp) {
                 events.push(("agents", json!({ "kind": "agents" })));
+            }
+        }
+        // 설정 파일 [[pinned]] (모델 창 맨 위 Pinned 영역)
+        if wants("pinned") {
+            let fp = crate::status_api::fingerprint(&crate::status_api::pinned(st));
+            if self.ui_pinned.replace(fp) != Some(fp) {
+                events.push(("pinned", json!({ "kind": "pinned" })));
             }
         }
         // 흐름 목록 (흐름 보기 창): 단계·넘기기 상태·보고 파일 자리가 바뀌면
@@ -3922,6 +3936,8 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     porchr.set("usage", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_usage"))?)?;
     // 에이전트 CLI 상태: 이름 → { agent, command, found, version, login } (agents.rs)
     porchr.set("agents", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_agents"))?)?;
+    // 설정 파일 [[pinned]]: { {name, agent, model, effort, permission_mode}, … } 적은 차례 (status_api.rs)
+    porchr.set("pinned", lua.create_function(|lua, ()| lua.globals().get::<Table>("porchr")?.get::<LuaValue>("_pinned"))?)?;
     // 대화 글 읽기: turn_of(seq) → 몇 번째 턴(1부터, 첫 턴 앞이거나 아직 받지 않은 seq면 0), current_block() → {seq, text, kind} | nil,
     // jump(seq, session?)·peek(seq): 그 블록으로(다른 세션이면 그 세션의 그 메시지로) / 미리 보기 (goto는 Lua 예약어라 jump)
     let transcript = lua.create_table()?;
@@ -6470,6 +6486,51 @@ error('x')
         assert_eq!(gs(&h, "AGENT"), "claude|true|2.1.335|true");
         let e = press(&mut h, &mut st, "x");
         assert!(matches!(e.as_slice(), [Effect::Fetch { name, args, .. }] if name == "agent_check" && args.is_null()), "{e:?}");
+    }
+
+    #[test]
+    fn pinned_list_and_on_ui() {
+        // 설정 파일 [[pinned]]: porchr.pinned()는 적은 차례 그대로 (없는 칸은 nil, 코어가 모르는 에이전트도), on_ui("pinned")는 바뀔 때만
+        let mut h = plugin_src(r##"
+            PN = 0
+            porchr.on_ui("pinned", function() PN = PN + 1 end)
+            function READ()
+                local t = {}
+                for _, p in ipairs(porchr.pinned()) do
+                    t[#t + 1] = p.name .. "|" .. p.agent .. "|" .. tostring(p.model) .. "|" .. tostring(p.effort) .. "|" .. tostring(p.permission_mode)
+                end
+                LIST = table.concat(t, ";")
+            end
+        "##).unwrap();
+        let mut st = UiState::new("s".into(), "/".into(), None);
+        h.start(&mut st);
+        let _ = h.fire_ui(&mut st, TEST_SCREEN);
+        let g = |h: &PluginHost, n: &str| h.lua.globals().get::<i64>(n).unwrap();
+        let gs = |h: &PluginHost, n: &str| h.lua.globals().get::<String>(n).unwrap();
+        h.lua.globals().get::<Function>("READ").unwrap().call::<()>(()).unwrap();
+        assert_eq!(gs(&h, "LIST"), "", "받기 전에는 빈 목록");
+        assert_eq!(g(&h, "PN"), 1, "처음 한 번");
+        let pin = |name: &str, agent: &str, model: Option<&str>, effort: Option<&str>, mode: Option<&str>| porchr_proto::rpc::PinnedSpec {
+            name: name.into(),
+            agent: agent.into(),
+            model: model.map(Into::into),
+            effort: effort.map(Into::into),
+            permission_mode: mode.map(Into::into),
+        };
+        st.pinned = vec![pin("코딩용", "claude", Some("opus"), Some("xhigh"), Some("auto")), pin("남의도구", "codex", Some("gpt-9"), None, None)];
+        h.push_state(&mut st);
+        let _ = h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!(g(&h, "PN"), 2, "바뀌면");
+        let _ = h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!(g(&h, "PN"), 2, "바뀌지 않으면 부르지 않는다");
+        h.lua.globals().get::<Function>("READ").unwrap().call::<()>(()).unwrap();
+        assert_eq!(gs(&h, "LIST"), "코딩용|claude|opus|xhigh|auto;남의도구|codex|gpt-9|nil|nil");
+        st.pinned.clear();
+        h.push_state(&mut st);
+        let _ = h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!(g(&h, "PN"), 3, "비어도 알린다");
+        h.lua.globals().get::<Function>("READ").unwrap().call::<()>(()).unwrap();
+        assert_eq!(gs(&h, "LIST"), "");
     }
 
     #[test]

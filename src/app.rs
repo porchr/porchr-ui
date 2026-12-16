@@ -36,8 +36,8 @@ pub struct Hello {
 pub enum Background {
     Files { session_id: String, query: String, result: Result<porchr_proto::rpc::FileSuggestionsResult> },
     PermissionMode { session_id: String, result: Result<porchr_proto::rpc::PermissionModeSetResult> },
-    /// 세션 spec 바꾸기 (`session.spec.set`): 화면 플러그인의 콜백, 답
-    SpecSet { cb: Option<u64>, result: Result<porchr_proto::rpc::SpecSetResult> },
+    /// 세션 spec 바꾸기 (`session.spec.set`): 화면 플러그인의 콜백, 보낸 칸 (일부만 됐을 때 된 칸을 값과 같이 알린다), 답
+    SpecSet { cb: Option<u64>, asked: crate::status_api::SpecAsked, result: Result<porchr_proto::rpc::SpecSetResult> },
     /// 이어받기 (`session.adopt`, adopt_api.rs): 보이는 이름(오류 글), 화면 플러그인의 콜백, 답
     Adopted { label: String, cb: Option<u64>, result: Result<porchr_proto::rpc::AdoptResult> },
     /// 뒤에서 한 `porchr.fetch` (에이전트 세션 목록: 그 CLI 기록을 읽는 데 걸린다): 콜백 번호와 답 (아니면 까닭 글)
@@ -338,6 +338,16 @@ impl App {
         }
     }
 
+    /// 설정 파일 `[[pinned]]`의 이름 붙인 spec을 읽는다 (붙을 때, 다시 붙을 때). 그 뒤로는 `pinned.changed`로 고친다. 옛 코어는
+    /// `pinned.get`을 모른다: 조용히 빈 목록 (모델 창에 Pinned 영역이 없다)
+    pub async fn load_pinned(&mut self) {
+        match self.client.call_as::<_, porchr_proto::rpc::PinnedResult>(method::PINNED_GET, json!({})).await {
+            Ok(r) => self.state.pinned = r.pinned,
+            Err(e) if rpc_code(&e) == Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) => self.state.pinned.clear(),
+            Err(e) => self.state.log(t!("app.pinned_failed", error = format!("{e:#}"))),
+        }
+    }
+
     /// 에이전트 CLI에 사용자가 할 일이 있다 (오른쪽 위 주의 알림). 모델 창이 같은 안내를 창 전체로 보인다
     fn warn_agent(&mut self, s: &porchr_proto::rpc::AgentStatus, p: crate::agents::Problem) {
         let name = crate::usage::agent_label(&s.agent);
@@ -356,10 +366,16 @@ impl App {
             Background::Effects(e) => return e,
             Background::ClipImage { session_id, result } => self.state.attach_clip(&session_id, result),
             // 세션 spec (`session.spec.set`): 답을 콜백으로. 코어가 거절했으면(에이전트의 거절 글 그대로, 받을 수 없는 값, 옛 코어) 엔진이
-            // 오류로 알리고 ok = false (콜백이 없어도 알린다)
-            Background::SpecSet { cb, result } => {
+            // 오류로 알리고 ok = false (콜백이 없어도 알린다). 일부만 됐으면(`failed`) 된 칸과 안 된 칸을 주의 알림 하나로 알리고 ok = true
+            // (머리줄은 코어가 준 실제 값)
+            Background::SpecSet { cb, asked, result } => {
                 let (ok, value) = match result {
-                    Ok(r) => (true, crate::status_api::spec_set_json(&r)),
+                    Ok(r) => {
+                        if let Some(m) = crate::status_api::spec_partial_notice(&self.state, &asked, &r.failed) {
+                            self.state.warn(m);
+                        }
+                        (true, crate::status_api::spec_set_json(&r))
+                    }
                     Err(e) => {
                         let m = match rpc_code(&e) {
                             Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) => t!("app.spec_unsupported").into_owned(),
@@ -942,6 +958,7 @@ impl App {
         self.load_folder_order().await;
         self.load_usage().await;
         self.load_agents().await;
+        self.load_pinned().await;
         Ok(rx)
     }
 
@@ -1061,6 +1078,13 @@ impl App {
                 if let Some((s, p)) = self.state.agents.update(s) {
                     self.warn_agent(&s, p);
                 }
+            }
+            return vec![];
+        }
+        // 설정 파일 [[pinned]]가 바뀌었다: 모든 연결에 온다 (설정 파일을 읽지 못하게 되면 빈 목록)
+        if n.method == notify::PINNED_CHANGED {
+            if let Ok(r) = serde_json::from_value::<porchr_proto::rpc::PinnedResult>(n.params) {
+                self.state.pinned = r.pinned;
             }
             return vec![];
         }
@@ -1616,10 +1640,11 @@ impl App {
             // 세션 spec: 쉬는 에이전트에 보내면 코어가 그 답까지 기다린다 (화면이 멈추지 않게 뒤에서)
             Effect::SpecSet { session_id, model, effort, permission_mode, cb } => {
                 let client = self.client.clone();
+                let asked = crate::status_api::SpecAsked { session_id: session_id.clone(), model: model.clone(), effort: effort.clone(), permission_mode: permission_mode.clone() };
                 self.background(async move {
                     let params = porchr_proto::rpc::SpecSetParams { session_id, model, effort, permission_mode };
                     let result = client.call_as(method::SESSION_SPEC_SET, params).await;
-                    Background::SpecSet { cb, result }
+                    Background::SpecSet { cb, asked, result }
                 });
             }
             Effect::ForkSession { session_id, then_prompt } => self.fork_session(session_id, then_prompt).await,

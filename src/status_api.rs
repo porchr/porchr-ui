@@ -118,7 +118,8 @@ pub fn spec(st: &UiState) -> Value {
     })
 }
 
-/// `session.spec.set` 동작의 콜백 값: `{ spec, delivery, reported, permission_mode }` (Lua식 snake_case, 없는 칸은 nil)
+/// `session.spec.set` 동작의 콜백 값: `{ spec, delivery, reported, permission_mode, failed }` (Lua식 snake_case, 없는 칸은 nil). `failed`는
+/// 요청한 칸 가운데 일부만 됐을 때 못 한 칸 `{ {field, error}, … }` (모두 됐으면 nil)
 pub fn spec_set_json(r: &porchr_proto::rpc::SpecSetResult) -> Value {
     let sp = &r.spec;
     let origin = |o: Option<porchr_proto::ValueOrigin>| o.map(|o| o.name());
@@ -135,7 +136,55 @@ pub fn spec_set_json(r: &porchr_proto::rpc::SpecSetResult) -> Value {
         "delivery": r.delivery.and_then(|d| serde_json::to_value(d).ok()),
         "reported": r.reported.as_ref().map(|v| json!({"model": v.model, "effort": v.effort, "permission_mode": v.permission_mode})),
         "permission_mode": r.permission_mode.as_ref().map(|p| p.mode.clone()),
+        "failed": (!r.failed.is_empty()).then(|| r.failed.iter().map(|f| json!({"field": f.field, "error": f.error})).collect::<Vec<_>>()),
     })
+}
+
+/// `session.spec.set`에 보낸 칸 (`Effect::SpecSet`의 값): 일부만 됐을 때 된 칸을 값과 같이 알린다
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpecAsked {
+    pub session_id: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub permission_mode: Option<String>,
+}
+
+/// 요청한 칸 가운데 일부만 됐을 때(`failed`가 비지 않았다)의 알림 글 하나: 된 칸은 값과 같이, 안 된 칸은 보낸 값과 까닭과 같이. 칸 이름은 대화 창
+/// spec 블록과 같다 (모델 값은 보는 세션이면 그 CLI의 표시 이름). 모두 됐으면 None
+pub fn spec_partial_notice(st: &UiState, asked: &SpecAsked, failed: &[porchr_proto::rpc::SpecFailure]) -> Option<String> {
+    if failed.is_empty() {
+        return None;
+    }
+    let label = |field: &str| match field {
+        "model" => t!("view.spec_model").into_owned(),
+        "effort" => t!("view.spec_effort").into_owned(),
+        "permission_mode" => t!("view.spec_permission").into_owned(),
+        other => other.to_string(),
+    };
+    let shown = |field: &str, v: &str| match field {
+        "model" if asked.session_id == st.session_id => model_name(st, v).unwrap_or_else(|| v.to_string()),
+        _ => v.to_string(),
+    };
+    let fields = [("model", &asked.model), ("effort", &asked.effort), ("permission_mode", &asked.permission_mode)];
+    let done: Vec<String> = fields
+        .iter()
+        .filter(|(f, _)| !failed.iter().any(|x| x.field == *f))
+        .filter_map(|(f, v)| v.as_ref().map(|v| format!("{} {}", label(f), shown(f, v))))
+        .collect();
+    let bad: Vec<String> = failed
+        .iter()
+        .map(|x| {
+            let v = fields.iter().find(|(f, _)| *f == x.field).and_then(|(_, v)| v.as_ref());
+            match v {
+                Some(v) => format!("{} {} ({})", label(&x.field), shown(&x.field, v), x.error),
+                None => format!("{} ({})", label(&x.field), x.error),
+            }
+        })
+        .collect();
+    if done.is_empty() {
+        return Some(t!("app.spec_failed", error = bad.join("; ")).into_owned());
+    }
+    Some(t!("app.spec_partial", done = done.join(", "), failed = bad.join("; ")).into_owned())
 }
 
 /// 모델 값의 표시 이름 (그 CLI가 알린 목록에 그 값이 있을 때)
@@ -175,6 +224,17 @@ pub fn usage(st: &UiState) -> Value {
         out.insert(agent.clone(), v);
     }
     Value::Object(out)
+}
+
+/// `porchr.pinned()`: 설정 파일 `[[pinned]]`의 이름 붙인 spec, 적은 차례 그대로 `{ name, agent, model, effort, permission_mode }` (없는 칸은
+/// nil). 에이전트가 달라도 한 목록이다 (코어가 모르는 에이전트도): 고를 수 있는지는 플러그인이 지금 세션의 에이전트와 맞대어 본다
+pub fn pinned(st: &UiState) -> Value {
+    Value::Array(
+        st.pinned
+            .iter()
+            .map(|p| json!({ "name": p.name, "agent": p.agent, "model": p.model, "effort": p.effort, "permission_mode": p.permission_mode }))
+            .collect(),
+    )
 }
 
 /// 바뀌었나를 보는 지문
@@ -235,6 +295,40 @@ mod tests {
         me.permission_mode = None;
         st.sessions.set_all(vec![me]);
         assert!(status(&st)["requested_mode"].is_null(), "넘기지 않는다 (CLI 자기 설정)");
+    }
+
+    /// spec 요청의 일부만 됐다: 알림 하나에 된 칸(값과, 모델은 표시 이름)과 안 된 칸(보낸 값과 까닭). 콜백 값의 failed. 모두 됐으면 알리지 않는다
+    #[test]
+    fn partial_spec_change_tells_what_changed_and_what_did_not() {
+        porchr_client::lang::pin(porchr_proto::Lang::Ko);
+        let mut st = UiState::new("s1".into(), "/w".into(), None);
+        st.transcript.models = vec![porchr_proto::AgentModel {
+            value: "opus".into(),
+            display_name: Some("Opus 5.5".into()),
+            description: None,
+            resolved_model: Some("claude-opus-5-5".into()),
+            supports_effort: Some(true),
+            effort_levels: vec!["high".into(), "xhigh".into()],
+        }];
+        let asked = SpecAsked { session_id: "s1".into(), model: Some("opus".into()), effort: Some("xhigh".into()), permission_mode: Some("bypassPermissions".into()) };
+        let refused = porchr_proto::rpc::SpecFailure { field: "permission_mode".into(), error: "Cannot set permission mode to bypassPermissions".into() };
+        assert_eq!(spec_partial_notice(&st, &asked, &[]), None, "모두 됐으면 알리지 않는다");
+        assert_eq!(
+            spec_partial_notice(&st, &asked, std::slice::from_ref(&refused)).as_deref(),
+            Some("spec을 일부만 바꿨다 · 바꿈: 모델 Opus 5.5, effort xhigh · 못 바꿈: 권한 bypassPermissions (Cannot set permission mode to bypassPermissions)")
+        );
+        // 다른 세션에 보낸 것이면 모델 값 그대로 (보는 세션의 모델 목록이 아니다), 못 한 칸이 둘
+        let other = SpecAsked { session_id: "s2".into(), ..asked.clone() };
+        let effort = porchr_proto::rpc::SpecFailure { field: "effort".into(), error: "no answer".into() };
+        assert_eq!(
+            spec_partial_notice(&st, &other, &[effort, refused.clone()]).as_deref(),
+            Some("spec을 일부만 바꿨다 · 바꿈: 모델 opus · 못 바꿈: effort xhigh (no answer); 권한 bypassPermissions (Cannot set permission mode to bypassPermissions)")
+        );
+        // 콜백 값: failed는 일부만 됐을 때만
+        let mut r = porchr_proto::rpc::SpecSetResult { spec: Default::default(), delivery: None, reported: None, permission_mode: None, failed: vec![] };
+        assert!(spec_set_json(&r)["failed"].is_null());
+        r.failed = vec![refused];
+        assert_eq!(spec_set_json(&r)["failed"], json!([{ "field": "permission_mode", "error": "Cannot set permission mode to bypassPermissions" }]));
     }
 
     #[test]

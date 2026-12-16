@@ -1895,7 +1895,7 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 export PORCHR_STATE_DIR="$STATE_BEFORE_UA"
 
 # --- Claude Code 제어 요청: @ 경로 창(claude가 뜨기 전에는 코어가 세션 폴더에서, 뜬 뒤에는 CLI 후보), Enter는 @경로 까지,
-#     입력창 Shift+Tab(tmux BTab)이 다음 권한 모드 (claude가 없으면 띄운 뒤, 가짜 claude는 bypass를 거절 = 건너뛴다),
+#     입력창 Shift+Tab(tmux BTab)이 다음 권한 모드 (claude가 없으면 띄운 뒤, bypass는 차례에 없다: 이름을 골라 바꿀 때만),
 #     첫 턴 뒤 세션 이름이 CLI 제목으로 ---
 "$BIN" stop > /dev/null
 STATE_BEFORE_UB="$PORCHR_STATE_DIR"
@@ -1917,11 +1917,12 @@ wait_for "권한 모드: acceptEdits" || fail "Shift+Tab: claude를 띄운 뒤 �
 wait_hdr "⏵⏵ acceptEdits" || fail "머리줄에 바뀐 모드 (알림 글이 아니라 머리줄)"
 has "│읽어 @notes/alpha-plan.md" || fail "글은 그대로"
 keys BTab; wait_for "권한 모드: plan" || fail "Shift+Tab 둘째: plan"
-keys BTab; wait_for "권한 모드: auto" || fail "Shift+Tab 셋째: bypass는 CLI가 거절해 건너뛰고 auto"
+keys BTab; wait_for "권한 모드: auto" || fail "Shift+Tab 셋째: bypass는 건너뛰고(보내지 않고) auto"
 keys BTab; wait_for "권한 모드: manual" || fail "Shift+Tab 넷째: default(사람에게는 manual)로 돈다"
 "$BIN" raw "$UB" > "$TMP/ub-raw.jsonl"
-grep -c '"subtype":"set_permission_mode"' "$TMP/ub-raw.jsonl" | grep -q '^[5-9]' || fail "원본에 set_permission_mode (건너뛴 것 포함 다섯): $(grep -c set_permission_mode "$TMP/ub-raw.jsonl")"
-pass "Shift+Tab: claude가 없으면 띄운 뒤 바꾸고, acceptEdits → plan → (bypass 건너뜀) auto → manual(Claude Code의 default), 머리줄·원본"
+grep -c '"subtype":"set_permission_mode"' "$TMP/ub-raw.jsonl" | grep -q '^[4-9]' || fail "원본에 set_permission_mode 넷: $(grep -c set_permission_mode "$TMP/ub-raw.jsonl")"
+[ "$(grep '"subtype":"set_permission_mode"' "$TMP/ub-raw.jsonl" | grep -c bypassPermissions || true)" = 0 ] || fail "다음 권한 모드는 bypass를 보내지 않는다: $(grep set_permission_mode "$TMP/ub-raw.jsonl")"
+pass "Shift+Tab: claude가 없으면 띄운 뒤 바꾸고, acceptEdits → plan → auto(bypass는 차례에 없다) → manual(Claude Code의 default), 머리줄·원본"
 keys C-u; text "@be"
 wait_for "@beta.txt" || fail "claude가 뜬 뒤에도 @ 경로 창 (CLI 후보)"
 keys Escape; keys Escape; sleep 0.2; keys i; keys C-u
@@ -2201,7 +2202,7 @@ hdr_has "권한" && fail "글 '권한'은 없다: $(header_line)"
 [ "$(header_line | grep -o "${UF1:0:8}" | wc -l | tr -d ' ')" = 1 ] || fail "세션 id는 한 번: $(header_line)"
 sgr | grep -qF "$(printf '\033[38;5;220m⏵⏵ auto')" || fail "auto는 Claude Code 노랑 220: $(sgr | grep -F "${UF1:0:8}" | cat -v)"
 sgr | grep -qF "$(printf '\033[38;5;8m') · ${UF1:0:8}" || fail "세션 id는 흐리게: $(sgr | grep -F "${UF1:0:8}" | cat -v)"
-# Shift+Tab: Claude Code 차례 default(manual) → acceptEdits → plan → bypass(가짜 claude는 거절: 건너뛴다) → auto
+# Shift+Tab: Claude Code 차례 default(manual) → acceptEdits → plan → auto (bypass는 차례에 없다: 이름을 골라 바꿀 때만)
 keys i; keys BTab
 wait_hdr "⏸ manual · ${UF1:0:8}" || fail "Shift+Tab: auto 다음은 ⏸ manual (Claude Code의 default): $(header_line)"
 sgr | grep -qF "$(printf '\033[38;5;246m⏸ manual')" || fail "manual은 246: $(sgr | grep -F "${UF1:0:8}" | cat -v)"
@@ -4433,7 +4434,7 @@ printf "$KO" > "$PORCHR_CONFIG"
 
 # --- 모델·effort·권한 모드 (porchr#39): porchr-nvim Space bm·입력창 /model·/effort는 화면 묶음 porchr-code pickers의 창(session.spec)을 연다.
 #     /model·/effort 글은 claude에 보내지 않고 입력창에서 지운다 (값을 붙이면 그 모델에 커서, effort는 그 값을 고른 채). 줄은 에이전트가 알린 모델
-#     목록(porchr.models(): 표시 이름과 설명): Claude 머리 줄 아래 별칭은 늘, 고정 판(값 = 모델 id)은 감추고 수만 (porchr-nvim H로 보이기). porchr-nvim
+#     목록(porchr.models(): 표시 이름과 설명): Claude 머리 줄 아래 별칭은 늘, 판(값 = 모델 id)은 감추고 수만 (porchr-nvim H로 보이기). porchr-nvim
 #     조작은 거르기 줄 없이 열고 Ctrl+F로 켠다, 치면 거르고 목록에 똑같은 값이 없으면 친 글 줄. 권한 줄은 머리줄과 같은 글리프 (default는 manual).
 #     Enter는 바꾼 칸만 코어 session.spec.set으로: 쉬는 에이전트에는 바로 가고 대화 창에 접힌 spec 블록 `▸ spec: 모델 → Sonnet 5.5 (사용자)`,
 #     Claude Code의 /model 기록 줄은 그 블록 안 (za로 펴면 보인다), 머리줄은 spec 값. claude가 거절하면 그 글이 spec 블록에. 가짜 claude는 녹화된
@@ -4454,11 +4455,11 @@ has "지금  " && fail "지금 값 줄은 없다 (머리줄이 보인다)"
 has "거르기 › " && fail "porchr-nvim 조작은 거르기 줄 없이 연다"
 has "│ Claude " || fail "에이전트 이름 머리 줄"
 has "Sonnet 5.5 *Most efficient for simpler tasks" || fail "줄마다 에이전트가 알린 모델 이름과 설명"
-has "Haiku 4.5" && fail "고정 판(값 = 모델 id)은 감춘다"
-has "+ 고정 판 8개 (H)" || fail "감춘 고정 판 수"
+has "Haiku 4.5" && fail "판(값 = 모델 id)은 감춘다"
+has "+ 판 8개 더 (H)" || fail "감춘 판 수"
 has "권한    ⏸ manual" || fail "권한 줄은 머리줄과 같은 글리프·이름 (default는 manual)"
-text "H"; wait_for "Haiku 4.5" || fail "H로 고정 판을 보인다 (effort를 받지 않는 모델도)"
-text "H"; wait_for "+ 고정 판 8개 (H)" || fail "H로 다시 감춘다"
+text "H"; wait_for "Haiku 4.5" || fail "H로 판을 보인다 (effort를 받지 않는 모델도)"
+text "H"; wait_for "+ 판 8개 더 (H)" || fail "H로 다시 감춘다"
 keys C-f; wait_for "거르기 › " || fail "Ctrl+F로 거르기 줄"
 text "sonnet"; wait_for "거르기 › sonnet" || fail "치면 거르는 줄에"
 has "Opus 5.5 *For complex" && fail "거르면 맞지 않는 모델은 빠진다"
@@ -4474,10 +4475,10 @@ wait_for "user/text  <local-command-stdout>Set model to \`sonnet" || fail "펴�
 has "(claude-sonnet-5-5)\`</local-command-stdout>" || fail "기록 줄은 받은 글 그대로 (감겨도)"
 text "za"; wait_for "▸ spec: 모델 → Sonnet 5.5 (사용자)" || fail "za로 다시 접는다"
 keys C-j
-pass "모델 창 (porchr-nvim Space bm): Claude 머리 줄·별칭, 고정 판 H, Ctrl+F 거르기, Enter로 쉬는 에이전트에 바로, 접힌 spec 블록 안의 /model 기록 줄, 머리줄"
+pass "모델 창 (porchr-nvim Space bm): Claude 머리 줄·별칭, 판 H, Ctrl+F 거르기, Enter로 쉬는 에이전트에 바로, 접힌 spec 블록 안의 /model 기록 줄, 머리줄"
 keys i; text "/model claude-haiku-4-5-20251001"; keys Enter
 wait_for "┌ 모델·effort" || fail "입력창 /model 값 + Enter는 모델 창을 연다"
-has "❯ Haiku 4.5" || fail "/model 고정 판 값: 감춰 두어도 그 줄에 커서"
+has "❯ Haiku 4.5" || fail "/model 판 값: 감춰 두어도 그 줄에 커서"
 has "이 모델은 effort를 받지 않는다" || fail "/model 값: 그 모델에 커서 (effort를 받지 않는 모델)"
 has "│/model" && fail "/model 글은 입력창에서 지운다"
 keys Escape; sleep 0.3
@@ -4489,7 +4490,7 @@ has "\[max\]" || fail "/effort 값은 그 effort를 고른 채로 연다"
 keys Enter
 wait_for "▸ spec: effort → max (사용자)" || fail "effort만 바꾸면 effort만 간다 (모델은 그대로)"
 has "spec: 모델 → Sonnet 5.5 · effort" && fail "바꾸지 않은 모델은 다시 보내지 않는다"
-pass "입력창 /model·/effort: claude에 보내지 않고 모델 창 (고정 판 값에도 커서·그 effort), 입력창에서 지움, effort만 바꾸면 effort만"
+pass "입력창 /model·/effort: claude에 보내지 않고 모델 창 (판 값에도 커서·그 effort), 입력창에서 지움, effort만 바꾸면 effort만"
 keys Escape; keys Space; text "bm"; wait_for "┌ 모델·effort" || fail "Space bm (권한 모드)"
 wait_for "effort  low · medium · high · xhigh · \[max\]" || fail "effort 줄은 spec 값을 고른 채"
 keys Tab; wait_for "권한    ⏸ manual → ⏵⏵ acceptEdits" || fail "Tab은 권한 모드를 다음으로 (Claude Code Shift+Tab 차례: manual 다음 acceptEdits)"
@@ -4528,7 +4529,7 @@ wait_for "┌ 입력 ─" || fail "normal 조작 (모델 창)"
 text "/model opus"; keys Enter
 wait_for "┌ 모델·effort" || fail "normal 조작도 /model 값 + Enter로 모델 창"
 has "거르기 › " || fail "normal 조작은 거르기 줄이 있다"
-has "+ 고정 판 8개 (글자로 찾기)" || fail "normal 조작: 고정 판은 글자로 찾는다"
+has "+ 판 8개 더 (글자로 찾기)" || fail "normal 조작: 판은 글자로 찾는다"
 keys Enter
 wait_for "▸ spec: 모델 → Opus 5.5 (사용자)" || fail "normal 조작: Enter로 정한다"
 wait_for "\[Opus 5.5\]" || fail "normal 조작: 머리줄 모델"
@@ -4555,6 +4556,84 @@ has "eff low" || fail "대화 전에도 머리줄 effort는 설정 파일의 spe
 wait_for "⏸ plan · " || fail "대화 전에도 머리줄 권한 모드는 처음 띄울 때 넘길 모드 (설정 파일)"
 pass "머리줄 (대화 전): 설정 파일의 모델·effort·권한 모드"
 keys C-x; keys C-c; wait_for "\[ui 끝남\]"
+printf "$KO" > "$PORCHR_CONFIG"
+"$BIN" stop > /dev/null
+
+# --- 모델 창 Pinned 영역 (porchr#64): 설정 파일 [[pinned]]의 이름 붙인 spec이 모델 창 맨 위 Pinned 머리 줄 아래에 적은 차례로 (왼쪽 이름, 오른쪽
+#     `모델 이름·effort·권한 모드`: 모델 이름은 그 CLI가 알린 표시 이름). 지금 세션의 에이전트가 아닌 항목은 흐리고 커서가 서지 않는다. 처음 커서는
+#     vendor 영역(Claude)의 지금 모델, Pinned 줄에 서면 effort·권한 줄이 그 항목의 값 (h l Tab으로 바뀌지 않는다). Enter는 지금과 다른 칸만
+#     session.spec.set (대화 창 spec 블록, 머리줄), 다 같으면 닫기만. 모델 id 판 줄은 `+ 판 N개 더 (H)` ---
+"$BIN" stop > /dev/null
+export PORCHR_SOCKET="$TMP/core-pinned.sock" PORCHR_STATE_DIR="$TMP/state-pinned"; answered
+printf "$KO"'[[pinned]]\nname = "코딩용"\nagent = "claude"\nmodel = "opus"\neffort = "xhigh"\npermission_mode = "auto"\n[[pinned]]\nname = "남의도구"\nagent = "codex"\nmodel = "gpt-9"\neffort = "high"\n[[pinned]]\nname = "간단한질문"\nagent = "claude"\nmodel = "haiku"\n' > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+SPP="$("$BIN" new --cwd "$SANDBOX")"
+"$BIN" prompt "$SPP" "첫 글" --wait > /dev/null
+# 그 글이 시작하는 칸의 글자색과 흐림 (capture-pane -e의 SGR을 칸마다 푼다)
+fg_at() { "${TM[@]}" capture-pane -t ui -p -e 2>/dev/null | python3 -I -c 'import re, sys
+w = sys.argv[1]
+for line in sys.stdin.read().split("\n"):
+    fg, dim, cells = "39", False, []
+    for m in re.finditer(r"\x1b\[([0-9;:]*)m|([^\x1b]+)", line):
+        if m.group(2) is not None:
+            cells += [(fg, dim)] * len(m.group(2))
+            continue
+        p = m.group(1).replace(":", ";").split(";")
+        k = 0
+        while k < len(p):
+            c = p[k]
+            if c in ("", "0"):
+                fg, dim = "39", False
+            elif c == "2":
+                dim = True
+            elif c == "22":
+                dim = False
+            elif c in ("38", "48", "58"):
+                n = 4 if k + 1 < len(p) and p[k + 1] == "2" else 2
+                if c == "38":
+                    fg = ";".join(p[k + 1:k + 1 + n])
+                k += n
+            elif c == "39" or re.fullmatch(r"3[0-7]|9[0-7]", c):
+                fg = c
+            k += 1
+    plain = re.sub(r"\x1b\[[0-9;:]*m", "", line)
+    i = plain.find(w)
+    if i >= 0:
+        print(cells[i][0], cells[i][1])
+        break' "$1"; }
+ui "$SPP" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (Pinned)"
+wait_for "\[Opus 5.5\]" || fail "머리줄 (Pinned)"
+keys Space; text "bm"; wait_for "┌ 모델·effort" || fail "Space bm 모델 창 (Pinned)"
+wait_for "│ Pinned " || fail "맨 위 Pinned 머리 줄 (vendor 머리 줄과 같은 층)"
+has "코딩용 *Opus 5.5·xhigh·auto" || fail "Pinned 줄: 왼쪽 이름, 오른쪽 모델 표시 이름·effort·권한 모드"
+has "간단한질문 *Haiku 5.5 " || fail "Pinned 줄: 적은 칸만"
+has "남의도구 *gpt-9·high" || fail "다른 에이전트 항목도 보인다 (값 그대로)"
+P_HEAD="$(line_of "│ Pinned ")"; P_A="$(line_of "코딩용")"; P_B="$(line_of "남의도구")"; P_C="$(line_of "간단한질문")"; P_V="$(line_of "│ Claude ")"
+[ "$P_HEAD" -lt "$P_A" ] && [ "$P_A" -lt "$P_B" ] && [ "$P_B" -lt "$P_C" ] && [ "$P_C" -lt "$P_V" ] || fail "차례: Pinned 머리 줄, 적은 차례의 항목, 그 아래 Claude 영역 ($P_HEAD $P_A $P_B $P_C $P_V)"
+has "❯ Default (recommended)" || fail "처음 커서는 vendor 영역의 지금 모델"
+has "+ 판 8개 더 (H)" || fail "모델 id 판 줄은 판 N개 더"
+[ "$(fg_at "남의도구")" = "$(fg_at "Most efficient")" ] || fail "다른 에이전트 항목은 흐리다 (설명 글과 같은 색: $(fg_at "남의도구") / $(fg_at "Most efficient"))"
+[ "$(fg_at "코딩용")" != "$(fg_at "남의도구")" ] || fail "고를 수 있는 항목은 흐리지 않다"
+text "k"; wait_for "❯ 간단한질문" || fail "k: Pinned 줄로"
+text "k"; wait_for "❯ 코딩용" || fail "k: 다른 에이전트 항목은 커서가 건너뛴다"
+has "❯ 남의도구" && fail "다른 에이전트 항목에는 커서가 서지 않는다"
+has "effort  low · medium · high · \[xhigh\] · max" || fail "Pinned 줄: effort 줄은 그 항목의 값"
+has "권한    ⏸ manual → ⏵⏵ auto" || fail "Pinned 줄: 권한 줄은 그 항목의 값"
+text "l"; keys Tab; sleep 0.3
+has "\[max\]" && fail "Pinned 줄에서 l은 effort를 바꾸지 않는다"
+has "권한    ⏸ manual → ⏵⏵ auto" || fail "Pinned 줄에서 Tab은 권한을 바꾸지 않는다"
+keys Enter
+wait_for "▸ spec: 모델 → Opus 5.5 · effort xhigh" || fail "Enter: 그 항목의 칸 가운데 지금과 다른 칸을 보낸다 (spec 블록)"
+wait_for "⏵⏵ auto · " || fail "Pinned 권한 모드가 머리줄에"
+has "┌ 모델·effort" && fail "코어가 받으면 창을 닫는다 (Pinned)"
+keys Space; text "bm"; wait_for "┌ 모델·effort" || fail "다시 Space bm (Pinned)"
+text "gg"; wait_for "❯ 코딩용" || fail "gg는 Pinned 첫 줄"
+keys Enter; sleep 0.5
+has "┌ 모델·effort" && fail "다 같으면 보내지 않고 닫는다"
+[ "$(count "spec: 모델 → Opus 5.5")" = 1 ] || fail "다 같으면 다시 보내지 않는다"
+pass "모델 창 Pinned: 맨 위 머리 줄과 적은 차례의 항목 (이름, 모델 표시 이름·effort·권한), 다른 에이전트 항목은 흐리고 건너뛴다, 그 항목의 값을 보이고 Enter는 다른 칸만"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 "$BIN" stop > /dev/null
 

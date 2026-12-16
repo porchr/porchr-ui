@@ -238,7 +238,7 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 | `buffer.close` | `index?` | 이 탭 buffer 목록의 `index`째(1부터)를 목록에서 뺀다 (buffer 줄의 닫기 단추). 세션은 지우지 않고, 그 buffer를 보이던 window는 바로 전 buffer로 (인자 없는 `buffer.close`와 같다: 그것은 지금 window의 buffer) |
 | `tab.new` | `session?` | 새 탭 (맨 끝)에 그 세션을 (세션 트리 `t`·세션 고르기 창 `Ctrl+T`). `session`이 없으면 welcome (인자 없는 `tab.new`와 같다). 모르는 세션은 오류, 지우는 중인 세션은 알리기만 |
 | `tab.select` | `index` | `index`째(1부터) 탭으로 (`porchr.tabs()`의 차례). 없는 번호면 알리기만 |
-| `session.spec.set` | `id?`, `model?`, `effort?`, `permission_mode?` | 세션(기본 보는 세션)의 모델·effort·권한 모드를 바꾼다. 준 칸만 바꾼다. 값은 에이전트 CLI가 받는 이름이다 (모델은 `porchr.models()`의 `value`). 코어의 답 `{ spec, delivery, reported, permission_mode }`: `spec`은 바꾼 뒤의 `porchr.status().spec` 모양(`model_name` 빼고), `delivery`는 모델·effort가 에이전트에 가는 때 (`"now"` 쉬던 에이전트에 바로, `"turn_end"` 도는 턴이 끝나면 다음 질문보다 먼저, `"next_launch"` 에이전트가 떠 있지 않아 다음에 띄울 때 실행 인자로. 모델·effort를 바꾸지 않았으면 nil), `reported`는 바로 보냈을 때 에이전트가 알린 `{ model, effort, permission_mode }`, `permission_mode`는 바꾼 권한 모드. 거절하면(그 모델이 받지 않는 effort, 쉬던 에이전트가 거절한 값: 그 CLI의 글, 에이전트의 답이 없음, 바꾸기를 모르는 에이전트·옛 코어) porchr-ui가 오류로 알리고 `ok = false`와 그 글. 에이전트의 거절은 대화 창 spec 줄에도 남는다. `"turn_end"`는 코어가 받아 둔 것만 답한다: 턴 끝에 보낸 결과(거절도)는 대화 창 spec 줄로만 보인다 |
+| `session.spec.set` | `id?`, `model?`, `effort?`, `permission_mode?` | 세션(기본 보는 세션)의 모델·effort·권한 모드를 바꾼다. 준 칸만 바꾼다. 값은 에이전트 CLI가 받는 이름이다 (모델은 `porchr.models()`의 `value`). 코어의 답 `{ spec, delivery, reported, permission_mode, failed }`: `spec`은 바꾼 뒤의 `porchr.status().spec` 모양(`model_name` 빼고), `delivery`는 모델·effort가 에이전트에 가는 때 (`"now"` 쉬던 에이전트에 바로, `"turn_end"` 도는 턴이 끝나면 다음 질문보다 먼저, `"next_launch"` 에이전트가 떠 있지 않아 다음에 띄울 때 실행 인자로. 모델·effort를 바꾸지 않았으면 nil), `reported`는 바로 보냈을 때 에이전트가 알린 `{ model, effort, permission_mode }`, `permission_mode`는 바꾼 권한 모드, `failed`는 준 칸 가운데 일부만 됐을 때만 못 한 칸 `{ {field, error}, … }` (`field`는 `model`·`effort`·`permission_mode`, `error`는 에이전트 CLI의 글이나 porchr의 글): porchr-ui가 된 칸(값과)과 안 된 칸(까닭과)을 주의 알림 하나로 알린다 (콜백은 그래도 `ok = true`, 머리줄은 실제 값). 준 적 없는 칸도 올 수 있다: `model`만 줘도 코어가 spec의 effort를 같이 다시 보내므로, 그것이 거절되면 `failed`는 `{ { field = "effort", … } }`. 거절하면(그 모델이 받지 않는 effort, 쉬던 에이전트가 거절한 값: 그 CLI의 글, 에이전트의 답이 없음, 바꾸기를 모르는 에이전트·옛 코어) porchr-ui가 오류로 알리고 `ok = false`와 그 글. 에이전트의 거절은 대화 창 spec 줄에도 남는다. `"turn_end"`는 코어가 받아 둔 것만 답한다: 턴 끝에 보낸 결과(거절도)는 대화 창 spec 줄로만 보인다 |
 
 이 가운데 몇은 인자 없이 부르면 지금 세션에 하는 보통 엔진 동작이다 (`session.new`, `session.new_sub`, `session.delete`, `session.fork`).
 
@@ -628,6 +628,7 @@ UI 쪽이 바뀌면 부른다. 모르는 종류는 오류다. 고리마다 그�
 | `status` | `porchr.status()`가 바뀔 때 (턴 중에는 1초마다) | |
 | `usage` | `porchr.usage()`가 바뀔 때 | |
 | `agents` | `porchr.agents()`가 바뀔 때 | |
+| `pinned` | `porchr.pinned()`가 바뀔 때 | |
 | `search` | 마지막 `/` 찾기 결과가 바뀔 때 (`state().search`) | |
 | `flows` | `porchr.flows()`가 바뀔 때 | |
 | `tabs` | `porchr.tabs()`가 바뀔 때 (탭·buffer 목록·지금 window·window 나눔). 같은 고리의 `session`·`focus`보다 먼저 온다 (탭을 바꾸면 그 탭의 상태로 먼저 바꾸게) | |
@@ -695,6 +696,10 @@ UI의 사본:
 ### `porchr.agents()`
 
 에이전트 이름 → 에이전트 CLI의 상태: `{ agent, command, found, version, login, login_checked }`. 코어가 뜰 때 뒤에서 확인한다 (Claude Code: `claude --version`, `claude auth status`). `command`는 코어가 띄우는 실행 파일 (이름이나 경로), `found = false`는 찾지 못했거나 실행하지 못했다, `version`은 CLI 판, `login = false`는 로그인하지 않았다 (API 키·Bedrock·Vertex는 `false`가 아니다), `login_checked`는 `login`이 이 코어가 뜬 뒤 본 값인가 (false면 코어가 막 떠 지난번 코어가 적어 둔 값이다). 모르는 칸은 nil (확인 전, 옛 코어면 빈 표). 찾지 못함·로그인 안 됨(이 코어가 본 것)은 porchr-ui가 오른쪽 위에 주의 알림을 한 번 띄운다. 로그인을 다시 보려면 `porchr.fetch("agent_check")`
+
+### `porchr.pinned()`
+
+설정 파일 `[[pinned]]`에 이름을 붙여 둔 spec, 적은 차례: `{ {name, agent, model, effort, permission_mode}, … }`. `name`은 사용자가 붙인 이름, `agent`는 그 항목의 에이전트 (코어가 모르는 에이전트여도 온다), `model`·`effort`·`permission_mode`는 적은 값 그대로다 (적지 않았으면 nil: 그 칸은 바꾸지 않는다). 에이전트가 달라도 한 목록이다: 보는 세션에서 고를 수 있는지는 플러그인이 정한다 (`agent`를 `porchr.status().agent`와 맞대어). 고를 때는 그 칸들을 `session.spec.set`으로 넘긴다 (코어가 그때 다른 값처럼 본다). 설정 파일에 없거나, 읽지 못하거나, 옛 코어면 빈 목록. porchr-ui가 도는 동안 설정 파일을 따라 바뀐다 (`on_ui("pinned")`)
 
 ### 세션·명령·흐름
 

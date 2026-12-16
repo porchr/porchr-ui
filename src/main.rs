@@ -298,6 +298,8 @@ async fn main() -> Result<()> {
     app.load_usage().await;
     // 에이전트 CLI 상태 (찾음·로그인): 문제가 있으면 주의 알림을 한 번
     app.load_agents().await;
+    // 설정 파일 [[pinned]] (모델 창 맨 위 Pinned 영역)
+    app.load_pinned().await;
     // 처음 실행 창: 답도 설정 파일 값도 없으면 띄운다
     app.load_setup(true, false).await;
 

@@ -259,12 +259,18 @@ app.keymap_choice_off:
 app.spec_failed:
   en: "Could not change the model·effort: %{error}"
   ko: "모델·effort를 바꾸지 못했다: %{error}"
+app.spec_partial:
+  en: "Changed only part of the spec · changed: %{done} · not changed: %{failed}"
+  ko: "spec을 일부만 바꿨다 · 바꿈: %{done} · 못 바꿈: %{failed}"
 app.spec_unsupported:
   en: "This porchr core cannot change the model·effort of a session (update porchr)"
   ko: "이 porchr 코어는 세션의 모델·effort를 바꾸지 못한다 (porchr를 올린다)"
 app.agents_failed:
   en: "Couldn't read the agent CLI status: %{error}"
   ko: "에이전트 CLI 상태를 읽지 못했다: %{error}"
+app.pinned_failed:
+  en: "Couldn't read the config file's [[pinned]]: %{error}"
+  ko: "설정 파일 [[pinned]]를 읽지 못했다: %{error}"
 app.agent_missing:
   en: "Couldn't find %{name} (%{command}). Check that it is installed and on the core's PATH"
   ko: "%{name}(%{command})를 찾지 못했다. 설치했는지, 코어의 PATH에 있는지 확인"
