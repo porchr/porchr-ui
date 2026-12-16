@@ -37,7 +37,7 @@ impl UiState {
             return;
         }
         if self.input.is_empty() {
-            self.input_set(&r.text, &[]);
+            self.input_replace(&r.text);
             self.restore_images(&images, |name, error| t!("rewind.image_lost", name = name, error = error));
         } else {
             self.notify(t!("rewind.not_empty"));
@@ -48,7 +48,11 @@ impl UiState {
     /// 그대로 있다). 읽지 못한 그림은 `lost`(이름, 까닭)로 알리고 건너뛴다 (자리 글만 남아 보낼 때 가지 않는다)
     pub(crate) fn restore_images<'a>(&mut self, images: &[crate::model::UserImage], lost: impl Fn(&str, &str) -> std::borrow::Cow<'a, str>) {
         for i in images {
-            let Some(n) = i.name.strip_prefix("Image #").and_then(|n| n.parse::<u32>().ok()) else { continue };
+            let Some(n) = i.name.strip_prefix("Image #").and_then(|n| n.parse::<u32>().ok()) else {
+                let msg = lost(&i.name, &t!("rewind.image_bad_name")).into_owned();
+                self.warn(msg);
+                continue;
+            };
             let read = i.path.as_deref().ok_or_else(|| i.uri.clone()).and_then(|p| crate::attach::read_file(p)).and_then(|b| crate::attach::InputImage::new(n, b));
             match read {
                 Ok(img) => self.input.add_image(img),

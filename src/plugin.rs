@@ -248,8 +248,8 @@ fn missing_arg(name: &str, args: &serde_json::Value) -> Option<String> {
         ("fork" | "reopen", v) => !v.is_boolean(),
         // 이어받기 충돌 창의 열고 있는 프로세스 (fetch("agent_sessions")·session.adopt_id 답의 open 표 그대로, adopt_api.rs)
         ("open", v) => !v.is_object(),
-        // 보낸 글의 그림 (fetch("prompt_history") item의 images 그대로, prompt_history.rs가 칸마다 본다)
-        ("images", v) => crate::prompt_history::images_arg(Some(v)).is_err(),
+        // 보낸 글의 그림 (fetch("prompt_history") item의 images 그대로): 모양은 input.set이 보고 틀린 곳을 알린다 (prompt_history.rs)
+        ("images", _) => false,
         (_, v) => !v.is_string(),
     }).map(|(k, _)| k.clone())
 }

@@ -162,6 +162,11 @@ impl TextInput {
         self.images.push(std::sync::Arc::new(img));
     }
 
+    /// 붙인 그림의 번호들
+    pub fn image_numbers(&self) -> Vec<u32> {
+        self.images.iter().map(|i| i.n).collect()
+    }
+
     /// 이 글과 같이 보낼 그림 (글에 자리 글이 남은 것, 처음 나온 차례)
     pub fn images_for(&self, text: &str) -> Vec<std::sync::Arc<crate::attach::InputImage>> {
         crate::attach::for_text(&self.images, text).into_iter().cloned().collect()

@@ -200,6 +200,39 @@ fn history_window_brings_the_images_of_the_picked_message() {
     assert_eq!(t.st.input.images_for(t.st.input.text()).iter().map(|i| i.n).collect::<Vec<_>>(), [1], "고른 글의 그림");
 }
 
+/// 찾기 창에서 그림 든 글을 골라도 쓰던 글의 그림은 그대로 (번호가 겹치면 고른 글의 자리 글·그림을 새 번호로): 실행 취소 한 번이면 쓰던 글과
+/// 그 그림, 고른 글을 보내면 고른 글의 그림 (a). 고른 글의 그림 파일이 없으면 알리고, 그 자리 글이 쓰던 글의 같은 번호 그림을 데려가지 않는다 (b)
+#[test]
+fn history_window_keeps_the_draft_images_apart() {
+    let d = crate::testdir::TestDir::new("history-window-draft-images");
+    let (a, b) = (d.join("a.png"), d.join("b.png"));
+    std::fs::write(&a, crate::attach::tests::png(2, 2)).unwrap();
+    std::fs::write(&b, crate::attach::tests::png(5, 3)).unwrap();
+    let link = |n: u32, path: &std::path::Path| porchr_proto::ResourceLink { name: format!("Image #{n}"), uri: format!("file://{}", path.display()), mime_type: Some("image/png".into()) };
+    let sent = |st: &UiState| st.input.images_for(st.input.text()).iter().map(|i| i.data.len()).collect::<Vec<_>>();
+    let (la, lb) = (std::fs::read(&a).unwrap().len(), std::fs::read(&b).unwrap().len());
+    // (a) 쓰던 글 #1 = A, 고른 글 #1 = B
+    let mut t = history_t(sessions());
+    t.st.input.add_image(crate::attach::InputImage::new(1, std::fs::read(&a).unwrap()).unwrap());
+    t.st.input.insert_str("draft [Image #1]");
+    let (id, _, _) = asked(&t.run("search.history")).unwrap();
+    answer(&mut t, id, vec![PromptHistoryItem { images: vec![link(1, &b)], ..item("s1", 7, "picked [Image #1]") }], false);
+    t.press("<CR>");
+    assert_eq!(sent(&t.st), [lb], "고른 글을 보내면 고른 글의 그림 B: {}", t.st.input.text());
+    assert!(t.st.input.undo());
+    assert_eq!(t.st.input.text(), "draft [Image #1]");
+    assert_eq!(sent(&t.st), [la], "실행 취소 한 번이면 쓰던 글과 그 그림 A");
+    // (b) 쓰던 글 #2 = A, 고른 글 #2의 파일이 없다
+    let mut t = history_t(sessions());
+    t.st.input.add_image(crate::attach::InputImage::new(2, std::fs::read(&a).unwrap()).unwrap());
+    t.st.input.insert_str("x [Image #2]");
+    let (id, _, _) = asked(&t.run("search.history")).unwrap();
+    answer(&mut t, id, vec![PromptHistoryItem { images: vec![link(2, &d.join("지운.png"))], ..item("s1", 8, "y [Image #2]") }], false);
+    t.press("<CR>");
+    assert!(t.st.history.iter().any(|n| n.msg.contains("다시 붙이지 못했다")), "알린다");
+    assert!(sent(&t.st).is_empty(), "고른 글의 자리 글이 쓰던 글의 그림 A를 데려가지 않는다: {} {:?}", t.st.input.text(), sent(&t.st));
+}
+
 /// INSERT를 연 명령의 숫자(`3i`)·마무리할 바꾸기(`cw`)는 불러온 글의 INSERT에 붙지 않는다
 #[test]
 fn recalls_drop_the_count_and_the_pending_change_of_the_insert() {

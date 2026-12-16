@@ -167,8 +167,8 @@ porchr ui [SESSION] [OPTIONS]
 
 ### 보낸 글 불러오기
 
-- 엔진 동작 `input.history_prev`·`input.history_next`(porchr-nvim 입력창 Ctrl+P/N, normal 조작은 첫 줄 ↑·마지막 줄 ↓): 코어의 보낸 글 목록(`prompt_history.list`: 사용자가 보내 코어가 받은 글 그대로, 이 세션 다음 같은 폴더의 다른 세션, 새 것부터 100개)을 하나씩 입력창에 불러온다. 처음 앞 글로 갈 때 쓰던 글과 커서를 따로 두고, 가장 새 글을 지나면 그 글로 돌아온다 (보내지 않은 글은 기록에 들지 않는다). 불러온 글을 고친 것은 보내거나 쓰던 글로 돌아올 때까지 그 자리에 남고, 기록은 바뀌지 않는다. 불러온 글로는 자동완성 메뉴가 뜨지 않는다
-- 보낸 글 찾기 창은 화면 묶음 porchr-code의 `pickers`가 그린다 (`search.history`, 창 안 Ctrl+T로 범위). porchr-ui는 목록 읽기(`porchr.fetch("prompt_history")`)와 고른 글 넣기(`input.set{text}`: 보내지 않는다)를 내놓는다. 코드: `src/prompt_history.rs`
+- 엔진 동작 `input.history_prev`·`input.history_next`(porchr-nvim 입력창 Ctrl+P/N, normal 조작은 첫 줄 ↑·마지막 줄 ↓): 코어의 보낸 글 목록(`prompt_history.list`: 사용자가 보내 코어가 받은 글 그대로, 이 세션 다음 같은 폴더의 다른 세션, 새 것부터 100개)을 하나씩 입력창에 불러온다. 처음 앞 글로 갈 때 쓰던 글과 커서를 따로 두고, 가장 새 글을 지나면 그 글로 돌아온다 (보내지 않은 글은 기록에 들지 않는다). 불러온 글을 고친 것은 보내거나 쓰던 글로 돌아올 때까지 그 자리에 남고, 기록은 바뀌지 않는다. 그림을 붙여 보낸 글은 그 그림(코어가 세션 폴더 `images/`에 둔 파일)을 같은 번호로 다시 붙인다: 파일을 읽지 못하면 알리고 자리 글만 남는다 (보내도 그 그림은 가지 않는다). 불러온 글로는 자동완성 메뉴가 뜨지 않는다
+- 보낸 글 찾기 창은 화면 묶음 porchr-code의 `pickers`가 그린다 (`search.history`, 창 안 Ctrl+T로 범위). porchr-ui는 목록 읽기(`porchr.fetch("prompt_history")`, 항목의 `images`는 붙여 보낸 그림)와 고른 글 넣기(`input.set{text, images}`: 보내지 않는다, 그 그림도 다시 붙인다. 쓰던 글에 붙인 그림과 번호가 겹치면 고른 글의 자리 글을 새 번호로 바꿔 쓰던 글의 그림은 그대로 둔다)를 내놓는다. 코드: `src/prompt_history.rs`
 
 ### 멈춘 턴의 글을 입력창으로
 

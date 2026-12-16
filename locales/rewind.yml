@@ -6,3 +6,6 @@ rewind.not_empty:
 rewind.image_lost:
   en: "Stopped prompt: couldn't put back %{name} (%{error})"
   ko: "멈춘 글: %{name}을(를) 되돌리지 못했다 (%{error})"
+rewind.image_bad_name:
+  en: "the name isn't of the form Image #N"
+  ko: "이름이 Image #N 모양이 아니다"

@@ -165,6 +165,20 @@ impl UiState {
     /// (`$EDITOR`로 고친 글과 같다: 대화 창에서 찾기 창을 열었거나 입력창을 꺼 두었어도 모르는 새 쓰던 글이 바뀌지 않게).
     /// `images`(보낸 글의 그림)는 같은 번호로 다시 붙인다
     pub fn input_set(&mut self, text: &str, images: &[ResourceLink]) {
+        // 고른 글의 자리 글 번호가 쓰던 입력에 붙인 그림 번호와 겹치면 새 번호로: 쓰던 글의 그림은 그대로 남아 실행 취소로 돌아가면 그 글과
+        // 같이 가고, 고른 글의 자리 글이 쓰던 글의 그림을 데려가지 않는다 (그림은 실행 취소 기록에 없다). 불러오는 중이면 쓰던 글의 번호로
+        let taken = match &self.browse {
+            Some(b) => b.draft.image_numbers(),
+            None => self.input.image_numbers(),
+        };
+        let (text, images) = renumber(text, images, &taken);
+        self.input_replace(&text);
+        self.attach_sent_images(&images);
+    }
+
+    /// 입력창 글을 통째로 바꾼다 (실행 취소 한 번으로 그 앞 글, 불러오는 중이었으면 쓰던 글로 돌아온 뒤에). 그림은 건드리지 않는다
+    /// (멈춘 턴을 되감을 때: 입력창이 빈 때만이라 남은 그림은 글에 자리 글이 없다, rewind.rs)
+    pub fn input_replace(&mut self, text: &str) {
         self.input_shown = true;
         if self.focus != crate::wins::WinName::INPUT {
             self.set_focus(crate::wins::WinName::INPUT);
@@ -173,7 +187,6 @@ impl UiState {
         let normal = self.vi_normal;
         self.input.replace_all(text.to_string(), normal);
         self.input_settled();
-        self.attach_sent_images(images);
     }
 
     /// 다른 세션으로 바꿀 때 불러오기를 그 세션 몫으로 둔다 (`to`의 것을 되살린다)
@@ -243,6 +256,22 @@ pub fn result_json(r: &PromptHistoryResult) -> Value {
     json!({ "items": items, "more": r.more, "indexing": r.indexing })
 }
 
+/// 글의 자리 글 `[Image #N]` 중 `taken`(이미 붙인 그림 번호)과 겹치는 번호를 새 번호로 (그 글의 그림 이름도 같이)
+fn renumber(text: &str, images: &[ResourceLink], taken: &[u32]) -> (String, Vec<ResourceLink>) {
+    use crate::attach::{name, placeholder, placeholders};
+    let used = placeholders(text);
+    let mut next = taken.iter().chain(used.iter()).max().copied().unwrap_or(0) + 1;
+    let (mut text, mut images) = (text.to_string(), images.to_vec());
+    for n in used.into_iter().filter(|n| taken.contains(n)) {
+        text = text.replace(&placeholder(n), &placeholder(next));
+        for l in images.iter_mut().filter(|l| l.name == name(n)) {
+            l.name = name(next);
+        }
+        next += 1;
+    }
+    (text, images)
+}
+
 /// 보낸 글의 그림 → Lua 표 (`{ name, uri, mime_type }`)
 pub fn images_json(images: &[ResourceLink]) -> Value {
     Value::Array(images.iter().map(|l| json!({ "name": l.name, "uri": l.uri, "mime_type": l.mime_type })).collect())
@@ -250,7 +279,7 @@ pub fn images_json(images: &[ResourceLink]) -> Value {
 
 /// `input.set`의 `images` (Lua 표 `{ { name, uri, mime_type? }, … }`) → 그림 고리. 없으면 빈 목록
 pub fn images_arg(v: Option<&Value>) -> Result<Vec<ResourceLink>, String> {
-    let bad = || t!("plugin.action_arg_missing", name = "input.set", arg = "images").into_owned();
+    let bad = || t!("prompt_history.images_arg").into_owned();
     match v {
         None | Some(Value::Null) => Ok(vec![]),
         Some(Value::Array(a)) => a
@@ -418,6 +447,10 @@ mod tests {
         assert_eq!(images_arg(Some(&serde_json::json!({}))).unwrap(), vec![], "빈 Lua 표");
         assert!(images_arg(Some(&serde_json::json!([{ "name": "Image #1" }]))).is_err(), "uri가 없다");
         assert!(images_arg(Some(&serde_json::json!("x"))).is_err());
+        assert_eq!(images_arg(Some(&serde_json::json!({ "name": "Image #1", "uri": "file:///a.png" }))).unwrap_err(), t!("prompt_history.images_arg"), "목록으로 감싸지 않은 표는 모양을 알린다");
+        // 이름이 `Image #N` 모양이 아니면 알린다 (글의 자리 글과 이을 수 없다)
+        s.input_set("z", &[ResourceLink { name: "그림".into(), uri: format!("file://{}", png.display()), mime_type: None }]);
+        assert!(s.history.iter().any(|n| n.msg.contains(&*t!("rewind.image_bad_name"))), "이름 모양 알림");
     }
 
     #[test]
