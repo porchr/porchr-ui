@@ -368,6 +368,11 @@ async fn main() -> Result<()> {
     let ratatui_hook = std::panic::take_hook();
     let paste_off = paste.panic_off();
     std::panic::set_hook(Box::new(move |info| {
+        // 그림을 풀다 난 panic (image_api.rs `run`이 잡아 그 그림만 못 푼 것으로 한다): 터미널을 되돌리지 않는다 (앱은 계속 돈다.
+        // 되돌리면 대체 화면 밖·cooked 모드에서 그리게 된다)
+        if image_api::decoding() {
+            return;
+        }
         let _ = execute!(std::io::stdout(), keys.disable());
         if focus {
             let _ = execute!(std::io::stdout(), event::DisableFocusChange);

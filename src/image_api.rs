@@ -371,8 +371,10 @@ fn queue() -> Option<&'static Queue> {
 fn run(job: Job) {
     let Some(pic) = job.pic.upgrade() else { return };
     let Job { pixels, shown, canon, stamp, .. } = job;
+    DECODING.with(|d| d.set(true));
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pixels.decode(&shown)))
         .unwrap_or_else(|_| Err(t!("image.decode_failed", path = shown, error = "panic").into_owned()));
+    DECODING.with(|d| d.set(false));
     if let Err(e) = &r {
         FAILED.lock().unwrap_or_else(|e| e.into_inner()).push(e.clone());
         let mut g = GAVE_UP.lock().unwrap_or_else(|e| e.into_inner());
@@ -388,6 +390,16 @@ fn run(job: Job) {
     if let Some(w) = wake {
         w();
     }
+}
+
+thread_local! {
+    /// 이 스레드가 그림을 푸는 중이다 ([`run`]): 그동안 난 panic은 잡히니 panic 훅(main.rs)이 터미널을 되돌리지 않는다
+    static DECODING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 이 스레드가 그림을 푸는 중인가 (panic 훅이 본다)
+pub fn decoding() -> bool {
+    DECODING.with(|d| d.get())
 }
 
 /// 그림 파일을 읽는다: 크기·프레임 수와 한도는 바로 보고(못 읽으면 까닭 글), 프레임은 GIF·JPEG·WebP면 뒤 스레드가 푼다 (Lua 부름과 그리는 길을

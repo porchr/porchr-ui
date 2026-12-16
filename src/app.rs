@@ -1960,9 +1960,15 @@ impl App {
                         h.note_subscribed(Some(sub.last_seq));
                     }
                 }
-                // 받지 못한 세션은 다시 묻지 않는다 (지워지면 세션 목록에서 빠진다): 보이는 동안 빈 대화
+                // 받지 못한 세션은 다시 묻지 않는다 (지워지면 세션 목록에서 빠진다): 보이는 동안 빈 대화. 구독 전 표시도 뗀다 (그대로면
+                // 위의 다시 구독이 그리기마다 묻는다)
                 Err(e) => {
                     self.subscribed.insert(id.clone());
+                    if id == current {
+                        self.state.note_subscribed(None);
+                    } else if let Some(h) = self.state.held.get_mut(&id) {
+                        h.note_subscribed(None);
+                    }
                     self.state.log(t!("app.subscribe_failed", id = short_id(&id), error = format!("{e:#}")));
                 }
             }
