@@ -17,7 +17,7 @@ fn sessions() -> UiState {
 }
 
 fn item(session: &str, seq: u64, text: &str) -> PromptHistoryItem {
-    PromptHistoryItem { session_id: session.into(), seq, ts: 1_793_000_000_000, text: text.into(), cwd: "/w".into(), title: None }
+    PromptHistoryItem { session_id: session.into(), seq, ts: 1_793_000_000_000, text: text.into(), cwd: "/w".into(), title: None, images: vec![] }
 }
 
 /// 쌓인 일 중 보낸 글 목록의 fetch: (콜백 번호, 범위, 말)

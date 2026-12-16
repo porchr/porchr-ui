@@ -328,7 +328,7 @@ mod tests {
         assert!(params(&json!({ "scope": "everywhere" }), "s1").is_err());
         assert!(params(&json!({ "limit": 0 }), "s1").is_err());
         let r = PromptHistoryResult {
-            items: vec![PromptHistoryItem { session_id: "s1".into(), seq: 4, ts: 9, text: "첫 줄\n둘째 줄".into(), cwd: "/w".into(), title: None }],
+            items: vec![PromptHistoryItem { session_id: "s1".into(), seq: 4, ts: 9, text: "첫 줄\n둘째 줄".into(), cwd: "/w".into(), title: None, images: vec![] }],
             more: true,
             indexing: false,
         };
