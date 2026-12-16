@@ -97,6 +97,7 @@ fn ctrl_o_transcript_and_the_ctrl_x_group() {
     // (사용자 키인가는 App이 키를 받을 때 켠다: 이 틀은 켜지 않는다)
     assert!(matches!(t.press("<C-x>k").as_slice(), [Effect::SetupKeymapOpen(_)]), "Ctrl+X k 조작 다시 고르기");
     assert_eq!(t.press("<C-x>L"), vec![Effect::AgentLogin { agent: "claude".into() }], "Ctrl+X L 에이전트 CLI 로그인 (porchr login)");
+    assert_eq!(t.press("<C-x>X"), vec![Effect::CloseAgent("s".into())], "Ctrl+X X 에이전트 프로세스 닫기 (쉰다: 바로)");
     t.press("<C-x>E");
     assert!(t.notices().iter().any(|m| m.contains("아직 에이전트가 쓴 캔버스가 없다")), "Ctrl+X E 쓴 캔버스 열기: {:?}", t.notices());
     assert_eq!(t.press("<C-x><C-c>"), vec![Effect::Quit], "Ctrl+X Ctrl+C 나가기");

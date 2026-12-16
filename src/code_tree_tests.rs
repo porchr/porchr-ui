@@ -212,7 +212,7 @@ fn nvim_counts_arrows_folders_and_help() {
     let (title, rows) = super::code_lists_tests::list_window(&t.h).expect("? 도움말 (화면 묶음 pickers의 목록 창)");
     assert_eq!(title, " 트리 키 ");
     let keys: Vec<&str> = rows.iter().map(|r| r[0].as_str()).collect();
-    assert_eq!(keys, ["Ctrl+d", "Ctrl+u", "Enter", "t", "h", "l", "za", "H", "M", "a", "s", "A", "y", "r", "e", "c", "Alt+j", "Alt+k", "d", "V", "Esc", "q", "?"], "{rows:?}");
+    assert_eq!(keys, ["Ctrl+d", "Ctrl+u", "Enter", "t", "h", "l", "za", "H", "M", "a", "s", "A", "y", "r", "e", "c", "x", "Alt+j", "Alt+k", "d", "V", "Esc", "q", "?"], "{rows:?}");
     t.press("<Esc>");
     assert!(super::code_lists_tests::list_window(&t.h).is_none());
     // 트리에 있으면 트리 전용 키가 먼저 (바닥 안내)
@@ -367,12 +367,20 @@ fn nvim_yank_rename_wide_fork_sub_move_and_folder_pick() {
     t.press("r");
     assert!(super::code_lists_tests::renaming(&t.h).is_none() && t.notice().contains("폴더 줄은 바꿀 이름이 없다"), "폴더 줄의 r");
     assert!(t.press("c").is_empty() && t.notice().contains("세션 줄"), "폴더 줄의 c는 알리기만");
+    assert!(t.press("x").is_empty() && t.notice().contains("에이전트 프로세스 닫기는 세션 줄에서"), "폴더 줄의 x는 알리기만");
     assert!(t.press("s").is_empty() && t.notice().contains("main 줄"), "폴더 줄의 s");
     t.press("j");
     t.press("r");
     assert_eq!(super::code_lists_tests::renaming(&t.h).as_deref(), Some("a2"), "r: 커서 세션 이름 바꾸기 창 (화면 묶음 pickers)");
     t.press("<Esc>");
     assert_eq!(t.press("c"), vec![Effect::ForkSession { session_id: "a2".into(), then_prompt: None }], "c: 커서 세션 fork");
+    assert_eq!(t.press("x"), vec![Effect::CloseAgent("a2".into())], "x: 커서 세션의 에이전트 프로세스 닫기 (쉰다: 바로)");
+    t.st.sessions.list[2].background_task_count = 1;
+    assert!(t.press("x").is_empty());
+    assert_eq!(t.st.confirm.as_ref().map(|c| (c.kind, c.yes.clone())), Some(("close_agent", vec![Effect::CloseAgent("a2".into())])), "백그라운드 작업이 남았으면 묻는다");
+    t.press("n");
+    assert!(t.st.confirm.is_none());
+    t.st.sessions.list[2].background_task_count = 0;
     assert_eq!(t.press("s"), vec![Effect::NewSubSession { parent: "a2".into(), cwd: "/w/a".into() }], "s: 커서 main 아래 sub");
     assert_eq!(t.press("<A-j>"), vec![Effect::ReorderSession { session_id: "a2".into(), with: "s".into() }], "<A-j> 같은 폴더의 아래 세션과");
     assert!(t.press("<A-k>").is_empty(), "폴더 안 맨 위");

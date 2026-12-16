@@ -7294,6 +7294,8 @@ error('x')
         assert_eq!(st.mode_label.as_deref(), Some("NORMAL"));
         let me = st.session_id.clone();
         assert_eq!(press(&mut h, &mut st, "<leader>bf"), vec![Effect::ForkSession { session_id: me.clone(), then_prompt: None }], "<leader>bf: 지금 세션 fork");
+        st.sessions.set_all(vec![crate::sessions::tests::info(&me, porchr_proto::SessionState::Idle, 1, 1)]);
+        assert_eq!(press(&mut h, &mut st, "<leader>bx"), vec![Effect::CloseAgent(me.clone())], "<leader>bx: 지금 세션의 에이전트 프로세스 닫기");
         press(&mut h, &mut st, "i");
         press(&mut h, &mut st, "ab cd<Esc>0");
         press(&mut h, &mut st, "cwxy<Esc>");
