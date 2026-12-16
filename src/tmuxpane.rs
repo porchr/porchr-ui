@@ -5,41 +5,69 @@
 //!
 //! - 켤 때 이미 1이면 바깥 프로그램(같은 패인의 nvim 등)이 표시한 것이라 건드리지 않는다 (끝날 때도. smart-splits와 같다)
 //! - 표시는 `tmux set-option -p -t $TMUX_PANE @pane-is-vim 1|0`, 읽기는 `show-options -pqv`. tmux 밖이거나 `TMUX_PANE`이 없으면 아무것도
-//!   하지 않는다
+//!   하지 않는다. `TMUX_PANE`을 물려받았어도 그 패인의 tty가 porchr-ui의 tty가 아니면(tmux 안에서 `open -na Ghostty`로 띄운 창 등) 두지 않는다
+//!   (띄운 쪽 셸 패인의 Ctrl+h/j/k/l을 막지 않게)
+//! - tmux 부르기는 한도를 둔다 (끝낼 때 tmux가 답하지 않아도 porchr-ui가 남지 않게)
 
 /// tmux에 묻고 쓰기 (시험은 가짜)
 pub trait Tmux {
     /// 패인의 `@pane-is-vim` 값 (없으면 빈 글)
     fn show(&self, pane: &str) -> Option<String>;
     fn set(&self, pane: &str, on: bool);
+    /// 패인의 tty (`#{pane_tty}`)
+    fn pane_tty(&self, pane: &str) -> Option<String>;
+    /// porchr-ui의 tty (표준 입력)
+    fn my_tty(&self) -> Option<String>;
 }
 
 pub struct RealTmux;
 
+/// tmux 부르기의 한도 (켤 때·끝낼 때 tmux가 답하지 않으면 그만둔다)
+const LIMIT: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// tmux를 부르고 한도까지만 기다린다: 끝났으면 성공한 때의 출력, 아니면 끄고 None
+fn tmux_bounded(args: &[&str]) -> Option<String> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("tmux").args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let until = std::time::Instant::now() + LIMIT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(5)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let out = child.wait_with_output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
 impl Tmux for RealTmux {
     fn show(&self, pane: &str) -> Option<String> {
-        let out = std::process::Command::new("tmux")
-            .args(["show-options", "-pqv", "-t", pane, "@pane-is-vim"])
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()?;
-        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        tmux_bounded(&["show-options", "-pqv", "-t", pane, "@pane-is-vim"])
     }
 
     fn set(&self, pane: &str, on: bool) {
         set_now(pane, on);
     }
+
+    fn pane_tty(&self, pane: &str) -> Option<String> {
+        tmux_bounded(&["display", "-p", "-t", pane, "#{pane_tty}"]).filter(|t| !t.is_empty())
+    }
+
+    fn my_tty(&self) -> Option<String> {
+        // SAFETY: ttyname는 표준 입력이 tty면 정적 버퍼의 C 글을, 아니면 NULL을 돌려준다. 바로 베낀다
+        let p = unsafe { libc::ttyname(libc::STDIN_FILENO) };
+        (!p.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned())
+    }
 }
 
-/// 표시를 바로 쓴다 (패닉 훅에서도 부른다)
+/// 표시를 바로 쓴다 (신호·패닉으로 끝날 때도 부른다: 한도까지만 기다린다)
 pub fn set_now(pane: &str, on: bool) {
-    let _ = std::process::Command::new("tmux")
-        .args(["set-option", "-p", "-t", pane, "@pane-is-vim", if on { "1" } else { "0" }])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    let _ = tmux_bounded(&["set-option", "-p", "-t", pane, "@pane-is-vim", if on { "1" } else { "0" }]);
 }
 
 /// 지금 1로 둔 패인 (신호·패닉으로 끝날 때 [`release_now`]가 끈다: 그 길은 [`PaneMark`]에 닿지 못한다)
@@ -70,9 +98,14 @@ pub struct PaneMark {
 }
 
 impl PaneMark {
-    /// 켤 때: `want`(nvim식 조작)이고 tmux 안이면 1로 둔다. 이미 1이면 바깥 것이라 두지 않는다
+    /// 켤 때: `want`(nvim식 조작)이고 tmux 안이면 1로 둔다. 그 패인의 tty가 porchr-ui의 tty가 아니면(물려받은 `TMUX_PANE`) 두지 않는다.
+    /// 이미 1이면 바깥 것이라 두지 않는다
     pub fn claim(want: bool, tmux_pane: Option<String>, t: &dyn Tmux) -> Self {
         let Some(pane) = tmux_pane.filter(|p| want && !p.is_empty()) else { return Self::default() };
+        match (t.pane_tty(&pane), t.my_tty()) {
+            (Some(a), Some(b)) if a == b => {}
+            _ => return Self::default(),
+        }
         if t.show(&pane).as_deref() == Some("1") {
             return Self::default();
         }
@@ -116,10 +149,18 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    #[derive(Default)]
     struct Fake {
         value: RefCell<String>,
         log: RefCell<Vec<String>>,
+        /// (패인의 tty, porchr-ui의 tty)
+        ttys: (Option<String>, Option<String>),
+    }
+
+    impl Default for Fake {
+        fn default() -> Self {
+            let tty = Some("/dev/ttys003".to_string());
+            Fake { value: RefCell::default(), log: RefCell::default(), ttys: (tty.clone(), tty) }
+        }
     }
 
     impl Tmux for Fake {
@@ -129,6 +170,12 @@ mod tests {
         fn set(&self, pane: &str, on: bool) {
             *self.value.borrow_mut() = if on { "1" } else { "0" }.into();
             self.log.borrow_mut().push(format!("{pane}={}", on as u8));
+        }
+        fn pane_tty(&self, _: &str) -> Option<String> {
+            self.ttys.0.clone()
+        }
+        fn my_tty(&self) -> Option<String> {
+            self.ttys.1.clone()
         }
     }
 
@@ -157,5 +204,11 @@ mod tests {
         let mut m = PaneMark::claim(true, Some("%3".into()), &t);
         m.release(&t);
         assert!(t.log.borrow().is_empty() && m.owned().is_none(), "바깥이 둔 표시는 건드리지 않는다");
+        // 물려받은 TMUX_PANE: 그 패인의 tty가 내 tty가 아니면(tmux 안에서 띄운 다른 터미널 창) 두지 않는다. 모르면 두지 않는다
+        for ttys in [(Some("/dev/ttys003".into()), Some("/dev/ttys009".into())), (None, Some("/dev/ttys009".into())), (Some("/dev/ttys003".into()), None)] {
+            let t = Fake { ttys, ..Default::default() };
+            let m = PaneMark::claim(true, Some("%3".into()), &t);
+            assert!(t.log.borrow().is_empty() && m.owned().is_none(), "다른 tty");
+        }
     }
 }
