@@ -4433,7 +4433,7 @@ printf "$KO" > "$PORCHR_CONFIG"
 
 # --- 모델·effort·권한 모드 (porchr#39): porchr-nvim Space bm·입력창 /model·/effort는 화면 묶음 porchr-code pickers의 창(session.spec)을 연다.
 #     /model·/effort 글은 claude에 보내지 않고 입력창에서 지운다 (값을 붙이면 그 모델에 커서, effort는 그 값을 고른 채). 줄은 에이전트가 알린 모델
-#     목록(porchr.models(): 표시 이름과 설명): Claude 머리 줄 아래 별칭은 늘, 고정 판(값 = 모델 id)은 감추고 수만 (porchr-nvim H로 보이기). porchr-nvim
+#     목록(porchr.models(): 표시 이름과 설명): Claude 머리 줄 아래 별칭은 늘, 판(값 = 모델 id)은 감추고 수만 (porchr-nvim H로 보이기). porchr-nvim
 #     조작은 거르기 줄 없이 열고 Ctrl+F로 켠다, 치면 거르고 목록에 똑같은 값이 없으면 친 글 줄. 권한 줄은 머리줄과 같은 글리프 (default는 manual).
 #     Enter는 바꾼 칸만 코어 session.spec.set으로: 쉬는 에이전트에는 바로 가고 대화 창에 접힌 spec 블록 `▸ spec: 모델 → Sonnet 5.5 (사용자)`,
 #     Claude Code의 /model 기록 줄은 그 블록 안 (za로 펴면 보인다), 머리줄은 spec 값. claude가 거절하면 그 글이 spec 블록에. 가짜 claude는 녹화된
@@ -4454,11 +4454,11 @@ has "지금  " && fail "지금 값 줄은 없다 (머리줄이 보인다)"
 has "거르기 › " && fail "porchr-nvim 조작은 거르기 줄 없이 연다"
 has "│ Claude " || fail "에이전트 이름 머리 줄"
 has "Sonnet 5.5 *Most efficient for simpler tasks" || fail "줄마다 에이전트가 알린 모델 이름과 설명"
-has "Haiku 4.5" && fail "고정 판(값 = 모델 id)은 감춘다"
-has "+ 고정 판 8개 (H)" || fail "감춘 고정 판 수"
+has "Haiku 4.5" && fail "판(값 = 모델 id)은 감춘다"
+has "+ 판 8개 더 (H)" || fail "감춘 판 수"
 has "권한    ⏸ manual" || fail "권한 줄은 머리줄과 같은 글리프·이름 (default는 manual)"
-text "H"; wait_for "Haiku 4.5" || fail "H로 고정 판을 보인다 (effort를 받지 않는 모델도)"
-text "H"; wait_for "+ 고정 판 8개 (H)" || fail "H로 다시 감춘다"
+text "H"; wait_for "Haiku 4.5" || fail "H로 판을 보인다 (effort를 받지 않는 모델도)"
+text "H"; wait_for "+ 판 8개 더 (H)" || fail "H로 다시 감춘다"
 keys C-f; wait_for "거르기 › " || fail "Ctrl+F로 거르기 줄"
 text "sonnet"; wait_for "거르기 › sonnet" || fail "치면 거르는 줄에"
 has "Opus 5.5 *For complex" && fail "거르면 맞지 않는 모델은 빠진다"
@@ -4474,10 +4474,10 @@ wait_for "user/text  <local-command-stdout>Set model to \`sonnet" || fail "펴�
 has "(claude-sonnet-5-5)\`</local-command-stdout>" || fail "기록 줄은 받은 글 그대로 (감겨도)"
 text "za"; wait_for "▸ spec: 모델 → Sonnet 5.5 (사용자)" || fail "za로 다시 접는다"
 keys C-j
-pass "모델 창 (porchr-nvim Space bm): Claude 머리 줄·별칭, 고정 판 H, Ctrl+F 거르기, Enter로 쉬는 에이전트에 바로, 접힌 spec 블록 안의 /model 기록 줄, 머리줄"
+pass "모델 창 (porchr-nvim Space bm): Claude 머리 줄·별칭, 판 H, Ctrl+F 거르기, Enter로 쉬는 에이전트에 바로, 접힌 spec 블록 안의 /model 기록 줄, 머리줄"
 keys i; text "/model claude-haiku-4-5-20251001"; keys Enter
 wait_for "┌ 모델·effort" || fail "입력창 /model 값 + Enter는 모델 창을 연다"
-has "❯ Haiku 4.5" || fail "/model 고정 판 값: 감춰 두어도 그 줄에 커서"
+has "❯ Haiku 4.5" || fail "/model 판 값: 감춰 두어도 그 줄에 커서"
 has "이 모델은 effort를 받지 않는다" || fail "/model 값: 그 모델에 커서 (effort를 받지 않는 모델)"
 has "│/model" && fail "/model 글은 입력창에서 지운다"
 keys Escape; sleep 0.3
@@ -4489,7 +4489,7 @@ has "\[max\]" || fail "/effort 값은 그 effort를 고른 채로 연다"
 keys Enter
 wait_for "▸ spec: effort → max (사용자)" || fail "effort만 바꾸면 effort만 간다 (모델은 그대로)"
 has "spec: 모델 → Sonnet 5.5 · effort" && fail "바꾸지 않은 모델은 다시 보내지 않는다"
-pass "입력창 /model·/effort: claude에 보내지 않고 모델 창 (고정 판 값에도 커서·그 effort), 입력창에서 지움, effort만 바꾸면 effort만"
+pass "입력창 /model·/effort: claude에 보내지 않고 모델 창 (판 값에도 커서·그 effort), 입력창에서 지움, effort만 바꾸면 effort만"
 keys Escape; keys Space; text "bm"; wait_for "┌ 모델·effort" || fail "Space bm (권한 모드)"
 wait_for "effort  low · medium · high · xhigh · \[max\]" || fail "effort 줄은 spec 값을 고른 채"
 keys Tab; wait_for "권한    ⏸ manual → ⏵⏵ acceptEdits" || fail "Tab은 권한 모드를 다음으로 (Claude Code Shift+Tab 차례: manual 다음 acceptEdits)"
@@ -4528,7 +4528,7 @@ wait_for "┌ 입력 ─" || fail "normal 조작 (모델 창)"
 text "/model opus"; keys Enter
 wait_for "┌ 모델·effort" || fail "normal 조작도 /model 값 + Enter로 모델 창"
 has "거르기 › " || fail "normal 조작은 거르기 줄이 있다"
-has "+ 고정 판 8개 (글자로 찾기)" || fail "normal 조작: 고정 판은 글자로 찾는다"
+has "+ 판 8개 더 (글자로 찾기)" || fail "normal 조작: 판은 글자로 찾는다"
 keys Enter
 wait_for "▸ spec: 모델 → Opus 5.5 (사용자)" || fail "normal 조작: Enter로 정한다"
 wait_for "\[Opus 5.5\]" || fail "normal 조작: 머리줄 모델"
