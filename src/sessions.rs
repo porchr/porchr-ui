@@ -81,12 +81,21 @@ pub fn short(id: &str) -> String {
 
 
 impl Sessions {
-    /// 목록을 통째로 바꾼다. 지금 기다리는 것은 알리지 않는다
+    /// 목록을 통째로 바꾼다 (붙을 때, 다시 붙을 때). 지금 기다리는 것은 알리지 않는다. 앞에 턴 중이던 세션이 지금 턴 밖(쉼·끝남)이고 그 턴의
+    /// 끝 까닭이 있으면 그사이 턴을 마친 세션으로 적는다 (턴이 없으면 코어가 다시 떴다: 그 턴이 어떻게 끝났는지 모른다)
     pub fn set_all(&mut self, list: Vec<SessionInfo>) {
+        use porchr_proto::SessionState;
         for i in &list {
             self.known.extend(pending_ids(i).cloned());
+            let out = matches!(i.state, SessionState::Idle | SessionState::Exited);
+            let closed = i.state == SessionState::Exited && self.closing.remove(&i.session_id);
+            if out && self.turning.contains(&i.session_id) && i.turn.as_ref().is_some_and(|t| t.stop_reason.is_some()) {
+                self.ended.push(Ended::of(i, closed));
+            }
         }
-        self.turning = list.iter().filter(|i| i.state.in_turn()).map(|i| i.session_id.clone()).collect();
+        // 모르는 상태는 턴 중을 바꾸지 않는다 (update와 같다)
+        let unknown: HashSet<String> = list.iter().filter(|i| i.state == SessionState::Unknown && self.turning.contains(&i.session_id)).map(|i| i.session_id.clone()).collect();
+        self.turning = list.iter().filter(|i| i.state.in_turn()).map(|i| i.session_id.clone()).chain(unknown).collect();
         *self.list = list;
     }
 
@@ -383,6 +392,38 @@ pub mod tests {
         s.update(info("a", SessionState::Running, 1, 7));
         s.update(info("a", SessionState::Exited, 1, 8));
         assert_eq!(s.ended.iter().map(|e| e.closed).collect::<Vec<_>>(), vec![false]);
+    }
+
+    /// 다시 붙을 때(목록을 통째로 받을 때) 그사이 턴을 마친 세션: 앞에 턴 중이던 세션이 지금 턴 밖이고 그 턴의 끝 까닭이 있으면 턴을 마친
+    /// 세션으로 넘긴다. 턴이 없으면(코어가 다시 떴다)·끝 까닭이 없으면·아직 턴 중이면·처음 붙을 때는 아니다
+    #[test]
+    fn ended_turns_survive_a_reconnect() {
+        use porchr_proto::{TurnInfo, TurnOpener};
+        let done = Some(TurnInfo { opener: TurnOpener::User, from_session_id: None, stop_reason: Some("end_turn".into()), is_error: false });
+        let open = Some(TurnInfo { opener: TurnOpener::User, from_session_id: None, stop_reason: None, is_error: false });
+        let mut s = Sessions::default();
+        s.set_all(vec![SessionInfo { turn: done.clone(), ..info("old", SessionState::Idle, 1, 1) }]);
+        assert!(s.ended.is_empty(), "처음 붙을 때 이미 쉬던 것은 아니다");
+        s.set_all(vec![
+            info("a", SessionState::Running, 1, 1),
+            info("b", SessionState::Running, 2, 2),
+            info("c", SessionState::Running, 3, 3),
+            info("d", SessionState::Running, 4, 4),
+            info("e", SessionState::Running, 5, 5),
+        ]);
+        s.note_closing("e", true);
+        s.set_all(vec![
+            SessionInfo { turn: done.clone(), background_task_count: 1, ..info("a", SessionState::Idle, 1, 2) },
+            info("b", SessionState::Exited, 2, 3),
+            SessionInfo { turn: open.clone(), ..info("c", SessionState::Idle, 3, 4) },
+            SessionInfo { turn: open, ..info("d", SessionState::Running, 4, 5) },
+            SessionInfo { turn: done, ..info("e", SessionState::Exited, 5, 6) },
+        ]);
+        let got: Vec<(String, SessionState, u32, bool)> = s.ended.iter().map(|e| (e.session_id.clone(), e.state, e.background_task_count, e.closed)).collect();
+        assert_eq!(got, vec![("a".into(), SessionState::Idle, 1, false), ("e".into(), SessionState::Exited, 0, true)], "b는 턴이 없다(코어가 다시 떴다), c는 끝 까닭이 없다, d는 아직 턴 중");
+        s.ended.clear();
+        s.update(SessionInfo { turn: None, ..info("d", SessionState::Idle, 4, 6) });
+        assert_eq!(s.ended.len(), 1, "아직 턴 중이던 d는 그대로 턴 중");
     }
 
     /// 플러그인이 낸 데스크톱 알림: 방법은 `[ui] notify`, 글은 제어 문자·구분자를 뺀다, tmux 안이면 감싼다
