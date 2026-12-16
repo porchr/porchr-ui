@@ -773,7 +773,7 @@ fn the_screen_bundle_slash_table_runs_porchr_actions() {
     assert_eq!(names, ["model", "effort", "plan", "login", "status", "resume", "branch", "tasks", "help", "exit"]);
     let send = |t: &mut T, text: &str| {
         t.st.focus = WinName::INPUT;
-        t.st.input_set(text);
+        t.st.input_set(text, &[]);
         let e = t.press("<CR>");
         (e, t.frame())
     };

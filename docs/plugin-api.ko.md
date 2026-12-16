@@ -234,7 +234,7 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 | `search.go` | `hit` | `porchr.fetch("search")`의 결과로 간다 (필요하면 세션을 먼저 바꾼다) |
 | `flow.edit_report` | `flow_id`, `index` | 그 단계 보고 파일을 `$EDITOR`로 |
 | `flow.end` | `flow_id`, `reopen` (참·거짓, 없어도 된다) | 흐름을 끝낸다 (코어 `flow.end`: 에이전트는 더 넘기지 않고, 사용자는 넘길 수 있고 넘기면 다시 열린다). `reopen = true`면 다시 연다. 바뀐 흐름은 `on_ui("flows")`로 온다 |
-| `input.set` | `text` | 입력창 글을 그 글로 바꾼다 (보낸 글 찾기 창에서 고른 글). 보내지 않는다. 실행 취소 한 번으로 그 앞 글 (앞·뒤 보낸 글을 불러오는 중이었으면 쓰던 글로 돌아온 뒤에 바꾼다). 입력창을 켜고 포커스를 입력창으로 옮긴다 (`editor.open`으로 고친 글과 같다) |
+| `input.set` | `text`, `images?` | 입력창 글을 그 글로 바꾼다 (보낸 글 찾기 창에서 고른 글). `images`(`prompt_history` 항목의 `images`)를 주면 그 그림을 같은 번호로 다시 붙인다 (파일을 읽지 못하면 알리고 자리 글만 남는다). 보내지 않는다. 실행 취소 한 번으로 그 앞 글 (앞·뒤 보낸 글을 불러오는 중이었으면 쓰던 글로 돌아온 뒤에 바꾼다). 입력창을 켜고 포커스를 입력창으로 옮긴다 (`editor.open`으로 고친 글과 같다) |
 | `canvas.open` | `path`, `where?` | 캔버스를 canvas buffer로 연다 (`~/`·절대 경로·지금 세션 폴더에서 상대 경로). 캔버스만 연다: porchr가 아는 세션의 main 폴더 `.porchr/canvas/` 아래 `.md` ([window 나누기·buffer 목록](#window-나누기buffer-목록)). 그 밖은 읽지 않고 오류를 돌려준다 (콜백은 `false`와 까닭). `where`: `"auto"`(기본: 지금 window가 canvas·welcome이면 그 window에, 대화를 보이면 오른쪽에 나눠서) · `"here"` · `"right"` · `"below"` · `"left"` · `"above"` · `"tab"`(새 탭에: 맨 끝, 그 탭은 세션이 없다). 나눠 열거나 새 탭이면 포커스는 그 canvas window |
 | `buffer.select` | `index` | 이 탭 buffer 목록의 `index`째(1부터)를 지금 window에 (`porchr.tabs()`) |
 | `buffer.close` | `index?` | 이 탭 buffer 목록의 `index`째(1부터)를 목록에서 뺀다 (buffer 줄의 닫기 단추). 세션은 지우지 않고, 그 buffer를 보이던 window는 바로 전 buffer로 (인자 없는 `buffer.close`와 같다: 그것은 지금 window의 buffer) |
@@ -740,7 +740,7 @@ UI의 사본:
 | `sessions` | | `porchr.sessions()`와 같은 모양 |
 | `search` | `{ query, cwd? }` | `{ hits = { {session_id, seq, kind, ts, cwd, title, parent_tool_call_id, snippet, matches = { {start, end} }} }, more, indexing }`. `kind`: `user`·`agent`·`thought`·`tool`·`ask`·`output`·`message`·`unknown`. `matches`는 `snippet` 안의 글자 자리 (0부터, end는 빼고). `cwd`를 주면 그 폴더와 그 아래만 |
 | `agent_sessions` | `{ agent? }` | `{ sessions = { {agent_session_id, cwd, title, first_prompt, git_branch, created_ts, modified_ts, porchr_session_id, open = {pid, kind, entrypoint, cwd, text}} }, skipped, unreadable, unsupported }`, 고친 때가 늦은 것부터 |
-| `prompt_history` | `{ scope?, query?, limit? }` | 사용자가 보낸 글 `{ items = { {session_id, seq, ts, text, cwd, title} }, more, indexing }`: 보는 세션의 글(새 것부터) 다음 다른 세션의 글(새 것부터), 같은 글은 하나. `scope`는 `"session"`(보는 세션만)·`"folder"`(기본, 보는 세션과 폴더가 같은 세션)·`"all"`, `query`는 `search`와 같은 뜻 (띄어 쓴 말은 모두 든 것), `limit`은 기본 100·많아야 1000. `text`는 보낸 글 그대로 (줄바꿈도). 다른 세션·에이전트가 보낸 글, 사용량 한도 뒤 porchr가 이어 간 글은 없다 |
+| `prompt_history` | `{ scope?, query?, limit? }` | 사용자가 보낸 글 `{ items = { {session_id, seq, ts, text, cwd, title, images} }, more, indexing }` (`images`는 붙여 보낸 그림 `{ {name = "Image #1", uri, mime_type}, … }`, 없으면 nil): 보는 세션의 글(새 것부터) 다음 다른 세션의 글(새 것부터), 같은 글은 하나. `scope`는 `"session"`(보는 세션만)·`"folder"`(기본, 보는 세션과 폴더가 같은 세션)·`"all"`, `query`는 `search`와 같은 뜻 (띄어 쓴 말은 모두 든 것), `limit`은 기본 100·많아야 1000. `text`는 보낸 글 그대로 (줄바꿈도). 다른 세션·에이전트가 보낸 글, 사용량 한도 뒤 porchr가 이어 간 글은 없다 |
 | `agent_check` | `{ agent? }` (기본: 보는 세션의 에이전트) | 그 에이전트의 로그인을 코어가 다시 본 상태 (`porchr.agents()`의 한 칸과 같은 모양). 로그인했으면 코어가 세션 없이 모델 목록을 받아 둔다 (기다리지 않는다: 바뀐 상태는 `on_ui("agents")`, 바뀐 목록은 세션에 `available_models`로) |
 
 ## 맡기와 porchr-ui가 지키는 것

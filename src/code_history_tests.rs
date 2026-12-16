@@ -182,6 +182,24 @@ fn history_window_puts_the_text_in_a_shown_and_focused_input() {
     assert_eq!(t.st.focus, crate::wins::WinName::INPUT, "포커스는 입력창");
 }
 
+/// 그림을 붙여 보낸 글을 찾기 창에서 고르면 그 그림도 같은 번호로 붙는다 (pickers가 `input.set`에 item의 `images`를 넘긴다, porchr#33)
+#[test]
+fn history_window_brings_the_images_of_the_picked_message() {
+    let d = crate::testdir::TestDir::new("history-window-images");
+    let png = d.join("1.png");
+    std::fs::write(&png, crate::attach::tests::png(3, 3)).unwrap();
+    let mut t = history_t(sessions());
+    let (id, _, _) = asked(&t.run("search.history")).unwrap();
+    let with = PromptHistoryItem {
+        images: vec![porchr_proto::ResourceLink { name: "Image #1".into(), uri: format!("file://{}", png.display()), mime_type: Some("image/png".into()) }],
+        ..item("s1", 7, "무슨 색? [Image #1]")
+    };
+    answer(&mut t, id, vec![with], false);
+    t.press("<CR>");
+    assert_eq!(t.st.input.text(), "무슨 색? [Image #1]");
+    assert_eq!(t.st.input.images_for(t.st.input.text()).iter().map(|i| i.n).collect::<Vec<_>>(), [1], "고른 글의 그림");
+}
+
 /// INSERT를 연 명령의 숫자(`3i`)·마무리할 바꾸기(`cw`)는 불러온 글의 INSERT에 붙지 않는다
 #[test]
 fn recalls_drop_the_count_and_the_pending_change_of_the_insert() {

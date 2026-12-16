@@ -4026,6 +4026,22 @@ wait_for "\[Image #2\] 8×4 png" || fail "돌아온 세션의 대화 (입력창 
 UY=$(( $(line_of "❯ 무슨 색?") - 1 ))
 wait_img "32 x=92-99 y=$UY-$((UY + 3))" || fail "세션을 바꿨다 돌아와도 첫 그림 상자: $(img_cells), 사용자 줄 $UY"
 pass "입력창 그림: 세션을 바꿨다 돌아와도 그림 상자"
+# 보낸 글 불러오기에 그림도 (porchr#33): Ctrl+P로 그림 든 질문을 불러오면 같은 번호로 그림이 붙고, 다시 보내면 같은 그림이 간다.
+# 세션 폴더 images/를 지우면 불러올 때 알리고 자리 글만 남는다 (코어는 기록의 그림 조각을 그대로 준다)
+keys i; keys C-p
+wait_for "무슨 색? \[Image #1\] 그리고 \[Image #2\]" || fail "Ctrl+P 앞 보낸 글 (그림 든 질문)"
+keys Enter
+wait_count "$TE" 2 || fail "불러온 글을 다시 보낸 턴"
+keys Escape; sleep 0.3
+[ "$(sent_blocks "$IMS" "$IMGD/red 1.png" "$TMP/blue.png")" = "blocks text,image/image/png,image/image/png | 무슨 색? [Image #1] 그리고 [Image #2] $TMP/notes.txt | same" ] \
+  || fail "불러온 글을 다시 보내면 같은 그림 둘 (base64는 처음 붙인 파일 그대로): $(sent_blocks "$IMS" "$IMGD/red 1.png" "$TMP/blue.png")"
+pass "보낸 글 불러오기: 그림 든 질문을 Ctrl+P로 불러와 다시 보내면 같은 그림이 간다"
+rm -rf "$PORCHR_STATE_DIR/sessions/$IMS/images"
+keys i; keys C-p
+wait_for "Image #1을(를) 다시 붙이지 못했다" || fail "그림 파일이 없으면 불러올 때 알린다"
+has "무슨 색? \[Image #1\]" || fail "글(자리 글)은 그대로 불러온다"
+pass "보낸 글 불러오기: 그림 파일이 없으면 알리고 글만"
+keys Escape; keys Escape
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 # normal 조작: Ctrl+V. 클립보드가 그림 파일이면 그 파일, 그림이 없으면 알림. 자리 글을 지우고 보내면 글만
 printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\nimages = "always"\n' > "$PORCHR_CONFIG"

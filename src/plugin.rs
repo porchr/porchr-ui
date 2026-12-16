@@ -246,6 +246,8 @@ fn missing_arg(name: &str, args: &serde_json::Value) -> Option<String> {
         ("fork" | "reopen", v) => !v.is_boolean(),
         // 이어받기 충돌 창의 열고 있는 프로세스 (fetch("agent_sessions")·session.adopt_id 답의 open 표 그대로, adopt_api.rs)
         ("open", v) => !v.is_object(),
+        // 보낸 글의 그림 (fetch("prompt_history") item의 images 그대로, prompt_history.rs가 칸마다 본다)
+        ("images", v) => crate::prompt_history::images_arg(Some(v)).is_err(),
         (_, v) => !v.is_string(),
     }).map(|(k, _)| k.clone())
 }
@@ -3421,8 +3423,9 @@ impl PluginHost {
             }
             ("folder.order.move", Some(_)) => Ok(vec![Effect::ReorderFolder { cwd: s("cwd"), with: s("with") }]),
             // 입력창 글을 바꾼다 (보낸 글 찾기 창에서 고른 글, porchr#26). 보내지 않는다, 실행 취소 한 번으로 그 앞 글
-            ("input.set", Some(_)) => {
-                st.input_set(&s("text"));
+            ("input.set", Some(a)) => {
+                let images = crate::prompt_history::images_arg(a.get("images"))?;
+                st.input_set(&s("text"), &images);
                 Ok(vec![])
             }
             // 세션 spec (모델·effort·권한 모드): 코어가 에이전트에 보내고 답할 때까지 뒤에서 기다린다. 콜백은 코어의 답과 함께

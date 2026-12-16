@@ -1451,7 +1451,7 @@ impl App {
                     limit: Some(crate::prompt_history::LIMIT),
                 };
                 match self.client.call_as::<_, porchr_proto::rpc::PromptHistoryResult>(method::PROMPT_HISTORY_LIST, p).await {
-                    Ok(r) => self.state.history_loaded(&session_id, r.items.into_iter().map(|i| i.text).collect()),
+                    Ok(r) => self.state.history_loaded(&session_id, r.items.into_iter().map(|i| crate::prompt_history::Sent { text: i.text, images: i.images }).collect()),
                     Err(e) if rpc_code(&e) == Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) => self.state.warn(t!("app.prompt_history_unsupported")),
                     Err(e) => self.state.error(t!("app.prompt_history_failed", error = rpc_message(&e))),
                 }

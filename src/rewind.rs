@@ -37,22 +37,25 @@ impl UiState {
             return;
         }
         if self.input.is_empty() {
-            self.input_set(&r.text);
-            self.restore_images(&images);
+            self.input_set(&r.text, &[]);
+            self.restore_images(&images, |name, error| t!("rewind.image_lost", name = name, error = error));
         } else {
             self.notify(t!("rewind.not_empty"));
         }
     }
 
-    /// 되감은 글에 붙어 있던 그림을 같은 번호로 다시 붙인다 (코어가 세션 폴더에 둔 파일에서 읽는다: 자리 글 `[Image #N]`은 글에 그대로 있다).
-    /// 읽지 못한 그림은 알리고 건너뛴다 (자리 글만 남아 보낼 때 가지 않는다)
-    fn restore_images(&mut self, images: &[crate::model::UserImage]) {
+    /// 되감은 글·불러온 보낸 글에 붙어 있던 그림을 같은 번호로 다시 붙인다 (코어가 세션 폴더에 둔 파일에서 읽는다: 자리 글 `[Image #N]`은 글에
+    /// 그대로 있다). 읽지 못한 그림은 `lost`(이름, 까닭)로 알리고 건너뛴다 (자리 글만 남아 보낼 때 가지 않는다)
+    pub(crate) fn restore_images<'a>(&mut self, images: &[crate::model::UserImage], lost: impl Fn(&str, &str) -> std::borrow::Cow<'a, str>) {
         for i in images {
             let Some(n) = i.name.strip_prefix("Image #").and_then(|n| n.parse::<u32>().ok()) else { continue };
             let read = i.path.as_deref().ok_or_else(|| i.uri.clone()).and_then(|p| crate::attach::read_file(p)).and_then(|b| crate::attach::InputImage::new(n, b));
             match read {
                 Ok(img) => self.input.add_image(img),
-                Err(e) => self.warn(t!("rewind.image_lost", name = i.name, error = e)),
+                Err(e) => {
+                    let msg = lost(&i.name, &e).into_owned();
+                    self.warn(msg);
+                }
             }
         }
     }

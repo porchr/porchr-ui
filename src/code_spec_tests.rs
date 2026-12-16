@@ -61,7 +61,7 @@ fn spec_set(e: &[Effect]) -> Option<(Option<String>, Option<String>, Option<Stri
 fn slash_model_opens_the_window_and_sends_only_changed_fields() {
     let mut t = T::new(false, None, idle(None));
     t.st.focus = WinName::INPUT;
-    t.st.input_set("/model");
+    t.st.input_set("/model", &[]);
     let e = t.press("<CR>");
     assert!(!e.iter().any(|x| matches!(x, Effect::Prompt(_))), "에이전트에 보내지 않는다: {e:?}");
     let scr = t.frame();
@@ -113,7 +113,7 @@ fn slash_args_preselect_and_version_rows() {
     let mut t = T::new(false, None, idle(Some(spec)));
     t.w = 130;
     t.st.focus = WinName::INPUT;
-    t.st.input_set("/effort low");
+    t.st.input_set("/effort low", &[]);
     t.press("<CR>");
     let scr = t.frame();
     assert!(scr.contains("❯ Sonnet 5.5"), "커서는 spec 모델: {scr}");
@@ -124,7 +124,7 @@ fn slash_args_preselect_and_version_rows() {
     assert!(!t.frame().contains("┌ 모델·effort "), "턴 끝에 보내도 닫힌다");
     // 판 값을 받으면: 감춰도 그 줄은 보이고 커서
     t.st.focus = WinName::INPUT;
-    t.st.input_set("/model claude-opus-4-8");
+    t.st.input_set("/model claude-opus-4-8", &[]);
     t.press("<CR>");
     let scr = t.frame();
     assert!(scr.contains("❯ Opus 4.8") && !scr.contains("Sonnet 4.6") && scr.contains("+ 판 1개 더"), "받은 판만 보인다: {scr}");
@@ -143,7 +143,7 @@ fn slash_args_preselect_and_version_rows() {
     // 목록에 없는 이름: 입력한 값 줄에 커서
     t.st.sessions.list[0].spec = None;
     t.st.focus = WinName::INPUT;
-    t.st.input_set("/model claude-opus-9");
+    t.st.input_set("/model claude-opus-9", &[]);
     t.press("<CR>");
     let scr = t.frame();
     assert!(scr.contains("❯ claude-opus-9 (입력한 값)"), "{scr}");
@@ -152,7 +152,7 @@ fn slash_args_preselect_and_version_rows() {
     t.h.callback(cb.unwrap(), true, Some(serde_json::json!({ "spec": { "model": "claude-opus-9" }, "delivery": "now" })), &mut t.st);
     // 받은 이름이 목록에 없지만 맞는 모델이 있으면: 입력한 값 줄은 맨 아래, 커서는 그 줄 (사용자가 그 이름을 적었다)
     t.st.focus = WinName::INPUT;
-    t.st.input_set("/model son");
+    t.st.input_set("/model son", &[]);
     t.press("<CR>");
     let scr = t.frame();
     assert!(scr.contains("  Sonnet 5.5") && scr.contains("❯ son (입력한 값)"), "{scr}");
@@ -328,7 +328,7 @@ fn logged_out_turns_the_window_into_a_login_guide() {
     st.agents.set_all(vec![agent(Some(true), Some(false))]);
     let mut t = T::new(false, None, st);
     t.st.focus = WinName::INPUT;
-    t.st.input_set("/model sonnet");
+    t.st.input_set("/model sonnet", &[]);
     let e = t.press("<CR>");
     assert!(e.iter().any(|x| matches!(x, Effect::Fetch { name, args, .. } if name == "agent_check" && args["agent"] == "claude")), "열 때 로그인을 다시 묻는다: {e:?}");
     let scr = t.frame();
@@ -571,7 +571,7 @@ fn enter_on_the_pinned_row_the_window_opened_on_just_closes() {
     let mut t = T::new(false, None, st);
     t.w = 130;
     t.st.focus = WinName::INPUT;
-    t.st.input_set("/model fast");
+    t.st.input_set("/model fast", &[]);
     t.press("<CR>");
     let scr = t.frame();
     assert!(scr.contains("❯ fast ") && scr.contains("  Haiku 5.5 ") && !scr.contains("(입력한 값)"), "{scr}");
@@ -580,7 +580,7 @@ fn enter_on_the_pinned_row_the_window_opened_on_just_closes() {
     t.press("<Esc>");
     // 목록에 없는 다른 이름은 지금처럼 입력한 값 줄
     t.st.focus = WinName::INPUT;
-    t.st.input_set("/model fas");
+    t.st.input_set("/model fas", &[]);
     t.press("<CR>");
     assert!(t.frame().contains("❯ fas (입력한 값)"), "{}", t.frame());
 }
