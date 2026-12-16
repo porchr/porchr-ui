@@ -628,6 +628,7 @@ UI 쪽이 바뀌면 부른다. 모르는 종류는 오류다. 고리마다 그�
 | `status` | `porchr.status()`가 바뀔 때 (턴 중에는 1초마다) | |
 | `usage` | `porchr.usage()`가 바뀔 때 | |
 | `agents` | `porchr.agents()`가 바뀔 때 | |
+| `pinned` | `porchr.pinned()`가 바뀔 때 | |
 | `search` | 마지막 `/` 찾기 결과가 바뀔 때 (`state().search`) | |
 | `flows` | `porchr.flows()`가 바뀔 때 | |
 | `tabs` | `porchr.tabs()`가 바뀔 때 (탭·buffer 목록·지금 window·window 나눔). 같은 고리의 `session`·`focus`보다 먼저 온다 (탭을 바꾸면 그 탭의 상태로 먼저 바꾸게) | |
@@ -695,6 +696,10 @@ UI의 사본:
 ### `porchr.agents()`
 
 에이전트 이름 → 에이전트 CLI의 상태: `{ agent, command, found, version, login, login_checked }`. 코어가 뜰 때 뒤에서 확인한다 (Claude Code: `claude --version`, `claude auth status`). `command`는 코어가 띄우는 실행 파일 (이름이나 경로), `found = false`는 찾지 못했거나 실행하지 못했다, `version`은 CLI 판, `login = false`는 로그인하지 않았다 (API 키·Bedrock·Vertex는 `false`가 아니다), `login_checked`는 `login`이 이 코어가 뜬 뒤 본 값인가 (false면 코어가 막 떠 지난번 코어가 적어 둔 값이다). 모르는 칸은 nil (확인 전, 옛 코어면 빈 표). 찾지 못함·로그인 안 됨(이 코어가 본 것)은 porchr-ui가 오른쪽 위에 주의 알림을 한 번 띄운다. 로그인을 다시 보려면 `porchr.fetch("agent_check")`
+
+### `porchr.pinned()`
+
+설정 파일 `[[pinned]]`에 이름을 붙여 둔 spec, 적은 차례: `{ {name, agent, model, effort, permission_mode}, … }`. `name`은 사용자가 붙인 이름, `agent`는 그 항목의 에이전트 (코어가 모르는 에이전트여도 온다), `model`·`effort`·`permission_mode`는 적은 값 그대로다 (적지 않았으면 nil: 그 칸은 바꾸지 않는다). 에이전트가 달라도 한 목록이다: 보는 세션에서 고를 수 있는지는 플러그인이 정한다 (`agent`를 `porchr.status().agent`와 맞대어). 고를 때는 그 칸들을 `session.spec.set`으로 넘긴다 (코어가 그때 다른 값처럼 본다). 설정 파일에 없거나, 읽지 못하거나, 옛 코어면 빈 목록. porchr-ui가 도는 동안 설정 파일을 따라 바뀐다 (`on_ui("pinned")`)
 
 ### 세션·명령·흐름
 

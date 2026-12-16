@@ -177,6 +177,17 @@ pub fn usage(st: &UiState) -> Value {
     Value::Object(out)
 }
 
+/// `porchr.pinned()`: 설정 파일 `[[pinned]]`의 이름 붙인 spec, 적은 차례 그대로 `{ name, agent, model, effort, permission_mode }` (없는 칸은
+/// nil). 에이전트가 달라도 한 목록이다 (코어가 모르는 에이전트도): 고를 수 있는지는 플러그인이 지금 세션의 에이전트와 맞대어 본다
+pub fn pinned(st: &UiState) -> Value {
+    Value::Array(
+        st.pinned
+            .iter()
+            .map(|p| json!({ "name": p.name, "agent": p.agent, "model": p.model, "effort": p.effort, "permission_mode": p.permission_mode }))
+            .collect(),
+    )
+}
+
 /// 바뀌었나를 보는 지문
 pub fn fingerprint(v: &Value) -> u64 {
     use std::hash::{Hash, Hasher};

@@ -265,6 +265,9 @@ app.spec_unsupported:
 app.agents_failed:
   en: "Couldn't read the agent CLI status: %{error}"
   ko: "에이전트 CLI 상태를 읽지 못했다: %{error}"
+app.pinned_failed:
+  en: "Couldn't read the config file's [[pinned]]: %{error}"
+  ko: "설정 파일 [[pinned]]를 읽지 못했다: %{error}"
 app.agent_missing:
   en: "Couldn't find %{name} (%{command}). Check that it is installed and on the core's PATH"
   ko: "%{name}(%{command})를 찾지 못했다. 설치했는지, 코어의 PATH에 있는지 확인"

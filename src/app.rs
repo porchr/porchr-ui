@@ -338,6 +338,16 @@ impl App {
         }
     }
 
+    /// 설정 파일 `[[pinned]]`의 이름 붙인 spec을 읽는다 (붙을 때, 다시 붙을 때). 그 뒤로는 `pinned.changed`로 고친다. 옛 코어는
+    /// `pinned.get`을 모른다: 조용히 빈 목록 (모델 창에 Pinned 영역이 없다)
+    pub async fn load_pinned(&mut self) {
+        match self.client.call_as::<_, porchr_proto::rpc::PinnedResult>(method::PINNED_GET, json!({})).await {
+            Ok(r) => self.state.pinned = r.pinned,
+            Err(e) if rpc_code(&e) == Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) => self.state.pinned.clear(),
+            Err(e) => self.state.log(t!("app.pinned_failed", error = format!("{e:#}"))),
+        }
+    }
+
     /// 에이전트 CLI에 사용자가 할 일이 있다 (오른쪽 위 주의 알림). 모델 창이 같은 안내를 창 전체로 보인다
     fn warn_agent(&mut self, s: &porchr_proto::rpc::AgentStatus, p: crate::agents::Problem) {
         let name = crate::usage::agent_label(&s.agent);
@@ -942,6 +952,7 @@ impl App {
         self.load_folder_order().await;
         self.load_usage().await;
         self.load_agents().await;
+        self.load_pinned().await;
         Ok(rx)
     }
 
@@ -1061,6 +1072,13 @@ impl App {
                 if let Some((s, p)) = self.state.agents.update(s) {
                     self.warn_agent(&s, p);
                 }
+            }
+            return vec![];
+        }
+        // 설정 파일 [[pinned]]가 바뀌었다: 모든 연결에 온다 (설정 파일을 읽지 못하게 되면 빈 목록)
+        if n.method == notify::PINNED_CHANGED {
+            if let Ok(r) = serde_json::from_value::<porchr_proto::rpc::PinnedResult>(n.params) {
+                self.state.pinned = r.pinned;
             }
             return vec![];
         }

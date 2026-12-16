@@ -628,6 +628,7 @@ UI changes. An unknown kind is an error. Each loop, right before drawing: the la
 | `status` | `porchr.status()` changes (during a turn every second) | |
 | `usage` | `porchr.usage()` changes | |
 | `agents` | `porchr.agents()` changes | |
+| `pinned` | `porchr.pinned()` changes | |
 | `search` | The last `/` search result changes (`state().search`) | |
 | `flows` | `porchr.flows()` changes | |
 | `tabs` | `porchr.tabs()` changes (the tabs, the buffer list, the current window, the splits). Comes before `session` and `focus` of the same loop (so a plugin switches to the tab's state first) | |
@@ -695,6 +696,10 @@ Agent name → the latest subscription usage the core collected from all session
 ### `porchr.agents()`
 
 Agent name → the agent CLI's status: `{ agent, command, found, version, login, login_checked }`. The core checks it in the background when it starts (Claude Code: `claude --version`, `claude auth status`). `command` is the executable the core starts (a name or a path), `found = false` means it couldn't be found or run, `version` is the CLI version, `login = false` means not logged in (an API key, Bedrock or Vertex is never `false`), `login_checked` tells whether `login` was seen since this core started (false: the core just started and it is the value the previous core wrote down). Unknown fields are nil (before the check; an empty table with an older core). porchr-ui shows a warning at the top right once when the CLI is missing or not logged in (as seen by this core). To check the login again: `porchr.fetch("agent_check")`
+
+### `porchr.pinned()`
+
+The named specs in the config file's `[[pinned]]`, in the order written: `{ {name, agent, model, effort, permission_mode}, … }`. `name` is the name the user gave it, `agent` the agent it belongs to (also an agent the core doesn't know), and `model`·`effort`·`permission_mode` are the values as written (nil when not written: that field is left as it is). It is one list for all agents: whether an entry can be chosen for the viewed session is the plugin's call (compare `agent` with `porchr.status().agent`). To choose one, pass its fields to `session.spec.set`; the core checks them then, like any other value. An empty list when the config file has none, can't be read, or the core is older. It follows the config file while porchr-ui runs (`on_ui("pinned")`)
 
 ### Sessions, commands, flows
 
