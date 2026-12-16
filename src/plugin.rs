@@ -513,6 +513,17 @@ pub fn session_json(i: &porchr_proto::SessionInfo, st: &UiState) -> serde_json::
         "started": i.started,
         // 지우는 중 (코어가 뒤에서 지운다, 다 지우면 목록에서 빠진다. porchr#25). 옛 코어는 보내지 않는다(false)
         "deleting": i.deleting,
+        // 지금 턴(턴 중이면)이나 이 코어에서 마지막으로 열린 턴: 연 것(user·session·flow·agent·unknown)·글을 보낸 세션·끝 까닭·오류.
+        // 코어가 다시 뜬 뒤 턴이 없었거나 옛 코어면 nil
+        "turn": i.turn.as_ref().map(|t| json!({
+            "opener": t.opener.name(),
+            "from_session_id": t.from_session_id,
+            "stop_reason": t.stop_reason,
+            "is_error": t.is_error,
+        })),
+        // 지금 도는 백그라운드 작업 수 (쉬어도 남을 수 있다), 이 porchr 세션에서 대화가 압축된 횟수. 옛 코어는 0
+        "background_task_count": i.background_task_count,
+        "compactions": i.compactions,
         // porchr에서 돈 턴의 토큰 합 (porchr#28): 모델마다 토큰·정가 어림 비용. 아직 센 턴이 없거나 옛 코어면 nil
         "tokens": i.tokens.as_ref().map(|t| json!({
             "turns": t.turns,
@@ -539,6 +550,7 @@ fn sessions_fingerprint(st: &UiState) -> u64 {
         (&i.session_id, &i.title, &i.cwd, &i.agent, i.state.name(), i.waiting(), i.created_ts, i.updated_ts, &i.parent_session_id).hash(&mut h);
         (i.order, &i.flow_id, i.flow_step, &i.flow_step_name, i.queued_messages, &i.agent_session_id, &i.forked_from, &i.forked_to, &i.cleared_from, &i.cleared_to).hash(&mut h);
         (&i.permission_mode, &i.spawned_by, i.started, i.adopted_from.as_ref().map(|a| (&a.agent_session_id, a.fork, &a.title)), i.deleting).hash(&mut h);
+        (i.turn.as_ref().map(|t| (t.opener.name(), &t.from_session_id, &t.stop_reason, t.is_error)), i.background_task_count, i.compactions).hash(&mut h);
         if let Some(t) = &i.tokens {
             (t.turns, t.main_loop_only).hash(&mut h);
             for m in &t.models {
@@ -2425,8 +2437,16 @@ impl PluginHost {
         // 코어의 세션 폴더 자리 (세션 정보 창의 "세션 폴더" 줄, 모르면 nil), 코어가 usage.get을 모른다 (옛 코어: 구독 사용량 창은 이 세션 값만)
         snap["sessions_dir"] = json!(st.sessions_dir.as_ref().map(|d| d.display().to_string()));
         snap["usage_unsupported"] = json!(st.usage.unsupported);
-        // 알림 설정 (`[ui] notify`·`notify_scope`·`notify_turn_end`): 턴 끝 알림을 내는 화면 플러그인이 따른다
-        snap["notify"] = json!({ "method": st.notifier.method_name(), "scope": st.notifier.scope_name(), "turn_end": st.notifier.turn_end });
+        // 알림 설정 (`[ui] notify`·`notify_scope`와 종류마다 켜고 끄기): 답 대기·턴 끝 알림을 내는 화면 플러그인이 따른다
+        let n = &st.notifier;
+        snap["notify"] = json!({
+            "method": n.method_name(),
+            "scope": n.scope_name(),
+            "wait": n.wait,
+            "turn_end": n.turn_end,
+            "message_turn_end": n.message_turn_end,
+            "flow_turn_end": n.flow_turn_end,
+        });
         snap["background_tasks"] = s
             .background_tasks
             .iter()
@@ -2762,7 +2782,24 @@ impl PluginHost {
             let fp = sessions_fingerprint(st);
             // 목록이 바뀌었거나 턴을 마친 세션이 있으면 (끝나자마자 다음 턴이 이어져 목록이 그대로여도)
             if self.ui_sessions.replace(fp) != Some(fp) || !ended.is_empty() || !waits.is_empty() {
-                let ended: Vec<serde_json::Value> = ended.iter().map(|(id, s)| json!({ "session_id": id, "state": s.name() })).collect();
+                // 턴을 마친 세션: 끝난 때의 상태·턴(연 것·끝 까닭·오류)·백그라운드 작업 수, 사용자가 이 화면에서 프로세스를 닫았나 (알림을 받을
+                // 때의 porchr.sessions()는 이미 다음 턴일 수 있다)
+                let ended: Vec<serde_json::Value> = ended
+                    .iter()
+                    .map(|e| {
+                        let t = e.turn.as_ref();
+                        json!({
+                            "session_id": e.session_id,
+                            "state": e.state.name(),
+                            "opener": t.map(|t| t.opener.name()),
+                            "from_session_id": t.and_then(|t| t.from_session_id.clone()),
+                            "stop_reason": t.and_then(|t| t.stop_reason.clone()),
+                            "is_error": t.is_some_and(|t| t.is_error),
+                            "background_task_count": e.background_task_count,
+                            "closed": e.closed,
+                        })
+                    })
+                    .collect();
                 // 새로 생긴 답 대기: 세션, 요청 id, 종류(permission·plan·held·question), 사실 글(도구 제목·질문 글). 붙을 때 이미 기다리던 것은 없다
                 let waits: Vec<serde_json::Value> =
                     waits.iter().map(|w| json!({ "session_id": w.session_id, "request_id": w.request_id, "kind": w.kind, "text": w.text })).collect();
@@ -5104,20 +5141,28 @@ mod tests {
         assert!(ui_log(&h).is_empty());
     }
 
-    /// 데스크톱 알림·벨: `porchr.desktop_notify`는 엔진 일(방법·tmux 감싸기는 app.rs), `porchr.state()`의 알림 설정·
-    /// 지난 이벤트 경계, `on_ui("sessions")`의 턴을 마친 세션 (끝나자마자 다음 턴이 이어져 목록이 그대로여도)
+    /// 데스크톱 알림·벨: `porchr.desktop_notify`는 엔진 일(방법·tmux 감싸기는 app.rs), `porchr.state()`의 알림 설정(종류마다 켜고 끄기)·
+    /// 지난 이벤트 경계, `on_ui("sessions")`의 턴을 마친 세션 (끝나자마자 다음 턴이 이어져 목록이 그대로여도): 끝난 때의 턴(연 것·끝 까닭·
+    /// 오류)·백그라운드 작업 수. 백그라운드 작업 수만 바뀌어도 `on_ui("sessions")`
     #[test]
     fn desktop_notify_and_ended_sessions() {
         use crate::sessions::tests::info;
-        use porchr_proto::SessionState;
+        use porchr_proto::{SessionInfo, SessionState, TurnInfo, TurnOpener};
         let mut h = plugin_src(
             r#"_G.log = {}
+            _G.fired = 0
             porchr.on_ui("sessions", function(ev)
-              for _, e in ipairs(ev.ended) do table.insert(log, e.session_id .. " " .. e.state) end
+              fired = fired + 1
+              for _, e in ipairs(ev.ended) do
+                table.insert(log, table.concat({ e.session_id, e.state, tostring(e.opener), tostring(e.from_session_id), tostring(e.stop_reason),
+                  tostring(e.is_error), tostring(e.background_task_count), tostring(e.closed) }, " "))
+              end
             end)
             function _G.notify_now()
               local s = porchr.state()
-              porchr.desktop_notify("porchr · 시험", s.notify.method .. " " .. s.notify.scope .. " " .. tostring(s.notify.turn_end) .. " " .. s.replay_seq)
+              local n = s.notify
+              porchr.desktop_notify("porchr · 시험", table.concat({ n.method, n.scope, tostring(n.wait), tostring(n.turn_end), tostring(n.message_turn_end),
+                tostring(n.flow_turn_end), s.replay_seq }, " "))
             end"#,
         )
         .unwrap();
@@ -5131,18 +5176,31 @@ mod tests {
         h.lua.load("notify_now()").exec().unwrap();
         let effects = h.drain(&mut st);
         assert!(
-            effects.iter().any(|e| matches!(e, Effect::DesktopNotify { title, body } if title == "porchr · 시험" && body == "bell all true 7")),
+            effects.iter().any(|e| matches!(e, Effect::DesktopNotify { title, body } if title == "porchr · 시험" && body == "bell all true true false false 7")),
             "{effects:?}"
         );
         let log = |h: &PluginHost| -> Vec<String> { h.lua.load("local t = _G.log _G.log = {} return t").eval().unwrap() };
         log(&h);
-        st.sessions.update(info("o", SessionState::Idle, 2, 3));
+        let turn = TurnInfo { opener: TurnOpener::Session, from_session_id: Some("me".into()), stop_reason: Some("end_turn".into()), is_error: false };
+        st.sessions.update(SessionInfo { turn: Some(turn.clone()), background_task_count: 1, ..info("o", SessionState::Idle, 2, 3) });
         st.sessions.update(info("o", SessionState::Running, 2, 4));
         h.fire_ui(&mut st, TEST_SCREEN);
-        assert_eq!(log(&h), vec!["o idle"], "목록이 그대로여도 턴을 마친 세션을 넘긴다");
+        assert_eq!(log(&h), vec!["o idle session me end_turn false 1 false"], "목록이 그대로여도 턴을 마친 세션을 넘긴다, 끝난 때의 값으로");
         h.fire_ui(&mut st, TEST_SCREEN);
         assert!(log(&h).is_empty(), "한 번만");
         assert!(st.sessions.ended.is_empty());
+        st.sessions.update(info("o", SessionState::Exited, 2, 5));
+        h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!(log(&h), vec!["o exited nil nil nil false 0 false"], "옛 코어(턴 없음)");
+        // 쉬는 세션의 백그라운드 작업 수만 바뀌어도 알린다 (미룬 턴 끝 알림을 낼 때를 본다)
+        let fired = |h: &PluginHost| -> i64 { h.lua.load("return fired").eval().unwrap() };
+        let before = fired(&h);
+        st.sessions.update(SessionInfo { background_task_count: 2, ..info("me", SessionState::Idle, 1, 1) });
+        h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!(fired(&h), before + 1);
+        st.sessions.update(info("me", SessionState::Idle, 1, 1));
+        h.fire_ui(&mut st, TEST_SCREEN);
+        assert_eq!(fired(&h), before + 2);
     }
 
     /// 엔진 창의 틀: 시험 플러그인 frames가 입력창·대화 창의 테두리·제목·바닥 글·여백을 정하고 엔진은 그 안에

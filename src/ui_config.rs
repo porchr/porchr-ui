@@ -11,10 +11,19 @@
 //! # 데스크톱 알림을 내는 방법 (porchr.desktop_notify: 언제·무엇을 알릴지는 화면 플러그인이 정한다):
 //! # "bell"(기본, tmux 창 목록에 표시), "osc9", "osc777"(데스크톱 알림), "off"
 //! notify = "bell"
-//! # 어느 세션의 것을 알리나: "this"(기본, 이 UI가 보는 세션), "all"(모든 세션)
+//! # 어느 세션의 것을 알리나: "this"(기본, 이 UI가 보는 세션), "all"(모든 세션). 아래 종류마다 같다
 //! notify_scope = "this"
-//! # 턴이 끝날 때도 알리나 (기본 true, 같은 notify 방법·notify_scope)
+//! # 알림 종류마다 켜고 끄기 (같은 notify 방법·notify_scope):
+//! # 답 대기(권한 요청·질문·계획 승인·잡아 둔 글) (기본 true)
+//! notify_wait = true
+//! # 사용자가 보낸 글로 연 턴의 끝 (기본 true)
 //! notify_turn_end = true
+//! # 다른 porchr 세션이 보낸 글로 연 턴의 끝 (main이 띄운 sub의 턴 등, 기본 false)
+//! notify_message_turn_end = false
+//! # 흐름 넘기기로 연 턴의 끝 (기본 false)
+//! notify_flow_turn_end = false
+//! # 에이전트가 스스로 연 턴(백그라운드 작업이 끝났다는 알림을 받았을 때 등)의 끝은 알리지 않는다. 턴이 끝나도 백그라운드 작업이 남았으면
+//! # 다 끝났을 때 한 번 알린다
 //! # 입력창: "show"(기본) / "hide". 숨겨도 `input.toggle`(porchr-nvim: Space ui)로 띄운다. `porchr ui --input`이 먼저다
 //! input = "show"
 //! # 테마: 플러그인 폴더·사용자 themes/ 폴더의 테마 이름 (theme.rs). 화면 묶음 porchr-code가 "terminal"(기본, 터미널 색),
@@ -59,7 +68,10 @@ struct UiSection {
     disable: Option<Vec<String>>,
     notify: Option<String>,
     notify_scope: Option<String>,
+    notify_wait: Option<bool>,
     notify_turn_end: Option<bool>,
+    notify_message_turn_end: Option<bool>,
+    notify_flow_turn_end: Option<bool>,
     input: Option<String>,
     theme: Option<String>,
     icons: Option<String>,
@@ -88,7 +100,8 @@ fn read(config: &Path) -> Result<UiSection> {
     Ok(file.ui)
 }
 
-/// `[ui] notify`, `[ui] notify_scope`. 모르는 값은 오류로 알린다 (부르는 쪽은 기본값으로 돈다)
+/// `[ui] notify`, `[ui] notify_scope`, 종류마다 켜고 끄기(`notify_wait`·`notify_turn_end`·`notify_message_turn_end`·`notify_flow_turn_end`).
+/// 모르는 값은 오류로 알린다 (부르는 쪽은 기본값으로 돈다)
 pub fn notifier(config: &Path) -> Result<crate::sessions::Notifier> {
     use crate::sessions::{Notifier, NotifyMode, NotifyScope};
     let ui = read(config)?;
@@ -104,7 +117,15 @@ pub fn notifier(config: &Path) -> Result<crate::sessions::Notifier> {
         Some("all") => NotifyScope::All,
         Some(other) => anyhow::bail!(t!("ui_config.bad_notify_scope", value = other)),
     };
-    Ok(Notifier { mode, scope, turn_end: ui.notify_turn_end.unwrap_or(true), in_tmux: std::env::var_os("TMUX").is_some() })
+    Ok(Notifier {
+        mode,
+        scope,
+        wait: ui.notify_wait.unwrap_or(true),
+        turn_end: ui.notify_turn_end.unwrap_or(true),
+        message_turn_end: ui.notify_message_turn_end.unwrap_or(false),
+        flow_turn_end: ui.notify_flow_turn_end.unwrap_or(false),
+        in_tmux: std::env::var_os("TMUX").is_some(),
+    })
 }
 
 /// `[ui] input`: 입력창을 켜 두나 (없으면 None)
@@ -240,6 +261,14 @@ mod tests {
         assert_eq!((n.mode, n.scope, n.turn_end), (crate::sessions::NotifyMode::Osc777, crate::sessions::NotifyScope::All, true), "턴 끝은 기본으로 켠다");
         std::fs::write(&f, "[ui]\nnotify_turn_end = false\n").unwrap();
         assert!(!notifier(&f).unwrap().turn_end);
+        // 종류마다: 답 대기·사용자가 연 턴은 기본 켬, 다른 세션의 글·흐름 넘기기로 연 턴은 기본 끔
+        let d = notifier(&dir.join("없음.toml")).unwrap();
+        assert_eq!((d.wait, d.turn_end, d.message_turn_end, d.flow_turn_end), (true, true, false, false));
+        std::fs::write(&f, "[ui]\nnotify_wait = false\nnotify_message_turn_end = true\nnotify_flow_turn_end = true\n").unwrap();
+        let n = notifier(&f).unwrap();
+        assert_eq!((n.wait, n.turn_end, n.message_turn_end, n.flow_turn_end), (false, true, true, true));
+        std::fs::write(&f, "[ui]\nnotify_wait = \"no\"\n").unwrap();
+        assert!(notifier(&f).is_err(), "bool이 아니면 오류");
         std::fs::write(&f, "[ui]\nnotify = \"loud\"\n").unwrap();
         assert!(notifier(&f).is_err());
         assert_eq!(notifier(&dir.join("없음.toml")).unwrap().mode, crate::sessions::NotifyMode::Bell, "기본은 벨");
