@@ -152,7 +152,7 @@ fn other_sessions_turn_ends_with_scope_all() {
 }
 
 /// 백그라운드 작업이 남으면 미룬다: 그 세션이 턴 밖이고 작업이 없어졌을 때 한 번 (사이에 에이전트가 스스로 연 턴이 돌아도), 그사이 알릴 턴이
-/// 또 끝나면 그것으로 바뀐다. 오류로 끝난 턴은 미루지 않는다, 목록에서 빠진 세션은 버린다
+/// 또 끝나면 그것으로 바뀐다. 오류로 끝난 턴은 미루지 않는다, 끝남·지우는 중이 되거나 목록에서 빠진 세션은 알리지 않고 버린다
 #[test]
 fn turn_end_waits_for_background_tasks() {
     let (mut h, mut st) = setup();
@@ -177,11 +177,26 @@ fn turn_end_waits_for_background_tasks() {
     assert_eq!(fire(&mut h, &mut st), vec![], "바뀐 것으로 한 번");
     // 오류로 끝난 턴은 바로
     assert_eq!(ended(&mut h, &mut st, "s", SessionState::Idle, turn(TurnOpener::User, Some("max_turn_requests"), true), 1), vec![("porchr · 세션 s".into(), "턴이 오류로 끝났다".into())]);
-    // 멈춘 턴은 미룬 것을 바꾸지 않는다, 끝남이 되면(프로세스가 끝나 작업도 없다) 알린다
+    // 멈춘 턴은 미룬 것을 바꾸지 않는다 (작업이 끝나면 알린다)
     assert_eq!(ended(&mut h, &mut st, "s", SessionState::Idle, user("end_turn"), 1), vec![]);
     assert_eq!(ended(&mut h, &mut st, "s", SessionState::Idle, user("cancelled"), 1), vec![]);
-    set(&mut st, SessionState::Exited, 0);
+    set(&mut st, SessionState::Idle, 0);
     assert_eq!(fire(&mut h, &mut st), done());
+    // 미룬 채 끝남이 되면 (프로세스를 닫았다·에이전트가 죽었다·코어가 다시 떴다: 작업은 다 끝난 것이 아니라 같이 끝났다) 알리지 않고 버린다
+    let deferred = |h: &PluginHost| -> i64 { h.lua.load("local n = 0 for _ in pairs(require('porchr_code.notify').deferred) do n = n + 1 end return n").eval().unwrap() };
+    assert_eq!(ended(&mut h, &mut st, "s", SessionState::Idle, user("end_turn"), 1), vec![]);
+    set(&mut st, SessionState::Exited, 0);
+    assert_eq!(fire(&mut h, &mut st), vec![], "끝남은 작업이 다 끝난 것이 아니다");
+    assert_eq!(deferred(&h), 0, "버렸다");
+    set(&mut st, SessionState::Idle, 0);
+    assert_eq!(fire(&mut h, &mut st), vec![], "다시 쉬어도 알리지 않는다");
+    // 지우는 중이 되어도 버린다
+    assert_eq!(ended(&mut h, &mut st, "s", SessionState::Idle, user("end_turn"), 1), vec![]);
+    st.sessions.set_deleting("s", true);
+    set(&mut st, SessionState::Idle, 0);
+    assert_eq!(fire(&mut h, &mut st), vec![], "지우는 중");
+    assert_eq!(deferred(&h), 0);
+    st.sessions.set_deleting("s", false);
     // 목록에서 빠진 세션 (지웠다)
     let mut list: Vec<porchr_proto::SessionInfo> = st.sessions.list.iter().cloned().collect();
     list[0].state = SessionState::Running;
@@ -190,8 +205,7 @@ fn turn_end_waits_for_background_tasks() {
     let rest: Vec<_> = st.sessions.list.iter().filter(|i| i.session_id != "s").cloned().collect();
     st.sessions.set_all(rest);
     assert_eq!(fire(&mut h, &mut st), vec![]);
-    let n: i64 = h.lua.load("local n = 0 for _ in pairs(require('porchr_code.notify').deferred) do n = n + 1 end return n").eval().unwrap();
-    assert_eq!(n, 0, "버렸다");
+    assert_eq!(deferred(&h), 0, "버렸다");
 }
 
 /// 세션을 바꿔도 알림 설정은 설정 파일 값 그대로 (`porchr.state().notify`: 기본값으로 돌아가면 notify_turn_end = false가 풀린다)
