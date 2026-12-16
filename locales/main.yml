@@ -84,6 +84,12 @@ main.hint_reconnect:
 main.disconnected:
   en: "Lost the connection to the core. Retrying every second%{hint}"
   ko: "코어와 연결이 끊겼다. 1초마다 다시 붙어 본다%{hint}"
+main.reconnecting:
+  en: "Reconnecting to the core… (if a previous core is still shutting down, a new one waits for it, up to 60 seconds)"
+  ko: "코어에 다시 붙는 중… (앞 코어가 아직 꺼지는 중이면 새 코어는 그 끝을 60초까지 기다린다)"
+main.starting_core:
+  en: "porchr-ui: starting the core… (if a previous core is still shutting down, the new one waits for it, up to 60 seconds)"
+  ko: "porchr-ui: 코어를 띄우는 중… (앞 코어가 아직 꺼지는 중이면 새 코어는 그 끝을 60초까지 기다린다)"
 main.reconnect_failed:
   en: "Couldn't reconnect: %{error}"
   ko: "다시 붙지 못했다: %{error}"

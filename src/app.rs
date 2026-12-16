@@ -261,6 +261,13 @@ impl App {
         std::mem::take(&mut self.reloaded)
     }
 
+    /// 일들을 다음 고리에서 한다 (지금 일을 하는 중이라: main.rs `draw_now`가 그린 화면 플러그인의 일)
+    pub fn defer(&self, effects: Vec<Effect>) {
+        if !effects.is_empty() {
+            let _ = self.bg_tx.send(Background::Effects(effects));
+        }
+    }
+
     /// 뒤에서 한 코어 호출의 답을 받는 쪽 (main.rs 루프가 한 번 가져간다)
     pub fn take_background(&mut self) -> mpsc::UnboundedReceiver<Background> {
         self.bg_rx.take().expect("한 번만 가져간다")
