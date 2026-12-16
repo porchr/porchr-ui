@@ -48,6 +48,8 @@ pub enum Background {
     Effects(Vec<Effect>),
     /// 뒤에서 읽은 클립보드 그림 (`input.paste_image`): 읽기 시작할 때 보던 세션
     ClipImage { session_id: String, result: std::result::Result<crate::attach::Clip, String> },
+    /// 에이전트 프로세스 닫기 (`session.close`, close_agent.rs): 코어는 프로세스가 끝날 때까지 기다렸다가 답한다
+    Closed { session_id: String, result: Result<serde_json::Value> },
 }
 
 /// 코어 오류의 번호 (코어 오류가 아니면 None)
@@ -365,6 +367,7 @@ impl App {
         match done {
             Background::Effects(e) => return e,
             Background::ClipImage { session_id, result } => self.state.attach_clip(&session_id, result),
+            Background::Closed { session_id, result } => self.state.agent_closed(&session_id, result.map(|_| ()).map_err(|e| rpc_message(&e))),
             // 세션 spec (`session.spec.set`): 답을 콜백으로. 코어가 거절했으면(에이전트의 거절 글 그대로, 받을 수 없는 값, 옛 코어) 엔진이
             // 오류로 알리고 ok = false (콜백이 없어도 알린다). 일부만 됐으면(`failed`) 된 칸과 안 된 칸을 주의 알림 하나로 알리고 ok = true
             // (머리줄은 코어가 준 실제 값)
@@ -1648,6 +1651,16 @@ impl App {
                 });
             }
             Effect::ForkSession { session_id, then_prompt } => self.fork_session(session_id, then_prompt).await,
+            // 에이전트 프로세스 닫기: 코어가 프로세스가 끝날 때까지(안 끝나면 강제로) 기다린다 (화면이 멈추지 않게 뒤에서). 닫는 것을 세션 목록에
+            // 먼저 적는다 (그 때문에 끝난 턴을 알림 플러그인이 가린다)
+            Effect::CloseAgent(session_id) => {
+                self.state.closing_agent(&session_id);
+                let client = self.client.clone();
+                self.background(async move {
+                    let result = client.call(method::SESSION_CLOSE, SessionRef { session_id: session_id.clone() }).await;
+                    Background::Closed { session_id, result }
+                });
+            }
             Effect::Quit | Effect::Reconnect | Effect::ReloadPlugins | Effect::OpenEditor | Effect::AgentLogin { .. } | Effect::EditFile { .. } | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::ReadClipboardImage | Effect::Open(_) | Effect::DesktopNotify { .. } | Effect::PluginCallback { .. } | Effect::Fetch { .. } => unreachable!(),
         }
         Flow::Continue

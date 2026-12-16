@@ -3,12 +3,13 @@
 //! - 목록은 붙을 때 `session.list`로 받고, 코어가 모든 연결에 보내는 `sessions.changed`로 고친다
 //! - 새 권한 요청·질문이 생기면 알린다 (벨·OSC 9·OSC 777, 설정 `[ui] notify`). 붙을 때 이미 기다리던 것은 알리지 않는다
 //! - 턴 끝 알림은 화면 플러그인이 언제·어떤 글로 낼지 정한다 (화면 묶음 porchr-code의 notify, `porchr.desktop_notify`). 엔진은
-//!   다른 세션이 턴을 마친 것(턴 중(도는 중·답 대기)이던 세션이 쉼·끝남: 보내기 실패처럼 턴 없이 쉼으로 돌아온 것도)을 알림마다
-//!   [`Sessions::ended`]에 적어 `on_ui("sessions")`로 넘기고, 내보내기(`[ui] notify` 방법·tmux 감싸기, [`Notifier::sequence_for`])만 한다
+//!   세션이 턴을 마친 것(턴 중(도는 중·답 대기)이던 세션이 쉼·끝남: 보내기 실패처럼 턴 없이 쉼으로 돌아온 것도)을 알림마다 그때의 턴
+//!   (연 것·끝 까닭)·백그라운드 작업 수와 함께 [`Sessions::ended`]에 적어 `on_ui("sessions")`로 넘기고, 내보내기(`[ui] notify` 방법·tmux
+//!   감싸기, [`Notifier::sequence_for`])만 한다
 //! - 고르기 창: 답을 기다리는 세션 → 턴이 도는 세션 → 최근 순. 글을 치면 이름·폴더·id로 거른다
 
 use porchr_proto::SessionInfo;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Default)]
 pub struct Sessions {
@@ -24,9 +25,38 @@ pub struct Sessions {
     turning: HashSet<String>,
     /// 턴을 마친 세션 (턴 중 → 쉼·끝남, 알림이 온 차례대로): 화면 플러그인에 `on_ui("sessions", { ended })`로 넘기고 비운다.
     /// 그릴 때 본 목록끼리 맞대면 끝나자마자 다음 턴이 이어진 것(쌓인 글)을 놓친다
-    pub ended: Vec<(String, porchr_proto::SessionState)>,
+    pub ended: Vec<Ended>,
+    /// 사용자가 이 화면에서 에이전트 프로세스를 닫은 세션 (`session.close_agent`): 그 프로세스가 끝나 끝남이 되면 턴 끝에 표시한다
+    /// ([`Ended::closed`]: 스스로 닫은 것을 턴이 도중에 끝났다고 알리지 않게)
+    closing: HashSet<String>,
+    /// 세션마다 받은 목록 값의 가장 큰 `last_seq`, 턴 끝으로 넘긴 값의 `last_seq`: 다시 붙을 때 목록(`set_all`)보다 먼저 와 쌓여 있던 옛 알림이
+    /// 뒤에 들어와도 같은 턴 끝을 두 번 넘기거나 이미 답한 요청을 새 답 대기로 넘기지 않는다. 코어가 늦게 보낸 옛 값이라도 아직 넘기지 않은 턴
+    /// 끝(쉼)이면 넘긴다 (다음 턴을 먼저 받았어도). `last_seq`가 0(이벤트가 없다)이면 가리지 않는다
+    seen_seq: HashMap<String, u64>,
+    ended_seq: HashMap<String, u64>,
     /// 새로 생긴 답 대기 (알림이 온 차례대로): 화면 플러그인에 `on_ui("sessions", { waits })`로 넘기고 비운다
     pub waits: Vec<NewWait>,
+}
+
+/// 턴을 마친 세션 하나 (`on_ui("sessions")`의 ended 한 줄): 끝난 때의 값이다. 플러그인이 알림을 받을 때의 세션 목록은 이미 다음 턴일 수 있다
+/// (끝나자마자 쌓인 글로 다음 턴이 열린다)
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ended {
+    pub session_id: String,
+    /// 쉼 또는 끝남
+    pub state: porchr_proto::SessionState,
+    /// 끝난 턴: 연 것(사용자 글·다른 세션의 글·흐름 넘기기·에이전트 스스로)과 끝 까닭·오류. 옛 코어는 없다
+    pub turn: Option<porchr_proto::TurnInfo>,
+    /// 턴이 끝난 때 도는 백그라운드 작업 수
+    pub background_task_count: u32,
+    /// 사용자가 이 화면에서 에이전트 프로세스를 닫아 끝났다
+    pub closed: bool,
+}
+
+impl Ended {
+    fn of(i: &SessionInfo, closed: bool) -> Self {
+        Self { session_id: i.session_id.clone(), state: i.state, turn: i.turn.clone(), background_task_count: i.background_task_count, closed }
+    }
 }
 
 /// 알릴 일: 새로 생긴 답 대기 (권한 요청·질문·계획 승인·잡아 둔 글). 화면 플러그인이 `on_ui("sessions", { waits })`로 받아
@@ -56,21 +86,55 @@ pub fn short(id: &str) -> String {
 
 
 impl Sessions {
-    /// 목록을 통째로 바꾼다. 지금 기다리는 것은 알리지 않는다
+    /// 목록을 통째로 바꾼다 (붙을 때, 다시 붙을 때). 지금 기다리는 것은 알리지 않는다. 앞에 턴 중이던 세션이 지금 턴 밖(쉼·끝남)이고 그 턴의
+    /// 끝 까닭이 있으면 그사이 턴을 마친 세션으로 적는다 (턴이 없으면 코어가 다시 떴다: 그 턴이 어떻게 끝났는지 모른다)
     pub fn set_all(&mut self, list: Vec<SessionInfo>) {
+        use porchr_proto::SessionState;
         for i in &list {
             self.known.extend(pending_ids(i).cloned());
+            let out = matches!(i.state, SessionState::Idle | SessionState::Exited);
+            let closed = i.state == SessionState::Exited && self.closing.remove(&i.session_id);
+            if out && self.turning.contains(&i.session_id) && i.turn.as_ref().is_some_and(|t| t.stop_reason.is_some()) {
+                self.end_turn(i, closed);
+            }
+            self.saw(i);
         }
-        self.turning = list.iter().filter(|i| i.state.in_turn()).map(|i| i.session_id.clone()).collect();
+        // 모르는 상태는 턴 중을 바꾸지 않는다 (update와 같다)
+        let unknown: HashSet<String> = list.iter().filter(|i| i.state == SessionState::Unknown && self.turning.contains(&i.session_id)).map(|i| i.session_id.clone()).collect();
+        self.turning = list.iter().filter(|i| i.state.in_turn()).map(|i| i.session_id.clone()).chain(unknown).collect();
         *self.list = list;
+    }
+
+    /// 받은 목록 값의 `last_seq`를 적는다 (세션마다 가장 큰 것)
+    fn saw(&mut self, i: &SessionInfo) {
+        let seen = self.seen_seq.entry(i.session_id.clone()).or_default();
+        *seen = (*seen).max(i.last_seq);
+    }
+
+    /// 이미 받은 목록 값보다 옛 값인가 (`last_seq`가 0이면 모른다)
+    fn older(&self, i: &SessionInfo) -> bool {
+        i.last_seq != 0 && self.seen_seq.get(&i.session_id).is_some_and(|&s| i.last_seq < s)
+    }
+
+    /// 턴을 마친 세션으로 넘긴다. 이미 넘긴 턴 끝과 같거나 옛 값이면 넘기지 않는다
+    fn end_turn(&mut self, i: &SessionInfo, closed: bool) {
+        if i.last_seq != 0 && self.ended_seq.get(&i.session_id).is_some_and(|&s| i.last_seq <= s) {
+            return;
+        }
+        if i.last_seq != 0 {
+            self.ended_seq.insert(i.session_id.clone(), i.last_seq);
+        }
+        self.ended.push(Ended::of(i, closed));
     }
 
     /// 세션 하나가 바뀌었다. 새로 생긴 답 대기와 끝난 턴을 돌려준다
     pub fn update(&mut self, info: SessionInfo) -> Vec<NewWait> {
         use porchr_proto::SessionState;
         let mut news = vec![];
+        // 이미 받은 값보다 옛 값 (다시 붙을 때 쌓여 있던 알림, 코어가 늦게 보낸 값): 그 답 대기는 이미 답했거나 받은 것이다
+        let older = self.older(&info);
         let alert = |request_id: &str, kind: &'static str, text: &str| NewWait { session_id: info.session_id.clone(), request_id: request_id.to_string(), kind, text: text.to_string() };
-        for p in &info.pending_permissions {
+        for p in info.pending_permissions.iter().filter(|_| !older) {
             if self.known.insert(p.request_id.clone()) {
                 let title = p.tool_call.title.clone().or_else(|| p.tool_call.name.clone()).unwrap_or_default();
                 let kind = if p.tool_call.name.as_deref() == Some("ExitPlanMode") {
@@ -83,20 +147,23 @@ impl Sessions {
                 news.push(alert(&p.request_id, kind, &title));
             }
         }
-        for e in &info.pending_elicitations {
+        for e in info.pending_elicitations.iter().filter(|_| !older) {
             if self.known.insert(e.request_id.clone()) {
                 news.push(alert(&e.request_id, "question", &e.message));
             }
         }
         self.waits.extend(news.iter().cloned());
-        // 턴 끝 (맨 위 주석): 턴 중이던 세션이 쉼·끝남이 됐다 (처음 보는 세션은 아니다, 모르는 상태는 턴 중을 바꾸지 않는다)
+        // 턴 끝 (맨 위 주석): 턴 중이던 세션이 쉼·끝남이 됐다 (처음 보는 세션은 아니다, 모르는 상태는 턴 중을 바꾸지 않는다).
+        // 사용자가 닫은 프로세스가 끝났으면 닫는 표시를 뗀다 (턴 중이었으면 그 턴 끝에 적는다)
+        let closed = info.state == SessionState::Exited && self.closing.remove(&info.session_id);
         match info.state {
             s if s.in_turn() => {
                 self.turning.insert(info.session_id.clone());
             }
-            SessionState::Idle | SessionState::Exited if self.turning.remove(&info.session_id) => self.ended.push((info.session_id.clone(), info.state)),
+            SessionState::Idle | SessionState::Exited if self.turning.remove(&info.session_id) => self.end_turn(&info, closed),
             _ => {}
         }
+        self.saw(&info);
         match self.list.iter_mut().find(|i| i.session_id == info.session_id) {
             Some(old) => *old = info,
             None => self.list.push(info),
@@ -106,6 +173,15 @@ impl Sessions {
 
     pub fn get(&self, id: &str) -> Option<&SessionInfo> {
         self.list.iter().find(|i| i.session_id == id)
+    }
+
+    /// 사용자가 이 화면에서 그 세션의 에이전트 프로세스를 닫는다 (`on` = true, app.rs가 `session.close`를 보내기 전에), 닫지 못했다 (false)
+    pub fn note_closing(&mut self, id: &str, on: bool) {
+        if on {
+            self.closing.insert(id.to_string());
+        } else {
+            self.closing.remove(id);
+        }
     }
 
     /// 지우는 중 표시를 붙이거나 뗀다 (porchr#25): UI가 지우기를 보낼 때 먼저 붙여 바로 보이게, 코어가 받지 않으면 뗀다.
@@ -170,12 +246,19 @@ pub enum NotifyScope {
     All,
 }
 
+/// 알림 설정: 방법·범위와 종류마다 켜고 끄기. 언제 알릴지는 화면 플러그인이 `porchr.state().notify`로 읽어 따른다
 #[derive(Debug, Clone)]
 pub struct Notifier {
     pub mode: NotifyMode,
     pub scope: NotifyScope,
-    /// 턴이 끝나도 알리나 (`[ui] notify_turn_end`, 기본 true): 턴 끝을 알리는 화면 플러그인이 `porchr.state().notify`로 읽는다
+    /// 답 대기(권한 요청·질문·계획 승인·잡아 둔 글)를 알리나 (`[ui] notify_wait`, 기본 true)
+    pub wait: bool,
+    /// 사용자가 보낸 글로 연 턴이 끝나면 알리나 (`[ui] notify_turn_end`, 기본 true)
     pub turn_end: bool,
+    /// 다른 porchr 세션이 보낸 글로 연 턴(main이 띄운 sub의 턴 등)이 끝나면 알리나 (`[ui] notify_message_turn_end`, 기본 false)
+    pub message_turn_end: bool,
+    /// 흐름 넘기기로 연 턴이 끝나면 알리나 (`[ui] notify_flow_turn_end`, 기본 false)
+    pub flow_turn_end: bool,
     /// tmux 안이면 OSC 알림을 passthrough로 싼다 (`allow-passthrough`가 켜져 있어야 한다)
     pub in_tmux: bool,
 }
@@ -187,7 +270,7 @@ fn clean(s: &str) -> String {
 
 impl Default for Notifier {
     fn default() -> Self {
-        Self { mode: NotifyMode::default(), scope: NotifyScope::default(), turn_end: true, in_tmux: false }
+        Self { mode: NotifyMode::default(), scope: NotifyScope::default(), wait: true, turn_end: true, message_turn_end: false, flow_turn_end: false, in_tmux: false }
     }
 }
 
@@ -268,6 +351,9 @@ pub mod tests {
             tokens: None,
             spec: None,
             launch_permission_mode: None,
+            turn: None,
+            background_task_count: 0,
+            compactions: 0,
         }
     }
 
@@ -297,24 +383,118 @@ pub mod tests {
         assert_eq!(s.list.len(), 3, "새 세션은 목록에 더한다");
     }
 
-    /// 턴을 마친 세션: 화면 플러그인에 넘길 사실. 턴 중 → 쉼·끝남마다 알림이 온 차례대로 (끝나자마자 다음 턴이 이어져도)
+    /// 턴을 마친 세션: 화면 플러그인에 넘길 사실. 턴 중 → 쉼·끝남마다 알림이 온 차례대로 (끝나자마자 다음 턴이 이어져도), 끝난 때의 턴(연 것·끝
+    /// 까닭)·백그라운드 작업 수와 함께
     #[test]
     fn ended_lists_every_turn_end_in_order() {
+        use porchr_proto::{TurnInfo, TurnOpener};
+        let ids = |s: &Sessions| s.ended.iter().map(|e| (e.session_id.clone(), e.state)).collect::<Vec<_>>();
         let mut s = Sessions::default();
         s.set_all(vec![info("a", SessionState::Running, 1, 1), info("b", SessionState::Idle, 2, 2)]);
         s.update(info("a", SessionState::AwaitingPermission, 1, 2));
         assert!(s.ended.is_empty(), "답 대기는 아직 턴 중");
-        s.update(info("a", SessionState::Idle, 1, 3));
+        let turn = |opener, stop: &str| Some(TurnInfo { opener, from_session_id: None, stop_reason: Some(stop.into()), is_error: false });
+        s.update(SessionInfo { turn: turn(TurnOpener::User, "end_turn"), background_task_count: 2, ..info("a", SessionState::Idle, 1, 3) });
         s.update(info("a", SessionState::Running, 1, 4));
-        s.update(info("a", SessionState::Idle, 1, 5));
+        s.update(SessionInfo { turn: turn(TurnOpener::Agent, "end_turn"), ..info("a", SessionState::Idle, 1, 5) });
         s.update(info("b", SessionState::Exited, 2, 3));
         s.update(info("c", SessionState::Idle, 3, 3));
-        assert_eq!(s.ended, vec![("a".into(), SessionState::Idle), ("a".into(), SessionState::Idle)], "턴이 없던 세션·처음 보는 세션은 아니다");
+        assert_eq!(ids(&s), vec![("a".into(), SessionState::Idle), ("a".into(), SessionState::Idle)], "턴이 없던 세션·처음 보는 세션은 아니다");
+        assert_eq!((s.ended[0].turn.as_ref().map(|t| t.opener), s.ended[0].background_task_count), (Some(TurnOpener::User), 2), "끝난 때의 값");
+        assert_eq!((s.ended[1].turn.as_ref().map(|t| t.opener), s.ended[1].background_task_count), (Some(TurnOpener::Agent), 0));
         s.ended.clear();
         s.update(info("b", SessionState::Running, 2, 4));
         s.update(info("b", SessionState::Unknown, 2, 5));
         s.update(info("b", SessionState::Exited, 2, 6));
-        assert_eq!(s.ended, vec![("b".into(), SessionState::Exited)], "모르는 상태를 거쳐도");
+        assert_eq!(ids(&s), vec![("b".into(), SessionState::Exited)], "모르는 상태를 거쳐도");
+        assert!(!s.ended[0].closed);
+        // 사용자가 이 화면에서 닫은 프로세스: 끝남이 된 턴 끝에 표시, 한 번만
+        s.ended.clear();
+        s.update(info("b", SessionState::Running, 2, 7));
+        s.note_closing("b", true);
+        s.update(info("b", SessionState::Exited, 2, 8));
+        s.update(info("b", SessionState::Running, 2, 9));
+        s.update(info("b", SessionState::Exited, 2, 10));
+        assert_eq!(s.ended.iter().map(|e| e.closed).collect::<Vec<_>>(), vec![true, false]);
+        // 쉬던 세션을 닫으면 턴 끝은 없고 표시만 뗀다
+        s.ended.clear();
+        s.note_closing("a", true);
+        s.update(info("a", SessionState::Exited, 1, 6));
+        s.update(info("a", SessionState::Running, 1, 7));
+        s.update(info("a", SessionState::Exited, 1, 8));
+        assert_eq!(s.ended.iter().map(|e| e.closed).collect::<Vec<_>>(), vec![false]);
+    }
+
+    /// 다시 붙을 때(목록을 통째로 받을 때) 그사이 턴을 마친 세션: 앞에 턴 중이던 세션이 지금 턴 밖이고 그 턴의 끝 까닭이 있으면 턴을 마친
+    /// 세션으로 넘긴다. 턴이 없으면(코어가 다시 떴다)·끝 까닭이 없으면·아직 턴 중이면·처음 붙을 때는 아니다
+    #[test]
+    fn ended_turns_survive_a_reconnect() {
+        use porchr_proto::{TurnInfo, TurnOpener};
+        let done = Some(TurnInfo { opener: TurnOpener::User, from_session_id: None, stop_reason: Some("end_turn".into()), is_error: false });
+        let open = Some(TurnInfo { opener: TurnOpener::User, from_session_id: None, stop_reason: None, is_error: false });
+        let mut s = Sessions::default();
+        s.set_all(vec![SessionInfo { turn: done.clone(), ..info("old", SessionState::Idle, 1, 1) }]);
+        assert!(s.ended.is_empty(), "처음 붙을 때 이미 쉬던 것은 아니다");
+        s.set_all(vec![
+            info("a", SessionState::Running, 1, 1),
+            info("b", SessionState::Running, 2, 2),
+            info("c", SessionState::Running, 3, 3),
+            info("d", SessionState::Running, 4, 4),
+            info("e", SessionState::Running, 5, 5),
+        ]);
+        s.note_closing("e", true);
+        s.set_all(vec![
+            SessionInfo { turn: done.clone(), background_task_count: 1, ..info("a", SessionState::Idle, 1, 2) },
+            info("b", SessionState::Exited, 2, 3),
+            SessionInfo { turn: open.clone(), ..info("c", SessionState::Idle, 3, 4) },
+            SessionInfo { turn: open, ..info("d", SessionState::Running, 4, 5) },
+            SessionInfo { turn: done, ..info("e", SessionState::Exited, 5, 6) },
+        ]);
+        let got: Vec<(String, SessionState, u32, bool)> = s.ended.iter().map(|e| (e.session_id.clone(), e.state, e.background_task_count, e.closed)).collect();
+        assert_eq!(got, vec![("a".into(), SessionState::Idle, 1, false), ("e".into(), SessionState::Exited, 0, true)], "b는 턴이 없다(코어가 다시 떴다), c는 끝 까닭이 없다, d는 아직 턴 중");
+        s.ended.clear();
+        s.update(SessionInfo { turn: None, ..info("d", SessionState::Idle, 4, 6) });
+        assert_eq!(s.ended.len(), 1, "아직 턴 중이던 d는 그대로 턴 중");
+    }
+
+    /// 다시 붙을 때 목록(`set_all`)보다 먼저 와 쌓여 있던 옛 목록 알림이 뒤에 들어와도 같은 턴 끝을 두 번 넘기지 않고, 이미 답한 권한 요청을
+    /// 새 답 대기로 넘기지 않는다 (세션의 `last_seq`로 가린다). 코어가 늦게 보낸 옛 값(쉼, 그 턴의 끝)은 아직 넘기지 않은 턴 끝이면 넘긴다
+    #[test]
+    fn older_list_notices_do_not_repeat_turn_ends_or_waits() {
+        use porchr_proto::{TurnInfo, TurnOpener};
+        use crate::sessions::tests::perm;
+        let at = |state, seq: u64, stop: Option<&str>| SessionInfo {
+            last_seq: seq,
+            turn: Some(TurnInfo { opener: TurnOpener::User, from_session_id: None, stop_reason: stop.map(String::from), is_error: false }),
+            ..info("x", state, 1, seq)
+        };
+        // 턴 중에 끊겼다. 다시 붙는 사이 턴 중 알림(작업 수가 바뀜)과 쉼 알림이 쌓였고, 목록은 쉼
+        let mut s = Sessions::default();
+        s.set_all(vec![at(SessionState::Running, 10, None)]);
+        s.set_all(vec![at(SessionState::Idle, 12, Some("end_turn"))]);
+        s.update(at(SessionState::Running, 11, None));
+        s.update(at(SessionState::Idle, 12, Some("end_turn")));
+        assert_eq!(s.ended.len(), 1, "같은 턴 끝은 한 번: {:?}", s.ended);
+        // 끊긴 사이 생겼다 답한 권한 요청: 쌓인 옛 알림으로 새 답 대기가 되지 않는다
+        let mut waiting = at(SessionState::AwaitingPermission, 11, None);
+        waiting.pending_permissions.push(perm("p1"));
+        let mut s = Sessions::default();
+        s.set_all(vec![at(SessionState::Idle, 9, Some("end_turn"))]);
+        s.set_all(vec![at(SessionState::Idle, 13, Some("end_turn"))]);
+        assert!(s.update(waiting).is_empty(), "이미 답한 요청");
+        assert!(s.waits.is_empty());
+        // 코어가 늦게 보낸 옛 값: 다음 턴(13)을 먼저 받고 앞 턴의 끝(12)이 늦게 오면 그 턴 끝은 넘긴다, 그 뒤 지금 값(13)
+        let mut s = Sessions::default();
+        s.set_all(vec![at(SessionState::Running, 10, None)]);
+        s.update(at(SessionState::Running, 13, None));
+        s.update(at(SessionState::Idle, 12, Some("end_turn")));
+        s.update(at(SessionState::Running, 13, None));
+        assert_eq!(s.ended.iter().map(|e| e.turn.as_ref().and_then(|t| t.stop_reason.clone())).collect::<Vec<_>>(), vec![Some("end_turn".to_string())]);
+        // 늦게 온 옛 턴 중 값 뒤에 지금 값(쉼)을 다시 보내도 한 번
+        s.update(at(SessionState::Idle, 15, Some("end_turn")));
+        s.update(at(SessionState::Running, 14, None));
+        s.update(at(SessionState::Idle, 15, Some("end_turn")));
+        assert_eq!(s.ended.len(), 2, "{:?}", s.ended);
     }
 
     /// 플러그인이 낸 데스크톱 알림: 방법은 `[ui] notify`, 글은 제어 문자·구분자를 뺀다, tmux 안이면 감싼다

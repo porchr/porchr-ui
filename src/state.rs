@@ -114,6 +114,8 @@ pub enum Effect {
     DeleteSessions(Vec<String>),
     /// 세션들을 지우되 main의 sub는 남겨 main으로 올린다 (`children: orphan`)
     DeleteSessionsKeepSubs(Vec<String>),
+    /// 세션의 에이전트 프로세스만 닫는다 (`session.close`): 기록은 남고 다음 글이 다시 띄운다 (close_agent.rs)
+    CloseAgent(String),
     /// 트리 차례: 세션 둘·폴더 둘의 자리를 맞바꾼다 (`session.reorder`·`folder.reorder`)
     ReorderSession { session_id: String, with: String },
     ReorderFolder { cwd: String, with: String },
@@ -2653,6 +2655,7 @@ impl UiState {
             Action::SearchSessionsWord => self.search_all_word(),
             Action::WinCursorDown | Action::WinCursorUp | Action::WinCursorFirst | Action::WinCursorLast | Action::WinCursorHalfDown | Action::WinCursorHalfUp => self.panel_cursor(a, count),
             Action::SessionDelete => self.confirm_delete(vec![self.session_id.clone()]),
+            Action::SessionCloseAgent => return self.close_agent(""),
             Action::UsageRefresh => return Some(Effect::LoadUsage),
             Action::PermissionModeNext => return Some(Effect::PermissionModeNext),
             Action::SessionYank => return self.yank_session_id(&self.session_id.clone()),
@@ -2769,6 +2772,7 @@ fn needs_session(a: Action) -> bool {
     matches!(
         a,
         Action::SessionDelete
+            | Action::SessionCloseAgent
             | Action::SessionYank
             | Action::SessionFork
             | Action::NewSubSession

@@ -369,6 +369,27 @@ fn enter_adopts_the_row_goes_to_the_owner_or_adopts_what_was_typed() {
     assert!(!t.frame().contains("에이전트 세션 이어받기"), "Esc로 닫는다");
 }
 
+/// 가진 porchr 세션이 지우는 중이면 (목록에 남은 지우는 중 표시, porchr-code#5): 자세히 줄은 "Enter면 그 세션으로" 대신 지우는 중 글, 줄 끝도
+/// 지우는 중 표시, Enter는 그리 가지 않고 알리기만 (창은 남는다). 지우는 중 표시가 없으면 전처럼 그 세션으로
+#[test]
+fn owner_being_deleted_is_not_offered_as_a_place_to_go() {
+    let mut owned = entry("a2", "/w/here", Some("가진 것"));
+    owned["porchr_session_id"] = json!("p-own");
+    let mut t = adopt_t(json!({ "sessions": [owned] }));
+    t.st.sessions.set_deleting("p-own", true);
+    let scr = t.frame();
+    assert!(scr.contains("지우는 중인 porchr 세션 세션 p-own이 아직 이 대화를 쓴다"), "{scr}");
+    assert!(!scr.contains("Enter면 그 세션으로"), "{scr}");
+    assert!(scr.contains("porchr 세션 p-own (지우는"), "줄 끝 표시 (지우는 중, 좁으면 잘린다): {scr}");
+    assert!(t.press("<CR>").is_empty(), "그리 가지 않는다");
+    assert!(t.notices().iter().any(|m| m.contains("지우는 중인 porchr 세션 세션 p-own")), "{:?}", t.notices());
+    assert!(t.frame().contains("에이전트 세션 이어받기"), "창은 남는다");
+    t.st.sessions.set_deleting("p-own", false);
+    let scr = t.frame();
+    assert!(scr.contains("Enter면 그 세션으로"), "{scr}");
+    assert_eq!(t.press("<CR>"), vec![Effect::SwitchSession("p-own".into())]);
+}
+
 /// 거르기: id·폴더·첫 글. 이름이 없으면 첫 글이 이름
 #[test]
 fn filter_matches_id_folder_and_first_prompt() {

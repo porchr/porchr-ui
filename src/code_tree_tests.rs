@@ -212,7 +212,7 @@ fn nvim_counts_arrows_folders_and_help() {
     let (title, rows) = super::code_lists_tests::list_window(&t.h).expect("? 도움말 (화면 묶음 pickers의 목록 창)");
     assert_eq!(title, " 트리 키 ");
     let keys: Vec<&str> = rows.iter().map(|r| r[0].as_str()).collect();
-    assert_eq!(keys, ["Ctrl+d", "Ctrl+u", "Enter", "t", "h", "l", "za", "H", "M", "a", "s", "A", "y", "r", "e", "c", "Alt+j", "Alt+k", "d", "V", "Esc", "q", "?"], "{rows:?}");
+    assert_eq!(keys, ["Ctrl+d", "Ctrl+u", "Enter", "t", "h", "l", "za", "H", "M", "a", "s", "A", "y", "r", "e", "c", "x", "Alt+j", "Alt+k", "d", "V", "Esc", "q", "?"], "{rows:?}");
     t.press("<Esc>");
     assert!(super::code_lists_tests::list_window(&t.h).is_none());
     // 트리에 있으면 트리 전용 키가 먼저 (바닥 안내)
@@ -367,12 +367,20 @@ fn nvim_yank_rename_wide_fork_sub_move_and_folder_pick() {
     t.press("r");
     assert!(super::code_lists_tests::renaming(&t.h).is_none() && t.notice().contains("폴더 줄은 바꿀 이름이 없다"), "폴더 줄의 r");
     assert!(t.press("c").is_empty() && t.notice().contains("세션 줄"), "폴더 줄의 c는 알리기만");
+    assert!(t.press("x").is_empty() && t.notice().contains("에이전트 프로세스 닫기는 세션 줄에서"), "폴더 줄의 x는 알리기만");
     assert!(t.press("s").is_empty() && t.notice().contains("main 줄"), "폴더 줄의 s");
     t.press("j");
     t.press("r");
     assert_eq!(super::code_lists_tests::renaming(&t.h).as_deref(), Some("a2"), "r: 커서 세션 이름 바꾸기 창 (화면 묶음 pickers)");
     t.press("<Esc>");
     assert_eq!(t.press("c"), vec![Effect::ForkSession { session_id: "a2".into(), then_prompt: None }], "c: 커서 세션 fork");
+    assert_eq!(t.press("x"), vec![Effect::CloseAgent("a2".into())], "x: 커서 세션의 에이전트 프로세스 닫기 (쉰다: 바로)");
+    t.st.sessions.list[2].background_task_count = 1;
+    assert!(t.press("x").is_empty());
+    assert_eq!(t.st.confirm.as_ref().map(|c| (c.kind, c.yes.clone())), Some(("close_agent", vec![Effect::CloseAgent("a2".into())])), "백그라운드 작업이 남았으면 묻는다");
+    t.press("n");
+    assert!(t.st.confirm.is_none());
+    t.st.sessions.list[2].background_task_count = 0;
     assert_eq!(t.press("s"), vec![Effect::NewSubSession { parent: "a2".into(), cwd: "/w/a".into() }], "s: 커서 main 아래 sub");
     assert_eq!(t.press("<A-j>"), vec![Effect::ReorderSession { session_id: "a2".into(), with: "s".into() }], "<A-j> 같은 폴더의 아래 세션과");
     assert!(t.press("<A-k>").is_empty(), "폴더 안 맨 위");
@@ -540,6 +548,36 @@ fn narrow_screen_floats_and_closes_on_leave() {
     t.press("<Space>e");
     t.press("<CR>");
     assert!(!t.open() && t.st.focus == WinName::INPUT, "Enter로 세션을 열어도 (지금 세션) 나가며 닫힌다");
+}
+
+/// 쉬지만 백그라운드 작업(백그라운드 명령·하위 에이전트)이 남은 세션 (porchr#56): 쉼과 같은 색(StateIdle)의 다른 아이콘 ↻, nerd는 톱니바퀴.
+/// 턴 중이면 도는 아이콘, 끝남이면 끝남 아이콘 그대로
+#[test]
+fn idle_sessions_with_background_tasks_show_their_own_icon() {
+    let mut st = state();
+    // [/w/a] a2 s / [/w/b] b2 b1
+    st.sessions.list[1].background_task_count = 2;
+    st.sessions.list[3].background_task_count = 1;
+    st.sessions.list[3].state = SessionState::Running;
+    let mut t = T::new(true, None, st);
+    t.press("<Space>e");
+    let scr = t.frame();
+    let idle = crate::icons::get_named("SessionIdle").unwrap();
+    let (y, line) = scr.lines().enumerate().find(|(_, l)| l.contains("b1")).expect("b1 줄");
+    assert!(line.contains("↻  b1"), "쉬지만 작업이 남았다\n{scr}");
+    assert!(scr.lines().any(|l| l.contains(&format!("{idle}  a2"))), "작업이 없으면 쉼 아이콘\n{scr}");
+    assert!(!scr.lines().any(|l| l.contains("b2") && l.contains('↻')), "턴 중이면 도는 아이콘\n{scr}");
+    let x = cell_of(line, '↻') as u16;
+    t.h.fire_ui(&mut t.st, Rect::new(0, 0, t.w, t.ht));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(t.w, t.ht)).unwrap();
+    term.draw(|f| crate::view::draw(f, &mut t.st)).unwrap();
+    assert_eq!(Some(term.backend().buffer()[(x, y as u16)].fg), crate::theme::hl_name("StateIdle").fg, "쉼과 같은 색");
+    crate::icons::use_test_nerd(true);
+    t.press("q");
+    t.press("<Space>e");
+    let scr = t.frame();
+    crate::icons::use_test_nerd(false);
+    assert!(scr.contains("\u{f085}  b1"), "nerd: 톱니바퀴 (theme 플러그인의 nerd 세트)\n{scr}");
 }
 
 /// 지우는 중인 세션 (porchr#25): 상태 칸에 지우기 아이콘 ✗(TreeDeleting, 기본은 Error 색)이 답 대기 수보다 먼저, 이름은 흐리게(Dim).

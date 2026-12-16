@@ -223,6 +223,7 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 | `session.new` | `cwd?` | 그 폴더에 새 세션 (인자 없으면 지금 세션의 폴더) |
 | `session.new_sub` | `parent`, `cwd?` | 그 main 아래 sub (sub의 id면 그 main), 폴더는 기본 main의 폴더 |
 | `session.delete` | `ids` (목록) | porchr-ui의 확인 창을 연다. 콜백은 답한 뒤: `ok` = 지우기를 시작했다, 값 `"all"` 또는 `"main_only"`. 코어가 뒤에서 지운다: 다 지울 때까지 세션은 `porchr.sessions()`에 `deleting = true`로 남는다 (다 지우거나 못 지운 것이 있으면 porchr-ui가 알림 하나). 지금 세션이 들어 있으면 porchr-ui가 먼저 다른 세션으로 간다. 다른 확인 창이 덮었거나 세션이 바뀌어 닫히면 부르지 않는다 |
+| `session.close_agent` | `id` | 그 세션의 에이전트 프로세스만 닫는다 (코어 `session.close`, CLI `porchr close`와 같다): 대화 기록은 남고 다음 글을 보내면 다시 띄운다. 턴이 도는 중(`running`·`awaiting_permission`, 이 판이 모르는 상태 `unknown`도)이거나 백그라운드 작업이 남았으면(`background_task_count` > 0, 닫으면 같이 끝난다) porchr-ui의 확인 창(`kind = "close_agent"`)을 열고, 쉬고 있으면 바로 닫는다. 끝남(`exited`: 프로세스가 없다)·지우는 중이면 알리기만 한다. 닫은 결과는 porchr-ui가 알린다. 닫아서 끝난 턴은 `on_ui("sessions")`의 ended에 `closed = true` |
 | `session.fork` | `id` | |
 | `session.order.move` | `id`, `with` | 두 세션의 트리 차례를 맞바꾼다 |
 | `folder.order.move` | `cwd`, `with` | 두 폴더를 맞바꾼다 |
@@ -240,7 +241,7 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 | `tab.select` | `index` | `index`째(1부터) 탭으로 (`porchr.tabs()`의 차례). 없는 번호면 알리기만 |
 | `session.spec.set` | `id?`, `model?`, `effort?`, `permission_mode?` | 세션(기본 보는 세션)의 모델·effort·권한 모드를 바꾼다. 준 칸만 바꾼다. 값은 에이전트 CLI가 받는 이름이다 (모델은 `porchr.models()`의 `value`). 코어의 답 `{ spec, delivery, reported, permission_mode, failed }`: `spec`은 바꾼 뒤의 `porchr.status().spec` 모양(`model_name` 빼고), `delivery`는 모델·effort가 에이전트에 가는 때 (`"now"` 쉬던 에이전트에 바로, `"turn_end"` 도는 턴이 끝나면 다음 질문보다 먼저, `"next_launch"` 에이전트가 떠 있지 않아 다음에 띄울 때 실행 인자로. 모델·effort를 바꾸지 않았으면 nil), `reported`는 바로 보냈을 때 에이전트가 알린 `{ model, effort, permission_mode }`, `permission_mode`는 바꾼 권한 모드, `failed`는 준 칸 가운데 일부만 됐을 때만 못 한 칸 `{ {field, error}, … }` (`field`는 `model`·`effort`·`permission_mode`, `error`는 에이전트 CLI의 글이나 porchr의 글): porchr-ui가 된 칸(값과)과 안 된 칸(까닭과)을 주의 알림 하나로 알린다 (콜백은 그래도 `ok = true`, 머리줄은 실제 값). 준 적 없는 칸도 올 수 있다: `model`만 줘도 코어가 spec의 effort를 같이 다시 보내므로, 그것이 거절되면 `failed`는 `{ { field = "effort", … } }`. 거절하면(그 모델이 받지 않는 effort, 쉬던 에이전트가 거절한 값: 그 CLI의 글, 에이전트의 답이 없음, 바꾸기를 모르는 에이전트·옛 코어) porchr-ui가 오류로 알리고 `ok = false`와 그 글. 에이전트의 거절은 대화 창 spec 줄에도 남는다. `"turn_end"`는 코어가 받아 둔 것만 답한다: 턴 끝에 보낸 결과(거절도)는 대화 창 spec 줄로만 보인다 |
 
-이 가운데 몇은 인자 없이 부르면 지금 세션에 하는 보통 엔진 동작이다 (`session.new`, `session.new_sub`, `session.delete`, `session.fork`).
+이 가운데 몇은 인자 없이 부르면 지금 세션에 하는 보통 엔진 동작이다 (`session.new`, `session.new_sub`, `session.delete`, `session.close_agent`, `session.fork`).
 
 ### 화면 플러그인 동작 이름
 
@@ -279,7 +280,7 @@ porchr가 맡는 슬래시 명령. 입력창에서 보낸 글이 `/이름`(또�
 - **창:** `focus.next`, `focus.prev`, `focus.input`, `window.left`, `window.down`, `window.up`, `window.right` (화면 위 자리로: window·세션 트리·입력창, 가장자리면 tmux `select-pane`), `input.toggle`, `input.open`, `win.cursor_down`, `win.cursor_up`, `win.cursor_first`, `win.cursor_last`, `win.cursor_half_down`, `win.cursor_half_up` (포커스가 있는 Lua 창의 엔진 커서, 숫자 접두를 센다)
 - **대화 창:** `block.next`, `block.prev`, `block.first`, `block.last`, `block.page_up`, `block.page_down`, `block.toggle`, `block.full`, `block.close`, `block.open`, `block.close_all`, `block.toggle_all`, `block.open_every`, `block.close_every`, `block.next_fold`, `block.prev_fold`, `block.fold_start`, `block.fold_end`, `block.reveal`, `block.yank`(블록 원문), `transcript.toggle_tools`, `turn.next`, `turn.prev`
 - **답:** `ask.focus`, `ask.leave`(답 창에 오기 전 창으로), `permission.allow`, `permission.deny`
-- **세션·에이전트:** `agent.cancel`, `session.new`, `session.new_sub`, `session.fork`, `session.delete`, `session.yank`, `session.next_waiting`, `session.prev`, `session.next`, `session.other`, `tasks.jump`, `subs.jump`, `flow.handoff`, `permission_mode.next`, `usage.refresh`
+- **세션·에이전트:** `agent.cancel`, `session.new`, `session.new_sub`, `session.fork`, `session.delete`, `session.close_agent`, `session.yank`, `session.next_waiting`, `session.prev`, `session.next`, `session.other`, `tasks.jump`, `subs.jump`, `flow.handoff`, `permission_mode.next`, `usage.refresh`
 - **앱:** `core.reconnect`, `quit`, `setup.permission`, `setup.keymap`, `editor.open` (입력창 글을 `$VISUAL` → `$EDITOR` → `nvim` → `vi`로 편집한다. 0으로 끝나면 입력창 글을 바꾼다: 실행 취소 한 번, 보내지 않는다), `agent.login` (지금 세션 에이전트 CLI의 로그인: 화면을 넘겨 `porchr login --agent <에이전트>`를 돌리고, 끝나면 Enter를 기다렸다가 돌아온다. 0이 아니면 알린다)
 - **찾기:** `search.forward`, `search.backward`, `search.next`, `search.prev`, `search.word_forward`, `search.word_backward`, `search.part_forward`, `search.part_backward`, `search.declaration`, `search.clear`, `search.sessions_word`
 - **마크·뛰기:** `mark.set`, `mark.jump`, `mark.jump_line`, `mark.next`, `mark.prev`, `mark.next_line`, `mark.prev_line`, `jump.older`, `jump.newer`, `change.older`, `change.newer`
@@ -606,7 +607,7 @@ porchr-ui가 운영체제의 소리 명령으로 뒤에서 소리 파일을 낸�
 
 ### `porchr.on(kind | "*", fn(event))`
 
-코어 이벤트를 코어가 보낸 모양 그대로 받는다: `{ seq, sessionId, ts, kind, payload }` (camelCase, 코어 프로토콜). porchr-ui가 모르는 종류도 넘긴다. 세션을 열면 그 세션의 지난 이벤트를 처음부터 다시 넘긴다. `porchr.state().replay_seq`가 다시 받는 마지막 seq다.
+코어 이벤트를 코어가 보낸 모양 그대로 받는다: `{ seq, sessionId, ts, kind, payload }` (camelCase, 코어 프로토콜). porchr-ui가 모르는 종류도 넘긴다. 세션을 열면 그 세션의 지난 이벤트를 처음부터 다시 넘긴다. `porchr.state().replay_seq`가 다시 받는 마지막 seq다. 보이지 않던 세션을 다시 보일 때마다 그렇다 (buffer·탭을 바꾸면 어느 window도 보이지 않는 세션의 구독을 끊는다): 이벤트마다 한 번 알리거나 하는 함수는 `ev.seq <= porchr.state().replay_seq`를 건너뛴다. 턴 끝에 알리려면 다시 넘기는 일이 없는 `on_ui("sessions")`의 ended가 쉽다.
 
 `porchr.on(kind, fn, { shown = true })`: 지금 세션 것뿐 아니라 탭의 다른 window가 보이는 세션의 이벤트도 받는다 (window마다 다른 세션을 보일 수 있다: `ev.sessionId`로 가린다). 그 세션을 처음 보일 때도 지난 이벤트를 처음부터 다시 넘긴다 (그 세션의 이벤트가 지난 것인지는 `porchr.state().replay_seq`로 가리지 못한다: 지금 세션의 것이다). 없으면(기본) 지금 세션 것만: 포커스로 지금 세션이 바뀌어도 그 세션의 지난 이벤트는 다시 넘기지 않는다.
 
@@ -624,7 +625,7 @@ UI 쪽이 바뀌면 부른다. 모르는 종류는 오류다. 고리마다 그�
 | `keys` | 누르는 중인 키(showcmd)나 which-key 데이터가 바뀔 때, 처음 한 번 | `showcmd` (`"d2"`나 nil), `pending` (= `porchr.keys.pending()`) |
 | `cursor` | Lua 창의 커서 줄이 바뀔 때 | `win`, `row` |
 | `scroll` | Lua 창의 맨 위 줄이 바뀔 때 (처음 열 때는 아니다) | `win`, `top` |
-| `sessions` | 세션 목록이 바뀌거나, 세션이 턴을 마쳤거나, 답 대기가 새로 생겼을 때 | `ended = { {session_id, state = "idle"·"exited"} }` (지난번 뒤로 턴을 마친 세션. porchr-ui가 붙을 때 이미 쉬던 것은 아니다), `waits = { {session_id, request_id, kind = "permission"·"plan"·"held"·"question", text} }` (지난번 뒤로 새로 생긴 것) |
+| `sessions` | 세션 목록이 바뀌거나(백그라운드 작업 수·턴만 바뀌어도), 세션이 턴을 마쳤거나, 답 대기가 새로 생겼을 때 | `ended = { {session_id, state = "idle"·"exited", opener, from_session_id, stop_reason, is_error, background_task_count, closed} }` (지난번 뒤로 턴을 마친 세션, 보는 세션도. porchr-ui가 붙을 때 이미 쉬던 것은 아니다. 코어와 끊겼다 다시 붙으면 끊긴 사이 턴을 마친 세션(끊길 때 턴 중이었고 코어가 그 턴의 끝 까닭을 아는 것: 코어가 다시 떴으면 없다)도 온다. 한 턴의 끝은 한 번만 온다. 칸은 턴이 끝난 때의 값이다: 받을 때의 `porchr.sessions()`는 이미 다음 턴일 수 있다. `opener`·`from_session_id`·`stop_reason`·`is_error`는 그 턴의 `turn`(아래 `porchr.sessions()`), 옛 코어면 nil·false. 글을 보내지 못해 턴 없이 쉼으로 돌아왔으면 `stop_reason`이 nil. `closed` = 사용자가 이 porchr-ui에서 `session.close_agent`로 프로세스를 닫아 끝났다), `waits = { {session_id, request_id, kind = "permission"·"plan"·"held"·"question", text} }` (지난번 뒤로 새로 생긴 것) |
 | `status` | `porchr.status()`가 바뀔 때 (턴 중에는 1초마다) | |
 | `usage` | `porchr.usage()`가 바뀔 때 | |
 | `agents` | `porchr.agents()`가 바뀔 때 | |
@@ -682,7 +683,7 @@ UI의 사본:
 | `ask_minimal` | porchr-ui의 최소판 답 고르기가 플러그인 답 창 위에 떠 그 키를 받는 중 |
 | `clipboard` | 레지스터가 시스템 클립보드에도 가나 |
 | `sessions_dir`, `usage_unsupported` | 코어의 세션 폴더, 코어가 `usage.get`을 모른다 |
-| `notify` | 설정 파일의 `{ method = "bell"·"osc9"·"osc777"·"off", scope = "this"·"all", turn_end }` |
+| `notify` | 설정 파일의 `{ method = "bell"·"osc9"·"osc777"·"off", scope = "this"·"all", wait, turn_end, message_turn_end, flow_turn_end }`: `[ui] notify`·`notify_scope`와 알림 종류마다 켜고 끄기 (`notify_wait` 답 대기, `notify_turn_end` 사용자가 보낸 글로 연 턴의 끝, `notify_message_turn_end` 다른 porchr 세션이 보낸 글로 연 턴의 끝, `notify_flow_turn_end` 흐름 넘기기로 연 턴의 끝). 알림을 내는 화면 플러그인이 따른다 |
 | `background_tasks` | `{ {task_id, task_type, subagent_type, description, tool_uses, total_tokens} }` |
 
 ### `porchr.status()`
@@ -705,7 +706,7 @@ UI의 사본:
 
 | 함수 | 돌려주는 것 |
 |---|---|
-| `porchr.sessions()` | 만든 차례의 세션: `session_id`, `title`, `cwd`, `agent`, `state` (`idle`·`running`·`awaiting_permission`·`exited`·`unknown`), `waiting`, `created_ts`, `updated_ts`, `current`, `parent_session_id` (main이면 nil), `order`, `folder_order` (0부터), `flow_step` (`{ flow_id, index, name }`), `queued_messages`, `title_source`, `agent_session_id`, `adopted_from` (`{ agent_session_id, fork, title }`), `forked_from`, `forked_to`, `cleared_from`, `cleared_to`, `permission_mode`, `spawned_by`, `started`, `deleting` (뒤에서 지우는 중: 그리로 바꾸면 알리기만 하고, 다 지우면 목록에서 빠진다), `tokens` (이 세션이 porchr에서 돈 턴의 토큰: `{ turns, main_loop_only, models = { { model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd }, … } }`, 모델은 처음 쓴 차례. `cost_usd`는 에이전트 CLI가 셈한 정가 어림 비용이고 청구액이 아니다, 모르면 nil. `main_loop_only` = 본 고리의 몫만 알리던 에이전트 CLI로 센 턴이 있어 서브에이전트 몫과 비용이 빠졌다. 아직 센 턴이 없거나 옛 코어면 nil) |
+| `porchr.sessions()` | 만든 차례의 세션: `session_id`, `title`, `cwd`, `agent`, `state` (`idle`·`running`·`awaiting_permission`·`exited`·`unknown`), `waiting`, `created_ts`, `updated_ts`, `current`, `parent_session_id` (main이면 nil), `order`, `folder_order` (0부터), `flow_step` (`{ flow_id, index, name }`), `queued_messages`, `title_source`, `agent_session_id`, `adopted_from` (`{ agent_session_id, fork, title }`), `forked_from`, `forked_to`, `cleared_from`, `cleared_to`, `permission_mode`, `spawned_by`, `started`, `deleting` (뒤에서 지우는 중: 그리로 바꾸면 알리기만 하고, 다 지우면 목록에서 빠진다), `turn` (지금 턴(턴 중이면)이나 이 코어에서 마지막으로 열린 턴: `{ opener = "user"·"session"·"flow"·"agent"·"unknown", from_session_id, stop_reason, is_error }`. `opener`는 턴을 연 것: 사용자가 보낸 글(porchr-ui·`porchr prompt`·`porchr send`·턴 중 쌓은 글), 다른 porchr 세션이 보낸 글(`session_send`·`session_spawn`의 첫 글·sub의 끝 보고, `from_session_id`가 보낸 세션), 흐름 넘기기, 에이전트가 스스로(백그라운드 작업이 끝났다는 알림을 받았을 때 등), 이 판이 모르는 것. 사용량 한도 뒤 porchr가 이어 간 턴은 멈춘 턴의 것 그대로. `stop_reason`·`is_error`는 끝난 턴의 `turn_ended` 값 (도는 중이면 nil). 코어가 다시 뜬 뒤 턴이 없었거나 옛 코어면 nil), `background_task_count` (지금 도는 백그라운드 작업 수: 턴이 끝나도 남을 수 있다, 끝남이면 0), `compactions` (이 porchr 세션에서 대화 맥락이 압축된 횟수: `/compact`와 자동 압축, 이어받은 앞 대화의 것은 빼고), `tokens` (이 세션이 porchr에서 돈 턴의 토큰: `{ turns, main_loop_only, models = { { model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd }, … } }`, 모델은 처음 쓴 차례. `cost_usd`는 에이전트 CLI가 셈한 정가 어림 비용이고 청구액이 아니다, 모르면 nil. `main_loop_only` = 본 고리의 몫만 알리던 에이전트 CLI로 센 턴이 있어 서브에이전트 몫과 비용이 빠졌다. 아직 센 턴이 없거나 옛 코어면 nil) |
 | `porchr.commands()` | 슬래시 명령 `{ name, description, hint, aliases, skill }` |
 | `porchr.tabs()` | 탭 차례대로 `{ index, id, current, session_id, session_shown, welcome_shown, buffers, buffer, window, windows, layout, zoom }` (`index`는 차례 번호, `id`는 탭 번호: 한 porchr-ui 안에서 다시 쓰지 않는다, `current`는 지금 탭, `session_id`는 그 탭의 지금 세션이고 welcome 상태면 nil, `welcome_shown`은 welcome window가 보이나. 다른 탭의 `window`·`buffer`는 그 탭에서 마지막으로 있던 window): `buffers`는 목록 차례 `{ kind = "session", id, name }` · `{ kind = "canvas", path, name }` (`name`은 세션 이름·파일 이름), `buffer`는 지금 window가 보이는 buffer의 차례 (1부터), `session_shown`은 지금 세션을 보이는 window가 있나, `windows`는 나눔 차례 `{ name, kind, buffer, session, shown, current }` (`name`은 `"transcript"`·`"transcript.<번호>"`·`"canvas.<번호>"`, `kind`는 `session`·`canvas`·`welcome`, welcome window의 `buffer`는 nil, `session`은 그 window가 보이는 세션 id (canvas·welcome이면 nil), `shown`: 크게 보기로 숨지 않았다), `layout`은 나눔 나무 `{ dir = "row" \| "col", children }` · `{ win }`, `zoom`은 크게 보는 window 이름이나 nil |
 | `porchr.flows()` | `{ {flow_id, cwd, created_ts, ended_ts (사용자가 흐름을 끝낸 시각, 아니면 nil), steps = { {index, name, session_id, earlier_session_ids, started_ts, report_path, handoff = { state = "awaiting"·"approved"·"done"·"unknown", by = "agent"·"user"·"unknown", edited, next_step } } } } }` |
@@ -760,7 +761,7 @@ UI의 사본:
 
 창 이름 `confirm`. 확인 창은 엔진 동작이 연다 (세션 지우기, 흐름 넘기기, 이어받기·보내기 충돌). 예를 고르면 할 일은 porchr-ui가 갖고 있다.
 
-- `porchr.confirm.get()` → nil 또는 `{ id, kind = "delete"·"flow_handoff"·"adopt_open"·"prompt_open", title, lines, hint, alt = nil | { key = "m"·"f", keys } }`.
+- `porchr.confirm.get()` → nil 또는 `{ id, kind = "delete"·"flow_handoff"·"adopt_open"·"prompt_open"·"close_agent", title, lines, hint, alt = nil | { key = "m"·"f", keys } }`.
 - `porchr.confirm.claim(id)`, `porchr.confirm.answer(id, "yes"·"alt"·"no")` → `true` 또는 `false, 까닭`.
 
 확인 창이 떠 있는 동안 키는 모두 확인 창으로 간다 (포커스와 상관없이 맡은 창의 키맵, 묶지 않은 키는 삼킨다). 마우스는 받지 않는다. 답은 모두 사용자가 누른 키로만 받는다. 예와 둘째 갈래는 지난 그림에 글이 다 보인 그 확인 창에만 받는다. 사용자 키로 열지 않은 확인 창 (코어의 답으로 뜬 충돌 창, 타이머) 은 보인 뒤 0.3초 안의 예와 그 안에 친 키 뒤 첫 예도 받지 않고, 답이 아닌 키가 올 때마다 그 시간을 다시 잰다. 맡아서 다 보이는 창이 없으면 가운데에 최소판 확인 창이 뜬다.
