@@ -1895,7 +1895,7 @@ keys Space; text "qq"; wait_for "\[ui 끝남\]"
 export PORCHR_STATE_DIR="$STATE_BEFORE_UA"
 
 # --- Claude Code 제어 요청: @ 경로 창(claude가 뜨기 전에는 코어가 세션 폴더에서, 뜬 뒤에는 CLI 후보), Enter는 @경로 까지,
-#     입력창 Shift+Tab(tmux BTab)이 다음 권한 모드 (claude가 없으면 띄운 뒤, 가짜 claude는 bypass를 거절 = 건너뛴다),
+#     입력창 Shift+Tab(tmux BTab)이 다음 권한 모드 (claude가 없으면 띄운 뒤, bypass는 차례에 없다: 이름을 골라 바꿀 때만),
 #     첫 턴 뒤 세션 이름이 CLI 제목으로 ---
 "$BIN" stop > /dev/null
 STATE_BEFORE_UB="$PORCHR_STATE_DIR"
@@ -1917,11 +1917,12 @@ wait_for "권한 모드: acceptEdits" || fail "Shift+Tab: claude를 띄운 뒤 �
 wait_hdr "⏵⏵ acceptEdits" || fail "머리줄에 바뀐 모드 (알림 글이 아니라 머리줄)"
 has "│읽어 @notes/alpha-plan.md" || fail "글은 그대로"
 keys BTab; wait_for "권한 모드: plan" || fail "Shift+Tab 둘째: plan"
-keys BTab; wait_for "권한 모드: auto" || fail "Shift+Tab 셋째: bypass는 CLI가 거절해 건너뛰고 auto"
+keys BTab; wait_for "권한 모드: auto" || fail "Shift+Tab 셋째: bypass는 건너뛰고(보내지 않고) auto"
 keys BTab; wait_for "권한 모드: manual" || fail "Shift+Tab 넷째: default(사람에게는 manual)로 돈다"
 "$BIN" raw "$UB" > "$TMP/ub-raw.jsonl"
-grep -c '"subtype":"set_permission_mode"' "$TMP/ub-raw.jsonl" | grep -q '^[5-9]' || fail "원본에 set_permission_mode (건너뛴 것 포함 다섯): $(grep -c set_permission_mode "$TMP/ub-raw.jsonl")"
-pass "Shift+Tab: claude가 없으면 띄운 뒤 바꾸고, acceptEdits → plan → (bypass 건너뜀) auto → manual(Claude Code의 default), 머리줄·원본"
+grep -c '"subtype":"set_permission_mode"' "$TMP/ub-raw.jsonl" | grep -q '^[4-9]' || fail "원본에 set_permission_mode 넷: $(grep -c set_permission_mode "$TMP/ub-raw.jsonl")"
+[ "$(grep '"subtype":"set_permission_mode"' "$TMP/ub-raw.jsonl" | grep -c bypassPermissions || true)" = 0 ] || fail "다음 권한 모드는 bypass를 보내지 않는다: $(grep set_permission_mode "$TMP/ub-raw.jsonl")"
+pass "Shift+Tab: claude가 없으면 띄운 뒤 바꾸고, acceptEdits → plan → auto(bypass는 차례에 없다) → manual(Claude Code의 default), 머리줄·원본"
 keys C-u; text "@be"
 wait_for "@beta.txt" || fail "claude가 뜬 뒤에도 @ 경로 창 (CLI 후보)"
 keys Escape; keys Escape; sleep 0.2; keys i; keys C-u
@@ -2201,7 +2202,7 @@ hdr_has "권한" && fail "글 '권한'은 없다: $(header_line)"
 [ "$(header_line | grep -o "${UF1:0:8}" | wc -l | tr -d ' ')" = 1 ] || fail "세션 id는 한 번: $(header_line)"
 sgr | grep -qF "$(printf '\033[38;5;220m⏵⏵ auto')" || fail "auto는 Claude Code 노랑 220: $(sgr | grep -F "${UF1:0:8}" | cat -v)"
 sgr | grep -qF "$(printf '\033[38;5;8m') · ${UF1:0:8}" || fail "세션 id는 흐리게: $(sgr | grep -F "${UF1:0:8}" | cat -v)"
-# Shift+Tab: Claude Code 차례 default(manual) → acceptEdits → plan → bypass(가짜 claude는 거절: 건너뛴다) → auto
+# Shift+Tab: Claude Code 차례 default(manual) → acceptEdits → plan → auto (bypass는 차례에 없다: 이름을 골라 바꿀 때만)
 keys i; keys BTab
 wait_hdr "⏸ manual · ${UF1:0:8}" || fail "Shift+Tab: auto 다음은 ⏸ manual (Claude Code의 default): $(header_line)"
 sgr | grep -qF "$(printf '\033[38;5;246m⏸ manual')" || fail "manual은 246: $(sgr | grep -F "${UF1:0:8}" | cat -v)"
