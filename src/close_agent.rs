@@ -2,6 +2,7 @@
 //!
 //! - 프로세스만 끝낸다: 대화 기록은 남고 그 세션에 다음 글을 보내면 코어가 다시 띄운다
 //! - 턴이 도는 중(도는 중·답 대기)이거나 백그라운드 작업(백그라운드 명령·하위 에이전트)이 남았으면 확인 창으로 묻는다: 닫으면 그것도 같이 끝난다.
+//!   이 판이 모르는 상태(더 새 코어의 턴 중 상태일 수 있다)도 묻는다.
 //!   쉬고 있으면 바로 닫는다. 끝남(프로세스가 없다)이면 알리기만 한다. 지우는 중인 세션도 알리기만 한다
 //! - 닫는 것을 세션 목록에 적어 둔다 ([`crate::sessions::Sessions::note_closing`]): 도는 턴이 그 때문에 끝나면 턴 끝에 표시해, 알림 플러그인이
 //!   사용자가 스스로 닫은 것을 "턴 도중에 끝났다"로 알리지 않게
@@ -28,13 +29,18 @@ impl UiState {
             return None;
         }
         let busy = info.state.in_turn();
+        // 이 판이 모르는 상태 (더 새 코어의 턴 중 상태일 수 있다)도 묻는다
+        let unknown = info.state == SessionState::Unknown;
         let tasks = info.background_task_count;
-        if !busy && tasks == 0 {
+        if !busy && !unknown && tasks == 0 {
             return Some(Effect::CloseAgent(id));
         }
         let mut lines = vec![format!("· {name}")];
         if busy {
             lines.push(t!("close_agent.in_turn").into_owned());
+        }
+        if unknown {
+            lines.push(t!("close_agent.unknown_state").into_owned());
         }
         if tasks > 0 {
             lines.push(t!("close_agent.background", n = tasks).into_owned());
@@ -125,6 +131,12 @@ mod tests {
         assert!(s.confirm_answer(ConfirmOutcome::No).is_empty());
         assert_eq!(s.close_agent("w"), None);
         assert_eq!(s.confirm.as_ref().unwrap().lines[1], "턴이 도는 중이다", "답 대기도 턴 중");
+        // 모르는 상태 (더 새 코어의 턴 중 상태일 수 있다)도 묻는다
+        s.sessions.update(info("u", SessionState::Unknown, 4, 4));
+        s.confirm = None;
+        assert_eq!(s.close_agent("u"), None);
+        assert_eq!(s.confirm.as_ref().map(|c| c.yes.clone()), Some(vec![Effect::CloseAgent("u".into())]), "모르는 상태");
+        assert_eq!(s.confirm.as_ref().unwrap().lines[1], "상태를 모른다 (턴이 도는 중일 수 있다)");
     }
 
     /// 닫은 턴 끝에만 닫았다는 표시: 끝남 알림이 답보다 먼저 와도 뒤에 와도. 확인 창이 떠 있는 동안 프로세스가 스스로 끝났는데 예를 누르면

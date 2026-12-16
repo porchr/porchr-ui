@@ -223,7 +223,7 @@ porchr-ui는 매니페스트가 `api = 3`인 플러그인만 읽는다 (2와 3�
 | `session.new` | `cwd?` | 그 폴더에 새 세션 (인자 없으면 지금 세션의 폴더) |
 | `session.new_sub` | `parent`, `cwd?` | 그 main 아래 sub (sub의 id면 그 main), 폴더는 기본 main의 폴더 |
 | `session.delete` | `ids` (목록) | porchr-ui의 확인 창을 연다. 콜백은 답한 뒤: `ok` = 지우기를 시작했다, 값 `"all"` 또는 `"main_only"`. 코어가 뒤에서 지운다: 다 지울 때까지 세션은 `porchr.sessions()`에 `deleting = true`로 남는다 (다 지우거나 못 지운 것이 있으면 porchr-ui가 알림 하나). 지금 세션이 들어 있으면 porchr-ui가 먼저 다른 세션으로 간다. 다른 확인 창이 덮었거나 세션이 바뀌어 닫히면 부르지 않는다 |
-| `session.close_agent` | `id` | 그 세션의 에이전트 프로세스만 닫는다 (코어 `session.close`, CLI `porchr close`와 같다): 대화 기록은 남고 다음 글을 보내면 다시 띄운다. 턴이 도는 중(`running`·`awaiting_permission`)이거나 백그라운드 작업이 남았으면(`background_task_count` > 0, 닫으면 같이 끝난다) porchr-ui의 확인 창(`kind = "close_agent"`)을 열고, 쉬고 있으면 바로 닫는다. 끝남(`exited`: 프로세스가 없다)·지우는 중이면 알리기만 한다. 닫은 결과는 porchr-ui가 알린다. 닫아서 끝난 턴은 `on_ui("sessions")`의 ended에 `closed = true` |
+| `session.close_agent` | `id` | 그 세션의 에이전트 프로세스만 닫는다 (코어 `session.close`, CLI `porchr close`와 같다): 대화 기록은 남고 다음 글을 보내면 다시 띄운다. 턴이 도는 중(`running`·`awaiting_permission`, 이 판이 모르는 상태 `unknown`도)이거나 백그라운드 작업이 남았으면(`background_task_count` > 0, 닫으면 같이 끝난다) porchr-ui의 확인 창(`kind = "close_agent"`)을 열고, 쉬고 있으면 바로 닫는다. 끝남(`exited`: 프로세스가 없다)·지우는 중이면 알리기만 한다. 닫은 결과는 porchr-ui가 알린다. 닫아서 끝난 턴은 `on_ui("sessions")`의 ended에 `closed = true` |
 | `session.fork` | `id` | |
 | `session.order.move` | `id`, `with` | 두 세션의 트리 차례를 맞바꾼다 |
 | `folder.order.move` | `cwd`, `with` | 두 폴더를 맞바꾼다 |

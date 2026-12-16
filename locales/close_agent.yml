@@ -6,6 +6,9 @@ close_agent.title:
 close_agent.in_turn:
   en: "A turn is running"
   ko: "턴이 도는 중이다"
+close_agent.unknown_state:
+  en: "Its state is unknown (a turn may be running)"
+  ko: "상태를 모른다 (턴이 도는 중일 수 있다)"
 close_agent.background:
   en: "%{n} background task(s) still running"
   ko: "백그라운드 작업 %{n}개가 남았다"
