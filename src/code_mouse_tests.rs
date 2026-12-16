@@ -822,6 +822,20 @@ fn flash_jump_labels_show_in_transcript_and_input() {
     assert_eq!(t.st.input.text(), "c", "연산자 뒤 s는 그 글자까지");
 }
 
+/// 대화 창 `ys` + 이름표: 입력창과 같이 커서에서 그 글자까지 (그 글자도). 뒤로 가면 커서 글자도 (o_v로 끝 글자를 넣는 연산자 범위)
+#[test]
+fn transcript_ys_yanks_through_the_label_like_the_input() {
+    let mut t = T::new(true, None, with_transcript(vec![agent("hello wobble world")]));
+    let scr = t.frame();
+    click(&mut t, cell(&scr, "hello", 0), Instant::now());
+    t.press("ysw");
+    t.press("s");
+    assert_eq!(t.st.register.text, "hello wobble w", "앞으로: 이름표 자리 글자까지");
+    t.press("$");
+    t.press("ysh<CR>");
+    assert_eq!(t.st.register.text, "hello wobble world", "뒤로: 커서 글자까지");
+}
+
 /// buffer 줄 항목은 `아이콘 이름 ×` (porchr#54): session buffer는 세션 트리와 같은 상태 아이콘 (도는 세션은 도는 아이콘), canvas buffer는
 /// 문서 아이콘. 이름을 누르면 그 buffer를 지금 window에, ×는 목록에서 빼기 (세션은 지우지 않는다: `<leader>bd`와 같다)
 #[test]

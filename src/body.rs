@@ -613,6 +613,15 @@ impl Body {
         self.buf.op_motion(Operator::Yank, m, count).0
     }
 
+    /// `y` + `v`·`V` + 이동 (`yvj`, `s` 이름표: 이동의 끝 글자 넣기·빼기를 뒤집는다, `:h o_v`)
+    pub fn yank_forced(&mut self, m: Motion, count: Option<usize>, linewise: bool) -> Option<Register> {
+        if let Some((s, e, _)) = edit::op_range_forced(self.text(), self.cursor(), m, count, Operator::Yank, 0, 0, linewise) {
+            self.flash_on(s, e);
+        }
+        self.want = None;
+        self.buf.op_motion_forced(Operator::Yank, m, count, linewise).0
+    }
+
     /// `y` + 텍스트 객체 (`yiw`)
     pub fn yank_textobj(&mut self, obj: TextObj, count: Option<usize>) -> Option<Register> {
         if let Some((s, e, _)) = edit::textobj(self.text(), self.cursor(), obj, count.unwrap_or(1)) {

@@ -648,7 +648,6 @@ impl UiState {
         BodyMark { item, off, open: !self.transcript.items.get(item).is_some_and(Item::collapsed) }
     }
 
-    /// 뛰기: 뛰기 전 자리를 마크 `'`로 (자리가 바뀌었을 때만)
     /// `]l` `[l`: 대화 창·canvas window의 다음·앞 링크 글 처음으로 (숫자만큼, 모자라면 있는 데까지. 뛰기)
     pub(crate) fn link_step(&mut self, next: bool, n: usize) {
         if !self.body_cursor() || self.body.is_empty() {
@@ -660,6 +659,7 @@ impl UiState {
         }
     }
 
+    /// 뛰기: 뛰기 전 자리를 마크 `'`로 (자리가 바뀌었을 때만)
     pub(crate) fn body_jump(&mut self, f: impl FnOnce(&mut Self)) {
         // 마크·뛰기 목록은 세션의 대화 것: canvas window의 뛰기는 남기지 않는다
         if !self.transcript_cursor() || self.body.is_empty() {

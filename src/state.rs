@@ -875,7 +875,9 @@ impl UiState {
                 OpTarget::Motion(m) => self.body.yank_motion(m, count),
                 OpTarget::TextObj(o) => self.body.yank_textobj(o, count),
                 OpTarget::Lines => self.body.yank_lines(count),
-                OpTarget::Forced(m, _) | OpTarget::Block(m) => self.body.yank_motion(m, count),
+                // 연산자 뒤 v V (`yvj`, `s` 이름표의 끝 글자까지): 입력창과 같은 범위
+                OpTarget::Forced(m, linewise) => self.body.yank_forced(m, count, linewise),
+                OpTarget::Block(m) => self.body.yank_motion(m, count),
             };
             self.sync_selected();
             return self.yanked(reg);
