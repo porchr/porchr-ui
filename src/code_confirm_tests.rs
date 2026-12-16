@@ -144,3 +144,27 @@ fn nvim_keys_do_not_leak_while_confirm_is_open() {
     assert_eq!(key(&mut h, &mut st, ch('y')), vec![Effect::DeleteSessions(vec!["s".into()])], "숫자·leader가 남지 않는다");
 }
 
+
+/// 닫기 확인 창 (코어 설정 `[core] on_ui_quit = "stop"`이고 도는 턴이 있다, kind `quit`): 엔진 글을 그리고 y면 코어도 끄고 닫기, 아니오면 아무것도
+#[test]
+fn quit_confirm_draws_engine_text_and_takes_yes_no() {
+    use porchr_proto::rpc::{OnUiQuitResult, UiQuitAction};
+    for nvim in [false, true] {
+        let (mut h, mut st) = setup(nvim);
+        st.sessions.update(info("s", SessionState::Running, 1, 2));
+        let r = OnUiQuitResult { action: UiQuitAction::Stop, turns: 1, waiting: 0, background: 0, busy: true, started_by_ui: true, ui_clients: 1, draining: false };
+        for (k, yes) in [(ch('y'), true), (code(KeyCode::Enter), true), (ch('n'), false), (code(KeyCode::Esc), false)] {
+            assert_eq!(st.quit_asked(Some(&r), false), crate::quit::QuitStep::Asked);
+            let scr = frame(&mut h, &mut st, 100, 30);
+            assert!(
+                scr.contains("┌ porchr-ui 닫기: 코어도 끈다 ") && scr.contains("코어도 같이 꺼져 하던 일이 멈춘다: 도는 턴 1개") && scr.contains("· 세션 s") && scr.contains("y·Enter 닫기 · n·Esc 그만두기"),
+                "{scr}"
+            );
+            assert!(st.confirm_by_plugin(), "porchr-code confirm이 맡아 보인다");
+            assert_eq!(crate::confirm_api::get(&st)["kind"], "quit", "porchr.confirm.get().kind");
+            let e = key(&mut h, &mut st, k);
+            assert_eq!(e, if yes { vec![Effect::QuitStop] } else { vec![] }, "{k:?} nvim {nvim}");
+            assert!(st.confirm.is_none());
+        }
+    }
+}

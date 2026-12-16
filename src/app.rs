@@ -20,8 +20,11 @@ use serde_json::json;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
-/// `core.hello`에 보내는 이름
-pub const CLIENT_NAME: &str = "porchr-ui";
+/// `core.hello`에 보내는 이름 (코어는 이 이름의 연결을 porchr-ui로 센다: 마지막 porchr-ui가 닫힐 때 설정 `[core] on_ui_quit`, quit.rs)
+pub const CLIENT_NAME: &str = porchr_proto::rpc::UI_CLIENT;
+
+/// 닫을 때 코어에 묻기·코어 끄기를 기다리는 한도 (코어가 멈춰 있어도 닫히게)
+const QUIT_ASK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// `core.hello`로 본 것
 pub struct Hello {
@@ -50,6 +53,10 @@ pub enum Background {
     ClipImage { session_id: String, result: std::result::Result<crate::attach::Clip, String> },
     /// 에이전트 프로세스 닫기 (`session.close`, close_agent.rs): 코어는 프로세스가 끝날 때까지 기다렸다가 답한다
     Closed { session_id: String, result: Result<serde_json::Value> },
+    /// 닫기 전에 물은 `core.on_ui_quit` (quit.rs). `confirmed`: 확인 창에서 예를 고른 뒤 다시 물었다
+    QuitAsked { confirmed: bool, asked: crate::quit::Asked },
+    /// 닫기 전에 코어를 끈 결과 (`core.shutdown`, 소켓이 없어질 때까지 기다린 것까지)
+    QuitStopped(crate::quit::Shut),
 }
 
 /// 코어 오류의 번호 (코어 오류가 아니면 None)
@@ -254,6 +261,13 @@ impl App {
         std::mem::take(&mut self.reloaded)
     }
 
+    /// 일들을 다음 고리에서 한다 (지금 일을 하는 중이라: main.rs `draw_now`가 그린 화면 플러그인의 일)
+    pub fn defer(&self, effects: Vec<Effect>) {
+        if !effects.is_empty() {
+            let _ = self.bg_tx.send(Background::Effects(effects));
+        }
+    }
+
     /// 뒤에서 한 코어 호출의 답을 받는 쪽 (main.rs 루프가 한 번 가져간다)
     pub fn take_background(&mut self) -> mpsc::UnboundedReceiver<Background> {
         self.bg_rx.take().expect("한 번만 가져간다")
@@ -368,6 +382,19 @@ impl App {
             Background::Effects(e) => return e,
             Background::ClipImage { session_id, result } => self.state.attach_clip(&session_id, result),
             Background::Closed { session_id, result } => self.state.agent_closed(&session_id, result.map(|_| ()).map_err(|e| rpc_message(&e))),
+            Background::QuitAsked { confirmed, asked } => {
+                self.state.quit_pending = false;
+                match self.state.quit_answered(confirmed, asked) {
+                    crate::quit::QuitStep::Close => return vec![Effect::QuitNow],
+                    crate::quit::QuitStep::Shutdown => self.shutdown_core(),
+                    crate::quit::QuitStep::Asked => {}
+                }
+            }
+            Background::QuitStopped(shut) => {
+                self.state.quit_pending = false;
+                self.state.quit_shut(shut);
+                return vec![Effect::QuitNow];
+            }
             // 세션 spec (`session.spec.set`): 답을 콜백으로. 코어가 거절했으면(에이전트의 거절 글 그대로, 받을 수 없는 값, 옛 코어) 엔진이
             // 오류로 알리고 ok = false (콜백이 없어도 알린다). 일부만 됐으면(`failed`) 된 칸과 안 된 칸을 주의 알림 하나로 알리고 ok = true
             // (머리줄은 코어가 준 실제 값)
@@ -954,6 +981,8 @@ impl App {
         }
         self.client = client;
         self.state.connected = true;
+        // 끊기기 전 코어의 답으로 띄운 닫기 확인 창은 닫는다 (다른 코어일 수 있다: 다시 닫으면 다시 묻는다)
+        self.state.drop_quit_confirm();
         self.state.notify(t!("app.reconnected"));
         self.set_compat(compat);
         // 끊긴 동안 바뀐 흐름
@@ -1203,7 +1232,9 @@ impl App {
     /// 코어에 보낼 일을 한다
     pub async fn run_effect(&mut self, e: Effect) -> Flow {
         match e {
-            Effect::Quit => return Flow::Quit,
+            Effect::Quit => return self.start_quit(false),
+            Effect::QuitStop => return self.start_quit(true),
+            Effect::QuitNow => return Flow::Quit,
             Effect::Reconnect => return Flow::Reconnect,
             Effect::ReloadPlugins => return Flow::Reload,
             Effect::OpenEditor => return Flow::Editor,
@@ -1661,9 +1692,53 @@ impl App {
                     Background::Closed { session_id, result }
                 });
             }
-            Effect::Quit | Effect::Reconnect | Effect::ReloadPlugins | Effect::OpenEditor | Effect::AgentLogin { .. } | Effect::EditFile { .. } | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::ReadClipboardImage | Effect::Open(_) | Effect::DesktopNotify { .. } | Effect::PluginCallback { .. } | Effect::Fetch { .. } => unreachable!(),
+            Effect::Quit | Effect::QuitStop | Effect::QuitNow | Effect::Reconnect | Effect::ReloadPlugins | Effect::OpenEditor | Effect::AgentLogin { .. } | Effect::EditFile { .. } | Effect::TmuxPane(_) | Effect::Copy(_) | Effect::ReadClipboardImage | Effect::Open(_) | Effect::DesktopNotify { .. } | Effect::PluginCallback { .. } | Effect::Fetch { .. } => unreachable!(),
         }
         Flow::Continue
+    }
+
+    /// 닫기 (quit.rs): 코어에 붙어 있으면 이 porchr-ui가 닫힐 때 코어가 할 일을 뒤에서 묻는다 (`core.on_ui_quit`, 화면은 알림을 띄운 채 돈다:
+    /// 답은 [`Background::QuitAsked`]). 끊겼으면 묻지 않고 닫는다. `confirmed`: 닫기 확인 창에서 예를 골랐다 (다시 묻고 여전히 `stop`일 때만 끈다).
+    /// 이미 묻거나 끄는 중이면 그대로
+    fn start_quit(&mut self, confirmed: bool) -> Flow {
+        if self.state.quit_pending {
+            return Flow::Continue;
+        }
+        if !self.state.connected {
+            self.state.quit_note = if confirmed { crate::quit::QuitNote::StopFailed(t!("quit.disconnected").into_owned()) } else { crate::quit::QuitNote::Plain };
+            return Flow::Quit;
+        }
+        self.state.quit_pending = true;
+        self.state.notify(t!("quit.asking"));
+        let client = self.client.clone();
+        self.background(async move {
+            let call = client.call_as::<_, porchr_proto::rpc::OnUiQuitResult>(method::CORE_ON_UI_QUIT, json!({}));
+            let asked = match tokio::time::timeout(QUIT_ASK_TIMEOUT, call).await {
+                Ok(Ok(r)) => crate::quit::Asked::Answer(r),
+                Ok(Err(e)) => crate::quit::Asked::Failed(rpc_message(&e)),
+                Err(_) => crate::quit::Asked::TimedOut,
+            };
+            Background::QuitAsked { confirmed, asked }
+        });
+        Flow::Continue
+    }
+
+    /// 닫기 전에 코어를 끈다 (`core.shutdown`, 뒤에서): 받으면 소켓이 없어질 때까지 5초까지 기다린다 (곧바로 다시 켜면 꺼지는 코어에 붙지
+    /// 않게, 그동안 화면은 "코어를 끄는 중"으로 돈다). 답은 [`Background::QuitStopped`]
+    fn shutdown_core(&mut self) {
+        self.state.quit_pending = true;
+        self.state.notify(t!("quit.stopping"));
+        let client = self.client.clone();
+        let socket = self.paths.socket.clone();
+        self.background(async move {
+            let call = client.call(method::SHUTDOWN, json!({}));
+            let shut = match tokio::time::timeout(QUIT_ASK_TIMEOUT, call).await {
+                Ok(Ok(_)) => crate::quit::Shut::Done { gone: crate::quit::core_gone(&socket).await },
+                Ok(Err(e)) => crate::quit::Shut::Failed(rpc_message(&e)),
+                Err(_) => crate::quit::Shut::TimedOut,
+            };
+            Background::QuitStopped(shut)
+        });
     }
 
     async fn switch_to_new_session(&mut self, cwd: Option<String>, parent: Option<String>) -> Result<()> {

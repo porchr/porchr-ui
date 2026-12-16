@@ -15,7 +15,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 pub struct Confirm {
     /// 띄울 때 엔진이 붙이는 번호 (`porchr.confirm.get().id`): 맡기·답이 지금 확인 창 것인지 가린다. 0이면 아직 띄우지 않았다
     pub id: u64,
-    /// 어떤 확인 창인가: "delete" | "flow_handoff" | "adopt_open" | "prompt_open" | "close_agent"
+    /// 어떤 확인 창인가: "delete" | "flow_handoff" | "adopt_open" | "prompt_open" | "close_agent" | "quit"
     pub kind: &'static str,
     pub title: String,
     pub lines: Vec<String>,

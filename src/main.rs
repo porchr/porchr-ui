@@ -1,5 +1,6 @@
 //! porchr-ui: porchr 코어에 붙는 UI 클라이언트이자 플러그인 플랫폼.
-//! 코어에 붙는 클라이언트일 뿐이라, 꺼도 에이전트는 계속 돈다. 코어와는 공개 프로토콜(`porchr-proto`)만 쓴다.
+//! 코어에 붙는 클라이언트일 뿐이라 에이전트는 코어가 맡는다: 닫은 뒤 코어가 할 일은 코어 설정 `[core] on_ui_quit` (quit.rs).
+//! 코어와는 공개 프로토콜(`porchr-proto`)만 쓴다.
 
 // 글 두 언어: locales/*.yml (키 하나에 en·ko), 고르는 것은 porchr_client::lang (설정 파일 맨 위 `lang` > 영어)
 rust_i18n::i18n!("locales", fallback = "en");
@@ -59,6 +60,7 @@ mod panel_api;
 mod pickers_api;
 mod plugin;
 mod prompt_history;
+mod quit;
 mod rewind;
 mod search;
 mod screen;
@@ -193,7 +195,7 @@ async fn main() -> Result<()> {
     let lang_warning = paths.as_ref().ok().and_then(|p| porchr_client::lang::apply(&p.config));
     let args = Args::parse();
     let paths = paths?;
-    let (client, notes) = MuxClient::connect(&paths, true).await?;
+    let (client, notes) = connect_noting(&paths).await?;
     // 세션을 만들거나 붙기 전에 프로토콜 버전부터 본다. 맞지 않아도 알리고 계속 돈다
     let compat = App::hello(&client).await;
     // 세션을 주지 않으면 만들지 않고 welcome (porchr#46). 구독이 줄여 쓴 id를 풀어 준다. 지난 이벤트는 알림 채널에 쌓여 있다가 루프에서 그려진다
@@ -418,11 +420,37 @@ async fn main() -> Result<()> {
         let _ = execute!(out, event::DisableFocusChange);
     }
     ratatui::restore();
-    if result.is_ok() && !app.state.welcome() {
-        let id = short_id(&app.state.session_id);
-        println!("{}", t!("main.closed", id = id));
+    if result.is_ok() {
+        // 닫은 뒤 줄 (quit.rs): 코어를 껐으면 꺼지길 기다리는 것은 닫기 전에 했다 (화면을 넘긴 뒤 기다리면 키 읽기 스레드가 셸에 친 글을 먹는다)
+        let id = (!app.state.welcome()).then(|| short_id(&app.state.session_id));
+        for line in quit::closing_lines(&app.state.quit_note, id.as_deref()) {
+            println!("{line}");
+        }
     }
     result
+}
+
+/// 코어에 붙는다 (없으면 띄운다). 화면을 그리기 전이라, 1초 넘게 걸리면(앞 코어가 하던 일을 마치고 꺼지는 중이면 새 코어는 그 끝을
+/// 60초까지 기다렸다 뜬다) 터미널에 한 줄 알린다: 말없이 멈춘 것처럼 보이지 않게
+async fn connect_noting(paths: &Paths) -> Result<(Arc<MuxClient>, Notes)> {
+    let connect = MuxClient::connect(paths, true);
+    tokio::pin!(connect);
+    tokio::select! {
+        r = &mut connect => return r,
+        _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+    }
+    eprintln!("{}", t!("main.starting_core"));
+    connect.await
+}
+
+/// 오래 걸릴 수 있는 일(코어를 띄워 다시 붙기) 앞에서 지금 화면을 한 번 그린다: 막 띄운 알림이 보이게 (멈춘 것처럼 보이지 않게).
+/// 화면 플러그인이 낸 일은 다음 고리에서 한다
+fn draw_now(terminal: &mut UiTerminal, app: &mut App) {
+    app.prepare_draw();
+    let size = terminal.size().unwrap_or_default();
+    let effects = app.fire_ui(ratatui::layout::Rect::new(0, 0, size.width, size.height));
+    app.defer(effects);
+    let _ = terminal.draw(|f| view::draw(f, &mut app.state));
 }
 
 /// 칸 하나의 픽셀 크기를 적는다 (터미널이 알려 주면: 그림을 상자에 맞출 때, graphics.rs)
@@ -778,7 +806,7 @@ async fn run(
     // 일들을 하고 루프가 할 일: 끝내기, 화면 넘기기(키든 마우스·타이머·알림·작업이든 같다), 그대로
     macro_rules! settle {
         ($effects:expr) => {
-            match apply(app, $effects, &mut notes).await {
+            match apply(terminal, app, $effects, &mut notes).await {
                 After::Quit => return Ok(()),
                 After::Away(away) => {
                     hand_over(terminal, app, &mut notes, &reader, keys, away).await?;
@@ -803,7 +831,7 @@ async fn run(
             let size = terminal.size().unwrap_or_default();
             let effects = app.fire_ui(ratatui::layout::Rect::new(0, 0, size.width, size.height));
             if !effects.is_empty() {
-                match apply(app, effects, &mut notes).await {
+                match apply(terminal, app, effects, &mut notes).await {
                     After::Quit => return Ok(()),
                     After::Away(away) => {
                         hand_over(terminal, app, &mut notes, &reader, keys, away).await?;
@@ -903,11 +931,17 @@ async fn run(
                 None => {
                     notes = None;
                     app.state.connected = false;
-                    let hint = app.state.hint(keymap::Action::Reconnect, &t!("main.hint_reconnect"));
-                    app.state.error(t!("main.disconnected", hint = hint));
+                    // 끊기기 전 코어의 답으로 띄운 닫기 확인 창은 닫는다 (quit.rs)
+                    app.state.drop_quit_confirm();
+                    // 닫으려고 코어를 끄는 중이면 끊기는 것이 맞다: 알리지 않는다
+                    if !app.state.quit_pending {
+                        let hint = app.state.hint(keymap::Action::Reconnect, &t!("main.hint_reconnect"));
+                        app.state.error(t!("main.disconnected", hint = hint));
+                    }
                 }
             },
-            _ = retry.tick(), if !app.state.connected => {
+            // 닫으려고 코어를 끄는 중이면 다시 붙지 않는다 (꺼지는 코어에 붙지 않게)
+            _ = retry.tick(), if !app.state.connected && !app.state.quit_pending => {
                 if let Ok(rx) = app.reconnect(false).await {
                     notes = Some(rx);
                 }
@@ -969,7 +1003,7 @@ enum EditTarget {
 }
 
 /// 일들을 차례로 한다
-async fn apply(app: &mut App, effects: Vec<Effect>, notes: &mut Option<Notes>) -> After {
+async fn apply(terminal: &mut UiTerminal, app: &mut App, effects: Vec<Effect>, notes: &mut Option<Notes>) -> After {
     let mut away = None;
     for e in effects {
         match app.run_effect(e).await {
@@ -978,10 +1012,15 @@ async fn apply(app: &mut App, effects: Vec<Effect>, notes: &mut Option<Notes>) -
             Flow::Editor => away = Some(Away::Edit(EditTarget::Input)),
             Flow::EditFile { path, then } => away = Some(Away::Edit(EditTarget::File { path: path.into(), then })),
             Flow::Login { agent } => away = Some(Away::Login { agent }),
-            Flow::Reconnect => match app.reconnect(true).await {
-                Ok(rx) => *notes = Some(rx),
-                Err(e) => app.state.error(t!("main.reconnect_failed", error = format!("{e:#}"))),
-            },
+            Flow::Reconnect => {
+                // 코어가 없으면 띄운다: 앞 코어가 꺼지는 중이면 그 끝을 60초까지 기다릴 수 있다. 기다리기 전에 알림을 그려 둔다
+                app.state.notify(t!("main.reconnecting"));
+                draw_now(terminal, app);
+                match app.reconnect(true).await {
+                    Ok(rx) => *notes = Some(rx),
+                    Err(e) => app.state.error(t!("main.reconnect_failed", error = format!("{e:#}"))),
+                }
+            }
             Flow::Reload => reload_plugins(app).await,
         }
     }
@@ -1085,6 +1124,7 @@ async fn wait_with_notes<T>(
                 None => {
                     *notes = None;
                     app.state.connected = false;
+                    app.state.drop_quit_confirm();
                 }
             },
         }
@@ -1160,7 +1200,7 @@ async fn agent_login(
         _ => {}
     }
     // 로그인이 도는 동안 생긴 일 (다른 곳에서 지운 세션 등)
-    let _ = apply(app, later, notes).await;
+    let _ = apply(terminal, app, later, notes).await;
     Ok(())
 }
 
@@ -1229,7 +1269,7 @@ async fn external_editor(
         // 고친 글로 흐름 보기의 미리 보기(화면 플러그인: on_ui("flows"))·문 답 창의 보고를 다시 읽는다
         app.state.report_edits += 1;
         app.state.refresh_gate_file();
-        let _ = apply(app, effects, notes).await;
+        let _ = apply(terminal, app, effects, notes).await;
         return Ok(());
     }
     let text = std::fs::read_to_string(&path);
@@ -1241,7 +1281,7 @@ async fn external_editor(
         (Ok(_), Err(e)) => app.state.error(t!("main.edited_read_failed", path = path.display(), error = e)),
     }
     // 에디터가 도는 동안 생긴 일 (다른 곳에서 지운 세션 등)
-    let _ = apply(app, later, notes).await;
+    let _ = apply(terminal, app, later, notes).await;
     Ok(())
 }
 

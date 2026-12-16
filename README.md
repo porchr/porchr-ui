@@ -38,7 +38,7 @@ porchr ui [SESSION] [OPTIONS]
 | `--screen <folder>` | Load this screen bundle folder (porchr-code) instead of the installed one (for development; also `PORCHR_SCREEN_DIR`) |
 | `--no-plugins` | Load no plugins at all, not even the screen bundle or `init.lua` (no theme, so the minimal look without colors; built-in keymap) |
 
-- If the core isn't running, porchr-ui starts it. Closing porchr-ui doesn't stop agents: the core owns them
+- If the core isn't running, porchr-ui starts it. What that core does when the last porchr-ui closes is the core setting `[core] on_ui_quit` ([config reference][config-core]): `drain` (default) finishes the work in progress (running turns, background tasks the agent left, queued session messages, the next step of an approved flow; not turns waiting for your answer) and then the core stops by itself, `keep` leaves the core running, `stop` stops it together with porchr-ui (if a turn or a background task is running, porchr-ui asks first: that work stops too). A core you started yourself (`porchr daemon`) or one another porchr-ui is still attached to is left alone, and agents keep running there. After closing, porchr-ui prints a line when the core is still running: why, how many turns and background tasks are left, and `porchr stop` to stop it now. Closed by a signal (the terminal went away), porchr-ui doesn't ask and the core follows the setting (with `stop`, it does what `drain` does)
 - If the connection to the core drops, the header line shows `[Disconnected from the core]` and porchr-ui attaches again when the core is back (it doesn't restart a core you stopped). `core.reconnect` (built-in Ctrl+R) starts the core if needed. Either way it continues after the last event it received
 - **Versions:** each time it attaches, porchr-ui sends `core.hello`. If the protocol differs, it says so in the header line and a notification and keeps running. If the installed porchr (`porchr --version` next to the executable or on PATH) differs from the running core, it shows one notification and the agent line `porchr 0.1.1 installed · core 0.1.0 running · porchr stop when no turn is running` (also when idle; always English, see "Agent line" below). Upgrading doesn't touch a running core; stopping it is up to you. Plugins get it as `core_gap` in the state table
 - **Config file:** `~/.config/porchr/config.toml` (`PORCHR_CONFIG`). porchr-ui reads `lang` at the top and the `[ui]` table; the core reads the rest. porchr-ui never writes to `~/.config`. All keys: [config reference][config]
@@ -433,7 +433,7 @@ cargo build && cargo test
 
 ## What it doesn't do
 
-- Own agent processes: the core does, so closing porchr-ui doesn't stop agents
+- Own agent processes: the core does. Closing porchr-ui doesn't stop agents by itself: what the core does then is its setting `[core] on_ui_quit` (above)
 - Call LLM APIs or handle login tokens
 - Edit what the agent CLI outputs (it changes only how it is shown)
 - Write to `~/.config`, or change your tmux or terminal config
@@ -461,3 +461,4 @@ cargo build && cargo test
 Apache-2.0. See [LICENSE](LICENSE). Code taken from Neovim·Vim: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 [config]: https://github.com/porchr/porchr/blob/main/docs/config.md
+[config-core]: https://github.com/porchr/porchr/blob/main/docs/config.md#core

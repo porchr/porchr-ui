@@ -281,7 +281,7 @@ porchr가 맡는 슬래시 명령. 입력창에서 보낸 글이 `/이름`(또�
 - **대화 창:** `block.next`, `block.prev`, `block.first`, `block.last`, `block.page_up`, `block.page_down`, `block.toggle`, `block.full`, `block.close`, `block.open`, `block.close_all`, `block.toggle_all`, `block.open_every`, `block.close_every`, `block.next_fold`, `block.prev_fold`, `block.fold_start`, `block.fold_end`, `block.reveal`, `block.yank`(블록 원문), `transcript.toggle_tools`, `turn.next`, `turn.prev`
 - **답:** `ask.focus`, `ask.leave`(답 창에 오기 전 창으로), `permission.allow`, `permission.deny`
 - **세션·에이전트:** `agent.cancel`, `session.new`, `session.new_sub`, `session.fork`, `session.delete`, `session.close_agent`, `session.yank`, `session.next_waiting`, `session.prev`, `session.next`, `session.other`, `tasks.jump`, `subs.jump`, `flow.handoff`, `permission_mode.next`, `usage.refresh`
-- **앱:** `core.reconnect`, `quit`, `setup.permission`, `setup.keymap`, `editor.open` (입력창 글을 `$VISUAL` → `$EDITOR` → `nvim` → `vi`로 편집한다. 0으로 끝나면 입력창 글을 바꾼다: 실행 취소 한 번, 보내지 않는다), `agent.login` (지금 세션 에이전트 CLI의 로그인: 화면을 넘겨 `porchr login --agent <에이전트>`를 돌리고, 끝나면 Enter를 기다렸다가 돌아온다. 0이 아니면 알린다)
+- **앱:** `core.reconnect`, `quit` (porchr-ui를 닫는다. 먼저 이 porchr-ui가 닫히면 코어가 무엇을 하나(코어 설정 `[core] on_ui_quit`)를 코어에 묻는다: `stop`이면 코어도 끄고, 도는 턴이나 백그라운드 작업이 있으면 확인 창(`kind = "quit"`)을 열어 예일 때만 코어에 다시 묻고 닫는다), `setup.permission`, `setup.keymap`, `editor.open` (입력창 글을 `$VISUAL` → `$EDITOR` → `nvim` → `vi`로 편집한다. 0으로 끝나면 입력창 글을 바꾼다: 실행 취소 한 번, 보내지 않는다), `agent.login` (지금 세션 에이전트 CLI의 로그인: 화면을 넘겨 `porchr login --agent <에이전트>`를 돌리고, 끝나면 Enter를 기다렸다가 돌아온다. 0이 아니면 알린다)
 - **찾기:** `search.forward`, `search.backward`, `search.next`, `search.prev`, `search.word_forward`, `search.word_backward`, `search.part_forward`, `search.part_backward`, `search.declaration`, `search.clear`, `search.sessions_word`
 - **마크·뛰기:** `mark.set`, `mark.jump`, `mark.jump_line`, `mark.next`, `mark.prev`, `mark.next_line`, `mark.prev_line`, `jump.older`, `jump.newer`, `change.older`, `change.newer`
 - **정보:** `info.char`(ga), `info.bytes`(g8), `info.position`(g Ctrl+g), `open.cursor`(gx)
@@ -761,7 +761,7 @@ UI의 사본:
 
 창 이름 `confirm`. 확인 창은 엔진 동작이 연다 (세션 지우기, 흐름 넘기기, 이어받기·보내기 충돌). 예를 고르면 할 일은 porchr-ui가 갖고 있다.
 
-- `porchr.confirm.get()` → nil 또는 `{ id, kind = "delete"·"flow_handoff"·"adopt_open"·"prompt_open"·"close_agent", title, lines, hint, alt = nil | { key = "m"·"f", keys } }`.
+- `porchr.confirm.get()` → nil 또는 `{ id, kind = "delete"·"flow_handoff"·"adopt_open"·"prompt_open"·"close_agent"·"quit", title, lines, hint, alt = nil | { key = "m"·"f", keys } }`.
 - `porchr.confirm.claim(id)`, `porchr.confirm.answer(id, "yes"·"alt"·"no")` → `true` 또는 `false, 까닭`.
 
 확인 창이 떠 있는 동안 키는 모두 확인 창으로 간다 (포커스와 상관없이 맡은 창의 키맵, 묶지 않은 키는 삼킨다). 마우스는 받지 않는다. 답은 모두 사용자가 누른 키로만 받는다. 예와 둘째 갈래는 지난 그림에 글이 다 보인 그 확인 창에만 받는다. 사용자 키로 열지 않은 확인 창 (코어의 답으로 뜬 충돌 창, 타이머) 은 보인 뒤 0.3초 안의 예와 그 안에 친 키 뒤 첫 예도 받지 않고, 답이 아닌 키가 올 때마다 그 시간을 다시 잰다. 맡아서 다 보이는 창이 없으면 가운데에 최소판 확인 창이 뜬다.
