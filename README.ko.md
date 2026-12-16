@@ -433,7 +433,7 @@ cargo build && cargo test
 
 ## 하지 않는 것
 
-- 에이전트 프로세스 소유: 코어가 맡는다. 그래서 porchr-ui를 꺼도 에이전트는 계속 돈다
+- 에이전트 프로세스 소유: 코어가 맡는다. porchr-ui를 꺼도 porchr-ui가 에이전트를 멈추지 않는다: 그 뒤 코어가 할 일은 코어 설정 `[core] on_ui_quit` (위)
 - LLM API 호출, 로그인 토큰 다루기
 - agent CLI 출력 고치기 (보이는 모양만 바꾼다)
 - `~/.config`에 쓰기, tmux·터미널 설정 고치기

@@ -433,7 +433,7 @@ cargo build && cargo test
 
 ## What it doesn't do
 
-- Own agent processes: the core does, so closing porchr-ui doesn't stop agents
+- Own agent processes: the core does. Closing porchr-ui doesn't stop agents by itself: what the core does then is its setting `[core] on_ui_quit` (above)
 - Call LLM APIs or handle login tokens
 - Edit what the agent CLI outputs (it changes only how it is shown)
 - Write to `~/.config`, or change your tmux or terminal config

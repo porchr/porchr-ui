@@ -1,5 +1,6 @@
 //! porchr-ui: porchr 코어에 붙는 UI 클라이언트이자 플러그인 플랫폼.
-//! 코어에 붙는 클라이언트일 뿐이라, 꺼도 에이전트는 계속 돈다. 코어와는 공개 프로토콜(`porchr-proto`)만 쓴다.
+//! 코어에 붙는 클라이언트일 뿐이라 에이전트는 코어가 맡는다: 닫은 뒤 코어가 할 일은 코어 설정 `[core] on_ui_quit` (quit.rs).
+//! 코어와는 공개 프로토콜(`porchr-proto`)만 쓴다.
 
 // 글 두 언어: locales/*.yml (키 하나에 en·ko), 고르는 것은 porchr_client::lang (설정 파일 맨 위 `lang` > 영어)
 rust_i18n::i18n!("locales", fallback = "en");
