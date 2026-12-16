@@ -59,6 +59,8 @@ pub enum InsKey {
 struct Snap {
     text: String,
     cursor: usize,
+    /// 그때 붙어 있던 그림 (실행 취소 나무에 글과 같이 적는다)
+    images: crate::undotree::Images,
 }
 
 /// 지난 고르기 (`gv`): 시작 자리, 커서 (줄, 줄 안 바이트), 종류, `$`로 줄 끝까지였나
@@ -141,6 +143,7 @@ pub struct TextInput {
     /// 다음 `end_insert`는 커서를 왼쪽으로 옮기지 않는다 (INSERT `Ctrl+o`)
     keep_cursor: bool,
     /// 붙인 그림 (attach.rs, 자리 글 `[Image #N]`). 자리 글을 지워도 남는다 (되돌리면 다시 보낸다): 보낼 때 글에 남은 것만 간다.
+    /// 실행 취소 나무의 상태마다 같이 적어, 글을 통째로 바꾼 것(보낸 글 불러오기·되감기, [`TextInput::set_images`])을 되돌리면 그 앞 그림이 돌아온다.
     /// 비우면(보낸 뒤) 같이 비운다
     images: Vec<std::sync::Arc<crate::attach::InputImage>>,
 }
@@ -162,9 +165,9 @@ impl TextInput {
         self.images.push(std::sync::Arc::new(img));
     }
 
-    /// 붙인 그림의 번호들
-    pub fn image_numbers(&self) -> Vec<u32> {
-        self.images.iter().map(|i| i.n).collect()
+    /// 붙인 그림을 통째로 바꾼다 (글을 통째로 바꿀 때: 보낸 글을 불러오거나 되감을 때). 그 앞 그림은 실행 취소 나무에 남는다
+    pub fn set_images(&mut self, images: Vec<crate::attach::InputImage>) {
+        self.images = images.into_iter().map(std::sync::Arc::new).collect();
     }
 
     /// 이 글과 같이 보낼 그림 (글에 자리 글이 남은 것, 처음 나온 차례)
@@ -619,7 +622,7 @@ impl TextInput {
     // ---- vim식 편집 ----
 
     fn snap(&self) -> Snap {
-        Snap { text: self.text.clone(), cursor: self.cursor }
+        Snap { text: self.text.clone(), cursor: self.cursor, images: self.images.clone() }
     }
 
     /// 바꾸기를 시작한다 (normal의 편집 명령): 앞 바꾸기를 끝내고, 지금 커서가 이 바꾸기의 시작 커서다
@@ -653,6 +656,7 @@ impl TextInput {
             Some(c) => self.undo.push(self.text.clone(), c),
             None => self.undo.absorb(&self.text),
         }
+        self.undo.set_images(self.images.clone());
     }
 
     /// `before`에서 지금 글까지가 실행 취소 한 번이다 (INSERT에서 나올 때, INSERT 화살표로 나눌 때)
@@ -663,6 +667,7 @@ impl TextInput {
                 Some(c) => self.undo.push(before.text.clone(), c),
                 None => self.undo.absorb(&before.text),
             }
+            self.undo.set_images(before.images.clone());
         }
         let ls = edit::line_start(&before.text, before.cursor.min(before.text.len()));
         self.undo_pending = Some((edit::line_of(&before.text, ls), before.cursor.min(before.text.len()) - ls));
@@ -1349,6 +1354,8 @@ impl TextInput {
                 continue;
             }
             self.go_undo_step(step, want);
+            // 그 상태의 그림 묶음으로 (글을 통째로 바꾼 것을 되돌리면 그 앞 글의 그림이 돌아온다)
+            self.images = self.undo.images().clone();
             self.want_col = None;
             return true;
         }
@@ -1363,6 +1370,7 @@ impl TextInput {
         for s in steps {
             self.go_undo_step(s, want);
         }
+        self.images = self.undo.images().clone();
         self.want_col = Some(want);
         true
     }

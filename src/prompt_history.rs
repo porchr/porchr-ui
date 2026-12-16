@@ -118,17 +118,21 @@ impl UiState {
     fn history_show(&mut self, i: usize) {
         let Some(b) = self.browse.as_mut() else { return };
         let (t, images) = match b.edits.remove(&i) {
-            Some(t) => (t, vec![]),
-            None => (self.input.fresh_with(&b.items[i].text), b.items[i].images.clone()),
+            Some(t) => (t, None),
+            None => (self.input.fresh_with(&b.items[i].text), Some(b.items[i].images.clone())),
         };
+        // 고친 자리면 그 그림 그대로, 아니면 보낸 글의 그림으로 (새 입력이라 그 앞 그림이 없다)
+        let read = images.map(|im| self.read_sent_images(&im));
         self.put_input(t);
-        self.attach_sent_images(&images);
+        if let Some(read) = read {
+            self.input.set_images(read);
+        }
     }
 
-    /// 보낸 글의 그림을 같은 번호로 다시 붙인다. 읽지 못한 그림은 알린다
-    fn attach_sent_images(&mut self, images: &[ResourceLink]) {
+    /// 보낸 글의 그림을 같은 번호로 읽는다. 읽지 못한 그림은 알린다
+    fn read_sent_images(&mut self, images: &[ResourceLink]) -> Vec<crate::attach::InputImage> {
         let images: Vec<crate::model::UserImage> = images.iter().map(crate::model::UserImage::from_link).collect();
-        self.restore_images(&images, |name, error| t!("prompt_history.image_lost", name = name, error = error));
+        self.read_images(&images, |name, error| t!("prompt_history.image_lost", name = name, error = error))
     }
 
     /// 쓰던 글로 돌아온다: 불러오기가 끝난다 (고친 글은 버린다)
@@ -165,19 +169,15 @@ impl UiState {
     /// (`$EDITOR`로 고친 글과 같다: 대화 창에서 찾기 창을 열었거나 입력창을 꺼 두었어도 모르는 새 쓰던 글이 바뀌지 않게).
     /// `images`(보낸 글의 그림)는 같은 번호로 다시 붙인다
     pub fn input_set(&mut self, text: &str, images: &[ResourceLink]) {
-        // 고른 글의 자리 글 번호가 쓰던 입력에 붙인 그림 번호와 겹치면 새 번호로: 쓰던 글의 그림은 그대로 남아 실행 취소로 돌아가면 그 글과
-        // 같이 가고, 고른 글의 자리 글이 쓰던 글의 그림을 데려가지 않는다 (그림은 실행 취소 기록에 없다). 불러오는 중이면 쓰던 글의 번호로
-        let taken = match &self.browse {
-            Some(b) => b.draft.image_numbers(),
-            None => self.input.image_numbers(),
-        };
-        let (text, images) = renumber(text, images, &taken);
-        self.input_replace(&text);
-        self.attach_sent_images(&images);
+        // 글과 그림을 통째로 (보낸 번호 그대로): 그 앞 글과 그림은 실행 취소 한 번으로 같이 돌아온다. 읽지 못한 그림의 자리 글은 아무 그림도
+        // 데려가지 않는다
+        let read = self.read_sent_images(images);
+        self.input_replace(text);
+        self.input.set_images(read);
     }
 
-    /// 입력창 글을 통째로 바꾼다 (실행 취소 한 번으로 그 앞 글, 불러오는 중이었으면 쓰던 글로 돌아온 뒤에). 그림은 건드리지 않는다
-    /// (멈춘 턴을 되감을 때: 입력창이 빈 때만이라 남은 그림은 글에 자리 글이 없다, rewind.rs)
+    /// 입력창 글을 통째로 바꾼다 (실행 취소 한 번으로 그 앞 글과 그 그림, 불러오는 중이었으면 쓰던 글로 돌아온 뒤에). 새 글의 그림은 부르는
+    /// 쪽이 [`crate::input::TextInput::set_images`]로 통째로 (찾기 창, 멈춘 턴 되감기)
     pub fn input_replace(&mut self, text: &str) {
         self.input_shown = true;
         if self.focus != crate::wins::WinName::INPUT {
@@ -254,22 +254,6 @@ pub fn result_json(r: &PromptHistoryResult) -> Value {
         })
         .collect();
     json!({ "items": items, "more": r.more, "indexing": r.indexing })
-}
-
-/// 글의 자리 글 `[Image #N]` 중 `taken`(이미 붙인 그림 번호)과 겹치는 번호를 새 번호로 (그 글의 그림 이름도 같이)
-fn renumber(text: &str, images: &[ResourceLink], taken: &[u32]) -> (String, Vec<ResourceLink>) {
-    use crate::attach::{name, placeholder, placeholders};
-    let used = placeholders(text);
-    let mut next = taken.iter().chain(used.iter()).max().copied().unwrap_or(0) + 1;
-    let (mut text, mut images) = (text.to_string(), images.to_vec());
-    for n in used.into_iter().filter(|n| taken.contains(n)) {
-        text = text.replace(&placeholder(n), &placeholder(next));
-        for l in images.iter_mut().filter(|l| l.name == name(n)) {
-            l.name = name(next);
-        }
-        next += 1;
-    }
-    (text, images)
 }
 
 /// 보낸 글의 그림 → Lua 표 (`{ name, uri, mime_type }`)

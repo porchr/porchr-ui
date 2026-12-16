@@ -200,8 +200,9 @@ fn history_window_brings_the_images_of_the_picked_message() {
     assert_eq!(t.st.input.images_for(t.st.input.text()).iter().map(|i| i.n).collect::<Vec<_>>(), [1], "고른 글의 그림");
 }
 
-/// 찾기 창에서 그림 든 글을 골라도 쓰던 글의 그림은 그대로 (번호가 겹치면 고른 글의 자리 글·그림을 새 번호로): 실행 취소 한 번이면 쓰던 글과
-/// 그 그림, 고른 글을 보내면 고른 글의 그림 (a). 고른 글의 그림 파일이 없으면 알리고, 그 자리 글이 쓰던 글의 같은 번호 그림을 데려가지 않는다 (b)
+/// 찾기 창에서 그림 든 글을 고르면 그 글과 그 그림으로 통째로 (보낸 번호 그대로): 실행 취소 한 번이면 쓰던 글과 그 그림, 다시 하기면 고른 글과
+/// 그 그림 (a). 고른 글의 그림 파일이 없으면 알리고, 그 자리 글이 쓰던 글의 같은 번호 그림을 데려가지 않는다 (b). 앞서 고른 글의 그림·자리 글을
+/// 지운 그림이 있어도 번호는 그대로 (c, d)
 #[test]
 fn history_window_keeps_the_draft_images_apart() {
     let d = crate::testdir::TestDir::new("history-window-draft-images");
@@ -218,10 +219,13 @@ fn history_window_keeps_the_draft_images_apart() {
     let (id, _, _) = asked(&t.run("search.history")).unwrap();
     answer(&mut t, id, vec![PromptHistoryItem { images: vec![link(1, &b)], ..item("s1", 7, "picked [Image #1]") }], false);
     t.press("<CR>");
-    assert_eq!(sent(&t.st), [lb], "고른 글을 보내면 고른 글의 그림 B: {}", t.st.input.text());
+    assert_eq!(t.st.input.text(), "picked [Image #1]", "보낸 번호 그대로");
+    assert_eq!(sent(&t.st), [lb], "고른 글을 보내면 고른 글의 그림 B");
     assert!(t.st.input.undo());
     assert_eq!(t.st.input.text(), "draft [Image #1]");
     assert_eq!(sent(&t.st), [la], "실행 취소 한 번이면 쓰던 글과 그 그림 A");
+    assert!(t.st.input.redo());
+    assert_eq!((t.st.input.text(), sent(&t.st)), ("picked [Image #1]", vec![lb]), "다시 하기면 고른 글과 B");
     // (b) 쓰던 글 #2 = A, 고른 글 #2의 파일이 없다
     let mut t = history_t(sessions());
     t.st.input.add_image(crate::attach::InputImage::new(2, std::fs::read(&a).unwrap()).unwrap());
@@ -230,7 +234,28 @@ fn history_window_keeps_the_draft_images_apart() {
     answer(&mut t, id, vec![PromptHistoryItem { images: vec![link(2, &d.join("지운.png"))], ..item("s1", 8, "y [Image #2]") }], false);
     t.press("<CR>");
     assert!(t.st.history.iter().any(|n| n.msg.contains("다시 붙이지 못했다")), "알린다");
-    assert!(sent(&t.st).is_empty(), "고른 글의 자리 글이 쓰던 글의 그림 A를 데려가지 않는다: {} {:?}", t.st.input.text(), sent(&t.st));
+    assert_eq!(t.st.input.text(), "y [Image #2]");
+    assert!(sent(&t.st).is_empty(), "고른 글의 자리 글이 쓰던 글의 그림 A를 데려가지 않는다: {:?}", sent(&t.st));
+    // (c) 빈 입력창에서 B의 글을 고른 뒤 C의 글을 고르면 C의 글은 보낸 번호 그대로
+    let c = d.join("c.png");
+    std::fs::write(&c, crate::attach::tests::png(7, 1)).unwrap();
+    let lc = std::fs::read(&c).unwrap().len();
+    let mut t = history_t(sessions());
+    for (seq, text, img) in [(9, "first [Image #1]", &b), (10, "second [Image #1]", &c)] {
+        let (id, _, _) = asked(&t.run("search.history")).unwrap();
+        answer(&mut t, id, vec![PromptHistoryItem { images: vec![link(1, img)], ..item("s1", seq, text) }], false);
+        t.press("<CR>");
+    }
+    assert_eq!((t.st.input.text(), sent(&t.st)), ("second [Image #1]", vec![lc]), "앞서 고른 글의 그림이 번호를 밀지 않는다");
+    // (d) 그림 A를 붙였다 글만 지운 빈 입력창에서 고르면 번호 그대로
+    let mut t = history_t(sessions());
+    t.st.input.add_image(crate::attach::InputImage::new(1, std::fs::read(&a).unwrap()).unwrap());
+    t.st.input.insert_str("[Image #1]");
+    t.st.input.replace_all(String::new(), false);
+    let (id, _, _) = asked(&t.run("search.history")).unwrap();
+    answer(&mut t, id, vec![PromptHistoryItem { images: vec![link(1, &c)], ..item("s1", 11, "again [Image #1]") }], false);
+    t.press("<CR>");
+    assert_eq!((t.st.input.text(), sent(&t.st)), ("again [Image #1]", vec![lc]), "자리 글을 지운 그림이 번호를 밀지 않는다");
 }
 
 /// INSERT를 연 명령의 숫자(`3i`)·마무리할 바꾸기(`cw`)는 불러온 글의 INSERT에 붙지 않는다

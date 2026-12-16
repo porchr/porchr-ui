@@ -597,5 +597,17 @@ pub(crate) mod tests {
         let back = st.input.images_for(st.input.text());
         assert_eq!(back.len(), 1);
         assert_eq!((back[0].n, back[0].data.as_slice()), (1, std::fs::read(&a).unwrap().as_slice()), "되돌린 글의 #1은 되감은 그림 (남아 있던 #1이 아니다)");
+        // 되감은 글의 그림 파일이 없으면: 알리고, 남아 있던 같은 번호 그림을 데려가지 않는다
+        let mut st = UiState::new("s".into(), d.display().to_string(), None);
+        st.apply_event(&raw(1, EventBody::SessionState(SessionStatePatch { state: Some(SessionState::Running), ..Default::default() })));
+        st.apply_event(&raw(2, EventBody::UserMessageChunk(ContentChunk::text("stopped [Image #1]", None))));
+        st.apply_event(&raw(3, link(&d.join("지운.png"), "Image #1")));
+        st.attach_images(vec![png(2, 2)]).unwrap();
+        st.input.replace_all(String::new(), false);
+        assert!(st.cancel_allows_rewind());
+        st.apply_event(&raw(4, EventBody::TurnEnded(TurnEnded::new("cancelled", false))));
+        st.apply_event(&raw(5, EventBody::TurnRewound(TurnRewound { prompt_seq: 2, text: "stopped [Image #1]".into() })));
+        assert_eq!(st.input.text(), "stopped [Image #1]");
+        assert!(st.input.images_for(st.input.text()).is_empty(), "남아 있던 #1을 보내지 않는다");
     }
 }
