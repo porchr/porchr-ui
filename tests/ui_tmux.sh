@@ -1496,7 +1496,7 @@ wait_count "$TE" 1 || fail "턴이 끝나야 한다"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 pass "기본값 tmux ($TV, escape-time $ESC_TIME): 한글, Alt+Enter·Ctrl+J 줄바꿈, Esc ${ESC_MS}ms, Shift+Enter는 Enter로·tmux가 받은 C-ㅜ는 ㅜ로 옴 (extended-keys off), allow-passthrough off"
 
-# --- 백그라운드 작업 줄·effort: 첫 턴이 끝나도 남은 작업 둘(백그라운드 명령·서브에이전트)이 입력창 밑 한 줄에,
+# --- 백그라운드 작업 줄·effort: 첫 턴이 끝나도 남은 작업 둘(백그라운드 명령·서브에이전트)이 입력창 밑 한 줄에, 트리에 ↻,
 # Space ab로 그 작업을 띄운 블록, 둘째 턴에서 다 끝나면 줄이 없다. 머리줄 모델 옆에 get_settings의 effort ---
 "$BIN" stop > /dev/null
 export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/background_tasks.jsonl" PORCHR_FAKE_DELAY=0.002 PORCHR_FAKE_EFFORT=xhigh
@@ -1511,6 +1511,9 @@ has "Review the diff… · <leader>ab 가기$" || fail "100칸에서는 다 들�
 [ "$(line_of '↻ 백그라운드 2')" = "$(( $(header_row) - 1 ))" ] || fail "백그라운드 작업 줄은 머리줄 바로 위"
 [ "$(line_of '↻ 백그라운드 2')" = "$(( $(line_of '^└') + 1 ))" ] || fail "입력창 바로 밑"
 wait_hdr "| eff xhigh" || fail "머리줄 왼쪽 끝 effort (get_settings의 applied.effort)"
+# 세션 트리: 쉬지만 백그라운드 작업이 남은 세션은 ↻ (코어 세션 목록의 backgroundTaskCount, porchr#56)
+keys Space; text "e"; wait_for "│.*↻  " || fail "트리: 쉬지만 백그라운드 작업이 남은 세션은 ↻"
+text "q"; wait_for_gone "│.*↻  " || fail "트리 q로 닫기"
 keys Space; text "ab"; sleep 0.3
 screen | grep -q "▌.*Bash cargo build" || fail "Space ab는 대화 창의 첫 작업(백그라운드 명령)을 띄운 블록으로"
 keys Space; text "ab"; sleep 0.3
@@ -1519,11 +1522,14 @@ keys C-j; wait_for "┌ 입력 · NORMAL" || fail "Ctrl+j로 입력창"
 text "i"; text "끝났어?"; keys Enter
 wait_for "둘 다 끝났다." || fail "둘째 턴"
 sleep 0.3; has "↻ 백그라운드" && fail "다 끝나면 줄이 없다"
+keys Space; text "e"; wait_for "┌ 세션 " || fail "트리"
+has "│.*↻  " && fail "작업이 다 끝나면 트리도 쉼 아이콘"
+text "q"; sleep 0.2
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 # 이 녹화·effort로 띄운 코어를 끈다: 뒤 장면이 제 녹화로 돌게
 "$BIN" stop > /dev/null
 unset PORCHR_FAKE_EFFORT
-pass "백그라운드 작업 줄: 턴이 끝나도 입력창 밑에, Space ab로 그 블록, 끝나면 사라진다. 머리줄 모델 옆 effort"
+pass "백그라운드 작업 줄: 턴이 끝나도 입력창 밑에·트리에 ↻, Space ab로 그 블록, 끝나면 사라진다. 머리줄 모델 옆 effort"
 
 # --- 영어: 설정 파일에 lang이 없으면 porchr-ui 글이 영어다 (셸 로케일은 보지 않는다).
 # 단위 시험은 한국어로 못 박혀 있어서 영어 글은 여기서 본다. 데이터 폴더의 porchr-nvim은 앞 장면이 지웠다 → 사본 ---
@@ -1576,6 +1582,21 @@ ui "$SEN" --plugin "'$TMP/nvim-copy'"; wait_for "┌ Input · NORMAL" || fail "p
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 printf "$KO" > "$PORCHR_CONFIG"
 pass "턴 끝 알림: 뒤에 있는 UI 창의 세션 턴이 끝나면 tmux 벨 표시, notify_turn_end = false면 없음"
+
+# --- 에이전트 프로세스 닫기 (이어서: 앞 장면의 세션, porchr#57): porchr-nvim Space bx는 쉬는 세션의 에이전트 프로세스를 묻지 않고
+#     닫는다 (코어 session.close: porchr ls에 exited, 닫았다는 알림), 끝남이면 알리기만, 다음 글이 다시 띄운다 ---
+ui "$SEN" --plugin "'$TMP/nvim-copy'"; wait_for "┌ 입력 · NORMAL" || fail "porchr-nvim"
+LS="$("$BIN" ls)"; grep "$SEN" <<<"$LS" | grep -q " idle " || fail "닫기 전에는 쉼: $LS"
+keys Space; text "bx"
+wait_for "닫았다" || fail "Space bx: 쉬는 세션은 묻지 않고 닫는다"
+has "에이전트 프로세스 닫기 " && fail "쉬는 세션은 확인 창이 없다"
+LS="$("$BIN" ls)"; grep "$SEN" <<<"$LS" | grep -q " exited " || fail "프로세스가 끝났다: $LS"
+keys Space; text "bx"
+wait_for "프로세스가 없다" || fail "끝남이면 알리기만"
+"$BIN" prompt "$SEN" "닫은 뒤 다시" --wait > /dev/null || fail "다음 글이 에이전트를 다시 띄운다"
+LS="$("$BIN" ls)"; grep "$SEN" <<<"$LS" | grep -q " idle " || fail "다시 띄운 뒤 쉼: $LS"
+keys Space; text "qq"; wait_for "\[ui 끝남\]"
+pass "에이전트 프로세스 닫기: Space bx는 쉬는 세션을 바로 닫는다(exited, 알림), 끝남이면 알리기만, 다음 글이 다시 띄운다"
 
 # --- /clear 새 세션: 보던 화면이 새 세션으로 옮겨 간다(쓰던 글도), 맨 위 이어짐 줄 Enter로 앞 세션 끝에,
 #     그 끝 줄 Enter로 다시 새 세션 ---
