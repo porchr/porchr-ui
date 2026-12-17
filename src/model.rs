@@ -867,6 +867,9 @@ pub struct Transcript {
     absorbed: Option<usize>,
     /// 작업 과정(Work)마다의 접힘과 숨김 동안 편 것 (판: 대화 창이 덮개를 다시 셀지 본다)
     pub work: crate::tracked::Tracked<WorkView>,
+    /// 부모 도구를 못 찾아 맨 위 블록이 된 서브에이전트 안쪽 블록 (그 블록을 만든 이벤트의 seq): 블록에는 `_meta`가 남지 않아 따로 둔다.
+    /// 그 이벤트의 역할처럼 Work다 ([`Transcript::block_role`])
+    inner: std::collections::HashSet<u64>,
     /// Work 범위와 블록마다 덮개를 담아 둔 것 ([`Transcript::work_layout`]). 대화 글에 두어 다른 세션을 보이는 window를 그릴 때 서로 지우지 않는다
     work_cache: std::cell::RefCell<Option<WorkCache>>,
 }
@@ -887,7 +890,14 @@ impl Transcript {
             return false;
         }
         self.last_seq = ev.seq;
+        // 서브에이전트 안쪽 이벤트: 부모 도구 블록을 못 찾으면 맨 위 블록이 된다 (사용자 조각은 부모가 있어도 맨 위 블록이다: 코어는 내지
+        // 않지만 proto 규칙은 Work로 본다)
+        let mut inner = false;
         if let Some(t) = ev.typed() {
+            inner = match &t.body {
+                EventBody::UserMessageChunk(c) => c.parent_tool_call_id().is_some(),
+                body => parent_of(body).is_some(),
+            };
             if let EventBody::SessionState(SessionStatePatch { state: Some(s), .. }) = &t.body {
                 let was = self.status.state.is_some_and(|x| x.in_turn());
                 if !s.in_turn() {
@@ -926,6 +936,9 @@ impl Transcript {
             }
         }
         // 이 이벤트가 만든 블록 (블록은 뒤에 붙기만 한다)
+        if inner && self.seqs.len() < self.items.len() {
+            self.inner.insert(ev.seq);
+        }
         while self.seqs.len() < self.items.len() {
             self.seqs.push(ev.seq);
         }
@@ -988,9 +1001,18 @@ impl Transcript {
         self.seqs.get(i).copied().unwrap_or(i as u64)
     }
 
+    /// 블록 i의 Work 역할: 블록 종류로 ([`work_role`]). 부모 도구를 못 찾아 맨 위 블록이 된 서브에이전트 안쪽 것은 그 이벤트의 역할처럼 Work
+    pub fn block_role(&self, i: usize) -> WorkRole {
+        if self.inner.contains(&self.block_key(i)) {
+            WorkRole::Work
+        } else {
+            work_role(&self.items[i])
+        }
+    }
+
     /// 블록 목록의 Work 범위들 (porchr-proto 규칙, 차례대로)
     pub fn work_spans(&self) -> Vec<std::ops::Range<usize>> {
-        let roles: Vec<WorkRole> = self.items.iter().map(work_role).collect();
+        let roles: Vec<WorkRole> = (0..self.items.len()).map(|i| self.block_role(i)).collect();
         porchr_proto::work_spans(&roles)
     }
 
@@ -2033,8 +2055,8 @@ pub mod tests {
             let before = t.items.len();
             t.apply(ev);
             let want = ev.typed().unwrap().body.work_role();
-            for (i, it) in t.items.iter().enumerate().skip(before) {
-                assert_eq!(work_role(it), want, "{what}: 블록 {i} {it:?}");
+            for i in before..t.items.len() {
+                assert_eq!(t.block_role(i), want, "{what}: 블록 {i} {:?}", t.items[i]);
             }
             t.items.len() > before
         }
@@ -2073,6 +2095,19 @@ pub mod tests {
             out(AgentOutputKind::PeerMessage, Some(serde_json::json!({"porchr": {"peer": {"cli": "Claude Code", "task": "a1"}}}))),
             out(AgentOutputKind::Hook, Some(serde_json::json!({"porchr": {"parentToolCallId": "gone"}}))),
         ];
+        // 부모 도구를 못 찾은 서브에이전트 안쪽 글·생각·사용자 조각·도구 호출도 Work (맨 위 블록이 된다)
+        let gone = serde_json::json!({"porchr": {"parentToolCallId": "gone"}});
+        let inner = |t: &str, id: &str| {
+            let mut c = ContentChunk::text(t, Some(id.into()));
+            c.meta = Some(gone.clone());
+            c
+        };
+        bodies.extend([
+            EventBody::AgentMessageChunk(inner("안쪽 글", "im")),
+            EventBody::AgentThoughtChunk(inner("안쪽 생각", "it")),
+            EventBody::UserMessageChunk(inner("안쪽 사용자 조각", "iu")),
+            serde_json::from_value::<EventBody>(serde_json::json!({"kind": "tool_call", "payload": {"toolCallId": "it1", "title": "Read", "_meta": gone}})).unwrap(),
+        ]);
         use AgentOutputKind::*;
         for k in [TaskNotification, Hook, CliText, Interrupted, Stderr, UnsupportedRequest, Unlisted, PeerMessage, Unknown] {
             bodies.push(out(k, None));
@@ -2088,6 +2123,37 @@ pub mod tests {
             for ev in fixture(name) {
                 check(&mut t, &ev, name);
             }
+        }
+    }
+
+    /// 부모 도구를 못 찾아 맨 위 블록이 된 서브에이전트 안쪽 글·생각·사용자 조각도 proto(다른 세션의 대화 읽기)처럼 Work다 (porchr#62):
+    /// 블록으로 센 Work 범위와 이벤트 역할로 센 범위가 같다
+    #[test]
+    fn orphan_subagent_chunks_are_work() {
+        let inner = serde_json::json!({"porchr": {"parentToolCallId": "gone"}});
+        let chunk = |t: &str, id: &str| {
+            let mut c = ContentChunk::text(t, Some(id.into()));
+            c.meta = Some(inner.clone());
+            c
+        };
+        let tool = serde_json::from_value::<EventBody>(serde_json::json!({"kind": "tool_call", "payload": {"toolCallId": "t1", "title": "Read"}})).unwrap();
+        for orphan in [
+            EventBody::AgentMessageChunk(chunk("서브에이전트 안쪽 글", "m9")),
+            EventBody::AgentThoughtChunk(chunk("서브에이전트 안쪽 생각", "t9")),
+            EventBody::UserMessageChunk(chunk("서브에이전트에 준 글", "u9")),
+        ] {
+            let bodies = vec![
+                EventBody::UserMessageChunk(ContentChunk::text("질문", Some("u1".into()))),
+                tool.clone(),
+                orphan.clone(),
+                agent("끝 글", Some("m2")),
+                EventBody::TurnEnded(porchr_proto::TurnEnded::new("end_turn", false)),
+            ];
+            let roles: Vec<WorkRole> = bodies.iter().map(|b| b.work_role()).collect();
+            let mut t = Transcript::default();
+            feed(&mut t, bodies);
+            assert_eq!(t.items.len(), 5, "{:?}", t.items);
+            assert_eq!(t.work_spans(), porchr_proto::work_spans(&roles), "{orphan:?}");
         }
     }
 
