@@ -1,4 +1,6 @@
 # nvim 맞대기 시험. 줄: 키<Tab>글. 글의 첫 | 가 커서, \n 줄바꿈, \t 탭, \| \\ 는 그 글자.
+# 입력창은 탭을 한 칸으로 그리고 숫자 없는 j k(화면 줄)는 그린 칸으로 센다 (nvim은 탭을 tabstop까지로 센다): 탭 줄을 오가는 맞대기는
+# 숫자를 준 1j 1k(글 줄, nvim처럼 tabstop)로 센다. 그린 화면 줄 이동은 input.rs screen_moves_follow_drawn_rows
 # 고치면 tests/vim_expect.sh로 nvim.jsonl을 다시 만든다. porchr-ui 쪽은 src/vim_parity.rs
 
 # 이동
@@ -79,7 +81,8 @@ cfbX<Esc>	|abcabc
 yfb	|aab
 fbd;	|abcabc
 vfbd	|abcabc
-fb	|a\nb
+
+# (f F t T ; ,가 줄을 넘는 것·칠하기는 flash.txt: flash.nvim을 얹은 nvim과 맞댄다)
 
 # 이동 ge gE % N% ( ) + - _ g_ | go
 ge	foo b|ar
@@ -144,6 +147,30 @@ gjgj	|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb
 gj	|ab\ncd
 gk	ab\n|cd
 dg$	|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+# LazyVim j k: 숫자 없으면 화면 줄, 숫자를 주면 글 줄, 연산자 뒤는 글 줄 (normal·visual)
+j	aa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb
+jj	aa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbcd
+1j	aa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbcd
+k	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaa
+k	ab\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaa
+1k	ab\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaa
+<Down>	|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb
+<Up>	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaa
+vjd	a|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb
+v1jd	a|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbc
+Vjd	a|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb\nc
+dj	a|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb\nc
+yk	x\na|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+# 탭이 든 감긴 줄은 맞대지 않는다: 입력창은 탭을 한 칸으로 감고 그리고, 숫자 없는 화면 줄 이동은 그린 화면 줄을 따른다
+# (nvim은 탭을 tabstop까지로 감는다. input.rs screen_moves_follow_drawn_rows)
+# 넓은 글자가 화면 줄 끝에 들어가지 않아 다음 화면 줄로 간 감긴 줄 (그 앞 빈칸도 화면 열로 센다)
+j	a가가가가가가가가가가가가가가가가가가가|가가가가가가\nb
+k	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa가|나다
+gj	a가가가가가가가가가가가가가가가가가가가|가가가가가가\nb
+gk	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa가|나다
+jj	|a가가가가가가가가가가가가가가가가가가가가가가가가가\nb
+j	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|가나다\nb
+vjd	a가가가가가가가가가가가가가가가가가가가|가가가가가가\nbc
 
 # 연산자 d c y
 dw	foo |bar baz
@@ -221,7 +248,7 @@ g~iw	|한글ab
 <j	    |a\n  b
 >>	\t|a
 
-# 편집 r J gJ ~ s S Y gp gP gI Ctrl-A Ctrl-X
+# 편집 r J gJ ~ Y gp gP gI Ctrl-A Ctrl-X (s S는 LazyVim처럼 묶지 않아 같은 일의 cl cc, visual은 c R로)
 r-	|abc
 3r-	|abcd
 5r-	|abc
@@ -261,12 +288,12 @@ gJ	|a\n> b
 ~	a|b
 ~	|가나
 ~	|
-s	a|bc
-sX<Esc>	a|bc
-3sX<Esc>	|abcd
-SX<Esc>	  a|bc
-SX<Esc>	|a\nb
-2SX<Esc>	|a\nb\nc
+cl	a|bc
+clX<Esc>	a|bc
+3clX<Esc>	|abcd
+ccX<Esc>	  a|bc
+ccX<Esc>	|a\nb
+2ccX<Esc>	|a\nb\nc
 Y	a|bc
 2Y	a|b\ncd
 yiwgp	|ab
@@ -392,7 +419,7 @@ vC<Esc>	a|b\ncd
 vCx<Esc>	a|b\ncd
 vjX	a|b\ncd\nef
 vR<Esc>	a|b
-vSx<Esc>	a|b
+vRx<Esc>	a|b
 v>	|a
 vj>	|a\nb
 V<	 |a
@@ -514,10 +541,10 @@ r-l.	|abc
 5<C-a>.	|1
 <C-a>3.	|1
 cct<Esc>j.	|a\nb
-SX<Esc>j.	|a\nb
+ccX<Esc>j.	|a\nb
 CX<Esc>j.	a|b\nab
 Dj.	a|b\nab
-sY<Esc>j.	a|b\nab
+clY<Esc>j.	a|b\nab
 Xj.	ab|\nab
 dd.	|a\nb\nc
 2dd.	|a\nb\nc\nd\ne
@@ -552,7 +579,7 @@ v%d	|(a\nb) c
 vitd	<a>x|y</a>
 viwc가<Esc>	foo |bar
 Vjc가<Esc>	  |a\n  b
-vjS가<Esc>	  |a\n  b
+vjR가<Esc>	  |a\n  b
 cw가<Esc>	|한글, 단어
 dw	|한글, 단어
 de	|한글, 단어
@@ -1073,9 +1100,9 @@ vj.	ab|cd\ne\nf
 vjd.	ab|cd\ne\nf\ngh\nij
 
 # 탭은 다음 tabstop까지 센다 (nvim virtcol): j k |가 탭 줄에서 같은 글자로
-jx	a|bc\n\tde
+1jx	a|bc\n\tde
 jjx	abcdefghij|k\n\tde\nabcdefghijkl
-kx	\tab\nabcdefgh|ij
+1kx	\tab\nabcdefgh|ij
 9|x	|\tdef
 j$k	|a\n\tb
 
@@ -1103,9 +1130,9 @@ j$k	|a\n\tb
 <C-v>jX	ab|cd\nefgh\nijkl
 <C-v>jY	ab|cd\nefgh\nijkl
 <C-v>jC	ab|cd\nefgh\nijkl
-<C-v>jS	ab|cd\nefgh\nijkl
 <C-v>jR	ab|cd\nefgh\nijkl
-<C-v>js	ab|cd\nefgh\nijkl
+<C-v>jR	ab|cd\nefgh\nijkl
+<C-v>jc	ab|cd\nefgh\nijkl
 <C-v>j$y	ab|cd\ne
 <C-v>j$d	ab|cd\ne
 <C-v>IX<Esc>	a|bc
@@ -1255,17 +1282,17 @@ vly<C-v>jp	ab|cd\nefgh
 <C-v>jlly	a|bcdef\n가나다라
 <C-v>j>	a|bcdef\n가나다라
 <C-v>jlyjp	가|나다\nabcdef\nabcdef
-<C-v>jd	a|bc\n\tde
-<C-v>jy	a|bc\n\tde
-<C-v>jIX<Esc>	a|bc\n\tde
-<C-v>jAX<Esc>	a|bc\n\tde
-<C-v>jrX	a|bc\n\tde
-<C-v>jcX<Esc>	a|bc\n\tde
-<C-v>j>	a|bc\n\tde
-<C-v>j<lt>	a|bc\n\tde
+<C-v>1jd	a|bc\n\tde
+<C-v>1jy	a|bc\n\tde
+<C-v>1jIX<Esc>	a|bc\n\tde
+<C-v>1jAX<Esc>	a|bc\n\tde
+<C-v>1jrX	a|bc\n\tde
+<C-v>1jcX<Esc>	a|bc\n\tde
+<C-v>1j>	a|bc\n\tde
+<C-v>1j<lt>	a|bc\n\tde
 <C-v>j$d	a|bc\n\tde
-<C-v>jlyjp	a|bc\n\tde\nxyz
-<C-v>jlyp	ab|c\n\tdefghijk
+<C-v>1jly1jp	a|bc\n\tde\nxyz
+<C-v>1jlyp	ab|c\n\tdefghijk
 <C-v>jIX<Esc>	|\nabc
 <C-v>jAX<Esc>	|\nabc
 <C-v>jd	|\nabc
@@ -1279,8 +1306,8 @@ vly<C-v>jp	ab|cd\nefgh
 <C-v>jj2AXY<Esc>	ab|cd\nefgh\nijkl
 <C-v>jjcXY<Esc>	ab|cd\n\nijkl
 <C-v>jjCXY<Esc>	ab|cd\nef\nijkl
-<C-v>jjsXY<Esc>	ab|cd\nefgh\nijkl
-<C-v>jjSXY<Esc>	ab|cd\nefgh\nijkl
+<C-v>jjcXY<Esc>	ab|cd\nefgh\nijkl
+<C-v>jjRXY<Esc>	ab|cd\nefgh\nijkl
 <C-v>jjDP	ab|cd\nefgh\nijkl
 <C-v>jj$y$p	ab|cd\nef\nijkl
 <C-v>jj$yjjp	ab|cd\nef\nijkl
@@ -1361,15 +1388,15 @@ gU<C-v>j	ab|cd\nefgh
 <C-v>jAX<Esc>	a|👍b\n🇰🇷cd
 <C-v>jlrX	|👨‍👩‍👧x\nabc
 <C-v>jllr👍	|abc\nabc
-<C-v>jlllx	abc|defghijk\n\tdefghij
+<C-v>1jlllx	abc|defghijk\n\tdefghij
 <C-v>jlllIX<Esc>	abc|defghijk\n\tdefghij
-<C-v>jlllAX<Esc>	abc|defghijk\n\tdefghij
-<C-v>jlllcX<Esc>	abc|defghijk\n\tdefghij
-<C-v>jlllr가	abc|defghijk\n\tdefghij
+<C-v>1jlllAX<Esc>	abc|defghijk\n\tdefghij
+<C-v>1jlllcX<Esc>	abc|defghijk\n\tdefghij
+<C-v>1jlllr가	abc|defghijk\n\tdefghij
 <C-v>jlll<lt>	abc|defghijk\nab\t\tdefghij
-<C-v>j3<lt>	abc|defghijk\nab\t\tdefghij
-<C-v>jlllyjjp	abc|defghijk\nxyz\n\tdefghij
-<C-v>jlllyjjzp	abc|defghijk\nxyz\n\tdefghij
+<C-v>1j3<lt>	abc|defghijk\nab\t\tdefghij
+<C-v>1jllly1j1jp	abc|defghijk\nxyz\n\tdefghij
+<C-v>1jllly1j1jzp	abc|defghijk\nxyz\n\tdefghij
 <C-v>jhAX<Esc>	\t|x\n\ty
 <C-v>jh<lt>	\t|x\n\ty
 <C-v>jj$AX<Esc>	|\n\n
@@ -1437,12 +1464,12 @@ r가0x	a다|라
 <C-v>jcXYZ<C-j>가나<Esc>	ab|cd\nefgh
 <C-v>kc<C-r>"<Esc>	éx\n|👍🏽ab
 <C-v>jcXYZW<C-j>가나<Esc>	ab|cd\nefgh
-jx	|\tx\nabcdefghij
-kx	abcdefghij\n|\tx
-<C-v>jyjjp	\t|x\nab\nabc\nabcd
-<C-v>jlOd	a|\tb\nabcdefghijk
+1jx	|\tx\nabcdefghij
+1kx	abcdefghij\n|\tx
+<C-v>1jy1j1jp	\t|x\nab\nabc\nabcd
+<C-v>1jlOd	a|\tb\nabcdefghijk
 <C-v>ekd	abcdef\nab|c
-<C-v>lfzkd	ab\n|x\nab
+<C-v>lfzgkd	ab\n|x\nab
 <C-v>2j$Wd	가\n12 34\n|가\t나\nabcdef
 <C-v>jl<Esc>ggOnew<Esc>gvd	ab|cd\nefgh\nijkl
 <C-v>jl<Esc>ggddgvd	xy\nab|cd\nefgh\nijkl
@@ -1507,7 +1534,7 @@ x~uj	|abc\nxyz
 xu~g-.	|abc
 # 여러 바이트 글자: 바꾸기를 시작한 커서(앞 글의 바이트 열)가 다시 한 글에서 글자 가운데면 그 글자의 처음으로 (nvim check_cursor)
 cc한글<Esc>u<C-r>	ab|cd
-S한글<Esc>u<C-r>	ab|cd
+cc한글<Esc>u<C-r>	ab|cd
 Vc한<Esc>u<C-r>	ab|cd
 ciw한글<Esc>u<C-r>	ab|cd
 ciw한글<Esc>ug+	ab|cd
@@ -1553,7 +1580,7 @@ ccxyz<Esc>u	ab|cd
 ccxyz<Esc>u<C-r>	ab|cd
 ccxyz<Esc>u	  ab|cd
 ccxyz<Esc>u<C-r>	  ab|cd
-Sxyz<Esc>u	  ab|cd
+ccxyz<Esc>u	  ab|cd
 ccxyz<Esc>u	   |
 2ccxyz<Esc>u	  ab|cd\n  ef
 2ccxyz<Esc>u	  ab|cd\nefghijk
@@ -1562,10 +1589,10 @@ Vcxyz<Esc>u	  ab|cd
 Vcxyz<Esc>u<C-r>	  ab|cd
 Vjcxyz<Esc>u	  ab|cd\n  ef
 Vjcxyz<Esc>u	ab\n  c|d
-vSxyz<Esc>u	  ab|cd
-VSxyz<Esc>u	  ab|cd
+vRxyz<Esc>u	  ab|cd
+VRxyz<Esc>u	  ab|cd
 vCxyz<Esc>u	  ab|cd
-vjSxyz<Esc>u	  ab|cd\n  ef
+vjRxyz<Esc>u	  ab|cd\n  ef
 ccxyz<Esc>g-g+	  ab|cd
 cjxyz<Esc>u	  ab|cd\nef
 ckxyz<Esc>u	ab\n  ef|gh
@@ -1599,7 +1626,7 @@ jdkp	abcdef\nab|cd\ngh
 # 위로 고른 줄 단위 visual은 커서 자리에서 시작한다 (고르기를 시작한 줄의 처음과 커서 중 앞의 것), 위로 가는 줄 이동은 이동이 간 자리
 jVkdu	ab\ncd|ef\ngh
 jVkcxy<Esc>u	ab\ncd|ef\ngh
-jVkSxy<Esc>u	ab\ncd|ef\ngh
+jVkRxy<Esc>u	ab\ncd|ef\ngh
 jvkDu	ab\ncd|ef\ngh
 jvkXu	ab\ncd|ef\ngh
 jvkCxy<Esc>u	ab\ncd|ef\ngh

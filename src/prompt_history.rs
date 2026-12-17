@@ -10,25 +10,43 @@
 //! - 불러온 글은 사용자가 친 글이 아니다: 자동완성이 그 글로 메뉴를 열지 않는다 (`/`로 시작하는 글을 불러와도 슬래시 메뉴가 다음 키를
 //!   가로채지 않게)
 //! - 세션을 바꾸면 불러오기는 그 세션의 쓰던 글과 같이 남는다 (돌아오면 이어서)
+//! - 그림을 붙여 보낸 글은 그 그림(코어가 세션 폴더 `images/`에 둔 파일)을 같은 번호로 다시 붙인다 (멈춘 턴을 되감을 때와 같다, rewind.rs).
+//!   파일을 읽지 못하면 알리고 자리 글만 남는다 (보내도 그 그림은 가지 않는다)
 //!
 //! `porchr.fetch("prompt_history", { scope?, query?, limit? })` → `{ items = { item, … }, more, indexing }`: 기준 세션은 지금 세션,
 //! `scope`는 `"session"`·`"folder"`(기본)·`"all"`, `query`는 세션 찾기와 같은 뜻(띄어 쓴 말은 모두 든 것), `limit`은 코어 기본 100.
-//! item = `{ session_id, seq, ts, text, cwd, title }` (`text`는 보낸 글 그대로, 줄바꿈도). 표는 UI API라 Lua식 snake_case다
+//! item = `{ session_id, seq, ts, text, cwd, title, images }` (`text`는 보낸 글 그대로, 줄바꿈도. `images`는 붙여 보낸 그림
+//! `{ { name = "Image #1", uri, mime_type }, … }`, 없으면 nil: 고른 글을 `input.set{ text, images }`로 넣으면 그 그림도 붙는다).
+//! 표는 UI API라 Lua식 snake_case다
 
 use crate::input::TextInput;
 use crate::state::{Effect, UiState};
 use porchr_proto::rpc::{PromptHistoryParams, PromptHistoryResult, PromptHistoryScope};
+use porchr_proto::ResourceLink;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
 /// 앞·뒤 보낸 글로 불러오는 수 (Claude Code의 ↑도 100개)
 pub const LIMIT: usize = 100;
 
+/// 보낸 글 하나: 글과 붙여 보낸 그림
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Sent {
+    pub text: String,
+    pub images: Vec<ResourceLink>,
+}
+
+impl From<&str> for Sent {
+    fn from(t: &str) -> Self {
+        Sent { text: t.into(), images: vec![] }
+    }
+}
+
 /// 불러오는 중: 목록·지금 자리·쓰던 글·고친 글
 #[derive(Debug, Clone)]
 pub struct Browse {
     /// 코어가 준 글 (0이 가장 새 글)
-    items: Vec<String>,
+    items: Vec<Sent>,
     /// 지금 입력창에 보이는 글의 자리
     at: usize,
     /// 처음 앞 글로 갈 때 쓰던 글 (커서·실행 취소까지)
@@ -70,7 +88,7 @@ impl UiState {
     }
 
     /// 코어가 준 목록 (app.rs). 그사이 세션을 바꿨거나 이미 불러오는 중이면 버린다
-    pub fn history_loaded(&mut self, session_id: &str, items: Vec<String>) {
+    pub fn history_loaded(&mut self, session_id: &str, items: Vec<Sent>) {
         if session_id != self.session_id || self.browse.is_some() {
             return;
         }
@@ -87,7 +105,7 @@ impl UiState {
     fn history_go(&mut self, to: usize) {
         let Some(b) = self.browse.as_mut() else { return };
         let from = b.at;
-        if self.input.text() == b.items[from] {
+        if self.input.text() == b.items[from].text {
             b.edits.remove(&from);
         } else {
             b.edits.insert(from, self.input.clone());
@@ -96,10 +114,27 @@ impl UiState {
         self.history_show(to);
     }
 
+    /// 그 자리 글을 입력창에: 고친 것이 있으면 그것(붙인 그림도 그대로), 아니면 보낸 글과 그 그림
     fn history_show(&mut self, i: usize) {
         let Some(b) = self.browse.as_mut() else { return };
-        let t = b.edits.remove(&i).unwrap_or_else(|| self.input.fresh_with(&b.items[i]));
+        let (t, images) = match b.edits.remove(&i) {
+            Some(t) => (t, None),
+            None => (self.input.fresh_with(&b.items[i].text), Some(b.items[i].images.clone())),
+        };
+        // 고친 자리면 그 그림 그대로, 아니면 보낸 글의 그림으로 (새 입력이라 그 앞 그림이 없다). 놓기 전에 붙인다: INSERT 안이면 놓을 때
+        // 새로 시작하는 INSERT가 그 모습(그림도)을 실행 취소 기록의 앞 상태로 찍는다
+        let mut t = t;
+        if let Some(im) = images {
+            let read = self.read_sent_images(&im);
+            t.set_images(read);
+        }
         self.put_input(t);
+    }
+
+    /// 보낸 글의 그림을 같은 번호로 읽는다. 읽지 못한 그림은 알린다
+    fn read_sent_images(&mut self, images: &[ResourceLink]) -> Vec<crate::attach::InputImage> {
+        let images: Vec<crate::model::UserImage> = images.iter().map(crate::model::UserImage::from_link).collect();
+        self.read_images(&images, |name, error| t!("prompt_history.image_lost", name = name, error = error))
     }
 
     /// 쓰던 글로 돌아온다: 불러오기가 끝난다 (고친 글은 버린다)
@@ -131,17 +166,27 @@ impl UiState {
         self.file_forget();
     }
 
-    /// `input.set{text}` (보낸 글 찾기 창에서 고른 글 등): 입력창 글을 그 글로 바꾼다. 보내지 않는다. 실행 취소 한 번으로 그 앞 글로
+    /// `input.set{text, images?}` (보낸 글 찾기 창에서 고른 글 등): 입력창 글을 그 글로 바꾼다. 보내지 않는다. 실행 취소 한 번으로 그 앞 글로
     /// (불러오는 중이었으면 쓰던 글로 돌아온 뒤에 바꾼다: 되돌리면 쓰던 글). 바꾼 글이 보이게 입력창을 켜고 포커스를 옮긴다
-    /// (`$EDITOR`로 고친 글과 같다: 대화 창에서 찾기 창을 열었거나 입력창을 꺼 두었어도 모르는 새 쓰던 글이 바뀌지 않게)
-    pub fn input_set(&mut self, text: &str) {
+    /// (`$EDITOR`로 고친 글과 같다: 대화 창에서 찾기 창을 열었거나 입력창을 꺼 두었어도 모르는 새 쓰던 글이 바뀌지 않게).
+    /// `images`(보낸 글의 그림)를 주면 붙인 그림을 그것으로 통째로 바꾼다 (빈 목록이면 뗀다), 없으면 붙인 그림은 그대로
+    pub fn input_set(&mut self, text: &str, images: Option<&[ResourceLink]>) {
+        // 글과 그림을 통째로 (보낸 번호 그대로): 그 앞 글과 그림은 실행 취소 한 번으로 같이 돌아온다. 읽지 못한 그림의 자리 글은 아무 그림도
+        // 데려가지 않는다
+        let read = images.map(|im| self.read_sent_images(im));
+        self.input_replace(text, read);
+    }
+
+    /// 입력창 글을 통째로 바꾼다 (실행 취소 한 번으로 그 앞 글과 그 그림, 불러오는 중이었으면 쓰던 글로 돌아온 뒤에). `images`를 주면 붙인
+    /// 그림도 그것으로 통째로 (찾기 창, 멈춘 턴 되감기: 글이 같아도 그림이 다르면 바꾸기 하나)
+    pub fn input_replace(&mut self, text: &str, images: Option<Vec<crate::attach::InputImage>>) {
         self.input_shown = true;
         if self.focus != crate::wins::WinName::INPUT {
             self.set_focus(crate::wins::WinName::INPUT);
         }
         self.history_return();
         let normal = self.vi_normal;
-        self.input.replace_all(text.to_string(), normal);
+        self.input.replace_all(text.to_string(), images, normal);
         self.input_settled();
     }
 
@@ -201,9 +246,39 @@ pub fn result_json(r: &PromptHistoryResult) -> Value {
     let items: Vec<Value> = r
         .items
         .iter()
-        .map(|i| json!({ "session_id": i.session_id, "seq": i.seq, "ts": i.ts, "text": i.text, "cwd": i.cwd, "title": i.title }))
+        .map(|i| {
+            let mut v = json!({ "session_id": i.session_id, "seq": i.seq, "ts": i.ts, "text": i.text, "cwd": i.cwd, "title": i.title });
+            if !i.images.is_empty() {
+                v["images"] = images_json(&i.images);
+            }
+            v
+        })
         .collect();
     json!({ "items": items, "more": r.more, "indexing": r.indexing })
+}
+
+/// 보낸 글의 그림 → Lua 표 (`{ name, uri, mime_type }`)
+pub fn images_json(images: &[ResourceLink]) -> Value {
+    Value::Array(images.iter().map(|l| json!({ "name": l.name, "uri": l.uri, "mime_type": l.mime_type })).collect())
+}
+
+/// `input.set`의 `images` (Lua 표 `{ { name, uri, mime_type? }, … }`) → 그림 고리. 없으면 None (붙인 그림을 둔다), 빈 표는 빈 목록 (뗀다)
+pub fn images_arg(v: Option<&Value>) -> Result<Option<Vec<ResourceLink>>, String> {
+    let bad = || t!("prompt_history.images_arg").into_owned();
+    match v {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|x| {
+                let s = |k: &str| x.get(k).and_then(|v| v.as_str()).map(String::from);
+                Ok(ResourceLink { name: s("name").ok_or_else(bad)?, uri: s("uri").ok_or_else(bad)?, mime_type: s("mime_type") })
+            })
+            .collect::<Result<Vec<_>, String>>()
+            .map(Some),
+        // 빈 Lua 표는 빈 객체로 온다
+        Some(Value::Object(o)) if o.is_empty() => Ok(Some(vec![])),
+        Some(_) => Err(bad()),
+    }
 }
 
 #[cfg(test)]
@@ -223,7 +298,7 @@ mod tests {
 
     fn load(st: &mut UiState, items: &[&str]) {
         assert_eq!(st.history_prev(), Some(Effect::LoadPromptHistory { session_id: "s1".into() }), "처음 앞 글은 목록을 묻는다");
-        st.history_loaded("s1", items.iter().map(|s| s.to_string()).collect());
+        st.history_loaded("s1", items.iter().map(|s| Sent::from(*s)).collect());
     }
 
     #[test]
@@ -280,10 +355,10 @@ mod tests {
     fn a_late_answer_for_another_session_is_dropped_and_set_replaces_with_undo_to_the_draft() {
         let mut s = st();
         typed(&mut s, "쓰던");
-        s.history_loaded("s2", vec!["다른 세션".into()]);
+        s.history_loaded("s2", vec![Sent::from("다른 세션")]);
         assert!(s.browse.is_none() && s.input.text() == "쓰던", "다른 세션의 늦은 답은 버린다");
         load(&mut s, &["둘째"]);
-        s.input_set("고른 글");
+        s.input_set("고른 글", None);
         assert_eq!(s.input.text(), "고른 글");
         assert!(s.browse.is_none(), "넣으면 불러오기가 끝난다");
         assert!(s.input.undo());
@@ -319,6 +394,51 @@ mod tests {
         assert_eq!(s.history_json(), json!({ "index": 2, "count": 2 }));
     }
 
+    /// 그림을 붙여 보낸 글을 불러오면 그 그림을 같은 번호로 붙이고 (보내면 같은 그림이 간다), 파일이 없으면 알린다. 고친 자리로 돌아오면 고친 것
+    /// (붙인 그림도) 그대로. 찾기 창의 `input.set{text, images}`도 (porchr#33)
+    #[test]
+    fn recalled_messages_bring_their_images_back() {
+        let d = crate::testdir::TestDir::new("history-images");
+        let png = d.join("1.png");
+        std::fs::write(&png, crate::attach::tests::png(4, 2)).unwrap();
+        let link = |name: &str, path: &std::path::Path| ResourceLink { name: name.into(), uri: format!("file://{}", path.display()), mime_type: Some("image/png".into()) };
+        let gone = d.join("지운.png");
+        let mut s = st();
+        assert_eq!(s.history_prev(), Some(Effect::LoadPromptHistory { session_id: "s1".into() }));
+        s.history_loaded(
+            "s1",
+            vec![
+                Sent { text: "무슨 색? [Image #1]".into(), images: vec![link("Image #1", &png)] },
+                Sent { text: "이것도 [Image #2]".into(), images: vec![link("Image #2", &gone)] },
+                Sent::from("그림 없는 글"),
+            ],
+        );
+        let sent = |s: &UiState| s.input.images_for(s.input.text()).iter().map(|i| (i.n, i.data.len())).collect::<Vec<_>>();
+        assert_eq!(sent(&s), [(1, std::fs::read(&png).unwrap().len())], "불러온 글에 같은 번호로 그 그림");
+        s.history_prev();
+        assert_eq!(s.input.text(), "이것도 [Image #2]");
+        assert!(sent(&s).is_empty(), "파일이 없으면 붙이지 못한다");
+        assert!(s.history.iter().any(|n| n.msg.starts_with(&*t!("prompt_history.image_lost", name = "Image #2", error = "").trim_end_matches("()").trim_end())), "알린다: {:?}", s.history.iter().map(|n| &n.msg).collect::<Vec<_>>());
+        s.history_prev();
+        assert!(sent(&s).is_empty(), "그림 없는 글");
+        s.history_next();
+        s.history_next();
+        assert_eq!(sent(&s).len(), 1, "다시 와도 그 그림");
+        // 찾기 창: input.set에 images
+        s.history_next();
+        let v = serde_json::json!([{ "name": "Image #1", "uri": format!("file://{}", png.display()), "mime_type": "image/png" }]);
+        s.input_set("다시 [Image #1]", images_arg(Some(&v)).unwrap().as_deref());
+        assert_eq!(sent(&s).iter().map(|x| x.0).collect::<Vec<_>>(), [1], "input.set에 images");
+        assert_eq!(images_arg(None).unwrap(), None, "없으면 붙인 그림을 둔다");
+        assert_eq!(images_arg(Some(&serde_json::json!({}))).unwrap(), Some(vec![]), "빈 Lua 표는 빈 목록");
+        assert!(images_arg(Some(&serde_json::json!([{ "name": "Image #1" }]))).is_err(), "uri가 없다");
+        assert!(images_arg(Some(&serde_json::json!("x"))).is_err());
+        assert_eq!(images_arg(Some(&serde_json::json!({ "name": "Image #1", "uri": "file:///a.png" }))).unwrap_err(), t!("prompt_history.images_arg"), "목록으로 감싸지 않은 표는 모양을 알린다");
+        // 이름이 `Image #N` 모양이 아니면 알린다 (글의 자리 글과 이을 수 없다)
+        s.input_set("z", Some(&[ResourceLink { name: "그림".into(), uri: format!("file://{}", png.display()), mime_type: None }][..]));
+        assert!(s.history.iter().any(|n| n.msg.contains(&*t!("rewind.image_bad_name"))), "이름 모양 알림");
+    }
+
     #[test]
     fn fetch_args_and_answer() {
         let p = params(&json!({ "scope": "all", "query": "코끼리", "limit": 5 }), "s1").unwrap();
@@ -328,12 +448,21 @@ mod tests {
         assert!(params(&json!({ "scope": "everywhere" }), "s1").is_err());
         assert!(params(&json!({ "limit": 0 }), "s1").is_err());
         let r = PromptHistoryResult {
-            items: vec![PromptHistoryItem { session_id: "s1".into(), seq: 4, ts: 9, text: "첫 줄\n둘째 줄".into(), cwd: "/w".into(), title: None }],
+            items: vec![PromptHistoryItem { session_id: "s1".into(), seq: 4, ts: 9, text: "첫 줄\n둘째 줄".into(), cwd: "/w".into(), title: None, images: vec![] }],
             more: true,
             indexing: false,
         };
         let v = result_json(&r);
         assert_eq!(v["items"][0]["text"], "첫 줄\n둘째 줄");
         assert_eq!((v["more"].as_bool(), v["items"][0]["seq"].as_u64()), (Some(true), Some(4)));
+        assert!(v["items"][0].get("images").is_none(), "그림이 없으면 칸이 없다");
+        let r = PromptHistoryResult {
+            items: vec![PromptHistoryItem {
+                images: vec![ResourceLink { name: "Image #1".into(), uri: "file:///s/images/1.png".into(), mime_type: Some("image/png".into()) }],
+                ..r.items[0].clone()
+            }],
+            ..r
+        };
+        assert_eq!(result_json(&r)["items"][0]["images"], serde_json::json!([{ "name": "Image #1", "uri": "file:///s/images/1.png", "mime_type": "image/png" }]));
     }
 }

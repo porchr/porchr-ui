@@ -12,11 +12,14 @@
 //!   (`completion.accept_ghost`). 창은 `completion.show`(Ctrl+Space·Ctrl+N)로 열 때만 (`auto_show = true`면 쓰는 대로).
 //!   창은 미리 고르지 않는다 (고른 줄이 없으면 Enter는 보내기)
 //! - **`@` 경로:** 커서 앞 낱말이 `@`로 시작하면 뜬다 (`@`는 글 맨 앞이나 빈칸·줄바꿈 뒤). 후보는 코어에 묻는다
-//!   (`session.file_suggestions`: CLI의 파일 후보, Claude Code 터미널의 `@` 후보와 같다. claude가 안 떴으면 코어가 세션 폴더에서).
+//!   (`session.file_suggestions`: 코어가 세션 폴더를 기준으로 찾는다. `../`·`/`·`~/`로 시작하면 그 폴더를 한 단계씩).
 //!   묻는 것은 쓰기를 잠깐 멈췄을 때 ([`FILE_ASK_DELAY`]), 답이 오기 전에는 앞 답을 친 글로 걸러 보인다. 첫 줄을 미리 고른다.
-//!   고르면 `@경로 `까지 넣고 보내지 않는다 (펼치기는 CLI가 한다). 폴더(`/`로 끝)는 `@폴더/`까지 넣고 그 안을 다시 묻는다.
-//!   빈칸이 든 경로는 `@"경로"` (Claude Code와 같다). Claude Code는 후보와 `@경로` 붙이기를 세션을 띄운 폴더가 아니라 에이전트 셸이
-//!   작업 폴더 안에서 마지막으로 `cd`한 폴더 기준으로 한다: 답에 실린 그 폴더(`cwd`)가 세션 폴더와 다르면 창 제목에 보인다 ([`shown_dir`])
+//!   목록에는 보일 글(`label`: 세션 폴더 기준이거나 물은 모양 그대로 `../x/`·`~/x/`)을, 고르면 넣을 경로(`path`)를 `@경로 `까지 넣고 보내지
+//!   않는다 (펼치기는 CLI가 한다). 넣을 경로는 에이전트 셸이 세션 폴더에 있고 턴이 돌지 않을 때만 상대 경로다: Claude Code는 상대 `@경로`를
+//!   셸이 마지막으로 `cd`한 폴더 기준으로 푼다. 답을 기다리는 동안의 거르기와 고른 줄 지키기는 보일 글로. 폴더(`/`로 끝)는 `@폴더/`까지 넣고
+//!   그 안을 넣은 경로로 다시 묻는다. 빈칸이 든 경로는 `@"경로"` (Claude Code와 같다). 옛 코어가 CLI 후보를 그대로 냈으면(경로가 셸 폴더 기준
+//!   상대) 그 폴더(`cwd`)가 세션 폴더와 다를 때 창 제목에 보인다 ([`shown_dir`]). 한계: 쉴 때 넣은 상대 `@경로`는 보내기 전에 다른 길로
+//!   열린 턴(다른 세션의 글, 흐름, 사용량 한도 뒤 이어 가기)에서 셸이 `cd`하면 보낼 때 다른 폴더로 풀린다
 //! - **다음 질문 추천:** 코어가 낸 `prompt_suggestion`을 입력창이 비었고 턴이 아닐 때 흐리게 보이고 Tab으로 넣는다 (보내지 않는다)
 //! - 줄을 옮기면 고른 글을 미리 넣는다 (blink `auto_insert`). 메뉴가 열려 있는 동안 쓰면 다시 거른다
 //! - 동작(`completion.*`)이 할 일이 없으면(고른 줄 없이 accept 등) 키 처리기가 그 키를 원래대로 처리한다 (blink `fallback`)
@@ -176,6 +179,8 @@ pub struct Entry {
     pub skill: bool,
     /// porchr가 맡는 슬래시 명령인가 (`porchr.slash.register`: 에이전트에 보내지 않는다, 메뉴에 `(porchr)`)
     pub porchr: bool,
+    /// 파일 후보: 넣을 경로가 보이는 글(`label`)과 다르면 그 경로 (코어가 셸 폴더·턴에 맞춘 절대 경로 등)
+    pub insert: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -281,13 +286,38 @@ pub struct FileAsk {
 }
 
 /// 코어가 준 파일 후보 (마지막 답 하나)
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct FileAnswer {
     pub session_id: String,
     pub query: String,
-    pub paths: Vec<String>,
-    /// 후보 경로의 기준 폴더 (코어가 실은 절대 경로, 없을 수 있다)
+    pub items: Vec<FileItem>,
+    /// 에이전트 CLI가 상대 `@경로`를 푸는 폴더 (코어가 실은 절대 경로, 없을 수 있다)
     pub cwd: Option<String>,
+    /// 옛 코어가 CLI 후보를 그대로 냈다 (`source = agent`): 경로는 `cwd` 기준 상대라 그 폴더를 창 제목에 보인다
+    pub agent: bool,
+}
+
+/// 파일 후보 하나: 넣을 경로와 목록에 보일 글 (`path`와 같으면 없다. 옛 코어도 없다)
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FileItem {
+    pub path: String,
+    pub label: Option<String>,
+}
+
+impl FileItem {
+    /// 목록에 보일 글 (거르기·고른 줄 지키기도 이것으로)
+    pub fn shown(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.path)
+    }
+}
+
+impl FileAnswer {
+    /// 보일 글 없이 경로만인 답 (시험)
+    #[cfg(test)]
+    pub fn paths(session_id: &str, query: &str, paths: &[&str], cwd: Option<&str>) -> Self {
+        let items = paths.iter().map(|p| FileItem { path: p.to_string(), label: None }).collect();
+        Self { session_id: session_id.into(), query: query.into(), items, cwd: cwd.map(String::from), agent: false }
+    }
 }
 
 /// `@` 후보의 기준 폴더를 창 제목에 보일 모양. 세션 폴더와 같으면 None: 실제 경로로 풀어 비교한다 (`/tmp`와 `/private/tmp`는
@@ -486,6 +516,7 @@ fn word_entries(index: &WordIndex, input: &str, skip: (usize, usize), prefix: &s
             via_alias: None,
             skill: false,
             porchr: false,
+            insert: None,
         })
         .collect()
 }
@@ -541,6 +572,7 @@ fn slash_entries(commands: &[AvailableCommand], porchr: &[crate::slash::SlashCom
                 via_alias,
                 skill: false,
                 porchr: true,
+                insert: None,
             },
         ))
     });
@@ -571,6 +603,7 @@ fn slash_entries(commands: &[AvailableCommand], porchr: &[crate::slash::SlashCom
                     via_alias,
                     skill: c.is_skill(),
                     porchr: false,
+                    insert: None,
                 },
             ))
         })
@@ -581,19 +614,21 @@ fn slash_entries(commands: &[AvailableCommand], porchr: &[crate::slash::SlashCom
     v.into_iter().map(|(_, e)| e).collect()
 }
 
-/// 파일 후보 줄: 코어가 준 차례 그대로, 친 글과 맞은 글자를 칠한다. 친 글이 답의 것과 다르면(답을 기다리는 중) 친 글로 거른다
+/// 파일 후보 줄: 코어가 준 차례 그대로, 친 글과 맞은 글자를 칠한다. 친 글이 답의 것과 다르면(답을 기다리는 중) 친 글로 거른다.
+/// 보이기·거르기는 보일 글(`label`, 물은 모양 그대로: `../x/`·`~/x/`), 넣기는 경로(`path`, 셸 폴더·턴에 따라 절대 경로일 수 있다)
 fn file_entries(answer: &FileAnswer, q: &str) -> Vec<Entry> {
     use unicode_normalization::UnicodeNormalization;
     let exact = answer.query == q;
     // macOS 파일 이름은 한글이 분해형(NFD)일 수 있다: 맞출 때는 두 쪽 다 완성형으로 (칠할 자리는 이름이 완성형일 때만)
     let nq: String = q.nfc().collect();
     let mut v: Vec<(u8, usize, Entry)> = answer
-        .paths
+        .items
         .iter()
         .enumerate()
         // 들어온 폴더 자신은 뺀다 (`@docs/`를 물으면 `docs/`가 맨 위에 온다: Enter가 아무것도 하지 않았다)
-        .filter(|(_, p)| !(q.ends_with('/') && p.as_str() == q))
-        .filter_map(|(i, p)| {
+        .filter(|(_, f)| !(q.ends_with('/') && (f.shown() == q || f.path == q)))
+        .filter_map(|(i, f)| {
+            let p = &f.shown().to_string();
             let np: String = p.nfc().collect();
             let scored = score(&np, &nq).map(|(t, m)| (t, if np == *p { m } else { vec![] }));
             let (tier, matched) = match scored {
@@ -602,7 +637,8 @@ fn file_entries(answer: &FileAnswer, q: &str) -> Vec<Entry> {
                 None if exact => (3, vec![]),
                 None => return None,
             };
-            let e = Entry { label: p.clone(), matched, source: None, hint: None, desc: String::new(), aliases: vec![], via_alias: None, skill: false, porchr: false };
+            let insert = (f.path != *p).then(|| f.path.clone());
+            let e = Entry { label: p.clone(), matched, source: None, hint: None, desc: String::new(), aliases: vec![], via_alias: None, skill: false, porchr: false, insert };
             Some((if exact { 0 } else { tier }, i, e))
         })
         .collect();
@@ -746,13 +782,23 @@ impl UiState {
         if !matches!(context(&text, self.input.cursor()), Context::At { .. }) {
             return;
         }
-        // 사용자가 옮겨 고른 줄을 지킨다 (같은 경로가 새 답에도 있으면). 미리 고른 첫 줄이면 새 답의 첫 줄
-        let kept = self.completion.as_ref().filter(|m| m.kind == Kind::File && m.selected.is_some_and(|i| i > 0)).and_then(|m| m.current()).map(|e| e.label.clone());
-        self.completion = self.build_menu(true, false);
-        if let (Some(m), Some(k)) = (self.completion.as_mut(), kept) {
-            if let Some(i) = m.entries.iter().position(|e| e.label == k) {
-                m.select(Some(i));
+        // 옮겨 고른 줄을 입력창에 미리 넣은 채인가 (넣을 경로가 보일 글과 다를 수 있다: 절대 경로). 그러면 미리 넣은 글이 아니라 물은 글로 거른다
+        let old = self.completion.take().filter(|m| m.kind == Kind::File);
+        let preview = old.as_ref().and_then(|m| m.current().map(|e| (m.start, at_text(e.insert.as_deref().unwrap_or(&e.label)))));
+        let previewing = preview.is_some_and(|(s, w)| text.get(s..self.input.cursor()) == Some(w.as_str()));
+        // 사용자가 옮겨 고른 줄을 지킨다 (같은 보일 글이 새 답에도 있으면, 없으면 첫 줄). 미리 고른 첫 줄이면 새 답의 첫 줄
+        let kept = old.as_ref().filter(|m| previewing || m.selected.is_some_and(|i| i > 0)).and_then(|m| m.current()).map(|e| e.label.clone());
+        self.completion = match old {
+            Some(mut m) if previewing => {
+                let a = self.file_answer.as_ref().expect("방금 넣었다");
+                m.entries = file_entries(a, &a.query.clone());
+                (!m.entries.is_empty()).then_some(m)
             }
+            _ => self.build_menu(true, false),
+        };
+        if let (Some(m), Some(k)) = (self.completion.as_mut(), kept) {
+            let i = m.entries.iter().position(|e| e.label == k).unwrap_or(0);
+            m.select(Some(i));
         }
         if self.completion.is_some() {
             self.compl_ghost = None;
@@ -833,7 +879,9 @@ impl UiState {
                 // 답을 기다리는 동안 앞 답으로 거르면 폴더도 앞 답의 것
                 let answer = self.file_answer.as_ref().filter(|a| a.session_id == self.session_id);
                 let entries = answer.map(|a| file_entries(a, &query)).unwrap_or_default();
-                let cwd = answer.and_then(|a| a.cwd.clone());
+                // 후보 폴더는 옛 코어의 CLI 후보일 때만 (경로가 그 폴더 기준 상대다). 이 코어의 후보는 보일 글이 늘 세션 폴더 기준이고,
+                // 셸이 다른 폴더면 넣을 경로가 절대 경로라 폴더를 보일 까닭이 없다
+                let cwd = answer.filter(|a| a.agent).and_then(|a| a.cwd.clone());
                 dir = cwd.and_then(|c| self.answer_dir(c));
                 (Kind::File, start, false, entries)
             }
@@ -976,7 +1024,7 @@ impl UiState {
         let with = match m.kind {
             Kind::Slash => format!("/{}", e.label),
             Kind::Word => e.label.clone(),
-            Kind::File => at_text(&e.label),
+            Kind::File => at_text(e.insert.as_deref().unwrap_or(&e.label)),
         };
         let start = m.start;
         let end = self.input.cursor().max(start);
@@ -1017,8 +1065,9 @@ impl UiState {
                 } else {
                     text[cursor..].find(char::is_whitespace).map(|p| cursor + p).unwrap_or(text.len())
                 };
-                let dir = e.label.ends_with('/');
-                let mut with = at_text(&e.label);
+                let path = e.insert.as_deref().unwrap_or(&e.label);
+                let dir = path.ends_with('/');
+                let mut with = at_text(path);
                 if dir && with.ends_with('"') {
                     // 따옴표 안에서 더 친다
                     with.pop();

@@ -14,4 +14,16 @@ if ! err=$(nvim --headless --clean -l expect.lua screen.txt screen.jsonl 10 2>&1
   printf '%s\n' "$err" | tail -c 2000 >&2
   exit 1
 fi
-echo "nvim.jsonl: $(($(wc -l < nvim.jsonl) - 1))개, screen.jsonl: $(($(wc -l < screen.jsonl) - 1))개 ($(nvim --version | head -1))"
+# flash 갈래: flash.nvim을 얹은 nvim에 키를 하나씩 넣는다 (LazyVim 기본 설정). flash.nvim 폴더는 FLASH_NVIM,
+# 없으면 lazy.nvim이 까는 자리, 거기도 없으면 아래 판을 받는다 (외장 tmp)
+flash=${FLASH_NVIM:-$HOME/.local/share/nvim/lazy/flash.nvim}
+if [ ! -f "$flash/lua/flash/init.lua" ]; then
+  flash="${TMPDIR:-/tmp}/porchr-flash.nvim"
+  [ -d "$flash" ] || git clone -q https://github.com/folke/flash.nvim "$flash"
+  git -C "$flash" checkout -q 5f0f270
+fi
+if ! err=$(nvim --headless --clean -l flash.lua flash.txt flash.jsonl "$flash" 2>&1 >/dev/null); then
+  printf '%s\n' "$err" | tail -c 2000 >&2
+  exit 1
+fi
+echo "nvim.jsonl: $(($(wc -l < nvim.jsonl) - 1))개, screen.jsonl: $(($(wc -l < screen.jsonl) - 1))개, flash.jsonl: $(($(wc -l < flash.jsonl) - 1))개 ($(nvim --version | head -1), flash.nvim $(git -C "$flash" rev-parse --short HEAD))"

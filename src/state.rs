@@ -385,6 +385,10 @@ pub struct UiState {
     pub input_total: usize,
     /// 찾기 (search.rs·jump.rs): 옵션 (`porchr.opt.ignorecase` 등)
     pub search_opts: crate::search::Opts,
+    /// flash.nvim식 글자 찾기 칠하기·`s` 이름표 뛰기 (flash.rs)
+    pub flash: Option<crate::flash::Flash>,
+    /// 이 키가 flash 찾기를 했다 (키가 끝나면 `flash_settle`이 본다)
+    pub flash_touched: bool,
     /// 마지막으로 찾은 것 (`n` `N`). 세션을 바꿔도 남는다 (vim처럼 하나)
     pub last_search: Option<crate::search::LastSearch>,
     /// 찾은 곳을 칠하나 (찾으면 켜지고 `search.clear`로 끈다)
@@ -571,6 +575,8 @@ impl UiState {
             enter_replace: false,
             input_total: 1,
             search_opts: crate::search::Opts::default(),
+            flash: None,
+            flash_touched: false,
             last_search: None,
             hl_on: false,
             found: None,
@@ -634,7 +640,7 @@ impl UiState {
         if self.focus != WinName::INPUT {
             self.set_focus(WinName::INPUT);
         }
-        self.input.replace_all(text, self.vi_normal);
+        self.input.replace_all(text, None, self.vi_normal);
     }
 
     /// 본문 버퍼(`body`)를 가진 window의 보이는 곳 (글 칸 폭·높이, 맨 위 줄, 창 저장소): 대화 창이나 포커스가 있는 canvas window.
@@ -869,7 +875,9 @@ impl UiState {
                 OpTarget::Motion(m) => self.body.yank_motion(m, count),
                 OpTarget::TextObj(o) => self.body.yank_textobj(o, count),
                 OpTarget::Lines => self.body.yank_lines(count),
-                OpTarget::Forced(m, _) | OpTarget::Block(m) => self.body.yank_motion(m, count),
+                // 연산자 뒤 v V (`yvj`, `s` 이름표의 끝 글자까지): 입력창과 같은 범위
+                OpTarget::Forced(m, linewise) => self.body.yank_forced(m, count, linewise),
+                OpTarget::Block(m) => self.body.yank_motion(m, count),
             };
             self.sync_selected();
             return self.yanked(reg);
@@ -885,12 +893,16 @@ impl UiState {
             OpTarget::Block(m) => self.input.op_motion_block(op, m, count),
         };
         self.enter_insert = insert;
-        // `.`가 다시 할 바꾸기 (지우기·바꾸기는 범위가 있었을 때만)
-        if op.changes() && (reg.is_some() || insert || !matches!(op, Operator::Delete | Operator::Change)) {
+        // `.`가 다시 할 바꾸기 (지우기·바꾸기는 범위가 있었을 때만). 글자 찾기로 한 지우기는 못 가도 적는다 (flash char: 연산자 대기의 찾기가
+        // 못 가도 `.`가 그 찾기 상태로 다시 뛴다. 칠이 남은 동안 반대 키 `dF`가 못 가며 돌아 찾기를 켜면 `.`는 돌아 찾는다)
+        let find_delete = op == Operator::Delete && matches!(target, OpTarget::Motion(Motion::Find(_)));
+        if op.changes() && (reg.is_some() || insert || find_delete || !matches!(op, Operator::Delete | Operator::Change)) {
             let rec = match orig {
                 OpTarget::Motion(Motion::SearchNext | Motion::SearchPrev | Motion::WindowTop | Motion::WindowMiddle | Motion::WindowBottom)
                 | OpTarget::Forced(Motion::SearchNext | Motion::SearchPrev | Motion::WindowTop | Motion::WindowMiddle | Motion::WindowBottom, _)
                 | OpTarget::Block(Motion::SearchNext | Motion::SearchPrev | Motion::WindowTop | Motion::WindowMiddle | Motion::WindowBottom) => orig,
+                // 글자 찾기는 그 칠의 돌아 찾기를 같이 적는다 (이 찾기가 반대쪽으로 가며 켰어도: flash `.`는 찾기 상태의 돌아 찾기로 뛴다)
+                OpTarget::Motion(Motion::Find(f)) => OpTarget::Motion(Motion::Find(crate::edit::Find { wrap: f.wrap || self.flash_wrap(), ..f })),
                 _ => target,
             };
             self.record(crate::vimops::ChangeKind::Op(op, rec), count, insert);
@@ -2270,6 +2282,11 @@ impl UiState {
         }
         self.sync_lead();
         let other_window = self.lead_win != before;
+        // flash 찾기(`s`가 키를 기다리는 중, 글자 찾기 칠)는 그 창을 떠나면 바로 끝난다: 답 창 등에서 돌아와 친 키를 먹거나 칠이 다시 보이지 않게.
+        // 다른 session window로 가도 (본문 버퍼가 바뀐다)
+        if self.flash.as_ref().is_some_and(|fl| fl.win != f || other_window) {
+            self.flash = None;
+        }
         // 본문 버퍼는 들어가는 window의 것 (canvas window), 아니면 대화 창의 것
         self.use_body(if self.is_canvas_win(f) { f } else { WinName::TRANSCRIPT });
         if let Some(id) = self.tab.id_of(f) {
@@ -2496,6 +2513,8 @@ impl UiState {
             a if a.is_edit() && self.focus == self.body_win => return self.body_edit(a, count),
             a if a.is_edit() && self.focus != WinName::INPUT => {}
             Action::Motion(m) => {
+                // normal·visual의 `j` `k`: 숫자가 없으면 화면 줄 (LazyVim)
+                let m = if self.vi_normal { m.display(count) } else { m };
                 if let Some(m) = self.resolve_motion(m) {
                     let jump = m.is_jump() && self.vi_normal;
                     let m = self.resolve_window(m, count, false);
@@ -2742,6 +2761,7 @@ impl UiState {
             Action::SearchDeclaration => self.search_declaration(),
             Action::SearchClear => self.search_clear(),
             Action::TurnNext | Action::TurnPrev => self.turn_step(a == Action::TurnNext, n as usize),
+            Action::LinkNext | Action::LinkPrev => self.link_step(a == Action::LinkNext, n as usize),
             // 글자 하나를 받는 동작: 키 처리기(plugin.rs)가 다음 키와 함께 `mark_char`를 부른다
             // 글자 하나를 더 받는 동작: 키 처리기(plugin.rs)가 다음 키를 받아 mark_char·find_motion·replace_char 등을 부른다
             Action::MarkSet
@@ -2763,8 +2783,8 @@ impl UiState {
             Action::OpenFileSplit => return self.open_file_under_cursor(crate::bufwin::Where::Below),
             Action::OpenFileTab => return self.open_file_under_cursor(crate::bufwin::Where::Tab),
             Action::CanvasOpenLast => return self.open_last_canvas(),
-            // 연산자를 기다릴 때만 뜻이 있다 (plugin.rs)
-            Action::OpForceChar | Action::OpForceLine | Action::OpForceBlock | Action::NormalOnce => {}
+            // 연산자를 기다릴 때만 뜻이 있다 (plugin.rs). `s`는 키 처리기가 이어지는 키를 받는다 (flash.rs)
+            Action::OpForceChar | Action::OpForceLine | Action::OpForceBlock | Action::NormalOnce | Action::FlashJump => {}
             Action::JumpOlder | Action::JumpNewer => self.jump_step(if a == Action::JumpOlder { -n } else { n }),
             Action::ChangeOlder | Action::ChangeNewer => self.change_step(if a == Action::ChangeOlder { -n } else { n }),
             Action::MarkNext | Action::MarkPrev | Action::MarkNextLine | Action::MarkPrevLine => self.mark_step(a, count),

@@ -211,6 +211,18 @@ impl Body {
         (p < l.end).then_some(&*l.url)
     }
 
+    /// p에서 다음·앞 n째 링크의 처음 (`]l` `[l`). 앞으로 갈 때 p가 링크 가운데면 그 링크 처음이 첫째. 모자라면 있는 데까지, 하나도 없으면 None.
+    /// 링크는 Markdown 링크 글(보이는 ` (주소)`까지 한 링크)·표 안 링크 글·맨 주소라 처음은 링크 글이나 주소다
+    pub fn link_step(&self, p: usize, next: bool, n: usize) -> Option<usize> {
+        let n = n.max(1);
+        let pick = |it: &mut dyn Iterator<Item = usize>| it.take(n).last();
+        if next {
+            pick(&mut self.links.iter().map(|l| l.start).filter(|s| *s > p))
+        } else {
+            pick(&mut self.links.iter().rev().map(|l| l.start).filter(|s| *s < p))
+        }
+    }
+
     /// 커서가 설 수 있는 맨 아래 화면 줄
     pub fn last_row(&self) -> usize {
         self.rows.iter().rposition(|r| !r.pad).unwrap_or(0)
@@ -345,8 +357,8 @@ impl Body {
         };
         let target = match (m, count) {
             // `j` `k`가 이미 화면 줄이라 `gj` `gk`도 같다
-            (Motion::Down | Motion::ScreenDown, _) => Some(step(r, true)),
-            (Motion::Up | Motion::ScreenUp, _) => Some(step(r, false)),
+            (Motion::Down | Motion::ScreenDown | Motion::DisplayDown, _) => Some(step(r, true)),
+            (Motion::Up | Motion::ScreenUp | Motion::DisplayUp, _) => Some(step(r, false)),
             (Motion::FirstLine, None) => Some(0),
             (Motion::LastLine, None) => Some(last),
             _ => None,
@@ -599,6 +611,15 @@ impl Body {
         }
         self.want = None;
         self.buf.op_motion(Operator::Yank, m, count).0
+    }
+
+    /// `y` + `v`·`V` + 이동 (`yvj`, `s` 이름표: 이동의 끝 글자 넣기·빼기를 뒤집는다, `:h o_v`)
+    pub fn yank_forced(&mut self, m: Motion, count: Option<usize>, linewise: bool) -> Option<Register> {
+        if let Some((s, e, _)) = edit::op_range_forced(self.text(), self.cursor(), m, count, Operator::Yank, 0, 0, linewise) {
+            self.flash_on(s, e);
+        }
+        self.want = None;
+        self.buf.op_motion_forced(Operator::Yank, m, count, linewise).0
     }
 
     /// `y` + 텍스트 객체 (`yiw`)
@@ -855,9 +876,9 @@ mod tests {
         b.motion(Motion::ScreenLineStart, None);
         assert_eq!(&b.text()[b.cursor()..b.cursor() + 5], "world");
         b.motion(Motion::FirstLine, None);
-        b.motion(Motion::Find(edit::Find { ch: 'w', forward: true, till: false, skip: false }), Some(2));
+        b.motion(Motion::Find(edit::Find { ch: 'w', forward: true, till: false, skip: false, fold: false, motion_forward: true, wrap: false }), Some(2));
         assert_eq!(&b.text()[b.cursor()..b.cursor() + 5], "world", "2fw: 둘째 w (감긴 줄을 이은 글에서 찾는다)");
-        let r = b.yank_motion(Motion::Find(edit::Find { ch: 'l', forward: false, till: true, skip: false }), None).unwrap();
+        let r = b.yank_motion(Motion::Find(edit::Find { ch: 'l', forward: false, till: true, skip: false, fold: false, motion_forward: false, wrap: false }), None).unwrap();
         assert_eq!(r.text, "o wide ", "yTl: 앞의 l(hello) 바로 뒤까지");
     }
 

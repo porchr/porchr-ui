@@ -12,15 +12,29 @@
 use crate::wrap::cluster_width;
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
-/// 글자 찾기 (`f F t T`, `;` `,`로 되풀이)
+/// 글자 찾기 (`f F t T`, `;` `,`로 되풀이). flash.nvim(LazyVim)처럼 줄을 넘어 글 끝·처음까지 찾는다 (돌지 않는다)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Find {
     pub ch: char,
     pub forward: bool,
     /// `t` `T`: 그 글자 바로 앞(뒤)까지
     pub till: bool,
-    /// `;` `,`로 되풀이한 `t` `T`: 바로 옆 글자면 건너뛴다 (nvim `cpo`에 `;`가 없을 때)
+    /// 되풀이한 `t` `T`(`;` `,`, 다시 누른 `t`): 커서가 이미 그 글자 바로 옆이면 그것은 건너뛴다 (nvim `cpo`에 `;`가 없을 때와 같다)
     pub skip: bool,
+    /// 대소문자를 가리지 않는다 (ignorecase. smartcase면 대문자를 친 때는 가린다: 찾기를 만들 때 정한다)
+    pub fold: bool,
+    /// 처음 친 찾기 키의 쪽 (`f` `t`: 앞, `F` `T`: 뒤). `;` `,`·반대 키로 찾는 쪽(`forward`)을 뒤집어도 설 곳(`t`는 찾은 글자 앞, `T`는 뒤)과
+    /// 연산자 범위의 끝 글자 넣기(`f` `t`는 넣고 `F` `T`는 뺀다)는 이것을 따른다 (flash.nvim: `,`도 처음 키의 모양으로 찾는다)
+    pub motion_forward: bool,
+    /// 끝에서 돌아 찾는다 (flash: 반대쪽으로 한 번 간 뒤의 찾기. [`crate::flash`])
+    pub wrap: bool,
+}
+
+impl Find {
+    /// 글자 c가 찾는 글자인가
+    pub fn hits(&self, c: char) -> bool {
+        c == self.ch || (self.fold && crate::search::fold(c) == crate::search::fold(self.ch))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -29,6 +43,9 @@ pub enum Motion {
     Right,
     Up,
     Down,
+    /// LazyVim `j` `k`: 숫자가 없으면 화면 줄(`gj` `gk`), 숫자를 주면 글 줄. 연산자 뒤는 늘 글 줄 (UiState가 [`Motion::display`]로 바꾼다)
+    DisplayDown,
+    DisplayUp,
     WordNext,
     WordPrev,
     WordEnd,
@@ -117,6 +134,8 @@ impl Motion {
         Motion::Right,
         Motion::Up,
         Motion::Down,
+        Motion::DisplayDown,
+        Motion::DisplayUp,
         Motion::WordNext,
         Motion::WordPrev,
         Motion::WordEnd,
@@ -167,6 +186,8 @@ impl Motion {
         match self {
             Motion::Up
             | Motion::Down
+            | Motion::DisplayDown
+            | Motion::DisplayUp
             | Motion::FirstLine
             | Motion::LastLine
             | Motion::NextLineFirst
@@ -178,7 +199,7 @@ impl Motion {
             | Motion::GotoLine(_)
             | Motion::LineFirst(_) => Kind::Linewise,
             Motion::WordEnd | Motion::BigWordEnd | Motion::WordEndPrev | Motion::BigWordEndPrev | Motion::LineEnd | Motion::MatchPair | Motion::LastNonBlank | Motion::ScreenLineEnd | Motion::BufferEnd => Kind::Inclusive,
-            Motion::Find(f) if f.forward => Kind::Inclusive,
+            Motion::Find(f) if f.motion_forward => Kind::Inclusive,
             _ => Kind::Exclusive,
         }
     }
@@ -202,7 +223,18 @@ impl Motion {
 
     /// 세로 이동인가 (원하는 열을 지킨다)
     pub fn vertical(self) -> bool {
-        matches!(self, Motion::Up | Motion::Down | Motion::FirstLine | Motion::LastLine | Motion::GotoLine(_))
+        matches!(self, Motion::Up | Motion::Down | Motion::DisplayDown | Motion::DisplayUp | Motion::FirstLine | Motion::LastLine | Motion::GotoLine(_))
+    }
+
+    /// normal·visual에서 움직일 때: `DisplayDown` `DisplayUp`은 숫자가 없으면 화면 줄, 있으면 글 줄 (LazyVim의 `j` `k`)
+    pub fn display(self, count: Option<usize>) -> Motion {
+        match (self, count) {
+            (Motion::DisplayDown, None) => Motion::ScreenDown,
+            (Motion::DisplayUp, None) => Motion::ScreenUp,
+            (Motion::DisplayDown, Some(_)) => Motion::Down,
+            (Motion::DisplayUp, Some(_)) => Motion::Up,
+            (m, _) => m,
+        }
     }
 
     pub fn name(self) -> &'static str {
@@ -211,6 +243,8 @@ impl Motion {
             Motion::Right => "motion.right",
             Motion::Up => "motion.up",
             Motion::Down => "motion.down",
+            Motion::DisplayDown => "motion.display_down",
+            Motion::DisplayUp => "motion.display_up",
             Motion::WordNext => "motion.word_next",
             Motion::WordPrev => "motion.word_prev",
             Motion::WordEnd => "motion.word_end",
@@ -270,6 +304,8 @@ impl Motion {
             Motion::Right => t!("edit.motion_right"),
             Motion::Up => t!("edit.motion_up"),
             Motion::Down => t!("edit.motion_down"),
+            Motion::DisplayDown => t!("edit.motion_display_down"),
+            Motion::DisplayUp => t!("edit.motion_display_up"),
             Motion::WordNext => t!("edit.motion_word_next"),
             Motion::WordPrev => t!("edit.motion_word_prev"),
             Motion::WordEnd => t!("edit.motion_word_end"),
@@ -1274,35 +1310,60 @@ fn word_end_prev(t: &str, p: usize, big: bool) -> Option<usize> {
 
 // ---- 글자 찾기·괄호·문장 ----
 
-/// `f F t T`: 같은 줄에서 count째 글자
-fn find_char(t: &str, p: usize, f: Find, count: usize) -> Option<usize> {
-    let (ls, le) = (line_start(t, p), line_end(t, p));
+/// `f F t T`: count째 글자 (flash.nvim char 모드: 줄을 넘어 찾는다, 끝에서 돌지 않는다. 하나라도 모자라면 None).
+/// `t`는 찾은 글자 바로 앞, `T`는 바로 뒤에 선다: 그 자리가 줄바꿈이면 (찾은 글자가 줄 처음·끝) 설 곳이 아니라 건너뛴다 (flash의 `.\ze글자`).
+/// 처음 친 `t` `T`는 커서 자리도 설 곳으로 친다 (바로 옆이 그 글자면 움직이지 않는다), 되풀이(`skip`)면 그 다음 것
+pub fn find_char(t: &str, p: usize, f: Find, count: usize) -> Option<usize> {
     let mut q = p;
     for i in 0..count {
-        // 되풀이한 t T는 바로 옆 글자를 건너뛴다 (처음 한 번만)
-        let skip = f.till && f.skip && i == 0;
-        if f.forward {
-            let mut s = next(t, q);
-            if skip && char_at(t, s) == Some(f.ch) {
-                s = next(t, s);
+        // 처음 한 번만 커서 자리를 설 곳으로 친다 (`t` `T`를 처음 칠 때. f F는 늘 커서 다음부터)
+        let here = f.till && !f.skip && i == 0;
+        let found = if f.forward { find_next(t, q, f, here) } else { find_prev(t, q, f, here) };
+        q = match found {
+            Some(x) => x,
+            // 돌아 찾기: 반대쪽 끝에서 (커서 자리 것도 될 수 있다: vim searchpos의 wrapscan)
+            None if f.wrap => {
+                let all = t.char_indices().filter(|(_, c)| f.hits(*c)).filter_map(|(i, _)| land_of(t, i, f));
+                if f.forward { all.min()? } else { all.max()? }
             }
-            let off = t[s.min(le)..le].find(f.ch)?;
-            q = s + off;
-        } else {
-            let mut s = q;
-            if skip && s > ls && char_at(t, prev(t, s)) == Some(f.ch) {
-                s = prev(t, s);
-            }
-            q = t[ls..s].rfind(f.ch).map(|i| ls + i)?;
-        }
+            None => return None,
+        };
     }
-    Some(if !f.till {
-        q
-    } else if f.forward {
-        prev(t, q)
+    Some(q)
+}
+
+/// q 앞의 마지막 설 곳 (찾는 쪽과 상관없이 뒤로, 돌지 않는다): flash가 반대쪽으로 간 뒤 돌아 찾기를 켤지 볼 때
+pub fn find_back(t: &str, q: usize, f: Find) -> Option<usize> {
+    find_prev(t, q, f, false)
+}
+
+/// 찾은 글자 자리 occ의 설 곳: `f` `F`는 그 글자, `t`는 앞 글자, `T`는 뒤 글자 (처음 키의 모양). 설 곳이 줄바꿈·글 끝이면 없다 (flash의
+/// `.\ze글자`·`글자\zs.`)
+fn land_of(t: &str, occ: usize, f: Find) -> Option<usize> {
+    if !f.till {
+        return Some(occ);
+    }
+    let l = if f.motion_forward {
+        if occ == 0 {
+            return None;
+        }
+        prev(t, occ)
     } else {
-        next(t, q)
-    })
+        next(t, occ)
+    };
+    (l < t.len() && char_at(t, l) != Some('\n')).then_some(l)
+}
+
+/// 설 곳이 q 뒤(here면 q도)인 첫 것. 설 곳은 찾은 글자에서 한 글자 안이라 q 앞 글자부터 본다
+fn find_next(t: &str, q: usize, f: Find, here: bool) -> Option<usize> {
+    let from = if q > 0 { prev(t, q) } else { 0 };
+    t[from..].char_indices().filter(|(_, c)| f.hits(*c)).find_map(|(i, _)| land_of(t, from + i, f).filter(|l| *l > q || (here && *l == q)))
+}
+
+/// 설 곳이 q 앞(here면 q도)인 마지막 것. q 뒤 글자까지 본다
+fn find_prev(t: &str, q: usize, f: Find, here: bool) -> Option<usize> {
+    let end = next(t, next(t, q).min(t.len())).min(t.len());
+    t[..end].char_indices().rev().filter(|(_, c)| f.hits(*c)).find_map(|(i, _)| land_of(t, i, f).filter(|l| *l < q || (here && *l == q)))
 }
 
 fn pair_of(c: char) -> Option<(char, char, bool)> {
@@ -1412,17 +1473,36 @@ fn sentence_prev(t: &str, p: usize) -> usize {
 
 /// 글 줄 ls의 화면 줄 처음들 (폭 width로 글자 단위로 감는다. input.rs `layout_hl`과 같다)
 fn screen_rows(t: &str, ls: usize, width: usize) -> Vec<usize> {
-    let le = line_end(t, ls);
     let mut rows = vec![ls];
-    let mut col = 0;
-    for (i, cw) in clusters(&t[ls..le]) {
-        if col + cw > width && col > 0 {
-            rows.push(ls + i);
-            col = 0;
+    let mut row = 0;
+    for (b, r, _, _) in drawn_cells(t, ls, width) {
+        if r > row {
+            rows.push(b);
+            row = r;
         }
-        col += cw;
     }
     rows
+}
+
+/// 입력창이 글을 화면 줄로 감는 규칙 (그리기 `TextInput::layout_paint`·화면 줄 이동·스크롤이 같이 쓴다): 화면 열 col에서 폭 cw인 글자가
+/// 줄에 들어가지 않으면 다음 화면 줄 처음으로 (넓은 글자는 그 앞 빈칸을 남긴다). 탭도 글자 폭(한 칸)이다
+pub fn wraps_before(col: usize, cw: usize, width: usize) -> bool {
+    width > 0 && col > 0 && col + cw > width
+}
+
+/// 글 줄 처음 ls부터 그린 대로 글자마다 (바이트, 화면 줄, 줄 안 화면 열, 폭)
+fn drawn_cells(t: &str, ls: usize, width: usize) -> Vec<(usize, usize, usize, usize)> {
+    let (mut row, mut col) = (0, 0);
+    clusters(&t[ls..line_end(t, ls)])
+        .map(|(i, cw)| {
+            if wraps_before(col, cw, width) {
+                row += 1;
+                col = 0;
+            }
+            col += cw;
+            (ls + i, row, col - cw, cw)
+        })
+        .collect()
 }
 
 /// 글 전체의 화면 줄 처음들 (폭 width, 0이면 글 줄)
@@ -1470,41 +1550,117 @@ fn pos_in_row(t: &str, s: usize, e: usize, col: usize) -> usize {
     }
 }
 
-fn screen_vertical(t: &str, p: usize, down: bool, n: usize, width: usize) -> Option<usize> {
-    let (s, _, _, _) = screen_row(t, p, width);
-    let col = crate::wrap::str_width(&t[s..p]);
-    let mut q = p;
-    for _ in 0..n {
-        let (s, e, rows, r) = screen_row(t, q, width);
-        let target = if down {
-            match rows.get(r + 1) {
-                Some(&ns) => Some((ns, rows.get(r + 2).copied().unwrap_or(line_end(t, ns)))),
-                None => {
-                    let le = line_end(t, s);
-                    if le >= t.len() {
-                        None
-                    } else {
-                        let ns = le + 1;
-                        let nr = screen_rows(t, ns, width);
-                        Some((ns, nr.get(1).copied().unwrap_or(line_end(t, ns))))
-                    }
-                }
-            }
-        } else if r > 0 {
-            Some((rows[r - 1], s))
-        } else if s == 0 {
-            None
-        } else {
-            let pl = line_start(t, s - 1);
-            let pr = screen_rows(t, pl, width);
-            let last = *pr.last().unwrap();
-            Some((last, s - 1))
-        };
-        let Some((rs, re)) = target else { break };
-        let _ = e;
-        q = pos_in_row(t, rs, re, col);
+/// 글 줄 처음 ls부터 글자마다 (바이트, 화면 열 처음, 폭)과 줄 전체 칸 수, 화면 줄 수: 그린 화면 줄([`drawn_cells`])을 줄마다 폭 width를
+/// 다 쓴 것으로 이어 센다 (화면 줄 끝에 들어가지 않아 다음 줄로 간 넓은 글자 앞 빈칸도 센다, nvim virtcol처럼). 탭은 그린 대로 한 칸
+/// (입력창은 탭을 tabstop으로 그리지 않는다: 숫자를 준 `j` `k`의 글 줄 이동은 nvim처럼 tabstop으로 센다, `col_of`)
+fn vcells(t: &str, ls: usize, width: usize) -> (Vec<(usize, usize, usize)>, usize, usize) {
+    let cells = drawn_cells(t, ls, width);
+    let (rows, end) = cells.last().map_or((1, 0), |&(_, r, c, w)| (r + 1, r * width + c + w));
+    (cells.into_iter().map(|(b, r, c, w)| (b, r * width + c, w)).collect(), end, rows)
+}
+
+/// 글 줄 처음부터 센 p의 화면 열 ([`vcells`]: 그린 화면 줄을 이어 센다)
+pub fn screen_vcol(t: &str, p: usize, width: usize) -> usize {
+    let (cells, total, _) = vcells(t, line_start(t, p), width);
+    cells.iter().find(|c| c.0 == p).map_or(total, |c| c.1)
+}
+
+/// 화면 줄 이동이 지킨 열 w(그린 칸, [`screen_vcol`]처럼 센다)를 글 줄 이동의 열([`col_of`]: 탭은 tabstop까지)로: p가 든 글 줄에서 그 칸의
+/// 글자 자리로 센다. 줄 끝 너머는 너머만큼 (짧은 줄을 지나도 긴 줄의 열로 돌아오게)
+pub fn screen_to_col(t: &str, p: usize, w: usize, width: usize) -> usize {
+    let ls = line_start(t, p);
+    let (cells, total, _) = vcells(t, ls, width);
+    if w >= total {
+        return col_of(t, line_end(t, ls)) + (w - total);
     }
-    (q != p).then_some(q)
+    let (q, v, cw) = cells[cells.partition_point(|c| c.1 <= w).saturating_sub(1)];
+    col_of(t, q) + (w - v).min(cw.saturating_sub(1))
+}
+
+/// [`screen_to_col`]의 반대: 글 줄 이동이 지킨 열 w를 p가 든 글 줄의 그린 칸으로
+pub fn col_to_screen(t: &str, p: usize, w: usize, width: usize) -> usize {
+    let ls = line_start(t, p);
+    let (cells, total, _) = vcells(t, ls, width);
+    let end = col_of(t, line_end(t, ls));
+    if w >= end {
+        return total + (w - end);
+    }
+    let q = pos_at_col(t, ls, w);
+    cells.iter().find(|c| c.0 == q).map_or(total, |&(_, v, cw)| v + (w - col_of(t, q)).min(cw.saturating_sub(1)))
+}
+
+/// p가 든 글 줄의 화면 줄 수 (폭 width, 입력창이 그린 대로)
+pub fn line_rows(t: &str, p: usize, width: usize) -> usize {
+    if width == 0 {
+        return 1;
+    }
+    vcells(t, line_start(t, p), width).2
+}
+
+/// 글 줄 처음 ls에서 화면 열 vc([`screen_vcol`]과 같이 센다)를 덮는 글자 (nvim coladvance). 줄 끝 너머면 줄 끝,
+/// 감긴 줄 끝의 빈칸(넓은 글자가 다음 줄로 갔다)이면 그 앞 글자
+fn pos_at_vcol(t: &str, ls: usize, vc: usize, width: usize) -> usize {
+    let (cells, total, _) = vcells(t, ls, width);
+    if vc >= total {
+        return line_end(t, ls);
+    }
+    let k = cells.partition_point(|c| c.1 <= vc);
+    cells.get(k.saturating_sub(1)).map(|c| c.0).unwrap_or(ls)
+}
+
+/// `gj` `gk` (nvim nv_screengo): 지킬 열 `want`(글 줄 처음부터 센 화면 열, 감긴 줄을 이어 센다. `usize::MAX`면 줄 끝 `$`)에서
+/// 화면 줄 폭만큼 더하고 빼며 간다. 글 줄을 넘으면 다음 줄은 그 줄 안의 열로, 앞 줄은 그 마지막 화면 줄로.
+/// (간 자리, 새 지킬 열). 한 화면 줄도 못 가면 None
+pub fn screen_go(t: &str, p: usize, down: bool, n: usize, want: usize, width: usize) -> Option<(usize, usize)> {
+    if width == 0 {
+        let q = motion(t, p, if down { Motion::Down } else { Motion::Up }, Some(n), want, 0)?;
+        return Some((q, want));
+    }
+    // 마지막 화면 줄 끝까지의 칸 (nvim의 n)
+    let span = |ls: usize| line_rows(t, ls, width) * width;
+    let mut ls = line_start(t, p);
+    let atend = want == usize::MAX;
+    let mut cw = if atend {
+        // 줄 끝에 붙어 간다: 화면 줄의 마지막 열
+        let vc = screen_vcol(t, p, width);
+        let mut c = width - 1;
+        if vc > c {
+            c += ((vc - c - 1) / width + 1) * width;
+        }
+        c
+    } else {
+        let lim = span(ls);
+        let mut c = want;
+        while c >= lim {
+            c -= width;
+        }
+        c
+    };
+    let mut moved = false;
+    for _ in 0..n {
+        if down {
+            if cw + width < span(ls) {
+                cw += width;
+            } else {
+                let le = line_end(t, ls);
+                if le >= t.len() {
+                    break;
+                }
+                ls = le + 1;
+                cw %= width;
+            }
+        } else if cw >= width {
+            cw -= width;
+        } else {
+            if ls == 0 {
+                break;
+            }
+            ls = line_start(t, ls - 1);
+            cw += span(ls) - width;
+        }
+        moved = true;
+    }
+    moved.then(|| (pos_at_vcol(t, ls, cw, width), if atend { usize::MAX } else { cw }))
 }
 
 // ---- 이동 ----
@@ -1584,6 +1740,10 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize, w
                 return None;
             }
             to_line((line + n).min(last))
+        }
+        // 연산자 범위 등 글 줄로 볼 때 (normal·visual의 이동은 UiState가 `display`로 먼저 바꾼다)
+        Motion::DisplayDown | Motion::DisplayUp => {
+            return motion(t, p, if m == Motion::DisplayDown { Motion::Down } else { Motion::Up }, count, want, width);
         }
         Motion::NextLineFirst | Motion::LineFirstDown => {
             let k = if m == Motion::NextLineFirst { n } else { n - 1 };
@@ -1699,7 +1859,7 @@ pub fn motion(t: &str, p: usize, m: Motion, count: Option<usize>, want: usize, w
         Motion::ScreenDown | Motion::ScreenUp if width == 0 => {
             return motion(t, p, if m == Motion::ScreenDown { Motion::Down } else { Motion::Up }, count, want, 0);
         }
-        Motion::ScreenDown | Motion::ScreenUp => screen_vertical(t, p, m == Motion::ScreenDown, n, width)?,
+        Motion::ScreenDown | Motion::ScreenUp => screen_go(t, p, m == Motion::ScreenDown, n, want, width)?.0,
         Motion::ScreenLineStart | Motion::ScreenFirstChar | Motion::ScreenLineEnd | Motion::ScreenMiddle => {
             let (s, e) = if width == 0 {
                 (ls, line_end(t, p))

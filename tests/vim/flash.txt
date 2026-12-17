@@ -1,0 +1,148 @@
+# flash 갈래 (flash.nvim을 얹은 nvim, LazyVim 기본 설정): 키<Tab>맨 위 줄<Tab>글. 글은 cases.txt와 같은 모양 (`*N`은 30줄의 N째 줄).
+# 창 폭 40·높이 10, scrolloff 4. 칠한 모양·이름표도 맞댄다 (flash.lua 머리 설명). 고치면 tests/vim_expect.sh로 flash.jsonl을 다시 만든다.
+# flash가 창 바로 아래 줄 첫 칸에도 이름표를 붙이는 것, 거리가 같은 맞는 곳의 이름표 차례(정렬이 안정하지 않다)는 맞대지 않는다
+
+# 글자 찾기: 줄을 넘어, smartcase, 칠한 동안 f F t T 다시 = 다음·앞 (소문자는 처음 쪽, 대문자는 반대), ; ,
+fb	1	|abc abc\nabc Abc
+fbf	1	|abc abc\nabc Abc
+fbff	1	|abc abc\nabc Abc
+fbfF	1	|abc abc\nabc Abc
+fb;	1	|abc abc\nabc Abc
+fb;,	1	|abc abc\nabc Abc
+fa	1	|abc abc\nabc Abc
+fA	1	|abc abc\nabc Abc
+2fb	1	|abc abc\nabc Abc
+5fb	1	|abc abc\nabc Abc
+fx	1	|abc abc\nabc Abc
+f<Esc>	1	|abc abc\nabc Abc
+Fa	1	abc abc\nabc Ab|c
+FaF	1	abc abc\nabc Ab|c
+Faf	1	abc abc\nabc Ab|c
+tb	1	|abc abc\nabc Abc
+tbt	1	|abc abc\nabc Abc
+tbT	1	|abc abc\nabc Abc
+tb;	1	|abc abc\nabc Abc
+tbtt	1	|ab\nab\nab
+tb	1	a|x\nbb
+Ta	1	abc abc\nabc Ab|c
+TaT	1	abc abc\nabc Ab|c
+Tb	1	ab\nx|y
+t<Space>	1	|a b
+f<Tab>	1	|a\tb
+f다	1	|가나다 가나다\n다
+# 끄기: 다른 키가 커서·글·모드를 바꾸면, Esc. 스크롤만은 남는다. 다른 찾기 키는 새로 찾는다
+fbl	1	|abc abc\nabc Abc
+fblf	1	|abc abc\nabc Abc
+fblfb	1	|abc abc\nabc Abc
+fbl;	1	|abc abc\nabc Abc
+fb<Esc>	1	|abc abc\nabc Abc
+fbi	1	|abc abc\nabc Abc
+fbx	1	|abc abc\nabc Abc
+fbzz	1	|abc abc\nabc Abc
+fbzzf	1	|abc abc\nabc Abc
+fbt	1	|abc abc\nabc Abc
+f<C-c>	1	ab|cd
+# 글자가 아닌 다른 키(화살표·BS)로 그만두면 흐린 칠이 남는다 (Ctrl+C·Esc는 끈다)
+f<Left>	1	ab|cd
+f<BS>	1	ab|cd
+f<Down>	1	ab|cd\nef
+# 앞서 찾은 글자가 없으면 ; ,도 글자를 묻는다 (flash는 f로 친다: , 뒤 칠은 앞으로 찾는 모양)
+;b	1	|abcabc
+;b;	1	|abcabc
+,a	1	abc|abc
+d;b	1	|abcabc
+fbtc	1	|abc abc\nabc Abc
+# 보이는 곳 밖으로도 찾는다 (칠하기는 보이는 곳만)
+fl	1	*1
+3fl	1	*1
+fl	1	*25
+fx	1	|a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nx
+Fa	5	a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\n|x
+# 연산자·visual: f t는 끝 글자까지, F T는 커서 글자를 빼고. 연산자 뒤에도 칠이 남아 f가 이어진다, y는 바로 끈다
+dfb	1	|abc abc\nabc Abc
+dfbf	1	|abc abc\nabc Abc
+dfa	1	ab|c abc\nabc Abc
+d2fb	1	|abc abc\nabc Abc
+dFa	1	abc abc\nabc Ab|c
+dtb	1	|abc abc\nabc Abc
+dTa	1	abc abc\nabc Ab|c
+dfx	1	|abc abc\nabc Abc
+dfb	1	a|xc\nb
+cfbX<Esc>	1	|abc abc\nabc Abc
+dfb.	1	|abc abc\nabc Abc abc
+yfb	1	|abc abc\nabc Abc
+fbdf	1	|abc abc\nabc Abc
+vfb	1	|abc abc\nabc Abc
+vfbf	1	|abc abc\nabc Abc
+vfbd	1	|abc abc\nabc Abc
+vfbfd	1	|abc abc\nabc Abc
+# 연산자 뒤 ; ,: 쪽을 뒤집어도 처음 키의 모양 (t는 찾은 글자 앞에 서고, f t는 끝 글자를 넣고 F T는 뺀다). y 뒤는 칠을 끈다
+fc$d,	1	|abcabc
+fc$y,	1	|abcabc
+Fa0d,	1	abca|bc
+Fa0y,	1	abca|bc
+y,a	1	abcab|c
+d,a	1	abcab|c
+y,a	1	abca|bc
+d,a	1	abca|bc
+fby;	1	|abcabc
+fb$y,	1	|abcabc
+tc$y,	1	|abcabc
+tc$d,	1	|abcabc
+Tb$d,	1	abcab|c
+Fbd,	1	abcab|c
+# 되풀이(.)는 처음 찾기 키 쪽으로 그 돌아 찾기대로 (flash: 찾기 상태로 뛴다)
+fc$d,.	1	|abcabcabcabc
+fc$d,..	1	|abcabcabcabc
+# 칠이 남은 동안 반대 키로 한 연산자(못 가도 되풀이로 적는다)의 .는 그 칠의 돌아 찾기를 따른다. c의 .는 칠을 켜지 않는다 (INSERT에 들어가며 끈다)
+fbdF.	1	|abcabcac
+fbdF.	1	|abcabc
+tbdT.	1	|abcabcac
+tbdT.	1	|abcabc
+fbcfbX<Esc>.	1	|abcabcabc
+fc$c,X<Esc>.	1	|abcabcabc
+# 반대쪽으로 간 뒤에는 끝에서 돌아 찾는다 (flash char: 그 앞 맞는 곳이 처음 찾은 쪽에 있으면)
+fc$,;;	1	|abcabcabc
+fc$,,,	1	|abcabcabc
+fc$,f	1	|abcabcabc
+fcF;	1	|abcabc
+# 숫자를 준 ; ,가 못 가면 다음 맞는 곳(커서 자리 칠)이 그 숫자째, 가면 하나째
+fb3,	1	|abababab
+fb2,	1	|abababab
+fb5;	1	|abababab
+fb2;	1	|abababab
+fb3;	1	|abababab
+
+# s: 친 글이 맞는 보이는 곳마다 그 뒤 글자에 이름표 (가까운 차례, 맞는 곳 뒤 글자는 빼고, 글을 늘려도 소문자 이름표는 그 자리)
+s	1	|abc abc\nabc Abc
+sb	1	|abc abc\nabc Abc
+sbs	1	|abc abc\nabc Abc
+sbd	1	|abc abc\nabc Abc
+sbc	1	|abc abc\nabc Abd
+sbca	1	|abc abc\nabc Abd
+sb<CR>	1	|abc abc\nabc Abc
+sb<Esc>	1	|abc abc\nabc Abc
+sbz	1	|abc abc\nabc Abc
+sz	1	|abc abc\nabc Abc
+sB	1	|abc abc\nabc Abc
+sa	1	|abc abc\nabc Abc
+sA	1	|abc abc\nabc Abc
+sab	1	|abc abc\nabc Abc
+sab<BS>	1	|abc abc\nabc Abc
+s	1	ab|c
+sb	1	ab|c xbc
+sb	1	xbc ab|c
+sb	1	x1 b\nb\n|zz\n  b
+sbf	1	x1 b\nb\n|zz\n  b
+sx	1	|x x x x x x x x x x\nx x x x x x x x x x\nx x x x x x x x x x
+sxF	1	|x x x x x x x x x x\nx x x x x x x x x x\nx x x x x x x x x x
+3sbd	1	|abc abc\nabc Abc
+# 연산자 뒤는 그 글자까지, visual은 늘린다
+dsba	1	|abc abc\nabc Abc
+dsbd	1	|abc abc\nabc Abc
+ysbd	1	|abc abc\nabc Abc
+vsbdd	1	|abc abc\nabc Abc
+# s를 Esc로 그만두면 visual도 끝난다 (flash가 Esc를 다시 넣는다)
+vs<Esc>l	1	ab|cd
+vsb<Esc>	1	|abcabc
+dsx<CR>	1	ab x|cd x

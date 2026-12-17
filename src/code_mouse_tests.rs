@@ -753,6 +753,111 @@ fn gx_opens_the_link_under_the_cursor_in_the_transcript() {
     assert_eq!(gx(&mut t, "다른 곳", 0), vec![], "링크 밖은 지금처럼 (낱말이 주소도 경로도 아니다)");
 }
 
+/// `]l` `[l`: 대화 창에서 다음·앞 링크 글로 (porchr-ui#34). Markdown 링크는 링크 글 처음(보이는 `(주소)`가 아니라), 맨 주소는 그 주소,
+/// 표 안 링크 글도. 파일 경로는 링크가 아니다. 숫자만큼, 링크 가운데서 `[l`은 그 링크 처음, 더 없으면 그대로
+#[test]
+fn bracket_l_jumps_between_link_texts_in_the_transcript() {
+    let text = format!("{LINKS}\n\n경로 src/main.rs 와 ./docs/a.md\n\n맨 주소 https://example.com/bare 끝");
+    let mut t = T::new(true, None, with_transcript(vec![agent(&text)]));
+    let scr = t.frame();
+    // 대화 창 맨 처음에서
+    click(&mut t, cell(&scr, "보기", 0), Instant::now());
+    let at = |t: &T| t.st.body.text()[t.st.body.cursor()..].chars().take(5).collect::<String>();
+    assert_eq!(at(&t), "보기 설치");
+    t.press("]l");
+    assert_eq!(at(&t), "설치 안내", "Markdown 링크는 링크 글 처음");
+    t.press("]l");
+    assert_eq!(&at(&t)[.."표 링크".len()], "표 링크", "보이는 (주소)는 같은 링크라 건너뛴다. 표 안 링크 글");
+    t.press("]l");
+    assert_eq!(at(&t), "https", "파일 경로는 건너뛰고 맨 주소");
+    assert!(t.st.body.text()[t.st.body.cursor()..].starts_with("https://example.com/bare"));
+    t.press("]l");
+    assert!(t.st.body.text()[t.st.body.cursor()..].starts_with("https://example.com/bare"), "더 없으면 그대로");
+    t.press("2[l");
+    assert_eq!(at(&t), "설치 안내", "숫자만큼 앞으로");
+    t.press("w");
+    t.press("[l");
+    assert_eq!(at(&t), "설치 안내", "링크 가운데서는 그 링크 처음");
+    t.press("[l");
+    assert_eq!(at(&t), "설치 안내", "더 앞은 없다");
+}
+
+/// flash.nvim식 `s`와 `f` (porchr-ui#33): 대화 창·입력창에 이름표가 그 글자 자리에 보이고, 이름표를 치면 그리로 간다. `f`는 칠이 남은 동안
+/// 다시 누르면 다음 글자로, 다른 키로 커서가 움직이면 새로 찾는다. Esc는 그만두기 (글은 그대로 보인다)
+#[test]
+fn flash_jump_labels_show_in_transcript_and_input() {
+    let mut t = T::new(true, None, with_transcript(vec![agent("hello wobble world")]));
+    let scr = t.frame();
+    click(&mut t, cell(&scr, "hello", 0), Instant::now());
+    let at = |t: &T| t.st.body.text()[t.st.body.cursor()..].chars().take(5).collect::<String>();
+    t.press("sw");
+    // w 뒤 글자(o)는 이름표가 아니다: 가까운 차례로 a s가 w 다음 칸에
+    let scr = t.frame();
+    assert!(scr.contains("hello wabble wsrld"), "대화 창 이름표\n{scr}");
+    t.press("s");
+    assert_eq!(at(&t), "world", "이름표 s로 갔다");
+    assert!(t.frame().contains("hello wobble world"), "뛰면 이름표가 사라진다");
+    // f: 다시 누르면 다음, 다른 이동 뒤에는 새로 찾는다
+    click(&mut t, cell(&scr, "hello", 0), Instant::now() + Duration::from_secs(1));
+    t.press("fo");
+    assert_eq!(at(&t), "o wob");
+    t.press("f");
+    assert_eq!(at(&t), "obble", "칠이 남은 동안 f는 다음 o");
+    t.press("F");
+    assert_eq!(at(&t), "o wob", "F는 앞 o");
+    t.press("l");
+    t.press("fd");
+    assert_eq!(at(&t), "d", "움직인 뒤의 f는 글자를 묻는다");
+    // 입력창: 글을 쓰고 normal에서 s
+    t.press("<Esc>");
+    t.st.set_focus(WinName::INPUT);
+    t.press("i");
+    t.press("abc abc<Esc>0sb");
+    let scr = t.frame();
+    assert!(scr.contains("aba abs"), "입력창 이름표 (b 뒤 c는 빠진다)\n{scr}");
+    t.press("<Esc>");
+    let scr = t.frame();
+    assert!(scr.contains("abc abc") && !scr.contains("aba abs"), "Esc는 그만두기\n{scr}");
+    t.press("dsbs");
+    assert_eq!(t.st.input.text(), "c", "연산자 뒤 s는 그 글자까지");
+}
+
+/// 대화 창 `ys` + 이름표: 입력창과 같이 커서에서 그 글자까지 (그 글자도). 뒤로 가면 커서 글자도 (o_v로 끝 글자를 넣는 연산자 범위)
+#[test]
+fn transcript_ys_yanks_through_the_label_like_the_input() {
+    let mut t = T::new(true, None, with_transcript(vec![agent("hello wobble world")]));
+    let scr = t.frame();
+    click(&mut t, cell(&scr, "hello", 0), Instant::now());
+    t.press("ysw");
+    t.press("s");
+    assert_eq!(t.st.register.text, "hello wobble w", "앞으로: 이름표 자리 글자까지");
+    t.press("$");
+    t.press("ysh<CR>");
+    assert_eq!(t.st.register.text, "hello wobble world", "뒤로: 커서 글자까지");
+}
+
+/// `s`가 키를 기다리는 동안 다른 창이 포커스를 가져가면(답 창이 떴다) `s`는 그만두고, 돌아와 친 키는 그 창의 키로 간다
+#[test]
+fn flash_jump_gives_up_when_the_focus_moves_away() {
+    let mut t = T::new(true, None, with_transcript(vec![agent("hello wobble world")]));
+    t.st.set_focus(WinName::INPUT);
+    t.press("iabc abc<Esc>0sb");
+    assert!(t.st.flash_jumping(), "s가 키를 기다린다");
+    t.st.set_focus(WinName::TRANSCRIPT);
+    t.press("<C-j>");
+    assert!(!t.st.flash_jumping() && t.st.flash.is_none(), "포커스가 옮겨 갔으면 그만둔다");
+    assert_eq!(t.st.focus, WinName::INPUT, "그 키는 그 창의 키 (대화 창 Ctrl+j: 입력창으로)");
+    assert_eq!(t.st.input.text(), "abc abc", "이름표로 먹지 않았다");
+    // 답 창처럼 포커스가 나갔다가 돌아온 뒤에도: 돌아와 친 키는 이름표·찾는 글이 아니고, 흐린 칠도 남지 않는다
+    t.press("0sb");
+    assert!(t.st.flash_jumping());
+    t.st.set_focus(WinName::TRANSCRIPT);
+    t.st.set_focus(WinName::INPUT);
+    assert!(t.st.flash.is_none(), "포커스가 떠나면 바로 그만둔다");
+    t.press("x");
+    assert_eq!(t.st.input.text(), "bc abc", "돌아와 친 x는 지우기");
+}
+
 /// buffer 줄 항목은 `아이콘 이름 ×` (porchr#54): session buffer는 세션 트리와 같은 상태 아이콘 (도는 세션은 도는 아이콘), canvas buffer는
 /// 문서 아이콘. 이름을 누르면 그 buffer를 지금 window에, ×는 목록에서 빼기 (세션은 지우지 않는다: `<leader>bd`와 같다)
 #[test]

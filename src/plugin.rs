@@ -68,6 +68,8 @@ struct CharWait {
     count: Option<usize>,
     /// 연산자 뒤의 글자 찾기 (`dfx`)
     op: Option<PendingOp>,
+    /// 앞서 찾은 글자 없이 누른 `,`: 받은 글자로 `f`를 기억하고 뒤로 간다 (flash는 `;` `,`도 글자를 묻는다)
+    reverse: bool,
 }
 
 /// 연산자 뒤 이동을 기다리는 중 (nvim operator-pending)
@@ -246,6 +248,8 @@ fn missing_arg(name: &str, args: &serde_json::Value) -> Option<String> {
         ("fork" | "reopen", v) => !v.is_boolean(),
         // 이어받기 충돌 창의 열고 있는 프로세스 (fetch("agent_sessions")·session.adopt_id 답의 open 표 그대로, adopt_api.rs)
         ("open", v) => !v.is_object(),
+        // 보낸 글의 그림 (fetch("prompt_history") item의 images 그대로): 모양은 input.set이 보고 틀린 곳을 알린다 (prompt_history.rs)
+        ("images", _) => false,
         (_, v) => !v.is_string(),
     }).map(|(k, _)| k.clone())
 }
@@ -396,6 +400,8 @@ pub struct PluginHost {
     op: Option<PendingOp>,
     /// 글자 하나를 기다리는 중 (`m` 다음)
     char_wait: Option<CharWait>,
+    /// `s`(flash.jump)를 연산자 뒤에서 시작했다: 뛰면 그 자리까지 이 연산자를 한다
+    flash_op: Option<PendingOp>,
     /// 찾기 옵션 (`porchr.opt.ignorecase` 등)
     search_opts: crate::search::Opts,
     completion_opts: crate::complete::Opts,
@@ -435,6 +441,8 @@ pub struct PluginHost {
     pub mousescroll: usize,
     /// `porchr.opt.mouselinks` (기본 true): 링크 칸 클릭을 porchr-ui가 연다 (porchr#37, linkopen.rs)
     pub mouselinks: bool,
+    /// `porchr.opt.tmux_pane_is_vim` (기본 false, nvim식 조작 플러그인이 켠다): tmux 안이면 패인에 `@pane-is-vim`을 둔다 (tmuxpane.rs)
+    pub tmux_pane_is_vim: bool,
     started: bool,
     /// `porchr.on_ui`에 마지막으로 알린 (모드, 모드 이름표, 포커스, 탭 번호). None이면 아직 한 번도 알리지 않았다
     ui_last: Option<(Option<String>, Option<String>, WinName, u32)>,
@@ -771,6 +779,7 @@ impl PluginHost {
         let mouse: bool = opt.get::<Option<bool>>("mouse").ok().flatten().unwrap_or(true);
         let mousescroll = opt.get::<Option<usize>>("mousescroll").ok().flatten().unwrap_or(MOUSESCROLL).min(100);
         let mouselinks: bool = opt.get::<Option<bool>>("mouselinks").ok().flatten().unwrap_or(true);
+        let tmux_pane_is_vim: bool = opt.get::<Option<bool>>("tmux_pane_is_vim").ok().flatten().unwrap_or(false);
         let clipboard = opt.get::<Option<String>>("clipboard").ok().flatten().is_some_and(|c| c.split(',').any(|x| x.trim() == "unnamedplus"));
         let autoindent: bool = opt.get::<Option<bool>>("autoindent").ok().flatten().unwrap_or(false);
         let normal_after_submit: bool = opt.get::<Option<bool>>("normal_after_submit").ok().flatten().unwrap_or(false);
@@ -852,6 +861,7 @@ impl PluginHost {
             call_count: None,
             op: None,
             char_wait: None,
+            flash_op: None,
             search_opts,
             completion_opts,
             pushed_commands: RefCell::new(None),
@@ -873,6 +883,7 @@ impl PluginHost {
             mouse,
             mousescroll,
             mouselinks,
+            tmux_pane_is_vim,
             started: false,
             ui_last: None,
             ui_keys: None,
@@ -1438,8 +1449,15 @@ impl PluginHost {
             self.ask_gate.borrow_mut().key_begin(key.code == KeyCode::Enter && plain);
         }
         self.win_consumed = false;
+        if !was {
+            st.flash_touched = false;
+        }
         let mut effects = self.on_key_inner(key, st);
         effects.extend(self.run_component_calls(st));
+        // flash 글자 찾기 칠하기: 찾기 밖의 키가 커서·글·모드를 바꿨거나 Esc면 끈다 (flash.rs)
+        if !was {
+            st.flash_settle(key.code == KeyCode::Esc && key.modifiers.is_empty());
+        }
         if answering {
             let letter = matches!(key.code, KeyCode::Char(_)) && plain && !self.win_consumed;
             self.ask_gate.borrow_mut().key_end(letter);
@@ -1549,6 +1567,14 @@ impl PluginHost {
             self.pending_since = None;
             st.which_key = None;
             return self.char_arrived(w, &tok, &raw, key, st);
+        }
+        // `s`(flash.jump): 친 키는 모두 찾는 글·이름표로 (flash.rs). 그사이 포커스가 다른 창으로 갔으면(답 창이 떴다) 그만두고 이 키는 그대로
+        if st.flash_jumping() {
+            if st.flash.as_ref().is_some_and(|f| f.win == st.focus) {
+                return self.flash_jump_key(&tok, &raw, key, st);
+            }
+            st.flash_hide();
+            self.flash_op = None;
         }
         // 자동완성 메뉴가 열려 있으면 `win = "completion"` 키를 먼저 찾는다. 그 동작이 지금 할 일이 없으면
         // (고른 줄 없이 Enter 등) 키를 원래대로 처리한다 (blink.cmp `fallback`)
@@ -1964,10 +1990,41 @@ impl PluginHost {
         };
         // 연산자 뒤: 이동·텍스트 객체·같은 연산자(dd)만 받는다. 다른 것은 연산자를 그만둔다
         if let Some(p) = self.op.take() {
+            // 연산자 뒤의 `s`: 이름표로 뛴 자리까지 (flash.rs)
+            if let Run::Action(Action::FlashJump) = run {
+                if st.flash_jump_begin() {
+                    self.flash_op = Some(p);
+                }
+                return vec![];
+            }
+            // 연산자 뒤 `f` `t`: flash 칠이 남은 같은 찾기면 글자를 묻지 않고 다음·앞까지 (`fb` 뒤 `df`)
+            if let Run::Action(a) = run {
+                if let Some(f) = a.find_kind().and_then(|(fwd, till)| st.flash_char_again(fwd, till)) {
+                    return self.op_find(p, f, count, st);
+                }
+                if let Some((fwd, till)) = a.find_kind() {
+                    st.flash_char_begin(fwd, till);
+                }
+            }
+            if let Run::Action(Action::Motion(m @ (Motion::RepeatFind | Motion::RepeatFindBack))) = run {
+                // 앞서 찾은 글자가 없으면 `f`처럼 글자를 묻는다 (`d;b`)
+                if st.vim.last_find.is_none() {
+                    st.flash_char_begin(true, false);
+                    self.char_wait = Some(CharWait { action: Action::FindForward, keys: format!("{}{keys}", p.keys), count, op: Some(p), reverse: m == Motion::RepeatFindBack });
+                    self.pending_since = Some(Instant::now());
+                    return vec![];
+                }
+                st.flash_char_repeat();
+                if let Some(Motion::Find(f)) = st.resolve_motion(m) {
+                    st.flash_reversed_by(f, mul(p.count, count));
+                }
+            }
+            // `y;` `y,`는 칠을 바로 끈다 (flash `autohide`: y 연산자 뒤 찾기)
+            let yank_find = p.op == Operator::Yank && matches!(run, Run::Action(Action::Motion(Motion::RepeatFind | Motion::RepeatFindBack)));
             // 연산자 뒤의 `f` `t`·마크로 가기: 글자를 기다린다 (`dfx`, `d'a`)
             if let Run::Action(a) = run {
                 if a.find_kind().is_some() || matches!(a, Action::MarkJump | Action::MarkJumpLine) {
-                    self.char_wait = Some(CharWait { action: a, keys: format!("{}{keys}", p.keys), count, op: Some(p) });
+                    self.char_wait = Some(CharWait { action: a, keys: format!("{}{keys}", p.keys), count, op: Some(p), reverse: false });
                     self.pending_since = Some(Instant::now());
                     return vec![];
                 }
@@ -2005,6 +2062,9 @@ impl PluginHost {
             };
             let Some(target) = target else { return vec![] };
             let effects: Vec<Effect> = st.operate(p.op, target, mul(p.count, count)).into_iter().collect();
+            if yank_find {
+                st.flash_hide();
+            }
             self.after_edit(st, false);
             return effects;
         }
@@ -2071,11 +2131,45 @@ impl PluginHost {
         // 입력창에서도 글자를 먹는다 (vim처럼 `ma`의 a가 INSERT로 가지 않게)
         if a.takes_char() {
             if st.focus == WinName::INPUT || st.focus == st.body_win {
+                // flash: 칠이 남은 같은 찾기면 글자를 묻지 않고 다음·앞으로, 아니면 기다리는 동안 흐리게 (flash.rs)
+                if let Some((fwd, till)) = a.find_kind() {
+                    if let Some(f) = st.flash_char_again(fwd, till) {
+                        st.flash_reversed_by(f, count);
+                        st.flash_count(f, count);
+                        return self.act(Action::Motion(Motion::Find(f)), st, count);
+                    }
+                    st.flash_char_begin(fwd, till);
+                }
                 let keys = if keys.is_empty() { a.name().to_string() } else { keys };
-                self.char_wait = Some(CharWait { action: a, keys, count, op: None });
+                self.char_wait = Some(CharWait { action: a, keys, count, op: None, reverse: false });
                 self.pending_since = Some(Instant::now());
             }
             return vec![];
+        }
+        // `s`: 이름표 뛰기를 시작한다 (입력창·대화 창·canvas window. 숫자는 쓰지 않는다)
+        if a == Action::FlashJump {
+            // 앞서 연산자 뒤에서 시작했다 그만둔 `s`의 연산자는 버린다
+            self.flash_op = None;
+            if st.focus == WinName::INPUT || st.focus == st.body_win {
+                st.flash_jump_begin();
+            }
+            return vec![];
+        }
+        if let Action::Motion(m @ (Motion::RepeatFind | Motion::RepeatFindBack)) = a {
+            // 앞서 찾은 글자가 없으면 `f`처럼 글자를 묻는다 (flash: `,`면 받은 글자로 뒤로)
+            if st.vim.last_find.is_none() && (st.focus == WinName::INPUT || st.focus == st.body_win) {
+                st.flash_char_begin(true, false);
+                let keys = if keys.is_empty() { a.name().to_string() } else { keys };
+                self.char_wait = Some(CharWait { action: Action::FindForward, keys, count, op: None, reverse: m == Motion::RepeatFindBack });
+                self.pending_since = Some(Instant::now());
+                return vec![];
+            }
+            st.flash_char_repeat();
+            if let Some(Motion::Find(f)) = st.resolve_motion(m) {
+                st.flash_reversed_by(f, count);
+                // 갈 이동은 돌아 찾기를 켠 뒤의 것
+                st.flash_count(crate::edit::Find { wrap: st.flash_wrap(), ..f }, count);
+            }
         }
         // 연산자를 쓸 수 있는 곳: 입력창, 대화 창의 복사(y. 본문은 읽기 전용)
         let op_here = |op: Operator| st.focus == WinName::INPUT || (st.focus == st.body_win && op == Operator::Yank);
@@ -2118,6 +2212,64 @@ impl PluginHost {
         }
     }
 
+    /// 연산자 + 글자 찾기 (`dfx`, flash 칠이 남았을 때의 `df`). `y`면 칠을 바로 끈다 (flash `autohide`)
+    fn op_find(&mut self, p: PendingOp, f: crate::edit::Find, count: Option<usize>, st: &mut UiState) -> Vec<Effect> {
+        st.flash_reversed_by(f, mul(p.count, count));
+        let m = Motion::Find(f);
+        // 연산자 뒤 Ctrl+v도 (`d<C-v>fd`)
+        let target = if p.block { OpTarget::Block(m) } else { OpTarget::Motion(m) };
+        let effects: Vec<Effect> = st.operate(p.op, target, mul(p.count, count)).into_iter().collect();
+        if p.op == Operator::Yank {
+            st.flash_hide();
+        }
+        self.after_edit(st, false);
+        effects
+    }
+
+    /// `s`(flash.jump)가 받은 키: 글자는 찾는 글·이름표, Enter는 다음 맞는 곳, BS는 한 글자 지우기, 그 밖은 그만두기.
+    /// 뛰면 연산자 뒤면 그 자리 글자까지 연산자를(flash: 연산자 뒤는 그 글자도), 아니면 커서를 그리로 (뛰기 목록에)
+    fn flash_jump_key(&mut self, tok: &str, raw: &str, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
+        use crate::flash::{JumpKey, Step};
+        let one = |s: &str| {
+            let mut it = s.chars();
+            match (it.next(), it.next()) {
+                (Some(c), None) => Some(c),
+                _ => None,
+            }
+        };
+        let plain = !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let k = match key.code {
+            KeyCode::Enter if plain => JumpKey::Enter,
+            KeyCode::Backspace if plain => JumpKey::Backspace,
+            KeyCode::Char(' ') if plain => JumpKey::Char(' ', None),
+            KeyCode::Char(_) if plain => match one(raw) {
+                Some(c) => JumpKey::Char(c, one(tok).filter(|t| *t != c)),
+                None => JumpKey::Esc,
+            },
+            _ => JumpKey::Esc,
+        };
+        match st.flash_jump_key(k) {
+            Step::More => vec![],
+            Step::Exit => {
+                self.flash_op = None;
+                // Esc로 그만두면 visual도 끝난다 (flash는 그만둘 때 Esc를 다시 넣는다): 그 Esc를 지금 모드의 키로 한 번 더
+                if key.code == KeyCode::Esc && st.visual().is_some() {
+                    return self.on_key_regular(key, st);
+                }
+                vec![]
+            }
+            Step::Jump(pos) => {
+                if let Some(p) = self.flash_op.take() {
+                    let effects: Vec<Effect> = st.operate(p.op, OpTarget::Forced(Motion::Pos(pos), false), p.count).into_iter().collect();
+                    self.after_edit(st, false);
+                    return effects;
+                }
+                st.flash_goto(pos);
+                vec![]
+            }
+        }
+    }
+
     /// 기다리던 글자가 왔다. `tok`은 한글 자판을 영문 자리로 바꾼 키(마크), `raw`는 받은 그대로(찾기·바꾸기·넣기)
     fn char_arrived(&mut self, w: CharWait, tok: &str, raw: &str, key: &KeyEvent, st: &mut UiState) -> Vec<Effect> {
         let one = |s: &str| {
@@ -2134,7 +2286,13 @@ impl PluginHost {
             KeyCode::Char(' ') if key.modifiers.is_empty() => Some(' '),
             _ => one(raw),
         };
-        let Some(c) = ch else { return vec![] };
+        let Some(c) = ch else {
+            // Ctrl+C로 그만둔 찾기는 흐리게 칠한 것도 끈다 (Esc는 키가 끝날 때 끈다). 화살표·BS 등은 flash처럼 칠이 남는다
+            if w.action.find_kind().is_some() && key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                st.flash_hide();
+            }
+            return vec![];
+        };
         // 연산자 뒤 마크로 가기 (`d'a` `` y`a ``): 그 자리까지
         if let (Some(p), Action::MarkJump | Action::MarkJumpLine) = (&w.op, w.action) {
             let c = one(tok).unwrap_or(c);
@@ -2144,13 +2302,19 @@ impl PluginHost {
             return effects;
         }
         if let Some((forward, till)) = w.action.find_kind() {
-            let m = st.find_motion(c, forward, till);
-            if let Some(p) = w.op {
-                // 연산자 뒤 Ctrl+v도 (`d<C-v>fd`)
-                let target = if p.block { OpTarget::Block(m) } else { OpTarget::Motion(m) };
-                let effects: Vec<Effect> = st.operate(p.op, target, mul(p.count, w.count)).into_iter().collect();
-                self.after_edit(st, false);
-                return effects;
+            let mut m = st.find_motion(c, forward, till);
+            if let Motion::Find(f) = m {
+                st.flash_char_found(f);
+                if w.reverse {
+                    let back = crate::edit::Find { forward: !f.forward, skip: true, ..f };
+                    if w.op.is_none() {
+                        st.flash_reversed_by(back, w.count);
+                    }
+                    m = Motion::Find(back);
+                }
+            }
+            if let (Some(p), Motion::Find(f)) = (w.op, m) {
+                return self.op_find(p, f, w.count, st);
             }
             return self.act(Action::Motion(m), st, w.count);
         }
@@ -3315,8 +3479,9 @@ impl PluginHost {
             }
             ("folder.order.move", Some(_)) => Ok(vec![Effect::ReorderFolder { cwd: s("cwd"), with: s("with") }]),
             // 입력창 글을 바꾼다 (보낸 글 찾기 창에서 고른 글, porchr#26). 보내지 않는다, 실행 취소 한 번으로 그 앞 글
-            ("input.set", Some(_)) => {
-                st.input_set(&s("text"));
+            ("input.set", Some(a)) => {
+                let images = crate::prompt_history::images_arg(a.get("images"))?;
+                st.input_set(&s("text"), images.as_deref());
                 Ok(vec![])
             }
             // 세션 spec (모델·effort·권한 모드): 코어가 에이전트에 보내고 답할 때까지 뒤에서 기다린다. 콜백은 코어의 답과 함께
@@ -3436,6 +3601,7 @@ fn install_api(lua: &Lua, reg: &Rc<RefCell<Registry>>, cmds: &Rc<RefCell<Vec<Cmd
     opt.set("mouse", true)?;
     opt.set("mousescroll", MOUSESCROLL)?;
     opt.set("mouselinks", true)?;
+    opt.set("tmux_pane_is_vim", false)?;
     opt.set("clipboard", "")?;
     opt.set("autoindent", false)?;
     opt.set("normal_after_submit", false)?;
@@ -4033,8 +4199,9 @@ fn normal_fallback(a: Action) -> Option<Action> {
     Some(match a {
         Action::Left | Action::Backspace => Action::Motion(Motion::Left),
         Action::Right => Action::Motion(Motion::Right),
-        Action::Up => Action::Motion(Motion::Up),
-        Action::Down => Action::Motion(Motion::Down),
+        // ↑ ↓도 `k` `j`처럼 숫자가 없으면 화면 줄 (LazyVim)
+        Action::Up => Action::Motion(Motion::DisplayUp),
+        Action::Down => Action::Motion(Motion::DisplayDown),
         Action::Home => Action::Motion(Motion::LineStart),
         Action::End => Action::Motion(Motion::LineEnd),
         // Alt+→: 단어 끝 뒤는 줄 끝 너머일 수 있어 normal에서는 끝 글자로 돌아와 걸린다. normal·visual·대화 창에서는 `e`
@@ -6113,6 +6280,13 @@ error('x')
         crate::theme::set_current(crate::theme::test_terminal());
     }
 
+    /// `porchr.opt.tmux_pane_is_vim`: 기본 끔, 조작 플러그인이 켠다 (tmux 패인 `@pane-is-vim`, porchr-ui#35)
+    #[test]
+    fn tmux_pane_is_vim_option() {
+        assert!(!plugin_src("").unwrap().tmux_pane_is_vim);
+        assert!(plugin_src("porchr.opt.tmux_pane_is_vim = true").unwrap().tmux_pane_is_vim);
+    }
+
     /// `porchr.opt.mouselinks`: 기본 켬, false면 링크 칸 클릭을 열지 않는다 (porchr#37)
     #[test]
     fn mouselinks_option() {
@@ -7603,6 +7777,66 @@ error('x')
         assert_eq!(st.input.text(), "porcu 뒤");
     }
 
+    /// `@` 후보의 보일 글과 넣을 경로 (porchr#61): 목록은 물은 모양 그대로(`label`, `../x/`·`~/x/`), 넣기는 `path`(셸 폴더·턴에 맞춘 절대 경로일 수
+    /// 있다). 답을 기다리는 동안의 거르기와 고른 줄 지키기는 보일 글로. 폴더를 고르면 넣은 절대 경로로 그 안을 다시 묻는다
+    #[test]
+    fn nvim_at_path_shows_labels_and_inserts_paths() {
+        use crate::complete::{FileAnswer, FileItem};
+        let mut h = nvim();
+        let mut st = compl_state();
+        h.start(&mut st);
+        let later = || std::time::Instant::now() + std::time::Duration::from_secs(1);
+        let item = |path: &str, label: Option<&str>| FileItem { path: path.into(), label: label.map(String::from) };
+        let answer = |q: &str, items: Vec<FileItem>| FileAnswer { session_id: "s".into(), query: q.into(), items, cwd: Some("/w/sub".into()), agent: false };
+        press(&mut h, &mut st, "i@../o");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("../o"));
+        st.file_suggestions_received(answer("../o", vec![item("/w/other/", Some("../other/")), item("/w/old.md", Some("../old.md")), item("/w/one.txt", Some("../one.txt"))]));
+        assert_eq!(labels(&st), ["../other/", "../old.md", "../one.txt"], "보일 글");
+        assert_eq!(st.completion.as_ref().unwrap().dir, None, "이 코어의 후보는 제목에 폴더가 없다");
+        // 줄을 옮기면 넣을 경로를 미리 넣는다 (창은 그대로, 다시 묻지 않는다)
+        press(&mut h, &mut st, "<C-n>");
+        assert_eq!(st.input.text(), "@/w/old.md", "옮기면 넣을 경로를 미리 넣는다");
+        assert_eq!(labels(&st), ["../other/", "../old.md", "../one.txt"], "미리 넣어도 창은 그대로");
+        assert!(st.take_file_ask(later()).is_none(), "미리 넣은 글로는 묻지 않는다");
+        // 더 치면 앞 답을 보일 글로 거르고, 고른 줄은 새 답에서도 같은 보일 글을 지킨다
+        press(&mut h, &mut st, "<Esc>");
+        st.input.clear();
+        press(&mut h, &mut st, "a@../ol");
+        assert_eq!(labels(&st), ["../old.md"], "답을 기다리며 보일 글로 거른다");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("../ol"));
+        st.file_suggestions_received(answer("../ol", vec![item("/w/old.md", Some("../old.md")), item("/w/older/", Some("../older/"))]));
+        press(&mut h, &mut st, "<C-n>");
+        assert_eq!(st.completion.as_ref().unwrap().current().map(|e| e.label.as_str()), Some("../older/"));
+        st.file_wanted = Some("../ol".into());
+        st.file_suggestions_received(answer("../ol", vec![item("/w/older/", Some("../older/")), item("/w/old.md", Some("../old.md"))]));
+        assert_eq!(st.completion.as_ref().unwrap().current().map(|e| e.label.as_str()), Some("../older/"), "고른 보일 글을 지킨다");
+        // 새 답에 고른 보일 글이 없으면 첫 줄 (옛 번호가 다른 줄을 가리키지 않게)
+        st.file_wanted = Some("../ol".into());
+        st.file_suggestions_received(answer("../ol", vec![item("/w/old.md", Some("../old.md")), item("/w/olive.txt", Some("../olive.txt"))]));
+        let m = st.completion.as_ref().unwrap();
+        assert_eq!((m.selected, m.current().map(|e| e.label.as_str())), (Some(0), Some("../old.md")), "없으면 첫 줄");
+        // 폴더를 고르면 넣은 절대 경로로 다시 묻고, 그 답(보일 글 없음: 경로 그대로)에서 들어온 폴더 자신은 뺀다
+        st.input.clear();
+        st.completion = None;
+        press(&mut h, &mut st, "@../ot");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("../ot"));
+        st.file_suggestions_received(answer("../ot", vec![item("/w/other/", Some("../other/"))]));
+        press(&mut h, &mut st, "<CR>");
+        assert_eq!(st.input.text(), "@/w/other/", "넣기는 경로");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("/w/other/"), "넣은 경로로 그 안을 묻는다");
+        st.file_suggestions_received(answer("/w/other/", vec![item("/w/other/", None), item("/w/other/a b.md", None)]));
+        assert_eq!(labels(&st), ["/w/other/a b.md"], "들어온 폴더 자신은 뺀다");
+        press(&mut h, &mut st, "<CR>");
+        assert_eq!(st.input.text(), "@\"/w/other/a b.md\" ", "빈칸이 든 경로는 전처럼 따옴표");
+        // 세션 폴더 안 (셸이 거기 있고 턴이 아니다): 보일 글이 없고 경로가 상대
+        st.input.clear();
+        press(&mut h, &mut st, "@ma");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("ma"));
+        st.file_suggestions_received(answer("ma", vec![item("main.rs", None)]));
+        press(&mut h, &mut st, "<CR>");
+        assert_eq!(st.input.text(), "@main.rs ");
+    }
+
     /// `@경로`: 쓰기를 멈추면 코어에 묻고, 답이 오면 첫 줄을 고른 창, Enter는 `@경로 `까지 (보내지 않는다).
     /// 폴더는 `@폴더/`까지 넣고 그 안을 다시 묻는다, 빈칸이 든 경로는 따옴표, 답을 기다리는 동안은 앞 답을 친 글로 거른다
     #[test]
@@ -7612,7 +7846,7 @@ error('x')
         let mut st = compl_state();
         h.start(&mut st);
         let later = std::time::Instant::now() + std::time::Duration::from_secs(1);
-        let answer = |q: &str, paths: &[&str]| FileAnswer { session_id: "s".into(), query: q.into(), paths: paths.iter().map(|p| p.to_string()).collect(), cwd: None };
+        let answer = |q: &str, paths: &[&str]| FileAnswer::paths("s", q, paths, None);
         press(&mut h, &mut st, "i읽어 @src/ma");
         assert!(st.completion.is_none(), "답이 오기 전에는 창이 없다");
         assert!(st.take_file_ask(std::time::Instant::now()).is_none(), "바로 묻지 않는다 (쓰기를 멈출 때)");
@@ -7666,7 +7900,8 @@ error('x')
         st.cwd = "/없는/묶음".into();
         h.start(&mut st);
         let later = || std::time::Instant::now() + std::time::Duration::from_secs(1);
-        let answer = |q: &str, cwd: Option<&str>| FileAnswer { session_id: "s".into(), query: q.into(), paths: vec!["main.rs".into(), "manual.md".into()], cwd: cwd.map(String::from) };
+        // 옛 코어의 CLI 후보 (경로가 셸 폴더 기준 상대): 그 폴더를 제목에
+        let answer = |q: &str, cwd: Option<&str>| FileAnswer { agent: true, ..FileAnswer::paths("s", q, &["main.rs", "manual.md"], cwd) };
         let dir = |st: &UiState| st.completion.as_ref().expect("창").dir.clone();
         press(&mut h, &mut st, "i@m");
         assert_eq!(st.take_file_ask(later()).as_deref(), Some("m"));
@@ -7682,6 +7917,11 @@ error('x')
         assert_eq!(st.take_file_ask(later()).as_deref(), Some("mai"));
         st.file_suggestions_received(answer("mai", None));
         assert_eq!(dir(&st), None, "폴더를 싣지 않은 답 (옛 코어)");
+        // 이 코어의 후보(`folder`)는 보일 글이 늘 세션 폴더 기준이라 셸이 다른 폴더여도 제목에 폴더가 없다 (넣을 경로가 절대 경로다)
+        press(&mut h, &mut st, "n");
+        assert_eq!(st.take_file_ask(later()).as_deref(), Some("main"));
+        st.file_suggestions_received(FileAnswer { agent: false, ..answer("main", Some("/없는/묶음/porchr-docs")) });
+        assert_eq!(dir(&st), None, "이 코어의 후보");
     }
 
     /// 들어온 폴더 자신은 빼기, 빈칸이 든 따옴표 경로, 닫은 뒤 늦은 답, 앞 글의 늦은 답,
@@ -7693,7 +7933,7 @@ error('x')
         let mut st = compl_state();
         h.start(&mut st);
         let later = || std::time::Instant::now() + std::time::Duration::from_secs(1);
-        let answer = |q: &str, paths: &[&str]| FileAnswer { session_id: "s".into(), query: q.into(), paths: paths.iter().map(|p| p.to_string()).collect(), cwd: None };
+        let answer = |q: &str, paths: &[&str]| FileAnswer::paths("s", q, paths, None);
         let labels = |st: &UiState| st.completion.as_ref().map(|m| m.entries.iter().map(|e| e.label.clone()).collect::<Vec<_>>()).unwrap_or_default();
         // 들어온 폴더 자신은 뺀다
         press(&mut h, &mut st, "i@do");

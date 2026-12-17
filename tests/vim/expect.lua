@@ -12,6 +12,11 @@ vim.o.shiftwidth = 2
 vim.o.expandtab = true
 vim.o.ignorecase = true
 vim.o.smartcase = true
+-- LazyVim의 j k: 숫자가 없으면 화면 줄(gj gk), 숫자를 주면 글 줄 (normal·visual. 연산자 뒤는 그대로 글 줄)
+for _, k in ipairs({ { "j", "gj" }, { "<Down>", "gj" }, { "k", "gk" }, { "<Up>", "gk" } }) do
+  local plain = k[2]:sub(2)
+  vim.keymap.set({ "n", "x" }, k[1], "v:count == 0 ? '" .. k[2] .. "' : '" .. plain .. "'", { expr = true, silent = true })
+end
 -- 화면 줄 이동(gj gk g0 g$ gm)을 맞대려고 창 폭을 40칸으로 (headless는 columns를 바꿔도 창이 80칸이라 세로로 나눈다).
 -- porchr-ui 쪽도 같은 폭으로 감는다 (src/vim_parity.rs WIDTH)
 vim.cmd("vsplit")

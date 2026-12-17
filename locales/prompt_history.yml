@@ -3,3 +3,9 @@ _version: 2
 prompt_history.none:
   en: "No sent messages yet"
   ko: "보낸 글이 없다"
+prompt_history.image_lost:
+  en: "Sent message: couldn't attach %{name} again (%{error})"
+  ko: "보낸 글: %{name}을(를) 다시 붙이지 못했다 (%{error})"
+prompt_history.images_arg:
+  en: "input.set: images must be a list { { name = \"Image #N\", uri, mime_type? }, … } (the images of a prompt_history item)"
+  ko: "input.set: images는 { { name = \"Image #N\", uri, mime_type? }, … } 목록이다 (prompt_history 항목의 images)"

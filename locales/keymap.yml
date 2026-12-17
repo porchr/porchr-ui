@@ -411,6 +411,15 @@ keymap.turn_next:
 keymap.turn_prev:
   en: "Previous turn"
   ko: "앞 턴"
+keymap.link_next:
+  en: "Next link"
+  ko: "다음 링크"
+keymap.link_prev:
+  en: "Previous link"
+  ko: "앞 링크"
+keymap.flash_jump:
+  en: "Jump to a label (flash)"
+  ko: "이름표로 뛰기 (flash)"
 keymap.mark_set:
   en: "Set mark"
   ko: "마크 두기"

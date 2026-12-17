@@ -207,15 +207,18 @@ impl UiState {
             Motion::RepeatFind | Motion::RepeatFindBack => {
                 let f = self.vim.last_find?;
                 let forward = if m == Motion::RepeatFind { f.forward } else { !f.forward };
-                Some(Motion::Find(Find { forward, skip: true, ..f }))
+                // flash 칠이 남아 있고 반대쪽으로 간 적이 있으면 돌아 찾는다
+                Some(Motion::Find(Find { forward, skip: true, wrap: self.flash_wrap(), ..f }))
             }
             m => Some(m),
         }
     }
 
-    /// `f F t T` 뒤에 받은 글자: 기억하고 그 이동을 돌려준다
+    /// `f F t T` 뒤에 받은 글자: 기억하고 그 이동을 돌려준다. 대소문자는 찾기 옵션대로 (ignorecase, smartcase면 대문자를 치면 가린다)
     pub fn find_motion(&mut self, ch: char, forward: bool, till: bool) -> Motion {
-        let f = Find { ch, forward, till, skip: false };
+        let o = self.search_opts;
+        let fold = o.ignorecase && !(o.smartcase && ch.is_uppercase());
+        let f = Find { ch, forward, till, skip: false, fold, motion_forward: forward, wrap: false };
         self.vim.last_find = Some(f);
         Motion::Find(f)
     }
@@ -265,7 +268,19 @@ impl UiState {
         self.vim.replaying = true;
         self.enter_insert = false;
         let effect = match ch.kind {
-            ChangeKind::Op(op, target) => self.operate(op, target, count),
+            ChangeKind::Op(op, mut target) => {
+                // 글자 찾기로 한 연산자를 되풀이하면 그 찾기를 다시 칠한다 (flash는 `.`에도 칠을 보인다). flash char의 `.`는 찾기 상태의
+                // 쪽(처음 찾기 키의 쪽)으로 그 돌아 찾기대로 뛴다: `d,`의 `.`도 `,`의 반대쪽, 처음 키 쪽으로
+                if let OpTarget::Motion(Motion::Find(f)) = target {
+                    let f = Find { forward: f.motion_forward, ..f };
+                    target = OpTarget::Motion(Motion::Find(f));
+                    // `c`는 INSERT에 들어가며 칠을 끈다 (flash char는 InsertEnter에 끈다)
+                    if op != Operator::Change {
+                        self.flash_char_found(f);
+                    }
+                }
+                self.operate(op, target, count)
+            }
             ChangeKind::Cmd(c) => self.edit_cmd(c, count),
             ChangeKind::Replace(c) => {
                 self.replace_char(c, count);

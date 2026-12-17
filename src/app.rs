@@ -120,6 +120,10 @@ pub struct App {
     new_session_mode: Option<String>,
     /// Lua 플러그인 (없으면 내장 키맵)
     plugin: Option<PluginHost>,
+    /// tmux 패인 표시 `@pane-is-vim` (tmuxpane.rs): nvim식 조작이면 켜 두고, 끝날 때·화면을 넘기는 동안 끈다
+    pub pane_mark: crate::tmuxpane::PaneMark,
+    /// 가장자리에서 넘길 tmux 패인으로 맞은 판정 (켤 때 본 판정이 없을 때 넘기며 본다: tmuxpane::nav_pane)
+    tmux_own_pane: Option<String>,
     /// 새 권한 요청·질문 알림 (`[ui] notify`)
     notifier: Notifier,
     /// 뒤에서 한 코어 호출의 답 ([`Background`])
@@ -202,6 +206,8 @@ impl App {
             paths,
             state,
             new_session_mode,
+            pane_mark: crate::tmuxpane::PaneMark::default(),
+            tmux_own_pane: None,
             plugin,
             notifier,
             bg_tx,
@@ -242,6 +248,12 @@ impl App {
             n.carry_gates(&self.state);
         }
         self.plugin = new;
+        // 다시 읽은 조작이 nvim식이 아니게 됐으면 표시를 거두고, 새로 nvim식이면 둔다
+        let want = self.plugin.as_ref().is_some_and(|p| p.tmux_pane_is_vim);
+        if want != self.pane_mark.owned().is_some() {
+            self.pane_mark.release(&crate::tmuxpane::RealTmux);
+            self.pane_mark = crate::tmuxpane::PaneMark::claim(want, crate::tmuxpane::PaneMark::env_pane(), &crate::tmuxpane::RealTmux);
+        }
         self.keymap_from = from;
         self.keymap_loaded = keymap;
         self.reloaded = true;
@@ -254,6 +266,11 @@ impl App {
         } else {
             self.state.notify(t!("app.plugins_reloaded_none"));
         }
+    }
+
+    /// 읽은 조작이 nvim식인가 (`porchr.opt.tmux_pane_is_vim`): tmux 패인 표시를 둔다 (tmuxpane.rs)
+    pub fn plugin_tmux_pane_is_vim(&self) -> bool {
+        self.plugin.as_ref().is_some_and(|p| p.tmux_pane_is_vim)
     }
 
     /// 플러그인을 다시 읽었나 (한 번만 참)
@@ -476,8 +493,9 @@ impl App {
             }
             Background::Files { session_id, query, result } => match result {
                 Ok(r) => {
-                    let paths = r.suggestions.into_iter().map(|s| s.path).collect();
-                    self.state.file_suggestions_received(crate::complete::FileAnswer { session_id, query, paths, cwd: r.cwd });
+                    let items = r.suggestions.into_iter().map(|s| crate::complete::FileItem { path: s.path, label: s.label }).collect();
+                    let agent = r.source == porchr_proto::rpc::FileSuggestionSource::Agent;
+                    self.state.file_suggestions_received(crate::complete::FileAnswer { session_id, query, items, cwd: r.cwd, agent });
                 }
                 // 기록만 (알림 창에 뜨지 않는다: 치는 동안 덮지 않게). 옛 코어는 메서드를 모른다: 그 세션에서는 더 묻지 않는다
                 Err(e) => {
@@ -1241,7 +1259,10 @@ impl App {
             Effect::AgentLogin { agent } => return Flow::Login { agent },
             Effect::EditFile { path, then } => return Flow::EditFile { path, then: then.map(|b| *b) },
             Effect::TmuxPane(dir) => {
-                tmux_select_pane(dir);
+                let pane = crate::tmuxpane::nav_pane(&self.pane_mark, &mut self.tmux_own_pane, crate::tmuxpane::PaneMark::env_pane(), &crate::tmuxpane::RealTmux);
+                if let Some(pane) = pane {
+                    tmux_select_pane(&pane, dir);
+                }
                 return Flow::Continue;
             }
             Effect::DesktopNotify { title, body } => {
@@ -1436,7 +1457,7 @@ impl App {
                     limit: Some(crate::prompt_history::LIMIT),
                 };
                 match self.client.call_as::<_, porchr_proto::rpc::PromptHistoryResult>(method::PROMPT_HISTORY_LIST, p).await {
-                    Ok(r) => self.state.history_loaded(&session_id, r.items.into_iter().map(|i| i.text).collect()),
+                    Ok(r) => self.state.history_loaded(&session_id, r.items.into_iter().map(|i| crate::prompt_history::Sent { text: i.text, images: i.images }).collect()),
                     Err(e) if rpc_code(&e) == Some(porchr_proto::rpc::code::METHOD_NOT_FOUND) => self.state.warn(t!("app.prompt_history_unsupported")),
                     Err(e) => self.state.error(t!("app.prompt_history_failed", error = rpc_message(&e))),
                 }
@@ -2159,19 +2180,12 @@ enum Attach {
     Keep(Option<WinName>),
 }
 
-/// porchr-ui 가장자리에서 tmux 패인으로 넘어간다 (vim-tmux-navigator와 같다). tmux 안이 아니면 아무것도 하지 않는다.
-/// 사용자 tmux가 이 패인에 Ctrl+h/j/k/l을 넘기려면 `is_vim`에 porchr-ui가 있어야 한다
-fn tmux_select_pane(dir: char) {
-    if std::env::var_os("TMUX").is_none() {
-        return;
-    }
-    let mut cmd = std::process::Command::new("tmux");
-    cmd.arg("select-pane");
-    if let Some(pane) = std::env::var_os("TMUX_PANE") {
-        cmd.arg("-t").arg(pane);
-    }
-    cmd.arg(format!("-{dir}"));
-    let _ = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+/// porchr-ui 가장자리에서 tmux 패인으로 넘어간다 (vim-tmux-navigator와 같다). `pane`은 porchr-ui가 도는 패인 (tmuxpane::own_pane:
+/// tmux 밖·물려받은 `TMUX_PANE`이면 부르지 않는다). 사용자 tmux가 이 패인에 Ctrl+h/j/k/l을 넘기려면 그 바인딩이 패인 표시
+/// `@pane-is-vim`을 봐야 한다 (tmuxpane.rs, README "tmux에서")
+fn tmux_select_pane(pane: &str, dir: char) {
+    // 한도를 둔다 (tmux가 답하지 않아도 UI 고리가 멈추지 않게)
+    let _ = crate::tmuxpane::tmux_bounded(&["select-pane", "-t", pane, &format!("-{dir}")]);
 }
 
 /// 보던 단계가 다음 단계로 넘어갔나: 이 세션이 앞 단계인 실시간 이어짐 이벤트면 다음 단계.

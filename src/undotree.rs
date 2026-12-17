@@ -1,6 +1,6 @@
 //! 입력창의 실행 취소 나무 (nvim undo.c와 같은 모양).
 //!
-//! 상태마다 글 전체를 둔다 (입력창 글은 작다). 되돌린 뒤 새로 고치면 되돌렸던 상태는 지우지 않고 갈래로 남는다.
+//! 상태마다 글 전체와 그때 붙어 있던 그림 묶음을 둔다 (입력창 글은 작다, 그림은 같이 쓰는 고리라 싸다). 되돌린 뒤 새로 고치면 되돌렸던 상태는 지우지 않고 갈래로 남는다.
 //! `u` `Ctrl+r`은 나무를 위·아래로 한 칸, `g-` `g+`는 바꾼 차례(nvim의 change number)로 갈래를 건너 간다.
 //! 나무는 어느 글로 갈지와 그 바꾸기를 시작한 커서만 준다. 커서를 어디에 둘지는 `input.rs`가 정한다
 
@@ -21,7 +21,12 @@ struct Node {
     redo: Option<usize>,
     /// 이 갈래를 마지막으로 갈래 목록 맨 앞에 둔 때 (새로 만들 때·`g-` `g+`가 지날 때. nvim은 목록 맨 끝 갈래부터 버린다)
     used: u64,
+    /// 이 상태의 입력에 붙어 있던 그림 (되돌리면 글과 같이 돌아온다: 글을 통째로 바꿀 때 그림도 통째로 바뀐다)
+    images: Images,
 }
+
+/// 입력에 붙인 그림 묶음
+pub type Images = Vec<std::sync::Arc<crate::attach::InputImage>>;
 
 /// 한 칸 옮기기: 이 글로 간다. `cursor`는 그 사이 바꾸기를 시작할 때의 커서 (앞 글의 줄, 줄 안 바이트)
 #[derive(Debug, Clone, PartialEq)]
@@ -41,7 +46,7 @@ pub struct UndoTree {
 
 impl Default for UndoTree {
     fn default() -> Self {
-        UndoTree { nodes: vec![Node { text: String::new(), seq: 0, parent: None, cursor: (0, 0), redo: None, used: 0 }], cur: 0, last_seq: 0, clock: 0 }
+        UndoTree { nodes: vec![Node { text: String::new(), seq: 0, parent: None, cursor: (0, 0), redo: None, used: 0, images: vec![] }], cur: 0, last_seq: 0, clock: 0 }
     }
 }
 
@@ -49,6 +54,16 @@ impl UndoTree {
     /// 지금 상태의 글
     pub fn text(&self) -> &str {
         &self.nodes[self.cur].text
+    }
+
+    /// 지금 상태의 그림 묶음
+    pub fn images(&self) -> &Images {
+        &self.nodes[self.cur].images
+    }
+
+    /// 지금 상태의 그림 묶음을 적는다 (글을 적을 때 같이)
+    pub fn set_images(&mut self, images: Images) {
+        self.nodes[self.cur].images = images;
     }
 
     /// 기록하지 않고 바뀐 글을 지금 상태로 삼는다 (그 바꾸기는 지금 상태를 만든 바꾸기와 같이 되돌린다)
@@ -61,7 +76,7 @@ impl UndoTree {
         self.last_seq += 1;
         self.clock += 1;
         let i = self.nodes.len();
-        self.nodes.push(Node { text, seq: self.last_seq, parent: Some(self.cur), cursor, redo: None, used: self.clock });
+        self.nodes.push(Node { text, seq: self.last_seq, parent: Some(self.cur), cursor, redo: None, used: self.clock, images: vec![] });
         self.nodes[self.cur].redo = Some(i);
         self.cur = i;
         self.trim();

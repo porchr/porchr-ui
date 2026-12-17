@@ -21,6 +21,11 @@ pub enum Mark {
     Visual,
     /// 막 복사한 곳 (잠깐)
     Yank,
+    /// flash.nvim식 찾기 (flash.rs): 흐리게, 맞는 곳, 다음 맞는 곳, 이름표 (이름표 자리는 글자 대신 이름표 글자가 들어 있다)
+    FlashBackdrop,
+    FlashMatch,
+    FlashCurrent,
+    FlashLabel,
 }
 
 /// 화면 한 줄: (글, 칠하는 까닭) 조각들
@@ -54,6 +59,8 @@ pub enum InsKey {
 struct Snap {
     text: String,
     cursor: usize,
+    /// 그때 붙어 있던 그림 (실행 취소 나무에 글과 같이 적는다)
+    images: crate::undotree::Images,
 }
 
 /// 지난 고르기 (`gv`): 시작 자리, 커서 (줄, 줄 안 바이트), 종류, `$`로 줄 끝까지였나
@@ -88,6 +95,9 @@ pub struct TextInput {
     cursor: usize,
     /// 세로 이동(j k gg G)이 지킬 화면 열. None이면 지금 커서의 열 (`$` 뒤에는 usize::MAX)
     want_col: Option<usize>,
+    /// `want_col`이 화면 줄 이동(숫자 없는 `j` `k`·`gj` `gk`)이 남긴 그린 칸 단위인가. 아니면 글 줄 단위(`col_of`: 탭은 tabstop까지).
+    /// 다른 단위의 이동이 받으면 지금 줄에서 그 단위로 바꿔 센다 (`edit::screen_to_col`·`edit::col_to_screen`)
+    want_screen: bool,
     /// 실행 취소 나무 (`u` `Ctrl+r` `g-` `g+`)
     undo: UndoTree,
     /// 시작한 바꾸기의 커서 (줄, 줄 안 바이트). 바뀐 글은 다음 `sync_undo`가 새 상태로 남긴다
@@ -136,6 +146,7 @@ pub struct TextInput {
     /// 다음 `end_insert`는 커서를 왼쪽으로 옮기지 않는다 (INSERT `Ctrl+o`)
     keep_cursor: bool,
     /// 붙인 그림 (attach.rs, 자리 글 `[Image #N]`). 자리 글을 지워도 남는다 (되돌리면 다시 보낸다): 보낼 때 글에 남은 것만 간다.
+    /// 실행 취소 나무의 상태마다 같이 적어, 글을 통째로 바꾼 것(`input.set`·되감기, [`TextInput::replace_all`])을 되돌리면 그 앞 그림이 돌아온다.
     /// 비우면(보낸 뒤) 같이 비운다
     images: Vec<std::sync::Arc<crate::attach::InputImage>>,
 }
@@ -155,6 +166,12 @@ impl TextInput {
     pub fn add_image(&mut self, img: crate::attach::InputImage) {
         self.images.retain(|i| i.n != img.n);
         self.images.push(std::sync::Arc::new(img));
+    }
+
+    /// 붙인 그림을 통째로 바꾼다. 실행 취소 기록은 다음에 적을 때 든다: 놓기 전의 새 입력(보낸 글 불러오기)에 쓴다. 입력창의 글과 같이 바꾸려면
+    /// [`TextInput::replace_all`]
+    pub fn set_images(&mut self, images: Vec<crate::attach::InputImage>) {
+        self.images = images.into_iter().map(std::sync::Arc::new).collect();
     }
 
     /// 이 글과 같이 보낼 그림 (글에 자리 글이 남은 것, 처음 나온 차례)
@@ -238,7 +255,7 @@ impl TextInput {
             return;
         }
         let changed = match &self.insert_snap {
-            Some(s) => s.text != self.text,
+            Some(s) => s.text != self.text || !same_images(&s.images, &self.images),
             None => true,
         };
         if changed {
@@ -257,7 +274,7 @@ impl TextInput {
     /// (nvim은 실행 취소가 끊긴 뒤 처음 글을 바꿀 때의 커서를 남긴다)
     fn follow_insert_snap(&mut self) {
         if let Some(s) = &mut self.insert_snap {
-            if s.text == self.text {
+            if s.text == self.text && same_images(&s.images, &self.images) {
                 s.cursor = self.cursor;
             }
         }
@@ -304,11 +321,11 @@ impl TextInput {
         let ls = edit::line_start(&self.text, rows[r]);
         if first {
             self.cursor = edit::first_nonblank(&self.text, ls);
-            self.want_col = None;
+            self.set_want(None);
         } else if r != cur {
             let want = self.col_want();
             self.cursor = if ls == edit::line_start(&self.text, self.cursor) { rows[r] } else { edit::pos_at_col(&self.text, ls, want) };
-            self.want_col = Some(want);
+            self.set_want(Some(want));
         }
         if normal && self.visual.is_some() {
             // visual은 줄 끝 너머 한 칸에 설 수 있다 (nvim one_more)
@@ -330,6 +347,11 @@ impl TextInput {
         self.wrap_width = w;
     }
 
+    /// 화면 줄 폭 (0이면 글 줄)
+    pub fn wrap_width(&self) -> usize {
+        self.wrap_width
+    }
+
     /// 세로 이동이 지킬 화면 열 (INSERT `Ctrl+o`가 돌아올 자리를 정한다)
     pub fn want(&self) -> usize {
         self.col_want()
@@ -338,13 +360,13 @@ impl TextInput {
     /// 커서를 옮기고 세로 이동이 지킬 열을 정한다
     pub fn set_cursor_want(&mut self, p: usize, want: usize) {
         self.cursor = p.min(self.text.len());
-        self.want_col = Some(want);
+        self.set_want(Some(want));
     }
 
     /// 커서를 옮긴다 (글자 경계여야 한다). 세로 이동의 열은 잊는다
     pub fn set_cursor(&mut self, p: usize) {
         self.cursor = p.min(self.text.len());
-        self.want_col = None;
+        self.set_want(None);
     }
 
     /// 마우스로 누른 자리로 커서 (mouse.rs). normal이면 줄 끝 너머에 두지 않고, INSERT면 화살표로 옮길 때처럼 실행 취소·되풀이를 나눈다
@@ -362,7 +384,7 @@ impl TextInput {
         let len = self.text.len();
         self.visual = Some((edit::snap(&self.text, anchor.min(len)), kind));
         self.cursor = edit::snap(&self.text, cursor.min(len));
-        self.want_col = None;
+        self.set_want(None);
     }
 
     /// 화면 줄 `row`(폭 `width`로 감은 줄, 0부터)의 화면 열 `col`을 덮는 글자 자리 (마우스, mouse.rs). 줄이 짧으면 그 줄 끝
@@ -383,7 +405,7 @@ impl TextInput {
                 continue;
             }
             let cw = crate::wrap::cluster_width(g);
-            if c + cw > width {
+            if edit::wraps_before(c, cw, width) {
                 if line == row {
                     return last.unwrap_or(i);
                 }
@@ -604,7 +626,7 @@ impl TextInput {
     // ---- vim식 편집 ----
 
     fn snap(&self) -> Snap {
-        Snap { text: self.text.clone(), cursor: self.cursor }
+        Snap { text: self.text.clone(), cursor: self.cursor, images: self.images.clone() }
     }
 
     /// 바꾸기를 시작한다 (normal의 편집 명령): 앞 바꾸기를 끝내고, 지금 커서가 이 바꾸기의 시작 커서다
@@ -631,23 +653,26 @@ impl TextInput {
     /// (그 앞 바꾸기와 같이 되돌린다)
     fn sync_undo(&mut self) {
         let pending = self.undo_pending.take();
-        if self.text == self.undo.text() {
+        // 글이 같아도 그림이 다르면 새 상태 (같은 글을 다른 그림으로 통째로 바꿨다)
+        if self.text == self.undo.text() && same_images(&self.images, self.undo.images()) {
             return;
         }
         match pending {
             Some(c) => self.undo.push(self.text.clone(), c),
             None => self.undo.absorb(&self.text),
         }
+        self.undo.set_images(self.images.clone());
     }
 
     /// `before`에서 지금 글까지가 실행 취소 한 번이다 (INSERT에서 나올 때, INSERT 화살표로 나눌 때)
     fn commit_from(&mut self, before: Snap) {
-        if before.text != self.undo.text() {
+        if before.text != self.undo.text() || !same_images(&before.images, self.undo.images()) {
             // before 전에 시작한 바꾸기 (없으면 기록 없이 바뀐 글)
             match self.undo_pending.take() {
                 Some(c) => self.undo.push(before.text.clone(), c),
                 None => self.undo.absorb(&before.text),
             }
+            self.undo.set_images(before.images.clone());
         }
         let ls = edit::line_start(&before.text, before.cursor.min(before.text.len()));
         self.undo_pending = Some((edit::line_of(&before.text, ls), before.cursor.min(before.text.len()) - ls));
@@ -661,8 +686,22 @@ impl TextInput {
 
     /// 세로 이동이 지킬 열 (nvim curswant = 커서의 virtcol). normal에서 탭 위면 탭의 끝 열 (nvim getvcol: 커서를 탭 끝에 그린다.
     /// visual에서 시작 자리보다 앞이면 처음 열).
+    /// 세로 이동이 지킬 열을 정한다 (글 줄 단위, `usize::MAX`는 `$`)
+    fn set_want(&mut self, w: Option<usize>) {
+        self.want_col = w;
+        self.want_screen = false;
+    }
+
+    /// 지킬 열을 글 줄 단위로 (화면 줄 이동이 남긴 그린 칸이면 지금 줄에서 바꿔 센다)
+    fn want_text(&self) -> Option<usize> {
+        match self.want_col {
+            Some(w) if self.want_screen && w != usize::MAX => Some(edit::screen_to_col(&self.text, self.cursor, w, self.wrap_width)),
+            w => w,
+        }
+    }
+
     fn col_want(&self) -> usize {
-        self.want_col.unwrap_or_else(|| {
+        self.want_text().unwrap_or_else(|| {
             let c = edit::col_of(&self.text, self.cursor);
             let before_anchor = self.visual.is_some_and(|(a, _)| self.cursor < a);
             if self.rec.is_none() && !before_anchor && edit::char_at(&self.text, self.cursor) == Some('\t') {
@@ -677,7 +716,7 @@ impl TextInput {
     pub fn begin_insert(&mut self) {
         self.insert_snap = if self.insert_saved { None } else { Some(self.snap()) };
         self.insert_saved = false;
-        self.want_col = None;
+        self.set_want(None);
         self.ins_start = Some(self.cursor);
         self.rec = Some(vec![]);
         self.moved = false;
@@ -715,8 +754,19 @@ impl TextInput {
     }
 
     fn motion_inner(&mut self, m: Motion, count: Option<usize>, normal: bool) {
-        let want = self.col_want();
-        let moved = edit::motion(&self.text, self.cursor, m, count, want, self.wrap_width);
+        let screen = matches!(m, Motion::ScreenDown | Motion::ScreenUp) && self.wrap_width > 0;
+        // 화면 줄 이동의 지킬 열이 비었으면 그린 화면 열 (그린 화면 줄을 이어 센다: 줄 끝에 들어가지 않아 다음 화면 줄로 간 넓은 글자 앞
+        // 빈칸도 센다, 탭은 그린 대로 한 칸. 이동은 그려진 줄을 따른다: 한 화면 줄인 탭 줄도)
+        let want = match (screen, self.want_col) {
+            (true, None) => edit::screen_vcol(&self.text, self.cursor, self.wrap_width),
+            // 글 줄 이동(숫자 붙은 `j` `k` 등)이 남긴 열은 지금 줄에서 그린 칸으로 바꿔 센다
+            (true, Some(w)) if !self.want_screen && w != usize::MAX => edit::col_to_screen(&self.text, self.cursor, w, self.wrap_width),
+            (true, Some(w)) => w,
+            _ => self.col_want(),
+        };
+        // `gj` `gk`는 지킬 열을 화면 줄 폭만큼 옮겨 둔다 (nvim nv_screengo: 다음 `gj`·`j`가 그 열을 쓴다)
+        let go = screen.then(|| edit::screen_go(&self.text, self.cursor, m == Motion::ScreenDown, count.unwrap_or(1).max(1), want, self.wrap_width)).flatten();
+        let moved = if screen { go.map(|(q, _)| q) } else { edit::motion(&self.text, self.cursor, m, count, want, self.wrap_width) };
         // INSERT의 ← →는 줄 안에서만 (porchr-nvim, nvim 기본 whichwrap=b,s). 못 가면(줄 끝·처음) 아무것도 하지 않는다: 실행 취소도 끊지 않는다
         // (nvim ins_left·ins_right는 못 가면 start_arrow를 부르지 않는다)
         if !normal && moved.is_none() && matches!(m, Motion::Left | Motion::Right) {
@@ -727,7 +777,7 @@ impl TextInput {
         }
         if !normal && m == Motion::BufferStart {
             self.cursor = 0;
-            self.want_col = None;
+            self.set_want(None);
             return;
         }
         if let Some(q) = moved {
@@ -735,8 +785,11 @@ impl TextInput {
             self.want_col = match m {
                 Motion::LineEnd => Some(usize::MAX),
                 m if m.vertical() => Some(want),
+                _ if screen => go.map(|(_, w)| w),
                 _ => None,
             };
+            // 화면 줄 이동이 남긴 열은 그린 칸 단위 (`$`는 단위가 없다)
+            self.want_screen = screen && self.want_col.is_some_and(|w| w != usize::MAX);
         }
         let visual = normal && self.visual.is_some();
         // visual에서 못 간 이동 (nvim과 같다): `f` `t` `;` `,` `l`은 줄 끝 너머 한 칸에 그대로,
@@ -746,7 +799,7 @@ impl TextInput {
                 Motion::Find(_) | Motion::RepeatFind | Motion::RepeatFindBack | Motion::Right => return,
                 Motion::WordNext | Motion::BigWordNext | Motion::WordEnd | Motion::BigWordEnd => {
                     self.cursor = self.text.len();
-                    self.want_col = None;
+                    self.set_want(None);
                     return;
                 }
                 _ => {}
@@ -818,7 +871,7 @@ impl TextInput {
     pub fn select_span_kind(&mut self, s: usize, e: usize, kind: VisualKind) {
         self.visual = Some((s, kind));
         self.cursor = e;
-        self.want_col = None;
+        self.set_want(None);
         self.visual_redo = false;
     }
 
@@ -1003,7 +1056,7 @@ impl TextInput {
                 self.text.replace_range(s..e, &new);
             }
             self.cursor = s;
-            self.want_col = None;
+            self.set_want(None);
             self.clamp_normal();
             return (None, false);
         }
@@ -1011,10 +1064,10 @@ impl TextInput {
         if matches!(op, Operator::ShiftRight | Operator::ShiftLeft) {
             let a = edit::line_of(&self.text, s);
             let b = edit::line_of(&self.text, if linewise { e } else { e.saturating_sub(1).max(s) });
-            let vc = self.want_col.unwrap_or_else(|| self.vcol(self.cursor));
+            let vc = self.want_text().unwrap_or_else(|| self.vcol(self.cursor));
             self.shift_lines(a, b, op == Operator::ShiftRight, 1);
             self.cursor = self.pos_at_vcol(edit::nth_line_start(&self.text, a), vc);
-            self.want_col = None;
+            self.set_want(None);
             self.clamp_normal();
             return (None, false);
         }
@@ -1078,7 +1131,7 @@ impl TextInput {
                 self.cursor = s;
             }
         }
-        self.want_col = None;
+        self.set_want(None);
         if op != Operator::Change {
             self.clamp_normal();
         }
@@ -1115,7 +1168,7 @@ impl TextInput {
         } else {
             end
         };
-        self.want_col = None;
+        self.set_want(None);
         self.clamp_normal();
     }
 
@@ -1146,7 +1199,7 @@ impl TextInput {
                 ls
             };
             self.cursor = edit::first_nonblank(&self.text, ls);
-            self.want_col = None;
+            self.set_want(None);
             self.clamp_normal();
             return Some((ls, ls + block.len()));
         }
@@ -1155,7 +1208,7 @@ impl TextInput {
         self.text.insert_str(at, &s);
         // 한 줄이면 붙인 글의 끝 글자, 여러 줄이면 처음 (vim과 같다)
         self.cursor = if s.contains('\n') { at } else { edit::prev(&self.text, at + s.len()) };
-        self.want_col = None;
+        self.set_want(None);
         self.clamp_normal();
         Some((at, at + s.len()))
     }
@@ -1200,8 +1253,10 @@ impl TextInput {
 
     /// 글을 통째로 바꾼다 (`$EDITOR`로 고친 글). 실행 취소 한 번으로 되돌린다 (INSERT 중이면 그 INSERT에 든다).
     /// 커서는 글 끝 (`normal`이면 마지막 글자 위). 같은 글이면 아무것도 하지 않는다
-    pub fn replace_all(&mut self, text: String, normal: bool) {
-        if text == self.text {
+    /// 글을 통째로 바꾼다 (실행 취소 한 번). `images`를 주면 붙인 그림도 통째로 그것으로 (글이 같아도 그림이 다르면 바꾸기 하나), 없으면 그대로
+    pub fn replace_all(&mut self, text: String, images: Option<Vec<crate::attach::InputImage>>, normal: bool) {
+        let images: Option<crate::undotree::Images> = images.map(|v| v.into_iter().map(std::sync::Arc::new).collect());
+        if text == self.text && images.as_ref().is_none_or(|im| same_images(im, &self.images)) {
             return;
         }
         // INSERT 안이면 그 INSERT의 기록에 든다 (cc·o·C로 들어온 INSERT는 들어올 때 모습이 없고 바꾸기가 이미 시작됐다)
@@ -1209,8 +1264,11 @@ impl TextInput {
             self.save();
         }
         self.text = text;
+        if let Some(im) = images {
+            self.images = im;
+        }
         self.cursor = self.text.len();
-        self.want_col = None;
+        self.set_want(None);
         self.visual = None;
         if normal {
             self.clamp_normal();
@@ -1228,7 +1286,7 @@ impl TextInput {
         }
         self.text.replace_range(start..end, with);
         self.cursor = start + with.len();
-        self.want_col = None;
+        self.set_want(None);
         self.fix_ins_start();
     }
 
@@ -1237,7 +1295,7 @@ impl TextInput {
         self.save();
         self.text.replace_range(ls..le, with);
         self.cursor = ls;
-        self.want_col = None;
+        self.set_want(None);
         self.clamp_normal();
     }
 
@@ -1317,12 +1375,14 @@ impl TextInput {
         loop {
             let step = if undo { self.undo.undo() } else { self.undo.redo() };
             let Some(step) = step else { return false };
-            // 기록 없이 바뀐 글이 앞 상태와 같아졌으면 그 칸은 건너뛴다 (바뀌는 것이 없는 실행 취소는 하지 않는다)
-            if step.text == self.text {
+            // 기록 없이 바뀐 글이 앞 상태와 같아졌으면 그 칸은 건너뛴다 (바뀌는 것이 없는 실행 취소는 하지 않는다. 그림만 다르면 한다)
+            if step.text == self.text && same_images(self.undo.images(), &self.images) {
                 continue;
             }
             self.go_undo_step(step, want);
-            self.want_col = None;
+            // 그 상태의 그림 묶음으로 (글을 통째로 바꾼 것을 되돌리면 그 앞 글의 그림이 돌아온다)
+            self.images = self.undo.images().clone();
+            self.set_want(None);
             return true;
         }
     }
@@ -1336,7 +1396,8 @@ impl TextInput {
         for s in steps {
             self.go_undo_step(s, want);
         }
-        self.want_col = Some(want);
+        self.images = self.undo.images().clone();
+        self.set_want(Some(want));
         true
     }
 
@@ -1410,7 +1471,7 @@ impl TextInput {
         };
         self.visual = Some((a, k));
         self.cursor = c;
-        self.want_col = max.then_some(usize::MAX);
+        self.set_want(max.then_some(usize::MAX));
         Some(k)
     }
 
@@ -1428,7 +1489,7 @@ impl TextInput {
         if let Some((a, k)) = self.visual {
             self.visual = Some((self.cursor, k));
             self.cursor = a;
-            self.want_col = None;
+            self.set_want(None);
         }
     }
 
@@ -1442,7 +1503,7 @@ impl TextInput {
             if let Some((_, e, _)) = edit::textobj(&self.text, from, obj, n) {
                 self.cursor = edit::prev(&self.text, e);
             }
-            self.want_col = None;
+            self.set_want(None);
             return;
         }
         if let Some((s, e, linewise)) = edit::textobj(&self.text, self.cursor, obj, n) {
@@ -1453,7 +1514,7 @@ impl TextInput {
                 self.visual = Some((s, VisualKind::Char));
                 self.cursor = edit::prev(&self.text, e);
             }
-            self.want_col = None;
+            self.set_want(None);
         }
     }
 
@@ -1498,7 +1559,7 @@ impl TextInput {
 
     /// 블록 visual에서 `D` `C`: 줄 끝까지 (nvim은 curswant를 MAXCOL로 둔다)
     pub fn block_to_eol(&mut self) {
-        self.want_col = Some(usize::MAX);
+        self.set_want(Some(usize::MAX));
         if let Some(b) = self.forced_block {
             let end = (b.l0..=b.l1).map(|l| block::line_width(self.line_str(l))).max().unwrap_or(0);
             self.forced_block = Some(Block { max: true, end, ..b });
@@ -1532,7 +1593,7 @@ impl TextInput {
         let end = self.corner(b.l1, b.end);
         let start_col = start - edit::nth_line_start(&self.text, b.l0);
         self.end_visual();
-        self.want_col = None;
+        self.set_want(None);
         let lines = self.lines_owned();
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
         match op {
@@ -1607,7 +1668,7 @@ impl TextInput {
         }
         self.visual = Some((p, VisualKind::Block));
         self.cursor = edit::clamp_normal(&self.text, q);
-        self.want_col = (m == Motion::LineEnd).then_some(usize::MAX);
+        self.set_want((m == Motion::LineEnd).then_some(usize::MAX));
         self.block_op(op, None, false)
     }
 
@@ -1617,7 +1678,7 @@ impl TextInput {
         let Some(b) = self.block() else { return false };
         let start = self.corner(b.l0, b.start);
         self.end_visual();
-        self.want_col = None;
+        self.set_want(None);
         let ls = edit::nth_line_start(&self.text, b.l0);
         let line = self.line_str(b.l0).to_string();
         let d = block::prep(&line, &b, if append { block::Op::Append } else { block::Op::Insert }, true);
@@ -1708,7 +1769,7 @@ impl TextInput {
         self.text = lines.join("\n");
         let (s, e) = (self.at(p.start.0, p.start.1), self.at(p.end.0, p.end.1));
         self.cursor = self.at(p.cursor.0, p.cursor.1);
-        self.want_col = None;
+        self.set_want(None);
         self.clamp_normal();
         Some((s, edit::next(&self.text, e)))
     }
@@ -1730,7 +1791,7 @@ impl TextInput {
         let start_col = start - edit::nth_line_start(&self.text, b.l0);
         let cursor_line = edit::line_of(&self.text, self.cursor);
         self.end_visual();
-        self.want_col = None;
+        self.set_want(None);
         let lines = self.lines_owned();
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
         let old = block::yank(&refs, &b, false);
@@ -1791,7 +1852,7 @@ impl TextInput {
         let start = self.corner(b.l0, b.start);
         let start_col = start - edit::nth_line_start(&self.text, b.l0);
         self.end_visual();
-        self.want_col = None;
+        self.set_want(None);
         let mut new = self.lines_owned();
         block::replace(&mut new, &b, c);
         let joined = new.join("\n");
@@ -1810,7 +1871,7 @@ impl TextInput {
         let start = self.corner(b.l0, b.start);
         let start_col = start - edit::nth_line_start(&self.text, b.l0);
         self.end_visual();
-        self.want_col = None;
+        self.set_want(None);
         let mut t = self.text.clone();
         let mut k = 0i128;
         for l in b.l0..=b.l1 {
@@ -1853,7 +1914,7 @@ impl TextInput {
         }
         self.visual = Some((anchor, VisualKind::Block));
         self.cursor = cur;
-        self.want_col = Some(want);
+        self.set_want(Some(want));
     }
 
     /// 고른 글 (블록이면 줄마다 블록 글을 '\n'으로 이은 것. 찾기가 쓴다)
@@ -1937,7 +1998,7 @@ impl TextInput {
             self.text.replace_range(p..e, &s);
             self.cursor = p + (n - 1) * c.len_utf8();
         }
-        self.want_col = None;
+        self.set_want(None);
         true
     }
 
@@ -1961,7 +2022,7 @@ impl TextInput {
             self.text.replace_range(p..e, &new);
         }
         self.cursor = p + new.len();
-        self.want_col = None;
+        self.set_want(None);
         self.clamp_normal();
         true
     }
@@ -2020,7 +2081,7 @@ impl TextInput {
         self.save();
         self.text = t;
         self.cursor = c.min(self.text.len());
-        self.want_col = None;
+        self.set_want(None);
         self.clamp_normal();
         true
     }
@@ -2032,7 +2093,7 @@ impl TextInput {
         self.save();
         self.text = t;
         self.cursor = last;
-        self.want_col = None;
+        self.set_want(None);
         true
     }
 
@@ -2064,7 +2125,7 @@ impl TextInput {
         self.save();
         self.text = t;
         self.cursor = edit::clamp_normal(&self.text, s);
-        self.want_col = None;
+        self.set_want(None);
         true
     }
 
@@ -2081,7 +2142,7 @@ impl TextInput {
         self.save();
         self.text.replace_range(s..e, &new);
         self.cursor = edit::clamp_normal(&self.text, s);
-        self.want_col = None;
+        self.set_want(None);
         true
     }
 
@@ -2111,7 +2172,7 @@ impl TextInput {
             let p = block::put(&mut lines, cl, col, &y, w, cur < s, 1, false, false);
             self.text = lines.join("\n");
             self.cursor = self.at(p.cursor.0, p.cursor.1);
-            self.want_col = None;
+            self.set_want(None);
             self.clamp_normal();
             return Some(old);
         }
@@ -2130,7 +2191,7 @@ impl TextInput {
                 self.cursor = if body.is_empty() || body.contains('\n') { s } else { edit::prev(&self.text, s + body.len()) };
             }
         }
-        self.want_col = None;
+        self.set_want(None);
         self.clamp_normal();
         Some(old)
     }
@@ -2336,6 +2397,13 @@ impl TextInput {
 
     /// `layout_hl`에 막 복사한 곳도 칠한다 (`Yank`: 고른 곳 다음, 찾은 곳보다 먼저. 블록이면 블록 모양으로)
     pub fn layout_flash(&self, width: usize, found: &[(usize, usize)], flash: Option<Flash>) -> (Vec<MarkedLine>, (usize, usize)) {
+        self.layout_paint(width, found, flash, None)
+    }
+
+    /// `layout_flash`에 flash.nvim식 찾기의 칠(`paint`, flash.rs)도: 이름표는 그 글자 자리에 덮어 쓰고(줄 끝이면 줄 끝 뒤에), 이름표 색은 고른 곳보다,
+    /// 맞는 곳 색은 찾은 곳(hlsearch)보다 먼저, 흐리게는 찾은 곳 다음
+    pub fn layout_paint(&self, width: usize, found: &[(usize, usize)], flash: Option<Flash>, paint: Option<&crate::flash::Painted>) -> (Vec<MarkedLine>, (usize, usize)) {
+        use crate::flash::Paint;
         let width = width.max(2);
         // 줄 단위면 끝 줄의 줄바꿈까지 고른 것으로 친다
         let blk = self.block();
@@ -2348,20 +2416,31 @@ impl TextInput {
         };
         let in_flash = |line: usize, vs: usize, ve: usize| flash_blk.is_some_and(|b| line >= b.l0 && line <= b.l1 && ve >= b.start && (b.max || vs <= b.end));
         let cursor = self.cursor;
+        let fp = |i: usize| paint.and_then(|p| p.at(i));
         let marked = |i: usize| -> Mark {
+            if fp(i) == Some(Paint::Label) {
+                return Mark::FlashLabel;
+            }
             if sel.is_some_and(|(a, b)| i >= a && i < b) {
                 return Mark::Visual;
             }
             if matches!(flash, Some(Flash::Range(a, b)) if i >= a && i < b) {
                 return Mark::Yank;
             }
+            match fp(i) {
+                Some(Paint::Current) => return Mark::FlashCurrent,
+                Some(Paint::Match) => return Mark::FlashMatch,
+                _ => {}
+            }
             let k = found.partition_point(|(_, e)| *e <= i);
             match found.get(k) {
                 Some(&(s, _)) if s <= i && s == cursor => Mark::CurSearch,
                 Some(&(s, _)) if s <= i => Mark::Search,
+                _ if fp(i) == Some(Paint::Backdrop) => Mark::FlashBackdrop,
                 _ => Mark::None,
             }
         };
+        let label_at = |i: usize| paint.and_then(|p| p.label_at(i));
         let mut lines: Vec<MarkedLine> = vec![vec![]];
         let push = |lines: &mut Vec<MarkedLine>, g: &str, mark: Mark| {
             let line = lines.last_mut().expect("줄이 있다");
@@ -2380,6 +2459,11 @@ impl TextInput {
                 if i == self.cursor {
                     cur = (lines.len() - 1, col);
                 }
+                // 줄 끝 이름표는 줄 끝 뒤에 (nvim 겹쳐 그리기처럼)
+                if let Some(c) = label_at(i) {
+                    push(&mut lines, &c.to_string(), Mark::FlashLabel);
+                    col += 1;
+                }
                 if marked(i) == Mark::Visual && col < width {
                     push(&mut lines, " ", Mark::Visual);
                 }
@@ -2394,17 +2478,29 @@ impl TextInput {
             let flashed = in_flash(tline, vcol, vcol + vw.max(1) - 1);
             vcol += vw;
             let cw = crate::wrap::cluster_width(g);
-            if col + cw > width {
+            // 화면 줄 나누기는 이동·스크롤과 같은 규칙 (edit::wraps_before)
+            if edit::wraps_before(col, cw, width) {
                 lines.push(vec![]);
                 col = 0;
             }
             if i == self.cursor {
                 cur = (lines.len() - 1, col);
             }
+            // flash 이름표: 그 글자 자리에 이름표 글자 (넓은 글자면 남는 칸은 빈칸)
+            if let Some(c) = label_at(i) {
+                push(&mut lines, &format!("{c}{}", " ".repeat(cw.saturating_sub(1))), Mark::FlashLabel);
+                col += cw;
+                continue;
+            }
             // 고른 곳(블록·글자·줄 visual)이 복사 칠하기보다 먼저
             let m = marked(i);
-            push(&mut lines, g, if blocked || m == Mark::Visual { Mark::Visual } else if flashed { Mark::Yank } else { m });
+            let m = if m == Mark::FlashLabel { m } else if blocked || m == Mark::Visual { Mark::Visual } else if flashed { Mark::Yank } else { m };
+            push(&mut lines, g, m);
             col += cw;
+        }
+        if let Some(c) = label_at(self.text.len()) {
+            push(&mut lines, &c.to_string(), Mark::FlashLabel);
+            col += 1;
         }
         if self.cursor == self.text.len() {
             cur = if col >= width {
@@ -2425,6 +2521,8 @@ fn one_more(m: Motion) -> bool {
         Motion::Right
             | Motion::Up
             | Motion::Down
+            | Motion::DisplayUp
+            | Motion::DisplayDown
             | Motion::ScreenUp
             | Motion::ScreenDown
             | Motion::FirstLine
@@ -2444,6 +2542,11 @@ fn nth_char(text: &str, start: usize, end: usize, n: usize) -> usize {
     text[start..end].grapheme_indices(true).nth(n).map(|(i, _)| start + i).unwrap_or(end)
 }
 
+/// 두 그림 묶음이 같은가 (같은 차례로 같은 그림)
+fn same_images(a: &crate::undotree::Images, b: &crate::undotree::Images) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| std::sync::Arc::ptr_eq(x, y) || x == y)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2454,6 +2557,94 @@ mod tests {
             t.insert_char(c);
         }
         t
+    }
+
+    /// 숫자 없는 화면 줄 이동(`j` `k` `gj` `gk`)은 그려진 화면 줄을 따른다: 입력창은 탭을 한 칸으로 감고 그리니 탭이 든 줄도(감겼든
+    /// 아니든) 그린 대로 한 화면 줄씩, 그 줄에서 같은 화면 열을 덮는 글자로 (짧으면 끝 글자, 넓은 글자가 넘어가 빈 칸이면 그 앞 글자).
+    /// 화면 줄을 나누는 곳(`edit::all_screen_rows`: 스크롤·`H` `M` `L`·flash 보이는 곳)도 그린 것과 같다
+    #[test]
+    fn screen_moves_follow_drawn_rows() {
+        use unicode_segmentation::UnicodeSegmentation;
+        let a45 = "a".repeat(45);
+        let cases: Vec<(String, usize)> = vec![
+            (format!("\t{a45}"), 40),
+            (format!("\t{a45}\nbcdefghijk"), 40),
+            (format!("xyz\n\t{a45}\nbcdefghijk"), 40),
+            (format!("ab\tcd{}\tx{}\nend", "가".repeat(9), "a".repeat(30)), 20),
+            (format!("\t\t{}가가{}\tq", "b".repeat(17), "c".repeat(18)), 20),
+            // 탭이 든 줄을 오간다: 감긴 탭 줄 → 한 줄 탭 줄, 한 줄 탭 줄 → 감긴 탭 줄, tabstop으로는 창 폭을 넘는 한 줄 탭 줄 (그린 칸으로 센다)
+            (format!("\t{a45}\n\tbcdefghijk"), 40),
+            (format!("\tbcd\n\t{a45}"), 40),
+            (format!("{}{}\n{}", "\t".repeat(5), "a".repeat(30), "b".repeat(39)), 40),
+        ];
+        for (text, w) in cases {
+            let mut t = TextInput::default();
+            t.set_wrap_width(w);
+            t.set_text(&text);
+            let starts: Vec<usize> = text.grapheme_indices(true).map(|(i, _)| i).filter(|i| !text[*i..].starts_with('\n')).collect();
+            let drawn = |t: &mut TextInput, p: usize| {
+                t.cursor = p;
+                t.layout_paint(w, &[], None, None).1
+            };
+            let at: Vec<(usize, (usize, usize))> = starts.iter().map(|&p| (p, drawn(&mut t, p))).collect();
+            let last_row = at.iter().map(|(_, (r, _))| *r).max().unwrap();
+            let drawn_starts: Vec<usize> = (0..=last_row).filter_map(|r| at.iter().filter(|(_, (rr, _))| *rr == r).map(|(p, _)| *p).min()).collect();
+            assert_eq!(edit::all_screen_rows(&text, w), drawn_starts, "{text:?} 폭 {w}: 화면 줄 나누기");
+            // 화면 줄 r에서 화면 열 c를 덮는 글자 (그 줄에서 c 앞으로 가장 가까운 글자)
+            let cover = |r: usize, c: usize| at.iter().filter(|(_, (rr, cc))| *rr == r && *cc <= c).map(|(p, _)| *p).max();
+            for &(p, (r, c)) in &at {
+                for down in [true, false] {
+                    t.cursor = p;
+                    t.want_col = None;
+                    t.motion(if down { Motion::ScreenDown } else { Motion::ScreenUp }, None, true);
+                    let target = if down { (r < last_row).then(|| r + 1) } else { r.checked_sub(1) };
+                    let want = target.map(|rr| cover(rr, c).expect("그 화면 줄에 글자가 있다")).unwrap_or(p);
+                    let got = t.cursor;
+                    assert_eq!(
+                        (got, drawn(&mut t, got)),
+                        (want, drawn(&mut t, want)),
+                        "{text:?} 폭 {w}: 바이트 {p} (화면 {r}줄 {c}열)에서 {}",
+                        if down { "j" } else { "k" }
+                    );
+                }
+            }
+        }
+    }
+
+    /// 숫자 없는 `j` `k`(화면 줄, 그린 칸)와 숫자 붙은 `j` `k`(글 줄, 탭은 tabstop까지)를 섞어도 지킬 열이 튀지 않는다: 탭으로 시작하는 줄에서
+    /// `b`(그린 열 2)의 열을 지킨다. 탭 없는 줄에서는 섞어도 짧은 줄을 지나 긴 줄의 열로 돌아온다 (nvim curswant)
+    #[test]
+    fn mixed_screen_and_text_line_moves_keep_the_column() {
+        let text = ["\tabcdef", "\txyzuvw", "\tqrstuv", "\tghijkl", "\tmnopqr", "\tstuvwx", "\tefghij"].join("\n");
+        let j = |t: &mut TextInput, n: Option<usize>| t.motion(if n.is_some() { Motion::Down } else { Motion::ScreenDown }, n, true);
+        for (keys, moves, line) in [
+            ("jj", vec![None, None], 2),
+            ("1j1j", vec![Some(1), Some(1)], 2),
+            ("j1j", vec![None, Some(1)], 2),
+            ("1jj", vec![Some(1), None], 2),
+            ("5jj", vec![Some(5), None], 6),
+            ("j5j", vec![None, Some(5)], 6),
+        ] {
+            let mut t = TextInput::default();
+            t.set_wrap_width(40);
+            t.set_text(&text);
+            t.cursor = 2;
+            for n in moves {
+                j(&mut t, n);
+            }
+            let got = (edit::line_of(&t.text, t.cursor), edit::screen_vcol(&t.text, t.cursor, 40));
+            assert_eq!(got, (line, 2), "{keys}: 그린 열 2를 지킨다");
+        }
+        for moves in [vec![None, Some(1)], vec![Some(1), None]] {
+            let mut t = TextInput::default();
+            t.set_wrap_width(40);
+            t.set_text("abcdefghij\nab\nabcdefghij");
+            t.cursor = 8;
+            for n in moves.iter().copied() {
+                j(&mut t, n);
+            }
+            assert_eq!(t.line_col(t.cursor), (2, 8), "{moves:?}: 짧은 줄을 지나도 열 8");
+        }
     }
 
     #[test]
@@ -2630,11 +2821,11 @@ mod tests {
     #[test]
     fn replace_all_is_one_undo() {
         let mut t = typed("old");
-        t.replace_all("new\ntext".into(), true);
+        t.replace_all("new\ntext".into(), None, true);
         assert_eq!((t.text(), t.cursor), ("new\ntext", 7), "normal이면 마지막 글자 위");
         assert!(t.undo());
         assert_eq!(t.text(), "old");
-        t.replace_all("old".into(), false);
+        t.replace_all("old".into(), None, false);
         assert!(!t.undo(), "같은 글이면 기록을 남기지 않는다");
     }
 
@@ -2642,9 +2833,9 @@ mod tests {
     fn undo_tree_keeps_the_undone_branch_for_g_minus_and_g_plus() {
         // nvim `xu~g-`처럼 (src/vim_parity.rs가 키로 진짜 nvim과 맞댄다)
         let mut t = typed("abc");
-        t.replace_all("bc".into(), true);
+        t.replace_all("bc".into(), None, true);
         assert!(t.undo());
-        t.replace_all("Abc".into(), true);
+        t.replace_all("Abc".into(), None, true);
         assert!(!t.redo(), "새로 고친 곳에서는 다시 할 것이 없다");
         assert!(t.undo_time(-1));
         assert_eq!(t.text(), "bc", "g-: 되돌렸던 갈래의 상태");
@@ -2711,7 +2902,7 @@ mod tests {
     fn text_changed_without_a_record_is_undone_with_the_change_before_it() {
         let mut t = typed("one");
         assert!(!t.undo(), "기록 없이 친 처음 글은 되돌리지 않는다");
-        t.replace_all("two".into(), true);
+        t.replace_all("two".into(), None, true);
         t.set_text("two!");
         assert!(t.undo());
         assert_eq!(t.text(), "one");
@@ -2725,7 +2916,7 @@ mod tests {
         t.op_lines(Operator::Change, None);
         t.begin_insert();
         t.insert_str("xy");
-        t.replace_all("EDITED".into(), false);
+        t.replace_all("EDITED".into(), None, false);
         t.end_insert();
         assert!(t.undo());
         assert_eq!(t.text(), "abcd", "cc, 친 글, $EDITOR로 바꾼 글이 실행 취소 한 번");
@@ -2733,7 +2924,7 @@ mod tests {
         let mut t = typed("abcd");
         t.begin_insert();
         t.insert_str("xy");
-        t.replace_all("EDITED".into(), false);
+        t.replace_all("EDITED".into(), None, false);
         t.end_insert();
         assert!(t.undo());
         assert_eq!(t.text(), "abcd", "i로 들어온 INSERT도 같다");

@@ -167,8 +167,8 @@ porchr ui [SESSION] [OPTIONS]
 
 ### 보낸 글 불러오기
 
-- 엔진 동작 `input.history_prev`·`input.history_next`(porchr-nvim 입력창 Ctrl+P/N, normal 조작은 첫 줄 ↑·마지막 줄 ↓): 코어의 보낸 글 목록(`prompt_history.list`: 사용자가 보내 코어가 받은 글 그대로, 이 세션 다음 같은 폴더의 다른 세션, 새 것부터 100개)을 하나씩 입력창에 불러온다. 처음 앞 글로 갈 때 쓰던 글과 커서를 따로 두고, 가장 새 글을 지나면 그 글로 돌아온다 (보내지 않은 글은 기록에 들지 않는다). 불러온 글을 고친 것은 보내거나 쓰던 글로 돌아올 때까지 그 자리에 남고, 기록은 바뀌지 않는다. 불러온 글로는 자동완성 메뉴가 뜨지 않는다
-- 보낸 글 찾기 창은 화면 묶음 porchr-code의 `pickers`가 그린다 (`search.history`, 창 안 Ctrl+T로 범위). porchr-ui는 목록 읽기(`porchr.fetch("prompt_history")`)와 고른 글 넣기(`input.set{text}`: 보내지 않는다)를 내놓는다. 코드: `src/prompt_history.rs`
+- 엔진 동작 `input.history_prev`·`input.history_next`(porchr-nvim 입력창 Ctrl+P/N, normal 조작은 첫 줄 ↑·마지막 줄 ↓): 코어의 보낸 글 목록(`prompt_history.list`: 사용자가 보내 코어가 받은 글 그대로, 이 세션 다음 같은 폴더의 다른 세션, 새 것부터 100개)을 하나씩 입력창에 불러온다. 처음 앞 글로 갈 때 쓰던 글과 커서를 따로 두고, 가장 새 글을 지나면 그 글로 돌아온다 (보내지 않은 글은 기록에 들지 않는다). 불러온 글을 고친 것은 보내거나 쓰던 글로 돌아올 때까지 그 자리에 남고, 기록은 바뀌지 않는다. 그림을 붙여 보낸 글은 그 그림(코어가 세션 폴더 `images/`에 둔 파일)을 같은 번호로 다시 붙인다: 파일을 읽지 못하면 알리고 자리 글만 남는다 (보내도 그 그림은 가지 않는다). 불러온 글로는 자동완성 메뉴가 뜨지 않는다
+- 보낸 글 찾기 창은 화면 묶음 porchr-code의 `pickers`가 그린다 (`search.history`, 창 안 Ctrl+T로 범위). porchr-ui는 목록 읽기(`porchr.fetch("prompt_history")`, 항목의 `images`는 붙여 보낸 그림)와 고른 글 넣기(`input.set{text, images}`: 보내지 않는다. 글과 그림을 보낸 번호 그대로 통째로 바꾸고, 실행 취소 한 번이면 쓰던 글과 그 그림이 같이 돌아온다. `images`가 없으면 붙인 그림은 그대로 글만)를 내놓는다. 코드: `src/prompt_history.rs`
 
 ### 멈춘 턴의 글을 입력창으로
 
@@ -179,7 +179,7 @@ porchr ui [SESSION] [OPTIONS]
 ### 자동완성
 
 - `/`에서 슬래시 명령 창이 열린다 (코어가 낸 목록: 설명·인자 힌트·별칭, 첫 줄을 미리 고른다, 설명 창). 글 가운데의 `/`는 스킬만. 명령을 고르면 `/이름 `까지 넣고 인자 힌트를 흐리게 보인다 (보내지 않는다). 세션의 첫 질문 전에는 코어가 그 에이전트·폴더마다 기억한 목록이다
-- `@`(글 맨 앞이나 빈칸 뒤)에서 파일 경로 창이 열린다. 후보는 코어에 묻는다 (`session.file_suggestions`: Claude Code가 내는 후보로 그 터미널의 `@` 후보와 같다, 15개까지. claude가 아직 안 떴으면 코어가 세션 폴더에서 `.gitignore`를 따라 찾는다). 쓰기를 잠깐 멈추면 묻고, 답이 오기 전에는 앞 답을 친 글로 걸러 보인다. 첫 줄을 미리 고른다. 고르면 `@경로 `까지 넣는다 (보내지 않는다. 파일 내용은 Claude Code가 펼친다). 폴더는 `@폴더/`까지 넣고 그 안을 다시 묻는다. 빈칸이 든 경로는 `@"경로"`. 후보와 넣은 `@경로`의 기준은 Claude Code의 지금 폴더(에이전트가 작업 폴더 안에서 `cd`한 곳)라서 세션 폴더와 다를 수 있다: 다르면 창 제목에 보인다 (예: `@ · ./docs`)
+- `@`(글 맨 앞이나 빈칸 뒤)에서 파일 경로 창이 열린다. 후보는 코어에 묻는다 (`session.file_suggestions`, 15개까지): 늘 세션 폴더를 기준으로 `.gitignore`를 따라 찾고, `../`·`/`·`~/`로 시작하면 그 폴더를 한 단계씩 보인다. 쓰기를 잠깐 멈추면 묻고, 답이 오기 전에는 앞 답을 친 글로 걸러 보인다. 첫 줄을 미리 고른다. 목록에는 보일 글(세션 폴더 기준이거나 물은 모양 그대로 `../x/`·`~/x/`)이 보이고, 고르면 코어가 준 경로를 `@경로 `까지 넣는다 (보내지 않는다. 파일 내용은 Claude Code가 펼친다). Claude Code는 상대 `@경로`를 에이전트 셸이 마지막으로 `cd`한 폴더 기준으로 풀어서, 넣는 경로는 셸이 세션 폴더에 있고 턴이 돌지 않을 때만 상대 경로고 셸이 다른 폴더거나 턴이 도는 중이면 절대 경로다. 폴더는 `@폴더/`까지 넣고 그 안을 다시 묻는다. 빈칸이 든 경로는 `@"경로"`. 창 제목의 폴더(예: `@ · ./docs`)는 옛 코어가 Claude Code의 후보를 그대로 낼 때만 (그 후보는 셸 폴더 기준이다)
 - 낱말(입력창 > 이 세션에서 보낸 글 > 대화): 첫 후보의 남은 글자를 흐리게 보인다. 빈 입력창에는 Claude가 추천한 다음 질문(`prompt_suggestion`)을 흐리게 보인다. `completion.accept_ghost`(porchr-nvim·내장 `Tab`)로 받는다. 낱말 창은 손으로 열 때만 뜬다. 다음 질문 추천은 기본으로 켜져 있고, 설정 파일의 `[claude] prompt_suggestions = false`로 끈다
 - 엔진은 `src/complete.rs`, 키는 플러그인이 묶는다 (`completion.*`, `{ win = "completion" }`. [플러그인 API 설명](docs/plugin-api.ko.md)). 동작은 blink.cmp를 따른다
 - **메뉴와 설명 창은 화면 묶음이 그린다** (porchr-code의 `pickers`): 무엇을 보이고 커서가 어디인지는 porchr-ui가 정하고(`porchr.completion()`, `on_ui("completion")`) 플러그인이 `porchr.completion.claim(rev, win)`으로 메뉴를 맡는다. 없으면(또는 지금 메뉴를 보이지 않는 동안) porchr-ui가 최소판 메뉴를 그린다: 같은 줄·자리, 색 없이 (고른 줄 뒤집기, 맞은 글자 굵게, 힌트 흐리게), 설명 창 없이
@@ -312,7 +312,7 @@ porchr는 터미널·tmux 설정을 고치지 않는다. 아래 줄은 사용자
 | `set -g focus-events on` | Cmd+V로 화면 갈무리 (porchr-ui 패인에 포커스가 있는 동안만 켠다) | Cmd+V는 글만 (화면 갈무리는 클립보드 그림 키: porchr-nvim INSERT `Alt+v`, normal 조작 `Ctrl+V`) |
 | `set -as terminal-features ',xterm-ghostty:hyperlinks'` (다른 터미널은 그 `TERM`) | 터미널이 여는 대화 창 링크(Cmd+Shift+클릭): 링크 글, 두 줄로 나뉜 주소, 표 안 링크 | 터미널은 화면 글에서 스스로 찾는 주소만 (porchr-ui가 여는 링크 칸 클릭과 `gx`는 이 줄 없이도 된다) |
 | `set -s escape-time 10` | Esc가 바로 온다 | tmux 3.5부터는 기본이 10ms라 넣지 않아도 된다 (그 전은 500ms) |
-| vim-tmux-navigator의 `is_vim` 정규식에 `porchr-ui` | Ctrl+h/j/k/l이 porchr-ui 안 창 사이도 옮긴다 | tmux 패인만 옮긴다 |
+| Ctrl+h/j/k/l 바인딩이 패인 표시 `#{@pane-is-vim}`을 보게 (아래 "tmux에서" Ctrl+h/j/k/l) | nvim식 조작(porchr-nvim)에서 Ctrl+h/j/k/l이 porchr-ui 안 창 사이도 옮긴다 | tmux 패인만 옮긴다 |
 | (고를 것) porchr-ui 패인만 Ctrl+i를 kitty 모양으로 보내는 `bind` (아래 "tmux에서" Ctrl+i) | porchr-nvim `Ctrl+i`(뛰기 앞으로) | Tab(흐린 글 받기)이 된다 |
 
 `extended-keys`는 켜지 않는 것(기본 `off`)을 권한다: 켜면 한글 입력 상태의 Ctrl 키가 자모로 온다 (아래 "tmux에서"). `allow-passthrough`·`focus-events`는 porchr-ui가 켤 때 읽으니 바꾸면 porchr-ui를 다시 띄우고, `terminal-features`는 클라이언트가 붙을 때 적용되니 떼었다가 다시 붙는다.
@@ -354,7 +354,15 @@ porchr-ui는 tmux 설정을 고치지 않는다. 기본값 tmux(설정 없는 tm
   - tmux 팝업(`display-popup`)이 닻 칸을 덮으면 떠 있는 동안 배경 전체가 사라진다. 그림 일부를 덮으면 팝업의 빈 칸으로 그림이 비칠 수 있다
   - `choose-tree` 미리보기(`prefix w`, `prefix s`)는 닻 칸을 미리보기에 베껴 그려서, 목록이 떠 있는 동안 배경이 미리보기 자리에 그려질 수 있다 (tmux가 그리는 미리보기)
 - **Esc가 늦으면:** tmux 3.5 전의 기본 escape-time은 500ms다. `set -s escape-time 10`
-- **Ctrl+h/j/k/l 창 이동:** vim-tmux-navigator식 설정이면 `is_vim` 정규식에 `porchr-ui`를 더해야 Ctrl+h/j/k/l이 porchr-ui까지 온다
+- **Ctrl+h/j/k/l 창 이동:** 조작 플러그인이 `porchr.opt.tmux_pane_is_vim`을 켜면(porchr-nvim) porchr-ui는 tmux 안에서 제 패인에 사용자 옵션 `@pane-is-vim`을 1로 두고, 끝날 때와 `$EDITOR`·로그인에 화면을 넘긴 동안은 0으로 둔다 (smart-splits.nvim의 tmux 백엔드가 nvim 패인에 두는 것과 같은 이름·값. 켤 때 이미 1이면 같은 패인의 바깥 프로그램 것이라 건드리지 않는다). 모드 없는 normal 조작은 Ctrl+K·Ctrl+L을 글 편집에 쓰니 두지 않는다: 그때 Ctrl+h/j/k/l은 tmux 패인을 옮긴다 (아래 줄을 넣으면 normal 조작에서 tmux 안 줄바꿈 키 Ctrl+J도 패인 이동이 된다: 줄바꿈은 Alt+Enter). porchr-ui가 끄지 못하고 끝나(`kill -9` 등) 표시가 1로 남았으면 그 패인에서 `tmux set -pu @pane-is-vim`. 사용자 tmux 설정의 Ctrl+h/j/k/l 바인딩이 이 표시를 먼저 보게 한다 (vim-tmux-navigator의 `is_vim` 정규식에 `porchr-ui`를 넣었으면 뺀다. 아래는 nvim은 전처럼 프로세스 이름으로 찾고, porchr-ui와 smart-splits.nvim을 쓰는 nvim은 표시로 찾는 모양):
+  ```
+  is_vim="ps -o state= -o comm= -t '#{pane_tty}' | grep -iqE '^[^TXZ ]+ +(\\S+\\/)?g?(view|l?n?vim?x?|fzf)(diff)?$'"
+  bind -n C-h if -F '#{@pane-is-vim}' { send-keys C-h } { if-shell "$is_vim" 'send-keys C-h' 'select-pane -L' }
+  bind -n C-j if -F '#{@pane-is-vim}' { send-keys C-j } { if-shell "$is_vim" 'send-keys C-j' 'select-pane -D' }
+  bind -n C-k if -F '#{@pane-is-vim}' { send-keys C-k } { if-shell "$is_vim" 'send-keys C-k' 'select-pane -U' }
+  bind -n C-l if -F '#{@pane-is-vim}' { send-keys C-l } { if-shell "$is_vim" 'send-keys C-l' 'select-pane -R' }
+  ```
+  smart-splits.nvim만 쓰면 `if-shell` 갈래 없이 `bind -n C-h if -F '#{@pane-is-vim}' 'send-keys C-h' 'select-pane -L'`. porchr-ui가 가장자리 window에서 Ctrl+h/j/k/l을 받으면 그 쪽 tmux 패인으로 넘긴다 (vim-tmux-navigator와 같다). 물려받은 `TMUX_PANE`이 다른 패인이면(tmux 안 셸에서 띄운 다른 터미널 창: 그 패인의 tty가 porchr-ui의 tty가 아니다) 표시를 두지 않고 넘기지도 않는다. SSH로 붙은 porchr-ui는 표시를 둘 tmux가 그 패인의 tmux가 아니라 두지 않는다
 - **Ctrl+i:** tmux 안에서는 Ctrl+i가 Tab(`\t`)으로 온다 (옛 방식에서는 같은 바이트다). 그래서 porchr-nvim의 `Ctrl+i`(뛰기 앞으로)가 Tab(흐린 글 받기)이 된다. tmux 안에서도 가르려면 porchr-ui 패인에만 Ctrl+i를 kitty 모양으로 넣는다 (`extended-keys on`이 있어야 tmux가 Ctrl+i와 Tab을 가른다. 그러면 위처럼 한글 상태의 Ctrl 키가 자모로 온다):
   ```
   bind -n C-i if -F '#{==:#{pane_current_command},porchr-ui}' 'send-keys -H 1b 5b 31 30 35 3b 35 75' 'send-keys C-i'

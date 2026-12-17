@@ -6,7 +6,7 @@
 #       사용자 tmux와 비슷한 설정의 tmux에서 답 창 키(↑↓·Ctrl+N/P·숫자·Enter·Esc), 중단(Ctrl+X), UI를 껐다 켜도 기록과 에이전트가 남음, Ctrl+C는 입력만 지움, 블록 이동, 새 세션,
 #       코어가 다시 뜨면 저절로 다시 붙기, Ctrl+R, 턴 도중 코어가 죽었을 때, porchr-nvim, 한글 자모,
 #       플러그인 찾기(설치된 기본 플러그인, --no-plugins, [ui] plugins, API 버전이 다른 플러그인, --plugin),
-#       창 이동(is_vim 흉내), 입력창 숨기기, 세션 트리(트리 키, 지우기 확인 창, 다른 곳에서 지운 세션, 좁은 화면, 띄운 폴더 아래 ↔ H, h l za, Ctrl+d·Ctrl+u,
+#       창 이동(패인 표시 @pane-is-vim), 입력창 숨기기, 세션 트리(트리 키, 지우기 확인 창, 다른 곳에서 지운 세션, 좁은 화면, 띄운 폴더 아래 ↔ H, h l za, Ctrl+d·Ctrl+u,
 #       트리 y 세션 id 복사, 세션 찾기에 세션 id 앞자리, Space fN·트리 A 폴더 골라 새 세션),
 #       입력창 vim 편집(이동·연산자·showcmd·실행 취소·visual·붙이기, nvim 기본 동작이 터미널 키로 닿는지),
 #       본문 읽기 전용 버퍼(글자 커서, [[ 블록, } 블록 안 문단, yy·V·Y 복사, 감긴 문단은 한 줄, 읽기 전용),
@@ -800,16 +800,16 @@ PATH="$OLD_PATH"
 rm "$TMP/init.lua"
 pass "한·중·일 입력기: README의 macism 예가 켤 때·INSERT를 나갈 때(보내서 NORMAL이 될 때도)·답 창이 뜰 때 불리고, 지난 권한 요청으로는 불리지 않는다 ($(macs)번)"
 
-# --- 창 이동과 tmux 넘기기: 사용자 tmux의 is_vim 흉내 ---
-# send-keys는 tmux 키 묶음을 거치지 않는다. 그래서 둘을 따로 본다: is_vim이 porchr-ui 패인에서 참인지,
-# porchr-ui가 가장자리에서 tmux select-pane을 불러 옆 패인으로 넘기는지
+# --- 창 이동과 tmux 넘기기 (porchr-ui#35): 사용자 tmux 설정(README "tmux에서")이 패인 표시 @pane-is-vim을 본다 ---
+# send-keys는 tmux 키 묶음을 거치지 않는다. 그래서 둘을 따로 본다: nvim식 조작(porchr-nvim)이면 porchr-ui 패인에 @pane-is-vim이 1이고
+# 끝나면 0인지 (normal 조작이면 두지 않는다), porchr-ui가 가장자리에서 tmux select-pane을 불러 옆 패인으로 넘기는지
 cat > "$TMP/tmux-nav.conf" <<'CONF'
 set -s escape-time 10
-is_vim="ps -o state= -o comm= -t '#{pane_tty}' | grep -iqE '^[^TXZ ]+ +(\\S+\\/)?g?(view|l?n?vim?x?|fzf|porchr-ui)(diff)?$'"
-bind -n C-h if-shell "$is_vim" "send-keys C-h" "select-pane -L"
-bind -n C-j if-shell "$is_vim" "send-keys C-j" "select-pane -D"
-bind -n C-k if-shell "$is_vim" "send-keys C-k" "select-pane -U"
-bind -n C-l if-shell "$is_vim" "send-keys C-l" "select-pane -R"
+is_vim="ps -o state= -o comm= -t '#{pane_tty}' | grep -iqE '^[^TXZ ]+ +(\\S+\\/)?g?(view|l?n?vim?x?|fzf)(diff)?$'"
+bind -n C-h if -F '#{@pane-is-vim}' { send-keys C-h } { if-shell "$is_vim" 'send-keys C-h' 'select-pane -L' }
+bind -n C-j if -F '#{@pane-is-vim}' { send-keys C-j } { if-shell "$is_vim" 'send-keys C-j' 'select-pane -D' }
+bind -n C-k if -F '#{@pane-is-vim}' { send-keys C-k } { if-shell "$is_vim" 'send-keys C-k' 'select-pane -U' }
+bind -n C-l if -F '#{@pane-is-vim}' { send-keys C-l } { if-shell "$is_vim" 'send-keys C-l' 'select-pane -R' }
 CONF
 TM_NAV=(tmux -u -L "porchr-uitest-nav-$$" -f "$TMP/tmux-nav.conf")
 TM=("${TM_NAV[@]}")
@@ -821,10 +821,11 @@ ui "$SID7" --plugin "'$TMP/nvim-copy'"
 wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다"
 "${TM[@]}" split-window -v -d -t ui "sleep 120"
 active() { "${TM[@]}" display -p -t ui '#{pane_index}'; }
-UI_TTY="$("${TM[@]}" display -p -t ui:0.0 '#{pane_tty}')"
-ps -o state= -o comm= -t "$UI_TTY" | grep -iqE '^[^TXZ ]+ +(\S+\/)?g?(view|l?n?vim?x?|fzf|porchr-ui)(diff)?$' || fail "is_vim이 porchr-ui 패인에서 참이어야 한다"
-SLEEP_TTY="$("${TM[@]}" display -p -t ui:0.1 '#{pane_tty}')"
-ps -o state= -o comm= -t "$SLEEP_TTY" | grep -iqE '^[^TXZ ]+ +(\S+\/)?g?(view|l?n?vim?x?|fzf|porchr-ui)(diff)?$' && fail "is_vim이 다른 패인에서는 거짓이어야 한다"
+mark() { "${TM[@]}" show-options -pqv -t "$1" @pane-is-vim; }
+UI_PANE="$("${TM[@]}" display -p -t ui:0.0 '#{pane_id}')"
+[ "$(mark "$UI_PANE")" = 1 ] || fail "nvim식 조작이면 porchr-ui 패인에 @pane-is-vim 1 ($(mark "$UI_PANE"))"
+[ -z "$(mark ui:0.1)" ] || fail "다른 패인에는 표시가 없다 ($(mark ui:0.1))"
+"${TM[@]}" list-keys -T root C-j | grep -qF "if-shell -F \"#{@pane-is-vim}\"" || fail "README의 tmux 줄이 읽혀야 한다: $("${TM[@]}" list-keys -T root C-j)"
 [ "$(active)" = 0 ] || fail "처음에는 porchr-ui 패인"
 keys i; text "안녕"; keys Enter; wait_for "$TE" || fail "턴이 끝나야 한다"
 keys Escape; keys C-k; wait_for "▌ $TE" || fail "Ctrl+k로 대화 창"
@@ -841,10 +842,39 @@ keys i; keys C-k; sleep 0.3
 has "입력 · INSERT" || fail "INSERT 그대로"
 keys C-c; wait_for "입력 · NORMAL" || fail "INSERT의 Ctrl+C는 NORMAL로"
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
+[ "$(mark "$UI_PANE")" = 0 ] || fail "끝나면 @pane-is-vim 0 ($(mark "$UI_PANE"))"
+# 모드 없는 normal 조작은 표시를 두지 않는다 (Ctrl+h/j/k/l은 tmux 패인 이동)
+OLD_CONF="$(cat "$PORCHR_CONFIG")"
+printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\n' > "$PORCHR_CONFIG"
+ui "$SID7"
+wait_for "입력" || fail "normal 조작 porchr-ui"
+sleep 0.4
+[ -z "$(mark ui:0.0)" ] || fail "normal 조작이면 표시가 없다 ($(mark ui:0.0))"
+keys C-c; keys C-c; wait_for "\[ui 끝남\]" || fail "normal 조작 나가기 (Ctrl+C 두 번)"
+printf '%s\n' "$OLD_CONF" > "$PORCHR_CONFIG"
+# TMUX_PANE을 물려받은 다른 터미널 흉내 (tmux 안 셸에서 띄운 다른 터미널 창): 그 패인의 tty가 porchr-ui의 tty가 아니면 두지 않는다
+"${TM[@]}" new-session -d -s other "sleep 120"
+"${TM[@]}" split-window -v -d -t other "sleep 120"
+OTHER_PANE="$("${TM[@]}" display -p -t other '#{pane_id}')"
+other_active() { "${TM[@]}" display -p -t other '#{pane_index}'; }
+UI_ENV="TMUX_PANE='$OTHER_PANE'"
+ui "$SID7" --plugin "'$TMP/nvim-copy'"
+UI_ENV=""
+wait_for "입력 · NORMAL" || fail "porchr-nvim (물려받은 TMUX_PANE)"
+sleep 0.4
+[ -z "$(mark "$OTHER_PANE")" ] || fail "물려받은 TMUX_PANE의 패인에는 두지 않는다 ($(mark "$OTHER_PANE"))"
+[ -z "$(mark ui:0.0)" ] || fail "제 패인 번호를 모르니 제 패인에도 두지 않는다 ($(mark ui:0.0))"
+# 가장자리 넘기기도 같은 tty 판정을 거친다: 물려받은 TMUX_PANE의 세션 활성 패인을 옮기지 않는다 (입력창 맨 아래에서 Ctrl+j)
+"${TM[@]}" select-pane -t ui:0.0
+has "┌ 입력 · NORMAL" || fail "입력창에서 (물려받은 TMUX_PANE)"
+keys C-j; sleep 0.6
+[ "$(other_active)" = 0 ] || fail "물려받은 TMUX_PANE의 세션 패인을 옮기지 않는다 (활성 $(other_active))"
+[ "$(active)" = 0 ] || fail "제 패인 번호를 모르니 넘기지 않는다 (활성 $(active))"
+keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (물려받은 TMUX_PANE)"
 "${TM[@]}" kill-server >/dev/null 2>&1 || true
 rm -f "$TMUX_SOCK_DIR/porchr-uitest-nav-$$"
 TM=("${TM_DEFAULT[@]}")
-pass "창 이동: is_vim이 porchr-ui 패인에서 참, Ctrl+j 대화 → 입력창 → (가장자리) tmux 아래 패인, INSERT에서는 넘기지 않음"
+pass "창 이동: nvim식 조작이면 porchr-ui 패인에 @pane-is-vim 1·끝나면 0, normal 조작·물려받은 TMUX_PANE은 두지 않음, Ctrl+j 대화 → 입력창 → (가장자리) tmux 아래 패인, INSERT·물려받은 TMUX_PANE에서는 넘기지 않음"
 
 ui "$SID7" --plugin "'$TMP/nvim-copy'" --input hide
 sleep 0.5
@@ -1981,6 +2011,45 @@ keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]"
 "$BIN" stop > /dev/null
 unset PORCHR_FAKE_TITLES
 export PORCHR_STATE_DIR="$STATE_BEFORE_UB"
+
+# --- @ 후보 (porchr#61): 코어가 세션 폴더 기준으로 낸 후보를 보일 글(물은 모양 그대로: ../side/)로 보이고, 넣기는 코어가 준 경로다.
+#     셸이 세션 폴더에 있고 턴이 아니면 상대 경로, ../ 밖은 절대 경로(그 폴더를 고르면 넣은 경로로 그 안을 다시 묻는다), 턴이 도는 동안은
+#     세션 폴더 안도 절대 경로 (보낼 때까지 셸이 옮겨 갈 수 있다) ---
+"$BIN" stop > /dev/null
+STATE_BEFORE_AT="$PORCHR_STATE_DIR"
+export PORCHR_STATE_DIR="$TMP/state-at"; answered
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+export PORCHR_FAKE_SCRIPT_DIR="$TMP/at-script"; mkdir -p "$PORCHR_FAKE_SCRIPT_DIR"
+ATROOT="$TMP/at-root"; mkdir -p "$ATROOT/atwork/src" "$ATROOT/side"; echo a > "$ATROOT/atwork/src/main.rs"; echo b > "$ATROOT/side/plan.md"
+printf '%s' '{"sleep":30,"reply":"오래 걸린 답"}' > "$PORCHR_FAKE_SCRIPT_DIR/atwork.0.json"
+AT="$("$BIN" new --cwd "$ATROOT/atwork")"
+ui "$AT" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim이 켜져야 한다 (@ 후보)"
+keys i; text "@mai"
+wait_for "@src/main.rs" || fail "세션 폴더 안 후보"
+keys Enter
+wait_for "│@src/main.rs *│" || fail "셸이 세션 폴더에 있고 턴이 아니면 상대 경로를 넣는다"
+keys C-u; text "@../si"
+wait_for "@\.\./side/" || fail "../ 후보는 물은 모양 그대로 보인다"
+has "@$ATROOT/side/" && fail "목록에는 절대 경로가 아니라 보일 글"
+keys Enter
+wait_for "@$ATROOT/side/plan\.md" || fail "../ 폴더를 고르면 넣은 절대 경로로 그 안을 다시 묻는다"
+keys Enter
+wait_for "│@$ATROOT/side/plan\.md *│" || fail "넣기는 절대 경로"
+pass "@ 후보: 세션 폴더 안은 상대 경로, ../는 보일 글 그대로·넣기는 절대 경로·고른 폴더 안을 다시 묻기"
+# 턴이 도는 동안: 보일 글은 세션 폴더 기준 그대로, 넣기는 절대 경로
+keys C-u; text "오래 걸리는 질문"; keys Enter
+wait_for "$SPIN" || fail "턴이 돌아야 한다 (@ 후보)"
+keys i; text "@mai"
+wait_for "@src/main\.rs" || fail "턴 중에도 보일 글은 세션 폴더 기준"
+keys Enter
+wait_for "│@$ATROOT/atwork/src/main\.rs *│" || fail "턴이 도는 동안은 세션 폴더 안도 절대 경로를 넣는다"
+pass "@ 후보: 턴이 도는 동안은 세션 폴더 안도 절대 경로"
+"$BIN" cancel "$AT" > /dev/null
+keys Escape; keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (@ 후보)"
+"$BIN" stop > /dev/null
+unset PORCHR_FAKE_SCRIPT_DIR
+export PORCHR_STATE_DIR="$STATE_BEFORE_AT"
 
 # --- 머리줄·구독 사용량: 머리줄 왼쪽은 Claude Code 상태줄 모양 [모델 표시 이름] | 폴더 | 브랜치* | ctx | ses | wk | eff,
 #     오른쪽은 [권한 모드 ·] 세션 id · 상태 · 세션 이름 (porchr-ui#9). 한도는 코어가 모든 세션에서 모은 최근 값이라 다른 세션의 턴으로도 바뀐다 (usage.changed). Space au 사용량 창 ---
@@ -3976,6 +4045,22 @@ wait_for "\[Image #2\] 8×4 png" || fail "돌아온 세션의 대화 (입력창 
 UY=$(( $(line_of "❯ 무슨 색?") - 1 ))
 wait_img "32 x=92-99 y=$UY-$((UY + 3))" || fail "세션을 바꿨다 돌아와도 첫 그림 상자: $(img_cells), 사용자 줄 $UY"
 pass "입력창 그림: 세션을 바꿨다 돌아와도 그림 상자"
+# 보낸 글 불러오기에 그림도 (porchr#33): Ctrl+P로 그림 든 질문을 불러오면 같은 번호로 그림이 붙고, 다시 보내면 같은 그림이 간다.
+# 세션 폴더 images/를 지우면 불러올 때 알리고 자리 글만 남는다 (코어는 기록의 그림 조각을 그대로 준다)
+keys i; keys C-p
+wait_for "무슨 색? \[Image #1\] 그리고 \[Image #2\]" || fail "Ctrl+P 앞 보낸 글 (그림 든 질문)"
+keys Enter
+wait_count "$TE" 2 || fail "불러온 글을 다시 보낸 턴"
+keys Escape; sleep 0.3
+[ "$(sent_blocks "$IMS" "$IMGD/red 1.png" "$TMP/blue.png")" = "blocks text,image/image/png,image/image/png | 무슨 색? [Image #1] 그리고 [Image #2] $TMP/notes.txt | same" ] \
+  || fail "불러온 글을 다시 보내면 같은 그림 둘 (base64는 처음 붙인 파일 그대로): $(sent_blocks "$IMS" "$IMGD/red 1.png" "$TMP/blue.png")"
+pass "보낸 글 불러오기: 그림 든 질문을 Ctrl+P로 불러와 다시 보내면 같은 그림이 간다"
+rm -rf "$PORCHR_STATE_DIR/sessions/$IMS/images"
+keys i; keys C-p
+wait_for "Image #1을(를) 다시 붙이지 못했다" || fail "그림 파일이 없으면 불러올 때 알린다"
+has "무슨 색? \[Image #1\]" || fail "글(자리 글)은 그대로 불러온다"
+pass "보낸 글 불러오기: 그림 파일이 없으면 알리고 글만"
+keys Escape; keys Escape
 keys Space; text "qq"; wait_for "\[ui 끝남\]"
 # normal 조작: Ctrl+V. 클립보드가 그림 파일이면 그 파일, 그림이 없으면 알림. 자리 글을 지우고 보내면 글만
 printf "$KO"'[ui]\nplugins = ["porchr-code.keymap"]\nimages = "always"\n' > "$PORCHR_CONFIG"
@@ -5480,6 +5565,66 @@ UI_ENV=""
 for _ in $(seq 1 50); do [ -S "$PORCHR_SOCKET" ] || break; sleep 0.1; done
 "$BIN" stop > /dev/null 2>&1 || true
 pass "코어를 띄우는 데 오래 걸리면: 켤 때 터미널에 한 줄, 다시 붙기(Ctrl+R)는 기다리기 전에 알림"
+
+# --- flash식 찾기 (porchr-ui#33): porchr-nvim의 s는 친 글이 맞는 보이는 곳마다 그 뒤 글자 칸에 이름표를 덮어 그리고, 이름표 키로 그리로 간다
+#     (터미널 키가 그 길을 지난다). f는 찾는 글자를 이름표 색(terminal 테마: 분홍 바탕)으로 칠했다가 다른 키로 커서가 움직이면 끈다 ---
+export PORCHR_SOCKET="$TMP/core-flash.sock" PORCHR_STATE_DIR="$TMP/state-flash"; answered
+printf "$KO" > "$PORCHR_CONFIG"
+export PORCHR_FAKE_FIXTURE="$CORE/fixtures/claude/multiturn.jsonl" PORCHR_FAKE_DELAY=0.002
+FL="$("$BIN" new --cwd "$SANDBOX")"
+ui "$FL" --plugin "'$NVIM'"
+wait_for "입력 · NORMAL" || fail "porchr-nvim (flash)"
+keys i; text "abc abc"; keys Escape; text "0"
+text "sb"
+wait_for "│aba abs *│" || fail "s b: 맞는 b 뒤 글자 칸에 이름표 a s (b 뒤 c는 이름표가 아니다)"
+text "s"
+wait_for "│abc abc *│" || fail "이름표를 치면 이름표가 사라진다"
+text "x"
+wait_for "│abc ac *│" || fail "이름표 s로 둘째 b에 갔다 (x가 그 글자를 지운다)"
+pass "flash s: 이름표가 그 글자 칸에 보이고 이름표 키로 그리로 간다 (입력창)"
+# 입력창 "│<글>" 줄의 그 글 글자마다 바탕이 분홍(이름표 색)이면 M, 아니면 .
+flash_bgs() {
+  "${TM[@]}" capture-pane -t ui -p -e | python3 -I -c '
+import re, sys
+want = sys.argv[1]
+for raw in sys.stdin.read().split("\n"):
+    chars, bg = [], "-"
+    for tok in re.split(r"(\x1b\[[0-9;]*m)", raw):
+        if tok.startswith("\x1b["):
+            ps = tok[2:-1].split(";") if tok[2:-1] else ["0"]
+            i = 0
+            while i < len(ps):
+                p = ps[i]
+                if p in ("", "0", "49"):
+                    bg = "-"
+                elif p in ("38", "48"):
+                    n = 3 if ps[i + 1] == "5" else 5
+                    if p == "48":
+                        bg = ";".join(ps[i + 1:i + n])
+                    i += n - 1
+                elif p.isdigit() and (40 <= int(p) <= 47 or 100 <= int(p) <= 107):
+                    bg = p
+                i += 1
+            continue
+        chars.extend((c, bg) for c in tok)
+    text = "".join(c for c, _ in chars)
+    at = text.find("│" + want)
+    if at >= 0:
+        print("".join("M" if b in ("45", "5;5") else "." for _, b in chars[at + 1:at + 1 + len(want)]))
+        break
+' "$1"
+}
+text "0"; sleep 0.3
+[ "$(flash_bgs "abc ac")" = "......" ] || fail "찾기 전에는 칠하지 않는다: $(flash_bgs "abc ac")"
+text "fc"
+for _ in $(seq 1 30); do [ "$(flash_bgs "abc ac")" = "..M..M" ] && break; sleep 0.1; done
+[ "$(flash_bgs "abc ac")" = "..M..M" ] || fail "f c: 찾는 글자 c 둘을 이름표 색으로: $(flash_bgs "abc ac")"
+text "l"
+for _ in $(seq 1 30); do [ "$(flash_bgs "abc ac")" = "......" ] && break; sleep 0.1; done
+[ "$(flash_bgs "abc ac")" = "......" ] || fail "다른 키로 커서가 움직이면 칠을 끈다: $(flash_bgs "abc ac")"
+pass "flash f: 찾는 글자를 이름표 색으로 칠했다가 다른 키로 움직이면 끈다"
+keys Space; text "qq"; wait_for "\[ui 끝남\]" || fail "나가기 (flash)"
+"$BIN" stop > /dev/null
 
 UI_TMUX_PASSED=1
 echo "PASS"

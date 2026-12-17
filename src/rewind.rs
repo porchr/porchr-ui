@@ -37,24 +37,34 @@ impl UiState {
             return;
         }
         if self.input.is_empty() {
-            self.input_set(&r.text);
-            self.restore_images(&images);
+            // 글과 그림을 통째로 (남아 있던 그림이 같은 번호로 가지 않게: 읽지 못한 그림의 자리 글은 아무 그림도 데려가지 않는다)
+            let read = self.read_images(&images, |name, error| t!("rewind.image_lost", name = name, error = error));
+            self.input_replace(&r.text, Some(read));
         } else {
             self.notify(t!("rewind.not_empty"));
         }
     }
 
-    /// 되감은 글에 붙어 있던 그림을 같은 번호로 다시 붙인다 (코어가 세션 폴더에 둔 파일에서 읽는다: 자리 글 `[Image #N]`은 글에 그대로 있다).
-    /// 읽지 못한 그림은 알리고 건너뛴다 (자리 글만 남아 보낼 때 가지 않는다)
-    fn restore_images(&mut self, images: &[crate::model::UserImage]) {
+    /// 되감은 글·불러온 보낸 글에 붙어 있던 그림을 같은 번호로 읽는다 (코어가 세션 폴더에 둔 파일에서: 자리 글 `[Image #N]`은 글에 그대로
+    /// 있다). 읽지 못한 그림은 `lost`(이름, 까닭)로 알리고 건너뛴다 (자리 글만 남아 보낼 때 가지 않는다). 붙이기는 부르는 쪽이 글과 같이 통째로
+    pub(crate) fn read_images<'a>(&mut self, images: &[crate::model::UserImage], lost: impl Fn(&str, &str) -> std::borrow::Cow<'a, str>) -> Vec<crate::attach::InputImage> {
+        let mut out = vec![];
         for i in images {
-            let Some(n) = i.name.strip_prefix("Image #").and_then(|n| n.parse::<u32>().ok()) else { continue };
+            let Some(n) = i.name.strip_prefix("Image #").and_then(|n| n.parse::<u32>().ok()) else {
+                let msg = lost(&i.name, &t!("rewind.image_bad_name")).into_owned();
+                self.warn(msg);
+                continue;
+            };
             let read = i.path.as_deref().ok_or_else(|| i.uri.clone()).and_then(|p| crate::attach::read_file(p)).and_then(|b| crate::attach::InputImage::new(n, b));
             match read {
-                Ok(img) => self.input.add_image(img),
-                Err(e) => self.warn(t!("rewind.image_lost", name = i.name, error = e)),
+                Ok(img) => out.push(img),
+                Err(e) => {
+                    let msg = lost(&i.name, &e).into_owned();
+                    self.warn(msg);
+                }
             }
         }
+        out
     }
 
     /// 대화 창 블록이 빠졌다 (`gone`: 뺀 블록의 옛 번호, 오름차순): 고른 블록·마크·뛰기 목록은 남은 블록의 새 번호로 (빠진 블록이면 그 앞
@@ -173,7 +183,7 @@ mod tests {
             st.apply_event(ev);
         }
         assert!(st.cancel_allows_rewind());
-        st.input.replace_all("그사이 쓴 글".into(), false);
+        st.input.replace_all("그사이 쓴 글".into(), None, false);
         for ev in &evs[8..] {
             st.apply_event(ev);
         }
@@ -257,7 +267,7 @@ mod tests {
             st.apply_event(ev);
         }
         assert!(st.cancel_allows_rewind());
-        st.input.replace_all("그사이 쓴 글".into(), false);
+        st.input.replace_all("그사이 쓴 글".into(), None, false);
         assert!(!st.cancel_allows_rewind(), "두 번째 멈추기는 입력창에 글이 있어 싣지 않는다");
         assert!(st.rewind_wanted, "그래도 앞 바람은 남는다");
         for ev in &evs[8..] {

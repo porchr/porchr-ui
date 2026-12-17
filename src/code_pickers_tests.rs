@@ -153,7 +153,8 @@ fn file_menu_title_is_the_pickers_plugin() {
     for c in "@ma".chars() {
         st.input.insert_char(c);
     }
-    st.file_answer = Some(crate::complete::FileAnswer { session_id: "s".into(), query: "ma".into(), paths: vec!["main.rs".into()], cwd: Some("/porchr-docs/docs/deeper".into()) });
+    // 옛 코어의 CLI 후보 (경로가 셸 폴더 기준 상대): 그 폴더를 제목에
+    st.file_answer = Some(crate::complete::FileAnswer { agent: true, ..crate::complete::FileAnswer::paths("s", "ma", &["main.rs"], Some("/porchr-docs/docs/deeper")) });
     st.completion_action(crate::complete::Compl::Show);
     let scr = frame(&mut h, &mut st, 80, 20);
     assert!(scr.contains("┌ @ · ./porchr-docs/docs/deeper ┐") && scr.contains("@main.rs"), "{scr}");
