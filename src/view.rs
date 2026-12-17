@@ -2126,6 +2126,8 @@ fn rows_key(s: &UiState, w: usize, cover: Rc<Vec<crate::model::Cover>>) -> RowsK
 /// 대화 창의 줄과 블록마다의 줄 범위 `[시작, 끝)`. 본문 버퍼도 그 줄로 다시 만든다 (줄이 그대로고 버퍼가 그 줄로 만든 것이면 그대로 둔다).
 /// `prev_h`는 앞에 그린 창 높이 (폭이 바뀌어 다시 감을 때 그때 보이던 곳을 본다)
 fn transcript_rows(s: &mut UiState, w: usize, prev_h: usize) -> (Rc<Vec<TranscriptRow>>, Rc<Vec<(usize, usize)>>) {
+    // 고른 블록이 그사이 자란 작업 과정에 들었으면 줄 있는 블록으로 (window마다 이 길로 그린다, porchr#62)
+    s.keep_selected_shown();
     let key = rows_key(s, w, s.work_cover());
     let mut keep = None;
     if s.rows_cache.key.as_ref() != Some(&key) || anim_shown(s) {
@@ -7152,6 +7154,45 @@ pub(crate) mod tests {
         s.handle(crate::keymap::Action::TranscriptToggleWork);
         s.handle(crate::keymap::Action::TranscriptToggleWork);
         assert!(!screen(&mut s, 80, 40).contains("읽기"), "숨김을 다시 켜면 다시 숨는다");
+    }
+
+    /// 도는 턴에서 고른 블록(지금까지의 마지막 글)이 다음 도구로 자라는 Work에 들면: 숨김이면 그 앞의 보이는 블록, 접힘이면 그 접힌 줄로
+    /// 옮긴다 (블록 단위 조작. 줄 없는 블록에 남으면 ▌가 사라지고 Enter는 보이지 않는 블록을, y는 그 블록 하나만, k는 한 칸을 건너뛴다).
+    /// 나눈 다른 window의 것은 sessionwin.rs
+    #[test]
+    fn selected_block_follows_a_growing_work() {
+        use crate::keymap::Action;
+        let tool = |id: &str, title: &str| serde_json::from_value::<EventBody>(serde_json::json!({"kind": "tool_call", "payload": {"toolCallId": id, "title": title, "status": "pending"}})).unwrap();
+        let start = || {
+            let mut s = UiState::new("s".into(), CWD.into(), None);
+            for b in [EventBody::UserMessageChunk(ContentChunk::text("질문", Some("u1".into()))), tool("a", "읽기 하나"), EventBody::AgentMessageChunk(ContentChunk::text("지금까지 글", Some("m1".into())))] {
+                push(&mut s, b);
+            }
+            s
+        };
+        // 숨김: 그 앞의 보이는 블록 (그리기 전에도: 이벤트 뒤 바로 오는 키)
+        let mut s = start();
+        s.hide_work = true;
+        let _ = screen(&mut s, 80, 30);
+        s.focus = WinName::TRANSCRIPT;
+        s.selected = 2;
+        assert!(!s.is_hidden(2));
+        push(&mut s, tool("b", "읽기 둘"));
+        assert_eq!(s.selected, 0, "숨긴 Work에 든 고른 블록은 앞의 보이는 블록으로");
+        assert!(screen(&mut s, 80, 30).contains("▌ ❯ 질문"));
+        // 접힘: 그 접힌 줄로. Enter는 그 Work를 펴고, y는 그 Work 블록들의 원문
+        let mut s = start();
+        let k = s.transcript.block_key(1);
+        s.transcript.work.set_folded(k, true);
+        let _ = screen(&mut s, 80, 30);
+        s.focus = WinName::TRANSCRIPT;
+        s.selected = 2;
+        push(&mut s, tool("b", "읽기 둘"));
+        assert_eq!(s.selected, 1, "접힌 Work에 덮인 고른 블록은 그 접힌 줄로");
+        s.handle(Action::BlockYank);
+        assert!(s.register.text.contains("읽기 하나") && s.register.text.contains("지금까지 글"), "{:?}", s.register.text);
+        s.handle(Action::BlockToggle);
+        assert!(!s.transcript.work.folded(k), "Enter는 접힌 Work를 편다");
     }
 
     /// 플러그인 `transcript.jump`·세션 찾기 결과로 접힌·숨긴 Work 안 블록에 가면 그 Work를 보인다
