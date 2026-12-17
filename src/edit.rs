@@ -1565,6 +1565,30 @@ pub fn screen_vcol(t: &str, p: usize, width: usize) -> usize {
     cells.iter().find(|c| c.0 == p).map_or(total, |c| c.1)
 }
 
+/// 화면 줄 이동이 지킨 열 w(그린 칸, [`screen_vcol`]처럼 센다)를 글 줄 이동의 열([`col_of`]: 탭은 tabstop까지)로: p가 든 글 줄에서 그 칸의
+/// 글자 자리로 센다. 줄 끝 너머는 너머만큼 (짧은 줄을 지나도 긴 줄의 열로 돌아오게)
+pub fn screen_to_col(t: &str, p: usize, w: usize, width: usize) -> usize {
+    let ls = line_start(t, p);
+    let (cells, total, _) = vcells(t, ls, width);
+    if w >= total {
+        return col_of(t, line_end(t, ls)) + (w - total);
+    }
+    let (q, v, cw) = cells[cells.partition_point(|c| c.1 <= w).saturating_sub(1)];
+    col_of(t, q) + (w - v).min(cw.saturating_sub(1))
+}
+
+/// [`screen_to_col`]의 반대: 글 줄 이동이 지킨 열 w를 p가 든 글 줄의 그린 칸으로
+pub fn col_to_screen(t: &str, p: usize, w: usize, width: usize) -> usize {
+    let ls = line_start(t, p);
+    let (cells, total, _) = vcells(t, ls, width);
+    let end = col_of(t, line_end(t, ls));
+    if w >= end {
+        return total + (w - end);
+    }
+    let q = pos_at_col(t, ls, w);
+    cells.iter().find(|c| c.0 == q).map_or(total, |&(_, v, cw)| v + (w - col_of(t, q)).min(cw.saturating_sub(1)))
+}
+
 /// p가 든 글 줄의 화면 줄 수 (폭 width, 입력창이 그린 대로)
 pub fn line_rows(t: &str, p: usize, width: usize) -> usize {
     if width == 0 {

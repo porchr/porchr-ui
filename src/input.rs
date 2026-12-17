@@ -95,6 +95,9 @@ pub struct TextInput {
     cursor: usize,
     /// 세로 이동(j k gg G)이 지킬 화면 열. None이면 지금 커서의 열 (`$` 뒤에는 usize::MAX)
     want_col: Option<usize>,
+    /// `want_col`이 화면 줄 이동(숫자 없는 `j` `k`·`gj` `gk`)이 남긴 그린 칸 단위인가. 아니면 글 줄 단위(`col_of`: 탭은 tabstop까지).
+    /// 다른 단위의 이동이 받으면 지금 줄에서 그 단위로 바꿔 센다 (`edit::screen_to_col`·`edit::col_to_screen`)
+    want_screen: bool,
     /// 실행 취소 나무 (`u` `Ctrl+r` `g-` `g+`)
     undo: UndoTree,
     /// 시작한 바꾸기의 커서 (줄, 줄 안 바이트). 바뀐 글은 다음 `sync_undo`가 새 상태로 남긴다
@@ -318,11 +321,11 @@ impl TextInput {
         let ls = edit::line_start(&self.text, rows[r]);
         if first {
             self.cursor = edit::first_nonblank(&self.text, ls);
-            self.want_col = None;
+            self.set_want(None);
         } else if r != cur {
             let want = self.col_want();
             self.cursor = if ls == edit::line_start(&self.text, self.cursor) { rows[r] } else { edit::pos_at_col(&self.text, ls, want) };
-            self.want_col = Some(want);
+            self.set_want(Some(want));
         }
         if normal && self.visual.is_some() {
             // visual은 줄 끝 너머 한 칸에 설 수 있다 (nvim one_more)
@@ -357,13 +360,13 @@ impl TextInput {
     /// 커서를 옮기고 세로 이동이 지킬 열을 정한다
     pub fn set_cursor_want(&mut self, p: usize, want: usize) {
         self.cursor = p.min(self.text.len());
-        self.want_col = Some(want);
+        self.set_want(Some(want));
     }
 
     /// 커서를 옮긴다 (글자 경계여야 한다). 세로 이동의 열은 잊는다
     pub fn set_cursor(&mut self, p: usize) {
         self.cursor = p.min(self.text.len());
-        self.want_col = None;
+        self.set_want(None);
     }
 
     /// 마우스로 누른 자리로 커서 (mouse.rs). normal이면 줄 끝 너머에 두지 않고, INSERT면 화살표로 옮길 때처럼 실행 취소·되풀이를 나눈다
@@ -381,7 +384,7 @@ impl TextInput {
         let len = self.text.len();
         self.visual = Some((edit::snap(&self.text, anchor.min(len)), kind));
         self.cursor = edit::snap(&self.text, cursor.min(len));
-        self.want_col = None;
+        self.set_want(None);
     }
 
     /// 화면 줄 `row`(폭 `width`로 감은 줄, 0부터)의 화면 열 `col`을 덮는 글자 자리 (마우스, mouse.rs). 줄이 짧으면 그 줄 끝
@@ -683,8 +686,22 @@ impl TextInput {
 
     /// 세로 이동이 지킬 열 (nvim curswant = 커서의 virtcol). normal에서 탭 위면 탭의 끝 열 (nvim getvcol: 커서를 탭 끝에 그린다.
     /// visual에서 시작 자리보다 앞이면 처음 열).
+    /// 세로 이동이 지킬 열을 정한다 (글 줄 단위, `usize::MAX`는 `$`)
+    fn set_want(&mut self, w: Option<usize>) {
+        self.want_col = w;
+        self.want_screen = false;
+    }
+
+    /// 지킬 열을 글 줄 단위로 (화면 줄 이동이 남긴 그린 칸이면 지금 줄에서 바꿔 센다)
+    fn want_text(&self) -> Option<usize> {
+        match self.want_col {
+            Some(w) if self.want_screen && w != usize::MAX => Some(edit::screen_to_col(&self.text, self.cursor, w, self.wrap_width)),
+            w => w,
+        }
+    }
+
     fn col_want(&self) -> usize {
-        self.want_col.unwrap_or_else(|| {
+        self.want_text().unwrap_or_else(|| {
             let c = edit::col_of(&self.text, self.cursor);
             let before_anchor = self.visual.is_some_and(|(a, _)| self.cursor < a);
             if self.rec.is_none() && !before_anchor && edit::char_at(&self.text, self.cursor) == Some('\t') {
@@ -699,7 +716,7 @@ impl TextInput {
     pub fn begin_insert(&mut self) {
         self.insert_snap = if self.insert_saved { None } else { Some(self.snap()) };
         self.insert_saved = false;
-        self.want_col = None;
+        self.set_want(None);
         self.ins_start = Some(self.cursor);
         self.rec = Some(vec![]);
         self.moved = false;
@@ -742,6 +759,9 @@ impl TextInput {
         // 빈칸도 센다, 탭은 그린 대로 한 칸. 이동은 그려진 줄을 따른다: 한 화면 줄인 탭 줄도)
         let want = match (screen, self.want_col) {
             (true, None) => edit::screen_vcol(&self.text, self.cursor, self.wrap_width),
+            // 글 줄 이동(숫자 붙은 `j` `k` 등)이 남긴 열은 지금 줄에서 그린 칸으로 바꿔 센다
+            (true, Some(w)) if !self.want_screen && w != usize::MAX => edit::col_to_screen(&self.text, self.cursor, w, self.wrap_width),
+            (true, Some(w)) => w,
             _ => self.col_want(),
         };
         // `gj` `gk`는 지킬 열을 화면 줄 폭만큼 옮겨 둔다 (nvim nv_screengo: 다음 `gj`·`j`가 그 열을 쓴다)
@@ -757,7 +777,7 @@ impl TextInput {
         }
         if !normal && m == Motion::BufferStart {
             self.cursor = 0;
-            self.want_col = None;
+            self.set_want(None);
             return;
         }
         if let Some(q) = moved {
@@ -768,6 +788,8 @@ impl TextInput {
                 _ if screen => go.map(|(_, w)| w),
                 _ => None,
             };
+            // 화면 줄 이동이 남긴 열은 그린 칸 단위 (`$`는 단위가 없다)
+            self.want_screen = screen && self.want_col.is_some_and(|w| w != usize::MAX);
         }
         let visual = normal && self.visual.is_some();
         // visual에서 못 간 이동 (nvim과 같다): `f` `t` `;` `,` `l`은 줄 끝 너머 한 칸에 그대로,
@@ -777,7 +799,7 @@ impl TextInput {
                 Motion::Find(_) | Motion::RepeatFind | Motion::RepeatFindBack | Motion::Right => return,
                 Motion::WordNext | Motion::BigWordNext | Motion::WordEnd | Motion::BigWordEnd => {
                     self.cursor = self.text.len();
-                    self.want_col = None;
+                    self.set_want(None);
                     return;
                 }
                 _ => {}
@@ -849,7 +871,7 @@ impl TextInput {
     pub fn select_span_kind(&mut self, s: usize, e: usize, kind: VisualKind) {
         self.visual = Some((s, kind));
         self.cursor = e;
-        self.want_col = None;
+        self.set_want(None);
         self.visual_redo = false;
     }
 
@@ -1034,7 +1056,7 @@ impl TextInput {
                 self.text.replace_range(s..e, &new);
             }
             self.cursor = s;
-            self.want_col = None;
+            self.set_want(None);
             self.clamp_normal();
             return (None, false);
         }
@@ -1042,10 +1064,10 @@ impl TextInput {
         if matches!(op, Operator::ShiftRight | Operator::ShiftLeft) {
             let a = edit::line_of(&self.text, s);
             let b = edit::line_of(&self.text, if linewise { e } else { e.saturating_sub(1).max(s) });
-            let vc = self.want_col.unwrap_or_else(|| self.vcol(self.cursor));
+            let vc = self.want_text().unwrap_or_else(|| self.vcol(self.cursor));
             self.shift_lines(a, b, op == Operator::ShiftRight, 1);
             self.cursor = self.pos_at_vcol(edit::nth_line_start(&self.text, a), vc);
-            self.want_col = None;
+            self.set_want(None);
             self.clamp_normal();
             return (None, false);
         }
@@ -1109,7 +1131,7 @@ impl TextInput {
                 self.cursor = s;
             }
         }
-        self.want_col = None;
+        self.set_want(None);
         if op != Operator::Change {
             self.clamp_normal();
         }
@@ -1146,7 +1168,7 @@ impl TextInput {
         } else {
             end
         };
-        self.want_col = None;
+        self.set_want(None);
         self.clamp_normal();
     }
 
@@ -1177,7 +1199,7 @@ impl TextInput {
                 ls
             };
             self.cursor = edit::first_nonblank(&self.text, ls);
-            self.want_col = None;
+            self.set_want(None);
             self.clamp_normal();
             return Some((ls, ls + block.len()));
         }
@@ -1186,7 +1208,7 @@ impl TextInput {
         self.text.insert_str(at, &s);
         // 한 줄이면 붙인 글의 끝 글자, 여러 줄이면 처음 (vim과 같다)
         self.cursor = if s.contains('\n') { at } else { edit::prev(&self.text, at + s.len()) };
-        self.want_col = None;
+        self.set_want(None);
         self.clamp_normal();
         Some((at, at + s.len()))
     }
@@ -1246,7 +1268,7 @@ impl TextInput {
             self.images = im;
         }
         self.cursor = self.text.len();
-        self.want_col = None;
+        self.set_want(None);
         self.visual = None;
         if normal {
             self.clamp_normal();
@@ -1264,7 +1286,7 @@ impl TextInput {
         }
         self.text.replace_range(start..end, with);
         self.cursor = start + with.len();
-        self.want_col = None;
+        self.set_want(None);
         self.fix_ins_start();
     }
 
@@ -1273,7 +1295,7 @@ impl TextInput {
         self.save();
         self.text.replace_range(ls..le, with);
         self.cursor = ls;
-        self.want_col = None;
+        self.set_want(None);
         self.clamp_normal();
     }
 
@@ -1360,7 +1382,7 @@ impl TextInput {
             self.go_undo_step(step, want);
             // 그 상태의 그림 묶음으로 (글을 통째로 바꾼 것을 되돌리면 그 앞 글의 그림이 돌아온다)
             self.images = self.undo.images().clone();
-            self.want_col = None;
+            self.set_want(None);
             return true;
         }
     }
@@ -1375,7 +1397,7 @@ impl TextInput {
             self.go_undo_step(s, want);
         }
         self.images = self.undo.images().clone();
-        self.want_col = Some(want);
+        self.set_want(Some(want));
         true
     }
 
@@ -1449,7 +1471,7 @@ impl TextInput {
         };
         self.visual = Some((a, k));
         self.cursor = c;
-        self.want_col = max.then_some(usize::MAX);
+        self.set_want(max.then_some(usize::MAX));
         Some(k)
     }
 
@@ -1467,7 +1489,7 @@ impl TextInput {
         if let Some((a, k)) = self.visual {
             self.visual = Some((self.cursor, k));
             self.cursor = a;
-            self.want_col = None;
+            self.set_want(None);
         }
     }
 
@@ -1481,7 +1503,7 @@ impl TextInput {
             if let Some((_, e, _)) = edit::textobj(&self.text, from, obj, n) {
                 self.cursor = edit::prev(&self.text, e);
             }
-            self.want_col = None;
+            self.set_want(None);
             return;
         }
         if let Some((s, e, linewise)) = edit::textobj(&self.text, self.cursor, obj, n) {
@@ -1492,7 +1514,7 @@ impl TextInput {
                 self.visual = Some((s, VisualKind::Char));
                 self.cursor = edit::prev(&self.text, e);
             }
-            self.want_col = None;
+            self.set_want(None);
         }
     }
 
@@ -1537,7 +1559,7 @@ impl TextInput {
 
     /// 블록 visual에서 `D` `C`: 줄 끝까지 (nvim은 curswant를 MAXCOL로 둔다)
     pub fn block_to_eol(&mut self) {
-        self.want_col = Some(usize::MAX);
+        self.set_want(Some(usize::MAX));
         if let Some(b) = self.forced_block {
             let end = (b.l0..=b.l1).map(|l| block::line_width(self.line_str(l))).max().unwrap_or(0);
             self.forced_block = Some(Block { max: true, end, ..b });
@@ -1571,7 +1593,7 @@ impl TextInput {
         let end = self.corner(b.l1, b.end);
         let start_col = start - edit::nth_line_start(&self.text, b.l0);
         self.end_visual();
-        self.want_col = None;
+        self.set_want(None);
         let lines = self.lines_owned();
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
         match op {
@@ -1646,7 +1668,7 @@ impl TextInput {
         }
         self.visual = Some((p, VisualKind::Block));
         self.cursor = edit::clamp_normal(&self.text, q);
-        self.want_col = (m == Motion::LineEnd).then_some(usize::MAX);
+        self.set_want((m == Motion::LineEnd).then_some(usize::MAX));
         self.block_op(op, None, false)
     }
 
@@ -1656,7 +1678,7 @@ impl TextInput {
         let Some(b) = self.block() else { return false };
         let start = self.corner(b.l0, b.start);
         self.end_visual();
-        self.want_col = None;
+        self.set_want(None);
         let ls = edit::nth_line_start(&self.text, b.l0);
         let line = self.line_str(b.l0).to_string();
         let d = block::prep(&line, &b, if append { block::Op::Append } else { block::Op::Insert }, true);
@@ -1747,7 +1769,7 @@ impl TextInput {
         self.text = lines.join("\n");
         let (s, e) = (self.at(p.start.0, p.start.1), self.at(p.end.0, p.end.1));
         self.cursor = self.at(p.cursor.0, p.cursor.1);
-        self.want_col = None;
+        self.set_want(None);
         self.clamp_normal();
         Some((s, edit::next(&self.text, e)))
     }
@@ -1769,7 +1791,7 @@ impl TextInput {
         let start_col = start - edit::nth_line_start(&self.text, b.l0);
         let cursor_line = edit::line_of(&self.text, self.cursor);
         self.end_visual();
-        self.want_col = None;
+        self.set_want(None);
         let lines = self.lines_owned();
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
         let old = block::yank(&refs, &b, false);
@@ -1830,7 +1852,7 @@ impl TextInput {
         let start = self.corner(b.l0, b.start);
         let start_col = start - edit::nth_line_start(&self.text, b.l0);
         self.end_visual();
-        self.want_col = None;
+        self.set_want(None);
         let mut new = self.lines_owned();
         block::replace(&mut new, &b, c);
         let joined = new.join("\n");
@@ -1849,7 +1871,7 @@ impl TextInput {
         let start = self.corner(b.l0, b.start);
         let start_col = start - edit::nth_line_start(&self.text, b.l0);
         self.end_visual();
-        self.want_col = None;
+        self.set_want(None);
         let mut t = self.text.clone();
         let mut k = 0i128;
         for l in b.l0..=b.l1 {
@@ -1892,7 +1914,7 @@ impl TextInput {
         }
         self.visual = Some((anchor, VisualKind::Block));
         self.cursor = cur;
-        self.want_col = Some(want);
+        self.set_want(Some(want));
     }
 
     /// 고른 글 (블록이면 줄마다 블록 글을 '\n'으로 이은 것. 찾기가 쓴다)
@@ -1976,7 +1998,7 @@ impl TextInput {
             self.text.replace_range(p..e, &s);
             self.cursor = p + (n - 1) * c.len_utf8();
         }
-        self.want_col = None;
+        self.set_want(None);
         true
     }
 
@@ -2000,7 +2022,7 @@ impl TextInput {
             self.text.replace_range(p..e, &new);
         }
         self.cursor = p + new.len();
-        self.want_col = None;
+        self.set_want(None);
         self.clamp_normal();
         true
     }
@@ -2059,7 +2081,7 @@ impl TextInput {
         self.save();
         self.text = t;
         self.cursor = c.min(self.text.len());
-        self.want_col = None;
+        self.set_want(None);
         self.clamp_normal();
         true
     }
@@ -2071,7 +2093,7 @@ impl TextInput {
         self.save();
         self.text = t;
         self.cursor = last;
-        self.want_col = None;
+        self.set_want(None);
         true
     }
 
@@ -2103,7 +2125,7 @@ impl TextInput {
         self.save();
         self.text = t;
         self.cursor = edit::clamp_normal(&self.text, s);
-        self.want_col = None;
+        self.set_want(None);
         true
     }
 
@@ -2120,7 +2142,7 @@ impl TextInput {
         self.save();
         self.text.replace_range(s..e, &new);
         self.cursor = edit::clamp_normal(&self.text, s);
-        self.want_col = None;
+        self.set_want(None);
         true
     }
 
@@ -2150,7 +2172,7 @@ impl TextInput {
             let p = block::put(&mut lines, cl, col, &y, w, cur < s, 1, false, false);
             self.text = lines.join("\n");
             self.cursor = self.at(p.cursor.0, p.cursor.1);
-            self.want_col = None;
+            self.set_want(None);
             self.clamp_normal();
             return Some(old);
         }
@@ -2169,7 +2191,7 @@ impl TextInput {
                 self.cursor = if body.is_empty() || body.contains('\n') { s } else { edit::prev(&self.text, s + body.len()) };
             }
         }
-        self.want_col = None;
+        self.set_want(None);
         self.clamp_normal();
         Some(old)
     }
@@ -2586,6 +2608,42 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// 숫자 없는 `j` `k`(화면 줄, 그린 칸)와 숫자 붙은 `j` `k`(글 줄, 탭은 tabstop까지)를 섞어도 지킬 열이 튀지 않는다: 탭으로 시작하는 줄에서
+    /// `b`(그린 열 2)의 열을 지킨다. 탭 없는 줄에서는 섞어도 짧은 줄을 지나 긴 줄의 열로 돌아온다 (nvim curswant)
+    #[test]
+    fn mixed_screen_and_text_line_moves_keep_the_column() {
+        let text = ["\tabcdef", "\txyzuvw", "\tqrstuv", "\tghijkl", "\tmnopqr", "\tstuvwx", "\tefghij"].join("\n");
+        let j = |t: &mut TextInput, n: Option<usize>| t.motion(if n.is_some() { Motion::Down } else { Motion::ScreenDown }, n, true);
+        for (keys, moves, line) in [
+            ("jj", vec![None, None], 2),
+            ("1j1j", vec![Some(1), Some(1)], 2),
+            ("j1j", vec![None, Some(1)], 2),
+            ("1jj", vec![Some(1), None], 2),
+            ("5jj", vec![Some(5), None], 6),
+            ("j5j", vec![None, Some(5)], 6),
+        ] {
+            let mut t = TextInput::default();
+            t.set_wrap_width(40);
+            t.set_text(&text);
+            t.cursor = 2;
+            for n in moves {
+                j(&mut t, n);
+            }
+            let got = (edit::line_of(&t.text, t.cursor), edit::screen_vcol(&t.text, t.cursor, 40));
+            assert_eq!(got, (line, 2), "{keys}: 그린 열 2를 지킨다");
+        }
+        for moves in [vec![None, Some(1)], vec![Some(1), None]] {
+            let mut t = TextInput::default();
+            t.set_wrap_width(40);
+            t.set_text("abcdefghij\nab\nabcdefghij");
+            t.cursor = 8;
+            for n in moves.iter().copied() {
+                j(&mut t, n);
+            }
+            assert_eq!(t.line_col(t.cursor), (2, 8), "{moves:?}: 짧은 줄을 지나도 열 8");
         }
     }
 
