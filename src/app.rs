@@ -964,9 +964,12 @@ impl App {
         let after = self.state.transcript.last_seq;
         // welcome 상태면 받을 세션이 없다
         self.subscribed.clear();
+        // 끊긴 동안 바뀐 세션 목록. 지금 세션이 그사이 지워졌으면 구독하지 않고 붙은 뒤 떠난다 (구독이 늘 실패해 다시 붙지 못하지 않게)
+        let list = Self::session_list(&client).await.ok();
+        let gone = !self.state.welcome() && list.as_ref().is_some_and(|l| !l.iter().any(|i| i.session_id == self.state.session_id));
         // 받은 것이 없는 세션(끊긴 동안 포커스로 바꿔 끼웠거나 그린 세션, porchr#52)은 처음부터 받는 것이라 지난 이벤트로 친다: 지난
         // `/clear`·흐름 넘기기를 따라가거나 지난 턴 끝을 알리지 않게
-        if !self.state.welcome() {
+        if !self.state.welcome() && !gone {
             let sub: SubscribeResult = client
                 .call_as(method::EVENTS_SUBSCRIBE, SubscribeParams { session_id: self.state.session_id.clone(), after_seq: Some(after) })
                 .await?;
@@ -989,11 +992,8 @@ impl App {
                 }
             }
         }
-        // 끊긴 동안 바뀐 세션 목록 ([`Self::apply_list`]: 새로 생긴 답 대기는 알린다, 다 지워진 세션). 지금 세션은 위에서 구독했다 (지워졌으면
-        // 구독하지 못해 여기 오지 않는다)
-        if let Ok(list) = Self::session_list(&client).await {
-            self.apply_list(list);
-        }
+        // 끊긴 동안 바뀐 세션 목록을 들인다 ([`Self::apply_list`]: 새로 생긴 답 대기는 알린다, 다 지워진 세션)
+        let leave = list.is_some_and(|l| self.apply_list(l));
         self.client = client;
         self.state.connected = true;
         // 끊기기 전 코어의 답으로 띄운 닫기 확인 창은 닫는다 (다른 코어일 수 있다: 다시 닫으면 다시 묻는다)
@@ -1006,6 +1006,9 @@ impl App {
         self.load_usage().await;
         self.load_agents().await;
         self.load_pinned().await;
+        if leave {
+            self.leave_removed_notice().await;
+        }
         Ok(rx)
     }
 
