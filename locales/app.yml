@@ -96,6 +96,15 @@ app.follow_flow_failed:
 app.flow_list_failed:
   en: "Couldn't read the flow list: %{error}"
   ko: "흐름 목록을 읽지 못했다: %{error}"
+app.changes_missed:
+  en: "The core dropped list notifications this screen didn't read in time: reading the session list, flows and folder order again"
+  ko: "이 화면이 제때 읽지 못해 코어가 목록 알림을 버렸다: 세션 목록·흐름·폴더 차례를 다시 읽는다"
+app.session_list_failed:
+  en: "Couldn't read the session list: %{error}"
+  ko: "세션 목록을 읽지 못했다: %{error}"
+app.setup_read_failed:
+  en: "Couldn't read the first-run answers: %{error}"
+  ko: "처음 실행 답을 읽지 못했다: %{error}"
 app.usage_failed:
   en: "Couldn't read the subscription usage: %{error}"
   ko: "구독 사용량을 읽지 못했다: %{error}"

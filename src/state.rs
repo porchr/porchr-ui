@@ -96,6 +96,8 @@ pub enum Effect {
     LoadPromptHistory { session_id: String },
     /// 구독 사용량을 코어에서 다시 읽는다 (`usage.get`)
     LoadUsage,
+    /// 코어가 이 연결의 목록 알림을 버렸다 (`changes.missed`): 세션 목록·흐름·폴더 차례·처음 실행 답·사용량·에이전트 상태·Pinned를 다시 읽는다
+    ReloadLists,
     /// 주소·경로를 여는 프로그램으로 연다 (`gx`, macOS `open`, 그 밖은 `xdg-open`)
     Open(String),
     /// 권한 요청에 답한다 (고른 답, 거절이면 에이전트에게 보여 줄 말)

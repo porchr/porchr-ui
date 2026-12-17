@@ -1,7 +1,8 @@
 //! 여러 세션: 세션 목록, 고르기 창, 다른 세션의 답 대기, 알림.
 //!
 //! - 목록은 붙을 때 `session.list`로 받고, 코어가 모든 연결에 보내는 `sessions.changed`로 고친다
-//! - 새 권한 요청·질문이 생기면 알린다 (벨·OSC 9·OSC 777, 설정 `[ui] notify`). 붙을 때 이미 기다리던 것은 알리지 않는다
+//! - 새 권한 요청·질문이 생기면 알린다 (벨·OSC 9·OSC 777, 설정 `[ui] notify`). 처음 붙을 때 이미 기다리던 것은 알리지 않는다. 목록을 통째로
+//!   다시 받으면(다시 붙을 때, 코어가 이 연결의 목록 알림을 버렸을 때 `changes.missed`) 그사이 새로 생긴 것은 알린다 ([`Sessions::reload`])
 //! - 턴 끝 알림은 화면 플러그인이 언제·어떤 글로 낼지 정한다 (화면 묶음 porchr-code의 notify, `porchr.desktop_notify`). 엔진은
 //!   세션이 턴을 마친 것(턴 중(도는 중·답 대기)이던 세션이 쉼·끝남: 보내기 실패처럼 턴 없이 쉼으로 돌아온 것도)을 알림마다 그때의 턴
 //!   (연 것·끝 까닭)·백그라운드 작업 수와 함께 [`Sessions::ended`]에 적어 `on_ui("sessions")`로 넘기고, 내보내기(`[ui] notify` 방법·tmux
@@ -86,12 +87,23 @@ pub fn short(id: &str) -> String {
 
 
 impl Sessions {
-    /// 목록을 통째로 바꾼다 (붙을 때, 다시 붙을 때). 지금 기다리는 것은 알리지 않는다. 앞에 턴 중이던 세션이 지금 턴 밖(쉼·끝남)이고 그 턴의
-    /// 끝 까닭이 있으면 그사이 턴을 마친 세션으로 적는다 (턴이 없으면 코어가 다시 떴다: 그 턴이 어떻게 끝났는지 모른다)
+    /// 처음 받은 목록 (붙을 때). 지금 기다리는 것은 알리지 않는다 (사용자가 화면을 열며 본다). 그 밖은 [`Self::reload`]와 같다
     pub fn set_all(&mut self, list: Vec<SessionInfo>) {
-        use porchr_proto::SessionState;
         for i in &list {
             self.known.extend(pending_ids(i).cloned());
+        }
+        self.reload(list);
+    }
+
+    /// 목록을 통째로 다시 받았다 (다시 붙을 때, 코어가 이 연결의 목록 알림을 버렸을 때 `changes.missed`). 그사이 새로 생긴 답 대기(이미 안
+    /// 요청 id는 빼고)를 알린다. 앞에 턴 중이던 세션이 지금 턴 밖(쉼·끝남)이고 그 턴의 끝 까닭이 있으면 그사이 턴을 마친 세션으로 적는다 (턴이
+    /// 없으면 코어가 다시 떴다: 그 턴이 어떻게 끝났는지 모른다). 쉬던 세션이 그사이 턴을 열고 마치기까지 했으면 모른다 (턴 하나를 가리킬 값이
+    /// 목록에 없다)
+    pub fn reload(&mut self, list: Vec<SessionInfo>) {
+        use porchr_proto::SessionState;
+        for i in &list {
+            let news = self.new_waits(i);
+            self.waits.extend(news);
             let out = matches!(i.state, SessionState::Idle | SessionState::Exited);
             let closed = i.state == SessionState::Exited && self.closing.remove(&i.session_id);
             if out && self.turning.contains(&i.session_id) && i.turn.as_ref().is_some_and(|t| t.stop_reason.is_some()) {
@@ -127,14 +139,15 @@ impl Sessions {
         self.ended.push(Ended::of(i, closed));
     }
 
-    /// 세션 하나가 바뀌었다. 새로 생긴 답 대기와 끝난 턴을 돌려준다
-    pub fn update(&mut self, info: SessionInfo) -> Vec<NewWait> {
-        use porchr_proto::SessionState;
+    /// 이 값에서 새로 생긴 답 대기 (처음 보는 요청 id: 본 것으로 적는다). 이미 받은 값보다 옛 값(다시 붙을 때 쌓여 있던 알림, 코어가 늦게 보낸
+    /// 값)이면 없다: 그 답 대기는 이미 답했거나 받은 것이다
+    fn new_waits(&mut self, info: &SessionInfo) -> Vec<NewWait> {
+        if self.older(info) {
+            return vec![];
+        }
         let mut news = vec![];
-        // 이미 받은 값보다 옛 값 (다시 붙을 때 쌓여 있던 알림, 코어가 늦게 보낸 값): 그 답 대기는 이미 답했거나 받은 것이다
-        let older = self.older(&info);
         let alert = |request_id: &str, kind: &'static str, text: &str| NewWait { session_id: info.session_id.clone(), request_id: request_id.to_string(), kind, text: text.to_string() };
-        for p in info.pending_permissions.iter().filter(|_| !older) {
+        for p in &info.pending_permissions {
             if self.known.insert(p.request_id.clone()) {
                 let title = p.tool_call.title.clone().or_else(|| p.tool_call.name.clone()).unwrap_or_default();
                 let kind = if p.tool_call.name.as_deref() == Some("ExitPlanMode") {
@@ -147,11 +160,21 @@ impl Sessions {
                 news.push(alert(&p.request_id, kind, &title));
             }
         }
-        for e in info.pending_elicitations.iter().filter(|_| !older) {
+        for e in &info.pending_elicitations {
             if self.known.insert(e.request_id.clone()) {
                 news.push(alert(&e.request_id, "question", &e.message));
             }
         }
+        news
+    }
+
+    /// 세션 하나가 바뀌었다. 새로 생긴 답 대기와 끝난 턴을 돌려준다
+    pub fn update(&mut self, info: SessionInfo) -> Vec<NewWait> {
+        use porchr_proto::SessionState;
+        // 이미 받은 값보다 옛 값 (다시 붙거나 목록을 다시 읽을 때 그 답보다 먼저 와 쌓여 있던 알림, 코어가 늦게 보낸 값): 턴 끝은 넘기되 목록의
+        // 값은 바꾸지 않는다 (`last_seq`가 작으면 더 앞에 뜬 값이다)
+        let older = self.older(&info);
+        let news = self.new_waits(&info);
         self.waits.extend(news.iter().cloned());
         // 턴 끝 (맨 위 주석): 턴 중이던 세션이 쉼·끝남이 됐다 (처음 보는 세션은 아니다, 모르는 상태는 턴 중을 바꾸지 않는다).
         // 사용자가 닫은 프로세스가 끝났으면 닫는 표시를 뗀다 (턴 중이었으면 그 턴 끝에 적는다)
@@ -165,6 +188,7 @@ impl Sessions {
         }
         self.saw(&info);
         match self.list.iter_mut().find(|i| i.session_id == info.session_id) {
+            Some(_) if older => {}
             Some(old) => *old = info,
             None => self.list.push(info),
         }
@@ -495,6 +519,32 @@ pub mod tests {
         s.update(at(SessionState::Running, 14, None));
         s.update(at(SessionState::Idle, 15, Some("end_turn")));
         assert_eq!(s.ended.len(), 2, "{:?}", s.ended);
+    }
+
+    /// 목록을 다시 받으면(다시 붙을 때, 목록 알림이 빠졌을 때) 그사이 새로 생긴 답 대기는 알린다: 이미 안 요청은 빼고, 다시 받아도 한 번.
+    /// 처음 받은 목록의 답 대기는 알리지 않는다. 다시 읽은 목록보다 먼저 와 쌓여 있던 옛 알림은 목록의 값을 되돌리지 않는다
+    #[test]
+    fn a_reloaded_list_tells_the_waits_that_appeared_meanwhile() {
+        let mut s = Sessions::default();
+        let mut a = info("a", SessionState::AwaitingPermission, 1, 1);
+        a.pending_permissions.push(perm("old"));
+        s.set_all(vec![a.clone(), info("b", SessionState::Idle, 2, 2)]);
+        assert!(s.waits.is_empty(), "처음 받은 목록");
+        a.pending_permissions.push(perm("new"));
+        let mut b = SessionInfo { last_seq: 5, ..info("b", SessionState::AwaitingPermission, 2, 3) };
+        b.pending_elicitations.push(PendingElicitation { request_id: "q".into(), tool_call_id: None, message: "색은?".into() });
+        s.reload(vec![a.clone(), b.clone()]);
+        let got: Vec<(&str, &str, &str)> = s.waits.iter().map(|w| (w.session_id.as_str(), w.request_id.as_str(), w.kind)).collect();
+        assert_eq!(got, vec![("a", "new", "permission"), ("b", "q", "question")]);
+        s.waits.clear();
+        s.reload(vec![a.clone(), b.clone()]);
+        assert!(s.waits.is_empty(), "다시 받아도 한 번");
+        assert!(s.update(a).is_empty());
+        // 목록을 묻는 사이 쌓여 있던 옛 값 (쉼, seq 4): 목록의 값(답 대기, seq 5)을 되돌리지 않는다
+        s.update(SessionInfo { last_seq: 4, ..info("b", SessionState::Idle, 2, 2) });
+        assert_eq!(s.get("b").map(|i| (i.state, i.last_seq)), Some((SessionState::AwaitingPermission, 5)));
+        s.update(SessionInfo { last_seq: 6, ..info("b", SessionState::Idle, 2, 4) });
+        assert_eq!(s.get("b").map(|i| i.state), Some(SessionState::Idle), "새 값은 그대로");
     }
 
     /// 플러그인이 낸 데스크톱 알림: 방법은 `[ui] notify`, 글은 제어 문자·구분자를 뺀다, tmux 안이면 감싼다

@@ -147,6 +147,8 @@ pub struct App {
     pub paste_events: crate::pasteevent::PasteEvents,
     /// 코어에 구독한 세션: 지금 세션과 탭에 보이는 다른 세션 (porchr#52, [`App::sync_visible`]). 켤 때의 세션은 main.rs가 구독했다
     subscribed: std::collections::HashSet<String>,
+    /// 목록을 다시 읽을 일을 냈다 (`changes.missed`, [`Effect::ReloadLists`]): 한 번에 몰려 온 알림이 여러 번 읽게 하지 않는다
+    lists_stale: bool,
 }
 
 /// 붙여넣기 이벤트 메시지를 다룬 결과 (main 고리가 쓴다)
@@ -221,6 +223,7 @@ impl App {
             reloaded: false,
             paste_events: crate::pasteevent::PasteEvents::new(None),
             subscribed: info.map(|i| i.session_id.clone()).into_iter().collect(),
+            lists_stale: false,
         }
     }
 
@@ -986,9 +989,9 @@ impl App {
                 }
             }
         }
-        // 끊긴 동안 바뀐 세션 목록 (그동안 생긴 답 대기는 알리지 않는다)
+        // 끊긴 동안 바뀐 세션 목록 (그동안 새로 생긴 답 대기는 알린다: 이미 안 것은 빼고)
         if let Ok(list) = Self::session_list(&client).await {
-            self.state.sessions.set_all(list);
+            self.state.sessions.reload(list);
             // 끊긴 동안 다 지워진 세션 (지우던 묶음의 알림)
             let sessions = &self.state.sessions;
             let missed = t!("app.delete_missed");
@@ -1106,14 +1109,16 @@ impl App {
         if n.method == notify::SETUP_CHANGED {
             // 다른 곳(다른 UI, porchr setup)에서 답했다. 켤 때 뜬 창이면 닫는다
             if let Ok(r) = serde_json::from_value::<porchr_proto::SetupResult>(n.params) {
-                for a in r.agents {
-                    self.state.setup.update(a);
-                }
-                // 조작 답: 떠 있는 조작 고르기 쪽의 "(지금)"과 다시 읽을 때 쓸 답
-                self.state.setup.update_keymap(r.keymap.clone());
-                self.keymap_answer = r.keymap;
+                self.setup_changed(r);
             }
             return vec![];
+        }
+        // 코어가 이 연결의 목록 알림을 버렸다: 목록을 통째로 다시 읽는다 (한 번에 여럿 와도 한 번)
+        if n.method == notify::CHANGES_MISSED {
+            if std::mem::replace(&mut self.lists_stale, true) {
+                return vec![];
+            }
+            return vec![Effect::ReloadLists];
         }
         // 흐름: 모든 연결에 온다 (흐름 보기 창은 화면 플러그인이 on_ui("flows")로 다시 그린다)
         if n.method == notify::FLOWS_CHANGED {
@@ -1194,20 +1199,7 @@ impl App {
         }
         if n.method == notify::SESSIONS_CHANGED {
             if let Ok(info) = serde_json::from_value::<SessionInfo>(n.params) {
-                // `porchr.opt.buffer_subs`: 처음 보는 sub (에이전트가 띄웠다)는 부모 세션이 목록에 있는 탭에 넣는다 (보이지는 않는다, porchr#46).
-                // 사용자가 띄운 sub는 그리로 가며 목록에 든다
-                if self.state.buffer_subs && self.state.sessions.get(&info.session_id).is_none() {
-                    if let Some(parent) = info.parent_session_id.as_deref() {
-                        let p = crate::splits::Buf::Session(parent.to_string());
-                        let sub = crate::splits::Buf::Session(info.session_id.clone());
-                        let st = &mut self.state;
-                        for t in std::iter::once(&mut st.tab).chain(st.tabs.others_mut()) {
-                            if t.list.contains(&p) {
-                                t.list_push(sub.clone());
-                            }
-                        }
-                    }
-                }
+                self.saw_new_sub(&info);
                 // 새로 생긴 답 대기(권한 요청·질문)는 sessions.waits에, 턴을 마친 세션은 sessions.ended에 적혀 화면 플러그인이 받는다
                 // (언제·어떤 글로 알릴지는 플러그인: 화면 묶음 porchr-code의 notify)
                 self.state.sessions.update(info);
@@ -1533,14 +1525,8 @@ impl App {
                 }
             }
             Effect::LoadUsage => self.load_usage().await,
-            Effect::LeaveRemoved => {
-                let old = short_id(&self.state.session_id);
-                match self.leave_removed().await {
-                    Ok(Some(to)) => self.state.warn(t!("app.left_removed", old = old, to = to)),
-                    Ok(None) => self.state.warn(t!("app.left_removed_welcome", old = old)),
-                    Err(e) => self.state.error(t!("app.left_removed_failed", old = old, error = format!("{e:#}"))),
-                }
-            }
+            Effect::LeaveRemoved => self.leave_removed_notice().await,
+            Effect::ReloadLists => self.reload_lists().await,
             Effect::SwitchSession(id) => {
                 // 지우는 중인 세션으로는 가지 않는다 (곧 없어진다, porchr#25)
                 if let Some(i) = self.state.sessions.get(&id).filter(|i| i.deleting) {
@@ -1863,6 +1849,84 @@ impl App {
             self.state.error(msg);
         } else if !msg.is_empty() {
             self.state.notify(msg);
+        }
+    }
+
+    /// `porchr.opt.buffer_subs`: 처음 보는 sub (에이전트가 띄웠다)는 부모 세션이 목록에 있는 탭에 넣는다 (보이지는 않는다, porchr#46).
+    /// 사용자가 띄운 sub는 그리로 가며 목록에 든다
+    fn saw_new_sub(&mut self, info: &SessionInfo) {
+        if !self.state.buffer_subs || self.state.sessions.get(&info.session_id).is_some() {
+            return;
+        }
+        let Some(parent) = info.parent_session_id.as_deref() else { return };
+        let p = crate::splits::Buf::Session(parent.to_string());
+        let sub = crate::splits::Buf::Session(info.session_id.clone());
+        let st = &mut self.state;
+        for t in std::iter::once(&mut st.tab).chain(st.tabs.others_mut()) {
+            if t.list.contains(&p) {
+                t.list_push(sub.clone());
+            }
+        }
+    }
+
+    /// 처음 실행 창의 답이 바뀌었다 (`setup.changed`, 목록을 다시 읽을 때의 `setup.get`): 켤 때 뜬 창이면 닫는다
+    fn setup_changed(&mut self, r: porchr_proto::SetupResult) {
+        for a in r.agents {
+            self.state.setup.update(a);
+        }
+        // 조작 답: 떠 있는 조작 고르기 쪽의 "(지금)"과 다시 읽을 때 쓸 답
+        self.state.setup.update_keymap(r.keymap.clone());
+        self.keymap_answer = r.keymap;
+    }
+
+    /// 코어가 이 연결의 목록 알림을 버렸다 (`changes.missed`: 이 porchr-ui가 한동안 읽지 못했다). 다시 붙을 때처럼 목록을 통째로 다시 읽는다:
+    /// 세션 목록(그사이 턴을 마친 세션은 턴 끝으로, 새로 생긴 답 대기는 알린다, 그사이 생긴 sub는 `buffer_subs`대로 탭에, 그사이 지워진 세션은
+    /// 탭에서 빼고 지금 세션이면 다른 세션으로, 지우던 묶음의 끝), 흐름, 폴더 차례, 처음 실행 답, 사용량, 에이전트 상태, Pinned. 빠진 캔버스
+    /// 알림은 다시 읽을 곳이 없다
+    pub async fn reload_lists(&mut self) {
+        self.lists_stale = false;
+        self.state.log(t!("app.changes_missed"));
+        match Self::session_list(&self.client).await {
+            Ok(list) => {
+                let gone: Vec<String> = self.state.sessions.list.iter().map(|i| i.session_id.clone()).filter(|id| !list.iter().any(|i| &i.session_id == id)).collect();
+                for i in &list {
+                    self.saw_new_sub(i);
+                }
+                self.state.sessions.reload(list);
+                let sessions = &self.state.sessions;
+                let missed = t!("app.delete_missed");
+                let outcomes = self.deletes.reconcile(|id| sessions.get(id).map(|i| (i.deleting, crate::sessions::label(i))), &missed);
+                for o in outcomes {
+                    self.delete_outcome(o);
+                }
+                let current = self.state.session_id.clone();
+                for id in gone.iter().filter(|id| **id != current) {
+                    self.state.remove_session(id);
+                }
+                if !current.is_empty() && gone.contains(&current) {
+                    self.leave_removed_notice().await;
+                }
+            }
+            Err(e) => self.state.log(t!("app.session_list_failed", error = format!("{e:#}"))),
+        }
+        self.load_flows().await;
+        self.load_folder_order().await;
+        match self.client.call_as::<_, porchr_proto::SetupResult>(method::SETUP_GET, json!({})).await {
+            Ok(r) => self.setup_changed(r),
+            Err(e) => self.state.log(t!("app.setup_read_failed", error = format!("{e:#}"))),
+        }
+        self.load_usage().await;
+        self.load_agents().await;
+        self.load_pinned().await;
+    }
+
+    /// 지금 보던 세션이 (다른 곳에서) 지워졌다: 다른 세션이나 welcome으로 가고 알린다
+    async fn leave_removed_notice(&mut self) {
+        let old = short_id(&self.state.session_id);
+        match self.leave_removed().await {
+            Ok(Some(to)) => self.state.warn(t!("app.left_removed", old = old, to = to)),
+            Ok(None) => self.state.warn(t!("app.left_removed_welcome", old = old)),
+            Err(e) => self.state.error(t!("app.left_removed_failed", old = old, error = format!("{e:#}"))),
         }
     }
 
@@ -2233,5 +2297,61 @@ mod tests {
         assert_eq!(flow_follow_target(&into, 0), None, "다음 단계 맨 앞 줄로는 옮기지 않는다");
         let other = raw(6, crate::model::tests::mail("l1", "x", porchr_proto::SessionMessageKind::Message, "글"));
         assert_eq!(flow_follow_target(&other, 0), None);
+    }
+
+    /// 목록을 다시 읽을 때 코어가 주는 목록: g는 그사이 지워졌고, x는 턴을 마쳤고, w는 권한 요청을 기다리고, n은 그사이 에이전트가 띄운 s의 sub
+    fn reloaded(m: &str, _: usize) -> serde_json::Value {
+        use crate::sessions::tests::{info, perm};
+        use porchr_proto::{SessionState, TurnInfo, TurnOpener};
+        let list = || {
+            let done = Some(TurnInfo { opener: TurnOpener::User, from_session_id: None, stop_reason: Some("end_turn".into()), is_error: false });
+            let mut w = info("w", SessionState::AwaitingPermission, 4, 5);
+            w.pending_permissions.push(perm("p1"));
+            let n = SessionInfo { parent_session_id: Some("s".into()), spawned_by: Some("s".into()), ..info("n", SessionState::Running, 5, 5) };
+            vec![info("s", SessionState::Idle, 1, 1), SessionInfo { turn: done, ..info("x", SessionState::Idle, 3, 4) }, w, n]
+        };
+        let result = match m {
+            "session.list" => serde_json::to_value(list()).unwrap(),
+            "flow.list" => json!({ "flows": [] }),
+            "folder.order" => json!({ "folders": ["/a"] }),
+            "setup.get" => json!({ "agents": [], "keymap": "porchr-code.keymap" }),
+            "usage.get" | "agents.get" => json!({ "agents": [] }),
+            "pinned.get" => json!({ "pinned": [] }),
+            _ => return json!({ "error": { "code": -32601, "message": "unknown method" } }),
+        };
+        json!({ "result": result })
+    }
+
+    /// 코어가 이 연결의 목록 알림을 버렸다(`changes.missed`): 한 번에 여럿 와도 한 번, 다시 붙을 때처럼 목록을 통째로 다시 읽는다. 그사이 턴을
+    /// 마친 세션은 턴 끝으로, 새로 생긴 답 대기는 알리고, 지워진 세션은 탭 목록에서 빼고, 에이전트가 띄운 sub는 `buffer_subs`대로 탭에.
+    /// 지난 알림에는 기록 한 줄
+    #[tokio::test(flavor = "multi_thread")]
+    async fn missed_changes_reload_the_lists() {
+        use crate::sessions::tests::info;
+        use crate::splits::Buf;
+        use porchr_proto::SessionState;
+        let dir = crate::testdir::TestDir::new("ui-changes-missed");
+        let (mut app, seen) = crate::quit::tests::fake_core(&dir, reloaded);
+        app.state.buffer_subs = true;
+        app.state.sessions.set_all(vec![info("s", SessionState::Idle, 1, 1), info("g", SessionState::Idle, 2, 2), info("x", SessionState::Running, 3, 3), info("w", SessionState::Idle, 4, 4)]);
+        // 탭 목록에 s와 g (켤 때 세션 없이 뜬 welcome 탭)
+        app.state.tab.list_push(Buf::Session("s".into()));
+        app.state.tab.list_push(Buf::Session("g".into()));
+        let missed = || Notification { jsonrpc: "2.0".into(), method: notify::CHANGES_MISSED.into(), params: json!({ "missed": 3 }) };
+        assert_eq!(app.on_notification(missed()), vec![Effect::ReloadLists]);
+        assert_eq!(app.on_notification(missed()), vec![], "다시 읽기 전에 또 와도 한 번");
+        app.run_effect(Effect::ReloadLists).await;
+        let methods = seen.lock().unwrap().clone();
+        assert_eq!(methods, ["session.list", "flow.list", "folder.order", "setup.get", "usage.get", "agents.get", "pinned.get"]);
+        let ids: Vec<&str> = app.state.sessions.list.iter().map(|i| i.session_id.as_str()).collect();
+        assert_eq!(ids, ["s", "x", "w", "n"]);
+        let tab: Vec<Option<&str>> = app.state.tab.list.iter().map(|b| b.session()).collect();
+        assert!(!tab.contains(&Some("g")) && tab.contains(&Some("n")), "지워진 g는 빼고 띄운 sub n은 넣는다: {tab:?}");
+        assert_eq!(app.state.sessions.ended.iter().map(|e| e.session_id.as_str()).collect::<Vec<_>>(), ["x"], "그사이 턴을 마친 세션");
+        assert_eq!(app.state.sessions.waits.iter().map(|w| (w.session_id.as_str(), w.request_id.as_str())).collect::<Vec<_>>(), [("w", "p1")], "그사이 생긴 답 대기");
+        assert_eq!(app.state.sessions.folder_order, ["/a"]);
+        assert_eq!(app.keymap_answer.as_deref(), Some("porchr-code.keymap"));
+        assert!(app.state.history.iter().any(|n| n.level == crate::state::Level::Debug && n.msg.contains("다시 읽는다")), "지난 알림에 기록");
+        assert_eq!(app.on_notification(missed()), vec![Effect::ReloadLists], "다 읽은 뒤에 또 빠지면 다시");
     }
 }
